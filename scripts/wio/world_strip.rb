@@ -5,6 +5,7 @@ require 'open3'
 require 'prism'
 require 'set'
 require 'rbconfig'
+require_relative 'deleted_refs'
 
 # WIO_WORLD_STRIP: the wio-only mrblib rewrites, applied to the closed world bc2cpp compiles for wio. The VM-free build
 # loads no mrblib, so a rewrite reaches the firmware only through these sources. build_config.rb's wio_strip_world
@@ -90,12 +91,19 @@ module WioWorldStrip
     end
   end
 
-  # map, plus the world's signatures without the methods the passes deleted at out_dir/sig (SIG_FILTER).
+  # map, plus the world's signatures without the methods the passes deleted at out_dir/sig (SIG_FILTER). Raises when
+  # the stripped world still references a deleted method (DELETED_REFS, deleted_refs.rb).
   def world(srcs, out_dir, names)
     return srcs if names.empty?
 
     mapped = map(srcs, out_dir, names)
-    filter_sig(File.join(ROOT, 'sig'), sig_dir(out_dir), defs(srcs) - defs(mapped))
+    deleted = defs(srcs) - defs(mapped)
+    refs, = WioDeletedRefs.find(srcs.zip(mapped), deleted, root: ROOT)
+    unless refs.empty?
+      raise "#{KILL_ENV}=#{names.join(',')}: the stripped world still references a deleted method; substitute the " \
+            "call in scripts/wio/strip_inline_helpers.rb or keep the def:\n  #{refs.join("\n  ")}"
+    end
+    filter_sig(File.join(ROOT, 'sig'), sig_dir(out_dir), deleted)
     mapped
   end
 
