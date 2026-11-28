@@ -505,6 +505,9 @@ mrb_value rom_get_of(mrb_state* M, mrb_value h, mrb_value key) {
 mrb_value rom_keys_of(mrb_state* M, mrb_value h) {
   return lcf_rom::keys(M, h);
 }
+mrb_value rom_field_id_of(mrb_state* M, mrb_value t, mrb_sym name) {
+  return lcf_rom::field_id(M, t, name);
+}
 #else
 [[noreturn]] void no_rom_schema(mrb_state* M) {
   mrb_raise(M, mrb_exc_get_id(M, MRB_ERROR_SYM(NotImplementedError)),
@@ -514,6 +517,9 @@ mrb_value rom_get_of(mrb_state* M, mrb_value, mrb_value) {
   no_rom_schema(M);
 }
 mrb_value rom_keys_of(mrb_state* M, mrb_value) {
+  no_rom_schema(M);
+}
+mrb_value rom_field_id_of(mrb_state* M, mrb_value, mrb_sym) {
   no_rom_schema(M);
 }
 #endif
@@ -528,6 +534,15 @@ mrb_value rom_keys(mrb_state* M, mrb_value) {
   mrb_value h;
   mrb_get_args(M, "o", &h);
   return rom_keys_of(M, h);
+}
+
+// LCF.rom_field_id(table, name): the chunk id of ROM table `table`'s field
+// called `name` (Array1D#field_id), or nil.
+mrb_value rom_field_id(mrb_state* M, mrb_value) {
+  mrb_value t;
+  mrb_sym name;
+  mrb_get_args(M, "on", &t, &name);
+  return rom_field_id_of(M, t, name);
 }
 
 // LCF::ShortArray: a fixed-size table of signed 16-bit integers, two bytes an
@@ -852,6 +867,7 @@ extern "C" void mrb_mruby_lcf_gem_init(mrb_state* M) {
       MRB_MT_ENTRY(utf8_to_cp932, MRB_SYM(utf8_to_cp932), MRB_ARGS_REQ(1))  //
       MRB_MT_ENTRY(rom_get, MRB_SYM(rom_get), MRB_ARGS_REQ(2))              //
       MRB_MT_ENTRY(rom_keys, MRB_SYM(rom_keys), MRB_ARGS_REQ(1))            //
+      MRB_MT_ENTRY(rom_field_id, MRB_SYM(rom_field_id), MRB_ARGS_REQ(2))    //
 #ifdef LCF_SCHEMA_TABLES
       MRB_MT_ENTRY(schema_table, MRB_SYM(schema_table), MRB_ARGS_REQ(1))  //
 #endif
@@ -889,6 +905,8 @@ extern "C" void mrb_mruby_lcf_gem_init(mrb_state* M) {
                    MRB_ARGS_REQ(2) | MRB_MT_PRIVATE)  //
       MRB_MT_ENTRY(rom_keys, MRB_SYM(rom_keys),
                    MRB_ARGS_REQ(1) | MRB_MT_PRIVATE)  //
+      MRB_MT_ENTRY(rom_field_id, MRB_SYM(rom_field_id),
+                   MRB_ARGS_REQ(2) | MRB_MT_PRIVATE)  //
 #ifdef LCF_SCHEMA_TABLES
       MRB_MT_ENTRY(schema_table, MRB_SYM(schema_table),
                    MRB_ARGS_REQ(1) | MRB_MT_PRIVATE)  //
