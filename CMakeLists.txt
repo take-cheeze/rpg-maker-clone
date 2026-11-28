@@ -961,10 +961,10 @@ if(NOT EMSCRIPTEN AND NOT ANDROID)
   add_test(NAME indexed_decode COMMAND indexed_decode_test)
 
   # GFX_DIFF (mruby-rgss/test/gfx_diff.cxx): the own compositor
-  # (mruby-rgss/src/gfx_own.cxx) plays seeded edit scripts against the gfx
-  # seam, and every frame it draws must be the one LVGL drew for the same
-  # script. The golden file holds LVGL's; the LVGL build of the same harness is
-  # held to it too, which keeps the file honest while LVGL is still vendored.
+  # (mruby-rgss/src/gfx_own.cxx) plays seeded edit scripts against the gfx seam,
+  # and every frame it draws must be the one LVGL drew for the same script. The
+  # golden file holds LVGL's; the LVGL build of the same harness is held to it
+  # too, which keeps the file honest while LVGL is still vendored.
   add_executable(
     gfx_diff_own ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rgss/test/gfx_diff.cxx
                  ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rgss/src/gfx_own.cxx)
