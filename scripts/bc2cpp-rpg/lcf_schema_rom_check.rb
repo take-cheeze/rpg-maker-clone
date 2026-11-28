@@ -16,8 +16,9 @@
 #            holds, of any class, is nil; a value that is no handle raises
 #   closure  in the closed world, a schema value is made and read only by the reviewed readers (READERS): a schema
 #            constant is only read where it is handed to Array1D/Array2D.new or returned by a File#schema, and
-#            `schema`, `elements_of`, `sget`, `skeys`, `rom_get`, `rom_keys` and `@schema` appear nowhere else. The
-#            readers' source is pinned: a change to one is reviewed against this file and the pin moved.
+#            `schema`, `elements_of`, `sget`, `skeys`, `rom_get`, `rom_keys`, `rom_field_id` and `@schema` appear
+#            nowhere else. The readers' source is pinned: a change to one is reviewed against this file and the pin
+#            moved.
 #   switch   tools/bc2cpp/compiled_gems.rb compiles mrblib_rom/schema.rb in place of schema.rb, and schema.rb
 #            under BC2CPP_ROM_SCHEMA=0
 #
@@ -119,6 +120,22 @@ class RomTables
   def keys(handle)
     n = node_index(handle)
     (@first[n]...@first[n + 1]).map { |p| (k = @pairs[2 * p]).is_a?(Symbol) ? k : k & 0x7fff }
+  end
+
+  # LCF.rom_field_id (schema_rom.hxx field_id): the last Integer key whose node value's :name is +name+.
+  def field_id(handle, name)
+    n = node_index(handle)
+    found = nil
+    (@first[n]...@first[n + 1]).each do |p|
+      k = @pairs[2 * p]
+      v = @pairs[2 * p + 1]
+      next if k.is_a?(Symbol) || v.is_a?(Symbol) || (v & 0xf000) != 0x8000
+
+      f = v & 0xfff
+      q = (@first[f]...@first[f + 1]).find { |i| @pairs[2 * i] == :name }
+      found = k & 0x7fff if q && @pairs[2 * q + 1] == name
+    end
+    found
   end
 end
 
@@ -268,6 +285,7 @@ Dir.mktmpdir('lcf-schema-rom') do |dir|
   rom_tables = rom_consts.slice(*hash_tables.keys)
   LCF.define_singleton_method(:rom_get) { |h, k| rom.get(h, k) }
   LCF.define_singleton_method(:rom_keys) { |h| rom.keys(h) }
+  LCF.define_singleton_method(:rom_field_id) { |h, n| rom.field_id(h, n) }
   # cp932 is not under test: a String field reads as its bytes either way.
   LCF.define_singleton_method(:cp932_to_utf8) { |s| s.dup } unless LCF.respond_to?(:cp932_to_utf8)
   LCF.define_singleton_method(:utf8_to_cp932) { |s| s.dup } unless LCF.respond_to?(:utf8_to_cp932)
@@ -290,8 +308,8 @@ Dir.mktmpdir('lcf-schema-rom') do |dir|
   end
   suite.check('every DATABASE record type has the same fields over its handle (lambdas included)', same_db)
   rec = LCF::Array1D.new('', LCF.sget(LCF.elements_of(db_rom), 11))
-  suite.check('a ROM record keeps its name lookup off the handle (LCF::ROM_SYM2IDX)',
-              rec.field?(:name) && LCF::ROM_SYM2IDX.key?(LCF.sget(LCF.elements_of(db_rom), 11)))
+  suite.check('a ROM record finds a field by name in the tables, with no lookup Hash',
+              rec.field?(:name) && !rec.field?(:zz_none) && !rec.instance_variables.include?(:@sym2idx))
 
   # --- native --------------------------------------------------------------------------------------------
   build = ENV['CC_GENERATED_ONLY'] == '1' ? nil : Bc2cppFixtureRuntime.full_or_build
@@ -317,6 +335,7 @@ Dir.mktmpdir('lcf-schema-rom') do |dir|
       #define LCF_ROM_WORD_SYM(w) lcf_check_syms[w]
       #define LCF_ROM_SYM_WORD(s) lcf_check_word(s)
       #define LCF_ROM_LEAVES_SYM(M) mrb_intern_lit(M, "__lcf_rom_leaves")
+      #define LCF_ROM_NAME_SYM(M) mrb_intern_lit(M, "name")
     CPP
     text = File.read(cc).gsub(/MRB_SYM\((\w+)\)/) { index.fetch(Regexp.last_match(1)).to_s }
     text = text.sub(/^static_assert\(MRB_PRESYM_MAX.*\n/, '').sub('#include <mruby.h>', "#include \"check_hooks.hxx\"\n#include <mruby.h>")
@@ -446,6 +465,20 @@ Dir.mktmpdir('lcf-schema-rom') do |dir|
           M->exc = nullptr;
           std::printf("raises %d\\n", (int)raised);
         }
+        // field_id: every field of every table by its name, and a name no table has.
+        mrb_value name_key = mrb_symbol_value(mrb_intern_lit(M, "name"));
+        for (unsigned n = 0; n < lcf_rom_node_count; ++n) {
+          mrb_value t = mrb_fixnum_value(-(mrb_int)n - 1);
+          for (unsigned p = lcf_rom_node_first[n]; p < lcf_rom_node_first[n + 1]; ++p) {
+            uint16_t k = lcf_rom_pairs[2 * p], v = lcf_rom_pairs[2 * p + 1];
+            if (!(k & 0x8000) || (v & 0xf000) != 0x8000) continue;
+            mrb_value nm = lcf_rom::get(M, mrb_fixnum_value(-(mrb_int)(v & 0xfff) - 1), name_key);
+            if (!mrb_symbol_p(nm)) continue;
+            mrb_value id = lcf_rom::field_id(M, t, mrb_symbol(nm));
+            std::printf("field %u %s %ld\\n", n, mrb_sym_name(M, mrb_symbol(nm)), mrb_nil_p(id) ? -1L : (long)mrb_integer(id));
+          }
+          if (!mrb_nil_p(lcf_rom::field_id(M, t, mrb_intern_lit(M, "zz_none")))) std::printf("field %u found zz_none\\n", n);
+        }
         mrb_close(M);
         return 0;
       }
@@ -473,6 +506,20 @@ Dir.mktmpdir('lcf-schema-rom') do |dir|
                   lines.include?("absent 1 1 1 1 1\n"))
       suite.check('a value that is no handle raises (0, one past the last node, a String)',
                   lines.count("raises 1\n") == 3)
+      want_fields = []
+      rom.node_count.times do |n|
+        (rom.first[n]...rom.first[n + 1]).each do |p|
+          k = rom.pairs[2 * p]
+          v = rom.pairs[2 * p + 1]
+          next if k.is_a?(Symbol) || v.is_a?(Symbol) || (v & 0xf000) != 0x8000
+
+          name = rom.get(-(v & 0xfff) - 1, :name)
+          want_fields << "field #{n} #{name} #{rom.field_id(-n - 1, name) || -1}\n" if name.is_a?(Symbol)
+        end
+      end
+      got_fields = lines.grep(/\Afield /)
+      suite.check("LCF.rom_field_id finds each table's fields by name as the Ruby reading does (#{want_fields.size})",
+                  got_fields == want_fields && want_fields.size > 800)
     end
   end
 
@@ -484,11 +531,11 @@ Dir.mktmpdir('lcf-schema-rom') do |dir|
     'LCF.read_section' => nil, 'LCF.to_rb' => nil, 'LCF.int16_format' => nil, 'LCF.sget' => nil, 'LCF.skeys' => nil,
     'LCF.elements_of' => nil,
     'LCF::Array1D#initialize' => nil, 'LCF::Array1D#[]' => nil, 'LCF::Array1D#int16_values' => nil,
-    'LCF::Array1D#[]=' => nil, 'LCF::Array1D#field?' => nil, 'LCF::Array1D#sym2idx' => nil,
+    'LCF::Array1D#[]=' => nil, 'LCF::Array1D#field?' => nil, 'LCF::Array1D#field_id' => nil,
     'LCF::Array1D#buf_value' => nil, 'LCF::Array2D#row_record' => nil,
     'LCF::Array2D#initialize' => nil, 'LCF::Array2D#[]' => nil, 'LCF::Array2D#[]=' => nil,
     'LCF::Array2D#peek' => nil, 'LCF::Array2D#same_schema?' => nil, 'LCF::Array1D.blank_record' => nil, 'LCF::Array2D.blank_table' => nil,
-    'LCF::Array2D.lazy_section' => nil,
+    'LCF::Array2D.lazy_section' => nil, 'LCF::Array2D#sparse_record' => nil,
     'LCF::File#initialize' => nil, 'LCF::File#read_bytes' => nil, 'LCF::File#schema' => nil, 'LCF::File#build_root' => nil,
     'LCF::File#to_lcf' => nil,
     'LCF::Database#schema' => nil, 'LCF::MapTree#schema' => nil, 'LCF::MapUnit#schema' => nil,
@@ -502,7 +549,7 @@ Dir.mktmpdir('lcf-schema-rom') do |dir|
   world = closed_world_mrblib_srcs(ROOT_DIR, core_gems: nil)
   engine = world.select { |p| p.include?('/mruby-rpg2k/') || p.include?('/mruby-lcf/') || p.include?('/mruby-rgss/') }
   table_consts = rom_consts.reject { |_, v| v.is_a?(Integer) && v >= 0 }.keys.map(&:to_s).to_set
-  method_names = %w[schema elements_of sget skeys rom_get rom_keys].to_set
+  method_names = %w[schema elements_of sget skeys rom_get rom_keys rom_field_id].to_set
   violations = []
   seen = {}
   engine.each do |path|
@@ -601,17 +648,18 @@ suite.finish!
 # LCF.skeys 1d6cf657876a6c81
 # LCF.elements_of dd92622942b68777
 # LCF::Array1D#initialize 1636735024f078b2
-# LCF::Array1D#[] c81447e096cdaf1e
+# LCF::Array1D#[] ee278ec0054e6529
 # LCF::Array1D#int16_values edc5eaa0a1f9971f
-# LCF::Array1D#[]= 78a375738088a7ee
+# LCF::Array1D#[]= 1e7debf1788ea944
 # LCF::Array1D#buf_value c4c634d33cd7c146
 # LCF::Array2D#row_record 42c16cf46c89be30
-# LCF::Array1D#field? b6c72477f79534c7
-# LCF::Array1D#sym2idx 846fdfdfb6e4edbb
+# LCF::Array1D#field? 48a8123efe88b51f
+# LCF::Array1D#field_id 2ad15d8e301471f3
 # LCF::Array2D#initialize 9c662470d804af37
-# LCF::Array2D#[] b2aeca8c284de986
-# LCF::Array2D#[]= 8f62693a42874353
-# LCF::Array2D#peek b52069721435b29b
+# LCF::Array2D#[] 745a956d401ef095
+# LCF::Array2D#[]= d8e733f419622394
+# LCF::Array2D#peek b3746bfb4f6b298a
+# LCF::Array2D#sparse_record f72e379ec537b024
 # LCF::Array2D#same_schema? 46dfcbb99268bcd5
 # LCF::Array1D.blank_record 67a22e0df0d5c2c1
 # LCF::Array2D.blank_table b85106192df023c6

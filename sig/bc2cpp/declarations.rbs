@@ -2,6 +2,7 @@
 # bc2cpp-native: base_lcf
 module LCF
   def cp932_to_utf8: (String) -> String
+  def rom_field_id: (untyped, (Symbol | String)) -> untyped
   def rom_get: (untyped, untyped) -> untyped
   def rom_keys: (untyped) -> untyped
   def utf8_to_cp932: (String) -> String
@@ -21,6 +22,7 @@ module LCF
   def self.mapped_file: (String) -> String?
   def self.pack_double: (Numeric) -> String
   def self.pack_int32: (Array) -> String
+  def self.rom_field_id: (untyped, (Symbol | String)) -> untyped
   def self.rom_get: (untyped, untyped) -> untyped
   def self.rom_keys: (untyped) -> untyped
   def self.row_end: (String, Numeric) -> Integer
@@ -99,6 +101,7 @@ class LCF::Array2D
   def []: (untyped) -> untyped
   def []=: (untyped, untyped) -> untyped
   def each_peek: () -> untyped
+  def expand: () -> untyped
   def index_rows: (untyped, untyped) -> untyped
   def index_rows_to: (untyped, untyped) -> untyped
   def index_section: (untyped) -> untyped
@@ -112,9 +115,27 @@ class LCF::Array2D
   def row_record: (untyped) -> untyped
   def row_span: (untyped) -> untyped
   def same_schema?: (untyped) -> untyped
+  def sparse_file_index: (untyped, untyped, untyped, untyped) -> untyped
+  def sparse_index: (untyped, untyped, untyped) -> untyped
+  def sparse_record: (untyped, untyped) -> untyped
+  def sparse_row: (untyped, untyped, untyped) -> untyped
   def trim_presized: (untyped) -> untyped
   def self.blank_table: (untyped) -> untyped
   def self.lazy_section: (untyped, untyped) -> untyped
+end
+# bc2cpp-native: base_lcf
+class LCF::Array2D::RowIndex
+  def src: () -> untyped
+  def count: () -> untyped
+  def last_id: () -> untyped
+  def chunks: (untyped) -> untyped
+  def chunks_at: (untyped) -> untyped
+  def first: () -> untyped
+  def initialize: (untyped, untyped, untyped, untyped) -> untyped
+  def keep: (untyped, untyped) -> untyped
+  def kept: (untyped) -> untyped
+  def row_end: (untyped) -> untyped
+  def row_id: (untyped) -> untyped
 end
 # bc2cpp-native: base_lcf
 class LCF::Database < LCF::File
@@ -7800,7 +7821,7 @@ end
 class LCF::Array1D
   # The third argument is the open file of a lazy record (LAZY_CHUNKS, LCF::File#lazy_io).
   def initialize: (untyped, Hash | Integer, ?File?) -> untyped
-  def sym2idx: () -> untyped
+  def field_id: (Symbol) -> Integer?
   def to_lcf: () -> untyped
   %a{bc2cpp:hint}
   def int16_values: (untyped) -> Array

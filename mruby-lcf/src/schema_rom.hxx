@@ -34,6 +34,7 @@ extern const char lcf_rom_pool[];
 #define LCF_ROM_WORD_SYM(w) static_cast<mrb_sym>(w)
 #define LCF_ROM_SYM_WORD(s) ((s) < 0x8000 ? static_cast<uint16_t>(s) : 0)
 #define LCF_ROM_LEAVES_SYM(M) MRB_SYM(__lcf_rom_leaves)
+#define LCF_ROM_NAME_SYM(M) MRB_SYM(name)
 #endif
 
 namespace lcf_rom {
@@ -151,6 +152,38 @@ inline mrb_value get(mrb_state* M, mrb_value h, mrb_value key) {
     }
   }
   return mrb_nil_value();
+}
+
+// Array1D#field_id over ROM table `t`: the chunk id of the field named
+// `name`, the last one when two share it (as a Hash built in key order
+// keeps), or nil. A field's :name is its first key, so this reads about one
+// pair a field and needs no lookup table on the heap.
+inline mrb_value field_id(mrb_state* M, mrb_value t, mrb_sym name) {
+  const unsigned n = node_of(M, t);
+  const uint16_t want = LCF_ROM_SYM_WORD(name);
+  const uint16_t name_key = LCF_ROM_SYM_WORD(LCF_ROM_NAME_SYM(M));
+  mrb_value found = mrb_nil_value();
+  if (want == 0 || name_key == 0) {
+    return found;
+  }
+  for (unsigned p = lcf_rom_node_first[n]; p < lcf_rom_node_first[n + 1]; ++p) {
+    const uint16_t k = lcf_rom_pairs[2 * p];
+    const uint16_t v = lcf_rom_pairs[2 * p + 1];
+    if (!(k & 0x8000) || (v & 0xf000) != 0x8000) {
+      continue;  // a field is an Integer key whose value is a node (tag 0)
+    }
+    const unsigned f = v & 0xfff;
+    for (unsigned q = lcf_rom_node_first[f]; q < lcf_rom_node_first[f + 1];
+         ++q) {
+      if (lcf_rom_pairs[2 * q] == name_key) {
+        if (lcf_rom_pairs[2 * q + 1] == want) {
+          found = mrb_fixnum_value(k & 0x7fff);
+        }
+        break;
+      }
+    }
+  }
+  return found;
 }
 
 // Hash#keys of node `h`: a new Array, in insertion (source) order.
