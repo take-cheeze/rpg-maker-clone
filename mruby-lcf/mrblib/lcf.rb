@@ -218,9 +218,11 @@ module LCF
       pcount = ber_at d, pos
       pos = ber_next d, pos
       params = []
-      (0...pcount).each do
+      k = 0
+      while k < pcount
         params.push ber_at(d, pos)
         pos = ber_next d, pos
+        k += 1
       end
       cmds.push EventCommand.new(code, indent, str, params)
     end
@@ -1151,13 +1153,14 @@ module LCF
     # the offset of the chunk's length (Array1D#initialize): only each row's
     # file offset is kept, and #[] reads the row from the file.
     def initialize s, schema, at = nil
-      @data = []
       @schema = schema
-      return index_rows(s, at) if at
-      if s.is_a? String
+      if s.is_a?(String) && !at
+        # LOOP_ARENA: a table read from bytes sizes its own row array (#read_rows), so none is made here to drop.
         read_rows s
         return
       end
+      @data = []
+      return index_rows(s, at) if at
 
       # An empty string builds an empty, writable table from scratch (populate
       # via #[]= then #to_lcf); a real chunk starts with a BER entry count.
@@ -1171,10 +1174,13 @@ module LCF
       # captured now; #[] and #each decode it into an Array1D lazily, on first
       # actual access, and keep the result (the same in-place-replace trick
       # Array1D#[] uses for its own nested chunks).
-      (0...LCF.read_ber(s)).each do
+      count = LCF.read_ber(s)
+      k = 0
+      while k < count
         idx = LCF.read_ber s
         raise "row id #{idx} out of range" if idx < 0 || idx > MAX_CHUNK_ID
         @data[idx] = read_row_bytes(s)
+        k += 1
       end
     end
 
@@ -1302,21 +1308,27 @@ module LCF
     # each row's chunks as #read_row_slice does. LAZY_RECORD: a row is kept as its offset in s (@buf), and #row_bytes
     # slices it out when it is read.
     def read_rows s
-      return if s.empty?
+      if s.empty?
+        @data = []
+        return
+      end
 
       pos = LCF.ber_next s, 0
       count = LCF.ber_at(s, 0)
       @buf = sparse_index(s, pos, count) || s
+      sized = !@buf.is_a?(RowIndex) && presize(count, s.size - pos)
+      @data = [] unless sized
       return if @buf.is_a?(RowIndex)
 
-      sized = presize count, s.size - pos
-      (0...count).each do
+      k = 0
+      while k < count
         idx = LCF.ber_at s, pos
         pos = LCF.ber_next s, pos
         raise "row id #{idx} out of range" if idx < 0 || idx > MAX_CHUNK_ID
 
         @data[idx] = pos
         pos = LCF.row_end s, pos
+        k += 1
       end
       trim_presized count if sized
     end
@@ -1346,7 +1358,9 @@ module LCF
       io.seek start
       count = LCF.read_ber(io)
       sized = presize count, stop - io.pos
-      (0...count).each do
+      k = 0
+      while k < count
+        k += 1
         idx = LCF.read_ber io
         raise "row id #{idx} out of range" if idx < 0 || idx > MAX_CHUNK_ID
         @data[idx] = io.pos
@@ -1474,7 +1488,7 @@ module LCF
     # Array.new rounds up the same way, Array#* allocates the exact length. A row takes at least two bytes (its id and
     # a 0 terminator), so a count past room/2 is malformed and not trusted.
     def presize count, room
-      return false unless @data.empty? && count > 0 && count <= room / 2
+      return false unless count > 0 && count <= room / 2
 
       @data = [nil] * (count + 1)
       true
