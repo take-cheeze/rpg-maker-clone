@@ -2605,8 +2605,16 @@ class RPG2k
         3
       end
 
+      # PAGE_ROUTE: the route is decoded from the page's bytes on each read, as page[:move_route] would decode it
+      # (LCF.to_rb with the page schema's field), so the kept page record (PAGE_CACHE) does not hold the decoded route,
+      # and the Hashes both records cache decodes in, for as long as the event lives. Only #build_event_at and
+      # #carry_event_state read it; a MoveRoute keeps the command list it needs.
+      PAGE_MOVE_ROUTE_FIELD = 41 # LCF::Schema::MAP_EVENT_PAGE's move_route
       def page_move_route(page)
-        page[:move_route]
+        return page[:move_route] unless page.is_a?(LCF::Array1D)
+
+        raw = page.raw_chunk(PAGE_MOVE_ROUTE_FIELD)
+        raw && LCF.to_rb(raw, LCF.sget(LCF.elements_of(page.schema), PAGE_MOVE_ROUTE_FIELD))
       rescue StandardError => e
         $stderr.puts page_field_note(:move_route, nil, e)
         nil
