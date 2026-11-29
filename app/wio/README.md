@@ -27,9 +27,9 @@ WIO_UNIALGO_LIB_DIR=<uni-algo lib dir> \
 
 ## Display backend
 
-The Wio build draws through its own compositor (`mruby-rgss/src/gfx_own.cxx`), not LVGL: the pixels LVGL drew, in
-about 77 KB less internal flash, with no allocation while drawing. Sprite zoom, rotation and add/subtract blending are
-drawn unscaled and normal, with one `[RGSS] gfx:` line.
+The Wio build draws through its own compositor (`mruby-rgss/src/gfx_own.cxx`), not LVGL: the pixels LVGL drew, zoom,
+rotation and add/subtract blending included, with no allocation while drawing. The first zoomed or rotated sprite takes
+a 2.5 KB row buffer, the first add/subtract one 1.25 KB.
 
 ## Classes in flash (ROM class graph)
 
