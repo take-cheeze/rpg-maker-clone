@@ -111,6 +111,7 @@ class LCF::Array2D
   def initialize: (untyped, untyped, ?untyped) -> untyped
   def load_lazy: () -> untyped
   def peek: (untyped) -> untyped
+  def peek_step: (untyped) -> untyped
   def presize: (untyped, untyped) -> untyped
   def read_row_slice: (untyped) -> untyped
   def read_rows: (untyped) -> untyped
@@ -120,6 +121,7 @@ class LCF::Array2D
   def same_schema?: (untyped) -> untyped
   def sparse_file_index: (untyped, untyped, untyped, untyped) -> untyped
   def sparse_index: (untyped, untyped, untyped) -> untyped
+  def sparse_peek_step: (untyped, untyped) -> untyped
   def sparse_record: (untyped, untyped) -> untyped
   def sparse_row: (untyped, untyped, untyped) -> untyped
   def trim_presized: (untyped) -> untyped
