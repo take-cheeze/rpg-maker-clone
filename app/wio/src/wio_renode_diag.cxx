@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "wio_game.h"
 #include "wio_game_rom.h"
 
 namespace {
@@ -41,6 +42,10 @@ void wio_diag_printf(const char* fmt, ...) {
   if (n > 0)
     wio_diag_write(buf,
                    static_cast<size_t>(n) < sizeof(buf) ? n : sizeof(buf) - 1);
+}
+
+void wio_log_write(const char* text, size_t len) {
+  wio_diag_write(text, len);
 }
 
 size_t wio_diag_length() {

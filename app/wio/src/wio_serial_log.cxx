@@ -5,7 +5,12 @@
 
 #include <Arduino.h>
 
-#include <cerrno>
+#include "wio_game.h"
+#include "wio_game_rom.h"
+
+void wio_log_write(const char* text, size_t len) {
+  Serial.write(reinterpret_cast<const uint8_t*>(text), len);
+}
 
 extern "C" {
 
@@ -13,12 +18,10 @@ extern "C" {
 // bytes; this one is linked first.
 int __wrap__write(int fd, const char* buf, int len) {
   if (fd == 1 || fd == 2) {
-    Serial.write(reinterpret_cast<const uint8_t*>(buf),
-                 static_cast<size_t>(len));
+    wio_log_write(buf, static_cast<size_t>(len));
     return len;
   }
-  errno = EBADF;
-  return -1;
+  return wio_game_file_write(fd, buf, len);
 }
 
 }  // extern "C"

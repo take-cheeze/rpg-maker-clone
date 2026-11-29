@@ -109,6 +109,14 @@ no room in RAM; the first boot copies the database (1.3 MB for Nepheshel) before
 the game's LCF files, so rebuild it whenever the game changes. Japanese text needs the kanji font: copy the build's
 `build-wio/wio/mrbgems/mruby-rgss/gothic.bin` to `/rpg2k/gothic.bin`.
 
+## Saves
+
+A card game saves to the card, next to the game: `/rpg2k/Save01.lsd` and so on, the same files RPG_RT and the desktop
+build read and write. A save is written to `SaveNN.lsd.tmp` and then renamed over `SaveNN.lsd`, the old file kept as
+`SaveNN.lsd.bak` until the rename is done, so cutting the power mid-save leaves the old save or the new one, never a
+broken file (the next read of that slot puts the right one back). The board has no clock, so a save's date shows as
+2000-01-01. A game from the QSPI image cannot save.
+
 ## Controls
 
 | Wio Terminal | RGSS key | In the game |
@@ -142,15 +150,10 @@ the LCD, to check the buttons.
      byte-order mix-up);
    - buttons: each row of the table above;
    - title, then New Game reaches the first map;
-   - frame rate: the log's frames-per-second line near 60 on the title and a map.
-
-## Saves
-
-A card game saves to the card, next to the game: `/rpg2k/Save01.lsd` and so on, the same files RPG_RT and the desktop
-build read and write. A save is written to `SaveNN.lsd.tmp` and then renamed over `SaveNN.lsd`, the old file kept as
-`SaveNN.lsd.bak` until the rename is done, so cutting the power mid-save leaves the old save or the new one, never a
-broken file (the next read of that slot puts the right one back). The board has no clock, so a save's date shows as
-2000-01-01. A game from the QSPI image cannot save.
+   - frame rate: the log's frames-per-second line near 60 on the title and a map;
+   - saving (where the game allows it): save in the menu (`[Wio] SD: saved SaveNN.lsd`), press reset, Continue
+     lists the slot, and loading it puts the party back where it was. The card's `SaveNN.lsd` loads in the desktop
+     build too.
 
 ## Renode: `wio_sim`
 

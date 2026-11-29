@@ -53,6 +53,10 @@ const char* wio_game_last_scene();
 // A [Wio] line on stderr (the serial port, or Renode's log), formatted on the
 // stack: safe when the heap is exhausted.
 void wio_logf(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+// Where the log goes, defined by each firmware: the serial port
+// (wio_serial_log.cxx) or Renode's log window (wio_renode_diag.cxx). Not
+// write(2): that reaches the card's file writes too.
+void wio_log_write(const char* text, size_t len);
 
 // Defined by each firmware: operator new found no room even after a full GC.
 [[noreturn]] void wio_game_out_of_memory(size_t bytes);

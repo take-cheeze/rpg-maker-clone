@@ -3,7 +3,6 @@
 #include "wio_game.h"
 
 #include <malloc.h>
-#include <unistd.h>
 
 #include <mruby.h>
 #include <mruby/array.h>
@@ -75,9 +74,9 @@ void wio_logf(const char* fmt, ...) {
   const int n = std::vsnprintf(buf, sizeof(buf), fmt, ap);
   va_end(ap);
   if (n > 0)
-    write(2, buf,
-          static_cast<size_t>(n) < sizeof(buf) ? static_cast<size_t>(n)
-                                               : sizeof(buf) - 1);
+    wio_log_write(buf, static_cast<size_t>(n) < sizeof(buf)
+                           ? static_cast<size_t>(n)
+                           : sizeof(buf) - 1);
 }
 
 // The core's operator new returns nullptr when malloc fails, and the caller
