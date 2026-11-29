@@ -2181,7 +2181,20 @@ class RPG2k
         compact_set_winner(x, y, nil) unless @compact_live == 0
         k = tile_key(x, y)
         @event_tiles[k] = e
-        (@event_tiles_by_pos[k] ||= []) << e
+        add_tile_blocker(k, e)
+      end
+
+      # TILE_BLOCKERS: an @event_tiles_by_pos value is the one event on its tile, or an Array once a second one joins,
+      # so a tile with one event holds no Array (#blockers_at reads both).
+      def add_tile_blocker(k, e)
+        cur = @event_tiles_by_pos[k]
+        if cur.nil?
+          @event_tiles_by_pos[k] = e
+        elsif cur.is_a?(Array)
+          cur << e
+        else
+          @event_tiles_by_pos[k] = [cur, e]
+        end
       end
 
       # Undo #index_event_tile for event `e` at (x, y): drops it from the
@@ -2195,8 +2208,16 @@ class RPG2k
         @event_tiles.delete(k) if @event_tiles[k].equal?(e)
         list = @event_tiles_by_pos[k]
         return unless list
+        unless list.is_a?(Array)
+          @event_tiles_by_pos.delete(k) if list.equal?(e)
+          return
+        end
         list.delete_if { |o| o.equal?(e) }
-        @event_tiles_by_pos.delete(k) if list.empty?
+        if list.empty?
+          @event_tiles_by_pos.delete(k)
+        elsif list.size == 1
+          @event_tiles_by_pos[k] = list[0]
+        end
       end
 
       # Every live event occupying (x, y), for collision -- unlike
@@ -2204,8 +2225,15 @@ class RPG2k
       # "which one event is here" queries), this answers "is *anything* here
       # that would block", so two events sharing a tile on different priority
       # types both get a say instead of one silently shadowing the other.
+      # A lone event comes back in one reused Array (TILE_BLOCKERS): every caller only scans it at once.
       def blockers_at(x, y)
-        @event_tiles_by_pos[tile_key(x, y)] || NO_BLOCKERS
+        v = @event_tiles_by_pos[tile_key(x, y)]
+        return NO_BLOCKERS unless v
+        return v if v.is_a?(Array)
+
+        one = (@one_blocker ||= [nil])
+        one[0] = v
+        one
       end
 
       # COMPACT_EVENTS: an event whose page never moves, animates or runs on its own (a STATIONARY move type, an
@@ -2534,7 +2562,7 @@ class RPG2k
         evs.insert(i, e)
         k = tile_key(x, y)
         @event_tiles[k] = e if f & CF_WINNER != 0
-        (@event_tiles_by_pos[k] ||= []) << e
+        add_tile_blocker(k, e)
         e
       end
 

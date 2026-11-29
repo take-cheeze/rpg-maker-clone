@@ -8075,10 +8075,9 @@ end
 class RPG2k
   module Scene
     class Map
-      # `@event_tiles_by_pos[[x, y]] || NO_BLOCKERS`: @event_tiles_by_pos is only ever `{}` (three writers),
-      # its values only come from `(@event_tiles_by_pos[[x, y]] ||= []) << e` (#index_event_tile; the other
-      # access deletes), and NO_BLOCKERS is `[].freeze`. Never nil. Element left untyped.
-      # Runtime-checked: a Hash read joined with `||`.
+      # Every return is an Array: NO_BLOCKERS (`[].freeze`), an @event_tiles_by_pos value that is an Array, or the
+      # reused one-element @one_blocker (TILE_BLOCKERS). Never nil. Element left untyped.
+      # Runtime-checked: a method return.
       %a{bc2cpp:hint}
       def blockers_at: (untyped x, untyped y) -> Array
       # The one writer is `@common = Game::CommonEvent.load(@db)` (#initialize's transition block), whose return
