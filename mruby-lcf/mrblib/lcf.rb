@@ -1086,6 +1086,101 @@ module LCF
   end
 
   class Array2D
+    # SPARSE_ROWS: the rows of a table whose row ids ascend in file order, in memory (a String, Array2D#read_rows) or
+    # in a file (Array2D#index_rows_to). It keeps the id and offset of every STEP-th row and the rows #[] decoded, by
+    # id, where the full table holds a word for every id. An offset is that of a row's id.
+    class RowIndex
+      STEP = 16
+
+      def initialize src, marks, count, last_id
+        @src = src
+        @marks = marks
+        @count = count
+        @last_id = last_id
+        @kept = nil
+      end
+
+      attr_reader :src, :count, :last_id
+
+      # The offset of the first row.
+      def first; @marks[1] end
+
+      # The id of the row at +pos+.
+      def row_id pos
+        src = @src
+        return LCF.ber_at(src, pos) if src.is_a?(String)
+
+        src.seek pos
+        LCF.read_ber src
+      end
+
+      # The offset of the chunks of the row at +pos+.
+      def chunks pos
+        src = @src
+        return LCF.ber_next(src, pos) if src.is_a?(String)
+
+        src.seek pos
+        LCF.read_ber src
+        src.pos
+      end
+
+      # The offset just past the row whose chunks start at +at+ (Array2D#row_span's walk).
+      def row_end at
+        src = @src
+        return LCF.row_end(src, at) if src.is_a?(String)
+
+        src.seek at
+        size = src.size
+        until src.eof?
+          id = LCF.read_ber src
+          break if id == 0
+
+          n = LCF.read_ber src
+          raise "truncated chunk #{id}: #{n} bytes declared" if n < 0 || src.pos + n > size
+
+          src.seek(src.pos + n)
+        end
+        src.pos
+      end
+
+      # The offset of the chunks of row +id+, or nil for an id the table does not have.
+      def chunks_at id
+        marks = @marks
+        return nil unless id.is_a?(Integer) && id >= marks[0] && id <= @last_id
+
+        lo = 0
+        hi = marks.size / 2 - 1
+        while lo < hi
+          mid = (lo + hi + 1) / 2
+          if marks[2 * mid] <= id
+            lo = mid
+          else
+            hi = mid - 1
+          end
+        end
+        pos = marks[2 * lo + 1]
+        # Ids ascend and +id+ is at most the last one, so the walk meets it or passes it.
+        rid = row_id(pos)
+        while rid < id
+          pos = row_end(chunks(pos))
+          rid = row_id(pos)
+        end
+        rid == id ? chunks(pos) : nil
+      end
+
+      def kept id
+        kept = @kept
+        kept ? kept[id] : nil
+      end
+
+      # Keeps +row+ as row +id+; true once the kept rows take more than the full table's words would.
+      def keep id, row
+        kept = (@kept ||= {})
+        kept[id] = row
+        kept.size * 4 > @last_id
+      end
+    end
+
     # An empty, writable table over +elements+ (a schema constant), to fill through #[]= and #to_lcf.
     def self.blank_table elements
       Array2D.new '', { elements: elements }
@@ -1134,6 +1229,9 @@ module LCF
     # Decode (and cache) row +idx+ on first access; a row never read stays a
     # raw byte span forever. nil for an id the table never had.
     def [] idx
+      index = @buf
+      return sparse_row(index, idx, true) if index.is_a?(RowIndex)
+
       entry = @data[idx]
       return entry unless entry.is_a?(String) || entry.is_a?(Integer)
       @data[idx] = row_record(entry)
@@ -1143,6 +1241,9 @@ module LCF
     # kept now either, so a scan of a few fields of every row does not leave the
     # whole table decoded.
     def peek idx
+      index = @buf
+      return sparse_row(index, idx, false) if index.is_a?(RowIndex)
+
       entry = @data[idx]
       return entry unless entry.is_a?(String) || entry.is_a?(Integer)
       row_record(entry)
@@ -1151,6 +1252,20 @@ module LCF
     # PEEK_ROWS: #each through #peek. A `while`, not a block: a blockless loop gives each row's peek garbage back
     # to the GC arena every turn (bc2cpp's LOOP_ARENA), where the block kept every row read until the scan ended.
     def each_peek
+      index = @buf
+      if index.is_a?(RowIndex)
+        pos = index.first
+        i = 0
+        n = index.count
+        while i < n
+          id = index.row_id(pos)
+          at = index.chunks(pos)
+          pos = index.row_end(at)
+          yield id, (index.kept(id) || sparse_record(index, at))
+          i += 1
+        end
+        return
+      end
       i = 0
       n = @data.size
       while i < n
@@ -1166,6 +1281,7 @@ module LCF
     # table's schema, so every stored entry is nil, bytes or an Array1D over its
     # own elements and `self[i]` has a schema the compiler can rely on.
     def []= idx, entry
+      expand
       unless entry.nil? || entry.is_a?(String) || (entry.is_a?(Array1D) && same_schema?(entry.schema))
         raise ArgumentError, 'an Array2D entry is nil, bytes or an Array1D' unless entry.is_a?(Array1D)
 
@@ -1181,6 +1297,7 @@ module LCF
     # still pays for every row it actually visits, just no longer for the
     # ones it doesn't.
     def each
+      expand
       @data.size.times do |i|
         v = self[i]
         yield i, v unless v.nil?
@@ -1193,6 +1310,7 @@ module LCF
     # entry's own Array1D#to_lcf (which supplies its trailing terminator). The
     # inverse of the reader; an unedited table reproduces its original bytes.
     def to_lcf
+      expand
       ids = []
       @data.each_with_index { |v, i| ids.push(i) unless v.nil? }
       out = LCF.write_ber(ids.size)
@@ -1215,6 +1333,7 @@ module LCF
     def load_lazy
       return unless @io
 
+      expand
       @data.each_with_index do |v, i|
         if v.is_a?(Integer)
           @data[i] = row_bytes(v)
@@ -1233,9 +1352,11 @@ module LCF
     def read_rows s
       return if s.empty?
 
-      @buf = s
       pos = LCF.ber_next s, 0
       count = LCF.ber_at(s, 0)
+      @buf = sparse_index(s, pos, count) || s
+      return if @buf.is_a?(RowIndex)
+
       sized = presize count, s.size - pos
       (0...count).each do
         idx = LCF.ber_at s, pos
@@ -1262,7 +1383,15 @@ module LCF
 
     # The rows of a table that starts at +io+'s position and ends by +stop+.
     def index_rows_to io, stop
+      start = io.pos
       scratch = String.new
+      count = LCF.read_ber(io)
+      index = sparse_file_index(io, count, stop, scratch)
+      if index
+        @buf = index
+        return
+      end
+      io.seek start
       count = LCF.read_ber(io)
       sized = presize count, stop - io.pos
       (0...count).each do
@@ -1282,6 +1411,110 @@ module LCF
         end
       end
       trim_presized count if sized
+    end
+
+    # SPARSE_ROWS: the RowIndex of the +count+ rows from +pos+ in +s+, or nil when their ids do not ascend or there are
+    # too few to gain from one (the full table then reads them again, with its checks).
+    def sparse_index s, pos, count
+      step = RowIndex::STEP
+      return nil if count <= 2 * step || count > (s.size - pos) / 2
+
+      marks = [nil] * (2 * ((count + step - 1) / step))
+      last = -1
+      i = 0
+      while i < count
+        id = LCF.ber_at(s, pos)
+        return nil unless id > last && id <= MAX_CHUNK_ID
+
+        if i % step == 0
+          marks[2 * (i / step)] = id
+          marks[2 * (i / step) + 1] = pos
+        end
+        last = id
+        pos = LCF.row_end(s, LCF.ber_next(s, pos))
+        i += 1
+      end
+      RowIndex.new(s, marks, count, last)
+    end
+
+    # SPARSE_ROWS: #sparse_index over the file +io+, read as #index_rows_to reads it; +io+ is left after the table
+    # when it gives one.
+    def sparse_file_index io, count, stop, scratch
+      step = RowIndex::STEP
+      return nil if count <= 2 * step || count > (stop - io.pos) / 2
+
+      marks = [nil] * (2 * ((count + step - 1) / step))
+      last = -1
+      i = 0
+      while i < count
+        pos = io.pos
+        id = LCF.read_ber io
+        return nil unless id > last && id <= MAX_CHUNK_ID
+
+        if i % step == 0
+          marks[2 * (i / step)] = id
+          marks[2 * (i / step) + 1] = pos
+        end
+        last = id
+        until io.eof?
+          cid = LCF.read_ber io
+          break if cid == 0
+
+          n = LCF.read_ber io
+          raise "truncated chunk #{cid}: #{n} bytes declared" if n < 0 || io.pos + n > stop
+          if n > 256
+            io.seek(io.pos + n)
+          elsif n > 0
+            io.read(n, scratch)
+          end
+        end
+        i += 1
+      end
+      RowIndex.new(io, marks, count, last)
+    end
+
+    # SPARSE_ROWS: row +idx+ of a RowIndex table, kept when +keep+; a table that keeps most of its rows turns into
+    # the full one.
+    def sparse_row index, idx, keep
+      row = index.kept(idx)
+      return row if row
+
+      at = index.chunks_at(idx)
+      return nil unless at
+
+      row = sparse_record(index, at)
+      expand if keep && index.keep(idx, row)
+      row
+    end
+
+    # The record of the row whose chunks start at +at+, as #row_record reads an entry.
+    def sparse_record index, at
+      src = index.src
+      return row_record(at) unless src.is_a?(String)
+
+      Array1D.new(src.byteslice(at, LCF.row_end(src, at) - at), @schema)
+    end
+
+    # SPARSE_ROWS: the full table of a RowIndex one (a row's offset, or the row #[] kept), for the methods that
+    # write or walk it all.
+    def expand
+      index = @buf
+      return unless index.is_a?(RowIndex)
+
+      data = [nil] * (index.last_id + 1)
+      pos = index.first
+      i = 0
+      n = index.count
+      while i < n
+        id = index.row_id(pos)
+        at = index.chunks(pos)
+        data[id] = index.kept(id) || at
+        pos = index.row_end(at)
+        i += 1
+      end
+      @data = data
+      src = index.src
+      @buf = src.is_a?(String) ? src : nil
     end
 
     # EXACT_ROWS: a table's row ids run 1..count, so its row array is made that long at once. Grown a store at a time

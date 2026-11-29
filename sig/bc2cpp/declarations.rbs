@@ -101,6 +101,7 @@ class LCF::Array2D
   def []: (untyped) -> untyped
   def []=: (untyped, untyped) -> untyped
   def each_peek: () -> untyped
+  def expand: () -> untyped
   def index_rows: (untyped, untyped) -> untyped
   def index_rows_to: (untyped, untyped) -> untyped
   def index_section: (untyped) -> untyped
@@ -114,9 +115,27 @@ class LCF::Array2D
   def row_record: (untyped) -> untyped
   def row_span: (untyped) -> untyped
   def same_schema?: (untyped) -> untyped
+  def sparse_file_index: (untyped, untyped, untyped, untyped) -> untyped
+  def sparse_index: (untyped, untyped, untyped) -> untyped
+  def sparse_record: (untyped, untyped) -> untyped
+  def sparse_row: (untyped, untyped, untyped) -> untyped
   def trim_presized: (untyped) -> untyped
   def self.blank_table: (untyped) -> untyped
   def self.lazy_section: (untyped, untyped) -> untyped
+end
+# bc2cpp-native: base_lcf
+class LCF::Array2D::RowIndex
+  def src: () -> untyped
+  def count: () -> untyped
+  def last_id: () -> untyped
+  def chunks: (untyped) -> untyped
+  def chunks_at: (untyped) -> untyped
+  def first: () -> untyped
+  def initialize: (untyped, untyped, untyped, untyped) -> untyped
+  def keep: (untyped, untyped) -> untyped
+  def kept: (untyped) -> untyped
+  def row_end: (untyped) -> untyped
+  def row_id: (untyped) -> untyped
 end
 # bc2cpp-native: base_lcf
 class LCF::Database < LCF::File

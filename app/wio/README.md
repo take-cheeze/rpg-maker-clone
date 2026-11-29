@@ -88,6 +88,7 @@ nothing. `WIO_DEBUG_SCENES=1` at build time keeps them.
 The engine is compiled from a rewritten copy of its mrblib (`scripts/wio/world_strip.rb`): by default, helpers with
 one caller are folded into it. `WIO_WORLD_STRIP=0` compiles the source as it is, and a list such as
 `WIO_WORLD_STRIP=inline,debug` picks the passes. `debug` also removes the `[RPG2k]` error lines from the stderr log.
+The build stops, naming the file and line, when the rewritten engine still calls a helper a pass removed.
 
 ## Game data on the microSD card
 

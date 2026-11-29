@@ -3,8 +3,8 @@
 
 # Runs every WIO_WORLD_STRIP pass (scripts/wio/world_strip.rb), in its chain order, over every engine mrblib file,
 # whether or not the build enables it: each script raises when a pattern no longer matches its source, and only a wio
-# build runs them otherwise. Each rewritten file must also still parse, and no file may still call a stripped RGSS
-# probe.
+# build runs them otherwise. Each rewritten file must also still parse, and the wio world stripped by each pass that
+# deletes methods must not reference one (DELETED_REFS, deleted_refs.rb).
 
 require 'prism'
 require 'set'
@@ -12,15 +12,15 @@ require 'tmpdir'
 require 'open3'
 require 'rbconfig'
 require 'fileutils'
-require_relative 'strip_rgss_probes'
 require_relative 'world_strip'
+require File.join(WioWorldStrip::ROOT, 'tools/bc2cpp/compiled_gems')
 
 ROOT = WioWorldStrip::ROOT
 GEMS = WioWorldStrip::PASSES.values.flat_map { |_, gems, _| gems }.uniq
 
 failures = []
 files = 0
-outputs = []
+deleting = Set.new
 Dir.mktmpdir do |tmp|
   GEMS.each do |gem|
     Dir[File.join(ROOT, gem, 'mrblib', '**', '*.rb')].sort.each do |src|
@@ -29,6 +29,7 @@ Dir.mktmpdir do |tmp|
       input = src
       WioWorldStrip.steps(rel, WioWorldStrip::PASSES.keys).each_with_index do |script, i|
         out = File.join(tmp, "#{i}", rel)
+        pass = WioWorldStrip::PASSES.find { |_, (name, *)| name == File.basename(script) }.first
         FileUtils.mkdir_p(File.dirname(out))
         _o, err, status = Open3.capture3(RbConfig.ruby, script, input, out)
         unless status.success?
@@ -40,22 +41,34 @@ Dir.mktmpdir do |tmp|
           failures << "#{rel}: #{File.basename(script)} output does not parse: #{errors.first.message}"
           break
         end
+        deleting << pass unless (WioWorldStrip.defs([input]) - WioWorldStrip.defs([out])).empty?
         input = out
       end
-      outputs << [rel, input]
     end
   end
 
-  outputs.each do |rel, path|
-    WioRgssProbes.calls_to(Prism.parse_file(path).value, WioRgssProbes::NAMES).each do |call|
-      failures << "#{rel}:#{call.location.start_line}: calls `#{call.name}`, which the wio build strips"
+  # Each deleting pass alone: the other passes only remove code, so a pass's own output holds the most references to
+  # what it deletes. The world is wio's, with every core gem bc2cpp can compile.
+  world = closed_world_mrblib_srcs(ROOT, core_gems: BC2CPP_CORE_MRBLIB_GEMS + BC2CPP_EXTERNAL_MRBLIB_GEMS,
+                                         tts: RgssTtsConfig.backend_possible?('wio'),
+                                         debug_tools: bc2cpp_debug_tools_kept?('wio'))
+  waived = Set.new
+  deleting.each do |pass|
+    mapped = WioWorldStrip.map(world, File.join(tmp, "world-#{pass}"), [pass])
+    refs, used = WioDeletedRefs.find(world.zip(mapped), WioWorldStrip.defs(world) - WioWorldStrip.defs(mapped),
+                                     root: ROOT)
+    failures.concat(refs.map { |r| "#{r} (#{pass} pass)" })
+    waived.merge(used)
+  end
+  WioDeletedRefs::RECEIVER_WAIVERS.each do |name, recvs|
+    recvs.each_key do |recv|
+      failures << "deleted_refs.rb: RECEIVER_WAIVERS #{name} / #{recv} matches no reference" unless waived.include?([name, recv])
     end
   end
 end
 
 # INLINE_AUDIT: strip_inline_helpers.rb copies each deleted method's body into its call site by hand, so check what
-# a copy can get wrong: a parameter of the deleted method left unbound in the copy, and a deleted method something
-# still names as a Symbol (&:name, send, respond_to?), which no call-site rewrite reaches.
+# a copy can get wrong: a parameter of the deleted method left unbound in the copy.
 load File.join(__dir__, 'strip_inline_helpers.rb')
 def bare_names(node, acc = Set.new)
   return acc unless node.is_a?(Prism::Node)
@@ -83,19 +96,6 @@ REWRITES.each do |rel, rw|
       next unless names.include?(param) && !called.call(param, sub[:old])
 
       failures << "#{rel}: the inlined #{callee} still names its parameter `#{param}`: #{sub[:old].strip}"
-    end
-  end
-end
-GEMS.each do |gem|
-  Dir[File.join(ROOT, gem, 'mrblib*', '**', '*.rb')].sort.each do |path|
-    File.foreach(path).with_index(1) do |line, no|
-      next if line.lstrip.start_with?('#')
-
-      deleted.each_key do |name|
-        next unless line.match?(/:#{Regexp.escape(name)}(?![\w?!])/)
-
-        failures << "#{path.delete_prefix("#{ROOT}/")}:#{no}: names #{name}, which strip_inline_helpers.rb deletes"
-      end
     end
   end
 end
