@@ -1,7 +1,8 @@
-// Renode-only Wio firmware that plays real game data: the same compiled engine
-// as env:wio, with the game read from the microSD card's game folder when the
-// card has one, else from the image game_rom.repl maps at game_rom_base()
-// (wio_game_rom.cxx), and a heap census line per phase in the diagnostic log.
+// Renode-only Wio firmware that plays real game data: env:wio's game loop
+// (wio_game.cxx), with the game read from the microSD card's game folder when
+// the card has one, else from the image game_rom.repl maps at game_rom_base()
+// (wio_game_rom.cxx), scripted keys, and a heap census line per phase in the
+// diagnostic log.
 // scripts/wio/renode_game.bash builds the image, boots this and checks how far
 // it got. The run's config below always comes from the image.
 //
@@ -47,7 +48,6 @@
 #include <mruby.h>
 #include <mruby/array.h>
 #include <mruby/class.h>
-#include <mruby/error.h>
 #include <mruby/gc.h>
 #include <mruby/rom_graph.h>
 #include <mruby/string.h>
@@ -57,23 +57,16 @@
 #include <cstdlib>
 #include <cstring>
 
-// The compiled entries catch C++ exceptions, which the wio build leaves out.
-#define BC2CPP_ENTRY_BY_NAME
-#include "bc2cpp_entry.hxx"
-#include "lcf_file_map.h"
-#include "rgss_rom_bitmaps.h"
 #include "rom_graph_ram_classes.h"
 #include "wio.hxx"
+#include "wio_game.h"
 #include "wio_game_rom.h"
 #include "wio_image_cache.h"
 #include "wio_qspi_xip.h"
 #include "wio_sbrk.h"
 #include "wio_sd.h"
 
-extern "C" void rpg_maker_init_shared_gems(mrb_state* mrb);
-extern "C" void rpg_maker_init_rpg2k_gem(mrb_state* mrb);
 extern "C" unsigned rgss_wio_mrb_state_size(void);
-extern "C" bool rgss_oom_gc(void);
 extern "C" char __end__;
 extern "C" char __StackTop;
 extern "C" void* _sbrk(ptrdiff_t);
@@ -129,16 +122,12 @@ void rom_graph_line(void*, const char* line) {
     __WFI();
 }
 
-// Live bytes of C++ allocations of kBigNew bytes or more: the bitmaps'
+// Live bytes of C++ allocations of kWioGameBigNew bytes or more: the bitmaps'
 // pixel buffers (std::vector) are all of them.
-constexpr size_t kBigNew = 4096;
 size_t g_big_new = 0;
 unsigned g_big_new_n = 0;
-// operator new's full GCs (rgss_oom_gc).
-unsigned long g_new_gcs = 0;
 
 mrb_state* g_mrb = nullptr;
-mrb_value g_game = mrb_nil_value();
 long g_frame = 0;
 long g_frames = 600;
 long g_every = 0;
@@ -362,11 +351,6 @@ void report_exc(const char* where) {
                   RSTRING_PTR(s));
 }
 
-void set_const(const char* name, mrb_value v) {
-  mrb_const_set(g_mrb, mrb_obj_value(g_mrb->object_class),
-                mrb_intern_cstr(g_mrb, name), v);
-}
-
 // The BC2CPP_HOST_KEYS taps of trace_host.cxx, from the config's keys=.
 void tap_keys() {
   RClass* input =
@@ -391,69 +375,27 @@ void tap_keys() {
 
 // A phase line whenever the scene changes.
 void track_scene() {
-  mrb_value name = bc2cpp_entry_RPG2k_current_scene_name(g_mrb, g_game);
-  if (g_mrb->exc) {
-    g_mrb->exc = nullptr;
-    return;
-  }
-  name = mrb_obj_as_string(g_mrb, name);
-  const char* s = RSTRING_PTR(name);
-  const size_t n = RSTRING_LEN(name);
-  if (n < sizeof(g_scene) &&
-      (std::strlen(g_scene) != n || std::strncmp(g_scene, s, n) != 0)) {
-    std::memcpy(g_scene, s, n);
-    g_scene[n] = '\0';
+  char scene[64];
+  if (wio_game_scene(g_mrb, scene, sizeof(scene))) {
     char phase[96];
-    std::snprintf(phase, sizeof(phase), "scene:%s", g_scene);
+    std::snprintf(phase, sizeof(phase), "scene:%s", scene);
     probe(phase);
   }
 }
 
 }  // namespace
 
-// The core's operator new returns nullptr when malloc fails, and the caller
-// (a bitmap's std::vector) then writes through it. A full GC gets one try at
-// making the room (rgss_oom_gc says when one may run); then stop the run.
-void* operator new(size_t n) {
-  void* p = malloc(n);
-  if (!p && rgss_oom_gc()) {
-    p = malloc(n);
-    ++g_new_gcs;
-    wio_diag_printf("[Wio] operator new %u bytes: full GC #%lu, %s\n",
-                    static_cast<unsigned>(n), g_new_gcs,
-                    p ? "fits" : "still no room");
-  }
-  if (!p) {
-    wio_diag_printf("OOM operator new %u bytes\n", static_cast<unsigned>(n));
-    probe("oom");
-    report_stack();
-    g_result = kFailOom;
-    halt();
-  }
-  if (malloc_usable_size(p) >= kBigNew) {
-    g_big_new += malloc_usable_size(p);
-    ++g_big_new_n;
-  }
-  return p;
+void wio_game_big_new(long bytes) {
+  g_big_new += bytes;
+  g_big_new_n += bytes > 0 ? 1 : -1;
 }
-void* operator new[](size_t n) {
-  return operator new(n);
-}
-void operator delete(void* p) noexcept {
-  if (p && malloc_usable_size(p) >= kBigNew) {
-    g_big_new -= malloc_usable_size(p);
-    --g_big_new_n;
-  }
-  free(p);
-}
-void operator delete[](void* p) noexcept {
-  operator delete(p);
-}
-void operator delete(void* p, size_t) noexcept {
-  operator delete(p);
-}
-void operator delete[](void* p, size_t) noexcept {
-  operator delete(p);
+
+void wio_game_out_of_memory(size_t bytes) {
+  wio_diag_printf("OOM operator new %u bytes\n", static_cast<unsigned>(bytes));
+  probe("oom");
+  report_stack();
+  g_result = kFailOom;
+  halt();
 }
 
 void setup(void) {
@@ -495,29 +437,32 @@ void setup(void) {
     g_result = kFailBoot;
     return;
   }
-  g_mrb = mrb_open_core();
+  WioGameOptions opt;
+  opt.new_game = config_long("new_game", 1) != 0;
+  opt.preview_map = config_long("preview_map", 0);
+  opt.battle_troop = config_long("battle_troop", 0);
+  opt.battle_play = config_long("battle_play", 0) != 0;
+  opt.eager_db = config_long("eager_db", 0) != 0;
+  opt.eager_ce = config_long("eager_ce", 0) != 0;
+  opt.cache_ldb = config_long("cache_ldb", WIO_FILE_CACHE_LDB) != 0;
+  opt.no_render_wait = true;
+  opt.gc_step = static_cast<int>(config_long("gc_step", WIO_GC_STEP_RATIO));
+  opt.gc_interval =
+      static_cast<int>(config_long("gc_interval", WIO_GC_INTERVAL_RATIO));
+  opt.opened = wio_heapwalk_begin;
+  const char* step = "";
+  g_mrb = wio_game_open(opt, &step);
   if (!g_mrb) {
     g_result = kFailBoot;
     return;
   }
-  // GC_STEP_RATIO: as env:wio sets it (wio_rgss_boot_main.cxx).
-  g_mrb->gc.step_ratio =
-      static_cast<int>(config_long("gc_step", WIO_GC_STEP_RATIO));
-  g_mrb->gc.interval_ratio =
-      static_cast<int>(config_long("gc_interval", WIO_GC_INTERVAL_RATIO));
-  if (wio_heapwalk_begin)
-    wio_heapwalk_begin(g_mrb);
-  rpg_maker_init_shared_gems(g_mrb);
-  if (!g_mrb->exc)
-    rpg_maker_init_rpg2k_gem(g_mrb);
   if (g_mrb->exc) {
-    report_exc("init");
+    report_exc(step);
     probe("failed");
     report_stack();
     g_result = kFailBoot;
     return;
   }
-  mrb_full_gc(g_mrb);
   probe("init");
   if (config_long("rom_graph", 0) != 0) {
     static const char* const ram_classes[] = {ROM_GRAPH_RAM_CLASSES, nullptr};
@@ -531,58 +476,13 @@ void setup(void) {
     return;
   }
 
-  wio_display_attach(g_mrb);
-  // What the boot leaves in the GC arena is kept by a constant or by the game,
-  // registered below; the arena entries would hold the rest forever.
-  const int boot_ai = mrb_gc_arena_save(g_mrb);
-  // scripts/wio/game_rom.rb's decoded images, read in place (ROM_BITMAP).
-  // They are the image's game's; a card game's come from its pack, through
-  // the QSPI cache (IMAGE_CACHE).
-  size_t bitmaps_len = 0;
-  const void* bitmaps =
-      from_sd ? nullptr : wio_game_rom_file("/rgss/bitmaps", &bitmaps_len);
-  if (bitmaps)
-    rgss_set_rom_bitmaps(bitmaps, bitmaps_len, WIO_GAME_ROOT);
-  else if (from_sd && wio_image_cache_begin(WIO_GAME_ROOT, g_mrb))
-    wio_file_cache_ldb(config_long("cache_ldb", WIO_FILE_CACHE_LDB) != 0);
-  // The rest of the image's images decode from the window, not a heap copy,
-  // and its database and maps are read there in place (MAPPED_LCF), as a
-  // card's are from the cache (FILE_CACHE).
-  rgss_set_file_map(wio_game_file_map);
-  lcf_set_file_map(wio_game_lcf_map);
-  set_const("GAME_DIR", mrb_str_new_cstr(g_mrb, WIO_GAME_ROOT));
-  set_const("RTP_DIR", mrb_str_new_cstr(g_mrb, ""));
-  set_const("TEST_PLAY", mrb_false_value());
-  set_const("NO_RENDER_WAIT", mrb_true_value());
-  set_const("RPG2K_NEW_GAME", mrb_bool_value(config_long("new_game", 1) != 0));
-  set_const("RPG2K_CONTINUE", mrb_false_value());
-  set_const("RPG2K_PREVIEW_MAP",
-            mrb_fixnum_value(config_long("preview_map", 0)));
-  set_const("RPG2K_BATTLE_TROOP",
-            mrb_fixnum_value(config_long("battle_troop", 0)));
-  set_const("RPG2K_BATTLE_PLAY",
-            mrb_bool_value(config_long("battle_play", 0) != 0));
-  if (config_long("eager_db", 0) != 0)
-    set_const("LCF_EAGER_DATABASE", mrb_true_value());
-  if (config_long("eager_ce", 0) != 0)
-    set_const("RPG2K_EAGER_COMMON_EVENTS", mrb_true_value());
-
-  mrb_value args = mrb_ary_new(g_mrb);
-  g_game = bc2cpp_entry_RPG2k_new(g_mrb, 1, &args);
-  if (g_mrb->exc) {
+  if (!wio_game_new(g_mrb, opt, from_sd)) {
     report_exc("RPG2k.new");
     probe("failed");
     report_stack();
     g_result = kFailNew;
     return;
   }
-  mrb_gc_register(g_mrb, g_game);
-  mrb_gc_arena_restore(g_mrb, boot_ai);
-#ifdef MRB_CLASS_SHRINK
-  // The boot and RPG2k.new have set the classes' constants: their tables give
-  // their doubling's spare room back.
-  mrb_class_shrink(g_mrb);
-#endif
   probe("new");
 }
 
@@ -599,18 +499,15 @@ void loop(void) {
     g_result = kDone;
     return;
   }
-  // Every call below leaves its result in the GC arena (mrb_funcall's
-  // contract); without the restore it grows by a slot per frame.
-  const int ai = mrb_gc_arena_save(g_mrb);
   if (wio_heapwalk_frame)
     wio_heapwalk_frame(g_frame);
   track_scene();
+  // tap_keys' results go to the GC arena, as main_loop's do.
+  const int ai = mrb_gc_arena_save(g_mrb);
   tap_keys();
-  if (!g_mrb->exc)
-    bc2cpp_entry_RPG2k_main_loop(g_mrb, g_game);
   mrb_gc_arena_restore(g_mrb, ai);
-  if (g_mrb->exc) {
-    const bool clean = MRB_EXC_EXIT_P(g_mrb->exc);
+  if (!wio_game_frame(g_mrb)) {
+    const bool clean = wio_game_exited(g_mrb);
     if (!clean)
       report_exc("main_loop");
     probe("stop");

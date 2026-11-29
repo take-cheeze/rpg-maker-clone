@@ -1,8 +1,9 @@
-// Boot test for the Wio Terminal's closed-world libmruby: it opens the VM,
+// env:wio_boot, the boot test for the Wio Terminal's closed-world libmruby (the
+// game itself is env:wio, wio_game_main.cxx): it opens the VM,
 // brings up the RGSS/mruby-lcf/mruby-rpg2k gem set, then exercises the display
 // HAL (compiled into libmruby.a, mruby-rgss/src/wio.cxx) and the button scan.
 //
-// No game is played yet: the boot only looks for the game's files (the microSD
+// No game is played: the boot only looks for the game's files (the microSD
 // card's game folder, then the QSPI game image; wio_game_rom.cxx) and shows
 // where they would come from. The status screen echoes the pressed keys.
 //
