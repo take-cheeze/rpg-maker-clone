@@ -494,9 +494,6 @@ module LCF
     s.is_a?(Integer) ? LCF.rom_keys(s) : s.keys
   end
 
-  # Array1D#sym2idx's per-schema lookup for a ROM node, which cannot hold it as a Hash does under :sym2idx.
-  ROM_SYM2IDX = {}
-
   # Encode an array of 16bit integers as packed little-endian bytes -- the
   # inverse of the schema's :int16_array unpack format. Each value is masked to
   # its low 16 bits, so the signed and unsigned readers round-trip exactly.
@@ -779,7 +776,7 @@ module LCF
     # be a record unprovable for bc2cpp's closed-world compile). A name the record's schema does not declare resolves to
     # a nil chunk id and raises, as the dotted form did.
     def [] idx
-      idx = sym2idx[idx] if idx.is_a? Symbol
+      idx = field_id(idx) if idx.is_a? Symbol
       cached = @decoded && @decoded[idx]
       return cached if cached
       data = @data
@@ -821,7 +818,7 @@ module LCF
     # which asks whether the schema declares the name at all (a declared but
     # absent field is `field?` true, `key?` false, and reads its default).
     def key? idx
-      idx = sym2idx[idx] if idx.is_a? Symbol
+      idx = field_id(idx) if idx.is_a? Symbol
       data = @data
       data ? !data[idx].nil? : !LCF.chunk_at(@buf, idx).nil?
     end
@@ -857,7 +854,7 @@ module LCF
     # forwards here blindly for either key type, so this stays consistent
     # with #[] and #key?.
     def []= idx, value
-      idx = sym2idx[idx] if idx.is_a? Symbol
+      idx = field_id(idx) if idx.is_a? Symbol
       materialize
       elem = @schema && LCF.sget(LCF.elements_of(@schema), idx)
       if elem
@@ -903,13 +900,13 @@ module LCF
     # or not; false for any other name and for a record built without a
     # schema. See #key? for "present in the file".
     def field? sym
-      (@schema && sym2idx.key?(sym)) ? true : false
+      field_id(sym) ? true : false
     end
 
     # The bytes chunk +idx+ (a Symbol is a field name) was read as, or nil when the record has no such chunk: equal
     # chunks compare equal without decoding either.
     def raw_chunk idx
-      idx = sym2idx[idx] if idx.is_a? Symbol
+      idx = field_id(idx) if idx.is_a? Symbol
       data = @data
       return buf_bytes(idx) unless data
 
@@ -1002,40 +999,29 @@ module LCF
       d
     end
 
-    # Field-name -> chunk-id lookup for Symbol keys, built lazily
-    # (only paid by callers that actually use a symbolic field key --
-    # several save-data call sites write every field through numeric #[]=
-    # and never touch this at all) and shared per record type via the schema
-    # itself: `@schema` is normally one of schema.rb's shared, module-level
-    # constant Hashes (e.g. MAP_EVENT_PAGE), so every Array1D built against a
-    # given record type is handed the exact same object, not a copy, and the
-    # lookup table built from it is identical across every instance too --
-    # memoized onto the schema instead of rebuilt into a fresh per-instance
-    # Hash. (A caller that instead builds a fresh, throwaway schema wrapper
-    # on every call gets no sharing benefit here, but pays nothing either
-    # unless it actually uses a symbolic accessor -- laziness alone already
-    # covers that case.)
-    def sym2idx
-      return @sym2idx if @sym2idx
-      return nil unless @schema
-      node = @schema.is_a?(Integer)
-      @sym2idx = node ? LCF::ROM_SYM2IDX[@schema] : @schema[:sym2idx]
-      return @sym2idx if @sym2idx
-      @sym2idx = {}
-      elements = LCF.elements_of(@schema)
-      keys = LCF.skeys(elements)
-      i = 0
-      while i < keys.size
-        k = keys[i]
-        e = LCF.sget(elements, k)
-        @sym2idx[LCF.sget(e, :name)] = k
-        i += 1
+    # The chunk id of the field called +sym+, or nil. A ROM schema answers from its tables (LCF.rom_field_id), so no
+    # lookup Hash is built on the heap; a Hash schema memoizes one onto itself, shared by every record of its type.
+    def field_id sym
+      schema = @schema
+      return nil unless schema
+
+      elements = LCF.elements_of(schema)
+      return LCF.rom_field_id(elements, sym) if elements.is_a?(Integer)
+      return nil unless elements.is_a?(Hash) && schema.is_a?(Hash)
+
+      ids = schema[:sym2idx]
+      unless ids
+        ids = {}
+        keys = LCF.skeys(elements)
+        i = 0
+        while i < keys.size
+          k = keys[i]
+          ids[LCF.sget(LCF.sget(elements, k), :name)] = k
+          i += 1
+        end
+        schema[:sym2idx] = ids
       end
-      if node
-        LCF::ROM_SYM2IDX[@schema] = @sym2idx
-      else
-        @schema[:sym2idx] = @sym2idx
-      end
+      ids[sym]
     end
   end
 

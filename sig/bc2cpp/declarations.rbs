@@ -2,6 +2,7 @@
 # bc2cpp-native: base_lcf
 module LCF
   def cp932_to_utf8: (String) -> String
+  def rom_field_id: (untyped, (Symbol | String)) -> untyped
   def rom_get: (untyped, untyped) -> untyped
   def rom_keys: (untyped) -> untyped
   def utf8_to_cp932: (String) -> String
@@ -21,6 +22,7 @@ module LCF
   def self.mapped_file: (String) -> String?
   def self.pack_double: (Numeric) -> String
   def self.pack_int32: (Array) -> String
+  def self.rom_field_id: (untyped, (Symbol | String)) -> untyped
   def self.rom_get: (untyped, untyped) -> untyped
   def self.rom_keys: (untyped) -> untyped
   def self.row_end: (String, Numeric) -> Integer
@@ -7819,7 +7821,7 @@ end
 class LCF::Array1D
   # The third argument is the open file of a lazy record (LAZY_CHUNKS, LCF::File#lazy_io).
   def initialize: (untyped, Hash | Integer, ?File?) -> untyped
-  def sym2idx: () -> untyped
+  def field_id: (Symbol) -> Integer?
   def to_lcf: () -> untyped
   %a{bc2cpp:hint}
   def int16_values: (untyped) -> Array
