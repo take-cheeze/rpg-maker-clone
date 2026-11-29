@@ -10323,6 +10323,40 @@ module Game
     # (chunk 111, LCF::Schema::SAVE_MOVABLE fields 12/13/22 -- see
     # Game::State#to_lsd/.from_lsd).
     attr_accessor :map_event_positions
+
+    # PACKED_POSITION: a #map_event_positions (or Scene::Map @event_last_position) value. A tile 0..511 a side facing
+    # 0..14 or nil packs into one Integer, x | y << 9 | (dir + 1) << 18 (0 for nil), so a live event's entry is no
+    # Array; anything else stays [x, y, dir]. Read either form through .position_x/.position_y/.position_dir.
+    def self.pack_position(x, y, dir)
+      if x.is_a?(Integer) && y.is_a?(Integer) && x >= 0 && x < 512 && y >= 0 && y < 512 &&
+         (dir.nil? || (dir.is_a?(Integer) && dir >= 0 && dir < 15))
+        x | (y << 9) | ((dir ? dir + 1 : 0) << 18)
+      else
+        [x, y, dir]
+      end
+    end
+
+    def self.position_x(pos)
+      pos.is_a?(Integer) ? pos & 511 : pos[0]
+    end
+
+    def self.position_y(pos)
+      pos.is_a?(Integer) ? (pos >> 9) & 511 : pos[1]
+    end
+
+    def self.position_dir(pos)
+      return pos[2] unless pos.is_a?(Integer)
+
+      d = pos >> 18
+      d == 0 ? nil : d - 1
+    end
+
+    # Whether +pos+ (either form) is tile (+x+, +y+) facing +dir+.
+    def self.position_at?(pos, x, y, dir)
+      return pos == pack_position(x, y, dir) if pos.is_a?(Integer)
+
+      pos[0] == x && pos[1] == y && pos[2] == dir
+    end
     # The current map's own live custom-move-route (page move_type CUSTOM)
     # cursor, event id => Game::MoveRoute#index, snapshotted alongside
     # #map_event_positions. A map event mid-way through its page's own custom
