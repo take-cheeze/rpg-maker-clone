@@ -266,7 +266,7 @@ def rich_state(db = rich_party_db)
   st.teleport_targets = { 2 => { x: 3, y: 4, switch_id: 9 } }
   st.escape_target = { map_id: 5, x: 6, y: 7, switch_id: 11 }
   st.common_event_progress = { 1 => 2 }
-  st.map_event_positions = { 3 => [4, 5, 6] }
+  st.map_event_positions[3] = Game::State.pack_position(4, 5, 6)
   st.map_event_route_index = { 3 => 1 }
   st.tile_substitutions = [{ 1 => 2 }, { 3 => 4 }]
   st.font_id = 2
@@ -348,6 +348,12 @@ STATE_IVARS = %i[map_id x y direction menu_access save_access current_bgm memori
                  escape_count escape_target system_bgm system_sfx screen_transitions
                  system_graphic font_id boarded].freeze
 
+def event_positions_h(positions)
+  out = {}
+  positions.each { |id, pos| out[id] = pos }
+  out
+end
+
 def live_fields(st)
   ivars_of(st, *STATE_IVARS).merge(
     switches: st.switches.to_h, variables: st.variables.to_h,
@@ -357,6 +363,7 @@ def live_fields(st)
     timer_visible: st.timer_visible,
     message_config: message_config_fields(st.message_config),
     weather: st.weather.to_h,
+    map_event_positions: event_positions_h(st.map_event_positions),
     screen: ivars_of(st.screen, :pan_x, :pan_y, :pan_tx, :pan_ty, :pan_step, :pan_locked),
     pictures: st.instance_variable_get(:@pictures).each_with_object({}) { |(id, p), out| out[id] = p.to_h },
     vehicles: { boat: vehicle_fields(st.vehicle(:boat)), ship: vehicle_fields(st.vehicle(:ship)),

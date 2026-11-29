@@ -9928,6 +9928,131 @@ module Game
 
   end
 
+  # EVENT_POSITIONS: a map event id => PACKED_POSITION table (Game::State#map_event_positions, Scene::Map
+  # @event_last_position) as POS_BYTES bytes an id in one String, sized to the map's ids once (#reserve) instead of a
+  # Hash grown by rehashing to twice its entries. A position .pack_position keeps as an Array goes in a side Hash.
+  class EventPositions
+    POS_BYTES = 3
+    POS_SET = 0x80 # in the last byte: a packed position is at most 22 bits
+    POS_MAX = 0x3fffff
+
+    def initialize(ids = 0)
+      @data = "\0" * (ids * POS_BYTES)
+      @count = 0
+      @odd = nil
+    end
+
+    # Make room for ids 0...+ids+ in one String of exactly that size, keeping the entries.
+    def reserve(ids)
+      size = ids * POS_BYTES
+      old = @data
+      return if size <= old.bytesize
+
+      data = "\0" * size
+      i = 0
+      n = old.bytesize
+      while i < n
+        data.setbyte(i, old.getbyte(i))
+        i += 1
+      end
+      @data = data
+    end
+
+    def [](id)
+      pos = packed(id)
+      return pos if pos
+
+      odd = @odd
+      odd ? odd[id] : nil
+    end
+
+    # The packed position of +id+, or nil.
+    def packed(id)
+      at = id * POS_BYTES
+      data = @data
+      return nil unless id >= 0 && at < data.bytesize
+
+      hi = data.getbyte(at + 2)
+      hi & POS_SET == 0 ? nil : data.getbyte(at) | (data.getbyte(at + 1) << 8) | ((hi & 0x7f) << 16)
+    end
+
+    # Store +pos+ (a .pack_position value) for +id+; nil removes it.
+    def []=(id, pos)
+      delete(id)
+      return pos if pos.nil?
+
+      if pos.is_a?(Integer) && pos >= 0 && pos <= POS_MAX && id >= 0
+        reserve(id + 1)
+        at = id * POS_BYTES
+        data = @data
+        data.setbyte(at, pos & 0xff)
+        data.setbyte(at + 1, (pos >> 8) & 0xff)
+        data.setbyte(at + 2, (pos >> 16) | POS_SET)
+        @count += 1
+      else
+        (@odd ||= {})[id] = pos
+      end
+      pos
+    end
+
+    def delete(id)
+      at = id * POS_BYTES
+      data = @data
+      if id >= 0 && at < data.bytesize && data.getbyte(at + 2) & POS_SET != 0
+        data.setbyte(at, 0)
+        data.setbyte(at + 1, 0)
+        data.setbyte(at + 2, 0)
+        @count -= 1
+      end
+      odd = @odd
+      odd.delete(id) if odd
+      nil
+    end
+
+    def empty?
+      @count == 0 && (@odd.nil? || @odd.empty?)
+    end
+
+    # The ids with a position, ascending.
+    def keys
+      out = []
+      data = @data
+      id = 0
+      n = data.bytesize / POS_BYTES
+      while id < n
+        out.push(id) if data.getbyte(id * POS_BYTES + 2) & POS_SET != 0
+        id += 1
+      end
+      odd = @odd
+      return out unless odd && !odd.empty?
+
+      (out + odd.keys).sort
+    end
+
+    # Yields each id and its position: the packed ones ascending by id, then the rest.
+    def each
+      data = @data
+      id = 0
+      n = data.bytesize / POS_BYTES
+      while id < n
+        pos = packed(id)
+        yield id, pos if pos
+        id += 1
+      end
+      odd = @odd
+      return self unless odd
+
+      ids = odd.keys
+      i = 0
+      while i < ids.size
+        k = ids[i]
+        yield k, odd[k]
+        i += 1
+      end
+      self
+    end
+  end
+
   class State
     # RPG2000's Show Picture editor field only offers picture numbers 1-50 (a
     # fixed-size internal slot array); an id outside that range is not a real
@@ -10318,7 +10443,7 @@ module Game
     # the same Array2D #map_event_positions/#map_event_route_index already
     # share -- see #to_lsd/.from_lsd).
     attr_accessor :map_event_exec
-    # The current map's own live event positions, event id => [x, y, direction],
+    # The current map's own live event positions, a Game::EventPositions (event id => PACKED_POSITION),
     # snapshotted every frame by Scene::Map#record_map_event_positions. Real
     # RPG_RT's SaveMapEvent chunk carries exactly this (plus a move-route index,
     # see #map_event_route_index just below) for whichever map is loaded at
@@ -10452,7 +10577,7 @@ module Game
       @foreground_event_exec = nil
       @common_event_exec = {}
       @map_event_exec = {}
-      @map_event_positions = {}
+      @map_event_positions = EventPositions.new
       @map_event_route_index = {}
       @tile_substitutions = [{}, {}]
       @system_bgm = {}

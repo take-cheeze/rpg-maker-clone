@@ -107,6 +107,7 @@ class LCF::Array2D
   def []=: (untyped, untyped) -> untyped
   def each_peek: () -> untyped
   def expand: () -> untyped
+  def id_limit: () -> untyped
   def index_rows: (untyped, untyped) -> untyped
   def index_rows_to: (untyped, untyped) -> untyped
   def index_section: (untyped) -> untyped
@@ -1703,6 +1704,18 @@ end
 module Game::EventPage
   def self.compare: (untyped, untyped, untyped) -> untyped
   def self.select_id: (untyped, untyped, untyped, untyped, ?untyped, ?untyped) -> untyped
+end
+# bc2cpp-native: base_rpg
+class Game::EventPositions
+  def []: (untyped) -> untyped
+  def []=: (untyped, untyped) -> untyped
+  def delete: (untyped) -> untyped
+  def each: () -> untyped
+  def empty?: () -> untyped
+  def initialize: (?untyped) -> untyped
+  def keys: () -> untyped
+  def packed: (untyped) -> untyped
+  def reserve: (untyped) -> untyped
 end
 # bc2cpp-native: base_rpg
 class Game::Interpreter
