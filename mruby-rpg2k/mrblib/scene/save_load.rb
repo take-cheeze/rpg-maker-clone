@@ -25,11 +25,64 @@ class RPG2k
     #
     # Cancelling (B) always just pops back to whichever scene pushed this one.
     #
-    # Every slot's preview is read once, up front, through
-    # RPG2k#load_save_state -- the same "a Save<N>.lsd, else empty" lookup
-    # #continue_game itself uses, so the list
-    # shows exactly what Continue would resume.
+    # Every slot's preview is read once, up front, from the save's title
+    # chunk (LCF::SaveData.title) -- the record RPG_RT's own file-select screen
+    # draws from -- without decoding the rest of the file. A save whose title
+    # chunk lacks a field the box draws falls back to RPG2k#load_save_state,
+    # the lookup #continue_game itself uses, so the list shows what Continue
+    # would resume.
     class SaveLoad < Base
+      # What a slot's box draws, kept instead of the Game::State it came from:
+      # fifteen of those are far more than the Wio's heap holds.
+      class Preview
+        attr_reader :name, :level, :hp, :faces, :rpg2003
+
+        def initialize(name, level, hp, faces, rpg2003)
+          @name = name
+          @level = level
+          @hp = hp
+          @faces = faces
+          @rpg2003 = rpg2003
+        end
+
+        # The title chunk's own snapshot, or nil when it does not hold every
+        # field the box draws (a save from tooling that never filled them).
+        # Mirrors Game::State.from_lsd's reading of the same chunk.
+        def self.of_title(title, rpg2003)
+          name = title[:hero_name]
+          level = title[:hero_level]
+          hp = title[:hero_hp]
+          return nil if name.nil? || name.empty? || level.nil? || hp.nil?
+          faces = [[title[:face1_name], title[:face1_index]],
+                   [title[:face2_name], title[:face2_index]],
+                   [title[:face3_name], title[:face3_index]],
+                   [title[:face4_name], title[:face4_index]]].map do |n, i|
+            n && !n.empty? ? [n, i] : nil
+          end
+          return nil unless faces.any?
+          new(name, level, hp, faces, rpg2003)
+        end
+
+        # A loaded slot: the title-chunk snapshot (`State#preview_level`/
+        # `#preview_hp`, `#preview_faces`) when the save carries one, falling
+        # back to the live leader and party only for a state that never had a
+        # snapshot to read (a state built directly, not loaded).
+        def self.of_state(state, max_faces)
+          return nil unless state
+          leader = state.party.leader
+          has_preview = state.respond_to?(:preview_level) && !state.preview_level.nil?
+          level = has_preview ? state.preview_level : (leader ? leader.level : 0)
+          hp = has_preview ? state.preview_hp : (leader ? leader.hp : 0)
+          faces = state.respond_to?(:preview_faces) ? state.preview_faces : nil
+          faces ||= state.party.actors.first(max_faces).map do |actor|
+            [actor.respond_to?(:faceset_name) ? actor.faceset_name : nil,
+             actor.respond_to?(:faceset_index) ? actor.faceset_index : 0]
+          end
+          rpg2003 = state.party.respond_to?(:rpg2003?) && state.party.rpg2003?
+          new(leader ? leader.name.to_s : '', level, hp, faces, rpg2003)
+        end
+      end
+
       SCREEN_W = RPG2k::WIDTH
       SCREEN_H = RPG2k::HEIGHT
       SLOT_COUNT = RPG2k::MAX_SAVE_SLOTS
@@ -149,13 +202,17 @@ class RPG2k
         @game_state = state
         @mode = mode # :save or :load
         @skin = make_windowskin
-        # One Game::State (or nil for an empty slot) per slot, read once so
-        # scrolling the list never re-touches disk.
-        @slots = (1..SLOT_COUNT).map { |slot| parent.load_save_state(slot) }
+        # One Preview (or nil for an empty slot) and title timestamp per slot,
+        # read once so scrolling the list never re-touches disk.
+        @slots = []
+        @times = []
+        (1..SLOT_COUNT).each { |slot| read_slot(slot) }
         @index = initial_index
         @top = [@index - VISIBLE_SLOTS + 1, 0].max
         @arrow_anim = 0
         @slot_windows = []
+        @shown = []
+        @boxes = []
         # The flat field backdrop behind everything, whichever scene pushed
         # this one -- confirmed against genuine RPG_RT under wine (cycle
         # #242): reached from the title's Continue, the 8px strips between
@@ -183,6 +240,7 @@ class RPG2k
         @background.dispose if @background
         @header_window.dispose if @header_window
         @slot_windows.each(&:dispose)
+        @boxes.each(&:dispose)
         @up_arrow.dispose if @up_arrow
         @down_arrow.dispose if @down_arrow
       end
@@ -256,7 +314,7 @@ class RPG2k
         best = 0
         best_time = nil
         (1..SLOT_COUNT).each do |slot|
-          ts = slot_timestamp(slot)
+          ts = @times[slot - 1]
           next unless ts && (best_time.nil? || ts > best_time)
           best_time = ts
           best = slot - 1
@@ -264,19 +322,27 @@ class RPG2k
         best
       end
 
-      # A slot's `title.timestamp`, read straight from its exported
-      # `Save<N>.lsd` sibling -- nil for a slot with no `.lsd`, an unreadable
-      # one, or one with no title chunk at all (the same defensive shape
-      # `RPG2k#load_save_state` already uses for this exact file).
-      def slot_timestamp(slot)
+      # Slot `slot`'s box content and timestamp, from its title chunk. A slot
+      # with no `.lsd`, an unreadable one, or one whose title chunk is short of
+      # a drawn field takes the full #load_save_state lookup instead.
+      def read_slot(slot)
+        title = slot_title(slot)
+        @times << (title ? title[:timestamp] : nil)
+        preview = title ? Preview.of_title(title, Game.rpg2003_database?(@db)) : nil
+        @slots << (preview || Preview.of_state(parent.load_save_state(slot), MAX_SLOT_FACES))
+      end
+
+      # A slot's title chunk (see LCF::SaveData.title), nil for a slot with no
+      # `.lsd`, an unreadable one, or one with no title chunk at all (the same
+      # defensive shape `RPG2k#load_save_state` uses for this exact file).
+      def slot_title(slot)
         path = parent.lsd_path(slot)
         return nil unless path && File.exist?(path)
         # Closed here, not by the GC: a slot list of saves can outnumber the
         # files a port keeps open (the Wio's eight).
-        title = File.open(path, "rb") { |f| LCF::SaveData.new(f) }[100]
-        title && title[:timestamp]
+        File.open(path, "rb") { |f| LCF::SaveData.title(f) }
       rescue StandardError => e
-        $stderr.puts "[RPG2k] save slot #{slot} timestamp unreadable: #{e.class}: #{e.message}"
+        $stderr.puts "[RPG2k] save slot #{slot} title unreadable: #{e.class}: #{e.message}"
         nil
       end
 
@@ -428,15 +494,31 @@ class RPG2k
         refresh_slot_windows
       end
 
-      # Redraw every visible slot box for the current scroll offset (`@top`)
-      # and put the cursor on the selected one -- called whenever the
-      # selection moves or a save just changed a slot's preview.
+      # Show every visible slot box for the current scroll offset (`@top`) and
+      # put the cursor on the selected one -- called whenever the selection
+      # moves. A box's contents depend only on its slot, so one already drawn
+      # for the previous offset is reused, and the ones scrolled out are
+      # disposed rather than left to the GC.
       def refresh_slot_windows
         inner_w = SCREEN_W - Window::BORDER * 2
-        @slot_windows.each_with_index do |win, i|
-          slot_index = @top + i
-          draw_slot_box(win, inner_w, slot_index)
+        shown = (0...VISIBLE_SLOTS).map { |i| @top + i }
+        boxes = shown.map do |slot_index|
+          at = @shown.index(slot_index)
+          at ? @boxes[at] : draw_slot_box(inner_w, slot_index)
         end
+        @boxes.each { |b| b.dispose unless boxes.include?(b) }
+        @slot_windows.each_with_index do |win, i|
+          win.contents = boxes[i] unless boxes[i].equal?(win.contents)
+          # A fixed-width cursor over the label line (see LABEL_W), the same
+          # 63px whether the slot number has one digit or two.
+          win.cursor_rect = if shown[i] == @index
+                               Rect.new(0, 0, LABEL_W, LINE_H)
+                             else
+                               Rect.new(0, 0, 0, 0)
+                             end
+        end
+        @shown = shown
+        @boxes = boxes
       end
 
       # A slot's label line: the `term.file` word from contents x=0 and the
@@ -475,35 +557,16 @@ class RPG2k
       # disabled the way a genuine RPG_RT save screen's does, and an
       # occupied slot's name/level/HP never took the windowskin's shading
       # at all.
-      def draw_slot_box(win, inner_w, slot_index)
+      def draw_slot_box(inner_w, slot_index)
         c = contents_bitmap(inner_w, LINE_H * SLOT_LINES)
-        state = @slots[slot_index]
-        draw_slot_label c, slot_index, state ? TEXT_COLOR : DISABLED_COLOR
-        if state
-          leader = state.party.leader
-          name = leader ? leader.name.to_s : ''
-          # The title-chunk snapshot (`State#preview_level`/`#preview_hp`,
-          # see its own citation) when the save carries one, falling back to
-          # the live leader's own level/hp only for a state that never had a
-          # snapshot to read (a state built directly, not loaded) -- the same
-          # snapshot-first, live-fallback shape `#draw_slot_faces` already
-          # uses for the face row below.
-          has_preview = state.respond_to?(:preview_level) && !state.preview_level.nil?
-          level = has_preview ? state.preview_level : (leader ? leader.level : 0)
-          hp = has_preview ? state.preview_hp : (leader ? leader.hp : 0)
-          draw_system_text c, 0, LINE_H, inner_w, LINE_H, name, @skin, TEXT_COLOR
-          rpg2003 = state.party.respond_to?(:rpg2003?) && state.party.rpg2003?
-          draw_level_hp(c, LINE_H * 2, level, hp, rpg2003)
-          draw_slot_faces(c, inner_w, state)
+        pv = @slots[slot_index]
+        draw_slot_label c, slot_index, pv ? TEXT_COLOR : DISABLED_COLOR
+        if pv
+          draw_system_text c, 0, LINE_H, inner_w, LINE_H, pv.name, @skin, TEXT_COLOR
+          draw_level_hp(c, LINE_H * 2, pv.level, pv.hp, pv.rpg2003)
+          draw_slot_faces(c, inner_w, pv)
         end
-        win.contents = c
-        # A fixed-width cursor over the label line (see LABEL_W), the same
-        # 63px whether the slot number has one digit or two.
-        win.cursor_rect = if slot_index == @index
-                             Rect.new(0, 0, LABEL_W, LINE_H)
-                           else
-                             Rect.new(0, 0, 0, 0)
-                           end
+        c
       end
 
       # The level/HP line at RPG_RT's own fixed contents columns (see
@@ -569,12 +632,8 @@ class RPG2k
       # `#draw_message_face`'s own "blank name -> no face" rule
       # (`Scene::Map#load_face_bitmap`).
 
-      def draw_slot_faces(c, inner_w, state)
-        pairs = state.respond_to?(:preview_faces) ? state.preview_faces : nil
-        pairs ||= state.party.actors.first(MAX_SLOT_FACES).map do |actor|
-          [actor.respond_to?(:faceset_name) ? actor.faceset_name : nil,
-           actor.respond_to?(:faceset_index) ? actor.faceset_index : 0]
-        end
+      def draw_slot_faces(c, inner_w, pv)
+        pairs = pv.faces
         start_x = inner_w - ((MAX_SLOT_FACES - 1) * FACE_SPACING + FACE_SIZE)
         pairs.first(MAX_SLOT_FACES).each_with_index do |(name, index), i|
           next if name.nil? || name.empty?
