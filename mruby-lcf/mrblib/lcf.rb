@@ -1187,19 +1187,17 @@ module LCF
       row_record(entry)
     end
 
-    # PEEK_ROWS: #each through #peek. A `while`, not a block: a blockless loop gives each row's peek garbage back
-    # to the GC arena every turn (bc2cpp's LOOP_ARENA), where the block kept every row read until the scan ended.
-    def each_peek
+    # PEEK_ROWS: #each through #peek. Each row is read and yielded in a call of its own (#peek_step,
+    # #sparse_peek_step): a compiled method roots what its calls return in the GC arena until it returns, and this
+    # loop gets no LOOP_ARENA (it yields), so a row read here stayed rooted until the whole scan ended.
+    def each_peek(&blk)
       index = @buf
       if index.is_a?(RowIndex)
         pos = index.first
         i = 0
         n = index.count
         while i < n
-          id = index.row_id(pos)
-          at = index.chunks(pos)
-          pos = index.row_end(at)
-          yield id, (index.kept(id) || sparse_record(index, at))
+          pos = sparse_peek_step(index, pos, &blk)
           i += 1
         end
         return
@@ -1207,8 +1205,7 @@ module LCF
       i = 0
       n = @data.size
       while i < n
-        v = peek(i)
-        yield i, v unless v.nil?
+        peek_step(i, &blk)
         i += 1
       end
     end
@@ -1409,6 +1406,22 @@ module LCF
         i += 1
       end
       RowIndex.new(io, marks, count, last)
+    end
+
+    # PEEK_ROWS: yields row +i+ as #peek reads it, if the table has one.
+    def peek_step i
+      v = peek(i)
+      yield i, v unless v.nil?
+      nil
+    end
+
+    # SPARSE_ROWS: yields the row at +pos+ as #peek reads it; the offset of the next row.
+    def sparse_peek_step index, pos
+      id = index.row_id(pos)
+      at = index.chunks(pos)
+      after = index.row_end(at)
+      yield id, (index.kept(id) || sparse_record(index, at))
+      after
     end
 
     # SPARSE_ROWS: row +idx+ of a RowIndex table, kept when +keep+; a table that keeps most of its rows turns into
