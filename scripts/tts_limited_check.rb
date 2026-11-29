@@ -73,8 +73,9 @@ class SpecProbe
   end
 
   Build = Struct.new(:name) do
-    # The rake files read spec.build.cc.defines; the probe records no defines (the no-Float branch stays off).
+    # The rake files read spec.build.cc/cxx.defines; the probe records none (the no-Float branch stays off).
     def cc = @cc ||= Compiler.new
+    def cxx = @cxx ||= Compiler.new
   end
   class Compiler
     attr_reader :defines
