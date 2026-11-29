@@ -30,11 +30,11 @@ project(rpg2k_psp C CXX ASM)
 # difference measured -- all three reach RPG2K_PSP_GAME_START and hold a
 # RPG2K_PSP_BRINGUP heartbeat.
 #
-# This was pinned to Debug for a while because -O2 halted on LVGL's TLSF assert.
-# That turned out not to be an optimisation bug at all: bug 11 in
-# app/psp/README.md, psp-fixup-imports not repointing tail-call `j`
-# instructions. Optimisation simply emits more tail calls, so it hit more
-# mis-dispatched stubs. With the fix, -O2 and -Os both boot cleanly.
+# This was pinned to Debug for a while because -O2 halted on an assert. That
+# turned out not to be an optimisation bug at all: bug 11 in app/psp/README.md,
+# psp-fixup-imports not repointing tail-call `j` instructions. Optimisation
+# simply emits more tail calls, so it hit more mis-dispatched stubs. With the
+# fix, -O2 and -Os both boot cleanly.
 #
 # Override deliberately with -DRPG2K_PSP_BUILD_TYPE=<type>; setting
 # CMAKE_BUILD_TYPE directly (or via the environment) is intentionally ignored,
@@ -67,7 +67,7 @@ set(REPO_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../..)
 # exactly why this is worth catching here instead of in a headless emulator run.
 #
 # Checked up here rather than beside create_pbp_file at the bottom so a stock
-# toolchain fails in seconds, not after configuring LVGL, uni-algo and mruby.
+# toolchain fails in seconds, not after configuring uni-algo and mruby.
 #
 # Detected by a format string only the patched tool carries: it is built from
 # pspdev's own pinned pspsdk source, so nothing else about the binary
@@ -107,63 +107,16 @@ if(NOT FIXUP_IMPORTS_PATCHED)
 endif()
 
 # pspsdk static libraries are built without gp-relative small-data addressing;
-# every object linked with them (LVGL, uni-algo, mruby and our own) must match,
-# so force -G0 at directory scope before any of them are added.
+# every object linked with them (uni-algo, mruby and our own) must match, so
+# force -G0 at directory scope before any of them are added.
 add_compile_options(-G0)
 
-# LVGL ships ARM Helium/NEON SIMD blend kernels as hand-written .S assembly and
-# its CMake adds them to the lvgl target. The PSP is MIPS/Allegrex with neither
-# SIMD, and psp-as chokes on the C typedefs these .S files pull in via stdint.h
-# ("unrecognized opcode `typedef ...'"). LV_USE_DRAW_SW_ASM is NONE (see
-# app/psp/lv_conf.h) so they are unused anyway -- delete them before LVGL is
-# added (its CMake globs sources at configure time) so they are never assembled.
-# Mirrors app/wio/exclude_lvgl_asm.py, which does the same for the PlatformIO
-# build. Harmless to the desktop/wasm builds: those use separate build trees and
-# do not compile these files on x86.
-file(GLOB_RECURSE _lvgl_asm ${REPO_ROOT}/3rd/lvgl/src/*.S)
-if(_lvgl_asm)
-  file(REMOVE ${_lvgl_asm})
-endif()
-
-# Build the vendored LVGL with the PSP-tuned lv_conf.h in this directory (same
-# submodule the desktop and Wio builds use). LV_BUILD_CONF_DIR points LVGL's
-# build at our config.
-#
-# Binary dir is "3rd/lvgl", not "lvgl": the psp mruby cross-build below (via
+# mruby-rgss and mruby-lcf both link uni-algo (Unicode normalisation / CP932
+# conversion). Binary dir "3rd/uni-algo": the psp mruby cross-build below (via
 # rake, a separate build system from this CMake project) links against
 # mruby-rgss's own linker.library_paths, which -- matching the root
-# CMakeLists.txt's layout, where "3rd/lvgl" is genuinely the path from the repo
-# root -- expects to find liblvgl.a at "${PROJECT_BUILD_DIR}/3rd/lvgl/lib".
-# Verified against a real (host-compiler) build of the vendored LVGL/uni-algo
-# CMakeLists.txt: LVGL places its archive at "<binary_dir>/lib/liblvgl.a";
-# uni-algo places its directly at "<binary_dir>/libuni-algo.a" (its own
-# CMakeLists.txt sets no output subdirectory) -- both reflected below.
-set(LV_BUILD_CONF_DIR
-    ${CMAKE_CURRENT_SOURCE_DIR}
-    CACHE PATH "lv_conf.h location" FORCE)
-# LVGL's desktop CMake builds its examples and demos into the `lvgl` library
-# itself (they are PUBLIC-linked), and their sources call widget constructors
-# that app/psp/lv_conf.h disables -- so building them would fail to compile, and
-# even when they did compile, every byte of them is RAM-resident on the PSP (the
-# whole EBOOT is loaded into memory at launch). The RGSS runtime and the idle
-# status screen need none of them, so keep both out of the EBOOT.
-#
-# These must be set as CACHE variables: LVGL's os_desktop.cmake gates its
-# examples/demos behind `option(CONFIG_LV_BUILD_EXAMPLES ...)`, and with CMP0077
-# unset (the project does not raise cmake_minimum_required past 3.12) option()
-# only honours cache variables -- a plain set() is silently ignored, which is
-# exactly how the examples leaked back into the PSP build's link.
-set(CONFIG_LV_BUILD_EXAMPLES
-    OFF
-    CACHE BOOL "" FORCE)
-set(CONFIG_LV_BUILD_DEMOS
-    OFF
-    CACHE BOOL "" FORCE)
-add_subdirectory(${REPO_ROOT}/3rd/lvgl 3rd/lvgl EXCLUDE_FROM_ALL)
-
-# mruby-rgss and mruby-lcf both link uni-algo (Unicode normalisation / CP932
-# conversion). See the LVGL comment above for why the binary dir must be
-# "3rd/uni-algo".
+# CMakeLists.txt's layout -- expects the archive at
+# "${PROJECT_BUILD_DIR}/3rd/uni-algo".
 add_subdirectory(${REPO_ROOT}/3rd/uni-algo 3rd/uni-algo EXCLUDE_FROM_ALL)
 # Drop the Unicode tables for the uni-algo modules nothing here calls. On the
 # PSP this is live RAM, not just image size: every PT_LOAD segment of the EBOOT
@@ -220,7 +173,7 @@ rpg2k_add_mruby(
 # libmruby.a define them.
 add_executable(rpg2k_psp main.cxx psp_missing_syscalls.c)
 
-target_compile_definitions(rpg2k_psp PRIVATE PSP_BUILD LV_CONF_INCLUDE_SIMPLE)
+target_compile_definitions(rpg2k_psp PRIVATE PSP_BUILD)
 target_include_directories(rpg2k_psp PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
                                              ${REPO_ROOT}/include)
 
@@ -255,7 +208,6 @@ target_link_options(rpg2k_psp PRIVATE -Wl,--allow-multiple-definition)
 target_link_libraries(
   rpg2k_psp
   mruby
-  lvgl
   uni-algo::uni-algo
   pspdisplay
   pspge

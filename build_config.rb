@@ -1495,6 +1495,8 @@ if psp
       t.flags += cpu_flags
       t.include_paths << pspsdk_include
       t.defines << 'PSP_BUILD'
+      # GFX_BACKEND: the PSP draws through mruby-rgss/src/gfx_own.cxx, as Wio does.
+      t.defines << 'RGSS_GFX_OWN'
       # newlib on the PSP defines none of __linux__/__APPLE__/__*BSD__, so
       # mruby's string.c falls through to the 1 MiB MRB_STR_LENGTH_MAX cap and
       # rejects larger strings. Game data (maps, images loaded as strings, and

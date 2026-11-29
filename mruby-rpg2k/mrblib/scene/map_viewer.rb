@@ -541,8 +541,8 @@ class RPG2k
         positions = @live ? (@state.map_event_positions || {}) : {}
         events.each do |id, ev|
           pos = positions[id]
-          x = pos ? pos[0] : ev[:x]
-          y = pos ? pos[1] : ev[:y]
+          x = pos ? Game::State.position_x(pos) : ev[:x]
+          y = pos ? Game::State.position_y(pos) : ev[:y]
           yield id, ev[:name], x, y
         end
       end

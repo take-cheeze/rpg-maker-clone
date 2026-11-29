@@ -641,8 +641,8 @@ end
 suite.finish!
 
 # READER PINS
-# LCF.read_section 370a45e73090ffd6
-# LCF.to_rb c68d01c40f705451
+# LCF.read_section 7fe82d8127f3ae5d
+# LCF.to_rb fa5c795b4bea7de9
 # LCF.int16_format 99da2f9273aac7ef
 # LCF.sget f352029d7ab23e37
 # LCF.skeys 1d6cf657876a6c81

@@ -305,6 +305,7 @@ end
 class LCF::Tree
   def selected_id: () -> untyped
   def maps: () -> untyped
+  def self.packed: (untyped) -> untyped
 end
 # bc2cpp-native: base_lcf
 class StringIO
@@ -2457,6 +2458,11 @@ class Game::State
   def self.bgm_from_chunk: (untyped) -> untyped
   def self.from_lsd: (untyped, untyped) -> untyped
   def self.ole_now: () -> untyped
+  def self.pack_position: (untyped, untyped, untyped) -> untyped
+  def self.position_at?: (untyped, untyped, untyped, untyped) -> untyped
+  def self.position_dir: (untyped) -> untyped
+  def self.position_x: (untyped) -> untyped
+  def self.position_y: (untyped) -> untyped
   def self.put_fields: (untyped, untyped) -> untyped
   def self.read_event_exec_frames: (untyped) -> untyped
   def self.read_foreground_frames: (untyped) -> untyped

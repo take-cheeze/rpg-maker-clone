@@ -2355,7 +2355,17 @@ mrb_value bmp_clear(mrb_state* M, V self) {
     b.dirty = true;
     return self;
   }
-  if (!b.lazy) {
+  if (b.indexed()) {
+    // Blank again (LAZY_PIXELS) rather than a direct buffer of zeros.
+    b.counter() -= b.bytes();
+    std::vector<uint8_t>().swap(b.buffer);
+    std::vector<uint8_t>().swap(b.palette);
+    b.rom_px = b.rom_pal = nullptr;
+    b.release_rom();
+    b.format = b.direct_format;
+    b.lazy = b.width > 0 && b.height > 0;
+    b.counter() += b.bytes();
+  } else if (!b.lazy) {
     promote_to_direct(b, /* keep = */ false);
     std::fill(b.buffer.begin(), b.buffer.end(), 0);
   }
@@ -2412,8 +2422,76 @@ int clamp_channel(int v) {
 // It writes into a separate destination rather than transforming in place
 // because the caller redraws its layers only when they change; toning in place
 // would re-tone an already-toned layer every frame and march it to black.
+// The tone of one colour, as tone_blt's pass applies it.
+static void
+tone_color(int& r, int& g, int& b, int tr, int tg, int tb, int gray) {
+  if (gray > 0) {
+    const int lum = (r * 299 + g * 587 + b * 114) / 1000;
+    r += (lum - r) * gray / 255;
+    g += (lum - g) * gray / 255;
+    b += (lum - b) * gray / 255;
+  }
+  r = clamp_channel(r + tr);
+  g = clamp_channel(g + tg);
+  b = clamp_channel(b + tb);
+}
+
+// Replace `dst`'s pixels with `indices` over `pal` (B, G, R, A entries): the
+// palette form, for a dst whose every pixel the caller sets. The bytes are
+// those of the direct pixels it stands for (see promote_to_direct).
+static void become_indexed(Bitmap& dst,
+                           std::vector<uint8_t>&& indices,
+                           std::vector<uint8_t>&& pal) {
+  dst.counter() -= dst.bytes();
+  dst.buffer.swap(indices);
+  dst.palette.swap(pal);
+  dst.rom_px = dst.rom_pal = nullptr;
+  dst.release_rom();
+  dst.format = kPixelI8;
+  dst.lazy = false;
+  dst.counter() += dst.bytes();
+}
+
+static void tone_palette(uint8_t* pal, int tr, int tg, int tb, int gray) {
+  for (size_t i = 0; i < 256; ++i) {
+    uint8_t* p = pal + i * 4;
+    int r = p[2], g = p[1], b = p[0];
+    tone_color(r, g, b, tr, tg, tb, gray);
+    p[0] = static_cast<uint8_t>(b);
+    p[1] = static_cast<uint8_t>(g);
+    p[2] = static_cast<uint8_t>(r);
+  }
+}
+
+// TONED_INDEXED: a tone maps each colour on its own, so an indexed src's toned
+// copy is its indices over the toned palette: an animation cell's 96x96 tone
+// is 10 KB rather than 36 KB of direct pixels, and toning it in place
+// (src == dst) allocates nothing.
+static bool tone_indexed(Bitmap& dst,
+                         const Bitmap& src,
+                         int tr,
+                         int tg,
+                         int tb,
+                         int gray) {
+  if (!src.indexed() || dst.deferred || pixel_size(dst.direct_format) != 4)
+    return false;
+  if (&src == &dst) {
+    own_palette(dst);
+    tone_palette(dst.palette.data(), tr, tg, tb, gray);
+    return true;
+  }
+  const size_t n = static_cast<size_t>(src.width) * src.height;
+  std::vector<uint8_t> indices, pal;
+  // Two blocks, so each is asked of the heap on its own (see pixel_fits).
+  pixel_alloc(n, [&] { indices.assign(src.px(), src.px() + n); });
+  pixel_alloc(256 * 4, [&] { pal.assign(src.pal(), src.pal() + 256 * 4); });
+  tone_palette(pal.data(), tr, tg, tb, gray);
+  become_indexed(dst, std::move(indices), std::move(pal));
+  return true;
+}
+
 mrb_value bmp_tone_blt(mrb_state* M, V self) {
-  Bitmap& dst = bmp_self(M, self);
+  Bitmap& dst = bmp_raw(M, self);
   V src_v, tone_v;
   mrb_get_args(M, "oo", &src_v, &tone_v);
   Bitmap& src = DataType<Bitmap>::get(M, src_v);
@@ -2430,23 +2508,18 @@ mrb_value bmp_tone_blt(mrb_state* M, V self) {
   const int tg = (int)t.green;
   const int tb = (int)t.blue;
   const int gray = (int)t.gray;
+  dst.dirty = true;
+  if (tone_indexed(dst, src, tr, tg, tb, gray))
+    return self;
+  settle_for_access(dst);
   for (int32_t y = 0; y < src.height; ++y) {
     for (int32_t x = 0; x < src.width; ++x) {
       int r, g, b, a;
       bmp_read(src, x, y, r, g, b, a);
-      if (gray > 0) {
-        const int lum = (r * 299 + g * 587 + b * 114) / 1000;
-        r += (lum - r) * gray / 255;
-        g += (lum - g) * gray / 255;
-        b += (lum - b) * gray / 255;
-      }
-      r = clamp_channel(r + tr);
-      g = clamp_channel(g + tg);
-      b = clamp_channel(b + tb);
+      tone_color(r, g, b, tr, tg, tb, gray);
       bmp_put(dst, x, y, r, g, b, a);
     }
   }
-  dst.dirty = true;
   return self;
 }
 
@@ -9623,6 +9696,40 @@ mrb_value bitmap_fill_rect_direct(mrb_state* M,
 }
 
 // `rc_fields` non-null stands in for `source_rect` (STACK_RECT).
+// An opaque blt of an indexed src covering the whole of a still blank dst
+// leaves the palette form: each pixel is its palette entry, or transparent
+// black where the entry is transparent. Only a palette whose alphas are all 0
+// or 255 qualifies (a partial alpha blends onto the blank instead).
+static bool blt_lift_indexed(Bitmap& dst,
+                             const Bitmap& sb,
+                             mrb_int x,
+                             mrb_int y,
+                             const Rect& rc,
+                             mrb_int opacity) {
+  if (!dst.lazy || dst.deferred || !sb.indexed() || &sb == &dst ||
+      opacity < 255 || x != 0 || y != 0 || rc.x < 0 || rc.y < 0 ||
+      rc.width != dst.width || rc.height != dst.height ||
+      rc.x + rc.width > sb.width || rc.y + rc.height > sb.height ||
+      pixel_size(dst.format) != 4)
+    return false;
+  const uint8_t* sp = sb.pal();
+  for (size_t i = 0; i < 256; ++i)
+    if (sp[i * 4 + 3] != 0 && sp[i * 4 + 3] != 255)
+      return false;
+  std::vector<uint8_t> indices, pal;
+  const size_t w = static_cast<size_t>(rc.width);
+  pixel_alloc(w * rc.height, [&] { indices.resize(w * rc.height); });
+  pixel_alloc(256 * 4, [&] { pal.assign(sp, sp + 256 * 4); });
+  for (mrb_int row = 0; row < rc.height; ++row)
+    std::memcpy(indices.data() + row * w,
+                sb.px() + static_cast<size_t>(rc.y + row) * sb.width + rc.x, w);
+  for (size_t i = 0; i < 256; ++i)
+    if (pal[i * 4 + 3] == 0)
+      std::memset(pal.data() + i * 4, 0, 4);
+  become_indexed(dst, std::move(indices), std::move(pal));
+  return true;
+}
+
 static mrb_value blt_rect(mrb_state* M,
                           mrb_value self,
                           mrb_value x_value,
@@ -9644,9 +9751,11 @@ static mrb_value blt_rect(mrb_state* M,
     opacity = 255;
   if (!dst.deferred ||
       !deferred_record(dst, bmp_require_shared(M, source_data), x, y, rc,
-                       static_cast<int>(opacity), false))
-    blt_pixels(bmp_self(M, self), bmp_require(M, source_data), x, y, rc,
-               opacity);
+                       static_cast<int>(opacity), false)) {
+    Bitmap& sb = bmp_require(M, source_data);
+    if (!blt_lift_indexed(dst, sb, x, y, rc, opacity))
+      blt_pixels(bmp_self(M, self), sb, x, y, rc, opacity);
+  }
   dst.dirty = true;
   return self;
 }
