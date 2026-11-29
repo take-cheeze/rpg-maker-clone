@@ -29577,6 +29577,53 @@ check "the RPG2003 gauge layout floats the actor command window above the cards,
      'the RPG2000 / traditional position is untouched'
 end
 
+# COMPACT_CHUNKS: more compact records than one chunk holds, several to a tile, appended (in id order) out of tile
+# order.
+check 'compact event records span chunks and stay sorted and found, also across a rebuild' do
+  rng = Random.new(7)
+  tiles = (0...30).map { |t| [t % 6, t / 6] }
+  events = {}
+  1.upto(70) do |id|
+    x, y = tiles[rng.rand(30)]
+    pages = { 1 => page(trigger: 0) }
+    if id % 7 == 0
+      flipped = page(trigger: 0, direction: 4)
+      flipped.condition = OpenStruct.new(flags: Game::EventPage::SWITCH_A, switch_a_id: 9)
+      pages[2] = flipped
+    end
+    events[id] = OpenStruct.new(x: x, y: y, pages: pages)
+  end
+  scene = new_scene(events, player: [0, 0])
+  verify = lambda do |label|
+    recs = scene.instance_variable_get(:@compact)
+    n = scene.instance_variable_get(:@compact_n)
+    eq 70, n, "#{label}: every event is a compact record"
+    ok recs.size > 1, "#{label}: in more than one chunk"
+    u16 = ->(c, at) { c.getbyte(at) | (c.getbyte(at + 1) << 8) }
+    keys = (0...n).map do |s|
+      c = recs[s >> 5]
+      b = (s & 31) * 16
+      [u16.call(c, b + 4), u16.call(c, b + 2), u16.call(c, b)]
+    end
+    eq keys.sort, keys, "#{label}: the records are in (y, x, id) order"
+    tiles.each do |x, y|
+      top = events.select { |_, e| e.x == x && e.y == y }.keys.max || 0
+      eq top, scene.event_id_at(x, y), "#{label}: the highest id answers at (#{x}, #{y})"
+    end
+    events.each_key do |id|
+      pos = scene.event_position(id)
+      eq [events[id].x, events[id].y], [pos[:x], pos[:y]], "#{label}: event #{id} is where it was placed"
+    end
+  end
+  verify.call('built')
+  scene.instance_variable_get(:@state).switches[9] = true
+  scene.update
+  verify.call('rebuilt')
+  s = scene.send(:compact_slot, 7)
+  c = scene.instance_variable_get(:@compact)[s >> 5]
+  eq 2, c.getbyte((s & 31) * 16 + 6), 'a flipped event is on its second page'
+end
+
 # -- summary ------------------------------------------------------------------
 
 if $failures.zero?

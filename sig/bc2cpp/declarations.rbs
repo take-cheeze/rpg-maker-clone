@@ -3146,8 +3146,10 @@ class RPG2k::Scene::Map < RPG2k::Scene::Base
   def close_number_input: () -> untyped
   def close_shop: () -> untyped
   def close_shop_quantity: () -> untyped
+  def coff: (untyped) -> untyped
   def commit_name_input: () -> untyped
   def common_gate_open?: (untyped) -> untyped
+  def compact_alloc: () -> untyped
   def compact_block_mode: (untyped, untyped) -> untyped
   def compact_blocks?: (untyped, untyped, untyped, untyped) -> untyped
   def compact_count: () -> untyped
@@ -3161,7 +3163,9 @@ class RPG2k::Scene::Map < RPG2k::Scene::Base
   def compact_view: (untyped) -> untyped
   def compact_winner_at: (untyped, untyped) -> untyped
   def copy_compact_record: (untyped, untyped) -> untyped
+  def copy_crec: (untyped, untyped, untyped, untyped) -> untyped
   def counter_tile?: (untyped, untyped) -> untyped
+  def crec: (untyped, untyped) -> untyped
   def cu16: (untyped, untyped) -> untyped
   def current_encounter_steps: () -> untyped
   def current_map_tone: () -> untyped
