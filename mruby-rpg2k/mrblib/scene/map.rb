@@ -2448,11 +2448,20 @@ class RPG2k
             ax != bx ? ax <=> bx : a <=> b # appended in id order
           end
         end
-        out = String.new
+        # COMPACT_EXACT: the sorted copy is one block of exactly the records' size, copied a byte at a time; appending
+        # slices grew it by doubling and kept up to twice that for the rest of the visit.
+        out = "\0" * (n * CREC)
         max_id = 0
+        o = 0
         order.each do |i|
-          out << src.byteslice(i * CREC, CREC)
-          id = cu16(src, i * CREC)
+          from = i * CREC
+          k = 0
+          while k < CREC
+            out.setbyte(o + k, src.getbyte(from + k))
+            k += 1
+          end
+          o += CREC
+          id = cu16(src, from)
           max_id = id if id > max_id
         end
         slots = "\0" * ((max_id + 1) * 2)
