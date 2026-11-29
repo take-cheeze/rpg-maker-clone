@@ -8,7 +8,8 @@
 #include "wio_game.h"
 #include "wio_game_rom.h"
 
-void wio_log_write(const char* text, size_t len) {
+// SERIAL_LOG: scripts/wio/renode_play.bash hooks this to collect the log.
+__attribute__((noinline)) void wio_log_write(const char* text, size_t len) {
   Serial.write(reinterpret_cast<const uint8_t*>(text), len);
 }
 
