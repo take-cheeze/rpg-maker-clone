@@ -573,11 +573,8 @@ class RPG2k
                                  # Monster/<name> (battler graphics)
           @animation_cache = LRUBitmapCache.new(constrained_scale(ANIMATION_CACHE_BYTES))
                                  # Battle/<name> (battle animation sheets)
-          # Toned copies of individual animation cells, keyed by sheet identity
-          # + cell id + tone (see #toned_animation_cell_src) -- the same
-          # per-content-key cache shape @picture_tone_cache uses below, sized
-          # per cell (96x96) rather than per whole picture since only one
-          # 96x96 square of a shared sheet is ever toned at a time.
+          # Toned views of animation sheets, keyed by sheet identity + tone
+          # (see #toned_animation_sheet).
           @animation_tone_cache = {}
           @battlecharset_cache =
             LRUBitmapCache.new(constrained_scale(BATTLECHARSET_CACHE_BYTES))
@@ -837,7 +834,6 @@ class RPG2k
         @upper_viewport.dispose if @upper_viewport
         @flash_buffer.dispose if @flash_buffer
         @flash_out_buffer.dispose if @flash_out_buffer
-        @animation_cell_crop_buffer.dispose if @animation_cell_crop_buffer
         # Held by no sprite (see #setup_sprites), so nothing else frees these.
         @chipset_bmp.dispose if @chipset_bmp
         @parallax_img.dispose if @parallax_img
@@ -9742,36 +9738,18 @@ class RPG2k
         animation_cell_tone(cell).any? { |v| v != 100 }
       end
 
-      # The crop a cell's raw 96x96 square is lifted into before toning: every
-      # cell shares one 480x480/640x640 sheet, so there is no single "whole
-      # source" to keep a toned copy of, and lifting the square first (the
-      # same way `#flashed_charset` lifts a CharSet frame) means the cache
-      # below only ever holds cell-sized toned copies. A toned crop becomes
-      # the cache entry itself (see #toned_animation_cell_src).
-      def animation_cell_crop_buffer
-        @animation_cell_crop_buffer ||= Bitmap.new(ANIM_CELL, ANIM_CELL)
-      end
-
-      # The cell's raw sheet square with its tone baked in, cached per (sheet,
-      # cell id, tone) so the software tone pass runs when a new tone/cell
-      # combination is first drawn rather than every frame -- the same
-      # caching shape `#toned_picture_src` uses for Show Picture, sized down
-      # to one cell instead of a whole picture. Keyed by the sheet bitmap's
-      # own `#object_id` rather than its name (there is no cell-level name to
-      # key by, and unlike `@picture_cache`'s entries `ma[:sheet]` is already
-      # held live for the animation's whole run once fetched -- see
-      # `#draw_vehicle_frame`/`#draw_player_frame`'s own `charset.object_id`
-      # frame-memo keys for the same identity-key precedent in this file); a
-      # sheet reload after cache eviction simply keys fresh entries under the
-      # new object, leaving the old ones to age out of the bound below same
-      # as any other.
-      def toned_animation_cell_src(sheet, cid, sx, sy, tr, tg, tb, ty)
-        key = [sheet.object_id, cid, tr, tg, tb, ty]
+      # The cell's sheet with its tone applied, cached per (sheet, tone): a
+      # Bitmap#tone_blt of a decoded indexed sheet keeps the sheet's own
+      # indices under a toned palette (TONE_VIEW in mruby-rgss/src/lib.cxx), so
+      # an entry is a palette, not a copy of the cell, and a deferred layer
+      # draws from it without copying the cell either. Keyed by the sheet's
+      # `#object_id`, as #draw_vehicle_frame keys its frame memo by the
+      # charset's: `ma[:sheet]` stays held for the animation's run.
+      def toned_animation_sheet(sheet, tr, tg, tb, ty)
+        key = [sheet.object_id, tr, tg, tb, ty]
         cached = @animation_tone_cache[key]
         return cached if cached
-        buf = animation_cell_crop_buffer
-        buf.clear
-        buf.blt 0, 0, sheet, Rect.new(sx, sy, ANIM_CELL, ANIM_CELL)
+        view = Bitmap.new(sheet.width, sheet.height)
         tone = Tone.new(Scene::Map.tone_channel(tr), Scene::Map.tone_channel(tg),
                         Scene::Map.tone_channel(tb),
                         # Mirrors `#toned_picture_src`'s own sign flip for
@@ -9782,22 +9760,18 @@ class RPG2k
                         # NOT independently verified against genuine RPG_RT
                         # under wine for this specific field.
                         Scene::Map.tone_channel(ty) * -1)
-        # Toned in place, so a cell of an indexed sheet stays indices over a
-        # toned palette (TONED_INDEXED in mruby-rgss/src/lib.cxx); the cache
-        # keeps this crop and the next cell is lifted into a new one.
-        buf.tone_blt buf, tone
-        @animation_cell_crop_buffer = nil
+        view.tone_blt sheet, tone
         # Bounded the same way #toned_picture_src bounds
         # @picture_tone_cache -- see its own comment.
         @animation_tone_cache.delete(@animation_tone_cache.keys.first) if
           @animation_tone_cache.size >= constrained_scale(ANIMATION_CELL_TONE_CACHE_MAX)
-        @animation_tone_cache[key] = buf
+        @animation_tone_cache[key] = view
       rescue StandardError => e
-        $stderr.puts "[RPG2k] animation cell ##{cid} tone failed, drawn untinted: #{e.message}"
+        $stderr.puts "[RPG2k] animation sheet tone failed, drawn untinted: #{e.message}"
         nil
       end
 
-      # How many toned animation-cell variants to keep before evicting the
+      # How many toned animation-sheet views to keep before evicting the
       # oldest -- see #PICTURE_TONE_CACHE_MAX's own comment for why this is
       # bounded at all.
       ANIMATION_CELL_TONE_CACHE_MAX = 16
@@ -9815,11 +9789,7 @@ class RPG2k
         src_rect = Rect.new(sx, sy, ANIM_CELL, ANIM_CELL)
         if toned_animation_cell?(cell)
           tr, tg, tb, ty = animation_cell_tone(cell)
-          toned = toned_animation_cell_src(sheet, cid, sx, sy, tr, tg, tb, ty)
-          if toned
-            src_bmp = toned
-            src_rect = Rect.new(0, 0, ANIM_CELL, ANIM_CELL)
-          end
+          src_bmp = toned_animation_sheet(sheet, tr, tg, tb, ty) || sheet
         end
         zoom = animation_cell_zoom(cell)
         if zoom == 100

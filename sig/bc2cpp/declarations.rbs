@@ -3084,7 +3084,6 @@ class RPG2k::Scene::Map < RPG2k::Scene::Base
   def anim_continuous_period: (untyped) -> untyped
   def anim_spin_period: (untyped) -> untyped
   def anim_target: (untyped, untyped, height: untyped, index: untyped, flash_target: untyped) -> untyped
-  def animation_cell_crop_buffer: () -> untyped
   def animation_cell_dest_rect: (untyped, untyped, untyped) -> untyped
   def animation_cell_opacity: (untyped) -> untyped
   def animation_cell_tone: (untyped) -> untyped
@@ -9998,7 +9997,6 @@ end
 class RPG2k::Scene::Map
   @airship_shadow: RGSS::Sprite | nil
   @animation_bmp: RGSS::Bitmap | nil
-  @animation_cell_crop_buffer: RGSS::Bitmap | nil
   @animation_sprite: RGSS::Sprite | nil
   @bgm_pos_unavailable: bool
   @chipset: nil | Game::ChipSet
@@ -10541,7 +10539,7 @@ class RPG2k::Scene::Map
   def draw_message_run: (untyped, untyped, untyped, untyped, Game::Message::Segment) -> untyped
   def append_choice_lines: (Array?) -> RGSS::Rect?
   def actor_name: (Integer) -> String
-  def toned_animation_cell_src: (RGSS::Bitmap, untyped, untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
+  def toned_animation_sheet: (RGSS::Bitmap, untyped, untyped, untyped, untyped) -> RGSS::Bitmap?
   def table_entries: (LCF::Array2D?) -> Array
 end
 class RPG2k::Scene::Menu
@@ -12085,7 +12083,6 @@ class RPG2k::Scene::Map
   def anim_continuous_period: (untyped) -> Integer
   def anim_spin_period: (untyped) -> Integer
   def anim_target: (untyped, untyped, height: untyped, index: untyped, flash_target: untyped) -> Hash
-  def animation_cell_crop_buffer: () -> RGSS::Bitmap
   def animation_cell_dest_rect: (untyped, untyped, untyped) -> Array
   def animation_cell_tone: (untyped) -> Array
   def animation_target_pixel: (untyped) -> Array?

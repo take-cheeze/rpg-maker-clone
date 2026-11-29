@@ -2444,6 +2444,56 @@ assert "RGSS::Bitmap crops and tones a palette PNG like a direct-colour one" do
   end
 end
 
+assert "RGSS::Bitmap#tone_blt of a palette PNG shares its indices (TONE_VIEW)" do
+  path = "test-palette-view.png"
+  File.open(path, "wb") { |io| io.write(PAL_PNG_4X2) }
+  begin
+    src = RGSS::Bitmap.new(path, true)
+    ref = RGSS::Bitmap.new(4, 2)
+    pixels_of(src).each_with_index do |p, i|
+      ref.set_pixel(i % 4, i / 4, RGSS::Color.new(*p))
+    end
+    plain = pixels_of(src)
+    tone = RGSS::Tone.new(40, -90, 300, 0)
+    want = RGSS::Bitmap.new(4, 2)
+    want.tone_blt(ref, tone)
+    view = RGSS::Bitmap.new(4, 2)
+    view.tone_blt(src, tone)
+    assert_equal pixels_of(want), pixels_of(view)
+    # Toned again from the same image, and from the view itself.
+    view.tone_blt(src, tone)
+    assert_equal pixels_of(want), pixels_of(view)
+    again = RGSS::Bitmap.new(4, 2)
+    again.tone_blt(view, RGSS::Tone.new(0, 0, 0, 0))
+    assert_equal pixels_of(want), pixels_of(again)
+    # A canvas drawing from the view, and one drawing from the plain copy, agree.
+    [true, false].each do |defer|
+      a = RGSS::Bitmap.new(6, 3)
+      b = RGSS::Bitmap.new(6, 3)
+      if defer
+        a._defer
+        b._defer
+      end
+      a.blt(1, 1, view, RGSS::Rect.new(0, 0, 4, 2))
+      b.blt(1, 1, want, RGSS::Rect.new(0, 0, 4, 2))
+      a.stretch_blt(RGSS::Rect.new(0, 0, 3, 1), view, RGSS::Rect.new(0, 0, 4, 2))
+      b.stretch_blt(RGSS::Rect.new(0, 0, 3, 1), want, RGSS::Rect.new(0, 0, 4, 2))
+      assert_equal pixels_of(b), pixels_of(a)
+    end
+    # Writing to the view leaves the image alone, and retoning leaves the view's drawn copies alone.
+    sink = RGSS::Bitmap.new(4, 2)
+    sink._defer
+    sink.blt(0, 0, view, RGSS::Rect.new(0, 0, 4, 2))
+    view.tone_blt(src, RGSS::Tone.new(-100, 0, 0, 0))
+    assert_equal pixels_of(want), pixels_of(sink)
+    view.set_pixel(0, 0, RGSS::Color.new(9, 8, 7, 255))
+    assert_equal plain, pixels_of(src)
+    assert_equal [9, 8, 7, 255], pixels_of(view)[0]
+  ensure
+    File.delete(path) if File.exist?(path)
+  end
+end
+
 assert "RGSS::Bitmap#hue_change on a palette PNG matches the per-pixel pass" do
   path = "test-palette-hue.png"
   File.open(path, "wb") { |io| io.write(PAL_PNG_4X2) }
