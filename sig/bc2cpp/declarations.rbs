@@ -3067,6 +3067,7 @@ class RPG2k::Scene::Map < RPG2k::Scene::Base
   def map_animation: () -> untyped
   def map_animation=: (untyped) -> untyped
   def active_battle: () -> untyped
+  def add_tile_blocker: (untyped, untyped) -> untyped
   def anim_continuous_period: (untyped) -> untyped
   def anim_spin_period: (untyped) -> untyped
   def anim_target: (untyped, untyped, height: untyped, index: untyped, flash_target: untyped) -> untyped
