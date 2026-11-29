@@ -1121,6 +1121,22 @@ REWRITES = {
 ' }, # total_rows
     ],
   },
+  'mruby-rpg2k/mrblib/game/battle_support.rb' => {
+    deletions: [],
+    substitutions: [
+      { old: '      { hp: hp, mp: mp, cured: item_cured_states(it) }',
+        new: '      { hp: hp, mp: mp, cured: item_state_ids(it) }' },
+    ],
+  },
+  'mruby-rpg2k/mrblib/game/lsd_io.rb' => {
+    deletions: [],
+    substitutions: [
+      { old: '      state.direction = EventGraphic.numpad_direction(hero[:direction])',
+        new: '      state.direction = EventGraphic::LCF_DIR_TO_NUMPAD[hero[:direction]] || 2' },
+      { old: '            positions[id] = [mv[:x], mv[:y], EventGraphic.numpad_direction(mv[:direction])]',
+        new: '            positions[id] = [mv[:x], mv[:y], EventGraphic::LCF_DIR_TO_NUMPAD[mv[:direction]] || 2]' },
+    ],
+  },
 }.freeze
 
 def body_digest(block_lines)
