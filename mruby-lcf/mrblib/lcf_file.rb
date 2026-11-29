@@ -201,6 +201,31 @@ module LCF
       SaveTyped::Save.new(@root, 'Save').check! unless io.nil?
     end
 
+    # TITLE_ONLY: the file-select record (chunk 100) of the save in +io+, as #[] returns it, or nil when the file has
+    # none. The rest of the file is skipped, not decoded: a list of every slot reads about a hundred bytes of each.
+    def self.title io
+      h = io.read(LCF.read_ber(io))
+      raise "Invalid header: #{h} (expected: LcfSaveData)" if h != 'LcfSaveData'
+
+      until io.eof?
+        idx = LCF.read_ber io
+        break if idx == 0
+
+        len = LCF.read_ber io
+        if idx == TITLE_CHUNK
+          d = io.read len
+          raise "truncated chunk #{idx}: #{len} bytes declared" if len < 0 || d.nil? || d.bytesize != len
+
+          return new(LCF.write_ber(h.bytesize) + h + LCF.write_ber(idx) + LCF.write_ber(len) + d)[idx]
+        end
+        raise "truncated chunk #{idx}: #{len} bytes declared" if len < 0
+
+        io.seek(io.pos + len)
+      end
+      nil
+    end
+    TITLE_CHUNK = 100
+
     # The typed view of this save: one accessor per saved field, each
     # returning the field's value as its declared class (save_typed_accessors.rb).
     def typed; SaveTyped::Save.new(@root, 'Save') end
