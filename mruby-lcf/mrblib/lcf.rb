@@ -875,6 +875,31 @@ module LCF
       d && d.unpack(LCF.int16_format(LCF.sget(LCF.elements_of(@schema), idx)))
     end
 
+    # INT16_AT: #int16_values's count, and its value +i+ read in place (a negative +i+ counts from the end), or nil
+    # past either end or for an absent chunk. An actor's parameter curve is several hundred values, which #int16_values
+    # unpacks into an Array a word each to read six.
+    def int16_count idx
+      data = @data
+      d = chunk_value_bytes(data ? data[idx] : buf_bytes(idx))
+      d && d.bytesize / 2
+    end
+
+    def int16_at idx, i
+      data = @data
+      d = chunk_value_bytes(data ? data[idx] : buf_bytes(idx))
+      return nil unless d
+
+      n = d.bytesize / 2
+      i += n if i < 0
+      return nil unless i >= 0 && i < n
+
+      v = d.getbyte(2 * i) | (d.getbyte(2 * i + 1) << 8)
+      # 'S' (83) is an unsigned format (LCF.int16_format); 's', the default, signed.
+      return v if LCF.int16_format(LCF.sget(LCF.elements_of(@schema), idx)).getbyte(0) == 83
+
+      v >= 0x8000 ? v - 0x10000 : v
+    end
+
     # Drop a chunk entirely, so #to_lcf omits it rather than writing an empty
     # one. An absent chunk and a present-but-empty chunk are different files to
     # the genuine runtime, and only the former means "nothing here": clearing
