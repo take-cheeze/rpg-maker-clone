@@ -31,6 +31,7 @@ namespace {
 constexpr int32_t kMidX = 160;
 constexpr int32_t kPanelW = 320;
 constexpr int32_t kLineH = 10;
+constexpr int32_t kFontH = 8;
 // The panel's built-in font is 6 pixels wide: 53 characters to a line.
 constexpr size_t kLineChars = 52;
 // The rgb565 colours TFT_eSPI names, without its header here.
@@ -44,10 +45,12 @@ int32_t g_status_y = 40;
 uint32_t g_fps_start = 0;
 long g_frames = 0;
 
-void status(uint16_t colour, const char* text) {
+// A boot step on the LCD, and in the log unless the step logged it itself.
+void status(uint16_t colour, const char* text, bool log = true) {
   wio_display_text(kMidX, g_status_y, colour, kPanelW, text);
   g_status_y += kLineH;
-  wio_logf("[Wio] %s\n", text);
+  if (log)
+    wio_logf("[Wio] %s\n", text);
 }
 
 unsigned heap_in_use() {
@@ -87,7 +90,9 @@ int32_t draw_wrapped(int32_t y, uint16_t colour, const char* text) {
   if (wio_sbrk_describe(heap, sizeof(heap)) <= 0)
     std::snprintf(heap, sizeof(heap), "[Wio] heap: %u bytes in use",
                   heap_in_use());
-  for (int32_t y = 0; y < 240; y += kLineH)
+  // The built-in font's glyphs are kFontH high: a blank line every kFontH
+  // rows covers the whole panel.
+  for (int32_t y = 0; y < 240; y += kFontH)
     wio_display_text(kMidX, y, kWhite, kPanelW, " ");
   wio_display_text(kMidX, 20, kRed, kPanelW, title);
   int32_t y = draw_wrapped(40, kWhite, detail);
@@ -151,7 +156,7 @@ void setup(void) {
 
   const char* files = wio_game_files_begin();
   const bool from_sd = wio_sd_state() == WIO_SD_GAME;
-  status(kWhite, files);
+  status(kWhite, files, false);
   if (!from_sd && !wio_game_rom_present())
     stop("No game",
          "Put the game folder's contents in /rpg2k on a FAT32 microSD card "
