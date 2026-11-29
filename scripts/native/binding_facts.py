@@ -159,7 +159,6 @@ def derived_flags(root, third, build_dir, config):
         os.path.join(third, 'mruby/include'),
         os.path.join(build_dir, 'include'),
         os.path.join(third, 'uni-algo/include'),
-        os.path.join(third, 'lvgl'),
         os.path.join(root, 'include'),
         os.path.join(third, 'stb'),
         os.path.join(build_dir, 'mrbgems/mruby-rgss'),

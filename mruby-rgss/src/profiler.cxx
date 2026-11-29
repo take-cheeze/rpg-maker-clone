@@ -18,12 +18,8 @@
 
 #include "rgss_number.hxx"
 
-#ifdef RGSS_GFX_OWN
 #if defined(__GLIBC__) || defined(__ANDROID__) || defined(__EMSCRIPTEN__)
 #include <malloc.h>
-#endif
-#else
-#include <lvgl.h>
 #endif
 
 #include <algorithm>
@@ -39,12 +35,9 @@
 
 namespace {
 
-// HEAP_USED: what the engine has allocated -- the C library's malloc arena,
-// or, where LVGL still owns the heap, its pool. `frag` is the pool's
-// fragmentation, which only LVGL's TLSF reports.
-size_t heap_used_bytes(unsigned* frag) {
-  *frag = 0;
-#ifdef RGSS_GFX_OWN
+// HEAP_USED: what the engine has allocated from the C library's malloc arena,
+// where the C library reports it.
+size_t heap_used_bytes() {
 #if defined(__GLIBC__) && \
     (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33))
   const struct mallinfo2 mi = mallinfo2();
@@ -54,14 +47,6 @@ size_t heap_used_bytes(unsigned* frag) {
   return static_cast<size_t>(mi.uordblks) + static_cast<size_t>(mi.hblkhd);
 #else
   return 0;
-#endif
-#else
-  if (!lv_is_initialized())
-    return 0;
-  lv_mem_monitor_t mon;
-  lv_mem_monitor(&mon);
-  *frag = mon.frag_pct;
-  return mon.total_size - mon.free_size;
 #endif
 }
 
@@ -356,12 +341,9 @@ void report(uint64_t now) {
   const double rss = static_cast<double>(read_rss_bytes());
   append_bytes(line, buf, sizeof(buf), rss);
 
-  unsigned heap_frag = 0;
-  const double heap_used = static_cast<double>(heap_used_bytes(&heap_frag));
+  const double heap_used = static_cast<double>(heap_used_bytes());
   line += " heap_used=";
   append_bytes(line, buf, sizeof(buf), heap_used);
-  std::snprintf(buf, sizeof(buf), " heap_frag=%u%%", heap_frag);
-  line += buf;
 
   const double alloc_rate =
       secs > 0 ? (g_alloc_calls - g_alloc_calls_mark) / secs : 0.0;
@@ -676,10 +658,8 @@ mrb_value prof_stats(mrb_state* M, mrb_value) {
   mrb_hash_set(M, h, mrb_symbol_value(MRB_SYM(live_blocks)),
                mrb_fixnum_value(static_cast<mrb_int>(g_live_blocks)));
 
-  unsigned heap_frag = 0;
-  mrb_hash_set(
-      M, h, mrb_symbol_value(MRB_SYM(heap_used_bytes)),
-      mrb_fixnum_value(static_cast<mrb_int>(heap_used_bytes(&heap_frag))));
+  mrb_hash_set(M, h, mrb_symbol_value(MRB_SYM(heap_used_bytes)),
+               mrb_fixnum_value(static_cast<mrb_int>(heap_used_bytes())));
 
   mrb_value sections = mrb_hash_new(M);
   for (const auto& kv : g_sections) {
@@ -827,7 +807,7 @@ void profiler_init(mrb_state* M) {
 // working identically: #profiler_note_frame_drop / #profiler_note_idle (the
 // main-loop calls), and ProfilerScope's use of #profiler_section_begin /
 // #profiler_section_end (mruby-rgss/src/lib.cxx's gfx.zorder / gfx.invalidate
-// / gfx.lvgl sections). Nothing observable changes: on this board g_enabled
+// / gfx.draw sections). Nothing observable changes: on this board g_enabled
 // never turns true in the real implementation either, since nothing calls
 // profiler_configure()/profiler_trace_start() -- these are that same
 // always-false state made explicit instead of reachable through a runtime

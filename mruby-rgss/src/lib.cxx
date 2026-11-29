@@ -327,8 +327,8 @@ static size_t g_bitmap_bytes_blank = 0;
 // what survived the last one by that much again (kPixelGcGrowth at least),
 // and once more when malloc cannot give it the bytes; failing again, it raises
 // NoMemoryError. malloc is asked first because the Wio core's operator new
-// answers nullptr instead of throwing. Never while LVGL draws (PixelGcHold):
-// collecting a sprite deletes its LVGL object.
+// answers nullptr instead of throwing. Never while the frame draws
+// (PixelGcHold): collecting a sprite deletes its display node.
 static mrb_state* g_pixel_mrb = nullptr;
 static int g_pixel_gc_hold = 0;
 static size_t g_pixel_gc_base = 0;
@@ -409,8 +409,8 @@ void pixel_alloc(size_t n, F&& alloc) {
 
 // OOM_GC: a full GC for an allocation that failed outside mruby's allocator,
 // which retries its own (mrb_realloc_simple): the Wio's operator new. Answers
-// whether it collected. Not while LVGL draws (PixelGcHold), before the gem is
-// up or after its final (mrb_close), during a sweep, nor inside itself.
+// whether it collected. Not while the frame draws (PixelGcHold), before the gem
+// is up or after its final (mrb_close), during a sweep, nor inside itself.
 extern "C" bool rgss_oom_gc(void) {
   static bool running = false;
   mrb_state* const M = g_pixel_gc_hold ? nullptr : g_pixel_mrb;
@@ -461,7 +461,7 @@ struct Bitmap {
   // transparent pixels.
   bool lazy = false;
   // Set whenever `buffer` is mutated so Graphics.update can invalidate the
-  // sprites showing this bitmap and have LVGL redraw them. Starts true so the
+  // sprites showing this bitmap and have them redrawn. Starts true so the
   // initial contents are painted on the first frame after assignment.
   bool dirty = true;
   // Which of g_bitmap_bytes_decoded/_blank this instance's buffer counts
@@ -609,12 +609,12 @@ void bmp_read(const Bitmap& b,
 
 // INDEXED_BITMAP: an indexed bitmap's buffer holds palette indices, so only
 // bmp_read and the indexed row paths of the blits may read it, and nothing may
-// write it or hand it to LVGL (whose software renderer would expand an I8
-// image to a full ARGB copy anyway). Every writer, and anything that hands the
-// buffer out, calls this first; bmp_put does too, as the backstop. Replacing
-// `buffer` here is safe precisely because an indexed buffer was never handed
-// out. `keep` false skips the expansion for a caller about to overwrite every
-// pixel.
+// write it or hand it to the compositor as pixels (an I8 image drawn whole
+// would be expanded to a full ARGB copy anyway). Every writer, and anything
+// that hands the buffer out, calls this first; bmp_put does too, as the
+// backstop. Replacing `buffer` here is safe precisely because an indexed buffer
+// was never handed out. `keep` false skips the expansion for a caller about to
+// overwrite every pixel.
 //
 // ROM_BITMAP: so nothing writes or frees a ROM bitmap's pixels: the only way
 // out of the indexed form is this copy into the heap, and the palette's only
@@ -1321,7 +1321,7 @@ static void set_bitmap_load_error(const char* fmt, ...) {
 #include "rgss_indexed_decode.hxx"
 
 // An XYZ image as a freshly stb-allocated buffer (free with stbi_image_free)
-// of width*height*4 bytes in LVGL's B, G, R, A byte order, setting *w/*h/*c.
+// of width*height*4 bytes in B, G, R, A byte order, setting *w/*h/*c.
 // When `trans` is set the first palette entry is treated as the transparent
 // colour, matching stb's transparent-palette handling for PNGs.
 static uint8_t* load_xyz_mem(const uint8_t* data,
@@ -1749,7 +1749,7 @@ static bool bmp_decode_into(mrb_state* M,
     }
   }
   stbi__png_transparent_palette = trans;
-  // Every loader here hands back LVGL's B, G, R(, A) byte order (see
+  // Every loader here hands back B, G, R(, A) byte order (see
   // load_xyz_mem and load_png_tolerant_mem, which build it themselves). stb
   // decodes to R, G, B(, A), so its output is swapped below instead of relying
   // on the vendored palette-only BGR hack: that covered indexed PNGs (all an
@@ -1769,7 +1769,7 @@ static bool bmp_decode_into(mrb_state* M,
       probe_c == 4;
   const int req = (trans || has_alpha) ? 4 : 3;
   // Whether the pixels came from stb (R, G, B order, so they need the swap) or
-  // from one of the fallbacks above, which already emit LVGL's order.
+  // from one of the fallbacks above, which already emit that order.
   bool from_stb = true;
   std::shared_ptr<uint8_t> img(
       stbi_load_from_memory(data, (int)size, &w, &h, &c, req), stbi_image_free);
@@ -2249,7 +2249,7 @@ const std::shared_ptr<Bitmap>& bmp_require_shared(mrb_state* M, void* p) {
   return s;
 }
 
-// Write an RGBA color into the bitmap at (x, y). LVGL stores ARGB8888 as
+// Write an RGBA color into the bitmap at (x, y). ARGB8888 is stored as
 // B, G, R, A bytes (and RGB888 as B, G, R), matching how images are loaded.
 void bmp_put(Bitmap& b,
              mrb_int x,
@@ -5452,7 +5452,7 @@ mrb_value obj_dispose(mrb_state* M, mrb_value self) {
 }
 
 // Array of z-ordered display objects (Sprites and Viewports). Stacking is
-// resolved per LVGL parent: sprites sharing a parent (the screen, or a
+// resolved per display parent: sprites sharing a parent (the screen, or a
 // Viewport's content layer) are ordered among themselves by their `z`.
 // Populated by register_zobj.
 mrb_value zorder_objs(mrb_state* M) {
@@ -5462,7 +5462,7 @@ mrb_value zorder_objs(mrb_state* M) {
   return ret;
 }
 
-// Flag the module so the next Graphics.update reshuffles LVGL sibling order to
+// Flag the module so the next Graphics.update reshuffles sibling order to
 // match the objects' `z` values. Reordering every frame would be wasteful, so
 // callers only mark it dirty when a `z` (or the root set) actually changes.
 void update_z(mrb_state* M) {
@@ -5523,7 +5523,7 @@ uint32_t g_period_acc = 0;
 bool g_paced = false;
 
 // --render_fps (src/main.cxx): duty-cycle accumulator deciding which of every
-// 60 Graphics.update calls actually reach the LVGL redraw below (same
+// 60 Graphics.update calls actually reach the redraw below (same
 // Bresenham-style technique as g_period_acc above, just spreading renders
 // instead of milliseconds evenly across the 60 calls-per-second baseline).
 uint32_t g_render_acc = 0;
@@ -5547,9 +5547,9 @@ mrb_value gfx_frame_reset(mrb_state* M, mrb_value self) {
 }
 #endif  // !defined(WIO_TERMINAL)
 
-// Whether *this* Graphics.update call should reach the LVGL redraw, per
+// Whether *this* Graphics.update call should reach the redraw, per
 // --render_fps (src/main.cxx). Game logic runs every call regardless -- this
-// only gates the z-reorder/bitmap-invalidate/LVGL draw work below, so a lower
+// only gates the z-reorder/bitmap-invalidate/draw work below, so a lower
 // setting redraws the screen less often without changing how fast the game
 // itself runs. Undefined (e.g. the per-gem `rake test` binary, which never
 // runs main.cxx) means "render every frame", same fallback as NO_RENDER_WAIT.
@@ -5600,11 +5600,11 @@ mrb_value gfx_update(mrb_state* M, mrb_value self) {
   // up everything that changed while it waited -- no dropped update, just a
   // deferred repaint.
   if (render_due(M)) {
-    // Reapply z ordering when something changed since the last frame. LVGL
-    // draws siblings in child order, so within each LVGL parent we sort that
-    // parent's z-managed objects by `z` and move them to the foreground from
-    // lowest to highest, leaving the greatest `z` on top. Grouping by parent
-    // means sprites that live inside a Viewport are ordered among
+    // Reapply z ordering when something changed since the last frame. The
+    // compositor draws siblings in child order, so within each parent we sort
+    // that parent's z-managed objects by `z` and move them to the foreground
+    // from lowest to highest, leaving the greatest `z` on top. Grouping by
+    // parent means sprites that live inside a Viewport are ordered among
     // themselves, while the Viewport (and top-level sprites) are ordered
     // against each other on the screen. Disposed objects (no node) are
     // dropped from the set here so it does not grow unbounded.
@@ -5630,10 +5630,10 @@ mrb_value gfx_update(mrb_state* M, mrb_value self) {
       mrb_iv_set(M, rgss_mod, MRB_SYM(_z_updated), mrb_false_value());
     }
 
-    // Bitmap mutators write straight into the shared pixel buffer, which LVGL
-    // does not observe. Walk the live sprites and invalidate any whose bitmap
-    // has been touched since the last frame so LVGL repaints them below.
-    // Flags are cleared only after the whole sweep so a bitmap shared by
+    // Bitmap mutators write straight into the shared pixel buffer, which the
+    // compositor does not observe. Walk the live sprites and invalidate any
+    // whose bitmap has been touched since the last frame so they are repainted
+    // below. Flags are cleared only after the whole sweep so a bitmap shared by
     // several sprites invalidates all of them.
     {
       ProfilerScope _iscope("gfx.invalidate");
@@ -5677,7 +5677,7 @@ mrb_value gfx_update(mrb_state* M, mrb_value self) {
 
     draw_headroom(M);
     {
-      ProfilerScope _lvscope("gfx.lvgl");
+      ProfilerScope _drawscope("gfx.draw");
       PixelGcHold hold;
       gfx::frame_draw();
     }
@@ -5953,7 +5953,7 @@ void wrap_node(mrb_state* M, mrb_value self, gfx::Node* obj) {
 // mrb_assert(obj): a real abort() under this build's -DMRB_DEBUG (the crash
 // this fixes -- a battle-loss Game Over disposing the whole scene mid-frame,
 // see Scene::Map's own #dispose/#update), and, since mrb_assert compiles away
-// to nothing without MRB_DEBUG, an unguarded null-pointer LVGL call otherwise.
+// to nothing without MRB_DEBUG, an unguarded null-pointer gfx call otherwise.
 // Raises a catchable RGSSError instead, matching real RGSS and bmp_require.
 gfx::Node* obj_require(mrb_state* M, mrb_value self) {
   gfx::Node* obj = display_node(self);
@@ -6003,7 +6003,7 @@ mrb_value spr_init(mrb_state* M, mrb_value self) {
 
 // Point the sprite's canvas at the bitmap it should display: the assigned
 // bitmap directly, or — when the sprite is mirrored — a horizontally-flipped
-// scratch copy (LVGL's lv_image has no flip, so mirroring is a software pass).
+// scratch copy (the compositor has no flip, so mirroring is a software pass).
 // The scratch Bitmap is kept in @_mirror_bitmap so it lives as long as the
 // sprite and is freed with it. The flip is a snapshot taken here; a sprite that
 // redraws its bitmap contents while mirrored must re-assign bitmap= (or set
@@ -6110,8 +6110,8 @@ inline void sprite_fx_pixel(const Bitmap& src,
 // sprite_fx_pixel then, so neither a promoted copy of the bitmap nor an
 // @_fx_bitmap exists. The rows are the bytes the scratch bitmap would hold, in
 // the same colour format, so the backend blends exactly what it blended before.
-// Only an untransformed sprite qualifies: LVGL's software renderer can only
-// transform a fully decoded image (see spr_bind_display).
+// Only an untransformed sprite qualifies: the compositor can only transform a
+// fully decoded image (see spr_bind_display).
 // RGSS_DRAW_TIME_SPRITES=0 (environment or build define) turns it off.
 #ifndef RGSS_DRAW_TIME_SPRITES
 #define RGSS_DRAW_TIME_SPRITES 1
@@ -6369,8 +6369,7 @@ void spr_bind_display(mrb_state* M, mrb_value self, gfx::Node* obj) {
   } else {
     mrb_iv_set(M, self, MRB_IVSYM(_fx_bitmap), mrb_nil_value());
     // Shown whole, the bitmap itself becomes the canvas buffer. An empty
-    // bitmap has no buffer, which LVGL's canvas asserts against (a
-    // halt on the Wio); no image source draws the same nothing.
+    // bitmap has no buffer to show; no image source draws the same nothing.
     promote_to_direct(src);
     if (src.buffer.empty())
       gfx::sprite_clear(obj);
@@ -6392,8 +6391,8 @@ mrb_value spr_set_bmp(mrb_state* M, mrb_value self) {
 // RGSS Sprite#opacity= (0..255). The node's opacity multiplies the bitmap's
 // own alpha at blit time, which is exactly RGSS's per-sprite opacity. The value
 // is clamped and mirrored into @opacity so the Ruby reader (defaulting to 255)
-// returns what was set. A fresh sprite needs no explicit call: LVGL's default
-// object opacity is fully opaque, matching RGSS's 255 default.
+// returns what was set. A fresh sprite needs no explicit call: a new node is
+// fully opaque, matching RGSS's 255 default.
 mrb_value spr_set_opacity_body(mrb_state* M, mrb_value self, mrb_int opa);
 
 mrb_value spr_set_opacity_native_body(mrb_state* M,
@@ -6415,8 +6414,8 @@ mrb_value spr_set_opacity_body(mrb_state* M, mrb_value self, mrb_int opa) {
     opa = 255;
   gfx::Node* obj = obj_require(M, self);
   // Per-frame render code pokes opacity unconditionally (the screen fade and
-  // flash sprites, every idle frame, same value). LVGL's local-style setter
-  // refreshes -- and so invalidates -- the object without comparing values,
+  // flash sprites, every idle frame, same value). The backend's setter
+  // refreshes -- and so invalidates -- the node without comparing values,
   // and a full-screen sprite invalidated every frame re-renders the whole
   // display: measured ~13ms of the frame on the Android test device. The
   // mirrored ivar is authoritative (every write goes through here), so an
@@ -6480,11 +6479,11 @@ mrb_value spr_set_zoom_y(mrb_state* M, mrb_value self) {
 
 // RGSS Sprite#angle= (degrees, counter-clockwise, float). A node's rotation
 // is in 0.1-degree units, clockwise, normalised to [0, 3600), so negate and
-// scale. RGSS rotates about the sprite's (ox, oy) origin, which is the LVGL
-// image pivot (default 0,0). The @ox/@oy ivars are read here so a script that
-// sets the origin before rotating gets the right pivot; a later ox=/oy= that
-// must re-pivot simply re-assigns angle. The float is mirrored into @angle for
-// the Ruby reader.
+// scale. RGSS rotates about the sprite's (ox, oy) origin, which is the
+// sprite's pivot (default 0,0). The @ox/@oy ivars are read here so a script
+// that sets the origin before rotating gets the right pivot; a later ox=/oy=
+// that must re-pivot simply re-assigns angle. The float is mirrored into @angle
+// for the Ruby reader.
 mrb_value spr_set_angle_native_body(mrb_state* M, mrb_value self, double deg) {
   gfx::Node* obj = obj_require(M, self);
   long tenths = ::lround(-deg * 10.0) % 3600;
@@ -6509,7 +6508,7 @@ mrb_value spr_set_angle(mrb_state* M, mrb_value self) {
   return spr_set_angle_native_body(M, self, deg);
 }
 
-// RGSS Sprite#mirror= (horizontal flip). LVGL's lv_image has no flip, so this
+// RGSS Sprite#mirror= (horizontal flip). The compositor has no flip, so this
 // re-binds the canvas to a flipped scratch copy of the bitmap (or back to the
 // bitmap itself) via spr_bind_display.
 mrb_value spr_set_mirror_native_body(mrb_state* M, mrb_value self, mrb_bool m) {
@@ -6670,7 +6669,7 @@ mrb_value obj_set_z(mrb_state* M, mrb_value self) {
   return rgss::object_z_set_direct(M, self, z);
 }
 
-// Shared visible= for Sprite and Viewport: LVGL's HIDDEN flag also hides the
+// Shared visible= for Sprite and Viewport: a hidden node also hides its
 // whole child subtree, so hiding a Viewport hides everything drawn in it.
 mrb_value obj_set_visible(mrb_state* M, mrb_value self) {
   mrb_bool v;
@@ -7656,7 +7655,7 @@ void tilemap_refresh(mrb_state* M, mrb_value self) {
   const bool is_vx =
       vx_has_sheets(M, bmps_v) && mrb_test(md_v) && DATA_PTR(md_v);
 
-  // The priority "above" canvas and its LVGL object, so priority tiles can be
+  // The priority "above" canvas and its display node, so priority tiles can be
   // routed to it and it can be invalidated alongside the ground canvas -- see
   // tilemap_ensure_above's own comment for why this is only ever created for
   // the VX path.
@@ -7914,13 +7913,13 @@ mrb_value tilemap_init(mrb_state* M, mrb_value self) {
 }
 
 // Tearing down the tilemap also tears down its companion "above" canvas (a
-// separate LVGL object that obj_dispose on the tilemap would otherwise leave
+// separate display node that obj_dispose on the tilemap would otherwise leave
 // on screen and in the z-order set).
 mrb_value tilemap_dispose(mrb_state* M, mrb_value self) {
   const mrb_value above = mrb_iv_get(M, self, MRB_IVSYM(_tm_above_obj));
   if (mrb_test(above) && display_node(above))
     obj_dispose(M, above);
-  // Each priority strip is its own LVGL object in the z set; disposing the
+  // Each priority strip is its own display node in the z set; disposing the
   // tilemap alone would leave them on screen and sorting.
   for (const auto& e : tilemap_strips(M, self))
     obj_dispose(M, e.second);
@@ -8087,7 +8086,7 @@ mrb_value tilemap_vx_table_leg_quads(mrb_state* M, mrb_value self) {
 #endif  // !defined(WIO_TERMINAL)
 
 // Show/hide the tilemap, propagating to the priority "above" layer so a hidden
-// tilemap hides its roofs too (the above canvas is a separate LVGL object that
+// tilemap hides its roofs too (the above canvas is a separate display node that
 // obj_set_visible on the tilemap alone would leave showing).
 mrb_value tilemap_set_visible(mrb_state* M, mrb_value self) {
   mrb_bool v;
@@ -8099,7 +8098,7 @@ mrb_value tilemap_set_visible(mrb_state* M, mrb_value self) {
 // TILEMAP_ABOVE_Z higher than it, the same z= propagation
 // tilemap_set_visible already does for visibility. The generic obj_set_z
 // only ever touched `self`'s own `@z`; the above canvas (`@_tm_above_obj`,
-// a separate LVGL object of its own -- see tilemap_init) was left at its
+// a separate display node of its own -- see tilemap_init) was left at its
 // construction-time z forever, so a script that ever reassigned a
 // tilemap's z (moving it behind/above some other z-managed object) lost
 // the "above sorts over characters" relationship the two layers are
@@ -8161,7 +8160,7 @@ static mrb_int clamp_opacity(mrb_state* M, mrb_value self, const char* iv);
 static const int WINDOW_PADDING = 16;
 
 // (Re)allocate the window's canvas Bitmap to w x h when the size changes and
-// point the lv_canvas at it. Held in @_win_canvas so the GC keeps it alive.
+// point the canvas node at it. Held in @_win_canvas so the GC keeps it alive.
 Bitmap& window_ensure_canvas(mrb_state* M,
                              mrb_value self,
                              mrb_int w,
@@ -8370,7 +8369,7 @@ void window_refresh(mrb_state* M, mrb_value self) {
                   (int32_t)(iv_int_or(M, self, "@y", 0) + (full_h - h) / 2));
   if (h <= 0) {
     // Fully closed: nothing to draw, and a zero-height canvas is not a valid
-    // LVGL buffer, so size the object away instead.
+    // buffer, so size the node away instead.
     gfx::node_set_size(obj, (int32_t)w, 0);
     gfx::node_invalidate(obj);
     return;
@@ -8735,10 +8734,10 @@ mrb_value window_set_stretch(mrb_state* M, mrb_value self) {
 // `parent_object` at construction time, matching Sprite's own constructor --
 // but nothing reassigns it afterward, which is what real games actually call
 // (VX Ace's `Window.new(x, y, width, height)` never passes one). Reparenting
-// via LVGL is the whole mechanism: the window's canvas becomes a child of the
-// new viewport's (clipped, scrollable) content layer -- or the root screen
-// for `nil`, via the same `parent_object` construction uses -- and
-// `gfx_update`'s z-sort already groups by each object's live LVGL parent
+// the display node is the whole mechanism: the window's canvas becomes a child
+// of the new viewport's (clipped, scrollable) content layer -- or the root
+// screen for `nil`, via the same `parent_object` construction uses -- and
+// `gfx_update`'s z-sort already groups by each object's live display parent
 // every frame, so no further z-order or compositing change is needed.
 mrb_value window_set_viewport_native_body(mrb_state* M,
                                           mrb_value self,
@@ -8874,9 +8873,9 @@ mrb_value make_rect(mrb_state* M, mrb_int x, mrb_int y, mrb_int w, mrb_int h) {
 // overlay below; declared here because a rect change has to resize it).
 void vp_refresh_overlay(mrb_state* M, mrb_value self);
 
-// Push the stored @rect / @ox / @oy onto the underlying LVGL objects: the outer
-// frame takes the rect's position and size (and clips to it), while the inner
-// content layer is shifted by (-ox, -oy) to scroll its sprites.
+// Push the stored @rect / @ox / @oy onto the underlying display nodes: the
+// outer frame takes the rect's position and size (and clips to it), while the
+// inner content layer is shifted by (-ox, -oy) to scroll its sprites.
 void vp_apply(mrb_state* M, mrb_value self) {
   gfx::Node* outer = display_node(self);
   if (!outer)
@@ -8991,14 +8990,14 @@ mrb_value vp_set_oy(mrb_state* M, mrb_value self) {
 // `@viewport2.color.set(...)` — and the RPG2000 runtime wants the same
 // mechanism for its screen fade/flash.
 //
-// LVGL cannot tint a container, but it can draw one more child on top of one:
-// the overlay is a canvas the size of the viewport, filled with the effective
-// colour, held as the outer frame's last child so it composites above the
-// content layer. The z sweep in gfx_update only reorders *registered* objects,
-// which all live inside that content layer, so the overlay stays on top without
-// taking part in z ordering. This is the same "screen-sized colour at an
-// opacity" measured working for the RPG2000 fade, moved into the
-// viewport so it clips, scrolls and hides with it.
+// The compositor cannot tint a container, but it can draw one more child on top
+// of one: the overlay is a canvas the size of the viewport, filled with the
+// effective colour, held as the outer frame's last child so it composites above
+// the content layer. The z sweep in gfx_update only reorders *registered*
+// objects, which all live inside that content layer, so the overlay stays on
+// top without taking part in z ordering. This is the same "screen-sized colour
+// at an opacity" measured working for the RPG2000 fade, moved into the viewport
+// so it clips, scrolls and hides with it.
 //
 // Note the overlay is refreshed from `#update`, not only on assignment: the
 // stock scripts mutate the colour *in place* (`viewport.color.set(...)`) and
@@ -9911,9 +9910,9 @@ mrb_value viewport_tone_set_direct(mrb_state* M,
 mrb_value object_x_set_direct(mrb_state* M, mrb_value self, mrb_int x) {
   gfx::Node* obj = obj_require(M, self);
   // Same-value skip: render code repositions sprites every frame (the player
-  // tracks the camera whether or not it moved) and LVGL's setter invalidates
-  // without comparing. The mirrored ivar is authoritative -- every write
-  // passes through here.
+  // tracks the camera whether or not it moved) and the backend's setter
+  // invalidates without comparing. The mirrored ivar is authoritative -- every
+  // write passes through here.
   mrb_value cur = mrb_iv_get(M, self, MRB_IVSYM(x));
   if (!mrb_fixnum_p(cur) || mrb_fixnum(cur) != x) {
     gfx::node_set_x(obj, x);
@@ -9943,7 +9942,7 @@ mrb_value object_visible_set_direct(mrb_state* M, mrb_value self, mrb_bool v) {
   gfx::Node* obj = obj_require(M, self);
   // Same-value skip, see object_x_set_direct: visibility is re-asserted every
   // frame by several draw paths (pictures, vehicles, the battle gate). An unset
-  // ivar (fresh sprite) must apply: LVGL objects start visible, and nil here
+  // ivar (fresh sprite) must apply: display nodes start visible, and nil here
   // means "never poked", not "hidden".
   mrb_value cur = mrb_iv_get(M, self, MRB_IVSYM(visible));
   if (mrb_nil_p(cur) || mrb_test(cur) != v) {

@@ -18,7 +18,7 @@ set -uo pipefail
 # with `allRefs = true` hardcoded, and `allRefs` picks the refspec
 # `refs/*:refs/*` — literally every ref the remote has, including the
 # `refs/pull/*` heads GitHub keeps for each pull request ever opened and that a
-# normal clone never fetches. mruby and lvgl have thousands each, so the first
+# normal clone never fetches. mruby has thousands, so the first
 # nix command of a job prints ~20k lines of
 #
 #     * [new ref]   refs/pull/4258/head  -> refs/pull/4258/head

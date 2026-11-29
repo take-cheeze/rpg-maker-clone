@@ -73,8 +73,8 @@ endif()
 
 if(EMSCRIPTEN)
   # Emscripten ships SDL2 and SDL2_mixer as "ports": -sUSE_SDL=2 /
-  # -sUSE_SDL_MIXER=2 provide both the headers (needed while compiling lvgl's
-  # SDL driver and the audio backend) and the libraries at link time.
+  # -sUSE_SDL_MIXER=2 provide both the headers (needed while compiling the SDL
+  # display and the audio backend) and the libraries at link time.
   #
   # The port compiles one decoder per requested format and defaults to
   # SDL2_MIXER_FORMATS=["ogg"] — WAV is unconditional, everything else is
@@ -121,10 +121,10 @@ elseif(ANDROID)
   # configure a plain set() here would lose to that option() call once
   # FetchContent_MakeAvailable(SDL2_mixer) below runs, and the *global* default
   # this variable controls (every add_library() below that doesn't say
-  # STATIC/SHARED, including lvgl/gflags/ng-log/qjs/uni-algo further down) would
-  # stay ON instead of going back OFF afterwards -- confirmed the hard way: a
-  # first pass at this left every one of those shared too, nine .so files in the
-  # APK instead of the two this comment documents.
+  # STATIC/SHARED, including gflags/ng-log/qjs/uni-algo further down) would stay
+  # ON instead of going back OFF afterwards -- confirmed the hard way: a first
+  # pass at this left every one of those shared too, nine .so files in the APK
+  # instead of the two this comment documents.
   set(BUILD_SHARED_LIBS
       ON
       CACHE BOOL "" FORCE)
@@ -182,7 +182,7 @@ elseif(ANDROID)
     EXCLUDE_FROM_ALL)
   FetchContent_MakeAvailable(SDL2_mixer)
   set(SDL2_MIXER_LIB SDL2_mixer::SDL2_mixer)
-  # Back to static for everything below (lvgl, gflags, ng-log, qjs, uni-algo) --
+  # Back to static for everything below (gflags, ng-log, qjs, uni-algo) --
   # matching the desktop build, which links all of those into the single
   # executable rather than shipping each as its own shared object.
   set(BUILD_SHARED_LIBS
@@ -204,7 +204,7 @@ endif()
 
 # Seed the toolchain probe results before any subproject can probe for them. The
 # wasm configure is otherwise ~110s, almost all of it nested try_compile
-# projects run by ng-log/gflags/quickjs/lvgl under emcc; the file supplies the
+# projects run by ng-log/gflags/quickjs under emcc; the file supplies the
 # answers a real Emscripten configure produced, and gates itself on the
 # Emscripten version so a toolchain bump falls back to probing rather than
 # reusing values that no longer apply. Must stay above the add_subdirectory
@@ -220,27 +220,12 @@ if(EMSCRIPTEN AND EMSCRIPTEN_PROBE_CACHE)
 endif()
 
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/include)
-# The game draws through mruby-rgss's own compositor; LVGL is built only for the
-# gfx_diff test below, which holds the compositor to LVGL's pixels.
-if(NOT EMSCRIPTEN AND NOT ANDROID)
-  # LVGL looks for lv_conf.h at the top-level project directory by default; ours
-  # lives under include/, so point LVGL's build at that directory explicitly.
-  set(LV_BUILD_CONF_DIR
-      ${CMAKE_CURRENT_SOURCE_DIR}/include
-      CACHE PATH "lv_conf.h location" FORCE)
-  # LVGL's CMake builds its examples and demos into the `lvgl` library itself
-  # (they are PUBLIC-linked), and their sources call widget constructors that
-  # include/lv_conf.h disables -- so building them would fail to compile. Set as
-  # cache variables so they override LVGL's `option(...)` defaults even with
-  # CMP0077 unset (see app/psp/CMakeLists.txt).
-  set(CONFIG_LV_BUILD_EXAMPLES
-      OFF
-      CACHE BOOL "" FORCE)
-  set(CONFIG_LV_BUILD_DEMOS
-      OFF
-      CACHE BOOL "" FORCE)
-  add_subdirectory(3rd/lvgl EXCLUDE_FROM_ALL)
-endif()
+# Every subproject below links into the one executable. ng-log's own
+# option(BUILD_SHARED_LIBS ... ON) would otherwise seed the cache ON on a fresh
+# desktop configure and make it and uni-algo shared libraries.
+set(BUILD_SHARED_LIBS
+    OFF
+    CACHE BOOL "Build shared libraries")
 
 set(WITH_GTEST OFF)
 set(WITH_GFLAGS
@@ -285,14 +270,9 @@ set(BUILD_TESTING ${old_build_testing})
 # link them when found rather than REQUIRE them. The apt and nix builds both
 # provide them.
 #
-# Android also finds and links both here -- despite mvgl.cxx's own
-# !defined(__ANDROID__) guard keeping it off the real EGL desktop path (its
-# libEGL.so does not export eglGetPlatformDisplay, unlike the apt/nix Mesa
-# builds -- see mvgl.cxx) -- because LVGL's own OpenGL ES driver
-# (3rd/lvgl/src/drivers/opengles, compiled unconditionally the same
-# __has_include-driven way the SDL driver above is) calls plain GLES2 entry
-# points (glViewport, glClear, ...) that Android's real libGLESv2.so does
-# provide; only the desktop-EGL-1.5-specific symbol was ever missing.
+# Android finds and links both too, though mvgl.cxx's !defined(__ANDROID__)
+# guard keeps its EGL path off there: Android's libEGL.so does not export
+# eglGetPlatformDisplay (see mvgl.cxx).
 set(GL_LIBS "")
 if(NOT EMSCRIPTEN)
   # Plain find_library resolves the libraries on apt (they sit in the system
@@ -325,14 +305,14 @@ endif()
 set(HAVE_GLES3_HEADER FALSE)
 if(GL_LIBS)
   # A raw compiler probe, not check_include_file_cxx: CMAKE_REQUIRED_* is global
-  # state several of the subprojects add_subdirectory'd above (lvgl, ng-log) run
-  # their own checks through without resetting afterward, and by this point in
-  # the configure it reliably makes check_include_file_cxx report GLES3/gl3.h
-  # absent even when a bare compiler invocation finds it fine.
-  # mruby-mvjs/mrbgem.rake's own have_egl probe already uses exactly this
-  # direct-compiler-invocation shape for the same header-presence question, one
-  # layer down (Ruby's `system` there, CMake's execute_process here) -- same
-  # technique, same reason to trust it over the module.
+  # state several of the subprojects add_subdirectory'd above (ng-log) run their
+  # own checks through without resetting afterward, and by this point in the
+  # configure it reliably makes check_include_file_cxx report GLES3/gl3.h absent
+  # even when a bare compiler invocation finds it fine. mruby-mvjs/mrbgem.rake's
+  # own have_egl probe already uses exactly this direct-compiler-invocation
+  # shape for the same header-presence question, one layer down (Ruby's `system`
+  # there, CMake's execute_process here) -- same technique, same reason to trust
+  # it over the module.
   execute_process(
     COMMAND ${CMAKE_COMMAND} -E echo "#include <GLES3/gl3.h>"
     COMMAND ${CMAKE_CXX_COMPILER} -E -x c++ -
@@ -952,29 +932,20 @@ if(NOT EMSCRIPTEN AND NOT ANDROID)
 
   # GFX_DIFF (mruby-rgss/gfx_diff/gfx_diff.cxx): the own compositor
   # (mruby-rgss/src/gfx_own.cxx) plays seeded edit scripts against the gfx seam,
-  # and every frame it draws must be the one LVGL drew for the same script. The
-  # golden file holds LVGL's; the LVGL build of the same harness is held to it
-  # too, which keeps the file honest while LVGL is still vendored.
+  # and every frame it draws must be the one LVGL 9.5 drew for the same script,
+  # which the golden file recorded before LVGL was removed.
   add_executable(
     gfx_diff_own ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rgss/gfx_diff/gfx_diff.cxx
                  ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rgss/src/gfx_own.cxx)
-  target_compile_definitions(gfx_diff_own PRIVATE RGSS_GFX_OWN)
   target_include_directories(
     gfx_diff_own PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include
                          ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rgss/src)
-  add_executable(
-    gfx_diff_lvgl ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rgss/gfx_diff/gfx_diff.cxx
-                  ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rgss/src/gfx_lvgl.cxx)
-  target_include_directories(
-    gfx_diff_lvgl PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rgss/src
-                          ${CMAKE_CURRENT_SOURCE_DIR}/3rd/lvgl)
-  target_link_libraries(gfx_diff_lvgl PRIVATE lvgl)
   add_test(
     NAME gfx_diff
     COMMAND
       ruby ${CMAKE_CURRENT_SOURCE_DIR}/scripts/gfx/gfx_diff_compare.rb
       ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rgss/gfx_diff/gfx_diff.golden
-      $<TARGET_FILE:gfx_diff_own> $<TARGET_FILE:gfx_diff_lvgl>)
+      $<TARGET_FILE:gfx_diff_own>)
 
   # A host-side implementation of the hb_raw_surface/hb_sdk subset the iPod nano
   # 7G app calls, linking app/nano7/rpg2k_walk/rpg2k_walk.c itself unmodified --

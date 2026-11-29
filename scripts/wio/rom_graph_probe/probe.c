@@ -63,10 +63,10 @@ void *__dso_handle = 0;
 void _init(void) {}
 void _fini(void) {}
 
-// What the firmware links beside libmruby.a (the Arduino core, LVGL, TFT_eSPI) is stubs.rb's functions, which land
+// What the firmware links beside libmruby.a (the Arduino core, TFT_eSPI) is stubs.rb's functions, which land
 // here. A clock is allowed: the boot stores one only in RGSS, a RAM class whose immediates the graph leaves out. Any
 // other call during the boot fails the probe, since its real result could shape the graph.
-static const char *const clocks[] = {"lv_tick_get", "millis", "micros", NULL};
+static const char *const clocks[] = {"millis", "micros", NULL};
 static int stub_calls;
 int probe_stub_hit(const char *name) {
   int clock = 0;

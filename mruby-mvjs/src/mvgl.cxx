@@ -16,7 +16,7 @@
 // mesa 26.1, so nixpkgs 26.05 ships no libOSMesa). EGL with the surfaceless
 // platform (EGL_MESA_platform_surfaceless) is the supported way to get an
 // off-screen GLES2 context on modern Mesa: it renders through llvmpipe into an
-// FBO with no GPU or display, matching the software LVGL pipeline exactly as
+// FBO with no GPU or display, matching the software renderer exactly as
 // OSMesa did.
 //
 // Android also excluded, the same way Emscripten is: the NDK's <EGL/egl.h>
@@ -91,7 +91,7 @@ void warn(const char* what, const char* detail) {
 // alone does not stop it. The real off-screen guarantee comes from running with
 // no X server at all (the headless `gl_test`, and the MZ boot smoke via SDL's
 // `dummy` video driver), which is where this binds cleanly. Safe: nothing else
-// in the process uses EGL/GLX (LVGL's SDL backend is the software renderer),
+// in the process uses EGL/GLX (the SDL window uses the software renderer),
 // and every variable is restored the moment the EGL call returns.
 class ScopedSoftwareEGL {
  public:
@@ -348,7 +348,7 @@ Context* create(int width, int height) {
   }
 
   // Settle whether a foreign EGL context is the culprit (it is not, in the
-  // main binary: LVGL's SDL backend uses the software renderer and creates no
+  // main binary: the SDL window uses the software renderer and creates no
   // GL context) — a bind conflict would show up here.
   if (eglGetCurrentContext() != EGL_NO_CONTEXT)
     warn("create: an EGL context was already current on this thread", nullptr);

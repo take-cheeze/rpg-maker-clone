@@ -27,7 +27,7 @@ WIO_UNIALGO_LIB_DIR=<uni-algo lib dir> \
 
 ## Display backend
 
-The Wio build draws through its own compositor (`mruby-rgss/src/gfx_own.cxx`), not LVGL: the pixels LVGL drew, zoom,
+The Wio build draws through the engine's compositor (`mruby-rgss/src/gfx_own.cxx`), as every port does: zoom,
 rotation and add/subtract blending included, with no allocation while drawing. The first zoomed or rotated sprite takes
 a 2.5 KB row buffer, the first add/subtract one 1.25 KB.
 

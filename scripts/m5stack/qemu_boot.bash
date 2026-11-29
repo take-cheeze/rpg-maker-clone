@@ -54,7 +54,7 @@
 # script's own stdout).
 #
 # Exit status: 0 once the real Xtensa CPU has run all the way through this
-# project's own setup() (m5stack.cxx's LVGL display + button HAL init) and
+# project's own setup() (m5stack.cxx's display + button HAL init) and
 # printed its "m5stack: setup complete" marker (app/m5stack/src/main.cxx) --
 # not just booted, the actual firmware doing actual HAL work: the GPIO log
 # lines from m5stack_input_init() configuring pins 39/38/37, then at least

@@ -1,9 +1,8 @@
 // SDL_DISPLAY: the window the desktop, browser and Android builds show the
 // game in. The own compositor (mruby-rgss/src/gfx_own.cxx) draws the game's
 // RGB565 picture into a screen-sized frame here, which goes to a texture of the
-// same size and is presented stretched over the window, as LVGL's SDL driver
-// (lv_sdl_window.c with lv_sdl_sw.c, LV_DISPLAY_RENDER_MODE_DIRECT) presented
-// it: the same window size, zoom, renderer, filtering and quit behaviour.
+// same size and is presented stretched over the window, with the window size,
+// zoom, renderer, filtering and quit behaviour the SDL builds have always had.
 
 #include "sdl_display.hxx"
 
@@ -28,15 +27,14 @@ RgssOwnDisplay* g_display = nullptr;
 int32_t g_w = 0, g_h = 0;
 int g_zoom = 1;
 // FRAME: the whole picture, which the compositor's areas land in; a strip the
-// size of the screen, so each area is drawn whole, as LVGL's direct mode drew
-// it.
+// size of the screen, so each area is drawn whole.
 std::vector<uint16_t> g_frame;
 std::vector<uint16_t> g_strip;
 SdlOverlayDraw g_overlay = nullptr;
 bool g_present_requested = false;
 
-// PERF_LABEL: LVGL's performance monitor (lv_sysmon.c, LV_USE_PERF_MONITOR)
-// as the Android and browser builds showed it in the top-right corner: frames
+// PERF_LABEL: the performance monitor the Android and browser builds show in
+// the top-right corner: frames
 // a second, CPU, and the average render and present time, over 300 ms
 // windows. CPU comes from `g_idle_pct` where the port measures it, else from
 // the share of the window spent rendering and presenting.
@@ -100,8 +98,7 @@ void flush(int32_t x, int32_t y, int32_t w, int32_t h, const uint16_t* px) {
                 static_cast<size_t>(w) * sizeof(uint16_t));
 }
 
-// lv_sdl_sw.c's window_update: the frame into the texture, the texture over
-// the window.
+// The frame into the texture, the texture over the window.
 void present() {
   if (!g_renderer || !g_texture)
     return;
@@ -148,9 +145,8 @@ void delay_ms(uint32_t ms) {
   SDL_Delay(ms);
 }
 
-// lv_sdl_window.c's event timer, once a frame: the queue drained, so the input
-// watch (src/sdl_input.cxx) sees every event; an exposed window redrawn; a
-// closed one ends the process, as LV_SDL_DIRECT_EXIT did.
+// Once a frame: the queue drained, so the input watch (src/sdl_input.cxx) sees
+// every event; an exposed window redrawn; a closed one ends the process.
 void pump() {
   g_frame_start = SDL_GetTicks();
   SDL_Event e;
@@ -287,8 +283,8 @@ bool sdl_display_perf_shown() {
 }
 
 // The whole window, except on Android, whose window is the phone's screen: the
-// picture is scaled to its height and centred, as android_vpad_ui.cxx had LVGL
-// do.
+// picture is scaled to its height and centred, leaving the sides to the pad
+// (android_vpad_ui.cxx).
 void sdl_display_game_rect(int& x, int& y, int& w, int& h) {
   x = 0;
   y = 0;

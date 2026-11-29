@@ -1,9 +1,10 @@
-// GFX_BACKEND (gfx.hxx) without LVGL (RGSS_GFX_OWN): a display list of root,
+// GFX_BACKEND (gfx.hxx): a display list of root,
 // viewport and sprite nodes, drawn into the port's RGB565 strip a dirty
 // rectangle at a time and pushed with the port's flush (rgss_gfx_own.hxx).
 //
 // LVGL_PIXELS (gfx_own_px.hxx): every pixel is the one LVGL 9.5's software
-// renderer wrote for the same list through gfx_lvgl.cxx -- its blends, its
+// renderer wrote for the same list, which every port drew through before this
+// compositor replaced it -- its blends, its
 // opacity path (lv_obj_refr, lv_obj_init_draw_image_dsc), its clipping
 // (lv_obj_redraw: a node clips its children to its own area, the content
 // layer's OVERFLOW_VISIBLE included, since it has no extra draw size) and its
@@ -17,13 +18,12 @@
 // widget call behind it invalidated (lv_obj_invalidate and friends), sizes and
 // positions settle in lv_obj_update_layout's order and at its moments, and the
 // list is kept and joined as lv_inv_area and lv_refr_join_area keep it.
-// gfx_diff (mruby-rgss/gfx_diff) holds the two backends to the same frames.
+// gfx_diff (mruby-rgss/gfx_diff) holds this to the frames LVGL drew
+// (gfx_diff.golden).
 //
 // Nothing is allocated while drawing: the strip is the port's, view rows and
 // transformed rows go through scratch the display owns, and the dirty list is
 // fixed (a full screen when it runs out).
-
-#ifdef RGSS_GFX_OWN
 
 #include "gfx.hxx"
 #include "gfx_own_px.hxx"
@@ -1364,5 +1364,3 @@ extern "C" void rgss_set_display(mrb_state* M, RgssOwnDisplay* display) {
   rgss::gfx::display_attached(M,
                               reinterpret_cast<rgss::gfx::Display*>(display));
 }
-
-#endif  // RGSS_GFX_OWN

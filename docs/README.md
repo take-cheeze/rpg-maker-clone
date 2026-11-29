@@ -76,7 +76,7 @@
   `RGSS::Profiler.section(:"name") { ... }` (a Symbol name costs no
   allocation per call; a String works too)
 - Memory sampling: process RSS (from `/proc/self/statm` on Linux), the heap
-  in use (`mallinfo`; LVGL's pool on the ports that still draw through it), and mruby
+  in use (`mallinfo`), and mruby
   allocation activity — the native build routes mruby's allocator through
   `profiler_allocf` to count live blocks and allocation churn (the Emscripten
   build opens mruby without a custom allocator, so those counters read zero

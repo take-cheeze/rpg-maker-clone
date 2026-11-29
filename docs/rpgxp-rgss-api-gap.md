@@ -465,22 +465,21 @@ stock scripts set — `opacity` (~18), `ox`/`oy`, `zoom_x`/`zoom_y` (~3 each),
 and `flash` — with RGSS defaults (`mruby-rgss/mrblib/lib.rb`).
 
 **`opacity`, `zoom_x`/`zoom_y` and `angle` are now rendered natively.** A Sprite's
-native handle is an `lv_canvas` (an LVGL image subclass), so: `Sprite#opacity=`
-sets the canvas's LVGL object opacity (the compositor multiplies the bitmap's
-alpha by it, so fades actually fade); `Sprite#zoom_x=`/`zoom_y=` set the image's
-scale (`lv_image_set_scale_x/y`, where 256 = 1.0), so the sprite scales;
-`Sprite#angle=` sets the image's rotation (`lv_image_set_rotation`, converting
-RGSS's counter-clockwise degrees to LVGL's clockwise 0.1° units, pivoting on the
-sprite's `ox`/`oy` origin); `Sprite#mirror=` re-binds the canvas to a
-horizontally-flipped scratch copy of the bitmap (LVGL's `lv_image` has no flip,
-so mirroring is a software pass); `Sprite#tone=`/`color=` bake an RGSS tone (grey
+native handle is a canvas node in the compositor's display list
+(`mruby-rgss/src/gfx_own.cxx`), so: `Sprite#opacity=` sets the node's opacity
+(the compositor multiplies the bitmap's alpha by it, so fades actually fade);
+`Sprite#zoom_x=`/`zoom_y=` set the node's scale (256 = 1.0), so the sprite
+scales; `Sprite#angle=` sets its rotation (RGSS's counter-clockwise degrees
+converted to clockwise 0.1° units, pivoting on the sprite's `ox`/`oy` origin);
+`Sprite#mirror=` re-binds the canvas to a horizontally-flipped scratch copy of
+the bitmap (the compositor has no flip, so mirroring is a software pass); `Sprite#tone=`/`color=` bake an RGSS tone (grey
 desaturation + RGB offset) and a colour overlay into that same scratch copy per
 pixel; and `Sprite#src_rect=` crops the display to a sub-rectangle (the scratch
 is that region, reused across frames to avoid GC churn). `Sprite#update` is native
 and re-composites when a `src_rect` is set, so the per-frame `src_rect.set` that
 character sprites do actually changes the shown cell. Crop/mirror/tone/colour
 share one pre-composite (`spr_bind_display`). `Sprite#blend_type=` maps 0/1/2 to
-the canvas object's LVGL blend mode (normal / additive / subtractive), so
+the canvas node's blend mode (normal / additive / subtractive), so
 additive effects composite;
 `Sprite#bush_depth=` fades the bottom N rows to half opacity in the same
 pre-composite, so a character wading through bushes dims below the waist; and
@@ -495,8 +494,8 @@ re-assign (`bitmap=`/`tone=`/`color=`) to re-composite unless it also has a
 
 ### 2. `Window` ⚠️ (background + frame + contents + cursor + pause rendered)
 
-`Window` is now **native** (`mruby-rgss/src/lib.cxx`): `Window.new` creates an
-`lv_canvas` the size of the window and `window_refresh` composites it — when a
+`Window` is now **native** (`mruby-rgss/src/lib.cxx`): `Window.new` creates a
+canvas the size of the window and `window_refresh` composites it — when a
 `windowskin` is set it stretches the 128×128 background tile at `(0,0)` over the
 window at `back_opacity` and draws the 64×64 frame at `(128,0)` as a 9-slice
 (16px corners) at `opacity`, then blits the `contents` `Bitmap` into the content
@@ -529,8 +528,8 @@ named.
 
 ### 3. `Tilemap` ✅ (tiles + animated autotiles + per-row priority interleaving)
 
-`Tilemap` is now **native** (`mruby-rgss/src/lib.cxx`): `Tilemap.new` creates an
-`lv_canvas` the size of the viewport (or screen) and `tilemap_refresh` draws the
+`Tilemap` is now **native** (`mruby-rgss/src/lib.cxx`): `Tilemap.new` creates a
+canvas the size of the viewport (or screen) and `tilemap_refresh` draws the
 visible part of the map — for each of the three `map_data` layers it blits the
 tiles overlapping the viewport (given `ox`/`oy`). **Regular tiles** (id ≥ 384)
 come straight from the `tileset`; **autotiles** (id 48–383) are assembled from
@@ -582,13 +581,13 @@ open rather than guessed at.
 
 ### 4. `Plane` ✅ (tiling + scroll + tint/blend + zoom all rendered)
 
-`Plane` is now **native** (`mruby-rgss/src/lib.cxx`): `Plane.new` creates an
-`lv_canvas` the size of the viewport (or screen) whose buffer is filled by tiling
+`Plane` is now **native** (`mruby-rgss/src/lib.cxx`): `Plane.new` creates a
+canvas the size of the viewport (or screen) whose buffer is filled by tiling
 the `bitmap` with the `ox`/`oy` scroll wrapped around it (`plane_retile`), so map
 parallax and fog now actually tile and scroll. `bitmap=`, `ox=`/`oy=`,
 `opacity=`, `tone=`, `color=`, `blend_type=`, `zoom_x=`/`zoom_y=`, `z=`,
 `visible`/`visible=`, `dispose`/`disposed?` are native. `opacity=` and
-`blend_type=` map onto the plane canvas's LVGL object (so a fog Plane can fade and
+`blend_type=` map onto the plane canvas's node (so a fog Plane can fade and
 composite additively); `tone=`/`color=` bake an RGSS tone (grey desaturation + RGB
 offset) and a colour overlay into the tiled buffer per pixel (the same maths
 Sprite uses) — so a tinted fog renders its tint; and `zoom_x=`/`zoom_y=` scale the

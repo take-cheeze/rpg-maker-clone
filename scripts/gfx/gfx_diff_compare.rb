@@ -3,7 +3,7 @@
 
 # GFX_DIFF: runs mruby-rgss/gfx_diff/gfx_diff over the cases below and compares a
 # digest of each run's frame and snapshot hashes with mruby-rgss/gfx_diff/gfx_diff.golden,
-# which LVGL's renderer (gfx_lvgl.cxx) wrote. Every backend given must match it.
+# which LVGL 9.5's renderer wrote before the compositor replaced it. Every binary given must match it.
 #
 #   ruby scripts/gfx/gfx_diff_compare.rb GOLDEN GFX_DIFF...
 #   ruby scripts/gfx/gfx_diff_compare.rb --write GOLDEN GFX_DIFF   # record GFX_DIFF's runs

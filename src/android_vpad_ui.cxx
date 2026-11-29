@@ -108,7 +108,7 @@ void button(SDL_Renderer* r,
        down ? with_alpha(kCream, 229) : with_alpha(kInk, 102));
   disc(r, cx, cy, rad, 2 * zoom, with_alpha(kCream, 178));
   const SDL_Color fg = down ? kInk : kCream;
-  const float s = 3.5f * zoom;  // half the glyph, LVGL's 14px font
+  const float s = 3.5f * zoom;  // half a 14px glyph
   if (glyph == 'B' || glyph == 'C') {
     const char text[2] = {glyph, 0};
     const float px = zoom * 1.5f;
@@ -129,9 +129,9 @@ void button(SDL_Renderer* r,
   }
 }
 
-// The layout LVGL drew on its top layer, in the display's own pixels: the
-// display was the window divided by the zoom that fits the game's height, so
-// it is the game's height tall and as wide as the window's shape makes it.
+// The layout in display pixels: the window divided by the zoom that fits the
+// game's height, so the game's height tall and as wide as the window's shape
+// makes it.
 void draw_pad(SDL_Renderer* r, int gx, int gy, int gw, int gh) {
   (void)gx;
   (void)gw;

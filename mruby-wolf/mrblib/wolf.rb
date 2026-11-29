@@ -237,7 +237,7 @@ module Wolf
   # editor's own bundled CommonEvent.dat (106,477 tokens for 1.3 MB -- WOLF RPG
   # Editor's bytecode-like event data compresses to many *short* matches, not
   # few long ones), and an earlier byte-at-a-time version of its overlapping-
-  # match copy exhausted LVGL's heap outright (`NoMemoryError`) on the same
+  # match copy exhausted the heap outright (`NoMemoryError`) on the same
   # file. `Wolf::LZ4.decompress(src, dst_size)` is the one native method this
   # gem defines; everything else here and in data.rb stays in the
   # mruby/CRuby common subset. scripts/wolf/testbed_check.rb supplies an

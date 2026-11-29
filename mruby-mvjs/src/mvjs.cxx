@@ -827,7 +827,7 @@ const char* kMainCanvasHandleExpr = R"MVJS(
 })()
 )MVJS";
 
-// Copy a top-down RGBA8 source (`src`, cw x ch) onto an RGSS::Bitmap's LVGL
+// Copy a top-down RGBA8 source (`src`, cw x ch) onto an RGSS::Bitmap's
 // ARGB8888 (B,G,R,A) buffer (`dst`, bw x bh), swapping R/B and clamping to the
 // overlapping region, then mark the Bitmap dirty so the next Graphics.update
 // repaints it. Shared by the MV Canvas2D present and the MZ WebGL present.

@@ -48,40 +48,13 @@ MRuby::Gem::Specification.new('mruby-rgss') do |spec|
     spec.rbfiles = spec.rbfiles.map { |f| f == lib_rb ? nofloat_lib : f }
   end
 
-  # GFX_BACKEND: the desktop, browser and Android builds draw through the own
-  # compositor (src/gfx_own.cxx), as Wio does (build_config.rb); the rest still
-  # draw through LVGL (src/gfx_lvgl.cxx).
-  cxx.defines << 'RGSS_GFX_OWN' if %w[host emscripten android].include?(build.name)
-  gfx_own = cxx.defines.include?('RGSS_GFX_OWN') || build.cxx.defines.include?('RGSS_GFX_OWN')
-
   cxx.include_paths << "#{dir}/../3rd/uni-algo/include"
-  cxx.include_paths << "#{dir}/../3rd/lvgl" unless gfx_own
-  # Wio wants its own lv_conf.h ahead of the shared
-  # repo-root one below (LOG off and trimmed widgets on the size-driven
-  # ports; PSP's own LVGL pool sized for its ~24 MB -- each file documents
-  # its own choices): LVGL's lv_conf_internal.h auto-includes whichever
-  # lv_conf.h __has_include finds first on the search path, and this
-  # rake-driven compile of mruby-rgss (which calls into LVGL -- gfx_lvgl.cxx's
-  # viewport_overlay/snapshot_take) needs to see the same config the
-  # real firmware's own LVGL build uses (app/psp/CMakeLists.txt's
-  # add_subdirectory, or PlatformIO's own `lib_deps = symlink://3rd/lvgl`
-  # for the wio/maix platformio.ini environments), or the two disagree on what LVGL
-  # actually compiled in (LV_USE_LOG/LV_USE_SNAPSHOT) and the final link
-  # fails with undefined references (lv_log_add, lv_snapshot_take) that only
-  # the *other* config's LVGL build would have provided -- confirmed for
-  # real linking env:wio_rgss_boot against this gem's own libmruby.a before
-  # this line existed for wio.
-  cxx.include_paths << "#{dir}/../app/wio" if build.name == 'wio'
   cxx.include_paths <<
     "#{dir}/../include" <<
     "#{dir}/../3rd/stb" <<
     build_dir
   linker.library_paths << "#{ENV["PROJECT_BUILD_DIR"]}/3rd/uni-algo"
   linker.libraries << "uni-algo"
-  unless gfx_own
-    linker.library_paths << "#{ENV["PROJECT_BUILD_DIR"]}/3rd/lvgl/lib"
-    linker.libraries << "lvgl"
-  end
   # pthread backs terminal.cxx's std::thread writer (the sixel/iTerm2
   # backends). That file compiles out entirely on PSP/Wio (see its file-level
   # comment) -- neither bare-metal target has a proven std::thread/pthread

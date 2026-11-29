@@ -2,9 +2,9 @@
 // pictures on a screen. The engine builds a display list of nodes -- a root,
 // Viewports (a clipping frame around a scrolled content layer) and Sprites --
 // edits it as the game runs, and asks the backend to draw it once a frame.
-// gfx_lvgl.cxx implements it on LVGL for every port; with RGSS_GFX_OWN,
-// gfx_own.cxx implements it on its own RGB565 strip compositor instead. The
-// engine sees no backend type: a Node is opaque to it.
+// gfx_own.cxx implements it on an RGB565 strip compositor that each port
+// pushes to its screen (rgss_gfx_own.hxx). The engine sees no backend type: a
+// Node is opaque to it.
 #pragma once
 
 #include <cstddef>
@@ -15,17 +15,15 @@ struct mrb_state;
 namespace rgss {
 
 // The layouts a Bitmap's pixels come in: bytes B, G, R(, A) per pixel, or one
-// palette index per pixel (I8). The numbers are LVGL's, so gfx_lvgl.cxx hands
-// them over unconverted; a plain enum, so it has lv_color_format_t's size under
-// the same ABI (both checked there).
+// palette index per pixel (I8). The values are the ones LVGL's
+// lv_color_format_t gave them, unchanged.
 enum PixelFormat {
   kPixelI8 = 0x0A,
   kPixelRGB888 = 0x0F,
   kPixelARGB8888 = 0x10
 };
 
-// uint8_t, as lv_color_format_get_size answers, so arithmetic on it promotes
-// the way it did.
+// uint8_t, so arithmetic on it promotes the way it always has.
 constexpr uint8_t pixel_size(PixelFormat f) {
   return f == kPixelARGB8888 ? 4
          : f == kPixelRGB888 ? 3
@@ -45,18 +43,9 @@ enum class Blend : uint8_t { kNormal, kAdd, kSubtract };
 
 // A sprite picture whose rows the engine expands while the backend draws it
 // (DRAW_TIME_SPRITE in lib.cxx) instead of a pixel buffer. The engine derives
-// its view from this; `backend` is the backend's state for it and must stay
-// first (the LVGL backend's is an lv_image_dsc_t, which points at itself).
-// The own backend keeps a view's format and size in its node, so it needs none.
-#ifdef RGSS_GFX_OWN
-constexpr size_t kViewBackendBytes = 0;
+// its view from this; the backend keeps a view's format and size in its node,
+// so the view itself holds nothing.
 struct View {};
-#else
-constexpr size_t kViewBackendBytes = 16 + 3 * sizeof(void*);
-struct View {
-  alignas(void*) unsigned char backend[kViewBackendBytes];
-};
-#endif
 
 // ---- Display and frame ------------------------------------------------------
 

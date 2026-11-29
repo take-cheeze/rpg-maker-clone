@@ -202,8 +202,8 @@ darkens `frame_mean` to `[0, 0, 0]` from a `[128, 128, 128]` base, and
 scene (~5 uses each), and `Scene_Title` snapshots the screen with
 `Graphics.snap_to_bitmap`.
 
-**`snap_to_bitmap` is native now**: `lv_snapshot_take` re-renders the active
-screen's object tree into an ARGB8888 buffer, which is the only capture that
+**`snap_to_bitmap` is native now**: the compositor re-renders the active
+screen's display list into an ARGB8888 buffer, which is the only capture that
 works on every backend here — the SDL window, the terminal framebuffer and the
 wasm canvas all buffer differently, and two of them render partially. The rows
 come back in the byte order `Bitmap` already uses, so they copy straight across.
@@ -924,10 +924,10 @@ lookup with `defined?(SceneManager)`.
   `Sprite`/`Plane`/`Tilemap` use at construction (VX Ace's own
   `Window.new(x, y, width, height)` shape just never passes one, so that
   path was silently dead), and the shared z-order pass in `gfx_update`
-  already groups every display object by its *live* LVGL parent each
+  already groups every display object by its *live* display parent each
   frame — so reassignment only needed one new native method,
   `window_set_viewport` (`mruby-rgss/src/lib.cxx`), reparenting the
-  window's canvas via LVGL's own `lv_obj_set_parent` (clipped and scrolled
+  window's canvas node (`gfx::node_reparent`, clipped and scrolled
   by the target viewport's content layer exactly like a Sprite, or back to
   the root screen for `nil`) and updating the z-order. No compositing,
   clipping, or z-sort changes needed elsewhere. With this fix, the same

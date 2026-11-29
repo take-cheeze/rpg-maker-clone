@@ -1,7 +1,6 @@
-// The port's half of the own compositor (RGSS_GFX_OWN, mruby-rgss/src/
-// gfx_own.cxx): the port lends it a strip of RGB565 pixels and a way to push a
-// rectangle of them to its screen, and gets back the display to hand to
-// rgss_set_display.
+// The port's half of the compositor (mruby-rgss/src/gfx_own.cxx): the port
+// lends it a strip of RGB565 pixels and a way to push a rectangle of them to
+// its screen, and gets back the display to hand to rgss_set_display.
 #pragma once
 
 #include <cstddef>
@@ -25,17 +24,17 @@ struct RgssOwnConfig {
   RgssOwnFlush flush;
   uint32_t (*tick_ms)(void);
   void (*delay_ms)(uint32_t);
-  // The least time between two draws (LVGL's refresh period); 0 draws on
+  // The least time between two draws; 0 draws on
   // every Graphics.update.
   uint32_t refresh_period_ms;
-  // Optional. Called after the last flush of a draw that flushed anything, as
-  // LVGL's flush_is_last: a window presents its frame here.
+  // Optional. Called after the last flush of a draw that flushed anything: a
+  // window presents its frame here.
   void (*frame_done)(void);
   // Optional. Called on every Graphics.update, drawn or not, before the
   // draw: a window drains its event queue here.
   void (*pump)(void);
-  // Any change redraws the whole screen, one strip of it at a time (LVGL's
-  // LV_DISPLAY_RENDER_MODE_FULL).
+  // Any change redraws the whole screen, one strip of it at a time, for a port
+  // that only sends whole frames.
   bool full_refresh;
 };
 

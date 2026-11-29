@@ -24,8 +24,8 @@ below and mruby game-logic speed (task 5).
 
 - **On device**: build and install per
   [app/android/README.md > Building](../app/android/README.md), push Nepheshel
-  to the external-files dir, read the LVGL perf monitor (top-right,
-  Android-only in `include/lv_conf.h`) and the engine log:
+  to the external-files dir, read the perf monitor (top-right,
+  `src/sdl_display.cxx`) and the engine log:
   `adb logcat -d -s RPG2K`. Record every number you claim in ADR 58's
   Consequences and the README Frame-rate list — that is the convention every
   previous cut followed.
@@ -61,18 +61,16 @@ overhead, not compose — that finding steers task 5.
 
 **State**: every bitmap mutation sets one boolean (`Bitmap::dirty`,
 `mruby-rgss/src/lib.cxx` ~212-226). `gfx_update`'s dirty sweep
-(`ProfilerScope("gfx.invalidate")`, ~3162-3180) calls `lv_obj_invalidate(obj)`
+(`ProfilerScope("gfx.invalidate")`, ~3162-3180) calls `gfx::node_invalidate`
 on the *whole sprite area* of any sprite whose bitmap is dirty. Both map-layer
 sprites and the parallax sprite are screen-sized, so any single blit into them
 — one event moving, one panorama strip — re-presents the entire display. This
 is the same mechanism the style-setter fix removed for unchanged values
 (~13ms); it still fires in full whenever a value genuinely changes.
 
-**Why it is the lever**: on Android LVGL's accelerated backend renders draw
-units directly into SDL textures
-(`3rd/lvgl/src/drivers/sdl/lv_sdl_texture.c` — flush_cb only presents), so the
-GPU redraw cost is exactly the invalidated area. Shrinking invalidation
-shrinks the present. This is what ADR 58 means by "the scrolling present
+**Why it is the lever**: the compositor redraws exactly the invalidated area
+in software (`mruby-rgss/src/gfx_own.cxx`) before the frame is presented, so
+shrinking invalidation shrinks the draw. This is what ADR 58 means by "the scrolling present
 path".
 
 **Approach**: replace the bool with a dirty *rect* accumulated by every
@@ -91,8 +89,8 @@ frame, sweep as today.
 - A scrolled camera changes nearly every pixel anyway — this cut pays most on
   event-only frames and on whatever survives task 3's edge-strip compose, less
   on raw cross-map walks. Measure both shapes.
-- Keep the change in-repo (`src/lib.cxx`). Patching the LVGL driver means
-  moving a submodule pin; nothing above requires it.
+- Keep the change in `mruby-rgss/src/lib.cxx`; the compositor needs no
+  change for it.
 
 ## 3. Scroll-shifted layer recomposition (Ruby-side algorithmic cut)
 

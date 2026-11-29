@@ -1006,7 +1006,7 @@ assert "RGSS::Viewport API surface" do
 end
 
 assert "RGSS::Sprite API surface" do
-  # opacity=/zoom_x=/zoom_y=/angle=/mirror= are native (honoured by the LVGL
+  # opacity=/zoom_x=/zoom_y=/angle=/mirror= are native (honoured by the
   # compositor, src/lib.cxx); the rest are native too. Sprite.new needs a live
   # display, so this only asserts the method surface — the compositing itself is
   # exercised by the game runs.
@@ -2645,7 +2645,7 @@ assert "RGSS::Bitmap pins a sourced ROM bitmap while it points into it" do
 end
 
 assert "RGSS::Plane API surface" do
-  # Plane is now native: Plane.new builds an lv_canvas the size of the viewport
+  # Plane is now native: Plane.new builds a canvas the size of the viewport
   # and tiles the bitmap into it, so construction needs a live display the
   # headless test binary lacks. Assert only the method surface here (the tiling
   # itself is exercised by the game runs), matching the Viewport/Sprite tests.
@@ -2656,7 +2656,7 @@ assert "RGSS::Plane API surface" do
 end
 
 assert "RGSS::Window API surface" do
-  # Window is now native: Window.new builds an lv_canvas the size of the window
+  # Window is now native: Window.new builds a canvas the size of the window
   # and blits the contents into it, so construction needs a live display the
   # headless test binary lacks. Assert only the method surface here (the
   # compositing itself is exercised by the game runs), matching Sprite/Plane. The
@@ -3169,7 +3169,7 @@ assert "RGSS::Tilemap.vx_table_leg_quads matches the reference sweep" do
 end
 
 assert "RGSS::Tilemap API surface" do
-  # Tilemap is now native: Tilemap.new builds an lv_canvas the size of the
+  # Tilemap is now native: Tilemap.new builds a canvas the size of the
   # viewport and blits the visible tiles into it, so construction needs a live
   # display the headless test binary lacks. Assert only the method surface here
   # (the tile rendering is exercised by the game runs), matching Sprite/Plane.
@@ -3180,7 +3180,7 @@ assert "RGSS::Tilemap API surface" do
 end
 
 # The priority "above" layer (see tilemap_init/lib.cxx) is a second, separate
-# LVGL object holding priority-tile pixels (roofs, tree crowns) so they sort
+# display node holding priority-tile pixels (roofs, tree crowns) so they sort
 # over the character sprites. Its own `z` used to be set once at construction
 # and never touched again -- only `self`'s own `@z` moved when a script
 # assigned `tilemap.z = ...`, so the "above sorts higher than the tilemap"
@@ -3189,7 +3189,7 @@ end
 # right above already had to learn this same "propagate to the above layer"
 # lesson for visibility; z= never did). `Tilemap.allocate` (no live display
 # needed, like the Sprite#width/#height test above -- `z=` never touches the
-# native LVGL pointer, only ivars) with a plain stand-in object standing in
+# native node pointer, only ivars) with a plain stand-in object standing in
 # for the above canvas is enough to prove the offset without a real display.
 assert "RGSS::Tilemap#z= keeps the priority \"above\" layer offset above it" do
   tm = RGSS::Tilemap.allocate

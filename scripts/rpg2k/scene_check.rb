@@ -197,7 +197,7 @@ module RGSS
     def dispose; @disposed = true; end
     def disposed?; !!@disposed; end
     # Mirrors the real native contract (mruby-rgss/src/lib.cxx's obj_set_x/
-    # obj_set_y/obj_set_visible): each asserts its underlying LVGL object is
+    # obj_set_y/obj_set_visible): each asserts its underlying display node is
     # non-null, which #dispose (obj_dispose) sets to null. A caller that goes
     # on touching a disposed sprite -- e.g. Scene::Map#render reaching
     # @player_sprite after a same-frame Game Over/Return to Title already
@@ -8614,7 +8614,7 @@ end
 # plough on into that same frame's own #record_map_event_positions/
 # #animate_events/#render regardless, which touches this scene's own sprites
 # (#render's #apply_player_visibility -> @player_sprite.visible=, among
-# others) -- now pointing at LVGL objects #dispose already nulled out, an
+# others) -- now pointing at display nodes #dispose already nulled out, an
 # unconditional `mrb_assert(obj)` in the real native setters that aborts the
 # whole process outright, not a catchable Ruby exception. FakeParent's own
 # #show_game_over (used by every other check above) only records the call --
@@ -15251,7 +15251,7 @@ end
 # above everything (RPG2000 fades and flashes the message window too), shown at
 # the effect's own 0..255 strength through Sprite#opacity. docs/TODO.md had these
 # down as needing native alpha support first; they do not -- Sprite#opacity is
-# already LVGL's per-object alpha -- and a forced mid-fade halves the rendered
+# already the compositor's per-node alpha -- and a forced mid-fade halves the rendered
 # frame's brightness in the real binary, which is what motivated writing them.
 #
 # What is worth pinning here is the wiring: the levels reach the sprites, and the
@@ -15427,7 +15427,7 @@ check 'a captured transition falls back to a plain fade when the backend cannot 
   scene.update
   st = scene.instance_variable_get(:@state)
 
-  RGSS::Graphics.snapshot = nil # e.g. the Wio/PSP builds, LV_USE_SNAPSHOT off
+  RGSS::Graphics.snapshot = nil # a build without snapshots
   st.screen.erase(Game::Transition::SCROLL_LEFT_OUT, 4)
   4.times { scene.update }
   eq 255, fade.opacity, 'still lands on the right end state via the fade fallback'
