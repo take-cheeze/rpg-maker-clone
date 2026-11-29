@@ -1,8 +1,8 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
-# GFX_DIFF: runs mruby-rgss/test/gfx_diff over the cases below and compares a
-# digest of each run's frame and snapshot hashes with mruby-rgss/test/gfx_diff.golden,
+# GFX_DIFF: runs mruby-rgss/gfx_diff/gfx_diff over the cases below and compares a
+# digest of each run's frame and snapshot hashes with mruby-rgss/gfx_diff/gfx_diff.golden,
 # which LVGL's renderer (gfx_lvgl.cxx) wrote. Every backend given must match it.
 #
 #   ruby scripts/gfx/gfx_diff_compare.rb GOLDEN GFX_DIFF...

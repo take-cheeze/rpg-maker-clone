@@ -17,7 +17,7 @@
 // widget call behind it invalidated (lv_obj_invalidate and friends), sizes and
 // positions settle in lv_obj_update_layout's order and at its moments, and the
 // list is kept and joined as lv_inv_area and lv_refr_join_area keep it.
-// gfx_diff (mruby-rgss/test) holds the two backends to the same frames.
+// gfx_diff (mruby-rgss/gfx_diff) holds the two backends to the same frames.
 //
 // Nothing is allocated while drawing: the strip is the port's, view rows and
 // transformed rows go through scratch the display owns, and the dirty list is
