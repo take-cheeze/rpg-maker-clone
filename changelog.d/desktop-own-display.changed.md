@@ -5,3 +5,5 @@
   SDL. `--profile` reports `heap_used` (the C heap) instead of `lv_used`.
   `RGSS_FRAMEHASH=1` prints a hash of every drawn frame for
   `scripts/compare/framehash.rb`.
+  The closed bc2cpp build always draws through the own compositor too, so
+  `BC2CPP_CLOSED_GFX` is gone.
