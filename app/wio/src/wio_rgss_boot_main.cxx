@@ -179,6 +179,10 @@ void setup(void) {
   // and a map load stores far more references than it allocates. At the default
   // a large map's whole load ran inside one unfinished mark and freed nothing.
   M->gc.step_ratio = WIO_GC_STEP_RATIO;
+  // GC_INTERVAL_RATIO: at mruby's 200 a map load's garbage could double the
+  // heap's object pages before a collection, and a page that keeps one live
+  // object is never given back, so the load left nearly half the slots free.
+  M->gc.interval_ratio = WIO_GC_INTERVAL_RATIO;
 
   run_step(M, init_shared_gems);
   if (M->exc) {
