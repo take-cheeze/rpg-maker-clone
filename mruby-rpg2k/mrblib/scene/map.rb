@@ -1732,6 +1732,9 @@ class RPG2k
             build_live_event(id, ev, page_number, restore_route_index, placed, peeked_page(conds, page_number))
           end
           @peeked_pages.clear
+          # Only this pass shares conditions and lists; the lists themselves are what a sweep reads.
+          @shared_conditions = {}
+          @condition_list_index = {}
         end
         sort_compact_events
         rebuild_event_tiles
