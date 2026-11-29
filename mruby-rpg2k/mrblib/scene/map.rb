@@ -2182,6 +2182,7 @@ class RPG2k
         k = tile_key(x, y)
         @event_tiles[k] = e
         add_tile_blocker(k, e)
+        e
       end
 
       # TILE_BLOCKERS: an @event_tiles_by_pos value is the one event on its tile, or an Array once a second one joins,
