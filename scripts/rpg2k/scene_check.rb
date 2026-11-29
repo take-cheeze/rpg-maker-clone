@@ -1142,9 +1142,8 @@ check 'RPG2k::Window pause arrow blinks on a 20-frame-on/20-frame-off cycle, ' \
   # pins the now-confirmed-correct behaviour, which had no regression test.
   win = RPG2k::Window.new(0, 0, 64, 64)
   win.windowskin = Bitmap.new('System/Skin1', true)
-  arrow = win.instance_variable_get(:@arrow_sprite)
-
   win.pause = true
+  arrow = win.instance_variable_get(:@arrow_sprite) # made by the first pause
   ok arrow.visible, 'the arrow starts visible the instant pause begins'
 
   19.times { win.update } # frames 1..19: still the "on" half
