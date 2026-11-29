@@ -232,9 +232,6 @@ REWRITES = {
       { first: '      def drive_shop_list',
         last: '      end', # def drive_shop_list's own `end`
         expect_lines: 15, digest: '9c963eb49c92e9e7' },
-      { first: '      def animation_cell_crop_buffer',
-        last: '      end', # def animation_cell_crop_buffer's own `end`
-        expect_lines: 3, digest: '56fbd2a855ef1304' },
       { first: '      def drive_wait',
         last: '      end', # def drive_wait's own `end`
         expect_lines: 9, digest: 'bafc122e97611cf2' },
@@ -449,10 +446,6 @@ REWRITES = {
           @shop.has_menu ? shop_switch(:command) : leave_shop
         end)
 ' }, # drive_shop_list
-      { old: '        buf = animation_cell_crop_buffer
-',
-        new: '        buf = (@animation_cell_crop_buffer ||= Bitmap.new(ANIM_CELL, ANIM_CELL))
-' }, # animation_cell_crop_buffer
       { old: '            drive_wait
 ',
         new: '            (@wait_timer = frames_from_tenths(@interpreter.wait_frames) if @wait_timer.nil?; if @wait_timer <= 0

@@ -18728,7 +18728,7 @@ check "animation_cell_tone reads a cell's four tone fields with schema defaults"
      'a single off-neutral channel is enough to count as toned'
 end
 
-check 'a toned battle animation cell tones through a cached crop instead of blitting the raw sheet' do
+check 'a toned battle animation cell draws from a cached toned view of the sheet' do
   scene, = battle_at_command
   scene.instance_variable_get(:@battle).send(:start_battle_animation,
              { attacker: 'Hero', target: 'Slime', damage: 7, skill: 'Fire',
@@ -18751,8 +18751,10 @@ check 'a toned battle animation cell tones through a cached crop instead of blit
   ok !toned_src.equal?(ma[:sheet]),
      'a toned cell blits from a different bitmap, not the raw sheet'
   rect = bmp.blt_calls.first[3]
-  eq [0, 0, 96, 96], [rect.x, rect.y, rect.width, rect.height],
-     'the toned copy is already cropped to the cell, so its own source rect starts at (0,0)'
+  eq [(cell.cell_id % 5) * 96, (cell.cell_id / 5) * 96, 96, 96], [rect.x, rect.y, rect.width, rect.height],
+     'the toned view is the whole sheet, so the cell keeps its own source rect'
+  ok toned_src.tone_calls.first[0].equal?(ma[:sheet]),
+     'the view is toned from the sheet itself, not from a crop of it'
   eq [ma[:targets][0][:tx] - 48, ma[:targets][0][:ty] - 48], bmp.blt_calls.first[0, 2],
      'and still lands in exactly the same place -- only the source changed'
   eq 255, bmp.blt_calls.first[4], 'opacity is unaffected by tone'
