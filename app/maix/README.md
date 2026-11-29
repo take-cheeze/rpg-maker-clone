@@ -11,7 +11,7 @@ Terminal firmware — building it touches neither, and vice versa.
 
 `pio run -e maix_amigo` builds a **bring-up firmware**: Serial hello plus the
 on-board TFT init through the Maixduino `Sipeed_ST7789` driver over SPI0, with
-a blinking LED and a Serial heartbeat in `loop()`. No LVGL, no mruby, no SD
+a blinking LED and a Serial heartbeat in `loop()`. No mruby, no SD
 yet. It exists to prove the toolchain produces a binary for this board at all.
 
 ```sh
@@ -23,10 +23,10 @@ pio run -e maix_amigo -t upload  # flash a connected Maix Amigo (kflash)
 
 `pio run -e maix_rgss_boot` (with `MAIX_MRUBY_BUILD_DIR` /
 `MAIX_UNIALGO_LIB_DIR` pointing at the two cross-build outputs below) links
-the `maix` cross `libmruby.a` plus LVGL into a firmware whose `setup()`
+the `maix` cross `libmruby.a` into a firmware whose `setup()`
 opens the interpreter (the full RPG2k+LCF+RGSS gem init), evaluates
 `"maix-ruby-alive"`, and reports it over Serial. The boot firmware now also
-paints solid red through a real LVGL display (see "Display HAL" below) and
+paints solid red through the real display (see "Display HAL" below) and
 polls input into RGSS::Input every frame (see "Input"). No game scene yet.
 The link itself is the measurement:
 
@@ -35,13 +35,9 @@ RAM:   110,924 bytes from 6,291,456 bytes (1.8%)
 Flash: 3,122,555 bytes from 8,388,608 bytes (37.2%)
 ```
 
-Three link findings, each confirmed by a real link failure first: the rake
-build of mruby-rgss must see this port's own `lv_conf.h`
-(`mruby-rgss/mrbgem.rake`, same mismatch Wio hit and documents);
-`LV_USE_LOG` stays on here (untrimmed `lib.cxx` reaches `lv_log_add`
-through LVGL's own inlines); and the smoke's runtime string eval needs
-`mruby-compiler` in the gem set (production loading uses precompiled
-bytecode, so it can go again later).
+One link finding, confirmed by a real link failure first: the smoke's
+runtime string eval needs `mruby-compiler` in the gem set (production
+loading uses precompiled bytecode, so it can go again later).
 
 ```sh
 scripts/maix/mruby_build.bash      # ./build-maix-mruby (libmruby.a)
@@ -131,23 +127,22 @@ compile-proves it.
 ## Display HAL (PlatformIO side)
 
 `app/wio/src/maix_display.cxx` (selected by `platformio.ini`'s
-`maix_rgss_boot` filter; declared in `include/maix.hxx`) stands up the LVGL
-display over the panel through the same Sipeed_ST7789 driver the P0
-firmware uses: a full-frame RGB565 buffer from the newlib heap, flushed
-per dirty rectangle with the driver's own `drawImage`. Deliberately
+`maix_rgss_boot` filter; declared in `include/maix.hxx`) stands up the
+engine's own compositor over the panel through the same Sipeed_ST7789
+driver the P0 firmware uses: a full-frame RGB565 buffer from the newlib
+heap, redrawn whole on any change and pushed in bands. Deliberately
 PIO-side rather than in `libmruby.a` like Wio's `wio.cxx`: it needs
-Arduino/SPI/LCD headers the rake cross-build never sees, and the firmware
-links LVGL itself, so nothing pays the Arduino-include escape-hatch price.
+Arduino/SPI/LCD headers the rake cross-build never sees, so nothing pays
+the Arduino-include escape-hatch price.
 The mruby side needs no counterpart -- `lib.cxx` already reaches an
 injected display through `rgss_set_display`.
 
 Two gotchas, both confirmed against the capture rig: the display is
 320x240 (the largest window the driver was ever observed to address -- the
 panel's nominal 320x480 vs rotation is still a real-hardware follow-up:
-nothing has attempted the other 240 rows on real hardware yet, and LVGL
-must render in driver space either way), and a screen needs an explicit
-opaque background style -- with no theme the default is transparent and
-renders as white. The boot firmware paints solid red through LVGL itself;
+nothing has attempted the other 240 rows on real hardware yet, and the
+frame must be in driver space either way). The boot firmware paints solid
+red through the frame and its flush;
 the wire shows it byte-swapped (`00F8`, the driver's `SWAP_16`), which is
 what the decoder asserts. On-panel color truth (not just the wire bytes)
 is confirmed against real hardware -- see the color-fix paragraph under
@@ -168,7 +163,7 @@ in `boot.resc` are what guarantee that).
 A raw touch has no direction on its own, so `app/wio/src/maix_gamepad.cxx`
 draws a virtual D-pad plus Confirm (C) and Cancel (B) buttons (grep finds
 no `Input::A` reference anywhere in mruby-rpg2k's scenes, so that is all
-the screen space is spent on) as translucent LVGL outlines on top of
+the screen space is spent on) as outlines in the panel's margins, beside
 whatever the current RPG2k scene rendered, and `maix_input.cxx` hit-tests
 raw touch against the identical geometry
 (`app/wio/src/maix_gamepad_layout.h`) to pick a key. Outline-only, no
@@ -333,7 +328,7 @@ Flash: 129,604 bytes from 8,388,608 bytes (1.5%)
 
 The K210's 8 MB SRAM / 8 MB usable flash dwarf the Wio Terminal's 192 KB /
 512 KB — the memory-budget pressure that dominates that port's roadmap does
-not apply here. This environment also needs no git submodules (no LVGL).
+not apply here. This environment also needs no git submodules.
 
 ## Source layout note
 

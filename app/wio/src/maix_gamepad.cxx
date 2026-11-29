@@ -4,17 +4,15 @@
 // The board has no physical buttons; this draws six white outline shapes
 // (maix_gamepad_layout.h's Up/Down/Left/Right rects and Confirm/Cancel
 // circles) directly to the panel's left/right margins via maix_panel_blit
-// (see maix_display.cxx), bypassing LVGL entirely -- unlike an LVGL
-// overlay, which is bounded by RPG2k's own 320x240 canvas, this lives
-// outside it, in panel space, so it never covers a single pixel of the
-// game's own screen and needs no per-frame re-raising: LVGL's flush_cb
-// never touches the margins, so nothing the game draws can land on top of
-// this. maix_input.cxx hit-tests raw touch (converted to the same panel
-// space, maix_gamepad_layout.h::TouchToPanel) against the identical
-// geometry to drive RGSS::Input.
+// (see maix_display.cxx), outside RPG2k's own 320x240 canvas, in panel
+// space, so it never covers a single pixel of the game's own screen and
+// needs no per-frame re-raising: the display's flush never touches the
+// margins, so nothing the game draws can land on top of this. maix_input.cxx
+// hit-tests raw touch (converted to the same panel space,
+// maix_gamepad_layout.h::TouchToPanel) against the identical geometry to drive
+// RGSS::Input.
 //
-// No text labels (no font renderer at this level -- LVGL's label widget
-// isn't available outside its own canvas): Confirm is the lower-right
+// No text labels (no font renderer at this level): Confirm is the lower-right
 // circle, Cancel the upper-right one, consistent enough to learn by
 // position alone.
 //

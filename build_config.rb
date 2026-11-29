@@ -1338,6 +1338,8 @@ if maix
       # rake-driven libmruby.a needs its own copy since it never sees the
       # firmware build's flags.
       t.defines << 'MAIX_BUILD'
+      # GFX_BACKEND: Maix draws through mruby-rgss/src/gfx_own.cxx, as Wio does.
+      t.defines << 'RGSS_GFX_OWN'
       # This toolchain's libstdc++ was configured without C99 stdio, so
       # std::snprintf/vsnprintf/fprintf (used across mruby-rgss) are
       # undeclared even though newlib provides them underneath -- confirmed

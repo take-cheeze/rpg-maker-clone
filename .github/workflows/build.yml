@@ -1907,7 +1907,7 @@ jobs:
           echo "$out" | grep -q "eval -> maix-ruby-alive" || { echo "::error::mruby eval failed"; exit 1; }
 
       - name: Check red framebuffer
-        # The boot firmware paints solid red through LVGL before the pumps return.
+        # The boot firmware paints its frame solid red and pushes it to the panel.
         # Red is byte-swapped on the wire (00f8). The panel is 480x320 with the
         # 320x240 canvas centred, so the red fraction is diluted. Thresholds sit
         # below the measured values, with headroom.

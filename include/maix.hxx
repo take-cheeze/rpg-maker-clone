@@ -1,10 +1,9 @@
 // Sipeed Maix Amigo (Kendryte K210) hardware backend for the RGSS runtime.
 //
-// This is the platform half of the Maix port: it stands up an LVGL display
-// over the board's 320x480 TFT (SPI, driven through Maixduino's
-// Sipeed_ST7789), installs a millis()/delay() tick source (LVGL needs one
-// without SDL, exactly as the terminal backend does), and scans input
-// (capacitive touch + user key) into a bitmask.
+// This is the platform half of the Maix port: it stands up the own
+// compositor's display (rgss_gfx_own.hxx) over the board's 320x480 TFT (SPI,
+// driven through Maixduino's Sipeed_ST7789) with a millis()/delay() clock, and
+// scans input (capacitive touch + user key) into a bitmask.
 //
 // It deliberately knows nothing about mruby so the display/input pieces can
 // be compiled for a firmware without the interpreter ever being linked --
@@ -24,7 +23,7 @@
 
 #include <cstdint>
 
-#include <lvgl.h>
+#include "rgss_gfx_own.hxx"
 
 // Bit positions in the maix_input_scan() bitmask. They match the RGSS::Input
 // key ids (mruby-rgss/mrblib/lib.rb): bit (1ull << id) is set while that key
@@ -44,22 +43,25 @@ enum MaixKey {
   MAIX_INPUT_KEY_COUNT = 7,
 };
 
-// Create the LVGL display bound to the board's LCD (RGB565, full-frame
-// buffer from the newlib heap -- 320x480x2 = 300 KB, affordable on this
-// board's 8 MB SRAM, unlike the Wio Terminal's partial buffers). Also
-// installs the LVGL tick/delay source. Returns the display, or nullptr on
-// failure (in particular when the framebuffer malloc fails).
-lv_display_t* maix_display_create(int32_t hor_res, int32_t ver_res);
+// Create the display bound to the board's LCD (RGB565, a full-frame buffer
+// from the newlib heap -- affordable on this board's 8 MB SRAM, unlike the Wio
+// Terminal's strips -- redrawn whole on any change). Returns the display, or
+// nullptr on failure (in particular when the framebuffer malloc fails).
+RgssOwnDisplay* maix_display_create(int32_t hor_res, int32_t ver_res);
+
+// Fills the frame with one RGB565 colour and pushes it to the panel through
+// the same flush a drawn frame takes (the boot smoke's red frame).
+void maix_display_fill(uint16_t rgb565);
 
 // The framebuffer maix_display_create allocated (RGB565, hor_res*ver_res
-// words), exposed so diagnostics can read back what LVGL actually rendered
-// -- telling a render problem from a flush problem while this HAL is being
+// words), exposed so diagnostics can read back what was actually rendered --
+// telling a render problem from a flush problem while this HAL is being
 // brought up. Null when creation failed.
 extern uint16_t* g_maix_framebuffer;
 
-// Blits a small RGB565 buffer straight to panel coordinates, bypassing
-// LVGL -- see maix_display.cxx's own comment. Used by maix_gamepad.cxx to
-// draw in the panel's margins, outside the LVGL canvas entirely.
+// Blits a small RGB565 buffer straight to panel coordinates, outside the game
+// canvas -- see maix_display.cxx's own comment. Used by maix_gamepad.cxx to
+// draw in the panel's margins.
 void maix_panel_blit(int32_t x,
                      int32_t y,
                      int32_t w,
@@ -77,7 +79,7 @@ uint32_t maix_input_scan(void);
 // (maix_gamepad.cxx), outside RPG2k's own 320x240 canvas entirely -- see
 // maix_gamepad_layout.h for exactly where. Call once from setup(), after
 // maix_display_create() (needs the panel already initialized). Drawn with
-// maix_panel_blit, not as LVGL objects, so nothing the game itself ever
+// maix_panel_blit, outside the game's canvas, so nothing the game itself ever
 // draws can land on top of it -- no per-frame re-raising needed.
 void maix_gamepad_create(void);
 
