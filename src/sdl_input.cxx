@@ -1,10 +1,9 @@
 // SDL keyboard capture for the desktop / browser (SDL) window backend.
 //
-// LVGL's SDL driver drains the whole SDL event queue itself inside
-// lv_timer_handler (see 3rd/lvgl/src/drivers/sdl/lv_sdl_window.c), so a second
-// SDL_PollEvent loop here would race it and steal events. Instead we register
-// an SDL event *watch*, which observes every event as it is pumped without
-// removing it from the queue, leaving LVGL's own handling untouched.
+// The window (src/sdl_display.cxx) drains the whole SDL event queue itself
+// once a frame, so a second SDL_PollEvent loop here would race it and steal
+// events. Instead we register an SDL event *watch*, which observes every event
+// as it is pumped without removing it from the queue.
 //
 // The watch only translates keysyms to RGSS::Input key ids and buffers them via
 // rgss_sdl_input_push (defined in the mruby-rgss gem); the buffered transitions
@@ -18,8 +17,8 @@ extern "C" void rgss_sdl_input_push(int key, bool press);
 extern "C" void rgss_sdl_mouse_push(int x, int y, bool pressed);
 
 #ifdef __EMSCRIPTEN__
-// src/main.cxx: shows/hides the LV_USE_PERF_MONITOR overlay
-// (include/lv_conf.h). F3 is not bound to any RgssKey (see the enum below),
+// src/main.cxx: shows/hides the frame-rate label (sdl_display_show_perf).
+// F3 is not bound to any RgssKey (see the enum below),
 // so this is handled entirely here rather than through RGSS::Input -- a game
 // script never sees the key either way.
 extern "C" void rgss_wasm_toggle_perf_monitor(void);

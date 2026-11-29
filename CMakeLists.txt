@@ -220,36 +220,26 @@ if(EMSCRIPTEN AND EMSCRIPTEN_PROBE_CACHE)
 endif()
 
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/include)
-# LVGL looks for lv_conf.h at the top-level project directory by default; ours
-# lives under include/, so point LVGL's build at that directory explicitly.
-set(LV_BUILD_CONF_DIR
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-    CACHE PATH "lv_conf.h location" FORCE)
-# LVGL's CMake builds its examples and demos into the `lvgl` library itself
-# (they are PUBLIC-linked), and their sources call widget constructors that
-# include/lv_conf.h disables -- so building them would fail to compile. The
-# runtime uses none of them, and matching app/psp's EBOOT keeps the configs
-# aligned. Set as cache variables so they override LVGL's `option(...)` defaults
-# even with CMP0077 unset (see app/psp/CMakeLists.txt).
-set(CONFIG_LV_BUILD_EXAMPLES
-    OFF
-    CACHE BOOL "" FORCE)
-set(CONFIG_LV_BUILD_DEMOS
-    OFF
-    CACHE BOOL "" FORCE)
-add_subdirectory(3rd/lvgl EXCLUDE_FROM_ALL)
-if(ANDROID)
-  # LVGL's own CMakeLists.txt globs its SDL driver sources (src/drivers/sdl/*.c)
-  # unconditionally and leans on __has_include(<SDL2/SDL.h>) to opt them in,
-  # rather than a find_package or option of its own. That finds SDL2's headers
-  # for free on the desktop build -- a system SDL2 install already sits on the
-  # compiler's default search path -- but not here, where SDL2 is vendored fresh
-  # with no system install at all (see the elseif(ANDROID) block above). Give
-  # the lvgl target the real include path (and link it) explicitly -- CMP0079
-  # NEW since the `lvgl` target belongs to 3rd/lvgl's own CMakeLists.txt, not
-  # this one.
-  cmake_policy(SET CMP0079 NEW)
-  target_link_libraries(lvgl PUBLIC SDL2::SDL2)
+# The game draws through mruby-rgss's own compositor; LVGL is built only for the
+# gfx_diff test below, which holds the compositor to LVGL's pixels.
+if(NOT EMSCRIPTEN AND NOT ANDROID)
+  # LVGL looks for lv_conf.h at the top-level project directory by default; ours
+  # lives under include/, so point LVGL's build at that directory explicitly.
+  set(LV_BUILD_CONF_DIR
+      ${CMAKE_CURRENT_SOURCE_DIR}/include
+      CACHE PATH "lv_conf.h location" FORCE)
+  # LVGL's CMake builds its examples and demos into the `lvgl` library itself
+  # (they are PUBLIC-linked), and their sources call widget constructors that
+  # include/lv_conf.h disables -- so building them would fail to compile. Set as
+  # cache variables so they override LVGL's `option(...)` defaults even with
+  # CMP0077 unset (see app/psp/CMakeLists.txt).
+  set(CONFIG_LV_BUILD_EXAMPLES
+      OFF
+      CACHE BOOL "" FORCE)
+  set(CONFIG_LV_BUILD_DEMOS
+      OFF
+      CACHE BOOL "" FORCE)
+  add_subdirectory(3rd/lvgl EXCLUDE_FROM_ALL)
 endif()
 
 set(WITH_GTEST OFF)
@@ -289,7 +279,7 @@ set(BUILD_TESTING ${old_build_testing})
 
 # EGL (surfaceless) + GLES2 back the RPG Maker MZ WebGL renderer A surfaceless
 # EGL context renders through llvmpipe into an FBO with no GPU or display,
-# matching the software LVGL pipeline. This is optional: where the libraries are
+# matching the software renderer. This is optional: where the libraries are
 # absent (Emscripten uses the browser's WebGL; a build without them, e.g.
 # darwin) mvgl.cxx compiles to inert stubs (its __has_include guard), so we only
 # link them when found rather than REQUIRE them. The apt and nix builds both
@@ -521,6 +511,7 @@ endif()
 
 set(RPG_SOURCES
     src/main.cxx
+    src/sdl_display.cxx
     src/sdl_input.cxx
     src/sdl_audio.cxx
     src/voicevox_tts.cxx
@@ -552,7 +543,6 @@ endif()
 target_link_libraries(
   ${PROJECT_NAME}
   mruby
-  lvgl
   ng-log::ng-log
   SDL2::SDL2
   ${SDL2_MIXER_LIB}
@@ -565,8 +555,8 @@ target_link_libraries(
 if(ANDROID)
   target_link_libraries(${PROJECT_NAME} SDL2main log android)
   # Android-only visible virtual-gamepad overlay (src/android_vpad_ui.cxx):
-  # draws sdl_input.cxx's touch zones as LVGL widgets on lv_layer_top() so they
-  # are discoverable on a phone -- the browser build's counterpart is the shell
+  # draws sdl_input.cxx's touch zones over the game picture so they are
+  # discoverable on a phone -- the browser build's counterpart is the shell
   # page's HTML keypad plus src/wasm_keypad.cxx.
   target_sources(${PROJECT_NAME} PRIVATE src/android_vpad_ui.cxx)
 endif()
@@ -1018,9 +1008,8 @@ if(NOT EMSCRIPTEN AND NOT ANDROID)
   set(exe_open_cmd ${CMAKE_CURRENT_BINARY_DIR}/rpg_maker_clone --timeout_ms=100
                    --game_dir ./data/Nepheshel206beta/Nepheshel206Rbeta)
   # The SDL window backend needs a real display. Linux CI runners are headless,
-  # so run under a virtual X server (xvfb-run is provided by the dev shell).
-  # Older LVGL silently tolerated a failed SDL_CreateWindow; v9.5.0 correctly
-  # errors out when no window can be created, which would abort this smoke test.
+  # so run under a virtual X server (xvfb-run is provided by the dev shell); a
+  # failed SDL_CreateWindow ends the run, which would abort this smoke test.
   #
   # Use a fixed display number rather than `xvfb-run -a`: CI runs this test
   # concurrently with the MV smoke tests, which are also xvfb-run instances, and

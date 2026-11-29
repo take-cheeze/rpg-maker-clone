@@ -6,8 +6,7 @@
 
 // Forward declarations to avoid pulling heavy headers into every includer.
 struct mrb_state;
-struct _lv_display_t;
-typedef struct _lv_display_t lv_display_t;
+struct RgssOwnDisplay;
 
 // Append the one-line control legend (dim, cleared to end of line, terminated
 // with CR/LF) that every terminal backend draws on the top row, just above the
@@ -26,30 +25,33 @@ void terminal_append_stats(std::string& s);
 // buffer at the logical game resolution (`w`x`h`) plus the integer upscale
 // factor `scale`, and is responsible for turning it into a terminal byte stream
 // and emitting it with `terminal_write`.  The sixel and iTerm2 backends differ
-// only in this function; everything else (raw mode, input, timing, the LVGL
+// only in this function; everything else (raw mode, input, timing, the
 // display/buffer wiring) is shared.
 using terminal_encode_fn = void (*)(int w,
                                     int h,
                                     int scale,
                                     const uint16_t* pix);
 
-// Create a windowless LVGL display that renders each frame to the controlling
+// Create a windowless display that renders each frame to the controlling
 // terminal via `encode`, instead of opening a desktop window.
 //
 // `hor_res`/`ver_res` are the logical game resolution; `scale` upscales the
 // emitted image by an integer nearest-neighbour factor so pixel-art is legible
-// in a terminal.  The created display is registered as LVGL's default display.
+// in a terminal.
 //
 // As a side effect the controlling terminal is switched into raw mode (so
 // keyboard input can be read without line buffering) and into the alternate
 // screen buffer (so the game does not overwrite the user's shell history), and
-// a monotonic tick/delay source is installed so LVGL runs without SDL.  The
-// terminal state is restored automatically on process exit and on fatal
+// a monotonic tick/delay source is installed so the display runs without SDL.
+// The terminal state is restored automatically on process exit and on fatal
 // signals.
-lv_display_t* terminal_display_create(int32_t hor_res,
-                                      int32_t ver_res,
-                                      int scale,
-                                      terminal_encode_fn encode);
+RgssOwnDisplay* terminal_display_create(int32_t hor_res,
+                                        int32_t ver_res,
+                                        int scale,
+                                        terminal_encode_fn encode);
+
+// The game's resolution changes: the terminal frame follows.
+void terminal_display_set_resolution(int32_t width, int32_t height);
 
 // Poll the terminal for keyboard input and forward it to the RGSS::Input
 // module.  Safe to call unconditionally: it is a no-op until a terminal display
@@ -178,8 +180,8 @@ void log_bridge_write_stderr(const char* msg);
 // window_title_set (mruby-rgss/src/window_title.cxx), and that only calls an
 // optional hook the executable installs at start-up with
 // window_title_set_hook.  The gem therefore needs no SDL -- it is also built
-// for the terminal-only, PSP and Wio Terminal targets, none of which compile
-// LVGL's SDL driver at all.  Where no hook is installed -- the terminal
+// for the terminal-only, PSP and Wio Terminal targets, none of which open an
+// SDL window at all.  Where no hook is installed -- the terminal
 // backends, mrbtest, PSP, Wio -- setting a title is a no-op that only records
 // the last value for window_title_get.
 

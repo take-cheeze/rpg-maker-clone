@@ -903,18 +903,30 @@ void draw_now(Display& d) {
   update_layout();
   bool sensitive = false;
   walk(&d.root, screen_rect(d), false, sensitive);
+  bool drew = false;
   {
     DrawHold hold;
-    if (sensitive) {
+    if (d.cfg.full_refresh) {
+      // LV_DISPLAY_RENDER_MODE_FULL: whatever LVGL invalidated, the screen.
+      if (d.ndirty > 0) {
+        draw_area(d, screen_rect(d));
+        drew = true;
+      }
+    } else if (sensitive) {
       join_dirty(d);
       for (int i = 0; i < d.ndirty; ++i)
-        if (!d.joined[i])
+        if (!d.joined[i]) {
           draw_area(d, d.dirty[i]);
+          drew = true;
+        }
     } else {
       for (int i = 0; i < d.nfast; ++i)
         draw_area(d, d.fast[i]);
+      drew = d.nfast > 0;
     }
   }
+  if (drew && d.cfg.frame_done)
+    d.cfg.frame_done();
   d.ndirty = 0;
   d.nfast = 0;
   std::memset(d.joined, 0, sizeof d.joined);
@@ -924,6 +936,8 @@ void frame_draw() {
   Display* d = g_disp;
   if (!d)
     return;
+  if (d->cfg.pump)
+    d->cfg.pump();
   // lv_timer_handler's refresh timer: due once the period has passed since it
   // last ran.
   const uint32_t now = d->cfg.tick_ms();
@@ -1299,6 +1313,51 @@ void rgss_own_set_refresh_period(RgssOwnDisplay* d, uint32_t ms) {
 
 void rgss_own_draw_now(RgssOwnDisplay* d) {
   rgss::gfx::draw_now(*reinterpret_cast<rgss::gfx::Display*>(d));
+}
+
+// lv_display_set_resolution: the root follows the screen, which redraws
+// whole. The width-sized scratch is made again for the new width.
+void rgss_own_set_size(RgssOwnDisplay* display,
+                       int32_t width,
+                       int32_t height,
+                       uint16_t* strip,
+                       size_t strip_px) {
+  using rgss::gfx::C32;
+  auto* d = reinterpret_cast<rgss::gfx::Display*>(display);
+  if (!strip || strip_px < static_cast<size_t>(width)) {
+    std::fprintf(stderr, "[RGSS] gfx: a %dx%d screen needs a row of strip\n",
+                 static_cast<int>(width), static_cast<int>(height));
+    return;
+  }
+  const size_t view_bytes = static_cast<size_t>(width) * 4;
+  uint8_t* view_rows = static_cast<uint8_t*>(std::malloc(view_bytes));
+  if (!view_rows) {
+    std::fprintf(stderr, "[RGSS] gfx: no memory for a %dx%d screen\n",
+                 static_cast<int>(width), static_cast<int>(height));
+    return;
+  }
+  std::free(d->view_rows);
+  d->view_rows = view_rows;
+  d->view_bytes = view_bytes;
+  const bool had_xform = d->xform, had_layer = d->layer_row;
+  std::free(d->xform);
+  std::free(d->layer_row);
+  d->xform = nullptr;
+  d->xform_px = 0;
+  d->layer_row = nullptr;
+  d->cfg.width = width;
+  d->cfg.height = height;
+  d->cfg.strip = strip;
+  d->cfg.strip_px = strip_px;
+  if (had_xform)
+    rgss::gfx::need_xform_scratch();
+  if (had_layer)
+    rgss::gfx::need_layer_row();
+  d->root.coords = rgss::gfx::Area{0, 0, width - 1, height - 1};
+  rgss::gfx::mark_layout(&d->root);
+  d->ndirty = 0;
+  rgss::gfx::inv_area(rgss::gfx::screen_rect(*d));
+  rgss::gfx::add_fast(rgss::gfx::screen_rect(*d));
 }
 
 extern "C" void rgss_set_display(mrb_state* M, RgssOwnDisplay* display) {

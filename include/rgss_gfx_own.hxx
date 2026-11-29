@@ -1,6 +1,6 @@
 // The port's half of the own compositor (RGSS_GFX_OWN, mruby-rgss/src/
 // gfx_own.cxx): the port lends it a strip of RGB565 pixels and a way to push a
-// rectangle of them to the panel, and gets back the display to hand to
+// rectangle of them to its screen, and gets back the display to hand to
 // rgss_set_display.
 #pragma once
 
@@ -28,6 +28,15 @@ struct RgssOwnConfig {
   // The least time between two draws (LVGL's refresh period); 0 draws on
   // every Graphics.update.
   uint32_t refresh_period_ms;
+  // Optional. Called after the last flush of a draw that flushed anything, as
+  // LVGL's flush_is_last: a window presents its frame here.
+  void (*frame_done)(void);
+  // Optional. Called on every Graphics.update, drawn or not, before the
+  // draw: a window drains its event queue here.
+  void (*pump)(void);
+  // Any change redraws the whole screen, one strip of it at a time (LVGL's
+  // LV_DISPLAY_RENDER_MODE_FULL).
+  bool full_refresh;
 };
 
 // The one display (a second call answers the first). The config is copied.
@@ -36,5 +45,12 @@ RgssOwnDisplay* rgss_own_display_create(const RgssOwnConfig* config);
 void rgss_own_set_refresh_period(RgssOwnDisplay* d, uint32_t ms);
 // Draws what changed now, whatever the refresh period says.
 void rgss_own_draw_now(RgssOwnDisplay* d);
+// The screen changes size; the strip is the port's for the new one (at least
+// a row of it). Everything is drawn again.
+void rgss_own_set_size(RgssOwnDisplay* d,
+                       int32_t width,
+                       int32_t height,
+                       uint16_t* strip,
+                       size_t strip_px);
 
 extern "C" void rgss_set_display(mrb_state* M, RgssOwnDisplay* display);

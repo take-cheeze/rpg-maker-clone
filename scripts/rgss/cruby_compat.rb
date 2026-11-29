@@ -2398,7 +2398,7 @@ module RGSS
           frame_drops: @drops,
           rss_bytes: 0,
           live_blocks: 0,
-          lv_used_bytes: 0,
+          heap_used_bytes: 0,
           sections: sections,
           # The native profiler (mruby-rgss/src/profiler.cxx) reads this from
           # mruby's own GC counters (the pinned fork commit (mruby-gc-type-live-counts, docs/patch-fork-tracking.md)),
