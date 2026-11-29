@@ -116,7 +116,9 @@ class RPG2k
       @arrow_sprite = Sprite.new(@viewport)
       @arrow_sprite.z = ARROW_Z
       @arrow_sprite.visible = false
+      # Kept as its blit of the windowskin (DEFERRED_BITMAP), like the other two layers.
       @arrow_bmp = Bitmap.new(ARROW_W, ARROW_H)
+      @arrow_bmp._defer
       @arrow_sprite.bitmap = @arrow_bmp
 
       # Created before the first call on self, so no method ever reads either one unset (nil).
