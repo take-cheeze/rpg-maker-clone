@@ -2482,10 +2482,9 @@ static bool tone_indexed(Bitmap& dst,
   }
   const size_t n = static_cast<size_t>(src.width) * src.height;
   std::vector<uint8_t> indices, pal;
-  pixel_alloc(n + 256 * 4, [&] {
-    indices.assign(src.px(), src.px() + n);
-    pal.assign(src.pal(), src.pal() + 256 * 4);
-  });
+  // Two blocks, so each is asked of the heap on its own (see pixel_fits).
+  pixel_alloc(n, [&] { indices.assign(src.px(), src.px() + n); });
+  pixel_alloc(256 * 4, [&] { pal.assign(src.pal(), src.pal() + 256 * 4); });
   tone_palette(pal.data(), tr, tg, tb, gray);
   become_indexed(dst, std::move(indices), std::move(pal));
   return true;
@@ -9719,10 +9718,8 @@ static bool blt_lift_indexed(Bitmap& dst,
       return false;
   std::vector<uint8_t> indices, pal;
   const size_t w = static_cast<size_t>(rc.width);
-  pixel_alloc(w * rc.height + 256 * 4, [&] {
-    indices.resize(w * rc.height);
-    pal.assign(sp, sp + 256 * 4);
-  });
+  pixel_alloc(w * rc.height, [&] { indices.resize(w * rc.height); });
+  pixel_alloc(256 * 4, [&] { pal.assign(sp, sp + 256 * 4); });
   for (mrb_int row = 0; row < rc.height; ++row)
     std::memcpy(indices.data() + row * w,
                 sb.px() + static_cast<size_t>(rc.y + row) * sb.width + rc.x, w);
