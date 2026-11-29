@@ -665,10 +665,9 @@ module Game
             e = LCF::Array1D.blank_record(LCF::Schema::SAVE_MOVABLE)
             pos = @map_event_positions[id]
             if pos
-              x, y, direction = pos
-              e[12] = x
-              e[13] = y
-              e[22] = CharSet::DIR_ROW[direction] || 2
+              e[12] = State.position_x(pos)
+              e[13] = State.position_y(pos)
+              e[22] = CharSet::DIR_ROW[State.position_dir(pos)] || 2
               idx = @map_event_route_index[id]
               e[43] = idx if idx
             end

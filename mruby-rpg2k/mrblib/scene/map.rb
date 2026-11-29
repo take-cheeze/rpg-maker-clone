@@ -1718,7 +1718,7 @@ class RPG2k
             # the fallback #event_id_at falls back to while it has no active
             # page (never touched again from here -- only #record_map_event_positions
             # keeps it current once the event actually goes live).
-            @event_last_position[id] ||= [ev[:x], ev[:y], nil]
+            @event_last_position[id] ||= Game::State.pack_position(ev[:x], ev[:y], nil)
             list = table[id] = page_conditions(ev)
             next if @erased_events[id] # an Erase Event lasts the whole visit
             conds = @condition_lists[list]
@@ -1748,7 +1748,7 @@ class RPG2k
         ev = nil
         unless @event_last_position[id]
           ev = evs.peek(id)
-          @event_last_position[id] = [ev[:x], ev[:y], nil]
+          @event_last_position[id] = Game::State.pack_position(ev[:x], ev[:y], nil)
         end
         build_live_event(id, ev, page_number, restore_route_index, placed)
       end
@@ -1879,8 +1879,10 @@ class RPG2k
         # clears it before a genuine map change) and for a fresh game, so those
         # cases fall through to ev.x/ev.y exactly as before.
         if (saved = @state.map_event_positions[id])
-          x, y = saved[0], saved[1]
-          dir = saved[2] if saved[2]
+          x = Game::State.position_x(saved)
+          y = Game::State.position_y(saved)
+          saved_dir = Game::State.position_dir(saved)
+          dir = saved_dir if saved_dir
         else
           ev ||= @map.unit[:events].peek(id)
           x, y = ev[:x], ev[:y]
@@ -2000,19 +2002,18 @@ class RPG2k
           e = @events[i]
           ch = e.char
           id = e.id
-          # A stationary event's tuple reads the same every frame -- reuse the
-          # Array already sitting in @state.map_event_positions instead of
-          # allocating an identical replacement each time; #event_last_position
-          # (below) shares that same object rather than a second copy of it.
-          # Neither hash's own entries are ever mutated in place elsewhere
+          # A stationary event's entry reads the same every frame -- keep the
+          # one already in @state.map_event_positions (PACKED_POSITION: an
+          # Integer on any ordinary tile); #event_last_position (below) shares
+          # it. Neither hash's own entries are ever mutated in place elsewhere
           # (only reassigned wholesale, e.g. #set_char_location's own hidden-
           # target @event_last_position write), so sharing the reference is
           # safe.
           cur = @state.map_event_positions[id]
-          if cur && cur[0] == ch.x && cur[1] == ch.y && cur[2] == ch.direction
+          if cur && Game::State.position_at?(cur, ch.x, ch.y, ch.direction)
             pos = cur
           else
-            pos = [ch.x, ch.y, ch.direction]
+            pos = Game::State.pack_position(ch.x, ch.y, ch.direction)
             @state.map_event_positions[id] = pos
           end
           @state.map_event_route_index[id] = e.route.cursor if e.route
@@ -2038,8 +2039,8 @@ class RPG2k
             y = cu16(c, b + C_Y)
             dir = c.getbyte(b + C_DIR) & 15
             pos = @state.map_event_positions[id]
-            unless pos && pos[0] == x && pos[1] == y && pos[2] == dir
-              pos = [x, y, dir]
+            unless pos && Game::State.position_at?(pos, x, y, dir)
+              pos = Game::State.pack_position(x, y, dir)
               @state.map_event_positions[id] = pos
             end
             @event_last_position[id] = pos
@@ -2280,8 +2281,10 @@ class RPG2k
         end
         build_dir = Game::EventGraphic.numpad_direction(page_direction(page))
         if (saved = @state.map_event_positions[id])
-          x, y = saved[0], saved[1]
-          build_dir = saved[2] if saved[2]
+          x = Game::State.position_x(saved)
+          y = Game::State.position_y(saved)
+          saved_dir = Game::State.position_dir(saved)
+          build_dir = saved_dir if saved_dir
         else
           ev ||= @map.unit[:events].peek(id)
           x, y = ev[:x], ev[:y]
@@ -2355,7 +2358,8 @@ class RPG2k
         end
         dirs = rec.getbyte(C_DIR)
         saved = @state.map_event_positions[id]
-        build_dir = saved && saved[2] ? saved[2] : dirs >> 4
+        saved_dir = saved ? Game::State.position_dir(saved) : nil
+        build_dir = saved_dir || dirs >> 4
         return false unless build_dir.is_a?(Integer) && build_dir >= 0 && build_dir < 16
         rec.setbyte(C_DIR, (dirs & 15) | (build_dir << 4))
         rec.setbyte(C_FLAGS, rec.getbyte(C_FLAGS) & ~CF_WINNER)
@@ -5741,7 +5745,7 @@ class RPG2k
             [cu16(@compact, s * CREC + C_X), cu16(@compact, s * CREC + C_Y)]
           else
             pos = @event_last_position[target]
-            pos && [pos[0], pos[1]]
+            pos && [Game::State.position_x(pos), Game::State.position_y(pos)]
           end
         end
       end
@@ -5783,8 +5787,8 @@ class RPG2k
             move_event_to(ev, x, y)
             ev.char.face!(dir) if dir && dir > 0
           elsif @event_last_position[target]
-            prior_dir = @event_last_position[target][2]
-            @event_last_position[target] = [x, y, (dir && dir > 0) ? dir : prior_dir]
+            prior_dir = Game::State.position_dir(@event_last_position[target])
+            @event_last_position[target] = Game::State.pack_position(x, y, (dir && dir > 0) ? dir : prior_dir)
             @erased_event_positions[target] = [x, y] if @erased_events[target]
           end
         end
@@ -6332,7 +6336,7 @@ class RPG2k
         live_ids = @events.each_with_object({}) { |e, h| h[e.id] = true }
         @event_last_position.each do |id, pos|
           next if live_ids[id] || compact_slot(id) || @erased_events[id]
-          best = id if pos[0] == x && pos[1] == y && id > best
+          best = id if Game::State.position_x(pos) == x && Game::State.position_y(pos) == y && id > best
         end
         best
       end
@@ -6372,7 +6376,7 @@ class RPG2k
                    direction: @compact.getbyte(b + C_DIR) & 15 }
         end
         pos = @event_last_position[id]
-        pos && { x: pos[0], y: pos[1], direction: pos[2] }
+        pos && { x: Game::State.position_x(pos), y: Game::State.position_y(pos), direction: Game::State.position_dir(pos) }
       end
       public :event_position
 
