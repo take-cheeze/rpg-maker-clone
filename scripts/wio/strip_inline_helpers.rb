@@ -840,12 +840,6 @@ REWRITES = {
   },
   'mruby-rpg2k/mrblib/main.rb' => {
     deletions: [
-      { first: '    def position_arrow',
-        last: '    end', # def position_arrow's own `end`
-        expect_lines: 4, digest: '7330d09bdfeaa214' },
-      { first: '    def draw_arrow',
-        last: '    end', # def draw_arrow's own `end`
-        expect_lines: 9, digest: '40bfadf1dc4ab732' },
       { first: '  def self.db_path',
         last: '  end', # def self.db_path's own `end`
         expect_lines: 3, digest: '843bdeca98b4a2f5' },
@@ -857,19 +851,6 @@ REWRITES = {
         expect_lines: 4, digest: 'ecf87b5825ff256a' },
     ],
     substitutions: [
-      { old: '      position_arrow
-',
-        new: '      (@arrow_sprite.x = @width / 2 - ARROW_W / 2; @arrow_sprite.y = @height - ARROW_H)
-' }, # position_arrow
-      { old: '      draw_arrow
-',
-        new: '      (@arrow_bmp.clear; if @windowskin
-        @arrow_bmp.blt 0, 0, @windowskin,
-                       Rect.new(ARROW_SRC_X, ARROW_SRC_Y, ARROW_W, ARROW_H)
-      else
-        draw_arrow_fallback
-      end)
-' }, # draw_arrow
       { old: '    @db = LCF::Database.new File.open RPG2k.db_path
 ',
         new: '    @db = LCF::Database.new File.open ("#{GAME_DIR}/RPG_RT.ldb")

@@ -105,21 +105,18 @@ class RPG2k
 
       @skin_sprite = Sprite.new(@viewport)
       @skin_sprite.z = SKIN_Z
-      @cursor_sprite = Sprite.new(@viewport)
-      @cursor_sprite.z = CURSOR_Z
+      # The cursor and pause-arrow layers exist once something draws on them
+      # (#ensure_cursor_layer, #ensure_arrow_layer): most windows never do.
+      @cursor_sprite = nil
+      @cursor_bmp = nil
+      @arrow_sprite = nil
+      @arrow_bmp = nil
       # Contents are drawn inside the frame, so offset the sprite by the border.
       @contents_sprite = Sprite.new(@viewport)
       @contents_sprite.z = CONTENTS_Z
       @contents_sprite.x = BORDER
       @contents_sprite.y = BORDER
       @contents_sprite.visible = false
-      @arrow_sprite = Sprite.new(@viewport)
-      @arrow_sprite.z = ARROW_Z
-      @arrow_sprite.visible = false
-      # Kept as its blit of the windowskin (DEFERRED_BITMAP), like the other two layers.
-      @arrow_bmp = Bitmap.new(ARROW_W, ARROW_H)
-      @arrow_bmp._defer
-      @arrow_sprite.bitmap = @arrow_bmp
 
       # Created before the first call on self, so no method ever reads either one unset (nil).
       allocate_layers
@@ -252,6 +249,7 @@ class RPG2k
       return v if v == @pause
       @pause = v
       @arrow_anim = 0
+      ensure_arrow_layer if v
       draw_arrow_visibility
       v
     end
@@ -303,11 +301,16 @@ class RPG2k
     def dispose
       # Dispose the layers before the viewport so each Sprite tears its own
       # display node down; disposing the viewport then only frees the frame.
-      [@skin_sprite, @cursor_sprite, @contents_sprite, @arrow_sprite].each(&:dispose)
+      @skin_sprite.dispose
+      @cursor_sprite.dispose if @cursor_sprite
+      @contents_sprite.dispose
+      @arrow_sprite.dispose if @arrow_sprite
       @viewport.dispose
       # The layers' own bitmaps, which hold the windowskin they draw from; the
       # contents are the caller's.
-      [@skin_bmp, @cursor_bmp, @arrow_bmp].each(&:dispose)
+      @skin_bmp.dispose
+      @cursor_bmp.dispose if @cursor_bmp
+      @arrow_bmp.dispose if @arrow_bmp
     end
 
     private
@@ -331,13 +334,43 @@ class RPG2k
     def allocate_layers
       @skin_bmp = Bitmap.new([@width, 1].max, [@height, 1].max)
       @skin_bmp._defer
-      @cursor_bmp = Bitmap.new([@width, 1].max, [@height, 1].max)
-      @cursor_bmp._defer
+      return unless @cursor_sprite
+      @cursor_bmp = new_cursor_bitmap
+      @cursor_sprite.bitmap = @cursor_bmp
+    end
+
+    def new_cursor_bitmap
+      bmp = Bitmap.new([@width, 1].max, [@height, 1].max)
+      bmp._defer
+      bmp
+    end
+
+    # The cursor layer, made the first time a cursor is to be drawn.
+    def ensure_cursor_layer
+      return if @cursor_sprite
+      @cursor_sprite = Sprite.new(@viewport)
+      @cursor_sprite.z = CURSOR_Z
+      @cursor_sprite.visible = fully_open?
+      @cursor_bmp = new_cursor_bitmap
+      @cursor_sprite.bitmap = @cursor_bmp
+    end
+
+    # The pause arrow, made the first time the window pauses. Kept as its blit of the windowskin
+    # (DEFERRED_BITMAP), like the other layers.
+    def ensure_arrow_layer
+      return if @arrow_sprite
+      @arrow_sprite = Sprite.new(@viewport)
+      @arrow_sprite.z = ARROW_Z
+      @arrow_sprite.visible = false
+      @arrow_bmp = Bitmap.new(ARROW_W, ARROW_H)
+      @arrow_bmp._defer
+      @arrow_sprite.bitmap = @arrow_bmp
+      position_arrow
+      draw_arrow
     end
 
     def install_skin
       @skin_sprite.bitmap = @skin_bmp
-      @cursor_sprite.bitmap = @cursor_bmp
       position_arrow
       draw_skin
       draw_cursor
@@ -346,6 +379,7 @@ class RPG2k
     # Re-centre the arrow sprite at the bottom of the (possibly resized)
     # window. Viewport-local coordinates, like every other layer here.
     def position_arrow
+      return unless @arrow_sprite
       @arrow_sprite.x = @width / 2 - ARROW_W / 2
       @arrow_sprite.y = @height - ARROW_H
     end
@@ -353,6 +387,7 @@ class RPG2k
     # (Re)draw the arrow bitmap from the current windowskin, or a plain
     # fallback triangle when there is none to blit.
     def draw_arrow
+      return unless @arrow_bmp
       @arrow_bmp.clear
       if @windowskin
         @arrow_bmp.blt 0, 0, @windowskin,
@@ -377,6 +412,7 @@ class RPG2k
     # of the blink cycle -- RPG_RT's pause arrow never shows while the window
     # is still unrolling.
     def draw_arrow_visibility
+      return unless @arrow_sprite
       @arrow_sprite.visible = @pause && fully_open? && @arrow_anim < ARROW_BLINK_FRAMES
     end
 
@@ -403,7 +439,7 @@ class RPG2k
       draw_skin
       open = fully_open?
       @contents_sprite.visible = open && !@contents.nil?
-      @cursor_sprite.visible = open
+      @cursor_sprite.visible = open if @cursor_sprite
       draw_arrow_visibility
     end
 
@@ -496,10 +532,13 @@ class RPG2k
     # both already call this on every change, so hiding takes effect the
     # instant a window goes inactive, not just on its next blink tick.
     def draw_cursor
-      @cursor_bmp.clear
-      return unless @active
       r = @cursor_rect
-      return if r.width <= 0 || r.height <= 0
+      unless @active && r.width > 0 && r.height > 0
+        @cursor_bmp.clear if @cursor_bmp
+        return
+      end
+      ensure_cursor_layer
+      @cursor_bmp.clear
 
       x, y, w, h =
         Game::WindowCursor.dest_rect(r.x, r.y, r.width, r.height, BORDER)
