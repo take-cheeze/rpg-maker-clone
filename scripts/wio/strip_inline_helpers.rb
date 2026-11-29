@@ -1133,8 +1133,8 @@ REWRITES = {
     substitutions: [
       { old: '      state.direction = EventGraphic.numpad_direction(hero[:direction])',
         new: '      state.direction = EventGraphic::LCF_DIR_TO_NUMPAD[hero[:direction]] || 2' },
-      { old: '            positions[id] = [mv[:x], mv[:y], EventGraphic.numpad_direction(mv[:direction])]',
-        new: '            positions[id] = [mv[:x], mv[:y], EventGraphic::LCF_DIR_TO_NUMPAD[mv[:direction]] || 2]' },
+      { old: '            positions[id] = State.pack_position(mv[:x], mv[:y], EventGraphic.numpad_direction(mv[:direction]))',
+        new: '            positions[id] = State.pack_position(mv[:x], mv[:y], EventGraphic::LCF_DIR_TO_NUMPAD[mv[:direction]] || 2)' },
     ],
   },
 }.freeze

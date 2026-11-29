@@ -538,9 +538,9 @@ class RPG2k
         # spawn -- Game::State#map_event_positions records the *current* map's
         # roaming, not every map's, so it says nothing about a map merely being
         # browsed here (see @live's own comment).
-        positions = @live ? (@state.map_event_positions || {}) : {}
+        positions = @live ? @state.map_event_positions : nil
         events.each do |id, ev|
-          pos = positions[id]
+          pos = positions && positions[id]
           x = pos ? Game::State.position_x(pos) : ev[:x]
           y = pos ? Game::State.position_y(pos) : ev[:y]
           yield id, ev[:name], x, y

@@ -658,7 +658,7 @@ class RPG2k
         # raw map-data placement the first time #build_events ever sees its
         # id, so an event whose *very first* selected page fails its
         # conditions still has a position to answer from. See #event_id_at.
-        @event_last_position = {}
+        @event_last_position = Game::EventPositions.new
         # Tiles #warn_stale_terrain has already reported this visit -- see
         # #terrain_row_at.
         @warned_stale_terrain = {}
@@ -1712,8 +1712,12 @@ class RPG2k
             id += 1
           end
         else
-          table = @event_conditions = []
+          # One table of the map's ids (EVENT_TABLE), so no array grows by doubling as the ids are read.
+          ids = evs.id_limit
+          table = @event_conditions = Array.new(ids)
           reset_page_conditions
+          @event_last_position.reserve(ids)
+          @state.map_event_positions.reserve(ids)
           evs.each_peek do |id, ev|
             # First sighting of this id this visit: record its raw placement as
             # the fallback #event_id_at falls back to while it has no active
@@ -9987,7 +9991,7 @@ class RPG2k
         # next map, and the destination's pages are chosen fresh.
         @erased_events = {}
         @erased_event_positions = {}
-        @event_last_position = {}
+        @event_last_position = Game::EventPositions.new
         # A saved wandered position is scoped to the map it was taken on --
         # event ids repeat per map, so carrying this forward would misapply a
         # stale entry to an unrelated event on the destination map. Dropped
@@ -10008,7 +10012,7 @@ class RPG2k
         # ordinary Transfer Player (see #build_parallels' own comment) even
         # though #new_parallel now knows how to resume one -- this reset is
         # what keeps that true.
-        @state.map_event_positions = {}
+        @state.map_event_positions = Game::EventPositions.new
         @state.map_event_route_index = {}
         @state.map_event_exec = {}
         # Tiles #warn_stale_terrain has already reported are per-visit too, same

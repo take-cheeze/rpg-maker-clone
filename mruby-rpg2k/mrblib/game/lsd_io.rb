@@ -1305,12 +1305,12 @@ module Game
       map_events = save[111]
       saved_events = map_events && map_events[:events]
       if saved_events
-        positions = {}
+        positions = EventPositions.new(saved_events.id_limit)
         route_index = {}
         exec_snapshots = {}
         saved_events.each do |id, mv|
           if mv[:x] && mv[:y]
-            positions[id] = [mv[:x], mv[:y], EventGraphic.numpad_direction(mv[:direction])]
+            positions[id] = State.pack_position(mv[:x], mv[:y], EventGraphic.numpad_direction(mv[:direction]))
             idx = mv[:move_route_index]
             route_index[id] = idx unless idx.nil?
           end

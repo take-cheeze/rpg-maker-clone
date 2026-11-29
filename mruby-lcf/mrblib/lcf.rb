@@ -1312,6 +1312,14 @@ module LCF
       @data[idx] = row_record(entry)
     end
 
+    # One past the highest row id: an id-indexed table of the rows needs this many entries.
+    def id_limit
+      index = @buf
+      return (index.count == 0 ? 0 : index.last_id + 1) if index.is_a?(RowIndex)
+
+      @data.size
+    end
+
     # PEEK_ROWS: row +idx+ as #[] reads it, but a row #[] has not kept is not
     # kept now either, so a scan of a few fields of every row does not leave the
     # whole table decoded.

@@ -58,4 +58,6 @@ class Hash
   def each_peek(&) = each(&)
 
   def peek(id) = self[id]
+
+  def id_limit = empty? ? 0 : keys.max + 1
 end

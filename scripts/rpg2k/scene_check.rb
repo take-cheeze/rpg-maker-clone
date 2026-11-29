@@ -26949,7 +26949,7 @@ check 'MapViewer marks a map event at its live wandered position, not its spawn 
   ev = event(2, 2, page)
   st = menu_state
   st.map = fake_map(1, { 1 => ev })
-  st.map_event_positions[1] = [5, 0, 2] # wandered to (5, 0) since spawning at (2, 2)
+  st.map_event_positions[1] = Game::State.pack_position(5, 0, 2) # wandered to (5, 0) since spawning at (2, 2)
   scene = RPG2k::Scene::MapViewer.new(fake_parent(fake_db), st)
   contents = scene.instance_variable_get(:@contents)
   header = RPG2k::Scene::MapViewer::HEADER_H
