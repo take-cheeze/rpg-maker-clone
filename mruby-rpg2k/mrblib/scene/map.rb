@@ -662,6 +662,7 @@ class RPG2k
         reset_page_conditions
         @event_pages = {}
         @event_page_numbers = {}
+        @route_pool = []
         @event_conditions = nil
         RGSS::Profiler.section(:"map.transition.build_events") { build_events }
         @interpreter.resolver = build_resolver
@@ -1948,8 +1949,7 @@ class RPG2k
         overlap_forbidden = page_overlap_forbidden(page)
         ch.overlap_forbidden = overlap_forbidden
         move_type = page_move_type(page)
-        route = move_type == Game::MoveType::CUSTOM ?
-                Game::MoveRoute.from_page(page_move_route(page)) : nil
+        route = move_type == Game::MoveType::CUSTOM ? custom_route(page) : nil
         # A saved mid-route cursor (see #record_map_event_positions) resumes a
         # page's own custom route at the exact command it was on rather than
         # restarting from the top -- the "move-route index" half of the saved-
@@ -2740,6 +2740,28 @@ class RPG2k
       # PAGE_ROUTE: the route is decoded from the page's bytes into a record nobody keeps, so the kept page record
       # (PAGE_CACHE) does not hold the decoded route, and the Hashes both records cache decodes in, for as long as the
       # event lives. Only #build_event_at and #carry_event_state read it; a MoveRoute keeps the command list it needs.
+      # SHARED_ROUTE: a MoveRoute of a page whose route equals an earlier one's (a map's hundreds of custom-route pages
+      # repeat a handful of routes) reads that route's record, and so its one decoded command list, which it never
+      # changes. @route_pool is the visit's distinct route records.
+      def custom_route(page)
+        src = page_move_route(page)
+        return nil if src.nil?
+
+        pool = @route_pool
+        i = 0
+        n = pool.size
+        while i < n
+          seen = pool[i]
+          if Game::MoveRoute.same_route?(seen, src)
+            src = seen
+            break
+          end
+          i += 1
+        end
+        pool.push(src) if i == n
+        Game::MoveRoute.from_page(src)
+      end
+
       def page_move_route(page)
         return page[:move_route] unless page.is_a?(LCF::Array1D)
 
@@ -10052,6 +10074,7 @@ class RPG2k
         reset_page_conditions
         @event_pages = {}
         @event_page_numbers = {}
+        @route_pool = []
         @event_conditions = nil
         RGSS::Profiler.section(:"map.transition.build_events") { build_events }
         @interpreter.resolver = build_resolver
