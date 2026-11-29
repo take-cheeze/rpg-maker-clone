@@ -1758,6 +1758,9 @@ class RPG2k
       # row, is nil when not read yet.
       def build_live_event(id, ev, page_number, restore_route_index, placed, peeked = nil)
         old = placed && placed[id]
+        # Read once: out of +placed+, the old state is garbage once this event is built, so a rebuild holds about one
+        # generation of MapEventStates, not two.
+        placed.delete(id) if old
         return if placed && old.nil? && copy_compact_record(id, page_number)
 
         page = kept_event_page(id, page_number)

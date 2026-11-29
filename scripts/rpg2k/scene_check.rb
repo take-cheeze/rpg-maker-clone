@@ -21222,6 +21222,40 @@ check 'Scene::SaveLoad opens with the cursor on the most-recently-saved ' \
   end
 end
 
+# A slot whose title chunk carries the leader, level, HP and a face is listed from that chunk alone: the rest of
+# the save is never decoded (RPG2k#load_save_state would build a whole Game::State per slot).
+class SaveLoadTitleOnlyParent < SaveLoadRecencyParent
+  def load_save_state(slot)
+    raise "slot #{slot}: the whole save was decoded" if File.exist?(lsd_path(slot))
+    nil
+  end
+end
+
+check 'Scene::SaveLoad: a slot with a full title chunk is listed without decoding the save' do
+  Dir.mktmpdir('rpg2k-save-title') do |dir|
+    parent = SaveLoadTitleOnlyParent.new(fake_db, dir)
+    save = LCF::SaveData.new
+    title = LCF::Array1D.new('', { elements: LCF::Schema::SAVE_TITLE })
+    title[1] = 1000.0
+    title[11] = 'Hero'
+    title[12] = 7
+    title[13] = 120
+    title[21] = 'Faces1'
+    title[22] = 2
+    save[100] = title
+    # Chunk 101 after it, which the list skips.
+    save[101] = LCF::Array1D.new('', { elements: LCF::Schema::SAVE_SYSTEM })
+    save.save_to(parent.lsd_path(2))
+    scene = RPG2k::Scene::SaveLoad.new(parent, nil, :load)
+    win = scene.instance_variable_get(:@slot_windows)
+    eq 1, scene.instance_variable_get(:@index), 'the cursor starts on the one saved slot'
+    texts = window_texts(win[0]) + window_texts(win[1]) + window_texts(win[2])
+    ok texts.include?('Hero'), 'the leader name comes from the title chunk'
+    ok texts.include?(' 7'), 'the level comes from the title chunk'
+    ok texts.include?('120'), 'the HP comes from the title chunk'
+  end
+end
+
 check 'Scene::SaveLoad: an empty slot shows only the file label, no placeholder text' do
   # Confirmed against genuine RPG_RT under wine: each slot is its own box
   # (file label / leader name / level+HP), and an empty one draws only the
