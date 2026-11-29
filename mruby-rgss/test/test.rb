@@ -2414,6 +2414,36 @@ assert "RGSS::Bitmap blits from a palette PNG like from a direct-colour one" do
   end
 end
 
+assert "RGSS::Bitmap crops and tones a palette PNG like a direct-colour one" do
+  path = "test-palette-tone.png"
+  File.open(path, "wb") { |io| io.write(PAL_PNG_4X2) }
+  begin
+    src = RGSS::Bitmap.new(path, true)
+    ref = RGSS::Bitmap.new(4, 2)
+    pixels_of(src).each_with_index do |p, i|
+      ref.set_pixel(i % 4, i / 4, RGSS::Color.new(*p))
+    end
+    [RGSS::Tone.new(40, -90, 300, 0), RGSS::Tone.new(-20, 10, 0, 200)].each do |tone|
+      crops = [src, ref].map do |s|
+        crop = RGSS::Bitmap.new(3, 2)
+        crop.clear
+        crop.blt(0, 0, s, RGSS::Rect.new(1, 0, 3, 2))
+        out = RGSS::Bitmap.new(3, 2)
+        out.tone_blt(crop, tone)
+        # Toned in place, the crop matches the separate copy.
+        crop.tone_blt(crop, tone)
+        assert_equal pixels_of(out), pixels_of(crop)
+        crop.clear
+        assert_equal [0, 0, 0, 0], pixels_of(crop).first
+        out
+      end
+      assert_equal pixels_of(crops[1]), pixels_of(crops[0])
+    end
+  ensure
+    File.delete(path) if File.exist?(path)
+  end
+end
+
 assert "RGSS::Bitmap#hue_change on a palette PNG matches the per-pixel pass" do
   path = "test-palette-hue.png"
   File.open(path, "wb") { |io| io.write(PAL_PNG_4X2) }

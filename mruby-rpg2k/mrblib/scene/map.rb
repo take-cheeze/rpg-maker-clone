@@ -9685,16 +9685,12 @@ class RPG2k
         animation_cell_tone(cell).any? { |v| v != 100 }
       end
 
-      # The transient, reused-every-call scratch a cell's raw 96x96 square is
-      # lifted into before toning -- `Bitmap#tone_blt` needs a same-size
-      # destination that is not the source (see `#toned_picture_src`'s own
-      # comment), and unlike a picture's source (one bitmap per shown
-      # picture) every cell shares one 480x480/640x640 sheet, so there is no
-      # single "whole source" to keep a toned copy of. Cropping the wanted
-      # 96x96 square into this fixed-size buffer first, the same way
-      # `#flashed_charset` lifts a CharSet frame before toning it, means the
-      # cache below only ever needs to hold cell-sized (not sheet-sized)
-      # toned copies.
+      # The crop a cell's raw 96x96 square is lifted into before toning: every
+      # cell shares one 480x480/640x640 sheet, so there is no single "whole
+      # source" to keep a toned copy of, and lifting the square first (the
+      # same way `#flashed_charset` lifts a CharSet frame) means the cache
+      # below only ever holds cell-sized toned copies. A toned crop becomes
+      # the cache entry itself (see #toned_animation_cell_src).
       def animation_cell_crop_buffer
         @animation_cell_crop_buffer ||= Bitmap.new(ANIM_CELL, ANIM_CELL)
       end
@@ -9719,7 +9715,6 @@ class RPG2k
         buf = animation_cell_crop_buffer
         buf.clear
         buf.blt 0, 0, sheet, Rect.new(sx, sy, ANIM_CELL, ANIM_CELL)
-        scratch = Bitmap.new(ANIM_CELL, ANIM_CELL)
         tone = Tone.new(Scene::Map.tone_channel(tr), Scene::Map.tone_channel(tg),
                         Scene::Map.tone_channel(tb),
                         # Mirrors `#toned_picture_src`'s own sign flip for
@@ -9730,12 +9725,16 @@ class RPG2k
                         # NOT independently verified against genuine RPG_RT
                         # under wine for this specific field.
                         Scene::Map.tone_channel(ty) * -1)
-        scratch.tone_blt buf, tone
+        # Toned in place, so a cell of an indexed sheet stays indices over a
+        # toned palette (TONED_INDEXED in mruby-rgss/src/lib.cxx); the cache
+        # keeps this crop and the next cell is lifted into a new one.
+        buf.tone_blt buf, tone
+        @animation_cell_crop_buffer = nil
         # Bounded the same way #toned_picture_src bounds
         # @picture_tone_cache -- see its own comment.
         @animation_tone_cache.delete(@animation_tone_cache.keys.first) if
           @animation_tone_cache.size >= constrained_scale(ANIMATION_CELL_TONE_CACHE_MAX)
-        @animation_tone_cache[key] = scratch
+        @animation_tone_cache[key] = buf
       rescue StandardError => e
         $stderr.puts "[RPG2k] animation cell ##{cid} tone failed, drawn untinted: #{e.message}"
         nil
