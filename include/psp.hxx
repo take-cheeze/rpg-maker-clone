@@ -2,10 +2,10 @@
 // runtime.
 //
 // This is the platform half of the PSP port, mirroring the Wio Terminal backend
-// (include/wio.hxx). It stands up an LVGL display over the PSP's 480x272 LCD
-// via the raw display framebuffer (sceDisplay), installs an LVGL tick/delay
-// source from the system timer (LVGL needs one without SDL, exactly as the
-// terminal and Wio backends do), and scans the digital pad into a bitmask.
+// (include/wio.hxx). It stands up the own compositor's display
+// (rgss_gfx_own.hxx) over the PSP's 480x272 LCD via the raw display
+// framebuffer (sceDisplay) with a tick/delay source from the system timer, and
+// scans the digital pad into a bitmask.
 //
 // Like wio.hxx it deliberately knows nothing about mruby, so it can be compiled
 // into a board-bring-up EBOOT without the interpreter (see app/psp). The mruby
@@ -21,7 +21,7 @@
 
 #include <cstdint>
 
-#include <lvgl.h>
+#include "rgss_gfx_own.hxx"
 
 // Bit positions in the psp_input_scan() bitmask. They match the RGSS::Input key
 // ids (mruby-rgss/mrblib/lib.rb): bit (1ull << id) is set while that key is
@@ -65,11 +65,14 @@ constexpr int32_t PSP_SCR_WIDTH = 480;
 constexpr int32_t PSP_SCR_HEIGHT = 272;
 constexpr int32_t PSP_BUF_WIDTH = 512;
 
-// Create the LVGL display bound to the PSP LCD (RGB565, partial render mode
-// with a RAM draw buffer that the flush callback copies into the VRAM
-// framebuffer). Also installs the LVGL tick/delay source from the system timer.
-// Returns the display, or nullptr on failure.
-lv_display_t* psp_display_create(int32_t hor_res, int32_t ver_res);
+// Create the display bound to the PSP LCD (RGB565 drawn into a RAM strip that
+// the flush copies into the VRAM framebuffer), with the system timer as its
+// clock. Returns the display, or nullptr on failure.
+RgssOwnDisplay* psp_display_create(int32_t hor_res, int32_t ver_res);
+
+// The VRAM framebuffer the LCD scans out (PSP_BUF_WIDTH pixels a row, BGR565),
+// through the uncached mirror; null before psp_display_create.
+uint16_t* psp_framebuffer(void);
 
 // Configure controller sampling. Call once before scanning.
 void psp_input_init(void);

@@ -4,7 +4,7 @@
 // This slice proves the HAL compiles and runs on the PSP and that libmruby.a
 // (built for the psp target by build_config.rb, linked in via
 // app/psp/CMakeLists.txt) actually links and boots on real MIPS/pspdev: it
-// stands up the LVGL display (psp_display_create), scans the pad
+// stands up the display (psp_display_create), scans the pad
 // (psp_input_scan), draws a small status screen that echoes the pressed keys,
 // opens an mruby interpreter (mrb_open), and -- if a project is present at
 // kGameDir -- constructs the detected maker's game class (RPG2k/RPGXP/RPGVX)
@@ -12,12 +12,12 @@
 // drives it from rpg_start_game's callback (mruby's gems are already
 // registered the moment mrb_open() returns; nothing extra wires RGSS in,
 // since libmruby.a's gem_init runs every bundled gem -- see
-// build_config.rb's rpg_maker_gems). main() owns the loop and pumps LVGL
-// once per iteration when no game is running, and through the game's own
-// Graphics.update (which flushes LVGL and polls the pad via rgss_psp_poll,
+// build_config.rb's rpg_maker_gems). main() owns the loop and refreshes the
+// status screen once per iteration when no game is running, and the game's own
+// Graphics.update (which draws the frame and polls the pad via rgss_psp_poll,
 // mruby-rgss/src/psp_input_bridge.cxx) once one is -- the same "host owns
 // the loop" shape the Emscripten and Wio builds use. Its per-second
-// heartbeat also reports real free-memory and LVGL-pool numbers (see the
+// heartbeat also reports real free-memory numbers (see the
 // RPG2K_PSP_BRINGUP marker below), measuring the
 // HAL's own footprint on real hardware/an emulator, now against a real
 // game's usage once one is present at kGameDir instead of just the idle HAL.
@@ -26,8 +26,8 @@
 // (RPG2k 320x240, RPGXP 640x480, RPGVX/VX Ace 544x416 -- matching
 // RPGXP_WIDTH/RPGVX_WIDTH in src/main.cxx), not the PSP panel's fixed
 // 480x272: RGSS::Graphics.width/height and everything the game draws derive
-// directly from the LVGL display's own resolution
-// (lv_display_get_horizontal_resolution in mruby-rgss/src/lib.cxx), so
+// directly from the display's own resolution
+// (gfx::display_size in mruby-rgss/src/lib.cxx), so
 // creating it at the panel's resolution instead would silently distort
 // every game's own coordinate math. mruby-rgss/src/psp.cxx centers that
 // logical canvas on the panel and clips whatever falls outside it -- for
@@ -38,27 +38,23 @@
 // -- a real, known limitation (not full-canvas scaling, which this bring-up
 // does not attempt), not a correctness or memory-safety one.
 //
-// mrb_open() here uses mruby's own default allocator (plain malloc) rather
-// than routing through lv_malloc the way the desktop build does -- sharing
-// LVGL's pool vs. a separate arena is decided for this target (see below): the
-// interpreter's whole live heap is routed through a
-// fixed-size arena of its own (mrb_basic_alloc_func) instead of LVGL's pool
-// -- which only aligns to 4 bytes on a 32-bit build, too weak for mruby's word
-// boxing, the same reason the wasm build opts out -- and instead of the
-// unbounded default malloc. When the arena is exhausted the allocator returns
-// NULL and mruby raises a catchable NoMemoryError rather than the interpreter
-// growing until it collides with the decoded-bitmap heap.
+// The interpreter's whole live heap is routed through a fixed-size arena of
+// its own (mrb_basic_alloc_func, see below) instead of the unbounded default
+// malloc. When the arena is exhausted the allocator returns NULL and mruby
+// raises a catchable NoMemoryError rather than the interpreter growing until
+// it collides with the decoded-bitmap heap.
 
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
 
-#include <lvgl.h>
 #include <mruby.h>
 #include <mruby/array.h>
 #include <mruby/error.h>
 #include <mruby/string.h>
 #include <mruby/variable.h>
+#include <pspdebug.h>
+#include <pspdisplay.h>
 #include <pspiofilemgr.h>
 #include <pspkernel.h>
 #include <pspsysmem.h>
@@ -74,7 +70,7 @@ PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);
 
 // The main-thread stack is an explicit, *verified* size rather
 // than pspsdk's implicit default (which is what this EBOOT relied on while it
-// was an LVGL-only bring-up, before the interpreter and the real scene tree
+// was a display-only bring-up, before the interpreter and the real scene tree
 // were linked in). 256 KB is the size that already runs the real RPG2k scene
 // tree here; what makes it verified rather than guessed is the heartbeat
 // below, which reports how deep the interpreter has actually recursed into it
@@ -145,7 +141,7 @@ class StrBuf {
     }
   }
 
-  // NUL-terminates (for LVGL's lv_label_set_text) and returns the buffer.
+  // NUL-terminates (for the status screen's text) and returns the buffer.
   const char* c_str() {
     buf_[len_ < cap_ ? len_ : cap_ - 1] = '\0';
     return buf_;
@@ -159,16 +155,10 @@ class StrBuf {
   size_t len_ = 0;
 };
 
-lv_obj_t* g_status_label = nullptr;
-
-// The mruby/LVGL allocator split, decided for this target:
-// mruby gets its own bounded arena instead of sharing LVGL's pool or running
-// unbounded on plain malloc. Sharing LVGL's pool is not an option here the way
-// it is on desktop -- LVGL's builtin TLSF pool only aligns to 4 bytes on a
-// 32-bit build (lv_mem_core_builtin.c's ALIGN_MASK), which breaks mruby's word
-// boxing, the same reason the wasm build opts out -- and an unbounded malloc
-// lets the interpreter eat the whole ~24 MB until it collides with the
-// decoded-bitmap heap. A fixed arena bounds it: when the pool is exhausted
+// The allocator, decided for this target: mruby gets its own bounded arena
+// instead of running unbounded on plain malloc, which lets the interpreter eat
+// the whole ~24 MB until it collides with the decoded-bitmap heap. A fixed
+// arena bounds it: when the pool is exhausted
 // mrb_basic_alloc_func returns NULL and mruby raises a catchable NoMemoryError
 // (mrb_realloc -> mrb_raise_nomemory) instead of corrupting RAM.
 //
@@ -413,7 +403,7 @@ bool is_xp_game(const char* gd) {
   return path_exists(gd, "Game.ini") && xp_data;
 }
 
-// The mruby class to construct and the LVGL display resolution to create for
+// The mruby class to construct and the display resolution to create for
 // it -- see the file-level comment on why this has to be each maker's own
 // native resolution, not the panel's. `make`, `main_loop` and `scene_name` are
 // that class's BC2CPP_ENTRY entries (include/bc2cpp_entry.hxx): RPG2k's call
@@ -525,20 +515,37 @@ void setup_callbacks(void) {
     sceKernelStartThread(thid, 0, nullptr);
 }
 
+// The status screen with no game running: pspdebug's 8x8 font straight into
+// the VRAM framebuffer (60 columns, 34 rows), which no game picture shares
+// then. pspDebugScreenPuts rather than its printf: PPSSPP's libc HLE is
+// partial (see StrBuf).
+constexpr int kStatusCols = 60;
+constexpr uint32_t kStatusWhite = 0xFFFFFFFFu;
+constexpr uint32_t kStatusAmber = 0xFF07C1FFu;  // ABGR of #FFC107
+
+void status_line(int row, uint32_t abgr, const char* text) {
+  char line[kStatusCols + 1];
+  const size_t n = std::strlen(text) < static_cast<size_t>(kStatusCols)
+                       ? std::strlen(text)
+                       : static_cast<size_t>(kStatusCols);
+  // Centred, and padded out to the full row so a shorter line wipes a longer
+  // one.
+  const size_t left = (kStatusCols - n) / 2;
+  std::memset(line, ' ', kStatusCols);
+  std::memcpy(line + left, text, n);
+  line[kStatusCols] = '\0';
+  pspDebugScreenSetTextColor(abgr);
+  pspDebugScreenSetXY(0, row);
+  pspDebugScreenPuts(line);
+}
+
 void build_ui(void) {
-  lv_obj_t* scr = lv_screen_active();
-  lv_obj_set_style_bg_color(scr, lv_color_black(), 0);
-
-  lv_obj_t* title = lv_label_create(scr);
-  lv_label_set_text(title, "rpg2k on PSP\nHAL bring-up");
-  lv_obj_set_style_text_color(title, lv_color_white(), 0);
-  lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 10);
-
-  g_status_label = lv_label_create(scr);
-  lv_label_set_text(g_status_label, "Keys: (none)");
-  lv_obj_set_style_text_color(g_status_label, lv_palette_main(LV_PALETTE_AMBER),
-                              0);
-  lv_obj_align(g_status_label, LV_ALIGN_CENTER, 0, 20);
+  pspDebugScreenInitEx(psp_framebuffer(), PSP_DISPLAY_PIXEL_FORMAT_565, 0);
+  pspDebugScreenSetBackColor(0xFF000000u);
+  pspDebugScreenClear();
+  status_line(1, kStatusWhite, "rpg2k on PSP");
+  status_line(2, kStatusWhite, "HAL bring-up");
+  status_line(19, kStatusAmber, "Keys: (none)");
 }
 
 // Rebuild the "Keys:" line from the current pad bitmask.
@@ -563,15 +570,15 @@ void show_keys(uint64_t mask) {
   }
   if (!any)
     sb.str(" (none)");
-  lv_label_set_text(g_status_label, sb.c_str());
+  status_line(19, kStatusAmber, sb.c_str());
 }
 
-// Appends " t_us=N free=N maxfree=N lvgl_used=N lvgl_max=N stack_free=N
+// Appends " t_us=N free=N maxfree=N stack_free=N
 // stack_used_max=N arena_used=N" -- the figure tail every RPG2K_PSP_*
 // diagnostic marker in this file carries (see the BRINGUP heartbeat below for
 // what each field means). t_us is sceKernelGetSystemTimeLow() -- microseconds
 // on the console's own free-running clock (the same source
-// mruby-rgss/src/psp.cxx's LVGL tick callback uses), not wall-clock time or
+// mruby-rgss/src/psp.cxx's display clock uses), not wall-clock time or
 // time-since-process-start: subtract one marker's t_us from a later one's to
 // get an elapsed duration between them (mrb_open cost, load-to-title-screen
 // cost, ...) without this file needing to know or care what "now" means beyond
@@ -580,18 +587,12 @@ void show_keys(uint64_t mask) {
 // one-shot marker's own high-water mark is just its single sample (see
 // append_mem_snapshot below, which fills that in for one-shot callers).
 void append_mem_fields(StrBuf& sb, int stack_free, unsigned stack_used_max) {
-  lv_mem_monitor_t mon;
-  lv_mem_monitor(&mon);
   sb.str(" t_us=");
   sb.uint(static_cast<unsigned>(sceKernelGetSystemTimeLow()));
   sb.str(" free=");
   sb.uint(static_cast<unsigned>(sceKernelTotalFreeMemSize()));
   sb.str(" maxfree=");
   sb.uint(static_cast<unsigned>(sceKernelMaxFreeMemSize()));
-  sb.str(" lvgl_used=");
-  sb.uint(static_cast<unsigned>(mon.total_size - mon.free_size));
-  sb.str(" lvgl_max=");
-  sb.uint(static_cast<unsigned>(mon.max_used));
   sb.str(" stack_free=");
   sb.sint(stack_free);
   sb.str(" stack_used_max=");
@@ -649,24 +650,23 @@ void append_scene_name(StrBuf& sb,
 
 }  // namespace
 
-// Wires RGSS::_display (mruby-rgss/src/lib.cxx's get_display) to the LVGL
+// Wires RGSS::_display (mruby-rgss/src/lib.cxx's get_display) to the
 // display psp_display_create stood up below -- every other target's entry
 // point calls this right after mrb_open() (src/main.cxx), but the PSP one
 // never did, leaving RGSS::_display nil. get_display()'s mrb_assert on it
 // compiles to a real assert() under -DMRB_DEBUG (this build's flags), so the
-// first RGSS call that touches the display (e.g. Sprite.new, via LVGL's
-// canvas creation) aborted the process; the abort path's own cleanup code
+// first RGSS call that touches the display (e.g. Sprite.new) aborted the
+// process; the abort path's own cleanup code
 // then calls strlen() on a boxed mruby value, which is the
 // sysclib_strlen(0x11e) crash.
-extern "C" void rgss_set_display(mrb_state* M, lv_display_t* d);
 
 // mruby 4.0 has no per-state allocator hook; a program overrides the global
 // mrb_basic_alloc_func to supply its own allocator. Defining it here means the
 // linker never pulls mruby's default (plain realloc) from libmruby.a -- the
-// same pattern src/main.cxx uses to route mruby through LVGL's pool on
-// desktop. On the PSP every mruby allocation (the whole live object graph,
-// strings, the parsed LCF database) comes out of the fixed arena above, so the
-// interpreter's footprint is bounded regardless of what a game does.
+// same pattern src/main.cxx uses on desktop. On the PSP every mruby allocation
+// (the whole live object graph, strings, the parsed LCF database) comes out of
+// the fixed arena above, so the interpreter's footprint is bounded regardless
+// of what a game does.
 extern "C" void* mrb_basic_alloc_func(void* p, size_t size) {
   if (size == 0) {
     mrb_arena_free(p);
@@ -676,7 +676,7 @@ extern "C" void* mrb_basic_alloc_func(void* p, size_t size) {
 }
 
 int main(void) {
-  // Emitted before any LVGL/display init so the CI smoke test can tell "the
+  // Emitted before any display init so the CI smoke test can tell "the
   // EBOOT booted and its stdout is captured" apart from "it crashed during
   // init". A string literal with a compile-time length keeps this marker free
   // of any libc call, so it survives PPSSPP's partial libc HLE.
@@ -692,15 +692,17 @@ int main(void) {
   // interpreter open yet either.
   const GameInfo* const game_info = detect_game();
 
-  lv_init();
-  lv_display_t* const display =
+  RgssOwnDisplay* const display =
       psp_display_create(game_info ? game_info->width : PSP_SCR_WIDTH,
                          game_info ? game_info->height : PSP_SCR_HEIGHT);
   psp_input_init();
-  build_ui();
+  // The status screen is drawn into the panel itself, so only while no game
+  // picture shares it.
+  if (!game_info)
+    build_ui();
 
   // Baseline for "how much did mrb_open() itself cost": everything up to
-  // here (the HAL, LVGL, the display and its widgets) is already live, but no
+  // here (the HAL, the display and its status screen) is already live, but no
   // mruby allocation -- core VM state, the symbol table, or any gem's classes
   // -- has happened yet, so arena_used is always 0 at this marker. Subtract
   // this from RPG2K_PSP_MRUBY_OPEN's own free= (or add up arena_used, which
@@ -861,10 +863,7 @@ int main(void) {
   // memory numbers, so the memory-budget estimates there
   // get replaced with device measurements instead of staying host-proxy
   // guesses: sceKernelTotalFreeMemSize/sceKernelMaxFreeMemSize (pspsysmem.h)
-  // for the PSP's ~24 MB user partition, and lv_mem_monitor for LVGL's own
-  // pool (app/psp/lv_conf.h's 4 MB LV_MEM_SIZE) -- currently used and the
-  // max_used high-water mark, which is the number that actually matters for
-  // sizing that pool once the interpreter is linked. stack_free/stack_used_max
+  // for the PSP's ~24 MB user partition. stack_free/stack_used_max
   // are the same idea applied to the main-thread stack the module
   // metadata above now sizes explicitly.
   // Every Ruby call in a frame leaves its result in the GC arena (mrb_funcall's
@@ -877,9 +876,9 @@ int main(void) {
       // #start loops forever on desktop; driving it once per C++ frame here
       // instead keeps this loop, not mruby, in charge of the process, the
       // same shape src/main.cxx's rpg_start_game gives the browser. It calls
-      // Graphics.update itself, which flushes LVGL (mruby-rgss/src/lib.cxx's
+      // Graphics.update itself, which draws the frame (mruby-rgss/src/lib.cxx's
       // gfx_update) and polls the pad (rgss_psp_poll) -- so neither
-      // lv_timer_handler() nor show_keys()/psp_input_scan() below are needed
+      // show_keys() nor psp_input_scan() below is needed
       // while a game is driving its own frame.
       game_info->main_loop(M, game_obj);
       if (M->exc) {
@@ -893,6 +892,7 @@ int main(void) {
         else
           report_exc(M, "main loop");
         have_game = false;
+        build_ui();
         char buf[48];
         StrBuf sb(buf, sizeof(buf));
         sb.str("RPG2K_PSP_GAME_STOP ");
@@ -902,7 +902,6 @@ int main(void) {
       }
     } else {
       show_keys(psp_input_scan());
-      lv_timer_handler();
     }
     if (have_game && frame % kMrbArenaGcCheckFrames == 0 &&
         mrb_arena_used() >= kMrbArenaGcHighWater) {
