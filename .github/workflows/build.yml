@@ -2219,8 +2219,8 @@ jobs:
         run: scripts/m5stack/qemu_boot.bash app/m5stack/.pio/build/m5stack
 
       # The dump file existing proves only that the device was reachable. This
-      # checks that the LVGL "Keys: A B C" label drew: a white background plus a
-      # second colour for the text.
+      # checks that the status screen drew: a black background plus a second
+      # colour for the text.
       - name: Verify the display actually rendered
         run: |
           python3 - <<'EOF'
@@ -2244,17 +2244,17 @@ jobs:
               data[i:i + 3] for i in range(0, len(data), 3)
           )
           total = width * height
-          white = counts[b"\xff\xff\xff"]
-          non_white = total - white
+          black = counts[b"\x00\x00\x00"]
+          non_black = total - black
 
           print(f"{path}: {width}x{height}, {len(counts)} distinct colors, "
-                f"{white} white / {non_white} non-white pixels")
+                f"{black} black / {non_black} non-black pixels")
 
           assert len(counts) > 1, "framebuffer is a single uniform color"
-          assert white > total * 0.5, (
-              f"expected a majority-white LVGL background, got {white}/{total}"
+          assert black > total * 0.5, (
+              f"expected a majority-black background, got {black}/{total}"
           )
-          assert non_white > 0, "no non-background (label text) pixels found"
+          assert non_black > 0, "no non-background (status text) pixels found"
           EOF
 
       # A second boot, so the simulated Gamepad Face state is the only input.
