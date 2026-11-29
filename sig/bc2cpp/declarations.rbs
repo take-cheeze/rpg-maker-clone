@@ -217,6 +217,7 @@ end
 class LCF::SaveData < LCF::File
   def initialize: (?untyped) -> untyped
   def typed: () -> untyped
+  def self.title: (untyped) -> untyped
 end
 # bc2cpp-native: base_lcf
 class LCF::SaveTypeError < StandardError
@@ -3605,6 +3606,17 @@ class RPG2k::Scene::SaveLoad < RPG2k::Scene::Base
   def build_face_cell: (untyped, untyped) -> untyped
   def draw_arrow_fallback: (untyped, untyped) -> untyped
   def state_system_se: (untyped) -> untyped
+end
+# bc2cpp-native: base_rpg
+class RPG2k::Scene::SaveLoad::Preview
+  def name: () -> untyped
+  def level: () -> untyped
+  def hp: () -> untyped
+  def faces: () -> untyped
+  def rpg2003: () -> untyped
+  def initialize: (untyped, untyped, untyped, untyped, untyped) -> untyped
+  def self.of_state: (untyped, untyped) -> untyped
+  def self.of_title: (untyped, untyped) -> untyped
 end
 # bc2cpp-native: base_rpg
 class RPG2k::Scene::SkillMenu < RPG2k::Scene::Base
@@ -7964,7 +7976,7 @@ class RPG2k::Scene::SaveLoad
   def confirm_selection: () -> untyped
   def dispose: () -> untyped
   def draw_level_hp: (RGSS::Bitmap, untyped, untyped, untyped, untyped) -> untyped
-  def draw_slot_box: (untyped, untyped, untyped) -> untyped
+  def draw_slot_box: (untyped, untyped) -> untyped
   def fixed_width_term: (untyped) -> untyped
   %a{bc2cpp:hint}
   def initial_index: () -> Integer
@@ -7981,8 +7993,8 @@ class RPG2k::Scene::SaveLoad
   def draw_slot_label: (RGSS::Bitmap, Integer, untyped) -> RGSS::Bitmap
   %a{bc2cpp:hint}
   def move_selection: (Integer) -> nil
-  %a{bc2cpp:hint}
-  def slot_timestamp: (untyped) -> (Float | nil)
+  def read_slot: (Integer) -> untyped
+  def slot_title: (Integer) -> untyped
 end
 class RPG2k::Scene::StatusMenu
   def initialize: (RPG2k, Game::State?) -> untyped
