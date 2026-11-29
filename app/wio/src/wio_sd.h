@@ -31,7 +31,16 @@ const char* wio_sd_state_text(WioSdState state);
 // +rel+ is a UTF-8 path below the game folder ("Title/x.png"). A handle, or
 // -errno (ENOENT for a file that is not there, EIO for a card error).
 int wio_sd_open(const char* rel);
-void wio_sd_close(int h);
+// SAVE_FILE: +rel+ written whole (a save): the bytes go to <rel>.tmp, and the
+// close moves it over +rel+, keeping the old file as <rel>.bak until the new
+// one is in place, so a power cut leaves one of them whole (wio_sd_open puts
+// it back). One at a time. A handle, or -errno.
+int wio_sd_create(const char* rel);
+// Bytes written, or -EIO.
+int wio_sd_write(int h, const void* buf, unsigned len);
+// 0, or -EIO when a created file could not be put in place (the old one is
+// kept).
+int wio_sd_close(int h);
 // Bytes read (0 at the end), or -EIO.
 int wio_sd_read(int h, void* buf, unsigned len);
 // Moves to +pos+ (clipped to the size); the new position, or -EIO.

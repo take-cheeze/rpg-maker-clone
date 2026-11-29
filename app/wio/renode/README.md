@@ -308,7 +308,7 @@ scripts/wio/renode_game.bash .pio/build/wio_renode_game/firmware.elf \
 
 `scripts/wio/renode_play.bash ELF CARD --game GAME_DIR` boots the `wio` game firmware itself on the 192 KB board with
 the game on a card image, presses its buttons (`--step 'TEXT>KEYS'`: wait for TEXT in the serial log, then tap the
-keys) and prints the serial log, which a hook on its `__wrap__write` collects. A hook also does the LCD's SPI buffer
+keys) and prints the serial log, which a hook on its `wio_log_write` collects. A hook also does the LCD's SPI buffer
 transfers, which wait for a DMA controller the platform does not model, so `--png FILE` saves what the panel shows.
 The card image is written in place: a second run on it sees the first one's files.
 

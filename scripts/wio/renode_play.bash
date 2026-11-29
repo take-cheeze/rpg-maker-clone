@@ -116,7 +116,7 @@ from Antmicro.Renode.Peripherals.CPU import RegisterValue
 cpu.PC = RegisterValue.Create(cpu.GetRegisterUnsafe(14).RawValue & 0xFFFFFFFE, 32)
 PY
 spi_transfer=$(addr 'SPIClass::transfer(void const*, void*, unsigned int, bool)')
-wrap_write=$(addr __wrap__write)
+log_write=$(addr 'wio_log_write(char const*, unsigned int)')
 {
   echo 'mach create "wio"'
   echo "machine LoadPlatformDescription @$repo_root/app/wio/renode/wio_terminal.repl"
@@ -130,8 +130,8 @@ wrap_write=$(addr __wrap__write)
   for s in HardFault_Handler Dummy_Handler; do
     echo "cpu0 AddHook $(addr $s) \"print('=== FAULT $s LR=0x%x' % cpu.GetRegisterUnsafe(14).RawValue); cpu.RemoveHooksAt(cpu.PC)\""
   done
-  # SERIAL_LOG: what the firmware writes to stdout/stderr (wio_serial_log.cxx), as the USB serial port would carry it.
-  echo "cpu0 AddHook $wrap_write \"import System; r = [int(cpu.GetRegisterUnsafe(i).RawValue) for i in range(3)]; f = System.IO.File.Open('$work/serial.log', System.IO.FileMode.Append) if r[0] in (1, 2) else None; f and (f.Write(machine.SystemBus.ReadBytes(r[1], r[2]), 0, r[2]), f.Close())\""
+  # SERIAL_LOG: what the firmware sends the USB serial port (wio_serial_log.cxx's wio_log_write).
+  echo "cpu0 AddHook $log_write \"import System; r = [int(cpu.GetRegisterUnsafe(i).RawValue) for i in range(2)]; f = System.IO.File.Open('$work/serial.log', System.IO.FileMode.Append); f.Write(machine.SystemBus.ReadBytes(r[0], r[1]), 0, r[1]); f.Close()\""
   echo "cpu0 AddHook $spi_transfer \"execfile('$work/dma.py')\""
   echo 'logLevel 3'
   for ((t = 0; t < seconds * 10; t++)); do

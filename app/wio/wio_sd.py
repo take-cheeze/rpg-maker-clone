@@ -1,7 +1,8 @@
 # WIO_SD: game data from the microSD card (app/wio/src/wio_sd.cxx). Builds the part of Seeed_Arduino_FS that reads a
-# card -- FatFs and the SPI card driver, not its Arduino File/FS classes -- from a copy whose ffconf.h is read-only,
-# UTF-16 (the card's long names are, and the engine's paths are UTF-8), FAT12/16/32 only and one 512-byte sector
-# window shared by every open file. WIO_SD=0 at build time leaves all of it out.
+# card -- FatFs and the SPI card driver, not its Arduino File/FS classes -- from a copy whose ffconf.h is UTF-16 (the
+# card's long names are, and the engine's paths are UTF-8), FAT12/16/32 only and one 512-byte sector window shared by
+# every open file. It writes (the game's saves, SAVE_FILE in app/wio/src/wio_sd.cxx), with f_rename/f_unlink/f_stat.
+# WIO_SD=0 at build time leaves all of it out.
 #
 # The env lists Seeed_Arduino_FS in lib_deps, so PlatformIO installs it, and in lib_ignore, so the unpatched copy is
 # not built.
@@ -14,8 +15,8 @@ ENABLED = os.environ.get("WIO_SD") != "0"
 LIB = "Seeed Arduino FS"
 SOURCES = ["fatfs/ff.c", "fatfs/ccsbcs.c", "fatfs/diskio.c", "SD/Seeed_sdcard_hal.cpp", "SD/sd_diskio_crc.c"]
 FFCONF = {
-    "_FS_READONLY": "1",
-    "_FS_MINIMIZE": "2",  # keeps f_lseek; no f_stat/f_opendir
+    "_FS_READONLY": "0",
+    "_FS_MINIMIZE": "0",  # f_rename, f_unlink and f_stat (SAVE_FILE)
     "_USE_STRFUNC": "0",
     "_USE_FIND": "0",
     "_USE_MKFS": "0",

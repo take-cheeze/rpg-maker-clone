@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "wio_game.h"
 #include "wio_game_rom.h"
 
 namespace {
@@ -43,6 +44,10 @@ void wio_diag_printf(const char* fmt, ...) {
                    static_cast<size_t>(n) < sizeof(buf) ? n : sizeof(buf) - 1);
 }
 
+void wio_log_write(const char* text, size_t len) {
+  wio_diag_write(text, len);
+}
+
 size_t wio_diag_length() {
   return *diag_len();
 }
@@ -50,14 +55,13 @@ size_t wio_diag_length() {
 extern "C" {
 
 // The seeed core links with --wrap=_write and its own __wrap__write drops the
-// bytes; this one is linked first and keeps them. Every game file is read-only.
+// bytes; this one is linked first and keeps them.
 int __wrap__write(int fd, const char* buf, int len) {
   if (fd == 1 || fd == 2) {
     wio_diag_write(buf, len);
     return len;
   }
-  errno = EBADF;
-  return -1;
+  return wio_game_file_write(fd, buf, len);
 }
 
 }  // extern "C"

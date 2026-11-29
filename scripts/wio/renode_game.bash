@@ -26,6 +26,8 @@
 #                        of in the image (which then carries the config and the
 #                        font only); with `pack`, with its wio_bitmaps.bin
 #                        (scripts/wio/sd_bitmaps.rb) for the QSPI image cache
+#     --card FILE        with --sd: the card image is FILE, made there when it does not exist, and the run writes
+#                        to it (the game's saves), so the next run with it sees them
 #     --qspi-out FILE    save the 4 MB QSPI flash when the run is over
 #     --qspi-in FILE     start from a saved flash (the same ELF and --config):
 #                        a reboot, with the image cache as the last run left it
@@ -44,7 +46,7 @@ usage() {
 elf="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 game="$2"
 shift 2
-board=real config='frames=600' seconds=120 font='' log='' trace='' trace_at=25 heapwalk='' sd='' qspi_out='' qspi_in='' rom_graph='' framehash=''
+board=real config='frames=600' seconds=120 font='' log='' trace='' trace_at=25 heapwalk='' sd='' card='' qspi_out='' qspi_in='' rom_graph='' framehash=''
 expects=()
 while [[ $# -gt 0 ]]; do
   case $1 in
@@ -58,6 +60,7 @@ while [[ $# -gt 0 ]]; do
     --trace-at) trace_at=$2 ;;
     --heapwalk) heapwalk=$(mkdir -p "$2" && cd "$2" && pwd) ;;
     --sd) [[ $2 == pack || $2 == nopack ]] || usage; sd=$2 ;;
+    --card) card=$(cd "$(dirname "$2")" && pwd)/$(basename "$2") ;;
     --qspi-out) qspi_out=$(cd "$(dirname "$2")" && pwd)/$(basename "$2") ;;
     --qspi-in) qspi_in=$(cd "$(dirname "$2")" && pwd)/$(basename "$2") ;;
     --rom-graph) rom_graph=$(cd "$(dirname "$2")" && pwd)/$(basename "$2") ;;
@@ -91,9 +94,11 @@ rom_end=0x06000000
 rom_game=$game
 if [[ -n "$sd" ]]; then
   mkdir -p "$work/nogame"
-  bytes=$("$repo_root/scripts/wio/renode_card.bash" "$game" "$work/sdcard.img" "$sd")
-  printf 'sdcard: SD.SDCard @ sercom6_spi\n    imageFile: "%s"\n    capacity: %d\n    persistent: false\n    spiMode: true\n' \
-    "$work/sdcard.img" "$bytes" > "$work/sdcard.repl"
+  # SAVE_FILE: --card keeps the image, and what the game writes to it, for the next run.
+  img=${card:-$work/sdcard.img}
+  [[ -n $card && -f $card ]] || "$repo_root/scripts/wio/renode_card.bash" "$game" "$img" "$sd" >/dev/null
+  printf 'sdcard: SD.SDCard @ sercom6_spi\n    imageFile: "%s"\n    capacity: %d\n    persistent: %s\n    spiMode: true\n' \
+    "$img" "$(stat -c %s "$img")" "$([[ -n $card ]] && echo true || echo false)" > "$work/sdcard.repl"
   rom_game=$work/nogame
 fi
 ruby "$repo_root/scripts/wio/game_rom.rb" "$work/game.rom" "$rom_game" --config "$config" "${adds[@]}" \
