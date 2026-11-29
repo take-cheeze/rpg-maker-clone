@@ -17,6 +17,8 @@ module LCF
   def self.event_count: (String, String) -> Integer
   def self.event_indent: (untyped, untyped, untyped) -> Integer
   def self.event_index: (String) -> String
+  def self.event_param: (String, String, Numeric, Numeric) -> Integer
+  def self.event_param_count: (String, String, Numeric) -> Integer
   def self.event_params: (String, String, Numeric) -> Array
   def self.event_string: (String, String, Numeric) -> String?
   def self.mapped_file: (String) -> String?
@@ -47,6 +49,7 @@ end
 # Base RBS (scripts/bc2cpp/base_rbs.rb): shapes from the AST, no types.
 # bc2cpp-native: base_lcf
 module LCF
+  def self.append_event_command: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.bare_move: (untyped) -> untyped
   def self.byte_str: (untyped) -> untyped
   def self.double_decode: (untyped) -> untyped
@@ -155,9 +158,11 @@ end
 class LCF::EventCommand
   def code: () -> untyped
   def indent: () -> untyped
-  def string: () -> untyped
+  def initialize: (untyped, untyped) -> untyped
+  def param_count: () -> untyped
   def parameters: () -> untyped
-  def initialize: (untyped, untyped, untyped, untyped) -> untyped
+  def string: () -> untyped
+  def self.build: (untyped, untyped, untyped, untyped) -> untyped
 end
 # bc2cpp-native: base_lcf
 class LCF::EventList
@@ -168,7 +173,11 @@ class LCF::EventList
   def empty?: () -> untyped
   def indent_at: (untyped) -> untyped
   def initialize: (untyped) -> untyped
+  def param_at: (untyped, untyped) -> untyped
+  def param_count_at: (untyped) -> untyped
+  def params_at: (untyped) -> untyped
   def size: () -> untyped
+  def string_at: (untyped) -> untyped
   def to_a: () -> untyped
   def to_lcf: () -> untyped
   def self.empty: () -> untyped
@@ -8411,7 +8420,7 @@ module LCF
 end
 module LCF
   class EventCommand
-    def initialize: (Integer code, Integer indent, String string, untyped parameters) -> untyped
+    def initialize: (LCF::EventList list, Integer index) -> untyped
   end
 end
 module LCF
@@ -9713,8 +9722,8 @@ end
 
 # candidate: cand-emit-f4/LCF/EventCommand.rbs
 class LCF::EventCommand
-  @code: Integer
-  @indent: Integer
+  @index: Integer
+  @list: LCF::EventList
 end
 
 # candidate: cand-emit-f4/LCF/File.rbs
@@ -10666,7 +10675,6 @@ class LCF::EventCommand
   def indent: () -> Integer?
   def string: () -> String?
   def parameters: () -> Array
-  def initialize: (untyped, untyped, untyped, untyped) -> Array
 end
 
 # bc2cpp-native: typed_returns

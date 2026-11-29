@@ -145,6 +145,10 @@ module LCF
     end
   end
 
+  def self.event_param_count(bytes, starts, i) = [ber_read(bytes, event_field(bytes, starts, i, 3))[0], 0].max
+
+  def self.event_param(bytes, starts, i, k) = event_params(bytes, starts, i)[k] || 0
+
   def self.append_ber(out, n)
     n &= 0xffff_ffff
     shift = 0

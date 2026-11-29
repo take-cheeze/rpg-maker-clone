@@ -135,22 +135,32 @@ module LCF
     end
   end
 
-  # One decoded RPG2000 event command: an opcode, an indent level (used for
-  # branch/loop nesting), an optional string argument and an integer parameter
-  # list.
+  # One RPG2000 event command: an opcode, an indent level (used for branch/loop nesting), an optional string argument
+  # and an integer parameter list. FLYWEIGHT_COMMAND: it is command @index of an EventList and decodes each field from
+  # the list's bytes when read, so a command keeps no String or Array of its own (#parameters is a new Array a call).
   class EventCommand
-    attr_reader :code, :indent, :string, :parameters
-
-    def initialize(code, indent, string, parameters)
-      @code = code
-      @indent = indent
-      @string = string
-      @parameters = parameters
+    # A command of its own, in a one-command list.
+    def self.build(code, indent, string, parameters)
+      EventCommand.new(EventList.new(LCF.append_event_command(String.new, code, indent, string, parameters)), 0)
     end
 
-    # Parameters are frequently accessed past the end of short lists; treat
-    # missing parameters as 0 to match RPG2000's behaviour.
-    def param(i); @parameters[i] || 0; end
+    def initialize(list, index)
+      @list = list
+      @index = index
+    end
+
+    def code; @list.code_at(@index) end
+
+    def indent; @list.indent_at(@index) end
+
+    def string; @list.string_at(@index) end
+
+    def parameters; @list.params_at(@index) end
+
+    # Parameter +i+, 0 past the end of the list: RPG2000 reads a missing parameter as 0.
+    def param(i); @list.param_at(@index, i) end
+
+    def param_count; @list.param_count_at(@index) end
   end
 
   # EVENT_LIST: an event command list as its LCF bytes and the native index of
@@ -185,9 +195,7 @@ module LCF
       i += n if i < 0
       return nil if i < 0 || i >= n
 
-      str = LCF.pool_str(LCF.event_string(@bytes, @starts, i) || LCF.empty_str)
-      EventCommand.new(LCF.event_code(@bytes, @starts, i), LCF.event_indent(@bytes, @starts, i), str,
-                       LCF.event_params(@bytes, @starts, i))
+      EventCommand.new(self, i)
     end
 
     # Command +i+ as #[] reads it. A list read straight through (a cutscene)
@@ -215,6 +223,15 @@ module LCF
 
     def indent_at i; LCF.event_indent(@bytes, @starts, i) end
 
+    # The fields of command +i+ (0...size), as EventCommand reads them.
+    def string_at i; LCF.pool_str(LCF.event_string(@bytes, @starts, i) || LCF.empty_str) end
+
+    def params_at i; LCF.event_params(@bytes, @starts, i) end
+
+    def param_at i, k; LCF.event_param(@bytes, @starts, i, k) end
+
+    def param_count_at i; LCF.event_param_count(@bytes, @starts, i) end
+
     def each
       i = 0
       n = size
@@ -239,30 +256,7 @@ module LCF
   # (length-prefixed, cp932), then a count-prefixed list of integer parameters.
   # The list runs to the end of the blob.
   def self.parse_event_commands d
-    cmds = []
-    pos = 0
-    size = d.bytesize
-    while pos < size
-      code = ber_at d, pos
-      pos = ber_next d, pos
-      indent = ber_at d, pos
-      pos = ber_next d, pos
-      slen = ber_at d, pos
-      pos = ber_next d, pos
-      str = slen > 0 ? pool_str(cp932_to_utf8(d.byteslice(pos, slen))) : empty_str
-      pos += slen if slen > 0
-      pcount = ber_at d, pos
-      pos = ber_next d, pos
-      params = []
-      k = 0
-      while k < pcount
-        params.push ber_at(d, pos)
-        pos = ber_next d, pos
-        k += 1
-      end
-      cmds.push EventCommand.new(code, indent, str, params)
-    end
-    cmds
+    EventList.new(d).to_a
   end
 
   # One decoded RPG2000 move-route command: a command id plus the optional
@@ -299,14 +293,21 @@ module LCF
     cmds.each do |c|
       code = c.respond_to?(:code) ? c.code : c[:code]
       indent = c.respond_to?(:indent) ? c.indent : c[:indent]
-      str = binstr(utf8_to_cp932((c.respond_to?(:string) ? c.string : c[:string]) || ''))
+      str = c.respond_to?(:string) ? c.string : c[:string]
       params = c.respond_to?(:parameters) ? c.parameters : c[:parameters]
-      append_ber(out, code)
-      append_ber(out, indent)
-      append_ber(out, str.bytesize) << str
-      append_ber(out, params.size)
-      params.each { |p| append_ber(out, p) }
+      append_event_command(out, code, indent, str, params)
     end
+    out
+  end
+
+  # Appends one command (see .parse_event_commands) to +out+ and returns +out+.
+  def self.append_event_command(out, code, indent, string, params)
+    str = binstr(utf8_to_cp932(string || ''))
+    append_ber(out, code)
+    append_ber(out, indent)
+    append_ber(out, str.bytesize) << str
+    append_ber(out, params.size)
+    params.each { |p| append_ber(out, p) }
     out
   end
 

@@ -28,7 +28,7 @@ FileUtils.cp_r(source, output)
 save = LCF::SaveData.new(File.open(File.join(output, 'Save01.lsd'), 'rb'))
 hero = save[:hero]
 map_id, x, y = hero[:map_id], hero[:x], hero[:y]
-command = ->(code, parameters = [], string = '') { LCF::EventCommand.new(code, 0, string, parameters) }
+command = ->(code, parameters = [], string = '') { LCF::EventCommand.build(code, 0, string, parameters) }
 commands = case scenario
 when 'screen'
   [command.call(11070, [1, 2]), command.call(11060, [0]),

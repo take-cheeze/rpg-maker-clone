@@ -365,6 +365,37 @@ mrb_value event_params(mrb_state* M, mrb_value) {
   return out;
 }
 
+// LCF.event_param_count(bytes, index, i): the number of command i's parameters.
+mrb_value event_param_count(mrb_state* M, mrb_value) {
+  mrb_value bytes, index;
+  mrb_int i;
+  mrb_get_args(M, "SSi", &bytes, &index, &i);
+  mrb_int pos = event_field(M, bytes, index, i, 3);
+  const mrb_int pcount = static_cast<int32_t>(
+      ber_read(M, reinterpret_cast<const uint8_t*>(RSTRING_PTR(bytes)),
+               RSTRING_LEN(bytes), pos));
+  return mrb_int_value(M, pcount > 0 ? pcount : 0);
+}
+
+// LCF.event_param(bytes, index, i, k): command i's parameter k as Array#[]
+// indexes event_params' Array, but 0 where that is nil (EventCommand#param).
+mrb_value event_param(mrb_state* M, mrb_value) {
+  mrb_value bytes, index;
+  mrb_int i, k;
+  mrb_get_args(M, "SSii", &bytes, &index, &i, &k);
+  const uint8_t* p = reinterpret_cast<const uint8_t*>(RSTRING_PTR(bytes));
+  const mrb_int l = RSTRING_LEN(bytes);
+  mrb_int pos = event_field(M, bytes, index, i, 3);
+  const mrb_int pcount = static_cast<int32_t>(ber_read(M, p, l, pos));
+  if (k < 0)
+    k += pcount;
+  if (k < 0 || k >= pcount)
+    return mrb_int_value(M, 0);
+  for (mrb_int n = 0; n < k; ++n)
+    ber_read(M, p, l, pos);
+  return int32_value(M, ber_read(M, p, l, pos));
+}
+
 // LCF.ber_shift(ret, b): read_ber's step from its fifth byte on, where the
 // accumulated value no longer fits 31 bits; ret is the step's own result.
 mrb_value ber_shift(mrb_state* M, mrb_value) {
@@ -883,6 +914,9 @@ extern "C" void mrb_mruby_lcf_gem_init(mrb_state* M) {
       MRB_MT_ENTRY(event_indent, MRB_SYM(event_indent), MRB_ARGS_REQ(3))  //
       MRB_MT_ENTRY(event_string, MRB_SYM(event_string), MRB_ARGS_REQ(3))  //
       MRB_MT_ENTRY(event_params, MRB_SYM(event_params), MRB_ARGS_REQ(3))  //
+      MRB_MT_ENTRY(event_param, MRB_SYM(event_param), MRB_ARGS_REQ(4))    //
+      MRB_MT_ENTRY(event_param_count, MRB_SYM(event_param_count),
+                   MRB_ARGS_REQ(3))                                       //
       MRB_MT_ENTRY(append_ber, MRB_SYM(append_ber), MRB_ARGS_REQ(2))      //
       MRB_MT_ENTRY(unpack_int32, MRB_SYM(unpack_int32), MRB_ARGS_REQ(1))  //
       MRB_MT_ENTRY(pack_int32, MRB_SYM(pack_int32), MRB_ARGS_REQ(1))      //

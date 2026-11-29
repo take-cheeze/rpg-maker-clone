@@ -117,9 +117,9 @@ class FakeActorDB
   # SAVE_SYSTEM field 125's own database-backed lookup).
   attr_accessor :chipset, :terrain
   def common_event
-    { 1 => { event: [LCF::EventCommand.new(11410, 0, '', [1]),
-                     LCF::EventCommand.new(11410, 0, '', [1]),
-                     LCF::EventCommand.new(0, 0, '', [])] } }
+    { 1 => { event: [LCF::EventCommand.build(11410, 0, '', [1]),
+                     LCF::EventCommand.build(11410, 0, '', [1]),
+                     LCF::EventCommand.build(0, 0, '', [])] } }
   end
   # `enemy_group` defaults to "every id exists" (Hash.new(true)) since most
   # checks using this fixture have nothing to do with troop validity; pass an
@@ -423,11 +423,11 @@ end
 
 # An interpreter's live #call_stack_snapshot, parked on a Wait (inside Call Event when +nested+).
 def running_snapshot(st, event_id, nested:, decision: false)
-  wait = LCF::EventCommand.new(11410, 0, '', [5])
-  called = [LCF::EventCommand.new(11410, 0, '', [1]), wait]
+  wait = LCF::EventCommand.build(11410, 0, '', [5])
+  called = [LCF::EventCommand.build(11410, 0, '', [1]), wait]
   it = Game::Interpreter.new(st)
   it.resolver = SnapshotResolver.new({ 3 => called })
-  it.start(nested ? [LCF::EventCommand.new(12330, 0, '', [0, 3, 0]), wait] : [wait, wait])
+  it.start(nested ? [LCF::EventCommand.build(12330, 0, '', [0, 3, 0]), wait] : [wait, wait])
   it.event_id = event_id
   it.triggered_by_decision_key = decision
   it.update
@@ -582,7 +582,7 @@ end
 check 'legacy wrapped foreground frames still load' do
   db = rich_party_db
   st = rich_state(db)
-  frame = Game::Interpreter::Frame.new([LCF::EventCommand.new(11410, 0, '', [1])], 1, 5, false)
+  frame = Game::Interpreter::Frame.new([LCF::EventCommand.build(11410, 0, '', [1])], 1, 5, false)
   st.foreground_event_exec = Game::State::ForegroundExec.new(nil, [frame])
   save = st.to_lsd(nil, nil, 1, db)
   wrapper = LCF::Array1D.new('', { elements: LCF::Schema::SAVE_LEGACY_FOREGROUND_EVENT })
