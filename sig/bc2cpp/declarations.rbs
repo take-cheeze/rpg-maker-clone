@@ -305,6 +305,7 @@ end
 class LCF::Tree
   def selected_id: () -> untyped
   def maps: () -> untyped
+  def self.packed: (untyped) -> untyped
 end
 # bc2cpp-native: base_lcf
 class StringIO

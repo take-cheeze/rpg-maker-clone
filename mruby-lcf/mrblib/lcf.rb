@@ -91,12 +91,48 @@ module LCF
   end
 
   class Tree
+    # +maps+, the map ids in tree order, is an Array or, from .packed, two little-endian bytes an id.
     def initialize(selected_id, maps)
       @selected_id = selected_id
       @maps = maps
     end
 
-    attr_reader :selected_id, :maps
+    attr_reader :selected_id
+
+    def maps
+      m = @maps
+      return m if m.is_a?(Array)
+
+      out = []
+      i = 0
+      n = m.bytesize
+      while i < n
+        out.push(m.getbyte(i) | (m.getbyte(i + 1) << 8))
+        i += 2
+      end
+      out
+    end
+
+    # TREE_ORDER: the ids as two bytes each, half the words an Array of them takes, while each is 0 .. 0xffff (the
+    # engine never reads the order; LCF tools do, through #maps).
+    def self.packed(ids)
+      i = 0
+      n = ids.size
+      while i < n
+        id = ids[i]
+        return ids unless id.is_a?(Integer) && id >= 0 && id <= 0xffff
+
+        i += 1
+      end
+      out = "\0\0" * n
+      i = 0
+      while i < n
+        out.setbyte(2 * i, ids[i] & 0xff)
+        out.setbyte(2 * i + 1, ids[i] >> 8)
+        i += 1
+      end
+      out
+    end
   end
 
   # One decoded RPG2000 event command: an opcode, an indent level (used for
@@ -409,8 +445,13 @@ module LCF
     when :Array1D ; Array1D.new io, s
     when :Tree
       map_count = read_ber io
-      maps = Array.new(map_count) { read_ber io }
-      Tree.new read_ber(io), maps
+      maps = [nil] * map_count
+      i = 0
+      while i < map_count
+        maps[i] = read_ber io
+        i += 1
+      end
+      Tree.new read_ber(io), Tree.packed(maps)
     else
       raise "Unsupported section type: #{sget(s, :type)}"
     end
@@ -457,11 +498,13 @@ module LCF
       map_count = ber_at d, pos
       pos = ber_next d, pos
       maps = []
-      (0...map_count).each do
+      k = 0
+      while k < map_count
         maps.push ber_at(d, pos)
         pos = ber_next d, pos
+        k += 1
       end
-      return Tree.new(ber_at(d, pos), maps)
+      return Tree.new(ber_at(d, pos), Tree.packed(maps))
     end
 
     raise "Unsupported type: #{sget(s, :type)}"
