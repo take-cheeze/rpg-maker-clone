@@ -3196,6 +3196,7 @@ class RPG2k::Scene::Map < RPG2k::Scene::Base
   def flashed_charset: (untyped, untyped, untyped) -> untyped
   def follow_vehicle: () -> untyped
   def force_vehicle_route: (untyped, untyped, untyped) -> untyped
+  def forget_event_page: (untyped) -> untyped
   def frames_from_tenths: (untyped) -> untyped
   def global_animation_targets: (untyped) -> untyped
   def handle_kana_name_input: () -> untyped

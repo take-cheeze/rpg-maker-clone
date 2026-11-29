@@ -1743,7 +1743,10 @@ class RPG2k
       # #build_events' rebuild for event +id+, whose pages are condition list +list+.
       def rebuild_live_event(evs, id, list, restore_route_index, placed)
         page_number = select_page_number(@condition_lists[list])
-        return unless page_number
+        unless page_number
+          forget_event_page(id)
+          return
+        end
 
         # The row is read only when something needs it: an unchanged compact record does not.
         ev = nil
@@ -1763,7 +1766,10 @@ class RPG2k
 
         page = kept_event_page(id, page_number)
         page ||= peeked || (ev ||= @map.unit[:events].peek(id))[:pages].peek(page_number)
-        return if compact_event(id, ev, page, page_number, old, !placed.nil?)
+        if compact_event(id, ev, page, page_number, old, !placed.nil?)
+          forget_event_page(id)
+          return
+        end
 
         e = build_event(id, ev, keep_event_page(id, page_number, page), page_number,
                         restore_route_index: restore_route_index)
@@ -1798,6 +1804,19 @@ class RPG2k
 
         (@event_page_numbers ||= {})[id] = page_number
         (@event_pages ||= {})[id] = page
+      end
+
+      # Drop event +id+'s kept page once it is no full event (compact, or on no page): only a page an event is built on
+      # is compared by identity, so its next build may peek the page again -- except a parallel page, whose interpreter
+      # #build_parallels carries over an absence and takes back by the identity of the page's command list.
+      def forget_event_page(id)
+        pages = @event_pages
+        page = pages && pages[id]
+        return unless page
+        return if page_trigger(page) == TRIGGER_PARALLEL
+
+        pages.delete(id)
+        @event_page_numbers.delete(id)
       end
 
       # PAGE_CONDITIONS: an event's pages as [page id, condition, ...], kept per visit in @condition_lists, so
