@@ -99,28 +99,27 @@ class RPG2k
       @anim_step = 0
       @anim_closing = false
 
-      # The viewport groups and clips the four layers to the window rect.
-      @viewport = Viewport.new(x, y, [width, 1].max, [height, 1].max)
-      @viewport.z = DEFAULT_Z
+      @z = DEFAULT_Z
+      @asleep = false
+      # Created before the first call on self, so no method ever reads any of them unset (nil).
+      build_layers
+    end
 
-      @skin_sprite = Sprite.new(@viewport)
-      @skin_sprite.z = SKIN_Z
-      # The cursor and pause-arrow layers exist once something draws on them
-      # (#ensure_cursor_layer, #ensure_arrow_layer): most windows never do.
-      @cursor_sprite = nil
-      @cursor_bmp = nil
-      @arrow_sprite = nil
-      @arrow_bmp = nil
-      # Contents are drawn inside the frame, so offset the sprite by the border.
-      @contents_sprite = Sprite.new(@viewport)
-      @contents_sprite.z = CONTENTS_Z
-      @contents_sprite.x = BORDER
-      @contents_sprite.y = BORDER
-      @contents_sprite.visible = false
+    # HIBERNATE: frees every layer (the viewport, the sprites and the skin, cursor and arrow bitmaps) of a window that
+    # stays hidden for a while, keeping what it shows (contents, cursor rect, blink frames, pause state). #wake builds
+    # the layers again from that state, so the window comes back as it was. Asleep, only #update, #wake and #dispose
+    # may be called.
+    def hibernate
+      return if @asleep
+      dispose_layers
+      @asleep = true
+    end
 
-      # Created before the first call on self, so no method ever reads either one unset (nil).
-      allocate_layers
-      install_skin
+    def wake
+      return unless @asleep
+      @asleep = false
+      build_layers
+      @viewport.visible = @visible
     end
 
     attr_reader :x, :y, :width, :height, :contents, :windowskin, :cursor_rect
@@ -137,6 +136,7 @@ class RPG2k
     end
 
     def z=(v)
+      @z = v
       @viewport.z = v
     end
 
@@ -187,7 +187,7 @@ class RPG2k
 
     def visible=(v)
       @visible = v
-      @viewport.visible = v
+      @viewport.visible = v if @viewport
     end
 
     # Start the window unrolling open over `frames` frames (0 opens instantly
@@ -299,6 +299,36 @@ class RPG2k
     end
 
     def dispose
+      dispose_layers unless @asleep
+    end
+
+    private
+
+    # The viewport groups and clips the layers to the window rect. The cursor and pause-arrow layers exist once
+    # something draws on them (#ensure_cursor_layer, #ensure_arrow_layer): most windows never do.
+    def build_layers
+      @viewport = Viewport.new(@x, @y, [@width, 1].max, [@height, 1].max)
+      @viewport.z = @z
+      @skin_sprite = Sprite.new(@viewport)
+      @skin_sprite.z = SKIN_Z
+      @cursor_sprite = nil
+      @cursor_bmp = nil
+      @arrow_sprite = nil
+      @arrow_bmp = nil
+      # Contents are drawn inside the frame, so offset the sprite by the border.
+      @contents_sprite = Sprite.new(@viewport)
+      @contents_sprite.z = CONTENTS_Z
+      @contents_sprite.x = BORDER
+      @contents_sprite.y = BORDER
+      @contents_sprite.visible = false
+      allocate_layers
+      install_skin
+      # A window woken from hibernation shows what it showed.
+      self.contents = @contents if @contents
+      ensure_arrow_layer if @pause
+    end
+
+    def dispose_layers
       # Dispose the layers before the viewport so each Sprite tears its own
       # display node down; disposing the viewport then only frees the frame.
       @skin_sprite.dispose
@@ -311,9 +341,14 @@ class RPG2k
       @skin_bmp.dispose
       @cursor_bmp.dispose if @cursor_bmp
       @arrow_bmp.dispose if @arrow_bmp
+      @skin_sprite = nil
+      @cursor_sprite = nil
+      @contents_sprite = nil
+      @arrow_sprite = nil
+      @viewport = nil
+      @cursor_bmp = nil
+      @arrow_bmp = nil
     end
-
-    private
 
     # Move/resize the viewport to track the window rectangle.
     def update_rect
@@ -532,6 +567,7 @@ class RPG2k
     # both already call this on every change, so hiding takes effect the
     # instant a window goes inactive, not just on its next blink tick.
     def draw_cursor
+      return if @asleep
       r = @cursor_rect
       unless @active && r.width > 0 && r.height > 0
         @cursor_bmp.clear if @cursor_bmp

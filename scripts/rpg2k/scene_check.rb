@@ -1126,6 +1126,28 @@ check 'RPG2k::Window blinks its selection cursor between the windowskin\'s ' \
   eq 64, bmp.blt_calls.first[3].x, 'wraps back to the steady cursor block (64)'
 end
 
+check 'RPG2k::Window#hibernate frees the layers and #wake draws them again as they were' do
+  win = RPG2k::Window.new(0, 0, 64, 64)
+  win.windowskin = Bitmap.new('System/Skin1', true)
+  win.z = 400
+  contents = Bitmap.new(48, 48)
+  win.contents = contents
+  win.cursor_rect = Rect.new(0, 0, 16, 16)
+  win.hibernate
+  ok win.instance_variable_get(:@viewport).nil?, 'asleep: the viewport is gone'
+  ok win.instance_variable_get(:@cursor_sprite).nil?, 'asleep: so is the cursor layer'
+  ok win.contents.equal?(contents), 'asleep: the contents stay'
+  win.visible = false # as Menu#suspend does before it sleeps, and again if suspended twice
+  win.update
+  win.hibernate
+  win.wake
+  eq 400, win.instance_variable_get(:@viewport).z, 'awake: the viewport keeps its z'
+  ok win.instance_variable_get(:@contents_sprite).bitmap.equal?(contents), 'awake: the contents show again'
+  bmp = win.instance_variable_get(:@cursor_bmp)
+  ok bmp && bmp.blt_calls && !bmp.blt_calls.empty?, 'awake: the cursor is drawn again'
+  win.dispose
+end
+
 check 'RPG2k::Window pause arrow blinks on a 20-frame-on/20-frame-off cycle, ' \
       'starting visible, matching RPG_RT' do
   # ARROW_BLINK_FRAMES (main.rb) was ported from a reference implementation's
