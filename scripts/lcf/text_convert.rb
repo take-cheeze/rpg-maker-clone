@@ -308,7 +308,7 @@ def build_value(value, field)
     value.each { |id, row| obj[id.to_i] = build_array1d(row, field) }
     obj
   when :event, :event_packed
-    value.map { |c| LCF::EventCommand.new(c['code'], c['indent'], c['string'],
+    value.map { |c| LCF::EventCommand.build(c['code'], c['indent'], c['string'],
                                            c['parameters']) }
   when :move_commands
     value.map do |c|
