@@ -167,9 +167,9 @@ class RPG2k
       # child draws. Confirmed against genuine RPG_RT under wine: its own
       # Item screen shows only its own item-list window, nothing else.
       def suspend
-        @command.visible = false if @command
-        @status.visible = false if @status
-        @gold.visible = false if @gold
+        hide_window @command
+        hide_window @status
+        hide_window @gold
       end
 
       # Undo #suspend once the child screen above this menu is popped and it
@@ -183,10 +183,10 @@ class RPG2k
       # by #refresh_status_cursor/rebuilds elsewhere) every time control
       # returns from a popped child screen.
       def resume
-        @command.visible = true if @command
-        @status.visible = true if @status
+        show_window @command
+        show_window @status
         if @gold
-          @gold.visible = true
+          show_window @gold
           draw_gold_window
         end
       end
@@ -214,6 +214,20 @@ class RPG2k
       end
 
       private
+
+      # A window hidden under a child screen keeps its contents and cursor but not its layers (Window#hibernate): the
+      # screens above it need the heap more than a hidden panel does.
+      def hide_window(win)
+        return unless win
+        win.visible = false
+        win.hibernate
+      end
+
+      def show_window(win)
+        return unless win
+        win.wake
+        win.visible = true
+      end
 
       # Holding Down/Up auto-repeats the cursor after the initial delay, not
       # just a single step per tap -- `Input.repeat?`'s own timing (this
