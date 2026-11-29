@@ -1089,7 +1089,7 @@ if wio
       # Neither this rake-driven compile nor mruby's own gcc.rake defaults set
       # these, so every mrbgem's whole .text/.data/.bss lands in one section
       # per object file -- env:wio_rgss_boot's real link already passes
-      # `-Wl,--gc-sections` (PlatformIO's own Arduino/LVGL build already
+      # `-Wl,--gc-sections` (PlatformIO's own Arduino build already
       # needs it for the same reason), but that can only drop a section
       # entirely, so one live symbol anywhere in a .o keeps every other
       # unused function and global data table in that same file too. Splitting
@@ -1148,8 +1148,6 @@ if wio
       # (platformio.ini's `-DWIO_TERMINAL`); this rake-driven libmruby.a needs
       # its own copy since it never sees that build's flags.
       t.defines << 'WIO_TERMINAL'
-      # GFX_BACKEND: Wio draws through mruby-rgss/src/gfx_own.cxx, which draws LVGL's pixels without LVGL.
-      t.defines << 'RGSS_GFX_OWN'
       # mrb_ro_data_p (mruby-rgss/src/wio.cxx): a String over flash bytes keeps pointing at them instead of copying.
       # mruby's value.h defines mrb_ro_data_p to FALSE unless MRB_LINK_TIME_RO_DATA_P is set too.
       t.defines << 'MRB_USE_CUSTOM_RO_DATA_P' << 'MRB_LINK_TIME_RO_DATA_P'
@@ -1338,8 +1336,6 @@ if maix
       # rake-driven libmruby.a needs its own copy since it never sees the
       # firmware build's flags.
       t.defines << 'MAIX_BUILD'
-      # GFX_BACKEND: Maix draws through mruby-rgss/src/gfx_own.cxx, as Wio does.
-      t.defines << 'RGSS_GFX_OWN'
       # This toolchain's libstdc++ was configured without C99 stdio, so
       # std::snprintf/vsnprintf/fprintf (used across mruby-rgss) are
       # undeclared even though newlib provides them underneath -- confirmed
@@ -1416,9 +1412,6 @@ if closed
     [conf.cc, conf.cxx].each { |t| t.defines << 'MRB_NO_CLASS_PATH_CACHE' }
     # As the wio build: the classes a linked ROM class graph holds (trace_host.bash BC2CPP_HOST_ROM_GRAPH=1).
     [conf.cc, conf.cxx].each { |t| t.defines << 'MRB_ROM_CLASS_GRAPH' } if rom_class_graph?
-    # GFX_BACKEND: the closed host draws through the own compositor, as the desktop build it mirrors does
-    # (trace_host.bash picks the display from libmruby.a).
-    conf.cxx.defines << 'RGSS_GFX_OWN'
     bc2cpp_core_mt_exclude(conf)
     rpg_maker_gems(conf)
     conf.gem core: 'mruby-bigint' unless wio_integer_model?(conf)
@@ -1466,7 +1459,7 @@ if psp
     # mrb_load_irep parses these Ruby-level tables into live heap structures the
     # moment the interpreter boots: measured at roughly 240-350 KB of live RAM
     # for the rpg2k+lcf+rgss mrblib stack alone,
-    # against a 4 MB LVGL pool that may have to cover mruby's whole heap too. It
+    # against a heap that has to cover the whole game too. It
     # buys nothing on a device with no interactive Ruby debugger attached to it,
     # so strip it from mrbc the same way -O0 is stripped from cc/cxx below.
     # (mruby's own mruby-bin-strip gem -- not part of this project's gem set --
@@ -1485,7 +1478,7 @@ if psp
     # needed once PSP_BUILD turns on the real psp.cxx / psp_input_bridge.cxx
     # HAL below) live outside psp-gcc's baked-in sysroot; psp-cmake's
     # toolchain file adds this automatically for CMake's own compiles (main.cxx,
-    # LVGL, uni-algo), but this Rakefile drives psp-gcc/psp-g++ directly and
+    # uni-algo), but this Rakefile drives psp-gcc/psp-g++ directly and
     # gets none of that, so ask pspsdk's own discovery tool for the path
     # instead of hardcoding one.
     pspsdk_include = "#{`psp-config --pspsdk-path`.strip}/include"
@@ -1495,8 +1488,6 @@ if psp
       t.flags += cpu_flags
       t.include_paths << pspsdk_include
       t.defines << 'PSP_BUILD'
-      # GFX_BACKEND: the PSP draws through mruby-rgss/src/gfx_own.cxx, as Wio does.
-      t.defines << 'RGSS_GFX_OWN'
       # newlib on the PSP defines none of __linux__/__APPLE__/__*BSD__, so
       # mruby's string.c falls through to the 1 MiB MRB_STR_LENGTH_MAX cap and
       # rejects larger strings. Game data (maps, images loaded as strings, and

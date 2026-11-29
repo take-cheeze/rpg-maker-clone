@@ -925,7 +925,7 @@ class RPG2k
         # RPG2k#show_game_over/#return_to_title), disposing its sprites and
         # viewports. Continuing on into this same frame's own event
         # stepping/animation/render below would then touch those already-
-        # disposed LVGL objects -- an `mrb_assert(obj)` abort in the native
+        # disposed display nodes -- an `mrb_assert(obj)` abort in the native
         # sprite setters (reported: a battle loss crashing the moment the
         # Game Over screen comes up). Bail out immediately once that has
         # happened -- there is nothing left here to update or draw.
@@ -1134,7 +1134,7 @@ class RPG2k
       #
       # No native work was needed for this, despite the note in docs/TODO.md that
       # it wanted "alpha-blend / viewport support in C++": RGSS::Sprite#opacity
-      # already maps onto LVGL's per-object alpha at blit time, which is exactly
+      # already maps onto the compositor's per-node alpha at blit time, which is exactly
       # the per-sprite opacity RGSS specifies. So a screen-sized sprite of solid
       # colour, shown at the effect's strength, is the whole mechanism.
       #
@@ -12215,7 +12215,7 @@ class RPG2k
       # is the common frame while standing still, reading a message or watching
       # a still demo scene, and skipping it is what lets the display layer skip
       # too: an untouched Bitmap stays clean, so RGSS::Graphics.update does not
-      # invalidate the layer sprites and LVGL re-renders only what actually
+      # invalidate the layer sprites and the compositor re-renders only what actually
       # moved.
       def draw_layers cam_x, cam_y
         first_tx = cam_x / TILE

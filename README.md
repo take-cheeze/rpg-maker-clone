@@ -967,7 +967,7 @@
   line to stderr, e.g.:
 
   ```
-  [profiler] fps=60.0 frame(work) avg=3.21ms max=8.40ms n=60 | mem rss=45.20MB heap_used=1.83MB heap_frag=0% live_blocks=48213 allocs/s=91234 | types: String=18234 Array=9021 Object=4110 Hash=812 | sections: scene.update avg=1.90ms max=6.10ms n=60 (59%) gfx.lvgl avg=0.80ms max=1.20ms n=60 (25%) gfx.zorder avg=0.20ms max=0.90ms n=17 (6%)
+  [profiler] fps=60.0 frame(work) avg=3.21ms max=8.40ms n=60 | mem rss=45.20MB heap_used=1.83MB live_blocks=48213 allocs/s=91234 | types: String=18234 Array=9021 Object=4110 Hash=812 | sections: scene.update avg=1.90ms max=6.10ms n=60 (59%) gfx.draw avg=0.80ms max=1.20ms n=60 (25%) gfx.zorder avg=0.20ms max=0.90ms n=17 (6%)
   ```
 
 - `frame(work)` is per-frame CPU time (the frame span minus the fps-cap sleep);

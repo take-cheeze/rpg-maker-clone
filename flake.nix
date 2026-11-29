@@ -10,7 +10,7 @@
 
   # `self.submodules = true` deliberately *not* set here. It made every `nix`
   # call fetch all twelve submodules with `refs/*:refs/*` -- a full-history
-  # fetch per submodule, lvgl alone being ~760 MiB of refs -- and only
+  # fetch per submodule -- and only
   # `packages.build` ever reads those sources. The dev shell does not: every job
   # that enters it (`build`, `ruby-checks`, `wasm`) compiles the checkout in
   # $GITHUB_WORKSPACE, not nix's copy of it, so the walk was pure latency there.

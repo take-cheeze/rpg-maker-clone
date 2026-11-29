@@ -73,7 +73,7 @@ Read the report as "this much of the engine is covered by the host-side checks",
 and use the per-file tail as a list of where the next host-side check would pay
 off.
 
-C++ coverage (`src/**.cxx`) is not wired up: those files are SDL/mruby/LVGL
+C++ coverage (`src/**.cxx`) is not wired up: those files are SDL/mruby
 glue reachable only through the display-bound smoke tests, and gcov tooling is
 not in the dev shell. See ADR 0049 for that trade-off.
 

@@ -430,7 +430,7 @@ module RGSS
 
   # --- RGSS::Bitmap ---------------------------------------------------------
   #
-  # Pixels live in a flat Array of bytes in LVGL's B, G, R, A order (the same
+  # Pixels live in a flat Array of bytes in B, G, R, A order (the same
   # byte order src/lib.cxx stores), so the ported arithmetic below reads and
   # writes exactly what the C code would. All the blit maths is integer and
   # truncating, as in the C — Ruby's floor division would differ on negatives,

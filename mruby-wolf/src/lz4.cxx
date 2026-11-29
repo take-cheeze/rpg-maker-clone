@@ -11,7 +11,7 @@
 // from 106,477 tokens averaging 11 bytes each: WOLF RPG Editor's bytecode-like
 // event data compresses to many *short* matches, not few long ones), and an
 // earlier byte-at-a-time version of the same overlapping-match copy exhausted
-// LVGL's 512 MiB heap outright (`NoMemoryError`) on the same file before a
+// the 512 MiB heap outright (`NoMemoryError`) on the same file before a
 // single-pass native loop replaced it.
 #include <mruby.h>
 #include <mruby/string.h>

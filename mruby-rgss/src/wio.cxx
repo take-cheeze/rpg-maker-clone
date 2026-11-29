@@ -25,7 +25,7 @@ constexpr int32_t kPanelWidth = 320;
 constexpr int32_t kBufRows = 10;
 uint16_t g_buf[kPanelWidth * kBufRows];
 
-// The least time between two draws (what LVGL's LV_DEF_REFR_PERIOD was).
+// The least time between two draws (30 frames a second).
 constexpr uint32_t kRefreshMs = 33;
 
 WioFlushHook g_hook = nullptr;

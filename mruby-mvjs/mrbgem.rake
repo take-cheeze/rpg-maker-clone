@@ -36,7 +36,7 @@ MRuby::Gem::Specification.new('mruby-mvjs') do |spec|
 
   # EGL (surfaceless) + GLES2 back the MZ WebGL renderer (src/mvgl.cxx,
   # milestone M6.3): a surfaceless EGL context renders through llvmpipe into an
-  # FBO with no GPU/display, matching the software LVGL pipeline. This is
+  # FBO with no GPU/display, matching the software renderer. This is
   # optional — mvgl.cxx stubs itself out where the EGL headers are absent
   # (Emscripten's browser WebGL; a build without them, e.g. darwin) — so only
   # link the libraries when this build actually has the header. Probe with the

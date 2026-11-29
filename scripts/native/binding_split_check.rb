@@ -42,7 +42,7 @@ check.call('a conjunction needs every clause',
              holds.call(['!defined(__EMSCRIPTEN__)', '!defined(WIO_TERMINAL)'], 'closed') == true)
 check.call('|| and parentheses', holds.call(['defined(__EMSCRIPTEN__) || (!defined(__EMSCRIPTEN__) && !defined(WIO_TERMINAL))'], 'host') == true)
 check.call('an empty guard always holds', holds.call([], 'closed') == true)
-check.call('a macro the model does not know is unproven, not false', holds.call(['LV_USE_SNAPSHOT'], 'host').nil?)
+check.call('a macro the model does not know is unproven, not false', holds.call(['SOME_UNKNOWN_MACRO'], 'host').nil?)
 check.call('no guard (an #elif) is unproven', holds.call(nil, 'host').nil?)
 
 src = NBS::Source.new('fake.cxx', <<~CXX)

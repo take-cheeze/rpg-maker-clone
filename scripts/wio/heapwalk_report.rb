@@ -9,7 +9,7 @@
 # A malloc block belongs to the mruby object whose slot holds its address (a String's buffer, an Array's values, an
 # ivar table, a C data's struct), and to that owner too when only another owned block points at it (a hash's entries,
 # a bitmap's pixels). The rest is charged to the first allocating function outside the allocator plumbing (malloc,
-# mrb_realloc, lv_malloc, operator new, std::), named from the ELF's symbols. GC pages are split by object type and
+# mrb_realloc, operator new, std::), named from the ELF's symbols. GC pages are split by object type and
 # class. Sizes are the blocks' usable bytes; newlib-nano adds a 4-byte header to each.
 #
 # --strings adds a String census: every live String by kind (embedded, normal, shared, fshared, nofree), by holder (the
@@ -64,8 +64,8 @@ def fn_of(addr)
 end
 
 PLUMBING = /\A(malloc|calloc|realloc|free|operator\ new|operator\ delete|\(anonymous\ namespace\)::note|mrb_default_allocf|
-  mrb_basic_alloc_func|mrb_realloc|mrb_realloc_simple|mrb_malloc|mrb_malloc_simple|mrb_calloc|mrb_temp_alloc|lv_malloc|
-  lv_malloc_core|lv_malloc_zeroed|lv_realloc|lv_realloc_core|lv_calloc|lv_zalloc|std::|__gnu_cxx::|void\ std::)/x
+  mrb_basic_alloc_func|mrb_realloc|mrb_realloc_simple|mrb_malloc|mrb_malloc_simple|mrb_calloc|mrb_temp_alloc|
+  std::|__gnu_cxx::|void\ std::)/x
 # Pixel and palette buffers: a Bitmap's own, a deferred bitmap's op list, a decode's output.
 PIXELS = /Bitmap::Bitmap|deferred_|bmp_decode|png_|xyz_inflate|promote_to_direct|rom_bitmap/
 RUBY_METHOD = /\A\w+_impl\w*\(/
@@ -81,7 +81,6 @@ end
 
 def category(site)
   case site
-  when /\Alv_|< lv_|\Alv\w/ then 'lvgl'
   when /\Amrb_|\Akh_|\Agc_|\Asym|\Aiv_|\Amt_|\Aary_|\Astr_|\Ahash|\Aht_/ then 'mruby core'
   when /\Abc2cpp|\ARPG|\AGame|\AScene|\AWindow|\ASprite|\ALCF|::/ then 'engine'
   else 'other'

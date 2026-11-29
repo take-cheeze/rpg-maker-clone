@@ -302,7 +302,7 @@ class RPG2k
 
     def dispose
       # Dispose the layers before the viewport so each Sprite tears its own
-      # LVGL object down; disposing the viewport then only frees the frame.
+      # display node down; disposing the viewport then only frees the frame.
       [@skin_sprite, @cursor_sprite, @contents_sprite, @arrow_sprite].each(&:dispose)
       @viewport.dispose
       # The layers' own bitmaps, which hold the windowskin they draw from; the

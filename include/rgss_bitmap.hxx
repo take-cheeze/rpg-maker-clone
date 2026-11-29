@@ -11,7 +11,7 @@
 namespace rgss {
 
 // If `v` is an RGSS::Bitmap, return its raw pixel buffer and set *w/*h to its
-// dimensions; otherwise return nullptr. The buffer is LVGL ARGB8888, i.e. byte
+// dimensions; otherwise return nullptr. The buffer is ARGB8888, i.e. byte
 // order B, G, R, A. It is owned by the Bitmap and stays valid (and un-moved) as
 // long as the Bitmap lives, so callers may write into it in place. After
 // writing, call bitmap_mark_dirty so Graphics.update repaints the sprites bound

@@ -873,8 +873,8 @@ RgssOwnDisplay* terminal_display_create(int32_t hor_res,
   g_fb.assign(static_cast<size_t>(hor_res) * ver_res * sizeof(uint16_t), 0);
   g_strip.assign(static_cast<size_t>(hor_res) * ver_res, 0);
 
-  // A whole-screen redraw on any change, as LVGL's FULL render mode drew this
-  // backend: an encoder sends whole frames anyway.
+  // A whole-screen redraw on any change: an encoder sends whole frames
+  // anyway.
   RgssOwnConfig cfg{};
   cfg.width = hor_res;
   cfg.height = ver_res;

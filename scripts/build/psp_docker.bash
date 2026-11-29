@@ -7,10 +7,8 @@ set -euo pipefail
 #
 # Why this exists: the two environments do not produce the same EBOOT. Building
 # `master` natively (a local pspdev install, host tools from `nix develop`)
-# yielded a binary that halts on an LVGL assert under PPSSPP-headless, while
-# CI's container build of the *same commit* boots cleanly -- 23 kernel objects
-# and a graceful sceKernelExitGame(), against 55 objects and
-# RPG2K_PSP_LVGL_ASSERT. The PSP cross-toolchain is not the variable: the two
+# yielded a binary that halted on an assert under PPSSPP-headless, while
+# CI's container build of the *same commit* boots cleanly. The PSP cross-toolchain is not the variable: the two
 # pspdev installs' build manifests ($PSPDEV/build.txt) are byte-for-byte
 # identical, down to the same pspsdk commit this repo already pins in
 # the pinned fork commit (psp-fixup-imports-jal-relocation-aware, docs/patch-fork-tracking.md). What differs is the
@@ -56,11 +54,11 @@ cd "$REPO_ROOT"
 
 command -v docker >/dev/null || { echo "docker not found on PATH" >&2; exit 1; }
 
-# The submodules are the EBOOT's actual content (LVGL, mruby, uni-algo); a
-# fresh clone leaves them empty and the configure fails on a missing
-# CMakeLists rather than on anything to do with this script.
-if [ ! -f 3rd/lvgl/CMakeLists.txt ]; then
-  echo "3rd/lvgl is empty -- run: git submodule update --init --recursive" >&2
+# The submodules are the EBOOT's actual content (mruby, uni-algo); a fresh
+# clone leaves them empty and the configure fails on a missing CMakeLists
+# rather than on anything to do with this script.
+if [ ! -f 3rd/uni-algo/CMakeLists.txt ]; then
+  echo "3rd/uni-algo is empty -- run: git submodule update --init --recursive" >&2
   exit 1
 fi
 

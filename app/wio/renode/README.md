@@ -87,7 +87,7 @@ reading `map.bin` all now happen in a small fraction of a second of virtual
 time, at a normal wall-clock cost.
 
 **What's still genuinely missing, not a bug:** a DMA controller model.
-Both `wio`'s LVGL flush path and `wio_walk`'s `pushImage()` (for tiles, not
+Both `wio`'s display flush path and `wio_walk`'s `pushImage()` (for tiles, not
 the scalar `fillScreen`/`fillCircle` calls) go through `SPIClass::transfer`'s
 DMA-driven bulk mode (`Adafruit_ZeroDMA`), which spins forever waiting on a
 "job done" flag no DMA controller model ever sets. This is new scope,

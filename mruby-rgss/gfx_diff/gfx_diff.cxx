@@ -1,12 +1,11 @@
 // GFX_DIFF: plays one seeded, random edit script against the GFX_BACKEND seam
 // (mruby-rgss/src/gfx.hxx) and prints an FNV-1a hash of the screen after every
 // frame ("FH <frame> <hash>") and of every Graphics.snap_to_bitmap capture
-// ("SH <frame> <hash>"). Built once per backend from the same source, so two
-// runs with the same arguments draw the same pictures exactly when their lines
-// are equal (scripts/gfx/gfx_diff_compare.rb). The script calls the seam the
-// way lib.cxx does: views and zoom only on unsized sprites, a pivot set with
-// every rotation, the overlay canvas where a backend cannot tint a viewport
-// itself, refilled as vp_refresh_overlay refills it.
+// ("SH <frame> <hash>"). gfx_diff.golden holds the lines LVGL 9.5 drew for
+// the same scripts, and scripts/gfx/gfx_diff_compare.rb holds this build to
+// them. The script calls the seam the way lib.cxx does: views and zoom only on
+// unsized sprites, a pivot set with every rotation, the overlay canvas the
+// engine tints a viewport with, refilled as vp_refresh_overlay refills it.
 //
 //   gfx_diff MODE WIDTH HEIGHT SEED FRAMES FEATURES
 //
@@ -18,12 +17,7 @@
 
 #include "gfx.hxx"
 
-#ifdef RGSS_GFX_OWN
 #include "rgss_gfx_own.hxx"
-#else
-#include <lvgl.h>
-extern "C" void rgss_set_display(mrb_state* M, lv_display_t* display);
-#endif
 
 #include <algorithm>
 #include <cstdint>
@@ -374,26 +368,12 @@ void step(Rng& r) {
   }
 }
 
-#ifndef RGSS_GFX_OWN
-bool g_partial = false;
-void flush_cb(lv_display_t* disp, const lv_area_t* a, uint8_t* px) {
-  if (g_partial) {
-    const int32_t w = lv_area_get_width(a);
-    for (int32_t y = a->y1; y <= a->y2; ++y)
-      std::memcpy(&g_fb[static_cast<size_t>(y) * g_w + a->x1],
-                  px + static_cast<size_t>(y - a->y1) * w * 2,
-                  static_cast<size_t>(w) * 2);
-  }
-  lv_display_flush_ready(disp);
-}
-#else
 void own_flush(int32_t x, int32_t y, int32_t w, int32_t h, const uint16_t* px) {
   for (int32_t r = 0; r < h; ++r)
     std::memcpy(&g_fb[static_cast<size_t>(y + r) * g_w + x],
                 px + static_cast<size_t>(r) * w, static_cast<size_t>(w) * 2);
 }
 std::vector<uint16_t> g_strip;
-#endif
 
 }  // namespace
 
@@ -462,7 +442,6 @@ int main(int argc, char** argv) {
   const int32_t rows = partial ? std::atoi(mode.c_str() + 8) : g_h;
   g_fb.assign(static_cast<size_t>(g_w) * g_h, 0);
 
-#ifdef RGSS_GFX_OWN
   g_strip.assign(static_cast<size_t>(g_w) * rows, 0);
   RgssOwnConfig cfg{};
   cfg.width = g_w;
@@ -474,25 +453,6 @@ int main(int argc, char** argv) {
   cfg.delay_ms = delay;
   cfg.refresh_period_ms = 0;
   rgss_set_display(nullptr, rgss_own_display_create(&cfg));
-#else
-  lv_init();
-  lv_tick_set_cb(tick);
-  lv_delay_set_cb(delay);
-  lv_display_t* disp = lv_display_create(g_w, g_h);
-  lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565);
-  g_partial = partial;
-  static std::vector<uint16_t> strip;
-  if (partial) {
-    strip.assign(static_cast<size_t>(g_w) * rows, 0);
-    lv_display_set_buffers(disp, strip.data(), nullptr, strip.size() * 2,
-                           LV_DISPLAY_RENDER_MODE_PARTIAL);
-  } else {
-    lv_display_set_buffers(disp, g_fb.data(), nullptr, g_fb.size() * 2,
-                           LV_DISPLAY_RENDER_MODE_DIRECT);
-  }
-  lv_display_set_flush_cb(disp, flush_cb);
-  rgss_set_display(nullptr, disp);
-#endif
   if (!g_display) {
     std::fprintf(stderr, "gfx_diff: no display\n");
     return 1;
