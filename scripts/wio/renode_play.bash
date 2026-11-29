@@ -11,7 +11,7 @@
 #     --nopack           a new card without wio_bitmaps.bin
 #     --step 'TEXT>KEYS' wait for TEXT in the serial log, past the previous step's, then tap KEYS one after another:
 #                        up down left right press (the 5-way switch) and a b c (the top buttons WIO_KEY_A/B/C);
-#                        none just waits (repeatable, in order)
+#                        none a tap of no key, to wait (repeatable, in order)
 #     --expect REGEX     a line the serial log must have (repeatable)
 #     --seconds N        virtual-time budget (default 120)
 #     --qspi-in FILE     start from a saved 4 MB QSPI flash (a reboot with the image and file caches kept)
@@ -75,6 +75,8 @@ m = monitor.Machine
 pins = {'up': ('portd', 20), 'left': ('portd', 12), 'right': ('portd', 9), 'down': ('portd', 8),
         'press': ('portd', 10), 'a': ('portc', 26), 'b': ('portc', 27), 'c': ('portc', 28)}
 def gpio(key, level):
+    if key == 'none':
+        return
     port, pin = pins[key]
     m['sysbus.' + port].OnGPIO(pin, level)
 st = [int(x) for x in (F.ReadAllText(W + '/state') if F.Exists(W + '/state') else '0 -1 0 0').split()]
