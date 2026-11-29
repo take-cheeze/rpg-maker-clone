@@ -73,6 +73,8 @@ uint32_t size_of(const OpenFile* f) {
 }
 
 #if WIO_SD
+constexpr char kFontPath[] = "/gothic.bin";
+
 // The path below WIO_GAME_ROOT, or nullptr when +path+ is not a game path.
 const char* game_relative(const char* path) {
   const size_t n = sizeof(WIO_GAME_ROOT) - 1;
@@ -182,6 +184,10 @@ int _open(const char* path, int flags, ...) {
   }
 #if WIO_SD
   const char* rel = game_relative(path);
+  // The kanji font (RGSS_SHINONOME_GOTHIC_SD_PATH) of a card game sits in its
+  // folder when the image carries none.
+  if (!rel && std::strcmp(path, kFontPath) == 0 && !find(path))
+    rel = kFontPath + 1;
   if (rel && wio_sd_state() == WIO_SD_GAME) {
     const int h = wio_sd_open(rel);
     if (h < 0) {
