@@ -12321,7 +12321,7 @@ class RPG2k
 
       # Number of scalar fields #store_event_draw_sig writes per event -- see
       # its comment for what each one is.
-      EVENT_DRAW_SIG_FIELDS = 10
+      EVENT_DRAW_SIG_FIELDS = 5
 
       # Writes event `e`'s current draw signature into the flat `buf` at
       # `base..base + EVENT_DRAW_SIG_FIELDS - 1`, covering exactly what
@@ -12334,6 +12334,8 @@ class RPG2k
       # from the last completed composition. Scalars written into a reused
       # buffer, rather than an array-of-tuples rebuilt every call, so a frame
       # with nothing to redraw costs no per-event allocation to find that out.
+      # DRAW_SIG_PACK: the small fields share two Integers (#draw_sig_cell, #draw_sig_lift); one out of their range is
+      # stored as nil and always reads as changed, so a pack can never hide a change.
       def store_event_draw_sig(e, buf, base)
         ch = e.char
         dir = Game::EventGraphic.frame_dir(e.anim_type, ch.direction, e.anim_phase)
@@ -12341,28 +12343,38 @@ class RPG2k
                                            e.anim_phase, e.moving)
         epx = event_pixel_x(e)
         epy = event_pixel_y(e)
-        translucent = e.translucent
-        jump = event_jump_offset(e)
-        bush = event_bush_depth(e)
         upper = event_target_buffer(e).equal?(@upper_bmp)
+        cell = draw_sig_cell(ch.graphic_index, dir, col, e.translucent, upper)
+        lift = draw_sig_lift(event_jump_offset(e), event_bush_depth(e))
 
-        changed = buf[base] != ch.graphic_name || buf[base + 1] != ch.graphic_index ||
-                  buf[base + 2] != dir || buf[base + 3] != col ||
-                  buf[base + 4] != epx || buf[base + 5] != epy ||
-                  buf[base + 6] != translucent || buf[base + 7] != jump ||
-                  buf[base + 8] != bush || buf[base + 9] != upper
+        changed = cell.nil? || lift.nil? || buf[base] != ch.graphic_name ||
+                  buf[base + 1] != cell || buf[base + 2] != epx ||
+                  buf[base + 3] != epy || buf[base + 4] != lift
 
         buf[base] = ch.graphic_name
-        buf[base + 1] = ch.graphic_index
-        buf[base + 2] = dir
-        buf[base + 3] = col
-        buf[base + 4] = epx
-        buf[base + 5] = epy
-        buf[base + 6] = translucent
-        buf[base + 7] = jump
-        buf[base + 8] = bush
-        buf[base + 9] = upper
+        buf[base + 1] = cell
+        buf[base + 2] = epx
+        buf[base + 3] = epy
+        buf[base + 4] = lift
         changed
+      end
+
+      # The CharSet cell and blend of a draw signature as one Integer, or nil when a field is out of its 8 bits.
+      def draw_sig_cell(index, dir, col, translucent, upper)
+        return nil unless draw_sig_byte?(index) && draw_sig_byte?(dir) && draw_sig_byte?(col)
+
+        index | (dir << 8) | (col << 16) | (translucent ? 1 << 24 : 0) | (upper ? 1 << 25 : 0)
+      end
+
+      # The jump arc and bush depth of a draw signature as one Integer, or nil when one is out of its 8 bits.
+      def draw_sig_lift(jump, bush)
+        return nil unless draw_sig_byte?(jump) && draw_sig_byte?(bush)
+
+        jump | (bush << 8)
+      end
+
+      def draw_sig_byte?(v)
+        v.is_a?(Integer) && v >= 0 && v < 256
       end
 
       # Refreshes @event_draw_sigs to the current frame's actual values,

@@ -3161,6 +3161,9 @@ class RPG2k::Scene::Map < RPG2k::Scene::Base
   def draw_shop_party: (untyped) -> untyped
   def draw_shop_prompt: () -> untyped
   def draw_shop_status: (untyped) -> untyped
+  def draw_sig_byte?: (untyped) -> untyped
+  def draw_sig_cell: (untyped, untyped, untyped, untyped, untyped) -> untyped
+  def draw_sig_lift: (untyped, untyped) -> untyped
   def draw_tile_colors: (untyped, untyped) -> untyped
   def draw_vehicles: (untyped, untyped, untyped, untyped) -> untyped
   def draw_weather_particle: (untyped, untyped) -> untyped
