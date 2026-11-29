@@ -3145,19 +3145,26 @@ constexpr int kDeferredBand = 16;
 // A list that still holds this many draws after compaction is materialized.
 constexpr size_t kDeferredMaxOps = 8192;
 
-// A shinonome text run (see text_layout): the pixels its glyphs set, one bit
-// each over its op's rect, and the B, G, R, A bytes each row of the 12px glyph
-// cell stores.
+// The B, G, R, A bytes each row of the 12px glyph cell stores.
+using TextRows = std::array<uint8_t, shinonome::HEIGHT * 4>;
+
+// A shinonome text run (see text_layout): where its mask (the pixels its
+// glyphs set, one bit each over its op's rect, (w + 7) / 8 bytes a row) starts
+// in the list's `masks`, and its cell rows in `text_rows`. The pools keep a run
+// to 8 bytes and no block of its own; blend_text's shadow and glyph runs share
+// one mask (see deferred_text_mask).
 struct DeferredText {
-  std::vector<uint8_t> mask;  // (w + 7) / 8 bytes a row
-  std::array<uint8_t, shinonome::HEIGHT * 4> rows;
+  uint32_t mask;
+  uint16_t rows;
   int16_t top;  // the cell's top row
 };
 
 static void text_stamp(Bitmap& win,
                        int y0,
                        const DeferredOp& o,
-                       const DeferredText& t,
+                       const uint8_t* mask,
+                       const uint8_t* rows,
+                       int top,
                        int a,
                        int e);
 
@@ -3376,9 +3383,33 @@ struct DeferredList {
   std::vector<std::vector<uint16_t>> bands;       // op indices, ascending
   std::vector<std::array<int32_t, 8>> stretches;  // destination, source rects
   std::vector<DeferredText> texts;
+  std::vector<uint8_t> masks;
+  std::vector<TextRows> text_rows;
+  uint32_t last_mask = UINT32_MAX;  // the last run's mask and its bytes
+  size_t last_mask_n = 0;
   std::vector<std::shared_ptr<const DeferredGrid>> grids;
   size_t dead = 0;
 };
+
+// Where `mask` is in L.masks: the last run's mask when it has the same bytes
+// (the shadow of blend_text and its glyph), else appended.
+static uint32_t deferred_text_mask(std::vector<uint8_t>& masks,
+                                   const uint8_t* mask,
+                                   size_t n,
+                                   uint32_t last,
+                                   size_t last_n) {
+  if (last != UINT32_MAX && last_n == n &&
+      std::memcmp(masks.data() + last, mask, n) == 0)
+    return last;
+  const uint32_t at = static_cast<uint32_t>(masks.size());
+  masks.insert(masks.end(), mask, mask + n);
+  return at;
+}
+
+// A mask's bytes: its op's rows of (w + 7) / 8.
+static size_t text_mask_bytes(const DeferredOp& o) {
+  return static_cast<size_t>((o.w + 7) / 8) * o.h;
+}
 
 // Drop b's pixels for an empty draw list, when deferring is on and b asked
 // for it.
@@ -3532,7 +3563,9 @@ static void deferred_rows(const DeferredList& L,
       continue;
     }
     if (o.kind == kDeferredText) {
-      text_stamp(win, y0, o, L.texts[o.sx], a, e);
+      const DeferredText& t = L.texts[o.sx];
+      text_stamp(win, y0, o, L.masks.data() + t.mask,
+                 L.text_rows[t.rows].data(), t.top, a, e);
       continue;
     }
     if (o.kind == kDeferredGrid) {
@@ -3662,6 +3695,9 @@ static void deferred_compact(DeferredList& L, int height, bool full = false) {
   std::vector<DeferredSrc> srcs;
   std::vector<std::array<int32_t, 8>> stretches;
   std::vector<DeferredText> texts;
+  std::vector<uint8_t> masks;
+  uint32_t last_mask = UINT32_MAX;
+  size_t last_n = 0;
   std::vector<std::shared_ptr<const DeferredGrid>> grids;
   for (size_t k = 0; k < L.ops.size(); ++k) {
     DeferredOp e = L.ops[k];
@@ -3672,7 +3708,13 @@ static void deferred_compact(DeferredList& L, int height, bool full = false) {
       e.sx = static_cast<uint16_t>(stretches.size() - 1);
     }
     if (e.kind == kDeferredText) {
-      texts.push_back(std::move(L.texts[e.sx]));
+      DeferredText t = L.texts[e.sx];
+      const size_t n = text_mask_bytes(e);
+      t.mask = deferred_text_mask(masks, L.masks.data() + t.mask, n, last_mask,
+                                  last_n);
+      last_mask = t.mask;
+      last_n = n;
+      texts.push_back(t);
       e.sx = static_cast<uint16_t>(texts.size() - 1);
     }
     if (e.kind == kDeferredGrid) {
@@ -3693,6 +3735,9 @@ static void deferred_compact(DeferredList& L, int height, bool full = false) {
   L.srcs.swap(srcs);
   L.stretches.swap(stretches);
   L.texts.swap(texts);
+  L.masks.swap(masks);
+  L.last_mask = last_mask;
+  L.last_mask_n = last_n;
   L.grids.swap(grids);
   L.dead = 0;
   L.bands.clear();
@@ -4941,6 +4986,25 @@ void shinonome_pixels(std::string_view sv, mrb_int x, mrb_int y, Put&& put) {
   }
 }
 
+// A text run's mask while it is laid out: on the stack up to a 320-pixel-wide
+// cell row, which is every run a 320x240 screen can show.
+struct TextMask {
+  std::array<uint8_t, 480> local;
+  std::vector<uint8_t> big;
+  uint8_t* data = nullptr;
+  size_t size = 0;
+  void assign(size_t n) {
+    size = n;
+    if (n <= local.size()) {
+      data = local.data();
+    } else {
+      big.assign(n, 0);
+      data = big.data();
+    }
+    std::memset(data, 0, n);
+  }
+};
+
 // The text run `sv`, `tw` pixels wide with its glyph cell's top-left at
 // (x, y), as an op over its part inside `b` and the glyph pixels there; false
 // when none of it is inside.
@@ -4950,7 +5014,7 @@ static bool text_layout(const Bitmap& b,
                         mrb_int y,
                         int tw,
                         DeferredOp& o,
-                        DeferredText& t) {
+                        TextMask& mask) {
   const mrb_int x0 = std::max<mrb_int>(x, 0), y0 = std::max<mrb_int>(y, 0);
   const mrb_int x1 = std::min<mrb_int>(x + tw, b.width);
   const mrb_int y1 =
@@ -4967,13 +5031,12 @@ static bool text_layout(const Bitmap& b,
                  255,
                  kDeferredText};
   const size_t stride = (o.w + 7) / 8;
-  t.top = static_cast<int16_t>(y);
-  t.mask.assign(stride * o.h, 0);
+  mask.assign(stride * o.h);
   shinonome_pixels(sv, x, y, [&](mrb_int px, mrb_int py) {
     if (px < x0 || py < y0 || px >= x1 || py >= y1)
       return;
     const size_t i = static_cast<size_t>(px - x0);
-    t.mask[static_cast<size_t>(py - y0) * stride + i / 8] |=
+    mask.data[static_cast<size_t>(py - y0) * stride + i / 8] |=
         static_cast<uint8_t>(1u << (i % 8));
   });
   return true;
@@ -4984,14 +5047,16 @@ static bool text_layout(const Bitmap& b,
 static void text_stamp(Bitmap& win,
                        int y0,
                        const DeferredOp& o,
-                       const DeferredText& t,
+                       const uint8_t* mask,
+                       const uint8_t* rows,
+                       int top,
                        int a,
                        int e) {
   const unsigned bpp = pixel_size(win.format);
   const size_t stride = (o.w + 7) / 8;
   for (int py = a; py < e; ++py) {
-    const uint8_t* m = t.mask.data() + static_cast<size_t>(py - o.dy) * stride;
-    const uint8_t* c = t.rows.data() + static_cast<size_t>(py - t.top) * 4;
+    const uint8_t* m = mask + static_cast<size_t>(py - o.dy) * stride;
+    const uint8_t* c = rows + static_cast<size_t>(py - top) * 4;
     uint8_t* d = win.buffer.data() +
                  (static_cast<size_t>(py - y0) * win.width + o.dx) * bpp;
     for (int i = 0; i < o.w; ++i)
@@ -5007,20 +5072,35 @@ static void text_draw(Bitmap& b,
                       mrb_int x,
                       mrb_int y,
                       int tw,
-                      const std::array<uint8_t, shinonome::HEIGHT * 4>& rows) {
+                      const TextRows& rows) {
   DeferredOp o;
-  DeferredText t;
-  if (!text_layout(b, sv, x, y, tw, o, t))
+  TextMask mask;
+  if (!text_layout(b, sv, x, y, tw, o, mask))
     return;
   if (!b.deferred)
     promote_to_direct(b);
-  t.rows = rows;
   if (!b.deferred) {
-    text_stamp(b, 0, o, t, o.dy, o.dy + o.h);
+    text_stamp(b, 0, o, mask.data, rows.data(), static_cast<int>(y), o.dy,
+               o.dy + o.h);
     return;
   }
   DeferredList& L = deferred_edit(b);
-  L.texts.push_back(std::move(t));
+  DeferredText t{0, 0, static_cast<int16_t>(y)};
+  t.mask = deferred_text_mask(L.masks, mask.data, mask.size, L.last_mask,
+                              L.last_mask_n);
+  L.last_mask = t.mask;
+  L.last_mask_n = mask.size;
+  // A list draws in few colours: the last few cell rows are searched first.
+  size_t r = L.text_rows.size();
+  for (size_t k = r; k > 0 && r - k < 16; --k)
+    if (L.text_rows[k - 1] == rows) {
+      r = k - 1;
+      break;
+    }
+  if (r == L.text_rows.size())
+    L.text_rows.push_back(rows);
+  t.rows = static_cast<uint16_t>(r);
+  L.texts.push_back(t);
   o.sx = static_cast<uint16_t>(L.texts.size() - 1);
   deferred_push(b, o, false);
 }
