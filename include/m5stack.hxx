@@ -1,11 +1,11 @@
 // M5Stack Core (Basic/Gray/Go, ESP32 + ILI9341) hardware backend for the RGSS
 // runtime.
 //
-// This is the platform half of the M5Stack port: it stands up an LVGL display
-// over the board's 320x240 ILI9341 SPI LCD (via TFT_eSPI, configured for the
-// Core's pins through build_flags -- see app/m5stack/README.md), installs a
-// millis()/delay() tick source (LVGL needs one without SDL, exactly as the
-// terminal and Wio backends do), scans the three front buttons (A/B/C) into
+// This is the platform half of the M5Stack port: it brings up the board's
+// 320x240 ILI9341 SPI LCD (via TFT_eSPI, configured for the Core's pins
+// through build_flags -- see app/m5stack/README.md) with the push the own
+// compositor's display needs (rgss_gfx_own.hxx), scans the three front
+// buttons (A/B/C) into
 // a bitmask, and can play a WAV file from the Core's microSD slot out its
 // built-in speaker (see m5stack_audio_play_wav() below). Unlike the Wio
 // Terminal's 5-way switch, the Core has no built-in D-pad, so the
@@ -28,8 +28,6 @@
 #pragma once
 
 #include <cstdint>
-
-#include <lvgl.h>
 
 // Bit positions in the m5stack_input_scan() bitmask. They match the RGSS::Input
 // key ids (mruby-rgss/mrblib/lib.rb), the same convention wio.hxx's WioKey
@@ -62,12 +60,27 @@ enum M5Key {
   M5_INPUT_KEY_COUNT = 36,
 };
 
-// Create the LVGL display bound to the board's LCD (RGB565, partial render mode
-// with a small draw buffer -- SRAM is only 520 KB on the -16M/GREY variants and
-// far less (320 KB) on the base Core, so a full 320x240x2 framebuffer
-// (150 KB) is avoidable, not free). Also installs the LVGL tick/delay source.
-// Returns the display, or nullptr on failure.
-lv_display_t* m5stack_display_create(int32_t hor_res, int32_t ver_res);
+// Bring up the board's LCD, landscape and cleared to black. A game's display
+// draws through the own compositor a strip at a time (SRAM is only 520 KB on
+// the -16M/GREY variants and far less (320 KB) on the base Core, so a full
+// 320x240x2 framebuffer (150 KB) is avoidable, not free) and pushes each strip
+// with m5stack_display_flush.
+void m5stack_display_init(void);
+
+// Push `px` (w x h RGB565, rows w apart) to the LCD at (x, y): the own
+// compositor's RgssOwnFlush.
+void m5stack_display_flush(int32_t x,
+                           int32_t y,
+                           int32_t w,
+                           int32_t h,
+                           const uint16_t* px);
+
+// Draw one line of the bring-up status screen in the panel's built-in font,
+// centred on (x, y), over black wide enough to wipe a longer previous line.
+void m5stack_display_text(int32_t x,
+                          int32_t y,
+                          uint16_t rgb565,
+                          const char* text);
 
 // Configure the A/B/C button GPIOs. GPIO 34-39 are input-only on the ESP32 and
 // have no internal pull resistor, so this is a plain INPUT, not INPUT_PULLUP --
@@ -158,7 +171,7 @@ bool m5stack_audio_init(void);
 // not RPG Maker's other BGM formats (OGG/MP3/MIDI), which stay out of scope
 // here (see app/m5stack/README.md's own "Audio" section for why: no
 // embeddable decoder for those currently exists in this tree, unlike this
-// port's own TFT_eSPI/LVGL dependencies).
+// port's own TFT_eSPI dependency).
 //
 // Output path: every sample is downmixed to mono (stereo input is
 // channel-averaged) and rescaled to 8-bit unsigned, then written with
@@ -168,6 +181,6 @@ bool m5stack_audio_init(void);
 // a generic ESP32 pinout). Playback is a plain blocking loop timed with
 // delayMicroseconds() against the file's own declared sample rate -- no
 // I2S DMA or hardware timer yet, so it is not sample-accurate and blocks
-// the caller (LVGL, button scanning) for the file's whole duration. That is
+// the caller (drawing, button scanning) for the file's whole duration. That is
 // a real, documented limitation of this first cut, not a hidden one.
 bool m5stack_audio_play_wav(const char* path);

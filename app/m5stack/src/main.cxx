@@ -1,16 +1,15 @@
 // M5Stack Core firmware entry point -- P1 hardware bring-up.
 //
 // Mirrors app/wio/src/main.cxx's own P1 slice: proves the HAL compiles and
-// runs on the board without the mruby interpreter. It stands up the LVGL
-// display (m5stack_display_create), scans the three A/B/C buttons plus
+// runs on the board without the mruby interpreter. It brings up the LCD
+// (m5stack_display_init), scans the three A/B/C buttons plus
 // whatever an attached FACES Gamepad Face adds (m5stack_input_scan), draws a
 // small status screen that echoes the pressed keys, and -- on a fresh press
 // of the Face's Start button specifically (see below for why that one) --
 // tries to play a WAV file off the microSD card. All of it is echoed over
 // Serial too, since the QEMU smoke test (scripts/m5stack/qemu_boot.bash) has
 // no display to read (see app/m5stack/README.md, "What the emulator can and
-// cannot show"). Arduino owns the event loop, so loop() pumps LVGL once per
-// iteration.
+// cannot show"). Arduino owns the event loop.
 //
 // The mruby interpreter and the real RPG2k scene tree are later slices (see
 // app/m5stack/README.md); this build intentionally links neither libmruby
@@ -19,13 +18,15 @@
 // even exist as an API surface).
 
 #include <Arduino.h>
-#include <lvgl.h>
 
 #include "m5stack.hxx"
 
 namespace {
 
-lv_obj_t* g_status_label = nullptr;
+// The status screen's two lines: white title near the top, amber keys line
+// just below the middle (#FFC107 as RGB565).
+constexpr uint16_t kWhite = 0xFFFF;
+constexpr uint16_t kAmber = 0xFE00;
 
 // Names for the RGSS key ids, indexed by M5Key, for the on-screen/serial
 // echo -- the full 36-entry table (mirroring app/psp/main.cxx's own
@@ -43,19 +44,9 @@ const char* const kKeyNames[M5_INPUT_KEY_COUNT] = {
     "N6", "N7",   "N8",   "N9",     "+",     "-",  "*",  "/",  "."};
 
 void build_ui(void) {
-  lv_obj_t* scr = lv_screen_active();
-  lv_obj_set_style_bg_color(scr, lv_color_black(), 0);
-
-  lv_obj_t* title = lv_label_create(scr);
-  lv_label_set_text(title, "rpg2k on M5Stack Core\nP1 HAL bring-up");
-  lv_obj_set_style_text_color(title, lv_color_white(), 0);
-  lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 10);
-
-  g_status_label = lv_label_create(scr);
-  lv_label_set_text(g_status_label, "Keys: (none)");
-  lv_obj_set_style_text_color(g_status_label, lv_palette_main(LV_PALETTE_AMBER),
-                              0);
-  lv_obj_align(g_status_label, LV_ALIGN_CENTER, 0, 20);
+  m5stack_display_text(160, 20, kWhite, "rpg2k on M5Stack Core");
+  m5stack_display_text(160, 40, kWhite, "P1 HAL bring-up");
+  m5stack_display_text(160, 140, kAmber, "Keys: (none)");
 }
 
 // Rebuild the "Keys:" line from the current button bitmask, and echo the same
@@ -80,7 +71,7 @@ void show_keys(uint64_t mask) {
   }
   if (!any)
     snprintf(buf + n, sizeof(buf) - n, " (none)");
-  lv_label_set_text(g_status_label, buf);
+  m5stack_display_text(160, 140, kAmber, buf);
   Serial.println(buf);
 }
 
@@ -88,8 +79,7 @@ void show_keys(uint64_t mask) {
 
 void setup(void) {
   Serial.begin(115200);
-  lv_init();
-  m5stack_display_create(320, 240);
+  m5stack_display_init();
   m5stack_input_init();
   // Deliberately not bringing up the SD/DAC here: m5stack_audio_init() is
   // called lazily, on the first Start press below, not unconditionally at
@@ -127,7 +117,6 @@ void loop(void) {
   }
   last_mask = mask;
 
-  lv_timer_handler();
   delay(5);
 }
 
