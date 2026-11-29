@@ -531,6 +531,7 @@ Dir.mktmpdir('lcf-schema-rom') do |dir|
     'LCF.read_section' => nil, 'LCF.to_rb' => nil, 'LCF.int16_format' => nil, 'LCF.sget' => nil, 'LCF.skeys' => nil,
     'LCF.elements_of' => nil,
     'LCF::Array1D#initialize' => nil, 'LCF::Array1D#[]' => nil, 'LCF::Array1D#int16_values' => nil,
+    'LCF::Array1D#int16_at' => nil,
     'LCF::Array1D#[]=' => nil, 'LCF::Array1D#field?' => nil, 'LCF::Array1D#field_id' => nil,
     'LCF::Array1D#buf_value' => nil, 'LCF::Array2D#row_record' => nil,
     'LCF::Array2D#initialize' => nil, 'LCF::Array2D#[]' => nil, 'LCF::Array2D#[]=' => nil,
@@ -650,6 +651,7 @@ suite.finish!
 # LCF::Array1D#initialize 1636735024f078b2
 # LCF::Array1D#[] 7e09b6a7ba00abf3
 # LCF::Array1D#int16_values edc5eaa0a1f9971f
+# LCF::Array1D#int16_at a301d3b10ed149e4
 # LCF::Array1D#[]= 48948f70f44f5917
 # LCF::Array1D#buf_value c4c634d33cd7c146
 # LCF::Array2D#row_record 42c16cf46c89be30

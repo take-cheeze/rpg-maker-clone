@@ -2338,7 +2338,18 @@ module Game
 
     def base_stats(level)
       a = curve_row
-      curve = a.respond_to?(:int16_values) ? a.int16_values(31) : nil
+      if a.is_a?(LCF::Array1D)
+        # INT16_AT: the six values in place, not the whole curve unpacked.
+        n = a.int16_count(31)
+        if n && n >= STAT_NAMES.size
+          levels = n / STAT_NAMES.size
+          lv = level > levels ? levels : level
+          return Array.new(STAT_NAMES.size) { |i| a.int16_at(31, (i * levels) + (lv - 1)) || 0 }
+        end
+        curve = nil
+      else
+        curve = a.respond_to?(:int16_values) ? a.int16_values(31) : nil
+      end
       if curve && curve.size >= STAT_NAMES.size
         levels = curve.size / STAT_NAMES.size
         lv = level > levels ? levels : level
