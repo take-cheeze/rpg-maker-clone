@@ -56,7 +56,7 @@ MRuby::Gem::Specification.new('mruby-rgss') do |spec|
 
   cxx.include_paths << "#{dir}/../3rd/uni-algo/include"
   cxx.include_paths << "#{dir}/../3rd/lvgl" unless gfx_own
-  # PSP, wio and maix each want their own lv_conf.h ahead of the shared
+  # Wio and maix each want their own lv_conf.h ahead of the shared
   # repo-root one below (LOG off and trimmed widgets on the size-driven
   # ports; PSP's own LVGL pool sized for its ~24 MB -- each file documents
   # its own choices): LVGL's lv_conf_internal.h auto-includes whichever
@@ -71,7 +71,6 @@ MRuby::Gem::Specification.new('mruby-rgss') do |spec|
   # the *other* config's LVGL build would have provided -- confirmed for
   # real linking env:wio_rgss_boot against this gem's own libmruby.a before
   # this line existed for wio.
-  cxx.include_paths << "#{dir}/../app/psp" if build.name == 'psp'
   cxx.include_paths << "#{dir}/../app/wio" if build.name == 'wio'
   cxx.include_paths << "#{dir}/../app/maix" if build.name == 'maix'
   cxx.include_paths <<
