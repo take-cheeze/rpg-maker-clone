@@ -29626,6 +29626,22 @@ check 'compact event records span chunks and stay sorted and found, also across 
   eq 2, c.getbyte((s & 31) * 16 + 6), 'a flipped event is on its second page'
 end
 
+# SHARED_ROUTE: events whose custom routes are equal read one decoded command list, each steps its own MoveRoute.
+check 'events with equal custom routes share one command list' do
+  custom = Game::MoveType::CUSTOM
+  up_down = Game::MoveRoute::MOVE_UP, Game::MoveRoute::MOVE_DOWN
+  scene = new_scene({ 1 => event(1, 1, page(x_move_type: custom, route: move_route(up_down))),
+                      2 => event(2, 2, page(x_move_type: custom, route: move_route(up_down))),
+                      3 => event(3, 3, page(x_move_type: custom,
+                                            route: move_route([Game::MoveRoute::MOVE_LEFT]))) },
+                    player: [5, 4])
+  ev = event_hashes(scene)
+  ok ev[1].route.commands.equal?(ev[2].route.commands), 'equal routes share their command list'
+  ok !ev[1].route.commands.equal?(ev[3].route.commands), 'a different route has its own'
+  ok !ev[1].route.equal?(ev[2].route), 'but each event has its own route state'
+  eq [2, 2, 1], [ev[1].route.commands.size, ev[2].route.commands.size, ev[3].route.commands.size]
+end
+
 # -- summary ------------------------------------------------------------------
 
 if $failures.zero?
