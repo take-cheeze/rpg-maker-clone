@@ -38,14 +38,20 @@ void delay_cb(uint32_t ms) {
   delay(ms);
 }
 
-// The panel expects byte-swapped RGB565, so setSwapBytes(true) is set once at
-// init. pushColors blocks until the SPI transfer has finished (SPIClass::
-// transfer with block = true), so the strip is free again when it returns.
+// PANEL_BYTE_ORDER: the panel reads a pixel high byte first, and on the SAMD51
+// the Seeed fork's pushColors sends the buffer in memory order whatever its
+// `swap` says, so the strip is swapped in place first: draw_area redraws the
+// whole strip before every flush, so nothing reads it afterwards. pushColors
+// blocks until the SPI transfer has finished (SPIClass::transfer with block =
+// true), so the strip is free again when it returns.
 void push(int32_t x, int32_t y, int32_t w, int32_t h, const uint16_t* px) {
   if (g_hook) {
     g_hook(x, y, w, h, px);
     return;
   }
+  uint16_t* const p = const_cast<uint16_t*>(px);
+  for (int32_t i = 0, n = w * h; i < n; ++i)
+    p[i] = __builtin_bswap16(p[i]);
   g_tft.startWrite();
   g_tft.setAddrWindow(x, y, w, h);
   g_tft.pushColors(const_cast<uint16_t*>(px), static_cast<uint32_t>(w) * h,

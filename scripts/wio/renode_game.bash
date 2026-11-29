@@ -92,31 +92,13 @@ rom_base=0x04000000
 # game_rom.repl's 32 MB, so the image holds the palette images decoded.
 rom_end=0x06000000
 rom_game=$game
-img=${card:-$work/sdcard.img}
-if [[ -n "$sd" && -n "$card" && -f "$card" ]]; then
-  # SAVE_FILE: the card a run before this one wrote to.
-  printf 'sdcard: SD.SDCard @ sercom6_spi\n    imageFile: "%s"\n    capacity: %d\n    persistent: true\n    spiMode: true\n' \
-    "$img" "$(stat -c %s "$img")" > "$work/sdcard.repl"
+if [[ -n "$sd" ]]; then
   mkdir -p "$work/nogame"
-  rom_game=$work/nogame
-elif [[ -n "$sd" ]]; then
-  # The card: the game folder as game_rom.rb would pack it (no audio, no Windows binaries), at /rpg2k.
-  card_dir=$work/card
-  mkdir -p "$card_dir" "$work/nogame"
-  for f in "$game"/*; do
-    case $(basename "$f") in Music | Sound | Movie | *.exe | *.EXE | *.dll | *.DLL) continue ;; esac
-    cp -r "$f" "$card_dir/"
-  done
-  [[ $sd == pack ]] && ruby "$repo_root/scripts/wio/sd_bitmaps.rb" "$card_dir" >&2
-  mb=$(($(du -sm "$card_dir" | cut -f1) * 5 / 4 + 16))
-  dd if=/dev/zero of="$img" bs=1M count="$mb" status=none
-  # mtools and dosfstools, else from nixpkgs (as scripts/wio/renode_sdcard.bash does).
-  fat() { if command -v mkfs.vfat >/dev/null && command -v mcopy >/dev/null; then "$@"; else nix-shell -p dosfstools mtools --run "$(printf '%q ' "$@")"; fi; }
-  fat mkfs.vfat -F 16 -n WIOSD "$img" >/dev/null
-  fat env LC_ALL=C.UTF-8 mcopy -s -i "$img" "$card_dir" ::/rpg2k
-  rm -rf "$card_dir"
+  # SAVE_FILE: --card keeps the image, and what the game writes to it, for the next run.
+  img=${card:-$work/sdcard.img}
+  [[ -n $card && -f $card ]] || "$repo_root/scripts/wio/renode_card.bash" "$game" "$img" "$sd" >/dev/null
   printf 'sdcard: SD.SDCard @ sercom6_spi\n    imageFile: "%s"\n    capacity: %d\n    persistent: %s\n    spiMode: true\n' \
-    "$img" $((mb * 1024 * 1024)) "$([[ -n $card ]] && echo true || echo false)" > "$work/sdcard.repl"
+    "$img" "$(stat -c %s "$img")" "$([[ -n $card ]] && echo true || echo false)" > "$work/sdcard.repl"
   rom_game=$work/nogame
 fi
 ruby "$repo_root/scripts/wio/game_rom.rb" "$work/game.rom" "$rom_game" --config "$config" "${adds[@]}" \

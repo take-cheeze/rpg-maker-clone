@@ -79,8 +79,8 @@ that survive unrelated rebuilds; `scripts/wio/build.bash` fails when over a quar
 (`qspi_xip_hot.rb --check`), which means the list needs new traces.
 
 `MRUBY_TARGET=wio` without `RPGMAKER_BC2CPP=1` fails in `build_config.rb`.
-`env:wio` is `app/wio/src/wio_rgss_boot_main.cxx`, which boots the compiled
-engine.
+`env:wio` plays the game (`app/wio/src/wio_game_main.cxx`, its loop shared with `wio_renode_game` in
+`wio_game.cxx`); `env:wio_boot` only boots the engine and echoes the held buttons on the LCD.
 
 The developer tools (F9 debug menu, map viewer/editor, chipset editor) are not in the Wio firmware: F9 does
 nothing. `WIO_DEBUG_SCENES=1` at build time keeps them.
@@ -106,7 +106,43 @@ later boots keep what was copied, and the oldest copies make room for new ones. 
 cannot be copied, the PNG is decoded as before, and a `[Wio] image cache:` line says why. The same region holds the
 card's `RPG_RT.ldb` and maps once read (`[Wio] file cache:` lines), which are then read in place, so a large map needs
 no room in RAM; the first boot copies the database (1.3 MB for Nepheshel) before the title. The pack's checksum covers
-the game's LCF files, so rebuild it whenever the game changes. `wio` itself does not play the game yet; `wio_renode_game` does, under Renode.
+the game's LCF files, so rebuild it whenever the game changes. Japanese text needs the kanji font: copy the build's
+`build-wio/wio/mrbgems/mruby-rgss/gothic.bin` to `/rpg2k/gothic.bin`.
+
+## Controls
+
+| Wio Terminal | RGSS key | In the game |
+|---|---|---|
+| 5-way switch up/down/left/right | Up/Down/Left/Right | move, menu cursor |
+| 5-way switch press | C | confirm |
+| top button `WIO_KEY_A` (right) | C | confirm |
+| top button `WIO_KEY_B` (middle) | B | cancel, open the menu |
+| top button `WIO_KEY_C` (left) | A | (RGSS `Input::A`: no RPG2000 command reads it) |
+
+`env:wio_boot` (`app/wio/src/wio_rgss_boot_main.cxx`) boots the engine without a game and echoes the keys held on
+the LCD, to check the buttons.
+
+## Hardware checklist
+
+1. **Card.** A microSD card formatted FAT32 (not exFAT). Copy the game folder's contents to `/rpg2k`
+   (`/rpg2k/RPG_RT.ldb`, `/rpg2k/Title/...`). Optionally `ruby scripts/wio/sd_bitmaps.rb GAME_DIR` and copy its
+   `wio_bitmaps.bin` to `/rpg2k`, and the build's `gothic.bin` (above) to `/rpg2k/gothic.bin`. Copy
+   `.pio/build/wio/firmware_qspi.bin` (from the same build as `firmware.bin`) to `/qspi.bin`.
+2. **Flash.** `pio run -e wio_qspi_flash -t upload`, wait for `DONE verified` on the serial monitor, then
+   `pio run -e wio -t upload`.
+3. **Serial log.** `pio device monitor -b 115200` (any terminal on the board's USB serial port). Lines are tagged
+   `[Wio]`, `[QSPI]`, `[RPG2k]` and `[RGSS]`; a line is printed when the scene changes, and every 600 frames the frame
+   rate (`[Wio] 600 frames in N ms`).
+4. **First boot.** The LCD lists the boot steps and where the game comes from (`Game: SD card /rpg2k`). The first
+   boot copies the database and maps to the QSPI flash as they are read (`[Wio] file cache:` lines; Nepheshel's
+   1.3 MB database takes a few minutes); later boots skip that. A missing card or game, a bad QSPI image or running
+   out of memory ends on a screen naming it (the user LED blinks); any button restarts.
+5. **Check:**
+   - colours: the title picture's colours match the desktop build (red and blue not swapped, no speckle from a
+     byte-order mix-up);
+   - buttons: each row of the table above;
+   - title, then New Game reaches the first map;
+   - frame rate: the log's frames-per-second line near 60 on the title and a map.
 
 ## Saves
 

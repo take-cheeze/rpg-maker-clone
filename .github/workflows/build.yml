@@ -1545,7 +1545,7 @@ jobs:
           run=true
           if [ "${{ github.event_name }}" = pull_request ]; then
             files=$(gh pr diff "$PR" -R "${{ github.repository }}" --name-only)
-            grep -qE '^(scripts/wio/rom_graph|scripts/wio/renode_game\.bash|app/wio/src/wio_renode_game_main\.cxx|app/wio/renode/|include/rom_graph_ram_classes\.h|3rd/mruby$|platformio\.ini)' <<<"$files" || run=false
+            grep -qE '^(scripts/wio/rom_graph|scripts/wio/renode_game\.bash|app/wio/src/wio_renode_game_main\.cxx|app/wio/src/wio_game\.cxx|app/wio/renode/|include/rom_graph_ram_classes\.h|3rd/mruby$|platformio\.ini)' <<<"$files" || run=false
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
 
@@ -1645,6 +1645,13 @@ jobs:
           name: wio-sd-upload-firmware
           path: .pio/build/wio_sd_upload/firmware.elf
           if-no-files-found: error
+
+      - name: Link the boot test
+        # wio_boot (app/wio/src/wio_rgss_boot_main.cxx): the engine with no game, echoing the buttons on the LCD.
+        env:
+          WIO_MRUBY_BUILD_DIR: ${{ github.workspace }}/build-wio/wio
+          WIO_UNIALGO_LIB_DIR: ${{ github.workspace }}/build-wio/unialgo
+        run: pio run -e wio_boot
 
       - name: Build the Renode game firmware
         # wio_renode_game on the 192 KB board: wio-renode plays a game from a simulated microSD card on it. It links
@@ -2030,10 +2037,9 @@ jobs:
           RENODE_BIN: /tmp/wio-renode-build/renode-src/renode
         run: |
           "$RENODE_BIN" --version
-          for env in wio wio_sd_upload; do
+          # `wio` stops in setup() with no card; the next step plays it.
+          for env in wio_sd_upload; do
             echo "::group::$env"
-            # The real board: `wio` runs its cold code from the QSPI window renode_boot.bash maps, after checking
-            # the image's CRC (about 0.25 s).
             platform=app/wio/renode/wio_terminal.repl
             out="$(RENODE_PLATFORM="$PWD/$platform" scripts/wio/renode_boot.bash "firmware/$env/firmware.elf" "00:00:01")"
             echo "$out"
@@ -2042,6 +2048,20 @@ jobs:
             echo "$out" | ruby scripts/maix/boot_marker.rb - "REACHED loop()" || { echo "::error::$env did not reach loop()"; exit 1; }
             echo "::endgroup::"
           done
+
+      - name: Play the game firmware under Renode
+        # The real firmware, not wio_renode_game: it runs its cold code from the QSPI window after checking the
+        # image's CRC, plays scripts/gen/wio-sd-game.rb's game from a simulated card and must reach the title, take a
+        # press of the 5-way switch there and keep running for 600 frames, its serial log collected by a hook
+        # (scripts/wio/renode_play.bash).
+        env:
+          RENODE_BIN: /tmp/wio-renode-build/renode-src/renode
+          ARM_NM: arm-none-eabi-nm
+        run: |
+          ruby scripts/gen/wio-sd-game.rb /tmp/wio-play-game
+          scripts/wio/renode_play.bash firmware/wio/firmware.elf /tmp/wio-play.img --game /tmp/wio-play-game \
+            --seconds 60 --step 'Scene::Title>down' --step '600 frames in>' \
+            --expect '\[Wio\] Game: SD card /rpg2k' --expect '\[Wio\] frame 0: RPG2k::Scene::Title'
 
       - name: ILI9341 display peripheral regression test
         env:
