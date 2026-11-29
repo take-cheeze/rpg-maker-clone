@@ -655,7 +655,7 @@ suite.finish!
 # LCF::Array2D#row_record 42c16cf46c89be30
 # LCF::Array1D#field? 48a8123efe88b51f
 # LCF::Array1D#field_id 2ad15d8e301471f3
-# LCF::Array2D#initialize 9c662470d804af37
+# LCF::Array2D#initialize dbfc85da26c503e7
 # LCF::Array2D#[] 745a956d401ef095
 # LCF::Array2D#[]= d8e733f419622394
 # LCF::Array2D#peek b3746bfb4f6b298a
