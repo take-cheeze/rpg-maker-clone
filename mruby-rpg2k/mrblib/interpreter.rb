@@ -1788,7 +1788,7 @@ module Game
       # check the block, so the reset still happens on every retry.
       variables[var_id] = 0 if wait && var_id && var_id > 0
       return if block_pending_key_input_command(wait)
-      size = cmd.parameters.size
+      size = cmd.param_count
       accepted = KeyInputAccepted.new
       accepted.decision = cmd.param(3) != 0
       accepted.cancel = cmd.param(4) != 0
@@ -2060,7 +2060,7 @@ module Game
       ev_cmds = event_id > 0 ? common_event_commands(event_id) : nil
       cmds.concat(ev_cmds.to_a) if ev_cmds
       tp = party.death_handler_teleport
-      cmds << LCF::EventCommand.new(Cmd::TELEPORT, 0, '', tp) if tp
+      cmds << LCF::EventCommand.build(Cmd::TELEPORT, 0, '', tp) if tp
       return if cmds.empty?
       start(cmds)
     end
@@ -3401,7 +3401,7 @@ module Game
     # parameter. Raised through the same request/wait the map command uses,
     # so the scene drives one animation player for both.
     def do_show_battle_animation_b(cmd)
-      allies = @state.party.rpg2003? && cmd.parameters.size > 3 && cmd.param(3) != 0
+      allies = @state.party.rpg2003? && cmd.param_count > 3 && cmd.param(3) != 0
       @battle_animation = { animation: cmd.param(0), target: cmd.param(1),
                             wait: cmd.param(2) != 0, battle: true, allies: allies }
       return unless cmd.param(2) != 0
@@ -3781,7 +3781,7 @@ module Game
     # touched only this one command's own parameter list.
     def do_teleport(cmd)
       return if block_pending_teleport_command
-      dir = @state.party.rpg2003? && cmd.parameters.size > 3 ? teleport_facing(cmd.param(3)) : 0
+      dir = @state.party.rpg2003? && cmd.param_count > 3 ? teleport_facing(cmd.param(3)) : 0
       @teleport = [cmd.param(0), cmd.param(1), cmd.param(2), dir]
       @wait_kind = :teleport
       @waiting = true
@@ -3846,7 +3846,7 @@ module Game
         x = variables[x]
         y = variables[y]
       end
-      dir = (!variable_mode && @state.party.rpg2003? && cmd.parameters.size > 4) ? teleport_facing(cmd.param(4)) : 0
+      dir = (!variable_mode && @state.party.rpg2003? && cmd.param_count > 4) ? teleport_facing(cmd.param(4)) : 0
       @location_requests.push({ op: :set, target: cmd.param(0), x: x, y: y, dir: dir })
     end
 
@@ -3971,7 +3971,7 @@ module Game
     # the Decision key (the Maniac Patch's own extra wait_type/mode encoding is a
     # separate, unimplemented feature, out of scope here).
     def do_wait(cmd)
-      if @state.party.rpg2003? && cmd.parameters.size > 1 && cmd.param(1) != 0
+      if @state.party.rpg2003? && cmd.param_count > 1 && cmd.param(1) != 0
         @wait_kind = :wait_key_enter
       else
         @wait_frames = cmd.param(0) # tenths of a second in RPG2000
@@ -4276,7 +4276,7 @@ module Game
     # `* 8`), so the raw command params are scaled here to match.
     FLASH_SCALE = 8
     def do_flash_screen(cmd)
-      mode = @state.party.rpg2003? && cmd.parameters.size > 6 ? cmd.param(6) : 0
+      mode = @state.party.rpg2003? && cmd.param_count > 6 ? cmd.param(6) : 0
       case mode
       when 1
         frames = cmd.param(4) * FRAMES_PER_TENTH
@@ -4356,7 +4356,7 @@ module Game
     # predict the identical null result actually observed here. Left open,
     # honestly, rather than overclaimed.
     def do_shake_screen(cmd)
-      mode = @state.party.rpg2003? && cmd.parameters.size > 4 ? cmd.param(4) : 0
+      mode = @state.party.rpg2003? && cmd.param_count > 4 ? cmd.param(4) : 0
       case mode
       when 1
         @state.screen.shake_begin(cmd.param(0), cmd.param(1))
@@ -4935,10 +4935,10 @@ module Game
         # fadein reads (do_change_system_bgm above) and Fade Out BGM's own
         # single parameter already is (see do_fadeout_bgm's own citation);
         # liblcf's schema gives it a plain :int type with no separate scale.
-        fade_in = cmd.parameters.size > 0 ? cmd.param(0) : 0
-        volume = cmd.parameters.size > 1 ? cmd.param(1) : 100
-        pitch = cmd.parameters.size > 2 ? cmd.param(2) : 100
-        balance = cmd.parameters.size > 3 ? cmd.param(3) : 50
+        fade_in = cmd.param_count > 0 ? cmd.param(0) : 0
+        volume = cmd.param_count > 1 ? cmd.param(1) : 100
+        pitch = cmd.param_count > 2 ? cmd.param(2) : 100
+        balance = cmd.param_count > 3 ? cmd.param(3) : 50
         # BGM has a single channel, and this build special-cases re-triggering
         # Play BGM with the file that's already current: it does NOT break and
         # restart the track from the top the way any other Play BGM does --
@@ -4999,9 +4999,9 @@ module Game
         # native `pan` addition (see rgss_audio.hxx's own doc comment on the
         # backend's se_play, and RGSS::Audio.bgm_pan's identical balance
         # scale for BGM).
-        volume = cmd.parameters.size > 0 ? cmd.param(0) : 100
-        pitch = cmd.parameters.size > 1 ? cmd.param(1) : 100
-        balance = cmd.parameters.size > 2 ? cmd.param(2) : 50
+        volume = cmd.param_count > 0 ? cmd.param(0) : 100
+        pitch = cmd.param_count > 1 ? cmd.param(1) : 100
+        balance = cmd.param_count > 2 ? cmd.param(2) : 50
         RGSS::Audio.se_play(name, volume, pitch, balance)
       end
     rescue StandardError => e

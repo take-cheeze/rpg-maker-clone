@@ -425,6 +425,8 @@ assert "LCF::EventList reads each command as parse_event_commands does" do
   assert_same list, list.each { |c| codes << c.code }
   assert_equal [10110, 10210, 10, 12010], codes
   assert_same blob, list.to_lcf
+  built = LCF::EventCommand.build(10110, 3, "Hi", [7, -1])
+  assert_equal [10110, 3, "Hi", [7, -1], 2], [built.code, built.indent, built.string, built.parameters, built.param_count]
   assert_same blob, LCF.encode_event_commands(list)
   assert_raise(IndexError) { list.code_at(4) }
   # #command keeps nothing while the list is read straight through, and keeps
@@ -432,12 +434,19 @@ assert "LCF::EventList reads each command as parse_event_commands does" do
   assert_false list.command(2).equal?(list.command(2))
   assert_equal 10210, list.command(1).code
   assert_same list.command(2), list.command(2)
+  # FLYWEIGHT_COMMAND: a field is read from the list's bytes; param is 0 past the end and counts back from it.
+  cmd = list[0]
+  assert_equal 2, cmd.param_count
+  assert_equal [1, -2], [cmd.param(0), cmd.param(-1)]
+  assert_equal [0, 0], [cmd.param(2), cmd.param(-3)]
+  assert_equal 0, list[2].param_count
+  assert_equal 2147483647, list[3].param(0)
   assert_same list.command(1), list.command(1)
   assert_nil list.command(4)
 end
 
 assert "LCF::EventList.of keeps a list and encodes an Array" do
-  cmds = [LCF::EventCommand.new(10110, 0, "Hi", [1, 2]), LCF::EventCommand.new(0, 0, "", [])]
+  cmds = [LCF::EventCommand.build(10110, 0, "Hi", [1, 2]), LCF::EventCommand.build(0, 0, "", [])]
   list = LCF::EventList.of(cmds)
   assert_equal LCF.encode_event_commands(cmds), list.to_lcf
   assert_same list, LCF::EventList.of(list)
@@ -457,6 +466,8 @@ assert "LCF::EventList checks the whole list when it is built" do
   list = LCF::EventList.new(neg)
   assert_equal '', list[0].string
   assert_equal [], list[0].parameters
+  assert_equal 0, list[0].param_count
+  assert_equal 0, list[0].param(0)
 end
 
 assert "LCF::EventList indexes a list past 64 KB with 4-byte offsets" do
@@ -510,8 +521,8 @@ assert "LCF.encode_event_commands is the exact inverse of .parse_event_commands"
     lcf_ber(code) + lcf_ber(indent) + lcf_ber(str.bytesize) + str +
       lcf_ber(params.size) + params.map { |p| lcf_ber(p) }.join
   end
-  cmds = [LCF::EventCommand.new(10110, 0, "Hi", [1, 2]),
-          LCF::EventCommand.new(10210, 1, "", [0, 3, 3, 0])]
+  cmds = [LCF::EventCommand.build(10110, 0, "Hi", [1, 2]),
+          LCF::EventCommand.build(10210, 1, "", [0, 3, 3, 0])]
   expected = lcf_command(10110, 0, "Hi", [1, 2]) + lcf_command(10210, 1, "", [0, 3, 3, 0])
   assert_equal expected, LCF.encode_event_commands(cmds)
   # And through the generic dispatcher a schema's :event field actually uses.
@@ -602,7 +613,7 @@ assert "LCF::MapUnit parses layers, nested events and event commands" do
   # :event_packed: an LCF::EventList, decoded once and kept, like a nested table.
   assert_kind_of LCF::EventList, page1[:event_commands]
   assert_same page1[:event_commands], page1[:event_commands]
-  page1[:event_commands] = [LCF::EventCommand.new(10110, 0, "Bye", [])]
+  page1[:event_commands] = [LCF::EventCommand.build(10110, 0, "Bye", [])]
   assert_equal "Bye", page1[:event_commands][0].string
 
   collected = []

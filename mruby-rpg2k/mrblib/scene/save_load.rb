@@ -443,6 +443,7 @@ class RPG2k
         sprite.z = 450
         sprite.x = (SCREEN_W - ARROW_W) / 2
         bmp = Bitmap.new(ARROW_W, ARROW_H)
+        bmp._defer # one blit of the windowskin, kept as a draw (DEFERRED_BITMAP)
         if @skin
           bmp.blt 0, 0, @skin, Rect.new(ARROW_SRC_X, src_y, ARROW_W, ARROW_H)
         else

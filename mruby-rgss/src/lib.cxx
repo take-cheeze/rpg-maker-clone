@@ -424,6 +424,17 @@ extern "C" bool rgss_oom_gc(void) {
 }
 
 struct DeferredList;
+struct Bitmap;
+
+// TONE_VIEW: what Bitmap#tone_blt of a decoded indexed image leaves in a
+// canvas: the image's own indices, read through `base` (nothing draws into a
+// loaded asset, as for a deferred draw's sources), under a toned palette.
+// Never changed while shared, so a deferred draw holds it rather than a copy
+// of the rect it draws.
+struct ToneView {
+  std::shared_ptr<Bitmap> base;
+  std::vector<uint8_t> pal;
+};
 
 // LAZY_PIXELS: a `Bitmap.new(w, h)` holds no pixels until something reads or
 // draws them; until then every pixel is transparent black. ensure_pixels
@@ -451,6 +462,9 @@ struct Bitmap {
   // while rom_px points into it; release_rom drops the pin.
   const rgss_rom_bitmap_source* rom_src = nullptr;
   uint32_t rom_index = 0;
+  // TONE_VIEW: the indices are view->base's, and rom_pal is view->pal until a
+  // writer takes its own copy (own_palette). release_rom drops it.
+  std::shared_ptr<ToneView> view;
   // The draws recorded since Bitmap#_defer, which stand in for `buffer` (then
   // empty); null for an ordinary bitmap. See DEFERRED_BITMAP.
   std::shared_ptr<DeferredList> deferred;
@@ -500,10 +514,18 @@ struct Bitmap {
     if (rom_src)
       rom_src->release(rom_src->ctx, rom_index);
     rom_src = nullptr;
+    view.reset();
+  }
+
+  // This bitmap's view while its pixels are still exactly the view's.
+  const std::shared_ptr<ToneView>* tone_view() const {
+    return view && rom_pal == view->pal.data() ? &view : nullptr;
   }
 
   bool indexed() const { return format == kPixelI8; }
-  const uint8_t* px() const { return rom_px ? rom_px : buffer.data(); }
+  const uint8_t* px() const {
+    return view ? view->base->px() : rom_px ? rom_px : buffer.data();
+  }
   const uint8_t* pal() const { return rom_pal ? rom_pal : palette.data(); }
   // Heap bytes only: ROM pixels cost none.
   size_t bytes() const { return buffer.size() + palette.size(); }
@@ -536,6 +558,7 @@ struct Bitmap {
     rom_px = other.rom_px;
     rom_pal = other.rom_pal;
     retain_rom(other);
+    view = other.view;
     deferred = other.deferred;
     lazy = other.lazy;
     dirty = other.dirty;
@@ -2466,18 +2489,48 @@ static void tone_palette(uint8_t* pal, int tr, int tg, int tb, int gray) {
 // TONED_INDEXED: a tone maps each colour on its own, so an indexed src's toned
 // copy is its indices over the toned palette: an animation cell's 96x96 tone
 // is 10 KB rather than 36 KB of direct pixels, and toning it in place
-// (src == dst) allocates nothing.
+// (src == dst) allocates nothing. A decoded src (or a view of one) shares its
+// indices outright (TONE_VIEW), so the copy is the 1 KB palette alone.
 static bool tone_indexed(Bitmap& dst,
-                         const Bitmap& src,
+                         const std::shared_ptr<Bitmap>& src_owner,
                          int tr,
                          int tg,
                          int tb,
                          int gray) {
+  const Bitmap& src = *src_owner;
   if (!src.indexed() || dst.deferred || pixel_size(dst.direct_format) != 4)
     return false;
   if (&src == &dst) {
     own_palette(dst);
     tone_palette(dst.palette.data(), tr, tg, tb, gray);
+    return true;
+  }
+  const std::shared_ptr<ToneView>* src_view = src.tone_view();
+  // A decoded bitmap never becomes a view, so a view's base is never one.
+  if (!dst.decoded_from_source && (src_view || src.decoded_from_source)) {
+    std::shared_ptr<Bitmap> base = src_view ? (*src_view)->base : src_owner;
+    std::shared_ptr<ToneView> v;
+    // A view nothing else holds is retoned where it is.
+    if (dst.view && dst.view.use_count() == 1 && dst.view->base == base)
+      v = dst.view;
+    else
+      pixel_alloc(256 * 4, [&] {
+        v = std::make_shared<ToneView>();
+        v->base = base;
+        v->pal.resize(256 * 4);
+      });
+    std::memcpy(v->pal.data(), src.pal(), 256 * 4);
+    tone_palette(v->pal.data(), tr, tg, tb, gray);
+    dst.counter() -= dst.bytes();
+    std::vector<uint8_t>().swap(dst.buffer);
+    std::vector<uint8_t>().swap(dst.palette);
+    dst.rom_px = nullptr;
+    dst.release_rom();
+    dst.rom_pal = v->pal.data();
+    dst.view = std::move(v);
+    dst.format = kPixelI8;
+    dst.lazy = false;
+    dst.counter() += dst.bytes();
     return true;
   }
   const size_t n = static_cast<size_t>(src.width) * src.height;
@@ -2495,6 +2548,9 @@ mrb_value bmp_tone_blt(mrb_state* M, V self) {
   V src_v, tone_v;
   mrb_get_args(M, "oo", &src_v, &tone_v);
   Bitmap& src = DataType<Bitmap>::get(M, src_v);
+  const std::shared_ptr<Bitmap>& src_owner =
+      *static_cast<std::shared_ptr<Bitmap>*>(
+          mrb_data_get_ptr(M, src_v, &DataType<Bitmap>::data_type));
   Tone& t = DataType<Tone>::get(M, tone_v);
 
   if (src.width != dst.width || src.height != dst.height) {
@@ -2509,7 +2565,7 @@ mrb_value bmp_tone_blt(mrb_state* M, V self) {
   const int tb = (int)t.blue;
   const int gray = (int)t.gray;
   dst.dirty = true;
-  if (tone_indexed(dst, src, tr, tg, tb, gray))
+  if (tone_indexed(dst, src_owner, tr, tg, tb, gray))
     return self;
   settle_for_access(dst);
   for (int32_t y = 0; y < src.height; ++y) {
@@ -3210,7 +3266,23 @@ struct DeferredSrc {
   // bmp's draws when it was recorded, if it was deferred; their own sources
   // are never deferred (see deferred_source), so evaluation nests one deep.
   std::shared_ptr<const DeferredList> list;
+  // A tone view drawn from: bmp is its base, read under this palette.
+  std::shared_ptr<ToneView> view;
 };
+
+// The bitmap a recorded draw reads: `s.bmp`, or for a tone view one built in
+// `tmp` over the base's indices and the view's palette (no allocation).
+static const Bitmap& deferred_src_pixels(const DeferredSrc& s, Bitmap& tmp) {
+  if (!s.view)
+    return *s.bmp;
+  tmp.width = s.bmp->width;
+  tmp.height = s.bmp->height;
+  tmp.format = kPixelI8;
+  tmp.direct_format = s.bmp->direct_format;
+  tmp.rom_px = s.bmp->px();
+  tmp.rom_pal = s.view->pal.data();
+  return tmp;
+}
 
 // Rows per band of the index that lets a window of rows visit only the draws
 // that reach it.
@@ -3646,14 +3718,16 @@ static void deferred_rows(const DeferredList& L,
       continue;
     }
     const DeferredSrc& s = L.srcs[o.src];
+    Bitmap view_tmp{0, 0, kPixelI8, LazyPixels{}};
+    const Bitmap& src = deferred_src_pixels(s, view_tmp);
     if (o.kind == kDeferredStretch) {
       const std::array<int32_t, 8>& r = L.stretches[o.sx];
-      stretch_pixels(win, height, y0, *s.bmp, Rect{r[0], r[1], r[2], r[3]},
+      stretch_pixels(win, height, y0, src, Rect{r[0], r[1], r[2], r[3]},
                      Rect{r[4], r[5], r[6], r[7]}, o.opacity);
       continue;
     }
     Rect rc{o.sx, o.sy + (a - o.dy), o.w, e - a};
-    const Bitmap* sb = s.bmp.get();
+    const Bitmap* sb = &src;
     if (s.list) {
       Bitmap& part = scratch.window(sb->width, e - a);
       deferred_rows(*s.list, sb->height, rc.y, part);
@@ -3720,6 +3794,7 @@ static int src_alpha(const Bitmap& s, int x, int y, int unknown) {
 static bool blt_hidden(const DeferredList& L,
                        const DeferredOp& e,
                        const DeferredOp& o) {
+  // A tone view's alphas are its base's: a tone keeps alpha.
   const Bitmap& es = *L.srcs[e.src].bmp;
   const Bitmap& os = *L.srcs[o.src].bmp;
   for (int y = 0; y < e.h; ++y) {
@@ -3847,10 +3922,13 @@ static uint16_t deferred_source(DeferredList& L,
                                 mrb_int& sy,
                                 mrb_int w,
                                 mrb_int h) {
-  if (s->deferred || s->decoded_from_source) {
-    const DeferredSrc want{s, s->deferred};
+  const std::shared_ptr<ToneView>* view = s->tone_view();
+  if (s->deferred || s->decoded_from_source || view) {
+    const DeferredSrc want = view ? DeferredSrc{(*view)->base, nullptr, *view}
+                                  : DeferredSrc{s, s->deferred, nullptr};
     for (size_t i = L.srcs.size(); i-- > 0;)
-      if (L.srcs[i].bmp == want.bmp && L.srcs[i].list == want.list)
+      if (L.srcs[i].bmp == want.bmp && L.srcs[i].list == want.list &&
+          L.srcs[i].view == want.view)
         return static_cast<uint16_t>(i);
     L.srcs.push_back(want);
     return static_cast<uint16_t>(L.srcs.size() - 1);
@@ -3867,7 +3945,7 @@ static uint16_t deferred_source(DeferredList& L,
                 static_cast<size_t>(w) * bpp);
   sx = 0;
   sy = 0;
-  L.srcs.push_back(DeferredSrc{std::move(part), nullptr});
+  L.srcs.push_back(DeferredSrc{std::move(part), nullptr, nullptr});
   return static_cast<uint16_t>(L.srcs.size() - 1);
 }
 
@@ -3971,7 +4049,7 @@ bool deferred_stretch(Bitmap& dst,
       static_cast<int32_t>(sr.width), static_cast<int32_t>(sr.height)};
   DeferredList& L = deferred_edit(dst);
   uint16_t slot;
-  if (src->decoded_from_source) {
+  if (src->decoded_from_source || src->tone_view()) {
     mrb_int sx = 0, sy = 0;
     slot = deferred_source(L, src, sx, sy, 0, 0);
   } else {

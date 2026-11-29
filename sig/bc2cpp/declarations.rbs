@@ -17,6 +17,8 @@ module LCF
   def self.event_count: (String, String) -> Integer
   def self.event_indent: (untyped, untyped, untyped) -> Integer
   def self.event_index: (String) -> String
+  def self.event_param: (String, String, Numeric, Numeric) -> Integer
+  def self.event_param_count: (String, String, Numeric) -> Integer
   def self.event_params: (String, String, Numeric) -> Array
   def self.event_string: (String, String, Numeric) -> String?
   def self.mapped_file: (String) -> String?
@@ -47,6 +49,7 @@ end
 # Base RBS (scripts/bc2cpp/base_rbs.rb): shapes from the AST, no types.
 # bc2cpp-native: base_lcf
 module LCF
+  def self.append_event_command: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.bare_move: (untyped) -> untyped
   def self.byte_str: (untyped) -> untyped
   def self.double_decode: (untyped) -> untyped
@@ -107,6 +110,7 @@ class LCF::Array2D
   def []=: (untyped, untyped) -> untyped
   def each_peek: () -> untyped
   def expand: () -> untyped
+  def id_limit: () -> untyped
   def index_rows: (untyped, untyped) -> untyped
   def index_rows_to: (untyped, untyped) -> untyped
   def index_section: (untyped) -> untyped
@@ -155,9 +159,11 @@ end
 class LCF::EventCommand
   def code: () -> untyped
   def indent: () -> untyped
-  def string: () -> untyped
+  def initialize: (untyped, untyped) -> untyped
+  def param_count: () -> untyped
   def parameters: () -> untyped
-  def initialize: (untyped, untyped, untyped, untyped) -> untyped
+  def string: () -> untyped
+  def self.build: (untyped, untyped, untyped, untyped) -> untyped
 end
 # bc2cpp-native: base_lcf
 class LCF::EventList
@@ -168,7 +174,11 @@ class LCF::EventList
   def empty?: () -> untyped
   def indent_at: (untyped) -> untyped
   def initialize: (untyped) -> untyped
+  def param_at: (untyped, untyped) -> untyped
+  def param_count_at: (untyped) -> untyped
+  def params_at: (untyped) -> untyped
   def size: () -> untyped
+  def string_at: (untyped) -> untyped
   def to_a: () -> untyped
   def to_lcf: () -> untyped
   def self.empty: () -> untyped
@@ -1706,6 +1716,18 @@ module Game::EventPage
   def self.select_id: (untyped, untyped, untyped, untyped, ?untyped, ?untyped) -> untyped
 end
 # bc2cpp-native: base_rpg
+class Game::EventPositions
+  def []: (untyped) -> untyped
+  def []=: (untyped, untyped) -> untyped
+  def delete: (untyped) -> untyped
+  def each: () -> untyped
+  def empty?: () -> untyped
+  def initialize: (?untyped) -> untyped
+  def keys: () -> untyped
+  def packed: (untyped) -> untyped
+  def reserve: (untyped) -> untyped
+end
+# bc2cpp-native: base_rpg
 class Game::Interpreter
   def wait_kind: () -> untyped
   def message_lines: () -> untyped
@@ -3085,7 +3107,6 @@ class RPG2k::Scene::Map < RPG2k::Scene::Base
   def anim_continuous_period: (untyped) -> untyped
   def anim_spin_period: (untyped) -> untyped
   def anim_target: (untyped, untyped, height: untyped, index: untyped, flash_target: untyped) -> untyped
-  def animation_cell_crop_buffer: () -> untyped
   def animation_cell_dest_rect: (untyped, untyped, untyped) -> untyped
   def animation_cell_opacity: (untyped) -> untyped
   def animation_cell_tone: (untyped) -> untyped
@@ -3124,8 +3145,10 @@ class RPG2k::Scene::Map < RPG2k::Scene::Base
   def close_number_input: () -> untyped
   def close_shop: () -> untyped
   def close_shop_quantity: () -> untyped
+  def coff: (untyped) -> untyped
   def commit_name_input: () -> untyped
   def common_gate_open?: (untyped) -> untyped
+  def compact_alloc: () -> untyped
   def compact_block_mode: (untyped, untyped) -> untyped
   def compact_blocks?: (untyped, untyped, untyped, untyped) -> untyped
   def compact_count: () -> untyped
@@ -3139,7 +3162,9 @@ class RPG2k::Scene::Map < RPG2k::Scene::Base
   def compact_view: (untyped) -> untyped
   def compact_winner_at: (untyped, untyped) -> untyped
   def copy_compact_record: (untyped, untyped) -> untyped
+  def copy_crec: (untyped, untyped, untyped, untyped) -> untyped
   def counter_tile?: (untyped, untyped) -> untyped
+  def crec: (untyped, untyped) -> untyped
   def cu16: (untyped, untyped) -> untyped
   def current_encounter_steps: () -> untyped
   def current_map_tone: () -> untyped
@@ -8419,7 +8444,7 @@ module LCF
 end
 module LCF
   class EventCommand
-    def initialize: (Integer code, Integer indent, String string, untyped parameters) -> untyped
+    def initialize: (LCF::EventList list, Integer index) -> untyped
   end
 end
 module LCF
@@ -9721,8 +9746,8 @@ end
 
 # candidate: cand-emit-f4/LCF/EventCommand.rbs
 class LCF::EventCommand
-  @code: Integer
-  @indent: Integer
+  @index: Integer
+  @list: LCF::EventList
 end
 
 # candidate: cand-emit-f4/LCF/File.rbs
@@ -10018,7 +10043,6 @@ end
 class RPG2k::Scene::Map
   @airship_shadow: RGSS::Sprite | nil
   @animation_bmp: RGSS::Bitmap | nil
-  @animation_cell_crop_buffer: RGSS::Bitmap | nil
   @animation_sprite: RGSS::Sprite | nil
   @bgm_pos_unavailable: bool
   @chipset: nil | Game::ChipSet
@@ -10561,7 +10585,7 @@ class RPG2k::Scene::Map
   def draw_message_run: (untyped, untyped, untyped, untyped, Game::Message::Segment) -> untyped
   def append_choice_lines: (Array?) -> RGSS::Rect?
   def actor_name: (Integer) -> String
-  def toned_animation_cell_src: (RGSS::Bitmap, untyped, untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
+  def toned_animation_sheet: (RGSS::Bitmap, untyped, untyped, untyped, untyped) -> RGSS::Bitmap?
   def table_entries: (LCF::Array2D?) -> Array
 end
 class RPG2k::Scene::Menu
@@ -10674,7 +10698,6 @@ class LCF::EventCommand
   def indent: () -> Integer?
   def string: () -> String?
   def parameters: () -> Array
-  def initialize: (untyped, untyped, untyped, untyped) -> Array
 end
 
 # bc2cpp-native: typed_returns
@@ -12105,7 +12128,6 @@ class RPG2k::Scene::Map
   def anim_continuous_period: (untyped) -> Integer
   def anim_spin_period: (untyped) -> Integer
   def anim_target: (untyped, untyped, height: untyped, index: untyped, flash_target: untyped) -> Hash
-  def animation_cell_crop_buffer: () -> RGSS::Bitmap
   def animation_cell_dest_rect: (untyped, untyped, untyped) -> Array
   def animation_cell_tone: (untyped) -> Array
   def animation_target_pixel: (untyped) -> Array?

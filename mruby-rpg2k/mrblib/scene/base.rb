@@ -122,6 +122,7 @@ class RPG2k
         sprite.x = x
         sprite.y = y
         bmp = Bitmap.new(LIST_ARROW_W, LIST_ARROW_H)
+        bmp._defer # one blit of the windowskin, kept as a draw (DEFERRED_BITMAP) like Window's pause arrow
         if skin
           bmp.blt 0, 0, skin,
                   Rect.new(LIST_ARROW_SRC_X, src_y, LIST_ARROW_W, LIST_ARROW_H)

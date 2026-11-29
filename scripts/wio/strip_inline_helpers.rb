@@ -232,9 +232,6 @@ REWRITES = {
       { first: '      def drive_shop_list',
         last: '      end', # def drive_shop_list's own `end`
         expect_lines: 15, digest: '9c963eb49c92e9e7' },
-      { first: '      def animation_cell_crop_buffer',
-        last: '      end', # def animation_cell_crop_buffer's own `end`
-        expect_lines: 3, digest: '56fbd2a855ef1304' },
       { first: '      def drive_wait',
         last: '      end', # def drive_wait's own `end`
         expect_lines: 9, digest: 'bafc122e97611cf2' },
@@ -449,10 +446,6 @@ REWRITES = {
           @shop.has_menu ? shop_switch(:command) : leave_shop
         end)
 ' }, # drive_shop_list
-      { old: '        buf = animation_cell_crop_buffer
-',
-        new: '        buf = (@animation_cell_crop_buffer ||= Bitmap.new(ANIM_CELL, ANIM_CELL))
-' }, # animation_cell_crop_buffer
       { old: '            drive_wait
 ',
         new: '            (@wait_timer = frames_from_tenths(@interpreter.wait_frames) if @wait_timer.nil?; if @wait_timer <= 0
@@ -611,7 +604,7 @@ REWRITES = {
         expect_lines: 5, digest: '84dc5be5cdad8028' },
       { first: '    # the Decision key (the Maniac Patch\'s own extra wait_type/mode encoding is a',
         last: '    end', # def do_wait's own `end`
-        expect_lines: 11, digest: '6bc1590e1d66a070' },
+        expect_lines: 11, digest: 'bda2fe3dcf3a4be3' },
       { first: '    def finished?',
         last: '    end', # def finished?'s own `end`
         expect_lines: 3, digest: '65302f51dc0f1ff7' },
@@ -644,7 +637,7 @@ REWRITES = {
         expect_lines: 4, digest: 'd4e1d2e6d9c52b04' },
       { first: '    def do_teleport(cmd)',
         last: '    end', # def do_teleport's own `end`
-        expect_lines: 7, digest: '7c0465944567b657' },
+        expect_lines: 7, digest: 'c6f8bf507af8af7a' },
       { first: '    def do_recall_location(cmd)',
         last: '    end', # def do_recall_location's own `end`
         expect_lines: 7, digest: 'cb722adebca1e019' },
@@ -678,7 +671,7 @@ REWRITES = {
         new: '      when Cmd::OPEN_MAIN_MENU   then (@wait_kind = :menu; @waiting = true)' },
       { old: '      when Cmd::WAIT             then do_wait cmd',
         new: '      when Cmd::WAIT             then ' \
-             '(if @state.party.rpg2003? && cmd.parameters.size > 1 && cmd.param(1) != 0; ' \
+             '(if @state.party.rpg2003? && cmd.param_count > 1 && cmd.param(1) != 0; ' \
              '@wait_kind = :wait_key_enter; else; @wait_frames = cmd.param(0); ' \
              '@wait_kind = :wait; end; @waiting = true)' },
       { old: '      if finished?
@@ -738,7 +731,7 @@ REWRITES = {
 ' }, # battle_target_enemy_condition
       { old: '      when Cmd::TELEPORT         then do_teleport cmd
 ',
-        new: '      when Cmd::TELEPORT         then (block_pending_teleport_command ? nil : (dir = @state.party.rpg2003? && cmd.parameters.size > 3 ? teleport_facing(cmd.param(3)) : 0; @teleport = [cmd.param(0), cmd.param(1), cmd.param(2), dir]; @wait_kind = :teleport; @waiting = true))
+        new: '      when Cmd::TELEPORT         then (block_pending_teleport_command ? nil : (dir = @state.party.rpg2003? && cmd.param_count > 3 ? teleport_facing(cmd.param(3)) : 0; @teleport = [cmd.param(0), cmd.param(1), cmd.param(2), dir]; @wait_kind = :teleport; @waiting = true))
 ' }, # do_teleport
       { old: '      when Cmd::RECALL_LOCATION   then do_recall_location cmd
 ',
@@ -1114,8 +1107,8 @@ REWRITES = {
     substitutions: [
       { old: '      state.direction = EventGraphic.numpad_direction(hero[:direction])',
         new: '      state.direction = EventGraphic::LCF_DIR_TO_NUMPAD[hero[:direction]] || 2' },
-      { old: '            positions[id] = [mv[:x], mv[:y], EventGraphic.numpad_direction(mv[:direction])]',
-        new: '            positions[id] = [mv[:x], mv[:y], EventGraphic::LCF_DIR_TO_NUMPAD[mv[:direction]] || 2]' },
+      { old: '            positions[id] = State.pack_position(mv[:x], mv[:y], EventGraphic.numpad_direction(mv[:direction]))',
+        new: '            positions[id] = State.pack_position(mv[:x], mv[:y], EventGraphic::LCF_DIR_TO_NUMPAD[mv[:direction]] || 2)' },
     ],
   },
 }.freeze

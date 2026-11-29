@@ -193,7 +193,7 @@ end
 # raises TypeError on anything else).
 class FakeCmd < LCF::EventCommand
   def initialize(code, params = [], indent: 0, string: '')
-    super(code, indent, string, params)
+    super(LCF::EventList.new(LCF.append_event_command(String.new, code, indent, string, params)), 0)
   end
 end
 
@@ -11647,6 +11647,39 @@ check 'shown pictures round-trip through a real .lsd (#to_lsd/.from_lsd), includ
 
 end
 
+check 'EventPositions keeps packed positions in one table sized to the ids, the rest aside' do
+  ep = Game::EventPositions.new
+  ok ep.empty?, 'a new table is empty'
+  eq nil, ep[3], 'and has no position'
+  ep.reserve(10)
+  eq 30, ep.instance_variable_get(:@data).bytesize, 'reserve makes one String of 3 bytes an id'
+  origin = Game::State.pack_position(0, 0, nil) # packs to 0: still a present entry
+  far = Game::State.pack_position(511, 511, 14)
+  ep[3] = origin
+  ep[9] = far
+  ep[12] = Game::State.pack_position(5, 6, 2) # past the reserve: grown to exactly 13 ids
+  eq 39, ep.instance_variable_get(:@data).bytesize
+  odd = Game::State.pack_position(600, 1, 2) # does not pack: kept as an Array
+  ok odd.is_a?(Array), 'a tile past 511 stays an Array'
+  ep[4] = odd
+  eq origin, ep[3]
+  eq far, ep[9]
+  eq odd, ep[4]
+  eq nil, ep[5], 'an id never set has none'
+  eq nil, ep[-1]
+  eq [3, 4, 9, 12], ep.keys, 'keys are ascending'
+  seen = []
+  ep.each { |id, pos| seen << id }
+  eq [3, 9, 12, 4], seen, 'each yields the packed ids ascending, then the rest'
+  ok !ep.empty?
+  ep[4] = Game::State.pack_position(1, 1, nil)
+  eq Game::State.pack_position(1, 1, nil), ep[4], 'a packed position replaces an Array one'
+  eq [3, 4, 9, 12], ep.keys
+  [3, 4, 9, 12].each { |id| ep[id] = nil }
+  ok ep.empty?, 'removing every entry leaves it empty'
+  eq nil, ep[3]
+end
+
 check 'map_event_positions (a wandered NPC\'s live tile + facing) round-trips through the save' do
   players = {
     1 => FakePlayerRow.new('Hero', '', 0, 5,
@@ -11654,10 +11687,12 @@ check 'map_event_positions (a wandered NPC\'s live tile + facing) round-trips th
   }
   db = FakeActorDB.new(players, [1])
   st = Game::State.new(Game::Party.new(db), 1, 0, 0)
-  st.map_event_positions[3] = [5, 9, 8] # event 3, tile (5, 9), facing up
-  st.map_event_positions[7] = [0, 0, 2]
+  st.map_event_positions[3] = Game::State.pack_position(5, 9, 8) # event 3, tile (5, 9), facing up
+  st.map_event_positions[7] = Game::State.pack_position(0, 0, 2)
   loaded = Game::State.from_lsd(db, st.to_lsd)
-  eq({ 3 => [5, 9, 8], 7 => [0, 0, 2] }, loaded.map_event_positions)
+  eq [3, 7], loaded.map_event_positions.keys
+  eq Game::State.pack_position(5, 9, 8), loaded.map_event_positions[3]
+  eq Game::State.pack_position(0, 0, 2), loaded.map_event_positions[7]
 end
 
 check 'tile_substitutions (a live Tile Substitution table) round-trips through the save' do
@@ -13583,12 +13618,12 @@ check 'to_lsd/from_lsd round-trips a map event\'s custom-route index' do
   st = Game::State.new(Game::Party.new(db), 1, 0, 0)
   # 6 = numpad right, a real direction value (not the wire's own 0..3 --
   # see the field-22 encoding check below for that distinction).
-  st.map_event_positions = { 3 => [5, 7, 6] }
+  st.map_event_positions[3] = Game::State.pack_position(5, 7, 6)
   st.map_event_route_index = { 3 => 4 }
 
   saved = st.to_lsd
   round = Game::State.from_lsd(db, saved)
-  eq [5, 7, 6], round.map_event_positions[3], 'the event\'s position round-trips'
+  eq Game::State.pack_position(5, 7, 6), round.map_event_positions[3], 'the event\'s position round-trips'
   eq 4, round.map_event_route_index[3], 'the mid-route cursor round-trips'
 
   # A save written before this field existed (or one taken before this event
@@ -13599,7 +13634,7 @@ check 'to_lsd/from_lsd round-trips a map event\'s custom-route index' do
   legacy = st.to_lsd
   legacy[111][:events][3].delete(43)
   old = Game::State.from_lsd(db, legacy)
-  eq [5, 7, 6], old.map_event_positions[3], 'position still round-trips without a route index'
+  eq Game::State.pack_position(5, 7, 6), old.map_event_positions[3], 'position still round-trips without a route index'
   eq nil, old.map_event_route_index[3], 'no saved cursor means the route restarts at 0'
 end
 

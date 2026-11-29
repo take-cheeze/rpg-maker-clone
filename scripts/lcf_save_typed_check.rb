@@ -237,7 +237,7 @@ def sample_value(field, depth = 0)
   when :bool_array then [true, false, true]
   when :int16_array then field[:order] ? field[:order].map.with_index { |_, i| i - 1 } : [1, -2, 300]
   when :int32_array then [1, -2, 70_000]
-  when :event then [LCF::EventCommand.new(10110, 0, 'hi', [0, 1, 2]), LCF::EventCommand.new(0, 0, '', [])]
+  when :event then [LCF::EventCommand.build(10110, 0, 'hi', [0, 1, 2]), LCF::EventCommand.build(0, 0, '', [])]
   when :move_commands
     [{ command_id: 1 }, { command_id: 32, parameter_a: 3 }, { command_id: 34, parameter_string: 'x', parameter_a: 1 }]
   when :Array1D

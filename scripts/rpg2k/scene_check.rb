@@ -783,7 +783,7 @@ end
 # raises TypeError on anything else).
 class ECmd < LCF::EventCommand
   def initialize(code, params = [], indent: 0, string: '')
-    super(code, indent, string, params)
+    super(LCF::EventList.new(LCF.append_event_command(String.new, code, indent, string, params)), 0)
   end
 end
 
@@ -18749,7 +18749,7 @@ check "animation_cell_tone reads a cell's four tone fields with schema defaults"
      'a single off-neutral channel is enough to count as toned'
 end
 
-check 'a toned battle animation cell tones through a cached crop instead of blitting the raw sheet' do
+check 'a toned battle animation cell draws from a cached toned view of the sheet' do
   scene, = battle_at_command
   scene.instance_variable_get(:@battle).send(:start_battle_animation,
              { attacker: 'Hero', target: 'Slime', damage: 7, skill: 'Fire',
@@ -18772,8 +18772,10 @@ check 'a toned battle animation cell tones through a cached crop instead of blit
   ok !toned_src.equal?(ma[:sheet]),
      'a toned cell blits from a different bitmap, not the raw sheet'
   rect = bmp.blt_calls.first[3]
-  eq [0, 0, 96, 96], [rect.x, rect.y, rect.width, rect.height],
-     'the toned copy is already cropped to the cell, so its own source rect starts at (0,0)'
+  eq [(cell.cell_id % 5) * 96, (cell.cell_id / 5) * 96, 96, 96], [rect.x, rect.y, rect.width, rect.height],
+     'the toned view is the whole sheet, so the cell keeps its own source rect'
+  ok toned_src.tone_calls.first[0].equal?(ma[:sheet]),
+     'the view is toned from the sheet itself, not from a crop of it'
   eq [ma[:targets][0][:tx] - 48, ma[:targets][0][:ty] - 48], bmp.blt_calls.first[0, 2],
      'and still lands in exactly the same place -- only the source changed'
   eq 255, bmp.blt_calls.first[4], 'opacity is unaffected by tone'
@@ -26970,7 +26972,7 @@ check 'MapViewer marks a map event at its live wandered position, not its spawn 
   ev = event(2, 2, page)
   st = menu_state
   st.map = fake_map(1, { 1 => ev })
-  st.map_event_positions[1] = [5, 0, 2] # wandered to (5, 0) since spawning at (2, 2)
+  st.map_event_positions[1] = Game::State.pack_position(5, 0, 2) # wandered to (5, 0) since spawning at (2, 2)
   scene = RPG2k::Scene::MapViewer.new(fake_parent(fake_db), st)
   contents = scene.instance_variable_get(:@contents)
   header = RPG2k::Scene::MapViewer::HEADER_H
@@ -29596,6 +29598,53 @@ check "the RPG2003 gauge layout floats the actor command window above the cards,
   eq [battle_mod::BATTLE_STATUS_W, battle_mod::BATTLE_PANEL_Y],
      [plain_ui.cmd_win.x, plain_ui.cmd_win.y],
      'the RPG2000 / traditional position is untouched'
+end
+
+# COMPACT_CHUNKS: more compact records than one chunk holds, several to a tile, appended (in id order) out of tile
+# order.
+check 'compact event records span chunks and stay sorted and found, also across a rebuild' do
+  rng = Random.new(7)
+  tiles = (0...30).map { |t| [t % 6, t / 6] }
+  events = {}
+  1.upto(70) do |id|
+    x, y = tiles[rng.rand(30)]
+    pages = { 1 => page(trigger: 0) }
+    if id % 7 == 0
+      flipped = page(trigger: 0, direction: 4)
+      flipped.condition = OpenStruct.new(flags: Game::EventPage::SWITCH_A, switch_a_id: 9)
+      pages[2] = flipped
+    end
+    events[id] = OpenStruct.new(x: x, y: y, pages: pages)
+  end
+  scene = new_scene(events, player: [0, 0])
+  verify = lambda do |label|
+    recs = scene.instance_variable_get(:@compact)
+    n = scene.instance_variable_get(:@compact_n)
+    eq 70, n, "#{label}: every event is a compact record"
+    ok recs.size > 1, "#{label}: in more than one chunk"
+    u16 = ->(c, at) { c.getbyte(at) | (c.getbyte(at + 1) << 8) }
+    keys = (0...n).map do |s|
+      c = recs[s >> 5]
+      b = (s & 31) * 16
+      [u16.call(c, b + 4), u16.call(c, b + 2), u16.call(c, b)]
+    end
+    eq keys.sort, keys, "#{label}: the records are in (y, x, id) order"
+    tiles.each do |x, y|
+      top = events.select { |_, e| e.x == x && e.y == y }.keys.max || 0
+      eq top, scene.event_id_at(x, y), "#{label}: the highest id answers at (#{x}, #{y})"
+    end
+    events.each_key do |id|
+      pos = scene.event_position(id)
+      eq [events[id].x, events[id].y], [pos[:x], pos[:y]], "#{label}: event #{id} is where it was placed"
+    end
+  end
+  verify.call('built')
+  scene.instance_variable_get(:@state).switches[9] = true
+  scene.update
+  verify.call('rebuilt')
+  s = scene.send(:compact_slot, 7)
+  c = scene.instance_variable_get(:@compact)[s >> 5]
+  eq 2, c.getbyte((s & 31) * 16 + 6), 'a flipped event is on its second page'
 end
 
 # -- summary ------------------------------------------------------------------

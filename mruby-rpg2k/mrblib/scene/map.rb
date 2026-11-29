@@ -573,11 +573,8 @@ class RPG2k
                                  # Monster/<name> (battler graphics)
           @animation_cache = LRUBitmapCache.new(constrained_scale(ANIMATION_CACHE_BYTES))
                                  # Battle/<name> (battle animation sheets)
-          # Toned copies of individual animation cells, keyed by sheet identity
-          # + cell id + tone (see #toned_animation_cell_src) -- the same
-          # per-content-key cache shape @picture_tone_cache uses below, sized
-          # per cell (96x96) rather than per whole picture since only one
-          # 96x96 square of a shared sheet is ever toned at a time.
+          # Toned views of animation sheets, keyed by sheet identity + tone
+          # (see #toned_animation_sheet).
           @animation_tone_cache = {}
           @battlecharset_cache =
             LRUBitmapCache.new(constrained_scale(BATTLECHARSET_CACHE_BYTES))
@@ -658,7 +655,7 @@ class RPG2k
         # raw map-data placement the first time #build_events ever sees its
         # id, so an event whose *very first* selected page fails its
         # conditions still has a position to answer from. See #event_id_at.
-        @event_last_position = {}
+        @event_last_position = Game::EventPositions.new
         # Tiles #warn_stale_terrain has already reported this visit -- see
         # #terrain_row_at.
         @warned_stale_terrain = {}
@@ -837,7 +834,6 @@ class RPG2k
         @upper_viewport.dispose if @upper_viewport
         @flash_buffer.dispose if @flash_buffer
         @flash_out_buffer.dispose if @flash_out_buffer
-        @animation_cell_crop_buffer.dispose if @animation_cell_crop_buffer
         # Held by no sprite (see #setup_sprites), so nothing else frees these.
         @chipset_bmp.dispose if @chipset_bmp
         @parallax_img.dispose if @parallax_img
@@ -1712,8 +1708,12 @@ class RPG2k
             id += 1
           end
         else
-          table = @event_conditions = []
+          # One table of the map's ids (EVENT_TABLE), so no array grows by doubling as the ids are read.
+          ids = evs.id_limit
+          table = @event_conditions = Array.new(ids)
           reset_page_conditions
+          @event_last_position.reserve(ids)
+          @state.map_event_positions.reserve(ids)
           evs.each_peek do |id, ev|
             # First sighting of this id this visit: record its raw placement as
             # the fallback #event_id_at falls back to while it has no active
@@ -1728,6 +1728,9 @@ class RPG2k
             build_live_event(id, ev, page_number, restore_route_index, placed, peeked_page(conds, page_number))
           end
           @peeked_pages.clear
+          # Only this pass shares conditions and lists; the lists themselves are what a sweep reads.
+          @shared_conditions = {}
+          @condition_list_index = {}
         end
         sort_compact_events
         rebuild_event_tiles
@@ -2060,11 +2063,12 @@ class RPG2k
       # #record_map_event_positions for the compact records, which never move: once per build.
       def record_compact_positions
         @compact_recorded = true
-        c = @compact
-        n = c.bytesize / CREC
+        recs = @compact
+        n = @compact_n
         s = 0
         while s < n
-          b = s * CREC
+          c = recs[s >> CCHUNK_SHIFT]
+          b = (s & CCHUNK_MASK) * CREC
           if c.getbyte(b + C_FLAGS) & CF_GONE == 0
             id = cu16(c, b)
             x = cu16(c, b + C_X)
@@ -2159,11 +2163,13 @@ class RPG2k
         while i < n || cid
           e = i < n ? evs[i] : nil
           if cid && (e.nil? || cid < e.id)
-            b = compact_slot(cid) * CREC
-            x = cu16(@compact, b + C_X)
-            y = cu16(@compact, b + C_Y)
+            s = compact_slot(cid)
+            c = crec(@compact, s)
+            b = coff(s)
+            x = cu16(c, b + C_X)
+            y = cu16(c, b + C_Y)
             @event_tiles.delete(tile_key(x, y))
-            compact_set_winner(x, y, b / CREC)
+            compact_set_winner(x, y, s)
             cid = next_compact_id(cid + 1)
           else
             index_event_tile(e, e.char.x, e.char.y)
@@ -2282,9 +2288,16 @@ class RPG2k
       CF_TRANSLUCENT = 8
       CF_WINNER = 16  # this record is @event_tiles' one event on its tile (see #index_event_tile)
       CF_GONE = 32    # expanded: the MapEventState in @events stands for it now
+      # COMPACT_CHUNKS: @compact is an Array of chunks of CCHUNK records, one String each, and @compact_n counts the
+      # records: record s is at byte (s & CCHUNK_MASK) * CREC of chunk s >> CCHUNK_SHIFT (#crec, #coff). A big map's
+      # records are then no one block that has to be found whole, nor regrown by doubling as they are appended.
+      CCHUNK_SHIFT = 5
+      CCHUNK_MASK = 31
+      CCHUNK_BYTES = 512 # CREC << CCHUNK_SHIFT
 
       def reset_compact_events
-        @compact = String.new
+        @compact = []
+        @compact_n = 0
         @compact_slots = String.new
         @compact_names = []
         @compact_live = 0
@@ -2302,7 +2315,33 @@ class RPG2k
       end
 
       def compact_count
-        @compact.bytesize / CREC
+        @compact_n
+      end
+
+      # The chunk of +recs+ (@compact or @old_compact) that holds record +slot+, and the record's offset in it.
+      def crec(recs, slot)
+        recs[slot >> CCHUNK_SHIFT]
+      end
+
+      def coff(slot)
+        (slot & CCHUNK_MASK) * CREC
+      end
+
+      # The slot of a new, zeroed record at the end of @compact.
+      def compact_alloc
+        s = @compact_n
+        @compact.push("\0" * CCHUNK_BYTES) if s & CCHUNK_MASK == 0
+        @compact_n = s + 1
+        s
+      end
+
+      # Copy the CREC bytes of a record at +sb+ of +src+ to +db+ of +dst+.
+      def copy_crec(dst, db, src, sb)
+        k = 0
+        while k < CREC
+          dst.setbyte(db + k, src.getbyte(sb + k))
+          k += 1
+        end
       end
 
       # The live record of event +id+, or nil.
@@ -2356,8 +2395,8 @@ class RPG2k
           y = old.char.y
           dir = old.char.direction
         elsif carry && (s = old_compact_slot(id))
-          b = s * CREC
-          oc = @old_compact
+          oc = crec(@old_compact, s)
+          b = coff(s)
           x = cu16(oc, b + C_X)
           y = cu16(oc, b + C_Y)
           dir = oc.getbyte(b + C_DIR) & 15
@@ -2373,18 +2412,19 @@ class RPG2k
         flags = layer
         flags |= CF_OVERLAP if page_overlap_forbidden(page)
         flags |= CF_TRANSLUCENT if page_translucent(page)
-        rec = "\0" * CREC
-        set_cu16(rec, 0, id)
-        set_cu16(rec, C_X, x)
-        set_cu16(rec, C_Y, y)
-        set_cu16(rec, C_PAGE, page_number)
-        set_cu16(rec, C_INDEX, index)
-        rec.setbyte(C_DIR, dir | (build_dir << 4))
-        rec.setbyte(C_FLAGS, flags)
-        rec.setbyte(C_TRIGGER, trigger)
-        rec.setbyte(C_ANIM, anim_type | (pattern << 4))
-        rec.setbyte(C_NAME, name_slot)
-        @compact << rec
+        s = compact_alloc
+        rec = crec(@compact, s)
+        b = coff(s)
+        set_cu16(rec, b, id)
+        set_cu16(rec, b + C_X, x)
+        set_cu16(rec, b + C_Y, y)
+        set_cu16(rec, b + C_PAGE, page_number)
+        set_cu16(rec, b + C_INDEX, index)
+        rec.setbyte(b + C_DIR, dir | (build_dir << 4))
+        rec.setbyte(b + C_FLAGS, flags)
+        rec.setbyte(b + C_TRIGGER, trigger)
+        rec.setbyte(b + C_ANIM, anim_type | (pattern << 4))
+        rec.setbyte(b + C_NAME, name_slot)
         true
       end
 
@@ -2407,24 +2447,26 @@ class RPG2k
       def copy_compact_record(id, page_number)
         s = old_compact_slot(id)
         return false unless s
-        oc = @old_compact
-        b = s * CREC
-        return false unless cu16(oc, b + C_PAGE) == page_number
-        rec = oc.byteslice(b, CREC)
-        name_slot = rec.getbyte(C_NAME)
+        oc = crec(@old_compact, s)
+        ob = coff(s)
+        return false unless cu16(oc, ob + C_PAGE) == page_number
+        name_slot = oc.getbyte(ob + C_NAME)
         if name_slot != 0
-          slot = compact_name_slot(@old_compact_names[name_slot - 1])
-          return false unless slot
-          rec.setbyte(C_NAME, slot)
+          name_slot = compact_name_slot(@old_compact_names[name_slot - 1])
+          return false unless name_slot
         end
-        dirs = rec.getbyte(C_DIR)
+        dirs = oc.getbyte(ob + C_DIR)
         saved = @state.map_event_positions[id]
         saved_dir = saved ? Game::State.position_dir(saved) : nil
         build_dir = saved_dir || dirs >> 4
         return false unless build_dir.is_a?(Integer) && build_dir >= 0 && build_dir < 16
-        rec.setbyte(C_DIR, (dirs & 15) | (build_dir << 4))
-        rec.setbyte(C_FLAGS, rec.getbyte(C_FLAGS) & ~CF_WINNER)
-        @compact << rec
+        t = compact_alloc
+        rec = crec(@compact, t)
+        b = coff(t)
+        copy_crec(rec, b, oc, ob)
+        rec.setbyte(b + C_NAME, name_slot)
+        rec.setbyte(b + C_DIR, (dirs & 15) | (build_dir << 4))
+        rec.setbyte(b + C_FLAGS, rec.getbyte(b + C_FLAGS) & ~CF_WINNER)
         true
       end
 
@@ -2434,59 +2476,71 @@ class RPG2k
 
       # Sort the records #compact_event appended (in id order) by (y, x, id), and index them by id.
       def sort_compact_events
-        src = @compact
-        n = src.bytesize / CREC
+        recs = @compact
+        n = @compact_n
         return if n == 0
         order = Array.new(n) { |i| i }
         order.sort! do |a, b|
-          ab = a * CREC
-          bb = b * CREC
-          ay = cu16(src, ab + C_Y)
-          by = cu16(src, bb + C_Y)
+          ac = recs[a >> CCHUNK_SHIFT]
+          ab = (a & CCHUNK_MASK) * CREC
+          bc = recs[b >> CCHUNK_SHIFT]
+          bb = (b & CCHUNK_MASK) * CREC
+          ay = cu16(ac, ab + C_Y)
+          by = cu16(bc, bb + C_Y)
           if ay != by
             ay <=> by
           else
-            ax = cu16(src, ab + C_X)
-            bx = cu16(src, bb + C_X)
+            ax = cu16(ac, ab + C_X)
+            bx = cu16(bc, bb + C_X)
             ax != bx ? ax <=> bx : a <=> b # appended in id order
           end
         end
-        # COMPACT_EXACT: the sorted copy is one block of exactly the records' size, copied a byte at a time; appending
-        # slices grew it by doubling and kept up to twice that for the rest of the visit.
-        out = "\0" * (n * CREC)
-        max_id = 0
-        o = 0
-        order.each do |i|
-          from = i * CREC
-          k = 0
-          while k < CREC
-            out.setbyte(o + k, src.getbyte(from + k))
-            k += 1
+        # In place, a cycle of the permutation at a time through a one-record scratch: no second copy of the records.
+        tmp = "\0" * CREC
+        start = 0
+        while start < n
+          if order[start] != start
+            copy_crec(tmp, 0, crec(recs, start), coff(start))
+            to = start
+            from = order[to]
+            while from != start
+              copy_crec(crec(recs, to), coff(to), crec(recs, from), coff(from))
+              order[to] = to
+              to = from
+              from = order[to]
+            end
+            copy_crec(crec(recs, to), coff(to), tmp, 0)
+            order[to] = to
           end
-          o += CREC
-          id = cu16(src, from)
+          start += 1
+        end
+        max_id = 0
+        s = 0
+        while s < n
+          id = cu16(crec(recs, s), coff(s))
           max_id = id if id > max_id
+          s += 1
         end
         slots = "\0" * ((max_id + 1) * 2)
         s = 0
         while s < n
-          set_cu16(slots, cu16(out, s * CREC) * 2, s + 1)
+          set_cu16(slots, cu16(crec(recs, s), coff(s)) * 2, s + 1)
           s += 1
         end
-        @compact = out
         @compact_slots = slots
         @compact_live = n
       end
 
       # The first record on tile (x, y), or nil.
       def compact_first_at(x, y)
-        c = @compact
-        n = c.bytesize / CREC
+        recs = @compact
+        n = @compact_n
         lo = 0
         hi = n
         while lo < hi
           mid = (lo + hi) / 2
-          b = mid * CREC
+          c = recs[mid >> CCHUNK_SHIFT]
+          b = (mid & CCHUNK_MASK) * CREC
           ry = cu16(c, b + C_Y)
           if ry < y || (ry == y && cu16(c, b + C_X) < x)
             lo = mid + 1
@@ -2495,7 +2549,8 @@ class RPG2k
           end
         end
         return nil if lo >= n
-        b = lo * CREC
+        c = recs[lo >> CCHUNK_SHIFT]
+        b = (lo & CCHUNK_MASK) * CREC
         cu16(c, b + C_Y) == y && cu16(c, b + C_X) == x ? lo : nil
       end
 
@@ -2504,10 +2559,11 @@ class RPG2k
         return nil if @compact_live == 0
         s = compact_first_at(x, y)
         return nil unless s
-        c = @compact
-        n = c.bytesize / CREC
+        recs = @compact
+        n = @compact_n
         while s < n
-          b = s * CREC
+          c = recs[s >> CCHUNK_SHIFT]
+          b = (s & CCHUNK_MASK) * CREC
           break unless cu16(c, b + C_Y) == y && cu16(c, b + C_X) == x
           f = c.getbyte(b + C_FLAGS)
           return s if f & CF_WINNER != 0 && f & CF_GONE == 0
@@ -2519,10 +2575,11 @@ class RPG2k
       # Clear CF_WINNER on every record on (x, y); with +slot+, set it on that one.
       def compact_set_winner(x, y, slot)
         s = compact_first_at(x, y)
-        c = @compact
-        n = c.bytesize / CREC
+        recs = @compact
+        n = @compact_n
         while s && s < n
-          b = s * CREC
+          c = recs[s >> CCHUNK_SHIFT]
+          b = (s & CCHUNK_MASK) * CREC
           break unless cu16(c, b + C_Y) == y && cu16(c, b + C_X) == x
           f = c.getbyte(b + C_FLAGS) & ~CF_WINNER
           f |= CF_WINNER if s == slot
@@ -2546,10 +2603,11 @@ class RPG2k
         return false if @compact_live == 0
         s = compact_first_at(x, y)
         return false unless s
-        c = @compact
-        n = c.bytesize / CREC
+        recs = @compact
+        n = @compact_n
         while s < n
-          b = s * CREC
+          c = recs[s >> CCHUNK_SHIFT]
+          b = (s & CCHUNK_MASK) * CREC
           break unless cu16(c, b + C_Y) == y && cu16(c, b + C_X) == x
           f = c.getbyte(b + C_FLAGS)
           if f & CF_GONE == 0
@@ -2578,8 +2636,8 @@ class RPG2k
       # Turn record +slot+ into the MapEventState #build_events would have kept for it, in its place in @events
       # (id order) and in the tile indexes.
       def expand_compact(slot)
-        c = @compact
-        b = slot * CREC
+        c = crec(@compact, slot)
+        b = coff(slot)
         id = cu16(c, b)
         page_number = cu16(c, b + C_PAGE)
         x = cu16(c, b + C_X)
@@ -2607,7 +2665,7 @@ class RPG2k
         n = compact_count
         s = 0
         while s < n
-          expand_compact(s) if @compact.getbyte(s * CREC + C_FLAGS) & CF_GONE == 0
+          expand_compact(s) if crec(@compact, s).getbyte(coff(s) + C_FLAGS) & CF_GONE == 0
           s += 1
         end
         @events
@@ -2616,8 +2674,8 @@ class RPG2k
       # Carry a compact record's state into its rebuilt MapEventState, as #carry_event_state does: a record's
       # character carries only its tile and facing (#compact_event).
       def carry_compact_state(slot, e)
-        c = @old_compact
-        b = slot * CREC
+        c = crec(@old_compact, slot)
+        b = coff(slot)
         ch = e.char
         ch.x = cu16(c, b + C_X)
         ch.y = cu16(c, b + C_Y)
@@ -3678,7 +3736,7 @@ class RPG2k
         e = @event_tiles[tile_key(x, y)]
         return e.trigger if e
         s = compact_winner_at(x, y)
-        s ? @compact.getbyte(s * CREC + C_TRIGGER) : nil
+        s ? crec(@compact, s).getbyte(coff(s) + C_TRIGGER) : nil
       end
 
       # Turn `ev` to face the player and run its command list. `by_decision_key`
@@ -5023,7 +5081,7 @@ class RPG2k
           i += 1
         end
         s = compact_slot(id)
-        page_number != (s ? cu16(@compact, s * CREC + C_PAGE) : nil)
+        page_number != (s ? cu16(crec(@compact, s), coff(s) + C_PAGE) : nil)
       end
 
       def page_condition_ids(list)
@@ -5818,7 +5876,8 @@ class RPG2k
           if ev
             [ev.char.x, ev.char.y]
           elsif (s = compact_slot(target))
-            [cu16(@compact, s * CREC + C_X), cu16(@compact, s * CREC + C_Y)]
+            c = crec(@compact, s)
+            [cu16(c, coff(s) + C_X), cu16(c, coff(s) + C_Y)]
           else
             pos = @event_last_position[target]
             pos && [Game::State.position_x(pos), Game::State.position_y(pos)]
@@ -6404,7 +6463,7 @@ class RPG2k
         if ev
           best = ev.id
         elsif (s = compact_winner_at(x, y))
-          best = cu16(@compact, s * CREC)
+          best = cu16(crec(@compact, s), coff(s))
         end
         @erased_event_positions.each do |id, tile|
           best = id if tile == [x, y] && id > best
@@ -6447,9 +6506,10 @@ class RPG2k
           return { x: c.x, y: c.y, direction: c.direction }
         end
         if (s = compact_slot(id))
-          b = s * CREC
-          return { x: cu16(@compact, b + C_X), y: cu16(@compact, b + C_Y),
-                   direction: @compact.getbyte(b + C_DIR) & 15 }
+          c = crec(@compact, s)
+          b = coff(s)
+          return { x: cu16(c, b + C_X), y: cu16(c, b + C_Y),
+                   direction: c.getbyte(b + C_DIR) & 15 }
         end
         pos = @event_last_position[id]
         pos && { x: Game::State.position_x(pos), y: Game::State.position_y(pos), direction: Game::State.position_dir(pos) }
@@ -9745,36 +9805,18 @@ class RPG2k
         animation_cell_tone(cell).any? { |v| v != 100 }
       end
 
-      # The crop a cell's raw 96x96 square is lifted into before toning: every
-      # cell shares one 480x480/640x640 sheet, so there is no single "whole
-      # source" to keep a toned copy of, and lifting the square first (the
-      # same way `#flashed_charset` lifts a CharSet frame) means the cache
-      # below only ever holds cell-sized toned copies. A toned crop becomes
-      # the cache entry itself (see #toned_animation_cell_src).
-      def animation_cell_crop_buffer
-        @animation_cell_crop_buffer ||= Bitmap.new(ANIM_CELL, ANIM_CELL)
-      end
-
-      # The cell's raw sheet square with its tone baked in, cached per (sheet,
-      # cell id, tone) so the software tone pass runs when a new tone/cell
-      # combination is first drawn rather than every frame -- the same
-      # caching shape `#toned_picture_src` uses for Show Picture, sized down
-      # to one cell instead of a whole picture. Keyed by the sheet bitmap's
-      # own `#object_id` rather than its name (there is no cell-level name to
-      # key by, and unlike `@picture_cache`'s entries `ma[:sheet]` is already
-      # held live for the animation's whole run once fetched -- see
-      # `#draw_vehicle_frame`/`#draw_player_frame`'s own `charset.object_id`
-      # frame-memo keys for the same identity-key precedent in this file); a
-      # sheet reload after cache eviction simply keys fresh entries under the
-      # new object, leaving the old ones to age out of the bound below same
-      # as any other.
-      def toned_animation_cell_src(sheet, cid, sx, sy, tr, tg, tb, ty)
-        key = [sheet.object_id, cid, tr, tg, tb, ty]
+      # The cell's sheet with its tone applied, cached per (sheet, tone): a
+      # Bitmap#tone_blt of a decoded indexed sheet keeps the sheet's own
+      # indices under a toned palette (TONE_VIEW in mruby-rgss/src/lib.cxx), so
+      # an entry is a palette, not a copy of the cell, and a deferred layer
+      # draws from it without copying the cell either. Keyed by the sheet's
+      # `#object_id`, as #draw_vehicle_frame keys its frame memo by the
+      # charset's: `ma[:sheet]` stays held for the animation's run.
+      def toned_animation_sheet(sheet, tr, tg, tb, ty)
+        key = [sheet.object_id, tr, tg, tb, ty]
         cached = @animation_tone_cache[key]
         return cached if cached
-        buf = animation_cell_crop_buffer
-        buf.clear
-        buf.blt 0, 0, sheet, Rect.new(sx, sy, ANIM_CELL, ANIM_CELL)
+        view = Bitmap.new(sheet.width, sheet.height)
         tone = Tone.new(Scene::Map.tone_channel(tr), Scene::Map.tone_channel(tg),
                         Scene::Map.tone_channel(tb),
                         # Mirrors `#toned_picture_src`'s own sign flip for
@@ -9785,22 +9827,18 @@ class RPG2k
                         # NOT independently verified against genuine RPG_RT
                         # under wine for this specific field.
                         Scene::Map.tone_channel(ty) * -1)
-        # Toned in place, so a cell of an indexed sheet stays indices over a
-        # toned palette (TONED_INDEXED in mruby-rgss/src/lib.cxx); the cache
-        # keeps this crop and the next cell is lifted into a new one.
-        buf.tone_blt buf, tone
-        @animation_cell_crop_buffer = nil
+        view.tone_blt sheet, tone
         # Bounded the same way #toned_picture_src bounds
         # @picture_tone_cache -- see its own comment.
         @animation_tone_cache.delete(@animation_tone_cache.keys.first) if
           @animation_tone_cache.size >= constrained_scale(ANIMATION_CELL_TONE_CACHE_MAX)
-        @animation_tone_cache[key] = buf
+        @animation_tone_cache[key] = view
       rescue StandardError => e
-        $stderr.puts "[RPG2k] animation cell ##{cid} tone failed, drawn untinted: #{e.message}"
+        $stderr.puts "[RPG2k] animation sheet tone failed, drawn untinted: #{e.message}"
         nil
       end
 
-      # How many toned animation-cell variants to keep before evicting the
+      # How many toned animation-sheet views to keep before evicting the
       # oldest -- see #PICTURE_TONE_CACHE_MAX's own comment for why this is
       # bounded at all.
       ANIMATION_CELL_TONE_CACHE_MAX = 16
@@ -9818,11 +9856,7 @@ class RPG2k
         src_rect = Rect.new(sx, sy, ANIM_CELL, ANIM_CELL)
         if toned_animation_cell?(cell)
           tr, tg, tb, ty = animation_cell_tone(cell)
-          toned = toned_animation_cell_src(sheet, cid, sx, sy, tr, tg, tb, ty)
-          if toned
-            src_bmp = toned
-            src_rect = Rect.new(0, 0, ANIM_CELL, ANIM_CELL)
-          end
+          src_bmp = toned_animation_sheet(sheet, tr, tg, tb, ty) || sheet
         end
         zoom = animation_cell_zoom(cell)
         if zoom == 100
@@ -9987,7 +10021,7 @@ class RPG2k
         # next map, and the destination's pages are chosen fresh.
         @erased_events = {}
         @erased_event_positions = {}
-        @event_last_position = {}
+        @event_last_position = Game::EventPositions.new
         # A saved wandered position is scoped to the map it was taken on --
         # event ids repeat per map, so carrying this forward would misapply a
         # stale entry to an unrelated event on the destination map. Dropped
@@ -10008,7 +10042,7 @@ class RPG2k
         # ordinary Transfer Player (see #build_parallels' own comment) even
         # though #new_parallel now knows how to resume one -- this reset is
         # what keeps that true.
-        @state.map_event_positions = {}
+        @state.map_event_positions = Game::EventPositions.new
         @state.map_event_route_index = {}
         @state.map_event_exec = {}
         # Tiles #warn_stale_terrain has already reported are per-visit too, same
@@ -12589,11 +12623,11 @@ class RPG2k
         i = 0
         size = ordered.size
         # The compact records are already in (y, x, id) order: merge them in.
-        c = @compact
-        n = c.bytesize / CREC
+        recs = @compact
+        n = @compact_n
         s = 0
         while i < size || s < n
-          if s < n && c.getbyte(s * CREC + C_FLAGS) & CF_GONE != 0
+          if s < n && recs[s >> CCHUNK_SHIFT].getbyte((s & CCHUNK_MASK) * CREC + C_FLAGS) & CF_GONE != 0
             s += 1
           elsif s < n && (i >= size || compact_drawn_before?(s, ordered[i]))
             draw_event compact_view(s), cam_x, cam_y
@@ -12609,14 +12643,15 @@ class RPG2k
 
       # Whether record +slot+ sorts before +e+ in #event_draw_order.
       def compact_drawn_before?(slot, e)
-        b = slot * CREC
-        y = cu16(@compact, b + C_Y)
+        c = crec(@compact, slot)
+        b = coff(slot)
+        y = cu16(c, b + C_Y)
         ey = e.char.y
         return y < ey unless y == ey
-        x = cu16(@compact, b + C_X)
+        x = cu16(c, b + C_X)
         ex = e.char.x
         return x < ex unless x == ex
-        cu16(@compact, b) < e.id
+        cu16(c, b) < e.id
       end
 
       # A scratch MapEventState showing record +slot+ as #build_event_at would build it, for #draw_event only: it is
@@ -12627,8 +12662,8 @@ class RPG2k
           v = @compact_view = MapEventState.new(Game::Character.new)
           v.move_count = TILE
         end
-        c = @compact
-        b = slot * CREC
+        c = crec(@compact, slot)
+        b = coff(slot)
         v.id = cu16(c, b)
         f = c.getbyte(b + C_FLAGS)
         v.layer = f & CF_LAYER

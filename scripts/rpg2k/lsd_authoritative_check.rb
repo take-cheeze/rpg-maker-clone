@@ -117,9 +117,9 @@ class FakeActorDB
   # SAVE_SYSTEM field 125's own database-backed lookup).
   attr_accessor :chipset, :terrain
   def common_event
-    { 1 => { event: [LCF::EventCommand.new(11410, 0, '', [1]),
-                     LCF::EventCommand.new(11410, 0, '', [1]),
-                     LCF::EventCommand.new(0, 0, '', [])] } }
+    { 1 => { event: [LCF::EventCommand.build(11410, 0, '', [1]),
+                     LCF::EventCommand.build(11410, 0, '', [1]),
+                     LCF::EventCommand.build(0, 0, '', [])] } }
   end
   # `enemy_group` defaults to "every id exists" (Hash.new(true)) since most
   # checks using this fixture have nothing to do with troop validity; pass an
@@ -266,7 +266,7 @@ def rich_state(db = rich_party_db)
   st.teleport_targets = { 2 => { x: 3, y: 4, switch_id: 9 } }
   st.escape_target = { map_id: 5, x: 6, y: 7, switch_id: 11 }
   st.common_event_progress = { 1 => 2 }
-  st.map_event_positions = { 3 => [4, 5, 6] }
+  st.map_event_positions[3] = Game::State.pack_position(4, 5, 6)
   st.map_event_route_index = { 3 => 1 }
   st.tile_substitutions = [{ 1 => 2 }, { 3 => 4 }]
   st.font_id = 2
@@ -348,6 +348,12 @@ STATE_IVARS = %i[map_id x y direction menu_access save_access current_bgm memori
                  escape_count escape_target system_bgm system_sfx screen_transitions
                  system_graphic font_id boarded].freeze
 
+def event_positions_h(positions)
+  out = {}
+  positions.each { |id, pos| out[id] = pos }
+  out
+end
+
 def live_fields(st)
   ivars_of(st, *STATE_IVARS).merge(
     switches: st.switches.to_h, variables: st.variables.to_h,
@@ -357,6 +363,7 @@ def live_fields(st)
     timer_visible: st.timer_visible,
     message_config: message_config_fields(st.message_config),
     weather: st.weather.to_h,
+    map_event_positions: event_positions_h(st.map_event_positions),
     screen: ivars_of(st.screen, :pan_x, :pan_y, :pan_tx, :pan_ty, :pan_step, :pan_locked),
     pictures: st.instance_variable_get(:@pictures).each_with_object({}) { |(id, p), out| out[id] = p.to_h },
     vehicles: { boat: vehicle_fields(st.vehicle(:boat)), ship: vehicle_fields(st.vehicle(:ship)),
@@ -423,11 +430,11 @@ end
 
 # An interpreter's live #call_stack_snapshot, parked on a Wait (inside Call Event when +nested+).
 def running_snapshot(st, event_id, nested:, decision: false)
-  wait = LCF::EventCommand.new(11410, 0, '', [5])
-  called = [LCF::EventCommand.new(11410, 0, '', [1]), wait]
+  wait = LCF::EventCommand.build(11410, 0, '', [5])
+  called = [LCF::EventCommand.build(11410, 0, '', [1]), wait]
   it = Game::Interpreter.new(st)
   it.resolver = SnapshotResolver.new({ 3 => called })
-  it.start(nested ? [LCF::EventCommand.new(12330, 0, '', [0, 3, 0]), wait] : [wait, wait])
+  it.start(nested ? [LCF::EventCommand.build(12330, 0, '', [0, 3, 0]), wait] : [wait, wait])
   it.event_id = event_id
   it.triggered_by_decision_key = decision
   it.update
@@ -582,7 +589,7 @@ end
 check 'legacy wrapped foreground frames still load' do
   db = rich_party_db
   st = rich_state(db)
-  frame = Game::Interpreter::Frame.new([LCF::EventCommand.new(11410, 0, '', [1])], 1, 5, false)
+  frame = Game::Interpreter::Frame.new([LCF::EventCommand.build(11410, 0, '', [1])], 1, 5, false)
   st.foreground_event_exec = Game::State::ForegroundExec.new(nil, [frame])
   save = st.to_lsd(nil, nil, 1, db)
   wrapper = LCF::Array1D.new('', { elements: LCF::Schema::SAVE_LEGACY_FOREGROUND_EVENT })

@@ -76,8 +76,8 @@ def build_map_unit_fixture
 
   talk_page = LCF::Array1D.new('', page_field)
   talk_page[21] = 'Chara1'
-  talk_page[52] = [LCF::EventCommand.new(10120, 0, 'Hello', [1, 2]),
-                    LCF::EventCommand.new(20110, 0, '', [])]
+  talk_page[52] = [LCF::EventCommand.build(10120, 0, 'Hello', [1, 2]),
+                    LCF::EventCommand.build(20110, 0, '', [])]
   talk_pages = LCF::Array2D.new('', page_field)
   talk_pages[1] = talk_page
   talker = LCF::Array1D.new('', events_field)
