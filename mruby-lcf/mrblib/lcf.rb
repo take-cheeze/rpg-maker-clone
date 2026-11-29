@@ -777,7 +777,7 @@ module LCF
     # a nil chunk id and raises, as the dotted form did.
     def [] idx
       idx = field_id(idx) if idx.is_a? Symbol
-      cached = @decoded && @decoded[idx]
+      cached = decoded idx
       return cached if cached
       data = @data
       d = data ? data[idx] : nil
@@ -787,7 +787,7 @@ module LCF
       value = if data.nil?
                 v = buf_value idx, elem
                 # SHORT_LAYER: kept, as below, so every read shares the one table and #to_lcf writes its edits.
-                (@decoded ||= {})[idx] = v if v.is_a?(ShortArray)
+                keep_decoded idx, v if v.is_a?(ShortArray)
                 v
               elsif !d.is_a?(Integer)
                 v = LCF.to_rb d, elem
@@ -802,8 +802,7 @@ module LCF
               end
       if value.is_a?(Array1D) || value.is_a?(Array2D) || value.is_a?(EventList) ||
          LCF.sget(elem, :type) == :event || LCF.sget(elem, :type) == :move_commands
-        @decoded ||= {}
-        @decoded[idx] = value
+        keep_decoded idx, value
       end
       value
     end
@@ -843,7 +842,7 @@ module LCF
       materialize
       was = chunk_value_bytes(@data[idx])
       @data[idx] = nil
-      @decoded.delete(idx) if @decoded
+      drop_decoded idx
       was
     end
 
@@ -864,7 +863,7 @@ module LCF
       else
         raise "cannot encode chunk #{idx} without a schema"
       end
-      @decoded.delete(idx) if @decoded
+      drop_decoded idx
       value
     end
 
@@ -918,7 +917,13 @@ module LCF
     # memory, so the file can be rewritten under this record.
     def load_lazy
       @data&.each_with_index { |v, idx| @data[idx] = chunk_bytes(v) if v.is_a?(Integer) }
-      @decoded&.each_value { |v| v.load_lazy if v.is_a?(Array2D) }
+      d = @decoded
+      i = 1
+      while d && i < d.size
+        v = d[i]
+        v.load_lazy if v.is_a?(Array2D)
+        i += 2
+      end
       @io = nil
     end
 
@@ -953,10 +958,67 @@ module LCF
       @buf = nil
     end
 
+    # DECODED_PAIRS: the values #[] keeps are @decoded, [chunk id, value, ...]. A record keeps one or two, which an
+    # Array holds in its own slot or a small buffer, where a Hash took about 40 bytes more.
+    def decoded idx
+      d = @decoded
+      return nil unless d
+
+      i = 0
+      n = d.size
+      while i < n
+        return d[i + 1] if d[i] == idx
+
+        i += 2
+      end
+      nil
+    end
+
+    def keep_decoded idx, value
+      d = @decoded
+      unless d
+        @decoded = [idx, value]
+        return value
+      end
+      i = 0
+      n = d.size
+      while i < n
+        if d[i] == idx
+          d[i + 1] = value
+          return value
+        end
+        i += 2
+      end
+      d.push idx
+      d.push value
+      value
+    end
+
+    def drop_decoded idx
+      d = @decoded
+      return unless d
+
+      i = 0
+      while i < d.size
+        if d[i] == idx
+          d.delete_at i
+          d.delete_at i
+          return
+        end
+        i += 2
+      end
+    end
+
     # The chunks of @buf, with the SHORT_LAYER tables #[] kept in place of theirs.
     def buf_table
       table = read_chunks(@buf, [])
-      @decoded&.each { |idx, v| table[idx] = v if v.is_a?(ShortArray) }
+      d = @decoded
+      i = 0
+      while d && i < d.size
+        v = d[i + 1]
+        table[d[i]] = v if v.is_a?(ShortArray)
+        i += 2
+      end
       table
     end
 
