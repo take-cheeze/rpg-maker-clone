@@ -664,6 +664,7 @@ class RPG2k
         @warned_stale_terrain = {}
         reset_page_conditions
         @event_pages = {}
+        @event_page_numbers = {}
         @event_conditions = nil
         RGSS::Profiler.section(:"map.transition.build_events") { build_events }
         @interpreter.resolver = build_resolver
@@ -1760,8 +1761,7 @@ class RPG2k
         old = placed && placed[id]
         return if placed && old.nil? && copy_compact_record(id, page_number)
 
-        pages = (@event_pages ||= {})[id]
-        page = pages ? pages[page_number] : nil
+        page = kept_event_page(id, page_number)
         page ||= peeked || (ev ||= @map.unit[:events].peek(id))[:pages].peek(page_number)
         return if compact_event(id, ev, page, page_number, old, !placed.nil?)
 
@@ -1775,19 +1775,29 @@ class RPG2k
         @events.push(e)
       end
 
-      # PAGE_CACHE: the record of page +page_number+ of event +id+, kept from the first time it is selected this visit.
-      # Events and pages are otherwise only peeked (LCF::Array2D#each_peek), so only pages some event has been on stay
-      # decoded, and a page reads back as the same object, which #pages_changed?, #carry_event_state and
-      # #build_parallels test.
+      # PAGE_CACHE: the record of page +page_number+ of event +id+, kept while the event is built on that page. Events
+      # and pages are otherwise only peeked (LCF::Array2D#each_peek), and a page reads back as the same object while
+      # the event stays on it, which #carry_event_state and #build_parallels test. Only the page the event was last
+      # built on is kept, so the pages of events that keep switching do not pile up for the rest of the visit.
       def event_page(id, page_number)
-        pages = ((@event_pages ||= {})[id] ||= [])
-        pages[page_number] ||= @map.unit[:events].peek(id)[:pages].peek(page_number)
+        kept_event_page(id, page_number) ||
+          keep_event_page(id, page_number, @map.unit[:events].peek(id)[:pages].peek(page_number))
       end
 
-      # Keep +page+, a peek of page +page_number+ of event +id+, as #event_page's record unless one is kept already.
+      # The page #keep_event_page kept for event +id+ if it is page +page_number+, else nil.
+      def kept_event_page(id, page_number)
+        numbers = @event_page_numbers
+        numbers && numbers[id] == page_number ? @event_pages[id] : nil
+      end
+
+      # Keep +page+, a peek of page +page_number+ of event +id+, as #event_page's record unless that page is kept
+      # already; a page kept for another number is dropped.
       def keep_event_page(id, page_number, page)
-        pages = ((@event_pages ||= {})[id] ||= [])
-        pages[page_number] ||= page
+        kept = kept_event_page(id, page_number)
+        return kept if kept
+
+        (@event_page_numbers ||= {})[id] = page_number
+        (@event_pages ||= {})[id] = page
       end
 
       # PAGE_CONDITIONS: an event's pages as [page id, condition, ...], kept per visit in @condition_lists, so
@@ -2605,8 +2615,14 @@ class RPG2k
         3
       end
 
+      # PAGE_ROUTE: the route is decoded from the page's bytes into a record nobody keeps, so the kept page record
+      # (PAGE_CACHE) does not hold the decoded route, and the Hashes both records cache decodes in, for as long as the
+      # event lives. Only #build_event_at and #carry_event_state read it; a MoveRoute keeps the command list it needs.
       def page_move_route(page)
-        page[:move_route]
+        return page[:move_route] unless page.is_a?(LCF::Array1D)
+
+        raw = page.raw_chunk(:move_route)
+        raw && LCF::Array1D.new(raw, { elements: LCF::Schema::MOVE_ROUTE })
       rescue StandardError => e
         $stderr.puts page_field_note(:move_route, nil, e)
         nil
@@ -9938,6 +9954,7 @@ class RPG2k
         @warned_stale_terrain = {}
         reset_page_conditions
         @event_pages = {}
+        @event_page_numbers = {}
         @event_conditions = nil
         RGSS::Profiler.section(:"map.transition.build_events") { build_events }
         @interpreter.resolver = build_resolver
