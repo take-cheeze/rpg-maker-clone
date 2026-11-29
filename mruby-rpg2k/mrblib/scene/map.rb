@@ -1712,9 +1712,10 @@ class RPG2k
             id += 1
           end
         else
-          table = @event_conditions = []
-          reset_page_conditions
+          # One table of the map's ids (EVENT_TABLE), so no array grows by doubling as the ids are read.
           ids = evs.id_limit
+          table = @event_conditions = Array.new(ids)
+          reset_page_conditions
           @event_last_position.reserve(ids)
           @state.map_event_positions.reserve(ids)
           evs.each_peek do |id, ev|
