@@ -50,14 +50,13 @@ size_t wio_diag_length() {
 extern "C" {
 
 // The seeed core links with --wrap=_write and its own __wrap__write drops the
-// bytes; this one is linked first and keeps them. Every game file is read-only.
+// bytes; this one is linked first and keeps them.
 int __wrap__write(int fd, const char* buf, int len) {
   if (fd == 1 || fd == 2) {
     wio_diag_write(buf, len);
     return len;
   }
-  errno = EBADF;
-  return -1;
+  return wio_game_file_write(fd, buf, len);
 }
 
 }  // extern "C"

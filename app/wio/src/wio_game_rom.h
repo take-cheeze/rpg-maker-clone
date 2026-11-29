@@ -56,6 +56,9 @@ const void* wio_game_lcf_map(const char* path, size_t* len);
 // first, or nullptr.
 const void* wio_file_cache_map(const char* path, size_t* len)
     __attribute__((weak));
+// write(2) to a file fd (>= 3): a card game's save (SAVE_FILE). The firmware's
+// __wrap__write sends fds 1 and 2 to its log and the rest here.
+extern "C" int wio_game_file_write(int fd, const char* buf, int len);
 // Appends to the diagnostic log (stdout/stderr land here too).
 void wio_diag_write(const char* text, size_t len);
 void wio_diag_printf(const char* fmt, ...)

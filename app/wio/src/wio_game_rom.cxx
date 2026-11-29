@@ -4,7 +4,8 @@
 // copy out of the image the way they copy off the card, so the heap behaves
 // the same with either; an image file is decoded, and the database and maps
 // read, in place instead (wio_game_file_map, wio_game_lcf_map: a card's from
-// the QSPI file cache). Writes to a file are refused (EROFS).
+// the QSPI file cache). A game path opened for writing is a card game's save
+// (SAVE_FILE, wio_sd_create); any other write is refused (EROFS).
 
 #include "wio_game_rom.h"
 
@@ -169,7 +170,19 @@ const void* wio_game_lcf_map(const char* path, size_t* len) {
 extern "C" {
 
 int _open(const char* path, int flags, ...) {
-  if ((flags & O_ACCMODE) != O_RDONLY) {
+  const bool write = (flags & O_ACCMODE) != O_RDONLY;
+#if WIO_SD
+  const char* rel = game_relative(path);
+  const bool card = rel && wio_sd_state() == WIO_SD_GAME;
+#else
+  const bool card = false;
+#endif
+  // SAVE_FILE: a file is written whole ("wb"), never updated in place.
+  if (write && (!card || (flags & O_ACCMODE) != O_WRONLY ||
+                (flags & (O_CREAT | O_TRUNC)) != (O_CREAT | O_TRUNC))) {
+    std::fprintf(stderr, "[Wio] %s: not writable (%s)\n", path,
+                 card ? "only whole files are written"
+                      : "saves need the game on the microSD card");
     errno = EROFS;
     return -1;
   }
@@ -181,9 +194,8 @@ int _open(const char* path, int flags, ...) {
     return -1;
   }
 #if WIO_SD
-  const char* rel = game_relative(path);
-  if (rel && wio_sd_state() == WIO_SD_GAME) {
-    const int h = wio_sd_open(rel);
+  if (card) {
+    const int h = write ? wio_sd_create(rel) : wio_sd_open(rel);
     if (h < 0) {
       errno = -h;
       return -1;
@@ -207,11 +219,16 @@ int _close(int fd) {
     errno = EBADF;
     return -1;
   }
-#if WIO_SD
-  if (f->sd >= 0)
-    wio_sd_close(f->sd);
-#endif
   f->used = false;
+#if WIO_SD
+  if (f->sd >= 0) {
+    const int r = wio_sd_close(f->sd);
+    if (r < 0) {
+      errno = -r;
+      return -1;
+    }
+  }
+#endif
   return 0;
 }
 
@@ -287,6 +304,26 @@ int _fstat(int fd, struct stat* st) {
   st->st_mode = S_IFREG;
   st->st_size = size_of(f);
   return 0;
+}
+
+int wio_game_file_write(int fd, const char* buf, int len) {
+  OpenFile* f = slot_of(fd);
+  if (!f || len < 0) {
+    errno = EBADF;
+    return -1;
+  }
+#if WIO_SD
+  if (f->sd >= 0) {
+    const int n = wio_sd_write(f->sd, buf, static_cast<unsigned>(len));
+    if (n < 0) {
+      errno = -n;
+      return -1;
+    }
+    return n;
+  }
+#endif
+  errno = EBADF;
+  return -1;
 }
 
 int _isatty(int fd) {

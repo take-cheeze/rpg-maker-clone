@@ -271,7 +271,9 @@ class RPG2k
       def slot_timestamp(slot)
         path = parent.lsd_path(slot)
         return nil unless path && File.exist?(path)
-        title = LCF::SaveData.new(File.open(path, "rb"))[100]
+        # Closed here, not by the GC: a slot list of saves can outnumber the
+        # files a port keeps open (the Wio's eight).
+        title = File.open(path, "rb") { |f| LCF::SaveData.new(f) }[100]
         title && title[:timestamp]
       rescue StandardError => e
         $stderr.puts "[RPG2k] save slot #{slot} timestamp unreadable: #{e.class}: #{e.message}"

@@ -26,6 +26,8 @@
 #                        of in the image (which then carries the config and the
 #                        font only); with `pack`, with its wio_bitmaps.bin
 #                        (scripts/wio/sd_bitmaps.rb) for the QSPI image cache
+#     --card FILE        with --sd: the card image is FILE, made there when it does not exist, and the run writes
+#                        to it (the game's saves), so the next run with it sees them
 #     --qspi-out FILE    save the 4 MB QSPI flash when the run is over
 #     --qspi-in FILE     start from a saved flash (the same ELF and --config):
 #                        a reboot, with the image cache as the last run left it
@@ -44,7 +46,7 @@ usage() {
 elf="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 game="$2"
 shift 2
-board=real config='frames=600' seconds=120 font='' log='' trace='' trace_at=25 heapwalk='' sd='' qspi_out='' qspi_in='' rom_graph='' framehash=''
+board=real config='frames=600' seconds=120 font='' log='' trace='' trace_at=25 heapwalk='' sd='' card='' qspi_out='' qspi_in='' rom_graph='' framehash=''
 expects=()
 while [[ $# -gt 0 ]]; do
   case $1 in
@@ -58,6 +60,7 @@ while [[ $# -gt 0 ]]; do
     --trace-at) trace_at=$2 ;;
     --heapwalk) heapwalk=$(mkdir -p "$2" && cd "$2" && pwd) ;;
     --sd) [[ $2 == pack || $2 == nopack ]] || usage; sd=$2 ;;
+    --card) card=$(cd "$(dirname "$2")" && pwd)/$(basename "$2") ;;
     --qspi-out) qspi_out=$(cd "$(dirname "$2")" && pwd)/$(basename "$2") ;;
     --qspi-in) qspi_in=$(cd "$(dirname "$2")" && pwd)/$(basename "$2") ;;
     --rom-graph) rom_graph=$(cd "$(dirname "$2")" && pwd)/$(basename "$2") ;;
@@ -89,24 +92,31 @@ rom_base=0x04000000
 # game_rom.repl's 32 MB, so the image holds the palette images decoded.
 rom_end=0x06000000
 rom_game=$game
-if [[ -n "$sd" ]]; then
+img=${card:-$work/sdcard.img}
+if [[ -n "$sd" && -n "$card" && -f "$card" ]]; then
+  # SAVE_FILE: the card a run before this one wrote to.
+  printf 'sdcard: SD.SDCard @ sercom6_spi\n    imageFile: "%s"\n    capacity: %d\n    persistent: true\n    spiMode: true\n' \
+    "$img" "$(stat -c %s "$img")" > "$work/sdcard.repl"
+  mkdir -p "$work/nogame"
+  rom_game=$work/nogame
+elif [[ -n "$sd" ]]; then
   # The card: the game folder as game_rom.rb would pack it (no audio, no Windows binaries), at /rpg2k.
-  card=$work/card
-  mkdir -p "$card" "$work/nogame"
+  card_dir=$work/card
+  mkdir -p "$card_dir" "$work/nogame"
   for f in "$game"/*; do
     case $(basename "$f") in Music | Sound | Movie | *.exe | *.EXE | *.dll | *.DLL) continue ;; esac
-    cp -r "$f" "$card/"
+    cp -r "$f" "$card_dir/"
   done
-  [[ $sd == pack ]] && ruby "$repo_root/scripts/wio/sd_bitmaps.rb" "$card" >&2
-  mb=$(($(du -sm "$card" | cut -f1) * 5 / 4 + 16))
-  dd if=/dev/zero of="$work/sdcard.img" bs=1M count="$mb" status=none
+  [[ $sd == pack ]] && ruby "$repo_root/scripts/wio/sd_bitmaps.rb" "$card_dir" >&2
+  mb=$(($(du -sm "$card_dir" | cut -f1) * 5 / 4 + 16))
+  dd if=/dev/zero of="$img" bs=1M count="$mb" status=none
   # mtools and dosfstools, else from nixpkgs (as scripts/wio/renode_sdcard.bash does).
   fat() { if command -v mkfs.vfat >/dev/null && command -v mcopy >/dev/null; then "$@"; else nix-shell -p dosfstools mtools --run "$(printf '%q ' "$@")"; fi; }
-  fat mkfs.vfat -F 16 -n WIOSD "$work/sdcard.img" >/dev/null
-  fat env LC_ALL=C.UTF-8 mcopy -s -i "$work/sdcard.img" "$card" ::/rpg2k
-  rm -rf "$card"
-  printf 'sdcard: SD.SDCard @ sercom6_spi\n    imageFile: "%s"\n    capacity: %d\n    persistent: false\n    spiMode: true\n' \
-    "$work/sdcard.img" $((mb * 1024 * 1024)) > "$work/sdcard.repl"
+  fat mkfs.vfat -F 16 -n WIOSD "$img" >/dev/null
+  fat env LC_ALL=C.UTF-8 mcopy -s -i "$img" "$card_dir" ::/rpg2k
+  rm -rf "$card_dir"
+  printf 'sdcard: SD.SDCard @ sercom6_spi\n    imageFile: "%s"\n    capacity: %d\n    persistent: %s\n    spiMode: true\n' \
+    "$img" $((mb * 1024 * 1024)) "$([[ -n $card ]] && echo true || echo false)" > "$work/sdcard.repl"
   rom_game=$work/nogame
 fi
 ruby "$repo_root/scripts/wio/game_rom.rb" "$work/game.rom" "$rom_game" --config "$config" "${adds[@]}" \

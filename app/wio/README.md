@@ -108,6 +108,14 @@ card's `RPG_RT.ldb` and maps once read (`[Wio] file cache:` lines), which are th
 no room in RAM; the first boot copies the database (1.3 MB for Nepheshel) before the title. The pack's checksum covers
 the game's LCF files, so rebuild it whenever the game changes. `wio` itself does not play the game yet; `wio_renode_game` does, under Renode.
 
+## Saves
+
+A card game saves to the card, next to the game: `/rpg2k/Save01.lsd` and so on, the same files RPG_RT and the desktop
+build read and write. A save is written to `SaveNN.lsd.tmp` and then renamed over `SaveNN.lsd`, the old file kept as
+`SaveNN.lsd.bak` until the rename is done, so cutting the power mid-save leaves the old save or the new one, never a
+broken file (the next read of that slot puts the right one back). The board has no clock, so a save's date shows as
+2000-01-01. A game from the QSPI image cannot save.
+
 ## Renode: `wio_sim`
 
 `pio run -e wio_sim -t upload` builds `wio` and boots it under the project's Renode
