@@ -17,6 +17,8 @@
 //   eager_ce=0|1    common events as before LAZY_COMMON_EVENTS
 //                   (RPG2K_EAGER_COMMON_EVENTS)
 //   gc_step=N       mrb->gc.step_ratio (default WIO_GC_STEP_RATIO, as env:wio)
+//   gc_interval=N   mrb->gc.interval_ratio (default WIO_GC_INTERVAL_RATIO, as
+//                   env:wio)
 //   cache_ldb=0|1   a card game's RPG_RT.ldb through the QSPI file cache
 //                   (default WIO_FILE_CACHE_LDB) or the card (FILE_CACHE)
 //   hog=N           hold N bytes of heap from the start (STACK_RESERVE: a
@@ -501,6 +503,8 @@ void setup(void) {
   // GC_STEP_RATIO: as env:wio sets it (wio_rgss_boot_main.cxx).
   g_mrb->gc.step_ratio =
       static_cast<int>(config_long("gc_step", WIO_GC_STEP_RATIO));
+  g_mrb->gc.interval_ratio =
+      static_cast<int>(config_long("gc_interval", WIO_GC_INTERVAL_RATIO));
   if (wio_heapwalk_begin)
     wio_heapwalk_begin(g_mrb);
   rpg_maker_init_shared_gems(g_mrb);
