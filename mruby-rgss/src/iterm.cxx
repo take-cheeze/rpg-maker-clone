@@ -123,9 +123,9 @@ void iterm_encode_frame(int w, int h, int scale, const uint16_t* pix) {
 
 }  // namespace
 
-lv_display_t* iterm_display_create(int32_t hor_res,
-                                   int32_t ver_res,
-                                   int scale) {
+RgssOwnDisplay* iterm_display_create(int32_t hor_res,
+                                     int32_t ver_res,
+                                     int scale) {
   // Trade a little PNG size for encode speed: this runs once per frame on the
   // game loop, so favour latency over the last few percent of compression.
   stbi_write_png_compression_level = 6;
@@ -134,7 +134,7 @@ lv_display_t* iterm_display_create(int32_t hor_res,
 
 #else  // PSP_BUILD || WIO_TERMINAL || MAIX_BUILD
 
-lv_display_t* iterm_display_create(int32_t, int32_t, int) {
+RgssOwnDisplay* iterm_display_create(int32_t, int32_t, int) {
   return nullptr;
 }
 

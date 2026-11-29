@@ -8,8 +8,8 @@ struct mrb_state;
 
 // A lightweight, always-linked performance profiler for the game loop. It
 // measures per-frame CPU time and named sub-sections (the "where does the frame
-// go" bottleneck breakdown) and samples memory use (process RSS, the LVGL heap
-// pool and mruby allocation activity), then prints a one-line summary to stderr
+// go" bottleneck breakdown) and samples memory use (process RSS, the heap and
+// mruby allocation activity), then prints a one-line summary to stderr
 // about once per reporting interval.
 //
 // The whole subsystem is inert until profiler_configure() enables it, so the
@@ -37,7 +37,7 @@ bool profiler_enabled();
 // activity and forwards every call unchanged. Safe to leave installed when
 // disabled -- it then only forwards. Do NOT use under a build that keeps
 // mruby's default allocator (e.g. Emscripten); there the hook is simply never
-// installed and memory stats fall back to the LVGL pool monitor.
+// installed and memory stats come from the heap alone.
 void profiler_set_downstream_allocf(profiler_allocf_t downstream);
 void* profiler_allocf(void* ptr, size_t size);
 

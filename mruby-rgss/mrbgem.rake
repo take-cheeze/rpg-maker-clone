@@ -48,9 +48,14 @@ MRuby::Gem::Specification.new('mruby-rgss') do |spec|
     spec.rbfiles = spec.rbfiles.map { |f| f == lib_rb ? nofloat_lib : f }
   end
 
-  cxx.include_paths <<
-    "#{dir}/../3rd/uni-algo/include" <<
-    "#{dir}/../3rd/lvgl"
+  # GFX_BACKEND: the desktop, browser and Android builds draw through the own
+  # compositor (src/gfx_own.cxx), as Wio does (build_config.rb); the rest still
+  # draw through LVGL (src/gfx_lvgl.cxx).
+  cxx.defines << 'RGSS_GFX_OWN' if %w[host emscripten android].include?(build.name)
+  gfx_own = cxx.defines.include?('RGSS_GFX_OWN') || build.cxx.defines.include?('RGSS_GFX_OWN')
+
+  cxx.include_paths << "#{dir}/../3rd/uni-algo/include"
+  cxx.include_paths << "#{dir}/../3rd/lvgl" unless gfx_own
   # PSP, wio and maix each want their own lv_conf.h ahead of the shared
   # repo-root one below (LOG off and trimmed widgets on the size-driven
   # ports; PSP's own LVGL pool sized for its ~24 MB -- each file documents
@@ -73,8 +78,12 @@ MRuby::Gem::Specification.new('mruby-rgss') do |spec|
     "#{dir}/../include" <<
     "#{dir}/../3rd/stb" <<
     build_dir
-  linker.library_paths << "#{ENV["PROJECT_BUILD_DIR"]}/3rd/uni-algo" << "#{ENV["PROJECT_BUILD_DIR"]}/3rd/lvgl/lib"
-  linker.libraries << "uni-algo" << "lvgl"
+  linker.library_paths << "#{ENV["PROJECT_BUILD_DIR"]}/3rd/uni-algo"
+  linker.libraries << "uni-algo"
+  unless gfx_own
+    linker.library_paths << "#{ENV["PROJECT_BUILD_DIR"]}/3rd/lvgl/lib"
+    linker.libraries << "lvgl"
+  end
   # pthread backs terminal.cxx's std::thread writer (the sixel/iTerm2
   # backends). That file compiles out entirely on PSP/Wio (see its file-level
   # comment) -- neither bare-metal target has a proven std::thread/pthread

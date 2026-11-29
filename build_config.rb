@@ -1414,9 +1414,9 @@ if closed
     [conf.cc, conf.cxx].each { |t| t.defines << 'MRB_NO_CLASS_PATH_CACHE' }
     # As the wio build: the classes a linked ROM class graph holds (trace_host.bash BC2CPP_HOST_ROM_GRAPH=1).
     [conf.cc, conf.cxx].each { |t| t.defines << 'MRB_ROM_CLASS_GRAPH' } if rom_class_graph?
-    # GFX_BACKEND: BC2CPP_CLOSED_GFX=own draws as the wio build does, so the host sweep's frame hashes can be held to
-    # LVGL's (trace_host.bash picks the display from libmruby.a).
-    conf.cxx.defines << 'RGSS_GFX_OWN' if ENV['BC2CPP_CLOSED_GFX'] == 'own'
+    # GFX_BACKEND: the closed host draws through the own compositor, as the desktop build it mirrors does
+    # (trace_host.bash picks the display from libmruby.a).
+    conf.cxx.defines << 'RGSS_GFX_OWN'
     bc2cpp_core_mt_exclude(conf)
     rpg_maker_gems(conf)
     conf.gem core: 'mruby-bigint' unless wio_integer_model?(conf)

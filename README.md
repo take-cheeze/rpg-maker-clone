@@ -967,7 +967,7 @@
   line to stderr, e.g.:
 
   ```
-  [profiler] fps=60.0 frame(work) avg=3.21ms max=8.40ms n=60 | mem rss=45.20MB lv_used=1.83MB lv_frag=12% live_blocks=48213 allocs/s=91234 | types: String=18234 Array=9021 Object=4110 Hash=812 | sections: scene.update avg=1.90ms max=6.10ms n=60 (59%) gfx.lvgl avg=0.80ms max=1.20ms n=60 (25%) gfx.zorder avg=0.20ms max=0.90ms n=17 (6%)
+  [profiler] fps=60.0 frame(work) avg=3.21ms max=8.40ms n=60 | mem rss=45.20MB heap_used=1.83MB heap_frag=0% live_blocks=48213 allocs/s=91234 | types: String=18234 Array=9021 Object=4110 Hash=812 | sections: scene.update avg=1.90ms max=6.10ms n=60 (59%) gfx.lvgl avg=0.80ms max=1.20ms n=60 (25%) gfx.zorder avg=0.20ms max=0.90ms n=17 (6%)
   ```
 
 - `frame(work)` is per-frame CPU time (the frame span minus the fps-cap sleep);
@@ -977,7 +977,7 @@
   hottest first, each with its average/max time and share of the frame. Only
   the **top eight** sections fit on the line, so use the Chrome trace below to
   see the cheap ones. The memory
-  fields cover process RSS, the LVGL heap pool and mruby allocation churn (live
+  fields cover process RSS, the heap and mruby allocation churn (live
   blocks and allocations/sec; the allocation counters need the native build).
   `types` is the mruby heap broken down by object type (Ruby class), most-live
   first and also capped at eight — a live population count straight off the
@@ -2072,14 +2072,11 @@
 - The page draws an **on-screen keypad** (D-pad plus OK/Cancel/Dash, the L/R
   shoulders and the A/X/Y/Z buttons) beneath the canvas, so the game is playable
   by touch or mouse without a physical keyboard; the keyboard keeps working too.
-- The canvas shows a live **FPS/CPU overlay** in the top-right corner (LVGL's
-  built-in performance monitor), the same one the Android build already draws —
-  a browser tab has no title bar or terminal to show `--profile`'s output
-  (see "Profiling" above), so this is the only on-screen way to see frame rate
-  here. Its CPU% is fed from a custom idle measurement (`src/main.cxx`)
-  covering the whole frame — Ruby game logic and input included, not just
-  LVGL's own render step, which is all LVGL's stock reading sees and badly
-  understates real usage (see `include/lv_conf.h`). Press **F3** to hide or
+- The canvas shows a live **FPS/CPU overlay** in the top-right corner, the
+  same one the Android build draws — a browser tab has no title bar or
+  terminal to show `--profile`'s output (see "Profiling" above), so this is the
+  only on-screen way to see frame rate here. Its CPU% covers the whole frame,
+  Ruby game logic and input included (`src/main.cxx`). Press **F3** to hide or
   show it, so it does not have to sit over the picture during normal play;
   the key is not bound to anything else in the browser build.
 - **Scaling is the page's job, not the engine's.** The canvas holds one pixel
@@ -2147,7 +2144,7 @@
   [`docs/adr/0058-android-port.md`](docs/adr/0058-android-port.md) for the
   design.
 - **Status: native build bring-up, untested on a device or emulator.** It
-  produces a real, installable debug APK (mruby, LVGL, SDL2/SDL2_mixer,
+  produces a real, installable debug APK (mruby, SDL2/SDL2_mixer,
   gflags, ng-log, uni-algo and quickjs-ng all cross-compiled and linked), but
   has not been run on real Android hardware or an emulator yet — see the
   app's own README for exactly what that does and doesn't cover.

@@ -7,7 +7,7 @@
 // bottom of this file) is a from-scratch, minimal stand-in for the real
 // profiler -- it needs none of these headers (mruby.h's own declarations are
 // already forward-declared by profiler.hxx, "to avoid pulling <mruby.h> into
-// every includer", the same reasoning applies to LVGL/STL here). See that
+// every includer", the same reasoning applies to STL here). See that
 // #else branch's own comment for why.
 #if !defined(WIO_TERMINAL) && !defined(MAIX_BUILD)
 #include <mruby.h>
@@ -18,7 +18,13 @@
 
 #include "rgss_number.hxx"
 
+#ifdef RGSS_GFX_OWN
+#if defined(__GLIBC__) || defined(__ANDROID__) || defined(__EMSCRIPTEN__)
+#include <malloc.h>
+#endif
+#else
 #include <lvgl.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -32,6 +38,32 @@
 #endif
 
 namespace {
+
+// HEAP_USED: what the engine has allocated -- the C library's malloc arena,
+// or, where LVGL still owns the heap, its pool. `frag` is the pool's
+// fragmentation, which only LVGL's TLSF reports.
+size_t heap_used_bytes(unsigned* frag) {
+  *frag = 0;
+#ifdef RGSS_GFX_OWN
+#if defined(__GLIBC__) && \
+    (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33))
+  const struct mallinfo2 mi = mallinfo2();
+  return mi.uordblks + mi.hblkhd;
+#elif defined(__ANDROID__) || defined(__EMSCRIPTEN__)
+  const struct mallinfo mi = mallinfo();
+  return static_cast<size_t>(mi.uordblks) + static_cast<size_t>(mi.hblkhd);
+#else
+  return 0;
+#endif
+#else
+  if (!lv_is_initialized())
+    return 0;
+  lv_mem_monitor_t mon;
+  lv_mem_monitor(&mon);
+  *frag = mon.frag_pct;
+  return mon.total_size - mon.free_size;
+#endif
+}
 
 using clock_type = std::chrono::steady_clock;
 
@@ -324,18 +356,11 @@ void report(uint64_t now) {
   const double rss = static_cast<double>(read_rss_bytes());
   append_bytes(line, buf, sizeof(buf), rss);
 
-  double lv_used = 0.0;
-  unsigned lv_frag = 0;
-  if (lv_is_initialized()) {
-    lv_mem_monitor_t mon;
-    lv_mem_monitor(&mon);
-    lv_used = static_cast<double>(mon.total_size) -
-              static_cast<double>(mon.free_size);
-    lv_frag = mon.frag_pct;
-  }
-  line += " lv_used=";
-  append_bytes(line, buf, sizeof(buf), lv_used);
-  std::snprintf(buf, sizeof(buf), " lv_frag=%u%%", lv_frag);
+  unsigned heap_frag = 0;
+  const double heap_used = static_cast<double>(heap_used_bytes(&heap_frag));
+  line += " heap_used=";
+  append_bytes(line, buf, sizeof(buf), heap_used);
+  std::snprintf(buf, sizeof(buf), " heap_frag=%u%%", heap_frag);
   line += buf;
 
   const double alloc_rate =
@@ -387,8 +412,8 @@ void report(uint64_t now) {
   // stream so an interval's worth of events is durable if the process dies.
   if (g_trace_file) {
     char args[128];
-    std::snprintf(args, sizeof(args), "\"rss_mb\":%.3f,\"lv_used_mb\":%.3f",
-                  rss / (1024.0 * 1024.0), lv_used / (1024.0 * 1024.0));
+    std::snprintf(args, sizeof(args), "\"rss_mb\":%.3f,\"heap_used_mb\":%.3f",
+                  rss / (1024.0 * 1024.0), heap_used / (1024.0 * 1024.0));
     trace_counter("memory_mb", now, args);
     std::snprintf(args, sizeof(args), "\"live\":%lld",
                   static_cast<long long>(g_live_blocks));
@@ -651,14 +676,10 @@ mrb_value prof_stats(mrb_state* M, mrb_value) {
   mrb_hash_set(M, h, mrb_symbol_value(MRB_SYM(live_blocks)),
                mrb_fixnum_value(static_cast<mrb_int>(g_live_blocks)));
 
-  mrb_int lv_used = 0;
-  if (lv_is_initialized()) {
-    lv_mem_monitor_t mon;
-    lv_mem_monitor(&mon);
-    lv_used = static_cast<mrb_int>(mon.total_size - mon.free_size);
-  }
-  mrb_hash_set(M, h, mrb_symbol_value(MRB_SYM(lv_used_bytes)),
-               mrb_fixnum_value(lv_used));
+  unsigned heap_frag = 0;
+  mrb_hash_set(
+      M, h, mrb_symbol_value(MRB_SYM(heap_used_bytes)),
+      mrb_fixnum_value(static_cast<mrb_int>(heap_used_bytes(&heap_frag))));
 
   mrb_value sections = mrb_hash_new(M);
   for (const auto& kv : g_sections) {
