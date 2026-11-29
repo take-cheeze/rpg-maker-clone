@@ -3204,6 +3204,7 @@ class RPG2k::Scene::Map < RPG2k::Scene::Base
   def kana_snap_col: (untyped, untyped, untyped) -> untyped
   def kana_step_col: (untyped, untyped, untyped, untyped) -> untyped
   def keep_event_page: (untyped, untyped, untyped) -> untyped
+  def kept_event_page: (untyped, untyped) -> untyped
   def key_input_hit?: (untyped, untyped) -> untyped
   def leave_shop: () -> untyped
   def live_event: (untyped) -> untyped
