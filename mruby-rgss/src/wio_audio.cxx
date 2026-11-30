@@ -14,9 +14,11 @@
 //   list; anything else (WAV, MP3, OGG, unparseable MIDI) plays silence,
 //   never noise. Pitch scales every note (freq = base * pitch / 100).
 // - SE are short WAV blips the buzzer cannot reproduce; each plays a fixed
-//   two-tone beep, pitch-scaled. Volume is accepted and ignored: tone() is
-//   fixed 50% duty with no amplitude control, the same way SDL_mixer ignores
-//   pitch. Pan is likewise accepted and ignored (mono buzzer).
+//   two-tone beep, pitch-scaled; it takes the buzzer from a playing BGM/ME
+//   for its ~145 ms, and the melody's clock keeps running. Volume is accepted
+//   and ignored: tone() is fixed 50% duty with no amplitude control, the same
+//   way SDL_mixer ignores pitch. Pan is likewise accepted and ignored (mono
+//   buzzer).
 // - ME interrupts the BGM and the BGM resumes where it left off, mirroring
 //   src/sdl_audio.cxx. bgm_pos is a wrapping millisecond counter, which is
 //   all the engine's loop detection ("BGM played once") needs.
@@ -328,17 +330,17 @@ bool g_me_active = false;
 uint32_t g_resume_ms = 0;  // bgm_pos captured when the ME started
 uint32_t g_me_end_at = 0;  // millis() when the one-shot ME finishes
 
-// Fire-and-forget SE second tone, scheduled by update(). Zero = none pending.
+// An SE owns the buzzer until g_se_end (zero = no SE); BGM/ME keep their clock
+// underneath and take the voice back after it. g_se_freq2 is the pending
+// second tone (zero = none).
 uint32_t g_se_freq2 = 0;
 uint32_t g_se_at = 0;
-uint32_t g_se_end = 0;  // silence the second tone after this (it has no end)
+uint32_t g_se_end = 0;
 
 void voice_start(Voice* v, const char* path, int pitch) {
   v->active = false;
   v->index = 0;
   v->pitch = pitch <= 0 ? 100 : pitch;
-  g_se_freq2 = 0;  // a melody takes the voice: drop a pending SE tail
-  g_se_end = 0;
   if (!path || !smf_load(path, v->notes, &v->count, &v->loop_ms)) {
     v->count = 0;
     v->loop_ms = 0;
@@ -372,6 +374,12 @@ void buzz(uint32_t freq) {
   else
     tone(WIO_BUZZER, freq);
   g_ringing = freq;
+}
+
+// Silence the melody's note without cutting a ringing SE.
+void quiet() {
+  if (g_se_end == 0)
+    buzz(0);
 }
 
 void voice_tick(Voice* v) {
@@ -414,7 +422,7 @@ void wbgm_play(const char* path,
   (void)fadein_ms;  // no amplitude control: starts at once (documented)
   (void)pos_ms;     // mid-track resume into a note list: restart (documented)
   g_me_active = false;
-  buzz(0);
+  quiet();
   voice_start(&g_bgm, path, pitch);
 }
 
@@ -429,7 +437,7 @@ void wbgm_pan(int pan) {
 void wbgm_stop(void) {
   voice_stop(&g_bgm);
   g_me_active = false;
-  buzz(0);
+  quiet();
 }
 
 void wbgm_fade(int ms) {
@@ -449,7 +457,7 @@ void wme_play(const char* path, int volume, int pitch, int fadein_ms) {
   if (!g_me_active)
     g_resume_ms = voice_pos(&g_bgm);  // capture once per ME (SDL rule)
   g_me_active = true;
-  buzz(0);
+  quiet();
   voice_start(&g_me, path, pitch);
   // one-shot: the ME's own loop length is its play length
   g_me_end_at = millis() + (g_me.loop_ms == 0 ? 1 : g_me.loop_ms);
@@ -461,7 +469,7 @@ void wme_stop(void) {
   g_me_active = false;
   voice_stop(&g_me);
   // resume the BGM where the ME found it (SDL replay_bgm rule)
-  buzz(0);
+  quiet();
   uint32_t loop = g_bgm.loop_ms == 0 ? 1 : g_bgm.loop_ms;
   g_bgm.started = millis() - (g_resume_ms % loop);
   g_bgm.index = 0;
@@ -492,34 +500,28 @@ void wse_play(const char* path, int volume, int pitch, int pan) {
 }
 
 void wse_stop(void) {
-  // SE are fire-and-forget blips; stopping the voice would also cut a BGM
-  // note short, so this only silences a currently-ringing SE when nothing
-  // else owns the voice. In practice the blips end on their own.
-  if (!g_bgm.active && !g_me_active)
-    buzz(0);
+  // the melody (if any) takes the voice back on the next update()
+  g_se_freq2 = 0;
+  g_se_end = 0;
+  buzz(0);
 }
 
 void wupdate(void) {
-  // pending SE second tone (only when no melody owns the voice right now)
-  if (g_se_freq2 != 0 && !g_me_active && !g_bgm.active) {
-    if ((int32_t)(millis() - g_se_at) >= 0) {
-      buzz(g_se_freq2);
-      g_se_freq2 = 0;
-    }
-  } else if (g_se_end != 0 && (int32_t)(millis() - g_se_end) >= 0) {
-    g_se_end = 0;
-    if (!g_me_active && !g_bgm.active)
-      buzz(0);
-  }
-  if (g_me_active) {
-    if ((int32_t)(millis() - g_me_end_at) >= 0) {
-      wme_stop();  // one-shot done: resume the BGM where it left off
+  uint32_t now = millis();
+  if (g_me_active && (int32_t)(now - g_me_end_at) >= 0)
+    wme_stop();  // one-shot done: resume the BGM where it left off
+  if (g_se_end != 0) {
+    if ((int32_t)(now - g_se_end) < 0) {
+      if (g_se_freq2 != 0 && (int32_t)(now - g_se_at) >= 0) {
+        buzz(g_se_freq2);
+        g_se_freq2 = 0;
+      }
       return;
     }
-    voice_tick(&g_me);
-    return;
+    g_se_end = 0;
+    g_se_freq2 = 0;
   }
-  voice_tick(&g_bgm);
+  voice_tick(g_me_active ? &g_me : &g_bgm);
 }
 
 int wmidi_available(void) {
