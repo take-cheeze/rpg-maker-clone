@@ -21,6 +21,7 @@
 #include "wio_audio.hxx"
 #include "wio_game.h"
 #include "wio_game_rom.h"
+#include "wio_profile.h"
 #include "wio_qspi_xip.h"
 #include "wio_sbrk.h"
 #include "wio_sd.h"
@@ -147,6 +148,7 @@ void setup(void) {
        !Serial && millis() - t0 < WIO_SERIAL_WAIT_MS;)
     delay(10);
 #endif
+  wio_profile_begin();
   wio_display_begin(320, 240);
   wio_input_init();
   // buzzer audio; without it every Audio call is a silent no-op
@@ -212,4 +214,5 @@ void loop(void) {
              static_cast<unsigned long>(600000 / (ms ? ms : 1)),
              static_cast<unsigned long>(6000000 / (ms ? ms : 1) % 10));
   }
+  wio_profile_drain();
 }
