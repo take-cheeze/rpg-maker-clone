@@ -2872,6 +2872,51 @@ mrb_value bmp_set_pixel(mrb_state* M, V self) {
 // `y`. The per-pixel body of the old blt_pixels loop, kept verbatim so the
 // fast path below cannot drift from it. Callers pass an already-clipped rect,
 // so no bounds checks -- every pixel lands inside both bitmaps.
+// PIXEL_OVER: one source pixel (B, G, R, A bytes, A = 255 for a 3-byte
+// format) drawn at `alpha` onto the destination's bytes: bmp_put at full
+// alpha, blend_over below it, without their per-pixel checks and doubles.
+// The destination holds direct pixels (`bpp` 3 or 4).
+static inline void over_px(uint8_t* d,
+                           unsigned bpp,
+                           const uint8_t* s,
+                           int alpha) {
+  if (alpha >= 255) {
+    d[0] = s[0];
+    d[1] = s[1];
+    d[2] = s[2];
+    if (bpp >= 4)
+      d[3] = 255;
+    return;
+  }
+  const int dw = (bpp >= 4 ? d[3] : 255) * (255 - alpha) / 255;
+  const int out_a = alpha + dw;
+  if (out_a <= 0)
+    return;
+  for (int c = 0; c < 3; ++c)
+    d[c] = static_cast<uint8_t>((s[c] * alpha + d[c] * dw) / out_a);
+  if (bpp >= 4)
+    d[3] = static_cast<uint8_t>(out_a);
+}
+
+// A source row's pixels as over_px reads them: an indexed row through its
+// palette, a direct one in place.
+struct SrcRow {
+  const uint8_t* row;
+  const uint8_t* pal;  // null for a direct source
+  unsigned bpp;        // of a direct source
+  SrcRow(const Bitmap& b, mrb_int y)
+      : row(b.indexed() ? b.px() + static_cast<size_t>(y) * b.width
+                        : b.buffer.data() + static_cast<size_t>(y) * b.width *
+                                                pixel_size(b.format)),
+        pal(b.indexed() ? b.pal() : nullptr),
+        bpp(b.indexed() ? 1 : pixel_size(b.format)) {}
+  const uint8_t* at(mrb_int x) const {
+    return pal ? pal + row[x] * 4u : row + static_cast<size_t>(x) * bpp;
+  }
+  int alpha(const uint8_t* p) const { return pal || bpp >= 4 ? p[3] : 255; }
+};
+
+// `dst` holds direct pixels (blt_pixels promoted it).
 static void blt_row_pixels(Bitmap& dst,
                            const Bitmap& sb,
                            mrb_int x,
@@ -2880,19 +2925,14 @@ static void blt_row_pixels(Bitmap& dst,
                            mrb_int sy,
                            mrb_int w,
                            int opacity) {
-  for (mrb_int col = 0; col < w; ++col) {
-    int r, g, bl, a;
-    bmp_read(sb, sx + col, sy, r, g, bl, a);
-    const int alpha = a * opacity / 255;
-    if (alpha <= 0)
-      continue;
-    if (alpha >= 255) {
-      bmp_put(dst, x + col, y, r, g, bl, 255);
-      continue;
-    }
-    int dr, dg, db, da;
-    bmp_read(dst, x + col, y, dr, dg, db, da);
-    blend_over(dst, x + col, y, r, g, bl, alpha, dr, dg, db, da);
+  const unsigned bpp = pixel_size(dst.format);
+  uint8_t* d = dst.buffer.data() + ((size_t)y * dst.width + x) * bpp;
+  const SrcRow src(sb, sy);
+  for (mrb_int col = 0; col < w; ++col, d += bpp) {
+    const uint8_t* p = src.at(sx + col);
+    const int alpha = src.alpha(p) * opacity / 255;
+    if (alpha > 0)
+      over_px(d, bpp, p, alpha);
   }
 }
 
@@ -4198,6 +4238,52 @@ mrb_value bmp_stretch_blt(mrb_state* M, V self) {
                               mrb_int_value(M, opacity), mrb_get_argc(M) == 4);
 }
 
+// STRETCH_FAST: stretch_pixels onto a bitmap that already holds direct
+// pixels: bmp_read, bmp_put and blend_over's arithmetic on the bytes.
+static void stretch_pixels_direct(Bitmap& dst,
+                                  mrb_int dst_h,
+                                  mrb_int y_off,
+                                  const Bitmap& sb,
+                                  const Rect& dr,
+                                  const Rect& sr,
+                                  int opacity) {
+  const unsigned bpp = pixel_size(dst.format);
+  // The columns that land in dst and read inside the source: sx only grows
+  // with i, so they are one run.
+  mrb_int i0 = std::max<mrb_int>(0, -dr.x);
+  mrb_int i1 = std::min<mrb_int>(dr.width, dst.width - dr.x);
+  auto in_src = [&](mrb_int i) {
+    const mrb_int sx = sr.x + i * sr.width / dr.width;
+    return sx >= 0 && sx < sb.width;
+  };
+  while (i0 < i1 && !in_src(i0))
+    ++i0;
+  while (i1 > i0 && !in_src(i1 - 1))
+    --i1;
+  if (i0 >= i1)
+    return;
+  for (mrb_int j = 0; j < dr.height; ++j) {
+    const mrb_int dy_full = dr.y + j;
+    if (dy_full < 0 || dy_full >= dst_h)
+      continue;
+    const mrb_int dy = dy_full - y_off;
+    if (dy < 0 || dy >= dst.height)
+      continue;
+    const mrb_int sy = sr.y + j * sr.height / dr.height;
+    if (sy < 0 || sy >= sb.height)
+      continue;
+    const SrcRow src(sb, sy);
+    uint8_t* d = dst.buffer.data() +
+                 (static_cast<size_t>(dy) * dst.width + dr.x + i0) * bpp;
+    for (mrb_int i = i0; i < i1; ++i, d += bpp) {
+      const uint8_t* p = src.at(sr.x + i * sr.width / dr.width);
+      const int alpha = src.alpha(p) * opacity / 255;
+      if (alpha > 0)
+        over_px(d, bpp, p, alpha);
+    }
+  }
+}
+
 // #stretch_blt's pixel work for the rows of `dr` that land on rows
 // [y_off, y_off + dst.height) of a bitmap `dst_h` rows tall: the whole of
 // `dst` when y_off is 0 and dst_h is its height.
@@ -4208,6 +4294,13 @@ static void stretch_pixels(Bitmap& dst,
                            const Rect& dr,
                            const Rect& sr,
                            int opacity) {
+  // STRETCH_FAST: a deferred picture replays this on every Graphics.update,
+  // and per pixel bmp_put's checks and its double arithmetic (soft-float on
+  // the Wio) cost more than the copy. Same pixels as the loop below.
+  if (!dst.deferred && !dst.lazy && !dst.indexed()) {
+    stretch_pixels_direct(dst, dst_h, y_off, sb, dr, sr, opacity);
+    return;
+  }
   for (mrb_int j = 0; j < dr.height; ++j) {
     const mrb_int dy_full = dr.y + j;
     if (dy_full < 0 || dy_full >= dst_h)
@@ -6285,34 +6378,54 @@ void view_fill(const View& view,
     sb = &part;
   }
   const Bitmap& src = *sb;
-  const bool plain = !f.colour();
+  if (f.colour()) {
+    for (int32_t r = 0; r < rows; ++r) {
+      uint8_t* d = data + static_cast<size_t>(r) * stride;
+      for (int32_t x = x1; x <= x2; ++x, d += bpp)
+        sprite_fx_pixel(src, f, x, y1 + r, bpp, d);
+    }
+    return;
+  }
+  // Crop and mirror only: the source pixel's bytes, or transparent black
+  // outside the bitmap. sx moves one way along a row, so the columns inside
+  // the source are one run [a, b], copied without per-pixel checks.
+  const int32_t a =
+      std::max<int32_t>(x1, f.mirror ? f.cx + f.cw - src.width : -f.cx);
+  const int32_t b =
+      std::min<int32_t>(x2, f.mirror ? f.cx + f.cw - 1 : src.width - 1 - f.cx);
+  const bool indexed = src.indexed();
+  const unsigned sbpp = indexed ? 1 : pixel_size(src.format);
+  const uint8_t* pal = indexed ? src.pal() : nullptr;
+  const uint8_t* px = indexed ? src.px() : src.buffer.data();
+  const size_t row_bytes = static_cast<size_t>(x2 - x1 + 1) * bpp;
   for (int32_t r = 0; r < rows; ++r) {
     uint8_t* d = data + static_cast<size_t>(r) * stride;
-    const int y = y1 + r;
-    for (int32_t x = x1; x <= x2; ++x, d += bpp) {
-      if (!plain) {
-        sprite_fx_pixel(src, f, x, y, bpp, d);
-        continue;
-      }
-      // Crop and mirror only: the source pixel's bytes, or transparent black
-      // outside the bitmap.
-      const int sx = f.cx + (f.mirror ? f.cw - 1 - x : x);
-      const int sy = f.cy + y;
-      if (sx < 0 || sy < 0 || sx >= src.width || sy >= src.height) {
-        std::memset(d, 0, bpp);
-      } else if (src.indexed()) {
-        std::memcpy(
-            d,
-            src.pal() + src.px()[static_cast<size_t>(sy) * src.width + sx] * 4u,
-            bpp);
-      } else {
-        const unsigned sbpp = pixel_size(src.format);
-        const uint8_t* p = src.buffer.data() +
-                           (static_cast<size_t>(sy) * src.width + sx) * sbpp;
-        std::memcpy(d, p, std::min(bpp, sbpp));
-        if (bpp > sbpp)
-          d[3] = 255;
-      }
+    const int sy = f.cy + y1 + r;
+    if (sy < 0 || sy >= src.height || a > b) {
+      std::memset(d, 0, row_bytes);
+      continue;
+    }
+    std::memset(d, 0, static_cast<size_t>(a - x1) * bpp);
+    std::memset(d + static_cast<size_t>(b - x1 + 1) * bpp, 0,
+                static_cast<size_t>(x2 - b) * bpp);
+    d += static_cast<size_t>(a - x1) * bpp;
+    const uint8_t* s = px + static_cast<size_t>(sy) * src.width * sbpp;
+    const int sx0 = f.cx + (f.mirror ? f.cw - 1 - a : a);
+    const int step = f.mirror ? -1 : 1;
+    const int32_t n = b - a + 1;
+    if (!indexed && !f.mirror && sbpp == bpp) {
+      std::memcpy(d, s + static_cast<size_t>(sx0) * sbpp,
+                  static_cast<size_t>(n) * bpp);
+      continue;
+    }
+    for (int32_t i = 0, sx = sx0; i < n; ++i, sx += step, d += bpp) {
+      const uint8_t* p =
+          indexed ? pal + s[sx] * 4u : s + static_cast<size_t>(sx) * sbpp;
+      d[0] = p[0];
+      d[1] = p[1];
+      d[2] = p[2];
+      if (bpp >= 4)
+        d[3] = indexed || sbpp >= 4 ? p[3] : 255;
     }
   }
 }

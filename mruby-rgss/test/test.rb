@@ -825,6 +825,33 @@ assert "RGSS::Bitmap stretch_blt" do
   assert_equal 0.0, dst.get_pixel(6, 6).alpha
 end
 
+assert "RGSS::Bitmap blt and stretch_blt blend in straight alpha" do
+  # A half-transparent red over a half-transparent blue, by blend_over's
+  # integer formula: dw = 128 * 127 / 255 = 63, out_a = 191,
+  # red = 255 * 128 / 191 = 170, blue = 255 * 63 / 191 = 84. A palette source
+  # takes the same path through its colours.
+  check = lambda do |b, x, y|
+    c = b.get_pixel(x, y)
+    assert_equal [170.0, 0.0, 84.0, 191.0], [c.red, c.green, c.blue, c.alpha]
+  end
+  src = RGSS::Bitmap.new(1, 1)
+  src.fill_rect(0, 0, 1, 1, RGSS::Color.new(255, 0, 0, 128))
+  dst = RGSS::Bitmap.new(3, 3)
+  dst.fill_rect(0, 0, 3, 3, RGSS::Color.new(0, 0, 255, 128))
+  dst.blt(0, 0, src, RGSS::Rect.new(0, 0, 1, 1))
+  check.call(dst, 0, 0)
+  dst.fill_rect(0, 0, 3, 3, RGSS::Color.new(0, 0, 255, 128))
+  dst.stretch_blt(RGSS::Rect.new(1, 1, 2, 2), src, RGSS::Rect.new(0, 0, 1, 1))
+  check.call(dst, 2, 2)
+  assert_equal 255.0, dst.get_pixel(0, 0).blue # outside the rect
+  # opacity scales the source alpha first: 255 * 128 / 255 = 128 again.
+  opaque = RGSS::Bitmap.new(1, 1)
+  opaque.fill_rect(0, 0, 1, 1, RGSS::Color.new(255, 0, 0, 255))
+  dst.fill_rect(0, 0, 3, 3, RGSS::Color.new(0, 0, 255, 128))
+  dst.stretch_blt(RGSS::Rect.new(0, 0, 3, 3), opaque, RGSS::Rect.new(0, 0, 1, 1), 128)
+  check.call(dst, 1, 1)
+end
+
 assert "RGSS::Bitmap mosaic_blt" do
   # An 8-wide source, one colour per column, so each column's red channel
   # names the column it came from (col*10) and the resample is checkable
