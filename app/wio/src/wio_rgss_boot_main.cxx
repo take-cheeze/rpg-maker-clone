@@ -29,6 +29,7 @@
 #include <cstring>
 
 #include "wio.hxx"
+#include "wio_audio.hxx"
 #include "wio_game_rom.h"
 #include "wio_qspi_xip.h"
 #include "wio_sbrk.h"
@@ -162,6 +163,10 @@ void setup(void) {
   wio_qspi_xip_require();
   wio_display_begin(320, 240);
   wio_input_init();
+  // Passive-buzzer audio for RGSS::Audio. Installs a function table; with
+  // none installed every Audio call is a silent no-op, so a failure here
+  // must never abort the boot (same rule as the desktop SDL path).
+  wio_audio_install();
 
   if (rgss_wio_mrb_state_size() != sizeof(mrb_state)) {
     g_result = kResultFailLayout;
