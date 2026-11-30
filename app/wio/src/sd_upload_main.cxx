@@ -1,36 +1,44 @@
 // Wio Terminal firmware: a temporary loader that writes files to the
 // board's microSD card over the same USB-CDC serial connection used for
 // flashing, for dev machines with no card reader to pull the card into.
-// Not part of the port's roadmap -- it plays no role in
-// running a game -- and not meant to stay flashed: run it, push the exported
-// map with scripts/wio/sd_upload.py, then reflash wio.
+// It plays no role in running a game and is not meant to stay flashed:
+// run it, push files with scripts/wio/sd_upload.py, then reflash wio.
 //
 // Line protocol over Serial, one request at a time:
 //   PING\n                 -> "PONG SD_OK\n" or "PONG SD_FAIL\n"
-//   PUT <path> <size>\n    -> "OK\n", then reads exactly <size> raw bytes
-//                             and writes them to <path> (parent dir made if
-//                             missing), then "DONE <written>\n" or an
-//                             "ERR <reason>\n" if the SD write failed partway.
+//   PUT <size> <path>\n    -> "OK\n" (every missing parent directory of
+//                             <path> made), then the host sends <size> raw
+//                             bytes in chunks of at most 4096, waiting for
+//                             "+\n" after each one, then "DONE <written>\n";
+//                             "ERR <reason>\n" ends the file early instead.
+// The per-chunk reply is the flow control: the card can stall for seconds
+// (FAT allocation), and the CDC receive buffer is far smaller than a file.
 //
-// <path> has no spaces (the two files this exists to push don't), so a
-// single space-split is enough; there is no wildcard/recursive anything here.
+// <path> is absolute and UTF-8, and may hold spaces (it runs to the end of
+// the line). It goes through the same UTF-16 FatFs build as the game
+// (app/wio/wio_sd.py), so Japanese file names come out as the game reads them.
 
 #include <Arduino.h>
 #include <SPI.h>
-#include <Seeed_FS.h>
 
-#include "SD/Seeed_SD.h"
+#include <cstring>
 
-#ifndef SDCARD_SS_PIN
-#define SDCARD_SS_PIN 1
-#endif
-#ifndef SDCARD_SPI
-#define SDCARD_SPI SPI
+#include "fatfs/ff.h"
+
+// Seeed_sdcard_hal.cpp: registers the card as a FatFs drive, the drive number
+// or 0xFF.
+uint8_t sdcard_init(uint8_t cs, SPIClass* spi, int hz);
+
+#ifndef WIO_SD_HZ
+#define WIO_SD_HZ 4000000
 #endif
 
 namespace {
 
+FATFS g_fs;
+FIL g_file;
 bool g_sd_ok = false;
+uint8_t g_drive = 0;
 
 // Reads one '\n'-terminated line (line does not include the '\n'). Blocks
 // until a line arrives -- this loader has nothing else to do meanwhile.
@@ -47,65 +55,127 @@ String read_line() {
   }
 }
 
-// Splits "<path> <size>" from a PUT line's remainder.
-bool parse_put(const String& rest, String* path, uint32_t* size) {
-  const int sp = rest.indexOf(' ');
-  if (sp < 0)
+// "<drive>:" + the UTF-8 path as UTF-16, or false if it is not valid UTF-8
+// or does not fit.
+bool fat_path(const char* utf8, WCHAR* out, size_t cap) {
+  size_t n = 0;
+  auto put = [&](uint32_t u) {
+    if (n + 1 >= cap)
+      return false;
+    out[n++] = static_cast<WCHAR>(u);
+    return true;
+  };
+  if (!put('0' + g_drive) || !put(':'))
     return false;
-  *path = rest.substring(0, sp);
-  *size = (uint32_t)rest.substring(sp + 1).toInt();
+  const unsigned char* s = reinterpret_cast<const unsigned char*>(utf8);
+  while (*s) {
+    uint32_t c = *s++;
+    int more = c < 0x80             ? 0
+               : (c & 0xE0) == 0xC0 ? 1
+               : (c & 0xF0) == 0xE0 ? 2
+               : (c & 0xF8) == 0xF0 ? 3
+                                    : -1;
+    if (more < 0)
+      return false;
+    if (more)
+      c &= 0x3F >> more;
+    for (; more > 0; --more) {
+      if ((*s & 0xC0) != 0x80)
+        return false;
+      c = (c << 6) | (*s++ & 0x3F);
+    }
+    if (c >= 0x10000) {  // the long name stores a surrogate pair
+      c -= 0x10000;
+      if (!put(0xD800 | (c >> 10)) || !put(0xDC00 | (c & 0x3FF)))
+        return false;
+    } else if (!put(c)) {
+      return false;
+    }
+  }
+  out[n] = 0;
   return true;
 }
 
-// Ensures the single parent directory in `path` exists (this loader's paths
-// are always "/one/dir/file", never deeper).
-void ensure_parent_dir(const String& path) {
-  const int slash = path.lastIndexOf('/');
-  if (slash <= 0)
-    return;
-  const String dir = path.substring(0, slash);
-  if (!SD.exists(dir))
-    SD.mkdir(dir);
+// Makes every missing directory above the file `path` names.
+bool make_parents(WCHAR* path) {
+  // skip "N:/" so the root itself is never made
+  for (WCHAR* p = path + 3; *p; ++p) {
+    if (*p != '/')
+      continue;
+    *p = 0;
+    const FRESULT r = f_mkdir(path);
+    *p = '/';
+    if (r != FR_OK && r != FR_EXIST)
+      return false;
+  }
+  return true;
 }
 
 void handle_put(const String& rest) {
-  String path;
-  uint32_t size;
-  if (!parse_put(rest, &path, &size)) {
+  const int sp = rest.indexOf(' ');
+  if (sp <= 0 || sp + 1 >= static_cast<int>(rest.length()) ||
+      rest[sp + 1] != '/') {
     Serial.println("ERR bad PUT");
     return;
   }
+  const uint32_t size = static_cast<uint32_t>(rest.substring(0, sp).toInt());
   if (!g_sd_ok) {
     Serial.println("ERR no SD");
     return;
   }
-
-  ensure_parent_dir(path);
-  File f = SD.open(path.c_str(), FILE_WRITE);
-  if (!f) {
-    Serial.println("ERR open failed");
+  static WCHAR path[256];
+  if (!fat_path(rest.c_str() + sp + 1, path, sizeof(path) / sizeof(path[0]))) {
+    Serial.println("ERR bad path");
+    return;
+  }
+  if (!make_parents(path)) {
+    Serial.println("ERR mkdir failed");
+    return;
+  }
+  FRESULT r = f_open(&g_file, path, FA_CREATE_ALWAYS | FA_WRITE);
+  if (r != FR_OK) {
+    Serial.print("ERR open failed ");
+    Serial.println(static_cast<int>(r));
     return;
   }
 
   Serial.println("OK");
 
-  uint8_t buf[512];
+  static uint8_t buf[4096];
   uint32_t remaining = size;
   uint32_t written = 0;
   while (remaining > 0) {
-    const size_t chunk = remaining < sizeof(buf) ? remaining : sizeof(buf);
-    const size_t got = Serial.readBytes((char*)buf, chunk);
-    if (got == 0)
-      break;  // host went quiet past the serial timeout -- give up
-    written += f.write(buf, got);
-    remaining -= (uint32_t)got;
+    size_t chunk = remaining < sizeof(buf) ? remaining : sizeof(buf);
+    // A short transfer that ends on a 64-byte USB packet boundary can stall
+    // in the CDC receive path; it comes one byte short (sd_upload.py does the
+    // same split).
+    if (chunk < sizeof(buf) && chunk % 64 == 0)
+      --chunk;
+    const size_t got = Serial.readBytes(reinterpret_cast<char*>(buf), chunk);
+    if (got != chunk) {
+      f_close(&g_file);
+      Serial.println("ERR short read");
+      return;
+    }
+    UINT bw = 0;
+    r = f_write(&g_file, buf, static_cast<UINT>(got), &bw);
+    if (r != FR_OK || bw != got) {
+      f_close(&g_file);
+      Serial.print("ERR write failed ");
+      Serial.println(static_cast<int>(r));
+      return;
+    }
+    written += bw;
+    remaining -= static_cast<uint32_t>(got);
+    Serial.println("+");
   }
-  f.close();
-
-  if (remaining > 0)
-    Serial.println("ERR short read");
-  else
-    Serial.print(String("DONE ") + written + "\n");
+  r = f_close(&g_file);
+  if (r != FR_OK) {
+    Serial.print("ERR close failed ");
+    Serial.println(static_cast<int>(r));
+    return;
+  }
+  Serial.print(String("DONE ") + written + "\n");
 }
 
 }  // namespace
@@ -113,7 +183,12 @@ void handle_put(const String& rest) {
 void setup(void) {
   Serial.begin(115200);
   Serial.setTimeout(5000);
-  g_sd_ok = SD.begin(SDCARD_SS_PIN, SDCARD_SPI);
+  g_drive = sdcard_init(SDCARD_SS_PIN, &SDCARD_SPI, WIO_SD_HZ);
+  if (g_drive == 0xFF)
+    return;
+  SDCARD_SPI.begin();
+  const WCHAR drive[] = {static_cast<WCHAR>('0' + g_drive), ':', 0};
+  g_sd_ok = f_mount(&g_fs, drive, 1) == FR_OK;
 }
 
 void loop(void) {

@@ -214,8 +214,11 @@ with no way to pull the card out and mount it. Drive it with
 
 ```sh
 pio run -e wio_sd_upload -t upload
-scripts/wio/sd_upload.py <local file>:<path on the card>
+scripts/wio/sd_upload.py GAME_DIR:/rpg2k .pio/build/wio/firmware_qspi.bin:/qspi.bin
 pio run -e wio -t upload        # reflash the game afterwards
 ```
+
+A local directory is copied whole, Japanese names included, and missing
+directories on the card are made. It runs at about 150-200 KB/s.
 
 See `app/wio/src/sd_upload_main.cxx` for the serial protocol.
