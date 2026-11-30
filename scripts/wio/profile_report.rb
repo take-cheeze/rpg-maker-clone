@@ -8,7 +8,9 @@
 #   scripts/wio/profile_report.rb LOG FIRMWARE.elf [--slow MS] [--top N]
 #
 # Each sample is the interrupted PC and LR, weighted by the stride it was
-# taken at (the firmware thins long frames out). "self" ranks the function the PC
+# taken at (the firmware thins long frames out). "inclusive" ranks every
+# function on a sample's chain, with the return addresses the firmware found
+# on the stack: that is where the bc2cpp-compiled Ruby methods show up. "self" ranks the function the PC
 # was in; "caller" ranks the function LR points into, which is the caller
 # only when the sample hit a leaf that had not saved LR yet: read it as a
 # hint. --slow MS keeps only frames that took at least MS milliseconds.
@@ -62,14 +64,21 @@ end
 # A frame is a "[PROF] <ms> <dropped> <stride> ..." line and its "[PROF] + 0 0 ..." continuations.
 frames = []
 File.foreach(log, encoding: 'binary') do |l|
-  next unless (m = l.match(/\[PROF\] (\+|\d+) (\d+) (\d+)((?: [0-9a-f]{8}:[0-9a-f]{8})*)/))
+  next unless (m = l.match(/\[PROF\] (\+|\d+) (\d+) (\d+)((?: [0-9a-f]{8}:[0-9a-f]{8}(?:,[0-9a-f]{8})*)*)/))
 
-  pairs = m[4].split.map { |p| p.split(':').map { |h| h.to_i(16) } }
+  # [pc, lr, stride, [return addresses...]]
+  parse = lambda do |stride|
+    m[4].split.map do |w|
+      pc, rest = w.split(':')
+      lr, *ret = rest.split(',')
+      [pc.to_i(16), lr.to_i(16), stride, ret.map { |h| h.to_i(16) }]
+    end
+  end
   if m[1] == '+'
-    frames.last[:samples].concat(pairs.map { |pc, lr| [pc, lr, frames.last[:stride]] }) if frames.last
+    frames.last[:samples].concat(parse.call(frames.last[:stride])) if frames.last
   else
     stride = m[3].to_i
-    frames << { ms: m[1].to_i, dropped: m[2].to_i, stride: stride, samples: pairs.map { |pc, lr| [pc, lr, stride] } }
+    frames << { ms: m[1].to_i, dropped: m[2].to_i, stride: stride, samples: parse.call(stride) }
   end
 end
 abort "no [PROF] lines in #{log} (was the firmware built with -DWIO_PROFILE_HZ?)" if frames.empty?
@@ -103,3 +112,13 @@ end
 table.call('where the code runs', ->(s) { region(s[0] & ~1) })
 table.call('self (the function the PC was in)', ->(s) { symbolize.call(s[0]) })
 table.call('caller (where LR points; a hint)', ->(s) { symbolize.call(s[1]) })
+
+# Inclusive: every function on a sample's chain (PC, LR and the return
+# addresses found on the stack) counts once for it.
+incl = Hash.new(0)
+samples.each do |pc, lr, stride, ret|
+  [pc, lr, *ret].map { |a| symbolize.call(a) }.uniq.each { |f| incl[f] += stride }
+end
+total = samples.sum { |s| s[2] }
+puts "\ninclusive (on the chain; stale stack words can add false callers):"
+incl.sort_by { |_, n| -n }.first(top).each { |k, n| puts format('  %5.1f%% %6d  %s', 100.0 * n / total, n, k) }
