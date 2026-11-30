@@ -84,7 +84,8 @@ else
 fi
 
 log="$build_dir/pio-wio.log"
-flags="-Wl,--print-memory-usage"
+# WIO_BUILD_FLAGS: extra firmware flags, e.g. -DWIO_SERIAL_WAIT_MS=5000 (wio_game_main.cxx).
+flags="-Wl,--print-memory-usage ${WIO_BUILD_FLAGS:-}"
 [ "${WIO_QSPI_XIP:-1}" = 0 ] && flags="-Wl,--noinhibit-exec $flags"
 rc=0
 WIO_MRUBY_BUILD_DIR="$build_dir/wio" WIO_UNIALGO_LIB_DIR="$unialgo" PLATFORMIO_BUILD_FLAGS="$flags" \

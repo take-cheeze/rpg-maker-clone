@@ -140,7 +140,8 @@ the LCD, to check the buttons.
    `pio run -e wio -t upload`.
 3. **Serial log.** `pio device monitor -b 115200` (any terminal on the board's USB serial port). Lines are tagged
    `[Wio]`, `[QSPI]`, `[RPG2k]` and `[RGSS]`; a line is printed when the scene changes, and every 600 frames the frame
-   rate (`[Wio] 600 frames in N ms`).
+   rate (`[Wio] 600 frames in N ms`). Lines printed before a monitor opens the port are lost; build with
+   `WIO_BUILD_FLAGS=-DWIO_SERIAL_WAIT_MS=5000 scripts/wio/build.bash` to make the boot wait up to 5 s for one.
 4. **First boot.** The LCD lists the boot steps and where the game comes from (`Game: SD card /rpg2k`). The first
    boot copies the database and maps to the QSPI flash as they are read (`[Wio] file cache:` lines; Nepheshel's
    1.3 MB database takes a few minutes); later boots skip that. A missing card or game, a bad QSPI image or running
