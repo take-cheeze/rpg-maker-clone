@@ -2152,6 +2152,33 @@ assert "RGSS::Audio.se_play resolves a name to a real file" do
   end
 end
 
+assert "RGSS::Audio remembers where a name resolved" do
+  # A search is many File.file? calls (an SD card walk each on the Wio), so a
+  # repeated SE must not search again: the file going away afterwards does not
+  # change the answer.
+  path = "test-cached-se.wav"
+  File.open(path, "wb") { |io| io.write("RIFFtestWAVEfixture") }
+  class << RGSS::Audio
+    alias _se_play_orig5 _se_play
+    def _se_play(p, v, pi, pa = 50)
+      $audio_se_capture = [p, v, pi, pa]
+      nil
+    end
+  end
+  begin
+    RGSS::Audio.se_play("test-cached-se")
+    File.delete(path)
+    $audio_se_capture = nil
+    RGSS::Audio.se_play("test-cached-se")
+    assert_equal path, $audio_se_capture && $audio_se_capture[0]
+  ensure
+    class << RGSS::Audio
+      alias _se_play _se_play_orig5
+    end
+    File.delete(path) if File.exist?(path)
+  end
+end
+
 assert "RGSS::Bitmap loads a PNG whose deflate stream trips \"bad dist\"" do
   # A 4x1 grayscale PNG hand-encoded so its IDAT references a zero pre-history
   # window (distance-too-far-back). stb_image and strict zlib reject it with
