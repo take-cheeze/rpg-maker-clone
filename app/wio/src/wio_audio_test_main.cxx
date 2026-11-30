@@ -120,7 +120,14 @@ int _lseek(int fd, int offset, int whence) {
     pos += static_cast<int32_t>(g_file.position());
   else if (whence == SEEK_END)
     pos += static_cast<int32_t>(g_file.size());
-  if (pos < 0 || !g_file.seek(static_cast<uint32_t>(pos))) {
+  // Seeed FS 2.1.5's File::seek returns f_lseek()'s FRESULT as a bool (true
+  // on failure), so the position is the only reliable result
+  if (pos < 0) {
+    errno = EINVAL;
+    return -1;
+  }
+  g_file.seek(static_cast<uint32_t>(pos));
+  if (g_file.position() != static_cast<uint32_t>(pos)) {
     errno = EINVAL;
     return -1;
   }
@@ -155,6 +162,35 @@ void sd_report() {
     Serial.print(static_cast<int>(SD.cardType()));
   }
   Serial.println();
+  if (!g_staged)
+    return;
+  // the stdio path the backend's SMF reader takes, step by step
+  errno = 0;
+  FILE* f = std::fopen("/mid/test.mid", "rb");
+  Serial.print("stdio: fopen ");
+  Serial.print(f ? "ok" : "FAILED");
+  Serial.print(" errno=");
+  Serial.println(errno);
+  if (!f)
+    return;
+  unsigned char b[4] = {};
+  size_t n = std::fread(b, 1, 4, f);
+  Serial.print("stdio: fread ");
+  Serial.print(static_cast<int>(n));
+  Serial.print(" bytes ");
+  for (unsigned char c : b) {
+    Serial.print(c, HEX);
+    Serial.print(' ');
+  }
+  Serial.print("ftell=");
+  Serial.print(std::ftell(f));
+  Serial.print(" fseek(22)=");
+  Serial.print(std::fseek(f, 22, SEEK_SET));
+  Serial.print(" ftell=");
+  Serial.print(std::ftell(f));
+  Serial.print(" errno=");
+  Serial.println(errno);
+  std::fclose(f);
 }
 
 }  // namespace
