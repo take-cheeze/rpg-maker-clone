@@ -194,8 +194,9 @@ Hardware checklist (a connected Wio Terminal; Renode models no audio):
 
 1. Flash; open the serial monitor (115200): `ok:` lines for install,
    `midi_available`, SD mount and the staged melody.
-2. Listen: rising C-major scale looping (BGM), two-tone beeps (SE), a faster
-   fanfare once (ME) followed by the scale resuming, then silence.
+2. Listen: a two-tone beep (SE), the C-major scale looping (BGM), the scale
+   once a third higher (ME) followed by the BGM resuming, then 4 s of silence;
+   the cycle repeats every 24 s and logs the SD status.
 3. Without an SD card: the melody is skipped (`FAIL: SD mounted`), the SE
    beeps still sound, nothing crashes.
 

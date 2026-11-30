@@ -18,6 +18,7 @@
 #include <cstring>
 
 #include "wio.hxx"
+#include "wio_audio.hxx"
 #include "wio_game.h"
 #include "wio_game_rom.h"
 #include "wio_qspi_xip.h"
@@ -141,6 +142,8 @@ void setup(void) {
   Serial.begin(115200);
   wio_display_begin(320, 240);
   wio_input_init();
+  // buzzer audio; without it every Audio call is a silent no-op
+  wio_audio_install();
   wio_display_text(kMidX, 10, kWhite, kPanelW, "rpg2k on Wio Terminal");
   status(kGrey, "Booting");
 
