@@ -140,6 +140,13 @@ void setup(void) {
   // A bad QSPI image stops here, on its own red screen.
   wio_qspi_xip_require();
   Serial.begin(115200);
+#ifdef WIO_SERIAL_WAIT_MS
+  // bring-up: the boot log is dropped until a host opens the port, so wait
+  // for one (DTR) before booting
+  for (const uint32_t t0 = millis();
+       !Serial && millis() - t0 < WIO_SERIAL_WAIT_MS;)
+    delay(10);
+#endif
   wio_display_begin(320, 240);
   wio_input_init();
   // buzzer audio; without it every Audio call is a silent no-op

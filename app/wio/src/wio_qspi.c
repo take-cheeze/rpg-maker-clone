@@ -147,6 +147,20 @@ void wio_cmcc_enable(void) {
 static uint32_t window_close(void) {
   const uint32_t primask = __get_PRIMASK();
   __disable_irq();
+  // A command's data phase goes through the AHB window: with the CMCC on, a
+  // status read is served from a cache line, and wait_ready can spin on a
+  // stale busy bit forever. window_open invalidates the cache.
+  CMCC->CTRL.reg = 0;
+  while (CMCC->SR.reg & CMCC_SR_CSTS) {
+  }
+  // XIP reads never end their transfer (CSMODE_LASTXFER), so chip select is
+  // still low and the flash would take the next command (a write enable) as
+  // more of that read: end it first. Bounded: no transfer may be open.
+  QSPI->CTRLA.reg = QSPI_CTRLA_ENABLE | QSPI_CTRLA_LASTXFER;
+  for (uint32_t i = 0; i < 1000 && !(QSPI->INTFLAG.reg & QSPI_INTFLAG_INSTREND);
+       i++) {
+  }
+  QSPI->INTFLAG.reg = QSPI_INTFLAG_INSTREND;
   return primask;
 }
 
