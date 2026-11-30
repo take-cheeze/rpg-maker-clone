@@ -25,6 +25,7 @@
 #include <cstring>
 
 #include "wio.hxx"
+#include "wio_audio.hxx"
 
 extern "C" void rpg_maker_init_shared_gems(mrb_state* mrb);
 extern "C" void rpg_maker_init_rpg2k_gem(mrb_state* mrb);
@@ -104,6 +105,10 @@ void setup(void) {
   lv_init();
   wio_display_create(320, 240);
   wio_input_init();
+  // Passive-buzzer audio for RGSS::Audio. Installs a function table; with
+  // none installed every Audio call is a silent no-op, so a failure here
+  // must never abort the boot (same rule as the desktop SDL path).
+  wio_audio_install();
 
   mrb_state* M = mrb_open_core();
   if (!M) {

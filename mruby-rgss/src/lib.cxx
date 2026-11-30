@@ -4061,6 +4061,10 @@ mrb_value gfx_snap_to_bitmap(mrb_state* M, mrb_value self) {
 #endif
 }
 
+mrb_value gfx_snap_to_bitmap_direct(mrb_state* M, mrb_value self) {
+  return gfx_snap_to_bitmap(M, self);
+}
+
 const mrb_data_type obj_type = {"lv_obj_t", free_obj};
 
 // LVGL fires LV_EVENT_DELETE when an object is destroyed, including when its
