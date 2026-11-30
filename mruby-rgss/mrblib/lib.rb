@@ -1520,8 +1520,14 @@ module RGSS
       # and a miss walks two roots x the kind's directories x EXT_SPELLINGS
       # (each also in its NFD spelling), so the cost is a burst of File.file?
       # syscalls on the game-loop thread rather than anything audio-related.
+      # Remembered, misses too: a search is up to a hundred File.file? calls,
+      # each a directory walk on the Wio's SD card, and a menu replays the same
+      # cursor SE on every keypress. Assets do not change while a game runs.
       def resolve(filename, dirs)
-        RGSS::Profiler.section(:"audio.resolve") { search_for(filename, dirs) }
+        @resolved ||= {}
+        key = [filename.to_s, dirs]
+        return @resolved[key] if @resolved.key?(key)
+        @resolved[key] = RGSS::Profiler.section(:"audio.resolve") { search_for(filename, dirs) }
       end
 
       def search_for(filename, dirs)
