@@ -36,7 +36,7 @@ software rendering under Xvfb. Percentages are of **CPU work**, not wall clock.
 | section | calls | avg ms | max ms | % work |
 | --- | ---: | ---: | ---: | ---: |
 | `scene.update` | 1406 | 4.69 | 536.65 | 54.0% |
-| `gfx.lvgl` | 1405 | 3.75 | 15.39 | 43.2% |
+| `gfx.draw` | 1405 | 3.75 | 15.39 | 43.2% |
 | ` map.render` | 1405 | 3.16 | 21.83 | 36.4% |
 | ` map.layers` | 1406 | 2.25 | 20.84 | 26.0% |
 | ` map.pictures` | 1406 | 0.76 | 0.96 | 8.7% |
@@ -91,15 +91,13 @@ draws the map edge every frame), and the key has to stay inside a signed
 32-bit `mrb_int` or it becomes a bignum on the Emscripten / PSP / Wio builds.
 Resolving the tile's block first answers both.
 
-**(2) The grid is cached.** `#rebuild_tile_cache` builds the visible tiles into
-a pair of buffers on whole-tile boundaries, and each frame `#draw_layers` copies
-those into the frame buffers at the sub-tile scroll offset. The rebuild only
-re-runs when `#tile_cache_valid?` says something it depends on changed: the
+**(2) The grid is cached.** `#fill_tile_cells` reads the visible tile ids into
+a three-plane `Table` on whole-tile boundaries, and `#draw_layers` draws each
+layer from it with one `Bitmap#tile_grid` at the sub-tile scroll offset (at
+first the cache was a pair of tile buffers copied across). The layers are only
+recomposed when `#tile_cache_valid?` says something they depend on changed: the
 camera crossing a tile, an animation input *the visible tiles actually follow*,
 a Tile Substitution (via `Game::Map#revision`), a tileset swap, or a new map.
-The events cannot be cached — they move every frame and composite into these
-same buffers — which is why the cache is separate from the frame buffers rather
-than being drawn to directly.
 
 That last qualifier matters more than it looks. `Game::ChipsetLayout.anim_c`
 steps every 6 frames but only drives the block C animated chips; keying the
@@ -125,7 +123,7 @@ never be used to skip one.
 Net: `map.layers` 22.7ms → 2.3ms, frame work 34.1ms → 8.7ms, 20fps → 57fps,
 and 96% of frames now skip the rebuild entirely.
 
-`gfx.lvgl` (3.8ms, the LVGL render and flush) is now the largest single cost
+`gfx.draw` (3.8ms, the render and flush) is now the largest single cost
 after `map.layers`. It has not changed in absolute terms — the layer surfaces
 are still fully invalidated every frame, because the events drawn over them
 change every frame.
@@ -137,6 +135,7 @@ Two things are newly allocated:
 
 - **The two cached grids**, `COLS*TILE x ROWS*TILE` at ARGB8888 — 336x256x4 =
   336 KiB each, **672 KiB** together. Fixed, allocated once with the scene.
+  (Now 2 KiB of tile cells instead.)
 - **The `quads` table.** Bounded, not unbounded: its key space is the game's
   distinct tile ids x 3 `abf` x 4 `cf`. For Nepheshel that ceiling is 639
   distinct ids across all 543 maps, so **7,668 entries / ~28,000 small arrays /
@@ -151,8 +150,8 @@ their RSS plateau:
 | | before | after |
 | --- | ---: | ---: |
 | process RSS (plateau) | 70.02 MB | **69.33 MB** |
-| LVGL pool, floor (retained) | 16.60 MB | 16.58 MB |
-| LVGL pool, peak | 26.72 MB | 25.70 MB |
+| engine heap pool, floor (retained) | 16.60 MB | 16.58 MB |
+| engine heap pool, peak | 26.72 MB | 25.70 MB |
 | mruby live blocks, floor | 21,806 | 21,132 |
 | mruby live blocks, peak | 190,539 | 162,916 |
 | allocations/second | 348,172 | **10,571** |
@@ -236,7 +235,7 @@ transition, excluded and covered separately below):
 | --- | ---: | ---: | ---: |
 | frame(work) avg | 2.412ms / 2.386ms | 1.674ms / 1.730ms | **-29%** |
 | `scene.update` avg | 1.498ms / 1.496ms | 0.777ms / 0.785ms | **-48%** |
-| `gfx.lvgl` avg | 0.676ms | 0.653ms | -3% (unaffected, as expected -- bc2cpp never touches rendering) |
+| `gfx.draw` avg | 0.676ms | 0.653ms | -3% (unaffected, as expected -- bc2cpp never touches rendering) |
 | allocs/sec | ~4000 | ~3900 | roughly flat |
 
 Both builds sit at the 60fps cap throughout the steady state (this sandbox's
@@ -470,7 +469,7 @@ callback the Web Audio spec requires to run on the **main thread** — the same
 one `emscripten_set_main_loop` drives the whole game loop on.
 
 `Graphics.update`'s frame-pacing block (`mruby-rgss/src/lib.cxx`, `gfx_update`)
-used to enforce 60fps with a real blocking wait — `lv_delay_ms`, backed by a
+used to enforce 60fps with a real blocking wait — `gfx::delay_ms`, backed by a
 plain OS sleep/spin — every single frame, sized to whatever was left of the
 16-17ms budget. On desktop that costs nothing but wall clock; in the browser
 it synchronously froze the one thread the audio callback also needed, which
@@ -485,7 +484,7 @@ The fix keeps the 60fps cap but stops enforcing it with a blocking call under
 Emscripten: `emscripten_set_main_loop(main_loop, 60, 0)` (`src/main.cxx`) asks
 Emscripten to pace the calls itself via its `setTimeout`-based scheduling
 instead of raw vsync, which yields back to the browser's event loop between
-frames instead of occupying it — and `gfx_update`'s own `lv_delay_ms` call is
+frames instead of occupying it — and `gfx_update`'s own `gfx::delay_ms` call is
 `#ifndef __EMSCRIPTEN__`, so the deadline/carry-forward bookkeeping that keeps
 frame timing accurate still runs, but nothing blocks the JS thread on top of
 Emscripten's own (already non-blocking) pacing.
@@ -686,8 +685,8 @@ each frame, tracked because a string of fixes (skip_to's terminator arrays
 hoisted to frozen constants; `Scene::Map#events_dirty?`/
 `#record_map_event_positions` reusing Arrays instead of rebuilding them every
 frame; `#step_parallels` and four other `@events.each` loops rewritten as
-block-free `while` loops; `Game::Interpreter#range` returning a `Range`
-instead of a throwaway Array; `Array#include?` given a native-equivalent
+block-free `while` loops; `Game::Interpreter#range_first`/`#range_last`
+returning two ids instead of a throwaway Array or Range; `Array#include?` given a native-equivalent
 override because mruby's own falls through to a block-allocating
 `Enumerable#include?`) cut it by well over half across several rounds — see
 `changelog.d/` for each one's own measurement.

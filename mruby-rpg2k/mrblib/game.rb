@@ -520,6 +520,8 @@ module Game
     # confirmed against genuine RPG_RT under wine).
     def initialize(lines, revealed = 0, pauses = [], auto_close = false,
                    instants = [], speeds = [])
+      # Set before the first block runs, so no read can see it unset (@released: Integer, sig).
+      @released = 0 # how many leading pauses the owner has let through
       @lines = lines || []
       @total = 0
       @lines.each { |l| @total += l.length }
@@ -530,7 +532,6 @@ module Game
       @auto_close = auto_close ? true : false
       @instants = instants || []
       @speeds = (speeds || []).sort { |a, b| a.at <=> b.at }
-      @released = 0 # how many leading pauses the owner has let through
       @carry = 0 # fractional per-frame budget banked while a \s[] slowdown is
                  # in effect, so a sub-1-character-per-frame rate still lands
                  # on whole characters over several frames instead of rounding
@@ -792,8 +793,9 @@ module Game
     # NPC stands behind.
     ABOVE_BIT = 0x10
     COUNTER_BIT = 0x40
-    # Every directional bit ORed together, for a jump's any-side landing check.
-    ALL_DIRS = (DIR_BIT[2] | DIR_BIT[4] | DIR_BIT[6] | DIR_BIT[8]).freeze
+    # Every directional bit ORed together, for a jump's any-side landing check. An Integer, so no `.freeze`: that
+    # would be a no-op the closed world cannot tell from freezing a user object (user_objects_unfrozen?).
+    ALL_DIRS = DIR_BIT[2] | DIR_BIT[4] | DIR_BIT[6] | DIR_BIT[8]
 
     attr_reader :name, :graphic, :animation_type, :animation_speed
 
@@ -983,50 +985,54 @@ module Game
     # to take the quarter from block B instead. (Ported from a reference
     # implementation's block-A subtile table.)
     N = -1
-    BLOCK_A_SUBTILES = [
-      [[N, N], [N, N]], [[3, N], [N, N]], [[N, 3], [N, N]], [[3, 3], [N, N]],
-      [[N, N], [N, 3]], [[3, N], [N, 3]], [[N, 3], [N, 3]], [[3, 3], [N, 3]],
-      [[N, N], [3, N]], [[3, N], [3, N]], [[N, 3], [3, N]], [[3, 3], [3, N]],
-      [[N, N], [3, 3]], [[3, N], [3, 3]], [[N, 3], [3, 3]], [[3, 3], [3, 3]],
-      [[1, N], [1, N]], [[1, 3], [1, N]], [[1, N], [1, 3]], [[1, 3], [1, 3]],
-      [[2, 2], [N, N]], [[2, 2], [N, 3]], [[2, 2], [3, N]], [[2, 2], [3, 3]],
-      [[N, 1], [N, 1]], [[N, 1], [3, 1]], [[3, 1], [N, 1]], [[3, 1], [3, 1]],
-      [[N, N], [2, 2]], [[3, N], [2, 2]], [[N, 3], [2, 2]], [[3, 3], [2, 2]],
-      [[1, 1], [1, 1]], [[2, 2], [2, 2]], [[0, 2], [1, N]], [[0, 2], [1, 3]],
-      [[2, 0], [N, 1]], [[2, 0], [3, 1]], [[N, 1], [2, 0]], [[3, 1], [2, 0]],
-      [[1, N], [0, 2]], [[1, 3], [0, 2]], [[0, 0], [1, 1]], [[0, 2], [0, 2]],
-      [[1, 1], [0, 0]], [[2, 0], [2, 0]], [[0, 0], [0, 0]]
-    ].freeze
+    # FLAT_SUBTILES: four entries per subtile in [row][col] order, each the digit
+    # of value + 1, sixteen to a line (#subtile_at). One literal, unindented: a
+    # heredoc or a continued one compiles to a STRCAT, which the VM-free class
+    # body refuses. An Array held 188 (block D's 400) words for the whole game.
+    BLOCK_A_SUBTILES = '0000400004004400
+0004400404044404
+0040404004404440
+0044404404444444
+2020242020242424
+3300330433403344
+0202024242024242
+0033403304334433
+2222333313201324
+3102314202314231
+2013241311221313
+221131311111'
+    BLOCK_A_COUNT = 47
 
     # [subtile][row][col] -> [dx, dy] chipset-chip offset within the block-D cell.
     # (Ported from a reference implementation's block-D subtile table.)
-    BLOCK_D_SUBTILES = [
-      [[[1, 2], [1, 2]], [[1, 2], [1, 2]]], [[[2, 0], [1, 2]], [[1, 2], [1, 2]]],
-      [[[1, 2], [2, 0]], [[1, 2], [1, 2]]], [[[2, 0], [2, 0]], [[1, 2], [1, 2]]],
-      [[[1, 2], [1, 2]], [[1, 2], [2, 0]]], [[[2, 0], [1, 2]], [[1, 2], [2, 0]]],
-      [[[1, 2], [2, 0]], [[1, 2], [2, 0]]], [[[2, 0], [2, 0]], [[1, 2], [2, 0]]],
-      [[[1, 2], [1, 2]], [[2, 0], [1, 2]]], [[[2, 0], [1, 2]], [[2, 0], [1, 2]]],
-      [[[1, 2], [2, 0]], [[2, 0], [1, 2]]], [[[2, 0], [2, 0]], [[2, 0], [1, 2]]],
-      [[[1, 2], [1, 2]], [[2, 0], [2, 0]]], [[[2, 0], [1, 2]], [[2, 0], [2, 0]]],
-      [[[1, 2], [2, 0]], [[2, 0], [2, 0]]], [[[2, 0], [2, 0]], [[2, 0], [2, 0]]],
-      [[[0, 2], [0, 2]], [[0, 2], [0, 2]]], [[[0, 2], [2, 0]], [[0, 2], [0, 2]]],
-      [[[0, 2], [0, 2]], [[0, 2], [2, 0]]], [[[0, 2], [2, 0]], [[0, 2], [2, 0]]],
-      [[[1, 1], [1, 1]], [[1, 1], [1, 1]]], [[[1, 1], [1, 1]], [[1, 1], [2, 0]]],
-      [[[1, 1], [1, 1]], [[2, 0], [1, 1]]], [[[1, 1], [1, 1]], [[2, 0], [2, 0]]],
-      [[[2, 2], [2, 2]], [[2, 2], [2, 2]]], [[[2, 2], [2, 2]], [[2, 0], [2, 2]]],
-      [[[2, 0], [2, 2]], [[2, 2], [2, 2]]], [[[2, 0], [2, 2]], [[2, 0], [2, 2]]],
-      [[[1, 3], [1, 3]], [[1, 3], [1, 3]]], [[[2, 0], [1, 3]], [[1, 3], [1, 3]]],
-      [[[1, 3], [2, 0]], [[1, 3], [1, 3]]], [[[2, 0], [2, 0]], [[1, 3], [1, 3]]],
-      [[[0, 2], [2, 2]], [[0, 2], [2, 2]]], [[[1, 1], [1, 1]], [[1, 3], [1, 3]]],
-      [[[0, 1], [0, 1]], [[0, 1], [0, 1]]], [[[0, 1], [0, 1]], [[0, 1], [2, 0]]],
-      [[[2, 1], [2, 1]], [[2, 1], [2, 1]]], [[[2, 1], [2, 1]], [[2, 0], [2, 1]]],
-      [[[2, 3], [2, 3]], [[2, 3], [2, 3]]], [[[2, 0], [2, 3]], [[2, 3], [2, 3]]],
-      [[[0, 3], [0, 3]], [[0, 3], [0, 3]]], [[[0, 3], [2, 0]], [[0, 3], [0, 3]]],
-      [[[0, 1], [2, 1]], [[0, 1], [2, 1]]], [[[0, 1], [0, 1]], [[0, 3], [0, 3]]],
-      [[[0, 3], [2, 3]], [[0, 3], [2, 3]]], [[[2, 1], [2, 1]], [[2, 3], [2, 3]]],
-      [[[0, 1], [2, 1]], [[0, 3], [2, 3]]], [[[1, 2], [1, 2]], [[1, 2], [1, 2]]],
-      [[[1, 2], [1, 2]], [[1, 2], [1, 2]]], [[[0, 0], [0, 0]], [[0, 0], [0, 0]]]
-    ].freeze
+    # FLAT_SUBTILES: dx then dy, eight entries per subtile in [row][col] order,
+    # laid out as BLOCK_A_SUBTILES.
+    BLOCK_D_SUBTILES = '2323232331232323
+2331232331312323
+2323233131232331
+2331233131312331
+2323312331233123
+2331312331313123
+2323313131233131
+2331313131313131
+1313131313311313
+1313133113311331
+2222222222222231
+2222312222223131
+3333333333333133
+3133333331333133
+2424242431242424
+2431242431312424
+1333133322222424
+1212121212121231
+3232323232323132
+3434343431343434
+1414141414311414
+1232123212121414
+1434143432323434
+1232143423232323
+2323232311111111'
+    BLOCK_D_COUNT = 50
 
     # Animation column (0..2) for the water autotiles (blocks A/B), from a frame
     # counter and the chipset's animation_type / animation_speed. Fast chipsets
@@ -1079,18 +1085,10 @@ module Game
     # quarters. An absent tile and out-of-range ids return []; id 0 is water, not
     # empty (see .block). `abf` / `cf` are the current animation columns/frames
     # from #anim_ab / #anim_c.
-    # Memoised on (id, abf, cf), which is the whole of the input: the result is
-    # pure geometry, the same six numbers per quad every time. Uncached this was
-    # the single largest source of allocation in the engine -- the map renderer
-    # calls it once per visible tile per layer (~670 times a frame), and an
-    # autotile answers with five fresh arrays -- which measured as ~350k mruby
-    # allocations/second on Nepheshel. The distinct key count is bounded by the
-    # chipset (a few thousand tile ids x 4 animation columns x 3 frames) and
-    # each entry is a handful of small arrays, so the table settles quickly
-    # rather than growing with play time.
-    #
-    # The returned arrays are shared between callers and must not be mutated;
-    # every caller only reads them (see Scene::Map#draw_tile).
+    # The map renderer does not call this: Bitmap#tile_grid lays chips out
+    # natively, held to this by mruby-rpg2k/test/test.rb.
+    # Memoised on (id, abf, cf), which is the whole of the input. The returned
+    # arrays are shared between callers and must not be mutated.
     def self.quads(id, abf = 0, cf = 0)
       # Resolving the block first does double duty. It answers the inputs that
       # have no quads at all -- `nil` (Game::Map#lower/#upper out of bounds,
@@ -1101,14 +1099,27 @@ module Game
       # mrb_int and cannot silently become a bignum on the Emscripten / PSP /
       # Wio builds (see AGENTS.md on 32-bit mrb_int).
       b = block(id)
-      return [] if b.nil?
-      # abf is 0..2 and cf is 0..3 (see .anim_ab / .anim_c), so eight bits each
-      # is room to spare and the three pack without overlapping.
+      return NO_QUADS if b.nil?
       @quads_cache ||= {}
-      key = (id << 16) | (abf << 8) | cf
+      key = quads_key(b, id, abf, cf)
       cached = @quads_cache[key]
       return cached if cached
       @quads_cache[key] = uncached_quads(b, id, abf, cf)
+    end
+
+    NO_QUADS = [].freeze
+
+    # The .quads cache key. abf is 0..2 and cf is 0..3 (see .anim_ab /
+    # .anim_c), so eight bits each is room to spare and the three pack without
+    # overlapping. Only the input a block's quads read is in it (see
+    # .uncached_quads), so a water tile is one entry per column, not per
+    # column and frame.
+    def self.quads_key(b, id, abf, cf)
+      case b
+      when :water then (id << 16) | (abf << 8)
+      when :animated then (id << 16) | cf
+      else id << 16
+      end
     end
 
     # Whether an upper-layer id draws nothing, so the renderer can skip it.
@@ -1176,6 +1187,11 @@ module Game
       out
     end
 
+    # Entry +k+ of a FLAT_SUBTILES table: each line holds sixteen digits and its newline.
+    def self.subtile_at(table, k)
+      table.getbyte(k + k / 16) - 49
+    end
+
     # Water autotile (blocks A/B). `set` (id/1000) selects the water set, then the
     # id's low digits select a block-B border combination and a block-A corner
     # combination; each quarter comes from block A or block B accordingly.
@@ -1183,13 +1199,13 @@ module Game
       set = id / 1000
       b_subtile = (id % 1000) / 50
       a_subtile = id % 50
-      return [] if a_subtile >= BLOCK_A_SUBTILES.size || b_subtile >= TS
+      return [] if a_subtile >= BLOCK_A_COUNT || b_subtile >= TS
       quarters = [[nil, nil], [nil, nil]]
 
       # Quarters the A table leaves open (-1) come from block B (rows 4..7).
       2.times do |j|
         2.times do |i|
-          next unless BLOCK_A_SUBTILES[a_subtile][j][i] == N
+          next unless subtile_at(BLOCK_A_SUBTILES, a_subtile * 4 + j * 2 + i) == N
           t = (b_subtile >> (j * 2 + i)) & 1
           t ^= 3 if set == 2
           quarters[j][i] = [anim, 4 + t]
@@ -1199,7 +1215,7 @@ module Game
       # uses the second column trio, +3).
       2.times do |j|
         2.times do |i|
-          row = BLOCK_A_SUBTILES[a_subtile][j][i]
+          row = subtile_at(BLOCK_A_SUBTILES, a_subtile * 4 + j * 2 + i)
           next if row == N
           quarters[j][i] = [anim + (set == 1 ? 3 : 0), row]
         end
@@ -1223,7 +1239,7 @@ module Game
     def self.terrain_quads(id)
       blk = (id - BLOCK_D) / 50
       subtile = (id - BLOCK_D) % 50
-      return [] if blk < 0 || blk >= 12 || subtile >= BLOCK_D_SUBTILES.size
+      return [] if blk < 0 || blk >= 12 || subtile >= BLOCK_D_COUNT
       if blk < 4
         base_col = (blk % 2) * 3
         base_row = 8 + (blk / 2) * 4
@@ -1234,8 +1250,9 @@ module Game
       quarters = [[nil, nil], [nil, nil]]
       2.times do |j|
         2.times do |i|
-          off = BLOCK_D_SUBTILES[subtile][j][i]
-          quarters[j][i] = [base_col + off[0], base_row + off[1]]
+          k = subtile * 8 + j * 4 + i * 2
+          quarters[j][i] = [base_col + subtile_at(BLOCK_D_SUBTILES, k),
+                            base_row + subtile_at(BLOCK_D_SUBTILES, k + 1)]
         end
       end
       quads_from_quarters(quarters)
@@ -1280,6 +1297,13 @@ module Game
         sub = 0;            bx = 288; by = 128 # invalid -> first tile
       end
       [bx + sub % 6 * TS, by + sub / 6 * TS, TS, TS]
+    end
+
+    # .event_tile_rect, kept per id: a tile-graphic event asks every frame it is
+    # drawn. Not frozen: a freeze of a method's result puts bc2cpp's frozen test
+    # back on every ivar store (FRESH_BUILTIN_FREEZE); callers only read it.
+    def self.event_tile_rect_cached(tile_id)
+      (@event_tile_rects ||= {})[tile_id] ||= event_tile_rect(tile_id)
     end
   end
 
@@ -1431,7 +1455,9 @@ module Game
       return 0 if img_px.nil? || img_px <= 0
       if loop
         base = cam_px / 2
-        base += autoscroll_px(speed, frame) if autoscroll
+        # One period of the offset is 32 * img_px frames: the remainder below is the same, and frame * amt stays
+        # inside 32 bits however long the map has run.
+        base += autoscroll_px(speed, frame % (32 * img_px)) if autoscroll
         -(base % img_px)
       else
         anchored_offset(cam_px, screen_px, map_px, img_px)
@@ -1511,7 +1537,10 @@ module Game
     # id; #clear_dirty closes the sweep.
     attr_reader :dirty
 
-    def clear_dirty; @dirty = {}; end
+    # Emptied in place: the page sweep, the only reader, is done with the set.
+    def clear_dirty
+      @dirty ? @dirty.clear : @dirty = {}
+    end
   end
 
   # Game variables: a 1-indexed set of integers, defaulting to 0.
@@ -1570,7 +1599,10 @@ module Game
     # them, or nil after a bulk `replace`.
     attr_reader :dirty
 
-    def clear_dirty; @dirty = {}; end
+    # Emptied in place: the page sweep, the only reader, is done with the set.
+    def clear_dirty
+      @dirty ? @dirty.clear : @dirty = {}
+    end
   end
 
   # A digit-entry model backing the Input Number event command: `digits` cells,
@@ -1797,6 +1829,9 @@ module Game
       @equipment = normalize_equipment(LCF.field?(a, :initial_equipment) ? a[:initial_equipment] : nil)
       @skills = []
       @states = []
+      # Empty until #set_level fills them from the curve: never nil, so the compiled reads need no nil test.
+      @base = []
+      @base_raw = []
       # Base stats scale with level from the growth curve and equipment adds on
       # top, and levelling learns skills, so seed them all at the actor's initial
       # level, then start at full health.
@@ -1848,7 +1883,7 @@ module Game
     # matching its own explicit mod-zeroing before it reapplies
     # the class's own curve.
     def set_level(level, preserve_mod: true)
-      mod = preserve_mod && @base_raw ? Array.new(@base_raw.size) { |i| @base_raw[i] - base_stats(@level)[i] } : nil
+      mod = preserve_mod && !@base_raw.empty? ? Array.new(@base_raw.size) { |i| @base_raw[i] - base_stats(@level)[i] } : nil
       @level = level && level >= 1 ? level : 1
       curve = base_stats(@level)
       @base_raw = mod ? Array.new(curve.size) { |i| curve[i] + mod[i] } : curve.dup
@@ -2303,7 +2338,18 @@ module Game
 
     def base_stats(level)
       a = curve_row
-      curve = a.respond_to?(:int16_values) ? a.int16_values(31) : nil
+      if a.is_a?(LCF::Array1D)
+        # INT16_AT: the six values in place, not the whole curve unpacked.
+        n = a.int16_count(31)
+        if n && n >= STAT_NAMES.size
+          levels = n / STAT_NAMES.size
+          lv = level > levels ? levels : level
+          return Array.new(STAT_NAMES.size) { |i| a.int16_at(31, (i * levels) + (lv - 1)) || 0 }
+        end
+        curve = nil
+      else
+        curve = a.respond_to?(:int16_values) ? a.int16_values(31) : nil
+      end
       if curve && curve.size >= STAT_NAMES.size
         levels = curve.size / STAT_NAMES.size
         lv = level > levels ? levels : level
@@ -3175,7 +3221,7 @@ module Game
       pct = bonus
       if LCF.field?(@db_row, :has_critical_rate) && @db_row[:has_critical_rate]
         n = LCF.field?(@db_row, :critical_rate) ? @db_row[:critical_rate] : 0
-        pct += (100.0 / n).to_i if n && n > 0
+        pct += 100 / n if n && n > 0
       end
       pct
     end
@@ -3765,19 +3811,19 @@ module Game
         inflation = db_exp_param(:exp_increase)
         correction = db_exp_param(:exp_correction)
         result = 0
-        (1..n).each { |i| result += base + i * inflation + correction }
+        i = 1
+        while i <= n
+          result += base + i * inflation + correction
+          i += 1
+        end
         cap = exp_max
         return result > cap ? cap : result
       end
-      base = db_exp_param(:exp_basic).to_f
-      inflation = 1.5 + db_exp_param(:exp_increase) * 0.01
-      correction = db_exp_param(:exp_correction).to_f
-      result = 0
-      n.times do
-        result += (correction + base).to_i
-        base *= inflation
-        inflation = ((n + 1) * 0.002 + 0.8) * (inflation - 1) + 1
-      end
+      # FLOAT-BEGIN exp
+      # The Float loop runs in C (Game.exp_curve, src/exp_curve.hxx): in Ruby every step boxed its Floats.
+      result = Game.exp_curve(db_exp_param(:exp_basic), db_exp_param(:exp_increase), db_exp_param(:exp_correction),
+                              n, exp_max)
+      # FLOAT-END exp
       cap = exp_max
       result > cap ? cap : result
     end
@@ -6224,8 +6270,9 @@ module Game
       @width = unit[:width]
       @height = unit[:height]
       @chipset_id = unit[:chipset_id]
-      @lower = unit[:lower_layer] || []
-      @upper = unit[:upper_layer] || []
+      # LCF::ShortArray (:int16_packed): two bytes a tile, where an Array takes a word.
+      @lower = unit[:lower_layer] || LCF::ShortArray.new(0)
+      @upper = unit[:upper_layer] || LCF::ShortArray.new(0)
       # Tile Substitution (11750) rewrites, per layer: a sparse { original_id =>
       # current_id } deviation from identity. Kept as a lookup applied on read
       # rather than as an edit of the layer arrays -- the map data stays
@@ -6414,7 +6461,8 @@ module Game
     # seeded result in the project to no purpose.
     def scaled(scale)
       return 0 if scale <= 0
-      next_int * scale / PERIOD
+      # In 64 bits (src/rgss_ext.cxx): next_int * 1_000_000 passes 32 bits.
+      Game.mul_div(next_int, scale, PERIOD)
     end
   end
 
@@ -7343,10 +7391,11 @@ module Game
     # truthy).
     def self.random_direction(character, world)
       draw = world.random(10)
-      return character.direction if draw < 3
-      return Character::TURN_LEFT[character.direction]  || character.direction if draw < 5
-      return Character::TURN_RIGHT[character.direction] || character.direction if draw < 7
-      return Character::TURN_180[character.direction]   || character.direction if draw == 7
+      dir = character.direction
+      return dir if draw < 3
+      return Character::TURN_LEFT[dir]  || dir if draw < 5
+      return Character::TURN_RIGHT[dir] || dir if draw < 7
+      return Character::TURN_180[dir]   || dir if draw == 7
       nil
     end
 
@@ -7387,7 +7436,8 @@ module Game
     # confirmed against genuine RPG_RT under wine -- first-principles/
     # by-hand reasoning, left for a future cycle to verify.
     def self.bounce(character, world, pair)
-      cur = pair.include?(character.direction) ? character.direction : pair[0]
+      dir = character.direction
+      cur = pair.include?(dir) ? dir : pair[0]
       return cur if world.passable?(character, cur)
       cur == pair[0] ? pair[1] : pair[0]
     end
@@ -7477,13 +7527,14 @@ module Game
       true
     end
 
-    # Return [id, page] of the active page for an event, or nil when none apply.
-    def self.select(pages, switches, variables, party, timer_seconds = 0, timer2_seconds = 0)
+    # The id of the active page for an event, or nil when none apply. PEEK_ROWS: the pages are peeked, so the scan
+    # keeps none of them decoded (Scene::Map#event_page keeps the one it selects).
+    def self.select_id(pages, switches, variables, party, timer_seconds = 0, timer2_seconds = 0)
       return nil if pages.nil?
       chosen = nil
-      pages.each do |id, page|
-        chosen = [id, page] if active?(page[:condition], switches, variables, party,
-                                        timer_seconds, timer2_seconds)
+      pages.each_peek do |id, page|
+        chosen = id if active?(page[:condition], switches, variables, party,
+                               timer_seconds, timer2_seconds)
       end
       chosen
     end
@@ -7506,7 +7557,7 @@ module Game
     # event auto-start gate), so it stays nil. #load sets every other field
     # right after `.new`; `id` is the only one typed up front.
     class CommonEventRecord
-      attr_accessor :id, :trigger, :need_flag, :switch_id, :lcf_chunk, :commands, :guarded
+      attr_accessor :id, :trigger, :need_flag, :switch_id, :lcf_chunk, :guarded
 
       def initialize
         @id = 0
@@ -7516,23 +7567,124 @@ module Game
         @lcf_chunk = nil
         @commands = nil
         @guarded = nil
+        @table = nil
+      end
+
+      # LAZY_COMMON_EVENTS: a record #load built over +table+ (the database's
+      # common event table) keeps no row; #commands reads its row then.
+      def lazy_in(table)
+        @table = table
+      end
+
+      # The command list, decoded on the first call and kept. A row that does
+      # not decode is logged and has none, as a table that does not load has
+      # no common events.
+      def commands
+        table = @table
+        return @commands unless table
+        @table = nil
+        row = table.peek(@id)
+        @commands = row ? row[:event] : nil
+      rescue StandardError => e
+        $stderr.puts "[RPG2k] common event #{@id} commands unreadable, none run: #{e.message}"
+        @commands = nil
+      end
+
+      def commands=(list)
+        @table = nil
+        @commands = list
       end
     end
-    # Load the common events from the database into plain hashes.
+
+    # LAZY_COMMON_EVENTS: off when a host defines RPG2K_EAGER_COMMON_EVENTS
+    # true, which keeps every row decoded and the auto-start and parallel
+    # command lists decoded at load.
+    def self.eager?
+      RPG2K_EAGER_COMMON_EVENTS ? true : false
+    rescue NameError
+      false
+    end
+
+    # CALLED_COMMON_EVENTS: common events by id for EventResolver. The
+    # records #load lists are only the ones Scene::Map scans; a called-only
+    # common event's record is made by #[] on its first Call Event and kept.
+    class Index
+      def initialize(table, records)
+        @table = table
+        @records = records
+      end
+
+      # The record of common event +id+, or nil when the table has no such row.
+      def [](id)
+        rec = @records[id]
+        return rec if rec || !id.is_a?(Integer) || id < 0
+
+        row = @table.peek(id)
+        return nil unless row
+
+        rec = CommonEventRecord.new
+        rec.id = id
+        rec.trigger = row[:start_term]
+        rec.need_flag = row[:need_flag]
+        rec.switch_id = row[:switch_id]
+        rec.lazy_in(@table)
+        @records[id] = rec
+      rescue StandardError => e
+        $stderr.puts "[RPG2k] common event #{id} commands unreadable, none run: #{e.message}"
+        nil
+      end
+    end
+
+    # Load the auto-start and parallel common events from the database into
+    # records, in id order; CALLED_COMMON_EVENTS makes the rest on demand.
     #
-    # `:commands` is decoded eagerly only for AUTO_START/PARALLEL common
-    # events -- the only ones anything here scans for every Scene::Map visit
-    # (see #eligible and its callers in scene/map.rb), so their command lists
-    # are genuinely needed up front. A CALLED-only common event (trigger 5,
-    # invoked solely via a Call Event command) is never scanned that way; its
-    # `:chunk` (the raw, undecoded LCF entry) is kept instead, and
-    # EventResolver#common_event_commands decodes-and-caches it lazily, the
-    # first time (if ever) a Call Event actually resolves that id. A real
-    # project's common events skew heavily toward reusable CALLED-only
-    # subroutines, so decoding all of them on every single map transition
-    # (this method reruns per Scene::Map.new, not once per game) was pure
-    # waste for however many of them a given map visit never calls.
+    # LAZY_COMMON_EVENTS: a record holds the four fields every Scene::Map
+    # visit scans and decodes its command list on first use (#commands), so
+    # neither the rows nor the lists of common events whose gate stays shut
+    # are held. The records are kept per database: this reruns per
+    # Scene::Map.new, and a record is never written after its first decode.
     def self.load(db)
+      return eager_load(db) if eager?
+      return @loaded if @loaded && @loaded_db.equal?(db)
+
+      list = []
+      ce = db[:common_event]
+      return list unless ce
+      # DENSE_RECORDS: the records outlive the map visit and each peeked row is
+      # garbage, so the fields are gathered first and the records made after,
+      # side by side. Made per row, they were spread over every page the row
+      # garbage filled and kept those pages alive.
+      fields = []
+      ce.each_peek do |id, c|
+        trigger = c[:start_term]
+        fields.push(id, trigger, c[:need_flag], c[:switch_id]) if trigger == AUTO_START || trigger == PARALLEL
+      end
+      by_id = {}
+      i = 0
+      while i < fields.size
+        rec = CommonEventRecord.new
+        rec.id = fields[i]
+        rec.trigger = fields[i + 1]
+        rec.need_flag = fields[i + 2]
+        rec.switch_id = fields[i + 3]
+        rec.lazy_in(ce)
+        list.push(rec)
+        by_id[rec.id] = rec
+        i += 4
+      end
+      @loaded_db = db
+      @index = Index.new(ce, by_id)
+      @loaded = list
+    rescue StandardError => e
+      $stderr.puts "[RPG2k] common event load failed, none available: #{e.message}"
+      []
+    end
+
+    # #load before LAZY_COMMON_EVENTS. `:commands` is decoded here only for
+    # AUTO_START/PARALLEL common events; a CALLED-only one keeps its row in
+    # `lcf_chunk`, which EventResolver#common_event_commands decodes on the
+    # first Call Event that resolves it.
+    def self.eager_load(db)
       list = []
       ce = db[:common_event]
       return list unless ce
@@ -7552,6 +7704,16 @@ module Game
     rescue StandardError => e
       $stderr.puts "[RPG2k] common event load failed, none available: #{e.message}"
       []
+    end
+
+    # Common events by id for EventResolver: #load's Index when +list+ is its
+    # list, else a Hash over +list+.
+    def self.index(db, list)
+      return @index if !eager? && @loaded && @loaded.equal?(list) && @loaded_db.equal?(db)
+
+      common = {}
+      list.each { |c| common[c.id] = c }
+      common
     end
 
     # Common events eligible to run now (auto-start or parallel, and — when
@@ -7825,7 +7987,9 @@ module Game
     end
 
     def wave?
+# FLOAT-BEGIN wave
       @style == WAVE_IN || @style == WAVE_OUT
+# FLOAT-END wave
     end
 
     # The pixel block size `Bitmap#mosaic_blt` resamples the captured screen
@@ -7852,7 +8016,9 @@ module Game
     def wave_params
       p = mosaic_wave_progress
       d = span
+# FLOAT-BEGIN wave_phase
       phase = (d <= 0 ? 0 : p * 5 * Math::PI / d) + Math::PI
+# FLOAT-END wave_phase
       [p, phase]
     end
 
@@ -8338,11 +8504,11 @@ module Game
       @flash_frames = 0 # frames left in the current flash (0 = faded out)
       @flash_total = 0
       @flash_continuous = false # RPG2003 Begin/End strobe: re-arms at 0 instead of settling
-      @pan_x = 0        # current pan offset in pixels (added to the camera)
+      @pan_x = 0        # current pan offset in 1/16 px (added to the camera, see #pan_offset)
       @pan_y = 0
       @pan_tx = 0       # target pan offset the current pan/reset scrolls toward
       @pan_ty = 0
-      @pan_step = 1     # pixels moved toward the target per frame
+      @pan_step = 16    # 1/16 px moved toward the target per frame
       @pan_locked = false # when true the scene stops the camera following the hero
       @fade = 0            # screen erasure: 0 fully visible .. 255 fully black
       @fade_target = 0     # the level the current transition eases toward
@@ -8360,6 +8526,12 @@ module Game
     # See #update_tint's own comment for why the two must not be the same
     # value.
     def tint; [@r.to_i, @g.to_i, @b.to_i, @sat.to_i]; end
+
+    # Whether #tint would equal +t+, without building the Array: the map asks
+    # every frame and the tint rarely moves.
+    def tint_equal?(t)
+      !t.nil? && t.size == 4 && t[0] == @r.to_i && t[1] == @g.to_i && t[2] == @b.to_i && t[3] == @sat.to_i
+    end
 
     # True while a tint transition is still in progress.
     def tinting?; @frames > 0; end
@@ -8379,11 +8551,13 @@ module Game
     def flashing?; @flash_frames > 0; end
 
     # The current pan offset [x, y] in whole pixels, added to the camera by the
-    # scene. @pan_x/@pan_y themselves may sit at a sub-pixel value mid-pan (see
-    # #pan_step_for) -- rounded only here, at the point of consumption, the
-    # same way real RPG_RT's own 1/16-pixel subpixel pan position is only ever
-    # rounded to a whole pixel for display.
-    def pan_offset; [@pan_x.round, @pan_y.round]; end
+    # scene. @pan_x/@pan_y are 1/16-pixel units and are rounded (half away from
+    # zero) only here, where they are consumed.
+    def pan_offset
+      x = @pan_x
+      y = @pan_y
+      [x < 0 ? -((-x + 8) / 16) : (x + 8) / 16, y < 0 ? -((-y + 8) / 16) : (y + 8) / 16]
+    end
 
     # Native hero pan fields need raw offsets, targets and step so saving
     # retains sub-pixel motion rather than the rounded display position.
@@ -8407,7 +8581,7 @@ module Game
       @pan_y = h[:pan_y] || 0
       @pan_tx = h[:pan_tx] || 0
       @pan_ty = h[:pan_ty] || 0
-      @pan_step = h[:pan_step] || 1
+      @pan_step = h[:pan_step] || 16
       @pan_locked = h[:pan_locked] ? true : false
     end
 
@@ -8575,18 +8749,12 @@ module Game
 
     # Pan (scroll) the view `distance` tiles in `direction` at `speed`, adding
     # onto the current pan target — RPG2000's Pan Screen "pan" operation.
-    # All three arrive straight off one event command, from the single
-    # `screen.pan(cmd.param(1), cmd.param(2), cmd.param(3))` call site in
-    # Interpreter's own Pan Screen handler -- `LCF::EventCommand#param` is
-    # `@parameters[i] || 0` over a decoded integer list, so all three are
-    # Fixnum. (`Game::Screen#approach`, three methods below, deliberately
-    # carries NO fixnum hint for `cur`/`step`: `@pan_step` comes from
-    # `pan_step_for`, whose `(2 << ...) / 16.0` makes it a Float, and
-    # `@pan_x`/`@pan_y` inherit that -- hence #pan_offset's own `.round`.)
+    # All positions and steps are 1/16-pixel Integers (16 per pixel), so pan
+    # never needs a Float. Each argument is a whole Integer off the event command.
 
     def pan(direction, distance, speed)
       dx, dy = PAN_DELTA[direction] || [0, 0]
-      d = distance * Game::TILE
+      d = distance * Game::TILE * 16
       @pan_tx += dx * d
       @pan_ty += dy * d
       @pan_step = pan_step_for(speed)
@@ -8682,10 +8850,12 @@ module Game
     # resetting each frame), just never applied here.
     def update_tint
       return if @frames <= 0
+# FLOAT-BEGIN tint
       @r += (@tr - @r) / @frames.to_f
       @g += (@tg - @g) / @frames.to_f
       @b += (@tb - @b) / @frames.to_f
       @sat += (@tsat - @sat) / @frames.to_f
+# FLOAT-END tint
       @frames -= 1
       return unless @frames.zero?
       @r = @tr; @g = @tg; @b = @tb; @sat = @tsat # land exactly on the target
@@ -8715,7 +8885,9 @@ module Game
       end
       amplitude = 1 + 2 * @shake_power
       phase = (@shake_frames * 4 * (@shake_speed + 2)) % 256
+      # FLOAT-BEGIN shake
       newpos = (amplitude * Math.sin(phase * Math::PI / 128) * -1).to_i
+      # FLOAT-END shake
       # The step off the *previous* frame's own offset is separately capped,
       # a smoothing rule distinct from the amplitude bound above -- without
       # it a low-speed, high-power shake could otherwise jump between two far
@@ -8751,47 +8923,10 @@ module Game
       cur < target ? cur + step : cur - step
     end
 
-    # Pixels moved per frame for a pan speed (1..6): `(2 << speed) / 16.0`,
-    # i.e. a raw `2 << speed` step through a 1/16-pixel subpixel space
-    # (sixteen per this codebase's own real TILE = 16 px) -- 0.25, 0.5, 1, 2,
-    # 4, 8 px/frame for speed 1..6, not a plain doubling starting at a whole
-    # pixel (1, 2, 4, 8, 16, 32), which was 4x too fast at every setting.
-    # @pan_x/@pan_y (see #approach/#pan_offset) accumulate this sub-pixel-
-    # per-frame rate exactly at speeds 1/2 (0.25 and 0.5 are both exact
-    # powers of two in binary floating point, so this never drifts), landing
-    # on the same whole-pixel target #pan_offset's own rounding always
-    # resolves to once a pan finishes.
-    #
-    # **Confirmed against genuine RPG_RT.exe under wine (cycle #178,
-    # 2026-08-26)**, at speeds 1 and 3: Nepheshel's own `Map0521.lmu` event 1
-    # page 1 (trigger=3 autostart, condition flags=0) is a genuine, already-
-    # authored Pan Screen (op=2, direction=left, distance=9 tiles, **wait
-    # ON**) immediately followed by Erase Screen then a Teleport -- the one
-    # `wait==1` Pan Screen call found anywhere across every Nepheshel map
-    # (checked by dumping every map's own event-command list), so its own
-    # Erase Screen (a plain fade to black, ~35 frames/0.58s once the pan's
-    # own interpreter wait releases it) is a directly observable, real-engine
-    # marker of exactly when the pan finished. Timed with fixed-offset
-    # screenshots (0.25s resolution) from the moment Continue loaded a save
-    # standing on map 521 (no code, only Save01.lsd's own hero-position
-    # chunk edited via `gen-rpg2k-save.rb --map 521 --clear-scene`):
-    # at the genuine, unmodified speed 1 the screen was still visibly
-    # scrolling at t=11.5s and fully black by t=12.0s; at speed 3 (the map's
-    # own Pan Screen command's speed parameter edited in place from 1 to 3,
-    # nothing else touched, then restored byte-identical afterward) the same
-    # transition landed at t=4.5-5.0s instead. `(2<<3)/16.0 - (2<<1)/16.0 =
-    # 0.75` px/frame more at speed 3 than speed 1 predicts a 144px/0.25 -
-    # 144px/1.0 = 576 - 144 = 432-frame (7.2s) gap between the two runs'
-    # pan durations; the observed gap between the two runs' own black-screen
-    # landings was ~7.0s (12.0s - ~5.0s) -- matching to within the
-    # measurement's own 0.25s screenshot resolution and ruling out the
-    # rejected "plain doubling from a whole pixel" alternative by a wide
-    # margin (that table predicts only a 2.4s - 0.6s = 1.8s gap between the
-    # same two speeds, a 4x smaller difference than what genuine RPG_RT
-    # actually shows). See docs/TODO.md's cycle #178 entry for the full
-    # screenshot-by-screenshot timing table and the probe scripts.
+    # 1/16-pixel step per frame for a pan speed (1..6): `2 << speed`, i.e. 4..128
+    # (0.25..8 px/frame). A whole-pixel step would be 4x too fast.
     def pan_step_for(speed)
-      (2 << Game.clamp(speed, 1, 6)) / 16.0
+      2 << Game.clamp(speed, 1, 6)
     end
   end
 
@@ -8823,8 +8958,16 @@ module Game
     # #to_lsd and #to_h read #unfloat values, #from_lsd passes Floats, which
     # #fix rounds to the nearest 1/1024.
     FIX_SHIFT = 10
+    # Every value is clamped to +-COORD_MAX px (FIXED_MAX fixed) so it, and the difference of two of them in
+    # #step, fits a signed 32-bit mrb_int: 2 * 1_048_575 << 10 < 2**31. Literals, see AGENTS.md (mrb_int).
+    COORD_MAX = 1_048_575
+    FIXED_MAX = 1_073_740_800
     def self.fix(v)
+      v = Game.clamp(v, -COORD_MAX, COORD_MAX)
       v.is_a?(Integer) ? (v << FIX_SHIFT) : (v * (1 << FIX_SHIFT)).round
+    end
+    def self.clamp_fixed(n)
+      Game.clamp(n, -FIXED_MAX, FIXED_MAX)
     end
     # Truncated toward zero, as the drawn position always was.
     def self.unfix(n)
@@ -8834,10 +8977,33 @@ module Game
     # only a fractional value (from a save) is a Float.
     def self.unfloat(n)
       return nil if n.nil?
-      (n & ((1 << FIX_SHIFT) - 1)) == 0 ? (n >> FIX_SHIFT) : n.to_f / (1 << FIX_SHIFT)
+      LCF.double_from_fixed(n)
     end
+    # A save :double read as a clamped fixed value, or nil for an absent field. A Float (pixels) is clamped
+    # before it is scaled; an Integer is already fixed on the no-Float build.
+    def self.fixed_of(v)
+      return nil if v.nil?
+      v = Game.clamp(v, -COORD_MAX, COORD_MAX) unless v.is_a?(Integer)
+      clamp_fixed(LCF.double_to_fixed(v))
+    end
+    # A fixed value from opts: already fixed when `raw`, else pixels; nil takes the pixel default. Either is
+    # clamped, so every value #move_to_fixed and #initialize store is within FIXED_MAX.
+    def self.arg(v, raw, default)
+      return fix(default) if v.nil?
+      raw ? clamp_fixed(v) : fix(v)
+    end
+    # Opacity (fixed) of a native :double transparency percentage.
+    def self.fixed_opacity(trans)
+      return nil if trans.nil?
+      (102_400 - Game.clamp(fixed_of(trans), 0, 102_400)) * 255 / 100
+    end
+    # a / b rounded half away from zero, b > 0. Compares the remainder instead of adding b / 2 to a, which
+    # could leave 32 bits for a near 2 * FIXED_MAX.
     def self.div_round(a, b)
-      a < 0 ? -(((-a) + (b >> 1)) / b) : (a + (b >> 1)) / b
+      m = a < 0 ? -a : a
+      q = m / b
+      q += 1 if m - q * b >= b - (b >> 1)
+      a < 0 ? -q : q
     end
 
     # Every interpolated field is truncated to a whole number here (ported
@@ -8848,7 +9014,8 @@ module Game
     def x; Picture.unfix(@x); end
     def y; Picture.unfix(@y); end
     def zoom; Picture.unfix(@zoom); end
-    def opacity; Picture.unfix(@opacity); end
+    # Rounded, not truncated: the percent round trip (see #fixed_opacity) can sit one 1/1024 below a whole pixel.
+    def opacity; Picture.unfix(@opacity + 512); end
     def red; Picture.unfix(@red); end
     def green; Picture.unfix(@green); end
     def blue; Picture.unfix(@blue); end
@@ -8886,23 +9053,24 @@ module Game
       @id = id
       @name = opts[:name] || ''
       @shown = true
-      @x = Picture.fix(opts[:x] || 0)
-      @y = Picture.fix(opts[:y] || 0)
+      raw = opts[:raw] ? true : false
+      @x = Picture.arg(opts[:x], raw, 0)
+      @y = Picture.arg(opts[:y], raw, 0)
       # Defaults to the shown position itself: the live Show Picture command
       # (#do_show_picture) never passes these explicitly, so an ordinary
       # fresh show records its own x/y as-shown, exactly matching genuine
-      # RPG_RT. #restore_pictures passes the saved field 2/3 explicitly, for
+      # RPG_RT. The save reader passes the saved field 2/3 explicitly, for
       # a save whose picture was already mid-Move-Picture when written (so
       # `x`/`y` above hold the live *current* position, not the original
       # show position, which is what these must restore to instead).
-      @show_x = opts[:show_x] ? Picture.fix(opts[:show_x]) : @x
-      @show_y = opts[:show_y] ? Picture.fix(opts[:show_y]) : @y
-      @zoom = Picture.fix(opts[:zoom] || 100)
-      @opacity = Picture.fix(opts[:opacity] || 255)
-      @red = Picture.fix(opts[:red] || 100)
-      @green = Picture.fix(opts[:green] || 100)
-      @blue = Picture.fix(opts[:blue] || 100)
-      @saturation = Picture.fix(opts[:saturation] || 100)
+      @show_x = opts[:show_x].nil? ? @x : Picture.arg(opts[:show_x], raw, 0)
+      @show_y = opts[:show_y].nil? ? @y : Picture.arg(opts[:show_y], raw, 0)
+      @zoom = Picture.arg(opts[:zoom], raw, 100)
+      @opacity = Picture.arg(opts[:opacity], raw, 255)
+      @red = Picture.arg(opts[:red], raw, 100)
+      @green = Picture.arg(opts[:green], raw, 100)
+      @blue = Picture.arg(opts[:blue], raw, 100)
+      @saturation = Picture.arg(opts[:saturation], raw, 100)
       @fixed_to_map = opts[:fixed_to_map] ? true : false
       @use_transparent_color = opts[:use_transparent_color] ? true : false
       @frames = 0
@@ -8911,8 +9079,13 @@ module Game
     # Begin a move toward new visual parameters over `frames` frames; with
     # frames <= 0 the change applies immediately.
     def move_to(x, y, zoom, opacity, red, green, blue, saturation, frames)
-      @tx = Picture.fix(x); @ty = Picture.fix(y); @tzoom = Picture.fix(zoom); @topacity = Picture.fix(opacity)
-      @tred = Picture.fix(red); @tgreen = Picture.fix(green); @tblue = Picture.fix(blue); @tsat = Picture.fix(saturation)
+      move_to_fixed(Picture.fix(x), Picture.fix(y), Picture.fix(zoom), Picture.fix(opacity),
+                    Picture.fix(red), Picture.fix(green), Picture.fix(blue), Picture.fix(saturation), frames)
+    end
+
+    def move_to_fixed(x, y, zoom, opacity, red, green, blue, saturation, frames)
+      @tx = x; @ty = y; @tzoom = zoom; @topacity = opacity
+      @tred = red; @tgreen = green; @tblue = blue; @tsat = saturation
       @frames = frames > 0 ? frames : 0
       finish_move if @frames == 0
     end
@@ -9755,6 +9928,131 @@ module Game
 
   end
 
+  # EVENT_POSITIONS: a map event id => PACKED_POSITION table (Game::State#map_event_positions, Scene::Map
+  # @event_last_position) as POS_BYTES bytes an id in one String, sized to the map's ids once (#reserve) instead of a
+  # Hash grown by rehashing to twice its entries. A position .pack_position keeps as an Array goes in a side Hash.
+  class EventPositions
+    POS_BYTES = 3
+    POS_SET = 0x80 # in the last byte: a packed position is at most 22 bits
+    POS_MAX = 0x3fffff
+
+    def initialize(ids = 0)
+      @data = "\0" * (ids * POS_BYTES)
+      @count = 0
+      @odd = nil
+    end
+
+    # Make room for ids 0...+ids+ in one String of exactly that size, keeping the entries.
+    def reserve(ids)
+      size = ids * POS_BYTES
+      old = @data
+      return if size <= old.bytesize
+
+      data = "\0" * size
+      i = 0
+      n = old.bytesize
+      while i < n
+        data.setbyte(i, old.getbyte(i))
+        i += 1
+      end
+      @data = data
+    end
+
+    def [](id)
+      pos = packed(id)
+      return pos if pos
+
+      odd = @odd
+      odd ? odd[id] : nil
+    end
+
+    # The packed position of +id+, or nil.
+    def packed(id)
+      at = id * POS_BYTES
+      data = @data
+      return nil unless id >= 0 && at < data.bytesize
+
+      hi = data.getbyte(at + 2)
+      hi & POS_SET == 0 ? nil : data.getbyte(at) | (data.getbyte(at + 1) << 8) | ((hi & 0x7f) << 16)
+    end
+
+    # Store +pos+ (a .pack_position value) for +id+; nil removes it.
+    def []=(id, pos)
+      delete(id)
+      return pos if pos.nil?
+
+      if pos.is_a?(Integer) && pos >= 0 && pos <= POS_MAX && id >= 0
+        reserve(id + 1)
+        at = id * POS_BYTES
+        data = @data
+        data.setbyte(at, pos & 0xff)
+        data.setbyte(at + 1, (pos >> 8) & 0xff)
+        data.setbyte(at + 2, (pos >> 16) | POS_SET)
+        @count += 1
+      else
+        (@odd ||= {})[id] = pos
+      end
+      pos
+    end
+
+    def delete(id)
+      at = id * POS_BYTES
+      data = @data
+      if id >= 0 && at < data.bytesize && data.getbyte(at + 2) & POS_SET != 0
+        data.setbyte(at, 0)
+        data.setbyte(at + 1, 0)
+        data.setbyte(at + 2, 0)
+        @count -= 1
+      end
+      odd = @odd
+      odd.delete(id) if odd
+      nil
+    end
+
+    def empty?
+      @count == 0 && (@odd.nil? || @odd.empty?)
+    end
+
+    # The ids with a position, ascending.
+    def keys
+      out = []
+      data = @data
+      id = 0
+      n = data.bytesize / POS_BYTES
+      while id < n
+        out.push(id) if data.getbyte(id * POS_BYTES + 2) & POS_SET != 0
+        id += 1
+      end
+      odd = @odd
+      return out unless odd && !odd.empty?
+
+      (out + odd.keys).sort
+    end
+
+    # Yields each id and its position: the packed ones ascending by id, then the rest.
+    def each
+      data = @data
+      id = 0
+      n = data.bytesize / POS_BYTES
+      while id < n
+        pos = packed(id)
+        yield id, pos if pos
+        id += 1
+      end
+      odd = @odd
+      return self unless odd
+
+      ids = odd.keys
+      i = 0
+      while i < ids.size
+        k = ids[i]
+        yield k, odd[k]
+        i += 1
+      end
+      self
+    end
+  end
+
   class State
     # RPG2000's Show Picture editor field only offers picture numbers 1-50 (a
     # fixed-size internal slot array); an id outside that range is not a real
@@ -10037,8 +10335,8 @@ module Game
     # occupies the single shared foreground interpreter (Scene::Map's own
     # @interpreter) -- a map event (trigger 0 action key / 1 touch /
     # Auto-Start) or an Auto-Start Common Event, both of which run on that
-    # one shared interpreter (see Scene::Map#start_autostart). A Hash
-    # `{ event_id:, frames: }` (`frames` is #call_stack_snapshot's own return
+    # one shared interpreter (see Scene::Map#start_autostart). A ForegroundExec
+    # (`frames` is #call_stack_snapshot's own return
     # value; `event_id` is the map event id it belongs to, or 0 for a common
     # event / no map character) when there is something mid-execution there,
     # nil otherwise -- true the overwhelming majority of the time a save
@@ -10060,6 +10358,16 @@ module Game
     # #restore_call_stack). Round-trips through a real `.lsd`'s chunk 113
     # (LCF::Schema::SAVE_FOREGROUND_EVENT), as of cycle #191.
     attr_accessor :foreground_event_exec
+
+    # #foreground_event_exec's value: the map event id the frames belong to (0: a common event or no character).
+    class ForegroundExec
+      attr_reader :event_id, :frames
+
+      def initialize(event_id, frames)
+        @event_id = event_id
+        @frames = frames
+      end
+    end
     # Full `Game::Interpreter` call-stack snapshots of every currently-
     # running Common Event Parallel Process (Scene::Map's own @parallels,
     # the `common_event_id`-non-nil entries only -- a Map Event's own
@@ -10135,7 +10443,7 @@ module Game
     # the same Array2D #map_event_positions/#map_event_route_index already
     # share -- see #to_lsd/.from_lsd).
     attr_accessor :map_event_exec
-    # The current map's own live event positions, event id => [x, y, direction],
+    # The current map's own live event positions, a Game::EventPositions (event id => PACKED_POSITION),
     # snapshotted every frame by Scene::Map#record_map_event_positions. Real
     # RPG_RT's SaveMapEvent chunk carries exactly this (plus a move-route index,
     # see #map_event_route_index just below) for whichever map is loaded at
@@ -10151,6 +10459,40 @@ module Game
     # (chunk 111, LCF::Schema::SAVE_MOVABLE fields 12/13/22 -- see
     # Game::State#to_lsd/.from_lsd).
     attr_accessor :map_event_positions
+
+    # PACKED_POSITION: a #map_event_positions (or Scene::Map @event_last_position) value. A tile 0..511 a side facing
+    # 0..14 or nil packs into one Integer, x | y << 9 | (dir + 1) << 18 (0 for nil), so a live event's entry is no
+    # Array; anything else stays [x, y, dir]. Read either form through .position_x/.position_y/.position_dir.
+    def self.pack_position(x, y, dir)
+      if x.is_a?(Integer) && y.is_a?(Integer) && x >= 0 && x < 512 && y >= 0 && y < 512 &&
+         (dir.nil? || (dir.is_a?(Integer) && dir >= 0 && dir < 15))
+        x | (y << 9) | ((dir ? dir + 1 : 0) << 18)
+      else
+        [x, y, dir]
+      end
+    end
+
+    def self.position_x(pos)
+      pos.is_a?(Integer) ? pos & 511 : pos[0]
+    end
+
+    def self.position_y(pos)
+      pos.is_a?(Integer) ? (pos >> 9) & 511 : pos[1]
+    end
+
+    def self.position_dir(pos)
+      return pos[2] unless pos.is_a?(Integer)
+
+      d = pos >> 18
+      d == 0 ? nil : d - 1
+    end
+
+    # Whether +pos+ (either form) is tile (+x+, +y+) facing +dir+.
+    def self.position_at?(pos, x, y, dir)
+      return pos == pack_position(x, y, dir) if pos.is_a?(Integer)
+
+      pos[0] == x && pos[1] == y && pos[2] == dir
+    end
     # The current map's own live custom-move-route (page move_type CUSTOM)
     # cursor, event id => Game::MoveRoute#index, snapshotted alongside
     # #map_event_positions. A map event mid-way through its page's own custom
@@ -10235,7 +10577,7 @@ module Game
       @foreground_event_exec = nil
       @common_event_exec = {}
       @map_event_exec = {}
-      @map_event_positions = {}
+      @map_event_positions = EventPositions.new
       @map_event_route_index = {}
       @tile_substitutions = [{}, {}]
       @system_bgm = {}
@@ -10342,6 +10684,12 @@ module Game
       pic.move_to(*args) if pic&.shown?
     end
 
+    # #move_picture with the fixed-point values the save reader holds.
+    def move_picture_fixed(id, *args)
+      pic = @pictures[id]
+      pic.move_to_fixed(*args) if pic&.shown?
+    end
+
     # Erase Picture (11130): the `Picture` object itself is kept, not deleted
     # -- see `Picture#erase!`'s own comment for the genuine-RPG_RT.exe
     # evidence (cycle #159) that its position/zoom/tone fields must still
@@ -10359,6 +10707,8 @@ module Game
 
     # Advance every shown picture's in-flight move one frame.
     def update_pictures
+      # each_value builds an Array of the values even for an empty Hash.
+      return if @pictures.empty?
       @pictures.each_value { |picture| picture.update }
     end
 

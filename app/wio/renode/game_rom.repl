@@ -1,0 +1,22 @@
+// Layered on a Wio board description for the wio_renode_game firmware
+// (scripts/wio/renode_game.bash): the game image in the QSPI flash window,
+// and a diagnostic log window where the real board has nothing.
+qspi_rom: Memory.MappedMemory @ sysbus 0x04000000
+    size: 0x1000000
+
+// A second 16 MB after the window, so the game image can hold its palette images decoded as the deployed card pack
+// does (the real board's chip holds 4 MB): a 192 KB heap cannot decode a chipset itself.
+qspi_rom_ext: Memory.MappedMemory @ sysbus 0x05000000
+    size: 0x1000000
+
+diag: Memory.MappedMemory @ sysbus 0x06000000
+    size: 0x10000
+
+// The 5-way switch's port. wio_terminal.repl leaves it out, and an unmapped
+// port reads every pin low: pressed, as the buttons are active low.
+portd: GPIOPort.SAMD21_GPIO @ sysbus 0x41008180
+
+// The QSPI controller and the flash's command set (peripherals/SPI/SAMD51_QSPI.cs), which the IMAGE_CACHE writes go
+// through (app/wio/src/wio_image_cache.h): the real board's 4 MB chip.
+qspi: SPI.SAMD51_QSPI @ sysbus 0x42003400
+    size: 0x400000

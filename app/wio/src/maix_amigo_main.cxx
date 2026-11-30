@@ -13,7 +13,7 @@
 // hello over Serial, inits the on-board 320x480 TFT through the Maixduino
 // Sipeed_ST7789 driver over SPI0 (the same "MUST be SPI0" shape its own
 // basic_display example uses), and loop() blinks the green LED with a Serial
-// heartbeat. No LVGL, no mruby, no SD yet -- those are later slices.
+// heartbeat. No mruby, no SD yet -- those are later slices.
 
 #include <Arduino.h>
 

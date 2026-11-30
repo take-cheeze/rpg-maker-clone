@@ -52,14 +52,9 @@ android {
         // Matches root CMakeLists.txt's ANDROID branch and build_config.rb's
         // android cross target, both of which read this back out as
         // ANDROID_NATIVE_API_LEVEL/ANDROID_PLATFORM -- one number to change,
-        // not two, if the floor ever moves. 28 (Android 9.0) is the lowest
-        // level bionic implements aligned_alloc(3), which LVGL's SDL
-        // software-renderer driver (3rd/lvgl/src/drivers/sdl/lv_sdl_sw.c)
-        // calls directly -- confirmed the hard way: a 24 floor built
-        // everything else (mruby, SDL2, SDL2_mixer) and only failed there
-        // ("call to undeclared library function 'aligned_alloc'"). Also well
-        // above the libc++ std::filesystem floor (21) src/main.cxx and the
-        // RGSS layer need.
+        // not two, if the floor ever moves. 28 (Android 9.0) is the floor; it
+        // is well above the libc++ std::filesystem floor
+        // (21) src/main.cxx and the RGSS layer need.
         minSdk 28
         targetSdk 34
         versionCode 1

@@ -44,6 +44,7 @@ end
 ROOT = File.expand_path('../..', __dir__)
 mrblib = File.join(ROOT, 'mruby-lcf', 'mrblib')
 load File.join(mrblib, 'lcf.rb')
+require_relative 'native_stand_ins'
 load File.join(mrblib, 'schema.rb')
 load File.join(mrblib, 'lcf_file.rb')
 load File.join(mrblib, 'save_typed.rb')
@@ -150,6 +151,7 @@ end
 
 def same?(a, b)
   return a.equal?(b) if a.is_a?(LCF::Array1D) || a.is_a?(LCF::Array2D)
+  return b.is_a?(LCF::ShortArray) && a.to_a == b.to_a if a.is_a?(LCF::ShortArray)
   return true if a.is_a?(Float) && b.is_a?(Float) && a.nan? && b.nan?
   a == b
 end

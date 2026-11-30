@@ -21,6 +21,7 @@
 # Exits non-zero if any file fails to parse or an invariant is violated.
 
 require 'stringio'
+require 'tmpdir'
 
 module LCF
   # uni-algo stand-in: transcode Shift_JIS (Windows-31J) to UTF-8, degrading
@@ -37,6 +38,7 @@ end
 
 mrblib = File.expand_path('../../mruby-lcf/mrblib', __dir__)
 load File.join(mrblib, 'lcf.rb')
+require_relative 'native_stand_ins'
 load File.join(mrblib, 'schema.rb')
 load File.join(mrblib, 'lcf_file.rb')
 load File.join(mrblib, 'save_typed.rb')
@@ -140,17 +142,63 @@ class Checker
     end
   end
 
+  # LAZY_CHUNKS: a file-backed Database leaves its large chunks in the file. After
+  # the walk above has decoded every row, it must write the file back byte for
+  # byte, read the same rows as a database read whole, and survive #save_to
+  # over its own file.
+  def check_lazy(db, ldb)
+    bytes = File.binread(ldb)
+    Object.const_set(:LCF_EAGER_DATABASE, true)
+    eager = LCF::Database.new(File.open(ldb, 'rb'))
+    Object.send(:remove_const, :LCF_EAGER_DATABASE)
+    fail 'ldb: lazy to_lcf not byte-exact' if db.to_lcf != bytes
+    LCF.elements_of(LCF::Schema::DATABASE).each do |idx, e|
+      next unless e[:type] == :Array2D
+
+      rows = ->(t) { t ? t.map { |id, r| [id, r.to_lcf] } : [] }
+      fail "ldb.#{e[:name]}: lazy rows differ from a whole read" if rows.(db[idx]) != rows.(eager[idx])
+    end
+    Dir.mktmpdir do |tmp|
+      copy = File.join(tmp, 'RPG_RT.ldb')
+      File.binwrite(copy, bytes)
+      saved = LCF::Database.new(File.open(copy, 'rb'))
+      # FILE_ROW: rows #[] keeps that still read chunks from the file must read them before it is rewritten.
+      tables = LCF.elements_of(LCF::Schema::DATABASE).select { |_, e| e[:type] == :Array2D }.map { |idx, _| idx }
+      tables.each { |idx| saved[idx]&.each { |_id, r| r } }
+      saved.save_to(copy)
+      fail 'ldb: save_to over its own lazy file not byte-exact' if File.binread(copy) != bytes
+      events = ->(t) { t ? t.map { |id, r| [id, r[:event] && r[:event].to_lcf] } : [] }
+      fail 'ldb: rows kept across save_to read different commands' if events.(saved[:common_event]) != events.(eager[:common_event])
+    end
+  end
+
+  # LAZY_MAP_TREE: a file-backed map tree leaves its rows in the file. It must
+  # read every row, and the sections after them, as a tree read whole.
+  def check_lazy_tree(lmt, path)
+    Object.const_set(:LCF_EAGER_MAP_TREE, true)
+    eager = LCF::MapTree.new(File.open(path, 'rb'))
+    Object.send(:remove_const, :LCF_EAGER_MAP_TREE)
+    rows = ->(t) { t.map { |id, r| [id, r.to_lcf] } }
+    fail 'lmt: lazy rows differ from a whole read' if rows.(lmt[:map_properties]) != rows.(eager[:map_properties])
+    tree = ->(t) { [t[:tree].selected_id, t[:tree].maps, t[:initial].to_lcf] }
+    fail 'lmt: lazy tree and initial sections differ from a whole read' if tree.(lmt) != tree.(eager)
+  end
+
   def check_game(dir)
     puts "== #{dir} =="
 
-    db = LCF::Database.new(File.open(File.join(dir, 'RPG_RT.ldb'), 'rb'))
+    ldb = File.join(dir, 'RPG_RT.ldb')
+    db = LCF::Database.new(File.open(ldb, 'rb'))
     walk(db, LCF::Schema::DATABASE, 'ldb')
     check_maker(db)
     check_battlecommands(db)
+    check_lazy(db, ldb)
 
-    lmt = LCF::MapTree.new(File.open(File.join(dir, 'RPG_RT.lmt'), 'rb'))
+    lmt_path = File.join(dir, 'RPG_RT.lmt')
+    lmt = LCF::MapTree.new(File.open(lmt_path, 'rb'))
     fail 'map tree has no start map' if lmt[:initial][:initial_map_id].to_i <= 0
     lmt[:map_properties].each { |id, m| walk(m, LCF::Schema::MAP_TREE[0], "lmt[#{id}]") }
+    check_lazy_tree(lmt, lmt_path)
 
     Dir[File.join(dir, 'Map*.lmu')].sort.each do |f|
       base = File.basename(f)

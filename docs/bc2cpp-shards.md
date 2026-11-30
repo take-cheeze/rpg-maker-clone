@@ -33,9 +33,11 @@ tables whose address `DATA_PTR` checks compare. So `ShardOutput` (`tools/bc2cpp/
 * every file-scope variable, every function holding a mutable function-local static or whose address is taken, and
   every static function such a function calls becomes `inline`: a C++17 inline function or variable has one
   definition in the program, and an inline function's local statics one instance (`shared_prelude_items`);
-* every other `static` function stays `static` (marked `[[maybe_unused]]`, as a shard need not call it): it is
-  stateless, so each shard's own copy is the same function. Making these `inline` too costs GCC the freedom to drop
-  their out-of-line bodies, and moved its inlining decisions enough to cost 2.4 % per frame on the probe;
+* every other `static` function is stateless, so each shard's own copy is the same function. In a size-optimized
+  build (`__OPTIMIZE_SIZE__`: Wio, Maix) it is `inline` too and the link keeps one body per gem, about 50 KB less
+  flash on Wio (SHARED_HELPERS, `BC2CPP_SHARED_HELPERS=0` turns it off). Elsewhere it stays `static` (marked
+  `[[maybe_unused]]`, as a shard need not call it): `inline` there costs GCC the freedom to drop out-of-line bodies,
+  and moved its inlining decisions enough to cost 2.4 % per frame on the probe. Function templates stay `static`;
 * `#include` lines stay at global scope (an `#include` inside an `#if` region goes first, with the region's
   directives, and the region follows in the namespace);
 * the declarations of method-section functions (`Foo_impl`, the registered `Foo` entries) stay global, as their
@@ -56,6 +58,17 @@ in `namespace bc2cpp_rt_<digest>`, `inline`, so the link holds one copy of each 
 (`tools/bc2cpp/runtime_header.rb`). An item holding `static` mutable state, and every item that names one, stays in
 each gem's text in place, so that state stays per gem. The gems of one link must compile the header with the same
 macros. The check is `ruby scripts/bc2cpp/runtime_header_check.rb`.
+
+The rest of the prelude (helpers printed per unit's use) goes the same way per group of items, to
+`bc2cpp_cs_<digest>.hxx` in `namespace bc2cpp_cs_<digest>`, when a group keeps no state, names nothing else of the
+unit and no function of it has its address taken; gems printing the same group share one copy
+(`tools/bc2cpp/cross_gem_share.rb`, `BC2CPP_CROSS_GEM_SHARE=0` turns it off). A shared helper's owner call names
+its method by presym id and is dated by one program-wide owner epoch (`tools/bc2cpp/runtime/bc2cpp_program_state.hxx`,
+`BC2CPP_HELPER_PROGRAM_SITES=0`), so the numeric slow paths print alike in every gem. `extern "C"` prototypes move with
+their callers (`BC2CPP_CROSS_GEM_C_PROTOTYPE=0`). The owner-class slots are one table for the program,
+numbered from the class universe every gem sees alike (`bc2cpp_pw_classes_<digest>.hxx`,
+`BC2CPP_PROGRAM_CLASS_SLOTS=0`). So the index helpers print alike too, and a helper calling the gem's own compiled method
+moves (`BC2CPP_CROSS_GEM_METHOD_PROTOTYPE=0`).
 
 ## Grouping
 

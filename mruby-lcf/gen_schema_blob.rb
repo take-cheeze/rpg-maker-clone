@@ -52,7 +52,8 @@
 #                    [u16 nested_section_idx if flags&2]
 #                  flags: bit0 has_order, bit1 has_nested, bit2 nested_lazy,
 #                  bit3 has_format (a String, e.g. 'S<*'), bit4 has_enums
-#                  (Integer => Symbol; the table strings are the Symbol names).
+#                  (Integer => Symbol; the table strings are the Symbol names),
+#                  bit5 `unchecked: true` (SaveTyped::Record#check! skips it).
 #                  A section keeps schema.rb's own key order, so the decoded
 #                  Hash iterates exactly as the source Hash does.
 #
@@ -69,7 +70,8 @@ load SCHEMA_PATH
 TYPE_TAGS = {
   int: 1, string: 2, bool: 3, Array1D: 4, Array2D: 5, int8_array: 6,
   double: 7, int16_array: 8, uint8: 9, int32_array: 10, event: 11,
-  move_commands: 12, bool_array: 13, Tree: 14,
+  move_commands: 12, bool_array: 13, Tree: 14, int16_packed: 15,
+  event_packed: 16,
 }.freeze
 
 DEFAULT_NIL = 0
@@ -180,8 +182,11 @@ class Generator
     nested_lazy = has_nested && nested.respond_to?(:call)
     has_format = field.key?(:format)
     has_enums = field.key?(:enums)
+    unchecked = field[:unchecked]
+    raise "unchecked: must be true when present: #{unchecked.inspect}" unless unchecked.nil? || unchecked == true
+
     flags = (has_order ? 1 : 0) | (has_nested ? 2 : 0) | (nested_lazy ? 4 : 0) |
-            (has_format ? 8 : 0) | (has_enums ? 16 : 0)
+            (has_format ? 8 : 0) | (has_enums ? 16 : 0) | (unchecked ? 32 : 0)
     dtag, dval = default_tag_and_value(field[:default])
 
     w.u16(name_idx).u8(type_tag).u8(flags).u8(dtag)
@@ -341,7 +346,8 @@ DECODER = <<~'RUBY'
           1 => :int, 2 => :string, 3 => :bool, 4 => :Array1D, 5 => :Array2D,
           6 => :int8_array, 7 => :double, 8 => :int16_array, 9 => :uint8,
           10 => :int32_array, 11 => :event, 12 => :move_commands,
-          13 => :bool_array, 14 => :Tree,
+          13 => :bool_array, 14 => :Tree, 15 => :int16_packed,
+          16 => :event_packed,
         }.freeze
 
         class Reader
@@ -424,6 +430,7 @@ DECODER = <<~'RUBY'
             end
             h[:enums] = enums
           end
+          h[:unchecked] = true if (flags & 32) != 0
           if (flags & 2) != 0
             idx = r.u16
             h[:elements] = (flags & 4) != 0 ? -> { section(idx) } : section(idx)

@@ -430,7 +430,7 @@ module RGSS
 
   # --- RGSS::Bitmap ---------------------------------------------------------
   #
-  # Pixels live in a flat Array of bytes in LVGL's B, G, R, A order (the same
+  # Pixels live in a flat Array of bytes in B, G, R, A order (the same
   # byte order src/lib.cxx stores), so the ported arithmetic below reads and
   # writes exactly what the C code would. All the blit maths is integer and
   # truncating, as in the C — Ruby's floor division would differ on negatives,
@@ -992,6 +992,13 @@ module RGSS
     def clear
       @data.fill(0)
       self
+    end
+
+    # The native one records later draws instead of keeping pixels
+    # (DEFERRED_BITMAP); what they compose to is the same, so the stand-in
+    # only clears.
+    def _defer(on = true)
+      on ? clear : self
     end
 
     def fill_rect(*args)
@@ -2355,7 +2362,7 @@ module RGSS
         return yield unless @enabled
         start = now_ns
         ret = yield
-        record_section(name, start)
+        record_section(name.to_s, start)
         ret
       end
 
@@ -2391,7 +2398,7 @@ module RGSS
           frame_drops: @drops,
           rss_bytes: 0,
           live_blocks: 0,
-          lv_used_bytes: 0,
+          heap_used_bytes: 0,
           sections: sections,
           # The native profiler (mruby-rgss/src/profiler.cxx) reads this from
           # mruby's own GC counters (the pinned fork commit (mruby-gc-type-live-counts, docs/patch-fork-tracking.md)),

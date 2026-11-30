@@ -1,9 +1,11 @@
-// Boot test for the Wio Terminal's closed-world libmruby: it opens the VM,
-// brings up the RGSS/mruby-lcf/mruby-rpg2k gem set, then exercises the LVGL HAL
-// (compiled into libmruby.a, mruby-rgss/src/wio.cxx) and the button scan.
+// env:wio_boot, the boot test for the Wio Terminal's closed-world libmruby (the
+// game itself is env:wio, wio_game_main.cxx): it opens the VM,
+// brings up the RGSS/mruby-lcf/mruby-rpg2k gem set, then exercises the display
+// HAL (compiled into libmruby.a, mruby-rgss/src/wio.cxx) and the button scan.
 //
-// No game data is loaded; loading one needs the SD-backed asset streaming that
-// libmruby.a alone does not provide. The status screen echoes the pressed keys.
+// No game is played: the boot only looks for the game's files (the microSD
+// card's game folder, then the QSPI game image; wio_game_rom.cxx) and shows
+// where they would come from. The status screen echoes the pressed keys.
 //
 // Deliberately does NOT define its own mrb_init_mrbgems: libmruby.a already
 // carries the real, generated one build_config.rb's own
@@ -16,9 +18,11 @@
 // same order.
 
 #include <Arduino.h>
-#include <lvgl.h>
+#include <TFT_eSPI.h>
 
 #include <mruby.h>
+#include <mruby/error.h>
+#include <mruby/string.h>
 #include <mruby/variable.h>
 
 #include <cstdio>
@@ -26,9 +30,14 @@
 
 #include "wio.hxx"
 #include "wio_audio.hxx"
+#include "wio_game_rom.h"
+#include "wio_qspi_xip.h"
+#include "wio_sbrk.h"
+#include "wio_sd.h"
 
 extern "C" void rpg_maker_init_shared_gems(mrb_state* mrb);
 extern "C" void rpg_maker_init_rpg2k_gem(mrb_state* mrb);
+extern "C" unsigned rgss_wio_mrb_state_size(void);
 
 namespace {
 
@@ -37,45 +46,94 @@ constexpr uint32_t kResultPass = 0xC0FFEE43;  // one past mruby_sd_smoke's 42
 constexpr uint32_t kResultFailMrbOpenCore = 0xBAD20001;
 constexpr uint32_t kResultFailSharedGems = 0xBAD20002;
 constexpr uint32_t kResultFailRpg2kGem = 0xBAD20003;
+// MRB_STATE_LAYOUT: libmruby and this file disagree on sizeof(mrb_state).
+constexpr uint32_t kResultFailLayout = 0xBAD20004;
 
 // Debug aid, same convention as mruby_sd_smoke_main.cxx's g_exc_class:
 // readable via Renode `sysbus ReadByte` in a loop when g_result comes back
 // one of the kResultFail* codes above.
 char g_exc_class[64] = {0};
 
-void record_exc(mrb_state* mrb) {
-  if (!mrb->exc)
-    return;
-  const char* name = mrb_obj_classname(mrb, mrb_obj_value(mrb->exc));
-  std::strncpy(g_exc_class, name, sizeof(g_exc_class) - 1);
+// RUBY_ENTRY: a Ruby raise is a C++ throw (MRB_USE_CXX_EXCEPTION), and the
+// Arduino core and this file have no handler for it, so one that left
+// libmruby here would end in std::terminate. Every call into mruby from
+// setup() runs as an mrb_protect_error body; build_src_flags gives this file
+// unwind tables so the throw can pass through the bodies to that catch.
+struct ExcReport {
+  RObject* exc;
+  const char* step;
+};
+
+mrb_value report_exc(mrb_state* mrb, void* data) {
+  const ExcReport& r = *static_cast<const ExcReport*>(data);
+  const mrb_value e = mrb_obj_value(r.exc);
+  std::strncpy(g_exc_class, mrb_obj_classname(mrb, e), sizeof(g_exc_class) - 1);
+  RBasic* mesg = mrb_exc_ptr(e)->mesg;
+  int len = 0;
+  const char* text = "";
+  if (mesg && mesg->tt == MRB_TT_STRING) {
+    const mrb_value m = mrb_obj_value(mesg);
+    len = static_cast<int>(RSTRING_LEN(m));
+    text = RSTRING_PTR(m);
+  }
+  std::fprintf(stderr, "[RGSS] %s raised %s: %.*s\n", r.step, g_exc_class, len,
+               text);
+  return mrb_nil_value();
 }
 
-lv_obj_t* g_status_label = nullptr;
+// Records and logs the exception a boot step left in mrb->exc, and the heap
+// growths the stack reserve refused (a NoMemoryError's cause). Naming it can
+// itself raise (an allocation), so that is protected too.
+void record_exc(mrb_state* mrb, const char* step) {
+  if (!mrb->exc)
+    return;
+  ExcReport r = {mrb->exc, step};
+  mrb_protect_error(mrb, report_exc, &r, nullptr);
+  char line[160];
+  if (wio_sbrk_describe(line, sizeof(line)) > 0)
+    std::fprintf(stderr, "%s\n", line);
+}
+
+// Runs one boot step; a raise out of it is left in mrb->exc, as
+// mrb_open_core leaves its own.
+void run_step(mrb_state* mrb, mrb_protect_error_func* body) {
+  mrb_bool failed = FALSE;
+  const mrb_value exc = mrb_protect_error(mrb, body, nullptr, &failed);
+  if (failed)
+    mrb->exc = mrb_obj_ptr(exc);
+}
+
+mrb_value init_shared_gems(mrb_state* mrb, void*) {
+  rpg_maker_init_shared_gems(mrb);
+  return mrb_nil_value();
+}
+
+mrb_value init_rpg2k_gem(mrb_state* mrb, void*) {
+  rpg_maker_init_rpg2k_gem(mrb);
+  return mrb_nil_value();
+}
+
+mrb_value full_gc(mrb_state* mrb, void*) {
+  mrb_full_gc(mrb);
+  return mrb_nil_value();
+}
+
+// The status lines, centred on the 320x240 panel.
+constexpr int32_t kMidX = 160;
+constexpr int32_t kTextPad = 300;
 
 void build_ui(const char* status) {
-  lv_obj_t* scr = lv_screen_active();
-  lv_obj_set_style_bg_color(scr, lv_color_black(), 0);
-
-  lv_obj_t* title = lv_label_create(scr);
-  lv_label_set_text(title, "rpg2k on Wio Terminal\nreal mruby+RGSS boot");
-  lv_obj_set_style_text_color(title, lv_color_white(), 0);
-  lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 10);
-
-  g_status_label = lv_label_create(scr);
-  lv_label_set_text(g_status_label, status);
-  lv_obj_set_style_text_color(g_status_label,
-                              g_result == kResultPass
-                                  ? lv_palette_main(LV_PALETTE_GREEN)
-                                  : lv_palette_main(LV_PALETTE_RED),
-                              0);
-  lv_obj_align(g_status_label, LV_ALIGN_CENTER, 0, 20);
+  wio_display_text(kMidX, 10, TFT_WHITE, 0, "rpg2k on Wio Terminal");
+  wio_display_text(kMidX, 20, TFT_WHITE, 0, "real mruby+RGSS boot");
+  wio_display_text(kMidX, 136, g_result == kResultPass ? TFT_GREEN : TFT_RED,
+                   kTextPad, status);
 }
 
 // Names for the RGSS key ids, indexed by WioKey, for the on-screen echo.
 const char* const kKeyNames[WIO_INPUT_KEY_COUNT] = {
     "Up", "Down", "Left", "Right", "A", "B", "C"};
 
-lv_obj_t* g_keys_label = nullptr;
+bool g_keys_shown = false;
 
 void show_keys(uint32_t mask) {
   static uint32_t last = 0xffffffffu;
@@ -96,38 +154,53 @@ void show_keys(uint32_t mask) {
   }
   if (!any)
     snprintf(buf + n, sizeof(buf) - n, " (none)");
-  lv_label_set_text(g_keys_label, buf);
+  wio_display_text(kMidX, 166, TFT_ORANGE, kTextPad, buf);
 }
 
 }  // namespace
 
 void setup(void) {
-  lv_init();
-  wio_display_create(320, 240);
+  wio_qspi_xip_require();
+  wio_display_begin(320, 240);
   wio_input_init();
   // Passive-buzzer audio for RGSS::Audio. Installs a function table; with
   // none installed every Audio call is a silent no-op, so a failure here
   // must never abort the boot (same rule as the desktop SDL path).
   wio_audio_install();
 
+  if (rgss_wio_mrb_state_size() != sizeof(mrb_state)) {
+    g_result = kResultFailLayout;
+    build_ui("mrb_state layout differs from libmruby");
+    return;
+  }
   mrb_state* M = mrb_open_core();
-  if (!M) {
+  if (!M || M->exc) {
+    if (M)
+      record_exc(M, "mrb_open_core");
     g_result = kResultFailMrbOpenCore;
     build_ui("mrb_open_core failed");
     return;
   }
+  // GC_STEP_RATIO: mruby paces an incremental mark step by object allocations,
+  // and a map load stores far more references than it allocates. At the default
+  // a large map's whole load ran inside one unfinished mark and freed nothing.
+  M->gc.step_ratio = WIO_GC_STEP_RATIO;
+  // GC_INTERVAL_RATIO: at mruby's 200 a map load's garbage could double the
+  // heap's object pages before a collection, and a page that keeps one live
+  // object is never given back, so the load left nearly half the slots free.
+  M->gc.interval_ratio = WIO_GC_INTERVAL_RATIO;
 
-  rpg_maker_init_shared_gems(M);
+  run_step(M, init_shared_gems);
   if (M->exc) {
-    record_exc(M);
+    record_exc(M, "rpg_maker_init_shared_gems");
     g_result = kResultFailSharedGems;
     build_ui(g_exc_class);
     return;
   }
 
-  rpg_maker_init_rpg2k_gem(M);
+  run_step(M, init_rpg2k_gem);
   if (M->exc) {
-    record_exc(M);
+    record_exc(M, "rpg_maker_init_rpg2k_gem");
     g_result = kResultFailRpg2kGem;
     build_ui(g_exc_class);
     return;
@@ -143,23 +216,30 @@ void setup(void) {
   // happens to cross its threshold sometime during the main loop. A single
   // full sweep here, before `loop()` (Arduino's own main routine) starts,
   // reclaims it up front instead -- cheap (a one-time boot cost, not a
-  // per-frame one) and returned to the same newlib heap
-  // LVGL's own allocations now draw from too.
-  mrb_full_gc(M);
+  // per-frame one) and returned to the same newlib heap the display's
+  // allocations draw from too.
+  run_step(M, full_gc);
+  record_exc(M, "mrb_full_gc");
+#ifdef MRB_CLASS_SHRINK
+  // Every class is defined: their tables give their doubling's spare room back.
+  mrb_class_shrink(M);
+#endif
 
   g_result = kResultPass;
-  build_ui("mruby+RGSS+LVGL: OK");
+  build_ui("mruby+RGSS: OK");
 
-  g_keys_label = lv_label_create(lv_screen_active());
-  lv_label_set_text(g_keys_label, "Keys: (none)");
-  lv_obj_set_style_text_color(g_keys_label, lv_palette_main(LV_PALETTE_AMBER),
-                              0);
-  lv_obj_align(g_keys_label, LV_ALIGN_CENTER, 0, 50);
+#if WIO_QSPI_XIP
+  const char* game = wio_game_files_begin();
+#else
+  // The QSPI window is never opened: there is no game image to look at.
+  const char* game = wio_sd_state_text(wio_sd_begin());
+#endif
+  wio_display_text(kMidX, 196, TFT_WHITE, kTextPad, game);
+  g_keys_shown = true;
 }
 
 void loop(void) {
-  if (g_keys_label)
+  if (g_keys_shown)
     show_keys(wio_input_scan());
-  lv_timer_handler();
   delay(5);
 }

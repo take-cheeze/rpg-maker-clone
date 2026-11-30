@@ -11,12 +11,9 @@ number of `RPG2k#main_loop` frames and exits normally, so the
 
 Feasible on a Linux host, with no SDL, PSP or Wio code. The closed library's
 undefined symbols (computed with `nm -u` against `nm --defined-only` over
-the archive) fall into three groups:
+the archive) fall into two groups:
 
 - libc, libm, libstdc++ and pthread (`fopen`, `clock_gettime`, `std::thread`, ...).
-- LVGL 9 (`lv_display_create`, `lv_timer_handler`, `lv_snapshot_take`, ...,
-  about 60 symbols). Built from `3rd/lvgl/src` against `include/lv_conf.h`,
-  the config the device builds use.
 - uni-algo's data unit (`una::detail::stage*_decomp_nfd`, `stage*_ccc_qc`).
   Built from `3rd/uni-algo/src/data.cpp` with the five `UNI_ALGO_DISABLE_*`
   trims `build_config.rb` applies.
@@ -25,7 +22,8 @@ The platform hooks the RGSS natives call (`rgss_sdl_poll`, `rgss_terminal_poll`,
 `rgss_audio_frame`, `log_bridge_write`, `window_title_set`) are defined inside
 the closed library itself, as no-op backends. `rgss_set_display` is also
 defined there. So a host needs no stubs for Graphics, Audio or Input: it
-supplies `main()`, the LVGL display and tick callbacks, and the game
+supplies `main()`, the display (`rgss_own_display_create` with a flush into a
+screen buffer) and tick callbacks, and the game
 constants. File IO goes through the closed build's own `hal-wio-io`, which
 calls plain POSIX `open`/`read`/`fstat`, so it works on Linux unchanged.
 
@@ -39,7 +37,7 @@ BC2CPP_TRACE_TYPES=1 scripts/bc2cpp/closed_build.bash /tmp/closed-trace-build
 # 2. Game data (scripts/download/nepheshel.bash uses unar; unzip works too).
 #    The RPG2000 New Game variant is Nepheshel206beta/Nepheshel206Rbeta.
 
-# 3. Host: builds LVGL and uni-algo, the driver, runs it, checks the dump.
+# 3. Host: builds uni-algo, the driver, runs it, checks the dump.
 scripts/bc2cpp/trace_host.bash /tmp/closed-trace-build data/Nepheshel206beta/Nepheshel206Rbeta
 ```
 
@@ -97,11 +95,10 @@ transition frame is not recorded.
 `closed_build.bash` needs more submodules than its header lists. Each one
 was discovered by a failing build step, in this order: `3rd/mruby-onig-regexp`
 (the bootstrap host half of `build_config.rb` loads it even for `closed`),
-`3rd/uni-algo`, `3rd/stb` (`mruby-rgss/src/iterm.cxx`), `3rd/lvgl`
-(`mruby-rgss` include path), and `3rd/quickjs` (`mruby-mvjs`'s host half),
+`3rd/uni-algo`, `3rd/stb` (`mruby-rgss/src/iterm.cxx`) and `3rd/quickjs` (`mruby-mvjs`'s host half),
 along with `3rd/mgem-list`, `3rd/ng-log`, `3rd/inicpp` and `3rd/gflags`.
 Initialise them with
-`git submodule update --init --depth 1 3rd/mruby 3rd/mruby-stringio 3rd/mruby-marshal 3rd/mruby-onig-regexp 3rd/uni-algo 3rd/stb 3rd/lvgl 3rd/quickjs 3rd/mgem-list 3rd/ng-log 3rd/inicpp 3rd/gflags`.
+`git submodule update --init --depth 1 3rd/mruby 3rd/mruby-stringio 3rd/mruby-marshal 3rd/mruby-onig-regexp 3rd/uni-algo 3rd/stb 3rd/quickjs 3rd/mgem-list 3rd/ng-log 3rd/inicpp 3rd/gflags`.
 `rake` must be on `PATH`. The bootstrap `mrbc` build needs `bison` and `gperf`.
 
 The build also applies the patches in `scripts/mruby/standalone_prep.bash` to

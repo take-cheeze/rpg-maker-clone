@@ -4,7 +4,7 @@
 // RPG Maker MZ ships PIXI v5, which is WebGL-only: there is no Canvas2D
 // renderer to map onto the `Canvas2D -> Bitmap` bridge the MV path uses
 // (mvcanvas.cxx). So MZ needs a real GLES2 context — but the whole renderer is
-// software (LVGL + CPU RGBA buffers, presented to SDL and the terminals alike),
+// software (CPU RGBA buffers, presented to SDL and the terminals alike),
 // with no GPU anywhere. A surfaceless EGL context over llvmpipe fills exactly
 // that gap: EGL's `EGL_MESA_platform_surfaceless` platform needs no window
 // system or device node, llvmpipe is Mesa's CPU rasteriser, and the GLES2 entry

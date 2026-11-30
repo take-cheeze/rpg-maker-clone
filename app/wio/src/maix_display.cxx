@@ -1,15 +1,14 @@
 // Maix Amigo display HAL (PlatformIO side).
 //
-// Stands up an LVGL display over the board's TFT through Maixduino's
-// Sipeed_ST7789 driver (SPI0): a full-frame RGB565 buffer from the newlib
-// heap, flushed per dirty rectangle with the driver's own drawImage.
-// Unlike the Wio Terminal's partial buffers (forced by 192 KB SRAM), a full
-// 320x240 frame is 150 KB -- affordable on this board's 8 MB SRAM and much
-// simpler to reason about. Also installs the millis()/delay() tick+delay
-// source LVGL needs without SDL.
+// Stands up the own compositor's display over the board's TFT through
+// Maixduino's Sipeed_ST7789 driver (SPI0): a full-frame RGB565 buffer from the
+// newlib heap, redrawn whole on any change and pushed in bands. Unlike the
+// Wio Terminal's strips (forced by 192 KB SRAM), a full 320x240 frame is
+// 150 KB -- affordable on this board's 8 MB SRAM and much simpler to reason
+// about. The clock is millis()/delay().
 //
 // RGSS::Graphics.width/height (and every game's own coordinate math) come
-// straight from the LVGL display's resolution, so it stays RPG2k's real
+// straight from the display's resolution, so it stays RPG2k's real
 // native 320x240 -- matching the PSP port's own documented rule (app/psp/
 // main.cxx's file comment): making it bigger to fill more of the panel
 // would silently distort every game's own on-screen layout, not just show
@@ -17,7 +16,7 @@
 // canvas lands: confirmed on real hardware (not just under Renode, which
 // only ever proved the raw byte stream, never on-panel placement) that an
 // un-offset flush draws into the panel's top-left corner, small relative
-// to its real (3.5", nominal 320x480 portrait) size -- so flush_cb below
+// to its real (3.5", nominal 320x480 portrait) size -- so flush below
 // centers the canvas inside the panel's post-rotation landscape extent
 // (480x320, portrait transposed by the display direction's MV bit) instead of
 // anchoring at (0,0), and maix_display_create clears the whole panel once
@@ -28,10 +27,10 @@
 // the exact place to correct.
 //
 // Deliberately PIO-side (not in libmruby.a): needs Arduino/SPI/LCD headers
-// that the rake cross-build never sees, and the firmware links LVGL itself,
-// so nothing here pays the RGSS_WIO_ARDUINO_INCLUDES price the wio.cxx HAL
-// does. The mruby side needs no counterpart: lib.cxx already reaches the
-// injected display through rgss_set_display.
+// that the rake cross-build never sees, so nothing here pays the
+// RGSS_WIO_ARDUINO_INCLUDES price the wio.cxx HAL does. The mruby side needs
+// no counterpart: lib.cxx already reaches the injected display through
+// rgss_set_display.
 
 #include "maix.hxx"
 
@@ -89,18 +88,15 @@ void delay_cb(uint32_t ms) {
   delay(ms);
 }
 
-void flush_cb(lv_display_t* disp, const lv_area_t* area, uint8_t* px_map) {
-  const int32_t w = area->x2 - area->x1 + 1;
-  const int32_t h = area->y2 - area->y1 + 1;
-  const uint16_t* src = reinterpret_cast<uint16_t*>(px_map);
+void flush(int32_t x, int32_t y, int32_t w, int32_t h, const uint16_t* px) {
+  const uint16_t* src = px;
   if (((uint32_t)(w * h) & 1u) != 0u) {
     // Odd pixel count: the pair-wise copy below can't cover the tail --
     // fall back to the driver's own (Renode-proven) helper.
-    g_lcd.drawImage(static_cast<uint16_t>(area->x1 + kOffsetX),
-                    static_cast<uint16_t>(area->y1 + kOffsetY),
+    g_lcd.drawImage(static_cast<uint16_t>(x + kOffsetX),
+                    static_cast<uint16_t>(y + kOffsetY),
                     static_cast<uint16_t>(w), static_cast<uint16_t>(h),
-                    reinterpret_cast<uint16_t*>(px_map));
-    lv_display_flush_ready(disp);
+                    const_cast<uint16_t*>(px));
     return;
   }
   for (int q = 0; q < MAIX_FLUSH_QUARTERS; ++q) {
@@ -124,24 +120,22 @@ void flush_cb(lv_display_t* disp, const lv_area_t* area, uint8_t* px_map) {
       s_flush_band[i] = MAIX_SWAP_16(src[s + 1]);
       s_flush_band[i + 1] = MAIX_SWAP_16(src[s]);
     }
-    lcd_set_area((uint16_t)(area->x1 + kOffsetX),
-                 (uint16_t)(area->y1 + y0 + kOffsetY),
-                 (uint16_t)(area->x1 + w - 1 + kOffsetX),
-                 (uint16_t)(area->y1 + y1 - 1 + kOffsetY));
+    lcd_set_area((uint16_t)(x + kOffsetX), (uint16_t)(y + y0 + kOffsetY),
+                 (uint16_t)(x + w - 1 + kOffsetX),
+                 (uint16_t)(y + y1 - 1 + kOffsetY));
     tft_write_word(reinterpret_cast<uint32_t*>(s_flush_band),
                    (uint32_t)(w * rows) / 2);
     usleep(5000);
   }
   lcd_set_direction(DIR_YX_RLUD);
   tft_write_command(INVERSION_DISPALY_ON);
-  lv_display_flush_ready(disp);
 }
 
 // Fills the whole physical panel with one RGB565 color, already in wire
-// byte order (MAIX_SWAP_16'd, matching what flush_cb sends for real
+// byte order (MAIX_SWAP_16'd, matching what flush sends for real
 // content). Reuses s_flush_band -- sized for a 320x60 band, i.e. exactly
 // 40 full-width (kPanelW) rows, so kPanelH/40 chunks cover it exactly.
-// tft_write_word, not tft_write_half -- see flush_cb's own comment on why
+// tft_write_word, not tft_write_half -- see flush's own comment on why
 // (a malloc with no null-check on every tft_write_half call). Every pixel
 // here is the same value, so pairing two into one 32-bit word needs no
 // swap: both halves are identical either way.
@@ -162,7 +156,7 @@ void fill_panel(uint16_t wire_color) {
   }
 }
 
-// Clears the whole physical panel black, once, before LVGL ever draws
+// Clears the whole physical panel black, once, before the game ever draws
 // anything: RPG2k's canvas only covers the centered kOffsetX/kOffsetY
 // region of it (see the file header comment), so without this the margin
 // shows whatever was left over from a previous firmware run or the
@@ -174,17 +168,16 @@ void clear_panel(void) {
 }  // namespace
 
 // Blits a small RGB565 buffer (native order -- this swaps each pixel
-// itself, same as flush_cb) directly to panel coordinates
-// (x,y)-(x+w-1,y+h-1), bypassing LVGL entirely. For content living outside
-// the LVGL canvas's own kOffsetX/kOffsetY window -- the gamepad overlay,
-// drawn in the panel's margins so it never covers the game's own screen
-// (see maix_gamepad.cxx) -- LVGL has no notion that space exists at all.
+// itself, same as flush) directly to panel coordinates (x,y)-(x+w-1,y+h-1).
+// For content living outside the game canvas's own kOffsetX/kOffsetY window
+// -- the gamepad overlay, drawn in the panel's margins so it never covers the
+// game's own screen (see maix_gamepad.cxx).
 // w*h must fit in one s_flush_band-sized chunk (320*60 = 19200 px); every
 // caller today is a single D-pad cell or button, at most ~3,700 px, so
 // this clips (rather than corrupts memory) instead of chunking a case
 // that has never actually come up. Declared in maix.hxx.
 //
-// tft_write_word, not tft_write_half -- see flush_cb's own comment on why
+// tft_write_word, not tft_write_half -- see flush's own comment on why
 // (a malloc with no null-check on every tft_write_half call). Pairs two
 // pixels per 32-bit word, same pair-wise order as lcd_draw_picture's own
 // reference implementation. w*h is odd for every caller today (a 25x25
@@ -221,8 +214,11 @@ void maix_panel_blit(int32_t x,
 // back the first rendered word to tell a render problem from a flush
 // problem while this HAL is being brought up). Declared in maix.hxx.
 uint16_t* g_maix_framebuffer = nullptr;
+namespace {
+int32_t g_w = 0, g_h = 0;
+}  // namespace
 
-lv_display_t* maix_display_create(int32_t hor_res, int32_t ver_res) {
+RgssOwnDisplay* maix_display_create(int32_t hor_res, int32_t ver_res) {
   g_lcd.begin();
   // DIR_YX_RLUD (MADCTL 0x20: MY=0, MX=0, MV=1 -- transpose for landscape,
   // neither axis mirrored): confirmed on real hardware with a photo of the
@@ -247,23 +243,35 @@ lv_display_t* maix_display_create(int32_t hor_res, int32_t ver_res) {
   lcd_set_direction(DIR_YX_RLUD);
   tft_write_command(INVERSION_DISPALY_ON);
   clear_panel();
-  lv_tick_set_cb(tick_cb);
-  lv_delay_set_cb(delay_cb);
-
-  lv_display_t* disp = lv_display_create(hor_res, ver_res);
-  if (!disp)
-    return nullptr;
-  lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565);
-
   const size_t px_count =
       static_cast<size_t>(hor_res) * static_cast<size_t>(ver_res);
-  uint8_t* buf =
-      static_cast<uint8_t*>(std::malloc(px_count * sizeof(uint16_t)));
-  if (!buf)
+  uint16_t* frame =
+      static_cast<uint16_t*>(std::malloc(px_count * sizeof(uint16_t)));
+  if (!frame)
     return nullptr;
-  g_maix_framebuffer = reinterpret_cast<uint16_t*>(buf);
-  lv_display_set_buffers(disp, buf, nullptr, px_count * sizeof(uint16_t),
-                         LV_DISPLAY_RENDER_MODE_FULL);
-  lv_display_set_flush_cb(disp, flush_cb);
-  return disp;
+  g_maix_framebuffer = frame;
+  g_w = hor_res;
+  g_h = ver_res;
+
+  // The whole frame is the strip and every change redraws it: one banded push
+  // per drawn frame, as this panel has always been drawn.
+  RgssOwnConfig cfg{};
+  cfg.width = hor_res;
+  cfg.height = ver_res;
+  cfg.strip = frame;
+  cfg.strip_px = px_count;
+  cfg.flush = flush;
+  cfg.tick_ms = tick_cb;
+  cfg.delay_ms = delay_cb;
+  cfg.refresh_period_ms = 33;
+  cfg.full_refresh = true;
+  return rgss_own_display_create(&cfg);
+}
+
+void maix_display_fill(uint16_t rgb565) {
+  if (!g_maix_framebuffer)
+    return;
+  for (int32_t i = 0; i < g_w * g_h; ++i)
+    g_maix_framebuffer[i] = rgb565;
+  flush(0, 0, g_w, g_h, g_maix_framebuffer);
 }

@@ -44,6 +44,7 @@ end
 ROOT = File.expand_path('../..', __dir__)
 lcf_lib = File.join(ROOT, 'mruby-lcf', 'mrblib')
 load File.join(lcf_lib, 'lcf.rb')
+require_relative '../lcf/native_stand_ins'
 load File.join(lcf_lib, 'schema.rb')
 load File.join(lcf_lib, 'lcf_file.rb')
 load File.join(lcf_lib, 'save_typed.rb')
@@ -51,6 +52,7 @@ load File.join(lcf_lib, 'save_typed_accessors.rb')
 
 lib = File.join(ROOT, 'mruby-rpg2k', 'mrblib')
 load File.join(lib, 'game.rb')
+require_relative 'native_stand_ins'
 load File.join(lib, 'game', 'battle.rb')
 load File.join(lib, 'game', 'battle_support.rb')
 load File.join(lib, 'game', 'legacy_lsd.rb')

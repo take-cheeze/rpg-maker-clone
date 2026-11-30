@@ -54,6 +54,7 @@ module LCF
 end
 lcf_lib = File.expand_path('../../mruby-lcf/mrblib', __dir__)
 load File.join(lcf_lib, 'lcf.rb')
+require_relative '../lcf/native_stand_ins'
 load File.join(lcf_lib, 'schema.rb')
 load File.join(lcf_lib, 'lcf_file.rb')
 load File.join(lcf_lib, 'save_typed.rb')
@@ -61,6 +62,7 @@ load File.join(lcf_lib, 'save_typed_accessors.rb')
 
 lib = File.expand_path('../../mruby-rpg2k/mrblib', __dir__)
 load File.join(lib, 'game.rb')
+require_relative 'native_stand_ins'
 load File.join(lib, 'game', 'battle.rb') # Game::Battle now lives in its own file
 load File.join(lib, 'game', 'battle_support.rb') # battle-only helpers dropped from game.rb/interpreter.rb
 load File.join(lib, 'game', 'legacy_lsd.rb')
@@ -71,6 +73,9 @@ load File.join(lib, 'interpreter.rb')
 
 $failures = 0
 $checks = 0
+
+# The chunk ids an LCF record holds (a record read back from bytes keeps no chunk table to look at).
+def lcf_chunk_ids(rec) = (1..255).select { |i| rec.key?(i) }
 
 def check(name)
   $checks += 1
@@ -188,7 +193,7 @@ end
 # raises TypeError on anything else).
 class FakeCmd < LCF::EventCommand
   def initialize(code, params = [], indent: 0, string: '')
-    super(code, indent, string, params)
+    super(LCF::EventList.new(LCF.append_event_command(String.new, code, indent, string, params)), 0)
   end
 end
 
@@ -2080,9 +2085,9 @@ check '#call_stack_snapshot captures a clean mid-list position; #restore_call_st
 
   frames = it.call_stack_snapshot
   eq 1, frames.size, 'a single frame -- no Call Event pushed anything'
-  eq 2, frames[0][:current_command], 'parked right after the Wait, at the next command'
-  eq 7, frames[0][:event_id]
-  eq true, frames[0][:triggered_by_decision_key]
+  eq 2, frames[0].current_command, 'parked right after the Wait, at the next command'
+  eq 7, frames[0].event_id
+  eq true, frames[0].triggered_by_decision_key
 
   it2 = Game::Interpreter.new(new_state)
   it2.restore_call_stack(frames)
@@ -2110,14 +2115,14 @@ check '#call_stack_snapshot captures a process mid a nested Call Event too, unli
 
   frames = it.call_stack_snapshot
   eq 2, frames.size, 'the suspended caller frame plus the called frame'
-  eq 1, frames[0][:current_command], 'the caller is parked right after its own Call Event'
-  eq 2, frames[1][:current_command], 'the called frame is parked right after its own Wait'
+  eq 1, frames[0].current_command, 'the caller is parked right after its own Call Event'
+  eq 2, frames[1].current_command, 'the called frame is parked right after its own Wait'
   # Cycle #192: a Call Event targeting a COMMON event reads back event_id 0
   # on its own frame (liblcf's own "0 if it's common event or in other
   # map"), never the outer caller's own id -- the outermost frame alone
   # still carries the interpreter's own root #event_id.
-  eq 3, frames[0][:event_id], 'the outermost frame is still this interpreter\'s own root event_id'
-  eq 0, frames[1][:event_id], 'a called common event\'s own frame reads back 0, not the caller\'s 3'
+  eq 3, frames[0].event_id, 'the outermost frame is still this interpreter\'s own root event_id'
+  eq 0, frames[1].event_id, 'a called common event\'s own frame reads back 0, not the caller\'s 3'
 
   it2 = Game::Interpreter.new(new_state)
   it2.resolver = FakeResolver.new(common: { 5 => called })
@@ -2146,8 +2151,8 @@ check "#call_stack_snapshot's called frame carries the target map event's own ev
 
   frames = it.call_stack_snapshot
   eq 2, frames.size
-  eq 7, frames[0][:event_id], 'the outermost (suspended caller) frame is the interpreter\'s own root identity'
-  eq 12, frames[1][:event_id],
+  eq 7, frames[0].event_id, 'the outermost (suspended caller) frame is the interpreter\'s own root identity'
+  eq 12, frames[1].event_id,
      'the called frame carries the TARGET map event\'s own id (12), not the caller\'s (7)'
 
   # A re-snapshot after a full restore reproduces the exact same per-frame
@@ -2159,7 +2164,7 @@ check "#call_stack_snapshot's called frame carries the target map event's own ev
   it2.restore_call_stack(frames)
   eq 7, it2.event_id, 'event_id restored from the outermost frame, same as before'
   round = it2.call_stack_snapshot
-  eq frames.map { |f| f[:event_id] }, round.map { |f| f[:event_id] },
+  eq frames.map(&:event_id), round.map(&:event_id),
      'restoring then re-snapshotting reproduces the exact same per-frame event_ids'
 
 end
@@ -2184,8 +2189,8 @@ check '#return_from_call restores the caller\'s own event_id -- it does not leak
 
   frames = it.call_stack_snapshot
   eq 2, frames.size, 'the suspended root caller plus the second called frame'
-  eq 7, frames[0][:event_id], 'the caller\'s own identity, not leaked from the first call\'s target (12)'
-  eq 20, frames[1][:event_id], 'the second call\'s own frame correctly carries its own target (20)'
+  eq 7, frames[0].event_id, 'the caller\'s own identity, not leaked from the first call\'s target (12)'
+  eq 20, frames[1].event_id, 'the second call\'s own frame correctly carries its own target (20)'
 end
 
 check '#call_stack_snapshot on a Call Event to "this event" gives the called frame the SAME id as the caller' do
@@ -2205,8 +2210,8 @@ check '#call_stack_snapshot on a Call Event to "this event" gives the called fra
 
   frames = it.call_stack_snapshot
   eq 2, frames.size
-  eq 7, frames[0][:event_id]
-  eq 7, frames[1][:event_id], 'the called frame is genuinely the same event (7), not a distinct callee id'
+  eq 7, frames[0].event_id
+  eq 7, frames[1].event_id, 'the called frame is genuinely the same event (7), not a distinct callee id'
 end
 
 check '#call_stack_snapshot is nil once the process has finished' do
@@ -2255,7 +2260,7 @@ check '#call_stack_snapshot rewinds a mid-Key-Input-Proc wait so #restore_call_s
 
   frames = it.call_stack_snapshot
   eq 1, frames.size
-  eq 0, frames[0][:current_command],
+  eq 0, frames[0].current_command,
      'rewound to the Key Input Proc command itself, not past it (@index was already 1)'
 
   it2 = Game::Interpreter.new(new_state)
@@ -2306,19 +2311,19 @@ check 'SAVE_EVENT_EXEC_STATE round-trips a captured call-stack snapshot through 
   eq frames.size, round.size, 'both frames survived the round trip'
 
   round.each_index do |i|
-    eq frames[i][:current_command], round[i][:current_command], "frame #{i} current_command"
-    eq frames[i][:event_id], round[i][:event_id], "frame #{i} event_id"
-    eq frames[i][:triggered_by_decision_key], round[i][:triggered_by_decision_key],
+    eq frames[i].current_command, round[i].current_command, "frame #{i} current_command"
+    eq frames[i].event_id, round[i].event_id, "frame #{i} event_id"
+    eq frames[i].triggered_by_decision_key, round[i].triggered_by_decision_key,
        "frame #{i} triggered_by_decision_key"
-    eq frames[i][:commands].size, round[i][:commands].size, "frame #{i} command count"
-    frames[i][:commands].each_index do |j|
-      eq frames[i][:commands][j].code, round[i][:commands][j].code, "frame #{i} command #{j} code"
-      eq frames[i][:commands][j].parameters, round[i][:commands][j].parameters,
+    eq frames[i].commands.size, round[i].commands.size, "frame #{i} command count"
+    frames[i].commands.size.times do |j|
+      eq frames[i].commands[j].code, round[i].commands[j].code, "frame #{i} command #{j} code"
+      eq frames[i].commands[j].parameters, round[i].commands[j].parameters,
          "frame #{i} command #{j} parameters"
     end
   end
-  eq true, round[0][:triggered_by_decision_key], 'only the outermost frame carries the trigger flag'
-  eq false, round[1][:triggered_by_decision_key], 'a Call Event\'s own nested frame never does'
+  eq true, round[0].triggered_by_decision_key, 'only the outermost frame carries the trigger flag'
+  eq false, round[1].triggered_by_decision_key, 'a Call Event\'s own nested frame never does'
 
   # And the round-tripped frames genuinely drive a fresh Game::Interpreter to
   # completion, not just decode as inert data.
@@ -2369,6 +2374,35 @@ class CountingResolver
   end
 
   def map_event_commands(_id, _page); nil; end
+end
+
+check 'Control Variables products and sums past 32 bits clamp to the variable range' do
+  # [single var 1, op, operand constant]: params are [range kind, first, last, op, operand kind, value].
+  st = new_state(rpg2003: true)
+  it = Game::Interpreter.new(st)
+  it.start([
+    FakeCmd.new(IC::CONTROL_VARS, [0, 1, 1, 0, 0, 9_999_999]),
+    FakeCmd.new(IC::CONTROL_VARS, [0, 1, 1, 3, 1, 1]),          # var1 *= var1 (about 1e14)
+    FakeCmd.new(IC::CONTROL_VARS, [0, 2, 2, 0, 0, -9_999_999]),
+    FakeCmd.new(IC::CONTROL_VARS, [0, 2, 2, 3, 0, 9_999_999]),  # var2 *= 9999999
+    FakeCmd.new(IC::CONTROL_VARS, [0, 3, 3, 1, 0, 2_147_483_647]),
+    FakeCmd.new(IC::CONTROL_VARS, [0, 3, 3, 1, 0, 2_147_483_647]), # var3 += INT32_MAX twice
+    FakeCmd.new(IC::CONTROL_VARS, [0, 4, 4, 2, 0, 2_147_483_647]),
+    FakeCmd.new(IC::CONTROL_VARS, [0, 5, 5, 0, 0, -7]),
+    FakeCmd.new(IC::CONTROL_VARS, [0, 5, 5, 4, 0, 2]),          # -7 / 2 truncates
+  ])
+  it.update
+  eq 9_999_999, st.variables[1], '9999999 squared clamps to the RPG2003 maximum'
+  eq(-9_999_999, st.variables[2], '-9999999 * 9999999 clamps to the minimum')
+  eq 9_999_999, st.variables[3], 'a sum past 32 bits clamps to the maximum'
+  eq(-9_999_999, st.variables[4], '0 - INT32_MAX clamps to the minimum')
+  eq(-3, st.variables[5], 'division truncates toward zero')
+  st2 = new_state
+  it2 = Game::Interpreter.new(st2)
+  it2.start([FakeCmd.new(IC::CONTROL_VARS, [0, 1, 1, 0, 0, 999_999]),
+             FakeCmd.new(IC::CONTROL_VARS, [0, 1, 1, 3, 1, 1])])
+  it2.update
+  eq 999_999, st2.variables[1], 'RPG2000 clamps the same product to 999999'
 end
 
 check 'a single update spends its 10000-step budget at the documented per-command cost' do
@@ -5746,9 +5780,9 @@ check 'to_lsd/from_lsd round-trips the step counter and battle tallies' do
   # declared defaults (0/false) for all of them. #to_lsd used to write
   # every one unconditionally.
   fresh = Game::State.new(Game::Party.new(db), 1, 0, 0)
-  untouched = fresh.to_lsd[109].instance_variable_get(:@data)
+  untouched = fresh.to_lsd[109]
   [23, 24, 25, 26, 27, 28, 29, 30, 32, 33, 34, 35, 42].each do |field|
-    ok untouched[field].nil?, "field #{field} is absent when never touched"
+    ok !untouched.key?(field), "field #{field} is absent when never touched"
   end
 
   fresh.timer(0).frames = 100
@@ -5756,7 +5790,7 @@ check 'to_lsd/from_lsd round-trips the step counter and battle tallies' do
   touched = fresh.to_lsd[109]
   eq 100, touched[:timer1_frames], 'a touched timer is still written'
   ok touched[:timer1_active]
-  ok !touched.instance_variable_get(:@data)[25], 'the untouched sibling field (visible) stays absent'
+  ok !touched.key?(25), 'the untouched sibling field (visible) stays absent'
 end
 
 check 'restore_pictures restores zoom, opacity and tone, not just name/position' do
@@ -5878,8 +5912,7 @@ check 'to_lsd writes chunk 103 (shown pictures), not just from_lsd reading it' d
   ok !empty_saved.nil?, 'chunk 103 is present even with no pictures ever shown'
   eq (1..Game::State::MAX_PICTURE_ID).to_a, empty_saved.map { |id, _| id }.sort,
      'all 50 RPG2000 picture slots are present as their own (empty) entries'
-  raw1 = empty_saved[1].instance_variable_get(:@data)
-  eq [], raw1.each_index.select { |i| raw1[i] },
+  eq [], lcf_chunk_ids(empty_saved[1]),
      'an untouched slot carries no fields of its own'
 
   # The same fixed 50-slot range holds around a live picture too: only its
@@ -5888,8 +5921,7 @@ check 'to_lsd writes chunk 103 (shown pictures), not just from_lsd reading it' d
   sparse_check = st.to_lsd[103]
   eq (1..Game::State::MAX_PICTURE_ID).to_a, sparse_check.map { |id, _| id }.sort,
      'a State with one shown picture (id 3/4) still carries all 50 slots'
-  raw7 = sparse_check[7].instance_variable_get(:@data)
-  eq [], raw7.each_index.select { |i| raw7[i] },
+  eq [], lcf_chunk_ids(sparse_check[7]),
      'a slot with no picture of its own stays an empty placeholder alongside the live ones'
 end
 
@@ -5920,9 +5952,9 @@ check 'to_lsd mirrors the RPG2003-only bottom-half transparency fields ' \
   # A picture never shown (still at its own default opacity/transparency 0)
   # must leave both mirrored fields elided too, the same "omit at default"
   # convention every other picture field here already follows.
-  untouched = st.to_lsd[103][7].instance_variable_get(:@data)
-  ok untouched[18].nil?, 'an untouched slot has no current_bot_trans of its own'
-  ok untouched[35].nil?, 'an untouched slot has no finish_bot_trans of its own'
+  untouched = st.to_lsd[103][7]
+  ok !untouched.key?(18), 'an untouched slot has no current_bot_trans of its own'
+  ok !untouched.key?(35), 'an untouched slot has no finish_bot_trans of its own'
 end
 
 check 'to_lsd/from_lsd round-trips a picture still mid-Move-Picture, resuming ' \
@@ -6001,8 +6033,7 @@ check 'to_lsd writes chunk 103\'s current_x/y/zoom/etc unconditionally (not ' \
 
   st.show_picture(8, name: 'black', x: 111, y: 77) # every visual param at default
   at_default = st.to_lsd[103][8]
-  raw = at_default.instance_variable_get(:@data)
-  present = (0...raw.size).select { |i| raw[i] }
+  present = lcf_chunk_ids(at_default)
   eq [1, 2, 3, 4, 5, 31, 32], present,
      'zoom/transparency/tone are all absent when every one sits at its own default'
   eq 111.0, at_default[:current_x]
@@ -6012,8 +6043,7 @@ check 'to_lsd writes chunk 103\'s current_x/y/zoom/etc unconditionally (not ' \
                   zoom: 133, opacity: Game.trans_to_opacity(25),
                   red: 140, green: 60, blue: 180, saturation: 50)
   off_default = st.to_lsd[103][9]
-  raw2 = off_default.instance_variable_get(:@data)
-  present2 = (0...raw2.size).select { |i| raw2[i] }
+  present2 = lcf_chunk_ids(off_default)
   eq [1, 2, 3, 4, 5, 7, 8, 11, 12, 13, 14, 18, 31, 32, 33, 34, 35, 41, 42, 43, 44], present2,
      'zoom/transparency/tone are all present (current and finish alike) once ' \
      'every one is off its own default, though the picture was never moved -- ' \
@@ -11073,6 +11103,46 @@ check 'Game::Picture with zero duration applies immediately' do
   ok !p.moving?
 end
 
+check 'Show/Move Picture clamps huge variable coordinates so every fixed value fits 32 bits' do
+  int32 = ->(n) { n.nil? || (n >= -0x8000_0000 && n <= 0x7fff_ffff) }
+  max = Game::Picture::COORD_MAX
+  eq max << Game::Picture::FIX_SHIFT, Game::Picture::FIXED_MAX
+  # An RPG2003 variable reaches +-9_999_999, past the 2_097_151 px an unclamped `x << 10` fits in 32 bits.
+  st = new_state(rpg2003: true)
+  st.variables[7] = 9_999_999
+  st.variables[8] = -9_999_999
+  it = Game::Interpreter.new(st)
+  it.start([FakeCmd.new(IC::SHOW_PICTURE,
+                        [1, 1, 7, 8, 0, 100, 0, 0, 100, 100, 100, 100, 0, 0], string: 'p'),
+            FakeCmd.new(IC::MOVE_PICTURE,
+                        [1, 1, 8, 7, 0, 100, 0, 0, 100, 100, 100, 100, 0, 0, 0, 0], string: '')])
+  it.update
+  p = st.pictures[1]
+  eq [max, -max], [p.show_x, p.show_y], 'Show Picture clamps to +-COORD_MAX px'
+  eq [-max, max], [p.x, p.y], 'Move Picture clamps too'
+  # The opposite extreme over 7 frames: the per-frame difference is 2 * FIXED_MAX.
+  st.move_picture(1, 2_147_483_647, -2_147_483_648, 2_000_000_000, 255, 100, 100, 100, 100, 7)
+  seen = []
+  7.times do
+    p.update
+    seen.push(p.x)
+    %i[@x @y @zoom @tx @ty @tzoom].each { |iv| ok int32.call(p.instance_variable_get(iv)), "#{iv} fits 32 bits" }
+  end
+  eq max, seen.last, 'lands on the clamped target'
+  eq [max, -max, max], [p.x, p.y, p.zoom]
+  ok seen.each_cons(2).all? { |a, b| b > a }, "moves monotonically: #{seen.inspect}"
+  # A save's :double is clamped too: a Float in pixels, or the no-Float build's fixed Integer.
+  eq Game::Picture::FIXED_MAX, Game::Picture.fixed_of(1.0e12)
+  eq(-Game::Picture::FIXED_MAX, Game::Picture.fixed_of(-1.0e12))
+  eq Game::Picture::FIXED_MAX, Game::Picture.arg(0x7fff_ffff, true, 0)
+  # div_round keeps the rounding the add-half formula had.
+  [[7, 2], [-7, 2], [5, 3], [-5, 3], [10_240, 7], [-10_240, 7], [0, 4],
+   [2 * Game::Picture::FIXED_MAX, 3]].each do |a, b|
+    want = a < 0 ? -(((-a) + (b >> 1)) / b) : (a + (b >> 1)) / b
+    eq want, Game::Picture.div_round(a, b), "div_round(#{a}, #{b})"
+  end
+end
+
 check 'Show Picture creates a picture from its parameters' do
   st = new_state
   it = Game::Interpreter.new(st)
@@ -11266,8 +11336,7 @@ check 'from_lsd reconstructs an already-erased picture\'s stale fields from a ' 
   eq 133, pic.zoom
 
   resaved = loaded.to_lsd[103][5]
-  eq foreign_save[103][5].instance_variable_get(:@data),
-     resaved.instance_variable_get(:@data),
+  eq foreign_save[103][5].to_lcf, resaved.to_lcf,
      'a second Save/Continue writes the exact same stale bytes as the first'
 end
 
@@ -11447,7 +11516,7 @@ check 'to_lsd/from_lsd round-trips a foreground and a common-event call-stack sn
   fg_it.event_id = 42
   fg_it.triggered_by_decision_key = true
   fg_it.update # parks on the Wait
-  st.foreground_event_exec = { event_id: 42, frames: fg_it.call_stack_snapshot }
+  st.foreground_event_exec = Game::State::ForegroundExec.new(42, fg_it.call_stack_snapshot)
 
   ce_it = Game::Interpreter.new(Game::State.new(Game::Party.new(db), 1, 0, 0))
   called = [FakeCmd.new(IC::CONTROL_SWITCHES, [0, 9, 9, 0]), FakeCmd.new(IC::WAIT, [1])]
@@ -11461,15 +11530,15 @@ check 'to_lsd/from_lsd round-trips a foreground and a common-event call-stack sn
 
   fg = round.foreground_event_exec
   ok !fg.nil?, 'chunk 113 came back'
-  eq 42, fg[:event_id]
-  eq 1, fg[:frames].size
-  eq 1, fg[:frames][0][:current_command], 'parked right after the Wait'
-  eq true, fg[:frames][0][:triggered_by_decision_key]
+  eq 42, fg.event_id
+  eq 1, fg.frames.size
+  eq 1, fg.frames[0].current_command, 'parked right after the Wait'
+  eq true, fg.frames[0].triggered_by_decision_key
 
   ce_frames = round.common_event_exec[7]
   ok !ce_frames.nil?, 'chunk 114 carries an entry for common event 7'
   eq 2, ce_frames.size, 'the suspended caller frame plus the called frame, not collapsed'
-  eq 2, ce_frames[1][:current_command], 'the called frame is parked right after its own Wait'
+  eq 2, ce_frames[1].current_command, 'the called frame is parked right after its own Wait'
   ok round.common_event_exec[12].nil?, 'no entry at all for a common event nothing ran'
 
   # Absent when nothing was mid-execution -- the overwhelming common case --
@@ -11516,9 +11585,9 @@ check "to_lsd/from_lsd round-trips a map event's own Parallel Process " \
   frames = round.map_event_exec[5]
   ok !frames.nil?, "chunk 111 field 108 came back for map event 5's own entry"
   eq 2, frames.size, 'the suspended caller frame plus the called frame, not collapsed'
-  eq 5, frames[0][:event_id], "the outer frame is this Parallel Process's own event, 5"
-  eq 6, frames[1][:event_id], 'the called frame is map event 6, the Call Event target'
-  eq 2, frames[1][:current_command], 'the called frame is parked right after its own Wait'
+  eq 5, frames[0].event_id, "the outer frame is this Parallel Process's own event, 5"
+  eq 6, frames[1].event_id, 'the called frame is map event 6, the Call Event target'
+  eq 2, frames[1].current_command, 'the called frame is parked right after its own Wait'
   ok round.map_event_exec[12].nil?, 'no entry at all for a map event nothing ever ran'
 
   # Absent when nothing was mid-execution -- the overwhelming common case --
@@ -11578,6 +11647,39 @@ check 'shown pictures round-trip through a real .lsd (#to_lsd/.from_lsd), includ
 
 end
 
+check 'EventPositions keeps packed positions in one table sized to the ids, the rest aside' do
+  ep = Game::EventPositions.new
+  ok ep.empty?, 'a new table is empty'
+  eq nil, ep[3], 'and has no position'
+  ep.reserve(10)
+  eq 30, ep.instance_variable_get(:@data).bytesize, 'reserve makes one String of 3 bytes an id'
+  origin = Game::State.pack_position(0, 0, nil) # packs to 0: still a present entry
+  far = Game::State.pack_position(511, 511, 14)
+  ep[3] = origin
+  ep[9] = far
+  ep[12] = Game::State.pack_position(5, 6, 2) # past the reserve: grown to exactly 13 ids
+  eq 39, ep.instance_variable_get(:@data).bytesize
+  odd = Game::State.pack_position(600, 1, 2) # does not pack: kept as an Array
+  ok odd.is_a?(Array), 'a tile past 511 stays an Array'
+  ep[4] = odd
+  eq origin, ep[3]
+  eq far, ep[9]
+  eq odd, ep[4]
+  eq nil, ep[5], 'an id never set has none'
+  eq nil, ep[-1]
+  eq [3, 4, 9, 12], ep.keys, 'keys are ascending'
+  seen = []
+  ep.each { |id, pos| seen << id }
+  eq [3, 9, 12, 4], seen, 'each yields the packed ids ascending, then the rest'
+  ok !ep.empty?
+  ep[4] = Game::State.pack_position(1, 1, nil)
+  eq Game::State.pack_position(1, 1, nil), ep[4], 'a packed position replaces an Array one'
+  eq [3, 4, 9, 12], ep.keys
+  [3, 4, 9, 12].each { |id| ep[id] = nil }
+  ok ep.empty?, 'removing every entry leaves it empty'
+  eq nil, ep[3]
+end
+
 check 'map_event_positions (a wandered NPC\'s live tile + facing) round-trips through the save' do
   players = {
     1 => FakePlayerRow.new('Hero', '', 0, 5,
@@ -11585,10 +11687,12 @@ check 'map_event_positions (a wandered NPC\'s live tile + facing) round-trips th
   }
   db = FakeActorDB.new(players, [1])
   st = Game::State.new(Game::Party.new(db), 1, 0, 0)
-  st.map_event_positions[3] = [5, 9, 8] # event 3, tile (5, 9), facing up
-  st.map_event_positions[7] = [0, 0, 2]
+  st.map_event_positions[3] = Game::State.pack_position(5, 9, 8) # event 3, tile (5, 9), facing up
+  st.map_event_positions[7] = Game::State.pack_position(0, 0, 2)
   loaded = Game::State.from_lsd(db, st.to_lsd)
-  eq({ 3 => [5, 9, 8], 7 => [0, 0, 2] }, loaded.map_event_positions)
+  eq [3, 7], loaded.map_event_positions.keys
+  eq Game::State.pack_position(5, 9, 8), loaded.map_event_positions[3]
+  eq Game::State.pack_position(0, 0, 2), loaded.map_event_positions[7]
 end
 
 check 'tile_substitutions (a live Tile Substitution table) round-trips through the save' do
@@ -13514,12 +13618,12 @@ check 'to_lsd/from_lsd round-trips a map event\'s custom-route index' do
   st = Game::State.new(Game::Party.new(db), 1, 0, 0)
   # 6 = numpad right, a real direction value (not the wire's own 0..3 --
   # see the field-22 encoding check below for that distinction).
-  st.map_event_positions = { 3 => [5, 7, 6] }
+  st.map_event_positions[3] = Game::State.pack_position(5, 7, 6)
   st.map_event_route_index = { 3 => 4 }
 
   saved = st.to_lsd
   round = Game::State.from_lsd(db, saved)
-  eq [5, 7, 6], round.map_event_positions[3], 'the event\'s position round-trips'
+  eq Game::State.pack_position(5, 7, 6), round.map_event_positions[3], 'the event\'s position round-trips'
   eq 4, round.map_event_route_index[3], 'the mid-route cursor round-trips'
 
   # A save written before this field existed (or one taken before this event
@@ -13530,7 +13634,7 @@ check 'to_lsd/from_lsd round-trips a map event\'s custom-route index' do
   legacy = st.to_lsd
   legacy[111][:events][3].delete(43)
   old = Game::State.from_lsd(db, legacy)
-  eq [5, 7, 6], old.map_event_positions[3], 'position still round-trips without a route index'
+  eq Game::State.pack_position(5, 7, 6), old.map_event_positions[3], 'position still round-trips without a route index'
   eq nil, old.map_event_route_index[3], 'no saved cursor means the route restarts at 0'
 end
 
@@ -13760,7 +13864,7 @@ end
 check 'to_lsd/from_lsd preserves native hero pan offsets, targets and lock' do
   db = FakeActorDB.new({1 => FakePlayerRow.new('Hero', '', 0, 1, max_hp: 10)}, [1])
   st = Game::State.new(Game::Party.new(db), 1, 0, 0)
-  st.screen.load_h(pan_y: 96, pan_ty: 128, pan_step: 0.5, pan_locked: true)
+  st.screen.load_h(pan_y: 1536, pan_ty: 2048, pan_step: 8, pan_locked: true) # 96 px, 128 px, 0.5 px/frame
   save = st.to_lsd
   hero = save[:hero]
   eq 256, hero[:pan_current_y]
@@ -20263,7 +20367,7 @@ check "Game::EventPage.active?'s variable condition reads RPG2003's own " \
      'RPG2000 ignores compare_operator entirely and stays >='
 end
 
-check 'Game::EventPage.select picks the last page whose conditions (including Timer) hold' do
+check 'Game::EventPage.select_id picks the last page whose conditions (including Timer) hold' do
   st = new_state
   sw = st.switches
   vars = st.variables
@@ -20273,9 +20377,9 @@ check 'Game::EventPage.select picks the last page whose conditions (including Ti
   timer_gated = FakePage.new(event_cond(Game::EventPage::TIMER, timer_sec: 10), [])
   pages = { 1 => always, 2 => timer_gated }
 
-  eq [1, always], Game::EventPage.select(pages, sw, vars, party, 60),
+  eq 1, Game::EventPage.select_id(pages, sw, vars, party, 60),
      'above the threshold: only the unconditional page qualifies'
-  eq [2, timer_gated], Game::EventPage.select(pages, sw, vars, party, 5),
+  eq 2, Game::EventPage.select_id(pages, sw, vars, party, 5),
      'once the timer counts down past the threshold, the later page wins'
 end
 

@@ -5,10 +5,6 @@
 [submodule "third_party/mruby"]
 	path = 3rd/mruby
 	url = https://github.com/take-cheeze/mruby.git
-[submodule "third_party/lvgl"]
-	path = 3rd/lvgl
-	url = https://github.com/lvgl/lvgl.git
-	ignore = dirty
 [submodule "third_party/ng-log"]
 	path = 3rd/ng-log
 	url = https://github.com/ng-log/ng-log.git
@@ -20,7 +16,7 @@
 	url = https://github.com/mruby/mgem-list.git
 [submodule "3rd/mruby-marshal"]
 	path = 3rd/mruby-marshal
-	url = https://github.com/take-cheeze/mruby-marshal.git
+	url = https://github.com/mrbgems/mruby-marshal.git
 [submodule "3rd/mruby-onig-regexp"]
 	path = 3rd/mruby-onig-regexp
 	url = https://github.com/take-cheeze/mruby-onig-regexp.git

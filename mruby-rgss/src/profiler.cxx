@@ -7,7 +7,7 @@
 // bottom of this file) is a from-scratch, minimal stand-in for the real
 // profiler -- it needs none of these headers (mruby.h's own declarations are
 // already forward-declared by profiler.hxx, "to avoid pulling <mruby.h> into
-// every includer", the same reasoning applies to LVGL/STL here). See that
+// every includer", the same reasoning applies to STL here). See that
 // #else branch's own comment for why.
 #if !defined(WIO_TERMINAL) && !defined(MAIX_BUILD)
 #include <mruby.h>
@@ -18,7 +18,9 @@
 
 #include "rgss_number.hxx"
 
-#include <lvgl.h>
+#if defined(__GLIBC__) || defined(__ANDROID__) || defined(__EMSCRIPTEN__)
+#include <malloc.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -32,6 +34,21 @@
 #endif
 
 namespace {
+
+// HEAP_USED: what the engine has allocated from the C library's malloc arena,
+// where the C library reports it.
+size_t heap_used_bytes() {
+#if defined(__GLIBC__) && \
+    (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33))
+  const struct mallinfo2 mi = mallinfo2();
+  return mi.uordblks + mi.hblkhd;
+#elif defined(__ANDROID__) || defined(__EMSCRIPTEN__)
+  const struct mallinfo mi = mallinfo();
+  return static_cast<size_t>(mi.uordblks) + static_cast<size_t>(mi.hblkhd);
+#else
+  return 0;
+#endif
+}
 
 using clock_type = std::chrono::steady_clock;
 
@@ -324,19 +341,9 @@ void report(uint64_t now) {
   const double rss = static_cast<double>(read_rss_bytes());
   append_bytes(line, buf, sizeof(buf), rss);
 
-  double lv_used = 0.0;
-  unsigned lv_frag = 0;
-  if (lv_is_initialized()) {
-    lv_mem_monitor_t mon;
-    lv_mem_monitor(&mon);
-    lv_used = static_cast<double>(mon.total_size) -
-              static_cast<double>(mon.free_size);
-    lv_frag = mon.frag_pct;
-  }
-  line += " lv_used=";
-  append_bytes(line, buf, sizeof(buf), lv_used);
-  std::snprintf(buf, sizeof(buf), " lv_frag=%u%%", lv_frag);
-  line += buf;
+  const double heap_used = static_cast<double>(heap_used_bytes());
+  line += " heap_used=";
+  append_bytes(line, buf, sizeof(buf), heap_used);
 
   const double alloc_rate =
       secs > 0 ? (g_alloc_calls - g_alloc_calls_mark) / secs : 0.0;
@@ -387,8 +394,8 @@ void report(uint64_t now) {
   // stream so an interval's worth of events is durable if the process dies.
   if (g_trace_file) {
     char args[128];
-    std::snprintf(args, sizeof(args), "\"rss_mb\":%.3f,\"lv_used_mb\":%.3f",
-                  rss / (1024.0 * 1024.0), lv_used / (1024.0 * 1024.0));
+    std::snprintf(args, sizeof(args), "\"rss_mb\":%.3f,\"heap_used_mb\":%.3f",
+                  rss / (1024.0 * 1024.0), heap_used / (1024.0 * 1024.0));
     trace_counter("memory_mb", now, args);
     std::snprintf(args, sizeof(args), "\"live\":%lld",
                   static_cast<long long>(g_live_blocks));
@@ -581,12 +588,17 @@ mrb_value prof_set_enabled(mrb_state* M, mrb_value) {
   return mrb_bool_value(v);
 }
 
-// RGSS::Profiler.section("name") { ... } -- time the block under `name`. When
-// profiling is off it just yields, so instrumentation can be left in place with
-// no measurable cost.
+// RGSS::Profiler.section(:"name") { ... } -- time the block under `name` (a
+// Symbol, or a String). When profiling is off it just yields, so
+// instrumentation can be left in place with no measurable cost; a Symbol name
+// keeps the call from allocating a String every frame.
 mrb_value prof_section(mrb_state* M, mrb_value) {
   mrb_value name, blk;
-  mrb_get_args(M, "S&", &name, &blk);
+  mrb_get_args(M, "o&", &name, &blk);
+  if (!mrb_symbol_p(name) && !mrb_string_p(name))
+    mrb_raisef(M, mrb_exc_get_id(M, MRB_SYM(TypeError)),
+               "section name must be a Symbol or String, not %C",
+               mrb_obj_class(M, name));
   if (mrb_nil_p(blk))
     return mrb_nil_value();
   if (!g_enabled)
@@ -596,7 +608,9 @@ mrb_value prof_section(mrb_state* M, mrb_value) {
   const mrb_value ret = mrb_yield_argv(M, blk, 0, nullptr);
   // section_end copies the name into a stable std::string map key immediately,
   // so a transient c-string is fine here.
-  profiler_section_end(mrb_string_value_cstr(M, &name), start);
+  const char* label = mrb_symbol_p(name) ? mrb_sym_name(M, mrb_symbol(name))
+                                         : mrb_string_value_cstr(M, &name);
+  profiler_section_end(label, start);
   return ret;
 }
 
@@ -630,44 +644,37 @@ mrb_value prof_stats(mrb_state* M, mrb_value) {
       g_frames.frames ? g_frames.work_ns_sum / g_frames.frames / 1e6 : 0.0;
 
   mrb_value h = mrb_hash_new(M);
-  mrb_hash_set(M, h, mrb_symbol_value(mrb_intern_lit(M, "frames")),
+  mrb_hash_set(M, h, mrb_symbol_value(MRB_SYM(frames)),
                mrb_fixnum_value(static_cast<mrb_int>(g_frames.frames)));
-  mrb_hash_set(M, h, mrb_symbol_value(mrb_intern_lit(M, "fps")),
-               rgss::num_value(M, fps));
-  mrb_hash_set(M, h, mrb_symbol_value(mrb_intern_lit(M, "frame_avg_ms")),
+  mrb_hash_set(M, h, mrb_symbol_value(MRB_SYM(fps)), rgss::num_value(M, fps));
+  mrb_hash_set(M, h, mrb_symbol_value(MRB_SYM(frame_avg_ms)),
                rgss::num_value(M, avg_ms));
-  mrb_hash_set(M, h, mrb_symbol_value(mrb_intern_lit(M, "frame_max_ms")),
+  mrb_hash_set(M, h, mrb_symbol_value(MRB_SYM(frame_max_ms)),
                rgss::num_value(M, g_frames.work_ns_max / 1e6));
-  mrb_hash_set(M, h, mrb_symbol_value(mrb_intern_lit(M, "frame_drops")),
+  mrb_hash_set(M, h, mrb_symbol_value(MRB_SYM(frame_drops)),
                mrb_fixnum_value(static_cast<mrb_int>(g_frames.drops)));
-  mrb_hash_set(M, h, mrb_symbol_value(mrb_intern_lit(M, "rss_bytes")),
+  mrb_hash_set(M, h, mrb_symbol_value(MRB_SYM(rss_bytes)),
                mrb_fixnum_value(static_cast<mrb_int>(read_rss_bytes())));
-  mrb_hash_set(M, h, mrb_symbol_value(mrb_intern_lit(M, "live_blocks")),
+  mrb_hash_set(M, h, mrb_symbol_value(MRB_SYM(live_blocks)),
                mrb_fixnum_value(static_cast<mrb_int>(g_live_blocks)));
 
-  mrb_int lv_used = 0;
-  if (lv_is_initialized()) {
-    lv_mem_monitor_t mon;
-    lv_mem_monitor(&mon);
-    lv_used = static_cast<mrb_int>(mon.total_size - mon.free_size);
-  }
-  mrb_hash_set(M, h, mrb_symbol_value(mrb_intern_lit(M, "lv_used_bytes")),
-               mrb_fixnum_value(lv_used));
+  mrb_hash_set(M, h, mrb_symbol_value(MRB_SYM(heap_used_bytes)),
+               mrb_fixnum_value(static_cast<mrb_int>(heap_used_bytes())));
 
   mrb_value sections = mrb_hash_new(M);
   for (const auto& kv : g_sections) {
     const SectionAgg& a = kv.second;
     mrb_value sh = mrb_hash_new(M);
-    mrb_hash_set(M, sh, mrb_symbol_value(mrb_intern_lit(M, "calls")),
+    mrb_hash_set(M, sh, mrb_symbol_value(MRB_SYM(calls)),
                  mrb_fixnum_value(static_cast<mrb_int>(a.calls)));
-    mrb_hash_set(M, sh, mrb_symbol_value(mrb_intern_lit(M, "avg_ms")),
+    mrb_hash_set(M, sh, mrb_symbol_value(MRB_SYM(avg_ms)),
                  rgss::num_value(M, a.calls ? a.ns_sum / a.calls / 1e6 : 0.0));
-    mrb_hash_set(M, sh, mrb_symbol_value(mrb_intern_lit(M, "max_ms")),
+    mrb_hash_set(M, sh, mrb_symbol_value(MRB_SYM(max_ms)),
                  rgss::num_value(M, a.ns_max / 1e6));
     mrb_hash_set(M, sections, mrb_str_new(M, kv.first.data(), kv.first.size()),
                  sh);
   }
-  mrb_hash_set(M, h, mrb_symbol_value(mrb_intern_lit(M, "sections")), sections);
+  mrb_hash_set(M, h, mrb_symbol_value(MRB_SYM(sections)), sections);
 
   // Object type breakdown -- straight off the GC's own per-type counters
   // (mrb_gc_type_counts, the pinned fork commit (mruby-gc-type-live-counts,
@@ -681,14 +688,13 @@ mrb_value prof_stats(mrb_state* M, mrb_value) {
     if (live[i] == 0 && allocs[i] == 0)
       continue;
     mrb_value th = mrb_hash_new(M);
-    mrb_hash_set(M, th, mrb_symbol_value(mrb_intern_lit(M, "live")),
+    mrb_hash_set(M, th, mrb_symbol_value(MRB_SYM(live)),
                  mrb_fixnum_value(static_cast<mrb_int>(live[i])));
-    mrb_hash_set(M, th, mrb_symbol_value(mrb_intern_lit(M, "allocs")),
+    mrb_hash_set(M, th, mrb_symbol_value(MRB_SYM(allocs)),
                  mrb_fixnum_value(static_cast<mrb_int>(allocs[i])));
     mrb_hash_set(M, object_types, mrb_str_new_cstr(M, kTypeNames[i]), th);
   }
-  mrb_hash_set(M, h, mrb_symbol_value(mrb_intern_lit(M, "object_types")),
-               object_types);
+  mrb_hash_set(M, h, mrb_symbol_value(MRB_SYM(object_types)), object_types);
 
   return h;
 }
@@ -801,7 +807,7 @@ void profiler_init(mrb_state* M) {
 // working identically: #profiler_note_frame_drop / #profiler_note_idle (the
 // main-loop calls), and ProfilerScope's use of #profiler_section_begin /
 // #profiler_section_end (mruby-rgss/src/lib.cxx's gfx.zorder / gfx.invalidate
-// / gfx.lvgl sections). Nothing observable changes: on this board g_enabled
+// / gfx.draw sections). Nothing observable changes: on this board g_enabled
 // never turns true in the real implementation either, since nothing calls
 // profiler_configure()/profiler_trace_start() -- these are that same
 // always-false state made explicit instead of reachable through a runtime
@@ -869,7 +875,7 @@ bool profiler_tracing() {
 // profiling off.
 mrb_value prof_stub_yield(mrb_state* M, mrb_value) {
   mrb_value name, blk;
-  mrb_get_args(M, "|S&", &name, &blk);
+  mrb_get_args(M, "|o&", &name, &blk);
   if (mrb_nil_p(blk))
     return mrb_nil_value();
   return mrb_yield_argv(M, blk, 0, nullptr);

@@ -67,6 +67,7 @@ class RPG2k
         sprite = Sprite.new
         sprite.z = 300
         bmp = Bitmap.new(RPG2k::WIDTH, RPG2k::HEIGHT)
+        bmp._defer # one fill, kept as a draw (DEFERRED_BITMAP)
         colour = if skin
                    skin.get_pixel(FIELD_BACKDROP_X, FIELD_BACKDROP_Y)
                  else
@@ -121,6 +122,7 @@ class RPG2k
         sprite.x = x
         sprite.y = y
         bmp = Bitmap.new(LIST_ARROW_W, LIST_ARROW_H)
+        bmp._defer # one blit of the windowskin, kept as a draw (DEFERRED_BITMAP) like Window's pause arrow
         if skin
           bmp.blt 0, 0, skin,
                   Rect.new(LIST_ARROW_SRC_X, src_y, LIST_ARROW_W, LIST_ARROW_H)
@@ -143,6 +145,15 @@ class RPG2k
           next if w <= 0
           bmp.fill_rect r, row, w, 1, color
         end
+      end
+
+      # A window's contents bitmap, kept as its draws (text runs, and blits
+      # from their sources) rather than ARGB pixels: Bitmap#_defer,
+      # DEFERRED_BITMAP in mruby-rgss/src/lib.cxx. Nothing reads it back.
+      def contents_bitmap(w, h)
+        bmp = Bitmap.new(w, h)
+        bmp._defer
+        bmp
       end
 
       # Draw `text` the way RPG_RT draws every piece of window text: a shadow
@@ -406,9 +417,16 @@ class RPG2k
       # the state override (set by Change System SFX) first, then the
       # database default for that slot, or nil when neither names a file.
       def system_se(slot)
-        ov = @state && @state.respond_to?(:system_sfx) ? @state.system_sfx[slot] : nil
+        ov = state_system_se(slot)
         return ov if ov && ov[:name] && !ov[:name].empty?
         db_system_se(slot)
+      end
+
+      # The Change System SFX override for a slot. Title, GameOver and SaveLoad
+      # keep no @state and override this, so @state is read only on scenes whose
+      # #initialize always stores a Game::State (its declaration has no `?`).
+      def state_system_se(slot)
+        @state && @state.respond_to?(:system_sfx) ? @state.system_sfx[slot] : nil
       end
 
       def db_system_se(slot)
@@ -598,12 +616,10 @@ class RPG2k
         @map_events = map_events || {}
       end
 
-      # `@common[id]` is a Game::CommonEvent.load entry: `:commands` is
-      # already decoded for AUTO_START/PARALLEL (populated eagerly, see
-      # there); a CALLED-only common event carries `:chunk` (the raw,
-      # undecoded LCF entry) instead, decoded and cached into `:commands`
-      # here on first resolution -- memoized into the same entry Hash so a
-      # repeat Call Event to the same id doesn't redecode it.
+      # `@common[id]` is a Game::CommonEvent.load record, whose #commands
+      # decodes its list on first use (LAZY_COMMON_EVENTS). With
+      # RPG2K_EAGER_COMMON_EVENTS a CALLED-only one has none yet and keeps
+      # its row in `lcf_chunk`, decoded and kept here on first resolution.
       def common_event_commands(id)
         entry = @common[id]
         return nil unless entry

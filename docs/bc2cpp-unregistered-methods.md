@@ -598,7 +598,11 @@ run lies inside the world the proof read. That world is:
 psp and maix are single-format builds, so they have no game Ruby and no other
 maker gem. Their engine mrblib is the closed one, less a few files (psp drops
 the debug tools), and the proof already reads their native sources. Fewer
-sources only remove references, so the closed list stays sound for both. The
+sources only remove references. The interpreter, though, looks up by name what
+the closed build's compiled class bodies call directly (`attr_writer`,
+`public`) and sends an operator its fast path does not cover, so these builds
+keep every listed operator and every listed entry whose name any mrblib spells
+(`bc2cpp_interpreted_sends` in `build_config.rb`). The
 maix firmware's `mrb_load_string` probe evaluates a string literal and sends
 nothing.
 
@@ -625,9 +629,11 @@ These builds do not take the list:
 - **psp or maix with `RPGMAKER_BC2CPP=1`.** Their generated code is not the
   closed build's, and a by-name fallback it emits may name a core method the
   closed generation never did.
-- **wio, and m5stack, which links the wio library.** `wio_strip_*` rewrites its
-  mrblib, and it swaps in a generated `schema_blob.rb`. The proof reads
-  neither.
+- **wio.** It takes lists of its own world instead:
+  `BC2CPP_LISTS_WORLD=wio scripts/bc2cpp/static_dispatch_lists.bash` proves
+  them over the wio gem set, `app/wio`'s gems and `wio_rgss_boot_main.cxx`.
+  The file records `"world": "wio"`; only the wio build takes its closed parts,
+  and the wio build refuses lists of any other world.
 - **desktop, wasm and android.** They run a game's own Ruby (RGSS scripts,
   `eval`), which may name any method.
 
@@ -668,6 +674,11 @@ bc2cpp: UNREGISTERED_VERIFY: unregistered method looked up by name: Class#name
 
 A plain build would raise `NoMethodError` at that point, and game code may
 rescue it. The abort makes a lookup the proof missed fail loudly instead.
+
+`BC2CPP_CLASS_REACH_VERIFY=1` checks the core entries left out because only
+owner calls of other classes name them (the lists' `class_reach`). It builds
+with those stubs, and it also makes an owner call that finds a definer it does
+not list abort (`bc2cpp: CLASS_REACH_VERIFY: owner-call violation: ...`).
 The debug builds that turn a proof-failure helper back into a dispatch
 (`-DBC2CPP_HINT_VIOLATION_LOG`, `-DBC2CPP_*_DISPATCH`) may also reach a stub.
 Use verify mode to run a game trace against the lists, for example

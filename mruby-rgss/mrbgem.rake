@@ -48,33 +48,13 @@ MRuby::Gem::Specification.new('mruby-rgss') do |spec|
     spec.rbfiles = spec.rbfiles.map { |f| f == lib_rb ? nofloat_lib : f }
   end
 
-  cxx.include_paths <<
-    "#{dir}/../3rd/uni-algo/include" <<
-    "#{dir}/../3rd/lvgl"
-  # PSP, wio and maix each want their own lv_conf.h ahead of the shared
-  # repo-root one below (LOG off and trimmed widgets on the size-driven
-  # ports; PSP's own LVGL pool sized for its ~24 MB -- each file documents
-  # its own choices): LVGL's lv_conf_internal.h auto-includes whichever
-  # lv_conf.h __has_include finds first on the search path, and this
-  # rake-driven compile of mruby-rgss (which calls into LVGL -- lib.cxx's
-  # vp_refresh_overlay/gfx_snap_to_bitmap) needs to see the same config the
-  # real firmware's own LVGL build uses (app/psp/CMakeLists.txt's
-  # add_subdirectory, or PlatformIO's own `lib_deps = symlink://3rd/lvgl`
-  # for the wio/maix platformio.ini environments), or the two disagree on what LVGL
-  # actually compiled in (LV_USE_LOG/LV_USE_SNAPSHOT) and the final link
-  # fails with undefined references (lv_log_add, lv_snapshot_take) that only
-  # the *other* config's LVGL build would have provided -- confirmed for
-  # real linking env:wio_rgss_boot against this gem's own libmruby.a before
-  # this line existed for wio.
-  cxx.include_paths << "#{dir}/../app/psp" if build.name == 'psp'
-  cxx.include_paths << "#{dir}/../app/wio" if build.name == 'wio'
-  cxx.include_paths << "#{dir}/../app/maix" if build.name == 'maix'
+  cxx.include_paths << "#{dir}/../3rd/uni-algo/include"
   cxx.include_paths <<
     "#{dir}/../include" <<
     "#{dir}/../3rd/stb" <<
     build_dir
-  linker.library_paths << "#{ENV["PROJECT_BUILD_DIR"]}/3rd/uni-algo" << "#{ENV["PROJECT_BUILD_DIR"]}/3rd/lvgl/lib"
-  linker.libraries << "uni-algo" << "lvgl"
+  linker.library_paths << "#{ENV["PROJECT_BUILD_DIR"]}/3rd/uni-algo"
+  linker.libraries << "uni-algo"
   # pthread backs terminal.cxx's std::thread writer (the sixel/iTerm2
   # backends). That file compiles out entirely on PSP/Wio (see its file-level
   # comment) -- neither bare-metal target has a proven std::thread/pthread
@@ -375,8 +355,5 @@ MRuby::Gem::Specification.new('mruby-rgss') do |spec|
   # compiled_gems.rb exactly -- no further owner-scaling candidate remains
   # for this gem specifically (a future round adding a new bc2cpp-covered
   # RGSS owner would need to extend compiled_gems.rb's own list first).
-  wio_strip_rgss_probes(spec)
-  wio_strip_clock(spec)
-  wio_strip_debug_rbfiles(spec)
   bc2cpp_blank_units(spec)
 end

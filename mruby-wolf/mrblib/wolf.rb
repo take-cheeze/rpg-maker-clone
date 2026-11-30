@@ -52,9 +52,9 @@ module Wolf
 
   # INT32_MASK / INT32_SIGN_BIT / INT32_WRAP: the same three 32-bit
   # two's-complement fold constants (0xffff_ffff / 0x8000_0000 /
-  # 0x1_0000_0000) mruby-lcf's own LCF module defines for the identical
-  # reason -- see that module's own comment (mruby-lcf/mrblib/lcf.rb) for the
-  # full explanation, including why these are bare hex literals rather than
+  # 0x1_0000_0000) mruby-lcf's LCF module once defined, for the reason
+  # AGENTS.md's 32-bit mrb_int section explains, including why these are
+  # bare hex literals rather than
   # `1 << 32`/`1 << 31`-style shift expressions: mrbc constant-folds a shift
   # whose operands are both literals at COMPILE time, and the IREP bignum-
   # pool entry that folding produces does not survive being cross-compiled
@@ -237,7 +237,7 @@ module Wolf
   # editor's own bundled CommonEvent.dat (106,477 tokens for 1.3 MB -- WOLF RPG
   # Editor's bytecode-like event data compresses to many *short* matches, not
   # few long ones), and an earlier byte-at-a-time version of its overlapping-
-  # match copy exhausted LVGL's heap outright (`NoMemoryError`) on the same
+  # match copy exhausted the heap outright (`NoMemoryError`) on the same
   # file. `Wolf::LZ4.decompress(src, dst_size)` is the one native method this
   # gem defines; everything else here and in data.rb stays in the
   # mruby/CRuby common subset. scripts/wolf/testbed_check.rb supplies an

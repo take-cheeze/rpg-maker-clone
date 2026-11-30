@@ -20,12 +20,12 @@ both fatal to sharing the repo root's `platformio.ini`/`CMakeLists.txt`/
 `src_dir` the way the Wio Terminal and Maix Amigo ports do. Run every command
 below from this directory (`cd app/m5stack`), not the repo root.
 
-## Status: P1 -- HAL bring-up (LVGL display + input, no mruby yet)
+## Status: P1 -- HAL bring-up (display + input, no mruby yet)
 
 `pio run -e m5stack` builds a **bring-up firmware**: the same shape as the
 Wio Terminal's own `env:wio` P1 slice. `mruby-rgss/src/m5stack.cxx` (pulled
 in via the `m5stack_hal.cxx` shim so it compiles without linking mruby,
-mirroring `wio_hal.cxx`) stands up an LVGL display over the Core's ILI9341
+mirroring `wio_hal.cxx`) brings up the Core's ILI9341
 through [TFT_eSPI](https://github.com/Bodmer/TFT_eSPI) -- configured
 entirely by `build_flags` in `platformio.ini` (pins, driver, SPI frequency),
 not a checked-in `User_Setup.h` -- and scans the three A/B/C buttons into a
@@ -128,11 +128,10 @@ checkerboard of correct and byte-swapped colors until the fix landed).
 PPM on exit -- QEMU's own `screendump`/monitor commands cannot reach this
 device (it lives inside the ESP32 SoC's own private bus, never attached to
 the real default sysbus; see `esp32_ili9341.c`'s own comment in the patch),
-so this is a plain `atexit()` hook instead. The bring-up firmware's actual
-LVGL "Keys: A B C" label renders correctly this way: a majority-white
-background with real anti-aliased text pixels, not a blank or garbled
-frame -- exactly what `.github/workflows/build.yml`'s `m5stack-qemu` job
-checks on every run.
+so this is a plain `atexit()` hook instead. The bring-up firmware's status
+screen renders correctly this way: a majority-black background with real
+text pixels, not a blank or garbled frame -- exactly what
+`.github/workflows/build.yml`'s `m5stack-qemu` job checks.
 
 ## Gamepad Face (FACES kit)
 
@@ -206,7 +205,7 @@ ESP32's two internal 8-bit DAC channels, which `m5stack_audio_play_wav()`
 drives directly with `dacWrite()` -- no I2S DMA yet, so this is a **blocking,
 timer-free** player (`delayMicroseconds()` paced against the file's own
 declared sample rate), not something a real game loop could call without
-stalling LVGL and button scanning for the file's whole duration. A
+stalling drawing and button scanning for the file's whole duration. A
 non-blocking, I2S-driven version is future work, not part of this first cut.
 
 Understands uncompressed PCM WAV only (8 or 16-bit, mono or stereo, any

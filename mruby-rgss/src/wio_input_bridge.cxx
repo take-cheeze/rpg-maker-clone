@@ -26,17 +26,24 @@ namespace {
 uint64_t g_prev = 0;
 
 void send_key(mrb_state* M, int key, bool press) {
-  RClass* rgss = mrb_module_get(M, "RGSS");
+  RClass* rgss = mrb_module_get_id(M, MRB_SYM(RGSS));
   if (!rgss)
     return;
-  RClass* input = mrb_module_get_under(M, rgss, "Input");
+  RClass* input = mrb_module_get_under_id(M, rgss, MRB_SYM(Input));
   if (!input)
     return;
-  mrb_funcall(M, mrb_obj_value(input), press ? "press" : "release", 1,
-              mrb_fixnum_value(key));
+  mrb_funcall_id(M, mrb_obj_value(input),
+                 press ? MRB_SYM(press) : MRB_SYM(release), 1,
+                 mrb_fixnum_value(key));
 }
 
 }  // namespace
+
+// MRB_STATE_LAYOUT: sizeof(mrb_state) as libmruby was compiled, for the app to
+// compare with its own (platformio.ini's copy of the defines that size it).
+extern "C" unsigned rgss_wio_mrb_state_size(void) {
+  return sizeof(mrb_state);
+}
 
 extern "C" void rgss_wio_poll(mrb_state* M) {
   const uint64_t cur = wio_input_scan();

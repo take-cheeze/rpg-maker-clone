@@ -5,13 +5,15 @@
 #
 # New saves use native fields without chunk 200. Checks cover
 # representable state, documented precision limits, native field mutations,
-# legacy extension migration, foreground execution layout and save-slot policy.
+# legacy extension migration, foreground execution layout, save-slot policy and
+# the pinned bytes of every section.
 #
 # Usage: ruby scripts/rpg2k/lsd_authoritative_check.rb   (exits non-zero on failure)
 
 require 'stringio'
 require 'tmpdir'
 require 'fileutils'
+require 'digest'
 
 # The native LCF string codec (cp932) and the RGSS audio/warn hooks are not
 # touched by the state model; shim them with Ruby's own transcoder, as
@@ -44,6 +46,7 @@ end
 ROOT = File.expand_path('../..', __dir__)
 lcf_lib = File.join(ROOT, 'mruby-lcf', 'mrblib')
 load File.join(lcf_lib, 'lcf.rb')
+require_relative '../lcf/native_stand_ins'
 load File.join(lcf_lib, 'schema.rb')
 load File.join(lcf_lib, 'lcf_file.rb')
 load File.join(lcf_lib, 'save_typed.rb')
@@ -51,6 +54,7 @@ load File.join(lcf_lib, 'save_typed_accessors.rb')
 
 lib = File.join(ROOT, 'mruby-rpg2k', 'mrblib')
 load File.join(lib, 'game.rb')
+require_relative 'native_stand_ins'
 load File.join(lib, 'game', 'battle.rb')
 load File.join(lib, 'game', 'battle_support.rb')
 load File.join(lib, 'game', 'legacy_lsd.rb')
@@ -113,9 +117,9 @@ class FakeActorDB
   # SAVE_SYSTEM field 125's own database-backed lookup).
   attr_accessor :chipset, :terrain
   def common_event
-    { 1 => { event: [LCF::EventCommand.new(11410, 0, '', [1]),
-                     LCF::EventCommand.new(11410, 0, '', [1]),
-                     LCF::EventCommand.new(0, 0, '', [])] } }
+    { 1 => { event: [LCF::EventCommand.build(11410, 0, '', [1]),
+                     LCF::EventCommand.build(11410, 0, '', [1]),
+                     LCF::EventCommand.build(0, 0, '', [])] } }
   end
   # `enemy_group` defaults to "every id exists" (Hash.new(true)) since most
   # checks using this fixture have nothing to do with troop validity; pass an
@@ -196,6 +200,9 @@ def deep_diff(a, b, path = '')
     a.each_index { |i| out.concat(deep_diff(a[i], b[i], "#{path}[#{i}]")) }
   elsif a.is_a?(Numeric) && b.is_a?(Numeric) && (a - b).abs < 1e-9
     # Wire double conversions may introduce one rounding bit.
+  elsif a.is_a?(Numeric) && b.is_a?(Numeric) && path.end_with?('opacity') && (a - b).abs < 0.005
+    # A picture opacity is saved as a whole-percent transparency in 1/1024 units (Picture#fixed_opacity), so
+    # it round-trips to within one such unit (about 0.0025 px), not exactly.
   elsif a != b
     out << "#{path}: expected=#{a.inspect[0, 90]} lsd=#{b.inspect[0, 90]}"
   end
@@ -259,7 +266,7 @@ def rich_state(db = rich_party_db)
   st.teleport_targets = { 2 => { x: 3, y: 4, switch_id: 9 } }
   st.escape_target = { map_id: 5, x: 6, y: 7, switch_id: 11 }
   st.common_event_progress = { 1 => 2 }
-  st.map_event_positions = { 3 => [4, 5, 6] }
+  st.map_event_positions[3] = Game::State.pack_position(4, 5, 6)
   st.map_event_route_index = { 3 => 1 }
   st.tile_substitutions = [{ 1 => 2 }, { 3 => 4 }]
   st.font_id = 2
@@ -341,6 +348,12 @@ STATE_IVARS = %i[map_id x y direction menu_access save_access current_bgm memori
                  escape_count escape_target system_bgm system_sfx screen_transitions
                  system_graphic font_id boarded].freeze
 
+def event_positions_h(positions)
+  out = {}
+  positions.each { |id, pos| out[id] = pos }
+  out
+end
+
 def live_fields(st)
   ivars_of(st, *STATE_IVARS).merge(
     switches: st.switches.to_h, variables: st.variables.to_h,
@@ -350,6 +363,7 @@ def live_fields(st)
     timer_visible: st.timer_visible,
     message_config: message_config_fields(st.message_config),
     weather: st.weather.to_h,
+    map_event_positions: event_positions_h(st.map_event_positions),
     screen: ivars_of(st.screen, :pan_x, :pan_y, :pan_tx, :pan_ty, :pan_step, :pan_locked),
     pictures: st.instance_variable_get(:@pictures).each_with_object({}) { |(id, p), out| out[id] = p.to_h },
     vehicles: { boat: vehicle_fields(st.vehicle(:boat)), ship: vehicle_fields(st.vehicle(:ship)),
@@ -407,8 +421,36 @@ def seeded_state(db, map_id, x, y)
   st
 end
 
+# Call Event resolver for running_snapshot: common events by id.
+class SnapshotResolver
+  def initialize(common) = (@common = common)
+  def common_event_commands(id) = @common[id]
+  def map_event_commands(_id, _page) = nil
+end
+
+# An interpreter's live #call_stack_snapshot, parked on a Wait (inside Call Event when +nested+).
+def running_snapshot(st, event_id, nested:, decision: false)
+  wait = LCF::EventCommand.build(11410, 0, '', [5])
+  called = [LCF::EventCommand.build(11410, 0, '', [1]), wait]
+  it = Game::Interpreter.new(st)
+  it.resolver = SnapshotResolver.new({ 3 => called })
+  it.start(nested ? [LCF::EventCommand.build(12330, 0, '', [0, 3, 0]), wait] : [wait, wait])
+  it.event_id = event_id
+  it.triggered_by_decision_key = decision
+  it.update
+  it.call_stack_snapshot
+end
+
 SCENARIOS = {
   'rich state (every field)' => -> { rich_state },
+  'events mid-execution' => lambda do
+    st = seeded_state(rich_party_db, 2, 1, 1)
+    st.foreground_event_exec = Game::State::ForegroundExec.new(4, running_snapshot(st, 4, nested: true, decision: true))
+    st.map_event_exec[1] = running_snapshot(st, 1, nested: false)
+    st.common_event_exec[2] = running_snapshot(st, 0, nested: true)
+    st.common_event_progress[2] = st.common_event_exec[2].first.current_command # what a load derives
+    st
+  end,
   'default new party' => lambda do
     db = rich_party_db
     st = Game::State.new(Game::Party.new(db), 1, 0, 0)
@@ -547,16 +589,16 @@ end
 check 'legacy wrapped foreground frames still load' do
   db = rich_party_db
   st = rich_state(db)
-  frame = { commands: [LCF::EventCommand.new(11410, 0, '', [1])], current_command: 1, event_id: 5 }
-  st.foreground_event_exec = { frames: [frame] }
+  frame = Game::Interpreter::Frame.new([LCF::EventCommand.build(11410, 0, '', [1])], 1, 5, false)
+  st.foreground_event_exec = Game::State::ForegroundExec.new(nil, [frame])
   save = st.to_lsd(nil, nil, 1, db)
   wrapper = LCF::Array1D.new('', { elements: LCF::Schema::SAVE_LEGACY_FOREGROUND_EVENT })
   wrapper[1] = save[113]
   save[113] = wrapper
   save[:lsd_ext] = [0, 1, 1]
   loaded = Game::State.from_lsd(db, save)
-  eq 5, loaded.foreground_event_exec[:event_id]
-  eq 1, loaded.foreground_event_exec[:frames][0][:current_command]
+  eq 5, loaded.foreground_event_exec.event_id
+  eq 1, loaded.foreground_event_exec.frames[0].current_command
 end
 
 check 'cursor-only common progress requires a database command list' do
@@ -649,6 +691,61 @@ check 'an unreadable .lsd loads as an empty slot, and says so' do
   end
 end
 
+# -- 5. byte-identical sections ---------------------------------------------------
+
+# The writer and the load check are table-driven (Game::State.put_fields, SaveTyped::Record#check!), so each
+# scenario's .lsd is pinned chunk by chunk to the bytes the field-by-field code wrote: a table entry with a wrong id,
+# default or value changes a pin. `ruby scripts/rpg2k/lsd_authoritative_check.rb --pin` prints the current pins.
+LSD_SECTIONS = [100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 113, 114].freeze
+
+def section_digests(st, ids = LSD_SECTIONS)
+  save = st.to_lsd(st.save_count, 44_000.5, 2, rich_party_db)
+  ids.filter_map { |id| (v = save[id]) && "#{id}:#{Digest::SHA256.hexdigest(v.to_lcf)[0, 12]}" }.join(' ')
+end
+
+lsd_pins = File.read(__FILE__)[/^# LSD SECTION PINS\n(.*?)^# END LSD SECTION PINS/m, 1].to_s.lines.to_h do |l|
+  label, digests = l.delete_prefix('# ').chomp.split(' = ', 2)
+  [label, digests]
+end
+if ARGV.include?('--pin')
+  SCENARIOS.each { |label, build| puts "# #{label} = #{section_digests(build.call)}" }
+  exit 0
+end
+SCENARIOS.each do |label, build|
+  check "every LSD section is the pinned bytes: #{label}" do
+    st = build.call
+    eq lsd_pins[label], section_digests(st)
+    # Reading the save back and writing it again gives the same sections, but for the pictures' documented
+    # precision losses (see native_snapshot).
+    db = rich_party_db
+    again = Game::State.from_lsd(db, LCF::SaveData.new(StringIO.new(st.to_lsd(st.save_count, 44_000.5, 2, db).to_lcf)))
+    eq section_digests(st, LSD_SECTIONS - [103]), section_digests(again, LSD_SECTIONS - [103]), 'after a load'
+  end
+end
+
+# -- 6. real saves --------------------------------------------------------------
+
+# RPG2K_LSD_GAME_DIR names a game directory (RPG_RT.ldb, RPG_RT.lmt, Save*.lsd): every save loads, and from its
+# re-save on, loading and saving again gives the same bytes and the same state. (The first re-save is not that fixed
+# point for the state: it writes the database's vehicle graphics, which the reload then takes as the vehicles' own.)
+if (game_dir = ENV['RPG2K_LSD_GAME_DIR'])
+  real_db = LCF::Database.new(File.open(File.join(game_dir, 'RPG_RT.ldb'), 'rb'))
+  real_tree = LCF::MapTree.new(File.open(File.join(game_dir, 'RPG_RT.lmt'), 'rb'))
+  real_saves = Dir[File.join(game_dir, 'Save*.lsd')].sort
+  check("#{game_dir} has saves") { ok !real_saves.empty?, 'no Save*.lsd' }
+  resave = ->(st) { st.to_lsd(st.save_count, 44_000.5, 2, real_db, real_tree).to_lcf }
+  load_bytes = ->(bytes) { Game::State.from_lsd(real_db, LCF::SaveData.new(StringIO.new(bytes))) }
+  real_saves.each do |path|
+    check "a real save re-saves stably: #{File.basename(path)}" do
+      bytes = resave.call(load_bytes.call(File.binread(path)))
+      again = load_bytes.call(bytes)
+      again_bytes = resave.call(again)
+      eq bytes, again_bytes
+      eq native_snapshot(again), native_snapshot(load_bytes.call(again_bytes)), 'state after a reload'
+    end
+  end
+end
+
 # -- summary ------------------------------------------------------------------
 
 if $failures.zero?
@@ -658,3 +755,12 @@ else
   warn "rpg2k lsd authoritative check: #{$failures} of #{$checks} checks FAILED"
   exit 1
 end
+
+# LSD SECTION PINS
+# rich state (every field) = 100:7fb66f3c7830 101:2e9b1c28c343 102:cff29ee14d34 103:e7a1bcf959ca 104:e600fb919435 105:69b9444412c7 106:d2cab57c460a 107:c3175ccfef74 108:87aa0ea70e4f 109:6fde676e73e8 110:bff10d898426 111:1bf1e231a40b 114:8bd34b4cc198
+# events mid-execution = 100:26412bed622e 101:df110ac63e2c 102:6e340b9cffb3 103:d4dba6883206 104:e0b0113d9cc4 105:d176a7426269 106:d2cab57c460a 107:90f4256011a7 108:3b3b6828d3da 109:58c870685097 110:fb50dc0717ff 111:571b84036bb2 113:75844b15b387 114:d780daf22833
+# default new party = 100:26412bed622e 101:df110ac63e2c 102:6e340b9cffb3 103:d4dba6883206 104:77ddc1fb4236 105:d176a7426269 106:d2cab57c460a 107:90f4256011a7 108:3b3b6828d3da 109:58c870685097 110:fb50dc0717ff
+# live moving picture and flash = 100:26412bed622e 101:df110ac63e2c 102:6e340b9cffb3 103:db77635b1048 104:51761e305d4c 105:d176a7426269 106:d2cab57c460a 107:90f4256011a7 108:3b3b6828d3da 109:58c870685097 110:fb50dc0717ff
+# boat boarded = 100:26412bed622e 101:df110ac63e2c 102:6e340b9cffb3 103:d4dba6883206 104:f37da8eb87d4 105:d176a7426269 106:d2cab57c460a 107:90f4256011a7 108:3b3b6828d3da 109:58c870685097 110:fb50dc0717ff
+# ship boarded, weather rain = 100:26412bed622e 101:df110ac63e2c 102:cd84436b4a0a 103:d4dba6883206 104:fbc5994b8d58 105:d176a7426269 106:d2cab57c460a 107:90f4256011a7 108:3b3b6828d3da 109:58c870685097 110:fb50dc0717ff
+# END LSD SECTION PINS

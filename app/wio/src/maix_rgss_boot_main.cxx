@@ -1,10 +1,10 @@
 // Maix Amigo firmware: display HAL + input + mruby smoke in one boot.
 //
-// setup() brings up, in order: Serial, the LVGL display
+// setup() brings up, in order: Serial, the display
 // (maix_display_create over the real panel driver), the touch controller,
 // then the cross-built interpreter (mrb_open over the full RPG2k+LCF+RGSS
-// gem set, one string eval). It then paints the screen solid red through
-// LVGL itself and pumps the timer handler until the flush lands -- the
+// gem set, one string eval). It then paints the frame solid red and pushes
+// it through the flush a drawn frame takes -- the
 // Renode LCD-capture rig (CI's maix-smoke job) asserts those red pixels,
 // which proves the HAL pushes real frames through the real driver path, not
 // just that it links. loop() polls input into RGSS::Input every frame and
@@ -18,8 +18,6 @@
 // project-wide `src_dir` (see maix_amigo_main.cxx's own comment for why).
 
 #include <Arduino.h>
-
-#include <lvgl.h>
 
 #include <mruby.h>
 #include <mruby/compile.h>
@@ -63,8 +61,7 @@ extern "C" void rgss_maix_poll(mrb_state* M);
 void setup(void) {
   Serial.begin(115200);
 
-  lv_init();
-  lv_display_t* disp = maix_display_create(320, 240);
+  RgssOwnDisplay* disp = maix_display_create(320, 240);
   if (!disp) {
     Serial.println("maix-rgss-boot: display failed");
     return;
@@ -77,21 +74,21 @@ void setup(void) {
     Serial.println("maix-rgss-boot: mrb_open failed");
     return;
   }
+  // A gem whose init raised leaves mrb->exc set and every later gem missing.
+  if (g_mrb->exc) {
+    mrb_value exc = mrb_obj_value(g_mrb->exc);
+    g_mrb->exc = nullptr;
+    mrb_value text = mrb_inspect(g_mrb, exc);
+    Serial.print("maix-rgss-boot: gem init failed: ");
+    Serial.println(g_mrb->exc ? "(inspect raised)" : RSTRING_PTR(text));
+    return;
+  }
   Serial.println("maix-rgss-boot: mrb_open ok");
   report_string(g_mrb, mrb_load_string(g_mrb, kProbe));
 
-  // Solid red through LVGL itself, rendered synchronously until the flush
-  // lands: the LCD capture asserts these pixels (see app/maix/README.md
-  // "LCD capture"). lv_refr_now rather than timer pumps: the pumps also
-  // work, but an explicit refresh states exactly what this waits on.
-  lv_obj_t* scr = lv_screen_active();
-  lv_obj_set_style_bg_color(scr, lv_color_hex(0xFF0000), 0);
-  lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
-  lv_obj_invalidate(scr);
-  for (int i = 0; i < 10; ++i) {
-    lv_refr_now(disp);
-    delay(5);
-  }
+  // Solid red through the frame and the flush a drawn frame takes: the LCD
+  // capture asserts these pixels (see app/maix/README.md "LCD capture").
+  maix_display_fill(0xF800);
   Serial.print("maix-rgss-boot: fb[0]=");
   Serial.println(g_maix_framebuffer ? g_maix_framebuffer[0] : 0xFFFF, HEX);
   Serial.println("maix-rgss-boot: frame ok");
@@ -100,10 +97,13 @@ void setup(void) {
 }
 
 void loop(void) {
-  if (g_mrb)
+  if (g_mrb) {
+    // Each RGSS::Input call leaves its result in the GC arena.
+    const int ai = mrb_gc_arena_save(g_mrb);
     rgss_maix_poll(g_mrb);
+    mrb_gc_arena_restore(g_mrb, ai);
+  }
   show_keys(maix_input_scan());
-  lv_timer_handler();
   static bool on = false;
   on = !on;
   digitalWrite(LED_GREEN, on ? HIGH : LOW);

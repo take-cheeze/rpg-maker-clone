@@ -9,7 +9,7 @@ else might hold:
 | Value | Rooted by |
 |---|---|
 | A new object (`[]`, `"..."`, `Klass.new`, ...) | The allocating API puts it in the arena. |
-| A value a call returns | The mruby API, or the `mrb_funcall` contract (`bc2cpp_entry_call`), keeps the result. |
+| A value a call returns | The mruby API, the `mrb_funcall` contract (`bc2cpp_entry_call`), or a direct call's arena exit (CALLEE_ARENA) keeps the result. |
 | A value an API just **unlinked** (`Array#pop`/`shift`, `Hash#delete`) | `GC_KEEP_REMOVED` (`bc2cpp_keep_removed`). |
 | A value a store just **replaced** in a slot (ivar, global, element, upvar) | `GC_KEEP_OVERWRITTEN` (`bc2cpp_keep_old`). |
 
@@ -64,10 +64,20 @@ before the call and uses the local after it holds the only reference, and a coll
   predicates, the element reads, and the compiled Array stores and removals (`bc2cpp_keep_old`, `bc2cpp_ary_set`,
   `bc2cpp_mrb_ary_pop`, ...), which already root the value they replace or unlink. Everything else is a call:
   `mrb_funcall`, a direct `_impl` call, every Hash function (a key is hashed by its `hash` method, which can run Ruby
-  code, so `mrb_hash_get`, `mrb_hash_fetch`, `mrb_hash_set` and the Hash store and delete wrappers are calls), and an
-  allocator not in the list.
+  code, so `mrb_hash_get`, `mrb_hash_fetch`, `mrb_hash_set` and the Hash store and delete wrappers are calls), and
+  any function that may raise.
+- `PURE_CALLS` are not calls either: macros, symbol interning, ivar and class reads, identity tests, write barriers
+  and the plain Array/String/Hash allocators. An allocation may run the GC, but an element no code has unlinked is
+  still reachable from its container. `BC2CPP_ELEMENT_READ_PURE=0` counts them as calls again.
 - A method that RegisterFlow refuses, and a method compiled without the flow pass (`REGISTER_FLOW=0`, a resumable
   body, a method with a prefix), roots every element read: there is no liveness to narrow it.
+- `ELEMENT_READ_BODIES` (`tools/bc2cpp/element_read_body_roots.rb`): a block that stays a function, a rescue's try
+  body and an inlined loop body run the same test over their own instruction texts. A try body's last return and a
+  raise leave into `bc2cpp_protect`, which roots the result and the alias registers again, so they end the walk. A
+  loop body's exits (the next iteration, a break, a return) count as a call: the enclosing function's registers are
+  live everywhere, and a value the leaving text stores is rooted. A body whose CFG is not placed (a handler inside
+  it, an alias, an unknown goto) roots every read, as do an ensure body and a class body.
+  `BC2CPP_ELEMENT_READ_BODIES=0` roots every read in these bodies.
 - The inlined loops over a live Array root their element register each iteration when the body contains a call
   (`ElementReadRoots.loop_keep`): `each`, `map`/`select`/`find`, `inject`/`any?`/..., and the `sort_by` key loop.
   The `&:sym` loop roots its element unconditionally, since it calls the element by name. The inlined `Hash#each`,
@@ -76,6 +86,31 @@ before the call and uses the local after it holds the only reference, and a coll
 - `bc2cpp_ary_collect` (an `Array#map` whose block is not inlined) hands each element to the block by pointer,
   not on the VM stack (the block is called directly), so it roots the element before the call. The arena restore
   after each iteration drops the root.
+
+- `ELEMENT_READ_SUMMARY` (`tools/bc2cpp/keep_summary.rb`): a root the liveness test places carries a marker naming
+  what the calls it guards against call. Once the unit is printed, every function it defines is summarised over its
+  own text and its callees' (unknown code, rooted stores, arena restores, raise-only paths), and a marked root is
+  dropped when every name is safe: a clean function, a store helper that roots what it replaces, an audited pure
+  name, or a raise-only call outside every handler region. `BC2CPP_ELEMENT_READ_SUMMARY=0` keeps every root.
+  A call of a generated name with `$` escapes (`LCF__Array1D_$5b$5d_impl`) is a call too.
+
+## Giving the arena back: CALLEE_ARENA and LOOP_ARENA
+
+The VM drops a call's arena entries when it returns. A direct `_impl` call used to drop none, so every object made
+under a compiled call tree stayed rooted until the outermost VM or host entry returned (a map load kept tens of
+thousands of dead objects in the arena).
+
+- `CALLEE_ARENA` (`tools/bc2cpp/callee_arena.rb`): each `X_impl` returns through `bc2cpp_arena_exit`, which drops the
+  arena to the call's entry index and roots the result. The roots a store took for the value it replaced or removed
+  (the rules above) are recorded, and the exit moves them down instead of dropping them: a caller's register may hold
+  that value. `X_mr` (MULTI_RETURN), resumable bodies and straight-line bodies that call no compiled or by-name code
+  keep their arena (the caller's exit drops the latter's few entries). `BC2CPP_CALLEE_ARENA=0` turns it off.
+- `LOOP_ARENA` (`tools/bc2cpp/loop_arena.rb`): a bytecode loop drops its iteration's entries at each backward jump
+  and roots the registers live past it again. Only for methods where nothing but registers holds values (no handlers,
+  captured registers or placed buffers). `BC2CPP_LOOP_ARENA=0` turns it off.
+
+`gc_root_check.rb` checks that 300 allocating direct calls and a 300-iteration loop leave the arena flat, and that a
+build whose exits keep no records (`BC2CPP_CALLEE_ARENA_KEPT=0`) loses a value its caller still holds.
 
 ## What it does not cover
 
@@ -129,3 +164,7 @@ the element to a compiled method that clears the Array and then reads its argume
 only root, and the caller no longer uses the element after the call). On master these fail, and so does the static
 check (`bc2cpp_keep` after an element read); with the argument term of the call test removed, `arg_clear_by_name`
 fails.
+
+`BC2CPP_HOST_GC_STRESS=1 scripts/bc2cpp/host_sweep.bash BUILD_DIR` runs the whole sweep with a full GC before every
+object allocation after the boot (N: every Nth), about 2 minutes on 12 jobs. A missing root then shows up: a
+`BC2CPP_GC_KEEP_OVERWRITTEN=0` build passes the plain sweep but fails 34 maps and 5 of the 7 scenarios under this mode.

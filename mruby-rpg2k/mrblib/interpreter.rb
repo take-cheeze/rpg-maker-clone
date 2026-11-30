@@ -9,6 +9,19 @@
 # drives the UI, and calls `resume` (or `choose`) to continue.
 module Game
   class Interpreter
+    # One frame of #call_stack_snapshot (outermost first), the unit #restore_call_stack and save chunks
+    # 113/114 (Game::State.build_event_exec_state / .read_event_exec_frames) carry.
+    class Frame
+      attr_reader :commands, :current_command, :event_id, :triggered_by_decision_key
+
+      def initialize(commands, current_command, event_id, triggered_by_decision_key)
+        @commands = commands
+        @current_command = current_command
+        @event_id = event_id
+        @triggered_by_decision_key = triggered_by_decision_key
+      end
+    end
+
     # RPG2000 event command opcodes (subset).
     module Cmd
       # RPG2003-only commands. The editor emits these low opcodes for the
@@ -344,7 +357,7 @@ module Game
 
     def initialize(state)
       @state = state
-      @list = []
+      @list = LCF::EventList.empty
       @index = 0
       @running = false
       @call_stack = []
@@ -490,20 +503,27 @@ module Game
     # whichever list @list currently holds, all the way back up.
     attr_reader :call_frame_event_id
 
+    # +commands+ is an LCF::EventList, or an Array of LCF::EventCommand (a saved frame, a built list), which is
+    # encoded into one, so @list is always an EventList.
     def start(commands)
       list = commands || []
-      raise TypeError, "event command list is #{list.class}, not Array" unless list.is_a?(Array)
+      unless list.is_a?(Array) || list.is_a?(LCF::EventList)
+        raise TypeError, "event command list is #{list.class}, not an LCF::EventList or Array"
+      end
 
-      @list = list
+      @list = LCF::EventList.of(list)
       @index = 0
       @running = true
-      @call_stack = []
+      # REUSE_QUEUES: a looping parallel event restarts every frame, so the run's
+      # queues are emptied in place. Only the take_* drains hand one out: a
+      # non-empty queue is swapped for a fresh one, an empty one is dropped at once.
+      @call_stack.clear
       # A fresh run starts back at depth 0, same reasoning as #event_id's own
       # reset just below.
       @call_frame_event_id = nil
-      @move_route_requests = []
-      @location_requests = []
-      @sprite_flash_requests = []
+      @move_route_requests.clear
+      @location_requests.clear
+      @sprite_flash_requests.clear
       @erase_requested = false
       @halt_movement_requested = false
       @actor_graphic_changed = false
@@ -513,9 +533,9 @@ module Game
       @tiles_changed = false
       @vehicle_toggle_requested = false
       @movie_request = nil
-      @revealed_monsters = []
-      @fled_monsters = []
-      @monster_kills = []
+      @revealed_monsters.clear
+      @fled_monsters.clear
+      @monster_kills.clear
       @battle_background = nil
       # Cleared per run so a reused interpreter (the shared foreground one, or a
       # looping parallel process) never inherits the previous event's trigger;
@@ -530,7 +550,7 @@ module Game
       # "show message" flag set) and shown one after another before the event
       # continues. Drained by #resume, so it survives the reset_waits between
       # messages; abandoned by #stop.
-      @pending_messages = []
+      @pending_messages.clear
       # A fresh run starts with no claim on the shared face state -- see
       # #do_change_face / #update.
       @face_owner = false
@@ -545,6 +565,9 @@ module Game
     # the target characters.
     def take_move_route_requests
       reqs = @move_route_requests
+      # An empty queue is handed out as is (REUSE_QUEUES): every caller returns on empty.
+      return reqs if reqs.empty?
+
       @move_route_requests = []
       reqs
     end
@@ -556,6 +579,9 @@ module Game
     # the owning scene polls this after #update and moves the characters.
     def take_location_requests
       reqs = @location_requests
+      # An empty queue is handed out as is (REUSE_QUEUES): every caller returns on empty.
+      return reqs if reqs.empty?
+
       @location_requests = []
       reqs
     end
@@ -655,6 +681,9 @@ module Game
     # reports the flash done.
     def take_sprite_flash_requests
       reqs = @sprite_flash_requests
+      # An empty queue is handed out as is (REUSE_QUEUES): every caller returns on empty.
+      return reqs if reqs.empty?
+
       @sprite_flash_requests = []
       reqs
     end
@@ -722,7 +751,7 @@ module Game
         # frame (another cascaded event, or a same-frame resume) must not
         # sneak in "just one more" command on top of it.
         break if @frame_steps >= MAX_STEPS
-        cmd = @list[@index]
+        cmd = @list.command(@index)
         @index += 1
         # A hard error naming the bad entry, not a NoMethodError deep inside a `do_*` handler. It is also the
         # checked fact bc2cpp's RBS_CHECKED_PARAMS proves `execute(LCF::EventCommand)` from.
@@ -793,7 +822,7 @@ module Game
     def return_from_call
       return false if @call_stack.empty?
       list, @index, @call_frame_event_id = @call_stack.pop
-      raise TypeError, "call stack list is #{list.class}, not Array" unless list.is_a?(Array)
+      raise TypeError, "call stack list is #{list.class}, not LCF::EventList" unless list.is_a?(LCF::EventList)
 
       @list = list
       true
@@ -879,7 +908,10 @@ module Game
     # or already finished) -- the overwhelming common case a save actually
     # happens in, matching real RPG_RT (see SAVE_FOREGROUND_EVENT/
     # SAVE_COMMON_EVENT's own schema.rb comments for when it is not).
-    def call_stack_snapshot
+    #
+    # +prev+, an earlier snapshot, is returned as is when it already holds
+    # these frames (Frames are immutable): the map records one every frame.
+    def call_stack_snapshot(prev = nil)
       return nil unless @running
       # A Key Input Proc's own wait (@wait_kind == :key_input -- cycle #193's
       # own confirmed-reachable case: a Parallel Process can be genuinely mid
@@ -915,25 +947,40 @@ module Game
       # current (innermost) frame is handled after the loop since it never
       # actually lived in @call_stack.
       n = @call_stack.size
+      return prev if prev && snapshot_matches?(prev, n, live_index)
       out = Array.new(n + 1)
       i = 0
       while i < n
         list, index, event_id = @call_stack[i]
-        out[i] = {
-          commands: list,
-          current_command: index,
-          event_id: (i.zero? ? @event_id : event_id) || 0,
-          triggered_by_decision_key: i.zero? && !!@triggered_by_decision_key,
-        }
+        out[i] = Frame.new(list, index, (i.zero? ? @event_id : event_id) || 0,
+                           i.zero? && !!@triggered_by_decision_key)
         i += 1
       end
-      out[n] = {
-        commands: @list,
-        current_command: live_index,
-        event_id: n.zero? ? (@event_id || 0) : (@call_frame_event_id || @event_id || 0),
-        triggered_by_decision_key: n.zero? && !!@triggered_by_decision_key,
-      }
+      out[n] = Frame.new(@list, live_index,
+                         n.zero? ? (@event_id || 0) : (@call_frame_event_id || @event_id || 0),
+                         n.zero? && !!@triggered_by_decision_key)
       out
+    end
+
+    # Whether +prev+ is what #call_stack_snapshot would build now, given the
+    # @call_stack size +n+ and the innermost frame's +live_index+.
+    def snapshot_matches?(prev, n, live_index)
+      return false unless prev.is_a?(Array) && prev.size == n + 1
+      i = 0
+      while i < n
+        list, index, event_id = @call_stack[i]
+        return false unless frame_matches?(prev[i], list, index, (i.zero? ? @event_id : event_id) || 0,
+                                           i.zero? && !!@triggered_by_decision_key)
+        i += 1
+      end
+      frame_matches?(prev[n], @list, live_index,
+                     n.zero? ? (@event_id || 0) : (@call_frame_event_id || @event_id || 0),
+                     n.zero? && !!@triggered_by_decision_key)
+    end
+
+    def frame_matches?(f, commands, current_command, event_id, triggered_by_decision_key)
+      f.is_a?(Frame) && f.commands.equal?(commands) && f.current_command == current_command &&
+        f.event_id == event_id && f.triggered_by_decision_key == triggered_by_decision_key
     end
 
     # Restore a previously #call_stack_snapshot-captured stack (or the
@@ -984,18 +1031,18 @@ module Game
       return if frames.empty?
 
       innermost = frames.last
-      start(innermost[:commands] || [])
-      idx = innermost[:current_command]
+      start(innermost.commands || [])
+      idx = innermost.current_command
       @index = idx if idx && idx >= 0 && idx <= @list.size
       # Pushed into a literal so @call_stack is provably an Array (a `map` result on an untyped receiver is not).
       @call_stack = []
       frames[0...-1].each do |f|
-        @call_stack << [f[:commands] || [], f[:current_command] || 0, f[:event_id] || 0]
+        @call_stack << [LCF::EventList.of(f.commands), f.current_command || 0, f.event_id || 0]
       end
       outer = frames.first
-      @event_id = outer[:event_id] if outer[:event_id] && outer[:event_id] != 0
-      @triggered_by_decision_key = !!outer[:triggered_by_decision_key]
-      @call_frame_event_id = (innermost[:event_id] || 0) if frames.size > 1
+      @event_id = outer.event_id if outer.event_id && outer.event_id != 0
+      @triggered_by_decision_key = !!outer.triggered_by_decision_key
+      @call_frame_event_id = (innermost.event_id || 0) if frames.size > 1
     end
 
     # Start (or restart) at a previously #resumable_index-captured position
@@ -1114,10 +1161,11 @@ module Game
       want = stay ? Cmd::INN_STAY : Cmd::INN_NO_STAY
       i = @index
       while i < @list.size
-        c = @list[i]
-        return i + 1 if c.indent == @inn_indent && c.code == want
-        return i if c.indent == @inn_indent && c.code == Cmd::INN_END
-        return nil if c.indent < @inn_indent
+        indent = @list.indent_at(i)
+        code = @list.code_at(i)
+        return i + 1 if indent == @inn_indent && code == want
+        return i if indent == @inn_indent && code == Cmd::INN_END
+        return nil if indent < @inn_indent
         i += 1
       end
       nil
@@ -1144,10 +1192,11 @@ module Game
       want = transacted ? Cmd::SHOP_TRANSACTION : Cmd::SHOP_NO_TRANSACTION
       i = @index
       while i < @list.size
-        c = @list[i]
-        return i + 1 if c.indent == @shop_indent && c.code == want
-        return i if c.indent == @shop_indent && c.code == Cmd::SHOP_END
-        return nil if c.indent < @shop_indent
+        indent = @list.indent_at(i)
+        code = @list.code_at(i)
+        return i + 1 if indent == @shop_indent && code == want
+        return i if indent == @shop_indent && code == Cmd::SHOP_END
+        return nil if indent < @shop_indent
         i += 1
       end
       nil
@@ -1191,10 +1240,11 @@ module Game
       want = BATTLE_HANDLERS[result]
       i = @index
       while i < @list.size
-        c = @list[i]
-        return i + 1 if c.indent == @battle_indent && c.code == want
-        return i if c.indent == @battle_indent && c.code == Cmd::END_BATTLE
-        return nil if c.indent < @battle_indent
+        indent = @list.indent_at(i)
+        code = @list.code_at(i)
+        return i + 1 if indent == @battle_indent && code == want
+        return i if indent == @battle_indent && code == Cmd::END_BATTLE
+        return nil if indent < @battle_indent
         i += 1
       end
       nil
@@ -1431,12 +1481,14 @@ module Game
     end
 
     # Push the running list (with +frame_event_id+ as its frame's identity) and continue at the top of +cmds+.
-    # The Array check sits here, outside #do_call_common_event's `rescue`, so bc2cpp proves @list an Array from it.
+    # The type check sits here, outside #do_call_common_event's `rescue`.
     def enter_called_list(cmds, frame_event_id)
-      raise TypeError, "called command list is #{cmds.class}, not Array" unless cmds.is_a?(Array)
+      unless cmds.is_a?(Array) || cmds.is_a?(LCF::EventList)
+        raise TypeError, "called command list is #{cmds.class}, not an LCF::EventList or Array"
+      end
 
       @call_stack.push [@list, @index, frame_event_id]
-      @list = cmds
+      @list = LCF::EventList.of(cmds)
       @index = 0
     end
 
@@ -1504,8 +1556,7 @@ module Game
 
     def skip_to(codes, indent)
       while @index < @list.size
-        c = @list[@index]
-        break if c.indent == indent && codes.include?(c.code)
+        break if @list.indent_at(@index) == indent && codes.include?(@list.code_at(@index))
         @index += 1
       end
     end
@@ -1518,11 +1569,13 @@ module Game
     # Jump to the (first) label command with the given id.
     def do_jump_label(cmd)
       target = cmd.param(0)
-      @list.each_with_index do |c, j|
-        if c.code == Cmd::LABEL && c.param(0) == target
+      j = 0
+      while j < @list.size
+        if @list.code_at(j) == Cmd::LABEL && @list.command(j).param(0) == target
           @index = j
           return
         end
+        j += 1
       end
     end
 
@@ -1530,8 +1583,7 @@ module Game
     def do_end_loop(cmd)
       j = @index - 2 # scan back from before this End Loop
       while j >= 0
-        c = @list[j]
-        if c.indent == cmd.indent && c.code == Cmd::LOOP
+        if @list.indent_at(j) == cmd.indent && @list.code_at(j) == Cmd::LOOP
           @index = j + 1
           return
         end
@@ -1555,7 +1607,7 @@ module Game
     def do_break_loop(_cmd)
       j = @index
       while j < @list.size
-        if @list[j].code == Cmd::END_LOOP
+        if @list.code_at(j) == Cmd::END_LOOP
           @index = j + 1
           return
         end
@@ -1567,8 +1619,8 @@ module Game
 
     def do_show_message(cmd)
       lines = [cmd.string]
-      while @index < @list.size && @list[@index].code == Cmd::MESSAGE_2
-        lines.push @list[@index].string
+      while @index < @list.size && @list.code_at(@index) == Cmd::MESSAGE_2
+        lines.push @list.command(@index).string
         @index += 1
       end
       @message_lines = lines
@@ -1578,7 +1630,7 @@ module Game
       # appear below them, instead of the window closing and a new one
       # opening. Peek at the next command now, before it runs, so the scene
       # knows at reveal-completion time whether to keep the window.
-      next_cmd = @list[@index]
+      next_cmd = @list.command(@index)
       @message_followup =
         if next_cmd && next_cmd.indent == cmd.indent && next_cmd.code == Cmd::SHOW_CHOICES
           :choice
@@ -1645,11 +1697,12 @@ module Game
       labels = []
       i = @index
       while i < @list.size
-        c = @list[i]
-        break if c.indent == cmd.indent && c.code == Cmd::CHOICE_END
-        if c.indent == cmd.indent && c.code == Cmd::CHOICE_OPTION &&
-           c.param(0) < MAX_CHOICES
-          labels[c.param(0)] = c.string
+        same_indent = @list.indent_at(i) == cmd.indent
+        code = @list.code_at(i)
+        break if same_indent && code == Cmd::CHOICE_END
+        if same_indent && code == Cmd::CHOICE_OPTION
+          c = @list.command(i)
+          labels[c.param(0)] = c.string if c.param(0) < MAX_CHOICES
         end
         i += 1
       end
@@ -1664,9 +1717,10 @@ module Game
     def find_choice_option(index)
       i = @index
       while i < @list.size
-        c = @list[i]
-        return i + 1 if c.indent == @choice_indent && c.code == Cmd::CHOICE_OPTION && c.param(0) == index
-        return i if c.indent == @choice_indent && c.code == Cmd::CHOICE_END
+        same_indent = @list.indent_at(i) == @choice_indent
+        code = @list.code_at(i)
+        return i + 1 if same_indent && code == Cmd::CHOICE_OPTION && @list.command(i).param(0) == index
+        return i if same_indent && code == Cmd::CHOICE_END
         i += 1
       end
       nil
@@ -1734,7 +1788,7 @@ module Game
       # check the block, so the reset still happens on every retry.
       variables[var_id] = 0 if wait && var_id && var_id > 0
       return if block_pending_key_input_command(wait)
-      size = cmd.parameters.size
+      size = cmd.param_count
       accepted = KeyInputAccepted.new
       accepted.decision = cmd.param(3) != 0
       accepted.cancel = cmd.param(4) != 0
@@ -1819,7 +1873,7 @@ module Game
       @inn_indent = cmd.indent
       # Handler branches, when present, open with an INN_STAY marker immediately
       # after the command (as a Show Choices block opens with CHOICE_OPTION).
-      nxt = @list[@index]
+      nxt = @list.command(@index)
       @inn_has_handlers =
         !nxt.nil? && nxt.code == Cmd::INN_STAY && nxt.indent == cmd.indent
       req = InnRequest.new
@@ -1843,7 +1897,7 @@ module Game
     def do_open_shop(cmd)
       mode = cmd.param(0)
       @shop_indent = cmd.indent
-      nxt = @list[@index]
+      nxt = @list.command(@index)
       @shop_has_handlers =
         !nxt.nil? && nxt.code == Cmd::SHOP_TRANSACTION && nxt.indent == cmd.indent
       req = ShopRequest.new
@@ -1889,7 +1943,7 @@ module Game
       troop_id = cmd.param(0) == 0 ? cmd.param(1) : variables[cmd.param(1)]
       @battle_indent = cmd.indent
       @battle_escape_aborts = escape_mode == 1
-      nxt = @list[@index]
+      nxt = @list.command(@index)
       @battle_has_handlers =
         !nxt.nil? && nxt.code == Cmd::VICTORY_HANDLER && nxt.indent == cmd.indent
       return skip_invalid_troop(troop_id) unless party.db_enemy_group(troop_id)
@@ -2004,9 +2058,9 @@ module Game
       cmds = []
       event_id = party.death_handler_event
       ev_cmds = event_id > 0 ? common_event_commands(event_id) : nil
-      cmds.concat(ev_cmds) if ev_cmds
+      cmds.concat(ev_cmds.to_a) if ev_cmds
       tp = party.death_handler_teleport
-      cmds << LCF::EventCommand.new(Cmd::TELEPORT, 0, '', tp) if tp
+      cmds << LCF::EventCommand.build(Cmd::TELEPORT, 0, '', tp) if tp
       return if cmds.empty?
       start(cmds)
     end
@@ -2014,45 +2068,39 @@ module Game
 
     # -- state commands -------------------------------------------------------
 
-    # Returns a Range rather than the [a, b] pair the name might suggest: both
-    # callers immediately turn a/b right back into (a..b) to iterate it, so
-    # building the Range once here and handing it straight to them skips both
-    # that redundant reconstruction and the throwaway 2-element Array a plain
-    # `a, b = range(cmd)` destructure would otherwise cost on every single
-    # Control Switches/Variables command -- confirmed the dominant single
-    # source of interpreter-side per-command Array churn by a section-level
-    # RGSS::Profiler.stats[:object_types] pass. #begin/#end on the result give
-    # back the same two scalars for a caller that still needs them separately
-    # (#do_control_vars, for its own `a < b` check and the range-variable
-    # split).
-    def range(cmd)
-      mode = cmd.param(0)
-      a = cmd.param(1)
-      b = mode == 0 ? a : cmd.param(2)
-      if mode == 2 # indirect: id held in a variable
+    # The first and last id a Control Switches/Variables command targets, as two
+    # scalars so a single-id command (nearly all of them) builds no Range or
+    # Array. A mode-2 (indirect) id resolving to <= 0 is the empty range 1..0:
+    # RPG_RT's indirect target addressing is a no-op there, not a write to slot
+    # 0 or a negative one.
+    def range_first(cmd)
+      return cmd.param(1) unless cmd.param(0) == 2
+
+      a = variables[cmd.param(1)]
+      a <= 0 ? 1 : a
+    end
+
+    def range_last(cmd)
+      case cmd.param(0)
+      when 0 then cmd.param(1)
+      when 2
         a = variables[cmd.param(1)]
-        # RPG_RT's indirect *target* addressing (as opposed to an indirect
-        # operand read, which resolves a missing/out-of-range id to 0) is a
-        # no-op when the resolved id is <= 0, rather than writing switch/
-        # variable slot 0 or a negative one. An already-empty range gets the
-        # same "does nothing" result do_control_switches/do_control_vars
-        # already produce for a descending batch range.
-        return 1..0 if a <= 0
-        b = a
+        a <= 0 ? 0 : a
+      else cmd.param(2)
       end
-      a..b
     end
 
     def do_control_switches(cmd)
       op = cmd.param(3) # 0 on, 1 off, 2 toggle
-      r = range(cmd)
+      a = range_first(cmd)
+      b = range_last(cmd)
       # The overwhelmingly common case (a single-switch target, mode 0 or a
       # resolved-to-one-id mode 2) needs no iteration at all -- skip straight
       # to #set_switch instead of paying a block's Proc+env for a one-element
       # Range every single time. A genuine multi-id batch (mode 1) still
       # walks the whole range.
-      return set_switch(r.begin, op) if r.begin == r.end
-      r.each { |id| set_switch(id, op) }
+      return set_switch(a, op) if a == b
+      (a..b).each { |id| set_switch(id, op) }
     end
 
     def set_switch(id, op)
@@ -2064,9 +2112,8 @@ module Game
     end
 
     def do_control_vars(cmd)
-      r = range(cmd)
-      a = r.begin
-      b = r.end
+      a = range_first(cmd)
+      b = range_last(cmd)
       op = cmd.param(3)  # 0 =, 1 +, 2 -, 3 *, 4 /, 5 %
       # A random operand (type 3) rolls independently for each variable in the
       # range, matching RPG_RT -- a batch "Var[1..5] = random 1~6" is five
@@ -2096,7 +2143,7 @@ module Game
       # multi-id batch still walks the whole range.
       return variables[a] = apply(op, variables[a], operand_value(cmd)) if a == b
       val = operand_value(cmd) unless live
-      r.each { |id| variables[id] = apply(op, variables[id], live ? operand_value(cmd) : val) }
+      (a..b).each { |id| variables[id] = apply(op, variables[id], live ? operand_value(cmd) : val) }
     end
 
     # A batch (range) Control Variables write whose operand is itself a plain
@@ -2376,46 +2423,10 @@ module Game
       end
     end
 
+    # op 0 =, 1 +, 2 -, 3 *, 4 /, 5 %, computed natively (Game.var_op, src/rgss_ext.cxx) in 64 bits: two variables
+    # multiply past 32 bits, and the Variables clamp then needs the exact sign and magnitude.
     def apply(op, cur, val)
-      case op
-      when 0 then val
-      when 1 then cur + val
-      when 2 then cur - val
-      when 3 then cur * val
-      when 4 then val == 0 ? cur : trunc_div(cur, val)
-      when 5 then val == 0 ? 0 : trunc_mod(cur, val)
-      else cur
-      end
-    end
-
-    # Control Variables' divide/modulo operands (op 4/5 above) need C++'s
-    # truncate-toward-zero division, not mruby's native `/`/`%`, which floor
-    # toward negative infinity -- the two only agree when both operands share
-    # a sign (RPG_RT itself is a C++ binary, so this follows from the
-    # language's own integer-division semantics: e.g. -7 / 2 truncates to -3
-    # in C++ but mruby's `-7 / 2` floors to -4; -7 % 2 is -1 in C++, taking
-    # the dividend's sign, but 1 in mruby, taking the divisor's). The specific
-    # divide-by-zero-leaves-unchanged / modulo-by-zero-zeroes asymmetry is
-    # ported from a reference implementation, not independently confirmed
-    # against genuine RPG_RT under wine: that implementation's divide
-    # leaves the value unchanged on a zero divisor; its modulo differs from
-    # that -- zeroing the result instead -- so a modulo by zero zeroes the
-    # variable instead.
-
-    def trunc_div(n, d)
-      q = n.abs / d.abs
-      (n < 0) == (d < 0) ? q : -q
-    end
-    # `d` filled in to match #trunc_div right above, which already carries
-    # the complete `(fixnum, fixnum)` pair: both are called from exactly one
-    # place, #apply's own `trunc_div(cur, val)` / `trunc_mod(cur, val)` arms,
-    # and #apply's own annotation already certifies `cur` and `val` as
-    # Fixnum. The missing second token here was an oversight, not a real
-    # difference between the two siblings.
-
-
-    def trunc_mod(n, d)
-      n - d * trunc_div(n, d)
+      Game.var_op(op, cur, val)
     end
 
     # Timer: op 0 set (seconds), 1 start, 2 stop. Start carries the RPG2000
@@ -3390,7 +3401,7 @@ module Game
     # parameter. Raised through the same request/wait the map command uses,
     # so the scene drives one animation player for both.
     def do_show_battle_animation_b(cmd)
-      allies = @state.party.rpg2003? && cmd.parameters.size > 3 && cmd.param(3) != 0
+      allies = @state.party.rpg2003? && cmd.param_count > 3 && cmd.param(3) != 0
       @battle_animation = { animation: cmd.param(0), target: cmd.param(1),
                             wait: cmd.param(2) != 0, battle: true, allies: allies }
       return unless cmd.param(2) != 0
@@ -3770,7 +3781,7 @@ module Game
     # touched only this one command's own parameter list.
     def do_teleport(cmd)
       return if block_pending_teleport_command
-      dir = @state.party.rpg2003? && cmd.parameters.size > 3 ? teleport_facing(cmd.param(3)) : 0
+      dir = @state.party.rpg2003? && cmd.param_count > 3 ? teleport_facing(cmd.param(3)) : 0
       @teleport = [cmd.param(0), cmd.param(1), cmd.param(2), dir]
       @wait_kind = :teleport
       @waiting = true
@@ -3835,7 +3846,7 @@ module Game
         x = variables[x]
         y = variables[y]
       end
-      dir = (!variable_mode && @state.party.rpg2003? && cmd.parameters.size > 4) ? teleport_facing(cmd.param(4)) : 0
+      dir = (!variable_mode && @state.party.rpg2003? && cmd.param_count > 4) ? teleport_facing(cmd.param(4)) : 0
       @location_requests.push({ op: :set, target: cmd.param(0), x: x, y: y, dir: dir })
     end
 
@@ -3960,7 +3971,7 @@ module Game
     # the Decision key (the Maniac Patch's own extra wait_type/mode encoding is a
     # separate, unimplemented feature, out of scope here).
     def do_wait(cmd)
-      if @state.party.rpg2003? && cmd.parameters.size > 1 && cmd.param(1) != 0
+      if @state.party.rpg2003? && cmd.param_count > 1 && cmd.param(1) != 0
         @wait_kind = :wait_key_enter
       else
         @wait_frames = cmd.param(0) # tenths of a second in RPG2000
@@ -4265,7 +4276,7 @@ module Game
     # `* 8`), so the raw command params are scaled here to match.
     FLASH_SCALE = 8
     def do_flash_screen(cmd)
-      mode = @state.party.rpg2003? && cmd.parameters.size > 6 ? cmd.param(6) : 0
+      mode = @state.party.rpg2003? && cmd.param_count > 6 ? cmd.param(6) : 0
       case mode
       when 1
         frames = cmd.param(4) * FRAMES_PER_TENTH
@@ -4345,7 +4356,7 @@ module Game
     # predict the identical null result actually observed here. Left open,
     # honestly, rather than overclaimed.
     def do_shake_screen(cmd)
-      mode = @state.party.rpg2003? && cmd.parameters.size > 4 ? cmd.param(4) : 0
+      mode = @state.party.rpg2003? && cmd.param_count > 4 ? cmd.param(4) : 0
       case mode
       when 1
         @state.screen.shake_begin(cmd.param(0), cmd.param(1))
@@ -4924,10 +4935,10 @@ module Game
         # fadein reads (do_change_system_bgm above) and Fade Out BGM's own
         # single parameter already is (see do_fadeout_bgm's own citation);
         # liblcf's schema gives it a plain :int type with no separate scale.
-        fade_in = cmd.parameters.size > 0 ? cmd.param(0) : 0
-        volume = cmd.parameters.size > 1 ? cmd.param(1) : 100
-        pitch = cmd.parameters.size > 2 ? cmd.param(2) : 100
-        balance = cmd.parameters.size > 3 ? cmd.param(3) : 50
+        fade_in = cmd.param_count > 0 ? cmd.param(0) : 0
+        volume = cmd.param_count > 1 ? cmd.param(1) : 100
+        pitch = cmd.param_count > 2 ? cmd.param(2) : 100
+        balance = cmd.param_count > 3 ? cmd.param(3) : 50
         # BGM has a single channel, and this build special-cases re-triggering
         # Play BGM with the file that's already current: it does NOT break and
         # restart the track from the top the way any other Play BGM does --
@@ -4988,9 +4999,9 @@ module Game
         # native `pan` addition (see rgss_audio.hxx's own doc comment on the
         # backend's se_play, and RGSS::Audio.bgm_pan's identical balance
         # scale for BGM).
-        volume = cmd.parameters.size > 0 ? cmd.param(0) : 100
-        pitch = cmd.parameters.size > 1 ? cmd.param(1) : 100
-        balance = cmd.parameters.size > 2 ? cmd.param(2) : 50
+        volume = cmd.param_count > 0 ? cmd.param(0) : 100
+        pitch = cmd.param_count > 1 ? cmd.param(1) : 100
+        balance = cmd.param_count > 2 ? cmd.param(2) : 50
         RGSS::Audio.se_play(name, volume, pitch, balance)
       end
     rescue StandardError => e

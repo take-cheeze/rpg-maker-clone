@@ -87,7 +87,7 @@ reading `map.bin` all now happen in a small fraction of a second of virtual
 time, at a normal wall-clock cost.
 
 **What's still genuinely missing, not a bug:** a DMA controller model.
-Both `wio`'s LVGL flush path and `wio_walk`'s `pushImage()` (for tiles, not
+Both `wio`'s display flush path and `wio_walk`'s `pushImage()` (for tiles, not
 the scalar `fillScreen`/`fillCircle` calls) go through `SPIClass::transfer`'s
 DMA-driven bulk mode (`Adafruit_ZeroDMA`), which spins forever waiting on a
 "job done" flag no DMA controller model ever sets. This is new scope,
@@ -265,3 +265,70 @@ obvious and cost real iteration time to find:
   channel's poll only ever re-reads its own single address in a tight loop
   (write `CHEN`, re-read the same offset), so there is no cross-register
   correlation to break.
+
+## Playing a game: `wio_renode_game`
+
+`scripts/wio/renode_game.bash ELF GAME_DIR` packs the game into an image that
+`game_rom.repl` maps in the QSPI flash window (16 MB from 0x04000000, the
+image after the firmware's own code image there, and 16 more after it), boots
+the `wio_renode_game` firmware on the 192 KB board (`--board big` with the
+`wio_renode_game_big` ELF: 16 MB) and plays the frames `--config` asks for
+(`app/wio/src/wio_renode_game_main.cxx` lists the keys). It prints the game's
+stderr and one `P <phase>` line per phase (heap extent, bytes in use, stack
+depth, and a live-object census), and exits non-zero unless the run finished
+and every `--expect` regex matched. The firmware has no LCD output (no DMA
+model) and no audio.
+
+The image carries palette graphics already decoded (`game_rom.rb --bitmaps`,
+`--no-bitmaps`), which the firmware reads in place from the window instead of
+the heap, as a card game's pack is. They take about seven times their PNG's
+room: by default System and Title, then ChipSet, FaceSet, CharSet and the
+other folders, as many as the 32 MB holds; the rest load from their files.
+The 192 KB heap cannot decode a chipset itself, so a game whose map images do
+not fit decoded stops there.
+
+`--sd pack` (or `nopack`) puts the game on an SD card image's `/rpg2k` instead, with (or without) its
+`wio_bitmaps.bin`; the image then carries the run's `--config` and the font only. `SPI.SAMD51_QSPI`
+(`peripherals/SPI/SAMD51_QSPI.cs`) models the QSPI controller and the flash's erase/program commands with their typical
+busy times, so the image cache's writes run as on the board; `--qspi-out FILE` saves the flash when the run ends and
+`--qspi-in FILE` boots from it again. The SD card needs a Renode built by `scripts/wio/renode_build.bash` (the ACMD42
+patch). CI's `wio-renode` job runs these on `scripts/gen/wio-sd-game.rb`'s synthetic game: a first boot that copies its
+two images into the cache, a `--qspi-in` reboot that must erase nothing, and `nopack`; the end-of-run `[Wio] image
+cache: N hits, M misses ...` line has the counts.
+
+```sh
+pio run -e wio_renode_game
+scripts/wio/renode_game.bash .pio/build/wio_renode_game/firmware.elf \
+  data/Nepheshel206beta/Nepheshel206Rbeta \
+  --font build-wio/wio/mrbgems/mruby-rgss/gothic.bin \
+  --config 'frames=300;every=50' --expect 'RPG2k-MAP'
+```
+
+### The real firmware: `renode_play.bash`
+
+`scripts/wio/renode_play.bash ELF CARD --game GAME_DIR` boots the `wio` game firmware itself on the 192 KB board with
+the game on a card image, presses its buttons (`--step 'TEXT>KEYS'`: wait for TEXT in the serial log, then tap the
+keys) and prints the serial log, which a hook on its `wio_log_write` collects. A hook also does the LCD's SPI buffer
+transfers, which wait for a DMA controller the platform does not model, so `--png FILE` saves what the panel shows.
+The card image is written in place: a second run on it sees the first one's files.
+
+```sh
+scripts/wio/renode_play.bash .pio/build/wio/firmware.elf /tmp/card.img --game data/Nepheshel206beta/Nepheshel206Rbeta \
+  --step 'Scene::Title>a' --step 'Scene::Map>' --png /tmp/map.png
+```
+
+### Frame hashes: `--framehash FILE`
+
+With `--framehash FILE` the display refreshes on every `Graphics.update` and the run writes one `FH <frame> <hash>`
+line per frame to FILE: the FNV-1a hash of the 320x240 RGB565 picture, kept in a Renode-only window
+(`framehash.repl`). `ruby scripts/compare/framehash.rb A B` fails unless two runs drew the same frames; it also takes
+two directories of host logs printed with `BC2CPP_HOST_FRAMEHASH=1`. Compare Renode with Renode and host with host.
+
+### Heap snapshots: `--heapwalk DIR`
+
+The `wio_renode_game_heapwalk` (192 KB) and `wio_renode_game_heapwalk_big` (16 MB) ELFs record the allocating stack
+of every live heap block. With `--heapwalk DIR` the run saves a heap snapshot at each `P` line (after its full GC)
+and at each scene's peak (pre-GC, within 2 KB). `scripts/wio/heapwalk_report.rb ELF DIR` breaks each snapshot
+down: GC pages by type, blocks by owning object class, unowned blocks by allocating function, and a per-snapshot
+summary (`--largest N` prints the biggest blocks' stacks; `--strings` adds a census of the live Strings by kind,
+holder, buffer site and duplicate bytes). Stacks are found by scanning for return addresses, so a frame can be stale.

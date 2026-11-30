@@ -54,9 +54,11 @@ end
 ROOT = File.expand_path('../..', __dir__)
 lcf_lib = File.join(ROOT, 'mruby-lcf', 'mrblib')
 %w[lcf.rb schema.rb lcf_file.rb save_typed.rb save_typed_accessors.rb].each { |f| load File.join(lcf_lib, f) }
+require_relative '../lcf/native_stand_ins'
 lib = File.join(ROOT, 'mruby-rpg2k', 'mrblib')
 %w[game.rb game/battle.rb game/battle_support.rb game/legacy_lsd.rb game/lsd_io.rb
    interpreter.rb main.rb].each { |f| load File.join(lib, f) }
+   require_relative 'native_stand_ins'
 
 # -- a fake database (the shape scripts/rpg2k/lsd_authoritative_check.rb uses) ---------
 
@@ -229,7 +231,7 @@ def sample_value(field, depth = 0)
   when :int16_array then [1, -2, 300]
   when :int32_array then [1, -2, 70_000]
   when :event
-    [LCF::EventCommand.new(10110, 0, 'hi', [0, 1, 2]), LCF::EventCommand.new(0, 0, '', [])]
+    [LCF::EventCommand.build(10110, 0, 'hi', [0, 1, 2]), LCF::EventCommand.build(0, 0, '', [])]
   when :move_commands
     [{ command_id: 1 }, { command_id: 32, parameter_a: 3 },
      { command_id: 34, parameter_string: 'x', parameter_a: 1 }]

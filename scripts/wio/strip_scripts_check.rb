@@ -1,50 +1,35 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
-# Runs the wio-only mrblib rewrites (strip_wio_rgss_probes.rb,
-# strip_wio_inline_helpers.rb, strip_wio_clock.rb, then
-# strip_wio_debug_output.rb) over every mrblib file, chained in the order
-# build_config.rb's wio_strip_* filters apply them. Each script raises when a
-# pattern no longer matches its source, but only a MRUBY_TARGET=wio build ran
-# them, and no CI job builds wio, so a source edit could break every wio build
-# unnoticed. Each rewritten file must also still parse, and no wio file may
-# still call a stripped RGSS probe.
+# Runs every WIO_WORLD_STRIP pass (scripts/wio/world_strip.rb), in its chain order, over every engine mrblib file,
+# whether or not the build enables it: each script raises when a pattern no longer matches its source, and only a wio
+# build runs them otherwise. Each rewritten file must also still parse, and the wio world stripped by each pass that
+# deletes methods must not reference one (DELETED_REFS, deleted_refs.rb).
 
 require 'prism'
+require 'set'
 require 'tmpdir'
 require 'open3'
 require 'rbconfig'
 require 'fileutils'
-require_relative 'strip_rgss_probes'
+require_relative 'world_strip'
+require File.join(WioWorldStrip::ROOT, 'tools/bc2cpp/compiled_gems')
 
-ROOT = File.expand_path('../..', __dir__)
-INLINE = File.join(ROOT, 'scripts/wio/strip_inline_helpers.rb')
-DEBUG = File.join(ROOT, 'scripts/wio/strip_debug_output.rb')
-PROBES = File.join(ROOT, 'scripts/wio/strip_rgss_probes.rb')
-CLOCK = File.join(ROOT, 'scripts/wio/strip_clock.rb')
-# Mirrors the mrbgem.rake calls: only mruby-rpg2k gets wio_strip_inline_helpers,
-# and only mruby-rgss's mrblib/lib.rb gets wio_strip_rgss_probes. A step is a
-# script, or [script, the one gem-relative file it applies to].
-CHAINS = {
-  'mruby-rpg2k' => [INLINE, CLOCK, DEBUG],
-  'mruby-lcf' => [CLOCK, DEBUG],
-  'mruby-rgss' => [[PROBES, 'mrblib/lib.rb'], CLOCK, DEBUG]
-}.freeze
+ROOT = WioWorldStrip::ROOT
+GEMS = WioWorldStrip::PASSES.values.flat_map { |_, gems, _| gems }.uniq
 
 failures = []
 files = 0
-outputs = []
+deleting = Set.new
 Dir.mktmpdir do |tmp|
-  CHAINS.each do |gem, steps|
+  GEMS.each do |gem|
     Dir[File.join(ROOT, gem, 'mrblib', '**', '*.rb')].sort.each do |src|
       files += 1
       rel = src.delete_prefix("#{ROOT}/")
       input = src
-      steps.each_with_index do |step, i|
-        script, only = step
-        next if only && rel != "#{gem}/#{only}"
-
+      WioWorldStrip.steps(rel, WioWorldStrip::PASSES.keys).each_with_index do |script, i|
         out = File.join(tmp, "#{i}", rel)
+        pass = WioWorldStrip::PASSES.find { |_, (name, *)| name == File.basename(script) }.first
         FileUtils.mkdir_p(File.dirname(out))
         _o, err, status = Open3.capture3(RbConfig.ruby, script, input, out)
         unless status.success?
@@ -56,49 +41,68 @@ Dir.mktmpdir do |tmp|
           failures << "#{rel}: #{File.basename(script)} output does not parse: #{errors.first.message}"
           break
         end
+        deleting << pass unless (WioWorldStrip.defs([input]) - WioWorldStrip.defs([out])).empty?
         input = out
       end
-      outputs << [rel, input]
     end
   end
 
-  outputs.each do |rel, path|
-    WioRgssProbes.calls_to(Prism.parse_file(path).value, WioRgssProbes::NAMES).each do |call|
-      failures << "#{rel}:#{call.location.start_line}: calls `#{call.name}`, which the wio build strips"
+  # Each deleting pass alone: the other passes only remove code, so a pass's own output holds the most references to
+  # what it deletes. The world is wio's, with every core gem bc2cpp can compile.
+  world = closed_world_mrblib_srcs(ROOT, core_gems: BC2CPP_CORE_MRBLIB_GEMS + BC2CPP_EXTERNAL_MRBLIB_GEMS,
+                                         tts: RgssTtsConfig.backend_possible?('wio'),
+                                         debug_tools: bc2cpp_debug_tools_kept?('wio'))
+  waived = Set.new
+  deleting.each do |pass|
+    mapped = WioWorldStrip.map(world, File.join(tmp, "world-#{pass}"), [pass])
+    refs, used = WioDeletedRefs.find(world.zip(mapped), WioWorldStrip.defs(world) - WioWorldStrip.defs(mapped),
+                                     root: ROOT)
+    failures.concat(refs.map { |r| "#{r} (#{pass} pass)" })
+    waived.merge(used)
+  end
+  WioDeletedRefs::RECEIVER_WAIVERS.each do |name, recvs|
+    recvs.each_key do |recv|
+      failures << "deleted_refs.rb: RECEIVER_WAIVERS #{name} / #{recv} matches no reference" unless waived.include?([name, recv])
     end
   end
 end
 
-# Last in the chain, strip_wio_unreachable_methods.rb over the
-# rbfiles each wio mrbgem.rake keeps: the analysis must accept the sources
-# (no unreviewed computed send) and every strip must apply and parse.
-require_relative 'unreachable_methods'
-unreachable = 0
-missing = []
-Dir.mktmpdir do |tmp|
-  world = WioUnreachable.checked_in_world(tmp, chain: ->(gem) { CHAINS.fetch(gem) })
-  ruby, native = WioUnreachable.outside_srcs(WioUnreachable.checked_in_gem_dirs(missing: missing))
-  res = WioUnreachable.analyze(world: world, ruby: ruby, native: native)
-  WioUnreachable.check!(res)
-  unreachable = res.dead.size
-  by_owner = WioUnreachable.by_owner(res.dead)
-  world.each do |gem, rbfiles|
-    rbfiles.each do |path, rel|
-      out = strip_defs_from_source(File.read(path, encoding: 'UTF-8'), by_owner, path,
-                                   list_names_by_owner: by_owner, visibility_mids: UNREACHABLE_LIST_MIDS)
-      errors = Prism.parse(out).errors
-      failures << "#{gem}/#{rel}: unreachable-method strip output does not parse: #{errors.first.message}" unless errors.empty?
+# INLINE_AUDIT: strip_inline_helpers.rb copies each deleted method's body into its call site by hand, so check what
+# a copy can get wrong: a parameter of the deleted method left unbound in the copy.
+load File.join(__dir__, 'strip_inline_helpers.rb')
+def bare_names(node, acc = Set.new)
+  return acc unless node.is_a?(Prism::Node)
+
+  acc << node.name.to_s if node.is_a?(Prism::LocalVariableReadNode) ||
+                           (node.is_a?(Prism::CallNode) && node.receiver.nil? && node.variable_call?)
+  node.compact_child_nodes.each { |c| bare_names(c, acc) }
+  acc
+end
+deleted = {}
+REWRITES.each do |rel, rw|
+  lines = File.readlines(File.join(ROOT, rel))
+  rw[:deletions].each do |d|
+    start = lines.index { |l| l.chomp == d[:first] }
+    m = lines[start, d[:expect_lines]].join.match(/def (?:self\.)?([\w?!=]+)(?:\(([^)]*)\))?/)
+    deleted[m[1]] = (m[2] || '').split(',').map { |p| p.strip.sub(/\A[*&]+/, '').sub(/\s*[=:].*\z/m, '') }
+  end
+end
+called = ->(name, text) { text.match?(/(?<![\w@.:])#{Regexp.escape(name)}(?![\w?!])/) }
+REWRITES.each do |rel, rw|
+  (rw[:substitutions] || []).each do |sub|
+    callee = deleted.keys.find { |n| called.call(n, sub[:old]) } or next
+    names = bare_names(Prism.parse(sub[:new]).value)
+    deleted[callee].each do |param|
+      next unless names.include?(param) && !called.call(param, sub[:old])
+
+      failures << "#{rel}: the inlined #{callee} still names its parameter `#{param}`: #{sub[:old].strip}"
     end
   end
-rescue RuntimeError => e
-  failures << "unreachable-method strip: #{e.message}"
 end
-# CI's ruby-checks job has no submodules; fewer outside sources only strip more.
-warn "note: #{missing.join(', ')} not checked out; their sources were not scanned" unless missing.empty?
 
 failures.each { |f| warn "  FAIL #{f}" }
 if failures.empty?
-  puts "wio strip scripts check: PASS (#{files} mrblib files, #{unreachable} unreachable defs stripped)"
+  puts "wio strip scripts check: PASS (#{files} mrblib files)"
 else
   warn "wio strip scripts check: #{failures.size} failure(s)"
   exit 1

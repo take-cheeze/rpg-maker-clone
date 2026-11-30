@@ -1006,7 +1006,7 @@ assert "RGSS::Viewport API surface" do
 end
 
 assert "RGSS::Sprite API surface" do
-  # opacity=/zoom_x=/zoom_y=/angle=/mirror= are native (honoured by the LVGL
+  # opacity=/zoom_x=/zoom_y=/angle=/mirror= are native (honoured by the
   # compositor, src/lib.cxx); the rest are native too. Sprite.new needs a live
   # display, so this only asserts the method surface — the compositing itself is
   # exercised by the game runs.
@@ -1686,6 +1686,7 @@ assert "RGSS::Profiler aggregates frames and sections when enabled" do
     3.times do
       RGSS::Profiler.frame do
         RGSS::Profiler.section("work") { 100.times { |i| i * i } }
+        RGSS::Profiler.section(:"sym.work") { 1 }
       end
     end
 
@@ -1703,6 +1704,8 @@ assert "RGSS::Profiler aggregates frames and sections when enabled" do
     assert_true sections.key?("work"), "expected a 'work' section"
     assert_equal 3, sections["work"][:calls]
     assert_true sections["work"][:avg_ms] >= 0.0
+    # A Symbol name is reported under its String form.
+    assert_equal 3, sections["sym.work"][:calls]
 
     # object_types comes straight off the GC's own per-type counters (see
     # the pinned fork commit (mruby-gc-type-live-counts, docs/patch-fork-tracking.md)), not a sampled/capped subset.
@@ -2173,8 +2176,526 @@ assert "RGSS::Bitmap loads a PNG whose deflate stream trips \"bad dist\"" do
   end
 end
 
+# A 4x2 8-bit palette PNG: palette 0 = (10,20,30), 1 = (200,40,90),
+# 2 = (0,250,120) with tRNS alpha 128; pixels 0,1,2,1 / 2,1,0,0. Decoders keep
+# such images as palette indices until something writes to them.
+PAL_PNG_4X2 = "\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52" \
+              "\x00\x00\x00\x04\x00\x00\x00\x02\x08\x03\x00\x00\x00\x48\x76\x8d" \
+              "\x51\x00\x00\x00\x09\x50\x4c\x54\x45\x0a\x14\x1e\xc8\x28\x5a\x00" \
+              "\xfa\x78\xc1\x6a\x5c\xff\x00\x00\x00\x03\x74\x52\x4e\x53\xff\xff" \
+              "\x80\x3a\x72\x8e\x61\x00\x00\x00\x10\x49\x44\x41\x54\x78\xda\x63" \
+              "\x60\x60\x64\x62\x64\x00\x22\x06\x00\x00\x31\x00\x08\x46\xd1\x5e" \
+              "\x6d\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82"
+
+def pixels_of(b)
+  out = []
+  b.height.times do |y|
+    b.width.times do |x|
+      c = b.get_pixel(x, y)
+      out << [c.red.to_i, c.green.to_i, c.blue.to_i, c.alpha.to_i]
+    end
+  end
+  out
+end
+
+assert "RGSS::Bitmap reads a palette PNG's colours and tRNS" do
+  path = "test-palette.png"
+  File.open(path, "wb") { |io| io.write(PAL_PNG_4X2) }
+  begin
+    expected = [[10, 20, 30, 255], [200, 40, 90, 255], [0, 250, 120, 128],
+                [200, 40, 90, 255], [0, 250, 120, 128], [200, 40, 90, 255],
+                [10, 20, 30, 255], [10, 20, 30, 255]]
+    assert_equal expected, pixels_of(RGSS::Bitmap.new(path))
+    # tRNS names index 0's alpha (255), which wins over the colour key.
+    assert_equal expected, pixels_of(RGSS::Bitmap.new(path, true))
+  ensure
+    File.delete(path) if File.exist?(path)
+  end
+end
+
+# Bitmap#_defer keeps the draws instead of pixels (DEFERRED_BITMAP,
+# mruby-rgss/src/lib.cxx): what they compose to must be what the same draws
+# made at once give, including after their sources change.
+assert "RGSS::Bitmap#_defer composes to the immediate draws" do
+  path = "test-palette-defer.png"
+  File.open(path, "wb") { |io| io.write(PAL_PNG_4X2) }
+  begin
+    pal = RGSS::Bitmap.new(path, true)
+    blank = RGSS::Bitmap.new(3, 3)
+    blank.fill_rect(0, 0, 3, 3, RGSS::Color.new(90, 80, 70, 160))
+    grid_ref = RGSS::Bitmap.new(4, 4)
+    grid_def = RGSS::Bitmap.new(4, 4)
+    grid_def._defer
+    [grid_ref, grid_def].each do |g|
+      g.blt(0, 0, pal, RGSS::Rect.new(0, 0, 4, 2))
+      g.fill_rect(0, 2, 4, 2, RGSS::Color.new(30, 40, 50, 128))
+    end
+    ref = RGSS::Bitmap.new(8, 6)
+    lay = RGSS::Bitmap.new(8, 6)
+    lay._defer
+    [[ref, grid_ref], [lay, grid_def]].each do |b, grid|
+      b.fill_rect(1, 1, 5, 3, RGSS::Color.new(5, 6, 7, 255))
+      b.blt(0, 0, pal, RGSS::Rect.new(0, 0, 4, 2))
+      b.blt(2, 1, pal, RGSS::Rect.new(1, 0, 3, 2), 100)
+      b.blt_quads(1, 2, pal, [[0, 0, 0, 0, 2, 2], [2, 0, 2, 0, 2, 2]])
+      # Full-opacity draws over one another, opaque or not, as a map's
+      # animated tiles are.
+      12.times { |i| b.blt_quads(0, 3, pal, [[0, 0, i % 4, 0, 1, 2]]) }
+      b.blt(-1, 3, blank, RGSS::Rect.new(0, 0, 3, 3))
+      b.copy_blt(5, 0, grid, RGSS::Rect.new(0, 1, 3, 3))
+      b.stretch_blt(RGSS::Rect.new(-2, 1, 9, 7), pal, RGSS::Rect.new(-1, 0, 6, 2), 140)
+      b.stretch_blt(RGSS::Rect.new(4, 2, 5, 3), blank, RGSS::Rect.new(1, -1, 4, 3))
+    end
+    # Sources that change afterwards: the deferred draws keep what they read.
+    blank.fill_rect(0, 0, 3, 3, RGSS::Color.new(1, 2, 3, 255))
+    grid_def.clear
+    grid_ref.clear
+    assert_equal pixels_of(ref), pixels_of(lay)
+
+    # Drawn from while deferred, a bitmap gives its composed pixels.
+    src = RGSS::Bitmap.new(4, 2)
+    src._defer
+    src.blt(0, 0, pal, RGSS::Rect.new(0, 0, 4, 2))
+    out = RGSS::Bitmap.new(4, 2)
+    out.blt(0, 0, src, RGSS::Rect.new(0, 0, 4, 2))
+    assert_equal pixels_of(pal), pixels_of(out)
+    # And _defer(false) keeps what it shows as pixels.
+    src._defer(false)
+    assert_equal pixels_of(pal), pixels_of(src)
+
+    # Read (and so materialized), then wholly painted over, it records again.
+    again = RGSS::Bitmap.new(3, 2)
+    again._defer
+    again.blt(0, 0, pal, RGSS::Rect.new(0, 0, 3, 2))
+    assert_equal pixels_of(pal).values_at(0, 1, 2, 4, 5, 6), pixels_of(again)
+    again.fill_rect(0, 0, 3, 2, RGSS::Color.new(7, 8, 9, 255))
+    again.blt(1, 0, pal, RGSS::Rect.new(0, 0, 1, 1), 128)
+    flat = RGSS::Bitmap.new(3, 2)
+    flat.fill_rect(0, 0, 3, 2, RGSS::Color.new(7, 8, 9, 255))
+    flat.blt(1, 0, pal, RGSS::Rect.new(0, 0, 1, 1), 128)
+    assert_equal pixels_of(flat), pixels_of(again)
+
+    gone = RGSS::Bitmap.new(2, 2)
+    gone._defer
+    gone.fill_rect(0, 0, 2, 2, RGSS::Color.new(9, 9, 9, 255))
+    gone.clear
+    assert_equal [[0, 0, 0, 0]] * 4, pixels_of(gone)
+  ensure
+    File.delete(path) if File.exist?(path)
+  end
+end
+
+# Text runs into a deferred bitmap are kept as their glyph pixels and composed
+# to the bytes draw_text and blend_text give at once, clipped runs included.
+assert "RGSS::Bitmap#_defer composes text runs to the immediate draws" do
+  next true unless RGSS::Bitmap.new(1, 1).respond_to?(:blend_text)
+  swatch = RGSS::Bitmap.new(4, 6)
+  6.times { |y| swatch.fill_rect(0, y, 4, 1, RGSS::Color.new(40 * y, 200 - 30 * y, 90, 255 - 20 * y)) }
+  pal = RGSS::Bitmap.new(4, 4)
+  pal.fill_rect(0, 0, 4, 4, RGSS::Color.new(9, 99, 199, 255))
+  draw = lambda do |b|
+    b.font.color = RGSS::Color.new(250, 20, 30, 255)
+    b.fill_rect(0, 0, 30, 10, RGSS::Color.new(1, 2, 3, 120))
+    b.draw_text(-3, -5, 40, 16, "Hi 12")
+    b.draw_text(0, 10, b.width, 16, "\u3042\uFF71x", 1)
+    b.blend_text(1, 15, b.width, 16, "Wait", swatch, 0, 0, 4, 6, 2)
+    b.blend_text(0, 14, b.width, 16, "Wait", swatch, 0, 0, 4, 6, 2)
+    b.blend_text(30, 27, 40, 16, "edge", swatch, 1, 1, 2, 4)
+    b.blt(5, 12, pal, RGSS::Rect.new(0, 0, 4, 4), 128)
+    b.font.color = RGSS::Color.new(5, 6, 7, 80)
+    b.draw_text(20, 2, 40, 12, "Lo")
+    # Wholly inside a later fill: gone.
+    b.draw_text(0, 30, 20, 12, "zz")
+    b.fill_rect(0, 30, 40, 4, RGSS::Color.new(7, 7, 7, 255))
+  end
+  ref = RGSS::Bitmap.new(44, 34)
+  lay = RGSS::Bitmap.new(44, 34)
+  src = RGSS::Bitmap.new(44, 34)
+  [lay, src].each(&:_defer)
+  [ref, lay, src].each { |b| draw.call(b) }
+  assert_true ref.get_pixel(10, 3).alpha > 0, "nothing drawn"
+  # Drawn from while deferred, then redrawn: the copy keeps what it read.
+  out_ref = RGSS::Bitmap.new(44, 34)
+  out_def = RGSS::Bitmap.new(44, 34)
+  out_def._defer
+  out_ref.blt(2, 1, ref, RGSS::Rect.new(0, 0, 44, 34))
+  out_def.blt(2, 1, src, RGSS::Rect.new(0, 0, 44, 34))
+  src.clear
+  src.draw_text(0, 0, 44, 16, "again")
+  assert_equal pixels_of(ref), pixels_of(lay)
+  assert_equal pixels_of(out_ref), pixels_of(out_def)
+  fresh = RGSS::Bitmap.new(44, 34)
+  fresh.font.color = RGSS::Color.new(5, 6, 7, 80)
+  fresh.draw_text(0, 0, 44, 16, "again")
+  assert_equal pixels_of(fresh), pixels_of(src)
+end
+
+# LAZY_PIXELS (mruby-rgss/src/lib.cxx): a Bitmap.new(w, h) holds no pixels
+# until something draws or reads them, and reads as transparent until then.
+assert "RGSS::Bitmap.new allocates its pixels on first use" do
+  next true unless RGSS::Bitmap.respond_to?(:_pixel_bytes)
+  GC.start if Object.const_defined?(:GC)
+  base = RGSS::Bitmap._pixel_bytes
+  fresh = RGSS::Bitmap.new(6, 4)
+  layer = RGSS::Bitmap.new(6, 4)
+  layer._defer
+  layer.clear
+  fresh.clear
+  assert_equal base, RGSS::Bitmap._pixel_bytes
+  assert_equal [[0, 0, 0, 0]] * 24, pixels_of(fresh)
+  assert_equal base + 6 * 4 * 4, RGSS::Bitmap._pixel_bytes
+
+  # Drawn from or drawn into before anything else, it is a cleared bitmap.
+  lazy = RGSS::Bitmap.new(6, 4)
+  read = RGSS::Bitmap.new(6, 4)
+  read.get_pixel(0, 0)
+  [lazy, read].each do |dst|
+    dst.blt(1, 1, RGSS::Bitmap.new(3, 2), RGSS::Rect.new(0, 0, 3, 2))
+    dst.copy_blt(0, 0, RGSS::Bitmap.new(2, 2), RGSS::Rect.new(0, 0, 2, 2))
+    dst.fill_rect(2, 1, 3, 2, RGSS::Color.new(10, 20, 30, 200))
+    dst.blt_quads(0, 2, RGSS::Bitmap.new(2, 2), [[0, 0, 0, 0, 2, 2]])
+    dst.stretch_blt(RGSS::Rect.new(0, 0, 6, 4), RGSS::Bitmap.new(1, 1), RGSS::Rect.new(0, 0, 1, 1))
+  end
+  assert_equal pixels_of(read), pixels_of(lazy)
+  into = RGSS::Bitmap.new(6, 4)
+  into._defer
+  into.blt(0, 0, RGSS::Bitmap.new(6, 4), RGSS::Rect.new(0, 0, 6, 4))
+  into.fill_rect(1, 1, 2, 2, RGSS::Color.new(1, 2, 3, 255))
+  flat = RGSS::Bitmap.new(6, 4)
+  flat.fill_rect(1, 1, 2, 2, RGSS::Color.new(1, 2, 3, 255))
+  assert_equal pixels_of(flat), pixels_of(into)
+end
+
+# PIXEL_GC (mruby-rgss/src/lib.cxx): the pixels of dropped bitmaps count
+# towards a collection, so making and dropping big bitmaps stays bounded even
+# when too few objects are made for the GC to run on its own.
+assert "RGSS::Bitmap pixels nothing holds are collected by their bytes" do
+  next true unless RGSS::Bitmap.respond_to?(:_pixel_bytes)
+  GC.start if Object.const_defined?(:GC)
+  base = RGSS::Bitmap._pixel_bytes
+  one = 256 * 256 * 4
+  dot = RGSS::Color.new(1, 2, 3, 255)
+  peak = 0
+  64.times do
+    RGSS::Bitmap.new(256, 256).fill_rect(0, 0, 1, 1, dot)
+    grown = RGSS::Bitmap._pixel_bytes - base
+    peak = grown if grown > peak
+  end
+  assert_true peak <= [256 * 1024, base].max + one, "grew #{peak} bytes over #{base}"
+end
+
+assert "RGSS::Bitmap blits from a palette PNG like from a direct-colour one" do
+  path = "test-palette-blt.png"
+  File.open(path, "wb") { |io| io.write(PAL_PNG_4X2) }
+  begin
+    src = RGSS::Bitmap.new(path, true)
+    # The same pixels in a direct-colour bitmap, as a reference.
+    ref = RGSS::Bitmap.new(4, 2)
+    pixels_of(src).each_with_index do |p, i|
+      ref.set_pixel(i % 4, i / 4, RGSS::Color.new(*p))
+    end
+    bg = RGSS::Color.new(50, 60, 70, 200)
+    [[255, :blt], [100, :blt], [255, :copy_blt]].each do |opa, m|
+      a = RGSS::Bitmap.new(6, 4)
+      b = RGSS::Bitmap.new(6, 4)
+      a.fill_rect(0, 0, 6, 4, bg)
+      b.fill_rect(0, 0, 6, 4, bg)
+      if m == :blt
+        a.blt(1, 1, src, RGSS::Rect.new(0, 0, 4, 2), opa)
+        b.blt(1, 1, ref, RGSS::Rect.new(0, 0, 4, 2), opa)
+      else
+        a.copy_blt(1, 1, src, RGSS::Rect.new(0, 0, 4, 2))
+        b.copy_blt(1, 1, ref, RGSS::Rect.new(0, 0, 4, 2))
+      end
+      assert_equal pixels_of(b), pixels_of(a), "#{m} at #{opa}"
+    end
+  ensure
+    File.delete(path) if File.exist?(path)
+  end
+end
+
+assert "RGSS::Bitmap crops and tones a palette PNG like a direct-colour one" do
+  path = "test-palette-tone.png"
+  File.open(path, "wb") { |io| io.write(PAL_PNG_4X2) }
+  begin
+    src = RGSS::Bitmap.new(path, true)
+    ref = RGSS::Bitmap.new(4, 2)
+    pixels_of(src).each_with_index do |p, i|
+      ref.set_pixel(i % 4, i / 4, RGSS::Color.new(*p))
+    end
+    [RGSS::Tone.new(40, -90, 300, 0), RGSS::Tone.new(-20, 10, 0, 200)].each do |tone|
+      crops = [src, ref].map do |s|
+        crop = RGSS::Bitmap.new(3, 2)
+        crop.clear
+        crop.blt(0, 0, s, RGSS::Rect.new(1, 0, 3, 2))
+        out = RGSS::Bitmap.new(3, 2)
+        out.tone_blt(crop, tone)
+        # Toned in place, the crop matches the separate copy.
+        crop.tone_blt(crop, tone)
+        assert_equal pixels_of(out), pixels_of(crop)
+        crop.clear
+        assert_equal [0, 0, 0, 0], pixels_of(crop).first
+        out
+      end
+      assert_equal pixels_of(crops[1]), pixels_of(crops[0])
+    end
+  ensure
+    File.delete(path) if File.exist?(path)
+  end
+end
+
+assert "RGSS::Bitmap#tone_blt of a palette PNG shares its indices (TONE_VIEW)" do
+  path = "test-palette-view.png"
+  File.open(path, "wb") { |io| io.write(PAL_PNG_4X2) }
+  begin
+    src = RGSS::Bitmap.new(path, true)
+    ref = RGSS::Bitmap.new(4, 2)
+    pixels_of(src).each_with_index do |p, i|
+      ref.set_pixel(i % 4, i / 4, RGSS::Color.new(*p))
+    end
+    plain = pixels_of(src)
+    tone = RGSS::Tone.new(40, -90, 300, 0)
+    want = RGSS::Bitmap.new(4, 2)
+    want.tone_blt(ref, tone)
+    view = RGSS::Bitmap.new(4, 2)
+    view.tone_blt(src, tone)
+    assert_equal pixels_of(want), pixels_of(view)
+    # Toned again from the same image, and from the view itself.
+    view.tone_blt(src, tone)
+    assert_equal pixels_of(want), pixels_of(view)
+    again = RGSS::Bitmap.new(4, 2)
+    again.tone_blt(view, RGSS::Tone.new(0, 0, 0, 0))
+    assert_equal pixels_of(want), pixels_of(again)
+    # A canvas drawing from the view, and one drawing from the plain copy, agree.
+    [true, false].each do |defer|
+      a = RGSS::Bitmap.new(6, 3)
+      b = RGSS::Bitmap.new(6, 3)
+      if defer
+        a._defer
+        b._defer
+      end
+      a.blt(1, 1, view, RGSS::Rect.new(0, 0, 4, 2))
+      b.blt(1, 1, want, RGSS::Rect.new(0, 0, 4, 2))
+      a.stretch_blt(RGSS::Rect.new(0, 0, 3, 1), view, RGSS::Rect.new(0, 0, 4, 2))
+      b.stretch_blt(RGSS::Rect.new(0, 0, 3, 1), want, RGSS::Rect.new(0, 0, 4, 2))
+      assert_equal pixels_of(b), pixels_of(a)
+    end
+    # Writing to the view leaves the image alone, and retoning leaves the view's drawn copies alone.
+    sink = RGSS::Bitmap.new(4, 2)
+    sink._defer
+    sink.blt(0, 0, view, RGSS::Rect.new(0, 0, 4, 2))
+    view.tone_blt(src, RGSS::Tone.new(-100, 0, 0, 0))
+    assert_equal pixels_of(want), pixels_of(sink)
+    view.set_pixel(0, 0, RGSS::Color.new(9, 8, 7, 255))
+    assert_equal plain, pixels_of(src)
+    assert_equal [9, 8, 7, 255], pixels_of(view)[0]
+  ensure
+    File.delete(path) if File.exist?(path)
+  end
+end
+
+assert "RGSS::Bitmap#hue_change on a palette PNG matches the per-pixel pass" do
+  path = "test-palette-hue.png"
+  File.open(path, "wb") { |io| io.write(PAL_PNG_4X2) }
+  begin
+    a = RGSS::Bitmap.new(path, true)
+    b = a.clone
+    # A write converts `b` to direct colour without changing any pixel.
+    b.set_pixel(0, 0, b.get_pixel(0, 0))
+    assert_equal pixels_of(a), pixels_of(b)
+    a.hue_change(130)
+    b.hue_change(130)
+    assert_equal pixels_of(b), pixels_of(a)
+    # A write after the palette rotation keeps every other pixel.
+    before = pixels_of(a)
+    a.fill_rect(3, 1, 1, 1, RGSS::Color.new(1, 2, 3, 4))
+    after = pixels_of(a)
+    assert_equal [1, 2, 3, 4], after[7]
+    assert_equal before[0, 7], after[0, 7]
+  ensure
+    File.delete(path) if File.exist?(path)
+  end
+end
+
+assert "RGSS::Bitmap unpacks a 2-bit palette PNG and keys its colour 0" do
+  # 5x1, palette 0..3 = (1,2,3) (4,5,6) (7,8,9) (250,251,252); pixels 3,0,1,2,3.
+  bytes = "\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52" \
+          "\x00\x00\x00\x05\x00\x00\x00\x01\x02\x03\x00\x00\x00\x6b\x90\x8c" \
+          "\x60\x00\x00\x00\x0c\x50\x4c\x54\x45\x01\x02\x03\x04\x05\x06\x07" \
+          "\x08\x09\xfa\xfb\xfc\xc0\xa6\x57\xdd\x00\x00\x00\x0b\x49\x44\x41" \
+          "\x54\x78\xda\x63\x38\x76\x00\x00\x02\x4f\x01\x87\x67\x8d\xa7\x78" \
+          "\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82"
+  path = "test-palette-2bit.png"
+  File.open(path, "wb") { |io| io.write(bytes) }
+  begin
+    b = RGSS::Bitmap.new(path)
+    assert_equal [[250, 251, 252, 255], [1, 2, 3, 255], [4, 5, 6, 255],
+                  [7, 8, 9, 255], [250, 251, 252, 255]], pixels_of(b)
+    # The colour key clears index 0 only.
+    assert_equal [[250, 251, 252, 255], [1, 2, 3, 0], [4, 5, 6, 255]],
+                 pixels_of(RGSS::Bitmap.new(path, true))[0, 3]
+  ensure
+    File.delete(path) if File.exist?(path)
+  end
+end
+
+# A ROM_BITMAP section (mruby-rgss/src/lib.cxx) holding +entries+, each
+# [path, w, h, indices, [palette, keyed palette], [bpp, keyed bpp]] and in
+# path order, as scripts/wio/game_rom.rb lays it out.
+def rom_section(entries)
+  head = 16 + entries.size * 32
+  names = entries.map { |e| "#{e[0]}\0" }
+  blobs = ""
+  at = head + names.join.bytesize
+  place = lambda do |bytes|
+    blobs << ("\0" * ((16 - (at + blobs.bytesize) % 16) % 16))
+    off = at + blobs.bytesize
+    blobs << bytes
+    off
+  end
+  path_at = head
+  table = entries.each_with_index.map do |(_, w, h, idx, pals, bpps), i|
+    row = [path_at, place.call(idx), w, h, place.call(pals[0]), place.call(pals[1]), *bpps].pack("V8")
+    path_at += names[i].bytesize
+    row
+  end
+  "RGSSRB01" + [entries.size, 0].pack("V2") + table.join + names.join + blobs
+end
+
+assert "RGSS::Bitmap reads a ROM bitmap in place, as its file would decode" do
+  # A native-only path: the CRuby shim (scripts/rgss/cruby_compat.rb) has no ROM.
+  next true unless RGSS::Bitmap.respond_to?(:_rom_bitmaps)
+  file = "test-palette-rom.png"
+  File.open(file, "wb") { |io| io.write(PAL_PNG_4X2) }
+  # PAL_PNG_4X2 as its decode keeps it: tRNS gives an alpha channel either way.
+  pal = [30, 20, 10, 255, 90, 40, 200, 255, 120, 250, 0, 128].pack("C*") + ("\0" * (253 * 4))
+  # Keyed, an opaque palette clears index 0; unkeyed it decodes without alpha.
+  plain = [3, 2, 1, 255, 6, 5, 4, 255, 9, 8, 7, 255].pack("C*") + ("\0" * (253 * 4))
+  keyed = plain.dup
+  keyed.setbyte(3, 0)
+  sec = rom_section([["Pics/a.png", 4, 2, [0, 1, 2, 1, 2, 1, 0, 0].pack("C*"), [pal, pal], [4, 4]],
+                     ["Pics/b.png", 3, 1, [2, 0, 1].pack("C*"), [plain, keyed], [3, 4]]])
+  begin
+    assert_false RGSS::Bitmap._rom_bitmaps("RGSSRB01" + [9, 0].pack("V2"), "romroot")
+    assert_true RGSS::Bitmap._rom_bitmaps(sec, "romroot")
+    ref = RGSS::Bitmap.new(file, true)
+    rom = RGSS::Bitmap.new("romroot/Pics/a.png", true)
+    assert_equal [4, 2], [rom.width, rom.height]
+    assert_equal pixels_of(ref), pixels_of(rom)
+    assert_equal [[7, 8, 9, 255], [1, 2, 3, 255], [4, 5, 6, 255]],
+                 pixels_of(RGSS::Bitmap.new("romroot/Pics/b.png"))
+    assert_equal [[7, 8, 9, 255], [1, 2, 3, 0], [4, 5, 6, 255]],
+                 pixels_of(RGSS::Bitmap.new("romroot/Pics/b.png", true))
+    # Only under the root: no file and no entry answers here.
+    assert_raise(RuntimeError) { RGSS::Bitmap.new("elsewhere/Pics/a.png") }
+
+    # Drawn from, it gives what the decoded file gives.
+    bg = RGSS::Color.new(50, 60, 70, 200)
+    [[255, :blt], [100, :blt], [255, :copy_blt]].each do |opa, m|
+      a = RGSS::Bitmap.new(6, 4)
+      b = RGSS::Bitmap.new(6, 4)
+      [a, b].each { |d| d.fill_rect(0, 0, 6, 4, bg) }
+      if m == :blt
+        a.blt(1, 1, rom, RGSS::Rect.new(0, 0, 4, 2), opa)
+        b.blt(1, 1, ref, RGSS::Rect.new(0, 0, 4, 2), opa)
+      else
+        a.copy_blt(1, 1, rom, RGSS::Rect.new(0, 0, 4, 2))
+        b.copy_blt(1, 1, ref, RGSS::Rect.new(0, 0, 4, 2))
+      end
+      assert_equal pixels_of(b), pixels_of(a), "#{m} at #{opa}"
+    end
+    lay = RGSS::Bitmap.new(4, 2)
+    lay._defer
+    flat = RGSS::Bitmap.new(4, 2)
+    [[lay, rom], [flat, ref]].each do |d, s|
+      d.blt(0, 0, s, RGSS::Rect.new(0, 0, 4, 2))
+      d.blt_quads(0, 0, s, [[0, 0, 1, 0, 2, 1]])
+    end
+    assert_equal pixels_of(flat), pixels_of(lay)
+
+    # A write copies the pixels out of the ROM first: the next load of the
+    # same entry still has them as they were.
+    w = RGSS::Bitmap.new("romroot/Pics/a.png", true)
+    w.fill_rect(3, 1, 1, 1, RGSS::Color.new(1, 2, 3, 4))
+    assert_equal [1, 2, 3, 4], pixels_of(w)[7]
+    assert_equal pixels_of(ref)[0, 7], pixels_of(w)[0, 7]
+    assert_equal pixels_of(ref), pixels_of(RGSS::Bitmap.new("romroot/Pics/a.png", true))
+
+    # A clone shares the ROM pixels; recolouring or writing it leaves the
+    # original as it was.
+    c = rom.clone
+    assert_equal pixels_of(ref), pixels_of(c)
+    c.hue_change(130)
+    ref.hue_change(130)
+    assert_equal pixels_of(ref), pixels_of(c)
+    assert_equal pixels_of(RGSS::Bitmap.new(file, true)), pixels_of(rom)
+    c.set_pixel(0, 0, RGSS::Color.new(9, 9, 9, 9))
+    assert_equal pixels_of(RGSS::Bitmap.new(file, true)), pixels_of(rom)
+    rom.dispose
+    assert_true rom.disposed?
+    assert_equal pixels_of(ref)[1, 7], pixels_of(c)[1, 7]
+
+    assert_true RGSS::Bitmap._rom_bitmaps(nil, "")
+    assert_raise(RuntimeError) { RGSS::Bitmap.new("romroot/Pics/a.png") }
+  ensure
+    RGSS::Bitmap._rom_bitmaps(nil, "")
+    File.delete(file) if File.exist?(file)
+  end
+end
+
+assert "RGSS::Bitmap pins a sourced ROM bitmap while it points into it" do
+  next true unless RGSS::Bitmap.respond_to?(:_rom_bitmap_source)
+  file = "test-palette-src.png"
+  File.open(file, "wb") { |io| io.write(PAL_PNG_4X2) }
+  pal = [30, 20, 10, 255, 90, 40, 200, 255, 120, 250, 0, 128].pack("C*") + ("\0" * (253 * 4))
+  idx = [0, 1, 2, 1, 2, 1, 0, 0].pack("C*")
+  sec = rom_section([["Pics/a.png", 4, 2, idx, [pal, pal], [4, 4]],
+                     ["Pics/b.png", 4, 2, idx.reverse, [pal, pal], [4, 4]],
+                     ["Pics/c.png", 4, 2, idx, [pal, pal], [4, 4]]])
+  gc = -> { GC.start if Object.const_defined?(:GC) }
+  begin
+    gc.call
+    base = RGSS::Bitmap._rom_bitmap_pins
+    assert_true RGSS::Bitmap._rom_bitmap_source(sec, "srcroot", 2)
+    ref = RGSS::Bitmap.new(file, true)
+    a = RGSS::Bitmap.new("srcroot/Pics/a.png", true)
+    assert_equal pixels_of(ref), pixels_of(a)
+    assert_equal base + 1, RGSS::Bitmap._rom_bitmap_pins
+    c = a.clone
+    assert_equal base + 2, RGSS::Bitmap._rom_bitmap_pins
+    assert_equal pixels_of(ref), pixels_of(c)
+    # A write takes the pixels into the heap and drops the pin.
+    c.set_pixel(0, 0, RGSS::Color.new(9, 9, 9, 9))
+    assert_equal base + 1, RGSS::Bitmap._rom_bitmap_pins
+    b = RGSS::Bitmap.new("srcroot/Pics/b.png", true)
+    assert_equal base + 2, RGSS::Bitmap._rom_bitmap_pins
+    # Two entries pinned of two: the third waits for a collection, which frees
+    # nothing here, so it is decoded from its file -- and there is none.
+    assert_raise(RuntimeError) { RGSS::Bitmap.new("srcroot/Pics/c.png", true) }
+    b.dispose
+    assert_equal base + 1, RGSS::Bitmap._rom_bitmap_pins
+    # An unreferenced bitmap's pin goes with the collection the full source asks for.
+    RGSS::Bitmap.new("srcroot/Pics/b.png", true)
+    assert_equal base + 2, RGSS::Bitmap._rom_bitmap_pins
+    cc = RGSS::Bitmap.new("srcroot/Pics/c.png", true)
+    assert_equal [4, 2], [cc.width, cc.height]
+    assert_equal base + 2, RGSS::Bitmap._rom_bitmap_pins
+    a.dispose
+    cc.dispose
+    assert_equal base, RGSS::Bitmap._rom_bitmap_pins
+
+    # A source that maps nothing leaves the file's own decode.
+    assert_true RGSS::Bitmap._rom_bitmap_source(rom_section([[file, 4, 2, idx, [pal, pal], [4, 4]]]), "", 0)
+    assert_equal pixels_of(ref), pixels_of(RGSS::Bitmap.new(file, true))
+    assert_equal base, RGSS::Bitmap._rom_bitmap_pins
+  ensure
+    RGSS::Bitmap._rom_bitmaps(nil, "")
+    File.delete(file) if File.exist?(file)
+  end
+end
+
 assert "RGSS::Plane API surface" do
-  # Plane is now native: Plane.new builds an lv_canvas the size of the viewport
+  # Plane is now native: Plane.new builds a canvas the size of the viewport
   # and tiles the bitmap into it, so construction needs a live display the
   # headless test binary lacks. Assert only the method surface here (the tiling
   # itself is exercised by the game runs), matching the Viewport/Sprite tests.
@@ -2185,7 +2706,7 @@ assert "RGSS::Plane API surface" do
 end
 
 assert "RGSS::Window API surface" do
-  # Window is now native: Window.new builds an lv_canvas the size of the window
+  # Window is now native: Window.new builds a canvas the size of the window
   # and blits the contents into it, so construction needs a live display the
   # headless test binary lacks. Assert only the method surface here (the
   # compositing itself is exercised by the game runs), matching Sprite/Plane. The
@@ -2698,7 +3219,7 @@ assert "RGSS::Tilemap.vx_table_leg_quads matches the reference sweep" do
 end
 
 assert "RGSS::Tilemap API surface" do
-  # Tilemap is now native: Tilemap.new builds an lv_canvas the size of the
+  # Tilemap is now native: Tilemap.new builds a canvas the size of the
   # viewport and blits the visible tiles into it, so construction needs a live
   # display the headless test binary lacks. Assert only the method surface here
   # (the tile rendering is exercised by the game runs), matching Sprite/Plane.
@@ -2709,7 +3230,7 @@ assert "RGSS::Tilemap API surface" do
 end
 
 # The priority "above" layer (see tilemap_init/lib.cxx) is a second, separate
-# LVGL object holding priority-tile pixels (roofs, tree crowns) so they sort
+# display node holding priority-tile pixels (roofs, tree crowns) so they sort
 # over the character sprites. Its own `z` used to be set once at construction
 # and never touched again -- only `self`'s own `@z` moved when a script
 # assigned `tilemap.z = ...`, so the "above sorts higher than the tilemap"
@@ -2718,7 +3239,7 @@ end
 # right above already had to learn this same "propagate to the above layer"
 # lesson for visibility; z= never did). `Tilemap.allocate` (no live display
 # needed, like the Sprite#width/#height test above -- `z=` never touches the
-# native LVGL pointer, only ivars) with a plain stand-in object standing in
+# native node pointer, only ivars) with a plain stand-in object standing in
 # for the above canvas is enough to prove the offset without a real display.
 assert "RGSS::Tilemap#z= keeps the priority \"above\" layer offset above it" do
   tm = RGSS::Tilemap.allocate

@@ -243,6 +243,33 @@ module RGSS
       ok = false
     end
 
+    # A cropped, mirrored sprite is drawn from its bitmap's rows at draw time
+    # (DRAW_TIME_SPRITE, mruby-rgss/src/lib.cxx), so the screen has to show the
+    # crop flipped: the strip's second and third pixels, swapped.
+    strip = Bitmap.new(4, 1)
+    strip.set_pixel(0, 0, Color.new(255, 0, 0, 255))
+    strip.set_pixel(1, 0, Color.new(0, 255, 0, 255))
+    strip.set_pixel(2, 0, Color.new(0, 0, 255, 255))
+    strip.set_pixel(3, 0, Color.new(255, 255, 255, 255))
+    cell = Sprite.new(viewport)
+    cell.z = 10
+    cell.bitmap = strip
+    cell.src_rect = Rect.new(1, 0, 2, 1)
+    cell.mirror = true
+    Graphics.update
+    shot = Graphics.snap_to_bitmap
+    left = shot.get_pixel(0, 0)
+    right = shot.get_pixel(1, 0)
+    $stderr.puts "[RGSS-PROBE] cell=#{[left.red, left.green, left.blue].inspect}/" \
+                 "#{[right.red, right.green, right.blue].inspect}"
+    unless left.blue > 200 && left.green < 50 && right.green > 200 && right.blue < 50
+      $stderr.puts "[RGSS-PROBE] FAIL a cropped, mirrored sprite drew the wrong pixels"
+      ok = false
+    end
+    shot.dispose
+    cell.dispose
+    strip.dispose
+
     sprite.dispose
     bitmap.dispose
     viewport.dispose
@@ -291,7 +318,7 @@ module RGSS
   # This exists because it silently was not. Every maker gem reopens the shared
   # RGSS namespace and loads after mruby-rgss, so a class one of them defines
   # under RGSS replaces this one for the whole process — which is what RPG2000's
-  # window did, leaving `Window.new` returning an object with no LVGL object
+  # window did, leaving `Window.new` returning an object with no display node
   # behind it and `window_refresh` returning early forever. Nothing in-tree
   # noticed, because nothing in-tree constructs an RGSS::Window: only a real
   # XP/VX game's own scripts do (`Window_Base < Window`), through the script
@@ -834,7 +861,7 @@ module RGSS
   end
 
   # RGSS Plane: a tiling, scrolling full-viewport bitmap (map parallax / fog).
-  # The tiling render is native (src/lib.cxx creates an lv_canvas the size of the
+  # The tiling render is native (src/lib.cxx creates a canvas the size of the
   # viewport and fills it by tiling the bitmap with the ox/oy scroll — see
   # plane_init/plane_retile); `initialize`, `bitmap=`, `ox=`, `oy=`, `opacity=`,
   # `z=`, `visible`/`visible=`, `dispose`/`disposed?` are all native. This
@@ -844,7 +871,7 @@ module RGSS
   class Plane
     attr_reader :bitmap, :ox, :oy, :z, :viewport
     # `opacity=`, `tone=`, `color=`, `blend_type=` and `zoom_x=`/`zoom_y=` are all
-    # native (src/lib.cxx): opacity/blend map onto the plane canvas's LVGL object,
+    # native (src/lib.cxx): opacity/blend map onto the plane canvas's display node,
     # and tone/colour/zoom are baked into the tiled buffer by plane_retile (zoom
     # samples the source at the reciprocal rate). The readers below return the set
     # values; native #initialize does not set these ivars, so they fall back to
@@ -920,7 +947,7 @@ module RGSS
     # tone/colour, scroll origin, mirror, bush depth, blend mode, source rect,
     # flash. `opacity=`, `zoom_x=`, `zoom_y=`, `angle=`, `mirror=`, `tone=`,
     # `color=`, `src_rect=`, `blend_type=`, `bush_depth=` and `flash` are all now
-    # honoured natively (src/lib.cxx sets the sprite canvas's LVGL object opacity /
+    # honoured natively (src/lib.cxx sets the sprite canvas's node opacity /
     # image scale / image rotation / blend mode; mirror, tone, colour, the src_rect
     # crop, the bush-depth bottom fade and the timed flash pulse are baked into a
     # scratch copy the canvas points at, and `update` re-composites so per-frame
@@ -984,7 +1011,7 @@ module RGSS
 
   # RGSS Tilemap: the layered, autotiled map ground Spriteset_Map builds from the
   # tileset, the seven autotiles, and the map's data/priority Tables. Now native
-  # (src/lib.cxx): Tilemap.new builds an lv_canvas the size of the viewport and
+  # (src/lib.cxx): Tilemap.new builds a canvas the size of the viewport and
   # tilemap_refresh draws the visible tiles of the three map_data layers scrolled
   # by ox/oy — regular tiles from the tileset and autotiles assembled from their
   # four quads (the seven `autotiles` bitmaps are read by the native renderer).
@@ -1016,7 +1043,7 @@ module RGSS
 
   # RGSS Window: the framed, scrollable box every Window_Base subclass (message,
   # command, menu, shop, battle status) builds on. Now native (src/lib.cxx):
-  # Window.new builds an lv_canvas the size of the window and blits the game's
+  # Window.new builds a canvas the size of the window and blits the game's
   # `contents` Bitmap into the content area (inset 16px, scrolled by ox/oy) at
   # contents_opacity, and — when a `windowskin` is set — draws the stretched
   # background at `back_opacity`, the 9-slice frame at `opacity`, the blinking
@@ -1494,7 +1521,7 @@ module RGSS
       # (each also in its NFD spelling), so the cost is a burst of File.file?
       # syscalls on the game-loop thread rather than anything audio-related.
       def resolve(filename, dirs)
-        RGSS::Profiler.section("audio.resolve") { search_for(filename, dirs) }
+        RGSS::Profiler.section(:"audio.resolve") { search_for(filename, dirs) }
       end
 
       def search_for(filename, dirs)

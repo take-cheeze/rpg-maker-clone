@@ -798,7 +798,7 @@ module Game
 
   class Map
     # Push #set_lower/#set_upper edits back into the LCF chunk data (chunks
-    # 71/72, both a plain :int16_array -- see mruby-lcf/mrblib/schema.rb)
+    # 71/72, both :int16_packed -- see mruby-lcf/mrblib/schema.rb)
     # through #unit's own schema-driven `[]=`, so #unit.to_lcf/#unit.save_to
     # actually carry them. Reading (#lower/#upper, and so Scene::Map's own
     # rendering) never needs this: both already read straight off the same
@@ -1114,7 +1114,7 @@ module Game
       # enemy has no equipment, so unlike an actor's this is the whole of it.
       @crit_chance = if row && LCF.field?(row, :critical_hit) && row[:critical_hit]
                        n = LCF.field?(row, :critical_hit_chance) ? row[:critical_hit_chance] : 0
-                       n && n > 0 ? (100.0 / n).to_i : 0
+                       n && n > 0 ? 100 / n : 0
                      else
                        0
                      end

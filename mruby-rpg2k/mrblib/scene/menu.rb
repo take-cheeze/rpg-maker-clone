@@ -133,7 +133,9 @@ class RPG2k
         @focus = :command       # :command (command list) or :actors (party-status panel)
         @actor_index = 0
         @pending_key = nil      # which command actor selection is for (:skill/:equip/:status)
-        @message = nil
+        # The `{ window: }` popup of #show_message. Not `@message`: bc2cpp pools an ivar per class family and name, so
+        # sharing Scene::Map's MessageState slot name would leave every Map read a Hash-or-MessageState union.
+        @popup = nil
         @skin = make_windowskin
         @background = build_field_background(@skin)
         @commands = build_commands
@@ -165,9 +167,9 @@ class RPG2k
       # child draws. Confirmed against genuine RPG_RT under wine: its own
       # Item screen shows only its own item-list window, nothing else.
       def suspend
-        @command.visible = false if @command
-        @status.visible = false if @status
-        @gold.visible = false if @gold
+        hide_window @command
+        hide_window @status
+        hide_window @gold
       end
 
       # Undo #suspend once the child screen above this menu is popped and it
@@ -181,10 +183,10 @@ class RPG2k
       # by #refresh_status_cursor/rebuilds elsewhere) every time control
       # returns from a popped child screen.
       def resume
-        @command.visible = true if @command
-        @status.visible = true if @status
+        show_window @command
+        show_window @status
         if @gold
-          @gold.visible = true
+          show_window @gold
           draw_gold_window
         end
       end
@@ -203,7 +205,7 @@ class RPG2k
         @gold.update if @gold
         @confirm_help.update if @confirm_help
         @confirm_command.update if @confirm_command
-        return drive_message if @message
+        return drive_message if @popup
         case @focus
         when :actors then update_actor_selection
         when :end_game_confirm then update_end_game_confirm
@@ -212,6 +214,20 @@ class RPG2k
       end
 
       private
+
+      # A window hidden under a child screen keeps its contents and cursor but not its layers (Window#hibernate): the
+      # screens above it need the heap more than a hidden panel does.
+      def hide_window(win)
+        return unless win
+        win.visible = false
+        win.hibernate
+      end
+
+      def show_window(win)
+        return unless win
+        win.wake
+        win.visible = true
+      end
 
       # Holding Down/Up auto-repeats the cursor after the initial delay, not
       # just a single step per tap -- `Input.repeat?`'s own timing (this
@@ -394,7 +410,7 @@ class RPG2k
         @command = Window.new(0, 0, cw, @commands.size * LINE_H + Window::BORDER * 2)
         @command.z = 400
         @command.windowskin = @skin
-        cc = Bitmap.new(cw - Window::BORDER * 2, @commands.size * LINE_H)
+        cc = contents_bitmap(cw - Window::BORDER * 2, @commands.size * LINE_H)
         draw_command_labels(cc)
         @command.contents = cc
         refresh_cursor
@@ -402,7 +418,7 @@ class RPG2k
         @status = Window.new(cw, 0, SCREEN_W - cw, SCREEN_H)
         @status.z = 400
         @status.windowskin = @skin
-        sc = Bitmap.new(SCREEN_W - cw - Window::BORDER * 2, SCREEN_H - Window::BORDER * 2)
+        sc = contents_bitmap(SCREEN_W - cw - Window::BORDER * 2, SCREEN_H - Window::BORDER * 2)
         sc.font.color = Color.new(255, 255, 255, 255)
         @state.party.actors.each_with_index do |a, i|
           y = i * STATUS_ROW_H
@@ -449,7 +465,7 @@ class RPG2k
       # to be one flat-white `draw_text` run left-aligned at x 0.
       def draw_gold_window
         inner_w = GOLD_WINDOW_W - Window::BORDER * 2
-        c = Bitmap.new(inner_w, LINE_H)
+        c = contents_bitmap(inner_w, LINE_H)
         c.font.color = Color.new(255, 255, 255, 255)
         unit = term(:gold)
         unit_w = c.text_size(unit).width
@@ -881,7 +897,7 @@ class RPG2k
         @confirm_help = Window.new(help_x, help_y, help_w, help_h)
         @confirm_help.z = 500
         @confirm_help.windowskin = @skin
-        hc = Bitmap.new(help_w - Window::BORDER * 2, LINE_H)
+        hc = contents_bitmap(help_w - Window::BORDER * 2, LINE_H)
         hc.font.color = Color.new(255, 255, 255, 255)
         draw_system_text hc, 0, 0, hc.width, LINE_H, text, @skin
         @confirm_help.contents = hc
@@ -891,7 +907,7 @@ class RPG2k
         @confirm_command = Window.new(cmd_x, cmd_y, cmd_w, cmd_h)
         @confirm_command.z = 500
         @confirm_command.windowskin = @skin
-        cc = Bitmap.new(cmd_w - Window::BORDER * 2, cmd_h - Window::BORDER * 2)
+        cc = contents_bitmap(cmd_w - Window::BORDER * 2, cmd_h - Window::BORDER * 2)
         cc.font.color = Color.new(255, 255, 255, 255)
         labels.each_with_index do |l, i|
           draw_system_text cc, 0, i * LINE_H, cc.width, LINE_H, l, @skin
@@ -948,22 +964,22 @@ class RPG2k
       end
 
       def show_message(text)
-        return if @message
+        return if @popup
         w = SCREEN_W - 40
         win = Window.new(20, SCREEN_H - 40, w, 14 + Window::BORDER * 2)
         win.z = 500
         win.windowskin = @skin
-        c = Bitmap.new(w - Window::BORDER * 2, 14)
+        c = contents_bitmap(w - Window::BORDER * 2, 14)
         c.font.color = Color.new(255, 255, 255, 255)
         c.draw_text 0, 0, c.width, 14, text
         win.contents = c
-        @message = { window: win }
+        @popup = { window: win }
       end
 
       def close_message
-        return unless @message
-        @message[:window].dispose
-        @message = nil
+        return unless @popup
+        @popup[:window].dispose
+        @popup = nil
       end
     end
 

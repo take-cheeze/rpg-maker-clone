@@ -50,6 +50,8 @@ jobs:
       code: ${{ steps.filter.outputs.code }}
       # On a pull request nano7-qemu runs only when its own files changed.
       nano7: ${{ steps.filter.outputs.nano7 }}
+      # On a pull request wio and wio-renode run only when app/wio/ changed.
+      wio: ${{ steps.filter.outputs.wio }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -77,6 +79,8 @@ jobs:
               - 'scripts/stage_nano7_walk_app.bash'
               - 'scripts/download/nepheshel.bash'
               - '.github/workflows/build.yml'
+            wio:
+              - 'app/wio/**'
 
   # Native desktop build, its test suite, and the in-game smokes.
   build:
@@ -761,7 +765,9 @@ jobs:
           ruby scripts/bc2cpp-rpg/constructor_overloads_check.rb
           ruby scripts/bc2cpp-rpg/edition_default_check.rb
           ruby scripts/bc2cpp-rpg/generic_block_return_check.rb
+          ruby scripts/bc2cpp-rpg/host_arena_check.rb
           ruby scripts/bc2cpp-rpg/lcf_join_array_check.rb
+          ruby scripts/bc2cpp-rpg/lcf_schema_rom_check.rb
           ruby scripts/bc2cpp-rpg/lcf_schema_tables_check.rb
           ruby scripts/bc2cpp-rpg/native_format_types_check.rb
           ruby scripts/bc2cpp-rpg/outside_owner_call_check.rb
@@ -772,6 +778,11 @@ jobs:
           ruby scripts/bc2cpp-rpg/self_call_override_contracts_check.rb
           ruby scripts/bc2cpp-rpg/static_dispatch_scan_check.rb
           ruby scripts/bc2cpp-rpg/type_check_run_check.rb
+
+      # The engine's own type check (docs/bc2cpp-type-check.md): an RBS contract the code no longer meets (TC1007) or a
+      # constant ratchet regression (TC1017) fails here instead of going unseen.
+      - name: Type check
+        run: ruby scripts/bc2cpp/type_check.rb --no-sends
 
       # Facts for the binding-split check: libclang extraction of every RGSS
       # native binding, cached across runs. Entries are keyed on everything the
@@ -813,6 +824,7 @@ jobs:
           ruby scripts/bc2cpp/vm_bytecode_free_check.rb
           ruby scripts/bc2cpp/vm_free_inventory_check.rb build-closed-bc2cpp/closed
           ruby scripts/bc2cpp/vm_unreachable_check.rb build-closed-bc2cpp/closed
+          ruby scripts/bc2cpp/cross_unit_row_check.rb build-closed-bc2cpp/closed
           ruby scripts/bc2cpp/base_section_check.rb --output build-closed-bc2cpp/base_rbs --jobs 4 build-closed-bc2cpp/closed
           RGSS_MRUBY_BUILD_DIR=build-closed-bc2cpp/host ruby scripts/native/binding_split.rb check --facts "$RUNNER_TEMP/binding-facts"
           # ci:parallel end
@@ -912,13 +924,19 @@ jobs:
           BC2CPP_PROFILE_TIMINGS: '1'
           RAKEOPT: -m -j4
           BC2CPP_UNREGISTERED_VERIFY: '1'
+          # An owner call that finds a definer it does not list aborts (CLASS_REACH, bc2cpp's class_reach.rb).
+          BC2CPP_CLASS_REACH_VERIFY: '1'
           # A native called without its frame aborts when it reaches a service that reads the frame.
           BC2CPP_FRAMEFREE_VERIFY: '1'
           BC2CPP_LISTS_DIR: ${{ github.workspace }}/build/bc2cpp-lists
         run: env -u LD scripts/bc2cpp/closed_build.bash "$GITHUB_WORKSPACE/build-closed-verify"
 
+      # ROM_GRAPH: this host runs on the class graph its boot leaves, linked back in as const data (as the Wio
+      # firmware can, scripts/wio/rom_graph.bash); the build fails unless a boot on it leaves the same graph.
       - name: Play the verify build's scenarios and every map
         timeout-minutes: 15
+        env:
+          BC2CPP_HOST_ROM_GRAPH: '1'
         run: env -u LD scripts/bc2cpp/host_sweep.bash "$GITHUB_WORKSPACE/build-closed-verify"
 
       # Informational: why the entries the lists keep stay in the table, and which they are (the lists are no longer in a diff).
@@ -1115,6 +1133,10 @@ jobs:
           - name: CP932 table lookups match the reference
             run: ruby scripts/cp932_tables_check.rb
 
+          # A literal-name lookup in the engine's natives costs a symbol search per call.
+          - name: Native sources name symbols by presym
+            run: ruby scripts/native/presym_names_check.rb
+
           - name: LCF schema coverage
             run: ruby scripts/lcf/schema_coverage.rb
 
@@ -1161,6 +1183,8 @@ jobs:
               ruby scripts/bc2cpp/base_rbs_check.rb
               ruby scripts/bc2cpp/foreign_definers_cache_check.rb
               ruby scripts/bc2cpp/native_api_lists_parity_check.rb
+              # A stale audit pin silently withdraws the facts its file backs, so the edit that stales it fails here.
+              ruby scripts/bc2cpp/audit_pins_check.rb
 
           - name: RPG2k game-logic checks
             run: |
@@ -1172,6 +1196,18 @@ jobs:
               # become logged empty slots, and corruption never crashes.
               ruby scripts/lcf_save_typed_check.rb
               ruby scripts/rpg2k/lsd_adversarial_check.rb
+              # Every mrblib file with a Float use has a no-Float form (mruby-rpg2k/gen_rpg2k_nofloat.rb).
+              ruby scripts/rpg2k/nofloat_wiring_check.rb
+              # Game.exp_curve's C loop against the Ruby Float loop it replaced, over every editor input.
+              ruby scripts/rpg2k/exp_curve_check.rb
+              # The wio-only mrblib rewrites still apply to the sources, and the wio gem trims stay unused (`wio`
+              # builds it on master pushes only).
+              ruby scripts/wio/strip_scripts_check.rb
+              ruby scripts/wio/dropped_gems_check.rb
+              # The developer tools stay out of the wio closed world.
+              ruby scripts/wio/debug_scenes_check.rb
+              # The QSPI_XIP hot list's names survive rebuilds.
+              ruby scripts/wio/qspi_xip_hot_check.rb
 
       # Runs the host-side checks (the CHECKS list in scripts/coverage/report.rb)
       # under CRuby's Coverage stdlib. Report-only: no floor is enforced.
@@ -1448,26 +1484,33 @@ jobs:
             wasm-build/timidity.js
             wasm-build/timidity*.data
 
-  # Wio Terminal (SAMD51) firmwares, built with PlatformIO. Disabled until the
-  # bc2cpp cross-build path is more stable.
+  # Wio Terminal (SAMD51) firmwares, built with PlatformIO. Push to master and
+  # manual dispatch only: the closed-world wio build takes long (docs/ci.md).
   wio:
     # Builds the Wio game firmware `wio` (closed world only) and the
     # `wio_sd_upload` SD loader. See app/wio/README.md.
-    if: false
+    needs: changes
+    if: >-
+      ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+          (github.event_name == 'pull_request' && needs.changes.outputs.wio == 'true') }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      RUBY_YJIT_ENABLE: "1"
     steps:
       - run: git config --global submodule.fetchJobs 4
       - uses: actions/checkout@v7
         with:
-          # PlatformIO's wio envs never reference 3rd/SDL, 3rd/SDL_mixer or
-          # 3rd/optcarrot. LVGL is vendored and linked, so it is still needed.
+          # Same submodule set as the `maix` job.
           submodules: false
           show-progress: false
           persist-credentials: false
 
       - name: Init submodules
         env:
-          SKIP_SUBMODULES: 3rd/optcarrot
+          SKIP_SUBMODULES: >-
+            3rd/effekseer 3rd/gflags 3rd/ng-log
+            3rd/inicpp 3rd/optcarrot
         run: ./scripts/checkout-submodules.bash
 
       - uses: actions/setup-python@v7
@@ -1484,18 +1527,166 @@ jobs:
           restore-keys: pio-${{ runner.os }}-
 
       - name: Install PlatformIO
-        # -q leaves only warnings and errors in the log.
+        # Before the nix shell, so pio keeps setup-python's interpreter.
         run: pip install -q --disable-pip-version-check --upgrade platformio
 
-      - name: Build firmware
+      # ROM_GRAPH_PROBE: the graph is made by booting the wio libmruby under qemu-arm (scripts/wio/rom_graph.bash probe).
+      - name: Install qemu-arm
+        run: sudo apt-get install -y -qq --no-install-recommends qemu-user-static > /dev/null
+
+      # ROM_GRAPH_PROBE: the Renode oracle holds the probe's graph to a firmware boot on master, on a manual run, and on
+      # a pull request that touches what could part the two boots (the probe, the firmware's boot, the dumper).
+      - name: Decide on the Renode oracle
+        id: oracle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
         run: |
-          pio run -e wio 2>&1 | tee wio-build.log
-          pio run -e wio_sd_upload 2>&1 | tee -a wio-build.log
+          run=true
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            files=$(gh pr diff "$PR" -R "${{ github.repository }}" --name-only)
+            grep -qE '^(scripts/wio/rom_graph|scripts/wio/renode_game\.bash|app/wio/src/wio_renode_game_main\.cxx|app/wio/src/wio_game\.cxx|app/wio/renode/|include/rom_graph_ram_classes\.h|3rd/mruby$|platformio\.ini)' <<<"$files" || run=false
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+      # Same cache as `wio-renode`, which restores what this saves.
+      - uses: actions/setup-dotnet@v6
+        if: steps.oracle.outputs.run == 'true'
+        with:
+          dotnet-version: "8.0.x"
+      - name: Cache the Renode build
+        if: steps.oracle.outputs.run == 'true'
+        id: renode-cache
+        uses: actions/cache@v6
+        with:
+          path: /tmp/wio-renode-build
+          key: wio-renode-${{ runner.os }}-${{ hashFiles('scripts/wio/renode_build.bash', 'app/wio/renode/peripherals/**', 'app/wio/renode/patches/**') }}
+      - name: Build Renode with the Wio Terminal peripherals
+        # Before the nix shell, with the runner's own compilers, as in `wio-renode`.
+        if: steps.oracle.outputs.run == 'true' && steps.renode-cache.outputs.cache-hit != 'true'
+        run: scripts/wio/renode_build.bash /tmp/wio-renode-build
+
+      # The wio libmruby is a bc2cpp closed-world build, so it needs the bc2cpp shell's Ruby with Prism.
+      - uses: nixbuild/nix-quick-install-action@v35
+      - name: Restore and cache Nix store
+        uses: nix-community/cache-nix-action@v7
+        with:
+          primary-key: nix-bc2cpp-${{ runner.os }}-${{ hashFiles('flake.*') }}
+          restore-prefixes-first-match: nix-bc2cpp-${{ runner.os }}-
+
+      - name: Set up development environment
+        run: ./scripts/nix/develop-export-env.bash .#bc2cpp
+
+      - name: Cache bc2cpp scan cache
+        uses: actions/cache@v6
+        with:
+          path: build/bc2cpp-cache
+          key: bc2cpp-scan-cache-${{ hashFiles('tools/bc2cpp/*.rb') }}
+          restore-keys: bc2cpp-scan-cache-
+
+      # STATIC_DISPATCH_LISTS: wio takes lists of its own world, so `bc2cpp-lists`' closed file does not serve it.
+      - name: Key for the wio static dispatch lists
+        id: lists-key
+        run: echo "digest=$(BC2CPP_LISTS_WORLD=wio ruby tools/bc2cpp/static_dispatch_registrations.rb --digest)" >> "$GITHUB_OUTPUT"
+      - name: Cache the wio static dispatch lists
+        uses: actions/cache@v6
+        with:
+          path: build-wio/bc2cpp-wio
+          key: bc2cpp-lists-wio-${{ steps.lists-key.outputs.digest }}
+          # A prefix hit seeds a fresh fixed-point proof; its stale digest is never trusted.
+          restore-keys: bc2cpp-lists-wio-
+
+      - name: Build the wio libmruby and the firmware on its class graph
+        # ROM_GRAPH: regenerated from this build every run, never cached, so a graph cannot outlive its libmruby. The
+        # probe fails unless a boot on the graph leaves the same graph. The firmware link fails on an undefined
+        # reference, a vector-table or QSPI_XIP problem, or an internal flash overflow.
+        env:
+          WIO_ROM_GRAPH: probe
+        run: |
+          scripts/wio/build.bash build-wio
+          grep -E '^(RAM|Flash):' build-wio/pio-wio.log
+          # mruby/rom_graph.h declares the graph weak, so an ELF with no graph links fine but has no defined (`V`) one.
+          ~/.platformio/packages/toolchain-gccarmnoneeabi/bin/arm-none-eabi-nm .pio/build/wio/firmware.elf |
+            grep -q ' [VR] mrb_rom_class_graph$' || { echo '::error::wio links no ROM class graph'; exit 1; }
+
+      - name: Hold the class graph to a Renode boot
+        # The dump stops before the game loads, so the synthetic game does not shape it. Links the graph again after.
+        # Its pio run prunes .pio/build/wio, so the images uploaded below are set aside around it.
+        if: steps.oracle.outputs.run == 'true'
+        env:
+          RENODE_BIN: /tmp/wio-renode-build/renode-src/renode
+        run: |
+          mkdir -p "$RUNNER_TEMP/wio-fw"
+          cp .pio/build/wio/firmware.{elf,map,bin} .pio/build/wio/firmware_qspi.bin "$RUNNER_TEMP/wio-fw/"
+          ruby scripts/gen/wio-sd-game.rb /tmp/wio-graph-game
+          scripts/wio/rom_graph.bash oracle build-wio /tmp/wio-graph-game build-wio/rom_graph.c
+          mkdir -p .pio/build/wio
+          cp "$RUNNER_TEMP/wio-fw/"* .pio/build/wio/
+
+      - name: Upload the wio firmware
+        # `pio run -e wio_sd_upload` below prunes .pio/build/wio.
+        uses: actions/upload-artifact@v7
+        with:
+          name: wio-firmware
+          # firmware.bin goes to internal flash, firmware_qspi.bin to the QSPI flash (app/wio/README.md).
+          path: |
+            .pio/build/wio/firmware.elf
+            .pio/build/wio/firmware.map
+            .pio/build/wio/firmware.bin
+            .pio/build/wio/firmware_qspi.bin
+          if-no-files-found: error
+
+      - name: Build the SD uploader
+        run: pio run -e wio_sd_upload 2>&1 | tee build-wio/pio-wio_sd_upload.log
+
+      - name: Upload the SD uploader
+        uses: actions/upload-artifact@v7
+        with:
+          name: wio-sd-upload-firmware
+          path: .pio/build/wio_sd_upload/firmware.elf
+          if-no-files-found: error
+
+      - name: Link the boot test
+        # wio_boot (app/wio/src/wio_rgss_boot_main.cxx): the engine with no game, echoing the buttons on the LCD.
+        env:
+          WIO_MRUBY_BUILD_DIR: ${{ github.workspace }}/build-wio/wio
+          WIO_UNIALGO_LIB_DIR: ${{ github.workspace }}/build-wio/unialgo
+        run: pio run -e wio_boot
+
+      - name: Build the Renode game firmware
+        # wio_renode_game on the 192 KB board: wio-renode plays a game from a simulated microSD card on it. It links
+        # the graph too (app/wio/rom_graph.py).
+        env:
+          WIO_MRUBY_BUILD_DIR: ${{ github.workspace }}/build-wio/wio
+          WIO_UNIALGO_LIB_DIR: ${{ github.workspace }}/build-wio/unialgo
+        run: |
+          pio run -e wio_renode_game
+          ~/.platformio/packages/toolchain-gccarmnoneeabi/bin/arm-none-eabi-nm .pio/build/wio_renode_game/firmware.elf |
+            grep -q ' [VR] mrb_rom_class_graph$' || { echo '::error::wio_renode_game links no ROM class graph'; exit 1; }
+
+      - name: Upload the Renode game firmware
+        uses: actions/upload-artifact@v7
+        with:
+          name: wio-renode-game-firmware
+          path: .pio/build/wio_renode_game/firmware.elf
+          if-no-files-found: error
+
+      - name: Link the heapwalk firmware
+        # HEAPWALK (app/wio/src/wio_heapwalk.cxx): the memory-measurement firmware is wio_renode_game plus a malloc
+        # wrapper, so it is the first to outgrow internal flash, and the wrapper is what malloc reaches from anywhere.
+        # `_big` links the same code with more RAM, so the 192 KB env stands for both.
+        env:
+          WIO_MRUBY_BUILD_DIR: ${{ github.workspace }}/build-wio/wio
+          WIO_UNIALGO_LIB_DIR: ${{ github.workspace }}/build-wio/unialgo
+        run: |
+          ruby scripts/wio/qspi_xip_check.rb .pio/build/wio_renode_game/firmware.elf
+          pio run -e wio_renode_game_heapwalk
+          ruby scripts/wio/qspi_xip_check.rb .pio/build/wio_renode_game_heapwalk/firmware.elf
 
       # Summarises the flash and SRAM budget, which is tight on this board.
       - name: wio size report
         if: always()
-        run: ruby scripts/wio/size_report.rb wio-build.log
+        run: ruby scripts/wio/size_report.rb build-wio/pio-wio.log build-wio/pio-wio_sd_upload.log
 
   # Maix Amigo (Kendryte K210). Like the PSP job, this builds the P0 and
   # game firmwares plus the `maix` mruby cross-build, so a patch or gem that
@@ -1509,7 +1700,7 @@ jobs:
       - run: git config --global submodule.fetchJobs 4
       - uses: actions/checkout@v7
         with:
-          # The mruby cross-build needs 3rd/mruby, uni-algo, stb, lvgl, quickjs,
+          # The mruby cross-build needs 3rd/mruby, uni-algo, stb, quickjs,
           # mruby-marshal, mruby-stringio, mruby-onig-regexp and mgem-list. The
           # rest go unused by this job.
           submodules: false
@@ -1723,7 +1914,7 @@ jobs:
           echo "$out" | grep -q "eval -> maix-ruby-alive" || { echo "::error::mruby eval failed"; exit 1; }
 
       - name: Check red framebuffer
-        # The boot firmware paints solid red through LVGL before the pumps return.
+        # The boot firmware paints its frame solid red and pushes it to the panel.
         # Red is byte-swapped on the wire (00f8). The panel is 480x320 with the
         # 320x240 canvas centred, so the red fraction is diluted. Thresholds sit
         # below the measured values, with headroom.
@@ -1778,65 +1969,64 @@ jobs:
             --expect-color 1004 --min-fraction 0.30 --min-colors 4 --expect-size 480x320
 
   # Boots the Wio firmwares under Renode, with the ILI9341 pixel regression
-  # and the SD tooling check. Disabled with `wio` above.
+  # and the SD tooling check. Runs with `wio`, on its firmware.
   wio-renode:
     # Covers the CPU running setup()/loop() and the ILI9341 model's pixels.
     # Not covered: a firmware-driven map render (the walk firmware's tile pushes go
     # through Adafruit_ZeroDMA, which this platform does not model yet).
-    if: false
+    needs: [changes, wio]
+    if: >-
+      ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+          (github.event_name == 'pull_request' && needs.changes.outputs.wio == 'true') }}
     runs-on: ubuntu-24.04
     steps:
-      - run: git config --global submodule.fetchJobs 4
       - uses: actions/checkout@v7
         with:
-          # Same PlatformIO envs as `wio`, so the same submodules go unused.
+          # Only scripts/ and app/wio/renode/ are read here.
           submodules: false
           show-progress: false
           persist-credentials: false
 
-      - name: Init submodules
-        env:
-          SKIP_SUBMODULES: 3rd/optcarrot
-        run: ./scripts/checkout-submodules.bash
-
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.x"
       - uses: actions/setup-dotnet@v6
         with:
           # The portable Renode release bundles only the runtime, which cannot
           # compile a new peripheral, so Renode is built from source below.
           dotnet-version: "8.0.x"
 
-      - name: Cache PlatformIO
-        uses: actions/cache@v6
+      - name: Download the wio firmware
+        uses: actions/download-artifact@v8
         with:
-          path: |
-            ~/.platformio
-            ~/.cache/pip
-          key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
-          restore-keys: pio-${{ runner.os }}-
-
-      - name: Install PlatformIO
-        run: pip install -q --disable-pip-version-check --upgrade platformio
-
-      - name: Build firmware
-        run: |
-          pio run -e wio
-          pio run -e wio_sd_upload
+          name: wio-firmware
+          path: firmware/wio
+      - name: Download the SD uploader
+        uses: actions/download-artifact@v8
+        with:
+          name: wio-sd-upload-firmware
+          path: firmware/wio_sd_upload
+      - name: Download the Renode game firmware
+        uses: actions/download-artifact@v8
+        with:
+          name: wio-renode-game-firmware
+          path: firmware/wio_renode_game
+      - name: Init 3rd/stb
+        # scripts/wio/sd_bitmaps.rb decodes the card's images with the runtime's own stb.
+        run: git submodule update --init --depth 1 3rd/stb
 
       - name: Install mtools/dosfstools/ImageMagick
         # mtools and dosfstools test renode_sdcard.bash. ImageMagick reads pixels
         # from the ILI9341 model's PNG dump.
-        run: sudo apt-get update -q && sudo apt-get install -y -q mtools dosfstools imagemagick
+        # binutils-arm-none-eabi gives the boot script its nm, with no PlatformIO here.
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q mtools dosfstools imagemagick binutils-arm-none-eabi
 
       - name: Cache the Renode build
         id: renode-cache
         uses: actions/cache@v6
         with:
           path: /tmp/wio-renode-build
-          # Keyed on the pinned commit and the peripheral sources it copies in.
-          key: wio-renode-${{ runner.os }}-${{ hashFiles('scripts/wio/renode_build.bash', 'app/wio/renode/peripherals/**') }}
+          # Keyed on the pinned commit and the peripheral sources and patches it copies in.
+          key: wio-renode-${{ runner.os }}-${{ hashFiles('scripts/wio/renode_build.bash', 'app/wio/renode/peripherals/**', 'app/wio/renode/patches/**') }}
 
       - name: Build Renode with the Wio Terminal peripherals
         if: steps.renode-cache.outputs.cache-hit != 'true'
@@ -1847,15 +2037,31 @@ jobs:
           RENODE_BIN: /tmp/wio-renode-build/renode-src/renode
         run: |
           "$RENODE_BIN" --version
-          for env in wio wio_sd_upload; do
+          # `wio` stops in setup() with no card; the next step plays it.
+          for env in wio_sd_upload; do
             echo "::group::$env"
-            out="$(scripts/wio/renode_boot.bash ".pio/build/$env/firmware.elf" "00:00:00.300")"
+            platform=app/wio/renode/wio_terminal.repl
+            out="$(RENODE_PLATFORM="$PWD/$platform" scripts/wio/renode_boot.bash "firmware/$env/firmware.elf" "00:00:01")"
             echo "$out"
             # Markers go through the matcher, since a Renode [WARNING] can land inside one.
             echo "$out" | ruby scripts/maix/boot_marker.rb - "REACHED setup()" || { echo "::error::$env did not reach setup()"; exit 1; }
             echo "$out" | ruby scripts/maix/boot_marker.rb - "REACHED loop()" || { echo "::error::$env did not reach loop()"; exit 1; }
             echo "::endgroup::"
           done
+
+      - name: Play the game firmware under Renode
+        # The real firmware, not wio_renode_game: it runs its cold code from the QSPI window after checking the
+        # image's CRC, plays scripts/gen/wio-sd-game.rb's game from a simulated card and must reach the title, take a
+        # press of the 5-way switch there and keep running for 600 frames, its serial log collected by a hook
+        # (scripts/wio/renode_play.bash).
+        env:
+          RENODE_BIN: /tmp/wio-renode-build/renode-src/renode
+          ARM_NM: arm-none-eabi-nm
+        run: |
+          ruby scripts/gen/wio-sd-game.rb /tmp/wio-play-game
+          scripts/wio/renode_play.bash firmware/wio/firmware.elf /tmp/wio-play.img --game /tmp/wio-play-game \
+            --seconds 60 --step 'Scene::Title>down' --step '600 frames in>' \
+            --expect '\[Wio\] Game: SD card /rpg2k' --expect '\[Wio\] frame 0: RPG2k::Scene::Title'
 
       - name: ILI9341 display peripheral regression test
         env:
@@ -1887,6 +2093,57 @@ jobs:
             /tmp/wio_renode_sdcard_check_input.txt:/RPG2kWalk/test.txt
           mdir -i /tmp/wio_renode_sdcard_check/sdcard.img ::/RPG2kWalk | grep -q test
 
+      - name: Play a game from the SD card under Renode
+        # A synthetic game (scripts/gen/wio-sd-game.rb) on the simulated card, with its image pack, on the 192 KB
+        # board and the ROM class graph: the first boot copies its images into the QSPI cache, a reboot from that flash
+        # finds them there, and a card without the pack decodes System's PNG. That card has no title picture: decoded
+        # into the heap, the 320x240 one does not fit this board. renode_game.bash fails on an OOM, a fault or a missing
+        # --expect. Each run plays 600 title frames, past where garbage the GC has not reached yet fills the heap (about
+        # frame 300), and `flat` fails when the heap after a full GC grew by more than 2 KB from the title's first frame
+        # to the last. Both card-with-pack boots record frame hashes (FRAMEHASH, app/wio/renode/README.md) and must
+        # draw the same frames, whether the images came from the card or the cache.
+        env:
+          RENODE_BIN: /tmp/wio-renode-build/renode-src/renode
+          ARM_NM: arm-none-eabi-nm
+        run: |
+          ruby scripts/gen/wio-sd-game.rb /tmp/wio-sd-game
+          elf=firmware/wio_renode_game/firmware.elf
+          cfg='frames=600;new_game=0'
+          cp -r /tmp/wio-sd-game /tmp/wio-sd-notitle
+          rm /tmp/wio-sd-notitle/Title/wio.png
+          refuse() { if grep -E "$2" "$1"; then echo "::error::$1 has /$2/"; exit 1; fi; }
+          gc_inuse() { grep -E "^P $2 " "$1" | grep -oE 'gc_inuse=[0-9]+' | cut -d= -f2; }
+          flat() {
+            local a b
+            a=$(gc_inuse "$1" 'scene:RPG2k::Scene::Title') b=$(gc_inuse "$1" end)
+            echo "$1: heap after a full GC $a -> $b bytes"
+            [[ -n $a && -n $b && $((b - a)) -le 2048 ]] || { echo "::error::$1: the title's heap grew ($a -> $b)"; exit 1; }
+          }
+          echo "::group::first boot"
+          scripts/wio/renode_game.bash "$elf" /tmp/wio-sd-game --sd pack --config "$cfg" --seconds 30 \
+            --qspi-out /tmp/wio-qspi.bin --log /tmp/wio-sd-1.log --framehash /tmp/wio-fh-1.txt \
+            --expect 'image cache: a new pack \(crc [0-9a-f]+, 2 images\)' \
+            --expect 'image cache: copied System/wio' --expect 'image cache: copied Title/wio' \
+            --expect 'image cache: [0-9]+ hits, 2 misses' --expect 'Scene::Title'
+          flat /tmp/wio-sd-1.log
+          echo "::endgroup::"
+          echo "::group::reboot from the saved flash"
+          scripts/wio/renode_game.bash "$elf" /tmp/wio-sd-game --sd pack --config "$cfg" --seconds 30 \
+            --qspi-in /tmp/wio-qspi.bin --log /tmp/wio-sd-2.log --framehash /tmp/wio-fh-2.txt \
+            --expect '^QSPI erases 0$' --expect 'image cache: 2 images, 2 already cached' \
+            --expect 'image cache: [1-9][0-9]* hits, 0 misses' --expect 'Scene::Title'
+          refuse /tmp/wio-sd-2.log 'image cache: (copied|a new pack)'
+          flat /tmp/wio-sd-2.log
+          ruby scripts/compare/framehash.rb --min-distinct 2 /tmp/wio-fh-1.txt /tmp/wio-fh-2.txt
+          echo "::endgroup::"
+          echo "::group::no pack"
+          scripts/wio/renode_game.bash "$elf" /tmp/wio-sd-notitle --sd nopack --config "$cfg" --seconds 30 \
+            --log /tmp/wio-sd-3.log \
+            --expect '\[Wio\] image cache: no /rpg2k/wio_bitmaps.bin on the card' --expect 'Scene::Title'
+          refuse /tmp/wio-sd-3.log 'image cache: (copied|[0-9]+ hits)'
+          flat /tmp/wio-sd-3.log
+          echo "::endgroup::"
+
   # M5Stack Core (ESP32) P1 HAL firmware. It is a standalone PlatformIO project
   # under app/m5stack, not an environment in the root platformio.ini: Arduino
   # as an ESP-IDF component takes over the project root, which the shared
@@ -1898,7 +2155,7 @@ jobs:
       - run: git config --global submodule.fetchJobs 4
       - uses: actions/checkout@v7
         with:
-          # LVGL is vendored and linked. See the `wio` job for what else is unused.
+          # The bring-up firmware needs no submodule (TFT_eSPI comes from PlatformIO).
           submodules: false
           show-progress: false
           persist-credentials: false
@@ -1982,8 +2239,8 @@ jobs:
         run: scripts/m5stack/qemu_boot.bash app/m5stack/.pio/build/m5stack
 
       # The dump file existing proves only that the device was reachable. This
-      # checks that the LVGL "Keys: A B C" label drew: a white background plus a
-      # second colour for the text.
+      # checks that the status screen drew: a black background plus a second
+      # colour for the text.
       - name: Verify the display actually rendered
         run: |
           python3 - <<'EOF'
@@ -2007,17 +2264,17 @@ jobs:
               data[i:i + 3] for i in range(0, len(data), 3)
           )
           total = width * height
-          white = counts[b"\xff\xff\xff"]
-          non_white = total - white
+          black = counts[b"\x00\x00\x00"]
+          non_black = total - black
 
           print(f"{path}: {width}x{height}, {len(counts)} distinct colors, "
-                f"{white} white / {non_white} non-white pixels")
+                f"{black} black / {non_black} non-black pixels")
 
           assert len(counts) > 1, "framebuffer is a single uniform color"
-          assert white > total * 0.5, (
-              f"expected a majority-white LVGL background, got {white}/{total}"
+          assert black > total * 0.5, (
+              f"expected a majority-black background, got {black}/{total}"
           )
-          assert non_white > 0, "no non-background (label text) pixels found"
+          assert non_black > 0, "no non-background (status text) pixels found"
           EOF
 
       # A second boot, so the simulated Gamepad Face state is the only input.
@@ -2101,7 +2358,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           # The psp mruby cross-build reads 3rd/mruby and its gems, 3rd/stb, and
-          # 3rd/lvgl and uni-algo for app/psp. It also needs 3rd/quickjs: rake's
+          # uni-algo for app/psp. It also needs 3rd/quickjs: rake's
           # host bootstrap builds mruby-mvjs, which includes quickjs.h. The
           # `single_format_only` gate does not cover it.
           submodules: false
@@ -2617,6 +2874,7 @@ jobs:
     # job needs seconds, so ten minutes is a stall, not a slow deploy.
     timeout-minutes: 10
     permissions:
+      actions: read
       contents: read
       pages: write
       id-token: write
@@ -2653,6 +2911,19 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site
+      # deploy-pages looks the artifact up once in the run's artifact list, which can lag the upload by seconds
+      # while other jobs are still uploading; it then fails with "No artifacts named github-pages".
+      - name: Wait for the Pages artifact to be listed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for _ in $(seq 30); do
+            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=github-pages" --jq .total_count)
+            [ "$n" -gt 0 ] && exit 0
+            sleep 2
+          done
+          echo "::error::the github-pages artifact is not listed 60 s after its upload"
+          exit 1
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5

@@ -6,49 +6,6 @@ class StringIO
 end
 
 module LCF
-  # INT32_MASK / INT32_SIGN_BIT / INT32_WRAP: the same three constants
-  # (0xffff_ffff, 0x8000_0000, 0x1_0000_0000) the codecs below need for
-  # 32-bit two's-complement masking/sign-extension, hoisted into module
-  # constants computed once, at load time, instead of written as bare hex
-  # literals inline in every codec below.
-  #
-  # Why hoist at all: mruby 4.0's own compiler bakes ANY integer literal
-  # wider than 32 bits into an IREP bignum-pool entry regardless of the
-  # eventual runtime's own mrb_int width (see build_config.rb's own comment
-  # on why this project carries mruby-bigint as a core gem at all), and
-  # OP_LOADL re-parses that pool entry's own decimal/hex string into a fresh
-  # bignum via mrb_bint_new_str on EVERY execution of the instruction -- even
-  # though the value is a compile-time constant that never changes.
-  # #read_ber alone (called from Array1D#[] for every :int-typed chunk --
-  # LCF::EventCommand's own #indent/#parameters among them) showed up
-  # costing measurable frame time on this project's own native (64-bit
-  # mrb_int) desktop build, where the bignum was always going to be
-  # immediately re-normalized back down to a plain mrb_int (bint_norm,
-  # 3rd/mruby/mrbgems/mruby-bigint/core/bigint.c) -- pure waste there, since
-  # 64 bits is more than enough for any of these three constants. Loading
-  # this module's own compiled constant once, here, at LCF's own module-body
-  # execution (this file's own load time) pays that cost once instead of
-  # per #read_ber/#unpack_int32/#pack_int32 call the way a bare inline
-  # literal did -- every reference below is a plain GETCONST fetching that
-  # already-materialized Integer object, not another OP_LOADL/
-  # mrb_bint_new_str round trip.
-  #
-  # Bare literals, not `1 << 32`/`1 << 31` shift expressions: mrbc constant-
-  # folds a shift whose operands are both literals at COMPILE time, and the
-  # IREP bignum-pool entry that folding produces does not survive being
-  # cross-compiled by a 64-bit-mrb_int host `mrbc` (this project's own
-  # desktop build, AGENTS.md's "mrb_int is 32-bit on the cross targets") and
-  # then loaded by a 32-bit-mrb_int target VM (Emscripten/Wio/PSP) --
-  # `mrb_load_irep_file` on the 32-bit side fails the whole compiled unit
-  # with "irep load error", before any of this module's own code ever runs.
-  # A bare bignum literal's own pool entry does not have this problem
-  # (confirmed directly: cross-compiling `0x1_0000_0000`-as-a-literal with a
-  # 64-bit `mrbc` and loading it with a 32-bit runtime works; cross-
-  # compiling `1 << 32` the same way does not) -- only the *computed-at-
-  # compile-time* form is broken, so spelling these three constants as plain
-  # hex literals keeps the exact same "computed once, at load time" win
-  # while staying loadable on every target.
-  INT32_MASK = 0xffff_ffff
   # The largest chunk id / table row id a reader accepts. A chunk id indexes a
   # Ruby Array (Array1D#@data), so an id read from a corrupt or hostile file
   # ("chunk 2000000000") would otherwise ask for a multi-gigabyte array and die
@@ -56,11 +13,19 @@ module LCF
   # comes near this: the schema's highest field id is 140 and database tables
   # hold a few thousand rows.
   MAX_CHUNK_ID = 0xffff
-  INT32_SIGN_BIT = 0x8000_0000
-  INT32_WRAP = 0x1_0000_0000
+  # LAZY_CHUNKS: the smallest chunk (and table) a file-backed record leaves in
+  # its file instead of reading into a String (Array1D#initialize's +io+).
+  LAZY_MIN = 2048
 
+  # The BER integers of the format (base-128, big-endian, 0x80 the continuation
+  # bit) as RPG_RT stores them: the low 32 bits read as signed, so -1 is the five
+  # bytes 8f ff ff ff 7f. Four groups stay below 2**28; from the fifth on the
+  # native LCF.ber_shift keeps only 32 bits, so no step needs a bignum on a
+  # 32-bit mrb_int. LCF.ber_value (the same for a String's leading bytes) and
+  # LCF.append_ber (the shortest encoding) are native too (src/lcf.cxx).
   def self.read_ber(s)
     ret = 0
+    n = 0
     loop do
       b = s.getbyte
       # A BER integer whose final byte still has the continuation bit set has
@@ -68,69 +33,222 @@ module LCF
       # mistyped as :int, not a valid BER number). Fail loudly instead of
       # letting `nil & 0x7f` collapse to `false` and raise a cryptic TypeError.
       raise 'truncated BER integer' if b.nil?
-      ret = (ret << 7) | (b & 0x7f)
+      ret = n < 4 ? (ret << 7) | (b & 0x7f) : ber_shift(ret, b)
+      n += 1
       break if (b & 0x80) == 0
     end
-    # RPG_RT writes a negative number as its 32-bit two's-complement form (-1 is
-    # the five bytes 8f ff ff ff 7f), so the low 32 bits are reinterpreted as
-    # signed. Done arithmetically rather than with `[ret].pack('L').unpack1('l')`
-    # because on a target whose `mrb_int` is 32-bit -- the browser/Emscripten
-    # build, Wio, PSP -- `ret` is already a bignum here, and pack has to convert
-    # it back to an `mrb_int` to write it: it raised `RangeError: integer out of
-    # range` on every value with the high bit set, i.e. on every negative
-    # parameter. That is one command list into any real project, so New Game
-    # failed for every RPG2000 game in the browser ("Failed to start new game:
-    # integer out of range"). The subtraction below reduces the bignum back into
-    # `mrb_int` range instead, which is exactly what pack could not do.
-    ret &= INT32_MASK
-    ret >= INT32_SIGN_BIT ? ret - INT32_WRAP : ret
+    ret
   end
 
-  # Inverse of read_ber: encode an integer as a base-128 (BER) big-endian byte
-  # string, every byte but the last carrying the 0x80 continuation bit. The
-  # value is first reduced to its 32-bit two's-complement form so that negative
-  # numbers round-trip through read_ber (which reinterprets the low 32 bits as
-  # signed) -- e.g. -1 becomes the five bytes 8f ff ff ff 7f, exactly as RPG_RT
-  # writes it. Non-negative numbers use the shortest encoding (RPG_RT's own),
-  # so a value read from a real file re-encodes to the identical bytes.
+  # Inverse of read_ber: negative numbers are written as their 32-bit two's
+  # complement, non-negative ones in the shortest form, so a value read from a
+  # real file re-encodes to the identical bytes.
   def self.write_ber(n)
-    n &= INT32_MASK
-    groups = [n & 0x7f]
-    while n > 0x7f
-      n >>= 7
-      groups.unshift(n & 0x7f)
-    end
-    last = groups.size - 1
-    bytes = []
-    groups.each_with_index { |g, i| bytes << (i < last ? (g | 0x80) : g) }
-    bytes.pack('C*')
+    append_ber(String.new, n)
+  end
+
+  # SHARED_STR: one frozen String per byte value, and one empty one, stand for every 1-byte or empty chunk and
+  # command string (most chunks of an event page are one byte). Frozen, so a caller that mutates one raises instead
+  # of changing them all. Each freeze is of a String literal: bc2cpp's closed world then knows no class object is
+  # frozen (`b.chr.freeze` would turn its constant-definition elision off for the whole world).
+  def self.byte_str b
+    return nil if b.nil? # getbyte at the end of the stream: the caller's truncation check raises
+
+    strs = (@byte_strs ||= [])
+    str = strs[b]
+    return str if str
+
+    str = "\0"
+    str.setbyte(0, b)
+    strs[b] = str.freeze
+  end
+
+  def self.empty_str
+    @empty_str ||= ''.freeze
+  end
+
+  # The +len+ bytes of +s+ at +pos+: a shared String for 0 or 1 byte, else a slice that shares s's buffer.
+  def self.chunk_str s, pos, len
+    return byte_str(s.getbyte(pos)) if len == 1
+    return empty_str if len == 0
+
+    s.byteslice(pos, len)
+  end
+
+  # STR_POOL: a decoded LCF string of at most 32 bytes comes back frozen and shared with the last equal one decoded
+  # into its slot of a 64-slot table (a map's events name the same charset, sound or face a hundred times). Frozen
+  # through `-s`, not `freeze` (see SHARED_STR). Callers never mutate these, so a mutation raises FrozenError.
+  def self.pool_str s
+    return empty_str if s.empty?
+    return s if s.bytesize > 32
+
+    pool = (@str_pool ||= Array.new(64))
+    i = s.hash & 63
+    hit = pool[i]
+    return hit if hit == s
+
+    pool[i] = -s
   end
 
   class Tree
+    # +maps+, the map ids in tree order, is an Array or, from .packed, two little-endian bytes an id.
     def initialize(selected_id, maps)
       @selected_id = selected_id
       @maps = maps
     end
 
-    attr_reader :selected_id, :maps
-  end
+    attr_reader :selected_id
 
-  # One decoded RPG2000 event command: an opcode, an indent level (used for
-  # branch/loop nesting), an optional string argument and an integer parameter
-  # list.
-  class EventCommand
-    attr_reader :code, :indent, :string, :parameters
+    def maps
+      m = @maps
+      return m if m.is_a?(Array)
 
-    def initialize(code, indent, string, parameters)
-      @code = code
-      @indent = indent
-      @string = string
-      @parameters = parameters
+      out = []
+      i = 0
+      n = m.bytesize
+      while i < n
+        out.push(m.getbyte(i) | (m.getbyte(i + 1) << 8))
+        i += 2
+      end
+      out
     end
 
-    # Parameters are frequently accessed past the end of short lists; treat
-    # missing parameters as 0 to match RPG2000's behaviour.
-    def param(i); @parameters[i] || 0; end
+    # TREE_ORDER: the ids as two bytes each, half the words an Array of them takes, while each is 0 .. 0xffff (the
+    # engine never reads the order; LCF tools do, through #maps).
+    def self.packed(ids)
+      i = 0
+      n = ids.size
+      while i < n
+        id = ids[i]
+        return ids unless id.is_a?(Integer) && id >= 0 && id <= 0xffff
+
+        i += 1
+      end
+      out = "\0\0" * n
+      i = 0
+      while i < n
+        out.setbyte(2 * i, ids[i] & 0xff)
+        out.setbyte(2 * i + 1, ids[i] >> 8)
+        i += 1
+      end
+      out
+    end
+  end
+
+  # One RPG2000 event command: an opcode, an indent level (used for branch/loop nesting), an optional string argument
+  # and an integer parameter list. FLYWEIGHT_COMMAND: it is command @index of an EventList and decodes each field from
+  # the list's bytes when read, so a command keeps no String or Array of its own (#parameters is a new Array a call).
+  class EventCommand
+    # A command of its own, in a one-command list.
+    def self.build(code, indent, string, parameters)
+      EventCommand.new(EventList.new(LCF.append_event_command(String.new, code, indent, string, parameters)), 0)
+    end
+
+    def initialize(list, index)
+      @list = list
+      @index = index
+    end
+
+    def code; @list.code_at(@index) end
+
+    def indent; @list.indent_at(@index) end
+
+    def string; @list.string_at(@index) end
+
+    def parameters; @list.params_at(@index) end
+
+    # Parameter +i+, 0 past the end of the list: RPG2000 reads a missing parameter as 0.
+    def param(i); @list.param_at(@index, i) end
+
+    def param_count; @list.param_count_at(@index) end
+  end
+
+  # EVENT_LIST: an event command list as its LCF bytes and the native index of
+  # each command's offset (LCF.event_index, src/lcf.cxx); the :event_packed
+  # schema type. A list nobody runs holds no command objects: #[] builds a new
+  # LCF::EventCommand on every read, and #command (the interpreter's read) keeps
+  # what it built once the list reads back. Read-only: a writer stores a new list.
+  class EventList
+    # An EventList as is; an Array of EventCommand (or nil) encoded into one.
+    def self.of list
+      return list if list.is_a?(EventList)
+
+      EventList.new(LCF.encode_event_commands(list || []))
+    end
+
+    def self.empty
+      @empty ||= EventList.new(LCF.empty_str)
+    end
+
+    def initialize bytes
+      @bytes = bytes
+      @starts = LCF.event_index(bytes)
+    end
+
+    def size; LCF.event_count(@bytes, @starts) end
+
+    def empty?; size == 0 end
+
+    # Command +i+ as Array#[] indexes: negative from the end, nil outside.
+    def [] i
+      n = size
+      i += n if i < 0
+      return nil if i < 0 || i >= n
+
+      EventCommand.new(self, i)
+    end
+
+    # Command +i+ as #[] reads it. A list read straight through (a cutscene)
+    # keeps nothing; from its first read of an earlier command on (a parallel
+    # process restarting, a loop) each command is built once and kept.
+    def command i
+      cmds = @cmds
+      unless cmds
+        last = @last_read || 0
+        @last_read = i
+        return self[i] if i >= last
+
+        cmds = @cmds = []
+      end
+      cmd = cmds[i]
+      return cmd if cmd
+
+      cmd = self[i]
+      cmds[i] = cmd if cmd
+      cmd
+    end
+
+    # The code / indent of command +i+ (0...size) without building it.
+    def code_at i; LCF.event_code(@bytes, @starts, i) end
+
+    def indent_at i; LCF.event_indent(@bytes, @starts, i) end
+
+    # The fields of command +i+ (0...size), as EventCommand reads them.
+    def string_at i; LCF.pool_str(LCF.event_string(@bytes, @starts, i) || LCF.empty_str) end
+
+    def params_at i; LCF.event_params(@bytes, @starts, i) end
+
+    def param_at i, k; LCF.event_param(@bytes, @starts, i, k) end
+
+    def param_count_at i; LCF.event_param_count(@bytes, @starts, i) end
+
+    def each
+      i = 0
+      n = size
+      while i < n
+        yield self[i]
+        i += 1
+      end
+      self
+    end
+
+    def to_a
+      out = []
+      each { |c| out.push c }
+      out
+    end
+
+    def to_lcf; @bytes end
   end
 
   # Decode a packed event command list (the `:event` schema type, used by event
@@ -138,19 +256,7 @@ module LCF
   # (length-prefixed, cp932), then a count-prefixed list of integer parameters.
   # The list runs to the end of the blob.
   def self.parse_event_commands d
-    s = StringIO.new d
-    cmds = []
-    until s.eof?
-      code = read_ber s
-      indent = read_ber s
-      slen = read_ber s
-      str = slen > 0 ? cp932_to_utf8(s.read(slen)) : ''
-      pcount = read_ber s
-      params = []
-      (0...pcount).each { params.push read_ber s }
-      cmds.push EventCommand.new(code, indent, str, params)
-    end
-    cmds
+    EventList.new(d).to_a
   end
 
   # One decoded RPG2000 move-route command: a command id plus the optional
@@ -181,16 +287,27 @@ module LCF
   # blob #parse_event_commands reads. Its exact inverse: a list parsed then
   # re-encoded without edits reproduces the original bytes.
   def self.encode_event_commands(cmds)
+    return cmds.to_lcf if cmds.is_a?(EventList)
+
     out = String.new
     cmds.each do |c|
       code = c.respond_to?(:code) ? c.code : c[:code]
       indent = c.respond_to?(:indent) ? c.indent : c[:indent]
-      str = binstr(utf8_to_cp932((c.respond_to?(:string) ? c.string : c[:string]) || ''))
+      str = c.respond_to?(:string) ? c.string : c[:string]
       params = c.respond_to?(:parameters) ? c.parameters : c[:parameters]
-      out = out + write_ber(code) + write_ber(indent) +
-            write_ber(str.bytesize) + str + write_ber(params.size)
-      params.each { |p| out = out + write_ber(p) }
+      append_event_command(out, code, indent, str, params)
     end
+    out
+  end
+
+  # Appends one command (see .parse_event_commands) to +out+ and returns +out+.
+  def self.append_event_command(out, code, indent, string, params)
+    str = binstr(utf8_to_cp932(string || ''))
+    append_ber(out, code)
+    append_ber(out, indent)
+    append_ber(out, str.bytesize) << str
+    append_ber(out, params.size)
+    params.each { |p| append_ber(out, p) }
     out
   end
 
@@ -200,29 +317,48 @@ module LCF
   # and/or a few BER integer parameters, selected by the id. The list runs to
   # the end of the blob (its length is also stored separately as `command_size`).
   def self.parse_move_commands d
-    s = StringIO.new d
     cmds = []
-    until s.eof?
-      id = read_ber s
-      str = ''
+    pos = 0
+    size = d.bytesize
+    while pos < size
+      id = ber_at d, pos
+      pos = ber_next d, pos
+      str = empty_str
       a = b = c = 0
       case id
       when MOVE_SWITCH_ON, MOVE_SWITCH_OFF
-        a = read_ber s
-      when MOVE_CHANGE_GRAPHIC
-        slen = read_ber s
-        str = slen > 0 ? cp932_to_utf8(s.read(slen)) : ''
-        a = read_ber s
-      when MOVE_PLAY_SOUND
-        slen = read_ber s
-        str = slen > 0 ? cp932_to_utf8(s.read(slen)) : ''
-        a = read_ber s
-        b = read_ber s
-        c = read_ber s
+        a = ber_at d, pos
+        pos = ber_next d, pos
+      when MOVE_CHANGE_GRAPHIC, MOVE_PLAY_SOUND
+        slen = ber_at d, pos
+        pos = ber_next d, pos
+        if slen > 0
+          str = pool_str(cp932_to_utf8(d.byteslice(pos, slen)))
+          pos += slen
+        end
+        a = ber_at d, pos
+        pos = ber_next d, pos
+        if id == MOVE_PLAY_SOUND
+          b = ber_at d, pos
+          pos = ber_next d, pos
+          c = ber_at d, pos
+          pos = ber_next d, pos
+        end
       end
-      cmds.push MoveCommand.new(id, str, a, b, c)
+      bare = id >= 0 && id < BARE_MOVE_IDS && str.empty? && a == 0 && b == 0 && c == 0
+      cmds.push(bare ? bare_move(id) : MoveCommand.new(id, str, a, b, c))
     end
     cmds
+  end
+
+  # SHARED_MOVE: one MoveCommand per id stands for every parameterless command of a decoded route (most of a route
+  # is bare moves and turns). A MoveCommand has no writers, so sharing one changes nothing a reader sees. Ids past
+  # the format's (0..45) are not shared, so a corrupt id cannot size the table.
+  BARE_MOVE_IDS = 64
+
+  def self.bare_move id
+    moves = (@bare_moves ||= [])
+    moves[id] ||= MoveCommand.new(id, empty_str, 0, 0, 0)
   end
 
   # Encode a list of MoveCommand (or {command_id:, parameter_string:,
@@ -238,16 +374,20 @@ module LCF
       a = (c.respond_to?(:parameter_a) ? c.parameter_a : c[:parameter_a]) || 0
       b = (c.respond_to?(:parameter_b) ? c.parameter_b : c[:parameter_b]) || 0
       cc = (c.respond_to?(:parameter_c) ? c.parameter_c : c[:parameter_c]) || 0
-      out = out + write_ber(id)
+      append_ber(out, id)
       case id
       when MOVE_SWITCH_ON, MOVE_SWITCH_OFF
-        out = out + write_ber(a)
+        append_ber(out, a)
       when MOVE_CHANGE_GRAPHIC
         str = binstr(utf8_to_cp932(str_field || ''))
-        out = out + write_ber(str.bytesize) + str + write_ber(a)
+        append_ber(out, str.bytesize) << str
+        append_ber(out, a)
       when MOVE_PLAY_SOUND
         str = binstr(utf8_to_cp932(str_field || ''))
-        out = out + write_ber(str.bytesize) + str + write_ber(a) + write_ber(b) + write_ber(cc)
+        append_ber(out, str.bytesize) << str
+        append_ber(out, a)
+        append_ber(out, b)
+        append_ber(out, cc)
       end
     end
     out
@@ -286,17 +426,35 @@ module LCF
     def field? sym ; @by_name.key? sym end
   end
 
-  # Read one section of a file sequentially from the stream +io+.
-  def self.read_section io, s
-    case s[:type]
-    when :Array2D ; Array2D.new io, s
+  # MAPPED_LCF: the bytes of the open file +io+ where the platform holds them (LCF.mapped_file), or nil.
+  def self.map_io io
+    io.is_a?(::File) ? mapped_file(io.path) : nil
+  end
+
+  # LCF::ShortArray (src/lcf.cxx): `[]` and `[]=` are Ruby over the native #get and #set, so the compiled world
+  # has a definer of each to dispatch to (it reads no operator from a native method table).
+  class ShortArray
+    def [] i ; get i end
+    def []= i, v ; set i, v end
+  end
+
+  # Read one section of a file sequentially from the stream +io+. With +lazy+
+  # (LCF::File#lazy_io), a table section keeps only each row's offset in it.
+  def self.read_section io, s, lazy = nil
+    case sget(s, :type)
+    when :Array2D ; lazy ? Array2D.lazy_section(lazy, s) : Array2D.new(io, s)
     when :Array1D ; Array1D.new io, s
     when :Tree
       map_count = read_ber io
-      maps = Array.new(map_count) { read_ber io }
-      Tree.new read_ber(io), maps
+      maps = [nil] * map_count
+      i = 0
+      while i < map_count
+        maps[i] = read_ber io
+        i += 1
+      end
+      Tree.new read_ber(io), Tree.packed(maps)
     else
-      raise "Unsupported section type: #{s[:type]}"
+      raise "Unsupported section type: #{sget(s, :type)}"
     end
   end
 
@@ -306,60 +464,51 @@ module LCF
     # edition_default -- and a callable (`-> { ... }`) default is lazy:
     # evaluate it, so the value resolves, not the Proc itself.
     unless d
-      dv = s[:default]
+      dv = sget(s, :default)
       return edition_default(dv) if dv.is_a?(Symbol)
       return dv.respond_to?(:call) ? dv.call : dv
     end
     raise TypeError, "LCF field bytes are #{d.class}, not String" unless d.is_a?(String)
 
-    case s[:type]
+    case sget(s, :type)
     when :Array1D ; return Array1D.new d, s
     when :Array2D ; return Array2D.new d, s
-    when :int ; return read_ber StringIO.new(d)
+    when :int ; return ber_value(d)
     when :bool
       raise "invalid bool size: #{d.size}" if d.size != 1
-      return d.bytes[0] != 0
+      return d.getbyte(0) != 0
     when :int16_array
       vals = d.unpack(int16_format(s))
-      return vals unless s[:order]
+      order = sget(s, :order)
+      return vals unless order
       h = {}
-      s[:order].each_with_index { |name, i| h[name] = vals[i] }
+      order.each_with_index { |name, i| h[name] = vals[i] }
       return h
+    when :int16_packed ; return ShortArray.unpack(d)
     when :int8_array ; return d.bytes
-    when :uint8 ; return d.bytes[0]
+    when :uint8 ; return d.getbyte(0)
     when :bool_array ; return d.bytes.map { |b| b != 0 }
     when :int32_array ; return unpack_int32(d)
     when :double ; return double_decode(d)
     when :event ; return parse_event_commands(d)
+    when :event_packed ; return EventList.new(d)
     when :move_commands ; return parse_move_commands(d)
-    when :string ; return LCF.cp932_to_utf8 d
+    when :string ; return LCF.pool_str(LCF.cp932_to_utf8(d))
     when :Tree
-      s = StringIO.new(d)
-      map_count = read_ber s
+      pos = 0
+      map_count = ber_at d, pos
+      pos = ber_next d, pos
       maps = []
-      (0...map_count).each { maps.push read_ber s }
-      selected_id = read_ber s
-      return Tree.new(selected_id, maps)
+      k = 0
+      while k < map_count
+        maps.push ber_at(d, pos)
+        pos = ber_next d, pos
+        k += 1
+      end
+      return Tree.new(ber_at(d, pos), Tree.packed(maps))
     end
 
-    raise "Unsupported type: #{s[:type]}"
-  end
-
-  # Decode a packed sequence of little-endian signed 32bit integers.
-  #
-  # Self-called bare at #to_rb's own `:int32_array` arm, `unpack_int32(d)`
-  # (mruby-lcf/mrblib/lcf.rb) -- the loop always returns `out`, a freshly
-  # built Array, never nil.
-  def self.unpack_int32 d
-    bytes = d.bytes
-    out = []
-    (0...(bytes.size / 4)).each do |i|
-      b = i * 4
-      v = bytes[b] | (bytes[b + 1] << 8) | (bytes[b + 2] << 16) | (bytes[b + 3] << 24)
-      v -= INT32_WRAP if v >= INT32_SIGN_BIT
-      out.push v
-    end
-    out
+    raise "Unsupported type: #{sget(s, :type)}"
   end
 
   # Coerce a value to a raw byte string safe to concatenate with other byte
@@ -372,22 +521,21 @@ module LCF
     s.respond_to?(:force_encoding) ? s.dup.force_encoding('BINARY') : s
   end
 
-  # Encode an array of signed 32bit integers as packed little-endian bytes --
-  # the inverse of unpack_int32 (used for the save file's variable table).
-  def self.pack_int32 a
-    out = []
-    a.each do |v|
-      v &= INT32_MASK
-      out.push(v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff, (v >> 24) & 0xff)
-    end
-    out.pack('C*')
-  end
-
   # The unpack template of an :int16_array field: the schema's `format:` (a full
   # String#unpack template, e.g. 'S<*' for unsigned), else signed little-endian.
   # The schema is the source; every reader of these fields goes through here.
   def self.int16_format s
-    (s && s[:format]) || 's<*'
+    (s && sget(s, :format)) || 's<*'
+  end
+
+  # A schema node is a Hash or, in a build with the ROM schema (gen_schema_rom.rb), a node's handle, a negative
+  # Integer. These are the only reads of one (scripts/bc2cpp-rpg/lcf_schema_rom_check.rb holds the world to them).
+  def self.sget s, key
+    s.is_a?(Integer) ? LCF.rom_get(s, key) : s[key]
+  end
+
+  def self.skeys s
+    s.is_a?(Integer) ? LCF.rom_keys(s) : s.keys
   end
 
   # Encode an array of 16bit integers as packed little-endian bytes -- the
@@ -483,99 +631,16 @@ module LCF
 
   # FLOAT-CODEC-BEGIN: the Float codec of the :double save fields. mruby-lcf/gen_lcf_nofloat.rb replaces the
   # whole block on a no-Float build (MRB_NO_FLOAT), where the same four names use the fixed-point codec.
-  # Decode a little-endian IEEE-754 64bit double (used by the save file's
-  # timestamp field). Assembled from raw bytes -- like unpack_int32 -- so it does
-  # not depend on the optional 'E' pack directive. Returns nil for a short blob.
-  def self.unpack_double d
-    return nil if d.nil? || d.bytesize < 8
-    b = d.bytes
-    bits = 0
-    7.downto(0) { |i| bits = (bits << 8) | b[i] }
-    sign = (bits >> 63) & 1
-    exp  = (bits >> 52) & 0x7ff
-    frac = bits & 0x000f_ffff_ffff_ffff
-    if exp == 0x7ff
-      return 0.0 / 0.0 unless frac == 0 # NaN
-      return sign == 1 ? (-1.0 / 0.0) : (1.0 / 0.0) # +/- infinity
-    elsif exp == 0
-      val = frac * (2.0 ** -1074)
-    else
-      val = (1.0 + frac * (2.0 ** -52)) * (2.0 ** (exp - 1023))
-    end
-    sign == 1 ? -val : val
-  end
-
-  # Encode a Ruby Float as a little-endian IEEE-754 64bit double -- the inverse
-  # of unpack_double (the save file's timestamp field). Assembled byte-wise from
-  # the sign / biased exponent / 52bit mantissa so it needs neither the 'E' pack
-  # directive nor a full 64bit integer (mruby's Integer is 63bit): the sign and
-  # exponent land in the top two bytes and the mantissa fills the low seven, so
-  # no intermediate value ever exceeds 2**52. Finite values (including 0.0) and
-  # NaN are handled; a timestamp is always finite and non-negative, which is also
-  # the domain unpack_double reproduces exactly (its 63bit assembly cannot hold a
-  # bit pattern with the sign or a very large exponent set).
-  def self.pack_double v
-    v = v.to_f
-    sign = 0
-    if v != v                       # NaN
-      exp = 0x7ff
-      # A bare literal, not `1 << 51`: mrbc constant-folds a shift whose
-      # operands are both literals at compile time, and the resulting IREP
-      # bignum-pool entry does not survive being cross-compiled by this
-      # project's own 64-bit-mrb_int host `mrbc` and loaded by a
-      # 32-bit-mrb_int target VM (see INT32_MASK's own comment near the top
-      # of this file for the full mechanism) -- `mrb_load_irep_file` on the
-      # 32-bit side fails to load this whole gem with "irep load error"
-      # before any of its code, called or not, ever runs.
-      frac = 0x0008_0000_0000_0000 # 2**51
-    elsif v == 0.0
-      exp = 0
-      frac = 0
-    else
-      if v < 0.0
-        sign = 1
-        v = -v
-      end
-      e = 0
-      while v >= 2.0 && e < 1024
-        v = v / 2.0
-        e = e + 1
-      end
-      while v < 1.0 && e > -1074
-        v = v * 2.0
-        e = e - 1
-      end
-      exp = e + 1023
-      # 52bit mantissa of the normalised significand (1.xxxx -> xxxx), rounded.
-      frac = ((v - 1.0) * 4503599627370496.0 + 0.5).to_i
-      if frac >= 4503599627370496   # rounding carried into the next binade
-        frac = 0
-        exp = exp + 1
-      end
-      if exp >= 0x7ff               # overflow -> infinity
-        exp = 0x7ff
-        frac = 0
-      elsif exp <= 0                # underflow -> flush to zero
-        exp = 0
-        frac = 0
-      end
-    end
-    b = []
-    b[0] = frac & 0xff
-    b[1] = (frac >> 8) & 0xff
-    b[2] = (frac >> 16) & 0xff
-    b[3] = (frac >> 24) & 0xff
-    b[4] = (frac >> 32) & 0xff
-    b[5] = (frac >> 40) & 0xff
-    b[6] = ((exp & 0xf) << 4) | ((frac >> 48) & 0xf)
-    b[7] = (sign << 7) | ((exp >> 4) & 0x7f)
-    b.pack('C*')
-  end
-
+  # LCF.unpack_double / LCF.pack_double (src/lcf.cxx) are the IEEE-754 codec of
+  # the save file's timestamp, native so no 64-bit Integer is built.
   def self.double_decode d; unpack_double(d) end
   def self.double_encode v; pack_double(v) end
   def self.double_value? v; v.is_a?(Float) end
   def self.double_default whole; whole.to_f end
+  # The :double value of a fixed-point n in 1/1024 units, and the fixed value of a :double (Float, or a whole
+  # Integer taken as pixels). The no-Float build holds the :double as the fixed value already.
+  def self.double_from_fixed n; n.to_f / 1024 end
+  def self.double_to_fixed v; v.is_a?(Float) ? (v * 1024).round : v * 1024 end
   # FLOAT-CODEC-END
 
   # Encode a Ruby value back to the raw chunk bytes for a schema field -- the
@@ -594,9 +659,10 @@ module LCF
     when :int8_array ; value.pack('C*')
     when :bool_array ; value.map { |b| b ? 1 : 0 }.pack('C*')
     when :int16_array ; pack_int16 value
+    when :int16_packed ; value.is_a?(ShortArray) ? value.to_lcf : pack_int16(value)
     when :int32_array ; pack_int32 value
     when :string ; utf8_to_cp932 value
-    when :event ; encode_event_commands value
+    when :event, :event_packed ; encode_event_commands value
     when :move_commands ; encode_move_commands value
     when :Array1D, :Array2D
       return binstr(value) if value.is_a? String
@@ -618,8 +684,9 @@ module LCF
   # reference an existing shared constant like `elements: COMMON_EVENT`) is
   # returned as-is.
   def self.elements_of schema
-    e = schema[:elements]
-    return e if e.is_a?(Hash)
+    e = sget(schema, :elements)
+    # A ROM node, or a caller's Hash around one (`{ elements: LCF::Schema::SE }`), holds the table as its handle.
+    return e if e.is_a?(Hash) || (e.is_a?(Integer) && e < 0)
     # A bc2cpp build folds each lambda into a byte table (gen_schema_tables.rb): `elements:` is the table's number
     # and the native LCF.schema_table builds the Hash, so no bytecode runs for it.
     return schema[:elements] = LCF.schema_table(e) if e.is_a?(Integer)
@@ -674,11 +741,29 @@ module LCF
   # NoMethodError for module LCF.
 
   class Array1D
-    def initialize s, schema
-      s = StringIO.new s if s.is_a? String
+    # An empty, writable record over +elements+ (a schema constant), to fill through #[]= and #to_lcf.
+    def self.blank_record elements
+      Array1D.new '', { elements: elements }
+    end
 
-      @data = []
+    # LAZY_CHUNKS: +io+ is the open file +s+ reads (LCF::File#lazy_io), which
+    # stays open and unwritten while this record lives (LCF::File#save_to reads
+    # it all back first). A chunk of LAZY_MIN bytes or more is then left there:
+    # @data holds the file offset of its length, and #chunk_bytes, or a lazy
+    # Array2D for a table chunk, reads it when it is used.
+    # LAZY_RECORD: a record read from a String keeps only that String (@buf, no
+    # @data): a read finds its chunk there (LCF.chunk_at), and the first write
+    # splits it into @data (#materialize).
+    def initialize s, schema, io = nil
       @schema = schema
+      @io = io
+      if s.is_a? String
+        read_chunks s, nil
+        @buf = s
+        return
+      end
+      @data = []
+      size = io ? io.size : 0
 
       begin
         until s.eof?
@@ -686,11 +771,21 @@ module LCF
           break if idx == 0
           raise "chunk id #{idx} out of range" if idx < 0 || idx > MAX_CHUNK_ID
 
+          at = io ? io.pos : 0
           len = LCF.read_ber s
+          if io && len >= LAZY_MIN
+            raise "truncated chunk #{idx}: #{len} bytes declared" if io.pos + len > size
+            io.seek(io.pos + len)
+            @data[idx] = at
+            next
+          end
           # A chunk that runs past the end of the stream is a truncated file, not
           # a shorter chunk: reading it short would load the file with that
           # field silently garbled or missing.
-          d = len > 0 ? s.read(len) : ''
+          d = if len == 1 then LCF.byte_str(s.getbyte)
+              elsif len > 0 then s.read(len)
+              else LCF.empty_str
+              end
           raise "truncated chunk #{idx}: #{len} bytes declared" if len < 0 || d.nil? || d.bytesize != len
           @data[idx] = d
         end
@@ -725,15 +820,33 @@ module LCF
     # be a record unprovable for bc2cpp's closed-world compile). A name the record's schema does not declare resolves to
     # a nil chunk id and raises, as the dotted form did.
     def [] idx
-      idx = sym2idx[idx] if idx.is_a? Symbol
-      cached = @decoded && @decoded[idx]
+      idx = field_id(idx) if idx.is_a? Symbol
+      cached = decoded idx
       return cached if cached
-      elem = LCF.elements_of(@schema)[idx]
-      value = LCF.to_rb @data[idx], elem
-      if value.is_a?(Array1D) || value.is_a?(Array2D) ||
-         elem[:type] == :event || elem[:type] == :move_commands
-        @decoded ||= {}
-        @decoded[idx] = value
+      data = @data
+      d = data ? data[idx] : nil
+      return d if d.is_a?(ShortArray)
+
+      elem = LCF.sget(LCF.elements_of(@schema), idx)
+      value = if data.nil?
+                v = buf_value idx, elem
+                # SHORT_LAYER: kept, as below, so every read shares the one table and #to_lcf writes its edits.
+                keep_decoded idx, v if v.is_a?(ShortArray)
+                v
+              elsif !d.is_a?(Integer)
+                v = LCF.to_rb d, elem
+                # SHORT_LAYER: a map layer's table holds the same 2 bytes a tile its chunk did, so it takes the
+                # chunk's place (#to_lcf writes it back through ShortArray#to_lcf) and every read shares it.
+                data[idx] = v if v.is_a?(ShortArray) && d.is_a?(String) && d.bytesize == v.size * 2
+                v
+              elsif LCF.sget(elem, :type) == :Array2D
+                Array2D.new @io, elem, d
+              else
+                LCF.to_rb chunk_bytes(d), elem
+              end
+      if value.is_a?(Array1D) || value.is_a?(Array2D) || value.is_a?(EventList) ||
+         LCF.sget(elem, :type) == :event || LCF.sget(elem, :type) == :move_commands
+        keep_decoded idx, value
       end
       value
     end
@@ -748,8 +861,9 @@ module LCF
     # which asks whether the schema declares the name at all (a declared but
     # absent field is `field?` true, `key?` false, and reads its default).
     def key? idx
-      idx = sym2idx[idx] if idx.is_a? Symbol
-      !@data[idx].nil?
+      idx = field_id(idx) if idx.is_a? Symbol
+      data = @data
+      data ? !data[idx].nil? : !LCF.chunk_at(@buf, idx).nil?
     end
 
     # Raw little-endian int16 values of a chunk, bypassing any schema `order`
@@ -757,8 +871,34 @@ module LCF
     # parameter growth curve, six shorts per level) whose typed `[]` read only
     # surfaces the first row. Returns nil when the chunk is absent.
     def int16_values idx
-      d = @data[idx]
-      d && d.unpack(LCF.int16_format(LCF.elements_of(@schema)[idx]))
+      data = @data
+      d = chunk_value_bytes(data ? data[idx] : buf_bytes(idx))
+      d && d.unpack(LCF.int16_format(LCF.sget(LCF.elements_of(@schema), idx)))
+    end
+
+    # INT16_AT: #int16_values's count, and its value +i+ read in place (a negative +i+ counts from the end), or nil
+    # past either end or for an absent chunk. An actor's parameter curve is several hundred values, which #int16_values
+    # unpacks into an Array a word each to read six.
+    def int16_count idx
+      data = @data
+      d = chunk_value_bytes(data ? data[idx] : buf_bytes(idx))
+      d && d.bytesize / 2
+    end
+
+    def int16_at idx, i
+      data = @data
+      d = chunk_value_bytes(data ? data[idx] : buf_bytes(idx))
+      return nil unless d
+
+      n = d.bytesize / 2
+      i += n if i < 0
+      return nil unless i >= 0 && i < n
+
+      v = d.getbyte(2 * i) | (d.getbyte(2 * i + 1) << 8)
+      # 'S' (83) is an unsigned format (LCF.int16_format); 's', the default, signed.
+      return v if LCF.int16_format(LCF.sget(LCF.elements_of(@schema), idx)).getbyte(0) == 83
+
+      v >= 0x8000 ? v - 0x10000 : v
     end
 
     # Drop a chunk entirely, so #to_lcf omits it rather than writing an empty
@@ -768,9 +908,10 @@ module LCF
     # zero-command interpreter state behind, where removing the chunk resumes
     # with no event running at all. Returns the removed raw bytes, or nil.
     def delete idx
-      was = @data[idx]
+      materialize
+      was = chunk_value_bytes(@data[idx])
       @data[idx] = nil
-      @decoded.delete(idx) if @decoded
+      drop_decoded idx
       was
     end
 
@@ -781,16 +922,17 @@ module LCF
     # forwards here blindly for either key type, so this stays consistent
     # with #[] and #key?.
     def []= idx, value
-      idx = sym2idx[idx] if idx.is_a? Symbol
-      elem = @schema && LCF.elements_of(@schema)[idx]
+      idx = field_id(idx) if idx.is_a? Symbol
+      materialize
+      elem = @schema && LCF.sget(LCF.elements_of(@schema), idx)
       if elem
-        @data[idx] = LCF.encode(value, elem[:type])
+        @data[idx] = LCF.encode(value, LCF.sget(elem, :type))
       elsif value.is_a? String
         @data[idx] = LCF.binstr(value)
       else
         raise "cannot encode chunk #{idx} without a schema"
       end
-      @decoded.delete(idx) if @decoded
+      drop_decoded idx
       value
     end
 
@@ -808,12 +950,14 @@ module LCF
     # real RPG2000/2003 .lsd ends on the last chunk's bytes).
     def to_lcf terminate = true
       out = String.new
-      @data.each_with_index do |v, idx|
+      (@data || buf_table).each_with_index do |v, idx|
         next if idx == 0 || v.nil?
+        v = chunk_bytes(v) if v.is_a?(Integer)
         bytes = LCF.binstr(v.is_a?(String) ? v : v.to_lcf)
-        out = out + LCF.write_ber(idx) + LCF.write_ber(bytes.bytesize) + bytes
+        LCF.append_ber(out, idx)
+        LCF.append_ber(out, bytes.bytesize) << bytes
       end
-      out = out + LCF.write_ber(0) if terminate
+      LCF.append_ber(out, 0) if terminate
       out
     end
 
@@ -824,49 +968,316 @@ module LCF
     # or not; false for any other name and for a record built without a
     # schema. See #key? for "present in the file".
     def field? sym
-      (@schema && sym2idx.key?(sym)) ? true : false
+      field_id(sym) ? true : false
+    end
+
+    # The bytes chunk +idx+ (a Symbol is a field name) was read as, or nil when the record has no such chunk: equal
+    # chunks compare equal without decoding either.
+    def raw_chunk idx
+      idx = field_id(idx) if idx.is_a? Symbol
+      data = @data
+      return buf_bytes(idx) unless data
+
+      d = data[idx]
+      d.nil? ? nil : chunk_value_bytes(d)
+    end
+
+    # LAZY_CHUNKS: reads every chunk and table row still in the file into
+    # memory, so the file can be rewritten under this record.
+    def load_lazy
+      @data&.each_with_index { |v, idx| @data[idx] = chunk_bytes(v) if v.is_a?(Integer) }
+      d = @decoded
+      i = 1
+      while d && i < d.size
+        v = d[i]
+        v.load_lazy if v.is_a?(Array2D)
+        i += 2
+      end
+      @io = nil
     end
 
     private
 
-    # Field-name -> chunk-id lookup for Symbol keys, built lazily
-    # (only paid by callers that actually use a symbolic field key --
-    # several save-data call sites write every field through numeric #[]=
-    # and never touch this at all) and shared per record type via the schema
-    # itself: `@schema` is normally one of schema.rb's shared, module-level
-    # constant Hashes (e.g. MAP_EVENT_PAGE), so every Array1D built against a
-    # given record type is handed the exact same object, not a copy, and the
-    # lookup table built from it is identical across every instance too --
-    # memoized onto the schema instead of rebuilt into a fresh per-instance
-    # Hash. (A caller that instead builds a fresh, throwaway schema wrapper
-    # on every call gets no sharing benefit here, but pays nothing either
-    # unless it actually uses a symbolic accessor -- laziness alone already
-    # covers that case.)
-    def sym2idx
-      return @sym2idx if @sym2idx
-      return nil unless @schema
-      @sym2idx = @schema[:sym2idx]
-      return @sym2idx if @sym2idx
-      @sym2idx = {}
-      elements = LCF.elements_of(@schema)
-      keys = elements.keys
-      i = 0
-      while i < keys.size
-        k = keys[i]
-        e = elements[k]
-        @sym2idx[e[:name]] = k
-        i += 1
+    # CURSOR: the chunks of a record in memory, read through a position in +s+ (LCF.ber_at), with the same checks as
+    # #initialize's stream loop. Into +table+ (or only checked, for nil) as slices that share s's buffer.
+    def read_chunks s, table
+      pos = 0
+      size = s.bytesize
+      while pos < size
+        idx = LCF.ber_at s, pos
+        pos = LCF.ber_next s, pos
+        break if idx == 0
+        raise "chunk id #{idx} out of range" if idx < 0 || idx > MAX_CHUNK_ID
+
+        len = LCF.ber_at s, pos
+        pos = LCF.ber_next s, pos
+        raise "truncated chunk #{idx}: #{len} bytes declared" if len < 0 || len > size - pos
+
+        table[idx] = LCF.chunk_str(s, pos, len) if table
+        pos += len
       end
-      @schema[:sym2idx] = @sym2idx
+      table
+    end
+
+    # LAZY_RECORD: the first write turns the record into its chunks.
+    def materialize
+      return if @data
+
+      @data = buf_table
+      @buf = nil
+    end
+
+    # DECODED_PAIRS: the values #[] keeps are @decoded, [chunk id, value, ...]. A record keeps one or two, which an
+    # Array holds in its own slot or a small buffer, where a Hash took about 40 bytes more.
+    def decoded idx
+      d = @decoded
+      return nil unless d
+
+      i = 0
+      n = d.size
+      while i < n
+        return d[i + 1] if d[i] == idx
+
+        i += 2
+      end
+      nil
+    end
+
+    def keep_decoded idx, value
+      d = @decoded
+      unless d
+        @decoded = [idx, value]
+        return value
+      end
+      i = 0
+      n = d.size
+      while i < n
+        if d[i] == idx
+          d[i + 1] = value
+          return value
+        end
+        i += 2
+      end
+      d.push idx
+      d.push value
+      value
+    end
+
+    def drop_decoded idx
+      d = @decoded
+      return unless d
+
+      i = 0
+      while i < d.size
+        if d[i] == idx
+          d.delete_at i
+          d.delete_at i
+          return
+        end
+        i += 2
+      end
+    end
+
+    # The chunks of @buf, with the SHORT_LAYER tables #[] kept in place of theirs.
+    def buf_table
+      table = read_chunks(@buf, [])
+      d = @decoded
+      i = 0
+      while d && i < d.size
+        v = d[i + 1]
+        table[d[i]] = v if v.is_a?(ShortArray)
+        i += 2
+      end
+      table
+    end
+
+    # The bytes of chunk +idx+ of @buf, or nil.
+    def buf_bytes idx
+      buf = @buf
+      at = LCF.chunk_at buf, idx
+      at && LCF.chunk_str(buf, LCF.ber_next(buf, at), LCF.ber_at(buf, at))
+    end
+
+    # Chunk +idx+ of @buf decoded as #[] decodes it; an :int is read in place.
+    def buf_value idx, elem
+      buf = @buf
+      at = LCF.chunk_at buf, idx
+      return LCF.to_rb(nil, elem) unless at
+
+      len = LCF.ber_at buf, at
+      pos = LCF.ber_next buf, at
+      if len > 1 && LCF.sget(elem, :type) == :int
+        raise 'truncated BER integer' if LCF.ber_next(buf, pos) > pos + len
+
+        return LCF.ber_at(buf, pos)
+      end
+      LCF.to_rb LCF.chunk_str(buf, pos, len), elem
+    end
+
+    # The bytes an @data entry stands for (SHORT_LAYER, LAZY_CHUNKS).
+    def chunk_value_bytes d
+      return d.to_lcf if d.is_a?(ShortArray)
+
+      d.is_a?(Integer) ? chunk_bytes(d) : d
+    end
+
+    # The bytes of the chunk whose length is at file offset +at+.
+    def chunk_bytes at
+      @io.seek at
+      len = LCF.read_ber @io
+      d = len > 0 ? @io.read(len) : ''
+      raise "truncated chunk: #{len} bytes declared" if d.nil? || d.bytesize != len
+      d
+    end
+
+    # The chunk id of the field called +sym+, or nil. A ROM schema answers from its tables (LCF.rom_field_id), so no
+    # lookup Hash is built on the heap; a Hash schema memoizes one onto itself, shared by every record of its type.
+    def field_id sym
+      schema = @schema
+      return nil unless schema
+
+      elements = LCF.elements_of(schema)
+      return LCF.rom_field_id(elements, sym) if elements.is_a?(Integer)
+      return nil unless elements.is_a?(Hash) && schema.is_a?(Hash)
+
+      ids = schema[:sym2idx]
+      unless ids
+        ids = {}
+        keys = LCF.skeys(elements)
+        i = 0
+        while i < keys.size
+          k = keys[i]
+          ids[LCF.sget(LCF.sget(elements, k), :name)] = k
+          i += 1
+        end
+        schema[:sym2idx] = ids
+      end
+      ids[sym]
     end
   end
 
   class Array2D
-    def initialize s, schema
-      s = StringIO.new s if s.is_a? String
+    # SPARSE_ROWS: the rows of a table whose row ids ascend in file order, in memory (a String, Array2D#read_rows) or
+    # in a file (Array2D#index_rows_to). It keeps the id and offset of every STEP-th row and the rows #[] decoded, by
+    # id, where the full table holds a word for every id. An offset is that of a row's id.
+    class RowIndex
+      STEP = 16
 
-      @data = []
+      def initialize src, marks, count, last_id
+        @src = src
+        @marks = marks
+        @count = count
+        @last_id = last_id
+        @kept = nil
+      end
+
+      attr_reader :src, :count, :last_id
+
+      # The offset of the first row.
+      def first; @marks[1] end
+
+      # The id of the row at +pos+.
+      def row_id pos
+        src = @src
+        return LCF.ber_at(src, pos) if src.is_a?(String)
+
+        src.seek pos
+        LCF.read_ber src
+      end
+
+      # The offset of the chunks of the row at +pos+.
+      def chunks pos
+        src = @src
+        return LCF.ber_next(src, pos) if src.is_a?(String)
+
+        src.seek pos
+        LCF.read_ber src
+        src.pos
+      end
+
+      # The offset just past the row whose chunks start at +at+ (Array2D#row_span's walk).
+      def row_end at
+        src = @src
+        return LCF.row_end(src, at) if src.is_a?(String)
+
+        src.seek at
+        size = src.size
+        until src.eof?
+          id = LCF.read_ber src
+          break if id == 0
+
+          n = LCF.read_ber src
+          raise "truncated chunk #{id}: #{n} bytes declared" if n < 0 || src.pos + n > size
+
+          src.seek(src.pos + n)
+        end
+        src.pos
+      end
+
+      # The offset of the chunks of row +id+, or nil for an id the table does not have.
+      def chunks_at id
+        marks = @marks
+        return nil unless id.is_a?(Integer) && id >= marks[0] && id <= @last_id
+
+        lo = 0
+        hi = marks.size / 2 - 1
+        while lo < hi
+          mid = (lo + hi + 1) / 2
+          if marks[2 * mid] <= id
+            lo = mid
+          else
+            hi = mid - 1
+          end
+        end
+        pos = marks[2 * lo + 1]
+        # Ids ascend and +id+ is at most the last one, so the walk meets it or passes it.
+        rid = row_id(pos)
+        while rid < id
+          pos = row_end(chunks(pos))
+          rid = row_id(pos)
+        end
+        rid == id ? chunks(pos) : nil
+      end
+
+      def kept id
+        kept = @kept
+        kept ? kept[id] : nil
+      end
+
+      # Keeps +row+ as row +id+; true once the kept rows take more than the full table's words would.
+      def keep id, row
+        kept = (@kept ||= {})
+        kept[id] = row
+        kept.size * 4 > @last_id
+      end
+    end
+
+    # An empty, writable table over +elements+ (a schema constant), to fill through #[]= and #to_lcf.
+    def self.blank_table elements
+      Array2D.new '', { elements: elements }
+    end
+
+    # LAZY_MAP_TREE: the table section of a multi-section file at +io+'s
+    # position, read like a lazy chunk's (#index_rows): only each row's offset
+    # is kept, and +io+ is left after the table.
+    def self.lazy_section io, schema
+      table = Array2D.new '', schema
+      table.index_section io
+      table
+    end
+
+    # LAZY_CHUNKS: with +at+, +s+ is the open file of a lazy Array1D chunk and +at+
+    # the offset of the chunk's length (Array1D#initialize): only each row's
+    # file offset is kept, and #[] reads the row from the file.
+    def initialize s, schema, at = nil
       @schema = schema
+      if s.is_a?(String) && !at
+        # LOOP_ARENA: a table read from bytes sizes its own row array (#read_rows), so none is made here to drop.
+        read_rows s
+        return
+      end
+      @data = []
+      return index_rows(s, at) if at
 
       # An empty string builds an empty, writable table from scratch (populate
       # via #[]= then #to_lcf); a real chunk starts with a BER entry count.
@@ -880,19 +1291,68 @@ module LCF
       # captured now; #[] and #each decode it into an Array1D lazily, on first
       # actual access, and keep the result (the same in-place-replace trick
       # Array1D#[] uses for its own nested chunks).
-      (0...LCF.read_ber(s)).each do
+      count = LCF.read_ber(s)
+      k = 0
+      while k < count
         idx = LCF.read_ber s
         raise "row id #{idx} out of range" if idx < 0 || idx > MAX_CHUNK_ID
         @data[idx] = read_row_bytes(s)
+        k += 1
       end
     end
 
     # Decode (and cache) row +idx+ on first access; a row never read stays a
     # raw byte span forever. nil for an id the table never had.
     def [] idx
+      index = @buf
+      return sparse_row(index, idx, true) if index.is_a?(RowIndex)
+
       entry = @data[idx]
-      return entry unless entry.is_a? String
-      @data[idx] = Array1D.new(entry, @schema)
+      return entry unless entry.is_a?(String) || entry.is_a?(Integer)
+      @data[idx] = row_record(entry)
+    end
+
+    # One past the highest row id: an id-indexed table of the rows needs this many entries.
+    def id_limit
+      index = @buf
+      return (index.count == 0 ? 0 : index.last_id + 1) if index.is_a?(RowIndex)
+
+      @data.size
+    end
+
+    # PEEK_ROWS: row +idx+ as #[] reads it, but a row #[] has not kept is not
+    # kept now either, so a scan of a few fields of every row does not leave the
+    # whole table decoded.
+    def peek idx
+      index = @buf
+      return sparse_row(index, idx, false) if index.is_a?(RowIndex)
+
+      entry = @data[idx]
+      return entry unless entry.is_a?(String) || entry.is_a?(Integer)
+      row_record(entry)
+    end
+
+    # PEEK_ROWS: #each through #peek. Each row is read and yielded in a call of its own (#peek_step,
+    # #sparse_peek_step): a compiled method roots what its calls return in the GC arena until it returns, and this
+    # loop gets no LOOP_ARENA (it yields), so a row read here stayed rooted until the whole scan ended.
+    def each_peek(&blk)
+      index = @buf
+      if index.is_a?(RowIndex)
+        pos = index.first
+        i = 0
+        n = index.count
+        while i < n
+          pos = sparse_peek_step(index, pos, &blk)
+          i += 1
+        end
+        return
+      end
+      i = 0
+      n = @data.size
+      while i < n
+        peek_step(i, &blk)
+        i += 1
+      end
     end
 
     # Store an entry (an Array1D, or its already-serialised bytes) at id +idx+,
@@ -901,6 +1361,7 @@ module LCF
     # table's schema, so every stored entry is nil, bytes or an Array1D over its
     # own elements and `self[i]` has a schema the compiler can rely on.
     def []= idx, entry
+      expand
       unless entry.nil? || entry.is_a?(String) || (entry.is_a?(Array1D) && same_schema?(entry.schema))
         raise ArgumentError, 'an Array2D entry is nil, bytes or an Array1D' unless entry.is_a?(Array1D)
 
@@ -916,6 +1377,7 @@ module LCF
     # still pays for every row it actually visits, just no longer for the
     # ones it doesn't.
     def each
+      expand
       @data.size.times do |i|
         v = self[i]
         yield i, v unless v.nil?
@@ -928,18 +1390,318 @@ module LCF
     # entry's own Array1D#to_lcf (which supplies its trailing terminator). The
     # inverse of the reader; an unedited table reproduces its original bytes.
     def to_lcf
+      expand
       ids = []
       @data.each_with_index { |v, i| ids.push(i) unless v.nil? }
       out = LCF.write_ber(ids.size)
       ids.each do |i|
         entry = @data[i]
+        entry = row_bytes(entry) if entry.is_a?(Integer)
         bytes = LCF.binstr(entry.is_a?(String) ? entry : entry.to_lcf)
-        out = out + LCF.write_ber(i) + bytes
+        LCF.append_ber(out, i) << bytes
       end
       out
     end
 
+    # LAZY_MAP_TREE: see .lazy_section.
+    def index_section io
+      @io = io
+      index_rows_to io, io.size
+    end
+
+    # LAZY_CHUNKS: reads the rows still in the file (see Array1D#load_lazy).
+    def load_lazy
+      return unless @io
+
+      expand
+      @data.each_with_index do |v, i|
+        if v.is_a?(Integer)
+          @data[i] = row_bytes(v)
+        elsif v.is_a?(Array1D)
+          v.load_lazy # a FILE_ROW record reads its chunks from @io
+        end
+      end
+      @io = nil
+    end
+
     private
+
+    # CURSOR: the rows of a table in memory, read through a position in +s+ (LCF.ber_at), with LCF.row_end checking
+    # each row's chunks as #read_row_slice does. LAZY_RECORD: a row is kept as its offset in s (@buf), and #row_bytes
+    # slices it out when it is read.
+    def read_rows s
+      if s.empty?
+        @data = []
+        return
+      end
+
+      pos = LCF.ber_next s, 0
+      count = LCF.ber_at(s, 0)
+      @buf = sparse_index(s, pos, count) || s
+      sized = !@buf.is_a?(RowIndex) && presize(count, s.size - pos)
+      @data = [] unless sized
+      return if @buf.is_a?(RowIndex)
+
+      k = 0
+      while k < count
+        idx = LCF.ber_at s, pos
+        pos = LCF.ber_next s, pos
+        raise "row id #{idx} out of range" if idx < 0 || idx > MAX_CHUNK_ID
+
+        @data[idx] = pos
+        pos = LCF.row_end s, pos
+        k += 1
+      end
+      trim_presized count if sized
+    end
+
+    # The row table of a lazy chunk (see #initialize): a row's chunks are
+    # skipped, short ones read into one reused buffer rather than sought past
+    # (a seek drops the file's read buffer).
+    def index_rows io, at
+      @io = io
+      io.seek at
+      len = LCF.read_ber io
+      stop = io.pos + len
+      index_rows_to io, stop
+      raise "truncated table: #{len} bytes declared" if io.pos > stop
+    end
+
+    # The rows of a table that starts at +io+'s position and ends by +stop+.
+    def index_rows_to io, stop
+      start = io.pos
+      scratch = String.new
+      count = LCF.read_ber(io)
+      index = sparse_file_index(io, count, stop, scratch)
+      if index
+        @buf = index
+        return
+      end
+      io.seek start
+      count = LCF.read_ber(io)
+      sized = presize count, stop - io.pos
+      k = 0
+      while k < count
+        k += 1
+        idx = LCF.read_ber io
+        raise "row id #{idx} out of range" if idx < 0 || idx > MAX_CHUNK_ID
+        @data[idx] = io.pos
+        until io.eof?
+          id = LCF.read_ber io
+          break if id == 0
+          n = LCF.read_ber io
+          raise "truncated chunk #{id}: #{n} bytes declared" if n < 0 || io.pos + n > stop
+          if n > 256
+            io.seek(io.pos + n)
+          elsif n > 0
+            io.read(n, scratch)
+          end
+        end
+      end
+      trim_presized count if sized
+    end
+
+    # SPARSE_ROWS: the RowIndex of the +count+ rows from +pos+ in +s+, or nil when their ids do not ascend or there are
+    # too few to gain from one (the full table then reads them again, with its checks).
+    def sparse_index s, pos, count
+      step = RowIndex::STEP
+      return nil if count <= 2 * step || count > (s.size - pos) / 2
+
+      marks = [nil] * (2 * ((count + step - 1) / step))
+      last = -1
+      i = 0
+      while i < count
+        id = LCF.ber_at(s, pos)
+        return nil unless id > last && id <= MAX_CHUNK_ID
+
+        if i % step == 0
+          marks[2 * (i / step)] = id
+          marks[2 * (i / step) + 1] = pos
+        end
+        last = id
+        pos = LCF.row_end(s, LCF.ber_next(s, pos))
+        i += 1
+      end
+      RowIndex.new(s, marks, count, last)
+    end
+
+    # SPARSE_ROWS: #sparse_index over the file +io+, read as #index_rows_to reads it; +io+ is left after the table
+    # when it gives one.
+    def sparse_file_index io, count, stop, scratch
+      step = RowIndex::STEP
+      return nil if count <= 2 * step || count > (stop - io.pos) / 2
+
+      marks = [nil] * (2 * ((count + step - 1) / step))
+      last = -1
+      i = 0
+      while i < count
+        pos = io.pos
+        id = LCF.read_ber io
+        return nil unless id > last && id <= MAX_CHUNK_ID
+
+        if i % step == 0
+          marks[2 * (i / step)] = id
+          marks[2 * (i / step) + 1] = pos
+        end
+        last = id
+        until io.eof?
+          cid = LCF.read_ber io
+          break if cid == 0
+
+          n = LCF.read_ber io
+          raise "truncated chunk #{cid}: #{n} bytes declared" if n < 0 || io.pos + n > stop
+          if n > 256
+            io.seek(io.pos + n)
+          elsif n > 0
+            io.read(n, scratch)
+          end
+        end
+        i += 1
+      end
+      RowIndex.new(io, marks, count, last)
+    end
+
+    # PEEK_ROWS: yields row +i+ as #peek reads it, if the table has one.
+    def peek_step i
+      v = peek(i)
+      yield i, v unless v.nil?
+      nil
+    end
+
+    # SPARSE_ROWS: yields the row at +pos+ as #peek reads it; the offset of the next row.
+    def sparse_peek_step index, pos
+      id = index.row_id(pos)
+      at = index.chunks(pos)
+      after = index.row_end(at)
+      yield id, (index.kept(id) || sparse_record(index, at))
+      after
+    end
+
+    # SPARSE_ROWS: row +idx+ of a RowIndex table, kept when +keep+; a table that keeps most of its rows turns into
+    # the full one.
+    def sparse_row index, idx, keep
+      row = index.kept(idx)
+      return row if row
+
+      at = index.chunks_at(idx)
+      return nil unless at
+
+      row = sparse_record(index, at)
+      expand if keep && index.keep(idx, row)
+      row
+    end
+
+    # The record of the row whose chunks start at +at+, as #row_record reads an entry.
+    def sparse_record index, at
+      src = index.src
+      return row_record(at) unless src.is_a?(String)
+
+      Array1D.new(src.byteslice(at, LCF.row_end(src, at) - at), @schema)
+    end
+
+    # SPARSE_ROWS: the full table of a RowIndex one (a row's offset, or the row #[] kept), for the methods that
+    # write or walk it all.
+    def expand
+      index = @buf
+      return unless index.is_a?(RowIndex)
+
+      data = [nil] * (index.last_id + 1)
+      pos = index.first
+      i = 0
+      n = index.count
+      while i < n
+        id = index.row_id(pos)
+        at = index.chunks(pos)
+        data[id] = index.kept(id) || at
+        pos = index.row_end(at)
+        i += 1
+      end
+      @data = data
+      src = index.src
+      @buf = src.is_a?(String) ? src : nil
+    end
+
+    # EXACT_ROWS: a table's row ids run 1..count, so its row array is made that long at once. Grown a store at a time
+    # it doubled its capacity, which left up to half of each table's slots unused (Nepheshel's items: 2048 for 1201);
+    # Array.new rounds up the same way, Array#* allocates the exact length. A row takes at least two bytes (its id and
+    # a 0 terminator), so a count past room/2 is malformed and not trusted.
+    def presize count, room
+      return false unless count > 0 && count <= room / 2
+
+      @data = [nil] * (count + 1)
+      true
+    end
+
+    # The length the stores alone would have left: one past the highest row id. A row id past +count+ (a sparse
+    # table) grew the array by doubling again, so it is copied to its length (Array#+ allocates exactly; #dup would
+    # share the doubled buffer).
+    def trim_presized count
+      @data.pop while !@data.empty? && @data.last.nil?
+      @data = [] + @data if @data.size > count + 1
+    end
+
+    # A row of an in-memory table: the span read_row_bytes builds, as a slice of the table's bytes (it shares their
+    # buffer, which the record holding the table keeps anyway) instead of a copy.
+    def read_row_slice s
+      start = s.pos
+      size = s.size
+      until s.eof?
+        idx = LCF.read_ber s
+        break if idx == 0
+
+        len = LCF.read_ber s
+        raise "truncated chunk #{idx}: #{len} bytes declared" if len < 0 || s.pos + len > size
+
+        s.seek(s.pos + len)
+      end
+      s.string.byteslice(start, s.pos - start)
+    end
+
+    # A row entry as a record. FILE_ROW: a file row longer than LAZY_MIN is read as a record over the file, which
+    # leaves its large chunks there (LAZY_CHUNKS), so a peek at a few fields of a long row does not read it all.
+    def row_record entry
+      return Array1D.new(entry, @schema) if entry.is_a?(String)
+
+      io = @io
+      return Array1D.new(row_bytes(entry), @schema) unless io
+
+      io.seek entry
+      len = row_span io
+      io.seek entry
+      return Array1D.new(io, @schema, io) if len > LAZY_MIN
+
+      d = io.read(len)
+      raise "truncated row: #{len} bytes declared" if d.nil? || d.bytesize != len
+
+      Array1D.new(d, @schema)
+    end
+
+    # The length of the file row at +io+'s position, through its id-0 terminator (or the end of the file).
+    def row_span io
+      start = io.pos
+      size = io.size
+      until io.eof?
+        id = LCF.read_ber io
+        break if id == 0
+
+        n = LCF.read_ber io
+        raise "truncated chunk #{id}: #{n} bytes declared" if n < 0 || io.pos + n > size
+
+        io.seek(io.pos + n)
+      end
+      io.pos - start
+    end
+
+    # Row bytes at +at+: an offset in the file (@io) or in @buf.
+    def row_bytes at
+      io = @io
+      unless io
+        buf = @buf
+        return buf.byteslice(at, LCF.row_end(buf, at) - at)
+      end
+      io.seek at
+      read_row_bytes(io)
+    end
 
     def same_schema? other
       return @schema.equal?(other) if @schema.nil? || other.nil?
@@ -967,16 +1729,23 @@ module LCF
     # stream (StringIO has no such buffer, so a local, String-only check
     # missed it entirely -- confirmed by CI's real-game boot check).
     def read_row_bytes s
+      return read_row_slice(s) if s.is_a?(StringIO)
+
       out = String.new
+      # Every chunk is read into this one buffer before it is appended.
+      buf = String.new
       begin
         until s.eof?
           idx = LCF.read_ber s
-          out << LCF.write_ber(idx)
+          LCF.append_ber(out, idx)
           break if idx == 0
           len = LCF.read_ber s
-          d = len > 0 ? s.read(len) : ''
-          raise "truncated chunk #{idx}: #{len} bytes declared" if len < 0 || d.nil? || d.bytesize != len
-          out << LCF.write_ber(len) << d
+          raise "truncated chunk #{idx}: #{len} bytes declared" if len < 0
+          LCF.append_ber(out, len)
+          next if len == 0
+          d = s.read(len, buf)
+          raise "truncated chunk #{idx}: #{len} bytes declared" if d.nil? || d.bytesize != len
+          out << d
         end
       rescue StopIteration => e
         e.result

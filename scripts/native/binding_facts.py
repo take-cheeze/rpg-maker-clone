@@ -37,6 +37,10 @@ CONFIG_DEFINES = {
     'emscripten': ['-D__EMSCRIPTEN__'],
 }
 
+# MRB_MT_INIT_ROM's install: mrb_mt_init_rom, or mrb_mt_init_rom_layer with the table's const layer (same
+# class and table arguments).
+ROM_INSTALLS = ('mrb_mt_init_rom', 'mrb_mt_init_rom_layer')
+
 REGISTRATION_APIS = {
     'mrb_define_method': 'method',
     'mrb_define_class_method': 'class_method',
@@ -88,6 +92,7 @@ MRB_API_ALLOW = {
     'mrb_boxing_int_value', 'mrb_word_boxing_float_value', 'mrb_word_boxing_cptr_value', 'mrb_float_value',
     'mrb_int_value', 'mrb_fixnum_value',
     'mrb_class_get', 'mrb_class_get_under', 'mrb_module_get', 'mrb_module_get_under',
+    'mrb_class_get_id', 'mrb_class_get_under_id', 'mrb_module_get_id', 'mrb_module_get_under_id',
     'mrb_const_defined', 'mrb_const_get', 'mrb_const_set',
     'mrb_data_get_ptr', 'mrb_data_check_get_ptr', 'mrb_data_object_alloc', 'mrb_data_init',
     'mrb_ensure_float_type', 'mrb_ensure_int_type', 'mrb_ensure_string_type', 'mrb_check_type',
@@ -100,7 +105,9 @@ MRB_API_ALLOW = {
     'mrb_iv_get', 'mrb_iv_set', 'mrb_iv_defined',
     'mrb_obj_as_string', 'mrb_obj_class', 'mrb_obj_classname', 'mrb_obj_equal', 'mrb_obj_is_kind_of',
     'mrb_obj_new', 'mrb_obj_value',
-    'mrb_raise', 'mrb_raisef', 'mrb_exc_get_id',
+    'mrb_raise', 'mrb_raisef', 'mrb_exc_get_id', 'mrb_exc_raise',
+    # PIXEL_GC (mruby-rgss/src/lib.cxx): a collection scans the VM stack but reads nothing of the calling frame.
+    'mrb_full_gc',
     'mrb_str_new', 'mrb_str_new_cstr', 'mrb_str_new_static', 'mrb_str_to_cstr', 'mrb_string_value_cstr',
     'mrb_string_value_len', 'mrb_str_cat', 'mrb_str_cat_cstr', 'mrb_str_cat_str', 'mrb_str_append',
     'mrb_debug_get_position',
@@ -152,7 +159,6 @@ def derived_flags(root, third, build_dir, config):
         os.path.join(third, 'mruby/include'),
         os.path.join(build_dir, 'include'),
         os.path.join(third, 'uni-algo/include'),
-        os.path.join(third, 'lvgl'),
         os.path.join(root, 'include'),
         os.path.join(third, 'stb'),
         os.path.join(build_dir, 'mrbgems/mruby-rgss'),
@@ -513,7 +519,7 @@ class Extractor:
                         reg = self.registration(kid, args)
                         reg['enclosing'] = {'name': fn.spelling, 'extent': self.ext(fn)} if fn is not None else None
                         out.append(reg)
-                elif kid.kind == K.CALL_EXPR and kid.spelling == 'mrb_mt_init_rom' and in_source:
+                elif kid.kind == K.CALL_EXPR and kid.spelling in ROM_INSTALLS and in_source:
                     installs.append((kid, fn))
                 elif kid.kind == K.VAR_DECL and 'mrb_mt_entry' in kid.type.spelling and in_source:
                     init = [c for c in kid.get_children() if c.kind == K.INIT_LIST_EXPR]

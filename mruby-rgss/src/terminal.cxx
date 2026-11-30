@@ -14,6 +14,7 @@
 #include "terminal.hxx"
 
 #include "profiler.hxx"
+#include "rgss_gfx_own.hxx"
 
 #include <atomic>
 #include <cerrno>
@@ -34,7 +35,6 @@
 #include <termios.h>
 #include <unistd.h>
 
-#include <lvgl.h>
 #include <mruby.h>
 #include <mruby/class.h>
 #include <mruby/value.h>
@@ -98,8 +98,12 @@ terminal_encode_fn g_encode = nullptr;
 termios g_orig_termios;
 bool g_termios_saved = false;
 
-// Full-screen render buffer handed to LVGL (RENDER_MODE_FULL, RGB565).
+// The whole RGB565 picture the encoder reads, and the screen-sized strip the
+// compositor draws it through.
 std::vector<uint8_t> g_fb;
+std::vector<uint16_t> g_strip;
+int32_t g_w = 0, g_h = 0;
+RgssOwnDisplay* g_disp = nullptr;
 
 // Emit-rate statistics: how many bytes the active encoder pushes to the
 // terminal, plus the fps-cap frame drops reported through profiler.hxx
@@ -142,13 +146,12 @@ struct KeyState {
 KeyState g_keys[36];
 
 // ---------------------------------------------------------------------------
-// Async stdout writer: a background thread drains queued frames so flush_cb
-// (the LVGL display driver callback) returns without blocking on I/O.  The
-// encoder builds its output string on the render thread, hands it to this
-// queue, and flush_cb calls lv_display_flush_ready immediately.
+// Async stdout writer: a background thread drains queued frames so the frame
+// hook (frame_done) returns without blocking on I/O.  The encoder builds its
+// output string on the render thread and hands it to this queue.
 // ---------------------------------------------------------------------------
 // Encoder-stage accumulation: each terminal_write call appends to this buffer.
-// Thread-safe because flush_cb is called once per LVGL frame and never
+// Thread-safe because frame_done is called once per drawn frame and never
 // reentrantly.
 std::string g_encode_buf;  // only accessed while g_writer_mtx held
 
@@ -187,7 +190,7 @@ bool drain_and_enqueue(std::string& out) {
   // frame in memory via terminal_write calls, all accumulated in g_encode_buf
   // which drain_and_exchange moved here on line ~128. The background writer
   // thread processes g_frame_queue asynchronously which may be delayed by the
-  // LVGL event loop, so we must write directly to stdout regardless of queue
+  // game loop, so we must write directly to stdout regardless of queue
   // status. Every frame must be written — dropping it without output is a bug.
 
   // Move out from local variable (holds actual encoder output). Write directly
@@ -257,7 +260,7 @@ void writer_entry() {
 }
 
 // ---------------------------------------------------------------------------
-// Time sources (LVGL needs a tick/delay source without SDL)
+// Time sources (the display needs a tick/delay source without SDL)
 // ---------------------------------------------------------------------------
 uint32_t now_ms() {
   timespec ts;
@@ -442,35 +445,42 @@ const char* severity_color(int severity) {
   }
 }
 
-void flush_cb(lv_display_t* disp, const lv_area_t* area, uint8_t* px_map) {
-  if (lv_display_flush_is_last(disp) && g_encode) {
-    const int w = lv_area_get_width(area);
-    const int h = lv_area_get_height(area);
-    g_encode(w, h, g_scale, reinterpret_cast<const uint16_t*>(px_map));
-    ++g_stats_frames;
-    maybe_report_stats(now_ms());
+// The compositor's areas land in the whole-screen frame; once a draw is done
+// the frame goes to the encoder.
+void flush(int32_t x, int32_t y, int32_t w, int32_t h, const uint16_t* px) {
+  for (int32_t r = 0; r < h; ++r)
+    std::memcpy(
+        &g_fb[(static_cast<size_t>(y + r) * g_w + x) * sizeof(uint16_t)],
+        px + static_cast<size_t>(r) * w, static_cast<size_t>(w) * 2);
+}
 
-    // Hand the accumulated frame to the writer thread so flush_cb returns
-    // without blocking on I/O.  If the writer is still busy with a previous
-    // frame, discard this one (the encoder already ran and updated g_fb).
-    std::string frame;
-    drain_and_enqueue(frame);
-  }
-  lv_display_flush_ready(disp);
+void frame_done() {
+  if (!g_encode)
+    return;
+  g_encode(g_w, g_h, g_scale, reinterpret_cast<const uint16_t*>(g_fb.data()));
+  ++g_stats_frames;
+  maybe_report_stats(now_ms());
+
+  // Hand the accumulated frame to the writer thread so the draw returns
+  // without blocking on I/O.  If the writer is still busy with a previous
+  // frame, discard this one (the encoder already ran and updated g_fb).
+  std::string frame;
+  drain_and_enqueue(frame);
 }
 
 // ---------------------------------------------------------------------------
 // Keyboard input
 // ---------------------------------------------------------------------------
 void send_key(mrb_state* M, int key, bool press) {
-  RClass* rgss = mrb_module_get(M, "RGSS");
+  RClass* rgss = mrb_module_get_id(M, MRB_SYM(RGSS));
   if (!rgss)
     return;
-  RClass* input = mrb_module_get_under(M, rgss, "Input");
+  RClass* input = mrb_module_get_under_id(M, rgss, MRB_SYM(Input));
   if (!input)
     return;
-  mrb_funcall(M, mrb_obj_value(input), press ? "press" : "release", 1,
-              mrb_fixnum_value(key));
+  mrb_funcall_id(M, mrb_obj_value(input),
+                 press ? MRB_SYM(press) : MRB_SYM(release), 1,
+                 mrb_fixnum_value(key));
 }
 
 void hold_key(mrb_state* M, int key, uint32_t now) {
@@ -852,33 +862,50 @@ void terminal_poll(mrb_state* M) {
   }
 }
 
-lv_display_t* terminal_display_create(int32_t hor_res,
-                                      int32_t ver_res,
-                                      int scale,
-                                      terminal_encode_fn encode) {
+RgssOwnDisplay* terminal_display_create(int32_t hor_res,
+                                        int32_t ver_res,
+                                        int scale,
+                                        terminal_encode_fn encode) {
   g_scale = scale < 1 ? 1 : scale;
   g_encode = encode;
+  g_w = hor_res;
+  g_h = ver_res;
+  g_fb.assign(static_cast<size_t>(hor_res) * ver_res * sizeof(uint16_t), 0);
+  g_strip.assign(static_cast<size_t>(hor_res) * ver_res, 0);
 
-  lv_tick_set_cb(now_ms);
-  lv_delay_set_cb(delay_ms);
-
-  lv_display_t* disp = lv_display_create(hor_res, ver_res);
+  // A whole-screen redraw on any change: an encoder sends whole frames
+  // anyway.
+  RgssOwnConfig cfg{};
+  cfg.width = hor_res;
+  cfg.height = ver_res;
+  cfg.strip = g_strip.data();
+  cfg.strip_px = g_strip.size();
+  cfg.flush = flush;
+  cfg.frame_done = frame_done;
+  cfg.tick_ms = now_ms;
+  cfg.delay_ms = delay_ms;
+  cfg.refresh_period_ms = 33;
+  cfg.full_refresh = true;
+  RgssOwnDisplay* disp = rgss_own_display_create(&cfg);
   if (!disp)
     return nullptr;
-
-  lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565);
-  const uint32_t buf_size =
-      static_cast<uint32_t>(hor_res) * ver_res * sizeof(uint16_t);
-  g_fb.assign(buf_size, 0);
-  lv_display_set_buffers(disp, g_fb.data(), nullptr, buf_size,
-                         LV_DISPLAY_RENDER_MODE_FULL);
-  lv_display_set_flush_cb(disp, flush_cb);
+  g_disp = disp;
 
   init_terminal();
   // Wire the encoder output through our async writer.
   g_enqueue = writer_enqueue;
   g_active = true;
   return disp;
+}
+
+void terminal_display_set_resolution(int32_t width, int32_t height) {
+  if (!g_disp || (width == g_w && height == g_h))
+    return;
+  g_w = width;
+  g_h = height;
+  g_fb.assign(static_cast<size_t>(width) * height * sizeof(uint16_t), 0);
+  g_strip.assign(static_cast<size_t>(width) * height, 0);
+  rgss_own_set_size(g_disp, width, height, g_strip.data(), g_strip.size());
 }
 
 #else  // PSP_BUILD || WIO_TERMINAL || MAIX_BUILD

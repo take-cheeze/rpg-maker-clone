@@ -12,6 +12,7 @@
 # An :int16_array field may carry `format:`, the String#unpack template its
 # elements are read with (default 's<*', signed little-endian; 'S<*' for
 # unsigned). The schema is the one source for it: LCF.int16_format reads it.
+# An :int16_packed field is signed int16 read as an LCF::ShortArray (two bytes an element), for the map layers.
 #
 # A `default:` that is a Symbol (`:level_max`, `:exp_default`) names a value that depends on the edition
 # (LCF::MODE); LCF.to_rb resolves it through LCF.edition_default when an absent field is read. It is a Symbol, not
@@ -47,7 +48,7 @@ module LCF
         name: :event_size, type: :int
       },
       22 => {
-        name: :event, type: :event
+        name: :event, type: :event_packed
       },
     }
 
@@ -354,7 +355,7 @@ module LCF
                   }
                 },
                 11 => { name: :event_size, type: :int, default: 4 },
-                12 => { name: :event, type: :event },
+                12 => { name: :event, type: :event_packed },
               }
             },
           } }
@@ -1091,7 +1092,7 @@ module LCF
       # list (per cycles #137-139/#176/#178/#180/#181's own discipline) must
       # do the same.
       51 => { name: :event_command_size, type: :int, default: 0 },
-      52 => { name: :event_commands, type: :event },
+      52 => { name: :event_commands, type: :event_packed },
     }
 
     MAP_EVENT = {
@@ -1159,8 +1160,8 @@ module LCF
         61 => { name: :generator_y, type: :int32_array },
         62 => { name: :generator_tile_ids, type: :int16_array },
         # width * height signed shorts, one tile id per cell.
-        71 => { name: :lower_layer, type: :int16_array },
-        72 => { name: :upper_layer, type: :int16_array },
+        71 => { name: :lower_layer, type: :int16_packed },
+        72 => { name: :upper_layer, type: :int16_packed },
         81 => { name: :events, type: :Array2D, elements: MAP_EVENT },
         # The 2k3e ("RPG2003 English release") save counter, a second counter
         # beside the ordinary one below. BER-encoded like every other int —
@@ -1264,7 +1265,9 @@ module LCF
     # preserve today -- the call-stack position survives, the UI-facing wait
     # itself does not.
     SAVE_EVENT_EXEC_STATE = {
-      1  => { name: :stack, type: :Array2D, elements: SAVE_EVENT_EXEC_FRAME },
+      # Not checked on load (Record#check!): a genuine EasyRPG F9-debug save carries a stack that does not
+      # decode as this schema and must still load, the event restarting (Game::State.read_event_exec_frames).
+      1  => { name: :stack, type: :Array2D, elements: SAVE_EVENT_EXEC_FRAME, unchecked: true },
       4  => { name: :show_message, type: :bool, default: false },
       11 => { name: :abort_on_escape, type: :bool, default: false },
       13 => { name: :wait_movement, type: :bool, default: false },

@@ -31,107 +31,54 @@ UNI_ALGO_TRIM_DEFINES = %w[
   UNI_ALGO_DISABLE_SEGMENT_WORD
 ].freeze
 
-# wio-only, per-gem build step. Rewrites a copy of each of
-# spec's own .rb files (never the checked-in source itself) to drop
-# $stderr.puts diagnostic statements before mrbc ever sees them --
-# strip_wio_debug_output.rb's own file comment covers the mechanism and why
-# it is a real Ripper-based rewrite rather than a regex/sed pass. A no-op
-# for every other target (build.name != 'wio'): desktop/wasm/psp keep every
-# line, including the ones mruby-rgss/mrblib/error_report.rb's Tee
-# specifically exists to capture into a crash report and a terminal log
-# console -- see that file's own comment. Call this *last* in a gem's own
-# spec block (only wio_strip_unreachable follows it), after every other spec.rbfiles filter (debug-tools/battle
-# trims, schema.rb's own blob swap, ...): it replaces each surviving
-# entry's path outright, so anything that still needs to subtract or
-# substitute an entry by its original path has to run before this does.
-def wio_strip_debug_rbfiles(spec)
-  return unless spec.build.name == 'wio'
+# WIO_WORLD_STRIP (scripts/wio/world_strip.rb): wio is VM-free, so its firmware runs only what bc2cpp compiles from the
+# closed world, and the wio-only rewrites go into that world's sources rather than into rbfiles. Wraps
+# compiled_gems.rb's bc2cpp_closed_world_srcs for the wio build, points bc2cpp at the matching signatures, and makes the
+# scripts and the pass set codegen prerequisites so a change to either regenerates.
+def wio_strip_world(conf)
+  require File.join(BC2CPP_TREE, 'tools/bc2cpp/compiled_gems')
+  require_relative 'scripts/wio/world_strip'
+  names = WioWorldStrip.passes
+  out_dir = "#{conf.build_dir}/wio_world_strip"
+  stamp = "#{out_dir}/passes"
+  FileUtils.mkdir_p(out_dir)
+  File.write(stamp, "#{names.join("\n")}\n") unless File.exist?(stamp) && File.read(stamp) == "#{names.join("\n")}\n"
+  inputs = [stamp, *WioWorldStrip.scripts, File.expand_path('scripts/wio/world_strip.rb', __dir__)]
+  unless names.empty?
+    # rbs_signatures.rb's default: the world's sig/ and bc2cpp's own.
+    bc2cpp_sig = File.expand_path('../../sig', File.realpath(File.join(BC2CPP_TREE, 'tools/bc2cpp')))
+    ENV['BC2CPP_SIG_DIRS'] = WioWorldStrip.sig_dirs(out_dir, ENV['BC2CPP_SIG_DIRS'], ["#{__dir__}/sig", bc2cpp_sig])
+  end
+  mapped = {}
+  lock = Mutex.new
+  Object.class_eval do
+    alias_method :wio_unstripped_closed_world_srcs, :bc2cpp_closed_world_srcs
+    alias_method :wio_unstripped_closed_world_prerequisites, :bc2cpp_closed_world_prerequisites
+    define_method(:bc2cpp_closed_world_srcs) do |spec, gems_root|
+      srcs = wio_unstripped_closed_world_srcs(spec, gems_root)
+      next srcs unless spec.build.name == conf.name
 
-  strip_script = File.expand_path('scripts/wio/strip_debug_output.rb', __dir__)
-  out_dir = "#{spec.build_dir}/wio_debug_stripped"
-  spec.rbfiles = spec.rbfiles.map do |src|
-    rel = src.sub(/\A#{Regexp.escape(spec.dir)}\//, '')
-    out = "#{out_dir}/#{rel}"
-    file out => [src, strip_script] do |t|
-      FileUtils.mkdir_p File.dirname(out), verbose: true
-      ruby strip_script, src, out
+      lock.synchronize { mapped[srcs] ||= WioWorldStrip.world(srcs, out_dir, names) }
     end
-    out
+    define_method(:bc2cpp_closed_world_prerequisites) do |gems_root|
+      wio_unstripped_closed_world_prerequisites(gems_root) + inputs
+    end
   end
 end
 
-# wio-only, per-gem build step, the same shape as
-# wio_strip_debug_rbfiles above (and calling convention: last among filters
-# that subtract/substitute an rbfiles entry by its original path, before
-# wio_strip_debug_rbfiles itself). Rewrites a copy of a small, hand-picked
-# set of files to fold a handful of methods with exactly one real *engine*
-# caller into that call site -- strip_wio_inline_helpers.rb's own file
-# comment covers why this is a curated, hand-verified rewrite table rather
-# than a general single-caller inliner: scripts/**/*.rb's own CRuby-based
-# regression checks call several of these same methods directly by name,
-# so deleting them from the checked-in source would silently break real
-# test coverage that has nothing to do with wio. This rewrites only a
-# wio-only build-time copy; the checked-in definitions, and every other
-# target's build, are untouched.
-def wio_strip_inline_helpers(spec)
-  return unless spec.build.name == 'wio'
-
-  strip_script = File.expand_path('scripts/wio/strip_inline_helpers.rb', __dir__)
-  out_dir = "#{spec.build_dir}/wio_inline_helpers"
-  spec.rbfiles = spec.rbfiles.map do |src|
-    rel = src.sub(/\A#{Regexp.escape(spec.dir)}\//, '')
-    out = "#{out_dir}/#{rel}"
-    file out => [src, strip_script] do |t|
-      FileUtils.mkdir_p File.dirname(out), verbose: true
-      ruby strip_script, src, out
-    end
-    out
-  end
-end
-
-# wio-only. Drops the RGSS.*_probe diagnostics from a build-time copy
-# of mruby-rgss/mrblib/lib.rb (see strip_wio_rgss_probes.rb). Call it before
-# wio_strip_bc2cpp_stubs, so it reads the checked-in source.
-def wio_strip_rgss_probes(spec)
-  return unless spec.build.name == 'wio'
-
-  strip_script = File.expand_path('scripts/wio/strip_rgss_probes.rb', __dir__)
-  lib_rb = "#{spec.dir}/mrblib/lib.rb"
-  out = "#{spec.build_dir}/wio_rgss_probes_stripped/mrblib/lib.rb"
-  raise "wio_strip_rgss_probes: #{lib_rb} is not in #{spec.name}'s rbfiles" unless spec.rbfiles.include?(lib_rb)
-
-  file out => [lib_rb, strip_script] do
-    FileUtils.mkdir_p File.dirname(out), verbose: true
-    ruby strip_script, lib_rb, out
-  end
-  spec.rbfiles = spec.rbfiles.map { |src| src == lib_rb ? out : src }
-end
-
-# wio-only. The wio build links no mruby-time. This rewrites the
-# engine's Time uses in a build-time copy of each rbfile, and fails the build
-# if any Time reference survives (see strip_wio_clock.rb). Call it just
-# before wio_strip_debug_rbfiles, after wio_strip_inline_helpers.
-def wio_strip_clock(spec)
-  return unless spec.build.name == 'wio'
-
-  strip_script = File.expand_path('scripts/wio/strip_clock.rb', __dir__)
-  out_dir = "#{spec.build_dir}/wio_clock_stripped"
-  spec.rbfiles = spec.rbfiles.map do |src|
-    rel = src.sub(/\A#{Regexp.escape(spec.dir)}\//, '').sub(/\A#{Regexp.escape(spec.build_dir)}\//, '')
-    out = "#{out_dir}/#{rel}"
-    file out => [src, strip_script] do
-      FileUtils.mkdir_p File.dirname(out), verbose: true
-      ruby strip_script, src, out
-    end
-    out
-  end
+# VM-free builds: the closed build, and wio, which is a closed world built under bc2cpp only (MRUBY_TARGET=wio aborts
+# without RPGMAKER_BC2CPP=1). They define MRB_VM_FREE, so no bytecode may run: the core and every gem run their compiled
+# class units instead of loading mrblib (MRB_CORE_CLASS_UNITS, bc2cpp_blank_units, bc2cpp_blank_core_units,
+# bc2cpp_drop_mrblib).
+def bc2cpp_vm_free?(build)
+  build.name == 'closed' || (build.name == 'wio' && ENV['RPGMAKER_BC2CPP'] == '1')
 end
 
 # UNIT_BLANK (tools/bc2cpp/unit_blank.rb): a compiled gem's mrblib copy without the top-level class and module statements
 # its generation emitted as units (the *_units.txt manifest). Those units run from gem_init, so the VM must not run them
 # again. Called last in the gem's stanza: the copies depend on the generation that writes the manifest.
 def bc2cpp_blank_units(spec)
-  return unless spec.build.name == 'closed'
+  return unless bc2cpp_vm_free?(spec.build)
 
   compiled = BC2CPP_COMPILED_GEMS["#{spec.name}-compiled"]
   return unless compiled
@@ -150,9 +97,9 @@ end
 # UNIT_BLANK for mruby's core extension gems (BC2CPP_CORE_MRBLIB_GEMS, BC2CPP_EXTERNAL_MRBLIB_GEMS): their top-level class
 # and module statements that the core generation emitted as units are removed from the copies the VM loads, as
 # bc2cpp_blank_units does for the engine gems. mruby's own top-level mrblib/*.rb is no gem and is not rewritten here.
-# Called once the gem declarations are in place (closed build only).
+# Called once the gem declarations are in place (VM-free builds only).
 def bc2cpp_blank_core_units(conf)
-  return unless conf.name == 'closed' && conf.gems.any? { |g| g.name == 'mruby-core-compiled' }
+  return unless bc2cpp_vm_free?(conf) && conf.gems.any? { |g| g.name == 'mruby-core-compiled' }
 
   require File.join(BC2CPP_TREE, 'tools/bc2cpp/compiled_gems')
   require File.join(BC2CPP_TREE, 'tools/bc2cpp/unit_blank')
@@ -173,10 +120,10 @@ def bc2cpp_blank_core_units(conf)
   end
 end
 
-# VM-free: every gem's mrblib bytecode is dropped in the closed build, not only the ones the generation blanks. A gem's
+# VM-free: every gem's mrblib bytecode is dropped, not only the ones the generation blanks. A gem's
 # rbfiles are set when its setup runs and its build-config initializer runs after that, so the empty list is set last.
 def bc2cpp_drop_mrblib(conf)
-  return unless conf.name == 'closed'
+  return unless bc2cpp_vm_free?(conf)
 
   conf.gems.each do |spec|
     previous = spec.build_config_initializer
@@ -185,6 +132,17 @@ def bc2cpp_drop_mrblib(conf)
       self.rbfiles = []
     end
   end
+end
+
+# Wio's integer model, 32-bit mrb_int and no mruby-bigint (see rpg_maker_gems): wio unless WIO_BIGINT=1, and the
+# closed host build with BC2CPP_CLOSED_WIO_INT=1 (the host sweep of that model, scripts/bc2cpp/host_sweep.bash).
+# ROM_CLASS_GRAPH=0: no MRB_ROM_CLASS_GRAPH in the wio and closed builds, so no class can come from a ROM class graph.
+def rom_class_graph?
+  ENV['ROM_CLASS_GRAPH'] != '0'
+end
+
+def wio_integer_model?(conf)
+  (conf.name == 'wio' && ENV['WIO_BIGINT'] != '1') || (conf.name == 'closed' && ENV['BC2CPP_CLOSED_WIO_INT'] == '1')
 end
 
 # Gems shared by every build variant (the actual game libraries).
@@ -208,11 +166,23 @@ def rpg_maker_gems(conf, include_mvjs: true)
   # UNREGISTERED_VERIFY: every registration the static dispatch lists drop is a stub that aborts when
   # looked up by name (codegen_emit.rb). Off unless BC2CPP_UNREGISTERED_VERIFY=1.
   conf.cxx.defines << 'BC2CPP_UNREGISTERED_VERIFY' if ENV['BC2CPP_UNREGISTERED_VERIFY'] == '1'
+  # CLASS_REACH_VERIFY (class_reach.rb): an owner call that finds an unlisted definer aborts, and the left-out entries
+  # are the aborting stubs above. Off unless BC2CPP_CLASS_REACH_VERIFY=1.
+  if ENV['BC2CPP_CLASS_REACH_VERIFY'] == '1'
+    conf.cxx.defines << 'BC2CPP_CLASS_REACH_VERIFY'
+    conf.cxx.defines << 'BC2CPP_UNREGISTERED_VERIFY' unless ENV['BC2CPP_UNREGISTERED_VERIFY'] == '1'
+  end
   # FRAMEFREE_VERIFY: a native the closed build calls without a frame aborts when it reaches a service that reads the
   # frame (vm.c mrb_direct_frame_needed) instead of pushing it. Off unless BC2CPP_FRAMEFREE_VERIFY=1.
   if ENV['BC2CPP_FRAMEFREE_VERIFY'] == '1'
     conf.cc.defines << 'MRB_FRAMEFREE_VERIFY'
     conf.cxx.defines << 'MRB_FRAMEFREE_VERIFY'
+  end
+  # IVAR_SYM's kill switch: RData ivar slot entries named by their "@name" string (3rd/mruby data.h), as bc2cpp's
+  # generated fallback spells them. Every unit of a build must agree, so it is a build-wide define.
+  if ENV['MRB_DATA_IVAR_BY_NAME'] == '1'
+    conf.cc.defines << 'MRB_DATA_IVAR_BY_NAME'
+    conf.cxx.defines << 'MRB_DATA_IVAR_BY_NAME'
   end
   if ENV['BC2CPP_METHOD_LOOKUP_HOOK'] == '1'
     conf.cc.defines << 'MRB_USE_METHOD_LOOKUP_HOOK'
@@ -255,8 +225,8 @@ def rpg_maker_gems(conf, include_mvjs: true)
   # VM-start counter (measurement only, scripts/bc2cpp/vm_start_counter.patch). Compiled into the VM when
   # BC2CPP_VM_START_COUNTER=1; off otherwise, so no shipped build changes.
   conf.cc.defines << 'BC2CPP_VM_START_COUNTER' if ENV['BC2CPP_VM_START_COUNTER'] == '1'
-  # MRB_CORE_CLASS_UNITS (mruby tasks/mrblib.rake): the closed build runs the core's compiled class bodies, not the core mrblib.
-  conf.cc.defines << 'MRB_CORE_CLASS_UNITS' if conf.name == 'closed'
+  # MRB_CORE_CLASS_UNITS (mruby tasks/mrblib.rake): a VM-free build runs the core's compiled class bodies, not the core mrblib.
+  conf.cc.defines << 'MRB_CORE_CLASS_UNITS' if bc2cpp_vm_free?(conf)
   # MRB_VM_FREE (vm.c): the closed build has no bytecode interpreter; mrb_vm_exec raises.
   conf.cc.defines << 'MRB_VM_FREE' if conf.name == 'closed'
   conf.cxx.defines << 'MRB_VM_FREE' if conf.name == 'closed'
@@ -271,11 +241,12 @@ def rpg_maker_gems(conf, include_mvjs: true)
   conf.gem core: 'mruby-range-ext'
   # Symbol's Comparable (and casecmp/upcase/...) come from mruby-symbol-ext.
   # The closed world's bc2cpp model (compiled_gems.rb) assumes Symbol includes
-  # Comparable, so the closed build has to load the gem that declares it.
+  # Comparable, so a VM-free build has to load the gem that declares it (the wio
+  # stanza declares it for wio). A condition here is one compiled_gems.rb can read.
   conf.gem core: 'mruby-symbol-ext' if conf.name == 'closed'
   # Comparable's methods (clamp, between?, the operators' Ruby bodies) come from
   # mruby-compar-ext. The closed world's bc2cpp model (compiled_gems.rb) assumes
-  # Comparable is defined and its owner is compiled, so the closed build loads it.
+  # Comparable is defined and its owner is compiled, so a VM-free build loads it.
   conf.gem core: 'mruby-compar-ext' if conf.name == 'closed'
   # Fiber: the RGSS script host drives the game's bundled blocking main loop
   # (`$scene.main while $scene`) one frame at a time through a Fiber so the web
@@ -335,17 +306,21 @@ def rpg_maker_gems(conf, include_mvjs: true)
   # mruby-io's File#mtime answers a Time, so the save and load screens of every
   # game need this gem even though nothing in the engine's own code does. Only a
   # test dependency of mruby-io, so it does not come along for the ride.
-  # Not on wio: it has no set real-time clock and no game Ruby, and
-  # wio_strip_clock keeps the engine's own gems Time-free.
+  # Not on wio: it has no set real-time clock and no game Ruby. A save there
+  # logs the missing clock and stamps NO_CLOCK_TIMESTAMP (game/lsd_io.rb);
+  # WIO_WORLD_STRIP's opt-in clock pass rewrites the Time uses away.
   conf.gem core: 'mruby-time' unless conf.name == 'wio'
   # mruby 4.0 removed the mruby-print gem; Kernel#p / #print live in the core
   # now, and mruby-io (above) supplies Kernel#print / #puts / #printf.
 
-  # mruby 4.0's compiler emits any integer literal wider than 32 bits (e.g. the
-  # 0xFFFFFFFF masks in the LCF codecs) as a bignum pool entry, and its default
-  # mrb_int is 32-bit, so such literals need mruby-bigint at runtime or they
-  # raise "integer overflow" on load.
-  conf.gem core: 'mruby-bigint'
+  # mruby 4.0's compiler emits any integer literal wider than 32 bits as a bignum
+  # pool entry, and a 32-bit mrb_int needs mruby-bigint at runtime to load one
+  # or to hold an Integer result past 32 bits. Wio's Ruby has neither
+  # (scripts/wio/bignum_literal_check.rb; the LCF codecs and the wide engine
+  # arithmetic are native), so it leaves the gem out. wio and closed take it in
+  # their own blocks (wio_integer_model?), where the kill switches are read: this
+  # condition stays one bc2cpp's gem-list reader evaluates (compiled_gems.rb).
+  conf.gem core: 'mruby-bigint' unless %w[wio closed].include?(conf.name)
 
   # Only the maix smoke evaluates Ruby source at runtime. Closed RPG2k hosts initialize through native APIs.
   conf.gem core: 'mruby-compiler' if conf.name == 'maix'
@@ -569,13 +544,30 @@ def rpg_maker_gem_dispatch(conf, include_mvjs:, single_format_only: false)
       end
       f.puts
 
+      # GEM_ARENA: as mruby's own mrb_init_mrbgems, each gem's init runs inside an arena save/restore, or what it
+      # created stays protected for the life of the process (the compiled gems' inits leave thousands of entries).
+      # The arena's capacity is given back after the last gem: it only grows (gc_arena_keep).
+      f.puts 'static void rpg_maker_gem_arena_trim(mrb_state *mrb) {'
+      f.puts '#ifndef MRB_GC_FIXED_ARENA'
+      f.puts '  if (mrb->gc.arena_capa > MRB_GC_ARENA_SIZE && mrb->gc.arena_idx <= MRB_GC_ARENA_SIZE) {'
+      f.puts '    mrb->gc.arena = (struct RBasic**)mrb_realloc(mrb, mrb->gc.arena, sizeof(struct RBasic*) * MRB_GC_ARENA_SIZE);'
+      f.puts '    mrb->gc.arena_capa = MRB_GC_ARENA_SIZE;'
+      f.puts '  }'
+      f.puts '#endif'
+      f.puts '}'
+      f.puts
       emit_call = lambda do |g|
-        f.puts "  GENERATED_TMP_mrb_#{g.funcname}_gem_init(mrb);"
+        f.puts '  {'
+        f.puts '    int ai = mrb_gc_arena_save(mrb);'
+        f.puts "    GENERATED_TMP_mrb_#{g.funcname}_gem_init(mrb);"
+        f.puts '    mrb_gc_arena_restore(mrb, ai);'
+        f.puts '  }'
         f.puts '  if (mrb->exc) mrb_exc_raise(mrb, mrb_obj_value(mrb->exc));'
       end
 
       f.puts 'void rpg_maker_init_shared_gems(mrb_state *mrb) {'
       shared.each(&emit_call)
+      f.puts '  rpg_maker_gem_arena_trim(mrb);'
       f.puts '}'
 
       # single_format_only's maker_gem_names is just ['mruby-rpg2k'], so
@@ -591,6 +583,7 @@ def rpg_maker_gem_dispatch(conf, include_mvjs:, single_format_only: false)
       maker_private['mruby-rpg2k'].each(&emit_call)
       emit_call.call(rpg2k)
       after_maker['mruby-rpg2k'].each(&emit_call)
+      f.puts '  rpg_maker_gem_arena_trim(mrb);'
       f.puts '}'
       if rpgxp
         f.puts
@@ -598,6 +591,7 @@ def rpg_maker_gem_dispatch(conf, include_mvjs:, single_format_only: false)
         maker_private['mruby-rpgxp'].each(&emit_call)
         emit_call.call(rpgxp)
         after_maker['mruby-rpgxp'].each(&emit_call)
+        f.puts '  rpg_maker_gem_arena_trim(mrb);'
         f.puts '}'
       end
       if rpgvx
@@ -607,6 +601,7 @@ def rpg_maker_gem_dispatch(conf, include_mvjs:, single_format_only: false)
         maker_private['mruby-rpgvx'].each(&emit_call)
         emit_call.call(rpgvx)
         after_maker['mruby-rpgvx'].each(&emit_call)
+        f.puts '  rpg_maker_gem_arena_trim(mrb);'
         f.puts '}'
       end
       if wolf
@@ -615,6 +610,7 @@ def rpg_maker_gem_dispatch(conf, include_mvjs:, single_format_only: false)
         maker_private['mruby-wolf'].each(&emit_call)
         emit_call.call(wolf)
         after_maker['mruby-wolf'].each(&emit_call)
+        f.puts '  rpg_maker_gem_arena_trim(mrb);'
         f.puts '}'
       end
       if mvjs
@@ -623,6 +619,7 @@ def rpg_maker_gem_dispatch(conf, include_mvjs:, single_format_only: false)
         maker_private['mruby-mvjs'].each(&emit_call)
         emit_call.call(mvjs)
         after_maker['mruby-mvjs'].each(&emit_call)
+        f.puts '  rpg_maker_gem_arena_trim(mrb);'
         f.puts '}'
       end
     end
@@ -647,6 +644,22 @@ cross = emscripten || wio || maix || psp || android
 # The Wio target is closed-world only: its libmruby is always the bc2cpp build.
 abort 'MRUBY_TARGET=wio requires RPGMAKER_BC2CPP=1 (the Wio build is closed-world only)' if wio && ENV['RPGMAKER_BC2CPP'] != '1'
 
+# INTERPRETED_SENDS: the closed build compiles its class bodies, so the proof counts no lookup for what they call
+# (attr_writer, public, ...), but an interpreted build runs its mrblib in the VM, which looks every send up by name.
+# The excluded keys whose name some mrblib spells as an identifier stay, and every operator does: the VM's fast
+# paths cover only some operand types (OP_GETIDX sends Array#[] for a range or a second argument).
+def bc2cpp_interpreted_sends(keys)
+  require 'set'
+  words = Set.new
+  Dir["#{__dir__}/{3rd/*,3rd/mruby/mrbgems/*,mruby-*,app/**}/mrblib/**/*.rb"].each do |file|
+    File.read(file).scan(/[A-Za-z_]\w*/) { |word| words << word }
+  end
+  keys.select do |key|
+    name = key.split('#', 2)[1]
+    !name.match?(/\A[A-Za-z_]/) || words.include?(name.sub(/[?!=]\z/, ''))
+  end
+end
+
 # CORE_NATIVE_CANDIDATES: the core ROM method-table entries the proof lists (StaticDispatchLists#core_excluded) are
 # left out of a build's tables at compile time, through the header MRB_MT_EXCLUDE_HEADER names
 # (3rd/mruby/include/mruby/class.h). Written only when it changes, so an unchanged list rebuilds nothing. Both
@@ -656,38 +669,54 @@ abort 'MRUBY_TARGET=wio requires RPGMAKER_BC2CPP=1 (the Wio build is closed-worl
 # started without them stops here, and so does one whose lists were computed from other sources. 'none' (the
 # presym phase of closed_build.bash, which compiles no core C) leaves nothing out.
 #
-# The list is proven for the closed world: the RPG2000/2003 engine's mrblib, every core and external gem's mrblib,
-# every native source under src/, app/, include/, the engine gems and 3rd/mruby, and the closed build's generated
-# code. A build may take it only when everything it can run is inside that world, so:
+# The lists are proven for one world (`world`, the file's own; tools/bc2cpp/lists_world.rb) and a build takes only
+# lists of the world it names. The closed world: the RPG2000/2003 engine's mrblib, every core and external gem's
+# mrblib, every native source under src/, app/, include/, the engine gems and 3rd/mruby, and the closed build's
+# generated code. A build may take it only when everything it can run is inside that world, so:
 #   - closed, and the interpreted psp and maix builds: single format (no game Ruby, no other maker gem), the same
 #     engine mrblib less some files (psp's debug tools), and native sources the proof already reads. An interpreted
 #     build (interpreted: true) takes core_excluded only: engine_rom and core_rows count an engine send the closed
-#     build compiles to a direct call as no lookup, but the interpreter looks it up by name (RGSS.window_title=);
+#     build compiles to a direct call as no lookup, but the interpreter looks it up by name (RGSS.window_title=)
+#     and of core_excluded it leaves in what some mrblib names (bc2cpp_interpreted_sends);
 #   - not psp/maix with RPGMAKER_BC2CPP=1: their generated code is not the closed build's, and a by-name fallback it
 #     emits may name a core method the closed generation never did;
-#   - not wio (nor m5stack, which links the wio libmruby): its mrblib is rewritten (wio_strip_*) and swaps in a
-#     generated schema_blob.rb, neither of which the proof reads;
+#   - not wio: it takes lists of its own world (`BC2CPP_LISTS_WORLD=wio scripts/bc2cpp/static_dispatch_lists.bash`),
+#     proven over its gem set, app/wio's HAL and Math gems and env:wio's wio_rgss_boot_main.cxx. Being VM-free it
+#     loads no mrblib (bc2cpp_drop_mrblib), so the schema blob never runs. Its compiled world is the WIO_WORLD_STRIP
+#     rewrite of the one the lists are proven over, which only deletes methods and moves their bodies to their callers,
+#     so it calls nothing the lists leave out;
 #   - not desktop, wasm or android: they run a game's own Ruby (RGSS scripts, eval), which may name anything.
-def bc2cpp_core_mt_exclude(conf, verify: true, interpreted: false)
+def bc2cpp_core_mt_exclude(conf, verify: true, interpreted: false, world: 'closed')
   require File.join(BC2CPP_TREE, 'tools/bc2cpp/core_native_candidates')
   require File.join(BC2CPP_TREE, 'tools/bc2cpp/static_dispatch_lists')
   lists = StaticDispatchLists.current(required: true)
+  unless lists.digest == 'none' || lists.world == world
+    raise "#{conf.name}: #{StaticDispatchLists::PATH_ENV} holds lists proven for the #{lists.world} world, not #{world}; " \
+          "run BC2CPP_LISTS_WORLD=#{world} scripts/bc2cpp/static_dispatch_lists.bash"
+  end
   # verify: false for the device builds, whose Ruby (the apt or Alpine one) may lack the Prism the digest needs. They
   # take the file CI's `bc2cpp-lists` job computed from the same commit (docs/bc2cpp-unregistered-methods.md).
   StaticDispatchLists.verify_current!(lists, __dir__) if verify
   mruby = File.expand_path('3rd/mruby', __dir__)
-  sources = Dir["#{mruby}/src/*.c"] + Dir["#{mruby}/mrbgems/*/{src,core}/**/*.c"]
+  # The external core gems' ROM tables are the core's too (static_dispatch_registrations.rb reads the same ones).
+  require File.join(BC2CPP_TREE, 'tools/bc2cpp/compiled_gems')
+  sources = Dir["#{mruby}/src/*.c"] + Dir["#{mruby}/mrbgems/*/{src,core}/**/*.c"] +
+            BC2CPP_EXTERNAL_MRBLIB_GEMS.flat_map { |g| Dir[File.expand_path("3rd/#{g}/src/**/*.c", __dir__)] }
   # ENGINE_ROM: the engine gems' ROM tables name their class the same way (MRB_MT_CLASS), so their entries the proof lists
   # (StaticDispatchLists#engine_rom) are left out at compile time too.
   engine = CoreNativeCandidates.engine_entries(Dir["#{__dir__}/mruby-{rgss,lcf}/src/**/*.{c,cc,cpp,cxx}"].sort)
   # Operator names are keyed by the proof's verdict (INDEX_CLOSED admission):
   # only listed ones are excluded, so naming them here maps keys to entries.
   # CORE_ROWS: the core entries only proven-receiver calls look up stay as rows (StaticDispatchLists#core_rows).
-  text = CoreNativeCandidates.header(lists.core_excluded.to_a,
+  excluded = lists.core_excluded.to_a
+  excluded -= bc2cpp_interpreted_sends(excluded) if interpreted
+  text = CoreNativeCandidates.header(excluded,
                                      CoreNativeCandidates.entries(sources.sort, operator_names: true),
                                      interpreted ? [] : lists.engine_rom.to_a, engine,
                                      rows: interpreted ? [] : lists.core_rows.to_a,
-                                     engine_rows: interpreted ? [] : lists.engine_rows.to_a)
+                                     engine_rows: interpreted ? [] : lists.engine_rows.to_a,
+                                     # FRAME_FREE_FLAG: only a compiled build calls a native without its frame.
+                                     frame_free_fns: interpreted ? [] : lists.frame_free_fns.to_a)
   path = File.join(conf.build_dir, 'include', 'bc2cpp_mt_exclude.h')
   FileUtils.mkdir_p(File.dirname(path))
   File.write(path, text) unless File.exist?(path) && File.read(path) == text
@@ -879,7 +908,9 @@ if wio
     conf.cc.command = "#{gcc_prefix}arm-none-eabi-gcc"
     conf.cxx.command = "#{gcc_prefix}arm-none-eabi-g++"
     conf.linker.command = "#{gcc_prefix}arm-none-eabi-gcc"
-    conf.archiver.command = "#{gcc_prefix}arm-none-eabi-ar"
+    # gcc-ar loads the LTO plugin, so the archive index lists the LTO objects' symbols.
+    wio_lto = ENV['WIO_LTO'] != '0'
+    conf.archiver.command = "#{gcc_prefix}arm-none-eabi-#{wio_lto ? 'gcc-ar' : 'ar'}"
 
     # onigmo's (old) config.sub needs a triplet it recognizes to enter
     # cross-compile mode; arm-none-eabi is such a bare-metal triple.
@@ -986,6 +1017,11 @@ if wio
            USB_CONFIG_POWER=100]
     end
 
+    # IMPLICIT_STATE (bc2cpp implicit_state.rb): the firmware opens one
+    # mrb_state, so the compiled code reads it from a global instead of
+    # passing it to every call. BC2CPP_IMPLICIT_STATE=0 turns it off.
+    conf.cxx.defines << 'BC2CPP_IMPLICIT_STATE=1'
+
     # Not gated behind RGSS_WIO_ARDUINO_INCLUDES above: this is a real,
     # always-applicable fix, found the same way (a real `pio run -e
     # wio_rgss_boot` link). GCC's C++11 thread-safe static-local-variable
@@ -1031,30 +1067,11 @@ if wio
       # the same tradeoff PlatformIO's own Arduino framework build already
       # makes for this board. Still nowhere near enough on its own to fit.
       t.flags << '-Os'
-      # -flto was tried and reverted -- a
-      # real, previously-unverified regression, not a size/speed tradeoff.
-      # Booting the real, linked env:wio/env:wio_rgss_boot under this
-      # project's own Renode emulator with -flto in play
-      # aborts on a wild jump moments after reset, on every build that
-      # includes it, isolated by testing GCC 14.2.1 and -fmerge-all-constants
-      # independently (both boot fine alone). Root cause, confirmed by
-      # reading the linked ELF directly: with -flto, the .isr_vector section
-      # -- the ARM Cortex-M reset/interrupt vector table a real chip reads at
-      # boot for its initial SP and Reset_Handler address -- is missing from
-      # the binary entirely, not just misplaced. PlatformIO's vendored
-      # Arduino/SAMD startup code (this project does not own it) references
-      # that array only via the linker script's own KEEP(*(.isr_vector)),
-      # never through a real call-graph edge or an explicit
-      # __attribute__((used)) -- exactly the shape LTO's own whole-program
-      # dead-code elimination (which runs before the final link, earlier
-      # than KEEP()/--gc-sections ever get a say) is liable to discard. Not
-      # a Renode-only artifact: a real SAMD51 boots by reading the identical
-      # fixed vector table location, so this would very likely have kept
-      # the real board from booting at all despite linking cleanly and
-      # reporting a correctly-sized image -- an earlier change was verified only by
-      # linker output size and CI compile success, never actually run.
-      # -fno-ident/-fmerge-all-constants below are unaffected (each verified
-      # independently to boot correctly on their own) and stay.
+      # LTO for libmruby only: its objects carry LTO bytecode that the firmware link (app/wio/lto_link.py)
+      # optimises as one unit. The Arduino core must stay non-LTO: its exception_table is referenced by the linker
+      # script's KEEP alone, which an LTO'd startup object loses (no vector table, no boot), as
+      # scripts/wio/vector_table_check.rb checks. WIO_LTO=0 turns it off.
+      t.flags << '-flto' if wio_lto
       # Free: drops the per-object GCC-version comment string.
       t.flags << '-fno-ident'
       # More aggressive than the default -fmerge-constants: deduplicates
@@ -1072,7 +1089,7 @@ if wio
       # Neither this rake-driven compile nor mruby's own gcc.rake defaults set
       # these, so every mrbgem's whole .text/.data/.bss lands in one section
       # per object file -- env:wio_rgss_boot's real link already passes
-      # `-Wl,--gc-sections` (PlatformIO's own Arduino/LVGL build already
+      # `-Wl,--gc-sections` (PlatformIO's own Arduino build already
       # needs it for the same reason), but that can only drop a section
       # entirely, so one live symbol anywhere in a .o keeps every other
       # unused function and global data table in that same file too. Splitting
@@ -1096,13 +1113,29 @@ if wio
       # The micro-controller tuning knobs from mruby's own mrbconf.h (the
       # MRB_CONSTRAINED_BASELINE_PROFILE set, minus MRB_NO_METHOD_CACHE which
       # costs dispatch speed on a CPU-bound handheld): a smaller GC heap page
-      # (256 vs 1024 objects) cuts the slack an under-filled last page wastes,
-      # and a smaller initial khash bucket count (16 vs 32) shrinks the symbol
-      # and instance-variable tables that start nearly empty. Both are pure
+      # (64 vs 1024 objects) cuts the slack an under-filled last page wastes
+      # and lets the sweep free a page once its few objects are dead, and a
+      # smaller initial khash bucket count (16 vs 32) shrinks the symbol and
+      # instance-variable tables that start nearly empty. Both are pure
       # footprint wins with no behaviour change -- the same object graph just
       # allocates in smaller, tighter units.
-      t.defines << 'MRB_HEAP_PAGE_SIZE=256'
+      t.defines << 'MRB_HEAP_PAGE_SIZE=64'
+      # Fixed buffers sized for 192 KB of RAM: mrb_state's tables (12.6 KB at mruby's defaults), a readable IO's read
+      # buffer and the symbol name pool's chunk (4 KB each, STDIN's and the first symbol's at boot). The gray stack
+      # overflows into a heap rescan (gray_overflow), the caches only miss more, the IO buffer grows when a read needs
+      # it and a long symbol name gets a chunk of its own, so results are the same. WIO_STATE_TABLES=default keeps
+      # mruby's sizes. MRB_STATE_LAYOUT: platformio.ini repeats the three that size mrb_state, for the app's own code.
+      unless ENV['WIO_STATE_TABLES'] == 'default'
+        t.defines << 'MRB_GRAY_STACK_SIZE=256' << 'MRB_METHOD_CACHE_SIZE=64' << 'MRB_ROWS_CACHE_SIZE=16'
+        t.defines << 'MRB_IO_BUF_SIZE=512' << 'MRB_SYM_POOL_CHUNK_SIZE=1024'
+      end
       t.defines << 'KHASH_INITIAL_SIZE=16'
+      # KEPT_HINT_BITS (bc2cpp callee_arena.rb): the kept-roots record's hint gets 256 entries instead of 1024, 1.5 KB of
+      # .bss; a miss only records a root again. Every unit of the link shares the record, so it is set for all of them.
+      t.defines << 'BC2CPP_KEPT_HINT_BITS=8'
+      # Schoolbook-only bigint multiply/square/to_s (mruby-bigint MRB_BIGINT_SCHOOLBOOK): the same results, only
+      # operands past ~1000 bits get slower, and the Karatsuba/Toom-3/D&C code is not linked. WIO_BIGINT_FAST=1 keeps it.
+      t.defines << 'MRB_BIGINT_SCHOOLBOOK' unless ENV['WIO_BIGINT_FAST'] == '1'
       # No lv/debug_info fields in mrb_irep: this build already compiles its
       # Ruby without -g and strips lv (above), and links no compiler/binding.
       # 8 bytes of flash per irep.
@@ -1115,6 +1148,18 @@ if wio
       # (platformio.ini's `-DWIO_TERMINAL`); this rake-driven libmruby.a needs
       # its own copy since it never sees that build's flags.
       t.defines << 'WIO_TERMINAL'
+      # mrb_ro_data_p (mruby-rgss/src/wio.cxx): a String over flash bytes keeps pointing at them instead of copying.
+      # mruby's value.h defines mrb_ro_data_p to FALSE unless MRB_LINK_TIME_RO_DATA_P is set too.
+      t.defines << 'MRB_USE_CUSTOM_RO_DATA_P' << 'MRB_LINK_TIME_RO_DATA_P'
+      # A nested class keeps its outer class instead of a path String (148 of them at the title, about 8 KB); the
+      # path is made when something asks for it.
+      t.defines << 'MRB_NO_CLASS_PATH_CACHE'
+      # The boot's classes can come from a ROM class graph the firmware links (scripts/wio/rom_graph.bash): const in
+      # flash, with their changing parts in RAM. Without one linked, every class is on the heap as before.
+      t.defines << 'MRB_ROM_CLASS_GRAPH' if rom_class_graph?
+      # ROM_CLASS_CELLS (bc2cpp's program_class_slots.rb): the compiled gems' class slots are cells the link makes,
+      # const for a class the linked graph holds (scripts/wio/rom_graph_cells.rb).
+      t.defines << 'BC2CPP_ROM_CLASS_CELLS' if rom_class_graph?
       # mrbc's own `-g` is stripped (Ruby-level
       # line-number/local-variable debug tables baked into compiled
       # bytecode); enable_debug's `-g3` on this same cc/cxx loop is its
@@ -1136,11 +1181,12 @@ if wio
       t.defines.delete('MRB_DEBUG')
     end
     conf.linker.flags += cpu_flags
+    conf.linker.flags << '-flto' if wio_lto
 
     # Own HAL for mruby-io (see its own file comment): this board's bare
     # newlib is close enough to POSIX for plain file I/O (open/read/write/
-    # lseek/fstat/unlink all compile and, once app/wio/src/sd_syscalls.cxx's
-    # WIO_WITH_SD syscalls are linked in by the firmware, work), but has none
+    # lseek/fstat/unlink all compile and, with app/wio/src/wio_game_rom.cxx's
+    # syscalls linked in by the firmware, work), but has none
     # of hal-posix-io's wider POSIX surface (lstat, symlinks, fork/exec,
     # select) -- and none of that surface is reachable from a real
     # RPG2000/2003 game running through this exporter's own file access
@@ -1149,9 +1195,20 @@ if wio
     conf.gem "#{MRUBY_ROOT}/../../app/wio/hal-wio-io"
 
     rpg_maker_gems(conf)
-    # Core method-table omission for wio (the closed-world lists, computed for this tree; wio's rewritten mrblib only
-    # removes code, so every name the lists keep stays kept). Under bc2cpp only.
-    bc2cpp_core_mt_exclude(conf) if ENV['RPGMAKER_BC2CPP']
+    conf.gem core: 'mruby-bigint' unless wio_integer_model?(conf)
+    # Core method-table omission for wio, from lists proven for the wio world (bc2cpp_core_mt_exclude). Under bc2cpp
+    # only.
+    bc2cpp_core_mt_exclude(conf, world: 'wio') if ENV['RPGMAKER_BC2CPP']
+    # VM-free (bc2cpp_vm_free?), as the closed stanza: mruby-enumerator, mruby-string-ext, mruby-symbol-ext and
+    # mruby-compar-ext arrive only as dependencies, which mruby resolves after this block, so they are declared here for
+    # the mrblib drop to reach them (rpg_maker_gems declares the last two for closed only, in a form compiled_gems.rb reads).
+    conf.gem core: 'mruby-enumerator'
+    conf.gem core: 'mruby-string-ext'
+    conf.gem core: 'mruby-symbol-ext'
+    conf.gem core: 'mruby-compar-ext'
+    bc2cpp_blank_core_units(conf)
+    bc2cpp_drop_mrblib(conf)
+    wio_strip_world(conf)
 
     # Tried and reverted: -fno-exceptions, matching PlatformIO's own Arduino
     # framework build (platformio.ini's own comment on this). This project's
@@ -1350,8 +1407,14 @@ if closed
     # entry no registration names.
     [conf.cc, conf.cxx].each { |t| t.flags << '-ffunction-sections' << '-fdata-sections' }
 
+    [conf.cc, conf.cxx].each { |t| t.defines << 'MRB_INT32' } if wio_integer_model?(conf)
+    # As the wio build: the host sweep plays the class paths that build makes on demand.
+    [conf.cc, conf.cxx].each { |t| t.defines << 'MRB_NO_CLASS_PATH_CACHE' }
+    # As the wio build: the classes a linked ROM class graph holds (trace_host.bash BC2CPP_HOST_ROM_GRAPH=1).
+    [conf.cc, conf.cxx].each { |t| t.defines << 'MRB_ROM_CLASS_GRAPH' } if rom_class_graph?
     bc2cpp_core_mt_exclude(conf)
     rpg_maker_gems(conf)
+    conf.gem core: 'mruby-bigint' unless wio_integer_model?(conf)
     # mruby-enumerator arrives only as a dependency (mruby-set, mruby-enum-chain, mruby-enum-lazy), which mruby resolves
     conf.gem core: 'mruby-enumerator'
     # mruby-string-ext arrives only as a dependency, which mruby resolves after this block; declared here so the
@@ -1396,7 +1459,7 @@ if psp
     # mrb_load_irep parses these Ruby-level tables into live heap structures the
     # moment the interpreter boots: measured at roughly 240-350 KB of live RAM
     # for the rpg2k+lcf+rgss mrblib stack alone,
-    # against a 4 MB LVGL pool that may have to cover mruby's whole heap too. It
+    # against a heap that has to cover the whole game too. It
     # buys nothing on a device with no interactive Ruby debugger attached to it,
     # so strip it from mrbc the same way -O0 is stripped from cc/cxx below.
     # (mruby's own mruby-bin-strip gem -- not part of this project's gem set --
@@ -1415,7 +1478,7 @@ if psp
     # needed once PSP_BUILD turns on the real psp.cxx / psp_input_bridge.cxx
     # HAL below) live outside psp-gcc's baked-in sysroot; psp-cmake's
     # toolchain file adds this automatically for CMake's own compiles (main.cxx,
-    # LVGL, uni-algo), but this Rakefile drives psp-gcc/psp-g++ directly and
+    # uni-algo), but this Rakefile drives psp-gcc/psp-g++ directly and
     # gets none of that, so ask pspsdk's own discovery tool for the path
     # instead of hardcoding one.
     pspsdk_include = "#{`psp-config --pspsdk-path`.strip}/include"
@@ -1542,3 +1605,7 @@ end
 # include/) -- all the bc2cpp CI check jobs need, without the gem build.
 desc 'build only the host bootstrap mrbc'
 task host_mrbc: MRuby.targets['host'].mrbcfile
+
+# PRESYM_COMPACT (3rd/mruby lib/mruby/presym.rb): every build's presym names compressed and decoded on demand;
+# MRB_PRESYM_COMPACT=0 restores the plain table.
+MRuby.targets.each_value { |build| build.presym_compact = ENV['MRB_PRESYM_COMPACT'] != '0' }

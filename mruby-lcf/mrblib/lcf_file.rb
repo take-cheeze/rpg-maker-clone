@@ -20,6 +20,15 @@ module LCF
         @root = build_root('', schema)
         return
       end
+      return read_bytes(io) if io.is_a?(String)
+
+      bytes = mapped_bytes(io)
+      if bytes
+        # MAPPED_LCF: nothing reads the stream any more, so its buffer and descriptor go now rather than at a GC.
+        io.close
+        return read_bytes(bytes)
+      end
+
       @io = io
       h_len = LCF.read_ber io
       h = io.read h_len
@@ -29,7 +38,7 @@ module LCF
         i = 0
         while i < schema.size
           s = schema[i]
-          sections.add s[:name], LCF.read_section(io, s)
+          sections.add LCF.sget(s, :name), LCF.read_section(io, s, lazy_io(io))
           i += 1
         end
         @root = sections
@@ -38,14 +47,36 @@ module LCF
       end
     end
 
+    # LAZY_CHUNKS: the file a root record may leave chunks in (Array1D#initialize),
+    # or nil. Only a file whose object is the one live reader of its path, and
+    # writes it only through #save_to.
+    def lazy_io(_io) nil end
+
+    # MAPPED_LCF: the file's bytes where the platform holds them (LCF.mapped_file), for a class whose object reads
+    # them in place, or nil to read +io+.
+    def mapped_bytes(_io) nil end
+
+    # A file from its bytes, +s+ (a String): the root record reads its chunks in place (LAZY_RECORD).
+    def read_bytes s
+      raise 'section-based file from bytes not implemented' if schema.is_a? Array
+
+      h_len = LCF.ber_at s, 0
+      pos = LCF.ber_next s, 0
+      h = h_len >= 0 && h_len <= s.bytesize - pos ? s.byteslice(pos, h_len) : nil
+      raise "Invalid header: #{h} (expected: #{header})" if h != header
+
+      pos += h_len
+      @root = build_root(s.byteslice(pos, s.bytesize - pos), schema)
+    end
+
     def header; raise end
     def schema; raise end
 
     def build_root(io, root_schema)
-      case root_schema[:type]
-      when :Array1D then Array1D.new(io, root_schema)
+      case LCF.sget(root_schema, :type)
+      when :Array1D then Array1D.new(io, root_schema, lazy_io(io))
       when :Array2D then Array2D.new(io, root_schema)
-      else raise NameError, "uninitialized constant LCF::#{root_schema[:type]}"
+      else raise NameError, "uninitialized constant LCF::#{LCF.sget(root_schema, :type)}"
       end
     end
 
@@ -85,13 +116,29 @@ module LCF
 
     # Write #to_lcf to a path (binary). Uses ::File since LCF::File shadows it.
     def save_to path
-      ::File.open(path, 'wb') { |f| f.write to_lcf }
+      bytes = to_lcf
+      @root.load_lazy if @root.is_a?(LCF::Array1D)
+      ::File.open(path, 'wb') { |f| f.write bytes }
     end
   end
 
   class Database < File
     def header; "LcfDataBase" end
     def schema; LCF::Schema::DATABASE end
+
+    # RPG2k#initialize's @db is the one Database, and only Scene::ChipsetEditor
+    # writes it back. A host defines LCF_EAGER_DATABASE true to read it whole.
+    def lazy_io(io)
+      io.is_a?(::File) && !LCF::Database.eager? ? io : nil
+    end
+
+    def self.eager?
+      LCF_EAGER_DATABASE ? true : false
+    rescue NameError
+      false
+    end
+
+    def mapped_bytes(io) LCF.map_io(io) end
 
     # RPG Maker 2003 databases carry a Classes (職業) section, chunk 30, that
     # RPG2000 never writes. Its presence is the file-level signal that a project
@@ -109,6 +156,20 @@ module LCF
   class MapTree < File
     def header; "LcfMapTree" end
     def schema; LCF::Schema::MAP_TREE end
+
+    # LAZY_MAP_TREE: the map properties rows stay in the file until a scene
+    # reads one. Sound because a multi-section file is never written (#to_lcf)
+    # and this object is the one reader of its open file. A host defines
+    # LCF_EAGER_MAP_TREE true to read them whole.
+    def lazy_io(io)
+      io.is_a?(::File) && !LCF::MapTree.eager? ? io : nil
+    end
+
+    def self.eager?
+      LCF_EAGER_MAP_TREE ? true : false
+    rescue NameError
+      false
+    end
   end
 
   class MapUnit < File
@@ -123,6 +184,8 @@ module LCF
     # map file written without this byte, and loads it correctly once
     # appended.
     def terminate_root?; true end
+
+    def mapped_bytes(io) LCF.map_io(io) end
   end
 
   class SaveData < File
@@ -137,6 +200,31 @@ module LCF
       super
       SaveTyped::Save.new(@root, 'Save').check! unless io.nil?
     end
+
+    # TITLE_ONLY: the file-select record (chunk 100) of the save in +io+, as #[] returns it, or nil when the file has
+    # none. The rest of the file is skipped, not decoded: a list of every slot reads about a hundred bytes of each.
+    def self.title io
+      h = io.read(LCF.read_ber(io))
+      raise "Invalid header: #{h} (expected: LcfSaveData)" if h != 'LcfSaveData'
+
+      until io.eof?
+        idx = LCF.read_ber io
+        break if idx == 0
+
+        len = LCF.read_ber io
+        if idx == TITLE_CHUNK
+          d = io.read len
+          raise "truncated chunk #{idx}: #{len} bytes declared" if len < 0 || d.nil? || d.bytesize != len
+
+          return new(LCF.write_ber(h.bytesize) + h + LCF.write_ber(idx) + LCF.write_ber(len) + d)[idx]
+        end
+        raise "truncated chunk #{idx}: #{len} bytes declared" if len < 0
+
+        io.seek(io.pos + len)
+      end
+      nil
+    end
+    TITLE_CHUNK = 100
 
     # The typed view of this save: one accessor per saved field, each
     # returning the field's value as its declared class (save_typed_accessors.rb).

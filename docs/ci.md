@@ -63,7 +63,9 @@ The desktop `host` build loads Ruby at runtime and never carries the compiled ge
 `scripts/bc2cpp/host_sweep.bash`: Nepheshel's New Game, a battle, the menu, saving and loading, and
 every map for 150 frames. It then builds the closed world again with `BC2CPP_UNREGISTERED_VERIFY=1`,
 which replaces every registration the closed list leaves out with a stub that fails loudly when
-reached, and plays that build the same way. A run that exits non-zero, or that prints a verify stub,
+reached, and plays that build the same way, on its ROM class graph (`BC2CPP_HOST_ROM_GRAPH=1`: the
+classes its boot leaves, linked back in as const data; the host build fails unless a boot on them
+leaves the same graph). A run that exits non-zero, or that prints a verify stub,
 a violated proof, a run stubbed mrblib body or a `NoMethodError`, fails the job. The host is built
 once per build and called directly afterwards, and maps run in parallel: one play takes about a
 minute, and the whole job (two closed builds of about three minutes each) stays shorter than
@@ -281,6 +283,15 @@ request rarely touches a device, so a device regression shows up in the merge qu
 To check a branch earlier, use `workflow_dispatch` on it. The smoke jobs need their build job, so
 they are skipped with it. `wasm` still runs on every pull request.
 
+`wio` (with `wio-renode`) runs on a push to `master`, on `workflow_dispatch` and on a pull request
+that touches `app/wio/`, not in the merge queue. `wio` dumps the ROM class graph of its own build
+by booting its libmruby under qemu-arm (no cache, so a graph never outlives its libmruby), fails unless a boot on it
+leaves the same graph, and links it into the `wio` and `wio_renode_game` firmware it uploads
+(`app/wio/README.md`); the link fails if internal flash overflows. On `master`, on `workflow_dispatch` and on a pull
+request that touches the probe, the firmware's boot or the mruby fork, it also fails unless a Renode boot dumps the
+same graph. It also links
+`wio_renode_game_heapwalk` on the graph and runs `scripts/wio/qspi_xip_check.rb` on both Renode firmwares.
+
 `nano7-qemu` keeps its filter: on a pull request it runs only when its own files changed.
 
 | Filter | Files that count as related |
@@ -472,6 +483,13 @@ The `changes` job's path filter (dorny/paths-filter) has not been exercised on a
 `merge_group` run; watch the first queued PR for it. A required check must be reported on
 `merge_group` as well as on `pull_request`; every job here has no event filter
 beyond excluding `issue_comment`, so it is.
+
+### RPG2k developer tools on wio
+
+`scripts/wio/debug_scenes_check.rb` (the `ruby-checks` job) fails unless the wio closed world leaves out the files
+`tools/rpg2k_debug_tools_config.rb` names (Scene::DebugMenu, Scene::MapViewer, Scene::ChipsetEditor and their entry
+points in `scene/map_debug.rb`), compiles `mrblib_limited/map_debug_off.rb` in their place, names none of the three
+classes, and every other build (or `WIO_DEBUG_SCENES=1`) keeps them. The build itself stops when a reference survives.
 
 ### RGSS::Tts in limited builds (ADR 0417)
 

@@ -78,6 +78,7 @@ CHECKS = [
   { name: 'bc2cpp-ir-facts', command: %w[scripts/bc2cpp/ir_facts_check.rb] },
   { name: 'bc2cpp-typed-argc', command: %w[scripts/bc2cpp/typed_argc_check.rb] },
   { name: 'bc2cpp-name-strings', command: %w[scripts/bc2cpp/name_strings_check.rb] },
+  { name: 'bc2cpp-audit-pins', command: %w[scripts/bc2cpp/audit_pins_check.rb] },
   { name: 'bc2cpp-typed-immediates', command: %w[scripts/bc2cpp/typed_immediates_check.rb] },
   { name: 'bc2cpp-ir-binary-operands', command: %w[scripts/bc2cpp/ir_binary_operands_check.rb] },
   { name: 'bc2cpp-rbs-mixin-contracts', command: %w[scripts/bc2cpp-rpg/rbs_mixin_contracts_check.rb] },
@@ -116,6 +117,13 @@ CHECKS = [
   { name: 'rpg2k-logic',        command: %w[scripts/rpg2k/logic_check.rb] },
   { name: 'rpg2k-scene',        command: %w[scripts/rpg2k/scene_check.rb] },
   { name: 'rpg2k-render',       command: %w[scripts/rpg2k/render_check.rb] },
+  { name: 'rpg2k-nofloat',      command: %w[scripts/rpg2k/nofloat_wiring_check.rb] },
+  # A tenth of the sweep: its Ruby loop runs about 7x slower under Coverage, and the RPG2k game-logic step runs it whole.
+  { name: 'rpg2k-exp-curve',    command: %w[scripts/rpg2k/exp_curve_check.rb --basic-step 10] },
+  { name: 'wio-strip-scripts',  command: %w[scripts/wio/strip_scripts_check.rb] },
+  { name: 'wio-dropped-gems',   command: %w[scripts/wio/dropped_gems_check.rb] },
+  { name: 'wio-debug-scenes',   command: %w[scripts/wio/debug_scenes_check.rb] },
+  { name: 'wio-qspi-xip-hot',   command: %w[scripts/wio/qspi_xip_hot_check.rb] },
   { name: 'rpg2k-testbed-logic', command: %w[scripts/rpg2k/testbed_logic_check.rb] },
   # Spawns the exporter as a child process; the coverage hook rides RUBYOPT
   # into it, so Game::ChipsetLayout/ChipSet and the LCF readers it drives are
@@ -154,6 +162,7 @@ CHECKS = [
   { name: 'bc2cpp-ruby-parse-cache', command: %w[scripts/bc2cpp-rpg/ruby_parse_cache_check.rb] },
   # No CRuby-side lines of mrblib, but every scripts/**/*_check.rb rides here.
   { name: 'native-binding-split', command: %w[scripts/native/binding_split_check.rb] },
+  { name: 'native-presym-names', command: %w[scripts/native/presym_names_check.rb] },
   # The mruby-rgss mrbtest suite (mruby-rgss/test/test.rb) run under CRuby
   # through the RGSS compatibility layer (scripts/rgss/cruby_compat.rb), so the
   # RGSS mrblib lines its 87 assertions reach count here instead of reading 0%.

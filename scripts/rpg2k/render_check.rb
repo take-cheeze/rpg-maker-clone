@@ -19,6 +19,7 @@
 
 lib = File.expand_path('../../mruby-rpg2k/mrblib', __dir__)
 load File.join(lib, 'game.rb')
+require_relative 'native_stand_ins'
 load File.join(lib, 'game', 'battle.rb') # Game::Battle now lives in its own file
 load File.join(lib, 'game', 'battle_support.rb') # battle-only helpers dropped from game.rb/interpreter.rb
 load File.join(lib, 'game', 'legacy_lsd.rb')
@@ -141,7 +142,7 @@ check 'water autotiles assemble four in-bounds 8x8 quarters' do
   # Sweep every water set / border / corner combination.
   (0..2).each do |set|
     (0...16).each do |b|
-      (0...L::BLOCK_A_SUBTILES.size).each do |a|
+      (0...L::BLOCK_A_COUNT).each do |a|
         id = set * 1000 + b * 50 + a
         next if id.zero?
         (0..2).each do |anim|

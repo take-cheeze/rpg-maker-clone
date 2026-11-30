@@ -1,3 +1,4 @@
+# rpg2k-lint:allow Dynamic/CoreReopen -- mixes RGSS helpers into every Object (to be replaced by explicit calls)
 class Object
   include RGSS
 end
@@ -87,38 +88,38 @@ class RPG2k
       @pause = false
       @arrow_anim = 0
       # Open/close animation: RPG_RT unrolls a window from its horizontal
-      # centre line rather than popping it in. @openness is 0.0 (closed,
-      # nothing drawn) .. 1.0 (fully open); everything but the skin/frame is
-      # hidden until it reaches 1.0, matching RGSS::Window's own openness
+      # centre line rather than popping it in. @openness is 0 (closed,
+      # nothing drawn) .. 1024 (fully open, 1024 == 1.0); everything but the skin/frame is
+      # hidden until it reaches 1024, matching RGSS::Window's own openness
       # draw (mruby-rgss/src/lib.cxx) -- see #open_animation below. The
       # overall unroll-from-centre mechanic and frame counts are NOT
       # independently confirmed against genuine RPG_RT under wine.
-      @openness = 1.0
+      @openness = 1024
       @anim_frames_left = 0
-      @anim_step = 0.0
+      @anim_step = 0
       @anim_closing = false
 
-      # The viewport groups and clips the four layers to the window rect.
-      @viewport = Viewport.new(x, y, [width, 1].max, [height, 1].max)
-      @viewport.z = DEFAULT_Z
+      @z = DEFAULT_Z
+      @asleep = false
+      # Created before the first call on self, so no method ever reads any of them unset (nil).
+      build_layers
+    end
 
-      @skin_sprite = Sprite.new(@viewport)
-      @skin_sprite.z = SKIN_Z
-      @cursor_sprite = Sprite.new(@viewport)
-      @cursor_sprite.z = CURSOR_Z
-      # Contents are drawn inside the frame, so offset the sprite by the border.
-      @contents_sprite = Sprite.new(@viewport)
-      @contents_sprite.z = CONTENTS_Z
-      @contents_sprite.x = BORDER
-      @contents_sprite.y = BORDER
-      @contents_sprite.visible = false
-      @arrow_sprite = Sprite.new(@viewport)
-      @arrow_sprite.z = ARROW_Z
-      @arrow_sprite.visible = false
-      @arrow_bmp = Bitmap.new(ARROW_W, ARROW_H)
-      @arrow_sprite.bitmap = @arrow_bmp
+    # HIBERNATE: frees every layer (the viewport, the sprites and the skin, cursor and arrow bitmaps) of a window that
+    # stays hidden for a while, keeping what it shows (contents, cursor rect, blink frames, pause state). #wake builds
+    # the layers again from that state, so the window comes back as it was. Asleep, only #update, #wake and #dispose
+    # may be called.
+    def hibernate
+      return if @asleep
+      dispose_layers
+      @asleep = true
+    end
 
-      allocate_skin
+    def wake
+      return unless @asleep
+      @asleep = false
+      build_layers
+      @viewport.visible = @visible
     end
 
     attr_reader :x, :y, :width, :height, :contents, :windowskin, :cursor_rect
@@ -135,6 +136,7 @@ class RPG2k
     end
 
     def z=(v)
+      @z = v
       @viewport.z = v
     end
 
@@ -185,7 +187,7 @@ class RPG2k
 
     def visible=(v)
       @visible = v
-      @viewport.visible = v
+      @viewport.visible = v if @viewport
     end
 
     # Start the window unrolling open over `frames` frames (0 opens instantly
@@ -196,12 +198,12 @@ class RPG2k
       @visible = true
       @viewport.visible = true
       if frames > 0
-        @openness = 0.0
+        @openness = 0
         @anim_frames_left = frames
-        @anim_step = 1.0 / frames
+        @anim_step = 1024 / frames
         @anim_closing = false
       else
-        @openness = 1.0
+        @openness = 1024
         @anim_frames_left = 0
       end
       redraw_for_animation
@@ -214,12 +216,12 @@ class RPG2k
     # while the box visibly shrinks. NOT independently confirmed against
     # genuine RPG_RT under wine.
     def close_animation(frames)
-      if frames > 0 && @openness > 0.0
+      if frames > 0 && @openness > 0
         @anim_frames_left = frames
         @anim_step = -@openness / frames
         @anim_closing = true
       else
-        @openness = 0.0
+        @openness = 0
         @anim_frames_left = 0
         self.visible = false
       end
@@ -247,6 +249,7 @@ class RPG2k
       return v if v == @pause
       @pause = v
       @arrow_anim = 0
+      ensure_arrow_layer if v
       draw_arrow_visibility
       v
     end
@@ -283,10 +286,10 @@ class RPG2k
           # comes out to 0.9999999999999999, one ULP short of 1.0, which would
           # leave #fully_open? false forever and contents/cursor/the pause
           # arrow permanently hidden behind an apparently-finished window.
-          @openness = @anim_closing ? 0.0 : 1.0
+          @openness = @anim_closing ? 0 : 1024
           self.visible = false if @anim_closing
         else
-          @openness = [[@openness + @anim_step, 0.0].max, 1.0].min
+          @openness = [[@openness + @anim_step, 0].max, 1024].min
         end
         redraw_for_animation
       end
@@ -296,13 +299,56 @@ class RPG2k
     end
 
     def dispose
-      # Dispose the layers before the viewport so each Sprite tears its own
-      # LVGL object down; disposing the viewport then only frees the frame.
-      [@skin_sprite, @cursor_sprite, @contents_sprite, @arrow_sprite].each(&:dispose)
-      @viewport.dispose
+      dispose_layers unless @asleep
     end
 
     private
+
+    # The viewport groups and clips the layers to the window rect. The cursor and pause-arrow layers exist once
+    # something draws on them (#ensure_cursor_layer, #ensure_arrow_layer): most windows never do.
+    def build_layers
+      @viewport = Viewport.new(@x, @y, [@width, 1].max, [@height, 1].max)
+      @viewport.z = @z
+      @skin_sprite = Sprite.new(@viewport)
+      @skin_sprite.z = SKIN_Z
+      @cursor_sprite = nil
+      @cursor_bmp = nil
+      @arrow_sprite = nil
+      @arrow_bmp = nil
+      # Contents are drawn inside the frame, so offset the sprite by the border.
+      @contents_sprite = Sprite.new(@viewport)
+      @contents_sprite.z = CONTENTS_Z
+      @contents_sprite.x = BORDER
+      @contents_sprite.y = BORDER
+      @contents_sprite.visible = false
+      allocate_layers
+      install_skin
+      # A window woken from hibernation shows what it showed.
+      self.contents = @contents if @contents
+      ensure_arrow_layer if @pause
+    end
+
+    def dispose_layers
+      # Dispose the layers before the viewport so each Sprite tears its own
+      # display node down; disposing the viewport then only frees the frame.
+      @skin_sprite.dispose
+      @cursor_sprite.dispose if @cursor_sprite
+      @contents_sprite.dispose
+      @arrow_sprite.dispose if @arrow_sprite
+      @viewport.dispose
+      # The layers' own bitmaps, which hold the windowskin they draw from; the
+      # contents are the caller's.
+      @skin_bmp.dispose
+      @cursor_bmp.dispose if @cursor_bmp
+      @arrow_bmp.dispose if @arrow_bmp
+      @skin_sprite = nil
+      @cursor_sprite = nil
+      @contents_sprite = nil
+      @arrow_sprite = nil
+      @viewport = nil
+      @cursor_bmp = nil
+      @arrow_bmp = nil
+    end
 
     # Move/resize the viewport to track the window rectangle.
     def update_rect
@@ -312,10 +358,54 @@ class RPG2k
     # (Re)create the skin and cursor bitmaps whenever the window is resized,
     # then redraw both layers and re-centre the (fixed-size) arrow sprite.
     def allocate_skin
+      allocate_layers
+      install_skin
+    end
+
+    # Both layers keep their draws rather than window-sized ARGB pixels
+    # (Bitmap#_defer, DEFERRED_BITMAP in mruby-rgss/src/lib.cxx): they are only
+    # blits of the windowskin and fills, and a window's pair is most of the
+    # title screen's pixel heap on the Wio.
+    def allocate_layers
       @skin_bmp = Bitmap.new([@width, 1].max, [@height, 1].max)
-      @skin_sprite.bitmap = @skin_bmp
-      @cursor_bmp = Bitmap.new([@width, 1].max, [@height, 1].max)
+      @skin_bmp._defer
+      return unless @cursor_sprite
+      @cursor_bmp = new_cursor_bitmap
       @cursor_sprite.bitmap = @cursor_bmp
+    end
+
+    def new_cursor_bitmap
+      bmp = Bitmap.new([@width, 1].max, [@height, 1].max)
+      bmp._defer
+      bmp
+    end
+
+    # The cursor layer, made the first time a cursor is to be drawn.
+    def ensure_cursor_layer
+      return if @cursor_sprite
+      @cursor_sprite = Sprite.new(@viewport)
+      @cursor_sprite.z = CURSOR_Z
+      @cursor_sprite.visible = fully_open?
+      @cursor_bmp = new_cursor_bitmap
+      @cursor_sprite.bitmap = @cursor_bmp
+    end
+
+    # The pause arrow, made the first time the window pauses. Kept as its blit of the windowskin
+    # (DEFERRED_BITMAP), like the other layers.
+    def ensure_arrow_layer
+      return if @arrow_sprite
+      @arrow_sprite = Sprite.new(@viewport)
+      @arrow_sprite.z = ARROW_Z
+      @arrow_sprite.visible = false
+      @arrow_bmp = Bitmap.new(ARROW_W, ARROW_H)
+      @arrow_bmp._defer
+      @arrow_sprite.bitmap = @arrow_bmp
+      position_arrow
+      draw_arrow
+    end
+
+    def install_skin
+      @skin_sprite.bitmap = @skin_bmp
       position_arrow
       draw_skin
       draw_cursor
@@ -324,6 +414,7 @@ class RPG2k
     # Re-centre the arrow sprite at the bottom of the (possibly resized)
     # window. Viewport-local coordinates, like every other layer here.
     def position_arrow
+      return unless @arrow_sprite
       @arrow_sprite.x = @width / 2 - ARROW_W / 2
       @arrow_sprite.y = @height - ARROW_H
     end
@@ -331,6 +422,7 @@ class RPG2k
     # (Re)draw the arrow bitmap from the current windowskin, or a plain
     # fallback triangle when there is none to blit.
     def draw_arrow
+      return unless @arrow_bmp
       @arrow_bmp.clear
       if @windowskin
         @arrow_bmp.blt 0, 0, @windowskin,
@@ -355,21 +447,22 @@ class RPG2k
     # of the blink cycle -- RPG_RT's pause arrow never shows while the window
     # is still unrolling.
     def draw_arrow_visibility
+      return unless @arrow_sprite
       @arrow_sprite.visible = @pause && fully_open? && @arrow_anim < ARROW_BLINK_FRAMES
     end
 
     def fully_open?
-      @openness >= 1.0
+      @openness >= 1024
     end
 
     # How tall the skin/frame band currently is, centred vertically in the
     # window rect -- the fraction of @height the animation has revealed so
     # far. Mirrors RGSS::Window's own native openness draw (`full_h *
-    # openness / 255`, mruby-rgss/src/lib.cxx) so a fully-open window (the
-    # default @openness of 1.0) draws exactly as before.
+    # openness / 255`, mruby-rgss/src/lib.cxx, in its own 0..255 scale) so a fully-open window (the
+    # default @openness of 1024) draws exactly as before.
     def drawn_height
       return @height if fully_open?
-      h = (@height * @openness).to_i
+      h = @height * @openness / 1024
       h.negative? ? 0 : h
     end
 
@@ -381,7 +474,7 @@ class RPG2k
       draw_skin
       open = fully_open?
       @contents_sprite.visible = open && !@contents.nil?
-      @cursor_sprite.visible = open
+      @cursor_sprite.visible = open if @cursor_sprite
       draw_arrow_visibility
     end
 
@@ -474,10 +567,14 @@ class RPG2k
     # both already call this on every change, so hiding takes effect the
     # instant a window goes inactive, not just on its next blink tick.
     def draw_cursor
-      @cursor_bmp.clear
-      return unless @active
+      return if @asleep
       r = @cursor_rect
-      return if r.width <= 0 || r.height <= 0
+      unless @active && r.width > 0 && r.height > 0
+        @cursor_bmp.clear if @cursor_bmp
+        return
+      end
+      ensure_cursor_layer
+      @cursor_bmp.clear
 
       x, y, w, h =
         Game::WindowCursor.dest_rect(r.x, r.y, r.width, r.height, BORDER)
@@ -615,6 +712,8 @@ class RPG2k
     # ...)` parameters. None of the calls below reads @db, so the order changes
     # nothing.
     @db = LCF::Database.new File.open RPG2k.db_path
+    # Before any call on self too, so #current_scene_name and every other reader sees an Array, never nil.
+    @scenes = []
 
     # An RPG2000/2003 project's graphics are resolved in RPG_RT.exe's own
     # order, which is not RGSS's: .bmp first, then .png, then .xyz, with no
@@ -631,7 +730,6 @@ class RPG2k
     # build), the way RPG_RT.exe titles its own.
     @title = read_ini_title
     RGSS.window_title = @title
-    @scenes = []
     boot_title_or_new_game
   end
 
@@ -759,12 +857,13 @@ class RPG2k
   # Pop the top scene (e.g. closing the menu), disposing it, then #resume the
   # scene that becomes active again -- the counterpart to #push's #suspend
   # call. The base scene is never popped so the loop always has something to
-  # update.
+  # update. Returns nil: callers end `#close` with it, and those are declared `-> nil`.
   def pop
     return if @scenes.size <= 1
     scene = @scenes.pop
     scene.dispose if scene.respond_to?(:dispose)
     @scenes.last.resume if @scenes.last.respond_to?(:resume)
+    nil
   end
 
   # Pop every scene down to (and stopping at) the base `Scene::Map`, disposing
@@ -842,15 +941,18 @@ class RPG2k
   # inspect one map's rendering, e.g. piped through --iterm, without a save
   # file positioned there.
   def start_new_game
+    release_views
     init = map_tree[:initial]
     map_id = preview_map_id || init[:initial_map_id]
-    map = RGSS::Profiler.section("map.transition.load") { load_map map_id }
+    map = RGSS::Profiler.section(:"map.transition.load") { load_map map_id }
     x, y = preview_map_id ? [map.width / 2, map.height / 2]
                            : [init[:initial_x], init[:initial_y]]
-    state = RGSS::Profiler.section("map.transition.party") do
-      Game::State.new Game::Party.new(@db), map_id, x, y
-    end
-    RGSS::Profiler.section("map.transition.seed") do
+    # Game::State.new stays outside the section: CORE_ENUMERATOR_FREE cannot type
+    # section's value (its native tables are unattributed), and the scenes'
+    # blockless `state.map` calls need `state`'s class to rule out Array#map.
+    party = RGSS::Profiler.section(:"map.transition.party") { Game::Party.new(@db) }
+    state = Game::State.new party, map_id, x, y
+    RGSS::Profiler.section(:"map.transition.seed") do
       # The database's System tab configures the six screen transitions a
       # "use the configured transition" (-1) Erase / Show Screen resolves against.
       state.seed_screen_transitions @db
@@ -859,8 +961,8 @@ class RPG2k
       state.seed_vehicle_positions map_tree
     end
     state.map = map
-    # Build the play scene first; only tear down the title once it succeeds so a
-    # data problem leaves the title intact instead of a blank screen.
+    # The title scene itself goes only once the map is built, so a data problem
+    # puts its view back (#restore_top_view) instead of leaving a blank screen.
     scene = Scene::Map.new(self, state)
     @scenes.each { |s| s.dispose if s.respond_to?(:dispose) }
     @scenes = [scene]
@@ -888,23 +990,20 @@ class RPG2k
   rescue StandardError => e
     # Never let a data problem crash the title screen; report and stay put.
     $stderr.puts "[RPG2k] Failed to start new game: #{e.message}"
+    restore_top_view
   end
 
-  # --rpg2k_map_editor: push Scene::MapViewer straight into Edit mode on top
-  # of the just-built map scene, the same scene F9's Map page would push, just
-  # skipping the menu navigation to get there.
-  def open_map_editor(state)
-    push Scene::MapViewer.new(self, state, start_mode: :edit, quit_on_close: true)
-  rescue StandardError => e
-    $stderr.puts "[RPG2k] --rpg2k_map_editor failed to open: #{e.message}"
+  # MAP_SWITCH (Scene::Title#release_view): the scenes a map is about to replace
+  # drop their views first.
+  def release_views
+    @scenes.each { |s| s.release_view if s.respond_to?(:release_view) }
   end
 
-  # --rpg2k_chipset_editor: push Scene::ChipsetEditor for the starting map's
-  # chipset, the same scene F9's Chipset page would push.
-  def open_chipset_editor(state)
-    push Scene::ChipsetEditor.new(self, state, quit_on_close: true)
-  rescue StandardError => e
-    $stderr.puts "[RPG2k] --rpg2k_chipset_editor failed to open: #{e.message}"
+  # The top scene takes its view back after a failed switch; one under it does
+  # when it is resumed.
+  def restore_top_view
+    top = @scenes.last
+    top.restore_view if top && top.respond_to?(:restore_view)
   end
 
   # --rpg2k_preview_animation: play the named battle animation back on `scene`
@@ -1011,7 +1110,12 @@ class RPG2k
   # not stall the run.
   def maybe_battle_play_test
     return if @btl_play_done
-    return unless battle_play_requested?
+    unless battle_play_requested?
+      # The host sets RPG2K_BATTLE_PLAY once, before RPG2k.new (src/main.cxx, trace_host.cxx), so an unset or false
+      # flag stays so: the per-frame lookup (a raised NameError where no host sets it) runs once.
+      @btl_play_done = true
+      return
+    end
 
     scene = @scenes.last
     return unless scene.is_a?(Scene::Map)
@@ -1035,7 +1139,7 @@ class RPG2k
       return
     end
 
-    model = battle.ui[:battle]
+    model = battle.ui.battle
     enemies = model.enemies
     hp = enemies.reduce(0) { |s, e| s + e.hp }
     alive = enemies.reject { |e| e.dead? }.size
@@ -1055,7 +1159,7 @@ class RPG2k
     # prints a handful of lines (the phase moves along as each actor/round is
     # resolved), and one that is wedged prints nothing after the first --
     # which is the diagnosis (see mz.rb's identical reasoning).
-    phase = battle.ui[:phase]
+    phase = battle.ui.phase
     if phase != @btl_play_last_phase
       @btl_play_last_phase = phase
       $stderr.puts "[RPG2k-BTLPLAY] phase #{phase}"
@@ -1182,7 +1286,8 @@ class RPG2k
       RGSS.warn_stub "Continue (no save data found)"
       return
     end
-    state.map = RGSS::Profiler.section("map.transition.load") { load_map state.map_id }
+    release_views
+    state.map = RGSS::Profiler.section(:"map.transition.load") { load_map state.map_id }
     # Reapply the Tile Substitution table the save carried for this map --
     # #load_map always builds a fresh, unsubstituted Game::Map (correct for
     # an ordinary map re-visit), but a genuine Continue on the same map
@@ -1203,6 +1308,7 @@ class RPG2k
     $stderr.puts "[RPG2k-MAP] map=#{state.map_id} x=#{state.x} y=#{state.y}"
   rescue StandardError => e
     $stderr.puts "[RPG2k] Failed to continue: #{e.message}"
+    restore_top_view
   end
 
   # Fences around #bug_report_text so a reader (a human scrolling the log)
@@ -1322,7 +1428,7 @@ class RPG2k
 
   def main_loop
     RGSS::Profiler.frame do
-      RGSS::Profiler.section("scene.update") do
+      RGSS::Profiler.section(:"scene.update") do
         # F12 is RPG_RT's "return to title" hotkey: it works from any scene
         # (map, menu, game over, ...), not just ones that offer it as a menu
         # command, so it is checked here rather than in an individual scene.
@@ -1348,7 +1454,7 @@ class RPG2k
         maybe_battle_play_test
         @scenes.last.update
       end
-      RGSS::Profiler.section("input.update") { Input.update }
+      RGSS::Profiler.section(:"input.update") { Input.update }
       Graphics.update
     end
   end

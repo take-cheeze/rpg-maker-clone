@@ -110,7 +110,9 @@ shape = lambda do |kind|
   when :float then /\A(?:mrb_float_value|rgss::num_value)\s*\(/
   when String
     mod, klass = kind.split('::')
-    /\Amrb_obj_new\(\s*M,\s*mrb_class_get_under\(\s*M,\s*mrb_module_get\(\s*M,\s*"#{mod}"\s*\),\s*"#{klass}"\s*\),/
+    by_name = /mrb_class_get_under\(\s*M,\s*mrb_module_get\(\s*M,\s*"#{mod}"\s*\),\s*"#{klass}"\s*\)/
+    by_id = /mrb_class_get_under_id\(\s*M,\s*mrb_module_get_id\(\s*M,\s*MRB_SYM\(#{mod}\)\s*\),\s*MRB_SYM\(#{klass}\)\s*\)/
+    /\Amrb_obj_new\(\s*M,\s*(?:#{by_name}|#{by_id}),/
   end
 end
 
@@ -183,15 +185,15 @@ mutate = lambda do |from, to|
   mutated
 end
 mutants = {
-  'Bitmap#width returning nil' => [/return mrb_fixnum_value\(bmp_self\(M, self\)\.width\);/, 'return mrb_nil_value();'],
-  'Bitmap#width returning a Float' => [/return mrb_fixnum_value\(bmp_self\(M, self\)\.width\);/,
-                                       'return mrb_float_value(M, bmp_self(M, self).width);'],
+  'Bitmap#width returning nil' => [/return mrb_fixnum_value\(bmp_raw\(M, self\)\.width\);/, 'return mrb_nil_value();'],
+  'Bitmap#width returning a Float' => [/return mrb_fixnum_value\(bmp_raw\(M, self\)\.width\);/,
+                                       'return mrb_float_value(M, bmp_raw(M, self).width);'],
   'Rect#x delegating elsewhere' => ['return rgss::rect_x_direct(M, self);', 'return rgss::rect_y_direct(M, self);'],
   'Color#red bound to another function' => [/color_red_get =\s*component_get<Color, &Color::red>/,
                                              'color_red_get = color_red_other'],
   'component_get returning nil' => ['return rgss::num_value(M, DataType<T>::get(M, self).*Field);', 'return mrb_nil_value();'],
-  'Bitmap#rect building another class' => ['mrb_class_get_under(M, mrb_module_get(M, "RGSS"), "Rect"), 4, args);',
-                                           'mrb_class_get_under(M, mrb_module_get(M, "RGSS"), "Color"), 4, args);'],
+  'Bitmap#rect building another class' => [/MRB_SYM\(RGSS\)\),\s*MRB_SYM\(Rect\)\),\s*4, args\);/,
+                                           'MRB_SYM(RGSS)), MRB_SYM(Color)), 4, args);'],
   'a second Bitmap#width registration' => ['MRB_MT_ENTRY(bmp_width, MRB_SYM(width), MRB_ARGS_NONE())',
                                            'MRB_MT_ENTRY(bmp_width, MRB_SYM(width), MRB_ARGS_NONE()), ' \
                                            'MRB_MT_ENTRY(bmp_height, MRB_SYM(width), MRB_ARGS_NONE())']
@@ -323,13 +325,14 @@ begin
   check.call('opacity caching does not freeze caller strings', !owner.frozen?)
   owner.replace('Other::Leaf')
   check.call('mutating a query string does not corrupt previous cache keys', !world.send(:opaque?, owner) && !world.send(:opaque?, 'Pkg::Leaf'))
-  world.instance_variable_get(:@rebound) << 'Leaf'
+  # The live guards opaque? reads: @rebound_bare (QUALIFIED_REBINDS) and @declared_classes.
+  world.instance_variable_get(:@rebound_bare) << 'Leaf'
   check.call('rebinding still refuses after a negative touch cache hit', world.send(:opaque?, 'Pkg::Leaf'))
-  world.instance_variable_get(:@rebound).clear
+  world.instance_variable_get(:@rebound_bare).clear
   world.instance_variable_get(:@dynamic_subclassed) << 'Leaf'
   check.call('dynamic subclasses still refuse after a negative touch cache hit', world.send(:opaque?, 'Pkg::Leaf'))
   world.instance_variable_get(:@dynamic_subclassed).clear
-  world.instance_variable_get(:@class_decls).delete('Pkg::Leaf')
+  world.instance_variable_get(:@declared_classes).delete('Pkg::Leaf')
   check.call('declaration removal is never hidden by a cached touch answer', world.send(:opaque?, 'Pkg::Leaf'))
   check.call('touch answers do not leak between analysis worlds', make_opacity.call(%w[Pkg Leaf]).send(:opaque?, 'Pkg::Leaf') && !make_opacity.call([]).send(:opaque?, 'Pkg::Leaf'))
 ensure
@@ -599,6 +602,11 @@ if ENV['MRBC']
   body_of_impl = lambda do |code, fn|
     code[/^mrb_value #{fn}_impl\(mrb_state\* M.*?(?=^(?:static )?mrb_value \w+\(mrb_state\* M|\z)/m].to_s
   end
+  # COLD_COMPACT_TAIL (bc2cpp cold_compact.rb): an operator's slow path may sit in the helper its tail calls.
+  slow_path = lambda do |code, body, name|
+    tails = body.scan(/bc2cpp_compact_\h{16}/).map { |h| code[/^static[^\n]* #{h}\(.*?^\}$/m].to_s }
+    [body, *tails].any? { |t| t.include?(name) }
+  end
 
   # The RGSS reopenings and `include RGSS` give `Bitmap` and friends the class-name proofs the
   # shipped Ruby has.
@@ -638,7 +646,7 @@ if ENV['MRBC']
   code = generate.call(WORLD, 'nr_world')
   half = body_of_impl.call(code, 'NrBox_half')
   check.call('an ivar-held Bitmap#width is a proven Fixnum: the division has no check and no fallback',
-             half.include?('operands proven Fixnum') && !half.include?('bc2cpp_slow_div') && !half.include?('bc2cpp_send(') &&
+             half.include?('operands proven Fixnum') && !slow_path.call(code, half, 'bc2cpp_slow_div') && !half.include?('bc2cpp_send(') &&
                !half.include?('mrb_div_float'))
   check.call('and the receiver is exact, so the call is the entry point with no class-guard chain',
              half.include?('NATIVE_EXACT_DIRECT :width -> RGSS::Bitmap') && !half.include?('POLY_SMALL_N'))
@@ -647,13 +655,14 @@ if ENV['MRBC']
              below.include?('NATIVE_EXACT_DIRECT :height') && !below.include?('bc2cpp_slow_lt('))
   tint = body_of_impl.call(code, 'NrBox_tint')
   check.call('Color#red is a Float: the product is proven numeric, not Fixnum, with no slow path',
-             tint.include?('NUMERIC_OPERAND_PROOF') && !tint.include?('bc2cpp_slow_mul') && !tint.include?('operands proven Fixnum'))
+             tint.include?('NUMERIC_OPERAND_PROOF') && !slow_path.call(code, tint, 'bc2cpp_slow_mul') && !tint.include?('operands proven Fixnum'))
   label = body_of_impl.call(code, 'NrBox_label_width')
   check.call('text_size is defined only by Bitmap, so its result is a Rect whatever the receiver: `.width` is exact',
              label.include?('NATIVE_EXACT_DIRECT :width -> RGSS::Rect') && label.include?('operands proven Fixnum'))
-  check.call('and the sum has no by-name fallback', !label.include?('bc2cpp_slow_add'))
-  check.call('the unproven receiver of text_size keeps its class guard and Bitmap owner-call fallback',
-             label.match?(/bc2cpp_class_is\(M, r\d+, rgss::native_bitmap_class\(\)\)\) \{\n\s*r\d+ = rgss::bitmap_text_size_direct[^\n]*\n\} else \{\n\s*r\d+ = bc2cpp_owner_call\([^\n]*BC2CPP_OWNERS\("RGSS::Bitmap"\)/))
+  check.call('and the sum has no by-name fallback', !slow_path.call(code, label, 'bc2cpp_slow_add'))
+  # LEAF_OWNER_ELSE: RGSS::Bitmap is a leaf and text_size's only definer, so any other receiver raises NoMethodError.
+  check.call('the unproven receiver of text_size keeps its class guard, and its else is the leaf owner\'s nomethod',
+             label.match?(/bc2cpp_class_is\(M, r\d+, rgss::native_bitmap_class\(\)\)\) \{\n\s*r\d+ = rgss::bitmap_text_size_direct[^\n]*\n\} else \{\n\s*\/\/ LEAF_OWNER_ELSE :text_size[^\n]*\n\s*r\d+ = bc2cpp_nomethod\(/))
 
   override = generate.call(PRELUDE.sub('class Bitmap; end', "class Bitmap\n    def width; 1.5; end\n  end") + <<~'RUBY', 'nr_override')
     class NrBox
@@ -673,12 +682,12 @@ if ENV['MRBC']
   RUBY
   label = body_of_impl.call(rebound, 'NrBox_label_width')
   check.call('a rebound Rect constant voids the class fact: the sum keeps its slow path',
-             label.include?('bc2cpp_slow_add') && !label.include?('NATIVE_EXACT_DIRECT :width -> RGSS::Rect'))
+             slow_path.call(rebound, label, 'bc2cpp_slow_add') && !label.include?('NATIVE_EXACT_DIRECT :width -> RGSS::Rect'))
 
   extended = generate.call(WORLD + "\nObject.new.extend(Comparable)\n", 'nr_extend')
   half = body_of_impl.call(extended, 'NrBox_half')
   check.call('a singleton maker anywhere withdraws every exact-class fact',
-             half.include?('bc2cpp_slow_div') && !half.include?('NATIVE_EXACT_DIRECT'))
+             slow_path.call(extended, half, 'bc2cpp_slow_div') && !half.include?('NATIVE_EXACT_DIRECT'))
 
   unproven = generate.call(PRELUDE + UNKNOWN_WIDTH + <<~'RUBY', 'nr_unproven')
     class NrBox
@@ -687,7 +696,7 @@ if ENV['MRBC']
   RUBY
   half = body_of_impl.call(unproven, 'NrBox_half')
   check.call('a receiver nothing proves keeps the class-guard chain and the slow path',
-             half.include?('bc2cpp_slow_div') && half.include?('native_bitmap_class()') && !half.include?('NATIVE_EXACT_DIRECT'))
+             slow_path.call(unproven, half, 'bc2cpp_slow_div') && half.include?('native_bitmap_class()') && !half.include?('NATIVE_EXACT_DIRECT'))
 
   mixed = generate.call(PRELUDE + UNKNOWN_WIDTH + <<~'RUBY', 'nr_mixed')
     class NrBox
@@ -703,7 +712,7 @@ if ENV['MRBC']
   RUBY
   half = body_of_impl.call(mixed, 'NrBox_half')
   check.call('a receiver that may be a second class gets no fact',
-             half.include?('bc2cpp_slow_div') && !half.include?('NATIVE_EXACT_DIRECT') && !half.include?('operands proven Fixnum'))
+             slow_path.call(mixed, half, 'bc2cpp_slow_div') && !half.include?('NATIVE_EXACT_DIRECT') && !half.include?('operands proven Fixnum'))
   named = generate.call(PRELUDE + <<~'RUBY', 'nr_named')
     class NrBox
       def half(bitmap); bitmap.width / 2; end
@@ -711,7 +720,7 @@ if ENV['MRBC']
   RUBY
   half = body_of_impl.call(named, 'NrBox_half')
   check.call('with no other `width` anywhere the NAME is proven Integer, whatever the receiver',
-             half.include?('NUMERIC_OPERAND_PROOF') && !half.include?('bc2cpp_slow_div'))
+             half.include?('NUMERIC_OPERAND_PROOF') && !slow_path.call(named, half, 'bc2cpp_slow_div'))
 
   # INSTANCE_RECEIVER: a `def self.width` next to instance readers of the same name.
   singleton_world = <<~'RUBY'
@@ -744,8 +753,11 @@ if ENV['MRBC']
   check.call('a receiver proven NrPane-or-NrPaneB ignores the singleton `width` of NrScreen: the fallback is the proven-dead nomethod',
              read.match?(%r{/\* CLOSED_WORLD nomethod: recv\.width @ \S+:\d+ \*/}) && !read.include?('kept: singleton_definer'))
   read = body_of_impl.call(code, 'NrUse_read_open')
-  check.call('an unproven receiver could be NrScreen itself: the singleton definer keeps the dispatch',
-             read.match?(/bc2cpp_owner_call\([^\n]*BC2CPP_OWNERS\([^\n]*"NrScreen\.singleton"/) && !read.include?('bc2cpp_nomethod'))
+  # An unproven receiver could be NrScreen itself: the class object gets its own arm to the singleton definer, and only
+  # then is the else the nomethod.
+  check.call('an unproven receiver could be NrScreen itself: the class object is armed before the nomethod else',
+             read.include?('CLOSED_WORLD_CONSTANT_OBJECT :width -> NrScreen.singleton#width') &&
+               read.index('NrScreen.singleton#width') < read.index('bc2cpp_nomethod('))
   read = body_of_impl.call(code, 'NrUse_read_class')
   check.call('a send to the class object itself is not an instance receiver', !read.include?('bc2cpp_nomethod'))
 
@@ -756,16 +768,21 @@ if ENV['MRBC']
   RUBY
   check.call('a method_missing class elsewhere does not block a receiver proven not to be one',
              body_of_impl.call(ghost, 'NrUse_read').match?(%r{/\* CLOSED_WORLD nomethod: recv\.width @ \S+:\d+ \*/}))
-  check.call('but it still blocks the unproven receiver',
-             !body_of_impl.call(ghost, 'NrUse_read_open').include?('bc2cpp_nomethod'))
+  # METHOD_MISSING_ARMS: the unproven receiver may be the method_missing class, which gets a by-name arm before the
+  # nomethod else.
+  ghost_open = body_of_impl.call(ghost, 'NrUse_read_open')
+  check.call('but the unproven receiver sends by name to it first',
+             ghost_open.include?('/* METHOD_MISSING_ARM NrGhost */') &&
+               ghost_open.index('METHOD_MISSING_ARM NrGhost') < ghost_open.index('bc2cpp_nomethod('))
 
   ghost_in_set = generate.call(singleton_world.sub('@thing = NrPaneB.new', '@thing = NrGhost.new') + <<~'RUBY', 'nr_ghost_set')
     class NrGhost
       def method_missing(name, *args); name == :width ? 1 : super; end
     end
   RUBY
-  check.call('a receiver that may be the method_missing class keeps the dispatch',
-             !body_of_impl.call(ghost_in_set, 'NrUse_read').include?('bc2cpp_nomethod'))
+  in_set = body_of_impl.call(ghost_in_set, 'NrUse_read')
+  check.call('a receiver that may be the method_missing class sends by name to it before the nomethod else',
+             in_set.include?('/* METHOD_MISSING_ARM NrGhost */') && in_set.index('METHOD_MISSING_ARM NrGhost') < in_set.index('bc2cpp_nomethod('))
 else
   puts '  SKIP generated code: set MRBC'
 end

@@ -10,7 +10,6 @@
 #include <vector>
 
 #include <SDL2/SDL.h>
-#include <lvgl.h>
 #include <mruby.h>
 #include <mruby/array.h>
 #ifndef RPG2K_SEALED_HOST
@@ -31,6 +30,8 @@
 #include "log_bridge.hxx"
 #include "log_console.hxx"
 #include "profiler.hxx"
+#include "rgss_gfx_own.hxx"
+#include "sdl_display.hxx"
 #include "sixel.hxx"
 #include "terminal.hxx"
 #include "window_title.hxx"
@@ -83,7 +84,7 @@ DEFINE_int32(
     "screen (e.g. 30, 15 or 10), to cut rendering CPU/GPU work and the "
     "memory bandwidth it costs on constrained devices. Game logic, "
     "Graphics.frame_count, animation timers and Wait all still run every "
-    "call at the normal rate -- only the LVGL redraw itself is skipped on "
+    "call at the normal rate -- only the redraw itself is skipped on "
     "the frames a lower rate does not need, so the game plays and times "
     "identically at every setting, just visibly updating less often. "
     "Clamped to 1..60; 60 (the default) renders every frame");
@@ -540,7 +541,7 @@ DEFINE_bool(profile,
             false,
             "Enable the CPU/memory profiler: measure per-frame work time and "
             "named sub-sections (scene/input/graphics) plus memory use "
-            "(process RSS, the LVGL heap pool and mruby allocation activity), "
+            "(process RSS, the heap and mruby allocation activity), "
             "and print a summary line to stderr about once a second");
 DEFINE_int32(profile_interval_ms,
              1000,
@@ -566,26 +567,22 @@ constexpr int RPGVX_WIDTH = 544;
 constexpr int RPGVX_HEIGHT = 416;
 
 #ifndef __EMSCRIPTEN__
-// mruby's heap is routed through lvgl's memory pool so both are accounted under
-// one allocator. mruby 4.0 removed per-state allocators (mrb_open_allocf); a
-// program now customizes allocation by overriding the global
-// mrb_basic_alloc_func (see below), whose (ptr, size) contract this matches:
-// size 0 frees, a non-null ptr reallocs, otherwise it allocates.
-void* lvallocf(void* p, size_t s) {
+// mruby 4.0 removed per-state allocators (mrb_open_allocf); a program now
+// customizes allocation by overriding the global mrb_basic_alloc_func (see
+// below), whose (ptr, size) contract this matches: size 0 frees, a non-null
+// ptr reallocs, otherwise it allocates.
+void* heap_allocf(void* p, size_t s) {
   if (s == 0) {
-    lv_free(p);
+    std::free(p);
     return nullptr;
-  } else if (p) {
-    return lv_realloc(p, s);
-  } else {
-    return lv_malloc(s);
   }
+  return std::realloc(p, s);
 }
 
 // When --profile is on, allocations are routed through the profiler so it can
-// count activity (it forwards to lvallocf); otherwise they go straight to
-// lvallocf, so the unprofiled build pays no extra indirection. Set from main()
-// before mruby is opened.
+// count activity (it forwards to heap_allocf); otherwise they go straight to
+// heap_allocf, so the unprofiled build pays no extra indirection. Set from
+// main() before mruby is opened.
 bool g_alloc_through_profiler = false;
 #endif
 
@@ -748,14 +745,11 @@ bool full_package_flag(const fs::path& game_dir) {
 // pointer.
 std::function<void()> main_loop_;
 
-// Feeds LV_USE_PERF_MONITOR's on-screen CPU% (include/lv_conf.h) a reading
-// that reflects the whole frame, not just the render step -- see the comment
-// there. Same busy/idle-ratio algorithm LVGL's own sysmon uses
-// (3rd/lvgl/src/misc/lv_timer.c), just bracketing this whole trampoline
-// instead of one internal call: everything mrb_funcall drives below (Ruby
-// game logic, input poll, Graphics.update, LVGL's render) counts as busy, and
-// the gap between one call finishing and the next starting -- genuine
-// browser idle time, since emscripten_set_main_loop paces calls
+// Feeds the frame-rate label's CPU% (sdl_display_show_perf) a reading that
+// reflects the whole frame, not just the render step: everything mrb_funcall
+// drives below (Ruby game logic, input poll, Graphics.update, the render)
+// counts as busy, and the gap between one call finishing and the next starting
+// -- genuine browser idle time, since emscripten_set_main_loop paces calls
 // non-blockingly below -- counts as idle.
 uint32_t g_frame_busy_ms = 0;
 uint32_t g_frame_idle_ms = 0;
@@ -763,19 +757,18 @@ uint32_t g_frame_prev_end = 0;
 uint32_t g_frame_idle_pct = 100;
 
 void main_loop() {
-  const uint32_t call_start = lv_tick_get();
+  const uint32_t call_start = SDL_GetTicks();
   if (g_frame_prev_end != 0)
     g_frame_idle_ms += call_start - g_frame_prev_end;
 
   main_loop_();
 
-  const uint32_t call_end = lv_tick_get();
+  const uint32_t call_end = SDL_GetTicks();
   g_frame_busy_ms += call_end - call_start;
   g_frame_prev_end = call_end;
 
-  // Same reporting window LVGL's sysmon defaults to
-  // (LV_SYSMON_REFR_PERIOD_DEF, 300ms), so the two numbers age at a
-  // comparable rate.
+  // The label's own 300ms window, so the two numbers age at a comparable
+  // rate.
   const uint32_t total = g_frame_busy_ms + g_frame_idle_ms;
   if (total >= 300) {
     g_frame_idle_pct = static_cast<uint32_t>(100ULL * g_frame_idle_ms / total);
@@ -784,38 +777,28 @@ void main_loop() {
   }
 }
 
-// The interpreter, display and constructor args must outlive main() so a game
-// can be constructed later, once the page's loader has unzipped a project into
-// /game at runtime (see rpg_start_game). EXIT_RUNTIME=0 keeps the module alive
-// after main() returns, so these globals stay valid until the tab is closed.
+// The interpreter, the display's resize and constructor args must outlive
+// main() so a game can be constructed later, once the page's loader has
+// unzipped a project into /game at runtime (see rpg_start_game). EXIT_RUNTIME=0
+// keeps the module alive after main() returns, so these globals stay valid
+// until the tab is closed.
 std::shared_ptr<mrb_state> em_mrb;
-std::shared_ptr<lv_display_t> em_display;
+void (*em_set_resolution)(int32_t, int32_t) = nullptr;
 mrb_value em_args;
 #endif
 
 }  // namespace
 
 #ifdef __EMSCRIPTEN__
-// Declared (unqualified) as LV_SYSMON_GET_IDLE in include/lv_conf.h; extern
-// "C" so that plain C declaration binds to this definition regardless of
-// which translation unit lv_conf.h is included from.
-extern "C" uint32_t rgss_wasm_frame_get_idle(void) {
+uint32_t wasm_frame_get_idle(void) {
   return g_frame_idle_pct;
 }
 
-// Toggled by the F3 key (src/sdl_input.cxx) so the overlay this PR added can
-// be turned off during normal play rather than always covering a corner of
-// the canvas -- LV_USE_PERF_MONITOR itself has no runtime on/off switch, only
-// the compile-time flag, so this wraps LVGL's own show/hide API
-// (3rd/lvgl/src/debugging/sysmon/lv_sysmon.c) instead. Starts shown, matching
-// this build's previous (unconditional) behaviour.
-static bool g_perf_monitor_shown = true;
+// Toggled by the F3 key (src/sdl_input.cxx) so the frame-rate label can be
+// turned off during normal play rather than always covering a corner of the
+// canvas. Starts shown.
 extern "C" void rgss_wasm_toggle_perf_monitor(void) {
-  g_perf_monitor_shown = !g_perf_monitor_shown;
-  if (g_perf_monitor_shown)
-    lv_sysmon_show_performance(nullptr);
-  else
-    lv_sysmon_hide_performance(nullptr);
+  sdl_display_show_perf(!sdl_display_perf_shown(), wasm_frame_get_idle);
 }
 #endif
 
@@ -823,15 +806,11 @@ extern "C" void rgss_wasm_toggle_perf_monitor(void) {
 // mruby 4.0 has no per-state allocator hook; a program overrides the global
 // mrb_basic_alloc_func to supply its own allocator. Defining it here means the
 // linker never pulls mruby's default from libmruby.a. Route mruby's heap
-// through lvgl's pool (via lvallocf), optionally counting through the profiler.
-//
-// The Emscripten build deliberately does NOT override it (see the mrb_open()
-// note in main): lvgl's TLSF pool only aligns to 4 bytes on wasm32, which
-// breaks mruby's word boxing, so there mruby keeps its default 16-byte-aligned
-// malloc.
+// through heap_allocf, optionally counting through the profiler. The
+// Emscripten build keeps mruby's own (see the mrb_open() note in main).
 extern "C" void* mrb_basic_alloc_func(void* p, size_t size) {
   return g_alloc_through_profiler ? profiler_allocf(p, size)
-                                  : lvallocf(p, size);
+                                  : heap_allocf(p, size);
 }
 #endif
 
@@ -871,15 +850,13 @@ void init_default_font(const std::string& launch_dir) {
   }
 }
 
-extern "C" void rgss_set_display(mrb_state* M, lv_display_t* d);
-
 // Installs the SDL keyboard watch that feeds RGSS::Input (src/sdl_input.cxx).
 // Only meaningful for the SDL window backend.
 extern "C" void rgss_sdl_input_init(void);
 
 #ifdef __ANDROID__
-// Draws the visible virtual gamepad (src/android_vpad_ui.cxx) on LVGL's top
-// layer and centres the game picture in the phone-shaped window. Android-only:
+// Draws the visible virtual gamepad (src/android_vpad_ui.cxx) over the game
+// picture, which the window centres in its phone shape. Android-only:
 // desktop windows have keyboards and the browser page draws its own keypad in
 // HTML (src/shell.html). Takes the game's own resolution, which the window is
 // not (Android's is the phone screen), so the overlay knows the letterbox.
@@ -1076,6 +1053,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE int rpg_start_game(void) {
   mrb_state* M = em_mrb.get();
   if (M == nullptr)
     return 1;
+  // What the construction leaves in the GC arena is kept by the registered
+  // game_obj; the arena entries would hold the rest for the whole session.
+  const int boot_ai = mrb_gc_arena_save(M);
 
   const fs::path game_dir_path = "/game";
   const GameKind kind = detect_game_kind(game_dir_path);
@@ -1104,11 +1084,11 @@ extern "C" EMSCRIPTEN_KEEPALIVE int rpg_start_game(void) {
       // runtime builds any screen-sized object: with a 320x240 canvas the XP
       // scenes draw off the edge -- the title's command window lands past the
       // bottom and its centred text past the right. The canvas
-      // follows the new resolution (LVGL resizes the SDL window on a
-      // resolution change) and the page rescales it from there; the browser
-      // display is never zoomed, see main() below.
-      if (em_display) {
-        lv_display_set_resolution(em_display.get(), RPGXP_WIDTH, RPGXP_HEIGHT);
+      // follows the new resolution (the SDL window is resized with it) and
+      // the page rescales it from there; the browser display is never zoomed,
+      // see main() below.
+      if (em_set_resolution) {
+        em_set_resolution(RPGXP_WIDTH, RPGXP_HEIGHT);
         LOG(INFO) << "RPGXP: display sized to " << RPGXP_WIDTH << "x"
                   << RPGXP_HEIGHT;
       }
@@ -1139,7 +1119,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE int rpg_start_game(void) {
       error_dump_set_context("project",
                              "WOLF RPG Editor (Data/BasicData/Game.dat)");
       game_obj = mrb_obj_new(M, mrb_class_get(M, "WolfRPG"), 1, &em_args);
-      if (!M->exc && em_display) {
+      if (!M->exc && em_set_resolution) {
         RClass* graphics =
             mrb_module_get_under(M, mrb_module_get(M, "RGSS"), "Graphics");
         const mrb_int w =
@@ -1147,8 +1127,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE int rpg_start_game(void) {
         const mrb_int h =
             mrb_fixnum(mrb_funcall(M, mrb_obj_value(graphics), "height", 0));
         if (w > 0 && h > 0) {
-          lv_display_set_resolution(em_display.get(), static_cast<int32_t>(w),
-                                    static_cast<int32_t>(h));
+          em_set_resolution(static_cast<int32_t>(w), static_cast<int32_t>(h));
           LOG(INFO) << "WolfRPG: display sized to " << w << "x" << h;
         }
       }
@@ -1171,8 +1150,13 @@ extern "C" EMSCRIPTEN_KEEPALIVE int rpg_start_game(void) {
   // callback stays valid after this function returns. simulate_infinite_loop=0
   // so control returns cleanly to the JS caller instead of unwinding the stack.
   mrb_gc_register(M, game_obj);
+  mrb_gc_arena_restore(M, boot_ai);
   main_loop_ = [M, game_obj]() {
+    // mrb_funcall leaves its result in the GC arena; restored, so the arena
+    // does not grow by a slot per frame.
+    const int ai = mrb_gc_arena_save(M);
     mrb_funcall(M, game_obj, "main_loop", 0);
+    mrb_gc_arena_restore(M, ai);
     if (M->exc) {
       int status = EXIT_SUCCESS;
       if (pending_exit(M, &status)) {
@@ -1533,8 +1517,6 @@ int main(int argc, char** argv) {
   if (!FLAGS_profile_trace.empty())
     profiler_trace_start(FLAGS_profile_trace.c_str());
 
-  lv_init();
-
   CHECK(!(FLAGS_sixel && FLAGS_iterm))
       << "--sixel and --iterm are mutually exclusive; pick one terminal "
          "backend";
@@ -1556,33 +1538,35 @@ int main(int argc, char** argv) {
     nglog::SetStderrLogging(nglog::NGLOG_FATAL);
   }
 
-  std::shared_ptr<lv_display_t> display;
+  RgssOwnDisplay* display = nullptr;
+  // The backend's own way to change the game's resolution, which a maker may
+  // ask for once its project is read (XP, WOLF).
+  void (*set_resolution)(int32_t, int32_t) = nullptr;
   if (FLAGS_sixel) {
-    display = std::shared_ptr<lv_display_t>(
-        sixel_display_create(FLAGS_width, FLAGS_height, FLAGS_sixel_scale),
-        [](lv_display_t*) {});
+    display =
+        sixel_display_create(FLAGS_width, FLAGS_height, FLAGS_sixel_scale);
     CHECK(display);
+    set_resolution = terminal_display_set_resolution;
   } else if (FLAGS_iterm) {
-    display = std::shared_ptr<lv_display_t>(
-        iterm_display_create(FLAGS_width, FLAGS_height, FLAGS_iterm_scale),
-        [](lv_display_t*) {});
+    display =
+        iterm_display_create(FLAGS_width, FLAGS_height, FLAGS_iterm_scale);
     CHECK(display);
+    set_resolution = terminal_display_set_resolution;
   } else {
-    // RPG2000/2003, XP, VX(Ace) and MV all draw through LVGL's own software
-    // rasteriser (LV_SDL_ACCELERATED 0 in lv_conf.h asks SDL for
-    // SDL_RENDERER_SOFTWARE, not SDL_RENDERER_ACCELERATED -- except on
-    // Android, which wants the GPU present path, see below); only MZ's WebGL
-    // backend needs a real GL context, and that is a wholly separate
+    // RPG2000/2003, XP, VX(Ace) and MV all draw through the own compositor
+    // into a texture the SDL software renderer presents (SDL_RENDERER_SOFTWARE,
+    // except on Android, which wants the GPU present path, see below); only
+    // MZ's WebGL backend needs a real GL context, and that is a wholly separate
     // off-screen EGL context in mruby-mvjs/src/mvgl.cxx, never this window.
     // SDL_HINT_RENDER_DRIVER alone is not enough on SDL3 (reached here via
-    // sdl2-compat): lv_sdl_sw.c's software renderer still calls
-    // SDL_GetWindowSurface() to present, and that call spins up its own
-    // *second*, GPU-accelerated companion renderer via SDL_CreateWindowTexture
-    // -- ignoring the driver hint above -- which tries "opengl" first and
-    // crashed with a fatal X_GLXMakeCurrent (GLXBadContext) error on an X
-    // server with no working GLX. SDL_HINT_FRAMEBUFFER_ACCELERATION=0 turns
-    // that companion renderer off, so SDL_GetWindowSurface() falls back to a
-    // plain CPU blit instead -- see issue #449.
+    // sdl2-compat): the software renderer still calls SDL_GetWindowSurface()
+    // to present, and that call spins up its own *second*, GPU-accelerated
+    // companion renderer via SDL_CreateWindowTexture -- ignoring the driver
+    // hint above -- which tries "opengl" first and crashed with a fatal
+    // X_GLXMakeCurrent (GLXBadContext) error on an X server with no working
+    // GLX. SDL_HINT_FRAMEBUFFER_ACCELERATION=0 turns that companion renderer
+    // off, so SDL_GetWindowSurface() falls back to a plain CPU blit instead --
+    // see issue #449.
     //
     // That "plain CPU blit" only exists where the video backend implements a
     // window framebuffer of its own (X11 has the XImage/MIT-SHM path, Wayland
@@ -1600,47 +1584,53 @@ int main(int argc, char** argv) {
     // #449 workaround off Android for the same reason it is already off
     // macOS.
     //
-    // Android also skips the software-driver hint: lv_conf.h builds LVGL's
-    // SDL backend with LV_SDL_ACCELERATED 1 there (the software present path
-    // measured ~63ms a frame on-device -- see lv_conf.h), and an
-    // SDL_RENDERER_ACCELERATED request must not be steered back to the
-    // software driver by this hint.
+    // Android also skips the software-driver hint: its window asks for the
+    // accelerated renderer (src/sdl_display.cxx; the software present path
+    // measured ~63ms a frame on-device), and that request must not be steered
+    // back to the software driver by this hint.
 #ifndef __ANDROID__
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 #endif
 #if !defined(__APPLE__) && !defined(__ANDROID__)
     SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");
 #endif
-    display = std::shared_ptr<lv_display_t>(
-        lv_sdl_window_create(FLAGS_width, FLAGS_height),
-        [](lv_display_t*) { lv_sdl_quit(); });
-    CHECK(display);
-    lv_sdl_window_set_resizeable(display.get(), false);
     // A 640x480 (XP) window is already large, so present it 1:1; the smaller
     // 320x240 (RPG2000/MV) one is doubled to a comfortable size.
     //
     // Not in the browser: there the page does the zooming (src/shell.html sizes
     // the canvas in CSS, with image-rendering: pixelated for the same
-    // nearest-neighbour look), so the display keeps lv_sdl_window's default 1:1
-    // and the canvas keeps the game's own resolution. LVGL's zoom only enlarges
-    // the SDL window, leaving the software renderer to stretch every frame on
-    // the CPU (lv_sdl_sw.c presents with SDL_RenderCopy into the zoom-sized
-    // window) and to hand the canvas four times the pixels at 2x -- work the
+    // nearest-neighbour look), so the canvas keeps the game's own resolution.
+    // A zoomed window leaves the software renderer to stretch every frame on
+    // the CPU and to hand the canvas four times the pixels at 2x -- work the
     // browser does for free. It also keeps SDL's window pixels equal to game
     // pixels, which is what the pointer bridge in src/sdl_input.cxx assumes.
-#ifndef __EMSCRIPTEN__
-    lv_sdl_window_set_zoom(display.get(), FLAGS_width >= 640 ? 1.f : 2.f);
+#ifdef __EMSCRIPTEN__
+    const int zoom = 1;
+#else
+    const int zoom = FLAGS_width >= 640 ? 1 : 2;
 #endif
+    display = sdl_display_create(FLAGS_width, FLAGS_height, zoom);
+    CHECK(display);
+    set_resolution = sdl_display_set_resolution;
     // Name the window: this one titles it for the run, and every maker's boot
     // replaces that with the loaded game's own title through
     // RGSS.window_title= (see include/terminal.hxx's "Window title bridge").
-    window_title_install(display.get());
-    // SDL is initialised by lv_sdl_window_create above; install the keyboard
+    window_title_install(sdl_display_window());
+    // SDL is initialised by sdl_display_create above; install the keyboard
     // watch now so key events reach RGSS::Input.
     rgss_sdl_input_init();
+#if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
+    // A phone and a browser tab have no other way to see the frame rate (the
+    // engine's own --profile output goes to stderr). The browser measures its
+    // CPU over the whole frame (wasm_frame_get_idle).
+#ifdef __EMSCRIPTEN__
+    sdl_display_show_perf(true, wasm_frame_get_idle);
+#else
+    sdl_display_show_perf(true, nullptr);
+#endif
+#endif
 #ifdef __ANDROID__
-    // The display exists now, so the pad can size itself off the resolution
-    // and the game root can be centred in the window.
+    // The display exists now, so the pad can size itself off the resolution.
     rgss_vpad_overlay_init(FLAGS_width, FLAGS_height);
 #endif
   }
@@ -1662,20 +1652,16 @@ int main(int argc, char** argv) {
   init_default_font(launch_dir);
 
 #ifdef __EMSCRIPTEN__
-  // mruby uses word boxing, which stores the type tag in the low 3 bits of each
-  // heap pointer and therefore requires 8-byte-aligned objects. lvgl's TLSF
-  // only aligns to 4 bytes on 32-bit (wasm32), so objects at 4-mod-8 addresses
-  // read back as "immediate" and every mrb_*_p type predicate fails, corrupting
-  // core init. Use mruby's default allocator (emscripten malloc is 16-byte
-  // aligned).
+  // mruby's own default allocator (emscripten's malloc is 16-byte aligned, as
+  // mruby's word boxing needs).
   std::shared_ptr<mrb_state> mrb(mrb_open_core(), mrb_close);
 #else
-  // mruby's allocator is the global mrb_basic_alloc_func override above, which
-  // routes through lvgl's pool. With profiling on, register lvallocf as the
-  // profiler's downstream and have the override count through it; this must
-  // happen before mrb_open_core() takes the first allocation.
+  // mruby's allocator is the global mrb_basic_alloc_func override above. With
+  // profiling on, register heap_allocf as the profiler's downstream and have
+  // the override count through it; this must happen before mrb_open_core()
+  // takes the first allocation.
   if (profiling)
-    profiler_set_downstream_allocf(lvallocf);
+    profiler_set_downstream_allocf(heap_allocf);
   g_alloc_through_profiler = profiling;
   std::shared_ptr<mrb_state> mrb(mrb_open_core(), mrb_close);
 #endif
@@ -1693,7 +1679,7 @@ int main(int argc, char** argv) {
   // down is in the crash report — including whatever the boot itself logs.
   error_dump_install(M);
 
-  rgss_set_display(M, display.get());
+  rgss_set_display(M, display);
 
   mrb_const_set(M, mrb_obj_value(M->object_class),
                 mrb_intern_lit(M, "GAME_DIR"),
@@ -1745,7 +1731,7 @@ int main(int argc, char** argv) {
                 mrb_bool_value(FLAGS_no_render_wait));
   // See --render_fps above: read once here, the same way NO_RENDER_WAIT is,
   // by RGSS::Graphics.update (mruby-rgss/src/lib.cxx) to decide which frames
-  // actually reach the LVGL redraw.
+  // actually reach the redraw.
   if (FLAGS_render_fps < 1 || FLAGS_render_fps > 60) {
     LOG(ERROR) << "--render_fps=" << FLAGS_render_fps
                << " is out of range; clamping to 1..60";
@@ -1934,7 +1920,7 @@ int main(int argc, char** argv) {
   // These handles must outlive main(); EXIT_RUNTIME=0 keeps the module alive.
   CHECK(FLAGS_script.empty()) << "--script not supported on emscripten";
   em_mrb = mrb;
-  em_display = display;
+  em_set_resolution = set_resolution;
   em_args = args;
   mrb_gc_register(M, em_args);
   if (detect_game_kind(game_dir_path) != GameKind::kUnknown) {
@@ -2007,6 +1993,9 @@ int main(int argc, char** argv) {
   const GameKind kind = detect_game_kind(game_dir_path);
   init_maker_gem(M, kind);
   CHECK_NO_EXC(M);
+  // The construction's arena entries would live as long as #start; only
+  // game_obj needs a root past it.
+  const int boot_ai = mrb_gc_arena_save(M);
   switch (kind) {
     case GameKind::kRpg2k:
       error_dump_set_context("project", "RPG Maker 2000/2003 (RPG_RT.ldb)");
@@ -2048,6 +2037,8 @@ int main(int argc, char** argv) {
       CHECK(false) << "Unknown game directory: " << game_dir_path;
   }
   CHECK_NO_EXC(M);
+  mrb_gc_arena_restore(M, boot_ai);
+  mrb_gc_protect(M, game_obj);
 
   // WolfRPG#initialize (unlike XP/VX, above) reads its screen size from the
   // project's own Game.dat rather than a fixed per-maker constant, so it
@@ -2062,8 +2053,7 @@ int main(int argc, char** argv) {
     const mrb_int h =
         mrb_fixnum(mrb_funcall(M, mrb_obj_value(graphics), "height", 0));
     if (w > 0 && h > 0 && (w != FLAGS_width || h != FLAGS_height)) {
-      lv_display_set_resolution(display.get(), static_cast<int32_t>(w),
-                                static_cast<int32_t>(h));
+      set_resolution(static_cast<int32_t>(w), static_cast<int32_t>(h));
       LOG(INFO) << "WolfRPG: display sized to " << w << "x" << h;
     }
   }

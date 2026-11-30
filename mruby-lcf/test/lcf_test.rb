@@ -1,3 +1,8 @@
+# Spelled as expressions: a 32-bit mrb_int parser negates the literal 2147483648 (a bignum there), and mruby's float
+# reader flushes a subnormal literal to zero.
+INT32_MIN = -2147483647 - 1
+SUBNORMAL_MIN = 2.0 ** -1074
+
 assert 'Read BER number' do
   [
     [0x7f, "\x7f"],
@@ -20,12 +25,21 @@ assert 'Read BER number folds the sign without pack' do
   assert_equal(-1, LCF.read_ber(StringIO.new("\x8f\xff\xff\xff\x7f")))
   assert_equal(-2, LCF.read_ber(StringIO.new("\x8f\xff\xff\xff\x7e")))
   # The extremes of the signed 32-bit range the format stores.
-  assert_equal(-2147483648, LCF.read_ber(StringIO.new("\x88\x80\x80\x80\x00")))
+  assert_equal(INT32_MIN, LCF.read_ber(StringIO.new("\x88\x80\x80\x80\x00")))
   assert_equal(2147483647, LCF.read_ber(StringIO.new("\x87\xff\xff\xff\x7f")))
   # Only the low 32 bits are significant, exactly as the pack fold behaved: a
   # (malformed) encoding wider than five groups keeps its bottom 32 bits rather
   # than growing without bound.
   assert_equal 1, LCF.read_ber(StringIO.new("\x81\x80\x80\x80\x80\x01"))
+end
+
+assert 'LCF.ber_value decodes what read_ber does' do
+  ["\x7f", "\x81\x00", "\x8f\xff\xff\xff\x7f", "\x88\x80\x80\x80\x00",
+   "\x87\xff\xff\xff\x7f", "\x81\x80\x80\x80\x80\x01", "\x05\x09"].each do |data|
+    assert_equal LCF.read_ber(StringIO.new(data)), LCF.ber_value(data)
+  end
+  assert_raise(RuntimeError) { LCF.ber_value("\xff") }
+  assert_raise(RuntimeError) { LCF.ber_value("") }
 end
 
 assert "cp932 to unicode" do
@@ -66,7 +80,12 @@ end
 # ---- LCF binary format encoders (mirror the on-disk layout) ----------------
 # These let the parser be exercised against synthetic, self-consistent data.
 def lcf_ber(n)
-  n &= 0xFFFFFFFF
+  # A negative n is its 32-bit two's complement, five groups; arithmetic shifts
+  # keep every value inside a 32-bit mrb_int.
+  if n < 0
+    return [((n >> 28) & 0x0f) | 0x80, ((n >> 21) & 0x7f) | 0x80, ((n >> 14) & 0x7f) | 0x80,
+            ((n >> 7) & 0x7f) | 0x80, n & 0x7f].pack('C*')
+  end
   out = [n & 0x7f]
   n >>= 7
   while n > 0
@@ -277,9 +296,9 @@ assert "LCF.edition_default resolves a schema Symbol default to the edition's va
   assert_equal LCF.exp_default, LCF.edition_default(:exp_default)
   assert_raise(ArgumentError) { LCF.edition_default(:nope) }
   # An absent field of the real schema yields the edition's value through the reader.
-  player = LCF.elements_of(LCF::Schema::DATABASE[:elements][11])
-  assert_equal LCF.level_max, LCF.to_rb(nil, player[8])
-  assert_equal LCF.exp_default, LCF.to_rb(nil, player[41])
+  player = LCF.elements_of(LCF.sget(LCF.sget(LCF::Schema::DATABASE, :elements), 11))
+  assert_equal LCF.level_max, LCF.to_rb(nil, LCF.sget(player, 8))
+  assert_equal LCF.exp_default, LCF.to_rb(nil, LCF.sget(player, 41))
 end
 
 assert "LCF::Database#maker detects RPG2003 by the Classes section (chunk 30)" do
@@ -375,6 +394,92 @@ assert "LCF.parse_event_commands decodes an event command list" do
   assert_equal 0, cmds[1].param(9) # missing parameters read as 0
 end
 
+assert "LCF::EventList reads each command as parse_event_commands does" do
+  def lcf_command(code, indent, str, params)
+    lcf_ber(code) + lcf_ber(indent) + lcf_ber(str.bytesize) + str +
+      lcf_ber(params.size) + params.map { |p| lcf_ber(p) }.join
+  end
+  blob = lcf_command(10110, 0, "Hi", [1, -2]) + lcf_command(10210, 1, "", [0, 3, 3, 0]) +
+         lcf_command(10, 0, "", []) + lcf_command(12010, 2, "\x82\xa0", [2147483647])
+  list = LCF::EventList.new(blob)
+  ref = LCF.parse_event_commands(blob)
+  assert_equal 4, list.size
+  assert_false list.empty?
+  ref.each_with_index do |c, i|
+    got = list[i]
+    assert_kind_of LCF::EventCommand, got
+    assert_equal [c.code, c.indent, c.string, c.parameters], [got.code, got.indent, got.string, got.parameters]
+    assert_equal c.code, list.code_at(i)
+    assert_equal c.indent, list.indent_at(i)
+  end
+  assert_true list[1].string.equal?(LCF.empty_str)
+  assert_equal 12010, list[-1].code
+  assert_nil list[4]
+  assert_nil list[-5]
+  # Every read builds a new command, so a caller's change to one stays its own.
+  assert_false list[0].equal?(list[0])
+  list[0].parameters.push 9
+  assert_equal [1, -2], list[0].parameters
+  assert_equal [10110, 10210, 10, 12010], list.to_a.map(&:code)
+  codes = []
+  assert_same list, list.each { |c| codes << c.code }
+  assert_equal [10110, 10210, 10, 12010], codes
+  assert_same blob, list.to_lcf
+  built = LCF::EventCommand.build(10110, 3, "Hi", [7, -1])
+  assert_equal [10110, 3, "Hi", [7, -1], 2], [built.code, built.indent, built.string, built.parameters, built.param_count]
+  assert_same blob, LCF.encode_event_commands(list)
+  assert_raise(IndexError) { list.code_at(4) }
+  # #command keeps nothing while the list is read straight through, and keeps
+  # what it builds from the first read of an earlier command on.
+  assert_false list.command(2).equal?(list.command(2))
+  assert_equal 10210, list.command(1).code
+  assert_same list.command(2), list.command(2)
+  # FLYWEIGHT_COMMAND: a field is read from the list's bytes; param is 0 past the end and counts back from it.
+  cmd = list[0]
+  assert_equal 2, cmd.param_count
+  assert_equal [1, -2], [cmd.param(0), cmd.param(-1)]
+  assert_equal [0, 0], [cmd.param(2), cmd.param(-3)]
+  assert_equal 0, list[2].param_count
+  assert_equal 2147483647, list[3].param(0)
+  assert_same list.command(1), list.command(1)
+  assert_nil list.command(4)
+end
+
+assert "LCF::EventList.of keeps a list and encodes an Array" do
+  cmds = [LCF::EventCommand.build(10110, 0, "Hi", [1, 2]), LCF::EventCommand.build(0, 0, "", [])]
+  list = LCF::EventList.of(cmds)
+  assert_equal LCF.encode_event_commands(cmds), list.to_lcf
+  assert_same list, LCF::EventList.of(list)
+  assert_equal 0, LCF::EventList.of(nil).size
+  assert_true LCF::EventList.empty.empty?
+  assert_same LCF::EventList.empty, LCF::EventList.empty
+end
+
+assert "LCF::EventList checks the whole list when it is built" do
+  ok = lcf_ber(10) + lcf_ber(0) + lcf_ber(2) + "ab" + lcf_ber(1) + lcf_ber(5)
+  assert_equal 1, LCF::EventList.new(ok).size
+  (1...ok.bytesize).each do |n|
+    assert_raise(RuntimeError) { LCF::EventList.new(ok[0, n]) }
+  end
+  # A negative string length or parameter count reads as none, as parse_event_commands reads it.
+  neg = lcf_ber(10) + lcf_ber(0) + lcf_ber(-1) + lcf_ber(-3)
+  list = LCF::EventList.new(neg)
+  assert_equal '', list[0].string
+  assert_equal [], list[0].parameters
+  assert_equal 0, list[0].param_count
+  assert_equal 0, list[0].param(0)
+end
+
+assert "LCF::EventList indexes a list past 64 KB with 4-byte offsets" do
+  cmd = lcf_ber(10110) + lcf_ber(1) + lcf_ber(40) + ("x" * 40) + lcf_ber(2) + lcf_ber(7) + lcf_ber(300)
+  n = 0x10000 / cmd.bytesize + 10
+  list = LCF::EventList.new(cmd * n)
+  assert_equal n, list.size
+  assert_equal [7, 300], list[n - 1].parameters
+  assert_equal 1, list.indent_at(n - 1)
+  assert_equal "x" * 40, list[n - 2].string
+end
+
 assert "LCF.parse_move_commands decodes bare and parameterised commands" do
   # face_down (bare), switch_on + id, change_graphic + name/index,
   # play_sound + name/volume/tempo/balance, move_forward (bare).
@@ -400,13 +505,24 @@ assert "LCF.parse_move_commands decodes bare and parameterised commands" do
   assert_equal 11, cmds[4].command_id
 end
 
+assert "LCF.parse_move_commands shares one command per parameterless id" do
+  # move_up, move_up, switch_on 0 (its id is a parameter even when 0), move_up from a second route.
+  a = LCF.parse_move_commands(lcf_ber(0) + lcf_ber(0) + lcf_ber(32) + lcf_ber(0))
+  b = LCF.parse_move_commands(lcf_ber(0) + lcf_ber(70))
+  assert_true a[0].equal?(a[1])
+  assert_true a[0].equal?(b[0])
+  assert_equal 32, a[2].command_id
+  assert_equal 70, b[1].command_id
+  assert_false b[1].equal?(LCF.parse_move_commands(lcf_ber(70))[0]), 'an id past the format is not shared'
+end
+
 assert "LCF.encode_event_commands is the exact inverse of .parse_event_commands" do
   def lcf_command(code, indent, str, params)
     lcf_ber(code) + lcf_ber(indent) + lcf_ber(str.bytesize) + str +
       lcf_ber(params.size) + params.map { |p| lcf_ber(p) }.join
   end
-  cmds = [LCF::EventCommand.new(10110, 0, "Hi", [1, 2]),
-          LCF::EventCommand.new(10210, 1, "", [0, 3, 3, 0])]
+  cmds = [LCF::EventCommand.build(10110, 0, "Hi", [1, 2]),
+          LCF::EventCommand.build(10210, 1, "", [0, 3, 3, 0])]
   expected = lcf_command(10110, 0, "Hi", [1, 2]) + lcf_command(10210, 1, "", [0, 3, 3, 0])
   assert_equal expected, LCF.encode_event_commands(cmds)
   # And through the generic dispatcher a schema's :event field actually uses.
@@ -486,13 +602,19 @@ assert "LCF::MapUnit parses layers, nested events and event commands" do
   assert_equal 3, lmu[:chipset_id]
   assert_equal 4, lmu[:width]
   assert_equal 2, lmu[:height]
-  assert_equal [1, 2, 3, 4, 5, 6, 7, 8], lmu[:lower_layer]
+  assert_kind_of LCF::ShortArray, lmu[:lower_layer]
+  assert_equal [1, 2, 3, 4, 5, 6, 7, 8], lmu[:lower_layer].to_a
   assert_equal "NPC", lmu[:events][1][:name]
   page1 = lmu[:events][1][:pages][1]
   assert_equal "hero", page1[:charset_name]
   assert_equal 4, page1[:direction]
   assert_equal 10110, page1[:event_commands][0].code
   assert_equal "Hi", page1[:event_commands][0].string
+  # :event_packed: an LCF::EventList, decoded once and kept, like a nested table.
+  assert_kind_of LCF::EventList, page1[:event_commands]
+  assert_same page1[:event_commands], page1[:event_commands]
+  page1[:event_commands] = [LCF::EventCommand.build(10110, 0, "Bye", [])]
+  assert_equal "Bye", page1[:event_commands][0].string
 
   collected = []
   lmu[:events].each { |id, ev| collected << [id, ev[:name]] }
@@ -662,28 +784,74 @@ assert 'LCF.write_ber matches the reference encoder and round-trips read_ber' do
 end
 
 assert 'LCF.unpack_int32/pack_int32 round-trip the signed 32bit range' do
-  # unpack_int32/pack_int32 fold the same 32-bit two's-complement mask/sign-bit/
-  # wrap constants read_ber/write_ber use (LCF::INT32_MASK/INT32_SIGN_BIT/
-  # INT32_WRAP) -- exercise the same extremes those constants exist for.
-  [0, 1, -1, -2, 2147483647, -2147483648, 1_000_000, -1_000_000].each do |n|
+  # The extremes of the signed 32-bit range the save's variable table holds.
+  [0, 1, -1, -2, 2147483647, INT32_MIN, 1_000_000, -1_000_000].each do |n|
     packed = LCF.pack_int32([n])
     assert_equal 4, packed.bytesize
     assert_equal [n], LCF.unpack_int32(packed)
   end
   # Byte-exact little-endian encoding for a couple of the extremes.
   assert_equal "\xff\xff\xff\x7f", LCF.pack_int32([2147483647])
-  assert_equal "\x00\x00\x00\x80", LCF.pack_int32([-2147483648])
+  assert_equal "\x00\x00\x00\x80", LCF.pack_int32([INT32_MIN])
   assert_equal "\xff\xff\xff\xff", LCF.pack_int32([-1])
-  assert_equal [2147483647, -2147483648, -1], LCF.unpack_int32("\xff\xff\xff\x7f\x00\x00\x00\x80\xff\xff\xff\xff")
+  assert_equal [2147483647, INT32_MIN, -1], LCF.unpack_int32("\xff\xff\xff\x7f\x00\x00\x00\x80\xff\xff\xff\xff")
 end
 
-assert 'LCF::INT32_MASK/INT32_SIGN_BIT/INT32_WRAP hold the exact 32bit constants' do
-  # These replaced bare 0xffff_ffff/0x8000_0000/0x1_0000_0000 hex literals
-  # (see mrblib/lcf.rb's own comment) -- prove the computed values are still
-  # bit-for-bit identical, not merely "close enough".
-  assert_equal 0xffff_ffff, LCF::INT32_MASK
-  assert_equal 0x8000_0000, LCF::INT32_SIGN_BIT
-  assert_equal 0x1_0000_0000, LCF::INT32_WRAP
+assert 'LCF native BER codec: 32-bit wrap, over-long and truncated input' do
+  # Over-long encodings keep their low 32 bits, whichever reader decodes them.
+  {
+    "\x8f\xff\xff\xff\x7f" => -1,
+    "\x88\x80\x80\x80\x00" => INT32_MIN,
+    "\x87\xff\xff\xff\x7f" => 2147483647,
+    "\x81\x80\x80\x80\x80\x01" => 1,
+    "\xff\xff\xff\xff\xff\xff\x7f" => -1,
+    "\x80\x80\x80\x80\x80\x80\x80\x05" => 5,
+    "\x80\x00" => 0,
+    "\x9f\xff\xff\xff\x7f" => -1
+  }.each do |data, num|
+    assert_equal num, LCF.read_ber(StringIO.new(data))
+    assert_equal num, LCF.ber_value(data + "\x01")
+  end
+  assert_raise(RuntimeError) { LCF.read_ber(StringIO.new("\x8f\xff\xff\xff\xff")) }
+  assert_raise(RuntimeError) { LCF.ber_value("\x8f\xff\xff\xff\xff") }
+  assert_equal(-128, LCF.ber_shift(-1, 0))
+  assert_equal 0x7f, LCF.ber_shift(0, 0xff)
+  [2147483647, INT32_MIN, 0x0fff_ffff, 0x1000_0000].each do |n|
+    assert_equal n, LCF.ber_value(LCF.write_ber(n))
+  end
+  assert_equal "\x87\xff\xff\xff\x7f", LCF.write_ber(2147483647)
+  assert_equal "\x88\x80\x80\x80\x00", LCF.write_ber(INT32_MIN)
+  assert_equal "\x81\x80\x80\x80\x00", LCF.write_ber(0x1000_0000)
+  out = "ab"
+  assert_same out, LCF.append_ber(out, 300)
+  assert_equal "ab\x82\x2c", out
+  # A trailing partial group is not a value.
+  assert_equal [1, -1], LCF.unpack_int32("\x01\x00\x00\x00\xff\xff\xff\xff\x05\x06")
+  assert_equal [], LCF.unpack_int32("\x01")
+end
+
+assert 'LCF native double codec: the edge cases pack_double used to compute' do
+  assert_nil LCF.unpack_double(nil)
+  assert_nil LCF.unpack_double("\x00" * 7)
+  assert_equal 1.5, LCF.unpack_double("\x00\x00\x00\x00\x00\x00\xf8\x3f\xff")
+  assert_equal(-2.0, LCF.unpack_double("\x00\x00\x00\x00\x00\x00\x00\xc0"))
+  assert_equal SUBNORMAL_MIN, LCF.unpack_double("\x01\x00\x00\x00\x00\x00\x00\x00")
+  assert_true LCF.unpack_double("\x00\x00\x00\x00\x00\x00\xf0\x7f").infinite? == 1
+  assert_true LCF.unpack_double("\x00\x00\x00\x00\x00\x00\xf0\xff").infinite? == -1
+  nan = LCF.unpack_double("\x01\x00\x00\x00\x00\x00\xf0\xff")
+  assert_true nan.nan?
+  # Every NaN packs to one pattern, both zeros to +0, a subnormal to a signed zero.
+  assert_equal "\x00\x00\x00\x00\x00\x00\xf8\x7f", LCF.pack_double(nan)
+  assert_equal "\x00" * 8, LCF.pack_double(-0.0)
+  assert_equal "\x00" * 8, LCF.pack_double(SUBNORMAL_MIN)
+  assert_equal "\x00" * 7 + "\x80", LCF.pack_double(-SUBNORMAL_MIN)
+  assert_equal "\x00\x00\x00\x00\x00\x00\x10\x00", LCF.pack_double(2.2250738585072014e-308)
+  assert_equal "\x00\x00\x00\x00\x00\x00\x08\x40", LCF.pack_double(3)
+  assert_raise(FloatDomainError) { LCF.pack_double(1.0 / 0.0) }
+  assert_raise(FloatDomainError) { LCF.pack_double(-1.0 / 0.0) }
+  [1.0e300, -123.456, 45000.123456789, 2.0 ** -1000].each do |v|
+    assert_equal v, LCF.unpack_double(LCF.pack_double(v))
+  end
 end
 
 assert 'Array1D#to_lcf reproduces its source bytes (terminated and not)' do
@@ -713,6 +881,166 @@ assert 'LCF loops preserve terminator, EOF, and StopIteration result behavior' d
   assert_equal '', LCF::Array2D.allocate.__send__(:read_row_bytes, stream)
 end
 
+assert 'LCF shares one frozen String per byte value and one empty String' do
+  assert_equal "\x07", LCF.byte_str(7)
+  assert_true LCF.byte_str(7).frozen?
+  assert_true LCF.byte_str(7).equal?(LCF.byte_str(7))
+  assert_equal "\xff", LCF.byte_str(255)
+  assert_nil LCF.byte_str(nil)
+  assert_equal '', LCF.empty_str
+  assert_true LCF.empty_str.frozen?
+  assert_true LCF.empty_str.equal?(LCF.empty_str)
+  body = lcf_array1d([lcf_field(1, "\x07"), lcf_field(2, ''), lcf_field(3, "ab")])
+  assert_equal body, LCF::Array1D.new(body, nil).to_lcf
+  cmds = LCF.parse_event_commands(lcf_ber(10) + lcf_ber(0) + lcf_ber(0) + lcf_ber(0))
+  assert_true cmds[0].string.equal?(LCF.empty_str)
+  assert_raise(FrozenError) { cmds[0].string << 'x' }
+  # A 1-byte chunk cut short is still a truncated file.
+  assert_raise(RuntimeError) { LCF::Array1D.new(lcf_ber(1) + lcf_ber(1), nil) }
+end
+
+assert 'LCF.pool_str shares a short decoded String, frozen' do
+  a = LCF.pool_str(+'ctrl')
+  assert_equal 'ctrl', a
+  assert_true a.frozen?
+  assert_true a.equal?(LCF.pool_str(+'ctrl'))
+  assert_raise(FrozenError) { a << 'x' }
+  assert_true LCF.pool_str(+'').equal?(LCF.empty_str)
+  long = 'x' * 33
+  assert_true LCF.pool_str(long).equal?(long)
+  assert_false long.frozen?
+  # A string field and the strings of event and move commands are interned.
+  schema = { elements: { 1 => { name: :name, type: :string } } }
+  r1 = LCF::Array1D.new(lcf_array1d([lcf_str_field(1, 'ctrl')]), schema)
+  r2 = LCF::Array1D.new(lcf_array1d([lcf_str_field(1, 'ctrl')]), schema)
+  assert_true r1[:name].equal?(r2[:name])
+  assert_true r1[:name].equal?(a)
+  cmd = lcf_ber(10) + lcf_ber(0) + lcf_ber(4) + 'ctrl' + lcf_ber(0)
+  assert_true LCF.parse_event_commands(cmd)[0].string.equal?(a)
+  assert_true LCF::EventList.new(cmd)[0].string.equal?(a)
+  move = lcf_ber(LCF::MOVE_CHANGE_GRAPHIC) + lcf_ber(4) + 'ctrl' + lcf_ber(1)
+  assert_true LCF.parse_move_commands(move)[0].parameter_string.equal?(a)
+end
+
+assert 'A map layer read once stands in for its chunk bytes' do
+  schema = { elements: { 71 => { name: :lower_layer, type: :int16_packed } } }
+  body = lcf_array1d([lcf_shorts_field(71, [1, 2, 0xffff])])
+  r = LCF::Array1D.new(StringIO.new(body), schema)
+  layer = r[:lower_layer]
+  assert_equal [1, 2, -1], layer.to_a
+  assert_true layer.equal?(r[:lower_layer])
+  assert_equal body, r.to_lcf
+  assert_equal [1, 2, -1], r.int16_values(71)
+  layer[0] = 5
+  assert_equal lcf_array1d([lcf_shorts_field(71, [5, 2, 0xffff])]), r.to_lcf
+  assert_equal [5, 2, 0xffff].pack('v*'), r.delete(71)
+  assert_false r.key?(71)
+  # A chunk of an odd length keeps its bytes, so it is written back as read.
+  odd = lcf_array1d([lcf_field(71, "\x01\x00\x02")])
+  o = LCF::Array1D.new(StringIO.new(odd), schema)
+  assert_equal [1], o[:lower_layer].to_a
+  assert_false o[:lower_layer].equal?(o[:lower_layer])
+  assert_equal odd, o.to_lcf
+end
+
+assert 'LCF.chunk_at finds the last chunk of an id before the terminator' do
+  row = lcf_array1d([lcf_int_field(1, 5), lcf_field(3, 'ab'), lcf_int_field(1, 7)])
+  at = LCF.chunk_at(row, 1)
+  assert_equal 7, LCF.ber_at(row, LCF.ber_next(row, at))
+  assert_equal 2, LCF.ber_at(row, LCF.chunk_at(row, 3))
+  assert_nil LCF.chunk_at(row, 2)
+  assert_nil LCF.chunk_at(lcf_ber(0) + lcf_field(4, 'x'), 4)
+  assert_nil LCF.chunk_at('', 1)
+  assert_raise(RuntimeError) { LCF.chunk_at(lcf_ber(1) + lcf_ber(5) + 'ab', 1) }
+end
+
+assert 'An Array1D read from a String reads, writes and deletes as one read from a stream' do
+  schema = { elements: { 1 => { name: :a, type: :int, default: 0 }, 2 => { name: :s, type: :string, default: '' },
+                         3 => { name: :b, type: :bool, default: false }, 4 => { name: :big, type: :int, default: 0 },
+                         5 => { name: :shorts, type: :int16_array, default: [] } } }
+  body = lcf_array1d([lcf_int_field(1, 5), lcf_str_field(2, 'name'), lcf_field(3, "\x01"),
+                      lcf_int_field(4, -1), lcf_shorts_field(5, [1, 2])])
+  r = LCF::Array1D.new(body, schema)
+  eager = LCF::Array1D.new(StringIO.new(body), schema)
+  %i[a s b big shorts].each { |k| assert_equal eager[k], r[k] }
+  assert_equal(-1, r[:big])
+  assert_true r.key?(:a)
+  assert_false r.key?(6)
+  assert_equal [1, 2], r.int16_values(5)
+  assert_nil r.int16_values(6)
+  assert_equal body, r.to_lcf
+  r[:a] = 9
+  assert_equal 9, r[:a]
+  assert_equal 'name', r[:s]
+  assert_equal(-1, r[:big])
+  d = LCF::Array1D.new(body, schema)
+  assert_equal lcf_ber(5), d.delete(1)
+  assert_false d.key?(1)
+  assert_equal 0, d[:a]
+  # An :int chunk whose BER runs past the chunk still raises.
+  bad = LCF::Array1D.new(lcf_array1d([lcf_field(1, "\x81\x81"), lcf_int_field(3, 1)]), schema)
+  assert_raise(RuntimeError) { bad[:a] }
+  assert_raise(RuntimeError) { LCF::Array1D.new(lcf_array1d([lcf_field(1, '')]), schema)[:a] }
+end
+
+assert 'An in-memory Array2D reads, peeks and writes back the rows it holds as offsets' do
+  schema = { elements: { 1 => { name: :a, type: :int, default: 0 } } }
+  e1 = lcf_array1d([lcf_int_field(1, 3)])
+  e4 = lcf_array1d([lcf_int_field(1, 8)])
+  body = lcf_array2d([[1, e1], [4, e4]])
+  t = LCF::Array2D.new(body, schema)
+  assert_equal 8, t.peek(4)[:a]
+  assert_equal 3, t[1][:a]
+  assert_nil t[2]
+  assert_equal body, t.to_lcf
+  t.load_lazy
+  assert_equal [1, 4], t.map { |i, _| i }
+end
+
+assert 'Array2D rows of an in-memory table are slices of its bytes' do
+  e1 = lcf_array1d([lcf_int_field(31, 1), lcf_field(32, "x" * 40)])
+  e3 = lcf_array1d([lcf_int_field(31, 5)])
+  body = lcf_array2d([[1, e1], [3, e3]])
+  t = LCF::Array2D.new(body, nil)
+  assert_equal body, t.to_lcf
+  assert_equal e1, t[1].to_lcf
+  assert_equal e3, t[3].to_lcf
+  assert_raise(RuntimeError) { LCF::Array2D.new(lcf_ber(1) + lcf_ber(1) + lcf_ber(31) + lcf_ber(9), nil) }
+end
+
+assert 'LCF.ber_at / ber_next / row_end read a String through a position' do
+  d = "\x05\x82\x2c\x8f\xff\xff\xff\x7f"
+  assert_equal 5, LCF.ber_at(d, 0)
+  assert_equal 1, LCF.ber_next(d, 0)
+  assert_equal 300, LCF.ber_at(d, 1)
+  assert_equal 3, LCF.ber_next(d, 1)
+  assert_equal(-1, LCF.ber_at(d, 3))
+  assert_equal 8, LCF.ber_next(d, 3)
+  assert_raise(RuntimeError) { LCF.ber_at(d, 8) }
+  assert_raise(RuntimeError) { LCF.ber_next("\x81", 0) }
+  assert_raise(ArgumentError) { LCF.ber_at(d, -1) }
+  row = lcf_array1d([lcf_int_field(12, 5), lcf_field(13, "ab")])
+  assert_equal row.bytesize, LCF.row_end(row + "\x09", 0)
+  # A row without its terminator runs to the end; a chunk past the end raises.
+  assert_equal 3, LCF.row_end(row[0, 3], 0)
+  assert_raise(RuntimeError) { LCF.row_end(row[0, 6], 0) }
+  assert_raise(RuntimeError) { LCF.row_end(lcf_ber(1) + lcf_ber(-1), 0) }
+end
+
+assert 'Array1D and Array2D read a String as they read the same bytes from a stream' do
+  e1 = lcf_array1d([lcf_int_field(31, 1), lcf_field(32, "x" * 40), lcf_field(33, "\x07"), lcf_field(34, '')])
+  body = lcf_array2d([[1, e1], [4, lcf_array1d([lcf_int_field(31, 5)])]])
+  from_str = LCF::Array2D.new(body, nil)
+  from_io = LCF::Array2D.new(StringIO.new(body), nil)
+  assert_equal from_io.to_lcf, from_str.to_lcf
+  assert_equal from_io[1].to_lcf, from_str[1].to_lcf
+  assert_equal LCF::Array1D.new(StringIO.new(e1), nil).to_lcf, LCF::Array1D.new(e1, nil).to_lcf
+  # The truncation checks are the stream reader's.
+  assert_raise(RuntimeError) { LCF::Array1D.new(lcf_ber(1) + lcf_ber(5) + 'ab', nil) }
+  assert_raise(RuntimeError) { LCF::Array1D.new(lcf_ber(70_000) + lcf_ber(0), nil) }
+  assert_raise(RuntimeError) { LCF::Array2D.new(lcf_ber(2) + lcf_ber(1) + lcf_ber(0), nil) }
+end
+
 assert 'Array1D#[]= re-encodes int and string fields through the schema' do
   schema = { elements: LCF::Schema::SAVE_MOVABLE }
   a = LCF::Array1D.new(lcf_array1d([lcf_int_field(12, 5), lcf_int_field(13, 7),
@@ -733,7 +1061,7 @@ assert 'Array1D hands out one decoded nested table, and re-decodes after a write
   # times to build a party), so a container decode is kept. It must still be
   # dropped when the chunk underneath is rewritten or removed.
   learning = lcf_array2d([[1, lcf_array1d([lcf_int_field(1, 3)])]])
-  schema = { elements: LCF::Schema::DATABASE[:elements][11][:elements] }
+  schema = { elements: LCF.sget(LCF.sget(LCF.sget(LCF::Schema::DATABASE, :elements), 11), :elements) }
   a = LCF::Array1D.new(lcf_array1d([lcf_field(63, learning)]), schema)
   first = a[63]
   assert_true first.is_a?(LCF::Array2D)
@@ -780,6 +1108,145 @@ assert 'SaveData edit survives a write/reload round-trip' do
   assert_equal 42, reread[:hero][:x]
   assert_equal 7, reread[:hero][:y]          # untouched field preserved
   assert_equal 2, reread[101][:save_count]
+end
+
+assert "LCF::ShortArray reads, writes and encodes signed int16" do
+  bytes = "\xff\xff\x01\x00\x00\x80\xff\x7f"
+  a = LCF.to_rb(bytes, { type: :int16_packed })
+  assert_kind_of LCF::ShortArray, a
+  assert_equal 4, a.size
+  assert_equal [-1, 1, -32768, 32767], a.to_a
+  assert_equal(-1, a[0])
+  assert_equal 32767, a[-1]
+  assert_nil a[4]
+  assert_nil a[-5]
+  seen = []
+  a.each { |v| seen << v }
+  assert_equal [-1, 1, -32768, 32767], seen
+  assert_equal bytes, a.to_lcf
+  assert_equal bytes, LCF.encode(a, :int16_packed)
+  assert_equal bytes, LCF.encode([-1, 1, -32768, 32767], :int16_packed)
+  # A trailing odd byte is ignored, as unpack('s<*') does.
+  assert_equal [1], LCF::ShortArray.unpack("\x01\x00\x05").to_a
+  assert_equal 7, (a[1] = 7)
+  a[-4] = -2
+  assert_equal [-2, 7, -32768, 32767], a.to_a
+  copy = a.dup
+  copy[0] = 0
+  assert_equal(-2, a[0])
+  assert_equal [0, 0, 0], LCF::ShortArray.new(3).to_a
+  assert_equal 0, LCF::ShortArray.new(0).size
+end
+
+assert "LCF::ShortArray refuses writes outside the table or int16" do
+  a = LCF::ShortArray.new(2)
+  assert_raise(IndexError) { a[2] = 0 }
+  assert_raise(IndexError) { a[-3] = 0 }
+  assert_raise(RangeError) { a[0] = 32768 }
+  assert_raise(RangeError) { a[0] = -32769 }
+  assert_raise(RangeError) { a[1] = 0x1_0000_0000 }
+  assert_raise(TypeError) { a[0] = nil }
+  assert_raise(TypeError) { a[0] = "1" }
+  assert_raise(ArgumentError) { LCF::ShortArray.new(-1) }
+  assert_raise(ArgumentError) { a.each }
+  assert_equal [0, 0], a.to_a
+end
+
+# MAPPED_LCF: a file read in place from bytes that stay put (LCF::Test, test/mapped.c). The layers are longer than
+# an embedded String, so their chunks are slices of those bytes.
+LCF_MAPPED_LOWER = [1, -2, 3, 32767, -32768] + (5...40).to_a
+LCF_MAPPED_UPPER = (100...140).to_a
+
+def lcf_mapped_lmu_bytes
+  page = lcf_array1d([lcf_str_field(21, "hero")])
+  event = lcf_array1d([lcf_str_field(1, "NPC"), lcf_field(5, lcf_array2d([[1, page]]))])
+  body = lcf_array1d([lcf_int_field(1, 3), lcf_int_field(2, 8), lcf_int_field(3, 5),
+                      lcf_shorts_field(71, LCF_MAPPED_LOWER),
+                      lcf_shorts_field(72, LCF_MAPPED_UPPER),
+                      lcf_field(81, lcf_array2d([[1, event]]))])
+  lcf_ber(10) + "LcfMapUnit" + body
+end
+
+assert "MAPPED_LCF: a map read in place shares its layers and writes back the same bytes" do
+  orig = lcf_mapped_lmu_bytes
+  lmu = LCF::MapUnit.new(LCF::Test.static_bytes(orig))
+  assert_equal 8, lmu[:width]
+  lower = lmu[:lower_layer]
+  assert_kind_of LCF::ShortArray, lower
+  assert_same lower, lmu[:lower_layer]
+  assert_equal LCF_MAPPED_LOWER, lower.to_a
+  assert_equal "NPC", lmu[:events][1][:name]
+  assert_equal orig, lmu.to_lcf
+  # The first write copies the table; the mapped bytes stay as they were.
+  lower[1] = 9
+  edited_lower = LCF_MAPPED_LOWER.dup
+  edited_lower[1] = 9
+  assert_equal edited_lower, lmu[:lower_layer].to_a
+  edited = lmu.to_lcf
+  assert_equal edited_lower, LCF::MapUnit.new(StringIO.new(edited))[:lower_layer].to_a
+  assert_equal orig, LCF::MapUnit.new(LCF::Test.static_bytes(orig)).to_lcf
+  # A later write to another chunk keeps the edited table.
+  lmu[:width] = 8
+  assert_equal edited_lower, lmu[:lower_layer].to_a
+  assert_equal edited, lmu.to_lcf
+  assert_equal LCF_MAPPED_UPPER, lmu[:upper_layer].to_a
+end
+
+assert "MAPPED_LCF: a map read from a String or a stream is the same map" do
+  orig = lcf_mapped_lmu_bytes
+  from_stream = LCF::MapUnit.new(StringIO.new(orig))
+  from_string = LCF::MapUnit.new(orig.dup)
+  assert_equal from_stream[:lower_layer].to_a, from_string[:lower_layer].to_a
+  assert_equal from_stream.to_lcf, from_string.to_lcf
+  assert_raise(RuntimeError) { LCF::MapUnit.new(LCF::Test.static_bytes(lcf_ber(10) + "LcfDataBas")) }
+end
+
+assert "MAPPED_LCF: a view's copies and writes leave its bytes alone" do
+  vals = (1..30).to_a
+  bytes = LCF::Test.static_bytes(vals.pack('v*'))
+  a = LCF::ShortArray.unpack(bytes)
+  b = a.dup
+  b[0] = -1
+  assert_equal vals, a.to_a
+  assert_equal [-1] + vals[1, 29], b.to_a
+  assert_equal bytes, a.to_lcf
+  a.each { |v| a[2] = 7 if v == 1 }
+  assert_equal [1, 2, 7] + vals[3, 27], a.to_a
+  assert_equal vals.pack('v*'), bytes
+  # A write to the String copies its bytes first: the view still reads them.
+  c = LCF::ShortArray.unpack(bytes)
+  bytes.setbyte(0, 9)
+  bytes << "x"
+  assert_equal vals, c.to_a
+  assert_equal [9] + vals[1, 29], LCF::ShortArray.unpack(bytes).to_a
+end
+
+assert "MAPPED_LCF: LCF.mapped_file is the platform's bytes, or nil" do
+  orig = lcf_mapped_lmu_bytes
+  path = LCF::Test.map(orig)
+  mapped = LCF.mapped_file(path)
+  assert_equal orig, mapped
+  assert_nil LCF.mapped_file("/mapped/other.lmu")
+  assert_equal orig, LCF::MapUnit.new(mapped).to_lcf
+end
+
+# The lower layer of the map at +path+, read in place; nothing else of the map outlives the call.
+def lcf_mapped_layer(path)
+  LCF::MapUnit.new(LCF.mapped_file(path))[:lower_layer]
+end
+
+assert "FILE_CACHE: lcf_mapped_in_use finds what points into mapped bytes" do
+  path = LCF::Test.map(lcf_mapped_lmu_bytes)
+  assert_false LCF::Test.in_use?
+  layer = lcf_mapped_layer(path)
+  assert_true LCF::Test.in_use? # the layer's view
+  layer[0] = 1                  # now a copy
+  assert_false LCF::Test.in_use?
+  assert_equal [1, -2, 3], layer.to_a[0, 3]
+  name = LCF::MapUnit.new(LCF.mapped_file(path))[:events][1][:name]
+  assert_equal "NPC", name
+  layer = LCF::ShortArray.unpack(LCF.mapped_file(path))
+  assert_true LCF::Test.in_use?
 end
 
 # ---- Build a save FROM SCRATCH --------------
@@ -978,4 +1445,16 @@ assert 'LCF.unpack_fixed_double inverts pack_fixed_double' do
     assert_equal n, LCF.unpack_fixed_double(LCF.pack_fixed_double(n, shift), shift), "n #{n} shift #{shift}"
   end
   assert_nil LCF.unpack_fixed_double("\x00\x00\x00\x00\x00\x00\xf0\x7f", 0)
+end
+
+assert 'LCF.double_from_fixed / double_to_fixed convert a 1/1024 fixed value to and from a :double' do
+  assert_equal 1.5, LCF.double_from_fixed(1536)
+  assert_equal(-0.25, LCF.double_from_fixed(-256))
+  assert_equal 1536, LCF.double_to_fixed(1.5)
+  assert_equal(-256, LCF.double_to_fixed(-0.25))
+  [0, 1, -1, 1536, -99999, 123_456_789].each do |n|
+    assert_equal n, LCF.double_to_fixed(LCF.double_from_fixed(n)), "n #{n}"
+    # The save bytes of the fixed value are exactly those of its Float form.
+    assert_equal LCF.pack_fixed_double(n, 10), LCF.encode(LCF.double_from_fixed(n), :double), "bytes #{n}"
+  end
 end

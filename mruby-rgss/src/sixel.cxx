@@ -158,15 +158,15 @@ void sixel_encode_frame(int w, int h, int scale, const uint16_t* pix) {
 
 }  // namespace
 
-lv_display_t* sixel_display_create(int32_t hor_res,
-                                   int32_t ver_res,
-                                   int scale) {
+RgssOwnDisplay* sixel_display_create(int32_t hor_res,
+                                     int32_t ver_res,
+                                     int scale) {
   return terminal_display_create(hor_res, ver_res, scale, sixel_encode_frame);
 }
 
 #else  // PSP_BUILD || WIO_TERMINAL || MAIX_BUILD
 
-lv_display_t* sixel_display_create(int32_t, int32_t, int) {
+RgssOwnDisplay* sixel_display_create(int32_t, int32_t, int) {
   return nullptr;
 }
 

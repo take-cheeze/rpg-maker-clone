@@ -14,11 +14,11 @@ so there is one build description, not a fork of it.
 
 This produces a real, installable debug APK (verified with `aapt dump
 badging` and `unzip -l`) that packages `libSDL2.so`, `libSDL2_mixer.so` and
-`librpg_maker_clone.so` (mruby, LVGL, gflags, ng-log, uni-algo and
+`librpg_maker_clone.so` (mruby, gflags, ng-log, uni-algo and
 quickjs-ng all linked statically into the latter). It has been built,
 installed and run on a real device (`C330`, `arm64-v8a`): Nepheshel (the
-RPG2000 test bed) boots to its title screen, renders through LVGL's software
-rasteriser over SDL's window-texture path, and plays — title menu, opening
+RPG2000 test bed) boots to its title screen, renders through mruby-rgss's
+software compositor into an SDL texture, and plays — title menu, opening
 demo choice and map walking — with the touch controls described below.
 
 Three on-device findings shaped the code since the first bring-up commit:
@@ -51,19 +51,16 @@ with one thumb while tapping menus with the other works. Implementation:
 keyboard watch feeds).
 
 The zones are also **drawn**: `src/android_vpad_ui.cxx` renders a D-pad cross
-bottom-left and B/C circles on the right on LVGL's top layer, translucent over
-the scene, highlighting whichever control is held. The widgets have no click
+bottom-left and B/C circles on the right over the picture, translucent over
+the scene, highlighting whichever control is held. They have no click
 handlers — they only show where the zones are; input still comes from the zone
 logic above, so a thumb anywhere in a left-side zone steers.
 
 ## Centred picture and FPS counter
 
-A phone window is not 4:3. The SDL surface resizes LVGL's display to
-window/zoom, and mruby-rgss hangs every game object off a single *game root*
-container; the shell centres that root in the display (`src/android_vpad_ui.cxx`)
-so the game picture sits mid-screen with letterbox on all sides, and the pad's
-corners land in the black bands. An FPS/CPU readout (LVGL's perf monitor,
-Android-only in `include/lv_conf.h`) shows in the top-right corner.
+A phone window is not 4:3. The game picture is scaled to the window's height
+and centred (`src/sdl_display.cxx`), with black bands at the sides. An FPS/CPU
+readout shows in the top-right corner.
 
 ## Frame rate
 
@@ -71,31 +68,26 @@ The present path is tuned for the phone (measured on a C330, arm64-v8a, with
 Nepheshel — title screen 22 → 60fps, map scenes 14 → 40-45fps, overworld
 26fps standing, battle 53-59fps):
 
-- **The SDL renderer is accelerated on Android** (`LV_SDL_ACCELERATED 1` under
-  `__ANDROID__` in `include/lv_conf.h`; every other target keeps the software
-  renderer). Android has no native window-framebuffer path, so the software
+- **The SDL renderer is accelerated on Android** (`src/sdl_display.cxx`;
+  every other target keeps the software renderer). Android has no native window-framebuffer path, so the software
   renderer presents through `SDL_CreateWindowTexture` — which measured ~63ms
   a frame of CPU stretch-and-copy. The GPU renderer uploads the game-sized
   texture and stretches on the way out (~5ms). `src/main.cxx` accordingly
   skips its `SDL_HINT_RENDER_DRIVER=software` hint there.
 - **The display refresh period is one game frame (16ms)** on Android
-  (`LV_DEF_REFR_PERIOD`); LVGL's stock 33ms caps the *picture* at ~25fps no
-  matter how fast the frames render, because the refresh timer is what puts
-  pixels on the screen.
-- **The display zoom fits the game's own height**
-  (`fit_zoom_to_game` in `src/android_vpad_ui.cxx`): the game picture
-  rasters 1:1 and the GPU stretches it to the full window, instead of LVGL
-  software-rastering 2.8x the game's pixels (window/2 on a 1198x679 surface)
-  only for the GPU to stretch them again. The trade: the letterbox bands
-  shrink to the picture's sides, so the virtual pad overlaps the picture's
-  edges (translucently) instead of sitting in the bands.
+  (`src/sdl_display.cxx`); the desktop's 33ms caps the *picture* at ~25fps no
+  matter how fast the frames render.
+- **The picture rasters at the game's own size** and the GPU stretches it to
+  the window's height. The trade: the letterbox bands shrink to the picture's
+  sides, so the virtual pad overlaps the picture's edges (translucently)
+  instead of sitting in the bands.
 - **The map scene skips redraw whose output would not change**
   (`Scene::Map` in `mruby-rpg2k`): the tile-layer composition, the picture
   layer and the panorama keep last frame's pixels when nothing they show
   moved, the tile-animation step re-blits only the cells that follow it, and
   the panorama copies instead of per-pixel blending. On the native side,
-  `Sprite#opacity=`/`x=`/`y=`/`visible=` skip LVGL's style set when the value
-  is unchanged — LVGL's setter invalidates without comparing, and a
+  `Sprite#opacity=`/`x=`/`y=`/`visible=` skip the display call when the value
+  is unchanged — the opacity setter invalidates without comparing, and a
   full-screen sprite poked every frame re-rendered the whole display (~13ms).
 
 What remains is mruby game-logic speed on a low-end CPU (the interpreter and

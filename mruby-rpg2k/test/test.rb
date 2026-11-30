@@ -324,33 +324,55 @@ assert 'Game::Actor NATIVE_ARG_TARGETS methods: correct results for a real Integ
   assert_raise(NoMethodError) { actor.slot_cursed?(nil) }
 end
 
-assert 'Game::Interpreter NATIVE_ARG_TARGETS methods: correct results for a real ' \
-       'Integer argument, and each one\'s own already-documented behavior for a nil one' do
-  # Game::Interpreter#initialize only ever stores its own `state` argument
-  # (mruby-rpg2k/mrblib/interpreter.rb) -- neither #trunc_div nor
-  # #character_ref ever reads it, so a real Game::State is not needed to
-  # exercise either one.
-  interp = Game::Interpreter.new(nil)
+assert 'Game.var_op: Control Variables results past 32 bits clamp exactly, on either mrb_int width' do
+  big = 9_999_999
+  vars = Game::Variables.new(true)
+  vars[1] = Game.var_op(3, big, big)
+  assert_equal big, vars[1]
+  vars[2] = Game.var_op(3, big, -big)
+  assert_equal(-big, vars[2])
+  vars[3] = Game.var_op(1, big, 2_147_483_647)
+  assert_equal big, vars[3]
+  vars[4] = Game.var_op(2, -big, 2_147_483_647)
+  assert_equal(-big, vars[4])
+  assert_equal 2_147_483_647, Game.var_op(3, 65_536, 65_536)
+  assert_equal(-2_147_483_647 - 1, Game.var_op(3, -65_536, 65_536))
+  # / and % truncate toward zero; a zero divisor leaves / unchanged and zeroes %.
+  assert_equal(-3, Game.var_op(4, -7, 2))
+  assert_equal 3, Game.var_op(4, -7, -2)
+  assert_equal(-1, Game.var_op(5, -7, 2))
+  assert_equal 1, Game.var_op(5, 7, -2)
+  assert_equal 7, Game.var_op(4, 7, 0)
+  assert_equal 0, Game.var_op(5, 7, 0)
+  assert_equal 5, Game.var_op(0, 1, 5)
+  assert_equal 1, Game.var_op(9, 1, 5)
+  assert_equal 2_147_483_647, Game.var_op(4, -2_147_483_647 - 1, -1)
+end
 
-  # Both #trunc_div and #character_ref are registered
-  # `mrb_define_private_method` (mruby-rpg2k-compiled/src/register.cxx) --
-  # `#send` reaches a private method the same way an ordinary self-implicit
-  # call from within another Game::Interpreter method already does.
-  #
-  # #trunc_div(n, d) (BOTH mandatory positions native-typed -- see
-  # NATIVE_ARG_TARGETS' own comment): C++ truncate-toward-zero division,
-  # not mruby's own native `/`, which floors toward negative infinity --
-  # the two only disagree when the operands' signs differ.
-  assert_equal 3, interp.send(:trunc_div, 7, 2)
-  assert_equal 3, interp.send(:trunc_div, -7, -2)
-  assert_equal(-3, interp.send(:trunc_div, -7, 2))
-  assert_equal(-3, interp.send(:trunc_div, 7, -2))
-  assert_equal 0, interp.send(:trunc_div, 0, 5)
-  # The interpreted body's own `n.abs`/`d.abs` reach a real `nil.abs`/
-  # `'2'.abs` -- NoMethodError (see this test's own opening comment for why
-  # this cannot observe NATIVE_ARG_TARGETS' own stricter TypeError here).
-  assert_raise(NoMethodError) { interp.send(:trunc_div, nil, 2) }
-  assert_raise(NoMethodError) { interp.send(:trunc_div, 7, '2') }
+assert 'Game.mul_div floors a 64-bit product' do
+  assert_equal 999_984, Game.mul_div(65_536, 1_000_000, 65_537)
+  assert_equal(-4, Game.mul_div(-7, 1, 2))
+  assert_equal 3, Game.mul_div(7, 1, 2)
+  assert_raise(ZeroDivisionError) { Game.mul_div(1, 1, 0) }
+  assert_raise(RangeError) { Game.mul_div(65_536, 65_536, 1) }
+end
+
+# scripts/rpg2k/exp_curve_check.rb sweeps the C loop against the Ruby one; these pin the binding.
+assert 'Game.exp_curve is the RPG2000 EXP curve' do
+  assert_equal 60, Game.exp_curve(30, 30, 30, 1, 999_999)
+  assert_equal 3021, Game.exp_curve(30, 30, 30, 10, 999_999)
+  assert_equal 999_999, Game.exp_curve(30, 30, 30, 98, 999_999)
+  assert_equal 59_179, Game.exp_curve(50, 50, 40, 20, 999_999)
+  # A product fused into an add (an FMA) gives 187_145 here.
+  assert_equal 187_144, Game.exp_curve(80, 75, 15, 19, 999_999)
+  assert_equal 0, Game.exp_curve(30, 30, 30, -1, 999_999)
+  assert_equal(-2598, Game.exp_curve(30, -60, -30, 99, 999_999))
+  assert_raise(RangeError) { Game.exp_curve(-1_000_000, 1000, 0, 2000, 999_999) }
+end
+
+assert 'Game::Interpreter#character_ref resolves this event and passes other refs through' do
+  # Game::Interpreter#initialize only ever stores its own `state` argument, which #character_ref never reads.
+  interp = Game::Interpreter.new(nil)
 
   # #character_ref(ref): 0 or CHAR_THIS_EVENT resolve to this interpreter's
   # own @event_id (set directly here -- #initialize never touches it, only
@@ -366,4 +388,94 @@ assert 'Game::Interpreter NATIVE_ARG_TARGETS methods: correct results for a real
   # same "no defensive check at all today" shape #base_param_limit/
   # #free_two_handed_slot's own nil case already has above.
   assert_equal nil, interp.send(:character_ref, nil)
+end
+
+# A chipset whose every 4x4 block is its own colour, so a chip taken from the
+# wrong place shows as a different colour where it lands.
+def tile_grid_chipset
+  cs = RGSS::Bitmap.new(480, 256)
+  by = 0
+  while by < 64
+    bx = 0
+    while bx < 120
+      i = by * 120 + bx
+      cs.fill_rect(bx * 4, by * 4, 4, 4, RGSS::Color.new(i % 256, i / 256, 77 + (bx % 2) * 100, 255))
+      bx += 1
+    end
+    by += 1
+  end
+  cs
+end
+
+# Whether two bitmaps of one size agree at every `step`th pixel.
+def tile_grid_same?(a, b, step)
+  y = step / 2
+  while y < a.height
+    x = step / 2
+    while x < a.width
+      p = a.get_pixel(x, y)
+      q = b.get_pixel(x, y)
+      return false unless p.red == q.red && p.green == q.green && p.blue == q.blue && p.alpha == q.alpha
+      x += step
+    end
+    y += step
+  end
+  true
+end
+
+assert 'Bitmap#tile_grid lays every tile id out as Game::ChipsetLayout.quads does' do
+  cs = tile_grid_chipset
+  cells = RGSS::Table.new(1, 1, 3)
+  2.times { |z| cells[0, 0, z + 1] = -32_768 }
+  got = RGSS::Bitmap.new(16, 16)
+  want = RGSS::Bitmap.new(16, 16)
+  cases = []
+  (0...3000).each { |id| 3.times { |abf| cases << [id, abf, 0] } }
+  (3000...4000).each { |id| 4.times { |cf| cases << [id, 0, cf] } }
+  [(4000...5200), (9990...10_200)].each { |r| r.each { |id| cases << [id, 1, 2] } }
+  [-1, -32_768, 32_767].each { |id| cases << [id, 0, 0] }
+  bad = cases.reject do |id, abf, cf|
+    cells[0, 0, 0] = id
+    got.clear
+    want.clear
+    got.tile_grid(cs, cells, 0, 0, abf, cf, false)
+    want.blt_quads(0, 0, cs, Game::ChipsetLayout.quads(id, abf, cf))
+    tile_grid_same?(got, want, 4)
+  end
+  assert_equal [], bad.first(5)
+end
+
+assert 'Bitmap#tile_grid draws the planes in order at the scroll offset, deferred or not' do
+  cs = tile_grid_chipset
+  cols = 4
+  rows = 3
+  cells = RGSS::Table.new(cols, rows, 3)
+  ids = [[0, 1234, 3050, 4111], [5000, 5143, 10_005, -32_768], [2049, 4320, 5100, 10_100]]
+  rows.times do |y|
+    cols.times do |x|
+      cells[x, y, 0] = ids[y][x]
+      cells[x, y, 1] = (x + y).even? ? 10_000 + x * 7 + y : -32_768
+      cells[x, y, 2] = (x + y).odd? ? 10_060 + x + y : -32_768
+    end
+  end
+  [[0, 0], [5, 11], [15, 15]].each do |ox, oy|
+    [false, true].each do |deferred|
+      [false, true].each do |upper|
+        want = RGSS::Bitmap.new(cols * 16, rows * 16)
+        planes = upper ? [2] : [0, 1]
+        rows.times do |y|
+          cols.times do |x|
+            planes.each do |z|
+              want.blt_quads(x * 16 - ox, y * 16 - oy, cs, Game::ChipsetLayout.quads(cells[x, y, z], 2, 1))
+            end
+          end
+        end
+        got = RGSS::Bitmap.new(cols * 16, rows * 16)
+        got._defer if deferred
+        got.clear
+        got.tile_grid(cs, cells, ox, oy, 2, 1, upper)
+        assert_true tile_grid_same?(got, want, 2), "ox=#{ox} oy=#{oy} deferred=#{deferred} upper=#{upper}"
+      end
+    end
+  end
 end

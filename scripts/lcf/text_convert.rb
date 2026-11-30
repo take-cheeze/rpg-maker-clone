@@ -61,6 +61,7 @@ end
 
 mrblib = File.expand_path('../../mruby-lcf/mrblib', __dir__)
 load File.join(mrblib, 'lcf.rb')
+require_relative 'native_stand_ins'
 load File.join(mrblib, 'schema.rb')
 load File.join(mrblib, 'lcf_file.rb')
 load File.join(mrblib, 'save_typed.rb')
@@ -104,15 +105,17 @@ def value_to_text(value, field)
     h = {}
     value.each { |id, row| h[id] = array1d_to_text(row, field) }
     h
-  when :event
-    value.map { |c| { 'code' => c.code, 'indent' => c.indent, 'string' => c.string,
-                       'parameters' => c.parameters } }
+  when :event, :event_packed
+    value.to_a.map { |c| { 'code' => c.code, 'indent' => c.indent, 'string' => c.string,
+                            'parameters' => c.parameters } }
   when :move_commands
     value.map do |c|
       { 'command_id' => c.command_id, 'parameter_string' => c.parameter_string,
         'parameter_a' => c.parameter_a, 'parameter_b' => c.parameter_b,
         'parameter_c' => c.parameter_c }
     end
+  when :int16_packed
+    value.to_a
   when :int16_array
     value.is_a?(Hash) ? value.each_with_object({}) { |(k, v), h| h[k.to_s] = v } : value
   when :Tree
@@ -199,7 +202,7 @@ def validate_value(value, field, path, errors)
     errors << "#{path}: expected a number, got #{value.class}" unless value.is_a?(Numeric)
   when :string
     errors << "#{path}: expected a string, got #{value.class}" unless value.is_a?(String)
-  when :int8_array, :int16_array, :int32_array
+  when :int8_array, :int16_array, :int16_packed, :int32_array
     validate_int_array(value, path, errors)
   when :bool_array
     unless value.is_a?(Array) && value.all? { |v| [true, false].include?(v) }
@@ -213,7 +216,7 @@ def validate_value(value, field, path, errors)
     else
       value.each { |id, row| validate_array1d(row, field, "#{path}[#{id}]", errors) }
     end
-  when :event
+  when :event, :event_packed
     validate_event_commands(value, path, errors)
   when :move_commands
     validate_move_commands(value, path, errors)
@@ -304,8 +307,8 @@ def build_value(value, field)
     obj = LCF::Array2D.new('', field)
     value.each { |id, row| obj[id.to_i] = build_array1d(row, field) }
     obj
-  when :event
-    value.map { |c| LCF::EventCommand.new(c['code'], c['indent'], c['string'],
+  when :event, :event_packed
+    value.map { |c| LCF::EventCommand.build(c['code'], c['indent'], c['string'],
                                            c['parameters']) }
   when :move_commands
     value.map do |c|

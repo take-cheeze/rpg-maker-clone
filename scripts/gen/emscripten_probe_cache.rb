@@ -54,7 +54,7 @@ puts <<~HEADER
   #
   # Configuring the wasm build costs ~110s, and ~104s of that is 62 nested
   # try_compile projects: every check_include_file_cxx / check_cxx_symbol_exists /
-  # check_c_compiler_flag in ng-log, gflags, quickjs and lvgl runs a full emcc
+  # check_c_compiler_flag in ng-log, gflags and quickjs runs a full emcc
   # invocation (python driver, clang, wasm-ld) rather than the sub-100ms cc the
   # native build pays, at ~1.7s each. The answers are fixed properties of the
   # Emscripten sysroot, so probing for them on every build is pure repetition.

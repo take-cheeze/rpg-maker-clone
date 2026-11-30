@@ -166,7 +166,6 @@
           - "app/wio/**"
           - "mruby-rgss/src/wio*.cxx"
           - "include/wio.hxx"
-          - "include/lv_conf.h"
           - "platformio.ini"
           # The minimal walk engine is shared with
           # the iPod nano 7G app, so a change to it is a

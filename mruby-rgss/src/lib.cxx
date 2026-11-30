@@ -17,16 +17,17 @@
 #include <uni_algo/ranges.h>
 #include <uni_algo/ranges_conv.h>
 
-#include <lvgl.h>
-
 #include "default_font.hxx"
+#include "gfx.hxx"
 #include "mrb_array_access.hxx"
 #include "profiler.hxx"
 #include "rgss_construct.hxx"
 #include "rgss_number.hxx"
+#include "rgss_rom_bitmaps.h"
 #include "shinonome.hxx"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdarg>
@@ -63,6 +64,13 @@ static inline dirent* readdir(DIR*) {
 #endif
 
 #include <iostream>
+
+namespace gfx = rgss::gfx;
+using rgss::kPixelARGB8888;
+using rgss::kPixelI8;
+using rgss::kPixelRGB888;
+using rgss::pixel_size;
+using rgss::PixelFormat;
 
 // The asset search this engine actually performs only ever tries .png,
 // .jpg/.jpeg, .bmp (via stb, all three formats an RPG Maker XP/VX RTP mixes)
@@ -243,7 +251,8 @@ mrb_value zlib_inflate_native_body(mrb_state* M,
     raw = stbi_zlib_decode_noheader_malloc(ptr, (int)len, &outlen);
   if (!raw)
     mrb_raisef(M,
-               mrb_class_get_under(M, mrb_module_get(M, "RGSS"), "RGSSError"),
+               mrb_class_get_under_id(M, mrb_module_get_id(M, MRB_SYM(RGSS)),
+                                      MRB_SYM(RGSSError)),
                "zlib inflate failed: %s", stbi_failure_reason());
   mrb_value out = mrb_str_new(M, raw, outlen < 0 ? 0 : outlen);
   stbi_image_free(raw);
@@ -312,13 +321,161 @@ struct Table {
 static size_t g_bitmap_bytes_decoded = 0;
 static size_t g_bitmap_bytes_blank = 0;
 
+// PIXEL_GC: pixels are plain heap blocks, invisible to a GC that counts
+// objects, so dropped bitmaps hold theirs until enough other objects pile up.
+// pixel_alloc runs a full GC first once the live pixel bytes have grown past
+// what survived the last one by that much again (kPixelGcGrowth at least),
+// and once more when malloc cannot give it the bytes; failing again, it raises
+// NoMemoryError. malloc is asked first because the Wio core's operator new
+// answers nullptr instead of throwing. Never while the frame draws
+// (PixelGcHold): collecting a sprite deletes its display node.
+static mrb_state* g_pixel_mrb = nullptr;
+static int g_pixel_gc_hold = 0;
+static size_t g_pixel_gc_base = 0;
+constexpr size_t kPixelGcGrowth = 256 * 1024;
+
+struct PixelGcHold {
+  PixelGcHold() { ++g_pixel_gc_hold; }
+  ~PixelGcHold() { --g_pixel_gc_hold; }
+  PixelGcHold(const PixelGcHold&) = delete;
+};
+
+static size_t pixel_bytes_live() {
+  return g_bitmap_bytes_decoded + g_bitmap_bytes_blank;
+}
+
+static void pixel_gc(mrb_state* M) {
+  mrb_full_gc(M);
+  g_pixel_gc_base = pixel_bytes_live();
+}
+
+static bool pixel_fits(size_t n) {
+  // volatile: a compiler may otherwise fold an unused malloc to success.
+  void* volatile p = std::malloc(n);
+  std::free(p);
+  return p != nullptr;
+}
+
+// Runs `alloc`, which allocates `n` bytes of pixels (see PIXEL_GC).
+// A sprite's rows are expanded at most this many bytes at a time (at least one
+// row). A deferred bitmap's draw holds two such buffers, the rows and their
+// composition; on the Wio they are what is left of the heap at the title.
+#if defined(WIO_TERMINAL)
+constexpr uint32_t kSpriteViewChunkBytes = 1024;
+#else
+constexpr uint32_t kSpriteViewChunkBytes = 4096;
+#endif
+
+// DRAW_HEADROOM: the frame's draw runs under PixelGcHold and takes its row
+// buffers from operator new, which collects nothing, while the GC paces itself
+// by objects: a dropped Rect holds about 64 bytes of malloc, so the title's
+// garbage filled the 192 KB Wio's heap long before a GC was due. Before the
+// draw, a full GC makes the room when it is not there, unless no object was
+// allocated since the last one (it would free nothing).
+constexpr size_t kDrawHeadroom = 4 * kSpriteViewChunkBytes;
+static size_t g_headroom_gc_live = 0;
+
+static void draw_headroom(mrb_state* M) {
+  if (g_pixel_gc_hold || M->gc.live == g_headroom_gc_live ||
+      pixel_fits(kDrawHeadroom))
+    return;
+  pixel_gc(M);
+  g_headroom_gc_live = M->gc.live;
+}
+
+template <class F>
+void pixel_alloc(size_t n, F&& alloc) {
+  mrb_state* const M = g_pixel_gc_hold ? nullptr : g_pixel_mrb;
+  if (M && n > 0) {
+    const size_t live = pixel_bytes_live();
+    // Something freed pixels since: what is left is the new base.
+    if (live < g_pixel_gc_base)
+      g_pixel_gc_base = live;
+    if (live + n > g_pixel_gc_base + std::max(kPixelGcGrowth, g_pixel_gc_base))
+      pixel_gc(M);
+    if (!pixel_fits(n)) {
+      pixel_gc(M);
+      if (!pixel_fits(n)) {
+        std::fprintf(stderr,
+                     "[RGSS] no memory for %zu bytes of bitmap pixels after a "
+                     "full GC\n",
+                     n);
+        mrb_exc_raise(M, mrb_obj_value(M->nomem_err));
+      }
+    }
+  }
+  alloc();
+}
+
+// OOM_GC: a full GC for an allocation that failed outside mruby's allocator,
+// which retries its own (mrb_realloc_simple): the Wio's operator new. Answers
+// whether it collected. Not while the frame draws (PixelGcHold), before the gem
+// is up or after its final (mrb_close), during a sweep, nor inside itself.
+extern "C" bool rgss_oom_gc(void) {
+  static bool running = false;
+  mrb_state* const M = g_pixel_gc_hold ? nullptr : g_pixel_mrb;
+  if (!M || running || M->gc.state == MRB_GC_STATE_SWEEP || M->gc.disabled ||
+      M->gc.iterating)
+    return false;
+  running = true;
+  pixel_gc(M);
+  running = false;
+  return true;
+}
+
+struct DeferredList;
+struct Bitmap;
+
+// TONE_VIEW: what Bitmap#tone_blt of a decoded indexed image leaves in a
+// canvas: the image's own indices, read through `base` (nothing draws into a
+// loaded asset, as for a deferred draw's sources), under a toned palette.
+// Never changed while shared, so a deferred draw holds it rather than a copy
+// of the rect it draws.
+struct ToneView {
+  std::shared_ptr<Bitmap> base;
+  std::vector<uint8_t> pal;
+};
+
+// LAZY_PIXELS: a `Bitmap.new(w, h)` holds no pixels until something reads or
+// draws them; until then every pixel is transparent black. ensure_pixels
+// allocates them, and DataType::get, promote_to_direct, bmp_require_shared and
+// spr_bind_display call it, so only bmp_raw users see the empty buffer.
+struct LazyPixels {};
+
 struct Bitmap {
   static constexpr const char* kTypeName = "Bitmap";
   int32_t width, height;
-  lv_color_format_t format;
+  // kPixelI8 while the bitmap keeps the palette form it was decoded
+  // from: `buffer` then holds one palette index per pixel and `palette` 256
+  // B, G, R, A entries. See promote_to_direct for what may touch it then.
+  PixelFormat format;
+  // The format promote_to_direct expands an indexed bitmap to -- the one the
+  // decoder would have produced -- and `format` itself otherwise.
+  PixelFormat direct_format;
   std::vector<uint8_t> buffer;
+  std::vector<uint8_t> palette;
+  // ROM_BITMAP: indices and palette read in place from the game ROM, standing
+  // in for an empty `buffer` / `palette`. Readers go through px() and pal().
+  const uint8_t* rom_px = nullptr;
+  const uint8_t* rom_pal = nullptr;
+  // ROM_BITMAP_SOURCE: the source whose entry `rom_index` this bitmap pins
+  // while rom_px points into it; release_rom drops the pin.
+  const rgss_rom_bitmap_source* rom_src = nullptr;
+  uint32_t rom_index = 0;
+  // TONE_VIEW: the indices are view->base's, and rom_pal is view->pal until a
+  // writer takes its own copy (own_palette). release_rom drops it.
+  std::shared_ptr<ToneView> view;
+  // The draws recorded since Bitmap#_defer, which stand in for `buffer` (then
+  // empty); null for an ordinary bitmap. See DEFERRED_BITMAP.
+  std::shared_ptr<DeferredList> deferred;
+  // Set by Bitmap#_defer: a materialized bitmap goes back to recording once a
+  // clear or a whole-bitmap fill makes its pixels irrelevant.
+  bool wants_defer = false;
+  // See LAZY_PIXELS: `buffer` is empty and stands for width x height
+  // transparent pixels.
+  bool lazy = false;
   // Set whenever `buffer` is mutated so Graphics.update can invalidate the
-  // sprites showing this bitmap and have LVGL redraw them. Starts true so the
+  // sprites showing this bitmap and have them redrawn. Starts true so the
   // initial contents are painted on the first frame after assignment.
   bool dirty = true;
   // Which of g_bitmap_bytes_decoded/_blank this instance's buffer counts
@@ -329,18 +486,51 @@ struct Bitmap {
   // holds.
   bool decoded_from_source;
 
-  Bitmap(mrb_int w, mrb_int h, lv_color_format_t f, bool decoded = false)
+  Bitmap(mrb_int w, mrb_int h, PixelFormat f, bool decoded = false)
       : width(w),
         height(h),
         format(f),
-        buffer(w * h * lv_color_format_get_size(f)),
+        direct_format(f),
         decoded_from_source(decoded) {
-    (decoded ? g_bitmap_bytes_decoded : g_bitmap_bytes_blank) += buffer.size();
+    const size_t n = w * h * pixel_size(f);
+    pixel_alloc(n, [&] { buffer.assign(n, 0); });
+    counter() += bytes();
   }
 
+  Bitmap(mrb_int w, mrb_int h, PixelFormat f, LazyPixels)
+      : width(w),
+        height(h),
+        format(f),
+        direct_format(f),
+        lazy(w > 0 && h > 0),
+        decoded_from_source(false) {}
+
   ~Bitmap() {
-    (decoded_from_source ? g_bitmap_bytes_decoded : g_bitmap_bytes_blank) -=
-        buffer.size();
+    counter() -= bytes();
+    release_rom();
+  }
+
+  void release_rom() {
+    if (rom_src)
+      rom_src->release(rom_src->ctx, rom_index);
+    rom_src = nullptr;
+    view.reset();
+  }
+
+  // This bitmap's view while its pixels are still exactly the view's.
+  const std::shared_ptr<ToneView>* tone_view() const {
+    return view && rom_pal == view->pal.data() ? &view : nullptr;
+  }
+
+  bool indexed() const { return format == kPixelI8; }
+  const uint8_t* px() const {
+    return view ? view->base->px() : rom_px ? rom_px : buffer.data();
+  }
+  const uint8_t* pal() const { return rom_pal ? rom_pal : palette.data(); }
+  // Heap bytes only: ROM pixels cost none.
+  size_t bytes() const { return buffer.size() + palette.size(); }
+  size_t& counter() const {
+    return decoded_from_source ? g_bitmap_bytes_decoded : g_bitmap_bytes_blank;
   }
 
   // Only ever assigned through Bitmap#clone's `dst = src;` (this file's
@@ -355,19 +545,53 @@ struct Bitmap {
   Bitmap& operator=(const Bitmap& other) {
     if (this == &other)
       return *this;
-    size_t& counter =
-        decoded_from_source ? g_bitmap_bytes_decoded : g_bitmap_bytes_blank;
-    counter -= buffer.size();
+    std::vector<uint8_t> px;
+    pixel_alloc(other.buffer.size(), [&] { px = other.buffer; });
+    counter() -= bytes();
     width = other.width;
     height = other.height;
     format = other.format;
-    buffer = other.buffer;
+    direct_format = other.direct_format;
+    buffer.swap(px);
+    palette = other.palette;
+    release_rom();
+    rom_px = other.rom_px;
+    rom_pal = other.rom_pal;
+    retain_rom(other);
+    view = other.view;
+    deferred = other.deferred;
+    lazy = other.lazy;
     dirty = other.dirty;
-    counter += buffer.size();
+    counter() += bytes();
     return *this;
   }
 
   Bitmap(const Bitmap&) = delete;
+
+ private:
+  // A copy of a sourced bitmap pins the entry again. The entry is pinned by
+  // `other`, so it is mapped; should the source refuse anyway, the copy takes
+  // the pixels into the heap instead.
+  void retain_rom(const Bitmap& other) {
+    if (!other.rom_src)
+      return;
+    rgss_rom_bitmap_view v;
+    if (other.rom_src->fetch(other.rom_src->ctx, other.rom_index, &v) ==
+        RGSS_ROM_FETCH_OK) {
+      rom_src = other.rom_src;
+      rom_index = other.rom_index;
+      return;
+    }
+    std::fprintf(stderr,
+                 "[RGSS] ROM bitmaps: entry %u is pinned but not mapped; "
+                 "copying it into the heap\n",
+                 static_cast<unsigned>(other.rom_index));
+    const size_t n = static_cast<size_t>(width) * height;
+    pixel_alloc(n, [&] { buffer.assign(rom_px, rom_px + n); });
+    if (rom_pal)
+      palette.assign(rom_pal, rom_pal + 256 * 4);
+    rom_px = rom_pal = nullptr;
+  }
 };
 
 // The RPG2k/RPGXP/RPGVX asset loaders below (bmp_decode_into) are the only
@@ -378,6 +602,100 @@ extern "C" size_t rgss_bitmap_bytes_decoded(void) {
 }
 extern "C" size_t rgss_bitmap_bytes_blank(void) {
   return g_bitmap_bytes_blank;
+}
+
+// Whether decoders keep palette images indexed (see promote_to_direct). On by
+// default; RGSS_INDEXED_BITMAPS=0 at build time or in the environment turns it
+// off, so every bitmap is decoded straight to direct colour as before.
+#ifndef RGSS_INDEXED_BITMAPS
+#define RGSS_INDEXED_BITMAPS 1
+#endif
+static bool indexed_bitmaps_enabled() {
+#if RGSS_INDEXED_BITMAPS
+  static const bool on = [] {
+    const char* e = std::getenv("RGSS_INDEXED_BITMAPS");
+    return !(e && std::strcmp(e, "0") == 0);
+  }();
+  return on;
+#else
+  return false;
+#endif
+}
+
+void bmp_read(const Bitmap& b,
+              mrb_int x,
+              mrb_int y,
+              int& r,
+              int& g,
+              int& bl,
+              int& a);
+
+// INDEXED_BITMAP: an indexed bitmap's buffer holds palette indices, so only
+// bmp_read and the indexed row paths of the blits may read it, and nothing may
+// write it or hand it to the compositor as pixels (an I8 image drawn whole
+// would be expanded to a full ARGB copy anyway). Every writer, and anything
+// that hands the buffer out, calls this first; bmp_put does too, as the
+// backstop. Replacing `buffer` here is safe precisely because an indexed buffer
+// was never handed out. `keep` false skips the expansion for a caller about to
+// overwrite every pixel.
+//
+// ROM_BITMAP: so nothing writes or frees a ROM bitmap's pixels: the only way
+// out of the indexed form is this copy into the heap, and the palette's only
+// in-place writer (hue_change) takes its own copy first (own_palette).
+void deferred_materialize(Bitmap& b);
+
+// See LAZY_PIXELS.
+void ensure_pixels(Bitmap& b) {
+  if (!b.lazy)
+    return;
+  const size_t n =
+      static_cast<size_t>(b.width) * b.height * pixel_size(b.format);
+  pixel_alloc(n, [&] { b.buffer.assign(n, 0); });
+  b.lazy = false;
+  b.counter() += b.bytes();
+}
+
+void promote_to_direct(Bitmap& b, bool keep = true) {
+  if (b.deferred) {
+    deferred_materialize(b);
+    return;
+  }
+  ensure_pixels(b);
+  if (!b.indexed())
+    return;
+  const unsigned bpp = pixel_size(b.direct_format);
+  std::vector<uint8_t> out;
+  const size_t n = static_cast<size_t>(b.width) * b.height * bpp;
+  pixel_alloc(n, [&] { out.assign(n, 0); });
+  if (keep) {
+    // Palette entries are B, G, R, A: their first `bpp` bytes are the pixel in
+    // either direct format.
+    const uint8_t* pal = b.pal();
+    const uint8_t* s = b.px();
+    uint8_t* d = out.data();
+    for (size_t i = 0, n = static_cast<size_t>(b.width) * b.height; i < n;
+         ++i) {
+      std::memcpy(d, pal + s[i] * 4u, bpp);
+      d += bpp;
+    }
+  }
+  b.counter() -= b.bytes();
+  b.buffer.swap(out);
+  std::vector<uint8_t>().swap(b.palette);
+  b.rom_px = b.rom_pal = nullptr;
+  b.release_rom();
+  b.format = b.direct_format;
+  b.counter() += b.bytes();
+}
+
+// A heap copy of a ROM palette, for the writer that recolours it in place.
+static void own_palette(Bitmap& b) {
+  if (!b.rom_pal)
+    return;
+  b.counter() -= b.bytes();
+  b.palette.assign(b.rom_pal, b.rom_pal + 256 * 4);
+  b.rom_pal = nullptr;
+  b.counter() += b.bytes();
 }
 
 // Every DataType<T>-wrapped Ruby object is backed by a std::shared_ptr<T>
@@ -418,6 +736,14 @@ extern "C" size_t rgss_bitmap_bytes_blank(void) {
 // std::bad_alloc is no different from the std::vector allocations Bitmap's
 // own pixel buffer already relies on).
 template <class T>
+inline void settle_for_access(T&) {}
+inline void settle_for_access(Bitmap& b) {
+  if (b.deferred)
+    deferred_materialize(b);
+  ensure_pixels(b);
+}
+
+template <class T>
 struct DataType {
   static void free_obj(mrb_state* M, void* p) {
     (void)M;
@@ -437,7 +763,17 @@ struct DataType {
   template <class... Args>
   static std::shared_ptr<T> make_owned(mrb_state* M, Args... args) {
     void* mem_ptr = mrb_malloc(M, sizeof(T));
-    T* ptr = new (mem_ptr) T{args...};
+    T* ptr;
+#if defined(__cpp_exceptions)
+    try {
+      ptr = new (mem_ptr) T{args...};
+    } catch (...) {
+      mrb_free(M, mem_ptr);
+      throw;
+    }
+#else
+    ptr = new (mem_ptr) T{args...};
+#endif
     return std::shared_ptr<T>(ptr, [M](T* p) {
       std::destroy_at(p);
       mrb_free(M, p);
@@ -474,9 +810,17 @@ struct DataType {
     return make_direct(M, c, make_owned(M, args...));
   }
 
-  static T& get(mrb_state* M, V self) {
+  // The object as stored: a deferred Bitmap stays deferred (see
+  // DEFERRED_BITMAP). `get` is what everything else uses.
+  static T& raw(mrb_state* M, V self) {
     return **reinterpret_cast<std::shared_ptr<T>*>(
         mrb_data_get_ptr(M, self, &data_type));
+  }
+
+  static T& get(mrb_state* M, V self) {
+    T& t = raw(M, self);
+    settle_for_access(t);
+    return t;
   }
 };
 
@@ -730,7 +1074,7 @@ RClass* g_native_tilemap_class = nullptr;
 // this file's own top-level anonymous namespace). The RClass* globals
 // above stay TU-local: only lib.cxx itself ever writes them. The
 // definitions need file-scope helpers (DataType<T>, clamp255,
-// spr_init/parent_object/wrap_lv_obj/register_zobj), all visible at file
+// spr_init/parent_object/wrap_node/register_zobj), all visible at file
 // scope within this same translation unit.
 
 // Called directly by bc2cpp's own generated code (compile_send's "MONO :new
@@ -996,23 +1340,13 @@ static void set_bitmap_load_error(const char* fmt, ...) {
   g_bitmap_load_error = buf;
 }
 
-// Decode an RPG Maker 2000/2003 XYZ image. The format is a tiny header
-//
-//   "XYZ1"                     4-byte magic
-//   uint16 LE width, height    picture dimensions
-//   zlib stream                768-byte RGB palette + width*height indices
-//
-// which stb_image does not understand, so games that ship their System
-// (windowskin) or other graphics as .xyz would otherwise fail to load. On
-// success returns a freshly stb-allocated buffer (free with stbi_image_free)
-// of width*height*4 bytes in LVGL's B, G, R, A byte order and sets *w/*h/*c;
-// returns nullptr when the bytes are not an XYZ image. When `trans` is set the
-// first palette entry is treated as the transparent colour, matching stb's
-// transparent-palette handling for PNGs.
-//
-// Takes the bytes rather than a path so the same decoder serves a loose file
-// and an entry pulled out of an encrypted RGSSAD archive; `label` only names
-// the source in the diagnostics.
+// xyz_inflate, png_tol and the indexed decoders (INDEXED_BITMAP).
+#include "rgss_indexed_decode.hxx"
+
+// An XYZ image as a freshly stb-allocated buffer (free with stbi_image_free)
+// of width*height*4 bytes in B, G, R, A byte order, setting *w/*h/*c.
+// When `trans` is set the first palette entry is treated as the transparent
+// colour, matching stb's transparent-palette handling for PNGs.
 static uint8_t* load_xyz_mem(const uint8_t* data,
                              size_t sz,
                              const char* label,
@@ -1020,51 +1354,10 @@ static uint8_t* load_xyz_mem(const uint8_t* data,
                              int* h,
                              int* c,
                              bool trans) {
-  // Not an XYZ file: stay silent and let the caller keep stb_image's own error.
-  if (sz < 8 || std::memcmp(data, "XYZ1", 4) != 0)
+  int width = 0, height = 0;
+  char* raw = xyz_inflate(data, sz, label, &width, &height);
+  if (!raw)
     return nullptr;
-
-  const int width = data[4] | (data[5] << 8);
-  const int height = data[6] | (data[7] << 8);
-  if (width <= 0 || height <= 0) {
-    set_bitmap_load_error("XYZ: invalid dimensions %dx%d in '%s'", width,
-                          height, label);
-    return nullptr;
-  }
-
-  const char* stream = reinterpret_cast<const char*>(data + 8);
-  const int stream_len = (int)(sz - 8);
-  // A 768-byte (256*3) RGB palette followed by one index per pixel.
-  const long expected = 768L + (long)width * height;
-
-  int outlen = 0;
-  // RPG Maker writes a standard zlib stream (header byte 0x78). Decode that
-  // first; if stb rejects it -- e.g. "bad dist" on a stream some tools emit as
-  // raw DEFLATE with no zlib header -- retry without the 2-byte header before
-  // giving up, so a wider range of System graphics still loads.
-  char* raw = stbi_zlib_decode_malloc(stream, stream_len, &outlen);
-  if (!raw) {
-    char zerr[128];
-    std::snprintf(zerr, sizeof(zerr), "%s", stbi_failure_reason());
-    raw = stbi_zlib_decode_noheader_malloc(stream, stream_len, &outlen);
-    if (!raw) {
-      set_bitmap_load_error(
-          "XYZ %dx%d '%s': zlib inflate failed (%s); zlib header 0x%02x%02x, "
-          "%d compressed bytes, expected %ld decompressed",
-          width, height, label, zerr, (unsigned)data[8], (unsigned)data[9],
-          stream_len, expected);
-      return nullptr;
-    }
-  }
-
-  if ((long)outlen < expected) {
-    set_bitmap_load_error(
-        "XYZ %dx%d '%s': short data, got %d bytes, expected %ld (768 palette + "
-        "%d pixels)",
-        width, height, label, outlen, expected, width * height);
-    stbi_image_free(raw);
-    return nullptr;
-  }
   const uint8_t* pal = reinterpret_cast<const uint8_t*>(raw);
   const uint8_t* idx = pal + 768;
 
@@ -1086,239 +1379,6 @@ static uint8_t* load_xyz_mem(const uint8_t* data,
   *c = 4;
   return out;
 }
-
-// ---- Tolerant PNG fallback ------------------------------------------------
-//
-// Some PNGs -- notably RPG Maker System/windowskin graphics -- ship an IDAT
-// deflate stream with back-references that reach before the start of the
-// output. The PNG/zlib spec forbids this, so strict inflaters (stb_image's
-// bundled zlib, and zlib itself) reject them with "bad dist" / "invalid
-// distance too far back". The producers rely on the missing pre-history reading
-// as zeros. This self-contained decoder reproduces that behaviour so those
-// images load instead of falling back to the plain panel. It runs only as a
-// fallback after stb_image has already refused the file.
-namespace png_tol {
-
-struct BitReader {
-  const uint8_t* p;
-  const uint8_t* end;
-  uint32_t buf = 0;
-  int cnt = 0;
-  bool fail = false;
-  int bit() {
-    if (cnt == 0) {
-      if (p >= end) {
-        fail = true;
-        return 0;
-      }
-      buf = *p++;
-      cnt = 8;
-    }
-    int b = buf & 1;
-    buf >>= 1;
-    cnt--;
-    return b;
-  }
-  int bits(int n) {
-    int v = 0;
-    for (int i = 0; i < n; i++)
-      v |= bit() << i;
-    return v;
-  }
-};
-
-struct Huff {
-  short count[16];
-  short symbol[288];
-};
-
-void huff_build(Huff& h, const uint8_t* len, int n) {
-  for (int i = 0; i < 16; i++)
-    h.count[i] = 0;
-  for (int i = 0; i < n; i++)
-    h.count[len[i]]++;
-  h.count[0] = 0;
-  short offs[16];
-  offs[1] = 0;
-  for (int l = 1; l < 15; l++)
-    offs[l + 1] = offs[l] + h.count[l];
-  for (int i = 0; i < n; i++)
-    if (len[i])
-      h.symbol[offs[len[i]]++] = (short)i;
-}
-
-int huff_decode(BitReader& br, const Huff& h) {
-  int code = 0, first = 0, index = 0;
-  for (int len = 1; len <= 15; len++) {
-    code |= br.bit();
-    int count = h.count[len];
-    if (code - count < first)
-      return h.symbol[index + (code - first)];
-    index += count;
-    first += count;
-    first <<= 1;
-    code <<= 1;
-  }
-  return -1;
-}
-
-const short LBASE[29] = {3,  4,  5,  6,   7,   8,   9,   10,  11, 13,
-                         15, 17, 19, 23,  27,  31,  35,  43,  51, 59,
-                         67, 83, 99, 115, 131, 163, 195, 227, 258};
-const short LEXT[29] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2,
-                        2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0};
-const short DBASE[30] = {1,    2,    3,    4,     5,     7,    9,    13,
-                         17,   25,   33,   49,    65,    97,   129,  193,
-                         257,  385,  513,  769,   1025,  1537, 2049, 3073,
-                         4097, 6145, 8193, 12289, 16385, 24577};
-const short DEXT[30] = {0, 0, 0, 0, 1, 1, 2, 2,  3,  3,  4,  4,  5,  5,  6,
-                        6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13};
-
-// Inflate `in` into `out` (pre-sized to the expected length). Distances that
-// reach before the start of the output produce zeros rather than an error.
-// Returns the number of bytes produced, or -1 on a hard failure.
-long inflate_tolerant(const uint8_t* in,
-                      size_t in_len,
-                      std::vector<uint8_t>& out) {
-  size_t off = 0;
-  if (in_len >= 2 && (in[0] & 0x0f) == 8 && ((in[0] << 8 | in[1]) % 31) == 0)
-    off = 2;  // skip the 2-byte zlib header when present
-  BitReader br{in + off, in + in_len};
-  size_t outcnt = 0;
-  auto put = [&](int v) {
-    if (outcnt < out.size())
-      out[outcnt] = (uint8_t)v;
-    outcnt++;
-  };
-
-  Huff fixed_l, fixed_d;
-  {
-    uint8_t l[288];
-    for (int i = 0; i < 144; i++)
-      l[i] = 8;
-    for (int i = 144; i < 256; i++)
-      l[i] = 9;
-    for (int i = 256; i < 280; i++)
-      l[i] = 7;
-    for (int i = 280; i < 288; i++)
-      l[i] = 8;
-    huff_build(fixed_l, l, 288);
-    uint8_t d[30];
-    for (int i = 0; i < 30; i++)
-      d[i] = 5;
-    huff_build(fixed_d, d, 30);
-  }
-
-  for (;;) {
-    int last = br.bit();
-    int type = br.bits(2);
-    if (br.fail)
-      return -1;
-    if (type == 0) {  // stored
-      br.buf = 0;
-      br.cnt = 0;  // align to byte boundary
-      if (br.p + 4 > br.end)
-        return -1;
-      int len = br.p[0] | (br.p[1] << 8);
-      br.p += 4;  // LEN + NLEN
-      for (int i = 0; i < len; i++) {
-        if (br.p >= br.end)
-          return -1;
-        put(*br.p++);
-      }
-    } else if (type == 1 || type == 2) {  // fixed or dynamic Huffman
-      Huff dyn_l, dyn_d;
-      const Huff* lc;
-      const Huff* dc;
-      if (type == 1) {
-        lc = &fixed_l;
-        dc = &fixed_d;
-      } else {
-        int hlit = br.bits(5) + 257;
-        int hdist = br.bits(5) + 1;
-        int hclen = br.bits(4) + 4;
-        static const int ord[19] = {16, 17, 18, 0, 8,  7, 9,  6, 10, 5,
-                                    11, 4,  12, 3, 13, 2, 14, 1, 15};
-        uint8_t cl[19] = {0};
-        for (int i = 0; i < hclen; i++)
-          cl[ord[i]] = (uint8_t)br.bits(3);
-        Huff clh;
-        huff_build(clh, cl, 19);
-        uint8_t lens[288 + 32] = {0};
-        int n = 0;
-        while (n < hlit + hdist) {
-          int sym = huff_decode(br, clh);
-          if (sym < 0)
-            return -1;
-          if (sym < 16) {
-            lens[n++] = (uint8_t)sym;
-          } else if (sym == 16) {
-            if (n == 0)
-              return -1;
-            int r = br.bits(2) + 3;
-            uint8_t prev = lens[n - 1];
-            while (r-- && n < hlit + hdist)
-              lens[n++] = prev;
-          } else if (sym == 17) {
-            int r = br.bits(3) + 3;
-            while (r-- && n < hlit + hdist)
-              lens[n++] = 0;
-          } else {
-            int r = br.bits(7) + 11;
-            while (r-- && n < hlit + hdist)
-              lens[n++] = 0;
-          }
-        }
-        huff_build(dyn_l, lens, hlit);
-        huff_build(dyn_d, lens + hlit, hdist);
-        lc = &dyn_l;
-        dc = &dyn_d;
-      }
-      for (;;) {
-        int sym = huff_decode(br, *lc);
-        if (sym < 0)
-          return -1;
-        if (sym == 256)
-          break;
-        if (sym < 256) {
-          put(sym);
-        } else {
-          sym -= 257;
-          if (sym >= 29)
-            return -1;
-          int len = LBASE[sym] + br.bits(LEXT[sym]);
-          int dsym = huff_decode(br, *dc);
-          if (dsym < 0 || dsym >= 30)
-            return -1;
-          long dist = DBASE[dsym] + br.bits(DEXT[dsym]);
-          while (len--) {
-            int v = ((long)outcnt < dist) ? 0 : out[outcnt - dist];
-            put(v);
-          }
-        }
-        if (br.fail)
-          return -1;
-      }
-    } else {
-      return -1;  // reserved block type
-    }
-    if (last)
-      break;
-  }
-  return (long)outcnt;
-}
-
-int paeth(int a, int b, int c) {
-  int p = a + b - c, pa = std::abs(p - a), pb = std::abs(p - b),
-      pc = std::abs(p - c);
-  return (pa <= pb && pa <= pc) ? a : (pb <= pc ? b : c);
-}
-
-uint32_t be32(const uint8_t* p) {
-  return ((uint32_t)p[0] << 24) | (p[1] << 16) | (p[2] << 8) | p[3];
-}
-
-}  // namespace png_tol
 
 // Decode `d` as a PNG using the tolerant inflater above. Returns a freshly
 // stb-allocated (free with stbi_image_free) width*height*4 B, G, R, A buffer
@@ -1408,38 +1468,8 @@ static uint8_t* load_png_tolerant_mem(const uint8_t* d,
     return nullptr;
   }
 
-  // Reverse the per-scanline filters in place.
-  std::vector<uint8_t> raw((size_t)rowbytes * h);
-  std::vector<uint8_t> prev(rowbytes, 0);
-  for (int r = 0; r < h; r++) {
-    const uint8_t* srow = &filt[(rowbytes + 1) * (size_t)r];
-    const int ft = srow[0];
-    uint8_t* cur = &raw[(size_t)rowbytes * r];
-    for (size_t x = 0; x < rowbytes; x++) {
-      const int a = (x >= (size_t)bpp) ? cur[x - bpp] : 0;
-      const int b = prev[x];
-      const int cc = (x >= (size_t)bpp) ? prev[x - bpp] : 0;
-      int v = srow[1 + x];
-      switch (ft) {
-        case 1:
-          v += a;
-          break;
-        case 2:
-          v += b;
-          break;
-        case 3:
-          v += (a + b) >> 1;
-          break;
-        case 4:
-          v += png_tol::paeth(a, b, cc);
-          break;
-        default:
-          break;
-      }
-      cur[x] = (uint8_t)v;
-    }
-    std::memcpy(prev.data(), cur, rowbytes);
-  }
+  std::vector<uint8_t> raw;
+  png_tol::unfilter(filt.data(), rowbytes, bpp, h, raw);
 
   uint8_t* out = (uint8_t*)stbi__malloc((size_t)w * h * 4);
   if (!out)
@@ -1533,7 +1563,7 @@ mrb_value bmp_init_size_native_body(mrb_state* M,
                                     mrb_value self,
                                     mrb_int w,
                                     mrb_int h) {
-  DataType<Bitmap>::alloc_obj(M, self, w, h, LV_COLOR_FORMAT_ARGB8888);
+  DataType<Bitmap>::alloc_obj(M, self, w, h, kPixelARGB8888, LazyPixels{});
   return self;
 }
 
@@ -1572,20 +1602,19 @@ mrb_value bmp_init_copy_native_body(mrb_state* M, V self, mrb_value other) {
   dst = src;
   dst.dirty = true;
 
-  const mrb_sym font_iv = mrb_intern_lit(M, "@font");
+  const mrb_sym font_iv = MRB_IVSYM(font);
   const V font = mrb_iv_get(M, self, font_iv);
   if (!mrb_nil_p(font)) {
     // Font defines no dup: while Kernel#dup (kernel.c's mrb_obj_dup) answers
     // it, call that function; a script's own Font#dup is still called.
     struct RClass* fc = mrb_class(M, font);
-    const mrb_method_t dup =
-        mrb_method_search_vm(M, &fc, mrb_intern_lit(M, "dup"));
+    const mrb_method_t dup = mrb_method_search_vm(M, &fc, MRB_SYM(dup));
     const bool kernel_dup = !MRB_METHOD_UNDEF_P(dup) &&
                             MRB_METHOD_FUNC_P(dup) &&
                             MRB_METHOD_FUNC(dup) == mrb_obj_dup;
-    mrb_iv_set(
-        M, self, font_iv,
-        kernel_dup ? mrb_obj_dup(M, font) : mrb_funcall(M, font, "dup", 0));
+    mrb_iv_set(M, self, font_iv,
+               kernel_dup ? mrb_obj_dup(M, font)
+                          : mrb_funcall_id(M, font, MRB_SYM(dup), 0));
   }
   return self;
 }
@@ -1627,8 +1656,9 @@ mrb_value bmp_transition_alpha_native_body(mrb_state* M,
                                            double vague) {
   Bitmap& dst = DataType<Bitmap>::get(M, self);
   const Bitmap& map = DataType<Bitmap>::get(M, map_v);
-  const unsigned bpp = lv_color_format_get_size(dst.format);
-  const unsigned map_bpp = lv_color_format_get_size(map.format);
+  promote_to_direct(dst);
+  const unsigned bpp = pixel_size(dst.format);
+  const unsigned map_bpp = pixel_size(map.direct_format);
   // Without an alpha channel on the still there is nothing to dissolve, and
   // without colour channels on the map there is no brightness to read. Either
   // way the caller's plain fade is a better answer than a no-op.
@@ -1639,12 +1669,12 @@ mrb_value bmp_transition_alpha_native_body(mrb_state* M,
     const int32_t my =
         static_cast<int32_t>(static_cast<int64_t>(y) * map.height / dst.height);
     uint8_t* row = dst.buffer.data() + static_cast<size_t>(y) * dst.width * bpp;
-    const uint8_t* map_row =
-        map.buffer.data() + static_cast<size_t>(my) * map.width * map_bpp;
     for (int32_t x = 0; x < dst.width; ++x) {
       const int32_t mx =
           static_cast<int32_t>(static_cast<int64_t>(x) * map.width / dst.width);
-      const double t = map_row[static_cast<size_t>(mx) * map_bpp + 2] / 255.0;
+      int mr, mg, mb, ma;
+      bmp_read(map, mx, my, mr, mg, mb, ma);
+      const double t = mr / 255.0;
       double keep = vague <= 0.0 ? (t > prog ? 1.0 : 0.0) : (t - prog) / vague;
       if (keep < 0.0)
         keep = 0.0;
@@ -1686,6 +1716,30 @@ static bool slurp_file(const char* f, std::vector<uint8_t>& out) {
   return got == (size_t)sz;
 }
 
+// MAPPED_FILE (include/rgss_rom_bitmaps.h): the platform's in-place files.
+static rgss_file_map_fn g_file_map = nullptr;
+
+extern "C" void rgss_set_file_map(rgss_file_map_fn map) {
+  g_file_map = map;
+}
+
+// The bytes of file `f`: in place when the platform maps it, else read into
+// `buf`. False as slurp_file answers it.
+static bool file_bytes(const char* f,
+                       std::vector<uint8_t>& buf,
+                       const uint8_t*& data,
+                       size_t& size) {
+  if (const void* p = g_file_map ? g_file_map(f, &size) : nullptr) {
+    data = static_cast<const uint8_t*>(p);
+    return size > 0;
+  }
+  if (!slurp_file(f, buf))
+    return false;
+  data = buf.data();
+  size = buf.size();
+  return true;
+}
+
 // Decode image bytes into `self` (a Bitmap). Shared by Bitmap#_init_file and
 // #_init_memory: everything below is format work with no notion of where the
 // bytes came from, which is what lets an entry pulled out of an encrypted
@@ -1701,8 +1755,24 @@ static bool bmp_decode_into(mrb_state* M,
   int w, h, c;
   // Bytes in hand: from here on a failure is a decoder's, and worth reporting.
   g_bitmap_decoder_ran = true;
+  if (indexed_bitmaps_enabled()) {
+    IndexedImage ix;
+    // XYZ goes straight to its own decoder below too: stb knows no format
+    // that starts "XYZ1", so this is the decoder that would have run.
+    if (load_png_indexed(data, size, trans, ix) ||
+        load_xyz_indexed(data, size, label, trans, ix)) {
+      Bitmap& bmp = DataType<Bitmap>::alloc_obj(M, self, ix.w, ix.h, kPixelI8,
+                                                /* decoded = */ true);
+      bmp.counter() -= bmp.bytes();
+      bmp.buffer.swap(ix.idx);
+      bmp.palette.swap(ix.pal);
+      bmp.direct_format = ix.direct_bpp == 4 ? kPixelARGB8888 : kPixelRGB888;
+      bmp.counter() += bmp.bytes();
+      return true;
+    }
+  }
   stbi__png_transparent_palette = trans;
-  // Every loader here hands back LVGL's B, G, R(, A) byte order (see
+  // Every loader here hands back B, G, R(, A) byte order (see
   // load_xyz_mem and load_png_tolerant_mem, which build it themselves). stb
   // decodes to R, G, B(, A), so its output is swapped below instead of relying
   // on the vendored palette-only BGR hack: that covered indexed PNGs (all an
@@ -1722,7 +1792,7 @@ static bool bmp_decode_into(mrb_state* M,
       probe_c == 4;
   const int req = (trans || has_alpha) ? 4 : 3;
   // Whether the pixels came from stb (R, G, B order, so they need the swap) or
-  // from one of the fallbacks above, which already emit LVGL's order.
+  // from one of the fallbacks above, which already emit that order.
   bool from_stb = true;
   std::shared_ptr<uint8_t> img(
       stbi_load_from_memory(data, (int)size, &w, &h, &c, req), stbi_image_free);
@@ -1743,8 +1813,7 @@ static bool bmp_decode_into(mrb_state* M,
   // requested.
   const int channels = from_stb ? req : 4;
   Bitmap& bmp = DataType<Bitmap>::alloc_obj(
-      M, self, w, h,
-      channels == 4 ? LV_COLOR_FORMAT_ARGB8888 : LV_COLOR_FORMAT_RGB888,
+      M, self, w, h, channels == 4 ? kPixelARGB8888 : kPixelRGB888,
       /* decoded = */ true);
   std::memcpy(bmp.buffer.data(), img.get(), bmp.buffer.size());
   if (from_stb) {
@@ -1755,13 +1824,367 @@ static bool bmp_decode_into(mrb_state* M,
   return true;
 }
 
+// ROM_BITMAP: palette images that scripts/wio/game_rom.rb decoded ahead of
+// time (rgss_indexed_decode.hxx's own decoders, run on the host) into a
+// section of the game ROM, read in place instead of into the heap. Layout,
+// little-endian u32s from the section's start: "RGSSRB01", entry count, 0,
+// then per entry, sorted by path: path offset (NUL-terminated, relative to
+// the game directory), pixel offset (one index per pixel, width as stride),
+// width, height, then for a load without and with the colour key the palette
+// offset (256 B, G, R, A entries) and the direct decode's bytes per pixel.
+// RGSS_ROM_BITMAPS=0 (environment or build define) copies an entry into the
+// heap instead, as the decoder would have.
+//
+// ROM_BITMAP_SOURCE (include/rgss_rom_bitmaps.h): only the directory is
+// mapped, and a source maps each entry's blobs on demand, pinned while a
+// bitmap points into them (Bitmap::rom_src).
+#ifndef RGSS_ROM_BITMAPS
+#define RGSS_ROM_BITMAPS 1
+#endif
+static bool rom_bitmaps_enabled() {
+#if RGSS_ROM_BITMAPS
+  static const bool on = [] {
+    const char* e = std::getenv("RGSS_ROM_BITMAPS");
+    return !(e && std::strcmp(e, "0") == 0);
+  }();
+  return on;
+#else
+  return false;
+#endif
+}
+
+struct RomBitmapEntry {
+  uint32_t path_off, px_off, w, h;
+  uint32_t pal_off[2], bpp[2];
+};
+
+struct RomBitmaps {
+  const uint8_t* base = nullptr;
+  uint32_t count = 0;
+  std::string root;
+  const rgss_rom_bitmap_source* src = nullptr;
+  const RomBitmapEntry* entries() const {
+    return reinterpret_cast<const RomBitmapEntry*>(base + 16);
+  }
+  const char* path(const RomBitmapEntry& e) const {
+    return reinterpret_cast<const char*>(base + e.path_off);
+  }
+};
+static RomBitmaps g_rom_bitmaps;
+// Set by the first rgss_set_rom_bitmaps, after which the environment's
+// section (rom_bitmaps_from_env) no longer applies.
+static bool g_rom_bitmaps_set = false;
+
+static uint32_t rom_u32(const uint8_t* p) {
+  return p[0] | (p[1] << 8) | (p[2] << 16) | (uint32_t(p[3]) << 24);
+}
+
+// Checks every offset once here, so a lookup can trust the section: the
+// table and paths within the `mapped` bytes at `base`, the blobs within the
+// section's `size`.
+static bool rom_bitmaps_valid(const uint8_t* base, size_t mapped, size_t size) {
+  if (mapped < 16 || mapped > size || std::memcmp(base, "RGSSRB01", 8) != 0)
+    return false;
+  const uint32_t n = rom_u32(base + 8);
+  if (reinterpret_cast<uintptr_t>(base) % alignof(RomBitmapEntry) != 0 ||
+      n > (mapped - 16) / sizeof(RomBitmapEntry))
+    return false;
+  const RomBitmapEntry* e = reinterpret_cast<const RomBitmapEntry*>(base + 16);
+  const char* prev = nullptr;
+  for (uint32_t i = 0; i < n; ++i) {
+    if (e[i].path_off >= mapped ||
+        !std::memchr(base + e[i].path_off, 0, mapped - e[i].path_off) ||
+        e[i].w == 0 || e[i].h == 0 || e[i].w > (1u << 15) ||
+        e[i].h > (1u << 15) || e[i].px_off > size ||
+        uint64_t(e[i].w) * e[i].h > size - e[i].px_off)
+      return false;
+    for (int t = 0; t < 2; ++t)
+      if (e[i].pal_off[t] > size || size - e[i].pal_off[t] < 256 * 4 ||
+          (e[i].bpp[t] != 3 && e[i].bpp[t] != 4))
+        return false;
+    const char* p = reinterpret_cast<const char*>(base + e[i].path_off);
+    if (prev && std::strcmp(prev, p) >= 0)
+      return false;
+    prev = p;
+  }
+  return true;
+}
+
+static bool rom_bitmaps_install(const void* section,
+                                size_t mapped,
+                                size_t size,
+                                const char* root,
+                                const rgss_rom_bitmap_source* src) {
+  g_rom_bitmaps = RomBitmaps{};
+  g_rom_bitmaps_set = true;
+  if (!section)
+    return true;
+  const uint8_t* base = static_cast<const uint8_t*>(section);
+  if (!rom_bitmaps_valid(base, mapped, size)) {
+    std::fprintf(stderr,
+                 "[RGSS] ROM bitmaps: a malformed %lu-byte section; decoding "
+                 "every image instead\n",
+                 static_cast<unsigned long>(size));
+    return false;
+  }
+  g_rom_bitmaps.base = base;
+  g_rom_bitmaps.count = rom_u32(base + 8);
+  g_rom_bitmaps.root = root ? root : "";
+  g_rom_bitmaps.src = src;
+  return true;
+}
+
+// See include/rgss_rom_bitmaps.h.
+extern "C" bool rgss_set_rom_bitmaps(const void* section,
+                                     size_t size,
+                                     const char* root) {
+  return rom_bitmaps_install(section, size, size, root, nullptr);
+}
+
+extern "C" bool rgss_set_rom_bitmap_source(const void* directory,
+                                           size_t dir_size,
+                                           size_t section_size,
+                                           const char* root,
+                                           const rgss_rom_bitmap_source* src) {
+  return rom_bitmaps_install(directory, dir_size, section_size, root, src);
+}
+
+#if !defined(WIO_TERMINAL)
+// RGSS_ROM_BITMAPS_IMAGE names a section file (game_rom.rb --bitmaps-out)
+// and RGSS_ROM_BITMAPS_ROOT the game directory, so a host run takes the ROM
+// path too.
+static std::vector<uint8_t> g_rom_bitmaps_host;
+static void rom_bitmaps_from_env() {
+  if (g_rom_bitmaps_set)
+    return;
+  g_rom_bitmaps_set = true;
+  const char* img = std::getenv("RGSS_ROM_BITMAPS_IMAGE");
+  if (!img || !*img)
+    return;
+  if (!slurp_file(img, g_rom_bitmaps_host)) {
+    std::fprintf(stderr, "[RGSS] ROM bitmaps: cannot read %s\n", img);
+    return;
+  }
+  const char* root = std::getenv("RGSS_ROM_BITMAPS_ROOT");
+  rgss_set_rom_bitmaps(g_rom_bitmaps_host.data(), g_rom_bitmaps_host.size(),
+                       root ? root : "");
+}
+#endif
+
+// The entry for the file `f`, or nullptr.
+static const RomBitmapEntry* rom_bitmap_find(const char* f) {
+#if !defined(WIO_TERMINAL)
+  rom_bitmaps_from_env();
+#endif
+  const RomBitmaps& r = g_rom_bitmaps;
+  if (!r.base)
+    return nullptr;
+  const size_t n = r.root.size();
+  if (n) {
+    if (std::strncmp(f, r.root.data(), n) != 0 || f[n] != '/')
+      return nullptr;
+    f += n + 1;
+  }
+  const RomBitmapEntry* e = r.entries();
+  size_t lo = 0, hi = r.count;
+  while (lo < hi) {
+    const size_t mid = (lo + hi) / 2;
+    const int c = std::strcmp(r.path(e[mid]), f);
+    if (c == 0)
+      return &e[mid];
+    if (c < 0)
+      lo = mid + 1;
+    else
+      hi = mid;
+  }
+  return nullptr;
+}
+
+// Loads `f` from the ROM bitmaps when it is there. The packer leaves an
+// entry's file out of the image, so this answers for it even with
+// RGSS_ROM_BITMAPS=0 or RGSS_INDEXED_BITMAPS=0.
+static bool bmp_init_rom(mrb_state* M,
+                         mrb_value self,
+                         const char* f,
+                         bool trans) {
+  const RomBitmapEntry* e = rom_bitmap_find(f);
+  if (!e)
+    return false;
+  const uint8_t* px;
+  const uint8_t* pal;
+  // Holds the source's pin until the bitmap takes it, so a raise in between
+  // (alloc_obj's) does not leave the entry pinned for good.
+  struct Pin {
+    const rgss_rom_bitmap_source* src;
+    uint32_t index;
+    ~Pin() {
+      if (src)
+        src->release(src->ctx, index);
+    }
+  } pin{nullptr, static_cast<uint32_t>(e - g_rom_bitmaps.entries())};
+  if (const rgss_rom_bitmap_source* src = g_rom_bitmaps.src) {
+    rgss_rom_bitmap_view v;
+    rgss_rom_fetch_result got = src->fetch(src->ctx, pin.index, &v);
+    if (got == RGSS_ROM_FETCH_FULL) {
+      // The pins of bitmaps nothing holds any more go with their collection.
+      mrb_full_gc(M);
+      got = src->fetch(src->ctx, pin.index, &v);
+    }
+    if (got != RGSS_ROM_FETCH_OK)
+      return false;
+    pin.src = src;
+    px = v.px;
+    pal = v.pal[trans];
+  } else {
+    px = g_rom_bitmaps.base + e->px_off;
+    pal = g_rom_bitmaps.base + e->pal_off[trans];
+  }
+  // Built empty: an I8 buffer of the full size would be the very copy this
+  // avoids.
+  Bitmap& bmp = DataType<Bitmap>::alloc_obj(M, self, 0, 0, kPixelI8,
+                                            /* decoded = */ true);
+  bmp.width = static_cast<int32_t>(e->w);
+  bmp.height = static_cast<int32_t>(e->h);
+  bmp.direct_format = e->bpp[trans] == 4 ? kPixelARGB8888 : kPixelRGB888;
+  if (rom_bitmaps_enabled()) {
+    bmp.rom_px = px;
+    bmp.rom_pal = pal;
+    bmp.rom_src = pin.src;
+    bmp.rom_index = pin.index;
+    pin.src = nullptr;
+  } else {
+    bmp.counter() -= bmp.bytes();
+    bmp.buffer.assign(px, px + size_t(e->w) * e->h);
+    bmp.palette.assign(pal, pal + 256 * 4);
+    bmp.counter() += bmp.bytes();
+  }
+  if (!indexed_bitmaps_enabled())
+    promote_to_direct(bmp);
+  return true;
+}
+
+#if !defined(WIO_TERMINAL)
+// Ruby: Bitmap._pixel_bytes -> the heap bytes every live bitmap's pixels and
+// palettes take (the tests' view of LAZY_PIXELS).
+mrb_value bmp_s_pixel_bytes(mrb_state* M, V self) {
+  (void)self;
+  return mrb_int_value(
+      M, static_cast<mrb_int>(g_bitmap_bytes_decoded + g_bitmap_bytes_blank));
+}
+
+// Ruby: Bitmap._rom_bitmaps(section or nil, root) -> whether it was taken.
+// The tests' way in to the ROM path. Each section is copied and kept for good:
+// bitmaps loaded from an earlier one still point into it.
+static std::vector<std::unique_ptr<std::vector<uint8_t>>> g_rom_bitmaps_ruby;
+mrb_value bmp_s_rom_bitmaps(mrb_state* M, V self) {
+  (void)self;
+  mrb_value sec;
+  const char* root;
+  mrb_get_args(M, "oz", &sec, &root);
+  if (mrb_nil_p(sec))
+    return mrb_bool_value(rgss_set_rom_bitmaps(nullptr, 0, nullptr));
+  sec = mrb_ensure_string_type(M, sec);
+  const uint8_t* p = reinterpret_cast<const uint8_t*>(RSTRING_PTR(sec));
+  g_rom_bitmaps_ruby.push_back(
+      std::make_unique<std::vector<uint8_t>>(p, p + RSTRING_LEN(sec)));
+  const std::vector<uint8_t>& v = *g_rom_bitmaps_ruby.back();
+  return mrb_bool_value(rgss_set_rom_bitmaps(v.data(), v.size(), root));
+}
+
+// The tests' ROM_BITMAP_SOURCE: maps entries out of a whole section in memory,
+// counting pins, and answers FULL once `limit` entries are pinned (FAILED for
+// every entry when `limit` is 0).
+struct TestRomSource {
+  rgss_rom_bitmap_source api;
+  std::vector<uint8_t> section;
+  std::vector<uint32_t> pins;
+  uint32_t limit;
+};
+static std::vector<std::unique_ptr<TestRomSource>> g_rom_sources_ruby;
+
+static rgss_rom_fetch_result test_rom_fetch(void* ctx,
+                                            uint32_t index,
+                                            rgss_rom_bitmap_view* out) {
+  TestRomSource& t = *static_cast<TestRomSource*>(ctx);
+  if (t.limit == 0 || index >= t.pins.size())
+    return RGSS_ROM_FETCH_FAILED;
+  if (!t.pins[index] && std::count_if(t.pins.begin(), t.pins.end(),
+                                      [](uint32_t n) { return n != 0; }) >=
+                            static_cast<long>(t.limit))
+    return RGSS_ROM_FETCH_FULL;
+  const RomBitmapEntry& e =
+      reinterpret_cast<const RomBitmapEntry*>(t.section.data() + 16)[index];
+  out->px = t.section.data() + e.px_off;
+  out->pal[0] = t.section.data() + e.pal_off[0];
+  out->pal[1] = t.section.data() + e.pal_off[1];
+  ++t.pins[index];
+  return RGSS_ROM_FETCH_OK;
+}
+
+static void test_rom_release(void* ctx, uint32_t index) {
+  TestRomSource& t = *static_cast<TestRomSource*>(ctx);
+  if (index >= t.pins.size() || t.pins[index] == 0) {
+    std::fprintf(stderr, "[RGSS] ROM bitmaps: entry %u released unpinned\n",
+                 static_cast<unsigned>(index));
+    std::abort();
+  }
+  --t.pins[index];
+}
+
+// Ruby: Bitmap._rom_bitmap_source(section, root, limit) -> whether it was
+// taken. The directory is the section's bytes before its first blob.
+mrb_value bmp_s_rom_bitmap_source(mrb_state* M, V self) {
+  (void)self;
+  mrb_value sec;
+  const char* root;
+  mrb_int limit;
+  mrb_get_args(M, "Szi", &sec, &root, &limit);
+  auto t = std::make_unique<TestRomSource>();
+  const uint8_t* p = reinterpret_cast<const uint8_t*>(RSTRING_PTR(sec));
+  t->section.assign(p, p + RSTRING_LEN(sec));
+  t->limit = static_cast<uint32_t>(limit);
+  size_t dir = t->section.size();
+  const uint32_t n = t->section.size() >= 16 ? rom_u32(p + 8) : 0;
+  if (n <= (t->section.size() - std::min<size_t>(t->section.size(), 16)) /
+               sizeof(RomBitmapEntry)) {
+    const RomBitmapEntry* e = reinterpret_cast<const RomBitmapEntry*>(p + 16);
+    for (uint32_t i = 0; i < n; ++i)
+      dir = std::min<size_t>(
+          dir, std::min({e[i].px_off, e[i].pal_off[0], e[i].pal_off[1]}));
+  }
+  t->pins.assign(n, 0);
+  t->api = {test_rom_fetch, test_rom_release, t.get()};
+  const bool ok = rgss_set_rom_bitmap_source(t->section.data(), dir,
+                                             t->section.size(), root, &t->api);
+  g_rom_sources_ruby.push_back(std::move(t));
+  return mrb_bool_value(ok);
+}
+
+// Ruby: Bitmap._rom_bitmap_pins -> the pins every test source holds. A test
+// hook: kept out of the direct-call table (binding_split.rb) by checking its
+// arguments after the first statement, as the other hooks here do.
+mrb_value bmp_s_rom_bitmap_pins(mrb_state* M, V self) {
+  (void)self;
+  mrb_get_args(M, "");
+  mrb_int n = 0;
+  for (const auto& t : g_rom_sources_ruby)
+    for (uint32_t c : t->pins)
+      n += c;
+  return mrb_int_value(M, n);
+}
+#endif
+
 mrb_value bmp_init_file(mrb_state* M, mrb_value self) {
   const char* f;
   mrb_bool trans = false;
   mrb_get_args(M, "z|b", &f, &trans);
+  if (bmp_init_rom(M, self, f, trans))
+    return self;
   std::vector<uint8_t> data;
-  if (slurp_file(f, data) &&
-      bmp_decode_into(M, self, data.data(), data.size(), f, trans))
+  const uint8_t* bytes = nullptr;
+  size_t size = 0;
+  if (file_bytes(f, data, bytes, size) &&
+      bmp_decode_into(M, self, bytes, size, f, trans))
     return self;
 #ifndef WIO_TERMINAL
   // Some archives store filenames in NFD form while the game data refers to
@@ -1801,6 +2224,12 @@ Bitmap& bmp_self(mrb_state* M, V self) {
   return DataType<Bitmap>::get(M, self);
 }
 
+// bmp_self without materializing a deferred bitmap: the recording draws and
+// the size readers.
+Bitmap& bmp_raw(mrb_state* M, V self) {
+  return DataType<Bitmap>::raw(M, self);
+}
+
 // Bitmap#dispose nulls the data pointer but leaves the mruby wrapper object
 // alive and non-nil (see obj_dispose), so mrb_get_args's "d" specifier -- which
 // only raises on a type mismatch, not a null payload -- happily hands back a
@@ -1820,13 +2249,30 @@ Bitmap& bmp_self(mrb_state* M, V self) {
 // inherits the right unwrapping for free.
 Bitmap& bmp_require(mrb_state* M, void* p) {
   if (!p) {
-    RClass* mod = mrb_module_get(M, "RGSS");
-    mrb_raise(M, mrb_class_get_under(M, mod, "RGSSError"), "disposed Bitmap");
+    RClass* mod = mrb_module_get_id(M, MRB_SYM(RGSS));
+    mrb_raise(M, mrb_class_get_under_id(M, mod, MRB_SYM(RGSSError)),
+              "disposed Bitmap");
   }
-  return **reinterpret_cast<std::shared_ptr<Bitmap>*>(p);
+  Bitmap& b = **reinterpret_cast<std::shared_ptr<Bitmap>*>(p);
+  settle_for_access(b);
+  return b;
 }
 
-// Write an RGBA color into the bitmap at (x, y). LVGL stores ARGB8888 as
+// The shared owner behind a "d"-spec argument, for a draw recorded into a
+// deferred bitmap (which keeps its sources alive).
+const std::shared_ptr<Bitmap>& bmp_require_shared(mrb_state* M, void* p) {
+  if (!p) {
+    RClass* mod = mrb_module_get_id(M, MRB_SYM(RGSS));
+    mrb_raise(M, mrb_class_get_under_id(M, mod, MRB_SYM(RGSSError)),
+              "disposed Bitmap");
+  }
+  const std::shared_ptr<Bitmap>& s =
+      *reinterpret_cast<std::shared_ptr<Bitmap>*>(p);
+  ensure_pixels(*s);
+  return s;
+}
+
+// Write an RGBA color into the bitmap at (x, y). ARGB8888 is stored as
 // B, G, R, A bytes (and RGB888 as B, G, R), matching how images are loaded.
 void bmp_put(Bitmap& b,
              mrb_int x,
@@ -1837,7 +2283,8 @@ void bmp_put(Bitmap& b,
              double a) {
   if (x < 0 || y < 0 || x >= b.width || y >= b.height)
     return;
-  const unsigned bpp = lv_color_format_get_size(b.format);
+  promote_to_direct(b);
+  const unsigned bpp = pixel_size(b.format);
   uint8_t* p = b.buffer.data() + ((size_t)y * b.width + x) * bpp;
   p[0] = (uint8_t)bl;
   p[1] = (uint8_t)g;
@@ -1853,7 +2300,15 @@ void bmp_read(const Bitmap& b,
               int& g,
               int& bl,
               int& a) {
-  const unsigned bpp = lv_color_format_get_size(b.format);
+  if (b.indexed()) {
+    const uint8_t* p = b.pal() + b.px()[(size_t)y * b.width + x] * 4u;
+    bl = p[0];
+    g = p[1];
+    r = p[2];
+    a = p[3];
+    return;
+  }
+  const unsigned bpp = pixel_size(b.format);
   const uint8_t* p = b.buffer.data() + ((size_t)y * b.width + x) * bpp;
   bl = p[0];
   g = p[1];
@@ -1896,30 +2351,60 @@ void blend_over(Bitmap& dst,
 }
 
 mrb_value bmp_width(mrb_state* M, V self) {
-  return mrb_fixnum_value(bmp_self(M, self).width);
+  return mrb_fixnum_value(bmp_raw(M, self).width);
 }
 
 mrb_value bmp_height(mrb_state* M, V self) {
-  return mrb_fixnum_value(bmp_self(M, self).height);
+  return mrb_fixnum_value(bmp_raw(M, self).height);
 }
 
 mrb_value bmp_rect(mrb_state* M, V self) {
-  Bitmap& b = bmp_self(M, self);
+  Bitmap& b = bmp_raw(M, self);
   const V args[] = {mrb_fixnum_value(0), mrb_fixnum_value(0),
                     mrb_fixnum_value(b.width), mrb_fixnum_value(b.height)};
-  return mrb_obj_new(
-      M, mrb_class_get_under(M, mrb_module_get(M, "RGSS"), "Rect"), 4, args);
+  return mrb_obj_new(M,
+                     mrb_class_get_under_id(
+                         M, mrb_module_get_id(M, MRB_SYM(RGSS)), MRB_SYM(Rect)),
+                     4, args);
 }
 
+void deferred_clear(Bitmap& b);
+bool deferred_begin(Bitmap& b);
+
 mrb_value bmp_clear(mrb_state* M, V self) {
-  Bitmap& b = bmp_self(M, self);
-  std::fill(b.buffer.begin(), b.buffer.end(), 0);
+  Bitmap& b = bmp_raw(M, self);
+  if (b.deferred || deferred_begin(b)) {
+    deferred_clear(b);
+    b.dirty = true;
+    return self;
+  }
+  if (b.indexed()) {
+    // Blank again (LAZY_PIXELS) rather than a direct buffer of zeros.
+    b.counter() -= b.bytes();
+    std::vector<uint8_t>().swap(b.buffer);
+    std::vector<uint8_t>().swap(b.palette);
+    b.rom_px = b.rom_pal = nullptr;
+    b.release_rom();
+    b.format = b.direct_format;
+    b.lazy = b.width > 0 && b.height > 0;
+    b.counter() += b.bytes();
+  } else if (!b.lazy) {
+    promote_to_direct(b, /* keep = */ false);
+    std::fill(b.buffer.begin(), b.buffer.end(), 0);
+  }
   b.dirty = true;
   return self;
 }
 
+void fill_pixels(Bitmap& b,
+                 mrb_int x,
+                 mrb_int y,
+                 mrb_int w,
+                 mrb_int h,
+                 const Color& c);
+
 mrb_value bmp_fill_rect(mrb_state* M, V self) {
-  Bitmap& b = bmp_self(M, self);
+  Bitmap& b = bmp_raw(M, self);
   mrb_int x, y, w, h;
   V col;
   if (mrb_get_argc(M) <= 2) {
@@ -1936,10 +2421,7 @@ mrb_value bmp_fill_rect(mrb_state* M, V self) {
         M, self, mrb_int_value(M, x), mrb_int_value(M, y), mrb_int_value(M, w),
         mrb_int_value(M, h), col);
   }
-  Color& c = DataType<Color>::get(M, col);
-  for (mrb_int j = y; j < y + h; ++j)
-    for (mrb_int i = x; i < x + w; ++i)
-      bmp_put(b, i, j, c.red, c.green, c.blue, c.alpha);
+  fill_pixels(b, x, y, w, h, DataType<Color>::get(M, col));
   b.dirty = true;
   return self;
 }
@@ -1963,16 +2445,117 @@ int clamp_channel(int v) {
 // It writes into a separate destination rather than transforming in place
 // because the caller redraws its layers only when they change; toning in place
 // would re-tone an already-toned layer every frame and march it to black.
+// The tone of one colour, as tone_blt's pass applies it.
+static void
+tone_color(int& r, int& g, int& b, int tr, int tg, int tb, int gray) {
+  if (gray > 0) {
+    const int lum = (r * 299 + g * 587 + b * 114) / 1000;
+    r += (lum - r) * gray / 255;
+    g += (lum - g) * gray / 255;
+    b += (lum - b) * gray / 255;
+  }
+  r = clamp_channel(r + tr);
+  g = clamp_channel(g + tg);
+  b = clamp_channel(b + tb);
+}
+
+// Replace `dst`'s pixels with `indices` over `pal` (B, G, R, A entries): the
+// palette form, for a dst whose every pixel the caller sets. The bytes are
+// those of the direct pixels it stands for (see promote_to_direct).
+static void become_indexed(Bitmap& dst,
+                           std::vector<uint8_t>&& indices,
+                           std::vector<uint8_t>&& pal) {
+  dst.counter() -= dst.bytes();
+  dst.buffer.swap(indices);
+  dst.palette.swap(pal);
+  dst.rom_px = dst.rom_pal = nullptr;
+  dst.release_rom();
+  dst.format = kPixelI8;
+  dst.lazy = false;
+  dst.counter() += dst.bytes();
+}
+
+static void tone_palette(uint8_t* pal, int tr, int tg, int tb, int gray) {
+  for (size_t i = 0; i < 256; ++i) {
+    uint8_t* p = pal + i * 4;
+    int r = p[2], g = p[1], b = p[0];
+    tone_color(r, g, b, tr, tg, tb, gray);
+    p[0] = static_cast<uint8_t>(b);
+    p[1] = static_cast<uint8_t>(g);
+    p[2] = static_cast<uint8_t>(r);
+  }
+}
+
+// TONED_INDEXED: a tone maps each colour on its own, so an indexed src's toned
+// copy is its indices over the toned palette: an animation cell's 96x96 tone
+// is 10 KB rather than 36 KB of direct pixels, and toning it in place
+// (src == dst) allocates nothing. A decoded src (or a view of one) shares its
+// indices outright (TONE_VIEW), so the copy is the 1 KB palette alone.
+static bool tone_indexed(Bitmap& dst,
+                         const std::shared_ptr<Bitmap>& src_owner,
+                         int tr,
+                         int tg,
+                         int tb,
+                         int gray) {
+  const Bitmap& src = *src_owner;
+  if (!src.indexed() || dst.deferred || pixel_size(dst.direct_format) != 4)
+    return false;
+  if (&src == &dst) {
+    own_palette(dst);
+    tone_palette(dst.palette.data(), tr, tg, tb, gray);
+    return true;
+  }
+  const std::shared_ptr<ToneView>* src_view = src.tone_view();
+  // A decoded bitmap never becomes a view, so a view's base is never one.
+  if (!dst.decoded_from_source && (src_view || src.decoded_from_source)) {
+    std::shared_ptr<Bitmap> base = src_view ? (*src_view)->base : src_owner;
+    std::shared_ptr<ToneView> v;
+    // A view nothing else holds is retoned where it is.
+    if (dst.view && dst.view.use_count() == 1 && dst.view->base == base)
+      v = dst.view;
+    else
+      pixel_alloc(256 * 4, [&] {
+        v = std::make_shared<ToneView>();
+        v->base = base;
+        v->pal.resize(256 * 4);
+      });
+    std::memcpy(v->pal.data(), src.pal(), 256 * 4);
+    tone_palette(v->pal.data(), tr, tg, tb, gray);
+    dst.counter() -= dst.bytes();
+    std::vector<uint8_t>().swap(dst.buffer);
+    std::vector<uint8_t>().swap(dst.palette);
+    dst.rom_px = nullptr;
+    dst.release_rom();
+    dst.rom_pal = v->pal.data();
+    dst.view = std::move(v);
+    dst.format = kPixelI8;
+    dst.lazy = false;
+    dst.counter() += dst.bytes();
+    return true;
+  }
+  const size_t n = static_cast<size_t>(src.width) * src.height;
+  std::vector<uint8_t> indices, pal;
+  // Two blocks, so each is asked of the heap on its own (see pixel_fits).
+  pixel_alloc(n, [&] { indices.assign(src.px(), src.px() + n); });
+  pixel_alloc(256 * 4, [&] { pal.assign(src.pal(), src.pal() + 256 * 4); });
+  tone_palette(pal.data(), tr, tg, tb, gray);
+  become_indexed(dst, std::move(indices), std::move(pal));
+  return true;
+}
+
 mrb_value bmp_tone_blt(mrb_state* M, V self) {
-  Bitmap& dst = bmp_self(M, self);
+  Bitmap& dst = bmp_raw(M, self);
   V src_v, tone_v;
   mrb_get_args(M, "oo", &src_v, &tone_v);
   Bitmap& src = DataType<Bitmap>::get(M, src_v);
+  const std::shared_ptr<Bitmap>& src_owner =
+      *static_cast<std::shared_ptr<Bitmap>*>(
+          mrb_data_get_ptr(M, src_v, &DataType<Bitmap>::data_type));
   Tone& t = DataType<Tone>::get(M, tone_v);
 
   if (src.width != dst.width || src.height != dst.height) {
-    RClass* mod = mrb_module_get(M, "RGSS");
-    RClass* err = mrb_class_get_under(M, mod, "RGSSError");
+    RClass* mod = mrb_module_get_id(M, MRB_SYM(RGSS));
+    RClass* err = mrb_class_get_under_id(M, mod, MRB_SYM(RGSSError));
     mrb_raisef(M, err, "tone_blt: size mismatch (self %dx%d, src %dx%d)",
                dst.width, dst.height, src.width, src.height);
   }
@@ -1981,23 +2564,18 @@ mrb_value bmp_tone_blt(mrb_state* M, V self) {
   const int tg = (int)t.green;
   const int tb = (int)t.blue;
   const int gray = (int)t.gray;
+  dst.dirty = true;
+  if (tone_indexed(dst, src_owner, tr, tg, tb, gray))
+    return self;
+  settle_for_access(dst);
   for (int32_t y = 0; y < src.height; ++y) {
     for (int32_t x = 0; x < src.width; ++x) {
       int r, g, b, a;
       bmp_read(src, x, y, r, g, b, a);
-      if (gray > 0) {
-        const int lum = (r * 299 + g * 587 + b * 114) / 1000;
-        r += (lum - r) * gray / 255;
-        g += (lum - g) * gray / 255;
-        b += (lum - b) * gray / 255;
-      }
-      r = clamp_channel(r + tr);
-      g = clamp_channel(g + tg);
-      b = clamp_channel(b + tb);
+      tone_color(r, g, b, tr, tg, tb, gray);
       bmp_put(dst, x, y, r, g, b, a);
     }
   }
-  dst.dirty = true;
   return self;
 }
 
@@ -2059,10 +2637,11 @@ mrb_value bmp_blur(mrb_state* M, V self) {
   Bitmap& b = bmp_self(M, self);
   if (b.width < 1 || b.height < 1)
     return self;
+  promote_to_direct(b);
   const std::vector<uint8_t> src = b.buffer;
   // Read through the untouched copy, not the bitmap being written.
   auto read_src = [&](int32_t x, int32_t y, int& r, int& g, int& bl, int& a) {
-    const unsigned bpp = lv_color_format_get_size(b.format);
+    const unsigned bpp = pixel_size(b.format);
     const uint8_t* p = src.data() + ((size_t)y * b.width + x) * bpp;
     bl = p[0];
     g = p[1];
@@ -2120,8 +2699,9 @@ mrb_value bmp_radial_blur(mrb_state* M, V self) {
   mrb_get_args(M, "ii", &angle, &division);
   if (division < 2 || angle == 0 || b.width < 1 || b.height < 1)
     return self;
+  promote_to_direct(b);
   const std::vector<uint8_t> src = b.buffer;
-  const unsigned bpp = lv_color_format_get_size(b.format);
+  const unsigned bpp = pixel_size(b.format);
   auto read_src = [&](int32_t x, int32_t y, int& r, int& g, int& bl, int& a) {
     const uint8_t* p = src.data() + ((size_t)y * b.width + x) * bpp;
     bl = p[0];
@@ -2168,6 +2748,61 @@ mrb_value bmp_radial_blur(mrb_state* M, V self) {
 #endif  // !defined(WIO_TERMINAL)
 
 #if !defined(WIO_TERMINAL)  // dead weight on wio: no Ruby path reaches it
+// One pixel's hue rotated by `hue` degrees, as the doubles bmp_put truncates.
+static void hue_rotate_px(int r, int g, int bl, mrb_int hue, double out[3]) {
+  const double rf = r / 255.0, gf = g / 255.0, bf = bl / 255.0;
+  const double mx = std::max(rf, std::max(gf, bf));
+  const double mn = std::min(rf, std::min(gf, bf));
+  const double delta = mx - mn;
+  double h = 0.0;
+  if (delta > 0.0) {
+    if (mx == rf)
+      h = 60.0 * std::fmod((gf - bf) / delta, 6.0);
+    else if (mx == gf)
+      h = 60.0 * ((bf - rf) / delta + 2.0);
+    else
+      h = 60.0 * ((rf - gf) / delta + 4.0);
+    if (h < 0.0)
+      h += 360.0;
+  }
+  const double s = mx == 0.0 ? 0.0 : delta / mx;
+  const double v = mx;
+  h = std::fmod(h + hue, 360.0);
+  // HSV -> RGB.
+  const double c = v * s;
+  const double xx = c * (1.0 - std::fabs(std::fmod(h / 60.0, 2.0) - 1.0));
+  const double m = v - c;
+  double nr, ng, nb;
+  if (h < 60.0) {
+    nr = c;
+    ng = xx;
+    nb = 0.0;
+  } else if (h < 120.0) {
+    nr = xx;
+    ng = c;
+    nb = 0.0;
+  } else if (h < 180.0) {
+    nr = 0.0;
+    ng = c;
+    nb = xx;
+  } else if (h < 240.0) {
+    nr = 0.0;
+    ng = xx;
+    nb = c;
+  } else if (h < 300.0) {
+    nr = xx;
+    ng = 0.0;
+    nb = c;
+  } else {
+    nr = c;
+    ng = 0.0;
+    nb = xx;
+  }
+  out[0] = (nr + m) * 255.0;
+  out[1] = (ng + m) * 255.0;
+  out[2] = (nb + m) * 255.0;
+}
+
 mrb_value bmp_hue_change(mrb_state* M, V self) {
   Bitmap& b = bmp_self(M, self);
   mrb_int hue;
@@ -2175,59 +2810,27 @@ mrb_value bmp_hue_change(mrb_state* M, V self) {
   hue = ((hue % 360) + 360) % 360;
   if (hue == 0)
     return self;
+  double o[3];
+  if (b.indexed()) {
+    // Each pixel's result depends on its colour alone, so rotating the
+    // palette is the per-pixel pass exactly; alpha is untouched either way.
+    own_palette(b);
+    for (size_t k = 0; k < b.palette.size(); k += 4) {
+      uint8_t* e = &b.palette[k];
+      hue_rotate_px(e[2], e[1], e[0], hue, o);
+      e[0] = (uint8_t)o[2];
+      e[1] = (uint8_t)o[1];
+      e[2] = (uint8_t)o[0];
+    }
+    b.dirty = true;
+    return self;
+  }
   for (int32_t y = 0; y < b.height; ++y) {
     for (int32_t x = 0; x < b.width; ++x) {
       int r, g, bl, a;
       bmp_read(b, x, y, r, g, bl, a);
-      const double rf = r / 255.0, gf = g / 255.0, bf = bl / 255.0;
-      const double mx = std::max(rf, std::max(gf, bf));
-      const double mn = std::min(rf, std::min(gf, bf));
-      const double delta = mx - mn;
-      double h = 0.0;
-      if (delta > 0.0) {
-        if (mx == rf)
-          h = 60.0 * std::fmod((gf - bf) / delta, 6.0);
-        else if (mx == gf)
-          h = 60.0 * ((bf - rf) / delta + 2.0);
-        else
-          h = 60.0 * ((rf - gf) / delta + 4.0);
-        if (h < 0.0)
-          h += 360.0;
-      }
-      const double s = mx == 0.0 ? 0.0 : delta / mx;
-      const double v = mx;
-      h = std::fmod(h + hue, 360.0);
-      // HSV -> RGB.
-      const double c = v * s;
-      const double xx = c * (1.0 - std::fabs(std::fmod(h / 60.0, 2.0) - 1.0));
-      const double m = v - c;
-      double nr, ng, nb;
-      if (h < 60.0) {
-        nr = c;
-        ng = xx;
-        nb = 0.0;
-      } else if (h < 120.0) {
-        nr = xx;
-        ng = c;
-        nb = 0.0;
-      } else if (h < 180.0) {
-        nr = 0.0;
-        ng = c;
-        nb = xx;
-      } else if (h < 240.0) {
-        nr = 0.0;
-        ng = xx;
-        nb = c;
-      } else if (h < 300.0) {
-        nr = xx;
-        ng = 0.0;
-        nb = c;
-      } else {
-        nr = c;
-        ng = 0.0;
-        nb = xx;
-      }
-      bmp_put(b, x, y, (nr + m) * 255.0, (ng + m) * 255.0, (nb + m) * 255.0, a);
+      hue_rotate_px(r, g, bl, hue, o);
+      bmp_put(b, x, y, o[0], o[1], o[2], a);
     }
   }
   b.dirty = true;
@@ -2245,7 +2848,10 @@ mrb_value bmp_get_pixel(mrb_state* M, V self) {
   const V args[] = {rgss::num_value(M, r), rgss::num_value(M, g),
                     rgss::num_value(M, bl), rgss::num_value(M, a)};
   return mrb_obj_new(
-      M, mrb_class_get_under(M, mrb_module_get(M, "RGSS"), "Color"), 4, args);
+      M,
+      mrb_class_get_under_id(M, mrb_module_get_id(M, MRB_SYM(RGSS)),
+                             MRB_SYM(Color)),
+      4, args);
 }
 
 #if !defined(WIO_TERMINAL)  // dead weight on wio: no Ruby path reaches it
@@ -2290,22 +2896,46 @@ static void blt_row_pixels(Bitmap& dst,
   }
 }
 
-// The pixel loop #blt and #blt_quads share: composite src_rect over (x, y)
-// at `opacity`. Kept in one place so the batched form cannot drift from the
-// single-rect one.
-static void blt_pixels(Bitmap& dst,
-                       const Bitmap& sb,
-                       mrb_int x,
-                       mrb_int y,
-                       const Rect& rc,
-                       int opacity) {
-  mrb_int sx = rc.x, sy = rc.y, w = rc.width, h = rc.height;
-  if (w <= 0 || h <= 0)
-    return;
-  // Clip against both bitmaps up front, carrying the destination along with
-  // the source the way bmp_copy_blt does. The old loop checked every pixel
-  // against both bitmaps instead; iterating only the intersection draws the
-  // same set.
+// blt_row_pixels at full opacity from an indexed source, with the palette
+// lookup inlined: the chipset/charset blits of the map renderer's hot path.
+static void blt_row_indexed(Bitmap& dst,
+                            const Bitmap& sb,
+                            mrb_int x,
+                            mrb_int y,
+                            mrb_int sx,
+                            mrb_int sy,
+                            mrb_int w) {
+  const unsigned bpp = pixel_size(dst.format);
+  const uint8_t* s = sb.px() + (size_t)sy * sb.width + sx;
+  uint8_t* d = dst.buffer.data() + ((size_t)y * dst.width + x) * bpp;
+  const uint8_t* pal = sb.pal();
+  for (mrb_int col = 0; col < w; ++col, d += bpp) {
+    const uint8_t* p = pal + s[col] * 4u;
+    const int a = p[3];
+    if (a == 255) {
+      d[0] = p[0];
+      d[1] = p[1];
+      d[2] = p[2];
+      if (bpp >= 4)
+        d[3] = 255;
+    } else if (a > 0) {
+      int dr, dg, db, da;
+      bmp_read(dst, x + col, y, dr, dg, db, da);
+      blend_over(dst, x + col, y, p[2], p[1], p[0], a, dr, dg, db, da);
+    }
+  }
+}
+
+// Clip a blit of sb's (sx, sy, w, h) at (x, y) against both bitmaps, carrying
+// the destination along with the source.
+static void clip_blit(const Bitmap& dst,
+                      const Bitmap& sb,
+                      mrb_int& x,
+                      mrb_int& y,
+                      mrb_int& sx,
+                      mrb_int& sy,
+                      mrb_int& w,
+                      mrb_int& h) {
   if (sx < 0) {
     w += sx;
     x -= sx;
@@ -2334,8 +2964,35 @@ static void blt_pixels(Bitmap& dst,
     w = dst.width - x;
   if (y + h > dst.height)
     h = dst.height - y;
+}
+
+// The pixel loop #blt and #blt_quads share: composite src_rect over (x, y)
+// at `opacity`. Kept in one place so the batched form cannot drift from the
+// single-rect one.
+static void blt_pixels(Bitmap& dst,
+                       const Bitmap& sb,
+                       mrb_int x,
+                       mrb_int y,
+                       const Rect& rc,
+                       int opacity) {
+  mrb_int sx = rc.x, sy = rc.y, w = rc.width, h = rc.height;
   if (w <= 0 || h <= 0)
     return;
+  // Before any format test below: `sb` may be this same bitmap.
+  promote_to_direct(dst);
+  // Clip against both bitmaps up front, carrying the destination along with
+  // the source the way bmp_copy_blt does. The old loop checked every pixel
+  // against both bitmaps instead; iterating only the intersection draws the
+  // same set.
+  clip_blit(dst, sb, x, y, sx, sy, w, h);
+  if (w <= 0 || h <= 0)
+    return;
+
+  if (opacity >= 255 && sb.indexed()) {
+    for (mrb_int row = 0; row < h; ++row)
+      blt_row_indexed(dst, sb, x, y + row, sx, sy + row, w);
+    return;
+  }
 
   // Row-copy fast path. Chipset tiles -- the map renderer's rebuild and
   // animation-step hot path through #blt_quads -- are fully opaque rows of
@@ -2346,7 +3003,7 @@ static void blt_pixels(Bitmap& dst,
   // opaque branch above overwrites the whole pixel including alpha), so copy
   // it in one go; rows with any transparency fall back to the pixel loop.
   if (opacity >= 255 && dst.format == sb.format) {
-    const unsigned bpp = lv_color_format_get_size(dst.format);
+    const unsigned bpp = pixel_size(dst.format);
     for (mrb_int row = 0; row < h; ++row) {
       const uint8_t* s =
           sb.buffer.data() + ((size_t)(sy + row) * sb.width + sx) * bpp;
@@ -2368,6 +3025,14 @@ static void blt_pixels(Bitmap& dst,
   for (mrb_int row = 0; row < h; ++row)
     blt_row_pixels(dst, sb, x, y + row, sx, sy + row, w, opacity);
 }
+
+bool deferred_record(Bitmap& dst,
+                     const std::shared_ptr<Bitmap>& src,
+                     mrb_int x,
+                     mrb_int y,
+                     const Rect& rc,
+                     int opacity,
+                     bool copy);
 
 mrb_value bmp_blt(mrb_state* M, V self) {
   mrb_int x, y;
@@ -2398,30 +3063,38 @@ mrb_value bmp_blt_quads(mrb_state* M, V self) {
   V quads_v;
   // "A" both fetches the batch and enforces that it is an Array.
   mrb_get_args(M, "iidA", &x, &y, &src, &DataType<Bitmap>::data_type, &quads_v);
-  Bitmap& dst = bmp_self(M, self);
-  Bitmap& sb = bmp_require(M, src);
+  Bitmap& dst = bmp_raw(M, self);
+  const std::shared_ptr<Bitmap>& shared = bmp_require_shared(M, src);
+  Bitmap& sb = *shared;
   Rect rc;
   const mrb_int n = ary_size(quads_v);
   for (mrb_int i = 0; i < n; ++i) {
     V qv = mrb_ary_ref(M, quads_v, i);
     if (!mrb_array_p(qv) || ary_size(qv) != 6)
-      mrb_raisef(
-          M, mrb_class_get_under(M, mrb_module_get(M, "RGSS"), "RGSSError"),
-          "blt_quads: each quad must be [qdx, qdy, sx, sy, w, h] (%S)", qv);
+      mrb_raisef(M,
+                 mrb_class_get_under_id(M, mrb_module_get_id(M, MRB_SYM(RGSS)),
+                                        MRB_SYM(RGSSError)),
+                 "blt_quads: each quad must be [qdx, qdy, sx, sy, w, h] (%S)",
+                 qv);
     V nums[6];
     for (int j = 0; j < 6; ++j) {
       nums[j] = mrb_ary_ref(M, qv, j);
       if (!mrb_integer_p(nums[j]))
         mrb_raisef(
-            M, mrb_class_get_under(M, mrb_module_get(M, "RGSS"), "RGSSError"),
+            M,
+            mrb_class_get_under_id(M, mrb_module_get_id(M, MRB_SYM(RGSS)),
+                                   MRB_SYM(RGSSError)),
             "blt_quads: each quad element must be an Integer (%S)", qv);
     }
     rc.x = mrb_integer(nums[2]);
     rc.y = mrb_integer(nums[3]);
     rc.width = mrb_integer(nums[4]);
     rc.height = mrb_integer(nums[5]);
-    blt_pixels(dst, sb, x + mrb_integer(nums[0]), y + mrb_integer(nums[1]), rc,
-               255);
+    const mrb_int qx = x + mrb_integer(nums[0]), qy = y + mrb_integer(nums[1]);
+    if (dst.deferred && deferred_record(dst, shared, qx, qy, rc, 255, false))
+      continue;
+    settle_for_access(sb);
+    blt_pixels(dst, sb, qx, qy, rc, 255);
   }
   dst.dirty = true;
   return self;
@@ -2451,58 +3124,45 @@ mrb_value bmp_blt_quads(mrb_state* M, V self) {
 // frame, 336x256 pixels twice, and through #blt's per-pixel read/blend/write
 // that measured ~5ms per frame -- a third of the engine's entire 16.67ms
 // budget spent blending pixels onto transparency. Row-wise, it is a memcpy.
-mrb_value bmp_copy_blt_body(mrb_state* M,
-                            V self,
-                            mrb_int x,
-                            mrb_int y,
-                            void* src,
-                            V srect) {
-  Bitmap& dst = bmp_self(M, self);
-  Bitmap& sb = bmp_require(M, src);
-  Rect& rc = DataType<Rect>::get(M, srect);
+// #copy_blt's pixel work on an already-resolved pair of bitmaps.
+static void copy_pixels(Bitmap& dst,
+                        const Bitmap& sb,
+                        mrb_int x,
+                        mrb_int y,
+                        const Rect& rc) {
+  // Before the format test below: `sb` may be this same bitmap.
+  promote_to_direct(dst);
 
   mrb_int sx = rc.x, sy = rc.y, w = rc.width, h = rc.height;
   // Clip against the source's origin, carrying the destination along so the
   // two stay in step, then against the destination's, then both extents.
-  if (sx < 0) {
-    w += sx;
-    x -= sx;
-    sx = 0;
-  }
-  if (sy < 0) {
-    h += sy;
-    y -= sy;
-    sy = 0;
-  }
-  if (x < 0) {
-    w += x;
-    sx -= x;
-    x = 0;
-  }
-  if (y < 0) {
-    h += y;
-    sy -= y;
-    y = 0;
-  }
-  if (sx + w > sb.width)
-    w = sb.width - sx;
-  if (sy + h > sb.height)
-    h = sb.height - sy;
-  if (x + w > dst.width)
-    w = dst.width - x;
-  if (y + h > dst.height)
-    h = dst.height - y;
+  clip_blit(dst, sb, x, y, sx, sy, w, h);
   if (w <= 0 || h <= 0)
-    return self;
+    return;
 
   if (dst.format == sb.format) {
-    const unsigned bpp = lv_color_format_get_size(dst.format);
+    const unsigned bpp = pixel_size(dst.format);
     for (mrb_int row = 0; row < h; ++row) {
       const uint8_t* s =
           sb.buffer.data() + ((size_t)(sy + row) * sb.width + sx) * bpp;
       uint8_t* d =
           dst.buffer.data() + ((size_t)(y + row) * dst.width + x) * bpp;
       std::memcpy(d, s, (size_t)w * bpp);
+    }
+  } else if (sb.indexed()) {
+    const unsigned bpp = pixel_size(dst.format);
+    for (mrb_int row = 0; row < h; ++row) {
+      const uint8_t* s = sb.px() + (size_t)(sy + row) * sb.width + sx;
+      uint8_t* d =
+          dst.buffer.data() + ((size_t)(y + row) * dst.width + x) * bpp;
+      const uint8_t* pal = sb.pal();
+      if (bpp == 4) {
+        for (mrb_int col = 0; col < w; ++col)
+          std::memcpy(d + col * 4, pal + s[col] * 4u, 4);
+      } else {
+        for (mrb_int col = 0; col < w; ++col)
+          std::memcpy(d + col * 3, pal + s[col] * 4u, 3);
+      }
     }
   } else {
     // Different pixel formats have no shared byte layout to copy, so go
@@ -2515,8 +3175,32 @@ mrb_value bmp_copy_blt_body(mrb_state* M,
       }
     }
   }
+}
+
+// `rc_fields` non-null stands in for `srect` (STACK_RECT).
+static mrb_value copy_blt_rect(mrb_state* M,
+                               V self,
+                               mrb_int x,
+                               mrb_int y,
+                               void* src,
+                               V srect,
+                               const Rect* rc_fields) {
+  Bitmap& dst = bmp_raw(M, self);
+  const Rect& rc = rc_fields ? *rc_fields : DataType<Rect>::get(M, srect);
+  if (!dst.deferred ||
+      !deferred_record(dst, bmp_require_shared(M, src), x, y, rc, 255, true))
+    copy_pixels(bmp_self(M, self), bmp_require(M, src), x, y, rc);
   dst.dirty = true;
   return self;
+}
+
+mrb_value bmp_copy_blt_body(mrb_state* M,
+                            V self,
+                            mrb_int x,
+                            mrb_int y,
+                            void* src,
+                            V srect) {
+  return copy_blt_rect(M, self, x, y, src, srect, nullptr);
 }
 
 mrb_value bmp_copy_blt(mrb_state* M, V self) {
@@ -2525,6 +3209,971 @@ mrb_value bmp_copy_blt(mrb_state* M, V self) {
   V srect;
   mrb_get_args(M, "iido", &x, &y, &src, &DataType<Bitmap>::data_type, &srect);
   return bmp_copy_blt_body(M, self, x, y, src, srect);
+}
+
+// DEFERRED_BITMAP: Bitmap#_defer turns a canvas into a list of the draws made
+// on it (clear, fill_rect, blt, blt_quads, copy_blt, stretch_blt, tile_grid,
+// and the shinonome draw_text and blend_text), evaluated a few rows at a time
+// when a sprite shows it (see DRAW_TIME_SPRITE) instead of being held as
+// pixels. Each recorded draw runs later through the very function the immediate
+// draw uses (blt_pixels, copy_pixels, fill_pixels, text_stamp, grid_rows) on a
+// window of rows, so a row comes out byte for byte as the canvas would have
+// held it. Anything else that touches the bitmap materializes it first:
+// DataType::get, bmp_require and promote_to_direct all do, and only bmp_raw
+// sees the list. Sources stay as they were when drawn: a decoded image is held
+// (nothing draws into a loaded asset), a deferred one by a snapshot of its list
+// (copy on write), and any other bitmap by a copy of the rect drawn from it.
+// RGSS_DEFERRED_BITMAPS=0 (environment or build define) makes _defer a clear.
+#ifndef RGSS_DEFERRED_BITMAPS
+#define RGSS_DEFERRED_BITMAPS 1
+#endif
+static bool draw_time_sprites_enabled();
+static bool deferred_bitmaps_enabled() {
+#if RGSS_DEFERRED_BITMAPS
+  static const bool on = [] {
+    const char* e = std::getenv("RGSS_DEFERRED_BITMAPS");
+    return !(e && std::strcmp(e, "0") == 0);
+  }();
+  return on && draw_time_sprites_enabled();
+#else
+  return false;
+#endif
+}
+
+enum : uint8_t {
+  kDeferredBlt,
+  kDeferredCopy,
+  kDeferredFill,
+  kDeferredStretch,
+  kDeferredText,
+  kDeferredGrid,
+  kDeferredDead
+};
+
+// One recorded draw, already clipped to its source and destination.
+struct DeferredOp {
+  int16_t dx, dy;
+  // A fill keeps its R, G, B, A bytes in sx and sy, a stretch the index of its
+  // rects in sx, a text run that of its glyphs and a tile grid that of its
+  // cells; all keep the rows and columns they reach in dx, dy, w, h.
+  uint16_t sx, sy, w, h;
+  uint16_t src;
+  uint8_t opacity, kind;
+};
+
+struct DeferredSrc {
+  std::shared_ptr<Bitmap> bmp;
+  // bmp's draws when it was recorded, if it was deferred; their own sources
+  // are never deferred (see deferred_source), so evaluation nests one deep.
+  std::shared_ptr<const DeferredList> list;
+  // A tone view drawn from: bmp is its base, read under this palette.
+  std::shared_ptr<ToneView> view;
+};
+
+// The bitmap a recorded draw reads: `s.bmp`, or for a tone view one built in
+// `tmp` over the base's indices and the view's palette (no allocation).
+static const Bitmap& deferred_src_pixels(const DeferredSrc& s, Bitmap& tmp) {
+  if (!s.view)
+    return *s.bmp;
+  tmp.width = s.bmp->width;
+  tmp.height = s.bmp->height;
+  tmp.format = kPixelI8;
+  tmp.direct_format = s.bmp->direct_format;
+  tmp.rom_px = s.bmp->px();
+  tmp.rom_pal = s.view->pal.data();
+  return tmp;
+}
+
+// Rows per band of the index that lets a window of rows visit only the draws
+// that reach it.
+constexpr int kDeferredBand = 16;
+// A list that still holds this many draws after compaction is materialized.
+constexpr size_t kDeferredMaxOps = 8192;
+
+// The B, G, R, A bytes each row of the 12px glyph cell stores.
+using TextRows = std::array<uint8_t, shinonome::HEIGHT * 4>;
+
+// A shinonome text run (see text_layout): where its mask (the pixels its
+// glyphs set, one bit each over its op's rect, (w + 7) / 8 bytes a row) starts
+// in the list's `masks`, and its cell rows in `text_rows`. The pools keep a run
+// to 8 bytes and no block of its own; blend_text's shadow and glyph runs share
+// one mask (see deferred_text_mask).
+struct DeferredText {
+  uint32_t mask;
+  uint16_t rows;
+  int16_t top;  // the cell's top row
+};
+
+static void text_stamp(Bitmap& win,
+                       int y0,
+                       const DeferredOp& o,
+                       const uint8_t* mask,
+                       const uint8_t* rows,
+                       int top,
+                       int a,
+                       int e);
+
+// A list's draws in blocks of kDeferredChunk rather than one array, so a
+// layer of thousands of draws never needs one large block, nor the old and the
+// new array at once while it grows. The first block grows as a vector does, so
+// a list of a few draws stays small.
+constexpr size_t kDeferredChunk = 256;
+class DeferredOps {
+ public:
+  size_t size() const { return size_; }
+  bool empty() const { return size_ == 0; }
+  DeferredOp& operator[](size_t i) {
+    return chunks_[i / kDeferredChunk][i % kDeferredChunk];
+  }
+  const DeferredOp& operator[](size_t i) const {
+    return chunks_[i / kDeferredChunk][i % kDeferredChunk];
+  }
+  void push_back(const DeferredOp& o) {
+    if (chunks_.empty() || chunks_.back().size() == kDeferredChunk)
+      chunks_.emplace_back();
+    std::vector<DeferredOp>& c = chunks_.back();
+    // A later block (or a copied one) takes its whole size at once.
+    if (chunks_.size() > 1 && c.capacity() < kDeferredChunk)
+      c.reserve(kDeferredChunk);
+    c.push_back(o);
+    ++size_;
+  }
+  void swap(DeferredOps& o) {
+    chunks_.swap(o.chunks_);
+    std::swap(size_, o.size_);
+  }
+
+ private:
+  std::vector<std::vector<DeferredOp>> chunks_;
+  size_t size_ = 0;
+};
+
+// RPG2000 chip geometry for Bitmap#tile_grid: Game::ChipsetLayout.quads
+// (mruby-rpg2k/mrblib/game.rb) for one tile id, as up to four squares.
+// mruby-rpg2k/test/test.rb holds the two to the same rects for every id.
+struct ChipQuad {
+  int16_t dx, dy, sx, sy, size;
+};
+constexpr int kChip = 16;
+constexpr int kHalfChip = 8;
+constexpr int16_t kTileNone = INT16_MIN;
+
+// ChipsetLayout::BLOCK_A_SUBTILES and BLOCK_D_SUBTILES.
+static const int8_t kChipBlockA[47 * 4] = {
+    -1, -1, -1, -1, 3, -1, -1, -1, -1, 3,  -1, -1, 3, 3,  -1, -1, -1, -1, -1,
+    3,  3,  -1, -1, 3, -1, 3,  -1, 3,  3,  3,  -1, 3, -1, -1, 3,  -1, 3,  -1,
+    3,  -1, -1, 3,  3, -1, 3,  3,  3,  -1, -1, -1, 3, 3,  3,  -1, 3,  3,  -1,
+    3,  3,  3,  3,  3, 3,  3,  1,  -1, 1,  -1, 1,  3, 1,  -1, 1,  -1, 1,  3,
+    1,  3,  1,  3,  2, 2,  -1, -1, 2,  2,  -1, 3,  2, 2,  3,  -1, 2,  2,  3,
+    3,  -1, 1,  -1, 1, -1, 1,  3,  1,  3,  1,  -1, 1, 3,  1,  3,  1,  -1, -1,
+    2,  2,  3,  -1, 2, 2,  -1, 3,  2,  2,  3,  3,  2, 2,  1,  1,  1,  1,  2,
+    2,  2,  2,  0,  2, 1,  -1, 0,  2,  1,  3,  2,  0, -1, 1,  2,  0,  3,  1,
+    -1, 1,  2,  0,  3, 1,  2,  0,  1,  -1, 0,  2,  1, 3,  0,  2,  0,  0,  1,
+    1,  0,  2,  0,  2, 1,  1,  0,  0,  2,  0,  2,  0, 0,  0,  0,  0,
+};
+static const int8_t kChipBlockD[50 * 8] = {
+    1, 2, 1, 2, 1, 2, 1, 2, 2, 0, 1, 2, 1, 2, 1, 2, 1, 2, 2, 0, 1, 2, 1, 2, 2,
+    0, 2, 0, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 2, 0, 2, 0, 1, 2, 1, 2, 2, 0, 1, 2,
+    2, 0, 1, 2, 2, 0, 2, 0, 2, 0, 1, 2, 2, 0, 1, 2, 1, 2, 2, 0, 1, 2, 2, 0, 1,
+    2, 2, 0, 1, 2, 1, 2, 2, 0, 2, 0, 1, 2, 2, 0, 2, 0, 2, 0, 1, 2, 1, 2, 1, 2,
+    2, 0, 2, 0, 2, 0, 1, 2, 2, 0, 2, 0, 1, 2, 2, 0, 2, 0, 2, 0, 2, 0, 2, 0, 2,
+    0, 2, 0, 0, 2, 0, 2, 0, 2, 0, 2, 0, 2, 2, 0, 0, 2, 0, 2, 0, 2, 0, 2, 0, 2,
+    2, 0, 0, 2, 2, 0, 0, 2, 2, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2,
+    0, 1, 1, 1, 1, 2, 0, 1, 1, 1, 1, 1, 1, 2, 0, 2, 0, 2, 2, 2, 2, 2, 2, 2, 2,
+    2, 2, 2, 2, 2, 0, 2, 2, 2, 0, 2, 2, 2, 2, 2, 2, 2, 0, 2, 2, 2, 0, 2, 2, 1,
+    3, 1, 3, 1, 3, 1, 3, 2, 0, 1, 3, 1, 3, 1, 3, 1, 3, 2, 0, 1, 3, 1, 3, 2, 0,
+    2, 0, 1, 3, 1, 3, 0, 2, 2, 2, 0, 2, 2, 2, 1, 1, 1, 1, 1, 3, 1, 3, 0, 1, 0,
+    1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 2, 0, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1,
+    2, 0, 2, 1, 2, 3, 2, 3, 2, 3, 2, 3, 2, 0, 2, 3, 2, 3, 2, 3, 0, 3, 0, 3, 0,
+    3, 0, 3, 0, 3, 2, 0, 0, 3, 0, 3, 0, 1, 2, 1, 0, 1, 2, 1, 0, 1, 0, 1, 0, 3,
+    0, 3, 0, 3, 2, 3, 0, 3, 2, 3, 2, 1, 2, 1, 2, 3, 2, 3, 0, 1, 2, 1, 0, 3, 2,
+    3, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0,
+};
+
+static int chip_full(int col, int row, ChipQuad* q) {
+  q[0] = ChipQuad{0, 0, static_cast<int16_t>(col * kChip),
+                  static_cast<int16_t>(row * kChip), kChip};
+  return 1;
+}
+
+// Quarter k (row k / 2, column k % 2) from that quarter of chip (c[k], r[k]).
+static int chip_quarters(const int* c, const int* r, ChipQuad* q) {
+  for (int k = 0; k < 4; ++k) {
+    const int i = k % 2, j = k / 2;
+    q[k] =
+        ChipQuad{static_cast<int16_t>(i * kHalfChip),
+                 static_cast<int16_t>(j * kHalfChip),
+                 static_cast<int16_t>(c[k] * kChip + i * kHalfChip),
+                 static_cast<int16_t>(r[k] * kChip + j * kHalfChip), kHalfChip};
+  }
+  return 4;
+}
+
+static int chip_water(int id, int anim, ChipQuad* q) {
+  const int set = id / 1000, b = (id % 1000) / 50, a = id % 50;
+  if (a >= 47 || b >= 16)
+    return 0;
+  int c[4], r[4];
+  for (int k = 0; k < 4; ++k) {
+    const int row = kChipBlockA[a * 4 + k];
+    if (row < 0) {
+      int t = (b >> k) & 1;
+      if (set == 2)
+        t ^= 3;
+      c[k] = anim;
+      r[k] = 4 + t;
+    } else {
+      c[k] = anim + (set == 1 ? 3 : 0);
+      r[k] = row;
+    }
+  }
+  // When both a border and a corner are set, the border quarters win.
+  if (b != 0 && a != 0) {
+    for (int k = 0; k < 4; ++k) {
+      int t = (b >> k) & 1;
+      if (set == 2)
+        t *= 2;
+      if (t != 0) {
+        c[k] = anim;
+        r[k] = 4 + t;
+      }
+    }
+  }
+  return chip_quarters(c, r, q);
+}
+
+static int chip_terrain(int id, ChipQuad* q) {
+  const int blk = (id - 4000) / 50, sub = (id - 4000) % 50;
+  if (blk >= 12)
+    return 0;
+  const int col = blk < 4 ? (blk % 2) * 3 : 6 + (blk % 2) * 3;
+  const int row = blk < 4 ? 8 + (blk / 2) * 4 : ((blk - 4) / 2) * 4;
+  int c[4], r[4];
+  for (int k = 0; k < 4; ++k) {
+    c[k] = col + kChipBlockD[sub * 8 + k * 2];
+    r[k] = row + kChipBlockD[sub * 8 + k * 2 + 1];
+  }
+  return chip_quarters(c, r, q);
+}
+
+static int chip_quads(int id, int abf, int cf, ChipQuad* q) {
+  if (id < 0)
+    return 0;
+  if (id >= 10000) {
+    const int i = id - 10000;
+    if (i >= 144)
+      return 0;
+    return i < 48 ? chip_full(18 + i % 6, 8 + i / 6, q)
+                  : chip_full(24 + (i - 48) % 6, (i - 48) / 6, q);
+  }
+  if (id >= 5000) {
+    const int i = id - 5000;
+    if (i >= 144)
+      return 0;
+    return i < 96 ? chip_full(12 + i % 6, i / 6, q)
+                  : chip_full(18 + (i - 96) % 6, (i - 96) / 6, q);
+  }
+  if (id >= 4000)
+    return chip_terrain(id, q);
+  if (id >= 3000)
+    return chip_full(3 + (id - 3000) / 50, 4 + cf, q);
+  return chip_water(id, abf, q);
+}
+
+// A Bitmap#tile_grid draw: its chipset, the planes it draws (cols * rows tile
+// ids each, in draw order), and the scroll and animation they are drawn at.
+struct DeferredGrid {
+  std::shared_ptr<Bitmap> chipset;
+  std::vector<int16_t> ids;
+  int cols, rows, ox, oy, abf, cf, planes;
+};
+
+// Draw rows [a, e) of the grid into `win`, whose first row is row y0.
+static void grid_rows(Bitmap& win,
+                      int y0,
+                      const DeferredGrid& g,
+                      int a,
+                      int e) {
+  const size_t n = static_cast<size_t>(g.cols) * g.rows;
+  // Integer division rounds toward zero, so these bound the rows from outside.
+  const int ry0 = std::max(0, (a + g.oy) / kChip);
+  const int ry1 = std::min(g.rows - 1, (e - 1 + g.oy) / kChip);
+  ChipQuad q[4];
+  for (int ry = ry0; ry <= ry1; ++ry) {
+    const int cy = ry * kChip - g.oy;
+    for (int rx = 0; rx < g.cols; ++rx) {
+      const int cx = rx * kChip - g.ox;
+      if (cx + kChip <= 0 || cx >= win.width)
+        continue;
+      for (int p = 0; p < g.planes; ++p) {
+        const int k =
+            chip_quads(g.ids[p * n + ry * g.cols + rx], g.abf, g.cf, q);
+        for (int i = 0; i < k; ++i) {
+          const int qy = cy + q[i].dy;
+          const int ya = std::max(qy, a), yb = std::min(qy + q[i].size, e);
+          if (ya >= yb)
+            continue;
+          blt_pixels(win, *g.chipset, cx + q[i].dx, ya - y0,
+                     Rect{q[i].sx, q[i].sy + (ya - qy), q[i].size, yb - ya},
+                     255);
+        }
+      }
+    }
+  }
+}
+
+struct DeferredList {
+  DeferredOps ops;
+  std::vector<DeferredSrc> srcs;
+  std::vector<std::vector<uint16_t>> bands;       // op indices, ascending
+  std::vector<std::array<int32_t, 8>> stretches;  // destination, source rects
+  std::vector<DeferredText> texts;
+  std::vector<uint8_t> masks;
+  std::vector<TextRows> text_rows;
+  uint32_t last_mask = UINT32_MAX;  // the last run's mask and its bytes
+  size_t last_mask_n = 0;
+  std::vector<std::shared_ptr<const DeferredGrid>> grids;
+  size_t dead = 0;
+};
+
+// Where `mask` is in L.masks: the last run's mask when it has the same bytes
+// (the shadow of blend_text and its glyph), else appended.
+static uint32_t deferred_text_mask(std::vector<uint8_t>& masks,
+                                   const uint8_t* mask,
+                                   size_t n,
+                                   uint32_t last,
+                                   size_t last_n) {
+  if (last != UINT32_MAX && last_n == n &&
+      std::memcmp(masks.data() + last, mask, n) == 0)
+    return last;
+  const uint32_t at = static_cast<uint32_t>(masks.size());
+  masks.insert(masks.end(), mask, mask + n);
+  return at;
+}
+
+// A mask's bytes: its op's rows of (w + 7) / 8.
+static size_t text_mask_bytes(const DeferredOp& o) {
+  return static_cast<size_t>((o.w + 7) / 8) * o.h;
+}
+
+// Drop b's pixels for an empty draw list, when deferring is on and b asked
+// for it.
+bool deferred_begin(Bitmap& b) {
+  if (!deferred_bitmaps_enabled() || !b.wants_defer)
+    return false;
+  b.counter() -= b.bytes();
+  std::vector<uint8_t>().swap(b.buffer);
+  std::vector<uint8_t>().swap(b.palette);
+  b.rom_px = b.rom_pal = nullptr;
+  b.release_rom();
+  b.lazy = false;
+  b.format = b.direct_format = kPixelARGB8888;
+  b.counter() += b.bytes();
+  b.deferred = std::make_shared<DeferredList>();
+  return true;
+}
+
+static void deferred_index(DeferredList& L, uint16_t i, int height) {
+  const DeferredOp& o = L.ops[i];
+  if (L.bands.empty())
+    L.bands.resize((height + kDeferredBand - 1) / kDeferredBand);
+  for (int b = o.dy / kDeferredBand; b <= (o.dy + o.h - 1) / kDeferredBand; ++b)
+    L.bands[b].push_back(i);
+}
+
+// The list b's draws may be appended to: b's own, or a copy when a snapshot
+// elsewhere still shares it.
+static DeferredList& deferred_edit(Bitmap& b) {
+  if (b.deferred.use_count() > 1)
+    b.deferred = std::make_shared<DeferredList>(*b.deferred);
+  return *b.deferred;
+}
+
+void deferred_clear(Bitmap& b) {
+  if (b.deferred.use_count() > 1)
+    b.deferred = std::make_shared<DeferredList>();
+  else
+    *b.deferred = DeferredList{};
+}
+
+// #fill_rect's pixel work.
+static void fill_put(Bitmap& b,
+                     mrb_int x,
+                     mrb_int y,
+                     mrb_int w,
+                     mrb_int h,
+                     const Color& c) {
+  for (mrb_int j = y; j < y + h; ++j)
+    for (mrb_int i = x; i < x + w; ++i)
+      bmp_put(b, i, j, c.red, c.green, c.blue, c.alpha);
+}
+
+static void stretch_pixels(Bitmap& dst,
+                           mrb_int dst_h,
+                           mrb_int y_off,
+                           const Bitmap& sb,
+                           const Rect& dr,
+                           const Rect& sr,
+                           int opacity);
+
+// ROW_SCRATCH: the windows a deferred bitmap's rows are composed in while a
+// sprite draws (view_fill) or a deferred source is read (deferred_rows), one
+// per nesting level, kept at the largest size each has needed, so a draw
+// allocates nothing once they have grown. Not a Ruby bitmap: its bytes count in
+// neither pixel counter and never go through pixel_alloc (no GC mid-draw).
+struct RowScratch {
+  Bitmap win{0, 0, kPixelARGB8888, LazyPixels{}};
+  std::vector<uint16_t> order;
+  RowScratch() = default;
+  RowScratch(const RowScratch&) = delete;
+  // `win` never added its bytes to a counter, so it must not take them off.
+  ~RowScratch() { std::vector<uint8_t>().swap(win.buffer); }
+};
+// view_fill, deferred_rows, and the one level of deferred source under it
+// (see DeferredSrc).
+constexpr int kRowScratchLevels = 3;
+static RowScratch g_row_scratch[kRowScratchLevels];
+static int g_row_scratch_level = 0;
+
+// The next level's scratch for this scope; past the last, a heap one.
+class RowScratchUse {
+ public:
+  RowScratchUse() {
+    if (g_row_scratch_level < kRowScratchLevels) {
+      s_ = &g_row_scratch[g_row_scratch_level];
+    } else {
+      own_ = std::make_unique<RowScratch>();
+      s_ = own_.get();
+    }
+    ++g_row_scratch_level;
+  }
+  ~RowScratchUse() { --g_row_scratch_level; }
+  RowScratchUse(const RowScratchUse&) = delete;
+
+  // A transparent ARGB8888 window `w` x `rows`, as a new Bitmap would be.
+  Bitmap& window(int32_t w, int32_t rows) {
+    Bitmap& b = s_->win;
+    const size_t n = static_cast<size_t>(w) * rows * 4;
+    if (b.buffer.capacity() < n)
+      b.buffer.reserve(std::max<size_t>(n, kSpriteViewChunkBytes));
+    b.buffer.assign(n, 0);
+    b.width = w;
+    b.height = rows;
+    b.format = b.direct_format = kPixelARGB8888;
+    return b;
+  }
+  std::vector<uint16_t>& order() {
+    s_->order.clear();
+    return s_->order;
+  }
+
+ private:
+  RowScratch* s_;
+  std::unique_ptr<RowScratch> own_;
+};
+
+// Composite rows [y0, y0 + win.height) of a deferred bitmap `height` rows tall
+// into `win` (transparent, the bitmap's width).
+static void deferred_rows(const DeferredList& L,
+                          int height,
+                          int y0,
+                          Bitmap& win) {
+  const int y1 = y0 + win.height;
+  const int b0 = std::max(0, y0) / kDeferredBand;
+  const int b1 = std::min<int>(static_cast<int>(L.bands.size()) - 1,
+                               (std::min(y1, height) - 1) / kDeferredBand);
+  if (y1 <= 0 || y0 >= height || b0 > b1)
+    return;
+  RowScratchUse scratch;
+  const std::vector<uint16_t>* order = &L.bands[b0];
+  if (b1 > b0) {
+    std::vector<uint16_t>& merged = scratch.order();
+    for (int b = b0; b <= b1; ++b)
+      merged.insert(merged.end(), L.bands[b].begin(), L.bands[b].end());
+    std::sort(merged.begin(), merged.end());
+    merged.erase(std::unique(merged.begin(), merged.end()), merged.end());
+    order = &merged;
+  }
+  for (const uint16_t i : *order) {
+    const DeferredOp& o = L.ops[i];
+    const int a = std::max<int>(o.dy, y0);
+    const int e = std::min<int>(o.dy + o.h, y1);
+    if (o.kind == kDeferredDead || a >= e)
+      continue;
+    if (o.kind == kDeferredFill) {
+      const Color c{
+          static_cast<double>(o.sx >> 8), static_cast<double>(o.sx & 0xff),
+          static_cast<double>(o.sy >> 8), static_cast<double>(o.sy & 0xff)};
+      fill_put(win, o.dx, a - y0, o.w, e - a, c);
+      continue;
+    }
+    if (o.kind == kDeferredText) {
+      const DeferredText& t = L.texts[o.sx];
+      text_stamp(win, y0, o, L.masks.data() + t.mask,
+                 L.text_rows[t.rows].data(), t.top, a, e);
+      continue;
+    }
+    if (o.kind == kDeferredGrid) {
+      grid_rows(win, y0, *L.grids[o.sx], a, e);
+      continue;
+    }
+    const DeferredSrc& s = L.srcs[o.src];
+    Bitmap view_tmp{0, 0, kPixelI8, LazyPixels{}};
+    const Bitmap& src = deferred_src_pixels(s, view_tmp);
+    if (o.kind == kDeferredStretch) {
+      const std::array<int32_t, 8>& r = L.stretches[o.sx];
+      stretch_pixels(win, height, y0, src, Rect{r[0], r[1], r[2], r[3]},
+                     Rect{r[4], r[5], r[6], r[7]}, o.opacity);
+      continue;
+    }
+    Rect rc{o.sx, o.sy + (a - o.dy), o.w, e - a};
+    const Bitmap* sb = &src;
+    if (s.list) {
+      Bitmap& part = scratch.window(sb->width, e - a);
+      deferred_rows(*s.list, sb->height, rc.y, part);
+      rc.y = 0;
+      sb = &part;
+    }
+    if (o.kind == kDeferredCopy)
+      copy_pixels(win, *sb, o.dx, a - y0, rc);
+    else
+      blt_pixels(win, *sb, o.dx, a - y0, rc, o.opacity);
+  }
+}
+
+void deferred_materialize(Bitmap& b) {
+  // Allocated first: a NoMemoryError leaves `b` deferred.
+  std::vector<uint8_t> px;
+  const size_t n = static_cast<size_t>(b.width) * b.height * 4;
+  pixel_alloc(n, [&] { px.assign(n, 0); });
+  std::shared_ptr<DeferredList> L = std::move(b.deferred);
+  b.deferred = nullptr;
+  b.counter() -= b.bytes();
+  b.buffer.swap(px);
+  b.counter() += b.bytes();
+  if (L && !L->ops.empty())
+    deferred_rows(*L, b.height, 0, b);
+}
+
+// Whether every pixel of the rect is opaque, so a full-opacity blt of it
+// replaces what lies beneath.
+static bool rect_opaque(const Bitmap& s, int sx, int sy, int w, int h) {
+  if (s.deferred)
+    return false;
+  if (s.indexed()) {
+    for (int y = sy; y < sy + h; ++y)
+      for (int x = sx; x < sx + w; ++x)
+        if (s.pal()[s.px()[static_cast<size_t>(y) * s.width + x] * 4u + 3] !=
+            255)
+          return false;
+    return true;
+  }
+  if (pixel_size(s.format) < 4)
+    return true;
+  for (int y = sy; y < sy + h; ++y)
+    for (int x = sx; x < sx + w; ++x)
+      if (s.buffer[(static_cast<size_t>(y) * s.width + x) * 4 + 3] != 255)
+        return false;
+  return true;
+}
+
+// The alpha of source pixel (x, y); a deferred source's is unknown, so it
+// answers `unknown`.
+static int src_alpha(const Bitmap& s, int x, int y, int unknown) {
+  if (s.deferred)
+    return unknown;
+  if (s.indexed())
+    return s.pal()[s.px()[static_cast<size_t>(y) * s.width + x] * 4u + 3];
+  if (pixel_size(s.format) < 4)
+    return 255;
+  return s.buffer[(static_cast<size_t>(y) * s.width + x) * 4 + 3];
+}
+
+// Whether earlier blt `e`, inside full-opacity blt `o`, has no pixel left that
+// `o` does not overwrite: every pixel e changes is opaque in o.
+static bool blt_hidden(const DeferredList& L,
+                       const DeferredOp& e,
+                       const DeferredOp& o) {
+  // A tone view's alphas are its base's: a tone keeps alpha.
+  const Bitmap& es = *L.srcs[e.src].bmp;
+  const Bitmap& os = *L.srcs[o.src].bmp;
+  for (int y = 0; y < e.h; ++y) {
+    for (int x = 0; x < e.w; ++x) {
+      if (src_alpha(es, e.sx + x, e.sy + y, 255) * e.opacity / 255 <= 0)
+        continue;
+      if (src_alpha(os, o.sx + (e.dx - o.dx) + x, o.sy + (e.dy - o.dy) + y,
+                    0) != 255)
+        return false;
+    }
+  }
+  return true;
+}
+
+// Drop the earlier draws inside a new one that it replaces: all of them for a
+// copy, a fill or an opaque blt, and for any other full-opacity blt those
+// whose every changed pixel it overwrites.
+static void deferred_cover(DeferredList& L,
+                           const DeferredOp& o,
+                           bool opaque,
+                           int height) {
+  if (L.bands.empty() || o.kind == kDeferredStretch ||
+      o.kind == kDeferredText || o.kind == kDeferredGrid ||
+      (o.kind == kDeferredBlt && o.opacity < 255))
+    return;
+  for (int b = o.dy / kDeferredBand; b <= (o.dy + o.h - 1) / kDeferredBand;
+       ++b) {
+    for (const uint16_t i : L.bands[b]) {
+      DeferredOp& e = L.ops[i];
+      if (e.kind != kDeferredDead && e.dx >= o.dx && e.dy >= o.dy &&
+          e.dx + e.w <= o.dx + o.w && e.dy + e.h <= o.dy + o.h &&
+          (opaque || (e.kind == kDeferredBlt && blt_hidden(L, e, o)))) {
+        e.kind = kDeferredDead;
+        ++L.dead;
+      }
+    }
+  }
+}
+
+// Rebuild the list without its dropped draws once they are the majority.
+static void deferred_compact(DeferredList& L, int height, bool full = false) {
+  if (full ? L.dead == 0 : (L.dead < 8 || L.dead * 2 < L.ops.size()))
+    return;
+  DeferredOps live;
+  std::vector<int> remap(L.srcs.size(), -1);
+  std::vector<DeferredSrc> srcs;
+  std::vector<std::array<int32_t, 8>> stretches;
+  std::vector<DeferredText> texts;
+  std::vector<uint8_t> masks;
+  uint32_t last_mask = UINT32_MAX;
+  size_t last_n = 0;
+  std::vector<std::shared_ptr<const DeferredGrid>> grids;
+  for (size_t k = 0; k < L.ops.size(); ++k) {
+    DeferredOp e = L.ops[k];
+    if (e.kind == kDeferredDead)
+      continue;
+    if (e.kind == kDeferredStretch) {
+      stretches.push_back(L.stretches[e.sx]);
+      e.sx = static_cast<uint16_t>(stretches.size() - 1);
+    }
+    if (e.kind == kDeferredText) {
+      DeferredText t = L.texts[e.sx];
+      const size_t n = text_mask_bytes(e);
+      t.mask = deferred_text_mask(masks, L.masks.data() + t.mask, n, last_mask,
+                                  last_n);
+      last_mask = t.mask;
+      last_n = n;
+      texts.push_back(t);
+      e.sx = static_cast<uint16_t>(texts.size() - 1);
+    }
+    if (e.kind == kDeferredGrid) {
+      grids.push_back(std::move(L.grids[e.sx]));
+      e.sx = static_cast<uint16_t>(grids.size() - 1);
+    }
+    if (e.kind != kDeferredFill && e.kind != kDeferredText &&
+        e.kind != kDeferredGrid) {
+      if (remap[e.src] < 0) {
+        remap[e.src] = static_cast<int>(srcs.size());
+        srcs.push_back(L.srcs[e.src]);
+      }
+      e.src = static_cast<uint16_t>(remap[e.src]);
+    }
+    live.push_back(e);
+  }
+  L.ops.swap(live);
+  L.srcs.swap(srcs);
+  L.stretches.swap(stretches);
+  L.texts.swap(texts);
+  L.masks.swap(masks);
+  L.last_mask = last_mask;
+  L.last_mask_n = last_n;
+  L.grids.swap(grids);
+  L.dead = 0;
+  L.bands.clear();
+  for (size_t i = 0; i < L.ops.size(); ++i)
+    deferred_index(L, static_cast<uint16_t>(i), height);
+}
+
+// Append a recorded draw; a list that stays full afterwards is materialized,
+// draw included.
+static bool deferred_push(Bitmap& b, DeferredOp o, bool opaque) {
+  DeferredList& L = deferred_edit(b);
+  deferred_cover(L, o, opaque, b.height);
+  L.ops.push_back(o);
+  deferred_index(L, static_cast<uint16_t>(L.ops.size() - 1), b.height);
+  deferred_compact(L, b.height);
+  if (L.ops.size() >= kDeferredMaxOps)
+    deferred_compact(L, b.height, /* full = */ true);
+  if (L.ops.size() >= kDeferredMaxOps) {
+    std::fprintf(stderr,
+                 "[RGSS] deferred %dx%d bitmap reached %zu draws; keeping its "
+                 "pixels until it is next cleared\n",
+                 static_cast<int>(b.width), static_cast<int>(b.height),
+                 L.ops.size());
+    deferred_materialize(b);
+  }
+  return true;
+}
+
+// The source slot for a draw from `s` of the clipped rect (sx, sy, w, h); a
+// copied source moves the rect to its own origin.
+static uint16_t deferred_source(DeferredList& L,
+                                const std::shared_ptr<Bitmap>& s,
+                                mrb_int& sx,
+                                mrb_int& sy,
+                                mrb_int w,
+                                mrb_int h) {
+  const std::shared_ptr<ToneView>* view = s->tone_view();
+  if (s->deferred || s->decoded_from_source || view) {
+    const DeferredSrc want = view ? DeferredSrc{(*view)->base, nullptr, *view}
+                                  : DeferredSrc{s, s->deferred, nullptr};
+    for (size_t i = L.srcs.size(); i-- > 0;)
+      if (L.srcs[i].bmp == want.bmp && L.srcs[i].list == want.list &&
+          L.srcs[i].view == want.view)
+        return static_cast<uint16_t>(i);
+    L.srcs.push_back(want);
+    return static_cast<uint16_t>(L.srcs.size() - 1);
+  }
+  auto part = std::make_shared<Bitmap>(w, h, s->format);
+  if (s->indexed())
+    part->palette.assign(s->pal(), s->pal() + 256 * 4);
+  part->direct_format = s->direct_format;
+  part->counter() += part->palette.size();
+  const unsigned bpp = pixel_size(s->format);
+  for (mrb_int y = 0; y < h; ++y)
+    std::memcpy(part->buffer.data() + static_cast<size_t>(y) * w * bpp,
+                s->px() + (static_cast<size_t>(sy + y) * s->width + sx) * bpp,
+                static_cast<size_t>(w) * bpp);
+  sx = 0;
+  sy = 0;
+  L.srcs.push_back(DeferredSrc{std::move(part), nullptr, nullptr});
+  return static_cast<uint16_t>(L.srcs.size() - 1);
+}
+
+// Record a blt (or, with `copy`, a copy_blt) of src's `rc` at (x, y) into the
+// deferred `dst`. Returns false when the draw has to be made on the pixels
+// instead: a bitmap drawn into itself.
+bool deferred_record(Bitmap& dst,
+                     const std::shared_ptr<Bitmap>& src,
+                     mrb_int x,
+                     mrb_int y,
+                     const Rect& rc,
+                     int opacity,
+                     bool copy) {
+  if (src.get() == &dst)
+    return false;
+  mrb_int sx = rc.x, sy = rc.y, w = rc.width, h = rc.height;
+  if (w <= 0 || h <= 0)
+    return true;
+  clip_blit(dst, *src, x, y, sx, sy, w, h);
+  if (w <= 0 || h <= 0 || (!copy && opacity <= 0))
+    return true;
+  // A deferred source must not draw from another deferred bitmap itself.
+  if (src->deferred) {
+    for (const DeferredSrc& d : src->deferred->srcs)
+      if (d.list) {
+        deferred_materialize(*src);
+        break;
+      }
+  }
+  const bool opaque =
+      copy || (opacity >= 255 && rect_opaque(*src, sx, sy, w, h));
+  DeferredList& L = deferred_edit(dst);
+  const uint16_t slot = deferred_source(L, src, sx, sy, w, h);
+  DeferredOp o{static_cast<int16_t>(x),
+               static_cast<int16_t>(y),
+               static_cast<uint16_t>(sx),
+               static_cast<uint16_t>(sy),
+               static_cast<uint16_t>(w),
+               static_cast<uint16_t>(h),
+               slot,
+               static_cast<uint8_t>(opacity),
+               copy ? kDeferredCopy : kDeferredBlt};
+  return deferred_push(dst, o, opaque);
+}
+
+void fill_pixels(Bitmap& b,
+                 mrb_int x,
+                 mrb_int y,
+                 mrb_int w,
+                 mrb_int h,
+                 const Color& c) {
+  if (!b.deferred && x <= 0 && y <= 0 && x + w >= b.width && y + h >= b.height)
+    deferred_begin(b);
+  if (b.deferred) {
+    // bmp_put's own clip, applied up front.
+    const mrb_int x0 = std::max<mrb_int>(x, 0), y0 = std::max<mrb_int>(y, 0);
+    const mrb_int x1 = std::min<mrb_int>(x + w, b.width);
+    const mrb_int y1 = std::min<mrb_int>(y + h, b.height);
+    if (x0 >= x1 || y0 >= y1)
+      return;
+    // The bytes bmp_put stores.
+    const uint16_t bg = static_cast<uint16_t>(static_cast<uint8_t>(c.red) << 8 |
+                                              static_cast<uint8_t>(c.green));
+    const uint16_t ba = static_cast<uint16_t>(
+        static_cast<uint8_t>(c.blue) << 8 | static_cast<uint8_t>(c.alpha));
+    DeferredOp o{static_cast<int16_t>(x0),
+                 static_cast<int16_t>(y0),
+                 bg,
+                 ba,
+                 static_cast<uint16_t>(x1 - x0),
+                 static_cast<uint16_t>(y1 - y0),
+                 0,
+                 0,
+                 kDeferredFill};
+    deferred_push(b, o, true);
+    return;
+  }
+  fill_put(b, x, y, w, h, c);
+}
+
+// Record a stretch_blt of src's `sr` over `dr` into the deferred `dst`, as
+// deferred_record does a blt.
+bool deferred_stretch(Bitmap& dst,
+                      const std::shared_ptr<Bitmap>& src,
+                      const Rect& dr,
+                      const Rect& sr,
+                      int opacity) {
+  if (src.get() == &dst)
+    return false;
+  const mrb_int x0 = std::max<mrb_int>(dr.x, 0),
+                y0 = std::max<mrb_int>(dr.y, 0);
+  const mrb_int x1 = std::min<mrb_int>(dr.x + dr.width, dst.width);
+  const mrb_int y1 = std::min<mrb_int>(dr.y + dr.height, dst.height);
+  if (opacity <= 0 || x0 >= x1 || y0 >= y1)
+    return true;
+  settle_for_access(*src);
+  std::array<int32_t, 8> r{
+      static_cast<int32_t>(dr.x),     static_cast<int32_t>(dr.y),
+      static_cast<int32_t>(dr.width), static_cast<int32_t>(dr.height),
+      static_cast<int32_t>(sr.x),     static_cast<int32_t>(sr.y),
+      static_cast<int32_t>(sr.width), static_cast<int32_t>(sr.height)};
+  DeferredList& L = deferred_edit(dst);
+  uint16_t slot;
+  if (src->decoded_from_source || src->tone_view()) {
+    mrb_int sx = 0, sy = 0;
+    slot = deferred_source(L, src, sx, sy, 0, 0);
+  } else {
+    // Only the part of `sr` inside the source is ever read.
+    mrb_int ix = std::max<mrb_int>(sr.x, 0), iy = std::max<mrb_int>(sr.y, 0);
+    const mrb_int iw = std::min<mrb_int>(sr.x + sr.width, src->width) - ix;
+    const mrb_int ih = std::min<mrb_int>(sr.y + sr.height, src->height) - iy;
+    if (iw <= 0 || ih <= 0)
+      return true;
+    r[4] -= static_cast<int32_t>(ix);
+    r[5] -= static_cast<int32_t>(iy);
+    slot = deferred_source(L, src, ix, iy, iw, ih);
+  }
+  L.stretches.push_back(r);
+  DeferredOp o{static_cast<int16_t>(x0),
+               static_cast<int16_t>(y0),
+               static_cast<uint16_t>(L.stretches.size() - 1),
+               0,
+               static_cast<uint16_t>(x1 - x0),
+               static_cast<uint16_t>(y1 - y0),
+               slot,
+               static_cast<uint8_t>(opacity),
+               kDeferredStretch};
+  return deferred_push(dst, o, false);
+}
+
+// The chipset a recorded grid reads: a decoded image as it is, anything else
+// as a copy, as deferred_source keeps a blt's source.
+static std::shared_ptr<Bitmap> grid_chipset(const std::shared_ptr<Bitmap>& s) {
+  if (s->decoded_from_source && !s->deferred)
+    return s;
+  settle_for_access(*s);
+  auto c = std::make_shared<Bitmap>(s->width, s->height, s->format);
+  if (s->indexed())
+    c->palette.assign(s->pal(), s->pal() + 256 * 4);
+  c->direct_format = s->direct_format;
+  c->counter() += c->palette.size();
+  std::memcpy(
+      c->buffer.data(), s->px(),
+      static_cast<size_t>(s->width) * s->height * pixel_size(s->format));
+  return c;
+}
+
+// Bitmap#tile_grid(chipset, cells, ox, oy, abf, cf, upper) -- an RPG2000 map
+// layer in one draw. `cells` is a cols x rows x 3 Table of tile ids: cell
+// (x, y) is drawn at (x * 16 - ox, y * 16 - oy) from `chipset`, as
+// Game::ChipsetLayout.quads(id, abf, cf) lays it out, planes 0 then 1 unless
+// `upper`, plane 2 if it is. -32768 draws nothing. A deferred bitmap records
+// it as one draw over a copy of those planes instead of a draw per chip.
+mrb_value bmp_tile_grid(mrb_state* M, V self) {
+  void* src;
+  V cells_v;
+  mrb_int ox, oy, abf, cf;
+  mrb_bool upper;
+  mrb_get_args(M, "doiiiib", &src, &DataType<Bitmap>::data_type, &cells_v, &ox,
+               &oy, &abf, &cf, &upper);
+  Bitmap& dst = bmp_raw(M, self);
+  const std::shared_ptr<Bitmap>& sb = bmp_require_shared(M, src);
+  const Table& t = DataType<Table>::get(M, cells_v);
+  if (t.zsize != 3)
+    mrb_raise(M,
+              mrb_class_get_under_id(M, mrb_module_get_id(M, MRB_SYM(RGSS)),
+                                     MRB_SYM(RGSSError)),
+              "tile_grid: cells must be a Table of 3 planes");
+  auto g = std::make_shared<DeferredGrid>();
+  g->cols = t.xsize;
+  g->rows = t.ysize;
+  g->ox = static_cast<int>(ox);
+  g->oy = static_cast<int>(oy);
+  g->abf = static_cast<int>(abf);
+  g->cf = static_cast<int>(cf);
+  g->planes = upper ? 1 : 2;
+  const size_t n = static_cast<size_t>(t.xsize) * t.ysize;
+  const auto first = t.data.begin() + (upper ? 2 * n : 0);
+  g->ids.assign(first, first + g->planes * n);
+  dst.dirty = true;
+  const mrb_int x0 = std::max<mrb_int>(-ox, 0), y0 = std::max<mrb_int>(-oy, 0);
+  const mrb_int x1 = std::min<mrb_int>(g->cols * kChip - ox, dst.width);
+  const mrb_int y1 = std::min<mrb_int>(g->rows * kChip - oy, dst.height);
+  if (x0 >= x1 || y0 >= y1 ||
+      std::all_of(g->ids.begin(), g->ids.end(),
+                  [](int16_t id) { return id == kTileNone; }))
+    return self;
+  if (dst.deferred && sb.get() != &dst) {
+    g->chipset = grid_chipset(sb);
+    DeferredList& L = deferred_edit(dst);
+    L.grids.push_back(std::move(g));
+    DeferredOp o{static_cast<int16_t>(x0),
+                 static_cast<int16_t>(y0),
+                 static_cast<uint16_t>(L.grids.size() - 1),
+                 0,
+                 static_cast<uint16_t>(x1 - x0),
+                 static_cast<uint16_t>(y1 - y0),
+                 0,
+                 255,
+                 kDeferredGrid};
+    deferred_push(dst, o, false);
+    return self;
+  }
+  Bitmap& d = bmp_self(M, self);
+  settle_for_access(*sb);
+  g->chipset = sb;
+  grid_rows(d, 0, *g, static_cast<int>(y0), static_cast<int>(y1));
+  return self;
+}
+
+// Bitmap#_defer(on = true): drop the pixels and record later draws (see
+// DEFERRED_BITMAP); _defer(false) turns a deferred bitmap back into the pixels
+// it shows.
+mrb_value bmp_defer(mrb_state* M, V self) {
+  mrb_bool on = true;
+  mrb_get_args(M, "|b", &on);
+  Bitmap& b = bmp_raw(M, self);
+  b.wants_defer = on;
+  if (!on) {
+    settle_for_access(b);
+    return self;
+  }
+  if (!deferred_begin(b) && !b.lazy) {
+    promote_to_direct(b, /* keep = */ false);
+    std::fill(b.buffer.begin(), b.buffer.end(), 0);
+  }
+  b.dirty = true;
+  return self;
 }
 
 // Copy src_rect from `src` into dest_rect of self, scaling with nearest
@@ -2549,26 +4198,21 @@ mrb_value bmp_stretch_blt(mrb_state* M, V self) {
                               mrb_int_value(M, opacity), mrb_get_argc(M) == 4);
 }
 
-mrb_value bmp_stretch_blt_body(mrb_state* M,
-                               mrb_value self,
-                               mrb_value drect_v,
-                               void* src,
-                               mrb_value srect_v,
-                               mrb_value opacity_value,
-                               mrb_bool opacity_given) {
-  mrb_int opacity = opacity_given ? mrb_as_int(M, opacity_value) : 255;
-  Bitmap& dst = bmp_self(M, self);
-  Bitmap& sb = bmp_require(M, src);
-  Rect& dr = DataType<Rect>::get(M, drect_v);
-  Rect& sr = DataType<Rect>::get(M, srect_v);
-  if (opacity < 0)
-    opacity = 0;
-  if (opacity > 255)
-    opacity = 255;
-  if (dr.width <= 0 || dr.height <= 0 || sr.width <= 0 || sr.height <= 0)
-    return self;
+// #stretch_blt's pixel work for the rows of `dr` that land on rows
+// [y_off, y_off + dst.height) of a bitmap `dst_h` rows tall: the whole of
+// `dst` when y_off is 0 and dst_h is its height.
+static void stretch_pixels(Bitmap& dst,
+                           mrb_int dst_h,
+                           mrb_int y_off,
+                           const Bitmap& sb,
+                           const Rect& dr,
+                           const Rect& sr,
+                           int opacity) {
   for (mrb_int j = 0; j < dr.height; ++j) {
-    const mrb_int dy = dr.y + j;
+    const mrb_int dy_full = dr.y + j;
+    if (dy_full < 0 || dy_full >= dst_h)
+      continue;
+    const mrb_int dy = dy_full - y_off;
     if (dy < 0 || dy >= dst.height)
       continue;
     const mrb_int sy = sr.y + j * sr.height / dr.height;
@@ -2593,8 +4237,54 @@ mrb_value bmp_stretch_blt_body(mrb_state* M,
       blend_over(dst, dx, dy, r, g, bl, alpha, dr2, dg, db, da);
     }
   }
+}
+
+bool deferred_stretch(Bitmap& dst,
+                      const std::shared_ptr<Bitmap>& src,
+                      const Rect& dr,
+                      const Rect& sr,
+                      int opacity);
+
+// A non-null `dr_fields` / `sr_fields` stands in for that Rect argument
+// (STACK_RECT, bitmap_stretch_blt_rects_direct).
+static mrb_value stretch_blt_rects(mrb_state* M,
+                                   mrb_value self,
+                                   mrb_value drect_v,
+                                   const Rect* dr_fields,
+                                   void* src,
+                                   mrb_value srect_v,
+                                   const Rect* sr_fields,
+                                   mrb_value opacity_value,
+                                   mrb_bool opacity_given) {
+  mrb_int opacity = opacity_given ? mrb_as_int(M, opacity_value) : 255;
+  Bitmap& dst = bmp_raw(M, self);
+  const Rect& dr = dr_fields ? *dr_fields : DataType<Rect>::get(M, drect_v);
+  const Rect& sr = sr_fields ? *sr_fields : DataType<Rect>::get(M, srect_v);
+  if (opacity < 0)
+    opacity = 0;
+  if (opacity > 255)
+    opacity = 255;
+  if (dr.width <= 0 || dr.height <= 0 || sr.width <= 0 || sr.height <= 0)
+    return self;
+  if (!dst.deferred || !deferred_stretch(dst, bmp_require_shared(M, src), dr,
+                                         sr, static_cast<int>(opacity))) {
+    Bitmap& d = bmp_self(M, self);
+    stretch_pixels(d, d.height, 0, bmp_require(M, src), dr, sr,
+                   static_cast<int>(opacity));
+  }
   dst.dirty = true;
   return self;
+}
+
+mrb_value bmp_stretch_blt_body(mrb_state* M,
+                               mrb_value self,
+                               mrb_value drect_v,
+                               void* src,
+                               mrb_value srect_v,
+                               mrb_value opacity_value,
+                               mrb_bool opacity_given) {
+  return stretch_blt_rects(M, self, drect_v, nullptr, src, srect_v, nullptr,
+                           opacity_value, opacity_given);
 }
 
 // RGSS-adjacent Bitmap#mosaic_blt(src, block_size): copy `src` into this
@@ -2630,8 +4320,8 @@ mrb_value bmp_mosaic_blt(mrb_state* M, V self) {
   Bitmap& src = DataType<Bitmap>::get(M, src_v);
 
   if (src.width != dst.width || src.height != dst.height) {
-    RClass* mod = mrb_module_get(M, "RGSS");
-    RClass* err = mrb_class_get_under(M, mod, "RGSSError");
+    RClass* mod = mrb_module_get_id(M, MRB_SYM(RGSS));
+    RClass* err = mrb_class_get_under_id(M, mod, MRB_SYM(RGSSError));
     mrb_raisef(M, err, "mosaic_blt: size mismatch (self %dx%d, src %dx%d)",
                dst.width, dst.height, src.width, src.height);
   }
@@ -2678,8 +4368,8 @@ mrb_value bmp_wave_blt(mrb_state* M, V self) {
   Bitmap& src = DataType<Bitmap>::get(M, src_v);
 
   if (src.width != dst.width || src.height != dst.height) {
-    RClass* mod = mrb_module_get(M, "RGSS");
-    RClass* err = mrb_class_get_under(M, mod, "RGSSError");
+    RClass* mod = mrb_module_get_id(M, MRB_SYM(RGSS));
+    RClass* err = mrb_class_get_under_id(M, mod, MRB_SYM(RGSSError));
     mrb_raisef(M, err, "wave_blt: size mismatch (self %dx%d, src %dx%d)",
                dst.width, dst.height, src.width, src.height);
   }
@@ -2968,8 +4658,8 @@ std::string find_font_path(mrb_state* M, const std::string& name) {
 // font, whose metrics match RPG_RT's MS Gothic and which the render-parity
 // comparisons are checked against. RPG2000 therefore leaves this nil.
 std::string font_default_path(mrb_state* M) {
-  const V rgss_mod = mrb_obj_value(mrb_module_get(M, "RGSS"));
-  const mrb_sym font_sym = mrb_intern_lit(M, "Font");
+  const V rgss_mod = mrb_obj_value(mrb_module_get_id(M, MRB_SYM(RGSS)));
+  const mrb_sym font_sym = MRB_SYM(Font);
   // Font is defined in this gem's mrblib, which is always loaded alongside the
   // native half -- but text must draw, not raise, for an embedder that loaded
   // only the C side.
@@ -2977,7 +4667,7 @@ std::string font_default_path(mrb_state* M) {
     return std::string();
   const V font = mrb_const_get(M, rgss_mod, font_sym);
   // Font.default_path is a class-level attr_accessor (mrblib/lib.rb).
-  V v = mrb_iv_get(M, font, mrb_intern_lit(M, "@default_path"));
+  V v = mrb_iv_get(M, font, MRB_IVSYM(default_path));
   if (!mrb_string_p(v))
     return std::string();
   return std::string(RSTRING_PTR(v), RSTRING_LEN(v));
@@ -3036,12 +4726,12 @@ FontAttr read_font(mrb_state* M, V self) {
 #if !defined(WIO_TERMINAL)
   std::string name;
 #endif
-  const V fv = mrb_iv_get(M, self, mrb_intern_lit(M, "@font"));
+  const V fv = mrb_iv_get(M, self, MRB_IVSYM(font));
   if (!mrb_nil_p(fv)) {
     // Font's attributes are read from their ivars (attr_accessor-backed): an
     // override of a reader is not consulted.
 #if !defined(WIO_TERMINAL)
-    V nv = mrb_iv_get(M, fv, mrb_intern_lit(M, "@name"));
+    V nv = mrb_iv_get(M, fv, MRB_IVSYM(name));
     if (mrb_string_p(nv)) {
       name.assign(RSTRING_PTR(nv), RSTRING_LEN(nv));
     } else if (mrb_array_p(nv) && ary_size(nv) > 0 &&
@@ -3051,22 +4741,22 @@ FontAttr read_font(mrb_state* M, V self) {
       name.assign(RSTRING_PTR(n0), RSTRING_LEN(n0));
     }
 #endif
-    V sv = mrb_iv_get(M, fv, mrb_intern_lit(M, "@size"));
+    V sv = mrb_iv_get(M, fv, MRB_IVSYM(size));
     if (mrb_fixnum_p(sv))
       fa.size = static_cast<double>(mrb_fixnum(sv));
     else if (rgss::num_p(sv))
       fa.size = rgss::num_arg(M, sv);
-    V bv = mrb_iv_get(M, fv, mrb_intern_lit(M, "@bold"));
+    V bv = mrb_iv_get(M, fv, MRB_IVSYM(bold));
     fa.bold = mrb_bool(bv);
-    V iv = mrb_iv_get(M, fv, mrb_intern_lit(M, "@italic"));
+    V iv = mrb_iv_get(M, fv, MRB_IVSYM(italic));
     fa.italic = mrb_bool(iv);
-    V ov = mrb_iv_get(M, fv, mrb_intern_lit(M, "@outline"));
+    V ov = mrb_iv_get(M, fv, MRB_IVSYM(outline));
     fa.outline = mrb_bool(ov);
-    V shv = mrb_iv_get(M, fv, mrb_intern_lit(M, "@shadow"));
+    V shv = mrb_iv_get(M, fv, MRB_IVSYM(shadow));
     fa.shadow = mrb_bool(shv);
-    V cv = mrb_iv_get(M, fv, mrb_intern_lit(M, "@color"));
+    V cv = mrb_iv_get(M, fv, MRB_IVSYM(color));
     color_rgba(M, cv, fa.color);
-    V ocv = mrb_iv_get(M, fv, mrb_intern_lit(M, "@out_color"));
+    V ocv = mrb_iv_get(M, fv, MRB_IVSYM(out_color));
     color_rgba(M, ocv, fa.out_color);
   }
 #if defined(WIO_TERMINAL)
@@ -3414,6 +5104,158 @@ mrb_int shinonome_text_top(mrb_int y, mrb_int h) {
   return y + (h - static_cast<mrb_int>(shinonome::HEIGHT)) / 2;
 }
 
+// Every pixel the shinonome glyphs of `sv` set when laid out from (x, y), as
+// put(px, py).
+template <class Put>
+void shinonome_pixels(std::string_view sv, mrb_int x, mrb_int y, Put&& put) {
+  auto draw = [&x, y, &put](const auto& c) {
+    for (unsigned i = 0; i < c.HEIGHT; ++i) {
+      for (unsigned j = 0; j < c.WIDTH; ++j) {
+        const unsigned idx = i * c.WIDTH + j;
+        if (c.data[idx / 32] & (1 << (idx % 32)))
+          put(x + j, y + i);
+      }
+    }
+    x += c.WIDTH;
+  };
+  for (const char32_t c : sv | una::views::utf8) {
+    auto f = find_gothic_char(c);
+    if (f) {
+      draw(*f);
+      continue;
+    }
+    auto hh = find_char(c, shinonome::LATIN1, shinonome::LATIN1_LEN);
+    if (hh) {
+      draw(*hh);
+      continue;
+    }
+    hh = find_char(c, shinonome::HANKAKU, shinonome::HANKAKU_LEN);
+    if (hh) {
+      draw(*hh);
+      continue;
+    }
+  }
+}
+
+// A text run's mask while it is laid out: on the stack up to a 320-pixel-wide
+// cell row, which is every run a 320x240 screen can show.
+struct TextMask {
+  std::array<uint8_t, 480> local;
+  std::vector<uint8_t> big;
+  uint8_t* data = nullptr;
+  size_t size = 0;
+  void assign(size_t n) {
+    size = n;
+    if (n <= local.size()) {
+      data = local.data();
+    } else {
+      big.assign(n, 0);
+      data = big.data();
+    }
+    std::memset(data, 0, n);
+  }
+};
+
+// The text run `sv`, `tw` pixels wide with its glyph cell's top-left at
+// (x, y), as an op over its part inside `b` and the glyph pixels there; false
+// when none of it is inside.
+static bool text_layout(const Bitmap& b,
+                        std::string_view sv,
+                        mrb_int x,
+                        mrb_int y,
+                        int tw,
+                        DeferredOp& o,
+                        TextMask& mask) {
+  const mrb_int x0 = std::max<mrb_int>(x, 0), y0 = std::max<mrb_int>(y, 0);
+  const mrb_int x1 = std::min<mrb_int>(x + tw, b.width);
+  const mrb_int y1 =
+      std::min<mrb_int>(y + static_cast<mrb_int>(shinonome::HEIGHT), b.height);
+  if (x0 >= x1 || y0 >= y1)
+    return false;
+  o = DeferredOp{static_cast<int16_t>(x0),
+                 static_cast<int16_t>(y0),
+                 0,
+                 0,
+                 static_cast<uint16_t>(x1 - x0),
+                 static_cast<uint16_t>(y1 - y0),
+                 0,
+                 255,
+                 kDeferredText};
+  const size_t stride = (o.w + 7) / 8;
+  mask.assign(stride * o.h);
+  shinonome_pixels(sv, x, y, [&](mrb_int px, mrb_int py) {
+    if (px < x0 || py < y0 || px >= x1 || py >= y1)
+      return;
+    const size_t i = static_cast<size_t>(px - x0);
+    mask.data[static_cast<size_t>(py - y0) * stride + i / 8] |=
+        static_cast<uint8_t>(1u << (i % 8));
+  });
+  return true;
+}
+
+// Store a text run's rows [a, e) of the bitmap into `win`, which holds its
+// rows from y0.
+static void text_stamp(Bitmap& win,
+                       int y0,
+                       const DeferredOp& o,
+                       const uint8_t* mask,
+                       const uint8_t* rows,
+                       int top,
+                       int a,
+                       int e) {
+  const unsigned bpp = pixel_size(win.format);
+  const size_t stride = (o.w + 7) / 8;
+  for (int py = a; py < e; ++py) {
+    const uint8_t* m = mask + static_cast<size_t>(py - o.dy) * stride;
+    const uint8_t* c = rows + static_cast<size_t>(py - top) * 4;
+    uint8_t* d = win.buffer.data() +
+                 (static_cast<size_t>(py - y0) * win.width + o.dx) * bpp;
+    for (int i = 0; i < o.w; ++i)
+      if (m[i / 8] & (1u << (i % 8)))
+        std::memcpy(d + static_cast<size_t>(i) * bpp, c, bpp);
+  }
+}
+
+// Draw (or, into a deferred `b`, record) the text run `sv`, `tw` pixels wide,
+// its glyph cell's top-left at (x, y), each cell row i storing rows[i * 4..].
+static void text_draw(Bitmap& b,
+                      std::string_view sv,
+                      mrb_int x,
+                      mrb_int y,
+                      int tw,
+                      const TextRows& rows) {
+  DeferredOp o;
+  TextMask mask;
+  if (!text_layout(b, sv, x, y, tw, o, mask))
+    return;
+  if (!b.deferred)
+    promote_to_direct(b);
+  if (!b.deferred) {
+    text_stamp(b, 0, o, mask.data, rows.data(), static_cast<int>(y), o.dy,
+               o.dy + o.h);
+    return;
+  }
+  DeferredList& L = deferred_edit(b);
+  DeferredText t{0, 0, static_cast<int16_t>(y)};
+  t.mask = deferred_text_mask(L.masks, mask.data, mask.size, L.last_mask,
+                              L.last_mask_n);
+  L.last_mask = t.mask;
+  L.last_mask_n = mask.size;
+  // A list draws in few colours: the last few cell rows are searched first.
+  size_t r = L.text_rows.size();
+  for (size_t k = r; k > 0 && r - k < 16; --k)
+    if (L.text_rows[k - 1] == rows) {
+      r = k - 1;
+      break;
+    }
+  if (r == L.text_rows.size())
+    L.text_rows.push_back(rows);
+  t.rows = static_cast<uint16_t>(r);
+  L.texts.push_back(t);
+  o.sx = static_cast<uint16_t>(L.texts.size() - 1);
+  deferred_push(b, o, false);
+}
+
 mrb_value bmp_draw_text_body(mrb_state* M,
                              mrb_value self,
                              mrb_int x,
@@ -3469,7 +5311,8 @@ mrb_value bmp_draw_text_body(mrb_state* M,
                              mrb_int h,
                              mrb_value text_obj,
                              mrb_int align) {
-  auto& bmp = bmp_self(M, self);
+  // Not materialized: a deferred bitmap records the run (see text_draw).
+  Bitmap& bmp = bmp_raw(M, self);
   if (!mrb_string_p(text_obj)) {
     text_obj = mrb_obj_as_string(M, text_obj);
   }
@@ -3481,6 +5324,8 @@ mrb_value bmp_draw_text_body(mrb_state* M,
   const FontAttr fa = read_font(M, self);
 #if !defined(WIO_TERMINAL)
   if (fa.ttf && fa.ttf->ok) {
+    settle_for_access(bmp);
+    promote_to_direct(bmp);
     draw_text_ttf(bmp, fa, *fa.ttf, sv, x, y, w, h, static_cast<int>(align));
     return self;
   }
@@ -3500,40 +5345,10 @@ mrb_value bmp_draw_text_body(mrb_state* M,
     x += w - tw;
   y = shinonome_text_top(y, h);
 
-  const unsigned col_len = lv_color_format_get_size(bmp.format);
-  auto draw = [&x, y, &bmp, &col, col_len](const auto& c) {
-    for (unsigned i = 0; i < c.HEIGHT; ++i) {
-      for (unsigned j = 0; j < c.WIDTH; ++j) {
-        const unsigned idx = i * c.WIDTH + j;
-        const mrb_int px = x + j;
-        const mrb_int py = y + i;
-        if (px < 0 || py < 0 || px >= bmp.width || py >= bmp.height)
-          continue;
-        if (c.data[idx / 32] & (1 << (idx % 32)))
-          std::memcpy(bmp.buffer.data() + (py * bmp.width + px) * col_len, col,
-                      col_len);
-      }
-    }
-    x += c.WIDTH;
-  };
-
-  for (const char32_t c : sv | una::views::utf8) {
-    auto f = find_gothic_char(c);
-    if (f) {
-      draw(*f);
-      continue;
-    }
-    auto hh = find_char(c, shinonome::LATIN1, shinonome::LATIN1_LEN);
-    if (hh) {
-      draw(*hh);
-      continue;
-    }
-    hh = find_char(c, shinonome::HANKAKU, shinonome::HANKAKU_LEN);
-    if (hh) {
-      draw(*hh);
-      continue;
-    }
-  }
+  std::array<uint8_t, shinonome::HEIGHT * 4> rows;
+  for (unsigned i = 0; i < shinonome::HEIGHT; ++i)
+    std::memcpy(rows.data() + i * 4, col, 4);
+  text_draw(bmp, sv, x, y, tw, rows);
 
   bmp.dirty = true;
   return self;
@@ -3547,7 +5362,8 @@ mrb_value bmp_draw_text_body(mrb_state* M,
 // font (what RPG2000 games use), sampling the swatch by vertical position for a
 // top-to-bottom gradient.
 mrb_value bmp_blend_text(mrb_state* M, mrb_value self) {
-  auto& bmp = bmp_self(M, self);
+  // Not materialized: a deferred bitmap records the run (see text_draw).
+  auto& bmp = bmp_raw(M, self);
 
   mrb_int x, y, w, h, len, sx, sy, sw, sh;
   mrb_int align = 0;
@@ -3561,6 +5377,7 @@ mrb_value bmp_blend_text(mrb_state* M, mrb_value self) {
   [[maybe_unused]] const FontAttr fa = read_font(M, self);
 #if !defined(WIO_TERMINAL)
   if (fa.ttf && fa.ttf->ok) {
+    settle_for_access(bmp);
     draw_text_tex_ttf(bmp, fa, *fa.ttf, sv, x, y, w, h, static_cast<int>(align),
                       src_bmp, static_cast<int>(sx), static_cast<int>(sy),
                       static_cast<int>(sw), static_cast<int>(sh));
@@ -3577,51 +5394,28 @@ mrb_value bmp_blend_text(mrb_state* M, mrb_value self) {
     x += w - tw;
   y = shinonome_text_top(y, h);
 
+  // Each glyph row's colour: the swatch row its height maps to, so a shaded
+  // swatch gradients down the text; a flat swatch reads as a single colour.
   const int scol = static_cast<int>(sx + sw / 2);
-  auto draw = [&x, y, &bmp, &src_bmp, scol, sy, sh](const auto& c) {
-    for (unsigned i = 0; i < c.HEIGHT; ++i) {
-      // Sample the swatch row for this glyph row so a shaded swatch gradients
-      // down the text; a flat swatch reads as a single colour.
-      int srow = static_cast<int>(sy);
-      if (sh > 1 && c.HEIGHT > 1)
-        srow = static_cast<int>(sy) +
-               std::clamp(static_cast<int>(::lround(static_cast<double>(i) *
-                                                    (sh - 1) / (c.HEIGHT - 1))),
-                          0, static_cast<int>(sh) - 1);
-      int sr = 255, sg = 255, sb = 255, sa = 255;
-      if (scol >= 0 && srow >= 0 && scol < src_bmp.width &&
-          srow < src_bmp.height)
-        bmp_read(src_bmp, scol, srow, sr, sg, sb, sa);
-      for (unsigned j = 0; j < c.WIDTH; ++j) {
-        const unsigned idx = i * c.WIDTH + j;
-        const mrb_int px = x + j;
-        const mrb_int py = y + i;
-        if (px < 0 || py < 0 || px >= bmp.width || py >= bmp.height)
-          continue;
-        if (c.data[idx / 32] & (1 << (idx % 32)))
-          bmp_put(bmp, px, py, sr, sg, sb, sa);
-      }
-    }
-    x += c.WIDTH;
-  };
-
-  for (const char32_t c : sv | una::views::utf8) {
-    auto f = find_gothic_char(c);
-    if (f) {
-      draw(*f);
-      continue;
-    }
-    auto hh = find_char(c, shinonome::LATIN1, shinonome::LATIN1_LEN);
-    if (hh) {
-      draw(*hh);
-      continue;
-    }
-    hh = find_char(c, shinonome::HANKAKU, shinonome::HANKAKU_LEN);
-    if (hh) {
-      draw(*hh);
-      continue;
-    }
+  constexpr unsigned kCell = shinonome::HEIGHT;
+  std::array<uint8_t, kCell * 4> rows;
+  for (unsigned i = 0; i < kCell; ++i) {
+    int srow = static_cast<int>(sy);
+    if (sh > 1 && kCell > 1)
+      srow = static_cast<int>(sy) +
+             std::clamp(static_cast<int>(::lround(static_cast<double>(i) *
+                                                  (sh - 1) / (kCell - 1))),
+                        0, static_cast<int>(sh) - 1);
+    int sr = 255, sg = 255, sb = 255, sa = 255;
+    if (scol >= 0 && srow >= 0 && scol < src_bmp.width && srow < src_bmp.height)
+      bmp_read(src_bmp, scol, srow, sr, sg, sb, sa);
+    // bmp_put's byte order.
+    rows[i * 4] = static_cast<uint8_t>(sb);
+    rows[i * 4 + 1] = static_cast<uint8_t>(sg);
+    rows[i * 4 + 2] = static_cast<uint8_t>(sr);
+    rows[i * 4 + 3] = static_cast<uint8_t>(sa);
   }
+  text_draw(bmp, sv, x, y, tw, rows);
 
   bmp.dirty = true;
   return self;
@@ -3654,8 +5448,10 @@ mrb_value bmp_text_size_body(mrb_state* M,
       mrb_fixnum_value(height),
   };
 
-  return mrb_obj_new(
-      M, mrb_class_get_under(M, mrb_module_get(M, "RGSS"), "Rect"), 4, args);
+  return mrb_obj_new(M,
+                     mrb_class_get_under_id(
+                         M, mrb_module_get_id(M, MRB_SYM(RGSS)), MRB_SYM(Rect)),
+                     4, args);
 }
 
 mrb_value bmp_text_size_native_body(mrb_state* M,
@@ -3672,17 +5468,59 @@ mrb_value bmp_text_size(mrb_state* M, mrb_value self) {
   return bmp_text_size_native_body(M, self, s, len);
 }
 
-// RGSS #disposed?: whether #dispose has already run. The data pointer is
-// cleared exactly when it does (see obj_dispose), so a null pointer *is* the
+// DISPLAY_IVARS: the RData payload of a display object (Sprite, Viewport,
+// Plane, Tilemap and its strips, Window): its backend node, then a slot for
+// each ivar its mrb_data_type names. mrb_iv_get/mrb_iv_set find those in the
+// payload by name (rdata_ivar_find, 3rd/mruby/src/variable.c), so an object
+// that sets no other ivar keeps no iv_tbl. A slot costs every object and a
+// table only the objects that set an ivar without one, so the slots are the
+// ivars nearly every object sets. #dispose clears `node` only: the ivars
+// outlive it, as before.
+struct DisplayHead {
+  gfx::Node* node;
+  // mrb_iv_copy (#dup, #clone) copies the payload byte for byte, node and all;
+  // a copy is not its own `self`, so it owns no node.
+  const DisplayHead* self;
+};
+
+template <size_t N>
+struct DisplayObj {
+  DisplayHead head;
+  mrb_value iv[N];
+};
+
+void free_display(mrb_state* M, void* p);
+
+bool display_p(mrb_value v) {
+  return DATA_TYPE(v) && DATA_TYPE(v)->dfree == free_display;
+}
+
+// The node of a display object; null once it is disposed.
+gfx::Node* display_node(mrb_value v) {
+  const DisplayHead* h = static_cast<const DisplayHead*>(DATA_PTR(v));
+  return h && h->self == h ? h->node : nullptr;
+}
+
+// RGSS #disposed?: whether #dispose has already run. It clears the data pointer
+// (a display object's node, see DISPLAY_IVARS), so a null one *is* the
 // disposed state -- this used to answer the other way round, reporting every
 // live object as disposed and every disposed one as live. The stock scripts
 // guard cleanup and redraws with it (`unless bitmap.disposed?`), so inverted it
 // meant skipping work on a live object and touching a freed one.
 mrb_value obj_disposed(mrb_state* M, mrb_value self) {
+  if (display_p(self))
+    return mrb_bool_value(!display_node(self));
   return mrb_bool_value(DATA_PTR(self) == nullptr);
 }
 
 mrb_value obj_dispose(mrb_state* M, mrb_value self) {
+  if (display_p(self)) {
+    if (gfx::Node* n = display_node(self)) {
+      gfx::node_delete(n);
+      static_cast<DisplayHead*>(DATA_PTR(self))->node = nullptr;
+    }
+    return mrb_nil_value();
+  }
   if (!DATA_PTR(self))
     return mrb_nil_value();
 
@@ -3692,22 +5530,22 @@ mrb_value obj_dispose(mrb_state* M, mrb_value self) {
 }
 
 // Array of z-ordered display objects (Sprites and Viewports). Stacking is
-// resolved per LVGL parent: sprites sharing a parent (the screen, or a
+// resolved per display parent: sprites sharing a parent (the screen, or a
 // Viewport's content layer) are ordered among themselves by their `z`.
 // Populated by register_zobj.
 mrb_value zorder_objs(mrb_state* M) {
-  const mrb_value mod = mrb_obj_value(mrb_module_get(M, "RGSS"));
-  const mrb_value ret = mrb_const_get(M, mod, mrb_intern_lit(M, "_zobjs"));
+  const mrb_value mod = mrb_obj_value(mrb_module_get_id(M, MRB_SYM(RGSS)));
+  const mrb_value ret = mrb_const_get(M, mod, MRB_SYM(_zobjs));
   mrb_assert(mrb_array_p(ret));
   return ret;
 }
 
-// Flag the module so the next Graphics.update reshuffles LVGL sibling order to
+// Flag the module so the next Graphics.update reshuffles sibling order to
 // match the objects' `z` values. Reordering every frame would be wasteful, so
 // callers only mark it dirty when a `z` (or the root set) actually changes.
 void update_z(mrb_state* M) {
-  const mrb_value mod = mrb_obj_value(mrb_module_get(M, "RGSS"));
-  mrb_iv_set(M, mod, mrb_intern_lit(M, "_z_updated"), mrb_true_value());
+  const mrb_value mod = mrb_obj_value(mrb_module_get_id(M, MRB_SYM(RGSS)));
+  mrb_iv_set(M, mod, MRB_SYM(_z_updated), mrb_true_value());
 }
 
 // Drain every backend's buffered key transitions into RGSS::Input. Called from
@@ -3763,7 +5601,7 @@ uint32_t g_period_acc = 0;
 bool g_paced = false;
 
 // --render_fps (src/main.cxx): duty-cycle accumulator deciding which of every
-// 60 Graphics.update calls actually reach the LVGL redraw below (same
+// 60 Graphics.update calls actually reach the redraw below (same
 // Bresenham-style technique as g_period_acc above, just spreading renders
 // instead of milliseconds evenly across the 60 calls-per-second baseline).
 uint32_t g_render_acc = 0;
@@ -3787,18 +5625,18 @@ mrb_value gfx_frame_reset(mrb_state* M, mrb_value self) {
 }
 #endif  // !defined(WIO_TERMINAL)
 
-// Whether *this* Graphics.update call should reach the LVGL redraw, per
+// Whether *this* Graphics.update call should reach the redraw, per
 // --render_fps (src/main.cxx). Game logic runs every call regardless -- this
-// only gates the z-reorder/bitmap-invalidate/LVGL draw work below, so a lower
+// only gates the z-reorder/bitmap-invalidate/draw work below, so a lower
 // setting redraws the screen less often without changing how fast the game
 // itself runs. Undefined (e.g. the per-gem `rake test` binary, which never
 // runs main.cxx) means "render every frame", same fallback as NO_RENDER_WAIT.
 bool render_due(mrb_state* M) {
   int32_t render_fps = 60;
   if (mrb_const_defined(M, mrb_obj_value(M->object_class),
-                        mrb_intern_lit(M, "RENDER_FPS"))) {
-    const mrb_value v = mrb_const_get(M, mrb_obj_value(M->object_class),
-                                      mrb_intern_lit(M, "RENDER_FPS"));
+                        MRB_SYM(RENDER_FPS))) {
+    const mrb_value v =
+        mrb_const_get(M, mrb_obj_value(M->object_class), MRB_SYM(RENDER_FPS));
     mrb_assert(mrb_fixnum_p(v));
     render_fps = static_cast<int32_t>(mrb_fixnum(v));
   }
@@ -3814,23 +5652,23 @@ bool render_due(mrb_state* M) {
 }
 
 mrb_value gfx_update(mrb_state* M, mrb_value self) {
-  const mrb_value rgss_mod = mrb_obj_value(mrb_module_get(M, "RGSS"));
+  const mrb_value rgss_mod = mrb_obj_value(mrb_module_get_id(M, MRB_SYM(RGSS)));
 
   rgss_audio_frame();
 
   if (mrb_const_defined(M, mrb_obj_value(M->object_class),
-                        mrb_intern_lit(M, "TIMEOUT_MS"))) {
-    const mrb_value timeout_ms = mrb_const_get(
-        M, mrb_obj_value(M->object_class), mrb_intern_lit(M, "TIMEOUT_MS"));
+                        MRB_SYM(TIMEOUT_MS))) {
+    const mrb_value timeout_ms =
+        mrb_const_get(M, mrb_obj_value(M->object_class), MRB_SYM(TIMEOUT_MS));
     mrb_assert(mrb_fixnum_p(timeout_ms));
-    const mrb_value start =
-        mrb_const_get(M, rgss_mod, mrb_intern_lit(M, "_game_start"));
+    const mrb_value start = mrb_const_get(M, rgss_mod, MRB_SYM(_game_start));
     mrb_assert(mrb_fixnum_p(start));
 
     if (mrb_fixnum(timeout_ms) > 0 &&
-        (lv_tick_get() - mrb_fixnum(start)) > mrb_fixnum(timeout_ms)) {
+        (gfx::tick_ms() - mrb_fixnum(start)) > mrb_fixnum(timeout_ms)) {
       mrb_raisef(M,
-                 mrb_class_get_under(M, mrb_module_get(M, "RGSS"), "Timeout"),
+                 mrb_class_get_under_id(M, mrb_module_get_id(M, MRB_SYM(RGSS)),
+                                        MRB_SYM(Timeout)),
                  "Timeout");
     }
   }
@@ -3840,49 +5678,48 @@ mrb_value gfx_update(mrb_state* M, mrb_value self) {
   // up everything that changed while it waited -- no dropped update, just a
   // deferred repaint.
   if (render_due(M)) {
-    // Reapply z ordering when something changed since the last frame. LVGL
-    // draws siblings in child order, so within each LVGL parent we sort that
-    // parent's z-managed objects by `z` and move them to the foreground from
-    // lowest to highest, leaving the greatest `z` on top. Grouping by parent
-    // means sprites that live inside a Viewport are ordered among
+    // Reapply z ordering when something changed since the last frame. The
+    // compositor draws siblings in child order, so within each parent we sort
+    // that parent's z-managed objects by `z` and move them to the foreground
+    // from lowest to highest, leaving the greatest `z` on top. Grouping by
+    // parent means sprites that live inside a Viewport are ordered among
     // themselves, while the Viewport (and top-level sprites) are ordered
-    // against each other on the screen. Disposed objects (null DATA_PTR) are
+    // against each other on the screen. Disposed objects (no node) are
     // dropped from the set here so it does not grow unbounded.
-    if (mrb_bool(mrb_iv_get(M, rgss_mod, mrb_intern_lit(M, "_z_updated")))) {
+    if (mrb_bool(mrb_iv_get(M, rgss_mod, MRB_SYM(_z_updated)))) {
       ProfilerScope _zscope("gfx.zorder");
       const mrb_value objs = zorder_objs(M);
       const mrb_value live = mrb_ary_new(M);
-      std::map<lv_obj_t*, std::multimap<mrb_int, lv_obj_t*>> by_parent;
+      std::map<gfx::Node*, std::multimap<mrb_int, gfx::Node*>> by_parent;
       for (mrb_int i = 0; i < ary_size(objs); ++i) {
         const mrb_value v = ary_items(objs)[i];
-        if (!DATA_PTR(v))
+        if (!display_node(v))
           continue;
         mrb_ary_push(M, live, v);
-        lv_obj_t* obj = reinterpret_cast<lv_obj_t*>(DATA_PTR(v));
-        const mrb_value z = mrb_iv_get(M, v, mrb_intern_lit(M, "@z"));
+        gfx::Node* obj = display_node(v);
+        const mrb_value z = mrb_iv_get(M, v, MRB_IVSYM(z));
         mrb_assert(mrb_fixnum_p(z));
-        by_parent[lv_obj_get_parent(obj)].insert({mrb_fixnum(z), obj});
+        by_parent[gfx::node_parent(obj)].insert({mrb_fixnum(z), obj});
       }
       mrb_const_set(M, rgss_mod, mrb_intern_lit(M, "_zobjs"), live);
       for (const auto& group : by_parent)
         for (const auto& order : group.second)
-          lv_obj_move_foreground(order.second);
-      mrb_iv_set(M, rgss_mod, mrb_intern_lit(M, "_z_updated"),
-                 mrb_false_value());
+          gfx::node_raise(order.second);
+      mrb_iv_set(M, rgss_mod, MRB_SYM(_z_updated), mrb_false_value());
     }
 
-    // Bitmap mutators write straight into the shared pixel buffer, which LVGL
-    // does not observe. Walk the live sprites and invalidate any whose bitmap
-    // has been touched since the last frame so LVGL repaints them below.
-    // Flags are cleared only after the whole sweep so a bitmap shared by
+    // Bitmap mutators write straight into the shared pixel buffer, which the
+    // compositor does not observe. Walk the live sprites and invalidate any
+    // whose bitmap has been touched since the last frame so they are repainted
+    // below. Flags are cleared only after the whole sweep so a bitmap shared by
     // several sprites invalidates all of them.
     {
       ProfilerScope _iscope("gfx.invalidate");
       const mrb_value roots = zorder_objs(M);
-      const mrb_sym bitmap_sym = mrb_intern_lit(M, "@bitmap");
+      const mrb_sym bitmap_sym = MRB_IVSYM(bitmap);
       for (mrb_int i = 0; i < ary_size(roots); ++i) {
         const mrb_value v = ary_items(roots)[i];
-        lv_obj_t* obj = reinterpret_cast<lv_obj_t*>(DATA_PTR(v));
+        gfx::Node* obj = display_node(v);
         if (!obj)
           continue;
         const mrb_value bmpv = mrb_iv_get(M, v, bitmap_sym);
@@ -3899,13 +5736,13 @@ mrb_value gfx_update(mrb_state* M, mrb_value self) {
         Bitmap* b =
             reinterpret_cast<std::shared_ptr<Bitmap>*>(DATA_PTR(bmpv))->get();
         if (b->dirty)
-          lv_obj_invalidate(obj);
+          gfx::node_invalidate(obj);
       }
       // Second pass: clear the flags now that every referencing sprite is
       // marked.
       for (mrb_int i = 0; i < ary_size(roots); ++i) {
         const mrb_value v = ary_items(roots)[i];
-        if (!DATA_PTR(v))
+        if (!display_node(v))
           continue;
         const mrb_value bmpv = mrb_iv_get(M, v, bitmap_sym);
         if (mrb_nil_p(bmpv) || !DATA_PTR(bmpv))
@@ -3916,22 +5753,23 @@ mrb_value gfx_update(mrb_state* M, mrb_value self) {
       }
     }
 
+    draw_headroom(M);
     {
-      ProfilerScope _lvscope("gfx.lvgl");
-      lv_timer_handler();
-      lv_task_handler();
+      ProfilerScope _drawscope("gfx.draw");
+      PixelGcHold hold;
+      gfx::frame_draw();
     }
   }
 
   // Advance Graphics.frame_count, matching RGSS semantics.
-  V gfx = mrb_obj_value(
-      mrb_module_get_under(M, mrb_module_get(M, "RGSS"), "Graphics"));
-  V fc = mrb_iv_get(M, gfx, mrb_intern_lit(M, "@frame_count"));
-  mrb_iv_set(M, gfx, mrb_intern_lit(M, "@frame_count"),
+  V gfx = mrb_obj_value(mrb_module_get_under_id(
+      M, mrb_module_get_id(M, MRB_SYM(RGSS)), MRB_SYM(Graphics)));
+  V fc = mrb_iv_get(M, gfx, MRB_IVSYM(frame_count));
+  mrb_iv_set(M, gfx, MRB_IVSYM(frame_count),
              mrb_fixnum_value((mrb_fixnum_p(fc) ? mrb_fixnum(fc) : 0) + 1));
 
   // Frame pacing, against an absolute deadline rather than "sleep whatever is
-  // left of 16ms". lv_delay_ms overshoots by several milliseconds (it is a
+  // left of 16ms". gfx::delay_ms overshoots by several milliseconds (it is a
   // usleep at OS timer granularity), and sleeping the remainder every frame
   // lets that overshoot accumulate: measured against a genuine RPG_RT under
   // wine, ~9ms of work per frame settled at 44fps instead of 60, so every timed
@@ -3956,10 +5794,10 @@ mrb_value gfx_update(mrb_state* M, mrb_value self) {
   // run's wall-clock time (each frame's own work is a few ms; the wait pads
   // it to a full 1/60s regardless).
   if (!mrb_const_defined(M, mrb_obj_value(M->object_class),
-                         mrb_intern_lit(M, "NO_RENDER_WAIT")) ||
+                         MRB_SYM(NO_RENDER_WAIT)) ||
       !mrb_test(mrb_const_get(M, mrb_obj_value(M->object_class),
-                              mrb_intern_lit(M, "NO_RENDER_WAIT")))) {
-    const uint32_t now = lv_tick_get();
+                              MRB_SYM(NO_RENDER_WAIT)))) {
+    const uint32_t now = gfx::tick_ms();
     g_period_acc += 1000;
     const uint32_t period = g_period_acc / 60;
     g_period_acc %= 60;
@@ -3972,7 +5810,7 @@ mrb_value gfx_update(mrb_state* M, mrb_value self) {
       g_paced = true;
     }
     g_next_frame += period;
-    const int32_t sleep = static_cast<int32_t>(g_next_frame - lv_tick_get());
+    const int32_t sleep = static_cast<int32_t>(g_next_frame - gfx::tick_ms());
     if (sleep > 0) {
       // Report the idle wait so the profiler can subtract it: the frame spans
       // the whole main_loop iteration (see RGSS::Profiler.frame), and we want
@@ -3990,7 +5828,7 @@ mrb_value gfx_update(mrb_state* M, mrb_value self) {
       // the browser's event loop instead of freezing it, so this deadline
       // math still runs (g_next_frame keeps carrying the remainder forward)
       // but the actual wait is left to the browser.
-      lv_delay_ms(sleep);
+      gfx::delay_ms(sleep);
 #endif
     }
   }
@@ -3998,162 +5836,233 @@ mrb_value gfx_update(mrb_state* M, mrb_value self) {
   return mrb_nil_value();
 }
 
-void free_obj(mrb_state* M, void* p) {
+void free_display(mrb_state* M, void* p) {
   if (!p)
     return;
-  lv_obj_t* obj = reinterpret_cast<lv_obj_t*>(p);
-  lv_obj_delete(obj);
+  DisplayHead* h = static_cast<DisplayHead*>(p);
+  if (h->self == h && h->node)
+    gfx::node_delete(h->node);
+  mrb_free(M, p);
 }
 
-lv_display_t* get_display(mrb_state* M) {
-  mrb_value v = mrb_const_get(M, mrb_obj_value(mrb_module_get(M, "RGSS")),
-                              mrb_intern_lit(M, "_display"));
+gfx::Display* get_display(mrb_state* M) {
+  mrb_value v = mrb_const_get(
+      M, mrb_obj_value(mrb_module_get_id(M, MRB_SYM(RGSS))), MRB_SYM(_display));
   mrb_assert(mrb_cptr_p(v));
-  return reinterpret_cast<lv_display_t*>(mrb_cptr(v));
+  return reinterpret_cast<gfx::Display*>(mrb_cptr(v));
 }
 
 // Report an unimplemented path through RGSS.warn_stub, which dedupes by name.
 void RGSS_warn_stub(mrb_state* M, const char* name) {
-  mrb_funcall(M, mrb_obj_value(mrb_module_get(M, "RGSS")), "warn_stub", 1,
-              mrb_str_new_cstr(M, name));
+  mrb_funcall_id(M, mrb_obj_value(mrb_module_get_id(M, MRB_SYM(RGSS))),
+                 MRB_SYM(warn_stub), 1, mrb_str_new_cstr(M, name));
 }
 
-// RGSS Graphics.snap_to_bitmap: the rendered screen as a Bitmap.
+// RGSS Graphics.snap_to_bitmap: the rendered screen as a Bitmap. The snapshot's
+// rows are a Bitmap's ARGB8888 layout, so they copy straight across (honouring
+// its stride, which is padded).
 //
-// lv_snapshot_take re-renders the active screen's object tree into a fresh
-// buffer, which is the only capture that works on every backend here -- the SDL
-// window, the terminal framebuffer and the wasm canvas all buffer differently,
-// and two of them render partially. The buffer comes back in LVGL's ARGB8888
-// byte order (B, G, R, A), the same layout Bitmap uses, so the rows copy
-// straight across (honouring the snapshot's stride, which is padded).
-//
-// Answers nil where the module is compiled out (the Wio/PSP builds) rather than
+// Answers nil where the backend cannot capture (the Wio/PSP builds) rather than
 // pretending, and says so once.
 mrb_value gfx_snap_to_bitmap(mrb_state* M, mrb_value self) {
-#if LV_USE_SNAPSHOT
-  lv_obj_t* screen = lv_display_get_screen_active(get_display(M));
-  if (!screen)
+  if (!gfx::can_snapshot()) {
+    RGSS_warn_stub(M, "Graphics.snap_to_bitmap");
     return mrb_nil_value();
-  lv_draw_buf_t* snap = lv_snapshot_take(screen, LV_COLOR_FORMAT_ARGB8888);
-  if (!snap) {
+  }
+  gfx::Display* const display = get_display(M);
+  gfx::Snapshot snap;
+  gfx::SnapResult got;
+  {
+    PixelGcHold hold;
+    got = gfx::snapshot_take(display, snap);
+  }
+  if (got == gfx::SnapResult::kNoScreen)
+    return mrb_nil_value();
+  if (got != gfx::SnapResult::kOk) {
     RGSS_warn_stub(M, "Graphics.snap_to_bitmap (snapshot failed)");
     return mrb_nil_value();
   }
-  const mrb_int w = snap->header.w;
-  const mrb_int h = snap->header.h;
-  RClass* bmp_class =
-      mrb_class_get_under(M, mrb_module_get(M, "RGSS"), "Bitmap");
+  const mrb_int w = snap.w;
+  const mrb_int h = snap.h;
+  RClass* bmp_class = mrb_class_get_under_id(
+      M, mrb_module_get_id(M, MRB_SYM(RGSS)), MRB_SYM(Bitmap));
   const mrb_value out =
-      DataType<Bitmap>::make(M, bmp_class, w, h, LV_COLOR_FORMAT_ARGB8888);
+      DataType<Bitmap>::make(M, bmp_class, w, h, kPixelARGB8888);
   Bitmap& b = DataType<Bitmap>::get(M, out);
-  const uint32_t stride = snap->header.stride;
+  const uint32_t stride = snap.stride;
   for (mrb_int y = 0; y < h; ++y) {
-    const uint8_t* src = snap->data + static_cast<size_t>(y) * stride;
+    const uint8_t* src = snap.data + static_cast<size_t>(y) * stride;
     uint8_t* dst = b.buffer.data() + static_cast<size_t>(y) * w * 4;
     std::memcpy(dst, src, static_cast<size_t>(w) * 4);
   }
   b.dirty = true;
-  lv_draw_buf_destroy(snap);
+  gfx::snapshot_release(snap);
   return out;
+}
+
+// Slot `i` of a DisplayObj, as an mrb_data_ivar entry (see DISPLAY_IVARS).
+constexpr size_t display_slot(size_t i) {
+  return offsetof(DisplayObj<1>, iv) + i * sizeof(mrb_value);
+}
+#ifdef MRB_DATA_IVAR_BY_NAME
+// That kill switch names an entry by its "@name" string. Stringifying the name
+// here would make bc2cpp read every slot name as a method name (naming_macros),
+// so under it the descriptors are empty and the ivars stay in the iv_tbl.
+#define DISPLAY_IVAR(name, i) {nullptr, display_slot(i), MRB_DATA_IVAR_VALUE}
+#define DISPLAY_IVAR_COUNT(ivars) 0
 #else
-  RGSS_warn_stub(M, "Graphics.snap_to_bitmap");
-  return mrb_nil_value();
+#define DISPLAY_IVAR(name, i) \
+  MRB_DATA_IVAR_ENTRY(name, display_slot(i), MRB_DATA_IVAR_VALUE)
+#define DISPLAY_IVAR_COUNT(ivars) (sizeof(ivars) / sizeof(ivars[0]))
 #endif
+#define DISPLAY_TYPE(name, ivars)                        \
+  {name,                                                 \
+   free_display,                                         \
+   ivars,                                                \
+   DISPLAY_IVAR_COUNT(ivars),                            \
+   sizeof(DisplayObj<sizeof(ivars) / sizeof(ivars[0])>), \
+   nullptr,                                              \
+   0}
+
+// What every sprite sets (register_zobj, spr_init, spr_bind_display) or most
+// do. tone, color, src_rect, ox/oy, zoom, angle, mirror, blend_type, bush_depth
+// and a flash are each set on a few sprites at most, so they take an iv_tbl.
+const mrb_data_ivar sprite_ivars[] = {
+    DISPLAY_IVAR(x, 0),       DISPLAY_IVAR(y, 1),
+    DISPLAY_IVAR(z, 2),       DISPLAY_IVAR(visible, 3),
+    DISPLAY_IVAR(bitmap, 4),  DISPLAY_IVAR(_fx_bitmap, 5),
+    DISPLAY_IVAR(opacity, 6), DISPLAY_IVAR(viewport, 7),
+};
+const mrb_data_type sprite_type = DISPLAY_TYPE("RGSS::Sprite", sprite_ivars);
+
+const mrb_data_ivar viewport_ivars[] = {
+    DISPLAY_IVAR(x, 0),       DISPLAY_IVAR(y, 1),    DISPLAY_IVAR(z, 2),
+    DISPLAY_IVAR(visible, 3), DISPLAY_IVAR(rect, 4), DISPLAY_IVAR(ox, 5),
+    DISPLAY_IVAR(oy, 6),      DISPLAY_IVAR(tone, 7), DISPLAY_IVAR(_tone_key, 8),
+};
+const mrb_data_type viewport_type =
+    DISPLAY_TYPE("RGSS::Viewport", viewport_ivars);
+
+#if !defined(WIO_TERMINAL)  // Plane, Tilemap and Window are not built on wio
+const mrb_data_ivar plane_ivars[] = {
+    DISPLAY_IVAR(x, 0),       DISPLAY_IVAR(y, 1),
+    DISPLAY_IVAR(z, 2),       DISPLAY_IVAR(visible, 3),
+    DISPLAY_IVAR(bitmap, 4),  DISPLAY_IVAR(_plane_canvas, 5),
+    DISPLAY_IVAR(opacity, 6), DISPLAY_IVAR(viewport, 7),
+    DISPLAY_IVAR(ox, 8),      DISPLAY_IVAR(oy, 9),
+};
+const mrb_data_type plane_type = DISPLAY_TYPE("RGSS::Plane", plane_ivars);
+
+const mrb_data_ivar tilemap_ivars[] = {
+    DISPLAY_IVAR(x, 0),           DISPLAY_IVAR(y, 1),
+    DISPLAY_IVAR(z, 2),           DISPLAY_IVAR(visible, 3),
+    DISPLAY_IVAR(viewport, 4),    DISPLAY_IVAR(ox, 5),
+    DISPLAY_IVAR(oy, 6),          DISPLAY_IVAR(tileset, 7),
+    DISPLAY_IVAR(map_data, 8),    DISPLAY_IVAR(priorities, 9),
+    DISPLAY_IVAR(autotiles, 10),  DISPLAY_IVAR(_tm_canvas, 11),
+    DISPLAY_IVAR(_tm_anim, 12),   DISPLAY_IVAR(_tm_animated, 13),
+    DISPLAY_IVAR(_tm_strips, 14),
+};
+const mrb_data_type tilemap_type = DISPLAY_TYPE("RGSS::Tilemap", tilemap_ivars);
+
+// A tilemap's priority strips and its "above" layer (tilemap_strip,
+// tilemap_ensure_above).
+const mrb_data_ivar tilemap_part_ivars[] = {
+    DISPLAY_IVAR(x, 0),       DISPLAY_IVAR(y, 1),       DISPLAY_IVAR(z, 2),
+    DISPLAY_IVAR(_bitmap, 3), DISPLAY_IVAR(_bucket, 4),
+};
+const mrb_data_type tilemap_part_type =
+    DISPLAY_TYPE("RGSS::Tilemap", tilemap_part_ivars);
+
+const mrb_data_ivar window_ivars[] = {
+    DISPLAY_IVAR(x, 0),
+    DISPLAY_IVAR(y, 1),
+    DISPLAY_IVAR(z, 2),
+    DISPLAY_IVAR(visible, 3),
+    DISPLAY_IVAR(viewport, 4),
+    DISPLAY_IVAR(contents, 5),
+    DISPLAY_IVAR(width, 6),
+    DISPLAY_IVAR(height, 7),
+    DISPLAY_IVAR(ox, 8),
+    DISPLAY_IVAR(oy, 9),
+    DISPLAY_IVAR(contents_opacity, 10),
+    DISPLAY_IVAR(_anim, 11),
+    DISPLAY_IVAR(windowskin, 12),
+    DISPLAY_IVAR(opacity, 13),
+    DISPLAY_IVAR(back_opacity, 14),
+    DISPLAY_IVAR(cursor_rect, 15),
+    DISPLAY_IVAR(active, 16),
+    DISPLAY_IVAR(pause, 17),
+    DISPLAY_IVAR(_win_canvas, 18),
+    DISPLAY_IVAR(_win_structural, 19),
+    DISPLAY_IVAR(_win_struct_key, 20),
+};
+const mrb_data_type window_type = DISPLAY_TYPE("RGSS::Window", window_ivars);
+#endif  // !defined(WIO_TERMINAL)
+
+// Give `self` its payload, before it has a node: a raise until wrap_node leaves
+// it disposed, with nothing to leak. A second #initialize keeps the payload.
+void display_init(mrb_state* M, mrb_value self, const mrb_data_type* type) {
+  DisplayHead* h = static_cast<DisplayHead*>(DATA_PTR(self));
+  if (DATA_TYPE(self) != type || !h) {
+    h = static_cast<DisplayHead*>(mrb_malloc(M, type->ivar_data_size));
+    h->node = nullptr;
+    for (size_t i = 0; i < type->ivar_count; ++i)
+      *reinterpret_cast<mrb_value*>(reinterpret_cast<char*>(h) +
+                                    type->ivars[i].offset) = mrb_undef_value();
+    mrb_data_init(self, h, type);
+  } else if (h->self != h) {
+    h->node = nullptr;  // a copy's node is its original's
+  }
+  h->self = h;
 }
 
-mrb_value gfx_snap_to_bitmap_direct(mrb_state* M, mrb_value self) {
-  return gfx_snap_to_bitmap(M, self);
-}
-
-const mrb_data_type obj_type = {"lv_obj_t", free_obj};
-
-// LVGL fires LV_EVENT_DELETE when an object is destroyed, including when its
-// parent is deleted and takes the whole subtree with it. Each wrapped object
-// stores its mruby RData in user_data; null the data pointer here so the mruby
-// wrapper (and its later dispose/GC) never calls lv_obj_delete on a freed
-// object. This is what makes it safe to nest Sprites inside a Viewport that
-// owns them: whichever wrapper the GC frees first, the others are invalidated.
-void on_lv_delete(lv_event_t* e) {
-  lv_obj_t* obj = static_cast<lv_obj_t*>(lv_event_get_target(e));
-  if (void* ud = lv_obj_get_user_data(obj))
-    static_cast<struct RData*>(ud)->data = nullptr;
-}
-
-// Bind an lv_obj to its mruby wrapper: record the wrapper in user_data and hook
-// the delete event so the wrapper is invalidated if LVGL frees the object.
-void wrap_lv_obj(mrb_state* M, mrb_value self, lv_obj_t* obj) {
-  mrb_data_init(self, obj, &obj_type);
-  lv_obj_set_user_data(obj, mrb_ptr(self));
-  lv_obj_add_event_cb(obj, on_lv_delete, LV_EVENT_DELETE, nullptr);
+// Bind a node to its mruby wrapper, which the backend invalidates when the node
+// goes (gfx::node_released below).
+void wrap_node(mrb_state* M, mrb_value self, gfx::Node* obj) {
+  static_cast<DisplayHead*>(DATA_PTR(self))->node = obj;
+  gfx::node_bind(obj, mrb_ptr(self));
 }
 
 // obj_dispose (see bmp_require's own citation, its Bitmap counterpart above)
-// nulls the data pointer but leaves the mruby wrapper object alive and
-// non-nil, so a setter that read DATA_PTR(self) directly on an
+// nulls the node but leaves the mruby wrapper object alive and
+// non-nil, so a setter that read the node directly on an
 // already-disposed Sprite/Viewport/Window/Tilemap used to hit a bare
 // mrb_assert(obj): a real abort() under this build's -DMRB_DEBUG (the crash
 // this fixes -- a battle-loss Game Over disposing the whole scene mid-frame,
 // see Scene::Map's own #dispose/#update), and, since mrb_assert compiles away
-// to nothing without MRB_DEBUG, an unguarded null-pointer LVGL call otherwise.
+// to nothing without MRB_DEBUG, an unguarded null-pointer gfx call otherwise.
 // Raises a catchable RGSSError instead, matching real RGSS and bmp_require.
-lv_obj_t* obj_require(mrb_state* M, mrb_value self) {
-  lv_obj_t* obj = reinterpret_cast<lv_obj_t*>(DATA_PTR(self));
+gfx::Node* obj_require(mrb_state* M, mrb_value self) {
+  gfx::Node* obj = display_node(self);
   if (!obj) {
-    RClass* mod = mrb_module_get(M, "RGSS");
-    mrb_raisef(M, mrb_class_get_under(M, mod, "RGSSError"), "disposed %s",
-               mrb_obj_classname(M, self));
+    RClass* mod = mrb_module_get_id(M, MRB_SYM(RGSS));
+    mrb_raisef(M, mrb_class_get_under_id(M, mod, MRB_SYM(RGSSError)),
+               "disposed %s", mrb_obj_classname(M, self));
   }
   return obj;
 }
 
-// A Viewport wraps an outer clipping frame whose sole child is an inner content
-// layer that actually holds the sprites; new sprites parent to that layer so
-// they are clipped to the viewport and scrolled by its ox/oy.
-lv_obj_t* viewport_content(lv_obj_t* outer) {
-  return lv_obj_get_child(outer, 0);
-}
-
-// The one object every game-side display thing hangs off -- viewport frames
+// The one node every game-side display thing hangs off -- viewport frames
 // (vp_init) and viewport-less sprites/windows/canvases (parent_object) alike.
-// A style-less, display-sized container one level below the active screen, so
-// a platform shell can move the whole game picture as a single object:
-// Android's window is phone-shaped while the game is 4:3, and the shell
-// centres the root in the leftover letterbox (src/android_vpad_ui.cxx).
-// Everywhere else it sits at (0,0), where it renders nothing and changes
-// nothing. Created once per process on first use -- scenes only ever add
-// children, and the percentage size tracks resolution changes by itself.
-lv_obj_t* game_root(lv_display_t* disp) {
-  static lv_obj_t* root = nullptr;
-  if (root)
-    return root;
-  root = lv_obj_create(lv_display_get_screen_active(disp));
-  lv_obj_remove_style_all(root);
-  lv_obj_remove_flag(root, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_SCROLLABLE |
-                                                      LV_OBJ_FLAG_CLICKABLE));
-  lv_obj_set_size(root, lv_pct(100), lv_pct(100));
-  return root;
+gfx::Node* game_root(gfx::Display* disp) {
+  return gfx::root(disp);
 }
 
-// Exported for the platform shells (src/android_vpad_ui.cxx centres it under
-// __ANDROID__): the container every game object hangs off.
-extern "C" lv_obj_t* rgss_game_root_obj(lv_display_t* disp) {
-  return game_root(disp);
-}
-
-lv_obj_t* parent_object(mrb_state* M, mrb_value vp) {
+gfx::Node* parent_object(mrb_state* M, mrb_value vp) {
   if (mrb_nil_p(vp))
     return game_root(get_display(M));
 
-  mrb_assert(mrb_type(vp) == MRB_TT_DATA && DATA_TYPE(vp) == &obj_type);
-  return viewport_content(reinterpret_cast<lv_obj_t*>(DATA_PTR(vp)));
+  mrb_assert(mrb_type(vp) == MRB_TT_DATA && DATA_TYPE(vp) == &viewport_type);
+  return gfx::viewport_content(display_node(vp));
 }
 
 // Register a display object for z-ordering and give it a default z of 0.
 void register_zobj(mrb_state* M, mrb_value v) {
   mrb_ary_push(M, zorder_objs(M), v);
-  mrb_iv_set(M, v, mrb_intern_lit(M, "@x"), mrb_fixnum_value(0));
-  mrb_iv_set(M, v, mrb_intern_lit(M, "@y"), mrb_fixnum_value(0));
-  mrb_iv_set(M, v, mrb_intern_lit(M, "@z"), mrb_fixnum_value(0));
+  mrb_iv_set(M, v, MRB_IVSYM(x), mrb_fixnum_value(0));
+  mrb_iv_set(M, v, MRB_IVSYM(y), mrb_fixnum_value(0));
+  mrb_iv_set(M, v, MRB_IVSYM(z), mrb_fixnum_value(0));
   update_z(M);
 }
 
@@ -4161,17 +6070,18 @@ mrb_value spr_init(mrb_state* M, mrb_value self) {
   mrb_value vp = mrb_nil_value();
   mrb_get_args(M, "|o", &vp);
 
-  lv_obj_t* p = lv_canvas_create(parent_object(M, vp));
-  wrap_lv_obj(M, self, p);
+  display_init(M, self, &sprite_type);
+  gfx::Node* p = gfx::sprite_new(parent_object(M, vp));
+  wrap_node(M, self, p);
   register_zobj(M, self);
   // Keep the viewport alive as long as the sprite refers to it.
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@viewport"), vp);
+  mrb_iv_set(M, self, MRB_IVSYM(viewport), vp);
   return self;
 }
 
 // Point the sprite's canvas at the bitmap it should display: the assigned
 // bitmap directly, or — when the sprite is mirrored — a horizontally-flipped
-// scratch copy (LVGL's lv_image has no flip, so mirroring is a software pass).
+// scratch copy (the compositor has no flip, so mirroring is a software pass).
 // The scratch Bitmap is kept in @_mirror_bitmap so it lives as long as the
 // sprite and is freed with it. The flip is a snapshot taken here; a sprite that
 // redraws its bitmap contents while mirrored must re-assign bitmap= (or set
@@ -4207,147 +6117,343 @@ static bool tone_is_set(const Tone& t) {
 // into the object. See vp_set_tone for how a change is propagated.
 static Tone viewport_tone(mrb_state* M, mrb_value vp) {
   Tone t{};
-  if (!mrb_test(vp) || !DATA_PTR(vp))
+  if (!mrb_test(vp) || !display_node(vp))
     return t;
-  const mrb_value tv = mrb_iv_get(M, vp, mrb_intern_lit(M, "@tone"));
+  const mrb_value tv = mrb_iv_get(M, vp, MRB_IVSYM(tone));
   if (mrb_test(tv) && DATA_PTR(tv))
     t = DataType<Tone>::get(M, tv);
   return t;
 }
 
+// Everything spr_bind_display bakes into a sprite's picture besides the
+// bitmap's own pixels, captured when the sprite is (re)bound.
+struct SpriteFx {
+  int cx = 0, cy = 0, cw = 0, ch = 0;  // src_rect (the whole bitmap if none)
+  bool mirror = false;
+  bool has_tone = false, has_color = false, has_vp_tone = false;
+  bool flash_color_on = false, flash_empty = false;
+  Tone tn{}, vtn{};
+  Color cl{0, 0, 0, 0}, fcl{0, 0, 0, 0};
+  int fa = 0, flash_count = 0, flash_dur = 0, bush = 0;
+  // Whether any pixel differs from the bitmap's own (crop and mirror only move
+  // pixels).
+  bool colour() const {
+    return has_tone || has_color || has_vp_tone || flash_color_on ||
+           flash_empty || bush > 0;
+  }
+};
+
+// Pixel (x, y) of a sprite's picture, written as `bpp` bytes of B, G, R(, A):
+// the bytes bmp_put stores for it in a direct-format scratch bitmap.
+inline void sprite_fx_pixel(const Bitmap& src,
+                            const SpriteFx& f,
+                            int x,
+                            int y,
+                            unsigned bpp,
+                            uint8_t* out) {
+  const int srcx = f.cx + (f.mirror ? f.cw - 1 - x : x);
+  const int srcy = f.cy + y;
+  int r = 0, g = 0, b = 0, a = 0;
+  if (srcx >= 0 && srcy >= 0 && srcx < src.width && srcy < src.height)
+    bmp_read(src, srcx, srcy, r, g, b, a);
+  if (f.has_tone)
+    apply_tone_px(r, g, b, f.tn);
+  if (f.has_color) {
+    const int ca = static_cast<int>(f.cl.alpha);
+    r = clamp_byte(r + (static_cast<int>(f.cl.red) - r) * ca / 255);
+    g = clamp_byte(g + (static_cast<int>(f.cl.green) - g) * ca / 255);
+    b = clamp_byte(b + (static_cast<int>(f.cl.blue) - b) * ca / 255);
+  }
+  if (f.flash_color_on) {
+    r = clamp_byte(r + (static_cast<int>(f.fcl.red) - r) * f.fa / 255);
+    g = clamp_byte(g + (static_cast<int>(f.fcl.green) - g) * f.fa / 255);
+    b = clamp_byte(b + (static_cast<int>(f.fcl.blue) - b) * f.fa / 255);
+  }
+  if (f.has_vp_tone)
+    apply_tone_px(r, g, b, f.vtn);
+  if (f.flash_empty)
+    a = a * (f.flash_dur - f.flash_count) / f.flash_dur;
+  if (f.bush > 0 && y >= f.ch - f.bush)
+    a /= 2;
+  out[0] = static_cast<uint8_t>(b);
+  out[1] = static_cast<uint8_t>(g);
+  out[2] = static_cast<uint8_t>(r);
+  if (bpp >= 4)
+    out[3] = static_cast<uint8_t>(a);
+}
+
+// DRAW_TIME_SPRITE: a sprite whose bitmap is indexed or needs effects is drawn
+// through a SpriteView instead of a canvas buffer. The backend asks for the
+// rows of each strip it renders (gfx::view_fill), and they are expanded with
+// sprite_fx_pixel then, so neither a promoted copy of the bitmap nor an
+// @_fx_bitmap exists. The rows are the bytes the scratch bitmap would hold, in
+// the same colour format, so the backend blends exactly what it blended before.
+// Only an untransformed sprite qualifies: the compositor can only transform a
+// fully decoded image (see spr_bind_display).
+// RGSS_DRAW_TIME_SPRITES=0 (environment or build define) turns it off.
+#ifndef RGSS_DRAW_TIME_SPRITES
+#define RGSS_DRAW_TIME_SPRITES 1
+#endif
+static bool draw_time_sprites_enabled() {
+#if RGSS_DRAW_TIME_SPRITES
+  static const bool on = [] {
+    const char* e = std::getenv("RGSS_DRAW_TIME_SPRITES");
+    return !(e && std::strcmp(e, "0") == 0);
+  }();
+  return on;
+#else
+  return false;
+#endif
+}
+
+struct SpriteView : gfx::View {
+  // Shared with the Ruby Bitmap, so disposing it cannot free pixels a pending
+  // draw still reads.
+  std::shared_ptr<Bitmap> src;
+  SpriteFx fx;
+};
+
+// The view owned by a sprite's node (freed with it), created on demand.
+SpriteView* sprite_view(gfx::Node* obj, bool create) {
+  if (gfx::View* v = gfx::sprite_view(obj))
+    return static_cast<SpriteView*>(v);
+  if (!create || !gfx::views_ready())
+    return nullptr;
+  auto* v = new (std::nothrow) SpriteView();
+  if (v)
+    gfx::sprite_attach_view(obj, v);
+  return v;
+}
+
+}  // namespace
+
+// GFX_BACKEND's engine side (gfx.hxx).
+namespace rgss {
+namespace gfx {
+
+// Each wrapped node's RData: null its node so the wrapper (and its later
+// dispose/GC) never deletes a freed node. This is what makes it safe to nest
+// Sprites inside a Viewport that owns them: whichever wrapper the GC frees
+// first, the others are invalidated.
+void node_released(void* owner) {
+  static_cast<DisplayHead*>(static_cast<struct RData*>(owner)->data)->node =
+      nullptr;
+}
+
+DrawHold::DrawHold() {
+  ++g_pixel_gc_hold;
+}
+
+DrawHold::~DrawHold() {
+  --g_pixel_gc_hold;
+}
+
+int32_t view_chunk_rows(const View& view, int32_t w, unsigned bpp) {
+  const SpriteView& v = static_cast<const SpriteView&>(view);
+  int32_t chunk = std::max<int32_t>(
+      1, static_cast<int32_t>(kSpriteViewChunkBytes / (w * bpp)));
+  // A deferred bitmap composes whole rows of its own width (`part` in
+  // view_fill), which a sprite drawn narrower than its bitmap would size past
+  // the chunk.
+  if (v.src->deferred)
+    chunk = std::min<int32_t>(
+        chunk,
+        std::max<int32_t>(1, static_cast<int32_t>(
+                                 kSpriteViewChunkBytes /
+                                 (static_cast<uint32_t>(v.src->width) * 4u))));
+  return chunk;
+}
+
+void view_fill(const View& view,
+               int32_t x1,
+               int32_t x2,
+               int32_t y1,
+               int32_t rows,
+               uint8_t* data,
+               uint32_t stride,
+               unsigned bpp) {
+  const SpriteView& v = static_cast<const SpriteView&>(view);
+  const Bitmap* sb = v.src.get();
+  SpriteFx f = v.fx;
+  // A deferred bitmap's rows are composed for this chunk only, and read from
+  // there as if they were the bitmap.
+  RowScratchUse scratch;
+  if (const std::shared_ptr<DeferredList> list = sb->deferred) {
+    Bitmap& part = scratch.window(sb->width, rows);
+    deferred_rows(*list, sb->height, f.cy + y1, part);
+    f.cy = -y1;
+    sb = &part;
+  }
+  const Bitmap& src = *sb;
+  const bool plain = !f.colour();
+  for (int32_t r = 0; r < rows; ++r) {
+    uint8_t* d = data + static_cast<size_t>(r) * stride;
+    const int y = y1 + r;
+    for (int32_t x = x1; x <= x2; ++x, d += bpp) {
+      if (!plain) {
+        sprite_fx_pixel(src, f, x, y, bpp, d);
+        continue;
+      }
+      // Crop and mirror only: the source pixel's bytes, or transparent black
+      // outside the bitmap.
+      const int sx = f.cx + (f.mirror ? f.cw - 1 - x : x);
+      const int sy = f.cy + y;
+      if (sx < 0 || sy < 0 || sx >= src.width || sy >= src.height) {
+        std::memset(d, 0, bpp);
+      } else if (src.indexed()) {
+        std::memcpy(
+            d,
+            src.pal() + src.px()[static_cast<size_t>(sy) * src.width + sx] * 4u,
+            bpp);
+      } else {
+        const unsigned sbpp = pixel_size(src.format);
+        const uint8_t* p = src.buffer.data() +
+                           (static_cast<size_t>(sy) * src.width + sx) * sbpp;
+        std::memcpy(d, p, std::min(bpp, sbpp));
+        if (bpp > sbpp)
+          d[3] = 255;
+      }
+    }
+  }
+}
+
+void view_destroy(View* v) {
+  delete static_cast<SpriteView*>(v);
+}
+
+}  // namespace gfx
+}  // namespace rgss
+
+namespace {
+
 // Point the sprite's canvas at the bitmap it should display: the assigned
-// bitmap directly, or — when the sprite is mirrored, toned or colour-overlaid —
-// a scratch copy with those effects baked in (LVGL can express none of them, so
-// they are a software pre-composite). The scratch Bitmap is kept in @_fx_bitmap
-// so it lives as long as the sprite. The effects are a snapshot taken here; a
-// sprite that redraws its bitmap, or mutates its tone/color in place, must
-// re-assign bitmap= / tone= / color= to refresh (tracked in the gap doc).
-void spr_bind_display(mrb_state* M, mrb_value self, lv_obj_t* obj) {
-  const mrb_value bmp_v = mrb_iv_get(M, self, mrb_intern_lit(M, "@bitmap"));
+// bitmap directly, a SpriteView of it (see DRAW_TIME_SPRITE), or -- for a
+// transformed sprite that needs effects -- a scratch copy with them baked in,
+// kept in @_fx_bitmap. Effects are a snapshot taken here; a sprite that
+// mutates its tone/color in place must re-assign tone= / color= to refresh
+// (tracked in the gap doc).
+void spr_bind_display(mrb_state* M, mrb_value self, gfx::Node* obj) {
+  const mrb_value bmp_v = mrb_iv_get(M, self, MRB_IVSYM(bitmap));
   if (mrb_nil_p(bmp_v))
     return;
-  Bitmap& src = DataType<Bitmap>::get(M, bmp_v);
+  Bitmap& src = DataType<Bitmap>::raw(M, bmp_v);
+  // The draw-time path below reads the pixels without settling them.
+  ensure_pixels(src);
 
-  const bool mirror =
-      mrb_test(mrb_iv_get(M, self, mrb_intern_lit(M, "@mirror")));
-  const mrb_value tone_v = mrb_iv_get(M, self, mrb_intern_lit(M, "@tone"));
-  const mrb_value color_v = mrb_iv_get(M, self, mrb_intern_lit(M, "@color"));
-  Tone tn{};
-  Color cl{0, 0, 0, 0};
+  SpriteFx f;
+  f.mirror = mrb_test(mrb_iv_get(M, self, MRB_IVSYM(mirror)));
+  const mrb_value tone_v = mrb_iv_get(M, self, MRB_IVSYM(tone));
+  const mrb_value color_v = mrb_iv_get(M, self, MRB_IVSYM(color));
   if (mrb_test(tone_v) && DATA_PTR(tone_v))
-    tn = DataType<Tone>::get(M, tone_v);
+    f.tn = DataType<Tone>::get(M, tone_v);
   if (mrb_test(color_v) && DATA_PTR(color_v))
-    cl = DataType<Color>::get(M, color_v);
-  const bool has_tone = tone_is_set(tn);
-  const bool has_color = cl.alpha != 0;
+    f.cl = DataType<Color>::get(M, color_v);
+  f.has_tone = tone_is_set(f.tn);
+  f.has_color = f.cl.alpha != 0;
   // The viewport's tone applies to everything it draws, so it is folded into
   // this composite after the sprite's own tone/colour/flash (RGSS tints the
   // viewport's contents, not its sources).
-  const Tone vtn =
-      viewport_tone(M, mrb_iv_get(M, self, mrb_intern_lit(M, "@viewport")));
-  const bool has_vp_tone = tone_is_set(vtn);
+  f.vtn = viewport_tone(M, mrb_iv_get(M, self, MRB_IVSYM(viewport)));
+  f.has_vp_tone = tone_is_set(f.vtn);
 
   // bush_depth: the bottom N rows are drawn at half opacity, so a character
   // wading through bushes fades out below the waist.
-  const mrb_value bush_v =
-      mrb_iv_get(M, self, mrb_intern_lit(M, "@bush_depth"));
-  const int bush = mrb_test(bush_v) ? mrb_as_int(M, bush_v) : 0;
+  const mrb_value bush_v = mrb_iv_get(M, self, MRB_IVSYM(bush_depth));
+  f.bush = mrb_test(bush_v) ? mrb_as_int(M, bush_v) : 0;
 
   // flash: a timed colour pulse (Sprite#flash) that decays over its duration,
   // advanced one frame per Sprite#update. A colour flash overlays that colour
   // at a fading alpha; a nil-colour ("empty") flash instead blinks the sprite
   // out and back in.
-  const mrb_value fcnt_v =
-      mrb_iv_get(M, self, mrb_intern_lit(M, "@flash_count"));
-  const mrb_value fdur_v =
-      mrb_iv_get(M, self, mrb_intern_lit(M, "@flash_duration"));
-  const mrb_value fcol_v =
-      mrb_iv_get(M, self, mrb_intern_lit(M, "@flash_color"));
-  const int flash_count = mrb_test(fcnt_v) ? mrb_as_int(M, fcnt_v) : 0;
-  const int flash_dur = mrb_test(fdur_v) ? mrb_as_int(M, fdur_v) : 0;
-  const bool flash_on = flash_count > 0 && flash_dur > 0;
-  const bool flash_color_on = flash_on && mrb_test(fcol_v) && DATA_PTR(fcol_v);
-  const bool flash_empty = flash_on && !flash_color_on;
-  Color fcl{0, 0, 0, 0};
-  if (flash_color_on)
-    fcl = DataType<Color>::get(M, fcol_v);
+  const mrb_value fcnt_v = mrb_iv_get(M, self, MRB_IVSYM(flash_count));
+  const mrb_value fdur_v = mrb_iv_get(M, self, MRB_IVSYM(flash_duration));
+  const mrb_value fcol_v = mrb_iv_get(M, self, MRB_IVSYM(flash_color));
+  f.flash_count = mrb_test(fcnt_v) ? mrb_as_int(M, fcnt_v) : 0;
+  f.flash_dur = mrb_test(fdur_v) ? mrb_as_int(M, fdur_v) : 0;
+  const bool flash_on = f.flash_count > 0 && f.flash_dur > 0;
+  f.flash_color_on = flash_on && mrb_test(fcol_v) && DATA_PTR(fcol_v);
+  f.flash_empty = flash_on && !f.flash_color_on;
+  if (f.flash_color_on)
+    f.fcl = DataType<Color>::get(M, fcol_v);
   // Colour flash intensity fades from full (count == duration) to nothing.
-  const int fa = flash_color_on
-                     ? static_cast<int>(fcl.alpha) * flash_count / flash_dur
-                     : 0;
+  f.fa = f.flash_color_on
+             ? static_cast<int>(f.fcl.alpha) * f.flash_count / f.flash_dur
+             : 0;
 
   // src_rect: display only a sub-region of the bitmap (character-animation
   // cells set this every frame). A non-default rect crops to (cx, cy, cw, ch).
-  int cx = 0, cy = 0, cw = src.width, ch = src.height;
+  f.cw = src.width;
+  f.ch = src.height;
   bool cropped = false;
-  const mrb_value sr_v = mrb_iv_get(M, self, mrb_intern_lit(M, "@src_rect"));
+  const mrb_value sr_v = mrb_iv_get(M, self, MRB_IVSYM(src_rect));
   if (mrb_test(sr_v) && DATA_PTR(sr_v)) {
     Rect& sr = DataType<Rect>::get(M, sr_v);
     if (sr.width > 0 && sr.height > 0 &&
         (sr.x != 0 || sr.y != 0 || sr.width != src.width ||
          sr.height != src.height)) {
-      cx = sr.x;
-      cy = sr.y;
-      cw = sr.width;
-      ch = sr.height;
+      f.cx = sr.x;
+      f.cy = sr.y;
+      f.cw = sr.width;
+      f.ch = sr.height;
       cropped = true;
     }
   }
+  const bool needs_fx = cropped || f.mirror || f.colour();
 
-  if (cropped || mirror || has_tone || has_color || has_vp_tone || bush > 0 ||
-      flash_on) {
+  if ((needs_fx || src.indexed() || src.deferred) &&
+      draw_time_sprites_enabled() && !gfx::sprite_transformed(obj)) {
+    if (SpriteView* v = sprite_view(obj, true)) {
+      mrb_iv_set(M, self, MRB_IVSYM(_fx_bitmap), mrb_nil_value());
+      v->src = *reinterpret_cast<std::shared_ptr<Bitmap>*>(DATA_PTR(bmp_v));
+      v->fx = f;
+      gfx::sprite_show_view(obj, v, src.direct_format, f.cw, f.ch);
+      src.dirty = true;
+      return;
+    }
+  }
+  if (SpriteView* v = sprite_view(obj, false))
+    v->src.reset();
+  settle_for_access(src);
+
+  if (needs_fx) {
     // Reuse the scratch bitmap when its size still matches (src_rect changes
     // every frame, so re-allocating here would churn the GC).
-    mrb_value fx_v = mrb_iv_get(M, self, mrb_intern_lit(M, "@_fx_bitmap"));
+    mrb_value fx_v = mrb_iv_get(M, self, MRB_IVSYM(_fx_bitmap));
     Bitmap* fxp = nullptr;
     if (mrb_test(fx_v) && DATA_PTR(fx_v)) {
       Bitmap& e = DataType<Bitmap>::get(M, fx_v);
-      if (e.width == cw && e.height == ch && e.format == src.format)
+      if (e.width == f.cw && e.height == f.ch && e.format == src.direct_format)
         fxp = &e;
     }
     if (!fxp) {
-      RClass* bmp_class =
-          mrb_class_get_under(M, mrb_module_get(M, "RGSS"), "Bitmap");
-      fx_v = DataType<Bitmap>::make(M, bmp_class, cw, ch, src.format);
-      mrb_iv_set(M, self, mrb_intern_lit(M, "@_fx_bitmap"), fx_v);
+      RClass* bmp_class = mrb_class_get_under_id(
+          M, mrb_module_get_id(M, MRB_SYM(RGSS)), MRB_SYM(Bitmap));
+      fx_v =
+          DataType<Bitmap>::make(M, bmp_class, f.cw, f.ch, src.direct_format);
+      mrb_iv_set(M, self, MRB_IVSYM(_fx_bitmap), fx_v);
       fxp = &DataType<Bitmap>::get(M, fx_v);
     }
     Bitmap& fx = *fxp;
-    const int ca = static_cast<int>(cl.alpha);
-    for (int y = 0; y < ch; ++y) {
-      for (int x = 0; x < cw; ++x) {
-        const int srcx = cx + (mirror ? cw - 1 - x : x);
-        const int srcy = cy + y;
-        int r = 0, g = 0, b = 0, a = 0;
-        if (srcx >= 0 && srcy >= 0 && srcx < src.width && srcy < src.height)
-          bmp_read(src, srcx, srcy, r, g, b, a);
-        if (has_tone)
-          apply_tone_px(r, g, b, tn);
-        if (has_color) {
-          r = clamp_byte(r + (static_cast<int>(cl.red) - r) * ca / 255);
-          g = clamp_byte(g + (static_cast<int>(cl.green) - g) * ca / 255);
-          b = clamp_byte(b + (static_cast<int>(cl.blue) - b) * ca / 255);
-        }
-        if (flash_color_on) {
-          r = clamp_byte(r + (static_cast<int>(fcl.red) - r) * fa / 255);
-          g = clamp_byte(g + (static_cast<int>(fcl.green) - g) * fa / 255);
-          b = clamp_byte(b + (static_cast<int>(fcl.blue) - b) * fa / 255);
-        }
-        if (has_vp_tone)
-          apply_tone_px(r, g, b, vtn);
-        if (flash_empty)
-          a = a * (flash_dur - flash_count) / flash_dur;
-        if (bush > 0 && y >= ch - bush)
-          a /= 2;
-        bmp_put(fx, x, y, r, g, b, a);
-      }
-    }
+    const unsigned bpp = pixel_size(fx.format);
+    uint8_t* d = fx.buffer.data();
+    for (int y = 0; y < f.ch; ++y)
+      for (int x = 0; x < f.cw; ++x, d += bpp)
+        sprite_fx_pixel(src, f, x, y, bpp, d);
     fx.dirty = true;
-    lv_canvas_set_buffer(obj, fx.buffer.data(), cw, ch, src.format);
+    if (fx.buffer.empty())
+      gfx::sprite_clear(obj);
+    else
+      gfx::sprite_set_pixels(obj, fx.buffer.data(), f.cw, f.ch, fx.format);
   } else {
-    mrb_iv_set(M, self, mrb_intern_lit(M, "@_fx_bitmap"), mrb_nil_value());
-    lv_canvas_set_buffer(obj, src.buffer.data(), src.width, src.height,
-                         src.format);
+    mrb_iv_set(M, self, MRB_IVSYM(_fx_bitmap), mrb_nil_value());
+    // Shown whole, the bitmap itself becomes the canvas buffer. An empty
+    // bitmap has no buffer to show; no image source draws the same nothing.
+    promote_to_direct(src);
+    if (src.buffer.empty())
+      gfx::sprite_clear(obj);
+    else
+      gfx::sprite_set_pixels(obj, src.buffer.data(), src.width, src.height,
+                             src.format);
   }
   // Repaint on the next Graphics.update, even if the contents were drawn before
   // the bitmap was attached to this sprite.
@@ -4360,12 +6466,11 @@ mrb_value spr_set_bmp(mrb_state* M, mrb_value self) {
   return rgss::sprite_bitmap_set_direct(M, self, bmp);
 }
 
-// RGSS Sprite#opacity= (0..255). The Sprite's native handle is an lv_canvas,
-// which LVGL composites; the object-level style opacity multiplies the bitmap's
+// RGSS Sprite#opacity= (0..255). The node's opacity multiplies the bitmap's
 // own alpha at blit time, which is exactly RGSS's per-sprite opacity. The value
 // is clamped and mirrored into @opacity so the Ruby reader (defaulting to 255)
-// returns what was set. A fresh sprite needs no explicit call: LVGL's default
-// object opacity is fully opaque, matching RGSS's 255 default.
+// returns what was set. A fresh sprite needs no explicit call: a new node is
+// fully opaque, matching RGSS's 255 default.
 mrb_value spr_set_opacity_body(mrb_state* M, mrb_value self, mrb_int opa);
 
 mrb_value spr_set_opacity_native_body(mrb_state* M,
@@ -4385,35 +6490,43 @@ mrb_value spr_set_opacity_body(mrb_state* M, mrb_value self, mrb_int opa) {
     opa = 0;
   else if (opa > 255)
     opa = 255;
-  lv_obj_t* obj = obj_require(M, self);
+  gfx::Node* obj = obj_require(M, self);
   // Per-frame render code pokes opacity unconditionally (the screen fade and
-  // flash sprites, every idle frame, same value). LVGL's local-style setter
-  // refreshes -- and so invalidates -- the object without comparing values,
+  // flash sprites, every idle frame, same value). The backend's setter
+  // refreshes -- and so invalidates -- the node without comparing values,
   // and a full-screen sprite invalidated every frame re-renders the whole
   // display: measured ~13ms of the frame on the Android test device. The
   // mirrored ivar is authoritative (every write goes through here), so an
   // equal value can skip the style set entirely.
-  mrb_value cur = mrb_iv_get(M, self, mrb_intern_lit(M, "@opacity"));
+  mrb_value cur = mrb_iv_get(M, self, MRB_IVSYM(opacity));
   if (mrb_fixnum_p(cur) && mrb_fixnum(cur) == opa)
     return self;
-  lv_obj_set_style_opa(obj, static_cast<lv_opa_t>(opa), 0);
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@opacity"), mrb_fixnum_value(opa));
+  gfx::sprite_set_opacity(obj, static_cast<uint8_t>(opa));
+  mrb_iv_set(M, self, MRB_IVSYM(opacity), mrb_fixnum_value(opa));
   return self;
 }
 
+// A SpriteView can only be drawn untransformed (see DRAW_TIME_SPRITE), so a
+// zoom or rotation that starts or ends one re-binds the sprite.
+void spr_retransform(mrb_state* M, mrb_value self, gfx::Node* obj, bool was) {
+  if (was != gfx::sprite_transformed(obj))
+    spr_bind_display(M, self, obj);
+}
+
 // RGSS Sprite#zoom_x= / #zoom_y= (a float multiplier, 1.0 = normal size). A
-// Sprite's native handle is an lv_canvas, an LVGL image that scales its content
-// by an integer factor where LV_SCALE_NONE (256) == 1.0. Convert the RGSS float
-// to that fixed point and apply it to the canvas; the float is mirrored into
-// @zoom_x/@zoom_y so the Ruby reader (defaulting to 1.0) returns it. A fresh
-// sprite is already LV_SCALE_NONE, matching RGSS's 1.0 default. mruby's "f"
-// coerces an Integer argument (e.g. `zoom_x = 1`) to Float.
+// sprite node scales its content by an integer factor where gfx::kScaleOne
+// (256) == 1.0. Convert the RGSS float to that fixed point and apply it; the
+// float is mirrored into @zoom_x/@zoom_y so the Ruby reader (defaulting to 1.0)
+// returns it. A fresh sprite is already unscaled, matching RGSS's 1.0 default.
+// mruby's "f" coerces an Integer argument (e.g. `zoom_x = 1`) to Float.
 mrb_value spr_set_zoom_x_native_body(mrb_state* M, mrb_value self, double z) {
   if (z < 0.0)
     z = 0.0;
-  lv_obj_t* obj = obj_require(M, self);
-  lv_image_set_scale_x(obj, static_cast<uint32_t>(z * LV_SCALE_NONE + 0.5));
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@zoom_x"), rgss::num_value(M, z));
+  gfx::Node* obj = obj_require(M, self);
+  const bool was = gfx::sprite_transformed(obj);
+  gfx::sprite_set_scale_x(obj, static_cast<uint32_t>(z * gfx::kScaleOne + 0.5));
+  spr_retransform(M, self, obj, was);
+  mrb_iv_set(M, self, MRB_IVSYM(zoom_x), rgss::num_value(M, z));
   return self;
 }
 
@@ -4427,9 +6540,11 @@ mrb_value spr_set_zoom_x(mrb_state* M, mrb_value self) {
 mrb_value spr_set_zoom_y_native_body(mrb_state* M, mrb_value self, double z) {
   if (z < 0.0)
     z = 0.0;
-  lv_obj_t* obj = obj_require(M, self);
-  lv_image_set_scale_y(obj, static_cast<uint32_t>(z * LV_SCALE_NONE + 0.5));
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@zoom_y"), rgss::num_value(M, z));
+  gfx::Node* obj = obj_require(M, self);
+  const bool was = gfx::sprite_transformed(obj);
+  gfx::sprite_set_scale_y(obj, static_cast<uint32_t>(z * gfx::kScaleOne + 0.5));
+  spr_retransform(M, self, obj, was);
+  mrb_iv_set(M, self, MRB_IVSYM(zoom_y), rgss::num_value(M, z));
   return self;
 }
 
@@ -4440,25 +6555,27 @@ mrb_value spr_set_zoom_y(mrb_state* M, mrb_value self) {
   return spr_set_zoom_y_native_body(M, self, z);
 }
 
-// RGSS Sprite#angle= (degrees, counter-clockwise, float). LVGL image rotation
+// RGSS Sprite#angle= (degrees, counter-clockwise, float). A node's rotation
 // is in 0.1-degree units, clockwise, normalised to [0, 3600), so negate and
-// scale. RGSS rotates about the sprite's (ox, oy) origin, which is the LVGL
-// image pivot (default 0,0). The @ox/@oy ivars are read here so a script that
-// sets the origin before rotating gets the right pivot; a later ox=/oy= that
-// must re-pivot simply re-assigns angle. The float is mirrored into @angle for
-// the Ruby reader.
+// scale. RGSS rotates about the sprite's (ox, oy) origin, which is the
+// sprite's pivot (default 0,0). The @ox/@oy ivars are read here so a script
+// that sets the origin before rotating gets the right pivot; a later ox=/oy=
+// that must re-pivot simply re-assigns angle. The float is mirrored into @angle
+// for the Ruby reader.
 mrb_value spr_set_angle_native_body(mrb_state* M, mrb_value self, double deg) {
-  lv_obj_t* obj = obj_require(M, self);
+  gfx::Node* obj = obj_require(M, self);
   long tenths = ::lround(-deg * 10.0) % 3600;
   if (tenths < 0)
     tenths += 3600;
-  const mrb_value ox = mrb_iv_get(M, self, mrb_intern_lit(M, "@ox"));
-  const mrb_value oy = mrb_iv_get(M, self, mrb_intern_lit(M, "@oy"));
-  lv_image_set_pivot(
+  const mrb_value ox = mrb_iv_get(M, self, MRB_IVSYM(ox));
+  const mrb_value oy = mrb_iv_get(M, self, MRB_IVSYM(oy));
+  gfx::sprite_set_pivot(
       obj, mrb_nil_p(ox) ? 0 : static_cast<int32_t>(mrb_as_int(M, ox)),
       mrb_nil_p(oy) ? 0 : static_cast<int32_t>(mrb_as_int(M, oy)));
-  lv_image_set_rotation(obj, static_cast<int32_t>(tenths));
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@angle"), rgss::num_value(M, deg));
+  const bool was = gfx::sprite_transformed(obj);
+  gfx::sprite_set_rotation(obj, static_cast<int32_t>(tenths));
+  spr_retransform(M, self, obj, was);
+  mrb_iv_set(M, self, MRB_IVSYM(angle), rgss::num_value(M, deg));
   return self;
 }
 
@@ -4469,12 +6586,12 @@ mrb_value spr_set_angle(mrb_state* M, mrb_value self) {
   return spr_set_angle_native_body(M, self, deg);
 }
 
-// RGSS Sprite#mirror= (horizontal flip). LVGL's lv_image has no flip, so this
+// RGSS Sprite#mirror= (horizontal flip). The compositor has no flip, so this
 // re-binds the canvas to a flipped scratch copy of the bitmap (or back to the
 // bitmap itself) via spr_bind_display.
 mrb_value spr_set_mirror_native_body(mrb_state* M, mrb_value self, mrb_bool m) {
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@mirror"), mrb_bool_value(m));
-  lv_obj_t* obj = obj_require(M, self);
+  mrb_iv_set(M, self, MRB_IVSYM(mirror), mrb_bool_value(m));
+  gfx::Node* obj = obj_require(M, self);
   spr_bind_display(M, self, obj);
   return self;
 }
@@ -4500,8 +6617,8 @@ mrb_value spr_set_tone(mrb_state* M, mrb_value self) {
 }
 
 mrb_value spr_set_tone_body(mrb_state* M, mrb_value self, mrb_value v) {
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@tone"), v);
-  lv_obj_t* obj = obj_require(M, self);
+  mrb_iv_set(M, self, MRB_IVSYM(tone), v);
+  gfx::Node* obj = obj_require(M, self);
   spr_bind_display(M, self, obj);
   return v;
 }
@@ -4516,8 +6633,8 @@ mrb_value spr_set_color(mrb_state* M, mrb_value self) {
 mrb_value spr_set_src_rect_native_body(mrb_state* M,
                                        mrb_value self,
                                        mrb_value v) {
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@src_rect"), v);
-  lv_obj_t* obj = obj_require(M, self);
+  mrb_iv_set(M, self, MRB_IVSYM(src_rect), v);
+  gfx::Node* obj = obj_require(M, self);
   spr_bind_display(M, self, obj);
   return v;
 }
@@ -4538,18 +6655,17 @@ mrb_value spr_update(mrb_state* M, mrb_value self) {
 
   // Advance an active flash: it fades one frame per update and clears (dropping
   // its colour) once the duration runs out.
-  const mrb_value fcnt = mrb_iv_get(M, self, mrb_intern_lit(M, "@flash_count"));
+  const mrb_value fcnt = mrb_iv_get(M, self, MRB_IVSYM(flash_count));
   int fc = mrb_test(fcnt) ? mrb_as_int(M, fcnt) : 0;
   if (fc > 0) {
     --fc;
-    mrb_iv_set(M, self, mrb_intern_lit(M, "@flash_count"),
-               mrb_fixnum_value(fc));
+    mrb_iv_set(M, self, MRB_IVSYM(flash_count), mrb_fixnum_value(fc));
     if (fc == 0)
-      mrb_iv_set(M, self, mrb_intern_lit(M, "@flash_color"), mrb_nil_value());
+      mrb_iv_set(M, self, MRB_IVSYM(flash_color), mrb_nil_value());
     recomposite = true;
   }
 
-  const mrb_value sr = mrb_iv_get(M, self, mrb_intern_lit(M, "@src_rect"));
+  const mrb_value sr = mrb_iv_get(M, self, MRB_IVSYM(src_rect));
   if (mrb_test(sr) && DATA_PTR(sr)) {
     Rect& r = DataType<Rect>::get(M, sr);
     if (r.width > 0 && r.height > 0)
@@ -4557,7 +6673,7 @@ mrb_value spr_update(mrb_state* M, mrb_value self) {
   }
 
   if (recomposite) {
-    lv_obj_t* obj = reinterpret_cast<lv_obj_t*>(DATA_PTR(self));
+    gfx::Node* obj = display_node(self);
     if (obj)
       spr_bind_display(M, self, obj);
   }
@@ -4565,19 +6681,18 @@ mrb_value spr_update(mrb_state* M, mrb_value self) {
 }
 
 // RGSS Sprite#blend_type= (0 normal, 1 add, 2 subtract) maps onto the sprite
-// canvas object's LVGL blend mode, which the compositor uses when drawing it
-// over the scene.
+// node's blend mode, which the backend uses when drawing it over the scene.
 mrb_value spr_set_blend_type_native_body(mrb_state* M,
                                          mrb_value self,
                                          mrb_int t) {
-  lv_blend_mode_t mode = LV_BLEND_MODE_NORMAL;
+  gfx::Blend mode = gfx::Blend::kNormal;
   if (t == 1)
-    mode = LV_BLEND_MODE_ADDITIVE;
+    mode = gfx::Blend::kAdd;
   else if (t == 2)
-    mode = LV_BLEND_MODE_SUBTRACTIVE;
-  lv_obj_t* obj = obj_require(M, self);
-  lv_obj_set_style_blend_mode(obj, mode, 0);
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@blend_type"), mrb_fixnum_value(t));
+    mode = gfx::Blend::kSubtract;
+  gfx::Node* obj = obj_require(M, self);
+  gfx::sprite_set_blend(obj, mode);
+  mrb_iv_set(M, self, MRB_IVSYM(blend_type), mrb_fixnum_value(t));
   return self;
 }
 
@@ -4592,8 +6707,8 @@ mrb_value spr_set_blend_type(mrb_state* M, mrb_value self) {
 mrb_value spr_set_bush_depth_native_body(mrb_state* M,
                                          mrb_value self,
                                          mrb_int d) {
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@bush_depth"), mrb_fixnum_value(d));
-  lv_obj_t* obj = obj_require(M, self);
+  mrb_iv_set(M, self, MRB_IVSYM(bush_depth), mrb_fixnum_value(d));
+  gfx::Node* obj = obj_require(M, self);
   spr_bind_display(M, self, obj);
   return self;
 }
@@ -4632,7 +6747,7 @@ mrb_value obj_set_z(mrb_state* M, mrb_value self) {
   return rgss::object_z_set_direct(M, self, z);
 }
 
-// Shared visible= for Sprite and Viewport: LVGL's HIDDEN flag also hides the
+// Shared visible= for Sprite and Viewport: a hidden node also hides its
 // whole child subtree, so hiding a Viewport hides everything drawn in it.
 mrb_value obj_set_visible(mrb_state* M, mrb_value self) {
   mrb_bool v;
@@ -4641,7 +6756,7 @@ mrb_value obj_set_visible(mrb_state* M, mrb_value self) {
 }
 
 mrb_value obj_visible(mrb_state* M, mrb_value self) {
-  mrb_value v = mrb_iv_get(M, self, mrb_intern_lit(M, "@visible"));
+  mrb_value v = mrb_iv_get(M, self, MRB_IVSYM(visible));
   return mrb_nil_p(v) ? mrb_true_value() : v;
 }
 
@@ -4655,36 +6770,33 @@ mrb_value obj_visible(mrb_state* M, mrb_value self) {
 // canvas format difference. The canvas is invalidated directly (its backing
 // buffer is not the sprite @bitmap that Graphics.update's dirty sweep watches).
 void plane_retile(mrb_state* M, mrb_value self) {
-  lv_obj_t* obj = reinterpret_cast<lv_obj_t*>(DATA_PTR(self));
+  gfx::Node* obj = display_node(self);
   if (!obj)
     return;
-  const mrb_value canvas_v =
-      mrb_iv_get(M, self, mrb_intern_lit(M, "@_plane_canvas"));
+  const mrb_value canvas_v = mrb_iv_get(M, self, MRB_IVSYM(_plane_canvas));
   if (mrb_nil_p(canvas_v))
     return;
   Bitmap& dst = DataType<Bitmap>::get(M, canvas_v);
-  const mrb_value bmp_v = mrb_iv_get(M, self, mrb_intern_lit(M, "@bitmap"));
+  const mrb_value bmp_v = mrb_iv_get(M, self, MRB_IVSYM(bitmap));
   if (mrb_nil_p(bmp_v)) {
     std::fill(dst.buffer.begin(), dst.buffer.end(), static_cast<uint8_t>(0));
-    lv_obj_invalidate(obj);
+    gfx::node_invalidate(obj);
     return;
   }
   Bitmap& src = DataType<Bitmap>::get(M, bmp_v);
   if (src.width <= 0 || src.height <= 0) {
     std::fill(dst.buffer.begin(), dst.buffer.end(), static_cast<uint8_t>(0));
-    lv_obj_invalidate(obj);
+    gfx::node_invalidate(obj);
     return;
   }
-  const mrb_int ox =
-      mrb_as_int(M, mrb_iv_get(M, self, mrb_intern_lit(M, "@ox")));
-  const mrb_int oy =
-      mrb_as_int(M, mrb_iv_get(M, self, mrb_intern_lit(M, "@oy")));
+  const mrb_int ox = mrb_as_int(M, mrb_iv_get(M, self, MRB_IVSYM(ox)));
+  const mrb_int oy = mrb_as_int(M, mrb_iv_get(M, self, MRB_IVSYM(oy)));
 
   // zoom_x/zoom_y scale the tiled pattern (nearest-neighbour): a zoom of 2.0
   // samples the source at half the rate, so the bitmap appears twice as large.
   // A non-positive or absent zoom is treated as 1.0 (the fast integer path).
-  const mrb_value zx_v = mrb_iv_get(M, self, mrb_intern_lit(M, "@zoom_x"));
-  const mrb_value zy_v = mrb_iv_get(M, self, mrb_intern_lit(M, "@zoom_y"));
+  const mrb_value zx_v = mrb_iv_get(M, self, MRB_IVSYM(zoom_x));
+  const mrb_value zy_v = mrb_iv_get(M, self, MRB_IVSYM(zoom_y));
   double zx = mrb_test(zx_v) ? rgss::num_arg(M, zx_v) : 1.0;
   double zy = mrb_test(zy_v) ? rgss::num_arg(M, zy_v) : 1.0;
   if (zx <= 0.0)
@@ -4696,8 +6808,8 @@ void plane_retile(mrb_state* M, mrb_value self) {
   // Tone (grey desaturation + RGB offset) and colour overlay are baked into the
   // tiled buffer per pixel, the same way Sprite does — so a tinted fog/parallax
   // Plane renders its tint. (Same maths as spr_bind_display.)
-  const mrb_value tone_v = mrb_iv_get(M, self, mrb_intern_lit(M, "@tone"));
-  const mrb_value color_v = mrb_iv_get(M, self, mrb_intern_lit(M, "@color"));
+  const mrb_value tone_v = mrb_iv_get(M, self, MRB_IVSYM(tone));
+  const mrb_value color_v = mrb_iv_get(M, self, MRB_IVSYM(color));
   Tone tn{};
   Color cl{0, 0, 0, 0};
   if (mrb_test(tone_v) && DATA_PTR(tone_v))
@@ -4708,8 +6820,7 @@ void plane_retile(mrb_state* M, mrb_value self) {
   const bool has_color = cl.alpha != 0;
   const int ca = static_cast<int>(cl.alpha);
   // ...and then the viewport's tone over the result, as for a sprite.
-  const Tone vtn =
-      viewport_tone(M, mrb_iv_get(M, self, mrb_intern_lit(M, "@viewport")));
+  const Tone vtn = viewport_tone(M, mrb_iv_get(M, self, MRB_IVSYM(viewport)));
   const bool has_vp_tone = tone_is_set(vtn);
 
   for (int y = 0; y < dst.height; ++y) {
@@ -4734,7 +6845,7 @@ void plane_retile(mrb_state* M, mrb_value self) {
       bmp_put(dst, x, y, r, g, b, a);
     }
   }
-  lv_obj_invalidate(obj);
+  gfx::node_invalidate(obj);
 }
 
 mrb_value plane_init(mrb_state* M, mrb_value self) {
@@ -4743,12 +6854,12 @@ mrb_value plane_init(mrb_state* M, mrb_value self) {
 
   mrb_int w = 0, h = 0;
   if (mrb_nil_p(vp)) {
-    lv_display_t* d = get_display(M);
-    w = lv_display_get_horizontal_resolution(d);
-    h = lv_display_get_vertical_resolution(d);
+    int32_t dw, dh;
+    gfx::display_size(get_display(M), dw, dh);
+    w = dw;
+    h = dh;
   } else {
-    Rect& r =
-        DataType<Rect>::get(M, mrb_iv_get(M, vp, mrb_intern_lit(M, "@rect")));
+    Rect& r = DataType<Rect>::get(M, mrb_iv_get(M, vp, MRB_IVSYM(rect)));
     w = r.width;
     h = r.height;
   }
@@ -4757,34 +6868,35 @@ mrb_value plane_init(mrb_state* M, mrb_value self) {
   if (h <= 0)
     h = 1;
 
-  lv_obj_t* c = lv_canvas_create(parent_object(M, vp));
-  wrap_lv_obj(M, self, c);
+  display_init(M, self, &plane_type);
+  gfx::Node* c = gfx::sprite_new(parent_object(M, vp));
+  wrap_node(M, self, c);
   register_zobj(M, self);
-  lv_obj_set_pos(c, 0, 0);
+  gfx::node_set_pos(c, 0, 0);
 
-  RClass* bmp_class =
-      mrb_class_get_under(M, mrb_module_get(M, "RGSS"), "Bitmap");
+  RClass* bmp_class = mrb_class_get_under_id(
+      M, mrb_module_get_id(M, MRB_SYM(RGSS)), MRB_SYM(Bitmap));
   const mrb_value canvas_v =
-      DataType<Bitmap>::make(M, bmp_class, w, h, LV_COLOR_FORMAT_ARGB8888);
+      DataType<Bitmap>::make(M, bmp_class, w, h, kPixelARGB8888);
   Bitmap& canvas = DataType<Bitmap>::get(M, canvas_v);
   std::fill(canvas.buffer.begin(), canvas.buffer.end(),
             static_cast<uint8_t>(0));
-  lv_canvas_set_buffer(c, canvas.buffer.data(), w, h, LV_COLOR_FORMAT_ARGB8888);
+  gfx::sprite_set_pixels(c, canvas.buffer.data(), w, h, kPixelARGB8888);
 
   // Hold the canvas buffer (a Bitmap) and the viewport on the plane so the GC
   // keeps them alive for its lifetime.
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@_plane_canvas"), canvas_v);
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@viewport"), vp);
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@bitmap"), mrb_nil_value());
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@ox"), mrb_fixnum_value(0));
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@oy"), mrb_fixnum_value(0));
+  mrb_iv_set(M, self, MRB_IVSYM(_plane_canvas), canvas_v);
+  mrb_iv_set(M, self, MRB_IVSYM(viewport), vp);
+  mrb_iv_set(M, self, MRB_IVSYM(bitmap), mrb_nil_value());
+  mrb_iv_set(M, self, MRB_IVSYM(ox), mrb_fixnum_value(0));
+  mrb_iv_set(M, self, MRB_IVSYM(oy), mrb_fixnum_value(0));
   return self;
 }
 
 mrb_value plane_set_bmp_native_body(mrb_state* M,
                                     mrb_value self,
                                     mrb_value bmp) {
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@bitmap"), bmp);
+  mrb_iv_set(M, self, MRB_IVSYM(bitmap), bmp);
   plane_retile(M, self);
   return bmp;
 }
@@ -4801,10 +6913,10 @@ mrb_value plane_set_bmp(mrb_state* M, mrb_value self) {
 // a CPU-side re-composite rather than a cheap draw-time offset, so without
 // this guard a stationary Plane still pays a full retile every frame.
 mrb_value plane_set_ox_native_body(mrb_state* M, mrb_value self, mrb_int ox) {
-  const mrb_value cur = mrb_iv_get(M, self, mrb_intern_lit(M, "@ox"));
+  const mrb_value cur = mrb_iv_get(M, self, MRB_IVSYM(ox));
   if (mrb_fixnum_p(cur) && mrb_fixnum(cur) == ox)
     return self;
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@ox"), mrb_fixnum_value(ox));
+  mrb_iv_set(M, self, MRB_IVSYM(ox), mrb_fixnum_value(ox));
   plane_retile(M, self);
   return self;
 }
@@ -4816,10 +6928,10 @@ mrb_value plane_set_ox(mrb_state* M, mrb_value self) {
 }
 
 mrb_value plane_set_oy_native_body(mrb_state* M, mrb_value self, mrb_int oy) {
-  const mrb_value cur = mrb_iv_get(M, self, mrb_intern_lit(M, "@oy"));
+  const mrb_value cur = mrb_iv_get(M, self, MRB_IVSYM(oy));
   if (mrb_fixnum_p(cur) && mrb_fixnum(cur) == oy)
     return self;
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@oy"), mrb_fixnum_value(oy));
+  mrb_iv_set(M, self, MRB_IVSYM(oy), mrb_fixnum_value(oy));
   plane_retile(M, self);
   return self;
 }
@@ -4835,7 +6947,7 @@ mrb_value plane_set_oy(mrb_state* M, mrb_value self) {
 mrb_value plane_set_tone_native_body(mrb_state* M,
                                      mrb_value self,
                                      mrb_value v) {
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@tone"), v);
+  mrb_iv_set(M, self, MRB_IVSYM(tone), v);
   plane_retile(M, self);
   return v;
 }
@@ -4855,7 +6967,7 @@ mrb_value plane_set_color(mrb_state* M, mrb_value self) {
 // Plane#zoom_x= / #zoom_y= scale the tiled pattern; plane_retile samples the
 // source at the reciprocal rate, so assigning a zoom re-tiles.
 mrb_value plane_set_zoom_x_native_body(mrb_state* M, mrb_value self, double z) {
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@zoom_x"), rgss::num_value(M, z));
+  mrb_iv_set(M, self, MRB_IVSYM(zoom_x), rgss::num_value(M, z));
   plane_retile(M, self);
   return self;
 }
@@ -4868,7 +6980,7 @@ mrb_value plane_set_zoom_x(mrb_state* M, mrb_value self) {
 }
 
 mrb_value plane_set_zoom_y_native_body(mrb_state* M, mrb_value self, double z) {
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@zoom_y"), rgss::num_value(M, z));
+  mrb_iv_set(M, self, MRB_IVSYM(zoom_y), rgss::num_value(M, z));
   plane_retile(M, self);
   return self;
 }
@@ -5307,46 +7419,45 @@ static const int TILEMAP_STRIP_SLOTS = 24;
 // it with the character sprites that share the viewport -- which is the whole
 // point of the exercise.
 Bitmap* tilemap_strip(mrb_state* M, mrb_value self, int b, int w) {
-  mrb_value strips = mrb_iv_get(M, self, mrb_intern_lit(M, "@_tm_strips"));
+  mrb_value strips = mrb_iv_get(M, self, MRB_IVSYM(_tm_strips));
   if (!mrb_hash_p(strips)) {
     strips = mrb_hash_new(M);
-    mrb_iv_set(M, self, mrb_intern_lit(M, "@_tm_strips"), strips);
+    mrb_iv_set(M, self, MRB_IVSYM(_tm_strips), strips);
   }
   const int slot =
       ((b % TILEMAP_STRIP_SLOTS) + TILEMAP_STRIP_SLOTS) % TILEMAP_STRIP_SLOTS;
   const mrb_value key = mrb_fixnum_value(slot);
   const mrb_value found = mrb_hash_get(M, strips, key);
-  if (mrb_test(found) && DATA_PTR(found)) {
+  if (mrb_test(found) && display_node(found)) {
     // The slot may have been holding a different bucket before the map
     // scrolled; it is reused in place rather than reallocated, so record which
     // bucket it carries now for the placement pass.
-    mrb_iv_set(M, found, mrb_intern_lit(M, "@_bucket"), mrb_fixnum_value(b));
-    return &DataType<Bitmap>::get(
-        M, mrb_iv_get(M, found, mrb_intern_lit(M, "@_bitmap")));
+    mrb_iv_set(M, found, MRB_IVSYM(_bucket), mrb_fixnum_value(b));
+    return &DataType<Bitmap>::get(M, mrb_iv_get(M, found, MRB_IVSYM(_bitmap)));
   }
   if (w <= 0)
     return nullptr;
   // Everything below allocates; keep it out of the GC's way until the strip is
   // reachable from the hash.
   const int arena = mrb_gc_arena_save(M);
-  const mrb_value vp = mrb_iv_get(M, self, mrb_intern_lit(M, "@viewport"));
+  const mrb_value vp = mrb_iv_get(M, self, MRB_IVSYM(viewport));
   const int h = TILEMAP_PRIO_SPAN * TILE_SIZE;
-  lv_obj_t* c = lv_canvas_create(parent_object(M, vp));
-  lv_obj_set_pos(c, 0, 0);
   const mrb_value obj = mrb_obj_value(
-      mrb_data_object_alloc(M, mrb_obj_class(M, self), c, &obj_type));
-  lv_obj_set_user_data(c, mrb_ptr(obj));
-  lv_obj_add_event_cb(c, on_lv_delete, LV_EVENT_DELETE, nullptr);
+      mrb_data_object_alloc(M, mrb_obj_class(M, self), nullptr, nullptr));
+  display_init(M, obj, &tilemap_part_type);
+  gfx::Node* c = gfx::sprite_new(parent_object(M, vp));
+  gfx::node_set_pos(c, 0, 0);
+  wrap_node(M, obj, c);
   register_zobj(M, obj);
-  RClass* bmp_class =
-      mrb_class_get_under(M, mrb_module_get(M, "RGSS"), "Bitmap");
+  RClass* bmp_class = mrb_class_get_under_id(
+      M, mrb_module_get_id(M, MRB_SYM(RGSS)), MRB_SYM(Bitmap));
   const mrb_value bmp_v =
-      DataType<Bitmap>::make(M, bmp_class, w, h, LV_COLOR_FORMAT_ARGB8888);
+      DataType<Bitmap>::make(M, bmp_class, w, h, kPixelARGB8888);
   Bitmap& bmp = DataType<Bitmap>::get(M, bmp_v);
   std::fill(bmp.buffer.begin(), bmp.buffer.end(), static_cast<uint8_t>(0));
-  lv_canvas_set_buffer(c, bmp.buffer.data(), w, h, LV_COLOR_FORMAT_ARGB8888);
-  mrb_iv_set(M, obj, mrb_intern_lit(M, "@_bitmap"), bmp_v);
-  mrb_iv_set(M, obj, mrb_intern_lit(M, "@_bucket"), mrb_fixnum_value(b));
+  gfx::sprite_set_pixels(c, bmp.buffer.data(), w, h, kPixelARGB8888);
+  mrb_iv_set(M, obj, MRB_IVSYM(_bitmap), bmp_v);
+  mrb_iv_set(M, obj, MRB_IVSYM(_bucket), mrb_fixnum_value(b));
   mrb_hash_set(M, strips, key, obj);
   mrb_gc_arena_restore(M, arena);
   return &bmp;
@@ -5358,19 +7469,18 @@ using TilemapStrip = std::pair<int, mrb_value>;
 
 std::vector<TilemapStrip> tilemap_strips(mrb_state* M, mrb_value self) {
   std::vector<TilemapStrip> out;
-  const mrb_value strips =
-      mrb_iv_get(M, self, mrb_intern_lit(M, "@_tm_strips"));
+  const mrb_value strips = mrb_iv_get(M, self, MRB_IVSYM(_tm_strips));
   if (!mrb_hash_p(strips))
     return out;
   const mrb_value keys = mrb_hash_keys(M, strips);
   for (mrb_int i = 0; i < ary_size(keys); ++i) {
     const mrb_value k = mrb_ary_ref(M, keys, i);
     const mrb_value v = mrb_hash_get(M, strips, k);
-    if (!mrb_test(v) || !DATA_PTR(v))
+    if (!mrb_test(v) || !display_node(v))
       continue;
     // The bucket the slot currently carries, which is what its position and z
     // are derived from -- not the slot index the hash is keyed by.
-    const mrb_value b = mrb_iv_get(M, v, mrb_intern_lit(M, "@_bucket"));
+    const mrb_value b = mrb_iv_get(M, v, MRB_IVSYM(_bucket));
     out.push_back({mrb_test(b) ? static_cast<int>(mrb_as_int(M, b)) : 0, v});
   }
   return out;
@@ -5415,7 +7525,7 @@ bool tilemap_refresh_vx(mrb_state* M,
                         mrb_int oy,
                         int anim) {
   Table& md = DataType<Table>::get(M, md_v);
-  const mrb_value flags_v = mrb_iv_get(M, self, mrb_intern_lit(M, "@flags"));
+  const mrb_value flags_v = mrb_iv_get(M, self, MRB_IVSYM(flags));
   Table* flags = (mrb_test(flags_v) && DATA_PTR(flags_v))
                      ? &DataType<Table>::get(M, flags_v)
                      : nullptr;
@@ -5526,8 +7636,7 @@ void tilemap_apply_viewport_tone(mrb_state* M,
                                  mrb_value self,
                                  Bitmap& dst,
                                  Bitmap* above) {
-  const Tone tn =
-      viewport_tone(M, mrb_iv_get(M, self, mrb_intern_lit(M, "@viewport")));
+  const Tone tn = viewport_tone(M, mrb_iv_get(M, self, MRB_IVSYM(viewport)));
   if (!tone_is_set(tn))
     return;
   Bitmap* targets[2] = {&dst, above};
@@ -5565,18 +7674,17 @@ void tilemap_apply_viewport_tone(mrb_state* M,
 // shape: created once, held on the tilemap so the GC keeps it alive, torn
 // down by tilemap_dispose exactly as before.
 void tilemap_ensure_above(mrb_state* M, mrb_value self, int w, int h) {
-  const mrb_value existing =
-      mrb_iv_get(M, self, mrb_intern_lit(M, "@_tm_above_obj"));
-  if (mrb_test(existing) && DATA_PTR(existing))
+  const mrb_value existing = mrb_iv_get(M, self, MRB_IVSYM(_tm_above_obj));
+  if (mrb_test(existing) && display_node(existing))
     return;
 
-  const mrb_value vp = mrb_iv_get(M, self, mrb_intern_lit(M, "@viewport"));
-  lv_obj_t* ac = lv_canvas_create(parent_object(M, vp));
-  lv_obj_set_pos(ac, 0, 0);
+  const mrb_value vp = mrb_iv_get(M, self, MRB_IVSYM(viewport));
   const mrb_value above_obj = mrb_obj_value(
-      mrb_data_object_alloc(M, mrb_obj_class(M, self), ac, &obj_type));
-  lv_obj_set_user_data(ac, mrb_ptr(above_obj));
-  lv_obj_add_event_cb(ac, on_lv_delete, LV_EVENT_DELETE, nullptr);
+      mrb_data_object_alloc(M, mrb_obj_class(M, self), nullptr, nullptr));
+  display_init(M, above_obj, &tilemap_part_type);
+  gfx::Node* ac = gfx::sprite_new(parent_object(M, vp));
+  gfx::node_set_pos(ac, 0, 0);
+  wrap_node(M, above_obj, ac);
   register_zobj(M, above_obj);
   // Sync to whatever this tilemap's own z/visible already are, rather than
   // the fixed z=TILEMAP_ABOVE_Z/always-visible the old eager tilemap_init
@@ -5584,103 +7692,94 @@ void tilemap_ensure_above(mrb_state* M, mrb_value self, int w, int h) {
   // either, so it was trivially right by construction, but a lazy create can
   // now run well after a script has already set `z=`/`visible=` on the
   // tilemap (its first VX-path refresh, not its construction).
-  const mrb_value self_z = mrb_iv_get(M, self, mrb_intern_lit(M, "@z"));
+  const mrb_value self_z = mrb_iv_get(M, self, MRB_IVSYM(z));
   const mrb_int z = mrb_test(self_z) ? mrb_as_int(M, self_z) : 0;
-  mrb_iv_set(M, above_obj, mrb_intern_lit(M, "@z"),
-             mrb_fixnum_value(z + TILEMAP_ABOVE_Z));
-  const mrb_value self_visible =
-      mrb_iv_get(M, self, mrb_intern_lit(M, "@visible"));
+  mrb_iv_set(M, above_obj, MRB_IVSYM(z), mrb_fixnum_value(z + TILEMAP_ABOVE_Z));
+  const mrb_value self_visible = mrb_iv_get(M, self, MRB_IVSYM(visible));
   if (!mrb_nil_p(self_visible) && !mrb_test(self_visible))
-    lv_obj_add_flag(ac, LV_OBJ_FLAG_HIDDEN);
+    gfx::node_set_hidden(ac, true);
   update_z(M);
 
-  RClass* bmp_class =
-      mrb_class_get_under(M, mrb_module_get(M, "RGSS"), "Bitmap");
+  RClass* bmp_class = mrb_class_get_under_id(
+      M, mrb_module_get_id(M, MRB_SYM(RGSS)), MRB_SYM(Bitmap));
   const mrb_value above_canvas_v =
-      DataType<Bitmap>::make(M, bmp_class, w, h, LV_COLOR_FORMAT_ARGB8888);
+      DataType<Bitmap>::make(M, bmp_class, w, h, kPixelARGB8888);
   Bitmap& above_canvas = DataType<Bitmap>::get(M, above_canvas_v);
   std::fill(above_canvas.buffer.begin(), above_canvas.buffer.end(),
             static_cast<uint8_t>(0));
-  lv_canvas_set_buffer(ac, above_canvas.buffer.data(), w, h,
-                       LV_COLOR_FORMAT_ARGB8888);
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@_tm_above_obj"), above_obj);
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@_tm_above_canvas"), above_canvas_v);
+  gfx::sprite_set_pixels(ac, above_canvas.buffer.data(), w, h, kPixelARGB8888);
+  mrb_iv_set(M, self, MRB_IVSYM(_tm_above_obj), above_obj);
+  mrb_iv_set(M, self, MRB_IVSYM(_tm_above_canvas), above_canvas_v);
 }
 
 void tilemap_refresh(mrb_state* M, mrb_value self) {
-  lv_obj_t* obj = reinterpret_cast<lv_obj_t*>(DATA_PTR(self));
+  gfx::Node* obj = display_node(self);
   if (!obj)
     return;
-  const mrb_value canvas_v =
-      mrb_iv_get(M, self, mrb_intern_lit(M, "@_tm_canvas"));
+  const mrb_value canvas_v = mrb_iv_get(M, self, MRB_IVSYM(_tm_canvas));
   if (mrb_nil_p(canvas_v))
     return;
   Bitmap& dst = DataType<Bitmap>::get(M, canvas_v);
   std::fill(dst.buffer.begin(), dst.buffer.end(), static_cast<uint8_t>(0));
 
-  const mrb_value ts_v = mrb_iv_get(M, self, mrb_intern_lit(M, "@tileset"));
-  const mrb_value md_v = mrb_iv_get(M, self, mrb_intern_lit(M, "@map_data"));
+  const mrb_value ts_v = mrb_iv_get(M, self, MRB_IVSYM(tileset));
+  const mrb_value md_v = mrb_iv_get(M, self, MRB_IVSYM(map_data));
 
   // RPG Maker VX / VX Ace address their nine sheets through `bitmaps` instead
   // of XP's single `tileset` + `autotiles`, and describe each tile with the
   // `flags` table rather than `priorities`. A tilemap that has been given any
   // sheet is drawn the VX way; everything below stays the XP path.
-  const mrb_value bmps_v = mrb_iv_get(M, self, mrb_intern_lit(M, "@bitmaps"));
+  const mrb_value bmps_v = mrb_iv_get(M, self, MRB_IVSYM(bitmaps));
   const bool is_vx =
       vx_has_sheets(M, bmps_v) && mrb_test(md_v) && DATA_PTR(md_v);
 
-  // The priority "above" canvas and its LVGL object, so priority tiles can be
+  // The priority "above" canvas and its display node, so priority tiles can be
   // routed to it and it can be invalidated alongside the ground canvas -- see
   // tilemap_ensure_above's own comment for why this is only ever created for
   // the VX path.
   if (is_vx)
     tilemap_ensure_above(M, self, dst.width, dst.height);
-  const mrb_value above_v =
-      mrb_iv_get(M, self, mrb_intern_lit(M, "@_tm_above_canvas"));
+  const mrb_value above_v = mrb_iv_get(M, self, MRB_IVSYM(_tm_above_canvas));
   Bitmap* above = (mrb_test(above_v) && DATA_PTR(above_v))
                       ? &DataType<Bitmap>::get(M, above_v)
                       : nullptr;
   if (above)
     std::fill(above->buffer.begin(), above->buffer.end(),
               static_cast<uint8_t>(0));
-  const mrb_value above_obj_v =
-      mrb_iv_get(M, self, mrb_intern_lit(M, "@_tm_above_obj"));
-  lv_obj_t* above_lv = (mrb_test(above_obj_v) && DATA_PTR(above_obj_v))
-                           ? reinterpret_cast<lv_obj_t*>(DATA_PTR(above_obj_v))
-                           : nullptr;
+  const mrb_value above_obj_v = mrb_iv_get(M, self, MRB_IVSYM(_tm_above_obj));
+  gfx::Node* above_lv =
+      mrb_test(above_obj_v) ? display_node(above_obj_v) : nullptr;
 
   // Per-tile priority table (0..5 per tile id); tiles with priority >= 1 draw
   // into the above layer. A nil or short table leaves everything at priority 0.
-  const mrb_value pr_v = mrb_iv_get(M, self, mrb_intern_lit(M, "@priorities"));
+  const mrb_value pr_v = mrb_iv_get(M, self, MRB_IVSYM(priorities));
   Table* pr = (mrb_test(pr_v) && DATA_PTR(pr_v))
                   ? &DataType<Table>::get(M, pr_v)
                   : nullptr;
 
   if (is_vx) {
-    const mrb_value anim_v =
-        mrb_iv_get(M, self, mrb_intern_lit(M, "@_tm_anim"));
-    const bool animated = tilemap_refresh_vx(
-        M, self, dst, above, bmps_v, md_v,
-        mrb_as_int(M, mrb_iv_get(M, self, mrb_intern_lit(M, "@ox"))),
-        mrb_as_int(M, mrb_iv_get(M, self, mrb_intern_lit(M, "@oy"))),
-        mrb_test(anim_v) ? mrb_as_int(M, anim_v) : 0);
-    mrb_iv_set(M, self, mrb_intern_lit(M, "@_tm_animated"),
-               mrb_bool_value(animated));
+    const mrb_value anim_v = mrb_iv_get(M, self, MRB_IVSYM(_tm_anim));
+    const bool animated =
+        tilemap_refresh_vx(M, self, dst, above, bmps_v, md_v,
+                           mrb_as_int(M, mrb_iv_get(M, self, MRB_IVSYM(ox))),
+                           mrb_as_int(M, mrb_iv_get(M, self, MRB_IVSYM(oy))),
+                           mrb_test(anim_v) ? mrb_as_int(M, anim_v) : 0);
+    mrb_iv_set(M, self, MRB_IVSYM(_tm_animated), mrb_bool_value(animated));
     tilemap_apply_viewport_tone(M, self, dst, above);
     dst.dirty = true;
     if (above)
       above->dirty = true;
-    lv_obj_invalidate(obj);
+    gfx::node_invalidate(obj);
     if (above_lv)
-      lv_obj_invalidate(above_lv);
+      gfx::node_invalidate(above_lv);
     return;
   }
 
   if (!mrb_test(ts_v) || !DATA_PTR(ts_v) || !mrb_test(md_v) ||
       !DATA_PTR(md_v)) {
-    lv_obj_invalidate(obj);
+    gfx::node_invalidate(obj);
     if (above_lv)
-      lv_obj_invalidate(above_lv);
+      gfx::node_invalidate(above_lv);
     return;
   }
   Bitmap& ts = DataType<Bitmap>::get(M, ts_v);
@@ -5688,12 +7787,9 @@ void tilemap_refresh(mrb_state* M, mrb_value self) {
   const int cols = ts.width >= TILE_SIZE ? ts.width / TILE_SIZE : TILESET_COLS;
   const int mapw = md.xsize, maph = md.ysize;
   const int layers = md.zsize < 3 ? md.zsize : 3;
-  const mrb_int ox =
-      mrb_as_int(M, mrb_iv_get(M, self, mrb_intern_lit(M, "@ox")));
-  const mrb_int oy =
-      mrb_as_int(M, mrb_iv_get(M, self, mrb_intern_lit(M, "@oy")));
-  const mrb_value autotiles_v =
-      mrb_iv_get(M, self, mrb_intern_lit(M, "@autotiles"));
+  const mrb_int ox = mrb_as_int(M, mrb_iv_get(M, self, MRB_IVSYM(ox)));
+  const mrb_int oy = mrb_as_int(M, mrb_iv_get(M, self, MRB_IVSYM(oy)));
+  const mrb_value autotiles_v = mrb_iv_get(M, self, MRB_IVSYM(autotiles));
   const bool have_autotiles = mrb_array_p(autotiles_v);
 
   // Autotile animation: an autotile bitmap wider than one 96px frame holds
@@ -5702,7 +7798,7 @@ void tilemap_refresh(mrb_state* M, mrb_value self) {
   // counter / 16, mod 4. `any_anim` records whether this map actually has an
   // animated autotile, so tilemap_update can skip the periodic re-tile when the
   // map is static.
-  const mrb_value anim_v = mrb_iv_get(M, self, mrb_intern_lit(M, "@_tm_anim"));
+  const mrb_value anim_v = mrb_iv_get(M, self, MRB_IVSYM(_tm_anim));
   const int anim = mrb_test(anim_v) ? mrb_as_int(M, anim_v) : 0;
   const int frame_idx = (anim / 16) % 4;
   bool any_anim = false;
@@ -5711,8 +7807,8 @@ void tilemap_refresh(mrb_state* M, mrb_value self) {
   // rather than freed, so scrolling back does not reallocate it.
   std::vector<int> used_buckets;
   for (const auto& e : tilemap_strips(M, self)) {
-    Bitmap& b = DataType<Bitmap>::get(
-        M, mrb_iv_get(M, e.second, mrb_intern_lit(M, "@_bitmap")));
+    Bitmap& b =
+        DataType<Bitmap>::get(M, mrb_iv_get(M, e.second, MRB_IVSYM(_bitmap)));
     std::fill(b.buffer.begin(), b.buffer.end(), static_cast<uint8_t>(0));
   }
 
@@ -5794,33 +7890,32 @@ void tilemap_refresh(mrb_state* M, mrb_value self) {
       }
     }
   }
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@_tm_animated"),
-             mrb_bool_value(any_anim));
+  mrb_iv_set(M, self, MRB_IVSYM(_tm_animated), mrb_bool_value(any_anim));
   tilemap_apply_viewport_tone(M, self, dst, above);
 
   // Place every strip and give it the z its bucket sorts at. Both depend on oy,
   // so both are refreshed here rather than once at creation -- this runs on
   // every scroll, which is exactly when they move.
   const Tone strip_tone =
-      viewport_tone(M, mrb_iv_get(M, self, mrb_intern_lit(M, "@viewport")));
+      viewport_tone(M, mrb_iv_get(M, self, MRB_IVSYM(viewport)));
   for (const auto& e : tilemap_strips(M, self)) {
-    lv_obj_t* sc = reinterpret_cast<lv_obj_t*>(DATA_PTR(e.second));
+    gfx::Node* sc = display_node(e.second);
     if (!sc)
       continue;
     const bool used = std::find(used_buckets.begin(), used_buckets.end(),
                                 e.first) != used_buckets.end();
     if (!used) {
-      lv_obj_add_flag(sc, LV_OBJ_FLAG_HIDDEN);
+      gfx::node_set_hidden(sc, true);
       continue;
     }
-    lv_obj_remove_flag(sc, LV_OBJ_FLAG_HIDDEN);
+    gfx::node_set_hidden(sc, false);
     const int top_row = e.first - TILEMAP_PRIO_SPAN;
-    lv_obj_set_pos(sc, 0, top_row * TILE_SIZE - static_cast<int>(oy));
-    mrb_iv_set(M, e.second, mrb_intern_lit(M, "@z"),
+    gfx::node_set_pos(sc, 0, top_row * TILE_SIZE - static_cast<int>(oy));
+    mrb_iv_set(M, e.second, MRB_IVSYM(z),
                mrb_fixnum_value(e.first * TILE_SIZE + TILE_SIZE -
                                 static_cast<mrb_int>(oy)));
-    Bitmap& sb = DataType<Bitmap>::get(
-        M, mrb_iv_get(M, e.second, mrb_intern_lit(M, "@_bitmap")));
+    Bitmap& sb =
+        DataType<Bitmap>::get(M, mrb_iv_get(M, e.second, MRB_IVSYM(_bitmap)));
     if (tone_is_set(strip_tone)) {
       for (int y = 0; y < sb.height; ++y) {
         for (int x = 0; x < sb.width; ++x) {
@@ -5834,16 +7929,16 @@ void tilemap_refresh(mrb_state* M, mrb_value self) {
       }
     }
     sb.dirty = true;
-    lv_obj_invalidate(sc);
+    gfx::node_invalidate(sc);
   }
   if (!used_buckets.empty())
     update_z(M);
 
   if (above)
     above->dirty = true;
-  lv_obj_invalidate(obj);
+  gfx::node_invalidate(obj);
   if (above_lv)
-    lv_obj_invalidate(above_lv);
+    gfx::node_invalidate(above_lv);
 }
 
 mrb_value tilemap_init(mrb_state* M, mrb_value self) {
@@ -5852,12 +7947,12 @@ mrb_value tilemap_init(mrb_state* M, mrb_value self) {
 
   mrb_int w = 0, h = 0;
   if (mrb_nil_p(vp)) {
-    lv_display_t* d = get_display(M);
-    w = lv_display_get_horizontal_resolution(d);
-    h = lv_display_get_vertical_resolution(d);
+    int32_t dw, dh;
+    gfx::display_size(get_display(M), dw, dh);
+    w = dw;
+    h = dh;
   } else {
-    Rect& r =
-        DataType<Rect>::get(M, mrb_iv_get(M, vp, mrb_intern_lit(M, "@rect")));
+    Rect& r = DataType<Rect>::get(M, mrb_iv_get(M, vp, MRB_IVSYM(rect)));
     w = r.width;
     h = r.height;
   }
@@ -5866,27 +7961,28 @@ mrb_value tilemap_init(mrb_state* M, mrb_value self) {
   if (h <= 0)
     h = 1;
 
-  lv_obj_t* c = lv_canvas_create(parent_object(M, vp));
-  wrap_lv_obj(M, self, c);
+  display_init(M, self, &tilemap_type);
+  gfx::Node* c = gfx::sprite_new(parent_object(M, vp));
+  wrap_node(M, self, c);
   register_zobj(M, self);
-  lv_obj_set_pos(c, 0, 0);
+  gfx::node_set_pos(c, 0, 0);
 
-  RClass* bmp_class =
-      mrb_class_get_under(M, mrb_module_get(M, "RGSS"), "Bitmap");
+  RClass* bmp_class = mrb_class_get_under_id(
+      M, mrb_module_get_id(M, MRB_SYM(RGSS)), MRB_SYM(Bitmap));
   const mrb_value canvas_v =
-      DataType<Bitmap>::make(M, bmp_class, w, h, LV_COLOR_FORMAT_ARGB8888);
+      DataType<Bitmap>::make(M, bmp_class, w, h, kPixelARGB8888);
   Bitmap& canvas = DataType<Bitmap>::get(M, canvas_v);
   std::fill(canvas.buffer.begin(), canvas.buffer.end(),
             static_cast<uint8_t>(0));
-  lv_canvas_set_buffer(c, canvas.buffer.data(), w, h, LV_COLOR_FORMAT_ARGB8888);
+  gfx::sprite_set_pixels(c, canvas.buffer.data(), w, h, kPixelARGB8888);
 
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@_tm_canvas"), canvas_v);
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@viewport"), vp);
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@tileset"), mrb_nil_value());
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@map_data"), mrb_nil_value());
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@ox"), mrb_fixnum_value(0));
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@oy"), mrb_fixnum_value(0));
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@_tm_anim"), mrb_fixnum_value(0));
+  mrb_iv_set(M, self, MRB_IVSYM(_tm_canvas), canvas_v);
+  mrb_iv_set(M, self, MRB_IVSYM(viewport), vp);
+  mrb_iv_set(M, self, MRB_IVSYM(tileset), mrb_nil_value());
+  mrb_iv_set(M, self, MRB_IVSYM(map_data), mrb_nil_value());
+  mrb_iv_set(M, self, MRB_IVSYM(ox), mrb_fixnum_value(0));
+  mrb_iv_set(M, self, MRB_IVSYM(oy), mrb_fixnum_value(0));
+  mrb_iv_set(M, self, MRB_IVSYM(_tm_anim), mrb_fixnum_value(0));
 
   // Priority "above" layer: no longer created here. It is only ever drawn
   // into by the VX/VX Ace tile model, so it is now allocated lazily on the
@@ -5895,18 +7991,17 @@ mrb_value tilemap_init(mrb_state* M, mrb_value self) {
 }
 
 // Tearing down the tilemap also tears down its companion "above" canvas (a
-// separate LVGL object that obj_dispose on the tilemap would otherwise leave
+// separate display node that obj_dispose on the tilemap would otherwise leave
 // on screen and in the z-order set).
 mrb_value tilemap_dispose(mrb_state* M, mrb_value self) {
-  const mrb_value above =
-      mrb_iv_get(M, self, mrb_intern_lit(M, "@_tm_above_obj"));
-  if (mrb_test(above) && DATA_PTR(above))
+  const mrb_value above = mrb_iv_get(M, self, MRB_IVSYM(_tm_above_obj));
+  if (mrb_test(above) && display_node(above))
     obj_dispose(M, above);
-  // Each priority strip is its own LVGL object in the z set; disposing the
+  // Each priority strip is its own display node in the z set; disposing the
   // tilemap alone would leave them on screen and sorting.
   for (const auto& e : tilemap_strips(M, self))
     obj_dispose(M, e.second);
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@_tm_strips"), mrb_nil_value());
+  mrb_iv_set(M, self, MRB_IVSYM(_tm_strips), mrb_nil_value());
   return obj_dispose(M, self);
 }
 
@@ -5915,12 +8010,12 @@ mrb_value tilemap_dispose(mrb_state* M, mrb_value self) {
 // frame boundary and needs a re-tile — and only when the map has an animated
 // autotile at all (recorded by tilemap_refresh). A static map does no work.
 mrb_value tilemap_update(mrb_state* M, mrb_value self) {
-  if (!mrb_test(mrb_iv_get(M, self, mrb_intern_lit(M, "@_tm_animated"))))
+  if (!mrb_test(mrb_iv_get(M, self, MRB_IVSYM(_tm_animated))))
     return self;
-  const mrb_value anim_v = mrb_iv_get(M, self, mrb_intern_lit(M, "@_tm_anim"));
+  const mrb_value anim_v = mrb_iv_get(M, self, MRB_IVSYM(_tm_anim));
   const int anim = mrb_test(anim_v) ? mrb_as_int(M, anim_v) : 0;
   const int next = (anim + 1) % 64;
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@_tm_anim"), mrb_fixnum_value(next));
+  mrb_iv_set(M, self, MRB_IVSYM(_tm_anim), mrb_fixnum_value(next));
   if (anim / 16 != next / 16)
     tilemap_refresh(M, self);
   return self;
@@ -5929,7 +8024,7 @@ mrb_value tilemap_update(mrb_state* M, mrb_value self) {
 mrb_value tilemap_set_tileset_native_body(mrb_state* M,
                                           mrb_value self,
                                           mrb_value v) {
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@tileset"), v);
+  mrb_iv_set(M, self, MRB_IVSYM(tileset), v);
   tilemap_refresh(M, self);
   return v;
 }
@@ -5943,7 +8038,7 @@ mrb_value tilemap_set_tileset(mrb_state* M, mrb_value self) {
 mrb_value tilemap_set_map_data_native_body(mrb_state* M,
                                            mrb_value self,
                                            mrb_value v) {
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@map_data"), v);
+  mrb_iv_set(M, self, MRB_IVSYM(map_data), v);
   tilemap_refresh(M, self);
   return v;
 }
@@ -5959,7 +8054,7 @@ mrb_value tilemap_set_map_data(mrb_state* M, mrb_value self) {
 mrb_value tilemap_set_priorities_native_body(mrb_state* M,
                                              mrb_value self,
                                              mrb_value v) {
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@priorities"), v);
+  mrb_iv_set(M, self, MRB_IVSYM(priorities), v);
   tilemap_refresh(M, self);
   return v;
 }
@@ -5975,12 +8070,12 @@ mrb_value tilemap_set_priorities(mrb_state* M, mrb_value self) {
 // Cache.tileset(name)` — so hand back the same Array every time and let the
 // next refresh pick the change up (Spriteset_Map calls #update every frame).
 mrb_value tilemap_bitmaps(mrb_state* M, mrb_value self) {
-  mrb_value a = mrb_iv_get(M, self, mrb_intern_lit(M, "@bitmaps"));
+  mrb_value a = mrb_iv_get(M, self, MRB_IVSYM(bitmaps));
   if (!mrb_array_p(a)) {
     a = mrb_ary_new_capa(M, 9);
     for (int i = 0; i < 9; ++i)
       mrb_ary_push(M, a, mrb_nil_value());
-    mrb_iv_set(M, self, mrb_intern_lit(M, "@bitmaps"), a);
+    mrb_iv_set(M, self, MRB_IVSYM(bitmaps), a);
   }
   return a;
 }
@@ -5991,7 +8086,7 @@ mrb_value tilemap_bitmaps(mrb_state* M, mrb_value self) {
 mrb_value tilemap_set_flags_native_body(mrb_state* M,
                                         mrb_value self,
                                         mrb_value v) {
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@flags"), v);
+  mrb_iv_set(M, self, MRB_IVSYM(flags), v);
   tilemap_refresh(M, self);
   return v;
 }
@@ -6069,7 +8164,7 @@ mrb_value tilemap_vx_table_leg_quads(mrb_state* M, mrb_value self) {
 #endif  // !defined(WIO_TERMINAL)
 
 // Show/hide the tilemap, propagating to the priority "above" layer so a hidden
-// tilemap hides its roofs too (the above canvas is a separate LVGL object that
+// tilemap hides its roofs too (the above canvas is a separate display node that
 // obj_set_visible on the tilemap alone would leave showing).
 mrb_value tilemap_set_visible(mrb_state* M, mrb_value self) {
   mrb_bool v;
@@ -6081,7 +8176,7 @@ mrb_value tilemap_set_visible(mrb_state* M, mrb_value self) {
 // TILEMAP_ABOVE_Z higher than it, the same z= propagation
 // tilemap_set_visible already does for visibility. The generic obj_set_z
 // only ever touched `self`'s own `@z`; the above canvas (`@_tm_above_obj`,
-// a separate LVGL object of its own -- see tilemap_init) was left at its
+// a separate display node of its own -- see tilemap_init) was left at its
 // construction-time z forever, so a script that ever reassigned a
 // tilemap's z (moving it behind/above some other z-managed object) lost
 // the "above sorts over characters" relationship the two layers are
@@ -6103,10 +8198,10 @@ mrb_value tilemap_set_z(mrb_state* M, mrb_value self) {
 // value already stored, before the game's own script host ever reaches its
 // first Graphics.update.
 mrb_value tilemap_set_ox_native_body(mrb_state* M, mrb_value self, mrb_int v) {
-  const mrb_value cur = mrb_iv_get(M, self, mrb_intern_lit(M, "@ox"));
+  const mrb_value cur = mrb_iv_get(M, self, MRB_IVSYM(ox));
   if (mrb_fixnum_p(cur) && mrb_fixnum(cur) == v)
     return self;
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@ox"), mrb_fixnum_value(v));
+  mrb_iv_set(M, self, MRB_IVSYM(ox), mrb_fixnum_value(v));
   tilemap_refresh(M, self);
   return self;
 }
@@ -6118,10 +8213,10 @@ mrb_value tilemap_set_ox(mrb_state* M, mrb_value self) {
 }
 
 mrb_value tilemap_set_oy_native_body(mrb_state* M, mrb_value self, mrb_int v) {
-  const mrb_value cur = mrb_iv_get(M, self, mrb_intern_lit(M, "@oy"));
+  const mrb_value cur = mrb_iv_get(M, self, MRB_IVSYM(oy));
   if (mrb_fixnum_p(cur) && mrb_fixnum(cur) == v)
     return self;
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@oy"), mrb_fixnum_value(v));
+  mrb_iv_set(M, self, MRB_IVSYM(oy), mrb_fixnum_value(v));
   tilemap_refresh(M, self);
   return self;
 }
@@ -6143,7 +8238,7 @@ static mrb_int clamp_opacity(mrb_state* M, mrb_value self, const char* iv);
 static const int WINDOW_PADDING = 16;
 
 // (Re)allocate the window's canvas Bitmap to w x h when the size changes and
-// point the lv_canvas at it. Held in @_win_canvas so the GC keeps it alive.
+// point the canvas node at it. Held in @_win_canvas so the GC keeps it alive.
 Bitmap& window_ensure_canvas(mrb_state* M,
                              mrb_value self,
                              mrb_int w,
@@ -6157,21 +8252,21 @@ Bitmap& window_ensure_canvas(mrb_state* M,
   // assignments -- so a disposed window here raises the same way the other
   // explicit Sprite/Viewport/Window setters do (obj_require), rather than
   // silently doing nothing.
-  lv_obj_t* obj = obj_require(M, self);
-  const mrb_value cur = mrb_iv_get(M, self, mrb_intern_lit(M, "@_win_canvas"));
+  gfx::Node* obj = obj_require(M, self);
+  const mrb_value cur = mrb_iv_get(M, self, MRB_IVSYM(_win_canvas));
   if (!mrb_nil_p(cur)) {
     Bitmap& c = DataType<Bitmap>::get(M, cur);
     if (c.width == w && c.height == h)
       return c;
   }
-  RClass* bmp_class =
-      mrb_class_get_under(M, mrb_module_get(M, "RGSS"), "Bitmap");
+  RClass* bmp_class = mrb_class_get_under_id(
+      M, mrb_module_get_id(M, MRB_SYM(RGSS)), MRB_SYM(Bitmap));
   const mrb_value cv =
-      DataType<Bitmap>::make(M, bmp_class, w, h, LV_COLOR_FORMAT_ARGB8888);
+      DataType<Bitmap>::make(M, bmp_class, w, h, kPixelARGB8888);
   Bitmap& c = DataType<Bitmap>::get(M, cv);
-  lv_canvas_set_buffer(obj, c.buffer.data(), w, h, LV_COLOR_FORMAT_ARGB8888);
-  lv_obj_set_size(obj, w, h);
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@_win_canvas"), cv);
+  gfx::sprite_set_pixels(obj, c.buffer.data(), w, h, kPixelARGB8888);
+  gfx::node_set_size(obj, w, h);
+  mrb_iv_set(M, self, MRB_IVSYM(_win_canvas), cv);
   return c;
 }
 
@@ -6192,18 +8287,17 @@ mrb_value window_ensure_structural(mrb_state* M,
     w = 1;
   if (h < 1)
     h = 1;
-  const mrb_value cur =
-      mrb_iv_get(M, self, mrb_intern_lit(M, "@_win_structural"));
+  const mrb_value cur = mrb_iv_get(M, self, MRB_IVSYM(_win_structural));
   if (!mrb_nil_p(cur)) {
     Bitmap& c = DataType<Bitmap>::get(M, cur);
     if (c.width == w && c.height == h)
       return cur;
   }
-  RClass* bmp_class =
-      mrb_class_get_under(M, mrb_module_get(M, "RGSS"), "Bitmap");
+  RClass* bmp_class = mrb_class_get_under_id(
+      M, mrb_module_get_id(M, MRB_SYM(RGSS)), MRB_SYM(Bitmap));
   const mrb_value sv =
-      DataType<Bitmap>::make(M, bmp_class, w, h, LV_COLOR_FORMAT_ARGB8888);
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@_win_structural"), sv);
+      DataType<Bitmap>::make(M, bmp_class, w, h, kPixelARGB8888);
+  mrb_iv_set(M, self, MRB_IVSYM(_win_structural), sv);
   return sv;
 }
 
@@ -6222,21 +8316,19 @@ static bool window_structural_dirty(mrb_state* M,
                                     mrb_value self,
                                     mrb_int w,
                                     mrb_int h) {
-  const mrb_value skin = mrb_iv_get(M, self, mrb_intern_lit(M, "@windowskin"));
+  const mrb_value skin = mrb_iv_get(M, self, MRB_IVSYM(windowskin));
   const mrb_int op = clamp_opacity(M, self, "@opacity");
   const mrb_int back = clamp_opacity(M, self, "@back_opacity");
-  const mrb_value st = mrb_iv_get(M, self, mrb_intern_lit(M, "@stretch"));
+  const mrb_value st = mrb_iv_get(M, self, MRB_IVSYM(stretch));
   const bool stretch = mrb_nil_p(st) ? true : mrb_test(st);
-  const mrb_value tv = mrb_iv_get(M, self, mrb_intern_lit(M, "@tone"));
+  const mrb_value tv = mrb_iv_get(M, self, MRB_IVSYM(tone));
   const double tone_key = (mrb_test(tv) && DATA_PTR(tv))
                               ? vp_tone_key(DataType<Tone>::get(M, tv))
                               : 0.0;
-  const mrb_value cont = mrb_iv_get(M, self, mrb_intern_lit(M, "@contents"));
+  const mrb_value cont = mrb_iv_get(M, self, MRB_IVSYM(contents));
   const mrb_int cop = clamp_opacity(M, self, "@contents_opacity");
-  const mrb_int ox =
-      mrb_as_int(M, mrb_iv_get(M, self, mrb_intern_lit(M, "@ox")));
-  const mrb_int oy =
-      mrb_as_int(M, mrb_iv_get(M, self, mrb_intern_lit(M, "@oy")));
+  const mrb_int ox = mrb_as_int(M, mrb_iv_get(M, self, MRB_IVSYM(ox)));
+  const mrb_int oy = mrb_as_int(M, mrb_iv_get(M, self, MRB_IVSYM(oy)));
   Bitmap* cont_bmp = (mrb_test(cont) && DATA_PTR(cont))
                          ? &DataType<Bitmap>::get(M, cont)
                          : nullptr;
@@ -6250,13 +8342,11 @@ static bool window_structural_dirty(mrb_state* M,
                 tone_key, static_cast<void*>(cont_bmp), (long long)cop,
                 (long long)ox, (long long)oy);
 
-  const mrb_value prev =
-      mrb_iv_get(M, self, mrb_intern_lit(M, "@_win_struct_key"));
+  const mrb_value prev = mrb_iv_get(M, self, MRB_IVSYM(_win_struct_key));
   const bool key_changed =
       !mrb_string_p(prev) || std::strcmp(RSTRING_PTR(prev), buf) != 0;
   if (key_changed) {
-    mrb_iv_set(M, self, mrb_intern_lit(M, "@_win_struct_key"),
-               mrb_str_new_cstr(M, buf));
+    mrb_iv_set(M, self, MRB_IVSYM(_win_struct_key), mrb_str_new_cstr(M, buf));
   }
   if (content_dirty)
     cont_bmp->dirty = false;
@@ -6284,7 +8374,7 @@ static mrb_int iv_int_or(mrb_state* M,
 // itself, so it tones its own pixels. The per-pixel maths is the shared
 // apply_tone_px, so the three tone paths cannot drift apart.
 static void window_apply_tone(mrb_state* M, mrb_value self, Bitmap& canvas) {
-  const mrb_value tv = mrb_iv_get(M, self, mrb_intern_lit(M, "@tone"));
+  const mrb_value tv = mrb_iv_get(M, self, MRB_IVSYM(tone));
   if (!mrb_test(tv) || !DATA_PTR(tv))
     return;
   const Tone& tn = DataType<Tone>::get(M, tv);
@@ -6339,13 +8429,11 @@ static mrb_int clamp_opacity(mrb_state* M, mrb_value self, const char* iv) {
 // the cursor (and the cached composite's one-shot copy onto the canvas) per
 // frame instead.
 void window_refresh(mrb_state* M, mrb_value self) {
-  lv_obj_t* obj = reinterpret_cast<lv_obj_t*>(DATA_PTR(self));
+  gfx::Node* obj = display_node(self);
   if (!obj)
     return;
-  const mrb_int w =
-      mrb_as_int(M, mrb_iv_get(M, self, mrb_intern_lit(M, "@width")));
-  const mrb_int full_h =
-      mrb_as_int(M, mrb_iv_get(M, self, mrb_intern_lit(M, "@height")));
+  const mrb_int w = mrb_as_int(M, mrb_iv_get(M, self, MRB_IVSYM(width)));
+  const mrb_int full_h = mrb_as_int(M, mrb_iv_get(M, self, MRB_IVSYM(height)));
   // RGSS2/RGSS3 openness: the window unrolls from its horizontal centre line,
   // so it is drawn at a fraction of its height and shifted down by half of what
   // it lost. Every VX window opens and closes this way (`Window_Base#open`
@@ -6355,30 +8443,30 @@ void window_refresh(mrb_state* M, mrb_value self) {
   const mrb_int openness = std::min<mrb_int>(
       255, std::max<mrb_int>(0, iv_int_or(M, self, "@openness", 255)));
   const mrb_int h = full_h * openness / 255;
-  lv_obj_set_y(obj, (int32_t)(iv_int_or(M, self, "@y", 0) + (full_h - h) / 2));
+  gfx::node_set_y(obj,
+                  (int32_t)(iv_int_or(M, self, "@y", 0) + (full_h - h) / 2));
   if (h <= 0) {
     // Fully closed: nothing to draw, and a zero-height canvas is not a valid
-    // LVGL buffer, so size the object away instead.
-    lv_obj_set_size(obj, (int32_t)w, 0);
-    lv_obj_invalidate(obj);
+    // buffer, so size the node away instead.
+    gfx::node_set_size(obj, (int32_t)w, 0);
+    gfx::node_invalidate(obj);
     return;
   }
   window_ensure_canvas(M, self, w, h);
-  const mrb_value canvas =
-      mrb_iv_get(M, self, mrb_intern_lit(M, "@_win_canvas"));
-  const mrb_sym blt = mrb_intern_lit(M, "blt");
-  const mrb_sym sblt = mrb_intern_lit(M, "stretch_blt");
+  const mrb_value canvas = mrb_iv_get(M, self, MRB_IVSYM(_win_canvas));
+  const mrb_sym blt = MRB_SYM(blt);
+  const mrb_sym sblt = MRB_SYM(stretch_blt);
   // The compositing allocates transient Rect values; drop them off the GC arena
   // when done (canvas/skin/contents stay alive via their ivars on self).
   const int arena = mrb_gc_arena_save(M);
 
   const bool structural_dirty = window_structural_dirty(M, self, w, h);
   const mrb_value structural = window_ensure_structural(M, self, w, h);
-  const mrb_value skin = mrb_iv_get(M, self, mrb_intern_lit(M, "@windowskin"));
+  const mrb_value skin = mrb_iv_get(M, self, MRB_IVSYM(windowskin));
   const mrb_int b = WINDOW_PADDING;
 
   if (structural_dirty) {
-    mrb_funcall_argv(M, structural, mrb_intern_lit(M, "clear"), 0, nullptr);
+    mrb_funcall_argv(M, structural, MRB_SYM(clear), 0, nullptr);
 
     if (mrb_test(skin) && DATA_PTR(skin)) {
       const mrb_int op = clamp_opacity(M, self, "@opacity");
@@ -6387,7 +8475,7 @@ void window_refresh(mrb_state* M, mrb_value self) {
       // true) scales that tile over the whole window; when false it is tiled
       // at 1:1, repeating across the window (edge tiles clip against the
       // canvas).
-      const mrb_value st = mrb_iv_get(M, self, mrb_intern_lit(M, "@stretch"));
+      const mrb_value st = mrb_iv_get(M, self, MRB_IVSYM(stretch));
       const bool stretch = mrb_nil_p(st) ? true : mrb_test(st);
       if (stretch) {
         const mrb_value bg[] = {make_rect(M, 0, 0, w, h), skin,
@@ -6458,14 +8546,11 @@ void window_refresh(mrb_state* M, mrb_value self) {
     // Contents is furniture RGSS hides while a window is opening or closing
     // (only the frame animates), same as the cursor and pause arrow below.
     if (openness == 255) {
-      const mrb_value cont =
-          mrb_iv_get(M, self, mrb_intern_lit(M, "@contents"));
+      const mrb_value cont = mrb_iv_get(M, self, MRB_IVSYM(contents));
       if (mrb_test(cont) && DATA_PTR(cont)) {
         const mrb_int cop = clamp_opacity(M, self, "@contents_opacity");
-        const mrb_int ox =
-            mrb_as_int(M, mrb_iv_get(M, self, mrb_intern_lit(M, "@ox")));
-        const mrb_int oy =
-            mrb_as_int(M, mrb_iv_get(M, self, mrb_intern_lit(M, "@oy")));
+        const mrb_int ox = mrb_as_int(M, mrb_iv_get(M, self, MRB_IVSYM(ox)));
+        const mrb_int oy = mrb_as_int(M, mrb_iv_get(M, self, MRB_IVSYM(oy)));
         // Blit the scrolled contents into the content area, inset by
         // WINDOW_PADDING.
         const mrb_value c[] = {mrb_fixnum_value(b), mrb_fixnum_value(b), cont,
@@ -6479,7 +8564,7 @@ void window_refresh(mrb_state* M, mrb_value self) {
   // Copy the (possibly cached) structural composite onto the visible canvas
   // -- one full-size blit standing in for the whole background+frame+contents
   // recomposite above whenever it was skipped this frame.
-  mrb_funcall_argv(M, canvas, mrb_intern_lit(M, "clear"), 0, nullptr);
+  mrb_funcall_argv(M, canvas, MRB_SYM(clear), 0, nullptr);
   const mrb_value full[] = {mrb_fixnum_value(0), mrb_fixnum_value(0),
                             structural, make_rect(M, 0, 0, w, h),
                             mrb_fixnum_value(255)};
@@ -6489,12 +8574,11 @@ void window_refresh(mrb_state* M, mrb_value self) {
   // RGSS hides entirely while a window is opening or closing.
   if (openness < 255) {
     mrb_gc_arena_restore(M, arena);
-    lv_obj_invalidate(obj);
+    gfx::node_invalidate(obj);
     return;
   }
 
-  const mrb_int anim =
-      mrb_as_int(M, mrb_iv_get(M, self, mrb_intern_lit(M, "@_anim")));
+  const mrb_int anim = mrb_as_int(M, mrb_iv_get(M, self, MRB_IVSYM(_anim)));
   // Cursor: a blinking highlight from the windowskin cursor region (128,64,
   // 32,32) drawn at cursor_rect (content coords, offset by the padding), when
   // the window is active. It is a 9-slice with 2px corners (matching
@@ -6502,8 +8586,8 @@ void window_refresh(mrb_state* M, mrb_value self) {
   // edges are stretched along one axis and the centre fills the rest. The blink
   // alpha oscillates with @_anim. Redrawn each frame by Window#update because
   // scripts mutate cursor_rect in place.
-  const mrb_value cr_v = mrb_iv_get(M, self, mrb_intern_lit(M, "@cursor_rect"));
-  const mrb_value active_v = mrb_iv_get(M, self, mrb_intern_lit(M, "@active"));
+  const mrb_value cr_v = mrb_iv_get(M, self, MRB_IVSYM(cursor_rect));
+  const mrb_value active_v = mrb_iv_get(M, self, MRB_IVSYM(active));
   const bool active = mrb_nil_p(active_v) ? true : mrb_test(active_v);
   if (mrb_test(skin) && DATA_PTR(skin) && active && mrb_test(cr_v) &&
       DATA_PTR(cr_v)) {
@@ -6558,7 +8642,7 @@ void window_refresh(mrb_state* M, mrb_value self) {
   // Pause arrow: one of four 16x16 frames at (160,64) cycled by @_anim, drawn
   // centred on the bottom edge when the window is paused.
   if (mrb_test(skin) && DATA_PTR(skin) &&
-      mrb_test(mrb_iv_get(M, self, mrb_intern_lit(M, "@pause")))) {
+      mrb_test(mrb_iv_get(M, self, MRB_IVSYM(pause)))) {
     const mrb_int f = (anim / 8) % 4;
     const mrb_value pa[] = {
         mrb_fixnum_value(w / 2 - 8), mrb_fixnum_value(h - 16), skin,
@@ -6567,34 +8651,34 @@ void window_refresh(mrb_state* M, mrb_value self) {
     mrb_funcall_argv(M, canvas, blt, 5, pa);
   }
   mrb_gc_arena_restore(M, arena);
-  lv_obj_invalidate(obj);
+  gfx::node_invalidate(obj);
 }
 
 mrb_value window_init(mrb_state* M, mrb_value self) {
   mrb_value vp = mrb_nil_value();
   mrb_get_args(M, "|o", &vp);
-  lv_obj_t* c = lv_canvas_create(parent_object(M, vp));
-  wrap_lv_obj(M, self, c);
+  display_init(M, self, &window_type);
+  gfx::Node* c = gfx::sprite_new(parent_object(M, vp));
+  wrap_node(M, self, c);
   register_zobj(M, self);
-  lv_obj_set_pos(c, 0, 0);
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@viewport"), vp);
+  gfx::node_set_pos(c, 0, 0);
+  mrb_iv_set(M, self, MRB_IVSYM(viewport), vp);
   // RGSS3's own stock Window_Base#create_contents (every VX Ace project ships
   // it unmodified) calls `contents.dispose` unconditionally as its first line
   // -- real RGSS never leaves a freshly constructed Window's `contents` nil,
   // it starts as a real (if trivial) Bitmap so that always-safe first dispose
   // has something to act on.
-  RClass* initial_contents_bmp_class =
-      mrb_class_get_under(M, mrb_module_get(M, "RGSS"), "Bitmap");
+  RClass* initial_contents_bmp_class = mrb_class_get_under_id(
+      M, mrb_module_get_id(M, MRB_SYM(RGSS)), MRB_SYM(Bitmap));
   const mrb_value initial_contents = DataType<Bitmap>::make(
-      M, initial_contents_bmp_class, 1, 1, LV_COLOR_FORMAT_ARGB8888);
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@contents"), initial_contents);
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@width"), mrb_fixnum_value(0));
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@height"), mrb_fixnum_value(0));
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@ox"), mrb_fixnum_value(0));
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@oy"), mrb_fixnum_value(0));
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@contents_opacity"),
-             mrb_fixnum_value(255));
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@_anim"), mrb_fixnum_value(0));
+      M, initial_contents_bmp_class, 1, 1, kPixelARGB8888);
+  mrb_iv_set(M, self, MRB_IVSYM(contents), initial_contents);
+  mrb_iv_set(M, self, MRB_IVSYM(width), mrb_fixnum_value(0));
+  mrb_iv_set(M, self, MRB_IVSYM(height), mrb_fixnum_value(0));
+  mrb_iv_set(M, self, MRB_IVSYM(ox), mrb_fixnum_value(0));
+  mrb_iv_set(M, self, MRB_IVSYM(oy), mrb_fixnum_value(0));
+  mrb_iv_set(M, self, MRB_IVSYM(contents_opacity), mrb_fixnum_value(255));
+  mrb_iv_set(M, self, MRB_IVSYM(_anim), mrb_fixnum_value(0));
   window_ensure_canvas(M, self, 1, 1);
   return self;
 }
@@ -6618,7 +8702,7 @@ mrb_value window_set_height(mrb_state* M, mrb_value self) {
 }
 
 mrb_value window_set_ox_native_body(mrb_state* M, mrb_value self, mrb_int v) {
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@ox"), mrb_fixnum_value(v));
+  mrb_iv_set(M, self, MRB_IVSYM(ox), mrb_fixnum_value(v));
   window_refresh(M, self);
   return self;
 }
@@ -6630,7 +8714,7 @@ mrb_value window_set_ox(mrb_state* M, mrb_value self) {
 }
 
 mrb_value window_set_oy_native_body(mrb_state* M, mrb_value self, mrb_int v) {
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@oy"), mrb_fixnum_value(v));
+  mrb_iv_set(M, self, MRB_IVSYM(oy), mrb_fixnum_value(v));
   window_refresh(M, self);
   return self;
 }
@@ -6644,8 +8728,7 @@ mrb_value window_set_oy(mrb_state* M, mrb_value self) {
 mrb_value window_set_contents_opacity_native_body(mrb_state* M,
                                                   mrb_value self,
                                                   mrb_int v) {
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@contents_opacity"),
-             mrb_fixnum_value(v));
+  mrb_iv_set(M, self, MRB_IVSYM(contents_opacity), mrb_fixnum_value(v));
   window_refresh(M, self);
   return self;
 }
@@ -6665,7 +8748,7 @@ mrb_value window_set_skin(mrb_state* M, mrb_value self) {
 mrb_value window_set_opacity_native_body(mrb_state* M,
                                          mrb_value self,
                                          mrb_int v) {
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@opacity"), mrb_fixnum_value(v));
+  mrb_iv_set(M, self, MRB_IVSYM(opacity), mrb_fixnum_value(v));
   window_refresh(M, self);
   return self;
 }
@@ -6679,7 +8762,7 @@ mrb_value window_set_opacity(mrb_state* M, mrb_value self) {
 mrb_value window_set_back_opacity_native_body(mrb_state* M,
                                               mrb_value self,
                                               mrb_int v) {
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@back_opacity"), mrb_fixnum_value(v));
+  mrb_iv_set(M, self, MRB_IVSYM(back_opacity), mrb_fixnum_value(v));
   window_refresh(M, self);
   return self;
 }
@@ -6711,7 +8794,7 @@ mrb_value window_set_pause(mrb_state* M, mrb_value self) {
 mrb_value window_set_stretch_native_body(mrb_state* M,
                                          mrb_value self,
                                          mrb_bool v) {
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@stretch"), mrb_bool_value(v));
+  mrb_iv_set(M, self, MRB_IVSYM(stretch), mrb_bool_value(v));
   window_refresh(M, self);
   return self;
 }
@@ -6729,17 +8812,17 @@ mrb_value window_set_stretch(mrb_state* M, mrb_value self) {
 // `parent_object` at construction time, matching Sprite's own constructor --
 // but nothing reassigns it afterward, which is what real games actually call
 // (VX Ace's `Window.new(x, y, width, height)` never passes one). Reparenting
-// via LVGL is the whole mechanism: the window's canvas becomes a child of the
-// new viewport's (clipped, scrollable) content layer -- or the root screen
-// for `nil`, via the same `parent_object` construction uses -- and
-// `gfx_update`'s z-sort already groups by each object's live LVGL parent
+// the display node is the whole mechanism: the window's canvas becomes a child
+// of the new viewport's (clipped, scrollable) content layer -- or the root
+// screen for `nil`, via the same `parent_object` construction uses -- and
+// `gfx_update`'s z-sort already groups by each object's live display parent
 // every frame, so no further z-order or compositing change is needed.
 mrb_value window_set_viewport_native_body(mrb_state* M,
                                           mrb_value self,
                                           mrb_value vp) {
-  lv_obj_t* obj = obj_require(M, self);
-  lv_obj_set_parent(obj, parent_object(M, vp));
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@viewport"), vp);
+  gfx::Node* obj = obj_require(M, self);
+  gfx::node_reparent(obj, parent_object(M, vp));
+  mrb_iv_set(M, self, MRB_IVSYM(viewport), vp);
   update_z(M);
   return vp;
 }
@@ -6774,7 +8857,7 @@ mrb_value window_set_openness(mrb_state* M, mrb_value self) {
 
 mrb_value window_set_openness_body(mrb_state* M, mrb_value self, mrb_int v) {
   v = std::min<mrb_int>(255, std::max<mrb_int>(0, v));
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@openness"), mrb_fixnum_value(v));
+  mrb_iv_set(M, self, MRB_IVSYM(openness), mrb_fixnum_value(v));
   window_refresh(M, self);
   return mrb_fixnum_value(v);
 }
@@ -6782,13 +8865,15 @@ mrb_value window_set_openness_body(mrb_state* M, mrb_value self, mrb_int v) {
 // RGSS2/RGSS3 Window#tone, created on first read like the viewport's so
 // `window.tone.set(...)` has something to mutate.
 mrb_value window_tone(mrb_state* M, mrb_value self) {
-  mrb_value t = mrb_iv_get(M, self, mrb_intern_lit(M, "@tone"));
+  mrb_value t = mrb_iv_get(M, self, MRB_IVSYM(tone));
   if (mrb_nil_p(t)) {
     const mrb_value args[] = {mrb_fixnum_value(0), mrb_fixnum_value(0),
                               mrb_fixnum_value(0), mrb_fixnum_value(0)};
-    t = mrb_obj_new(
-        M, mrb_class_get_under(M, mrb_module_get(M, "RGSS"), "Tone"), 4, args);
-    mrb_iv_set(M, self, mrb_intern_lit(M, "@tone"), t);
+    t = mrb_obj_new(M,
+                    mrb_class_get_under_id(
+                        M, mrb_module_get_id(M, MRB_SYM(RGSS)), MRB_SYM(Tone)),
+                    4, args);
+    mrb_iv_set(M, self, MRB_IVSYM(tone), t);
   }
   return t;
 }
@@ -6808,7 +8893,7 @@ mrb_value window_set_tone(mrb_state* M, mrb_value self) {
 }
 
 mrb_value window_set_tone_body(mrb_state* M, mrb_value self, mrb_value t) {
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@tone"), t);
+  mrb_iv_set(M, self, MRB_IVSYM(tone), t);
   window_refresh(M, self);
   return t;
 }
@@ -6818,14 +8903,14 @@ mrb_value window_set_tone_body(mrb_state* M, mrb_value self, mrb_value t) {
 // assignment alone is not enough to notice -- the same reason Viewport#tone is
 // re-checked from its own update. One comparison when it did not move.
 bool window_sync_tone(mrb_state* M, mrb_value self) {
-  const mrb_value tv = mrb_iv_get(M, self, mrb_intern_lit(M, "@tone"));
+  const mrb_value tv = mrb_iv_get(M, self, MRB_IVSYM(tone));
   const double key = (mrb_test(tv) && DATA_PTR(tv))
                          ? vp_tone_key(DataType<Tone>::get(M, tv))
                          : 0.0;
-  const mrb_value prev = mrb_iv_get(M, self, mrb_intern_lit(M, "@_tone_key"));
+  const mrb_value prev = mrb_iv_get(M, self, MRB_IVSYM(_tone_key));
   if (rgss::key_is(M, prev, key))
     return false;
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@_tone_key"), rgss::key_value(M, key));
+  mrb_iv_set(M, self, MRB_IVSYM(_tone_key), rgss::key_value(M, key));
   return true;
 }
 
@@ -6834,16 +8919,14 @@ bool window_sync_tone(mrb_state* M, mrb_value self) {
 // cursor_rect mutation show. Windows without a cursor or pause need no
 // per-frame work beyond the tone check, which is one comparison.
 mrb_value window_update(mrb_state* M, mrb_value self) {
-  const mrb_int anim =
-      mrb_as_int(M, mrb_iv_get(M, self, mrb_intern_lit(M, "@_anim")));
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@_anim"), mrb_fixnum_value(anim + 1));
-  const mrb_value cr = mrb_iv_get(M, self, mrb_intern_lit(M, "@cursor_rect"));
-  const mrb_value active_v = mrb_iv_get(M, self, mrb_intern_lit(M, "@active"));
+  const mrb_int anim = mrb_as_int(M, mrb_iv_get(M, self, MRB_IVSYM(_anim)));
+  mrb_iv_set(M, self, MRB_IVSYM(_anim), mrb_fixnum_value(anim + 1));
+  const mrb_value cr = mrb_iv_get(M, self, MRB_IVSYM(cursor_rect));
+  const mrb_value active_v = mrb_iv_get(M, self, MRB_IVSYM(active));
   const bool active = mrb_nil_p(active_v) ? true : mrb_test(active_v);
   const bool has_cursor = active && mrb_test(cr) && DATA_PTR(cr) &&
                           DataType<Rect>::get(M, cr).width > 0;
-  const bool paused =
-      mrb_test(mrb_iv_get(M, self, mrb_intern_lit(M, "@pause")));
+  const bool paused = mrb_test(mrb_iv_get(M, self, MRB_IVSYM(pause)));
   const bool tone_moved = window_sync_tone(M, self);
   if (has_cursor || paused || tone_moved)
     window_refresh(M, self);
@@ -6858,34 +8941,35 @@ mrb_value window_update(mrb_state* M, mrb_value self) {
 mrb_value make_rect(mrb_state* M, mrb_int x, mrb_int y, mrb_int w, mrb_int h) {
   const mrb_value args[] = {mrb_fixnum_value(x), mrb_fixnum_value(y),
                             mrb_fixnum_value(w), mrb_fixnum_value(h)};
-  return mrb_obj_new(
-      M, mrb_class_get_under(M, mrb_module_get(M, "RGSS"), "Rect"), 4, args);
+  return mrb_obj_new(M,
+                     mrb_class_get_under_id(
+                         M, mrb_module_get_id(M, MRB_SYM(RGSS)), MRB_SYM(Rect)),
+                     4, args);
 }
 
 // Repaint the viewport's colour/flash overlay (defined with the rest of the
 // overlay below; declared here because a rect change has to resize it).
 void vp_refresh_overlay(mrb_state* M, mrb_value self);
 
-// Push the stored @rect / @ox / @oy onto the underlying LVGL objects: the outer
-// frame takes the rect's position and size (and clips to it), while the inner
-// content layer is shifted by (-ox, -oy) to scroll its sprites.
+// Push the stored @rect / @ox / @oy onto the underlying display nodes: the
+// outer frame takes the rect's position and size (and clips to it), while the
+// inner content layer is shifted by (-ox, -oy) to scroll its sprites.
 void vp_apply(mrb_state* M, mrb_value self) {
-  lv_obj_t* outer = reinterpret_cast<lv_obj_t*>(DATA_PTR(self));
+  gfx::Node* outer = display_node(self);
   if (!outer)
     return;
-  Rect& r =
-      DataType<Rect>::get(M, mrb_iv_get(M, self, mrb_intern_lit(M, "@rect")));
+  Rect& r = DataType<Rect>::get(M, mrb_iv_get(M, self, MRB_IVSYM(rect)));
   const mrb_int w = std::max<mrb_int>(r.width, 0);
   const mrb_int h = std::max<mrb_int>(r.height, 0);
-  lv_obj_set_pos(outer, r.x, r.y);
-  lv_obj_set_size(outer, w, h);
+  gfx::node_set_pos(outer, r.x, r.y);
+  gfx::node_set_size(outer, w, h);
 
-  lv_obj_t* inner = viewport_content(outer);
-  const mrb_value ox = mrb_iv_get(M, self, mrb_intern_lit(M, "@ox"));
-  const mrb_value oy = mrb_iv_get(M, self, mrb_intern_lit(M, "@oy"));
-  lv_obj_set_pos(inner, -(mrb_fixnum_p(ox) ? mrb_fixnum(ox) : 0),
-                 -(mrb_fixnum_p(oy) ? mrb_fixnum(oy) : 0));
-  lv_obj_set_size(inner, w, h);
+  gfx::Node* inner = gfx::viewport_content(outer);
+  const mrb_value ox = mrb_iv_get(M, self, MRB_IVSYM(ox));
+  const mrb_value oy = mrb_iv_get(M, self, MRB_IVSYM(oy));
+  gfx::node_set_pos(inner, -(mrb_fixnum_p(ox) ? mrb_fixnum(ox) : 0),
+                    -(mrb_fixnum_p(oy) ? mrb_fixnum(oy) : 0));
+  gfx::node_set_size(inner, w, h);
 
   // The colour overlay covers the frame, so a resized viewport resizes it.
   vp_refresh_overlay(M, self);
@@ -6907,40 +8991,31 @@ mrb_value vp_init(mrb_state* M, mrb_value self) {
   } else if (argc >= 4) {
     mrb_get_args(M, "iiii", &x, &y, &w, &h);
   } else {
-    lv_display_t* d = get_display(M);
-    w = lv_display_get_horizontal_resolution(d);
-    h = lv_display_get_vertical_resolution(d);
+    int32_t dw, dh;
+    gfx::display_size(get_display(M), dw, dh);
+    w = dw;
+    h = dh;
   }
 
-  lv_obj_t* outer = lv_obj_create(game_root(get_display(M)));
-  lv_obj_remove_style_all(outer);
-  lv_obj_remove_flag(outer, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_set_scrollbar_mode(outer, LV_SCROLLBAR_MODE_OFF);
-
-  // Inner content layer: children beyond the viewport bounds must survive here
-  // (only the outer frame clips), so let it overflow.
-  lv_obj_t* inner = lv_obj_create(outer);
-  lv_obj_remove_style_all(inner);
-  lv_obj_remove_flag(inner, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_add_flag(inner, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
-
-  wrap_lv_obj(M, self, outer);
+  display_init(M, self, &viewport_type);
+  gfx::Node* outer = gfx::viewport_new(game_root(get_display(M)));
+  wrap_node(M, self, outer);
   register_zobj(M, self);
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@rect"), make_rect(M, x, y, w, h));
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@ox"), mrb_fixnum_value(0));
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@oy"), mrb_fixnum_value(0));
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@visible"), mrb_true_value());
+  mrb_iv_set(M, self, MRB_IVSYM(rect), make_rect(M, x, y, w, h));
+  mrb_iv_set(M, self, MRB_IVSYM(ox), mrb_fixnum_value(0));
+  mrb_iv_set(M, self, MRB_IVSYM(oy), mrb_fixnum_value(0));
+  mrb_iv_set(M, self, MRB_IVSYM(visible), mrb_true_value());
   vp_apply(M, self);
   return self;
 }
 
 mrb_value vp_rect(mrb_state* M, mrb_value self) {
-  return mrb_iv_get(M, self, mrb_intern_lit(M, "@rect"));
+  return mrb_iv_get(M, self, MRB_IVSYM(rect));
 }
 
 mrb_value vp_set_rect_native_body(mrb_state* M, mrb_value self, mrb_value rv) {
   Rect& r = DataType<Rect>::get(M, rv);
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@rect"),
+  mrb_iv_set(M, self, MRB_IVSYM(rect),
              make_rect(M, r.x, r.y, r.width, r.height));
   vp_apply(M, self);
   return rv;
@@ -6953,15 +9028,15 @@ mrb_value vp_set_rect(mrb_state* M, mrb_value self) {
 }
 
 mrb_value vp_ox(mrb_state* M, mrb_value self) {
-  return mrb_iv_get(M, self, mrb_intern_lit(M, "@ox"));
+  return mrb_iv_get(M, self, MRB_IVSYM(ox));
 }
 
 mrb_value vp_oy(mrb_state* M, mrb_value self) {
-  return mrb_iv_get(M, self, mrb_intern_lit(M, "@oy"));
+  return mrb_iv_get(M, self, MRB_IVSYM(oy));
 }
 
 mrb_value vp_set_ox_native_body(mrb_state* M, mrb_value self, mrb_int v) {
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@ox"), mrb_fixnum_value(v));
+  mrb_iv_set(M, self, MRB_IVSYM(ox), mrb_fixnum_value(v));
   vp_apply(M, self);
   return mrb_fixnum_value(v);
 }
@@ -6973,7 +9048,7 @@ mrb_value vp_set_ox(mrb_state* M, mrb_value self) {
 }
 
 mrb_value vp_set_oy_native_body(mrb_state* M, mrb_value self, mrb_int v) {
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@oy"), mrb_fixnum_value(v));
+  mrb_iv_set(M, self, MRB_IVSYM(oy), mrb_fixnum_value(v));
   vp_apply(M, self);
   return mrb_fixnum_value(v);
 }
@@ -6993,14 +9068,14 @@ mrb_value vp_set_oy(mrb_state* M, mrb_value self) {
 // `@viewport2.color.set(...)` — and the RPG2000 runtime wants the same
 // mechanism for its screen fade/flash.
 //
-// LVGL cannot tint a container, but it can draw one more child on top of one:
-// the overlay is a canvas the size of the viewport, filled with the effective
-// colour, held as the outer frame's last child so it composites above the
-// content layer. The z sweep in gfx_update only reorders *registered* objects,
-// which all live inside that content layer, so the overlay stays on top without
-// taking part in z ordering. This is the same "screen-sized colour at an
-// opacity" measured working for the RPG2000 fade, moved into the
-// viewport so it clips, scrolls and hides with it.
+// The compositor cannot tint a container, but it can draw one more child on top
+// of one: the overlay is a canvas the size of the viewport, filled with the
+// effective colour, held as the outer frame's last child so it composites above
+// the content layer. The z sweep in gfx_update only reorders *registered*
+// objects, which all live inside that content layer, so the overlay stays on
+// top without taking part in z ordering. This is the same "screen-sized colour
+// at an opacity" measured working for the RPG2000 fade, moved into the viewport
+// so it clips, scrolls and hides with it.
 //
 // Note the overlay is refreshed from `#update`, not only on assignment: the
 // stock scripts mutate the colour *in place* (`viewport.color.set(...)`) and
@@ -7008,27 +9083,13 @@ mrb_value vp_set_oy(mrb_state* M, mrb_value self) {
 // an in-place change visible. The fill is skipped unless the effective colour
 // actually changed, so a static viewport costs one comparison a frame.
 
-// The overlay canvas, created on demand. The outer frame's only other child is
-// the content layer built by vp_init (index 0), and lv_obj_move_foreground
-// keeps the overlay last, so index 1 identifies it without keeping a pointer
-// alive across a GC.
-lv_obj_t* vp_overlay(mrb_state* M, mrb_value self, bool create) {
-  lv_obj_t* outer = reinterpret_cast<lv_obj_t*>(DATA_PTR(self));
+// The overlay, created on demand and found again through the frame, so no
+// pointer to it is kept alive across a GC.
+gfx::Node* vp_overlay(mrb_state* M, mrb_value self, bool create) {
+  gfx::Node* outer = display_node(self);
   if (!outer)
     return nullptr;
-  if (lv_obj_t* existing = lv_obj_get_child(outer, 1))
-    return existing;
-  if (!create)
-    return nullptr;
-
-  lv_obj_t* ov = lv_canvas_create(outer);
-  lv_obj_remove_style_all(ov);
-  lv_obj_set_pos(ov, 0, 0);
-  // Never take pointer events, and always draw last among the outer frame's
-  // children (the content layer is the only other one).
-  lv_obj_remove_flag(ov, LV_OBJ_FLAG_CLICKABLE);
-  lv_obj_move_foreground(ov);
-  return ov;
+  return gfx::viewport_overlay(outer, create);
 }
 
 // The colour the overlay should show: the viewport's `color`, with the flash
@@ -7036,18 +9097,15 @@ lv_obj_t* vp_overlay(mrb_state* M, mrb_value self, bool create) {
 // flash out linearly over its duration.
 Color vp_effective_color(mrb_state* M, mrb_value self) {
   Color out{0, 0, 0, 0};
-  const mrb_value color_v = mrb_iv_get(M, self, mrb_intern_lit(M, "@color"));
+  const mrb_value color_v = mrb_iv_get(M, self, MRB_IVSYM(color));
   if (mrb_test(color_v) && DATA_PTR(color_v))
     out = DataType<Color>::get(M, color_v);
 
-  const mrb_value count_v =
-      mrb_iv_get(M, self, mrb_intern_lit(M, "@flash_count"));
-  const mrb_value flash_v =
-      mrb_iv_get(M, self, mrb_intern_lit(M, "@flash_color"));
+  const mrb_value count_v = mrb_iv_get(M, self, MRB_IVSYM(flash_count));
+  const mrb_value flash_v = mrb_iv_get(M, self, MRB_IVSYM(flash_color));
   const mrb_int count = mrb_fixnum_p(count_v) ? mrb_fixnum(count_v) : 0;
   if (count > 0 && mrb_test(flash_v) && DATA_PTR(flash_v)) {
-    const mrb_value dur_v =
-        mrb_iv_get(M, self, mrb_intern_lit(M, "@flash_duration"));
+    const mrb_value dur_v = mrb_iv_get(M, self, MRB_IVSYM(flash_duration));
     const mrb_int duration = mrb_fixnum_p(dur_v) ? mrb_fixnum(dur_v) : count;
     const Color f = DataType<Color>::get(M, flash_v);
     const double fade = duration > 0 ? (double)count / (double)duration : 1.0;
@@ -7065,22 +9123,27 @@ Color vp_effective_color(mrb_state* M, mrb_value self) {
 // effective colour is transparent so a viewport with no effect draws nothing
 // extra.
 void vp_refresh_overlay(mrb_state* M, mrb_value self) {
-  lv_obj_t* outer = reinterpret_cast<lv_obj_t*>(DATA_PTR(self));
+  gfx::Node* outer = display_node(self);
   if (!outer)
     return;
   const Color c = vp_effective_color(M, self);
   const bool visible = c.alpha > 0.0;
-  lv_obj_t* ov = vp_overlay(M, self, visible);
+  // The bytes bmp_put would fill the overlay bitmap with.
+  if (gfx::viewport_set_color(outer, static_cast<uint8_t>(c.blue),
+                              static_cast<uint8_t>(c.green),
+                              static_cast<uint8_t>(c.red),
+                              visible ? static_cast<uint8_t>(c.alpha) : 0))
+    return;
+  gfx::Node* ov = vp_overlay(M, self, visible);
   if (!ov)
     return;
   if (!visible) {
-    lv_obj_add_flag(ov, LV_OBJ_FLAG_HIDDEN);
-    mrb_iv_set(M, self, mrb_intern_lit(M, "@_overlay_key"), mrb_nil_value());
+    gfx::node_set_hidden(ov, true);
+    mrb_iv_set(M, self, MRB_IVSYM(_overlay_key), mrb_nil_value());
     return;
   }
 
-  Rect& r =
-      DataType<Rect>::get(M, mrb_iv_get(M, self, mrb_intern_lit(M, "@rect")));
+  Rect& r = DataType<Rect>::get(M, mrb_iv_get(M, self, MRB_IVSYM(rect)));
   const mrb_int w = std::max<mrb_int>(r.width, 1);
   const mrb_int h = std::max<mrb_int>(r.height, 1);
 
@@ -7093,28 +9156,25 @@ void vp_refresh_overlay(mrb_state* M, mrb_value self) {
           256.0 +
       std::floor(c.alpha);
   const double size_key = (double)w * 65536.0 + (double)h;
-  const mrb_value prev_color =
-      mrb_iv_get(M, self, mrb_intern_lit(M, "@_overlay_key"));
-  const mrb_value prev_size =
-      mrb_iv_get(M, self, mrb_intern_lit(M, "@_overlay_size"));
+  const mrb_value prev_color = mrb_iv_get(M, self, MRB_IVSYM(_overlay_key));
+  const mrb_value prev_size = mrb_iv_get(M, self, MRB_IVSYM(_overlay_size));
   if (rgss::key_is(M, prev_color, color_key) &&
       rgss::key_is(M, prev_size, size_key)) {
-    lv_obj_remove_flag(ov, LV_OBJ_FLAG_HIDDEN);
+    gfx::node_set_hidden(ov, false);
     return;
   }
 
-  const mrb_value cur = mrb_iv_get(M, self, mrb_intern_lit(M, "@_overlay_bmp"));
+  const mrb_value cur = mrb_iv_get(M, self, MRB_IVSYM(_overlay_bmp));
   mrb_value bmp_v = cur;
   if (mrb_nil_p(cur) || DataType<Bitmap>::get(M, cur).width != w ||
       DataType<Bitmap>::get(M, cur).height != h) {
-    RClass* bmp_class =
-        mrb_class_get_under(M, mrb_module_get(M, "RGSS"), "Bitmap");
-    bmp_v =
-        DataType<Bitmap>::make(M, bmp_class, w, h, LV_COLOR_FORMAT_ARGB8888);
-    mrb_iv_set(M, self, mrb_intern_lit(M, "@_overlay_bmp"), bmp_v);
+    RClass* bmp_class = mrb_class_get_under_id(
+        M, mrb_module_get_id(M, MRB_SYM(RGSS)), MRB_SYM(Bitmap));
+    bmp_v = DataType<Bitmap>::make(M, bmp_class, w, h, kPixelARGB8888);
+    mrb_iv_set(M, self, MRB_IVSYM(_overlay_bmp), bmp_v);
     Bitmap& nb = DataType<Bitmap>::get(M, bmp_v);
-    lv_canvas_set_buffer(ov, nb.buffer.data(), w, h, LV_COLOR_FORMAT_ARGB8888);
-    lv_obj_set_size(ov, w, h);
+    gfx::sprite_set_pixels(ov, nb.buffer.data(), w, h, kPixelARGB8888);
+    gfx::node_set_size(ov, w, h);
   }
 
   Bitmap& b = DataType<Bitmap>::get(M, bmp_v);
@@ -7122,13 +9182,11 @@ void vp_refresh_overlay(mrb_state* M, mrb_value self) {
     for (mrb_int x = 0; x < w; ++x)
       bmp_put(b, x, y, c.red, c.green, c.blue, c.alpha);
   b.dirty = true;
-  lv_obj_remove_flag(ov, LV_OBJ_FLAG_HIDDEN);
-  lv_obj_move_foreground(ov);
-  lv_obj_invalidate(ov);
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@_overlay_key"),
-             rgss::key_value(M, color_key));
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@_overlay_size"),
-             rgss::key_value(M, size_key));
+  gfx::node_set_hidden(ov, false);
+  gfx::node_raise(ov);
+  gfx::node_invalidate(ov);
+  mrb_iv_set(M, self, MRB_IVSYM(_overlay_key), rgss::key_value(M, color_key));
+  mrb_iv_set(M, self, MRB_IVSYM(_overlay_size), rgss::key_value(M, size_key));
 }
 
 // Re-composite every display object that lives in this viewport, so a tone
@@ -7138,22 +9196,22 @@ void vp_refresh_overlay(mrb_state* M, mrb_value self) {
 // them. The z-order registry is the list of live display objects, and each one
 // records the viewport it was created in.
 void vp_refresh_children(mrb_state* M, mrb_value self) {
-  RClass* rgss = mrb_module_get(M, "RGSS");
-  RClass* spr_class = mrb_class_get_under(M, rgss, "Sprite");
+  RClass* rgss = mrb_module_get_id(M, MRB_SYM(RGSS));
+  RClass* spr_class = mrb_class_get_under_id(M, rgss, MRB_SYM(Sprite));
 #if !defined(WIO_TERMINAL)  // Plane is never registered on wio
-  RClass* plane_class = mrb_class_get_under(M, rgss, "Plane");
-  RClass* tilemap_class = mrb_class_get_under(M, rgss, "Tilemap");
+  RClass* plane_class = mrb_class_get_under_id(M, rgss, MRB_SYM(Plane));
+  RClass* tilemap_class = mrb_class_get_under_id(M, rgss, MRB_SYM(Tilemap));
 #endif  // !defined(WIO_TERMINAL)
   const mrb_value objs = zorder_objs(M);
   for (mrb_int i = 0; i < ary_size(objs); ++i) {
     const mrb_value v = ary_items(objs)[i];
-    if (!DATA_PTR(v))
+    if (!display_node(v))
       continue;
-    const mrb_value vp = mrb_iv_get(M, v, mrb_intern_lit(M, "@viewport"));
+    const mrb_value vp = mrb_iv_get(M, v, MRB_IVSYM(viewport));
     if (!mrb_obj_equal(M, vp, self))
       continue;
     if (mrb_obj_is_kind_of(M, v, spr_class))
-      spr_bind_display(M, v, reinterpret_cast<lv_obj_t*>(DATA_PTR(v)));
+      spr_bind_display(M, v, display_node(v));
 #if !defined(WIO_TERMINAL)  // Plane and Tilemap: not built on wio
     else if (mrb_obj_is_kind_of(M, v, plane_class))
       plane_retile(M, v);
@@ -7179,10 +9237,10 @@ double vp_tone_key(const Tone& t) {
 bool vp_sync_tone(mrb_state* M, mrb_value self) {
   const Tone tn = viewport_tone(M, self);
   const double key = vp_tone_key(tn);
-  const mrb_value prev = mrb_iv_get(M, self, mrb_intern_lit(M, "@_tone_key"));
+  const mrb_value prev = mrb_iv_get(M, self, MRB_IVSYM(_tone_key));
   if (rgss::key_is(M, prev, key))
     return false;
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@_tone_key"), rgss::key_value(M, key));
+  mrb_iv_set(M, self, MRB_IVSYM(_tone_key), rgss::key_value(M, key));
   vp_refresh_children(M, self);
   return true;
 }
@@ -7193,13 +9251,15 @@ bool vp_sync_tone(mrb_state* M, mrb_value self) {
 // viewport folds it into its own composite instead (see viewport_tone), and
 // this side makes sure they redo that when it changes.
 mrb_value vp_tone(mrb_state* M, mrb_value self) {
-  mrb_value t = mrb_iv_get(M, self, mrb_intern_lit(M, "@tone"));
+  mrb_value t = mrb_iv_get(M, self, MRB_IVSYM(tone));
   if (mrb_nil_p(t)) {
     const mrb_value args[] = {mrb_fixnum_value(0), mrb_fixnum_value(0),
                               mrb_fixnum_value(0), mrb_fixnum_value(0)};
-    t = mrb_obj_new(
-        M, mrb_class_get_under(M, mrb_module_get(M, "RGSS"), "Tone"), 4, args);
-    mrb_iv_set(M, self, mrb_intern_lit(M, "@tone"), t);
+    t = mrb_obj_new(M,
+                    mrb_class_get_under_id(
+                        M, mrb_module_get_id(M, MRB_SYM(RGSS)), MRB_SYM(Tone)),
+                    4, args);
+    mrb_iv_set(M, self, MRB_IVSYM(tone), t);
   }
   return t;
 }
@@ -7217,19 +9277,21 @@ mrb_value vp_set_tone(mrb_state* M, mrb_value self) {
 }
 
 mrb_value vp_set_tone_body(mrb_state* M, mrb_value self, mrb_value t) {
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@tone"), t);
+  mrb_iv_set(M, self, MRB_IVSYM(tone), t);
   vp_sync_tone(M, self);
   return t;
 }
 
 mrb_value vp_color(mrb_state* M, mrb_value self) {
-  mrb_value c = mrb_iv_get(M, self, mrb_intern_lit(M, "@color"));
+  mrb_value c = mrb_iv_get(M, self, MRB_IVSYM(color));
   if (mrb_nil_p(c)) {
     const mrb_value args[] = {mrb_fixnum_value(0), mrb_fixnum_value(0),
                               mrb_fixnum_value(0), mrb_fixnum_value(0)};
-    c = mrb_obj_new(
-        M, mrb_class_get_under(M, mrb_module_get(M, "RGSS"), "Color"), 4, args);
-    mrb_iv_set(M, self, mrb_intern_lit(M, "@color"), c);
+    c = mrb_obj_new(M,
+                    mrb_class_get_under_id(
+                        M, mrb_module_get_id(M, MRB_SYM(RGSS)), MRB_SYM(Color)),
+                    4, args);
+    mrb_iv_set(M, self, MRB_IVSYM(color), c);
   }
   return c;
 }
@@ -7253,10 +9315,9 @@ mrb_value vp_flash(mrb_state* M, mrb_value self) {
 // One frame: advance a running flash and repaint the overlay from the current
 // colour (which the scripts mutate in place).
 mrb_value vp_update(mrb_state* M, mrb_value self) {
-  const mrb_value count_v =
-      mrb_iv_get(M, self, mrb_intern_lit(M, "@flash_count"));
+  const mrb_value count_v = mrb_iv_get(M, self, MRB_IVSYM(flash_count));
   if (mrb_fixnum_p(count_v) && mrb_fixnum(count_v) > 0)
-    mrb_iv_set(M, self, mrb_intern_lit(M, "@flash_count"),
+    mrb_iv_set(M, self, MRB_IVSYM(flash_count),
                mrb_fixnum_value(mrb_fixnum(count_v) - 1));
   vp_refresh_overlay(M, self);
   // The tone is mutated in place by the scripts, so re-read it per frame; the
@@ -7466,6 +9527,8 @@ uint8_t* bitmap_pixels(mrb_state* M, mrb_value v, int* w, int* h) {
     *w = b->width;
   if (h)
     *h = b->height;
+  // The caller writes through this pointer.
+  promote_to_direct(*b);
   return b->buffer.data();
 }
 
@@ -7657,10 +9720,11 @@ mrb_value dispose_direct(mrb_state* M, mrb_value self) {
 // `self.allocate` step, which the direct path bypasses).
 mrb_value sprite_new_direct(mrb_state* M, RClass* klass, mrb_value viewport) {
   mrb_value self = mrb_obj_value(mrb_obj_alloc(M, MRB_TT_DATA, klass));
-  lv_obj_t* p = lv_canvas_create(parent_object(M, viewport));
-  wrap_lv_obj(M, self, p);
+  display_init(M, self, &sprite_type);
+  gfx::Node* p = gfx::sprite_new(parent_object(M, viewport));
+  wrap_node(M, self, p);
   register_zobj(M, self);
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@viewport"), viewport);
+  mrb_iv_set(M, self, MRB_IVSYM(viewport), viewport);
   return self;
 }
 
@@ -7669,7 +9733,7 @@ mrb_value sprite_new_direct(mrb_state* M, RClass* klass, mrb_value viewport) {
 // shapes keep ordinary dispatch (see NATIVE_CONSTRUCT_TARGETS' own
 // `type_guard` comment for how the call site picks). Reproduces
 // `bmp_init_size`'s own body exactly (`mrb_get_args(M, "ii", ...)` then
-// `alloc_obj(M, self, w, h, LV_COLOR_FORMAT_ARGB8888)`), parameterized
+// `alloc_obj(M, self, w, h, kPixelARGB8888)`), parameterized
 // on the already-checked dimensions the same way the other entries
 // parameterize on their own unboxed arguments. The Ruby-level
 // `Bitmap#initialize(f, s)` dispatches to `_init_size` exactly when its
@@ -7679,14 +9743,14 @@ mrb_value sprite_new_direct(mrb_state* M, RClass* klass, mrb_value viewport) {
 // both paths do equally). `_begin_load`'s own global diagnostics are a
 // String-branch-only affair, never touched here.
 mrb_value bitmap_new_direct(mrb_state* M, RClass* klass, mrb_int w, mrb_int h) {
-  return DataType<Bitmap>::make(M, klass, w, h, LV_COLOR_FORMAT_ARGB8888);
+  return DataType<Bitmap>::make(M, klass, w, h, kPixelARGB8888, LazyPixels{});
 }
 
 mrb_value sprite_bitmap_set_direct(mrb_state* M,
                                    mrb_value self,
                                    mrb_value bitmap) {
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@bitmap"), bitmap);
-  lv_obj_t* obj = obj_require(M, self);
+  mrb_iv_set(M, self, MRB_IVSYM(bitmap), bitmap);
+  gfx::Node* obj = obj_require(M, self);
   spr_bind_display(M, self, obj);
   return bitmap;
 }
@@ -7702,12 +9766,74 @@ mrb_value bitmap_fill_rect_direct(mrb_state* M,
   const mrb_int y = mrb_as_int(M, y_value);
   const mrb_int w = mrb_as_int(M, w_value);
   const mrb_int h = mrb_as_int(M, h_value);
-  Bitmap& b = bmp_self(M, self);
-  Color& c = DataType<Color>::get(M, color);
-  for (mrb_int j = y; j < y + h; ++j)
-    for (mrb_int i = x; i < x + w; ++i)
-      bmp_put(b, i, j, c.red, c.green, c.blue, c.alpha);
+  Bitmap& b = bmp_raw(M, self);
+  fill_pixels(b, x, y, w, h, DataType<Color>::get(M, color));
   b.dirty = true;
+  return self;
+}
+
+// `rc_fields` non-null stands in for `source_rect` (STACK_RECT).
+// An opaque blt of an indexed src covering the whole of a still blank dst
+// leaves the palette form: each pixel is its palette entry, or transparent
+// black where the entry is transparent. Only a palette whose alphas are all 0
+// or 255 qualifies (a partial alpha blends onto the blank instead).
+static bool blt_lift_indexed(Bitmap& dst,
+                             const Bitmap& sb,
+                             mrb_int x,
+                             mrb_int y,
+                             const Rect& rc,
+                             mrb_int opacity) {
+  if (!dst.lazy || dst.deferred || !sb.indexed() || &sb == &dst ||
+      opacity < 255 || x != 0 || y != 0 || rc.x < 0 || rc.y < 0 ||
+      rc.width != dst.width || rc.height != dst.height ||
+      rc.x + rc.width > sb.width || rc.y + rc.height > sb.height ||
+      pixel_size(dst.format) != 4)
+    return false;
+  const uint8_t* sp = sb.pal();
+  for (size_t i = 0; i < 256; ++i)
+    if (sp[i * 4 + 3] != 0 && sp[i * 4 + 3] != 255)
+      return false;
+  std::vector<uint8_t> indices, pal;
+  const size_t w = static_cast<size_t>(rc.width);
+  pixel_alloc(w * rc.height, [&] { indices.resize(w * rc.height); });
+  pixel_alloc(256 * 4, [&] { pal.assign(sp, sp + 256 * 4); });
+  for (mrb_int row = 0; row < rc.height; ++row)
+    std::memcpy(indices.data() + row * w,
+                sb.px() + static_cast<size_t>(rc.y + row) * sb.width + rc.x, w);
+  for (size_t i = 0; i < 256; ++i)
+    if (pal[i * 4 + 3] == 0)
+      std::memset(pal.data() + i * 4, 0, 4);
+  become_indexed(dst, std::move(indices), std::move(pal));
+  return true;
+}
+
+static mrb_value blt_rect(mrb_state* M,
+                          mrb_value self,
+                          mrb_value x_value,
+                          mrb_value y_value,
+                          mrb_value source,
+                          mrb_value source_rect,
+                          const Rect* rc_fields,
+                          mrb_value opacity_value,
+                          mrb_bool opacity_given) {
+  const mrb_int x = mrb_as_int(M, x_value);
+  const mrb_int y = mrb_as_int(M, y_value);
+  void* source_data = mrb_data_get_ptr(M, source, &DataType<Bitmap>::data_type);
+  Bitmap& dst = bmp_raw(M, self);
+  const Rect& rc = rc_fields ? *rc_fields : DataType<Rect>::get(M, source_rect);
+  mrb_int opacity = opacity_given ? mrb_as_int(M, opacity_value) : 255;
+  if (opacity < 0)
+    opacity = 0;
+  if (opacity > 255)
+    opacity = 255;
+  if (!dst.deferred ||
+      !deferred_record(dst, bmp_require_shared(M, source_data), x, y, rc,
+                       static_cast<int>(opacity), false)) {
+    Bitmap& sb = bmp_require(M, source_data);
+    if (!blt_lift_indexed(dst, sb, x, y, rc, opacity))
+      blt_pixels(bmp_self(M, self), sb, x, y, rc, opacity);
+  }
+  dst.dirty = true;
   return self;
 }
 
@@ -7719,20 +9845,64 @@ mrb_value bitmap_blt_direct(mrb_state* M,
                             mrb_value source_rect,
                             mrb_value opacity_value,
                             mrb_bool opacity_given) {
-  const mrb_int x = mrb_as_int(M, x_value);
-  const mrb_int y = mrb_as_int(M, y_value);
+  return blt_rect(M, self, x_value, y_value, source, source_rect, nullptr,
+                  opacity_value, opacity_given);
+}
+
+static Rect rect_of(const RectFields& f) {
+  Rect r;
+  r.x = f.x;
+  r.y = f.y;
+  r.width = f.width;
+  r.height = f.height;
+  return r;
+}
+
+mrb_value bitmap_blt_rects_direct(mrb_state* M,
+                                  mrb_value self,
+                                  mrb_value x_value,
+                                  mrb_value y_value,
+                                  mrb_value source,
+                                  const RectFields& source_rect,
+                                  mrb_value opacity_value,
+                                  mrb_bool opacity_given) {
+  const Rect rc = rect_of(source_rect);
+  return blt_rect(M, self, x_value, y_value, source, mrb_nil_value(), &rc,
+                  opacity_value, opacity_given);
+}
+
+mrb_value bitmap_stretch_blt_rects_direct(mrb_state* M,
+                                          mrb_value self,
+                                          mrb_value destination_rect,
+                                          const RectFields* destination_fields,
+                                          mrb_value source,
+                                          mrb_value source_rect,
+                                          const RectFields* source_fields,
+                                          mrb_value opacity,
+                                          mrb_bool opacity_given) {
   void* source_data = mrb_data_get_ptr(M, source, &DataType<Bitmap>::data_type);
-  Bitmap& dst = bmp_self(M, self);
-  Bitmap& src = bmp_require(M, source_data);
-  Rect& rc = DataType<Rect>::get(M, source_rect);
-  mrb_int opacity = opacity_given ? mrb_as_int(M, opacity_value) : 255;
-  if (opacity < 0)
-    opacity = 0;
-  if (opacity > 255)
-    opacity = 255;
-  blt_pixels(dst, src, x, y, rc, opacity);
-  dst.dirty = true;
-  return self;
+  Rect dr, sr;
+  if (destination_fields)
+    dr = rect_of(*destination_fields);
+  if (source_fields)
+    sr = rect_of(*source_fields);
+  return stretch_blt_rects(M, self, destination_rect,
+                           destination_fields ? &dr : nullptr, source_data,
+                           source_rect, source_fields ? &sr : nullptr, opacity,
+                           opacity_given);
+}
+
+mrb_value bitmap_copy_blt_rects_direct(mrb_state* M,
+                                       mrb_value self,
+                                       mrb_value x,
+                                       mrb_value y,
+                                       mrb_value source,
+                                       const RectFields& source_rect) {
+  mrb_int dx = mrb_as_int(M, x);
+  mrb_int dy = mrb_as_int(M, y);
+  void* source_data = mrb_data_get_ptr(M, source, &DataType<Bitmap>::data_type);
+  const Rect rc = rect_of(source_rect);
+  return copy_blt_rect(M, self, dx, dy, source_data, mrb_nil_value(), &rc);
 }
 
 mrb_value bitmap_stretch_blt_direct(mrb_state* M,
@@ -7816,56 +9986,56 @@ mrb_value viewport_tone_set_direct(mrb_state* M,
 // otherwise dispatches, leaving the coercion and TypeError to the binding.
 // Raising on a disposed receiver (obj_require) is unchanged.
 mrb_value object_x_set_direct(mrb_state* M, mrb_value self, mrb_int x) {
-  lv_obj_t* obj = obj_require(M, self);
+  gfx::Node* obj = obj_require(M, self);
   // Same-value skip: render code repositions sprites every frame (the player
-  // tracks the camera whether or not it moved) and LVGL's setter invalidates
-  // without comparing. The mirrored ivar is authoritative -- every write
-  // passes through here.
-  mrb_value cur = mrb_iv_get(M, self, mrb_intern_lit(M, "@x"));
+  // tracks the camera whether or not it moved) and the backend's setter
+  // invalidates without comparing. The mirrored ivar is authoritative -- every
+  // write passes through here.
+  mrb_value cur = mrb_iv_get(M, self, MRB_IVSYM(x));
   if (!mrb_fixnum_p(cur) || mrb_fixnum(cur) != x) {
-    lv_obj_set_x(obj, x);
-    mrb_iv_set(M, self, mrb_intern_lit(M, "@x"), mrb_fixnum_value(x));
+    gfx::node_set_x(obj, x);
+    mrb_iv_set(M, self, MRB_IVSYM(x), mrb_fixnum_value(x));
   }
   return self;
 }
 
 mrb_value object_y_set_direct(mrb_state* M, mrb_value self, mrb_int y) {
-  lv_obj_t* obj = obj_require(M, self);
+  gfx::Node* obj = obj_require(M, self);
   // Same-value skip, see object_x_set_direct.
-  mrb_value cur = mrb_iv_get(M, self, mrb_intern_lit(M, "@y"));
+  mrb_value cur = mrb_iv_get(M, self, MRB_IVSYM(y));
   if (!mrb_fixnum_p(cur) || mrb_fixnum(cur) != y) {
-    lv_obj_set_y(obj, y);
-    mrb_iv_set(M, self, mrb_intern_lit(M, "@y"), mrb_fixnum_value(y));
+    gfx::node_set_y(obj, y);
+    mrb_iv_set(M, self, MRB_IVSYM(y), mrb_fixnum_value(y));
   }
   return self;
 }
 
 mrb_value object_z_set_direct(mrb_state* M, mrb_value self, mrb_int z) {
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@z"), mrb_fixnum_value(z));
+  mrb_iv_set(M, self, MRB_IVSYM(z), mrb_fixnum_value(z));
   update_z(M);
   return self;
 }
 
 mrb_value object_visible_set_direct(mrb_state* M, mrb_value self, mrb_bool v) {
-  lv_obj_t* obj = obj_require(M, self);
+  gfx::Node* obj = obj_require(M, self);
   // Same-value skip, see object_x_set_direct: visibility is re-asserted every
   // frame by several draw paths (pictures, vehicles, the battle gate). An unset
-  // ivar (fresh sprite) must apply: LVGL objects start visible, and nil here
+  // ivar (fresh sprite) must apply: display nodes start visible, and nil here
   // means "never poked", not "hidden".
-  mrb_value cur = mrb_iv_get(M, self, mrb_intern_lit(M, "@visible"));
+  mrb_value cur = mrb_iv_get(M, self, MRB_IVSYM(visible));
   if (mrb_nil_p(cur) || mrb_test(cur) != v) {
     if (v)
-      lv_obj_remove_flag(obj, LV_OBJ_FLAG_HIDDEN);
+      gfx::node_set_hidden(obj, false);
     else
-      lv_obj_add_flag(obj, LV_OBJ_FLAG_HIDDEN);
-    mrb_iv_set(M, self, mrb_intern_lit(M, "@visible"), mrb_bool_value(v));
+      gfx::node_set_hidden(obj, true);
+    mrb_iv_set(M, self, MRB_IVSYM(visible), mrb_bool_value(v));
   }
   return self;
 }
 
 mrb_value sprite_color_set_direct(mrb_state* M, mrb_value self, mrb_value v) {
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@color"), v);
-  lv_obj_t* obj = obj_require(M, self);
+  mrb_iv_set(M, self, MRB_IVSYM(color), v);
+  gfx::Node* obj = obj_require(M, self);
   spr_bind_display(M, self, obj);
   return v;
 }
@@ -7874,18 +10044,16 @@ mrb_value sprite_flash_direct(mrb_state* M,
                               mrb_value self,
                               mrb_value color,
                               mrb_int duration) {
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@flash_color"), color);
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@flash_duration"),
-             mrb_fixnum_value(duration));
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@flash_count"),
-             mrb_fixnum_value(duration));
-  lv_obj_t* obj = obj_require(M, self);
+  mrb_iv_set(M, self, MRB_IVSYM(flash_color), color);
+  mrb_iv_set(M, self, MRB_IVSYM(flash_duration), mrb_fixnum_value(duration));
+  mrb_iv_set(M, self, MRB_IVSYM(flash_count), mrb_fixnum_value(duration));
+  gfx::Node* obj = obj_require(M, self);
   spr_bind_display(M, self, obj);
   return mrb_nil_value();
 }
 
 mrb_value viewport_color_set_direct(mrb_state* M, mrb_value self, mrb_value c) {
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@color"), c);
+  mrb_iv_set(M, self, MRB_IVSYM(color), c);
   vp_refresh_overlay(M, self);
   return c;
 }
@@ -7894,10 +10062,9 @@ mrb_value viewport_flash_direct(mrb_state* M,
                                 mrb_value self,
                                 mrb_value color,
                                 mrb_int duration) {
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@flash_color"), color);
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@flash_duration"),
-             mrb_fixnum_value(duration));
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@flash_count"),
+  mrb_iv_set(M, self, MRB_IVSYM(flash_color), color);
+  mrb_iv_set(M, self, MRB_IVSYM(flash_duration), mrb_fixnum_value(duration));
+  mrb_iv_set(M, self, MRB_IVSYM(flash_count),
              mrb_fixnum_value(mrb_nil_p(color) ? 0 : duration));
   vp_refresh_overlay(M, self);
   return mrb_nil_value();
@@ -7954,19 +10121,19 @@ mrb_value window_tone_direct(mrb_state* M, mrb_value self) {
 mrb_value window_contents_set_direct(mrb_state* M,
                                      mrb_value self,
                                      mrb_value bmp) {
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@contents"), bmp);
+  mrb_iv_set(M, self, MRB_IVSYM(contents), bmp);
   window_refresh(M, self);
   return bmp;
 }
 
 mrb_value window_width_set_direct(mrb_state* M, mrb_value self, mrb_int v) {
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@width"), mrb_fixnum_value(v));
+  mrb_iv_set(M, self, MRB_IVSYM(width), mrb_fixnum_value(v));
   window_refresh(M, self);
   return self;
 }
 
 mrb_value window_height_set_direct(mrb_state* M, mrb_value self, mrb_int v) {
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@height"), mrb_fixnum_value(v));
+  mrb_iv_set(M, self, MRB_IVSYM(height), mrb_fixnum_value(v));
   window_refresh(M, self);
   return self;
 }
@@ -7974,7 +10141,7 @@ mrb_value window_height_set_direct(mrb_state* M, mrb_value self, mrb_int v) {
 mrb_value window_windowskin_set_direct(mrb_state* M,
                                        mrb_value self,
                                        mrb_value skin) {
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@windowskin"), skin);
+  mrb_iv_set(M, self, MRB_IVSYM(windowskin), skin);
   window_refresh(M, self);
   return skin;
 }
@@ -7982,56 +10149,51 @@ mrb_value window_windowskin_set_direct(mrb_state* M,
 mrb_value window_cursor_rect_set_direct(mrb_state* M,
                                         mrb_value self,
                                         mrb_value rect) {
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@cursor_rect"), rect);
+  mrb_iv_set(M, self, MRB_IVSYM(cursor_rect), rect);
   window_refresh(M, self);
   return rect;
 }
 
 mrb_value window_active_set_direct(mrb_state* M, mrb_value self, mrb_bool v) {
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@active"), mrb_bool_value(v));
+  mrb_iv_set(M, self, MRB_IVSYM(active), mrb_bool_value(v));
   window_refresh(M, self);
   return self;
 }
 
 mrb_value window_pause_set_direct(mrb_state* M, mrb_value self, mrb_bool v) {
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@pause"), mrb_bool_value(v));
+  mrb_iv_set(M, self, MRB_IVSYM(pause), mrb_bool_value(v));
   window_refresh(M, self);
   return self;
 }
 
 mrb_value tilemap_z_set_direct(mrb_state* M, mrb_value self, mrb_int z) {
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@z"), mrb_fixnum_value(z));
-  const mrb_value above =
-      mrb_iv_get(M, self, mrb_intern_lit(M, "@_tm_above_obj"));
+  mrb_iv_set(M, self, MRB_IVSYM(z), mrb_fixnum_value(z));
+  const mrb_value above = mrb_iv_get(M, self, MRB_IVSYM(_tm_above_obj));
   if (mrb_test(above))
-    mrb_iv_set(M, above, mrb_intern_lit(M, "@z"),
-               mrb_fixnum_value(z + TILEMAP_ABOVE_Z));
+    mrb_iv_set(M, above, MRB_IVSYM(z), mrb_fixnum_value(z + TILEMAP_ABOVE_Z));
   update_z(M);
   return self;
 }
 
 mrb_value tilemap_visible_set_direct(mrb_state* M, mrb_value self, mrb_bool v) {
-  lv_obj_t* obj = obj_require(M, self);
-  const mrb_value above =
-      mrb_iv_get(M, self, mrb_intern_lit(M, "@_tm_above_obj"));
-  lv_obj_t* al = (mrb_test(above) && DATA_PTR(above))
-                     ? reinterpret_cast<lv_obj_t*>(DATA_PTR(above))
-                     : nullptr;
+  gfx::Node* obj = obj_require(M, self);
+  const mrb_value above = mrb_iv_get(M, self, MRB_IVSYM(_tm_above_obj));
+  gfx::Node* al = mrb_test(above) ? display_node(above) : nullptr;
   if (v) {
-    lv_obj_remove_flag(obj, LV_OBJ_FLAG_HIDDEN);
+    gfx::node_set_hidden(obj, false);
     if (al)
-      lv_obj_remove_flag(al, LV_OBJ_FLAG_HIDDEN);
+      gfx::node_set_hidden(al, false);
   } else {
-    lv_obj_add_flag(obj, LV_OBJ_FLAG_HIDDEN);
+    gfx::node_set_hidden(obj, true);
     if (al)
-      lv_obj_add_flag(al, LV_OBJ_FLAG_HIDDEN);
+      gfx::node_set_hidden(al, true);
   }
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@visible"), mrb_bool_value(v));
+  mrb_iv_set(M, self, MRB_IVSYM(visible), mrb_bool_value(v));
   return self;
 }
 
 mrb_value plane_color_set_direct(mrb_state* M, mrb_value self, mrb_value v) {
-  mrb_iv_set(M, self, mrb_intern_lit(M, "@color"), v);
+  mrb_iv_set(M, self, MRB_IVSYM(color), v);
   plane_retile(M, self);
   return v;
 }
@@ -8110,23 +10272,13 @@ mrb_value table_new_direct(mrb_state* M,
 
 }  // namespace rgss
 
-extern "C" void rgss_set_display(mrb_state* M, lv_display_t* display) {
-  mrb_assert(!mrb_const_defined(M, mrb_obj_value(mrb_module_get(M, "RGSS")),
-                                mrb_intern_lit(M, "_display")));
+// The port's display (rgss_set_display in the backend) is RGSS::_display.
+void rgss::gfx::display_attached(mrb_state* M, Display* display) {
+  mrb_assert(
+      !mrb_const_defined(M, mrb_obj_value(mrb_module_get_id(M, MRB_SYM(RGSS))),
+                         MRB_SYM(_display)));
   mrb_const_set(M, mrb_obj_value(mrb_module_get(M, "RGSS")),
                 mrb_intern_lit(M, "_display"), mrb_cptr_value(M, display));
-
-  // The game screen is what shows wherever no sprite covers it, so it must be
-  // the black RPG Maker draws outside the map -- LVGL's default theme paints it
-  // light grey and hangs scrollbars off the edges, both of which showed up as
-  // artefacts next to a genuine RPG_RT frame. Nothing about a game
-  // screen scrolls, either.
-  if (lv_obj_t* scr = lv_display_get_screen_active(display)) {
-    lv_obj_set_style_bg_color(scr, lv_color_black(), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_scrollbar_mode(scr, LV_SCROLLBAR_MODE_OFF);
-  }
 }
 
 // RGSS.mouse_x / mouse_y / mouse_pressed? — the pointer state captured by the
@@ -8330,6 +10482,16 @@ mrb_value bmp_load_error_direct(mrb_state* M, mrb_value self) {
   return bmp_load_error(M, self);
 }
 
+#if !defined(WIO_TERMINAL)
+mrb_value bmp_s_pixel_bytes_direct(mrb_state* M, mrb_value self) {
+  return bmp_s_pixel_bytes(M, self);
+}
+#else
+mrb_value bmp_s_pixel_bytes_direct(mrb_state* M, mrb_value self) {
+  return native_split_compiled_out(M, self);
+}
+#endif
+
 mrb_value bmp_stbi_error_direct(mrb_state* M, mrb_value self) {
   return bmp_stbi_error(M, self);
 }
@@ -8373,6 +10535,10 @@ mrb_value gfx_frame_reset_direct(mrb_state* M, mrb_value self) {
   return native_split_compiled_out(M, self);
 }
 #endif
+
+mrb_value gfx_snap_to_bitmap_direct(mrb_state* M, mrb_value self) {
+  return gfx_snap_to_bitmap(M, self);
+}
 
 mrb_value input_push_direct(mrb_state* M,
                             mrb_value self,
@@ -8792,18 +10958,43 @@ static mrb_value class_new_warn(mrb_state* M, mrb_value self) {
 }
 #endif
 
+// Array#_rgss_native_sort! is the core sort! as it stands before mrblib
+// installs the comparator-normalizing wrapper. A row calling the captured C
+// function is what the alias of that C method copied: same function, same
+// receiver and block, no heap method entry.
+static mrb_func_t native_sort_orig;
+static mrb_value native_sort_bang(mrb_state* M, mrb_value self) {
+  return native_sort_orig(M, self);
+}
+
 extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
-  // Capture the core sort before mrblib installs the comparator-normalizing
-  // wrapper.
-  mrb_define_alias(M, M->array_class, "_rgss_native_sort!", "sort!");
+  g_pixel_mrb = M;
+  g_pixel_gc_base = pixel_bytes_live();
+  mrb_method_t sort_bang =
+      mrb_method_search(M, M->array_class, MRB_SYM_B(sort));
+  if (!MRB_METHOD_FUNC_P(sort_bang)) {
+    mrb_raise(M, mrb_exc_get_id(M, MRB_SYM(RuntimeError)),
+              "Array#sort! is not a C function");
+  }
+  native_sort_orig = MRB_METHOD_FUNC(sort_bang);
+#define MRB_MT_CLASS Array
+  static const mrb_mt_entry array_methods[] = {
+      MRB_MT_ENTRY(native_sort_bang, MRB_SYM_B(_rgss_native_sort),
+                   MRB_ARGS_NONE())  //
+  };
+#undef MRB_MT_CLASS
+  MRB_MT_INIT_ROM(M, M->array_class, array_methods);
 #ifdef MRB_VM_FREE
   // The metaclass of Class holds the core Class.new. A singleton-class call
   // here would mark this file a singleton maker
   // (ClosedWorld::NATIVE_SINGLETON).
   mrb_method_t class_new =
-      mrb_method_search(M, M->class_class->c, mrb_intern_lit(M, "new"));
+      mrb_method_search(M, M->class_class->c, MRB_SYM(new));
   if (MRB_METHOD_FUNC_P(class_new)) {
     class_new_orig = MRB_METHOD_FUNC(class_new);
+    // A run-time registration, not a row: the closed world's owner map reads
+    // this call as Class.singleton#new, and a ROM table installed into the
+    // metaclass names no class it can resolve.
     mrb_define_class_method(M, M->class_class, "new", class_new_warn,
                             MRB_ARGS_ANY());
   }
@@ -8858,7 +11049,7 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
   MRB_MT_INIT_ROM(M, m, m_module_functions_private);
 
   mrb_const_set(M, mrb_obj_value(m), mrb_intern_lit(M, "_game_start"),
-                mrb_fixnum_value(lv_tick_get()));
+                mrb_fixnum_value(gfx::tick_ms()));
   mrb_const_set(M, mrb_obj_value(m), mrb_intern_lit(M, "_zobjs"),
                 mrb_ary_new(M));
 
@@ -9022,6 +11213,10 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
   static const mrb_mt_entry window_methods[] = {
       MRB_MT_ENTRY(window_init, MRB_SYM(initialize),
                    MRB_ARGS_OPT(1) | MRB_MT_PRIVATE)  //
+      // The Ruby initializer delegates the RGSS1 viewport form here: the
+      // alias of initialize, private as initialize is.
+      MRB_MT_ENTRY(window_init, MRB_SYM(_rgss1_initialize),
+                   MRB_ARGS_OPT(1) | MRB_MT_PRIVATE)  //
       MRB_MT_ENTRY(window_set_contents, MRB_SYM_E(contents),
                    MRB_ARGS_REQ(1))                                        //
       MRB_MT_ENTRY(obj_set_x, MRB_SYM_E(x), MRB_ARGS_REQ(1))               //
@@ -9059,9 +11254,6 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
   };
 #undef MRB_MT_CLASS
   MRB_MT_INIT_ROM(M, window, window_methods);
-  // The Ruby initializer delegates the RGSS1 viewport form to this native
-  // entry.
-  mrb_define_alias(M, window, "_rgss1_initialize", "initialize");
 #endif  // defined(WIO_TERMINAL)
 
   RClass* bmp = mrb_define_class_under(M, m, "Bitmap", M->object_class);
@@ -9111,7 +11303,9 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
 #endif  // !defined(WIO_TERMINAL)
       MRB_MT_ENTRY(bmp_blt, MRB_SYM(blt), MRB_ARGS_REQ(4) | MRB_ARGS_OPT(1))  //
       MRB_MT_ENTRY(bmp_blt_quads, MRB_SYM(blt_quads), MRB_ARGS_REQ(4))        //
+      MRB_MT_ENTRY(bmp_tile_grid, MRB_SYM(tile_grid), MRB_ARGS_REQ(7))        //
       MRB_MT_ENTRY(bmp_copy_blt, MRB_SYM(copy_blt), MRB_ARGS_REQ(4))          //
+      MRB_MT_ENTRY(bmp_defer, MRB_SYM(_defer), MRB_ARGS_OPT(1))               //
       MRB_MT_ENTRY(bmp_tone_blt, MRB_SYM(tone_blt), MRB_ARGS_REQ(2))          //
       MRB_MT_ENTRY(bmp_stretch_blt, MRB_SYM(stretch_blt),
                    MRB_ARGS_REQ(3) | MRB_ARGS_OPT(1))                     //
@@ -9136,6 +11330,16 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
       MRB_MT_ENTRY(bmp_begin_load, MRB_SYM(_begin_load), MRB_ARGS_NONE())  //
       MRB_MT_ENTRY(bmp_decoder_ran, MRB_SYM_Q(_decoder_ran),
                    MRB_ARGS_NONE())  //
+#if !defined(WIO_TERMINAL)
+      MRB_MT_ENTRY(bmp_s_pixel_bytes, MRB_SYM(_pixel_bytes),
+                   MRB_ARGS_NONE())  //
+      MRB_MT_ENTRY(bmp_s_rom_bitmaps, MRB_SYM(_rom_bitmaps),
+                   MRB_ARGS_REQ(2))  //
+      MRB_MT_ENTRY(bmp_s_rom_bitmap_source, MRB_SYM(_rom_bitmap_source),
+                   MRB_ARGS_REQ(3))  //
+      MRB_MT_ENTRY(bmp_s_rom_bitmap_pins, MRB_SYM(_rom_bitmap_pins),
+                   MRB_ARGS_NONE())  //
+#endif
   };
 #undef MRB_MT_CLASS
   MRB_MT_INIT_ROM(M, mrb_singleton_class_ptr(M, mrb_obj_value(bmp)),
@@ -9353,6 +11557,8 @@ extern "C" void mrb_mruby_rgss_gem_final(mrb_state* mrb) {
   // Flush and close a Chrome trace still open at shutdown (native path; the
   // Emscripten loop never returns, but the format tolerates the missing close).
   profiler_trace_stop();
+  if (g_pixel_mrb == mrb)
+    g_pixel_mrb = nullptr;
   // Defensive only (mrb_close frees every RClass this VM owns, so these
   // would-be-dangling pointers are never actually dereferenced by anything
   // reachable after this point) -- see g_native_*_class's own comment.
@@ -9408,5 +11614,19 @@ OWNER_ROW(rgss_row_input_poll, input_poll)
 OWNER_ROW(rgss_row_plane_opacity_set, spr_set_opacity)
 OWNER_ROW(rgss_row_window_opacity_set, window_set_opacity)
 OWNER_ROW(rgss_row_bitmap_hue_change, bmp_hue_change)
+#else
+// The rows above are registered on every target (owner_call_direct.rb), but
+// their bodies are compiled out on wio, so the wio link needs a symbol for
+// each. A call raises rather than doing nothing, so a game that reaches one
+// sees why.
+#define WIO_UNAVAILABLE_ROW(wrapper)                             \
+  mrb_value wrapper(mrb_state* mrb, mrb_value) {                 \
+    mrb_raise(mrb, E_RUNTIME_ERROR,                              \
+              #wrapper " is not available on the Wio Terminal"); \
+  }
+WIO_UNAVAILABLE_ROW(rgss_row_plane_opacity_set)
+WIO_UNAVAILABLE_ROW(rgss_row_window_opacity_set)
+WIO_UNAVAILABLE_ROW(rgss_row_bitmap_hue_change)
+#undef WIO_UNAVAILABLE_ROW
 #endif
 #undef OWNER_ROW

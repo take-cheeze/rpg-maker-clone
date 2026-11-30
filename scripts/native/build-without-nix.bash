@@ -74,7 +74,7 @@ set -euo pipefail
 #     your change caused and leave the rest alone.
 #   * A plain line-length grep is not a substitute. `ColumnLimit` is 80, but
 #     several tracked files hold longer lines that clang-format has no way to
-#     break and accepts as they are (include/lv_conf.h, mruby-mvjs/src/*.cxx).
+#     break and accepts as they are (mruby-mvjs/src/*.cxx).
 #     Length also has to be counted in *characters*: awk counts bytes, and an
 #     em-dash is three of them, so `awk 'length($0) > 80'` reports comment lines
 #     that are perfectly legal.
