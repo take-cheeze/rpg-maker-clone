@@ -589,6 +589,12 @@ Area image_area(const Node* n) {
   return Area{x, y, x + n->iw - 1, y + n->ih - 1};
 }
 
+void draw_view_rows(const Node* n,
+                    const Area& img,
+                    const Target& t,
+                    const Area& r,
+                    uint8_t opa);
+
 // A node that shows one colour everywhere (B, G, R, A into `c`): a colour
 // overlay, or a view that says so (UNIFORM_VIEW).
 bool solid_color(const Node* n, uint8_t c[4]) {
@@ -628,6 +634,32 @@ void draw_plain(const Node* n,
             n->format, opa);
     return;
   }
+  // DIRECT_565: rows the view can put straight onto the RGB565 strip; any
+  // other row is expanded and blended on its own.
+  if (!t.argb && t.layer == Blend::kNormal && opa >= kOpaMax) {
+    for (int32_t y = r.y1; y <= r.y2; ++y) {
+      if (view_put_565(*n->view, sx, sx + cols - 1, y - img.y1,
+                       reinterpret_cast<uint16_t*>(t.at(r.x1, y))))
+        continue;
+      Area one = r;
+      one.y1 = one.y2 = y;
+      draw_view_rows(n, img, t, one, opa);
+    }
+    return;
+  }
+  draw_view_rows(n, img, t, r, opa);
+}
+
+// The view of `n` over `r`, expanded into the scratch rows and blended.
+void draw_view_rows(const Node* n,
+                    const Area& img,
+                    const Target& t,
+                    const Area& r,
+                    uint8_t opa) {
+  Display& d = *g_disp;
+  const unsigned bpp = pixel_size(n->format);
+  const int32_t sx = r.x1 - img.x1;
+  const int32_t cols = r.w();
   // A view: columns a scratch row wide at most, rows as many as the engine's
   // chunk and the scratch allow.
   const int32_t seg_max = static_cast<int32_t>(d.view_bytes / bpp);
