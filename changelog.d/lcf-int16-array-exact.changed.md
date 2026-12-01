@@ -1,0 +1,1 @@
+- **LCF int16 arrays** (map layers and other `int16_array` fields) are decoded by a native unpacker that sizes the array exactly, instead of `String#unpack` growing it by doubling; other formats still use `String#unpack`.
