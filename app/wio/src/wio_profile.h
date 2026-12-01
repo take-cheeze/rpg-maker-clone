@@ -5,6 +5,9 @@
 // the firmware's ELF. Without the flag both calls compile to nothing.
 #pragma once
 
+// The stdio slots the I/O counters below keep apart.
+constexpr int kWioProfileFiles = 8;
+
 #ifdef WIO_PROFILE_HZ
 void wio_profile_begin();
 // Once a frame: prints the samples taken since the last call, and an
@@ -12,7 +15,6 @@ void wio_profile_begin();
 void wio_profile_drain();
 // The game's stdio shim (wio_game_rom.cxx) reports its card files here; `fd`
 // is its slot, below kWioProfileFiles.
-constexpr int kWioProfileFiles = 8;
 void wio_profile_open(int fd, const char* path);
 void wio_profile_read(int fd, int bytes);
 void wio_profile_seek(int fd);
