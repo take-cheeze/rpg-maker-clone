@@ -639,10 +639,12 @@ void draw_plain(const Node* n,
                              static_cast<int32_t>(d.view_bytes / stride)));
     for (int32_t y = r.y1; y <= r.y2; y += chunk) {
       const int32_t rows = std::min(chunk, r.y2 - y + 1);
-      view_fill(*n->view, sx + c0, sx + c0 + seg - 1, y - img.y1, rows,
-                d.view_rows, stride, bpp);
+      uint32_t row_bytes = stride;
+      const uint8_t* p =
+          view_rows(*n->view, sx + c0, sx + c0 + seg - 1, y - img.y1, rows,
+                    d.view_rows, stride, bpp, &row_bytes);
       for (int32_t i = 0; i < rows; ++i)
-        t.row(r.x1 + c0, y + i, d.view_rows + i * stride, seg, n->format, opa);
+        t.row(r.x1 + c0, y + i, p + i * row_bytes, seg, n->format, opa);
     }
   }
 }
