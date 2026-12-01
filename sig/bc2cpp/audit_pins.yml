@@ -3,12 +3,12 @@
 # file only while its digest is listed. Re-check the claims before changing a digest;
 # scripts/bc2cpp/audit_pins_check.rb fails on a stale one.
 ivar_scopes:
-  mruby-rgss/src/lib.cxx: 25339db25040d3aa4fac8e384bb11577c5579c28de9f671efe8c38e782210661
+  mruby-rgss/src/lib.cxx: dff71856d85f62cb838eca81f2217d4f141b9d7ae8917562b9e80e6ddb3c0962
   include/rgss_construct.hxx: 7bf09f9e5a4a2755d013f65e6bb7ce517d781be1a230c85c3f834aa96093390a
   include/rgss_native_direct.hxx: f7e0c2f49eb80d858d5c46cc49b04c5faba0cfcf7df14de21dde02be2ea4e6de
 class_results:
   files:
-    mruby-rgss/src/lib.cxx: 25339db25040d3aa4fac8e384bb11577c5579c28de9f671efe8c38e782210661
+    mruby-rgss/src/lib.cxx: dff71856d85f62cb838eca81f2217d4f141b9d7ae8917562b9e80e6ddb3c0962
     # mruby-onig-regexp 355af1b changes only the internal character/byte offset conversions (identity on a single-byte
     # string); the natives' result classes and argument handling the tree's pin audits are the same. Both digests stay
     # listed, so the tree's pin of 2116496 and this one are each valid.

@@ -479,3 +479,92 @@ assert 'Bitmap#tile_grid draws the planes in order at the scroll offset, deferre
     end
   end
 end
+
+# tile_grid_chipset's layout as an 8-bit palette PNG, which is how a real
+# ChipSet loads (indexed): index 0 is transparent and 1 half-transparent, so
+# the indexed rows' blend runs too. Written with stored deflate blocks.
+# Bitmap.new(path) consults the app's search roots; empty ones load by path.
+GAME_DIR = "" unless Object.const_defined?(:GAME_DIR)
+RTP_DIR = "" unless Object.const_defined?(:RTP_DIR)
+
+def tile_grid_palette_png(path)
+  w = 480
+  h = 256
+  crc_table = (0...256).map do |n|
+    c = n
+    8.times { c = (c & 1) == 1 ? 0xEDB88320 ^ (c >> 1) : c >> 1 }
+    c
+  end
+  crc = lambda do |bytes|
+    c = 0xFFFFFFFF
+    bytes.each_byte { |b| c = crc_table[(c ^ b) & 0xFF] ^ (c >> 8) }
+    c ^ 0xFFFFFFFF
+  end
+  chunk = ->(type, data) { [data.bytesize].pack("N") + type + data + [crc.call(type + data)].pack("N") }
+  raw = String.new
+  h.times do |y|
+    raw << "\0"
+    row = Array.new(w) { |x| ((x / 4) * 7 + (y / 4) * 13) % 256 }
+    raw << row.pack("C*")
+  end
+  z = String.new("\x78\x01")
+  pos = 0
+  while pos < raw.bytesize
+    n = [raw.bytesize - pos, 65_535].min
+    last = pos + n >= raw.bytesize ? 1 : 0
+    z << [last, n, n ^ 0xFFFF].pack("Cvv") << raw.byteslice(pos, n)
+    pos += n
+  end
+  a = 1
+  b = 0
+  raw.each_byte do |v|
+    a = (a + v) % 65_521
+    b = (b + a) % 65_521
+  end
+  z << [(b << 16) | a].pack("N")
+  plte = (0...256).map { |i| [i, (i * 3) % 256, 255 - i].pack("C*") }.join
+  trns = [0, 128].pack("C*")
+  png = "\x89PNG\r\n\x1a\n" + chunk.call("IHDR", [w, h, 8, 3, 0, 0, 0].pack("NNCCCCC")) +
+        chunk.call("PLTE", plte) + chunk.call("tRNS", trns) + chunk.call("IDAT", z) +
+        chunk.call("IEND", "")
+  File.open(path, "wb") { |io| io.write(png) }
+end
+
+assert 'Bitmap#tile_grid draws from an indexed ChipSet as from a direct-colour one' do
+  path = "test-tile-grid-chipset.png"
+  tile_grid_palette_png(path)
+  begin
+    indexed = RGSS::Bitmap.new(path, true)
+    direct = RGSS::Bitmap.new(indexed.width, indexed.height)
+    direct.blt(0, 0, indexed, indexed.rect)
+    cols = 5
+    rows = 3
+    cells = RGSS::Table.new(cols, rows, 3)
+    ids = [[0, 1234, 3050, 4111, 2049], [5000, 5143, 10_005, -32_768, 4320], [2049, 4320, 5100, 10_100, 0]]
+    rows.times do |y|
+      cols.times do |x|
+        cells[x, y, 0] = ids[y][x]
+        cells[x, y, 1] = (x + y).even? ? 10_000 + x * 7 + y : -32_768
+        cells[x, y, 2] = (x + y).odd? ? 10_060 + x + y : -32_768
+      end
+    end
+    # Scrolls that leave part tiles at the edges.
+    [[0, 0], [5, 11], [15, 3]].each do |ox, oy|
+      [false, true].each do |deferred|
+        [false, true].each do |upper|
+          want = RGSS::Bitmap.new(cols * 16 - 8, rows * 16 - 4)
+          got = RGSS::Bitmap.new(cols * 16 - 8, rows * 16 - 4)
+          [want, got].each do |bmp|
+            bmp._defer if deferred
+            bmp.fill_rect(0, 0, bmp.width, bmp.height, RGSS::Color.new(30, 60, 90, 200))
+          end
+          want.tile_grid(direct, cells, ox, oy, 2, 1, upper)
+          got.tile_grid(indexed, cells, ox, oy, 2, 1, upper)
+          assert_true tile_grid_same?(got, want, 1), "ox=#{ox} oy=#{oy} deferred=#{deferred} upper=#{upper}"
+        end
+      end
+    end
+  ensure
+    File.delete(path) if File.exist?(path)
+  end
+end

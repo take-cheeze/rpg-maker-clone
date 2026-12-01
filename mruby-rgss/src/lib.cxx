@@ -2951,18 +2951,8 @@ static void blt_row_indexed(Bitmap& dst,
   const uint8_t* pal = sb.pal();
   for (mrb_int col = 0; col < w; ++col, d += bpp) {
     const uint8_t* p = pal + s[col] * 4u;
-    const int a = p[3];
-    if (a == 255) {
-      d[0] = p[0];
-      d[1] = p[1];
-      d[2] = p[2];
-      if (bpp >= 4)
-        d[3] = 255;
-    } else if (a > 0) {
-      int dr, dg, db, da;
-      bmp_read(dst, x + col, y, dr, dg, db, da);
-      blend_over(dst, x + col, y, p[2], p[1], p[0], a, dr, dg, db, da);
-    }
+    if (p[3] > 0)
+      over_px(d, bpp, p, p[3]);
   }
 }
 
@@ -3539,6 +3529,12 @@ static void grid_rows(Bitmap& win,
   const int ry0 = std::max(0, (a + g.oy) / kChip);
   const int ry1 = std::min(g.rows - 1, (e - 1 + g.oy) / kChip);
   ChipQuad q[4];
+  // GRID_FAST: a quarter tile is 8 pixels a row, so blt_pixels' promote, clip
+  // and dispatch per call cost more than its pixels; with an indexed chipset
+  // and direct pixels to draw on, clip here and go straight to the rows.
+  const Bitmap& cs = *g.chipset;
+  const bool fast =
+      cs.indexed() && !win.indexed() && !win.deferred && !win.lazy;
   for (int ry = ry0; ry <= ry1; ++ry) {
     const int cy = ry * kChip - g.oy;
     for (int rx = 0; rx < g.cols; ++rx) {
@@ -3553,9 +3549,25 @@ static void grid_rows(Bitmap& win,
           const int ya = std::max(qy, a), yb = std::min(qy + q[i].size, e);
           if (ya >= yb)
             continue;
-          blt_pixels(win, *g.chipset, cx + q[i].dx, ya - y0,
-                     Rect{q[i].sx, q[i].sy + (ya - qy), q[i].size, yb - ya},
-                     255);
+          mrb_int x = cx + q[i].dx, sx = q[i].sx, w = q[i].size;
+          const mrb_int sy = q[i].sy + (ya - qy);
+          if (x < 0) {
+            sx -= x;
+            w += x;
+            x = 0;
+          }
+          w = std::min<mrb_int>(w, win.width - x);
+          if (w <= 0)
+            continue;
+          if (!fast || sx < 0 || sx + w > cs.width || sy < 0 ||
+              sy + (yb - ya) > cs.height || ya - y0 < 0 ||
+              yb - y0 > win.height) {
+            blt_pixels(win, cs, cx + q[i].dx, ya - y0,
+                       Rect{q[i].sx, sy, q[i].size, yb - ya}, 255);
+            continue;
+          }
+          for (int yy = ya; yy < yb; ++yy)
+            blt_row_indexed(win, cs, x, yy - y0, sx, sy + (yy - ya), w);
         }
       }
     }
