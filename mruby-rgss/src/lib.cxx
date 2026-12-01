@@ -3657,7 +3657,7 @@ static void stretch_pixels(Bitmap& dst,
                            int opacity);
 
 // ROW_SCRATCH: the windows a deferred bitmap's rows are composed in while a
-// sprite draws (view_fill) or a deferred source is read (deferred_rows), one
+// sprite draws (view_rows) or a deferred source is read (deferred_rows), one
 // per nesting level, kept at the largest size each has needed, so a draw
 // allocates nothing once they have grown. Not a Ruby bitmap: its bytes count in
 // neither pixel counter and never go through pixel_alloc (no GC mid-draw).
@@ -3669,7 +3669,7 @@ struct RowScratch {
   // `win` never added its bytes to a counter, so it must not take them off.
   ~RowScratch() { std::vector<uint8_t>().swap(win.buffer); }
 };
-// view_fill, deferred_rows, and the one level of deferred source under it
+// view_rows, deferred_rows, and the one level of deferred source under it
 // (see DeferredSrc).
 constexpr int kRowScratchLevels = 3;
 static RowScratch g_row_scratch[kRowScratchLevels];
@@ -3706,6 +3706,8 @@ class RowScratchUse {
     s_->order.clear();
     return s_->order;
   }
+  // Whether the window outlives this scope (a static level, not a heap one).
+  bool kept() const { return !own_; }
 
  private:
   RowScratch* s_;
@@ -6362,7 +6364,7 @@ inline void sprite_fx_pixel(const Bitmap& src,
 
 // DRAW_TIME_SPRITE: a sprite whose bitmap is indexed or needs effects is drawn
 // through a SpriteView instead of a canvas buffer. The backend asks for the
-// rows of each strip it renders (gfx::view_fill), and they are expanded with
+// rows of each strip it renders (gfx::view_rows), and they are expanded with
 // sprite_fx_pixel then, so neither a promoted copy of the bitmap nor an
 // @_fx_bitmap exists. The rows are the bytes the scratch bitmap would hold, in
 // the same colour format, so the backend blends exactly what it blended before.
@@ -6452,7 +6454,7 @@ int32_t view_chunk_rows(const View& view, int32_t w, unsigned bpp) {
   int32_t chunk = std::max<int32_t>(
       1, static_cast<int32_t>(kSpriteViewChunkBytes / (w * bpp)));
   // A deferred bitmap composes whole rows of its own width (`part` in
-  // view_fill), which a sprite drawn narrower than its bitmap would size past
+  // view_rows), which a sprite drawn narrower than its bitmap would size past
   // the chunk.
   if (v.src->deferred)
     chunk = std::min<int32_t>(
@@ -6463,14 +6465,16 @@ int32_t view_chunk_rows(const View& view, int32_t w, unsigned bpp) {
   return chunk;
 }
 
-void view_fill(const View& view,
-               int32_t x1,
-               int32_t x2,
-               int32_t y1,
-               int32_t rows,
-               uint8_t* data,
-               uint32_t stride,
-               unsigned bpp) {
+const uint8_t* view_rows(const View& view,
+                         int32_t x1,
+                         int32_t x2,
+                         int32_t y1,
+                         int32_t rows,
+                         uint8_t* data,
+                         uint32_t stride,
+                         unsigned bpp,
+                         uint32_t* row_bytes) {
+  *row_bytes = stride;
   const SpriteView& v = static_cast<const SpriteView&>(view);
   const Bitmap* sb = v.src.get();
   SpriteFx f = v.fx;
@@ -6490,7 +6494,7 @@ void view_fill(const View& view,
       for (int32_t x = x1; x <= x2; ++x, d += bpp)
         sprite_fx_pixel(src, f, x, y1 + r, bpp, d);
     }
-    return;
+    return data;
   }
   // Crop and mirror only: the source pixel's bytes, or transparent black
   // outside the bitmap. sx moves one way along a row, so the columns inside
@@ -6503,12 +6507,19 @@ void view_fill(const View& view,
   const unsigned sbpp = indexed ? 1 : pixel_size(src.format);
   const uint8_t* pal = indexed ? src.pal() : nullptr;
   const uint8_t* px = indexed ? src.px() : src.buffer.data();
-  const size_t row_bytes = static_cast<size_t>(x2 - x1 + 1) * bpp;
+  // ROWS_IN_PLACE: a deferred bitmap's composed rows already are the pixels
+  // shown when nothing is cropped away, mirrored or converted: read there.
+  if (sb != v.src.get() && scratch.kept() && !indexed && !f.mirror &&
+      sbpp == bpp && a == x1 && b == x2) {
+    *row_bytes = static_cast<uint32_t>(src.width) * sbpp;
+    return px + (static_cast<size_t>(f.cy + y1) * src.width + f.cx + x1) * sbpp;
+  }
+  const size_t line_bytes = static_cast<size_t>(x2 - x1 + 1) * bpp;
   for (int32_t r = 0; r < rows; ++r) {
     uint8_t* d = data + static_cast<size_t>(r) * stride;
     const int sy = f.cy + y1 + r;
     if (sy < 0 || sy >= src.height || a > b) {
-      std::memset(d, 0, row_bytes);
+      std::memset(d, 0, line_bytes);
       continue;
     }
     std::memset(d, 0, static_cast<size_t>(a - x1) * bpp);
@@ -6534,6 +6545,7 @@ void view_fill(const View& view,
         d[3] = indexed || sbpp >= 4 ? p[3] : 255;
     }
   }
+  return data;
 }
 
 void view_destroy(View* v) {
