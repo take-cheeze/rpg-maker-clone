@@ -5830,7 +5830,31 @@ mrb_value gfx_frame_reset(mrb_state* M, mrb_value self) {
 // setting redraws the screen less often without changing how fast the game
 // itself runs. Undefined (e.g. the per-gem `rake test` binary, which never
 // runs main.cxx) means "render every frame", same fallback as NO_RENDER_WAIT.
+#ifdef WIO_TERMINAL
+// WIO_RENDER_LIMIT: a draw that overruns its frame budget makes the next few
+// frames skip theirs, so the screen runs at no less than 15 fps while game
+// logic (input, timers, scripts) keeps its 60 Hz. The skipped frames' repaints
+// are deferred, as --render_fps does.
+constexpr uint32_t kDrawBudgetMs = 16;
+constexpr uint32_t kMaxDrawSkip = 3;
+uint32_t g_draw_skip = 0;
+
+void limit_draws(uint32_t draw_ms) {
+  g_draw_skip =
+      draw_ms <= kDrawBudgetMs
+          ? 0
+          : std::min<uint32_t>((draw_ms - 1) / kDrawBudgetMs, kMaxDrawSkip);
+}
+#endif
+
 bool render_due(mrb_state* M) {
+#ifdef WIO_TERMINAL
+  if (g_draw_skip > 0) {
+    --g_draw_skip;
+    return false;
+  }
+  return true;
+#endif
   int32_t render_fps = 60;
   if (mrb_const_defined(M, mrb_obj_value(M->object_class),
                         MRB_SYM(RENDER_FPS))) {
@@ -5957,7 +5981,13 @@ mrb_value gfx_update(mrb_state* M, mrb_value self) {
       ProfilerScope _drawscope("gfx.draw");
       PixelGcHold hold;
       ++g_pal565_epoch;
+#ifdef WIO_TERMINAL
+      const uint32_t draw_t0 = gfx::tick_ms();
+#endif
       gfx::frame_draw();
+#ifdef WIO_TERMINAL
+      limit_draws(gfx::tick_ms() - draw_t0);
+#endif
     }
   }
 
