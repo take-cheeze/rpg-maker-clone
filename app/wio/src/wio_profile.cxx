@@ -14,6 +14,7 @@
 
 #include <Arduino.h>
 
+#include <algorithm>
 #include <cstdio>
 
 namespace {
@@ -36,6 +37,13 @@ volatile uint32_t g_dropped = 0;
 volatile uint32_t g_stride = 1;  // only the drain writes it
 uint32_t g_tick = 0;             // only the handler writes it
 uint32_t g_frame_start = 0;
+
+// Card file activity this frame, per stdio slot.
+struct FileIo {
+  char path[48];
+  uint32_t reads, bytes, seeks;
+};
+FileIo g_io[kWioProfileFiles];
 
 void put_hex(char* out, uint32_t v) {
   static const char kDigits[] = "0123456789abcdef";
@@ -127,6 +135,44 @@ void wio_profile_begin() {
   g_frame_start = millis();
 }
 
+void wio_profile_open(int fd, const char* path) {
+  if (fd < 0 || fd >= kWioProfileFiles)
+    return;
+  FileIo& f = g_io[fd];
+  std::snprintf(f.path, sizeof(f.path), "%s", path);
+  f.reads = f.bytes = f.seeks = 0;
+  char line[64];
+  const int n = std::snprintf(line, sizeof(line), "[SDIO] open %s\n", path);
+  Serial.write(line, std::min<int>(n, sizeof(line) - 1));
+}
+
+void wio_profile_read(int fd, int bytes) {
+  if (fd < 0 || fd >= kWioProfileFiles)
+    return;
+  ++g_io[fd].reads;
+  g_io[fd].bytes += bytes > 0 ? bytes : 0;
+}
+
+void wio_profile_seek(int fd) {
+  if (fd >= 0 && fd < kWioProfileFiles)
+    ++g_io[fd].seeks;
+}
+
+// "[SDIO] <path> <reads> <bytes> <seeks>" for each file the frame used.
+static void drain_io() {
+  for (FileIo& f : g_io) {
+    if (f.reads == 0 && f.seeks == 0)
+      continue;
+    char line[96];
+    const int n = std::snprintf(line, sizeof(line), "[SDIO] %s %lu %lu %lu\n",
+                                f.path, static_cast<unsigned long>(f.reads),
+                                static_cast<unsigned long>(f.bytes),
+                                static_cast<unsigned long>(f.seeks));
+    Serial.write(line, std::min<int>(n, sizeof(line) - 1));
+    f.reads = f.bytes = f.seeks = 0;
+  }
+}
+
 // "[PROF] <frame ms> <dropped> <stride> <pc>:<lr>[,<return address>...] ...",
 // hex addresses, kPerLine samples a line; each sample stands for <stride>
 // ticks.
@@ -171,6 +217,7 @@ void wio_profile_drain() {
   }
   line[n++] = '\n';
   Serial.write(line, n);
+  drain_io();
 }
 
 #endif  // WIO_PROFILE_HZ
