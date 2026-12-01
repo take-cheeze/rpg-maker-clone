@@ -32,8 +32,11 @@ WioSdState wio_sd_state() {
 // or 0xFF. Declared here so the Arduino File classes' header stays out.
 uint8_t sdcard_init(uint8_t cs, SPIClass* spi, int hz);
 
+// The card's SPI clock. SPI-mode cards take 25 MHz; the SAMD51's SERCOM gives
+// at most 24. A card that cannot keep up shows as SD read errors in the log:
+// build with a lower WIO_SD_HZ for it.
 #ifndef WIO_SD_HZ
-#define WIO_SD_HZ 4000000
+#define WIO_SD_HZ 20000000
 #endif
 
 namespace {
