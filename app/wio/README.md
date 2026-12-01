@@ -145,6 +145,8 @@ the LCD, to check the buttons.
    Add `-DWIO_PROFILE_HZ=1000` to those flags for a sampling profiler: each frame prints a `[PROF]` line, and
    `scripts/wio/profile_report.rb LOG .pio/build/wio/firmware.elf [--slow MS]` ranks where the time went. `[SDIO]`
    lines count each frame's card reads and seeks per file.
+   For an unattended run, put `/rpg2k/wio_scenario.txt` on the card: `mute` (silence the buzzer), `map ID X Y`
+   or `battle TROOP` (start there, no title), `frames N` (stop after N frames with `[Wio] SCENARIO DONE`).
 4. **First boot.** The LCD lists the boot steps and where the game comes from (`Game: SD card /rpg2k`). The first
    boot copies the database and maps to the QSPI flash as they are read (`[Wio] file cache:` lines; Nepheshel's
    1.3 MB database takes a few minutes); later boots skip that. A missing card or game, a bad QSPI image or running

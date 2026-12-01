@@ -1,0 +1,1 @@
+- Wio Terminal: an optional `/rpg2k/wio_scenario.txt` on the microSD card starts a map or a battle without the title screen, can silence the buzzer, and stops after a set number of frames, so a device run needs no button presses.
