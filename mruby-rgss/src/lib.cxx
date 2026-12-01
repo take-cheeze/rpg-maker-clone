@@ -3586,6 +3586,9 @@ struct DeferredList {
   size_t last_mask_n = 0;
   std::vector<std::shared_ptr<const DeferredGrid>> grids;
   size_t dead = 0;
+  // DIRECT_565: per band, (frame << 1) | whether its draws can go straight to
+  // 565. Draws change only between frames, so a verdict holds for its frame.
+  mutable std::vector<uint32_t> direct_565;
 };
 
 // Where `mask` is in L.masks: the last run's mask when it has the same bytes
@@ -3681,6 +3684,10 @@ struct RowScratch {
   // `win` never added its bytes to a counter, so it must not take them off.
   ~RowScratch() { std::vector<uint8_t>().swap(win.buffer); }
 };
+// DIRECT_565: counts frames, so a cached 565 palette is checked against its
+// source at most once a frame (see pal565_of).
+static uint32_t g_pal565_epoch = 1;
+
 // view_rows, deferred_rows, and the one level of deferred source under it
 // (see DeferredSrc).
 constexpr int kRowScratchLevels = 3;
@@ -5949,6 +5956,7 @@ mrb_value gfx_update(mrb_state* M, mrb_value self) {
     {
       ProfilerScope _drawscope("gfx.draw");
       PixelGcHold hold;
+      ++g_pal565_epoch;
       gfx::frame_draw();
     }
   }
@@ -6558,6 +6566,223 @@ const uint8_t* view_rows(const View& view,
     }
   }
   return data;
+}
+
+// DIRECT_565: a palette whose alphas are all 0 or 255, as RGB565 colours and
+// an opaque bit per entry. Converting an opaque pixel to 565 keeps its top
+// bits and a transparent one leaves the screen alone, so drawing these
+// straight onto RGB565 rows is what composing them and blending gives.
+struct Pal565 {
+  const uint8_t* pal = nullptr;
+  uint32_t hash = 0, epoch = 0;
+  bool binary = false;
+  uint32_t opaque[8];
+  uint16_t c[256];
+};
+static Pal565 g_pal565[4];
+static unsigned g_pal565_next = 0;
+
+static uint32_t pal_hash(const uint8_t* p) {
+  uint32_t h = 2166136261u;
+  for (int i = 0; i < 256 * 4; ++i)
+    h = (h ^ p[i]) * 16777619u;
+  return h;
+}
+
+// `pal`'s 565 colours, or null when an entry is partly transparent. Keyed by
+// the palette's address and checked by its hash once a frame: a palette can
+// be recoloured in place (own_palette) or freed and another made there.
+static const Pal565* pal565_of(const uint8_t* pal) {
+  for (Pal565& e : g_pal565)
+    if (e.pal == pal && e.epoch == g_pal565_epoch)
+      return e.binary ? &e : nullptr;
+  const uint32_t h = pal_hash(pal);
+  Pal565* slot = nullptr;
+  for (Pal565& e : g_pal565)
+    if (e.pal == pal && e.hash == h)
+      slot = &e;
+  if (!slot) {
+    slot = &g_pal565[g_pal565_next];
+    g_pal565_next = (g_pal565_next + 1) % 4;
+    slot->pal = pal;
+    slot->hash = h;
+    slot->binary = true;
+    std::fill(std::begin(slot->opaque), std::end(slot->opaque), 0u);
+    for (int i = 0; i < 256; ++i) {
+      const uint8_t* e = pal + i * 4;
+      if (e[3] != 0 && e[3] != 255)
+        slot->binary = false;
+      if (e[3] == 255)
+        slot->opaque[i >> 5] |= 1u << (i & 31);
+      slot->c[i] = static_cast<uint16_t>(((e[2] & 0xF8) << 8) |
+                                         ((e[1] & 0xFC) << 3) | (e[0] >> 3));
+    }
+  }
+  slot->epoch = g_pal565_epoch;
+  return slot->binary ? slot : nullptr;
+}
+
+static inline void put565_indexed(uint16_t* d,
+                                  const uint8_t* s,
+                                  int n,
+                                  const Pal565& pc) {
+  for (int i = 0; i < n; ++i) {
+    const uint8_t k = s[i];
+    if (pc.opaque[k >> 5] & (1u << (k & 31)))
+      d[i] = pc.c[k];
+  }
+}
+
+// Columns [x, x + n) of an indexed bitmap's row `sy`, from source column `sx`,
+// onto the 565 row `d` whose first pixel is column bx0, within [bx0, bx1].
+static void put565_run(uint16_t* d,
+                       int bx0,
+                       int bx1,
+                       int x,
+                       int n,
+                       const Bitmap& src,
+                       int sx,
+                       int sy,
+                       const Pal565& pc) {
+  if (sy < 0 || sy >= src.height)
+    return;
+  int a = std::max(x, bx0), b = std::min(x + n - 1, bx1);
+  // and only where the source has pixels
+  a = std::max(a, x - sx);
+  b = std::min<int>(b, x - sx + src.width - 1);
+  if (a > b)
+    return;
+  put565_indexed(d + (a - bx0),
+                 src.px() + static_cast<size_t>(sy) * src.width + sx + (a - x),
+                 b - a + 1, pc);
+}
+
+// Whether every draw in band `band` of L can go straight to 565.
+static bool band_direct_565(const DeferredList& L, int band) {
+  if (L.direct_565.size() != L.bands.size())
+    L.direct_565.assign(L.bands.size(), 0);
+  uint32_t& v = L.direct_565[band];
+  if (v >> 1 == (g_pal565_epoch & 0x7FFFFFFF))
+    return v & 1;
+  bool ok = true;
+  for (const uint16_t i : L.bands[band]) {
+    const DeferredOp& o = L.ops[i];
+    if (o.kind == kDeferredDead)
+      continue;
+    if (o.kind == kDeferredFill) {
+      ok = (o.sy & 0xff) == 255;
+      if (!ok)
+        break;
+      continue;
+    }
+    if (o.kind == kDeferredGrid) {
+      const Bitmap& cs = *L.grids[o.sx]->chipset;
+      ok = cs.indexed() && pal565_of(cs.pal());
+      if (!ok)
+        break;
+      continue;
+    }
+    if (o.kind != kDeferredBlt || o.opacity < 255 || L.srcs[o.src].list) {
+      ok = false;
+      break;
+    }
+    Bitmap tmp{0, 0, kPixelI8, LazyPixels{}};
+    const Bitmap& src = deferred_src_pixels(L.srcs[o.src], tmp);
+    ok = src.indexed() && pal565_of(src.pal());
+    if (!ok)
+      break;
+  }
+  v = ((g_pal565_epoch & 0x7FFFFFFF) << 1) | (ok ? 1 : 0);
+  return ok;
+}
+
+// RGSS_DIRECT_565=0 (environment) turns the direct path off, for comparing
+// frames drawn both ways (scripts/compare/framehash.rb).
+static bool direct_565_enabled() {
+  static const bool on = [] {
+    const char* e = std::getenv("RGSS_DIRECT_565");
+    return !(e && std::strcmp(e, "0") == 0);
+  }();
+  return on;
+}
+
+bool view_put_565(const View& view,
+                  int32_t x1,
+                  int32_t x2,
+                  int32_t y,
+                  uint16_t* d) {
+  if (!direct_565_enabled())
+    return false;
+  const SpriteView& v = static_cast<const SpriteView&>(view);
+  const Bitmap& b = *v.src;
+  const SpriteFx& f = v.fx;
+  if (!b.deferred || f.colour() || f.mirror)
+    return false;
+  const int by = f.cy + y;
+  int bx0 = f.cx + x1;
+  const int bx1 = std::min<int>(f.cx + x2, b.width - 1);
+  const DeferredList& L = *b.deferred;
+  // A row outside the bitmap, or one no draw reached, is transparent.
+  if (by < 0 || by >= b.height || L.bands.empty() ||
+      by / kDeferredBand >= static_cast<int>(L.bands.size()))
+    return true;
+  if (!band_direct_565(L, by / kDeferredBand))
+    return false;
+  const std::vector<uint16_t>& order = L.bands[by / kDeferredBand];
+  if (bx0 < 0) {
+    d -= bx0;
+    bx0 = 0;
+  }
+  if (bx0 > bx1)
+    return true;
+  for (const uint16_t i : order) {
+    const DeferredOp& o = L.ops[i];
+    if (o.kind == kDeferredDead || by < o.dy || by >= o.dy + o.h)
+      continue;
+    if (o.kind == kDeferredFill) {
+      const int a = std::max<int>(o.dx, bx0);
+      const int e = std::min<int>(o.dx + o.w - 1, bx1);
+      const uint16_t c = static_cast<uint16_t>(
+          ((o.sx >> 8 & 0xF8) << 8) | ((o.sx & 0xFC) << 3) | (o.sy >> 11));
+      for (int x = a; x <= e; ++x)
+        d[x - bx0] = c;
+      continue;
+    }
+    if (o.kind == kDeferredGrid) {
+      const DeferredGrid& g = *L.grids[o.sx];
+      const Bitmap& cs = *g.chipset;
+      const Pal565& pc = *pal565_of(cs.pal());
+      const size_t n = static_cast<size_t>(g.cols) * g.rows;
+      const int ry0 = std::max(0, (by + g.oy) / kChip);
+      const int ry1 = std::min(g.rows - 1, (by + g.oy) / kChip);
+      ChipQuad q[4];
+      for (int ry = ry0; ry <= ry1; ++ry) {
+        const int cy = ry * kChip - g.oy;
+        for (int rx = 0; rx < g.cols; ++rx) {
+          const int cx = rx * kChip - g.ox;
+          if (cx + kChip <= bx0 || cx > bx1)
+            continue;
+          for (int p = 0; p < g.planes; ++p) {
+            const int k =
+                chip_quads(g.ids[p * n + ry * g.cols + rx], g.abf, g.cf, q);
+            for (int j = 0; j < k; ++j) {
+              const int qy = cy + q[j].dy;
+              if (by < qy || by >= qy + q[j].size)
+                continue;
+              put565_run(d, bx0, bx1, cx + q[j].dx, q[j].size, cs, q[j].sx,
+                         q[j].sy + (by - qy), pc);
+            }
+          }
+        }
+      }
+      continue;
+    }
+    Bitmap tmp{0, 0, kPixelI8, LazyPixels{}};
+    const Bitmap& src = deferred_src_pixels(L.srcs[o.src], tmp);
+    put565_run(d, bx0, bx1, o.dx, o.w, src, o.sx, o.sy + (by - o.dy),
+               *pal565_of(src.pal()));
+  }
+  return true;
 }
 
 void view_destroy(View* v) {

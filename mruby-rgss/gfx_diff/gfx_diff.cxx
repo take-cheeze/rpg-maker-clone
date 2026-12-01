@@ -392,6 +392,10 @@ DrawHold::~DrawHold() {}
 int32_t view_chunk_rows(const View&, int32_t, unsigned) {
   return 5;
 }
+// The test views are always expanded and blended.
+bool view_put_565(const View&, int32_t, int32_t, int32_t, uint16_t*) {
+  return false;
+}
 // The test views are patterns, never one colour.
 bool view_uniform(const View&, uint8_t*) {
   return false;

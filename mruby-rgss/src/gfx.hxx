@@ -158,6 +158,14 @@ const uint8_t* view_rows(const View& v,
                          uint32_t stride,
                          unsigned bpp,
                          uint32_t* row_bytes);
+// DIRECT_565: row `y` of `v`, pixels x1..x2, drawn straight onto RGB565
+// pixels `out` at full opacity, when that gives what expanding and blending
+// it would; false (nothing written) when it would not.
+bool view_put_565(const View& v,
+                  int32_t x1,
+                  int32_t x2,
+                  int32_t y,
+                  uint16_t* out);
 void view_destroy(View* v);
 // The port's display, for Graphics.width and friends.
 void display_attached(mrb_state* M, Display* d);
