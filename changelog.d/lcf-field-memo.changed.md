@@ -1,0 +1,1 @@
+- Record access by name (`rec[:field]`) on the built-in database is cached per schema field, which removes most of the database lookup cost from battle frames on the Wio Terminal.
