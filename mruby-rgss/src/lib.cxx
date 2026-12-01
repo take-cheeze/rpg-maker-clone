@@ -4553,13 +4553,29 @@ struct Cache {
       s.codepoint = 0xffffffffu;  // never a real Unicode codepoint
   }
 
-  static uint32_t read_u32le(std::FILE* f) {
+  // A code point the face does not have, remembered: every half-width
+  // character is looked up here before the built-in tables, so without this
+  // each one drawn is a whole binary search on the card.
+  static constexpr unsigned MISSES = 64;
+  std::array<char32_t, MISSES> misses{};
+  unsigned next_miss = 0;
+
+  static bool read_u32le(std::FILE* f, uint32_t& out) {
     uint8_t b[4];
     if (std::fread(b, 1, 4, f) != 4)
-      return 0;
-    return static_cast<uint32_t>(b[0]) | (static_cast<uint32_t>(b[1]) << 8) |
-           (static_cast<uint32_t>(b[2]) << 16) |
-           (static_cast<uint32_t>(b[3]) << 24);
+      return false;
+    out = static_cast<uint32_t>(b[0]) | (static_cast<uint32_t>(b[1]) << 8) |
+          (static_cast<uint32_t>(b[2]) << 16) |
+          (static_cast<uint32_t>(b[3]) << 24);
+    return true;
+  }
+
+  // A failed read is not "the face lacks it": say so, and cache nothing.
+  bool read_failed(long record) {
+    std::fprintf(stderr, "[RGSS] %s: read failed at record %ld\n",
+                 RGSS_SHINONOME_GOTHIC_SD_PATH, record);
+    std::clearerr(fp);
+    return false;
   }
 
   bool ensure_open() {
@@ -4567,9 +4583,17 @@ struct Cache {
       return fp != nullptr;
     tried_open = true;
     fp = std::fopen(RGSS_SHINONOME_GOTHIC_SD_PATH, "rb");
-    if (!fp)
+    if (!fp) {
+      std::fprintf(stderr, "[RGSS] %s: cannot open; kanji are not drawn\n",
+                   RGSS_SHINONOME_GOTHIC_SD_PATH);
       return false;
-    count = read_u32le(fp);
+    }
+    // Unbuffered: FatFs keeps the file's current sector already, and a stdio
+    // buffer would refill 1 KB on every probe of the binary search below.
+    std::setvbuf(fp, nullptr, _IONBF, 0);
+    if (!read_u32le(fp, count))
+      return read_failed(-1);
+    misses.fill(0xffffffffu);
     return true;
   }
 
@@ -4580,19 +4604,36 @@ struct Cache {
 
     if (!ensure_open())
       return nullptr;
+    for (const char32_t m : misses)
+      if (m == c)
+        return nullptr;
 
     constexpr long kRecordSize = 4 + GOTHIC_WORDS * 4;
     long lo = 0, hi = static_cast<long>(count);
     while (lo < hi) {
       const long mid = lo + (hi - lo) / 2;
-      std::fseek(fp, 4 + mid * kRecordSize, SEEK_SET);
-      const uint32_t cp = read_u32le(fp);
+      uint32_t cp = 0;
+      if (std::fseek(fp, 4 + mid * kRecordSize, SEEK_SET) != 0 ||
+          !read_u32le(fp, cp)) {
+        read_failed(mid);
+        return nullptr;
+      }
       if (cp == c) {
+        uint8_t b[GOTHIC_WORDS * 4];
+        if (std::fread(b, 1, sizeof(b), fp) != sizeof(b)) {
+          read_failed(mid);
+          return nullptr;
+        }
+        GothicChar glyph;
+        glyph.codepoint = c;
+        for (unsigned i = 0; i < GOTHIC_WORDS; ++i)
+          glyph.data[i] = static_cast<uint32_t>(b[i * 4]) |
+                          (static_cast<uint32_t>(b[i * 4 + 1]) << 8) |
+                          (static_cast<uint32_t>(b[i * 4 + 2]) << 16) |
+                          (static_cast<uint32_t>(b[i * 4 + 3]) << 24);
         GothicChar& slot = slots[next];
         next = (next + 1) % CAPACITY;
-        slot.codepoint = c;
-        for (auto& word : slot.data)
-          word = read_u32le(fp);
+        slot = glyph;
         return &slot;
       }
       if (cp < c)
@@ -4600,6 +4641,8 @@ struct Cache {
       else
         hi = mid;
     }
+    misses[next_miss] = c;
+    next_miss = (next_miss + 1) % MISSES;
     return nullptr;
   }
 };
@@ -4617,15 +4660,56 @@ Cache g_cache;
 // that did but shipped some glyphs in flash anyway (a partial
 // SHINONOME_GLYPH_TEXT_FILE allow-list, say) never pays for an SD lookup on
 // those.
+// CP932_ALIAS: Shift_JIS text decoded as Windows' cp932 gives a few JIS X
+// 0208 symbols other code points than the JIS mapping the face is keyed by
+// (～ U+FF5E for 〜 U+301C, － U+FF0D for − U+2212, and so on); 0 for the rest.
+char32_t jis_alias(char32_t c) {
+  switch (c) {
+    case 0xFF5E:
+      return 0x301C;  // ～ WAVE DASH
+    case 0xFF0D:
+      return 0x2212;  // － MINUS SIGN
+    case 0x2225:
+      return 0x2016;  // ∥ DOUBLE VERTICAL LINE
+    case 0xFF3C:
+      return 0x005C;  // ＼ REVERSE SOLIDUS
+    case 0xFFE0:
+      return 0x00A2;  // ￠
+    case 0xFFE1:
+      return 0x00A3;  // ￡
+    case 0xFFE2:
+      return 0x00AC;  // ￢
+    default:
+      return 0;
+  }
+}
+
 const shinonome::Char<shinonome::HEIGHT>* find_gothic_char(char32_t c) {
   auto* f = find_char(c, shinonome::GOTHIC, shinonome::GOTHIC_LEN);
-  if (f)
-    return f;
 #ifdef RGSS_SHINONOME_GOTHIC_SD_PATH
-  return shinonome_sd::g_cache.find(c);
-#else
-  return nullptr;
+  if (!f)
+    f = shinonome_sd::g_cache.find(c);
 #endif
+  if (!f)
+    if (const char32_t a = jis_alias(c))
+      return find_gothic_char(a);
+  return f;
+}
+
+// A character no table has is drawn as nothing; say which, once each (up to
+// a few dozen, so a stream of them cannot flood the log).
+void report_missing_glyph(char32_t c) {
+  static std::array<char32_t, 32> seen{};
+  static unsigned n = 0;
+  if (c < 0x20)
+    return;  // control characters have no glyph on purpose
+  for (unsigned i = 0; i < n; ++i)
+    if (seen[i] == c)
+      return;
+  if (n < seen.size())
+    seen[n++] = c;
+  std::fprintf(stderr, "[RGSS] no glyph for U+%04lX\n",
+               static_cast<unsigned long>(c));
 }
 
 // --- TrueType text rendering -------------------------------------------------
@@ -5227,6 +5311,7 @@ void shinonome_pixels(std::string_view sv, mrb_int x, mrb_int y, Put&& put) {
       draw(*hh);
       continue;
     }
+    report_missing_glyph(c);
   }
 }
 
