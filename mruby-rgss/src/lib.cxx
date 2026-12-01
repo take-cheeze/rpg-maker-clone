@@ -3684,8 +3684,8 @@ struct RowScratch {
   // `win` never added its bytes to a counter, so it must not take them off.
   ~RowScratch() { std::vector<uint8_t>().swap(win.buffer); }
 };
-// DIRECT_565: counts frames, so a cached 565 palette is checked against its
-// source at most once a frame (see pal565_of).
+// DIRECT_565: counts frames, so a palette's alphas are checked at most once a
+// frame (see pal_binary).
 static uint32_t g_pal565_epoch = 1;
 
 // view_rows, deferred_rows, and the one level of deferred source under it
@@ -6568,68 +6568,43 @@ const uint8_t* view_rows(const View& view,
   return data;
 }
 
-// DIRECT_565: a palette whose alphas are all 0 or 255, as RGB565 colours and
-// an opaque bit per entry. Converting an opaque pixel to 565 keeps its top
-// bits and a transparent one leaves the screen alone, so drawing these
-// straight onto RGB565 rows is what composing them and blending gives.
-struct Pal565 {
+// DIRECT_565: whether a palette's alphas are all 0 or 255, found once a frame
+// per palette (draws, and so recolourings, happen only between frames).
+// Converting an opaque pixel to 565 keeps its top bits and a transparent one
+// leaves the screen alone, so drawing such a palette straight onto RGB565
+// rows is what composing it and blending gives.
+struct PalCheck {
   const uint8_t* pal = nullptr;
-  uint32_t hash = 0, epoch = 0;
+  uint32_t epoch = 0;
   bool binary = false;
-  uint32_t opaque[8];
-  uint16_t c[256];
 };
-static Pal565 g_pal565[4];
-static unsigned g_pal565_next = 0;
+static PalCheck g_pal_checks[8];
+static unsigned g_pal_check_next = 0;
 
-static uint32_t pal_hash(const uint8_t* p) {
-  uint32_t h = 2166136261u;
-  for (int i = 0; i < 256 * 4; ++i)
-    h = (h ^ p[i]) * 16777619u;
-  return h;
-}
-
-// `pal`'s 565 colours, or null when an entry is partly transparent. Keyed by
-// the palette's address and checked by its hash once a frame: a palette can
-// be recoloured in place (own_palette) or freed and another made there.
-static const Pal565* pal565_of(const uint8_t* pal) {
-  for (Pal565& e : g_pal565)
+static bool pal_binary(const uint8_t* pal) {
+  for (const PalCheck& e : g_pal_checks)
     if (e.pal == pal && e.epoch == g_pal565_epoch)
-      return e.binary ? &e : nullptr;
-  const uint32_t h = pal_hash(pal);
-  Pal565* slot = nullptr;
-  for (Pal565& e : g_pal565)
-    if (e.pal == pal && e.hash == h)
-      slot = &e;
-  if (!slot) {
-    slot = &g_pal565[g_pal565_next];
-    g_pal565_next = (g_pal565_next + 1) % 4;
-    slot->pal = pal;
-    slot->hash = h;
-    slot->binary = true;
-    std::fill(std::begin(slot->opaque), std::end(slot->opaque), 0u);
-    for (int i = 0; i < 256; ++i) {
-      const uint8_t* e = pal + i * 4;
-      if (e[3] != 0 && e[3] != 255)
-        slot->binary = false;
-      if (e[3] == 255)
-        slot->opaque[i >> 5] |= 1u << (i & 31);
-      slot->c[i] = static_cast<uint16_t>(((e[2] & 0xF8) << 8) |
-                                         ((e[1] & 0xFC) << 3) | (e[0] >> 3));
-    }
-  }
-  slot->epoch = g_pal565_epoch;
-  return slot->binary ? slot : nullptr;
+      return e.binary;
+  PalCheck& e = g_pal_checks[g_pal_check_next];
+  g_pal_check_next = (g_pal_check_next + 1) % 8;
+  e.pal = pal;
+  e.epoch = g_pal565_epoch;
+  e.binary = true;
+  for (int i = 0; i < 256; ++i)
+    if (pal[i * 4 + 3] != 0 && pal[i * 4 + 3] != 255)
+      e.binary = false;
+  return e.binary;
 }
 
 static inline void put565_indexed(uint16_t* d,
                                   const uint8_t* s,
                                   int n,
-                                  const Pal565& pc) {
+                                  const uint8_t* pal) {
   for (int i = 0; i < n; ++i) {
-    const uint8_t k = s[i];
-    if (pc.opaque[k >> 5] & (1u << (k & 31)))
-      d[i] = pc.c[k];
+    const uint8_t* e = pal + s[i] * 4u;
+    if (e[3])
+      d[i] = static_cast<uint16_t>(((e[2] & 0xF8) << 8) | ((e[1] & 0xFC) << 3) |
+                                   (e[0] >> 3));
   }
 }
 
@@ -6642,8 +6617,7 @@ static void put565_run(uint16_t* d,
                        int n,
                        const Bitmap& src,
                        int sx,
-                       int sy,
-                       const Pal565& pc) {
+                       int sy) {
   if (sy < 0 || sy >= src.height)
     return;
   int a = std::max(x, bx0), b = std::min(x + n - 1, bx1);
@@ -6654,7 +6628,7 @@ static void put565_run(uint16_t* d,
     return;
   put565_indexed(d + (a - bx0),
                  src.px() + static_cast<size_t>(sy) * src.width + sx + (a - x),
-                 b - a + 1, pc);
+                 b - a + 1, src.pal());
 }
 
 // Whether every draw in band `band` of L can go straight to 565.
@@ -6677,7 +6651,7 @@ static bool band_direct_565(const DeferredList& L, int band) {
     }
     if (o.kind == kDeferredGrid) {
       const Bitmap& cs = *L.grids[o.sx]->chipset;
-      ok = cs.indexed() && pal565_of(cs.pal());
+      ok = cs.indexed() && pal_binary(cs.pal());
       if (!ok)
         break;
       continue;
@@ -6688,7 +6662,7 @@ static bool band_direct_565(const DeferredList& L, int band) {
     }
     Bitmap tmp{0, 0, kPixelI8, LazyPixels{}};
     const Bitmap& src = deferred_src_pixels(L.srcs[o.src], tmp);
-    ok = src.indexed() && pal565_of(src.pal());
+    ok = src.indexed() && pal_binary(src.pal());
     if (!ok)
       break;
   }
@@ -6751,7 +6725,6 @@ bool view_put_565(const View& view,
     if (o.kind == kDeferredGrid) {
       const DeferredGrid& g = *L.grids[o.sx];
       const Bitmap& cs = *g.chipset;
-      const Pal565& pc = *pal565_of(cs.pal());
       const size_t n = static_cast<size_t>(g.cols) * g.rows;
       const int ry0 = std::max(0, (by + g.oy) / kChip);
       const int ry1 = std::min(g.rows - 1, (by + g.oy) / kChip);
@@ -6770,7 +6743,7 @@ bool view_put_565(const View& view,
               if (by < qy || by >= qy + q[j].size)
                 continue;
               put565_run(d, bx0, bx1, cx + q[j].dx, q[j].size, cs, q[j].sx,
-                         q[j].sy + (by - qy), pc);
+                         q[j].sy + (by - qy));
             }
           }
         }
@@ -6779,8 +6752,7 @@ bool view_put_565(const View& view,
     }
     Bitmap tmp{0, 0, kPixelI8, LazyPixels{}};
     const Bitmap& src = deferred_src_pixels(L.srcs[o.src], tmp);
-    put565_run(d, bx0, bx1, o.dx, o.w, src, o.sx, o.sy + (by - o.dy),
-               *pal565_of(src.pal()));
+    put565_run(d, bx0, bx1, o.dx, o.w, src, o.sx, o.sy + (by - o.dy));
   }
   return true;
 }
