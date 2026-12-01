@@ -142,6 +142,9 @@ struct DrawHold {
 };
 // How many rows of `v`, `w` pixels of `bpp` bytes wide, to expand at a time.
 int32_t view_chunk_rows(const View& v, int32_t w, unsigned bpp);
+// UNIFORM_VIEW: whether every pixel `v` shows is one colour (B, G, R, A into
+// `bgra`), which the backend then fills instead of expanding rows.
+bool view_uniform(const View& v, uint8_t bgra[4]);
 // Rows [y, y + rows) of `v`, pixels x1..x2, into `out` (`stride` apart).
 void view_fill(const View& v,
                int32_t x1,

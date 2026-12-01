@@ -392,6 +392,10 @@ DrawHold::~DrawHold() {}
 int32_t view_chunk_rows(const View&, int32_t, unsigned) {
   return 5;
 }
+// The test views are patterns, never one colour.
+bool view_uniform(const View&, uint8_t*) {
+  return false;
+}
 void view_fill(const View& view,
                int32_t x1,
                int32_t x2,
