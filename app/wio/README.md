@@ -143,7 +143,8 @@ the LCD, to check the buttons.
    rate (`[Wio] 600 frames in N ms`). Lines printed before a monitor opens the port are lost; build with
    `WIO_BUILD_FLAGS=-DWIO_SERIAL_WAIT_MS=5000 scripts/wio/build.bash` to make the boot wait up to 5 s for one.
    Add `-DWIO_PROFILE_HZ=1000` to those flags for a sampling profiler: each frame prints a `[PROF]` line, and
-   `scripts/wio/profile_report.rb LOG .pio/build/wio/firmware.elf [--slow MS]` ranks where the time went.
+   `scripts/wio/profile_report.rb LOG .pio/build/wio/firmware.elf [--slow MS]` ranks where the time went. `[SDIO]`
+   lines count each frame's card reads and seeks per file.
 4. **First boot.** The LCD lists the boot steps and where the game comes from (`Game: SD card /rpg2k`). The first
    boot copies the database and maps to the QSPI flash as they are read (`[Wio] file cache:` lines; Nepheshel's
    1.3 MB database takes a few minutes); later boots skip that. A missing card or game, a bad QSPI image or running

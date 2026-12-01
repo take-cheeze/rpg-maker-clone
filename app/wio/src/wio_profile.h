@@ -7,9 +7,19 @@
 
 #ifdef WIO_PROFILE_HZ
 void wio_profile_begin();
-// Once a frame: prints the samples taken since the last call.
+// Once a frame: prints the samples taken since the last call, and an
+// "[SDIO]" line for each card file the frame read or seeked.
 void wio_profile_drain();
+// The game's stdio shim (wio_game_rom.cxx) reports its card files here; `fd`
+// is its slot, below kWioProfileFiles.
+constexpr int kWioProfileFiles = 8;
+void wio_profile_open(int fd, const char* path);
+void wio_profile_read(int fd, int bytes);
+void wio_profile_seek(int fd);
 #else
 inline void wio_profile_begin() {}
 inline void wio_profile_drain() {}
+inline void wio_profile_open(int, const char*) {}
+inline void wio_profile_read(int, int) {}
+inline void wio_profile_seek(int) {}
 #endif
