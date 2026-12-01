@@ -44,6 +44,12 @@ namespace {
 constexpr int kMaxFiles = 8;
 FATFS g_fs;
 FIL g_files[kMaxFiles];
+// FAST_SEEK: each read handle's cluster link map, so a seek finds its cluster
+// without walking the FAT from the file's start (RPG_RT.lmt's reader seeks
+// thousands of times). A file in more than (kClmt - 2) / 2 fragments seeks
+// the slow way.
+constexpr int kClmt = 16;
+DWORD g_clmt[kMaxFiles][kClmt];
 bool g_used[kMaxFiles];
 // SAVE_FILE: the file being written (a handle, or -1), the name it goes to,
 // and whether a write to it failed.
@@ -260,6 +266,18 @@ int wio_sd_open(const char* rel) {
       return -ENOENT;
     std::fprintf(stderr, "[Wio] SD: open %s: %s\n", rel, fr_name(r));
     return -EIO;
+  }
+  g_files[h].cltbl = g_clmt[h];
+  g_clmt[h][0] = kClmt;
+  r = f_lseek(&g_files[h], CREATE_LINKMAP);
+  if (r != FR_OK) {
+    g_files[h].cltbl = nullptr;
+    // Too many fragments for the map is only slower; anything else is not.
+    if (r != FR_NOT_ENOUGH_CORE) {
+      std::fprintf(stderr, "[Wio] SD: link map of %s: %s\n", rel, fr_name(r));
+      f_close(&g_files[h]);
+      return -EIO;
+    }
   }
   g_used[h] = true;
   return h;

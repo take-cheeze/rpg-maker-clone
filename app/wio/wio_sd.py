@@ -20,7 +20,7 @@ FFCONF = {
     "_USE_STRFUNC": "0",
     "_USE_FIND": "0",
     "_USE_MKFS": "0",
-    "_USE_FASTSEEK": "0",
+    "_USE_FASTSEEK": "1",  # FAST_SEEK in app/wio/src/wio_sd.cxx
     "_USE_EXPAND": "0",
     "_USE_CHMOD": "0",
     "_USE_FORWARD": "0",
