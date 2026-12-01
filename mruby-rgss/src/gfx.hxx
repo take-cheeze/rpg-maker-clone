@@ -145,15 +145,19 @@ int32_t view_chunk_rows(const View& v, int32_t w, unsigned bpp);
 // UNIFORM_VIEW: whether every pixel `v` shows is one colour (B, G, R, A into
 // `bgra`), which the backend then fills instead of expanding rows.
 bool view_uniform(const View& v, uint8_t bgra[4]);
-// Rows [y, y + rows) of `v`, pixels x1..x2, into `out` (`stride` apart).
-void view_fill(const View& v,
-               int32_t x1,
-               int32_t x2,
-               int32_t y,
-               int32_t rows,
-               uint8_t* out,
-               uint32_t stride,
-               unsigned bpp);
+// Rows [y, y + rows) of `v`, pixels x1..x2 as `bpp`-byte pixels: expanded
+// into `out` (`stride` apart), or, when the view already holds them that way,
+// where it does. Returns the first row; `*row_bytes` is the distance between
+// rows. A pointer into the view stays good until the next call.
+const uint8_t* view_rows(const View& v,
+                         int32_t x1,
+                         int32_t x2,
+                         int32_t y,
+                         int32_t rows,
+                         uint8_t* out,
+                         uint32_t stride,
+                         unsigned bpp,
+                         uint32_t* row_bytes);
 void view_destroy(View* v);
 // The port's display, for Graphics.width and friends.
 void display_attached(mrb_state* M, Display* d);

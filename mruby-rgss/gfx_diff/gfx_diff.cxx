@@ -396,14 +396,16 @@ int32_t view_chunk_rows(const View&, int32_t, unsigned) {
 bool view_uniform(const View&, uint8_t*) {
   return false;
 }
-void view_fill(const View& view,
-               int32_t x1,
-               int32_t x2,
-               int32_t y,
-               int32_t rows,
-               uint8_t* out,
-               uint32_t stride,
-               unsigned bpp) {
+const uint8_t* view_rows(const View& view,
+                         int32_t x1,
+                         int32_t x2,
+                         int32_t y,
+                         int32_t rows,
+                         uint8_t* out,
+                         uint32_t stride,
+                         unsigned bpp,
+                         uint32_t* row_bytes) {
+  *row_bytes = stride;
   const auto& v = static_cast<const TestView&>(view);
   for (int32_t r = 0; r < rows; ++r)
     for (int32_t x = x1; x <= x2; ++x) {
@@ -413,6 +415,7 @@ void view_fill(const View& view,
       if (bpp == 4 && (x + y + r) % 7 == 0)
         p[3] = 0;
     }
+  return out;
 }
 void view_destroy(View* v) {
   delete static_cast<TestView*>(v);
