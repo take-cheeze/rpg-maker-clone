@@ -13,6 +13,8 @@
 #include <malloc.h>
 
 #include <mruby.h>
+#include <mruby/string.h>
+#include <mruby/variable.h>
 
 #include <cstdio>
 #include <cstring>
@@ -27,6 +29,8 @@
 #include "wio_sd.h"
 
 extern "C" unsigned rgss_wio_mrb_state_size(void);
+
+void apply_scenario(mrb_state* M);
 
 namespace {
 
@@ -183,6 +187,8 @@ void setup(void) {
   if (g_mrb->exc)
     stop_on_exc(step);
 
+  if (from_sd)
+    apply_scenario(g_mrb);
   status(kGrey, "Loading the game");
   if (from_sd)
     status(kGrey, "(the first boot copies it to flash: a few minutes)");
@@ -190,6 +196,111 @@ void setup(void) {
     stop_on_exc("RPG2k.new failed");
   wio_logf("[Wio] game started, %u bytes of heap in use\n", heap_in_use());
   g_fps_start = millis();
+}
+
+// SCENARIO: /rpg2k/wio_scenario.txt, read off the card at boot, starts a map
+// or a battle without the title screen and stops after a frame count, so a
+// device run needs no button presses. Lines: "map ID X Y", "battle TROOP",
+// "frames N", "mute" (silence the buzzer). No file is the normal boot. The Ruby
+// side reads the values as $wio_scenario_map, _x, _y, _troop
+// (mruby-rpg2k/mrblib/main.rb).
+long g_scenario_frames = 0;
+
+void set_global(mrb_state* M, const char* name, long v) {
+  mrb_gv_set(M, mrb_intern_cstr(M, name),
+             mrb_fixnum_value(static_cast<mrb_int>(v)));
+}
+
+// SCREENSHOT: the panel as it is when a "shot N" scenario line's frame ends,
+// saved as /rpg2k/shot_N.bmp (a 16-bit BMP, top row first). Read back a few
+// rows at a time, so no frame-sized buffer is needed.
+long g_shot_frame = 0;
+constexpr int32_t kShotRows = 4;
+
+void put_le32(uint8_t* p, uint32_t v) {
+  for (int i = 0; i < 4; ++i)
+    p[i] = static_cast<uint8_t>(v >> (8 * i));
+}
+
+bool write_shot(long frame) {
+  char rel[40];
+  std::snprintf(rel, sizeof(rel), "shot_%ld.bmp", frame);
+  const int h = wio_sd_create(rel);
+  if (h < 0) {
+    wio_logf("[Wio] SCREENSHOT: cannot create %s (%d)\n", rel, h);
+    return false;
+  }
+  const uint32_t w = 320, ht = 240;
+  const uint32_t data = w * ht * 2;
+  uint8_t head[66] = {'B', 'M'};
+  put_le32(head + 2, 66 + data);
+  put_le32(head + 10, 66);
+  put_le32(head + 14, 40);
+  put_le32(head + 18, w);
+  put_le32(head + 22, static_cast<uint32_t>(-static_cast<int32_t>(ht)));
+  head[26] = 1;
+  head[28] = 16;
+  put_le32(head + 30, 3);  // BI_BITFIELDS
+  put_le32(head + 34, data);
+  put_le32(head + 54, 0xF800);
+  put_le32(head + 58, 0x07E0);
+  put_le32(head + 62, 0x001F);
+  bool ok = wio_sd_write(h, head, sizeof(head)) == sizeof(head);
+  static uint16_t rows[kShotRows * 320];
+  for (int32_t y = 0; ok && y < static_cast<int32_t>(ht); y += kShotRows) {
+    wio_lcd_read(0, y, w, kShotRows, rows);
+    ok = wio_sd_write(h, rows, sizeof(rows)) == static_cast<int>(sizeof(rows));
+  }
+  wio_sd_close(h);
+  wio_logf("[Wio] SCREENSHOT %s %s\n", rel, ok ? "saved" : "FAILED");
+  return ok;
+}
+
+void apply_scenario(mrb_state* M) {
+  const int h = wio_sd_open("wio_scenario.txt");
+  if (h < 0)
+    return;
+  static char text[512];
+  size_t len = 0;
+  for (;;) {
+    const int n = wio_sd_read(h, text + len, sizeof(text) - 1 - len);
+    if (n <= 0)
+      break;
+    len += static_cast<size_t>(n);
+    if (len >= sizeof(text) - 1)
+      break;
+  }
+  wio_sd_close(h);
+  text[len] = 0;
+  for (char* line = text; *line;) {
+    char* end = std::strchr(line, '\n');
+    if (end)
+      *end = 0;
+    long a = 0, b = 0, c = 0;
+    if (std::sscanf(line, "map %ld %ld %ld", &a, &b, &c) == 3) {
+      set_global(M, "$wio_scenario_map", a);
+      set_global(M, "$wio_scenario_x", b);
+      set_global(M, "$wio_scenario_y", c);
+      wio_logf("[Wio] SCENARIO map %ld at %ld,%ld\n", a, b, c);
+    } else if (std::sscanf(line, "battle %ld", &a) == 1) {
+      set_global(M, "$wio_scenario_troop", a);
+      wio_logf("[Wio] SCENARIO battle troop %ld\n", a);
+    } else if (std::sscanf(line, "shot %ld", &a) == 1) {
+      g_shot_frame = a;
+      wio_logf("[Wio] SCENARIO screenshot at frame %ld\n", a);
+    } else if (std::strcmp(line, "mute") == 0) {
+      wio_audio_mute(1);
+      wio_logf("[Wio] SCENARIO mute: the buzzer is silent\n");
+    } else if (std::sscanf(line, "frames %ld", &a) == 1) {
+      g_scenario_frames = a;
+      wio_logf("[Wio] SCENARIO run %ld frames\n", a);
+    } else if (*line) {
+      wio_logf("[Wio] SCENARIO: ignored line: %s\n", line);
+    }
+    if (!end)
+      break;
+    line = end + 1;
+  }
 }
 
 void loop(void) {
@@ -205,6 +316,12 @@ void loop(void) {
     wio_logf("[Wio] frame %ld: %s, %u bytes of heap in use\n", g_frames, scene,
              heap_in_use());
   // FRAME_RATE: a line every 600 frames, ten seconds at full speed.
+  if (g_shot_frame && g_frames == g_shot_frame)
+    write_shot(g_frames);
+  if (g_scenario_frames && g_frames >= g_scenario_frames) {
+    wio_logf("[Wio] SCENARIO DONE after %ld frames\n", g_frames);
+    stop("Scenario done", "the frame count in wio_scenario.txt was reached");
+  }
   if (++g_frames % 600 == 0) {
     const uint32_t now = millis();
     const uint32_t ms = now - g_fps_start;

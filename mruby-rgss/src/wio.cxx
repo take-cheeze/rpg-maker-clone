@@ -132,6 +132,10 @@ void wio_display_text(int32_t x,
   g_tft.drawString(text, x, y, 1);
 }
 
+void wio_lcd_read(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t* out) {
+  g_tft.readRect(x, y, w, h, out);
+}
+
 void wio_input_init(void) {
   for (const PinMap& p : kPins)
     pinMode(p.pin, INPUT_PULLUP);

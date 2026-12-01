@@ -1,0 +1,1 @@
+- **Wio / window skins**: a window's frame and background draw reuse two scratch `Rect`s instead of allocating about fourteen per redraw, which cuts heap churn on the 192 KB board.

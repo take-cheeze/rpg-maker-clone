@@ -6,6 +6,11 @@
 //
 // Line protocol over Serial, one request at a time:
 //   PING\n                 -> "PONG SD_OK\n" or "PONG SD_FAIL\n"
+//   LIST <path>\n         -> one "D <name>" or "F <bytes> <name>" line per
+//   entry,
+//                             then "END\n" (or "ERR <reason>\n")
+//   GET <path>\n          -> "OK <bytes>\n" then the file's raw bytes, or
+//                             "ERR <reason>\n"
 //   PUT <size> <path>\n    -> "OK\n" (every missing parent directory of
 //                             <path> made), then the host sends <size> raw
 //                             bytes in chunks of at most 4096, waiting for
@@ -111,6 +116,116 @@ bool make_parents(WCHAR* path) {
   return true;
 }
 
+// The UTF-8 form of a UTF-16 name read from the card (surrogate pairs joined).
+String utf8_of(const WCHAR* w) {
+  String out;
+  for (; *w; ++w) {
+    uint32_t c = *w;
+    if (c >= 0xD800 && c < 0xDC00 && w[1] >= 0xDC00 && w[1] < 0xE000) {
+      c = 0x10000 + ((c - 0xD800) << 10) + (w[1] - 0xDC00);
+      ++w;
+    }
+    if (c < 0x80) {
+      out += static_cast<char>(c);
+    } else if (c < 0x800) {
+      out += static_cast<char>(0xC0 | (c >> 6));
+      out += static_cast<char>(0x80 | (c & 0x3F));
+    } else if (c < 0x10000) {
+      out += static_cast<char>(0xE0 | (c >> 12));
+      out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+      out += static_cast<char>(0x80 | (c & 0x3F));
+    } else {
+      out += static_cast<char>(0xF0 | (c >> 18));
+      out += static_cast<char>(0x80 | ((c >> 12) & 0x3F));
+      out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+      out += static_cast<char>(0x80 | (c & 0x3F));
+    }
+  }
+  return out;
+}
+
+void handle_list(const String& rest) {
+  if (rest.length() == 0 || rest[0] != '/') {
+    Serial.println("ERR bad LIST");
+    return;
+  }
+  if (!g_sd_ok) {
+    Serial.println("ERR no SD");
+    return;
+  }
+  static WCHAR path[256];
+  if (!fat_path(rest.c_str(), path, sizeof(path) / sizeof(path[0]))) {
+    Serial.println("ERR bad path");
+    return;
+  }
+  DIR dir;
+  FRESULT r = f_opendir(&dir, path);
+  if (r != FR_OK) {
+    Serial.print("ERR opendir failed ");
+    Serial.println(static_cast<int>(r));
+    return;
+  }
+  FILINFO info;
+  for (;;) {
+    r = f_readdir(&dir, &info);
+    if (r != FR_OK || info.fname[0] == 0)
+      break;
+    const WCHAR* name = info.fname;
+    if (info.fattrib & AM_DIR)
+      Serial.print("D " + utf8_of(name) + "\n");
+    else
+      Serial.print(String("F ") + static_cast<unsigned long>(info.fsize) + " " +
+                   utf8_of(name) + "\n");
+  }
+  f_closedir(&dir);
+  if (r != FR_OK) {
+    Serial.print("ERR readdir failed ");
+    Serial.println(static_cast<int>(r));
+    return;
+  }
+  Serial.println("END");
+}
+
+void handle_get(const String& rest) {
+  if (rest.length() == 0 || rest[0] != '/') {
+    Serial.println("ERR bad GET");
+    return;
+  }
+  if (!g_sd_ok) {
+    Serial.println("ERR no SD");
+    return;
+  }
+  static WCHAR path[256];
+  if (!fat_path(rest.c_str(), path, sizeof(path) / sizeof(path[0]))) {
+    Serial.println("ERR bad path");
+    return;
+  }
+  FRESULT r = f_open(&g_file, path, FA_READ);
+  if (r != FR_OK) {
+    Serial.print("ERR open failed ");
+    Serial.println(static_cast<int>(r));
+    return;
+  }
+  const uint32_t size = static_cast<uint32_t>(f_size(&g_file));
+  Serial.print(String("OK ") + size + "\n");
+  static uint8_t buf[4096];
+  uint32_t left = size;
+  while (left > 0) {
+    UINT br = 0;
+    const size_t chunk = left < sizeof(buf) ? left : sizeof(buf);
+    r = f_read(&g_file, buf, static_cast<UINT>(chunk), &br);
+    if (r != FR_OK || br != chunk) {
+      f_close(&g_file);
+      Serial.print("ERR read failed ");
+      Serial.println(static_cast<int>(r));
+      return;
+    }
+    Serial.write(buf, chunk);
+    left -= static_cast<uint32_t>(chunk);
+  }
+  f_close(&g_file);
+}
+
 void handle_put(const String& rest) {
   const int sp = rest.indexOf(' ');
   if (sp <= 0 || sp + 1 >= static_cast<int>(rest.length()) ||
@@ -197,6 +312,10 @@ void loop(void) {
     Serial.println(g_sd_ok ? "PONG SD_OK" : "PONG SD_FAIL");
   else if (line.startsWith("PUT "))
     handle_put(line.substring(4));
+  else if (line.startsWith("LIST "))
+    handle_list(line.substring(5));
+  else if (line.startsWith("GET "))
+    handle_get(line.substring(4));
   else if (line.length() > 0)
     Serial.println("ERR unknown command");
 }

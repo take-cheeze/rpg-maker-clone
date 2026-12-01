@@ -443,6 +443,29 @@ mrb_value unpack_int32(mrb_state* M, mrb_value) {
   return out;
 }
 
+// LCF.unpack_int16(d, signed): the little-endian 16-bit integers of d, signed
+// or unsigned. A trailing odd byte is ignored. The array is sized up front:
+// String#unpack pushes one value at a time, so it grows by doubling and can
+// hold twice the values it needs (see LCF.int16_format for the formats this
+// serves).
+mrb_value unpack_int16(mrb_state* M, mrb_value) {
+  const uint8_t* p;
+  mrb_int l;
+  mrb_bool is_signed;
+  mrb_get_args(M, "sb", &p, &l, &is_signed);
+  const mrb_int n = l / 2;
+  mrb_value out = mrb_ary_new_capa(M, n);
+  for (mrb_int i = 0; i < n; ++i) {
+    const int ai = mrb_gc_arena_save(M);
+    const uint8_t* b = p + i * 2;
+    const mrb_int u = b[0] | (b[1] << 8);
+    const mrb_int v = is_signed && (u & 0x8000) ? u - 0x10000 : u;
+    mrb_ary_push(M, out, mrb_fixnum_value(v));
+    mrb_gc_arena_restore(M, ai);
+  }
+  return out;
+}
+
 // LCF.pack_int32(a): the inverse of unpack_int32, each value's low 32 bits.
 mrb_value pack_int32(mrb_state* M, mrb_value) {
   mrb_value a;
@@ -918,6 +941,7 @@ extern "C" void mrb_mruby_lcf_gem_init(mrb_state* M) {
       MRB_MT_ENTRY(event_param_count, MRB_SYM(event_param_count),
                    MRB_ARGS_REQ(3))                                       //
       MRB_MT_ENTRY(append_ber, MRB_SYM(append_ber), MRB_ARGS_REQ(2))      //
+      MRB_MT_ENTRY(unpack_int16, MRB_SYM(unpack_int16), MRB_ARGS_REQ(2))  //
       MRB_MT_ENTRY(unpack_int32, MRB_SYM(unpack_int32), MRB_ARGS_REQ(1))  //
       MRB_MT_ENTRY(pack_int32, MRB_SYM(pack_int32), MRB_ARGS_REQ(1))      //
       MRB_MT_ENTRY(mapped_file, MRB_SYM(mapped_file), MRB_ARGS_REQ(1))    //

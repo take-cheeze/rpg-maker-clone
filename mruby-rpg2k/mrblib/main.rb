@@ -494,11 +494,25 @@ class RPG2k
       end
     end
 
+    # blt and stretch_blt read their Rect arguments before returning, so one
+    # destination and one source Rect per window serve every skin draw.
+    def skin_dst(x, y, w, h)
+      r = (@skin_dst ||= Rect.new(0, 0, 0, 0))
+      r.set(x, y, w, h)
+      r
+    end
+
+    def skin_src(x, y, w, h)
+      r = (@skin_src ||= Rect.new(0, 0, 0, 0))
+      r.set(x, y, w, h)
+      r
+    end
+
     # Stretch the 32x32 background tile over the [y_off, y_off+h) band; the
     # frame border is drawn on top of its outer edge afterwards.
     def draw_background(y_off, h)
-      @skin_bmp.stretch_blt Rect.new(0, y_off, @width, h), @windowskin,
-                            Rect.new(0, 0, 32, 32)
+      @skin_bmp.stretch_blt skin_dst(0, y_off, @width, h), @windowskin,
+                            skin_src(0, 0, 32, 32)
     end
 
     def draw_frame(y_off, h)
@@ -513,26 +527,26 @@ class RPG2k
       ch = [b, h / 2].min
 
       # Corners (8x8 source, top/bottom-clipped to `ch` rows when shrunk).
-      @skin_bmp.blt 0, y_off, sk, Rect.new(32, 0, b, ch)
-      @skin_bmp.blt w - b, y_off, sk, Rect.new(56, 0, b, ch)
-      @skin_bmp.blt 0, y_off + h - ch, sk, Rect.new(32, 24 + (b - ch), b, ch)
+      @skin_bmp.blt 0, y_off, sk, skin_src(32, 0, b, ch)
+      @skin_bmp.blt w - b, y_off, sk, skin_src(56, 0, b, ch)
+      @skin_bmp.blt 0, y_off + h - ch, sk, skin_src(32, 24 + (b - ch), b, ch)
       @skin_bmp.blt w - b, y_off + h - ch, sk,
-                    Rect.new(56, 24 + (b - ch), b, ch)
+                    skin_src(56, 24 + (b - ch), b, ch)
 
       # Top/bottom edges (stretched horizontally, same `ch` clip as the
       # corners they sit between).
-      @skin_bmp.stretch_blt Rect.new(b, y_off, w - 2 * b, ch), sk,
-                            Rect.new(40, 0, 16, ch)
-      @skin_bmp.stretch_blt Rect.new(b, y_off + h - ch, w - 2 * b, ch), sk,
-                            Rect.new(40, 24 + (b - ch), 16, ch)
+      @skin_bmp.stretch_blt skin_dst(b, y_off, w - 2 * b, ch), sk,
+                            skin_src(40, 0, 16, ch)
+      @skin_bmp.stretch_blt skin_dst(b, y_off + h - ch, w - 2 * b, ch), sk,
+                            skin_src(40, 24 + (b - ch), 16, ch)
 
       # Left/right edges fill whatever is left between the corners.
       mid_h = h - 2 * ch
       return unless mid_h > 0
-      @skin_bmp.stretch_blt Rect.new(0, y_off + ch, b, mid_h), sk,
-                            Rect.new(32, 8, b, 16)
-      @skin_bmp.stretch_blt Rect.new(w - b, y_off + ch, b, mid_h), sk,
-                            Rect.new(56, 8, b, 16)
+      @skin_bmp.stretch_blt skin_dst(0, y_off + ch, b, mid_h), sk,
+                            skin_src(32, 8, b, 16)
+      @skin_bmp.stretch_blt skin_dst(w - b, y_off + ch, b, mid_h), sk,
+                            skin_src(56, 8, b, 16)
     end
 
     # Used when no windowskin could be loaded: a plain dark panel with a light

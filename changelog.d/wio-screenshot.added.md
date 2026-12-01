@@ -1,0 +1,1 @@
+- Wio Terminal: a scenario line `shot N` saves the panel as a BMP on the microSD card at frame N, and the card loader downloads files (`scripts/wio/sd_get.py`).
