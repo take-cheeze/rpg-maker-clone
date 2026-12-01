@@ -6426,6 +6426,27 @@ DrawHold::~DrawHold() {
   --g_pixel_gc_hold;
 }
 
+// UNIFORM_VIEW: a deferred bitmap whose last draw filled all of it (a fill
+// overwrites every byte, so what came before no longer shows), shown whole or
+// cropped inside it with no per-pixel effect: a screen fade's black overlay.
+bool view_uniform(const View& view, uint8_t bgra[4]) {
+  const SpriteView& v = static_cast<const SpriteView&>(view);
+  const Bitmap& b = *v.src;
+  const SpriteFx& f = v.fx;
+  if (!b.deferred || b.deferred->ops.empty() || f.colour() || f.cx < 0 ||
+      f.cy < 0 || f.cx + f.cw > b.width || f.cy + f.ch > b.height)
+    return false;
+  const DeferredOp& o = b.deferred->ops[b.deferred->ops.size() - 1];
+  if (o.kind != kDeferredFill || o.dx > 0 || o.dy > 0 || o.dx + o.w < b.width ||
+      o.dy + o.h < b.height)
+    return false;
+  bgra[0] = static_cast<uint8_t>(o.sy >> 8);
+  bgra[1] = static_cast<uint8_t>(o.sx & 0xff);
+  bgra[2] = static_cast<uint8_t>(o.sx >> 8);
+  bgra[3] = static_cast<uint8_t>(o.sy & 0xff);
+  return true;
+}
+
 int32_t view_chunk_rows(const View& view, int32_t w, unsigned bpp) {
   const SpriteView& v = static_cast<const SpriteView&>(view);
   int32_t chunk = std::max<int32_t>(

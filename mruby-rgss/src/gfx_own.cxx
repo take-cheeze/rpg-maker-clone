@@ -589,6 +589,16 @@ Area image_area(const Node* n) {
   return Area{x, y, x + n->iw - 1, y + n->ih - 1};
 }
 
+// A node that shows one colour everywhere (B, G, R, A into `c`): a colour
+// overlay, or a view that says so (UNIFORM_VIEW).
+bool solid_color(const Node* n, uint8_t c[4]) {
+  if (n->src == Src::kColor) {
+    std::memcpy(c, n->color, 4);
+    return true;
+  }
+  return n->src == Src::kView && n->view && view_uniform(*n->view, c);
+}
+
 // The untransformed picture of `n` over `r`, as img_draw_core's plain blend and
 // the view decoder's row chunks draw it.
 void draw_plain(const Node* n,
@@ -597,11 +607,15 @@ void draw_plain(const Node* n,
                 const Area& r,
                 uint8_t opa) {
   Display& d = *g_disp;
-  if (n->src == Src::kColor) {
-    const uint8_t c[4] = {n->color[0], n->color[1], n->color[2], n->color[3]};
+  uint8_t c[4];
+  if (solid_color(n, c)) {
+    // One row of the colour, blended into every row of `r`.
+    const int32_t cols = r.w();
+    C32* row = reinterpret_cast<C32*>(d.view_rows);
+    for (int32_t i = 0; i < cols; ++i)
+      std::memcpy(row + i, c, 4);
     for (int32_t y = r.y1; y <= r.y2; ++y)
-      for (int32_t x = r.x1; x <= r.x2; ++x)
-        t.row(x, y, c, 1, kPixelARGB8888, opa);
+      t.row(r.x1, y, d.view_rows, cols, kPixelARGB8888, opa);
     return;
   }
   const unsigned bpp = pixel_size(n->format);
@@ -744,9 +758,14 @@ bool covers(const Node* n, const Area& clip, const Area& s) {
     return false;
   if (n->kind == Kind::kSprite) {
     Area c;
-    return n->src == Src::kPixels && n->format == kPixelRGB888 &&
-           n->opa >= kOpaMax && n->blend == Blend::kNormal && !transformed(n) &&
-           intersect(c, clip, grow(n->coords, n->ext)) &&
+    uint8_t col[4];
+    // An opaque picture, or one opaque colour (a faded-out screen's overlay,
+    // which then saves drawing the whole scene under it).
+    const bool opaque =
+        (n->src == Src::kPixels && n->format == kPixelRGB888) ||
+        (solid_color(n, col) && (col[3] == 255 || n->format == kPixelRGB888));
+    return opaque && n->opa >= kOpaMax && n->blend == Blend::kNormal &&
+           !transformed(n) && intersect(c, clip, grow(n->coords, n->ext)) &&
            intersect(c, c, image_area(n)) && inside(s, c);
   }
   return false;
