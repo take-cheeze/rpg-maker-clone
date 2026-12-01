@@ -269,6 +269,25 @@ mrb_int event_count_of(mrb_int bytes_len, mrb_value index) {
   return RSTRING_LEN(index) / event_index_width(bytes_len);
 }
 
+// DIRECT_ARGS: the arguments as given, when they have the types `spec` names
+// ('S' a String, 'i' a Integer) -- the accessors' usual call. Anything else
+// leaves them to mrb_get_args, which accepts more and reports the errors.
+inline bool direct_args(mrb_state* M, const char* spec, const mrb_value** a) {
+  mrb_int n = 0;
+  for (const char* c = spec; *c; ++c)
+    ++n;
+  if (mrb_get_argc(M) != n)
+    return false;
+  *a = mrb_get_argv(M);
+  for (mrb_int k = 0; k < n; ++k) {
+    const bool ok =
+        spec[k] == 'S' ? mrb_string_p((*a)[k]) : mrb_fixnum_p((*a)[k]);
+    if (!ok)
+      return false;
+  }
+  return true;
+}
+
 // The start offset of command i (IndexError outside the list).
 mrb_int event_start(mrb_state* M,
                     mrb_int bytes_len,
@@ -289,7 +308,13 @@ mrb_int event_start(mrb_state* M,
 // LCF.event_count(bytes, index): the number of commands.
 mrb_value event_count(mrb_state* M, mrb_value) {
   mrb_value bytes, index;
-  mrb_get_args(M, "SS", &bytes, &index);
+  const mrb_value* a;
+  if (direct_args(M, "SS", &a)) {
+    bytes = a[0];
+    index = a[1];
+  } else {
+    mrb_get_args(M, "SS", &bytes, &index);
+  }
   return mrb_int_value(M, event_count_of(RSTRING_LEN(bytes), index));
 }
 
@@ -314,7 +339,14 @@ mrb_int event_field(mrb_state* M,
 mrb_value event_ber_field(mrb_state* M, int field) {
   mrb_value bytes, index;
   mrb_int i;
-  mrb_get_args(M, "SSi", &bytes, &index, &i);
+  const mrb_value* a;
+  if (direct_args(M, "SSi", &a)) {
+    bytes = a[0];
+    index = a[1];
+    i = mrb_fixnum(a[2]);
+  } else {
+    mrb_get_args(M, "SSi", &bytes, &index, &i);
+  }
   mrb_int pos = event_field(M, bytes, index, i, field);
   return int32_value(
       M, ber_read(M, reinterpret_cast<const uint8_t*>(RSTRING_PTR(bytes)),
@@ -335,7 +367,14 @@ mrb_value event_indent(mrb_state* M, mrb_value) {
 mrb_value event_string(mrb_state* M, mrb_value) {
   mrb_value bytes, index;
   mrb_int i;
-  mrb_get_args(M, "SSi", &bytes, &index, &i);
+  const mrb_value* a;
+  if (direct_args(M, "SSi", &a)) {
+    bytes = a[0];
+    index = a[1];
+    i = mrb_fixnum(a[2]);
+  } else {
+    mrb_get_args(M, "SSi", &bytes, &index, &i);
+  }
   const uint8_t* p = reinterpret_cast<const uint8_t*>(RSTRING_PTR(bytes));
   const mrb_int l = RSTRING_LEN(bytes);
   mrb_int pos = event_field(M, bytes, index, i, 2);
@@ -351,7 +390,14 @@ mrb_value event_string(mrb_state* M, mrb_value) {
 mrb_value event_params(mrb_state* M, mrb_value) {
   mrb_value bytes, index;
   mrb_int i;
-  mrb_get_args(M, "SSi", &bytes, &index, &i);
+  const mrb_value* a;
+  if (direct_args(M, "SSi", &a)) {
+    bytes = a[0];
+    index = a[1];
+    i = mrb_fixnum(a[2]);
+  } else {
+    mrb_get_args(M, "SSi", &bytes, &index, &i);
+  }
   const uint8_t* p = reinterpret_cast<const uint8_t*>(RSTRING_PTR(bytes));
   const mrb_int l = RSTRING_LEN(bytes);
   mrb_int pos = event_field(M, bytes, index, i, 3);
@@ -369,7 +415,14 @@ mrb_value event_params(mrb_state* M, mrb_value) {
 mrb_value event_param_count(mrb_state* M, mrb_value) {
   mrb_value bytes, index;
   mrb_int i;
-  mrb_get_args(M, "SSi", &bytes, &index, &i);
+  const mrb_value* a;
+  if (direct_args(M, "SSi", &a)) {
+    bytes = a[0];
+    index = a[1];
+    i = mrb_fixnum(a[2]);
+  } else {
+    mrb_get_args(M, "SSi", &bytes, &index, &i);
+  }
   mrb_int pos = event_field(M, bytes, index, i, 3);
   const mrb_int pcount = static_cast<int32_t>(
       ber_read(M, reinterpret_cast<const uint8_t*>(RSTRING_PTR(bytes)),
@@ -382,7 +435,15 @@ mrb_value event_param_count(mrb_state* M, mrb_value) {
 mrb_value event_param(mrb_state* M, mrb_value) {
   mrb_value bytes, index;
   mrb_int i, k;
-  mrb_get_args(M, "SSii", &bytes, &index, &i, &k);
+  const mrb_value* a;
+  if (direct_args(M, "SSii", &a)) {
+    bytes = a[0];
+    index = a[1];
+    i = mrb_fixnum(a[2]);
+    k = mrb_fixnum(a[3]);
+  } else {
+    mrb_get_args(M, "SSii", &bytes, &index, &i, &k);
+  }
   const uint8_t* p = reinterpret_cast<const uint8_t*>(RSTRING_PTR(bytes));
   const mrb_int l = RSTRING_LEN(bytes);
   mrb_int pos = event_field(M, bytes, index, i, 3);
