@@ -797,6 +797,13 @@ assert 'LCF.unpack_int32/pack_int32 round-trip the signed 32bit range' do
   assert_equal [2147483647, INT32_MIN, -1], LCF.unpack_int32("\xff\xff\xff\x7f\x00\x00\x00\x80\xff\xff\xff\xff")
 end
 
+assert 'LCF.unpack_int16 matches String#unpack, signed and unsigned, odd trailing byte ignored' do
+  d = [-32768, -1, 0, 1, 32767, 65535].pack('S<*') + "\x7f".b
+  assert_equal d.unpack('s<*'), LCF.unpack_int16(d, true)
+  assert_equal d.unpack('S<*'), LCF.unpack_int16(d, false)
+  assert_equal [], LCF.unpack_int16("".b, true)
+end
+
 assert 'LCF native BER codec: 32-bit wrap, over-long and truncated input' do
   # Over-long encodings keep their low 32 bits, whichever reader decodes them.
   {

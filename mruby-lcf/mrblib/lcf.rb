@@ -478,7 +478,11 @@ module LCF
       raise "invalid bool size: #{d.size}" if d.size != 1
       return d.getbyte(0) != 0
     when :int16_array
-      vals = d.unpack(int16_format(s))
+      fmt = int16_format(s)
+      # Native for the two little-endian formats (exact-size array); any other template is String#unpack.
+      vals = if fmt == 's<*' then unpack_int16(d, true)
+             elsif fmt == 'S<*' then unpack_int16(d, false)
+             else d.unpack(fmt) end
       order = sget(s, :order)
       return vals unless order
       h = {}

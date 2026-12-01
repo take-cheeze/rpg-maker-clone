@@ -167,6 +167,10 @@ module LCF
     d.b.unpack('l<*')
   end
 
+  def self.unpack_int16(d, signed)
+    d.b.unpack(signed ? 's<*' : 'S<*')
+  end
+
   def self.pack_int32(a)
     a.map { |v| v & 0xffff_ffff }.pack('L<*')
   end
