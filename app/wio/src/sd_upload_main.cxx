@@ -6,8 +6,11 @@
 //
 // Line protocol over Serial, one request at a time:
 //   PING\n                 -> "PONG SD_OK\n" or "PONG SD_FAIL\n"
-//   LIST <path>\n         -> one "D <name>" or "F <bytes> <name>" line per entry,
+//   LIST <path>\n         -> one "D <name>" or "F <bytes> <name>" line per
+//   entry,
 //                             then "END\n" (or "ERR <reason>\n")
+//   GET <path>\n          -> "OK <bytes>\n" then the file's raw bytes, or
+//                             "ERR <reason>\n"
 //   PUT <size> <path>\n    -> "OK\n" (every missing parent directory of
 //                             <path> made), then the host sends <size> raw
 //                             bytes in chunks of at most 4096, waiting for
@@ -183,6 +186,46 @@ void handle_list(const String& rest) {
   Serial.println("END");
 }
 
+void handle_get(const String& rest) {
+  if (rest.length() == 0 || rest[0] != '/') {
+    Serial.println("ERR bad GET");
+    return;
+  }
+  if (!g_sd_ok) {
+    Serial.println("ERR no SD");
+    return;
+  }
+  static WCHAR path[256];
+  if (!fat_path(rest.c_str(), path, sizeof(path) / sizeof(path[0]))) {
+    Serial.println("ERR bad path");
+    return;
+  }
+  FRESULT r = f_open(&g_file, path, FA_READ);
+  if (r != FR_OK) {
+    Serial.print("ERR open failed ");
+    Serial.println(static_cast<int>(r));
+    return;
+  }
+  const uint32_t size = static_cast<uint32_t>(f_size(&g_file));
+  Serial.print(String("OK ") + size + "\n");
+  static uint8_t buf[4096];
+  uint32_t left = size;
+  while (left > 0) {
+    UINT br = 0;
+    const size_t chunk = left < sizeof(buf) ? left : sizeof(buf);
+    r = f_read(&g_file, buf, static_cast<UINT>(chunk), &br);
+    if (r != FR_OK || br != chunk) {
+      f_close(&g_file);
+      Serial.print("ERR read failed ");
+      Serial.println(static_cast<int>(r));
+      return;
+    }
+    Serial.write(buf, chunk);
+    left -= static_cast<uint32_t>(chunk);
+  }
+  f_close(&g_file);
+}
+
 void handle_put(const String& rest) {
   const int sp = rest.indexOf(' ');
   if (sp <= 0 || sp + 1 >= static_cast<int>(rest.length()) ||
@@ -271,6 +314,8 @@ void loop(void) {
     handle_put(line.substring(4));
   else if (line.startsWith("LIST "))
     handle_list(line.substring(5));
+  else if (line.startsWith("GET "))
+    handle_get(line.substring(4));
   else if (line.length() > 0)
     Serial.println("ERR unknown command");
 }
