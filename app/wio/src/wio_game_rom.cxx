@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "wio_profile.h"
 #include "wio_sd.h"
 
 #include <fcntl.h>
@@ -49,6 +50,7 @@ const RomEntry* find(const char* path) {
 
 constexpr int kFdBase = 3;
 constexpr int kMaxFiles = 8;
+static_assert(kMaxFiles <= kWioProfileFiles, "wio_profile.h counts every slot");
 // A file from the image (entry) or the card (sd >= 0).
 struct OpenFile {
   const RomEntry* entry;
@@ -207,6 +209,7 @@ int _open(const char* path, int flags, ...) {
       return -1;
     }
     g_open[i] = {nullptr, 0, h, true};
+    wio_profile_open(i, path);
     return kFdBase + i;
   }
 #endif
@@ -247,6 +250,7 @@ int _read(int fd, char* buf, int len) {
 #if WIO_SD
   if (f->sd >= 0) {
     const int n = wio_sd_read(f->sd, buf, static_cast<unsigned>(len));
+    wio_profile_read(fd - kFdBase, n);
     if (n < 0) {
       errno = -n;
       return -1;
@@ -285,6 +289,7 @@ int _lseek(int fd, int offset, int whence) {
 #if WIO_SD
   if (f->sd >= 0) {
     const int32_t r = wio_sd_seek(f->sd, static_cast<uint32_t>(pos));
+    wio_profile_seek(fd - kFdBase);
     if (r < 0) {
       errno = -r;
       return -1;
