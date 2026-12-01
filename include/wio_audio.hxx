@@ -11,6 +11,10 @@
 // Install the buzzer backend. Safe to call once from setup().
 extern "C" void wio_audio_install(void);
 
+// Silence the buzzer (music and sound effects keep playing, unheard), for
+// device runs that should not make noise. Off by default.
+extern "C" void wio_audio_mute(int on);
+
 // Direct access to the installed backend table, for bare-metal tests that
 // link wio_audio.cxx without the mruby gem (lets the test drive bgm_play /
 // update without an interpreter).
