@@ -29,6 +29,7 @@ module LCF
   def self.rom_keys: (untyped) -> untyped
   def self.row_end: (String, Numeric) -> Integer
   def self.unpack_double: (untyped) -> Float?
+  def self.unpack_int16: (String, untyped) -> Array
   def self.unpack_int32: (String) -> Array
   def self.utf8_to_cp932: (String) -> String
 end
