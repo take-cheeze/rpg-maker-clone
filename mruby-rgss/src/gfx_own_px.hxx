@@ -32,6 +32,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 
 namespace rgss {
 namespace gfx {
@@ -148,6 +149,38 @@ inline C32 blend32(Blend mode, C32 d, C32 s) {
   return mix32_32(res, d);
 }
 
+// BLEND_WORDS: mix24_16 on a whole source pixel loaded as one word (B, G, R
+// in bits 0-23). Red and blue share one multiply: each channel's
+// s * mix + d * inv is below 2^13, so the halves never carry into each
+// other, and the shifts pick the same bits mix24_16's masks keep.
+__attribute__((always_inline)) inline uint16_t to565(uint32_t p) {
+  return static_cast<uint16_t>(((p >> 8) & 0xF800) | ((p >> 5) & 0x07E0) |
+                               ((p >> 3) & 0x001F));
+}
+
+__attribute__((always_inline)) inline uint16_t mix_word_565(uint32_t p,
+                                                            uint16_t c2,
+                                                            uint32_t mix) {
+  const uint32_t inv = 255 - mix;
+  const uint32_t rb = ((p >> 3) & 0x1F0000) | ((p >> 3) & 0x1F);
+  const uint32_t drb = ((uint32_t{c2} << 5) & 0x1F0000) | (c2 & 0x1F);
+  const uint32_t x = rb * mix + drb * inv;
+  const uint32_t g = ((p >> 10) & 0x3F) * mix + ((c2 >> 5) & 0x3F) * inv;
+  return static_cast<uint16_t>(((x >> 24) << 11) | ((g >> 8) << 5) |
+                               ((x >> 8) & 0xFF));
+}
+
+// One source pixel at `mix` over `c2`, as mix24_16 gives it.
+__attribute__((always_inline)) inline uint16_t over_565(uint32_t p,
+                                                        uint16_t c2,
+                                                        uint32_t mix) {
+  if (mix == 0)
+    return c2;
+  if (mix == 255)
+    return to565(p);
+  return mix_word_565(p, c2, mix);
+}
+
 // One row of `n` pixels of `f` (RGB888 or ARGB8888) at `opa` over RGB565 or
 // ARGB8888 pixels: lv_draw_sw_blend_image_to_rgb565 / _to_argb8888 with no
 // mask.
@@ -160,19 +193,28 @@ inline void row_to_565(uint16_t* d,
   if (mode == Blend::kNormal) {
     if (f == kPixelARGB8888) {
       if (opa >= kOpaMax) {
-        for (int32_t i = 0; i < n; ++i, s += 4)
-          d[i] = mix24_16(s, d[i], s[3]);
+        for (int32_t i = 0; i < n; ++i, s += 4) {
+          uint32_t p;
+          std::memcpy(&p, s, 4);
+          d[i] = over_565(p, d[i], p >> 24);
+        }
       } else {
-        for (int32_t i = 0; i < n; ++i, s += 4)
-          d[i] = mix24_16(s, d[i], mix2(s[3], opa));
+        for (int32_t i = 0; i < n; ++i, s += 4) {
+          uint32_t p;
+          std::memcpy(&p, s, 4);
+          d[i] = over_565(p, d[i], mix2(static_cast<uint8_t>(p >> 24), opa));
+        }
       }
     } else if (opa >= kOpaMax) {
       for (int32_t i = 0; i < n; ++i, s += 3)
         d[i] = static_cast<uint16_t>(
             ((s[2] & 0xF8) << 8) + ((s[1] & 0xFC) << 3) + ((s[0] & 0xF8) >> 3));
     } else {
-      for (int32_t i = 0; i < n; ++i, s += 3)
-        d[i] = mix24_16(s, d[i], opa);
+      for (int32_t i = 0; i < n; ++i, s += 3) {
+        const uint32_t p =
+            s[0] | (uint32_t{s[1]} << 8) | (uint32_t{s[2]} << 16);
+        d[i] = over_565(p, d[i], opa);
+      }
     }
     return;
   }
