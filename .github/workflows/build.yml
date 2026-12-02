@@ -2155,7 +2155,7 @@ jobs:
           ARM_NM: arm-none-eabi-nm
         run: |
           ruby scripts/wio/renode_scenarios.rb firmware/wio_renode_game/firmware.elf data/Nepheshel206beta/Nepheshel206Rbeta \
-            --seconds 900 --log /tmp/wio-scenarios
+            --log /tmp/wio-scenarios
 
       - name: Keep the scenario logs
         if: failure()

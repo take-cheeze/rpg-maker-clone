@@ -12,6 +12,7 @@
 require 'open3'
 require 'optparse'
 require 'fileutils'
+require 'etc'
 
 # The device scenario, as the Renode config and the expectations the board's log gave for it.
 SCENARIOS = [
@@ -25,12 +26,15 @@ SCENARIOS = [
     expects: ['\\[RPG2k-MAP\\] map=371', '\\[RPG2k-BATTLE\\] troop=1'] }
 ].freeze
 
-options = { seconds: 600, only: nil, log: nil }
+# Virtual seconds per run: the game ends at its frame count (about 20 frames a virtual second), and renode_game.bash
+# runs the whole budget regardless, so a budget well past that is wasted wall time.
+options = { seconds: 120, only: nil, log: nil, jobs: Etc.sysconf(Etc::SC_NPROCESSORS_ONLN) }
 OptionParser.new do |o|
-  o.banner = 'usage: renode_scenarios.rb ELF GAME_DIR [--seconds N] [--only NAME] [--log DIR]'
-  o.on('--seconds N', Integer) { |v| options[:seconds] = v }
+  o.banner = 'usage: renode_scenarios.rb ELF GAME_DIR [--seconds N] [--only NAME] [--log DIR] [--jobs N]'
+  o.on('--seconds N', Integer, 'virtual seconds per run (default 120)') { |v| options[:seconds] = v }
   o.on('--only NAME') { |v| options[:only] = v }
   o.on('--log DIR') { |v| options[:log] = v }
+  o.on('--jobs N', Integer, 'scenarios run at once (default: the online CPU count)') { |v| options[:jobs] = v }
 end.parse!
 abort 'usage: renode_scenarios.rb ELF GAME_DIR [...]' unless ARGV.size == 2
 elf, game = ARGV
@@ -38,16 +42,31 @@ abort "no such ELF: #{elf}" unless File.file?(elf)
 abort "no such game folder: #{game}" unless File.directory?(game)
 
 script = File.join(__dir__, 'renode_game.bash')
-failed = []
-SCENARIOS.select { |s| options[:only].nil? || s[:name] == options[:only] }.each do |s|
-  args = [script, elf, game, '--board', 'real', '--sd', 'pack', '--config', s[:config], '--seconds', options[:seconds].to_s]
-  s[:expects].each { |e| args += ['--expect', e] }
-  if options[:log]
-    FileUtils.mkdir_p(options[:log])
-    args += ['--log', File.join(options[:log], "#{s[:name]}.log")]
+chosen = SCENARIOS.select { |s| options[:only].nil? || s[:name] == options[:only] }
+# Each run has its own work directory (renode_game.bash mktemp's it), so the runs share nothing but the CPUs.
+results = {}
+queue = Queue.new
+chosen.each { |s| queue << s }
+workers = Array.new([options[:jobs], chosen.size].min) do
+  Thread.new do
+    until queue.empty?
+      s = queue.pop(true) rescue break
+      args = [script, elf, game, '--board', 'real', '--sd', 'pack', '--config', s[:config], '--seconds', options[:seconds].to_s]
+      s[:expects].each { |e| args += ['--expect', e] }
+      if options[:log]
+        FileUtils.mkdir_p(options[:log])
+        args += ['--log', File.join(options[:log], "#{s[:name]}.log")]
+      end
+      out, status = Open3.capture2e(*args)
+      results[s[:name]] = [status.success?, out]
+    end
   end
-  out, status = Open3.capture2e(*args)
-  ok = status.success?
+end
+workers.each(&:join)
+
+failed = []
+chosen.each do |s|
+  ok, out = results.fetch(s[:name])
   failed << s[:name] unless ok
   puts format('%-8s %s', s[:name], ok ? 'pass' : 'FAIL')
   puts out.lines.last(3).join.gsub(/^/, '  ') unless ok
