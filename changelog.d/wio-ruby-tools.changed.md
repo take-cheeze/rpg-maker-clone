@@ -1,0 +1,1 @@
+- The Wio device scripts (SD download, screenshot conversion, flashing, UF2 conversion, serial capture, the unattended scenario runner) are Ruby, standard library only; `sd_get.py` is replaced by `sd_get.rb`.
