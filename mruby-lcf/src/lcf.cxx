@@ -305,19 +305,6 @@ mrb_int event_start(mrb_state* M,
   return static_cast<mrb_int>(at);
 }
 
-// LCF.event_count(bytes, index): the number of commands.
-mrb_value event_count(mrb_state* M, mrb_value) {
-  mrb_value bytes, index;
-  const mrb_value* a;
-  if (direct_args(M, "SS", &a)) {
-    bytes = a[0];
-    index = a[1];
-  } else {
-    mrb_get_args(M, "SS", &bytes, &index);
-  }
-  return mrb_int_value(M, event_count_of(RSTRING_LEN(bytes), index));
-}
-
 // The position of field +field+ (0 code, 1 indent, 2 string length, 3
 // parameter count) of command i.
 mrb_int event_field(mrb_state* M,
@@ -336,48 +323,53 @@ mrb_int event_field(mrb_state* M,
   return pos;
 }
 
-mrb_value event_ber_field(mrb_state* M, int field) {
-  mrb_value bytes, index;
-  mrb_int i;
-  const mrb_value* a;
-  if (direct_args(M, "SSi", &a)) {
-    bytes = a[0];
-    index = a[1];
-    i = mrb_fixnum(a[2]);
-  } else {
-    mrb_get_args(M, "SSi", &bytes, &index, &i);
-  }
+mrb_value ber_field_of(mrb_state* M,
+                       mrb_value bytes,
+                       mrb_value index,
+                       mrb_int i,
+                       int field) {
   mrb_int pos = event_field(M, bytes, index, i, field);
   return int32_value(
       M, ber_read(M, reinterpret_cast<const uint8_t*>(RSTRING_PTR(bytes)),
                   RSTRING_LEN(bytes), pos));
 }
 
+}  // namespace
+
+// Frame-free bodies (lcf_direct_*): the event accessors' work, with the
+// arguments already checked to be Strings ('S') and Integers ('i'). bc2cpp
+// calls them directly from proven call sites (NATIVE_SINGLETON_DIRECT in
+// 3rd/nfcxx/bc2cpp/tools/bc2cpp/codegen_native_singleton.rb); the registered
+// functions below check the arguments and call the same bodies.
+mrb_value lcf_direct_event_count(mrb_state* M,
+                                 mrb_value bytes,
+                                 mrb_value index) {
+  return mrb_int_value(M, event_count_of(RSTRING_LEN(bytes), index));
+}
+
+mrb_value lcf_direct_event_code(mrb_state* M,
+                                mrb_value bytes,
+                                mrb_value index,
+                                mrb_value i) {
+  return ber_field_of(M, bytes, index, mrb_fixnum(i), 0);
+}
+
+mrb_value lcf_direct_event_indent(mrb_state* M,
+                                  mrb_value bytes,
+                                  mrb_value index,
+                                  mrb_value i) {
+  return ber_field_of(M, bytes, index, mrb_fixnum(i), 1);
+}
+
 // LCF.event_code(bytes, index, i) / LCF.event_indent(bytes, index, i).
-mrb_value event_code(mrb_state* M, mrb_value) {
-  return event_ber_field(M, 0);
-}
 
-mrb_value event_indent(mrb_state* M, mrb_value) {
-  return event_ber_field(M, 1);
-}
-
-// LCF.event_string(bytes, index, i): command i's string as UTF-8, nil when it
-// is empty (the caller hands out LCF.empty_str, as parse_event_commands does).
-mrb_value event_string(mrb_state* M, mrb_value) {
-  mrb_value bytes, index;
-  mrb_int i;
-  const mrb_value* a;
-  if (direct_args(M, "SSi", &a)) {
-    bytes = a[0];
-    index = a[1];
-    i = mrb_fixnum(a[2]);
-  } else {
-    mrb_get_args(M, "SSi", &bytes, &index, &i);
-  }
+mrb_value lcf_direct_event_string(mrb_state* M,
+                                  mrb_value bytes,
+                                  mrb_value index,
+                                  mrb_value i) {
   const uint8_t* p = reinterpret_cast<const uint8_t*>(RSTRING_PTR(bytes));
   const mrb_int l = RSTRING_LEN(bytes);
-  mrb_int pos = event_field(M, bytes, index, i, 2);
+  mrb_int pos = event_field(M, bytes, index, mrb_fixnum(i), 2);
   const mrb_int slen = static_cast<int32_t>(ber_read(M, p, l, pos));
   if (slen <= 0)
     return mrb_nil_value();
@@ -386,21 +378,13 @@ mrb_value event_string(mrb_state* M, mrb_value) {
   return cp932_str_to_utf8(M, p + pos, slen);
 }
 
-// LCF.event_params(bytes, index, i): command i's parameters, a new Array.
-mrb_value event_params(mrb_state* M, mrb_value) {
-  mrb_value bytes, index;
-  mrb_int i;
-  const mrb_value* a;
-  if (direct_args(M, "SSi", &a)) {
-    bytes = a[0];
-    index = a[1];
-    i = mrb_fixnum(a[2]);
-  } else {
-    mrb_get_args(M, "SSi", &bytes, &index, &i);
-  }
+mrb_value lcf_direct_event_params(mrb_state* M,
+                                  mrb_value bytes,
+                                  mrb_value index,
+                                  mrb_value i) {
   const uint8_t* p = reinterpret_cast<const uint8_t*>(RSTRING_PTR(bytes));
   const mrb_int l = RSTRING_LEN(bytes);
-  mrb_int pos = event_field(M, bytes, index, i, 3);
+  mrb_int pos = event_field(M, bytes, index, mrb_fixnum(i), 3);
   const mrb_int pcount = static_cast<int32_t>(ber_read(M, p, l, pos));
   mrb_value out = mrb_ary_new_capa(M, pcount > 0 ? pcount : 0);
   for (mrb_int k = 0; k < pcount; ++k) {
@@ -411,42 +395,26 @@ mrb_value event_params(mrb_state* M, mrb_value) {
   return out;
 }
 
-// LCF.event_param_count(bytes, index, i): the number of command i's parameters.
-mrb_value event_param_count(mrb_state* M, mrb_value) {
-  mrb_value bytes, index;
-  mrb_int i;
-  const mrb_value* a;
-  if (direct_args(M, "SSi", &a)) {
-    bytes = a[0];
-    index = a[1];
-    i = mrb_fixnum(a[2]);
-  } else {
-    mrb_get_args(M, "SSi", &bytes, &index, &i);
-  }
-  mrb_int pos = event_field(M, bytes, index, i, 3);
+mrb_value lcf_direct_event_param_count(mrb_state* M,
+                                       mrb_value bytes,
+                                       mrb_value index,
+                                       mrb_value i) {
+  mrb_int pos = event_field(M, bytes, index, mrb_fixnum(i), 3);
   const mrb_int pcount = static_cast<int32_t>(
       ber_read(M, reinterpret_cast<const uint8_t*>(RSTRING_PTR(bytes)),
                RSTRING_LEN(bytes), pos));
   return mrb_int_value(M, pcount > 0 ? pcount : 0);
 }
 
-// LCF.event_param(bytes, index, i, k): command i's parameter k as Array#[]
-// indexes event_params' Array, but 0 where that is nil (EventCommand#param).
-mrb_value event_param(mrb_state* M, mrb_value) {
-  mrb_value bytes, index;
-  mrb_int i, k;
-  const mrb_value* a;
-  if (direct_args(M, "SSii", &a)) {
-    bytes = a[0];
-    index = a[1];
-    i = mrb_fixnum(a[2]);
-    k = mrb_fixnum(a[3]);
-  } else {
-    mrb_get_args(M, "SSii", &bytes, &index, &i, &k);
-  }
+mrb_value lcf_direct_event_param(mrb_state* M,
+                                 mrb_value bytes,
+                                 mrb_value index,
+                                 mrb_value i,
+                                 mrb_value kv) {
   const uint8_t* p = reinterpret_cast<const uint8_t*>(RSTRING_PTR(bytes));
   const mrb_int l = RSTRING_LEN(bytes);
-  mrb_int pos = event_field(M, bytes, index, i, 3);
+  mrb_int k = mrb_fixnum(kv);
+  mrb_int pos = event_field(M, bytes, index, mrb_fixnum(i), 3);
   const mrb_int pcount = static_cast<int32_t>(ber_read(M, p, l, pos));
   if (k < 0)
     k += pcount;
@@ -455,6 +423,122 @@ mrb_value event_param(mrb_state* M, mrb_value) {
   for (mrb_int n = 0; n < k; ++n)
     ber_read(M, p, l, pos);
   return int32_value(M, ber_read(M, p, l, pos));
+}
+
+namespace {
+
+mrb_value event_count(mrb_state* M, mrb_value) {
+  mrb_value bytes, index;
+  const mrb_value* a;
+  if (direct_args(M, "SS", &a)) {
+    bytes = a[0];
+    index = a[1];
+  } else {
+    mrb_get_args(M, "SS", &bytes, &index);
+  }
+  return lcf_direct_event_count(M, bytes, index);
+}
+
+mrb_value event_code(mrb_state* M, mrb_value) {
+  mrb_value bytes, index, i;
+  const mrb_value* a;
+  if (direct_args(M, "SSi", &a)) {
+    bytes = a[0];
+    index = a[1];
+    i = a[2];
+  } else {
+    mrb_int n;
+    mrb_get_args(M, "SSi", &bytes, &index, &n);
+    i = mrb_fixnum_value(n);
+  }
+  return lcf_direct_event_code(M, bytes, index, i);
+}
+
+mrb_value event_indent(mrb_state* M, mrb_value) {
+  mrb_value bytes, index, i;
+  const mrb_value* a;
+  if (direct_args(M, "SSi", &a)) {
+    bytes = a[0];
+    index = a[1];
+    i = a[2];
+  } else {
+    mrb_int n;
+    mrb_get_args(M, "SSi", &bytes, &index, &n);
+    i = mrb_fixnum_value(n);
+  }
+  return lcf_direct_event_indent(M, bytes, index, i);
+}
+
+// LCF.event_string(bytes, index, i): command i's string as UTF-8, nil when it
+// is empty (the caller hands out LCF.empty_str, as parse_event_commands does).
+
+mrb_value event_string(mrb_state* M, mrb_value) {
+  mrb_value bytes, index, i;
+  const mrb_value* a;
+  if (direct_args(M, "SSi", &a)) {
+    bytes = a[0];
+    index = a[1];
+    i = a[2];
+  } else {
+    mrb_int n;
+    mrb_get_args(M, "SSi", &bytes, &index, &n);
+    i = mrb_fixnum_value(n);
+  }
+  return lcf_direct_event_string(M, bytes, index, i);
+}
+
+// LCF.event_params(bytes, index, i): command i's parameters, a new Array.
+
+mrb_value event_params(mrb_state* M, mrb_value) {
+  mrb_value bytes, index, i;
+  const mrb_value* a;
+  if (direct_args(M, "SSi", &a)) {
+    bytes = a[0];
+    index = a[1];
+    i = a[2];
+  } else {
+    mrb_int n;
+    mrb_get_args(M, "SSi", &bytes, &index, &n);
+    i = mrb_fixnum_value(n);
+  }
+  return lcf_direct_event_params(M, bytes, index, i);
+}
+
+// LCF.event_param_count(bytes, index, i): the number of command i's parameters.
+
+mrb_value event_param_count(mrb_state* M, mrb_value) {
+  mrb_value bytes, index, i;
+  const mrb_value* a;
+  if (direct_args(M, "SSi", &a)) {
+    bytes = a[0];
+    index = a[1];
+    i = a[2];
+  } else {
+    mrb_int n;
+    mrb_get_args(M, "SSi", &bytes, &index, &n);
+    i = mrb_fixnum_value(n);
+  }
+  return lcf_direct_event_param_count(M, bytes, index, i);
+}
+
+// LCF.event_param(bytes, index, i, k): command i's parameter k as Array#[]
+// indexes event_params' Array, but 0 where that is nil (EventCommand#param).
+
+mrb_value event_param(mrb_state* M, mrb_value) {
+  mrb_value bytes, index, i, k;
+  const mrb_value* a;
+  if (direct_args(M, "SSii", &a)) {
+    bytes = a[0];
+    index = a[1];
+    i = a[2];
+    k = a[3];
+  } else {
+    mrb_int ni, nk;
+    mrb_get_args(M, "SSii", &bytes, &index, &ni, &nk);
+    i = mrb_fixnum_value(ni);
+    k = mrb_fixnum_value(nk);
+  }
+  return lcf_direct_event_param(M, bytes, index, i, k);
 }
 
 // LCF.ber_shift(ret, b): read_ber's step from its fifth byte on, where the

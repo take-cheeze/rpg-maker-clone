@@ -1,0 +1,1 @@
+- The event accessors the interpreter calls for every command run without a VM frame when bc2cpp can prove the call, cutting map frame cost on the Wio Terminal (map 372 busy CPU 63% to 50%).

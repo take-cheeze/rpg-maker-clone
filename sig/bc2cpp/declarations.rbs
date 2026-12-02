@@ -13,9 +13,9 @@ module LCF
   def self.ber_value: (String) -> Integer
   def self.chunk_at: (String, Numeric) -> Integer?
   def self.cp932_to_utf8: (String) -> String
-  def self.event_code: (untyped, untyped, untyped) -> Integer
+  def self.event_code: (String, String, Numeric) -> Integer
   def self.event_count: (String, String) -> Integer
-  def self.event_indent: (untyped, untyped, untyped) -> Integer
+  def self.event_indent: (String, String, Numeric) -> Integer
   def self.event_index: (String) -> String
   def self.event_param: (String, String, Numeric, Numeric) -> Integer
   def self.event_param_count: (String, String, Numeric) -> Integer
