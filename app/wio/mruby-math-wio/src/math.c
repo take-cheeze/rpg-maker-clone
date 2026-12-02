@@ -17,22 +17,22 @@
 #include <mruby.h>
 #include <mruby/presym.h>
 
-#ifdef MRB_NO_FLOAT
-#error Math conflicts with 'MRB_NO_FLOAT' configuration
-#endif
-
+#ifndef MRB_NO_FLOAT
 static mrb_value math_sin(mrb_state* mrb, mrb_value obj) {
   return mrb_float_value(mrb, sin(mrb_as_float(mrb, mrb_get_arg1(mrb))));
 }
+#endif
 
 void mrb_mruby_math_wio_gem_init(mrb_state* mrb) {
   struct RClass* math = mrb_define_module_id(mrb, MRB_SYM(Math));
 
   mrb_define_class_under_id(mrb, math, MRB_SYM(DomainError), E_STANDARD_ERROR);
+#ifndef MRB_NO_FLOAT
   mrb_define_const_id(mrb, math, MRB_SYM(PI), mrb_float_value(mrb, M_PI));
   mrb_define_const_id(mrb, math, MRB_SYM(E), mrb_float_value(mrb, M_E));
   mrb_define_module_function_id(mrb, math, MRB_SYM(sin), math_sin,
                                 MRB_ARGS_REQ(1));
+#endif
 }
 
 void mrb_mruby_math_wio_gem_final(mrb_state* mrb) {}
