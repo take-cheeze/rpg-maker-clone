@@ -2,7 +2,7 @@
 // board's microSD card over the same USB-CDC serial connection used for
 // flashing, for dev machines with no card reader to pull the card into.
 // It plays no role in running a game and is not meant to stay flashed:
-// run it, push files with scripts/wio/sd_upload.py, then reflash wio.
+// run it, push files with scripts/wio/sd_upload.rb, then reflash wio.
 //
 // Line protocol over Serial, one request at a time:
 //   PING\n                 -> "PONG SD_OK\n" or "PONG SD_FAIL\n"

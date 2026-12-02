@@ -19,13 +19,13 @@ class WioSerial
     @io.write(bytes)
   end
 
-  # One line without its newline, or nil after `timeout` seconds of silence.
+  # One line without its line ending (the board sends CRLF), or nil after `timeout` seconds of silence.
   def readline(timeout)
     line = +''.b
     deadline = now + timeout
     loop do
       byte = read_some(1, deadline - now) or return nil
-      return line if byte == "\n"
+      return line.chomp("\r") if byte == "\n"
 
       line << byte
     end

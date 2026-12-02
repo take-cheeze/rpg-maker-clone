@@ -9,7 +9,7 @@ environment first (`pio run -e maix_sd_upload -t upload --upload-port
 /dev/ttyUSB1`), run this, then reflash whichever real firmware
 (`maix_game` or `maix_amigo`) you actually want running.
 
-PING is byte-identical to scripts/wio/sd_upload.py's (see
+PING is byte-identical to scripts/wio/sd_upload.rb's (see
 app/wio/src/sd_upload_main.cxx), but PUT's data phase is this board's own
 protocol (see app/wio/src/maix_sd_upload_main.cxx's own header comment
 for why -- a K210 UARTHS quirk the Wio's UART doesn't have) -- so the two
