@@ -18,6 +18,7 @@
 
 #include <fcntl.h>
 #include <sys/stat.h>
+#include "wio_msg.h"
 
 namespace {
 
@@ -143,7 +144,7 @@ const char* wio_game_files_begin() {
   else
     std::snprintf(line, sizeof(line), "No game (%s, none in QSPI)",
                   wio_sd_state_text(sd));
-  std::fprintf(stderr, "[Wio] %s\n", line);
+  wio_msg_logf(kWioMsg001, line);
   return line;
 }
 
@@ -188,7 +189,7 @@ int _open(const char* path, int flags, ...) {
   // SAVE_FILE: a file is written whole ("wb"), never updated in place.
   if (write && (!card || (flags & O_ACCMODE) != O_WRONLY ||
                 (flags & (O_CREAT | O_TRUNC)) != (O_CREAT | O_TRUNC))) {
-    std::fprintf(stderr, "[Wio] %s: not writable (%s)\n", path,
+    wio_msg_logf(kWioMsg002, path,
                  card ? "only whole files are written"
                       : "saves need the game on the microSD card");
     errno = EROFS;

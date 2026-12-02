@@ -19,6 +19,7 @@
 
 #include <Arduino.h>
 
+#include "wio_msg.h"
 #include "wio_qspi.h"
 
 // The board's 4 MB chip; Renode's window is larger, its model the same chip.
@@ -74,8 +75,7 @@ bool file_open(void*, const char* path, uint32_t* size) {
   g_file = wio_sd_open(path);
   if (g_file < 0) {
     if (g_file != -ENOENT)
-      std::fprintf(stderr, "[Wio] file cache: %s: the card read failed\n",
-                   path);
+      wio_msg_logf(kWioMsg024, path);
     return false;
   }
   *size = wio_sd_size(g_file);
@@ -120,7 +120,7 @@ bool cached_file(const char* rel) {
 }
 
 void log_line(const char* line) {
-  std::fprintf(stderr, "[Wio] %s\n", line);
+  wio_msg_logf(kWioMsg001, line);
 }
 
 uint32_t cycles() {
@@ -144,10 +144,7 @@ bool wio_image_cache_begin(const char* root, mrb_state* M) {
   const uintptr_t from = game_rom_base() + wio_game_rom_size();
   g_region = (from + kWicSector - 1) & ~uintptr_t(kWicSector - 1);
   if (g_region + kMinRegion > WIO_QSPI_FLASH_END) {
-    std::fprintf(stderr,
-                 "[Wio] image cache: no room in the QSPI flash after 0x%08x: "
-                 "images decode from their files\n",
-                 static_cast<unsigned>(from));
+    wio_msg_logf(kWioMsg025, static_cast<unsigned>(from));
     wio_sd_close(g_pack);
     return false;
   }
@@ -156,7 +153,7 @@ bool wio_image_cache_begin(const char* root, mrb_state* M) {
   WicCache* c = new (std::nothrow) WicCache{};
   WicItem* items = new (std::nothrow) WicItem[WIO_IMAGE_CACHE_ITEMS];
   if (!c || !items) {
-    std::fprintf(stderr, "[Wio] image cache: out of memory for its table\n");
+    wio_msg_logf(kWioMsg026);
     delete c;
     delete[] items;
     wio_sd_close(g_pack);
@@ -189,8 +186,7 @@ bool wio_image_cache_begin(const char* root, mrb_state* M) {
     wio_sd_close(g_pack);
     return false;
   }
-  std::fprintf(stderr, "[Wio] image cache: %u KB of QSPI flash at 0x%08x\n",
-               static_cast<unsigned>(flash.size / 1024),
+  wio_msg_logf(kWioMsg027, static_cast<unsigned>(flash.size / 1024),
                static_cast<unsigned>(g_region));
   g_mrb = M;
   wic_set_files(c, {file_open, file_read, file_close, file_in_use, nullptr});
