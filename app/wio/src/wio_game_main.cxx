@@ -108,8 +108,11 @@ int32_t draw_wrapped(int32_t y, uint16_t colour, const char* text) {
   pinMode(LED_BUILTIN, OUTPUT);
   bool armed = wio_input_scan() == 0;
   for (uint32_t tick = 0;; ++tick) {
+    // Internal, not in the message table: stop() is reached from operator new
+    // (wio_game_out_of_memory), which can run before the QSPI window opens
+    // (qspi_xip_check).
     if (tick % 40 == 0)
-      wio_msg_logf(kWioMsg028, title, detail, heap);
+      wio_logf("[Wio] STOPPED: %s: %s\n%s\n", title, detail, heap);
     digitalWrite(LED_BUILTIN, (tick / 5) % 2 ? HIGH : LOW);
     const bool held = wio_input_scan() != 0;
     if (armed && held) {
