@@ -23,6 +23,7 @@
 #include "wio_audio.hxx"
 #include "wio_game.h"
 #include "wio_game_rom.h"
+#include "wio_msg.h"
 #include "wio_profile.h"
 #include "wio_qspi_xip.h"
 #include "wio_sbrk.h"
@@ -56,7 +57,7 @@ void status(uint16_t colour, const char* text, bool log = true) {
   wio_display_text(kMidX, g_status_y, colour, kPanelW, text);
   g_status_y += kLineH;
   if (log)
-    wio_logf("[Wio] %s\n", text);
+    wio_msg_logf(kWioMsg001, text);
 }
 
 unsigned heap_in_use() {
@@ -108,7 +109,7 @@ int32_t draw_wrapped(int32_t y, uint16_t colour, const char* text) {
   bool armed = wio_input_scan() == 0;
   for (uint32_t tick = 0;; ++tick) {
     if (tick % 40 == 0)
-      wio_logf("[Wio] STOPPED: %s: %s\n%s\n", title, detail, heap);
+      wio_msg_logf(kWioMsg028, title, detail, heap);
     digitalWrite(LED_BUILTIN, (tick / 5) % 2 ? HIGH : LOW);
     const bool held = wio_input_scan() != 0;
     if (armed && held) {
@@ -194,7 +195,7 @@ void setup(void) {
     status(kGrey, "(the first boot copies it to flash: a few minutes)");
   if (!wio_game_new(g_mrb, opt, from_sd))
     stop_on_exc("RPG2k.new failed");
-  wio_logf("[Wio] game started, %u bytes of heap in use\n", heap_in_use());
+  wio_msg_logf(kWioMsg029, heap_in_use());
   g_fps_start = millis();
 }
 
@@ -313,8 +314,7 @@ void loop(void) {
   }
   char scene[64];
   if (wio_game_scene(g_mrb, scene, sizeof(scene)))
-    wio_logf("[Wio] frame %ld: %s, %u bytes of heap in use\n", g_frames, scene,
-             heap_in_use());
+    wio_msg_logf(kWioMsg030, g_frames, scene, heap_in_use());
   // FRAME_RATE: a line every 600 frames, ten seconds at full speed.
   if (g_shot_frame && g_frames == g_shot_frame)
     write_shot(g_frames);
@@ -326,10 +326,9 @@ void loop(void) {
     const uint32_t now = millis();
     const uint32_t ms = now - g_fps_start;
     g_fps_start = now;
-    wio_logf("[Wio] 600 frames in %lu ms (%lu.%lu fps)\n",
-             static_cast<unsigned long>(ms),
-             static_cast<unsigned long>(600000 / (ms ? ms : 1)),
-             static_cast<unsigned long>(6000000 / (ms ? ms : 1) % 10));
+    wio_msg_logf(kWioMsg031, static_cast<unsigned long>(ms),
+                 static_cast<unsigned long>(600000 / (ms ? ms : 1)),
+                 static_cast<unsigned long>(6000000 / (ms ? ms : 1) % 10));
   }
   wio_profile_drain();
 }

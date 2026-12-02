@@ -24,7 +24,7 @@ LIBMRUBY = ["*.ltrans.o", "*libmruby.a:*"]
 # Objects that go to QSPI whole: the microSD card's FAT driver (app/wio/wio_sd.py builds it there), which runs only
 # while a game file is opened or read, and the QSPI cache (app/wio/src/wio_image_cache*.cxx), which runs when a
 # bitmap or file is fetched; its flash writes are QSPI_WRITE's, which stay internal.
-COLD_OBJECTS = ["*/wio_sd/*.o", "*/src/wio_image_cache*.o"]
+COLD_OBJECTS = ["*/wio_sd/*.o", "*/src/wio_image_cache*.o", "*/src/wio_msg*.o"]
 HERE = os.path.join(env.subst("$PROJECT_DIR"), "app", "wio")  # noqa: F821
 
 

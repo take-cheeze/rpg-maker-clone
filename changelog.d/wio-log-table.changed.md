@@ -1,0 +1,1 @@
+- **Wio**: the release firmware keeps the text of its `[Wio]` log lines in QSPI flash, freeing about 1.3 KB of internal flash.

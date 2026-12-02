@@ -27,6 +27,7 @@ WioSdState wio_sd_state() {
 #include <cstring>
 
 #include "fatfs/ff.h"
+#include "wio_msg.h"
 
 // Seeed_sdcard_hal.cpp: registers the card as a FatFs drive, the drive number
 // or 0xFF. Declared here so the Arduino File classes' header stays out.
@@ -158,7 +159,7 @@ void recover(const char* rel) {
     return;
   const bool use_tmp = exists(tmp);
   const FRESULT r = f_rename(use_tmp ? tmp : bak, target);
-  std::fprintf(stderr, "[Wio] SD: %s was cut short; %s %s: %s\n", rel,
+  wio_msg_logf(kWioMsg003, rel,
                use_tmp ? "finishing it from" : "restoring the old one from",
                use_tmp ? ".tmp" : ".bak", fr_name(r));
 }
@@ -177,11 +178,11 @@ FRESULT commit(const char* rel) {
   r = f_rename(tmp, target);
   if (r != FR_OK) {
     if (had_old && f_rename(bak, target) != FR_OK)
-      std::fprintf(stderr, "[Wio] SD: %s is left as %s.bak\n", rel, rel);
+      wio_msg_logf(kWioMsg004, rel, rel);
     return r;
   }
   if (had_old && (r = f_unlink(bak)) != FR_OK)
-    std::fprintf(stderr, "[Wio] SD: %s.bak stays: %s\n", rel, fr_name(r));
+    wio_msg_logf(kWioMsg005, rel, fr_name(r));
   return FR_OK;
 }
 
@@ -190,8 +191,7 @@ int free_handle(const char* rel) {
   while (h < kMaxFiles && g_used[h])
     ++h;
   if (h == kMaxFiles)
-    std::fprintf(stderr, "[Wio] SD: %d files open, cannot open %s\n", kMaxFiles,
-                 rel);
+    wio_msg_logf(kWioMsg006, kMaxFiles, rel);
   return h;
 }
 
@@ -202,20 +202,18 @@ FIL* file_of(int h) {
 WioSdState mount() {
   g_drive = sdcard_init(SDCARD_SS_PIN, &SDCARD_SPI, WIO_SD_HZ);
   if (g_drive == 0xFF) {
-    std::fprintf(stderr, "[Wio] SD: the card driver did not start\n");
+    wio_msg_logf(kWioMsg007);
     return WIO_SD_NO_CARD;
   }
   SDCARD_SPI.begin();
   const WCHAR drive[] = {static_cast<WCHAR>('0' + g_drive), ':', 0};
   FRESULT r = f_mount(&g_fs, drive, 1);
   if (r == FR_NO_FILESYSTEM) {
-    std::fprintf(stderr,
-                 "[Wio] SD: no FAT volume on the card (FR_NO_FILESYSTEM; "
-                 "exFAT is not read)\n");
+    wio_msg_logf(kWioMsg008);
     return WIO_SD_NO_FILESYSTEM;
   }
   if (r != FR_OK) {
-    std::fprintf(stderr, "[Wio] SD: no card (mount: %s)\n", fr_name(r));
+    wio_msg_logf(kWioMsg009, fr_name(r));
     return WIO_SD_NO_CARD;
   }
   WCHAR path[32];
@@ -223,13 +221,11 @@ WioSdState mount() {
   FIL probe;
   r = f_open(&probe, path, FA_READ);
   if (r != FR_OK) {
-    std::fprintf(stderr, "[Wio] SD: no %s/RPG_RT.ldb on the card (%s)\n",
-                 WIO_SD_GAME_DIR, fr_name(r));
+    wio_msg_logf(kWioMsg010, WIO_SD_GAME_DIR, fr_name(r));
     return WIO_SD_NO_GAME;
   }
   f_close(&probe);
-  std::fprintf(stderr, "[Wio] SD: game files from the card's %s\n",
-               WIO_SD_GAME_DIR);
+  wio_msg_logf(kWioMsg011, WIO_SD_GAME_DIR);
   return WIO_SD_GAME;
 }
 
@@ -264,7 +260,7 @@ int wio_sd_open(const char* rel) {
   if (r != FR_OK) {
     if (not_found(r))
       return -ENOENT;
-    std::fprintf(stderr, "[Wio] SD: open %s: %s\n", rel, fr_name(r));
+    wio_msg_logf(kWioMsg012, rel, fr_name(r));
     return -EIO;
   }
   g_files[h].cltbl = g_clmt[h];
@@ -274,7 +270,7 @@ int wio_sd_open(const char* rel) {
     g_files[h].cltbl = nullptr;
     // Too many fragments for the map is only slower; anything else is not.
     if (r != FR_NOT_ENOUGH_CORE) {
-      std::fprintf(stderr, "[Wio] SD: link map of %s: %s\n", rel, fr_name(r));
+      wio_msg_logf(kWioMsg013, rel, fr_name(r));
       f_close(&g_files[h]);
       return -EIO;
     }
@@ -287,16 +283,14 @@ int wio_sd_create(const char* rel) {
   if (wio_sd_state() != WIO_SD_GAME)
     return -EROFS;
   if (g_writer >= 0) {
-    std::fprintf(stderr, "[Wio] SD: %s is still being written, not %s\n",
-                 g_writer_rel, rel);
+    wio_msg_logf(kWioMsg014, g_writer_rel, rel);
     return -EBUSY;
   }
   WCHAR target[64], tmp[64], bak[64];
   if (std::strlen(rel) >= sizeof(g_writer_rel) ||
       !save_path(rel, "", target, 64) || !save_path(rel, ".tmp", tmp, 64) ||
       !save_path(rel, ".bak", bak, 64)) {
-    std::fprintf(stderr, "[Wio] SD: cannot write %s: the name is too long\n",
-                 rel);
+    wio_msg_logf(kWioMsg015, rel);
     return -ENAMETOOLONG;
   }
   // With <rel> whole, an old .bak is a finished save's: drop it, so a .bak
@@ -308,7 +302,7 @@ int wio_sd_create(const char* rel) {
     return -EMFILE;
   const FRESULT r = f_open(&g_files[h], tmp, FA_WRITE | FA_CREATE_ALWAYS);
   if (r != FR_OK) {
-    std::fprintf(stderr, "[Wio] SD: create %s.tmp: %s\n", rel, fr_name(r));
+    wio_msg_logf(kWioMsg016, rel, fr_name(r));
     return r == FR_WRITE_PROTECTED ? -EROFS : -EIO;
   }
   g_used[h] = true;
@@ -325,8 +319,8 @@ int wio_sd_write(int h, const void* buf, unsigned len) {
   UINT n = 0;
   const FRESULT r = f_write(f, buf, len, &n);
   if (r != FR_OK || n != len) {
-    std::fprintf(stderr, "[Wio] SD: write %s.tmp: %s%s\n", g_writer_rel,
-                 fr_name(r), r == FR_OK ? " (the card is full)" : "");
+    wio_msg_logf(kWioMsg017, g_writer_rel, fr_name(r),
+                 r == FR_OK ? " (the card is full)" : "");
     g_writer_failed = true;
     return -EIO;
   }
@@ -345,11 +339,11 @@ int wio_sd_close(int h) {
   if (r == FR_OK && !g_writer_failed)
     r = commit(g_writer_rel);
   if (r != FR_OK || g_writer_failed) {
-    std::fprintf(stderr, "[Wio] SD: %s was not saved (%s); the old one stays\n",
-                 g_writer_rel, g_writer_failed ? "a write failed" : fr_name(r));
+    wio_msg_logf(kWioMsg018, g_writer_rel,
+                 g_writer_failed ? "a write failed" : fr_name(r));
     return -EIO;
   }
-  std::fprintf(stderr, "[Wio] SD: saved %s\n", g_writer_rel);
+  wio_msg_logf(kWioMsg019, g_writer_rel);
   return 0;
 }
 
@@ -360,7 +354,7 @@ int wio_sd_read(int h, void* buf, unsigned len) {
   UINT n = 0;
   const FRESULT r = f_read(f, buf, len, &n);
   if (r != FR_OK) {
-    std::fprintf(stderr, "[Wio] SD: read: %s\n", fr_name(r));
+    wio_msg_logf(kWioMsg020, fr_name(r));
     return -EIO;
   }
   return static_cast<int>(n);
@@ -372,7 +366,7 @@ int32_t wio_sd_seek(int h, uint32_t pos) {
     return -EBADF;
   const FRESULT r = f_lseek(f, pos);
   if (r != FR_OK) {
-    std::fprintf(stderr, "[Wio] SD: seek: %s\n", fr_name(r));
+    wio_msg_logf(kWioMsg021, fr_name(r));
     return -EIO;
   }
   return static_cast<int32_t>(f_tell(f));
