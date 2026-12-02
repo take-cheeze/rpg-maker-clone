@@ -2018,7 +2018,7 @@ jobs:
         # binutils-arm-none-eabi gives the boot script its nm, with no PlatformIO here.
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q mtools dosfstools imagemagick binutils-arm-none-eabi
+          sudo apt-get install -y -q mtools dosfstools imagemagick binutils-arm-none-eabi unar
 
       - name: Cache the Renode build
         id: renode-cache
@@ -2143,6 +2143,27 @@ jobs:
           refuse /tmp/wio-sd-3.log 'image cache: (copied|[0-9]+ hits)'
           flat /tmp/wio-sd-3.log
           echo "::endgroup::"
+
+      - name: Download Nepheshel
+        run: ./scripts/download/nepheshel.bash
+
+      - name: Play the device scenarios on Nepheshel under Renode
+        # scripts/wio/renode_scenarios.rb plays the scenarios the board runs (maps 371, 372 and 526, and battle troop 1)
+        # on the real board's layout, from the Nepheshel card, and each must reach its log marker.
+        env:
+          RENODE_BIN: /tmp/wio-renode-build/renode-src/renode
+          ARM_NM: arm-none-eabi-nm
+        run: |
+          ruby scripts/wio/renode_scenarios.rb firmware/wio_renode_game/firmware.elf data/Nepheshel206beta \
+            --seconds 900 --log /tmp/wio-scenarios
+
+      - name: Keep the scenario logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: wio-renode-scenario-logs
+          path: /tmp/wio-scenarios
+          if-no-files-found: ignore
 
   # M5Stack Core (ESP32) P1 HAL firmware. It is a standalone PlatformIO project
   # under app/m5stack, not an environment in the root platformio.ini: Arduino
