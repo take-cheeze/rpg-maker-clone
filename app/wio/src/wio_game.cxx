@@ -23,6 +23,7 @@
 #include "rgss_rom_bitmaps.h"
 #include "wio.hxx"
 #include "wio_game_rom.h"
+#include "wio_msg.h"
 #include "wio_sbrk.h"
 
 extern "C" void rpg_maker_init_shared_gems(mrb_state* mrb);
@@ -88,8 +89,8 @@ void* operator new(size_t n) {
   if (!p && rgss_oom_gc()) {
     p = malloc(n);
     ++g_new_gcs;
-    wio_logf("[Wio] operator new %u bytes: full GC #%lu, %s\n",
-             static_cast<unsigned>(n), g_new_gcs, p ? "fits" : "still no room");
+    wio_msg_logf(kWioMsg022, static_cast<unsigned>(n), g_new_gcs,
+                 p ? "fits" : "still no room");
   }
   if (!p)
     wio_game_out_of_memory(n);
@@ -230,7 +231,7 @@ bool wio_game_scene(mrb_state* M, char* buf, size_t cap) {
   if (M->exc) {
     char why[96];
     wio_game_describe_exc(M, why, sizeof(why));
-    wio_logf("[Wio] current_scene_name raised %s\n", why);
+    wio_msg_logf(kWioMsg023, why);
   } else {
     name = mrb_obj_as_string(M, name);
     const char* s = RSTRING_PTR(name);
