@@ -269,10 +269,10 @@ obvious and cost real iteration time to find:
 ## Playing a game: `wio_renode_game`
 
 `scripts/wio/renode_game.bash ELF GAME_DIR` packs the game into an image that
-`game_rom.repl` maps in the QSPI flash window (16 MB from 0x04000000, the
-image after the firmware's own code image there, and 16 more after it), boots
-the `wio_renode_game` firmware on the 192 KB board (`--board big` with the
-`wio_renode_game_big` ELF: 16 MB) and plays the frames `--config` asks for
+`game_rom.repl` maps in the QSPI flash window (the real chip's 4 MB from
+0x04000000, the image after the firmware's own code there), boots the
+`wio_renode_game` firmware on the real board's 512 KB flash and 192 KB RAM
+(`--board big` with the `wio_renode_game_big` ELF: 16 MB of RAM) and plays the frames `--config` asks for
 (`app/wio/src/wio_renode_game_main.cxx` lists the keys). It prints the game's
 stderr and one `P <phase>` line per phase (heap extent, bytes in use, stack
 depth, and a live-object census), and exits non-zero unless the run finished
@@ -283,7 +283,7 @@ The image carries palette graphics already decoded (`game_rom.rb --bitmaps`,
 `--no-bitmaps`), which the firmware reads in place from the window instead of
 the heap, as a card game's pack is. They take about seven times their PNG's
 room: by default System and Title, then ChipSet, FaceSet, CharSet and the
-other folders, as many as the 32 MB holds; the rest load from their files.
+other folders, as many as the window holds; the rest load from their files.
 The 192 KB heap cannot decode a chipset itself, so a game whose map images do
 not fit decoded stops there.
 
