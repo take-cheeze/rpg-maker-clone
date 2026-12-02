@@ -89,8 +89,9 @@ void* operator new(size_t n) {
   if (!p && rgss_oom_gc()) {
     p = malloc(n);
     ++g_new_gcs;
-    // Not in the message table: operator new can run from a static constructor, before the QSPI window opens
-    // (qspi_xip_check), so this line's text stays in internal flash.
+    // Not in the message table: operator new can run from a static constructor,
+    // before the QSPI window opens (qspi_xip_check), so this line's text stays
+    // in internal flash.
     wio_logf("[Wio] operator new %u bytes: full GC #%lu, %s\n",
              static_cast<unsigned>(n), g_new_gcs, p ? "fits" : "still no room");
   }
