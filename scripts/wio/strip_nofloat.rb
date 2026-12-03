@@ -19,7 +19,7 @@ src = ARGV.fetch(0)
 out = ARGV.fetch(1)
 FileUtils.mkdir_p(File.dirname(out))
 
-unless File.read(src, encoding: 'UTF-8').include?('# FLOAT-BEGIN ')
+unless File.read(src, encoding: 'UTF-8').match?(/# FLOAT-(?:CODEC-)?BEGIN\b/)
   FileUtils.cp(src, out)
   exit 0
 end
