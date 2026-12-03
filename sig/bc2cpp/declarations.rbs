@@ -120,7 +120,6 @@ class LCF::Array2D
   def peek: (untyped) -> untyped
   def peek_step: (untyped) -> untyped
   def presize: (untyped, untyped) -> untyped
-  def read_row_slice: (untyped) -> untyped
   def read_rows: (untyped) -> untyped
   def row_bytes: (untyped) -> untyped
   def row_record: (untyped) -> untyped
@@ -219,7 +218,6 @@ end
 class LCF::SaveData < LCF::File
   def initialize: (?untyped) -> untyped
   def typed: () -> untyped
-  def self.title: (untyped) -> untyped
 end
 # bc2cpp-native: base_lcf
 class LCF::SaveTypeError < StandardError
@@ -3070,7 +3068,6 @@ class RPG2k::Scene::ItemMenu < RPG2k::Scene::Base
   def build_possessed_window: () -> untyped
   def build_target_window: () -> untyped
   def build_teleport_window: () -> untyped
-  def draw_target_face: (untyped, untyped, untyped) -> untyped
   def enter_teleport_target: () -> untyped
   def invalidate_items: () -> untyped
   def item_row_count: () -> untyped
@@ -3649,7 +3646,6 @@ class RPG2k::Scene::SkillMenu < RPG2k::Scene::Base
   def build_target_window: () -> untyped
   def build_teleport_window: () -> untyped
   def draw_skill_rows: () -> untyped
-  def draw_target_face: (untyped, untyped, untyped) -> untyped
   def enter_teleport_target: () -> untyped
   def leave_target: () -> untyped
   def leave_teleport_target: () -> untyped
@@ -3670,7 +3666,6 @@ class RPG2k::Scene::SkillMenu < RPG2k::Scene::Base
 end
 # bc2cpp-native: base_rpg
 class RPG2k::Scene::StatusMenu < RPG2k::Scene::Base
-  def draw_actor_face: (untyped, untyped) -> untyped
   def draw_battle_row: (untyped, untyped) -> untyped
   def warn_missing_item: (untyped) -> untyped
 end
