@@ -120,7 +120,7 @@ class LCF::Array2D
   def peek: (untyped) -> untyped
   def peek_step: (untyped) -> untyped
   def presize: (untyped, untyped) -> untyped
-  def read_row_slice: (StringIO s) -> String
+  def read_row_slice: (untyped) -> untyped
   def read_rows: (untyped) -> untyped
   def row_bytes: (untyped) -> untyped
   def row_record: (untyped) -> untyped
@@ -14131,6 +14131,21 @@ end
 class LCF::SaveData
   # Scene::SaveLoad#read_slot_title passes File.open(path, "rb").
   def self.title: (File io) -> untyped
+end
+class LCF::Array2D
+  def read_row_slice: (StringIO s) -> String
+end
+module RGSS::Audio
+  def self.decrypt_mv_asset: (String data, Array key) -> untyped
+end
+class RPG2k::Scene::ItemMenu
+  def draw_target_face: (RGSS::Bitmap c, untyped actor, untyped y) -> untyped
+end
+class RPG2k::Scene::SkillMenu
+  def draw_target_face: (RGSS::Bitmap c, untyped actor, untyped y) -> untyped
+end
+class RPG2k::Scene::StatusMenu
+  def draw_actor_face: (RGSS::Bitmap c, untyped actor) -> untyped
 end
 class Game::EventPositions
   # Packed 3-byte-per-id position buffer.
