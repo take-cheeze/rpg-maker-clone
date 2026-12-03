@@ -1629,6 +1629,18 @@ class RPG2k
         old.dispose if old && !old.equal?(@chipset_bmp)
       end
 
+      # Copy `map`'s chipset graphic into the image cache ahead of its first draw.
+      # The bitmap is disposed at once: the cache keeps the copy, and the next
+      # load of the same chipset is a cache hit. A failure is reported and the
+      # graphic is then loaded when drawn, as before.
+      def prefetch_chipset(map)
+        name = Game::ChipSet.new(@db, map.chipset_id).graphic
+        return if name.nil? || name.empty?
+        Bitmap.new("ChipSet/#{name}", true).dispose
+      rescue StandardError => e
+        $stderr.puts "[RPG2k] chipset prefetch failed, loaded when drawn: #{e.message}"
+      end
+
       # Load the chipset tile graphic (ChipSet/<name>). Chipsets are indexed
       # PNGs whose palette index 0 is the transparent colour, so load with the
       # colour-key flag (like the windowskin). Returns nil — falling back to the
@@ -9959,6 +9971,10 @@ class RPG2k
         end
         @state.map = @map
         @state.map_id = map_id
+        # The destination's chipset is copied into the image cache here, while
+        # the transfer's fade still holds the screen black, rather than on the
+        # first frame that draws the map (a 1-2 s stall, see prefetch_chipset).
+        RGSS::Profiler.section(:"map.transition.prefetch") { prefetch_chipset(@map) }
         apply_map_access
         RGSS::Profiler.section(:"map.transition.bgm") { play_map_bgm }
         @state.x = x

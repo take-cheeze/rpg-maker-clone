@@ -1,0 +1,1 @@
+- The database accessors that the event interpreter calls for every command read their arguments directly when they have the expected types, which cuts map frame cost on the Wio Terminal.

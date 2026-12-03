@@ -364,7 +364,11 @@ uint32_t voice_pos(const Voice* v) {
 // Advance one voice; call every update() (pumped per frame).
 uint32_t g_ringing = 0;  // frequency currently on the buzzer, else 0
 
+bool g_muted = false;
+
 void buzz(uint32_t freq) {
+  if (g_muted)
+    freq = 0;
   // re-triggering the same frequency every frame would click: only touch
   // the timer on change (rests included)
   if (freq == g_ringing)
@@ -537,6 +541,16 @@ const RgssAudioBackend kBuzzerBackend = {
 };
 
 }  // namespace
+
+#ifdef WIO_TERMINAL
+// wio_audio.hxx: the tone stops at once when muted, and stays off until
+// unmuted.
+extern "C" void wio_audio_mute(int on) {
+  g_muted = on != 0;
+  if (g_muted)
+    buzz(0);
+}
+#endif  // WIO_TERMINAL
 
 extern "C" void wio_audio_install(void) {
   rgss_audio_install_backend(&kBuzzerBackend);

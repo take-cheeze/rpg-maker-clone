@@ -175,6 +175,8 @@ def soak(dir)
       captured.lines.each do |line|
         text = line.strip
         next if text.empty?
+        # A battle start's marker (Renode's event-battle test reads it), not a gap.
+        next if text.start_with?('[RPG2k-ENCOUNTER] ')
         # A variable-driven Enemy Encounter (param0 1: #do_enemy_encounter reads
         # `variables[cmd.param(1)]` for the troop id) is executed here against a
         # freshly-built Game::State that never ran whatever earlier Control

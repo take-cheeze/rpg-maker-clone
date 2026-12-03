@@ -8,7 +8,7 @@
 #
 # Usage:
 #   scripts/wio/renode_game.bash ELF GAME_DIR [options]
-#     --board real|big|FILE.repl  real: the board's 192 KB of RAM (default);
+#     --board real|big|FILE.repl  real: the board's 512 KB of flash and 192 KB of RAM (default);
 #                        big: 16 MB (the wio_renode_game_big ELF); or a
 #                        board description of your own
 #     --config 'k=v;..'  the run (see app/wio/src/wio_renode_game_main.cxx)
@@ -75,7 +75,7 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 renode="${RENODE_BIN:-renode}"
 nm="${ARM_NM:-$HOME/.platformio/packages/toolchain-gccarmnoneeabi/bin/arm-none-eabi-nm}"
 case $board in
-  real) repl=$repo_root/app/wio/renode/wio_terminal_oversized_flash.repl ;;
+  real) repl=$repo_root/app/wio/renode/wio_terminal.repl ;;
   big) repl=$repo_root/app/wio/renode/wio_terminal_oversized_flash_and_16m_ram.repl ;;
   *.repl) repl=$(cd "$(dirname "$board")" && pwd)/$(basename "$board") ;;
   *) usage ;;

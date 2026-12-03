@@ -755,7 +755,7 @@ end
 mrbc_rb_dir = File.expand_path('3rd/nfcxx/bc2cpp/tools/mrbc_rb', __dir__)
 mrbc_rb_unmet = lambda do
   # The bc2cpp closed-world builds keep the C mrbc: their checks read build/host/mrbc/bin/mrbc as the oracle.
-  return 'the bc2cpp closed-world build keeps the C mrbc' if closed || !ENV.fetch('RPGMAKER_BC2CPP', '').empty?
+  return 'the bc2cpp closed-world build keeps the C mrbc' if closed || (!ENV.fetch('RPGMAKER_BC2CPP', '').empty? && !wio)
   # scripts/mruby-ninja-rake.rb plans mruby's rake without running it; the emitter would run at planning time.
   return 'rake is run by scripts/mruby-ninja-rake.rb' if defined?(RakeShim)
   return '3rd/nfcxx is not checked out' unless File.exist?(File.join(mrbc_rb_dir, 'mruby_build.rb'))

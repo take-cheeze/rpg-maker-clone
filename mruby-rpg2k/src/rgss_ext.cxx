@@ -26,7 +26,15 @@ mrb_value saturated(mrb_state* M, int64_t v) {
 // are saturated first.
 mrb_value var_op(mrb_state* M, mrb_value) {
   mrb_int op, cur, val;
-  mrb_get_args(M, "iii", &op, &cur, &val);
+  if (mrb_get_argc(M) == 3 && mrb_fixnum_p(mrb_get_argv(M)[0]) &&
+      mrb_fixnum_p(mrb_get_argv(M)[1]) && mrb_fixnum_p(mrb_get_argv(M)[2])) {
+    const mrb_value* a = mrb_get_argv(M);
+    op = mrb_fixnum(a[0]);
+    cur = mrb_fixnum(a[1]);
+    val = mrb_fixnum(a[2]);
+  } else {
+    mrb_get_args(M, "iii", &op, &cur, &val);
+  }
   const int64_t a = cur < INT32_MIN   ? INT32_MIN
                     : cur > INT32_MAX ? INT32_MAX
                                       : cur;

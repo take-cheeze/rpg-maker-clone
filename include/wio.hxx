@@ -87,6 +87,10 @@ void wio_display_text(int32_t x,
 
 // Configure the button / 5-way switch GPIOs (INPUT_PULLUP, active low). Call
 // once from setup() before scanning.
+// SCREENSHOT: the panel's pixels, w x h from (x, y), read back into out
+// (w * h RGB565 values, in the order the frames were pushed).
+void wio_lcd_read(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t* out);
+
 void wio_input_init(void);
 
 // Read the current button state as a bitmask of (1ull << WioKey). A set bit

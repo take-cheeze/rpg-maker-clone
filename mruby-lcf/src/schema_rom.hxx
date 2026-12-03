@@ -158,9 +158,24 @@ inline mrb_value get(mrb_state* M, mrb_value h, mrb_value key) {
 // `name`, the last one when two share it (as a Hash built in key order
 // keeps), or nil. A field's :name is its first key, so this reads about one
 // pair a field and needs no lookup table on the heap.
+// FIELD_MEMO: the ROM never changes, so a (node, name) answer is fixed. A
+// record access by name (rec[:hp]) asks the same few again and again, and
+// each uncached answer scans every field of its schema: a direct-mapped
+// cache of 64 answers, -1 for "no such field".
+struct FieldMemo {
+  uint16_t node, want;
+  int32_t value;
+  bool used;
+};
+inline FieldMemo g_field_memo[64];
+
 inline mrb_value field_id(mrb_state* M, mrb_value t, mrb_sym name) {
   const unsigned n = node_of(M, t);
   const uint16_t want = LCF_ROM_SYM_WORD(name);
+  FieldMemo& memo = g_field_memo[(n * 31u + want) & 63u];
+  if (memo.used && memo.node == n && memo.want == want) {
+    return memo.value < 0 ? mrb_nil_value() : mrb_fixnum_value(memo.value);
+  }
   const uint16_t name_key = LCF_ROM_SYM_WORD(LCF_ROM_NAME_SYM(M));
   mrb_value found = mrb_nil_value();
   if (want == 0 || name_key == 0) {
@@ -183,6 +198,9 @@ inline mrb_value field_id(mrb_state* M, mrb_value t, mrb_sym name) {
       }
     }
   }
+  memo = FieldMemo{
+      static_cast<uint16_t>(n), want,
+      mrb_nil_p(found) ? -1 : static_cast<int32_t>(mrb_fixnum(found)), true};
   return found;
 }
 
