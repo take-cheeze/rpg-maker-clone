@@ -1507,6 +1507,7 @@ jobs:
           (github.event_name == 'pull_request' && needs.changes.outputs.wio == 'true') }}
     runs-on: ubuntu-24.04
     env:
+      RUBY_YJIT_ENABLE: "1"
       SCCACHE_GHA_ENABLED: "true"
       ACTIONS_CACHE_SERVICE_V2: "on"
       # sccache writes one cache blob per compilation unit, so only a push to master may write.
@@ -1514,8 +1515,6 @@ jobs:
         ${{ (github.event_name == 'push' && github.ref == 'refs/heads/master')
             && 'READ_WRITE' || 'READ_ONLY' }}
     timeout-minutes: 60
-    env:
-      RUBY_YJIT_ENABLE: "1"
     steps:
       - run: git config --global submodule.fetchJobs 4
       - uses: actions/checkout@v7
