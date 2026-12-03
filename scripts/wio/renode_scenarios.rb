@@ -22,6 +22,9 @@ SCENARIOS = [
     expects: ['\\[RPG2k-MAP\\] map=372'] },
   { name: 'map526', config: 'preview_map=526;frames=1800;new_game=1',
     expects: ['\\[RPG2k-MAP\\] map=526'] },
+  # An event starts the battle on map entry (touch-triggered Enemy Encounter), no input: the map's own battle path.
+  { name: 'event_battle3', config: 'preview_map=3;frames=300;new_game=1',
+    expects: ['\\[RPG2k-ENCOUNTER\\] troop=1'] },
   { name: 'battle1', config: 'preview_map=371;battle_troop=1;battle_play=0;frames=1200;new_game=1',
     expects: ['\\[RPG2k-MAP\\] map=371', '\\[RPG2k-BATTLE\\] troop=1'] }
 ].freeze
