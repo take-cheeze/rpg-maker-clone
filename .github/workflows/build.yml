@@ -1506,6 +1506,13 @@ jobs:
       ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
           (github.event_name == 'pull_request' && needs.changes.outputs.wio == 'true') }}
     runs-on: ubuntu-24.04
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+      ACTIONS_CACHE_SERVICE_V2: "on"
+      # sccache writes one cache blob per compilation unit, so only a push to master may write.
+      SCCACHE_GHA_RW_MODE: >-
+        ${{ (github.event_name == 'push' && github.ref == 'refs/heads/master')
+            && 'READ_WRITE' || 'READ_ONLY' }}
     timeout-minutes: 60
     env:
       RUBY_YJIT_ENABLE: "1"
@@ -1610,10 +1617,6 @@ jobs:
       # Only a push to master writes the cache, as in `build`.
       - uses: mozilla-actions/sccache-action@v0.0.11
       - name: Use the sccache from sccache-action for the wio libmruby
-        env:
-          SCCACHE_GHA_ENABLED: "true"
-          ACTIONS_CACHE_SERVICE_V2: "on"
-          SCCACHE_GHA_RW_MODE: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/master') && 'READ_WRITE' || 'READ_ONLY' }}
         run: echo "WIO_COMPILER_LAUNCHER=$SCCACHE_PATH" >> "$GITHUB_ENV"
 
       - name: Build the wio libmruby and the firmware on its class graph
@@ -1858,9 +1861,6 @@ jobs:
 
       - name: sccache statistics (wio)
         if: always()
-        env:
-          SCCACHE_GHA_ENABLED: "true"
-          ACTIONS_CACHE_SERVICE_V2: "on"
         run: "$SCCACHE_PATH --show-stats || true"
 
       # Summarises the flash and SRAM budget, which is tight on this board.
