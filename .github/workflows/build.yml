@@ -1619,6 +1619,12 @@ jobs:
           ~/.platformio/packages/toolchain-gccarmnoneeabi/bin/arm-none-eabi-nm .pio/build/wio/firmware.elf |
             grep -q ' [VR] mrb_rom_class_graph$' || { echo '::error::wio links no ROM class graph'; exit 1; }
 
+      # `pio run` for the SD uploader prunes .pio/build/wio, and the links below prune the other build folders, so
+      # the firmware the job still uses is kept here and put back after the links.
+      - name: Keep the wio firmware build
+        run: |
+          rm -rf "$RUNNER_TEMP/keep-wio" && cp -a .pio/build/wio "$RUNNER_TEMP/keep-wio"
+
       - name: Hold the class graph to a Renode boot
         # The dump stops before the game loads, so the synthetic game does not shape it. Links the graph again after.
         # Its pio run prunes .pio/build/wio, so the images uploaded below are set aside around it.
@@ -1649,6 +1655,10 @@ jobs:
       - name: Build the SD uploader
         run: pio run -e wio_sd_upload 2>&1 | tee build-wio/pio-wio_sd_upload.log
 
+      - name: Keep the SD uploader build
+        run: |
+          rm -rf "$RUNNER_TEMP/keep-sd" && cp -a .pio/build/wio_sd_upload "$RUNNER_TEMP/keep-sd"
+
       - name: Upload the SD uploader
         uses: actions/upload-artifact@v7
         with:
@@ -1667,13 +1677,12 @@ jobs:
         run: |
           # `pio run` removes the other environments' build folders (wio, wio_sd_upload), and concurrent runs can remove
           # each other's output, so the links run one after another and the folders this job still uses are put back.
-          keep="$RUNNER_TEMP/keep"
-          rm -rf "$keep" && mkdir -p "$keep"
-          cp -a .pio/build/wio .pio/build/wio_sd_upload "$keep/"
           for e in wio_boot wio_renode_game wio_renode_game_heapwalk; do
             pio run -e "$e" > "$RUNNER_TEMP/pio-$e.log" 2>&1 || { echo "::error::pio run -e $e failed"; cat "$RUNNER_TEMP/pio-$e.log"; exit 1; }
           done
-          for d in wio wio_sd_upload; do rm -rf ".pio/build/$d" && cp -a "$keep/$d" ".pio/build/$d"; done
+          rm -rf .pio/build/wio .pio/build/wio_sd_upload
+          cp -a "$RUNNER_TEMP/keep-wio" .pio/build/wio
+          cp -a "$RUNNER_TEMP/keep-sd" .pio/build/wio_sd_upload
           ~/.platformio/packages/toolchain-gccarmnoneeabi/bin/arm-none-eabi-nm .pio/build/wio_renode_game/firmware.elf |
             grep -q ' [VR] mrb_rom_class_graph$' || { echo '::error::wio_renode_game links no ROM class graph'; exit 1; }
           ruby scripts/wio/qspi_xip_check.rb .pio/build/wio_renode_game/firmware.elf
