@@ -81,6 +81,18 @@ jobs:
               - '.github/workflows/build.yml'
             wio:
               - 'app/wio/**'
+              - 'scripts/wio/**'
+              - 'scripts/gen/wio-sd-game.rb'
+              - 'scripts/download/nepheshel.bash'
+              - 'build_config.rb'
+              - 'mruby-rpg2k/**'
+              - 'mruby-rgss/**'
+              - 'mruby-lcf/**'
+              - 'include/**'
+              - 'sig/**'
+              - '3rd/mruby'
+              - '3rd/nfcxx'
+              - '.github/workflows/build.yml'
 
   # Native desktop build, its test suite, and the in-game smokes.
   build:
