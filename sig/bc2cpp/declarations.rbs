@@ -120,7 +120,7 @@ class LCF::Array2D
   def peek: (untyped) -> untyped
   def peek_step: (untyped) -> untyped
   def presize: (untyped, untyped) -> untyped
-  def read_row_slice: (untyped) -> untyped
+  def read_row_slice: (StringIO s) -> String
   def read_rows: (untyped) -> untyped
   def row_bytes: (untyped) -> untyped
   def row_record: (untyped) -> untyped
@@ -6775,7 +6775,7 @@ module Game
   class Message
     # One return path: `result`, the `ScanResult.new` (Game::Message::ScanResult, lexical) built at the end of the
     # body; nothing in the program subclasses ScanResult or defines `new`.
-    def self.scan: (untyped text, untyped variables, untyped names, ?untyped start_color) -> Game::Message::ScanResult
+    def self.scan: (String? text, untyped variables, untyped names, ?untyped start_color) -> Game::Message::ScanResult
     # `scan(...).segments`: #scan always assigns `result.segments = segs`, `segs = []` whose only pushes are
     # `Segment.new` values (`segs << seg` twice); `segments=` has no other caller.
     def self.parse: (untyped text, untyped variables, untyped names) -> Array[Game::Message::Segment]
@@ -7933,7 +7933,7 @@ class RPG2k::Scene::EquipMenu
   def move_cand_cursor: (untyped) -> untyped
   def move_slot_cursor: (untyped) -> untyped
   %a{bc2cpp:hint}
-  def other_hand_item: () -> Integer
+  def other_hand_item: () -> Integer?
   def refresh_desc: () -> untyped
   def refresh_slot_cursor: () -> untyped
   %a{bc2cpp:hint}
@@ -8196,8 +8196,8 @@ module RPG2k
         @battle: Game::Battle
         @troop: Game::Troop
         @events: Game::Interpreter
-        @allies: Array[untyped]
-        @foes: Array[untyped]
+        @allies: Array[Game::Battle::Combatant]
+        @foes: Array[Game::Battle::Combatant]
         @pages_run: Hash[untyped, untyped]
         @enemy_sprites: Array[untyped]?
         @actor_sprites: Array[untyped]?
@@ -14126,4 +14126,13 @@ end
 module Game::CommonEvent
   # Scene::Map#build_resolver passes its @common, a .load result.
   def self.index: (untyped, Array[Game::CommonEvent::CommonEventRecord] list) -> untyped
+end
+
+class LCF::SaveData
+  # Scene::SaveLoad#read_slot_title passes File.open(path, "rb").
+  def self.title: (File io) -> untyped
+end
+class Game::EventPositions
+  # Packed 3-byte-per-id position buffer.
+  @data: String
 end
