@@ -18,6 +18,7 @@ module WioWorldStrip
   # name => [script, gems it rewrites, the one repo-relative file it applies to (nil: every file of those gems)], in
   # chain order: strip_clock.rb matches the form strip_inline_helpers.rb leaves, so clock needs inline.
   PASSES = {
+    'nofloat' => ['strip_nofloat.rb', %w[mruby-rpg2k mruby-rgss mruby-lcf], nil],
     'probes' => ['strip_rgss_probes.rb', %w[mruby-rgss], 'mruby-rgss/mrblib/lib.rb'],
     'inline' => ['strip_inline_helpers.rb', %w[mruby-rpg2k], nil],
     'clock' => ['strip_clock.rb', %w[mruby-rpg2k mruby-lcf mruby-rgss], nil],
@@ -26,12 +27,17 @@ module WioWorldStrip
   # What a wio build runs by default. Not the others: probes and clock save under 1 KB each, and grow internal flash
   # (probes) or drop the no-clock save log line (clock), and debug deletes the [RPG2k]/[RGSS] logs of recovered errors.
   DEFAULT = %w[inline].freeze
+  # The no-Float build (WIO_NO_FLOAT=1, MRB_NO_FLOAT) runs nofloat too: a Float literal left in the closed world reaches
+  # the VM as a runtime NotImplementedError (lsd_io.rb's NO_CLOCK_TIMESTAMP stopped boot), so the no-Float copies of the
+  # FLOAT-BEGIN blocks are what bc2cpp must compile.
+  NOFLOAT_DEFAULT = %w[nofloat inline].freeze
 
   module_function
 
   def passes(env = ENV)
     value = env[KILL_ENV].to_s
-    return DEFAULT if value.empty? || value == '1'
+    default = env['WIO_NO_FLOAT'] == '1' ? NOFLOAT_DEFAULT : DEFAULT
+    return default if value.empty? || value == '1'
     return [] if value == '0'
 
     names = value.split(',').map(&:strip)

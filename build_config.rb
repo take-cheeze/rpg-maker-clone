@@ -190,6 +190,11 @@ def rpg_maker_gems(conf, include_mvjs: true)
   end
   # Opt-in: the strict-hint survey mode, each distinct violation logged once and dispatched.
   conf.cxx.defines << 'BC2CPP_HINT_VIOLATION_LOG' if ENV['BC2CPP_HINT_VIOLATION_LOG'] == '1'
+  # Opt-in, wio only: a no-Float VM (MRB_NO_FLOAT). Build-wide: every unit must agree. Off by default.
+  if conf.name == 'wio' && ENV['WIO_NO_FLOAT'] == '1'
+    conf.cc.defines << 'MRB_NO_FLOAT'
+    conf.cxx.defines << 'MRB_NO_FLOAT'
+  end
 
 
   conf.gem core: 'mruby-array-ext'
