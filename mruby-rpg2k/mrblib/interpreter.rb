@@ -1952,6 +1952,7 @@ module Game
       req.allow_escape = escape_mode != 0
       req.first_strike = cmd.param(5) != 0
       req.defeat_game_over = cmd.param(4) == 0
+      $stderr.puts "[RPG2k-ENCOUNTER] troop=#{troop_id}"
       @battle_request = req
       case cmd.param(2)
       when 1 then @battle_request.background = cmd.string.to_s
@@ -2030,6 +2031,8 @@ module Game
       req.defeat_game_over = !party.death_handler?
       req.random = true
       req.headless = headless ? true : false
+      # The Renode encounter test waits for this line (scripts/wio/renode_game.bash --expect).
+      $stderr.puts "[RPG2k-ENCOUNTER] troop=#{troop_id}" unless headless
       @battle_request = req
       @wait_kind = :battle
       @waiting = true

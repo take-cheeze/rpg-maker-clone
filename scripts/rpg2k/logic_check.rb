@@ -13431,7 +13431,7 @@ check 'a random encounter reports and skips a missing troop id without arming th
   eq nil, it.battle_request
   eq 0, st.battle_count
 
-  ok capture_stderr { it.start_random_battle(1) }.empty?, 'an existing troop id logs nothing'
+  eq "[RPG2k-ENCOUNTER] troop=1\n", capture_stderr { it.start_random_battle(1) }, 'an existing troop id logs only its marker'
   ok it.waiting?
   eq :battle, it.wait_kind
 end
