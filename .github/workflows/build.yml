@@ -1665,6 +1665,9 @@ jobs:
           WIO_MRUBY_BUILD_DIR: ${{ github.workspace }}/build-wio/wio
           WIO_UNIALGO_LIB_DIR: ${{ github.workspace }}/build-wio/unialgo
         run: |
+          echo "DEBUG WIO_ROM_GRAPH=${WIO_ROM_GRAPH:-unset} MRUBY_BUILD_DIR=$WIO_MRUBY_BUILD_DIR"
+          ls -l "$WIO_MRUBY_BUILD_DIR/lib/" 2>&1 || true
+          ~/.platformio/packages/toolchain-gccarmnoneeabi/bin/arm-none-eabi-nm "$WIO_MRUBY_BUILD_DIR/lib/rom_graph.o" 2>&1 | grep -c "mrb_rom_class_graph" || true
           pids=()
           for e in wio_boot wio_renode_game wio_renode_game_heapwalk; do
             pio run -e "$e" > "$RUNNER_TEMP/pio-$e.log" 2>&1 &
@@ -1676,6 +1679,8 @@ jobs:
             wait "$1" || { echo "::error::pio run -e $2 failed"; cat "$RUNNER_TEMP/pio-$2.log"; failed=1; }
           done
           [ "$failed" = 0 ] || exit 1
+          echo "DEBUG renode elf graph symbols: $(~/.platformio/packages/toolchain-gccarmnoneeabi/bin/arm-none-eabi-nm .pio/build/wio_renode_game/firmware.elf | grep -c mrb_rom_class_graph)"
+          echo "DEBUG wio elf graph symbols: $(~/.platformio/packages/toolchain-gccarmnoneeabi/bin/arm-none-eabi-nm .pio/build/wio/firmware.elf | grep -c mrb_rom_class_graph)"
           ~/.platformio/packages/toolchain-gccarmnoneeabi/bin/arm-none-eabi-nm .pio/build/wio_renode_game/firmware.elf |
             grep -q ' [VR] mrb_rom_class_graph$' || { echo '::error::wio_renode_game links no ROM class graph'; exit 1; }
           ruby scripts/wio/qspi_xip_check.rb .pio/build/wio_renode_game/firmware.elf
