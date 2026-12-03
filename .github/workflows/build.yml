@@ -1625,7 +1625,10 @@ jobs:
         env:
           WIO_ROM_GRAPH: probe
         run: |
+          echo "DEBUG launcher=${WIO_COMPILER_LAUNCHER:-unset}"
+          [ -n "${WIO_COMPILER_LAUNCHER:-}" ] && "$WIO_COMPILER_LAUNCHER" --show-stats | grep -E "Compile requests  " || true
           scripts/wio/build.bash build-wio
+          [ -n "${WIO_COMPILER_LAUNCHER:-}" ] && "$WIO_COMPILER_LAUNCHER" --show-stats | grep -E "Compile requests  " || true
           grep -E '^(RAM|Flash):' build-wio/pio-wio.log
           # mruby/rom_graph.h declares the graph weak, so an ELF with no graph links fine but has no defined (`V`) one.
           ~/.platformio/packages/toolchain-gccarmnoneeabi/bin/arm-none-eabi-nm .pio/build/wio/firmware.elf |
