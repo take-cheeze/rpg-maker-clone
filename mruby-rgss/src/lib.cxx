@@ -269,11 +269,11 @@ mrb_value zlib_inflate(mrb_state* M, mrb_value self) {
 
 using V = ::mrb_value;
 
-double clamp255(double v) {
+rgss::Real clamp255(rgss::Real v) {
   return v < 0 ? 0 : (v > 255 ? 255 : v);
 }
 
-double clamp_signed255(double v) {
+rgss::Real clamp_signed255(rgss::Real v) {
   return v < -255 ? -255 : (v > 255 ? 255 : v);
 }
 
@@ -288,13 +288,13 @@ struct Rect {
 // RGSS Color: floating point RGBA components in the range 0..255.
 struct Color {
   static constexpr const char* kTypeName = "Color";
-  double red{0}, green{0}, blue{0}, alpha{255};
+  rgss::Real red{0}, green{0}, blue{0}, alpha{255};
 };
 
 // RGSS Tone: red/green/blue in -255..255 and gray in 0..255.
 struct Tone {
   static constexpr const char* kTypeName = "Tone";
-  double red{0}, green{0}, blue{0}, gray{0};
+  rgss::Real red{0}, green{0}, blue{0}, gray{0};
 };
 
 // RGSS Table: 1..3 dimensional array of 16bit integers used for map data.
@@ -831,16 +831,16 @@ mrb_data_type DataType<T>::data_type{
 };
 
 // Generic floating point component getter/setter usable by Color and Tone.
-template <class T, double T::* Field>
+template <class T, rgss::Real T::* Field>
 mrb_value component_get(mrb_state* M, V self) {
   return rgss::num_value(M, DataType<T>::get(M, self).*Field);
 }
 
-template <class T, double T::* Field, int Lo, int Hi>
+template <class T, rgss::Real T::* Field, int Lo, int Hi>
 mrb_value component_set(mrb_state* M, V self) {
   mrb_value vv;
   mrb_get_args(M, "o", &vv);
-  double v = rgss::num_arg(M, vv);
+  rgss::Real v = rgss::num_arg(M, vv);
   if (v < Lo)
     v = Lo;
   if (v > Hi)
@@ -1652,8 +1652,8 @@ mrb_value bmp_init_copy(mrb_state* M, V self) {
 mrb_value bmp_transition_alpha_native_body(mrb_state* M,
                                            V self,
                                            mrb_value map_v,
-                                           double prog,
-                                           double vague) {
+                                           rgss::Real prog,
+                                           rgss::Real vague) {
   Bitmap& dst = DataType<Bitmap>::get(M, self);
   const Bitmap& map = DataType<Bitmap>::get(M, map_v);
   promote_to_direct(dst);
@@ -1674,14 +1674,18 @@ mrb_value bmp_transition_alpha_native_body(mrb_state* M,
           static_cast<int32_t>(static_cast<int64_t>(x) * map.width / dst.width);
       int mr, mg, mb, ma;
       bmp_read(map, mx, my, mr, mg, mb, ma);
-      const double t = mr / 255.0;
-      double keep = vague <= 0.0 ? (t > prog ? 1.0 : 0.0) : (t - prog) / vague;
-      if (keep < 0.0)
-        keep = 0.0;
-      else if (keep > 1.0)
-        keep = 1.0;
-      row[static_cast<size_t>(x) * bpp + 3] =
-          static_cast<uint8_t>(keep * 255.0 + 0.5);
+      const rgss::Real t =
+          static_cast<rgss::Real>(mr) / static_cast<rgss::Real>(255);
+      rgss::Real keep = vague <= static_cast<rgss::Real>(0)
+                            ? (t > prog ? static_cast<rgss::Real>(1)
+                                        : static_cast<rgss::Real>(0))
+                            : (t - prog) / vague;
+      if (keep < static_cast<rgss::Real>(0))
+        keep = static_cast<rgss::Real>(0);
+      else if (keep > static_cast<rgss::Real>(1))
+        keep = static_cast<rgss::Real>(1);
+      row[static_cast<size_t>(x) * bpp + 3] = static_cast<uint8_t>(
+          keep * static_cast<rgss::Real>(255) + static_cast<rgss::Real>(0.5));
     }
   }
   dst.dirty = true;
@@ -2277,10 +2281,10 @@ const std::shared_ptr<Bitmap>& bmp_require_shared(mrb_state* M, void* p) {
 void bmp_put(Bitmap& b,
              mrb_int x,
              mrb_int y,
-             double r,
-             double g,
-             double bl,
-             double a) {
+             rgss::Real r,
+             rgss::Real g,
+             rgss::Real bl,
+             rgss::Real a) {
   if (x < 0 || y < 0 || x >= b.width || y >= b.height)
     return;
   promote_to_direct(b);
@@ -4488,11 +4492,14 @@ mrb_value bmp_wave_blt(mrb_state* M, V self) {
                dst.width, dst.height, src.width, src.height);
   }
 
-  constexpr double two_pi = 2.0 * 3.14159265358979323846;
+  constexpr rgss::Real two_pi = static_cast<rgss::Real>(2) *
+                                static_cast<rgss::Real>(3.14159265358979323846);
   for (int32_t y = 0; y < src.height; ++y) {
-    const double sy = y * two_pi / 32.0;
+    const rgss::Real sy =
+        static_cast<rgss::Real>(y) * two_pi / static_cast<rgss::Real>(32);
     const int32_t offset = static_cast<int32_t>(
-        2.0 * static_cast<double>(depth) * std::sin(phase + sy));
+        static_cast<rgss::Real>(2) * static_cast<rgss::Real>(depth) *
+        std::sin(static_cast<rgss::Real>(phase) + sy));
     for (int32_t x = 0; x < src.width; ++x) {
       const int32_t dx = x + offset;
       if (dx < 0 || dx >= dst.width)
@@ -7017,12 +7024,16 @@ void spr_retransform(mrb_state* M, mrb_value self, gfx::Node* obj, bool was) {
 // float is mirrored into @zoom_x/@zoom_y so the Ruby reader (defaulting to 1.0)
 // returns it. A fresh sprite is already unscaled, matching RGSS's 1.0 default.
 // mruby's "f" coerces an Integer argument (e.g. `zoom_x = 1`) to Float.
-mrb_value spr_set_zoom_x_native_body(mrb_state* M, mrb_value self, double z) {
-  if (z < 0.0)
-    z = 0.0;
+mrb_value spr_set_zoom_x_native_body(mrb_state* M,
+                                     mrb_value self,
+                                     rgss::Real z) {
+  if (z < static_cast<rgss::Real>(0))
+    z = static_cast<rgss::Real>(0);
   gfx::Node* obj = obj_require(M, self);
   const bool was = gfx::sprite_transformed(obj);
-  gfx::sprite_set_scale_x(obj, static_cast<uint32_t>(z * gfx::kScaleOne + 0.5));
+  gfx::sprite_set_scale_x(
+      obj, static_cast<uint32_t>(z * static_cast<rgss::Real>(gfx::kScaleOne) +
+                                 static_cast<rgss::Real>(0.5)));
   spr_retransform(M, self, obj, was);
   mrb_iv_set(M, self, MRB_IVSYM(zoom_x), rgss::num_value(M, z));
   return self;
@@ -7031,16 +7042,20 @@ mrb_value spr_set_zoom_x_native_body(mrb_state* M, mrb_value self, double z) {
 mrb_value spr_set_zoom_x(mrb_state* M, mrb_value self) {
   mrb_value zv;
   mrb_get_args(M, "o", &zv);
-  const double z = rgss::num_arg(M, zv);
+  const rgss::Real z = rgss::num_arg(M, zv);
   return spr_set_zoom_x_native_body(M, self, z);
 }
 
-mrb_value spr_set_zoom_y_native_body(mrb_state* M, mrb_value self, double z) {
-  if (z < 0.0)
-    z = 0.0;
+mrb_value spr_set_zoom_y_native_body(mrb_state* M,
+                                     mrb_value self,
+                                     rgss::Real z) {
+  if (z < static_cast<rgss::Real>(0))
+    z = static_cast<rgss::Real>(0);
   gfx::Node* obj = obj_require(M, self);
   const bool was = gfx::sprite_transformed(obj);
-  gfx::sprite_set_scale_y(obj, static_cast<uint32_t>(z * gfx::kScaleOne + 0.5));
+  gfx::sprite_set_scale_y(
+      obj, static_cast<uint32_t>(z * static_cast<rgss::Real>(gfx::kScaleOne) +
+                                 static_cast<rgss::Real>(0.5)));
   spr_retransform(M, self, obj, was);
   mrb_iv_set(M, self, MRB_IVSYM(zoom_y), rgss::num_value(M, z));
   return self;
@@ -7049,7 +7064,7 @@ mrb_value spr_set_zoom_y_native_body(mrb_state* M, mrb_value self, double z) {
 mrb_value spr_set_zoom_y(mrb_state* M, mrb_value self) {
   mrb_value zv;
   mrb_get_args(M, "o", &zv);
-  const double z = rgss::num_arg(M, zv);
+  const rgss::Real z = rgss::num_arg(M, zv);
   return spr_set_zoom_y_native_body(M, self, z);
 }
 
@@ -7060,9 +7075,11 @@ mrb_value spr_set_zoom_y(mrb_state* M, mrb_value self) {
 // that sets the origin before rotating gets the right pivot; a later ox=/oy=
 // that must re-pivot simply re-assigns angle. The float is mirrored into @angle
 // for the Ruby reader.
-mrb_value spr_set_angle_native_body(mrb_state* M, mrb_value self, double deg) {
+mrb_value spr_set_angle_native_body(mrb_state* M,
+                                    mrb_value self,
+                                    rgss::Real deg) {
   gfx::Node* obj = obj_require(M, self);
-  long tenths = ::lround(-deg * 10.0) % 3600;
+  long tenths = ::lround(-deg * static_cast<rgss::Real>(10)) % 3600;
   if (tenths < 0)
     tenths += 3600;
   const mrb_value ox = mrb_iv_get(M, self, MRB_IVSYM(ox));
@@ -7080,7 +7097,7 @@ mrb_value spr_set_angle_native_body(mrb_state* M, mrb_value self, double deg) {
 mrb_value spr_set_angle(mrb_state* M, mrb_value self) {
   mrb_value degv;
   mrb_get_args(M, "o", &degv);
-  const double deg = rgss::num_arg(M, degv);
+  const rgss::Real deg = rgss::num_arg(M, degv);
   return spr_set_angle_native_body(M, self, deg);
 }
 
@@ -7295,8 +7312,10 @@ void plane_retile(mrb_state* M, mrb_value self) {
   // A non-positive or absent zoom is treated as 1.0 (the fast integer path).
   const mrb_value zx_v = mrb_iv_get(M, self, MRB_IVSYM(zoom_x));
   const mrb_value zy_v = mrb_iv_get(M, self, MRB_IVSYM(zoom_y));
-  double zx = mrb_test(zx_v) ? rgss::num_arg(M, zx_v) : 1.0;
-  double zy = mrb_test(zy_v) ? rgss::num_arg(M, zy_v) : 1.0;
+  rgss::Real zx =
+      mrb_test(zx_v) ? rgss::num_arg(M, zx_v) : static_cast<rgss::Real>(1);
+  rgss::Real zy =
+      mrb_test(zy_v) ? rgss::num_arg(M, zy_v) : static_cast<rgss::Real>(1);
   if (zx <= 0.0)
     zx = 1.0;
   if (zy <= 0.0)
@@ -8728,7 +8747,7 @@ mrb_value tilemap_set_oy(mrb_state* M, mrb_value self) {
 // ---- Window ---------------------------------------------------------------
 
 mrb_value make_rect(mrb_state* M, mrb_int x, mrb_int y, mrb_int w, mrb_int h);
-double vp_tone_key(const Tone& t);
+uint64_t vp_tone_key(const Tone& t);
 static mrb_int clamp_opacity(mrb_state* M, mrb_value self, const char* iv);
 
 // RGSS insets a window's contents 16px from its frame on every side, so the
@@ -8820,9 +8839,9 @@ static bool window_structural_dirty(mrb_state* M,
   const mrb_value st = mrb_iv_get(M, self, MRB_IVSYM(stretch));
   const bool stretch = mrb_nil_p(st) ? true : mrb_test(st);
   const mrb_value tv = mrb_iv_get(M, self, MRB_IVSYM(tone));
-  const double tone_key = (mrb_test(tv) && DATA_PTR(tv))
-                              ? vp_tone_key(DataType<Tone>::get(M, tv))
-                              : 0.0;
+  const uint64_t tone_key = (mrb_test(tv) && DATA_PTR(tv))
+                                ? vp_tone_key(DataType<Tone>::get(M, tv))
+                                : 0.0;
   const mrb_value cont = mrb_iv_get(M, self, MRB_IVSYM(contents));
   const mrb_int cop = clamp_opacity(M, self, "@contents_opacity");
   const mrb_int ox = mrb_as_int(M, mrb_iv_get(M, self, MRB_IVSYM(ox)));
@@ -9333,7 +9352,7 @@ mrb_value window_set_viewport(mrb_state* M, mrb_value self) {
 
 // A single number standing for a Tone's four channels, so a change can be
 // spotted with one comparison. Shared with the viewport's tone tracking.
-double vp_tone_key(const Tone& t);
+uint64_t vp_tone_key(const Tone& t);
 
 // RGSS2/RGSS3 Window#openness: 0 (closed) .. 255 (open). Native rather than
 // plain state because assigning it has to redraw -- the frame is drawn at a
@@ -9402,9 +9421,9 @@ mrb_value window_set_tone_body(mrb_state* M, mrb_value self, mrb_value t) {
 // re-checked from its own update. One comparison when it did not move.
 bool window_sync_tone(mrb_state* M, mrb_value self) {
   const mrb_value tv = mrb_iv_get(M, self, MRB_IVSYM(tone));
-  const double key = (mrb_test(tv) && DATA_PTR(tv))
-                         ? vp_tone_key(DataType<Tone>::get(M, tv))
-                         : 0.0;
+  const uint64_t key = (mrb_test(tv) && DATA_PTR(tv))
+                           ? vp_tone_key(DataType<Tone>::get(M, tv))
+                           : 0.0;
   const mrb_value prev = mrb_iv_get(M, self, MRB_IVSYM(_tone_key));
   if (rgss::key_is(M, prev, key))
     return false;
@@ -9606,12 +9625,15 @@ Color vp_effective_color(mrb_state* M, mrb_value self) {
     const mrb_value dur_v = mrb_iv_get(M, self, MRB_IVSYM(flash_duration));
     const mrb_int duration = mrb_fixnum_p(dur_v) ? mrb_fixnum(dur_v) : count;
     const Color f = DataType<Color>::get(M, flash_v);
-    const double fade = duration > 0 ? (double)count / (double)duration : 1.0;
-    const double a = (f.alpha / 255.0) * fade;
-    out.red = f.red * a + out.red * (1.0 - a);
-    out.green = f.green * a + out.green * (1.0 - a);
-    out.blue = f.blue * a + out.blue * (1.0 - a);
-    out.alpha = 255.0 * a + out.alpha * (1.0 - a);
+    const rgss::Real fade = duration > 0 ? static_cast<rgss::Real>(count) /
+                                               static_cast<rgss::Real>(duration)
+                                         : static_cast<rgss::Real>(1);
+    const rgss::Real a = (f.alpha / static_cast<rgss::Real>(255)) * fade;
+    out.red = f.red * a + out.red * (static_cast<rgss::Real>(1) - a);
+    out.green = f.green * a + out.green * (static_cast<rgss::Real>(1) - a);
+    out.blue = f.blue * a + out.blue * (static_cast<rgss::Real>(1) - a);
+    out.alpha = static_cast<rgss::Real>(255) * a +
+                out.alpha * (static_cast<rgss::Real>(1) - a);
   }
   return out;
 }
@@ -9648,12 +9670,13 @@ void vp_refresh_overlay(mrb_state* M, mrb_value self) {
   // Skip the fill when neither the colour nor the size changed since the last
   // one: #update runs this every frame. The channels are 0..255, so packing
   // them with the size into two doubles stays exact and allocates nothing.
-  const double color_key =
-      ((std::floor(c.red) * 256.0 + std::floor(c.green)) * 256.0 +
-       std::floor(c.blue)) *
-          256.0 +
-      std::floor(c.alpha);
-  const double size_key = (double)w * 65536.0 + (double)h;
+  const uint64_t color_key =
+      (static_cast<uint64_t>(static_cast<uint8_t>(c.red)) << 24) |
+      (static_cast<uint64_t>(static_cast<uint8_t>(c.green)) << 16) |
+      (static_cast<uint64_t>(static_cast<uint8_t>(c.blue)) << 8) |
+      static_cast<uint64_t>(static_cast<uint8_t>(c.alpha));
+  const uint64_t size_key = (static_cast<uint64_t>(w) << 16) |
+                            static_cast<uint64_t>(static_cast<uint16_t>(h));
   const mrb_value prev_color = mrb_iv_get(M, self, MRB_IVSYM(_overlay_key));
   const mrb_value prev_size = mrb_iv_get(M, self, MRB_IVSYM(_overlay_size));
   if (rgss::key_is(M, prev_color, color_key) &&
@@ -9724,17 +9747,21 @@ void vp_refresh_children(mrb_state* M, mrb_value self) {
 // is re-read per frame and the (expensive) re-composite only runs when it
 // actually moved. Channels are -255..255 and gray 0..255, so this packs
 // exactly.
-double vp_tone_key(const Tone& t) {
-  return ((std::floor(t.red) + 255.0) * 512.0 + (std::floor(t.green) + 255.0)) *
-             512.0 * 512.0 +
-         (std::floor(t.blue) + 255.0) * 512.0 + std::floor(t.gray);
+uint64_t vp_tone_key(const Tone& t) {
+  return (static_cast<uint64_t>(static_cast<int32_t>(std::floor(t.red)) + 255)
+          << 27) |
+         (static_cast<uint64_t>(static_cast<int32_t>(std::floor(t.green)) + 255)
+          << 18) |
+         (static_cast<uint64_t>(static_cast<int32_t>(std::floor(t.blue)) + 255)
+          << 9) |
+         static_cast<uint64_t>(static_cast<int32_t>(std::floor(t.gray)));
 }
 
 // Re-composite this viewport's contents when its tone changed since the last
 // check. Returns whether anything was refreshed.
 bool vp_sync_tone(mrb_state* M, mrb_value self) {
   const Tone tn = viewport_tone(M, self);
-  const double key = vp_tone_key(tn);
+  const uint64_t key = vp_tone_key(tn);
   const mrb_value prev = mrb_iv_get(M, self, MRB_IVSYM(_tone_key));
   if (rgss::key_is(M, prev, key))
     return false;
@@ -10074,20 +10101,20 @@ mrb_value rect_new_direct(mrb_state* M,
 
 mrb_value color_new_direct(mrb_state* M,
                            RClass* klass,
-                           double r,
-                           double g,
-                           double b,
-                           double a) {
+                           rgss::Real r,
+                           rgss::Real g,
+                           rgss::Real b,
+                           rgss::Real a) {
   return DataType<Color>::make(M, klass, clamp255(r), clamp255(g), clamp255(b),
                                clamp255(a));
 }
 
 mrb_value tone_new_direct(mrb_state* M,
                           RClass* klass,
-                          double r,
-                          double g,
-                          double b,
-                          double gray) {
+                          rgss::Real r,
+                          rgss::Real g,
+                          rgss::Real b,
+                          rgss::Real gray) {
   return DataType<Tone>::make(M, klass, clamp_signed255(r), clamp_signed255(g),
                               clamp_signed255(b), clamp255(gray));
 }

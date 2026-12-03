@@ -10,19 +10,26 @@
 #include <mruby/string.h>
 
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 
 namespace rgss {
 
-inline double num_arg(mrb_state* M, mrb_value v) {
-#ifdef MRB_NO_FLOAT
-  return static_cast<double>(mrb_as_int(M, v));
+#if defined(WIO_TERMINAL) || defined(MRB_NO_FLOAT)
+using Real = float;
 #else
-  return mrb_as_float(M, v);
+using Real = double;
+#endif
+
+inline Real num_arg(mrb_state* M, mrb_value v) {
+#ifdef MRB_NO_FLOAT
+  return static_cast<Real>(mrb_as_int(M, v));
+#else
+  return static_cast<Real>(mrb_as_float(M, v));
 #endif
 }
 
-inline mrb_value num_value(mrb_state* M, double v) {
+inline mrb_value num_value(mrb_state* M, Real v) {
 #ifdef MRB_NO_FLOAT
   return mrb_fixnum_value(static_cast<mrb_int>(std::lround(v)));
 #else
@@ -38,31 +45,31 @@ inline bool num_p(mrb_value v) {
 #endif
 }
 
-// A transition progress or softness, 0..1 as a double.
-inline double fraction_arg(mrb_state* M, mrb_value v) {
+// A transition progress or softness, 0..1 as a Real.
+inline Real fraction_arg(mrb_state* M, mrb_value v) {
 #ifdef MRB_NO_FLOAT
-  return static_cast<double>(mrb_as_int(M, v)) / 1024.0;
+  return static_cast<Real>(mrb_as_int(M, v)) / static_cast<Real>(1024);
 #else
-  return mrb_as_float(M, v);
+  return static_cast<Real>(mrb_as_float(M, v));
 #endif
 }
 
-// A cache key is an exact integer-valued double up to about 2^40, which a
-// 32-bit Integer cannot hold: a String of its bytes on a no-Float build.
-inline mrb_value key_value(mrb_state* M, double key) {
+// A cache key is an exact integer up to about 2^40, which a 32-bit Integer
+// cannot hold: a String of its bytes on a no-Float build.
+inline mrb_value key_value(mrb_state* M, uint64_t key) {
 #ifdef MRB_NO_FLOAT
   return mrb_str_new(M, reinterpret_cast<const char*>(&key), sizeof key);
 #else
-  return mrb_float_value(M, key);
+  return mrb_float_value(M, static_cast<mrb_float>(key));
 #endif
 }
 
-inline bool key_is(mrb_state* M, mrb_value prev, double key) {
+inline bool key_is(mrb_state* M, mrb_value prev, uint64_t key) {
 #ifdef MRB_NO_FLOAT
   return mrb_string_p(prev) && RSTRING_LEN(prev) == sizeof key &&
          std::memcmp(RSTRING_PTR(prev), &key, sizeof key) == 0;
 #else
-  return mrb_float_p(prev) && mrb_float(prev) == key;
+  return mrb_float_p(prev) && mrb_float(prev) == static_cast<mrb_float>(key);
 #endif
 }
 
