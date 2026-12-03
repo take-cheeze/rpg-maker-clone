@@ -905,8 +905,10 @@ if wio
     # RGSS_WIO_STUB_HEADERS above) never needs a real link to agree with.
     pio_gcc_bin = "#{ENV['HOME']}/.platformio/packages/toolchain-gccarmnoneeabi/bin"
     gcc_prefix = Dir.exist?(pio_gcc_bin) ? "#{pio_gcc_bin}/" : ''
-    conf.cc.command = "#{gcc_prefix}arm-none-eabi-gcc"
-    conf.cxx.command = "#{gcc_prefix}arm-none-eabi-g++"
+    # WIO_COMPILER_LAUNCHER (CI: sccache) wraps the compilers; the link and archive steps are not cached.
+    launcher = ENV['WIO_COMPILER_LAUNCHER'].to_s.empty? ? '' : "#{ENV['WIO_COMPILER_LAUNCHER']} "
+    conf.cc.command = "#{launcher}#{gcc_prefix}arm-none-eabi-gcc"
+    conf.cxx.command = "#{launcher}#{gcc_prefix}arm-none-eabi-g++"
     conf.linker.command = "#{gcc_prefix}arm-none-eabi-gcc"
     # gcc-ar loads the LTO plugin, so the archive index lists the LTO objects' symbols.
     wio_lto = ENV['WIO_LTO'] != '0'

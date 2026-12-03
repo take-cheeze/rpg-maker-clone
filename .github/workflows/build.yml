@@ -1606,6 +1606,16 @@ jobs:
           # A prefix hit seeds a fresh fixed-point proof; its stale digest is never trusted.
           restore-keys: bc2cpp-lists-wio-
 
+      # The wio libmruby's C and C++ compiles go through the action's sccache (build_config.rb WIO_COMPILER_LAUNCHER).
+      # Only a push to master writes the cache, as in `build`.
+      - uses: mozilla-actions/sccache-action@v0.0.11
+      - name: Use the sccache from sccache-action for the wio libmruby
+        env:
+          SCCACHE_GHA_ENABLED: "true"
+          ACTIONS_CACHE_SERVICE_V2: "on"
+          SCCACHE_GHA_RW_MODE: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/master') && 'READ_WRITE' || 'READ_ONLY' }}
+        run: echo "WIO_COMPILER_LAUNCHER=$SCCACHE_PATH" >> "$GITHUB_ENV"
+
       - name: Build the wio libmruby and the firmware on its class graph
         # ROM_GRAPH: regenerated from this build every run, never cached, so a graph cannot outlive its libmruby. The
         # probe fails unless a boot on the graph leaves the same graph. The firmware link fails on an undefined
@@ -1845,6 +1855,13 @@ jobs:
   # under app/m5stack, not an environment in the root platformio.ini: Arduino
   # as an ESP-IDF component takes over the project root, which the shared
   # project cannot allow. Disabled, along with `m5stack-qemu`.
+
+      - name: sccache statistics (wio)
+        if: always()
+        env:
+          SCCACHE_GHA_ENABLED: "true"
+          ACTIONS_CACHE_SERVICE_V2: "on"
+        run: "$SCCACHE_PATH --show-stats || true"
 
       # Summarises the flash and SRAM budget, which is tight on this board.
       - name: wio size report
