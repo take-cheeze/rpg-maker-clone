@@ -17,15 +17,17 @@ SINE_TABLE = (0...256).map { |i| format('%04d', (Math.sin(i * Math::PI / 128) * 
 REPLACEMENTS = {
   # RPG2000 EXP curve in 2**32 fixed point (4_294_967_296 is the unit). Differs from the Float loop only where the
   # Float rounding does.
+  # RPG2000 EXP curve as the RPG2003 integer sum (Actor#calc_exp's RPG2003 branch): 32-bit integers only, since a
+  # 2**32 fixed point overflows Wio's integer model. Differs from the Float curve for RPG2000 projects.
   'exp' => [
-    'base = db_exp_param(:exp_basic) * 4_294_967_296',
-    'inflation = (150 + db_exp_param(:exp_increase)) * 4_294_967_296 / 100',
-    'correction = db_exp_param(:exp_correction) * 4_294_967_296',
+    'base = db_exp_param(:exp_basic)',
+    'inflation = db_exp_param(:exp_increase)',
+    'correction = db_exp_param(:exp_correction)',
     'result = 0',
-    'n.times do',
-    '  result += (correction + base) / 4_294_967_296',
-    '  base = base * inflation / 4_294_967_296',
-    '  inflation = ((n + 1) * 2 + 800) * (inflation - 4_294_967_296) / 1000 + 4_294_967_296',
+    'i = 1',
+    'while i <= n',
+    '  result += base + i * inflation + correction',
+    '  i += 1',
     'end'
   ],
   # Shake: amplitude * sin(phase) truncated toward zero, the sine from SINE_TABLE (scaled by 1024).
