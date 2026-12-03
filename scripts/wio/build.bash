@@ -71,8 +71,12 @@ inc="$inc:$framework/variants/wio_terminal:$root/.pio/libdeps/wio_sd_upload/Seee
 
 # Without mruby-bigint (build_config.rb) no Integer pool literal may reach the wio world's bytecode.
 if [ "${WIO_BIGINT:-0}" != 1 ]; then
-  ruby "$root/scripts/wio/bignum_literal_check.rb" "$build_dir/host/mrbc/bin/mrbc" --self-test
-  ruby "$root/scripts/wio/bignum_literal_check.rb" "$build_dir/host/mrbc/bin/mrbc" "$build_dir"
+  # nfcxx's mrbc_rb (no C mrbc is built): its --disasm listing has the -v instruction lines the check reads.
+  mrbc_disasm="$build_dir/mrbc_disasm"
+  printf '#!/bin/bash\nargs=(); for a in "$@"; do [ "$a" = -v ] && continue; args+=("$a"); done\nexec "%s" --disasm "${args[@]}"\n' "$root/3rd/nfcxx/bc2cpp/tools/mrbc_rb/bin/mrbc_rb" > "$mrbc_disasm"
+  chmod +x "$mrbc_disasm"
+  ruby "$root/scripts/wio/bignum_literal_check.rb" "$mrbc_disasm" --self-test
+  ruby "$root/scripts/wio/bignum_literal_check.rb" "$mrbc_disasm" "$build_dir"
 fi
 
 # ROM_GRAPH: WIO_ROM_GRAPH=GRAPH.c (scripts/wio/rom_graph.bash) puts the boot's classes in flash; without it the
