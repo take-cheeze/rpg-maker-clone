@@ -1012,12 +1012,13 @@ class RPG2k
         key = (name && !name.empty?) ? name : nil
         cached_bitmap(@battlecharset_cache, key) do
           if key
-            begin
-              Bitmap.new("BattleCharSet/#{name}", true)
-            rescue StandardError => e
-              $stderr.puts "[RPG2k] actor battler '#{name}' load failed: #{e.message}"
-              actor_placeholder_battler
+            path = "BattleCharSet/#{name}"
+            bmp = Bitmap.try_load(path, true)
+            unless bmp
+              $stderr.puts "[RPG2k] actor battler '#{name}' load failed: #{Bitmap.failure_reason(path)}"
+              bmp = actor_placeholder_battler
             end
+            bmp
           else
             actor_placeholder_battler
           end
@@ -1150,12 +1151,13 @@ class RPG2k
         key = (name && !name.empty?) ? name : nil
         cached_bitmap(@backdrop_cache, key) do
           if key
-            begin
-              Bitmap.new("Backdrop/#{key}")
-            rescue StandardError => e
-              $stderr.puts "[RPG2k] battle backdrop '#{key}' failed to load: #{e.message}"
-              flat_battle_back
+            path = "Backdrop/#{key}"
+            bmp = Bitmap.try_load(path)
+            unless bmp
+              $stderr.puts "[RPG2k] battle backdrop '#{key}' failed to load: #{Bitmap.failure_reason(path)}"
+              bmp = flat_battle_back
             end
+            bmp
           else
             flat_battle_back
           end
@@ -1204,14 +1206,15 @@ class RPG2k
         key = (name && !name.empty?) ? "#{name}\0#{hue}" : nil
         cached_bitmap(@monster_cache, key) do
           if key
-            begin
-              bmp = Bitmap.new("Monster/#{name}", true)
+            path = "Monster/#{name}"
+            bmp = Bitmap.try_load(path, true)
+            if bmp
               bmp.hue_change(hue) if hue != 0
-              bmp
-            rescue StandardError => e
-              $stderr.puts "[RPG2k] battler load failed for #{enemy.name}: #{e.message}"
-              placeholder_battler
+            else
+              $stderr.puts "[RPG2k] battler load failed for #{enemy.name}: #{Bitmap.failure_reason(path)}"
+              bmp = placeholder_battler
             end
+            bmp
           else
             placeholder_battler
           end
@@ -2718,9 +2721,6 @@ class RPG2k
         @map_scene.map_animation = anim
         @map_scene.fire_animation_flashes(anim) # frame 0 flashes, as the map path does
         true
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] battle animation failed: #{e.message}"
-        false
       end
 
       def battle_animation_id(entry)
@@ -2918,9 +2918,6 @@ class RPG2k
         ui.event_return_phase = return_phase
         ui.phase = :event
         true
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] battle event page failed: #{e.message}"
-        false
       end
 
       # Advance the running battle-event page one frame. Battle pages use the
@@ -3003,9 +3000,6 @@ class RPG2k
         name = it.take_battle_background
         rebuild_battle_back(name) unless name.nil?
         refresh_battle_status
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] battle event request failed: #{e.message}"
-        nil
       end
 
       # Show Hidden Monster: clear the member's hidden flag and build the sprite
@@ -3258,9 +3252,6 @@ class RPG2k
         rest = battle_skill_result(t, row, e)
         return [battle_action_line(e)] unless rest
         lines + rest
-      rescue StandardError => ex
-        $stderr.puts "[RPG2k] skill message lookup failed: #{ex.message}"
-        [battle_action_line(e)]
       end
 
       # The opening line(s) of a skill's log entry: the *casting item's own*
@@ -3364,9 +3355,6 @@ class RPG2k
           end
         return [battle_action_line(e)] unless rest
         [start] + rest
-      rescue StandardError => ex
-        $stderr.puts "[RPG2k] item message lookup failed: #{ex.message}"
-        [battle_action_line(e)]
       end
 
       # What a heal restored: one line per pool it filled, in the game's own
@@ -3995,12 +3983,10 @@ class RPG2k
         name = LCF.field(db[:system], :system2_name)
         return nil unless name && !name.empty?
         cached_bitmap(@system2_cache, name) do
-          begin
-            Bitmap.new("System2/#{name}", true)
-          rescue StandardError => e
-            $stderr.puts "[RPG2k] System2 graphic '#{name}' load failed: #{e.message}"
-            nil
-          end
+          path = "System2/#{name}"
+          bmp = Bitmap.try_load(path, true)
+          $stderr.puts "[RPG2k] System2 graphic '#{name}' load failed: #{Bitmap.failure_reason(path)}" unless bmp
+          bmp
         end
       end
 

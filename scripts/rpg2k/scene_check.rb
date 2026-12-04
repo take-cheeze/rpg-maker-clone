@@ -77,6 +77,9 @@ module RGSS
         @width = w.to_i; @height = h.to_i
       end
     end
+    # The real Bitmap.try_load is #initialize's search without its LoadError; every load here succeeds.
+    def self.try_load(f, s = nil); new(f, s); end
+    def self.failure_reason(_f); 'not loaded'; end
     def clear; end
     def _defer(_on = true); self; end
     def fill_rect(*a); (@fill_calls ||= []) << a; end
@@ -5743,17 +5746,19 @@ check 'a Change Encounter Rate override does not survive a teleport' do
      "current_encounter_steps falls back to the map tree node's own setting again"
 end
 
-# A parent whose load_map raises for one specific "deleted" map id (mirroring
-# RPG2k#load_map's bare File.open against a stale/removed Map####.lmu) and
-# otherwise behaves like fake_parent's normal empty-map stub.
+# A parent whose map tree does not list one "deleted" map id, as the editor leaves it, and whose load_map raises
+# for that id (RPG2k#load_map's bare File.open against the removed Map####.lmu): the teleport must not reach it.
+# Otherwise it behaves like fake_parent's normal empty-map stub.
 def missing_map_parent(db, missing_id)
-  FakeParent.new(db) do |id|
+  parent = FakeParent.new(db) do |id|
     if id == missing_id
       raise Errno::ENOENT, "Map#{format('%04d', missing_id)}.lmu"
     else
       fake_map(id, {})
     end
   end
+  parent.map_tree = Struct.new(:map_properties).new({})
+  parent
 end
 
 check 'a Transfer Player naming a deleted map reports a diagnostic and stays put' do
@@ -5766,8 +5771,8 @@ check 'a Transfer Player naming a deleted map reports a diagnostic and stays put
   parent = missing_map_parent(db, 999)
   scene = RPG2k::Scene::Map.new(parent, state)
   out = capture_stderr { 20.times { scene.update } }
-  ok out.include?('[RPG2k] Teleport:') && out.include?('Map0999.lmu'),
-     "expected a [RPG2k] Teleport diagnostic naming the missing file, got: #{out.inspect}"
+  ok out.include?('[RPG2k] Teleport:') && out.include?('#999'),
+     "expected a [RPG2k] Teleport diagnostic naming the missing map, got: #{out.inspect}"
   eq 1, state.map_id, 'the party never left the map it was already on'
   eq [0, 0], [state.x, state.y], 'the player position is untouched by the failed teleport'
 end
@@ -5787,8 +5792,8 @@ check 'Recall to Location naming a deleted map reports a diagnostic and stays pu
   parent = missing_map_parent(db, 999)
   scene = RPG2k::Scene::Map.new(parent, state)
   out = capture_stderr { 20.times { scene.update } }
-  ok out.include?('[RPG2k] Teleport:') && out.include?('Map0999.lmu'),
-     "expected a [RPG2k] Teleport diagnostic naming the missing file, got: #{out.inspect}"
+  ok out.include?('[RPG2k] Teleport:') && out.include?('#999'),
+     "expected a [RPG2k] Teleport diagnostic naming the missing map, got: #{out.inspect}"
   eq 1, state.map_id, 'the party never left the map it was already on'
   eq [5, 6], [state.x, state.y], 'the player position is untouched by the failed recall'
 end

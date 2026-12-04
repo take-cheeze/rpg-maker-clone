@@ -729,6 +729,15 @@ module RGSS
       end
     end
 
+    # The bitmap of asset +f+, or nil when nothing loads it (Bitmap.failure_reason(f) says why), for a caller with a
+    # stand-in for a missing or undecodable graphic. LoadError is #initialize's own "no candidate decoded"; making the
+    # object any other way would take Class#allocate, which costs bc2cpp every ivar class it proves.
+    def self.try_load f, s = nil
+      new(f, s)
+    rescue LoadError
+      nil
+    end
+
     # Why the load of `f` failed, for the exception #initialize raises.
     #
     # Two quite different failures used to read the same way. A file that was
