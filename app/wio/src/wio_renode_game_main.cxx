@@ -49,6 +49,7 @@
 #include <mruby/array.h>
 #include <mruby/class.h>
 #include <mruby/gc.h>
+#include <mruby/presym.h>
 #include <mruby/rom_graph.h>
 #include <mruby/string.h>
 #include <mruby/variable.h>
@@ -353,8 +354,12 @@ void report_exc(const char* where) {
 
 // The BC2CPP_HOST_KEYS taps of trace_host.cxx, from the config's keys=.
 void tap_keys() {
-  RClass* input =
-      mrb_module_get_under(g_mrb, mrb_module_get(g_mrb, "RGSS"), "Input");
+  // It runs every frame: no lookup at all without keys, and by symbol, not by
+  // name, with them.
+  if (!*g_keys)
+    return;
+  RClass* input = mrb_module_get_under_id(
+      g_mrb, mrb_module_get_id(g_mrb, MRB_SYM(RGSS)), MRB_SYM(Input));
   for (const char* p = g_keys; *p;) {
     long f = strtol(p, const_cast<char**>(&p), 10);
     if (*p != ':')
@@ -365,8 +370,8 @@ void tap_keys() {
     if (f == g_frame || f == g_frame - 1) {
       mrb_value key = mrb_const_get(g_mrb, mrb_obj_value(input),
                                     mrb_intern(g_mrb, k, p - k));
-      mrb_funcall(g_mrb, mrb_obj_value(input),
-                  f == g_frame ? "press" : "release", 1, key);
+      mrb_funcall_id(g_mrb, mrb_obj_value(input),
+                     f == g_frame ? MRB_SYM(press) : MRB_SYM(release), 1, key);
     }
     if (*p == ',')
       ++p;

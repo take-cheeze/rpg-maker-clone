@@ -690,8 +690,17 @@ class RPG2k
   # mruby's `Module#to_s` (3rd/mruby/src/class.c's mrb_mod_to_s) resolves
   # through the identical mrb_class_path machinery and returns the same
   # qualified name ("RPG2k::Scene::Title") for free.
+  # Hosts call it every frame, and a class's path is built from its symbols' names each time (MRB_NO_CLASS_PATH_CACHE
+  # on the Wio), so the name is kept for as long as the top scene's class stays the same.
   def current_scene_name
-    @scenes.empty? ? "none" : @scenes.last.class.to_s
+    return "none" if @scenes.empty?
+
+    klass = @scenes.last.class
+    unless klass.equal?(@scene_name_class)
+      @scene_name_class = klass
+      @scene_name = klass.to_s
+    end
+    @scene_name
   end
 
   # RPG_RT.exe (and the RPG2000/2003 editor's own Test Play button) is launched
