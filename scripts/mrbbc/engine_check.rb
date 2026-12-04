@@ -45,7 +45,7 @@ Dir.mktmpdir('mrbbc-engine') do |dir|
   abort 'LCF::Array2D class not found' unless table
 
   index = table.body.body.find { |node| node.is_a?(Prism::ClassNode) && node.constant_path.full_name == 'RowIndex' }
-  names = %i[each_peek peek_step sparse_peek_step]
+  names = %i[each_peek peek_step sparse_peek_step read_row_bytes read_row_slice]
   iterators = table.body.body.select { |node| node.is_a?(Prism::DefNode) && names.include?(node.name) }
   abort 'LCF iteration methods changed' unless index && iterators.map(&:name).sort == names.sort
 
@@ -64,8 +64,14 @@ Dir.mktmpdir('mrbbc-engine') do |dir|
   ungetbyte = lcf_stream.body.body.find { |node| node.is_a?(Prism::DefNode) && node.name == :ungetbyte }
   abort 'StringIO pushback definitions changed' unless stream_members.size == 3 && ungetbyte
 
+  error_path = File.join(root, '3rd/mruby/mrblib/10error.rb')
+  errors = Prism.parse_file(error_path)
+  abort "cannot parse #{error_path}: #{errors.errors.map(&:message).join(', ')}" unless errors.success?
+  stop_iteration = errors.value.statements.body.find { |node| node.is_a?(Prism::ClassNode) && node.constant_path.full_name == 'StopIteration' }
+  abort 'mruby StopIteration definition not found' unless stop_iteration
+
   primitive_path = File.join(dir, 'lcf_primitives.rb')
-  File.write(primitive_path, "module LCF\n#{methods.map { |node| node.location.slice }.join("\n")}\n" \
+  File.write(primitive_path, "#{stop_iteration.location.slice}\nmodule LCF\n#{methods.map { |node| node.location.slice }.join("\n")}\n" \
                             "class Array2D\n#{index.location.slice}\n#{iterators.map { |node| node.location.slice }.join("\n")}\nend\nend\n" \
                             "class StringIO\n#{stream_members.map { |node| node.location.slice }.join("\n")}\n#{ungetbyte.location.slice}\nend\n")
   values.each do |value|
