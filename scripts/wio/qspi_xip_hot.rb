@@ -49,7 +49,7 @@ end
 
 # An identifier as STABLE_GLOB matches it: nil for a hashed namespace.
 def widen(ident)
-  return nil if ident.match?(/\Abc2cpp_cs_\h+\z/)
+  return nil if ident.match?(/\Abc2cpp_(?:cs|rt)_\h+\z/)
 
   ident.sub(/\A(bc2cpp_(?:cconst|mcnst|rt|const_scope)_)\d+\z/, '\1*').gsub(/(_(?:block_fallback|inline)_)\d+/, '\1*')
 end
