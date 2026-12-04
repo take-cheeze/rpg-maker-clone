@@ -13,7 +13,7 @@
 #                        board description of your own
 #     --config 'k=v;..'  the run (see app/wio/src/wio_renode_game_main.cxx)
 #     --expect REGEX     a line the log must have (repeatable)
-#     --seconds N        virtual-time budget (default 120)
+#     --seconds N        virtual-time budget (default 120); the run stops early once the firmware is done
 #     --font FILE        gothic.bin for kanji (the wio libmruby build's)
 #     --log FILE         keep the log there
 #     --trace FILE       also write Renode's PC trace of half a virtual second
@@ -29,7 +29,7 @@
 #     --card FILE        with --sd: the card image is FILE, made there when it does not exist, and the run writes
 #                        to it (the game's saves), so the next run with it sees them
 #     --qspi-out FILE    save the 4 MB QSPI flash when the run is over
-#     --qspi-in FILE     start from a saved flash (the same ELF and --config):
+#     --qspi-in FILE     start from a saved flash (the same ELF; the --config may differ):
 #                        a reboot, with the image cache as the last run left it
 #     --rom-graph FILE   ROM_GRAPH: a rom_graph=1 run's class graph C goes to FILE
 #     --framehash FILE   FRAMEHASH: the run's "FH <frame> <hash>" lines go to FILE
@@ -114,8 +114,9 @@ step=5
   [[ -n "$framehash" ]] && echo "machine LoadPlatformDescription @$repo_root/app/wio/renode/framehash.repl"
   [[ -n "$sd" ]] && echo "machine LoadPlatformDescription @$work/sdcard.repl"
   echo "sysbus LoadELF @$elf"
-  echo "sysbus LoadBinary @$work/game.rom $rom_base"
+  # The saved flash first, so this run's image (its --config) replaces the one the saving run had.
   [[ -n "$qspi_in" ]] && echo "sysbus LoadBinary @$qspi_in 0x04000000"
+  echo "sysbus LoadBinary @$work/game.rom $rom_base"
   # The buttons and the 5-way switch are active low: release them all.
   for p in 26 27 28; do echo "portc OnGPIO $p true"; done
   for p in 20 12 9 8 10; do echo "portd OnGPIO $p true"; done
@@ -132,19 +133,7 @@ step=5
   fi
   echo "cpu0 AddHook $(addr mrb_raise_nomemory) \"print('=== NOMEMORY'); cpu.RemoveHooksAt(cpu.PC)\""
   echo 'logLevel 3'
-  for ((t = 0; t < seconds; t += step)); do
-    if [[ -n "$trace" && $t == "$trace_at" ]]; then
-      echo "cpu0 CreateExecutionTracing \"trace\" @$trace PC"
-      echo 'emulation RunFor "00:00:00.5"'
-      echo 'cpu0 DisableExecutionTracing'
-    fi
-    echo "emulation RunFor \"00:00:0$step\""
-    echo "echo \"RESULT\""
-    echo "sysbus ReadDoubleWord $result"
-    echo "echo \"LOGLEN\""
-    echo "sysbus ReadDoubleWord 0x06000000"
-    echo "cpu0 PC"
-  done
+  echo "include @$work/run.py"
   [[ -n "$qspi_out" ]] &&
     echo "python \"import System; System.IO.File.WriteAllBytes('$qspi_out', monitor.Machine.SystemBus.ReadBytes(0x04000000, 0x400000))\""
   # The FH log: u32 bytes written at 0x0E040000, the text 16 bytes on.
@@ -156,6 +145,23 @@ step=5
   echo 'sysbus ReadBytes 0x06000000 0x10000'
   echo 'echo "DIAG_END"'
 } > "$work/run.resc"
+# The budget in steps, left as soon as the firmware leaves kRunning (0 before setup()): it halts then, and the rest of
+# the budget would cost wall time for nothing.
+cat > "$work/run.py" << EOF
+for t in range(0, $seconds, $step):
+    if "$trace" and t == $trace_at:
+        monitor.Parse('cpu0 CreateExecutionTracing "trace" @$trace PC')
+        monitor.Parse('emulation RunFor "00:00:00.5"')
+        monitor.Parse('cpu0 DisableExecutionTracing')
+    monitor.Parse('emulation RunFor "00:00:0$step"')
+    monitor.Parse('echo "RESULT"')
+    monitor.Parse('sysbus ReadDoubleWord $result')
+    monitor.Parse('echo "LOGLEN"')
+    monitor.Parse('sysbus ReadDoubleWord 0x06000000')
+    monitor.Parse('cpu0 PC')
+    if monitor.Machine.SystemBus.ReadDoubleWord($result) not in (0, 0x6A6E0001):
+        break
+EOF
 
 # This repo's peripherals, but for those a scripts/wio/renode_build.bash binary has built in: Renode stops at an
 # include of one it already has.

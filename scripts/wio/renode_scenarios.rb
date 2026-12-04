@@ -13,6 +13,7 @@ require 'open3'
 require 'optparse'
 require 'fileutils'
 require 'etc'
+require 'tmpdir'
 
 # The device scenario, as the Renode config and the expectations the board's log gave for it.
 SCENARIOS = [
@@ -29,8 +30,7 @@ SCENARIOS = [
     expects: ['\\[RPG2k-MAP\\] map=371', '\\[RPG2k-BATTLE\\] troop=1'] }
 ].freeze
 
-# Virtual seconds per run: the game ends at its frame count (about 20 frames a virtual second), and renode_game.bash
-# runs the whole budget regardless, so a budget well past that is wasted wall time.
+# Virtual seconds per run, an upper bound: renode_game.bash stops once the game has played its frame count.
 options = { seconds: 120, only: nil, log: nil, jobs: Etc.sysconf(Etc::SC_NPROCESSORS_ONLN) }
 OptionParser.new do |o|
   o.banner = 'usage: renode_scenarios.rb ELF GAME_DIR [--seconds N] [--only NAME] [--log DIR] [--jobs N]'
@@ -46,6 +46,24 @@ abort "no such game folder: #{game}" unless File.directory?(game)
 
 script = File.join(__dir__, 'renode_game.bash')
 chosen = SCENARIOS.select { |s| options[:only].nil? || s[:name] == options[:only] }
+FileUtils.mkdir_p(options[:log]) if options[:log]
+run = lambda do |name, config, expects, extra|
+  args = [script, elf, game, '--board', 'real', '--sd', 'pack', '--config', config, '--seconds', options[:seconds].to_s]
+  expects.each { |e| args += ['--expect', e] }
+  args += ['--log', File.join(options[:log], "#{name}.log")] if options[:log]
+  out, status = Open3.capture2e(*(args + extra))
+  [status.success?, out]
+end
+
+# QSPI_SEED: copying the database and the title's images into an empty QSPI cache is most of a cold boot's emulated
+# time, so one boot to the title fills it and every scenario starts from that flash, as a board that has booted the
+# game before does. The cold copy is the SD card step's first boot (.github/workflows/build.yml).
+tmp = Dir.mktmpdir('wio-scenarios')
+at_exit { FileUtils.rm_rf(tmp) }
+seed = File.join(tmp, 'qspi.bin')
+ok, out = run.call('seed', 'frames=1;new_game=0', ['file cache: copied RPG_RT\\.ldb'], ['--qspi-out', seed])
+abort "seed boot failed:\n#{out.lines.last(5).join}" unless ok && File.file?(seed)
+
 # Each run has its own work directory (renode_game.bash mktemp's it), so the runs share nothing but the CPUs.
 results = {}
 queue = Queue.new
@@ -54,14 +72,7 @@ workers = Array.new([options[:jobs], chosen.size].min) do
   Thread.new do
     until queue.empty?
       s = queue.pop(true) rescue break
-      args = [script, elf, game, '--board', 'real', '--sd', 'pack', '--config', s[:config], '--seconds', options[:seconds].to_s]
-      s[:expects].each { |e| args += ['--expect', e] }
-      if options[:log]
-        FileUtils.mkdir_p(options[:log])
-        args += ['--log', File.join(options[:log], "#{s[:name]}.log")]
-      end
-      out, status = Open3.capture2e(*args)
-      results[s[:name]] = [status.success?, out]
+      results[s[:name]] = run.call(s[:name], s[:config], s[:expects], ['--qspi-in', seed])
     end
   end
 end
