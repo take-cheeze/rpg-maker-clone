@@ -248,7 +248,6 @@ class RPG2k
         @confirm_window.z = 450
         @confirm_window.windowskin = @skin
         cc = contents_bitmap(CONFIRM_W - Window::BORDER * 2, labels.size * LINE_H)
-        cc.font.color = Color.new(255, 255, 255, 255)
         labels.each_with_index do |l, i|
           draw_system_text cc, 0, i * LINE_H, cc.width, LINE_H, l, @skin
         end
@@ -260,7 +259,6 @@ class RPG2k
       def refresh_left_window
         inner_w = COLUMN_W - Window::BORDER * 2
         c = contents_bitmap(inner_w, @names.size * LINE_H)
-        c.font.color = Color.new(255, 255, 255, 255)
         @names.each_with_index do |name, i|
           next if @picked.include?(i)
           draw_system_text c, 0, i * LINE_H, inner_w, LINE_H, name, @skin
@@ -271,7 +269,6 @@ class RPG2k
       def refresh_right_window
         inner_w = COLUMN_W - Window::BORDER * 2
         c = contents_bitmap(inner_w, @names.size * LINE_H)
-        c.font.color = Color.new(255, 255, 255, 255)
         @picked.each_with_index do |orig, i|
           next unless orig
           draw_system_text c, 0, i * LINE_H, inner_w, LINE_H, @names[orig], @skin

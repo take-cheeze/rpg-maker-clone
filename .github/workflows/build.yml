@@ -112,7 +112,7 @@ jobs:
       CORS_PROXY_URL: ${{ secrets.CORS_PROXY_URL }}
 
     steps:
-      - uses: nixbuild/nix-quick-install-action@v35
+      - uses: nixbuild/nix-quick-install-action@v36
 
       # Cache keys hash repository files, so checkout must finish before restores.
       - run: git config --global submodule.fetchJobs 4
@@ -657,7 +657,7 @@ jobs:
             3rd/inicpp 3rd/optcarrot
         run: ./scripts/checkout-submodules.bash
 
-      - uses: nixbuild/nix-quick-install-action@v35
+      - uses: nixbuild/nix-quick-install-action@v36
       - name: Restore and cache Nix store
         uses: nix-community/cache-nix-action@v7
         with:
@@ -875,7 +875,7 @@ jobs:
             3rd/inicpp 3rd/optcarrot
         run: ./scripts/checkout-submodules.bash
 
-      - uses: nixbuild/nix-quick-install-action@v35
+      - uses: nixbuild/nix-quick-install-action@v36
       - name: Restore and cache Nix store
         uses: nix-community/cache-nix-action@v7
         with:
@@ -993,7 +993,7 @@ jobs:
             3rd/inicpp 3rd/optcarrot
         run: ./scripts/checkout-submodules.bash
 
-      - uses: nixbuild/nix-quick-install-action@v35
+      - uses: nixbuild/nix-quick-install-action@v36
       - name: Restore and cache Nix store
         uses: nix-community/cache-nix-action@v7
         with:
@@ -1085,7 +1085,7 @@ jobs:
       - name: Init mruby submodules
         run: git submodule update --init --depth 1 3rd/mruby 3rd/mruby-stringio 3rd/mruby-marshal 3rd/mruby-onig-regexp 3rd/nfcxx
 
-      - uses: nixbuild/nix-quick-install-action@v35
+      - uses: nixbuild/nix-quick-install-action@v36
       - name: Restore and cache Nix store
         uses: nix-community/cache-nix-action@v7
         with:
@@ -1314,7 +1314,7 @@ jobs:
           SKIP_SUBMODULES: 3rd/optcarrot
         run: ./scripts/checkout-submodules.bash
 
-      - uses: nixbuild/nix-quick-install-action@v35
+      - uses: nixbuild/nix-quick-install-action@v36
       - name: Restore and cache Nix store
         uses: nix-community/cache-nix-action@v7
         with:
@@ -1583,7 +1583,7 @@ jobs:
         run: scripts/wio/renode_build.bash /tmp/wio-renode-build
 
       # The wio libmruby is a bc2cpp closed-world build, so it needs the bc2cpp shell's Ruby with Prism.
-      - uses: nixbuild/nix-quick-install-action@v35
+      - uses: nixbuild/nix-quick-install-action@v36
       - name: Restore and cache Nix store
         uses: nix-community/cache-nix-action@v7
         with:
@@ -2472,7 +2472,7 @@ jobs:
           name: psp-eboot
           path: eboot
 
-      - uses: nixbuild/nix-quick-install-action@v35
+      - uses: nixbuild/nix-quick-install-action@v36
 
       # The patch changes PPSSPP's output hash without touching the flake files,
       # so the key includes the patch. Otherwise it would silently restore the
@@ -2554,7 +2554,7 @@ jobs:
           name: psp-eboot
           path: eboot
 
-      - uses: nixbuild/nix-quick-install-action@v35
+      - uses: nixbuild/nix-quick-install-action@v36
 
       # Same key as psp-smoke, so this job reuses the PPSSPP build that step made.
       - name: Restore and cache Nix store
@@ -2848,7 +2848,7 @@ jobs:
         if: ${{ vars.CLONE_TEST262 == '1' }}
         run: git -C 3rd/quickjs -c submodule.test262.update=checkout submodule update --init --depth 1 test262
 
-      - uses: nixbuild/nix-quick-install-action@v35
+      - uses: nixbuild/nix-quick-install-action@v36
       - name: Restore and cache Nix store
         uses: nix-community/cache-nix-action@v7
         with:

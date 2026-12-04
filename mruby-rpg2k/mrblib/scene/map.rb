@@ -7165,7 +7165,6 @@ class RPG2k
         win.z = 300
         win.windowskin = @windowskin
         contents = contents_bitmap(inner_w, inner_h)
-        contents.font.color = Color.new(255, 255, 255, 255)
         lines.each_with_index do |line, i|
           contents.draw_text 0, i * INN_LINE_H, inner_w, INN_LINE_H, line
         end
@@ -7197,7 +7196,6 @@ class RPG2k
         win.z = 300
         win.windowskin = @windowskin
         c = contents_bitmap(gw - Window::BORDER * 2, INN_LINE_H)
-        c.font.color = Color.new(255, 255, 255, 255)
         c.draw_text 0, 0, c.width, INN_LINE_H, "#{@state.party.gold}#{gold_term}"
         win.contents = c
         win
@@ -7493,7 +7491,6 @@ class RPG2k
         win.z = 300
         win.windowskin = @windowskin
         c = contents_bitmap(inner_w, inner_h)
-        c.font.color = Color.new(255, 255, 255, 255)
         visible.each_with_index do |(label, _), i|
           c.draw_text 0, i * SHOP_LINE_H, inner_w, SHOP_LINE_H, label
         end
@@ -7564,7 +7561,6 @@ class RPG2k
         end
         inner_w = SCREEN_W - Window::BORDER * 2
         c = contents_bitmap(inner_w, SHOP_LINE_H)
-        c.font.color = Color.new(255, 255, 255, 255)
         c.draw_text 0, 0, inner_w, SHOP_LINE_H, id ? shop.model.description(id) : ''
         win.contents = c
       end
@@ -7597,7 +7593,6 @@ class RPG2k
         end
         inner_w = MSG_WIN_W - Window::BORDER * 2
         c = contents_bitmap(inner_w, SHOP_LINE_H)
-        c.font.color = Color.new(255, 255, 255, 255)
         c.draw_text 0, 0, inner_w, SHOP_LINE_H, text
         win.contents = c
       end
@@ -7636,7 +7631,6 @@ class RPG2k
         end
         inner_w = MSG_WIN_W - Window::BORDER * 2
         c = contents_bitmap(inner_w, text_lines.length * MSG_LINE_H)
-        c.font.color = Color.new(255, 255, 255, 255)
         text_lines.each_with_index do |line, i|
           c.draw_text 0, i * MSG_LINE_H, inner_w, MSG_LINE_H, line
         end
@@ -7661,7 +7655,6 @@ class RPG2k
         return unless visible
         gw = SHOP_STATUS_W
         c = contents_bitmap(gw - Window::BORDER * 2, SHOP_LINE_H)
-        c.font.color = Color.new(255, 255, 255, 255)
         c.draw_text 0, 0, c.width, SHOP_LINE_H,
                     "#{@state.party.gold}#{shop_gold_term}"
         shop.gold.contents = c
@@ -7723,7 +7716,6 @@ class RPG2k
         end
         inner_w = SHOP_STATUS_W - Window::BORDER * 2
         c = contents_bitmap(inner_w, SHOP_LINE_H * 2)
-        c.font.color = Color.new(255, 255, 255, 255)
         c.draw_text 0, 0, inner_w, SHOP_LINE_H, term(:possessed_items)
         c.draw_text 0, SHOP_LINE_H, inner_w, SHOP_LINE_H, term(:equipped_items)
         c.draw_text 0, 0, inner_w, SHOP_LINE_H, @state.party.item_count(id).to_s, 2
@@ -8179,7 +8171,7 @@ class RPG2k
       # (the scene harnesses construct a map directly).
       def map_properties
         return nil unless respond_to?(:map_tree) && map_tree
-        LCF.field?(map_tree, :map_properties) ? map_tree[:map_properties] : nil
+        LCF.field(map_tree, :map_properties)
       rescue StandardError => e
         $stderr.puts "[RPG2k] map properties unreadable: #{e.class}: #{e.message}"
         nil
@@ -8684,7 +8676,6 @@ class RPG2k
         win.z = 400
         win.windowskin = @windowskin
         c = contents_bitmap(inner_w, inner_h)
-        c.font.color = Color.new(255, 255, 255, 255)
         c.draw_text 0, 0, inner_w, NAME_CELL_H, "Name: #{ui[:name]}"
         name_cells.each_with_index do |cell, i|
           cx = (i % NAME_COLS) * NAME_CELL_W
@@ -9625,8 +9616,8 @@ class RPG2k
           # this project's own standing rule against new citations there);
           # the blank/"(OFF)" no-op convention mirrors #play_animation_se's
           # own already-established handling of the identical field.
-          se = LCF.field?(t, :se) ? t[:se] : nil
-          name = se && LCF.field?(se, :file) ? se[:file] : nil
+          se = LCF.field(t, :se)
+          name = LCF.field(se, :file)
           next unless name && !name.empty? && name != '(OFF)'
           # See ANIM_SE_MAX_FRAME's own citation: a timing at frame 21+ never
           # sounds under genuine RPG_RT, confirmed by an actual wine capture.
@@ -9775,7 +9766,7 @@ class RPG2k
       # `visible` guard uses. Clamped both ways so a database carrying an
       # out-of-range value cannot ask for a negative or over-255 opacity.
       def animation_cell_opacity(cell)
-        t = LCF.field?(cell, :transparency) ? cell[:transparency] : nil
+        t = LCF.field(cell, :transparency)
         t = 0 if t.nil?
         t = 0 if t < 0
         t = 100 if t > 100
@@ -9794,7 +9785,7 @@ class RPG2k
       # `transparency`; no ceiling, matching that a picture's own zoom has none
       # either.
       def animation_cell_zoom(cell)
-        z = LCF.field?(cell, :zoom) ? cell[:zoom] : nil
+        z = LCF.field(cell, :zoom)
         z = 100 if z.nil?
         z = 0 if z < 0
         z
@@ -11404,9 +11395,9 @@ class RPG2k
         return unless row && LCF.field?(row, :footstep) && LCF.field?(row, :on_damage_se)
         return if row[:on_damage_se] && !damaged
         se = row[:footstep]
-        name = se && LCF.field?(se, :file) ? se[:file] : nil
+        name = LCF.field(se, :file)
         return if name.nil? || name.empty? || name == '(OFF)'
-        balance = LCF.field?(se, :balance) ? se[:balance] : 50
+        balance = LCF.field(se, :balance, 50)
         RGSS::Audio.se_play(name, se[:volume], se[:pitch], balance)
       rescue StandardError => e
         $stderr.puts "[RPG2k] Terrain: footstep SE playback failed: #{e.message}"
@@ -11448,7 +11439,7 @@ class RPG2k
       def current_encounter_steps
         return @state.encounter_rate if @state.encounter_rate
         row = map_node_properties
-        row && LCF.field?(row, :encount_steps) ? row[:encount_steps] : 25
+        LCF.field(row, :encount_steps, 25)
       end
 
       # The current map's own map-tree node row -- Game::MapAccess's per-id
@@ -11503,7 +11494,7 @@ class RPG2k
         props.each do |_, row|
           next unless LCF.field?(row, :type) && row[:type] == 2
           next unless LCF.field?(row, :parent_map_id) && row[:parent_map_id] == @state.map_id
-          area = LCF.field?(row, :area) ? row[:area] : nil
+          area = LCF.field(row, :area)
           next unless area && area_contains?(area, @state.x, @state.y)
           troops.concat(troop_ids(row))
         end
@@ -11518,7 +11509,7 @@ class RPG2k
         return true unless tag && tag > 0 && LCF.field?(db, :enemy_group)
         troop = db[:enemy_group][tid]
         return true unless troop
-        ts = LCF.field?(troop, :terrain_set) ? troop[:terrain_set] : nil
+        ts = LCF.field(troop, :terrain_set)
         return true unless ts
         ts.size < tag || (ts[tag - 1] || 0) != 0
       end
@@ -11579,7 +11570,7 @@ class RPG2k
         # it) can actually do.
         terrain = terrain_row_at(@state.x, @state.y)
         return unless terrain
-        rate = LCF.field?(terrain, :encounter_rate) ? terrain[:encounter_rate] : 100
+        rate = LCF.field(terrain, :encounter_rate, 100)
         @state.encounter_total += rate
         # total / steps >= threshold (steps > 0 here): the floored quotient answers the same, and threshold * steps
         # would pass 32 bits at the last row's sentinel.

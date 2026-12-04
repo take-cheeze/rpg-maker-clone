@@ -54,7 +54,7 @@ class_results:
     - 624a40811e85cd00d92afaffc251a7b9c55f564c87eb71115e9e7d88cb68f716
     - 3b2e01cabef6979bfa61c3e8b1c041110196e587418fe881213a7847609ef38b
     # Classes and methods looked up by symbol (MRB_NO_PRESYM_NAMES); the natives' result classes are the same.
-    - 15d4fe19dee0059f2ba7e66c440b344778f987a18dfd11e169029f4dc4012ec9
+    - e10b774198d7d77c5974fb7c5ccc8750432be1e03f35b4e6d5a65ae9f2d36368
   # Added to the tree's facts: `kind` must match the tree's kind for a fact the tree already has.
   facts:
     to_s:

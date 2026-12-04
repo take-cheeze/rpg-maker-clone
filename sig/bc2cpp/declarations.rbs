@@ -64,6 +64,7 @@ module LCF
   def self.encode: (untyped, untyped) -> untyped
   def self.encode_move_commands: (untyped) -> untyped
   def self.exp_default: () -> untyped
+  def self.field: (untyped, untyped, ?untyped) -> untyped
   def self.field?: (untyped, untyped) -> untyped
   def self.int16_format: (untyped) -> untyped
   def self.level_max: () -> untyped
