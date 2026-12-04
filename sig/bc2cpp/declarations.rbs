@@ -7414,7 +7414,7 @@ class RPG2k::Scene::Map
   def load_face: (Game::MessageConfig) -> untyped
   def load_windowskin: () -> untyped
   %a{bc2cpp:hint}
-  def map_properties: () -> LCF::Array2D
+  def map_properties: () -> LCF::Array2D?
   %a{bc2cpp:hint}
   def message_line_offset: (untyped) -> Integer
   def message_window_open?: () -> (false | true)
@@ -7482,7 +7482,7 @@ class RPG2k::Scene::Map
   %a{bc2cpp:hint}
   def store_event_draw_sigs: () -> Array
   %a{bc2cpp:hint}
-  def terrain_row_at: (untyped, untyped) -> LCF::Array1D
+  def terrain_row_at: (untyped, untyped) -> LCF::Array1D?
   def tick_flash: (untyped) -> untyped
   def try_open_debug_menu: () -> untyped
   def update: () -> untyped
@@ -12221,7 +12221,7 @@ class RPG2k::Scene::Map
   def start_map_animation: (untyped) -> Hash?
   def start_player_route: (untyped, untyped) -> Hash?
   def start_player_slide: () -> bool
-  def step_event: (untyped, ?untyped) -> bool
+  def step_event: (untyped, ?untyped) -> bool?
   def step_events: (?untyped) -> nil
   def step_movement: () -> (bool | nil)
   def sync_player_route_to_state: () -> Hash?
