@@ -9,6 +9,7 @@ on:
       - 3rd/mruby-stringio
       - Gemfile*
       - scripts/mrbbc/**
+      - mruby-lcf/mrblib/lcf.rb
       - mruby-lcf/src/**
       - mruby-lcf/cp932_to_unicode.rb
       - mruby-rgss/src/profiler.*

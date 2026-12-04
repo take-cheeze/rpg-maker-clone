@@ -1,8 +1,10 @@
 # Native engine calls from Ruby lowered by mrbbc; the native gems are initialized by engine_driver.cxx.
 module LCF
   def self.round_trip(n)
-    bytes = append_ber('', n)
-    ber_value(bytes)
+    bytes = write_ber(n)
+    raise 'String byte hash' unless bytes.hash == String.new(bytes).hash
+    raise 'native BER value' unless ber_value(bytes) == n
+    read_ber(StringIO.new(bytes))
   end
 
   def self.text_round_trip(text)
@@ -15,6 +17,18 @@ end
   raise 'int32 round trip' unless LCF.unpack_int32(LCF.pack_int32([n])) == [n]
 end
 raise 'CP932 round trip' unless LCF.text_round_trip("\xe3\x81\x82") == "\xe3\x81\x82"
+
+begin
+  LCF.read_ber(StringIO.new("\x80"))
+  raise 'truncated BER accepted'
+rescue RuntimeError => e
+  raise 'LCF truncation error' unless e.message == 'truncated BER integer'
+end
+raise 'LCF byte cache' unless LCF.byte_str(255) == "\xff" && LCF.byte_str(255).frozen?
+raise 'LCF empty cache' unless LCF.empty_str == '' && LCF.empty_str.frozen?
+raise 'LCF byte slice' unless LCF.chunk_str('abc', 1, 1) == 'b'
+raise 'LCF string pool' unless LCF.pool_str(String.new('abc')).equal?(LCF.pool_str(String.new('abc')))
+raise 'LCF pooled freeze' unless LCF.pool_str('abc').frozen?
 
 table = LCF::ShortArray.new(3)
 table.set(0, -32768)
@@ -34,7 +48,7 @@ RGSS::Profiler.reset
 RGSS::Profiler.enabled = false
 raise 'native profiler setter' if RGSS::Profiler.enabled?
 
-io = StringIO.new("\x80\xffabc")
+io = StringIO.new(String.new("\x80\xffabc"))
 raise 'native C getbyte' unless io.getbyte == 128 && io.getbyte == 255
 raise 'native C position' unless io.pos == 2
 raise 'native C read' unless io.read(2) == 'ab'

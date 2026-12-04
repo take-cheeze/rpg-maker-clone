@@ -2,6 +2,7 @@
 # frozen_string_literal: true
 
 require 'open3'
+require 'prism'
 require 'rbconfig'
 require 'tmpdir'
 
@@ -24,17 +25,29 @@ run = lambda do |*args, **options|
 end
 
 onig_inc, onig_lib = run.call('bash', File.join(runtime, 'onigmo.sh')).lines.map(&:strip)
-natives = %w[append_ber ber_value cp932_to_utf8 utf8_to_cp932 pack_int32 unpack_int32
+natives = %w[ber_shift append_ber ber_value cp932_to_utf8 utf8_to_cp932 pack_int32 unpack_int32
              initialize get set each to_a to_lcf unpack enabled= enabled? stats reset
              getbyte pos pos= eof? seek read write close closed? rewind]
 Dir.mktmpdir('mrbbc-engine') do |dir|
   run.call({ 'cp932_table' => File.join(root, 'data/unicode-mappings/bestfit932.txt') },
            RbConfig.ruby, File.join(root, 'mruby-lcf/cp932_to_unicode.rb'), chdir: dir)
+  codec_path = File.join(root, 'mruby-lcf/mrblib/lcf.rb')
+  parsed = Prism.parse_file(codec_path)
+  abort "cannot parse #{codec_path}: #{parsed.errors.map(&:message).join(', ')}" unless parsed.success?
+  codec = parsed.value.statements.body.find { |node| node.is_a?(Prism::ModuleNode) && node.constant_path.full_name == 'LCF' }
+  abort 'LCF module not found' unless codec
+
+  names = %i[read_ber write_ber byte_str empty_str chunk_str pool_str]
+  methods = codec.body.body.select { |node| node.is_a?(Prism::DefNode) && names.include?(node.name) }
+  abort 'LCF primitive methods changed' unless methods.map(&:name).sort == names.sort
+
+  primitive_path = File.join(dir, 'lcf_primitives.rb')
+  File.write(primitive_path, "module LCF\n#{methods.map { |node| node.location.slice }.join("\n")}\nend\n")
   values.each do |value|
     env = { 'BC2CPP_NO_MRBC' => '1', 'BC2CPP_MRBBC_LOWER' => lower, 'OUT_DIR' => dir, 'OUT_SYMBOL' => 'engine',
             'BC2CPP_MRBBC_NATIVE' => natives.join(',') }
     ir = run.call(env, RbConfig.ruby, File.join(nfcxx, 'bc2cpp/tools/bc2cpp/bc2cpp.rb'),
-                  '--backend=mrbbc', "--mrbbc-value=#{value}", File.join(__dir__, 'engine.rb'))
+                  '--backend=mrbbc', "--mrbbc-value=#{value}", primitive_path, File.join(__dir__, 'engine.rb'))
     File.write(File.join(dir, 'engine.ir'), ir)
     File.write(File.join(dir, 'engine.ssa'), run.call(RbConfig.ruby, File.join(nfcxx, 'scripts/pathb-qbe-emit.rb'), File.join(dir, 'engine.ir')))
     File.write(File.join(dir, 'engine.s'), run.call(qbe, File.join(dir, 'engine.ssa')))
