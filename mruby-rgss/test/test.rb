@@ -1543,6 +1543,12 @@ assert "RGSS::Bitmap::LoadError carries the path and reason apart" do
   assert_true err.kind_of?(RuntimeError)
 end
 
+assert "RGSS::Bitmap.try_load is nil where Bitmap.new raises, and the reason is kept" do
+  assert_nil RGSS::Bitmap.try_load("Graphics/Characters/023-Gunner01")
+  assert_true RGSS::Bitmap.failure_reason("Graphics/Characters/023-Gunner01").include?("not found")
+  assert_raise(RGSS::Bitmap::LoadError) { RGSS::Bitmap.new("Graphics/Characters/023-Gunner01") }
+end
+
 # ---- Loading assets out of an encrypted archive ---------------------------
 #
 # A released RPG Maker game packs its whole Graphics/ tree into Game.rgssad /
@@ -1605,6 +1611,19 @@ assert "RGSS::Bitmap reports undecodable packed bytes instead of crashing" do
   RGSS.asset_archive = archive
   begin
     assert_raise(RuntimeError) { RGSS::Bitmap.new("Graphics/System/Junk") }
+  ensure
+    RGSS.asset_archive = nil
+  end
+end
+
+assert "RGSS::Bitmap.try_load loads what Bitmap.new loads, and is nil for undecodable bytes" do
+  archive = FakeArchive.new({ "Graphics/System/Window" => XYZ_3X2, "Graphics/System/Junk" => "not an image at all" })
+  RGSS.asset_archive = archive
+  begin
+    b = RGSS::Bitmap.try_load("Graphics/System/Window", true)
+    assert_equal 3, b.width
+    assert_equal 0.0, b.get_pixel(0, 0).alpha
+    assert_nil RGSS::Bitmap.try_load("Graphics/System/Junk")
   ensure
     RGSS.asset_archive = nil
   end

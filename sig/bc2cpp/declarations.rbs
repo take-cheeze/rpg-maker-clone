@@ -949,6 +949,7 @@ class RGSS::Bitmap
   def font=: (untyped) -> untyped
   def init_from_archive: (untyped, untyped) -> untyped
   def self.failure_reason: (untyped) -> untyped
+  def self.try_load: (untyped, ?untyped) -> untyped
 end
 # bc2cpp-native: base_rgss
 class RGSS::Bitmap::LoadError < RuntimeError

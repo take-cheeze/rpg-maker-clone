@@ -1,0 +1,1 @@
+- RPG2000: entering a map with no events no longer logs "event setup failed" and skips the rest of event setup.
