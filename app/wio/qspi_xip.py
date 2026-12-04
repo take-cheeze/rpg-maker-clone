@@ -46,13 +46,15 @@ def _patterns(path):
 def _write_fragments(build):
     rules = _patterns(os.path.join(HERE, "qspi_xip_placement.txt"))
     rules += [("internal", g) for _, g in _patterns(os.path.join(HERE, "qspi_xip_hot.txt"))]
-    # A pinned function stays internal whatever GCC's guess about it.
-    prefixes = {"internal": [".text.", ".text.hot.", ".text.unlikely."], "text": [".text."], "rodata": [".rodata."]}
+    # A pinned function stays internal whatever GCC's guess about it, and so do its string literals, which
+    # -fdata-sections names after it.
+    forms = {"internal": [".text.%s", ".text.hot.%s", ".text.unlikely.%s", ".rodata.%s.str1.*"],
+             "text": [".text.%s"], "rodata": [".rodata.%s"]}
     # Only libmruby's code moves (its LTO unit, or its members with WIO_LTO=0): the Arduino core, the USB stack, the
     # LCD driver and newlib stay internal whatever their names.
     files = {"internal": ["*"], "text": LIBMRUBY, "rodata": LIBMRUBY}
     for where in ("internal", "text", "rodata"):
-        lines = ["%s(%s)" % (f, " ".join(p + g for p in prefixes[where]))
+        lines = ["%s(%s)" % (f, " ".join(p % g for p in forms[where]))
                  for w, g in rules if w == where for f in files[where]]
         if where != "internal":
             lines += ["%s(.%s .%s.*)" % (o, where, where) for o in COLD_OBJECTS]
