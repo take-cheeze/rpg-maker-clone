@@ -16,6 +16,7 @@
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 int ftruncate(int fd, off_t length) {
@@ -64,6 +65,14 @@ pid_t waitpid(pid_t pid, int* status, int options) {
 // always-0 mask), and the previous mask it reports back is always 0 too.
 mode_t umask(mode_t mask) {
   (void)mask;
+  return 0;
+}
+
+// mruby-time (Time.now, File#mtime) links timespec_get, which pspdev's newlib
+// lacks. Returning 0 is C11's failure report, so no time is made up.
+int timespec_get(struct timespec* ts, int base) {
+  (void)ts;
+  (void)base;
   return 0;
 }
 
