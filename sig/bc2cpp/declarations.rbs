@@ -317,7 +317,6 @@ end
 class LCF::Tree
   def selected_id: () -> untyped
   def maps: () -> untyped
-  def self.packed: (untyped) -> untyped
 end
 # bc2cpp-native: base_lcf
 class StringIO
@@ -1395,7 +1394,6 @@ class Game::Battle
   def surviving_states: (untyped) -> untyped
   def swing: (untyped, untyped, ?untyped) -> untyped
   def sync_allies_from_party: () -> untyped
-  def target_enemy_index: (untyped) -> untyped
   def terminate: () -> untyped
   def terminated?: () -> untyped
   def to_hit: (untyped, untyped) -> untyped
@@ -1609,7 +1607,6 @@ end
 module Game::CommonEvent
   def self.eager?: () -> untyped
   def self.eager_load: (untyped) -> untyped
-  def self.eligible: (untyped, untyped) -> untyped
   def self.load: (untyped) -> untyped
 end
 # bc2cpp-native: base_rpg
@@ -11293,7 +11290,7 @@ class Game::Character
   def event_id: () -> nil
   def fixed_facing: () -> bool?
   def jumped: () -> bool?
-  def direction_toward: (untyped, untyped) -> Integer
+  def direction_toward: (Integer tx, Integer ty) -> Integer
   def initialize: (?untyped, ?untyped, ?untyped) -> nil
   def jump: (untyped, untyped) -> bool
   def move_diagonal: (untyped, untyped) -> bool
@@ -11964,7 +11961,7 @@ class RPG2k::Scene::Base
   def update: () -> nil
   def utf8_chars_bytewise: (untyped) -> Array
   def value_font_color: (untyped, untyped, untyped) -> Integer
-  def wrap_text_to_width: (untyped, untyped, untyped) -> Array
+  def wrap_text_to_width: (RGSS::Bitmap c, String text, Integer w) -> Array
 end
 
 # bc2cpp-native: typed_returns
@@ -12050,7 +12047,7 @@ class RPG2k::Scene::Battle
   def rebuild_battle_back: (untyped) -> RGSS::Sprite
   def refresh_battle_status: () -> RPG2k::Window?
   def remove_fled_monster: (untyped) -> nil
-  def reposition_actor_sprite: (untyped) -> RGSS::Sprite?
+  def reposition_actor_sprite: (Game::Battle::Combatant combatant) -> RGSS::Sprite?
   def reveal_battle_banner_line: () -> bool
   def reveal_battle_monster: (untyped) -> RGSS::Sprite?
   def run_battle_events: (?untyped, ?untyped) -> bool
@@ -14145,4 +14142,16 @@ end
 class Game::EventPositions
   # Packed 3-byte-per-id position buffer.
   @data: String
+end
+class LCF::Tree
+  def self.packed: (Array ids) -> untyped
+end
+class RPG2k
+  def initialize: (Array args) -> untyped
+end
+class Game::Battle
+  def target_enemy_index: (Game::Battle::Combatant? source) -> untyped
+end
+module Game::CommonEvent
+  def self.eligible: (Array events, untyped switches) -> untyped
 end

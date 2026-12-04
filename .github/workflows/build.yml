@@ -1631,8 +1631,8 @@ jobs:
           ~/.platformio/packages/toolchain-gccarmnoneeabi/bin/arm-none-eabi-nm .pio/build/wio/firmware.elf |
             grep -q ' [VR] mrb_rom_class_graph$' || { echo '::error::wio links no ROM class graph'; exit 1; }
 
-      # `pio run` for the SD uploader prunes .pio/build/wio, and the links below prune the other build folders, so
-      # the firmware the job still uses is kept here and put back after the links.
+      # `pio run` for the SD uploader prunes .pio/build/wio, so the firmware the job still uses is kept here and put
+      # back after the links.
       - name: Keep the wio firmware build
         run: |
           rm -rf "$RUNNER_TEMP/keep-wio" && cp -a .pio/build/wio "$RUNNER_TEMP/keep-wio"
@@ -1667,10 +1667,6 @@ jobs:
       - name: Build the SD uploader
         run: pio run -e wio_sd_upload 2>&1 | tee build-wio/pio-wio_sd_upload.log
 
-      - name: Keep the SD uploader build
-        run: |
-          rm -rf "$RUNNER_TEMP/keep-sd" && cp -a .pio/build/wio_sd_upload "$RUNNER_TEMP/keep-sd"
-
       - name: Upload the SD uploader
         uses: actions/upload-artifact@v7
         with:
@@ -1682,19 +1678,32 @@ jobs:
         # wio_boot (app/wio/src/wio_rgss_boot_main.cxx) echoes the buttons on the LCD; wio_renode_game plays a game from a
         # simulated card and links the graph too (app/wio/rom_graph.py); wio_renode_game_heapwalk is wio_renode_game plus
         # a malloc wrapper (app/wio/src/wio_heapwalk.cxx), the first to outgrow internal flash. Each env builds its own
-        # objects. They link one after another: concurrent `pio run`s remove each other's build folders.
+        # objects, and each LTO link runs on one core, so they run side by side.
         env:
           WIO_MRUBY_BUILD_DIR: ${{ github.workspace }}/build-wio/wio
           WIO_UNIALGO_LIB_DIR: ${{ github.workspace }}/build-wio/unialgo
         run: |
-          # `pio run` removes the other environments' build folders (wio, wio_sd_upload), and concurrent runs can remove
-          # each other's output, so the links run one after another and the folders this job still uses are put back.
-          for e in wio_boot wio_renode_game wio_renode_game_heapwalk; do
-            pio run -e "$e" > "$RUNNER_TEMP/pio-$e.log" 2>&1 || { echo "::error::pio run -e $e failed"; cat "$RUNNER_TEMP/pio-$e.log"; exit 1; }
+          # `pio run` empties its whole build directory when the project checksum (the config with its environment
+          # variables) differs from the last run's, so each link has a build directory of its own and its env folder is
+          # copied into .pio/build afterwards. The SD uploader's run pruned .pio/build/wio, so it is put back.
+          envs=(wio_boot wio_renode_game wio_renode_game_heapwalk)
+          mkdir -p .pio/build/wio_boot  # env:wio_boot's -Wl,-Map path
+          pids=()
+          for e in "${envs[@]}"; do
+            PLATFORMIO_BUILD_DIR="$RUNNER_TEMP/pio-build-$e" pio run -e "$e" > "$RUNNER_TEMP/pio-$e.log" 2>&1 &
+            pids+=($!)
           done
-          rm -rf .pio/build/wio .pio/build/wio_sd_upload
+          failed=0
+          for i in "${!envs[@]}"; do
+            e=${envs[$i]}
+            wait "${pids[$i]}" || { echo "::error::pio run -e $e failed"; cat "$RUNNER_TEMP/pio-$e.log"; failed=1; }
+          done
+          [ "$failed" = 0 ]
+          for e in "${envs[@]}"; do
+            mkdir -p ".pio/build/$e" && cp -a "$RUNNER_TEMP/pio-build-$e/$e/." ".pio/build/$e/"
+          done
+          rm -rf .pio/build/wio
           cp -a "$RUNNER_TEMP/keep-wio" .pio/build/wio
-          cp -a "$RUNNER_TEMP/keep-sd" .pio/build/wio_sd_upload
           ~/.platformio/packages/toolchain-gccarmnoneeabi/bin/arm-none-eabi-nm .pio/build/wio_renode_game/firmware.elf |
             grep -q ' [VR] mrb_rom_class_graph$' || { echo '::error::wio_renode_game links no ROM class graph'; exit 1; }
           ruby scripts/wio/qspi_xip_check.rb .pio/build/wio_renode_game/firmware.elf

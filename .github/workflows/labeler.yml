@@ -1,14 +1,12 @@
 # Label pull requests from the paths they touch, per .github/labeler.yml.
 #
-# `pull_request_target` rather than `pull_request` so a pull request from a
-# fork can be labelled too (the `/preview` flow in build.yml already expects
-# fork branches). Nothing from the pull request is checked out or run here —
-# the action only reads the changed file list and the rules on master — so the
-# write-scoped token never meets the branch's code.
+# `pull_request`, not `pull_request_target`: GitHub blocks the latter on
+# public repositories unless an Actions policy allows it. A fork's PR gets a
+# read-only token, so it is skipped and labelled by hand.
 name: PR labeler
 
 on:
-  pull_request_target:
+  pull_request:
     types: [ opened, synchronize, reopened, ready_for_review ]
 
 permissions:
@@ -21,6 +19,7 @@ concurrency:
 
 jobs:
   label:
+    if: github.event.pull_request.head.repo.full_name == github.repository
     # Nothing here but the labeler action itself -- no checkout, no build
     # tooling -- so the small `ubuntu-slim` image (1 CPU, 5 GB RAM, 15-minute
     # cap) covers it at a lower rate. See `preview-gate` in build.yml for the

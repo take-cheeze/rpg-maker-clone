@@ -43,6 +43,7 @@ Import("env")  # noqa: F821  (injected by PlatformIO/SCons)
 
 GUARD = "RPGMAKER_WIO_TFT_NO_EXTRA_FONTS"
 
+GLCD_PREFIX = "#define LOAD_GLCD"
 FONT_LINES = [
     "#define LOAD_FONT2  // Font 2.",
     "#define LOAD_FONT4  // Font 4.",
@@ -65,28 +66,41 @@ def patch_user_setup():
     with open(path, "r") as f:
         lines = f.read().split("\n")
 
-    if any(GUARD in line for line in lines):
-        return  # already patched
+    changed = False
+    glcd = next((i for i, line in enumerate(lines) if line.startswith(GLCD_PREFIX)), None)
+    if glcd is not None and not (glcd > 0 and GUARD in lines[glcd - 1]):
+        lines[glcd + 1 : glcd + 1] = [
+            "#endif // %s (app/wio/patch_tft_espi_fonts.py)" % GUARD
+        ]
+        lines[glcd:glcd] = [
+            "#ifndef %s // added by app/wio/patch_tft_espi_fonts.py" % GUARD
+        ]
+        changed = True
 
-    idx = [
-        next(
-            (i for i, line in enumerate(lines) if line.startswith(prefix)),
-            None,
+    if not any(GUARD in line and "LOAD_GLCD" not in (lines[i + 1] if i + 1 < len(lines) else "") for i, line in enumerate(lines)):
+        idx = [
+            next(
+                (i for i, line in enumerate(lines) if line.startswith(prefix)),
+                None,
+            )
+            for prefix in FONT_LINES
+        ]
+        assert None not in idx and idx == list(range(idx[0], idx[0] + len(idx))), (
+            "Seeed_Arduino_LCD User_Setup.h font block not found as 5 consecutive "
+            "lines -- library version changed?"
         )
-        for prefix in FONT_LINES
-    ]
-    assert None not in idx and idx == list(range(idx[0], idx[0] + len(idx))), (
-        "Seeed_Arduino_LCD User_Setup.h font block not found as 5 consecutive "
-        "lines -- library version changed?"
-    )
 
-    first, last = idx[0], idx[-1]
-    lines[last + 1 : last + 1] = [
-        "#endif // %s (app/wio/patch_tft_espi_fonts.py)" % GUARD
-    ]
-    lines[first:first] = [
-        "#ifndef %s // added by app/wio/patch_tft_espi_fonts.py" % GUARD
-    ]
+        first, last = idx[0], idx[-1]
+        lines[last + 1 : last + 1] = [
+            "#endif // %s (app/wio/patch_tft_espi_fonts.py)" % GUARD
+        ]
+        lines[first:first] = [
+            "#ifndef %s // added by app/wio/patch_tft_espi_fonts.py" % GUARD
+        ]
+        changed = True
+
+    if not changed:
+        return
 
     with open(path, "w") as f:
         f.write("\n".join(lines))
