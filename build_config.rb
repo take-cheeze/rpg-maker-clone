@@ -1165,6 +1165,9 @@ if wio
       # Every symbol on wio is a compile-time presym or inline symbol; omit runtime symtbl/symhash interning. Interning
       # any other name raises. WIO_NO_RUNTIME_SYMBOLS=0 keeps the runtime table.
       t.defines << 'MRB_NO_RUNTIME_SYMBOLS' if ENV['WIO_NO_RUNTIME_SYMBOLS'] != '0'
+      # No presym name table either (scripts/wio/presym_names.rb turns a log's symbols back into names): a name only
+      # becomes a symbol while compiling (3rd/mruby include/mruby/presym/strict.h), and a symbol's text is its number.
+      t.defines << 'MRB_NO_PRESYM_NAMES' if ENV['WIO_NO_RUNTIME_SYMBOLS'] != '0' && ENV['WIO_NO_PRESYM_NAMES'] != '0'
       # The boot's classes can come from a ROM class graph the firmware links (scripts/wio/rom_graph.bash): const in
       # flash, with their changing parts in RAM. Without one linked, every class is on the heap as before.
       t.defines << 'MRB_ROM_CLASS_GRAPH' if rom_class_graph?

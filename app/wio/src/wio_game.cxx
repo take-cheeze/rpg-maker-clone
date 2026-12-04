@@ -8,6 +8,7 @@
 #include <mruby/array.h>
 #include <mruby/class.h>
 #include <mruby/error.h>
+#include <mruby/presym.h>
 #include <mruby/string.h>
 #include <mruby/variable.h>
 
@@ -62,8 +63,8 @@ mrb_value full_gc(mrb_state* M, void*) {
   return mrb_nil_value();
 }
 
-void set_const(mrb_state* M, const char* name, mrb_value v) {
-  mrb_const_set(M, mrb_obj_value(M->object_class), mrb_intern_cstr(M, name), v);
+void set_const(mrb_state* M, mrb_sym name, mrb_value v) {
+  mrb_const_set(M, mrb_obj_value(M->object_class), name, v);
 }
 
 }  // namespace
@@ -166,19 +167,19 @@ bool wio_game_new(mrb_state* M, const WioGameOptions& opt, bool from_sd) {
   // from the cache (FILE_CACHE).
   rgss_set_file_map(wio_game_file_map);
   lcf_set_file_map(wio_game_lcf_map);
-  set_const(M, "GAME_DIR", mrb_str_new_cstr(M, WIO_GAME_ROOT));
-  set_const(M, "RTP_DIR", mrb_str_new_cstr(M, ""));
-  set_const(M, "TEST_PLAY", mrb_false_value());
-  set_const(M, "NO_RENDER_WAIT", mrb_bool_value(opt.no_render_wait));
-  set_const(M, "RPG2K_NEW_GAME", mrb_bool_value(opt.new_game));
-  set_const(M, "RPG2K_CONTINUE", mrb_false_value());
-  set_const(M, "RPG2K_PREVIEW_MAP", mrb_fixnum_value(opt.preview_map));
-  set_const(M, "RPG2K_BATTLE_TROOP", mrb_fixnum_value(opt.battle_troop));
-  set_const(M, "RPG2K_BATTLE_PLAY", mrb_bool_value(opt.battle_play));
+  set_const(M, MRB_SYM(GAME_DIR), mrb_str_new_cstr(M, WIO_GAME_ROOT));
+  set_const(M, MRB_SYM(RTP_DIR), mrb_str_new_cstr(M, ""));
+  set_const(M, MRB_SYM(TEST_PLAY), mrb_false_value());
+  set_const(M, MRB_SYM(NO_RENDER_WAIT), mrb_bool_value(opt.no_render_wait));
+  set_const(M, MRB_SYM(RPG2K_NEW_GAME), mrb_bool_value(opt.new_game));
+  set_const(M, MRB_SYM(RPG2K_CONTINUE), mrb_false_value());
+  set_const(M, MRB_SYM(RPG2K_PREVIEW_MAP), mrb_fixnum_value(opt.preview_map));
+  set_const(M, MRB_SYM(RPG2K_BATTLE_TROOP), mrb_fixnum_value(opt.battle_troop));
+  set_const(M, MRB_SYM(RPG2K_BATTLE_PLAY), mrb_bool_value(opt.battle_play));
   if (opt.eager_db)
-    set_const(M, "LCF_EAGER_DATABASE", mrb_true_value());
+    set_const(M, MRB_SYM(LCF_EAGER_DATABASE), mrb_true_value());
   if (opt.eager_ce)
-    set_const(M, "RPG2K_EAGER_COMMON_EVENTS", mrb_true_value());
+    set_const(M, MRB_SYM(RPG2K_EAGER_COMMON_EVENTS), mrb_true_value());
 
   mrb_value args = mrb_ary_new(M);
   g_game = bc2cpp_entry_RPG2k_new(M, 1, &args);

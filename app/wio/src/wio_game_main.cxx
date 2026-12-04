@@ -13,6 +13,7 @@
 #include <malloc.h>
 
 #include <mruby.h>
+#include <mruby/presym.h>
 #include <mruby/string.h>
 #include <mruby/variable.h>
 
@@ -31,7 +32,7 @@
 
 extern "C" unsigned rgss_wio_mrb_state_size(void);
 
-void apply_scenario(mrb_state* M);
+void apply_scenario(WioGameOptions& opt);
 
 namespace {
 
@@ -192,7 +193,7 @@ void setup(void) {
     stop_on_exc(step);
 
   if (from_sd)
-    apply_scenario(g_mrb);
+    apply_scenario(opt);
   status(kGrey, "Loading the game");
   if (from_sd)
     status(kGrey, "(the first boot copies it to flash: a few minutes)");
@@ -205,15 +206,10 @@ void setup(void) {
 // SCENARIO: /rpg2k/wio_scenario.txt, read off the card at boot, starts a map
 // or a battle without the title screen and stops after a frame count, so a
 // device run needs no button presses. Lines: "map ID X Y", "battle TROOP",
-// "frames N", "mute" (silence the buzzer). No file is the normal boot. The Ruby
-// side reads the values as $wio_scenario_map, _x, _y, _troop
-// (mruby-rpg2k/mrblib/main.rb).
+// "frames N", "mute" (silence the buzzer). No file is the normal boot. A map or
+// battle line is the game's preview options (WioGameOptions), as a Renode run's
+// config gives them; the map starts at its centre, X Y aside.
 long g_scenario_frames = 0;
-
-void set_global(mrb_state* M, const char* name, long v) {
-  mrb_gv_set(M, mrb_intern_cstr(M, name),
-             mrb_fixnum_value(static_cast<mrb_int>(v)));
-}
 
 // SCREENSHOT: the panel as it is when a "shot N" scenario line's frame ends,
 // saved as /rpg2k/shot_N.bmp (a 16-bit BMP, top row first). Read back a few
@@ -260,7 +256,7 @@ bool write_shot(long frame) {
   return ok;
 }
 
-void apply_scenario(mrb_state* M) {
+void apply_scenario(WioGameOptions& opt) {
   const int h = wio_sd_open("wio_scenario.txt");
   if (h < 0)
     return;
@@ -282,12 +278,12 @@ void apply_scenario(mrb_state* M) {
       *end = 0;
     long a = 0, b = 0, c = 0;
     if (std::sscanf(line, "map %ld %ld %ld", &a, &b, &c) == 3) {
-      set_global(M, "$wio_scenario_map", a);
-      set_global(M, "$wio_scenario_x", b);
-      set_global(M, "$wio_scenario_y", c);
-      wio_logf("[Wio] SCENARIO map %ld at %ld,%ld\n", a, b, c);
+      opt.preview_map = a;
+      opt.new_game = true;
+      wio_logf("[Wio] SCENARIO map %ld (its centre, not %ld,%ld)\n", a, b, c);
     } else if (std::sscanf(line, "battle %ld", &a) == 1) {
-      set_global(M, "$wio_scenario_troop", a);
+      opt.battle_troop = a;
+      opt.new_game = true;
       wio_logf("[Wio] SCENARIO battle troop %ld\n", a);
     } else if (std::sscanf(line, "shot %ld", &a) == 1) {
       g_shot_frame = a;

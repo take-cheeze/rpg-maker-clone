@@ -20,6 +20,7 @@
 #include <mruby.h>
 #include <mruby/class.h>
 #include <mruby/gc.h>
+#include <mruby/presym.h>
 #include <mruby/rom_graph.h>
 #include <mruby/string.h>
 #include <mruby/variable.h>
@@ -162,7 +163,7 @@ int class_path_in_place(mrb_state* mrb,
                         char* out,
                         char* end,
                         int depth) {
-  const mrb_sym key = mrb_intern_check_cstr(mrb, "__classname__");
+  const mrb_sym key = MRB_SYM(__classname__);
   const mrb_value v = key ? mrb_obj_iv_get(mrb, o, key) : mrb_nil_value();
   char buf[MRB_SYM_TMP_LEN];
   const char* name = nullptr;
@@ -174,7 +175,7 @@ int class_path_in_place(mrb_state* mrb,
   } else if (mrb_symbol_p(v)) {
     name = mrb_sym_name_tmp(mrb, mrb_symbol(v), buf, &n);
   } else {
-    const mrb_sym okey = mrb_intern_check_cstr(mrb, "__outer__");
+    const mrb_sym okey = MRB_SYM(__outer__);
     const mrb_value outer =
         okey ? mrb_obj_iv_get(mrb, o, okey) : mrb_nil_value();
     if (depth > 8 || mrb_immediate_p(outer))

@@ -660,7 +660,8 @@ module RGSS
     # scripts/compare/rpgxp-wine.bash). stb decodes JPEG, so both spellings of
     # the extension are just more candidates. This is the RGSS (XP/VX/VX Ace)
     # order and stays the default; RPG Maker 2000/2003 uses its own, below.
-    EXTENSIONS = [:png, :jpg, :jpeg, :xyz, :bmp].freeze
+    # Strings, not Symbols: a path is built from them, and a Wio build has no symbol names (MRB_NO_PRESYM_NAMES).
+    EXTENSIONS = %w[png jpg jpeg xyz bmp].freeze
 
     # What a genuine RPG Maker 2000 RPG_RT.exe probes, in its own order.
     # Measured under wine (cycle #258, Nepheshel): with `Title/Nepheshel_logo`
@@ -674,7 +675,7 @@ module RGSS
     # even opened. (A name that resolves to nothing is not skipped and gets no
     # placeholder: RPG_RT puts up a modal "ファイル <name> は開けません" message
     # box and goes no further.)
-    RPG2K_EXTENSIONS = [:bmp, :png, :xyz].freeze
+    RPG2K_EXTENSIONS = %w[bmp png xyz].freeze
 
     class << self
       # The candidate extension list the loaders below actually walk. Defaults
