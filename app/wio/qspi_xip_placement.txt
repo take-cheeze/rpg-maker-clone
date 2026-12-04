@@ -23,6 +23,9 @@ internal _ZN*bc2cpp_proc_specsEv*
 internal _ZN*bc2cpp_proc_spec_registerE*
 text _ZN[0-9]*bc2cpp_cs_*
 text _ZN[0-9]*bc2cpp_rt_*
+# The C++ library's templates, which those registrations run: their throw messages are named before the window opens.
+internal _ZNSt*
+internal _ZSt*
 # The VM, its core and the gems' C API, and the RGSS runtime: what a frame spends its misses in stays internal through
 # qspi_xip_hot.txt.
 text mrb_*
@@ -41,5 +44,6 @@ rodata pow10_*
 rodata _ZN[0-9]*bc2cpp_cs_*
 rodata _ZZN[0-9]*bc2cpp_shard_*
 rodata _ZN9shinonome*
-# The link-time-optimised code's string literals (one merged section).
+# The link-time-optimised code's string literals: the shared section and each function's own.
 rodata str1.*
+rodata *.str1.*
