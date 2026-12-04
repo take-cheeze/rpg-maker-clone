@@ -1523,6 +1523,9 @@ if psp
     end
     conf.linker.flags += cpu_flags
 
+    # Own HAL for mruby-io, as on wio and maix: hal-posix-io needs st_atim, which pspdev's newlib lacks.
+    conf.gem "#{MRUBY_ROOT}/../../app/wio/hal-wio-io"
+
     # Only the table rows go: app/psp links without --gc-sections, so a left-out entry's C function stays.
     bc2cpp_core_mt_exclude(conf, verify: false, interpreted: true) unless ENV['RPGMAKER_BC2CPP']
     rpg_maker_gems(conf, include_mvjs: false)
