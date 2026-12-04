@@ -489,7 +489,6 @@ class RPG2k
         @stats_window.z = 400
         @stats_window.windowskin = @skin
         c = contents_bitmap(inner_w, h)
-        c.font.color = Color.new(255, 255, 255, 255)
         a = actor
         draw_system_text c, 0, 0, inner_w, LINE_H, a.name.to_s, @skin, TEXT_COLOR
         draw_stat_row(c, a)
@@ -609,7 +608,6 @@ class RPG2k
         @slot_window.z = 400
         @slot_window.windowskin = @skin
         c = contents_bitmap(inner_w, h)
-        c.font.color = Color.new(255, 255, 255, 255)
         eq = actor.equipment
         @slots.each_with_index do |label, i|
           y = i * LINE_H
@@ -728,7 +726,6 @@ class RPG2k
         @cand_window.z = 450
         @cand_window.windowskin = @skin
         c = contents_bitmap(inner_w, h)
-        c.font.color = Color.new(255, 255, 255, 255)
         col_w = cand_col_w
         first = @cand_top * COLUMN_MAX
         last = first + VISIBLE_ROWS * COLUMN_MAX - 1

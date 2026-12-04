@@ -335,7 +335,7 @@ class RPG2k
       def row_name(id)
         table = @mode == :switch ? db[:switch] : db[:variable]
         row = table && table[id]
-        name = row && LCF.field?(row, :name) ? row[:name] : nil
+        name = LCF.field(row, :name)
         name.nil? ? '' : name
       end
 
@@ -460,7 +460,7 @@ class RPG2k
       def map_name(id)
         return '' unless LCF.field?(@map_tree, :map_properties) && @map_tree[:map_properties]
         row = @map_tree[:map_properties][id]
-        row && LCF.field?(row, :name) ? row[:name] : '(not found)'
+        LCF.field(row, :name, '(not found)')
       end
 
       def refresh_chipset_page
@@ -486,7 +486,7 @@ class RPG2k
       def animation_name(id)
         return '' unless LCF.field?(db, :battle_anime) && db[:battle_anime]
         row = db[:battle_anime][id]
-        row && LCF.field?(row, :name) ? row[:name] : '(not found)'
+        LCF.field(row, :name, '(not found)')
       end
 
       # -- Variable value editor, opened by C on a Variable row ----------------

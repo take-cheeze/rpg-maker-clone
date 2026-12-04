@@ -419,7 +419,6 @@ class RPG2k
         @status.z = 400
         @status.windowskin = @skin
         sc = contents_bitmap(SCREEN_W - cw - Window::BORDER * 2, SCREEN_H - Window::BORDER * 2)
-        sc.font.color = Color.new(255, 255, 255, 255)
         @state.party.actors.each_with_index do |a, i|
           y = i * STATUS_ROW_H
           draw_actor_face sc, a, 0, y
@@ -466,7 +465,6 @@ class RPG2k
       def draw_gold_window
         inner_w = GOLD_WINDOW_W - Window::BORDER * 2
         c = contents_bitmap(inner_w, LINE_H)
-        c.font.color = Color.new(255, 255, 255, 255)
         unit = term(:gold)
         unit_w = c.text_size(unit).width
         draw_system_text c, 0, 0, inner_w - unit_w, LINE_H,
@@ -898,7 +896,6 @@ class RPG2k
         @confirm_help.z = 500
         @confirm_help.windowskin = @skin
         hc = contents_bitmap(help_w - Window::BORDER * 2, LINE_H)
-        hc.font.color = Color.new(255, 255, 255, 255)
         draw_system_text hc, 0, 0, hc.width, LINE_H, text, @skin
         @confirm_help.contents = hc
 
@@ -908,7 +905,6 @@ class RPG2k
         @confirm_command.z = 500
         @confirm_command.windowskin = @skin
         cc = contents_bitmap(cmd_w - Window::BORDER * 2, cmd_h - Window::BORDER * 2)
-        cc.font.color = Color.new(255, 255, 255, 255)
         labels.each_with_index do |l, i|
           draw_system_text cc, 0, i * LINE_H, cc.width, LINE_H, l, @skin
         end
@@ -970,7 +966,6 @@ class RPG2k
         win.z = 500
         win.windowskin = @skin
         c = contents_bitmap(w - Window::BORDER * 2, 14)
-        c.font.color = Color.new(255, 255, 255, 255)
         c.draw_text 0, 0, c.width, 14, text
         win.contents = c
         @popup = { window: win }

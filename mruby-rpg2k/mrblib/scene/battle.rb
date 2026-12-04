@@ -166,8 +166,8 @@ class RPG2k
         foes = troop.members.map { |e| Game::Battle.from_enemy(e) }
         # The database's state table drives per-turn afflictions (poison slip,
         # sleep skip) in battle.
-        situations = LCF.field?(db, :situation) ? db[:situation] : nil
-        properties = LCF.field?(db, :property) ? db[:property] : nil
+        situations = LCF.field(db, :situation)
+        properties = LCF.field(db, :property)
         # `allies.dup`, not `allies` itself: `@ui.allies`
         # below stays the exact same array Game::Battle is
         # handed here would otherwise *be* -- Ruby arrays are
@@ -743,17 +743,17 @@ class RPG2k
       # RPG_RT under wine: it splits exactly this way there.
       def build_actor_sprite(actor, i, defending: false, dead: false, states: nil)
         anim_id = actor.respond_to?(:battler_animation_id) ? (actor.battler_animation_id || 0) : 0
-        table = LCF.field?(db, :battleranimations) ? db[:battleranimations] : nil
+        table = LCF.field(db, :battleranimations)
         entry = (table && anim_id > 0) ? table[anim_id] : nil
         return nil unless entry
-        poses = LCF.field?(entry, :poses) ? entry[:poses] : nil
+        poses = LCF.field(entry, :poses)
         return nil unless poses
         pose_id = if defending && poses[ACTOR_DEFEND_POSE]
                     ACTOR_DEFEND_POSE
                   elsif dead && poses[ACTOR_DEAD_POSE]
                     ACTOR_DEAD_POSE
                   else
-                    situations = LCF.field?(db, :situation) ? db[:situation] : nil
+                    situations = LCF.field(db, :situation)
                     sig = Game::States.significant(states, situations)
                     # `animation_pose` is the state row's own 0-based
                     # AnimationState value; the pose table it indexes is
@@ -3200,7 +3200,7 @@ class RPG2k
         return battle_skill_body(e) if e[:skill_id]
         return battle_item_body(e) if e[:item_id]
         return [battle_action_line(e)] if e[:recover] || e[:skill]
-        t = LCF.field?(db, :term) ? db[:term] : nil
+        t = LCF.field(db, :term)
         want_start = battle_start_field(e)
         want_result = battle_result_wanted?(e)
         want_crit = e[:critical] ? true : false
@@ -3254,7 +3254,7 @@ class RPG2k
         caster = (e[:recover] ? e[:actor] : e[:attacker]).to_s
         lines = skill_start_lines(e, row, caster)
         return [battle_action_line(e)] if lines.empty?
-        t = LCF.field?(db, :term) ? db[:term] : nil
+        t = LCF.field(db, :term)
         rest = battle_skill_result(t, row, e)
         return [battle_action_line(e)] unless rest
         lines + rest
@@ -3301,7 +3301,7 @@ class RPG2k
         if it
           uses_skill_message = LCF.field?(it, :using_message) && (it[:using_message] || 0) != 0
           unless uses_skill_message
-            t = LCF.field?(db, :term) ? db[:term] : nil
+            t = LCF.field(db, :term)
             line = bt.item_start(t, caster, it[:name].to_s)
             return line ? [line] : []
           end
@@ -3344,7 +3344,7 @@ class RPG2k
       # from two names -- and then says what it restored.
       def battle_item_body(e)
         bt = Game::States::BattleText
-        t = LCF.field?(db, :term) ? db[:term] : nil
+        t = LCF.field(db, :term)
         start = bt.item_start(t, e[:actor].to_s, e[:source].to_s)
         return [battle_action_line(e)] unless start
         rest =
@@ -3992,7 +3992,7 @@ class RPG2k
       # `#battler_bitmap`/`#actor_battlecharset_bitmap`, there is no sensible
       # placeholder gauge sprite sheet to draw in its place.
       def battle_system2_bitmap
-        name = LCF.field?(db[:system], :system2_name) ? db[:system][:system2_name] : nil
+        name = LCF.field(db[:system], :system2_name)
         return nil unless name && !name.empty?
         cached_bitmap(@system2_cache, name) do
           begin
@@ -4046,7 +4046,6 @@ class RPG2k
         win.windowskin = windowskin
         inner_w = BATTLE_CMD_W - Window::BORDER * 2
         c = contents_bitmap(inner_w, BATTLE_PANEL_H - Window::BORDER * 2)
-        c.font.color = Color.new(255, 255, 255, 255)
         labels.each_with_index do |label, i|
           c.draw_text 0, i * BATTLE_LINE_H, inner_w, BATTLE_LINE_H, label
         end
@@ -4078,7 +4077,6 @@ class RPG2k
         win.windowskin = windowskin
         inner_w = BATTLE_CMD_W - Window::BORDER * 2
         c = contents_bitmap(inner_w, BATTLE_PANEL_H - Window::BORDER * 2)
-        c.font.color = Color.new(255, 255, 255, 255)
         labels.each_with_index do |label, i|
           c.draw_text 0, i * BATTLE_LINE_H, inner_w, BATTLE_LINE_H, label
         end
@@ -4236,7 +4234,6 @@ class RPG2k
         win.z = z
         win.windowskin = windowskin
         c = contents_bitmap(inner_w, BATTLE_PANEL_H - Window::BORDER * 2)
-        c.font.color = Color.new(255, 255, 255, 255)
         labels.each_with_index do |label, i|
           row = i / column_max
           next if row < scroll || row >= scroll + rows
@@ -4268,7 +4265,6 @@ class RPG2k
           dwin.z = z
           dwin.windowskin = windowskin
           dc = contents_bitmap(SCREEN_W - Window::BORDER * 2, desc_h - Window::BORDER * 2)
-          dc.font.color = Color.new(255, 255, 255, 255)
           draw_system_text(dc, 0, 0, dc.width, BATTLE_LINE_H, desc.to_s, windowskin, 0)
           dwin.contents = dc
           @ui.desc_win = dwin
@@ -4630,7 +4626,7 @@ class RPG2k
       # which is where the game's own wording lives. An English-release database
       # leaves them blank, so a plain composition stands in.
       def battle_state_lines(entry)
-        table = LCF.field?(db, :situation) ? db[:situation] : nil
+        table = LCF.field(db, :situation)
         name = entry[:target].to_s
         ally = entry[:target_ally] ? true : false
         lines = []
@@ -4662,7 +4658,7 @@ class RPG2k
                                                  name, ally) ||
                     "#{name} is defeated!")
         end
-        terms = LCF.field?(db, :term) ? db[:term] : nil
+        terms = LCF.field(db, :term)
         (entry[:stat_changed] || {}).each do |key, delta|
           term_name = STAT_CHANGE_TERM[key]
           next unless term_name && delta && delta != 0
@@ -4672,10 +4668,10 @@ class RPG2k
         attr_ids = entry[:attr_shifted] || []
         unless attr_ids.empty?
           positive = (entry[:attr_shift_dir] || 1) > 0
-          props = LCF.field?(db, :property) ? db[:property] : nil
+          props = LCF.field(db, :property)
           attr_ids.each do |aid|
             row = props ? props[aid] : nil
-            attr_name = row && LCF.field?(row, :name) ? row[:name] : "attribute #{aid}"
+            attr_name = LCF.field(row, :name, "attribute #{aid}")
             lines << (Game::States::BattleText.attribute_shift(terms, name, positive, attr_name) ||
                       "#{name}'s resistance to #{attr_name} #{positive ? 'rose' : 'fell'}")
           end
@@ -4759,7 +4755,6 @@ class RPG2k
         win.z = z
         win.windowskin = windowskin
         c = contents_bitmap(inner_w, BATTLE_PANEL_H - Window::BORDER * 2)
-        c.font.color = Color.new(255, 255, 255, 255)
         lines.each_with_index do |line, i|
           c.draw_text 0, i * BATTLE_LINE_H, inner_w, BATTLE_LINE_H, line
         end
@@ -4797,7 +4792,6 @@ class RPG2k
         win.z = z
         win.windowskin = windowskin
         c = contents_bitmap(inner_w, BATTLE_PANEL_H - Window::BORDER * 2)
-        c.font.color = Color.new(255, 255, 255, 255)
         lines.each_with_index do |line, i|
           c.draw_text 0, i * BATTLE_LINE_H, inner_w, BATTLE_LINE_H, line
         end
@@ -4899,7 +4893,6 @@ class RPG2k
         win.z = 300
         win.windowskin = windowskin
         c = contents_bitmap(inner_w, BATTLE_PANEL_H - Window::BORDER * 2)
-        c.font.color = Color.new(255, 255, 255, 255)
         rows.each_with_index do |segments, i|
           segments.each_with_index do |(text, x, color, cur, max, can_knockout), j|
             next_x = j + 1 < segments.size ? segments[j + 1][1] : inner_w

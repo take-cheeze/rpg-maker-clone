@@ -695,7 +695,6 @@ class RPG2k
         @status_window.z = 400
         @status_window.windowskin = @skin
         c = contents_bitmap(inner_w, LINE_H)
-        c.font.color = Color.new(255, 255, 255, 255)
         a = caster
         draw_system_text c, 0, 0, STATUS_LEVEL_X, LINE_H, a.name.to_s, @skin
         draw_system_text c, STATUS_LEVEL_X, 0, STATUS_LEVEL_VALUE_X - STATUS_LEVEL_X, LINE_H,
@@ -830,7 +829,6 @@ class RPG2k
         @skill_window.z = 400
         @skill_window.windowskin = @skin
         c = contents_bitmap(inner_w, LINE_H)
-        c.font.color = Color.new(255, 255, 255, 255)
         c.draw_text 0, 0, inner_w, LINE_H, term(:mp_cost)
         sk = @pending_skill ? @state.party.db_skill(@pending_skill) : nil
         cost = sk ? @state.party.skill_cost(sk, caster) : 0
@@ -937,7 +935,6 @@ class RPG2k
         @target_window.z = 450
         @target_window.windowskin = @skin
         c = contents_bitmap(inner_w, SCREEN_H - Window::BORDER * 2)
-        c.font.color = Color.new(255, 255, 255, 255)
         # Row text formats measured on this screen's own genuine RPG_RT.exe
         # frame under wine (cycle #241, the leader at Lv 5 with 56/60 HP and
         # 5/60 MP): the name at contents 56 in colour 0; the LV term at 56 in
@@ -1051,7 +1048,6 @@ class RPG2k
         @teleport_window.z = 450
         @teleport_window.windowskin = @skin
         c = contents_bitmap(inner_w, h)
-        c.font.color = Color.new(255, 255, 255, 255)
         if rows.empty?
           c.draw_text 0, 0, inner_w, LINE_H, "No destinations"
         else
