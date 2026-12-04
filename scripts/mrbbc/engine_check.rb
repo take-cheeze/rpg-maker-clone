@@ -25,7 +25,8 @@ end
 
 onig_inc, onig_lib = run.call('bash', File.join(runtime, 'onigmo.sh')).lines.map(&:strip)
 natives = %w[append_ber ber_value cp932_to_utf8 utf8_to_cp932 pack_int32 unpack_int32
-             initialize get set each to_a to_lcf unpack enabled= enabled? stats reset]
+             initialize get set each to_a to_lcf unpack enabled= enabled? stats reset
+             getbyte pos pos= eof? seek read write close closed? rewind]
 Dir.mktmpdir('mrbbc-engine') do |dir|
   run.call({ 'cp932_table' => File.join(root, 'data/unicode-mappings/bestfit932.txt') },
            RbConfig.ruby, File.join(root, 'mruby-lcf/cp932_to_unicode.rb'), chdir: dir)
@@ -39,7 +40,8 @@ Dir.mktmpdir('mrbbc-engine') do |dir|
     File.write(File.join(dir, 'engine.s'), run.call(qbe, File.join(dir, 'engine.ssa')))
     flags = ["-DMRBBC_VALUE=#{value}", '-DMRBBC_GC_CONSERVATIVE=1']
     sources = [File.join(__dir__, 'engine_driver.cxx'), File.join(root, 'mruby-lcf/src/lcf.cxx'),
-               File.join(root, 'mruby-rgss/src/profiler.cxx'), File.join(dir, 'cp932.cc')]
+               File.join(root, 'mruby-rgss/src/profiler.cxx'), File.join(runtime, 'mruby_compat/mruby_c.cpp'),
+               File.join(dir, 'cp932.cc')]
     includes = [runtime, File.join(runtime, 'mruby_compat'), dir, File.join(root, 'include'),
                 File.join(root, 'mruby-rgss/src'), File.join(root, '3rd/uni-algo/include')].map { |path| "-I#{path}" }
     objects = sources.each_with_index.map do |source, i|
@@ -47,6 +49,10 @@ Dir.mktmpdir('mrbbc-engine') do |dir|
       run.call(ENV.fetch('CXX', 'c++'), '-std=c++17', '-O1', *flags, *includes, '-c', source, '-o', object)
       object
     end
+    stream = File.join(dir, 'stringio.o')
+    run.call(ENV.fetch('CC', 'cc'), '-std=c11', '-O1', *flags, *includes, '-c',
+             File.join(root, '3rd/mruby-stringio/src/stringio.c'), '-o', stream)
+    objects << stream
     rt_object = File.join(dir, 'runtime.o')
     run.call(ENV.fetch('CC', 'cc'), '-std=c99', '-O1', *flags, "-I#{onig_inc}", '-c', File.join(runtime, 'mrbrt.c'), '-o', rt_object)
     binary = File.join(dir, 'engine')
