@@ -25,6 +25,10 @@ LIBMRUBY = ["*.ltrans.o", "*libmruby.a:*"]
 # while a game file is opened or read, and the QSPI cache (app/wio/src/wio_image_cache*.cxx), which runs when a
 # bitmap or file is fetched; its flash writes are QSPI_WRITE's, which stay internal.
 COLD_OBJECTS = ["*/wio_sd/*.o", "*/src/wio_image_cache*.o", "*/src/wio_msg*.o"]
+# libm's double pow, fmod and argument reduction, and newlib's scanf: no frame runs them. newlib's float formatting
+# stays internal: constructors and operator new's out-of-memory stop print through the same formatter.
+COLD_OBJECTS += ["*libm.a:libm_a-%s.o" % m for m in ("e_pow", "e_fmod", "e_rem_pio2", "k_rem_pio2")]
+COLD_OBJECTS += ["*libc_nano.a:libc_a-%s.o" % m for m in ("nano-svfscanf", "nano-vfscanf_i")]
 HERE = os.path.join(env.subst("$PROJECT_DIR"), "app", "wio")  # noqa: F821
 
 
