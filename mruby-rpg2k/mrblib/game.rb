@@ -1826,7 +1826,7 @@ module Game
       @row = ROW_FRONT
       @battle_combo = nil
       @exp = 0
-      @equipment = normalize_equipment(LCF.field?(a, :initial_equipment) ? a[:initial_equipment] : nil)
+      @equipment = normalize_equipment(LCF.field(a, :initial_equipment))
       @skills = []
       @states = []
       # Empty until #set_level fills them from the curve: never nil, so the compiled reads need no nil test.
@@ -1972,7 +1972,7 @@ module Game
     # survives past the battle that inflicted it, so `#to_lsd` below writes
     # a plain `1` for "afflicted" rather than a real duration.
     def total_state_count
-      table = LCF.field?(@db, :situation) ? @db[:situation] : nil
+      table = LCF.field(@db, :situation)
       n = 0
       # Counted with each, not to_a: Enumerable#to_a runs its block as bytecode
       # (one VM start per row, on every save), while this block is compiled.
@@ -2073,7 +2073,7 @@ module Game
     # caller, gating the Skill command the same way that reference
     # implementation's actor-selection Skill case does.
     def can_act?
-      table = LCF.field?(@db, :situation) ? @db[:situation] : nil
+      table = LCF.field(@db, :situation)
       !@states.any? do |id|
         row = Game::States.row(id, table)
         row && LCF.field?(row, :restriction) && row[:restriction] == Battle::RESTRICTION_DO_NOTHING
@@ -2176,7 +2176,7 @@ module Game
     # bypassed) -- the same conservative refusal #remove_state already gave
     # before this parameter existed.
     def state_persists_type?(state_id)
-      table = LCF.field?(@db, :situation) ? @db[:situation] : nil
+      table = LCF.field(@db, :situation)
       row = Game::States.row(state_id, table)
       !(row && LCF.field?(row, :type) && (row[:type] || 0) != States::PERSISTS_ON_MAP)
     end
@@ -2355,7 +2355,7 @@ module Game
         lv = level > levels ? levels : level
         return Array.new(STAT_NAMES.size) { |i| curve[(i * levels) + (lv - 1)] || 0 }
       end
-      st = (LCF.field?(a, :status) ? a[:status] : nil) || {}
+      st = (LCF.field(a, :status)) || {}
       STAT_NAMES.map { |k| st[k] || 0 }
     end
 
@@ -2588,7 +2588,7 @@ module Game
     # ever consulting equipment.
     def attribute_ranks
       ranks = {}
-      arr = LCF.field?(@db_row, :attribute_ranks) ? @db_row[:attribute_ranks] : nil
+      arr = LCF.field(@db_row, :attribute_ranks)
       arr.each_with_index { |v, i| ranks[i + 1] = v } if arr
       defensive_attribute_ids.each do |aid|
         ranks[aid] = [(ranks[aid] || 2) + 1, 4].min
@@ -2615,7 +2615,7 @@ module Game
         next unless it && LCF.field?(it, :type) &&
                     [Party::ITEM_SHIELD, Party::ITEM_ARMOR, Party::ITEM_HELMET,
                      Party::ITEM_ACCESSORY].include?(it[:type])
-        set = LCF.field?(it, :attribute_set) ? it[:attribute_set] : nil
+        set = LCF.field(it, :attribute_set)
         next unless set
         set.each_index { |i| ids << (i + 1) if set[i] && set[i] != 0 }
       end
@@ -2628,7 +2628,7 @@ module Game
     # this actor. A fixture row without the field yields {}.
     def state_ranks
       ranks = {}
-      arr = LCF.field?(@db_row, :state_ranks) ? @db_row[:state_ranks] : nil
+      arr = LCF.field(@db_row, :state_ranks)
       return ranks unless arr
       arr.each_with_index { |v, i| ranks[i + 1] = v }
       ranks
@@ -2651,7 +2651,7 @@ module Game
         next if iid.nil? || iid == 0
         it = @db[:item][iid]
         next unless it && LCF.field?(it, :type) && it[:type] == 1 # weapon slot only
-        set = LCF.field?(it, :attribute_set) ? it[:attribute_set] : nil
+        set = LCF.field(it, :attribute_set)
         next unless set
         set.each_with_index { |on, i| ids << (i + 1) if on }
       end
@@ -2691,7 +2691,7 @@ module Game
         next if iid.nil? || iid == 0
         it = @db[:item][iid]
         next unless it && LCF.field?(it, :type) && it[:type] == 1 # weapon slot only
-        set = LCF.field?(it, :state_set) ? it[:state_set] : nil
+        set = LCF.field(it, :state_set)
         next unless set
         chance = LCF.field?(it, :state_chance) ? (it[:state_chance] || 0) : 0
         next unless chance > 0
@@ -2725,7 +2725,7 @@ module Game
           next if iid.nil? || iid == 0
           it = @db[:item][iid]
           next unless it && LCF.field?(it, :type) && it[:type] == 1 # weapon slot
-          h = LCF.field?(it, :hit) ? it[:hit] : nil
+          h = LCF.field(it, :hit)
           best = h if h && (best.nil? || h > best)
         end
       end
@@ -2829,7 +2829,7 @@ module Game
     # never touched the Battle Animation tab.
     def weapon_attack_multiplier(it)
       return 1 unless it && rpg2003?
-      table = LCF.field?(it, :animation_data) ? it[:animation_data] : nil
+      table = LCF.field(it, :animation_data)
       row = table ? table[id] : nil
       row && LCF.field?(row, :attack_times) ? (row[:attack_times] || 0) + 1 : 1
     end
@@ -2883,14 +2883,14 @@ module Game
     # weapon_data`'s own `weapons.size >= 2` guard), so the only "absent"
     # case left is a row with no `hit` field at all.
     def weapon_roll_data(it)
-      h = LCF.field?(it, :hit) ? it[:hit] : nil
+      h = LCF.field(it, :hit)
       hit = h.nil? ? 90 : h
       attrs = []
-      set = LCF.field?(it, :attribute_set) ? it[:attribute_set] : nil
+      set = LCF.field(it, :attribute_set)
       set.each_with_index { |on, i| attrs << (i + 1) if on } if set
       inflict = {}
       heal = {}
-      sset = LCF.field?(it, :state_set) ? it[:state_set] : nil
+      sset = LCF.field(it, :state_set)
       chance = LCF.field?(it, :state_chance) ? (it[:state_chance] || 0) : 0
       if sset && chance > 0
         heals = rpg2003? && LCF.field?(it, :reverse_state_effect) && it[:reverse_state_effect]
@@ -3085,7 +3085,7 @@ module Game
 
     # The actor's maximum level (from the database row; 50 by RPG2000 default).
     def max_level
-      ml = LCF.field?(@db_row, :max_level) ? @db_row[:max_level] : nil
+      ml = LCF.field(@db_row, :max_level)
       ml && ml >= 1 ? ml : 50
     end
 
@@ -3220,7 +3220,7 @@ module Game
     def weapon_crit_chance(bonus)
       pct = bonus
       if LCF.field?(@db_row, :has_critical_rate) && @db_row[:has_critical_rate]
-        n = LCF.field?(@db_row, :critical_rate) ? @db_row[:critical_rate] : 0
+        n = LCF.field(@db_row, :critical_rate, 0)
         pct += 100 / n if n && n > 0
       end
       pct
@@ -3244,7 +3244,7 @@ module Game
         next if iid.nil? || iid == 0
         it = @db[:item][iid]
         next unless it && LCF.field?(it, :type) && it[:type] == 1
-        c = LCF.field?(it, :critical_hit) ? it[:critical_hit] : nil
+        c = LCF.field(it, :critical_hit)
         best = c if c && c > best
       end
       best
@@ -3296,7 +3296,7 @@ module Game
     # nil for a fixture without one, which every Game::States accessor
     # already tolerates.
     def state_table
-      LCF.field?(@db, :situation) ? @db[:situation] : nil
+      LCF.field(@db, :situation)
     end
 
     # Apply a MP (SP) change, clamped to [0, max_mp]. Returns the new MP.
@@ -3746,7 +3746,7 @@ module Game
           LCF.field?(@class_row, :battler_animation) ? (@class_row[:battler_animation] || 0) : 0
         else
           bid = LCF.field?(@db_row, :battler_animation) ? (@db_row[:battler_animation] || 0) : 0
-          table = LCF.field?(@db, :battleranimations) ? @db[:battleranimations] : nil
+          table = LCF.field(@db, :battleranimations)
           if bid > 0
             entry = table ? table[bid] : nil
             unless entry
@@ -3776,7 +3776,7 @@ module Game
 
     def class_battle_commands
       row = @class_changed && @class_id > 0 && @class_row ? @class_row : @db_row
-      list = LCF.field?(row, :battle_commands) ? row[:battle_commands] : nil
+      list = LCF.field(row, :battle_commands)
       list.is_a?(Array) && !list.empty? ? list.dup : [0]
     end
 
@@ -4740,7 +4740,7 @@ module Game
     # Whether `it` is flagged field-only (occasion_field1), which is what keeps a
     # medicine out of a battle.
     def item_field_only?(it)
-      LCF.field?(it, :occasion_field1) ? it[:occasion_field1] : false
+      LCF.field(it, :occasion_field1, false)
     end
 
     # Whether item `id` is a switch item (turns on a game switch when used).
@@ -5041,7 +5041,7 @@ module Game
     # default (`LCF::Schema` item field 6), so a hand-built test item keeps the
     # single-use behaviour it has always had.
     def item_uses(it)
-      u = LCF.field?(it, :uses) ? it[:uses] : nil
+      u = LCF.field(it, :uses)
       u.nil? ? 1 : u
     end
 
@@ -5619,7 +5619,7 @@ module Game
     # outside one entirely, e.g. a common event), so it reads the database's
     # words through its party instead.
     def term(name)
-      t = LCF.field?(@db, :term) ? @db[:term] : nil
+      t = LCF.field(@db, :term)
       s = t && LCF.field?(t, name) ? t[name] : nil
       s.to_s
     end
@@ -5628,7 +5628,7 @@ module Game
     # priority, display name/colour, message text. nil for a fixture without
     # one, which every Game::States accessor already tolerates.
     def state_table
-      LCF.field?(@db, :situation) ? @db[:situation] : nil
+      LCF.field(@db, :situation)
     end
 
     # The SP `caster` pays to cast skill `sk`: a fixed cost (sp_type 0) or, on
@@ -5870,7 +5870,7 @@ module Game
     # Whether a **switch** skill's field / battle occasion flag is set. Defaults
     # to usable when the row (a bare fixture) carries no flag.
     def field_occasion?(sk)
-      LCF.field?(sk, :occasion_field) ? sk[:occasion_field] : true
+      LCF.field(sk, :occasion_field, true)
     end
 
     # Whether skill `sid` is a switch skill (turns a game switch on, no target).
@@ -5979,7 +5979,7 @@ module Game
       (b.respond_to?(:states) ? (b.states || []) : []).each do |sid|
         d = @db[:situation][sid]
         next unless d && LCF.field?(d, stat_flag) && d[stat_flag]
-        case LCF.field?(d, :affect_type) ? d[:affect_type] : 2
+        case LCF.field(d, :affect_type, 2)
         when 0 then half = true
         when 1 then dbl = true
         end
@@ -6113,7 +6113,7 @@ module Game
     # early-out returns `[]`, the remaining path returns a freshly-built
     # `out` Array, never nil.
     def skill_state_ids(sk)
-      set = LCF.field?(sk, :state_effects) ? sk[:state_effects] : nil
+      set = LCF.field(sk, :state_effects)
       return [] unless set
       out = []
       set.each_index { |i| out.push(i + 1) if set[i] && set[i] != 0 }
@@ -9463,7 +9463,7 @@ module Game
         if type == TYPE_PARENT
           id = int_field(row, :parent_map_id)
         else
-          bgm = LCF.field?(row, :bgm) ? row[:bgm] : nil
+          bgm = LCF.field(row, :bgm)
           name = bgm && LCF.field?(bgm, :file) ? bgm[:file].to_s : ''
           return (type == TYPE_SPECIFIC && !name.empty?) ? bgm : nil
         end
@@ -9668,14 +9668,14 @@ module Game
     # fixture, or an id the database does not define).
     def self.name(id, table)
       r = row(id, table)
-      n = r && LCF.field?(r, :name) ? r[:name] : nil
+      n = LCF.field(r, :name)
       n.nil? || n.empty? ? nil : n
     end
 
     # The message-palette colour index the name is drawn in.
     def self.color(id, table)
       r = row(id, table)
-      c = r && LCF.field?(r, :color) ? r[:color] : nil
+      c = LCF.field(r, :color)
       c.nil? ? DEFAULT_COLOR : c
     end
 
@@ -10779,7 +10779,7 @@ module Game
     # the chunk's unsigned byte reads back out of range). Both mean the same
     # thing — ask the database — so both are refilled here.
     def seed_screen_transitions(db)
-      sys = db && LCF.field?(db, :system) ? db[:system] : nil
+      sys = LCF.field(db, :system)
       DB_TRANSITION_FIELDS.each_with_index do |field, i|
         next if Game::Transition.setting?(@screen_transitions[i])
         v = sys && LCF.field?(sys, field) ? sys[field] : nil
@@ -10801,7 +10801,7 @@ module Game
     # does not call this and cannot clobber it. A vehicle the tree never
     # positions keeps `Vehicle.new`'s own unplaced default (map_id 0).
     def seed_vehicle_positions(map_tree)
-      init = map_tree && LCF.field?(map_tree, :initial) ? map_tree[:initial] : nil
+      init = LCF.field(map_tree, :initial)
       return unless init
       Vehicle::TYPES.each do |type|
         map_id_field, x_field, y_field = Vehicle::INITIAL_FIELDS[type]

@@ -718,6 +718,12 @@ module LCF
     end
   end
 
+  # `obj[name]` when +obj+ has the field (LCF.field?), else +default+: one call where each reader spelled the guard
+  # and the read out.
+  def self.field obj, name, default = nil
+    field?(obj, name) ? obj[name] : default
+  end
+
 
   MODE = 2000 # 2003
 

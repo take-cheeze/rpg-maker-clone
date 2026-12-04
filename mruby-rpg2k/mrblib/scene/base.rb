@@ -257,7 +257,7 @@ class RPG2k
       # The database's status-condition table (the `situation` array), or nil for
       # a scene built on a fixture database that has none.
       def state_table
-        LCF.field?(db, :situation) ? db[:situation] : nil
+        LCF.field(db, :situation)
       end
 
       def state_display(states)
@@ -336,7 +336,7 @@ class RPG2k
       # database lets a project rename (menu commands, stat abbreviations,
       # equipment slots, ...).
       def term(name)
-        t = LCF.field?(db, :term) ? db[:term] : nil
+        t = LCF.field(db, :term)
         s = t && LCF.field?(t, name) ? t[name] : nil
         s.to_s
       end
@@ -433,7 +433,7 @@ class RPG2k
         field = DB_SE_FIELD[slot]
         return nil unless field && LCF.field?(db[:system], field)
         se = db[:system][field]
-        name = se && LCF.field?(se, :file) ? se[:file] : nil
+        name = LCF.field(se, :file)
         # Ported from a reference implementation's actual C++ source, NOT
         # independently confirmed against genuine RPG_RT under wine
         # (matching the identical, already-disclosed convention
@@ -445,9 +445,9 @@ class RPG2k
         # schema field 5, the same field id `#do_change_system_sfx`'s own
         # override hash already tracks below), but this DB-default path never
         # read it at all until now -- see #play_system_se's own citation.
-        { name: name, volume: (LCF.field?(se, :volume) ? se[:volume] : 100),
-          tempo: (LCF.field?(se, :pitch) ? se[:pitch] : 100),
-          balance: (LCF.field?(se, :balance) ? se[:balance] : 50) }
+        { name: name, volume: (LCF.field(se, :volume, 100)),
+          tempo: (LCF.field(se, :pitch, 100)),
+          balance: (LCF.field(se, :balance, 50)) }
       end
 
       # Plays a battle_anime row's own sound effect -- ported from
@@ -470,11 +470,11 @@ class RPG2k
       # literally named "(OFF)".
       def play_animation_se(anim_id)
         return unless anim_id
-        table = LCF.field?(db, :battle_anime) ? db[:battle_anime] : nil
+        table = LCF.field(db, :battle_anime)
         anim = table && table[anim_id]
         return unless anim && anim[:timings]
         anim[:timings].each do |_id, t|
-          se = LCF.field?(t, :se) ? t[:se] : nil
+          se = LCF.field(t, :se)
           name = se && se[:file]
           next if name.nil? || name.empty? || name == '(OFF)'
           Audio.se_play name, se[:volume], se[:pitch], se[:balance]

@@ -1467,7 +1467,7 @@ module Game
       (b.states || []).each do |sid|
         d = state_def(sid)
         next unless d && state_flag(d, stat_flag)
-        case LCF.field?(d, :affect_type) ? d[:affect_type] : 2
+        case LCF.field(d, :affect_type, 2)
         when 0 then half = true
         when 1 then dbl = true
         end
@@ -3033,7 +3033,7 @@ module Game
         end
         rank
       else
-        ids = LCF.field?(sk, :state_effects) ? sk[:state_effects] : nil
+        ids = LCF.field(sk, :state_effects)
         return 0 unless ids && ids[0] && ids[0] != 0
         (LCF.field?(sk, :power) ? (sk[:power] || 0) : 0) + 1000
       end
