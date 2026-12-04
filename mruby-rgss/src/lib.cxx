@@ -4910,7 +4910,7 @@ struct FontAttr {
 #if !defined(WIO_TERMINAL)
   std::shared_ptr<TtfFont> ttf;
 #endif
-  double size = 22;
+  rgss::Real size = 22;
   bool bold = false, italic = false, outline = true, shadow = false;
   uint8_t color[4] = {0, 0, 0, 255};      // r, g, b, a
   uint8_t out_color[4] = {0, 0, 0, 128};  // r, g, b, a
@@ -4948,7 +4948,7 @@ FontAttr read_font(mrb_state* M, V self) {
 #endif
     V sv = mrb_iv_get(M, fv, MRB_IVSYM(size));
     if (mrb_fixnum_p(sv))
-      fa.size = static_cast<double>(mrb_fixnum(sv));
+      fa.size = static_cast<rgss::Real>(mrb_fixnum(sv));
     else if (rgss::num_p(sv))
       fa.size = rgss::num_arg(M, sv);
     V bv = mrb_iv_get(M, fv, MRB_IVSYM(bold));
@@ -5609,8 +5609,9 @@ mrb_value bmp_blend_text(mrb_state* M, mrb_value self) {
     int srow = static_cast<int>(sy);
     if (sh > 1 && kCell > 1)
       srow = static_cast<int>(sy) +
-             std::clamp(static_cast<int>(::lround(static_cast<double>(i) *
-                                                  (sh - 1) / (kCell - 1))),
+             std::clamp((static_cast<int>(i) * static_cast<int>(sh - 1) +
+                         static_cast<int>(kCell - 1) / 2) /
+                            static_cast<int>(kCell - 1),
                         0, static_cast<int>(sh) - 1);
     int sr = 255, sg = 255, sb = 255, sa = 255;
     if (scol >= 0 && srow >= 0 && scol < src_bmp.width && srow < src_bmp.height)
@@ -7079,7 +7080,7 @@ mrb_value spr_set_angle_native_body(mrb_state* M,
                                     mrb_value self,
                                     rgss::Real deg) {
   gfx::Node* obj = obj_require(M, self);
-  long tenths = ::lround(-deg * static_cast<rgss::Real>(10)) % 3600;
+  long tenths = std::lround(-deg * static_cast<rgss::Real>(10)) % 3600;
   if (tenths < 0)
     tenths += 3600;
   const mrb_value ox = mrb_iv_get(M, self, MRB_IVSYM(ox));
