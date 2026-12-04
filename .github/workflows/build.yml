@@ -1514,6 +1514,9 @@ jobs:
       SCCACHE_GHA_RW_MODE: >-
         ${{ (github.event_name == 'push' && github.ref == 'refs/heads/master')
             && 'READ_WRITE' || 'READ_ONLY' }}
+      # The firmware has no symbol names (MRB_NO_PRESYM_NAMES): renode_play.bash and renode_game.bash spell the class
+      # paths they wait for with this build's list (scripts/wio/presym_names.rb).
+      WIO_PRESYM: ${{ github.workspace }}/build-wio/wio/presym
     timeout-minutes: 60
     steps:
       - run: git config --global submodule.fetchJobs 4
