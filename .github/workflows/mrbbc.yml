@@ -5,10 +5,12 @@ on:
     paths:
       - .github/workflows/mrbbc.yml
       - 3rd/nfcxx
+      - 3rd/mruby
       - 3rd/uni-algo
       - 3rd/mruby-stringio
       - Gemfile*
       - scripts/mrbbc/**
+      - mruby-lcf/mrblib/lcf.rb
       - mruby-lcf/src/**
       - mruby-lcf/cp932_to_unicode.rb
       - mruby-rgss/src/profiler.*
@@ -35,7 +37,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: Check out compiler and native dependencies
         run: |
-          git submodule update --init --depth 1 3rd/nfcxx 3rd/uni-algo 3rd/mruby-stringio
+          git submodule update --init --depth 1 3rd/nfcxx 3rd/uni-algo 3rd/mruby-stringio 3rd/mruby
           git -C 3rd/nfcxx submodule update --init --depth 1 3rd/qbe 3rd/mruby-onig-regexp
       - uses: ruby/setup-ruby@v1
         with:
