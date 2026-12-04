@@ -7080,7 +7080,7 @@ mrb_value spr_set_angle_native_body(mrb_state* M,
                                     mrb_value self,
                                     rgss::Real deg) {
   gfx::Node* obj = obj_require(M, self);
-  long tenths = std::lround(-deg * static_cast<rgss::Real>(10)) % 3600;
+  long tenths = ::lround(-deg * static_cast<rgss::Real>(10)) % 3600;
   if (tenths < 0)
     tenths += 3600;
   const mrb_value ox = mrb_iv_get(M, self, MRB_IVSYM(ox));
