@@ -317,7 +317,6 @@ end
 class LCF::Tree
   def selected_id: () -> untyped
   def maps: () -> untyped
-  def self.packed: (untyped) -> untyped
 end
 # bc2cpp-native: base_lcf
 class StringIO
@@ -11964,7 +11963,7 @@ class RPG2k::Scene::Base
   def update: () -> nil
   def utf8_chars_bytewise: (untyped) -> Array
   def value_font_color: (untyped, untyped, untyped) -> Integer
-  def wrap_text_to_width: (untyped, untyped, untyped) -> Array
+  def wrap_text_to_width: (RGSS::Bitmap c, String text, Integer w) -> Array
 end
 
 # bc2cpp-native: typed_returns
@@ -14145,4 +14144,10 @@ end
 class Game::EventPositions
   # Packed 3-byte-per-id position buffer.
   @data: String
+end
+class LCF::Tree
+  def self.packed: (Array ids) -> untyped
+end
+class RPG2k
+  def initialize: (Array args) -> untyped
 end
