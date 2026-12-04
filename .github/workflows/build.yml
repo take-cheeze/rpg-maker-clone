@@ -1553,7 +1553,7 @@ jobs:
 
       # ROM_GRAPH_PROBE: the graph is made by booting the wio libmruby under qemu-arm (scripts/wio/rom_graph.bash probe).
       - name: Install qemu-arm
-        run: sudo apt-get install -y -qq --no-install-recommends qemu-user-static > /dev/null
+        run: sudo apt-get update -q && sudo apt-get install -y -qq --no-install-recommends qemu-user-static > /dev/null
 
       # ROM_GRAPH_PROBE: the Renode oracle holds the probe's graph to a firmware boot on master, on a manual run, and on
       # a pull request that touches what could part the two boots (the probe, the firmware's boot, the dumper).
