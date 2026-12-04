@@ -177,4 +177,42 @@ begin
   raise 'negative read accepted'
 rescue ArgumentError
 end
+io = StringIO.new('')
+raise 'StringIO print return' unless io.print('one', 2).nil?
+raise 'StringIO puts return' unless io.puts('three', "four\n", '').nil?
+io.puts
+raise 'StringIO formatted output' unless io.string == "one2three\nfour\n\n\n"
+raise 'StringIO flush identity' unless io.flush.equal?(io)
+raise 'StringIO descriptor' unless io.fileno.nil? && !io.tty? && !io.isatty
+raise 'StringIO sync' unless io.sync && io.fsync == 0
+raise 'StringIO sync setter' unless io.__send__(:sync=, false) == false
+io = StringIO.new('abc')
+raise 'StringIO readchar' unless io.readchar == 'a'
+buffer = ''
+raise 'StringIO sysread buffer' unless io.sysread(1, buffer).equal?(buffer) && buffer == 'b'
+raise 'StringIO read_nonblock' unless io.read_nonblock(1) == 'c'
+raise 'StringIO nonblocking EOF' unless io.read_nonblock(1, exception: false).nil?
+%i[readchar sysread read_nonblock].each do |method|
+  begin
+    if method == :readchar
+      io.readchar
+    elsif method == :sysread
+      io.sysread(1)
+    else
+      io.read_nonblock(1)
+    end
+    raise 'StringIO accepted EOF'
+  rescue EOFError => e
+    raise 'StringIO EOF hierarchy' unless e.is_a?(IOError)
+    raise 'StringIO EOF message' unless e.message == 'end of file reached'
+  end
+end
+begin
+  io.read_nonblock
+  raise 'StringIO accepted missing length'
+rescue ArgumentError
+end
+io = StringIO.new('')
+raise 'StringIO write_nonblock' unless io.write_nonblock('abc', exception: false) == 3
+raise 'StringIO nonblocking output' unless io.string == 'abc'
 puts 'mrbbc engine bridge OK'
