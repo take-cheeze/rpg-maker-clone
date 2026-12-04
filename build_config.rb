@@ -1161,6 +1161,8 @@ if wio
       # A nested class keeps its outer class instead of a path String (148 of them at the title, about 8 KB); the
       # path is made when something asks for it.
       t.defines << 'MRB_NO_CLASS_PATH_CACHE'
+      # Every symbol on wio is a compile-time presym or inline symbol; omit runtime symtbl/symhash interning.
+      t.defines << 'MRB_NO_RUNTIME_SYMBOLS' if ENV['WIO_NO_RUNTIME_SYMBOLS'] == '1'
       # The boot's classes can come from a ROM class graph the firmware links (scripts/wio/rom_graph.bash): const in
       # flash, with their changing parts in RAM. Without one linked, every class is on the heap as before.
       t.defines << 'MRB_ROM_CLASS_GRAPH' if rom_class_graph?
