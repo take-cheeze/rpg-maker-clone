@@ -28,16 +28,16 @@ module WioWorldStrip
   # What a wio build runs by default. Not the others: probes and clock save under 1 KB each, and grow internal flash
   # (probes) or drop the no-clock save log line (clock), and debug deletes the [RPG2k]/[RGSS] logs of recovered errors.
   DEFAULT = %w[inline profiler].freeze
-  # The no-Float build (WIO_NO_FLOAT=1, MRB_NO_FLOAT) runs nofloat too: a Float literal left in the closed world reaches
-  # the VM as a runtime NotImplementedError (lsd_io.rb's NO_CLOCK_TIMESTAMP stopped boot), so the no-Float copies of the
-  # FLOAT-BEGIN blocks are what bc2cpp must compile.
+  # The no-Float build (MRB_NO_FLOAT, the default; WIO_NO_FLOAT=0 keeps Float) runs nofloat too: a Float literal left
+  # in the closed world reaches the VM as a runtime NotImplementedError (lsd_io.rb's NO_CLOCK_TIMESTAMP stopped boot),
+  # so the no-Float copies of the FLOAT-BEGIN blocks are what bc2cpp must compile.
   NOFLOAT_DEFAULT = %w[nofloat inline profiler].freeze
 
   module_function
 
   def passes(env = ENV)
     value = env[KILL_ENV].to_s
-    default = env['WIO_NO_FLOAT'] == '1' ? NOFLOAT_DEFAULT : DEFAULT
+    default = env['WIO_NO_FLOAT'] == '0' ? DEFAULT : NOFLOAT_DEFAULT
     return default if value.empty? || value == '1'
     return [] if value == '0'
 
