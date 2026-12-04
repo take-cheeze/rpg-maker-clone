@@ -1687,6 +1687,14 @@ class RPG2k
         nil
       end
 
+      # A window at (x, y, w, h), depth z, in the map's windowskin.
+      def skinned_window(x, y, w, h, z)
+        win = Window.new(x, y, w, h)
+        win.z = z
+        win.windowskin = @windowskin
+        win
+      end
+
       # Build the runtime event list for the current map: the active page of
       # each event (per switch/variable/party conditions) becomes a movable
       # Game::Character, tagged with its trigger, command list and how it moves
@@ -7161,9 +7169,7 @@ class RPG2k
         # sides and below it.
         inner_w = MSG_WIN_W - Window::BORDER * 2
         inner_h = MSG_WIN_H - Window::BORDER * 2
-        win = Window.new(0, SCREEN_H - MSG_WIN_H, MSG_WIN_W, MSG_WIN_H)
-        win.z = 300
-        win.windowskin = @windowskin
+        win = skinned_window(0, SCREEN_H - MSG_WIN_H, MSG_WIN_W, MSG_WIN_H, 300)
         contents = contents_bitmap(inner_w, inner_h)
         lines.each_with_index do |line, i|
           contents.draw_text 0, i * INN_LINE_H, inner_w, INN_LINE_H, line
@@ -7192,9 +7198,7 @@ class RPG2k
       def build_inn_gold_window(gold_term)
         gw = 88
         gh = INN_LINE_H + Window::BORDER * 2
-        win = Window.new(SCREEN_W - gw - 6, 6, gw, gh)
-        win.z = 300
-        win.windowskin = @windowskin
+        win = skinned_window(SCREEN_W - gw - 6, 6, gw, gh, 300)
         c = contents_bitmap(gw - Window::BORDER * 2, INN_LINE_H)
         c.draw_text 0, 0, c.width, INN_LINE_H, "#{@state.party.gold}#{gold_term}"
         win.contents = c
@@ -7342,11 +7346,7 @@ class RPG2k
       # / SHOP_LINE_H*2+BORDER*2 shape this stacks below.
       def build_shop_gold_window
         gw = SHOP_STATUS_W
-        win = Window.new(SCREEN_W - gw - 6, SHOP_GOLD_Y,
-                         gw, SHOP_LINE_H + Window::BORDER * 2)
-        win.z = 300
-        win.windowskin = @windowskin
-        win
+        skinned_window(SCREEN_W - gw - 6, SHOP_GOLD_Y, gw, SHOP_LINE_H + Window::BORDER * 2, 300)
       end
 
       # The [label, target] rows for the current shop screen: the command menu's
@@ -7428,7 +7428,8 @@ class RPG2k
       def draw_shop
         shop = @shop
         lines = shop_lines
-        shop.index = Game.clamp(shop.index, 0, [lines.length - 1, 0].max)
+        last = lines.length - 1
+        index = shop.index = Game.clamp(shop.index, 0, last > 0 ? last : 0)
         # Scroll the fixed SHOP_LIST_ROWS-tall window instead of growing it
         # past that -- confirmed against genuine RPG_RT.exe under wine
         # (cycle #147, see SHOP_LIST_ROWS' own comment for the full
@@ -7437,12 +7438,11 @@ class RPG2k
         # (`@shop[:index]`) inside the visible page, matching every other
         # RPG2000 list window's own "scroll just far enough to reveal the
         # cursor" behaviour rather than snapping to a page boundary.
-        shop.scroll ||= 0
-        shop.scroll = shop.index if shop.index < shop.scroll
-        if shop.index > shop.scroll + SHOP_LIST_ROWS - 1
-          shop.scroll = shop.index - SHOP_LIST_ROWS + 1
-        end
-        shop.scroll = Game.clamp(shop.scroll, 0, [lines.length - SHOP_LIST_ROWS, 0].max)
+        scroll = shop.scroll || 0
+        scroll = index if index < scroll
+        scroll = index - SHOP_LIST_ROWS + 1 if index > scroll + SHOP_LIST_ROWS - 1
+        top = lines.length - SHOP_LIST_ROWS
+        scroll = shop.scroll = Game.clamp(scroll, 0, top > 0 ? top : 0)
         # The command menu's own Buy/Sell/Leave rows are never drawn into
         # this list window -- confirmed against genuine RPG_RT.exe under
         # wine (cycle #148, a synthetic mode=0 Open Shop command spliced
@@ -7458,7 +7458,7 @@ class RPG2k
         # method tables, so only the 1-argument shape still dispatches; scroll
         # is a non-negative list offset here, and a Range goes through the
         # same mrb_ary_aget1_impl path as (start, length).
-        visible = shop.screen == :command ? [] : (lines[shop.scroll...(shop.scroll + SHOP_LIST_ROWS)] || [])
+        visible = shop.screen == :command ? [] : (lines[scroll...(scroll + SHOP_LIST_ROWS)] || [])
         # Docks flush to the screen's left edge, not inset 10px -- the same
         # stale anti-pattern already diagnosed and fixed for the
         # message window ("300px wide, inset 10px" -> "fixed 320x80 at
@@ -7478,8 +7478,10 @@ class RPG2k
         # just `shop_list_min_inner_h` now that the row count rendered can
         # never exceed SHOP_LIST_ROWS -- kept as a `max` for clarity, not
         # because the two branches still differ.
-        inner_h = [visible.length, 1].max * SHOP_LINE_H
-        inner_h = [inner_h, shop_list_min_inner_h].max
+        rows = visible.length
+        inner_h = (rows > 1 ? rows : 1) * SHOP_LINE_H
+        min_h = shop_list_min_inner_h
+        inner_h = min_h if inner_h < min_h
         shop.window.dispose if shop.window
         # Top-anchored right below the description bar (#draw_shop_desc), not
         # bottom-anchored above a 6px screen margin -- confirmed against
@@ -7487,16 +7489,14 @@ class RPG2k
         # prompt (formerly this window's own merged first row, now
         # #draw_shop_prompt's separate bottom bar) never appeared inside this
         # window at all.
-        win = Window.new(0, SHOP_DESC_H, win_w, inner_h + Window::BORDER * 2)
-        win.z = 300
-        win.windowskin = @windowskin
+        win = skinned_window(0, SHOP_DESC_H, win_w, inner_h + Window::BORDER * 2, 300)
         c = contents_bitmap(inner_w, inner_h)
         visible.each_with_index do |(label, _), i|
           c.draw_text 0, i * SHOP_LINE_H, inner_w, SHOP_LINE_H, label
         end
         win.contents = c
         unless visible.empty?
-          cursor_row = shop.index - shop.scroll
+          cursor_row = index - scroll
           win.cursor_rect = Rect.new(0, cursor_row * SHOP_LINE_H, inner_w, SHOP_LINE_H)
         end
         shop.window = win
@@ -7554,9 +7554,7 @@ class RPG2k
         id = shop_desc_item_id(lines)
         win = shop.desc
         unless win
-          win = Window.new(0, 0, SCREEN_W, SHOP_DESC_H)
-          win.z = 300
-          win.windowskin = @windowskin
+          win = skinned_window(0, 0, SCREEN_W, SHOP_DESC_H, 300)
           shop.desc = win
         end
         inner_w = SCREEN_W - Window::BORDER * 2
@@ -7586,9 +7584,7 @@ class RPG2k
         end
         win = shop.prompt
         unless win
-          win = Window.new(0, SCREEN_H - MSG_WIN_H, MSG_WIN_W, MSG_WIN_H)
-          win.z = 300
-          win.windowskin = @windowskin
+          win = skinned_window(0, SCREEN_H - MSG_WIN_H, MSG_WIN_W, MSG_WIN_H, 300)
           shop.prompt = win
         end
         inner_w = MSG_WIN_W - Window::BORDER * 2
@@ -7624,9 +7620,7 @@ class RPG2k
         text_lines = [shop_header] + rows.map { |label, _| label }
         win = shop.prompt
         unless win
-          win = Window.new(0, SCREEN_H - MSG_WIN_H, MSG_WIN_W, MSG_WIN_H)
-          win.z = 300
-          win.windowskin = @windowskin
+          win = skinned_window(0, SCREEN_H - MSG_WIN_H, MSG_WIN_W, MSG_WIN_H, 300)
           shop.prompt = win
         end
         inner_w = MSG_WIN_W - Window::BORDER * 2
@@ -7708,10 +7702,10 @@ class RPG2k
           # doc comment for the capture this and the gold panel's position
           # both come from). Y is SHOP_STATUS_Y, not the screen's own 6px top
           # margin -- see that constant's own doc comment (cycle #144).
-          win = Window.new(SCREEN_W - SHOP_STATUS_W - 6, SHOP_STATUS_Y,
-                           SHOP_STATUS_W, SHOP_LINE_H * 2 + Window::BORDER * 2)
-          win.z = 300
-          win.windowskin = @windowskin
+          win = skinned_window(SCREEN_W - SHOP_STATUS_W - 6,
+                               SHOP_STATUS_Y,
+                               SHOP_STATUS_W,
+                               SHOP_LINE_H * 2 + Window::BORDER * 2, 300)
           shop.status = win
         end
         inner_w = SHOP_STATUS_W - Window::BORDER * 2
@@ -7839,10 +7833,7 @@ class RPG2k
           return
         end
         shop.party ||= begin
-          win = Window.new(SCREEN_W - SHOP_STATUS_W - 6, SHOP_DESC_H,
-                           SHOP_STATUS_W, SHOP_PARTY_H)
-          win.z = 300
-          win.windowskin = @windowskin
+          win = skinned_window(SCREEN_W - SHOP_STATUS_W - 6, SHOP_DESC_H, SHOP_STATUS_W, SHOP_PARTY_H, 300)
           if @windowskin
             c = contents_bitmap(SHOP_STATUS_W - Window::BORDER * 2,
                                 SHOP_PARTY_H - Window::BORDER * 2)
@@ -8518,7 +8509,8 @@ class RPG2k
       # Cell count in `row` (0-indexed): a full NAME_COLS for every row except
       # the last, which is however many cells are left over.
       def name_row_len(row)
-        [NAME_COLS, name_cells.length - row * NAME_COLS].min
+        rest = name_cells.length - row * NAME_COLS
+        rest < NAME_COLS ? rest : NAME_COLS
       end
 
       # The letters page's cells, built once per open widget.
@@ -8671,10 +8663,10 @@ class RPG2k
         rows = (name_cells.length + NAME_COLS - 1) / NAME_COLS
         inner_w = NAME_COLS * NAME_CELL_W
         inner_h = (rows + 1) * NAME_CELL_H # +1 row for the name-so-far
-        win = Window.new((SCREEN_W - inner_w - Window::BORDER * 2) / 2, 30,
-                         inner_w + Window::BORDER * 2, inner_h + Window::BORDER * 2)
-        win.z = 400
-        win.windowskin = @windowskin
+        win = skinned_window((SCREEN_W - inner_w - Window::BORDER * 2) / 2,
+                             30,
+                             inner_w + Window::BORDER * 2,
+                             inner_h + Window::BORDER * 2, 400)
         c = contents_bitmap(inner_w, inner_h)
         c.draw_text 0, 0, inner_w, NAME_CELL_H, "Name: #{ui[:name]}"
         name_cells.each_with_index do |cell, i|
@@ -8861,9 +8853,7 @@ class RPG2k
       end
 
       def draw_kana_face(ui, face_name, face_index)
-        win = Window.new(NAME_FACE_X, NAME_FACE_Y, NAME_FACE_WIN, NAME_FACE_WIN)
-        win.z = 400
-        win.windowskin = @windowskin
+        win = skinned_window(NAME_FACE_X, NAME_FACE_Y, NAME_FACE_WIN, NAME_FACE_WIN, 400)
         c = contents_bitmap(FACE_SIZE, FACE_SIZE)
         face = load_face_bitmap(face_name)
         if face
@@ -8879,9 +8869,7 @@ class RPG2k
       # limit (a seed the database allowed) shows its first NAME_KANA_MAX
       # characters and parks the cursor past the last slot.
       def draw_kana_name_field(ui)
-        win = Window.new(NAME_FIELD_X, NAME_FIELD_Y, NAME_FIELD_W, NAME_FIELD_H)
-        win.z = 400
-        win.windowskin = @windowskin
+        win = skinned_window(NAME_FIELD_X, NAME_FIELD_Y, NAME_FIELD_W, NAME_FIELD_H, 400)
         inner_w = NAME_FIELD_W - Window::BORDER * 2
         inner_h = NAME_FIELD_H - Window::BORDER * 2
         c = contents_bitmap(inner_w, inner_h)
@@ -8893,16 +8881,15 @@ class RPG2k
                            NAME_FIELD_SLOT_W, inner_h, chars[i] || '_', @windowskin
         end
         win.contents = c
-        slot = [chars.length, NAME_KANA_MAX].min
+        slot = chars.length
+        slot = NAME_KANA_MAX if slot > NAME_KANA_MAX
         win.cursor_rect = Rect.new(NAME_FIELD_ORIGIN + slot * NAME_FIELD_SLOT_W, 0,
                                    NAME_FIELD_CURSOR_W, inner_h)
         ui[:name_win] = win
       end
 
       def draw_kana_grid(ui)
-        win = Window.new(NAME_GRID_X, NAME_GRID_Y, NAME_GRID_W, NAME_GRID_H)
-        win.z = 400
-        win.windowskin = @windowskin
+        win = skinned_window(NAME_GRID_X, NAME_GRID_Y, NAME_GRID_W, NAME_GRID_H, 400)
         inner_w = NAME_GRID_W - Window::BORDER * 2
         inner_h = NAME_GRID_H - Window::BORDER * 2
         c = contents_bitmap(inner_w, inner_h)
@@ -10359,9 +10346,7 @@ class RPG2k
         # set afresh every message but never reset when the message finishes.
         @message_window_top =
           effective_message_position(win_h, cfg) == Game::MessageConfig::POS_TOP
-        win = Window.new(0, message_window_y(win_h, cfg), MSG_WIN_W, win_h)
-        win.z = 300
-        win.windowskin = @windowskin
+        win = skinned_window(0, message_window_y(win_h, cfg), MSG_WIN_W, win_h, 300)
         win.transparent = cfg.transparent
         # No animation mid-battle: RPG_RT's own message/gold windows pop
         # straight in there instead of unrolling (see MSG_ANIM_FRAMES above).
@@ -10812,7 +10797,8 @@ class RPG2k
             p = reveal.pending_pause
             if p && p.kind == :page
               if Input.trigger?(Input::C)
-                msg.page = [msg.page + 1, msg.pages - 1].min
+                last_page = msg.pages - 1
+                msg.page = msg.page + 1 < last_page ? msg.page + 1 : last_page
                 reveal.release_pause
                 draw_message_contents
               end
@@ -10924,7 +10910,8 @@ class RPG2k
           if pause && pause.kind == :page
             msg.window.pause = false
             if fast_forward
-              msg.page = [msg.page + 1, msg.pages - 1].min
+              last_page = msg.pages - 1
+              msg.page = msg.page + 1 < last_page ? msg.page + 1 : last_page
               reveal.release_pause
               draw_message_contents
             end
@@ -11104,9 +11091,7 @@ class RPG2k
         inner_h = MSG_LINE_H
         win_w = inner_w + Window::BORDER * 2
         win_h = inner_h + Window::BORDER * 2
-        win = Window.new((SCREEN_W - win_w) / 2, SCREEN_H - win_h - 6, win_w, win_h)
-        win.z = 320
-        win.windowskin = @windowskin
+        win = skinned_window((SCREEN_W - win_w) / 2, SCREEN_H - win_h - 6, win_w, win_h, 320)
         contents = contents_bitmap(inner_w, inner_h)
         @number_input = { window: win, contents: contents, model: model, interp: interp }
         draw_number_input

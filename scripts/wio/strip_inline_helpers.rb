@@ -222,7 +222,7 @@ REWRITES = {
         expect_lines: 3, digest: '48b6ba82736ce466' },
       { first: '      def build_shop_gold_window',
         last: '      end', # def build_shop_gold_window's own `end`
-        expect_lines: 8, digest: 'd34a62c92cdc43da' },
+        expect_lines: 4, digest: '176d9c02804f583a' },
       { first: '      def shop_list_min_inner_h',
         last: '      end', # def shop_list_min_inner_h's own `end`
         expect_lines: 3, digest: '4559564498701146' },
@@ -409,11 +409,10 @@ REWRITES = {
         new: '          when :key_input then (resolve_key_input(@interpreter))
 ' }, # drive_key_input
       { old: ' screen, build_shop_gold_window, shop_terms',
-        new: ' screen, (gw = SHOP_STATUS_W; win = Window.new(SCREEN_W - gw - 6, SHOP_GOLD_Y,
-                         gw, SHOP_LINE_H + Window::BORDER * 2); win.z = 300; win.windowskin = @windowskin; win), shop_terms' }, # build_shop_gold_window
-      { old: '        inner_h = [inner_h, shop_list_min_inner_h].max
+        new: ' screen, (gw = SHOP_STATUS_W; skinned_window(SCREEN_W - gw - 6, SHOP_GOLD_Y, gw, SHOP_LINE_H + Window::BORDER * 2, 300)), shop_terms' }, # build_shop_gold_window
+      { old: '        min_h = shop_list_min_inner_h
 ',
-        new: '        inner_h = [inner_h, (SCREEN_H - SHOP_DESC_H - MSG_WIN_H - Window::BORDER * 2)].max
+        new: '        min_h = (SCREEN_H - SHOP_DESC_H - MSG_WIN_H - Window::BORDER * 2)
 ' }, # shop_list_min_inner_h
       { old: '        when :command  then drive_shop_command
 ',
