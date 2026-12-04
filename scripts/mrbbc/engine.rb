@@ -1,0 +1,36 @@
+# Native engine calls from Ruby lowered by mrbbc; the native gems are initialized by engine_driver.cxx.
+module LCF
+  def self.round_trip(n)
+    bytes = append_ber('', n)
+    ber_value(bytes)
+  end
+
+  def self.text_round_trip(text)
+    cp932_to_utf8(utf8_to_cp932(text))
+  end
+end
+
+[-2147483648, -1, 0, 127, 128, 2147483647].each do |n|
+  raise 'BER round trip' unless LCF.round_trip(n) == n
+  raise 'int32 round trip' unless LCF.unpack_int32(LCF.pack_int32([n])) == [n]
+end
+raise 'CP932 round trip' unless LCF.text_round_trip("\xe3\x81\x82") == "\xe3\x81\x82"
+
+table = LCF::ShortArray.new(3)
+table.set(0, -32768)
+table.set(1, 32767)
+table.set(2, -1)
+raise 'native data object' unless table.get(0) == -32768 && table.get(1) == 32767
+sum = 0
+table.each { |n| sum += n }
+raise 'native yield' unless sum == -2
+raise 'native iteration break' unless table.each { break 42 } == 42
+raise 'native data serialization' unless LCF::ShortArray.unpack(table.to_lcf).to_a == [-32768, 32767, -1]
+
+RGSS::Profiler.enabled = true
+raise 'native profiler setter' unless RGSS::Profiler.enabled?
+raise 'native profiler stats' unless RGSS::Profiler.stats.is_a?(Hash)
+RGSS::Profiler.reset
+RGSS::Profiler.enabled = false
+raise 'native profiler setter' if RGSS::Profiler.enabled?
+puts 'mrbbc engine bridge OK'
