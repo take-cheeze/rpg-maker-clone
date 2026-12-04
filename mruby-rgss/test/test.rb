@@ -3335,10 +3335,10 @@ end
 # at all, and with both spellings present the `.bmp` is the one drawn.
 
 assert "RGSS::Bitmap.extensions defaults to the RGSS order" do
-  assert_equal [:png, :jpg, :jpeg, :xyz, :bmp], RGSS::Bitmap.extensions
+  assert_equal %w[png jpg jpeg xyz bmp], RGSS::Bitmap.extensions
   # The XP RTP's .jpg title screens are why the non-png entries exist, so the
   # RPG2000 order must not be allowed to cost them.
-  assert_true RGSS::Bitmap.extensions.include?(:jpg)
+  assert_true RGSS::Bitmap.extensions.include?("jpg")
 end
 
 assert "RGSS::Bitmap probes .bmp before .png for an RPG2000/2003 game" do
@@ -3357,7 +3357,7 @@ assert "RGSS::Bitmap probes .bmp before .png for an RPG2000/2003 game" do
     RGSS.asset_archive = nil
   end
   # Clearing it puts the RGSS default back for every other maker.
-  assert_equal [:png, :jpg, :jpeg, :xyz, :bmp], RGSS::Bitmap.extensions
+  assert_equal %w[png jpg jpeg xyz bmp], RGSS::Bitmap.extensions
 end
 
 # The same picture in both spellings, differing only in palette entry 0

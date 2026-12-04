@@ -61,6 +61,9 @@ static inline mrb_value bc2cpp_entry_RPG2k_new(mrb_state* M,
 #endif
 
 // RPGXP / RPGVX (app/psp): by name in every build; see HOST_ONLY_ENTRY_POINTS.
+// A build without symbol names (MRB_NO_PRESYM_NAMES, the Wio) has neither class
+// to name.
+#ifndef MRB_NO_PRESYM_NAMES
 #ifndef BC2CPP_ENTRY_RPGXP_new
 #define BC2CPP_ENTRY_RPGXP_new 0
 static inline mrb_value bc2cpp_entry_RPGXP_new(mrb_state* M,
@@ -110,3 +113,4 @@ static inline mrb_value bc2cpp_entry_RPGVX_current_scene_name(mrb_state* M,
   return mrb_funcall(M, self, "current_scene_name", 0);
 }
 #endif
+#endif  // MRB_NO_PRESYM_NAMES

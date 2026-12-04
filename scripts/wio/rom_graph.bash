@@ -58,7 +58,10 @@ cpu_flags=(-mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16)
 
 probe_libs=("$build_dir/wio/lib/libmruby.a" "$build_dir/unialgo/libuni-algo.a" -lstdc++ -lm -lc -lgcc)
 # shellcheck disable=SC2054 # -Wl,... is one argument
-probe_ld=("$toolchain/arm-none-eabi-g++" "${cpu_flags[@]}" -flto=auto -nostartfiles -static -Wl,--gc-sections)
+# NO_PRESYM_NAMES (build_config.rb): the dump writes classes by name, so the probe links the names libmruby leaves out
+# (3rd/mruby src/presym_names.c), with the same symbols the firmware's are.
+probe_ld=("$toolchain/arm-none-eabi-g++" "${cpu_flags[@]}" -flto=auto -nostartfiles -static -Wl,--gc-sections
+  -Wl,--undefined=mrb_presym_names_find -Wl,--undefined=mrb_presym_names_name)
 
 # What the firmware links beside libmruby.a, as stubs: a first link's undefined references (stubs.rb).
 probe_stubs() { # DIR [OBJ...]

@@ -71,6 +71,10 @@ while [[ $# -gt 0 ]]; do
 done
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# PRESYM_NAMES: see renode_play.bash; WIO_PRESYM spells the expected class paths as a firmware without names prints them.
+if [[ -n ${WIO_PRESYM:-} ]]; then
+  mapfile -t expects < <(ruby "$repo_root/scripts/wio/presym_names.rb" --encode "$WIO_PRESYM" "${expects[@]}")
+fi
 [[ -n "$framehash" ]] && config="$config;framehash=1"
 renode="${RENODE_BIN:-renode}"
 nm="${ARM_NM:-$HOME/.platformio/packages/toolchain-gccarmnoneeabi/bin/arm-none-eabi-nm}"

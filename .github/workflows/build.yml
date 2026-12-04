@@ -1514,6 +1514,9 @@ jobs:
       SCCACHE_GHA_RW_MODE: >-
         ${{ (github.event_name == 'push' && github.ref == 'refs/heads/master')
             && 'READ_WRITE' || 'READ_ONLY' }}
+      # The firmware has no symbol names (MRB_NO_PRESYM_NAMES): renode_play.bash and renode_game.bash spell the class
+      # paths they wait for with this build's list (scripts/wio/presym_names.rb).
+      WIO_PRESYM: ${{ github.workspace }}/build-wio/wio/presym
     timeout-minutes: 60
     steps:
       - run: git config --global submodule.fetchJobs 4
@@ -1810,9 +1813,11 @@ jobs:
           rm /tmp/wio-sd-notitle/Title/wio.png
           refuse() { if grep -E "$2" "$1"; then echo "::error::$1 has /$2/"; exit 1; fi; }
           gc_inuse() { grep -E "^P $2 " "$1" | grep -oE 'gc_inuse=[0-9]+' | cut -d= -f2; }
+          # The firmware prints the scene's class path in its own spelling (WIO_PRESYM, scripts/wio/presym_names.rb).
+          title=$(ruby scripts/wio/presym_names.rb --encode "$WIO_PRESYM" 'scene:RPG2k::Scene::Title')
           flat() {
             local a b
-            a=$(gc_inuse "$1" 'scene:RPG2k::Scene::Title') b=$(gc_inuse "$1" end)
+            a=$(gc_inuse "$1" "$title") b=$(gc_inuse "$1" end)
             echo "$1: heap after a full GC $a -> $b bytes"
             [[ -n $a && -n $b && $((b - a)) -le 2048 ]] || { echo "::error::$1: the title's heap grew ($a -> $b)"; exit 1; }
           }

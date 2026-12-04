@@ -352,6 +352,35 @@ void report_exc(const char* where) {
                   RSTRING_PTR(s));
 }
 
+// A keys= name's RGSS::Input constant, matched by its text: a Wio build has no
+// symbol names to intern one by (MRB_NO_PRESYM_NAMES). 0 for any other name.
+mrb_sym input_key(const char* k, size_t n) {
+#define WIO_KEY(name)    \
+  {                      \
+    #name, MRB_SYM(name) \
+  }
+  static const struct {
+    const char* name;
+    mrb_sym sym;
+  } keys[] = {
+      WIO_KEY(UP),    WIO_KEY(DOWN),     WIO_KEY(LEFT),   WIO_KEY(RIGHT),
+      WIO_KEY(A),     WIO_KEY(B),        WIO_KEY(C),      WIO_KEY(X),
+      WIO_KEY(Y),     WIO_KEY(Z),        WIO_KEY(L),      WIO_KEY(R),
+      WIO_KEY(SHIFT), WIO_KEY(CTRL),     WIO_KEY(ALT),    WIO_KEY(F5),
+      WIO_KEY(F6),    WIO_KEY(F7),       WIO_KEY(F8),     WIO_KEY(F9),
+      WIO_KEY(F12),   WIO_KEY(N0),       WIO_KEY(N1),     WIO_KEY(N2),
+      WIO_KEY(N3),    WIO_KEY(N4),       WIO_KEY(N5),     WIO_KEY(N6),
+      WIO_KEY(N7),    WIO_KEY(N8),       WIO_KEY(N9),     WIO_KEY(PLUS),
+      WIO_KEY(MINUS), WIO_KEY(MULTIPLY), WIO_KEY(DIVIDE), WIO_KEY(PERIOD),
+  };
+#undef WIO_KEY
+  for (const auto& key : keys) {
+    if (std::strlen(key.name) == n && std::strncmp(key.name, k, n) == 0)
+      return key.sym;
+  }
+  return 0;
+}
+
 // The BC2CPP_HOST_KEYS taps of trace_host.cxx, from the config's keys=.
 void tap_keys() {
   // It runs every frame: no lookup at all without keys, and by symbol, not by
@@ -367,9 +396,9 @@ void tap_keys() {
     const char* k = ++p;
     while (*p && *p != ',')
       ++p;
-    if (f == g_frame || f == g_frame - 1) {
-      mrb_value key = mrb_const_get(g_mrb, mrb_obj_value(input),
-                                    mrb_intern(g_mrb, k, p - k));
+    const mrb_sym name = input_key(k, static_cast<size_t>(p - k));
+    if (name && (f == g_frame || f == g_frame - 1)) {
+      mrb_value key = mrb_const_get(g_mrb, mrb_obj_value(input), name);
       mrb_funcall_id(g_mrb, mrb_obj_value(input),
                      f == g_frame ? MRB_SYM(press) : MRB_SYM(release), 1, key);
     }
