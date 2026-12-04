@@ -21,16 +21,17 @@ module WioWorldStrip
     'nofloat' => ['strip_nofloat.rb', %w[mruby-rpg2k mruby-rgss mruby-lcf], nil],
     'probes' => ['strip_rgss_probes.rb', %w[mruby-rgss], 'mruby-rgss/mrblib/lib.rb'],
     'inline' => ['strip_inline_helpers.rb', %w[mruby-rpg2k], nil],
+    'profiler' => ['strip_profiler.rb', %w[mruby-rpg2k mruby-rgss], nil],
     'clock' => ['strip_clock.rb', %w[mruby-rpg2k mruby-lcf mruby-rgss], nil],
     'debug' => ['strip_debug_output.rb', %w[mruby-rpg2k mruby-lcf mruby-rgss], nil]
   }.freeze
   # What a wio build runs by default. Not the others: probes and clock save under 1 KB each, and grow internal flash
   # (probes) or drop the no-clock save log line (clock), and debug deletes the [RPG2k]/[RGSS] logs of recovered errors.
-  DEFAULT = %w[inline].freeze
+  DEFAULT = %w[inline profiler].freeze
   # The no-Float build (WIO_NO_FLOAT=1, MRB_NO_FLOAT) runs nofloat too: a Float literal left in the closed world reaches
   # the VM as a runtime NotImplementedError (lsd_io.rb's NO_CLOCK_TIMESTAMP stopped boot), so the no-Float copies of the
   # FLOAT-BEGIN blocks are what bc2cpp must compile.
-  NOFLOAT_DEFAULT = %w[nofloat inline].freeze
+  NOFLOAT_DEFAULT = %w[nofloat inline profiler].freeze
 
   module_function
 
