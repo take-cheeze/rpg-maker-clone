@@ -53,9 +53,9 @@ whose engine / platform / component is unambiguous; the big mixed files
 *and* the weather) get none, so add those by hand. Labelling never removes
 anything (`sync-labels: false`), so a hand-added label survives the next push.
 
-Because the workflow runs on `pull_request_target` — so pull requests from
-forks can be labelled at all — the rules are read from `master`. A change to
-`.github/labeler.yml` therefore only takes effect once it is merged.
+The workflow runs on `pull_request`, so a pull request is labelled by the
+rules on its own branch. Pull requests from forks get a read-only token and
+are not labelled automatically; label them by hand.
 
 **Issues** opened through a form
 ([`.github/ISSUE_TEMPLATE`](../.github/ISSUE_TEMPLATE)) carry their `type:`
