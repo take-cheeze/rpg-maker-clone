@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
-# WIO_WORLD_STRIP's no-Float pass (WIO_NO_FLOAT=1): writes the no-Float copy of one engine mrblib file, the same copy
-# the mrbgem build writes under MRB_NO_FLOAT (each gem's gen_*_nofloat.rb). A file without a FLOAT-BEGIN block is copied
-# unchanged, as mrbgem.rake leaves it alone.
+# WIO_WORLD_STRIP's no-Float pass (the default; WIO_NO_FLOAT=0 skips it): writes the no-Float copy of one engine mrblib
+# file, the same copy the mrbgem build writes under MRB_NO_FLOAT (each gem's gen_*_nofloat.rb). A file without a
+# FLOAT-BEGIN block is copied unchanged, as mrbgem.rake leaves it alone.
 #
 # Usage: ruby strip_nofloat.rb <src.rb> <out.rb>; the generator is chosen by the gem directory in <out.rb>.
 require 'fileutils'

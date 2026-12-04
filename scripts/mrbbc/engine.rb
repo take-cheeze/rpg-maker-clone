@@ -33,4 +33,44 @@ raise 'native profiler stats' unless RGSS::Profiler.stats.is_a?(Hash)
 RGSS::Profiler.reset
 RGSS::Profiler.enabled = false
 raise 'native profiler setter' if RGSS::Profiler.enabled?
+
+io = StringIO.new("\x80\xffabc")
+raise 'native C getbyte' unless io.getbyte == 128 && io.getbyte == 255
+raise 'native C position' unless io.pos == 2
+raise 'native C read' unless io.read(2) == 'ab'
+io.seek(0)
+raise 'native C seek' unless io.read == "\x80\xffabc"
+raise 'native C eof' unless io.eof?
+io.rewind
+io.write('xy')
+io.pos = 0
+raise 'native C write' unless io.read == 'xyabc'
+io.seek(8)
+io.write('z')
+io.rewind
+buffer = 'old buffer'
+raise 'native C resize' unless io.read(nil, buffer) == "xyabc\0\0\0z"
+raise 'native C output buffer' unless buffer == "xyabc\0\0\0z"
+io.close
+raise 'native C close' unless io.closed?
+begin
+  io.read
+  raise 'closed stream accepted read'
+rescue IOError
+end
+begin
+  StringIO.new('abc').seek('bad')
+  raise 'invalid seek accepted'
+rescue TypeError
+end
+begin
+  StringIO.new('abc'.freeze).write('x')
+  raise 'frozen stream accepted write'
+rescue IOError
+end
+begin
+  StringIO.new('abc').read(-1)
+  raise 'negative read accepted'
+rescue ArgumentError
+end
 puts 'mrbbc engine bridge OK'
