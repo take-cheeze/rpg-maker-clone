@@ -25,7 +25,7 @@ run = lambda do |*args, **options|
 end
 
 onig_inc, onig_lib = run.call('bash', File.join(runtime, 'onigmo.sh')).lines.map(&:strip)
-natives = %w[ber_shift append_ber ber_value cp932_to_utf8 utf8_to_cp932 pack_int32 unpack_int32
+natives = %w[ber_at ber_next row_end size ber_shift append_ber ber_value cp932_to_utf8 utf8_to_cp932 pack_int32 unpack_int32
              initialize get set each to_a to_lcf unpack enabled= enabled? stats reset
              getbyte pos pos= eof? seek read write close closed? rewind]
 Dir.mktmpdir('mrbbc-engine') do |dir|
@@ -41,8 +41,39 @@ Dir.mktmpdir('mrbbc-engine') do |dir|
   methods = codec.body.body.select { |node| node.is_a?(Prism::DefNode) && names.include?(node.name) }
   abort 'LCF primitive methods changed' unless methods.map(&:name).sort == names.sort
 
+  table = codec.body.body.find { |node| node.is_a?(Prism::ClassNode) && node.constant_path.full_name == 'Array2D' }
+  abort 'LCF::Array2D class not found' unless table
+
+  index = table.body.body.find { |node| node.is_a?(Prism::ClassNode) && node.constant_path.full_name == 'RowIndex' }
+  names = %i[each_peek peek_step sparse_peek_step read_row_bytes read_row_slice]
+  iterators = table.body.body.select { |node| node.is_a?(Prism::DefNode) && names.include?(node.name) }
+  abort 'LCF iteration methods changed' unless index && iterators.map(&:name).sort == names.sort
+
+  stream_path = File.join(root, '3rd/mruby-stringio/mrblib/stringio.rb')
+  stream_parsed = Prism.parse_file(stream_path)
+  abort "cannot parse #{stream_path}: #{stream_parsed.errors.map(&:message).join(', ')}" unless stream_parsed.success?
+  stream_class = stream_parsed.value.statements.body.find { |node| node.is_a?(Prism::ClassNode) && node.constant_path.full_name == 'StringIO' }
+  lcf_stream = parsed.value.statements.body.find { |node| node.is_a?(Prism::ClassNode) && node.constant_path.full_name == 'StringIO' }
+  abort 'StringIO pushback definitions not found' unless stream_class && lcf_stream
+
+  stream_members = stream_class.body.body.select do |node|
+    (node.is_a?(Prism::DefNode) && node.name == :ungetc) ||
+      (node.is_a?(Prism::ConstantWriteNode) && node.name == :READABLE) ||
+      (node.is_a?(Prism::CallNode) && node.name == :attr_accessor)
+  end
+  ungetbyte = lcf_stream.body.body.find { |node| node.is_a?(Prism::DefNode) && node.name == :ungetbyte }
+  abort 'StringIO pushback definitions changed' unless stream_members.size == 3 && ungetbyte
+
+  error_path = File.join(root, '3rd/mruby/mrblib/10error.rb')
+  errors = Prism.parse_file(error_path)
+  abort "cannot parse #{error_path}: #{errors.errors.map(&:message).join(', ')}" unless errors.success?
+  stop_iteration = errors.value.statements.body.find { |node| node.is_a?(Prism::ClassNode) && node.constant_path.full_name == 'StopIteration' }
+  abort 'mruby StopIteration definition not found' unless stop_iteration
+
   primitive_path = File.join(dir, 'lcf_primitives.rb')
-  File.write(primitive_path, "module LCF\n#{methods.map { |node| node.location.slice }.join("\n")}\nend\n")
+  File.write(primitive_path, "#{stop_iteration.location.slice}\nmodule LCF\n#{methods.map { |node| node.location.slice }.join("\n")}\n" \
+                            "class Array2D\n#{index.location.slice}\n#{iterators.map { |node| node.location.slice }.join("\n")}\nend\nend\n" \
+                            "class StringIO\n#{stream_members.map { |node| node.location.slice }.join("\n")}\n#{ungetbyte.location.slice}\nend\n")
   values.each do |value|
     env = { 'BC2CPP_NO_MRBC' => '1', 'BC2CPP_MRBBC_LOWER' => lower, 'OUT_DIR' => dir, 'OUT_SYMBOL' => 'engine',
             'BC2CPP_MRBBC_NATIVE' => natives.join(',') }

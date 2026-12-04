@@ -30,6 +30,75 @@ raise 'LCF byte slice' unless LCF.chunk_str('abc', 1, 1) == 'b'
 raise 'LCF string pool' unless LCF.pool_str(String.new('abc')).equal?(LCF.pool_str(String.new('abc')))
 raise 'LCF pooled freeze' unless LCF.pool_str('abc').frozen?
 
+module LCF
+  class Array2D
+    # The bridge supplies rows; each_peek and its steps are the production methods.
+    def initialize(rows, index = nil)
+      @data = rows
+      @buf = index
+    end
+
+    def peek(i)
+      @data[i]
+    end
+
+    def sparse_record(index, at)
+      raise 'bridge expected a kept sparse row'
+    end
+  end
+end
+rows = [nil, [10], false, [30]]
+seen = []
+LCF::Array2D.new(rows).each_peek { |id, row| seen << [id, row] }
+raise 'LCF dense iteration' unless seen == [[1, [10]], [2, false], [3, [30]]]
+raise 'LCF iteration break' unless LCF::Array2D.new(rows).each_peek { break 42 } == 42
+["\x01\x00\x04\x00", StringIO.new("\x01\x00\x04\x00")].each do |src|
+  index = LCF::Array2D::RowIndex.new(src, [1, 0], 2, 4)
+  index.keep(1, [10])
+  index.keep(4, [40])
+  seen = []
+  LCF::Array2D.new([], index).each_peek { |id, row| seen << [id, row] }
+  raise 'LCF sparse iteration' unless seen == [[1, [10]], [4, [40]]]
+end
+
+class RowCursor
+  def initialize(bytes)
+    @io = StringIO.new(bytes)
+  end
+
+  def eof?
+    @io.eof?
+  end
+
+  def getbyte
+    @io.getbyte
+  end
+
+  def read(len, buffer)
+    @io.read(len, buffer)
+  end
+end
+
+class EndCursor
+  def eof?
+    raise StopIteration, 'iteration reached an end'
+  end
+end
+
+row = "\x01\x02ab\x00"
+reader = LCF::Array2D.new([])
+raise 'LCF buffered row read' unless reader.read_row_bytes(StringIO.new(row)) == row
+raise 'LCF forward row read' unless reader.read_row_bytes(RowCursor.new(row)) == row
+raise 'LCF iterator termination' unless reader.read_row_bytes(EndCursor.new) == ''
+begin
+  raise StopIteration, 'done'
+rescue StopIteration => e
+  raise 'StopIteration hierarchy' unless e.is_a?(IndexError)
+  raise 'StopIteration default result' unless e.result.nil?
+  e.result = [1, 2]
+  raise 'StopIteration result accessor' unless e.result == [1, 2]
+end
+
 table = LCF::ShortArray.new(3)
 table.set(0, -32768)
 table.set(1, 32767)
@@ -51,6 +120,10 @@ raise 'native profiler setter' if RGSS::Profiler.enabled?
 io = StringIO.new(String.new("\x80\xffabc"))
 raise 'native C getbyte' unless io.getbyte == 128 && io.getbyte == 255
 raise 'native C position' unless io.pos == 2
+io.ungetbyte(254)
+raise 'LCF integer pushback' unless io.getbyte == 254
+io.ungetc("\xff")
+raise 'StringIO pushback' unless io.getbyte == 255
 raise 'native C read' unless io.read(2) == 'ab'
 io.seek(0)
 raise 'native C seek' unless io.read == "\x80\xffabc"
