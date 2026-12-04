@@ -82,6 +82,10 @@ raise 'native profiler setter' if RGSS::Profiler.enabled?
 io = StringIO.new(String.new("\x80\xffabc"))
 raise 'native C getbyte' unless io.getbyte == 128 && io.getbyte == 255
 raise 'native C position' unless io.pos == 2
+io.ungetbyte(254)
+raise 'LCF integer pushback' unless io.getbyte == 254
+io.ungetc("\xff")
+raise 'StringIO pushback' unless io.getbyte == 255
 raise 'native C read' unless io.read(2) == 'ab'
 io.seek(0)
 raise 'native C seek' unless io.read == "\x80\xffabc"
