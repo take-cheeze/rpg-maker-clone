@@ -1168,6 +1168,9 @@ if wio
       # No presym name table either (scripts/wio/presym_names.rb turns a log's symbols back into names): a name only
       # becomes a symbol while compiling (3rd/mruby include/mruby/presym/strict.h), and a symbol's text is its number.
       t.defines << 'MRB_NO_PRESYM_NAMES' if ENV['WIO_NO_RUNTIME_SYMBOLS'] != '0' && ENV['WIO_NO_PRESYM_NAMES'] != '0'
+      # bc2cpp's declared-type guards are assumptions, not checks (TRUST_DECLARED): the compiled world's RBS declarations
+      # are trusted, and a wrong one is undefined behaviour instead of a raised violation. WIO_TRUST_DECLARED=0 keeps them.
+      t.defines << 'BC2CPP_TRUST_DECLARED' if ENV['WIO_TRUST_DECLARED'] != '0'
       # The boot's classes can come from a ROM class graph the firmware links (scripts/wio/rom_graph.bash): const in
       # flash, with their changing parts in RAM. Without one linked, every class is on the heap as before.
       t.defines << 'MRB_ROM_CLASS_GRAPH' if rom_class_graph?
