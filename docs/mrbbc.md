@@ -2,11 +2,10 @@
 
 The native bridge check compiles Ruby with `bc2cpp --backend=mrbbc`, emits native
 code through QBE and links the unchanged LCF codec, RGSS Profiler and StringIO sources.
-It also compiles the BER, string-pool and row-iteration methods selected from
-`mruby-lcf/mrblib/lcf.rb`, plus the sparse row index. Row fixtures supply the records.
-StringIO pushback uses the existing Ruby `ungetc` and LCF `ungetbyte` methods.
-It checks file paths and LCF mapping callbacks through hosted I/O, and loads
-mruby's `StopIteration` class and result accessor:
+It compiles the complete `mruby-lcf/mrblib/lcf.rb`, including real record/table
+construction, dense and sparse iteration, CP932 fields and byte-exact serialization.
+The check loads mruby's `Enumerable#entries`/`#to_a`, `StopIteration` class and
+StringIO pushback definitions, and checks hosted file mapping:
 
 ```sh
 bash 3rd/nfcxx/scripts/setup-mrbbc.sh
@@ -23,5 +22,7 @@ This is the native bridge stage of the migration. Full game lowering, graphics
 bindings and cross-target code generation are not integrated yet; shipped builds
 still use the C++ backend.
 
-Enumerator objects, `Kernel#loop` termination by `StopIteration`, and exception
-result preservation across re-raises are not integrated.
+Only the listed core Ruby methods are loaded; the rest of Enumerable and Enumerator
+are not integrated. Builtin Array/Hash ancestry is not changed by this harness.
+`Kernel#loop` termination by `StopIteration` and exception result preservation
+across re-raises are not integrated.
