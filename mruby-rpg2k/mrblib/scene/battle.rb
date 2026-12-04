@@ -4198,7 +4198,11 @@ class RPG2k
         inner_w = w - Window::BORDER * 2
         col_pitch = column_max > 1 ? SCREEN_W / column_max : inner_w
         col_w = column_max > 1 ? col_pitch - gutter_w : inner_w
-        row_count = column_max > 1 ? [(labels.length + column_max - 1) / column_max, 1].max : labels.length
+        row_count = labels.length
+        if column_max > 1
+          row_count = (labels.length + column_max - 1) / column_max
+          row_count = 1 if row_count < 1
+        end
         sel_row = sel / column_max
         # Sticky, not derived from the cursor row: a list that has scrolled
         # keeps its top row until the cursor would leave the box (measured
