@@ -22,4 +22,5 @@ This is the native bridge stage of the migration. Full game lowering, graphics
 bindings and cross-target code generation are not integrated yet; shipped builds
 still use the C++ backend.
 
-Enumerator objects and exception result preservation across re-raises are not integrated.
+Enumerator objects, `Kernel#loop` termination by `StopIteration`, and exception
+result preservation across re-raises are not integrated.
