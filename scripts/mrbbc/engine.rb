@@ -29,6 +29,14 @@ raise 'LCF empty cache' unless LCF.empty_str == '' && LCF.empty_str.frozen?
 raise 'LCF byte slice' unless LCF.chunk_str('abc', 1, 1) == 'b'
 raise 'LCF string pool' unless LCF.pool_str(String.new('abc')).equal?(LCF.pool_str(String.new('abc')))
 raise 'LCF pooled freeze' unless LCF.pool_str('abc').frozen?
+raise 'LCF unmapped stream' unless LCF.map_io(StringIO.new('bytes')).nil?
+opened = nil
+File.open(ARGV[0], 'rb') do |file|
+  opened = file
+  raise 'File path' unless file.path == ARGV[0]
+  raise 'LCF file map' unless LCF.map_io(file) == 'mapped LCF bytes'
+end
+raise 'Closed file path' unless opened.path == ARGV[0]
 
 module LCF
   class Array2D
