@@ -661,7 +661,6 @@ class RPG2k
         @teleport_window.z = 450
         @teleport_window.windowskin = @skin
         c = contents_bitmap(inner_w, h)
-        c.font.color = Color.new(255, 255, 255, 255)
         if rows.empty?
           c.draw_text 0, 0, inner_w, LINE_H, "No destinations"
         else
@@ -875,7 +874,6 @@ class RPG2k
         @item_window.z = 400
         @item_window.windowskin = @skin
         c = contents_bitmap(inner_w, h)
-        c.font.color = Color.new(255, 255, 255, 255)
         col_w = item_col_w
         first = @item_top * COLUMN_MAX
         last = first + VISIBLE_ROWS * COLUMN_MAX - 1
@@ -962,7 +960,6 @@ class RPG2k
         @item_window.z = 400
         @item_window.windowskin = @skin
         c = contents_bitmap(inner_w, LINE_H)
-        c.font.color = Color.new(255, 255, 255, 255)
         c.draw_text 0, 0, inner_w, LINE_H, term(:possessed_items)
         count = @pending_item ? @state.party.item_count(@pending_item) : 0
         c.draw_text 0, 0, inner_w, LINE_H, count.to_s, 2
@@ -1097,7 +1094,6 @@ class RPG2k
         @target_window.z = 450
         @target_window.windowskin = @skin
         c = contents_bitmap(inner_w, SCREEN_H - Window::BORDER * 2)
-        c.font.color = Color.new(255, 255, 255, 255)
         party.each_with_index do |a, i|
           y = i * TARGET_ROW_PITCH
           draw_target_face c, a, y

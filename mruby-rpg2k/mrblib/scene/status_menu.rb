@@ -217,7 +217,6 @@ class RPG2k
 
       def new_contents(win)
         c = contents_bitmap(win.width - Window::BORDER * 2, win.height - Window::BORDER * 2)
-        c.font.color = Color.new(255, 255, 255, 255)
         c
       end
 

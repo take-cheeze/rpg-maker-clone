@@ -63,7 +63,7 @@ module Game
                     [Party::ITEM_SHIELD, Party::ITEM_ARMOR, Party::ITEM_HELMET,
                      Party::ITEM_ACCESSORY].include?(it[:type])
         next if is2k3 && LCF.field?(it, :reverse_state_effect) && it[:reverse_state_effect]
-        set = LCF.field?(it, :state_set) ? it[:state_set] : nil
+        set = LCF.field(it, :state_set)
         next unless set && set[sid - 1] && set[sid - 1] != 0
         chance = LCF.field?(it, :state_chance) ? (it[:state_chance] || 0) : 0
         mul = 100 - chance if 100 - chance < mul
@@ -93,7 +93,7 @@ module Game
           return it[:animation_id]
         end
       end
-      LCF.field?(@db_row, :unarmed_animation) ? @db_row[:unarmed_animation] : nil
+      LCF.field(@db_row, :unarmed_animation)
     end
 
     # 必中 — an equipped weapon whose attack cannot be evaded. Ported from
@@ -260,7 +260,7 @@ module Game
     # anything.
     def skill_helps_troop?(sk, caster, troop)
       return true unless Party.normal_skill?(sk)
-      scope = LCF.field?(sk, :scope) ? sk[:scope] : 0
+      scope = LCF.field(sk, :scope, 0)
       return true if scope == 0 || scope == 1
       targets = scope == 2 ? [caster] : troop
       states = skill_state_ids(sk)
@@ -323,7 +323,7 @@ module Game
     # #field_skill? for why only switch skills consult these). Defaults to usable
     # when the row (a bare fixture) carries no flag.
     def battle_occasion?(sk)
-      LCF.field?(sk, :occasion_battle) ? sk[:occasion_battle] : true
+      LCF.field(sk, :occasion_battle, true)
     end
 
     # Whom a battle skill targets: :enemy (scope 0), :all_enemy (1), :self (2),
@@ -471,7 +471,7 @@ module Game
     # array (field 44), a flag per attribute — used to scale the skill's battle
     # damage by the target's resistance. A fixture without the field applies none.
     def skill_attributes(sk)
-      set = LCF.field?(sk, :attribute_effects) ? sk[:attribute_effects] : nil
+      set = LCF.field(sk, :attribute_effects)
       return [] unless set
       ids = []
       set.each_with_index { |on, i| ids << (i + 1) if on }
@@ -1113,7 +1113,7 @@ module Game
       # the same way -- and for the same reason -- as Actor#crit_chance. An
       # enemy has no equipment, so unlike an actor's this is the whole of it.
       @crit_chance = if row && LCF.field?(row, :critical_hit) && row[:critical_hit]
-                       n = LCF.field?(row, :critical_hit_chance) ? row[:critical_hit_chance] : 0
+                       n = LCF.field(row, :critical_hit_chance, 0)
                        n && n > 0 ? 100 / n : 0
                      else
                        0
@@ -1122,12 +1122,12 @@ module Game
       # enemy's attribute_ranks byte array, so an elemental attack scales its
       # damage by this monster's resistance. Captured now since `row` isn't kept.
       @attribute_ranks = {}
-      arr = row && LCF.field?(row, :attribute_ranks) ? row[:attribute_ranks] : nil
+      arr = LCF.field(row, :attribute_ranks)
       arr.each_with_index { |v, i| @attribute_ranks[i + 1] = v } if arr
       # Per-state susceptibility ranks ({ state_id => rank 0..4 }) from the
       # enemy's state_ranks byte array, scaling how often a status lands on it.
       @state_ranks = {}
-      sr = row && LCF.field?(row, :state_ranks) ? row[:state_ranks] : nil
+      sr = LCF.field(row, :state_ranks)
       sr.each_with_index { |v, i| @state_ranks[i + 1] = v } if sr
       # The "miss" flag (field 26): a flagged enemy is clumsier and attacks at a
       # 70% base hit rate rather than the usual 90% (a reference implementation's GetHitChance).
@@ -1166,7 +1166,7 @@ module Game
       # The 行動パターン table (field 42), decoded now since `row` isn't kept. An
       # enemy whose row lists none falls back to plain attacking.
       @actions = []
-      list = row && LCF.field?(row, :actions) ? row[:actions] : nil
+      list = LCF.field(row, :actions)
       list.each { |_i, a| @actions << EnemyAction.new(a) } if list
     end
 
@@ -1241,7 +1241,7 @@ module Game
       @members = []
       # Array2D#each yields (id, entry); a plain Hash test double does the same.
       row[:members].each { |_, m| @members << build_member(db, m) } if row && row[:members]
-      @pages = row && LCF.field?(row, :pages) ? row[:pages] : nil
+      @pages = LCF.field(row, :pages)
       apply_appear_randomly(row, rng) if row && rng
       # Each levitating member's own `flying_phase` (see Enemy#flying_phase's
       # own citation): rolled once here, in member order, the same way
@@ -1491,7 +1491,7 @@ module Game
     DEFAULT_ANIMATION_POSE = 6
     def self.animation_pose(id, table)
       r = row(id, table)
-      p = r && LCF.field?(r, :battler_animation_id) ? r[:battler_animation_id] : nil
+      p = LCF.field(r, :battler_animation_id)
       p.nil? ? DEFAULT_ANIMATION_POSE : p
     end
 

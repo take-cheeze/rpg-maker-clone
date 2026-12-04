@@ -937,7 +937,7 @@ module Game
     end
 
     def store_battle_background(sys, db, map_tree)
-      props = LCF.field?(map_tree, :map_properties) ? map_tree[:map_properties] : nil
+      props = LCF.field(map_tree, :map_properties)
       terrain_name = ''
       if LCF.field?(db, :chipset) && LCF.field?(db, :terrain) && self.map.in_bounds?(@x, @y)
         chipset = ChipSet.new(db, self.map.chipset_id)
