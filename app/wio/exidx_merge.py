@@ -51,7 +51,9 @@ def _exidx(path):
         else:
             # Only the size: an LSDA's type-table references are relative to where the table lands.
             out.append((start, ("extab", ends[t] - t)))
-    out.sort()
+    # By start alone, keeping the table's order for one start: an empty function (one whose body is only
+    # __builtin_unreachable) has an entry at the same address as the next function's, and descriptors do not compare.
+    out.sort(key=lambda e: e[0])
     return out
 
 
