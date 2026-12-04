@@ -30,6 +30,37 @@ raise 'LCF byte slice' unless LCF.chunk_str('abc', 1, 1) == 'b'
 raise 'LCF string pool' unless LCF.pool_str(String.new('abc')).equal?(LCF.pool_str(String.new('abc')))
 raise 'LCF pooled freeze' unless LCF.pool_str('abc').frozen?
 
+module LCF
+  class Array2D
+    # The bridge supplies rows; each_peek and its steps are the production methods.
+    def initialize(rows, index = nil)
+      @data = rows
+      @buf = index
+    end
+
+    def peek(i)
+      @data[i]
+    end
+
+    def sparse_record(index, at)
+      raise 'bridge expected a kept sparse row'
+    end
+  end
+end
+rows = [nil, [10], false, [30]]
+seen = []
+LCF::Array2D.new(rows).each_peek { |id, row| seen << [id, row] }
+raise 'LCF dense iteration' unless seen == [[1, [10]], [2, false], [3, [30]]]
+raise 'LCF iteration break' unless LCF::Array2D.new(rows).each_peek { break 42 } == 42
+["\x01\x00\x04\x00", StringIO.new("\x01\x00\x04\x00")].each do |src|
+  index = LCF::Array2D::RowIndex.new(src, [1, 0], 2, 4)
+  index.keep(1, [10])
+  index.keep(4, [40])
+  seen = []
+  LCF::Array2D.new([], index).each_peek { |id, row| seen << [id, row] }
+  raise 'LCF sparse iteration' unless seen == [[1, [10]], [4, [40]]]
+end
+
 table = LCF::ShortArray.new(3)
 table.set(0, -32768)
 table.set(1, 32767)

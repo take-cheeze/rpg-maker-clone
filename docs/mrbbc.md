@@ -2,7 +2,8 @@
 
 The native bridge check compiles Ruby with `bc2cpp --backend=mrbbc`, emits native
 code through QBE and links the unchanged LCF codec, RGSS Profiler and StringIO sources.
-It also compiles the BER and string-pool methods selected from `mruby-lcf/mrblib/lcf.rb`:
+It also compiles the BER, string-pool and row-iteration methods selected from
+`mruby-lcf/mrblib/lcf.rb`, plus the sparse row index. Row fixtures supply the records:
 
 ```sh
 bash 3rd/nfcxx/scripts/setup-mrbbc.sh
