@@ -1,0 +1,50 @@
+name: mrbbc engine bridge
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/mrbbc.yml
+      - 3rd/nfcxx
+      - 3rd/uni-algo
+      - Gemfile*
+      - scripts/mrbbc/**
+      - mruby-lcf/src/**
+      - mruby-lcf/cp932_to_unicode.rb
+      - mruby-rgss/src/profiler.*
+      - include/lcf_file_map.h
+      - data/unicode-mappings/bestfit932.txt
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mrbbc-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        value: [8, 4, 16]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check out compiler and native dependencies
+        run: |
+          git submodule update --init --depth 1 3rd/nfcxx 3rd/uni-algo
+          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/qbe 3rd/mruby-onig-regexp
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.4'
+          bundler-cache: true
+      - name: Build mrbbc and QBE
+        run: |
+          bash 3rd/nfcxx/scripts/setup-mrbbc.sh
+          bash 3rd/nfcxx/scripts/setup-qbe.sh
+      - name: Run compiled Ruby against native engine gems
+        env:
+          MRBBC_VALUES: ${{ matrix.value }}
+        run: bundle exec ruby scripts/mrbbc/engine_check.rb
