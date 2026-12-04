@@ -1813,9 +1813,11 @@ jobs:
           rm /tmp/wio-sd-notitle/Title/wio.png
           refuse() { if grep -E "$2" "$1"; then echo "::error::$1 has /$2/"; exit 1; fi; }
           gc_inuse() { grep -E "^P $2 " "$1" | grep -oE 'gc_inuse=[0-9]+' | cut -d= -f2; }
+          # The firmware prints the scene's class path in its own spelling (WIO_PRESYM, scripts/wio/presym_names.rb).
+          title=$(ruby scripts/wio/presym_names.rb --encode "$WIO_PRESYM" 'scene:RPG2k::Scene::Title')
           flat() {
             local a b
-            a=$(gc_inuse "$1" 'scene:RPG2k::Scene::Title') b=$(gc_inuse "$1" end)
+            a=$(gc_inuse "$1" "$title") b=$(gc_inuse "$1" end)
             echo "$1: heap after a full GC $a -> $b bytes"
             [[ -n $a && -n $b && $((b - a)) -le 2048 ]] || { echo "::error::$1: the title's heap grew ($a -> $b)"; exit 1; }
           }
