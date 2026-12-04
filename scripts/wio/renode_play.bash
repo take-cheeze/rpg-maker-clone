@@ -51,6 +51,12 @@ while [[ $# -gt 0 ]]; do
 done
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# PRESYM_NAMES: a firmware without symbol names prints a class path as S__N::S__M (scripts/wio/presym_names.rb). With
+# WIO_PRESYM, its build's presym list (BUILD_DIR/wio/presym), the texts waited for are spelled that way too.
+if [[ -n ${WIO_PRESYM:-} ]]; then
+  mapfile -t steps < <(ruby "$repo_root/scripts/wio/presym_names.rb" --encode "$WIO_PRESYM" "${steps[@]}")
+  mapfile -t expects < <(ruby "$repo_root/scripts/wio/presym_names.rb" --encode "$WIO_PRESYM" "${expects[@]}")
+fi
 renode="${RENODE_BIN:-renode}"
 nm="${ARM_NM:-$HOME/.platformio/packages/toolchain-gccarmnoneeabi/bin/arm-none-eabi-nm}"
 if [[ ! -f $card ]]; then
