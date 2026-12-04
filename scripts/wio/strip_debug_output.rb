@@ -1,10 +1,11 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
-# wio-only build step (WIO_WORLD_STRIP's opt-in debug pass): strips
-# $stderr.puts statements out of a copy of a .rb file. That includes the
-# [RPG2k]/[RGSS] logs of recovered errors the firmware writes to stderr, so
-# no build runs it by default.
+# wio-only build step (WIO_WORLD_STRIP's debug pass): strips $stderr.puts
+# statements out of a copy of a .rb file, the [RPG2k]/[RGSS] logs of recovered
+# errors the firmware writes to stderr. A message whose tag is hyphenated
+# ([RPG2k-MAP], [RPG2k-ENCOUNTER], [RGSS-AUDIO], ...) is a phase line a device
+# or Renode scenario looks for (scripts/wio/renode_scenarios.rb), so it stays.
 #
 # Deliberately not a regex/sed pass: this codebase has real multi-line
 # $stderr.puts calls joined by a trailing `\` (e.g.
@@ -22,6 +23,17 @@
 
 require "ripper"
 
+# A phase line: the call's first argument is a string whose text starts with a hyphenated tag, "[RPG2k-MAP] ...".
+PHASE_TAG = /\A\[[A-Za-z0-9]+-[A-Za-z0-9-]+\]/
+
+def phase_line?(tokens, k)
+  k += 1 while k < tokens.length && %i[on_sp on_lparen].include?(tokens[k][1])
+  return false unless k < tokens.length && tokens[k][1] == :on_tstring_beg
+
+  k += 1
+  k < tokens.length && tokens[k][1] == :on_tstring_content && tokens[k][2].match?(PHASE_TAG)
+end
+
 def find_stmt_removals(source)
   tokens = Ripper.lex(source)
   lines = source.split("\n", -1)
@@ -36,7 +48,7 @@ def find_stmt_removals(source)
       if j < tokens.length && tokens[j][1] == :on_period
         j += 1
         j += 1 while j < tokens.length && tokens[j][1] == :on_sp
-        if j < tokens.length && tokens[j][1] == :on_ident && tokens[j][2] == "puts"
+        if j < tokens.length && tokens[j][1] == :on_ident && tokens[j][2] == "puts" && !phase_line?(tokens, j + 1)
           line_idx = pos[0] - 1
           before = lines[line_idx][0...pos[1]]
           # Only remove when $stderr is the first thing on its line (a bare
