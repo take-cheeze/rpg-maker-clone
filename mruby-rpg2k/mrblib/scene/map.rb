@@ -103,12 +103,7 @@ class RPG2k
           return @commands if @commands_read
 
           @commands_read = true
-          @commands = begin
-            @page && @page[:event_commands]
-          rescue StandardError => e
-            $stderr.puts "[RPG2k] event page field 'commands' unavailable (#{e.message}), using nil"
-            nil
-          end
+          @commands = @page && LCF.field(@page, :event_commands)
         end
       end
 
@@ -511,20 +506,14 @@ class RPG2k
       # ordinary run (render_fps 60, the default) always returns base
       # unchanged.
       #
-      # RGSS::Graphics.render_fps rescued rather than called bare: the
-      # host-side scene checks (scripts/rpg2k/scene_check.rb) load this file
-      # under plain CRuby against their own minimal Graphics stub, which has
-      # no render_fps method -- same "missing means uncapped" fallback
-      # RGSS::Graphics.render_fps itself uses for the native constant it
-      # reads.
+      # A Graphics without render_fps (the CRuby scene checks' stub) is uncapped.
       def constrained_scale(base)
+        return base unless RGSS::Graphics.respond_to?(:render_fps)
         fps = RGSS::Graphics.render_fps
         return base if fps >= 60
         scaled = base * fps / 60
         floor = base / CONSTRAINED_SCALE_FLOOR_DIVISOR
         scaled > floor ? scaled : floor
-      rescue NameError
-        base
       end
 
       def initialize parent, state, apply_access: true
@@ -1249,11 +1238,6 @@ class RPG2k
         tr.visible_rects.each { |x, y, w, h| @fade_bmp.fill_rect x, y, w, h, CLEAR }
         @fade_masked = true
         @fade_sprite.opacity = 255
-      rescue StandardError => e
-        # A drawing failure must not strand the screen mid-transition: fall back
-        # to the plain fade level, which still lands on the right end state.
-        $stderr.puts "[RPG2k] screen transition draw failed: #{e.message}"
-        @fade_sprite.opacity = screen.fade_level
       end
 
       # Paint a captured-style transition: the whole overlay is filled black,
@@ -1301,9 +1285,6 @@ class RPG2k
         end
         @fade_masked = true
         @fade_sprite.opacity = 255
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] screen transition capture draw failed: #{e.message}"
-        @fade_sprite.opacity = tr.black_alpha
       end
 
       # Drop the held snapshot once no captured transition needs it -- holding
@@ -1340,9 +1321,6 @@ class RPG2k
         rects.each { |x, y, w, h| @fade_bmp.fill_rect x, y, w, h, CLEAR }
         @fade_masked = true
         @fade_sprite.opacity = 255
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] screen transition block draw failed: #{e.message}"
-        @fade_sprite.opacity = tr.black_alpha
       end
 
       # Drop the identity marker once no random-blocks transition needs it --
@@ -1491,9 +1469,6 @@ class RPG2k
         # backdrop here too. #build_battle_back seeds it on build so
         # a tint already active when the encounter opens is covered too.
         @battle.apply_backdrop_tone(Tone.new(tr, tg, tb, tsat)) if @battle
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] screen tone failed, map drawn untinted: #{e.message}"
-        nil
       end
 
       # Create the buffer that carries the Show Picture layer. Pictures composite
@@ -1523,9 +1498,8 @@ class RPG2k
       # @animation_cache, @battlecharset_cache, @system2_cache), so a name is
       # only ever looked up among graphics of its own kind. The block's
       # result is cached as-is, including a
-      # nil/fallback for a failed load, so the caller's own rescue logs the
-      # error once and every later call reuses that outcome instead of
-      # retrying the disk.
+      # nil/fallback for a failed load, so the caller logs the failure once
+      # and every later call reuses that outcome instead of retrying the disk.
       def cached_bitmap(cache, key)
         return cache[key] if cache.key?(key)
         cache[key] = yield
@@ -1537,12 +1511,10 @@ class RPG2k
       def picture_src(name, transparent)
         return nil if name.nil? || name.empty?
         cached_bitmap(@picture_cache, [name, transparent]) do
-          begin
-            Bitmap.new "Picture/#{name}", transparent
-          rescue StandardError => e
-            $stderr.puts "[RPG2k] picture '#{name}' load failed, not drawn: #{e.message}"
-            nil
-          end
+          path = "Picture/#{name}"
+          bmp = Bitmap.try_load(path, transparent)
+          $stderr.puts "[RPG2k] picture '#{name}' load failed, not drawn: #{Bitmap.failure_reason(path)}" unless bmp
+          bmp
         end
       end
 
@@ -1556,7 +1528,12 @@ class RPG2k
         return unless cfg
         name = cfg[:name].to_s
         return if name.empty?
-        @parallax_img = Bitmap.new "Panorama/#{name}"
+        path = "Panorama/#{name}"
+        @parallax_img = Bitmap.try_load(path)
+        unless @parallax_img
+          $stderr.puts "[RPG2k] parallax load failed, no backdrop drawn: #{Bitmap.failure_reason(path)}"
+          return
+        end
         @par_loop_x = cfg[:loop_x] ? true : false
         @par_loop_y = cfg[:loop_y] ? true : false
         @par_auto_x = cfg[:auto_x] ? true : false
@@ -1568,9 +1545,6 @@ class RPG2k
         @parallax_bmp = Bitmap.new(SCREEN_W, SCREEN_H)
         @parallax_bmp._defer
         @parallax_sprite.bitmap = @parallax_bmp
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] parallax load failed, no backdrop drawn: #{e.message}"
-        @parallax_img = nil
       end
 
       # The parallax settings to draw: a Change Parallax Background override
@@ -1602,21 +1576,18 @@ class RPG2k
       def event_charset(name)
         return nil if name.nil? || name.empty?
         cached_bitmap(@charset_cache, name) do
-          begin
-            Bitmap.new "CharSet/#{name}", true
-          rescue StandardError => e
+          path = "CharSet/#{name}"
+          bmp = Bitmap.try_load(path, true)
+          unless bmp
             $stderr.puts "[RPG2k] event charset '#{name}' load failed, " \
-                         "event drawn empty: #{e.message}"
-            nil
+                         "event drawn empty: #{Bitmap.failure_reason(path)}"
           end
+          bmp
         end
       end
 
       def build_chipset
         Game::ChipSet.new(@db, @tileset_id || @map.chipset_id)
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] chipset load failed, tiles treated as passable: #{e.message}"
-        nil
       end
 
       # Rebuild the chipset model and its tile graphic (after a Change Map Tileset
@@ -1636,9 +1607,13 @@ class RPG2k
       def prefetch_chipset(map)
         name = Game::ChipSet.new(@db, map.chipset_id).graphic
         return if name.nil? || name.empty?
-        Bitmap.new("ChipSet/#{name}", true).dispose
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] chipset prefetch failed, loaded when drawn: #{e.message}"
+        path = "ChipSet/#{name}"
+        bmp = Bitmap.try_load(path, true)
+        if bmp
+          bmp.dispose
+        else
+          $stderr.puts "[RPG2k] chipset prefetch failed, loaded when drawn: #{Bitmap.failure_reason(path)}"
+        end
       end
 
       # Load the chipset tile graphic (ChipSet/<name>). Chipsets are indexed
@@ -1649,10 +1624,10 @@ class RPG2k
       def load_chipset_graphic
         name = @chipset && @chipset.graphic
         return nil if name.nil? || name.empty?
-        Bitmap.new "ChipSet/#{name}", true
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] chipset graphic load failed, using colour blocks: #{e.message}"
-        nil
+        path = "ChipSet/#{name}"
+        bmp = Bitmap.try_load(path, true)
+        $stderr.puts "[RPG2k] chipset graphic load failed, using colour blocks: #{Bitmap.failure_reason(path)}" unless bmp
+        bmp
       end
 
       # Load the leader's CharSet graphic. Returns nil (falling back to a marker)
@@ -1665,12 +1640,10 @@ class RPG2k
         @charset_index = leader.charset_index || 0
         return nil if name.nil? || name.empty?
         cached_bitmap(@charset_cache, name) do
-          begin
-            Bitmap.new "CharSet/#{name}", true
-          rescue StandardError => e
-            $stderr.puts "[RPG2k] party charset load failed, using marker: #{e.message}"
-            nil
-          end
+          path = "CharSet/#{name}"
+          bmp = Bitmap.try_load(path, true)
+          $stderr.puts "[RPG2k] party charset load failed, using marker: #{Bitmap.failure_reason(path)}" unless bmp
+          bmp
         end
       end
 
@@ -1681,10 +1654,18 @@ class RPG2k
         name = @state.system_graphic
         name = @db[:system][:system_graphic] if name.nil?
         return nil if name.nil? || name.empty?
-        Bitmap.new "System/#{name}", true
-      rescue StandardError => e
-        $stderr.puts "[RGSS] windowskin load failed, using plain panel: #{e.message}"
-        nil
+        path = "System/#{name}"
+        bmp = Bitmap.try_load(path, true)
+        $stderr.puts "[RGSS] windowskin load failed, using plain panel: #{Bitmap.failure_reason(path)}" unless bmp
+        bmp
+      end
+
+      # A window at (x, y, w, h), depth z, in the map's windowskin.
+      def skinned_window(x, y, w, h, z)
+        win = Window.new(x, y, w, h)
+        win.z = z
+        win.windowskin = @windowskin
+        win
       end
 
       # Build the runtime event list for the current map: the active page of
@@ -1740,20 +1721,13 @@ class RPG2k
             next unless page_number
             build_live_event(id, ev, page_number, restore_route_index, placed, peeked_page(conds, page_number))
           end
-          @peeked_pages.clear
+          @peeked_pages.clear if @peeked_pages
           # Only this pass shares conditions and lists; the lists themselves are what a sweep reads.
           @shared_conditions = {}
           @condition_list_index = {}
         end
         sort_compact_events
         rebuild_event_tiles
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] event setup failed, map runs with no events: #{e.message}"
-        @event_conditions = nil # a partial table would hide the rest of the map's events from later rebuilds
-        @events = []
-        @event_tiles = {}
-        @event_tiles_by_pos = {}
-        reset_compact_events
       end
 
       # #build_events' rebuild for event +id+, whose pages are condition list +list+.
@@ -2158,9 +2132,6 @@ class RPG2k
         common = Game::CommonEvent.index(@db, @common)
         map_events = record_value(@map.unit, :events, nil)
         EventResolver.new(common, map_events)
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] Call Event resolver unavailable, calls resolve nothing: #{e.class}: #{e.message}"
-        EventResolver.new({}, nil)
       end
 
       # Recompute the occupied-tile set from the events' current positions.
@@ -2694,38 +2665,20 @@ class RPG2k
         ch.direction = c.getbyte(b + C_DIR) & 15
       end
 
-      # Read an optional event-page field through a guard that logs (rather than
-      # silently swallowing) any access error before falling back to `default`.
-      # A malformed page then degrades a single field instead of taking out the
-      # whole event list, and the failure still surfaces in the log. Each reader
-      # rescues on its own rather than yielding to a shared guard: a block costs
-      # a Proc per read, and an event build reads a dozen fields.
-      def page_field_note(name, default, e)
-        "[RPG2k] event page field '#{name}' unavailable (#{e.message}), using #{default.inspect}"
-      end
-
+      # An event page's fields, each with its default where the page does not declare it (LCF.field).
       def page_trigger(page)
-        page[:trigger]
-      rescue StandardError => e
-        $stderr.puts page_field_note(:trigger, 0, e)
-        0
+        LCF.field(page, :trigger, 0)
       end
 
       # The page's stored facing (0..3: up/right/down/left), default down (2).
       # Converted to the runtime numpad convention by build_event.
       def page_direction(page)
-        d = page[:direction]
+        d = LCF.field(page, :direction)
         d.is_a?(Integer) && d >= 0 && d <= 3 ? d : 2
-      rescue StandardError => e
-        $stderr.puts page_field_note(:direction, 2, e)
-        2
       end
 
       def page_move_type(page)
-        page[:move_type] || 0
-      rescue StandardError => e
-        $stderr.puts page_field_note(:move_type, 0, e)
-        0
+        LCF.field(page, :move_type) || 0
       end
 
       # The page's stored Move Speed is real RPG_RT's own 1..6 scale (liblcf
@@ -2736,17 +2689,11 @@ class RPG2k
       # RPG_RT -- e.g. the default "Normal" (3) walked at the player's own
       # default rate (real 4) instead of the correct half-speed.
       def page_move_speed(page)
-        (page[:move_speed] || 3) - 1
-      rescue StandardError => e
-        $stderr.puts page_field_note(:move_speed, 2, e)
-        2
+        (LCF.field(page, :move_speed) || 3) - 1
       end
 
       def page_move_frequency(page)
-        page[:move_frequency] || 3
-      rescue StandardError => e
-        $stderr.puts page_field_note(:move_frequency, 3, e)
-        3
+        LCF.field(page, :move_frequency) || 3
       end
 
       # PAGE_ROUTE: the route is decoded from the page's bytes into a record nobody keeps, so the kept page record
@@ -2775,63 +2722,39 @@ class RPG2k
       end
 
       def page_move_route(page)
-        return page[:move_route] unless page.is_a?(LCF::Array1D)
+        return LCF.field(page, :move_route) unless page.is_a?(LCF::Array1D)
 
         raw = page.raw_chunk(:move_route)
         raw && LCF::Array1D.new(raw, { elements: LCF::Schema::MOVE_ROUTE })
-      rescue StandardError => e
-        $stderr.puts page_field_note(:move_route, nil, e)
-        nil
       end
 
       def page_charset_name(page)
-        page[:charset_name]
-      rescue StandardError => e
-        $stderr.puts page_field_note(:charset_name, nil, e)
-        nil
+        LCF.field(page, :charset_name)
       end
 
       def page_charset_index(page)
-        page[:charset_index] || 0
-      rescue StandardError => e
-        $stderr.puts page_field_note(:charset_index, 0, e)
-        0
+        LCF.field(page, :charset_index) || 0
       end
 
       def page_layer(page)
-        page[:layer] || 0
-      rescue StandardError => e
-        $stderr.puts page_field_note(:layer, 0, e)
-        0
+        LCF.field(page, :layer) || 0
       end
 
       def page_overlap_forbidden(page)
-        page[:overlap_forbidden] ? true : false
-      rescue StandardError => e
-        $stderr.puts page_field_note(:overlap_forbidden, false, e)
-        false
+        LCF.field(page, :overlap_forbidden) ? true : false
       end
 
       def page_pattern(page)
-        p = page[:pattern]
+        p = LCF.field(page, :pattern)
         p.is_a?(Integer) && p >= 0 && p <= 2 ? p : 1
-      rescue StandardError => e
-        $stderr.puts page_field_note(:pattern, 1, e)
-        1
       end
 
       def page_anim_type(page)
-        page[:animation_type] || 0
-      rescue StandardError => e
-        $stderr.puts page_field_note(:anim_type, 0, e)
-        0
+        LCF.field(page, :animation_type) || 0
       end
 
       def page_translucent(page)
-        page[:translucent] ? true : false
-      rescue StandardError => e
-        $stderr.puts page_field_note(:translucent, false, e)
-        false
+        LCF.field(page, :translucent) ? true : false
       end
 
       # Whether this page gates its own auto-start to one run per map visit (see
@@ -2844,9 +2767,6 @@ class RPG2k
       # this is read once per event per page rebuild.
       def page_guarded(page)
         page.respond_to?(:guarded) && page.guarded ? true : false
-      rescue StandardError => e
-        $stderr.puts page_field_note(:guarded, false, e)
-        false
       end
 
       # -- event execution ----------------------------------------------------
@@ -3159,9 +3079,6 @@ class RPG2k
             @parallels.push(prior) unless live_map_ids[id]
           end
         end
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] parallel process rebuild failed, none kept: #{e.class}: #{e.message}"
-        @parallels = []
       end
 
       # Build one background process. `event` is the owning map event (so a Move
@@ -3341,9 +3258,6 @@ class RPG2k
         drive_parallel_wait(p, it) if it.waiting? && it.wait_kind == :animation
         apply_interpreter_requests(it, p.event)
         record_parallel_progress(p)
-      rescue StandardError => e
-        RGSS.warn_once("parallel process update failed: #{e.class}: #{e.message}")
-        nil
       end
 
       # Snapshot a Parallel Process's current position onto Game::State, so a
@@ -4185,8 +4099,6 @@ class RPG2k
       def play_vehicle_bgm(type)
         @state.pre_vehicle_bgm = @state.current_bgm
         play_bgm_or_stop(vehicle_bgm(type))
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] vehicle BGM failed: #{e.message}"
       end
 
       # Restore the BGM that was playing before the party boarded (the map BGM).
@@ -4194,8 +4106,6 @@ class RPG2k
         bgm = @state.pre_vehicle_bgm
         @state.pre_vehicle_bgm = nil
         play_bgm_or_stop(bgm)
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] restoring BGM failed: #{e.message}"
       end
 
       # System BGM slot indices, as used by Change System BGM (10660) --
@@ -4217,8 +4127,6 @@ class RPG2k
         return unless music
         @state.pre_battle_bgm = @state.current_bgm
         play_bgm(music)
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] battle BGM failed: #{e.message}"
       end
 
       # The battle BGM to play as { name:, volume:, tempo:, fadein:, balance: },
@@ -4308,8 +4216,6 @@ class RPG2k
         RGSS::Audio.me_play(music[:name], music[:volume] || 100,
                             music[:tempo] || 100, music[:fadein] || 0)
         RGSS::Audio.bgm_pan(music[:balance] || 50)
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] victory BGM failed: #{e.message}"
       end
 
       # The victory BGM to play as { name:, volume:, tempo:, fadein:,
@@ -4356,8 +4262,6 @@ class RPG2k
         return unless bgm && bgm[:name] && !bgm[:name].empty?
         RGSS::Audio.me_stop
         play_bgm(bgm)
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] restoring BGM after battle failed: #{e.message}"
       end
 
       # System BGM slot index for Change System BGM (10660)'s inn override.
@@ -4382,8 +4286,6 @@ class RPG2k
         return unless music
         @pre_inn_bgm = @state.current_bgm
         play_bgm(music)
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] inn BGM failed: #{e.message}"
       end
 
       # The inn BGM to play as { name:, volume:, tempo:, fadein:, balance: },
@@ -4416,8 +4318,6 @@ class RPG2k
         @pre_inn_bgm = nil
         return unless bgm && bgm[:name] && !bgm[:name].empty?
         play_bgm(bgm)
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] restoring BGM after inn failed: #{e.message}"
       end
 
       # System BGM slot indices for Change System BGM (10660). Slot numbering
@@ -4580,9 +4480,6 @@ class RPG2k
         row = @db[:terrain][tid]
         warn_stale_terrain(x, y, tid) if row.nil?
         row
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] Terrain: lookup failed at (#{x}, #{y}): #{e.message}"
-        nil
       end
 
       # #terrain_row_at's diagnostic for a chipset cell whose terrain id has no
@@ -4733,9 +4630,6 @@ class RPG2k
         # A jump that lands where it started still needs the render slide, so
         # the hop is visible; an ordinary step only when the tile changed.
         reoccupy(e, ox, oy) if ch.x != ox || ch.y != oy || ch.jumped
-      rescue StandardError => ex
-        $stderr.puts "[RPG2k] event ##{e.id} movement failed: #{ex.message}"
-        nil
       end
 
       # Advance each event's pixel slide and walk-animation phase once per frame.
@@ -4966,9 +4860,6 @@ class RPG2k
       # map event, so nothing happens.
       def apply_erase_request(interp, this_event)
         erase_event(this_event) if interp.take_erase_request && this_event
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] Erase Event failed: #{e.message}"
-        nil
       end
 
       # Remove an event from the map for the rest of the visit: drop it from the
@@ -5036,8 +4927,6 @@ class RPG2k
       def refresh_event_pages
         return unless pages_changed?
         rebuild_events_preserving_positions
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] event page refresh failed: #{e.message}"
       end
 
       # Whether any event's conditions now pick a different page than the one it
@@ -5250,9 +5139,6 @@ class RPG2k
         @player_char = nil
         sync_player_route_to_state
         @events.each { |e| e.forced_route = nil } if @events
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] Halt All Movement failed: #{e.message}"
-        nil
       end
 
       # -- Change Sprite Association (Change Actor Graphic) --------------------
@@ -5263,9 +5149,6 @@ class RPG2k
       def apply_graphic_change(interp)
         refresh_player_graphic if interp.take_actor_graphic_changed
         reload_windowskin if interp.take_system_graphic_changed
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] Change Actor Graphic failed: #{e.message}"
-        nil
       end
 
       # Rebuild the windowskin after a Change System Graphics override. Windows
@@ -5355,9 +5238,6 @@ class RPG2k
         return if id.nil?
         @tileset_id = id
         rebuild_chipset
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] Change Map Tileset failed: #{e.message}"
-        nil
       end
 
       # -- Change Parallax Background -----------------------------------------
@@ -5370,9 +5250,6 @@ class RPG2k
         return unless interp.take_parallax_request
         dispose_parallax
         setup_parallax
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] Change Parallax Background failed: #{e.message}"
-        nil
       end
 
       # Release the current parallax sprite / buffers before a rebuild, so a
@@ -5396,17 +5273,14 @@ class RPG2k
       # report a position always returns 0, which never counts as a loop.
       def watch_bgm_loop
         return if @bgm_pos_unavailable
-        return unless RGSS::Audio.respond_to?(:bgm_pos)
+        unless RGSS::Audio.respond_to?(:bgm_pos)
+          @bgm_pos_unavailable = true
+          return
+        end
         pos = RGSS::Audio.bgm_pos.to_i
         prev = @bgm_pos || 0
         @bgm_pos = pos
         @state.bgm_looped = true if pos < prev && @state.current_bgm
-      rescue StandardError => e
-        # Report once and stop polling, rather than repeating the same failure
-        # sixty times a second; the branch then never reports a loop.
-        @bgm_pos_unavailable = true
-        $stderr.puts "[RPG2k] BGM position unavailable, 'BGM played once' " \
-                     "branches will not fire: #{e.message}"
       end
 
       # -- Tile Substitution ---------------------------------------------------
@@ -5435,9 +5309,6 @@ class RPG2k
         else
           board_vehicle
         end
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] Enter/Exit Vehicle failed: #{e.message}"
-        nil
       end
 
       # -- Play Movie ----------------------------------------------------------
@@ -5534,9 +5405,6 @@ class RPG2k
         # :sprite_flash wait; remember the flash it started so the wait releases
         # on *that* character, not on some other one still flashing.
         @flash_wait = started if interp.wait_kind == :sprite_flash
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] Flash Sprite failed: #{e.message}"
-        nil
       end
 
       # Start one queued flash, returning the flash it attached to a character
@@ -5696,10 +5564,6 @@ class RPG2k
           @event_save_load = it
           @parent.push Scene::SaveLoad.new(@parent, @state, :save)
         end
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] Open Save Menu failed: #{e.message}"
-        @event_save_load = nil
-        it.resume
       end
 
       # Open Load Menu (5001, RPG2003): open Scene::SaveLoad in :load mode, the
@@ -5731,10 +5595,6 @@ class RPG2k
           @event_save_load = it
           @parent.push Scene::SaveLoad.new(@parent, nil, :load)
         end
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] Open Load Menu failed: #{e.message}"
-        @event_save_load = nil
-        it.resume
       end
 
       # Exit Game (5002, RPG2003): quit, the way the title screen's Shutdown
@@ -5775,10 +5635,6 @@ class RPG2k
           @event_menu = it
           @parent.push Scene::Menu.new(@parent, @state)
         end
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] Open Main Menu failed: #{e.message}"
-        @event_menu = nil
-        it.resume
       end
 
       # -- Move Event (Set Move Route) ----------------------------------------
@@ -5790,9 +5646,6 @@ class RPG2k
         reqs = interp.take_move_route_requests
         return if reqs.nil? || reqs.empty?
         reqs.each { |r| apply_move_request(r, this_event) }
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] Move Event apply failed: #{e.message}"
-        nil
       end
 
       def apply_move_request(r, this_event)
@@ -5867,9 +5720,6 @@ class RPG2k
         reqs = interp.take_location_requests
         return if reqs.nil? || reqs.empty?
         reqs.each { |r| apply_location_request(r, this_event) }
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] Event location change failed: #{e.message}"
-        nil
       end
 
       def apply_location_request(r, this_event)
@@ -6091,9 +5941,6 @@ class RPG2k
           orig = @vehicle_orig_freq.delete(type)
           ch.move_frequency = orig if orig
         end
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] vehicle move route failed: #{e.message}"
-        @vehicle_routes[type] = nil # drop a broken route so Proceed does not hang
       end
 
       # Mirror the player's own forced route (or its absence) onto
@@ -6134,10 +5981,6 @@ class RPG2k
                                             skippable: pr[:skippable])
         @player_route.resume_at(pr[:index]) if pr[:index]
         @player_route_timer = 0
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] player move route restore failed: #{e.message}"
-        @player_route = nil
-        @player_char = nil
       end
 
       # Drive the player along a forced route: the player has no Game::Character,
@@ -6301,9 +6144,6 @@ class RPG2k
         # A jump that lands where it started still needs the render slide, so
         # the hop is visible; an ordinary step only when the tile changed.
         reoccupy(e, ox, oy) if ch.x != ox || ch.y != oy || ch.jumped
-      rescue StandardError => ex
-        $stderr.puts "[RPG2k] forced movement failed: #{ex.message}"
-        e.forced_route = nil # drop a broken route so Proceed does not hang
       end
 
       # Whether no forced move route is still running (player or any event).
@@ -7161,9 +7001,7 @@ class RPG2k
         # sides and below it.
         inner_w = MSG_WIN_W - Window::BORDER * 2
         inner_h = MSG_WIN_H - Window::BORDER * 2
-        win = Window.new(0, SCREEN_H - MSG_WIN_H, MSG_WIN_W, MSG_WIN_H)
-        win.z = 300
-        win.windowskin = @windowskin
+        win = skinned_window(0, SCREEN_H - MSG_WIN_H, MSG_WIN_W, MSG_WIN_H, 300)
         contents = contents_bitmap(inner_w, inner_h)
         lines.each_with_index do |line, i|
           contents.draw_text 0, i * INN_LINE_H, inner_w, INN_LINE_H, line
@@ -7192,9 +7030,7 @@ class RPG2k
       def build_inn_gold_window(gold_term)
         gw = 88
         gh = INN_LINE_H + Window::BORDER * 2
-        win = Window.new(SCREEN_W - gw - 6, 6, gw, gh)
-        win.z = 300
-        win.windowskin = @windowskin
+        win = skinned_window(SCREEN_W - gw - 6, 6, gw, gh, 300)
         c = contents_bitmap(gw - Window::BORDER * 2, INN_LINE_H)
         c.draw_text 0, 0, c.width, INN_LINE_H, "#{@state.party.gold}#{gold_term}"
         win.contents = c
@@ -7342,11 +7178,7 @@ class RPG2k
       # / SHOP_LINE_H*2+BORDER*2 shape this stacks below.
       def build_shop_gold_window
         gw = SHOP_STATUS_W
-        win = Window.new(SCREEN_W - gw - 6, SHOP_GOLD_Y,
-                         gw, SHOP_LINE_H + Window::BORDER * 2)
-        win.z = 300
-        win.windowskin = @windowskin
-        win
+        skinned_window(SCREEN_W - gw - 6, SHOP_GOLD_Y, gw, SHOP_LINE_H + Window::BORDER * 2, 300)
       end
 
       # The [label, target] rows for the current shop screen: the command menu's
@@ -7428,7 +7260,8 @@ class RPG2k
       def draw_shop
         shop = @shop
         lines = shop_lines
-        shop.index = Game.clamp(shop.index, 0, [lines.length - 1, 0].max)
+        last = lines.length - 1
+        index = shop.index = Game.clamp(shop.index, 0, last > 0 ? last : 0)
         # Scroll the fixed SHOP_LIST_ROWS-tall window instead of growing it
         # past that -- confirmed against genuine RPG_RT.exe under wine
         # (cycle #147, see SHOP_LIST_ROWS' own comment for the full
@@ -7437,12 +7270,11 @@ class RPG2k
         # (`@shop[:index]`) inside the visible page, matching every other
         # RPG2000 list window's own "scroll just far enough to reveal the
         # cursor" behaviour rather than snapping to a page boundary.
-        shop.scroll ||= 0
-        shop.scroll = shop.index if shop.index < shop.scroll
-        if shop.index > shop.scroll + SHOP_LIST_ROWS - 1
-          shop.scroll = shop.index - SHOP_LIST_ROWS + 1
-        end
-        shop.scroll = Game.clamp(shop.scroll, 0, [lines.length - SHOP_LIST_ROWS, 0].max)
+        scroll = shop.scroll || 0
+        scroll = index if index < scroll
+        scroll = index - SHOP_LIST_ROWS + 1 if index > scroll + SHOP_LIST_ROWS - 1
+        top = lines.length - SHOP_LIST_ROWS
+        scroll = shop.scroll = Game.clamp(scroll, 0, top > 0 ? top : 0)
         # The command menu's own Buy/Sell/Leave rows are never drawn into
         # this list window -- confirmed against genuine RPG_RT.exe under
         # wine (cycle #148, a synthetic mode=0 Open Shop command spliced
@@ -7458,7 +7290,7 @@ class RPG2k
         # method tables, so only the 1-argument shape still dispatches; scroll
         # is a non-negative list offset here, and a Range goes through the
         # same mrb_ary_aget1_impl path as (start, length).
-        visible = shop.screen == :command ? [] : (lines[shop.scroll...(shop.scroll + SHOP_LIST_ROWS)] || [])
+        visible = shop.screen == :command ? [] : (lines[scroll...(scroll + SHOP_LIST_ROWS)] || [])
         # Docks flush to the screen's left edge, not inset 10px -- the same
         # stale anti-pattern already diagnosed and fixed for the
         # message window ("300px wide, inset 10px" -> "fixed 320x80 at
@@ -7478,8 +7310,10 @@ class RPG2k
         # just `shop_list_min_inner_h` now that the row count rendered can
         # never exceed SHOP_LIST_ROWS -- kept as a `max` for clarity, not
         # because the two branches still differ.
-        inner_h = [visible.length, 1].max * SHOP_LINE_H
-        inner_h = [inner_h, shop_list_min_inner_h].max
+        rows = visible.length
+        inner_h = (rows > 1 ? rows : 1) * SHOP_LINE_H
+        min_h = shop_list_min_inner_h
+        inner_h = min_h if inner_h < min_h
         shop.window.dispose if shop.window
         # Top-anchored right below the description bar (#draw_shop_desc), not
         # bottom-anchored above a 6px screen margin -- confirmed against
@@ -7487,16 +7321,14 @@ class RPG2k
         # prompt (formerly this window's own merged first row, now
         # #draw_shop_prompt's separate bottom bar) never appeared inside this
         # window at all.
-        win = Window.new(0, SHOP_DESC_H, win_w, inner_h + Window::BORDER * 2)
-        win.z = 300
-        win.windowskin = @windowskin
+        win = skinned_window(0, SHOP_DESC_H, win_w, inner_h + Window::BORDER * 2, 300)
         c = contents_bitmap(inner_w, inner_h)
         visible.each_with_index do |(label, _), i|
           c.draw_text 0, i * SHOP_LINE_H, inner_w, SHOP_LINE_H, label
         end
         win.contents = c
         unless visible.empty?
-          cursor_row = shop.index - shop.scroll
+          cursor_row = index - scroll
           win.cursor_rect = Rect.new(0, cursor_row * SHOP_LINE_H, inner_w, SHOP_LINE_H)
         end
         shop.window = win
@@ -7554,9 +7386,7 @@ class RPG2k
         id = shop_desc_item_id(lines)
         win = shop.desc
         unless win
-          win = Window.new(0, 0, SCREEN_W, SHOP_DESC_H)
-          win.z = 300
-          win.windowskin = @windowskin
+          win = skinned_window(0, 0, SCREEN_W, SHOP_DESC_H, 300)
           shop.desc = win
         end
         inner_w = SCREEN_W - Window::BORDER * 2
@@ -7586,9 +7416,7 @@ class RPG2k
         end
         win = shop.prompt
         unless win
-          win = Window.new(0, SCREEN_H - MSG_WIN_H, MSG_WIN_W, MSG_WIN_H)
-          win.z = 300
-          win.windowskin = @windowskin
+          win = skinned_window(0, SCREEN_H - MSG_WIN_H, MSG_WIN_W, MSG_WIN_H, 300)
           shop.prompt = win
         end
         inner_w = MSG_WIN_W - Window::BORDER * 2
@@ -7624,9 +7452,7 @@ class RPG2k
         text_lines = [shop_header] + rows.map { |label, _| label }
         win = shop.prompt
         unless win
-          win = Window.new(0, SCREEN_H - MSG_WIN_H, MSG_WIN_W, MSG_WIN_H)
-          win.z = 300
-          win.windowskin = @windowskin
+          win = skinned_window(0, SCREEN_H - MSG_WIN_H, MSG_WIN_W, MSG_WIN_H, 300)
           shop.prompt = win
         end
         inner_w = MSG_WIN_W - Window::BORDER * 2
@@ -7708,10 +7534,10 @@ class RPG2k
           # doc comment for the capture this and the gold panel's position
           # both come from). Y is SHOP_STATUS_Y, not the screen's own 6px top
           # margin -- see that constant's own doc comment (cycle #144).
-          win = Window.new(SCREEN_W - SHOP_STATUS_W - 6, SHOP_STATUS_Y,
-                           SHOP_STATUS_W, SHOP_LINE_H * 2 + Window::BORDER * 2)
-          win.z = 300
-          win.windowskin = @windowskin
+          win = skinned_window(SCREEN_W - SHOP_STATUS_W - 6,
+                               SHOP_STATUS_Y,
+                               SHOP_STATUS_W,
+                               SHOP_LINE_H * 2 + Window::BORDER * 2, 300)
           shop.status = win
         end
         inner_w = SHOP_STATUS_W - Window::BORDER * 2
@@ -7839,10 +7665,7 @@ class RPG2k
           return
         end
         shop.party ||= begin
-          win = Window.new(SCREEN_W - SHOP_STATUS_W - 6, SHOP_DESC_H,
-                           SHOP_STATUS_W, SHOP_PARTY_H)
-          win.z = 300
-          win.windowskin = @windowskin
+          win = skinned_window(SCREEN_W - SHOP_STATUS_W - 6, SHOP_DESC_H, SHOP_STATUS_W, SHOP_PARTY_H, 300)
           if @windowskin
             c = contents_bitmap(SHOP_STATUS_W - Window::BORDER * 2,
                                 SHOP_PARTY_H - Window::BORDER * 2)
@@ -8119,11 +7942,6 @@ class RPG2k
         end
         return unless @battle.owner.equal?(it)
         @battle.update
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] battle failed: #{e.message}"
-        owner = @battle ? @battle.owner : it
-        close_battle
-        owner.resume_battle(:victory)
       end
 
       # Tear the running fight down (dispose its windows/sprites) and drop
@@ -8172,9 +7990,6 @@ class RPG2k
       def map_properties
         return nil unless respond_to?(:map_tree) && map_tree
         LCF.field(map_tree, :map_properties)
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] map properties unreadable: #{e.class}: #{e.message}"
-        nil
       end
 
       # Re-derive the menu's Save access, and the Escape / Teleport field
@@ -8226,8 +8041,6 @@ class RPG2k
         return if name.nil? || name.empty?
         play_bgm(name: name, volume: music_volume(bgm), tempo: music_tempo(bgm),
                  fadein: music_fadein(bgm), balance: music_balance(bgm))
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] map BGM failed: #{e.message}"
       end
 
       # Continue's counterpart to #play_map_bgm, called instead of it when
@@ -8253,8 +8066,6 @@ class RPG2k
         return if bgm.nil? || bgm[:name].nil? || bgm[:name].empty?
         RGSS::Audio.bgm_play(bgm[:name], bgm[:volume] || 100, bgm[:tempo] || 100)
         @state.bgm_looped = false
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] saved BGM resume failed: #{e.message}"
       end
 
       # The backdrop named by the terrain of the tile at (x, y) — the database
@@ -8281,9 +8092,6 @@ class RPG2k
         row = db[:terrain][tid]
         return '' unless row && LCF.field?(row, :background_name)
         row[:background_name].to_s
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] terrain backdrop lookup failed: #{e.message}"
-        ''
       end
 
       # Show or hide the whole map view -- both tile layers, the parallax, the
@@ -8340,9 +8148,6 @@ class RPG2k
         $stderr.puts '[RPG2k] game over'
         interp.stop
         @parent.show_game_over(@state)
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] Game over failed: #{e.message}"
-        interp.stop
       end
 
       # -- Enter Hero Name (name-entry widget) --------------------------------
@@ -8518,7 +8323,8 @@ class RPG2k
       # Cell count in `row` (0-indexed): a full NAME_COLS for every row except
       # the last, which is however many cells are left over.
       def name_row_len(row)
-        [NAME_COLS, name_cells.length - row * NAME_COLS].min
+        rest = name_cells.length - row * NAME_COLS
+        rest < NAME_COLS ? rest : NAME_COLS
       end
 
       # The letters page's cells, built once per open widget.
@@ -8671,10 +8477,10 @@ class RPG2k
         rows = (name_cells.length + NAME_COLS - 1) / NAME_COLS
         inner_w = NAME_COLS * NAME_CELL_W
         inner_h = (rows + 1) * NAME_CELL_H # +1 row for the name-so-far
-        win = Window.new((SCREEN_W - inner_w - Window::BORDER * 2) / 2, 30,
-                         inner_w + Window::BORDER * 2, inner_h + Window::BORDER * 2)
-        win.z = 400
-        win.windowskin = @windowskin
+        win = skinned_window((SCREEN_W - inner_w - Window::BORDER * 2) / 2,
+                             30,
+                             inner_w + Window::BORDER * 2,
+                             inner_h + Window::BORDER * 2, 400)
         c = contents_bitmap(inner_w, inner_h)
         c.draw_text 0, 0, inner_w, NAME_CELL_H, "Name: #{ui[:name]}"
         name_cells.each_with_index do |cell, i|
@@ -8861,9 +8667,7 @@ class RPG2k
       end
 
       def draw_kana_face(ui, face_name, face_index)
-        win = Window.new(NAME_FACE_X, NAME_FACE_Y, NAME_FACE_WIN, NAME_FACE_WIN)
-        win.z = 400
-        win.windowskin = @windowskin
+        win = skinned_window(NAME_FACE_X, NAME_FACE_Y, NAME_FACE_WIN, NAME_FACE_WIN, 400)
         c = contents_bitmap(FACE_SIZE, FACE_SIZE)
         face = load_face_bitmap(face_name)
         if face
@@ -8879,9 +8683,7 @@ class RPG2k
       # limit (a seed the database allowed) shows its first NAME_KANA_MAX
       # characters and parks the cursor past the last slot.
       def draw_kana_name_field(ui)
-        win = Window.new(NAME_FIELD_X, NAME_FIELD_Y, NAME_FIELD_W, NAME_FIELD_H)
-        win.z = 400
-        win.windowskin = @windowskin
+        win = skinned_window(NAME_FIELD_X, NAME_FIELD_Y, NAME_FIELD_W, NAME_FIELD_H, 400)
         inner_w = NAME_FIELD_W - Window::BORDER * 2
         inner_h = NAME_FIELD_H - Window::BORDER * 2
         c = contents_bitmap(inner_w, inner_h)
@@ -8893,16 +8695,15 @@ class RPG2k
                            NAME_FIELD_SLOT_W, inner_h, chars[i] || '_', @windowskin
         end
         win.contents = c
-        slot = [chars.length, NAME_KANA_MAX].min
+        slot = chars.length
+        slot = NAME_KANA_MAX if slot > NAME_KANA_MAX
         win.cursor_rect = Rect.new(NAME_FIELD_ORIGIN + slot * NAME_FIELD_SLOT_W, 0,
                                    NAME_FIELD_CURSOR_W, inner_h)
         ui[:name_win] = win
       end
 
       def draw_kana_grid(ui)
-        win = Window.new(NAME_GRID_X, NAME_GRID_Y, NAME_GRID_W, NAME_GRID_H)
-        win.z = 400
-        win.windowskin = @windowskin
+        win = skinned_window(NAME_GRID_X, NAME_GRID_Y, NAME_GRID_W, NAME_GRID_H, 400)
         inner_w = NAME_GRID_W - Window::BORDER * 2
         inner_h = NAME_GRID_H - Window::BORDER * 2
         c = contents_bitmap(inner_w, inner_h)
@@ -9468,9 +9269,6 @@ class RPG2k
                        'database, nothing drawn'
         end
         row
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] battle animation ##{id} unreadable: #{e.class}: #{e.message}"
-        nil
       end
 
       # Cached by name (see #cached_bitmap): a battle round or a Show Battle
@@ -9498,12 +9296,10 @@ class RPG2k
       def animation_sheet(name)
         return nil if name.nil? || name.empty?
         cached_bitmap(@animation_cache, name) do
-          begin
-            Bitmap.new "Battle/#{name}", true
-          rescue StandardError => e
-            $stderr.puts "[RPG2k] battle animation '#{name}' load failed: #{e.message}"
-            nil
-          end
+          path = "Battle/#{name}"
+          bmp = Bitmap.try_load(path, true)
+          $stderr.puts "[RPG2k] battle animation '#{name}' load failed: #{Bitmap.failure_reason(path)}" unless bmp
+          bmp
         end
       end
 
@@ -9858,9 +9654,6 @@ class RPG2k
         @animation_tone_cache.delete(@animation_tone_cache.keys.first) if
           @animation_tone_cache.size >= constrained_scale(ANIMATION_CELL_TONE_CACHE_MAX)
         @animation_tone_cache[key] = view
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] animation sheet tone failed, drawn untinted: #{e.message}"
-        nil
       end
 
       # How many toned animation-sheet views to keep before evicting the
@@ -9897,9 +9690,6 @@ class RPG2k
           return if w <= 0 || h <= 0
           @animation_bmp.stretch_blt Rect.new(dx, dy, w, h), src_bmp, src_rect, opacity
         end
-      rescue StandardError => e
-        RGSS.warn_once("animation cell draw failed: #{e.class}: #{e.message}")
-        nil
       end
 
       def drive_wait
@@ -9945,21 +9735,15 @@ class RPG2k
       # map change.
       def perform_teleport(t, keep_pictures: false)
         map_id, x, y, dir = t
-        begin
-          @map = RGSS::Profiler.section(:"map.transition.load") { @parent.load_map(map_id) }
-        rescue StandardError => e
-          # Transfer Player / Recall to Location naming a map id whose .lmu no
-          # longer exists (a deleted map, or a stale id left behind by one) --
-          # docs/TODO.md's runtime error catalog "invalid map": real RPG_RT
-          # shows an error dialog naming the missing file rather than crashing.
-          # This codebase has no error-dialog UI, so it reports the same detail
-          # to $stderr, matching Call Event's own diagnostic-not-crash pattern,
-          # and leaves the party on the map they were already on -- @map/@state
-          # are still untouched at this point, so there is nothing to revert.
-          $stderr.puts "[RPG2k] Teleport: destination map ##{map_id} failed to load: #{e.message}"
+        # A Transfer Player / Recall to Location naming a map the tree does not list (a deleted map, or a stale id
+        # left behind by one): RPG_RT shows an error dialog naming it; this reports it and leaves the party where it is.
+        props = map_properties
+        if props && !props[map_id]
+          $stderr.puts "[RPG2k] Teleport: destination map ##{map_id} is not in the map tree"
           @interpreter.stop
           return
         end
+        @map = RGSS::Profiler.section(:"map.transition.load") { @parent.load_map(map_id) }
         @state.map = @map
         @state.map_id = map_id
         # The destination's chipset is copied into the image cache here, while
@@ -10104,9 +9888,6 @@ class RPG2k
         # never lifted and the game stayed black from the first such teleport
         # on (this pattern opens Nepheshel's very first scene transition).
         @interpreter.resume
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] Teleport failed: #{e.message}"
-        @interpreter.stop
       end
 
       # Return to Title Screen: stop the running event and hand control back to
@@ -10122,9 +9903,6 @@ class RPG2k
       def perform_return_to_title(it = @interpreter)
         it.stop
         @parent.return_to_title
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] Return to Title failed: #{e.message}"
-        it.stop
       end
 
       # -- message / choice window --------------------------------------------
@@ -10215,9 +9993,6 @@ class RPG2k
         return a.name.to_s if a
         row = @db[:player][id]
         row ? row[:name].to_s : ''
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] actor name ##{id} lookup failed: #{e.message}"
-        ''
       end
 
       # The live actor `id`, if the game has one. nil for a scene fixture whose
@@ -10359,9 +10134,7 @@ class RPG2k
         # set afresh every message but never reset when the message finishes.
         @message_window_top =
           effective_message_position(win_h, cfg) == Game::MessageConfig::POS_TOP
-        win = Window.new(0, message_window_y(win_h, cfg), MSG_WIN_W, win_h)
-        win.z = 300
-        win.windowskin = @windowskin
+        win = skinned_window(0, message_window_y(win_h, cfg), MSG_WIN_W, win_h, 300)
         win.transparent = cfg.transparent
         # No animation mid-battle: RPG_RT's own message/gold windows pop
         # straight in there instead of unrolling (see MSG_ANIM_FRAMES above).
@@ -10601,10 +10374,10 @@ class RPG2k
       # drawing it opaque boxes the portrait in.
       def load_face_bitmap(name)
         return nil unless name && !name.empty?
-        Bitmap.new "FaceSet/#{name}", true
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] face graphic '#{name}' load failed: #{e.message}"
-        nil
+        path = "FaceSet/#{name}"
+        bmp = Bitmap.try_load(path, true)
+        $stderr.puts "[RPG2k] face graphic '#{name}' load failed: #{Bitmap.failure_reason(path)}" unless bmp
+        bmp
       end
 
       # Crop one 48x48 cell out of a FaceSet sheet into its own bitmap, mirrored
@@ -10812,7 +10585,8 @@ class RPG2k
             p = reveal.pending_pause
             if p && p.kind == :page
               if Input.trigger?(Input::C)
-                msg.page = [msg.page + 1, msg.pages - 1].min
+                last_page = msg.pages - 1
+                msg.page = msg.page + 1 < last_page ? msg.page + 1 : last_page
                 reveal.release_pause
                 draw_message_contents
               end
@@ -10924,7 +10698,8 @@ class RPG2k
           if pause && pause.kind == :page
             msg.window.pause = false
             if fast_forward
-              msg.page = [msg.page + 1, msg.pages - 1].min
+              last_page = msg.pages - 1
+              msg.page = msg.page + 1 < last_page ? msg.page + 1 : last_page
               reveal.release_pause
               draw_message_contents
             end
@@ -11104,9 +10879,7 @@ class RPG2k
         inner_h = MSG_LINE_H
         win_w = inner_w + Window::BORDER * 2
         win_h = inner_h + Window::BORDER * 2
-        win = Window.new((SCREEN_W - win_w) / 2, SCREEN_H - win_h - 6, win_w, win_h)
-        win.z = 320
-        win.windowskin = @windowskin
+        win = skinned_window((SCREEN_W - win_w) / 2, SCREEN_H - win_h - 6, win_w, win_h, 320)
         contents = contents_bitmap(inner_w, inner_h)
         @number_input = { window: win, contents: contents, model: model, interp: interp }
         draw_number_input
@@ -11399,8 +11172,6 @@ class RPG2k
         return if name.nil? || name.empty? || name == '(OFF)'
         balance = LCF.field(se, :balance, 50)
         RGSS::Audio.se_play(name, se[:volume], se[:pitch], balance)
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] Terrain: footstep SE playback failed: #{e.message}"
       end
 
       # -- Random ("wandering monster") encounters -----------------------------
@@ -12214,9 +11985,6 @@ class RPG2k
         @picture_tone_cache.delete(@picture_tone_cache.keys.first) if
           @picture_tone_cache.size >= constrained_scale(PICTURE_TONE_CACHE_MAX)
         @picture_tone_cache[key] = scratch
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] picture ##{pic.id} tone failed, drawn untinted: #{e.message}"
-        nil
       end
 
       # How many toned picture variants to keep before evicting the oldest.
@@ -12262,8 +12030,6 @@ class RPG2k
         dst_rect = (@picture_dst_rect ||= Rect.new(0, 0, 0, 0)).set(dx, dy, zw, zh)
         src_rect = (@picture_src_rect ||= Rect.new(0, 0, 0, 0)).set(0, 0, src.width, src.height)
         @picture_bmp.stretch_blt dst_rect, src, src_rect, pic.opacity
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] picture ##{pic.id} draw failed: #{e.message}"
       end
 
       # Composite the parallax background into its screen-sized buffer, tiling
@@ -12760,8 +12526,6 @@ class RPG2k
         elsif ch.graphic_index && ch.graphic_index > 0
           draw_event_tile(e, bmp, cam_x, cam_y, opacity)
         end
-      rescue StandardError => ex
-        $stderr.puts "[RPG2k] event ##{e.id} draw failed: #{ex.message}"
       end
 
       # Which tile buffer an event composits into, per its page layer and (for
@@ -12812,9 +12576,6 @@ class RPG2k
         out = flash_out_buffer
         out.tone_blt buf, flash_tone(flash)
         out
-      rescue StandardError => e
-        $stderr.puts "[RPG2k] sprite flash tone failed: #{e.message}"
-        nil
       end
 
       # Blit an event whose graphic is a chipset tile (16x16), aligned to its
