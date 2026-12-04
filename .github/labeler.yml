@@ -8,9 +8,8 @@
 # component label: the labeler never removes labels (`sync-labels: false`), so
 # whatever a human adds by hand stays put.
 #
-# Note: this config is read from `master`, because the workflow runs on
-# `pull_request_target` so that pull requests from forks can be labelled. A
-# change to the rules below therefore only takes effect once it is merged.
+# The workflow runs on `pull_request`, so a pull request is labelled by the
+# rules on its own branch. Pull requests from forks are not labelled.
 
 # --- engine ----------------------------------------------------------------
 
