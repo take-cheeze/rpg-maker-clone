@@ -4,6 +4,7 @@
 
 extern "C" void mrb_irep_0(MV* ret);
 extern "C" void mrb_mruby_lcf_gem_init(mrb_state* M);
+extern "C" void mrb_mruby_stringio_gem_init(mrb_state* M);
 void profiler_init(mrb_state* M);
 
 void log_bridge_write_stderr(const char* message) {
@@ -15,6 +16,7 @@ mrb_state state;
 
 void entry(MV* ret) {
   nfcx_state_init(&state);
+  mrb_mruby_stringio_gem_init(&state);
   mrb_mruby_lcf_gem_init(&state);
   mrb_define_module(&state, "RGSS");
   profiler_init(&state);
