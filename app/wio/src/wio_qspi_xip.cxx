@@ -93,11 +93,6 @@ extern "C" void wio_qspi_xip_require(void) {
   tft.begin();
   tft.setRotation(3);
   tft.fillScreen(TFT_RED);
-  tft.setTextColor(TFT_WHITE, TFT_RED);
-  tft.setTextSize(2);
-  tft.setCursor(0, 8);
-  tft.println("Cannot start:");
-  tft.println(text);
   Serial.begin(115200);
   pinMode(LED_BUILTIN, OUTPUT);
   for (bool on = false;; on = !on) {

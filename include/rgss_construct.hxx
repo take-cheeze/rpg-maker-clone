@@ -13,6 +13,7 @@
 #pragma once
 
 #include <mruby.h>
+#include "rgss_number.hxx"
 
 namespace rgss {
 
@@ -35,16 +36,16 @@ mrb_value rect_new_direct(mrb_state* M,
                           mrb_int h);
 mrb_value color_new_direct(mrb_state* M,
                            RClass* klass,
-                           double r,
-                           double g,
-                           double b,
-                           double a);
+                           Real r,
+                           Real g,
+                           Real b,
+                           Real a);
 mrb_value tone_new_direct(mrb_state* M,
                           RClass* klass,
-                          double r,
-                          double g,
-                          double b,
-                          double gray);
+                          Real r,
+                          Real g,
+                          Real b,
+                          Real gray);
 mrb_value sprite_new_direct(mrb_state* M, RClass* klass, mrb_value viewport);
 mrb_value bitmap_new_direct(mrb_state* M, RClass* klass, mrb_int w, mrb_int h);
 mrb_value sprite_bitmap_set_direct(mrb_state* M,
