@@ -43,6 +43,8 @@ jobs:
         with:
           ruby-version: '3.4'
           bundler-cache: true
+      - name: Install hosted I/O dependencies
+        run: sudo apt-get update && sudo apt-get install -y libuv1-dev pkg-config
       - name: Build mrbbc and QBE
         run: |
           bash 3rd/nfcxx/scripts/setup-mrbbc.sh

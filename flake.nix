@@ -387,6 +387,10 @@
             # entirely: nothing in the tree ever called it.
             nativeBuildInputs =
               old.nativeBuildInputs
+              ++ [
+                pkgs.libuv
+                pkgs.pkg-config
+              ]
               ++ pkgs.lib.optionals (system == "x86_64-linux") [
                 pkgs.winePackages.staging
                 pkgs.winePackages.fonts
@@ -425,6 +429,7 @@
               curl
               python3
               pkg-config
+              libuv
               unar
             ];
           };
