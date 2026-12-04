@@ -45,6 +45,12 @@ io.rewind
 io.write('xy')
 io.pos = 0
 raise 'native C write' unless io.read == 'xyabc'
+io.seek(8)
+io.write('z')
+io.rewind
+buffer = 'old buffer'
+raise 'native C resize' unless io.read(nil, buffer) == "xyabc\0\0\0z"
+raise 'native C output buffer' unless buffer == "xyabc\0\0\0z"
 io.close
 raise 'native C close' unless io.closed?
 begin
@@ -61,5 +67,10 @@ begin
   StringIO.new('abc'.freeze).write('x')
   raise 'frozen stream accepted write'
 rescue IOError
+end
+begin
+  StringIO.new('abc').read(-1)
+  raise 'negative read accepted'
+rescue ArgumentError
 end
 puts 'mrbbc engine bridge OK'
