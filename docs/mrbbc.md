@@ -4,8 +4,10 @@ The native bridge check compiles Ruby with `bc2cpp --backend=mrbbc`, emits nativ
 code through QBE and links the unchanged LCF codec, RGSS Profiler and StringIO sources.
 It compiles the complete `mruby-lcf/mrblib/lcf.rb`, including real record/table
 construction, dense and sparse iteration, CP932 fields and byte-exact serialization.
+Event and move-command checks cover signed parameters, event indexing and command caching.
 The check loads mruby's `Enumerable#entries`/`#to_a`, `StopIteration` class and
-StringIO pushback definitions, and checks hosted file mapping:
+StringIO `open` cleanup, pushback, formatted output, nonblocking IO, EOF handling and compatibility
+methods, and checks hosted file mapping:
 
 ```sh
 bash 3rd/nfcxx/scripts/setup-mrbbc.sh
@@ -23,6 +25,8 @@ bindings and cross-target code generation are not integrated yet; shipped builds
 still use the C++ backend.
 
 Only the listed core Ruby methods are loaded; the rest of Enumerable and Enumerator
-are not integrated. Builtin Array/Hash ancestry is not changed by this harness.
-`Kernel#loop` termination by `StopIteration` and exception result preservation
-across re-raises are not integrated.
+are not integrated. StringIO `each` and `each_line` are not loaded yet.
+Builtin Array/Hash ancestry is not changed by this harness.
+`Kernel#loop` returns the result carried by `StopIteration`, including subclasses
+and re-raised exceptions. Breaks, nonlocal returns and other exceptions keep their
+normal control flow.

@@ -8002,7 +8002,7 @@ class Game::State
   %a{bc2cpp:hint}
   def seed_screen_transitions: (LCF::Database) -> Array
   %a{bc2cpp:hint}
-  def seed_vehicle_positions: (untyped) -> Array
+  def seed_vehicle_positions: (untyped) -> Array?
   def update_pictures: () -> untyped
   def boarded?: () -> bool
   %a{bc2cpp:hint}
