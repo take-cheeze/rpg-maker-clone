@@ -14745,10 +14745,19 @@ end
 # re-triggering flag would re-enter the scene forever.
 #
 # Scene::Title needs graphics to construct, so the selector is exercised on a
-# bare instance: these methods only read the flag constants and set
-# @selected_index.
+# bare instance: these methods only read the flag constants, the launcher flags
+# of the parent and set @selected_index.
+module TitleLauncherFlags
+  def preview_map_id; nil; end
+  def headless_battle_troop; nil; end
+  def map_editor?; false; end
+  def chipset_editor?; false; end
+  def preview_animation_id; nil; end
+end
+
 def title_selector(flag)
   scene = RPG2k::Scene::Title.allocate
+  scene.instance_variable_set(:@parent, Object.new.extend(TitleLauncherFlags))
   scene.instance_variable_set(:@auto_started, false)
   scene.instance_variable_set(:@selected_index, 0)
   Object.const_set(flag, true) unless Object.const_defined?(flag)
@@ -14784,6 +14793,7 @@ end
 check 'neither flag set leaves the title screen waiting for input' do
   clear_title_flags
   scene = RPG2k::Scene::Title.allocate
+  scene.instance_variable_set(:@parent, Object.new.extend(TitleLauncherFlags))
   scene.instance_variable_set(:@auto_started, false)
   scene.instance_variable_set(:@selected_index, 0)
   ok !scene.send(:auto_select?), 'no auto-select without a flag'
@@ -14899,7 +14909,7 @@ end
 # up first), the same way --rpg2k_preview_map does.
 check '--rpg2k_battle_troop auto-selects New Game, like --rpg2k_new_game' do
   clear_title_flags
-  parent = Struct.new(:headless_battle_troop).new(14)
+  parent = Struct.new(:headless_battle_troop) { include TitleLauncherFlags }.new(14)
   scene = RPG2k::Scene::Title.allocate
   scene.instance_variable_set(:@auto_started, false)
   scene.instance_variable_set(:@selected_index, 0)
@@ -15017,6 +15027,7 @@ end
 # built here (unlike RPG2k itself, which needs a real RPG_RT.ldb/.lmt) with a
 # minimal stand-in parent that only answers what Scene::Title reads.
 TitleParent = Struct.new(:db, :map_tree, :hide_title_flag, :any_save_flag) do
+  include TitleLauncherFlags
   def hide_title?; hide_title_flag; end
   def any_save_exists?; any_save_flag; end
   # Scene::SaveLoad reads one of these per slot when Continue opens it; every

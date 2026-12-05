@@ -7,7 +7,7 @@ construction, dense and sparse iteration, CP932 fields and byte-exact serializat
 Event and move-command checks cover signed parameters, event indexing and command caching.
 The check loads mruby's `Enumerable#entries`/`#to_a`, `StopIteration` class and
 StringIO `open` cleanup, pushback, formatted output, nonblocking IO, EOF handling and compatibility
-methods, and checks hosted file mapping:
+methods, checks fiber identity across resumes and GC, and checks hosted file mapping:
 
 ```sh
 bash 3rd/nfcxx/scripts/setup-mrbbc.sh
