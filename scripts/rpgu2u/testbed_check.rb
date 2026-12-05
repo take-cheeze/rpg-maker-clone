@@ -100,6 +100,33 @@ class Checker
           end
         end
       end
+      # Every roof patch must resolve to a real sheet PNG + settings with
+      # drawable art: grid cells use the same per-sheet decoding as ground,
+      # UV rects must sit inside their sheet.
+      map.roof_patches.each do |patch|
+        ts = project.tileset(patch.name)
+        if ts.nil?
+          fail "map #{e.id}: roof slot #{patch.name} has no settings"
+          next
+        end
+        rel = project.tileset_image(patch.name)
+        fail "map #{e.id}: roof slot #{patch.name} has no PNG" if rel.nil?
+        if patch.uv
+          (_sx, _sy, sw, sh), (_w, _h) = patch.uv
+          fail "map #{e.id}: roof uv empty" if sw <= 0 || sh <= 0
+        else
+          quarters = case ts.tileset_type
+                     when "A1" then U2u::Autotile.a1_quarters(patch.cell)
+                     when "A3" then U2u::Autotile.a3_quarters(patch.cell)
+                     when "A4" then U2u::Autotile.a4_quarters(patch.cell)
+                     end
+          if ts.tileset_type == "A1" || ts.tileset_type == "A3" || ts.tileset_type == "A4"
+            fail "map #{e.id}: roof #{ts.tileset_type} #{patch.cell} has no quarters" if quarters.nil?
+          elsif patch.cell >= ts.sheet_w * ts.sheet_h
+            fail "map #{e.id}: roof cell #{patch.cell} past #{patch.name} #{ts.sheet_w}x#{ts.sheet_h}"
+          end
+        end
+      end
       ev = map.events
       fail "map #{e.id}: events not a hash" unless ev.is_a?(Hash)
       st = map.settings

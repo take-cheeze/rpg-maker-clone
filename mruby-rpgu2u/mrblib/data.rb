@@ -166,6 +166,99 @@ module U2u
       ids.map { |id| part(id) }.compact
     end
 
+    # One roof tile's placement: footprint origin in map cells (floats --
+    # FlexTile parts sit at half cells), z height, sheet art by tileset name
+    # plus either a cell id or an explicit {[sx, sy, sw, sh], [w, h]} UV rect.
+    RoofPatch = Struct.new(:x, :y, :z, :name, :cell, :uv)
+
+    # Every roof tile of every part on this map, in roots order, with Set
+    # children resolved through references[] and offsets accumulated down
+    # the chain (part + child + tile). Grid roofs (TileBlock/WallBlock/
+    # Decoration) carry one cell per mData; FlexTile/Cylinder roofs are
+    # single stretched UV rects over their mTileSize footprint. Slopes,
+    # fences and wall faces are left out -- a top-down view shows roofs.
+    def roof_patches
+      out = []
+      order = @roots["parts"] || @parts.map(&:id)
+      order.each do |id|
+        p = part(id)
+        next if p.nil?
+        if p.type_name == "P2dSetPartModel"
+          set_offset = offset_of(p.inner)
+          children_of(id).each { |child| collect_roof(child, set_offset, out) }
+        else
+          collect_roof(p, [0.0, 0.0, 0.0], out)
+        end
+      end
+      out
+    end
+
+    # The object ids grouped under one Set part, via references[].
+    def children_of(id)
+      @references.select { |r| r.owner_id == id && r.property_path.start_with?("mParts.Array.data[") }
+                 .map(&:target_id).map { |cid| part(cid) }.compact
+    end
+
+    private
+
+    def offset_of(inner)
+      o = inner["mOffset"] || {}
+      [(o["x"] || 0.0).to_f, (o["y"] || 0.0).to_f, (o["z"] || 0.0).to_f]
+    end
+
+    # Roof tiles of one (non-set) part, offset by the accumulated ancestor
+    # position. Each entry is {mOffset, mData[, mTileSize, mUvTopLeft,
+    # mUvSize]}; footprint origin = ancestor + part + tile mOffset, z
+    # likewise. A Set child's mOffset is set-relative (small values), so the
+    # caller passes just the set's offset and this adds the child's once.
+    # UV-less tiles resolve art through the part's mTilesetNames slot + cell,
+    # the same decoding ground cells use.
+    def collect_roof(part, acc, out)
+      inner = part.inner
+      po = offset_of(inner)
+      base = [acc[0] + po[0], acc[1] + po[1], acc[2] + po[2]]
+      names = inner["mTilesetNames"] || []
+      roof_arrays(part).each do |tiles|
+        tiles.each do |t|
+          o = t["mOffset"] || {}
+          v = t["mData"] || 0
+          name = names[GroundGrid.slot_of(v)]
+          next if name.nil? || name.empty? || name == "$Transparent"
+          x = base[0] + (o["x"] || 0.0).to_f
+          y = base[1] + (o["y"] || 0.0).to_f
+          z = base[2] + (o["z"] || 0.0).to_f
+          if t["mUvTopLeft"]
+            size = t["mTileSize"] || {}
+            uv = t["mUvTopLeft"]
+            uvsize = t["mUvSize"] || {}
+            out.push RoofPatch.new(x, y, z, name, nil,
+                                  [[uv["x"] || 0, uv["y"] || 0, uvsize["x"] || 0, uvsize["y"] || 0],
+                                   [size["x"] || 1, size["y"] || 1]])
+          else
+            out.push RoofPatch.new(x, y, z, name, GroundGrid.cell_of(v), nil)
+          end
+        end
+      end
+    end
+
+    # The roof tile arrays of one part, whatever key its type nests them
+    # under (TileBlock hides them in mBaseTiles; Flex/Cylinder carry UVs).
+    def roof_arrays(part)
+      inner = part.inner
+      base = inner["mBaseTiles"]
+      if base.is_a?(Hash) && base["mRoofTiles"].is_a?(Array)
+        return [base["mRoofTiles"]]
+      end
+      full = inner["mFullTiles"]
+      if full.is_a?(Hash) && full["mRoofTiles"].is_a?(Array)
+        return [full["mRoofTiles"]]
+      end
+      own = inner["mRoofTiles"]
+      own.is_a?(Array) ? [own] : []
+    end
+
+    public
+
     # Decoded events object ({schemaVersion, nextEventUid, events}); the
     # demo writes an empty list.
     def events

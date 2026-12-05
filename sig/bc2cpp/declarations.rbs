@@ -3766,7 +3766,11 @@ end
 class RPGU2U::MapScene
   def draw_autotile_cell: (untyped, untyped, untyped, untyped) -> untyped
   def draw_ground_cell: (untyped, untyped, untyped) -> untyped
+  def draw_roof_cell: (untyped) -> untyped
+  def draw_roofs: () -> untyped
+  def draw_sheet_cell: (untyped, untyped, untyped, untyped) -> untyped
   def draw_tiles: () -> untyped
+  def draw_uv_patch: (untyped, untyped) -> untyped
   def initialize: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def move_hero: () -> untyped
   def passable?: (untyped, untyped) -> untyped
@@ -3855,11 +3859,16 @@ class U2u::P2dMap
   def events_raw: () -> untyped
   def settings_raw: () -> untyped
   def map_uid: () -> untyped
+  def children_of: (untyped) -> untyped
+  def collect_roof: (untyped, untyped, untyped) -> untyped
   def events: () -> untyped
   def ground_layers: () -> untyped
   def initialize: (untyped) -> untyped
+  def offset_of: (untyped) -> untyped
   def part: (untyped) -> untyped
   def parts_of: (untyped) -> untyped
+  def roof_arrays: (untyped) -> untyped
+  def roof_patches: () -> untyped
   def settings: () -> untyped
   def self.parse: (untyped) -> untyped
 end
