@@ -68,9 +68,11 @@ class RPGU2U
   end
 
   # A minimal walkable view of one P2D map: every ground layer's grid drawn
-  # as colour blocks (green = tile present, dark = empty), a hero block,
-  # arrow-key movement blocked by empty cells, and a camera that follows the
-  # hero. No part boxes, no events, no menus yet.
+  # from the tilesets' own real PNGs (one tile_size square blitted per cell
+  # from the sheet the cell's slot names), a hero block, arrow-key movement
+  # blocked by empty cells, and a camera that follows the hero. A cell whose
+  # sheet image is missing falls back to a flat colour block keyed by
+  # occupancy. No part boxes, no events, no menus yet.
   class MapScene
     TILE = RGSS::Color.new(96, 160, 96, 255)
     EMPTY = RGSS::Color.new(32, 32, 32, 255)
@@ -84,6 +86,10 @@ class RPGU2U
       @x = x
       @y = y
       @grids = map.ground_layers.map { |p| U2u::GroundGrid.new(p) }
+      # Sheet bitmaps, keyed by mTilesetNames entry and loaded once up front:
+      # #draw_tiles below blits from this same cache for every cell.
+      @sheets = {}
+      @sheet_widths = {}
       @viewport = RGSS::Viewport.new(0, 0, RGSS::Graphics.width, RGSS::Graphics.height)
       @map_bitmap = RGSS::Bitmap.new([map.width * tile, 1].max, [map.height * tile, 1].max)
       draw_tiles
@@ -109,13 +115,85 @@ class RPGU2U
       @grids.each do |g|
         g.height.times do |y|
           g.width.times do |x|
-            c = g.empty_at?(x, y) ? EMPTY : TILE
-            @map_bitmap.fill_rect(x * @tile, y * @tile, @tile, @tile, c)
-            @map_bitmap.fill_rect(x * @tile, y * @tile, @tile, 1, GRID)
-            @map_bitmap.fill_rect(x * @tile, y * @tile, 1, @tile, GRID)
+            draw_ground_cell(g, x, y)
           end
         end
       end
+    end
+
+    # One ground cell at (x, y): the sheet cell the slot names, blitted from
+    # the cached sheet bitmap -- or the occupancy colour block when the sheet
+    # image is missing/undecodable or names a cell past its real bounds.
+    # A1 sheets hold kind*48+shape autotile ids (animated water), drawn as
+    # quarter-tiles from MV's own shape tables; every other sheet the demo
+    # writes holds flat sheet cells.
+    def draw_ground_cell(g, x, y)
+      placement = g.tile_at(x, y)
+      if placement
+        name, cell = placement
+        bitmap = sheet_bitmap(name)
+        if bitmap
+          if sheet_type(name) == "A1"
+            return if draw_autotile_cell(x, y, bitmap, cell)
+          else
+            w = @sheet_widths[name] || 16
+            sx = (cell % w) * @tile
+            sy = (cell / w) * @tile
+            if sx + @tile <= bitmap.width && sy + @tile <= bitmap.height
+              @map_bitmap.blt(x * @tile, y * @tile, bitmap, RGSS::Rect.new(sx, sy, @tile, @tile))
+              return
+            end
+          end
+        end
+      end
+      c = g.empty_at?(x, y) ? EMPTY : TILE
+      @map_bitmap.fill_rect(x * @tile, y * @tile, @tile, @tile, c)
+    end
+
+    # An A1 autotile ground cell: four quarter-tiles composited from the
+    # kind's sheet block via U2u::Autotile (MV's own tables at frame 0), one
+    # #blt_quads dispatch the way Wolf's autotile renderer batches. Falls
+    # back to the occupancy colour block when the kind/shape has no quarters
+    # (waterfall animation frames) or runs past the sheet.
+    def draw_autotile_cell(x, y, bitmap, cell)
+      quarters = U2u::Autotile.a1_quarters(cell)
+      return false if quarters.nil?
+      half = @tile / 2
+      quads = quarters.map do |(qdx, qdy, qsx, qsy)|
+        [qdx * half, qdy * half, qsx * half, qsy * half, half, half]
+      end
+      return false unless quads.all? do |(_, _, sx, sy, w, h)|
+        sx + w <= bitmap.width && sy + h <= bitmap.height
+      end
+      @map_bitmap.blt_quads(x * @tile, y * @tile, bitmap, quads)
+      true
+    end
+
+    def sheet_type(name)
+      settings = @project.tileset(name)
+      settings ? settings.tileset_type : nil
+    end
+
+    # The sheet bitmap for one mTilesetNames entry, cached. Silent nil for
+    # $Transparent/empty names and missing files (nothing wrong to report);
+    # a real load failure is logged the way Wolf's tileset loader logs its
+    # own, since a named-but-undecodable sheet is genuine breakage.
+    def sheet_bitmap(name)
+      return @sheets[name] if @sheets.key?(name)
+      rel = @project.tileset_image(name)
+      if rel.nil?
+        @sheets[name] = nil
+        return nil
+      end
+      bitmap = RGSS::Bitmap.new(File.join(@project.dir, rel))
+      @sheets[name] = bitmap
+      settings = @project.tileset(name)
+      @sheet_widths[name] = settings ? settings.sheet_w : 16
+      bitmap
+    rescue RGSS::Bitmap::LoadError => e
+      $stderr.puts "[U2U] sheet image failed to load #{rel.inspect}: #{e.message}"
+      @sheets[name] = nil
+      nil
     end
 
     # A cell is walkable when any ground layer has a tile there.
