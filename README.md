@@ -853,7 +853,19 @@
   real data (nothing raises or hangs across a bounded run of frames) —
   `scripts/download/wolfrpg-sample.bash` fetches the editor's own official
   sample game (SmokingWOLF's freely redistributable GitHub release) as the
-  test bed CI runs both against
+   test bed CI runs both against
+
+### RPG Maker U2U
+
+- An **RPG Maker U2U** demo project (a folder with `game.rmu2uproject`) is
+  recognised and its data loads: `data/MapInfos.json` (map list),
+  `data/System.json` (MZ-shaped database header), `data/P2dMap*.json` (one
+  map's part tree with double-encoded ground layers) and tileset
+  `settings.json` (`mruby-rpgu2u`). The demo writes no events or database
+  content, so this is map exploration only: the start map opens at
+  `System.json`'s start position, sized from its screen settings, with the
+  hero walking the ground grids. `ruby scripts/rpgu2u/testbed_check.rb
+  path/to/Project` validates a project against the real format.
 
 ### Window title
 - The window is named after the game that is running, so the desktop (and the
