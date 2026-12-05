@@ -288,6 +288,11 @@ module U2u
     EMPTY = 0x10000
     SLOT_SHIFT = 16
     CELL_MASK = 0xffff
+    # Fence auto-connect marker in the slot field (P2dFenceBlockPartModel
+    # carries mAutoFenceInfo; its face tiles name a sheet with this bit set
+    # and a pattern id the static renderer does not decode).
+    AUTO_FLAG = 0x8000
+    SLOT_MASK = 0x7fff
 
     attr_reader :width, :height, :tiles, :tileset_names
 
@@ -300,7 +305,11 @@ module U2u
     end
 
     def self.slot_of(v)
-      v >> SLOT_SHIFT
+      (v >> SLOT_SHIFT) & SLOT_MASK
+    end
+
+    def self.auto_of(v)
+      ((v >> SLOT_SHIFT) & AUTO_FLAG) != 0
     end
 
     def self.cell_of(v)
@@ -457,6 +466,24 @@ module U2u
       row.each_with_index.map do |(qsx, qsy), i|
         [(i % 2), (i / 2), bx * 2 + qsx, by * 2 + qsy]
       end
+    end
+
+    # Quarter-tile rects for one low word on an autotile sheet (A1 water,
+    # A3/A4 walls, frame 0), or nil for flat sheets and out-of-range
+    # kind/shapes. The one place the per-sheet encoding lives: the renderer
+    # and the checks both go through here.
+    def self.quarters_for(type, v)
+      case type
+      when "A1" then a1_quarters(v)
+      when "A3" then a3_quarters(v)
+      when "A4" then a4_quarters(v)
+      end
+    end
+
+    # Whether a sheet type holds kind*48+shape autotile ids (as opposed to
+    # flat sheet cells).
+    def self.autotile?(type)
+      type == "A1" || type == "A3" || type == "A4"
     end
   end
 

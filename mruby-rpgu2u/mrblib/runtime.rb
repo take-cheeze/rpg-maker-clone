@@ -199,14 +199,10 @@ class RPGU2U
       bitmap = sheet_bitmap(name)
       return false if bitmap.nil?
       stype = sheet_type(name)
-      quarters = case stype
-                 when "A1" then U2u::Autotile.a1_quarters(cell)
-                 when "A3" then U2u::Autotile.a3_quarters(cell)
-                 when "A4" then U2u::Autotile.a4_quarters(cell)
-                 end
+      quarters = U2u::Autotile.quarters_for(stype, cell)
       if quarters
         return draw_autotile_cell(x, y, bitmap, quarters)
-      elsif stype != "A1" && stype != "A3" && stype != "A4"
+      elsif !U2u::Autotile.autotile?(stype)
         w = @sheet_widths[name] || 16
         sx = (cell % w) * @tile
         sy = (cell / w) * @tile

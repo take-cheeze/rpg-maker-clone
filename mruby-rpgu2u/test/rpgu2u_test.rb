@@ -109,6 +109,24 @@ assert "U2u::Autotile splits kind/shape and builds quarters" do
   q4 = U2u::Autotile.a4_quarters(20 * 48)
   assert_equal [[0, 0, 18, 14], [1, 0, 17, 14], [0, 1, 18, 13], [1, 1, 17, 13]], q4
   assert_equal nil, U2u::Autotile.a4_quarters(48 * 48)
+  # quarters_for dispatches per sheet type; autotile? marks the kind/shape sheets
+  assert_equal q, U2u::Autotile.quarters_for("A1", 288)
+  assert_equal q3, U2u::Autotile.quarters_for("A3", 11 * 48 + 5)
+  assert_equal q4, U2u::Autotile.quarters_for("A4", 20 * 48)
+  assert_equal nil, U2u::Autotile.quarters_for("B", 21)
+  assert_true U2u::Autotile.autotile?("A1")
+  assert_true U2u::Autotile.autotile?("A3")
+  assert_true U2u::Autotile.autotile?("A4")
+  assert_false U2u::Autotile.autotile?("B")
+  assert_false U2u::Autotile.autotile?("A2")
+end
+
+assert "U2u::GroundGrid masks the fence auto-connect flag" do
+  assert_equal 1, U2u::GroundGrid.slot_of((1 << 16) | 64)
+  assert_false U2u::GroundGrid.auto_of((1 << 16) | 64)
+  assert_equal 1, U2u::GroundGrid.slot_of((0x8001 << 16) | 718)
+  assert_true U2u::GroundGrid.auto_of((0x8001 << 16) | 718)
+  assert_equal 718, U2u::GroundGrid.cell_of((0x8001 << 16) | 718)
 end
 
 assert "U2u::TilesetSettings maps cells to flags" do

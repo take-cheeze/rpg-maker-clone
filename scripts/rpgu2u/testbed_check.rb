@@ -69,63 +69,74 @@ class Checker
       map.ground_layers.each do |part|
         g = U2u::GroundGrid.new(part)
         fail "map #{e.id} part #{part.id}: #{g.tiles.size} tiles != #{g.width}x#{g.height}" unless g.tiles.size == g.width * g.height
-        # Every named slot must resolve to a real sheet PNG + settings, and
-        # every non-empty cell to a drawable tile: autotile sheets hold
-        # kind*48+shape ids (A1 water, A3/A4 walls), everything else the demo
-        # writes holds flat sheet cells.
+      end
+      # Every tile id on the map must resolve: slot names a real sheet PNG +
+      # settings (masking the fence auto-connect flag, whose pattern ids the
+      # static renderer does not decode), and the cell must be drawable --
+      # autotile quarters on A1/A3/A4, flat sheet cells elsewhere. Covers
+      # ground grids, every roof, and every wall/fence/slope face array.
+      all_tiles = []
+      map.ground_layers.each do |part|
+        g = U2u::GroundGrid.new(part)
         g.height.times do |y|
           g.width.times do |x|
-            placement = g.tile_at(x, y)
-            next if placement.nil?
-            name, cell = placement
-            ts = project.tileset(name)
-            if ts.nil?
-              fail "map #{e.id}: slot #{name} has no settings"
-              next
-            end
-            quarters = case ts.tileset_type
-                       when "A1" then U2u::Autotile.a1_quarters(cell)
-                       when "A3" then U2u::Autotile.a3_quarters(cell)
-                       when "A4" then U2u::Autotile.a4_quarters(cell)
-                       end
-            if ts.tileset_type == "A1" || ts.tileset_type == "A3" || ts.tileset_type == "A4"
-              kind, shape = U2u::Autotile.kind_shape(cell)
-              fail "map #{e.id}: A1 kind #{kind}" if ts.tileset_type == "A1" && kind >= 16
-              fail "map #{e.id}: A3 kind #{kind}" if ts.tileset_type == "A3" && kind >= U2u::Autotile::A3_KIND_COUNT
-              fail "map #{e.id}: A4 kind #{kind}" if ts.tileset_type == "A4" && kind >= U2u::Autotile::A4_KIND_COUNT
-              fail "map #{e.id}: #{ts.tileset_type} #{cell} has no quarters" if quarters.nil?
-            elsif cell >= ts.sheet_w * ts.sheet_h
-              fail "map #{e.id}: cell #{cell} past #{name} #{ts.sheet_w}x#{ts.sheet_h}"
+            v = g.at(x, y)
+            next if v.nil? || v == U2u::GroundGrid::EMPTY
+            all_tiles.push [g.tileset_names, v]
+          end
+        end
+      end
+      map.parts.each do |part|
+        inner = part.inner
+        names = inner["mTilesetNames"] || []
+        [inner["mBaseTiles"], inner["mFullTiles"], inner].each do |h|
+          next unless h.is_a?(Hash)
+          h.each_value do |arr|
+            next unless arr.is_a?(Array)
+            arr.each do |t|
+              next unless t.is_a?(Hash) && t["mData"].is_a?(Integer)
+              all_tiles.push [names, t["mData"]]
             end
           end
         end
       end
-      # Every roof patch must resolve to a real sheet PNG + settings with
-      # drawable art: grid cells use the same per-sheet decoding as ground,
-      # UV rects must sit inside their sheet.
+      auto_flags = 0
+      all_tiles.each do |names, v|
+        slot = U2u::GroundGrid.slot_of(v)
+        cell = U2u::GroundGrid.cell_of(v)
+        name = names[slot]
+        if U2u::GroundGrid.auto_of(v)
+          auto_flags += 1
+          fail "map #{e.id}: auto flag without sheet" if name.nil?
+          next
+        end
+        if name.nil? || name.empty? || name == "$Transparent"
+          fail "map #{e.id}: tile #{v} names missing slot #{slot}" unless v == 0
+          next
+        end
+        ts = project.tileset(name)
+        if ts.nil?
+          fail "map #{e.id}: slot #{name} has no settings"
+          next
+        end
+        fail "map #{e.id}: slot #{name} has no PNG" if project.tileset_image(name).nil?
+        if U2u::Autotile.autotile?(ts.tileset_type)
+          fail "map #{e.id}: #{ts.tileset_type} #{cell} has no quarters" if U2u::Autotile.quarters_for(ts.tileset_type, cell).nil?
+        elsif cell >= ts.sheet_w * ts.sheet_h
+          fail "map #{e.id}: cell #{cell} past #{name} #{ts.sheet_w}x#{ts.sheet_h}"
+        end
+      end
+      # Every roof UV rect must sit inside its sheet (grid roof tiles are
+      # already covered by the tile sweep above).
       map.roof_patches.each do |patch|
+        next if patch.uv.nil?
         ts = project.tileset(patch.name)
         if ts.nil?
           fail "map #{e.id}: roof slot #{patch.name} has no settings"
           next
         end
-        rel = project.tileset_image(patch.name)
-        fail "map #{e.id}: roof slot #{patch.name} has no PNG" if rel.nil?
-        if patch.uv
-          (_sx, _sy, sw, sh), (_w, _h) = patch.uv
-          fail "map #{e.id}: roof uv empty" if sw <= 0 || sh <= 0
-        else
-          quarters = case ts.tileset_type
-                     when "A1" then U2u::Autotile.a1_quarters(patch.cell)
-                     when "A3" then U2u::Autotile.a3_quarters(patch.cell)
-                     when "A4" then U2u::Autotile.a4_quarters(patch.cell)
-                     end
-          if ts.tileset_type == "A1" || ts.tileset_type == "A3" || ts.tileset_type == "A4"
-            fail "map #{e.id}: roof #{ts.tileset_type} #{patch.cell} has no quarters" if quarters.nil?
-          elsif patch.cell >= ts.sheet_w * ts.sheet_h
-            fail "map #{e.id}: roof cell #{patch.cell} past #{patch.name} #{ts.sheet_w}x#{ts.sheet_h}"
-          end
-        end
+        (sx, sy, sw, sh), (_w, _h) = patch.uv
+        fail "map #{e.id}: roof uv empty" if sw <= 0 || sh <= 0
       end
       ev = map.events
       fail "map #{e.id}: events not a hash" unless ev.is_a?(Hash)

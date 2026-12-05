@@ -3792,7 +3792,9 @@ module U2u::Autotile
   def self.a1_quarters: (untyped) -> untyped
   def self.a3_quarters: (untyped) -> untyped
   def self.a4_quarters: (untyped) -> untyped
+  def self.autotile?: (untyped) -> untyped
   def self.kind_shape: (untyped) -> untyped
+  def self.quarters_for: (untyped, untyped) -> untyped
 end
 # bc2cpp-native: base_rpgu2u
 class U2u::Error < StandardError
@@ -3807,6 +3809,7 @@ class U2u::GroundGrid
   def empty_at?: (untyped, untyped) -> untyped
   def initialize: (untyped) -> untyped
   def tile_at: (untyped, untyped) -> untyped
+  def self.auto_of: (untyped) -> untyped
   def self.cell_of: (untyped) -> untyped
   def self.slot_of: (untyped) -> untyped
 end
