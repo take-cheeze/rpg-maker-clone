@@ -50,22 +50,6 @@ Dir.mktmpdir('mrbbc-engine') do |dir|
   abort 'Enumerable entries/to_a definitions not found' unless entries && to_a
 
   stream_path = File.join(root, '3rd/mruby-stringio/mrblib/stringio.rb')
-  stream_parsed = Prism.parse_file(stream_path)
-  abort "cannot parse #{stream_path}: #{stream_parsed.errors.map(&:message).join(', ')}" unless stream_parsed.success?
-  stream_class = stream_parsed.value.statements.body.find { |node| node.is_a?(Prism::ClassNode) && node.constant_path.full_name == 'StringIO' }
-  abort 'StringIO pushback definitions not found' unless stream_class
-
-  stream_methods = %i[print puts read_nonblock write_nonblock sysread readchar ungetc fileno tty? sync sync= fsync flush]
-  stream_members = stream_class.body.body.select do |node|
-    (node.is_a?(Prism::DefNode) && stream_methods.include?(node.name)) ||
-      (node.is_a?(Prism::ConstantWriteNode) && %i[READABLE DEFAULT_RS].include?(node.name)) ||
-      (node.is_a?(Prism::CallNode) && %i[attr_accessor alias_method].include?(node.name))
-  end
-  selected_methods = stream_members.grep(Prism::DefNode).map(&:name)
-  abort 'StringIO definitions changed' unless selected_methods.sort == stream_methods.sort && stream_members.size == stream_methods.size + 4
-  stream_singleton = stream_class.body.body.find { |node| node.is_a?(Prism::SingletonClassNode) }
-  abort 'StringIO open definition changed' unless stream_singleton && stream_singleton.body.body.map { |node| node.is_a?(Prism::DefNode) && node.name } == [:open]
-
   error_path = File.join(root, '3rd/mruby/mrblib/10error.rb')
   errors = Prism.parse_file(error_path)
   abort "cannot parse #{error_path}: #{errors.errors.map(&:message).join(', ')}" unless errors.success?
@@ -74,13 +58,12 @@ Dir.mktmpdir('mrbbc-engine') do |dir|
 
   primitive_path = File.join(dir, 'core_support.rb')
   File.write(primitive_path, "module Enumerable\n#{entries.location.slice}\n#{to_a.location.slice}\nend\n" \
-                            "#{stop_iteration.location.slice}\nclass StringIO\n#{stream_members.map { |node| node.location.slice }.join("\n")}\n" \
-                            "#{stream_singleton.location.slice}\nend\n")
+                            "#{stop_iteration.location.slice}\n")
   values.each do |value|
     env = { 'BC2CPP_NO_MRBC' => '1', 'BC2CPP_MRBBC_LOWER' => lower, 'OUT_DIR' => dir, 'OUT_SYMBOL' => 'engine',
             'BC2CPP_MRBBC_NATIVE' => natives.join(',') }
     ir = run.call(env, RbConfig.ruby, File.join(nfcxx, 'bc2cpp/tools/bc2cpp/bc2cpp.rb'),
-                  '--backend=mrbbc', "--mrbbc-value=#{value}", primitive_path, codec_path, File.join(__dir__, 'lcf_events.rb'), File.join(__dir__, 'engine.rb'), File.join(__dir__, 'iteration.rb'))
+                  '--backend=mrbbc', "--mrbbc-value=#{value}", primitive_path, stream_path, codec_path, File.join(__dir__, 'lcf_events.rb'), File.join(__dir__, 'engine.rb'), File.join(__dir__, 'iteration.rb'))
     File.write(File.join(dir, 'engine.ir'), ir)
     File.write(File.join(dir, 'engine.ssa'), run.call(RbConfig.ruby, File.join(nfcxx, 'scripts/pathb-qbe-emit.rb'), File.join(dir, 'engine.ir')))
     File.write(File.join(dir, 'engine.s'), run.call(qbe, File.join(dir, 'engine.ssa')))
