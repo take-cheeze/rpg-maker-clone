@@ -38,35 +38,44 @@ File.open(ARGV[0], 'rb') do |file|
 end
 raise 'Closed file path' unless opened.path == ARGV[0]
 
-module LCF
-  class Array2D
-    # The bridge supplies rows; each_peek and its steps are the production methods.
-    def initialize(rows, index = nil)
-      @data = rows
-      @buf = index
-    end
-
-    def peek(i)
-      @data[i]
-    end
-
-    def sparse_record(index, at)
-      raise 'bridge expected a kept sparse row'
-    end
-  end
-end
-rows = [nil, [10], false, [30]]
+schema = { elements: { 1 => { name: :value, type: :int } } }
+rows = "\x02\x01\x01\x01\x0a\x00\x03\x01\x01\x1e\x00"
+table = LCF::Array2D.new(rows, schema)
 seen = []
-LCF::Array2D.new(rows).each_peek { |id, row| seen << [id, row] }
-raise 'LCF dense iteration' unless seen == [[1, [10]], [2, false], [3, [30]]]
-raise 'LCF iteration break' unless LCF::Array2D.new(rows).each_peek { break 42 } == 42
-["\x01\x00\x04\x00", StringIO.new("\x01\x00\x04\x00")].each do |src|
-  index = LCF::Array2D::RowIndex.new(src, [1, 0], 2, 4)
-  index.keep(1, [10])
-  index.keep(4, [40])
+table.each_peek { |id, row| seen << [id, row[:value]] }
+raise 'LCF dense iteration' unless seen == [[1, 10], [3, 30]]
+raise 'LCF iteration break' unless table.each_peek { break 42 } == 42
+raise 'LCF table round trip' unless table.to_lcf == rows
+raise 'Enumerable mixin' unless table.is_a?(Enumerable)
+seen = []
+table.entries.each { |pair| seen << [pair[0], pair[1][:value]] }
+raise 'Enumerable entries' unless seen == [[1, 10], [3, 30]]
+raise 'Enumerable to_a' unless table.to_a.size == 2
+
+text_schema = { elements: { 130 => { name: :text, type: :string } } }
+record = LCF::Array1D.new('', text_schema)
+record[:text] = "\xe3\x81\x82"
+encoded = record.to_lcf
+decoded = LCF::Array1D.new(encoded, text_schema)
+raise 'LCF text field round trip' unless decoded[:text] == "\xe3\x81\x82"
+raise 'LCF text byte round trip' unless decoded.to_lcf == encoded
+
+sparse = LCF.write_ber(35)
+expected = []
+35.times do |i|
+  id = i * 5 + 1
+  value = i + 10
+  LCF.append_ber(sparse, id)
+  sparse << "\x01\x01"
+  LCF.append_ber(sparse, value)
+  sparse << "\x00"
+  expected << [id, value]
+end
+[LCF::Array2D.new(sparse, schema), LCF::Array2D.lazy_section(StringIO.new(sparse), schema)].each do |records|
   seen = []
-  LCF::Array2D.new([], index).each_peek { |id, row| seen << [id, row] }
-  raise 'LCF sparse iteration' unless seen == [[1, [10]], [4, [40]]]
+  records.each_peek { |id, row| seen << [id, row[:value]] }
+  raise 'LCF sparse iteration' unless seen == expected
+  raise 'LCF sparse round trip' unless records.to_lcf == sparse
 end
 
 class RowCursor
@@ -94,10 +103,10 @@ class EndCursor
 end
 
 row = "\x01\x02ab\x00"
-reader = LCF::Array2D.new([])
-raise 'LCF buffered row read' unless reader.read_row_bytes(StringIO.new(row)) == row
-raise 'LCF forward row read' unless reader.read_row_bytes(RowCursor.new(row)) == row
-raise 'LCF iterator termination' unless reader.read_row_bytes(EndCursor.new) == ''
+reader = LCF::Array2D.new('', schema)
+raise 'LCF buffered row read' unless reader.__send__(:read_row_bytes, StringIO.new(row)) == row
+raise 'LCF forward row read' unless reader.__send__(:read_row_bytes, RowCursor.new(row)) == row
+raise 'LCF iterator termination' unless reader.__send__(:read_row_bytes, EndCursor.new) == ''
 begin
   raise StopIteration, 'done'
 rescue StopIteration => e
