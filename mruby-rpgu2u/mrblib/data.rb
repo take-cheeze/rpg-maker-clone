@@ -276,13 +276,7 @@ module U2u
 
     WATERFALL = [
       [[2, 0], [1, 0], [2, 1], [1, 1]], [[0, 0], [1, 0], [0, 1], [1, 1]],
-      [[2, 0], [3, 0], [2, 1], [3, 1]], [[0, 0], [3, 0], [0, 1], [1, 1]],
-      [[2, 2], [1, 2], [2, 1], [1, 1]], [[0, 2], [1, 2], [0, 1], [1, 1]],
-      [[2, 2], [3, 2], [2, 1], [3, 1]], [[0, 2], [3, 2], [0, 1], [3, 1]],
-      [[2, 0], [1, 0], [2, 3], [1, 3]], [[0, 0], [1, 0], [0, 3], [1, 3]],
-      [[2, 0], [3, 0], [2, 3], [3, 3]], [[0, 0], [3, 0], [0, 3], [3, 3]],
-      [[2, 2], [1, 2], [2, 3], [1, 3]], [[0, 2], [1, 2], [0, 3], [1, 3]],
-      [[2, 2], [3, 2], [2, 3], [3, 3]], [[0, 2], [3, 2], [0, 3], [3, 3]]
+      [[2, 0], [3, 0], [2, 1], [3, 1]], [[0, 0], [3, 0], [0, 1], [3, 1]]
     ].freeze
 
     # Sheet-block origin (bx, by, in tile units) and quarter table for one A1
@@ -310,6 +304,61 @@ module U2u
     def self.a1_quarters(v)
       kind, shape = kind_shape(v)
       bx, by, table = a1_block(kind)
+      row = table[shape]
+      return nil if row.nil?
+      row.each_with_index.map do |(qsx, qsy), i|
+        [(i % 2), (i / 2), bx * 2 + qsx, by * 2 + qsy]
+      end
+    end
+
+    # MV kind bases per sheet (Tilemap.TILE_ID_A1/A3/A4 minus A1's own base):
+    # U2u stores the sheet-local kind, MV's branch formulas take the global
+    # one. A2 has no entry: the demo bakes A2 ground to flat cells.
+    A3_KIND_BASE = 48
+    A4_KIND_BASE = 80
+    A3_KIND_COUNT = 32
+    A4_KIND_COUNT = 48
+
+    # MV's wall autotile table (A3 faces and A4 odd rows), 16 shapes.
+    WALL = [
+      [[2, 2], [1, 2], [2, 1], [1, 1]], [[0, 2], [1, 2], [0, 1], [1, 1]],
+      [[2, 0], [1, 0], [2, 1], [1, 1]], [[0, 0], [1, 0], [0, 1], [1, 1]],
+      [[2, 2], [3, 2], [2, 1], [3, 1]], [[0, 2], [3, 2], [0, 1], [3, 1]],
+      [[2, 0], [3, 0], [2, 1], [3, 1]], [[0, 0], [3, 0], [0, 1], [3, 1]],
+      [[2, 2], [1, 2], [2, 3], [1, 3]], [[0, 2], [1, 2], [0, 3], [1, 3]],
+      [[2, 0], [1, 0], [2, 3], [1, 3]], [[0, 0], [1, 0], [0, 3], [1, 3]],
+      [[2, 2], [3, 2], [2, 3], [3, 3]], [[0, 2], [3, 2], [0, 3], [3, 3]],
+      [[2, 0], [3, 0], [2, 3], [3, 3]], [[0, 0], [3, 0], [0, 3], [3, 3]]
+    ].freeze
+
+    # Quarter-tile rects for one A3 low word (MV A3 branch, wall table).
+    def self.a3_quarters(v)
+      kind, shape = kind_shape(v)
+      return nil unless kind < A3_KIND_COUNT
+      table = WALL
+      row = table[shape]
+      return nil if row.nil?
+      mv_kind = kind + A3_KIND_BASE
+      tx = mv_kind % 8
+      ty = mv_kind / 8
+      bx = tx * 2
+      by = (ty - 6) * 2
+      row.each_with_index.map do |(qsx, qsy), i|
+        [(i % 2), (i / 2), bx * 2 + qsx, by * 2 + qsy]
+      end
+    end
+
+    # Quarter-tile rects for one A4 low word (MV A4 branch: wall table on odd
+    # rows, floor table on even ones).
+    def self.a4_quarters(v)
+      kind, shape = kind_shape(v)
+      return nil unless kind < A4_KIND_COUNT
+      mv_kind = kind + A4_KIND_BASE
+      tx = mv_kind % 8
+      ty = mv_kind / 8
+      bx = tx * 2
+      by = ((ty - 10) * 5 + (ty.odd? ? 1 : 0)) / 2
+      table = ty.odd? ? WALL : FLOOR
       row = table[shape]
       return nil if row.nil?
       row.each_with_index.map do |(qsx, qsy), i|
