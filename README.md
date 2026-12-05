@@ -864,8 +864,11 @@
   `settings.json` (`mruby-rpgu2u`). The demo writes no events or database
   content, so this is map exploration only: the start map opens at
   `System.json`'s start position, sized from its screen settings, with the
-  hero walking the ground grids. `ruby scripts/rpgu2u/testbed_check.rb
-  path/to/Project` validates a project against the real format.
+  hero walking the ground grids — drawn from the tilesets' own real PNGs
+  (flat cells, plus MV-style autotile quarters for A1 water), falling back
+  to occupancy colour blocks only where art is missing. `ruby
+  scripts/rpgu2u/testbed_check.rb path/to/Project` validates a project
+  against the real format.
 
 ### Window title
 - The window is named after the game that is running, so the desktop (and the
