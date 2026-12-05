@@ -868,9 +868,10 @@
   (flat cells, plus MV-style autotile quarters for A1 water and A3/A4
   walls), with part roofs composited over the ground the same way (grid
   tiles and stretched UV faces, z-ordered), falling back to occupancy
-  colour blocks only where art is missing. `ruby
-  scripts/rpgu2u/testbed_check.rb path/to/Project` validates a project
-  against the real format.
+  colour blocks only where art is missing. Roofs read as floors and A1
+  water blocks without one, so the castle is walkable and the moat is
+  not. `ruby scripts/rpgu2u/testbed_check.rb path/to/Project` validates
+  a project against the real format.
 
 ### Window title
 - The window is named after the game that is running, so the desktop (and the
