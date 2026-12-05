@@ -1,0 +1,1 @@
+- The mrbbc engine bridge again keeps a nonlocal `return` from a `StringIO.open` block; an nfcxx merge had dropped the fix.
