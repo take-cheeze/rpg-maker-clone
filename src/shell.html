@@ -866,9 +866,9 @@
       // project wrapped in a top-level folder (GitHub archives always are)
       // mounts its contents directly at /game.
       function findRootPrefix(files) {
-        // RPG2k/XP: a marker file sits at the project root, so the prefix is
-        // that file's directory.
-        var markers = ['rpg_rt.ldb', 'game.ini'];
+        // RPG2k/XP/U2U: a marker file sits at the project root, so the prefix
+        // is that file's directory.
+        var markers = ['rpg_rt.ldb', 'game.ini', 'game.rmu2uproject'];
         for (var m = 0; m < markers.length; m++) {
           for (var i = 0; i < files.length; i++) {
             var parts = files[i].name.split('/');
@@ -893,7 +893,7 @@
       async function mountAndStart(files) {
         var prefix = findRootPrefix(files);
         if (prefix === null) {
-          throw new Error('No RPG_RT.ldb, Game.ini, or js/rpg_core.js in the archive — is this an RPG Maker 2000/2003, XP, or MV project?');
+          throw new Error('No RPG_RT.ldb, Game.ini, game.rmu2uproject, or js/rpg_core.js in the archive — is this an RPG Maker 2000/2003, XP, U2U, or MV project?');
         }
         var FS = Module.FS;
         FS.mkdirTree('/game');

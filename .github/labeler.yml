@@ -104,6 +104,12 @@
           - "scripts/wolf/interpreter_check.rb"
           - "scripts/wolf/testbed_check.rb"
 
+"engine:rpgu2u":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "mruby-rpgu2u/**"
+          - "scripts/rpgu2u/**"
+
 # --- platform --------------------------------------------------------------
 # platform:linux has no rules: the SDL sources it would match are the shared
 # desktop path, so it is added by hand when a problem is Linux specific.

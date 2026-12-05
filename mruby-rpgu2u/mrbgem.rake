@@ -1,0 +1,20 @@
+MRuby::Gem::Specification.new('mruby-rpgu2u') do |spec|
+  spec.license = 'MIT'
+  spec.author = 'take-cheeze'
+  spec.summary = 'RPG Maker U2U data layer'
+
+  # U2u::Project#read / .project? use File. The data layer is pure
+  # Array/Hash/String logic over the project's JSON files, with a small
+  # recursive-descent parser (json.rb) since mruby ships no JSON reader and
+  # this gem must not depend on the onigmo regexp engine (excluded from the
+  # single-format builds; see build_config.rb). runtime.rb draws through
+  # RGSS::Bitmap/Sprite/Viewport like every other maker gem.
+  add_dependency 'mruby-io'
+  add_dependency 'mruby-rgss'
+
+  # Load order: json.rb defines U2u::JSON (the only parser the data classes
+  # below build on); data.rb's Project/MapInfos/System/P2dMap/Tileset classes
+  # depend on it; runtime.rb's RPGU2U boot class depends on all of the above
+  # plus mruby-rgss's shared RGSS namespace.
+  spec.rbfiles = %w[json data runtime].map { |name| "#{dir}/mrblib/#{name}.rb" }
+end

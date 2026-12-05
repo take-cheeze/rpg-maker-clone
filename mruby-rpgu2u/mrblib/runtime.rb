@@ -1,0 +1,156 @@
+# The RPG Maker U2U runtime shell: boots a project (mruby-rpgu2u's U2u::
+# data layer, data.rb) into a walkable map, the same role mruby-rpg2k's
+# `class RPG2k` and mruby-wolf's `class WolfRPG` play for their makers.
+#
+# U2U's game logic core is sealed C# (IL2CPP) with no script bundle to host,
+# and the demo writes no event content (events:[null]) or database files, so
+# this shell is map exploration only, the same incremental order
+# mruby-rpg2k's own history followed (map exploration before any event
+# interpreter): it loads the project's System.json start position, draws the
+# starting map's ground layers from their real mCompactTiles grids, and lets
+# the hero walk with per-tile occupancy from the grid itself. P2D part boxes
+# (walls, fences, decorations) are not drawn yet -- only the ground layers
+# the walkability comes from.
+class RPGU2U
+  # Pixels per ground tile on screen. U2U's own tileSize is 48 (System.json);
+  # the grid is drawn 1:1 at that size.
+  DEFAULT_TILE = 48
+
+  def initialize(_args)
+    @dir = GAME_DIR
+    @project = U2u::Project.new(@dir)
+    @title = @project.title
+    @tile = (@project.system && @project.system.raw["tileSize"]) || DEFAULT_TILE
+    @tile = DEFAULT_TILE unless @tile.is_a?(Integer) && @tile > 0
+    RGSS::Graphics.resize_screen(@project.system.screen_width, @project.system.screen_height) if @project.system
+    RGSS.window_title = @title
+    @scene = nil
+    build_start_scene
+  end
+
+  def start
+    loop do
+      main_loop
+      break unless @scene
+    end
+  rescue RGSS::Timeout
+  end
+
+  # One frame: the scene acts on the previous frame's input state, then
+  # Graphics flips the screen -- the RPG2k/RPGXP/Wolf shape (see
+  # WolfRPG#main_loop), so the web build's per-frame callback can drive this
+  # the same way it drives every other maker.
+  def main_loop
+    @scene.update if @scene
+    RGSS::Input.update
+    RGSS::Graphics.update
+  end
+
+  private
+
+  def build_start_scene
+    sys = @project.system
+    unless sys
+      $stderr.puts "[U2U] #{@dir.inspect}: no data/System.json (demo map project?); nothing to show"
+      return
+    end
+    map_id, x, y = sys.start_map_id, sys.start_x, sys.start_y
+    $stderr.puts "[U2U-MAP] map=#{map_id} x=#{x} y=#{y}" if load_scene(map_id, x, y)
+  end
+
+  def load_scene(map_id, x, y)
+    map = @project.map(map_id)
+    @scene = MapScene.new(@project, map, @tile, x, y)
+    true
+  rescue U2u::Error => e
+    $stderr.puts "[U2U] failed to open map #{map_id}: #{e.class}: #{e.message}"
+    false
+  end
+
+  # A minimal walkable view of one P2D map: every ground layer's grid drawn
+  # as colour blocks (green = tile present, dark = empty), a hero block,
+  # arrow-key movement blocked by empty cells, and a camera that follows the
+  # hero. No part boxes, no events, no menus yet.
+  class MapScene
+    TILE = RGSS::Color.new(96, 160, 96, 255)
+    EMPTY = RGSS::Color.new(32, 32, 32, 255)
+    GRID = RGSS::Color.new(0, 0, 0, 40)
+    HERO = RGSS::Color.new(240, 220, 120, 255)
+
+    def initialize(project, map, tile, x, y)
+      @project = project
+      @map = map
+      @tile = tile
+      @x = x
+      @y = y
+      @grids = map.ground_layers.map { |p| U2u::GroundGrid.new(p) }
+      @viewport = RGSS::Viewport.new(0, 0, RGSS::Graphics.width, RGSS::Graphics.height)
+      @map_bitmap = RGSS::Bitmap.new([map.width * tile, 1].max, [map.height * tile, 1].max)
+      draw_tiles
+      @map_sprite = RGSS::Sprite.new(@viewport)
+      @map_sprite.bitmap = @map_bitmap
+      @hero_bitmap = RGSS::Bitmap.new(tile, tile)
+      @hero_bitmap.fill_rect(0, 0, tile, tile, HERO)
+      @hero_sprite = RGSS::Sprite.new(@viewport)
+      @hero_sprite.bitmap = @hero_bitmap
+      @hero_sprite.z = 1
+      update_camera
+    end
+
+    def update
+      move_hero
+      update_camera
+      @viewport.update
+    end
+
+    private
+
+    def draw_tiles
+      @grids.each do |g|
+        g.height.times do |y|
+          g.width.times do |x|
+            c = g.empty_at?(x, y) ? EMPTY : TILE
+            @map_bitmap.fill_rect(x * @tile, y * @tile, @tile, @tile, c)
+            @map_bitmap.fill_rect(x * @tile, y * @tile, @tile, 1, GRID)
+            @map_bitmap.fill_rect(x * @tile, y * @tile, 1, @tile, GRID)
+          end
+        end
+      end
+    end
+
+    # A cell is walkable when any ground layer has a tile there.
+    def passable?(x, y)
+      return false if x < 0 || y < 0 || x >= @map.width || y >= @map.height
+      @grids.any? { |g| !g.empty_at?(x, y) }
+    end
+
+    def move_hero
+      dx = 0
+      dy = 0
+      dy -= 1 if RGSS::Input.press?(RGSS::Input::UP)
+      dy += 1 if RGSS::Input.press?(RGSS::Input::DOWN)
+      dx -= 1 if RGSS::Input.press?(RGSS::Input::LEFT)
+      dx += 1 if RGSS::Input.press?(RGSS::Input::RIGHT)
+      return if dx == 0 && dy == 0
+      nx = @x + dx
+      ny = @y + dy
+      if passable?(nx, ny)
+        @x = nx
+        @y = ny
+      end
+    end
+
+    def update_camera
+      @hero_sprite.x = @x * @tile
+      @hero_sprite.y = @y * @tile
+      vw = RGSS::Graphics.width
+      vh = RGSS::Graphics.height
+      ox = @x * @tile + @tile / 2 - vw / 2
+      oy = @y * @tile + @tile / 2 - vh / 2
+      ox = [[ox, 0].max, [@map.width * @tile - vw, 0].max].min
+      oy = [[oy, 0].max, [@map.height * @tile - vh, 0].max].min
+      @viewport.ox = ox
+      @viewport.oy = oy
+    end
+  end
+end
