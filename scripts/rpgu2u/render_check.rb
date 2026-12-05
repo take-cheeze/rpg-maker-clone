@@ -122,6 +122,21 @@ class RenderCheck
       total = calls.values.sum
       puts "  map #{id}: #{total} draws #{calls.inspect}"
       fail "map #{id}: nothing drawn" if total.zero?
+      # Roofs read as floors, A1 water blocks without one: every map must
+      # have both a walkable and a blocked cell (a map that is all of one
+      # is a degenerate decode, not a game).
+      walkable = blocked = false
+      map.height.times do |y|
+        map.width.times do |x|
+          if scene.send(:passable?, x, y)
+            walkable = true
+          else
+            blocked = true
+          end
+        end
+      end
+      fail "map #{id}: nothing walkable" unless walkable
+      fail "map #{id}: nothing blocked" unless blocked
     end
   rescue U2u::Error, RGSS::Bitmap::LoadError, SystemCallError, RuntimeError => e
     fail "#{dir}: #{e.class}: #{e.message}"
