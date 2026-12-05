@@ -311,67 +311,37 @@ class RPG2k
         false
       end
 
-      # --rpg2k_preview_map also auto-selects New Game (see #auto_new_game?
-      # above), so a preview needs only that one flag. Guarded the same way as
-      # #hide_title?/#continue_available? below: a bare Title built without a
-      # real parent (scripts/rpg2k/scene_check.rb) answers nil rather than
-      # raising.
+      # The launcher flags RPG2k parses (see RPG2k#preview_map_id). `parent` is
+      # always an RPG2k, which answers each of them, so none can raise.
       def preview_map_id
         parent.preview_map_id
-      rescue NameError
-        nil
       end
 
-      # --rpg2k_battle_troop also auto-selects New Game (see #auto_new_game?
-      # above): a headless battle needs the map up first, which New Game is
-      # what provides, so the flag implies it. Guarded the same way as
-      # #preview_map_id just above.
       def battle_troop
         parent.headless_battle_troop
-      rescue NameError
-        nil
       end
 
-      # --rpg2k_map_editor / --rpg2k_chipset_editor / --rpg2k_preview_animation
-      # also auto-select New Game (see #auto_new_game? above): each debug tool
-      # needs the map up first, which New Game is what provides. Guarded the
-      # same way as #preview_map_id/#battle_troop just above.
       def map_editor_flag?
         parent.map_editor?
-      rescue NameError
-        false
       end
 
       def chipset_editor_flag?
         parent.chipset_editor?
-      rescue NameError
-        false
       end
 
       def preview_animation_id
         parent.preview_animation_id
-      rescue NameError
-        nil
       end
 
       # HideTitle, as RPG2k#initialize parsed it off RPG_RT.exe's legacy CLI
-      # arguments. Guarded the same way as the two flags above: a bare instance
-      # built without a real parent (see scripts/rpg2k/scene_check.rb's
-      # title_selector) answers false rather than raising.
+      # arguments.
       def hide_title?
         parent.hide_title?
-      rescue NameError
-        false
       end
 
       # Whether Continue has anything to resume, per `RPG2k#any_save_exists?`.
-      # Guarded the same way as `hide_title?` above: a bare instance built
-      # without a real parent (see scripts/rpg2k/scene_check.rb's
-      # title_selector) answers false rather than raising.
       def continue_available?
         parent.any_save_exists?
-      rescue NameError
-        false
       end
 
       # Move `@selected_index` by `delta` (+1/-1), wrapping around the menu.
