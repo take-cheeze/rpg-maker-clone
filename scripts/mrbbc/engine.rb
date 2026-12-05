@@ -252,4 +252,13 @@ end
 scope = StringIOOpenScope.new
 raise 'StringIO open nonlocal return' unless scope.run == :escaped
 raise 'StringIO open return cleanup' unless scope.stream.closed? && scope.stream.string.nil?
+lines = []
+StringIO.new("one\ntwo\nlast").each { |line| lines << line }
+raise 'StringIO each lines' unless lines == ["one\n", "two\n", "last"]
+lines = []
+StringIO.new('one|two|last').each_line('|') { |line| lines << line }
+raise 'StringIO each_line separator' unless lines == ['one|', 'two|', 'last']
+stream = StringIO.new("one\ntwo\n")
+raise 'StringIO each break' unless stream.each { |line| break line } == "one\n"
+raise 'StringIO each break position' unless stream.gets == "two\n"
 puts 'mrbbc engine bridge OK'
