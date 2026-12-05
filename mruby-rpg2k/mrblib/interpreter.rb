@@ -182,6 +182,19 @@ module Game
     SKIP_TO_END_BRANCH_B = [Cmd::END_BRANCH_B].freeze
     SKIP_TO_ELSE_OR_END_BRANCH = [Cmd::ELSE_BRANCH, Cmd::END_BRANCH].freeze
     SKIP_TO_ELSE_OR_END_BRANCH_B = [Cmd::ELSE_BRANCH_B, Cmd::END_BRANCH_B].freeze
+    # A branch's start marker reached by running off the previous branch: skip to its block's end (#execute).
+    SKIP_PAST = {
+      Cmd::CHOICE_OPTION => SKIP_TO_CHOICE_END,
+      Cmd::VICTORY_HANDLER => SKIP_TO_END_BATTLE,
+      Cmd::ESCAPE_HANDLER => SKIP_TO_END_BATTLE,
+      Cmd::DEFEAT_HANDLER => SKIP_TO_END_BATTLE,
+      Cmd::SHOP_TRANSACTION => SKIP_TO_SHOP_END,
+      Cmd::SHOP_NO_TRANSACTION => SKIP_TO_SHOP_END,
+      Cmd::INN_STAY => SKIP_TO_INN_END,
+      Cmd::INN_NO_STAY => SKIP_TO_INN_END,
+      Cmd::ELSE_BRANCH => SKIP_TO_END_BRANCH,
+      Cmd::ELSE_BRANCH_B => SKIP_TO_END_BRANCH_B,
+    }.freeze
 
     # Move-command ids inside a Move Event that carry extra parameters (every
     # other id is a bare command). Mirrors LCF's move-route parameter layout.
@@ -1315,34 +1328,34 @@ module Game
       @battle_animation_pending = false
     end
 
+    # Whether parameter +i+ of +cmd+ is set: the editor writes a checkbox or on/off choice as 0 or non-zero.
+    def param_on?(cmd, i)
+      cmd.param(i) != 0
+    end
+
     def switches;  @state.switches;  end
     def variables; @state.variables; end
     def party;     @state.party;     end
 
     def execute(cmd)
-      case cmd.code
+      code = cmd.code
+      past = SKIP_PAST[code]
+      if past
+        skip_to(past, cmd.indent)
+        consume
+        return
+      end
+      case code
       when Cmd::SHOW_MESSAGE     then do_show_message cmd
       when Cmd::MESSAGE_OPTIONS  then do_message_options cmd
       when Cmd::CHANGE_FACE      then do_change_face cmd
       when Cmd::SHOW_CHOICES     then do_show_choices cmd
-      when Cmd::CHOICE_OPTION    then skip_to(SKIP_TO_CHOICE_END, cmd.indent); consume
-      when Cmd::CHOICE_END       then nil
       when Cmd::INPUT_NUMBER     then do_input_number cmd
       when Cmd::KEY_INPUT_PROC   then do_key_input cmd
       when Cmd::ENEMY_ENCOUNTER  then do_enemy_encounter cmd
-      when Cmd::VICTORY_HANDLER  then skip_to(SKIP_TO_END_BATTLE, cmd.indent); consume
-      when Cmd::ESCAPE_HANDLER   then skip_to(SKIP_TO_END_BATTLE, cmd.indent); consume
-      when Cmd::DEFEAT_HANDLER   then skip_to(SKIP_TO_END_BATTLE, cmd.indent); consume
-      when Cmd::END_BATTLE       then nil
       when Cmd::OPEN_SHOP        then do_open_shop cmd
-      when Cmd::SHOP_TRANSACTION    then skip_to(SKIP_TO_SHOP_END, cmd.indent); consume
-      when Cmd::SHOP_NO_TRANSACTION then skip_to(SKIP_TO_SHOP_END, cmd.indent); consume
-      when Cmd::SHOP_END         then nil
       when Cmd::NAME_INPUT       then do_name_input cmd
       when Cmd::SHOW_INN         then do_show_inn cmd
-      when Cmd::INN_STAY         then skip_to(SKIP_TO_INN_END, cmd.indent); consume
-      when Cmd::INN_NO_STAY      then skip_to(SKIP_TO_INN_END, cmd.indent); consume
-      when Cmd::INN_END          then nil
       when Cmd::CONTROL_SWITCHES then do_control_switches cmd
       when Cmd::CONTROL_VARS     then do_control_vars cmd
       when Cmd::TIMER_OPERATION  then do_timer cmd
@@ -1369,10 +1382,7 @@ module Game
       when Cmd::SET_VEHICLE_LOCATION then do_set_vehicle_location cmd
       when Cmd::ENTER_EXIT_VEHICLE then @vehicle_toggle_requested = true
       when Cmd::CONDITIONAL      then do_conditional cmd
-      when Cmd::ELSE_BRANCH      then skip_to(SKIP_TO_END_BRANCH, cmd.indent); consume
-      when Cmd::END_BRANCH       then nil
       when Cmd::JUMP_TO_LABEL    then do_jump_label cmd
-      when Cmd::LOOP             then nil # marker; body runs, END_LOOP loops back
       when Cmd::BREAK_LOOP       then do_break_loop cmd
       when Cmd::END_LOOP         then do_end_loop cmd
       when Cmd::TELEPORT         then do_teleport cmd
@@ -1415,12 +1425,12 @@ module Game
       when Cmd::CHANGE_SYSTEM_BGM    then do_change_system_bgm cmd
       when Cmd::CHANGE_SYSTEM_SFX    then do_change_system_sfx cmd
       when Cmd::CHANGE_TRANSITION    then @state.set_screen_transition(cmd.param(0), cmd.param(1))
-      when Cmd::CHANGE_TELEPORT_ACCESS then @state.teleport_access = cmd.param(0) != 0
-      when Cmd::CHANGE_ESCAPE_ACCESS then @state.escape_access = cmd.param(0) != 0
+      when Cmd::CHANGE_TELEPORT_ACCESS then @state.teleport_access = param_on?(cmd, 0)
+      when Cmd::CHANGE_ESCAPE_ACCESS then @state.escape_access = param_on?(cmd, 0)
       when Cmd::OPEN_SAVE_MENU   then do_open_save_menu cmd
-      when Cmd::CHANGE_SAVE_ACCESS then @state.save_access = cmd.param(0) != 0
+      when Cmd::CHANGE_SAVE_ACCESS then @state.save_access = param_on?(cmd, 0)
       when Cmd::OPEN_MAIN_MENU   then do_open_main_menu cmd
-      when Cmd::CHANGE_MENU_ACCESS then @state.menu_access = cmd.param(0) != 0
+      when Cmd::CHANGE_MENU_ACCESS then @state.menu_access = param_on?(cmd, 0)
       when Cmd::RETURN_TO_TITLE  then do_return_to_title cmd
       when Cmd::GAME_OVER        then do_game_over cmd
       when Cmd::CALL_EVENT       then do_call_event cmd
@@ -1432,8 +1442,6 @@ module Game
       when Cmd::OPEN_VIDEO_OPTIONS then do_open_video_options cmd
       when Cmd::ERASE_EVENT      then @erase_requested = true
       when Cmd::END_EVENT        then @index = @list.size
-      when Cmd::LABEL            then nil # jump target only; Jump to Label finds it
-      when Cmd::COMMENT, Cmd::COMMENT_2 then nil # developer annotation
       when Cmd::CHANGE_MONSTER_HP        then do_change_monster_hp cmd
       when Cmd::CHANGE_MONSTER_MP        then do_change_monster_mp cmd
       when Cmd::CHANGE_MONSTER_CONDITION then do_change_monster_condition cmd
@@ -1443,10 +1451,10 @@ module Game
       when Cmd::CHANGE_BATTLE_BG         then do_change_battle_bg cmd
       when Cmd::SHOW_BATTLE_ANIM_B       then do_show_battle_animation_b cmd
       when Cmd::CONDITIONAL_B            then do_conditional_battle cmd
-      when Cmd::ELSE_BRANCH_B    then skip_to(SKIP_TO_END_BRANCH_B, cmd.indent); consume
-      when Cmd::END_BRANCH_B     then nil
       when Cmd::TERMINATE_BATTLE then do_terminate_battle cmd
-      else nil # blank editor lines (codes 0 / 10) and RPG2003-only commands
+      # The block ends, labels, comments and Loop markers, blank editor lines (codes 0 / 10) and RPG2003-only
+      # commands do nothing.
+      else nil
       end
     end
 
@@ -1781,7 +1789,7 @@ module Game
     # (Maniac) stays fully unmodelled everywhere.
     def do_key_input(cmd)
       var_id = cmd.param(0)
-      wait = cmd.param(1) != 0
+      wait = param_on?(cmd, 1)
       # RPG_RT clears the variable every retried frame while a waiting proc
       # is pending, before it even checks whether a message window blocks it
       # (`CommandKeyInputProc`'s own citation above) -- reset first, then
@@ -1790,8 +1798,8 @@ module Game
       return if block_pending_key_input_command(wait)
       size = cmd.param_count
       accepted = KeyInputAccepted.new
-      accepted.decision = cmd.param(3) != 0
-      accepted.cancel = cmd.param(4) != 0
+      accepted.decision = param_on?(cmd, 3)
+      accepted.cancel = param_on?(cmd, 4)
       accepted.shift = false
       accepted.down = false
       accepted.left = false
@@ -1802,25 +1810,25 @@ module Game
       if @state.party.rpg2003? && size != 10
         # RPG2003's Numbers/Operators layout: still a single flag for the
         # whole D-pad, not the individual Shift/arrows RPG2000 1.50+ offers.
-        if size < 10 && cmd.param(2) != 0
+        if size < 10 && param_on?(cmd, 2)
           accepted.down = accepted.left = true
           accepted.right = accepted.up = true
         end
-        accepted.numbers = cmd.param(5) != 0
-        accepted.operators = cmd.param(6) != 0
+        accepted.numbers = param_on?(cmd, 5)
+        accepted.operators = param_on?(cmd, 6)
       elsif size < 6
         # Pre-1.50: a single flag enables the whole D-pad, no Shift.
-        if cmd.param(2) != 0
+        if param_on?(cmd, 2)
           accepted.down = accepted.left = true
           accepted.right = accepted.up = true
         end
       else
         # RPG2000 1.50+, or that same layout carried into an RPG2003 project.
-        accepted.shift = cmd.param(5) != 0
-        accepted.down  = cmd.param(6) != 0
-        accepted.left  = cmd.param(7) != 0
-        accepted.right = cmd.param(8) != 0
-        accepted.up    = cmd.param(9) != 0
+        accepted.shift = param_on?(cmd, 5)
+        accepted.down  = param_on?(cmd, 6)
+        accepted.left  = param_on?(cmd, 7)
+        accepted.right = param_on?(cmd, 8)
+        accepted.up    = param_on?(cmd, 9)
       end
       @input_variable = var_id
       req = KeyInputRequest.new
@@ -1861,7 +1869,7 @@ module Game
       req = NameInputRequest.new
       req.actor_id = cmd.param(0)
       req.charset = cmd.param(1)
-      req.seed = cmd.param(2) != 0 ? actor.name : ''
+      req.seed = param_on?(cmd, 2) ? actor.name : ''
       @name_input_request = req
       @wait_kind = :name_input
       @waiting = true
@@ -1950,7 +1958,7 @@ module Game
       req = BattleRequest.new
       req.troop_id = troop_id
       req.allow_escape = escape_mode != 0
-      req.first_strike = cmd.param(5) != 0
+      req.first_strike = param_on?(cmd, 5)
       req.defeat_game_over = cmd.param(4) == 0
       $stderr.puts "[RPG2k-ENCOUNTER] troop=#{troop_id}"
       @battle_request = req
@@ -2445,7 +2453,7 @@ module Game
       t = @state.timer(cmd.param(5))
       case cmd.param(0)
       when 0 then t.set(cmd.param(1) == 0 ? cmd.param(2) : variables[cmd.param(2)])
-      when 1 then t.start(cmd.param(3) != 0, cmd.param(4) != 0)
+      when 1 then t.start(param_on?(cmd, 3), param_on?(cmd, 4))
       when 2 then t.stop
       end
     end
@@ -2560,7 +2568,7 @@ module Game
     # thresholds; param5 is the "show message" flag — when set, each level an
     # actor gains queues a level-up message (drained by #resume).
     def do_change_exp(cmd)
-      show_msg = cmd.param(5) != 0
+      show_msg = param_on?(cmd, 5)
       return if block_pending_exp_level_command(show_msg)
       amount = stat_amount(cmd)
       stat_targets(cmd).each do |a|
@@ -2580,7 +2588,7 @@ module Game
     # operand layout as Change EXP; param5 is the "show message" flag — when set,
     # each level an actor gains queues a level-up message (drained by #resume).
     def do_change_level(cmd)
-      show_msg = cmd.param(5) != 0
+      show_msg = param_on?(cmd, 5)
       return if block_pending_exp_level_command(show_msg)
       amount = stat_amount(cmd)
       stat_targets(cmd).each do |a|
@@ -2735,7 +2743,7 @@ module Game
     # Change HP: param5 is the "allow death" flag (0 floors HP at 1, 1 permits 0).
     def do_change_hp(cmd)
       amount = stat_amount(cmd)
-      allow_death = cmd.param(5) != 0
+      allow_death = param_on?(cmd, 5)
       stat_targets(cmd).each { |a| a.change_hp(amount, allow_death) }
       check_game_over
     end
@@ -2792,7 +2800,7 @@ module Game
     # the plain HP-change routine directly, neither of which clamps either.
     def do_simulated_attack(cmd)
       atk = cmd.param(2)
-      store_result = cmd.param(6) != 0
+      store_result = param_on?(cmd, 6)
       stat_targets(cmd).each do |a|
         # Reads the target's state-adjusted Defence/Spirit, not the raw base
         # stat -- ported from a reference implementation, not independently
@@ -2868,7 +2876,7 @@ module Game
     # battle-running flag.
     def do_change_condition(cmd)
       state_id = cmd.param(3)
-      remove = cmd.param(2) != 0
+      remove = param_on?(cmd, 2)
       stat_targets(cmd).each do |a|
         if remove
           a.remove_state(state_id, always_remove_battle_states: @battle.nil?)
@@ -2905,10 +2913,10 @@ module Game
     def do_change_class(cmd)
       return unless party.rpg2003?
       class_id = cmd.param(2)
-      level_1 = cmd.param(3) != 0
+      level_1 = param_on?(cmd, 3)
       skill_mode = cmd.param(4)
       param_mode = cmd.param(5)
-      show_msg = cmd.param(6) != 0
+      show_msg = param_on?(cmd, 6)
       stat_targets(cmd).each do |a|
         before = a.level
         before_skills = show_msg && a.respond_to?(:skills) ? a.skills.dup : []
@@ -2959,7 +2967,7 @@ module Game
     def do_change_battle_commands(cmd)
       return unless party.rpg2003?
       cmd_id = cmd.param(2)
-      add = cmd.param(3) != 0
+      add = param_on?(cmd, 3)
       stat_targets(cmd).each { |a| a.change_battle_commands(add, cmd_id) }
     end
 
@@ -3015,7 +3023,7 @@ module Game
       actor = identity_target(cmd)
       return unless actor
       actor.set_charset(cmd.string || '', cmd.param(1))
-      actor.transparent = cmd.param(2) != 0
+      actor.transparent = param_on?(cmd, 2)
       @actor_graphic_changed = true
     end
 
@@ -3091,7 +3099,7 @@ module Game
     def do_change_params(cmd)
       type = cmd.param(3)
       amount = cmd.param(4) == 0 ? cmd.param(5) : variables[cmd.param(5)]
-      amount = -amount if cmd.param(2) != 0
+      amount = -amount if param_on?(cmd, 2)
       stat_targets(cmd).each { |a| a.change_param(type, amount) }
       check_game_over # a lowered max HP can knock the party out
     end
@@ -3104,7 +3112,7 @@ module Game
     def do_change_skills(cmd)
       skill_id = cmd.param(3) == 0 ? cmd.param(4) : variables[cmd.param(4)]
       return if skill_id.nil? || skill_id <= 0
-      forget = cmd.param(2) != 0
+      forget = param_on?(cmd, 2)
       stat_targets(cmd).each do |a|
         forget ? a.forget_skill(skill_id) : a.learn_skill(skill_id)
       end
@@ -3228,9 +3236,9 @@ module Game
       return unless target
       return if target.dead?
       amount = monster_change_amount(cmd, target)
-      amount = -amount if cmd.param(1) != 0
+      amount = -amount if param_on?(cmd, 1)
       hp = target.hp + amount
-      floor = cmd.param(4) != 0 ? 0 : 1
+      floor = param_on?(cmd, 4) ? 0 : 1
       hp = floor if hp < floor
       hp = target.max_hp if target.max_hp && hp > target.max_hp
       target.hp = hp
@@ -3244,7 +3252,7 @@ module Game
       target = @battle && @battle.enemy(cmd.param(0))
       return unless target
       amount = monster_change_amount(cmd, target)
-      amount = -amount if cmd.param(1) != 0
+      amount = -amount if param_on?(cmd, 1)
       mp = (target.mp || 0) + amount
       mp = 0 if mp < 0
       mp = target.max_mp if target.max_mp && mp > target.max_mp
@@ -3267,7 +3275,7 @@ module Game
       return unless target
       state_id = cmd.param(2)
       return if state_id.nil? || state_id <= 0
-      if cmd.param(1) != 0
+      if param_on?(cmd, 1)
         @battle.cure_state(target, state_id)
       else
         @battle.inflict_state(target, state_id)
@@ -3404,10 +3412,10 @@ module Game
     # parameter. Raised through the same request/wait the map command uses,
     # so the scene drives one animation player for both.
     def do_show_battle_animation_b(cmd)
-      allies = @state.party.rpg2003? && cmd.param_count > 3 && cmd.param(3) != 0
+      allies = @state.party.rpg2003? && cmd.param_count > 3 && param_on?(cmd, 3)
       @battle_animation = { animation: cmd.param(0), target: cmd.param(1),
-                            wait: cmd.param(2) != 0, battle: true, allies: allies }
-      return unless cmd.param(2) != 0
+                            wait: param_on?(cmd, 2), battle: true, allies: allies }
+      return unless param_on?(cmd, 2)
       @wait_kind = :animation
       @waiting = true
     end
@@ -3913,8 +3921,8 @@ module Game
       @move_route_requests.push({
         target: cmd.param(0),
         frequency: cmd.param(1),
-        repeat: cmd.param(2) != 0,
-        skippable: cmd.param(3) != 0,
+        repeat: param_on?(cmd, 2),
+        skippable: param_on?(cmd, 3),
         commands: decoded
       })
     end
@@ -4054,7 +4062,7 @@ module Game
         power: cmd.param(4) * FLASH_CHANNEL_SCALE,
         frames: frames
       })
-      return unless cmd.param(6) != 0
+      return unless param_on?(cmd, 6)
       @wait_kind = :sprite_flash
       @waiting = true
     end
@@ -4239,7 +4247,7 @@ module Game
       frames = cmd.param(4) * FRAMES_PER_TENTH
       @state.screen.tint_to(cmd.param(0), cmd.param(1), cmd.param(2),
                             cmd.param(3), frames)
-      return unless cmd.param(5) != 0
+      return unless param_on?(cmd, 5)
       @wait_kind = :screen
       @waiting = true
     end
@@ -4285,7 +4293,7 @@ module Game
         frames = cmd.param(4) * FRAMES_PER_TENTH
         @state.screen.flash(cmd.param(0) * FLASH_SCALE, cmd.param(1) * FLASH_SCALE,
                             cmd.param(2) * FLASH_SCALE, cmd.param(3) * FLASH_SCALE, frames)
-        return unless cmd.param(5) != 0
+        return unless param_on?(cmd, 5)
         @wait_kind = :screen
         @waiting = true
       end
@@ -4304,7 +4312,7 @@ module Game
       when 2 then screen.pan(cmd.param(1), cmd.param(2), cmd.param(3))
       when 3 then screen.pan_reset(cmd.param(3))
       end
-      return unless cmd.param(4) != 0 && screen.panning?
+      return unless param_on?(cmd, 4) && screen.panning?
       @wait_kind = :screen
       @waiting = true
     end
@@ -4362,7 +4370,7 @@ module Game
       else
         frames = cmd.param(2) * FRAMES_PER_TENTH
         @state.screen.shake(cmd.param(0), cmd.param(1), frames)
-        return unless cmd.param(3) != 0 && @state.screen.shaking?
+        return unless param_on?(cmd, 3) && @state.screen.shaking?
         @wait_kind = :screen
         @waiting = true
       end
@@ -4565,7 +4573,7 @@ module Game
                           x: picture_coord(cmd, 2), y: picture_coord(cmd, 3),
                           zoom: cmd.param(5),
                           opacity: trans_to_opacity(cmd.param(6)),
-                          use_transparent_color: cmd.param(7) != 0,
+                          use_transparent_color: param_on?(cmd, 7),
                           fixed_to_map: cmd.param(4) > 0,
                           red: cmd.param(8), green: cmd.param(9),
                           blue: cmd.param(10), saturation: cmd.param(11))
@@ -4597,7 +4605,7 @@ module Game
                           cmd.param(5), trans_to_opacity(cmd.param(6)),
                           cmd.param(8), cmd.param(9), cmd.param(10),
                           cmd.param(11), frames)
-      return unless cmd.param(15) != 0
+      return unless param_on?(cmd, 15)
       @wait_kind = :picture
       @waiting = true
     end
@@ -4639,8 +4647,8 @@ module Game
     # matching `BattleAnimationMap::DrawGlobal`).
     def do_show_battle_animation(cmd)
       @battle_animation = { animation: cmd.param(0), target: cmd.param(1),
-                            wait: cmd.param(2) != 0, global: cmd.param(3) != 0 }
-      if cmd.param(2) != 0
+                            wait: param_on?(cmd, 2), global: param_on?(cmd, 3) }
+      if param_on?(cmd, 2)
         @wait_kind = :animation
         @waiting = true
       else
@@ -4651,7 +4659,7 @@ module Game
     # A picture coordinate: the literal param at `idx`, or the value of the
     # variable it names when the position-mode param (index 1) is non-zero.
     def picture_coord(cmd, idx)
-      cmd.param(1) != 0 ? variables[cmd.param(idx)] : cmd.param(idx)
+      param_on?(cmd, 1) ? variables[cmd.param(idx)] : cmd.param(idx)
     end
 
     # RPG2000 transparency (0 opaque .. 100 fully clear) -> a 0..255 opacity.
@@ -4730,7 +4738,7 @@ module Game
     def do_play_movie(cmd)
       x = cmd.param(1)
       y = cmd.param(2)
-      if cmd.param(0) != 0
+      if param_on?(cmd, 0)
         x = variables[x]
         y = variables[y]
       end
@@ -4759,11 +4767,11 @@ module Game
     # `Game::State#to_lsd`/`.from_lsd`'s own citation).
     def do_set_teleport_target(cmd)
       map_id = cmd.param(1)
-      if cmd.param(0) != 0
+      if param_on?(cmd, 0)
         @state.teleport_targets.delete(map_id)
         return
       end
-      switch_id = cmd.param(4) != 0 ? cmd.param(5) : nil
+      switch_id = param_on?(cmd, 4) ? cmd.param(5) : nil
       @state.teleport_targets[map_id] =
         { x: cmd.param(2), y: cmd.param(3), switch_id: switch_id }
     end
@@ -4776,7 +4784,7 @@ module Game
     # comment: `Game::Battle#cast_escape_skill`/`#escape_skill_available?`
     # already consume it, and it round-trips through a real Save/Continue too.
     def do_set_escape_target(cmd)
-      switch_id = cmd.param(3) != 0 ? cmd.param(4) : nil
+      switch_id = param_on?(cmd, 3) ? cmd.param(4) : nil
       @state.escape_target =
         { map_id: cmd.param(0), x: cmd.param(1), y: cmd.param(2),
           switch_id: switch_id }
@@ -4804,9 +4812,9 @@ module Game
     # the parallax sprite mid-map.
     def do_change_parallax(cmd)
       @state.set_parallax(name: (cmd.string || '').to_s,
-                          loop_x: cmd.param(0) != 0, loop_y: cmd.param(1) != 0,
-                          auto_x: cmd.param(2) != 0, sx: cmd.param(3),
-                          auto_y: cmd.param(4) != 0, sy: cmd.param(5))
+                          loop_x: param_on?(cmd, 0), loop_y: param_on?(cmd, 1),
+                          auto_x: param_on?(cmd, 2), sx: cmd.param(3),
+                          auto_y: param_on?(cmd, 4), sy: cmd.param(5))
       @parallax_changed = true
     end
 
