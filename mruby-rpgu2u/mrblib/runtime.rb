@@ -119,41 +119,86 @@ class RPGU2U
           end
         end
       end
+      draw_roofs
+    end
+
+    # Every part roof over the ground, lowest z first: grid tiles use the
+    # same per-sheet decoding as ground cells; scaled faces stretch their
+    # explicit UV rect over the footprint. Cells outside the map bitmap are
+    # skipped (blocks may overhang the ground edge).
+    def draw_roofs
+      patches = @map.roof_patches.sort_by(&:z)
+      patches.each do |patch|
+        bitmap = sheet_bitmap(patch.name)
+        next if bitmap.nil?
+        if patch.uv
+          draw_uv_patch(patch, bitmap)
+        else
+          draw_roof_cell(patch)
+        end
+      end
+    end
+
+    def draw_uv_patch(patch, bitmap)
+      (sx, sy, sw, sh), (w, h) = patch.uv
+      return if sw <= 0 || sh <= 0
+      dx = (patch.x * @tile).round
+      dy = (patch.y * @tile).round
+      dw = (w * @tile).round
+      dh = (h * @tile).round
+      # The canvas is ground-sized; patches overhanging it are skipped (a
+      # content-bounds canvas is a follow-up, not a silent crop).
+      return if dx < 0 || dy < 0 || dx + dw > @map_bitmap.width || dy + dh > @map_bitmap.height
+      return unless sx + sw <= bitmap.width && sy + sh <= bitmap.height
+      @map_bitmap.stretch_blt(RGSS::Rect.new(dx, dy, dw, dh), bitmap, RGSS::Rect.new(sx, sy, sw, sh))
+    end
+
+    # One grid roof tile at its footprint cell: same sheet decoding as a
+    # ground cell (autotile quarters for A1/A3/A4, flat cells otherwise).
+    def draw_roof_cell(patch)
+      x = patch.x.round
+      y = patch.y.round
+      return if x < 0 || y < 0 || x >= @map.width || y >= @map.height
+      draw_sheet_cell(x, y, patch.name, patch.cell)
     end
 
     # One ground cell at (x, y): the sheet cell the slot names, blitted from
     # the cached sheet bitmap -- or the occupancy colour block when the sheet
     # image is missing/undecodable or names a cell past its real bounds.
-    # Autotile sheets hold kind*48+shape ids (A1 animated water, A3/A4 walls),
-    # drawn as quarter-tiles from MV's own shape tables; every other sheet
-    # the demo writes holds flat sheet cells.
     def draw_ground_cell(g, x, y)
       placement = g.tile_at(x, y)
       if placement
         name, cell = placement
-        bitmap = sheet_bitmap(name)
-        if bitmap
-          stype = sheet_type(name)
-          quarters = case stype
-                     when "A1" then U2u::Autotile.a1_quarters(cell)
-                     when "A3" then U2u::Autotile.a3_quarters(cell)
-                     when "A4" then U2u::Autotile.a4_quarters(cell)
-                     end
-          if quarters
-            return if draw_autotile_cell(x, y, bitmap, quarters)
-          elsif stype != "A1" && stype != "A3" && stype != "A4"
-            w = @sheet_widths[name] || 16
-            sx = (cell % w) * @tile
-            sy = (cell / w) * @tile
-            if sx + @tile <= bitmap.width && sy + @tile <= bitmap.height
-              @map_bitmap.blt(x * @tile, y * @tile, bitmap, RGSS::Rect.new(sx, sy, @tile, @tile))
-              return
-            end
-          end
-        end
+        return if draw_sheet_cell(x, y, name, cell)
       end
       c = g.empty_at?(x, y) ? EMPTY : TILE
       @map_bitmap.fill_rect(x * @tile, y * @tile, @tile, @tile, c)
+    end
+
+    # One sheet cell at map cell (x, y): autotile quarters for A1/A3/A4,
+    # flat cells otherwise. True when drawn, false when the sheet is missing
+    # or the cell runs past it.
+    def draw_sheet_cell(x, y, name, cell)
+      bitmap = sheet_bitmap(name)
+      return false if bitmap.nil?
+      stype = sheet_type(name)
+      quarters = case stype
+                 when "A1" then U2u::Autotile.a1_quarters(cell)
+                 when "A3" then U2u::Autotile.a3_quarters(cell)
+                 when "A4" then U2u::Autotile.a4_quarters(cell)
+                 end
+      if quarters
+        return draw_autotile_cell(x, y, bitmap, quarters)
+      elsif stype != "A1" && stype != "A3" && stype != "A4"
+        w = @sheet_widths[name] || 16
+        sx = (cell % w) * @tile
+        sy = (cell / w) * @tile
+        if sx + @tile <= bitmap.width && sy + @tile <= bitmap.height
+          @map_bitmap.blt(x * @tile, y * @tile, bitmap, RGSS::Rect.new(sx, sy, @tile, @tile))
+          return true
+        end
+      end
+      false
     end
 
     # Autotile quarter-tiles composited from the kind's sheet block, one

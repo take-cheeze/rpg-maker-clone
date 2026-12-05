@@ -865,8 +865,10 @@
   content, so this is map exploration only: the start map opens at
   `System.json`'s start position, sized from its screen settings, with the
   hero walking the ground grids — drawn from the tilesets' own real PNGs
-  (flat cells, plus MV-style autotile quarters for A1 water), falling back
-  to occupancy colour blocks only where art is missing. `ruby
+  (flat cells, plus MV-style autotile quarters for A1 water and A3/A4
+  walls), with part roofs composited over the ground the same way (grid
+  tiles and stretched UV faces, z-ordered), falling back to occupancy
+  colour blocks only where art is missing. `ruby
   scripts/rpgu2u/testbed_check.rb path/to/Project` validates a project
   against the real format.
 

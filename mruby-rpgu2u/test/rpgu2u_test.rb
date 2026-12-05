@@ -122,3 +122,21 @@ assert "U2u::TilesetSettings maps cells to flags" do
   a1 = U2u::TilesetSettings.parse('{"tilesetName":"U2U/A1","tilesetType":"A1","tilesetMode":"Area","tilesetSize":{"x":16,"y":12},"passageFlags":[2063]}')
   assert_equal nil, a1.cell_flag(0)
 end
+
+assert "U2u::P2dMap resolves set children and roof patches" do
+  ref = '{"ownerId":7,"propertyPath":"mParts.Array.data[0]","targetId":8}'
+  child = '{"id":8,"typeName":"P2dTileBlockPartModel","data":"{\\"mOffset\\":{\\"x\\":1.0,\\"y\\":0.0,\\"z\\":0.0},\\"mTilesetNames\\":[\\"$Transparent\\",\\"U2U/B\\"],\\"mBaseTiles\\":{\\"mRoofTiles\\":[{\\"mOffset\\":{\\"x\\":0.0,\\"y\\":0.0,\\"z\\":1.0},\\"mData\\":65537}]}}"}'
+  set = '{"id":7,"typeName":"P2dSetPartModel","data":"{\\"mOffset\\":{\\"x\\":20.0,\\"y\\":34.0,\\"z\\":2.0},\\"mParts\\":[{\\"instanceID\\":-1}]}"}'
+  ground = '{"id":0,"typeName":"P2dGroundPartModel","data":"{\\"mName\\":\\"G\\",\\"mTilesetNames\\":[\\"$Transparent\\"],\\"mWidth\\":1,\\"mHeight\\":1,\\"mCompactTiles\\":[{\\"mData\\":65536}]}"}'
+  outer = "{\"version\":3,\"objects\":[#{ground},#{set},#{child}],\"references\":[#{ref}],\"roots\":{\"parts\":[7,0],\"compactGroundLayers\":[0]},\"mapDisplayName\":\"M\",\"mapWidth\":1,\"mapHeight\":1,\"events\":\"{}\",\"mapSettings\":\"{}\",\"mapUid\":1}"
+  map = U2u::P2dMap.parse(outer)
+  kids = map.children_of(7)
+  assert_equal [8], kids.map(&:id)
+  patches = map.roof_patches
+  assert_equal 1, patches.size
+  p = patches[0]
+  assert_equal [21.0, 34.0, 3.0], [p.x, p.y, p.z]
+  assert_equal "U2U/B", p.name
+  assert_equal 1, p.cell
+  assert_equal nil, p.uv
+end
