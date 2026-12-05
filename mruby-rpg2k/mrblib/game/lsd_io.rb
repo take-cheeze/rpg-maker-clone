@@ -103,10 +103,10 @@ module Game
       # 27/28), one FaceSet name+index pair per member -- a no-op loop for an
       # empty party, `members` being the same array `leader` is `.first`-ed
       # from.
-      face_fields = [[21, 22], [23, 24], [25, 26], [27, 28]]
       members.each_index do |i|
-        break if i >= face_fields.size
-        nf, xf = face_fields[i]
+        break if i >= 4
+        nf = 21 + i * 2
+        xf = nf + 1
         title[nf] = members[i].faceset_name
         # Elided at its own default (0) -- confirmed against a genuine
         # kk1.12 save under wine, whose leader's own FaceSet index was 0
@@ -246,9 +246,9 @@ module Game
       # instead of staying absent, exactly like rendering already does; a
       # caller with no `db` (tests, tools) keeps the prior absent-when-
       # uncustomized behavior.
-      { 105 => :boat, 106 => :ship, 107 => :airship }.each do |chunk, type|
-        save[chunk] = @vehicles[type].lsd_movable(type, db)
-      end
+      save[105] = @vehicles[:boat].lsd_movable(:boat, db)
+      save[106] = @vehicles[:ship].lsd_movable(:ship, db)
+      save[107] = @vehicles[:airship].lsd_movable(:airship, db)
 
       sys = LCF::Array1D.blank_record(LCF::Schema::SAVE_SYSTEM)
       # liblcf's own `scene` field (0x01/1): a legacy field RPG_RT itself
@@ -534,9 +534,11 @@ module Game
       # A/B pair that pinned this down, ruling out cycle #154's own
       # "probe just happened to pick default values" alternative reading.
       pics = LCF::Array2D.blank_table(LCF::Schema::SAVE_PICTURE)
-      (1..MAX_PICTURE_ID).each do |id|
+      id = 1
+      while id <= MAX_PICTURE_ID
         p = @pictures[id]
         pics[id] = p ? p.lsd_picture : LCF::Array1D.blank_record(LCF::Schema::SAVE_PICTURE)
+        id += 1
       end
       save[103] = pics
 
@@ -600,24 +602,8 @@ module Game
       # this citation swap.
       targets = LCF::Array2D.blank_table(LCF::Schema::SAVE_TARGET)
       esc = @escape_target
-      e0 = LCF::Array1D.blank_record(LCF::Schema::SAVE_TARGET)
-      if esc
-        e0[1] = esc[:map_id]
-        e0[2] = esc[:x]
-        e0[3] = esc[:y]
-        e0[4] = !esc[:switch_id].nil?
-        e0[5] = esc[:switch_id] || 1
-      end
-      targets[0] = e0
-      @teleport_targets.each do |map_id, t|
-        e = LCF::Array1D.blank_record(LCF::Schema::SAVE_TARGET)
-        e[1] = map_id
-        e[2] = t[:x]
-        e[3] = t[:y]
-        e[4] = !t[:switch_id].nil?
-        e[5] = t[:switch_id] || 1
-        targets[map_id] = e
-      end
+      targets[0] = State.lsd_target(esc && esc[:map_id], esc)
+      @teleport_targets.each { |map_id, t| targets[map_id] = State.lsd_target(map_id, t) }
       save[110] = targets
 
       # Chunk 111 (SAVE_MAP_EVENT/SAVE_MOVABLE) is the currently-loaded map's
@@ -731,7 +717,19 @@ module Game
       save
     end
 
-    # Build a BGM chunk (an LCF::Array1D over the BGM schema) from our stored
+    # One chunk 110 entry (#to_lsd); a nil +t+ is the never-set escape slot, every field at its default.
+    def self.lsd_target(map_id, t)
+      e = LCF::Array1D.blank_record(LCF::Schema::SAVE_TARGET)
+      if t
+        e[1] = map_id
+        e[2] = t[:x]
+        e[3] = t[:y]
+        e[4] = !t[:switch_id].nil?
+        e[5] = t[:switch_id] || 1
+      end
+      e
+    end
+
     # A Tile Substitution layer's {old_id => new_id} table as real RPG_RT's
     # own SAVE_MAP_EVENT fields 21/22 store it: a 144-entry byte array where
     # index `i` is "what tile does chip `i` currently display/act as",
@@ -1076,15 +1074,15 @@ module Game
       # destination map id.
       targets = save[110]
       if targets
-        esc = targets[0]
-        if esc && esc[:map_id] && esc[:map_id] != 0
-          state.escape_target = { map_id: esc[:map_id], x: esc[:x] || 0, y: esc[:y] || 0,
-                                  switch_id: esc[:switch_on] ? esc[:switch_id] : nil }
-        end
         targets.each do |id, t|
-          next if id == 0 || t[:map_id].nil?
-          state.teleport_targets[t[:map_id]] =
-            { x: t[:x] || 0, y: t[:y] || 0, switch_id: t[:switch_on] ? t[:switch_id] : nil }
+          map_id = t[:map_id]
+          if id != 0
+            state.teleport_targets[map_id] = target_from_lsd(t) unless map_id.nil?
+          elsif map_id && map_id != 0
+            esc = target_from_lsd(t)
+            esc[:map_id] = map_id
+            state.escape_target = esc
+          end
         end
       end
       # A live Change Sprite Association override is restored per-actor above,
@@ -1207,11 +1205,10 @@ module Game
         # populates them), the same "blank
         # name -> no face" rule Scene::SaveLoad#draw_slot_faces already
         # applies elsewhere.
-        faces = [[title[:face1_name], title[:face1_index]],
-                 [title[:face2_name], title[:face2_index]],
-                 [title[:face3_name], title[:face3_index]],
-                 [title[:face4_name], title[:face4_index]]].map do |name, index|
-          name && !name.empty? ? [name, index] : nil
+        # Fields 21/22 .. 27/28, as #to_lsd writes them.
+        faces = Array.new(4) do |i|
+          name = title[21 + i * 2]
+          name && !name.empty? ? [name, title[22 + i * 2]] : nil
         end
         state.preview_faces = faces if faces.any?
         # The level/HP pair the file-select screen actually draws -- see
@@ -1384,6 +1381,11 @@ module Game
       # Legacy extension values take precedence only for a marked old save.
       LegacyLsd.apply(state, save)
       state
+    end
+
+    # One chunk 110 entry's destination, the shape Game::State keeps a teleport target in.
+    def self.target_from_lsd(t)
+      { x: t[:x] || 0, y: t[:y] || 0, switch_id: t[:switch_on] ? t[:switch_id] : nil }
     end
 
     # Re-show the pictures the save was holding (chunk 103, one entry per picture
