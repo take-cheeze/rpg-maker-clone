@@ -26,5 +26,6 @@ still use the C++ backend.
 Only the listed core Ruby methods are loaded; the rest of Enumerable and Enumerator
 are not integrated. StringIO `each` and `each_line` are not loaded yet.
 Builtin Array/Hash ancestry is not changed by this harness.
-`Kernel#loop` termination by `StopIteration` and exception result preservation
-across re-raises are not integrated.
+`Kernel#loop` returns the result carried by `StopIteration`, including subclasses
+and re-raised exceptions. Breaks, nonlocal returns and other exceptions keep their
+normal control flow.
