@@ -775,32 +775,28 @@ module LCF
       @data = []
       size = io ? io.size : 0
 
-      begin
-        until s.eof?
-          idx = LCF.read_ber s
-          break if idx == 0
-          raise "chunk id #{idx} out of range" if idx < 0 || idx > MAX_CHUNK_ID
+      until s.eof?
+        idx = LCF.read_ber s
+        break if idx == 0
+        raise "chunk id #{idx} out of range" if idx < 0 || idx > MAX_CHUNK_ID
 
-          at = io ? io.pos : 0
-          len = LCF.read_ber s
-          if io && len >= LAZY_MIN
-            raise "truncated chunk #{idx}: #{len} bytes declared" if io.pos + len > size
-            io.seek(io.pos + len)
-            @data[idx] = at
-            next
-          end
-          # A chunk that runs past the end of the stream is a truncated file, not
-          # a shorter chunk: reading it short would load the file with that
-          # field silently garbled or missing.
-          d = if len == 1 then LCF.byte_str(s.getbyte)
-              elsif len > 0 then s.read(len)
-              else LCF.empty_str
-              end
-          raise "truncated chunk #{idx}: #{len} bytes declared" if len < 0 || d.nil? || d.bytesize != len
-          @data[idx] = d
+        at = io ? io.pos : 0
+        len = LCF.read_ber s
+        if io && len >= LAZY_MIN
+          raise "truncated chunk #{idx}: #{len} bytes declared" if io.pos + len > size
+          io.seek(io.pos + len)
+          @data[idx] = at
+          next
         end
-      rescue StopIteration => e
-        e.result
+        # A chunk that runs past the end of the stream is a truncated file, not
+        # a shorter chunk: reading it short would load the file with that
+        # field silently garbled or missing.
+        d = if len == 1 then LCF.byte_str(s.getbyte)
+            elsif len > 0 then s.read(len)
+            else LCF.empty_str
+            end
+        raise "truncated chunk #{idx}: #{len} bytes declared" if len < 0 || d.nil? || d.bytesize != len
+        @data[idx] = d
       end
     end
 
@@ -1744,21 +1740,17 @@ module LCF
       out = String.new
       # Every chunk is read into this one buffer before it is appended.
       buf = String.new
-      begin
-        until s.eof?
-          idx = LCF.read_ber s
-          LCF.append_ber(out, idx)
-          break if idx == 0
-          len = LCF.read_ber s
-          raise "truncated chunk #{idx}: #{len} bytes declared" if len < 0
-          LCF.append_ber(out, len)
-          next if len == 0
-          d = s.read(len, buf)
-          raise "truncated chunk #{idx}: #{len} bytes declared" if d.nil? || d.bytesize != len
-          out << d
-        end
-      rescue StopIteration => e
-        e.result
+      until s.eof?
+        idx = LCF.read_ber s
+        LCF.append_ber(out, idx)
+        break if idx == 0
+        len = LCF.read_ber s
+        raise "truncated chunk #{idx}: #{len} bytes declared" if len < 0
+        LCF.append_ber(out, len)
+        next if len == 0
+        d = s.read(len, buf)
+        raise "truncated chunk #{idx}: #{len} bytes declared" if d.nil? || d.bytesize != len
+        out << d
       end
       out
     end
