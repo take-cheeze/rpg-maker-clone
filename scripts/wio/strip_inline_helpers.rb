@@ -1004,9 +1004,9 @@ REWRITES = {
           end
         end)
 ' }, # update_end_game_confirm
-      { old: '        keys.map { |key, term_name| [key, wait_term_for(key, term_name)] }
+      { old: '          [key, wait_term_for(key, term_name)] if key
 ',
-        new: '        keys.map { |key, term_name| [key, (key == :wait ? wait_label : (term(term_name)))] }
+        new: '          [key, (key == :wait ? wait_label : (term(term_name)))] if key
 ' }, # wait_term_for
     ],
   },

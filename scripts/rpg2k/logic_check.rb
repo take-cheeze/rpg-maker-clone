@@ -4427,7 +4427,7 @@ FakeStateDef = Struct.new(:restriction, :hp_change_val, :hp_change_max,
                           # from message_actor/message_enemy (which fire only
                           # the instant it lands). Appended last, same reason
                           # again -- nil reads as "no reminder configured" via
-                          # States.field, matching the schema's own blank
+                          # States.message_field, matching the schema's own blank
                           # default.
                           :message_affected)
 # A state row carrying only the fields a check names, with the rest at the

@@ -1503,12 +1503,12 @@ module Game
     # sentence, so the caller can compose its own.
     def self.inflict_message(id, table, battler_name, ally)
       compose_message(battler_name,
-                      field(id, table, ally ? :message_actor : :message_enemy))
+                      message_field(id, table, ally ? :message_actor : :message_enemy))
     end
 
     # ... and for a state lifting, which has one wording for both sides.
     def self.recovery_message(id, table, battler_name)
-      compose_message(battler_name, field(id, table, :message_recovery))
+      compose_message(battler_name, message_field(id, table, :message_recovery))
     end
 
     # ... and the per-turn reminder a battler still carrying (or just having
@@ -1516,7 +1516,7 @@ module Game
     # action -- distinct from #inflict_message, which fires only the instant
     # a state first lands. One wording for both sides, like recovery.
     def self.affected_message(id, table, battler_name)
-      compose_message(battler_name, field(id, table, :message_affected))
+      compose_message(battler_name, message_field(id, table, :message_affected))
     end
 
     # ... and for one the target **already** carried when something tried to
@@ -1525,10 +1525,11 @@ module Game
     # rather than a silent no-op, which is why the field exists at all: 15 of
     # Nepheshel's 25 states and 7 of mtf-meido-action's 10 fill it in.
     def self.already_message(id, table, battler_name)
-      compose_message(battler_name, field(id, table, :message_already))
+      compose_message(battler_name, message_field(id, table, :message_already))
     end
 
-    def self.field(id, table, name)
+    # Not `field`: LCF.field shares that name and arity, and bc2cpp's RESPOND_TO_NAMES matches forwarders by name.
+    def self.message_field(id, table, name)
       r = row(id, table)
       v = r && LCF.field?(r, name) ? r[name] : nil
       v.nil? || v.empty? ? nil : v

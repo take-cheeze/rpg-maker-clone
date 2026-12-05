@@ -504,10 +504,10 @@ class RPG2k
       # `term(:mind)`/`#int` name RPG2000's "Spirit" stat "Int" instead,
       # matching status_menu.rb.
       STAT_DEFS = [
-        [:attack, :atk_points1, :atk, :effective_atk, :affect_attack],
-        [:defense, :def_points1, :def, :effective_def, :affect_defense],
-        [:mind, :spi_points1, :int, :effective_int, :affect_spirit],
-        [:agility, :agi_points1, :agi, :effective_agi, :affect_agility]
+        [:attack, :atk_points1, :atk, :effective_atk, :affect_attack].freeze,
+        [:defense, :def_points1, :def, :effective_def, :affect_defense].freeze,
+        [:mind, :spi_points1, :int, :effective_int, :affect_spirit].freeze,
+        [:agility, :agi_points1, :agi, :effective_agi, :affect_agility].freeze
       ].freeze
 
       # Four independent stat rows -- "term value →" while browsing the slot

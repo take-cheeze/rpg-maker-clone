@@ -1867,6 +1867,7 @@ class Game::Interpreter
   def map_event_call: (untyped, untyped) -> untyped
   def monster_change_amount: (untyped, untyped) -> untyped
   def other_operand: (untyped) -> untyped
+  def param_on?: (untyped, untyped) -> untyped
   def party_term: (untyped) -> untyped
   def picture_coord: (untyped, untyped) -> untyped
   def picture_name: (untyped) -> untyped
@@ -2480,6 +2481,7 @@ class Game::State
   def walk_step: () -> untyped
   def self.bgm_from_chunk: (untyped) -> untyped
   def self.from_lsd: (untyped, untyped) -> untyped
+  def self.lsd_target: (untyped, untyped) -> untyped
   def self.ole_now: () -> untyped
   def self.pack_position: (untyped, untyped, untyped) -> untyped
   def self.position_at?: (untyped, untyped, untyped, untyped) -> untyped
@@ -2491,6 +2493,7 @@ class Game::State
   def self.read_foreground_frames: (untyped) -> untyped
   def self.restore_pictures: (untyped, untyped) -> untyped
   def self.se_from_chunk: (untyped) -> untyped
+  def self.target_from_lsd: (untyped) -> untyped
   def self.tile_replacement_bytes: (untyped) -> untyped
   def self.tile_replacement_hash: (untyped) -> untyped
 end
@@ -2508,10 +2511,10 @@ module Game::States
   def self.color: (untyped, untyped) -> untyped
   def self.compose_message: (untyped, untyped) -> untyped
   def self.drain: (untyped, untyped, untyped, untyped, untyped) -> untyped
-  def self.field: (untyped, untyped, untyped) -> untyped
   def self.inflict_message: (untyped, untyped, untyped, untyped) -> untyped
   def self.int_field: (untyped, untyped) -> untyped
   def self.map_step_drain: (untyped, untyped, untyped) -> untyped
+  def self.message_field: (untyped, untyped, untyped) -> untyped
   def self.name: (untyped, untyped) -> untyped
   def self.priority_of: (untyped, untyped) -> untyped
   def self.recovery_message: (untyped, untyped, untyped) -> untyped

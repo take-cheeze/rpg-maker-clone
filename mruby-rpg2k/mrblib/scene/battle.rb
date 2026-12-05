@@ -3357,6 +3357,9 @@ class RPG2k
         [start] + rest
       end
 
+      # Each pool's 用語 name, and the entry field holding what it restored.
+      RECOVERY_POOLS = { hp: :recover_hp, mp: :recover_mp }.freeze
+
       # What a heal restored: one line per pool it filled, in the game's own
       # words (「リトのＨＰが 30 回復した！」). [] when it restored nothing but
       # cured something -- the state sentences carry that -- and nil when the
@@ -3365,7 +3368,8 @@ class RPG2k
         bt = Game::States::BattleText
         name = e[:target].to_s
         lines = []
-        [[:hp, e[:recover_hp]], [:mp, e[:recover_mp]]].each do |pool, amount|
+        RECOVERY_POOLS.each do |pool, field|
+          amount = e[field]
           next unless amount && amount > 0
           line = bt.recovered(t, name, amount, pool)
           return nil unless line
