@@ -5,7 +5,7 @@ code through QBE and links the unchanged LCF codec, RGSS Profiler and StringIO s
 It compiles the complete `mruby-lcf/mrblib/lcf.rb`, including real record/table
 construction, dense and sparse iteration, CP932 fields and byte-exact serialization.
 The check loads mruby's `Enumerable#entries`/`#to_a`, `StopIteration` class and
-StringIO pushback, formatted output, nonblocking IO, EOF handling and compatibility
+StringIO `open` cleanup, pushback, formatted output, nonblocking IO, EOF handling and compatibility
 methods, and checks hosted file mapping:
 
 ```sh
@@ -24,7 +24,7 @@ bindings and cross-target code generation are not integrated yet; shipped builds
 still use the C++ backend.
 
 Only the listed core Ruby methods are loaded; the rest of Enumerable and Enumerator
-are not integrated. StringIO `open`, `each` and `each_line` are not loaded yet.
+are not integrated. StringIO `each` and `each_line` are not loaded yet.
 Builtin Array/Hash ancestry is not changed by this harness.
 `Kernel#loop` termination by `StopIteration` and exception result preservation
 across re-raises are not integrated.
