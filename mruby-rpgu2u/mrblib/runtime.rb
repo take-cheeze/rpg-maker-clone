@@ -124,18 +124,24 @@ class RPGU2U
     # One ground cell at (x, y): the sheet cell the slot names, blitted from
     # the cached sheet bitmap -- or the occupancy colour block when the sheet
     # image is missing/undecodable or names a cell past its real bounds.
-    # A1 sheets hold kind*48+shape autotile ids (animated water), drawn as
-    # quarter-tiles from MV's own shape tables; every other sheet the demo
-    # writes holds flat sheet cells.
+    # Autotile sheets hold kind*48+shape ids (A1 animated water, A3/A4 walls),
+    # drawn as quarter-tiles from MV's own shape tables; every other sheet
+    # the demo writes holds flat sheet cells.
     def draw_ground_cell(g, x, y)
       placement = g.tile_at(x, y)
       if placement
         name, cell = placement
         bitmap = sheet_bitmap(name)
         if bitmap
-          if sheet_type(name) == "A1"
-            return if draw_autotile_cell(x, y, bitmap, cell)
-          else
+          stype = sheet_type(name)
+          quarters = case stype
+                     when "A1" then U2u::Autotile.a1_quarters(cell)
+                     when "A3" then U2u::Autotile.a3_quarters(cell)
+                     when "A4" then U2u::Autotile.a4_quarters(cell)
+                     end
+          if quarters
+            return if draw_autotile_cell(x, y, bitmap, quarters)
+          elsif stype != "A1" && stype != "A3" && stype != "A4"
             w = @sheet_widths[name] || 16
             sx = (cell % w) * @tile
             sy = (cell / w) * @tile
@@ -150,14 +156,10 @@ class RPGU2U
       @map_bitmap.fill_rect(x * @tile, y * @tile, @tile, @tile, c)
     end
 
-    # An A1 autotile ground cell: four quarter-tiles composited from the
-    # kind's sheet block via U2u::Autotile (MV's own tables at frame 0), one
+    # Autotile quarter-tiles composited from the kind's sheet block, one
     # #blt_quads dispatch the way Wolf's autotile renderer batches. Falls
-    # back to the occupancy colour block when the kind/shape has no quarters
-    # (waterfall animation frames) or runs past the sheet.
-    def draw_autotile_cell(x, y, bitmap, cell)
-      quarters = U2u::Autotile.a1_quarters(cell)
-      return false if quarters.nil?
+    # back to the occupancy colour block when quarters run past the sheet.
+    def draw_autotile_cell(x, y, bitmap, quarters)
       half = @tile / 2
       quads = quarters.map do |(qdx, qdy, qsx, qsy)|
         [qdx * half, qdy * half, qsx * half, qsy * half, half, half]

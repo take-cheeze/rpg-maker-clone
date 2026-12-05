@@ -101,6 +101,14 @@ assert "U2u::Autotile splits kind/shape and builds quarters" do
   q = U2u::Autotile.a1_quarters(288)
   assert_equal [[0, 0, 18, 10], [1, 0, 17, 10], [0, 1, 18, 9], [1, 1, 17, 9]], q
   assert_equal nil, U2u::Autotile.a1_quarters(5 * 48 + 16)
+  # A3 kind 11 + shape 5: MV kind 59 (tx 3, ty 7) -> block (6, 2), wall row 5
+  q3 = U2u::Autotile.a3_quarters(11 * 48 + 5)
+  assert_equal [[0, 0, 12, 6], [1, 0, 15, 6], [0, 1, 12, 5], [1, 1, 15, 5]], q3
+  assert_equal nil, U2u::Autotile.a3_quarters(32 * 48)
+  # A4 kind 20 shape 0: MV kind 100 (tx 4, ty 12, even) -> block (8, 5), floor row 0
+  q4 = U2u::Autotile.a4_quarters(20 * 48)
+  assert_equal [[0, 0, 18, 14], [1, 0, 17, 14], [0, 1, 18, 13], [1, 1, 17, 13]], q4
+  assert_equal nil, U2u::Autotile.a4_quarters(48 * 48)
 end
 
 assert "U2u::TilesetSettings maps cells to flags" do

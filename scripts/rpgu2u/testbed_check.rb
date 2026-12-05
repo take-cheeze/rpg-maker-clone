@@ -70,8 +70,8 @@ class Checker
         g = U2u::GroundGrid.new(part)
         fail "map #{e.id} part #{part.id}: #{g.tiles.size} tiles != #{g.width}x#{g.height}" unless g.tiles.size == g.width * g.height
         # Every named slot must resolve to a real sheet PNG + settings, and
-        # every non-empty cell to a drawable tile: A1 sheets hold
-        # kind*48+shape autotile ids (16 kinds), everything else the demo
+        # every non-empty cell to a drawable tile: autotile sheets hold
+        # kind*48+shape ids (A1 water, A3/A4 walls), everything else the demo
         # writes holds flat sheet cells.
         g.height.times do |y|
           g.width.times do |x|
@@ -81,11 +81,19 @@ class Checker
             ts = project.tileset(name)
             if ts.nil?
               fail "map #{e.id}: slot #{name} has no settings"
-            elsif ts.tileset_type == "A1"
+              next
+            end
+            quarters = case ts.tileset_type
+                       when "A1" then U2u::Autotile.a1_quarters(cell)
+                       when "A3" then U2u::Autotile.a3_quarters(cell)
+                       when "A4" then U2u::Autotile.a4_quarters(cell)
+                       end
+            if ts.tileset_type == "A1" || ts.tileset_type == "A3" || ts.tileset_type == "A4"
               kind, shape = U2u::Autotile.kind_shape(cell)
-              fail "map #{e.id}: A1 kind #{kind}" unless kind < 16
-              fail "map #{e.id}: A1 shape #{shape}" unless shape < 48
-              fail "map #{e.id}: A1 #{cell} has no quarters" if U2u::Autotile.a1_quarters(cell).nil?
+              fail "map #{e.id}: A1 kind #{kind}" if ts.tileset_type == "A1" && kind >= 16
+              fail "map #{e.id}: A3 kind #{kind}" if ts.tileset_type == "A3" && kind >= U2u::Autotile::A3_KIND_COUNT
+              fail "map #{e.id}: A4 kind #{kind}" if ts.tileset_type == "A4" && kind >= U2u::Autotile::A4_KIND_COUNT
+              fail "map #{e.id}: #{ts.tileset_type} #{cell} has no quarters" if quarters.nil?
             elsif cell >= ts.sheet_w * ts.sheet_h
               fail "map #{e.id}: cell #{cell} past #{name} #{ts.sheet_w}x#{ts.sheet_h}"
             end

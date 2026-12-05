@@ -3786,6 +3786,8 @@ end
 module U2u::Autotile
   def self.a1_block: (untyped) -> untyped
   def self.a1_quarters: (untyped) -> untyped
+  def self.a3_quarters: (untyped) -> untyped
+  def self.a4_quarters: (untyped) -> untyped
   def self.kind_shape: (untyped) -> untyped
 end
 # bc2cpp-native: base_rpgu2u
