@@ -4,6 +4,7 @@ The native bridge check compiles Ruby with `bc2cpp --backend=mrbbc`, emits nativ
 code through QBE and links the unchanged LCF codec, RGSS Profiler and StringIO sources.
 It compiles the complete `mruby-lcf/mrblib/lcf.rb`, including real record/table
 construction, dense and sparse iteration, CP932 fields and byte-exact serialization.
+Event and move-command checks cover signed parameters, event indexing and command caching.
 The check loads mruby's `Enumerable#entries`/`#to_a`, `StopIteration` class and
 StringIO `open` cleanup, pushback, formatted output, nonblocking IO, EOF handling and compatibility
 methods, and checks hosted file mapping:
