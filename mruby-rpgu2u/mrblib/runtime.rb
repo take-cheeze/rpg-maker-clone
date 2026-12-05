@@ -86,6 +86,23 @@ class RPGU2U
       @x = x
       @y = y
       @grids = map.ground_layers.map { |p| U2u::GroundGrid.new(p) }
+      # Roof-covered cells, for passability: a footprint cell counts when a
+      # roof patch covers it (rounded like the renderer places it).
+      @roof_cells = {}
+      map.roof_patches.each do |patch|
+        if patch.uv
+          (_sx, _sy, _sw, _sh), (w, h) = patch.uv
+          ox = patch.x.round
+          oy = patch.y.round
+          (ox...(ox + w)).each do |cx|
+            (oy...(oy + h)).each do |cy|
+              @roof_cells[[cx, cy]] = true
+            end
+          end
+        else
+          @roof_cells[[patch.x.round, patch.y.round]] = true
+        end
+      end
       # Sheet bitmaps, keyed by mTilesetNames entry and loaded once up front:
       # #draw_tiles below blits from this same cache for every cell.
       @sheets = {}
@@ -243,10 +260,19 @@ class RPGU2U
       nil
     end
 
-    # A cell is walkable when any ground layer has a tile there.
+    # A cell is walkable when a roof covers it (castle floors over water)
+    # or its ground is land: A1 sheets are water and block without a roof,
+    # every other sheet the demo writes is walkable ground. Height levels
+    # (climbing onto roofs, falling) are not modeled -- roofs read as floors.
     def passable?(x, y)
       return false if x < 0 || y < 0 || x >= @map.width || y >= @map.height
-      @grids.any? { |g| !g.empty_at?(x, y) }
+      return true if @roof_cells[[x, y]]
+      @grids.any? do |g|
+        placement = g.tile_at(x, y)
+        next false if placement.nil?
+        stype = sheet_type(placement[0])
+        !stype.nil? && stype != "A1"
+      end
     end
 
     def move_hero
