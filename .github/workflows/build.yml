@@ -19,7 +19,6 @@ on:
   push:
     branches: [ master ]
   pull_request:
-    branches: [ master ]
 
   # Builds each PR merged onto the latest master, plus the PRs queued ahead of
   # it. Without this trigger a queued PR never gets its required checks.

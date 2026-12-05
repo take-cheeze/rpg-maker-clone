@@ -1,7 +1,7 @@
 # Continuous integration
 
 [`.github/workflows/build.yml`](../.github/workflows/build.yml) is the CI
-workflow. It runs on pull requests to `master`, pushes to `master`, merge-queue
+workflow. It runs on pull requests (whatever their base branch), pushes to `master`, merge-queue
 runs, manual dispatch and (for the Cloudflare preview only) `/preview` comments.
 There is no separate nightly workflow: the bc2cpp checks that ran only there were removed.
 Deployment is covered in [deploy.md](deploy.md).
