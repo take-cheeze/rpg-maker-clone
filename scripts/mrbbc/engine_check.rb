@@ -63,6 +63,8 @@ Dir.mktmpdir('mrbbc-engine') do |dir|
   end
   selected_methods = stream_members.grep(Prism::DefNode).map(&:name)
   abort 'StringIO definitions changed' unless selected_methods.sort == stream_methods.sort && stream_members.size == stream_methods.size + 4
+  stream_singleton = stream_class.body.body.find { |node| node.is_a?(Prism::SingletonClassNode) }
+  abort 'StringIO open definition changed' unless stream_singleton && stream_singleton.body.body.map { |node| node.is_a?(Prism::DefNode) && node.name } == [:open]
 
   error_path = File.join(root, '3rd/mruby/mrblib/10error.rb')
   errors = Prism.parse_file(error_path)
@@ -72,12 +74,13 @@ Dir.mktmpdir('mrbbc-engine') do |dir|
 
   primitive_path = File.join(dir, 'core_support.rb')
   File.write(primitive_path, "module Enumerable\n#{entries.location.slice}\n#{to_a.location.slice}\nend\n" \
-                            "#{stop_iteration.location.slice}\nclass StringIO\n#{stream_members.map { |node| node.location.slice }.join("\n")}\nend\n")
+                            "#{stop_iteration.location.slice}\nclass StringIO\n#{stream_members.map { |node| node.location.slice }.join("\n")}\n" \
+                            "#{stream_singleton.location.slice}\nend\n")
   values.each do |value|
     env = { 'BC2CPP_NO_MRBC' => '1', 'BC2CPP_MRBBC_LOWER' => lower, 'OUT_DIR' => dir, 'OUT_SYMBOL' => 'engine',
             'BC2CPP_MRBBC_NATIVE' => natives.join(',') }
     ir = run.call(env, RbConfig.ruby, File.join(nfcxx, 'bc2cpp/tools/bc2cpp/bc2cpp.rb'),
-                  '--backend=mrbbc', "--mrbbc-value=#{value}", primitive_path, codec_path, File.join(__dir__, 'lcf_events.rb'), File.join(__dir__, 'engine.rb'))
+                  '--backend=mrbbc', "--mrbbc-value=#{value}", primitive_path, codec_path, File.join(__dir__, 'lcf_events.rb'), File.join(__dir__, 'engine.rb'), File.join(__dir__, 'iteration.rb'))
     File.write(File.join(dir, 'engine.ir'), ir)
     File.write(File.join(dir, 'engine.ssa'), run.call(RbConfig.ruby, File.join(nfcxx, 'scripts/pathb-qbe-emit.rb'), File.join(dir, 'engine.ir')))
     File.write(File.join(dir, 'engine.s'), run.call(qbe, File.join(dir, 'engine.ssa')))

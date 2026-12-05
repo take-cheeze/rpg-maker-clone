@@ -215,4 +215,41 @@ end
 io = StringIO.new('')
 raise 'StringIO write_nonblock' unless io.write_nonblock('abc', exception: false) == 3
 raise 'StringIO nonblocking output' unless io.string == 'abc'
+
+opened = nil
+returned = StringIO.open('abc', 'r') do |stream|
+  opened = stream
+  raise 'StringIO open reading' unless stream.read == 'abc'
+  :block_value
+end
+raise 'StringIO open return' unless returned.equal?(opened)
+raise 'StringIO open cleanup' unless opened.closed? && opened.string.nil?
+opened = StringIO.open
+raise 'StringIO blockless open cleanup' unless opened.closed? && opened.string.nil?
+
+failed_stream = nil
+begin
+  StringIO.open('error') do |stream|
+    failed_stream = stream
+    raise ArgumentError, 'open block error'
+  end
+  raise 'StringIO open swallowed exception'
+rescue ArgumentError => e
+  raise 'StringIO open exception message' unless e.message == 'open block error'
+end
+raise 'StringIO open exception cleanup' unless failed_stream.closed? && failed_stream.string.nil?
+
+class StringIOOpenScope
+  attr_reader :stream
+  def run
+    StringIO.open('return') do |stream|
+      @stream = stream
+      return :escaped
+    end
+    :unreachable
+  end
+end
+scope = StringIOOpenScope.new
+raise 'StringIO open nonlocal return' unless scope.run == :escaped
+raise 'StringIO open return cleanup' unless scope.stream.closed? && scope.stream.string.nil?
 puts 'mrbbc engine bridge OK'

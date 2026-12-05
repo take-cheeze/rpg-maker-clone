@@ -1,0 +1,1 @@
+Six lookups that already check their inputs (two-handed weapons, equip-by-class, screen transition and vehicle start defaults, Store Terrain/Event ID) no longer wrap themselves in a rescue, which trims the Wio firmware.
