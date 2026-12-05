@@ -77,7 +77,7 @@ Dir.mktmpdir('mrbbc-engine') do |dir|
     env = { 'BC2CPP_NO_MRBC' => '1', 'BC2CPP_MRBBC_LOWER' => lower, 'OUT_DIR' => dir, 'OUT_SYMBOL' => 'engine',
             'BC2CPP_MRBBC_NATIVE' => natives.join(',') }
     ir = run.call(env, RbConfig.ruby, File.join(nfcxx, 'bc2cpp/tools/bc2cpp/bc2cpp.rb'),
-                  '--backend=mrbbc', "--mrbbc-value=#{value}", primitive_path, codec_path, File.join(__dir__, 'engine.rb'))
+                  '--backend=mrbbc', "--mrbbc-value=#{value}", primitive_path, codec_path, File.join(__dir__, 'lcf_events.rb'), File.join(__dir__, 'engine.rb'))
     File.write(File.join(dir, 'engine.ir'), ir)
     File.write(File.join(dir, 'engine.ssa'), run.call(RbConfig.ruby, File.join(nfcxx, 'scripts/pathb-qbe-emit.rb'), File.join(dir, 'engine.ir')))
     File.write(File.join(dir, 'engine.s'), run.call(qbe, File.join(dir, 'engine.ssa')))
