@@ -30,3 +30,5 @@ Builtin Array/Hash ancestry is not changed by this harness.
 `Kernel#loop` returns the result carried by `StopIteration`, including subclasses
 and re-raised exceptions. Breaks, nonlocal returns and other exceptions keep their
 normal control flow.
+
+The bridge also forwards blocks through runtime method names to native LCF iterators.

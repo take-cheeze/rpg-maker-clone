@@ -43,3 +43,31 @@ raise 'Fiber caller identity' unless Fiber.current.equal?(root_fiber)
 raise 'Fiber resumed result' unless bridge_fiber.resume == :done
 raise 'Fiber termination' if bridge_fiber.alive?
 raise 'Fiber root liveness' unless Fiber.current.equal?(root_fiber) && root_fiber.alive?
+
+def bridge_named_each(target, name, &block)
+  target.__send__(name, &block)
+end
+named_values = LCF::ShortArray.new(2)
+named_values.set(0, 7)
+named_values.set(1, -3)
+named_sum = 0
+named_result = bridge_named_each(named_values, :each) do |value|
+  20.times { [] }
+  named_sum += value
+end
+raise 'Dynamic native iterator result' unless named_result.equal?(named_values) && named_sum == 4
+raise 'Dynamic native iterator break' unless bridge_named_each(named_values, 'each') { break 42 } == 42
+class BridgeNamedScope
+  def run(values)
+    bridge_named_each(values, :each) { return :escaped }
+    :unreachable
+  end
+end
+raise 'Dynamic native iterator return' unless BridgeNamedScope.new.run(named_values) == :escaped
+
+def bridge_public_each(target, name, &block)
+  target.public_send(name, &block)
+end
+public_sum = 0
+bridge_public_each(named_values, :each) { |value| public_sum += value }
+raise 'Dynamic public native iterator' unless public_sum == 4
