@@ -71,3 +71,13 @@ end
 public_sum = 0
 bridge_public_each(named_values, :each) { |value| public_sum += value }
 raise 'Dynamic public native iterator' unless public_sum == 4
+
+def bridge_keyword_send(target, name, args, options, &block)
+  target.__send__(name, *args, **options, &block)
+end
+
+keyword_stream = StringIO.new("abc")
+raise 'Dynamic StringIO nonblocking read' unless bridge_keyword_send(keyword_stream, :read_nonblock, [3], { exception: false }) == 'abc'
+raise 'Dynamic StringIO nonblocking EOF' unless bridge_keyword_send(keyword_stream, 'read_nonblock', [1], { exception: false }).nil?
+keyword_stream.rewind
+raise 'Dynamic StringIO each break' unless bridge_keyword_send(keyword_stream, :each_line, [], {}) { |line| break line } == 'abc'

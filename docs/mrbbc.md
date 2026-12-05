@@ -32,4 +32,5 @@ Builtin Array/Hash ancestry is not changed by this harness.
 and re-raised exceptions. Breaks, nonlocal returns and other exceptions keep their
 normal control flow.
 
-The bridge also forwards blocks through runtime method names to native LCF iterators.
+The bridge forwards blocks through runtime method names to native LCF iterators
+and checks keyword splats through StringIO.
