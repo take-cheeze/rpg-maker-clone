@@ -899,6 +899,7 @@ extern "C" void rpg_maker_init_rpg2k_gem(mrb_state* M);
 extern "C" void rpg_maker_init_rpgxp_gem(mrb_state* M);
 extern "C" void rpg_maker_init_rpgvx_gem(mrb_state* M);
 extern "C" void rpg_maker_init_wolf_gem(mrb_state* M);
+extern "C" void rpg_maker_init_rpgu2u_gem(mrb_state* M);
 extern "C" void rpg_maker_init_mvjs_gem(mrb_state* M);
 
 // Which RPG Maker generation a game directory holds, decided by the same
@@ -907,7 +908,16 @@ extern "C" void rpg_maker_init_mvjs_gem(mrb_state* M);
 // one detection pass: main() now needs the answer *before* it opens mruby,
 // to init only the matching maker gem (see "Deferred per-maker gem init"
 // above), where it previously only needed it at dispatch time.
-enum class GameKind { kUnknown, kRpg2k, kMz, kMv, kRpgVx, kRpgXp, kWolf };
+enum class GameKind {
+  kUnknown,
+  kRpg2k,
+  kMz,
+  kMv,
+  kRpgVx,
+  kRpgXp,
+  kWolf,
+  kRpgU2u
+};
 
 GameKind detect_game_kind(const fs::path& game_dir) {
   if (fs::exists(game_dir / "RPG_RT.ldb"))
@@ -924,6 +934,8 @@ GameKind detect_game_kind(const fs::path& game_dir) {
     return GameKind::kRpgXp;
   if (is_wolf_game(game_dir))
     return GameKind::kWolf;
+  if (fs::exists(game_dir / "game.rmu2uproject"))
+    return GameKind::kRpgU2u;
   return GameKind::kUnknown;
 }
 
@@ -947,6 +959,10 @@ mrb_value protect_body_rpgvx(mrb_state* M, void*) {
 }
 mrb_value protect_body_wolf(mrb_state* M, void*) {
   rpg_maker_init_wolf_gem(M);
+  return mrb_nil_value();
+}
+mrb_value protect_body_rpgu2u(mrb_state* M, void*) {
+  rpg_maker_init_rpgu2u_gem(M);
   return mrb_nil_value();
 }
 mrb_value protect_body_mvjs(mrb_state* M, void*) {
@@ -984,6 +1000,9 @@ void init_maker_gem(mrb_state* M, GameKind kind) {
       break;
     case GameKind::kWolf:
       protect_gem_init(M, protect_body_wolf);
+      break;
+    case GameKind::kRpgU2u:
+      protect_gem_init(M, protect_body_rpgu2u);
       break;
     case GameKind::kMv:
     case GameKind::kMz:
@@ -1132,13 +1151,32 @@ extern "C" EMSCRIPTEN_KEEPALIVE int rpg_start_game(void) {
         }
       }
       break;
+    case GameKind::kRpgU2u:
+      // RPG Maker U2U: like Wolf above, the screen size comes from the
+      // project's own System.json, so resize after construction.
+      error_dump_set_context("project", "RPG Maker U2U (game.rmu2uproject)");
+      game_obj = mrb_obj_new(M, mrb_class_get(M, "RPGU2U"), 1, &em_args);
+      if (!M->exc && em_set_resolution) {
+        RClass* graphics =
+            mrb_module_get_under(M, mrb_module_get(M, "RGSS"), "Graphics");
+        const mrb_int w =
+            mrb_fixnum(mrb_funcall(M, mrb_obj_value(graphics), "width", 0));
+        const mrb_int h =
+            mrb_fixnum(mrb_funcall(M, mrb_obj_value(graphics), "height", 0));
+        if (w > 0 && h > 0) {
+          em_set_resolution(static_cast<int32_t>(w), static_cast<int32_t>(h));
+          LOG(INFO) << "RPGU2U: display sized to " << w << "x" << h;
+        }
+      }
+      break;
     case GameKind::kUnknown:
       LOG(ERROR)
           << "No RPG2k (RPG_RT.ldb), RPG XP (Game.ini), RPG Maker VX / VX "
              "Ace (Data/System.rvdata[2]), RPG Maker MV "
              "(js/rpg_core.js + data/System.json), RPG Maker MZ "
-             "(js/rmmz_core.js + data/System.json) or WOLF RPG Editor "
-             "(Data/BasicData/Game.dat) project found under /game";
+             "(js/rmmz_core.js + data/System.json), WOLF RPG Editor "
+             "(Data/BasicData/Game.dat) or RPG Maker U2U "
+             "(game.rmu2uproject) project found under /game";
       return 1;
   }
   if (M->exc) {
@@ -2033,6 +2071,13 @@ int main(int argc, char** argv) {
                              "WOLF RPG Editor (Data/BasicData/Game.dat)");
       game_obj = mrb_obj_new(M, mrb_class_get(M, "WolfRPG"), 1, &args);
       break;
+    case GameKind::kRpgU2u:
+      // RPG Maker U2U: a JSON project (game.rmu2uproject + data/P2dMap*.json).
+      // Screen size comes from the project's own data/System.json, so it
+      // is resized after construction the way the Wolf branch is.
+      error_dump_set_context("project", "RPG Maker U2U (game.rmu2uproject)");
+      game_obj = mrb_obj_new(M, mrb_class_get(M, "RPGU2U"), 1, &args);
+      break;
     case GameKind::kUnknown:
       CHECK(false) << "Unknown game directory: " << game_dir_path;
   }
@@ -2044,8 +2089,10 @@ int main(int argc, char** argv) {
   // project's own Game.dat rather than a fixed per-maker constant, so it
   // could not be known before mruby parsed anything; resize the real display
   // now that RGSS::Graphics carries the true value, unless --width/--height
-  // were given explicitly on the command line.
-  if (kind == GameKind::kWolf && size_flags_default && display) {
+  // were given explicitly on the command line. RPGU2U is the same shape,
+  // with the size coming from data/System.json instead.
+  if ((kind == GameKind::kWolf || kind == GameKind::kRpgU2u) &&
+      size_flags_default && display) {
     RClass* graphics =
         mrb_module_get_under(M, mrb_module_get(M, "RGSS"), "Graphics");
     const mrb_int w =
@@ -2054,7 +2101,8 @@ int main(int argc, char** argv) {
         mrb_fixnum(mrb_funcall(M, mrb_obj_value(graphics), "height", 0));
     if (w > 0 && h > 0 && (w != FLAGS_width || h != FLAGS_height)) {
       set_resolution(static_cast<int32_t>(w), static_cast<int32_t>(h));
-      LOG(INFO) << "WolfRPG: display sized to " << w << "x" << h;
+      LOG(INFO) << (kind == GameKind::kWolf ? "WolfRPG" : "RPGU2U")
+                << ": display sized to " << w << "x" << h;
     }
   }
 
