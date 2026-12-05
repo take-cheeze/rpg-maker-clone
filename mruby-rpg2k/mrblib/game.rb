@@ -9767,8 +9767,8 @@ module Game
     SYSTEM_INDEX_FIELD = { boat: :boat_index, ship: :ship_index, airship: :airship_index }.freeze
     SYSTEM_MUSIC_FIELD = { boat: :boat_music, ship: :ship_music, airship: :airship_music }.freeze
     INITIAL_FIELDS = {
-      boat: %i[boat_map_id boat_x boat_y], ship: %i[ship_map_id ship_x ship_y],
-      airship: %i[airship_map_id airship_x airship_y]
+      boat: %i[boat_map_id boat_x boat_y].freeze, ship: %i[ship_map_id ship_x ship_y].freeze,
+      airship: %i[airship_map_id airship_x airship_y].freeze
     }.freeze
 
     attr_accessor :map_id, :x, :y, :direction, :charset_name, :charset_index

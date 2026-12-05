@@ -1557,6 +1557,10 @@ checks:
     capabilities:
     - mrbc
     - native_sources
+  scripts/bc2cpp/respond_to_names_check.rb:
+    tier: fast
+    capabilities:
+    - mrbc
   scripts/bc2cpp/rsm_owner_call_check.rb:
     tier: runtime
     capabilities:
