@@ -1867,6 +1867,7 @@ class Game::Interpreter
   def map_event_call: (untyped, untyped) -> untyped
   def monster_change_amount: (untyped, untyped) -> untyped
   def other_operand: (untyped) -> untyped
+  def param_on?: (untyped, untyped) -> untyped
   def party_term: (untyped) -> untyped
   def picture_coord: (untyped, untyped) -> untyped
   def picture_name: (untyped) -> untyped
