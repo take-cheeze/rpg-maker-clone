@@ -354,6 +354,12 @@ Names also count from:
 - a string literal of the generated code;
 - a name a pool fragment may build.
 
+A suffixed name (`succ!`, `default=`) stays for its base only when the base
+was read as text: a naming macro's argument, or a token the engine proof read
+as text. Every other spelling above is the exact name. If a core Ruby pool
+string is `"="`, `"?"` or `"!"`, or the engine proof keeps every base, every
+reachable base keeps its suffixed names.
+
 `ALWAYS_DYNAMIC` seeds nothing in this scan. The VM looks a method up by a
 presym or literal of `src/`, which the scan reads, or by an operator opcode;
 a name only that list held (`send`, `clone`, `to_hash`) is spelled nowhere a
