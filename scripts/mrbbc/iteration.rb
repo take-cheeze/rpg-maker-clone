@@ -27,3 +27,19 @@ begin
 rescue ArgumentError => e
   raise 'Kernel loop error message' unless e.message == 'other error'
 end
+
+root_fiber = Fiber.current
+raise 'Fiber root identity' unless root_fiber.equal?(Fiber.current) && root_fiber.alive?
+bridge_fiber = nil
+bridge_fiber = Fiber.new do
+  raise 'Fiber running identity' unless Fiber.current.equal?(bridge_fiber)
+  Fiber.yield(Fiber.current)
+  20.times { [] }
+  raise 'Fiber resumed identity' unless Fiber.current.equal?(bridge_fiber)
+  :done
+end
+raise 'Fiber yield identity' unless bridge_fiber.resume.equal?(bridge_fiber)
+raise 'Fiber caller identity' unless Fiber.current.equal?(root_fiber)
+raise 'Fiber resumed result' unless bridge_fiber.resume == :done
+raise 'Fiber termination' if bridge_fiber.alive?
+raise 'Fiber root liveness' unless Fiber.current.equal?(root_fiber) && root_fiber.alive?
