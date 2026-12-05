@@ -184,17 +184,34 @@ module U2u
   end
 
   # A ground layer part's tile grid: mWidth x mHeight entries of
-  # mCompactTiles[{mData}], row-major. mData is a bitfield (0x10000 = empty).
+  # mCompactTiles[{mData}], row-major.
+  #
+  # mData packs two fields: the high 16 bits select the part's mTilesetNames
+  # slot (0 is always $Transparent/empty), the low 16 bits the cell index into
+  # that sheet's uniform tile grid (verified by rendering map1's ground layer
+  # against MV_Outside_A2's 16x12 sheet: a coherent map comes out). 0x10000 is
+  # the empty cell.
   class GroundGrid
     EMPTY = 0x10000
+    SLOT_SHIFT = 16
+    CELL_MASK = 0xffff
 
-    attr_reader :width, :height, :tiles
+    attr_reader :width, :height, :tiles, :tileset_names
 
     def initialize(part)
       inner = part.inner
       @width = inner["mWidth"] || 0
       @height = inner["mHeight"] || 0
       @tiles = (inner["mCompactTiles"] || []).map { |t| t["mData"] || 0 }
+      @tileset_names = inner["mTilesetNames"] || []
+    end
+
+    def self.slot_of(v)
+      v >> SLOT_SHIFT
+    end
+
+    def self.cell_of(v)
+      v & CELL_MASK
     end
 
     def at(x, y)
@@ -206,12 +223,116 @@ module U2u
       v = at(x, y)
       v.nil? || v == EMPTY
     end
+
+    # [tileset_name, cell] for a non-empty cell, else nil. Slot 0
+    # ($Transparent) and unknown slots resolve to nil -- nothing to draw.
+    def tile_at(x, y)
+      v = at(x, y)
+      return nil if v.nil? || v == EMPTY
+      name = @tileset_names[GroundGrid.slot_of(v)]
+      return nil if name.nil? || name.empty? || name == "$Transparent"
+      [name, GroundGrid.cell_of(v)]
+    end
+  end
+
+  # MV's autotile quarter tables (MIT-licensed corescript Tilemap.js): shape
+  # (0-47) -> four [qx, qy] quarter offsets into the kind's sheet block, in
+  # quarter-tile units. WATERFALL covers the waterfall kinds' shapes.
+  module Autotile
+    KIND_SIZE = 48
+
+    # kind/shape split of one A1 low word (MV Tilemap.getAutotileKind/Shape
+    # with TILE_ID_A1 = 0: U2U stores the relative id directly).
+    def self.kind_shape(v)
+      [v / KIND_SIZE, v % KIND_SIZE]
+    end
+
+    FLOOR = [
+      [[2, 4], [1, 4], [2, 3], [1, 3]], [[2, 0], [1, 4], [2, 3], [1, 3]],
+      [[2, 4], [3, 0], [2, 3], [1, 3]], [[2, 0], [3, 0], [2, 3], [1, 3]],
+      [[2, 4], [1, 4], [2, 3], [3, 1]], [[2, 0], [1, 4], [2, 3], [3, 1]],
+      [[2, 4], [3, 0], [2, 3], [3, 1]], [[2, 0], [3, 0], [2, 3], [3, 1]],
+      [[2, 4], [1, 4], [2, 1], [1, 3]], [[2, 0], [1, 4], [2, 1], [1, 3]],
+      [[2, 4], [3, 0], [2, 1], [1, 3]], [[2, 0], [3, 0], [2, 1], [1, 3]],
+      [[2, 4], [1, 4], [2, 1], [3, 1]], [[2, 0], [1, 4], [2, 1], [3, 1]],
+      [[2, 4], [3, 0], [2, 1], [3, 1]], [[2, 0], [3, 0], [2, 1], [3, 1]],
+      [[0, 4], [1, 4], [0, 3], [1, 3]], [[0, 4], [3, 0], [0, 3], [1, 3]],
+      [[0, 4], [1, 4], [0, 3], [3, 1]], [[0, 4], [3, 0], [0, 3], [3, 1]],
+      [[2, 2], [1, 2], [2, 3], [1, 3]], [[2, 2], [1, 2], [2, 3], [3, 1]],
+      [[2, 2], [1, 2], [2, 1], [1, 3]], [[2, 2], [1, 2], [2, 1], [3, 1]],
+      [[2, 4], [3, 4], [2, 3], [3, 3]], [[2, 4], [3, 4], [2, 1], [3, 3]],
+      [[2, 0], [3, 4], [2, 3], [3, 3]], [[2, 0], [3, 4], [2, 1], [3, 3]],
+      [[2, 4], [1, 4], [2, 5], [1, 5]], [[2, 0], [1, 4], [2, 5], [1, 5]],
+      [[2, 4], [3, 0], [2, 5], [1, 5]], [[2, 0], [3, 0], [2, 5], [1, 5]],
+      [[0, 4], [3, 4], [0, 3], [3, 3]], [[2, 2], [1, 2], [2, 5], [1, 5]],
+      [[0, 2], [1, 2], [0, 3], [1, 3]], [[0, 2], [1, 2], [0, 3], [3, 1]],
+      [[2, 2], [3, 2], [2, 3], [3, 3]], [[2, 2], [3, 2], [2, 1], [3, 3]],
+      [[2, 4], [3, 4], [2, 5], [3, 5]], [[2, 0], [3, 4], [2, 5], [3, 5]],
+      [[0, 4], [1, 4], [0, 5], [1, 5]], [[0, 4], [3, 0], [0, 5], [1, 5]],
+      [[0, 2], [3, 2], [0, 3], [3, 3]], [[0, 2], [1, 2], [0, 5], [1, 5]],
+      [[0, 4], [3, 4], [0, 5], [3, 5]], [[2, 2], [3, 2], [2, 5], [3, 5]],
+      [[0, 2], [3, 2], [0, 5], [3, 5]], [[0, 0], [1, 0], [0, 1], [1, 1]]
+    ].freeze
+
+    WATERFALL = [
+      [[2, 0], [1, 0], [2, 1], [1, 1]], [[0, 0], [1, 0], [0, 1], [1, 1]],
+      [[2, 0], [3, 0], [2, 1], [3, 1]], [[0, 0], [3, 0], [0, 1], [1, 1]],
+      [[2, 2], [1, 2], [2, 1], [1, 1]], [[0, 2], [1, 2], [0, 1], [1, 1]],
+      [[2, 2], [3, 2], [2, 1], [3, 1]], [[0, 2], [3, 2], [0, 1], [3, 1]],
+      [[2, 0], [1, 0], [2, 3], [1, 3]], [[0, 0], [1, 0], [0, 3], [1, 3]],
+      [[2, 0], [3, 0], [2, 3], [3, 3]], [[0, 0], [3, 0], [0, 3], [3, 3]],
+      [[2, 2], [1, 2], [2, 3], [1, 3]], [[0, 2], [1, 2], [0, 3], [1, 3]],
+      [[2, 2], [3, 2], [2, 3], [3, 3]], [[0, 2], [3, 2], [0, 3], [3, 3]]
+    ].freeze
+
+    # Sheet-block origin (bx, by, in tile units) and quarter table for one A1
+    # kind at animation frame 0 (MV Tilemap._drawAutotile's A1 branch with
+    # waterSurfaceIndex 0 and no waterfall frame advance). Odd kinds >= 4 use
+    # the waterfall table; their runtime animation stays a follow-up.
+    def self.a1_block(kind)
+      case kind
+      when 0 then [0, 0, FLOOR]
+      when 1 then [0, 3, FLOOR]
+      when 2 then [6, 0, FLOOR]
+      when 3 then [6, 3, FLOOR]
+      else
+        tx = kind % 8
+        ty = kind / 8
+        bx = (tx / 4) * 8
+        by = ty * 6 + ((tx / 2) % 2) * 3
+        [bx, by, kind.even? ? FLOOR : WATERFALL]
+      end
+    end
+
+    # Quarter-tile source rects for one A1 low word at frame 0: [[qdx, qdy,
+    # qsx, qsy]] in quarter-tile units, or nil when the shape is outside its
+    # kind's table.
+    def self.a1_quarters(v)
+      kind, shape = kind_shape(v)
+      bx, by, table = a1_block(kind)
+      row = table[shape]
+      return nil if row.nil?
+      row.each_with_index.map do |(qsx, qsy), i|
+        [(i % 2), (i / 2), bx * 2 + qsx, by * 2 + qsy]
+      end
+    end
   end
 
   # ---------------------------------------------------------------------------
   # img/tilesets/U2U/<Name>/settings.json -- one tileset's type, sheet size,
   # passability flags and chip UV groups, plus manifest.json {id, provider}.
+  #
+  # Cell -> flag rules below are per sheet type, confirmed against the demo's
+  # own sheets: A2 ground autotiles group 2x3-cell terrains in row-major
+  # order ((x/2) + (y/3)*8 over the 16x12 sheet); B sheets carry one flag per
+  # cell in sheet order. A1/A5/D sheets mix group shapes, so cell_flag only
+  # answers the direct-index case and returns nil otherwise -- flag semantics
+  # (which bit blocks movement) are still unmodeled.
   class TilesetSettings
+    # A2 autotile terrain block: 2 columns x 3 rows of cells per group.
+    A2_GROUP_W = 2
+    A2_GROUP_H = 3
+
     attr_reader :raw, :tileset_name, :tileset_type, :tileset_mode,
                 :sheet_w, :sheet_h, :passage_flags
 
@@ -231,6 +352,22 @@ module U2u
       @sheet_h = size["y"] || 0
       @passage_flags = obj["passageFlags"] || []
     end
+
+    # The raw passage flag for one sheet cell id, or nil when the sheet type
+    # has no verified cell mapping.
+    def cell_flag(cell)
+      return nil if @sheet_w <= 0
+      x = cell % @sheet_w
+      y = cell / @sheet_w
+      return nil if x < 0 || y < 0 || x >= @sheet_w || y >= @sheet_h
+      case @tileset_type
+      when "A2"
+        groups_per_row = @sheet_w / A2_GROUP_W
+        @passage_flags[(x / A2_GROUP_W) + (y / A2_GROUP_H) * groups_per_row]
+      when "B"
+        @passage_flags[cell]
+      end
+    end
   end
 
   # ---------------------------------------------------------------------------
@@ -248,6 +385,7 @@ module U2u
     def initialize(dir)
       @dir = dir
       @maps = {}
+      @tilesets = {}
       @marker = Marker.parse(read("game.rmu2uproject"))
       @map_infos = MapInfos.parse(read("data/MapInfos.json"))
       sys_path = "#{dir}/data/System.json"
@@ -257,6 +395,27 @@ module U2u
     def read(rel)
       path = "#{@dir}/#{rel}"
       File.open(path, "rb") { |f| f.read }
+    end
+
+    # One tileset's settings by its mTilesetNames entry ("U2U/MV_Outside_A2"
+    # -> img/tilesets/U2U/MV_Outside_A2/settings.json), or nil for
+    # $Transparent/empty names and missing files.
+    def tileset(name)
+      return nil if name.nil? || name.empty? || name == "$Transparent"
+      @tilesets[name] ||= begin
+        TilesetSettings.parse(read("img/tilesets/#{name}/settings.json"))
+      rescue SystemCallError, Error
+        nil
+      end
+    end
+
+    # The sheet PNG path for an mTilesetNames entry, or nil when there is
+    # none (the file is named after its folder: <Name>/<Name>.png).
+    def tileset_image(name)
+      return nil if name.nil? || name.empty? || name == "$Transparent"
+      base = name.split("/").last
+      rel = "img/tilesets/#{name}/#{base}.png"
+      File.exist?("#{@dir}/#{rel}") ? rel : nil
     end
 
     def title

@@ -69,6 +69,28 @@ class Checker
       map.ground_layers.each do |part|
         g = U2u::GroundGrid.new(part)
         fail "map #{e.id} part #{part.id}: #{g.tiles.size} tiles != #{g.width}x#{g.height}" unless g.tiles.size == g.width * g.height
+        # Every named slot must resolve to a real sheet PNG + settings, and
+        # every non-empty cell to a drawable tile: A1 sheets hold
+        # kind*48+shape autotile ids (16 kinds), everything else the demo
+        # writes holds flat sheet cells.
+        g.height.times do |y|
+          g.width.times do |x|
+            placement = g.tile_at(x, y)
+            next if placement.nil?
+            name, cell = placement
+            ts = project.tileset(name)
+            if ts.nil?
+              fail "map #{e.id}: slot #{name} has no settings"
+            elsif ts.tileset_type == "A1"
+              kind, shape = U2u::Autotile.kind_shape(cell)
+              fail "map #{e.id}: A1 kind #{kind}" unless kind < 16
+              fail "map #{e.id}: A1 shape #{shape}" unless shape < 48
+              fail "map #{e.id}: A1 #{cell} has no quarters" if U2u::Autotile.a1_quarters(cell).nil?
+            elsif cell >= ts.sheet_w * ts.sheet_h
+              fail "map #{e.id}: cell #{cell} past #{name} #{ts.sheet_w}x#{ts.sheet_h}"
+            end
+          end
+        end
       end
       ev = map.events
       fail "map #{e.id}: events not a hash" unless ev.is_a?(Hash)

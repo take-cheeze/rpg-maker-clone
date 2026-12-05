@@ -3767,16 +3767,26 @@ class RPGU2U
 end
 # bc2cpp-native: base_rpgu2u
 class RPGU2U::MapScene
+  def draw_autotile_cell: (untyped, untyped, untyped, untyped) -> untyped
+  def draw_ground_cell: (untyped, untyped, untyped) -> untyped
   def draw_tiles: () -> untyped
   def initialize: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def move_hero: () -> untyped
   def passable?: (untyped, untyped) -> untyped
+  def sheet_bitmap: (untyped) -> untyped
+  def sheet_type: (untyped) -> untyped
   def update: () -> untyped
   def update_camera: () -> untyped
 end
 # bc2cpp-native: base_rpgu2u
 module U2u
   def self.utf8: (untyped) -> untyped
+end
+# bc2cpp-native: base_rpgu2u
+module U2u::Autotile
+  def self.a1_block: (untyped) -> untyped
+  def self.a1_quarters: (untyped) -> untyped
+  def self.kind_shape: (untyped) -> untyped
 end
 # bc2cpp-native: base_rpgu2u
 class U2u::Error < StandardError
@@ -3786,9 +3796,13 @@ class U2u::GroundGrid
   def width: () -> untyped
   def height: () -> untyped
   def tiles: () -> untyped
+  def tileset_names: () -> untyped
   def at: (untyped, untyped) -> untyped
   def empty_at?: (untyped, untyped) -> untyped
   def initialize: (untyped) -> untyped
+  def tile_at: (untyped, untyped) -> untyped
+  def self.cell_of: (untyped) -> untyped
+  def self.slot_of: (untyped) -> untyped
 end
 # bc2cpp-native: base_rpgu2u
 module U2u::JSON
@@ -3859,6 +3873,8 @@ class U2u::Project
   def initialize: (untyped) -> untyped
   def map: (untyped) -> untyped
   def read: (untyped) -> untyped
+  def tileset: (untyped) -> untyped
+  def tileset_image: (untyped) -> untyped
   def title: () -> untyped
   def self.project?: (untyped) -> untyped
 end
@@ -3886,6 +3902,7 @@ class U2u::TilesetSettings
   def sheet_w: () -> untyped
   def sheet_h: () -> untyped
   def passage_flags: () -> untyped
+  def cell_flag: (untyped) -> untyped
   def initialize: (untyped) -> untyped
   def self.parse: (untyped) -> untyped
 end
