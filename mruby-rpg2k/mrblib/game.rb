@@ -2295,9 +2295,6 @@ module Game
       it = @db[:item][item_id]
       return false unless it && it[:type] == ITEM_WEAPON
       LCF.field?(it, :two_handed) ? ((it[:two_handed] || 0) != 0) : false
-    rescue StandardError => e
-      $stderr.puts "[RPG2k] two-handed lookup for item #{item_id} failed, treating it as one-handed: #{e.class}: #{e.message}"
-      false
     end
 
     # Clear an equipment slot: 0..4 empties that one slot, EQUIP_ORDER.size (5)
@@ -4959,19 +4956,11 @@ module Game
     # under wine). A
     # bare test fixture whose `db.system` does not answer `equipment_setting`
     # at all reads as "by Actor", the same default the field itself has in a
-    # genuine database. Rescued the same defensive way
-    # `#seed_screen_transitions` already reads other `db.system` fields: a raw
-    # `LCF::Database` driven through the pure-Ruby test-bed harness (not the
-    # compiled engine) resolves `db.system` through `Kernel#system` before
-    # ever reaching its own field lookup, so any error there — not just a
-    # missing field — degrades to the ordinary "by Actor" default rather than
-    # raising.
+    # genuine database. Read with `[]`, not `db.system`: on a raw
+    # `LCF::Database` in the pure-Ruby harness that would be `Kernel#system`.
     def equip_by_class?
       rpg2003? && LCF.field?(@db, :system) && LCF.field?(@db[:system], :equipment_setting) &&
         @db[:system][:equipment_setting] == 1
-    rescue StandardError => e
-      $stderr.puts "[RPG2k] equipment setting unreadable, equipping by actor: #{e.class}: #{e.message}"
-      false
     end
 
     # The class_set half of #item_usable_by?, used in place of actor_set once
@@ -10785,10 +10774,6 @@ module Game
         v = sys && LCF.field?(sys, field) ? sys[field] : nil
         @screen_transitions[i] = Game::Transition.setting?(v) ? v : 0
       end
-    rescue StandardError => e
-      # A database without the fields is not fatal — every slot then falls back
-      # to setting 0, the plain fade — but it should not pass unnoticed.
-      $stderr.puts "[RPG2k] screen transition defaults unreadable: #{e.message}"
     end
 
     # Place each vehicle at the map tree's own boat/ship/airship starting
@@ -10811,11 +10796,6 @@ module Game
         v.x = init[x_field] || 0
         v.y = init[y_field] || 0
       end
-    rescue StandardError => e
-      # A tree without the fields is not fatal — every vehicle then stays
-      # unplaced, same as before this method existed — but it should not pass
-      # unnoticed.
-      $stderr.puts "[RPG2k] vehicle start positions unreadable: #{e.message}"
     end
 
     # Change System Graphics: override the windowskin graphic (System/<name>) and
