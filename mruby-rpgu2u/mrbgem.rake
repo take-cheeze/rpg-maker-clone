@@ -10,6 +10,12 @@ MRuby::Gem::Specification.new('mruby-rpgu2u') do |spec|
   # single-format builds; see build_config.rb). runtime.rb draws through
   # RGSS::Bitmap/Sprite/Viewport like every other maker gem.
   add_dependency 'mruby-io'
+  # String#% in MapInfos.filename ("P2dMap%03d.json"): mruby-core String has
+  # no % operator -- it lives in mruby-sprintf, which build_config.rb's
+  # shared list already loads for the game build but the per-gem `rake test`
+  # binary does not have (the same trap AGENTS.md documents for Array#-,
+  # which mruby-mvjs hit).
+  add_dependency 'mruby-sprintf'
   add_dependency 'mruby-rgss'
 
   # Load order: json.rb defines U2u::JSON (the only parser the data classes

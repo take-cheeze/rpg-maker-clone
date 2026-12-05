@@ -3754,6 +3754,140 @@ class RPG2k3::Scene::Battle < RPG2k::Scene::Battle
 end
 
 # Base RBS (scripts/bc2cpp/base_rbs.rb): shapes from the AST, no types.
+# bc2cpp-native: base_rpgu2u
+class RPGU2U
+  def build_start_scene: () -> untyped
+  def initialize: (untyped) -> untyped
+  def load_scene: (untyped, untyped, untyped) -> untyped
+  def main_loop: () -> untyped
+  def start: () -> untyped
+end
+# bc2cpp-native: base_rpgu2u
+class RPGU2U::MapScene
+  def draw_tiles: () -> untyped
+  def initialize: (untyped, untyped, untyped, untyped, untyped) -> untyped
+  def move_hero: () -> untyped
+  def passable?: (untyped, untyped) -> untyped
+  def update: () -> untyped
+  def update_camera: () -> untyped
+end
+# bc2cpp-native: base_rpgu2u
+module U2u
+  def self.utf8: (untyped) -> untyped
+end
+# bc2cpp-native: base_rpgu2u
+class U2u::Error < StandardError
+end
+# bc2cpp-native: base_rpgu2u
+class U2u::GroundGrid
+  def width: () -> untyped
+  def height: () -> untyped
+  def tiles: () -> untyped
+  def at: (untyped, untyped) -> untyped
+  def empty_at?: (untyped, untyped) -> untyped
+  def initialize: (untyped) -> untyped
+end
+# bc2cpp-native: base_rpgu2u
+module U2u::JSON
+  def self.parse: (untyped) -> untyped
+end
+# bc2cpp-native: base_rpgu2u
+class U2u::JSON::Reader
+  def array: () -> untyped
+  def eof?: () -> untyped
+  def escape: () -> untyped
+  def escape_unicode: () -> untyped
+  def hex4: () -> untyped
+  def initialize: (untyped) -> untyped
+  def literal: (untyped, untyped) -> untyped
+  def next_byte: () -> untyped
+  def number: () -> untyped
+  def object: () -> untyped
+  def peek: () -> untyped
+  def read_value: () -> untyped
+  def skip_ws: () -> untyped
+  def string: () -> untyped
+  def utf8_bytes: (untyped) -> untyped
+  def value: () -> untyped
+end
+# bc2cpp-native: base_rpgu2u
+class U2u::MapInfos
+  def next_map_uid: () -> untyped
+  def entries: () -> untyped
+  def entry: (untyped) -> untyped
+  def initialize: (untyped) -> untyped
+  def self.filename: (untyped) -> untyped
+  def self.parse: (untyped) -> untyped
+end
+# bc2cpp-native: base_rpgu2u
+class U2u::Marker
+  def version: () -> untyped
+  def updated_at: () -> untyped
+  def base_locale: () -> untyped
+  def initialize: (untyped) -> untyped
+  def self.parse: (untyped) -> untyped
+end
+# bc2cpp-native: base_rpgu2u
+class U2u::P2dMap
+  def version: () -> untyped
+  def parts: () -> untyped
+  def references: () -> untyped
+  def roots: () -> untyped
+  def display_name: () -> untyped
+  def width: () -> untyped
+  def height: () -> untyped
+  def events_raw: () -> untyped
+  def settings_raw: () -> untyped
+  def map_uid: () -> untyped
+  def events: () -> untyped
+  def ground_layers: () -> untyped
+  def initialize: (untyped) -> untyped
+  def part: (untyped) -> untyped
+  def parts_of: (untyped) -> untyped
+  def settings: () -> untyped
+  def self.parse: (untyped) -> untyped
+end
+# bc2cpp-native: base_rpgu2u
+class U2u::Project
+  def dir: () -> untyped
+  def marker: () -> untyped
+  def map_infos: () -> untyped
+  def system: () -> untyped
+  def initialize: (untyped) -> untyped
+  def map: (untyped) -> untyped
+  def read: (untyped) -> untyped
+  def title: () -> untyped
+  def self.project?: (untyped) -> untyped
+end
+# bc2cpp-native: base_rpgu2u
+class U2u::System
+  def raw: () -> untyped
+  def game_title: () -> untyped
+  def locale: () -> untyped
+  def start_map_id: () -> untyped
+  def start_x: () -> untyped
+  def start_y: () -> untyped
+  def switches: () -> untyped
+  def variables: () -> untyped
+  def initialize: (untyped) -> untyped
+  def screen_height: () -> untyped
+  def screen_width: () -> untyped
+  def self.parse: (untyped) -> untyped
+end
+# bc2cpp-native: base_rpgu2u
+class U2u::TilesetSettings
+  def raw: () -> untyped
+  def tileset_name: () -> untyped
+  def tileset_type: () -> untyped
+  def tileset_mode: () -> untyped
+  def sheet_w: () -> untyped
+  def sheet_h: () -> untyped
+  def passage_flags: () -> untyped
+  def initialize: (untyped) -> untyped
+  def self.parse: (untyped) -> untyped
+end
+
+# Base RBS (scripts/bc2cpp/base_rbs.rb): shapes from the AST, no types.
 # bc2cpp-native: base_rpgvx
 class Object
   def msgbox: (*untyped) -> untyped
