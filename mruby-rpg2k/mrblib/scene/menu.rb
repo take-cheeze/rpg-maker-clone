@@ -61,11 +61,11 @@ class RPG2k
       # customizable one -- see RPG2K3_COMMAND_IDS below -- so this constant
       # is the RPG2000 (and RPG2003-without-a-menu_commands-chunk) default.
       RPG2K_COMMAND_KEYS = [
-        [:item, :battle_item],
-        [:skill, :battle_skill],
-        [:equip, :battle_equipment],
-        [:save, :battle_save],
-        [:end_game, :battle_end_game]
+        %i[item battle_item].freeze,
+        %i[skill battle_skill].freeze,
+        %i[equip battle_equipment].freeze,
+        %i[save battle_save].freeze,
+        %i[end_game battle_end_game].freeze
       ].freeze
 
       # RPG2003's System chunk 22 field 27 (`menu_commands`, schema.rb) lists
@@ -116,14 +116,14 @@ class RPG2k
       # opened the real Order screen (see Scene::Order). So the list is
       # honoured id-for-id and position-for-position, End Game always last.
       RPG2K3_COMMAND_IDS = {
-        1 => [:item, :battle_item],
-        2 => [:skill, :battle_skill],
-        3 => [:equip, :battle_equipment],
-        4 => [:save, :battle_save],
-        5 => [:status, :status],
-        6 => [:row, :row],
-        7 => [:order, :order],
-        8 => [:wait, :wait]
+        1 => %i[item battle_item].freeze,
+        2 => %i[skill battle_skill].freeze,
+        3 => %i[equip battle_equipment].freeze,
+        4 => %i[save battle_save].freeze,
+        5 => %i[status status].freeze,
+        6 => %i[row row].freeze,
+        7 => %i[order order].freeze,
+        8 => %i[wait wait].freeze
       }.freeze
 
       def initialize parent, state
@@ -366,20 +366,22 @@ class RPG2k
       # `<Array>` narrows the existing `-> Array` return claim above with
       # bc2cpp's own array-element fact: every entry `#build_commands`
       # produces is itself a fresh 2-element `[key, label]` array (the
-      # `keys.map { |key, term_name| [key, ...] }` literal below, and
+      # `[key, ...]` literals below, and
       # `#select_command`'s own `@commands[@index] = [:wait, wait_label]`
       # SETIDX rewrite of the live Wait row -- both real, both plain array
       # literals, never anything else). This is what lets
       # `@commands.each_with_index { |(key, label), i| ... }` devirtualize
       # its own per-row element access.
       def build_commands
-        keys = if db.rpg2003?
-                 ids = db[:system][:menu_commands] || []
-                 ids.filter_map { |id| RPG2K3_COMMAND_IDS[id] } << RPG2K_COMMAND_KEYS.last
-               else
-                 RPG2K_COMMAND_KEYS
-               end
-        keys.map { |key, term_name| [key, wait_term_for(key, term_name)] }
+        return RPG2K_COMMAND_KEYS.map { |key, term_name| [key, term(term_name)] } unless db.rpg2003?
+
+        # Each term name is read straight out of a frozen table, so bc2cpp's RESPOND_TO_NAMES proof can list it.
+        rows = (db[:system][:menu_commands] || []).filter_map do |id|
+          key, term_name = RPG2K3_COMMAND_IDS[id]
+          [key, wait_term_for(key, term_name)] if key
+        end
+        end_key, end_term = RPG2K_COMMAND_KEYS.last
+        rows << [end_key, term(end_term)]
       end
 
       # The label for a command row: the Wait row is dynamic (the current

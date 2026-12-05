@@ -2508,10 +2508,10 @@ module Game::States
   def self.color: (untyped, untyped) -> untyped
   def self.compose_message: (untyped, untyped) -> untyped
   def self.drain: (untyped, untyped, untyped, untyped, untyped) -> untyped
-  def self.field: (untyped, untyped, untyped) -> untyped
   def self.inflict_message: (untyped, untyped, untyped, untyped) -> untyped
   def self.int_field: (untyped, untyped) -> untyped
   def self.map_step_drain: (untyped, untyped, untyped) -> untyped
+  def self.message_field: (untyped, untyped, untyped) -> untyped
   def self.name: (untyped, untyped) -> untyped
   def self.priority_of: (untyped, untyped) -> untyped
   def self.recovery_message: (untyped, untyped, untyped) -> untyped
