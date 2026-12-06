@@ -685,6 +685,7 @@ class RenpyVN::PlayScene
   def collect_choices: (untyped) -> untyped
   def done?: () -> untyped
   def initialize: (untyped, untyped, untyped, untyped) -> untyped
+  def probe_drive: () -> untyped
   def refresh_choices: () -> untyped
   def set_background: (untyped) -> untyped
   def show_choices: (untyped) -> untyped
