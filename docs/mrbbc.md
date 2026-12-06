@@ -33,4 +33,4 @@ and re-raised exceptions. Breaks, nonlocal returns and other exceptions keep the
 normal control flow.
 
 The bridge forwards blocks through runtime method names to native LCF iterators
-and checks keyword splats through StringIO.
+and checks keyword splats and block-form `instance_eval` through StringIO.
