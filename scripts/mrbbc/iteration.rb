@@ -81,3 +81,10 @@ raise 'Dynamic StringIO nonblocking read' unless bridge_keyword_send(keyword_str
 raise 'Dynamic StringIO nonblocking EOF' unless bridge_keyword_send(keyword_stream, 'read_nonblock', [1], { exception: false }).nil?
 keyword_stream.rewind
 raise 'Dynamic StringIO each break' unless bridge_keyword_send(keyword_stream, :each_line, [], {}) { |line| break line } == 'abc'
+
+eval_stream = StringIO.new('abc')
+eval_source = eval_stream.instance_eval { @string }
+raise 'StringIO instance_eval reads receiver state' unless eval_source.equal?(eval_stream.string)
+replacement = 'xyz'
+eval_stream.instance_eval { @string = replacement }
+raise 'StringIO instance_eval writes receiver state' unless eval_stream.read == 'xyz'
