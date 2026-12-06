@@ -192,6 +192,33 @@ mrb_value row_end(mrb_state* M, mrb_value) {
   return mrb_int_value(M, pos);
 }
 
+// LCF.row_int(s, pos, want): the :int chunk want of the table row whose
+// chunks start at pos, or nil when the row has none; no record is built, so a
+// scan of one field of every row allocates nothing. Checks chunks as row_end.
+mrb_value row_int(mrb_state* M, mrb_value) {
+  const uint8_t* p;
+  mrb_int l, pos, want;
+  mrb_get_args(M, "sii", &p, &l, &pos, &want);
+  mrb_int found = -1, found_end = 0;
+  while (pos < l) {
+    const mrb_int idx = static_cast<int32_t>(ber_read(M, p, l, pos));
+    if (idx == 0)
+      break;
+    const mrb_int len = static_cast<int32_t>(ber_read(M, p, l, pos));
+    if (len < 0 || len > l - pos)
+      mrb_raisef(M, mrb_exc_get_id(M, MRB_ERROR_SYM(RuntimeError)),
+                 "truncated chunk %i: %i bytes declared", idx, len);
+    if (idx == want) {
+      found = pos;
+      found_end = pos + len;
+    }
+    pos += len;
+  }
+  if (found < 0)
+    return mrb_nil_value();
+  return int32_value(M, ber_read(M, p, found_end, found));
+}
+
 // LAZY_RECORD: LCF.chunk_at(s, idx), the offset of the length of chunk idx in
 // the record s (the last one before the id-0 terminator), or nil when s has
 // none. Array1D#read_chunks has checked s's chunks when the record was built.
@@ -1075,6 +1102,7 @@ extern "C" void mrb_mruby_lcf_gem_init(mrb_state* M) {
       MRB_MT_ENTRY(ber_at, MRB_SYM(ber_at), MRB_ARGS_REQ(2))              //
       MRB_MT_ENTRY(ber_next, MRB_SYM(ber_next), MRB_ARGS_REQ(2))          //
       MRB_MT_ENTRY(row_end, MRB_SYM(row_end), MRB_ARGS_REQ(2))            //
+      MRB_MT_ENTRY(row_int, MRB_SYM(row_int), MRB_ARGS_REQ(3))            //
       MRB_MT_ENTRY(chunk_at, MRB_SYM(chunk_at), MRB_ARGS_REQ(2))          //
       MRB_MT_ENTRY(event_index, MRB_SYM(event_index), MRB_ARGS_REQ(1))    //
       MRB_MT_ENTRY(event_count, MRB_SYM(event_count), MRB_ARGS_REQ(2))    //

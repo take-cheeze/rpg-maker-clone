@@ -40,6 +40,31 @@ module LCF
     ret
   end
 
+  # LCF.row_int over a file: the :int chunk +want+ of the row whose chunks start at +at+ in +io+, or nil, leaving
+  # +io+ at the row's end. Seeks past every chunk, so no bytes are read into a String.
+  def self.io_row_int(io, at, want)
+    io.seek at
+    size = io.size
+    v = nil
+    until io.eof?
+      id = read_ber io
+      break if id == 0
+
+      n = read_ber io
+      after = io.pos + n
+      raise "truncated chunk #{id}: #{n} bytes declared" if n < 0 || after > size
+
+      if id == want
+        raise 'truncated BER integer' if n == 0
+
+        v = read_ber io
+        raise 'truncated BER integer' if io.pos > after
+      end
+      io.seek after
+    end
+    v
+  end
+
   # Inverse of read_ber: negative numbers are written as their 32-bit two's
   # complement, non-negative ones in the shortest form, so a value read from a
   # real file re-encodes to the identical bytes.
@@ -1365,6 +1390,56 @@ module LCF
       end
     end
 
+    # Yields each row's id and its :int chunk +chunk+ (the schema default when the row has none). A row not yet
+    # decoded is read in place (LCF.row_int, LCF.io_row_int), so a scan of one field of every row builds no record.
+    def each_int(chunk)
+      default = LCF.to_rb(nil, LCF.sget(LCF.elements_of(@schema), chunk))
+      index = @buf
+      if index.is_a?(RowIndex)
+        src = index.src
+        pos = index.first
+        i = 0
+        n = index.count
+        while i < n
+          id = index.row_id(pos)
+          at = index.chunks(pos)
+          if index.kept(id)
+            v = sparse_int_step(index, id, at, chunk)
+            pos = index.row_end(at)
+          elsif src.is_a?(String)
+            v = LCF.row_int(src, at, chunk)
+            pos = index.row_end(at)
+          else
+            v = LCF.io_row_int(src, at, chunk)
+            pos = src.pos
+          end
+          yield id, (v.nil? ? default : v)
+          i += 1
+        end
+        return
+      end
+      # A row not yet read is its offset in @io or @buf, or its own bytes.
+      io = @io
+      i = 0
+      n = @data.size
+      while i < n
+        entry = @data[i]
+        unless entry.nil?
+          v = if entry.is_a?(String)
+                LCF.row_int(entry, 0, chunk)
+              elsif entry.is_a?(Integer) && io
+                LCF.io_row_int(io, entry, chunk)
+              elsif entry.is_a?(Integer) && index.is_a?(String)
+                LCF.row_int(index, entry, chunk)
+              else
+                int_step(i, chunk)
+              end
+          yield i, (v.nil? ? default : v)
+        end
+        i += 1
+      end
+    end
+
     # Store an entry (an Array1D, or its already-serialised bytes) at id +idx+,
     # so an authored table can be assembled and written back out via #to_lcf.
     # LCF_ROW_FLOW: an entry of any other kind is re-read through this
@@ -1585,6 +1660,16 @@ module LCF
       after = index.row_end(at)
       yield id, (index.kept(id) || sparse_record(index, at))
       after
+    end
+
+    # #each_int's read of a row it cannot read in place, in a call of its own so the record is not
+    # rooted for the whole scan (see #each_peek).
+    def sparse_int_step index, id, at, chunk
+      (index.kept(id) || sparse_record(index, at))[chunk]
+    end
+
+    def int_step i, chunk
+      peek(i)[chunk]
     end
 
     # SPARSE_ROWS: row +idx+ of a RowIndex table, kept when +keep+; a table that keeps most of its rows turns into

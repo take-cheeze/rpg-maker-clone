@@ -477,12 +477,18 @@ def fake_map_with_counters(id, events, counters)
 end
 
 # Game::CommonEvent.load reads the common event table through LCF::Array2D's
-# #each_peek and #peek; the fake table is the check's own Hash, kept live.
+# #each_int (only ever for start_term) and #peek; the fake table is the check's
+# own Hash, kept live.
 def fake_common_table(common)
   return nil unless common
 
   def common.peek(id) = self[id]
   def common.each_peek(&block) = each(&block)
+  def common.each_int(chunk)
+    raise "fake common table reads only start_term, not chunk #{chunk}" unless chunk == Game::CommonEvent::START_TERM_CHUNK
+
+    each { |id, c| yield id, c[:start_term] }
+  end
   common
 end
 
