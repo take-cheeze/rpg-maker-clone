@@ -24,9 +24,10 @@ This is the native bridge stage of the migration. Full game lowering, graphics
 bindings and cross-target code generation are not integrated yet; shipped builds
 still use the C++ backend.
 
-Only the listed core Ruby methods are loaded; the rest of Enumerable and Enumerator
-are not integrated. Blockless StringIO iteration currently collects lines into
-an array through mrbbc’s eager `to_enum` fallback.
+The bridge loads mruby’s Enumerator cursor methods for explicitly wrapped
+iterators, including lazy `next`, `peek`, `feed`, and `rewind`. The remaining
+Enumerator and Enumerable methods are outside the check. Blockless StringIO
+iteration still collects lines eagerly through mrbbc’s `to_enum` fallback.
 Builtin Array/Hash ancestry is not changed by this harness.
 `Kernel#loop` returns the result carried by `StopIteration`, including subclasses
 and re-raised exceptions. Breaks, nonlocal returns and other exceptions keep their

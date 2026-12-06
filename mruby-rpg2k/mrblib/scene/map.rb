@@ -11810,9 +11810,11 @@ class RPG2k
       # docs/TODO.md) and so has no in-tile progress to animate against.
       def draw_vehicle_frame(type, v, charset, index, ridden)
         pat = ridden ? player_walk_pattern : 1
-        frame = [index, v.direction, charset.object_id, pat]
-        return if frame == @vehicle_last_frame[type]
-        @vehicle_last_frame[type] = frame
+        dir = v.direction
+        cid = charset.object_id
+        lf = @vehicle_last_frame[type]
+        return if lf && lf[0] == index && lf[1] == dir && lf[2] == cid && lf[3] == pat
+        @vehicle_last_frame[type] = [index, dir, cid, pat]
 
         rx, ry, rw, rh = Game::CharSet.frame_rect(index, v.direction, pat)
         bmp = @vehicle_bmps[type]
@@ -12632,9 +12634,12 @@ class RPG2k
         # tall grass redraws the sprite even though the pose has not changed.
         # The bitmap identity + index are too, so a move-route graphic change
         # forces a redraw even when direction/pose/bush all stay the same.
-        frame = [@state.direction, pat, bush, charset.object_id, charset_index]
-        return if frame == @last_frame
-        @last_frame = frame
+        dir = @state.direction
+        cid = charset.object_id
+        # Compared field by field, so an unchanged frame allocates no key.
+        lf = @last_frame
+        return if lf && lf[0] == dir && lf[1] == pat && lf[2] == bush && lf[3] == cid && lf[4] == charset_index
+        @last_frame = [dir, pat, bush, cid, charset_index]
 
         rx, ry, rw, rh = Game::CharSet.frame_rect(charset_index, @state.direction, pat)
         src = Rect.new(rx, ry, rw, rh)

@@ -93,3 +93,95 @@ exhausted = BridgeIterationDone.new('iteration reached an end')
 exhausted.result = ['finished', 42]
 raise 'Constructed StopIteration message' unless exhausted.message == 'iteration reached an end'
 raise 'Constructed StopIteration result' unless loop { raise exhausted } == ['finished', 42]
+
+blockless_stream = StringIO.new("first\nsecond\n")
+blockless = blockless_stream.each_line
+raise 'StringIO each_line returns Enumerator' unless blockless.is_a?(Enumerator)
+raise 'StringIO each_line is lazy' unless blockless_stream.pos == 0
+raise 'StringIO each_line first line' unless blockless.next == "first\n"
+raise 'StringIO enum_for uses current position' unless blockless_stream.enum_for.next == "second\n"
+
+cursor_stream = StringIO.new('one|two|last')
+cursor = cursor_stream.to_enum(:each_line, '|')
+raise 'Enumerator construction is lazy' unless cursor_stream.pos == 0
+raise 'Enumerator peek' unless cursor.peek == 'one|'
+raise 'Enumerator peek does not advance' unless cursor.peek_values == ['one|'] && cursor_stream.pos == 4
+raise 'Enumerator consumes peeked value' unless cursor.next == 'one|'
+raise 'Enumerator next values' unless cursor.next_values == ['two|']
+raise 'Enumerator final line' unless cursor.next == 'last'
+first_stop = nil
+2.times do
+  begin
+    cursor.next
+    raise 'Enumerator accepted next after exhaustion'
+  rescue StopIteration => error
+    raise 'Enumerator exhaustion message' unless error.message == 'iteration reached an end'
+    raise 'Enumerator exhaustion result' unless error.result.nil?
+    raise 'Enumerator exhaustion identity' if first_stop && !error.equal?(first_stop)
+    first_stop = error
+  end
+end
+raise 'Enumerator rewind identity' unless cursor.rewind.equal?(cursor)
+raise 'Enumerator rewind position' unless cursor_stream.pos == 0 && cursor.next == 'one|'
+
+class BridgeCursorSource
+  def each
+    yield
+    yield nil
+    yield :left, :right
+  end
+end
+
+fed = Enumerator.new(BridgeCursorSource.new, :each)
+raise 'Enumerator zero values' unless fed.next_values == []
+raise 'Enumerator yields a single nil' unless fed.next_values == [nil]
+raise 'Enumerator multiple values' unless fed.next == [:left, :right]
+fed.feed(:returned)
+raise 'Enumerator feed becomes exhaustion result' unless loop { fed.next } == :returned
+
+class BridgeKeywordCursor
+  def each(value, prefix:)
+    yield prefix + value
+  end
+end
+
+keyword_cursor = BridgeKeywordCursor.new.to_enum(:each, 'line', prefix: 'first ')
+raise 'Enumerator forwards keywords' unless keyword_cursor.next == 'first line'
+
+def bridge_generated_cursor(prefix, observed)
+  Enumerator.new do |yielder|
+    observed << prefix
+    yielder << prefix
+    yielder.yield(:left, :right)
+    :finished
+  end
+end
+
+generated_observations = []
+generated = bridge_generated_cursor('captured', generated_observations)
+raise 'Generator construction is lazy' unless generated_observations.empty?
+raise 'Generator retains captured values' unless generated.next == 'captured'
+raise 'Yielder forwards multiple values' unless generated.next_values == [:left, :right]
+raise 'Generator preserves result' unless loop { generated.next } == :finished
+
+produced_inputs = []
+produced = Enumerator.produce(2) do |previous|
+  produced_inputs << previous
+  raise StopIteration if previous == 4
+
+  previous + 1
+end
+raise 'produce does not call its block during construction' unless produced_inputs.empty?
+raise 'produce yields the seed first' unless produced.next == 2 && produced_inputs.empty?
+raise 'produce uses the previous value' unless produced.next == 3 && produced.peek == 4 && produced.next == 4
+raise 'produce stops on StopIteration' unless loop { produced.next }.nil? && produced_inputs == [2, 3, 4]
+
+unseeded = Enumerator.produce { |previous| previous.nil? ? 1 : previous + 1 }
+raise 'produce starts with nil without a seed' unless unseeded.next == 1 && unseeded.next == 2
+
+begin
+  Enumerator.produce
+  raise 'produce accepted a missing block'
+rescue ArgumentError => error
+  raise 'produce missing block message' unless error.message == 'no block given'
+end

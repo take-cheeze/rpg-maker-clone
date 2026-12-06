@@ -62,8 +62,8 @@ set(REPO_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../..)
 # ThreadManForUser's stub table, which strands sceKernelAllocPartitionMemory and
 # sceKernelGetBlockHeadAddr unbound -- so _sbrk never gets a heap, the first
 # real malloc() never returns, and user_main deadlocks before the frame loop
-# starts. That is indistinguishable at a glance from the pspuser/pspkernel
-# link-order bug the target_link_libraries comment below describes, which is
+# starts. That is indistinguishable at a glance from linking pspkernel's
+# ForKernel stubs (see the target_link_libraries comment below), which is
 # exactly why this is worth catching here instead of in a headless emulator run.
 #
 # Checked up here rather than beside create_pbp_file at the bottom so a stock
@@ -177,34 +177,9 @@ target_compile_definitions(rpg2k_psp PRIVATE PSP_BUILD)
 target_include_directories(rpg2k_psp PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
                                              ${REPO_ROOT}/include)
 
-# libpspkernel.a bundles its own "ForKernel" NID-stub implementations of a
-# handful of libc functions (seen so far: strtol, strtoul) alongside the real
-# ones this user-mode (THREAD_ATTR_USER) EBOOT actually wants from newlib's
-# libc.a -- both get pulled into the link (each also resolves other symbols
-# genuinely needed from the same object) and collide as a hard "multiple
-# definition" error. --allow-multiple-definition keeps the first definition ld
-# encounters and discards the rest; libc.a is linked implicitly ahead of the
-# explicit libraries below, so that first definition is newlib's real one.
-target_link_options(rpg2k_psp PRIVATE -Wl,--allow-multiple-definition)
-
-# pspkernel.a and pspuser.a both provide sceKernelCreateCallback,
-# sceKernelSleepThreadCB, and sceKernelMaxFreeMemSize -- as their genuinely
-# distinct "ForKernel" and "ForUser" NIDs, not a benign duplicate the way the
-# libc collision above is. Listing pspkernel first (as this used to) meant ld
-# kept ITS "ForKernel" stub for the three under --allow-multiple-definition's
-# same first-definition-wins rule, so this user-mode EBOOT's imports named the
-# kernel-mode NID for each. PPSSPP's loader has no HLE implementation registered
-# under those modules for a plain homebrew EBOOT, so every call came back
-# SCE_KERNEL_ERROR_LIBRARY_NOT_YET_LINKED -- silently, since none of the three's
-# callers (setup_callbacks' callback_thread, and _sbrk's heap-size probe in
-# libcglue) check the return value. That's what was actually behind the PSP boot
-# hanging under PPSSPP-headless past RPG2K_PSP_BOOT: _sbrk() re-ran its
-# heap-init probe on every call forever (heap_bottom never left NULL, since
-# sceKernelMaxFreeMemSize's bogus return made sceKernelAllocPartitionMemory fail
-# too), so the first real malloc() never returned. pspuser first makes its
-# correct "ForUser" definitions win instead, the same fix the libc case already
-# relies on -- pspkernel stays linked after it for whatever else in this list
-# still needs it.
+# No pspkernel: its libc-named stubs (memcpy, strlen, printf, ...) import
+# SysclibForKernel/StdioForKernel, which real firmware refuses to resolve for a
+# user-mode EBOOT (boot fails with 8002013C); PPSSPP does not check this.
 target_link_libraries(
   rpg2k_psp
   mruby
@@ -216,8 +191,7 @@ target_link_libraries(
   pspaudio
   m
   stdc++
-  pspuser
-  pspkernel)
+  pspuser)
 
 # Wrap the ELF into an EBOOT.PBP the PSP can run. create_pbp_file comes from the
 # pspdev CMake toolchain; fail loudly if the project was configured without it.
