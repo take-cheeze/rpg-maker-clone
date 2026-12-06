@@ -67,12 +67,12 @@ class RenpyVN
   private
 
   def build_menu_scene
-    @scene = MenuScene.new(@project, method(:begin_start))
+    @scene = MenuScene.new(@project, proc { begin_start })
   end
 
   def begin_start
     $stderr.puts "[RENPY-SCENE] start"
-    @scene = PlayScene.new(@project, @stmts, @pc, method(:back_to_menu))
+    @scene = PlayScene.new(@project, @stmts, @pc, proc { back_to_menu })
   end
 
   def back_to_menu
