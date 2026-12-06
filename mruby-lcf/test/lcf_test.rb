@@ -1034,6 +1034,47 @@ assert 'LCF.ber_at / ber_next / row_end read a String through a position' do
   assert_raise(RuntimeError) { LCF.row_end(lcf_ber(1) + lcf_ber(-1), 0) }
 end
 
+assert 'LCF.row_int reads one :int chunk of a row in place' do
+  row = lcf_array1d([lcf_int_field(11, 3), lcf_field(1, "ab"), lcf_int_field(13, -1)])
+  assert_equal 3, LCF.row_int("\x07" + row, 1, 11)
+  assert_equal(-1, LCF.row_int(row, 0, 13))
+  assert_nil LCF.row_int(row, 0, 12)
+  # A later chunk of the same id wins, as Array1D#[] reads it.
+  assert_equal 4, LCF.row_int(lcf_array1d([lcf_int_field(11, 3), lcf_int_field(11, 4)]), 0, 11)
+  assert_raise(RuntimeError) { LCF.row_int(row[0, 6], 0, 13) }
+  assert_raise(RuntimeError) { LCF.row_int(lcf_array1d([lcf_field(11, "")]), 0, 11) }
+end
+
+assert 'Array2D#each_int yields each row\'s field as #peek reads it' do
+  schema = { elements: LCF::Schema::COMMON_EVENT }
+  rows = [[1, lcf_array1d([lcf_int_field(11, 3), lcf_str_field(1, "a")])],
+          [4, lcf_array1d([lcf_str_field(1, "b")])],
+          [7, lcf_array1d([lcf_int_field(11, 4), lcf_int_field(13, 9)])]]
+  body = lcf_array2d(rows)
+  [LCF::Array2D.new(body, schema), LCF::Array2D.new(StringIO.new(body), schema)].each do |t|
+    seen = []
+    t.each_int(11) { |id, v| seen << [id, v] }
+    # Row 4 has no start_term: the schema default (5, called).
+    assert_equal [[1, 3], [4, 5], [7, 4]], seen
+    peeked = []
+    t.each_peek { |id, r| peeked << [id, r[:start_term]] }
+    assert_equal peeked, seen
+  end
+  # SPARSE_ROWS: more rows than RowIndex::STEP * 2, one of them kept by #[].
+  many = (1..40).map { |id| [id, lcf_array1d(id.odd? ? [lcf_int_field(11, id % 3 + 3)] : [lcf_str_field(1, "n")])] }
+  sparse = LCF::Array2D.new(lcf_array2d(many), schema)
+  sparse[3]
+  seen = []
+  sparse.each_int(11) { |id, v| seen << [id, v] }
+  assert_equal(many.map { |id, _| [id, id.odd? ? id % 3 + 3 : 5] }, seen)
+  # LAZY_MAP_TREE: the same table read from a file.
+  lazy = LCF::Array2D.lazy_section(StringIO.new(lcf_array2d(many)), schema)
+  lazy[3]
+  seen = []
+  lazy.each_int(11) { |id, v| seen << [id, v] }
+  assert_equal(many.map { |id, _| [id, id.odd? ? id % 3 + 3 : 5] }, seen)
+end
+
 assert 'Array1D and Array2D read a String as they read the same bytes from a stream' do
   e1 = lcf_array1d([lcf_int_field(31, 1), lcf_field(32, "x" * 40), lcf_field(33, "\x07"), lcf_field(34, '')])
   body = lcf_array2d([[1, e1], [4, lcf_array1d([lcf_int_field(31, 5)])]])

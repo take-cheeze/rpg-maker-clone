@@ -66,6 +66,26 @@ module LCF
     pos
   end
 
+  # LCF.row_int: the :int chunk +want+ of the row at +pos+, or nil.
+  def self.row_int(s, pos, want)
+    size = s.bytesize
+    found = nil
+    while pos < size
+      idx, pos = ber_read(s, pos)
+      break if idx.zero?
+
+      len, pos = ber_read(s, pos)
+      raise "truncated chunk #{idx}: #{len} bytes declared" if len.negative? || len > size - pos
+
+      found = [pos, len] if idx == want
+      pos += len
+    end
+    return nil unless found
+
+    at, len = found
+    ber_read(s.byteslice(0, at + len), at)[0]
+  end
+
   # LCF.chunk_at (LAZY_RECORD): the offset of the length of the last chunk +want+ of a record, or nil.
   def self.chunk_at(s, want)
     raise TypeError, 'no implicit conversion into Integer' unless want.is_a?(Integer)

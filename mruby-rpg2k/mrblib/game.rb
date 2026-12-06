@@ -7535,6 +7535,8 @@ module Game
   module CommonEvent
     AUTO_START = 3
     PARALLEL   = 4
+    # start_term's chunk id in LCF::Schema::COMMON_EVENT.
+    START_TERM_CHUNK = 11
 
     # One common event's loaded record -- the same "opaque arbitrarily-keyed
     # container -> named record" conversion Scene::Map's own MapEventState
@@ -7643,10 +7645,16 @@ module Game
       # garbage, so the fields are gathered first and the records made after,
       # side by side. Made per row, they were spread over every page the row
       # garbage filled and kept those pages alive.
+      # The trigger is read in place (Array2D#each_int), so only the few
+      # auto-start and parallel rows are decoded.
+      ids = []
+      ce.each_int(START_TERM_CHUNK) do |id, trigger|
+        ids.push(id) if trigger == AUTO_START || trigger == PARALLEL
+      end
       fields = []
-      ce.each_peek do |id, c|
-        trigger = c[:start_term]
-        fields.push(id, trigger, c[:need_flag], c[:switch_id]) if trigger == AUTO_START || trigger == PARALLEL
+      ids.each do |id|
+        c = ce.peek(id)
+        fields.push(id, c[:start_term], c[:need_flag], c[:switch_id])
       end
       by_id = {}
       i = 0
