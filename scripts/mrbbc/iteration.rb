@@ -94,8 +94,15 @@ exhausted.result = ['finished', 42]
 raise 'Constructed StopIteration message' unless exhausted.message == 'iteration reached an end'
 raise 'Constructed StopIteration result' unless loop { raise exhausted } == ['finished', 42]
 
+blockless_stream = StringIO.new("first\nsecond\n")
+blockless = blockless_stream.each_line
+raise 'StringIO each_line returns Enumerator' unless blockless.is_a?(Enumerator)
+raise 'StringIO each_line is lazy' unless blockless_stream.pos == 0
+raise 'StringIO each_line first line' unless blockless.next == "first\n"
+raise 'StringIO enum_for uses current position' unless blockless_stream.enum_for.next == "second\n"
+
 cursor_stream = StringIO.new('one|two|last')
-cursor = Enumerator.new(cursor_stream, :each_line, '|')
+cursor = cursor_stream.to_enum(:each_line, '|')
 raise 'Enumerator construction is lazy' unless cursor_stream.pos == 0
 raise 'Enumerator peek' unless cursor.peek == 'one|'
 raise 'Enumerator peek does not advance' unless cursor.peek_values == ['one|'] && cursor_stream.pos == 4
