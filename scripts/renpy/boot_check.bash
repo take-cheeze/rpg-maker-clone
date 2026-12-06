@@ -8,17 +8,18 @@
 # (scripts/renpy/testbed_check.rb, mruby-renpy/test/renpy_test.rb) load the
 # parser source under *CRuby*. That cannot see mruby/CRuby divergence in the
 # runtime shell, so this boots the real binary on data/renpy-sample with
-# --renpy_start (skips the title menu into `start`) and asserts the menu and
-# the first dialogue line are both logged.
+# --renpy_start (skips the title menu into `start`) and asserts the start
+# scene and the first dialogue line are both logged.
 #
 # Usage: ./scripts/renpy/boot_check.bash [server_num]
-#   server_num  xvfb-run --server-num to use (default 113; see the reserved
+#   server_num  xvfb-run --server-num to use (default 116; see the reserved
 #               numbers note in CMakeLists.txt: exe_open=99, render_probe=98,
 #               audio_probe=97, error_dump=96, MV smokes=100..104,
-#               rpgxp boot=11x, so 113 is free).
+#               rpgxp boot=112..115, rpg2k boot=109, MZ=111, alloc=122, so 116
+#               is free).
 
 set -u
-SERVER_NUM="${1:-113}"
+SERVER_NUM="${1:-116}"
 BED="${2:-data/renpy-sample}"
 BIN="${BIN:-./rpg_maker_clone}"
 
@@ -37,6 +38,6 @@ OUT="$(xvfb-run --server-num="$SERVER_NUM" \
   --game_dir "$BED" 2>&1)"
 echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE' || true
 
-echo "$OUT" | grep -q '\[RENPY-SCENE\] menu' || { echo "boot_check: no menu scene"; exit 1; }
+echo "$OUT" | grep -q '\[RENPY-SCENE\] start' || { echo "boot_check: no start scene"; exit 1; }
 echo "$OUT" | grep -q '\[RENPY-DIALOGUE\]' || { echo "boot_check: no dialogue line"; exit 1; }
 echo "boot_check: ok"
