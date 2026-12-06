@@ -536,7 +536,7 @@ Dir.mktmpdir('lcf-schema-rom') do |dir|
     'LCF::Array1D#buf_value' => nil, 'LCF::Array2D#row_record' => nil,
     'LCF::Array2D#initialize' => nil, 'LCF::Array2D#[]' => nil, 'LCF::Array2D#[]=' => nil,
     'LCF::Array2D#peek' => nil, 'LCF::Array2D#same_schema?' => nil, 'LCF::Array1D.blank_record' => nil, 'LCF::Array2D.blank_table' => nil,
-    'LCF::Array2D.lazy_section' => nil, 'LCF::Array2D#sparse_record' => nil,
+    'LCF::Array2D.lazy_section' => nil, 'LCF::Array2D#sparse_record' => nil, 'LCF::Array2D#each_int' => nil,
     'LCF::File#initialize' => nil, 'LCF::File#read_bytes' => nil, 'LCF::File#schema' => nil, 'LCF::File#build_root' => nil,
     'LCF::File#to_lcf' => nil,
     'LCF::Database#schema' => nil, 'LCF::MapTree#schema' => nil, 'LCF::MapUnit#schema' => nil,
@@ -662,6 +662,7 @@ suite.finish!
 # LCF::Array2D#[]= d8e733f419622394
 # LCF::Array2D#peek b3746bfb4f6b298a
 # LCF::Array2D#sparse_record f72e379ec537b024
+# LCF::Array2D#each_int 7c5452d860e580a1
 # LCF::Array2D#same_schema? 46dfcbb99268bcd5
 # LCF::Array1D.blank_record 67a22e0df0d5c2c1
 # LCF::Array2D.blank_table b85106192df023c6

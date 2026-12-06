@@ -28,6 +28,7 @@ module LCF
   def self.rom_get: (untyped, untyped) -> untyped
   def self.rom_keys: (untyped) -> untyped
   def self.row_end: (String, Numeric) -> Integer
+  def self.row_int: (String, Numeric, Numeric) -> Integer?
   def self.unpack_double: (untyped) -> Float?
   def self.unpack_int16: (String, untyped) -> Array
   def self.unpack_int32: (String) -> Array
@@ -67,6 +68,7 @@ module LCF
   def self.field: (untyped, untyped, ?untyped) -> untyped
   def self.field?: (untyped, untyped) -> untyped
   def self.int16_format: (untyped) -> untyped
+  def self.io_row_int: (untyped, untyped, untyped) -> untyped
   def self.level_max: () -> untyped
   def self.map_io: (untyped) -> untyped
   def self.npc_hp_max: () -> untyped
@@ -110,6 +112,7 @@ end
 class LCF::Array2D
   def []: (untyped) -> untyped
   def []=: (untyped, untyped) -> untyped
+  def each_int: (untyped) -> untyped
   def each_peek: () -> untyped
   def expand: () -> untyped
   def id_limit: () -> untyped
@@ -117,6 +120,7 @@ class LCF::Array2D
   def index_rows_to: (untyped, untyped) -> untyped
   def index_section: (untyped) -> untyped
   def initialize: (untyped, untyped, ?untyped) -> untyped
+  def int_step: (untyped, untyped) -> untyped
   def load_lazy: () -> untyped
   def peek: (untyped) -> untyped
   def peek_step: (untyped) -> untyped
@@ -128,6 +132,7 @@ class LCF::Array2D
   def same_schema?: (untyped) -> untyped
   def sparse_file_index: (untyped, untyped, untyped, untyped) -> untyped
   def sparse_index: (untyped, untyped, untyped) -> untyped
+  def sparse_int_step: (untyped, untyped, untyped, untyped) -> untyped
   def sparse_peek_step: (untyped, untyped) -> untyped
   def sparse_record: (untyped, untyped) -> untyped
   def sparse_row: (untyped, untyped, untyped) -> untyped
