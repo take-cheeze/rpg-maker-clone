@@ -466,6 +466,14 @@ jobs:
           - name: Ren'Py boot smoke test
             run: ./scripts/renpy/boot_check.bash 116
 
+          # Ren'Py choice play-out on the same bed: taps confirm through
+          # dialogue, picks the second menu entry, and asserts the right
+          # branch runs. Blocking, like the boot smoke above it.
+          - name: Ren'Py choice smoke test
+            env:
+              RENPY_MODE: choice
+            run: ./scripts/renpy/boot_check.bash 117
+
           # RPG Maker MZ play smoke on the committed data/mz-sample project, via
           # the native surfaceless-EGL renderer. Asserts the boot reaches a real
           # scene, New Game reaches the start map, and the player moves.

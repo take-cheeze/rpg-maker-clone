@@ -11,17 +11,23 @@
 # --renpy_start (skips the title menu into `start`) and asserts the start
 # scene and the first dialogue line are both logged.
 #
-# Usage: ./scripts/renpy/boot_check.bash [server_num]
-#   server_num  xvfb-run --server-num to use (default 116; see the reserved
-#               numbers note in CMakeLists.txt: exe_open=99, render_probe=98,
-#               audio_probe=97, error_dump=96, MV smokes=100..104,
-#               rpgxp boot=112..115, rpg2k boot=109, MZ=111, alloc=122, so 116
-#               is free).
+# With RENPY_MODE=choice it instead passes --renpy_choice_test (tap confirm
+# through dialogue, pick the second menu entry) and asserts the probe
+# reports playing out the right branch as [RENPY-CHOICE-PLAY].
+#
+# Usage: [RENPY_MODE=play|choice] ./scripts/renpy/boot_check.bash [server_num]
+#   server_num  xvfb-run --server-num to use (default 116, 117 for the choice
+#               mode in CI; see the reserved numbers note in CMakeLists.txt:
+#               exe_open=99, render_probe=98, audio_probe=97, error_dump=96,
+#               MV smokes=100..108, rpg2k boot=109, MZ=111,
+#               rpgxp boot=112..115, alloc=122, RGSSAD=120, so 116/117 are
+#               free).
 
 set -u
 SERVER_NUM="${1:-116}"
 BED="${2:-data/renpy-sample}"
 BIN="${BIN:-./build/rpg_maker_clone}"
+MODE="${RENPY_MODE:-play}"
 
 if [ ! -d "$BED/game" ]; then
   echo "boot_check: no bed at $BED; skipping"
@@ -32,12 +38,22 @@ if [ ! -x "$BIN" ]; then
   exit 1
 fi
 
+if [ "$MODE" = "choice" ]; then
+  FLAGS="--renpy_choice_test"
+else
+  FLAGS="--renpy_start"
+fi
 OUT="$(xvfb-run --server-num="$SERVER_NUM" \
   "--server-args=-screen 0 640x480x24" \
-  "$BIN" --test_play --renpy_start --timeout_ms=6000 \
+  "$BIN" --test_play $FLAGS --timeout_ms=6000 \
   --game_dir "$BED" 2>&1)"
 echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT' || true
 
-echo "$OUT" | grep -q '\[RENPY-SCENE\] start' || { echo "boot_check: no start scene; full output:"; echo "$OUT"; exit 1; }
-echo "$OUT" | grep -q '\[RENPY-DIALOGUE\]' || { echo "boot_check: no dialogue line; full output:"; echo "$OUT"; exit 1; }
-echo "boot_check: ok"
+if [ "$MODE" = "choice" ]; then
+  echo "$OUT" | grep -q '\[RENPY-CHOICE-PLAY\] picked="Go right"' || { echo "boot_check: second choice not picked; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -q 'dialogue="e: You went right."' || { echo "boot_check: right branch dialogue missing; full output:"; echo "$OUT"; exit 1; }
+else
+  echo "$OUT" | grep -q '\[RENPY-SCENE\] start' || { echo "boot_check: no start scene; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -q '\[RENPY-DIALOGUE\]' || { echo "boot_check: no dialogue line; full output:"; echo "$OUT"; exit 1; }
+fi
+echo "boot_check: ok ($MODE)"

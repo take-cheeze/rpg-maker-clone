@@ -262,6 +262,13 @@ DEFINE_bool(
     "For Ren'Py: skip the title menu into the start label so a headless run "
     "reaches the first dialogue without input (used to capture dialogue "
     "output in CI)");
+DEFINE_bool(
+    renpy_choice_test,
+    false,
+    "For Ren'Py: drive the choice probe -- tap confirm through dialogue, "
+    "pick the second menu entry, and log the branch it runs as "
+    "[RENPY-CHOICE-PLAY] (implies --renpy_start to reach the script). Used "
+    "to exercise menu dispatch headlessly in CI");
 DEFINE_int32(
     mv_battle_test,
     0,
@@ -1351,6 +1358,7 @@ static void disable_non_test_play_flags() {
   reset_bool(FLAGS_rgss_host_save_test, "rgss_host_save_test");
   reset_int(FLAGS_rgss_random_seed, "rgss_random_seed");
   reset_bool(FLAGS_renpy_start, "renpy_start");
+  reset_bool(FLAGS_renpy_choice_test, "renpy_choice_test");
   reset_bool(FLAGS_mv_new_game, "mv_new_game");
   reset_int(FLAGS_mv_battle_test, "mv_battle_test");
   reset_bool(FLAGS_mv_move_test, "mv_move_test");
@@ -1931,7 +1939,13 @@ int main(int argc, char** argv) {
   // own definition above.
   mrb_const_set(M, mrb_obj_value(M->object_class),
                 mrb_intern_lit(M, "RENPY_START"),
-                mrb_bool_value(FLAGS_renpy_start));
+                mrb_bool_value(FLAGS_renpy_start || FLAGS_renpy_choice_test));
+  // --renpy_choice_test: RenpyVN::PlayScene taps confirm through dialogue
+  // and picks the second menu entry, logging [RENPY-CHOICE-PLAY]. Implies
+  // --renpy_start above. See the flag's own definition above.
+  mrb_const_set(M, mrb_obj_value(M->object_class),
+                mrb_intern_lit(M, "RENPY_CHOICE_TEST"),
+                mrb_bool_value(FLAGS_renpy_choice_test));
   mrb_const_set(M, mrb_obj_value(M->object_class),
                 mrb_intern_lit(M, "MV_NEW_GAME"),
                 mrb_bool_value(FLAGS_mv_new_game));

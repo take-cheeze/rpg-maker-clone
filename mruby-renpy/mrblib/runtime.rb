@@ -138,6 +138,11 @@ class RenpyVN
   # the sprite op; everything else logs and continues.
   class PlayScene
     SAY_H = 200
+    # Confirm-tap cadence for the headless choice probe (--renpy_choice_test):
+    # a press, HELD frames later a release, like RPGXP::ScriptHost's
+    # CONFIRM_HOLD. Taps repeat back-to-back so the probe advances as fast as
+    # the engine will go rather than idling out its timeout budget.
+    PROBE_TAP_HOLD = 4
     def initialize(project, stmts, pc, on_quit)
       @project = project
       @stmts = stmts
@@ -155,10 +160,17 @@ class RenpyVN
       @choice_index = 0
       @menu_end = nil
       @waiting = false
+      @probe = defined?(RENPY_CHOICE_TEST) && RENPY_CHOICE_TEST
+      @probe_frames = 0
+      @probe_t0 = 0
+      @probe_phase = :advancing
+      @picked = nil
+      @reported = false
       step until @waiting || @choices_win || done?
     end
 
     def update
+      probe_drive if @probe
       if @choices_win
         update_choices
       elsif @waiting
@@ -172,6 +184,50 @@ class RenpyVN
     end
 
     private
+
+    # Headless choice probe: tap C through dialogue, and on the first menu
+    # press DOWN once (second entry) then confirm, reporting which branch ran
+    # as [RENPY-CHOICE-PLAY]. State machine over scheduled press/release
+    # pairs; a push on frame N surfaces as a trigger on frame N+1 (drained by
+    # Graphics.update), so each phase reads the effect of the last.
+    def probe_drive
+      return if @probe_phase == :done
+      @probe_frames += 1
+      f = @probe_frames - @probe_t0
+      case @probe_phase
+      when :advancing
+        if f == 1
+          RGSS::Input._push(RGSS::Input::C, true)
+        elsif f == 1 + PROBE_TAP_HOLD
+          RGSS::Input._push(RGSS::Input::C, false)
+          @probe_t0 = @probe_frames
+        end
+        if @choices_win
+          # The tap in flight may still be holding C; release it so the
+          # confirm below starts from a released key (a press while held
+          # is no edge and would never trigger).
+          RGSS::Input._push(RGSS::Input::C, false)
+          @probe_phase = :down
+          @probe_t0 = @probe_frames
+        end
+      when :down
+        if f == 1
+          RGSS::Input._push(RGSS::Input::DOWN, true)
+        elsif f == 1 + PROBE_TAP_HOLD
+          RGSS::Input._push(RGSS::Input::DOWN, false)
+          @probe_phase = :confirm
+          @probe_t0 = @probe_frames
+        end
+      when :confirm
+        if f == 1
+          @picked = @choice_rows[@choice_index][0]
+          RGSS::Input._push(RGSS::Input::C, true)
+        elsif f == 1 + PROBE_TAP_HOLD
+          RGSS::Input._push(RGSS::Input::C, false)
+          @probe_phase = :wait_dialogue
+        end
+      end
+    end
 
     def done?
       @pc.nil? || @pc >= @stmts.size
@@ -187,7 +243,13 @@ class RenpyVN
         y += 30
       end
       c.draw_text(8, y, c.width - 16, c.height - y - 8, text)
-      $stderr.puts "[RENPY-DIALOGUE] #{who.nil? || who.empty? ? text : who + ": " + text}"
+      line = who.nil? || who.empty? ? text : who + ": " + text
+      $stderr.puts "[RENPY-DIALOGUE] #{line}"
+      if @probe && @picked && !@reported
+        $stderr.puts "[RENPY-CHOICE-PLAY] picked=#{@picked.inspect} dialogue=#{line.inspect}"
+        @reported = true
+        @probe_phase = :done
+      end
       @waiting = true
     end
 
