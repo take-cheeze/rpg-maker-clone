@@ -61,6 +61,11 @@ Dir.mktmpdir('mrbbc-engine') do |dir|
   cursor_methods = cursor_class.body.body.grep(Prism::DefNode).select { |node| cursor_names.include?(node.name) }
   abort 'Enumerator cursor definitions changed' unless cursor_methods.map(&:name).sort == cursor_names.sort
 
+  kernel_module = cursor.value.statements.body.find { |node| node.is_a?(Prism::ModuleNode) && node.constant_path.full_name == 'Kernel' }
+  to_enum = kernel_module&.body&.body&.find { |node| node.is_a?(Prism::DefNode) && node.name == :to_enum }
+  enum_for = kernel_module&.body&.body&.find { |node| node.is_a?(Prism::AliasMethodNode) && node.new_name.value == 'enum_for' }
+  abort 'Kernel to_enum/enum_for definitions not found' unless to_enum && enum_for
+
   stream_path = File.join(root, '3rd/mruby-stringio/mrblib/stringio.rb')
   error_path = File.join(root, '3rd/mruby/mrblib/10error.rb')
   errors = Prism.parse_file(error_path)
@@ -68,10 +73,13 @@ Dir.mktmpdir('mrbbc-engine') do |dir|
   stop_iteration = errors.value.statements.body.find { |node| node.is_a?(Prism::ClassNode) && node.constant_path.full_name == 'StopIteration' }
   abort 'mruby StopIteration definition not found' unless stop_iteration
 
+  # Load Kernel's Ruby methods through a mixin because the runtime cannot reopen Kernel.
   primitive_path = File.join(dir, 'core_support.rb')
   File.write(primitive_path, "module Enumerable\n#{none.location.slice}\n#{entries.location.slice}\n#{to_a.location.slice}\nend\n" \
                             "#{stop_iteration.location.slice}\nclass Enumerator\n  include Enumerable\n" \
-                            "#{cursor_methods.map { |node| node.location.slice }.join("\n")}\n  private :__enumerator_block_call\nend\n")
+                            "#{cursor_methods.map { |node| node.location.slice }.join("\n")}\n  private :__enumerator_block_call\nend\n" \
+                            "module BridgeEnumeratorKernel\n#{to_enum.location.slice}\n#{enum_for.location.slice}\nend\n" \
+                            "Object.include BridgeEnumeratorKernel\n")
   values.each do |value|
     env = { 'BC2CPP_NO_MRBC' => '1', 'BC2CPP_MRBBC_LOWER' => lower, 'OUT_DIR' => dir, 'OUT_SYMBOL' => 'engine',
             'BC2CPP_MRBBC_NATIVE' => natives.join(',') }
