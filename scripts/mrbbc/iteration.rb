@@ -147,3 +147,19 @@ end
 
 keyword_cursor = BridgeKeywordCursor.new.to_enum(:each, 'line', prefix: 'first ')
 raise 'Enumerator forwards keywords' unless keyword_cursor.next == 'first line'
+
+def bridge_generated_cursor(prefix, observed)
+  Enumerator.new do |yielder|
+    observed << prefix
+    yielder << prefix
+    yielder.yield(:left, :right)
+    :finished
+  end
+end
+
+generated_observations = []
+generated = bridge_generated_cursor('captured', generated_observations)
+raise 'Generator construction is lazy' unless generated_observations.empty?
+raise 'Generator retains captured values' unless generated.next == 'captured'
+raise 'Yielder forwards multiple values' unless generated.next_values == [:left, :right]
+raise 'Generator preserves result' unless loop { generated.next } == :finished
