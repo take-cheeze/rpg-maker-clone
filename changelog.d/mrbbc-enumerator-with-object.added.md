@@ -1,0 +1,1 @@
+- The mrbbc engine bridge exercises mruby’s Enumerator#with_object with a block and as a lazy cursor.
