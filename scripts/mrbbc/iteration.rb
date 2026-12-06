@@ -185,3 +185,18 @@ begin
 rescue ArgumentError => error
   raise 'produce missing block message' unless error.message == 'no block given'
 end
+
+object_stream = StringIO.new("first\nsecond\n")
+object_index = []
+paired = object_stream.each_line.with_object(object_index)
+raise 'with_object construction is lazy' unless object_stream.pos == 0
+line, object = paired.next
+raise 'with_object pairs the value with the original object' unless line == "first\n" && object.equal?(object_index)
+line, object = paired.next
+raise 'with_object reuses the original object' unless line == "second\n" && object.equal?(object_index)
+raise 'with_object preserves its result' unless loop { paired.next }.equal?(object_index)
+
+object_stream.rewind
+result = object_stream.each_line.with_object(object_index) { |line, entries| entries << line }
+raise 'with_object passes pairs to the block' unless object_index == ["first\n", "second\n"]
+raise 'with_object returns the supplied object' unless result.equal?(object_index)
