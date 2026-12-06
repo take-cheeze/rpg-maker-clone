@@ -256,6 +256,12 @@ DEFINE_bool(
     "For RPG Maker MV: once the title screen appears, auto-select New Game so "
     "the game advances to its first map without input (used to capture "
     "in-game output in CI)");
+DEFINE_bool(
+    renpy_start,
+    false,
+    "For Ren'Py: skip the title menu into the start label so a headless run "
+    "reaches the first dialogue without input (used to capture dialogue "
+    "output in CI)");
 DEFINE_int32(
     mv_battle_test,
     0,
@@ -901,6 +907,7 @@ extern "C" void rpg_maker_init_rpgvx_gem(mrb_state* M);
 extern "C" void rpg_maker_init_wolf_gem(mrb_state* M);
 extern "C" void rpg_maker_init_rpgu2u_gem(mrb_state* M);
 extern "C" void rpg_maker_init_mvjs_gem(mrb_state* M);
+extern "C" void rpg_maker_init_renpy_gem(mrb_state* M);
 
 // Which RPG Maker generation a game directory holds, decided by the same
 // markers the game-class dispatch in main() and (on Emscripten)
@@ -916,8 +923,33 @@ enum class GameKind {
   kRpgVx,
   kRpgXp,
   kWolf,
-  kRpgU2u
+  kRpgU2u,
+  kRenpy
 };
+
+// A Ren'Py visual-novel project: a game/ dir holding at least one .rpy
+// script file, or compiled-only .rpyc files without their source (the
+// archives game/*.rpa alone are not enough -- Ren'Py combines .rpy and
+// .rpyc, and M1 refuses .rpyc-only and .rpa trees at boot with a clear log
+// rather than guessing). Mirrors is_wolf_game below; the Ruby side
+// re-checks through Renpy::Project.project? once it has the directory.
+bool is_renpy_game(const fs::path& game_dir) {
+  const fs::path game = game_dir / "game";
+  std::error_code ec;
+  if (!fs::is_directory(game, ec) || ec)
+    return false;
+  for (const auto& entry : fs::directory_iterator(game, ec)) {
+    if (ec)
+      break;
+    if (!entry.is_regular_file())
+      continue;
+    const std::string name = entry.path().filename().string();
+    if (name.size() > 4 && (name.compare(name.size() - 4, 4, ".rpy") == 0 ||
+                            name.compare(name.size() - 5, 5, ".rpyc") == 0))
+      return true;
+  }
+  return false;
+}
 
 GameKind detect_game_kind(const fs::path& game_dir) {
   if (fs::exists(game_dir / "RPG_RT.ldb"))
@@ -936,6 +968,8 @@ GameKind detect_game_kind(const fs::path& game_dir) {
     return GameKind::kWolf;
   if (fs::exists(game_dir / "game.rmu2uproject"))
     return GameKind::kRpgU2u;
+  if (is_renpy_game(game_dir))
+    return GameKind::kRenpy;
   return GameKind::kUnknown;
 }
 
@@ -967,6 +1001,10 @@ mrb_value protect_body_rpgu2u(mrb_state* M, void*) {
 }
 mrb_value protect_body_mvjs(mrb_state* M, void*) {
   rpg_maker_init_mvjs_gem(M);
+  return mrb_nil_value();
+}
+mrb_value protect_body_renpy(mrb_state* M, void*) {
+  rpg_maker_init_renpy_gem(M);
   return mrb_nil_value();
 }
 
@@ -1007,6 +1045,9 @@ void init_maker_gem(mrb_state* M, GameKind kind) {
     case GameKind::kMv:
     case GameKind::kMz:
       protect_gem_init(M, protect_body_mvjs);
+      break;
+    case GameKind::kRenpy:
+      protect_gem_init(M, protect_body_renpy);
       break;
     case GameKind::kUnknown:
       break;
@@ -1169,14 +1210,34 @@ extern "C" EMSCRIPTEN_KEEPALIVE int rpg_start_game(void) {
         }
       }
       break;
+    case GameKind::kRenpy:
+      // Ren'Py: the screen size comes from the project's own options.rpy
+      // (config.screen_width/height), so resize after construction the way
+      // the Wolf/U2U branches do.
+      error_dump_set_context("project", "Ren'Py (game/*.rpy)");
+      game_obj = mrb_obj_new(M, mrb_class_get(M, "RenpyVN"), 1, &em_args);
+      if (!M->exc && em_set_resolution) {
+        RClass* graphics =
+            mrb_module_get_under(M, mrb_module_get(M, "RGSS"), "Graphics");
+        const mrb_int w =
+            mrb_fixnum(mrb_funcall(M, mrb_obj_value(graphics), "width", 0));
+        const mrb_int h =
+            mrb_fixnum(mrb_funcall(M, mrb_obj_value(graphics), "height", 0));
+        if (w > 0 && h > 0) {
+          em_set_resolution(static_cast<int32_t>(w), static_cast<int32_t>(h));
+          LOG(INFO) << "RenpyVN: display sized to " << w << "x" << h;
+        }
+      }
+      break;
     case GameKind::kUnknown:
       LOG(ERROR)
           << "No RPG2k (RPG_RT.ldb), RPG XP (Game.ini), RPG Maker VX / VX "
              "Ace (Data/System.rvdata[2]), RPG Maker MV "
              "(js/rpg_core.js + data/System.json), RPG Maker MZ "
              "(js/rmmz_core.js + data/System.json), WOLF RPG Editor "
-             "(Data/BasicData/Game.dat) or RPG Maker U2U "
-             "(game.rmu2uproject) project found under /game";
+             "(Data/BasicData/Game.dat), RPG Maker U2U "
+             "(game.rmu2uproject) or Ren'Py (game/*.rpy) project found "
+             "under /game";
       return 1;
   }
   if (M->exc) {
@@ -1289,6 +1350,7 @@ static void disable_non_test_play_flags() {
   reset_bool(FLAGS_rgss_host_battle_test, "rgss_host_battle_test");
   reset_bool(FLAGS_rgss_host_save_test, "rgss_host_save_test");
   reset_int(FLAGS_rgss_random_seed, "rgss_random_seed");
+  reset_bool(FLAGS_renpy_start, "renpy_start");
   reset_bool(FLAGS_mv_new_game, "mv_new_game");
   reset_int(FLAGS_mv_battle_test, "mv_battle_test");
   reset_bool(FLAGS_mv_move_test, "mv_move_test");
@@ -1864,6 +1926,12 @@ int main(int argc, char** argv) {
   mrb_const_set(M, mrb_obj_value(M->object_class),
                 mrb_intern_lit(M, "MV_SCREENSHOT"),
                 mrb_str_new_cstr(M, FLAGS_mv_screenshot.c_str()));
+  // --renpy_start: RenpyVN#initialize skips the title menu into `start`
+  // when set, so a headless run reaches the first dialogue. See the flag's
+  // own definition above.
+  mrb_const_set(M, mrb_obj_value(M->object_class),
+                mrb_intern_lit(M, "RENPY_START"),
+                mrb_bool_value(FLAGS_renpy_start));
   mrb_const_set(M, mrb_obj_value(M->object_class),
                 mrb_intern_lit(M, "MV_NEW_GAME"),
                 mrb_bool_value(FLAGS_mv_new_game));
@@ -2078,6 +2146,13 @@ int main(int argc, char** argv) {
       error_dump_set_context("project", "RPG Maker U2U (game.rmu2uproject)");
       game_obj = mrb_obj_new(M, mrb_class_get(M, "RPGU2U"), 1, &args);
       break;
+    case GameKind::kRenpy:
+      // Ren'Py: a visual-novel project (game/*.rpy). Screen size comes from
+      // the project's own game/options.rpy, so it is resized after
+      // construction the way the Wolf/U2U branches are. See mruby-renpy.
+      error_dump_set_context("project", "Ren'Py (game/*.rpy)");
+      game_obj = mrb_obj_new(M, mrb_class_get(M, "RenpyVN"), 1, &args);
+      break;
     case GameKind::kUnknown:
       CHECK(false) << "Unknown game directory: " << game_dir_path;
   }
@@ -2090,8 +2165,10 @@ int main(int argc, char** argv) {
   // could not be known before mruby parsed anything; resize the real display
   // now that RGSS::Graphics carries the true value, unless --width/--height
   // were given explicitly on the command line. RPGU2U is the same shape,
-  // with the size coming from data/System.json instead.
-  if ((kind == GameKind::kWolf || kind == GameKind::kRpgU2u) &&
+  // with the size coming from data/System.json instead, and RenpyVN with the
+  // size coming from game/options.rpy instead.
+  if ((kind == GameKind::kWolf || kind == GameKind::kRpgU2u ||
+       kind == GameKind::kRenpy) &&
       size_flags_default && display) {
     RClass* graphics =
         mrb_module_get_under(M, mrb_module_get(M, "RGSS"), "Graphics");
@@ -2101,7 +2178,9 @@ int main(int argc, char** argv) {
         mrb_fixnum(mrb_funcall(M, mrb_obj_value(graphics), "height", 0));
     if (w > 0 && h > 0 && (w != FLAGS_width || h != FLAGS_height)) {
       set_resolution(static_cast<int32_t>(w), static_cast<int32_t>(h));
-      LOG(INFO) << (kind == GameKind::kWolf ? "WolfRPG" : "RPGU2U")
+      LOG(INFO) << (kind == GameKind::kWolf     ? "WolfRPG"
+                    : kind == GameKind::kRpgU2u ? "RPGU2U"
+                                                : "RenpyVN")
                 << ": display sized to " << w << "x" << h;
     }
   }

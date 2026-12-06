@@ -1,0 +1,319 @@
+# The Ren'Py runtime shell: boots a project (mruby-renpy's Renpy::Script
+# parser) into its main menu and first dialogue, the same role mruby-rpg2k's
+# `class RPG2k` and mruby-rpgu2u's `class RPGU2U` play for their makers.
+#
+# Ren'Py has no scripting language to host in M1: a game's Python (`$`-lines,
+# `python:` blocks, `init python`) is skipped and logged, and the .rpy say /
+# menu / jump subset above runs as a small interpreter over the parsed
+# statements. What exists here besides that is the display foundation every
+# later piece sits on: the project's screen size, a background/say renderer
+# on RGSS::Bitmap/Sprite/Window, and confirm-advance input.
+class RenpyVN
+  # Ren'Py's own default when options.rpy sets no config.screen_width/height.
+  DEFAULT_W = 1280
+  DEFAULT_H = 720
+  # Dialogue window geometry, in screen pixels.
+  SAY_H = 200
+  LINE_H = 28
+
+  def initialize(_args)
+    @dir = GAME_DIR
+    @project = Renpy::Project.new(@dir)
+    @title = @project.title
+    @title = File.basename(@dir) if @title.strip.empty?
+    w, h = @project.screen_size
+    RGSS::Graphics.resize_screen(w, h)
+    RGSS.window_title = @title
+    RGSS::Font.default_path ||= RGSS.default_font_path
+    @project.rpyc_only.each do |e|
+      $stderr.puts "[RENPY] game/#{e}: no matching .rpy; compiled-only script not run"
+    end
+    @project.rpa_files.each do |e|
+      $stderr.puts "[RENPY] game/#{e}: archives not read in M1"
+    end
+    @project.unknowns.each do |name, ln, line|
+      $stderr.puts "[RENPY] #{name}:#{ln}: skipped: #{line}"
+    end
+    @stmts = @project.stmts
+    @pc = @project.labels["start"] || 0
+    @scene = nil
+    if defined?(RENPY_START) && RENPY_START
+      begin_start
+    else
+      $stderr.puts "[RENPY-SCENE] menu"
+      build_menu_scene
+    end
+  end
+
+  def start
+    loop do
+      main_loop
+      break unless @scene
+    end
+  rescue RGSS::Timeout
+  end
+
+  # One frame: the scene acts on the previous frame's input state, then
+  # Graphics flips the screen -- the RPG2k/RPGXP/Wolf/U2U shape, so the web
+  # build's per-frame callback drives this the same way it drives every other
+  # maker.
+  def main_loop
+    @scene.update if @scene
+    RGSS::Input.update
+    RGSS::Graphics.update
+  end
+
+  private
+
+  def build_menu_scene
+    @scene = MenuScene.new(@project, method(:begin_start))
+  end
+
+  def begin_start
+    $stderr.puts "[RENPY-SCENE] start"
+    @scene = PlayScene.new(@project, @stmts, @pc, method(:back_to_menu))
+  end
+
+  def back_to_menu
+    $stderr.puts "[RENPY-SCENE] menu"
+    build_menu_scene
+  end
+
+  # The title menu: Start / Continue / Quit as plain text rows over the
+  # window size the project asked for. Start runs `start` when present,
+  # else the first statement; Continue is a no-op in M1 (no saves yet);
+  # Quit ends the run.
+  class MenuScene
+    ENTRIES = ["Start", "Continue", "Quit"].freeze
+
+    def initialize(project, on_start)
+      @project = project
+      @on_start = on_start
+      @index = 0
+      w = RGSS::Graphics.width
+      h = RGSS::Graphics.height
+      @viewport = RGSS::Viewport.new(0, 0, w, h)
+      @window = RGSS::Window.new(w / 2 - 160, h / 2 - 90, 320, 180)
+      refresh
+    end
+
+    def update
+      if RGSS::Input.trigger?(RGSS::Input::UP) || RGSS::Input.repeat?(RGSS::Input::UP)
+        @index = (@index - 1) % ENTRIES.size
+        refresh
+      elsif RGSS::Input.trigger?(RGSS::Input::DOWN) || RGSS::Input.repeat?(RGSS::Input::DOWN)
+        @index = (@index + 1) % ENTRIES.size
+        refresh
+      elsif RGSS::Input.trigger?(RGSS::Input::C)
+        case ENTRIES[@index]
+        when "Start"
+          @on_start.call
+        when "Quit"
+          exit
+        end
+      end
+      @viewport.update
+    end
+
+    private
+
+    def refresh
+      c = @window.contents
+      c.clear
+      ENTRIES.each_with_index do |e, i|
+        mark = i == @index ? "> " : "  "
+        c.draw_text(8, 8 + i * 28, c.width - 16, 28, mark + e)
+      end
+      @window.cursor_rect = RGSS::Rect.new(0, @index * 28, c.width, 28)
+    end
+  end
+
+  # Runs the parsed statements: say shows a dialogue window advanced by
+  # confirm; menu: collects its :choice rows and dispatches on confirm;
+  # jump/call/return move the pc; scene/show/hide swap the background or log
+  # the sprite op; everything else logs and continues.
+  class PlayScene
+    SAY_H = 200
+    def initialize(project, stmts, pc, on_quit)
+      @project = project
+      @stmts = stmts
+      @pc = pc
+      @call_stack = []
+      @on_quit = on_quit
+      w = RGSS::Graphics.width
+      h = RGSS::Graphics.height
+      @viewport = RGSS::Viewport.new(0, 0, w, h)
+      @bg = RGSS::Sprite.new(@viewport)
+      @say = RGSS::Window.new(40, h - SAY_H, w - 80, SAY_H)
+      @say.visible = false
+      @choices_win = nil
+      @choice_rows = []
+      @choice_index = 0
+      @menu_end = nil
+      @waiting = false
+      step until @waiting || @choices_win || done?
+    end
+
+    def update
+      if @choices_win
+        update_choices
+      elsif @waiting
+        if RGSS::Input.trigger?(RGSS::Input::C)
+          @waiting = false
+          @say.visible = false
+          step until @waiting || @choices_win || done?
+        end
+      end
+      @viewport.update
+    end
+
+    private
+
+    def done?
+      @pc.nil? || @pc >= @stmts.size
+    end
+
+    def show_say(who, text)
+      @say.visible = true
+      c = @say.contents
+      c.clear
+      y = 8
+      unless who.nil? || who.empty?
+        c.draw_text(8, y, c.width - 16, 28, who)
+        y += 30
+      end
+      c.draw_text(8, y, c.width - 16, c.height - y - 8, text)
+      $stderr.puts "[RENPY-DIALOGUE] #{who.nil? || who.empty? ? text : who + ": " + text}"
+      @waiting = true
+    end
+
+    def show_choices(rows)
+      @choice_rows = rows
+      @choice_index = 0
+      w = RGSS::Graphics.width
+      @choices_win = RGSS::Window.new(w / 2 - 200, 120, 400, rows.size * 28 + 16)
+      refresh_choices
+      $stderr.puts "[RENPY-CHOICE] #{rows.size} options"
+    end
+
+    def refresh_choices
+      c = @choices_win.contents
+      c.clear
+      @choice_rows.each_with_index do |r, i|
+        mark = i == @choice_index ? "> " : "  "
+        c.draw_text(8, 8 + i * 28, c.width - 16, 28, mark + r[0])
+      end
+      @choices_win.cursor_rect = RGSS::Rect.new(0, @choice_index * 28, c.width, 28)
+    end
+
+    def update_choices
+      if RGSS::Input.trigger?(RGSS::Input::UP) || RGSS::Input.repeat?(RGSS::Input::UP)
+        @choice_index = (@choice_index - 1) % @choice_rows.size
+        refresh_choices
+      elsif RGSS::Input.trigger?(RGSS::Input::DOWN) || RGSS::Input.repeat?(RGSS::Input::DOWN)
+        @choice_index = (@choice_index + 1) % @choice_rows.size
+        refresh_choices
+      elsif RGSS::Input.trigger?(RGSS::Input::C)
+        target = @choice_rows[@choice_index][1]
+        @choices_win.dispose
+        @choices_win = nil
+        @pc = target
+        step until @waiting || @choices_win || done?
+      elsif RGSS::Input.trigger?(RGSS::Input::B)
+        @choices_win.dispose
+        @choices_win = nil
+        @pc = @menu_end || (@pc + 1)
+        @menu_end = nil
+        step until @waiting || @choices_win || done?
+      end
+    end
+
+    # Runs statements until one waits (say/menu) or the script ends.
+    def step
+      while !done?
+        s = @stmts[@pc]
+        case s.kind
+        when :say
+          show_say(s.who, s.text)
+          @pc += 1
+          return
+        when :menu
+          rows, after = collect_choices(@pc)
+          if rows.empty?
+            @pc += 1
+          else
+            @menu_end = after
+            show_choices(rows)
+            return
+          end
+        when :jump
+          target = @project.labels[s.text]
+          if target.nil?
+            $stderr.puts "[RENPY] jump to unknown label #{s.text.inspect}"
+            @pc += 1
+          else
+            @pc = target
+          end
+        when :call
+          target = @project.labels[s.text]
+          if target.nil?
+            $stderr.puts "[RENPY] call to unknown label #{s.text.inspect}"
+            @pc += 1
+          else
+            @call_stack.push(@pc + 1)
+            @pc = target
+          end
+        when :return
+          @pc = @call_stack.pop
+          if @pc.nil?
+            @on_quit.call
+            return
+          end
+        when :scene
+          set_background(s.text)
+          @pc += 1
+        when :show, :hide, :with
+          $stderr.puts "[RENPY] #{s.kind}: #{s.text}"
+          @pc += 1
+        when :define, :image, :init_begin, :python_line, :label, :choice
+          @pc += 1
+        else
+          $stderr.puts "[RENPY] skipped: #{s.text}"
+          @pc += 1
+        end
+      end
+      @on_quit.call if done?
+    end
+
+    # Choice rows under a menu: [caption, target_pc] per :choice, where the
+    # target is the first stmt after the choice line; plus the first index
+    # past the whole menu block (for cancel).
+    def collect_choices(menu_idx)
+      rows = []
+      i = menu_idx + 1
+      while i < @stmts.size && @stmts[i].indent > @stmts[menu_idx].indent
+        if @stmts[i].kind == :choice
+          rows.push([@stmts[i].text, i + 1])
+        end
+        i += 1
+      end
+      [rows, i]
+    end
+
+    def set_background(desc)
+      $stderr.puts "[RENPY] scene: #{desc}"
+      return if desc.nil?
+      name = desc.split.first
+      rel = "game/images/#{name}.png"
+      begin
+        @bg.bitmap = RGSS::Bitmap.new(File.join(@project.dir, rel))
+      rescue StandardError
+        begin
+          @bg.bitmap = RGSS::Bitmap.new(File.join(@project.dir, "game/#{name}.png"))
+        rescue StandardError
+          nil
+        end
+      end
+    end
+  end
+end

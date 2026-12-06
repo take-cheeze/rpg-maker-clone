@@ -1,0 +1,22 @@
+define config.name = "Renpy Sample"
+define config.screen_width = 1280
+define config.screen_height = 720
+
+define e = Character("Eileen")
+
+label start:
+    scene bg room
+    e "Hello, world."
+    menu:
+        "Go left":
+            jump left
+        "Go right":
+            jump right
+
+label left:
+    e "You went left."
+    return
+
+label right:
+    e "You went right."
+    return
