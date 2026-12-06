@@ -21,7 +21,7 @@
 set -u
 SERVER_NUM="${1:-116}"
 BED="${2:-data/renpy-sample}"
-BIN="${BIN:-./rpg_maker_clone}"
+BIN="${BIN:-./build/rpg_maker_clone}"
 
 if [ ! -d "$BED/game" ]; then
   echo "boot_check: no bed at $BED; skipping"
