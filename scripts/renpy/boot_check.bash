@@ -36,8 +36,8 @@ OUT="$(xvfb-run --server-num="$SERVER_NUM" \
   "--server-args=-screen 0 640x480x24" \
   "$BIN" --test_play --renpy_start --timeout_ms=6000 \
   --game_dir "$BED" 2>&1)"
-echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE' || true
+echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT' || true
 
-echo "$OUT" | grep -q '\[RENPY-SCENE\] start' || { echo "boot_check: no start scene"; exit 1; }
-echo "$OUT" | grep -q '\[RENPY-DIALOGUE\]' || { echo "boot_check: no dialogue line"; exit 1; }
+echo "$OUT" | grep -q '\[RENPY-SCENE\] start' || { echo "boot_check: no start scene; full output:"; echo "$OUT"; exit 1; }
+echo "$OUT" | grep -q '\[RENPY-DIALOGUE\]' || { echo "boot_check: no dialogue line; full output:"; echo "$OUT"; exit 1; }
 echo "boot_check: ok"

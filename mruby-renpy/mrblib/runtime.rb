@@ -36,6 +36,7 @@ class RenpyVN
     end
     @stmts = @project.stmts
     @pc = @project.labels["start"] || 0
+    $stderr.puts "[RENPY-SCRIPT] stmts=#{@stmts.size} start=#{@pc}"
     @scene = nil
     if defined?(RENPY_START) && RENPY_START
       begin_start
