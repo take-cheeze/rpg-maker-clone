@@ -162,8 +162,9 @@ completes**:
   `pspkernel` first the linker kept its (wrong, for a user-mode EBOOT)
   `ForKernel` stub for all three — every call silently returned an error
   none of the callers checked, which is what was actually hanging boot past
-  `RPG2K_PSP_BOOT` (`_sbrk`'s heap-init probe re-ran forever). Linking
-  `pspuser` first fixed it.
+  `RPG2K_PSP_BOOT` (`_sbrk`'s heap-init probe re-ran forever). `pspkernel`
+  is no longer linked at all: its libc stubs also made real firmware refuse
+  the EBOOT with `8002013C`.
 
 A third bug — a real one, in pspsdk's own `__retarget_lock_init_recursive`
 (missing a null-check after `malloc()`) — is confirmed present but no
