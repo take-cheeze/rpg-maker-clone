@@ -620,31 +620,27 @@ class RPG2k
       mid_w = w - cw_l - cw_r
       mid_h = h - ch_top - ch_bot
 
-      @cursor_bmp.blt x, y, sk, Rect.new(sx, sy, cw_l, ch_top)
-      @cursor_bmp.blt x + w - cw_r, y, sk,
-                      Rect.new(sx + sz - cw_r, sy, cw_r, ch_top)
-      @cursor_bmp.blt x, y + h - ch_bot, sk,
-                      Rect.new(sx, sy + sz - ch_bot, cw_l, ch_bot)
-      @cursor_bmp.blt x + w - cw_r, y + h - ch_bot, sk,
-                      Rect.new(sx + sz - cw_r, sy + sz - ch_bot, cw_r, ch_bot)
+      # Two scratch rects, set before each draw: blt and stretch_blt copy the fields and keep neither, so a redraw
+      # allocates nothing.
+      src = (@cursor_src ||= Rect.new(0, 0, 0, 0))
+      dst = (@cursor_dst ||= Rect.new(0, 0, 0, 0))
+      bmp = @cursor_bmp
+      bmp.blt x, y, sk, src.set(sx, sy, cw_l, ch_top)
+      bmp.blt x + w - cw_r, y, sk, src.set(sx + sz - cw_r, sy, cw_r, ch_top)
+      bmp.blt x, y + h - ch_bot, sk, src.set(sx, sy + sz - ch_bot, cw_l, ch_bot)
+      bmp.blt x + w - cw_r, y + h - ch_bot, sk, src.set(sx + sz - cw_r, sy + sz - ch_bot, cw_r, ch_bot)
 
       if mid_w > 0
-        @cursor_bmp.stretch_blt Rect.new(x + cw_l, y, mid_w, ch_top), sk,
-                                Rect.new(sx + c, sy, sz - 2 * c, ch_top)
-        @cursor_bmp.stretch_blt Rect.new(x + cw_l, y + h - ch_bot, mid_w, ch_bot),
-                                sk,
-                                Rect.new(sx + c, sy + sz - ch_bot, sz - 2 * c,
-                                         ch_bot)
+        bmp.stretch_blt dst.set(x + cw_l, y, mid_w, ch_top), sk, src.set(sx + c, sy, sz - 2 * c, ch_top)
+        bmp.stretch_blt dst.set(x + cw_l, y + h - ch_bot, mid_w, ch_bot), sk,
+                        src.set(sx + c, sy + sz - ch_bot, sz - 2 * c, ch_bot)
       end
       return unless mid_h > 0
-      @cursor_bmp.stretch_blt Rect.new(x, y + ch_top, cw_l, mid_h), sk,
-                              Rect.new(sx, sy + c, cw_l, sz - 2 * c)
-      @cursor_bmp.stretch_blt Rect.new(x + w - cw_r, y + ch_top, cw_r, mid_h),
-                              sk,
-                              Rect.new(sx + sz - cw_r, sy + c, cw_r, sz - 2 * c)
+      bmp.stretch_blt dst.set(x, y + ch_top, cw_l, mid_h), sk, src.set(sx, sy + c, cw_l, sz - 2 * c)
+      bmp.stretch_blt dst.set(x + w - cw_r, y + ch_top, cw_r, mid_h), sk,
+                      src.set(sx + sz - cw_r, sy + c, cw_r, sz - 2 * c)
       return unless mid_w > 0
-      @cursor_bmp.stretch_blt Rect.new(x + cw_l, y + ch_top, mid_w, mid_h), sk,
-                              Rect.new(sx + c, sy + c, sz - 2 * c, sz - 2 * c)
+      bmp.stretch_blt dst.set(x + cw_l, y + ch_top, mid_w, mid_h), sk, src.set(sx + c, sy + c, sz - 2 * c, sz - 2 * c)
     end
 
     # No windowskin to take the cursor art from: a solid blue bar with a
