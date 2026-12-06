@@ -66,13 +66,16 @@ class RenpyVN
 
   private
 
+  # Deferred scene transitions use core-mruby lambdas (Kernel#lambda is in
+  # mruby core; Kernel#method lives in the mruby-method gem this build does
+  # not carry, and Kernel#proc is not core either).
   def build_menu_scene
-    @scene = MenuScene.new(@project, proc { begin_start })
+    @scene = MenuScene.new(@project, lambda { begin_start })
   end
 
   def begin_start
     $stderr.puts "[RENPY-SCENE] start"
-    @scene = PlayScene.new(@project, @stmts, @pc, proc { back_to_menu })
+    @scene = PlayScene.new(@project, @stmts, @pc, lambda { back_to_menu })
   end
 
   def back_to_menu
