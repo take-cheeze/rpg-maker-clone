@@ -19,8 +19,9 @@ module Renpy
 
   # Statement kinds M1 executes or skips deliberately:
   #   :label :say :menu :choice :scene :show :hide :with :jump :call :return
-  #   :define :image :init_begin (block recorded, not executed) :python_line
-  #   (:$ / python: block -- skipped, logged) :unknown (logged, skipped)
+  #   :define :image :init_begin (non-python init block, recorded not executed)
+  #   :python_line (`$`, `python:`/`init python:` openers and their bodies --
+  #   skipped, logged) :unknown (logged, skipped)
   class Script
     attr_reader :stmts, :labels, :defines, :images, :unknowns
 
@@ -37,8 +38,21 @@ module Renpy
       logical = join_lines(text)
       indent_stack = [0]
       block_stack = [nil]
+      # A `python:` / `init python:` block's body is Python, not Ren'Py: every
+      # line indented past the opener is a skipped python line. Tracked here
+      # (not in classify, which sees one line at a time) as an indent stack.
+      py_stack = []
       logical.each_with_index do |(ln, raw), i|
         next if raw.strip.empty? || raw.strip.start_with?("#")
+        indent = raw[/\A */].size
+        while !py_stack.empty? && indent <= py_stack.last
+          py_stack.pop
+        end
+        if !py_stack.empty?
+          stmt = Stmt.new(:python_line, indent, raw.strip, nil, ln)
+          @stmts.push(stmt)
+          next
+        end
         stmt = classify(raw, ln)
         if stmt
           stmt.line_no = ln
@@ -50,6 +64,8 @@ module Renpy
             @defines[stmt.text] = stmt.who
           when :image
             @images[stmt.text] = stmt.who
+          when :python_line
+            py_stack.push(stmt.indent) if stmt.text.end_with?(":")
           when :menu
             indent_stack.push(stmt.indent + 1)
             block_stack.push(:menu)
@@ -81,7 +97,9 @@ module Renpy
     # A logical line starts at a line start and ends at the line end, unless
     # the line ends inside a string or with unmatched ( [ { (language_basics).
     # M1 folds only backslash continuations and open-paren runs; multi-line
-    # strings keep their newlines inside the one logical line.
+    # strings keep their newlines inside the one logical line. The paren
+    # depth and string state carry across the appended lines; each new line
+    # is scanned once, from the state the lines before it left.
     def join_lines(text)
       out = []
       buf = nil
@@ -96,7 +114,7 @@ module Renpy
         else
           buf += "\n" + line
         end
-        depth, in_str = scan_state(buf, depth, in_str)
+        depth, in_str = scan_line(line, depth, in_str)
         if buf.end_with?("\\") && in_str.nil?
           buf = buf[0...-1]
           next
@@ -110,11 +128,11 @@ module Renpy
       out
     end
 
-    def scan_state(s, depth, in_str)
+    def scan_line(line, depth, in_str)
       esc = false
       i = 0
-      while i < s.size
-        c = s[i]
+      while i < line.size
+        c = line[i]
         if in_str
           if esc
             esc = false
@@ -220,6 +238,9 @@ module Renpy
       end
       if (m = line.match(/\Aimage\s+(.+?)\s*=\s*(.+?)\s*\z/))
         return mk.call(:image, m[1].strip, m[2].strip)
+      end
+      if line.match(/\Ainit\s+python\b.*:\s*\z/)
+        return mk.call(:python_line, line)
       end
       if line.match(/\Ainit\b.*:\s*\z/) || line == "init:"
         return mk.call(:init_begin, line)

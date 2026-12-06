@@ -46,8 +46,15 @@ end
 assert "Renpy::Script skips python and logs unknowns" do
   src = "label start:\n    $ x = 1\n    python:\n        y = 2\n    frobnicate now\n"
   sc = Renpy::Script.parse(src)
-  assert_equal [:label, :python_line, :python_line, :unknown], sc.stmts.map(&:kind)
+  assert_equal [:label, :python_line, :python_line, :python_line, :unknown], sc.stmts.map(&:kind)
   assert_equal 1, sc.unknowns.size
+end
+
+assert "Renpy::Script skips init python blocks" do
+  src = "label start:\n    init python:\n        x = 1\n    \"hi\"\n"
+  sc = Renpy::Script.parse(src)
+  assert_equal [:label, :python_line, :python_line, :say], sc.stmts.map(&:kind)
+  assert_equal 0, sc.unknowns.size
 end
 
 assert "Renpy::Script parses scene/show/hide/with/jump/call/return" do
