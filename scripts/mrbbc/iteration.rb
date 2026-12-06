@@ -138,3 +138,12 @@ raise 'Enumerator yields a single nil' unless fed.next_values == [nil]
 raise 'Enumerator multiple values' unless fed.next == [:left, :right]
 fed.feed(:returned)
 raise 'Enumerator feed becomes exhaustion result' unless loop { fed.next } == :returned
+
+class BridgeKeywordCursor
+  def each(value, prefix:)
+    yield prefix + value
+  end
+end
+
+keyword_cursor = BridgeKeywordCursor.new.to_enum(:each, 'line', prefix: 'first ')
+raise 'Enumerator forwards keywords' unless keyword_cursor.next == 'first line'
