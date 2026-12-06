@@ -1,0 +1,14 @@
+[
+  {
+    "name": "Example",
+    "status": true,
+    "description": "U2U integration fixture (see Example.luau).",
+    "parameters": {
+      "Enabled": "true",
+      "Amount": "5",
+      "Title": "Reward",
+      "Kind": "gold",
+      "Drops": "[{\"Amount\": 1, \"Kind\": \"gold\"}]"
+    }
+  }
+]

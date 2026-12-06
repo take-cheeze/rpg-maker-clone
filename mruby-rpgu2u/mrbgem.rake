@@ -16,6 +16,11 @@ MRuby::Gem::Specification.new('mruby-rpgu2u') do |spec|
   # binary does not have (the same trap AGENTS.md documents for Array#-,
   # which mruby-mvjs hit).
   add_dependency 'mruby-sprintf'
+  # Integer#odd?/#even? in the autotile kind branches (a1_block/a4_quarters):
+  # mruby-core Integer lacks them -- they live in mruby-numeric-ext, which
+  # build_config.rb's shared list already loads for the game build but the
+  # per-gem `rake test` binary does not have (same trap as String#% above).
+  add_dependency 'mruby-numeric-ext'
   add_dependency 'mruby-rgss'
 
   # Load order: json.rb defines U2u::JSON (the only parser the data classes
