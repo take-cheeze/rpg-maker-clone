@@ -163,3 +163,25 @@ raise 'Generator construction is lazy' unless generated_observations.empty?
 raise 'Generator retains captured values' unless generated.next == 'captured'
 raise 'Yielder forwards multiple values' unless generated.next_values == [:left, :right]
 raise 'Generator preserves result' unless loop { generated.next } == :finished
+
+produced_inputs = []
+produced = Enumerator.produce(2) do |previous|
+  produced_inputs << previous
+  raise StopIteration if previous == 4
+
+  previous + 1
+end
+raise 'produce does not call its block during construction' unless produced_inputs.empty?
+raise 'produce yields the seed first' unless produced.next == 2 && produced_inputs.empty?
+raise 'produce uses the previous value' unless produced.next == 3 && produced.peek == 4 && produced.next == 4
+raise 'produce stops on StopIteration' unless loop { produced.next }.nil? && produced_inputs == [2, 3, 4]
+
+unseeded = Enumerator.produce { |previous| previous.nil? ? 1 : previous + 1 }
+raise 'produce starts with nil without a seed' unless unseeded.next == 1 && unseeded.next == 2
+
+begin
+  Enumerator.produce
+  raise 'produce accepted a missing block'
+rescue ArgumentError => error
+  raise 'produce missing block message' unless error.message == 'no block given'
+end
