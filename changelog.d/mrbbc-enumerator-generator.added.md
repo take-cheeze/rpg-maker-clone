@@ -1,0 +1,1 @@
+- The mrbbc engine bridge exercises lazy Enumerator generation from a Ruby block.
