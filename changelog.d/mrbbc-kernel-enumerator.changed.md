@@ -1,0 +1,1 @@
+- The mrbbc engine bridge loads Enumerator factory methods into Kernel.

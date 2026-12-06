@@ -1,0 +1,1 @@
+- The mrbbc engine bridge exercises lazy iteration through blockless StringIO#each_line, to_enum and enum_for.
