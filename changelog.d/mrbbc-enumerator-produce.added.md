@@ -1,0 +1,1 @@
+- The mrbbc engine bridge exercises mruby’s Enumerator.produce for lazy seeded and unseeded sequences.
