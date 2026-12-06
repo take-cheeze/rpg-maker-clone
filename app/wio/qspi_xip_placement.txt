@@ -3,7 +3,7 @@
 #   rodata GLOB   libmruby's data whose section is .rodata.GLOB go to QSPI
 #   internal GLOB functions whose section is .text.GLOB stay in internal flash, whatever else matches them
 # -ffunction-sections/-fdata-sections name a section after its symbol, LTO's renamed clones (.constprop.N, ...)
-# included; GLOB is an ld wildcard. Everything else stays internal. app/wio/qspi_xip_hot.txt adds the `internal`
+# included; GLOB is an ld wildcard. A section nothing matches stays internal. app/wio/qspi_xip_hot.txt adds the `internal`
 # lines a profile chose.
 
 # The bc2cpp-compiled Ruby: method bodies are free functions named after their class (_Z<len><Class>...),
@@ -35,6 +35,19 @@ text rpg_maker_init_*
 # What GCC itself thinks is cold: never-executed paths split off a function (fn.cold) and functions it reaches only
 # from such paths.
 text unlikely.*
+# The rest of libmruby (its C statics, the RGSS natives' anonymous namespace, stb_image, ...): qspi_xip_hot.txt keeps
+# what a frame runs internal. What runs before the window opens stays: the static constructors, and the out-of-memory
+# stop operator new can reach from them (scripts/wio/qspi_xip_check.rb names any other).
+internal startup.*
+internal _ZN12_GLOBAL__N_110RowScratch*
+internal rgss_oom_gc
+internal _ZN12_GLOBAL__N_1L8pixel_gc*
+internal _ZN12_GLOBAL__N_1L16pixel_bytes_live*
+internal _Z22wio_game_out_of_memory*
+internal _ZN12_GLOBAL__N_14stop*
+internal _Z[0-9]*wio_*
+internal wio_*
+text *
 
 # Tables read at load time, by symbol lookups from strings, and by text conversion.
 rodata presym_*
