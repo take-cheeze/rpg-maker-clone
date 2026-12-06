@@ -49,6 +49,18 @@ Dir.mktmpdir('mrbbc-engine') do |dir|
   to_a = enum_module.body.body.find { |node| node.is_a?(Prism::AliasMethodNode) && node.new_name.value == 'to_a' }
   abort 'Enumerable entries/to_a definitions not found' unless entries && to_a
 
+  none = enum_module.body.body.find { |node| node.is_a?(Prism::ConstantWriteNode) && node.name == :NONE }
+  abort 'Enumerable NONE definition not found' unless none
+
+  cursor_path = File.join(root, '3rd/mruby/mrbgems/mruby-enumerator/mrblib/enumerator.rb')
+  cursor = Prism.parse_file(cursor_path)
+  abort "cannot parse #{cursor_path}: #{cursor.errors.map(&:message).join(', ')}" unless cursor.success?
+  cursor_class = cursor.value.statements.body.find { |node| node.is_a?(Prism::ClassNode) && node.constant_path.full_name == 'Enumerator' }
+  abort 'Enumerator class not found' unless cursor_class
+  cursor_names = %i[initialize each __enumerator_block_call next next_values peek peek_values rewind feed]
+  cursor_methods = cursor_class.body.body.grep(Prism::DefNode).select { |node| cursor_names.include?(node.name) }
+  abort 'Enumerator cursor definitions changed' unless cursor_methods.map(&:name).sort == cursor_names.sort
+
   stream_path = File.join(root, '3rd/mruby-stringio/mrblib/stringio.rb')
   error_path = File.join(root, '3rd/mruby/mrblib/10error.rb')
   errors = Prism.parse_file(error_path)
@@ -57,8 +69,9 @@ Dir.mktmpdir('mrbbc-engine') do |dir|
   abort 'mruby StopIteration definition not found' unless stop_iteration
 
   primitive_path = File.join(dir, 'core_support.rb')
-  File.write(primitive_path, "module Enumerable\n#{entries.location.slice}\n#{to_a.location.slice}\nend\n" \
-                            "#{stop_iteration.location.slice}\n")
+  File.write(primitive_path, "module Enumerable\n#{none.location.slice}\n#{entries.location.slice}\n#{to_a.location.slice}\nend\n" \
+                            "#{stop_iteration.location.slice}\nclass Enumerator\n  include Enumerable\n" \
+                            "#{cursor_methods.map { |node| node.location.slice }.join("\n")}\n  private :__enumerator_block_call\nend\n")
   values.each do |value|
     env = { 'BC2CPP_NO_MRBC' => '1', 'BC2CPP_MRBBC_LOWER' => lower, 'OUT_DIR' => dir, 'OUT_SYMBOL' => 'engine',
             'BC2CPP_MRBBC_NATIVE' => natives.join(',') }

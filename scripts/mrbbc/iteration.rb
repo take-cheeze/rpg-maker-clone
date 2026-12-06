@@ -93,3 +93,41 @@ exhausted = BridgeIterationDone.new('iteration reached an end')
 exhausted.result = ['finished', 42]
 raise 'Constructed StopIteration message' unless exhausted.message == 'iteration reached an end'
 raise 'Constructed StopIteration result' unless loop { raise exhausted } == ['finished', 42]
+
+cursor_stream = StringIO.new('one|two|last')
+cursor = Enumerator.new(cursor_stream, :each_line, '|')
+raise 'Enumerator construction is lazy' unless cursor_stream.pos == 0
+raise 'Enumerator peek' unless cursor.peek == 'one|'
+raise 'Enumerator peek does not advance' unless cursor.peek_values == ['one|'] && cursor_stream.pos == 4
+raise 'Enumerator consumes peeked value' unless cursor.next == 'one|'
+raise 'Enumerator next values' unless cursor.next_values == ['two|']
+raise 'Enumerator final line' unless cursor.next == 'last'
+first_stop = nil
+2.times do
+  begin
+    cursor.next
+    raise 'Enumerator accepted next after exhaustion'
+  rescue StopIteration => error
+    raise 'Enumerator exhaustion message' unless error.message == 'iteration reached an end'
+    raise 'Enumerator exhaustion result' unless error.result.nil?
+    raise 'Enumerator exhaustion identity' if first_stop && !error.equal?(first_stop)
+    first_stop = error
+  end
+end
+raise 'Enumerator rewind identity' unless cursor.rewind.equal?(cursor)
+raise 'Enumerator rewind position' unless cursor_stream.pos == 0 && cursor.next == 'one|'
+
+class BridgeCursorSource
+  def each
+    yield
+    yield nil
+    yield :left, :right
+  end
+end
+
+fed = Enumerator.new(BridgeCursorSource.new, :each)
+raise 'Enumerator zero values' unless fed.next_values == []
+raise 'Enumerator yields a single nil' unless fed.next_values == [nil]
+raise 'Enumerator multiple values' unless fed.next == [:left, :right]
+fed.feed(:returned)
+raise 'Enumerator feed becomes exhaustion result' unless loop { fed.next } == :returned
