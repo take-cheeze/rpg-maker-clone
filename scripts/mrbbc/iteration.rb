@@ -88,3 +88,8 @@ raise 'StringIO instance_eval reads receiver state' unless eval_source.equal?(ev
 replacement = 'xyz'
 eval_stream.instance_eval { @string = replacement }
 raise 'StringIO instance_eval writes receiver state' unless eval_stream.read == 'xyz'
+
+exhausted = BridgeIterationDone.new('iteration reached an end')
+exhausted.result = ['finished', 42]
+raise 'Constructed StopIteration message' unless exhausted.message == 'iteration reached an end'
+raise 'Constructed StopIteration result' unless loop { raise exhausted } == ['finished', 42]
