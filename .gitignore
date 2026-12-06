@@ -45,14 +45,17 @@
 /app/android/.gradle
 /app/android/local.properties
 # Downloaded test-bed games live under data/ and are not committed, except the
-# hand-authored MV, MZ and Maix-hello samples (data/mv-sample, data/mz-sample,
-# data/maix-hello), which each have their own .gitignore for the engine files
-# they fetch, and the vendored Unicode mapping tables (data/unicode-mappings).
+# hand-authored MV, MZ, Maix-hello and Ren'Py samples (data/mv-sample,
+# data/mz-sample, data/maix-hello, data/renpy-sample), which each have their
+# own .gitignore for the engine files they fetch (the Ren'Py bed needs none:
+# there is no fetched engine, only authored .rpy), and the vendored Unicode
+# mapping tables (data/unicode-mappings).
 # Ignore data/ contents but re-include those.
 /data/*
 !/data/mv-sample
 !/data/mz-sample
 !/data/maix-hello
+!/data/renpy-sample
 !/data/unicode-mappings
 /ss
 

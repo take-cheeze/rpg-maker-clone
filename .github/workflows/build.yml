@@ -460,6 +460,20 @@ jobs:
                 --timeout_ms=15000 --game_dir data/mv-sample --test_play \
                 --mv_new_game --mv_screenshot=ss/mv_sample.png
 
+          # Ren'Py boot on the committed data/renpy-sample bed: skips the
+          # title menu into `start` and asserts the first dialogue line.
+          # Blocking: it boots the real engine the way the RPG2k/XP smokes do.
+          - name: Ren'Py boot smoke test
+            run: ./scripts/renpy/boot_check.bash 116
+
+          # Ren'Py choice play-out on the same bed: taps confirm through
+          # dialogue, picks the second menu entry, and asserts the right
+          # branch runs. Blocking, like the boot smoke above it.
+          - name: Ren'Py choice smoke test
+            env:
+              RENPY_MODE: choice
+            run: ./scripts/renpy/boot_check.bash 117
+
           # RPG Maker MZ play smoke on the committed data/mz-sample project, via
           # the native surfaceless-EGL renderer. Asserts the boot reaches a real
           # scene, New Game reaches the start map, and the player moves.
@@ -1163,6 +1177,10 @@ jobs:
           # Over the WOLF RPG Editor's official sample game.
           - name: WOLF RPG Editor test-bed check
             run: ruby scripts/wolf/testbed_check.rb
+
+          # Over the committed Ren'Py sample bed.
+          - name: Ren'Py test-bed check
+            run: ruby scripts/renpy/testbed_check.rb data/renpy-sample
 
           # Drives every Common Event and every map event page, asserting that
           # nothing raises or hangs. Caught three infinite loops that the

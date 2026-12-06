@@ -114,6 +114,7 @@ CHECKS = [
   { name: 'rpgvx-testbed',      command: %w[scripts/rpgvx/testbed_check.rb] },
   { name: 'mv-testbed',         command: %w[scripts/mv/testbed_check.rb data/mv-sample] },
   { name: 'mz-testbed',         command: %w[scripts/mz/testbed_check.rb data/mz-sample] },
+  { name: 'renpy-testbed',      command: %w[scripts/renpy/testbed_check.rb data/renpy-sample] },
   { name: 'rpg2k-logic',        command: %w[scripts/rpg2k/logic_check.rb] },
   { name: 'rpg2k-scene',        command: %w[scripts/rpg2k/scene_check.rb] },
   { name: 'rpg2k-render',       command: %w[scripts/rpg2k/render_check.rb] },

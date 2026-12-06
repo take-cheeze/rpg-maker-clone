@@ -460,6 +460,7 @@ rpg2k_add_mruby(
   mruby-rpgvx
   mruby-wolf
   mruby-rpgu2u
+  mruby-renpy
   mruby-mvjs
   # No *-compiled gem: bc2cpp compiles closed-world builds only (psp/wio/maix),
   # and every build this file makes loads or defines Ruby at runtime, so it is

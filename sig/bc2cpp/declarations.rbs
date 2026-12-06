@@ -629,6 +629,77 @@ class String
   def slice!: (*untyped) -> untyped
 end
 
+# Base RBS (scripts/bc2cpp/base_rbs.rb): shapes from the AST, no types.
+# bc2cpp-native: base_renpy
+module Renpy
+end
+# bc2cpp-native: base_renpy
+class Renpy::Error < StandardError
+end
+# bc2cpp-native: base_renpy
+class Renpy::Project
+  def dir: () -> untyped
+  def stmts: () -> untyped
+  def labels: () -> untyped
+  def defines: () -> untyped
+  def images: () -> untyped
+  def unknowns: () -> untyped
+  def rpyc_only: () -> untyped
+  def rpa_files: () -> untyped
+  def initialize: (untyped) -> untyped
+  def load_scripts: () -> untyped
+  def read: (untyped) -> untyped
+  def screen_size: () -> untyped
+  def title: () -> untyped
+  def self.project?: (untyped) -> untyped
+end
+# bc2cpp-native: base_renpy
+class Renpy::Script
+  def stmts: () -> untyped
+  def labels: () -> untyped
+  def defines: () -> untyped
+  def images: () -> untyped
+  def unknowns: () -> untyped
+  def classify: (untyped, untyped) -> untyped
+  def initialize: (untyped, ?untyped) -> untyped
+  def join_lines: (untyped) -> untyped
+  def menu_of: (untyped) -> untyped
+  def scan_line: (untyped, untyped, untyped) -> untyped
+  def split_say: (untyped) -> untyped
+  def strip_comment: (untyped) -> untyped
+  def unquote: (untyped) -> untyped
+  def self.parse: (untyped, ?untyped) -> untyped
+end
+# bc2cpp-native: base_renpy
+class RenpyVN
+  def back_to_menu: () -> untyped
+  def begin_start: () -> untyped
+  def build_menu_scene: () -> untyped
+  def initialize: (untyped) -> untyped
+  def main_loop: () -> untyped
+  def start: () -> untyped
+end
+# bc2cpp-native: base_renpy
+class RenpyVN::MenuScene
+  def initialize: (untyped, untyped) -> untyped
+  def refresh: () -> untyped
+  def update: () -> untyped
+end
+# bc2cpp-native: base_renpy
+class RenpyVN::PlayScene
+  def collect_choices: (untyped) -> untyped
+  def done?: () -> untyped
+  def initialize: (untyped, untyped, untyped, untyped) -> untyped
+  def probe_drive: () -> untyped
+  def refresh_choices: () -> untyped
+  def set_background: (untyped) -> untyped
+  def show_choices: (untyped) -> untyped
+  def show_say: (untyped, untyped) -> untyped
+  def step: () -> untyped
+  def update: () -> untyped
+  def update_choices: () -> untyped
+end
+
 # Native base RBS (scripts/bc2cpp/base_rbs_native.rb): mrb_define_* registrations, arity untyped.
 # bc2cpp-native: base_rgss
 class Array

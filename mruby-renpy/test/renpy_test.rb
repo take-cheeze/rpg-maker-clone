@@ -1,0 +1,64 @@
+# Unit tests for mruby-renpy's .rpy parser and project layer, against
+# small synthetic sources.
+#
+# Full projects are validated against a real Ren'Py-shaped tree instead of
+# fixtures here -- scripts/renpy/testbed_check.rb drives this exact mrblib
+# source under CRuby over a genuine project layout, the way
+# scripts/rpgu2u/testbed_check.rb does for U2U.
+
+# ---- Logical lines --------------------------------------------------------
+
+assert "Renpy::Script folds backslash and paren continuations" do
+  sc = Renpy::Script.parse("label start:\n    $ a = [1,\n         2]\n    \"hi\"\n")
+  kinds = sc.stmts.map(&:kind)
+  assert_equal [:label, :python_line, :say], kinds
+end
+
+assert "Renpy::Script strips comments but keeps # in strings" do
+  sc = Renpy::Script.parse("label start: # comment\n    \"a # b\"\n")
+  assert_equal [:label, :say], sc.stmts.map(&:kind)
+  assert_equal "a # b", sc.stmts[1].text
+end
+
+# ---- Statements -----------------------------------------------------------
+
+assert "Renpy::Script parses say with and without a speaker" do
+  sc = Renpy::Script.parse("label start:\n    \"narr\"\n    e \"hi\"\n")
+  assert_equal ["narr", "hi"], sc.stmts[1..2].map(&:text)
+  assert_equal [nil, "e"], sc.stmts[1..2].map(&:who)
+end
+
+assert "Renpy::Script parses menu and choices" do
+  src = "label start:\n    menu:\n        \"a\":\n            jump x\n        \"b\":\n            jump y\n"
+  sc = Renpy::Script.parse(src)
+  assert_equal [:label, :menu, :choice, :jump, :choice, :jump], sc.stmts.map(&:kind)
+  assert_equal ["a", "b"], sc.stmts.select { |s| s.kind == :choice }.map(&:text)
+end
+
+assert "Renpy::Script records labels, defines and images" do
+  src = "define e = Character(\"E\")\nimage bg = \"bg.png\"\nlabel start:\n    jump start\n"
+  sc = Renpy::Script.parse(src)
+  assert_equal 2, sc.labels["start"]
+  assert_equal 'Character("E")', sc.defines["e"]
+  assert_equal '"bg.png"', sc.images["bg"]
+end
+
+assert "Renpy::Script skips python and logs unknowns" do
+  src = "label start:\n    $ x = 1\n    python:\n        y = 2\n    frobnicate now\n"
+  sc = Renpy::Script.parse(src)
+  assert_equal [:label, :python_line, :python_line, :python_line, :unknown], sc.stmts.map(&:kind)
+  assert_equal 1, sc.unknowns.size
+end
+
+assert "Renpy::Script skips init python blocks" do
+  src = "label start:\n    init python:\n        x = 1\n    \"hi\"\n"
+  sc = Renpy::Script.parse(src)
+  assert_equal [:label, :python_line, :python_line, :say], sc.stmts.map(&:kind)
+  assert_equal 0, sc.unknowns.size
+end
+
+assert "Renpy::Script parses scene/show/hide/with/jump/call/return" do
+  src = "label s:\n    scene bg\n    show e\n    with d\n    hide e\n    call t\n    return\n"
+  sc = Renpy::Script.parse(src)
+  assert_equal [:label, :scene, :show, :with, :hide, :call, :return], sc.stmts.map(&:kind)
+end

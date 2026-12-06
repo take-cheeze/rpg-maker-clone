@@ -400,6 +400,7 @@ def rpg_maker_gems(conf, include_mvjs: true)
     conf.gem "#{MRUBY_ROOT}/../../mruby-rpgvx"
     conf.gem "#{MRUBY_ROOT}/../../mruby-wolf"
     conf.gem "#{MRUBY_ROOT}/../../mruby-rpgu2u"
+    conf.gem "#{MRUBY_ROOT}/../../mruby-renpy"
     conf.gem "#{MRUBY_ROOT}/../../mruby-mvjs" if include_mvjs
   end
 
@@ -452,11 +453,11 @@ def rpg_maker_gem_dispatch(conf, include_mvjs:, single_format_only: false)
   # the two builds keep exactly one code path instead of a parallel
   # single-maker special case.
   maker_gem_names = if single_format_only
-                       %w[mruby-rpg2k]
-                     else
-                       %w[mruby-rpg2k mruby-rpgxp mruby-rpgvx mruby-wolf mruby-rpgu2u] +
-                         (include_mvjs ? %w[mruby-mvjs] : [])
-                     end
+                        %w[mruby-rpg2k]
+                      else
+                        %w[mruby-rpg2k mruby-rpgxp mruby-rpgvx mruby-wolf mruby-rpgu2u mruby-renpy] +
+                          (include_mvjs ? %w[mruby-mvjs] : [])
+                      end
   src = "#{conf.build_dir}/mrbgems/rpg_maker_gem_dispatch.c"
 
   # Gems declared directly, at the top of rpg_maker_gems, rather than pulled
@@ -582,8 +583,8 @@ def rpg_maker_gem_dispatch(conf, include_mvjs:, single_format_only: false)
       # blocks the same way mvjs already had to (include_mvjs: false), rather
       # than assuming every maker this dispatch has ever known about is
       # still active.
-      rpg2k, rpgxp, rpgvx, wolf, rpgu2u, mvjs = maker_gem_names.zip(makers).to_h.values_at(
-        *%w[mruby-rpg2k mruby-rpgxp mruby-rpgvx mruby-wolf mruby-rpgu2u mruby-mvjs]
+      rpg2k, rpgxp, rpgvx, wolf, rpgu2u, renpy, mvjs = maker_gem_names.zip(makers).to_h.values_at(
+        *%w[mruby-rpg2k mruby-rpgxp mruby-rpgvx mruby-wolf mruby-rpgu2u mruby-renpy mruby-mvjs]
       )
       f.puts
       f.puts 'void rpg_maker_init_rpg2k_gem(mrb_state *mrb) {'
@@ -626,6 +627,15 @@ def rpg_maker_gem_dispatch(conf, include_mvjs:, single_format_only: false)
         maker_private['mruby-rpgu2u'].each(&emit_call)
         emit_call.call(rpgu2u)
         after_maker['mruby-rpgu2u'].each(&emit_call)
+        f.puts '  rpg_maker_gem_arena_trim(mrb);'
+        f.puts '}'
+      end
+      if renpy
+        f.puts
+        f.puts 'void rpg_maker_init_renpy_gem(mrb_state *mrb) {'
+        maker_private['mruby-renpy'].each(&emit_call)
+        emit_call.call(renpy)
+        after_maker['mruby-renpy'].each(&emit_call)
         f.puts '  rpg_maker_gem_arena_trim(mrb);'
         f.puts '}'
       end

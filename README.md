@@ -870,8 +870,19 @@
   tiles and stretched UV faces, z-ordered), falling back to occupancy
   colour blocks only where art is missing. Roofs read as floors and A1
   water blocks without one, so the castle is walkable and the moat is
-  not. `ruby scripts/rpgu2u/testbed_check.rb path/to/Project` validates
-  a project against the real format.
+   not. `ruby scripts/rpgu2u/testbed_check.rb path/to/Project` validates
+   a project against the real format.
+
+### Ren'Py
+
+- A **Ren'Py** visual-novel project (a folder with `game/*.rpy`) is
+  recognised and boots into its title menu: the script subset (labels, say,
+  menus, scene/show/hide, jumps) runs as a small interpreter rendering
+  dialogue and choices through the RGSS stack, sized from the project's own
+  `game/options.rpy` (`mruby-renpy`). Python lines, compiled-only `.rpyc`
+  and `.rpa` archives are refused with a clear log.
+  `ruby scripts/renpy/testbed_check.rb path/to/Project` parses every
+  script and reports what the subset skips.
 
 ### Window title
 - The window is named after the game that is running, so the desktop (and the
