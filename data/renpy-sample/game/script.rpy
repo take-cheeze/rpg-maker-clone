@@ -19,6 +19,8 @@ label start:
     pause 0.5
     window hide
     window auto
+    play sound audio/beep.wav
+    stop sound
     menu:
         "Go left":
             jump left

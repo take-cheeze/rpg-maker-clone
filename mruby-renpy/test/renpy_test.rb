@@ -87,6 +87,17 @@ assert "Renpy::Script parses pause and window" do
   assert_equal 0, sc.unknowns.size
 end
 
+assert "Renpy::Script parses audio statements" do
+  src = "label s:\n    play music \"tune.ogg\" fadein 1.5\n    play sound click.ogg\n    stop music fadeout 2\n    queue music next.ogg\n"
+  sc = Renpy::Script.parse(src)
+  plays = sc.stmts.select { |s| s.kind == :play }
+  assert_equal ["music \"tune.ogg\" fadein 1.5", "sound click.ogg"], plays.map(&:text)
+  assert_equal ["music", "sound"], plays.map(&:who)
+  assert_equal ["music fadeout 2"], sc.stmts.select { |s| s.kind == :stop }.map(&:text)
+  assert_equal ["music next.ogg"], sc.stmts.select { |s| s.kind == :queue }.map(&:text)
+  assert_equal 0, sc.unknowns.size
+end
+
 assert "Renpy.expand_text keeps plain text whole" do
   segs = Renpy.expand_text("hello there")
   assert_equal [["hello there", {}]], segs
@@ -126,4 +137,31 @@ end
 
 assert "Renpy.expand_text handles the empty string" do
   assert_equal [], Renpy.expand_text("")
+end
+
+# ---- Archive ----------------------------------------------------------------
+# The unpickler is pure (bytes in, value out), so it is testable without zlib;
+# the full header + index + member read is covered by
+# scripts/renpy/testbed_check.rb over a genuine fixture archive.
+
+assert "Renpy::Unpickler reads a dict of lists of tuples" do
+  # PROTO 4, EMPTY_DICT, MEMOIZE, MARK, SHORT_BINUNICODE "a", EMPTY_LIST,
+  # MEMOIZE, BININT1 7, BININT2 256, SHORT_BINBYTES "x", TUPLE3, MEMOIZE,
+  # APPEND, SETITEMS, STOP
+  blob = ("\x80\x04" "\x7d\x94" "\x28" "\x8c\x01a" "\x5d\x94" "\x4b\x07" \
+          "\x4d\x00\x01" "\x43\x01x" "\x87\x94" "\x61" "\x75" "\x2e").b
+  v = Renpy::Unpickler.new(blob).run
+  assert_equal({ "a" => [[7, 256, "x"]] }, v)
+end
+
+assert "Renpy::Unpickler refuses unknown opcodes" do
+  assert_raise(Renpy::Error) { Renpy::Unpickler.new("\x80\x04\xff".b).run }
+end
+
+assert "Renpy::Unpickler stops a truncated stream" do
+  assert_raise(Renpy::Error) { Renpy::Unpickler.new("\x80\x04\x8c\x05ab".b).run }
+end
+
+assert "Renpy::Archive refuses non-RPA files" do
+  assert_raise(Renpy::Error) { Renpy::Archive.new(__FILE__) }
 end

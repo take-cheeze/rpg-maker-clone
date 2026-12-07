@@ -91,8 +91,8 @@ uint64_t key_scan() {
 
 // TOUCH_PAD: a finger away from the centre holds the direction it is in, one
 // near the centre confirms. The controller reports portrait coordinates (x
-// across the 240 side, y down the 296 one); turned landscape, its y is the
-// game's x.
+// across the 240 side, y down the 296 one); turned landscape (MADCTL 0xA0),
+// the game's x runs against the controller's y and the game's y with its x.
 constexpr int kTouchCx = 120;
 constexpr int kTouchCy = 143;
 constexpr int kTouchDead = 30;
@@ -103,8 +103,8 @@ uint64_t touch_scan() {
   SL6806Touch t;
   if (!g_touch_ok || !sl6806_touch_read(&t) || !t.down)
     return 0;
-  const int gx = t.y - kTouchCy;
-  const int gy = kTouchCx - t.x;
+  const int gx = kTouchCy - t.y;
+  const int gy = t.x - kTouchCx;
   const int ax = gx < 0 ? -gx : gx;
   const int ay = gy < 0 ? -gy : gy;
   if (ax < kTouchDead && ay < kTouchDead)
@@ -161,6 +161,9 @@ void wio_display_draw_every_frame(void) {
 
 // One line of the 5x7 font, centred on x over `pad` columns of black, in game
 // coordinates.
+// One line of the 5x7 font, centred on game column x over `pad` columns of
+// black. Laid out and drawn in panel columns, not through push(): narrowing the
+// line would drop columns out of the glyphs.
 void wio_display_text(int32_t x,
                       int32_t y,
                       uint16_t rgb565,
@@ -171,13 +174,13 @@ void wio_display_text(int32_t x,
   while (text[n])
     ++n;
   const int32_t tw = n * SL6806_FONT_ADVANCE;
-  const int32_t w =
-      pad > tw ? (pad > kGameW ? kGameW : pad) : (tw > kGameW ? kGameW : tw);
-  int32_t left = x - w / 2;
+  const int32_t want = pad > tw ? pad : tw;
+  const int32_t w = want > kPanelW ? kPanelW : want;
+  int32_t left = g_col_dst[x < 0 ? 0 : (x > kGameW ? kGameW : x)] - w / 2;
   if (left < 0)
     left = 0;
-  if (left + w > kGameW)
-    left = kGameW - w;
+  if (left + w > kPanelW)
+    left = kPanelW - w;
   const int32_t tx = (w - tw) / 2;
   for (int32_t i = 0; i < w * kH; ++i)
     g_buf[i] = 0;
@@ -196,10 +199,7 @@ void wio_display_text(int32_t x,
           g_buf[row * w + px] = rgb565;
     }
   }
-  WioFlushHook hook = g_hook;
-  g_hook = nullptr;
-  push(left, y, w, kH, g_buf);
-  g_hook = hook;
+  panel_push(left, y, w, kH, g_buf);
 }
 
 void wio_lcd_read(int32_t, int32_t, int32_t w, int32_t h, uint16_t* out) {

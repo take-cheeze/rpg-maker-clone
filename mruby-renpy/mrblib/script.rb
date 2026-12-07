@@ -242,6 +242,15 @@ module Renpy
       if (m = line.match(/\Awindow\s+(show|hide|auto)\b/))
         return mk.call(:window, m[1])
       end
+      if (m = line.match(/\A(play|stop|queue)\s+(.+?)\s*\z/))
+        # Audio statements (renpy.org/doc/html/audio.html): the channel is
+        # the first word after the keyword; everything else (file and
+        # options, or just fadeout) stays in text for the runtime to sort
+        # out -- an option it does not know is logged, never an error.
+        rest = m[2]
+        channel = rest.split.first
+        return mk.call(m[1].to_sym, rest, channel)
+      end
       if (m = line.match(/\Adefine\s+([A-Za-z_][\w.]*)\s*=\s*(.+?)\s*\z/))
         return mk.call(:define, m[1], m[2])
       end
@@ -487,7 +496,7 @@ module Renpy
   # into a single script (first label definition wins).
   class Project
     attr_reader :dir, :stmts, :labels, :defines, :images, :unknowns,
-                :rpyc_only, :rpa_files
+                :rpyc_only, :rpa_files, :archives
 
     def self.project?(dir)
       game = "#{dir}/game"
@@ -511,12 +520,24 @@ module Renpy
       @unknowns = []
       @rpyc_only = []
       @rpa_files = []
+      @archives = {}
       load_scripts
     end
 
+    # A loose file shadows the archives, as in Ren'Py; a name that only an
+    # archive holds comes from there.
     def read(rel)
       path = "#{@dir}/#{rel}"
-      File.open(path, "rb") { |f| f.read }
+      begin
+        return File.open(path, "rb") { |f| f.read }
+      rescue StandardError
+        # StandardError: no SystemCallError in this mruby; a missing loose
+        # file just means "look in the archives".
+      end
+      @archives.each_value do |a|
+        return a.read(rel) if a.exist?(rel)
+      end
+      raise Error, "#{rel}: not found on disk or in any archive"
     end
 
     def title
@@ -562,6 +583,16 @@ module Renpy
         rpy.push(e) if e.end_with?(".rpy")
         rpyc.push(e) if e.end_with?(".rpyc")
         @rpa_files.push(e) if e.end_with?(".rpa")
+      end
+      # Open archives before the scripts are read, so a project whose .rpy
+      # files live inside one still loads (loose files shadow them). A
+      # corrupt archive is refused by name and the others still open.
+      @rpa_files.sort.each do |e|
+        begin
+          @archives[e] = Archive.open("#{game}/#{e}")
+        rescue Error => err
+          $stderr.puts "[RENPY] game/#{e}: #{err.message}"
+        end
       end
       rpy.sort.each do |e|
         src = read("game/#{e}")

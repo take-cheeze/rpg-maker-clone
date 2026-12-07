@@ -29,7 +29,12 @@ class RenpyVN
       $stderr.puts "[RENPY] game/#{e}: no matching .rpy; compiled-only script not run"
     end
     @project.rpa_files.each do |e|
-      $stderr.puts "[RENPY] game/#{e}: archives not read in M1"
+      a = @project.archives[e]
+      if a.nil?
+        $stderr.puts "[RENPY] game/#{e}: archive not readable"
+      else
+        $stderr.puts "[RENPY] game/#{e}: #{a.entries.size} entries (RPA-#{a.version})"
+      end
     end
     @refused = false
     if @project.stmts.empty? &&
@@ -618,6 +623,9 @@ class RenpyVN
           # is drawn here yet, so it is logged and skipped.
           $stderr.puts "[RENPY-WINDOW] #{s.text}"
           @pc += 1
+        when :play, :stop, :queue
+          run_audio(s.kind, s.text.to_s, s.who)
+          @pc += 1
         when :define, :image, :init_begin, :python_line, :label, :choice
           @pc += 1
         else
@@ -626,6 +634,83 @@ class RenpyVN
         end
       end
       @on_quit.call if done?
+    end
+
+    # Audio statements (renpy.org/doc/html/audio.html), mapped onto
+    # RGSS::Audio: music is the BGM channel, sound and voice are SE (RGSS
+    # has no separate voice channel), everything else (audio, custom
+    # channels) is logged as unsupported rather than guessed at. The file is
+    # the first quoted-looking token after the channel; options
+    # (fadein/fadeout/loop/volume/...) map where the API has them and are
+    # logged otherwise. Every action logs [RENPY-AUDIO] so headless runs can
+    # assert it.
+    def run_audio(kind, rest, channel)
+      words = rest.split
+      words.shift  # the channel, already captured
+      case kind
+      when :play
+        file = words.shift
+        if file.nil?
+          $stderr.puts "[RENPY-AUDIO] play #{channel}: no file"
+          return
+        end
+        opts = parse_audio_opts(words)
+        case channel
+        when "music"
+          RGSS::Audio.bgm_play(file, opts["volume"] || 100, 100, 0, opts["fadein"] || 0)
+          $stderr.puts "[RENPY-AUDIO] play music -> #{file}"
+        when "sound", "voice"
+          RGSS::Audio.se_play(file, opts["volume"] || 100)
+          note = channel == "voice" ? " (voice on the SE channel)" : ""
+          $stderr.puts "[RENPY-AUDIO] play #{channel} -> #{file}#{note}"
+        else
+          $stderr.puts "[RENPY-AUDIO] play #{channel}: channel not backed"
+        end
+        opts.each do |k, v|
+          $stderr.puts "[RENPY-AUDIO] option #{k}=#{v} not applied" unless %w[volume fadein].include?(k)
+        end
+      when :stop
+        case channel
+        when "music"
+          RGSS::Audio.bgm_stop
+          $stderr.puts "[RENPY-AUDIO] stop music"
+        when "sound", "voice"
+          RGSS::Audio.se_stop
+          $stderr.puts "[RENPY-AUDIO] stop #{channel}"
+        else
+          $stderr.puts "[RENPY-AUDIO] stop #{channel}: channel not backed"
+        end
+      when :queue
+        $stderr.puts "[RENPY-AUDIO] queue #{channel}: not backed"
+      end
+    end
+
+    # "fadein 1.5 volume 0.5 loop" -> {"fadein" => 1500, "volume" => 50,
+    # "loop" => true}: numeric options are read as Ren'Py reads them
+    # (seconds for fades, 0..1 for volume) and converted to RGSS units
+    # (milliseconds, 0..100).
+    def parse_audio_opts(words)
+      opts = {}
+      i = 0
+      while i < words.size
+        w = words[i]
+        case w
+        when "fadein", "fadeout"
+          n = words[i + 1]
+          opts[w] = (n.to_f * 1000).to_i unless n.nil?
+          i += 2
+        when "volume"
+          n = words[i + 1]
+          opts[w] = (n.to_f * 100).to_i unless n.nil?
+          i += 2
+        when "loop", "noloop"
+          opts[w] = true
+          i += 1
+        else
+          i += 1
+        end
+      end
+      opts
     end
 
     # `nvl show` enters the full-screen mode, `nvl hide` leaves it (and

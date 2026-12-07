@@ -9,9 +9,10 @@
 #    hold (Array2D#[]= re-reads a foreign entry through the table's schema).
 # 2. Generated code: the real mruby-lcf mrblib plus fixtures, compiled under the closed world.
 #    Each positive shape gets an exact-class call and each refusal (subclass, reflection, singleton
-#    maker, dup, a mixed-class parameter, a block parameter, a Hash that looks like a row) keeps its
-#    guard or fallback. A read inside a `rescue` body and a parameter only the exact-class pool types
-#    are proven too.
+#    maker, dup, a mixed-class parameter, a Hash that looks like a row) keeps its
+#    guard or fallback. A read inside a `rescue` body, a parameter only the exact-class pool types,
+#    an `LCF.field` read, a literal chunk id, the row an Array2D#each block receives (also behind `|| []`), a
+#    blank_record row and a parameter declared an LCF file class are proven too.
 # 3. With BC2CPP_MRUBY_FULL and g++: the fixtures run on real mruby, interpreted and compiled, and
 #    must answer alike, nil holes, absent chunks and foreign rows included. The run repeats on a
 #    32-bit-`mrb_int` build (BC2CPP_MRUBY_FULL32, BC2CPP_MRBC32; scripts/bc2cpp/width_build.rb int32).
@@ -27,6 +28,7 @@ require_relative '../../tools/bc2cpp/world_root'
 require 'set'
 require 'stringio'
 require 'tmpdir'
+require 'fileutils'
 require_relative '../../tools/bc2cpp/lcf_row_flow'
 require_relative '../bc2cpp/fixture_runtime'
 
@@ -383,11 +385,28 @@ HOST = <<~'RUBY'
       ai_row_level(row)
     end
     def ai_row_level(row); row[:initial_level].to_i; end
+    def field_level(i); LCF.field(@db[:player][i], :initial_level, 0) + 1; end
+    def field_table_name(i)
+      table = LCF.field(@db, :player)
+      return '' unless table
+
+      row = table[i]
+      row ? row[:name] : ''
+    end
+    def chunk_name(i); @db[11][i][:name]; end
+    def blank_title
+      r = LCF::Array1D.blank_record(LCF::Schema::SAVE_TITLE)
+      r[:hero_name] = 'Al'
+      r[:hero_level] = 3
+      [r[:hero_name], r[:hero_level] + 1]
+    end
+    def field_mixed_row(flag); LCF.field(flag ? @db : { player: nil }, :player)[1]; end
   end
   class LrAi
     def initialize(db); @db = db; nil; end
     def row(i); @db[:player][i]; end
   end
+
 RUBY
 
 extra = %w[lcf.rb lcf_file.rb schema.rb].map { |f| ["mruby-lcf/mrblib/#{f}", File.read(File.join(MRBLIB, f))] }
@@ -452,7 +471,26 @@ Dir.mktmpdir do |dir|
   dup = code.call('dup_name')
   check.call('a value made by dup is not a proven file (dispatch stays)', flow_lines.call(dup).empty? && dispatches.call(dup).positive?)
   each = code.call('each_names')
-  check.call('a block parameter of Array2D#each is not proven a row', flow_lines.call(each).none? { |l| l.include?('LCF::Array1D#[]') })
+  check.call('LCF_EACH_ROWS: a block parameter of Array2D#each on a proven table is a row (exact call, no index dispatch)',
+             flow_lines.call(each).any? { |l| l.include?('LCF::Array1D#[]') } && !each.include?('bc2cpp_getidx('))
+  chunk = code.call('chunk_name')
+  check.call('LCF_INT_KEYS: a literal chunk id reads like its name (three exact calls, no index dispatch)',
+             flow_lines.call(chunk).map { |l| l[/-> (\S+)/, 1] } == %w[LCF::File#[] LCF::Array2D#[] LCF::Array1D#[]] &&
+             !chunk.include?('bc2cpp_getidx('))
+  blank = code.call('blank_title')
+  check.call('LCF_BLANK_RECORD_ROWS: a blank_record row of a schema constant is written and read by exact calls',
+             flow_lines.call(blank).any? { |l| l.include?('LCF::Array1D#[]=') } &&
+             flow_lines.call(blank).any? { |l| l.include?('LCF::Array1D#[] ') } &&
+             !blank.include?('bc2cpp_getidx(') && !blank.include?('bc2cpp_setidx('))
+  level = code.call('field_level')
+  check.call('LCF_FIELD_FLOW: LCF.field of an :int field with an Integer default proves the `+` operand Integer',
+             level.include?('NUMERIC_OPERAND_PROOF :+') && dispatches.call(level).zero?)
+  table_name = code.call('field_table_name')
+  check.call('LCF_FIELD_FLOW: a table read through LCF.field is indexed by exact calls',
+             flow_lines.call(table_name).map { |l| l[/-> (\S+)/, 1] } == %w[LCF::Array2D#[] LCF::Array1D#[]] &&
+             !table_name.include?('bc2cpp_getidx('))
+  check.call('LCF_FIELD_FLOW: LCF.field of what may be a Hash proves nothing (the index keeps its dispatch)',
+             code.call('field_mixed_row').include?('bc2cpp_getidx('))
   mixed = code.call('mixed_name')
   check.call('a row that may be a Hash keeps the class-gated index',
              flow_lines.call(mixed).none? { |l| l.include?('LCF::Array1D#[]') } && mixed.include?('bc2cpp_getidx('))
@@ -469,16 +507,104 @@ Dir.mktmpdir do |dir|
 end
 
 Dir.mktmpdir do |dir|
-  saved = ENV.values_at('BC2CPP_LCF_KEY_HANDLERS', 'BC2CPP_EXACT_LCF_ENTRY')
-  ENV['BC2CPP_LCF_KEY_HANDLERS'] = ENV['BC2CPP_EXACT_LCF_ENTRY'] = '0'
+  switches = %w[BC2CPP_LCF_KEY_HANDLERS BC2CPP_EXACT_LCF_ENTRY BC2CPP_LCF_EACH_ROWS BC2CPP_LCF_FIELD_FLOW BC2CPP_LCF_INT_KEYS
+                BC2CPP_LCF_BLANK_RECORD_ROWS]
+  saved = ENV.values_at(*switches)
+  switches.each { |k| ENV[k] = '0' }
   begin
     cpp, = compile.call(HOST, %w[LrHost LrAi], dir)
   ensure
-    %w[BC2CPP_LCF_KEY_HANDLERS BC2CPP_EXACT_LCF_ENTRY].zip(saved).each { |k, v| ENV[k] = v }
+    switches.zip(saved).each { |k, v| ENV[k] = v }
   end
-  check.call('both switches off leave the rescued read and the unpooled parameter untyped',
+  check.call('the switches off leave the rescued read, the unpooled parameter, the each row and the LCF.field table untyped',
              rescue_body.call(cpp, 'LrHost', 'rescued_blank$3f').include?('bc2cpp_getidx(') &&
-             method_code.call(cpp, 'LrHost', 'ai_row_level').include?('bc2cpp_getidx('))
+             method_code.call(cpp, 'LrHost', 'ai_row_level').include?('bc2cpp_getidx(') &&
+             method_code.call(cpp, 'LrHost', 'each_names').include?('bc2cpp_getidx(') &&
+             method_code.call(cpp, 'LrHost', 'field_table_name').include?('bc2cpp_getidx(') &&
+             method_code.call(cpp, 'LrHost', 'chunk_name').include?('bc2cpp_getidx(') &&
+             method_code.call(cpp, 'LrHost', 'blank_title').include?('bc2cpp_getidx('))
+end
+
+# DECLARED_LCF_ENTRY: a parameter declared an LCF file class (checked on entry) is that file whatever its callers pass;
+# an optional `?LCF::Database?` one is that file or nil.
+DECLARED = <<~'RUBY'
+  class LrDecl
+    def name_of(db, i); db[:player][i][:name]; end
+    def opt_name(i, db = nil)
+      return '' unless db
+
+      db[:player][i][:name]
+    end
+  end
+  class LrHost
+    def some_db; [@db].first; end
+    def decl_names
+      d = LrDecl.new
+      [d.name_of(@db, 1), d.name_of(some_db, 1), d.opt_name(1, @db), d.opt_name(1)]
+    end
+  end
+RUBY
+DECLARED_SIG = <<~'RBS'
+  class LrDecl
+    def name_of: (LCF::Database db, Integer i) -> untyped
+    def opt_name: (Integer i, ?LCF::Database? db) -> untyped
+  end
+RBS
+[[nil, true], ['0', false]].each do |switch, proven|
+  Dir.mktmpdir do |dir|
+    sigs = File.join(dir, 'sig')
+    FileUtils.mkdir_p(sigs)
+    File.write(File.join(sigs, 'decl.rbs'), DECLARED_SIG)
+    saved = ENV.values_at('BC2CPP_SIG_DIRS', 'BC2CPP_DECLARED_LCF_ENTRY')
+    ENV['BC2CPP_SIG_DIRS'] = sigs
+    ENV['BC2CPP_DECLARED_LCF_ENTRY'] = switch
+    begin
+      cpp, = compile.call("#{HOST}\n#{DECLARED}", %w[LrHost LrAi LrDecl], dir)
+    ensure
+      ENV['BC2CPP_SIG_DIRS'], ENV['BC2CPP_DECLARED_LCF_ENTRY'] = saved
+    end
+    name_of = method_code.call(cpp, 'LrDecl', 'name_of').to_s
+    opt = method_code.call(cpp, 'LrDecl', 'opt_name').to_s
+    typed = [name_of, opt].all? { |c| flow_lines.call(c).size == 3 && !c.include?('bc2cpp_getidx(') }
+    if proven
+      check.call('DECLARED_LCF_ENTRY: a declared LCF::Database parameter (required, or optional and nil) reads by exact calls ' \
+                 'though a caller passes an unproven value', typed)
+    else
+      check.call('BC2CPP_DECLARED_LCF_ENTRY=0 leaves the declared parameter to its callers (index dispatch stays)',
+                 !typed && name_of.include?('bc2cpp_getidx('))
+    end
+  end
+end
+
+# LCF_EACH_EMPTY_ARM: `(tbl || []).each` types the row; the core Array#each the empty literal would run must be the
+# compiled core body (array_each_core?), so this compile includes mruby's core.
+EMPTY_ARM = <<~'RUBY'
+  class LrHost
+    def empty_arm_names
+      out = []
+      (@db[:player] || []).each { |_id, row| out << row[:name] }
+      out
+    end
+  end
+RUBY
+[[nil, true], ['0', false]].each do |switch, proven|
+  Dir.mktmpdir do |dir|
+    saved = ENV['BC2CPP_LCF_EACH_EMPTY_ARM']
+    ENV['BC2CPP_LCF_EACH_EMPTY_ARM'] = switch
+    begin
+      cpp, = runtime.generate(PRELUDE + HOST + EMPTY_ARM, dir, only_owners: %w[LrHost LrAi] + LCF_OWNERS, extra: extra,
+                                                                core: true)
+    ensure
+      ENV['BC2CPP_LCF_EACH_EMPTY_ARM'] = saved
+    end
+    arm = method_code.call(cpp, 'LrHost', 'empty_arm_names').to_s
+    typed = flow_lines.call(arm).any? { |l| l.include?('LCF::Array1D#[]') } && !arm.include?('bc2cpp_getidx(')
+    if proven
+      check.call('LCF_EACH_EMPTY_ARM: `(tbl || []).each` types the row (the empty literal never yields)', typed)
+    else
+      check.call('BC2CPP_LCF_EACH_EMPTY_ARM=0 leaves the row of `(tbl || []).each` untyped', !typed)
+    end
+  end
 end
 
 refusal = lambda do |extra_source, why, reason|
@@ -564,6 +690,16 @@ else
             call(M, "via_send", host, "via_send");
             call(M, "dup_name", host, "dup_name");
             call(M, "each_names", host, "each_names");
+            mrb_value lv1 = mrb_fixnum_value(1), lv3 = mrb_fixnum_value(3), lv99 = mrb_fixnum_value(99);
+            call(M, "field_level(1)", host, "field_level", 1, &lv1);
+            call(M, "chunk_name(1)", host, "chunk_name", 1, &lv1);
+            call(M, "blank_title", host, "blank_title");
+            call(M, "field_level(99)", host, "field_level", 1, &lv99);
+            call(M, "field_table_name(3)", host, "field_table_name", 1, &lv3);
+            call(M, "field_table_name(99)", host, "field_table_name", 1, &lv99);
+            mrb_value ft = mrb_true_value(), ff = mrb_false_value();
+            call(M, "field_mixed_row(true)", host, "field_mixed_row", 1, &ft);
+            call(M, "field_mixed_row(false)", host, "field_mixed_row", 1, &ff);
             mrb_value t = mrb_true_value(), f = mrb_false_value();
             call(M, "mixed_name(true)", host, "mixed_name", 1, &t);
             call(M, "mixed_name(false)", host, "mixed_name", 1, &f);
