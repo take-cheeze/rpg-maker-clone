@@ -267,8 +267,8 @@ def plan(elf, map_path, objdump, text_fragment):
 
 
 def internal_fragment(fragment, p):
-    """qspi_xip_internal.ld with each statement that took a `down` section spelled out as the sections it took, less
-    those, and the `up` sections pinned after it."""
+    """qspi_xip_internal.ld with each statement that matches a `down` section spelled out as the sections it took in
+    the first link, less those, and the `up` sections pinned after it."""
     lines = [l for l in open(fragment).read().split("\n") if l.strip()]
     # The first two statements of .text are .sketch_boot's and .isr_vector's; the fragment's lines follow.
     if p.statements != len(lines) + 2:
@@ -282,7 +282,10 @@ def internal_fragment(fragment, p):
     out = []
     for i, line in enumerate(lines):
         names = took.get(i, [])
-        if down.intersection(names):
+        # A later statement whose globs match a `down` section would take it once the earlier one no longer does.
+        m = re.match(r"^\S+\((.*)\)$", line.strip())
+        pats = m.group(1).split() if m else []
+        if any(fnmatch.fnmatchcase(n, g) for n in down for g in pats):
             kept = [n for n in names if n not in down]
             if kept:
                 out.append("*(%s)" % " ".join(kept))

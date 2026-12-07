@@ -128,7 +128,9 @@ def _check(first, second):
     """Every function keeps the unwind entries it had in the first link (a moved one is otherwise unwound wrongly)."""
     a, b = _exidx(first), _exidx(second)
     sa, sb = [e[0] for e in a], [e[0] for e in b]
-    fa, fb = _functions(first), _functions(second)
+    # The linker's veneers come and go with VENEER_PLACE's moves (app/wio/veneer_place.py); a throw never starts in or
+    # unwinds through one.
+    fa, fb = ({n: v for n, v in _functions(e).items() if not n.endswith("_veneer")} for e in (first, second))
     bad = [n for n in fa if n in fb and _unwind_of(a, sa, *fa[n]) != _unwind_of(b, sb, *fb[n])]
     if bad or set(fa) != set(fb):
         raise SystemExit("exidx_merge: the reordered link changed unwind entries of %s" % (bad[:5] or "the symbol set"))
