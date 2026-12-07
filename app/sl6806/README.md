@@ -28,8 +28,13 @@ The payload never returns USB to the boot ROM: the player answers USB again only
 mode. A power cycle without the bootloader button starts nothing usable (nothing boots this firmware from flash yet):
 run `upload.bash` again, which skips the unchanged flash.
 
-The game is RPG_RT's files (no `Music`, `Sound` or `Movie`: there is no audio), packed by `scripts/wio/game_rom.rb`;
-code and game share the 3.9 MiB, and the link reports what is left.
+The game is RPG_RT's files (no `Music`, `Sound` or `Movie`: there is no audio), packed by `scripts/wio/game_rom.rb`
+with its palette images decoded in, so they are drawn from flash instead of the heap; code and game share the 3.9 MiB.
+`ruby scripts/gen/walk-game.rb DIR` writes a small game with one walkable map.
+
+The flash is read four bits at a time when its chip's QE bit (status register 2) is set, about twice as fast as
+otherwise. The firmware only reads QE; set it once with the chip's own write-status command (06h, then 01h with
+SR1 and 0x02).
 
 ## Screen and controls
 

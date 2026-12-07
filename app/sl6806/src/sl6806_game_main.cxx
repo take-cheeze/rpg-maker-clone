@@ -45,7 +45,7 @@ unsigned heap_in_use() {
 }
 
 int32_t draw_wrapped(int32_t y, uint16_t colour, const char* text) {
-  constexpr size_t kLineChars = 52;
+  constexpr size_t kLineChars = 49;  // 6-pixel cells across the 296-pixel panel
   char line[kLineChars + 1];
   while (*text && y < 240 - kLineH) {
     size_t n = std::strlen(text);

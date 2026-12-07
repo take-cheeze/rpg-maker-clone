@@ -20,6 +20,7 @@ SECTIONS
     {
         __image_start = .;
         KEEP(*(.text._xip_open))    /* must be first: the entry is 0x00820000|1 (src/sl6806_xip_open.c) */
+        KEEP(*(.text._xip_open.*))
         KEEP(*(.text._start))
     } > RAM
 

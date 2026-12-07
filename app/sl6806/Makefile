@@ -94,7 +94,7 @@ GOTHIC ?= $(MRUBY_BUILD_DIR)/mrbgems/mruby-rgss/gothic.bin
 # The game image, padded to whole 4 KiB sectors, with the room the flash has left after the code.
 $(BUILD_DIR)/game.bin: $(BUILD_DIR)/xip.bin $(ROOT)/scripts/wio/game_rom.rb
 	ruby $(ROOT)/scripts/wio/game_rom.rb $@ $(GAME_DIR) \
-	  --no-bitmaps $(if $(wildcard $(GOTHIC)),--add $(GOTHIC):/gothic.bin) \
+	  $(if $(wildcard $(GOTHIC)),--add $(GOTHIC):/gothic.bin) \
 	  --limit $$(( 0x3E9000 - ($$(stat -c %s $(BUILD_DIR)/xip.bin) + 4095) / 4096 * 4096 ))
 
 clean:
