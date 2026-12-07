@@ -8,6 +8,7 @@ import os
 import re
 import shlex
 import struct
+import sys
 
 Import("env")  # noqa: F821
 
@@ -127,7 +128,9 @@ def _check(first, second):
     """Every function keeps the unwind entries it had in the first link (a moved one is otherwise unwound wrongly)."""
     a, b = _exidx(first), _exidx(second)
     sa, sb = [e[0] for e in a], [e[0] for e in b]
-    fa, fb = _functions(first), _functions(second)
+    # The linker's veneers come and go with VENEER_PLACE's moves (app/wio/veneer_place.py); a throw never starts in or
+    # unwinds through one.
+    fa, fb = ({n: v for n, v in _functions(e).items() if not n.endswith("_veneer")} for e in (first, second))
     bad = [n for n in fa if n in fb and _unwind_of(a, sa, *fa[n]) != _unwind_of(b, sb, *fb[n])]
     if bad or set(fa) != set(fb):
         raise SystemExit("exidx_merge: the reordered link changed unwind entries of %s" % (bad[:5] or "the symbol set"))
@@ -167,9 +170,18 @@ def _link(target, source, env):
         anchor = "KEEP(*(.isr_vector))"
     if text.count(anchor) != 1:
         raise SystemExit("exidx_merge: %s has no single %s to order .text after" % (script, anchor))
+    text = text.replace(anchor, '%s\n\t\tINCLUDE "%s"' % (anchor, order))
+    # VENEER_PLACE (app/wio/veneer_place.py): the second link takes the internal pins from veneer_internal.ld.
+    pins = "INCLUDE qspi_xip_internal.ld"
+    veneer = None
+    if os.environ.get("WIO_VENEER_PLACE") != "0" and text.count(pins) == 1:
+        veneer = os.path.join(build, "veneer_internal.ld")
+        with open(veneer, "w") as f:
+            f.write(open(_find("qspi_xip_internal.ld", cmd)).read())
+        text = text.replace(pins, 'INCLUDE "%s"' % veneer)
     merged = os.path.join(build, "exidx_merge.ld")
     with open(merged, "w") as f:
-        f.write(text.replace(anchor, '%s\n\t\tINCLUDE "%s"' % (anchor, order)))
+        f.write(text)
     cmd[idx] = merged
     open(order, "w").close()
     first = os.path.join(build, "exidx_first.elf")
@@ -181,11 +193,27 @@ def _link(target, source, env):
     lines = _order(first, first_map)
     with open(order, "w") as f:
         f.write("\n".join(lines) + "\n")
+    placed = None
+    if veneer:
+        sys.path.insert(0, os.path.join(env.subst("$PROJECT_DIR"), "app", "wio"))
+        import veneer_place
+
+        objcopy = env.subst("$OBJCOPY").split()[0]
+        objdump = env.WhereIs(os.path.basename(objcopy).replace("objcopy", "objdump"))
+        if not objdump:
+            raise SystemExit("exidx_merge: no objdump next to %s for veneer_place" % objcopy)
+        placed = veneer_place.plan(first, first_map, objdump, _find("qspi_xip_text.ld", cmd))
+        with open(veneer, "w") as f:
+            f.write(veneer_place.internal_fragment(_find("qspi_xip_internal.ld", cmd), placed))
     status = env.Execute(" ".join(shlex.quote(a) for a in cmd))
     if status or not os.path.isfile(elf):
         return status or 1
     before, after = _check(first, elf)
     print("exidx_merge: %d sections grouped, .ARM.exidx %d -> %d entries" % (len(lines), before, after))
+    if placed:
+        veneer_place.verify(elf, placed)
+        print("veneer_place: %d functions to internal flash, %d to QSPI; %d veneers in the first link, %d expected"
+              % (len(placed.up), len(placed.down), placed.veneers, placed.veneers - placed.before + placed.after))
     return 0
 
 
