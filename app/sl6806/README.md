@@ -22,10 +22,11 @@ scripts/sl6806/upload.bash build-sl6806/app                               # play
 
 `upload.bash` writes the code and the game image to the flash (skipped when the flash already holds them; otherwise
 erased, written and read back) and starts the RAM payload that enters it. A flash write sometimes fails part-way and
-leaves the player deaf: power-cycle it into bootloader mode and run `upload.bash` again. The payload never returns USB to the boot ROM: the player answers
-USB again only after a power cycle into bootloader mode, and a power cycle without the bootloader button starts
-whatever the flash holds, which is not the stock firmware any more and not this one either (nothing boots it from
-flash yet: run `upload.bash` again, which skips the unchanged flash).
+leaves the player deaf: power-cycle it into bootloader mode and run `upload.bash` again.
+
+The payload never returns USB to the boot ROM: the player answers USB again only after a power cycle into bootloader
+mode. A power cycle without the bootloader button starts nothing usable (nothing boots this firmware from flash yet):
+run `upload.bash` again, which skips the unchanged flash.
 
 The game is RPG_RT's files (no `Music`, `Sound` or `Movie`: there is no audio), packed by `scripts/wio/game_rom.rb`;
 code and game share the 3.9 MiB, and the link reports what is left.
