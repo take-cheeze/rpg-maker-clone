@@ -5,7 +5,7 @@ code through QBE and links the unchanged LCF codec, RGSS Profiler and StringIO s
 It compiles the complete `mruby-lcf/mrblib/lcf.rb`, including real record/table
 construction, dense and sparse iteration, CP932 fields and byte-exact serialization.
 Event and move-command checks cover signed parameters, event indexing and command caching.
-The check loads mruby's `Enumerable#entries`/`#to_a`, `StopIteration` class and
+The check loads mruby's core `Enumerable` module (excluding `#hash`/`#sort`), the enumerator gem's Enumerable extensions, `StopIteration` class and
 the complete StringIO Ruby source. It checks line iteration, open cleanup,
 nonblocking IO, fiber identity across resumes and GC, and hosted file mapping:
 

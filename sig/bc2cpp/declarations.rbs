@@ -691,12 +691,15 @@ class RenpyVN::MenuScene
 end
 # bc2cpp-native: base_renpy
 class RenpyVN::PlayScene
+  def apply_nvl: (untyped) -> untyped
   def clear_shown: () -> untyped
   def collect_choices: (untyped) -> untyped
   def done?: () -> untyped
   def hide_sprite: (untyped) -> untyped
   def initialize: (untyped, untyped, untyped, untyped, ?untyped) -> untyped
+  def nvl_add: (untyped) -> untyped
   def probe_drive: () -> untyped
+  def redraw_nvl: () -> untyped
   def refresh_choices: () -> untyped
   def restore_state: (untyped) -> untyped
   def save_state: () -> untyped

@@ -311,3 +311,37 @@ raise 'Enumerable chunk handles separators and singletons' unless special_chunks
 
 adjacent_chunks = BridgeCursorArguments.new.to_enum(:each, 1, 2, 4, 5).chunk_while { |left, right| right == left + 1 }
 raise 'Enumerable chunk_while groups adjacent values' unless adjacent_chunks.to_a == [[1, 2], [4, 5]]
+
+class BridgeEnumValue
+  include Enumerable
+
+  def initialize(values)
+    @values = values
+  end
+
+  def each(&block)
+    @values.each(&block)
+  end
+end
+
+bridge_enum = BridgeEnumValue.new([3, 1, 2])
+raise 'Enumerable entries' unless bridge_enum.entries == [3, 1, 2]
+raise 'Enumerable to_a' unless bridge_enum.to_a == [3, 1, 2]
+raise 'Enumerable all true' unless bridge_enum.all? { |value| value > 0 }
+raise 'Enumerable all false' if bridge_enum.all? { |value| value > 2 }
+raise 'Enumerable any true' unless bridge_enum.any? { |value| value == 2 }
+raise 'Enumerable any false' if bridge_enum.any? { |value| value == 9 }
+raise 'Enumerable collect' unless bridge_enum.collect { |value| value + 1 } == [4, 2, 3]
+raise 'Enumerable detect' unless bridge_enum.detect { |value| value.even? } == 2
+raise 'Enumerable select' unless bridge_enum.select { |value| value.odd? } == [3, 1]
+raise 'Enumerable reject' unless bridge_enum.reject { |value| value.odd? } == [2]
+raise 'Enumerable include' unless bridge_enum.include?(2)
+raise 'Enumerable inject sum' unless bridge_enum.inject(0) { |sum, value| sum + value } == 6
+raise 'Enumerable max' unless bridge_enum.max == 3
+raise 'Enumerable min' unless bridge_enum.min == 1
+mapped = []
+each_index_return = bridge_enum.each_with_index { |value, index| mapped << [value, index] }
+raise 'Enumerable each_with_index yields' unless mapped == [[3, 0], [1, 1], [2, 2]]
+raise 'Enumerable each_with_index returns self' unless each_index_return.equal?(bridge_enum)
+
+raise 'Enumerable partition' unless bridge_enum.partition { |value| value.odd? } == [[3, 1], [2]]
