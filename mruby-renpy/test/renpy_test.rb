@@ -87,6 +87,17 @@ assert "Renpy::Script parses pause and window" do
   assert_equal 0, sc.unknowns.size
 end
 
+assert "Renpy::Script parses audio statements" do
+  src = "label s:\n    play music \"tune.ogg\" fadein 1.5\n    play sound click.ogg\n    stop music fadeout 2\n    queue music next.ogg\n"
+  sc = Renpy::Script.parse(src)
+  plays = sc.stmts.select { |s| s.kind == :play }
+  assert_equal ["music \"tune.ogg\" fadein 1.5", "sound click.ogg"], plays.map(&:text)
+  assert_equal ["music", "sound"], plays.map(&:who)
+  assert_equal ["music fadeout 2"], sc.stmts.select { |s| s.kind == :stop }.map(&:text)
+  assert_equal ["music next.ogg"], sc.stmts.select { |s| s.kind == :queue }.map(&:text)
+  assert_equal 0, sc.unknowns.size
+end
+
 assert "Renpy.expand_text keeps plain text whole" do
   segs = Renpy.expand_text("hello there")
   assert_equal [["hello there", {}]], segs

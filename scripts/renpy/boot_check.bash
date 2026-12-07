@@ -89,6 +89,8 @@ elif [ "$MODE" = "choice" ]; then
   # text reaches the dialogue log intact.
   echo "$OUT" | grep -q '\[RENPY-TEXT\] wait' || { echo "boot_check: text wait marker not logged; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q 'Tagged {b}bold{/b} and {color=#f00}red{/color}, then {w} wait.' || { echo "boot_check: tagged dialogue missing; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -q '\[RENPY-AUDIO\] play sound -> audio/beep.wav' || { echo "boot_check: sound not played; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -q '\[RENPY-AUDIO\] stop sound' || { echo "boot_check: sound not stopped; full output:"; echo "$OUT"; exit 1; }
 else
   echo "$OUT" | grep -q '\[RENPY-SCENE\] start' || { echo "boot_check: no start scene; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-DIALOGUE\]' || { echo "boot_check: no dialogue line; full output:"; echo "$OUT"; exit 1; }

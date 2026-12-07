@@ -242,6 +242,15 @@ module Renpy
       if (m = line.match(/\Awindow\s+(show|hide|auto)\b/))
         return mk.call(:window, m[1])
       end
+      if (m = line.match(/\A(play|stop|queue)\s+(.+?)\s*\z/))
+        # Audio statements (renpy.org/doc/html/audio.html): the channel is
+        # the first word after the keyword; everything else (file and
+        # options, or just fadeout) stays in text for the runtime to sort
+        # out -- an option it does not know is logged, never an error.
+        rest = m[2]
+        channel = rest.split.first
+        return mk.call(m[1].to_sym, rest, channel)
+      end
       if (m = line.match(/\Adefine\s+([A-Za-z_][\w.]*)\s*=\s*(.+?)\s*\z/))
         return mk.call(:define, m[1], m[2])
       end
