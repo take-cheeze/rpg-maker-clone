@@ -1,0 +1,1 @@
+- The mrbbc engine bridge exercises mruby’s Enumerator#size and #inspect.
