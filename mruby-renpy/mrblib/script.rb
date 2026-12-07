@@ -259,6 +259,22 @@ module Renpy
   # displaying_images.html: .jpg, .jpeg, .png, .webp, .avif, .svg).
   IMAGE_EXTS = %w[.png .jpg .jpeg .webp .avif .svg].freeze
 
+  # Property keywords that can follow an image name in show/scene/hide
+  # (renpy.org/doc/html/displaying_images.html: at, as, behind, onlayer,
+  # zorder, plus the with clause). Image names never contain them, so the
+  # name is everything before the first one.
+  SHOW_PROPS = %w[at as behind onlayer zorder with].freeze
+
+  # Splits a show/hide/scene remainder into [image name, tag]: the name is
+  # the words before any property keyword, the tag its first word. Pure
+  # string logic, covered by the per-gem unit tests.
+  def self.show_parts(text)
+    words = text.strip.split
+    cut = words.index { |w| SHOW_PROPS.include?(w) } || words.size
+    name = words[0...cut].join(" ")
+    [name, name.split.first]
+  end
+
   # Ren'Py image resolution, without any rendering: an `image` statement
   # naming a file wins; otherwise the game/images/ tree is searched
   # recursively for a basename matching the image name case-insensitively.

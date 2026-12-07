@@ -634,6 +634,7 @@ end
 module Renpy
   def self.find_image: (untyped, untyped, untyped) -> untyped
   def self.resolve_image: (untyped, untyped) -> untyped
+  def self.show_parts: (untyped) -> untyped
 end
 # bc2cpp-native: base_renpy
 class Renpy::Error < StandardError
@@ -689,14 +690,17 @@ class RenpyVN::MenuScene
 end
 # bc2cpp-native: base_renpy
 class RenpyVN::PlayScene
+  def clear_shown: () -> untyped
   def collect_choices: (untyped) -> untyped
   def done?: () -> untyped
+  def hide_sprite: (untyped) -> untyped
   def initialize: (untyped, untyped, untyped, untyped) -> untyped
   def probe_drive: () -> untyped
   def refresh_choices: () -> untyped
   def set_background: (untyped) -> untyped
   def show_choices: (untyped) -> untyped
   def show_say: (untyped, untyped) -> untyped
+  def show_sprite: (untyped) -> untyped
   def step: () -> untyped
   def update: () -> untyped
   def update_choices: () -> untyped

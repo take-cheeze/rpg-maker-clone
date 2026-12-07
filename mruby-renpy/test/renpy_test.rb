@@ -57,6 +57,14 @@ assert "Renpy::Script skips init python blocks" do
   assert_equal 0, sc.unknowns.size
 end
 
+assert "Renpy.show_parts splits names, tags and properties" do
+  assert_equal ["eileen happy", "eileen"], Renpy.show_parts("eileen happy")
+  assert_equal ["eileen happy", "eileen"], Renpy.show_parts("eileen happy at right")
+  assert_equal ["bg room", "bg"], Renpy.show_parts("bg room with dissolve")
+  assert_equal ["moon", "moon"], Renpy.show_parts("moon behind mary")
+  assert_equal ["", nil], Renpy.show_parts("   ")
+end
+
 assert "Renpy::Script parses scene/show/hide/with/jump/call/return" do
   src = "label s:\n    scene bg\n    show e\n    with d\n    hide e\n    call t\n    return\n"
   sc = Renpy::Script.parse(src)

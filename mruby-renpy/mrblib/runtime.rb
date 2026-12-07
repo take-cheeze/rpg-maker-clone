@@ -157,6 +157,7 @@ class RenpyVN
       h = RGSS::Graphics.height
       @viewport = RGSS::Viewport.new(0, 0, w, h)
       @bg = RGSS::Sprite.new(@viewport)
+      @shown = {}
       @say = RGSS::Window.new(40, h - SAY_H, w - 80, SAY_H)
       @say.visible = false
       @choices_win = nil
@@ -340,10 +341,17 @@ class RenpyVN
             return
           end
         when :scene
+          clear_shown
           set_background(s.text)
           @pc += 1
-        when :show, :hide, :with
-          $stderr.puts "[RENPY] #{s.kind}: #{s.text}"
+        when :show
+          show_sprite(s.text)
+          @pc += 1
+        when :hide
+          hide_sprite(s.text)
+          @pc += 1
+        when :with
+          $stderr.puts "[RENPY] with: #{s.text} (transitions not drawn)"
           @pc += 1
         when :define, :image, :init_begin, :python_line, :label, :choice
           @pc += 1
@@ -388,6 +396,52 @@ class RenpyVN
       rescue StandardError => e
         $stderr.puts "[RENPY] scene: #{rel.inspect} failed to load: #{e.class}"
       end
+    end
+
+    # Layer displayables, one sprite per image tag: showing the same tag again
+    # replaces it in place, like the real engine. Sprites sit above the
+    # background in show order. A name that resolves to nothing (or whose art
+    # fails to load) logs and leaves the layer alone.
+    def show_sprite(desc)
+      name, tag = Renpy.show_parts(desc.to_s)
+      if name.empty?
+        $stderr.puts "[RENPY] show: empty image name"
+        return
+      end
+      rel = Renpy.resolve_image(@project, name)
+      if rel.nil?
+        $stderr.puts "[RENPY] show: no image for #{name.inspect}"
+        return
+      end
+      begin
+        art = RGSS::Bitmap.new(File.join(@project.dir, rel))
+        spr = @shown[tag]
+        if spr.nil?
+          spr = RGSS::Sprite.new(@viewport)
+          spr.z = 10 + @shown.size
+          @shown[tag] = spr
+        end
+        spr.bitmap = art
+        $stderr.puts "[RENPY-SHOW] #{name} -> #{rel}"
+      rescue StandardError => e
+        $stderr.puts "[RENPY] show: #{rel.inspect} failed to load: #{e.class}"
+      end
+    end
+
+    def hide_sprite(desc)
+      _, tag = Renpy.show_parts(desc.to_s)
+      spr = @shown.delete(tag)
+      if spr.nil?
+        $stderr.puts "[RENPY] hide: nothing showing for #{tag.inspect}"
+      else
+        spr.dispose
+        $stderr.puts "[RENPY-HIDE] #{tag}"
+      end
+    end
+
+    def clear_shown
+      @shown.each_value { |s| s.dispose }
+      @shown = {}
     end
   end
 end
