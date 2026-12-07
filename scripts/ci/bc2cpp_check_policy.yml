@@ -1004,6 +1004,13 @@ checks:
     - native_sources
     - full_library
     - cxx
+  scripts/bc2cpp/fixnum_guard_bounds_check.rb:
+    tier: runtime
+    capabilities:
+    - mrbc
+    - native_sources
+    - full_library
+    - cxx
   scripts/bc2cpp/bigint_slow_arms_check.rb:
     tier: runtime
     capabilities:
