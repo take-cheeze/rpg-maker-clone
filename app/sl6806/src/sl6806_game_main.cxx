@@ -1,9 +1,16 @@
 // The SL6806 game firmware: plays the RPG2000/2003 game image in the SPI flash
 // (scripts/wio/game_rom.rb, written by scripts/sl6806/upload.bash) on the P20
-// Player's panel. Built RUN_MODE=takeover: the engine runs from setup() and
-// never gives the boot ROM its USB loop back, so the boot shows its steps on
-// the panel, and anything that stops the game ends on a screen naming it.
-// Power-cycling into bootloader mode is the way back to USB.
+// Player's panel. The boot shows its steps on the panel, and anything that
+// stops the game ends on a screen naming it.
+//
+// Two builds (app/sl6806/Makefile):
+// - takeover (default): the engine runs from setup() and never gives the boot
+//   ROM its USB loop back; power-cycling into bootloader mode is the way back
+//   to USB.
+// - DEV=1 (SL6806_DEV): poll mode. Each poll of scripts/sl6806/monitor.bash
+//   runs one boot step or one frame, so USB stays up: the [SL6806] log reaches
+//   the monitor, and scripts/sl6806/upload.bash replaces the firmware with no
+//   power cycle (HOT_SWAP, sl6806.ld).
 
 #include <Arduino.h>
 #include <malloc.h>
@@ -19,6 +26,7 @@
 
 extern "C" unsigned rgss_wio_mrb_state_size(void);
 extern "C" void sl6806_console_write(const uint8_t* buf, size_t len);
+extern "C" void sl6806_flash_release(void);
 bool sl6806_touch_ready(void);
 
 namespace {
@@ -33,6 +41,9 @@ constexpr uint16_t kGrey = 0x8410;
 mrb_state* g_mrb = nullptr;
 int32_t g_status_y = 30;
 long g_frames = 0;
+
+enum class Step { kBegin, kOpen, kNew, kFrame, kStopped };
+Step g_step = Step::kBegin;
 
 void status(uint16_t colour, const char* text) {
   wio_display_text(kMidX, g_status_y, colour, kW, text);
@@ -68,9 +79,8 @@ int32_t draw_wrapped(int32_t y, uint16_t colour, const char* text) {
   return y;
 }
 
-// The panel says why the game stopped; it stays there until the player
-// power-cycles the board.
-[[noreturn]] void stop(const char* title, const char* detail) {
+// The panel and the log say why the game stopped; the steps stop running.
+void stop(const char* title, const char* detail) {
   wio_display_set_flush_hook(nullptr);
   for (int32_t y = 0; y < 240; y += 8)
     wio_display_text(kMidX, y, kWhite, kW, " ");
@@ -80,8 +90,7 @@ int32_t draw_wrapped(int32_t y, uint16_t colour, const char* text) {
   std::snprintf(heap, sizeof(heap), "heap: %u bytes in use", heap_in_use());
   draw_wrapped(y + kLineH, kGrey, heap);
   wio_logf("[SL6806] STOPPED: %s: %s\n", title, detail);
-  for (;;)
-    millis();
+  g_step = Step::kStopped;
 }
 
 void stop_on_exc(const char* title) {
@@ -94,11 +103,12 @@ void stop_on_exc(const char* title) {
   stop(title, detail);
 }
 
-[[noreturn]] void run_game() {
+void step_begin() {
   wio_input_init();
   if (!wio_display_begin(320, 240))
-    stop("Cannot start", "the panel did not come up");
-  wio_display_text(kMidX, 10, kWhite, kW, "rpg2k on SL6806");
+    return stop("Cannot start", "the panel did not come up");
+  wio_display_text(kMidX, 10, kWhite, kW,
+                   SL6806_DEV ? "rpg2k on SL6806 (dev)" : "rpg2k on SL6806");
   status(kGrey, sl6806_touch_ready() ? "Touch panel found"
                                      : "No touch panel: volume keys only");
   if (rgss_wio_mrb_state_size() != sizeof(mrb_state)) {
@@ -107,46 +117,113 @@ void stop_on_exc(const char* title) {
         detail, sizeof(detail),
         "mrb_state is %u bytes in libmruby, %u in the firmware: rebuild both",
         rgss_wio_mrb_state_size(), static_cast<unsigned>(sizeof(mrb_state)));
-    stop("Cannot start", detail);
+    return stop("Cannot start", detail);
   }
   if (!wio_game_rom_present())
-    stop("No game",
-         "No game image in the flash: write one with "
-         "scripts/sl6806/upload.bash.");
+    return stop("No game",
+                "No game image in the flash: write one with "
+                "scripts/sl6806/upload.bash.");
   status(kGrey, "Starting the engine");
-  WioGameOptions opt;
+  g_step = Step::kOpen;
+}
+
+WioGameOptions g_opt;
+
+void step_open() {
   const char* step = "";
-  g_mrb = wio_game_open(opt, &step);
+  g_mrb = wio_game_open(g_opt, &step);
   if (!g_mrb)
-    stop("Cannot start", "mrb_open_core failed: out of memory");
+    return stop("Cannot start", "mrb_open_core failed: out of memory");
   if (g_mrb->exc)
-    stop_on_exc(step);
+    return stop_on_exc(step);
   status(kGrey, "Loading the game");
-  if (!wio_game_new(g_mrb, opt, false))
-    stop_on_exc("RPG2k.new failed");
+  g_step = Step::kNew;
+}
+
+void step_new() {
+  if (!wio_game_new(g_mrb, g_opt, false))
+    return stop_on_exc("RPG2k.new failed");
   status(kGrey, "Game ready");
   wio_logf("[SL6806] game started, heap %u bytes in use\n", heap_in_use());
-  for (;;) {
-    if (!wio_game_frame(g_mrb)) {
-      if (wio_game_exited(g_mrb)) {
-        g_mrb->exc = nullptr;
-        stop("The game has ended", "The game quit (Shutdown on the title).");
-      }
-      stop_on_exc("The game stopped");
+  g_step = Step::kFrame;
+}
+
+void step_frame() {
+  if (!wio_game_frame(g_mrb)) {
+    if (wio_game_exited(g_mrb)) {
+      g_mrb->exc = nullptr;
+      return stop("The game has ended",
+                  "The game quit (Shutdown on the title).");
     }
-    char scene[64];
-    if (wio_game_scene(g_mrb, scene, sizeof(scene)))
-      wio_logf("[SL6806] frame %ld: scene %s, heap %u\n", g_frames, scene,
-               heap_in_use());
-    ++g_frames;
+    return stop_on_exc("The game stopped");
+  }
+  char scene[64];
+  if (wio_game_scene(g_mrb, scene, sizeof(scene)))
+    wio_logf("[SL6806] frame %ld: scene %s, heap %u\n", g_frames, scene,
+             heap_in_use());
+  ++g_frames;
+}
+
+void step() {
+  switch (g_step) {
+    case Step::kBegin:
+      return step_begin();
+    case Step::kOpen:
+      return step_open();
+    case Step::kNew:
+      return step_new();
+    case Step::kFrame:
+      return step_frame();
+    case Step::kStopped:
+      return;
   }
 }
 
-// STACK: the payload is entered on the boot ROM's stack, whose size nobody has
-// measured; the engine runs on this one. The ROM's USB loop is never returned
-// to (takeover), so nothing else uses the old one.
+// STACK: the payload is entered on the boot ROM's stack (and, in DEV, polled
+// on its USB handler's), whose size nobody has measured; the engine runs on
+// this one.
 constexpr size_t kStackBytes = 64 * 1024;
 __attribute__((aligned(8))) uint8_t g_stack[kStackBytes];
+
+// fn() on g_stack, back on the caller's stack when it returns. r4 is
+// callee-saved, so it carries the old stack pointer across the call.
+__attribute__((naked, noinline)) void on_engine_stack(void (*)(), void*) {
+  __asm__ volatile(
+      "push {r4, lr}\n"
+      "mov r4, sp\n"
+      "mov sp, r1\n"
+      "blx r0\n"
+      "mov sp, r4\n"
+      "pop {r4, pc}\n");
+}
+
+#if SL6806_DEV
+// The monitor's input: "release" puts the flash controller back the way the
+// boot ROM's own flash commands expect it, ahead of an upload.
+void read_commands() {
+  static char line[16];
+  static size_t len = 0;
+  while (Serial.available() > 0) {
+    const int c = Serial.read();
+    if (c == '\r' || c == '\n') {
+      line[len] = '\0';
+      if (std::strcmp(line, "release") == 0) {
+        g_step = Step::kStopped;
+        sl6806_flash_release();
+        wio_logf("[SL6806] RELEASED: flash in boot ROM mode, steps stopped\n");
+      }
+      len = 0;
+    } else if (len + 1 < sizeof(line)) {
+      line[len++] = static_cast<char>(c);
+    }
+  }
+}
+#endif
+
+[[noreturn]] void run_forever() {
+  for (;;)
+    step();
+}
 
 }  // namespace
 
@@ -154,11 +231,15 @@ void wio_log_write(const char* text, size_t len) {
   sl6806_console_write(reinterpret_cast<const uint8_t*>(text), len);
 }
 
+// No way back from operator new: the panel says so, and the board spins (in
+// DEV, USB goes with it).
 void wio_game_out_of_memory(size_t bytes) {
   char detail[80];
   std::snprintf(detail, sizeof(detail), "operator new: no room for %u bytes",
                 static_cast<unsigned>(bytes));
   stop("Out of memory", detail);
+  for (;;)
+    millis();
 }
 
 extern "C" uintptr_t sl6806_stack_floor(void) {
@@ -167,14 +248,14 @@ extern "C" uintptr_t sl6806_stack_floor(void) {
 
 void setup() {
   Serial.begin(115200);
-  void (*body)() = run_game;
-  __asm__ volatile(
-      "mov sp, %0\n"
-      "blx %1\n"
-      :
-      : "r"(g_stack + kStackBytes), "r"(body)
-      : "memory");
-  __builtin_unreachable();
+#if !SL6806_DEV
+  on_engine_stack(run_forever, g_stack + kStackBytes);
+#endif
 }
 
-void loop() {}
+void loop() {
+#if SL6806_DEV
+  read_commands();
+  on_engine_stack(step, g_stack + kStackBytes);
+#endif
+}

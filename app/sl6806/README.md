@@ -28,6 +28,13 @@ The payload never returns USB to the boot ROM: the player answers USB again only
 mode. A power cycle without the bootloader button starts nothing usable (nothing boots this firmware from flash yet):
 run `upload.bash` again, which skips the unchanged flash.
 
+## Developing without power cycles
+
+`SL6806_DEV=1 scripts/sl6806/build.bash ...` builds the same firmware in poll mode (into `BUILD_DIR/app-dev`): each
+poll of `scripts/sl6806/monitor.bash` runs one boot step or one frame, so USB stays up and the `[SL6806]` log shows in
+the monitor. The game runs only while the monitor does. To replace it, type `release` in the monitor (the engine stops
+and the flash goes back to the boot ROM's mode), quit the monitor, and run `upload.bash` again: no power cycle.
+
 The game is RPG_RT's files (no `Music`, `Sound` or `Movie`: there is no audio), packed by `scripts/wio/game_rom.rb`
 with its palette images decoded in, so they are drawn from flash instead of the heap; code and game share the 3.9 MiB.
 `ruby scripts/gen/walk-game.rb DIR` writes a small game with one walkable map.

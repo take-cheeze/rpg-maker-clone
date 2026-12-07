@@ -27,7 +27,15 @@ APP_SRC  := src/sl6806_game_main.cxx src/sl6806_hal.cxx src/sl6806_syscalls.cxx 
 
 ARCH     := -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard
 OPT      := -Os -ffunction-sections -fdata-sections -fno-common -g
-DEFS     := -DF_CPU=$(F_CPU)UL -DSL6806=1 -DSL6806_BUILD_PAYLOAD=1 -DSL6806_BUILD_FIRMWARE=0 -DSL6806_RUN_MODE=1
+# DEV=1: poll mode, one engine step per monitor poll, USB kept (src/sl6806_game_main.cxx). Build it into its own
+# BUILD_DIR: the objects do not track the flags.
+DEV      ?= 0
+ifeq ($(DEV),1)
+RUN_DEFS := -DSL6806_RUN_MODE=2 -DSL6806_DEV=1
+else
+RUN_DEFS := -DSL6806_RUN_MODE=1 -DSL6806_DEV=0
+endif
+DEFS     := -DF_CPU=$(F_CPU)UL -DSL6806=1 -DSL6806_BUILD_PAYLOAD=1 -DSL6806_BUILD_FIRMWARE=0 $(RUN_DEFS)
 # The libmruby's (build_config.rb's wio stanza): they size mrb_state, which sl6806_game_main.cxx checks at boot.
 MRB_DEFS := -DWIO_TERMINAL -DRGSS_WIO_EXTERNAL_HAL -DMRB_USE_CUSTOM_RO_DATA_P -DMRB_LINK_TIME_RO_DATA_P -DMRB_NO_FLOAT -DMRB_NO_PRESYM_NAMES -DMRB_ROM_CLASS_GRAPH \
             -DMRB_GRAY_STACK_SIZE=256 -DMRB_METHOD_CACHE_SIZE=64 -DMRB_ROWS_CACHE_SIZE=16 \
@@ -75,9 +83,13 @@ $(OBJ)/app/%.o: %.cxx
 	$(CXX) $(APP_CXXFLAGS) -c $< -o $@
 
 # HOT_RAM (sl6806.ld): the Wio's list of hot functions, as input-section patterns.
-$(BUILD_DIR)/ramtext.ld: ../wio/qspi_xip_hot.txt
+# HOT_SWAP: and the framework's USB callback with what it calls, so it is neither in the flash an upload rewrites nor
+# in the payload bytes an upload replaces.
+HOT_SWAP_OBJS := startup_payload sl6806_console wiring_time main
+$(BUILD_DIR)/ramtext.ld: ../wio/qspi_xip_hot.txt Makefile
 	@mkdir -p $(dir $@)
 	awk '$$1 == "internal" { g = $$2; printf "*(.text.%s .text.hot.%s .text.unlikely.%s)\n", g, g, g }' $< > $@
+	for o in $(HOT_SWAP_OBJS); do echo "*core/$$o.o(.text .text.* .rodata .rodata.*)" >> $@; done
 
 $(ELF): $(OBJS) sl6806.ld $(BUILD_DIR)/ramtext.ld $(MRUBY_BUILD_DIR)/lib/libmruby.a
 	$(CXX) $(LDFLAGS) -L$(BUILD_DIR) $(OBJS) $(LIBS) -o $@

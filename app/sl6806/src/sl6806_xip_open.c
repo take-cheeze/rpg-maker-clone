@@ -32,7 +32,13 @@
 #define ROM_FLASH_CMD ((int (*)(volatile uint32_t*, uint32_t))(0x8850u | 1u))
 #define ROM_CMD_READ_SR2 19u  // 0x35
 
+// The controller as the boot ROM left it, for sl6806_flash_release. In .data: _start zeroes .bss after this runs.
+static uint32_t g_rom_clk = 1, g_rom_read_cfg = 1, g_rom_pads = 1;
+
 __attribute__((used, noinline, section(".text._xip_open.fast"))) void sl6806_flash_fast(void) {
+  g_rom_clk = REG(FLASH_CLK);
+  g_rom_read_cfg = REG(XIP_READ_CFG);
+  g_rom_pads = REG(FLASH_PADS);
   REG(XIP_SIZE) = XIP_SIZE_4MIB;
   REG(FLASH_CLK) = (REG(FLASH_CLK) & ~FLASH_CLK_MASK) | FLASH_CLK_SRC1_DIV2;
   volatile uint32_t* h = ROM_FLASH_HANDLE;
@@ -44,6 +50,15 @@ __attribute__((used, noinline, section(".text._xip_open.fast"))) void sl6806_fla
     REG(FLASH_PADS) = (REG(FLASH_PADS) & 0xFF000000u) | FLASH_PADS_QUAD;
     REG(XIP_READ_CFG) = XIP_READ_QUAD_EB;
   }
+}
+
+// HOT_SWAP (SL6806_DEV): back to the boot ROM's read mode and clock, so its own flash commands run as they do on a
+// fresh boot; the window stays open, so the code that called this keeps running, slower.
+__attribute__((used, noinline, section(".text._xip_open.fast"))) void sl6806_flash_release(void) {
+  REG(XIP_READ_CFG) = g_rom_read_cfg;
+  REG(FLASH_PADS) = g_rom_pads;
+  REG(FLASH_CLK) = g_rom_clk;
+  __asm__ volatile("dsb\nisb" ::: "memory");
 }
 
 __attribute__((naked, used, section(".text._xip_open"))) void sl6806_xip_open(void) {

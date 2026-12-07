@@ -5,6 +5,7 @@
 #
 # Usage: scripts/sl6806/build.bash [BUILD_DIR, default ./build-sl6806] [GAME_DIR]
 #   SL6806_STEPS="lib app"  which halves to run (default both)
+#   SL6806_DEV=1            the poll-mode firmware (app/sl6806/README.md), into BUILD_DIR/app-dev
 # Needs what scripts/wio/build.bash needs (the nix `bc2cpp` shell) and the PlatformIO arm-none-eabi toolchain.
 set -euo pipefail
 
@@ -53,7 +54,9 @@ if [[ " $steps " == *" lib "* ]]; then
 fi
 
 if [[ " $steps " == *" app "* ]]; then
-  args=(BUILD_DIR="$build_dir/app" MRUBY_BUILD_DIR="$build_dir/wio" UNIALGO_DIR="$build_dir/unialgo"
+  app_dir="$build_dir/app"
+  [ "${SL6806_DEV:-0}" = 1 ] && app_dir="$build_dir/app-dev"
+  args=(BUILD_DIR="$app_dir" DEV="${SL6806_DEV:-0}" MRUBY_BUILD_DIR="$build_dir/wio" UNIALGO_DIR="$build_dir/unialgo"
         SL6806_DIR="$sl6806" PREFIX="$toolchain/arm-none-eabi-")
   [ -n "$game_dir" ] && args+=(GAME_DIR="$game_dir")
   make -C "$root/app/sl6806" "${args[@]}" -j"$(nproc)"
