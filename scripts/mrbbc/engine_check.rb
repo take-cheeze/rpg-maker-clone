@@ -59,8 +59,7 @@ Dir.mktmpdir('mrbbc-engine') do |dir|
   abort 'Enumerator class not found' unless cursor_class
 
   enum_extensions = cursor.value.statements.body.find { |node| node.is_a?(Prism::ModuleNode) && node.constant_path.full_name == 'Enumerable' }
-  zip = enum_extensions&.body&.body&.find { |node| node.is_a?(Prism::DefNode) && node.name == :zip }
-  abort 'Enumerable zip definition not found' unless zip
+  abort 'Enumerator Enumerable extensions not found' unless enum_extensions
 
   kernel_module = cursor.value.statements.body.find { |node| node.is_a?(Prism::ModuleNode) && node.constant_path.full_name == 'Kernel' }
   to_enum = kernel_module&.body&.body&.find { |node| node.is_a?(Prism::DefNode) && node.name == :to_enum }
@@ -75,7 +74,7 @@ Dir.mktmpdir('mrbbc-engine') do |dir|
   abort 'mruby StopIteration definition not found' unless stop_iteration
 
   primitive_path = File.join(dir, 'core_support.rb')
-  File.write(primitive_path, "module Enumerable\n#{none.location.slice}\n#{entries.location.slice}\n#{to_a.location.slice}\n#{zip.location.slice}\nend\n" \
+  File.write(primitive_path, "module Enumerable\n#{none.location.slice}\n#{entries.location.slice}\n#{to_a.location.slice}\nend\n#{enum_extensions.location.slice}\n" \
                             "#{stop_iteration.location.slice}\n#{cursor_class.location.slice}\n" \
                             "module Kernel\n#{to_enum.location.slice}\n#{enum_for.location.slice}\nend\n")
   values.each do |value|

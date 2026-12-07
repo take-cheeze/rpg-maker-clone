@@ -288,3 +288,26 @@ raise 'Array zip keeps its own behavior' unless array_zip == [[1, :value], [2, n
 array_zip_rows = []
 array_zip_result = [1, 2].zip([:value]) { |row| array_zip_rows << row }
 raise 'Array zip still yields rows and returns nil' unless array_zip_result.nil? && array_zip_rows == array_zip
+
+chunk_inputs = []
+chunks = BridgeCursorArguments.new.to_enum(:each, 1, 3, 2, 4).chunk do |value|
+  chunk_inputs << value
+  value % 2
+end
+raise 'Enumerable chunk is lazy' unless chunk_inputs.empty?
+raise 'Enumerable chunk groups adjacent equal keys' unless chunks.next == [1, [1, 3]] && chunks.next == [0, [2, 4]]
+
+special_chunks = BridgeCursorArguments.new.to_enum(:each, 1, 0, 2, 9, 3).chunk do |value|
+  if value == 0
+    :_separator
+  elsif value == 9
+    :_alone
+  else
+    :group
+  end
+end
+raise 'Enumerable chunk handles separators and singletons' unless special_chunks.to_a ==
+  [[:group, [1]], [:group, [2]], [:_alone, [9]], [:group, [3]]]
+
+adjacent_chunks = BridgeCursorArguments.new.to_enum(:each, 1, 2, 4, 5).chunk_while { |left, right| right == left + 1 }
+raise 'Enumerable chunk_while groups adjacent values' unless adjacent_chunks.to_a == [[1, 2], [4, 5]]

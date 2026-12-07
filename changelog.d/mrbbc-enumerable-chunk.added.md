@@ -1,0 +1,1 @@
+- The mrbbc engine bridge runs the enumerator gem’s Enumerable extensions, including lazy chunk and chunk_while.
