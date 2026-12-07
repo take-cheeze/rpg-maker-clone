@@ -636,8 +636,11 @@ end
 module Renpy
   def self.expand_text: (untyped) -> untyped
   def self.find_image: (untyped, untyped, untyped) -> untyped
+  def self.parse_save: (untyped, untyped) -> untyped
   def self.resolve_image: (untyped, untyped) -> untyped
   def self.show_parts: (untyped) -> untyped
+  def self.slot_label: (untyped, untyped) -> untyped
+  def self.slot_path: (untyped, untyped) -> untyped
   def self.style_of: (untyped) -> untyped
   def self.tag_of: (untyped) -> untyped
 end
@@ -719,14 +722,16 @@ class RenpyVN
   def build_menu_scene: () -> untyped
   def continue_saved: () -> untyped
   def initialize: (untyped) -> untyped
+  def load_slot: (untyped, ?untyped) -> untyped
   def main_loop: () -> untyped
   def start: () -> untyped
 end
 # bc2cpp-native: base_renpy
 class RenpyVN::MenuScene
-  def initialize: (untyped, untyped, untyped) -> untyped
+  def initialize: (untyped, untyped, untyped, untyped) -> untyped
   def refresh: () -> untyped
   def update: () -> untyped
+  def update_picker: () -> untyped
 end
 # bc2cpp-native: base_renpy
 class RenpyVN::PlayScene
@@ -746,7 +751,7 @@ class RenpyVN::PlayScene
   def refresh_choices: () -> untyped
   def restore_state: (untyped) -> untyped
   def run_audio: (untyped, untyped, untyped) -> untyped
-  def save_state: () -> untyped
+  def save_state: (?untyped) -> untyped
   def set_background: (untyped) -> untyped
   def show_choices: (untyped) -> untyped
   def show_say: (untyped, untyped) -> untyped
@@ -754,7 +759,14 @@ class RenpyVN::PlayScene
   def step: () -> untyped
   def update: () -> untyped
   def update_choices: () -> untyped
-  def self.load_state: (untyped) -> untyped
+  def update_save_picker: () -> untyped
+end
+# bc2cpp-native: base_renpy
+class RenpyVN::SlotPicker
+  def dispose: () -> untyped
+  def initialize: (untyped, untyped, untyped) -> untyped
+  def refresh: () -> untyped
+  def update: () -> untyped
 end
 
 # Native base RBS (scripts/bc2cpp/base_rbs_native.rb): mrb_define_* registrations, arity untyped.
