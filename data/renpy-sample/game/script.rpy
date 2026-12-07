@@ -10,6 +10,11 @@ label start:
     show eileen happy
     e "Hello, world."
     hide eileen
+    nvl show
+    "First NVL line."
+    "Second NVL line."
+    nvl clear
+    nvl hide
     menu:
         "Go left":
             jump left
