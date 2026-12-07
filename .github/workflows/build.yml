@@ -1743,6 +1743,7 @@ jobs:
           ~/.platformio/packages/toolchain-gccarmnoneeabi/bin/arm-none-eabi-nm .pio/build/wio_renode_game/firmware.elf |
             grep -q ' [VR] mrb_rom_class_graph$' || { echo '::error::wio_renode_game links no ROM class graph'; exit 1; }
           ruby scripts/wio/qspi_xip_check.rb .pio/build/wio_renode_game/firmware.elf
+          ruby scripts/wio/float_printf_check.rb .pio/build/wio_renode_game/firmware.elf
           ruby scripts/wio/qspi_xip_check.rb .pio/build/wio_renode_game_heapwalk/firmware.elf
 
       - name: Upload the Renode game firmware
