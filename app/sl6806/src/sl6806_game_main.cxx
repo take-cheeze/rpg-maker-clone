@@ -4,9 +4,9 @@
 // stops the game ends on a screen naming it.
 //
 // Two builds (app/sl6806/Makefile):
-// - takeover (default): the engine runs from setup() and never gives the boot
-//   ROM its USB loop back; power-cycling into bootloader mode is the way back
-//   to USB.
+// - default: the engine runs from setup() and never gives the boot ROM its USB
+//   loop back. The player becomes a USB serial port carrying the [SL6806] log;
+//   power-cycling into bootloader mode is the way back to uploads.
 // - DEV=1 (SL6806_DEV): poll mode. Each poll of scripts/sl6806/monitor.bash
 //   runs one boot step or one frame, so USB stays up: the [SL6806] log reaches
 //   the monitor, and scripts/sl6806/upload.bash replaces the firmware with no
@@ -221,8 +221,10 @@ void read_commands() {
 #endif
 
 [[noreturn]] void run_forever() {
-  for (;;)
+  for (;;) {
     step();
+    yield();  // services the USB serial port
+  }
 }
 
 }  // namespace
