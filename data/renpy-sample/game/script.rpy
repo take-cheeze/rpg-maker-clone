@@ -5,7 +5,8 @@ define config.screen_height = 720
 define e = Character("Eileen")
 
 label start:
-    scene bg room
+    scene bg room with dissolve
+    with None
     show eileen happy
     e "Hello, world."
     hide eileen

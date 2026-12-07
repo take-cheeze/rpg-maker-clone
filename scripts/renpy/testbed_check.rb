@@ -57,15 +57,19 @@ class Checker
   # Image resolution without rendering: every scene/show name must resolve
   # through an image statement or the images/ tree, so a renamed file or a
   # misspelled name fails here instead of drawing a stale background.
+  # Property clauses (at/behind/with/...) are stripped first, the same way
+  # the runtime resolves them.
   def check_images(project, dir)
     project.stmts.each do |s|
       next unless s.kind == :scene || s.kind == :show
       next if s.text.nil? || s.text.strip.empty?
-      rel = Renpy.resolve_image(project, s.text.strip)
+      name, _tag = Renpy.show_parts(s.text)
+      next if name.empty?
+      rel = Renpy.resolve_image(project, name)
       if rel.nil?
-        fail "#{dir}: #{s.kind} #{s.text.inspect} resolves to nothing"
+        fail "#{dir}: #{s.kind} #{s.text.strip.inspect} resolves to nothing"
       else
-        puts "  image: #{s.text.strip} -> #{rel}"
+        puts "  image: #{name} -> #{rel}"
       end
     end
   end
