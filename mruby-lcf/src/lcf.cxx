@@ -638,6 +638,22 @@ mrb_value unpack_int16(mrb_state* M, mrb_value) {
   return out;
 }
 
+// LCF.pack_int8(a): a.pack('C*') -- each value's low 8 bits, converted as
+// Array#pack converts it -- without mruby-pack.
+mrb_value pack_int8(mrb_state* M, mrb_value) {
+  mrb_value a;
+  mrb_get_args(M, "A", &a);
+  mrb_value out = mrb_str_new_capa(M, RARRAY_LEN(a));
+  // RARRAY_LEN is read each time, as Array#pack does: a to_int may resize a.
+  for (mrb_int i = 0; i < RARRAY_LEN(a); ++i) {
+    const int ai = mrb_gc_arena_save(M);
+    const char b = static_cast<char>(mrb_as_int(M, RARRAY_PTR(a)[i]));
+    mrb_gc_arena_restore(M, ai);
+    mrb_str_cat(M, out, &b, 1);
+  }
+  return out;
+}
+
 // LCF.pack_int32(a): the inverse of unpack_int32, each value's low 32 bits.
 mrb_value pack_int32(mrb_state* M, mrb_value) {
   mrb_value a;
@@ -873,10 +889,10 @@ mrb_value short_array_init_copy(mrb_state* M, mrb_value self) {
   return self;
 }
 
-// ShortArray.unpack(d): the little-endian signed 16-bit integers of d, as
+// ShortArray.from_lcf(d): the little-endian signed 16-bit integers of d, as
 // d.unpack('s<*') reads them (a trailing odd byte is ignored). A view of d's
 // bytes when d is a String over memory mruby never frees (MAPPED_LCF).
-mrb_value short_array_s_unpack(mrb_state* M, mrb_value self) {
+mrb_value short_array_s_from_lcf(mrb_state* M, mrb_value self) {
   mrb_value str;
   mrb_get_args(M, "S", &str);
   const uint8_t* p = reinterpret_cast<const uint8_t*>(RSTRING_PTR(str));
@@ -960,8 +976,8 @@ mrb_value short_array_to_a(mrb_state* M, mrb_value self) {
   return out;
 }
 
-// to_lcf: the chunk bytes, little-endian, the inverse of .unpack; a view's are
-// its own bytes, not a copy.
+// to_lcf: the chunk bytes, little-endian, the inverse of .from_lcf; a view's
+// are its own bytes, not a copy.
 mrb_value short_array_to_lcf(mrb_state* M, mrb_value self) {
   ShortArray* a = short_array_get(M, self);
   if (a->view)
@@ -1116,6 +1132,7 @@ extern "C" void mrb_mruby_lcf_gem_init(mrb_state* M) {
       MRB_MT_ENTRY(append_ber, MRB_SYM(append_ber), MRB_ARGS_REQ(2))      //
       MRB_MT_ENTRY(unpack_int16, MRB_SYM(unpack_int16), MRB_ARGS_REQ(2))  //
       MRB_MT_ENTRY(unpack_int32, MRB_SYM(unpack_int32), MRB_ARGS_REQ(1))  //
+      MRB_MT_ENTRY(pack_int8, MRB_SYM(pack_int8), MRB_ARGS_REQ(1))        //
       MRB_MT_ENTRY(pack_int32, MRB_SYM(pack_int32), MRB_ARGS_REQ(1))      //
       MRB_MT_ENTRY(mapped_file, MRB_SYM(mapped_file), MRB_ARGS_REQ(1))    //
 #ifndef MRB_NO_FLOAT
@@ -1166,7 +1183,8 @@ extern "C" void mrb_mruby_lcf_gem_init(mrb_state* M) {
   MRB_MT_INIT_ROM(M, short_array, short_array_methods);
 #define MRB_MT_CLASS LCF__ShortArray_singleton
   static const mrb_mt_entry short_array_class_methods[] = {
-      MRB_MT_ENTRY(short_array_s_unpack, MRB_SYM(unpack), MRB_ARGS_REQ(1))  //
+      MRB_MT_ENTRY(short_array_s_from_lcf, MRB_SYM(from_lcf),
+                   MRB_ARGS_REQ(1))  //
   };
 #undef MRB_MT_CLASS
   MRB_MT_INIT_ROM(M, mrb_singleton_class_ptr(M, mrb_obj_value(short_array)),

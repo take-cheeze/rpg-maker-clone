@@ -125,7 +125,7 @@ sum = 0
 table.each { |n| sum += n }
 raise 'native yield' unless sum == -2
 raise 'native iteration break' unless table.each { break 42 } == 42
-raise 'native data serialization' unless LCF::ShortArray.unpack(table.to_lcf).to_a == [-32768, 32767, -1]
+raise 'native data serialization' unless LCF::ShortArray.from_lcf(table.to_lcf).to_a == [-32768, 32767, -1]
 
 RGSS::Profiler.enabled = true
 raise 'native profiler setter' unless RGSS::Profiler.enabled?
