@@ -70,3 +70,11 @@ assert "Renpy::Script parses scene/show/hide/with/jump/call/return" do
   sc = Renpy::Script.parse(src)
   assert_equal [:label, :scene, :show, :with, :hide, :call, :return], sc.stmts.map(&:kind)
 end
+
+assert "Renpy::Script parses nvl show/clear/hide" do
+  src = "label s:\n    nvl show\n    \"a\"\n    nvl clear\n    nvl hide\n"
+  sc = Renpy::Script.parse(src)
+  nvl = sc.stmts.select { |s| s.kind == :nvl }
+  assert_equal ["show", "clear", "hide"], nvl.map(&:text)
+  assert_equal 0, sc.unknowns.size
+end

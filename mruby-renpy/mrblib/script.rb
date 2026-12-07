@@ -233,6 +233,9 @@ module Renpy
       if line.match(/\Awith\s+/)
         return mk.call(:with, line.sub(/\Awith\s+/, ""))
       end
+      if (m = line.match(/\Anvl\s+(clear|show|hide)\b/))
+        return mk.call(:nvl, m[1])
+      end
       if (m = line.match(/\Adefine\s+([A-Za-z_][\w.]*)\s*=\s*(.+?)\s*\z/))
         return mk.call(:define, m[1], m[2])
       end
