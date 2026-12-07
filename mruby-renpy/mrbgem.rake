@@ -9,6 +9,9 @@ MRuby::Gem::Specification.new('mruby-renpy') do |spec|
   # gem.
   add_dependency 'mruby-io'
   add_dependency 'mruby-rgss'
+  # Enumerable#each_slice (Archive's pickle dict reader); without it the
+  # per-gem test binary has no such method.
+  add_dependency 'mruby-enum-ext'
 
   # Load order: script.rb defines Renpy::Project / Renpy::Script (the only
   # layer runtime.rb below builds on); archive.rb adds Renpy::Archive, which
