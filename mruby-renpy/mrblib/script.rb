@@ -255,6 +255,43 @@ module Renpy
     end
   end
 
+  # Still-image extensions Ren'Py scans for (renpy.org/doc/html/
+  # displaying_images.html: .jpg, .jpeg, .png, .webp, .avif, .svg).
+  IMAGE_EXTS = %w[.png .jpg .jpeg .webp .avif .svg].freeze
+
+  # Ren'Py image resolution, without any rendering: an `image` statement
+  # naming a file wins; otherwise the game/images/ tree is searched
+  # recursively for a basename matching the image name case-insensitively.
+  # Returns the game-relative path, or nil. Pure project + filesystem logic,
+  # so the CRuby harness covers it without RGSS; PlayScene#set_background
+  # only draws what this resolves.
+  def self.resolve_image(project, name)
+    file = project.images[name]
+    return File.join("game", file) unless file.nil? || file.empty?
+    find_image("#{project.dir}/game/images", "game/images", name.downcase)
+  end
+
+  def self.find_image(dir, rel, wanted)
+    found = nil
+    Dir.foreach(dir) do |e|
+      next if e == "." || e == ".."
+      if File.directory?("#{dir}/#{e}")
+        found = find_image("#{dir}/#{e}", "#{rel}/#{e}", wanted)
+        break unless found.nil?
+      else
+        base = e.sub(/\.[^.]*\z/, "")
+        if base.downcase == wanted &&
+           IMAGE_EXTS.include?(File.extname(e).downcase)
+          found = "#{rel}/#{e}"
+          break
+        end
+      end
+    end
+    found
+  rescue SystemCallError
+    nil
+  end
+
   # A whole project: the game/ dir plus every .rpy parsed in name order,
   # flattened into one statement list the way Ren'Py combines all files
   # into a single script (first label definition wins).
@@ -340,7 +377,9 @@ module Renpy
         sc.stmts.each { |s| @stmts.push(s) }
         sc.labels.each { |k, v| @labels[k] = base + v unless @labels.key?(k) }
         sc.defines.each { |k, v| @defines[k] = v }
-        sc.images.each { |k, v| @images[k] = v }
+        # An image statement names a file (possibly quoted) for the image;
+        # store it unquoted so the runtime can join it onto the game dir.
+        sc.images.each { |k, v| @images[k] = v.gsub(/\A["']|["']\z/, "") }
         sc.unknowns.each { |u| @unknowns.push(u) }
       end
       have_rpy = {}

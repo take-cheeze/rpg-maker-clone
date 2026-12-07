@@ -632,6 +632,8 @@ end
 # Base RBS (scripts/bc2cpp/base_rbs.rb): shapes from the AST, no types.
 # bc2cpp-native: base_renpy
 module Renpy
+  def self.find_image: (untyped, untyped, untyped) -> untyped
+  def self.resolve_image: (untyped, untyped) -> untyped
 end
 # bc2cpp-native: base_renpy
 class Renpy::Error < StandardError

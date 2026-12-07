@@ -31,6 +31,10 @@ class RenpyVN
     @project.rpa_files.each do |e|
       $stderr.puts "[RENPY] game/#{e}: archives not read in M1"
     end
+    if @project.stmts.empty? &&
+       (!@project.rpyc_only.empty? || !@project.rpa_files.empty?)
+      $stderr.puts "[RENPY] no .rpy scripts: refusing to run a compiled-only tree"
+    end
     @project.unknowns.each do |name, ln, line|
       $stderr.puts "[RENPY] #{name}:#{ln}: skipped: #{line}"
     end
@@ -369,16 +373,20 @@ class RenpyVN
     def set_background(desc)
       $stderr.puts "[RENPY] scene: #{desc}"
       return if desc.nil?
-      name = desc.split.first
-      rel = "game/images/#{name}.png"
+      rel = Renpy.resolve_image(@project, desc.strip)
+      if rel.nil?
+        $stderr.puts "[RENPY] scene: no image for #{desc.inspect}"
+        return
+      end
       begin
-        @bg.bitmap = RGSS::Bitmap.new(File.join(@project.dir, rel))
-      rescue StandardError
-        begin
-          @bg.bitmap = RGSS::Bitmap.new(File.join(@project.dir, "game/#{name}.png"))
-        rescue StandardError
-          nil
-        end
+        art = RGSS::Bitmap.new(File.join(@project.dir, rel))
+        full = RGSS::Bitmap.new(RGSS::Graphics.width, RGSS::Graphics.height)
+        full.stretch_blt(RGSS::Rect.new(0, 0, full.width, full.height),
+                         art, RGSS::Rect.new(0, 0, art.width, art.height))
+        @bg.bitmap = full
+        $stderr.puts "[RENPY-BG] #{desc} -> #{rel}"
+      rescue StandardError => e
+        $stderr.puts "[RENPY] scene: #{rel.inspect} failed to load: #{e.class}"
       end
     end
   end

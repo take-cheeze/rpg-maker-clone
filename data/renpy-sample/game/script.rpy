@@ -18,5 +18,9 @@ label left:
     return
 
 label right:
+    call celebrate
+    return
+
+label celebrate:
     e "You went right."
     return
