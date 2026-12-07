@@ -239,11 +239,15 @@ the file has a comment naming the exact `startup.c` line and CMSIS register
 it exists for -- read those before adding more; two things in there are not
 obvious and cost real iteration time to find:
 
-- **flipflop vs counter.** `scripts/pydev/flipflop.py` (ships with Renode)
+- **flipflop vs counter.** The stubs are `Miscellaneous.WioPollStub`
+  (`peripherals/Miscellaneous/WioPollStub.cs`), Renode's own
+  `scripts/pydev/flipflop.py` and `counter.py` rewritten in C# so a poll
+  does not run the Python engine, with the same behaviour. Its default
+  flipflop mode
   toggles a register between `0x00000000` and `0xFFFFFFFF` on every read,
   which satisfies a `while (reg & mask)`-style poll within at most two
   reads regardless of which bit the mask covers -- the right default for
-  "make this register read as ready" stubs. `scripts/pydev/counter.py`
+  "make this register read as ready" stubs. `mode: Mode.Counter`
   increments by one on every read instead; use it only where two *different*
   bits of the *same register* must both read as set across two *separate*
   re-reads (`OSCCTRL->Dpll[n].DPLLSTATUS.bit.CLKRDY == 0 ||
