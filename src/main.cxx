@@ -1078,12 +1078,13 @@ void init_maker_gem(mrb_state* M, GameKind kind) {
 static bool pending_exit(mrb_state* M, int* status) {
   if (M->exc == nullptr || !MRB_EXC_EXIT_P(M->exc))
     return false;
-  // `exit` stores the status it was given in the exception's @status. Read it
+  // `exit` stores the status it was given in the exception's @status ivar
+  // (mruby-exit's mrb_iv_set with MRB_IVSYM(status), i.e. "@status"). Read it
   // directly rather than through MRB_EXC_EXIT_STATUS, whose mrb_as_int would
   // raise on a hand-raised SystemExit carrying something else -- while an
   // exception is already pending.
   const mrb_value v =
-      mrb_iv_get(M, mrb_obj_value(M->exc), mrb_intern_lit(M, "status"));
+      mrb_iv_get(M, mrb_obj_value(M->exc), mrb_intern_lit(M, "@status"));
   *status = mrb_integer_p(v) ? static_cast<int>(mrb_integer(v)) : EXIT_SUCCESS;
   return true;
 }
