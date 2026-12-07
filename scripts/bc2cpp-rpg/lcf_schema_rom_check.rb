@@ -643,14 +643,14 @@ suite.finish!
 
 # READER PINS
 # LCF.read_section 7fe82d8127f3ae5d
-# LCF.to_rb 5171dae593186db2
+# LCF.to_rb 2a68896adf0cabc5
 # LCF.int16_format 99da2f9273aac7ef
 # LCF.sget f352029d7ab23e37
 # LCF.skeys 1d6cf657876a6c81
 # LCF.elements_of dd92622942b68777
 # LCF::Array1D#initialize 1636735024f078b2
 # LCF::Array1D#[] 7e09b6a7ba00abf3
-# LCF::Array1D#int16_values edc5eaa0a1f9971f
+# LCF::Array1D#int16_values 138704a2b95e8992
 # LCF::Array1D#int16_at a301d3b10ed149e4
 # LCF::Array1D#[]= 48948f70f44f5917
 # LCF::Array1D#buf_value c4c634d33cd7c146
