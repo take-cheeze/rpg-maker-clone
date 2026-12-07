@@ -61,6 +61,10 @@ Dir.mktmpdir('mrbbc-engine') do |dir|
   cursor_methods = cursor_class.body.body.grep(Prism::DefNode).select { |node| cursor_names.include?(node.name) }
   abort 'Enumerator cursor definitions changed' unless cursor_methods.map(&:name).sort == cursor_names.sort
 
+  private_defs = cursor_class.body.body.grep(Prism::CallNode).select { |node| node.name == :private }
+  initialize_copy = private_defs.find { |node| node.arguments&.arguments&.any? { |arg| arg.is_a?(Prism::DefNode) && arg.name == :initialize_copy } }
+  abort 'Enumerator initialize_copy definition not found' unless initialize_copy
+
   generator_names = %w[Generator Yielder]
   generator_classes = cursor_class.body.body.grep(Prism::ClassNode).select { |node| generator_names.include?(node.constant_path.full_name) }
   abort 'Enumerator generator definitions changed' unless generator_classes.map { |node| node.constant_path.full_name }.sort == generator_names.sort
@@ -80,7 +84,7 @@ Dir.mktmpdir('mrbbc-engine') do |dir|
   primitive_path = File.join(dir, 'core_support.rb')
   File.write(primitive_path, "module Enumerable\n#{none.location.slice}\n#{entries.location.slice}\n#{to_a.location.slice}\nend\n" \
                             "#{stop_iteration.location.slice}\nclass Enumerator\n  include Enumerable\n" \
-                            "#{cursor_methods.map { |node| node.location.slice }.join("\n")}\n  private :__enumerator_block_call\n" \
+                            "#{cursor_methods.map { |node| node.location.slice }.join("\n")}\n  private :__enumerator_block_call\n#{initialize_copy.location.slice}\n" \
                             "#{generator_classes.map { |node| node.location.slice }.join("\n")}\nend\n" \
                             "module Kernel\n#{to_enum.location.slice}\n#{enum_for.location.slice}\nend\n")
   values.each do |value|

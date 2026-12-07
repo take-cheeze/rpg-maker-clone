@@ -247,3 +247,27 @@ raise 'Enumerator size uses the receiver size' unless metadata_enum.size == 3
 raise 'Enumerator inspect shows the receiver and method' unless metadata_enum.inspect == '#<Enumerator: [1, 2, 3]:each>'
 raise 'Enumerator inspect includes arguments' unless metadata_array.to_enum(:each, 7, 9).inspect == '#<Enumerator: [1, 2, 3]:each(7, 9)>'
 raise 'Generator has no known size' unless Enumerator.new { |yielder| yielder << :item }.size.nil?
+
+class BridgeCursorArguments
+  def each(*values)
+    values.each { |value| yield value }
+  end
+end
+
+copy_source = BridgeCursorArguments.new.to_enum(:each, :original)
+copy_cursor = copy_source.dup
+raise 'Enumerator dup returns a separate object' if copy_cursor.equal?(copy_source)
+raise 'Enumerator dup preserves its target and arguments' unless copy_cursor.next == :original
+raise 'Enumerator dup starts a separate cursor' unless copy_source.next == :original
+
+begin
+  copy_source.dup
+  raise 'Enumerator dup copied an active execution context'
+rescue TypeError => error
+  raise 'Enumerator dup active context error' unless error.message == "can't copy execution context"
+end
+
+argument_cursor = BridgeCursorArguments.new.to_enum(:each, :original)
+appended_cursor = argument_cursor.each(:extra)
+raise 'Enumerator each appends arguments to a copy' unless appended_cursor.to_a == [:original, :extra]
+raise 'Enumerator each leaves original arguments alone' unless argument_cursor.to_a == [:original]
