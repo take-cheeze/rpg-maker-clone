@@ -167,8 +167,10 @@ audit = lambda do |texts, facts|
       end
       root_body = body_of.call(chain.last)
       root_returns = root_body ? returns_of.call(root_body) : []
+      # SELF_RESULTS: a fact whose kind is its owner because every return is the (exact) receiver.
+      wanted = fact.respond_to?(:self_result) && fact.self_result ? /\Aself\z/ : shape.call(NativeResultFacts.kind(name, owner))
       results << ["#{label}: #{chain.last} has one definition and every return has the kind's shape",
-                  !root_returns.empty? && root_returns.all? { |expr| expr.match?(shape.call(NativeResultFacts.kind(name, owner))) }]
+                  !root_returns.empty? && root_returns.all? { |expr| expr.match?(wanted) }]
     end
   end
   results
@@ -198,6 +200,10 @@ mutants = {
                                            'MRB_MT_ENTRY(bmp_width, MRB_SYM(width), MRB_ARGS_NONE()), ' \
                                            'MRB_MT_ENTRY(bmp_height, MRB_SYM(width), MRB_ARGS_NONE())']
 }
+if NativeResultFacts::FACTS.dig('RGSS::Rect', 'set')
+  mutants['Rect#set returning a new Rect'] = [/DataType<Rect>::get\(M, self\) = Rect\{x, y, w, h\};\s*\}\s*return self;/m,
+                                              "DataType<Rect>::get(M, self) = Rect{x, y, w, h};\n  }\n  return mrb_obj_dup(M, self);"]
+end
 mutants.each do |what, (from, to)|
   broken = audit.call(mutate.call(from, to), NativeResultFacts::FACTS).reject { |_label, holds| holds }
   check.call("the audit rejects a mutant: #{what}", !broken.empty?)
@@ -697,6 +703,34 @@ if ENV['MRBC']
   half = body_of_impl.call(unproven, 'NrBox_half')
   check.call('a receiver nothing proves keeps the class-guard chain and the slow path',
              slow_path.call(unproven, half, 'bc2cpp_slow_div') && half.include?('native_bitmap_class()') && !half.include?('NATIVE_EXACT_DIRECT'))
+
+  # SELF_RESULTS (bc2cpp native_result_facts.rb): Rect#set answers its receiver, here an exact Rect.
+  if NativeResultFacts::FACTS.dig('RGSS::Rect', 'set')
+    # Another class's Ruby `set` does not reach an exact Rect: the Rect's own table answers first.
+    reuse_src = PRELUDE + UNKNOWN_WIDTH + <<~'RUBY'
+      class NrSetter
+        def set(a, b, c, d); a; end
+      end
+      class NrBox
+        def reuse(x); (@r ||= Rect.new(0, 0, 0, 0)).set(x, 2, 3, 4).width + 1; end
+        def other(s); s.set(1, 2, 3, 4); end
+      end
+    RUBY
+    reuse = body_of_impl.call(generate.call(reuse_src, 'nr_self'), 'NrBox_reuse')
+    check.call('Rect#set on an exact Rect answers that Rect: `.width` of the result is exact and a Fixnum',
+               reuse.include?('NATIVE_EXACT_DIRECT :width -> RGSS::Rect') && reuse.include?('operands proven Fixnum'))
+    overridden = PRELUDE.sub('class Rect; end', "class Rect\n    def set(*a); 1.5; end\n  end") + UNKNOWN_WIDTH + <<~'RUBY'
+      class NrBox
+        def reuse(x); (@r ||= Rect.new(0, 0, 0, 0)).set(x, 2, 3, 4).width + 1; end
+      end
+    RUBY
+    reuse = body_of_impl.call(generate.call(overridden, 'nr_self_ruby'), 'NrBox_reuse')
+    check.call('a Ruby `Rect#set` voids it', !reuse.include?('NATIVE_EXACT_DIRECT :width -> RGSS::Rect'))
+    ENV['BC2CPP_NATIVE_SELF_RESULTS'] = '0'
+    reuse = body_of_impl.call(generate.call(reuse_src, 'nr_self_off'), 'NrBox_reuse')
+    ENV.delete('BC2CPP_NATIVE_SELF_RESULTS')
+    check.call('BC2CPP_NATIVE_SELF_RESULTS=0 drops that fact', !reuse.include?('NATIVE_EXACT_DIRECT :width -> RGSS::Rect'))
+  end
 
   mixed = generate.call(PRELUDE + UNKNOWN_WIDTH + <<~'RUBY', 'nr_mixed')
     class NrBox
