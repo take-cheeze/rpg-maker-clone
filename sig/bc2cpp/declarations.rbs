@@ -632,9 +632,12 @@ end
 # Base RBS (scripts/bc2cpp/base_rbs.rb): shapes from the AST, no types.
 # bc2cpp-native: base_renpy
 module Renpy
+  def self.expand_text: (untyped) -> untyped
   def self.find_image: (untyped, untyped, untyped) -> untyped
   def self.resolve_image: (untyped, untyped) -> untyped
   def self.show_parts: (untyped) -> untyped
+  def self.style_of: (untyped) -> untyped
+  def self.tag_of: (untyped) -> untyped
 end
 # bc2cpp-native: base_renpy
 class Renpy::Error < StandardError
@@ -695,9 +698,12 @@ class RenpyVN::PlayScene
   def clear_shown: () -> untyped
   def collect_choices: (untyped) -> untyped
   def done?: () -> untyped
+  def draw_tagged: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def hide_sprite: (untyped) -> untyped
   def initialize: (untyped, untyped, untyped, untyped, ?untyped) -> untyped
   def nvl_add: (untyped) -> untyped
+  def parse_color: (untyped) -> untyped
+  def parse_size: (untyped, untyped) -> untyped
   def probe_drive: () -> untyped
   def redraw_nvl: () -> untyped
   def refresh_choices: () -> untyped

@@ -9,6 +9,7 @@ label start:
     with None
     show eileen happy
     e "Hello, world."
+    e "Tagged {b}bold{/b} and {color=#f00}red{/color}, then {w} wait."
     hide eileen
     nvl show
     "First NVL line."

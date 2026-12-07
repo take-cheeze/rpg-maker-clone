@@ -85,6 +85,10 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -q '\[RENPY-PAUSE\] 0.5 (instant)' || { echo "boot_check: pause not logged; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-WINDOW\] hide' || { echo "boot_check: window hide not logged; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-WINDOW\] auto' || { echo "boot_check: window auto not logged; full output:"; echo "$OUT"; exit 1; }
+  # The tagged bed line expands: a wait marker is reported and the styled
+  # text reaches the dialogue log intact.
+  echo "$OUT" | grep -q '\[RENPY-TEXT\] wait' || { echo "boot_check: text wait marker not logged; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -q 'Tagged {b}bold{/b} and {color=#f00}red{/color}, then {w} wait.' || { echo "boot_check: tagged dialogue missing; full output:"; echo "$OUT"; exit 1; }
 else
   echo "$OUT" | grep -q '\[RENPY-SCENE\] start' || { echo "boot_check: no start scene; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-DIALOGUE\]' || { echo "boot_check: no dialogue line; full output:"; echo "$OUT"; exit 1; }
