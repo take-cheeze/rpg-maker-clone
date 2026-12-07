@@ -17,6 +17,17 @@
 
 mrblib = File.expand_path('../../mruby-renpy/mrblib', __dir__)
 load File.join(mrblib, 'script.rb')
+load File.join(mrblib, 'archive.rb')
+
+# The game build gets zlib from mruby-rgss's native RGSS.zlib_inflate; under
+# CRuby the stdlib stands in, the same method name so archive.rb is the code
+# actually exercised (the scripts/wolf/testbed_check.rb pattern).
+require 'zlib'
+module RGSS
+  def self.zlib_inflate(s)
+    Zlib::Inflate.inflate(s)
+  end
+end
 
 class Checker
   def initialize
@@ -93,9 +104,9 @@ else
 end
 
 # A tree with no .rpy at all: a compiled-only .rpyc and an .rpa archive.
-# M1 refuses these with a clear log instead of running half a game, so the
-# check asserts the refusal inputs (project? true, no start label, both
-# flagged) rather than a successful parse.
+# The archive is read (RPA-3.0 support), so its entries load; the .rpyc still
+# refuses with a clear log instead of running half a game. The check asserts
+# the archive's contents and the refusal inputs (.rpyc flagged, no start).
 REFUSAL_DIR = File.expand_path('fixtures/refusals', __dir__)
 refusal = Renpy::Project.new(REFUSAL_DIR)
 refusal_errors = []
@@ -108,6 +119,30 @@ if refusal_errors.empty?
   puts "  ok: compiled-only tree flagged, nothing to run"
 else
   refusal_errors.each { |m| warn "  FAIL #{m}" }
+  exit 1
+end
+
+# A genuine RPA-3.0 archive (scripts/renpy/gen_rpa_fixture.py wrote it with
+# Python's own pickle/zlib): the reader's header, index and member reads.
+ARCHIVE_DIR = File.expand_path('fixtures/rpa/game', __dir__)
+archive = Renpy::Archive.open(File.join(ARCHIVE_DIR, "data.rpa"))
+archive_errors = []
+archive_errors.push "version #{archive.version}" unless archive.version == 3
+archive_errors.push "key #{archive.key.to_s(16)}" unless archive.key == 0x4242424242424242
+archive_errors.push "entries #{archive.entries.keys.inspect}" unless archive.entries.keys.sort == ["game/images/bg.png", "game/script.rpy"]
+archive_errors.push "script content" unless archive.read("game/script.rpy") == "label start:\n    \"from the archive\"\n"
+archive_errors.push "binary content" unless archive.read("game/images/bg.png") == (0...64).map(&:chr).join
+archive_errors.push "exist?" unless archive.exist?("game/script.rpy") && !archive.exist?("nope")
+begin
+  archive.read("nope")
+  archive_errors.push "missing member not refused"
+rescue Renpy::Error
+end
+if archive_errors.empty?
+  puts "== #{ARCHIVE_DIR}/data.rpa"
+  puts "  ok: RPA-3.0 header, index and members read"
+else
+  archive_errors.each { |m| warn "  FAIL #{m}" }
   exit 1
 end
 

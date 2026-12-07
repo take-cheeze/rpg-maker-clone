@@ -642,6 +642,22 @@ module Renpy
   def self.tag_of: (untyped) -> untyped
 end
 # bc2cpp-native: base_renpy
+class Renpy::Archive
+  def path: () -> untyped
+  def version: () -> untyped
+  def key: () -> untyped
+  def entries: () -> untyped
+  def deobfuscate: (untyped) -> untyped
+  def exist?: (untyped) -> untyped
+  def hex: (untyped) -> untyped
+  def inflate: (untyped) -> untyped
+  def initialize: (untyped) -> untyped
+  def parse_header: (untyped) -> untyped
+  def read: (untyped) -> untyped
+  def read_header: (untyped) -> untyped
+  def self.open: (untyped) -> untyped
+end
+# bc2cpp-native: base_renpy
 class Renpy::Error < StandardError
 end
 # bc2cpp-native: base_renpy
@@ -654,6 +670,7 @@ class Renpy::Project
   def unknowns: () -> untyped
   def rpyc_only: () -> untyped
   def rpa_files: () -> untyped
+  def archives: () -> untyped
   def initialize: (untyped) -> untyped
   def load_scripts: () -> untyped
   def read: (untyped) -> untyped
@@ -677,6 +694,23 @@ class Renpy::Script
   def strip_comment: (untyped) -> untyped
   def unquote: (untyped) -> untyped
   def self.parse: (untyped, ?untyped) -> untyped
+end
+# bc2cpp-native: base_renpy
+class Renpy::Unpickler
+  def byte: () -> untyped
+  def bytes_as: (untyped) -> untyped
+  def initialize: (untyped) -> untyped
+  def pop: () -> untyped
+  def pop_to_mark: () -> untyped
+  def push: (untyped) -> untyped
+  def run: () -> untyped
+  def s32: () -> untyped
+  def skip: (untyped) -> untyped
+  def top: () -> untyped
+  def u16: () -> untyped
+  def u32: () -> untyped
+  def u64: () -> untyped
+  def u8_line: () -> untyped
 end
 # bc2cpp-native: base_renpy
 class RenpyVN
