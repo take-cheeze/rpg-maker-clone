@@ -89,12 +89,13 @@ def _symbols(elf):
 
 _HDR = re.compile(r"^([0-9a-f]+) <(.*)>:$")
 _BR = re.compile(r"^\s+([0-9a-f]+):\s+(?:bl|b[a-z]*\.w)\s+([0-9a-f]+) <([^>+]+)>$")
+_MOVT = re.compile(r"^\s+[0-9a-f]+:\s+movt")
 _WORD = re.compile(r"^\s+[0-9a-f]+:\s+\.word\s+0x([0-9a-f]+)")
 
 
 def _branches(elf, objdump):
     """(site, target address, symbol name) of each direct branch out of a function, veneers followed."""
-    veneer, raw, pend = {}, [], None
+    veneer, raw, pend, movt = {}, [], None, False
     dis = subprocess.run([objdump, "-d", "--no-show-raw-insn", elf], check=True, capture_output=True, text=True).stdout
     for line in dis.split("\n"):
         m = _HDR.match(line)
@@ -109,6 +110,7 @@ def _branches(elf, objdump):
                 veneer[pend][0] = int(m.group(1), 16) & ~1
                 pend = None
             continue
+        movt = movt or _MOVT.match(line) is not None
         m = _BR.match(line)
         if m:
             raw.append((int(m.group(1), 16), int(m.group(2), 16), m.group(3)))
@@ -120,7 +122,7 @@ def _branches(elf, objdump):
         if via:
             target, name = veneer[target]
         out.append((site, target, name, via))
-    return out, targets
+    return out, targets, movt
 
 
 def _qspi_globs(path):
@@ -156,7 +158,8 @@ def plan(elf, map_path, objdump, text_fragment):
         return i if i >= 0 and addr < secs[i].addr + max(secs[i].size, 1) else None
 
     syms, words = _symbols(elf)
-    branches, veneer_words = _branches(elf, objdump)
+    # The words are the only way an address is stored unless the code builds one with movw/movt.
+    branches, veneer_words, movt = _branches(elf, objdump)
     for w in veneer_words:
         words[w] -= 1
     veneers = len(veneer_words)
@@ -212,8 +215,8 @@ def plan(elf, map_path, objdump, text_fragment):
             return False
         if group[u] == "Q":
             return True
-        return (group[u] == "T" and s.stmt is not None and s.stmt >= 2 and LIBMRUBY.search(s.file) and keys_of.get(u)
-                and not words.get(s.addr | 1) and _goes_to_qspi(s, globs)
+        return (not movt and group[u] == "T" and s.stmt is not None and s.stmt >= 2 and LIBMRUBY.search(s.file)
+                and keys_of.get(u) and not words.get(s.addr | 1) and _goes_to_qspi(s, globs)
                 and all(group[c] == "Q" for key in keys_of[u] for c in callers[key]))
 
     def score(u):
@@ -269,7 +272,7 @@ def plan(elf, map_path, objdump, text_fragment):
 def internal_fragment(fragment, p):
     """qspi_xip_internal.ld with each statement that matches a `down` section spelled out as the sections it took in
     the first link, less those, and the `up` sections pinned after it."""
-    lines = [l for l in open(fragment).read().split("\n") if l.strip()]
+    lines = [ln for ln in open(fragment).read().split("\n") if ln.strip()]
     # The first two statements of .text are .sketch_boot's and .isr_vector's; the fragment's lines follow.
     if p.statements != len(lines) + 2:
         raise SystemExit("veneer_place: the map has %d statements in .text, %s has %d lines"
