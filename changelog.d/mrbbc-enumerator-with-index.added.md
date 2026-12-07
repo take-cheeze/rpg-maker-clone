@@ -1,0 +1,1 @@
+- The mrbbc engine bridge exercises mruby’s Enumerator#with_index, including lazy offsets and multi-value yields.

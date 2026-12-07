@@ -200,3 +200,27 @@ object_stream.rewind
 result = object_stream.each_line.with_object(object_index) { |line, entries| entries << line }
 raise 'with_object passes pairs to the block' unless object_index == ["first\n", "second\n"]
 raise 'with_object returns the supplied object' unless result.equal?(object_index)
+
+indexed_stream = StringIO.new("first\nsecond\n")
+indexed = indexed_stream.each_line.with_index(-2.5)
+raise 'with_index construction is lazy' unless indexed_stream.pos == 0
+raise 'with_index truncates a float offset' unless indexed.next_values == ["first\n", -2]
+raise 'with_index increments its offset' unless indexed.next == ["second\n", -1]
+
+def bridge_indexed_source
+  Enumerator.new do |yielder|
+    yielder.yield
+    yielder.yield(:left, :right)
+  end
+end
+
+indexed_values = []
+bridge_indexed_source.with_index(nil) { |value, index| indexed_values << [value, index] }
+raise 'with_index packs zero and multiple yielded values' unless indexed_values == [[nil, 0], [[:left, :right], 1]]
+
+begin
+  bridge_indexed_source.with_index('1').next
+  raise 'with_index accepted a string offset'
+rescue TypeError => error
+  raise 'with_index invalid offset message' unless error.message == 'String cannot be converted to Integer'
+end
