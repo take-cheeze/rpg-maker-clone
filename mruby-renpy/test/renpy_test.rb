@@ -78,3 +78,11 @@ assert "Renpy::Script parses nvl show/clear/hide" do
   assert_equal ["show", "clear", "hide"], nvl.map(&:text)
   assert_equal 0, sc.unknowns.size
 end
+
+assert "Renpy::Script parses pause and window" do
+  src = "label s:\n    pause\n    pause 0.5\n    window hide\n    window show\n    window auto\n"
+  sc = Renpy::Script.parse(src)
+  assert_equal ["", "0.5"], sc.stmts.select { |s| s.kind == :pause }.map(&:text)
+  assert_equal ["hide", "show", "auto"], sc.stmts.select { |s| s.kind == :window }.map(&:text)
+  assert_equal 0, sc.unknowns.size
+end

@@ -15,6 +15,9 @@ label start:
     "Second NVL line."
     nvl clear
     nvl hide
+    pause 0.5
+    window hide
+    window auto
     menu:
         "Go left":
             jump left
