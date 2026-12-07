@@ -91,8 +91,8 @@ uint64_t key_scan() {
 
 // TOUCH_PAD: a finger away from the centre holds the direction it is in, one
 // near the centre confirms. The controller reports portrait coordinates (x
-// across the 240 side, y down the 296 one); turned landscape, its y is the
-// game's x.
+// across the 240 side, y down the 296 one); turned landscape (MADCTL 0xA0),
+// the game's x runs against the controller's y and the game's y with its x.
 constexpr int kTouchCx = 120;
 constexpr int kTouchCy = 143;
 constexpr int kTouchDead = 30;
@@ -103,8 +103,8 @@ uint64_t touch_scan() {
   SL6806Touch t;
   if (!g_touch_ok || !sl6806_touch_read(&t) || !t.down)
     return 0;
-  const int gx = t.y - kTouchCy;
-  const int gy = kTouchCx - t.x;
+  const int gx = kTouchCy - t.y;
+  const int gy = t.x - kTouchCx;
   const int ax = gx < 0 ? -gx : gx;
   const int ay = gy < 0 ? -gy : gy;
   if (ax < kTouchDead && ay < kTouchDead)
