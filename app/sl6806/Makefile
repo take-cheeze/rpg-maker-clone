@@ -39,7 +39,8 @@ CXXFLAGS := $(ARCH) $(OPT) $(DEFS) $(INCS) -std=gnu++17 -fno-exceptions -fno-rtt
             -fno-use-cxa-atexit
 # RUBY_ENTRY: a Ruby raise is a C++ throw through wio_game.cxx's mrb_protect_error bodies.
 APP_CXXFLAGS := $(CXXFLAGS) $(MRB_DEFS) -funwind-tables
-LDFLAGS  := $(ARCH) -Tsl6806.ld -nostartfiles -Wl,--gc-sections -Wl,-Map=$(BUILD_DIR)/sl6806_game.map \
+# -ffunction-sections reaches the LTO partitions only from the link line, and HOT_RAM picks functions by section.
+LDFLAGS  := $(ARCH) -ffunction-sections -fdata-sections -Tsl6806.ld -nostartfiles -Wl,--gc-sections -Wl,-Map=$(BUILD_DIR)/sl6806_game.map \
             -Wl,--print-memory-usage
 LIBS     := $(wildcard $(MRUBY_BUILD_DIR)/lib/rom_graph.o) -L$(MRUBY_BUILD_DIR)/lib -L$(UNIALGO_DIR) \
             -Wl,--start-group -lmruby -luni-algo -lstdc++ -lsupc++ -lm -lc -lgcc -Wl,--end-group
@@ -73,14 +74,19 @@ $(OBJ)/app/%.o: %.cxx
 	@mkdir -p $(dir $@)
 	$(CXX) $(APP_CXXFLAGS) -c $< -o $@
 
-$(ELF): $(OBJS) sl6806.ld $(MRUBY_BUILD_DIR)/lib/libmruby.a
-	$(CXX) $(LDFLAGS) $(OBJS) $(LIBS) -o $@
+# HOT_RAM (sl6806.ld): the Wio's list of hot functions, as input-section patterns.
+$(BUILD_DIR)/ramtext.ld: ../wio/qspi_xip_hot.txt
+	@mkdir -p $(dir $@)
+	awk '$$1 == "internal" { g = $$2; printf "*(.text.%s .text.hot.%s .text.unlikely.%s)\n", g, g, g }' $< > $@
+
+$(ELF): $(OBJS) sl6806.ld $(BUILD_DIR)/ramtext.ld $(MRUBY_BUILD_DIR)/lib/libmruby.a
+	$(CXX) $(LDFLAGS) -L$(BUILD_DIR) $(OBJS) $(LIBS) -o $@
 	$(SIZE) -A $@ | grep -E '^\.(payload|data|bss|text|ARM)'
 
 $(BUILD_DIR)/payload.bin: $(ELF)
 	$(OBJCOPY) -O binary -j .payload -j .data $< $@
 $(BUILD_DIR)/xip.bin: $(ELF)
-	$(OBJCOPY) -O binary -j .text -j .ARM.extab -j .ARM.exidx $< $@
+	$(OBJCOPY) -O binary -j .text -j .ARM.extab -j .ARM.exidx -j .ramtext $< $@
 
 # The kanji face the libmruby leaves out of its own image (build_config.rb, SHINONOME_GOTHIC_SD_FILE).
 GOTHIC ?= $(MRUBY_BUILD_DIR)/mrbgems/mruby-rgss/gothic.bin

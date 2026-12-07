@@ -124,6 +124,7 @@ void stop_on_exc(const char* title) {
   status(kGrey, "Loading the game");
   if (!wio_game_new(g_mrb, opt, false))
     stop_on_exc("RPG2k.new failed");
+  status(kGrey, "Game ready");
   wio_logf("[SL6806] game started, heap %u bytes in use\n", heap_in_use());
   for (;;) {
     if (!wio_game_frame(g_mrb)) {

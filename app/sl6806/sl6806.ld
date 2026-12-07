@@ -33,6 +33,18 @@ SECTIONS
     } > RAM
     __image_load_end = .;
 
+    /* HOT_RAM: the functions app/wio/qspi_xip_hot.txt names (the game's hot paths, ramtext.ld is generated from it)
+     * run from SRAM: XIP has no cache, so every fetch from flash is a whole SPI read. Their image follows the rest in
+     * flash, and src/sl6806_xip_open.c copies it here before _start. */
+    .ramtext : ALIGN(4)
+    {
+        __ramtext_start = .;
+        INCLUDE ramtext.ld
+        . = ALIGN(4);
+        __ramtext_end = .;
+    } > RAM AT> FLASH
+    __ramtext_load = LOADADDR(.ramtext);
+
     .bss (NOLOAD) : ALIGN(8)
     {
         __bss_start__ = .;

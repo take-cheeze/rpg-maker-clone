@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Writes the SL6806 game firmware to a P20 Player in USB bootloader mode and starts it: xip.bin and game.bin go to
 # the SPI flash at 0x10000 (over the vendor's FIRM, PICS and FONT partitions), then payload.bin is run from RAM.
-# smtlink_dump rewrites only the 4 KiB sectors that differ, and the flash is read back and compared.
+# The flash is read back and compared. Run it on a freshly started bootloader: with a poll-mode payload resident (one
+# that answers the vendor SCSI command) flash writes fail part-way.
 #
 #   scripts/sl6806/upload.bash [APP_BUILD_DIR, default ./build-sl6806/app]
 #   scripts/sl6806/upload.bash --backup FILE        read the whole 4 MiB flash into FILE first (do this once)
@@ -30,6 +31,11 @@ write_region() {  # FILE: written at $base, read back and compared
   local img="$1" size
   size=$(stat -c %s "$img")
   [ "$size" -le $((limit - base)) ] || { echo "error: $img is $size bytes, over the $((limit - base)) the flash has" >&2; exit 1; }
+  dump init read_flash $base "$size" "$work/back.bin"
+  if cmp -s "$img" "$work/back.bin"; then
+    echo "flash 0x$(printf %x $base)..0x$(printf %x $((base + size))) already holds it"
+    return
+  fi
   # smtlink_dump's write_flash ignores its file-offset argument: always hand it a file that starts at offset 0. It
   # erases a sector only when a bit has to go from 0 to 1, and a sector a failed run left half-programmed then reads
   # back wrong, so the whole region is erased first.

@@ -20,8 +20,9 @@ nix develop .#bc2cpp -c scripts/sl6806/build.bash build-sl6806 GAME_DIR   # libm
 scripts/sl6806/upload.bash build-sl6806/app                               # player in USB bootloader mode
 ```
 
-`upload.bash` writes the code and the game image to the flash (only the sectors that changed, read back and compared)
-and starts the 64 KiB RAM payload that enters it. The payload never returns USB to the boot ROM: the player answers
+`upload.bash` writes the code and the game image to the flash (skipped when the flash already holds them; otherwise
+erased, written and read back) and starts the RAM payload that enters it. A flash write sometimes fails part-way and
+leaves the player deaf: power-cycle it into bootloader mode and run `upload.bash` again. The payload never returns USB to the boot ROM: the player answers
 USB again only after a power cycle into bootloader mode, and a power cycle without the bootloader button starts
 whatever the flash holds, which is not the stock firmware any more and not this one either (nothing boots it from
 flash yet: run `upload.bash` again, which skips the unchanged flash).
@@ -40,4 +41,5 @@ The 240x296 panel is turned landscape (296x240); the game's 320 columns are narr
 | Volume + | confirm |
 | Volume − | cancel, open the menu |
 
-Boot steps and anything that stops the game are shown on the panel.
+Boot steps and anything that stops the game are shown on the panel. The hot code (`app/wio/qspi_xip_hot.txt`) runs
+from SRAM, the rest from flash.
