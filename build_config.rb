@@ -258,9 +258,9 @@ def rpg_maker_gems(conf, include_mvjs: true)
   # (`$scene.main while $scene`) one frame at a time through a Fiber so the web
   # build's per-frame emscripten callback keeps control each frame. Not in the
   # default gem set.
-  # The closed build has no mruby-fiber: the C++ Fiber is its Fiber, and a source-less gem of that name satisfies
-  # mruby-enumerator's add_dependency.
-  if conf.name == 'closed'
+  # The VM-free builds (closed, wio) have no mruby-fiber: the C++ Fiber is their Fiber (none at all when bc2cpp proves
+  # no Fiber is made), and a source-less gem of that name satisfies mruby-enumerator's add_dependency.
+  if %w[closed wio].include?(conf.name)
     CompiledGemSources.write!(__dir__, __dir__)
     conf.gem "#{MRUBY_ROOT}/../../mruby-fiber-placeholder"
   else
