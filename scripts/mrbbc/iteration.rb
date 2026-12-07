@@ -343,3 +343,5 @@ mapped = []
 each_index_return = bridge_enum.each_with_index { |value, index| mapped << [value, index] }
 raise 'Enumerable each_with_index yields' unless mapped == [[3, 0], [1, 1], [2, 2]]
 raise 'Enumerable each_with_index returns self' unless each_index_return.equal?(bridge_enum)
+
+raise 'Enumerable partition' unless bridge_enum.partition { |value| value.odd? } == [[3, 1], [2]]
