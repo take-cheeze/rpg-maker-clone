@@ -29,7 +29,12 @@ class RenpyVN
       $stderr.puts "[RENPY] game/#{e}: no matching .rpy; compiled-only script not run"
     end
     @project.rpa_files.each do |e|
-      $stderr.puts "[RENPY] game/#{e}: archives not read in M1"
+      a = @project.archives[e]
+      if a.nil?
+        $stderr.puts "[RENPY] game/#{e}: archive not readable"
+      else
+        $stderr.puts "[RENPY] game/#{e}: #{a.entries.size} entries (RPA-#{a.version})"
+      end
     end
     @refused = false
     if @project.stmts.empty? &&

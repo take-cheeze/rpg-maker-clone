@@ -127,3 +127,30 @@ end
 assert "Renpy.expand_text handles the empty string" do
   assert_equal [], Renpy.expand_text("")
 end
+
+# ---- Archive ----------------------------------------------------------------
+# The unpickler is pure (bytes in, value out), so it is testable without zlib;
+# the full header + index + member read is covered by
+# scripts/renpy/testbed_check.rb over a genuine fixture archive.
+
+assert "Renpy::Unpickler reads a dict of lists of tuples" do
+  # PROTO 4, EMPTY_DICT, MEMOIZE, MARK, SHORT_BINUNICODE "a", EMPTY_LIST,
+  # MEMOIZE, BININT1 7, BININT2 256, SHORT_BINBYTES "x", TUPLE3, MEMOIZE,
+  # APPEND, SETITEMS, STOP
+  blob = ("\x80\x04" "\x7d\x94" "\x28" "\x8c\x01a" "\x5d\x94" "\x4b\x07" \
+          "\x4d\x00\x01" "\x43\x01x" "\x87\x94" "\x61" "\x75" "\x2e").b
+  v = Renpy::Unpickler.new(blob).run
+  assert_equal({ "a" => [[7, 256, "x"]] }, v)
+end
+
+assert "Renpy::Unpickler refuses unknown opcodes" do
+  assert_raise(Renpy::Error) { Renpy::Unpickler.new("\x80\x04\xff".b).run }
+end
+
+assert "Renpy::Unpickler stops a truncated stream" do
+  assert_raise(Renpy::Error) { Renpy::Unpickler.new("\x80\x04\x8c\x05ab".b).run }
+end
+
+assert "Renpy::Archive refuses non-RPA files" do
+  assert_raise(Renpy::Error) { Renpy::Archive.new(__FILE__) }
+end
