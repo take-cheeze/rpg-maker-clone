@@ -709,7 +709,6 @@ class RenpyVN::PlayScene
   def update_choices: () -> untyped
 end
 
-
 # Native base RBS (scripts/bc2cpp/base_rbs_native.rb): mrb_define_* registrations, arity untyped.
 # bc2cpp-native: base_rgss
 class Array
