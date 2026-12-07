@@ -1,0 +1,1 @@
+- The mrbbc engine bridge exercises mruby’s Enumerable#zip with finite and infinite Enumerator inputs.

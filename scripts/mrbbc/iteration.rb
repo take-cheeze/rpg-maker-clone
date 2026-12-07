@@ -271,3 +271,20 @@ argument_cursor = BridgeCursorArguments.new.to_enum(:each, :original)
 appended_cursor = argument_cursor.each(:extra)
 raise 'Enumerator each appends arguments to a copy' unless appended_cursor.to_a == [:original, :extra]
 raise 'Enumerator each leaves original arguments alone' unless argument_cursor.to_a == [:original]
+
+zipped_left = StringIO.new("one\ntwo\n")
+zipped_right = StringIO.new("paired\n")
+raise 'Enumerable zip pads an exhausted input' unless zipped_left.each_line.zip(zipped_right) == [["one\n", "paired\n"], ["two\n", nil]]
+
+zipped_rows = []
+zipped_result = BridgeCursorArguments.new.to_enum(:each, :left, :right).zip(Enumerator.produce(1) { |value| value + 1 }) do |row|
+  zipped_rows << row
+end
+raise 'Enumerable zip consumes only the required values from an infinite input' unless zipped_rows == [[:left, 1], [:right, 2]]
+raise 'Enumerable zip returns nil when yielding rows' unless zipped_result.nil?
+
+array_zip = [1, 2].zip([:value])
+raise 'Array zip keeps its own behavior' unless array_zip == [[1, :value], [2, nil]]
+array_zip_rows = []
+array_zip_result = [1, 2].zip([:value]) { |row| array_zip_rows << row }
+raise 'Array zip still yields rows and returns nil' unless array_zip_result.nil? && array_zip_rows == array_zip
