@@ -45,12 +45,11 @@ Dir.mktmpdir('mrbbc-engine') do |dir|
   enum_module = enum_parsed.value.statements.body.find { |node| node.is_a?(Prism::ModuleNode) && node.constant_path.full_name == 'Enumerable' }
   abort 'Enumerable module not found' unless enum_module
 
-  entries = enum_module.body.body.find { |node| node.is_a?(Prism::DefNode) && node.name == :entries }
-  to_a = enum_module.body.body.find { |node| node.is_a?(Prism::AliasMethodNode) && node.new_name.value == 'to_a' }
-  abort 'Enumerable entries/to_a definitions not found' unless entries && to_a
-
-  none = enum_module.body.body.find { |node| node.is_a?(Prism::ConstantWriteNode) && node.name == :NONE }
-  abort 'Enumerable NONE definition not found' unless none
+  # Load Enumerable except #hash (__method_recursive? not lowered) and #sort
+  # (depends on Array#sort, not available in this lowered runtime).
+  enum_body = enum_module.body.body.reject { |node|
+    node.is_a?(Prism::DefNode) && [:hash, :sort].include?(node.name)
+  }.map { |node| node.location.slice }.join("\n")
 
   cursor_path = File.join(root, '3rd/mruby/mrbgems/mruby-enumerator/mrblib/enumerator.rb')
   cursor = Prism.parse_file(cursor_path)
@@ -74,7 +73,7 @@ Dir.mktmpdir('mrbbc-engine') do |dir|
   abort 'mruby StopIteration definition not found' unless stop_iteration
 
   primitive_path = File.join(dir, 'core_support.rb')
-  File.write(primitive_path, "module Enumerable\n#{none.location.slice}\n#{entries.location.slice}\n#{to_a.location.slice}\nend\n#{enum_extensions.location.slice}\n" \
+  File.write(primitive_path, "module Enumerable\n#{enum_body}\nend\n#{enum_extensions.location.slice}\n" \
                             "#{stop_iteration.location.slice}\n#{cursor_class.location.slice}\n" \
                             "module Kernel\n#{to_enum.location.slice}\n#{enum_for.location.slice}\nend\n")
   values.each do |value|
