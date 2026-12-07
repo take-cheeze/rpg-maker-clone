@@ -1,0 +1,1 @@
+- The mrbbc engine bridge loads the core Enumerable module (except `#hash` and `#sort`, which need runtime support not present in the lowered bridge).
