@@ -284,6 +284,122 @@ module Renpy
     [name, name.split.first]
   end
 
+  # Text tags (renpy.org/doc/html/text.html) the say renderer draws with a
+  # style change. Opening and closing forms share the name.
+  TEXT_STYLE_TAGS = %w[b i u s].freeze
+  # Tags whose argument follows an `=`.
+  TEXT_ARG_TAGS = %w[color size font k outlinecolor alpha].freeze
+  # Flow-control tags: they do not style, they pace the text.
+  TEXT_MARKERS = { "w" => :wait, "p" => :page, "nw" => :nowait }.freeze
+
+  # Expands one string of dialogue into [[text, style], ...] plus marker
+  # entries [[:wait, nil], ...], in order. style is a Hash of the attributes
+  # active for that run: :bold, :italic, :underline, :strike, :color, :size,
+  # :font. Unknown tags stay literal, as Ren'Py displays them; escapes are
+  # \n, \\, \[, \{ and the doubled {{ }}. Pure string logic, unit-tested.
+  def self.expand_text(text)
+    out = []
+    style = {}
+    open_tags = []
+    buf = ""
+    flush = lambda do
+      unless buf.empty?
+        out.push([buf, style.dup])
+        buf = ""
+      end
+    end
+    s = text.to_s
+    i = 0
+    while i < s.size
+      c = s[i]
+      if c == "\\" && i + 1 < s.size
+        nxt = s[i + 1]
+        if nxt == "n"
+          buf += "\n"
+        elsif nxt == "\\" || nxt == "[" || nxt == "{"
+          buf += nxt
+        else
+          buf += c + nxt
+        end
+        i += 2
+      elsif c == "{" && s[i + 1] == "{"
+        buf += "{"
+        i += 2
+      elsif c == "}" && s[i + 1] == "}"
+        buf += "}"
+        i += 2
+      elsif c == "{"
+        close = s.index("}", i + 1)
+        if close.nil?
+          buf += c
+          i += 1
+        else
+          tag = s[(i + 1)...close].strip
+          i = close + 1
+          case tag_of(tag)
+          when :close
+            # Match by tag name: an open entry carries its argument too
+            # ("color=#f00" closes on {/color}). A stray close is dropped
+            # without splitting the text, as Ren'Py ignores it.
+            name = tag[1..]
+            at = open_tags.rindex { |t| t.split("=", 2)[0] == name }
+            unless at.nil?
+              flush.call
+              open_tags.delete_at(at)
+              style = style_of(open_tags)
+            end
+          when :marker
+            flush.call
+            name, arg = tag.split("=", 2)
+            out.push([TEXT_MARKERS[name], arg])
+          when :style
+            flush.call
+            open_tags.push(tag)
+            style = style_of(open_tags)
+          else
+            # Unknown tags stay literal in the flow, merged with the text
+            # around them, as Ren'Py displays them.
+            buf += "{" + tag + "}"
+          end
+        end
+      else
+        buf += c
+        i += 1
+      end
+    end
+    flush.call
+    out
+  end
+
+  # :close for /name, :marker for w/p/nw, :style for a known style tag,
+  # nil for anything else (kept literal).
+  def self.tag_of(tag)
+    return :close if tag.start_with?("/")
+    name = tag.split("=", 2)[0]
+    return :marker if TEXT_MARKERS.key?(name)
+    return :style if TEXT_STYLE_TAGS.include?(name) || TEXT_ARG_TAGS.include?(name)
+    nil
+  end
+
+  # The style a stack of open tags produces: later tags win for the
+  # argument tags, the boolean ones toggle by presence.
+  def self.style_of(open_tags)
+    st = {}
+    open_tags.each do |t|
+      name, arg = t.split("=", 2)
+      case name
+      when "b" then st[:bold] = true
+      when "i" then st[:italic] = true
+      when "u" then st[:underline] = true
+      when "s" then st[:strike] = true
+      when "color" then st[:color] = arg
+      when "size" then st[:size] = arg
+      when "font" then st[:font] = arg
+      end
+    end
+    st
+  end
+
   # Ren'Py image resolution, without any rendering: an `image` statement
   # naming a file wins; otherwise the game/images/ tree is searched
   # recursively for a basename matching the image name case-insensitively.

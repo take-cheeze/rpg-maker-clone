@@ -86,3 +86,44 @@ assert "Renpy::Script parses pause and window" do
   assert_equal ["hide", "show", "auto"], sc.stmts.select { |s| s.kind == :window }.map(&:text)
   assert_equal 0, sc.unknowns.size
 end
+
+assert "Renpy.expand_text keeps plain text whole" do
+  segs = Renpy.expand_text("hello there")
+  assert_equal [["hello there", {}]], segs
+end
+
+assert "Renpy.expand_text applies nested style tags" do
+  segs = Renpy.expand_text("a{b}b{color=#f00}c{/color}{/b}d")
+  assert_equal ["a", "b", "c", "d"], segs.map { |s| s[0] }
+  assert_equal({}, segs[0][1])
+  assert_equal({ bold: true }, segs[1][1])
+  assert_equal({ bold: true, color: "#f00" }, segs[2][1])
+  assert_equal({}, segs[3][1])
+end
+
+assert "Renpy.expand_text handles escapes" do
+  segs = Renpy.expand_text("x\\ny\\\\z\\{w\\[v")
+  assert_equal "x\ny\\z{w[v", segs[0][0]
+  assert_equal [["{", {}]], Renpy.expand_text("{{")
+end
+
+assert "Renpy.expand_text closes unclosed tags at the end" do
+  segs = Renpy.expand_text("{b}bold to the end")
+  assert_equal [["bold to the end", { bold: true }]], segs
+end
+
+assert "Renpy.expand_text keeps unknown tags literal and drops stray closes" do
+  assert_equal [["a{foo}b", {}]], Renpy.expand_text("a{foo}b")
+  assert_equal [["ab", {}]], Renpy.expand_text("a{/b}b")
+end
+
+assert "Renpy.expand_text reports wait, page and nowait markers" do
+  segs = Renpy.expand_text("one{w}two{p=1}three{nw}four{w=0.5}")
+  markers = segs.reject { |s| s[1].is_a?(Hash) }
+  assert_equal [[:wait, nil], [:page, "1"], [:nowait, nil], [:wait, "0.5"]], markers
+  assert_equal ["one", "two", "three", "four"], segs.select { |s| s[1].is_a?(Hash) }.map { |s| s[0] }
+end
+
+assert "Renpy.expand_text handles the empty string" do
+  assert_equal [], Renpy.expand_text("")
+end

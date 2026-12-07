@@ -291,7 +291,7 @@ class RenpyVN
           c.draw_text(8, y, c.width - 16, 28, who)
           y += 30
         end
-        c.draw_text(8, y, c.width - 16, c.height - y - 8, text)
+        draw_tagged(c, 8, y, c.width - 16, text)
       end
       $stderr.puts "[RENPY-DIALOGUE] #{line}"
       if @probe && @picked && !@reported
@@ -301,6 +301,53 @@ class RenpyVN
       end
       @waiting = true
       save_state
+    end
+
+    # Draws text with its Ren'Py tags applied (Renpy.expand_text): styled
+    # segments go out one after another on the same line, and flow markers
+    # are logged beats -- headless runs never block on them, the same
+    # discipline as `pause`.
+    def draw_tagged(c, x, y, w, text)
+      segs = Renpy.expand_text(text)
+      cx = x
+      segs.each do |seg|
+        if seg[1].nil?
+          $stderr.puts "[RENPY-TEXT] #{seg[0]}"
+          next
+        end
+        str, st = seg
+        font = c.font
+        # Each segment sets every attribute it draws with: the font object is
+        # shared across segments, so leaving one unset would leak the last
+        # segment's color/size/bold into this one.
+        font.color = st[:color].nil? ? RGSS::Color.new(255, 255, 255, 255) : parse_color(st[:color])
+        font.size = st[:size].nil? ? RGSS::Font.default_size : parse_size(st[:size], font.size)
+        font.bold = st[:bold] ? true : false
+        c.draw_text(cx, y, w, 28, str)
+        cx += c.text_size(str).width
+      end
+    end
+
+    # "#rrggbb" (or "#rgb") -> RGSS::Color; anything else is white.
+    def parse_color(arg)
+      hex = arg.to_s.sub(/\A#/, "")
+      if hex.size == 3
+        hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2]
+      end
+      if hex.size == 6 && hex.match?(/\A[0-9a-fA-F]{6}\z/)
+        RGSS::Color.new(hex[0, 2].to_i(16), hex[2, 2].to_i(16), hex[4, 2].to_i(16), 255)
+      else
+        RGSS::Color.new(255, 255, 255, 255)
+      end
+    end
+
+    # "12" absolute, "+4"/"-2" relative to the current size.
+    def parse_size(arg, current)
+      s = arg.to_s.strip
+      return current unless s.match?(/\A[+-]?\d+\z/)
+      base = s.start_with?("+", "-") ? current : 0
+      n = base + s.to_i
+      n > 0 ? n : current
     end
 
     # The save slot, written at every say so Continue resumes at the last
