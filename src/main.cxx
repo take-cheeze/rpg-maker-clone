@@ -269,6 +269,12 @@ DEFINE_bool(
     "pick the second menu entry, and log the branch it runs as "
     "[RENPY-CHOICE-PLAY] (implies --renpy_start to reach the script). Used "
     "to exercise menu dispatch headlessly in CI");
+DEFINE_bool(
+    renpy_continue_test,
+    false,
+    "For Ren'Py: boot straight into the Continue path, restoring the save "
+    "slot the last run wrote, and log [RENPY-CONTINUE]/[RENPY-RESTORE]. Used "
+    "to exercise save/Continue headlessly in CI");
 DEFINE_int32(
     mv_battle_test,
     0,
@@ -1359,6 +1365,7 @@ static void disable_non_test_play_flags() {
   reset_int(FLAGS_rgss_random_seed, "rgss_random_seed");
   reset_bool(FLAGS_renpy_start, "renpy_start");
   reset_bool(FLAGS_renpy_choice_test, "renpy_choice_test");
+  reset_bool(FLAGS_renpy_continue_test, "renpy_continue_test");
   reset_bool(FLAGS_mv_new_game, "mv_new_game");
   reset_int(FLAGS_mv_battle_test, "mv_battle_test");
   reset_bool(FLAGS_mv_move_test, "mv_move_test");
@@ -1946,6 +1953,12 @@ int main(int argc, char** argv) {
   mrb_const_set(M, mrb_obj_value(M->object_class),
                 mrb_intern_lit(M, "RENPY_CHOICE_TEST"),
                 mrb_bool_value(FLAGS_renpy_choice_test));
+  // --renpy_continue_test: RenpyVN#initialize boots straight into Continue,
+  // restoring the save slot the last run wrote. See the flag's own
+  // definition above.
+  mrb_const_set(M, mrb_obj_value(M->object_class),
+                mrb_intern_lit(M, "RENPY_CONTINUE_TEST"),
+                mrb_bool_value(FLAGS_renpy_continue_test));
   mrb_const_set(M, mrb_obj_value(M->object_class),
                 mrb_intern_lit(M, "MV_NEW_GAME"),
                 mrb_bool_value(FLAGS_mv_new_game));

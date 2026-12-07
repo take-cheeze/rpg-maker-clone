@@ -38,18 +38,43 @@ if [ ! -x "$BIN" ]; then
   exit 1
 fi
 
-if [ "$MODE" = "choice" ]; then
-  FLAGS="--renpy_choice_test"
-else
-  FLAGS="--renpy_start"
+run_engine() {
+  RC=0
+  OUT="$(xvfb-run --server-num="$SERVER_NUM" \
+    "--server-args=-screen 0 640x480x24" \
+    "$BIN" --test_play "$@" --timeout_ms=6000 \
+    --game_dir "$BED" 2>&1)" || RC=$?
+  echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-HIDE|RENPY-WITH|RENPY-SAVE|RENPY-CONTINUE|RENPY-RESTORE|RENPY-NVL' || true
+}
+
+if [ "$MODE" = "continue" ]; then
+  # Two passes: a play pass writes the save slot (each say saves), then a
+  # Continue pass must restore it. The bed's save/ is gitignored.
+  rm -rf "$BED/save"
+  run_engine --renpy_start
+  echo "$OUT" | grep -q '\[RENPY-SAVE\] pc=' || { echo "boot_check: play pass wrote no save; full output:"; echo "$OUT"; exit 1; }
+  run_engine --renpy_continue_test
+  echo "$OUT" | grep -q '\[RENPY-CONTINUE\] pc=' || { echo "boot_check: Continue read no save; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -q '\[RENPY-RESTORE\] pc=' || { echo "boot_check: state not restored; full output:"; echo "$OUT"; exit 1; }
+  rm -rf "$BED/save"
+  echo "boot_check: ok ($MODE)"
+  exit 0
 fi
-OUT="$(xvfb-run --server-num="$SERVER_NUM" \
-  "--server-args=-screen 0 640x480x24" \
-  "$BIN" --test_play $FLAGS --timeout_ms=6000 \
-  --game_dir "$BED" 2>&1)"
-echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-HIDE|RENPY-WITH|RENPY-NVL' || true
 
 if [ "$MODE" = "choice" ]; then
+  run_engine --renpy_choice_test
+elif [ "$MODE" = "refusal" ]; then
+  run_engine --renpy_start
+else
+  run_engine --renpy_start
+fi
+
+if [ "$MODE" = "refusal" ]; then
+  # A compiled-only tree is refused at boot: the refusal logs and the run
+  # ends non-zero, so it can never be mistaken for a game that started.
+  echo "$OUT" | grep -q 'refusing to run a compiled-only tree' || { echo "boot_check: no refusal line; full output:"; echo "$OUT"; exit 1; }
+  [ "$RC" -ne 0 ] || { echo "boot_check: refused tree exited 0; full output:"; echo "$OUT"; exit 1; }
+elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -q '\[RENPY-CHOICE-PLAY\] picked="Go right"' || { echo "boot_check: second choice not picked; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q 'dialogue="e: You went right."' || { echo "boot_check: right branch dialogue missing; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-HIDE\] eileen' || { echo "boot_check: sprite not hidden on the way to the menu; full output:"; echo "$OUT"; exit 1; }
