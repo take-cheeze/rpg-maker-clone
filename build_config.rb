@@ -1166,6 +1166,9 @@ if wio
       # (platformio.ini's `-DWIO_TERMINAL`); this rake-driven libmruby.a needs
       # its own copy since it never sees that build's flags.
       t.defines << 'WIO_TERMINAL'
+      # RGSS_WIO_EXTERNAL_HAL=1: the same engine on another Cortex-M4F board (app/sl6806), whose firmware defines
+      # wio.hxx's display/input calls and mrb_ro_data_p itself instead of wio.cxx's Wio Terminal ones.
+      t.defines << 'RGSS_WIO_EXTERNAL_HAL' if ENV['RGSS_WIO_EXTERNAL_HAL'] == '1'
       # mrb_ro_data_p (mruby-rgss/src/wio.cxx): a String over flash bytes keeps pointing at them instead of copying.
       # mruby's value.h defines mrb_ro_data_p to FALSE unless MRB_LINK_TIME_RO_DATA_P is set too.
       t.defines << 'MRB_USE_CUSTOM_RO_DATA_P' << 'MRB_LINK_TIME_RO_DATA_P'

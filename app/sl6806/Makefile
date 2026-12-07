@@ -1,0 +1,95 @@
+# The SL6806 game firmware's link (scripts/sl6806/build.bash runs it after building the libmruby):
+#   make MRUBY_BUILD_DIR=<build>/wio UNIALGO_DIR=<dir> SL6806_DIR=3rd/sl6806 [GAME_DIR=<game>] [BUILD_DIR=<out>]
+# writes BUILD_DIR/sl6806_game.elf, its two halves (payload.bin for the RAM window, xip.bin for flash offset 0x10000)
+# and, with GAME_DIR, game.bin: the game image the firmware reads at xip.bin's end.
+
+ROOT        := $(abspath ../..)
+SL6806_DIR  ?= $(ROOT)/3rd/sl6806
+BUILD_DIR   ?= build
+PREFIX      ?= arm-none-eabi-
+CC          := $(PREFIX)gcc
+CXX         := $(PREFIX)g++
+OBJCOPY     := $(PREFIX)objcopy
+SIZE        := $(PREFIX)size
+F_CPU       ?= 64000000
+
+CORE        := $(SL6806_DIR)/cores/sl6806
+VARIANT     := $(SL6806_DIR)/variants/p20_player
+
+# The framework's core less its syscalls.c and cxx_support.cpp: src/sl6806_syscalls.cxx and wio_game.cxx's
+# operator new stand in for them.
+CORE_C   := wiring_time.c wiring_digital.c wiring_extra.c hal_gpio.c sl6806_console.c sl6806_padctl.c \
+            sl6806_lcdc.c sl6806_adc.c sl6806_module.c sl6806_pwm.c sl6806_regfile.c sl6806_hwinit.c \
+            startup_payload.c gfx/Framebuffer.c gfx/font5x7.c gfx/LcdBus.c
+CORE_CXX := main.cpp Print.cpp Stream.cpp WString.cpp HardwareSerial.cpp gfx/Display.cpp
+APP_SRC  := src/sl6806_game_main.cxx src/sl6806_hal.cxx src/sl6806_syscalls.cxx src/sl6806_touch.c src/sl6806_xip_open.c \
+            ../wio/src/wio_game.cxx ../wio/src/wio_game_rom.cxx ../wio/src/wio_msg.cxx
+
+ARCH     := -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard
+OPT      := -Os -ffunction-sections -fdata-sections -fno-common -g
+DEFS     := -DF_CPU=$(F_CPU)UL -DSL6806=1 -DSL6806_BUILD_PAYLOAD=1 -DSL6806_BUILD_FIRMWARE=0 -DSL6806_RUN_MODE=1
+# The libmruby's (build_config.rb's wio stanza): they size mrb_state, which sl6806_game_main.cxx checks at boot.
+MRB_DEFS := -DWIO_TERMINAL -DRGSS_WIO_EXTERNAL_HAL -DMRB_USE_CUSTOM_RO_DATA_P -DMRB_LINK_TIME_RO_DATA_P -DMRB_NO_FLOAT -DMRB_NO_PRESYM_NAMES -DMRB_ROM_CLASS_GRAPH \
+            -DMRB_GRAY_STACK_SIZE=256 -DMRB_METHOD_CACHE_SIZE=64 -DMRB_ROWS_CACHE_SIZE=16 \
+            -DWIO_GC_STEP_RATIO=1000 -DWIO_GC_INTERVAL_RATIO=110
+INCS     := -I$(CORE) -I$(VARIANT) -Isrc -I../wio/src -I../wio -I$(ROOT)/include -I$(ROOT)/3rd/mruby/include \
+            -I$(MRUBY_BUILD_DIR)/include
+CFLAGS   := $(ARCH) $(OPT) $(DEFS) $(INCS) -std=gnu11
+CXXFLAGS := $(ARCH) $(OPT) $(DEFS) $(INCS) -std=gnu++17 -fno-exceptions -fno-rtti -fno-threadsafe-statics \
+            -fno-use-cxa-atexit
+# RUBY_ENTRY: a Ruby raise is a C++ throw through wio_game.cxx's mrb_protect_error bodies.
+APP_CXXFLAGS := $(CXXFLAGS) $(MRB_DEFS) -funwind-tables
+LDFLAGS  := $(ARCH) -Tsl6806.ld -nostartfiles -Wl,--gc-sections -Wl,-Map=$(BUILD_DIR)/sl6806_game.map \
+            -Wl,--print-memory-usage
+LIBS     := $(wildcard $(MRUBY_BUILD_DIR)/lib/rom_graph.o) -L$(MRUBY_BUILD_DIR)/lib -L$(UNIALGO_DIR) \
+            -Wl,--start-group -lmruby -luni-algo -lstdc++ -lsupc++ -lm -lc -lgcc -Wl,--end-group
+
+OBJ := $(BUILD_DIR)/obj
+OBJS := $(addprefix $(OBJ)/core/,$(CORE_C:.c=.o) $(CORE_CXX:.cpp=.o)) \
+        $(patsubst $(VARIANT)/%.c,$(OBJ)/variant/%.o,$(wildcard $(VARIANT)/*.c)) \
+        $(addprefix $(OBJ)/app/,$(notdir $(addsuffix .o,$(basename $(APP_SRC)))))
+
+vpath %.cxx src ../wio/src
+vpath %.c src
+
+ELF := $(BUILD_DIR)/sl6806_game.elf
+
+.PHONY: all clean
+all: $(BUILD_DIR)/payload.bin $(BUILD_DIR)/xip.bin $(if $(GAME_DIR),$(BUILD_DIR)/game.bin)
+
+$(OBJ)/core/%.o: $(CORE)/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+$(OBJ)/core/%.o: $(CORE)/%.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+$(OBJ)/variant/%.o: $(VARIANT)/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+$(OBJ)/app/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+$(OBJ)/app/%.o: %.cxx
+	@mkdir -p $(dir $@)
+	$(CXX) $(APP_CXXFLAGS) -c $< -o $@
+
+$(ELF): $(OBJS) sl6806.ld $(MRUBY_BUILD_DIR)/lib/libmruby.a
+	$(CXX) $(LDFLAGS) $(OBJS) $(LIBS) -o $@
+	$(SIZE) -A $@ | grep -E '^\.(payload|data|bss|text|ARM)'
+
+$(BUILD_DIR)/payload.bin: $(ELF)
+	$(OBJCOPY) -O binary -j .payload -j .data $< $@
+$(BUILD_DIR)/xip.bin: $(ELF)
+	$(OBJCOPY) -O binary -j .text -j .ARM.extab -j .ARM.exidx $< $@
+
+# The kanji face the libmruby leaves out of its own image (build_config.rb, SHINONOME_GOTHIC_SD_FILE).
+GOTHIC ?= $(MRUBY_BUILD_DIR)/mrbgems/mruby-rgss/gothic.bin
+
+# The game image, padded to whole 4 KiB sectors, with the room the flash has left after the code.
+$(BUILD_DIR)/game.bin: $(BUILD_DIR)/xip.bin $(ROOT)/scripts/wio/game_rom.rb
+	ruby $(ROOT)/scripts/wio/game_rom.rb $@ $(GAME_DIR) \
+	  --no-bitmaps $(if $(wildcard $(GOTHIC)),--add $(GOTHIC):/gothic.bin) \
+	  --limit $$(( 0x3E9000 - ($$(stat -c %s $(BUILD_DIR)/xip.bin) + 4095) / 4096 * 4096 ))
+
+clean:
+	rm -rf $(BUILD_DIR)
