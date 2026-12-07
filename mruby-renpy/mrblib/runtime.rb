@@ -317,14 +317,14 @@ class RenpyVN
         end
         str, st = seg
         font = c.font
-        font.color = parse_color(st[:color]) unless st[:color].nil?
-        font.size = parse_size(st[:size], font.size) unless st[:size].nil?
+        # Each segment sets every attribute it draws with: the font object is
+        # shared across segments, so leaving one unset would leak the last
+        # segment's color/size/bold into this one.
+        font.color = st[:color].nil? ? RGSS::Color.new(255, 255, 255, 255) : parse_color(st[:color])
+        font.size = st[:size].nil? ? RGSS::Font.default_size : parse_size(st[:size], font.size)
         font.bold = st[:bold] ? true : false
         c.draw_text(cx, y, w, 28, str)
         cx += c.text_size(str).width
-        font.bold = false
-        font.color = RGSS::Color.new(255, 255, 255, 255) unless st[:color].nil?
-        font.size = RGSS::Font.default_size unless st[:size].nil?
       end
     end
 
