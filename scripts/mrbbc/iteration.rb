@@ -240,3 +240,10 @@ each_index_result = []
 returned_array = each_index_array.each_with_index { |value, index| each_index_result << [value, index] }
 raise 'Array each_with_index still yields and returns the array' unless returned_array.equal?(each_index_array) &&
   each_index_result == [[:left, 0], [:right, 1]]
+
+metadata_array = [1, 2, 3]
+metadata_enum = metadata_array.to_enum
+raise 'Enumerator size uses the receiver size' unless metadata_enum.size == 3
+raise 'Enumerator inspect shows the receiver and method' unless metadata_enum.inspect == '#<Enumerator: [1, 2, 3]:each>'
+raise 'Enumerator inspect includes arguments' unless metadata_array.to_enum(:each, 7, 9).inspect == '#<Enumerator: [1, 2, 3]:each(7, 9)>'
+raise 'Generator has no known size' unless Enumerator.new { |yielder| yielder << :item }.size.nil?
