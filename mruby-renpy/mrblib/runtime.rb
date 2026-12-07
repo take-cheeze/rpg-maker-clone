@@ -369,16 +369,20 @@ class RenpyVN
     def set_background(desc)
       $stderr.puts "[RENPY] scene: #{desc}"
       return if desc.nil?
-      name = desc.split.first
-      rel = "game/images/#{name}.png"
+      rel = Renpy.resolve_image(@project, desc.strip)
+      if rel.nil?
+        $stderr.puts "[RENPY] scene: no image for #{desc.inspect}"
+        return
+      end
       begin
-        @bg.bitmap = RGSS::Bitmap.new(File.join(@project.dir, rel))
-      rescue StandardError
-        begin
-          @bg.bitmap = RGSS::Bitmap.new(File.join(@project.dir, "game/#{name}.png"))
-        rescue StandardError
-          nil
-        end
+        art = RGSS::Bitmap.new(File.join(@project.dir, rel))
+        full = RGSS::Bitmap.new(RGSS::Graphics.width, RGSS::Graphics.height)
+        full.stretch_blt(RGSS::Rect.new(0, 0, full.width, full.height),
+                         art, RGSS::Rect.new(0, 0, art.width, art.height))
+        @bg.bitmap = full
+        $stderr.puts "[RENPY-BG] #{desc} -> #{rel}"
+      rescue StandardError => e
+        $stderr.puts "[RENPY] scene: #{rel.inspect} failed to load: #{e.class}"
       end
     end
   end

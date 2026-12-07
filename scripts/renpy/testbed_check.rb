@@ -49,9 +49,43 @@ class Checker
     project.stmts.each { |s| kinds[s.kind] += 1 }
     puts "  ok: #{project.stmts.size} statements, kinds=#{kinds.sort.to_h.inspect}"
     project.unknowns.each { |name, ln, line| puts "  unknown: #{name}:#{ln}: #{line}" }
+    check_images(project, dir)
   rescue Renpy::Error, SystemCallError => e
     fail "#{dir}: #{e.class}: #{e.message}"
   end
+
+  # Image resolution without rendering: every scene/show name must resolve
+  # through an image statement or the images/ tree, so a renamed file or a
+  # misspelled name fails here instead of drawing a stale background.
+  def check_images(project, dir)
+    project.stmts.each do |s|
+      next unless s.kind == :scene || s.kind == :show
+      next if s.text.nil? || s.text.strip.empty?
+      rel = Renpy.resolve_image(project, s.text.strip)
+      if rel.nil?
+        fail "#{dir}: #{s.kind} #{s.text.inspect} resolves to nothing"
+      else
+        puts "  image: #{s.text.strip} -> #{rel}"
+      end
+    end
+  end
+end
+
+# The statement path (image <name> = <file>) is not exercised by the sample
+# bed, whose scenes resolve through the images/ tree: the committed fixture
+# covers a statement-defined image, a tree image and a miss each.
+FIXTURE_DIR = File.expand_path('fixtures/stmt-image', __dir__)
+fixture = Renpy::Project.new(FIXTURE_DIR)
+fixture_errors = []
+fixture_errors.push "statement image unresolved" unless Renpy.resolve_image(fixture, "logo title") == "game/art/logo.png"
+fixture_errors.push "tree image unresolved" unless Renpy.resolve_image(fixture, "sign") == "game/images/sign.png"
+fixture_errors.push "miss should be nil" unless Renpy.resolve_image(fixture, "no such image").nil?
+if fixture_errors.empty?
+  puts "== #{FIXTURE_DIR}"
+  puts "  ok: statement, tree and miss paths resolve as expected"
+else
+  fixture_errors.each { |m| warn "  FAIL #{m}" }
+  exit 1
 end
 
 dirs = ARGV.dup
