@@ -31,6 +31,10 @@ class RenpyVN
     @project.rpa_files.each do |e|
       $stderr.puts "[RENPY] game/#{e}: archives not read in M1"
     end
+    if @project.stmts.empty? &&
+       (!@project.rpyc_only.empty? || !@project.rpa_files.empty?)
+      $stderr.puts "[RENPY] no .rpy scripts: refusing to run a compiled-only tree"
+    end
     @project.unknowns.each do |name, ln, line|
       $stderr.puts "[RENPY] #{name}:#{ln}: skipped: #{line}"
     end

@@ -88,6 +88,25 @@ else
   exit 1
 end
 
+# A tree with no .rpy at all: a compiled-only .rpyc and an .rpa archive.
+# M1 refuses these with a clear log instead of running half a game, so the
+# check asserts the refusal inputs (project? true, no start label, both
+# flagged) rather than a successful parse.
+REFUSAL_DIR = File.expand_path('fixtures/refusals', __dir__)
+refusal = Renpy::Project.new(REFUSAL_DIR)
+refusal_errors = []
+refusal_errors.push "rpyc-only tree not recognised" unless Renpy::Project.project?(REFUSAL_DIR)
+refusal_errors.push "refusal tree should have no start label" unless refusal.labels["start"].nil?
+refusal_errors.push "rpyc not flagged" unless refusal.rpyc_only == ["only.rpyc"]
+refusal_errors.push "rpa not flagged" unless refusal.rpa_files == ["pack.rpa"]
+if refusal_errors.empty?
+  puts "== #{REFUSAL_DIR}"
+  puts "  ok: compiled-only tree flagged, nothing to run"
+else
+  refusal_errors.each { |m| warn "  FAIL #{m}" }
+  exit 1
+end
+
 dirs = ARGV.dup
 if dirs.empty?
   Dir.glob("data/*/game").select { |g| Dir.glob("#{g}/*.rpy").any? }.each do |g|
