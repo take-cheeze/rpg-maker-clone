@@ -20,20 +20,21 @@ VARIANT     := $(SL6806_DIR)/variants/p20_player
 # operator new stand in for them.
 CORE_C   := wiring_time.c wiring_digital.c wiring_extra.c hal_gpio.c sl6806_console.c sl6806_padctl.c \
             sl6806_lcdc.c sl6806_adc.c sl6806_module.c sl6806_pwm.c sl6806_regfile.c sl6806_hwinit.c \
-            startup_payload.c gfx/Framebuffer.c gfx/font5x7.c gfx/LcdBus.c
+            sl6806_usbcdc.c startup_payload.c gfx/Framebuffer.c gfx/font5x7.c gfx/LcdBus.c
 CORE_CXX := main.cpp Print.cpp Stream.cpp WString.cpp HardwareSerial.cpp gfx/Display.cpp
 APP_SRC  := src/sl6806_game_main.cxx src/sl6806_hal.cxx src/sl6806_syscalls.cxx src/sl6806_touch.c src/sl6806_xip_open.c \
             ../wio/src/wio_game.cxx ../wio/src/wio_game_rom.cxx ../wio/src/wio_msg.cxx
 
 ARCH     := -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard
 OPT      := -Os -ffunction-sections -fdata-sections -fno-common -g
-# DEV=1: poll mode, one engine step per monitor poll, USB kept (src/sl6806_game_main.cxx). Build it into its own
+# Default: the log on the player's own USB serial port (RUN_MODE usb). DEV=1: poll mode, one engine step per
+# monitor poll, the boot ROM's USB kept (src/sl6806_game_main.cxx). Build it into its own
 # BUILD_DIR: the objects do not track the flags.
 DEV      ?= 0
 ifeq ($(DEV),1)
 RUN_DEFS := -DSL6806_RUN_MODE=2 -DSL6806_DEV=1
 else
-RUN_DEFS := -DSL6806_RUN_MODE=1 -DSL6806_DEV=0
+RUN_DEFS := -DSL6806_RUN_MODE=3 -DSL6806_DEV=0
 endif
 DEFS     := -DF_CPU=$(F_CPU)UL -DSL6806=1 -DSL6806_BUILD_PAYLOAD=1 -DSL6806_BUILD_FIRMWARE=0 $(RUN_DEFS)
 # The libmruby's (build_config.rb's wio stanza): they size mrb_state, which sl6806_game_main.cxx checks at boot.
@@ -103,9 +104,11 @@ $(BUILD_DIR)/xip.bin: $(ELF)
 # The kanji face the libmruby leaves out of its own image (build_config.rb, SHINONOME_GOTHIC_SD_FILE).
 GOTHIC ?= $(MRUBY_BUILD_DIR)/mrbgems/mruby-rgss/gothic.bin
 
-# The game image, padded to whole 4 KiB sectors, with the room the flash has left after the code.
+# The game image, padded to whole 4 KiB sectors, with the room the flash has left after the code. CXX: the image
+# decoder it builds runs here, and make exports its own CXX over the environment's.
+HOST_CXX ?= c++
 $(BUILD_DIR)/game.bin: $(BUILD_DIR)/xip.bin $(ROOT)/scripts/wio/game_rom.rb
-	ruby $(ROOT)/scripts/wio/game_rom.rb $@ $(GAME_DIR) \
+	CXX=$(HOST_CXX) ruby $(ROOT)/scripts/wio/game_rom.rb $@ $(GAME_DIR) \
 	  $(if $(wildcard $(GOTHIC)),--add $(GOTHIC):/gothic.bin) \
 	  --limit $$(( 0x3E9000 - ($$(stat -c %s $(BUILD_DIR)/xip.bin) + 4095) / 4096 * 4096 ))
 

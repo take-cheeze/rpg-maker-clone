@@ -24,8 +24,9 @@ scripts/sl6806/upload.bash build-sl6806/app                               # play
 erased, written and read back) and starts the RAM payload that enters it. A flash write sometimes fails part-way and
 leaves the player deaf: power-cycle it into bootloader mode and run `upload.bash` again.
 
-The payload never returns USB to the boot ROM: the player answers USB again only after a power cycle into bootloader
-mode. A power cycle without the bootloader button starts nothing usable (nothing boots this firmware from flash yet):
+Once the game starts, the player turns into a USB serial port (`1209:0001`, `/dev/ttyACM*`) carrying the `[SL6806]`
+log: `picocom /dev/ttyACM0`, or `cat` it. It no longer answers the boot ROM's USB commands: uploading again needs a
+power cycle into bootloader mode. A power cycle without the bootloader button starts nothing usable (nothing boots this firmware from flash yet):
 run `upload.bash` again, which skips the unchanged flash.
 
 ## Developing without power cycles
