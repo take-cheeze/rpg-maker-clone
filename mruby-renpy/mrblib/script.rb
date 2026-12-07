@@ -304,7 +304,7 @@ module Renpy
       end
     end
     found
-  rescue SystemCallError
+  rescue ::SystemCallError
     nil
   end
 
@@ -323,7 +323,7 @@ module Renpy
         found = true if e.end_with?(".rpy") || e.end_with?(".rpyc")
       end
       found
-    rescue SystemCallError
+    rescue ::SystemCallError
       false
     end
 
@@ -348,7 +348,7 @@ module Renpy
       opt = nil
       begin
         opt = read("game/options.rpy")
-      rescue SystemCallError, Error
+      rescue ::SystemCallError, Error
         opt = nil
       end
       if opt
@@ -368,7 +368,7 @@ module Renpy
         mh = opt.match(/config\.screen_height\s*=\s*(\d+)/)
         w = mw[1].to_i if mw
         h = mh[1].to_i if mh
-      rescue SystemCallError, Error
+      rescue ::SystemCallError, Error
         nil
       end
       [w, h]

@@ -31,10 +31,11 @@ class RenpyVN
     @project.rpa_files.each do |e|
       $stderr.puts "[RENPY] game/#{e}: archives not read in M1"
     end
+    @refused = false
     if @project.stmts.empty? &&
        (!@project.rpyc_only.empty? || !@project.rpa_files.empty?)
       $stderr.puts "[RENPY] no .rpy scripts: refusing to run a compiled-only tree"
-      exit 1
+      @refused = true
     end
     @project.unknowns.each do |name, ln, line|
       $stderr.puts "[RENPY] #{name}:#{ln}: skipped: #{line}"
@@ -52,6 +53,10 @@ class RenpyVN
   end
 
   def start
+    # Raised out of start rather than initialize so the host's SystemExit
+    # path ends the run with a status, not a crash report (src/main.cxx
+    # pending_exit).
+    exit 1 if @refused
     loop do
       main_loop
       break unless @scene
