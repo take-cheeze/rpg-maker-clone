@@ -1185,6 +1185,8 @@ if wio
       # A nested class keeps its outer class instead of a path String (148 of them at the title, about 8 KB); the
       # path is made when something asks for it.
       t.defines << 'MRB_NO_CLASS_PATH_CACHE'
+      # mrb_class, mrb_type, mrb_integer_func and mrb_int_value are one out-of-line function each (3rd/mruby common.h).
+      t.defines << 'MRB_OUTLINE_HELPERS'
       # Every symbol on wio is a compile-time presym or inline symbol; omit runtime symtbl/symhash interning. Interning
       # any other name raises. WIO_NO_RUNTIME_SYMBOLS=0 keeps the runtime table.
       t.defines << 'MRB_NO_RUNTIME_SYMBOLS' if ENV['WIO_NO_RUNTIME_SYMBOLS'] != '0'
