@@ -435,6 +435,53 @@ module Renpy
     nil
   end
 
+  # Save slots: save/<n>.rpysave (1-based) under the project. Slot 1 is the
+  # autosave written at every say (what Continue resumes); the rest are only
+  # written from the in-game save picker. Path, listing, labels and parsing
+  # live here so the CRuby harness covers them without RGSS.
+  AUTO_SLOT = 1
+  SAVE_SLOTS = 4
+
+  def self.slot_path(dir, slot)
+    "#{dir}/save/#{slot}.rpysave"
+  end
+
+  # The picker row for a slot: the line it resumes at, or "empty".
+  def self.slot_label(project, slot)
+    name = slot == AUTO_SLOT ? "Auto" : "Slot #{slot}"
+    st = parse_save(project.dir, slot)
+    return "#{name}: empty" if st.nil?
+    s = project.stmts[st["pc"].to_i]
+    line = s.nil? || s.kind != :say ? "pc #{st['pc']}" : (s.who.nil? ? s.text : "#{s.who}: #{s.text}")
+    "#{name}: #{line}"
+  end
+
+  # One slot as {"pc" => n, "call" => [..], "bg" => rel,
+  # "shown" => [tag:rel, ...]}, or nil when there is none.
+  def self.parse_save(dir, slot)
+    path = slot_path(dir, slot)
+    return nil unless File.exist?(path)
+    state = { "call" => [], "shown" => [] }
+    File.open(path, "r") do |f|
+      f.each_line do |l|
+        l = l.chomp
+        k, v = l.split("=", 2)
+        next if v.nil?
+        case k
+        when "pc" then state["pc"] = v
+        when "call" then state["call"].push(v.to_i)
+        when "bg" then state["bg"] = v
+        when "shown"
+          tag, rel = v.split(":", 2)
+          state["shown"].push([tag, rel])
+        end
+      end
+    end
+    state["pc"].nil? ? nil : state
+  rescue StandardError
+    nil
+  end
+
   # A whole project: the game/ dir plus every .rpy parsed in name order,
   # flattened into one statement list the way Ren'Py combines all files
   # into a single script (first label definition wins).

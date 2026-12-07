@@ -111,6 +111,35 @@ else
   exit 1
 end
 
+# Save slots: a temp project with a written manual slot and an autosave
+# pointing past the says, so labels cover a say line, a non-say pc and an
+# empty slot, and the parser round-trips call/shown entries.
+require 'tmpdir'
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", "label start:\n    e \"Hello\"\n    \"Narr\"\n    return\n")
+  Dir.mkdir("#{tmp}/save")
+  File.write(Renpy.slot_path(tmp, 2), "pc=2\ncall=7\nbg=game/bg.png\nshown=eileen:game/e.png\n")
+  File.write(Renpy.slot_path(tmp, Renpy::AUTO_SLOT), "pc=3\n")
+  proj = Renpy::Project.new(tmp)
+  save_errors = []
+  st = Renpy.parse_save(tmp, 2)
+  save_errors.push "slot 2 parse: #{st.inspect}" unless st && st["pc"] == "2" && st["call"] == [7] &&
+                                                       st["bg"] == "game/bg.png" && st["shown"] == [["eileen", "game/e.png"]]
+  { 1 => "Auto: pc 3", 2 => "Slot 2: Narr", 3 => "Slot 3: empty" }.each do |slot, want|
+    got = Renpy.slot_label(proj, slot)
+    save_errors.push "slot #{slot} label #{got.inspect}, want #{want.inspect}" unless got == want
+  end
+  save_errors.push "empty slot should parse nil" unless Renpy.parse_save(tmp, 4).nil?
+  if save_errors.empty?
+    puts "== save slots"
+    puts "  ok: parse, labels and empty slot"
+  else
+    save_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
 dirs = ARGV.dup
 if dirs.empty?
   Dir.glob("data/*/game").select { |g| Dir.glob("#{g}/*.rpy").any? }.each do |g|

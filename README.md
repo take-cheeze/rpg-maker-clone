@@ -883,6 +883,9 @@
   and `.rpa` archives are refused with a clear log.
   `ruby scripts/renpy/testbed_check.rb path/to/Project` parses every
   script and reports what the subset skips.
+- Saves go to `save/<n>.rpysave` in the project: slot 1 is an autosave at
+  every line (title **Continue**), cancel at a line saves to slots 2–4, and
+  title **Load** resumes any slot.
 
 ### Window title
 - The window is named after the game that is running, so the desktop (and the
