@@ -64,5 +64,7 @@ else
   echo "$OUT" | grep -q '\[RENPY-DIALOGUE\]' || { echo "boot_check: no dialogue line; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-BG\] bg room -> game/images/bg room.png' || { echo "boot_check: background not drawn from images tree; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-SHOW\] eileen happy -> game/images/eileen happy.png' || { echo "boot_check: sprite not shown; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -q '\[RENPY-WITH\] dissolve (instant cut; not blended)' || { echo "boot_check: with-clause transition not logged; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -q '\[RENPY-WITH\] none (instant)' || { echo "boot_check: with None not logged; full output:"; echo "$OUT"; exit 1; }
 fi
 echo "boot_check: ok ($MODE)"

@@ -357,7 +357,12 @@ class RenpyVN
           hide_sprite(s.text)
           @pc += 1
         when :with
-          $stderr.puts "[RENPY] with: #{s.text} (transitions not drawn)"
+          name = s.text.to_s.strip
+          if name.empty? || name.downcase == "none"
+            $stderr.puts "[RENPY-WITH] none (instant)"
+          else
+            $stderr.puts "[RENPY-WITH] #{name} (instant cut; not blended)"
+          end
           @pc += 1
         when :define, :image, :init_begin, :python_line, :label, :choice
           @pc += 1
@@ -385,11 +390,15 @@ class RenpyVN
     end
 
     def set_background(desc)
+      name, _tag = Renpy.show_parts(desc.to_s)
       $stderr.puts "[RENPY] scene: #{desc}"
-      return if desc.nil?
-      rel = Renpy.resolve_image(@project, desc.strip)
+      if name.empty?
+        $stderr.puts "[RENPY] scene: cleared layer, no image"
+        return
+      end
+      rel = Renpy.resolve_image(@project, name)
       if rel.nil?
-        $stderr.puts "[RENPY] scene: no image for #{desc.inspect}"
+        $stderr.puts "[RENPY] scene: no image for #{name.inspect}"
         return
       end
       begin
@@ -398,7 +407,11 @@ class RenpyVN
         full.stretch_blt(RGSS::Rect.new(0, 0, full.width, full.height),
                          art, RGSS::Rect.new(0, 0, art.width, art.height))
         @bg.bitmap = full
-        $stderr.puts "[RENPY-BG] #{desc} -> #{rel}"
+        $stderr.puts "[RENPY-BG] #{name} -> #{rel}"
+        with_t = desc.to_s[/\bwith\s+(.+?)\s*\z/i, 1]
+        unless with_t.nil? || with_t.strip.empty?
+          $stderr.puts "[RENPY-WITH] #{with_t.strip} (instant cut; not blended)"
+        end
       rescue StandardError => e
         $stderr.puts "[RENPY] scene: #{rel.inspect} failed to load: #{e.class}"
       end
@@ -429,6 +442,10 @@ class RenpyVN
         end
         spr.bitmap = art
         $stderr.puts "[RENPY-SHOW] #{name} -> #{rel}"
+        with_t = desc.to_s[/\bwith\s+(.+?)\s*\z/i, 1]
+        unless with_t.nil? || with_t.strip.empty?
+          $stderr.puts "[RENPY-WITH] #{with_t.strip} (instant cut; not blended)"
+        end
       rescue StandardError => e
         $stderr.puts "[RENPY] show: #{rel.inspect} failed to load: #{e.class}"
       end
