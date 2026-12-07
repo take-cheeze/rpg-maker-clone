@@ -486,6 +486,18 @@ class RenpyVN
         when :nvl
           apply_nvl(s.text)
           @pc += 1
+        when :pause
+          # A pause holds the frame for its duration or until the player
+          # confirms; headless runs have neither input nor a reason to burn
+          # the clock, so it is a logged beat and the script moves on.
+          $stderr.puts "[RENPY-PAUSE] #{s.text.to_s.strip.empty? ? 'click' : s.text.to_s.strip} (instant)"
+          @pc += 1
+        when :window
+          # window show/hide only controls the empty window during
+          # transitions; auto returns to the per-character default. Nothing
+          # is drawn here yet, so it is logged and skipped.
+          $stderr.puts "[RENPY-WINDOW] #{s.text}"
+          @pc += 1
         when :define, :image, :init_begin, :python_line, :label, :choice
           @pc += 1
         else
