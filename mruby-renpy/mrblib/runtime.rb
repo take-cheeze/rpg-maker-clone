@@ -297,7 +297,8 @@ class RenpyVN
         @shown_rel.each { |tag, rel| f.puts "shown=#{tag}:#{rel}" }
       end
       $stderr.puts "[RENPY-SAVE] pc=#{@pc}"
-    rescue ::SystemCallError => e
+    # StandardError: this mruby build defines no SystemCallError (CI).
+    rescue StandardError => e
       $stderr.puts "[RENPY] save failed: #{e.class}"
     end
 
@@ -323,7 +324,7 @@ class RenpyVN
         end
       end
       state["pc"].nil? ? nil : state
-    rescue ::SystemCallError
+    rescue StandardError
       nil
     end
 
