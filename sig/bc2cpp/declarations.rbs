@@ -704,12 +704,14 @@ class RenpyVN::PlayScene
   def hide_sprite: (untyped) -> untyped
   def initialize: (untyped, untyped, untyped, untyped, ?untyped) -> untyped
   def nvl_add: (untyped) -> untyped
+  def parse_audio_opts: (untyped) -> untyped
   def parse_color: (untyped) -> untyped
   def parse_size: (untyped, untyped) -> untyped
   def probe_drive: () -> untyped
   def redraw_nvl: () -> untyped
   def refresh_choices: () -> untyped
   def restore_state: (untyped) -> untyped
+  def run_audio: (untyped, untyped, untyped) -> untyped
   def save_state: () -> untyped
   def set_background: (untyped) -> untyped
   def show_choices: (untyped) -> untyped
