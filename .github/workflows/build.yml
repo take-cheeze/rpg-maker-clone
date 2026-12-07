@@ -474,6 +474,14 @@ jobs:
               RENPY_MODE: choice
             run: ./scripts/renpy/boot_check.bash 117
 
+          # Ren'Py save/Continue: a play pass writes the save slot, then a
+          # Continue pass must restore pc/background/sprites from it.
+          # Blocking; the bed's save/ is gitignored and cleaned by the script.
+          - name: Ren'Py continue smoke test
+            env:
+              RENPY_MODE: continue
+            run: ./scripts/renpy/boot_check.bash 119
+
           # RPG Maker MZ play smoke on the committed data/mz-sample project, via
           # the native surfaceless-EGL renderer. Asserts the boot reaches a real
           # scene, New Game reaches the start map, and the player moves.
