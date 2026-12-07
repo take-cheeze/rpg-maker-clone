@@ -304,7 +304,9 @@ module Renpy
       end
     end
     found
-  rescue ::SystemCallError
+  # StandardError: this mruby build defines no SystemCallError (CI), so
+  # any failure of the optional lookup above means no image.
+  rescue StandardError
     nil
   end
 
@@ -323,7 +325,8 @@ module Renpy
         found = true if e.end_with?(".rpy") || e.end_with?(".rpyc")
       end
       found
-    rescue ::SystemCallError
+    # StandardError, as find_image: no SystemCallError in this mruby.
+    rescue StandardError
       false
     end
 
@@ -348,7 +351,9 @@ module Renpy
       opt = nil
       begin
         opt = read("game/options.rpy")
-      rescue ::SystemCallError, Error
+      # StandardError, as find_image: no SystemCallError in this mruby;
+      # Error is one of its subclasses anyway.
+      rescue StandardError
         opt = nil
       end
       if opt
@@ -368,7 +373,7 @@ module Renpy
         mh = opt.match(/config\.screen_height\s*=\s*(\d+)/)
         w = mw[1].to_i if mw
         h = mh[1].to_i if mh
-      rescue ::SystemCallError, Error
+      rescue StandardError
         nil
       end
       [w, h]
