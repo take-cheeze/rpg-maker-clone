@@ -57,17 +57,6 @@ Dir.mktmpdir('mrbbc-engine') do |dir|
   abort "cannot parse #{cursor_path}: #{cursor.errors.map(&:message).join(', ')}" unless cursor.success?
   cursor_class = cursor.value.statements.body.find { |node| node.is_a?(Prism::ClassNode) && node.constant_path.full_name == 'Enumerator' }
   abort 'Enumerator class not found' unless cursor_class
-  cursor_names = %i[initialize each __enumerator_block_call next next_values peek peek_values rewind feed produce with_object with_index each_with_index inspect size]
-  cursor_methods = cursor_class.body.body.grep(Prism::DefNode).select { |node| cursor_names.include?(node.name) }
-  abort 'Enumerator cursor definitions changed' unless cursor_methods.map(&:name).sort == cursor_names.sort
-
-  private_defs = cursor_class.body.body.grep(Prism::CallNode).select { |node| node.name == :private }
-  initialize_copy = private_defs.find { |node| node.arguments&.arguments&.any? { |arg| arg.is_a?(Prism::DefNode) && arg.name == :initialize_copy } }
-  abort 'Enumerator initialize_copy definition not found' unless initialize_copy
-
-  generator_names = %w[Generator Yielder]
-  generator_classes = cursor_class.body.body.grep(Prism::ClassNode).select { |node| generator_names.include?(node.constant_path.full_name) }
-  abort 'Enumerator generator definitions changed' unless generator_classes.map { |node| node.constant_path.full_name }.sort == generator_names.sort
 
   kernel_module = cursor.value.statements.body.find { |node| node.is_a?(Prism::ModuleNode) && node.constant_path.full_name == 'Kernel' }
   to_enum = kernel_module&.body&.body&.find { |node| node.is_a?(Prism::DefNode) && node.name == :to_enum }
@@ -83,9 +72,7 @@ Dir.mktmpdir('mrbbc-engine') do |dir|
 
   primitive_path = File.join(dir, 'core_support.rb')
   File.write(primitive_path, "module Enumerable\n#{none.location.slice}\n#{entries.location.slice}\n#{to_a.location.slice}\nend\n" \
-                            "#{stop_iteration.location.slice}\nclass Enumerator\n  include Enumerable\n" \
-                            "#{cursor_methods.map { |node| node.location.slice }.join("\n")}\n  private :__enumerator_block_call\n#{initialize_copy.location.slice}\n" \
-                            "#{generator_classes.map { |node| node.location.slice }.join("\n")}\nend\n" \
+                            "#{stop_iteration.location.slice}\n#{cursor_class.location.slice}\n" \
                             "module Kernel\n#{to_enum.location.slice}\n#{enum_for.location.slice}\nend\n")
   values.each do |value|
     env = { 'BC2CPP_NO_MRBC' => '1', 'BC2CPP_MRBBC_LOWER' => lower, 'OUT_DIR' => dir, 'OUT_SYMBOL' => 'engine',
