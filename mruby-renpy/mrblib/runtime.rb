@@ -166,6 +166,13 @@ class RenpyVN
       @shown = {}
       @say = RGSS::Window.new(40, h - SAY_H, w - 80, SAY_H)
       @say.visible = false
+      # NVL mode (renpy.org/doc/html/nvl_mode.html): full-screen accumulated
+      # text instead of the bottom box, toggled by `nvl show`/`nvl hide` and
+      # emptied by `nvl clear`. Drawn lazily, only once a line is added.
+      @nvl = RGSS::Window.new(0, 0, w, h)
+      @nvl.visible = false
+      @nvl_lines = []
+      @nvl_on = false
       @choices_win = nil
       @choice_rows = []
       @choice_index = 0
@@ -245,16 +252,20 @@ class RenpyVN
     end
 
     def show_say(who, text)
-      @say.visible = true
-      c = @say.contents
-      c.clear
-      y = 8
-      unless who.nil? || who.empty?
-        c.draw_text(8, y, c.width - 16, 28, who)
-        y += 30
-      end
-      c.draw_text(8, y, c.width - 16, c.height - y - 8, text)
       line = who.nil? || who.empty? ? text : who + ": " + text
+      if @nvl_on
+        nvl_add(line)
+      else
+        @say.visible = true
+        c = @say.contents
+        c.clear
+        y = 8
+        unless who.nil? || who.empty?
+          c.draw_text(8, y, c.width - 16, 28, who)
+          y += 30
+        end
+        c.draw_text(8, y, c.width - 16, c.height - y - 8, text)
+      end
       $stderr.puts "[RENPY-DIALOGUE] #{line}"
       if @probe && @picked && !@reported
         $stderr.puts "[RENPY-CHOICE-PLAY] picked=#{@picked.inspect} dialogue=#{line.inspect}"
@@ -262,6 +273,26 @@ class RenpyVN
         @probe_phase = :done
       end
       @waiting = true
+    end
+
+    # NVL pages: append one line and redraw the full-screen panel. Lines
+    # accumulate until `nvl clear` (or `nvl hide`), like the real engine.
+    def nvl_add(line)
+      @nvl_lines.push(line)
+      redraw_nvl
+    end
+
+    def redraw_nvl
+      @nvl.visible = true
+      c = @nvl.contents
+      c.clear
+      y = 8
+      @nvl_lines.each do |l|
+        c.draw_text(8, y, c.width - 16, 28, l)
+        y += 30
+      end
+      n = @nvl_lines.size
+      $stderr.puts "[RENPY-NVL] #{n} line#{n == 1 ? '' : 's'}"
     end
 
     def show_choices(rows)
@@ -364,6 +395,9 @@ class RenpyVN
             $stderr.puts "[RENPY-WITH] #{name} (instant cut; not blended)"
           end
           @pc += 1
+        when :nvl
+          apply_nvl(s.text)
+          @pc += 1
         when :define, :image, :init_begin, :python_line, :label, :choice
           @pc += 1
         else
@@ -372,6 +406,24 @@ class RenpyVN
         end
       end
       @on_quit.call if done?
+    end
+
+    # `nvl show` enters the full-screen mode, `nvl hide` leaves it (and
+    # drops the panel), `nvl clear` empties the accumulated page.
+    def apply_nvl(op)
+      case op
+      when "show"
+        @nvl_on = true
+        @nvl.visible = true
+      when "hide"
+        @nvl_on = false
+        @nvl.visible = false
+        @nvl_lines = []
+      when "clear"
+        @nvl_lines = []
+        @nvl.contents.clear
+      end
+      $stderr.puts "[RENPY-NVL] nvl #{op}"
     end
 
     # Choice rows under a menu: [caption, target_pc] per :choice, where the
