@@ -34,6 +34,7 @@ class RenpyVN
     if @project.stmts.empty? &&
        (!@project.rpyc_only.empty? || !@project.rpa_files.empty?)
       $stderr.puts "[RENPY] no .rpy scripts: refusing to run a compiled-only tree"
+      exit 1
     end
     @project.unknowns.each do |name, ln, line|
       $stderr.puts "[RENPY] #{name}:#{ln}: skipped: #{line}"

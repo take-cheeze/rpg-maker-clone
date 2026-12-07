@@ -43,13 +43,19 @@ if [ "$MODE" = "choice" ]; then
 else
   FLAGS="--renpy_start"
 fi
+RC=0
 OUT="$(xvfb-run --server-num="$SERVER_NUM" \
   "--server-args=-screen 0 640x480x24" \
   "$BIN" --test_play $FLAGS --timeout_ms=6000 \
-  --game_dir "$BED" 2>&1)"
-echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-HIDE' || true
+  --game_dir "$BED" 2>&1)" || RC=$?
+echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-HIDE|RENPY-WITH' || true
 
-if [ "$MODE" = "choice" ]; then
+if [ "$MODE" = "refusal" ]; then
+  # A compiled-only tree is refused at boot: the refusal logs and the run
+  # ends non-zero, so it can never be mistaken for a game that started.
+  echo "$OUT" | grep -q 'refusing to run a compiled-only tree' || { echo "boot_check: no refusal line; full output:"; echo "$OUT"; exit 1; }
+  [ "$RC" -ne 0 ] || { echo "boot_check: refused tree exited 0; full output:"; echo "$OUT"; exit 1; }
+elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -q '\[RENPY-CHOICE-PLAY\] picked="Go right"' || { echo "boot_check: second choice not picked; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q 'dialogue="e: You went right."' || { echo "boot_check: right branch dialogue missing; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-HIDE\] eileen' || { echo "boot_check: sprite not hidden on the way to the menu; full output:"; echo "$OUT"; exit 1; }

@@ -474,6 +474,14 @@ jobs:
               RENPY_MODE: choice
             run: ./scripts/renpy/boot_check.bash 117
 
+          # Ren'Py refusal: a compiled-only tree (.rpyc/.rpa, no .rpy) must
+          # log the refusal and exit non-zero instead of showing an empty
+          # menu. Blocking, like the two smokes above it.
+          - name: Ren'Py refusal smoke test
+            env:
+              RENPY_MODE: refusal
+            run: ./scripts/renpy/boot_check.bash 118 scripts/renpy/fixtures/refusals
+
           # RPG Maker MZ play smoke on the committed data/mz-sample project, via
           # the native surfaceless-EGL renderer. Asserts the boot reaches a real
           # scene, New Game reaches the start map, and the player moves.
