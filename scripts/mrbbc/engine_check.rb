@@ -57,7 +57,7 @@ Dir.mktmpdir('mrbbc-engine') do |dir|
   abort "cannot parse #{cursor_path}: #{cursor.errors.map(&:message).join(', ')}" unless cursor.success?
   cursor_class = cursor.value.statements.body.find { |node| node.is_a?(Prism::ClassNode) && node.constant_path.full_name == 'Enumerator' }
   abort 'Enumerator class not found' unless cursor_class
-  cursor_names = %i[initialize each __enumerator_block_call next next_values peek peek_values rewind feed produce with_object]
+  cursor_names = %i[initialize each __enumerator_block_call next next_values peek peek_values rewind feed produce with_object with_index]
   cursor_methods = cursor_class.body.body.grep(Prism::DefNode).select { |node| cursor_names.include?(node.name) }
   abort 'Enumerator cursor definitions changed' unless cursor_methods.map(&:name).sort == cursor_names.sort
 
