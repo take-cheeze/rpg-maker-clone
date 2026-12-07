@@ -1,0 +1,1 @@
+- Guard `dup` and `waitpid` in `app/wio/hal-wio-io/src/io_hal.c` with `#if !defined(PSP_BUILD)` so the PSP build does not collide with `mruby-rgss/src/psp_io_stubs.c`.

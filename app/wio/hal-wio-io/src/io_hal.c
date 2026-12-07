@@ -16,8 +16,8 @@
 ** "drop what nothing calls" reasoning already applied to onigmo.
 */
 
-#include <mruby.h>
 #include "io_hal.h"
+#include <mruby.h>
 
 #include <sys/stat.h>
 
@@ -62,7 +62,10 @@ static void convert_stat(const struct stat* src, mrb_io_stat* dst) {
  * Core I/O operations -- real, backed by wio_game_rom.cxx's newlib hooks.
  */
 
-int mrb_hal_io_open(mrb_state* mrb, const char* path, int flags, uint32_t mode) {
+int mrb_hal_io_open(mrb_state* mrb,
+                    const char* path,
+                    int flags,
+                    uint32_t mode) {
   (void)mrb;
   return open(path, flags, (mode_t)mode);
 }
@@ -77,7 +80,10 @@ int64_t mrb_hal_io_read(mrb_state* mrb, int fd, void* buf, size_t count) {
   return (int64_t)read(fd, buf, count);
 }
 
-int64_t mrb_hal_io_write(mrb_state* mrb, int fd, const void* buf, size_t count) {
+int64_t mrb_hal_io_write(mrb_state* mrb,
+                         int fd,
+                         const void* buf,
+                         size_t count) {
   (void)mrb;
   return (int64_t)write(fd, buf, count);
 }
@@ -132,6 +138,7 @@ int mrb_hal_io_lstat(mrb_state* mrb, const char* path, mrb_io_stat* st) {
  * as the rest of this file, just satisfying the linker rather than the
  * HAL's own C API this time.
  */
+#if !defined(PSP_BUILD)
 int dup(int fd) {
   (void)fd;
   errno = ENOSYS;
@@ -145,6 +152,7 @@ int waitpid(int pid, int* status, int options) {
   errno = ENOSYS;
   return -1;
 }
+#endif
 
 int mrb_hal_io_unlink(mrb_state* mrb, const char* path) {
   (void)mrb;
@@ -190,7 +198,9 @@ int mrb_hal_io_flock(mrb_state* mrb, int fd, int operation) {
   return -1;
 }
 
-int mrb_hal_io_rename(mrb_state* mrb, const char* oldpath, const char* newpath) {
+int mrb_hal_io_rename(mrb_state* mrb,
+                      const char* oldpath,
+                      const char* newpath) {
   (void)mrb;
   (void)oldpath;
   (void)newpath;
@@ -198,7 +208,9 @@ int mrb_hal_io_rename(mrb_state* mrb, const char* oldpath, const char* newpath) 
   return -1;
 }
 
-int mrb_hal_io_symlink(mrb_state* mrb, const char* target, const char* linkpath) {
+int mrb_hal_io_symlink(mrb_state* mrb,
+                       const char* target,
+                       const char* linkpath) {
   (void)mrb;
   (void)target;
   (void)linkpath;
@@ -206,7 +218,10 @@ int mrb_hal_io_symlink(mrb_state* mrb, const char* target, const char* linkpath)
   return -1;
 }
 
-int64_t mrb_hal_io_readlink(mrb_state* mrb, const char* path, char* buf, size_t bufsize) {
+int64_t mrb_hal_io_readlink(mrb_state* mrb,
+                            const char* path,
+                            char* buf,
+                            size_t bufsize) {
   (void)mrb;
   (void)path;
   (void)buf;
@@ -279,8 +294,12 @@ int mrb_hal_io_pipe(mrb_state* mrb, int fds[2]) {
   return -1;
 }
 
-int mrb_hal_io_spawn_process(mrb_state* mrb, const char* cmd, int stdin_fd,
-                             int stdout_fd, int stderr_fd, int* pid) {
+int mrb_hal_io_spawn_process(mrb_state* mrb,
+                             const char* cmd,
+                             int stdin_fd,
+                             int stdout_fd,
+                             int stderr_fd,
+                             int* pid) {
   (void)mrb;
   (void)cmd;
   (void)stdin_fd;
@@ -333,8 +352,11 @@ int mrb_hal_io_fdset_isset(mrb_state* mrb, int fd, mrb_io_fdset* fdset) {
   return 0;
 }
 
-int mrb_hal_io_select(mrb_state* mrb, int nfds, mrb_io_fdset* readfds,
-                      mrb_io_fdset* writefds, mrb_io_fdset* errorfds,
+int mrb_hal_io_select(mrb_state* mrb,
+                      int nfds,
+                      mrb_io_fdset* readfds,
+                      mrb_io_fdset* writefds,
+                      mrb_io_fdset* errorfds,
                       mrb_io_timeval* timeout) {
   (void)mrb;
   (void)nfds;
