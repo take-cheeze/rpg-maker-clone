@@ -1,7 +1,8 @@
 // Wio Terminal (Seeed, ATSAMD51) display + input HAL. See include/wio.hxx
 // for the contract and why this file is a no-op unless WIO_TERMINAL is defined.
+// RGSS_WIO_EXTERNAL_HAL: another board's firmware (app/sl6806) defines these.
 
-#ifdef WIO_TERMINAL
+#if defined(WIO_TERMINAL) && !defined(RGSS_WIO_EXTERNAL_HAL)
 
 #include "wio.hxx"
 
@@ -158,4 +159,4 @@ extern "C" mrb_bool mrb_ro_data_p(const char* p) {
 }
 #endif
 
-#endif  // WIO_TERMINAL
+#endif  // WIO_TERMINAL && !RGSS_WIO_EXTERNAL_HAL

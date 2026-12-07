@@ -43,3 +43,6 @@
 	path = 3rd/nfcxx
 	url = https://github.com/take-cheeze/nfcxx.git
 	shallow = true
+[submodule "3rd/sl6806"]
+	path = 3rd/sl6806
+	url = https://github.com/take-cheeze/sl6806.git
