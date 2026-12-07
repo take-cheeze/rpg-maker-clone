@@ -20,14 +20,23 @@ VARIANT     := $(SL6806_DIR)/variants/p20_player
 # operator new stand in for them.
 CORE_C   := wiring_time.c wiring_digital.c wiring_extra.c hal_gpio.c sl6806_console.c sl6806_padctl.c \
             sl6806_lcdc.c sl6806_adc.c sl6806_module.c sl6806_pwm.c sl6806_regfile.c sl6806_hwinit.c \
-            startup_payload.c gfx/Framebuffer.c gfx/font5x7.c gfx/LcdBus.c
+            sl6806_usbcdc.c startup_payload.c gfx/Framebuffer.c gfx/font5x7.c gfx/LcdBus.c
 CORE_CXX := main.cpp Print.cpp Stream.cpp WString.cpp HardwareSerial.cpp gfx/Display.cpp
 APP_SRC  := src/sl6806_game_main.cxx src/sl6806_hal.cxx src/sl6806_syscalls.cxx src/sl6806_touch.c src/sl6806_xip_open.c \
             ../wio/src/wio_game.cxx ../wio/src/wio_game_rom.cxx ../wio/src/wio_msg.cxx
 
 ARCH     := -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard
 OPT      := -Os -ffunction-sections -fdata-sections -fno-common -g
-DEFS     := -DF_CPU=$(F_CPU)UL -DSL6806=1 -DSL6806_BUILD_PAYLOAD=1 -DSL6806_BUILD_FIRMWARE=0 -DSL6806_RUN_MODE=1
+# Default: the log on the player's own USB serial port (RUN_MODE usb). DEV=1: poll mode, one engine step per
+# monitor poll, the boot ROM's USB kept (src/sl6806_game_main.cxx). Build it into its own
+# BUILD_DIR: the objects do not track the flags.
+DEV      ?= 0
+ifeq ($(DEV),1)
+RUN_DEFS := -DSL6806_RUN_MODE=2 -DSL6806_DEV=1
+else
+RUN_DEFS := -DSL6806_RUN_MODE=3 -DSL6806_DEV=0
+endif
+DEFS     := -DF_CPU=$(F_CPU)UL -DSL6806=1 -DSL6806_BUILD_PAYLOAD=1 -DSL6806_BUILD_FIRMWARE=0 $(RUN_DEFS)
 # The libmruby's (build_config.rb's wio stanza): they size mrb_state, which sl6806_game_main.cxx checks at boot.
 MRB_DEFS := -DWIO_TERMINAL -DRGSS_WIO_EXTERNAL_HAL -DMRB_USE_CUSTOM_RO_DATA_P -DMRB_LINK_TIME_RO_DATA_P -DMRB_NO_FLOAT -DMRB_NO_PRESYM_NAMES -DMRB_ROM_CLASS_GRAPH \
             -DMRB_GRAY_STACK_SIZE=256 -DMRB_METHOD_CACHE_SIZE=64 -DMRB_ROWS_CACHE_SIZE=16 \
@@ -39,7 +48,8 @@ CXXFLAGS := $(ARCH) $(OPT) $(DEFS) $(INCS) -std=gnu++17 -fno-exceptions -fno-rtt
             -fno-use-cxa-atexit
 # RUBY_ENTRY: a Ruby raise is a C++ throw through wio_game.cxx's mrb_protect_error bodies.
 APP_CXXFLAGS := $(CXXFLAGS) $(MRB_DEFS) -funwind-tables
-LDFLAGS  := $(ARCH) -Tsl6806.ld -nostartfiles -Wl,--gc-sections -Wl,-Map=$(BUILD_DIR)/sl6806_game.map \
+# -ffunction-sections reaches the LTO partitions only from the link line, and HOT_RAM picks functions by section.
+LDFLAGS  := $(ARCH) -ffunction-sections -fdata-sections -Tsl6806.ld -nostartfiles -Wl,--gc-sections -Wl,-Map=$(BUILD_DIR)/sl6806_game.map \
             -Wl,--print-memory-usage
 LIBS     := $(wildcard $(MRUBY_BUILD_DIR)/lib/rom_graph.o) -L$(MRUBY_BUILD_DIR)/lib -L$(UNIALGO_DIR) \
             -Wl,--start-group -lmruby -luni-algo -lstdc++ -lsupc++ -lm -lc -lgcc -Wl,--end-group
@@ -73,22 +83,33 @@ $(OBJ)/app/%.o: %.cxx
 	@mkdir -p $(dir $@)
 	$(CXX) $(APP_CXXFLAGS) -c $< -o $@
 
-$(ELF): $(OBJS) sl6806.ld $(MRUBY_BUILD_DIR)/lib/libmruby.a
-	$(CXX) $(LDFLAGS) $(OBJS) $(LIBS) -o $@
+# HOT_RAM (sl6806.ld): the Wio's list of hot functions, as input-section patterns.
+# HOT_SWAP: and the framework's USB callback with what it calls, so it is neither in the flash an upload rewrites nor
+# in the payload bytes an upload replaces.
+HOT_SWAP_OBJS := startup_payload sl6806_console wiring_time main
+$(BUILD_DIR)/ramtext.ld: ../wio/qspi_xip_hot.txt Makefile
+	@mkdir -p $(dir $@)
+	awk '$$1 == "internal" { g = $$2; printf "*(.text.%s .text.hot.%s .text.unlikely.%s)\n", g, g, g }' $< > $@
+	for o in $(HOT_SWAP_OBJS); do echo "*core/$$o.o(.text .text.* .rodata .rodata.*)" >> $@; done
+
+$(ELF): $(OBJS) sl6806.ld $(BUILD_DIR)/ramtext.ld $(MRUBY_BUILD_DIR)/lib/libmruby.a
+	$(CXX) $(LDFLAGS) -L$(BUILD_DIR) $(OBJS) $(LIBS) -o $@
 	$(SIZE) -A $@ | grep -E '^\.(payload|data|bss|text|ARM)'
 
 $(BUILD_DIR)/payload.bin: $(ELF)
 	$(OBJCOPY) -O binary -j .payload -j .data $< $@
 $(BUILD_DIR)/xip.bin: $(ELF)
-	$(OBJCOPY) -O binary -j .text -j .ARM.extab -j .ARM.exidx $< $@
+	$(OBJCOPY) -O binary -j .text -j .ARM.extab -j .ARM.exidx -j .ramtext $< $@
 
 # The kanji face the libmruby leaves out of its own image (build_config.rb, SHINONOME_GOTHIC_SD_FILE).
 GOTHIC ?= $(MRUBY_BUILD_DIR)/mrbgems/mruby-rgss/gothic.bin
 
-# The game image, padded to whole 4 KiB sectors, with the room the flash has left after the code.
+# The game image, padded to whole 4 KiB sectors, with the room the flash has left after the code. CXX: the image
+# decoder it builds runs here, and make exports its own CXX over the environment's.
+HOST_CXX ?= c++
 $(BUILD_DIR)/game.bin: $(BUILD_DIR)/xip.bin $(ROOT)/scripts/wio/game_rom.rb
-	ruby $(ROOT)/scripts/wio/game_rom.rb $@ $(GAME_DIR) \
-	  --no-bitmaps $(if $(wildcard $(GOTHIC)),--add $(GOTHIC):/gothic.bin) \
+	CXX=$(HOST_CXX) ruby $(ROOT)/scripts/wio/game_rom.rb $@ $(GAME_DIR) \
+	  $(if $(wildcard $(GOTHIC)),--add $(GOTHIC):/gothic.bin) \
 	  --limit $$(( 0x3E9000 - ($$(stat -c %s $(BUILD_DIR)/xip.bin) + 4095) / 4096 * 4096 ))
 
 clean:

@@ -20,14 +20,29 @@ nix develop .#bc2cpp -c scripts/sl6806/build.bash build-sl6806 GAME_DIR   # libm
 scripts/sl6806/upload.bash build-sl6806/app                               # player in USB bootloader mode
 ```
 
-`upload.bash` writes the code and the game image to the flash (only the sectors that changed, read back and compared)
-and starts the 64 KiB RAM payload that enters it. The payload never returns USB to the boot ROM: the player answers
-USB again only after a power cycle into bootloader mode, and a power cycle without the bootloader button starts
-whatever the flash holds, which is not the stock firmware any more and not this one either (nothing boots it from
-flash yet: run `upload.bash` again, which skips the unchanged flash).
+`upload.bash` writes the code and the game image to the flash (skipped when the flash already holds them; otherwise
+erased, written and read back) and starts the RAM payload that enters it. A flash write sometimes fails part-way and
+leaves the player deaf: power-cycle it into bootloader mode and run `upload.bash` again.
 
-The game is RPG_RT's files (no `Music`, `Sound` or `Movie`: there is no audio), packed by `scripts/wio/game_rom.rb`;
-code and game share the 3.9 MiB, and the link reports what is left.
+Once the game starts, the player turns into a USB serial port (`1209:0001`, `/dev/ttyACM*`) carrying the `[SL6806]`
+log: `picocom /dev/ttyACM0`, or `cat` it. It no longer answers the boot ROM's USB commands: uploading again needs a
+power cycle into bootloader mode. A power cycle without the bootloader button starts nothing usable (nothing boots this firmware from flash yet):
+run `upload.bash` again, which skips the unchanged flash.
+
+## Developing without power cycles
+
+`SL6806_DEV=1 scripts/sl6806/build.bash ...` builds the same firmware in poll mode (into `BUILD_DIR/app-dev`): each
+poll of `scripts/sl6806/monitor.bash` runs one boot step or one frame, so USB stays up and the `[SL6806]` log shows in
+the monitor. The game runs only while the monitor does. To replace it, type `release` in the monitor (the engine stops
+and the flash goes back to the boot ROM's mode), quit the monitor, and run `upload.bash` again: no power cycle.
+
+The game is RPG_RT's files (no `Music`, `Sound` or `Movie`: there is no audio), packed by `scripts/wio/game_rom.rb`
+with its palette images decoded in, so they are drawn from flash instead of the heap; code and game share the 3.9 MiB.
+`ruby scripts/gen/walk-game.rb DIR` writes a small game with one walkable map.
+
+The flash is read four bits at a time when its chip's QE bit (status register 2) is set, about twice as fast as
+otherwise. The firmware only reads QE; set it once with the chip's own write-status command (06h, then 01h with
+SR1 and 0x02).
 
 ## Screen and controls
 
@@ -40,4 +55,5 @@ The 240x296 panel is turned landscape (296x240); the game's 320 columns are narr
 | Volume + | confirm |
 | Volume − | cancel, open the menu |
 
-Boot steps and anything that stops the game are shown on the panel.
+Boot steps and anything that stops the game are shown on the panel. The hot code (`app/wio/qspi_xip_hot.txt`) runs
+from SRAM, the rest from flash.
