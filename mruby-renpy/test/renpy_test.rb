@@ -104,7 +104,7 @@ end
 assert "Renpy.expand_text handles escapes" do
   segs = Renpy.expand_text("x\\ny\\\\z\\{w\\[v")
   assert_equal "x\ny\\z{w[v", segs[0][0]
-  assert_equal [["{{", {}]], Renpy.expand_text("{{")
+  assert_equal [["{", {}]], Renpy.expand_text("{{")
 end
 
 assert "Renpy.expand_text closes unclosed tags at the end" do
