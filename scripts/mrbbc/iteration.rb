@@ -224,3 +224,19 @@ begin
 rescue TypeError => error
   raise 'with_index invalid offset message' unless error.message == 'String cannot be converted to Integer'
 end
+
+each_index_stream = StringIO.new("first\nsecond\n")
+each_index = each_index_stream.each_line.each_with_index
+raise 'each_with_index construction is lazy' unless each_index_stream.pos == 0
+raise 'each_with_index starts at zero' unless each_index.next == ["first\n", 0]
+raise 'each_with_index advances the index' unless each_index.next == ["second\n", 1]
+
+each_index_values = []
+bridge_indexed_source.each_with_index { |value, index| each_index_values << [value, index] }
+raise 'each_with_index forwards packed values to the block' unless each_index_values == [[nil, 0], [[:left, :right], 1]]
+
+each_index_array = [:left, :right]
+each_index_result = []
+returned_array = each_index_array.each_with_index { |value, index| each_index_result << [value, index] }
+raise 'Array each_with_index still yields and returns the array' unless returned_array.equal?(each_index_array) &&
+  each_index_result == [[:left, 0], [:right, 1]]

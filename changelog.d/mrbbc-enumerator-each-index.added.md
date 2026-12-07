@@ -1,0 +1,1 @@
+- The mrbbc engine bridge exercises mruby’s Enumerator#each_with_index for block and lazy cursor calls.
