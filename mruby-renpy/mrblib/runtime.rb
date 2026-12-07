@@ -44,7 +44,9 @@ class RenpyVN
     @pc = @project.labels["start"] || 0
     $stderr.puts "[RENPY-SCRIPT] stmts=#{@stmts.size} start=#{@pc}"
     @scene = nil
-    if defined?(RENPY_START) && RENPY_START
+    if defined?(RENPY_CONTINUE_TEST) && RENPY_CONTINUE_TEST
+      continue_saved
+    elsif defined?(RENPY_START) && RENPY_START
       begin_start
     else
       $stderr.puts "[RENPY-SCENE] menu"
@@ -80,12 +82,27 @@ class RenpyVN
   # mruby core; Kernel#method lives in the mruby-method gem this build does
   # not carry, and Kernel#proc is not core either).
   def build_menu_scene
-    @scene = MenuScene.new(@project, lambda { begin_start })
+    @scene = MenuScene.new(@project, lambda { begin_start },
+                           lambda { continue_saved })
   end
 
   def begin_start
     $stderr.puts "[RENPY-SCENE] start"
     @scene = PlayScene.new(@project, @stmts, @pc, lambda { back_to_menu })
+  end
+
+  # Continue: resume the last save (PlayScene writes one at every say).
+  # No save yet means the entry does nothing, like the real engine's
+  # disabled Continue button.
+  def continue_saved
+    state = PlayScene.load_state(@project.dir)
+    if state.nil?
+      $stderr.puts "[RENPY-CONTINUE] no save"
+      return
+    end
+    $stderr.puts "[RENPY-CONTINUE] pc=#{state['pc']}"
+    @scene = PlayScene.new(@project, @stmts, state["pc"].to_i,
+                           lambda { back_to_menu }, state)
   end
 
   def back_to_menu
@@ -95,14 +112,15 @@ class RenpyVN
 
   # The title menu: Start / Continue / Quit as plain text rows over the
   # window size the project asked for. Start runs `start` when present,
-  # else the first statement; Continue is a no-op in M1 (no saves yet);
-  # Quit ends the run.
+  # else the first statement; Continue resumes the last save when there is
+  # one; Quit ends the run.
   class MenuScene
     ENTRIES = ["Start", "Continue", "Quit"].freeze
 
-    def initialize(project, on_start)
+    def initialize(project, on_start, on_continue)
       @project = project
       @on_start = on_start
+      @on_continue = on_continue
       @index = 0
       w = RGSS::Graphics.width
       h = RGSS::Graphics.height
@@ -122,6 +140,8 @@ class RenpyVN
         case ENTRIES[@index]
         when "Start"
           @on_start.call
+        when "Continue"
+          @on_continue.call
         when "Quit"
           exit
         end
@@ -153,7 +173,11 @@ class RenpyVN
     # CONFIRM_HOLD. Taps repeat back-to-back so the probe advances as fast as
     # the engine will go rather than idling out its timeout budget.
     PROBE_TAP_HOLD = 4
-    def initialize(project, stmts, pc, on_quit)
+    # The one save slot (Continue resumes it). A plain line format, no JSON
+    # dependency: key=value per line, `shown`/`call` repeating.
+    SAVE_DIR = "save"
+    SAVE_FILE = "save/1.rpysave"
+    def initialize(project, stmts, pc, on_quit, state = nil)
       @project = project
       @stmts = stmts
       @pc = pc
@@ -164,6 +188,8 @@ class RenpyVN
       @viewport = RGSS::Viewport.new(0, 0, w, h)
       @bg = RGSS::Sprite.new(@viewport)
       @shown = {}
+      @shown_rel = {}
+      @bg_rel = nil
       @say = RGSS::Window.new(40, h - SAY_H, w - 80, SAY_H)
       @say.visible = false
       # NVL mode (renpy.org/doc/html/nvl_mode.html): full-screen accumulated
@@ -184,6 +210,7 @@ class RenpyVN
       @probe_phase = :advancing
       @picked = nil
       @reported = false
+      restore_state(state) unless state.nil?
       step until @waiting || @choices_win || done?
     end
 
@@ -273,6 +300,73 @@ class RenpyVN
         @probe_phase = :done
       end
       @waiting = true
+      save_state
+    end
+
+    # The save slot, written at every say so Continue resumes at the last
+    # line read: pc, call stack, background and shown tags with their files.
+    def save_state
+      Dir.mkdir("#{@project.dir}/#{SAVE_DIR}") unless File.directory?("#{@project.dir}/#{SAVE_DIR}")
+      File.open("#{@project.dir}/#{SAVE_FILE}", "w") do |f|
+        f.puts "pc=#{@pc}"
+        @call_stack.each { |v| f.puts "call=#{v}" }
+        f.puts "bg=#{@bg_rel}" unless @bg_rel.nil?
+        @shown_rel.each { |tag, rel| f.puts "shown=#{tag}:#{rel}" }
+      end
+      $stderr.puts "[RENPY-SAVE] pc=#{@pc}"
+    # StandardError: this mruby build defines no SystemCallError (CI).
+    rescue StandardError => e
+      $stderr.puts "[RENPY] save failed: #{e.class}"
+    end
+
+    # Parses the save slot into {"pc" => n, "call" => [..], "bg" => rel,
+    # "shown" => [tag:rel, ...]}, or nil when there is none.
+    def self.load_state(dir)
+      path = "#{dir}/#{SAVE_FILE}"
+      return nil unless File.exist?(path)
+      state = { "call" => [], "shown" => [] }
+      File.open(path, "r") do |f|
+        f.each_line do |l|
+          l = l.chomp
+          k, v = l.split("=", 2)
+          next if v.nil?
+          case k
+          when "pc" then state["pc"] = v
+          when "call" then state["call"].push(v.to_i)
+          when "bg" then state["bg"] = v
+          when "shown"
+            tag, rel = v.split(":", 2)
+            state["shown"].push([tag, rel])
+          end
+        end
+      end
+      state["pc"].nil? ? nil : state
+    rescue StandardError
+      nil
+    end
+
+    def restore_state(state)
+      @pc = state["pc"].to_i
+      @call_stack = state["call"]
+      unless state["bg"].nil?
+        begin
+          @bg.bitmap = RGSS::Bitmap.new(File.join(@project.dir, state["bg"]))
+          @bg_rel = state["bg"]
+        rescue StandardError => e
+          $stderr.puts "[RENPY] restore bg failed: #{e.class}"
+        end
+      end
+      state["shown"].each do |tag, rel|
+        begin
+          spr = RGSS::Sprite.new(@viewport)
+          spr.z = 10 + @shown.size
+          spr.bitmap = RGSS::Bitmap.new(File.join(@project.dir, rel))
+          @shown[tag] = spr
+        rescue StandardError => e
+          $stderr.puts "[RENPY] restore sprite #{tag} failed: #{e.class}"
+        end
+      end
+      $stderr.puts "[RENPY-RESTORE] pc=#{@pc} shown=#{@shown.keys.size}"
     end
 
     # NVL pages: append one line and redraw the full-screen panel. Lines
@@ -459,6 +553,7 @@ class RenpyVN
         full.stretch_blt(RGSS::Rect.new(0, 0, full.width, full.height),
                          art, RGSS::Rect.new(0, 0, art.width, art.height))
         @bg.bitmap = full
+        @bg_rel = rel
         $stderr.puts "[RENPY-BG] #{name} -> #{rel}"
         with_t = desc.to_s[/\bwith\s+(.+?)\s*\z/i, 1]
         unless with_t.nil? || with_t.strip.empty?
@@ -493,6 +588,7 @@ class RenpyVN
           @shown[tag] = spr
         end
         spr.bitmap = art
+        @shown_rel[tag] = rel
         $stderr.puts "[RENPY-SHOW] #{name} -> #{rel}"
         with_t = desc.to_s[/\bwith\s+(.+?)\s*\z/i, 1]
         unless with_t.nil? || with_t.strip.empty?
@@ -506,6 +602,7 @@ class RenpyVN
     def hide_sprite(desc)
       _, tag = Renpy.show_parts(desc.to_s)
       spr = @shown.delete(tag)
+      @shown_rel.delete(tag)
       if spr.nil?
         $stderr.puts "[RENPY] hide: nothing showing for #{tag.inspect}"
       else
@@ -517,6 +614,7 @@ class RenpyVN
     def clear_shown
       @shown.each_value { |s| s.dispose }
       @shown = {}
+      @shown_rel = {}
     end
   end
 end
