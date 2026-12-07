@@ -28,7 +28,7 @@ module Game
       raw = io.read(8)
       raise 'truncated extension double' if raw.nil? || raw.bytesize != 8
 # FLOAT-BEGIN ext_double
-      raw.unpack('E')[0]
+      LCF.unpack_double(raw)
 # FLOAT-END ext_double
     end
 
@@ -57,7 +57,7 @@ module Game
     def self.apply(state, save)
       return state unless marked?(save)
       payload = save[:lsd_ext]
-      ext_records(payload.pack('C*')).each do |tag, body|
+      ext_records(LCF.pack_int8(payload)).each do |tag, body|
         case tag
         when EXT_TAG_WEATHER
           ints = ext_ints(body)

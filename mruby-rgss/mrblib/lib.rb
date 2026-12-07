@@ -511,20 +511,24 @@ module RGSS
   def self.probe_wav(ms = 2000)
     rate = 11025
     samples = rate * ms / 1000
-    pcm = []
+    n = samples * 2
+    # The 44-byte header's tags with its little-endian fields zeroed, then the samples; setbyte fills both, so no
+    # mruby-pack is needed (setbyte keeps a value's low 8 bits).
+    wav = "RIFF#{"\0" * 4}WAVEfmt #{"\0" * 20}data#{"\0" * (4 + n)}"
+    [[4, 36 + n, 4], [16, 16, 4], [20, 1, 2], [22, 1, 2], [24, rate, 4], [28, rate * 2, 4],
+     [32, 2, 2], [34, 16, 2], [40, n, 4]].each do |at, v, size|
+      size.times { |b| wav.setbyte(at + b, v >> (8 * b)) }
+    end
     i = 0
     while i < samples
       # ~440Hz at a low amplitude; the dummy audio driver discards it anyway,
       # but a real device should not be handed a full-scale tone.
-      pcm << (((i * 2 / (rate / 440)) % 2).zero? ? 2000 : -2000)
+      v = ((i * 2 / (rate / 440)) % 2).zero? ? 2000 : -2000
+      wav.setbyte(44 + 2 * i, v)
+      wav.setbyte(45 + 2 * i, v >> 8)
       i += 1
     end
-    data = pcm.pack("s<*")
-    header = ["RIFF"].pack("a4") + [36 + data.bytesize].pack("V") +
-             ["WAVEfmt "].pack("a8") + [16].pack("V") +
-             [1, 1].pack("v2") + [rate, rate * 2].pack("V2") +
-             [2, 16].pack("v2") + ["data"].pack("a4") + [data.bytesize].pack("V")
-    header + data
+    wav
   end
 
   # Prove audio packed into an encrypted archive actually reaches the mixer.
@@ -1487,18 +1491,17 @@ module RGSS
       # file simply decrypts to garbage rather than raising. `nil` for
       # anything shorter than the 32-byte prefix (not a real encrypted asset).
       #
-      # Unpacks only the 16-byte XORed prefix as an array ("@16C16": skip the
-      # header, read 16 bytes) and the remainder as a single string ("@32a*"),
-      # never the whole file as one big per-byte Array -- a real BGM is
-      # commonly several MB, and mruby's own Array is capped at
-      # MRB_ARY_LENGTH_MAX (131072 elements by default); `data.unpack("C*")`
-      # on a real track raised "array size too big" long before the key ever
-      # got applied.
+      # Only the 16-byte XORed prefix becomes an Array, never the whole file:
+      # a real BGM is commonly several MB, and mruby's own Array is capped at
+      # MRB_ARY_LENGTH_MAX (131072 elements by default). setbyte stores each
+      # value's low 8 bits, as pack("C16") did, without mruby-pack.
       def decrypt_mv_asset(data, key)
         return nil if data.bytesize < 32
-        head = data.unpack("@16C16")
+        head = data.byteslice(16, 16).bytes
         key.each_with_index { |k, i| head[i] ^= k }
-        head.pack("C16") + data.unpack("@32a*").first
+        out = data.byteslice(16, data.bytesize - 16)
+        16.times { |i| out.setbyte(i, head[i]) }
+        out
       end
 
       # The first archive entry matching +filename+ for +kind+, as

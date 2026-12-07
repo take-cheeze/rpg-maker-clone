@@ -240,6 +240,10 @@ assert "int16 unpack format comes from the schema: default signed, 'S<*' unsigne
                                      { type: :int16_array, format: 'S<*' })
 end
 
+assert 'an :int16_array template the schema never names raises' do
+  assert_raise(ArgumentError) { LCF.to_rb("\x01\x00", { type: :int16_array, format: 'n*' }) }
+end
+
 assert "LCF::Array1D#int16_values uses the field's schema format" do
   row = LCF::Array1D.new(
     lcf_array1d([lcf_shorts_field(31, [-1, 1])]),
@@ -797,6 +801,14 @@ assert 'LCF.unpack_int32/pack_int32 round-trip the signed 32bit range' do
   assert_equal [2147483647, INT32_MIN, -1], LCF.unpack_int32("\xff\xff\xff\x7f\x00\x00\x00\x80\xff\xff\xff\xff")
 end
 
+assert "LCF.pack_int8 matches Array#pack('C*'): each value's low 8 bits" do
+  a = [0, 1, 127, 128, 255, 256, -1, -128, -129, 0x1234, INT32_MIN]
+  assert_equal a.pack('C*'), LCF.pack_int8(a)
+  assert_equal '', LCF.pack_int8([])
+  assert_raise(TypeError) { LCF.pack_int8([1, nil]) }
+  assert_raise(TypeError) { LCF.pack_int8(1) }
+end
+
 assert 'LCF.unpack_int16 matches String#unpack, signed and unsigned, odd trailing byte ignored' do
   d = [-32768, -1, 0, 1, 32767, 65535].pack('S<*') + "\x7f".b
   assert_equal d.unpack('s<*'), LCF.unpack_int16(d, true)
@@ -1175,7 +1187,7 @@ assert "LCF::ShortArray reads, writes and encodes signed int16" do
   assert_equal bytes, LCF.encode(a, :int16_packed)
   assert_equal bytes, LCF.encode([-1, 1, -32768, 32767], :int16_packed)
   # A trailing odd byte is ignored, as unpack('s<*') does.
-  assert_equal [1], LCF::ShortArray.unpack("\x01\x00\x05").to_a
+  assert_equal [1], LCF::ShortArray.from_lcf("\x01\x00\x05").to_a
   assert_equal 7, (a[1] = 7)
   a[-4] = -2
   assert_equal [-2, 7, -32768, 32767], a.to_a
@@ -1252,7 +1264,7 @@ end
 assert "MAPPED_LCF: a view's copies and writes leave its bytes alone" do
   vals = (1..30).to_a
   bytes = LCF::Test.static_bytes(vals.pack('v*'))
-  a = LCF::ShortArray.unpack(bytes)
+  a = LCF::ShortArray.from_lcf(bytes)
   b = a.dup
   b[0] = -1
   assert_equal vals, a.to_a
@@ -1262,11 +1274,11 @@ assert "MAPPED_LCF: a view's copies and writes leave its bytes alone" do
   assert_equal [1, 2, 7] + vals[3, 27], a.to_a
   assert_equal vals.pack('v*'), bytes
   # A write to the String copies its bytes first: the view still reads them.
-  c = LCF::ShortArray.unpack(bytes)
+  c = LCF::ShortArray.from_lcf(bytes)
   bytes.setbyte(0, 9)
   bytes << "x"
   assert_equal vals, c.to_a
-  assert_equal [9] + vals[1, 29], LCF::ShortArray.unpack(bytes).to_a
+  assert_equal [9] + vals[1, 29], LCF::ShortArray.from_lcf(bytes).to_a
 end
 
 assert "MAPPED_LCF: LCF.mapped_file is the platform's bytes, or nil" do
@@ -1293,7 +1305,7 @@ assert "FILE_CACHE: lcf_mapped_in_use finds what points into mapped bytes" do
   assert_equal [1, -2, 3], layer.to_a[0, 3]
   name = LCF::MapUnit.new(LCF.mapped_file(path))[:events][1][:name]
   assert_equal "NPC", name
-  layer = LCF::ShortArray.unpack(LCF.mapped_file(path))
+  layer = LCF::ShortArray.from_lcf(LCF.mapped_file(path))
   assert_true LCF::Test.in_use?
 end
 

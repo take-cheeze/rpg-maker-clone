@@ -191,6 +191,12 @@ module LCF
     d.b.unpack(signed ? 's<*' : 'S<*')
   end
 
+  def self.pack_int8(a)
+    raise TypeError, "#{a.class} is not an Array" unless a.is_a?(Array)
+
+    a.pack('C*')
+  end
+
   def self.pack_int32(a)
     a.map { |v| v & 0xffff_ffff }.pack('L<*')
   end
@@ -213,7 +219,7 @@ module LCF
 
   # LCF::ShortArray (src/lcf.cxx): a fixed-size signed int16 table.
   class ShortArray
-    def self.unpack(d)
+    def self.from_lcf(d)
       a = new(0)
       a.instance_variable_set(:@v, d.b.unpack('s<*'))
       a

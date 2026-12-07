@@ -503,17 +503,13 @@ module LCF
       raise "invalid bool size: #{d.size}" if d.size != 1
       return d.getbyte(0) != 0
     when :int16_array
-      fmt = int16_format(s)
-      # Native for the two little-endian formats (exact-size array); any other template is String#unpack.
-      vals = if fmt == 's<*' then unpack_int16(d, true)
-             elsif fmt == 'S<*' then unpack_int16(d, false)
-             else d.unpack(fmt) end
+      vals = unpack_int16(d, int16_signed?(s))
       order = sget(s, :order)
       return vals unless order
       h = {}
       order.each_with_index { |name, i| h[name] = vals[i] }
       return h
-    when :int16_packed ; return ShortArray.unpack(d)
+    when :int16_packed ; return ShortArray.from_lcf(d)
     when :int8_array ; return d.bytes
     when :uint8 ; return d.getbyte(0)
     when :bool_array ; return d.bytes.map { |b| b != 0 }
@@ -557,6 +553,16 @@ module LCF
     (s && sget(s, :format)) || 's<*'
   end
 
+  # Whether an :int16_array field's template is the signed one. The schema names only these two, and LCF.unpack_int16
+  # reads both, so the engine never needs String#unpack (mruby-pack stays out of the VM-free builds).
+  def self.int16_signed? s
+    fmt = int16_format(s)
+    return true if fmt == 's<*'
+    return false if fmt == 'S<*'
+
+    raise ArgumentError, "unsupported :int16_array format #{fmt}"
+  end
+
   # A schema node is a Hash or, in a build with the ROM schema (gen_schema_rom.rb), a node's handle, a negative
   # Integer. These are the only reads of one (scripts/bc2cpp-rpg/lcf_schema_rom_check.rb holds the world to them).
   def self.sget s, key
@@ -570,8 +576,7 @@ module LCF
   # Encode an array of 16bit integers as packed little-endian bytes -- the
   # inverse of the schema's :int16_array unpack format. Each value is masked to
   # its low 16 bits, so the signed and unsigned readers round-trip exactly.
-  # Built byte-wise rather than via `pack('s<*')` so it does not depend on
-  # mruby-pack's endian-suffix pack support (the readers only rely on unpack).
+  # Built byte-wise with LCF.pack_int8, so it needs no mruby-pack.
   # Used for the save's item-id, equipment and skill tables.
   def self.pack_int16 a
     out = []
@@ -579,7 +584,7 @@ module LCF
       v &= 0xffff
       out.push(v & 0xff, (v >> 8) & 0xff)
     end
-    out.pack('C*')
+    pack_int8(out)
   end
 
   # The IEEE-754 double of the fixed-point value n / 2**shift, built with integer
@@ -589,7 +594,7 @@ module LCF
   # save value is far inside it. Zero is +0.0; a value whose exponent overflows
   # is infinity, and one that underflows flushes to zero (as pack_double does).
   def self.pack_fixed_double n, shift
-    return [0, 0, 0, 0, 0, 0, 0, 0].pack("C*") if n == 0
+    return pack_int8([0, 0, 0, 0, 0, 0, 0, 0]) if n == 0
     sign = n < 0 ? 1 : 0
     m = sign == 1 ? -n : n
     p = 0
@@ -633,7 +638,7 @@ module LCF
       ((exp & 0xf) << 4) | ((frac_high >> 24) & 0xf),
       (sign << 7) | ((exp >> 4) & 0x7f)
     ]
-    b.pack("C*")
+    pack_int8(b)
   end
 
   # The fixed-point value n of the IEEE-754 double in bytes (little-endian),
@@ -682,11 +687,11 @@ module LCF
   def self.encode value, type
     case type
     when :int ; write_ber value
-    when :bool ; [value ? 1 : 0].pack('C')
-    when :uint8 ; [value & 0xff].pack('C')
+    when :bool ; pack_int8([value ? 1 : 0])
+    when :uint8 ; pack_int8([value & 0xff])
     when :double ; double_encode value
-    when :int8_array ; value.pack('C*')
-    when :bool_array ; value.map { |b| b ? 1 : 0 }.pack('C*')
+    when :int8_array ; pack_int8(value)
+    when :bool_array ; pack_int8(value.map { |b| b ? 1 : 0 })
     when :int16_array ; pack_int16 value
     when :int16_packed ; value.is_a?(ShortArray) ? value.to_lcf : pack_int16(value)
     when :int32_array ; pack_int32 value
@@ -908,7 +913,7 @@ module LCF
     def int16_values idx
       data = @data
       d = chunk_value_bytes(data ? data[idx] : buf_bytes(idx))
-      d && d.unpack(LCF.int16_format(LCF.sget(LCF.elements_of(@schema), idx)))
+      d && LCF.unpack_int16(d, LCF.int16_signed?(LCF.sget(LCF.elements_of(@schema), idx)))
     end
 
     # INT16_AT: #int16_values's count, and its value +i+ read in place (a negative +i+ counts from the end), or nil

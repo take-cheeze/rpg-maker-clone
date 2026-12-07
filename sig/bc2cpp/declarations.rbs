@@ -24,6 +24,7 @@ module LCF
   def self.mapped_file: (String) -> String?
   def self.pack_double: (Numeric) -> String
   def self.pack_int32: (Array) -> String
+  def self.pack_int8: (Array) -> String
   def self.rom_field_id: (untyped, (Symbol | String)) -> untyped
   def self.rom_get: (untyped, untyped) -> untyped
   def self.rom_keys: (untyped) -> untyped
@@ -45,7 +46,7 @@ class LCF::ShortArray
   def size: () -> Integer
   def to_a: () -> Array
   def to_lcf: () -> String
-  def self.unpack: (String) -> untyped
+  def self.from_lcf: (String) -> untyped
 end
 
 # Base RBS (scripts/bc2cpp/base_rbs.rb): shapes from the AST, no types.
@@ -68,6 +69,7 @@ module LCF
   def self.field: (untyped, untyped, ?untyped) -> untyped
   def self.field?: (untyped, untyped) -> untyped
   def self.int16_format: (untyped) -> untyped
+  def self.int16_signed?: (untyped) -> untyped
   def self.io_row_int: (untyped, untyped, untyped) -> untyped
   def self.level_max: () -> untyped
   def self.map_io: (untyped) -> untyped
