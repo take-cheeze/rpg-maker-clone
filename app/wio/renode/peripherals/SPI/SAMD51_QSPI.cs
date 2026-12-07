@@ -119,12 +119,15 @@ namespace Antmicro.Renode.Peripherals.SPI
                 return;
             }
             var at = (frame & AddrEn) != 0 ? Address : 0u;
-            if(at + PageSize > size)
+            // A register read (status, JEDEC ID) covers its few bytes only: the window is the XIP code's too, and
+            // every byte written there costs Renode its translated code, once per status poll of an erase.
+            var length = Type(frame) == Read ? RegisterReadSize : PageSize;
+            if(at + length > size)
             {
                 this.Log(LogLevel.Error, "QSPI: a data phase at 0x{0:X} runs past the flash", at);
                 return;
             }
-            saved = machine.SystemBus.ReadBytes(window + at, (int)PageSize);
+            saved = machine.SystemBus.ReadBytes(window + at, (int)length);
             savedAt = at;
             if(Type(frame) == Read)
             {
@@ -134,7 +137,7 @@ namespace Antmicro.Renode.Peripherals.SPI
 
         private byte[] StatusBytes()
         {
-            var bytes = new byte[PageSize];
+            var bytes = new byte[RegisterReadSize];
             switch(Instruction)
             {
             case 0x05: // status register 1: BUSY, WEL
@@ -163,7 +166,7 @@ namespace Antmicro.Renode.Peripherals.SPI
                 return;
             }
             var instr = Instruction;
-            var written = saved != null ? machine.SystemBus.ReadBytes(window + savedAt, (int)PageSize) : null;
+            var written = saved != null ? machine.SystemBus.ReadBytes(window + savedAt, saved.Length) : null;
             // The data phase never stays in the window by itself: a program changes it below.
             if(saved != null)
             {
@@ -274,5 +277,7 @@ namespace Antmicro.Renode.Peripherals.SPI
         private const uint Read = 0;
         private const uint ReadMemory = 1;
         private const uint PageSize = 256;
+        // The longest register read wio_qspi.c makes is 1 byte (the JEDEC ID would be 3).
+        private const uint RegisterReadSize = 4;
     }
 }

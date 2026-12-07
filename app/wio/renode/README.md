@@ -228,6 +228,22 @@ two bugs above:
   registers the instruction *reads from* instead (its arguments) rather
   than the one it's about to write.
 
+## Where a run's time goes
+
+Profiled with `perf` (`DOTNET_PerfMapEnabled=1 DOTNET_EnableWriteXorExecute=0` names the managed frames). Most of a
+run is not the CPU's translated code but its peripheral accesses: each one leaves tlib for C# (bus lookup, the
+peripheral, time bookkeeping).
+
+- `renode_play.bash` (`env:wio`): about half is SysTick reads (`NVIC`, `LimitTimer`). The firmware paces its frames at
+  60 a second with Arduino's `delay()`, which spins on `micros()` -- every spin is a SysTick read.
+- `renode_game.bash` (`wio_renode_game`, no frame pacing): about half is bus writes, the QSPI model's above all. A
+  Nepheshel scenario's first boot erases about 400 sectors into the image cache, and the flash stays busy for 45 ms of
+  virtual time per sector while the firmware polls its status. `SAMD51_QSPI` puts a register read's bytes in the AHB
+  window, which is also the XIP code's, so each poll costs Renode translated code there: it covers 4 bytes, not a page.
+
+The run scripts' hooks and the clock-tree stubs are C# (`peripherals/Miscellaneous/`), not Python; that did not
+change these figures much, as none of them ran often.
+
 ## `wio_terminal.repl`
 
 Starts from Renode's own bundled `platforms/cpus/atsamd51g19a.repl` (a bare
