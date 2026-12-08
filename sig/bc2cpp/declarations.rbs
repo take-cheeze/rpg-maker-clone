@@ -668,6 +668,7 @@ module Renpy
   def self.style_of: (untyped) -> untyped
   def self.substitute: (untyped, untyped) -> untyped
   def self.tag_of: (untyped) -> untyped
+  def self.text_stages: (untyped) -> untyped
   def self.transition_frames: (untyped) -> untyped
   def self.transition_spec: (untyped) -> untyped
   def self.unquote: (untyped) -> untyped
@@ -983,6 +984,7 @@ class RenpyVN::PlayScene
   def draw_say_page: (untyped) -> untyped
   def draw_transition: () -> untyped
   def extend_say: (untyped) -> untyped
+  def finish_say: (?untyped) -> untyped
   def hide_screen: (untyped) -> untyped
   def hide_sprite: (untyped) -> untyped
   def holds?: (untyped) -> untyped
@@ -997,37 +999,45 @@ class RenpyVN::PlayScene
   def parse_audio_opts: (untyped) -> untyped
   def parse_color: (untyped) -> untyped
   def parse_size: (untyped, untyped) -> untyped
+  def pause_frames: (untyped) -> untyped
   def pick_transform: (untyped, untyped, ?untyped) -> untyped
   def position_sprite: (untyped, untyped, ?untyped) -> untyped
   def probe_drive: () -> untyped
   def python_body: (untyped) -> untyped
   def redraw_nvl: () -> untyped
   def refresh_choices: () -> untyped
+  def renpy_pause_arg: (untyped) -> untyped
   def resize_say: (untyped) -> untyped
   def restore_state: (untyped) -> untyped
+  def reveal_stage: () -> untyped
   def run_assign: (untyped, untyped) -> untyped
   def run_audio: (untyped, untyped, untyped) -> untyped
   def run_if: (untyped) -> untyped
+  def run_pause: (untyped, untyped) -> untyped
   def run_python: (untyped) -> untyped
   def run_screen_action: (untyped, untyped) -> untyped
   def save_state: (?untyped) -> untyped
   def set_background: (untyped) -> untyped
   def show_centered: (untyped) -> untyped
   def show_choices: (untyped) -> untyped
-  def show_say: (untyped, untyped, ?untyped) -> untyped
+  def show_empty_window: () -> untyped
+  def show_say: (untyped, untyped, ?untyped, ?untyped) -> untyped
   def show_screen: (untyped) -> untyped
   def show_sprite: (untyped, ?untyped) -> untyped
   def snap_old: () -> untyped
   def speaker_of: (untyped) -> untyped
   def start_transition: (untyped) -> untyped
   def step: () -> untyped
+  def text_segs: (untyped) -> untyped
   def transition_ahead?: (untyped) -> untyped
   def transition_for: (untyped) -> untyped
   def update: () -> untyped
   def update_choices: () -> untyped
+  def update_pause: () -> untyped
   def update_save_picker: () -> untyped
   def update_screen_call: () -> untyped
   def update_transition: () -> untyped
+  def wrap_runs: (untyped, untyped, untyped, ?untyped) -> untyped
 end
 # bc2cpp-native: base_renpy
 class RenpyVN::ScreenView

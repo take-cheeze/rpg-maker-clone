@@ -899,6 +899,11 @@
   title **Load** resumes any slot.
 - `with dissolve` / `fade` / `flash`, `Dissolve(t)` and `Fade(out, hold, in)`
   blend the screen change (confirm skips); other transitions cut instantly.
+- `pause` / `renpy.pause()` wait for confirm, `pause N` for N seconds (confirm
+  skips); `window show/hide/auto` keep or drop the empty say window. In a say
+  line `{w}`/`{w=N}` and `{p}` wait mid-line, `{nw}` runs on, `{fast}` skips
+  the earlier waits, and `{i}`/`{u}`/`{s}` are drawn; unknown tags are
+  dropped with a log line. Text appears at once (no typewriter).
 - `show ... at` places sprites with the built-in position transforms
   (`left`, `right`, `center`, `truecenter`, `top`, `topleft`, `topright`,
   `offscreenleft`, `offscreenright`; bottom-centred by default). `transform`

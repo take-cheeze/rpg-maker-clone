@@ -50,7 +50,12 @@ label start:
     call screen pick_one
     e "Screen returned [_return], mood [mood]."
     hide screen hud
+    window show
     pause 0.5
+    e "Paced {i}line{/i}{w=0.2} goes on,{p}then a new row{nw}"
+    extend " {u}and{/u} {s}ends{/s}."
+    $ renpy.pause(0.1)
+    pause
     window hide
     window auto
     play sound audio/beep.wav
