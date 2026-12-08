@@ -4,6 +4,10 @@ define config.screen_height = 720
 
 define e = Character("Eileen", color="#c8ffc8")
 define s = Character("Sam", kind=nvl, color="#ffc8c8")
+define max_visits = 3
+
+default visits = 0
+default gold = 10
 
 label start:
     scene bg room with dissolve
@@ -26,7 +30,18 @@ label start:
     window auto
     play sound audio/beep.wav
     stop sound
+    $ visits += 1
+    while visits < max_visits:
+        $ visits += 1
+    if visits > max_visits:
+        e "Too many visits."
+    elif visits == max_visits and gold >= 10:
+        e "Visited [visits] times with [gold] gold."
+    else:
+        e "Too few visits."
     menu:
+        "Secret path" if gold > 100:
+            jump left
         "Go left":
             jump left
         "Go right":

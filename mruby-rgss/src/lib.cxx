@@ -913,11 +913,26 @@ mrb_value color_eq(mrb_state* M, V self) {
   return color_eq_native_body(M, self, o);
 }
 
+// A no-Float build prints the components as its readers return them
+// (num_value), so no float conversion reaches snprintf (NO_PRINTF_FLOAT,
+// app/wio/src/wio_dtostrf.c).
+void components_format(char (&buf)[128],
+                       rgss::Real a,
+                       rgss::Real b,
+                       rgss::Real c,
+                       rgss::Real d) {
+#ifdef MRB_NO_FLOAT
+  std::snprintf(buf, sizeof(buf), "(%ld, %ld, %ld, %ld)", std::lround(a),
+                std::lround(b), std::lround(c), std::lround(d));
+#else
+  std::snprintf(buf, sizeof(buf), "(%g, %g, %g, %g)", a, b, c, d);
+#endif
+}
+
 mrb_value color_to_s(mrb_state* M, V self) {
   Color& c = DataType<Color>::get(M, self);
   char buf[128];
-  std::snprintf(buf, sizeof(buf), "(%g, %g, %g, %g)", c.red, c.green, c.blue,
-                c.alpha);
+  components_format(buf, c.red, c.green, c.blue, c.alpha);
   return mrb_str_new_cstr(M, buf);
 }
 
@@ -998,8 +1013,7 @@ mrb_value tone_eq(mrb_state* M, V self) {
 mrb_value tone_to_s(mrb_state* M, V self) {
   Tone& t = DataType<Tone>::get(M, self);
   char buf[128];
-  std::snprintf(buf, sizeof(buf), "(%g, %g, %g, %g)", t.red, t.green, t.blue,
-                t.gray);
+  components_format(buf, t.red, t.green, t.blue, t.gray);
   return mrb_str_new_cstr(M, buf);
 }
 

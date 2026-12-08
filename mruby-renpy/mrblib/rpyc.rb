@@ -21,7 +21,7 @@ module Renpy
     # Structure only: no statement of their own in the source.
     SILENT = %w[Pass PostUserStatement EndTranslate].freeze
 
-    attr_reader :stmts, :labels, :defines, :images, :unknowns
+    attr_reader :stmts, :labels, :defines, :defaults, :images, :unknowns
 
     def self.load(bytes, name)
       new(read_ast(bytes, name), name)
@@ -68,6 +68,7 @@ module Renpy
       @stmts = []
       @labels = {}
       @defines = {}
+      @defaults = {}
       @images = {}
       @unknowns = []
       emit_block(nodes, 0)
@@ -87,6 +88,7 @@ module Renpy
       case kind
       when :label then @labels[text] = @stmts.size - 1
       when :define then @defines[text] = who
+      when :default then @defaults[text] = who
       when :image then @images[text] = who
       when :unknown then @unknowns.push([@name, ln, text])
       end
@@ -147,9 +149,10 @@ module Renpy
       when "If"
         emit_if(n, indent)
       when "While"
-        # Same :unknown the .rpy parser gives `while`; the body follows.
-        add(:unknown, indent, "while #{str(n['condition'])}:", nil, n)
+        add(:while, indent, str(n["condition"]), nil, n)
         emit_block(n["block"], indent + STEP)
+      when "Default"
+        emit_default(n, indent)
       when "Translate"
         emit_block(n["block"], indent)
       else
@@ -187,23 +190,26 @@ module Renpy
       add(kind, indent, target, nil, n)
     end
 
-    # The .rpy parser has no if kind yet: like it, the test is an :unknown
-    # and each branch's body follows in order.
+    # Ren'Py compiles `else:` to a last entry whose condition is "True";
+    # read back as else, it runs the same.
     def emit_if(n, indent)
       entries = n["entries"]
       return unless entries.is_a?(Array)
       entries.each_with_index do |(cond, block), i|
         c = str(cond)
-        head = if i.zero?
-                 "if #{c}:"
-               elsif c == "True" && i == entries.size - 1
-                 "else:"
-               else
-                 "elif #{c}:"
-               end
-        add(:unknown, indent, head, nil, n)
+        if i.zero?
+          add(:if, indent, c, nil, n)
+        elsif c == "True" && i == entries.size - 1
+          add(:else, indent, nil, nil, n)
+        else
+          add(:elif, indent, c, nil, n)
+        end
         emit_block(block, indent + STEP)
       end
+    end
+
+    def emit_default(n, indent)
+      add(:default, indent, store_prefix(n) + str(n["varname"]).to_s, source_of(n["code"]), n)
     end
 
     # A one-line bare Python node is a `$` line; anything else is an opener
@@ -213,7 +219,8 @@ module Renpy
         l.strip.empty? || l.strip.start_with?("#")
       end
       if dollar && lines.size == 1
-        add(:python_line, indent, lines[0].strip, nil, n)
+        # Classified as the `$` line it was, so assignments run.
+        Script.parse("$ #{lines[0].strip}", @name).stmts.each { |s| add(s.kind, indent, s.text, s.who, n) }
         return
       end
       add(:python_line, indent, "#{opener}#{store_suffix(n)}:", nil, n)
@@ -267,8 +274,6 @@ module Renpy
 
     def describe(n)
       case n.short
-      when "Default"
-        "default #{store_prefix(n)}#{str(n['varname'])} = #{source_of(n['code'])}"
       when "Transform"
         "transform #{str(n['varname'])}"
       when "Style"

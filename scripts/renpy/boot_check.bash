@@ -48,7 +48,7 @@ run_engine() {
     "--server-args=-screen 0 640x480x24" \
     "$BIN" --test_play "$@" --timeout_ms=6000 \
     --game_dir "$BED" 2>&1)" || RC=$?
-  echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-HIDE|RENPY-WITH|RENPY-SAVE|RENPY-CONTINUE|RENPY-LOAD|RENPY-SLOTS|RENPY-RESTORE|RENPY-NVL|RENPY-SPEAKER' || true
+  echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-HIDE|RENPY-WITH|RENPY-SAVE|RENPY-CONTINUE|RENPY-LOAD|RENPY-SLOTS|RENPY-RESTORE|RENPY-NVL|RENPY-IF|RENPY-WHILE|RENPY-VAR|RENPY-PY|RENPY-SPEAKER' || true
 }
 
 if [ "$MODE" = "continue" ]; then
@@ -60,6 +60,8 @@ if [ "$MODE" = "continue" ]; then
   run_engine --renpy_continue_test
   echo "$OUT" | grep -q '\[RENPY-CONTINUE\] slot=1 pc=' || { echo "boot_check: Continue read no save; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-RESTORE\] pc=' || { echo "boot_check: state not restored; full output:"; echo "$OUT"; exit 1; }
+  # The bed's two `default`s are saved and restored; its `define` is not.
+  echo "$OUT" | grep -q '\[RENPY-RESTORE\] pc=.* vars=2' || { echo "boot_check: store not restored; full output:"; echo "$OUT"; exit 1; }
   rm -rf "$BED/save"
   echo "boot_check: ok ($MODE)"
   exit 0
@@ -99,6 +101,13 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -q 'Tagged {b}bold{/b} and {color=#f00}red{/color}, then {w} wait.' || { echo "boot_check: tagged dialogue missing; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-AUDIO\] play sound -> audio/beep.wav' || { echo "boot_check: sound not played; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-AUDIO\] stop sound' || { echo "boot_check: sound not stopped; full output:"; echo "$OUT"; exit 1; }
+  # Game state: the while loop runs to its bound, the elif branch is taken
+  # and interpolates the store, and the choice whose condition fails is
+  # hidden (the probe's second entry would otherwise be "Go left").
+  echo "$OUT" | grep -q '\[RENPY-WHILE\] line [0-9]*: visits < max_visits -> false' || { echo "boot_check: while did not exit; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -q '\[RENPY-IF\] line [0-9]*: elif visits == max_visits and gold >= 10 -> true' || { echo "boot_check: elif not taken; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -q '\[RENPY-DIALOGUE\] Eileen: Visited 3 times with 10 gold.' || { echo "boot_check: interpolated dialogue missing; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -q '\[RENPY-CHOICE\] hidden: Secret path' || { echo "boot_check: conditional choice not hidden; full output:"; echo "$OUT"; exit 1; }
   # Speakers: extend appends to Eileen's line, an NVL-kind character fills
   # the NVL page outside `nvl show`, a string speaker and centered resolve.
   echo "$OUT" | grep -q '\[RENPY-DIALOGUE\] Eileen: Tagged .* wait\. And more\.' || { echo "boot_check: extend not appended; full output:"; echo "$OUT"; exit 1; }

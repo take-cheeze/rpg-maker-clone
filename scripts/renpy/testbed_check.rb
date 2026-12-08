@@ -16,6 +16,7 @@
 
 mrblib = File.expand_path('../../mruby-renpy/mrblib', __dir__)
 load File.join(mrblib, 'script.rb')
+load File.join(mrblib, 'expr.rb')
 load File.join(mrblib, 'archive.rb')
 load File.join(mrblib, 'rpyc.rb')
 
@@ -160,14 +161,14 @@ else
   want = [
     [:label, 0, "start", nil], [:scene, 4, "bg room", nil], [:show, 4, "eileen happy at left", nil],
     [:show, 4, "eileen happy", nil], [:with, 4, "dissolve", nil], [:say, 4, "Compiled hello.", "e"],
-    [:say, 4, "Narrated line.", nil], [:python_line, 4, "count += 1", nil], [:nvl, 4, "clear", nil],
+    [:say, 4, "Narrated line.", nil], [:assign, 4, "count", "count + (1)"], [:nvl, 4, "clear", nil],
     [:pause, 4, "0.5", nil], [:window, 4, "hide", nil], [:play, 4, 'sound "audio/beep.wav"', "sound"],
     [:unknown, 4, "show screen hud", nil], [:call, 4, "legacy", nil], [:menu, 4, nil, nil],
     [:say, 8, "Pick one.", nil], [:choice, 8, "Go left", nil], [:say, 12, "You went left.", "e"],
     [:jump, 12, "after", nil], [:choice, 8, "Go right", "flag"], [:say, 12, "You went right.", "e"],
-    [:unknown, 4, "if count > 1:", nil], [:say, 8, "Big count.", "e"], [:unknown, 4, "else:", nil],
-    [:say, 8, "Small count.", "e"], [:unknown, 4, "while count < 3:", nil],
-    [:python_line, 8, "count += 1", nil], [:jump, 4, "after", nil]
+    [:if, 4, "count > 1", nil], [:say, 8, "Big count.", "e"], [:else, 4, nil, nil],
+    [:say, 8, "Small count.", "e"], [:while, 4, "count < 3", nil],
+    [:assign, 8, "count", "count + (1)"], [:jump, 4, "after", nil]
   ]
   got.zip(want).each_with_index do |(g, w), i|
     rpyc_errors.push "start[#{i}] #{g.inspect}, want #{w.inspect}" unless g == w
@@ -176,6 +177,7 @@ else
 end
 rpyc_errors.push "defines #{rpyc.defines.inspect}" unless rpyc.defines == { "e" => 'Character("Eileen")' }
 rpyc_errors.push "images #{rpyc.images.inspect}" unless rpyc.images == { "bg room" => "bg.png" }
+rpyc_errors.push "defaults #{rpyc.defaults.inspect}" unless rpyc.defaults == { "seen" => "False" }
 shadow = rpyc.stmts[rpyc.labels["shadow"].to_i + 1]
 rpyc_errors.push "shadow .rpy did not win" unless shadow && shadow.text == "from the rpy"
 legacy = rpyc.stmts[rpyc.labels["legacy"].to_i + 1]
@@ -205,14 +207,15 @@ Dir.mktmpdir do |tmp|
   Dir.mkdir("#{tmp}/game")
   File.write("#{tmp}/game/script.rpy", "define e = Character(\"Eileen\")\nlabel start:\n    e \"Hello\"\n    \"Narr\"\n    return\n")
   Dir.mkdir("#{tmp}/save")
-  File.write(Renpy.slot_path(tmp, 2), "pc=3\ncall=7\nbg=game/bg.png\nshown=eileen:game/e.png\n")
+  File.write(Renpy.slot_path(tmp, 2), "pc=3\ncall=7\nbg=game/bg.png\nshown=eileen:game/e.png\nvar=name:'a:b'\n")
   File.write(Renpy.slot_path(tmp, 3), "pc=2\n")
   File.write(Renpy.slot_path(tmp, Renpy::AUTO_SLOT), "pc=4\n")
   proj = Renpy::Project.new(tmp)
   save_errors = []
   st = Renpy.parse_save(tmp, 2)
   save_errors.push "slot 2 parse: #{st.inspect}" unless st && st["pc"] == "3" && st["call"] == [7] &&
-                                                       st["bg"] == "game/bg.png" && st["shown"] == [["eileen", "game/e.png"]]
+                                                       st["bg"] == "game/bg.png" && st["shown"] == [["eileen", "game/e.png"]] &&
+                                                       st["vars"] == [["name", "'a:b'"]]
   { 1 => "Auto: pc 4", 2 => "Slot 2: Narr", 3 => "Slot 3: Eileen: Hello", 4 => "Slot 4: empty" }.each do |slot, want|
     got = Renpy.slot_label(proj, slot)
     save_errors.push "slot #{slot} label #{got.inspect}, want #{want.inspect}" unless got == want
@@ -223,6 +226,178 @@ Dir.mktmpdir do |tmp|
     puts "  ok: parse, labels and empty slot"
   else
     save_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
+# The Python expression subset: values, operators, None-on-error, and the
+# repr round trip the save format relies on.
+require 'stringio'
+def quietly
+  saved = $stderr
+  $stderr = StringIO.new
+  yield
+  $stderr.string
+ensure
+  $stderr = saved
+end
+store = { "n" => 3, "s" => "ab", "l" => [1, "x"], "f" => 1.5 }
+expr_cases = {
+  "1 + 2 * 3" => 7, "(1 + 2) * 3" => 9, "7 // 2" => 3, "-7 // 2" => -4, "-7 % 3" => 2,
+  "7 / 2" => 3.5, "n * 2 - 1" => 5, "f + 1" => 2.5, "s + 'c'" => "abc", "s * 2" => "abab",
+  "1 < n <= 3" => true, "n == 3 and s" => "ab", "0 or None" => nil, "not n" => false,
+  "'a' in s" => true, "'x' in l" => true, "2 not in l" => true, "x is None" => nil,
+  "persistent.seen is None" => true, "True + True" => 2, "n != 3.0" => false,
+  "[1, 2] + [3]" => [1, 2, 3], "(1,)" => [1], "'it\\'s'" => "it's", "1e2" => 100.0,
+  "0x1f" => 31, "-n" => -3, "+n" => 3, '"a" "b"' => "ab",
+}
+expr_errors = []
+expr_cases.each do |src, want|
+  got = nil
+  quietly { got = Renpy::Expr.value(src, store) }
+  expr_errors.push "#{src}: got #{got.inspect}, want #{want.inspect}" unless got == want && got.class == want.class
+end
+["1 / 0", "foo(1)", "n +", "s < 1", "x = 1", "l[0]"].each do |src|
+  got = :unset
+  log = quietly { got = Renpy::Expr.value(src, store) }
+  expr_errors.push "#{src}: should log and give None, got #{got.inspect}" unless got.nil? && log.include?("[RENPY] expr:")
+end
+[nil, true, false, 0, -12, 2.5, "q'\\\n", [1, ["a", nil]]].each do |v|
+  back = Renpy::Expr.value(Renpy::Expr.repr(v), {})
+  expr_errors.push "repr round trip #{v.inspect} -> #{back.inspect}" unless back == v
+end
+{ "[n] and [[n]" => "3 and [n]", "\\[n]" => "\\[n]", "[s!u]" => "AB", "[l]" => "[1, 'x']",
+  "[nope]" => "None" }.each do |src, want|
+  got = nil
+  quietly { got = Renpy.interpolate(src, store) }
+  expr_errors.push "interpolate #{src.inspect}: got #{got.inspect}" unless got == want
+end
+if expr_errors.empty?
+  puts "== expressions"
+  puts "  ok: #{expr_cases.size} values, errors, repr round trip, interpolation"
+else
+  expr_errors.each { |m| warn "  FAIL #{m}" }
+  exit 1
+end
+
+# The PlayScene interpreter itself, over RGSS stubs that draw nothing:
+# if/elif/else and while block flow, choice conditions, assignments, `[var]`
+# interpolation, and the store surviving a save slot round trip.
+module RGSS
+  class Stub
+    def initialize(*_args); end
+
+    def method_missing(name, *_args)
+      %i[width height size].include?(name) ? 0 : self
+    end
+
+    def respond_to_missing?(*_args)
+      true
+    end
+  end
+  class Viewport < Stub; end
+  class Sprite < Stub; end
+  class Window < Stub; end
+  class Bitmap < Stub; end
+  class Rect < Stub; end
+  class Color < Stub; end
+  class Font < Stub
+    def self.default_size
+      22
+    end
+  end
+  module Graphics
+    def self.width
+      1280
+    end
+
+    def self.height
+      720
+    end
+  end
+  module Input
+    UP = 8
+    DOWN = 2
+    B = 12
+    C = 13
+    class << self
+      attr_accessor :key
+    end
+    def self.trigger?(k)
+      @key == k
+    end
+
+    def self.repeat?(_k)
+      false
+    end
+  end
+end
+load File.join(mrblib, 'runtime.rb')
+FLOW_SRC = <<~RPY
+  define max = 3
+  define c = Character("C")
+  default n = 0
+  default tag = ""
+  label start:
+      python:
+          ignored = 1
+      while n < max:
+          $ n += 1
+          if n == 2:
+              "two [n]"
+          elif n == 3:
+              $ tag = tag + "c"
+          else:
+              call sub
+      "after [n] [tag]"
+      menu:
+          "Hidden" if n < max:
+              "bad"
+          "Shown [n]":
+              "picked"
+          "Third":
+              "third"
+      "end"
+      return
+  label sub:
+      "other [n]"
+      return
+RPY
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", FLOW_SRC)
+  proj = Renpy::Project.new(tmp)
+  flow_errors = []
+  quit = false
+  scene = nil
+  press = lambda do |k|
+    RGSS::Input.key = k
+    scene.update
+    RGSS::Input.key = nil
+  end
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> { quit = true })
+    6.times { press.call(RGSS::Input::C) }
+  end
+  said = log.lines.grep(/\[RENPY-DIALOGUE\]/).map { |l| l.chomp.sub("[RENPY-DIALOGUE] ", "") }
+  want = ["other 1", "two 2", "after 3 c", "picked", "end"]
+  flow_errors.push "dialogue #{said.inspect}, want #{want.inspect}" unless said == want
+  flow_errors.push "hidden choice not reported" unless log.include?("[RENPY-CHOICE] hidden: Hidden (if n < max)")
+  flow_errors.push "python block not skipped once" unless log.scan("[RENPY-PY]").size == 1
+  flow_errors.push "while exit not logged" unless log.include?("[RENPY-WHILE] line 8: n < max -> false")
+  flow_errors.push "script did not end" unless quit
+  st = Renpy.parse_save(tmp, Renpy::AUTO_SLOT)
+  vars = st.nil? ? nil : st["vars"].sort
+  flow_errors.push "saved vars #{vars.inspect}" unless vars == [["n", "3"], ["tag", "'c'"]]
+  restored = nil
+  quietly { restored = RenpyVN::PlayScene.new(proj, proj.stmts, 0, -> {}, st) }
+  got = restored.instance_variable_get(:@store)
+  flow_errors.push "restored store #{got.inspect}" unless got == { "max" => 3, "n" => 3, "tag" => "c" }
+  if flow_errors.empty?
+    puts "== interpreter flow"
+    puts "  ok: if/elif/else, while, choice conditions, interpolation, store save/restore"
+  else
+    flow_errors.each { |m| warn "  FAIL #{m}" }
     exit 1
   end
 end

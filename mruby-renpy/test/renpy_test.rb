@@ -11,7 +11,8 @@
 assert "Renpy::Script folds backslash and paren continuations" do
   sc = Renpy::Script.parse("label start:\n    $ a = [1,\n         2]\n    \"hi\"\n")
   kinds = sc.stmts.map(&:kind)
-  assert_equal [:label, :python_line, :say], kinds
+  assert_equal [:label, :assign, :say], kinds
+  assert_equal [1, 2], Renpy::Expr.value(sc.stmts[1].who, {})
 end
 
 assert "Renpy::Script strips comments but keeps # in strings" do
@@ -44,7 +45,7 @@ assert "Renpy::Script records labels, defines and images" do
 end
 
 assert "Renpy::Script skips python and logs unknowns" do
-  src = "label start:\n    $ x = 1\n    python:\n        y = 2\n    frobnicate now\n"
+  src = "label start:\n    $ renpy.pause()\n    python:\n        y = 2\n    frobnicate now\n"
   sc = Renpy::Script.parse(src)
   assert_equal [:label, :python_line, :python_line, :python_line, :unknown], sc.stmts.map(&:kind)
   assert_equal 1, sc.unknowns.size
@@ -54,6 +55,25 @@ assert "Renpy::Script skips init python blocks" do
   src = "label start:\n    init python:\n        x = 1\n    \"hi\"\n"
   sc = Renpy::Script.parse(src)
   assert_equal [:label, :python_line, :python_line, :say], sc.stmts.map(&:kind)
+  assert_equal 0, sc.unknowns.size
+end
+
+assert "Renpy::Script parses assignments, defaults and comparisons" do
+  src = "default g = 5\nlabel s:\n    $ g = 1\n    $ g += 2\n    $ g -= 1\n    $ g == 1\n"
+  sc = Renpy::Script.parse(src)
+  assert_equal [:default, :label, :assign, :assign, :assign, :python_line], sc.stmts.map(&:kind)
+  assert_equal "5", sc.defaults["g"]
+  assert_equal ["1", "g + (2)", "g - (1)"], sc.stmts[2..4].map(&:who)
+end
+
+assert "Renpy::Script parses if/elif/else/while and conditional choices" do
+  src = "label s:\n    if a > 1:\n        \"x\"\n    elif b:\n        \"y\"\n    else:\n        \"z\"\n" \
+        "    while n < 3:\n        $ n += 1\n    menu:\n        \"Go\" if a == 'k:':\n            jump s\n"
+  sc = Renpy::Script.parse(src)
+  assert_equal [:label, :if, :say, :elif, :say, :else, :say, :while, :assign, :menu, :choice, :jump],
+               sc.stmts.map(&:kind)
+  assert_equal ["a > 1", "b", "n < 3"], [sc.stmts[1].text, sc.stmts[3].text, sc.stmts[7].text]
+  assert_equal ["Go", "a == 'k:'"], [sc.stmts[10].text, sc.stmts[10].who]
   assert_equal 0, sc.unknowns.size
 end
 
@@ -137,6 +157,51 @@ end
 
 assert "Renpy.expand_text handles the empty string" do
   assert_equal [], Renpy.expand_text("")
+end
+
+# ---- Expressions ------------------------------------------------------------
+
+assert "Renpy::Expr evaluates Python operators" do
+  st = { "n" => 3, "s" => "ab", "persistent.x" => 1 }
+  assert_equal 7, Renpy::Expr.value("1 + 2 * 3", st)
+  assert_equal(-4, Renpy::Expr.value("-7 // 2", st))
+  assert_equal 2, Renpy::Expr.value("-7 % 3", st)
+  assert_equal 3.5, Renpy::Expr.value("7 / 2", st)
+  assert_equal true, Renpy::Expr.value("1 < n <= 3 and 'a' in s", st)
+  assert_equal "ab", Renpy::Expr.value("n == 3 and s", st)
+  assert_equal nil, Renpy::Expr.value("0 or None", st)
+  assert_equal true, Renpy::Expr.value("not persistent.y", st)
+  assert_equal 1, Renpy::Expr.value("persistent.x", st)
+  assert_equal "abab", Renpy::Expr.value("s * 2", st)
+  assert_equal [1, 2], Renpy::Expr.value("[1] + [2]", st)
+end
+
+assert "Renpy::Expr gives None for what it cannot evaluate" do
+  assert_nil Renpy::Expr.value("1 / 0", {})
+  assert_nil Renpy::Expr.value("undefined_name", {})
+  assert_nil Renpy::Expr.value("len(x)", {})
+  assert_nil Renpy::Expr.value("1 +", {})
+  assert_nil Renpy::Expr.value("'a' < 1", {})
+end
+
+assert "Renpy::Expr truthiness and repr round trip" do
+  assert_false Renpy::Expr.truthy?(0)
+  assert_false Renpy::Expr.truthy?("")
+  assert_false Renpy::Expr.truthy?([])
+  assert_true Renpy::Expr.truthy?("0")
+  [nil, true, false, 42, -1.5, "it's\nhere", [1, "a"]].each do |v|
+    assert_equal v, Renpy::Expr.value(Renpy::Expr.repr(v), {})
+  end
+  assert_equal "None", Renpy::Expr.to_str(nil)
+  assert_equal "['a', 1]", Renpy::Expr.to_str(["a", 1])
+end
+
+assert "Renpy.interpolate substitutes [var] before text tags" do
+  st = { "name" => "Eve", "n" => 2 }
+  assert_equal "Hi Eve, 2!", Renpy.interpolate("Hi [name], [n]!", st)
+  assert_equal "[name]", Renpy.interpolate("[[name]", st)
+  assert_equal "EVE", Renpy.interpolate("[name!u]", st)
+  assert_equal "x[name]", Renpy.expand_text(Renpy.interpolate("x\\[name]", st))[0][0]
 end
 
 # ---- Archive ----------------------------------------------------------------
@@ -285,10 +350,10 @@ assert "Renpy::Compiled maps user statements, with and if like the .rpy parser" 
   sc = Renpy::Compiled.new(nodes)
   got = sc.stmts.map { |s| [s.kind, s.indent, s.text] }
   want = [[:window, 0, "show"], [:unknown, 0, "call screen pick"], [:show, 0, "eileen happy as e at right"],
-          [:with, 0, "fade"], [:unknown, 0, "if x:"], [:return, 4, nil], [:unknown, 0, "else:"],
+          [:with, 0, "fade"], [:if, 0, "x"], [:return, 4, nil], [:else, 0, nil],
           [:unknown, 0, "renpy.ast.Screen statement"]]
   assert_equal want, got
-  assert_equal 4, sc.unknowns.size
+  assert_equal 2, sc.unknowns.size
 end
 
 assert "Renpy::Compiled.slot1 reads the RPC2 table and passes legacy files" do
