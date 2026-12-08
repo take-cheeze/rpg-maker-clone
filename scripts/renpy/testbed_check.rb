@@ -62,8 +62,25 @@ class Checker
     puts "  ok: #{project.stmts.size} statements, kinds=#{kinds.sort.to_h.inspect}"
     project.unknowns.each { |name, ln, line| puts "  unknown: #{name}:#{ln}: #{line}" }
     check_images(project, dir)
+    check_speakers(project, dir)
   rescue Renpy::Error, SystemCallError => e
     fail "#{dir}: #{e.class}: #{e.message}"
+  end
+
+  # Every say's speaker resolves through Renpy.speaker, as the runtime does;
+  # a bare word that is neither defined nor built in is printed as a note,
+  # since the runtime then shows the variable name itself.
+  def check_speakers(project, dir)
+    seen = {}
+    project.stmts.each do |s|
+      next unless s.kind == :say && !s.who.nil? && s.who != "extend" && !seen.key?(s.who)
+      ch = Renpy.speaker(project.defines, s.who)
+      seen[s.who] = ch
+      fail "#{dir}: speaker #{s.who} kind #{ch[:kind].inspect}" unless %w[adv nvl centered].include?(ch[:kind])
+      known = project.defines.key?(s.who) || Renpy::BUILTIN_SPEAKERS.key?(s.who) || s.who.start_with?('"', "'")
+      puts "  note: speaker #{s.who} is not a Character define" unless known
+    end
+    puts "  speakers: #{seen.map { |w, ch| "#{w}=#{ch[:name].inspect}/#{ch[:kind]}" }.join(' ')}" unless seen.empty?
   end
 
   # Image resolution without rendering: every scene/show name must resolve
@@ -129,17 +146,18 @@ end
 require 'tmpdir'
 Dir.mktmpdir do |tmp|
   Dir.mkdir("#{tmp}/game")
-  File.write("#{tmp}/game/script.rpy", "label start:\n    e \"Hello\"\n    \"Narr\"\n    return\n")
+  File.write("#{tmp}/game/script.rpy", "define e = Character(\"Eileen\")\nlabel start:\n    e \"Hello\"\n    \"Narr\"\n    return\n")
   Dir.mkdir("#{tmp}/save")
-  File.write(Renpy.slot_path(tmp, 2), "pc=2\ncall=7\nbg=game/bg.png\nshown=eileen:game/e.png\nvar=name:'a:b'\n")
-  File.write(Renpy.slot_path(tmp, Renpy::AUTO_SLOT), "pc=3\n")
+  File.write(Renpy.slot_path(tmp, 2), "pc=3\ncall=7\nbg=game/bg.png\nshown=eileen:game/e.png\nvar=name:'a:b'\n")
+  File.write(Renpy.slot_path(tmp, 3), "pc=2\n")
+  File.write(Renpy.slot_path(tmp, Renpy::AUTO_SLOT), "pc=4\n")
   proj = Renpy::Project.new(tmp)
   save_errors = []
   st = Renpy.parse_save(tmp, 2)
-  save_errors.push "slot 2 parse: #{st.inspect}" unless st && st["pc"] == "2" && st["call"] == [7] &&
+  save_errors.push "slot 2 parse: #{st.inspect}" unless st && st["pc"] == "3" && st["call"] == [7] &&
                                                        st["bg"] == "game/bg.png" && st["shown"] == [["eileen", "game/e.png"]] &&
                                                        st["vars"] == [["name", "'a:b'"]]
-  { 1 => "Auto: pc 3", 2 => "Slot 2: Narr", 3 => "Slot 3: empty" }.each do |slot, want|
+  { 1 => "Auto: pc 4", 2 => "Slot 2: Narr", 3 => "Slot 3: Eileen: Hello", 4 => "Slot 4: empty" }.each do |slot, want|
     got = Renpy.slot_label(proj, slot)
     save_errors.push "slot #{slot} label #{got.inspect}, want #{want.inspect}" unless got == want
   end

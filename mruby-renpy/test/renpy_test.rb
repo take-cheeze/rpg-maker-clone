@@ -230,3 +230,42 @@ end
 assert "Renpy::Archive refuses non-RPA files" do
   assert_raise(Renpy::Error) { Renpy::Archive.new(__FILE__) }
 end
+
+# ---- Speakers ---------------------------------------------------------------
+
+assert "Renpy::Script keeps a string speaker quoted" do
+  sc = Renpy::Script.parse("label s:\n    \"Sylvie\" \"Hi\"\n    extend \" more\"\n")
+  assert_equal ["\"Sylvie\"", "extend"], sc.stmts[1..2].map(&:who)
+  assert_equal ["Hi", " more"], sc.stmts[1..2].map(&:text)
+end
+
+assert "Renpy.character_of reads Character arguments" do
+  ch = Renpy.character_of('Character("Eileen", color="#c8ffc8", what_prefix="<", what_suffix=\'>\', image="e")')
+  assert_equal({ name: "Eileen", color: "#c8ffc8", what_prefix: "<", what_suffix: ">" }, ch)
+  assert_equal({ name: nil, kind: "nvl" }, Renpy.character_of("Character(None, kind=nvl)"))
+  assert_equal({ kind: "nvl", name: "N" }, Renpy.character_of("NVLCharacter(_('N'))"))
+  assert_equal({ name: "P", kind: "nvl" }, Renpy.character_of("Character(\"P\", nvl)"))
+  assert_equal({ name: "a, b" }, Renpy.character_of("Character(name=\"a, b\")"))
+  assert_nil Renpy.character_of("\"Eileen\"")
+end
+
+assert "Renpy.speaker resolves defines, literals and built-ins" do
+  defs = { "e" => 'Character("Eileen", color="#c8ffc8")',
+           "e2" => 'Character("E2", kind=e)',
+           "n" => "Character(None, kind=nvl)",
+           "x" => "1" }
+  assert_equal({ name: "Eileen", kind: "adv", color: "#c8ffc8" }, Renpy.speaker(defs, "e"))
+  assert_equal({ name: "E2", kind: "adv", color: "#c8ffc8" }, Renpy.speaker(defs, "e2"))
+  assert_equal({ name: nil, kind: "nvl" }, Renpy.speaker(defs, "n"))
+  assert_equal({ name: "Sylvie", kind: "adv" }, Renpy.speaker(defs, "\"Sylvie\""))
+  assert_equal({ name: nil, kind: "adv" }, Renpy.speaker(defs, nil))
+  assert_equal({ name: nil, kind: "centered" }, Renpy.speaker(defs, "centered"))
+  assert_equal({ name: "x", kind: "adv" }, Renpy.speaker(defs, "x"))
+end
+
+assert "Renpy.speaker follows a redefined narrator and stops kind cycles" do
+  defs = { "narrator" => "Character(None, kind=nvl)",
+           "a" => 'Character("A", kind=b)', "b" => "Character(kind=a)" }
+  assert_equal({ name: nil, kind: "nvl" }, Renpy.speaker(defs, nil))
+  assert_equal "A", Renpy.speaker(defs, "a")[:name]
+end
