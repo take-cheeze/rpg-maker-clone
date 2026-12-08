@@ -125,6 +125,7 @@ class RenpyVN
       @waiting = false
       @say.visible = false
       @center.visible = false
+      @side.visible = false unless @side.nil?
       @say_pages = nil
       @say_stages = nil
       @say_wait = nil

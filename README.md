@@ -918,6 +918,12 @@
 - `call screen` / `show screen` / `hide screen` run a basic screen-language
   subset (boxes, `text`, `textbutton` with `Return`/`Jump`/`SetVariable`
   actions, `if`), drawn as one vertical stack in a window.
+- Labels take parameters (`label greet(name, polite=True):`, bound for the
+  call and restored at its return); `call`/`jump expression`, `call ... from`,
+  menu captions and `menu name:` work. `translate` blocks for other languages
+  are skipped. `image` takes colours / `Solid`, `Composite`, `Transform`
+  (zoom, alpha, align), `im.Scale` and `im.Flip`, and `Character(image=)`
+  shows its `side` image; `LayeredImage` and `Movie` are logged, not drawn.
 
 ### Window title
 - The window is named after the game that is running, so the desktop (and the

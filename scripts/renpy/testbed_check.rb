@@ -114,11 +114,13 @@ class Checker
       next if s.text.nil? || s.text.strip.empty?
       name, _tag = Renpy.show_parts(s.text)
       next if name.empty?
-      rel = Renpy.resolve_image(project, name)
-      if rel.nil?
+      spec = Renpy.image_spec(project, name)
+      if spec.nil?
         fail "#{dir}: #{s.kind} #{s.text.strip.inspect} resolves to nothing"
       else
-        puts "  image: #{name} -> #{rel}"
+        bad = Renpy.image_unsupported(spec)
+        puts "  note: image #{name}: #{bad} not supported" unless bad.nil?
+        puts "  image: #{name} -> #{Renpy.describe_image(spec)}"
       end
     end
   end
@@ -569,6 +571,92 @@ Dir.mktmpdir do |tmp|
     puts "  ok: def/return/keywords, for/while/break/continue, subscript and tuple targets, imports, persistent"
   else
     py_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
+# Label parameters bound per call and put back at return, call/jump
+# expressions, a menu caption with a named menu, a skipped translate block,
+# and image definitions drawn (or refused) through the stubs.
+CALLS_SRC = <<~RPY
+  define e = Character("E", image="e")
+  image bg black = Solid("#000")
+  image pair = Composite((48, 32), (0, 0), "a.png", (24, 0), "bg black")
+  image small = Transform("a.png", zoom=0.5, xalign=0.0)
+  image side e = "a.png"
+  image mov = Movie(play="x.webm")
+  default name = "outer"
+  default dest = "away"
+  label start:
+      scene bg black
+      show pair
+      show small
+      show mov
+      call greet("A")
+      "back [name]"
+      call greet(polite=False, name="B") from _back
+      call expression "gr" + "eet" pass ("C")
+      menu where:
+          e "Pick?"
+          "Go":
+              jump expression dest
+  translate french start_x:
+      "Bonjour"
+  label greet(name, polite=True):
+      if polite:
+          e "Hi [name]"
+      else:
+          "Yo [name]"
+      return
+  label away:
+      "away [name]"
+      return
+RPY
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", CALLS_SRC)
+  proj = Renpy::Project.new(tmp)
+  call_errors = []
+  quit = false
+  scene = nil
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> { quit = true })
+    6.times do
+      RGSS::Input.key = RGSS::Input::C
+      scene.update
+      RGSS::Input.key = nil
+    end
+  end
+  said = log.lines.grep(/\[RENPY-DIALOGUE\]/).map { |l| l.chomp.sub("[RENPY-DIALOGUE] ", "") }
+  want = ["E: Hi A", "back outer", "Yo B", "E: Hi C", "E: Pick?", "away outer"]
+  call_errors.push "dialogue #{said.inspect}, want #{want.inspect}" unless said == want
+  ["[RENPY-CALL] greet(\"A\")", "[RENPY-LABEL] greet(name='A', polite=True)",
+   "[RENPY-LABEL] greet(name='B', polite=False)", "[RENPY-CALL] greet(\"C\")",
+   "[RENPY-LABEL] return restores name, polite", "[RENPY-MENU] caption: Pick?",
+   "[RENPY-IMAGE] bg black: solid #000", "[RENPY-BG] bg black -> image:bg black",
+   "[RENPY-IMAGE] pair: composite 48x32 of game/a.png, solid #000", "[RENPY-SHOW] pair -> image:pair",
+   "[RENPY-IMAGE] small: transform xalign=0.0 zoom=0.5 of game/a.png", "[RENPY-AT] small image align 0,y",
+   "[RENPY] show: \"mov\": Movie not supported; not drawn", "[RENPY-SIDE] e -> side e"].each do |line|
+    call_errors.push "log lacks #{line}" unless log.include?(line)
+  end
+  call_errors.push "script did not end" unless quit
+  store = scene.instance_variable_get(:@store)
+  call_errors.push "parameters not restored #{store.inspect}" unless store["name"] == "outer" && !store.key?("polite")
+  call_errors.push "_back label" unless proj.labels.key?("_back") && proj.labels.key?("where")
+  unless proj.unknowns.map(&:last) == ["translate french start_x (not the default language)"]
+    call_errors.push "unknowns #{proj.unknowns.inspect}"
+  end
+  # A non-file background saves by image name and is rebuilt at load.
+  st = { "pc" => proj.labels["start"].to_s, "call" => [], "bg" => "image:bg black", "shown" => [["pair", "image:pair"]],
+         "at" => [], "vars" => [] }
+  log = quietly { RenpyVN::PlayScene.new(proj, proj.stmts, 0, -> {}, st) }
+  call_errors.push "restore #{log.inspect}" unless log.include?("[RENPY-RESTORE]") && !log.include?("restore bg failed") &&
+                                                   !log.include?("restore sprite pair failed")
+  if call_errors.empty?
+    puts "== labels, calls and images"
+    puts "  ok: label parameters, call/jump expressions, menu caption, translate skip, image definitions"
+  else
+    call_errors.each { |m| warn "  FAIL #{m}" }
     exit 1
   end
 end
