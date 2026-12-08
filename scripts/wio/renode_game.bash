@@ -124,25 +124,26 @@ step=5
   # The buttons and the 5-way switch are active low: release them all.
   for p in 26 27 28; do echo "portc OnGPIO $p true"; done
   for p in 20 12 9 8 10; do echo "portd OnGPIO $p true"; done
+  # The hooks are C# (app/wio/renode/peripherals/Miscellaneous/WioHarness.cs).
   for s in HardFault_Handler Dummy_Handler; do
-    echo "cpu0 AddHook $(addr $s) \"print('=== FAULT $s LR=0x%x' % cpu.GetRegisterUnsafe(14).RawValue); cpu.RemoveHooksAt(cpu.PC)\""
+    echo "machine WioFaultHook $(addr $s) \"$s\""
   done
   # heapwalk_flush(slot, out_len, heap, heap_len): the output window and the heap, as snapshot `slot`.
   if [[ -n "$heapwalk" ]]; then
-    echo "cpu0 AddHook $(addr heapwalk_flush) \"import System; r = [int(cpu.GetRegisterUnsafe(i).RawValue) for i in range(4)]; System.IO.File.WriteAllBytes('$heapwalk/snap-%04d.out' % r[0], machine.SystemBus.ReadBytes(0x0A000000, r[1])); System.IO.File.WriteAllBytes('$heapwalk/snap-%04d.heap' % r[0], machine.SystemBus.ReadBytes(r[2], r[3]))\""
+    echo "machine WioHeapwalkHook $(addr heapwalk_flush) \"$heapwalk\" 0x0A000000"
   fi
   # rom_graph_flush(len): the graph's C, [0x0C000000, +len).
   if [[ -n "$rom_graph" ]]; then
-    echo "cpu0 AddHook $(addr rom_graph_flush) \"import System; System.IO.File.WriteAllBytes('$rom_graph', machine.SystemBus.ReadBytes(0x0C000000, int(cpu.GetRegisterUnsafe(0).RawValue)))\""
+    echo "machine WioDumpHook $(addr rom_graph_flush) \"$rom_graph\" 0x0C000000"
   fi
-  echo "cpu0 AddHook $(addr mrb_raise_nomemory) \"print('=== NOMEMORY'); cpu.RemoveHooksAt(cpu.PC)\""
+  echo "machine WioPrintOnceHook $(addr mrb_raise_nomemory) \"=== NOMEMORY\""
   echo 'logLevel 3'
   echo "include @$work/run.py"
   [[ -n "$qspi_out" ]] &&
-    echo "python \"import System; System.IO.File.WriteAllBytes('$qspi_out', monitor.Machine.SystemBus.ReadBytes(0x04000000, 0x400000))\""
+    echo "machine WioDump \"$qspi_out\" 0x04000000 0x400000"
   # The FH log: u32 bytes written at 0x0E040000, the text 16 bytes on.
   [[ -n "$framehash" ]] &&
-    echo "python \"import System; b = monitor.Machine.SystemBus; System.IO.File.WriteAllBytes('$framehash', b.ReadBytes(0x0E040010, int(b.ReadDoubleWord(0x0E040000))))\""
+    echo "machine WioDump \"$framehash\" 0x0E040010 0 0x0E040000"
   echo 'echo "QSPI_ERASES"'
   echo 'qspi EraseCount'
   echo 'echo "DIAG_BEGIN"'
@@ -171,7 +172,7 @@ EOF
 # include of one it already has.
 includes=()
 built_in=$(dirname "$(command -v "$renode")")/src/Infrastructure/src/Emulator/Peripherals/Peripherals
-for p in SPI/SAMD51_SERCOM_SPI.cs Video/ILI9341_SPI.cs SPI/SAMD51_QSPI.cs; do
+for p in SPI/SAMD51_SERCOM_SPI.cs Video/ILI9341_SPI.cs SPI/SAMD51_QSPI.cs Miscellaneous/WioHarness.cs Miscellaneous/WioPollStub.cs; do
   [[ -f "$built_in/$p" ]] || includes+=(-e "include @$repo_root/app/wio/renode/peripherals/$p")
 done
 # An open stdin with no input: a closed one (/dev/null) trips Renode's ConsoleIOSource SemaphoreFullException on long

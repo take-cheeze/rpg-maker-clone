@@ -30,10 +30,12 @@ dwt: Miscellaneous.DWT @ sysbus 0xE0001000
 
 // --- Clock-tree stubs for Arduino SAMD51's SystemInit() (startup.c) -------
 // SystemInit spins on each of these as a "wait until ready"/"wait while
-// busy" bit-test loop. flipflop.py toggles the whole register between
-// 0x00000000 and 0xFFFFFFFF on every read, which satisfies either polarity
+// busy" bit-test loop. WioPollStub (peripherals/Miscellaneous/WioPollStub.cs,
+// Renode's pydev flipflop.py and counter.py in C#) in its default flipflop
+// mode toggles the whole register between 0x00000000 and 0xFFFFFFFF on every
+// access, which satisfies either polarity
 // of that test within at most two reads regardless of which bit is being
-// checked -- unlike counter.py (kept below only where it was already
+// checked -- unlike its counter mode (kept below only where it was already
 // proven to work), which resolves a high bit only after that many reads.
 // Addresses are this repo's own read of the SAMD51 CMSIS headers
 // (framework-cmsis-atmel/.../instance/{oscctrl,osc32kctrl,gclk}.h), not a
@@ -43,45 +45,33 @@ dwt: Miscellaneous.DWT @ sysbus 0xE0001000
 
 // OSC32KCTRL_STATUS (0x4000140C): XOSC32KRDY, the external 32kHz crystal's
 // ready bit -- the very first thing SystemInit waits on.
-osc32kctrl_status: Python.PythonPeripheral @ sysbus 0x4000140C
+osc32kctrl_status: Miscellaneous.WioPollStub @ sysbus 0x4000140C
     size: 0x4
-    initable: true
-    filename: "scripts/pydev/flipflop.py"
 
 // GCLK_SYNCBUSY (0x40001C04): shared by every GENCTRL[n]/SWRST synchronise
 // wait in SystemInit (7 separate call sites, one register).
-gclk_syncbusy: Python.PythonPeripheral @ sysbus 0x40001C04
+gclk_syncbusy: Miscellaneous.WioPollStub @ sysbus 0x40001C04
     size: 0x4
-    initable: true
-    filename: "scripts/pydev/flipflop.py"
 
 // OSCCTRL_STATUS (0x40001010): DFLLRDY. Renode's own base atsamd51g19a.repl
 // already stubbed this address (as "pac_intflag", a leftover name from
 // whatever it was first stood up against) -- kept, renamed for what it
 // actually is on this firmware's boot path.
-oscctrl_status: Python.PythonPeripheral @ sysbus 0x40001010
+oscctrl_status: Miscellaneous.WioPollStub @ sysbus 0x40001010
     size: 0x4
-    initable: true
-    filename: "scripts/pydev/flipflop.py"
 
 // OSCCTRL_DFLLSYNC (0x4000102C): DFLLMUL/DFLLCTRLB/ENABLE/DFLLVAL sync
 // (4 call sites, one register).
-oscctrl_dfllsync: Python.PythonPeripheral @ sysbus 0x4000102C
+oscctrl_dfllsync: Miscellaneous.WioPollStub @ sysbus 0x4000102C
     size: 0x4
-    initable: true
-    filename: "scripts/pydev/flipflop.py"
 
 // OSCCTRL_DPLLSYNCBUSY0/1 (0x4000103C / 0x40001050): DPLLRATIO sync for
 // each PLL.
-oscctrl_dpllsyncbusy0: Python.PythonPeripheral @ sysbus 0x4000103C
+oscctrl_dpllsyncbusy0: Miscellaneous.WioPollStub @ sysbus 0x4000103C
     size: 0x4
-    initable: true
-    filename: "scripts/pydev/flipflop.py"
 
-oscctrl_dpllsyncbusy1: Python.PythonPeripheral @ sysbus 0x40001050
+oscctrl_dpllsyncbusy1: Miscellaneous.WioPollStub @ sysbus 0x40001050
     size: 0x4
-    initable: true
-    filename: "scripts/pydev/flipflop.py"
 
 // OSCCTRL_DPLLSTATUS0/1 (0x40001040 / 0x40001054): compiled from
 // `DPLLSTATUS.bit.CLKRDY == 0 || DPLLSTATUS.bit.LOCK == 0`, which re-reads
@@ -93,15 +83,13 @@ oscctrl_dpllsyncbusy1: Python.PythonPeripheral @ sysbus 0x40001050
 // read ending ...10 immediately followed by one ending ...11 -- both bits
 // set on the read that matters. 0x40001040 is the base platform's own
 // pre-existing stub (already a counter); 0x40001054 is new, matched to it.
-oscctrl_dpllstatus0: Python.PythonPeripheral @ sysbus 0x40001040
+oscctrl_dpllstatus0: Miscellaneous.WioPollStub @ sysbus 0x40001040
     size: 0x4
-    initable: true
-    filename: "scripts/pydev/counter.py"
+    mode: Mode.Counter
 
-oscctrl_dpllstatus1: Python.PythonPeripheral @ sysbus 0x40001054
+oscctrl_dpllstatus1: Miscellaneous.WioPollStub @ sysbus 0x40001054
     size: 0x4
-    initable: true
-    filename: "scripts/pydev/counter.py"
+    mode: Mode.Counter
 
 // GCLK_PCHCTRL[0..47] (0x40001C80 .. 0x40001D3C, 4 bytes each): Arduino's
 // wiring.c init() enables a peripheral's generic-clock channel by writing
@@ -110,10 +98,8 @@ oscctrl_dpllstatus1: Python.PythonPeripheral @ sysbus 0x40001054
 // the DPLLSTATUS two-different-bits trap above). One stub spans every
 // channel index since whichever ones init() touches depend only on which
 // peripherals this firmware uses.
-gclk_pchctrl: Python.PythonPeripheral @ sysbus 0x40001C80
+gclk_pchctrl: Miscellaneous.WioPollStub @ sysbus 0x40001C80
     size: 0xC0
-    initable: true
-    filename: "scripts/pydev/flipflop.py"
 
 // --- P2/P3: the two SERCOM instances this board wires to SPI mode --------
 // Per the Wio Terminal Arduino variant (variants/wio_terminal/variant.h):

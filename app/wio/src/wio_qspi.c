@@ -109,10 +109,28 @@ void wio_qspi_quad_enable(void) {
   wait_ready();
 }
 
+// ERASE_WFI: an erase keeps the chip busy for 45 ms (typical), and spinning on
+// the status register through it costs Renode thousands of polls a sector (the
+// QSPI model's busy time is virtual time) -- three quarters of a Nepheshel
+// scenario's wall time. Between polls this sleeps until an interrupt is
+// pending: SysTick's, every millisecond. With interrupts masked (the XIP
+// callers close the window with them off) WFI still wakes on a pending one, it
+// just is not taken, as on the board. So the erase is seen done up to 1 ms
+// late. Only with SysTick ticking: nothing else is sure to come. A page
+// program's 0.4 ms stays a spin, where a 1 ms step would cost the board time.
+static void wait_ready_erase(void) {
+  const uint32_t tick = SysTick_CTRL_ENABLE_Msk | SysTick_CTRL_TICKINT_Msk;
+  const int sleep = (SysTick->CTRL & tick) == tick;
+  while (read_status(CMD_READ_SR1) & SR1_BUSY) {
+    if (sleep)
+      __WFI();
+  }
+}
+
 void wio_qspi_erase_sector(uint32_t addr) {
   wio_qspi_command(CMD_WRITE_ENABLE, -1, 0, 0, 0);
   wio_qspi_command(CMD_SECTOR_ERASE, (int32_t)addr, 0, 0, 0);
-  wait_ready();
+  wait_ready_erase();
 }
 
 void wio_qspi_program_page(uint32_t addr, const uint8_t* data, uint32_t len) {
