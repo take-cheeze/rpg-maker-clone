@@ -388,6 +388,19 @@ assert "Renpy.show_at reads the at clause" do
                Renpy.show_at("eileen at left, Position(xalign=0.3, yalign=1) with dissolve")
 end
 
+assert "Renpy.transition_spec reads Dissolve and Fade" do
+  assert_equal({ kind: "dissolve", frames: 30 }, Renpy.transition_spec("dissolve"))
+  assert_equal({ kind: "dissolve", frames: 60 }, Renpy.transition_spec("Dissolve(1.0)"))
+  assert_equal({ kind: "fade", out: 30, hold: 0, in: 30, color: "#000" }, Renpy.transition_spec("fade"))
+  assert_equal({ kind: "fade", out: 30, hold: 60, in: 15, color: "#fff" },
+               Renpy.transition_spec('Fade(0.5, 1, 0.25, color="#fff")'))
+  assert_equal({ kind: "none" }, Renpy.transition_spec("None"))
+  assert_nil Renpy.transition_spec("pixellate")
+  assert_nil Renpy.transition_spec("Dissolve(t)")
+  assert_equal "dissolve", Renpy.with_clause("bg room with dissolve")
+  assert_nil Renpy.with_clause("eileen happy at left")
+end
+
 WRAP_MEASURE = lambda { |s, _st| s.size * 10 }
 
 assert "Renpy.wrap_segments breaks at spaces" do

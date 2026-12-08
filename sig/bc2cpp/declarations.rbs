@@ -651,7 +651,10 @@ module Renpy
   def self.style_of: (untyped) -> untyped
   def self.substitute: (untyped, untyped) -> untyped
   def self.tag_of: (untyped) -> untyped
+  def self.transition_frames: (untyped) -> untyped
+  def self.transition_spec: (untyped) -> untyped
   def self.unquote: (untyped) -> untyped
+  def self.with_clause: (untyped) -> untyped
   def self.wrap_push: (untyped, untyped, untyped) -> untyped
   def self.wrap_segments: (untyped, untyped, untyped) -> untyped
   def self.wrap_tokens: (untyped) -> untyped
@@ -856,14 +859,17 @@ class RenpyVN::MenuScene
 end
 # bc2cpp-native: base_renpy
 class RenpyVN::PlayScene
+  def advance: () -> untyped
   def apply_nvl: (untyped) -> untyped
   def apply_style: (untyped, untyped, ?untyped) -> untyped
+  def blend?: (untyped) -> untyped
   def block_end: (untyped) -> untyped
   def chain_end: (untyped) -> untyped
   def clear_shown: () -> untyped
   def collect_choices: (untyped) -> untyped
   def done?: () -> untyped
   def draw_tagged: (untyped, untyped, untyped, untyped, untyped, untyped, ?untyped) -> untyped
+  def draw_transition: () -> untyped
   def extend_say: (untyped) -> untyped
   def hide_sprite: (untyped) -> untyped
   def holds?: (untyped) -> untyped
@@ -891,11 +897,16 @@ class RenpyVN::PlayScene
   def show_choices: (untyped) -> untyped
   def show_say: (untyped, untyped, ?untyped) -> untyped
   def show_sprite: (untyped) -> untyped
+  def snap_old: () -> untyped
   def speaker_of: (untyped) -> untyped
+  def start_transition: (untyped) -> untyped
   def step: () -> untyped
+  def transition_ahead?: (untyped) -> untyped
+  def transition_for: (untyped) -> untyped
   def update: () -> untyped
   def update_choices: () -> untyped
   def update_save_picker: () -> untyped
+  def update_transition: () -> untyped
 end
 # bc2cpp-native: base_renpy
 class RenpyVN::SlotPicker
