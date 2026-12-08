@@ -98,6 +98,9 @@ class RenpyVN
   # mruby core; Kernel#method lives in the mruby-method gem this build does
   # not carry, and Kernel#proc is not core either).
   def build_menu_scene
+    # The game's own main_menu screen when screen.rb can draw it.
+    @scene = RenpyVN.game_main_menu(@project, lambda { begin_start }, lambda { |slot| load_slot(slot) })
+    return unless @scene.nil?
     @scene = MenuScene.new(@project, lambda { begin_start },
                            lambda { continue_saved },
                            lambda { |slot| load_slot(slot) })
@@ -360,6 +363,7 @@ class RenpyVN
       @screens_shown = {}
       init_controls
       init_store
+      apply_say_screen
       restore_state(state) unless state.nil?
       advance
     end
@@ -369,6 +373,7 @@ class RenpyVN
         apply_atl(@shown[tag], player.advance(Renpy::ATL::FRAME)) unless player.done?
       end
       tick_reveal if revealing?
+      tick_screens unless @screens_shown.empty?
       probe_drive if @probe
       if @trans
         update_transition
@@ -450,7 +455,7 @@ class RenpyVN
     end
 
     def show_empty_window
-      resize_say(SAY_H)
+      resize_say(@say_h)
       @say.contents.clear
       @say.visible = true
     end
@@ -625,7 +630,7 @@ class RenpyVN
         top = who.nil? || who.empty? ? 8 : 38
         @say_cap = (RGSS::Graphics.height / 2 - 32 - top - 8) / ROW_H
         pages = Renpy.paginate(rows, @say_cap)
-        resize_say([SAY_H, 32 + top + pages[0].size * ROW_H + 8].max)
+        resize_say([@say_h, 32 + top + pages[0].size * ROW_H + 8].max)
         @say_ch = ch
         @say_stage = 0
         @say_shown = []
@@ -669,7 +674,7 @@ class RenpyVN
     def resize_say(wh)
       return if @say.height == wh
       old = @say.contents
-      @say.y = RGSS::Graphics.height - wh
+      @say.y = @say_bottom - wh
       @say.height = wh
       @say.contents = RGSS::Bitmap.new(@say.width - 32, wh - 32)
       old.dispose
@@ -1030,12 +1035,16 @@ class RenpyVN
       @choice_rows = rows
       @choice_index = 0
       w = RGSS::Graphics.width
-      @choices_win = RenpyVN.text_window(w / 2 - 200, 120, 400, rows.size * 28 + 40)
+      # The game's choice screen draws the rows when it can (screen.rb);
+      # the index and picks stay this window's either way.
+      @choice_view = choice_screen_view(rows)
+      @choices_win = @choice_view || RenpyVN.text_window(w / 2 - 200, 120, 400, rows.size * 28 + 40)
       refresh_choices
       $stderr.puts "[RENPY-CHOICE] #{rows.size} options"
     end
 
     def refresh_choices
+      return @choice_view.select_action("_choice(#{@choice_index})") unless @choice_view.nil?
       c = @choices_win.contents
       c.clear
       @choice_rows.each_with_index do |r, i|
@@ -1203,12 +1212,12 @@ class RenpyVN
           @pc = next_pc(@pc)
         when :call_screen
           @pc = next_pc(@pc)
-          if call_screen(s.text)
+          if call_screen(s.text, s.who)
             @waiting = true
             return
           end
         when :show_screen
-          show_screen(s.text)
+          show_screen(s.text, s.who)
           @pc = next_pc(@pc)
         when :hide_screen
           hide_screen(s.text)

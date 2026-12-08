@@ -1327,9 +1327,12 @@ screen_errors = []
 sc = Renpy::Script.parse(SCREENS_SRC)
 screen_errors.push "screen lines became statements #{sc.stmts.map(&:kind).inspect}" unless sc.stmts.empty?
 screen_errors.push "screens #{sc.screens.keys.inspect}" unless sc.screens.keys == %w[say choice navigation ask]
-screen_errors.push "say ignored #{sc.screens['say'].ignored.inspect}" unless sc.screens["say"].ignored == ["use (line 10)"]
-screen_errors.push "choice ignored #{sc.screens['choice'].ignored.inspect}" unless sc.screens["choice"].ignored == ["for (line 14)"]
-screen_errors.push "navigation ignored" unless sc.screens["navigation"].ignored == ["key (line 22)"]
+%w[say choice navigation].each do |n|
+  screen_errors.push "#{n} ignored #{sc.screens[n].ignored.inspect}" unless sc.screens[n].ignored.empty?
+end
+got = Renpy.screen_problems(sc.screens["say"], sc.screens)
+screen_errors.push "say problems #{got.inspect}" unless got == ["say: use quick_menu: no such screen"]
+screen_errors.push "say params" unless sc.screens["say"].params == [["who", nil], ["what", nil]]
 ask = sc.screens["ask"]
 screen_errors.push "ask ignored #{ask.ignored.inspect}" unless ask.ignored.empty?
 frame = ask.root.children[0]
@@ -1340,23 +1343,79 @@ screen_errors.push "ask tree" unless frame.kind == :frame && frame.props == { "x
 nav = sc.screens["navigation"].root.children[0]
 screen_errors.push "nav props #{nav.props.inspect}" unless nav.props == { "xpos" => "60", "yalign" => "0.5", "spacing" => "10" }
 screen_errors.push "nav button" unless nav.children[0].arg == '_("Start")' && nav.children[0].props["action"] == "Start()"
-rows = Renpy.screen_rows(ask.root, { "mood" => "x" })
-want = [[:text, "Mood x"], [:space, 6], [:button, "Off", nil], [:space, 6],
-        [:button, "Set", 'SetVariable("mood", "set")'], [:space, 6], [:text, "locked"], [:space, 6],
-        [:space, 4], [:space, 6], [:button, "Away", 'Jump("away")']]
-screen_errors.push "rows #{rows.inspect}" unless rows == want
-rows = Renpy.screen_rows(ask.root, { "mood" => "set" })
-screen_errors.push "if branch rows" unless rows[6] == [:button, "Go", "[NullAction(), Return(5)]"]
+# Layout with 10px-per-character text, 28px rows and 24x32 images.
+LAYOUT_CTX = { measure: ->(s, _size) { [s.size * 10, 28] }, image: ->(_n) { [24, 32] } }.freeze
+def lay(screens, name, store, pos = [])
+  sc = screens[name]
+  ctx = LAYOUT_CTX.merge(store: store, screens: screens, timers: [], keys: [])
+  scope = Renpy::ScreenScope.new(Renpy.screen_bind(sc, pos, {}, store), store, store)
+  items = Renpy.screen_layout(sc, scope, ctx, 1280, 720).map { |it| [it.kind, it.x, it.y, it.w, it.h, it.text, it.action] }
+  [items, ctx]
+end
+# frame xalign 0.25 (84 wide: 60 + 12 padding a side) around a spacing-6 vbox.
+items, = lay(sc.screens, "ask", { "mood" => "x" })
+want = [[:frame, 299, 0, 84, 198, nil, nil], [:text, 311, 12, 60, 28, "Mood x", nil],
+        [:button, 311, 46, 46, 28, "Off", nil], [:button, 311, 80, 46, 28, "Set", 'SetVariable("mood", "set")'],
+        [:text, 311, 114, 60, 28, "locked", nil], [:button, 311, 158, 56, 28, "Away", 'Jump("away")']]
+screen_errors.push "ask layout #{items.inspect}" unless items == want
+items, = lay(sc.screens, "ask", { "mood" => "set" })
+screen_errors.push "if branch layout" unless items[4][5..] == ["Go", "[NullAction(), Return(5)]"]
+LAYOUT_SRC = <<~RPY
+  screen boxes(title, n=2):
+      default picked = 0
+      $ doubled = n * 2
+      hbox:
+          xpos 100 ypos 50
+          spacing 10
+          text title
+          text "[doubled] [picked]"
+          add "eileen"
+      grid 2 2:
+          ypos 200
+          spacing 4
+          for i, name in enumerate(["a", "bb", "ccc"]):
+              textbutton name action SetScreenVariable("picked", i + 1)
+          null
+      side "l c":
+          align (1.0, 1.0)
+          text "L"
+          vbox:
+              text "C1"
+              text "C2"
+      use row("x"):
+          text "inside"
+      timer 0.5 action Return("t")
+      key "K_ESCAPE" action Return("esc")
+      imagebutton idle "eileen" hover "eileen happy" action Return("img") pos (600, 600)
+  screen row(label):
+      frame:
+          xalign 0.5
+          has hbox
+          spacing 2
+          text label
+          transclude
+RPY
+lsc = Renpy::Script.parse(LAYOUT_SRC)
+screen_errors.push "layout ignored #{lsc.screens['boxes'].ignored.inspect}" unless lsc.screens["boxes"].ignored.empty?
+screen_errors.push "layout problems" unless Renpy.screen_problems(lsc.screens["boxes"], lsc.screens).empty?
+items, ctx = lay(lsc.screens, "boxes", {}, ["T"])
+want = [[:text, 100, 50, 10, 28, "T", nil], [:text, 120, 50, 30, 28, "4 0", nil], [:image, 160, 50, 24, 32, "eileen", nil],
+        [:button, 0, 200, 26, 28, "a", 'SetScreenVariable("picked", i + 1)'],
+        [:button, 50, 200, 36, 28, "bb", 'SetScreenVariable("picked", i + 1)'],
+        [:button, 0, 232, 46, 28, "ccc", 'SetScreenVariable("picked", i + 1)'],
+        [:text, 1250, 664, 10, 28, "L", nil], [:text, 1260, 664, 20, 28, "C1", nil], [:text, 1260, 692, 20, 28, "C2", nil],
+        [:frame, 592, 0, 96, 52, nil, nil], [:text, 604, 12, 10, 28, "x", nil], [:text, 616, 12, 60, 28, "inside", nil],
+        [:imagebutton, 600, 600, 24, 32, "eileen", 'Return("img")']]
+screen_errors.push "boxes layout #{items.inspect}" unless items == want
+screen_errors.push "timers/keys" unless ctx[:timers].size == 1 && ctx[:keys].size == 1
 got = Renpy.screen_actions('[SetVariable("a", [1, 2]), Return()]')
 screen_errors.push "actions #{got.inspect}" unless got == [["SetVariable", ['"a"', "[1, 2]"]], ["Return", []]]
 screen_errors.push "non-call action" unless Renpy.screen_actions("None") == [["None", nil]]
 screen_errors.push "tokens" unless Renpy.screen_tokens('textbutton "a b" action Return((1, 2)) xpos 3') ==
                                    ["textbutton", '"a b"', "action", "Return((1, 2))", "xpos", "3"]
-# frame xalign 0.25 places a 480x200 window; navigation's integer xpos is px.
-got = Renpy.screen_origin(ask.root, 480, 200, 1280, 720, {})
-screen_errors.push "origin #{got.inspect}" unless got == [200, 260]
-got = Renpy.screen_origin(sc.screens["navigation"].root, 480, 200, 1280, 720, {})
-screen_errors.push "nav origin #{got.inspect}" unless got == [60, 260]
+# navigation's integer xpos is pixels, its yalign 0.5 centres the vbox.
+items, = lay(sc.screens, "navigation", {})
+screen_errors.push "nav layout #{items.inspect}" unless items == [[:button, 60, 346, 66, 28, "Start", "Start()"]]
 Dir.mktmpdir do |tmp|
   Dir.mkdir("#{tmp}/game")
   File.write("#{tmp}/game/screens.rpy", SCREENS_SRC)
@@ -1401,9 +1460,107 @@ Dir.mktmpdir do |tmp|
   got = scene.instance_variable_get(:@store)["_return"]
   screen_errors.push "_return #{got.inspect}" unless got == 5
 end
+# The game's say and choice screens, a key and a timer in a called screen.
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/screens.rpy", LAYOUT_SRC + <<~RPY)
+    screen choice(items):
+        vbox:
+            for i in items:
+                textbutton i.caption action i.action
+    screen say(who, what):
+        window:
+            xalign 0.5
+            yalign 1.0
+            xsize 1000
+            ysize 180
+            text what id "what"
+  RPY
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    label start:
+        call screen boxes("T")
+        "esc [_return]"
+        call screen boxes("U")
+        "timer [_return]"
+        menu:
+            "One":
+                "picked one"
+            "Two":
+                "picked two"
+        "end"
+  RPY
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  index = nil
+  press = lambda do |k|
+    RGSS::Input.key = k
+    scene.update
+    RGSS::Input.key = nil
+  end
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    [RGSS::Input::C, RGSS::Input::B, RGSS::Input::C].each { |k| press.call(k) }
+    30.times { press.call(nil) }
+    [RGSS::Input::C, RGSS::Input::DOWN].each { |k| press.call(k) }
+    index = scene.instance_variable_get(:@choice_view).instance_variable_get(:@index)
+    [RGSS::Input::C, RGSS::Input::C].each { |k| press.call(k) }
+  end
+  said = log.lines.grep(/\[RENPY-DIALOGUE\]/).map { |l| l.chomp.sub("[RENPY-DIALOGUE] ", "") }
+  screen_errors.push "game screens dialogue #{said.inspect}" unless said == ["esc esc", "timer t", "picked two", "end"]
+  screen_errors.push "choice screen cursor #{index.inspect}" unless index == 1
+  ["[RENPY-SCREEN] say: window 140,540 1000x180 from the game's screen",
+   '[RENPY-SCREEN] call pick "a"', '[RENPY-SCREEN] action SetScreenVariable("picked", i + 1)',
+   '[RENPY-SCREEN] boxes: key "K_ESCAPE": accepted', '[RENPY-SCREEN] action Return("esc")',
+   '[RENPY-SCREEN] boxes: timer 0.5 fired', '[RENPY-SCREEN] action Return("t")',
+   "[RENPY-SCREEN] choice: 2 options through the game's screen"].each do |want_line|
+    screen_errors.push "game screens log lacks #{want_line}" unless log.include?(want_line)
+  end
+end
+# The game's main_menu as the title, and the fallbacks to the built-in one.
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", "label start:\n    \"hi\"\n")
+  menu_src = <<~RPY
+    screen main_menu():
+        add "bg"
+        frame:
+            xalign 0.5
+            has vbox
+            textbutton "Prefs" action ShowMenu("preferences")
+            textbutton "Start" action Start()
+            textbutton "Load" action ShowMenu("load")
+            textbutton "Quit" action Quit(confirm=False)
+  RPY
+  File.write("#{tmp}/game/screens.rpy", menu_src)
+  started = false
+  menu = nil
+  log = quietly do
+    menu = RenpyVN.game_main_menu(Renpy::Project.new(tmp), -> { started = true }, ->(_s) {})
+    [RGSS::Input::DOWN, RGSS::Input::C, RGSS::Input::B, RGSS::Input::UP, RGSS::Input::C].each do |k|
+      RGSS::Input.key = k
+      menu.update
+      RGSS::Input.key = nil
+    end
+  end
+  screen_errors.push "main_menu not started" unless started && menu.is_a?(RenpyVN::ScreenMenuScene)
+  ["[RENPY-SCREEN] main_menu: the game's screen is the title",
+   '[RENPY-SCREEN] main_menu: action ShowMenu("preferences"): not supported here; button off',
+   '[RENPY-SCREEN] main_menu pick "Load"', "[RENPY-SLOTS] Load: 4 slots",
+   '[RENPY-SCREEN] main_menu pick "Start"', "[RENPY-SCREEN] action Start()"].each do |want_line|
+    screen_errors.push "main_menu log lacks #{want_line}" unless log.include?(want_line)
+  end
+  { "    bar value 1\n" => "main_menu: not drawable (main_menu: bar (line 10)); built-in title",
+    "" => nil }.each do |extra, want_line|
+    File.write("#{tmp}/game/screens.rpy", menu_src.sub("Start()", "NullAction()") + extra)
+    got = :unset
+    log = quietly { got = RenpyVN.game_main_menu(Renpy::Project.new(tmp), -> {}, ->(_s) {}) }
+    want_line ||= "main_menu: no Start() button; built-in title"
+    screen_errors.push "main_menu fallback #{log.inspect}" unless got.nil? && log.include?("[RENPY-SCREEN] #{want_line}")
+  end
+end
 if screen_errors.empty?
   puts "== screens"
-  puts "  ok: template-shaped screens parse, rows, actions, call screen flow"
+  puts "  ok: template-shaped screens parse, layout, actions, call screen flow, game title/say/choice screens"
 else
   screen_errors.each { |m| warn "  FAIL #{m}" }
   exit 1
