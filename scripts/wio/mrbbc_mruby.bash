@@ -131,6 +131,8 @@ CXX_SRCS=(
   "$work/gen_lcf/cp932.cc"
   "$root/mruby-rpg2k/src/rgss_ext.cxx"
   "$root/mruby-rgss/src/lib.cxx"
+  "$root/mruby-rgss/src/audio.cxx"
+  "$root/mruby-rgss/src/terminal.cxx"
   "$root/mruby-rgss/src/gfx_own.cxx"
   "$root/mruby-rgss/src/default_font.cxx"
   "$root/mruby-rgss/src/log_bridge.cxx"
