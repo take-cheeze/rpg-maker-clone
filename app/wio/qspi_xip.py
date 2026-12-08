@@ -33,7 +33,7 @@ HERE = os.path.join(env.subst("$PROJECT_DIR"), "app", "wio")  # noqa: F821
 
 
 def _patterns(path):
-    """(where, glob) per line of a placement file: `internal`, `text` or `rodata`, then an ld section-name glob."""
+    """(where, glob) per line of a placement file: `internal`, `text`, `rodata` or `data`, then an ld section glob."""
     out = []
     for n, line in enumerate(open(path), 1):
         line = line.split("#", 1)[0].strip()
@@ -41,8 +41,8 @@ def _patterns(path):
             continue
         where, _, glob = line.partition(" ")
         glob = glob.strip()
-        if where not in ("internal", "text", "rodata") or not glob or " " in glob:
-            raise SystemExit("qspi_xip: %s:%d: expected `internal|text|rodata GLOB`" % (path, n))
+        if where not in ("internal", "text", "rodata", "data") or not glob or " " in glob:
+            raise SystemExit("qspi_xip: %s:%d: expected `internal|text|rodata|data GLOB`" % (path, n))
         out.append((where, glob))
     return out
 
@@ -53,13 +53,15 @@ def _write_fragments(build):
     # A pinned function stays internal whatever GCC's guess about it, and so do its string literals, which
     # -fdata-sections names after it.
     forms = {"internal": [".text.%s", ".text.hot.%s", ".text.unlikely.%s", ".rodata.%s.str1.*"],
-             "text": [".text.%s"], "rodata": [".rodata.%s"]}
+             "data": [".rodata.%s"], "text": [".text.%s"], "rodata": [".rodata.%s"]}
     # Only libmruby's code moves (its LTO unit, or its members with WIO_LTO=0): the Arduino core, the USB stack, the
     # LCD driver and newlib stay internal whatever their names.
-    files = {"internal": ["*"], "text": LIBMRUBY, "rodata": LIBMRUBY}
+    files = {"internal": ["*"], "data": ["*"], "text": LIBMRUBY, "rodata": LIBMRUBY}
     for where in ("internal", "text", "rodata"):
-        lines = ["%s(%s)" % (f, " ".join(p % g for p in forms[where]))
-                 for w, g in rules if w == where for f in files[where]]
+        # `data` pins read-only data to internal flash the way `internal` pins functions.
+        kinds = ("internal", "data") if where == "internal" else (where,)
+        lines = ["%s(%s)" % (f, " ".join(p % g for p in forms[w]))
+                 for w, g in rules if w in kinds for f in files[w]]
         if where != "internal":
             lines += ["%s(.%s .%s.*)" % (o, where, where) for o in COLD_OBJECTS]
         with open(os.path.join(build, "qspi_xip_%s.ld" % where), "w") as f:
