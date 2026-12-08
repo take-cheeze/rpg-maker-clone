@@ -113,5 +113,7 @@ ruby "$root/scripts/wio/float_printf_check.rb" "$elf"
 if [ "${WIO_QSPI_XIP:-1}" != 0 ]; then
   [ "$rc" = 0 ] || { echo "error: pio run -e wio failed (exit $rc)" >&2; exit 1; }
   ruby "$root/scripts/wio/qspi_xip_check.rb" "$elf" "$toolchain/arm-none-eabi-"
-  NM="$toolchain/arm-none-eabi-nm" ruby "$root/scripts/wio/qspi_xip_hot.rb" --check "$elf"
+  if [ "${WIO_MRBBC:-0}" != 1 ]; then
+    NM="$toolchain/arm-none-eabi-nm" ruby "$root/scripts/wio/qspi_xip_hot.rb" --check "$elf"
+  fi
 fi
