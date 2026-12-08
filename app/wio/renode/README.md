@@ -239,7 +239,9 @@ peripheral, time bookkeeping).
 - `renode_game.bash` (`wio_renode_game`, no frame pacing): about half is bus writes, the QSPI model's above all. A
   Nepheshel scenario's first boot erases about 400 sectors into the image cache, and the flash stays busy for 45 ms of
   virtual time per sector while the firmware polls its status. `SAMD51_QSPI` puts a register read's bytes in the AHB
-  window, which is also the XIP code's, so each poll costs Renode translated code there: it covers 4 bytes, not a page.
+  window, which is also the XIP code's, and each write there costs Renode translated code: it covers 4 bytes, not a
+  page, and leaves them in place until a frame of another kind, so a wait writes the status twice (busy, then ready)
+  rather than twice per poll.
 
 The run scripts' hooks and the clock-tree stubs are C# (`peripherals/Miscellaneous/`), not Python; that did not
 change these figures much, as none of them ran often.
