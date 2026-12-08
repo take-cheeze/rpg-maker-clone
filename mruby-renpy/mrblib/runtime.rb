@@ -279,6 +279,11 @@ class RenpyVN
       @pc = pc
       @owner = owners(stmts)
       @call_stack = []
+      # Per call frame, the label parameters it bound: name => [had, old
+      # value], put back at its return (Ren'Py's dynamic scoping).
+      @call_scopes = []
+      # [positional, keyword] arguments a call hands its label.
+      @call_args = nil
       @on_quit = on_quit
       w = RGSS::Graphics.width
       h = RGSS::Graphics.height
@@ -312,6 +317,9 @@ class RenpyVN
       @center.z = 150
       @center.visible = false
       @speakers = {}
+      # Side image beside the say window (Character image=); nil until used.
+      @side = nil
+      @side_name = nil
       @last_say = nil
       @choices_win = nil
       @choice_rows = []
@@ -362,6 +370,7 @@ class RenpyVN
           @waiting = false
           @say.visible = false
           @center.visible = false
+          @side.visible = false unless @side.nil?
           advance
         end
       end
@@ -463,6 +472,7 @@ class RenpyVN
       who = ch[:name]
       line = who.nil? || who.empty? ? text : who + ": " + text
       @say_pages = nil
+      @side.visible = false unless @side.nil?
       if ch[:kind] == "centered"
         show_centered(text)
       elsif @nvl_on || ch[:kind] == "nvl"
@@ -471,6 +481,7 @@ class RenpyVN
       else
         @nvl.visible = false
         @say.visible = true
+        draw_side(ch)
         rows = layout_tagged(@say.contents, @say.contents.width - 16, text, true, ch[:what_color])
         $stderr.puts "[RENPY-WRAP] #{rows.size} rows" if rows.size > 1
         # The window grows upward to fit the text, up to half the screen;
@@ -628,9 +639,11 @@ class RenpyVN
     def restore_state(state)
       @pc = state["pc"].to_i
       @call_stack = state["call"]
+      # Saves do not keep label-parameter scopes; returns restore nothing.
+      @call_scopes = @call_stack.map { {} }
       unless state["bg"].nil?
         begin
-          @bg.bitmap = RGSS::Bitmap.new(File.join(@project.dir, state["bg"]))
+          @bg.bitmap = load_rel(state["bg"])
           @bg_rel = state["bg"]
         rescue StandardError => e
           $stderr.puts "[RENPY] restore bg failed: #{e.class}"
@@ -642,7 +655,7 @@ class RenpyVN
         begin
           spr = RGSS::Sprite.new(@viewport)
           spr.z = 10 + @shown.size
-          spr.bitmap = RGSS::Bitmap.new(File.join(@project.dir, rel))
+          spr.bitmap = load_rel(rel)
           @shown[tag] = spr
           @shown_rel[tag] = rel
           t = at[tag] || "default"
@@ -856,11 +869,13 @@ class RenpyVN
         target = @choice_rows[@choice_index][1]
         @choices_win.dispose
         @choices_win = nil
+        hide_caption
         @pc = target
         advance
       elsif RGSS::Input.trigger?(RGSS::Input::B)
         @choices_win.dispose
         @choices_win = nil
+        hide_caption
         @pc = @menu_end || next_pc(@pc)
         @menu_end = nil
         advance
@@ -896,6 +911,7 @@ class RenpyVN
             @pc = after
           else
             @menu_end = after
+            show_caption(@pc)
             show_choices(rows)
             return
           end
@@ -925,25 +941,34 @@ class RenpyVN
             run_python(python_body(@pc)) unless init_python?(s.text)
             @pc = leave(@pc, block_end(@pc))
           end
-        when :jump
-          target = @project.labels[s.text]
+        when :jump, :jump_expr
+          name = s.kind == :jump ? s.text : label_of(s.text)
+          target = name.nil? ? nil : @project.labels[name]
           if target.nil?
-            $stderr.puts "[RENPY] jump to unknown label #{s.text.inspect}"
+            $stderr.puts "[RENPY] jump to unknown label #{name.inspect}" unless name.nil?
             @pc = next_pc(@pc)
           else
             @pc = target
           end
-        when :call
-          target = @project.labels[s.text]
+        when :call, :call_expr
+          name = s.kind == :call ? s.text : label_of(s.text)
+          target = name.nil? ? nil : @project.labels[name]
           if target.nil?
-            $stderr.puts "[RENPY] call to unknown label #{s.text.inspect}"
+            $stderr.puts "[RENPY] call to unknown label #{name.inspect}" unless name.nil?
             @pc = next_pc(@pc)
           else
+            @call_args = s.who.nil? ? nil : eval_args(s.who)
+            $stderr.puts "[RENPY-CALL] #{name}(#{s.who})" unless s.who.nil? && s.kind == :call
             @call_stack.push(next_pc(@pc))
+            @call_scopes.push({})
             @pc = target
           end
+        when :label
+          bind_params(s)
+          @pc = next_pc(@pc)
         when :return
           @pc = @call_stack.pop
+          restore_scope(@call_scopes.pop)
           if @pc.nil?
             @on_quit.call
             return
@@ -994,7 +1019,7 @@ class RenpyVN
         when :hide_screen
           hide_screen(s.text)
           @pc = next_pc(@pc)
-        when :define, :default, :image, :init_begin, :label, :transform
+        when :define, :default, :image, :init_begin, :transform
           @pc = next_pc(@pc)
         else
           $stderr.puts "[RENPY] skipped: #{s.text}"
@@ -1250,6 +1275,244 @@ class RenpyVN
       [rows, leave(menu_idx, after)]
     end
 
+    # The label a `jump/call expression` names, or nil after logging.
+    def label_of(src)
+      v = Renpy::Expr.value(src, @store)
+      return v if v.is_a?(String)
+      $stderr.puts "[RENPY] jump/call expression #{src}: #{Renpy::Expr.repr(v)} is not a label name"
+      nil
+    end
+
+    # A call's argument list as [positional values, {name => value}].
+    def eval_args(src)
+      pos = []
+      kw = {}
+      Renpy.split_args(src).each do |a|
+        m = a.match(/\A([A-Za-z_]\w*)\s*=(?!=)\s*(.*)\z/m)
+        if a.start_with?("*")
+          $stderr.puts "[RENPY] call: unpacked argument #{a} not supported; dropped"
+        elsif m.nil?
+          pos.push(Renpy::Expr.value(a, @store))
+        else
+          kw[m[1]] = Renpy::Expr.value(m[2], @store)
+        end
+      end
+      [pos, kw]
+    end
+
+    # Binds the pending call arguments to label s's parameters (defaults
+    # are evaluated now, as Ren'Py does), remembering what each name held
+    # so the frame's return puts it back.
+    def bind_params(s)
+      args = @call_args
+      @call_args = nil
+      if s.who.nil?
+        $stderr.puts "[RENPY] label #{s.text} takes no arguments; call arguments dropped" unless args.nil?
+        return
+      end
+      pos, kw = args || [[], {}]
+      kw = kw.dup
+      frame = @call_scopes.last
+      bound = []
+      Renpy.split_args(s.who).each_with_index do |p, i|
+        m = p.match(/\A([A-Za-z_]\w*)(?:=(.*))?\z/m)
+        if m.nil?
+          $stderr.puts "[RENPY] label #{s.text}: parameter #{p} not supported"
+          next
+        end
+        name = m[1]
+        if i < pos.size
+          v = pos[i]
+        elsif kw.key?(name)
+          v = kw.delete(name)
+        elsif !m[2].nil?
+          v = Renpy::Expr.value(m[2], @store)
+        else
+          $stderr.puts "[RENPY] label #{s.text}: no value for parameter #{name}; None"
+          v = nil
+        end
+        frame[name] = @store.key?(name) ? [true, @store[name]] : [false, nil] unless frame.nil? || frame.key?(name)
+        @store[name] = v
+        @constants.delete(name)
+        bound.push("#{name}=#{Renpy::Expr.repr(v)}")
+      end
+      $stderr.puts "[RENPY] label #{s.text}: unexpected arguments dropped" if pos.size > bound.size || !kw.empty?
+      $stderr.puts "[RENPY-LABEL] #{s.text}(#{bound.join(', ')})"
+    end
+
+    def restore_scope(frame)
+      return if frame.nil? || frame.empty?
+      frame.each do |name, saved|
+        if saved[0]
+          @store[name] = saved[1]
+        else
+          @store.delete(name)
+        end
+      end
+      $stderr.puts "[RENPY-LABEL] return restores #{frame.keys.join(', ')}"
+    end
+
+    # A say directly inside the menu, before its choices, shows with them
+    # (Ren'Py's menu caption); it does not wait for a confirm of its own.
+    def show_caption(menu_idx)
+      j = menu_idx + 1
+      while j < @stmts.size && @stmts[j].indent > @stmts[menu_idx].indent && @stmts[j].kind != :choice
+        s = @stmts[j]
+        if s.kind == :say && @owner[j] == menu_idx
+          show_say(speaker_of(s.who), Renpy.interpolate(s.text, @store))
+          @waiting = false
+          $stderr.puts "[RENPY-MENU] caption: #{s.text}"
+          return
+        end
+        j += 1
+      end
+    end
+
+    def hide_caption
+      @say.visible = false
+      @side.visible = false unless @side.nil?
+    end
+
+    # The side image of a Character(image="tag"): `side tag`, else the first
+    # `side tag ...` image, at the say window's left above it.
+    def draw_side(ch)
+      tag = ch[:image]
+      name = nil
+      unless tag.nil?
+        names = @project.images.keys.select { |k| k == "side #{tag}" || k.start_with?("side #{tag} ") }.sort
+        name = names[0]
+      end
+      if name.nil?
+        @side.visible = false unless @side.nil?
+        return
+      end
+      if name != @side_name
+        bmp, = image_bitmap(name, "side")
+        return if bmp.nil?
+        @side ||= RGSS::Sprite.new
+        @side.z = TRANSITION_Z - 1
+        @side.bitmap = bmp
+        @side_name = name
+        $stderr.puts "[RENPY-SIDE] #{tag} -> #{name}"
+      end
+      @side.x = @say.x
+      @side.y = RGSS::Graphics.height - @side.bitmap.height
+      @side.visible = true
+    end
+
+    # [bitmap, save rel, spec] for an image name, or nil after logging. A
+    # plain file saves as its path; anything else as "image:<name>",
+    # rebuilt by load_rel.
+    def image_bitmap(name, what)
+      spec = Renpy.image_spec(@project, name)
+      if spec.nil?
+        $stderr.puts "[RENPY] #{what}: no image for #{name.inspect}"
+        return nil
+      end
+      bad = Renpy.image_unsupported(spec)
+      unless bad.nil?
+        $stderr.puts "[RENPY] #{what}: #{name.inspect}: #{bad} not supported; not drawn"
+        return nil
+      end
+      if spec[0] == :file
+        rel = spec[1]
+      else
+        rel = "image:#{name}"
+        $stderr.puts "[RENPY-IMAGE] #{name}: #{Renpy.describe_image(spec)}"
+        ignored = spec[0] == :transform ? spec[3] : []
+        $stderr.puts "[RENPY] #{what}: #{name.inspect}: Transform #{ignored.join(', ')} ignored" unless ignored.empty?
+      end
+      [build_image(spec, RGSS::Graphics.width, RGSS::Graphics.height), rel, spec]
+    rescue StandardError => e
+      $stderr.puts "[RENPY] #{what}: #{name.inspect} failed to load: #{e.message}"
+      nil
+    end
+
+    def load_rel(rel)
+      return RGSS::Bitmap.new(File.join(@project.dir, rel)) unless rel.start_with?("image:")
+      got = image_bitmap(rel[6..], "restore")
+      raise Renpy::Error, "#{rel} not rebuilt" if got.nil?
+      got[0]
+    end
+
+    # Draws a Renpy.image_spec; a Solid fills the w x h area it is given
+    # (the screen, or the enclosing Composite).
+    def build_image(spec, w, h)
+      case spec[0]
+      when :file
+        RGSS::Bitmap.new(File.join(@project.dir, spec[1]))
+      when :solid
+        b = RGSS::Bitmap.new(w, h)
+        b.fill_rect(0, 0, w, h, parse_color(spec[1]))
+        b
+      when :composite
+        b = RGSS::Bitmap.new(spec[1], spec[2])
+        spec[3].each do |x, y, child|
+          c = build_image(child, spec[1], spec[2])
+          b.blt(x, y, c, RGSS::Rect.new(0, 0, c.width, c.height))
+          c.dispose
+        end
+        b
+      when :scale
+        resample(build_image(spec[1], w, h), spec[2], spec[3], 255)
+      when :flip
+        flip_image(build_image(spec[1], w, h), spec[2], spec[3])
+      else # :transform
+        c = build_image(spec[1], w, h)
+        pr = spec[2]
+        zx = (pr["zoom"] || 1.0) * (pr["xzoom"] || 1.0)
+        zy = (pr["zoom"] || 1.0) * (pr["yzoom"] || 1.0)
+        alpha = pr["alpha"] || 1.0
+        alpha = 0.0 if alpha < 0
+        alpha = 1.0 if alpha > 1
+        if zx != 1.0 || zy != 1.0 || alpha < 1.0
+          c = resample(c, (c.width * zx.abs).round, (c.height * zy.abs).round, (alpha * 255).round)
+        end
+        zx < 0 || zy < 0 ? flip_image(c, zx < 0, zy < 0) : c
+      end
+    end
+
+    # src stretched to w x h at opacity, src disposed.
+    def resample(src, w, h, opacity)
+      out = RGSS::Bitmap.new(w < 1 ? 1 : w, h < 1 ? 1 : h)
+      out.stretch_blt(RGSS::Rect.new(0, 0, w, h), src, RGSS::Rect.new(0, 0, src.width, src.height), opacity)
+      src.dispose
+      out
+    end
+
+    # Mirrors src a column (row) at a time: Bitmap has no flipped blit.
+    def flip_image(src, horiz, vert)
+      w = src.width
+      h = src.height
+      if horiz
+        out = RGSS::Bitmap.new(w, h)
+        w.times { |x| out.blt(w - 1 - x, 0, src, RGSS::Rect.new(x, 0, 1, h)) }
+        src.dispose
+        src = out
+      end
+      if vert
+        out = RGSS::Bitmap.new(w, h)
+        h.times { |y| out.blt(0, h - 1 - y, src, RGSS::Rect.new(0, y, w, 1)) }
+        src.dispose
+        src = out
+      end
+      src
+    end
+
+    # A shown Transform's own xalign/yalign place it when no `at` does.
+    def place_by_image(tag, spr, spec)
+      return unless spec[0] == :transform && @shown_at[tag] == "default"
+      xa = spec[2]["xalign"]
+      ya = spec[2]["yalign"]
+      return if xa.nil? && ya.nil?
+      b = spr.bitmap
+      x = xa.nil? ? nil : ((RGSS::Graphics.width - b.width) * xa).round
+      y = ya.nil? ? nil : ((RGSS::Graphics.height - b.height) * ya).round
+      spr.x = x unless x.nil?
+      spr.y = y unless y.nil?
+      $stderr.puts "[RENPY-AT] #{tag} image align #{x.nil? ? 'x' : x},#{y.nil? ? 'y' : y}"
+    end
+
     def set_background(desc)
       name, _tag = Renpy.show_parts(desc.to_s)
       $stderr.puts "[RENPY] scene: #{desc}"
@@ -1257,13 +1520,9 @@ class RenpyVN
         $stderr.puts "[RENPY] scene: cleared layer, no image"
         return
       end
-      rel = Renpy.resolve_image(@project, name)
-      if rel.nil?
-        $stderr.puts "[RENPY] scene: no image for #{name.inspect}"
-        return
-      end
+      art, rel = image_bitmap(name, "scene")
+      return if art.nil?
       begin
-        art = RGSS::Bitmap.new(File.join(@project.dir, rel))
         full = RGSS::Bitmap.new(RGSS::Graphics.width, RGSS::Graphics.height)
         full.stretch_blt(RGSS::Rect.new(0, 0, full.width, full.height),
                          art, RGSS::Rect.new(0, 0, art.width, art.height))
@@ -1285,13 +1544,9 @@ class RenpyVN
         $stderr.puts "[RENPY] show: empty image name"
         return
       end
-      rel = Renpy.resolve_image(@project, name)
-      if rel.nil?
-        $stderr.puts "[RENPY] show: no image for #{name.inspect}"
-        return
-      end
+      art, rel, spec = image_bitmap(name, "show")
+      return if art.nil?
       begin
-        art = RGSS::Bitmap.new(File.join(@project.dir, rel))
         spr = @shown[tag]
         if spr.nil?
           spr = RGSS::Sprite.new(@viewport)
@@ -1307,6 +1562,7 @@ class RenpyVN
         # Ren'Py keeps the transform's state across an image change.
         keep = @atl.key?(tag) && atl_key.nil? && Renpy.show_at(desc.to_s).empty?
         position_sprite(tag, spr, prev) unless keep
+        place_by_image(tag, spr, spec)
       rescue StandardError => e
         $stderr.puts "[RENPY] show: #{rel.inspect} failed to load: #{e.class}"
       end

@@ -634,11 +634,18 @@ end
 # Base RBS (scripts/bc2cpp/base_rbs.rb): shapes from the AST, no types.
 # bc2cpp-native: base_renpy
 module Renpy
+  def self.call_spec: (untyped, untyped, untyped, untyped) -> untyped
   def self.character_of: (untyped) -> untyped
+  def self.describe_image: (untyped) -> untyped
+  def self.displayable_spec: (untyped, untyped, untyped) -> untyped
   def self.expand_text: (untyped) -> untyped
   def self.find_image: (untyped, untyped, untyped) -> untyped
+  def self.image_spec: (untyped, untyped, ?untyped) -> untyped
+  def self.image_unsupported: (untyped) -> untyped
+  def self.int_pair?: (untyped) -> untyped
   def self.interpolate: (untyped, untyped) -> untyped
   def self.literal_of: (untyped) -> untyped
+  def self.norm_args: (untyped) -> untyped
   def self.nvl_page_start: (untyped, untyped) -> untyped
   def self.paginate: (untyped, untyped) -> untyped
   def self.parse_save: (untyped, untyped) -> untyped
@@ -665,6 +672,7 @@ module Renpy
   def self.tag_of: (untyped) -> untyped
   def self.transition_frames: (untyped) -> untyped
   def self.transition_spec: (untyped) -> untyped
+  def self.translate_skip: (untyped, untyped) -> untyped
   def self.unquote: (untyped) -> untyped
   def self.with_clause: (untyped) -> untyped
   def self.wrap_push: (untyped, untyped, untyped) -> untyped
@@ -717,6 +725,7 @@ class Renpy::Compiled
   def transforms: () -> untyped
   def screens: () -> untyped
   def add: (untyped, untyped, untyped, untyped, untyped) -> untyped
+  def args_text: (untyped) -> untyped
   def describe: (untyped) -> untyped
   def emit_block: (untyped, untyped) -> untyped
   def emit_default: (untyped, untyped) -> untyped
@@ -724,7 +733,7 @@ class Renpy::Compiled
   def emit_goto: (untyped, untyped, untyped, untyped) -> untyped
   def emit_if: (untyped, untyped) -> untyped
   def emit_init: (untyped, untyped) -> untyped
-  def emit_menu: (untyped, untyped) -> untyped
+  def emit_menu: (untyped, untyped, ?untyped) -> untyped
   def emit_node: (untyped, untyped) -> untyped
   def emit_python: (untyped, untyped, untyped, untyped) -> untyped
   def emit_user: (untyped, untyped) -> untyped
@@ -732,6 +741,9 @@ class Renpy::Compiled
   def initialize: (untyped, ?untyped) -> untyped
   def list_text: (untyped) -> untyped
   def names: (untyped) -> untyped
+  def node?: (untyped, untyped) -> untyped
+  def params_text: (untyped) -> untyped
+  def say_caption?: (untyped) -> untyped
   def source_of: (untyped) -> untyped
   def store_prefix: (untyped) -> untyped
   def store_suffix: (untyped) -> untyped
@@ -872,6 +884,7 @@ class Renpy::Script
   def initialize: (untyped, ?untyped) -> untyped
   def join_lines: (untyped) -> untyped
   def menu_of: (untyped) -> untyped
+  def push_label: (untyped, untyped, untyped) -> untyped
   def scan_line: (untyped, untyped, untyped) -> untyped
   def split_say: (untyped) -> untyped
   def strip_comment: (untyped) -> untyped
@@ -931,8 +944,10 @@ class RenpyVN::PlayScene
   def apply_atl: (untyped, untyped) -> untyped
   def apply_nvl: (untyped) -> untyped
   def apply_style: (untyped, untyped, ?untyped) -> untyped
+  def bind_params: (untyped) -> untyped
   def blend?: (untyped) -> untyped
   def block_end: (untyped) -> untyped
+  def build_image: (untyped, untyped, untyped) -> untyped
   def call_screen: (untyped) -> untyped
   def chain_end: (untyped) -> untyped
   def clear_shown: () -> untyped
@@ -940,16 +955,23 @@ class RenpyVN::PlayScene
   def done?: () -> untyped
   def draw_rows: (untyped, untyped, untyped, untyped, untyped, ?untyped) -> untyped
   def draw_say_page: (untyped) -> untyped
+  def draw_side: (untyped) -> untyped
   def draw_transition: () -> untyped
+  def eval_args: (untyped) -> untyped
   def extend_say: (untyped) -> untyped
+  def flip_image: (untyped, untyped, untyped) -> untyped
+  def hide_caption: () -> untyped
   def hide_screen: (untyped) -> untyped
   def hide_sprite: (untyped) -> untyped
   def holds?: (untyped) -> untyped
+  def image_bitmap: (untyped, untyped) -> untyped
   def init_python?: (untyped) -> untyped
   def init_store: () -> untyped
   def initialize: (untyped, untyped, untyped, untyped, ?untyped) -> untyped
+  def label_of: (untyped) -> untyped
   def layout_tagged: (untyped, untyped, untyped, untyped, ?untyped) -> untyped
   def leave: (untyped, untyped) -> untyped
+  def load_rel: (untyped) -> untyped
   def next_pc: (untyped) -> untyped
   def nvl_add: (untyped) -> untyped
   def owners: (untyped) -> untyped
@@ -957,12 +979,15 @@ class RenpyVN::PlayScene
   def parse_color: (untyped) -> untyped
   def parse_size: (untyped, untyped) -> untyped
   def pick_transform: (untyped, untyped, ?untyped) -> untyped
+  def place_by_image: (untyped, untyped, untyped) -> untyped
   def position_sprite: (untyped, untyped, ?untyped) -> untyped
   def probe_drive: () -> untyped
   def python_body: (untyped) -> untyped
   def redraw_nvl: () -> untyped
   def refresh_choices: () -> untyped
+  def resample: (untyped, untyped, untyped, untyped) -> untyped
   def resize_say: (untyped) -> untyped
+  def restore_scope: (untyped) -> untyped
   def restore_state: (untyped) -> untyped
   def run_assign: (untyped, untyped) -> untyped
   def run_audio: (untyped, untyped, untyped) -> untyped
@@ -971,6 +996,7 @@ class RenpyVN::PlayScene
   def run_screen_action: (untyped, untyped) -> untyped
   def save_state: (?untyped) -> untyped
   def set_background: (untyped) -> untyped
+  def show_caption: (untyped) -> untyped
   def show_centered: (untyped) -> untyped
   def show_choices: (untyped) -> untyped
   def show_say: (untyped, untyped, ?untyped) -> untyped

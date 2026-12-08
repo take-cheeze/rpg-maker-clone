@@ -18,6 +18,9 @@ module Renpy
 
   # Statement kinds M1 executes or skips deliberately:
   #   :label :say :menu :choice :scene :show :hide :with :jump :call :return
+  #   :label who = its parameter list ("name, polite=True"), or nil
+  #   :call who = its argument list, or nil; :jump_expr / :call_expr (text =
+  #   the target expression, who = call_expr's `pass` arguments)
   #   :define :default (text = name, who = expression) :image
   #   :init_begin (non-python init block, recorded not executed)
   #   :assign (`$ name = expr`; `+=`/`-=` are folded into the expression)
@@ -58,9 +61,15 @@ module Renpy
       # The `screen` being read: [name, line, indent, body lines]; its body
       # is screen language, collected whole for Renpy.parse_screen.
       scr = nil
+      # Opener indent of a `translate` block being skipped.
+      trn = nil
       logical.each_with_index do |(ln, raw), i|
         next if raw.strip.empty? || raw.strip.start_with?("#")
         indent = raw[/\A */].size
+        unless trn.nil?
+          next if indent > trn
+          trn = nil
+        end
         unless atl.nil?
           if indent > atl[0]
             atl[2].push([ln, indent, strip_comment(raw.strip)])
@@ -90,7 +99,19 @@ module Renpy
           scr = [m[1], ln, indent, []]
           next
         end
+        # Only the default language (None) runs; other languages' blocks are
+        # one logged unknown, their bodies never statements.
+        if (m = strip_comment(raw.strip).match(/\Atranslate\s+(\w+)\s+(.+?)\s*:\z/m))
+          trn = indent
+          text = Renpy.translate_skip(m[1], m[2])
+          @stmts.push(Stmt.new(:unknown, indent, text, nil, ln))
+          @unknowns.push([name, ln, text])
+          next
+        end
+        @label_around = nil
         stmt = classify(raw, ln)
+        around = @label_around
+        push_label(around[1], indent, ln) if !around.nil? && around[0] == :before
         if stmt
           stmt.line_no = ln
           @stmts.push(stmt)
@@ -122,6 +143,7 @@ module Renpy
             @unknowns.push([name, ln, stmt.text])
           end
         end
+        push_label(around[1], indent, ln) if !around.nil? && around[0] == :after
         _ = i
         _ = block_stack
       end
@@ -144,6 +166,13 @@ module Renpy
     SCREEN_STMTS = { "call" => :call_screen, "show" => :show_screen, "hide" => :hide_screen }.freeze
 
     private
+
+    # `menu name:` and `call x from name` define a label at that spot, an
+    # empty Label node beside the statement in Ren'Py's AST as well.
+    def push_label(label, indent, ln)
+      @stmts.push(Stmt.new(:label, indent, label, nil, ln))
+      @labels[label] = @stmts.size - 1
+    end
 
     def end_atl(atl, name)
       instrs, bad = ATL.parse(atl[2])
@@ -255,10 +284,11 @@ module Renpy
       line = strip_comment(raw.strip)
       return nil if line.empty?
       mk = ->(kind, text = nil, who = nil) { Stmt.new(kind, indent, text, who, 0) }
-      if (m = line.match(/\Alabel\s+([A-Za-z_]\w*)\s*:\s*\z/))
-        return mk.call(:label, m[1])
+      if (m = line.match(/\Alabel\s+([A-Za-z_]\w*)\s*(?:\((.*)\))?\s*:\s*\z/m))
+        return mk.call(:label, m[1], m[2].nil? ? nil : Renpy.norm_args(m[2]))
       end
-      if (m = line.match(/\Amenu\s*:\s*\z/))
+      if (m = line.match(/\Amenu\s*([A-Za-z_]\w*)?\s*:\s*\z/))
+        @label_around = [:before, m[1]] unless m[1].nil?
         return mk.call(:menu, nil)
       end
       if (m = line.match(/\A"((?:[^"\\]|\\.)*)"\s*:\s*\z/m) || line.match(/\A'((?:[^'\\]|\\.)*)'\s*:\s*\z/m))
@@ -279,8 +309,19 @@ module Renpy
       if (m = line.match(/\A(call|show|hide)\s+screen\s+([A-Za-z_]\w*)/))
         return mk.call(SCREEN_STMTS[m[1]], m[2])
       end
+      if (m = line.match(/\Ajump\s+expression\s+(.+?)\s*\z/m))
+        return mk.call(:jump_expr, m[1])
+      end
       if (m = line.match(/\Ajump\s+([A-Za-z_]\w*)/))
         return mk.call(:jump, m[1])
+      end
+      if (m = line.match(/\Acall\s+expression\s+(.+?)(?:\s+pass\s*\((.*)\))?(?:\s+from\s+([A-Za-z_]\w*))?\s*\z/m))
+        @label_around = [:after, m[3]] unless m[3].nil?
+        return mk.call(:call_expr, m[1], m[2].nil? ? nil : Renpy.norm_args(m[2]))
+      end
+      if (m = line.match(/\Acall\s+([A-Za-z_]\w*)\s*(?:\((.*)\))?(?:\s+from\s+([A-Za-z_]\w*))?\s*\z/m))
+        @label_around = [:after, m[3]] unless m[3].nil?
+        return mk.call(:call, m[1], m[2].nil? ? nil : Renpy.norm_args(m[2]))
       end
       if (m = line.match(/\Acall\s+([A-Za-z_]\w*)/))
         return mk.call(:call, m[1])
@@ -646,6 +687,20 @@ module Renpy
     out
   end
 
+  # A parameter or argument list in one spelling ("a, b=1"), so the .rpy
+  # parser and the .rpyc translator agree on it.
+  def self.norm_args(s)
+    split_args(s).map do |a|
+      m = a.match(/\A(\**[A-Za-z_]\w*)\s*=(?!=)\s*(.*)\z/m)
+      m.nil? ? a : "#{m[1]}=#{m[2]}"
+    end.join(", ")
+  end
+
+  # The unknown-statement text of a skipped non-default-language block.
+  def self.translate_skip(lang, what)
+    "translate #{lang} #{what} (not the default language)"
+  end
+
   # A `define` right-hand side `Character(...)` / `NVLCharacter(...)` as a
   # Hash of the arguments the say renderer uses (:name, :kind, :color,
   # :what_color, :what_prefix, :what_suffix), holding only those given; nil
@@ -670,7 +725,7 @@ module Renpy
         ch[:kind] = val
       when :color, :who_color
         ch[:color] = literal_of(val)
-      when :what_color, :what_prefix, :what_suffix
+      when :what_color, :what_prefix, :what_suffix, :image
         ch[key] = literal_of(val)
       end
     end
@@ -828,9 +883,134 @@ module Renpy
   # so the CRuby harness covers it without RGSS; PlayScene#set_background
   # only draws what this resolves.
   def self.resolve_image(project, name)
-    file = project.images[name]
-    return File.join("game", file) unless file.nil? || file.empty?
-    find_image("#{project.dir}/game/images", "game/images", name.downcase)
+    spec = image_spec(project, name)
+    spec.nil? || spec[0] != :file ? nil : spec[1]
+  end
+
+  # What an image name displays, as data PlayScene#build_image draws:
+  #   [:file, rel] [:solid, "#rgb"] [:composite, w, h, [[x, y, spec], ...]]
+  #   [:transform, spec, {prop => Float}, [ignored prop names]]
+  #   [:scale, spec, w, h] [:flip, spec, horizontal, vertical]
+  #   [:unsupported, what] -- logged by the runtime, never drawn
+  # nil when the name resolves to nothing.
+  def self.image_spec(project, name, depth = 0)
+    src = project.images[name]
+    if src.nil? || src.empty?
+      rel = find_image("#{project.dir}/game/images", "game/images", name.downcase)
+      return rel.nil? ? nil : [:file, rel]
+    end
+    displayable_spec(project, src, depth)
+  end
+
+  # Displayable classes drawn here; LayeredImage, Movie and the rest are
+  # reported as unsupported.
+  IMAGE_CALLS = %w[Solid Composite LiveComposite Transform Image im.Scale im.Flip].freeze
+  # Transform properties applied to the image; others are logged as ignored.
+  IMAGE_PROPS = %w[zoom xzoom yzoom alpha xalign yalign].freeze
+
+  # A string is a colour ("#..."), a file (has a dot) or another image's
+  # name, as renpy.easy.displayable reads it. Project#merge stores literals
+  # unquoted, so both spellings arrive here.
+  def self.displayable_spec(project, src, depth)
+    return [:unsupported, "image reference loop"] if depth > 8
+    s = src.to_s.strip
+    m = s.match(/\A([A-Za-z_][\w.]*)\s*\((.*)\)\z/m)
+    return call_spec(project, m[1], split_args(m[2]), depth) unless m.nil?
+    lit = literal_of(s) || s
+    return [:solid, lit] if lit.start_with?("#")
+    return [:file, File.join("game", lit)] if lit.include?(".")
+    spec = image_spec(project, lit, depth + 1)
+    spec.nil? ? [:unsupported, "no image #{lit.inspect}"] : spec
+  end
+
+  def self.call_spec(project, fn, args, depth)
+    return [:unsupported, fn] unless IMAGE_CALLS.include?(fn)
+    pos = []
+    kw = {}
+    args.each do |a|
+      km = a.match(/\A([A-Za-z_]\w*)\s*=(?!=)\s*(.*)\z/m)
+      if km.nil?
+        pos.push(a)
+      else
+        kw[km[1]] = km[2].strip
+      end
+    end
+    child = lambda { |src| src.nil? ? [:unsupported, "#{fn} without a child"] : displayable_spec(project, src, depth + 1) }
+    case fn
+    when "Solid"
+      color = literal_of(pos[0] || kw["color"])
+      color.nil? ? [:unsupported, "Solid(#{args.join(', ')})"] : [:solid, color]
+    when "Image"
+      file = literal_of(pos[0] || kw["filename"])
+      file.nil? ? [:unsupported, "Image(#{args.join(', ')})"] : [:file, File.join("game", file)]
+    when "Composite", "LiveComposite"
+      size = Expr.value(pos[0] || kw["size"] || "None", {})
+      return [:unsupported, "#{fn} size"] unless int_pair?(size)
+      parts = []
+      i = 1
+      while i + 1 < pos.size
+        at = Expr.value(pos[i], {})
+        return [:unsupported, "#{fn} position #{pos[i]}"] unless int_pair?(at)
+        parts.push([at[0], at[1], child.call(pos[i + 1])])
+        i += 2
+      end
+      [:composite, size[0], size[1], parts]
+    when "Transform"
+      props = {}
+      ignored = []
+      kw.each do |k, v|
+        next if k == "child"
+        n = Expr.value(v, {})
+        if IMAGE_PROPS.include?(k) && n.is_a?(Numeric)
+          props[k] = n.to_f
+        else
+          ignored.push(k)
+        end
+      end
+      [:transform, child.call(pos[0] || kw["child"]), props, ignored]
+    when "im.Scale"
+      w = Expr.value(pos[1] || kw["width"] || "None", {})
+      h = Expr.value(pos[2] || kw["height"] || "None", {})
+      return [:unsupported, "im.Scale size"] unless int_pair?([w, h])
+      [:scale, child.call(pos[0]), w, h]
+    else # im.Flip
+      hz = Expr.truthy?(Expr.value(kw["horizontal"] || pos[1] || "False", {}))
+      vt = Expr.truthy?(Expr.value(kw["vertical"] || pos[2] || "False", {}))
+      [:flip, child.call(pos[0]), hz, vt]
+    end
+  end
+
+  def self.int_pair?(v)
+    v.is_a?(Array) && v.size == 2 && v[0].is_a?(Integer) && v[1].is_a?(Integer)
+  end
+
+  # The first unsupported part of a spec, or nil when all of it draws.
+  def self.image_unsupported(spec)
+    case spec[0]
+    when :unsupported then spec[1]
+    when :composite
+      spec[3].each do |part|
+        u = image_unsupported(part[2])
+        return u unless u.nil?
+      end
+      nil
+    when :transform, :scale, :flip then image_unsupported(spec[1])
+    end
+  end
+
+  # One-line summary of a spec for the log.
+  def self.describe_image(spec)
+    case spec[0]
+    when :file then spec[1]
+    when :solid then "solid #{spec[1]}"
+    when :composite then "composite #{spec[1]}x#{spec[2]} of #{spec[3].map { |p| describe_image(p[2]) }.join(', ')}"
+    when :transform
+      props = spec[2].keys.sort.map { |k| "#{k}=#{spec[2][k]}" }.join(" ")
+      "transform #{props} of #{describe_image(spec[1])}"
+    when :scale then "scale #{spec[2]}x#{spec[3]} of #{describe_image(spec[1])}"
+    when :flip then "flip#{spec[2] ? ' h' : ''}#{spec[3] ? ' v' : ''} of #{describe_image(spec[1])}"
+    else "unsupported #{spec[1]}"
+    end
   end
 
   def self.find_image(dir, rel, wanted)

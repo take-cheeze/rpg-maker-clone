@@ -520,7 +520,7 @@ end
 
 assert "Renpy.character_of reads Character arguments" do
   ch = Renpy.character_of('Character("Eileen", color="#c8ffc8", what_prefix="<", what_suffix=\'>\', image="e")')
-  assert_equal({ name: "Eileen", color: "#c8ffc8", what_prefix: "<", what_suffix: ">" }, ch)
+  assert_equal({ name: "Eileen", color: "#c8ffc8", what_prefix: "<", what_suffix: ">", image: "e" }, ch)
   assert_equal({ name: nil, kind: "nvl" }, Renpy.character_of("Character(None, kind=nvl)"))
   assert_equal({ kind: "nvl", name: "N" }, Renpy.character_of("NVLCharacter(_('N'))"))
   assert_equal({ name: "P", kind: "nvl" }, Renpy.character_of("Character(\"P\", nvl)"))
@@ -580,4 +580,95 @@ assert "Renpy.screen_origin honors align and pixel or fraction pos" do
   assert_equal [10, 360], Renpy.screen_origin(root, 100, 100, 1280, 720, {})
   root = Renpy::Script.parse("screen s():\n    text \"a\"\n").screens["s"].root
   assert_equal [590, 310], Renpy.screen_origin(root, 100, 100, 1280, 720, {})
+end
+
+# ---- Labels, calls, menus, translations, image definitions -----------------
+
+LABEL_CALL_SRC = "label start:\n    call greet(\"Eileen\") from _c1\n    call greet(name = \"x\", polite=False)\n" \
+                 "    call expression \"gr\" + \"eet\" pass (\"y\")\n    jump expression target\n" \
+                 "    menu where:\n        e \"Pick?\"\n        \"A\":\n            return\n" \
+                 "label greet(name, polite = True):\n    return\n"
+
+assert "Renpy::Script parses label parameters, call arguments and expressions" do
+  sc = Renpy::Script.parse(LABEL_CALL_SRC)
+  got = sc.stmts.map { |s| [s.kind, s.indent, s.text, s.who] }
+  want = [[:label, 0, "start", nil], [:call, 4, "greet", '"Eileen"'], [:label, 4, "_c1", nil],
+          [:call, 4, "greet", 'name="x", polite=False'], [:call_expr, 4, '"gr" + "eet"', '"y"'],
+          [:jump_expr, 4, "target", nil], [:label, 4, "where", nil], [:menu, 4, nil, nil],
+          [:say, 8, "Pick?", "e"], [:choice, 8, "A", nil], [:return, 12, nil, nil],
+          [:label, 0, "greet", "name, polite=True"], [:return, 4, nil, nil]]
+  assert_equal want, got
+  assert_equal 2, sc.labels["_c1"]
+  assert_equal 6, sc.labels["where"]
+  assert_equal 0, sc.unknowns.size
+end
+
+assert "Renpy::Script skips translate blocks of other languages" do
+  src = "translate french start_abc:\n    e \"Bonjour\"\ntranslate french strings:\n    old \"Hi\"\n" \
+        "    new \"Salut\"\nlabel start:\n    \"hi\"\n"
+  sc = Renpy::Script.parse(src, "t.rpy")
+  assert_equal [:unknown, :unknown, :label, :say], sc.stmts.map(&:kind)
+  assert_equal [["t.rpy", 1, "translate french start_abc (not the default language)"],
+                ["t.rpy", 3, "translate french strings (not the default language)"]], sc.unknowns
+end
+
+assert "Renpy::Compiled translates parameters, arguments, captions and translations like the source" do
+  param = lambda { |name, default| rpyc_node("Parameter", "name" => name, "kind" => 1, "default" => default) }
+  sig = rpyc_node("Signature", "parameters" => { "name" => param.call("name", nil), "polite" => param.call("polite", "True") })
+  args = lambda { |list| rpyc_node("ArgumentInfo", "arguments" => list) }
+  ret = lambda { rpyc_node("Return", {}) }
+  nodes = [
+    rpyc_node("Label", "name" => "start", "parameters" => nil, "block" => [
+      rpyc_node("Call", "label" => "greet", "expression" => false, "arguments" => args.call([[nil, '"Eileen"']])),
+      rpyc_node("Label", "name" => "_c1", "parameters" => nil, "block" => []),
+      rpyc_node("Call", "label" => "greet", "expression" => false,
+                        "arguments" => args.call([["name", '"x"'], ["polite", "False"]])),
+      rpyc_node("Pass", {}),
+      rpyc_node("Call", "label" => '"gr" + "eet"', "expression" => true, "arguments" => args.call([[nil, '"y"']])),
+      rpyc_node("Jump", "target" => "target", "expression" => true),
+      rpyc_node("Label", "name" => "where", "parameters" => nil, "block" => []),
+      rpyc_node("Say", "who" => "e", "what" => "Pick?", "interact" => false),
+      rpyc_node("Menu", "items" => [["A", "True", [ret.call]]])
+    ]),
+    rpyc_node("Label", "name" => "greet", "parameters" => sig, "block" => [ret.call]),
+    rpyc_node("Translate", "language" => "french", "identifier" => "start_abc", "block" => [rpyc_node("Say", {})]),
+    rpyc_node("Init", "priority" => 0, "block" => [rpyc_node("TranslateString", "language" => "french"),
+                                                   rpyc_node("TranslateString", "language" => "french")]),
+    rpyc_node("Translate", "language" => nil, "identifier" => "x", "block" => [rpyc_node("Say", "what" => "hi")])
+  ]
+  sc = Renpy::Compiled.new(nodes)
+  src = Renpy::Script.parse(LABEL_CALL_SRC + "translate french start_abc:\n    \"x\"\n" \
+                                             "translate french strings:\n    old \"a\"\n    new \"b\"\n\"hi\"\n")
+  shape = lambda { |list| list.map { |s| [s.kind, s.indent, s.text, s.who] } }
+  assert_equal shape.call(src.stmts), shape.call(sc.stmts)
+  old = rpyc_node("ParameterInfo", "parameters" => [["a", nil], ["b", "1"]], "extrapos" => "rest", "extrakw" => nil)
+  sc = Renpy::Compiled.new([rpyc_node("Label", "name" => "l", "parameters" => old, "block" => [])])
+  assert_equal "a, b=1, *rest", sc.stmts[0].who
+end
+
+ImageProject = Struct.new(:images, :dir)
+
+assert "Renpy.image_spec reads Solid, Composite, Transform and im images" do
+  pr = ImageProject.new({ "bg black" => 'Solid("#000")', "bg white" => "#fff", "f" => "a.png",
+                          "pair" => 'Composite((48, 32), (0, 0), "a.png", (24, 0), "bg black")',
+                          "small" => 'Transform("a.png", zoom=0.5, rotate=45)',
+                          "sc" => 'im.Scale("a.png", 10, 20)', "fl" => 'im.Flip("a.png", horizontal=True)',
+                          "mov" => 'Movie(play="x.webm")', "ref" => "bg black", "loop" => "loop",
+                          "bad" => 'Composite((1, 1), (0, 0), Movie())' }, "/nonexistent")
+  file = [:file, "game/a.png"]
+  assert_equal [:solid, "#000"], Renpy.image_spec(pr, "bg black")
+  assert_equal [:solid, "#fff"], Renpy.image_spec(pr, "bg white")
+  assert_equal [:solid, "#000"], Renpy.image_spec(pr, "ref")
+  assert_equal [:composite, 48, 32, [[0, 0, file], [24, 0, [:solid, "#000"]]]], Renpy.image_spec(pr, "pair")
+  assert_equal [:transform, file, { "zoom" => 0.5 }, ["rotate"]], Renpy.image_spec(pr, "small")
+  assert_equal [:scale, file, 10, 20], Renpy.image_spec(pr, "sc")
+  assert_equal [:flip, file, true, false], Renpy.image_spec(pr, "fl")
+  assert_equal [:unsupported, "Movie"], Renpy.image_spec(pr, "mov")
+  assert_equal "image reference loop", Renpy.image_unsupported(Renpy.image_spec(pr, "loop"))
+  assert_equal "Movie", Renpy.image_unsupported(Renpy.image_spec(pr, "bad"))
+  assert_nil Renpy.image_unsupported(Renpy.image_spec(pr, "pair"))
+  assert_nil Renpy.image_spec(pr, "missing")
+  assert_nil Renpy.resolve_image(pr, "bg black")
+  assert_equal "game/a.png", Renpy.resolve_image(pr, "f")
+  assert_equal "composite 48x32 of game/a.png, solid #000", Renpy.describe_image(Renpy.image_spec(pr, "pair"))
 end

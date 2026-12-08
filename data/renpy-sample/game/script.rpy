@@ -2,9 +2,12 @@ define config.name = "Renpy Sample"
 define config.screen_width = 1280
 define config.screen_height = 720
 
-define e = Character("Eileen", color="#c8ffc8")
+define e = Character("Eileen", color="#c8ffc8", image="eileen")
 define s = Character("Sam", kind=nvl, color="#ffc8c8")
 define max_visits = 3
+
+image bg black = Solid("#000")
+image side eileen = Transform("images/eileen happy.png", zoom=2.0)
 
 default visits = 0
 default gold = 10
@@ -47,6 +50,8 @@ label start:
     window auto
     play sound audio/beep.wav
     stop sound
+    scene bg black
+    call greet("Eileen")
     $ visits += 1
     while visits < max_visits:
         $ visits += 1
@@ -56,7 +61,8 @@ label start:
         e "Visited [visits] times with [gold] gold."
     else:
         e "Too few visits."
-    menu:
+    menu where_to:
+        e "Where to?"
         "Secret path" if gold > 100:
             jump left
         "Go left":
@@ -75,3 +81,12 @@ label right:
 label celebrate:
     e "You went right."
     return
+
+label greet(name, polite=True):
+    if polite:
+        e "Nice to meet you, [name]."
+    return
+
+translate french strings:
+    old "You went left."
+    new "Vous etes alle a gauche."
