@@ -48,7 +48,7 @@ run_engine() {
     "--server-args=-screen 0 640x480x24" \
     "$BIN" --test_play "$@" --timeout_ms=6000 \
     --game_dir "$BED" 2>&1)" || RC=$?
-  echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-AT|RENPY-ATL|RENPY-WRAP|RENPY-OVERFLOW|RENPY-HIDE|RENPY-WITH|RENPY-SAVE|RENPY-CONTINUE|RENPY-LOAD|RENPY-SLOTS|RENPY-RESTORE|RENPY-NVL|RENPY-IF|RENPY-WHILE|RENPY-VAR|RENPY-PY|RENPY-PERSISTENT|RENPY-SPEAKER|RENPY-SCREEN|RENPY-PAUSE|RENPY-WINDOW|RENPY-TEXT|RENPY-IMAGE|RENPY-LABEL|RENPY-CALL|RENPY-MENU|RENPY-SIDE' || true
+  echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-AT|RENPY-ATL|RENPY-WRAP|RENPY-OVERFLOW|RENPY-HIDE|RENPY-WITH|RENPY-MOVE|RENPY-SAVE|RENPY-CONTINUE|RENPY-LOAD|RENPY-SLOTS|RENPY-RESTORE|RENPY-NVL|RENPY-IF|RENPY-WHILE|RENPY-VAR|RENPY-PY|RENPY-PERSISTENT|RENPY-SPEAKER|RENPY-SCREEN|RENPY-PAUSE|RENPY-WINDOW|RENPY-TEXT|RENPY-IMAGE|RENPY-LABEL|RENPY-CALL|RENPY-MENU|RENPY-SIDE|RENPY-CPS' || true
 }
 
 if [ "$MODE" = "continue" ]; then
@@ -94,6 +94,12 @@ elif [ "$MODE" = "choice" ]; then
   # `at slide`: the bed's ATL transform runs from `left` to xalign 1.0.
   echo "$OUT" | grep -q '\[RENPY-ATL\] eileen slide: linear 0.05 xalign 1.0 (0,688 -> 1256,688)' || { echo "boot_check: ATL step not run; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-ATL\] eileen slide: end at 1256,688' || { echo "boot_check: ATL did not finish; full output:"; echo "$OUT"; exit 1; }
+  # `with move` slides the sprite from default to left; `moveinright` brings
+  # it in past the right edge; `scene ... with wipeleft` wipes over stills.
+  echo "$OUT" | grep -qF '[RENPY-MOVE] eileen 628,688 -> 0,688' || { echo "boot_check: move transition did not slide; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-WITH] move linear 30 frames' || { echo "boot_check: move transition not started; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-MOVE] eileen 1280,688 -> 1256,688' || { echo "boot_check: moveinright did not enter from the edge; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-WITH] crop wipeleft 60 frames' || { echo "boot_check: wipeleft not started; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-WRAP\] [2-9] rows' || { echo "boot_check: long line not wrapped; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-OVERFLOW\] page 2/2' || { echo "boot_check: overlong line not paged; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-HIDE\] eileen' || { echo "boot_check: sprite not hidden on the way to the menu; full output:"; echo "$OUT"; exit 1; }
@@ -129,6 +135,10 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -q '\[RENPY-CHOICE\] hidden: Secret path' || { echo "boot_check: conditional choice not hidden; full output:"; echo "$OUT"; exit 1; }
   # init python's def + for loop (odd numbers below 6, plus 1) feeds [tally].
   echo "$OUT" | grep -q '\[RENPY-DIALOGUE\] Eileen: Tally 10\.' || { echo "boot_check: python def/for result missing; full output:"; echo "$OUT"; exit 1; }
+  # init python's class: a constructor with *items, a method whose try/except
+  # skips a duplicate, and a generator expression sorted for [bag.summary()].
+  echo "$OUT" | grep -qF "[RENPY-DIALOGUE] Eileen: Eileen's bag: KEY, MAP." || { echo "boot_check: python class result missing; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-PY] except ValueError:' || { echo "boot_check: python except not logged; full output:"; echo "$OUT"; exit 1; }
   # Speakers: extend appends to Eileen's line, an NVL-kind character fills
   # the NVL page outside `nvl show`, a string speaker and centered resolve.
   echo "$OUT" | grep -q '\[RENPY-DIALOGUE\] Eileen: Tagged .* wait\. And more\.' || { echo "boot_check: extend not appended; full output:"; echo "$OUT"; exit 1; }
@@ -136,6 +146,9 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -q '\[RENPY-NVL\] 1 line,' || { echo "boot_check: NVL character line not on the NVL page; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-DIALOGUE\] Sylvie: A string speaker\.' || { echo "boot_check: string speaker missing; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-DIALOGUE\] Centered text\.' || { echo "boot_check: centered line missing; full output:"; echo "$OUT"; exit 1; }
+  # {cps=40} types its words out; the probe's next tap shows the rest.
+  echo "$OUT" | grep -qF '[RENPY-CPS] typing stage 0' || { echo "boot_check: {cps} line not typed out; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qE '\[RENPY-CPS\] (shown at once|typed in)' || { echo "boot_check: {cps} line never finished; full output:"; echo "$OUT"; exit 1; }
   # call screen: the probe's confirm tap picks the first live textbutton,
   # whose action list sets a variable and returns into the script.
   echo "$OUT" | grep -q '\[RENPY-SCREEN\] show hud' || { echo "boot_check: screen not shown; full output:"; echo "$OUT"; exit 1; }
@@ -143,6 +156,10 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -q '\[RENPY-SCREEN\] action Return(1)' || { echo "boot_check: screen Return not run; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-DIALOGUE\] Eileen: Screen returned 1, mood happy\.' || { echo "boot_check: screen result not in the store; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-SCREEN\] hide hud' || { echo "boot_check: screen not hidden; full output:"; echo "$OUT"; exit 1; }
+  # The bed's own choice and say screens: the menu draws through the
+  # former, the dialogue window takes its place and size from the latter.
+  echo "$OUT" | grep -qF "[RENPY-SCREEN] choice: 2 options through the game's screen" || { echo "boot_check: choice screen not used; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF "[RENPY-SCREEN] say: window 40,520 1200x200 from the game's screen" || { echo "boot_check: say screen not used; full output:"; echo "$OUT"; exit 1; }
   # Script features: a Solid background, a parameterised call whose binding
   # is undone at return, the menu's say caption, a side image and a skipped
   # translate block.

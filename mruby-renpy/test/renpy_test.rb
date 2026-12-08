@@ -163,7 +163,34 @@ end
 
 assert "Renpy.text_stages drops waits before {fast}" do
   st = Renpy.text_stages(Renpy.expand_text("a{w}b{nw}{fast}c{w}d"))
-  assert_equal [[[["a", {}], ["b", {}], ["c", {}]], [:wait, nil]], [[["d", {}]], nil]], st
+  # The runs before {fast} are marked to show at once, never typed out.
+  f = { fast: true }
+  assert_equal [[[["a", f], ["b", f], ["c", {}]], [:wait, nil]], [[["d", {}]], nil]], st
+end
+
+assert "Renpy.expand_text keeps {cps} speeds" do
+  segs = Renpy.expand_text("{cps=20}a{cps=*2}b{/cps}{/cps}c")
+  assert_equal [["a", { cps: 20.0 }], ["b", { cps: 20.0, cps_mult: 2.0 }], ["c", {}]], segs
+  assert_equal 20.0, Renpy.run_cps(segs[0][1], 0)
+  assert_equal 40.0, Renpy.run_cps(segs[1][1], 0)
+  assert_equal 0, Renpy.run_cps({ cps_mult: 2.0 }, 0)
+  assert_equal 30.0, Renpy.run_cps({ cps_mult: 2.0 }, 15.0)
+  assert_equal 15.0, Renpy.run_cps({}, 15.0)
+end
+
+assert "Renpy.reveal_rows types the current stage's runs in order" do
+  typed = { tw: 1, tw_cps: 30.0 }
+  rows = [[["old ", { tw: 0, tw_cps: 30.0 }], ["abc", typed]], [["de", typed], ["!", {}]]]
+  # 2 frames a character at 30 cps; the earlier stage's run is free.
+  assert_equal [[[["old ", { tw: 0, tw_cps: 30.0 }]]], 4, false], Renpy.reveal_rows(rows, 1, 1)
+  assert_equal [[[["old ", { tw: 0, tw_cps: 30.0 }], ["ab", typed]]], 6, false], Renpy.reveal_rows(rows, 1, 5)
+  out, n, done = Renpy.reveal_rows(rows, 1, 9)
+  assert_equal [[["d", typed]], 8, false], [out[1], n, done]
+  assert_equal [rows, 10, true], Renpy.reveal_rows(rows, 1, 10)
+end
+
+assert "Renpy.character_of reads what_slow_cps" do
+  assert_equal({ name: "S", slow_cps: 25.0 }, Renpy.character_of('Character("S", what_slow_cps=25)'))
 end
 
 assert "Renpy.expand_text reports wait, page and nowait markers" do
@@ -228,7 +255,7 @@ end
 assert "Renpy::Python runs assignments, calls and if, skips the rest" do
   st = { "l" => [] }
   lines = [[0, "x = 2"], [0, "x *= 3  # six"], [0, "l.append(x)"], [0, "if x > 5:"],
-           [4, "y = 'big'"], [0, "else:"], [4, "y = 'small'"], [0, "class C:"], [4, "z = 1"],
+           [4, "y = 'big'"], [0, "else:"], [4, "y = 'small'"], [0, "with open('f') as h:"], [4, "z = 1"],
            [0, "renpy.pause()"]]
   assert_equal %w[x x y], Renpy::Python.run(lines, st)
   assert_equal 6, st["x"]
@@ -297,6 +324,46 @@ assert "Renpy::Expr truthiness and repr round trip" do
   end
   assert_equal "None", Renpy::Expr.to_str(nil)
   assert_equal "['a', 1]", Renpy::Expr.to_str(["a", 1])
+end
+
+assert "Renpy::Python runs classes with methods, inheritance and super" do
+  st = {}
+  Renpy::Python.run([[0, "class Bag(object):"], [4, "cap = 2"], [4, "def __init__(self, owner, *items):"],
+                     [8, "self.owner = owner"], [8, "self.items = list(items)"],
+                     [4, "def add(self, x):"], [8, "if len(self.items) < Bag.cap:"], [12, "self.items.append(x)"],
+                     [4, "def __str__(self):"], [8, "return self.owner + ':' + ','.join(self.items)"],
+                     [0, "class Big(Bag):"], [4, "cap = 3"],
+                     [4, "def __init__(self):"], [8, "super().__init__('big')"],
+                     [0, "b = Bag('e', 'map')"], [0, "b.add('key')"], [0, "b.add('x')"],
+                     [0, "g = Big()"], [0, "g.n = 1"], [0, "g.n += 1"]], st)
+  assert_equal "e:map,key", Renpy.interpolate("[b]", st)
+  assert_equal [2, "big", 3], Renpy::Expr.value("[g.n, g.owner, g.cap]", st)
+  assert_equal [true, false], Renpy::Expr.value("[isinstance(g, Bag), isinstance(b, Big)]", st)
+  assert_nil Renpy::Expr.value("b.missing", st)
+  assert_false Renpy.slot_var?("b", st["b"])
+end
+
+assert "Renpy::Expr reads lambdas, comprehensions and conditional expressions" do
+  st = { "l" => [3, 1, 2] }
+  assert_equal [9, 1], Renpy::Expr.value("[x * x for x in l if x != 2]", st)
+  assert_equal({ 3 => 1 }, Renpy::Expr.value("{k: 1 for k in l if k > 2}", st))
+  assert_equal 6, Renpy::Expr.value("sum(x for x in l)", st)
+  assert_equal [3, 2, 1], Renpy::Expr.value("sorted(l, key=lambda v: -v)", st)
+  assert_equal "big", Renpy::Expr.value("'big' if max(l) > 2 else 'small'", st)
+  assert_equal [true, false], Renpy::Expr.value("[any(l), all([1, 0])]", st)
+  assert_equal [[3, "a"]], Renpy::Expr.value("list(zip(l, 'a'))", st)
+  assert_equal 1024, Renpy::Expr.value("2 ** 10", st)
+end
+
+assert "Renpy::Python runs try/except/finally, raise and loop else" do
+  st = {}
+  Renpy::Python.run([[0, "try:"], [4, "v = {}['k']"], [0, "except (KeyError, IndexError) as e:"], [4, "v = str(e)"],
+                     [0, "finally:"], [4, "f = 1"],
+                     [0, "def chk(n):"], [4, "if n < 0:"], [8, "raise ValueError('neg')"], [4, "return n"],
+                     [0, "try:"], [4, "chk(-1)"], [0, "except ValueError as e:"], [4, "w = str(e)"],
+                     [0, "for i in range(2):"], [4, "pass"], [0, "else:"], [4, "fe = i"],
+                     [0, "a = b = 0"], [0, "l = [0, 1, 2]"], [0, "l[0:2] = [5]"]], st)
+  assert_equal ["'k'", 1, "neg", 1, 0, 0, [5, 2]], [st["v"], st["f"], st["w"], st["fe"], st["a"], st["b"], st["l"]]
 end
 
 assert "Renpy.interpolate substitutes [var] before text tags" do
@@ -452,11 +519,11 @@ assert "Renpy::Compiled maps user statements, with and if like the .rpy parser" 
   ]
   sc = Renpy::Compiled.new(nodes)
   got = sc.stmts.map { |s| [s.kind, s.indent, s.text] }
-  want = [[:window, 0, "show"], [:unknown, 0, "call screen pick"], [:show, 0, "eileen happy as e at right"],
+  want = [[:window, 0, "show"], [:call_screen, 0, "pick"], [:show, 0, "eileen happy as e at right"],
           [:with, 0, "fade"], [:if, 0, "x"], [:return, 4, nil], [:else, 0, nil],
           [:unknown, 0, "renpy.ast.Screen statement"]]
   assert_equal want, got
-  assert_equal 2, sc.unknowns.size
+  assert_equal 1, sc.unknowns.size
 end
 
 assert "Renpy::Compiled.slot1 reads the RPC2 table and passes legacy files" do
@@ -498,10 +565,25 @@ assert "Renpy.transition_spec reads Dissolve and Fade" do
   assert_equal({ kind: "fade", out: 30, hold: 60, in: 15, color: "#fff" },
                Renpy.transition_spec('Fade(0.5, 1, 0.25, color="#fff")'))
   assert_equal({ kind: "none" }, Renpy.transition_spec("None"))
-  assert_nil Renpy.transition_spec("pixellate")
+  assert_nil Renpy.transition_spec("zoomin")
   assert_nil Renpy.transition_spec("Dissolve(t)")
   assert_equal "dissolve", Renpy.with_clause("bg room with dissolve")
   assert_nil Renpy.with_clause("eileen happy at left")
+end
+
+assert "Renpy.transition_spec reads moves, wipes, slides and punches" do
+  assert_equal({ kind: "move", frames: 30, warp: "ease", enter: "right", leave: nil },
+               Renpy.transition_spec("easeinright"))
+  assert_equal({ kind: "move", frames: 15, warp: "linear", enter: nil, leave: "top" },
+               Renpy.transition_spec("MoveTransition(0.25, leave=offscreentop)"))
+  assert_equal({ kind: "crop", frames: 60, mode: "slideawaydown" }, Renpy.transition_spec("slideawaydown"))
+  assert_equal({ kind: "crop", frames: 30, mode: "pushleft" }, Renpy.transition_spec('PushMove(0.5, "pushleft")'))
+  assert_equal({ kind: "punch", frames: 17, axis: "x" }, Renpy.transition_spec("hpunch"))
+  assert_equal "dissolve", Renpy.transition_spec("Pixellate(0.5, 4)")[:kind]
+  assert_nil Renpy.transition_spec('CropMove(1.0, "spin")')
+  assert_equal [[0, 0, 0, 0, 100, 30], nil], Renpy.crop_frame("wipeup", 0.25, 100, 40)
+  assert_equal [-20, 5], Renpy.offscreen("left", [7, 5], 20, 10, 100, 40)
+  assert_equal(-10, Renpy.punch_offset(6))
 end
 
 # ---- ATL ----------------------------------------------------------------------
@@ -620,6 +702,16 @@ end
 
 # ---- Screens --------------------------------------------------------------
 
+SCREEN_CTX = { measure: ->(s, _size) { [s.size * 10, 28] }, image: ->(_n) { [24, 32] } }
+
+def screen_items(screens, name, store, pos = [])
+  sc = screens[name]
+  ctx = { measure: SCREEN_CTX[:measure], image: SCREEN_CTX[:image], store: store, screens: screens,
+          timers: [], keys: [] }
+  scope = Renpy::ScreenScope.new(Renpy.screen_bind(sc, pos, {}, store), store, store)
+  Renpy.screen_layout(sc, scope, ctx, 1280, 720).map { |it| [it.kind, it.x, it.y, it.w, it.h, it.text] }
+end
+
 assert "Renpy::Script reads screen blocks and screen statements" do
   src = "screen ask(x=1):\n    frame:\n        xalign 0.5\n        vbox:\n            spacing 4\n" \
         "            text \"Hi [n]\"\n            textbutton \"Go\" action Return(1)\n" \
@@ -628,13 +720,16 @@ assert "Renpy::Script reads screen blocks and screen statements" do
   sc = Renpy::Script.parse(src)
   assert_equal [:label, :show_screen, :call_screen, :hide_screen], sc.stmts.map(&:kind)
   assert_equal ["ask", "ask", "ask"], sc.stmts[1..3].map(&:text)
+  assert_equal "2", sc.stmts[2].who
   assert_equal 0, sc.unknowns.size
   ask = sc.screens["ask"]
-  assert_equal ["use (line 10)"], ask.ignored
+  assert_equal [], ask.ignored
+  assert_equal [["x", "1"]], ask.params
+  assert_equal ["ask: use other: no such screen"], Renpy.screen_problems(ask, sc.screens)
   assert_equal({ "xalign" => "0.5" }, ask.root.children[0].props)
-  assert_equal [[:text, "Hi 1"], [:space, 4], [:button, "Go", "Return(1)"]],
-               Renpy.screen_rows(ask.root, { "n" => 1 })
-  assert_equal [:button, "Big", 'Jump("b")'], Renpy.screen_rows(ask.root, { "n" => 2 }).last
+  assert_equal [[:frame, 608, 0, 64, 84, nil], [:text, 620, 12, 40, 28, "Hi 1"], [:button, 620, 44, 36, 28, "Go"]],
+               screen_items(sc.screens, "ask", { "n" => 1 })
+  assert_equal [:button, 617, 76, 46, 28, "Big"], screen_items(sc.screens, "ask", { "n" => 2 }).last
 end
 
 assert "Renpy.screen_actions splits action lists" do
@@ -644,11 +739,25 @@ assert "Renpy.screen_actions splits action lists" do
   assert_equal [["None", nil]], Renpy.screen_actions("None")
 end
 
-assert "Renpy.screen_origin honors align and pixel or fraction pos" do
-  root = Renpy::Script.parse("screen s():\n    xpos 10\n    ypos 0.5\n    text \"a\"\n").screens["s"].root
-  assert_equal [10, 360], Renpy.screen_origin(root, 100, 100, 1280, 720, {})
-  root = Renpy::Script.parse("screen s():\n    text \"a\"\n").screens["s"].root
-  assert_equal [590, 310], Renpy.screen_origin(root, 100, 100, 1280, 720, {})
+assert "Renpy.screen_place honors align, anchor and pixel or fraction pos" do
+  assert_equal 10, Renpy.screen_place({ "xpos" => "10" }, {}, "x", 100, 1280)
+  assert_equal 310, Renpy.screen_place({ "ypos" => "0.5", "yanchor" => "0.5" }, {}, "y", 100, 720)
+  assert_equal 590, Renpy.screen_place({ "xalign" => "0.5" }, {}, "x", 100, 1280)
+  assert_equal 620, Renpy.screen_place({ "align" => "(0.5, 1.0)" }, {}, "y", 100, 720)
+  assert_equal 15, Renpy.screen_place({ "pos" => "(20, 0)", "anchor" => "(0.5, 0)", "xoffset" => "5" }, {}, "x", 20, 1280)
+  assert_equal 0, Renpy.screen_place({}, {}, "x", 100, 1280)
+end
+
+assert "Screen layout runs for, use, $, hbox, grid and the choice items" do
+  src = "screen choice(items):\n    hbox:\n        spacing 5\n        for i in items:\n" \
+        "            textbutton i.caption action i.action\n" \
+        "screen g():\n    grid 2 1:\n        use cell(\"a\")\n        use cell(\"bb\")\n" \
+        "screen cell(t):\n    $ u = t + \"!\"\n    text u\n"
+  sc = Renpy::Script.parse(src)
+  items = Renpy.choice_items(["One", "Two"])
+  got = screen_items(sc.screens, "choice", {}, [items])
+  assert_equal [[:button, 0, 0, 46, 28, "One"], [:button, 51, 0, 46, 28, "Two"]], got
+  assert_equal [[:text, 0, 0, 20, 28, "a!"], [:text, 30, 0, 30, 28, "bb!"]], screen_items(sc.screens, "g", {})
 end
 
 # ---- Player controls ---------------------------------------------------------
@@ -722,6 +831,101 @@ assert "Renpy::Compiled translates parameters, arguments, captions and translati
   old = rpyc_node("ParameterInfo", "parameters" => [["a", nil], ["b", "1"]], "extrapos" => "rest", "extrakw" => nil)
   sc = Renpy::Compiled.new([rpyc_node("Label", "name" => "l", "parameters" => old, "block" => [])])
   assert_equal "a, b=1, *rest", sc.stmts[0].who
+end
+
+# renpy.atl / renpy.sl2.slast nodes, located like Ren'Py's (file, line).
+def py_node(cls, line, attrs)
+  n = Renpy::PyObject.new(cls, [])
+  n.attrs[cls.start_with?("renpy.atl.") ? "loc" : "location"] = ["t.rpy", line]
+  attrs.each { |k, v| n.attrs[k] = v }
+  n
+end
+
+def atl_mp(line, warper, duration, props, exprs = [])
+  py_node("renpy.atl.RawMultipurpose", line, "warper" => warper, "duration" => duration, "properties" => props,
+                                             "expressions" => exprs, "splines" => [], "revolution" => nil,
+                                             "circles" => "0", "warp_function" => nil)
+end
+
+COMPILED_ATL_SRC = "transform slide:\n    xalign 0.0\n    linear 1.0 xalign 1.0 alpha 0.5\n    pause 0.5\n" \
+                   "    block:\n        alpha 1.0\n    repeat 2\nlabel start:\n    show eileen happy:\n" \
+                   "        ease 0.5 pos (0.25, 1.0)\n        0.5\n        slide\n"
+
+assert "Renpy::Compiled reads Transform and show ATL blocks like the source" do
+  block = lambda { |line, stmts| py_node("renpy.atl.RawBlock", line, "statements" => stmts, "animation" => false) }
+  slide = block.call(1, [
+    atl_mp(2, nil, "0", [["xalign", "0.0"]]),
+    atl_mp(3, "linear", "1.0", [["xalign", "1.0"], ["alpha", "0.5"]]),
+    atl_mp(4, "pause", "0.5", []),
+    block.call(5, [atl_mp(6, nil, "0", [["alpha", "1.0"]])]),
+    py_node("renpy.atl.RawRepeat", 7, "repeats" => "2")
+  ])
+  show = block.call(9, [atl_mp(10, "ease", "0.5", [["pos", "(0.25, 1.0)"]]),
+                        atl_mp(11, nil, "0", [], [["0.5", nil]]), atl_mp(12, nil, "0", [], [["slide", nil]])])
+  nodes = [
+    rpyc_node("Init", "priority" => 0, "block" => [rpyc_node("Transform", "linenumber" => 1, "varname" => "slide",
+                                                                          "atl" => slide, "parameters" => nil)]),
+    rpyc_node("Label", "linenumber" => 8, "name" => "start", "parameters" => nil, "block" => [
+      rpyc_node("Show", "linenumber" => 9, "imspec" => [["eileen", "happy"], nil, nil, [], nil, nil, []], "atl" => show)
+    ])
+  ]
+  sc = Renpy::Compiled.new(nodes, "t.rpyc")
+  src = Renpy::Script.parse(COMPILED_ATL_SRC, "t.rpy")
+  assert_equal src.stmts.map { |s| [s.kind, s.indent, s.text] }, sc.stmts.map { |s| [s.kind, s.indent, s.text] }
+  assert_equal src.transforms["slide"], sc.transforms["slide"]
+  assert_equal "t.rpyc:9", sc.stmts[2].who
+  assert_equal src.transforms[src.stmts[2].who], sc.transforms[sc.stmts[2].who]
+  assert_equal src.unknowns.map { |u| u[1..] }, sc.unknowns.map { |u| u[1..] }
+  odd = block.call(1, [py_node("renpy.atl.RawSomething", 2, {})])
+  sc = Renpy::Compiled.new([rpyc_node("Transform", "varname" => "odd", "atl" => odd)], "t.rpyc")
+  assert_equal [], sc.transforms["odd"]
+  assert_equal [["t.rpyc", 2, "atl: renpy.atl.RawSomething not read"]], sc.unknowns
+end
+
+COMPILED_SCREEN_SRC = "screen hud():\n    modal True\n    vbox xalign 0.5 spacing 4:\n" \
+                      "        text \"Score [score]\" size 20\n        if score > 1:\n" \
+                      "            textbutton \"Go\" action Jump(\"x\")\n        else:\n" \
+                      "            null height 10\n        $ y = 1\n        add \"a.png\"\n"
+
+def screen_shape(node)
+  [node.kind, node.arg, node.props, node.line_no, node.children.map { |c| screen_shape(c) }]
+end
+
+assert "Renpy::Compiled reads SL2 screens like the source" do
+  sl = lambda do |line, fn, style, pos, kw, kids = []|
+    py_node("renpy.sl2.slast.SLDisplayable", line, "displayable" => Renpy::PyGlobal.new(fn), "style" => style,
+                                                   "positional" => pos, "keyword" => kw, "children" => kids)
+  end
+  blk = lambda { |line, kids| py_node("renpy.sl2.slast.SLBlock", line, "keyword" => [], "children" => kids) }
+  code = Renpy::PyObject.new("renpy.ast.PyCode", [])
+  code.state = [1, "y = 1"]
+  vbox = sl.call(3, "renpy.display.layout.MultiBox", "vbox", [], [["xalign", "0.5"], ["spacing", "4"]], [
+    sl.call(4, "renpy.text.text.Text", "text", ['"Score [score]"'], [["size", "20"]]),
+    py_node("renpy.sl2.slast.SLIf", 5, "entries" => [
+      ["score > 1", blk.call(5, [sl.call(6, "renpy.ui._textbutton", "button", ['"Go"'], [["action", 'Jump("x")']])])],
+      [nil, blk.call(7, [sl.call(8, "renpy.display.layout.Null", "default", [], [["height", "10"]])])]
+    ]),
+    py_node("renpy.sl2.slast.SLPython", 9, "code" => code),
+    sl.call(10, "renpy.sl2.sldisplayables.sl2add", nil, ['"a.png"'], [])
+  ])
+  screen = py_node("renpy.sl2.slast.SLScreen", 1, "name" => "hud", "parameters" => nil,
+                                                  "keyword" => [["modal", "True"]], "children" => [vbox])
+  sc = Renpy::Compiled.new([rpyc_node("Init", "priority" => -500, "block" => [
+                             rpyc_node("Screen", "linenumber" => 1, "screen" => screen)
+                           ])], "t.rpyc")
+  src = Renpy::Script.parse(COMPILED_SCREEN_SRC, "t.rpy")
+  assert_equal [], sc.stmts
+  assert_equal screen_shape(src.screens["hud"].root), screen_shape(sc.screens["hud"].root)
+  assert_equal src.screens["hud"].ignored, sc.screens["hud"].ignored
+  old = Renpy::PyObject.new("renpy.ast.PyCode", [])
+  old.state = [1, "vbox:\n    text \"Hi\"\n"]
+  sc = Renpy::Compiled.new([rpyc_node("Screen", "screen" => py_node("renpy.screenlang.ScreenLangScreen", 1,
+                                                                    "name" => "old", "code" => old))])
+  assert_equal :text, sc.screens["old"].root.children[0].children[0].kind
+  sc = Renpy::Compiled.new([rpyc_node("Screen", "screen" => py_node("renpy.sl2.slast.SLScreen", 1, "name" => "x",
+                                                                    "children" => [py_node("renpy.sl2.slast.SLOdd", 2, {})]))])
+  assert_equal [[:screen, "x", {}, 0, []]], [screen_shape(sc.screens["x"].root)]
+  assert_equal [["<rpyc>", 2, "screen: renpy.sl2.slast.SLOdd not read"]], sc.unknowns
 end
 
 ImageProject = Struct.new(:images, :dir)

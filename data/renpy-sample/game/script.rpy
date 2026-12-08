@@ -28,18 +28,34 @@ init python:
             total += n
         return total
     tally = odd_sum(range(6), bonus=1)
+    class Bag(object):
+        def __init__(self, owner, *items):
+            self.owner = owner
+            self.items = list(items)
+        def add(self, item):
+            try:
+                self.items.index(item)
+            except ValueError:
+                self.items.append(item)
+        def summary(self):
+            return ", ".join(sorted(n.upper() for n in self.items if n))
+    bag = Bag("Eileen", "map")
+    bag.add("key")
+    bag.add("map")
 
 label start:
     scene bg room with dissolve
     with None
     show eileen happy
     e "[greeting]."
-    show eileen happy at left
+    show eileen happy at left with move
     e "This line is long on purpose, so the dialogue window has to wrap it at the spaces between words instead of clipping it at the right edge, and it keeps going for a while longer to make sure it takes at least two rows at any font size the engine picks."
     e "Row 1.\nRow 2.\nRow 3.\nRow 4.\nRow 5.\nRow 6.\nRow 7.\nRow 8.\nRow 9.\nRow 10.\nRow 11.\nRow 12."
     show eileen happy at slide
     e "Tagged {b}bold{/b} and {color=#f00}red{/color}, then {w} wait."
     extend " And more."
+    hide eileen
+    show eileen happy at right with moveinright
     hide eileen
     nvl show
     "First NVL line."
@@ -63,7 +79,7 @@ label start:
     window auto
     play sound audio/beep.wav
     stop sound
-    scene bg black
+    scene bg black with wipeleft
     call greet("Eileen")
     $ visits += 1
     while visits < max_visits:
@@ -75,6 +91,8 @@ label start:
     else:
         e "Too few visits."
     e "Tally [tally]."
+    e "{cps=40}Typed out{/cps}, then the rest at once."
+    e "[bag.owner]'s bag: [bag.summary()]."
     menu where_to:
         e "Where to?"
         "Secret path" if gold > 100:

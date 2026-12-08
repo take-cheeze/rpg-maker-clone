@@ -18,6 +18,40 @@ module Renpy
     expand_text(text.to_s).each { |seg| chars += seg[0].size if seg[1].is_a?(Hash) }
     (chars + AFM_BONUS) * AFM_TIME * 60 / AFM_CHARACTERS
   end
+
+  # A run's characters per second: {cps=N} replaces the base speed,
+  # {cps=*N} scales it; 0 is instant (Ren'Py's text_cps default).
+  def self.run_cps(st, base)
+    cps = st[:cps].nil? ? base : st[:cps]
+    st[:cps_mult].nil? ? cps : cps * st[:cps_mult]
+  end
+
+  # A page's rows cut to what `frames` of typing reveals: [rows, chars
+  # shown, done]. Runs whose :tw is `stage` cost 60 / :tw_cps frames a
+  # character; the rest are free but still appear in order.
+  def self.reveal_rows(rows, stage, frames)
+    out = []
+    t = 0.0
+    n = 0
+    rows.each do |row|
+      cut = []
+      out.push(cut)
+      row.each do |str, st|
+        if st[:tw] == stage
+          per = 60.0 / st[:tw_cps]
+          k = ((frames - t) / per).floor
+          if k < str.size
+            cut.push([str[0, k], st]) if k > 0
+            return [out, n + k, false]
+          end
+          t += per * str.size
+        end
+        cut.push([str, st])
+        n += str.size
+      end
+    end
+    [out, n, true]
+  end
 end
 
 class RenpyVN
@@ -44,6 +78,13 @@ class RenpyVN
       @auto_wait = nil
       @auto_text = ""
       @skip_wait = 0
+      # The page being typed out (nil: none), frames spent on it and the
+      # character count last drawn.
+      @reveal_page = nil
+      @reveal_t = 0
+      @reveal_n = 0
+      # [file, volume] of the music channel, for rollback; nil when stopped.
+      @music = nil
     end
 
     # Called at every say and menu before it shows: the state to come back
@@ -54,7 +95,8 @@ class RenpyVN
       @store.each { |name, v| vars.push([name, Renpy::Expr.repr(v)]) unless @constants[name] }
       @rollback.push({ "pc" => @pc, "call" => @call_stack.dup, "bg" => @bg_rel, "shown" => @shown_rel.to_a,
                        "at" => @shown_at.to_a, "vars" => vars, "nvl" => @nvl_lines.dup, "nvl_on" => @nvl_on,
-                       "last_say" => @last_say, "history" => @history_count })
+                       "last_say" => @last_say, "history" => @history_count, "scope" => scope_entries,
+                       "music" => @music, "screens" => @screens_shown.keys })
       @rollback.shift while @rollback.size > ROLLBACK_MAX
       @auto_wait = nil
       return if ch.nil?
@@ -97,13 +139,16 @@ class RenpyVN
         if @skip_wait <= 0
           @skip_wait = SKIP_FRAMES
           $stderr.puts "[RENPY-SKIP] pc=#{@pc}"
-          confirm_say
+          # Skipping shows text at once; a {nw} line may already have moved on.
+          finish_reveal
+          confirm_say if @waiting
         end
         return true
       end
       # A fresh hold confirms on its first frame.
       @skip_wait = 0
-      return false unless @auto
+      # Auto-forward's timer starts once the line is typed out.
+      return false if !@auto || revealing?
       @auto_wait = Renpy.auto_forward_frames(@auto_text) if @auto_wait.nil?
       @auto_wait -= 1
       return false if @auto_wait > 0
@@ -113,8 +158,8 @@ class RenpyVN
     end
 
     # Restores the interaction before the current one and shows it again;
-    # its replay re-records it. Rolling forward is not kept. Audio and shown
-    # screens stay as they are.
+    # its replay re-records it. Rolling forward is not kept. Sound effects
+    # are not replayed.
     def roll_back
       if @rollback.size < 2
         $stderr.puts "[RENPY-ROLLBACK] nothing earlier to roll back to"
@@ -129,6 +174,7 @@ class RenpyVN
       @say_pages = nil
       @say_stages = nil
       @say_wait = nil
+      @reveal_page = nil
       unless @choices_win.nil?
         @choices_win.dispose
         @choices_win = nil
@@ -153,9 +199,131 @@ class RenpyVN
       # python, then the snapshot's vars over them.
       init_store
       restore_state(st)
+      restore_music(st["music"])
+      restore_screens(st["screens"])
       @screens_shown.each_value { |v| v.refresh(@store) }
       $stderr.puts "[RENPY-ROLLBACK] pc=#{@pc} steps=#{@rollback.size}"
       advance
+    end
+
+    def restore_music(m)
+      return if m == @music
+      if m.nil?
+        RGSS::Audio.bgm_stop
+      else
+        RGSS::Audio.bgm_play(m[0], m[1], 100)
+      end
+      @music = m
+      $stderr.puts "[RENPY-ROLLBACK] music #{m.nil? ? 'stopped' : m[0]}"
+    end
+
+    # Shown screens back to the snapshot's names; a re-shown screen starts
+    # over from the restored store.
+    def restore_screens(names)
+      (@screens_shown.keys - names).each { |name| hide_screen(name) }
+      (names - @screens_shown.keys).each { |name| show_screen(name) }
+    end
+
+    # Label-parameter scopes (bind_params) as [frame, name, repr] rows; a
+    # nil repr is a name the call found unset. Saves and rollback share it.
+    def scope_entries
+      out = []
+      @call_scopes.each_with_index do |frame, i|
+        frame.each do |name, saved|
+          if !saved[0]
+            out.push([i, name, nil])
+          elsif Renpy.slot_var?(name, saved[1])
+            out.push([i, name, Renpy::Expr.repr(saved[1])])
+          else
+            $stderr.puts "[RENPY] scope #{name}: a function value is not kept; return leaves it bound"
+          end
+        end
+      end
+      out
+    end
+
+    # One empty scope per call frame (what an older save gets), then the
+    # rows that state kept.
+    def restore_scopes(rows)
+      @call_scopes = @call_stack.map { {} }
+      rows.each do |i, name, repr|
+        frame = @call_scopes[i]
+        if frame.nil?
+          $stderr.puts "[RENPY] scope #{name}: frame #{i} past the call stack; dropped"
+          next
+        end
+        frame[name] = repr.nil? ? [false, nil] : [true, Renpy::Expr.value(repr, {})]
+      end
+    end
+
+    # Typewriter text: a say's base speed is the speaker's what_slow_cps,
+    # else preferences.text_cps, else config.default_text_cps, else instant.
+    def text_cps(ch)
+      return ch[:slow_cps] unless ch[:slow_cps].nil?
+      pref = @store["preferences.text_cps"]
+      pref = @store["config.default_text_cps"] unless pref.is_a?(Numeric)
+      pref.is_a?(Numeric) ? pref.to_f : 0
+    end
+
+    # A stage's runs tagged with their speed for reveal_rows; runs before
+    # {fast} and instant ones stay as they are.
+    def type_runs(runs)
+      base = text_cps(@say_ch)
+      runs.map do |r|
+        cps = r[1][:fast] ? 0 : Renpy.run_cps(r[1], base)
+        next r unless cps > 0
+        st = r[1].dup
+        st[:tw] = @say_stage
+        st[:tw_cps] = cps
+        [r[0], st]
+      end
+    end
+
+    def revealing?
+      !@reveal_page.nil?
+    end
+
+    # Draws a say page, typed out over the next frames when it holds runs
+    # of the current stage with a speed.
+    def begin_reveal(page)
+      @reveal_page = page
+      @reveal_t = 0
+      @reveal_n = -1
+      draw_reveal
+      $stderr.puts "[RENPY-CPS] typing stage #{@say_stage}" if revealing?
+    end
+
+    def tick_reveal
+      @reveal_t += 1
+      draw_reveal
+    end
+
+    def draw_reveal
+      rows, n, done = Renpy.reveal_rows(@reveal_page, @say_stage, @reveal_t)
+      draw_say_page(rows, @reveal_t == 0) if n != @reveal_n
+      @reveal_n = n
+      return unless done
+      $stderr.puts "[RENPY-CPS] typed in #{@reveal_t} frames" if @reveal_t > 0
+      reveal_done
+    end
+
+    # Shows the rest of the page at once; false when nothing was typing.
+    def finish_reveal
+      return false unless revealing?
+      draw_say_page(@reveal_page, false)
+      $stderr.puts "[RENPY-CPS] shown at once at frame #{@reveal_t}"
+      reveal_done
+      true
+    end
+
+    def reveal_done
+      @reveal_page = nil
+      finish_say(true) if @waiting && nowait_due?
+    end
+
+    # The last stage is shown, ends in {nw} and is typed out.
+    def nowait_due?
+      !revealing? && !@say_stages.nil? && @say_stage + 1 == @say_stages.size && @say_stages[@say_stage][1] == :nowait
     end
 
     def open_history

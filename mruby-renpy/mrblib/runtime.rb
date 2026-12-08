@@ -98,6 +98,9 @@ class RenpyVN
   # mruby core; Kernel#method lives in the mruby-method gem this build does
   # not carry, and Kernel#proc is not core either).
   def build_menu_scene
+    # The game's own main_menu screen when screen.rb can draw it.
+    @scene = RenpyVN.game_main_menu(@project, lambda { begin_start }, lambda { |slot| load_slot(slot) })
+    return unless @scene.nil?
     @scene = MenuScene.new(@project, lambda { begin_start },
                            lambda { continue_saved },
                            lambda { |slot| load_slot(slot) })
@@ -320,6 +323,8 @@ class RenpyVN
       # Side image beside the say window (Character image=); nil until used.
       @side = nil
       @side_name = nil
+      # Side images that failed to load, so the failure logs once.
+      @side_bad = {}
       @last_say = nil
       @choices_win = nil
       @choice_rows = []
@@ -350,12 +355,15 @@ class RenpyVN
       # The screen before this interaction's visual changes, held for the
       # `with` that blends it away; @trans is the blend in flight.
       @trans_old = nil
+      # Sprite positions at snap_old, for a move transition (transition.rb).
+      @trans_pos = nil
       @trans = nil
       # The modal `call screen` view (screen.rb) and `show screen`s by name.
       @screen_call = nil
       @screens_shown = {}
       init_controls
       init_store
+      apply_say_screen
       restore_state(state) unless state.nil?
       advance
     end
@@ -364,6 +372,8 @@ class RenpyVN
       @atl.each do |tag, player|
         apply_atl(@shown[tag], player.advance(Renpy::ATL::FRAME)) unless player.done?
       end
+      tick_reveal if revealing?
+      tick_screens unless @screens_shown.empty?
       probe_drive if @probe
       if @trans
         update_transition
@@ -379,7 +389,8 @@ class RenpyVN
         update_pause
       elsif @waiting
         due = false
-        unless @say_wait.nil?
+        # A {w=N} timer starts once its text is typed out.
+        unless @say_wait.nil? || revealing?
           @say_wait -= 1
           due = @say_wait <= 0
         end
@@ -401,9 +412,11 @@ class RenpyVN
     # The next page of a paged line, else its next {w}/{p} stage, else the
     # next statement.
     def confirm_say
+      # While typing, a confirm shows the rest of the stage (Ren'Py's click).
+      return if finish_reveal
       if !@say_pages.nil? && @say_page + 1 < @say_pages.size
         @say_page += 1
-        draw_say_page(@say_pages[@say_page])
+        begin_reveal(@say_pages[@say_page])
       else
         next_stage
       end
@@ -413,7 +426,6 @@ class RenpyVN
       if !@say_stages.nil? && @say_stage + 1 < @say_stages.size
         @say_stage += 1
         reveal_stage
-        finish_say(true) if @say_stage + 1 == @say_stages.size && @say_stages[@say_stage][1] == :nowait
       else
         finish_say
       end
@@ -427,6 +439,7 @@ class RenpyVN
     # line or menu replaces it, as in Ren'Py).
     def finish_say(keep = false)
       @waiting = false
+      @reveal_page = nil
       @say_stages = nil
       @say_wait = nil
       unless keep
@@ -442,7 +455,7 @@ class RenpyVN
     end
 
     def show_empty_window
-      resize_say(SAY_H)
+      resize_say(@say_h)
       @say.contents.clear
       @say.visible = true
     end
@@ -593,6 +606,7 @@ class RenpyVN
       @say_pages = nil
       @say_stages = nil
       @say_wait = nil
+      @reveal_page = nil
       @side.visible = false unless @side.nil?
       if ch[:kind] == "centered"
         show_centered(text)
@@ -616,7 +630,7 @@ class RenpyVN
         top = who.nil? || who.empty? ? 8 : 38
         @say_cap = (RGSS::Graphics.height / 2 - 32 - top - 8) / ROW_H
         pages = Renpy.paginate(rows, @say_cap)
-        resize_say([SAY_H, 32 + top + pages[0].size * ROW_H + 8].max)
+        resize_say([@say_h, 32 + top + pages[0].size * ROW_H + 8].max)
         @say_ch = ch
         @say_stage = 0
         @say_shown = []
@@ -628,8 +642,9 @@ class RenpyVN
         @reported = true
         @probe_phase = :done
       end
-      # {nw} on a one-stage line: the script runs on with the line shown.
-      @waiting = @say_stages.nil? || @say_stages.size > 1 || @say_stages[0][1] != :nowait
+      # {nw} on a one-stage line: the script runs on with the line shown
+      # (once typed out; see reveal_done).
+      @waiting = @say_stages.nil? || @say_stages.size > 1 || @say_stages[0][1] != :nowait || revealing?
       @say_stages = nil unless @waiting
       save_state
     end
@@ -638,12 +653,11 @@ class RenpyVN
     # page, where its text landed.
     def reveal_stage
       runs, wait = @say_stages[@say_stage]
-      @say_shown.concat(runs)
+      @say_shown.concat(type_runs(runs))
       rows = wrap_runs(@say.contents, @say.contents.width - 16, @say_shown, @say_ch[:what_color])
       pages = Renpy.paginate(rows, @say_cap)
       @say_pages = pages.size > 1 ? pages : nil
       @say_page = @say_stage == 0 ? 0 : pages.size - 1
-      draw_say_page(pages[@say_page])
       @say_wait = nil
       if wait.is_a?(Array)
         @say_wait = wait[1]
@@ -651,6 +665,8 @@ class RenpyVN
       elsif wait == :nowait
         $stderr.puts "[RENPY-TEXT] nowait"
       end
+      # Last: a {nw} stage shown at once runs the script on from here.
+      begin_reveal(pages[@say_page])
     end
 
     # Bottom-anchored, so a taller window grows upward; contents are
@@ -658,13 +674,14 @@ class RenpyVN
     def resize_say(wh)
       return if @say.height == wh
       old = @say.contents
-      @say.y = RGSS::Graphics.height - wh
+      @say.y = @say_bottom - wh
       @say.height = wh
       @say.contents = RGSS::Bitmap.new(@say.width - 32, wh - 32)
       old.dispose
     end
 
-    def draw_say_page(page)
+    # log: false for the typewriter's redraws of a page already logged.
+    def draw_say_page(page, log = true)
       c = @say.contents
       c.clear
       y = 8
@@ -675,7 +692,7 @@ class RenpyVN
         y += 30
       end
       draw_rows(c, 8, y, c.width - 16, page, @say_ch[:what_color])
-      $stderr.puts "[RENPY-OVERFLOW] page #{@say_page + 1}/#{@say_pages.size}" unless @say_pages.nil?
+      $stderr.puts "[RENPY-OVERFLOW] page #{@say_page + 1}/#{@say_pages.size}" unless @say_pages.nil? || !log
     end
 
     # Renpy.expand_text, logging each unknown tag name once a scene.
@@ -793,6 +810,7 @@ class RenpyVN
       File.open(Renpy.slot_path(@project.dir, slot), "w") do |f|
         f.puts "pc=#{@pc}"
         @call_stack.each { |v| f.puts "call=#{v}" }
+        scope_entries.each { |i, name, repr| f.puts "scope=#{i}:#{name}#{repr.nil? ? '' : ':' + repr}" }
         f.puts "bg=#{@bg_rel}" unless @bg_rel.nil?
         @shown_rel.each { |tag, rel| f.puts "shown=#{tag}:#{rel}" }
         @shown_at.each { |tag, t| f.puts "at=#{tag}:#{t}" }
@@ -809,8 +827,7 @@ class RenpyVN
     def restore_state(state)
       @pc = state["pc"].to_i
       @call_stack = state["call"]
-      # Saves do not keep label-parameter scopes; returns restore nothing.
-      @call_scopes = @call_stack.map { {} }
+      restore_scopes(state["scope"] || [])
       unless state["bg"].nil?
         begin
           @bg.bitmap = load_rel(state["bg"])
@@ -1018,12 +1035,16 @@ class RenpyVN
       @choice_rows = rows
       @choice_index = 0
       w = RGSS::Graphics.width
-      @choices_win = RenpyVN.text_window(w / 2 - 200, 120, 400, rows.size * 28 + 40)
+      # The game's choice screen draws the rows when it can (screen.rb);
+      # the index and picks stay this window's either way.
+      @choice_view = choice_screen_view(rows)
+      @choices_win = @choice_view || RenpyVN.text_window(w / 2 - 200, 120, 400, rows.size * 28 + 40)
       refresh_choices
       $stderr.puts "[RENPY-CHOICE] #{rows.size} options"
     end
 
     def refresh_choices
+      return @choice_view.select_action("_choice(#{@choice_index})") unless @choice_view.nil?
       c = @choices_win.contents
       c.clear
       @choice_rows.each_with_index do |r, i|
@@ -1191,12 +1212,12 @@ class RenpyVN
           @pc = next_pc(@pc)
         when :call_screen
           @pc = next_pc(@pc)
-          if call_screen(s.text)
+          if call_screen(s.text, s.who)
             @waiting = true
             return
           end
         when :show_screen
-          show_screen(s.text)
+          show_screen(s.text, s.who)
           @pc = next_pc(@pc)
         when :hide_screen
           hide_screen(s.text)
@@ -1248,6 +1269,7 @@ class RenpyVN
     # before the change about to run; nil where the backend cannot capture.
     def snap_old
       @trans_old = RGSS::Graphics.snap_to_bitmap
+      @trans_pos = sprite_snapshot
     end
 
     # Starts the blend from the held (or, failing that, current) screen to
@@ -1258,11 +1280,10 @@ class RenpyVN
       old = @trans_old
       @trans_old = nil
       dissolve = !spec.nil? && spec[:kind] == "dissolve"
-      total = 0
-      unless spec.nil? || spec[:kind] == "none"
-        total = dissolve ? spec[:frames] : spec[:out] + spec[:hold] + spec[:in]
-      end
+      total = spec.nil? ? 0 : Renpy.transition_total(spec)
+      $stderr.puts "[RENPY-WITH] #{name}: #{spec[:approx]}" if !spec.nil? && spec.key?(:approx)
       if total <= 0
+        @trans_pos = nil
         old.dispose unless old.nil?
         if spec.nil?
           $stderr.puts "[RENPY-WITH] #{name} (instant cut; not blended)"
@@ -1271,6 +1292,8 @@ class RenpyVN
         end
         return false
       end
+      return start_motion(name, spec, old, total) unless dissolve || spec[:kind] == "fade"
+      @trans_pos = nil
       old = RGSS::Graphics.snap_to_bitmap if old.nil?
       if old.nil?
         $stderr.puts "[RENPY-WITH] #{name}: no screen snapshot on this backend; instant cut"
@@ -1304,6 +1327,7 @@ class RenpyVN
       skip = RGSS::Input.trigger?(RGSS::Input::C) || RGSS::Input.press?(RGSS::Input::CTRL)
       if skip || t[:frame] >= t[:total]
         $stderr.puts "[RENPY-WITH] #{skip ? 'skipped' : 'done'} at #{t[:frame]}/#{t[:total]}"
+        finish_motion(t) if t[:motion]
         [t[:top], t[:plate]].each do |spr|
           next if spr.nil?
           spr.bitmap.dispose
@@ -1321,6 +1345,7 @@ class RenpyVN
     # holds, then drops the still and uncovers the new screen.
     def draw_transition
       t = @trans
+      return draw_motion if t[:motion]
       f = t[:frame]
       sp = t[:spec]
       if sp[:kind] == "dissolve"
@@ -1362,6 +1387,7 @@ class RenpyVN
         case channel
         when "music"
           RGSS::Audio.bgm_play(file, opts["volume"] || 100, 100, 0, opts["fadein"] || 0)
+          @music = [file, opts["volume"] || 100]
           $stderr.puts "[RENPY-AUDIO] play music -> #{file}"
         when "sound", "voice"
           RGSS::Audio.se_play(file, opts["volume"] || 100)
@@ -1377,6 +1403,7 @@ class RenpyVN
         case channel
         when "music"
           RGSS::Audio.bgm_stop
+          @music = nil
           $stderr.puts "[RENPY-AUDIO] stop music"
         when "sound", "voice"
           RGSS::Audio.se_stop
@@ -1569,8 +1596,13 @@ class RenpyVN
         return
       end
       if name != @side_name
-        bmp, = image_bitmap(name, "side")
-        return if bmp.nil?
+        got = @side_bad[name] ? nil : image_bitmap(name, "side")
+        if got.nil?
+          @side_bad[name] = true
+          @side.visible = false unless @side.nil?
+          return
+        end
+        bmp = got[0]
         @side ||= RGSS::Sprite.new
         @side.z = TRANSITION_Z - 1
         @side.bitmap = bmp

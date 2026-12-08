@@ -84,7 +84,7 @@ module Renpy
             scr[3].push([ln, indent, body]) unless body.empty?
             next
           end
-          @screens[scr[0]] = Renpy.parse_screen(scr[0], scr[1], scr[3])
+          @screens[scr[0]] = Renpy.parse_screen(scr[0], scr[1], scr[3], scr[4])
           scr = nil
         end
         while !py_stack.empty? && indent <= py_stack.last
@@ -95,8 +95,8 @@ module Renpy
           @stmts.push(stmt)
           next
         end
-        if (m = strip_comment(raw.strip).match(/\Ascreen\s+([A-Za-z_]\w*).*:\z/m))
-          scr = [m[1], ln, indent, []]
+        if (m = strip_comment(raw.strip).match(/\Ascreen\s+([A-Za-z_]\w*)\s*(?:\((.*)\))?[^()]*:\z/m))
+          scr = [m[1], ln, indent, [], m[2]]
           next
         end
         # Only the default language (None) runs; other languages' blocks are
@@ -148,7 +148,7 @@ module Renpy
         _ = block_stack
       end
       end_atl(atl, name) unless atl.nil?
-      @screens[scr[0]] = Renpy.parse_screen(scr[0], scr[1], scr[3]) unless scr.nil?
+      @screens[scr[0]] = Renpy.parse_screen(scr[0], scr[1], scr[3], scr[4]) unless scr.nil?
     end
 
     # Block context of stmt index in a flat list: the enclosing :menu, if any.
@@ -306,8 +306,8 @@ module Renpy
       if (say = split_say(line))
         return mk.call(:say, say[1], say[0])
       end
-      if (m = line.match(/\A(call|show|hide)\s+screen\s+([A-Za-z_]\w*)/))
-        return mk.call(SCREEN_STMTS[m[1]], m[2])
+      if (m = line.match(/\A(call|show|hide)\s+screen\s+([A-Za-z_]\w*)(?:\s*\((.*)\))?/m))
+        return mk.call(SCREEN_STMTS[m[1]], m[2], m[3])
       end
       if (m = line.match(/\Ajump\s+expression\s+(.+?)\s*\z/m))
         return mk.call(:jump_expr, m[1])
@@ -463,9 +463,10 @@ module Renpy
   def self.transition_spec(src)
     src = src.to_s.strip
     return { kind: "none" } if src.empty? || src == "None"
-    src = TRANSITIONS[src] || src
+    src = TRANSITIONS[src] || MORE_TRANSITIONS[src] || src
     m = src.match(/\A(Dissolve|Fade)\s*\((.*)\)\z/m)
-    return nil if m.nil?
+    # Moves, wipes, slides and the approximated ones (transition.rb).
+    return motion_spec(src) if m.nil?
     pos = []
     kw = {}
     split_args(m[2]).each do |a|
@@ -727,6 +728,8 @@ module Renpy
         ch[:color] = literal_of(val)
       when :what_color, :what_prefix, :what_suffix, :image
         ch[key] = literal_of(val)
+      when :what_slow_cps
+        ch[:slow_cps] = val.to_f if val.match?(/\A\d+(\.\d*)?\z/)
       end
     end
     ch
@@ -864,8 +867,15 @@ module Renpy
         stages.last[1] = [kind, seg[1].nil? ? nil : transition_frames(seg[1])]
         stages.push([kind == :page ? [["\n", {}]] : [], nil])
       elsif kind == :fast
+        # :fast marks the runs shown at once, never typed out.
         runs = []
-        stages.each { |st| runs.concat(st[0]) }
+        stages.each do |st|
+          st[0].each do |r|
+            fst = r[1].dup
+            fst[:fast] = true
+            runs.push([r[0], fst])
+          end
+        end
         stages = [[runs, nil]]
         nowait = false
       elsif kind == :nowait
@@ -900,6 +910,13 @@ module Renpy
       when "color" then st[:color] = arg
       when "size" then st[:size] = arg
       when "font" then st[:font] = arg
+      # {cps=N} sets the speed, {cps=*N} scales it (see Renpy.run_cps).
+      when "cps"
+        if arg.to_s.start_with?("*")
+          st[:cps_mult] = (st[:cps_mult] || 1.0) * arg[1..].to_f
+        else
+          st[:cps] = arg.to_f
+        end
       end
     end
     st
@@ -1092,13 +1109,14 @@ module Renpy
 
   # One slot as {"pc" => n, "call" => [..], "bg" => rel,
   # "shown" => [[tag, rel], ...], "at" => [[tag, transform], ...],
-  # "vars" => [[name, repr], ...]}, or nil when there is none. `at` lines are
-  # separate from `shown` so a slot written before positions existed still
-  # loads (every tag at default). A var's repr is read back with Renpy::Expr.value.
+  # "vars" => [[name, repr], ...], "scope" => [[frame, name, repr], ...]},
+  # or nil when there is none. `at` and `scope` lines are separate so a slot
+  # written before they existed still loads (every tag at default, no
+  # scopes). A var's repr is read back with Renpy::Expr.value.
   def self.parse_save(dir, slot)
     path = slot_path(dir, slot)
     return nil unless File.exist?(path)
-    state = { "call" => [], "shown" => [], "at" => [], "vars" => [] }
+    state = { "call" => [], "shown" => [], "at" => [], "vars" => [], "scope" => [] }
     File.open(path, "r") do |f|
       f.each_line do |l|
         l = l.chomp
@@ -1117,6 +1135,10 @@ module Renpy
         when "var"
           name, repr = v.split(":", 2)
           state["vars"].push([name, repr]) unless repr.nil?
+        when "scope"
+          # frame:name[:repr]; no repr means the name was unset before the call.
+          frame, name, repr = v.split(":", 3)
+          state["scope"].push([frame.to_i, name, repr]) unless name.nil?
         end
       end
     end

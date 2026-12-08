@@ -184,7 +184,7 @@ else
     [:show, 4, "eileen happy", nil], [:with, 4, "dissolve", nil], [:say, 4, "Compiled hello.", "e"],
     [:say, 4, "Narrated line.", nil], [:assign, 4, "count", "count + (1)"], [:nvl, 4, "clear", nil],
     [:pause, 4, "0.5", nil], [:window, 4, "hide", nil], [:play, 4, 'sound "audio/beep.wav"', "sound"],
-    [:unknown, 4, "show screen hud", nil], [:call, 4, "legacy", nil], [:menu, 4, nil, nil],
+    [:show_screen, 4, "hud", nil], [:call, 4, "legacy", nil], [:menu, 4, nil, nil],
     [:say, 8, "Pick one.", nil], [:choice, 8, "Go left", nil], [:say, 12, "You went left.", "e"],
     [:jump, 12, "after", nil], [:choice, 8, "Go right", "flag"], [:say, 12, "You went right.", "e"],
     [:if, 4, "count > 1", nil], [:say, 8, "Big count.", "e"], [:else, 4, nil, nil],
@@ -205,7 +205,21 @@ legacy = rpyc.stmts[rpyc.labels["legacy"].to_i + 1]
 rpyc_errors.push "legacy say" unless legacy && legacy.kind == :say && legacy.text == "From a legacy rpyc."
 init_py = rpyc.stmts.select { |s| s.kind == :python_line && s.indent.zero? }.map(&:text)
 rpyc_errors.push "init python #{init_py.inspect}" unless init_py == ["init python:"]
-rpyc_errors.push "unknowns #{rpyc.unknowns.size}" unless rpyc.unknowns.map(&:last).include?("transform slide")
+rpyc_errors.push "unknowns #{rpyc.unknowns.inspect}" unless rpyc.unknowns.empty?
+# The compiled transform, show block and screen read as their source does.
+atl_src = Renpy::Script.parse("transform slide:\n    xalign 0.0\n    linear 0.5 xalign 1.0\n    repeat 2\n" \
+                              "show eileen happy:\n    ease 0.5 xalign 0.25\n    slide\n" \
+                              "screen hud():\n    vbox xalign 0.5:\n        text \"Compiled HUD\" size 20\n" \
+                              "        if seen:\n            textbutton \"Back\" action Return()\n", "src.rpy")
+rpyc_errors.push "transform slide #{rpyc.transforms['slide'].inspect}" unless
+  !atl_src.transforms["slide"].empty? && rpyc.transforms["slide"] == atl_src.transforms["slide"]
+shown = rpyc.stmts.find { |s| s.kind == :show && !s.who.nil? }
+rpyc_errors.push "show block #{shown.inspect}" unless
+  shown && shown.who == "game/script.rpyc:35" && rpyc.transforms[shown.who] == atl_src.transforms["src.rpy:5"]
+shape = lambda { |n| [n.kind, n.arg, n.props, n.children.map { |c| shape.call(c) }] }
+hud = rpyc.screens["hud"]
+rpyc_errors.push "screen hud #{hud.inspect}" unless
+  hud && hud.ignored.empty? && shape.call(hud.root) == shape.call(atl_src.screens["hud"].root)
 begin
   Renpy::Compiled.load("RENPY RPC2" + [2, 0, 0, 0, 0, 0].pack("V*"), "noslot.rpyc")
   rpyc_errors.push "missing slot 1 not refused"
@@ -370,7 +384,9 @@ module RGSS
     end
   end
   class Viewport < Stub; end
-  class Sprite < Stub; end
+  class Sprite < Stub
+    attr_accessor :x, :y
+  end
   class Window < Stub; end
   class Bitmap < Stub; end
   class Rect < Stub; end
@@ -419,6 +435,7 @@ module RGSS
   end
 end
 load File.join(mrblib, 'runtime.rb')
+load File.join(mrblib, 'transition.rb')
 load File.join(mrblib, 'controls.rb')
 FLOW_SRC = <<~RPY
   define max = 3
@@ -442,7 +459,7 @@ FLOW_SRC = <<~RPY
           else:
               bonus = -2
           import os
-          class Foo:
+          with open('f') as fh:
               bonus = -3
       while n < max:
           $ n += 1
@@ -488,7 +505,7 @@ Dir.mktmpdir do |tmp|
   flow_errors.push "dialogue #{said.inspect}, want #{want.inspect}" unless said == want
   flow_errors.push "hidden choice not reported" unless log.include?("[RENPY-CHOICE] hidden: Hidden (if n < max)")
   skipped = log.lines.grep(/\[RENPY-PY\]/).map(&:chomp)
-  want_skipped = ["[RENPY-PY] skipped: import os (os not provided)", "[RENPY-PY] skipped: class Foo:"]
+  want_skipped = ["[RENPY-PY] skipped: import os (os not provided)", "[RENPY-PY] skipped: with open('f') as fh:"]
   flow_errors.push "python skips #{skipped.inspect}" unless skipped == want_skipped
   flow_errors.push "renpy.pause not run" unless log.include?("[RENPY-PAUSE] renpy.pause(1) 60 frames") &&
                                                  log.include?("[RENPY-PAUSE] confirmed at 0/60")
@@ -571,6 +588,52 @@ Dir.mktmpdir do |tmp|
     puts "  ok: def/return/keywords, for/while/break/continue, subscript and tuple targets, imports, persistent"
   else
     py_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
+# Python classes, lambdas, comprehensions and try/except through the
+# interpreter: an init python class with a method, a runtime instance kept
+# out of the save slot (logged), and an exception caught by name.
+CLASS_SRC = <<~RPY
+  init python:
+      class Counter(object):
+          def __init__(self, start=0):
+              self.n = start
+          def bump(self, *steps):
+              self.n += sum(steps) if steps else 1
+              return self
+      tally = Counter(1)
+      evens = [x for x in range(7) if x % 2 == 0]
+  label start:
+      $ tally.bump(2, 3).bump()
+      python:
+          extra = Counter()
+          pick = max(evens, key=lambda v: -v)
+          try:
+              miss = {"a": 1}["b"]
+          except KeyError:
+              miss = "none"
+      "n [tally.n] pick [pick] miss [miss] [len(evens)]"
+      return
+RPY
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", CLASS_SRC)
+  proj = Renpy::Project.new(tmp)
+  cls_errors = []
+  log = quietly { RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {}) }
+  cls_errors.push "dialogue #{log.lines.grep(/DIALOGUE|RENPY\]/).inspect}" unless log.include?("[RENPY-DIALOGUE] n 7 pick 0 miss none 4")
+  cls_errors.push "except not logged" unless log.include?("[RENPY-PY] except KeyError: 'b'")
+  cls_errors.push "object save not logged" unless log.include?("[RENPY-PY] extra: Counter value not saved")
+  st = Renpy.parse_save(tmp, Renpy::AUTO_SLOT)
+  names = st.nil? ? [] : st["vars"].map { |n, _| n }.sort
+  cls_errors.push "slot vars #{names.inspect}" unless names == %w[miss pick]
+  if cls_errors.empty?
+    puts "== python classes"
+    puts "  ok: class/method/*args, lambda, comprehension, try/except, objects kept out of slots"
+  else
+    cls_errors.each { |m| warn "  FAIL #{m}" }
     exit 1
   end
 end
@@ -848,6 +911,178 @@ Dir.mktmpdir do |tmp|
   end
 end
 
+# Typewriter text (preferences.text_cps, {cps}, what_slow_cps): confirm
+# shows the rest of a stage, a timed {w} and {nw} wait for the typing, skip
+# and auto-forward. Then rollback restoring music, shown screens and
+# label-parameter scopes, a save keeping those scopes across a load, and a
+# side image that cannot load logged once.
+module RGSS
+  module Audio
+    def self.bgm_play(*_args); end
+
+    def self.bgm_stop; end
+
+    def self.se_play(*_args); end
+
+    def self.se_stop; end
+  end
+end
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    define slow = Character("S", what_slow_cps=30)
+    label start:
+        "instant"
+        "{cps=30}abcdef{/cps}{w}gh"
+        "{cps=30}ab{w=0.05}{/cps}c"
+        slow "xy{nw}"
+        extend "z"
+        $ preferences.text_cps = 60
+        "auto"
+        "skipped line"
+        "end"
+        return
+  RPY
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  key = lambda do |k|
+    quietly do
+      RGSS::Input.key = k
+      scene.update
+      RGSS::Input.key = nil
+    end
+  end
+  frames = ->(n) { quietly { n.times { scene.update } } }
+  said = ->(log) { log.lines.grep(/\[RENPY-DIALOGUE\]/).map { |l| l.chomp.sub("[RENPY-DIALOGUE] ", "") } }
+  shown = -> { scene.instance_variable_get(:@reveal_n) }
+  stage = -> { scene.instance_variable_get(:@say_stage) }
+  cps_errors = []
+  log = quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {}) }
+  cps_errors.push "instant line typed #{log.inspect}" if log.include?("[RENPY-CPS]")
+  log = key.call(RGSS::Input::C)
+  cps_errors.push "typing not started #{log.inspect}" unless log.include?("[RENPY-CPS] typing stage 0")
+  frames.call(4)
+  # 30 cps is 2 frames a character: 4 frames show "ab".
+  cps_errors.push "typed #{shown.call} after 4 frames" unless shown.call == 2
+  log = key.call(RGSS::Input::C)
+  cps_errors.push "confirm while typing #{log.inspect}" unless log.include?("[RENPY-CPS] shown at once") && said.call(log).empty?
+  log = key.call(RGSS::Input::C)
+  cps_errors.push "instant second stage #{log.inspect}" if log.include?("[RENPY-CPS] typing") || !said.call(log).empty?
+  log = key.call(RGSS::Input::C)
+  cps_errors.push "timed line #{log.inspect}" unless said.call(log) == ["{cps=30}ab{w=0.05}{/cps}c"]
+  # "ab" types in 4 frames; the 3-frame wait counts from that 4th frame.
+  frames.call(5)
+  cps_errors.push "timed wait ended during typing" unless stage.call.zero?
+  frames.call(1)
+  cps_errors.push "timed wait not done" unless stage.call == 1
+  log = key.call(RGSS::Input::C)
+  log += frames.call(4)
+  cps_errors.push "what_slow_cps + nw #{log.inspect}" unless said.call(log) == ["S: xy{nw}", "S: xy{nw}z"] &&
+                                                           log.include?("[RENPY-CPS] typed in 4 frames")
+  log = frames.call(2)
+  cps_errors.push "extend not typed #{log.inspect}" unless log.include?("[RENPY-CPS] typed in 2 frames")
+  log = key.call(RGSS::Input::A)
+  log += key.call(RGSS::Input::C)
+  cps_errors.push "preference line #{log.inspect}" unless said.call(log) == ["auto"] && log.include?("[RENPY-CPS] typing")
+  # 4 frames of typing at 60 cps; auto-forward's wait counts from the 4th.
+  wait = Renpy.auto_forward_frames("auto")
+  log = frames.call(4 + wait - 2)
+  cps_errors.push "auto forward ran early #{log.inspect}" unless said.call(log).empty?
+  log = frames.call(1)
+  cps_errors.push "auto forward #{log.inspect}" unless said.call(log) == ["skipped line"]
+  key.call(RGSS::Input::A)
+  log = key.call(RGSS::Input::CTRL)
+  cps_errors.push "skip #{log.inspect}" unless said.call(log) == ["end"] && log.include?("[RENPY-CPS] shown at once")
+  if cps_errors.empty?
+    puts "== typewriter text"
+    puts "  ok: {cps}, what_slow_cps, preferences.text_cps, confirm, {w=N}, {nw}+extend, auto, skip"
+  else
+    cps_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    define e = Character("E", image="e")
+    image side e = Movie(play="x.webm")
+    default name = "outer"
+    screen hud():
+        text "HUD"
+    label start:
+        play music "a.ogg"
+        "one"
+        show screen hud
+        play music "b.ogg" volume 0.5
+        call greet("A")
+        "back [name]"
+        return
+    label greet(name):
+        e "hi [name]"
+        e "again [name]"
+        stop music
+        hide screen hud
+        "three"
+        return
+  RPY
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  key = lambda do |k|
+    quietly do
+      RGSS::Input.key = k
+      scene.update
+      RGSS::Input.key = nil
+    end
+  end
+  said = ->(log) { log.lines.grep(/\[RENPY-DIALOGUE\]/).map { |l| l.chomp.sub("[RENPY-DIALOGUE] ", "") } }
+  store = -> { scene.instance_variable_get(:@store) }
+  screens = -> { scene.instance_variable_get(:@screens_shown).keys }
+  rb_errors = []
+  log = quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {}) }
+  log += key.call(RGSS::Input::C)
+  # The autosave of "hi A", inside the call, for the loads below.
+  save = File.read(Renpy.slot_path(tmp, Renpy::AUTO_SLOT))
+  rb_errors.push "save lacks scope #{save.inspect}" unless save.include?("scope=0:name:'outer'")
+  log += key.call(RGSS::Input::C)
+  log += key.call(RGSS::Input::C)
+  rb_errors.push "run #{said.call(log)}" unless said.call(log) == ["one", "E: hi A", "E: again A", "three"]
+  rb_errors.push "side image logged #{log.scan('side: "side e"').size} times" unless log.scan('side: "side e"').size == 1
+  log = key.call(RGSS::Input::L)
+  rb_errors.push "rollback #{log.inspect}" unless said.call(log) == ["E: again A"] && screens.call == ["hud"] &&
+                                                 log.include?("[RENPY-ROLLBACK] music \"b.ogg\"") &&
+                                                 log.include?("[RENPY-SCREEN] show hud")
+  log = key.call(RGSS::Input::C)
+  log += key.call(RGSS::Input::C)
+  rb_errors.push "return after rollback #{log.inspect}" unless said.call(log) == ["three", "back outer"] &&
+                                                              log.include?("return restores name")
+  log = key.call(RGSS::Input::L)
+  log += key.call(RGSS::Input::L)
+  log += key.call(RGSS::Input::L)
+  log += key.call(RGSS::Input::L)
+  rb_errors.push "rollback across the call #{log.inspect}" unless said.call(log).last == "one" && screens.call.empty? &&
+                                                                  store.call["name"] == "outer" &&
+                                                                  log.include?("[RENPY-ROLLBACK] music \"a.ogg\"") &&
+                                                                  scene.instance_variable_get(:@call_stack).empty?
+  # Loading the in-call save: the return restores the outer value.
+  File.write(Renpy.slot_path(tmp, 2), save)
+  log = quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, 0, -> {}, Renpy.parse_save(tmp, 2)) }
+  3.times { log += key.call(RGSS::Input::C) }
+  rb_errors.push "load with scope #{log.inspect}" unless said.call(log).last == "back outer"
+  # A save from before scopes were kept still loads; the return keeps the binding.
+  File.write(Renpy.slot_path(tmp, 3), save.lines.reject { |l| l.start_with?("scope=") }.join)
+  log = quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, 0, -> {}, Renpy.parse_save(tmp, 3)) }
+  3.times { log += key.call(RGSS::Input::C) }
+  rb_errors.push "old save #{log.inspect}" unless said.call(log).last == "back A"
+  if rb_errors.empty?
+    puts "== rollback state and saved scopes"
+    puts "  ok: music, shown screens, call scopes across rollback and load, side image failure logged once"
+  else
+    rb_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
 # Transitions: the spec helper, and the interpreter holding a blend across
 # frames until it ends or confirm skips it.
 spec_errors = []
@@ -855,7 +1090,7 @@ spec_errors = []
   "Dissolve(time=.25)" => { kind: "dissolve", frames: 15 },
   "fade" => { kind: "fade", out: 30, hold: 0, in: 30, color: "#000" },
   'Fade(0.5, 1, 0.5, color="#fff")' => { kind: "fade", out: 30, hold: 60, in: 30, color: "#fff" },
-  "None" => { kind: "none" }, "pixellate" => nil, "Dissolve(t)" => nil, "Fade(0.5)" => nil }.each do |src, want|
+  "None" => { kind: "none" }, "zoomin" => nil, "Dissolve(t)" => nil, "Fade(0.5)" => nil }.each do |src, want|
   got = Renpy.transition_spec(src)
   spec_errors.push "transition_spec #{src.inspect}: #{got.inspect}" unless got == want
 end
@@ -872,7 +1107,7 @@ Dir.mktmpdir do |tmp|
         "b"
         with Fade(0.1, 0.0, 0.1)
         "c"
-        with pixellate
+        with zoomin
         "d"
         with dissolve
   RPY
@@ -894,7 +1129,7 @@ Dir.mktmpdir do |tmp|
   want = ["[RENPY-WITH] dissolve 30 frames", "[RENPY-WITH] done at 30/30", "[RENPY-DIALOGUE] a",
           "[RENPY-WITH] dissolve 6 frames (slow)", "[RENPY-WITH] done at 6/6", "[RENPY-DIALOGUE] b",
           "[RENPY-WITH] fade 6+0+6 frames (Fade(0.1, 0.0, 0.1))", "[RENPY-WITH] skipped at 1/12",
-          "[RENPY-DIALOGUE] c", "[RENPY-WITH] pixellate (instant cut; not blended)", "[RENPY-DIALOGUE] d",
+          "[RENPY-DIALOGUE] c", "[RENPY-WITH] zoomin (instant cut; not blended)", "[RENPY-DIALOGUE] d",
           "[RENPY-WITH] dissolve 30 frames", "[RENPY-WITH] done at 30/30"]
   got = log.lines.map(&:chomp).select { |l| l.start_with?("[RENPY-WITH]", "[RENPY-DIALOGUE]") }
   spec_errors.push "transition run #{got.inspect}" unless got == want
@@ -905,6 +1140,105 @@ if spec_errors.empty?
   puts "  ok: Dissolve/Fade specs, blends held across frames, skipped by confirm"
 else
   spec_errors.each { |m| warn "  FAIL #{m}" }
+  exit 1
+end
+
+# Move, wipe, slide and punch transitions (transition.rb): the specs, the
+# still placement, and sprites sliding between their old and new places.
+mot_errors = []
+{ "move" => { kind: "move", frames: 30, warp: "linear", enter: nil, leave: nil },
+  "ease" => { kind: "move", frames: 30, warp: "ease", enter: nil, leave: nil },
+  "moveinright" => { kind: "move", frames: 30, warp: "linear", enter: "right", leave: nil },
+  "easeoutleft" => { kind: "move", frames: 30, warp: "ease", enter: nil, leave: "left" },
+  "MoveTransition(0.25, enter=offscreentop)" => { kind: "move", frames: 15, warp: "linear", enter: "top", leave: nil },
+  "wipeleft" => { kind: "crop", frames: 60, mode: "wipeleft" },
+  'CropMove(0.5, "irisout")' => { kind: "crop", frames: 30, mode: "irisout" },
+  "CropMove(1.0)" => { kind: "crop", frames: 60, mode: "slideright" },
+  "pushup" => { kind: "crop", frames: 60, mode: "pushup" },
+  "vpunch" => { kind: "punch", frames: 17, axis: "y" },
+  "pixellate" => { kind: "dissolve", frames: 60, approx: "Pixellate approximated as a dissolve" },
+  "ComposeTransition(dissolve, before=x)" => { kind: "dissolve", frames: 30,
+                                               approx: "ComposeTransition: before/after not applied" },
+  'MultipleTransition([False, dissolve, "bg", wipeleft, True])' =>
+    { kind: "crop", frames: 60, mode: "wipeleft",
+      approx: "MultipleTransition: intermediate scenes skipped; last transition only" },
+  'CropMove(1.0, "bogus")' => nil, "MoveTransition(t)" => nil }.each do |src, want|
+  got = Renpy.transition_spec(src)
+  mot_errors.push "transition_spec #{src.inspect}: #{got.inspect}" unless got == want
+end
+{ ["wipeleft", 0.5] => [[0, 0, 0, 0, 50, 40], nil],
+  ["wiperight", 0.5] => [[50, 0, 50, 0, 50, 40], nil],
+  ["slideleft", 0.25] => [[0, 0, 0, 0, 100, 40], [75, 0, 0, 0, 100, 40]],
+  ["pushdown", 0.5] => [[0, 20, 0, 0, 100, 40], [0, -20, 0, 0, 100, 40]],
+  ["irisout", 0.5] => [[0, 0, 0, 0, 100, 40], [25, 10, 25, 10, 50, 20]],
+  ["irisin", 0.5] => [[25, 10, 25, 10, 50, 20], nil] }.each do |(mode, p), want|
+  got = Renpy.crop_frame(mode, p, 100, 40)
+  mot_errors.push "crop_frame #{mode} #{p}: #{got.inspect}" unless got == want
+end
+punch = [0, 3, 6, 9, 12].map { |f| Renpy.punch_offset(f) }
+mot_errors.push "punch_offset #{punch.inspect}" unless punch == [10, 0, -10, 0, 10]
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    image a = "a.png"
+    image b = "b.png"
+    label start:
+        show a at left
+        "a"
+        show a at right with move
+        "b"
+        show b at center with moveinright
+        "c"
+        hide b with moveoutleft
+        "d"
+        scene with wipeleft
+        "e"
+        with vpunch
+        "f"
+        with move
+        "g"
+  RPY
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  mid = nil
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    tap = lambda do
+      RGSS::Input.key = RGSS::Input::C
+      scene.update
+      RGSS::Input.key = nil
+    end
+    tap.call
+    15.times { scene.update }
+    mid = scene.instance_variable_get(:@shown)["a"].x
+    15.times { scene.update }
+    tap.call
+    40.times { scene.update }
+    tap.call
+    40.times { scene.update }
+    tap.call
+    tap.call
+    tap.call
+    20.times { scene.update }
+    tap.call
+  end
+  want = ["[RENPY-DIALOGUE] a", "[RENPY-MOVE] a 0,720 -> 1280,720", "[RENPY-WITH] move linear 30 frames",
+          "[RENPY-WITH] done at 30/30", "[RENPY-DIALOGUE] b", "[RENPY-MOVE] b 1280,720 -> 640,720",
+          "[RENPY-WITH] move linear enter right 30 frames (moveinright)", "[RENPY-WITH] done at 30/30",
+          "[RENPY-DIALOGUE] c", "[RENPY-MOVE] b 640,720 -> 0,720",
+          "[RENPY-WITH] move linear leave left 30 frames (moveoutleft)", "[RENPY-WITH] done at 30/30",
+          "[RENPY-DIALOGUE] d", "[RENPY-WITH] crop wipeleft 60 frames", "[RENPY-WITH] skipped at 1/60",
+          "[RENPY-DIALOGUE] e", "[RENPY-WITH] punch y punch 17 frames (vpunch)", "[RENPY-WITH] done at 17/17",
+          "[RENPY-DIALOGUE] f", "[RENPY-WITH] move: nothing moved (instant)", "[RENPY-DIALOGUE] g"]
+  got = log.lines.map(&:chomp).select { |l| l.start_with?("[RENPY-WITH]", "[RENPY-DIALOGUE]", "[RENPY-MOVE]") }
+  mot_errors.push "motion run #{got.inspect}" unless got == want
+  mot_errors.push "move midpoint x=#{mid.inspect}" unless mid == 640
+end
+if mot_errors.empty?
+  puts "== move/wipe/slide transitions"
+  puts "  ok: MoveTransition/CropMove/PushMove/punch specs, still placement, sprites slid, confirm skips"
+else
+  mot_errors.each { |m| warn "  FAIL #{m}" }
   exit 1
 end
 
@@ -1039,9 +1373,12 @@ screen_errors = []
 sc = Renpy::Script.parse(SCREENS_SRC)
 screen_errors.push "screen lines became statements #{sc.stmts.map(&:kind).inspect}" unless sc.stmts.empty?
 screen_errors.push "screens #{sc.screens.keys.inspect}" unless sc.screens.keys == %w[say choice navigation ask]
-screen_errors.push "say ignored #{sc.screens['say'].ignored.inspect}" unless sc.screens["say"].ignored == ["use (line 10)"]
-screen_errors.push "choice ignored #{sc.screens['choice'].ignored.inspect}" unless sc.screens["choice"].ignored == ["for (line 14)"]
-screen_errors.push "navigation ignored" unless sc.screens["navigation"].ignored == ["key (line 22)"]
+%w[say choice navigation].each do |n|
+  screen_errors.push "#{n} ignored #{sc.screens[n].ignored.inspect}" unless sc.screens[n].ignored.empty?
+end
+got = Renpy.screen_problems(sc.screens["say"], sc.screens)
+screen_errors.push "say problems #{got.inspect}" unless got == ["say: use quick_menu: no such screen"]
+screen_errors.push "say params" unless sc.screens["say"].params == [["who", nil], ["what", nil]]
 ask = sc.screens["ask"]
 screen_errors.push "ask ignored #{ask.ignored.inspect}" unless ask.ignored.empty?
 frame = ask.root.children[0]
@@ -1052,23 +1389,79 @@ screen_errors.push "ask tree" unless frame.kind == :frame && frame.props == { "x
 nav = sc.screens["navigation"].root.children[0]
 screen_errors.push "nav props #{nav.props.inspect}" unless nav.props == { "xpos" => "60", "yalign" => "0.5", "spacing" => "10" }
 screen_errors.push "nav button" unless nav.children[0].arg == '_("Start")' && nav.children[0].props["action"] == "Start()"
-rows = Renpy.screen_rows(ask.root, { "mood" => "x" })
-want = [[:text, "Mood x"], [:space, 6], [:button, "Off", nil], [:space, 6],
-        [:button, "Set", 'SetVariable("mood", "set")'], [:space, 6], [:text, "locked"], [:space, 6],
-        [:space, 4], [:space, 6], [:button, "Away", 'Jump("away")']]
-screen_errors.push "rows #{rows.inspect}" unless rows == want
-rows = Renpy.screen_rows(ask.root, { "mood" => "set" })
-screen_errors.push "if branch rows" unless rows[6] == [:button, "Go", "[NullAction(), Return(5)]"]
+# Layout with 10px-per-character text, 28px rows and 24x32 images.
+LAYOUT_CTX = { measure: ->(s, _size) { [s.size * 10, 28] }, image: ->(_n) { [24, 32] } }.freeze
+def lay(screens, name, store, pos = [])
+  sc = screens[name]
+  ctx = LAYOUT_CTX.merge(store: store, screens: screens, timers: [], keys: [])
+  scope = Renpy::ScreenScope.new(Renpy.screen_bind(sc, pos, {}, store), store, store)
+  items = Renpy.screen_layout(sc, scope, ctx, 1280, 720).map { |it| [it.kind, it.x, it.y, it.w, it.h, it.text, it.action] }
+  [items, ctx]
+end
+# frame xalign 0.25 (84 wide: 60 + 12 padding a side) around a spacing-6 vbox.
+items, = lay(sc.screens, "ask", { "mood" => "x" })
+want = [[:frame, 299, 0, 84, 198, nil, nil], [:text, 311, 12, 60, 28, "Mood x", nil],
+        [:button, 311, 46, 46, 28, "Off", nil], [:button, 311, 80, 46, 28, "Set", 'SetVariable("mood", "set")'],
+        [:text, 311, 114, 60, 28, "locked", nil], [:button, 311, 158, 56, 28, "Away", 'Jump("away")']]
+screen_errors.push "ask layout #{items.inspect}" unless items == want
+items, = lay(sc.screens, "ask", { "mood" => "set" })
+screen_errors.push "if branch layout" unless items[4][5..] == ["Go", "[NullAction(), Return(5)]"]
+LAYOUT_SRC = <<~RPY
+  screen boxes(title, n=2):
+      default picked = 0
+      $ doubled = n * 2
+      hbox:
+          xpos 100 ypos 50
+          spacing 10
+          text title
+          text "[doubled] [picked]"
+          add "eileen"
+      grid 2 2:
+          ypos 200
+          spacing 4
+          for i, name in enumerate(["a", "bb", "ccc"]):
+              textbutton name action SetScreenVariable("picked", i + 1)
+          null
+      side "l c":
+          align (1.0, 1.0)
+          text "L"
+          vbox:
+              text "C1"
+              text "C2"
+      use row("x"):
+          text "inside"
+      timer 0.5 action Return("t")
+      key "K_ESCAPE" action Return("esc")
+      imagebutton idle "eileen" hover "eileen happy" action Return("img") pos (600, 600)
+  screen row(label):
+      frame:
+          xalign 0.5
+          has hbox
+          spacing 2
+          text label
+          transclude
+RPY
+lsc = Renpy::Script.parse(LAYOUT_SRC)
+screen_errors.push "layout ignored #{lsc.screens['boxes'].ignored.inspect}" unless lsc.screens["boxes"].ignored.empty?
+screen_errors.push "layout problems" unless Renpy.screen_problems(lsc.screens["boxes"], lsc.screens).empty?
+items, ctx = lay(lsc.screens, "boxes", {}, ["T"])
+want = [[:text, 100, 50, 10, 28, "T", nil], [:text, 120, 50, 30, 28, "4 0", nil], [:image, 160, 50, 24, 32, "eileen", nil],
+        [:button, 0, 200, 26, 28, "a", 'SetScreenVariable("picked", i + 1)'],
+        [:button, 50, 200, 36, 28, "bb", 'SetScreenVariable("picked", i + 1)'],
+        [:button, 0, 232, 46, 28, "ccc", 'SetScreenVariable("picked", i + 1)'],
+        [:text, 1250, 664, 10, 28, "L", nil], [:text, 1260, 664, 20, 28, "C1", nil], [:text, 1260, 692, 20, 28, "C2", nil],
+        [:frame, 592, 0, 96, 52, nil, nil], [:text, 604, 12, 10, 28, "x", nil], [:text, 616, 12, 60, 28, "inside", nil],
+        [:imagebutton, 600, 600, 24, 32, "eileen", 'Return("img")']]
+screen_errors.push "boxes layout #{items.inspect}" unless items == want
+screen_errors.push "timers/keys" unless ctx[:timers].size == 1 && ctx[:keys].size == 1
 got = Renpy.screen_actions('[SetVariable("a", [1, 2]), Return()]')
 screen_errors.push "actions #{got.inspect}" unless got == [["SetVariable", ['"a"', "[1, 2]"]], ["Return", []]]
 screen_errors.push "non-call action" unless Renpy.screen_actions("None") == [["None", nil]]
 screen_errors.push "tokens" unless Renpy.screen_tokens('textbutton "a b" action Return((1, 2)) xpos 3') ==
                                    ["textbutton", '"a b"', "action", "Return((1, 2))", "xpos", "3"]
-# frame xalign 0.25 places a 480x200 window; navigation's integer xpos is px.
-got = Renpy.screen_origin(ask.root, 480, 200, 1280, 720, {})
-screen_errors.push "origin #{got.inspect}" unless got == [200, 260]
-got = Renpy.screen_origin(sc.screens["navigation"].root, 480, 200, 1280, 720, {})
-screen_errors.push "nav origin #{got.inspect}" unless got == [60, 260]
+# navigation's integer xpos is pixels, its yalign 0.5 centres the vbox.
+items, = lay(sc.screens, "navigation", {})
+screen_errors.push "nav layout #{items.inspect}" unless items == [[:button, 60, 346, 66, 28, "Start", "Start()"]]
 Dir.mktmpdir do |tmp|
   Dir.mkdir("#{tmp}/game")
   File.write("#{tmp}/game/screens.rpy", SCREENS_SRC)
@@ -1113,9 +1506,107 @@ Dir.mktmpdir do |tmp|
   got = scene.instance_variable_get(:@store)["_return"]
   screen_errors.push "_return #{got.inspect}" unless got == 5
 end
+# The game's say and choice screens, a key and a timer in a called screen.
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/screens.rpy", LAYOUT_SRC + <<~RPY)
+    screen choice(items):
+        vbox:
+            for i in items:
+                textbutton i.caption action i.action
+    screen say(who, what):
+        window:
+            xalign 0.5
+            yalign 1.0
+            xsize 1000
+            ysize 180
+            text what id "what"
+  RPY
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    label start:
+        call screen boxes("T")
+        "esc [_return]"
+        call screen boxes("U")
+        "timer [_return]"
+        menu:
+            "One":
+                "picked one"
+            "Two":
+                "picked two"
+        "end"
+  RPY
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  index = nil
+  press = lambda do |k|
+    RGSS::Input.key = k
+    scene.update
+    RGSS::Input.key = nil
+  end
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    [RGSS::Input::C, RGSS::Input::B, RGSS::Input::C].each { |k| press.call(k) }
+    30.times { press.call(nil) }
+    [RGSS::Input::C, RGSS::Input::DOWN].each { |k| press.call(k) }
+    index = scene.instance_variable_get(:@choice_view).instance_variable_get(:@index)
+    [RGSS::Input::C, RGSS::Input::C].each { |k| press.call(k) }
+  end
+  said = log.lines.grep(/\[RENPY-DIALOGUE\]/).map { |l| l.chomp.sub("[RENPY-DIALOGUE] ", "") }
+  screen_errors.push "game screens dialogue #{said.inspect}" unless said == ["esc esc", "timer t", "picked two", "end"]
+  screen_errors.push "choice screen cursor #{index.inspect}" unless index == 1
+  ["[RENPY-SCREEN] say: window 140,540 1000x180 from the game's screen",
+   '[RENPY-SCREEN] call pick "a"', '[RENPY-SCREEN] action SetScreenVariable("picked", i + 1)',
+   '[RENPY-SCREEN] boxes: key "K_ESCAPE": accepted', '[RENPY-SCREEN] action Return("esc")',
+   '[RENPY-SCREEN] boxes: timer 0.5 fired', '[RENPY-SCREEN] action Return("t")',
+   "[RENPY-SCREEN] choice: 2 options through the game's screen"].each do |want_line|
+    screen_errors.push "game screens log lacks #{want_line}" unless log.include?(want_line)
+  end
+end
+# The game's main_menu as the title, and the fallbacks to the built-in one.
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", "label start:\n    \"hi\"\n")
+  menu_src = <<~RPY
+    screen main_menu():
+        add "bg"
+        frame:
+            xalign 0.5
+            has vbox
+            textbutton "Prefs" action ShowMenu("preferences")
+            textbutton "Start" action Start()
+            textbutton "Load" action ShowMenu("load")
+            textbutton "Quit" action Quit(confirm=False)
+  RPY
+  File.write("#{tmp}/game/screens.rpy", menu_src)
+  started = false
+  menu = nil
+  log = quietly do
+    menu = RenpyVN.game_main_menu(Renpy::Project.new(tmp), -> { started = true }, ->(_s) {})
+    [RGSS::Input::DOWN, RGSS::Input::C, RGSS::Input::B, RGSS::Input::UP, RGSS::Input::C].each do |k|
+      RGSS::Input.key = k
+      menu.update
+      RGSS::Input.key = nil
+    end
+  end
+  screen_errors.push "main_menu not started" unless started && menu.is_a?(RenpyVN::ScreenMenuScene)
+  ["[RENPY-SCREEN] main_menu: the game's screen is the title",
+   '[RENPY-SCREEN] main_menu: action ShowMenu("preferences"): not supported here; button off',
+   '[RENPY-SCREEN] main_menu pick "Load"', "[RENPY-SLOTS] Load: 4 slots",
+   '[RENPY-SCREEN] main_menu pick "Start"', "[RENPY-SCREEN] action Start()"].each do |want_line|
+    screen_errors.push "main_menu log lacks #{want_line}" unless log.include?(want_line)
+  end
+  { "    bar value 1\n" => "main_menu: not drawable (main_menu: bar (line 10)); built-in title",
+    "" => nil }.each do |extra, want_line|
+    File.write("#{tmp}/game/screens.rpy", menu_src.sub("Start()", "NullAction()") + extra)
+    got = :unset
+    log = quietly { got = RenpyVN.game_main_menu(Renpy::Project.new(tmp), -> {}, ->(_s) {}) }
+    want_line ||= "main_menu: no Start() button; built-in title"
+    screen_errors.push "main_menu fallback #{log.inspect}" unless got.nil? && log.include?("[RENPY-SCREEN] #{want_line}")
+  end
+end
 if screen_errors.empty?
   puts "== screens"
-  puts "  ok: template-shaped screens parse, rows, actions, call screen flow"
+  puts "  ok: template-shaped screens parse, layout, actions, call screen flow, game title/say/choice screens"
 else
   screen_errors.each { |m| warn "  FAIL #{m}" }
   exit 1
