@@ -81,7 +81,7 @@ if [ "$MODE" = "refusal" ]; then
 elif [ "$MODE" = "rpyc" ]; then
   echo "$OUT" | grep -q 'game/script.rpyc: compiled script loaded' || { echo "boot_check: script.rpyc not loaded; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-BG\] bg room -> game/bg.png' || { echo "boot_check: compiled image statement not drawn; full output:"; echo "$OUT"; exit 1; }
-  echo "$OUT" | grep -q '\[RENPY-DIALOGUE\] e: Compiled hello.' || { echo "boot_check: compiled dialogue missing; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -q '\[RENPY-DIALOGUE\] Eileen: Compiled hello.' || { echo "boot_check: compiled dialogue missing; full output:"; echo "$OUT"; exit 1; }
 elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -q '\[RENPY-CHOICE-PLAY\] picked="Go right"' || { echo "boot_check: second choice not picked; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q 'dialogue="Eileen: You went right."' || { echo "boot_check: right branch dialogue missing; full output:"; echo "$OUT"; exit 1; }
