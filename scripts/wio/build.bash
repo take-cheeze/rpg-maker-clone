@@ -103,6 +103,7 @@ grep -E "region \`[A-Z]+' overflowed by [0-9]+ bytes" "$log" || true
 # With --noinhibit-exec pio still exits non-zero on the overflow; the ELF must exist all the same.
 [ -s "$elf" ] || { echo "error: pio run -e wio (exit $rc) wrote no $elf" >&2; exit 1; }
 ruby "$root/scripts/wio/vector_table_check.rb" "$elf"
+ruby "$root/scripts/wio/float_printf_check.rb" "$elf"
 if [ "${WIO_QSPI_XIP:-1}" != 0 ]; then
   [ "$rc" = 0 ] || { echo "error: pio run -e wio failed (exit $rc)" >&2; exit 1; }
   ruby "$root/scripts/wio/qspi_xip_check.rb" "$elf" "$toolchain/arm-none-eabi-"
