@@ -23,12 +23,14 @@ module Renpy
   #   :assign (`$ name = expr`; `+=`/`-=` are folded into the expression)
   #   :if :elif :while (text = condition) :else -- blocks by indentation
   #   :choice (who = its `if` condition, or nil)
+  #   :call_screen :show_screen :hide_screen (text = screen name); `screen`
+  #   blocks are not statements, they land in #screens (screen.rb)
   #   :python_line (other `$` lines, `python:`/`init python:` openers and
   #   their bodies -- skipped, logged) :unknown (logged, skipped)
   #   :transform (text = name; its ATL body is in #transforms, not stmts)
   #   :show with an ATL block: who = its #transforms key
   class Script
-    attr_reader :stmts, :labels, :defines, :defaults, :images, :unknowns, :transforms
+    attr_reader :stmts, :labels, :defines, :defaults, :images, :unknowns, :transforms, :screens
 
     def self.parse(text, name = "<script>")
       new(text, name)
@@ -43,6 +45,7 @@ module Renpy
       @unknowns = []
       # Name -> ATL instructions; a `show ...:` block is keyed "file:line".
       @transforms = {}
+      @screens = {}
       logical = join_lines(text)
       indent_stack = [0]
       block_stack = [nil]
@@ -52,6 +55,9 @@ module Renpy
       py_stack = []
       # An ATL block's body is ATL, not statements: [opener indent, key, lines].
       atl = nil
+      # The `screen` being read: [name, line, indent, body lines]; its body
+      # is screen language, collected whole for Renpy.parse_screen.
+      scr = nil
       logical.each_with_index do |(ln, raw), i|
         next if raw.strip.empty? || raw.strip.start_with?("#")
         indent = raw[/\A */].size
@@ -63,12 +69,25 @@ module Renpy
           end_atl(atl, name)
           atl = nil
         end
+        unless scr.nil?
+          if indent > scr[2]
+            body = strip_comment(raw.strip)
+            scr[3].push([ln, indent, body]) unless body.empty?
+            next
+          end
+          @screens[scr[0]] = Renpy.parse_screen(scr[0], scr[1], scr[3])
+          scr = nil
+        end
         while !py_stack.empty? && indent <= py_stack.last
           py_stack.pop
         end
         if !py_stack.empty?
           stmt = Stmt.new(:python_line, indent, raw.strip, nil, ln)
           @stmts.push(stmt)
+          next
+        end
+        if (m = strip_comment(raw.strip).match(/\Ascreen\s+([A-Za-z_]\w*).*:\z/m))
+          scr = [m[1], ln, indent, []]
           next
         end
         stmt = classify(raw, ln)
@@ -107,6 +126,7 @@ module Renpy
         _ = block_stack
       end
       end_atl(atl, name) unless atl.nil?
+      @screens[scr[0]] = Renpy.parse_screen(scr[0], scr[1], scr[3]) unless scr.nil?
     end
 
     # Block context of stmt index in a flat list: the enclosing :menu, if any.
@@ -120,6 +140,8 @@ module Renpy
       end
       nil
     end
+
+    SCREEN_STMTS = { "call" => :call_screen, "show" => :show_screen, "hide" => :hide_screen }.freeze
 
     private
 
@@ -253,6 +275,9 @@ module Renpy
       end
       if (say = split_say(line))
         return mk.call(:say, say[1], say[0])
+      end
+      if (m = line.match(/\A(call|show|hide)\s+screen\s+([A-Za-z_]\w*)/))
+        return mk.call(SCREEN_STMTS[m[1]], m[2])
       end
       if (m = line.match(/\Ajump\s+([A-Za-z_]\w*)/))
         return mk.call(:jump, m[1])
@@ -897,7 +922,7 @@ module Renpy
   class Project
     # rpyc_only: loose .rpyc files with no .rpy. compiled: the .rpyc scripts
     # that loaded; compiled_failed: [name, message] for those that did not.
-    attr_reader :dir, :stmts, :labels, :defines, :defaults, :images, :unknowns, :transforms,
+    attr_reader :dir, :stmts, :labels, :defines, :defaults, :images, :unknowns, :transforms, :screens,
                 :rpyc_only, :rpa_files, :archives, :compiled, :compiled_failed
 
     def self.project?(dir)
@@ -922,6 +947,7 @@ module Renpy
       @images = {}
       @unknowns = []
       @transforms = {}
+      @screens = {}
       @rpyc_only = []
       @rpa_files = []
       @archives = {}
@@ -1049,6 +1075,7 @@ module Renpy
       sc.images.each { |k, v| @images[k] = v.to_s.gsub(/\A["']|["']\z/, "") }
       sc.unknowns.each { |u| @unknowns.push(u) }
       sc.transforms.each { |k, v| @transforms[k] = v }
+      sc.screens.each { |k, v| @screens[k] = v }
     end
   end
 end

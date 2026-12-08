@@ -27,6 +27,6 @@ MRuby::Gem::Specification.new('mruby-renpy') do |spec|
   # pickle reader, which Project opens at load; rpyc.rb's Renpy::Compiled
   # turns .rpyc ASTs into Script's statements; runtime.rb's RenpyVN boot
   # class depends on all of the above plus mruby-rgss's shared RGSS
-  # namespace.
-  spec.rbfiles = %w[script atl expr archive rpyc runtime].map { |name| "#{dir}/mrblib/#{name}.rb" }
+  # namespace; screen.rb reopens its PlayScene for the screen language.
+  spec.rbfiles = %w[script atl expr archive rpyc runtime screen].map { |name| "#{dir}/mrblib/#{name}.rb" }
 end

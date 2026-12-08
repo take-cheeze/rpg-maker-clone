@@ -20,6 +20,9 @@ load File.join(mrblib, 'atl.rb')
 load File.join(mrblib, 'expr.rb')
 load File.join(mrblib, 'archive.rb')
 load File.join(mrblib, 'rpyc.rb')
+# screen.rb's parser runs at parse time; its PlayScene part is reopened
+# again by runtime.rb below.
+load File.join(mrblib, 'screen.rb')
 
 # The game build gets zlib from mruby-rgss's native RGSS.zlib_inflate; under
 # CRuby the stdlib stands in, the same method name so archive.rb is the code
@@ -65,8 +68,23 @@ class Checker
     project.unknowns.each { |name, ln, line| puts "  unknown: #{name}:#{ln}: #{line}" }
     check_images(project, dir)
     check_speakers(project, dir)
+    check_screens(project)
   rescue Renpy::Error, SystemCallError => e
     fail "#{dir}: #{e.class}: #{e.message}"
+  end
+
+  # Screens parse into trees; a called or shown screen no .rpy defines is a
+  # note (it may come from a compiled script, which keeps screens unknown).
+  def check_screens(project)
+    return if project.screens.empty?
+    puts "  screens: #{project.screens.keys.sort.join(' ')}"
+    project.screens.each_value do |sc|
+      puts "  note: screen #{sc.name} ignores #{sc.ignored.join(', ')}" unless sc.ignored.empty?
+    end
+    project.stmts.each do |s|
+      next unless %i[call_screen show_screen].include?(s.kind) && !project.screens.key?(s.text)
+      puts "  note: #{s.kind} #{s.text}: no such screen"
+    end
   end
 
   # Every say's speaker resolves through Renpy.speaker, as the runtime does;
@@ -629,6 +647,133 @@ if atl_errors.empty?
   puts "  ok: transform/show blocks, warpers, frame stepping, repeat, runtime"
 else
   atl_errors.each { |m| warn "  FAIL #{m}" }
+  exit 1
+end
+
+# The screen language subset: a Ren'Py-template-shaped screens.rpy parses
+# without a single unknown statement, the subset's tree and rows come out
+# as written, and `call screen` runs actions through the interpreter.
+SCREENS_SRC = <<~RPY
+  screen say(who, what):
+      style_prefix "say"
+      window:
+          id "window"
+          if who is not None:
+              window:
+                  id "namebox"
+                  text who id "who"
+          text what id "what"
+      use quick_menu
+  screen choice(items):
+      style_prefix "choice"
+      vbox:
+          for i in items:
+              textbutton i.caption action i.action
+  screen navigation():
+      vbox:
+          xpos 60
+          yalign 0.5
+          spacing 10
+          textbutton _("Start") action Start()
+          key "game_menu" action ShowMenu("save")
+  screen ask():
+      frame:
+          xalign 0.25
+          vbox:
+              spacing 6
+              label "Mood [mood]"
+              textbutton "Off"
+              textbutton "Set" action SetVariable("mood", "set")
+              if mood == "set":
+                  textbutton "Go" action [NullAction(), Return(5)]
+              else:
+                  text "locked"
+              null height 4
+              textbutton "Away" action Jump("away")
+RPY
+screen_errors = []
+sc = Renpy::Script.parse(SCREENS_SRC)
+screen_errors.push "screen lines became statements #{sc.stmts.map(&:kind).inspect}" unless sc.stmts.empty?
+screen_errors.push "screens #{sc.screens.keys.inspect}" unless sc.screens.keys == %w[say choice navigation ask]
+screen_errors.push "say ignored #{sc.screens['say'].ignored.inspect}" unless sc.screens["say"].ignored == ["use (line 10)"]
+screen_errors.push "choice ignored #{sc.screens['choice'].ignored.inspect}" unless sc.screens["choice"].ignored == ["for (line 14)"]
+screen_errors.push "navigation ignored" unless sc.screens["navigation"].ignored == ["key (line 22)"]
+ask = sc.screens["ask"]
+screen_errors.push "ask ignored #{ask.ignored.inspect}" unless ask.ignored.empty?
+frame = ask.root.children[0]
+vbox = frame.children[0]
+screen_errors.push "ask tree" unless frame.kind == :frame && frame.props == { "xalign" => "0.25" } &&
+                                    vbox.kind == :vbox &&
+                                    vbox.children.map(&:kind) == %i[text textbutton textbutton if else null textbutton]
+nav = sc.screens["navigation"].root.children[0]
+screen_errors.push "nav props #{nav.props.inspect}" unless nav.props == { "xpos" => "60", "yalign" => "0.5", "spacing" => "10" }
+screen_errors.push "nav button" unless nav.children[0].arg == '_("Start")' && nav.children[0].props["action"] == "Start()"
+rows = Renpy.screen_rows(ask.root, { "mood" => "x" })
+want = [[:text, "Mood x"], [:space, 6], [:button, "Off", nil], [:space, 6],
+        [:button, "Set", 'SetVariable("mood", "set")'], [:space, 6], [:text, "locked"], [:space, 6],
+        [:space, 4], [:space, 6], [:button, "Away", 'Jump("away")']]
+screen_errors.push "rows #{rows.inspect}" unless rows == want
+rows = Renpy.screen_rows(ask.root, { "mood" => "set" })
+screen_errors.push "if branch rows" unless rows[6] == [:button, "Go", "[NullAction(), Return(5)]"]
+got = Renpy.screen_actions('[SetVariable("a", [1, 2]), Return()]')
+screen_errors.push "actions #{got.inspect}" unless got == [["SetVariable", ['"a"', "[1, 2]"]], ["Return", []]]
+screen_errors.push "non-call action" unless Renpy.screen_actions("None") == [["None", nil]]
+screen_errors.push "tokens" unless Renpy.screen_tokens('textbutton "a b" action Return((1, 2)) xpos 3') ==
+                                   ["textbutton", '"a b"', "action", "Return((1, 2))", "xpos", "3"]
+# frame xalign 0.25 places a 480x200 window; navigation's integer xpos is px.
+got = Renpy.screen_origin(ask.root, 480, 200, 1280, 720, {})
+screen_errors.push "origin #{got.inspect}" unless got == [200, 260]
+got = Renpy.screen_origin(sc.screens["navigation"].root, 480, 200, 1280, 720, {})
+screen_errors.push "nav origin #{got.inspect}" unless got == [60, 260]
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/screens.rpy", SCREENS_SRC)
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    default mood = "none"
+    label start:
+        show screen ask
+        hide screen ask
+        call screen missing
+        call screen ask
+        "got [_return] [mood]"
+        call screen ask
+        "not reached"
+    label away:
+        "away [mood]"
+        return
+  RPY
+  proj = Renpy::Project.new(tmp)
+  quit = false
+  scene = nil
+  press = lambda do |k|
+    RGSS::Input.key = k
+    scene.update
+    RGSS::Input.key = nil
+  end
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> { quit = true })
+    # Set (the first live button), then down to Go, which Set made appear;
+    # at the second call, down twice to Away.
+    [RGSS::Input::C, RGSS::Input::DOWN, RGSS::Input::C, RGSS::Input::C,
+     RGSS::Input::DOWN, RGSS::Input::DOWN, RGSS::Input::C, RGSS::Input::C].each { |k| press.call(k) }
+  end
+  said = log.lines.grep(/\[RENPY-DIALOGUE\]/).map { |l| l.chomp.sub("[RENPY-DIALOGUE] ", "") }
+  screen_errors.push "screen dialogue #{said.inspect}" unless said == ["got 5 set", "away set"]
+  ['[RENPY-SCREEN] show ask', '[RENPY-SCREEN] hide ask', '[RENPY-SCREEN] call: no screen "missing"',
+   '[RENPY-SCREEN] call ask', '[RENPY-SCREEN] call pick "Set"', '[RENPY-SCREEN] action SetVariable("mood", "set")',
+   '[RENPY-SCREEN] action NullAction()', '[RENPY-SCREEN] action Return(5)',
+   '[RENPY-SCREEN] action Jump("away")'].each do |want_line|
+    screen_errors.push "log lacks #{want_line}" unless log.include?(want_line)
+  end
+  screen_errors.push "script did not end" unless quit
+  got = scene.instance_variable_get(:@store)["_return"]
+  screen_errors.push "_return #{got.inspect}" unless got == 5
+end
+if screen_errors.empty?
+  puts "== screens"
+  puts "  ok: template-shaped screens parse, rows, actions, call screen flow"
+else
+  screen_errors.each { |m| warn "  FAIL #{m}" }
   exit 1
 end
 

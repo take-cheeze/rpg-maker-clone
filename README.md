@@ -900,6 +900,9 @@
   `linear`/`ease`/`easein`/`easeout`, `pause` and `repeat`; other ATL lines
   and transforms are skipped with a log. Dialogue and NVL text
   word-wrap to the window (CJK breaks between characters).
+- `call screen` / `show screen` / `hide screen` run a basic screen-language
+  subset (boxes, `text`, `textbutton` with `Return`/`Jump`/`SetVariable`
+  actions, `if`), drawn as one vertical stack in a window.
 
 ### Window title
 - The window is named after the game that is running, so the desktop (and the

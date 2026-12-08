@@ -514,3 +514,36 @@ assert "Renpy.speaker follows a redefined narrator and stops kind cycles" do
   assert_equal({ name: nil, kind: "nvl" }, Renpy.speaker(defs, nil))
   assert_equal "A", Renpy.speaker(defs, "a")[:name]
 end
+
+# ---- Screens --------------------------------------------------------------
+
+assert "Renpy::Script reads screen blocks and screen statements" do
+  src = "screen ask(x=1):\n    frame:\n        xalign 0.5\n        vbox:\n            spacing 4\n" \
+        "            text \"Hi [n]\"\n            textbutton \"Go\" action Return(1)\n" \
+        "            if n > 1:\n                textbutton \"Big\" action Jump(\"b\")\n            use other\n" \
+        "label start:\n    show screen ask\n    call screen ask(2)\n    hide screen ask\n"
+  sc = Renpy::Script.parse(src)
+  assert_equal [:label, :show_screen, :call_screen, :hide_screen], sc.stmts.map(&:kind)
+  assert_equal ["ask", "ask", "ask"], sc.stmts[1..3].map(&:text)
+  assert_equal 0, sc.unknowns.size
+  ask = sc.screens["ask"]
+  assert_equal ["use (line 10)"], ask.ignored
+  assert_equal({ "xalign" => "0.5" }, ask.root.children[0].props)
+  assert_equal [[:text, "Hi 1"], [:space, 4], [:button, "Go", "Return(1)"]],
+               Renpy.screen_rows(ask.root, { "n" => 1 })
+  assert_equal [:button, "Big", 'Jump("b")'], Renpy.screen_rows(ask.root, { "n" => 2 }).last
+end
+
+assert "Renpy.screen_actions splits action lists" do
+  assert_equal [["Return", ["1"]]], Renpy.screen_actions("Return(1)")
+  assert_equal [["SetVariable", ['"v"', "[1, 2]"]], ["Return", []]],
+               Renpy.screen_actions('[SetVariable("v", [1, 2]), Return()]')
+  assert_equal [["None", nil]], Renpy.screen_actions("None")
+end
+
+assert "Renpy.screen_origin honors align and pixel or fraction pos" do
+  root = Renpy::Script.parse("screen s():\n    xpos 10\n    ypos 0.5\n    text \"a\"\n").screens["s"].root
+  assert_equal [10, 360], Renpy.screen_origin(root, 100, 100, 1280, 720, {})
+  root = Renpy::Script.parse("screen s():\n    text \"a\"\n").screens["s"].root
+  assert_equal [590, 310], Renpy.screen_origin(root, 100, 100, 1280, 720, {})
+end
