@@ -33,6 +33,7 @@ pio pkg install -s -e wio
 pio pkg install -s -e wio_sd_upload
 pio_home="${PLATFORMIO_CORE_DIR:-$HOME/.platformio}"
 toolchain="$pio_home/packages/toolchain-gccarmnoneeabi/bin"
+export PATH="$toolchain:$PATH"
 framework="$pio_home/packages/framework-arduino-samd-seeed"
 
 if [ "${WIO_MRBBC:-0}" != 1 ]; then
