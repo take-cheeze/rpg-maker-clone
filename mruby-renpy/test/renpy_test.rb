@@ -231,6 +231,140 @@ assert "Renpy::Archive refuses non-RPA files" do
   assert_raise(Renpy::Error) { Renpy::Archive.new(__FILE__) }
 end
 
+assert "Renpy::Unpickler reads signed and long integers without bignums" do
+  # BININT -2, LONG1 0xff (-1), LONG1 0x00 0x80 (-32768), LONG1 5 bytes (raw)
+  blob = ("\x80\x02" "\x28" "\x4a\xfe\xff\xff\xff" "\x8a\x01\xff" "\x8a\x02\x00\x80" \
+          "\x8a\x05\xef\xbe\xad\xde\x00" "\x74" "\x2e").b
+  v = Renpy::Unpickler.new(blob).run
+  assert_equal [-2, -1, -32768, true], [v[0], v[1], v[2], v[3].is_a?(Renpy::PyObject)]
+  assert_equal "builtins.int", v[3].cls
+end
+
+assert "Renpy::Unpickler rebuilds objects as data and maps containers" do
+  # GLOBAL renpy.ast Say, EMPTY_TUPLE, NEWOBJ, EMPTY_DICT, "what"="hi",
+  # BUILD; then REDUCE builtins.set(["a"]) -- a list, never a call.
+  blob = ("\x80\x02" "\x28" "\x63renpy.ast\nSay\n" "\x29\x81" "\x7d\x8c\x04what\x8c\x02hi\x73" "\x62" \
+          "\x63builtins\nset\n" "\x5d\x8c\x01a\x61\x85\x52" "\x74" "\x2e").b
+  say, set = Renpy::Unpickler.new(blob).run
+  assert_equal ["renpy.ast.Say", "Say", "hi"], [say.cls, say.short, say["what"]]
+  assert_equal ["a"], set
+end
+
+assert "Renpy::Unpickler keeps a non-dict BUILD state whole" do
+  # PyCode-style tuple state (1, "x = 1").
+  blob = ("\x80\x02" "\x63renpy.ast\nPyCode\n" "\x29\x81" "\x4b\x01\x8c\x05x = 1\x86" "\x62" "\x2e").b
+  code = Renpy::Unpickler.new(blob).run
+  assert_equal [1, "x = 1"], code.state
+end
+
+assert "Renpy::Unpickler refuses an unset memo slot" do
+  assert_raise(Renpy::Error) { Renpy::Unpickler.new("\x80\x02\x68\x05\x2e".b).run }
+end
+
+# ---- Compiled (.rpyc) --------------------------------------------------------
+# A protocol-4 pickle of (data, [Label start: Say, Menu, Return]) in Ren'Py 8's
+# cslot state shape, as scripts/renpy/gen_rpyc_fixture.py writes it.
+RPYC_TEST_AST = (
+  "\x80\x04\x95\xf1\x01\x00\x00\x00\x00\x00\x00\x7d\x5d\x8c\x09\x72" \
+  "\x65\x6e\x70\x79\x2e\x61\x73\x74\x94\x8c\x05\x4c\x61\x62\x65\x6c" \
+  "\x93\x29\x81\x4e\x7d\x28\x8c\x08\x66\x69\x6c\x65\x6e\x61\x6d\x65" \
+  "\x94\x8c\x0f\x67\x61\x6d\x65\x2f\x73\x63\x72\x69\x70\x74\x2e\x72" \
+  "\x70\x79\x94\x8c\x0a\x6c\x69\x6e\x65\x6e\x75\x6d\x62\x65\x72\x94" \
+  "\x4b\x01\x8c\x0a\x63\x6f\x6c\x5f\x6f\x66\x66\x73\x65\x74\x94\x4b" \
+  "\x00\x8c\x04\x6e\x65\x78\x74\x94\x4e\x8c\x05\x5f\x6e\x61\x6d\x65" \
+  "\x8c\x05\x73\x74\x61\x72\x74\x8c\x05\x62\x6c\x6f\x63\x6b\x5d\x28" \
+  "\x68\x00\x8c\x03\x53\x61\x79\x93\x94\x29\x81\x4e\x7d\x28\x68\x01" \
+  "\x68\x02\x68\x03\x4b\x02\x68\x04\x4b\x00\x68\x05\x4e\x8c\x03\x77" \
+  "\x68\x6f\x94\x8c\x01\x65\x8c\x04\x77\x68\x61\x74\x94\x8c\x02\x68" \
+  "\x69\x8c\x05\x77\x69\x74\x68\x5f\x94\x4e\x8c\x0a\x61\x74\x74\x72" \
+  "\x69\x62\x75\x74\x65\x73\x94\x4e\x75\x86\x62\x68\x00\x8c\x04\x4d" \
+  "\x65\x6e\x75\x93\x29\x81\x4e\x7d\x28\x68\x01\x68\x02\x68\x03\x4b" \
+  "\x03\x68\x04\x4b\x00\x68\x05\x4e\x8c\x05\x69\x74\x65\x6d\x73\x5d" \
+  "\x28\x8c\x01\x61\x8c\x04\x54\x72\x75\x65\x5d\x68\x00\x8c\x04\x4a" \
+  "\x75\x6d\x70\x93\x29\x81\x4e\x7d\x28\x68\x01\x68\x02\x68\x03\x4b" \
+  "\x04\x68\x04\x4b\x00\x68\x05\x4e\x8c\x06\x74\x61\x72\x67\x65\x74" \
+  "\x8c\x01\x78\x8c\x0a\x65\x78\x70\x72\x65\x73\x73\x69\x6f\x6e\x94" \
+  "\x89\x8c\x0c\x67\x6c\x6f\x62\x61\x6c\x5f\x6c\x61\x62\x65\x6c\x8c" \
+  "\x00\x75\x86\x62\x61\x87\x8c\x01\x62\x8c\x10\x72\x65\x6e\x70\x79" \
+  "\x2e\x61\x73\x74\x73\x75\x70\x70\x6f\x72\x74\x8c\x06\x50\x79\x45" \
+  "\x78\x70\x72\x93\x8c\x01\x66\x68\x02\x4b\x01\x87\x81\x5d\x68\x06" \
+  "\x29\x81\x4e\x7d\x28\x68\x01\x68\x02\x68\x03\x4b\x06\x68\x04\x4b" \
+  "\x00\x68\x05\x4e\x68\x07\x4e\x68\x08\x8c\x02\x62\x21\x68\x09\x4e" \
+  "\x68\x0a\x4e\x75\x86\x62\x61\x87\x65\x8c\x03\x73\x65\x74\x4e\x68" \
+  "\x09\x4e\x8c\x0b\x68\x61\x73\x5f\x63\x61\x70\x74\x69\x6f\x6e\x89" \
+  "\x8c\x09\x61\x72\x67\x75\x6d\x65\x6e\x74\x73\x4e\x8c\x0e\x69\x74" \
+  "\x65\x6d\x5f\x61\x72\x67\x75\x6d\x65\x6e\x74\x73\x4e\x75\x86\x62" \
+  "\x68\x00\x8c\x06\x52\x65\x74\x75\x72\x6e\x93\x29\x81\x4e\x7d\x28" \
+  "\x68\x01\x68\x02\x68\x03\x4b\x07\x68\x04\x4b\x00\x68\x05\x4e\x68" \
+  "\x0b\x4e\x75\x86\x62\x65\x75\x86\x62\x61\x86\x2e").b
+
+def rpyc_node(cls, attrs)
+  n = Renpy::PyObject.new("renpy.ast.#{cls}", [])
+  attrs.each { |k, v| n.attrs[k] = v }
+  n
+end
+
+assert "Renpy::Compiled translates a pickled label, say and menu" do
+  pair = Renpy::Unpickler.new(RPYC_TEST_AST).run
+  sc = Renpy::Compiled.new(pair[1], "t.rpyc")
+  got = sc.stmts.map { |s| [s.kind, s.indent, s.text, s.who] }
+  want = [[:label, 0, "start", nil], [:say, 4, "hi", "e"], [:menu, 4, nil, nil],
+          [:choice, 8, "a", nil], [:jump, 12, "x", nil], [:choice, 8, "b", "f"],
+          [:say, 12, "b!", nil], [:return, 4, nil, nil]]
+  assert_equal want, got
+  assert_equal 0, sc.labels["start"]
+  assert_equal 2, sc.stmts[1].line_no
+end
+
+assert "Renpy::Compiled unwraps init statements and splits python" do
+  code = Renpy::PyObject.new("renpy.ast.PyCode", [])
+  code.state = [1, "a = 1\nb = 2"]
+  one = Renpy::PyObject.new("renpy.ast.PyCode", [])
+  one.state = [1, "c = 3"]
+  expr = Renpy::PyObject.new("renpy.ast.PyCode", [])
+  expr.state = [1, Renpy::PyObject.new("renpy.astsupport.PyExpr", ["Character('E')", "f", 1])]
+  nodes = [
+    rpyc_node("Init", "priority" => 0, "block" => [rpyc_node("Define", "varname" => "e", "store" => "store", "code" => expr)]),
+    rpyc_node("Init", "priority" => -1, "block" => [rpyc_node("Python", "code" => code)]),
+    rpyc_node("Python", "code" => one),
+    rpyc_node("Init", "priority" => 0, "block" => [rpyc_node("Pass", {}), rpyc_node("Pass", {})])
+  ]
+  sc = Renpy::Compiled.new(nodes)
+  got = sc.stmts.map { |s| [s.kind, s.indent, s.text] }
+  want = [[:define, 0, "e"], [:python_line, 0, "init -1 python:"], [:python_line, 4, "a = 1"],
+          [:python_line, 4, "b = 2"], [:assign, 0, "c"], [:init_begin, 0, "init:"]]
+  assert_equal want, got
+  assert_equal "Character('E')", sc.defines["e"]
+end
+
+assert "Renpy::Compiled maps user statements, with and if like the .rpy parser" do
+  nodes = [
+    rpyc_node("UserStatement", "line" => "window show"),
+    rpyc_node("UserStatement", "line" => "call screen pick"),
+    rpyc_node("With", "expr" => "None", "paired" => "fade"),
+    rpyc_node("Show", "imspec" => [["eileen", "happy"], nil, "e", ["right"], nil, nil, []]),
+    rpyc_node("With", "expr" => "fade", "paired" => nil),
+    rpyc_node("If", "entries" => [["x", [rpyc_node("Return", {})]], ["True", [rpyc_node("Pass", {})]]]),
+    rpyc_node("Screen", {})
+  ]
+  sc = Renpy::Compiled.new(nodes)
+  got = sc.stmts.map { |s| [s.kind, s.indent, s.text] }
+  want = [[:window, 0, "show"], [:unknown, 0, "call screen pick"], [:show, 0, "eileen happy as e at right"],
+          [:with, 0, "fade"], [:if, 0, "x"], [:return, 4, nil], [:else, 0, nil],
+          [:unknown, 0, "renpy.ast.Screen statement"]]
+  assert_equal want, got
+  assert_equal 2, sc.unknowns.size
+end
+
+assert "Renpy::Compiled.slot1 reads the RPC2 table and passes legacy files" do
+  body = "ZZ"
+  table = [1, 46, 2, 0, 0, 0, 0, 0, 0].map { |w| [w & 0xff, (w >> 8) & 0xff, 0, 0].map(&:chr).join }.join
+  file = "RENPY RPC2" + table + body
+  assert_equal "ZZ", Renpy::Compiled.slot1(file, "t")
+  assert_equal "raw", Renpy::Compiled.slot1("raw", "t")
+  assert_raise(Renpy::Error) { Renpy::Compiled.slot1("RENPY RPC2" + "\0" * 12, "t") }
+end
+
 # ---- Layout -----------------------------------------------------------------
 
 assert "Renpy.place puts the built-in transforms on screen" do

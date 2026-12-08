@@ -495,13 +495,21 @@ jobs:
               RENPY_MODE: choice
             run: ./scripts/renpy/boot_check.bash 117
 
-          # Ren'Py refusal: a compiled-only tree (.rpyc/.rpa, no .rpy) must
-          # log the refusal and exit non-zero instead of showing an empty
-          # menu. Blocking, like the two smokes above it.
+          # Ren'Py refusal: a tree where nothing loads (an unreadable .rpyc,
+          # a non-archive .rpa, no .rpy) must log the refusal and exit
+          # non-zero instead of showing an empty menu. Blocking, like the two
+          # smokes above it.
           - name: Ren'Py refusal smoke test
             env:
               RENPY_MODE: refusal
             run: ./scripts/renpy/boot_check.bash 118 scripts/renpy/fixtures/refusals
+
+          # Ren'Py compiled-only tree: the .rpyc scripts load and the first
+          # line of `start` is reached. Blocking, like the smokes above.
+          - name: Ren'Py rpyc smoke test
+            env:
+              RENPY_MODE: rpyc
+            run: ./scripts/renpy/boot_check.bash 124 scripts/renpy/fixtures/rpyc
 
           # Ren'Py save/Continue: a play pass writes the save slot, then a
           # Continue pass must restore pc/background/sprites from it.

@@ -5,12 +5,11 @@
 # scripts/renpy/testbed_check.rb, the way mruby-rpgu2u's data.rb and
 # mruby-wolf's wolf.rb do.
 #
-# M1 parses .rpy TEXT only. Ren'Py also runs .rpyc files without a matching
-# .rpy and .rpa archives (renpy.org/doc/html/language_basics.html: the game
-# directory is scanned for .rpy and .rpyc, combined into the script; .rpa
-# archives are used automatically). Those are detected and refused with a
-# clear log line at boot, the same discipline as Wolf Pro-protected refusal:
-# never silently run half a game.
+# The game directory's .rpy and .rpyc files (and .rpyc inside .rpa archives)
+# are combined into one script, as Ren'Py does
+# (renpy.org/doc/html/language_basics.html). A .rpyc goes through
+# Renpy::Compiled (rpyc.rb); one that cannot be read is logged and left out,
+# and a tree where nothing loads is refused at boot, never half-run.
 module Renpy
   class Error < StandardError; end
 
@@ -787,8 +786,10 @@ module Renpy
   # flattened into one statement list the way Ren'Py combines all files
   # into a single script (first label definition wins).
   class Project
+    # rpyc_only: loose .rpyc files with no .rpy. compiled: the .rpyc scripts
+    # that loaded; compiled_failed: [name, message] for those that did not.
     attr_reader :dir, :stmts, :labels, :defines, :defaults, :images, :unknowns,
-                :rpyc_only, :rpa_files, :archives
+                :rpyc_only, :rpa_files, :archives, :compiled, :compiled_failed
 
     def self.project?(dir)
       game = "#{dir}/game"
@@ -814,6 +815,8 @@ module Renpy
       @rpyc_only = []
       @rpa_files = []
       @archives = {}
+      @compiled = []
+      @compiled_failed = []
       load_scripts
     end
 
@@ -887,24 +890,54 @@ module Renpy
           $stderr.puts "[RENPY] game/#{e}: #{err.message}"
         end
       end
-      rpy.sort.each do |e|
-        src = read("game/#{e}")
-        sc = Script.parse(src, e)
-        base = @stmts.size
-        sc.stmts.each { |s| @stmts.push(s) }
-        sc.labels.each { |k, v| @labels[k] = base + v unless @labels.key?(k) }
-        sc.defines.each { |k, v| @defines[k] = v }
-        sc.defaults.each { |k, v| @defaults[k] = v }
-        # An image statement names a file (possibly quoted) for the image;
-        # store it unquoted so the runtime can join it onto the game dir.
-        sc.images.each { |k, v| @images[k] = v.gsub(/\A["']|["']\z/, "") }
-        sc.unknowns.each { |u| @unknowns.push(u) }
-      end
-      have_rpy = {}
-      rpy.each { |e| have_rpy[e.sub(/\.rpy\z/, "")] = true }
+      # One script per game-relative name, combined in name order as Ren'Py
+      # does: a .rpy wins over its .rpyc, a loose .rpyc over an archived one.
+      units = {}
+      rpy.each { |e| units[e.sub(/\.rpy\z/, "")] = [e] }
       rpyc.sort.each do |e|
-        @rpyc_only.push(e) unless have_rpy[e.sub(/\.rpyc\z/, "")]
+        base = e.sub(/\.rpyc\z/, "")
+        next if units.key?(base)
+        @rpyc_only.push(e)
+        units[base] = [e]
       end
+      @archives.each do |file, a|
+        a.entries.each_key do |m|
+          next unless m.end_with?(".rpyc")
+          base = m.sub(%r{\Agame/}, "").sub(/\.rpyc\z/, "")
+          units[base] = [m, file, a] unless units.key?(base)
+        end
+      end
+      units.keys.sort.each do |base|
+        e, file, a = units[base]
+        sc = e.end_with?(".rpy") ? Script.parse(read("game/#{e}"), e) : load_compiled(e, file, a)
+        merge(sc) unless sc.nil?
+      end
+    end
+
+    # A .rpyc that cannot be read is recorded and logged, never half-run.
+    def load_compiled(member, file, archive)
+      name = archive.nil? ? "game/#{member}" : "game/#{file}:#{member}"
+      bytes = archive.nil? ? read("game/#{member}") : archive.read(member)
+      sc = Compiled.load(bytes, name)
+      @compiled.push(name)
+      sc
+    rescue Error => err
+      # Compiled's and Archive's messages already start with the file name.
+      @compiled_failed.push([name, err.message])
+      $stderr.puts "[RENPY] #{err.message}"
+      nil
+    end
+
+    def merge(sc)
+      base = @stmts.size
+      sc.stmts.each { |s| @stmts.push(s) }
+      sc.labels.each { |k, v| @labels[k] = base + v unless @labels.key?(k) }
+      sc.defines.each { |k, v| @defines[k] = v }
+      sc.defaults.each { |k, v| @defaults[k] = v }
+      # An image statement names a file (possibly quoted) for the image;
+      # store it unquoted so the runtime can join it onto the game dir.
+      sc.images.each { |k, v| @images[k] = v.to_s.gsub(/\A["']|["']\z/, "") }
+      sc.unknowns.each { |u| @unknowns.push(u) }
     end
   end
 end
