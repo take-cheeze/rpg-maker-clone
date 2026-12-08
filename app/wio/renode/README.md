@@ -241,7 +241,10 @@ peripheral, time bookkeeping).
   virtual time per sector while the firmware polls its status. `SAMD51_QSPI` puts a register read's bytes in the AHB
   window, which is also the XIP code's, and each write there costs Renode translated code: it covers 4 bytes, not a
   page, and leaves them in place until a frame of another kind, so a wait writes the status twice (busy, then ready)
-  rather than twice per poll.
+  rather than twice per poll. Even so, polling through the erases' busy time was about three quarters of a scenario's
+  wall time (measured by setting the model's erase and program times to 1 us: 228 s -> 61 s), so the firmware's erase
+  wait sleeps on `WFI` between polls (`wio_qspi.c`, ERASE_WFI): SysTick wakes it every millisecond even with
+  interrupts masked, and the model's virtual timing is unchanged.
 
 The run scripts' hooks and the clock-tree stubs are C# (`peripherals/Miscellaneous/`), not Python; that did not
 change these figures much, as none of them ran often.
