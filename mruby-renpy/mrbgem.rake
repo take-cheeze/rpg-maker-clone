@@ -17,13 +17,18 @@ MRuby::Gem::Specification.new('mruby-renpy') do |spec|
   add_dependency 'mruby-numeric-ext'
   add_dependency 'mruby-string-ext'
   add_dependency 'mruby-array-ext'
+  # Math.cos for the ATL ease warpers (atl.rb).
+  add_dependency 'mruby-math'
+  # Kernel#rand for renpy.random.randint/choice/random in Renpy::Expr.
+  add_dependency 'mruby-random'
 
   # Load order: script.rb defines Renpy::Project / Renpy::Script and
-  # Renpy::Error (the only layer runtime.rb below builds on); expr.rb's
+  # Renpy::Error (the only layer runtime.rb below builds on); atl.rb's
+  # Renpy::ATL parses and plays the transform blocks Script collects; expr.rb's
   # Renpy::ExprError subclasses Error; archive.rb adds Renpy::Archive and the
   # pickle reader, which Project opens at load; rpyc.rb's Renpy::Compiled
   # turns .rpyc ASTs into Script's statements; runtime.rb's RenpyVN boot
   # class depends on all of the above plus mruby-rgss's shared RGSS
-  # namespace.
-  spec.rbfiles = %w[script expr archive rpyc runtime].map { |name| "#{dir}/mrblib/#{name}.rb" }
+  # namespace; screen.rb reopens its PlayScene for the screen language.
+  spec.rbfiles = %w[script atl expr archive rpyc runtime screen].map { |name| "#{dir}/mrblib/#{name}.rb" }
 end

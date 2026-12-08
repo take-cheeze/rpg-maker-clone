@@ -880,22 +880,33 @@
   menus, scene/show/hide, jumps) runs as a small interpreter rendering
   dialogue and choices through the RGSS stack, sized from the project's own
   `game/options.rpy` (`mruby-renpy`). Game state runs on a Python
-  expression subset: `default`/`define`, single-line `$ x = …` / `+=` / `-=`,
-  `if`/`elif`/`else`, `while`, conditional menu choices and `[var]` in
-  dialogue. Other Python (`python:` blocks, function calls) is skipped with
-  a log line. Compiled `.rpyc` scripts (loose or inside `.rpa` archives) run
-  when there is no `.rpy` of the same name; a tree where no script loads is
-  refused.
+  expression subset: `default`/`define`, `$` lines, `python:` / `init
+  python:` blocks (assignments, calls, `if`), `if`/`elif`/`else`, `while`,
+  conditional menu choices and `[var]` in dialogue. Expressions take lists,
+  dicts, subscripts and slices, the builtins `len str int float abs min max
+  round bool`, `renpy.random.randint/choice/random` and a few list/str/dict
+  methods. Other Python (`def`, `for`, `import`, other calls) is skipped
+  with a log line. Compiled `.rpyc` scripts (loose or inside `.rpa`
+  archives) run when there is no `.rpy` of the same name; a tree where no
+  script loads is refused.
   `ruby scripts/renpy/testbed_check.rb path/to/Project` parses every
   script and reports what the subset skips.
 - Saves go to `save/<n>.rpysave` in the project: slot 1 is an autosave at
   every line (title **Continue**), cancel at a line saves to slots 2–4, and
   title **Load** resumes any slot.
+- `with dissolve` / `fade` / `flash`, `Dissolve(t)` and `Fade(out, hold, in)`
+  blend the screen change (confirm skips); other transitions cut instantly.
 - `show ... at` places sprites with the built-in position transforms
   (`left`, `right`, `center`, `truecenter`, `top`, `topleft`, `topright`,
-  `offscreenleft`, `offscreenright`; bottom-centred by default); other
-  transforms fall back to the default with a log. Dialogue and NVL text
-  word-wrap to the window (CJK breaks between characters).
+  `offscreenleft`, `offscreenright`; bottom-centred by default). `transform`
+  and `show ...:` ATL blocks animate position, alignment, alpha and zoom with
+  `linear`/`ease`/`easein`/`easeout`, `pause` and `repeat`; other ATL lines
+  and transforms are skipped with a log. Dialogue and NVL text
+  word-wrap to the window (CJK breaks between characters); a say line too
+  long for half the screen pages on confirm, and a full NVL page clears.
+- `call screen` / `show screen` / `hide screen` run a basic screen-language
+  subset (boxes, `text`, `textbutton` with `Return`/`Jump`/`SetVariable`
+  actions, `if`), drawn as one vertical stack in a window.
 
 ### Window title
 - The window is named after the game that is running, so the desktop (and the

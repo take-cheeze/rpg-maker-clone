@@ -182,6 +182,40 @@ assert "Renpy::Expr gives None for what it cannot evaluate" do
   assert_nil Renpy::Expr.value("len(x)", {})
   assert_nil Renpy::Expr.value("1 +", {})
   assert_nil Renpy::Expr.value("'a' < 1", {})
+  assert_nil Renpy::Expr.value("foo(1)", {})
+  assert_nil Renpy::Expr.value("[1][3]", {})
+  assert_nil Renpy::Expr.value("int('x')", {})
+end
+
+assert "Renpy::Expr calls builtins and subscripts" do
+  st = { "s" => "abc", "l" => [3, 1, 2], "d" => { "k" => 5 } }
+  assert_equal 3, Renpy::Expr.value("len(s)", st)
+  assert_equal "3x", Renpy::Expr.value("str(len(l)) + 'x'", st)
+  assert_equal(-12, Renpy::Expr.value("int(' -12 ')", st))
+  assert_equal 2.5, Renpy::Expr.value("float('2.5')", st)
+  assert_equal 4, Renpy::Expr.value("abs(-4)", st)
+  assert_equal 1, Renpy::Expr.value("min(l)", st)
+  assert_equal 3, Renpy::Expr.value("max(1, 3, 2)", st)
+  assert_equal 2, Renpy::Expr.value("round(2.5)", st)
+  assert_equal true, Renpy::Expr.value("bool(l)", st)
+  assert_equal "c", Renpy::Expr.value("s[-1]", st)
+  assert_equal "bc", Renpy::Expr.value("s[1:]", st)
+  assert_equal 5, Renpy::Expr.value("d['k']", st)
+  assert_equal({ "a" => [1] }, Renpy::Expr.value("{'a': [1]}", st))
+  r = Renpy::Expr.value("renpy.random.randint(1, 6)", st)
+  assert_true r >= 1 && r <= 6
+  assert_true [3, 1, 2].include?(Renpy::Expr.value("renpy.random.choice(l)", st))
+end
+
+assert "Renpy::Python runs assignments, calls and if, skips the rest" do
+  st = { "l" => [] }
+  lines = [[0, "x = 2"], [0, "x *= 3  # six"], [0, "l.append(x)"], [0, "if x > 5:"],
+           [4, "y = 'big'"], [0, "else:"], [4, "y = 'small'"], [0, "def f():"], [4, "return 1"],
+           [0, "renpy.pause()"]]
+  assert_equal %w[x x y], Renpy::Python.run(lines, st)
+  assert_equal 6, st["x"]
+  assert_equal [6], st["l"]
+  assert_equal "big", st["y"]
 end
 
 assert "Renpy::Expr truthiness and repr round trip" do
@@ -388,6 +422,60 @@ assert "Renpy.show_at reads the at clause" do
                Renpy.show_at("eileen at left, Position(xalign=0.3, yalign=1) with dissolve")
 end
 
+assert "Renpy.transition_spec reads Dissolve and Fade" do
+  assert_equal({ kind: "dissolve", frames: 30 }, Renpy.transition_spec("dissolve"))
+  assert_equal({ kind: "dissolve", frames: 60 }, Renpy.transition_spec("Dissolve(1.0)"))
+  assert_equal({ kind: "fade", out: 30, hold: 0, in: 30, color: "#000" }, Renpy.transition_spec("fade"))
+  assert_equal({ kind: "fade", out: 30, hold: 60, in: 15, color: "#fff" },
+               Renpy.transition_spec('Fade(0.5, 1, 0.25, color="#fff")'))
+  assert_equal({ kind: "none" }, Renpy.transition_spec("None"))
+  assert_nil Renpy.transition_spec("pixellate")
+  assert_nil Renpy.transition_spec("Dissolve(t)")
+  assert_equal "dissolve", Renpy.with_clause("bg room with dissolve")
+  assert_nil Renpy.with_clause("eileen happy at left")
+end
+
+# ---- ATL ----------------------------------------------------------------------
+
+assert "Renpy::Script reads transform and show ATL blocks" do
+  src = "transform slide:\n    left\n    linear 1.0 xalign 1.0\n    repeat\n" \
+        "label start:\n    show e:\n        alpha 0.5\n    \"hi\"\n"
+  sc = Renpy::Script.parse(src, "t.rpy")
+  assert_equal [:transform, :label, :show, :say], sc.stmts.map(&:kind)
+  assert_equal [[:inherit, "left"],
+                [:interp, "linear", 1.0, [["xpos", 1.0], ["xanchor", 1.0]], "linear 1.0 xalign 1.0"],
+                [:repeat, nil]], sc.transforms["slide"]
+  assert_equal "e", sc.stmts[2].text
+  assert_equal [[:set, [["alpha", 0.5]]]], sc.transforms[sc.stmts[2].who]
+end
+
+assert "Renpy::ATL.parse_line reads the statement subset" do
+  assert_equal [:pause, 0.5], Renpy::ATL.parse_line("0.5")
+  assert_equal [:pause, 2.0], Renpy::ATL.parse_line("pause 2")
+  assert_equal [:repeat, 3], Renpy::ATL.parse_line("repeat 3")
+  assert_equal [:set, [["xpos", 10], ["ypos", 0.5]]], Renpy::ATL.parse_line("pos (10, 0.5)")
+  assert_equal [:set, [["xpos", 0.0], ["xanchor", 0.0], ["ypos", 1.0], ["yanchor", 1.0]]],
+               Renpy::ATL.parse_line("align (0.0, 1.0)")
+  assert_nil Renpy::ATL.parse_line("rotate 45")
+  assert_nil Renpy::ATL.parse_line("linear xpos 1")
+end
+
+assert "Renpy::ATL steps linear and eased moves by frame time" do
+  ins = [[:inherit, "left"], [:interp, "linear", 1.0, [["xpos", 1.0], ["xanchor", 1.0]], "linear 1.0 xalign 1.0"],
+         [:interp, "ease", 1.0, [["alpha", 0.0]], "ease 1.0 alpha 0.0"]]
+  pl = Renpy::ATL.new(Renpy::ATL.expand(ins, {}), "e t", 1280, 720, 24, 32).advance(0.0)
+  assert_equal [0, 688, 255, 1.0], pl.sprite
+  pl.advance(0.5)
+  assert_equal [628, 688, 255, 1.0], pl.sprite
+  pl.advance(0.75)
+  assert_equal 1256, pl.sprite[0]
+  assert_equal 218, pl.sprite[2]
+  assert_false pl.done?
+  pl.advance(1.0)
+  assert_true pl.done?
+  assert_equal [1256, 688, 0, 1.0], pl.sprite
+end
+
 WRAP_MEASURE = lambda { |s, _st| s.size * 10 }
 
 assert "Renpy.wrap_segments breaks at spaces" do
@@ -408,6 +496,18 @@ assert "Renpy.wrap_segments keeps styles per run" do
   rows = Renpy.wrap_segments([["aa ", {}], ["bb", b], [" cc", {}]], 50, WRAP_MEASURE)
   assert_equal [[["aa ", {}], ["bb", b], [" ", {}]], [["cc", {}]]], rows
   assert_equal [[]], Renpy.wrap_segments([], 50, WRAP_MEASURE)
+end
+
+assert "Renpy.paginate splits rows past the cap" do
+  assert_equal [[1, 2, 3]], Renpy.paginate([1, 2, 3], 3)
+  assert_equal [[1, 2], [3]], Renpy.paginate([1, 2, 3], 2)
+  assert_equal [[1], [2]], Renpy.paginate([1, 2], 0)
+end
+
+assert "Renpy.nvl_page_start clears the page when the new line overflows" do
+  assert_equal 0, Renpy.nvl_page_start([30, 30], 60)
+  assert_equal 2, Renpy.nvl_page_start([30, 30, 1], 60)
+  assert_equal 0, Renpy.nvl_page_start([100], 60)
 end
 
 # ---- Speakers ---------------------------------------------------------------
@@ -447,4 +547,37 @@ assert "Renpy.speaker follows a redefined narrator and stops kind cycles" do
            "a" => 'Character("A", kind=b)', "b" => "Character(kind=a)" }
   assert_equal({ name: nil, kind: "nvl" }, Renpy.speaker(defs, nil))
   assert_equal "A", Renpy.speaker(defs, "a")[:name]
+end
+
+# ---- Screens --------------------------------------------------------------
+
+assert "Renpy::Script reads screen blocks and screen statements" do
+  src = "screen ask(x=1):\n    frame:\n        xalign 0.5\n        vbox:\n            spacing 4\n" \
+        "            text \"Hi [n]\"\n            textbutton \"Go\" action Return(1)\n" \
+        "            if n > 1:\n                textbutton \"Big\" action Jump(\"b\")\n            use other\n" \
+        "label start:\n    show screen ask\n    call screen ask(2)\n    hide screen ask\n"
+  sc = Renpy::Script.parse(src)
+  assert_equal [:label, :show_screen, :call_screen, :hide_screen], sc.stmts.map(&:kind)
+  assert_equal ["ask", "ask", "ask"], sc.stmts[1..3].map(&:text)
+  assert_equal 0, sc.unknowns.size
+  ask = sc.screens["ask"]
+  assert_equal ["use (line 10)"], ask.ignored
+  assert_equal({ "xalign" => "0.5" }, ask.root.children[0].props)
+  assert_equal [[:text, "Hi 1"], [:space, 4], [:button, "Go", "Return(1)"]],
+               Renpy.screen_rows(ask.root, { "n" => 1 })
+  assert_equal [:button, "Big", 'Jump("b")'], Renpy.screen_rows(ask.root, { "n" => 2 }).last
+end
+
+assert "Renpy.screen_actions splits action lists" do
+  assert_equal [["Return", ["1"]]], Renpy.screen_actions("Return(1)")
+  assert_equal [["SetVariable", ['"v"', "[1, 2]"]], ["Return", []]],
+               Renpy.screen_actions('[SetVariable("v", [1, 2]), Return()]')
+  assert_equal [["None", nil]], Renpy.screen_actions("None")
+end
+
+assert "Renpy.screen_origin honors align and pixel or fraction pos" do
+  root = Renpy::Script.parse("screen s():\n    xpos 10\n    ypos 0.5\n    text \"a\"\n").screens["s"].root
+  assert_equal [10, 360], Renpy.screen_origin(root, 100, 100, 1280, 720, {})
+  root = Renpy::Script.parse("screen s():\n    text \"a\"\n").screens["s"].root
+  assert_equal [590, 310], Renpy.screen_origin(root, 100, 100, 1280, 720, {})
 end

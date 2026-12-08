@@ -23,10 +23,14 @@ module Renpy
   #   :assign (`$ name = expr`; `+=`/`-=` are folded into the expression)
   #   :if :elif :while (text = condition) :else -- blocks by indentation
   #   :choice (who = its `if` condition, or nil)
+  #   :call_screen :show_screen :hide_screen (text = screen name); `screen`
+  #   blocks are not statements, they land in #screens (screen.rb)
   #   :python_line (other `$` lines, `python:`/`init python:` openers and
-  #   their bodies -- skipped, logged) :unknown (logged, skipped)
+  #   their bodies -- run by Renpy::Python) :unknown (logged, skipped)
+  #   :transform (text = name; its ATL body is in #transforms, not stmts)
+  #   :show with an ATL block: who = its #transforms key
   class Script
-    attr_reader :stmts, :labels, :defines, :defaults, :images, :unknowns
+    attr_reader :stmts, :labels, :defines, :defaults, :images, :unknowns, :transforms, :screens
 
     def self.parse(text, name = "<script>")
       new(text, name)
@@ -39,22 +43,51 @@ module Renpy
       @defaults = {}
       @images = {}
       @unknowns = []
+      # Name -> ATL instructions; a `show ...:` block is keyed "file:line".
+      @transforms = {}
+      @screens = {}
       logical = join_lines(text)
       indent_stack = [0]
       block_stack = [nil]
       # A `python:` / `init python:` block's body is Python, not Ren'Py: every
-      # line indented past the opener is a skipped python line. Tracked here
+      # line indented past the opener is a python line. Tracked here
       # (not in classify, which sees one line at a time) as an indent stack.
       py_stack = []
+      # An ATL block's body is ATL, not statements: [opener indent, key, lines].
+      atl = nil
+      # The `screen` being read: [name, line, indent, body lines]; its body
+      # is screen language, collected whole for Renpy.parse_screen.
+      scr = nil
       logical.each_with_index do |(ln, raw), i|
         next if raw.strip.empty? || raw.strip.start_with?("#")
         indent = raw[/\A */].size
+        unless atl.nil?
+          if indent > atl[0]
+            atl[2].push([ln, indent, strip_comment(raw.strip)])
+            next
+          end
+          end_atl(atl, name)
+          atl = nil
+        end
+        unless scr.nil?
+          if indent > scr[2]
+            body = strip_comment(raw.strip)
+            scr[3].push([ln, indent, body]) unless body.empty?
+            next
+          end
+          @screens[scr[0]] = Renpy.parse_screen(scr[0], scr[1], scr[3])
+          scr = nil
+        end
         while !py_stack.empty? && indent <= py_stack.last
           py_stack.pop
         end
         if !py_stack.empty?
           stmt = Stmt.new(:python_line, indent, raw.strip, nil, ln)
           @stmts.push(stmt)
+          next
+        end
+        if (m = strip_comment(raw.strip).match(/\Ascreen\s+([A-Za-z_]\w*).*:\z/m))
+          scr = [m[1], ln, indent, []]
           next
         end
         stmt = classify(raw, ln)
@@ -72,6 +105,14 @@ module Renpy
             @images[stmt.text] = stmt.who
           when :python_line
             py_stack.push(stmt.indent) if stmt.text.end_with?(":")
+          when :transform
+            atl = [stmt.indent, stmt.text, []]
+          when :show
+            if stmt.text.end_with?(":")
+              stmt.text = stmt.text[0...-1].rstrip
+              stmt.who = "#{name}:#{ln}"
+              atl = [stmt.indent, stmt.who, []]
+            end
           when :menu
             indent_stack.push(stmt.indent + 1)
             block_stack.push(:menu)
@@ -84,6 +125,8 @@ module Renpy
         _ = i
         _ = block_stack
       end
+      end_atl(atl, name) unless atl.nil?
+      @screens[scr[0]] = Renpy.parse_screen(scr[0], scr[1], scr[3]) unless scr.nil?
     end
 
     # Block context of stmt index in a flat list: the enclosing :menu, if any.
@@ -98,7 +141,15 @@ module Renpy
       nil
     end
 
+    SCREEN_STMTS = { "call" => :call_screen, "show" => :show_screen, "hide" => :hide_screen }.freeze
+
     private
+
+    def end_atl(atl, name)
+      instrs, bad = ATL.parse(atl[2])
+      @transforms[atl[1]] = instrs
+      bad.each { |ln, text| @unknowns.push([name, ln, "atl: #{text}"]) }
+    end
 
     # A logical line starts at a line start and ends at the line end, unless
     # the line ends inside a string or with unmatched ( [ { (language_basics).
@@ -225,6 +276,9 @@ module Renpy
       if (say = split_say(line))
         return mk.call(:say, say[1], say[0])
       end
+      if (m = line.match(/\A(call|show|hide)\s+screen\s+([A-Za-z_]\w*)/))
+        return mk.call(SCREEN_STMTS[m[1]], m[2])
+      end
       if (m = line.match(/\Ajump\s+([A-Za-z_]\w*)/))
         return mk.call(:jump, m[1])
       end
@@ -236,6 +290,9 @@ module Renpy
       end
       if (m = line.match(/\Ascene\s*(.*?)\s*\z/))
         return mk.call(:scene, m[1].empty? ? nil : m[1])
+      end
+      if (m = line.match(/\Atransform\s+([A-Za-z_]\w*)\s*:\z/))
+        return mk.call(:transform, m[1])
       end
       if (m = line.match(/\Ashow\s+(.+?)\s*\z/))
         return mk.call(:show, m[1])
@@ -343,6 +400,59 @@ module Renpy
     names.reject { |n| n.empty? }
   end
 
+  # The transition of a show/scene/hide's trailing `with` clause, or nil.
+  def self.with_clause(text)
+    t = text.to_s[/\bwith\s+(.+?)\s*\z/, 1]
+    t.nil? || t.empty? ? nil : t
+  end
+
+  # Frames per second of Graphics.update, the clock transitions count in.
+  TRANSITION_FPS = 60
+  # Built-in transitions blended here (renpy.org/doc/html/transitions.html),
+  # as the Dissolve/Fade calls Ren'Py defines them with.
+  TRANSITIONS = {
+    "dissolve" => "Dissolve(0.5)",
+    "fade" => "Fade(0.5, 0.0, 0.5)",
+    "flash" => 'Fade(0.1, 0.0, 0.5, color="#fff")'
+  }.freeze
+
+  # A `with` expression as the blend to run, frame counts at TRANSITION_FPS:
+  # { kind: "dissolve", frames: n } or { kind: "fade", out:, hold:, in:,
+  # color: "#rgb" }; { kind: "none" } for None; nil for anything not blended.
+  def self.transition_spec(src)
+    src = src.to_s.strip
+    return { kind: "none" } if src.empty? || src == "None"
+    src = TRANSITIONS[src] || src
+    m = src.match(/\A(Dissolve|Fade)\s*\((.*)\)\z/m)
+    return nil if m.nil?
+    pos = []
+    kw = {}
+    split_args(m[2]).each do |a|
+      km = a.match(/\A([A-Za-z_]\w*)\s*=\s*(.*)\z/m)
+      if km.nil?
+        pos.push(a)
+      else
+        kw[km[1]] = km[2].strip
+      end
+    end
+    if m[1] == "Dissolve"
+      f = transition_frames(pos[0] || kw["time"])
+      return f.nil? ? nil : { kind: "dissolve", frames: f }
+    end
+    o = transition_frames(pos[0] || kw["out_time"])
+    h = transition_frames(pos[1] || kw["hold_time"])
+    i = transition_frames(pos[2] || kw["in_time"])
+    return nil if o.nil? || h.nil? || i.nil?
+    { kind: "fade", out: o, hold: h, in: i, color: literal_of(kw["color"]) || "#000" }
+  end
+
+  # Seconds as a literal ("0.5", "1", ".25") to whole frames; nil otherwise.
+  def self.transition_frames(secs)
+    s = secs.to_s.strip
+    return nil unless s.match?(/\A(\d+\.?\d*|\.\d+)\z/)
+    (s.to_f * TRANSITION_FPS).round.to_i
+  end
+
   # Built-in position transforms (renpy.org/doc/html/transforms.html
   # #built-in-transforms) as [xpos, xanchor, ypos, yanchor] in halves of the
   # screen / image size, so placement stays integer: xalign a is
@@ -419,6 +529,30 @@ module Renpy
       end
     end
     rows
+  end
+
+  # Wrapped rows cut into pages of at most max_rows each, for a say window
+  # that cannot grow to show them all. A cap below 1 still yields one row a
+  # page, so confirming always makes progress.
+  def self.paginate(rows, max_rows)
+    n = max_rows < 1 ? 1 : max_rows
+    return [rows] if rows.size <= n
+    pages = []
+    i = 0
+    while i < rows.size
+      pages.push(rows[i, n])
+      i += n
+    end
+    pages
+  end
+
+  # Index of the first NVL line to keep when lines of these pixel heights
+  # (oldest first, the newest last) share a page avail pixels tall: 0 when
+  # they all fit, else the newest alone -- the page clears rather than scrolls.
+  def self.nvl_page_start(heights, avail)
+    sum = 0
+    heights.each { |h| sum += h }
+    sum <= avail || heights.size <= 1 ? 0 : heights.size - 1
   end
 
   # Words with their one trailing space, "\n", and each 3+-byte character
@@ -788,7 +922,7 @@ module Renpy
   class Project
     # rpyc_only: loose .rpyc files with no .rpy. compiled: the .rpyc scripts
     # that loaded; compiled_failed: [name, message] for those that did not.
-    attr_reader :dir, :stmts, :labels, :defines, :defaults, :images, :unknowns,
+    attr_reader :dir, :stmts, :labels, :defines, :defaults, :images, :unknowns, :transforms, :screens,
                 :rpyc_only, :rpa_files, :archives, :compiled, :compiled_failed
 
     def self.project?(dir)
@@ -812,6 +946,8 @@ module Renpy
       @defaults = {}
       @images = {}
       @unknowns = []
+      @transforms = {}
+      @screens = {}
       @rpyc_only = []
       @rpa_files = []
       @archives = {}
@@ -938,6 +1074,8 @@ module Renpy
       # store it unquoted so the runtime can join it onto the game dir.
       sc.images.each { |k, v| @images[k] = v.to_s.gsub(/\A["']|["']\z/, "") }
       sc.unknowns.each { |u| @unknowns.push(u) }
+      sc.transforms.each { |k, v| @transforms[k] = v }
+      sc.screens.each { |k, v| @screens[k] = v }
     end
   end
 end

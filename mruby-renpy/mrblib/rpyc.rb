@@ -21,7 +21,8 @@ module Renpy
     # Structure only: no statement of their own in the source.
     SILENT = %w[Pass PostUserStatement EndTranslate].freeze
 
-    attr_reader :stmts, :labels, :defines, :defaults, :images, :unknowns
+    # screens: always empty, compiled screens stay unknown.
+    attr_reader :stmts, :labels, :defines, :defaults, :images, :unknowns, :transforms, :screens
 
     def self.load(bytes, name)
       new(read_ast(bytes, name), name)
@@ -71,6 +72,9 @@ module Renpy
       @defaults = {}
       @images = {}
       @unknowns = []
+      # ATL is not read from compiled scripts; a Transform stays unknown.
+      @transforms = {}
+      @screens = {}
       emit_block(nodes, 0)
     end
 

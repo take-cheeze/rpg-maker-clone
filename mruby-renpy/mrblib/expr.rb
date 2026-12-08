@@ -2,16 +2,20 @@
 # conditions, menu choice conditions, `$`/`default`/`define` right-hand
 # sides and `[var]` interpolation. Python values map onto Ruby ones: None
 # nil, True/False true/false, int Integer, float Float, str String, list and
-# tuple Array.
+# tuple Array, dict Hash. Calls reach only the builtins and methods in
+# Expr.call / Expr.method_call; anything else is UnsupportedCall.
 #
 # Pure Ruby in the mruby/CRuby common subset (see script.rb), so the CRuby
 # harness and the per-gem tests exercise this exact source.
 module Renpy
   class ExprError < Error; end
+  # A call outside the supported builtins: a python statement holding one is
+  # skipped whole rather than run with a None in its place.
+  class UnsupportedCall < ExprError; end
 
   class Expr
     TWO_CHAR_OPS = %w[== != <= >= //].freeze
-    ONE_CHAR_OPS = %w[+ - * / % ( ) [ ] , < >].freeze
+    ONE_CHAR_OPS = %w[+ - * / % ( ) [ ] { } : , < >].freeze
     CMP_OPS = %w[== != < <= > >=].freeze
     # Words the grammar owns; a bare one where a value belongs is an error.
     RESERVED = %w[and or not in is].freeze
@@ -51,6 +55,8 @@ module Renpy
         quote(v)
       elsif v.is_a?(Array)
         "[" + v.map { |e| repr(e) }.join(", ") + "]"
+      elsif v.is_a?(Hash)
+        "{" + v.map { |k, e| "#{repr(k)}: #{repr(e)}" }.join(", ") + "}"
       else
         v.to_s
       end
@@ -88,6 +94,18 @@ module Renpy
         lookup(node[1], store)
       when :list
         node[1].map { |n| evaluate(n, store) }
+      when :dict
+        h = {}
+        node[1].each { |k, v| h[evaluate(k, store)] = evaluate(v, store) }
+        h
+      when :index
+        index(evaluate(node[1], store), evaluate(node[2], store))
+      when :slice
+        lo = node[2].nil? ? nil : evaluate(node[2], store)
+        hi = node[3].nil? ? nil : evaluate(node[3], store)
+        slice(evaluate(node[1], store), lo, hi)
+      when :call
+        call(node[1], node[2].map { |n| evaluate(n, store) }, store)
       when :not
         !truthy?(evaluate(node[1], store))
       when :and
@@ -135,6 +153,7 @@ module Renpy
       elsif v.is_a?(Float) then "float"
       elsif v.is_a?(String) then "str"
       elsif v.is_a?(Array) then "list"
+      elsif v.is_a?(Hash) then "dict"
       else v.class.to_s
       end
     end
@@ -243,7 +262,202 @@ module Renpy
         container.each { |e| return true if eq?(e, x) }
         return false
       end
+      return container.key?(x) if container.is_a?(Hash)
       raise ExprError, "argument of type #{type_name(container)} is not iterable"
+    end
+
+    def self.int_arg(v)
+      raise ExprError, "#{type_name(v)} is not an integer" unless v.is_a?(Integer)
+      v
+    end
+
+    def self.index(c, k)
+      if c.is_a?(Hash)
+        raise ExprError, "KeyError: #{repr(k)}" unless c.key?(k)
+        return c[k]
+      end
+      raise ExprError, "'#{type_name(c)}' object is not subscriptable" unless c.is_a?(Array) || c.is_a?(String)
+      i = int_arg(k)
+      i += c.size if i < 0
+      raise ExprError, "index #{k} out of range" if i < 0 || i >= c.size
+      c[i]
+    end
+
+    # Python slices clamp out-of-range bounds instead of raising.
+    def self.slice(c, lo, hi)
+      raise ExprError, "'#{type_name(c)}' object is not subscriptable" unless c.is_a?(Array) || c.is_a?(String)
+      n = c.size
+      a = lo.nil? ? 0 : int_arg(lo)
+      b = hi.nil? ? n : int_arg(hi)
+      a += n if a < 0
+      b += n if b < 0
+      a = 0 if a < 0
+      a = n if a > n
+      b = n if b > n
+      b > a ? c[a, b - a] : c[0, 0]
+    end
+
+    def self.want_args(name, args, min, max)
+      return if args.size >= min && args.size <= max
+      raise ExprError, "#{name}() takes #{min == max ? min : "#{min} to #{max}"} arguments (#{args.size} given)"
+    end
+
+    # The safe builtins; a dotted name not listed here is a method on the
+    # store value its prefix names.
+    def self.call(name, args, store)
+      case name
+      when "len"
+        want_args(name, args, 1, 1)
+        v = args[0]
+        raise ExprError, "object of type #{type_name(v)} has no len()" unless v.is_a?(String) || v.is_a?(Array) || v.is_a?(Hash)
+        v.size
+      when "str"
+        want_args(name, args, 0, 1)
+        args.empty? ? "" : to_str(args[0])
+      when "bool"
+        want_args(name, args, 0, 1)
+        !args.empty? && truthy?(args[0])
+      when "int"
+        want_args(name, args, 0, 1)
+        args.empty? ? 0 : to_int(args[0])
+      when "float"
+        want_args(name, args, 0, 1)
+        args.empty? ? 0.0 : to_float(args[0])
+      when "abs"
+        want_args(name, args, 1, 1)
+        num(args[0]).abs
+      when "min", "max"
+        extreme(name, args)
+      when "round"
+        want_args(name, args, 1, 2)
+        py_round(num(args[0]), args.size > 1 ? int_arg(args[1]) : nil)
+      when "renpy.random.randint"
+        want_args(name, args, 2, 2)
+        a = int_arg(args[0])
+        b = int_arg(args[1])
+        raise ExprError, "empty range for randint(#{a}, #{b})" if b < a
+        a + rand(b - a + 1)
+      when "renpy.random.choice"
+        want_args(name, args, 1, 1)
+        seq = args[0]
+        raise ExprError, "choice() needs a list or str" unless seq.is_a?(Array) || seq.is_a?(String)
+        raise ExprError, "cannot choose from an empty sequence" if seq.empty?
+        seq[rand(seq.size)]
+      when "renpy.random.random"
+        want_args(name, args, 0, 0)
+        rand
+      else
+        dot = name.rindex(".")
+        recv = dot.nil? ? nil : name[0...dot]
+        raise UnsupportedCall, "call to #{name}() not supported" unless !recv.nil? && store.key?(recv)
+        method_call(store[recv], name[(dot + 1)..], args, name)
+      end
+    end
+
+    # Methods on a store value. List methods mutate it in place, as Python's
+    # do, so the store (and a save) holds the change.
+    def self.method_call(recv, meth, args, name)
+      if recv.is_a?(Array)
+        case meth
+        when "append"
+          want_args(name, args, 1, 1)
+          recv.push(args[0])
+          return nil
+        when "extend"
+          want_args(name, args, 1, 1)
+          raise ExprError, "extend() needs a list" unless args[0].is_a?(Array)
+          recv.concat(args[0])
+          return nil
+        when "pop"
+          want_args(name, args, 0, 1)
+          raise ExprError, "pop from empty list" if recv.empty?
+          i = args.empty? ? -1 : int_arg(args[0])
+          i += recv.size if i < 0
+          raise ExprError, "pop index out of range" if i < 0 || i >= recv.size
+          return recv.delete_at(i)
+        when "index", "remove", "count"
+          want_args(name, args, 1, 1)
+          hits = []
+          recv.each_with_index { |e, i| hits.push(i) if eq?(e, args[0]) }
+          return hits.size if meth == "count"
+          raise ExprError, "#{repr(args[0])} is not in list" if hits.empty?
+          return hits[0] if meth == "index"
+          recv.delete_at(hits[0])
+          return nil
+        end
+      elsif recv.is_a?(String)
+        case meth
+        when "upper", "lower", "strip"
+          want_args(name, args, 0, 0)
+          return recv.upcase if meth == "upper"
+          return meth == "lower" ? recv.downcase : recv.strip
+        when "startswith", "endswith"
+          want_args(name, args, 1, 1)
+          raise ExprError, "#{meth}() needs a str" unless args[0].is_a?(String)
+          return meth == "startswith" ? recv.start_with?(args[0]) : recv.end_with?(args[0])
+        end
+      elsif recv.is_a?(Hash)
+        case meth
+        when "get"
+          want_args(name, args, 1, 2)
+          return recv.key?(args[0]) ? recv[args[0]] : args[1]
+        when "keys"
+          want_args(name, args, 0, 0)
+          return recv.keys
+        when "values"
+          want_args(name, args, 0, 0)
+          return recv.values
+        end
+      end
+      raise UnsupportedCall, "call to #{name}() not supported on #{type_name(recv)}"
+    end
+
+    def self.to_int(v)
+      return v if v.is_a?(Integer)
+      return v ? 1 : 0 if v == true || v == false
+      if v.is_a?(Float)
+        raise ExprError, "cannot convert #{v} to int" if v.nan? || v.infinite?
+        return v.to_i
+      end
+      return v.strip.to_i if v.is_a?(String) && v.strip.match?(/\A[-+]?\d+\z/)
+      raise ExprError, "invalid literal for int(): #{repr(v)}"
+    end
+
+    def self.to_float(v)
+      return num(v).to_f if numeric?(v)
+      return v.strip.to_f if v.is_a?(String) && v.strip.match?(/\A[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?\z/)
+      raise ExprError, "could not convert #{repr(v)} to float"
+    end
+
+    def self.extreme(name, args)
+      raise ExprError, "#{name}() expected at least 1 argument" if args.empty?
+      seq = args
+      if args.size == 1
+        seq = args[0]
+        seq = seq.keys if seq.is_a?(Hash)
+        raise ExprError, "#{type_name(seq)} object is not iterable" unless seq.is_a?(Array)
+        raise ExprError, "#{name}() arg is an empty sequence" if seq.empty?
+      end
+      best = seq[0]
+      seq.each do |v|
+        c = order(name == "min" ? "<" : ">", v, best)
+        best = v if name == "min" ? c < 0 : c > 0
+      end
+      best
+    end
+
+    # Python 3 rounds halves to even; with ndigits a float stays a float.
+    def self.py_round(x, digits)
+      if digits.nil?
+        return x if x.is_a?(Integer)
+        f = x.floor
+        d = x - f
+        return f + 1 if d > 0.5 || (d == 0.5 && f % 2 != 0)
+        return f
+      end
+      return x if x.is_a?(Integer) && digits >= 0
+      raise ExprError, "round() of an int to negative digits not supported" if x.is_a?(Integer)
+      x.round(digits).to_f
     end
 
     def initialize(src)
@@ -252,8 +466,9 @@ module Renpy
     end
 
     # The whole source as one AST: [:lit, v], [:name, s], [:list, [n..]],
-    # [:not|:neg|:pos, n], [:and|:or, a, b], [:bin, op, a, b],
-    # [:cmp, [op..], [n..]].
+    # [:dict, [[k, v]..]], [:index, n, i], [:slice, n, lo, hi],
+    # [:call, name, [arg..]], [:not|:neg|:pos, n], [:and|:or, a, b],
+    # [:bin, op, a, b], [:cmp, [op..], [n..]].
     def parse
       node = parse_or
       raise ExprError, "unexpected #{peek[1]}" unless peek[0] == :eof
@@ -376,7 +591,26 @@ module Renpy
       parse_primary
     end
 
+    # An atom and its subscripts/slices: x[i], x[a:b], f(x)[0].
     def parse_primary
+      node = parse_atom
+      while op?("[")
+        @pos += 1
+        lo = op?(":") ? nil : parse_or
+        if op?(":")
+          @pos += 1
+          hi = op?("]") ? nil : parse_or
+          expect("]")
+          node = [:slice, node, lo, hi]
+        else
+          expect("]")
+          node = [:index, node, lo]
+        end
+      end
+      node
+    end
+
+    def parse_atom
       t = peek
       case t[0]
       when :num
@@ -397,9 +631,9 @@ module Renpy
         return [:lit, false] if name == "False"
         return [:lit, nil] if name == "None"
         raise ExprError, "unexpected #{name}" if RESERVED.include?(name)
-        raise ExprError, "call to #{name}() not supported" if op?("(")
-        raise ExprError, "subscript of #{name} not supported" if op?("[")
-        [:name, name]
+        return [:name, name] unless op?("(")
+        @pos += 1
+        [:call, name, parse_items(")")]
       when :op
         if t[1] == "("
           @pos += 1
@@ -411,6 +645,10 @@ module Renpy
         if t[1] == "["
           @pos += 1
           return [:list, parse_items("]")]
+        end
+        if t[1] == "{"
+          @pos += 1
+          return [:dict, parse_pairs]
         end
         raise ExprError, "unexpected #{t[1]}"
       else
@@ -432,6 +670,20 @@ module Renpy
       end
       expect(close)
       items
+    end
+
+    # `key: value` pairs up to `}`, consumed.
+    def parse_pairs
+      pairs = []
+      until op?("}")
+        k = parse_or
+        expect(":")
+        pairs.push([k, parse_or])
+        break unless op?(",")
+        @pos += 1
+      end
+      expect("}")
+      pairs
     end
 
     def digit?(c)
@@ -584,5 +836,123 @@ module Renpy
     str = str.downcase if conv.to_s.include?("l")
     str = str[0].upcase + str[1..] if conv.to_s.include?("c") && !str.empty?
     str
+  end
+
+  # Statement-level Python: `python:` / `init python:` block bodies and `$`
+  # lines. Runs assignments (= += -= *= /= //= %=), bare calls, `pass` and
+  # if/elif/else over the Expr subset; any other line (def, for, import, a
+  # call outside Expr.call) is logged and skipped, with its indented body.
+  module Python
+    ASSIGN = %r{\A([A-Za-z_][\w.]*)\s*(=|\+=|-=|\*=|//=|/=|%=)\s*(.+?)\s*\z}m
+
+    # Runs lines, [indent, text] pairs of one block; returns the names
+    # assigned, in order.
+    def self.run(lines, store)
+      assigned = []
+      run_block(lines, 0, lines.size, store, assigned)
+      assigned
+    end
+
+    def self.body_end(lines, i, to)
+      j = i + 1
+      j += 1 while j < to && lines[j][0] > lines[i][0]
+      j
+    end
+
+    def self.run_block(lines, from, to, store, assigned)
+      i = from
+      while i < to
+        code = strip_comment(lines[i][1])
+        j = body_end(lines, i, to)
+        if (m = code.match(/\Aif\s+(.+?)\s*:\s*\z/m))
+          i = run_if(lines, i, j, to, m[1], store, assigned)
+          next
+        end
+        if code.end_with?(":")
+          $stderr.puts "[RENPY-PY] skipped: #{code}"
+        elsif !code.empty?
+          run_simple(code, store, assigned)
+        end
+        i = j
+      end
+    end
+
+    # The if/elif/else chain at i (first body ending at j); returns the
+    # index past the chain.
+    def self.run_if(lines, i, j, to, cond, store, assigned)
+      taken = false
+      k = i
+      while true
+        if !taken && (cond.nil? || Expr.truthy?(Expr.value(cond, store)))
+          taken = true
+          run_block(lines, k + 1, j, store, assigned)
+        end
+        k = j
+        return k unless k < to && lines[k][0] == lines[i][0]
+        code = strip_comment(lines[k][1])
+        if (m = code.match(/\Aelif\s+(.+?)\s*:\s*\z/m))
+          cond = m[1]
+        elsif code.match?(/\Aelse\s*:\s*\z/)
+          cond = nil
+        else
+          return k
+        end
+        j = body_end(lines, k, to)
+      end
+    end
+
+    def self.run_simple(code, store, assigned)
+      return if code == "pass"
+      m = code.match(ASSIGN)
+      target = nil
+      src = code
+      # `x == y` matches with a right side starting "=": not an assignment.
+      if m && !m[3].start_with?("=")
+        target = m[1]
+        src = m[2] == "=" ? m[3] : "#{m[1]} #{m[2][0...-1]} (#{m[3]})"
+      end
+      begin
+        node = Expr.new(src).parse
+      rescue ExprError => e
+        $stderr.puts "[RENPY-PY] skipped: #{code} (#{e.message})"
+        return
+      end
+      if target.nil? && node[0] != :call
+        $stderr.puts "[RENPY-PY] skipped: #{code} (no effect)"
+        return
+      end
+      v = nil
+      begin
+        v = Expr.evaluate(node, store)
+      rescue UnsupportedCall => e
+        $stderr.puts "[RENPY-PY] skipped: #{code} (#{e.message})"
+        return
+      rescue ExprError, TypeError, ArgumentError, NoMethodError, RangeError => e
+        # As Expr.value: a failed right side stores None.
+        $stderr.puts "[RENPY] expr: #{e.message}: #{src}"
+      end
+      return if target.nil?
+      store[target] = v
+      assigned.push(target)
+    end
+
+    # The line up to a `#` outside any string literal, stripped.
+    def self.strip_comment(text)
+      q = nil
+      i = 0
+      while i < text.size
+        c = text[i]
+        if q.nil?
+          return text[0, i].strip if c == "#"
+          q = c if c == '"' || c == "'"
+        elsif c == "\\"
+          i += 1
+        elsif c == q
+          q = nil
+        end
+        i += 1
+      end
+      text.strip
+    end
   end
 end

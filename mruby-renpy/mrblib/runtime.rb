@@ -3,10 +3,9 @@
 # `class RPG2k` and mruby-rpgu2u's `class RPGU2U` play for their makers.
 #
 # Ren'Py has no scripting language to host: the game state a script keeps
-# (`default`/`define`, single-line `$` assignments, `if`/`while`, choice
+# (`default`/`define`, `$` lines and `python:` blocks, `if`/`while`, choice
 # conditions, `[var]` interpolation) runs through Renpy::Expr's Python
-# subset; other Python (`python:` blocks, `init python`, calls) is skipped
-# and logged, and the .rpy say / menu / jump subset above runs as a small
+# subset; Python outside it is skipped and logged (Renpy::Python), and the .rpy say / menu / jump subset above runs as a small
 # interpreter over the parsed statements. What exists here besides that is
 # the display foundation every later piece sits on: the project's screen
 # size, a background/say renderer on RGSS::Bitmap/Sprite/Window, and
@@ -272,6 +271,8 @@ class RenpyVN
     # Statements one step may run without reaching a say or menu: a
     # `while` whose body never waits would otherwise hang the frame.
     STEP_BUDGET = 100_000
+    # A transition's old-screen still sits above every window and sprite.
+    TRANSITION_Z = 10_000
     def initialize(project, stmts, pc, on_quit, state = nil)
       @project = project
       @stmts = stmts
@@ -285,12 +286,19 @@ class RenpyVN
       @bg = RGSS::Sprite.new(@viewport)
       @shown = {}
       @shown_rel = {}
-      # Tag -> TRANSFORMS name; kept across re-shows without `at`, dropped
-      # by hide/scene, as Ren'Py does.
+      # Tag -> TRANSFORMS name or Project#transforms key; kept across
+      # re-shows without `at`, dropped by hide/scene, as Ren'Py does.
       @shown_at = {}
+      # Tag -> the Renpy::ATL playing on its sprite, stepped every frame.
+      @atl = {}
       @bg_rel = nil
       @say = RenpyVN.text_window(40, h - SAY_H, w - 80, SAY_H)
       @say.visible = false
+      # A say too tall for the window grown to half the screen: its pages,
+      # the one shown, and the speaker; nil when the line fits one page.
+      @say_pages = nil
+      @say_page = 0
+      @say_ch = nil
       # NVL mode (renpy.org/doc/html/nvl_mode.html): full-screen accumulated
       # text instead of the bottom box, toggled by `nvl show`/`nvl hide` and
       # emptied by `nvl clear`. Drawn lazily, only once a line is added.
@@ -317,15 +325,29 @@ class RenpyVN
       @picked = nil
       @reported = false
       @picker = nil
+      # The screen before this interaction's visual changes, held for the
+      # `with` that blends it away; @trans is the blend in flight.
+      @trans_old = nil
+      @trans = nil
+      # The modal `call screen` view (screen.rb) and `show screen`s by name.
+      @screen_call = nil
+      @screens_shown = {}
       init_store
       restore_state(state) unless state.nil?
-      step until @waiting || @choices_win || done?
+      advance
     end
 
     def update
+      @atl.each do |tag, player|
+        apply_atl(@shown[tag], player.advance(Renpy::ATL::FRAME)) unless player.done?
+      end
       probe_drive if @probe
-      if @picker
+      if @trans
+        update_transition
+      elsif @picker
         update_save_picker
+      elsif @screen_call
+        update_screen_call
       elsif @choices_win
         update_choices
       elsif @waiting
@@ -333,17 +355,24 @@ class RenpyVN
           # Cancel at a line opens the save picker over the manual slots;
           # the autosave is not offered, it is rewritten at the next say.
           @picker = SlotPicker.new(@project, (Renpy::AUTO_SLOT + 1..Renpy::SAVE_SLOTS).to_a, "Save")
+        elsif RGSS::Input.trigger?(RGSS::Input::C) && !@say_pages.nil? && @say_page + 1 < @say_pages.size
+          @say_page += 1
+          draw_say_page(@say_pages[@say_page])
         elsif RGSS::Input.trigger?(RGSS::Input::C)
           @waiting = false
           @say.visible = false
           @center.visible = false
-          step until @waiting || @choices_win || done?
+          advance
         end
       end
       @viewport.update
     end
 
     private
+
+    def advance
+      step until @waiting || @choices_win || @trans || done?
+    end
 
     # Saving keeps the line on screen: the pc still points at the say being
     # shown, so loading the slot shows that line again.
@@ -433,6 +462,7 @@ class RenpyVN
       text = "#{ch[:what_prefix]}#{raw}#{ch[:what_suffix]}"
       who = ch[:name]
       line = who.nil? || who.empty? ? text : who + ": " + text
+      @say_pages = nil
       if ch[:kind] == "centered"
         show_centered(text)
       elsif @nvl_on || ch[:kind] == "nvl"
@@ -441,16 +471,17 @@ class RenpyVN
       else
         @nvl.visible = false
         @say.visible = true
-        c = @say.contents
-        c.clear
-        y = 8
-        unless who.nil? || who.empty?
-          c.font.color = ch[:color].nil? ? RGSS::Color.new(255, 255, 255, 255) : parse_color(ch[:color])
-          c.draw_text(8, y, c.width - 16, 28, who)
-          y += 30
-        end
-        rows = draw_tagged(c, 8, y, c.width - 16, text, true, ch[:what_color])
-        $stderr.puts "[RENPY-WRAP] #{rows} rows" if rows > 1
+        rows = layout_tagged(@say.contents, @say.contents.width - 16, text, true, ch[:what_color])
+        $stderr.puts "[RENPY-WRAP] #{rows.size} rows" if rows.size > 1
+        # The window grows upward to fit the text, up to half the screen;
+        # past that the line pages, one confirm a page.
+        top = who.nil? || who.empty? ? 8 : 38
+        pages = Renpy.paginate(rows, (RGSS::Graphics.height / 2 - 32 - top - 8) / ROW_H)
+        resize_say([SAY_H, 32 + top + pages[0].size * ROW_H + 8].max)
+        @say_pages = pages.size > 1 ? pages : nil
+        @say_page = 0
+        @say_ch = ch
+        draw_say_page(pages[0])
       end
       $stderr.puts "[RENPY-DIALOGUE] #{line}"
       if @probe && @picked && !@reported
@@ -462,12 +493,36 @@ class RenpyVN
       save_state
     end
 
-    # Draws text with its Ren'Py tags applied (Renpy.expand_text), wrapped
-    # to w (Renpy.wrap_segments) one ROW_H row under the other; returns the
-    # row count. Untagged runs use base_color (a character's what_color).
-    # Flow markers are logged beats when log_markers -- headless runs never
-    # block on them, the same discipline as `pause`.
-    def draw_tagged(c, x, y, w, text, log_markers, base_color = nil)
+    # Bottom-anchored, so a taller window grows upward; contents are
+    # re-made only when the height changes.
+    def resize_say(wh)
+      return if @say.height == wh
+      old = @say.contents
+      @say.y = RGSS::Graphics.height - wh
+      @say.height = wh
+      @say.contents = RGSS::Bitmap.new(@say.width - 32, wh - 32)
+      old.dispose
+    end
+
+    def draw_say_page(page)
+      c = @say.contents
+      c.clear
+      y = 8
+      who = @say_ch[:name]
+      unless who.nil? || who.empty?
+        c.font.color = @say_ch[:color].nil? ? RGSS::Color.new(255, 255, 255, 255) : parse_color(@say_ch[:color])
+        c.draw_text(8, y, c.width - 16, 28, who)
+        y += 30
+      end
+      draw_rows(c, 8, y, c.width - 16, page, @say_ch[:what_color])
+      $stderr.puts "[RENPY-OVERFLOW] page #{@say_page + 1}/#{@say_pages.size}" unless @say_pages.nil?
+    end
+
+    # Text with its Ren'Py tags applied (Renpy.expand_text), wrapped to w
+    # (Renpy.wrap_segments) into rows of styled runs. Flow markers are
+    # logged beats when log_markers -- headless runs never block on them,
+    # the same discipline as `pause`.
+    def layout_tagged(c, w, text, log_markers, base_color = nil)
       runs = []
       Renpy.expand_text(text).each do |seg|
         if seg[1].is_a?(Hash)
@@ -481,7 +536,15 @@ class RenpyVN
         apply_style(font, st, base_color)
         c.text_size(str).width
       end
-      rows = Renpy.wrap_segments(runs, w, measure)
+      Renpy.wrap_segments(runs, w, measure)
+    end
+
+    # Draws wrapped rows one ROW_H under the other; untagged runs use
+    # base_color (a character's what_color). Rows are a fixed ROW_H, so a
+    # {size} run taller than that overlaps its neighbours and pages count
+    # rows, not pixels.
+    def draw_rows(c, x, y, w, rows, base_color = nil)
+      font = c.font
       rows.each_with_index do |row, i|
         cx = x
         row.each do |run|
@@ -491,7 +554,6 @@ class RenpyVN
           cx += c.text_size(str).width
         end
       end
-      rows.size
     end
 
     # Every attribute is set on each call: the font object is shared across
@@ -584,7 +646,8 @@ class RenpyVN
           @shown[tag] = spr
           @shown_rel[tag] = rel
           t = at[tag] || "default"
-          unless Renpy::TRANSFORMS.key?(t)
+          # An ATL transform restarts from its first step.
+          unless Renpy::TRANSFORMS.key?(t) || @project.transforms.key?(t)
             $stderr.puts "[RENPY] at: unknown transform #{t.inspect} in save; using default"
             t = "default"
           end
@@ -605,13 +668,19 @@ class RenpyVN
     # then `default`s, both evaluated in script order before the first
     # statement runs; a save's vars override them in restore_state.
     # Character objects are the speaker layer's, not values here.
+    # `define`s and init python blocks run in script order (Ren'Py's init
+    # priorities are not applied); names either sets are constants.
     def init_store
       @store = {}
       @constants = {}
-      @project.defines.each do |name, expr|
-        next if expr.to_s.match?(/\A\s*\w*Character\s*\(/)
-        @store[name] = Renpy::Expr.value(expr, @store)
-        @constants[name] = true
+      @stmts.each_with_index do |s, i|
+        if s.kind == :define
+          next if s.who.to_s.match?(/\A\s*\w*Character\s*\(/)
+          @store[s.text] = Renpy::Expr.value(s.who, @store)
+          @constants[s.text] = true
+        elsif s.kind == :python_line && init_python?(s.text)
+          Renpy::Python.run(python_body(i), @store).each { |n| @constants[n] = true }
+        end
       end
       @project.defaults.each { |name, expr| @store[name] = Renpy::Expr.value(expr, @store) }
     end
@@ -686,15 +755,29 @@ class RenpyVN
     end
 
     def run_assign(name, expr)
-      v = Renpy::Expr.value(expr, @store)
-      @store[name] = v
-      @constants.delete(name)
-      $stderr.puts "[RENPY-VAR] #{name} = #{Renpy::Expr.repr(v)}"
+      run_python([[0, "#{name} = #{expr}"]])
+    end
+
+    def run_python(lines)
+      Renpy::Python.run(lines, @store).uniq.each do |name|
+        @constants.delete(name)
+        $stderr.puts "[RENPY-VAR] #{name} = #{Renpy::Expr.repr(@store[name])}"
+      end
+    end
+
+    # `init python`, `init N python` and `python early` openers.
+    def init_python?(text)
+      text.end_with?(":") && text.match?(/\A(init\b.*\bpython|python\s+early)\b/)
+    end
+
+    # The body of the python block opened at i, as Renpy::Python.run lines.
+    def python_body(i)
+      @stmts[(i + 1)...block_end(i)].map { |b| [b.indent, b.text] }
     end
 
     # NVL pages: append one [name, color, text] line and redraw the
     # full-screen panel. Lines accumulate until `nvl clear` (or `nvl hide`),
-    # like the real engine.
+    # like the real engine, or until the next line would not fit.
     def nvl_add(line)
       @nvl_lines.push(line)
       redraw_nvl
@@ -705,20 +788,39 @@ class RenpyVN
       c = @nvl.contents
       c.clear
       white = RGSS::Color.new(255, 255, 255, 255)
+      last = @nvl_lines.size - 1
+      laid = []
+      @nvl_lines.each_with_index do |(name, _color, text), i|
+        x = 8
+        x += c.text_size(name + "  ").width unless name.nil? || name.empty?
+        # Only the new line's markers are logged; the rest were at their add.
+        laid.push([x, layout_tagged(c, c.width - 8 - x, text, i == last)])
+      end
+      # The page is the full screen less the window's 16px insets and the
+      # 8px top margin; each line takes its rows plus a 2px gap.
+      avail = RGSS::Graphics.height - 40
+      start = Renpy.nvl_page_start(laid.map { |l| l[1].size * ROW_H + 2 }, avail)
+      if start > 0
+        $stderr.puts "[RENPY-OVERFLOW] nvl page full; cleared #{start} line#{start == 1 ? '' : 's'}"
+        @nvl_lines = @nvl_lines[start, @nvl_lines.size - start]
+        laid = laid[start, laid.size - start]
+      end
+      max_rows = (avail - 2) / ROW_H
       y = 8
       rows = 0
-      last = @nvl_lines.size - 1
-      @nvl_lines.each_with_index do |(name, color, text), i|
-        x = 8
+      @nvl_lines.each_with_index do |(name, color, _text), i|
+        x, r = laid[i]
+        if r.size > max_rows
+          $stderr.puts "[RENPY-OVERFLOW] nvl line taller than the page; #{r.size - max_rows} rows not shown"
+          r = r[0, max_rows]
+        end
         unless name.nil? || name.empty?
           c.font.color = color.nil? ? white : parse_color(color)
-          c.draw_text(x, y, c.width - 16, ROW_H, name)
-          x += c.text_size(name + "  ").width
+          c.draw_text(8, y, c.width - 16, ROW_H, name)
         end
-        # Only the new line's markers are logged; the rest were at their add.
-        r = draw_tagged(c, x, y, c.width - 8 - x, text, i == last)
-        rows += r
-        y += r * ROW_H + 2
+        draw_rows(c, x, y, c.width - 8 - x, r)
+        rows += r.size
+        y += r.size * ROW_H + 2
       end
       n = @nvl_lines.size
       $stderr.puts "[RENPY-NVL] #{n} line#{n == 1 ? '' : 's'}, #{rows} row#{rows == 1 ? '' : 's'}"
@@ -755,13 +857,13 @@ class RenpyVN
         @choices_win.dispose
         @choices_win = nil
         @pc = target
-        step until @waiting || @choices_win || done?
+        advance
       elsif RGSS::Input.trigger?(RGSS::Input::B)
         @choices_win.dispose
         @choices_win = nil
         @pc = @menu_end || next_pc(@pc)
         @menu_end = nil
-        step until @waiting || @choices_win || done?
+        advance
       end
     end
 
@@ -815,9 +917,14 @@ class RenpyVN
           run_assign(s.text, s.who)
           @pc = next_pc(@pc)
         when :python_line
-          $stderr.puts "[RENPY-PY] skipped: #{s.text}"
-          # A block opener skips its whole Python body in one go.
-          @pc = s.text.end_with?(":") ? leave(@pc, block_end(@pc)) : next_pc(@pc)
+          if !s.text.end_with?(":")
+            run_python([[0, s.text]])
+            @pc = next_pc(@pc)
+          else
+            # An init block already ran in init_store.
+            run_python(python_body(@pc)) unless init_python?(s.text)
+            @pc = leave(@pc, block_end(@pc))
+          end
         when :jump
           target = @project.labels[s.text]
           if target.nil?
@@ -841,24 +948,22 @@ class RenpyVN
             @on_quit.call
             return
           end
-        when :scene
-          clear_shown
-          set_background(s.text)
-          @pc = next_pc(@pc)
-        when :show
-          show_sprite(s.text)
-          @pc = next_pc(@pc)
-        when :hide
-          hide_sprite(s.text)
-          @pc = next_pc(@pc)
-        when :with
-          name = s.text.to_s.strip
-          if name.empty? || name.downcase == "none"
-            $stderr.puts "[RENPY-WITH] none (instant)"
+        when :scene, :show, :hide
+          snap_old if transition_ahead?(@pc)
+          if s.kind == :scene
+            clear_shown
+            set_background(s.text)
+          elsif s.kind == :show
+            show_sprite(s.text, s.who)
           else
-            $stderr.puts "[RENPY-WITH] #{name} (instant cut; not blended)"
+            hide_sprite(s.text)
           end
           @pc = next_pc(@pc)
+          clause = Renpy.with_clause(s.text)
+          return if !clause.nil? && start_transition(clause)
+        when :with
+          @pc = next_pc(@pc)
+          return if start_transition(s.text.to_s)
         when :nvl
           apply_nvl(s.text)
           @pc = next_pc(@pc)
@@ -877,7 +982,19 @@ class RenpyVN
         when :play, :stop, :queue
           run_audio(s.kind, s.text.to_s, s.who)
           @pc = next_pc(@pc)
-        when :define, :default, :image, :init_begin, :label
+        when :call_screen
+          @pc = next_pc(@pc)
+          if call_screen(s.text)
+            @waiting = true
+            return
+          end
+        when :show_screen
+          show_screen(s.text)
+          @pc = next_pc(@pc)
+        when :hide_screen
+          hide_screen(s.text)
+          @pc = next_pc(@pc)
+        when :define, :default, :image, :init_begin, :label, :transform
           @pc = next_pc(@pc)
         else
           $stderr.puts "[RENPY] skipped: #{s.text}"
@@ -885,6 +1002,135 @@ class RenpyVN
         end
       end
       @on_quit.call if done?
+    end
+
+    # A `with` name as its blend; a `define`d name (define slow =
+    # Dissolve(1.0)) resolves through its right-hand side.
+    def transition_for(text)
+      name = text.to_s.strip
+      spec = Renpy.transition_spec(name)
+      spec = Renpy.transition_spec(@project.defines[name]) if spec.nil? && @project.defines.key?(name)
+      spec
+    end
+
+    def blend?(text)
+      spec = transition_for(text)
+      !spec.nil? && spec[:kind] != "none"
+    end
+
+    # Whether a blend will want the screen as it is before statement i
+    # changes it: i's own `with` clause, or a `with` statement reached
+    # through only more scene/show/hide/window lines. A clause cuts what
+    # came before it (Ren'Py runs `with None` first), so it ends the scan.
+    def transition_ahead?(i)
+      return false unless @trans_old.nil?
+      c = Renpy.with_clause(@stmts[i].text)
+      return blend?(c) unless c.nil?
+      j = i + 1
+      while j < @stmts.size
+        s = @stmts[j]
+        return blend?(s.text) if s.kind == :with
+        return false unless %i[scene show hide window].include?(s.kind)
+        return false if s.kind != :window && !Renpy.with_clause(s.text).nil?
+        j += 1
+      end
+      false
+    end
+
+    # snap_to_bitmap draws the current sprite tree, so this is the screen
+    # before the change about to run; nil where the backend cannot capture.
+    def snap_old
+      @trans_old = RGSS::Graphics.snap_to_bitmap
+    end
+
+    # Starts the blend from the held (or, failing that, current) screen to
+    # the new one; true when one is now running and the step must wait.
+    def start_transition(text)
+      name = text.to_s.strip
+      spec = transition_for(name)
+      old = @trans_old
+      @trans_old = nil
+      dissolve = !spec.nil? && spec[:kind] == "dissolve"
+      total = 0
+      unless spec.nil? || spec[:kind] == "none"
+        total = dissolve ? spec[:frames] : spec[:out] + spec[:hold] + spec[:in]
+      end
+      if total <= 0
+        old.dispose unless old.nil?
+        if spec.nil?
+          $stderr.puts "[RENPY-WITH] #{name} (instant cut; not blended)"
+        else
+          $stderr.puts "[RENPY-WITH] #{spec[:kind] == 'none' ? 'none' : name + ' 0 frames'} (instant)"
+        end
+        return false
+      end
+      old = RGSS::Graphics.snap_to_bitmap if old.nil?
+      if old.nil?
+        $stderr.puts "[RENPY-WITH] #{name}: no screen snapshot on this backend; instant cut"
+        return false
+      end
+      top = RGSS::Sprite.new
+      top.bitmap = old
+      top.z = TRANSITION_Z
+      plate = nil
+      unless dissolve
+        w = RGSS::Graphics.width
+        h = RGSS::Graphics.height
+        b = RGSS::Bitmap.new(w, h)
+        b.fill_rect(0, 0, w, h, parse_color(spec[:color]))
+        plate = RGSS::Sprite.new
+        plate.bitmap = b
+        plate.z = TRANSITION_Z + 1
+      end
+      @trans = { spec: spec, frame: 0, total: total, top: top, plate: plate }
+      draw_transition
+      how = dissolve ? total.to_s : "#{spec[:out]}+#{spec[:hold]}+#{spec[:in]}"
+      $stderr.puts "[RENPY-WITH] #{spec[:kind]} #{how} frames#{name == spec[:kind] ? '' : " (#{name})"}"
+      true
+    end
+
+    # One frame of the blend; confirm skips to its end, as a click does in
+    # Ren'Py.
+    def update_transition
+      t = @trans
+      t[:frame] += 1
+      skip = RGSS::Input.trigger?(RGSS::Input::C)
+      if skip || t[:frame] >= t[:total]
+        $stderr.puts "[RENPY-WITH] #{skip ? 'skipped' : 'done'} at #{t[:frame]}/#{t[:total]}"
+        [t[:top], t[:plate]].each do |spr|
+          next if spr.nil?
+          spr.bitmap.dispose
+          spr.dispose
+        end
+        @trans = nil
+        # advance never calls step once done?, and step is what quits.
+        done? ? @on_quit.call : advance
+      else
+        draw_transition
+      end
+    end
+
+    # Dissolve fades the old still out; Fade covers it with the color plate,
+    # holds, then drops the still and uncovers the new screen.
+    def draw_transition
+      t = @trans
+      f = t[:frame]
+      sp = t[:spec]
+      if sp[:kind] == "dissolve"
+        t[:top].opacity = 255 - 255 * f / t[:total]
+        return
+      end
+      o = sp[:out]
+      h = sp[:hold]
+      if f < o
+        t[:plate].opacity = 255 * f / o
+      elsif f < o + h
+        t[:plate].opacity = 255
+      else
+        # in > 0 here: with in == 0 the blend ends at frame o + h.
+        t[:top].visible = false
+        t[:plate].opacity = 255 - 255 * (f - o - h) / sp[:in]
+      end
     end
 
     # Audio statements (renpy.org/doc/html/audio.html), mapped onto
@@ -1024,10 +1270,6 @@ class RenpyVN
         @bg.bitmap = full
         @bg_rel = rel
         $stderr.puts "[RENPY-BG] #{name} -> #{rel}"
-        with_t = desc.to_s[/\bwith\s+(.+?)\s*\z/i, 1]
-        unless with_t.nil? || with_t.strip.empty?
-          $stderr.puts "[RENPY-WITH] #{with_t.strip} (instant cut; not blended)"
-        end
       rescue StandardError => e
         $stderr.puts "[RENPY] scene: #{rel.inspect} failed to load: #{e.class}"
       end
@@ -1037,7 +1279,7 @@ class RenpyVN
     # replaces it in place, like the real engine. Sprites sit above the
     # background in show order. A name that resolves to nothing (or whose art
     # fails to load) logs and leaves the layer alone.
-    def show_sprite(desc)
+    def show_sprite(desc, atl_key = nil)
       name, tag = Renpy.show_parts(desc.to_s)
       if name.empty?
         $stderr.puts "[RENPY] show: empty image name"
@@ -1058,26 +1300,28 @@ class RenpyVN
         end
         spr.bitmap = art
         @shown_rel[tag] = rel
-        @shown_at[tag] = pick_transform(desc.to_s, @shown_at[tag])
+        prev = @shown_at[tag]
+        @shown_at[tag] = pick_transform(desc.to_s, prev, atl_key)
         $stderr.puts "[RENPY-SHOW] #{name} -> #{rel}"
-        position_sprite(tag, spr)
-        with_t = desc.to_s[/\bwith\s+(.+?)\s*\z/i, 1]
-        unless with_t.nil? || with_t.strip.empty?
-          $stderr.puts "[RENPY-WITH] #{with_t.strip} (instant cut; not blended)"
-        end
+        # A re-show with no `at` or block keeps a running ATL going, as
+        # Ren'Py keeps the transform's state across an image change.
+        keep = @atl.key?(tag) && atl_key.nil? && Renpy.show_at(desc.to_s).empty?
+        position_sprite(tag, spr, prev) unless keep
       rescue StandardError => e
         $stderr.puts "[RENPY] show: #{rel.inspect} failed to load: #{e.class}"
       end
     end
 
-    # The transform a show leaves its tag under: the last built-in name in
-    # its `at` clause; with no `at`, the tag's previous one, else default.
-    def pick_transform(desc, prev)
+    # The transform a show leaves its tag under: its ATL block, else the
+    # last built-in or ATL name in its `at` clause; with no `at`, the tag's
+    # previous one, else default.
+    def pick_transform(desc, prev, atl_key = nil)
+      return atl_key if @project.transforms.key?(atl_key)
       names = Renpy.show_at(desc)
       return prev || "default" if names.empty?
       known = nil
       names.each do |n|
-        if Renpy::TRANSFORMS.key?(n)
+        if Renpy::TRANSFORMS.key?(n) || @project.transforms.key?(n)
           known = n
         else
           $stderr.puts "[RENPY] at: unknown transform #{n.inspect}; not applied"
@@ -1086,14 +1330,41 @@ class RenpyVN
       known || "default"
     end
 
-    # Moves the tag's sprite to where its (known) transform puts its bitmap.
-    def position_sprite(tag, spr)
+    # Moves the tag's sprite to where its (known) transform puts its bitmap,
+    # or starts its ATL from where the built-in `prev` (else default) put it.
+    def position_sprite(tag, spr, prev = nil)
       t = @shown_at[tag]
       b = spr.bitmap
-      x, y = Renpy.place(t, b.width, b.height, RGSS::Graphics.width, RGSS::Graphics.height)
+      w = RGSS::Graphics.width
+      h = RGSS::Graphics.height
+      @atl.delete(tag)
+      unless Renpy::TRANSFORMS.key?(t)
+        instrs = Renpy::ATL.expand(@project.transforms[t], @project.transforms)
+        label = t.include?(":") ? "#{tag} (show block)" : "#{tag} #{t}"
+        from = Renpy::TRANSFORMS.key?(prev) ? prev : "default"
+        player = Renpy::ATL.new(instrs, label, w, h, b.width, b.height, from)
+        @atl[tag] = player
+        apply_atl(spr, player.advance(0.0))
+        x, y = player.sprite
+        $stderr.puts "[RENPY-AT] #{tag} #{label.split(' ', 2)[1]} #{x},#{y}"
+        return
+      end
+      spr.zoom_x = 1.0
+      spr.zoom_y = 1.0
+      spr.opacity = 255
+      x, y = Renpy.place(t, b.width, b.height, w, h)
       spr.x = x
       spr.y = y
       $stderr.puts "[RENPY-AT] #{tag} #{t} #{x},#{y}"
+    end
+
+    def apply_atl(spr, player)
+      x, y, opacity, zoom = player.sprite
+      spr.x = x
+      spr.y = y
+      spr.opacity = opacity
+      spr.zoom_x = zoom
+      spr.zoom_y = zoom
     end
 
     def hide_sprite(desc)
@@ -1101,6 +1372,7 @@ class RenpyVN
       spr = @shown.delete(tag)
       @shown_rel.delete(tag)
       @shown_at.delete(tag)
+      @atl.delete(tag)
       if spr.nil?
         $stderr.puts "[RENPY] hide: nothing showing for #{tag.inspect}"
       else
@@ -1114,6 +1386,7 @@ class RenpyVN
       @shown = {}
       @shown_rel = {}
       @shown_at = {}
+      @atl = {}
     end
   end
 end
