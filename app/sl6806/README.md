@@ -25,9 +25,17 @@ erased, written and read back) and starts the RAM payload that enters it. A flas
 leaves the player deaf: power-cycle it into bootloader mode and run `upload.bash` again.
 
 Once the game starts, the player turns into a USB serial port (`1209:0001`, `/dev/ttyACM*`) carrying the `[SL6806]`
-log: `picocom /dev/ttyACM0`, or `cat` it. It no longer answers the boot ROM's USB commands: uploading again needs a
-power cycle into bootloader mode. A power cycle without the bootloader button starts nothing usable (nothing boots this firmware from flash yet):
-run `upload.bash` again, which skips the unchanged flash.
+log: `picocom /dev/ttyACM0`, or `cat` it. It no longer answers the boot ROM's USB commands; later builds go in over
+that port instead, with no power cycle:
+
+```sh
+scripts/sl6806/serial_upload.py build-sl6806/app [--log SECONDS]   # the game running
+```
+
+It stops the game, rewrites the 4 KiB sectors that differ (each read back), and restarts into the new firmware (about
+25 s for the whole engine, 3 s when nothing changed). A firmware from before this tool, or a stuck one, needs
+`upload.bash` in bootloader mode. A power cycle without the bootloader button starts nothing usable (nothing boots this
+firmware from flash yet): run `upload.bash` again, which skips the unchanged flash.
 
 ## Developing without power cycles
 

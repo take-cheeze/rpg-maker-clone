@@ -22,6 +22,7 @@
 #include <cstring>
 
 #include "sl6806_stats.h"
+#include "sl6806_update.h"
 #include "wio.hxx"
 #include "wio_game.h"
 #include "wio_game_rom.h"
@@ -232,33 +233,42 @@ __attribute__((naked, noinline)) void on_engine_stack(void (*)(), void*) {
       "pop {r4, pc}\n");
 }
 
-#if SL6806_DEV
-// The monitor's input: "release" puts the flash controller back the way the
-// boot ROM's own flash commands expect it, ahead of an upload.
+// The port's input: "sl6806-update" hands the port to a firmware upload
+// (scripts/sl6806/serial_upload.py); in DEV, "release" puts the flash
+// controller back the way the boot ROM's own flash commands expect it, ahead
+// of an upload.
 void read_commands() {
-  static char line[16];
+  static char line[24];
   static size_t len = 0;
   while (Serial.available() > 0) {
     const int c = Serial.read();
     if (c == '\r' || c == '\n') {
       line[len] = '\0';
+      len = 0;
+      if (std::strcmp(line, "sl6806-update") == 0) {
+        wio_logf("[SL6806] UPDATE: the game pauses for an upload\n");
+        const bool resumed = sl6806_update_run();
+        wio_logf("[SL6806] UPDATE: %s, back to the game\n",
+                 resumed ? "done" : "the host went quiet");
+      }
+#if SL6806_DEV
       if (std::strcmp(line, "release") == 0) {
         g_step = Step::kStopped;
         sl6806_flash_release();
         wio_logf("[SL6806] RELEASED: flash in boot ROM mode, steps stopped\n");
       }
-      len = 0;
+#endif
     } else if (len + 1 < sizeof(line)) {
       line[len++] = static_cast<char>(c);
     }
   }
 }
-#endif
 
 [[noreturn]] void run_forever() {
   for (;;) {
     step();
     yield();  // services the USB serial port
+    read_commands();
   }
 }
 

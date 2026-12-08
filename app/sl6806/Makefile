@@ -22,7 +22,7 @@ CORE_C   := wiring_time.c wiring_digital.c wiring_extra.c hal_gpio.c sl6806_cons
             sl6806_lcdc.c sl6806_adc.c sl6806_module.c sl6806_pwm.c sl6806_regfile.c sl6806_hwinit.c \
             sl6806_usbcdc.c sl6806_sd.c sl6806_fat.c startup_payload.c gfx/Framebuffer.c gfx/font5x7.c gfx/LcdBus.c
 CORE_CXX := main.cpp Print.cpp Stream.cpp WString.cpp HardwareSerial.cpp gfx/Display.cpp
-APP_SRC  := src/sl6806_game_main.cxx src/sl6806_hal.cxx src/sl6806_sd.cxx src/sl6806_syscalls.cxx src/sl6806_touch.c src/sl6806_xip_open.c \
+APP_SRC  := src/sl6806_game_main.cxx src/sl6806_hal.cxx src/sl6806_sd.cxx src/sl6806_syscalls.cxx src/sl6806_update.cxx src/sl6806_touch.c src/sl6806_xip_open.c \
             ../wio/src/wio_game.cxx ../wio/src/wio_game_rom.cxx ../wio/src/wio_msg.cxx
 
 ARCH     := -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard
@@ -90,11 +90,18 @@ $(OBJ)/app/%.o: %.cxx
 HOT_SWAP_OBJS := startup_payload sl6806_console wiring_time main
 # SD_FIFO: and the SD driver, whose drain loop has to keep up with the card's FIFO; from the flash it falls behind and the
 # block never arrives.
-RAM_CORE_OBJS := $(HOT_SWAP_OBJS) sl6806_sd
+# The panel's bus and the keys' and touch panel's reads run every frame: from the flash they took a quarter of it.
+RAM_CORE_OBJS := $(HOT_SWAP_OBJS) sl6806_sd sl6806_usbcdc sl6806_padctl sl6806_adc gfx/LcdBus
+# UPDATE: sl6806_update runs while the flash is erased and programmed, so none of it may be fetched from there.
+RAM_APP_OBJS  := sl6806_update sl6806_hal sl6806_touch
+# and the library code those call: millis()'s 64-bit division, and the USB driver's memcpy.
+RAM_LIB_OBJS  := libgcc.a:_aeabi_uldivmod.o libgcc.a:_udivmoddi4.o libc.a:libc_a-memcpy.o
 $(BUILD_DIR)/ramtext.ld: ../wio/qspi_xip_hot.txt Makefile
 	@mkdir -p $(dir $@)
 	awk '$$1 == "internal" { g = $$2; printf "*(.text.%s .text.hot.%s .text.unlikely.%s)\n", g, g, g }' $< > $@
 	for o in $(RAM_CORE_OBJS); do echo "*core/$$o.o(.text .text.* .rodata .rodata.*)" >> $@; done
+	for o in $(RAM_APP_OBJS); do echo "*app/$$o.o(.text .text.* .rodata .rodata.*)" >> $@; done
+	for o in $(RAM_LIB_OBJS); do echo "*$$o(.text .text.*)" >> $@; done
 
 $(ELF): $(OBJS) sl6806.ld $(BUILD_DIR)/ramtext.ld $(MRUBY_BUILD_DIR)/lib/libmruby.a
 	$(CXX) $(LDFLAGS) -L$(BUILD_DIR) $(OBJS) $(LIBS) -o $@
