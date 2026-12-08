@@ -28,6 +28,20 @@ init python:
             total += n
         return total
     tally = odd_sum(range(6), bonus=1)
+    class Bag(object):
+        def __init__(self, owner, *items):
+            self.owner = owner
+            self.items = list(items)
+        def add(self, item):
+            try:
+                self.items.index(item)
+            except ValueError:
+                self.items.append(item)
+        def summary(self):
+            return ", ".join(sorted(n.upper() for n in self.items if n))
+    bag = Bag("Eileen", "map")
+    bag.add("key")
+    bag.add("map")
 
 label start:
     scene bg room with dissolve
@@ -75,6 +89,7 @@ label start:
     else:
         e "Too few visits."
     e "Tally [tally]."
+    e "[bag.owner]'s bag: [bag.summary()]."
     menu where_to:
         e "Where to?"
         "Secret path" if gold > 100:

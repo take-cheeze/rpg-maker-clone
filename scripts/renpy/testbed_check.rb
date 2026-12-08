@@ -442,7 +442,7 @@ FLOW_SRC = <<~RPY
           else:
               bonus = -2
           import os
-          class Foo:
+          with open('f') as fh:
               bonus = -3
       while n < max:
           $ n += 1
@@ -488,7 +488,7 @@ Dir.mktmpdir do |tmp|
   flow_errors.push "dialogue #{said.inspect}, want #{want.inspect}" unless said == want
   flow_errors.push "hidden choice not reported" unless log.include?("[RENPY-CHOICE] hidden: Hidden (if n < max)")
   skipped = log.lines.grep(/\[RENPY-PY\]/).map(&:chomp)
-  want_skipped = ["[RENPY-PY] skipped: import os (os not provided)", "[RENPY-PY] skipped: class Foo:"]
+  want_skipped = ["[RENPY-PY] skipped: import os (os not provided)", "[RENPY-PY] skipped: with open('f') as fh:"]
   flow_errors.push "python skips #{skipped.inspect}" unless skipped == want_skipped
   flow_errors.push "renpy.pause not run" unless log.include?("[RENPY-PAUSE] renpy.pause(1) 60 frames") &&
                                                  log.include?("[RENPY-PAUSE] confirmed at 0/60")
@@ -571,6 +571,52 @@ Dir.mktmpdir do |tmp|
     puts "  ok: def/return/keywords, for/while/break/continue, subscript and tuple targets, imports, persistent"
   else
     py_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
+# Python classes, lambdas, comprehensions and try/except through the
+# interpreter: an init python class with a method, a runtime instance kept
+# out of the save slot (logged), and an exception caught by name.
+CLASS_SRC = <<~RPY
+  init python:
+      class Counter(object):
+          def __init__(self, start=0):
+              self.n = start
+          def bump(self, *steps):
+              self.n += sum(steps) if steps else 1
+              return self
+      tally = Counter(1)
+      evens = [x for x in range(7) if x % 2 == 0]
+  label start:
+      $ tally.bump(2, 3).bump()
+      python:
+          extra = Counter()
+          pick = max(evens, key=lambda v: -v)
+          try:
+              miss = {"a": 1}["b"]
+          except KeyError:
+              miss = "none"
+      "n [tally.n] pick [pick] miss [miss] [len(evens)]"
+      return
+RPY
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", CLASS_SRC)
+  proj = Renpy::Project.new(tmp)
+  cls_errors = []
+  log = quietly { RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {}) }
+  cls_errors.push "dialogue #{log.lines.grep(/DIALOGUE|RENPY\]/).inspect}" unless log.include?("[RENPY-DIALOGUE] n 7 pick 0 miss none 4")
+  cls_errors.push "except not logged" unless log.include?("[RENPY-PY] except KeyError: 'b'")
+  cls_errors.push "object save not logged" unless log.include?("[RENPY-PY] extra: Counter value not saved")
+  st = Renpy.parse_save(tmp, Renpy::AUTO_SLOT)
+  names = st.nil? ? [] : st["vars"].map { |n, _| n }.sort
+  cls_errors.push "slot vars #{names.inspect}" unless names == %w[miss pick]
+  if cls_errors.empty?
+    puts "== python classes"
+    puts "  ok: class/method/*args, lambda, comprehension, try/except, objects kept out of slots"
+  else
+    cls_errors.each { |m| warn "  FAIL #{m}" }
     exit 1
   end
 end
