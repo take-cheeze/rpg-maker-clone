@@ -8,6 +8,7 @@
 #include <Arduino.h>
 
 #include <cerrno>
+#include <cstdlib>
 #include <cstring>
 
 extern "C" {
@@ -16,6 +17,7 @@ extern "C" {
 #include "sl6806_padctl.h"
 #include "sl6806_sd.h"
 }
+#include "sl6806_sd_put.h"
 #include "sl6806_stats.h"
 #include "variant.h"
 #include "wio_game.h"
@@ -93,26 +95,112 @@ uint32_t cluster_bytes() {
   return static_cast<uint32_t>(g_fs.sectors_per_cluster) * SL6806_FAT_SECTOR;
 }
 
+// DIR_INDEX: a directory's names are read off the card once, into a list of
+// hashes, so a lookup (the engine tries several extensions for each picture or
+// sound) reads nothing. Each entry is there under its long name and its 8.3
+// one, ASCII letters folded as FAT compares them. The least recently used
+// directory gives way when kDirs are held.
+struct Named {
+  uint32_t hash, cluster, size;
+  uint8_t attr;
+};
+struct DirIndex {
+  uint32_t dir = 0, n = 0, cap = 0, used = 0;
+  Named* e = nullptr;
+};
+constexpr int kDirs = 16;
+DirIndex g_dirs[kDirs];
+uint32_t g_dir_tick;
+
+uint32_t name_hash(const char* s, size_t n) {
+  uint32_t h = 2166136261u;
+  for (size_t i = 0; i < n; ++i) {
+    uint8_t c = static_cast<uint8_t>(s[i]);
+    if (c >= 'a' && c <= 'z')
+      c = static_cast<uint8_t>(c - 32);
+    h = (h ^ c) * 16777619u;
+  }
+  return h;
+}
+
+bool add_named(DirIndex* d, uint32_t hash, const sl6806_fat_entry_t* e) {
+  if (d->n == d->cap) {
+    const uint32_t cap = d->cap ? d->cap * 2 : 32;
+    Named* grown = static_cast<Named*>(std::realloc(d->e, cap * sizeof(Named)));
+    if (!grown)
+      return false;
+    d->e = grown;
+    d->cap = cap;
+  }
+  d->e[d->n++] = {hash, e->cluster, e->size, e->attr};
+  return true;
+}
+
+int index_entry(const char* name, const sl6806_fat_entry_t* e, void* ctx) {
+  DirIndex* d = static_cast<DirIndex*>(ctx);
+  const uint32_t h = name_hash(name, std::strlen(name));
+  if (!add_named(d, h, e))
+    return 1;
+  const uint32_t s = name_hash(e->name, std::strlen(e->name));
+  return s != h && !add_named(d, s, e);
+}
+
+// The index of directory +dir+, read now if it is not held; nullptr when the
+// card failed or there was no memory.
+DirIndex* index_of(uint32_t dir) {
+  DirIndex* victim = &g_dirs[0];
+  for (DirIndex& d : g_dirs) {
+    if (d.used && d.dir == dir) {
+      d.used = ++g_dir_tick;
+      return &d;
+    }
+    if (d.used < victim->used)
+      victim = &d;
+  }
+  std::free(victim->e);
+  *victim = DirIndex{};
+  victim->dir = dir;
+  const uint32_t t = millis();
+  const int r = sl6806_fat_list(&g_fs, dir, index_entry, victim);
+  if (r != SL6806_FAT_OK) {
+    wio_logf("[SL6806] SD: listing a folder failed (%d)\n", r);
+    std::free(victim->e);
+    *victim = DirIndex{};
+    return nullptr;
+  }
+  victim->used = ++g_dir_tick;
+  wio_logf("[SL6806] SD: folder at cluster %lu: %lu names in %lu ms\n",
+           static_cast<unsigned long>(dir),
+           static_cast<unsigned long>(victim->n),
+           static_cast<unsigned long>(millis() - t));
+  return victim;
+}
+
 // +rel+'s entry below the game folder, one component at a time. 0, -ENOENT, or
 // -EIO.
 int lookup(const char* rel, sl6806_fat_entry_t* out) {
   uint32_t dir = g_game_dir;
-  char part[128];
   for (;;) {
     while (*rel == '/')
       ++rel;
     const char* slash = std::strchr(rel, '/');
     const size_t n =
         slash ? static_cast<size_t>(slash - rel) : std::strlen(rel);
-    if (n == 0 || n >= sizeof(part))
+    if (n == 0)
       return -ENOENT;
-    std::memcpy(part, rel, n);
-    part[n] = '\0';
-    const int r = sl6806_fat_find(&g_fs, dir, part, out);
-    if (r == SL6806_FAT_ERR_END)
-      return -ENOENT;
-    if (r != SL6806_FAT_OK)
+    const DirIndex* d = index_of(dir);
+    if (!d)
       return -EIO;
+    const uint32_t h = name_hash(rel, n);
+    const Named* hit = nullptr;
+    for (uint32_t i = 0; i < d->n && !hit; ++i)
+      if (d->e[i].hash == h)
+        hit = &d->e[i];
+    if (!hit)
+      return -ENOENT;
+    out->cluster = hit->cluster;
+    out->size = hit->size;
+    out->attr = hit->attr;
     if (!slash)
       return 0;
     if (!(out->attr & SL6806_FAT_ATTR_DIR))
@@ -240,6 +328,86 @@ int wio_sd_open(const char* rel) {
   g_files[h] = {e.cluster, e.size, 0, e.cluster, 0, true};
   ++g_stats.opens;
   return h;
+}
+
+// PUT: a new file in the game folder, written whole (sl6806_update.cxx 'F',
+// 'D', 'K'); the framework's order (sl6806_fat.h, WRITING) keeps what is on
+// the card safe if it stops part way.
+namespace {
+sl6806_fat_alloc_t g_put;
+char g_put_name[128];
+uint32_t g_put_written = 0;
+bool g_putting = false;
+
+int card_write(uint32_t lba, const void* buf, void*) {
+  // The FAT and directory sectors pass through the cache: drop a stale copy.
+  for (Sector& s : g_cache)
+    if (s.used && s.lba == lba)
+      s.used = 0;
+  return sl6806_sd_write_block(lba, buf) == SL6806_SD_OK ? 0 : -1;
+}
+}  // namespace
+
+int sl6806_sd_put_begin(const char* name, uint32_t size) {
+  if (wio_sd_state() != WIO_SD_GAME)
+    return -ENODEV;
+  if (std::strlen(name) >= sizeof(g_put_name) || std::strchr(name, '/'))
+    return -EINVAL;
+  sl6806_fat_entry_t e;
+  if (lookup(name, &e) == 0)
+    return -EEXIST;
+  const int r = sl6806_fat_alloc(&g_fs, size, &g_put);
+  if (r != SL6806_FAT_OK)
+    return r == SL6806_FAT_ERR_FULL ? -ENOSPC : -EIO;
+  std::strcpy(g_put_name, name);
+  g_put_written = 0;
+  g_putting = true;
+  wio_logf("[SL6806] SD: writing %s, %lu bytes from cluster %lu\n", name,
+           static_cast<unsigned long>(size),
+           static_cast<unsigned long>(g_put.first));
+  return 0;
+}
+
+// The next `len` bytes (a whole number of sectors, but for the file's last).
+int sl6806_sd_put_data(const uint8_t* data, uint32_t len) {
+  alignas(4) static uint8_t block[SL6806_FAT_SECTOR];
+  if (!g_putting || len > g_put.size - g_put_written)
+    return -EINVAL;
+  while (len) {
+    const uint32_t n = len < SL6806_FAT_SECTOR ? len : SL6806_FAT_SECTOR;
+    std::memcpy(block, data, n);
+    std::memset(block + n, 0, SL6806_FAT_SECTOR - n);
+    const int err = sl6806_sd_write_block(
+        g_put.lba + g_put_written / SL6806_FAT_SECTOR, block);
+    if (err != SL6806_SD_OK) {
+      wio_logf("[SL6806] SD: writing block %lu: %s\n",
+               static_cast<unsigned long>(g_put_written / SL6806_FAT_SECTOR),
+               sl6806_sd_strerror(err));
+      g_putting = false;
+      return -EIO;
+    }
+    g_put_written += n;
+    data += n;
+    len -= n;
+  }
+  return 0;
+}
+
+int sl6806_sd_put_commit() {
+  if (!g_putting || g_put_written != g_put.size)
+    return -EINVAL;
+  g_putting = false;
+  const int r = sl6806_fat_commit(&g_fs, card_write, nullptr, g_game_dir,
+                                  g_put_name, &g_put);
+  // The game folder's index no longer lists everything.
+  for (DirIndex& d : g_dirs)
+    if (d.used && d.dir == g_game_dir) {
+      std::free(d.e);
+      d = DirIndex{};
+    }
+  wio_logf("[SL6806] SD: %s %s (%d)\n", g_put_name,
+           r == SL6806_FAT_OK ? "written" : "not committed", r);
+  return r == SL6806_FAT_OK ? 0 : r == SL6806_FAT_ERR_EXISTS ? -EEXIST : -EIO;
 }
 
 int wio_sd_create(const char* rel) {

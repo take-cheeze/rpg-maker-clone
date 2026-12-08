@@ -22,7 +22,8 @@ CORE_C   := wiring_time.c wiring_digital.c wiring_extra.c hal_gpio.c sl6806_cons
             sl6806_lcdc.c sl6806_adc.c sl6806_module.c sl6806_pwm.c sl6806_regfile.c sl6806_hwinit.c \
             sl6806_usbcdc.c sl6806_sd.c sl6806_fat.c startup_payload.c gfx/Framebuffer.c gfx/font5x7.c gfx/LcdBus.c
 CORE_CXX := main.cpp Print.cpp Stream.cpp WString.cpp HardwareSerial.cpp gfx/Display.cpp
-APP_SRC  := src/sl6806_game_main.cxx src/sl6806_hal.cxx src/sl6806_sd.cxx src/sl6806_syscalls.cxx src/sl6806_update.cxx src/sl6806_touch.c src/sl6806_xip_open.c \
+APP_SRC  := src/sl6806_game_main.cxx src/sl6806_hal.cxx src/sl6806_sd.cxx src/sl6806_syscalls.cxx src/sl6806_update.cxx src/sl6806_profile.cxx src/sl6806_flash.cxx \
+            src/sl6806_image_cache.cxx ../wio/src/wio_image_cache.cxx src/sl6806_touch.c src/sl6806_xip_open.c \
             ../wio/src/wio_game.cxx ../wio/src/wio_game_rom.cxx ../wio/src/wio_msg.cxx
 
 ARCH     := -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard
@@ -49,6 +50,11 @@ CXXFLAGS := $(ARCH) $(OPT) $(DEFS) $(INCS) -std=gnu++17 -fno-exceptions -fno-rtt
             -fno-use-cxa-atexit
 # RUBY_ENTRY: a Ruby raise is a C++ throw through wio_game.cxx's mrb_protect_error bodies.
 APP_CXXFLAGS := $(CXXFLAGS) $(MRB_DEFS) -DWIO_SD=1 -funwind-tables
+# PROFILE_HZ=500: the sampling profiler (src/sl6806_profile.cxx), "[PROF]" lines for scripts/wio/profile_report.rb.
+# Build it into its own BUILD_DIR: the objects do not track the flags.
+ifneq ($(PROFILE_HZ),)
+APP_CXXFLAGS += -DWIO_PROFILE_HZ=$(PROFILE_HZ)
+endif
 # -ffunction-sections reaches the LTO partitions only from the link line, and HOT_RAM picks functions by section.
 LDFLAGS  := $(ARCH) -ffunction-sections -fdata-sections -Tsl6806.ld -nostartfiles -Wl,--gc-sections -Wl,-Map=$(BUILD_DIR)/sl6806_game.map \
             -Wl,--print-memory-usage
@@ -84,7 +90,8 @@ $(OBJ)/app/%.o: %.cxx
 	@mkdir -p $(dir $@)
 	$(CXX) $(APP_CXXFLAGS) -c $< -o $@
 
-# HOT_RAM (sl6806.ld): the Wio's list of hot functions, as input-section patterns.
+# HOT_RAM (sl6806.ld): the Wio's list of hot functions, as input-section patterns, with the suffixes LTO gives the
+# copies it makes (name.lto_priv.0, name.isra.0).
 # HOT_SWAP: and the framework's USB callback with what it calls, so it is neither in the flash an upload rewrites nor
 # in the payload bytes an upload replaces.
 HOT_SWAP_OBJS := startup_payload sl6806_console wiring_time main
@@ -92,14 +99,14 @@ HOT_SWAP_OBJS := startup_payload sl6806_console wiring_time main
 # block never arrives.
 # The panel's bus and controller driver and the keys' and touch panel's reads run every frame: from the flash they took
 # a quarter of it, and a full redraw 2 s.
-RAM_CORE_OBJS := $(HOT_SWAP_OBJS) sl6806_sd sl6806_usbcdc sl6806_padctl sl6806_adc gfx/LcdBus sl6806_lcdc
+RAM_CORE_OBJS := $(HOT_SWAP_OBJS) sl6806_sd sl6806_fat sl6806_usbcdc sl6806_padctl sl6806_adc gfx/LcdBus sl6806_lcdc
 # UPDATE: sl6806_update runs while the flash is erased and programmed, so none of it may be fetched from there.
-RAM_APP_OBJS  := sl6806_update sl6806_hal sl6806_touch
+RAM_APP_OBJS  := sl6806_update sl6806_flash sl6806_hal sl6806_touch sl6806_profile
 # and the library code those call: millis()'s 64-bit division, and the USB driver's memcpy.
 RAM_LIB_OBJS  := libgcc.a:_aeabi_uldivmod.o libgcc.a:_udivmoddi4.o libc.a:libc_a-memcpy.o
 $(BUILD_DIR)/ramtext.ld: ../wio/qspi_xip_hot.txt Makefile
 	@mkdir -p $(dir $@)
-	awk '$$1 == "internal" { g = $$2; printf "*(.text.%s .text.hot.%s .text.unlikely.%s)\n", g, g, g }' $< > $@
+	awk '$$1 == "internal" { g = $$2; printf "*(.text.%s .text.%s.* .text.hot.%s .text.hot.%s.* .text.unlikely.%s)\n", g, g, g, g, g }' $< > $@
 	for o in $(RAM_CORE_OBJS); do echo "*core/$$o.o(.text .text.* .rodata .rodata.*)" >> $@; done
 	for o in $(RAM_APP_OBJS); do echo "*app/$$o.o(.text .text.* .rodata .rodata.*)" >> $@; done
 	for o in $(RAM_LIB_OBJS); do echo "*$$o(.text .text.*)" >> $@; done

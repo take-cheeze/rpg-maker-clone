@@ -48,11 +48,23 @@ and the flash goes back to the boot ROM's mode), quit the monitor, and run `uplo
 
 With a FAT16/FAT32 card holding a game folder's contents in `/rpg2k` (`/rpg2k/RPG_RT.ldb`, `/rpg2k/Title/...`), the
 game comes from the card; without one, from the flash image below. Japanese file names work. Copy the build's
-`wio/mrbgems/mruby-rgss/gothic.bin` to `/rpg2k/gothic.bin` for kanji, or keep it in the flash image. The card is read,
-never written: a card game cannot save yet. Pictures are decoded into the heap (about 500 KiB): a game with big
-pictures or a big map stops with "Out of memory".
+`wio/mrbgems/mruby-rgss/gothic.bin` to `/rpg2k/gothic.bin` for kanji, or keep it in the flash image. A card game
+cannot save yet. Without the pack below, pictures are decoded into the heap (about 650 KiB).
 
 Every 60 frames the log says how long they took and how much of it went to the panel, the keys and the card.
+
+With `/rpg2k/wio_bitmaps.bin` on the card (`scripts/wio/sd_bitmaps.rb GAME_DIR` writes it; 29 MB for Nepheshel), the
+database, the maps and the pictures are copied into the flash left after the game image (about 2.2 MiB) when first
+used, and read from there afterwards; pictures in use are also held in up to 256 KiB of the heap. The first boot of a
+game copies its database (about 20 s for Nepheshel's 1.3 MB); later ones do not. Rebuild the pack whenever the game
+changes. A new file goes onto the card over USB serial, with the game running:
+
+```sh
+scripts/sl6806/serial_upload.py --put GAME_DIR/wio_bitmaps.bin    # read back and checked; a taken name is refused
+```
+
+`make -C app/sl6806 ... PROFILE_HZ=500 BUILD_DIR=<own dir>` adds a sampling profiler: `[PROF]` lines in the log, which
+`scripts/wio/profile_report.rb LOG sl6806_game.elf` ranks.
 
 ## The game in the flash
 

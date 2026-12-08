@@ -26,6 +26,7 @@
 #include "wio.hxx"
 #include "wio_game.h"
 #include "wio_game_rom.h"
+#include "wio_profile.h"
 #include "wio_sd.h"
 
 extern "C" unsigned rgss_wio_mrb_state_size(void);
@@ -163,6 +164,7 @@ void step_new() {
   sl6806_sd_take_stats();
   sl6806_hal_take_stats();
   wio_logf("[SL6806] game started, heap %u bytes in use\n", heap_in_use());
+  wio_profile_begin();
   g_step = Step::kFrame;
 }
 
@@ -175,6 +177,7 @@ void step_frame() {
     }
     return stop_on_exc("The game stopped");
   }
+  wio_profile_drain();
   char scene[64];
   if (wio_game_scene(g_mrb, scene, sizeof(scene)))
     wio_logf("[SL6806] frame %ld: scene %s, heap %u\n", g_frames, scene,
@@ -274,8 +277,11 @@ void read_commands() {
 
 }  // namespace
 
+bool sl6806_log_muted = false;
+
 void wio_log_write(const char* text, size_t len) {
-  sl6806_console_write(reinterpret_cast<const uint8_t*>(text), len);
+  if (!sl6806_log_muted)
+    sl6806_console_write(reinterpret_cast<const uint8_t*>(text), len);
 }
 
 // No way back from operator new: the panel says so, and the board spins (in
