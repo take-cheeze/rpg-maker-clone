@@ -51,6 +51,8 @@ jobs:
       nano7: ${{ steps.filter.outputs.nano7 }}
       # On a pull request wio and wio-renode run only when app/wio/ changed.
       wio: ${{ steps.filter.outputs.wio }}
+      # On a pull request sl6806 runs only when its firmware or the engine under it changed.
+      sl6806: ${{ steps.filter.outputs.sl6806 }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -91,6 +93,25 @@ jobs:
               - 'sig/**'
               - '3rd/mruby'
               - '3rd/nfcxx'
+              - '.github/workflows/build.yml'
+            sl6806:
+              - 'app/sl6806/**'
+              - 'app/wio/src/**'
+              - 'app/wio/qspi_xip_hot.txt'
+              - 'scripts/sl6806/**'
+              - 'scripts/wio/build.bash'
+              - 'scripts/wio/game_rom.rb'
+              - 'scripts/wio/rom_graph.bash'
+              - 'scripts/gen/walk-game.rb'
+              - 'build_config.rb'
+              - 'mruby-rpg2k/**'
+              - 'mruby-rgss/**'
+              - 'mruby-lcf/**'
+              - 'include/**'
+              - 'sig/**'
+              - '3rd/mruby'
+              - '3rd/nfcxx'
+              - '3rd/sl6806'
               - '.github/workflows/build.yml'
 
   # Native desktop build, its test suite, and the in-game smokes.
@@ -1528,6 +1549,104 @@ jobs:
             wasm-build/index.data
             wasm-build/timidity.js
             wasm-build/timidity*.data
+
+  # SL6806 (P20 Player) firmware: the wio libmruby with app/sl6806's display and input, linked by app/sl6806's
+  # Makefile, with the walk game's image. Same triggers as `wio`. See app/sl6806/README.md.
+  sl6806:
+    needs: changes
+    if: >-
+      ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+          (github.event_name == 'pull_request' && needs.changes.outputs.sl6806 == 'true') }}
+    runs-on: ubuntu-24.04
+    env:
+      RUBY_YJIT_ENABLE: "1"
+      SCCACHE_GHA_ENABLED: "true"
+      ACTIONS_CACHE_SERVICE_V2: "on"
+      SCCACHE_GHA_RW_MODE: >-
+        ${{ (github.event_name == 'push' && github.ref == 'refs/heads/master')
+            && 'READ_WRITE' || 'READ_ONLY' }}
+    timeout-minutes: 60
+    steps:
+      - run: git config --global submodule.fetchJobs 4
+      - uses: actions/checkout@v7
+        with:
+          submodules: false
+          show-progress: false
+          persist-credentials: false
+
+      - name: Init submodules
+        env:
+          SKIP_SUBMODULES: >-
+            3rd/effekseer 3rd/gflags 3rd/ng-log
+            3rd/inicpp 3rd/optcarrot
+        run: ./scripts/checkout-submodules.bash
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.x"
+
+      # The arm-none-eabi toolchain is PlatformIO's, as in `wio`.
+      - name: Cache PlatformIO
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.platformio
+            ~/.cache/pip
+          key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+          restore-keys: pio-${{ runner.os }}-
+      - name: Install PlatformIO
+        run: pip install -q --disable-pip-version-check --upgrade platformio
+
+      - uses: nixbuild/nix-quick-install-action@v36
+      - name: Restore and cache Nix store
+        uses: nix-community/cache-nix-action@v7
+        with:
+          primary-key: nix-bc2cpp-${{ runner.os }}-${{ hashFiles('flake.*') }}
+          restore-prefixes-first-match: nix-bc2cpp-${{ runner.os }}-
+      - name: Set up development environment
+        run: ./scripts/nix/develop-export-env.bash .#bc2cpp
+
+      - name: Cache bc2cpp scan cache
+        uses: actions/cache@v6
+        with:
+          path: build/bc2cpp-cache
+          key: bc2cpp-scan-cache-${{ hashFiles('tools/bc2cpp/*.rb') }}
+          restore-keys: bc2cpp-scan-cache-
+
+      # The wio world's lists, in this job's own build directory.
+      - name: Key for the wio static dispatch lists
+        id: lists-key
+        run: echo "digest=$(BC2CPP_LISTS_WORLD=wio ruby tools/bc2cpp/static_dispatch_registrations.rb --digest)" >> "$GITHUB_OUTPUT"
+      - name: Cache the wio static dispatch lists
+        uses: actions/cache@v6
+        with:
+          path: build-sl6806/bc2cpp-wio
+          key: bc2cpp-lists-wio-${{ steps.lists-key.outputs.digest }}
+          restore-keys: bc2cpp-lists-wio-
+
+      - uses: mozilla-actions/sccache-action@v0.0.11
+      - name: Use the sccache from sccache-action for the libmruby
+        run: echo "WIO_COMPILER_LAUNCHER=$SCCACHE_PATH" >> "$GITHUB_ENV"
+
+      - name: Build the libmruby, the firmware and the walk game's image
+        # The link fails on an undefined reference or a RAM or flash region overflow; game_rom.rb fails unless the
+        # image fits the flash the code leaves.
+        run: |
+          ruby scripts/gen/walk-game.rb /tmp/sl6806-walk-game
+          scripts/sl6806/build.bash build-sl6806 /tmp/sl6806-walk-game
+
+      - name: Upload the SL6806 firmware
+        uses: actions/upload-artifact@v7
+        with:
+          name: sl6806-firmware
+          # payload.bin goes to the RAM window, xip.bin to flash 0x10000, game.bin after it (scripts/sl6806/upload.bash).
+          path: |
+            build-sl6806/app/sl6806_game.elf
+            build-sl6806/app/sl6806_game.map
+            build-sl6806/app/payload.bin
+            build-sl6806/app/xip.bin
+            build-sl6806/app/game.bin
+          if-no-files-found: error
 
   # Wio Terminal (SAMD51) firmwares, built with PlatformIO. Push to master and
   # manual dispatch only: the closed-world wio build takes long (docs/ci.md).

@@ -292,6 +292,10 @@ request that touches the probe, the firmware's boot or the mruby fork, it also f
 same graph. It also links
 `wio_renode_game_heapwalk` on the graph and runs `scripts/wio/qspi_xip_check.rb` on both Renode firmwares.
 
+`sl6806` runs on the same triggers as `wio`, on a pull request that touches `app/sl6806/`, its scripts, `3rd/sl6806`
+or the engine. It builds the wio libmruby with the SL6806's HAL (`scripts/sl6806/build.bash`), links the firmware and
+packs `scripts/gen/walk-game.rb`'s game, and uploads `payload.bin`, `xip.bin` and `game.bin` (`app/sl6806/README.md`).
+
 `nano7-qemu` keeps its filter: on a pull request it runs only when its own files changed.
 
 | Filter | Files that count as related |
