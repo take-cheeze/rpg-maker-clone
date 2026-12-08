@@ -15,13 +15,17 @@
 # through dialogue, pick the second menu entry) and asserts the probe
 # reports playing out the right branch as [RENPY-CHOICE-PLAY].
 #
-# Usage: [RENPY_MODE=play|choice] ./scripts/renpy/boot_check.bash [server_num]
+# With RENPY_MODE=rpyc (bed scripts/renpy/fixtures/rpyc) the script exists
+# only as compiled .rpyc files: they must load and reach the first line.
+#
+# Usage: [RENPY_MODE=play|choice|refusal|continue|rpyc] \
+#   ./scripts/renpy/boot_check.bash [server_num] [bed]
 #   server_num  xvfb-run --server-num to use (default 116, 117 for the choice
 #               mode in CI; see the reserved numbers note in CMakeLists.txt:
 #               exe_open=99, render_probe=98, audio_probe=97, error_dump=96,
 #               MV smokes=100..108, rpg2k boot=109, MZ=111,
 #               rpgxp boot=112..115, alloc=122, RGSSAD=120, so 116/117 are
-#               free).
+#               free; refusal/continue/rpyc use 118/119/124).
 
 set -u
 SERVER_NUM="${1:-116}"
@@ -74,6 +78,10 @@ if [ "$MODE" = "refusal" ]; then
   # ends non-zero, so it can never be mistaken for a game that started.
   echo "$OUT" | grep -q 'refusing to run a compiled-only tree' || { echo "boot_check: no refusal line; full output:"; echo "$OUT"; exit 1; }
   [ "$RC" -ne 0 ] || { echo "boot_check: refused tree exited 0; full output:"; echo "$OUT"; exit 1; }
+elif [ "$MODE" = "rpyc" ]; then
+  echo "$OUT" | grep -q 'game/script.rpyc: compiled script loaded' || { echo "boot_check: script.rpyc not loaded; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -q '\[RENPY-BG\] bg room -> game/bg.png' || { echo "boot_check: compiled image statement not drawn; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -q '\[RENPY-DIALOGUE\] e: Compiled hello.' || { echo "boot_check: compiled dialogue missing; full output:"; echo "$OUT"; exit 1; }
 elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -q '\[RENPY-CHOICE-PLAY\] picked="Go right"' || { echo "boot_check: second choice not picked; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q 'dialogue="e: You went right."' || { echo "boot_check: right branch dialogue missing; full output:"; echo "$OUT"; exit 1; }

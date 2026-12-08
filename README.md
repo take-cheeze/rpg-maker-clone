@@ -879,8 +879,9 @@
   recognised and boots into its title menu: the script subset (labels, say,
   menus, scene/show/hide, jumps) runs as a small interpreter rendering
   dialogue and choices through the RGSS stack, sized from the project's own
-  `game/options.rpy` (`mruby-renpy`). Python lines, compiled-only `.rpyc`
-  and `.rpa` archives are refused with a clear log.
+  `game/options.rpy` (`mruby-renpy`). Python lines are skipped with a log.
+  Compiled `.rpyc` scripts (loose or inside `.rpa` archives) run when there
+  is no `.rpy` of the same name; a tree where no script loads is refused.
   `ruby scripts/renpy/testbed_check.rb path/to/Project` parses every
   script and reports what the subset skips.
 - Saves go to `save/<n>.rpysave` in the project: slot 1 is an autosave at

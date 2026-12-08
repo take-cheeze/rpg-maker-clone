@@ -11,13 +11,13 @@
 # Usage:
 #   ruby scripts/renpy/testbed_check.rb [PROJECT_DIR ...]
 # With no arguments it scans ./data for directories that hold game/*.rpy.
-# Exits non-zero if any file fails to parse, the start label is missing, or
-# an .rpyc-only / .rpa file is present (M1 refuses those with a clear log
-# at boot rather than running half a game).
+# Exits non-zero if any file fails to parse, a .rpyc fails to load, or the
+# start label is missing.
 
 mrblib = File.expand_path('../../mruby-renpy/mrblib', __dir__)
 load File.join(mrblib, 'script.rb')
 load File.join(mrblib, 'archive.rb')
+load File.join(mrblib, 'rpyc.rb')
 
 # The game build gets zlib from mruby-rgss's native RGSS.zlib_inflate; under
 # CRuby the stdlib stands in, the same method name so archive.rb is the code
@@ -54,7 +54,8 @@ class Checker
     fail "#{dir}: empty title" if project.title.strip.empty?
     w, h = project.screen_size
     fail "#{dir}: screen #{w}x#{h}" unless w > 0 && h > 0
-    project.rpyc_only.each { |e| puts "  note: game/#{e} is compiled-only (.rpyc without .rpy)" }
+    project.compiled.each { |e| puts "  note: #{e} loaded from compiled AST" }
+    project.compiled_failed.each { |e, msg| fail "#{e}: #{msg}" }
     project.rpa_files.each { |e| puts "  note: game/#{e} is an archive (.rpa)" }
     kinds = Hash.new(0)
     project.stmts.each { |s| kinds[s.kind] += 1 }
@@ -103,22 +104,79 @@ else
   exit 1
 end
 
-# A tree with no .rpy at all: a compiled-only .rpyc and an .rpa archive.
-# The archive is read (RPA-3.0 support), so its entries load; the .rpyc still
-# refuses with a clear log instead of running half a game. The check asserts
-# the archive's contents and the refusal inputs (.rpyc flagged, no start).
+# A tree with no .rpy at all and nothing loadable: a .rpyc that is not a zlib
+# stream and a file that is not an archive. Both are logged and left out, so
+# there is no statement to run and the boot refuses the tree.
 REFUSAL_DIR = File.expand_path('fixtures/refusals', __dir__)
 refusal = Renpy::Project.new(REFUSAL_DIR)
 refusal_errors = []
 refusal_errors.push "rpyc-only tree not recognised" unless Renpy::Project.project?(REFUSAL_DIR)
-refusal_errors.push "refusal tree should have no start label" unless refusal.labels["start"].nil?
+refusal_errors.push "refusal tree should have no statements" unless refusal.stmts.empty?
 refusal_errors.push "rpyc not flagged" unless refusal.rpyc_only == ["only.rpyc"]
+refusal_errors.push "bad rpyc not recorded" unless refusal.compiled_failed.map(&:first) == ["game/only.rpyc"]
 refusal_errors.push "rpa not flagged" unless refusal.rpa_files == ["pack.rpa"]
 if refusal_errors.empty?
   puts "== #{REFUSAL_DIR}"
   puts "  ok: compiled-only tree flagged, nothing to run"
 else
   refusal_errors.each { |m| warn "  FAIL #{m}" }
+  exit 1
+end
+
+# Compiled scripts (scripts/renpy/gen_rpyc_fixture.py wrote them with Python's
+# pickle/zlib over renpy.ast-shaped classes): an RPC2 file at the highest
+# protocol, a legacy bare-zlib protocol-2 file, one inside an .rpa, and a
+# .rpyc its .rpy must shadow. The translated list must match what the .rpy
+# parser gives for the same source.
+RPYC_DIR = File.expand_path('fixtures/rpyc', __dir__)
+rpyc = Renpy::Project.new(RPYC_DIR)
+rpyc_errors = []
+want_compiled = ["game/scripts.rpa:archived.rpyc", "game/legacy.rpyc", "game/script.rpyc"]
+rpyc_errors.push "compiled #{rpyc.compiled.inspect}" unless rpyc.compiled == want_compiled
+rpyc_errors.push "failed #{rpyc.compiled_failed.inspect}" unless rpyc.compiled_failed.empty?
+start = rpyc.labels["start"]
+after = rpyc.labels["after"]
+if start.nil? || after.nil?
+  rpyc_errors.push "labels #{rpyc.labels.keys.inspect}"
+else
+  got = rpyc.stmts[start...after].map { |s| [s.kind, s.indent - rpyc.stmts[start].indent, s.text, s.who] }
+  want = [
+    [:label, 0, "start", nil], [:scene, 4, "bg room", nil], [:show, 4, "eileen happy at left", nil],
+    [:show, 4, "eileen happy", nil], [:with, 4, "dissolve", nil], [:say, 4, "Compiled hello.", "e"],
+    [:say, 4, "Narrated line.", nil], [:python_line, 4, "count += 1", nil], [:nvl, 4, "clear", nil],
+    [:pause, 4, "0.5", nil], [:window, 4, "hide", nil], [:play, 4, 'sound "audio/beep.wav"', "sound"],
+    [:unknown, 4, "show screen hud", nil], [:call, 4, "legacy", nil], [:menu, 4, nil, nil],
+    [:say, 8, "Pick one.", nil], [:choice, 8, "Go left", nil], [:say, 12, "You went left.", "e"],
+    [:jump, 12, "after", nil], [:choice, 8, "Go right", "flag"], [:say, 12, "You went right.", "e"],
+    [:unknown, 4, "if count > 1:", nil], [:say, 8, "Big count.", "e"], [:unknown, 4, "else:", nil],
+    [:say, 8, "Small count.", "e"], [:unknown, 4, "while count < 3:", nil],
+    [:python_line, 8, "count += 1", nil], [:jump, 4, "after", nil]
+  ]
+  got.zip(want).each_with_index do |(g, w), i|
+    rpyc_errors.push "start[#{i}] #{g.inspect}, want #{w.inspect}" unless g == w
+  end
+  rpyc_errors.push "start has #{got.size} stmts, want #{want.size}" unless got.size == want.size
+end
+rpyc_errors.push "defines #{rpyc.defines.inspect}" unless rpyc.defines == { "e" => 'Character("Eileen")' }
+rpyc_errors.push "images #{rpyc.images.inspect}" unless rpyc.images == { "bg room" => "bg.png" }
+shadow = rpyc.stmts[rpyc.labels["shadow"].to_i + 1]
+rpyc_errors.push "shadow .rpy did not win" unless shadow && shadow.text == "from the rpy"
+legacy = rpyc.stmts[rpyc.labels["legacy"].to_i + 1]
+rpyc_errors.push "legacy say" unless legacy && legacy.kind == :say && legacy.text == "From a legacy rpyc."
+init_py = rpyc.stmts.select { |s| s.kind == :python_line && s.indent.zero? }.map(&:text)
+rpyc_errors.push "init python #{init_py.inspect}" unless init_py == ["init python:"]
+rpyc_errors.push "unknowns #{rpyc.unknowns.size}" unless rpyc.unknowns.map(&:last).include?("transform slide")
+begin
+  Renpy::Compiled.load("RENPY RPC2" + [2, 0, 0, 0, 0, 0].pack("V*"), "noslot.rpyc")
+  rpyc_errors.push "missing slot 1 not refused"
+rescue Renpy::Error => e
+  rpyc_errors.push "slot refusal message #{e.message}" unless e.message.start_with?("noslot.rpyc:")
+end
+if rpyc_errors.empty?
+  puts "== #{RPYC_DIR}"
+  puts "  ok: RPC2, legacy and archived .rpyc translated; .rpy shadows .rpyc"
+else
+  rpyc_errors.each { |m| warn "  FAIL #{m}" }
   exit 1
 end
 

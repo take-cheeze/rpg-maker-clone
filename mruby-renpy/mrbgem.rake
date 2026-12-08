@@ -12,10 +12,17 @@ MRuby::Gem::Specification.new('mruby-renpy') do |spec|
   # Enumerable#each_slice (Archive's pickle dict reader); without it the
   # per-gem test binary has no such method.
   add_dependency 'mruby-enum-ext'
+  # Integer#zero?, String#start_with?/end_with? and Array#rindex (the pickle
+  # reader and the .rpyc translator).
+  add_dependency 'mruby-numeric-ext'
+  add_dependency 'mruby-string-ext'
+  add_dependency 'mruby-array-ext'
 
   # Load order: script.rb defines Renpy::Project / Renpy::Script (the only
-  # layer runtime.rb below builds on); archive.rb adds Renpy::Archive, which
-  # Project opens at load; runtime.rb's RenpyVN boot class depends on all of
-  # the above plus mruby-rgss's shared RGSS namespace.
-  spec.rbfiles = %w[script archive runtime].map { |name| "#{dir}/mrblib/#{name}.rb" }
+  # layer runtime.rb below builds on); archive.rb adds Renpy::Archive and the
+  # pickle reader, which Project opens at load; rpyc.rb's Renpy::Compiled
+  # turns .rpyc ASTs into Script's statements; runtime.rb's RenpyVN boot
+  # class depends on all of the above plus mruby-rgss's shared RGSS
+  # namespace.
+  spec.rbfiles = %w[script archive rpyc runtime].map { |name| "#{dir}/mrblib/#{name}.rb" }
 end

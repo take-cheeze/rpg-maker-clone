@@ -643,6 +643,7 @@ module Renpy
   def self.slot_path: (untyped, untyped) -> untyped
   def self.style_of: (untyped) -> untyped
   def self.tag_of: (untyped) -> untyped
+  def self.zlib_inflate: (untyped, untyped) -> untyped
 end
 # bc2cpp-native: base_renpy
 class Renpy::Archive
@@ -661,6 +662,37 @@ class Renpy::Archive
   def self.open: (untyped) -> untyped
 end
 # bc2cpp-native: base_renpy
+class Renpy::Compiled
+  def stmts: () -> untyped
+  def labels: () -> untyped
+  def defines: () -> untyped
+  def images: () -> untyped
+  def unknowns: () -> untyped
+  def add: (untyped, untyped, untyped, untyped, untyped) -> untyped
+  def describe: (untyped) -> untyped
+  def emit_block: (untyped, untyped) -> untyped
+  def emit_define: (untyped, untyped) -> untyped
+  def emit_goto: (untyped, untyped, untyped, untyped) -> untyped
+  def emit_if: (untyped, untyped) -> untyped
+  def emit_init: (untyped, untyped) -> untyped
+  def emit_menu: (untyped, untyped) -> untyped
+  def emit_node: (untyped, untyped) -> untyped
+  def emit_python: (untyped, untyped, untyped, untyped) -> untyped
+  def emit_user: (untyped, untyped) -> untyped
+  def imspec_text: (untyped) -> untyped
+  def initialize: (untyped, ?untyped) -> untyped
+  def list_text: (untyped) -> untyped
+  def names: (untyped) -> untyped
+  def source_of: (untyped) -> untyped
+  def store_prefix: (untyped) -> untyped
+  def store_suffix: (untyped) -> untyped
+  def str: (untyped) -> untyped
+  def self.load: (untyped, untyped) -> untyped
+  def self.read_ast: (untyped, untyped) -> untyped
+  def self.slot1: (untyped, untyped) -> untyped
+  def self.word: (untyped, untyped) -> untyped
+end
+# bc2cpp-native: base_renpy
 class Renpy::Error < StandardError
 end
 # bc2cpp-native: base_renpy
@@ -674,12 +706,33 @@ class Renpy::Project
   def rpyc_only: () -> untyped
   def rpa_files: () -> untyped
   def archives: () -> untyped
+  def compiled: () -> untyped
+  def compiled_failed: () -> untyped
   def initialize: (untyped) -> untyped
+  def load_compiled: (untyped, untyped, untyped) -> untyped
   def load_scripts: () -> untyped
+  def merge: (untyped) -> untyped
   def read: (untyped) -> untyped
   def screen_size: () -> untyped
   def title: () -> untyped
   def self.project?: (untyped) -> untyped
+end
+# bc2cpp-native: base_renpy
+class Renpy::PyGlobal
+  def name: () -> untyped
+  def initialize: (untyped) -> untyped
+end
+# bc2cpp-native: base_renpy
+class Renpy::PyObject
+  def cls: () -> untyped
+  def args: () -> untyped
+  def attrs: () -> untyped
+  def items: () -> untyped
+  def state: () -> untyped
+  def state=: (untyped) -> untyped
+  def []: (untyped) -> untyped
+  def initialize: (untyped, untyped) -> untyped
+  def short: () -> untyped
 end
 # bc2cpp-native: base_renpy
 class Renpy::Script
@@ -700,20 +753,28 @@ class Renpy::Script
 end
 # bc2cpp-native: base_renpy
 class Renpy::Unpickler
+  def append: (untyped, untyped) -> untyped
+  def build: (untyped, untyped) -> untyped
   def byte: () -> untyped
   def bytes_as: (untyped) -> untyped
+  def class_name: (untyped) -> untyped
   def initialize: (untyped) -> untyped
+  def instantiate: (untyped, untyped) -> untyped
+  def line: () -> untyped
+  def long_bytes: (untyped) -> untyped
+  def memo_get: (untyped) -> untyped
   def pop: () -> untyped
   def pop_to_mark: () -> untyped
   def push: (untyped) -> untyped
+  def reduce: (untyped, untyped) -> untyped
   def run: () -> untyped
   def s32: () -> untyped
+  def set_item: (untyped, untyped, untyped) -> untyped
   def skip: (untyped) -> untyped
   def top: () -> untyped
   def u16: () -> untyped
   def u32: () -> untyped
-  def u64: () -> untyped
-  def u8_line: () -> untyped
+  def u64_small: () -> untyped
 end
 # bc2cpp-native: base_renpy
 class RenpyVN
