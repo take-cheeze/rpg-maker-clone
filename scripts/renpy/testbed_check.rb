@@ -16,6 +16,7 @@
 
 mrblib = File.expand_path('../../mruby-renpy/mrblib', __dir__)
 load File.join(mrblib, 'script.rb')
+load File.join(mrblib, 'atl.rb')
 load File.join(mrblib, 'expr.rb')
 load File.join(mrblib, 'archive.rb')
 load File.join(mrblib, 'rpyc.rb')
@@ -439,6 +440,92 @@ Dir.mktmpdir do |tmp|
     flow_errors.each { |m| warn "  FAIL #{m}" }
     exit 1
   end
+end
+
+# ATL: transform and show blocks parsed, the warpers, frame stepping with
+# repeat, and the runtime playing a transform on a (stub, 0x0) sprite.
+ATL_SRC = <<~RPY
+  transform slide:
+      left
+      alpha 0.0 zoom 2
+      linear 1.0 xalign 1.0 alpha 1.0
+      pause 0.5
+      0.25
+      ease 0.5 pos (100, 0.5)
+      repeat 2
+      block:
+          xpos 0
+      bogus 1
+  label start:
+      show eileen at slide
+      "one"
+      show eileen:
+          align (0.5, 0.0)
+      "two"
+      return
+RPY
+atl_errors = []
+sc = nil
+quietly { sc = Renpy::Script.parse(ATL_SRC, "atl.rpy") }
+atl_errors.push "kinds #{sc.stmts.map(&:kind).inspect}" unless sc.stmts.map(&:kind) == %i[transform label show say show say return]
+want = [[:inherit, "left"], [:set, [["alpha", 0.0], ["zoom", 2]]],
+        [:interp, "linear", 1.0, [["xpos", 1.0], ["xanchor", 1.0], ["alpha", 1.0]], "linear 1.0 xalign 1.0 alpha 1.0"],
+        [:pause, 0.5], [:pause, 0.25],
+        [:interp, "ease", 0.5, [["xpos", 100], ["ypos", 0.5]], "ease 0.5 pos (100, 0.5)"], [:repeat, 2]]
+atl_errors.push "slide #{sc.transforms['slide'].inspect}" unless sc.transforms["slide"] == want
+atl_errors.push "unknowns #{sc.unknowns.inspect}" unless sc.unknowns.map { |u| u[2] } == ["atl: block:", "atl: xpos 0", "atl: bogus 1"]
+blk = sc.stmts[4]
+atl_errors.push "show block #{blk.text.inspect} #{blk.who.inspect}" unless blk.text == "eileen" && blk.who == "atl.rpy:15"
+atl_errors.push "block instrs" unless sc.transforms["atl.rpy:15"] == [[:set, [["xpos", 0.5], ["xanchor", 0.5], ["ypos", 0.0], ["yanchor", 0.0]]]]
+{ ["linear", 0.25] => 0.25, ["ease", 0.25] => 0.1464466, ["easein", 1.0] => 1.0, ["easeout", 0.0] => 0.0 }.each do |(w, t), v|
+  got = Renpy::ATL.warp(w, t)
+  atl_errors.push "warp #{w} #{t}: #{got}" unless (got - v).abs < 1e-6
+end
+# A 24x32 image on 1280x720: `left` puts it at 0,688, zoom 2 at 0,656.
+instrs = Renpy::ATL.expand(sc.transforms["slide"], sc.transforms)
+pl = nil
+log = quietly do
+  pl = Renpy::ATL.new(instrs, "e slide", 1280, 720, 24, 32).advance(0.0)
+  atl_errors.push "start #{pl.sprite.inspect}" unless pl.sprite == [0, 656, 0, 2]
+  pl.advance(0.5)
+  atl_errors.push "half #{pl.sprite.inspect}" unless pl.sprite == [616, 656, 128, 2]
+  pl.advance(0.5 + 0.5 + 0.25 + 0.5)
+  atl_errors.push "repeat restart #{pl.sprite.inspect}" unless pl.sprite == [0, 656, 0, 2] && !pl.done?
+  pl.advance(2.75)
+  atl_errors.push "repeat 2 end #{pl.sprite.inspect}" unless pl.done? && pl.sprite == [52, 296, 255, 2]
+end
+atl_errors.push "interp log #{log.inspect}" unless log.include?("[RENPY-ATL] e slide: linear 1.0 xalign 1.0 alpha 1.0 (0,656 -> 1232,656)")
+atl_errors.push "end log" unless log.include?("[RENPY-ATL] e slide: end at 52,296") && log.scan("linear 1.0").size == 2
+# A repeat with nothing timed ends instead of spinning.
+quietly { pl = Renpy::ATL.new([[:set, [["alpha", 0.5]]], [:repeat, nil]], "e x", 1280, 720, 24, 32).advance(0.0) }
+atl_errors.push "untimed repeat" unless pl.done? && pl.sprite[2] == 128
+quietly { pl = Renpy::ATL.new([[:repeat, nil], [:pause, 1.0]], "e x", 1280, 720, 24, 32).advance(1.5) }
+atl_errors.push "repeat before the timed step" unless pl.done?
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  Dir.mkdir("#{tmp}/game/images")
+  File.write("#{tmp}/game/images/eileen.png", "")
+  File.write("#{tmp}/game/script.rpy", ATL_SRC)
+  log = quietly do
+    proj = Renpy::Project.new(tmp)
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    70.times { scene.update }
+    RGSS::Input.key = RGSS::Input::C
+    scene.update
+    RGSS::Input.key = nil
+  end
+  atl_errors.push "runtime at #{log.inspect}" unless log.include?("[RENPY-AT] eileen slide 0,720")
+  atl_errors.push "runtime step" unless log.include?("[RENPY-ATL] eileen slide: linear 1.0 xalign 1.0 alpha 1.0 (0,720 -> 1280,720)")
+  atl_errors.push "runtime block" unless log.include?("[RENPY-ATL] eileen (show block): end at 640,0")
+  st = Renpy.parse_save(tmp, Renpy::AUTO_SLOT)
+  atl_errors.push "saved at #{st['at'].inspect}" unless st["at"] == [["eileen", "script.rpy:15"]]
+end
+if atl_errors.empty?
+  puts "== atl"
+  puts "  ok: transform/show blocks, warpers, frame stepping, repeat, runtime"
+else
+  atl_errors.each { |m| warn "  FAIL #{m}" }
+  exit 1
 end
 
 # A genuine RPA-3.0 archive (scripts/renpy/gen_rpa_fixture.py wrote it with

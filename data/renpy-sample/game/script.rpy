@@ -9,6 +9,10 @@ define max_visits = 3
 default visits = 0
 default gold = 10
 
+transform slide:
+    left
+    linear 0.05 xalign 1.0
+
 label start:
     scene bg room with dissolve
     with None
@@ -16,6 +20,7 @@ label start:
     e "Hello, world."
     show eileen happy at left
     e "This line is long on purpose, so the dialogue window has to wrap it at the spaces between words instead of clipping it at the right edge, and it keeps going for a while longer to make sure it takes at least two rows at any font size the engine picks."
+    show eileen happy at slide
     e "Tagged {b}bold{/b} and {color=#f00}red{/color}, then {w} wait."
     extend " And more."
     hide eileen

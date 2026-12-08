@@ -285,9 +285,11 @@ class RenpyVN
       @bg = RGSS::Sprite.new(@viewport)
       @shown = {}
       @shown_rel = {}
-      # Tag -> TRANSFORMS name; kept across re-shows without `at`, dropped
-      # by hide/scene, as Ren'Py does.
+      # Tag -> TRANSFORMS name or Project#transforms key; kept across
+      # re-shows without `at`, dropped by hide/scene, as Ren'Py does.
       @shown_at = {}
+      # Tag -> the Renpy::ATL playing on its sprite, stepped every frame.
+      @atl = {}
       @bg_rel = nil
       @say = RenpyVN.text_window(40, h - SAY_H, w - 80, SAY_H)
       @say.visible = false
@@ -323,6 +325,9 @@ class RenpyVN
     end
 
     def update
+      @atl.each do |tag, player|
+        apply_atl(@shown[tag], player.advance(Renpy::ATL::FRAME)) unless player.done?
+      end
       probe_drive if @probe
       if @picker
         update_save_picker
@@ -584,7 +589,8 @@ class RenpyVN
           @shown[tag] = spr
           @shown_rel[tag] = rel
           t = at[tag] || "default"
-          unless Renpy::TRANSFORMS.key?(t)
+          # An ATL transform restarts from its first step.
+          unless Renpy::TRANSFORMS.key?(t) || @project.transforms.key?(t)
             $stderr.puts "[RENPY] at: unknown transform #{t.inspect} in save; using default"
             t = "default"
           end
@@ -846,7 +852,7 @@ class RenpyVN
           set_background(s.text)
           @pc = next_pc(@pc)
         when :show
-          show_sprite(s.text)
+          show_sprite(s.text, s.who)
           @pc = next_pc(@pc)
         when :hide
           hide_sprite(s.text)
@@ -877,7 +883,7 @@ class RenpyVN
         when :play, :stop, :queue
           run_audio(s.kind, s.text.to_s, s.who)
           @pc = next_pc(@pc)
-        when :define, :default, :image, :init_begin, :label
+        when :define, :default, :image, :init_begin, :label, :transform
           @pc = next_pc(@pc)
         else
           $stderr.puts "[RENPY] skipped: #{s.text}"
@@ -1037,7 +1043,7 @@ class RenpyVN
     # replaces it in place, like the real engine. Sprites sit above the
     # background in show order. A name that resolves to nothing (or whose art
     # fails to load) logs and leaves the layer alone.
-    def show_sprite(desc)
+    def show_sprite(desc, atl_key = nil)
       name, tag = Renpy.show_parts(desc.to_s)
       if name.empty?
         $stderr.puts "[RENPY] show: empty image name"
@@ -1058,9 +1064,13 @@ class RenpyVN
         end
         spr.bitmap = art
         @shown_rel[tag] = rel
-        @shown_at[tag] = pick_transform(desc.to_s, @shown_at[tag])
+        prev = @shown_at[tag]
+        @shown_at[tag] = pick_transform(desc.to_s, prev, atl_key)
         $stderr.puts "[RENPY-SHOW] #{name} -> #{rel}"
-        position_sprite(tag, spr)
+        # A re-show with no `at` or block keeps a running ATL going, as
+        # Ren'Py keeps the transform's state across an image change.
+        keep = @atl.key?(tag) && atl_key.nil? && Renpy.show_at(desc.to_s).empty?
+        position_sprite(tag, spr, prev) unless keep
         with_t = desc.to_s[/\bwith\s+(.+?)\s*\z/i, 1]
         unless with_t.nil? || with_t.strip.empty?
           $stderr.puts "[RENPY-WITH] #{with_t.strip} (instant cut; not blended)"
@@ -1070,14 +1080,16 @@ class RenpyVN
       end
     end
 
-    # The transform a show leaves its tag under: the last built-in name in
-    # its `at` clause; with no `at`, the tag's previous one, else default.
-    def pick_transform(desc, prev)
+    # The transform a show leaves its tag under: its ATL block, else the
+    # last built-in or ATL name in its `at` clause; with no `at`, the tag's
+    # previous one, else default.
+    def pick_transform(desc, prev, atl_key = nil)
+      return atl_key if @project.transforms.key?(atl_key)
       names = Renpy.show_at(desc)
       return prev || "default" if names.empty?
       known = nil
       names.each do |n|
-        if Renpy::TRANSFORMS.key?(n)
+        if Renpy::TRANSFORMS.key?(n) || @project.transforms.key?(n)
           known = n
         else
           $stderr.puts "[RENPY] at: unknown transform #{n.inspect}; not applied"
@@ -1086,14 +1098,41 @@ class RenpyVN
       known || "default"
     end
 
-    # Moves the tag's sprite to where its (known) transform puts its bitmap.
-    def position_sprite(tag, spr)
+    # Moves the tag's sprite to where its (known) transform puts its bitmap,
+    # or starts its ATL from where the built-in `prev` (else default) put it.
+    def position_sprite(tag, spr, prev = nil)
       t = @shown_at[tag]
       b = spr.bitmap
-      x, y = Renpy.place(t, b.width, b.height, RGSS::Graphics.width, RGSS::Graphics.height)
+      w = RGSS::Graphics.width
+      h = RGSS::Graphics.height
+      @atl.delete(tag)
+      unless Renpy::TRANSFORMS.key?(t)
+        instrs = Renpy::ATL.expand(@project.transforms[t], @project.transforms)
+        label = t.include?(":") ? "#{tag} (show block)" : "#{tag} #{t}"
+        from = Renpy::TRANSFORMS.key?(prev) ? prev : "default"
+        player = Renpy::ATL.new(instrs, label, w, h, b.width, b.height, from)
+        @atl[tag] = player
+        apply_atl(spr, player.advance(0.0))
+        x, y = player.sprite
+        $stderr.puts "[RENPY-AT] #{tag} #{label.split(' ', 2)[1]} #{x},#{y}"
+        return
+      end
+      spr.zoom_x = 1.0
+      spr.zoom_y = 1.0
+      spr.opacity = 255
+      x, y = Renpy.place(t, b.width, b.height, w, h)
       spr.x = x
       spr.y = y
       $stderr.puts "[RENPY-AT] #{tag} #{t} #{x},#{y}"
+    end
+
+    def apply_atl(spr, player)
+      x, y, opacity, zoom = player.sprite
+      spr.x = x
+      spr.y = y
+      spr.opacity = opacity
+      spr.zoom_x = zoom
+      spr.zoom_y = zoom
     end
 
     def hide_sprite(desc)
@@ -1101,6 +1140,7 @@ class RenpyVN
       spr = @shown.delete(tag)
       @shown_rel.delete(tag)
       @shown_at.delete(tag)
+      @atl.delete(tag)
       if spr.nil?
         $stderr.puts "[RENPY] hide: nothing showing for #{tag.inspect}"
       else
@@ -1114,6 +1154,7 @@ class RenpyVN
       @shown = {}
       @shown_rel = {}
       @shown_at = {}
+      @atl = {}
     end
   end
 end

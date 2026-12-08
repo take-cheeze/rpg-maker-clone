@@ -388,6 +388,47 @@ assert "Renpy.show_at reads the at clause" do
                Renpy.show_at("eileen at left, Position(xalign=0.3, yalign=1) with dissolve")
 end
 
+# ---- ATL ----------------------------------------------------------------------
+
+assert "Renpy::Script reads transform and show ATL blocks" do
+  src = "transform slide:\n    left\n    linear 1.0 xalign 1.0\n    repeat\n" \
+        "label start:\n    show e:\n        alpha 0.5\n    \"hi\"\n"
+  sc = Renpy::Script.parse(src, "t.rpy")
+  assert_equal [:transform, :label, :show, :say], sc.stmts.map(&:kind)
+  assert_equal [[:inherit, "left"],
+                [:interp, "linear", 1.0, [["xpos", 1.0], ["xanchor", 1.0]], "linear 1.0 xalign 1.0"],
+                [:repeat, nil]], sc.transforms["slide"]
+  assert_equal "e", sc.stmts[2].text
+  assert_equal [[:set, [["alpha", 0.5]]]], sc.transforms[sc.stmts[2].who]
+end
+
+assert "Renpy::ATL.parse_line reads the statement subset" do
+  assert_equal [:pause, 0.5], Renpy::ATL.parse_line("0.5")
+  assert_equal [:pause, 2.0], Renpy::ATL.parse_line("pause 2")
+  assert_equal [:repeat, 3], Renpy::ATL.parse_line("repeat 3")
+  assert_equal [:set, [["xpos", 10], ["ypos", 0.5]]], Renpy::ATL.parse_line("pos (10, 0.5)")
+  assert_equal [:set, [["xpos", 0.0], ["xanchor", 0.0], ["ypos", 1.0], ["yanchor", 1.0]]],
+               Renpy::ATL.parse_line("align (0.0, 1.0)")
+  assert_nil Renpy::ATL.parse_line("rotate 45")
+  assert_nil Renpy::ATL.parse_line("linear xpos 1")
+end
+
+assert "Renpy::ATL steps linear and eased moves by frame time" do
+  ins = [[:inherit, "left"], [:interp, "linear", 1.0, [["xpos", 1.0], ["xanchor", 1.0]], "linear 1.0 xalign 1.0"],
+         [:interp, "ease", 1.0, [["alpha", 0.0]], "ease 1.0 alpha 0.0"]]
+  pl = Renpy::ATL.new(Renpy::ATL.expand(ins, {}), "e t", 1280, 720, 24, 32).advance(0.0)
+  assert_equal [0, 688, 255, 1.0], pl.sprite
+  pl.advance(0.5)
+  assert_equal [628, 688, 255, 1.0], pl.sprite
+  pl.advance(0.75)
+  assert_equal 1256, pl.sprite[0]
+  assert_equal 218, pl.sprite[2]
+  assert_false pl.done?
+  pl.advance(1.0)
+  assert_true pl.done?
+  assert_equal [1256, 688, 0, 1.0], pl.sprite
+end
+
 WRAP_MEASURE = lambda { |s, _st| s.size * 10 }
 
 assert "Renpy.wrap_segments breaks at spaces" do

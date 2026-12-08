@@ -658,6 +658,24 @@ module Renpy
   def self.zlib_inflate: (untyped, untyped) -> untyped
 end
 # bc2cpp-native: base_renpy
+class Renpy::ATL
+  def advance: (untyped) -> untyped
+  def done?: () -> untyped
+  def finish: () -> untyped
+  def initialize: (untyped, untyped, untyped, untyped, untyped, untyped, ?untyped) -> untyped
+  def next_step: () -> untyped
+  def resolve: (untyped, untyped) -> untyped
+  def sprite: () -> untyped
+  def xy: (untyped) -> untyped
+  def self.expand: (untyped, untyped, ?untyped) -> untyped
+  def self.number: (untyped) -> untyped
+  def self.parse: (untyped) -> untyped
+  def self.parse_line: (untyped) -> untyped
+  def self.props: (untyped) -> untyped
+  def self.tokens: (untyped) -> untyped
+  def self.warp: (untyped, untyped) -> untyped
+end
+# bc2cpp-native: base_renpy
 class Renpy::Archive
   def path: () -> untyped
   def version: () -> untyped
@@ -681,6 +699,7 @@ class Renpy::Compiled
   def defaults: () -> untyped
   def images: () -> untyped
   def unknowns: () -> untyped
+  def transforms: () -> untyped
   def add: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def describe: (untyped) -> untyped
   def emit_block: (untyped, untyped) -> untyped
@@ -761,6 +780,7 @@ class Renpy::Project
   def defaults: () -> untyped
   def images: () -> untyped
   def unknowns: () -> untyped
+  def transforms: () -> untyped
   def rpyc_only: () -> untyped
   def rpa_files: () -> untyped
   def archives: () -> untyped
@@ -800,7 +820,9 @@ class Renpy::Script
   def defaults: () -> untyped
   def images: () -> untyped
   def unknowns: () -> untyped
+  def transforms: () -> untyped
   def classify: (untyped, untyped) -> untyped
+  def end_atl: (untyped, untyped) -> untyped
   def initialize: (untyped, ?untyped) -> untyped
   def join_lines: (untyped) -> untyped
   def menu_of: (untyped) -> untyped
@@ -856,6 +878,7 @@ class RenpyVN::MenuScene
 end
 # bc2cpp-native: base_renpy
 class RenpyVN::PlayScene
+  def apply_atl: (untyped, untyped) -> untyped
   def apply_nvl: (untyped) -> untyped
   def apply_style: (untyped, untyped, ?untyped) -> untyped
   def block_end: (untyped) -> untyped
@@ -876,8 +899,8 @@ class RenpyVN::PlayScene
   def parse_audio_opts: (untyped) -> untyped
   def parse_color: (untyped) -> untyped
   def parse_size: (untyped, untyped) -> untyped
-  def pick_transform: (untyped, untyped) -> untyped
-  def position_sprite: (untyped, untyped) -> untyped
+  def pick_transform: (untyped, untyped, ?untyped) -> untyped
+  def position_sprite: (untyped, untyped, ?untyped) -> untyped
   def probe_drive: () -> untyped
   def redraw_nvl: () -> untyped
   def refresh_choices: () -> untyped
@@ -890,7 +913,7 @@ class RenpyVN::PlayScene
   def show_centered: (untyped) -> untyped
   def show_choices: (untyped) -> untyped
   def show_say: (untyped, untyped, ?untyped) -> untyped
-  def show_sprite: (untyped) -> untyped
+  def show_sprite: (untyped, ?untyped) -> untyped
   def speaker_of: (untyped) -> untyped
   def step: () -> untyped
   def update: () -> untyped

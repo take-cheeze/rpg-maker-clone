@@ -25,8 +25,10 @@ module Renpy
   #   :choice (who = its `if` condition, or nil)
   #   :python_line (other `$` lines, `python:`/`init python:` openers and
   #   their bodies -- skipped, logged) :unknown (logged, skipped)
+  #   :transform (text = name; its ATL body is in #transforms, not stmts)
+  #   :show with an ATL block: who = its #transforms key
   class Script
-    attr_reader :stmts, :labels, :defines, :defaults, :images, :unknowns
+    attr_reader :stmts, :labels, :defines, :defaults, :images, :unknowns, :transforms
 
     def self.parse(text, name = "<script>")
       new(text, name)
@@ -39,6 +41,8 @@ module Renpy
       @defaults = {}
       @images = {}
       @unknowns = []
+      # Name -> ATL instructions; a `show ...:` block is keyed "file:line".
+      @transforms = {}
       logical = join_lines(text)
       indent_stack = [0]
       block_stack = [nil]
@@ -46,9 +50,19 @@ module Renpy
       # line indented past the opener is a skipped python line. Tracked here
       # (not in classify, which sees one line at a time) as an indent stack.
       py_stack = []
+      # An ATL block's body is ATL, not statements: [opener indent, key, lines].
+      atl = nil
       logical.each_with_index do |(ln, raw), i|
         next if raw.strip.empty? || raw.strip.start_with?("#")
         indent = raw[/\A */].size
+        unless atl.nil?
+          if indent > atl[0]
+            atl[2].push([ln, indent, strip_comment(raw.strip)])
+            next
+          end
+          end_atl(atl, name)
+          atl = nil
+        end
         while !py_stack.empty? && indent <= py_stack.last
           py_stack.pop
         end
@@ -72,6 +86,14 @@ module Renpy
             @images[stmt.text] = stmt.who
           when :python_line
             py_stack.push(stmt.indent) if stmt.text.end_with?(":")
+          when :transform
+            atl = [stmt.indent, stmt.text, []]
+          when :show
+            if stmt.text.end_with?(":")
+              stmt.text = stmt.text[0...-1].rstrip
+              stmt.who = "#{name}:#{ln}"
+              atl = [stmt.indent, stmt.who, []]
+            end
           when :menu
             indent_stack.push(stmt.indent + 1)
             block_stack.push(:menu)
@@ -84,6 +106,7 @@ module Renpy
         _ = i
         _ = block_stack
       end
+      end_atl(atl, name) unless atl.nil?
     end
 
     # Block context of stmt index in a flat list: the enclosing :menu, if any.
@@ -99,6 +122,12 @@ module Renpy
     end
 
     private
+
+    def end_atl(atl, name)
+      instrs, bad = ATL.parse(atl[2])
+      @transforms[atl[1]] = instrs
+      bad.each { |ln, text| @unknowns.push([name, ln, "atl: #{text}"]) }
+    end
 
     # A logical line starts at a line start and ends at the line end, unless
     # the line ends inside a string or with unmatched ( [ { (language_basics).
@@ -236,6 +265,9 @@ module Renpy
       end
       if (m = line.match(/\Ascene\s*(.*?)\s*\z/))
         return mk.call(:scene, m[1].empty? ? nil : m[1])
+      end
+      if (m = line.match(/\Atransform\s+([A-Za-z_]\w*)\s*:\z/))
+        return mk.call(:transform, m[1])
       end
       if (m = line.match(/\Ashow\s+(.+?)\s*\z/))
         return mk.call(:show, m[1])
@@ -788,7 +820,7 @@ module Renpy
   class Project
     # rpyc_only: loose .rpyc files with no .rpy. compiled: the .rpyc scripts
     # that loaded; compiled_failed: [name, message] for those that did not.
-    attr_reader :dir, :stmts, :labels, :defines, :defaults, :images, :unknowns,
+    attr_reader :dir, :stmts, :labels, :defines, :defaults, :images, :unknowns, :transforms,
                 :rpyc_only, :rpa_files, :archives, :compiled, :compiled_failed
 
     def self.project?(dir)
@@ -812,6 +844,7 @@ module Renpy
       @defaults = {}
       @images = {}
       @unknowns = []
+      @transforms = {}
       @rpyc_only = []
       @rpa_files = []
       @archives = {}
@@ -938,6 +971,7 @@ module Renpy
       # store it unquoted so the runtime can join it onto the game dir.
       sc.images.each { |k, v| @images[k] = v.to_s.gsub(/\A["']|["']\z/, "") }
       sc.unknowns.each { |u| @unknowns.push(u) }
+      sc.transforms.each { |k, v| @transforms[k] = v }
     end
   end
 end
