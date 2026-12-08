@@ -730,6 +730,7 @@ class RenpyVN
   def load_slot: (untyped, ?untyped) -> untyped
   def main_loop: () -> untyped
   def start: () -> untyped
+  def self.text_window: (untyped, untyped, untyped, untyped) -> untyped
 end
 # bc2cpp-native: base_renpy
 class RenpyVN::MenuScene

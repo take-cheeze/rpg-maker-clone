@@ -71,6 +71,14 @@ class RenpyVN
   rescue RGSS::Timeout
   end
 
+  # A window with a contents bitmap to draw into: RGSS::Window.new starts
+  # with a 1x1 placeholder, and the content area is inset 16px on each side.
+  def self.text_window(x, y, w, h)
+    win = RGSS::Window.new(x, y, w, h)
+    win.contents = RGSS::Bitmap.new(w - 32, h - 32)
+    win
+  end
+
   # One frame: the scene acts on the previous frame's input state, then
   # Graphics flips the screen -- the RPG2k/RPGXP/Wolf/U2U shape, so the web
   # build's per-frame callback drives this the same way it drives every other
@@ -132,7 +140,7 @@ class RenpyVN
       h = RGSS::Graphics.height
       ww = w - 160
       wh = (slots.size + 1) * 28 + 32
-      @window = RGSS::Window.new(80, (h - wh) / 2, ww, wh)
+      @window = RenpyVN.text_window(80, (h - wh) / 2, ww, wh)
       @window.z = 200
       @title = title
       refresh
@@ -189,7 +197,7 @@ class RenpyVN
       w = RGSS::Graphics.width
       h = RGSS::Graphics.height
       @viewport = RGSS::Viewport.new(0, 0, w, h)
-      @window = RGSS::Window.new(w / 2 - 160, h / 2 - 90, 320, 180)
+      @window = RenpyVN.text_window(w / 2 - 160, h / 2 - 90, 320, 180)
       refresh
     end
 
@@ -273,12 +281,12 @@ class RenpyVN
       # by hide/scene, as Ren'Py does.
       @shown_at = {}
       @bg_rel = nil
-      @say = RGSS::Window.new(40, h - SAY_H, w - 80, SAY_H)
+      @say = RenpyVN.text_window(40, h - SAY_H, w - 80, SAY_H)
       @say.visible = false
       # NVL mode (renpy.org/doc/html/nvl_mode.html): full-screen accumulated
       # text instead of the bottom box, toggled by `nvl show`/`nvl hide` and
       # emptied by `nvl clear`. Drawn lazily, only once a line is added.
-      @nvl = RGSS::Window.new(0, 0, w, h)
+      @nvl = RenpyVN.text_window(0, 0, w, h)
       @nvl.visible = false
       @nvl_lines = []
       @nvl_on = false
@@ -547,7 +555,7 @@ class RenpyVN
       @choice_rows = rows
       @choice_index = 0
       w = RGSS::Graphics.width
-      @choices_win = RGSS::Window.new(w / 2 - 200, 120, 400, rows.size * 28 + 16)
+      @choices_win = RenpyVN.text_window(w / 2 - 200, 120, 400, rows.size * 28 + 40)
       refresh_choices
       $stderr.puts "[RENPY-CHOICE] #{rows.size} options"
     end
