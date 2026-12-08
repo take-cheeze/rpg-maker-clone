@@ -3780,9 +3780,10 @@ static void deferred_rows(const DeferredList& L,
     if (o.kind == kDeferredDead || a >= e)
       continue;
     if (o.kind == kDeferredFill) {
-      const Color c{
-          static_cast<double>(o.sx >> 8), static_cast<double>(o.sx & 0xff),
-          static_cast<double>(o.sy >> 8), static_cast<double>(o.sy & 0xff)};
+      const Color c{static_cast<rgss::Real>(o.sx >> 8),
+                    static_cast<rgss::Real>(o.sx & 0xff),
+                    static_cast<rgss::Real>(o.sy >> 8),
+                    static_cast<rgss::Real>(o.sy & 0xff)};
       fill_put(win, o.dx, a - y0, o.w, e - a, c);
       continue;
     }
