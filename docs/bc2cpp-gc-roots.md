@@ -103,8 +103,9 @@ thousands of dead objects in the arena).
 - `CALLEE_ARENA` (`tools/bc2cpp/callee_arena.rb`): each `X_impl` returns through `bc2cpp_arena_exit`, which drops the
   arena to the call's entry index and roots the result. The roots a store took for the value it replaced or removed
   (the rules above) are recorded, and the exit moves them down instead of dropping them: a caller's register may hold
-  that value. `X_mr` (MULTI_RETURN), resumable bodies and straight-line bodies that call no compiled or by-name code
-  keep their arena (the caller's exit drops the latter's few entries). `BC2CPP_CALLEE_ARENA=0` turns it off.
+  that value. `X_mr` (MULTI_RETURN), resumable bodies, and bodies that only jump forward and call nothing but compiled
+  methods that are wrapped or bounded the same way (BOUNDED_CALLEE) keep their arena (the caller's exit drops their
+  few entries). `BC2CPP_CALLEE_ARENA=0` turns it off; `BC2CPP_CALLEE_ARENA_BOUNDED=0` wraps the bounded ones again.
 - `LOOP_ARENA` (`tools/bc2cpp/loop_arena.rb`): a bytecode loop drops its iteration's entries at each backward jump
   and roots the registers live past it again. Only for methods where nothing but registers holds values (no handlers,
   captured registers or placed buffers). `BC2CPP_LOOP_ARENA=0` turns it off.
