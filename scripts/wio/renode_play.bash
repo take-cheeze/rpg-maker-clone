@@ -71,58 +71,6 @@ printf 'sdcard: SD.SDCard @ sercom6_spi\n    imageFile: "%s"\n    capacity: %d\n
   "$card" "$(stat -c %s "$card")" > "$work/sdcard.repl"
 printf '%s\n' "${steps[@]}" > "$work/steps"
 : > "$work/serial.log"
-# STEP: run between two slices of virtual time. The state is the step, the key within it (-1: waiting for its text),
-# the log offset the next text is looked for from, and the ticks left before the next key event.
-cat > "$work/step.py" <<PY
-import System
-F = System.IO.File
-W = '$work'
-m = monitor.Machine
-pins = {'up': ('portd', 20), 'left': ('portd', 12), 'right': ('portd', 9), 'down': ('portd', 8),
-        'press': ('portd', 10), 'a': ('portc', 26), 'b': ('portc', 27), 'c': ('portc', 28)}
-def gpio(key, level):
-    if key == 'none':
-        return
-    port, pin = pins[key]
-    m['sysbus.' + port].OnGPIO(pin, level)
-st = [int(x) for x in (F.ReadAllText(W + '/state') if F.Exists(W + '/state') else '0 -1 0 0').split()]
-step, key, off, wait = st
-steps = [l for l in F.ReadAllText(W + '/steps').split('\n') if l]
-text = F.ReadAllText(W + '/serial.log')
-done = step >= len(steps) or '[Wio] STOPPED' in text
-if done:
-    if not F.Exists(W + '/done'):
-        F.WriteAllText(W + '/done', 'step %d of %d\n' % (step, len(steps)))
-        m['sysbus.cpu0'].IsHalted = True
-else:
-    want, keys = steps[step].split('>', 1)
-    keys = keys.split()
-    if wait > 0:
-        wait -= 1
-    elif key < 0:
-        at = text.find(want, off)
-        if at >= 0:
-            off = at + len(want)
-            key = 0
-    elif key < 2 * len(keys):
-        gpio(keys[key // 2], key % 2 == 1)
-        wait = 2 if key % 2 == 0 else 3
-        key += 1
-    if key >= 0 and key >= 2 * len(keys) and wait == 0:
-        step, key = step + 1, -1
-    F.WriteAllText(W + '/state', '%d %d %d %d' % (step, key, off, wait))
-PY
-# NO_DMAC: the platform has no DMA controller, and SPIClass's buffer transfer (the LCD's pushColors) waits for one. The
-# hook does the transfer instead -- the bytes to the ILI9341 model -- and returns to the caller.
-cat > "$work/dma.py" <<PY
-r = [int(cpu.GetRegisterUnsafe(i).RawValue) for i in range(4)]
-if r[1] and r[3]:
-    lcd = machine['sysbus.sercom7_spi.lcd']
-    for b in machine.SystemBus.ReadBytes(r[1], r[3]):
-        lcd.Transmit(b)
-from Antmicro.Renode.Peripherals.CPU import RegisterValue
-cpu.PC = RegisterValue.Create(cpu.GetRegisterUnsafe(14).RawValue & 0xFFFFFFFE, 32)
-PY
 spi_transfer=$(addr 'SPIClass::transfer(void const*, void*, unsigned int, bool)')
 log_write=$(addr 'wio_log_write(char const*, unsigned int)')
 {
@@ -135,25 +83,30 @@ log_write=$(addr 'wio_log_write(char const*, unsigned int)')
   # The buttons and the 5-way switch are active low: release them all.
   for p in 26 27 28; do echo "portc OnGPIO $p true"; done
   for p in 20 12 9 8 10; do echo "portd OnGPIO $p true"; done
+  # The hooks and the play driver are C# (app/wio/renode/peripherals/Miscellaneous/WioHarness.cs).
   for s in HardFault_Handler Dummy_Handler; do
-    echo "cpu0 AddHook $(addr $s) \"print('=== FAULT $s LR=0x%x' % cpu.GetRegisterUnsafe(14).RawValue); cpu.RemoveHooksAt(cpu.PC)\""
+    echo "machine WioFaultHook $(addr $s) \"$s\""
   done
   # SERIAL_LOG: what the firmware sends the USB serial port (wio_serial_log.cxx's wio_log_write).
-  echo "cpu0 AddHook $log_write \"import System; r = [int(cpu.GetRegisterUnsafe(i).RawValue) for i in range(2)]; f = System.IO.File.Open('$work/serial.log', System.IO.FileMode.Append); f.Write(machine.SystemBus.ReadBytes(r[0], r[1]), 0, r[1]); f.Close()\""
-  echo "cpu0 AddHook $spi_transfer \"execfile('$work/dma.py')\""
+  echo "machine WioSerialLogHook $log_write \"$work/serial.log\""
+  # NO_DMAC: the platform has no DMA controller, and SPIClass's buffer transfer (the LCD's pushColors) waits for one.
+  # The hook sends the buffer to the ILI9341 model and returns to the caller.
+  echo "machine WioSpiTransferHook $spi_transfer \"sysbus.sercom7_spi.lcd\""
+  # STEP: between two slices of virtual time, each --step waits for its text in the serial log, then taps its keys.
+  echo "machine WioPlayStart \"$work/steps\" \"$work/done\""
   echo 'logLevel 3'
   for ((t = 0; t < seconds * 10; t++)); do
     echo 'emulation RunFor "00:00:00.1"'
-    echo "python \"execfile('$work/step.py')\""
+    echo 'machine WioPlayStep'
   done
   [[ -n "$png" ]] && echo "sercom7_spi.lcd SaveFramebufferPng \"$png\""
   [[ -n "$qspi_out" ]] &&
-    echo "python \"import System; System.IO.File.WriteAllBytes('$qspi_out', monitor.Machine.SystemBus.ReadBytes(0x04000000, 0x400000))\""
+    echo "machine WioDump \"$qspi_out\" 0x04000000 0x400000"
 } > "$work/run.resc"
 
 includes=()
 built_in=$(dirname "$(command -v "$renode")")/src/Infrastructure/src/Emulator/Peripherals/Peripherals
-for p in SPI/SAMD51_SERCOM_SPI.cs Video/ILI9341_SPI.cs SPI/SAMD51_QSPI.cs; do
+for p in SPI/SAMD51_SERCOM_SPI.cs Video/ILI9341_SPI.cs SPI/SAMD51_QSPI.cs Miscellaneous/WioHarness.cs Miscellaneous/WioPollStub.cs; do
   [[ -f "$built_in/$p" ]] || includes+=(-e "include @$repo_root/app/wio/renode/peripherals/$p")
 done
 # An open stdin with no input (see renode_game.bash).

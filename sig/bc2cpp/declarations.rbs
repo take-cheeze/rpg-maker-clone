@@ -640,7 +640,9 @@ module Renpy
   def self.interpolate: (untyped, untyped) -> untyped
   def self.literal_of: (untyped) -> untyped
   def self.parse_save: (untyped, untyped) -> untyped
+  def self.place: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.resolve_image: (untyped, untyped) -> untyped
+  def self.show_at: (untyped) -> untyped
   def self.show_parts: (untyped) -> untyped
   def self.slot_label: (untyped, untyped) -> untyped
   def self.slot_path: (untyped, untyped) -> untyped
@@ -650,6 +652,9 @@ module Renpy
   def self.substitute: (untyped, untyped) -> untyped
   def self.tag_of: (untyped) -> untyped
   def self.unquote: (untyped) -> untyped
+  def self.wrap_push: (untyped, untyped, untyped) -> untyped
+  def self.wrap_segments: (untyped, untyped, untyped) -> untyped
+  def self.wrap_tokens: (untyped) -> untyped
   def self.zlib_inflate: (untyped, untyped) -> untyped
 end
 # bc2cpp-native: base_renpy
@@ -840,6 +845,7 @@ class RenpyVN
   def load_slot: (untyped, ?untyped) -> untyped
   def main_loop: () -> untyped
   def start: () -> untyped
+  def self.text_window: (untyped, untyped, untyped, untyped) -> untyped
 end
 # bc2cpp-native: base_renpy
 class RenpyVN::MenuScene
@@ -851,12 +857,13 @@ end
 # bc2cpp-native: base_renpy
 class RenpyVN::PlayScene
   def apply_nvl: (untyped) -> untyped
+  def apply_style: (untyped, untyped, ?untyped) -> untyped
   def block_end: (untyped) -> untyped
   def chain_end: (untyped) -> untyped
   def clear_shown: () -> untyped
   def collect_choices: (untyped) -> untyped
   def done?: () -> untyped
-  def draw_tagged: (untyped, untyped, untyped, untyped, untyped, ?untyped) -> untyped
+  def draw_tagged: (untyped, untyped, untyped, untyped, untyped, untyped, ?untyped) -> untyped
   def extend_say: (untyped) -> untyped
   def hide_sprite: (untyped) -> untyped
   def holds?: (untyped) -> untyped
@@ -869,6 +876,8 @@ class RenpyVN::PlayScene
   def parse_audio_opts: (untyped) -> untyped
   def parse_color: (untyped) -> untyped
   def parse_size: (untyped, untyped) -> untyped
+  def pick_transform: (untyped, untyped) -> untyped
+  def position_sprite: (untyped, untyped) -> untyped
   def probe_drive: () -> untyped
   def redraw_nvl: () -> untyped
   def refresh_choices: () -> untyped

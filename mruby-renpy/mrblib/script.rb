@@ -313,6 +313,147 @@ module Renpy
     [name, name.split.first]
   end
 
+  # The transform names of a show's `at` clause, split at top-level commas
+  # ("at left, Position(xalign=0.3, yalign=1)" -> two names); [] when the
+  # statement has no `at`.
+  def self.show_at(text)
+    words = text.strip.split
+    i = words.index("at")
+    return [] if i.nil?
+    rest = words[(i + 1)..]
+    cut = rest.index { |w| SHOW_PROPS.include?(w) } || rest.size
+    clause = rest[0...cut].join(" ")
+    names = []
+    buf = ""
+    depth = 0
+    j = 0
+    while j < clause.size
+      c = clause[j]
+      depth += 1 if c == "("
+      depth -= 1 if c == ")" && depth > 0
+      if c == "," && depth == 0
+        names.push(buf.strip)
+        buf = ""
+      else
+        buf += c
+      end
+      j += 1
+    end
+    names.push(buf.strip)
+    names.reject { |n| n.empty? }
+  end
+
+  # Built-in position transforms (renpy.org/doc/html/transforms.html
+  # #built-in-transforms) as [xpos, xanchor, ypos, yanchor] in halves of the
+  # screen / image size, so placement stays integer: xalign a is
+  # xpos = xanchor = a. `default` is what a show without `at` gets.
+  TRANSFORMS = {
+    "default" => [1, 1, 2, 2],
+    "center" => [1, 1, 2, 2],
+    "left" => [0, 0, 2, 2],
+    "right" => [2, 2, 2, 2],
+    "truecenter" => [1, 1, 1, 1],
+    "top" => [1, 1, 0, 0],
+    "topleft" => [0, 0, 0, 0],
+    "topright" => [2, 2, 0, 0],
+    "offscreenleft" => [0, 2, 2, 2],
+    "offscreenright" => [2, 0, 2, 2],
+  }.freeze
+
+  # Top-left [x, y] of an img_w x img_h image under transform name on a
+  # scr_w x scr_h screen, or nil for a transform not in TRANSFORMS.
+  def self.place(name, img_w, img_h, scr_w, scr_h)
+    t = TRANSFORMS[name]
+    return nil if t.nil?
+    [(scr_w * t[0] - img_w * t[1]) / 2, (scr_h * t[2] - img_h * t[3]) / 2]
+  end
+
+  # Breaks styled text runs ([[text, style], ...], flow markers already
+  # dropped) into rows no wider than width: at spaces, at "\n", and between
+  # any two characters of 3+ bytes in UTF-8 (CJK has no spaces to break at).
+  # A word wider than a whole row breaks at a character. The caller owns
+  # the font metrics: measure.call(text, style) is the drawn width. Returns
+  # rows of [[text, style], ...]; adjacent runs of one style are merged.
+  def self.wrap_segments(segs, width, measure)
+    rows = [[]]
+    x = 0
+    segs.each do |seg|
+      st = seg[1]
+      wrap_tokens(seg[0]).each do |tok|
+        if tok == "\n"
+          rows.push([])
+          x = 0
+          next
+        end
+        space = tok.end_with?(" ")
+        word = space ? tok[0, tok.size - 1] : tok
+        unless word.empty?
+          ww = measure.call(word, st)
+          if x > 0 && x + ww > width
+            rows.push([])
+            x = 0
+          end
+          if ww > width
+            k = 0
+            while k < word.size
+              c = word[k]
+              cw = measure.call(c, st)
+              if x > 0 && x + cw > width
+                rows.push([])
+                x = 0
+              end
+              wrap_push(rows.last, c, st)
+              x += cw
+              k += 1
+            end
+          else
+            wrap_push(rows.last, word, st)
+            x += ww
+          end
+        end
+        # Wraps happen only before a word, so a space ends its row and never
+        # starts a wrapped one.
+        next unless space
+        wrap_push(rows.last, " ", st)
+        x += measure.call(" ", st)
+      end
+    end
+    rows
+  end
+
+  # Words with their one trailing space, "\n", and each 3+-byte character
+  # on its own.
+  def self.wrap_tokens(str)
+    out = []
+    buf = ""
+    i = 0
+    while i < str.size
+      c = str[i]
+      if c == "\n" || c.bytesize >= 3
+        out.push(buf) unless buf.empty?
+        out.push(c)
+        buf = ""
+      elsif c == " "
+        out.push(buf + " ")
+        buf = ""
+      else
+        buf += c
+      end
+      i += 1
+    end
+    out.push(buf) unless buf.empty?
+    out
+  end
+
+  def self.wrap_push(row, text, style)
+    last = row.last
+    if !last.nil? && last[1] == style
+      last[0] = last[0] + text
+    else
+      row.push([text, style])
+    end
+  end
+
   # A quoted Python string literal's text: \n, \t, \\ and the escaped quote
   # are decoded.
   def self.unquote(s)
@@ -607,12 +748,14 @@ module Renpy
   end
 
   # One slot as {"pc" => n, "call" => [..], "bg" => rel,
-  # "shown" => [tag:rel, ...], "vars" => [[name, repr], ...]}, or nil when
-  # there is none. A var's repr is read back with Renpy::Expr.value.
+  # "shown" => [[tag, rel], ...], "at" => [[tag, transform], ...],
+  # "vars" => [[name, repr], ...]}, or nil when there is none. `at` lines are
+  # separate from `shown` so a slot written before positions existed still
+  # loads (every tag at default). A var's repr is read back with Renpy::Expr.value.
   def self.parse_save(dir, slot)
     path = slot_path(dir, slot)
     return nil unless File.exist?(path)
-    state = { "call" => [], "shown" => [], "vars" => [] }
+    state = { "call" => [], "shown" => [], "at" => [], "vars" => [] }
     File.open(path, "r") do |f|
       f.each_line do |l|
         l = l.chomp
@@ -625,6 +768,9 @@ module Renpy
         when "shown"
           tag, rel = v.split(":", 2)
           state["shown"].push([tag, rel])
+        when "at"
+          tag, name = v.split(":", 2)
+          state["at"].push([tag, name])
         when "var"
           name, repr = v.split(":", 2)
           state["vars"].push([name, repr]) unless repr.nil?

@@ -365,6 +365,51 @@ assert "Renpy::Compiled.slot1 reads the RPC2 table and passes legacy files" do
   assert_raise(Renpy::Error) { Renpy::Compiled.slot1("RENPY RPC2" + "\0" * 12, "t") }
 end
 
+# ---- Layout -----------------------------------------------------------------
+
+assert "Renpy.place puts the built-in transforms on screen" do
+  assert_equal [628, 688], Renpy.place("default", 24, 32, 1280, 720)
+  assert_equal [628, 688], Renpy.place("center", 24, 32, 1280, 720)
+  assert_equal [0, 688], Renpy.place("left", 24, 32, 1280, 720)
+  assert_equal [1256, 688], Renpy.place("right", 24, 32, 1280, 720)
+  assert_equal [628, 344], Renpy.place("truecenter", 24, 32, 1280, 720)
+  assert_equal [628, 0], Renpy.place("top", 24, 32, 1280, 720)
+  assert_equal [0, 0], Renpy.place("topleft", 24, 32, 1280, 720)
+  assert_equal [1256, 0], Renpy.place("topright", 24, 32, 1280, 720)
+  assert_equal [-24, 688], Renpy.place("offscreenleft", 24, 32, 1280, 720)
+  assert_equal [1280, 688], Renpy.place("offscreenright", 24, 32, 1280, 720)
+  assert_nil Renpy.place("sideways", 24, 32, 1280, 720)
+end
+
+assert "Renpy.show_at reads the at clause" do
+  assert_equal [], Renpy.show_at("eileen happy")
+  assert_equal ["left"], Renpy.show_at("eileen happy at left")
+  assert_equal ["left", "Position(xalign=0.3, yalign=1)"],
+               Renpy.show_at("eileen at left, Position(xalign=0.3, yalign=1) with dissolve")
+end
+
+WRAP_MEASURE = lambda { |s, _st| s.size * 10 }
+
+assert "Renpy.wrap_segments breaks at spaces" do
+  rows = Renpy.wrap_segments([["aaa bbb ccc", {}]], 70, WRAP_MEASURE)
+  assert_equal [[["aaa bbb ", {}]], [["ccc", {}]]], rows
+end
+
+assert "Renpy.wrap_segments honours newlines and splits overlong words" do
+  assert_equal [[["ab", {}]], [["cd", {}]]], Renpy.wrap_segments([["ab\ncd", {}]], 100, WRAP_MEASURE)
+  rows = Renpy.wrap_segments([["abcdefgh", {}]], 30, WRAP_MEASURE)
+  assert_equal ["abc", "def", "gh"], rows.map { |r| r[0][0] }
+end
+
+assert "Renpy.wrap_segments keeps styles per run" do
+  b = { bold: true }
+  rows = Renpy.wrap_segments([["aa ", {}], ["bb", b], [" cc", {}]], 1000, WRAP_MEASURE)
+  assert_equal [[["aa ", {}], ["bb", b], [" cc", {}]]], rows
+  rows = Renpy.wrap_segments([["aa ", {}], ["bb", b], [" cc", {}]], 50, WRAP_MEASURE)
+  assert_equal [[["aa ", {}], ["bb", b], [" ", {}]], [["cc", {}]]], rows
+  assert_equal [[]], Renpy.wrap_segments([], 50, WRAP_MEASURE)
+end
+
 # ---- Speakers ---------------------------------------------------------------
 
 assert "Renpy::Script keeps a string speaker quoted" do

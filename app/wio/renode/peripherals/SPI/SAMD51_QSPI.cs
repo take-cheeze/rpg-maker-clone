@@ -6,12 +6,14 @@
 // an instruction frame, its data phase as CPU accesses to the AHB window
 // (a MappedMemory, so the code runs from it at full speed), then LASTXFER.
 // A data phase reads or writes the window itself, so the model puts a status
-// register's bytes where the read lands and puts back what it covered at
-// LASTXFER, and turns a page program into what NOR does (the old bytes ANDed
-// with the new). Erase and program need the write-enable latch and keep the
+// register's bytes where the read lands (and puts back what they covered when
+// a frame of another kind starts: see PatchRegisterRead), and turns a page
+// program into what NOR does (the old bytes ANDed with the new). Erase and program need the write-enable latch and keep the
 // chip busy for their typical time (W25Q32JV: 45 ms a 4 KB sector, 0.4 ms a
 // page) of virtual time, as the status register shows. EraseCount and
 // ProgramCount count what reached the flash.
+using System.Linq;
+
 using Antmicro.Renode.Core;
 using Antmicro.Renode.Core.Extensions;
 using Antmicro.Renode.Logging;
@@ -39,6 +41,7 @@ namespace Antmicro.Renode.Peripherals.SPI
             {
                 regs[i] = 0;
             }
+            RestorePatch();
             saved = null;
             writeEnabled = false;
             busyUntil = TimeInterval.Empty;
@@ -114,11 +117,17 @@ namespace Antmicro.Renode.Peripherals.SPI
         private void Begin(uint frame)
         {
             saved = null;
+            var at = (frame & AddrEn) != 0 ? Address : 0u;
+            if(Type(frame) == Read && (frame & DataEn) != 0)
+            {
+                PatchRegisterRead(at);
+                return;
+            }
+            RestorePatch();
             if(Type(frame) == ReadMemory || (frame & DataEn) == 0)
             {
                 return;
             }
-            var at = (frame & AddrEn) != 0 ? Address : 0u;
             if(at + PageSize > size)
             {
                 this.Log(LogLevel.Error, "QSPI: a data phase at 0x{0:X} runs past the flash", at);
@@ -126,15 +135,52 @@ namespace Antmicro.Renode.Peripherals.SPI
             }
             saved = machine.SystemBus.ReadBytes(window + at, (int)PageSize);
             savedAt = at;
-            if(Type(frame) == Read)
+        }
+
+        // A register read (status, JEDEC ID): its bytes go where the data phase reads, in the AHB window, which is
+        // the XIP code's too. Every write there costs Renode its translated code, and wait_ready polls the status
+        // register for the whole of an erase, so the bytes stay in place until a frame of any other kind (the XIP
+        // read frame wio_qspi_enter_xip sets, an erase, a program) puts the window back, and a poll that reads the
+        // same bytes as the last one writes nothing. Nothing else reads the window meanwhile: XIP is off.
+        private void PatchRegisterRead(uint at)
+        {
+            if(at + RegisterReadSize > size)
             {
-                machine.SystemBus.WriteBytes(StatusBytes(), window + at);
+                this.Log(LogLevel.Error, "QSPI: a data phase at 0x{0:X} runs past the flash", at);
+                return;
             }
+            if(patchOriginal != null && patchAt != at)
+            {
+                RestorePatch();
+            }
+            if(patchOriginal == null)
+            {
+                patchOriginal = machine.SystemBus.ReadBytes(window + at, (int)RegisterReadSize);
+                patchAt = at;
+                patchBytes = null;
+            }
+            var bytes = StatusBytes();
+            if(patchBytes == null || !bytes.SequenceEqual(patchBytes))
+            {
+                machine.SystemBus.WriteBytes(bytes, window + at);
+                patchBytes = bytes;
+            }
+        }
+
+        private void RestorePatch()
+        {
+            if(patchOriginal == null)
+            {
+                return;
+            }
+            machine.SystemBus.WriteBytes(patchOriginal, window + patchAt);
+            patchOriginal = null;
+            patchBytes = null;
         }
 
         private byte[] StatusBytes()
         {
-            var bytes = new byte[PageSize];
+            var bytes = new byte[RegisterReadSize];
             switch(Instruction)
             {
             case 0x05: // status register 1: BUSY, WEL
@@ -163,7 +209,7 @@ namespace Antmicro.Renode.Peripherals.SPI
                 return;
             }
             var instr = Instruction;
-            var written = saved != null ? machine.SystemBus.ReadBytes(window + savedAt, (int)PageSize) : null;
+            var written = saved != null ? machine.SystemBus.ReadBytes(window + savedAt, saved.Length) : null;
             // The data phase never stays in the window by itself: a program changes it below.
             if(saved != null)
             {
@@ -255,6 +301,10 @@ namespace Antmicro.Renode.Peripherals.SPI
         private readonly uint[] regs = new uint[0x48 / 4];
         private byte[] saved;
         private uint savedAt;
+        // The window's own bytes under a register read's, at patchAt, and the register bytes put there.
+        private byte[] patchOriginal;
+        private byte[] patchBytes;
+        private uint patchAt;
         private bool writeEnabled;
         private TimeInterval busyUntil;
 
@@ -274,5 +324,7 @@ namespace Antmicro.Renode.Peripherals.SPI
         private const uint Read = 0;
         private const uint ReadMemory = 1;
         private const uint PageSize = 256;
+        // The longest register read wio_qspi.c makes is 1 byte (the JEDEC ID would be 3).
+        private const uint RegisterReadSize = 4;
     }
 }
