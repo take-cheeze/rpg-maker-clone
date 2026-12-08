@@ -880,10 +880,13 @@
   menus, scene/show/hide, jumps) runs as a small interpreter rendering
   dialogue and choices through the RGSS stack, sized from the project's own
   `game/options.rpy` (`mruby-renpy`). Game state runs on a Python
-  expression subset: `default`/`define`, single-line `$ x = …` / `+=` / `-=`,
-  `if`/`elif`/`else`, `while`, conditional menu choices and `[var]` in
-  dialogue. Other Python (`python:` blocks, function calls) is skipped with
-  a log line. Compiled `.rpyc` scripts (loose or inside `.rpa` archives) run
+  expression subset: `default`/`define`, `$` lines, `python:` / `init
+  python:` blocks (assignments, calls, `if`/`elif`/`else`), `if`/`elif`/`else`,
+  `while`, conditional menu choices and `[var]` in dialogue. Expressions take
+  lists, dicts, subscripts and slices, the builtins `len str int float abs
+  min max round bool`, `renpy.random.randint/choice/random` and a few
+  list/str/dict methods. Other Python (`def`, `for`, `import`, other calls)
+  is skipped with a log line. Compiled `.rpyc` scripts (loose or inside `.rpa` archives) run
   when there is no `.rpy` of the same name; a tree where no script loads is
   refused.
   `ruby scripts/renpy/testbed_check.rb path/to/Project` parses every

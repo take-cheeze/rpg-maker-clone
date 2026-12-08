@@ -182,6 +182,40 @@ assert "Renpy::Expr gives None for what it cannot evaluate" do
   assert_nil Renpy::Expr.value("len(x)", {})
   assert_nil Renpy::Expr.value("1 +", {})
   assert_nil Renpy::Expr.value("'a' < 1", {})
+  assert_nil Renpy::Expr.value("foo(1)", {})
+  assert_nil Renpy::Expr.value("[1][3]", {})
+  assert_nil Renpy::Expr.value("int('x')", {})
+end
+
+assert "Renpy::Expr calls builtins and subscripts" do
+  st = { "s" => "abc", "l" => [3, 1, 2], "d" => { "k" => 5 } }
+  assert_equal 3, Renpy::Expr.value("len(s)", st)
+  assert_equal "3x", Renpy::Expr.value("str(len(l)) + 'x'", st)
+  assert_equal(-12, Renpy::Expr.value("int(' -12 ')", st))
+  assert_equal 2.5, Renpy::Expr.value("float('2.5')", st)
+  assert_equal 4, Renpy::Expr.value("abs(-4)", st)
+  assert_equal 1, Renpy::Expr.value("min(l)", st)
+  assert_equal 3, Renpy::Expr.value("max(1, 3, 2)", st)
+  assert_equal 2, Renpy::Expr.value("round(2.5)", st)
+  assert_equal true, Renpy::Expr.value("bool(l)", st)
+  assert_equal "c", Renpy::Expr.value("s[-1]", st)
+  assert_equal "bc", Renpy::Expr.value("s[1:]", st)
+  assert_equal 5, Renpy::Expr.value("d['k']", st)
+  assert_equal({ "a" => [1] }, Renpy::Expr.value("{'a': [1]}", st))
+  r = Renpy::Expr.value("renpy.random.randint(1, 6)", st)
+  assert_true r >= 1 && r <= 6
+  assert_true [3, 1, 2].include?(Renpy::Expr.value("renpy.random.choice(l)", st))
+end
+
+assert "Renpy::Python runs assignments, calls and if, skips the rest" do
+  st = { "l" => [] }
+  lines = [[0, "x = 2"], [0, "x *= 3  # six"], [0, "l.append(x)"], [0, "if x > 5:"],
+           [4, "y = 'big'"], [0, "else:"], [4, "y = 'small'"], [0, "def f():"], [4, "return 1"],
+           [0, "renpy.pause()"]]
+  assert_equal %w[x x y], Renpy::Python.run(lines, st)
+  assert_equal 6, st["x"]
+  assert_equal [6], st["l"]
+  assert_equal "big", st["y"]
 end
 
 assert "Renpy::Expr truthiness and repr round trip" do

@@ -9,11 +9,16 @@ define max_visits = 3
 default visits = 0
 default gold = 10
 
+init python:
+    greeting = "Hello"
+    if len(greeting) == 5:
+        greeting += ", world"
+
 label start:
     scene bg room with dissolve
     with None
     show eileen happy
-    e "Hello, world."
+    e "[greeting]."
     show eileen happy at left
     e "This line is long on purpose, so the dialogue window has to wrap it at the spaces between words instead of clipping it at the right edge, and it keeps going for a while longer to make sure it takes at least two rows at any font size the engine picks."
     e "Tagged {b}bold{/b} and {color=#f00}red{/color}, then {w} wait."

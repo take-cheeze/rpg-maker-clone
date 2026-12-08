@@ -722,11 +722,13 @@ class Renpy::Expr
   def parse: () -> untyped
   def parse_add: () -> untyped
   def parse_and: () -> untyped
+  def parse_atom: () -> untyped
   def parse_cmp: () -> untyped
   def parse_items: (untyped) -> untyped
   def parse_mul: () -> untyped
   def parse_not: () -> untyped
   def parse_or: () -> untyped
+  def parse_pairs: () -> untyped
   def parse_primary: () -> untyped
   def parse_unary: () -> untyped
   def peek: () -> untyped
@@ -734,20 +736,30 @@ class Renpy::Expr
   def read_string: (untyped, untyped, untyped) -> untyped
   def tokenize: (untyped) -> untyped
   def self.binop: (untyped, untyped, untyped) -> untyped
+  def self.call: (untyped, untyped, untyped) -> untyped
   def self.compare: (untyped, untyped, untyped) -> untyped
   def self.contains?: (untyped, untyped) -> untyped
   def self.eq?: (untyped, untyped) -> untyped
   def self.evaluate: (untyped, untyped) -> untyped
+  def self.extreme: (untyped, untyped) -> untyped
+  def self.index: (untyped, untyped) -> untyped
+  def self.int_arg: (untyped) -> untyped
   def self.lookup: (untyped, untyped) -> untyped
+  def self.method_call: (untyped, untyped, untyped, untyped) -> untyped
   def self.num: (untyped) -> untyped
   def self.numeric?: (untyped) -> untyped
   def self.order: (untyped, untyped, untyped) -> untyped
+  def self.py_round: (untyped, untyped) -> untyped
   def self.quote: (untyped) -> untyped
   def self.repr: (untyped) -> untyped
+  def self.slice: (untyped, untyped, untyped) -> untyped
+  def self.to_float: (untyped) -> untyped
+  def self.to_int: (untyped) -> untyped
   def self.to_str: (untyped) -> untyped
   def self.truthy?: (untyped) -> untyped
   def self.type_name: (untyped) -> untyped
   def self.value: (untyped, untyped) -> untyped
+  def self.want_args: (untyped, untyped, untyped, untyped) -> untyped
 end
 # bc2cpp-native: base_renpy
 class Renpy::ExprError < Renpy::Error
@@ -793,6 +805,15 @@ class Renpy::PyObject
   def short: () -> untyped
 end
 # bc2cpp-native: base_renpy
+module Renpy::Python
+  def self.body_end: (untyped, untyped, untyped) -> untyped
+  def self.run: (untyped, untyped) -> untyped
+  def self.run_block: (untyped, untyped, untyped, untyped, untyped) -> untyped
+  def self.run_if: (untyped, untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
+  def self.run_simple: (untyped, untyped, untyped) -> untyped
+  def self.strip_comment: (untyped) -> untyped
+end
+# bc2cpp-native: base_renpy
 class Renpy::Script
   def stmts: () -> untyped
   def labels: () -> untyped
@@ -836,6 +857,9 @@ class Renpy::Unpickler
   def u64_small: () -> untyped
 end
 # bc2cpp-native: base_renpy
+class Renpy::UnsupportedCall < Renpy::ExprError
+end
+# bc2cpp-native: base_renpy
 class RenpyVN
   def back_to_menu: () -> untyped
   def begin_start: () -> untyped
@@ -867,6 +891,7 @@ class RenpyVN::PlayScene
   def extend_say: (untyped) -> untyped
   def hide_sprite: (untyped) -> untyped
   def holds?: (untyped) -> untyped
+  def init_python?: (untyped) -> untyped
   def init_store: () -> untyped
   def initialize: (untyped, untyped, untyped, untyped, ?untyped) -> untyped
   def leave: (untyped, untyped) -> untyped
@@ -879,12 +904,14 @@ class RenpyVN::PlayScene
   def pick_transform: (untyped, untyped) -> untyped
   def position_sprite: (untyped, untyped) -> untyped
   def probe_drive: () -> untyped
+  def python_body: (untyped) -> untyped
   def redraw_nvl: () -> untyped
   def refresh_choices: () -> untyped
   def restore_state: (untyped) -> untyped
   def run_assign: (untyped, untyped) -> untyped
   def run_audio: (untyped, untyped, untyped) -> untyped
   def run_if: (untyped) -> untyped
+  def run_python: (untyped) -> untyped
   def save_state: (?untyped) -> untyped
   def set_background: (untyped) -> untyped
   def show_centered: (untyped) -> untyped

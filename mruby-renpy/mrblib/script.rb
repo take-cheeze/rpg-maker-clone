@@ -24,7 +24,7 @@ module Renpy
   #   :if :elif :while (text = condition) :else -- blocks by indentation
   #   :choice (who = its `if` condition, or nil)
   #   :python_line (other `$` lines, `python:`/`init python:` openers and
-  #   their bodies -- skipped, logged) :unknown (logged, skipped)
+  #   their bodies -- run by Renpy::Python) :unknown (logged, skipped)
   class Script
     attr_reader :stmts, :labels, :defines, :defaults, :images, :unknowns
 
@@ -43,7 +43,7 @@ module Renpy
       indent_stack = [0]
       block_stack = [nil]
       # A `python:` / `init python:` block's body is Python, not Ren'Py: every
-      # line indented past the opener is a skipped python line. Tracked here
+      # line indented past the opener is a python line. Tracked here
       # (not in classify, which sees one line at a time) as an indent stack.
       py_stack = []
       logical.each_with_index do |(ln, raw), i|

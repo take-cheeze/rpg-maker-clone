@@ -122,6 +122,7 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -q '\[RENPY-DIALOGUE\] Centered text\.' || { echo "boot_check: centered line missing; full output:"; echo "$OUT"; exit 1; }
 else
   echo "$OUT" | grep -q '\[RENPY-SCENE\] start' || { echo "boot_check: no start scene; full output:"; echo "$OUT"; exit 1; }
+  # The line is "[greeting].", set by the sample's init python block.
   echo "$OUT" | grep -q '\[RENPY-DIALOGUE\] Eileen: Hello, world\.' || { echo "boot_check: no dialogue line by the resolved speaker; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-SPEAKER\] e -> "Eileen" kind=adv color=#c8ffc8' || { echo "boot_check: speaker not resolved; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-BG\] bg room -> game/images/bg room.png' || { echo "boot_check: background not drawn from images tree; full output:"; echo "$OUT"; exit 1; }

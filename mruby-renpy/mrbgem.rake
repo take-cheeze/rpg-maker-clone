@@ -17,6 +17,8 @@ MRuby::Gem::Specification.new('mruby-renpy') do |spec|
   add_dependency 'mruby-numeric-ext'
   add_dependency 'mruby-string-ext'
   add_dependency 'mruby-array-ext'
+  # Kernel#rand for renpy.random.randint/choice/random in Renpy::Expr.
+  add_dependency 'mruby-random'
 
   # Load order: script.rb defines Renpy::Project / Renpy::Script and
   # Renpy::Error (the only layer runtime.rb below builds on); expr.rb's
