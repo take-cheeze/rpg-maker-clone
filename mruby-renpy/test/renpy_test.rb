@@ -581,3 +581,12 @@ assert "Renpy.screen_origin honors align and pixel or fraction pos" do
   root = Renpy::Script.parse("screen s():\n    text \"a\"\n").screens["s"].root
   assert_equal [590, 310], Renpy.screen_origin(root, 100, 100, 1280, 720, {})
 end
+
+# ---- Player controls ---------------------------------------------------------
+
+assert "Renpy.auto_forward_frames counts characters, not tags" do
+  # Ren'Py's defaults: (chars + 25) / 250 * 15s, at 60 frames a second.
+  assert_equal 90, Renpy.auto_forward_frames("")
+  assert_equal 111, Renpy.auto_forward_frames("picked")
+  assert_equal 111, Renpy.auto_forward_frames("{b}pick{/b}{w}ed")
+end

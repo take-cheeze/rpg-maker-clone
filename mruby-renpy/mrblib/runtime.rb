@@ -332,6 +332,7 @@ class RenpyVN
       # The modal `call screen` view (screen.rb) and `show screen`s by name.
       @screen_call = nil
       @screens_shown = {}
+      init_controls
       init_store
       restore_state(state) unless state.nil?
       advance
@@ -348,6 +349,8 @@ class RenpyVN
         update_save_picker
       elsif @screen_call
         update_screen_call
+      elsif update_controls
+        # Rollback, history, skip or auto-forward took the frame (controls.rb).
       elsif @choices_win
         update_choices
       elsif @waiting
@@ -355,20 +358,27 @@ class RenpyVN
           # Cancel at a line opens the save picker over the manual slots;
           # the autosave is not offered, it is rewritten at the next say.
           @picker = SlotPicker.new(@project, (Renpy::AUTO_SLOT + 1..Renpy::SAVE_SLOTS).to_a, "Save")
-        elsif RGSS::Input.trigger?(RGSS::Input::C) && !@say_pages.nil? && @say_page + 1 < @say_pages.size
-          @say_page += 1
-          draw_say_page(@say_pages[@say_page])
         elsif RGSS::Input.trigger?(RGSS::Input::C)
-          @waiting = false
-          @say.visible = false
-          @center.visible = false
-          advance
+          confirm_say
         end
       end
       @viewport.update
     end
 
     private
+
+    # The next page of a paged line, else the next statement.
+    def confirm_say
+      if !@say_pages.nil? && @say_page + 1 < @say_pages.size
+        @say_page += 1
+        draw_say_page(@say_pages[@say_page])
+      else
+        @waiting = false
+        @say.visible = false
+        @center.visible = false
+        advance
+      end
+    end
 
     def advance
       step until @waiting || @choices_win || @trans || done?
@@ -458,6 +468,7 @@ class RenpyVN
     # NVL page; an ADV speaker hides the page, which keeps its lines until
     # `nvl clear`, as in Ren'Py.
     def show_say(ch, raw, extending = false)
+      record_interaction(ch, raw, extending)
       @last_say = [ch, raw]
       text = "#{ch[:what_prefix]}#{raw}#{ch[:what_suffix]}"
       who = ch[:name]
@@ -896,6 +907,7 @@ class RenpyVN
             @pc = after
           else
             @menu_end = after
+            record_interaction(nil, nil)
             show_choices(rows)
             return
           end
@@ -1090,11 +1102,11 @@ class RenpyVN
     end
 
     # One frame of the blend; confirm skips to its end, as a click does in
-    # Ren'Py.
+    # Ren'Py, and so does a held skip key (controls.rb).
     def update_transition
       t = @trans
       t[:frame] += 1
-      skip = RGSS::Input.trigger?(RGSS::Input::C)
+      skip = RGSS::Input.trigger?(RGSS::Input::C) || RGSS::Input.press?(RGSS::Input::CTRL)
       if skip || t[:frame] >= t[:total]
         $stderr.puts "[RENPY-WITH] #{skip ? 'skipped' : 'done'} at #{t[:frame]}/#{t[:total]}"
         [t[:top], t[:plate]].each do |spr|

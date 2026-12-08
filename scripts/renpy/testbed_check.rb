@@ -396,10 +396,18 @@ module RGSS
     DOWN = 2
     B = 12
     C = 13
+    L = 20
+    R = 21
+    A = 22
+    CTRL = 23
     class << self
       attr_accessor :key
     end
     def self.trigger?(k)
+      @key == k
+    end
+
+    def self.press?(k)
       @key == k
     end
 
@@ -409,6 +417,7 @@ module RGSS
   end
 end
 load File.join(mrblib, 'runtime.rb')
+load File.join(mrblib, 'controls.rb')
 FLOW_SRC = <<~RPY
   define max = 3
   define c = Character("C")
@@ -531,6 +540,88 @@ Dir.mktmpdir do |tmp|
     puts "  ok: overlong line paged, confirm advances after the last page"
   else
     page_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
+# Player controls (controls.rb): rollback restores the line, vars and
+# sprites before the current one, history lists the shown lines, a held
+# skip key and auto-forward advance without confirm.
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  Dir.mkdir("#{tmp}/game/images")
+  File.write("#{tmp}/game/images/eileen.png", "")
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    define e = Character("Eileen")
+    default n = 0
+    label start:
+        "one [n]"
+        show eileen
+        $ n += 1
+        e "two [n]"
+        $ n += 5
+        "three [n]"
+        menu:
+            "Pick":
+                "picked"
+        "end"
+        return
+  RPY
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  press = lambda do |k|
+    quietly do
+      RGSS::Input.key = k
+      scene.update
+      RGSS::Input.key = nil
+    end
+  end
+  said = ->(log) { log.lines.grep(/\[RENPY-DIALOGUE\]/).map { |l| l.chomp.sub("[RENPY-DIALOGUE] ", "") } }
+  store = -> { scene.instance_variable_get(:@store) }
+  history = -> { scene.instance_variable_get(:@history).map { |h| h[2] } }
+  ctl_errors = []
+  quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {}) }
+  press.call(RGSS::Input::C)
+  press.call(RGSS::Input::C)
+  log = press.call(RGSS::Input::L)
+  ctl_errors.push "rollback 1 #{log.inspect}" unless said.call(log) == ["Eileen: two 1"] && log.include?("[RENPY-ROLLBACK]")
+  ctl_errors.push "rollback 1 store n=#{store.call['n']}" unless store.call["n"] == 1
+  ctl_errors.push "rollback 1 sprites" unless scene.instance_variable_get(:@shown).keys == ["eileen"]
+  ctl_errors.push "rollback 1 history #{history.call.inspect}" unless history.call == ["one 0", "two 1"]
+  log = press.call(RGSS::Input::L)
+  ctl_errors.push "rollback 2 #{log.inspect}" unless said.call(log) == ["one 0"] && store.call["n"].zero? &&
+                                                   scene.instance_variable_get(:@shown).empty?
+  log = press.call(RGSS::Input::L)
+  ctl_errors.push "rollback at start #{log.inspect}" unless log.include?("nothing earlier") && said.call(log).empty?
+  press.call(RGSS::Input::C)
+  press.call(RGSS::Input::C)
+  log = press.call(RGSS::Input::C)
+  ctl_errors.push "menu not reached" unless log.include?("[RENPY-CHOICE] 1 options")
+  log = press.call(RGSS::Input::L)
+  ctl_errors.push "rollback from menu #{log.inspect}" unless said.call(log) == ["three 6"] &&
+                                                             scene.instance_variable_get(:@choices_win).nil?
+  log = press.call(RGSS::Input::R)
+  ctl_errors.push "history open #{log.inspect}" unless log.include?("[RENPY-HISTORY] lines 1-3 of 3")
+  log = press.call(RGSS::Input::B)
+  ctl_errors.push "history close #{log.inspect}" unless log.include?("[RENPY-HISTORY] closed") &&
+                                                         scene.instance_variable_get(:@picker).nil?
+  log = press.call(RGSS::Input::CTRL)
+  ctl_errors.push "skip #{log.inspect}" unless log.include?("[RENPY-SKIP]") && log.include?("[RENPY-CHOICE] 1 options")
+  log = press.call(RGSS::Input::C)
+  ctl_errors.push "choice #{log.inspect}" unless said.call(log) == ["picked"]
+  log = press.call(RGSS::Input::A)
+  ctl_errors.push "auto toggle" unless log.include?("[RENPY-AUTO] on")
+  wait = Renpy.auto_forward_frames("picked")
+  log = quietly { (wait - 1).times { scene.update } }
+  ctl_errors.push "auto too early" unless said.call(log).empty?
+  log = quietly { scene.update }
+  ctl_errors.push "auto forward #{log.inspect}" unless said.call(log) == ["end"]
+  ctl_errors.push "afm frames #{wait}" unless wait == 111 && Renpy.auto_forward_frames("{b}picked{/b}") == 111
+  if ctl_errors.empty?
+    puts "== player controls"
+    puts "  ok: rollback (line, vars, sprites, menu), history, skip, auto-forward"
+  else
+    ctl_errors.each { |m| warn "  FAIL #{m}" }
     exit 1
   end
 end
