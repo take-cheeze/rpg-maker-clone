@@ -44,7 +44,7 @@ run_engine() {
     "--server-args=-screen 0 640x480x24" \
     "$BIN" --test_play "$@" --timeout_ms=6000 \
     --game_dir "$BED" 2>&1)" || RC=$?
-  echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-HIDE|RENPY-WITH|RENPY-SAVE|RENPY-CONTINUE|RENPY-RESTORE|RENPY-NVL' || true
+  echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-HIDE|RENPY-WITH|RENPY-SAVE|RENPY-CONTINUE|RENPY-LOAD|RENPY-SLOTS|RENPY-RESTORE|RENPY-NVL' || true
 }
 
 if [ "$MODE" = "continue" ]; then
@@ -52,9 +52,9 @@ if [ "$MODE" = "continue" ]; then
   # Continue pass must restore it. The bed's save/ is gitignored.
   rm -rf "$BED/save"
   run_engine --renpy_start
-  echo "$OUT" | grep -q '\[RENPY-SAVE\] pc=' || { echo "boot_check: play pass wrote no save; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -q '\[RENPY-SAVE\] slot=1 pc=' || { echo "boot_check: play pass wrote no save; full output:"; echo "$OUT"; exit 1; }
   run_engine --renpy_continue_test
-  echo "$OUT" | grep -q '\[RENPY-CONTINUE\] pc=' || { echo "boot_check: Continue read no save; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -q '\[RENPY-CONTINUE\] slot=1 pc=' || { echo "boot_check: Continue read no save; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-RESTORE\] pc=' || { echo "boot_check: state not restored; full output:"; echo "$OUT"; exit 1; }
   rm -rf "$BED/save"
   echo "boot_check: ok ($MODE)"

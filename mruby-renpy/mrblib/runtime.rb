@@ -88,7 +88,8 @@ class RenpyVN
   # not carry, and Kernel#proc is not core either).
   def build_menu_scene
     @scene = MenuScene.new(@project, lambda { begin_start },
-                           lambda { continue_saved })
+                           lambda { continue_saved },
+                           lambda { |slot| load_slot(slot) })
   end
 
   def begin_start
@@ -96,16 +97,20 @@ class RenpyVN
     @scene = PlayScene.new(@project, @stmts, @pc, lambda { back_to_menu })
   end
 
-  # Continue: resume the last save (PlayScene writes one at every say).
-  # No save yet means the entry does nothing, like the real engine's
-  # disabled Continue button.
+  # Continue: resume the autosave, the last line read. No save yet means
+  # the entry does nothing, like the real engine's disabled Continue button.
   def continue_saved
-    state = PlayScene.load_state(@project.dir)
+    load_slot(Renpy::AUTO_SLOT, "CONTINUE")
+  end
+
+  # Resume one slot (Continue, or a pick from the title Load picker).
+  def load_slot(slot, tag = "LOAD")
+    state = Renpy.parse_save(@project.dir, slot)
     if state.nil?
-      $stderr.puts "[RENPY-CONTINUE] no save"
+      $stderr.puts "[RENPY-#{tag}] no save in slot #{slot}"
       return
     end
-    $stderr.puts "[RENPY-CONTINUE] pc=#{state['pc']}"
+    $stderr.puts "[RENPY-#{tag}] slot=#{slot} pc=#{state['pc']}"
     @scene = PlayScene.new(@project, @stmts, state["pc"].to_i,
                            lambda { back_to_menu }, state)
   end
@@ -115,17 +120,71 @@ class RenpyVN
     build_menu_scene
   end
 
-  # The title menu: Start / Continue / Quit as plain text rows over the
-  # window size the project asked for. Start runs `start` when present,
-  # else the first statement; Continue resumes the last save when there is
-  # one; Quit ends the run.
-  class MenuScene
-    ENTRIES = ["Start", "Continue", "Quit"].freeze
+  # A save-slot list over the current screen: up/down pick a row, confirm
+  # returns its slot, cancel returns :cancel, anything else nil. Rows are
+  # Renpy.slot_label; `slots` limits which slots are offered.
+  class SlotPicker
+    def initialize(project, slots, title)
+      @project = project
+      @slots = slots
+      @index = 0
+      w = RGSS::Graphics.width
+      h = RGSS::Graphics.height
+      ww = w - 160
+      wh = (slots.size + 1) * 28 + 32
+      @window = RGSS::Window.new(80, (h - wh) / 2, ww, wh)
+      @window.z = 200
+      @title = title
+      refresh
+      $stderr.puts "[RENPY-SLOTS] #{title}: #{slots.size} slots"
+    end
 
-    def initialize(project, on_start, on_continue)
+    def update
+      if RGSS::Input.trigger?(RGSS::Input::UP) || RGSS::Input.repeat?(RGSS::Input::UP)
+        @index = (@index - 1) % @slots.size
+        refresh
+      elsif RGSS::Input.trigger?(RGSS::Input::DOWN) || RGSS::Input.repeat?(RGSS::Input::DOWN)
+        @index = (@index + 1) % @slots.size
+        refresh
+      elsif RGSS::Input.trigger?(RGSS::Input::C)
+        return @slots[@index]
+      elsif RGSS::Input.trigger?(RGSS::Input::B)
+        return :cancel
+      end
+      nil
+    end
+
+    def dispose
+      @window.dispose
+    end
+
+    private
+
+    def refresh
+      c = @window.contents
+      c.clear
+      c.draw_text(8, 4, c.width - 16, 28, @title)
+      @slots.each_with_index do |slot, i|
+        mark = i == @index ? "> " : "  "
+        c.draw_text(8, 32 + i * 28, c.width - 16, 28, mark + Renpy.slot_label(@project, slot))
+      end
+      @window.cursor_rect = RGSS::Rect.new(0, 28 + @index * 28, c.width, 28)
+    end
+  end
+
+  # The title menu: Start / Continue / Load / Quit as plain text rows over
+  # the window size the project asked for. Start runs `start` when present,
+  # else the first statement; Continue resumes the autosave; Load picks any
+  # slot; Quit ends the run.
+  class MenuScene
+    ENTRIES = ["Start", "Continue", "Load", "Quit"].freeze
+
+    def initialize(project, on_start, on_continue, on_load)
       @project = project
       @on_start = on_start
       @on_continue = on_continue
+      @on_load = on_load
+      @picker = nil
       @index = 0
       w = RGSS::Graphics.width
       h = RGSS::Graphics.height
@@ -135,7 +194,9 @@ class RenpyVN
     end
 
     def update
-      if RGSS::Input.trigger?(RGSS::Input::UP) || RGSS::Input.repeat?(RGSS::Input::UP)
+      if @picker
+        update_picker
+      elsif RGSS::Input.trigger?(RGSS::Input::UP) || RGSS::Input.repeat?(RGSS::Input::UP)
         @index = (@index - 1) % ENTRIES.size
         refresh
       elsif RGSS::Input.trigger?(RGSS::Input::DOWN) || RGSS::Input.repeat?(RGSS::Input::DOWN)
@@ -147,6 +208,8 @@ class RenpyVN
           @on_start.call
         when "Continue"
           @on_continue.call
+        when "Load"
+          @picker = SlotPicker.new(@project, (1..Renpy::SAVE_SLOTS).to_a, "Load")
         when "Quit"
           exit
         end
@@ -155,6 +218,20 @@ class RenpyVN
     end
 
     private
+
+    # An empty slot stays open (nothing to load), like a disabled button.
+    def update_picker
+      r = @picker.update
+      return if r.nil?
+      if r == :cancel
+        @picker.dispose
+        @picker = nil
+      elsif Renpy.parse_save(@project.dir, r)
+        @picker.dispose
+        @picker = nil
+        @on_load.call(r)
+      end
+    end
 
     def refresh
       c = @window.contents
@@ -178,10 +255,6 @@ class RenpyVN
     # CONFIRM_HOLD. Taps repeat back-to-back so the probe advances as fast as
     # the engine will go rather than idling out its timeout budget.
     PROBE_TAP_HOLD = 4
-    # The one save slot (Continue resumes it). A plain line format, no JSON
-    # dependency: key=value per line, `shown`/`call` repeating.
-    SAVE_DIR = "save"
-    SAVE_FILE = "save/1.rpysave"
     def initialize(project, stmts, pc, on_quit, state = nil)
       @project = project
       @stmts = stmts
@@ -215,16 +288,23 @@ class RenpyVN
       @probe_phase = :advancing
       @picked = nil
       @reported = false
+      @picker = nil
       restore_state(state) unless state.nil?
       step until @waiting || @choices_win || done?
     end
 
     def update
       probe_drive if @probe
-      if @choices_win
+      if @picker
+        update_save_picker
+      elsif @choices_win
         update_choices
       elsif @waiting
-        if RGSS::Input.trigger?(RGSS::Input::C)
+        if RGSS::Input.trigger?(RGSS::Input::B)
+          # Cancel at a line opens the save picker over the manual slots;
+          # the autosave is not offered, it is rewritten at the next say.
+          @picker = SlotPicker.new(@project, (Renpy::AUTO_SLOT + 1..Renpy::SAVE_SLOTS).to_a, "Save")
+        elsif RGSS::Input.trigger?(RGSS::Input::C)
           @waiting = false
           @say.visible = false
           step until @waiting || @choices_win || done?
@@ -234,6 +314,16 @@ class RenpyVN
     end
 
     private
+
+    # Saving keeps the line on screen: the pc still points at the say being
+    # shown, so loading the slot shows that line again.
+    def update_save_picker
+      r = @picker.update
+      return if r.nil?
+      save_state(r) unless r == :cancel
+      @picker.dispose
+      @picker = nil
+    end
 
     # Headless choice probe: tap C through dialogue, and on the first menu
     # press DOWN once (second entry) then confirm, reporting which branch ran
@@ -355,46 +445,23 @@ class RenpyVN
       n > 0 ? n : current
     end
 
-    # The save slot, written at every say so Continue resumes at the last
-    # line read: pc, call stack, background and shown tags with their files.
-    def save_state
+    # One save slot (see Renpy::AUTO_SLOT): pc, call stack, background and
+    # shown tags with their files, as key=value lines (no JSON dependency),
+    # `call`/`shown` repeating.
+    SAVE_DIR = "save"
+
+    def save_state(slot = Renpy::AUTO_SLOT)
       Dir.mkdir("#{@project.dir}/#{SAVE_DIR}") unless File.directory?("#{@project.dir}/#{SAVE_DIR}")
-      File.open("#{@project.dir}/#{SAVE_FILE}", "w") do |f|
+      File.open(Renpy.slot_path(@project.dir, slot), "w") do |f|
         f.puts "pc=#{@pc}"
         @call_stack.each { |v| f.puts "call=#{v}" }
         f.puts "bg=#{@bg_rel}" unless @bg_rel.nil?
         @shown_rel.each { |tag, rel| f.puts "shown=#{tag}:#{rel}" }
       end
-      $stderr.puts "[RENPY-SAVE] pc=#{@pc}"
+      $stderr.puts "[RENPY-SAVE] slot=#{slot} pc=#{@pc}"
     # StandardError: this mruby build defines no SystemCallError (CI).
     rescue StandardError => e
       $stderr.puts "[RENPY] save failed: #{e.class}"
-    end
-
-    # Parses the save slot into {"pc" => n, "call" => [..], "bg" => rel,
-    # "shown" => [tag:rel, ...]}, or nil when there is none.
-    def self.load_state(dir)
-      path = "#{dir}/#{SAVE_FILE}"
-      return nil unless File.exist?(path)
-      state = { "call" => [], "shown" => [] }
-      File.open(path, "r") do |f|
-        f.each_line do |l|
-          l = l.chomp
-          k, v = l.split("=", 2)
-          next if v.nil?
-          case k
-          when "pc" then state["pc"] = v
-          when "call" then state["call"].push(v.to_i)
-          when "bg" then state["bg"] = v
-          when "shown"
-            tag, rel = v.split(":", 2)
-            state["shown"].push([tag, rel])
-          end
-        end
-      end
-      state["pc"].nil? ? nil : state
-    rescue StandardError
-      nil
     end
 
     def restore_state(state)
