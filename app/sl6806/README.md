@@ -36,6 +36,18 @@ poll of `scripts/sl6806/monitor.bash` runs one boot step or one frame, so USB st
 the monitor. The game runs only while the monitor does. To replace it, type `release` in the monitor (the engine stops
 and the flash goes back to the boot ROM's mode), quit the monitor, and run `upload.bash` again: no power cycle.
 
+## Games on the TF card
+
+With a FAT16/FAT32 card holding a game folder's contents in `/rpg2k` (`/rpg2k/RPG_RT.ldb`, `/rpg2k/Title/...`), the
+game comes from the card; without one, from the flash image below. Japanese file names work. Copy the build's
+`wio/mrbgems/mruby-rgss/gothic.bin` to `/rpg2k/gothic.bin` for kanji, or keep it in the flash image. The card is read,
+never written: a card game cannot save yet. Pictures are decoded into the heap (about 500 KiB): a game with big
+pictures or a big map stops with "Out of memory".
+
+Every 60 frames the log says how long they took and how much of it went to the panel, the keys and the card.
+
+## The game in the flash
+
 The game is RPG_RT's files (no `Music`, `Sound` or `Movie`: there is no audio), packed by `scripts/wio/game_rom.rb`
 with its palette images decoded in, so they are drawn from flash instead of the heap; code and game share the 3.9 MiB.
 `ruby scripts/gen/walk-game.rb DIR` writes a small game with one walkable map.

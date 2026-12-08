@@ -20,9 +20,9 @@ VARIANT     := $(SL6806_DIR)/variants/p20_player
 # operator new stand in for them.
 CORE_C   := wiring_time.c wiring_digital.c wiring_extra.c hal_gpio.c sl6806_console.c sl6806_padctl.c \
             sl6806_lcdc.c sl6806_adc.c sl6806_module.c sl6806_pwm.c sl6806_regfile.c sl6806_hwinit.c \
-            sl6806_usbcdc.c startup_payload.c gfx/Framebuffer.c gfx/font5x7.c gfx/LcdBus.c
+            sl6806_usbcdc.c sl6806_sd.c sl6806_fat.c startup_payload.c gfx/Framebuffer.c gfx/font5x7.c gfx/LcdBus.c
 CORE_CXX := main.cpp Print.cpp Stream.cpp WString.cpp HardwareSerial.cpp gfx/Display.cpp
-APP_SRC  := src/sl6806_game_main.cxx src/sl6806_hal.cxx src/sl6806_syscalls.cxx src/sl6806_touch.c src/sl6806_xip_open.c \
+APP_SRC  := src/sl6806_game_main.cxx src/sl6806_hal.cxx src/sl6806_sd.cxx src/sl6806_syscalls.cxx src/sl6806_touch.c src/sl6806_xip_open.c \
             ../wio/src/wio_game.cxx ../wio/src/wio_game_rom.cxx ../wio/src/wio_msg.cxx
 
 ARCH     := -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard
@@ -34,7 +34,8 @@ DEV      ?= 0
 ifeq ($(DEV),1)
 RUN_DEFS := -DSL6806_RUN_MODE=2 -DSL6806_DEV=1
 else
-RUN_DEFS := -DSL6806_RUN_MODE=3 -DSL6806_DEV=0
+# CONSOLE_SIZE: the framework's 64 KiB log ring is the monitor's; USB serial has a ring of its own, so the heap gets it.
+RUN_DEFS := -DSL6806_RUN_MODE=3 -DSL6806_DEV=0 -DSL6806_CONSOLE_SIZE=4096
 endif
 DEFS     := -DF_CPU=$(F_CPU)UL -DSL6806=1 -DSL6806_BUILD_PAYLOAD=1 -DSL6806_BUILD_FIRMWARE=0 $(RUN_DEFS)
 # The libmruby's (build_config.rb's wio stanza): they size mrb_state, which sl6806_game_main.cxx checks at boot.
@@ -47,7 +48,7 @@ CFLAGS   := $(ARCH) $(OPT) $(DEFS) $(INCS) -std=gnu11
 CXXFLAGS := $(ARCH) $(OPT) $(DEFS) $(INCS) -std=gnu++17 -fno-exceptions -fno-rtti -fno-threadsafe-statics \
             -fno-use-cxa-atexit
 # RUBY_ENTRY: a Ruby raise is a C++ throw through wio_game.cxx's mrb_protect_error bodies.
-APP_CXXFLAGS := $(CXXFLAGS) $(MRB_DEFS) -funwind-tables
+APP_CXXFLAGS := $(CXXFLAGS) $(MRB_DEFS) -DWIO_SD=1 -funwind-tables
 # -ffunction-sections reaches the LTO partitions only from the link line, and HOT_RAM picks functions by section.
 LDFLAGS  := $(ARCH) -ffunction-sections -fdata-sections -Tsl6806.ld -nostartfiles -Wl,--gc-sections -Wl,-Map=$(BUILD_DIR)/sl6806_game.map \
             -Wl,--print-memory-usage
@@ -87,10 +88,13 @@ $(OBJ)/app/%.o: %.cxx
 # HOT_SWAP: and the framework's USB callback with what it calls, so it is neither in the flash an upload rewrites nor
 # in the payload bytes an upload replaces.
 HOT_SWAP_OBJS := startup_payload sl6806_console wiring_time main
+# SD_FIFO: and the SD driver, whose drain loop has to keep up with the card's FIFO; from the flash it falls behind and the
+# block never arrives.
+RAM_CORE_OBJS := $(HOT_SWAP_OBJS) sl6806_sd
 $(BUILD_DIR)/ramtext.ld: ../wio/qspi_xip_hot.txt Makefile
 	@mkdir -p $(dir $@)
 	awk '$$1 == "internal" { g = $$2; printf "*(.text.%s .text.hot.%s .text.unlikely.%s)\n", g, g, g }' $< > $@
-	for o in $(HOT_SWAP_OBJS); do echo "*core/$$o.o(.text .text.* .rodata .rodata.*)" >> $@; done
+	for o in $(RAM_CORE_OBJS); do echo "*core/$$o.o(.text .text.* .rodata .rodata.*)" >> $@; done
 
 $(ELF): $(OBJS) sl6806.ld $(BUILD_DIR)/ramtext.ld $(MRUBY_BUILD_DIR)/lib/libmruby.a
 	$(CXX) $(LDFLAGS) -L$(BUILD_DIR) $(OBJS) $(LIBS) -o $@

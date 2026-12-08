@@ -11,6 +11,7 @@
 #include "sl6806_adc.h"
 #include "sl6806_padctl.h"
 #include "sl6806_pwm.h"
+#include "sl6806_stats.h"
 #include "sl6806_touch.h"
 #include "variant.h"
 #include "wio.hxx"
@@ -38,6 +39,7 @@ uint16_t g_out[kGameW * kBufRows];
 constexpr uint32_t kRefreshMs = 33;
 
 WioFlushHook g_hook = nullptr;
+HalStats g_stats;
 RgssOwnDisplay* g_disp = nullptr;
 
 uint32_t tick_cb(void) {
@@ -57,7 +59,23 @@ void panel_push(int32_t x,
                    static_cast<int16_t>(w), static_cast<int16_t>(h), px);
 }
 
+void push_rows(int32_t x, int32_t y, int32_t w, int32_t h, const uint16_t* px);
+
 void push(int32_t x, int32_t y, int32_t w, int32_t h, const uint16_t* px) {
+  static uint32_t draw_t0;
+  const uint32_t t = millis();
+  if (y == 0) {
+    ++g_stats.draws;
+    draw_t0 = t;
+  }
+  push_rows(x, y, w, h, px);
+  const uint32_t end = millis();
+  g_stats.flush_ms += end - t;
+  if (y + h >= kPanelH)
+    g_stats.draw_ms += end - draw_t0;
+}
+
+void push_rows(int32_t x, int32_t y, int32_t w, int32_t h, const uint16_t* px) {
   if (g_hook) {
     g_hook(x, y, w, h, px);
     return;
@@ -216,7 +234,16 @@ void wio_input_init(void) {
 }
 
 uint64_t wio_input_scan(void) {
-  return key_scan() | touch_scan();
+  const uint32_t t = millis();
+  const uint64_t keys = key_scan() | touch_scan();
+  g_stats.input_ms += millis() - t;
+  return keys;
+}
+
+HalStats sl6806_hal_take_stats(void) {
+  const HalStats s = g_stats;
+  g_stats = HalStats{};
+  return s;
 }
 
 bool sl6806_touch_ready(void) {
