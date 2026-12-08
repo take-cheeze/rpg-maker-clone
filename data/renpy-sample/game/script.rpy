@@ -27,6 +27,10 @@ label start:
     s "An NVL character line."
     "Sylvie" "A string speaker."
     centered "Centered text."
+    show screen hud
+    call screen pick_one
+    e "Screen returned [_return], mood [mood]."
+    hide screen hud
     pause 0.5
     window hide
     window auto

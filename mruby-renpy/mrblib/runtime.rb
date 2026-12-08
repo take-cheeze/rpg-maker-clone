@@ -317,6 +317,9 @@ class RenpyVN
       @picked = nil
       @reported = false
       @picker = nil
+      # The modal `call screen` view (screen.rb) and `show screen`s by name.
+      @screen_call = nil
+      @screens_shown = {}
       init_store
       restore_state(state) unless state.nil?
       step until @waiting || @choices_win || done?
@@ -326,6 +329,8 @@ class RenpyVN
       probe_drive if @probe
       if @picker
         update_save_picker
+      elsif @screen_call
+        update_screen_call
       elsif @choices_win
         update_choices
       elsif @waiting
@@ -876,6 +881,18 @@ class RenpyVN
           @pc = next_pc(@pc)
         when :play, :stop, :queue
           run_audio(s.kind, s.text.to_s, s.who)
+          @pc = next_pc(@pc)
+        when :call_screen
+          @pc = next_pc(@pc)
+          if call_screen(s.text)
+            @waiting = true
+            return
+          end
+        when :show_screen
+          show_screen(s.text)
+          @pc = next_pc(@pc)
+        when :hide_screen
+          hide_screen(s.text)
           @pc = next_pc(@pc)
         when :define, :default, :image, :init_begin, :label
           @pc = next_pc(@pc)
