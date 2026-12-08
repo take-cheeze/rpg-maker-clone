@@ -881,12 +881,15 @@
   dialogue and choices through the RGSS stack, sized from the project's own
   `game/options.rpy` (`mruby-renpy`). Game state runs on a Python
   expression subset: `default`/`define`, `$` lines, `python:` / `init
-  python:` blocks (assignments, calls, `if`), `if`/`elif`/`else`, `while`,
-  conditional menu choices and `[var]` in dialogue. Expressions take lists,
-  dicts, subscripts and slices, the builtins `len str int float abs min max
-  round bool`, `renpy.random.randint/choice/random` and a few list/str/dict
-  methods. Other Python (`def`, `for`, `import`, other calls) is skipped
-  with a log line. Compiled `.rpyc` scripts (loose or inside `.rpa`
+  python:` blocks (assignments to names, subscripts and tuples, calls,
+  `if`, `for`/`while` with `break`/`continue`, `def` with defaults, keyword
+  arguments and `return`, `import random`), `if`/`elif`/`else`, `while`,
+  conditional menu choices and `[var]` in dialogue; `persistent.*` fields
+  are kept in `save/persistent`. Expressions take lists, dicts, subscripts
+  and slices, the builtins `len str int float abs min max round bool range
+  list enumerate`, `renpy.random.randint/choice/random` and a few
+  list/str/dict methods. Other Python (`class`, `try`, other modules and
+  calls) is skipped with a log line. Compiled `.rpyc` scripts (loose or inside `.rpa`
   archives) run when there is no `.rpy` of the same name; a tree where no
   script loads is refused.
   `ruby scripts/renpy/testbed_check.rb path/to/Project` parses every
@@ -894,8 +897,16 @@
 - Saves go to `save/<n>.rpysave` in the project: slot 1 is an autosave at
   every line (title **Continue**), cancel at a line saves to slots 2–4, and
   title **Load** resumes any slot.
+- Player controls: L (Q/PageUp) rolls back a line (64 steps, vars and
+  sprites included), R (W/PageDown) opens the history of shown lines, held
+  Ctrl skips (all text, not only seen) and A (C key) toggles auto-forward.
 - `with dissolve` / `fade` / `flash`, `Dissolve(t)` and `Fade(out, hold, in)`
   blend the screen change (confirm skips); other transitions cut instantly.
+- `pause` / `renpy.pause()` wait for confirm, `pause N` for N seconds (confirm
+  skips); `window show/hide/auto` keep or drop the empty say window. In a say
+  line `{w}`/`{w=N}` and `{p}` wait mid-line, `{nw}` runs on, `{fast}` skips
+  the earlier waits, and `{i}`/`{u}`/`{s}` are drawn; unknown tags are
+  dropped with a log line. Text appears at once (no typewriter).
 - `show ... at` places sprites with the built-in position transforms
   (`left`, `right`, `center`, `truecenter`, `top`, `topleft`, `topright`,
   `offscreenleft`, `offscreenright`; bottom-centred by default). `transform`
@@ -907,6 +918,12 @@
 - `call screen` / `show screen` / `hide screen` run a basic screen-language
   subset (boxes, `text`, `textbutton` with `Return`/`Jump`/`SetVariable`
   actions, `if`), drawn as one vertical stack in a window.
+- Labels take parameters (`label greet(name, polite=True):`, bound for the
+  call and restored at its return); `call`/`jump expression`, `call ... from`,
+  menu captions and `menu name:` work. `translate` blocks for other languages
+  are skipped. `image` takes colours / `Solid`, `Composite`, `Transform`
+  (zoom, alpha, align), `im.Scale` and `im.Flip`, and `Character(image=)`
+  shows its `side` image; `LayeredImage` and `Movie` are logged, not drawn.
 
 ### Window title
 - The window is named after the game that is running, so the desktop (and the

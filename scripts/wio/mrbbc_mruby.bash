@@ -28,7 +28,7 @@ CC="${CC_ARM:-arm-none-eabi-gcc}"
 CXX="${CXX_ARM:-arm-none-eabi-g++}"
 AR="${AR_ARM:-arm-none-eabi-ar}"
 CPU="-mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16"
-COMMON_FLAGS="$CPU -Os -ffunction-sections -fdata-sections -DMRBBC_VALUE=4 -DMRBBC_GC_CONSERVATIVE=1 -DWIO_TERMINAL -DARDUINO=10812 -DARDUINO_ARCH_SAMD -DF_CPU=120000000L -D__SAMD51P19A__ -D__SAMD51__ -D__FPU_PRESENT -DARM_MATH_CM4 -DARDUINO_WIO_TERMINAL"
+COMMON_FLAGS="$CPU -Os -ffunction-sections -fdata-sections -DMRBBC_VALUE=4 -DMRBBC_GC_CONSERVATIVE=1 -DSTBI_NO_THREAD_LOCALS -DWIO_TERMINAL -DARDUINO=10812 -DARDUINO_ARCH_SAMD -DF_CPU=120000000L -D__SAMD51P19A__ -D__SAMD51__ -D__FPU_PRESENT -DARM_MATH_CM4 -DARDUINO_WIO_TERMINAL"
 
 # 1. Host mrbc (use MRBC, existing build-wio host mrbc, or mrbc_rb on Ruby >= 3.4).
 mrbc="${MRBC:-$build_dir/host/bin/mrbc}"
@@ -74,9 +74,12 @@ ruby -e '
 
 ruby -e '
   root, enum_rb, mrbc, lower, work = ARGV
+  rpg2k_excl = %w[debug_menu.rb chipset_editor.rb map_viewer.rb]
+  rpg2k_files = Dir.glob("#{root}/mruby-rpg2k/mrblib/**/*.rb").sort.reject { |f| rpg2k_excl.include?(File.basename(f)) }
+  rpg2k_files.map! { |f| File.basename(f) == "map_tts.rb" ? "#{root}/mruby-rpg2k/mrblib_limited/map_tts_off.rb" : f }
   files = [enum_rb] + (Dir.glob("#{root}/mruby-lcf/mrblib/*.rb") +
     Dir.glob("#{root}/mruby-rgss/mrblib/*.rb") +
-    Dir.glob("#{root}/mruby-rpg2k/mrblib/**/*.rb")).sort
+    rpg2k_files).sort
   src = Dir.glob("#{root}/{mruby-lcf,mruby-rgss,mruby-rpg2k}/src/**/*.{c,cpp,cxx,h,hxx}").map { |f| File.read(f) }.join("\n")
   natives = src.scan(/mrb_define_(?:method|class_method|module_function|singleton_method)\s*\([^,]+,\s*[^,]+,\s*"([^"]+)"/).flatten
   natives += src.scan(/mrb_define_alias\s*\([^,]+,\s*[^,]+,\s*"([^"]+)"/).flatten

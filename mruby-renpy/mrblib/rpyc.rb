@@ -80,9 +80,37 @@ module Renpy
 
     private
 
+    # A menu's say caption compiles to Say(interact=False) just before the
+    # Menu; it goes back inside the menu, where the source has it. A run of
+    # TranslateStrings is one `translate x strings:` block.
     def emit_block(nodes, indent)
       return unless nodes.is_a?(Array)
-      nodes.each { |n| emit_node(n, indent) }
+      i = 0
+      while i < nodes.size
+        n = nodes[i]
+        nxt = nodes[i + 1]
+        if say_caption?(n) && nxt.is_a?(PyObject) && nxt.short == "Menu"
+          emit_menu(nxt, indent, n)
+          i += 2
+          next
+        end
+        if node?(n, "TranslateString")
+          lang = str(n["language"])
+          i += 1 while i + 1 < nodes.size && node?(nodes[i + 1], "TranslateString") && str(nodes[i + 1]["language"]) == lang
+          add(:unknown, indent, Renpy.translate_skip(lang, "strings"), nil, n)
+        else
+          emit_node(n, indent)
+        end
+        i += 1
+      end
+    end
+
+    def node?(n, short)
+      n.is_a?(PyObject) && n.short == short
+    end
+
+    def say_caption?(n)
+      node?(n, "Say") && n["interact"] == false
     end
 
     def add(kind, indent, text, who, node)
@@ -107,7 +135,7 @@ module Renpy
       when "Label"
         name = str(n["_name"]) || str(n["name"])
         if name.is_a?(String)
-          add(:label, indent, name, nil, n)
+          add(:label, indent, name, params_text(n["parameters"]), n)
         else
           add(:unknown, indent, "label without a name", nil, n)
         end
@@ -158,7 +186,15 @@ module Renpy
       when "Default"
         emit_default(n, indent)
       when "Translate"
-        emit_block(n["block"], indent)
+        # Dialogue of the default language is wrapped in Translate(None).
+        lang = str(n["language"])
+        if lang.nil?
+          emit_block(n["block"], indent)
+        else
+          add(:unknown, indent, Renpy.translate_skip(lang, str(n["identifier"]).to_s), nil, n)
+        end
+      when "TranslateBlock", "TranslateEarlyBlock", "TranslatePython"
+        add(:unknown, indent, Renpy.translate_skip(str(n["language"]).to_s, "block"), nil, n)
       else
         add(:unknown, indent, describe(n), nil, n) unless SILENT.include?(n.short)
       end
@@ -166,8 +202,9 @@ module Renpy
 
     # Captions (no block) are says inside the menu, as in the source; a
     # choice's condition other than True rides in `who`.
-    def emit_menu(n, indent)
+    def emit_menu(n, indent, caption = nil)
       add(:menu, indent, nil, nil, n)
+      add(:say, indent + STEP, str(caption["what"]), str(caption["who"]), caption) unless caption.nil?
       items = n["items"]
       return unless items.is_a?(Array)
       items.each do |item|
@@ -185,13 +222,51 @@ module Renpy
 
     def emit_goto(n, indent, kind, field)
       target = str(n[field]).to_s
+      args = kind == :call ? args_text(n["arguments"]) : nil
       if n["expression"]
-        add(:unknown, indent, "#{kind} expression #{target}", nil, n)
+        add(kind == :call ? :call_expr : :jump_expr, indent, target, args, n)
         return
       end
       global = str(n["global_label"])
       target = global + target if target.start_with?(".") && global.is_a?(String)
-      add(kind, indent, target, nil, n)
+      add(kind, indent, target, args, n)
+    end
+
+    # ParameterInfo (parameters: [(name, default)], extrapos, extrakw) or
+    # the newer Signature (parameters: {name: Parameter(name, kind,
+    # default)}) back to the source's parameter list; nil without one.
+    def params_text(info)
+      return nil unless info.is_a?(PyObject)
+      list = info["parameters"]
+      list = list.values if list.is_a?(Hash)
+      parts = []
+      (list.is_a?(Array) ? list : []).each do |p|
+        if p.is_a?(Array)
+          name = str(p[0])
+          default = p[1]
+        elsif p.is_a?(PyObject)
+          name = str(p["name"])
+          default = p["default"]
+          name = "*#{name}" if p["kind"] == 2
+          name = "**#{name}" if p["kind"] == 4
+        else
+          next
+        end
+        parts.push(default.nil? ? name : "#{name}=#{str(default)}")
+      end
+      parts.push("*#{str(info['extrapos'])}") unless info["extrapos"].nil?
+      parts.push("**#{str(info['extrakw'])}") unless info["extrakw"].nil?
+      parts.join(", ")
+    end
+
+    # ArgumentInfo (arguments: [(name or None, expr)]) back to source.
+    def args_text(info)
+      return nil unless info.is_a?(PyObject)
+      list = info["arguments"]
+      return nil unless list.is_a?(Array)
+      list.map do |a|
+        a.is_a?(Array) && !a[0].nil? ? "#{str(a[0])}=#{str(a[1])}" : str(a.is_a?(Array) ? a[1] : a).to_s
+      end.join(", ")
     end
 
     # Ren'Py compiles `else:` to a last entry whose condition is "True";
@@ -235,6 +310,11 @@ module Renpy
       block = n["block"]
       prio = n["priority"]
       prio = 0 unless prio.is_a?(Integer)
+      # `translate x strings:` may come wrapped in an Init.
+      if block.is_a?(Array) && !block.empty? && block.all? { |c| node?(c, "TranslateString") }
+        emit_block(block, indent)
+        return
+      end
       if block.is_a?(Array) && block.size == 1 && block[0].is_a?(PyObject)
         child = block[0]
         if INIT_UNWRAP.include?(child.short)

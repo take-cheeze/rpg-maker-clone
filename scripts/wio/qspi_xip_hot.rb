@@ -120,6 +120,7 @@ funcs = symbols(elf).select do |f|
 end
 funcs.sort_by! { |f| f[:addr] }
 starts = funcs.map { |f| f[:addr] }
+aliases = funcs.group_by { |f| f[:addr] }
 
 # Cache misses per 16-byte line of one trace.
 def misses(path)
@@ -151,7 +152,8 @@ traces.each do |path|
   end
   total = owned.sum { |_, n| n }.to_f
   warn "qspi_xip_hot: #{File.basename(path)}: #{total.to_i} line misses in candidate code"
-  owned.each { |f, n| f[:weight] += n / total } unless total.zero?
+  # Identical code folding gives one section several names, and only the section's own one places it: charge each.
+  owned.each { |f, n| aliases[f[:addr]].each { |a| a[:weight] += n / total } } unless total.zero?
 end
 
 # One candidate per glob of a function the traces reached, costing every QSPI function the glob matches.

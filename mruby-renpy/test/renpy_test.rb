@@ -143,9 +143,27 @@ assert "Renpy.expand_text closes unclosed tags at the end" do
   assert_equal [["bold to the end", { bold: true }]], segs
 end
 
-assert "Renpy.expand_text keeps unknown tags literal and drops stray closes" do
-  assert_equal [["a{foo}b", {}]], Renpy.expand_text("a{foo}b")
+assert "Renpy.expand_text reports unknown tags and drops stray closes" do
+  assert_equal [["a", {}], [:unknown, "foo"], ["b", {}]], Renpy.expand_text("a{foo}b")
+  assert_equal [[:unknown, "space"], ["x", {}]], Renpy.expand_text("{space=10}x")
   assert_equal [["ab", {}]], Renpy.expand_text("a{/b}b")
+  assert_equal [["x", { italic: true, underline: true }], ["y", {}]], Renpy.expand_text("{i}{u}x{/u}{/i}{a=l}y{/a}")
+end
+
+assert "Renpy.text_stages cuts a line at its waits" do
+  st = Renpy.text_stages(Renpy.expand_text("one{w}two{w=0.5}three"))
+  assert_equal [[["one", {}]], [:wait, nil]], st[0]
+  assert_equal [[["two", {}]], [:wait, 30]], st[1]
+  assert_equal [[["three", {}]], nil], st[2]
+  st = Renpy.text_stages(Renpy.expand_text("a{p}b{nw}"))
+  assert_equal [[["a", {}]], [:page, nil]], st[0]
+  assert_equal [[["\n", {}], ["b", {}]], :nowait], st[1]
+  assert_equal [[[], nil]], Renpy.text_stages([])
+end
+
+assert "Renpy.text_stages drops waits before {fast}" do
+  st = Renpy.text_stages(Renpy.expand_text("a{w}b{nw}{fast}c{w}d"))
+  assert_equal [[[["a", {}], ["b", {}], ["c", {}]], [:wait, nil]], [[["d", {}]], nil]], st
 end
 
 assert "Renpy.expand_text reports wait, page and nowait markers" do
@@ -210,12 +228,63 @@ end
 assert "Renpy::Python runs assignments, calls and if, skips the rest" do
   st = { "l" => [] }
   lines = [[0, "x = 2"], [0, "x *= 3  # six"], [0, "l.append(x)"], [0, "if x > 5:"],
-           [4, "y = 'big'"], [0, "else:"], [4, "y = 'small'"], [0, "def f():"], [4, "return 1"],
+           [4, "y = 'big'"], [0, "else:"], [4, "y = 'small'"], [0, "class C:"], [4, "z = 1"],
            [0, "renpy.pause()"]]
   assert_equal %w[x x y], Renpy::Python.run(lines, st)
   assert_equal 6, st["x"]
   assert_equal [6], st["l"]
   assert_equal "big", st["y"]
+  assert_false st.key?("z")
+end
+
+assert "Renpy::Python runs def with defaults, keywords and a local scope" do
+  st = { "t" => 100 }
+  lines = [[0, "def add(a, b=10):"], [4, "'''Docstring.'''"], [4, "t = a + b"], [4, "return t"],
+           [0, "def bump(n):"], [4, "global t"], [4, "t += n"],
+           [0, "x = add(1)"], [0, "y = add(1, b=2)"], [0, "z = add(b=3, a=4)"], [0, "bump(5)"],
+           [0, "def fact(n):"], [4, "if n <= 1:"], [8, "return 1"], [4, "return n * fact(n - 1)"],
+           [0, "f = fact(5)"]]
+  Renpy::Python.run(lines, st)
+  assert_equal [11, 3, 7, 105, 120], [st["x"], st["y"], st["z"], st["t"], st["f"]]
+  assert_equal "<function add>", Renpy::Expr.repr(st["add"])
+  assert_equal 9, Renpy::Expr.value("add(4, 5)", st)
+  assert_nil Renpy::Expr.value("add(1, c=2)", st)
+  assert_nil Renpy::Expr.value("add()", st)
+  assert_equal 2.5, Renpy::Expr.value("round(2.54, ndigits=1)", st)
+end
+
+assert "Renpy::Python runs for and while with break and continue" do
+  st = { "d" => { "a" => 1, "b" => 2 } }
+  lines = [[0, "s = 0"], [0, "for i in range(10):"], [4, "if i % 2 == 0:"], [8, "continue"],
+           [4, "if i > 7:"], [8, "break"], [4, "s += i"],
+           [0, "keys = ''"], [0, "for k in d:"], [4, "keys += k"],
+           [0, "chars = []"], [0, "for c in 'hi':"], [4, "chars.append(c)"],
+           [0, "pairs = 0"], [0, "for k, v in d.items():"], [4, "pairs += v"],
+           [0, "n = 0"], [0, "while True:"], [4, "n += 1"], [4, "if n == 3:"], [8, "break"]]
+  Renpy::Python.run(lines, st)
+  assert_equal [16, "ab", ["h", "i"], 3, 3], [st["s"], st["keys"], st["chars"], st["pairs"], st["n"]]
+  assert_equal [5, 3, 1], Renpy::Expr.value("range(5, 0, -2)", {})
+  assert_equal [[0, "a"]], Renpy::Expr.value("enumerate(['a'])", {})
+end
+
+assert "Renpy::Python assigns subscripts and unpacks tuples" do
+  st = { "d" => {}, "l" => [1, 2] }
+  Renpy::Python.run([[0, "d['k'] = 1"], [0, "l[0] += 5"], [0, "l[-1] = 'x'"], [0, "a, b = 1, 2"],
+                     [0, "a, b = b, a"], [0, "[p, (q, r)] = [0, 'qr']"]], st)
+  assert_equal({ "k" => 1 }, st["d"])
+  assert_equal [6, "x"], st["l"]
+  assert_equal [2, 1, 0, "q", "r"], [st["a"], st["b"], st["p"], st["q"], st["r"]]
+end
+
+assert "Renpy::Python imports only the modules it provides" do
+  st = {}
+  assert_equal ["randint"], Renpy::Python.run([[0, "import random, renpy"], [0, "import os"],
+                                               [0, "from random import randint"]], st)
+  assert_equal 4, Renpy::Expr.value("randint(4, 4)", st)
+  assert_equal 4, Renpy::Expr.value("random.randint(4, 4)", st)
+  assert_false Renpy.slot_var?("randint", st["randint"])
+  assert_false Renpy.slot_var?("persistent.seen", true)
+  assert_true Renpy.slot_var?("seen", true)
 end
 
 assert "Renpy::Expr truthiness and repr round trip" do
@@ -520,7 +589,7 @@ end
 
 assert "Renpy.character_of reads Character arguments" do
   ch = Renpy.character_of('Character("Eileen", color="#c8ffc8", what_prefix="<", what_suffix=\'>\', image="e")')
-  assert_equal({ name: "Eileen", color: "#c8ffc8", what_prefix: "<", what_suffix: ">" }, ch)
+  assert_equal({ name: "Eileen", color: "#c8ffc8", what_prefix: "<", what_suffix: ">", image: "e" }, ch)
   assert_equal({ name: nil, kind: "nvl" }, Renpy.character_of("Character(None, kind=nvl)"))
   assert_equal({ kind: "nvl", name: "N" }, Renpy.character_of("NVLCharacter(_('N'))"))
   assert_equal({ name: "P", kind: "nvl" }, Renpy.character_of("Character(\"P\", nvl)"))
@@ -580,4 +649,104 @@ assert "Renpy.screen_origin honors align and pixel or fraction pos" do
   assert_equal [10, 360], Renpy.screen_origin(root, 100, 100, 1280, 720, {})
   root = Renpy::Script.parse("screen s():\n    text \"a\"\n").screens["s"].root
   assert_equal [590, 310], Renpy.screen_origin(root, 100, 100, 1280, 720, {})
+end
+
+# ---- Player controls ---------------------------------------------------------
+
+assert "Renpy.auto_forward_frames counts characters, not tags" do
+  # Ren'Py's defaults: (chars + 25) / 250 * 15s, at 60 frames a second.
+  assert_equal 90, Renpy.auto_forward_frames("")
+  assert_equal 111, Renpy.auto_forward_frames("picked")
+  assert_equal 111, Renpy.auto_forward_frames("{b}pick{/b}{w}ed")
+end
+
+# ---- Labels, calls, menus, translations, image definitions -----------------
+
+LABEL_CALL_SRC = "label start:\n    call greet(\"Eileen\") from _c1\n    call greet(name = \"x\", polite=False)\n" \
+                 "    call expression \"gr\" + \"eet\" pass (\"y\")\n    jump expression target\n" \
+                 "    menu where:\n        e \"Pick?\"\n        \"A\":\n            return\n" \
+                 "label greet(name, polite = True):\n    return\n"
+
+assert "Renpy::Script parses label parameters, call arguments and expressions" do
+  sc = Renpy::Script.parse(LABEL_CALL_SRC)
+  got = sc.stmts.map { |s| [s.kind, s.indent, s.text, s.who] }
+  want = [[:label, 0, "start", nil], [:call, 4, "greet", '"Eileen"'], [:label, 4, "_c1", nil],
+          [:call, 4, "greet", 'name="x", polite=False'], [:call_expr, 4, '"gr" + "eet"', '"y"'],
+          [:jump_expr, 4, "target", nil], [:label, 4, "where", nil], [:menu, 4, nil, nil],
+          [:say, 8, "Pick?", "e"], [:choice, 8, "A", nil], [:return, 12, nil, nil],
+          [:label, 0, "greet", "name, polite=True"], [:return, 4, nil, nil]]
+  assert_equal want, got
+  assert_equal 2, sc.labels["_c1"]
+  assert_equal 6, sc.labels["where"]
+  assert_equal 0, sc.unknowns.size
+end
+
+assert "Renpy::Script skips translate blocks of other languages" do
+  src = "translate french start_abc:\n    e \"Bonjour\"\ntranslate french strings:\n    old \"Hi\"\n" \
+        "    new \"Salut\"\nlabel start:\n    \"hi\"\n"
+  sc = Renpy::Script.parse(src, "t.rpy")
+  assert_equal [:unknown, :unknown, :label, :say], sc.stmts.map(&:kind)
+  assert_equal [["t.rpy", 1, "translate french start_abc (not the default language)"],
+                ["t.rpy", 3, "translate french strings (not the default language)"]], sc.unknowns
+end
+
+assert "Renpy::Compiled translates parameters, arguments, captions and translations like the source" do
+  param = lambda { |name, default| rpyc_node("Parameter", "name" => name, "kind" => 1, "default" => default) }
+  sig = rpyc_node("Signature", "parameters" => { "name" => param.call("name", nil), "polite" => param.call("polite", "True") })
+  args = lambda { |list| rpyc_node("ArgumentInfo", "arguments" => list) }
+  ret = lambda { rpyc_node("Return", {}) }
+  nodes = [
+    rpyc_node("Label", "name" => "start", "parameters" => nil, "block" => [
+      rpyc_node("Call", "label" => "greet", "expression" => false, "arguments" => args.call([[nil, '"Eileen"']])),
+      rpyc_node("Label", "name" => "_c1", "parameters" => nil, "block" => []),
+      rpyc_node("Call", "label" => "greet", "expression" => false,
+                        "arguments" => args.call([["name", '"x"'], ["polite", "False"]])),
+      rpyc_node("Pass", {}),
+      rpyc_node("Call", "label" => '"gr" + "eet"', "expression" => true, "arguments" => args.call([[nil, '"y"']])),
+      rpyc_node("Jump", "target" => "target", "expression" => true),
+      rpyc_node("Label", "name" => "where", "parameters" => nil, "block" => []),
+      rpyc_node("Say", "who" => "e", "what" => "Pick?", "interact" => false),
+      rpyc_node("Menu", "items" => [["A", "True", [ret.call]]])
+    ]),
+    rpyc_node("Label", "name" => "greet", "parameters" => sig, "block" => [ret.call]),
+    rpyc_node("Translate", "language" => "french", "identifier" => "start_abc", "block" => [rpyc_node("Say", {})]),
+    rpyc_node("Init", "priority" => 0, "block" => [rpyc_node("TranslateString", "language" => "french"),
+                                                   rpyc_node("TranslateString", "language" => "french")]),
+    rpyc_node("Translate", "language" => nil, "identifier" => "x", "block" => [rpyc_node("Say", "what" => "hi")])
+  ]
+  sc = Renpy::Compiled.new(nodes)
+  src = Renpy::Script.parse(LABEL_CALL_SRC + "translate french start_abc:\n    \"x\"\n" \
+                                             "translate french strings:\n    old \"a\"\n    new \"b\"\n\"hi\"\n")
+  shape = lambda { |list| list.map { |s| [s.kind, s.indent, s.text, s.who] } }
+  assert_equal shape.call(src.stmts), shape.call(sc.stmts)
+  old = rpyc_node("ParameterInfo", "parameters" => [["a", nil], ["b", "1"]], "extrapos" => "rest", "extrakw" => nil)
+  sc = Renpy::Compiled.new([rpyc_node("Label", "name" => "l", "parameters" => old, "block" => [])])
+  assert_equal "a, b=1, *rest", sc.stmts[0].who
+end
+
+ImageProject = Struct.new(:images, :dir)
+
+assert "Renpy.image_spec reads Solid, Composite, Transform and im images" do
+  pr = ImageProject.new({ "bg black" => 'Solid("#000")', "bg white" => "#fff", "f" => "a.png",
+                          "pair" => 'Composite((48, 32), (0, 0), "a.png", (24, 0), "bg black")',
+                          "small" => 'Transform("a.png", zoom=0.5, rotate=45)',
+                          "sc" => 'im.Scale("a.png", 10, 20)', "fl" => 'im.Flip("a.png", horizontal=True)',
+                          "mov" => 'Movie(play="x.webm")', "ref" => "bg black", "loop" => "loop",
+                          "bad" => 'Composite((1, 1), (0, 0), Movie())' }, "/nonexistent")
+  file = [:file, "game/a.png"]
+  assert_equal [:solid, "#000"], Renpy.image_spec(pr, "bg black")
+  assert_equal [:solid, "#fff"], Renpy.image_spec(pr, "bg white")
+  assert_equal [:solid, "#000"], Renpy.image_spec(pr, "ref")
+  assert_equal [:composite, 48, 32, [[0, 0, file], [24, 0, [:solid, "#000"]]]], Renpy.image_spec(pr, "pair")
+  assert_equal [:transform, file, { "zoom" => 0.5 }, ["rotate"]], Renpy.image_spec(pr, "small")
+  assert_equal [:scale, file, 10, 20], Renpy.image_spec(pr, "sc")
+  assert_equal [:flip, file, true, false], Renpy.image_spec(pr, "fl")
+  assert_equal [:unsupported, "Movie"], Renpy.image_spec(pr, "mov")
+  assert_equal "image reference loop", Renpy.image_unsupported(Renpy.image_spec(pr, "loop"))
+  assert_equal "Movie", Renpy.image_unsupported(Renpy.image_spec(pr, "bad"))
+  assert_nil Renpy.image_unsupported(Renpy.image_spec(pr, "pair"))
+  assert_nil Renpy.image_spec(pr, "missing")
+  assert_nil Renpy.resolve_image(pr, "bg black")
+  assert_equal "game/a.png", Renpy.resolve_image(pr, "f")
+  assert_equal "composite 48x32 of game/a.png, solid #000", Renpy.describe_image(Renpy.image_spec(pr, "pair"))
 end

@@ -2,9 +2,12 @@ define config.name = "Renpy Sample"
 define config.screen_width = 1280
 define config.screen_height = 720
 
-define e = Character("Eileen", color="#c8ffc8")
+define e = Character("Eileen", color="#c8ffc8", image="eileen")
 define s = Character("Sam", kind=nvl, color="#ffc8c8")
 define max_visits = 3
+
+image bg black = Solid("#000")
+image side eileen = Transform("images/eileen happy.png", zoom=2.0)
 
 default visits = 0
 default gold = 10
@@ -17,6 +20,14 @@ init python:
     greeting = "Hello"
     if len(greeting) == 5:
         greeting += ", world"
+    def odd_sum(items, bonus=0):
+        total = bonus
+        for n in items:
+            if n % 2 == 0:
+                continue
+            total += n
+        return total
+    tally = odd_sum(range(6), bonus=1)
 
 label start:
     scene bg room with dissolve
@@ -42,11 +53,18 @@ label start:
     call screen pick_one
     e "Screen returned [_return], mood [mood]."
     hide screen hud
+    window show
     pause 0.5
+    e "Paced {i}line{/i}{w=0.2} goes on,{p}then a new row{nw}"
+    extend " {u}and{/u} {s}ends{/s}."
+    $ renpy.pause(0.1)
+    pause
     window hide
     window auto
     play sound audio/beep.wav
     stop sound
+    scene bg black
+    call greet("Eileen")
     $ visits += 1
     while visits < max_visits:
         $ visits += 1
@@ -56,7 +74,9 @@ label start:
         e "Visited [visits] times with [gold] gold."
     else:
         e "Too few visits."
-    menu:
+    e "Tally [tally]."
+    menu where_to:
+        e "Where to?"
         "Secret path" if gold > 100:
             jump left
         "Go left":
@@ -75,3 +95,12 @@ label right:
 label celebrate:
     e "You went right."
     return
+
+label greet(name, polite=True):
+    if polite:
+        e "Nice to meet you, [name]."
+    return
+
+translate french strings:
+    old "You went left."
+    new "Vous etes alle a gauche."
