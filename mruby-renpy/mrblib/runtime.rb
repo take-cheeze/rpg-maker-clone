@@ -74,6 +74,14 @@ class RenpyVN
   rescue RGSS::Timeout
   end
 
+  # A window with a contents bitmap to draw into: RGSS::Window.new starts
+  # with a 1x1 placeholder, and the content area is inset 16px on each side.
+  def self.text_window(x, y, w, h)
+    win = RGSS::Window.new(x, y, w, h)
+    win.contents = RGSS::Bitmap.new(w - 32, h - 32)
+    win
+  end
+
   # One frame: the scene acts on the previous frame's input state, then
   # Graphics flips the screen -- the RPG2k/RPGXP/Wolf/U2U shape, so the web
   # build's per-frame callback drives this the same way it drives every other
@@ -135,7 +143,7 @@ class RenpyVN
       h = RGSS::Graphics.height
       ww = w - 160
       wh = (slots.size + 1) * 28 + 32
-      @window = RGSS::Window.new(80, (h - wh) / 2, ww, wh)
+      @window = RenpyVN.text_window(80, (h - wh) / 2, ww, wh)
       @window.z = 200
       @title = title
       refresh
@@ -192,7 +200,7 @@ class RenpyVN
       w = RGSS::Graphics.width
       h = RGSS::Graphics.height
       @viewport = RGSS::Viewport.new(0, 0, w, h)
-      @window = RGSS::Window.new(w / 2 - 160, h / 2 - 90, 320, 180)
+      @window = RenpyVN.text_window(w / 2 - 160, h / 2 - 90, 320, 180)
       refresh
     end
 
@@ -253,6 +261,8 @@ class RenpyVN
   # the sprite op; everything else logs and continues.
   class PlayScene
     SAY_H = 200
+    # One wrapped text row, in pixels.
+    ROW_H = 28
     # Confirm-tap cadence for the headless choice probe (--renpy_choice_test):
     # a press, HELD frames later a release, like RPGXP::ScriptHost's
     # CONFIRM_HOLD. Taps repeat back-to-back so the probe advances as fast as
@@ -274,13 +284,16 @@ class RenpyVN
       @bg = RGSS::Sprite.new(@viewport)
       @shown = {}
       @shown_rel = {}
+      # Tag -> TRANSFORMS name; kept across re-shows without `at`, dropped
+      # by hide/scene, as Ren'Py does.
+      @shown_at = {}
       @bg_rel = nil
-      @say = RGSS::Window.new(40, h - SAY_H, w - 80, SAY_H)
+      @say = RenpyVN.text_window(40, h - SAY_H, w - 80, SAY_H)
       @say.visible = false
       # NVL mode (renpy.org/doc/html/nvl_mode.html): full-screen accumulated
       # text instead of the bottom box, toggled by `nvl show`/`nvl hide` and
       # emptied by `nvl clear`. Drawn lazily, only once a line is added.
-      @nvl = RGSS::Window.new(0, 0, w, h)
+      @nvl = RenpyVN.text_window(0, 0, w, h)
       @nvl.visible = false
       @nvl_lines = []
       @nvl_on = false
@@ -435,7 +448,8 @@ class RenpyVN
           c.draw_text(8, y, c.width - 16, 28, who)
           y += 30
         end
-        draw_tagged(c, 8, y, c.width - 16, text, ch[:what_color])
+        rows = draw_tagged(c, 8, y, c.width - 16, text, true, ch[:what_color])
+        $stderr.puts "[RENPY-WRAP] #{rows} rows" if rows > 1
       end
       $stderr.puts "[RENPY-DIALOGUE] #{line}"
       if @probe && @picked && !@reported
@@ -447,30 +461,45 @@ class RenpyVN
       save_state
     end
 
-    # Draws text with its Ren'Py tags applied (Renpy.expand_text): styled
-    # segments go out one after another on the same line, and flow markers
-    # are logged beats -- headless runs never block on them, the same
-    # discipline as `pause`.
-    def draw_tagged(c, x, y, w, text, base_color = nil)
-      white = base_color.nil? ? RGSS::Color.new(255, 255, 255, 255) : parse_color(base_color)
-      segs = Renpy.expand_text(text)
-      cx = x
-      segs.each do |seg|
-        if seg[1].nil?
+    # Draws text with its Ren'Py tags applied (Renpy.expand_text), wrapped
+    # to w (Renpy.wrap_segments) one ROW_H row under the other; returns the
+    # row count. Untagged runs use base_color (a character's what_color).
+    # Flow markers are logged beats when log_markers -- headless runs never
+    # block on them, the same discipline as `pause`.
+    def draw_tagged(c, x, y, w, text, log_markers, base_color = nil)
+      runs = []
+      Renpy.expand_text(text).each do |seg|
+        if seg[1].is_a?(Hash)
+          runs.push(seg)
+        elsif log_markers
           $stderr.puts "[RENPY-TEXT] #{seg[0]}"
-          next
         end
-        str, st = seg
-        font = c.font
-        # Each segment sets every attribute it draws with: the font object is
-        # shared across segments, so leaving one unset would leak the last
-        # segment's color/size/bold into this one.
-        font.color = st[:color].nil? ? white : parse_color(st[:color])
-        font.size = st[:size].nil? ? RGSS::Font.default_size : parse_size(st[:size], font.size)
-        font.bold = st[:bold] ? true : false
-        c.draw_text(cx, y, w, 28, str)
-        cx += c.text_size(str).width
       end
+      font = c.font
+      measure = lambda do |str, st|
+        apply_style(font, st, base_color)
+        c.text_size(str).width
+      end
+      rows = Renpy.wrap_segments(runs, w, measure)
+      rows.each_with_index do |row, i|
+        cx = x
+        row.each do |run|
+          str, st = run
+          apply_style(font, st, base_color)
+          c.draw_text(cx, y + i * ROW_H, w, ROW_H, str)
+          cx += c.text_size(str).width
+        end
+      end
+      rows.size
+    end
+
+    # Every attribute is set on each call: the font object is shared across
+    # runs, so leaving one unset would leak the last run's color/size/bold.
+    def apply_style(font, st, base_color = nil)
+      color = st[:color] || base_color
+      font.color = color.nil? ? RGSS::Color.new(255, 255, 255, 255) : parse_color(color)
+      font.size = st[:size].nil? ? RGSS::Font.default_size : parse_size(st[:size], RGSS::Font.default_size)
+      font.bold = st[:bold] ? true : false
     end
 
     # Plain text (tags dropped) centred on the screen, one row per line.
@@ -523,6 +552,7 @@ class RenpyVN
         @call_stack.each { |v| f.puts "call=#{v}" }
         f.puts "bg=#{@bg_rel}" unless @bg_rel.nil?
         @shown_rel.each { |tag, rel| f.puts "shown=#{tag}:#{rel}" }
+        @shown_at.each { |tag, t| f.puts "at=#{tag}:#{t}" }
         # `define`d names are rebuilt from the script at load, as Ren'Py does.
         @store.each { |name, v| f.puts "var=#{name}:#{Renpy::Expr.repr(v)}" unless @constants[name] }
       end
@@ -543,12 +573,22 @@ class RenpyVN
           $stderr.puts "[RENPY] restore bg failed: #{e.class}"
         end
       end
+      at = {}
+      state["at"].each { |tag, t| at[tag] = t }
       state["shown"].each do |tag, rel|
         begin
           spr = RGSS::Sprite.new(@viewport)
           spr.z = 10 + @shown.size
           spr.bitmap = RGSS::Bitmap.new(File.join(@project.dir, rel))
           @shown[tag] = spr
+          @shown_rel[tag] = rel
+          t = at[tag] || "default"
+          unless Renpy::TRANSFORMS.key?(t)
+            $stderr.puts "[RENPY] at: unknown transform #{t.inspect} in save; using default"
+            t = "default"
+          end
+          @shown_at[tag] = t
+          position_sprite(tag, spr)
         rescue StandardError => e
           $stderr.puts "[RENPY] restore sprite #{tag} failed: #{e.class}"
         end
@@ -665,26 +705,29 @@ class RenpyVN
       c.clear
       white = RGSS::Color.new(255, 255, 255, 255)
       y = 8
-      @nvl_lines.each do |name, color, text|
+      rows = 0
+      last = @nvl_lines.size - 1
+      @nvl_lines.each_with_index do |(name, color, text), i|
         x = 8
         unless name.nil? || name.empty?
           c.font.color = color.nil? ? white : parse_color(color)
-          c.draw_text(x, y, c.width - 16, 28, name)
+          c.draw_text(x, y, c.width - 16, ROW_H, name)
           x += c.text_size(name + "  ").width
         end
-        c.font.color = white
-        c.draw_text(x, y, c.width - 8 - x, 28, text)
-        y += 30
+        # Only the new line's markers are logged; the rest were at their add.
+        r = draw_tagged(c, x, y, c.width - 8 - x, text, i == last)
+        rows += r
+        y += r * ROW_H + 2
       end
       n = @nvl_lines.size
-      $stderr.puts "[RENPY-NVL] #{n} line#{n == 1 ? '' : 's'}"
+      $stderr.puts "[RENPY-NVL] #{n} line#{n == 1 ? '' : 's'}, #{rows} row#{rows == 1 ? '' : 's'}"
     end
 
     def show_choices(rows)
       @choice_rows = rows
       @choice_index = 0
       w = RGSS::Graphics.width
-      @choices_win = RGSS::Window.new(w / 2 - 200, 120, 400, rows.size * 28 + 16)
+      @choices_win = RenpyVN.text_window(w / 2 - 200, 120, 400, rows.size * 28 + 40)
       refresh_choices
       $stderr.puts "[RENPY-CHOICE] #{rows.size} options"
     end
@@ -1014,7 +1057,9 @@ class RenpyVN
         end
         spr.bitmap = art
         @shown_rel[tag] = rel
+        @shown_at[tag] = pick_transform(desc.to_s, @shown_at[tag])
         $stderr.puts "[RENPY-SHOW] #{name} -> #{rel}"
+        position_sprite(tag, spr)
         with_t = desc.to_s[/\bwith\s+(.+?)\s*\z/i, 1]
         unless with_t.nil? || with_t.strip.empty?
           $stderr.puts "[RENPY-WITH] #{with_t.strip} (instant cut; not blended)"
@@ -1024,10 +1069,37 @@ class RenpyVN
       end
     end
 
+    # The transform a show leaves its tag under: the last built-in name in
+    # its `at` clause; with no `at`, the tag's previous one, else default.
+    def pick_transform(desc, prev)
+      names = Renpy.show_at(desc)
+      return prev || "default" if names.empty?
+      known = nil
+      names.each do |n|
+        if Renpy::TRANSFORMS.key?(n)
+          known = n
+        else
+          $stderr.puts "[RENPY] at: unknown transform #{n.inspect}; not applied"
+        end
+      end
+      known || "default"
+    end
+
+    # Moves the tag's sprite to where its (known) transform puts its bitmap.
+    def position_sprite(tag, spr)
+      t = @shown_at[tag]
+      b = spr.bitmap
+      x, y = Renpy.place(t, b.width, b.height, RGSS::Graphics.width, RGSS::Graphics.height)
+      spr.x = x
+      spr.y = y
+      $stderr.puts "[RENPY-AT] #{tag} #{t} #{x},#{y}"
+    end
+
     def hide_sprite(desc)
       _, tag = Renpy.show_parts(desc.to_s)
       spr = @shown.delete(tag)
       @shown_rel.delete(tag)
+      @shown_at.delete(tag)
       if spr.nil?
         $stderr.puts "[RENPY] hide: nothing showing for #{tag.inspect}"
       else
@@ -1040,6 +1112,7 @@ class RenpyVN
       @shown.each_value { |s| s.dispose }
       @shown = {}
       @shown_rel = {}
+      @shown_at = {}
     end
   end
 end

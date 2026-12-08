@@ -889,6 +889,11 @@
 - Saves go to `save/<n>.rpysave` in the project: slot 1 is an autosave at
   every line (title **Continue**), cancel at a line saves to slots 2–4, and
   title **Load** resumes any slot.
+- `show ... at` places sprites with the built-in position transforms
+  (`left`, `right`, `center`, `truecenter`, `top`, `topleft`, `topright`,
+  `offscreenleft`, `offscreenright`; bottom-centred by default); other
+  transforms fall back to the default with a log. Dialogue and NVL text
+  word-wrap to the window (CJK breaks between characters).
 
 ### Window title
 - The window is named after the game that is running, so the desktop (and the
