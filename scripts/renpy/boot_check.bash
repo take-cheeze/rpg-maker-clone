@@ -44,7 +44,7 @@ run_engine() {
     "--server-args=-screen 0 640x480x24" \
     "$BIN" --test_play "$@" --timeout_ms=6000 \
     --game_dir "$BED" 2>&1)" || RC=$?
-  echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-HIDE|RENPY-WITH|RENPY-SAVE|RENPY-CONTINUE|RENPY-LOAD|RENPY-SLOTS|RENPY-RESTORE|RENPY-NVL' || true
+  echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-AT|RENPY-WRAP|RENPY-HIDE|RENPY-WITH|RENPY-SAVE|RENPY-CONTINUE|RENPY-LOAD|RENPY-SLOTS|RENPY-RESTORE|RENPY-NVL' || true
 }
 
 if [ "$MODE" = "continue" ]; then
@@ -56,6 +56,7 @@ if [ "$MODE" = "continue" ]; then
   run_engine --renpy_continue_test
   echo "$OUT" | grep -q '\[RENPY-CONTINUE\] slot=1 pc=' || { echo "boot_check: Continue read no save; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-RESTORE\] pc=' || { echo "boot_check: state not restored; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -q '\[RENPY-AT\] eileen default 628,688' || { echo "boot_check: sprite position not restored; full output:"; echo "$OUT"; exit 1; }
   rm -rf "$BED/save"
   echo "boot_check: ok ($MODE)"
   exit 0
@@ -77,6 +78,10 @@ if [ "$MODE" = "refusal" ]; then
 elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -q '\[RENPY-CHOICE-PLAY\] picked="Go right"' || { echo "boot_check: second choice not picked; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q 'dialogue="e: You went right."' || { echo "boot_check: right branch dialogue missing; full output:"; echo "$OUT"; exit 1; }
+  # The 24x32 sprite re-shown `at left` on the 1280x720 screen: x 0,
+  # bottom-aligned; the long bed line wraps onto more than one row.
+  echo "$OUT" | grep -q '\[RENPY-AT\] eileen left 0,688' || { echo "boot_check: sprite not moved to left; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -q '\[RENPY-WRAP\] [2-9] rows' || { echo "boot_check: long line not wrapped; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-HIDE\] eileen' || { echo "boot_check: sprite not hidden on the way to the menu; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-NVL\] nvl show' || { echo "boot_check: nvl show not applied; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-NVL\] 2 lines' || { echo "boot_check: nvl page not accumulated; full output:"; echo "$OUT"; exit 1; }
@@ -96,6 +101,8 @@ else
   echo "$OUT" | grep -q '\[RENPY-DIALOGUE\]' || { echo "boot_check: no dialogue line; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-BG\] bg room -> game/images/bg room.png' || { echo "boot_check: background not drawn from images tree; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-SHOW\] eileen happy -> game/images/eileen happy.png' || { echo "boot_check: sprite not shown; full output:"; echo "$OUT"; exit 1; }
+  # No `at`: Ren'Py's default transform, bottom-centred (1280x720, 24x32).
+  echo "$OUT" | grep -q '\[RENPY-AT\] eileen default 628,688' || { echo "boot_check: sprite not placed at default; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-WITH\] dissolve (instant cut; not blended)' || { echo "boot_check: with-clause transition not logged; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-WITH\] none (instant)' || { echo "boot_check: with None not logged; full output:"; echo "$OUT"; exit 1; }
 fi

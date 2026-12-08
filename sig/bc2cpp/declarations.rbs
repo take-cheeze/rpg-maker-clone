@@ -637,12 +637,17 @@ module Renpy
   def self.expand_text: (untyped) -> untyped
   def self.find_image: (untyped, untyped, untyped) -> untyped
   def self.parse_save: (untyped, untyped) -> untyped
+  def self.place: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.resolve_image: (untyped, untyped) -> untyped
+  def self.show_at: (untyped) -> untyped
   def self.show_parts: (untyped) -> untyped
   def self.slot_label: (untyped, untyped) -> untyped
   def self.slot_path: (untyped, untyped) -> untyped
   def self.style_of: (untyped) -> untyped
   def self.tag_of: (untyped) -> untyped
+  def self.wrap_push: (untyped, untyped, untyped) -> untyped
+  def self.wrap_segments: (untyped, untyped, untyped) -> untyped
+  def self.wrap_tokens: (untyped) -> untyped
 end
 # bc2cpp-native: base_renpy
 class Renpy::Archive
@@ -736,16 +741,19 @@ end
 # bc2cpp-native: base_renpy
 class RenpyVN::PlayScene
   def apply_nvl: (untyped) -> untyped
+  def apply_style: (untyped, untyped) -> untyped
   def clear_shown: () -> untyped
   def collect_choices: (untyped) -> untyped
   def done?: () -> untyped
-  def draw_tagged: (untyped, untyped, untyped, untyped, untyped) -> untyped
+  def draw_tagged: (untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
   def hide_sprite: (untyped) -> untyped
   def initialize: (untyped, untyped, untyped, untyped, ?untyped) -> untyped
   def nvl_add: (untyped) -> untyped
   def parse_audio_opts: (untyped) -> untyped
   def parse_color: (untyped) -> untyped
   def parse_size: (untyped, untyped) -> untyped
+  def pick_transform: (untyped, untyped) -> untyped
+  def position_sprite: (untyped, untyped) -> untyped
   def probe_drive: () -> untyped
   def redraw_nvl: () -> untyped
   def refresh_choices: () -> untyped

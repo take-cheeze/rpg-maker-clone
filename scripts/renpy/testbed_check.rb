@@ -130,14 +130,19 @@ Dir.mktmpdir do |tmp|
   Dir.mkdir("#{tmp}/game")
   File.write("#{tmp}/game/script.rpy", "label start:\n    e \"Hello\"\n    \"Narr\"\n    return\n")
   Dir.mkdir("#{tmp}/save")
-  File.write(Renpy.slot_path(tmp, 2), "pc=2\ncall=7\nbg=game/bg.png\nshown=eileen:game/e.png\n")
+  File.write(Renpy.slot_path(tmp, 2), "pc=2\ncall=7\nbg=game/bg.png\nshown=eileen:game/e.png\nat=eileen:left\n")
+  # Written before positions were saved: no at= lines.
+  File.write(Renpy.slot_path(tmp, 3), "pc=1\nshown=eileen:game/e.png\n")
   File.write(Renpy.slot_path(tmp, Renpy::AUTO_SLOT), "pc=3\n")
   proj = Renpy::Project.new(tmp)
   save_errors = []
   st = Renpy.parse_save(tmp, 2)
   save_errors.push "slot 2 parse: #{st.inspect}" unless st && st["pc"] == "2" && st["call"] == [7] &&
-                                                       st["bg"] == "game/bg.png" && st["shown"] == [["eileen", "game/e.png"]]
-  { 1 => "Auto: pc 3", 2 => "Slot 2: Narr", 3 => "Slot 3: empty" }.each do |slot, want|
+                                                       st["bg"] == "game/bg.png" && st["shown"] == [["eileen", "game/e.png"]] &&
+                                                       st["at"] == [["eileen", "left"]]
+  old = Renpy.parse_save(tmp, 3)
+  save_errors.push "pre-position slot parse: #{old.inspect}" unless old && old["at"] == [] && old["shown"].size == 1
+  { 1 => "Auto: pc 3", 2 => "Slot 2: Narr", 3 => "Slot 3: e: Hello" }.each do |slot, want|
     got = Renpy.slot_label(proj, slot)
     save_errors.push "slot #{slot} label #{got.inspect}, want #{want.inspect}" unless got == want
   end
@@ -149,6 +154,42 @@ Dir.mktmpdir do |tmp|
     save_errors.each { |m| warn "  FAIL #{m}" }
     exit 1
   end
+end
+
+# Layout helpers the runtime draws with: built-in transform placement, the
+# `at` clause, and word wrap with a fake fixed-pitch measure (10 px a char,
+# so widths are exact) over Latin, CJK and styled text.
+layout_errors = []
+{
+  "default" => [628, 688], "left" => [0, 688], "right" => [1256, 688],
+  "truecenter" => [628, 344], "topright" => [1256, 0],
+  "offscreenleft" => [-24, 688], "offscreenright" => [1280, 688],
+}.each do |t, want|
+  got = Renpy.place(t, 24, 32, 1280, 720)
+  layout_errors.push "place #{t}: #{got.inspect}, want #{want.inspect}" unless got == want
+end
+layout_errors.push "unknown transform placed" unless Renpy.place("sideways", 24, 32, 1280, 720).nil?
+layout_errors.push "show_at" unless Renpy.show_at("eileen happy at right with dissolve") == ["right"] &&
+                                    Renpy.show_at("eileen happy").empty?
+measure = lambda { |s, _st| s.size * 10 }
+texts = lambda { |rows| rows.map { |r| r.map { |run| run[0] }.join } }
+got = texts.call(Renpy.wrap_segments([["the quick brown fox", {}]], 100, measure))
+layout_errors.push "latin wrap #{got.inspect}" unless got == ["the quick ", "brown fox"]
+got = texts.call(Renpy.wrap_segments([["今日はいい天気ですね", {}]], 40, measure))
+layout_errors.push "cjk wrap #{got.inspect}" unless got == ["今日はい", "い天気で", "すね"]
+got = texts.call(Renpy.wrap_segments([["Hi 今日は\nok", {}]], 50, measure))
+layout_errors.push "mixed wrap #{got.inspect}" unless got == ["Hi 今日", "は", "ok"]
+segs = Renpy.expand_text("plain {b}bold words{/b} tail{w}")
+runs = segs.select { |sg| sg[1].is_a?(Hash) }
+rows = Renpy.wrap_segments(runs, 120, measure)
+want = [[["plain ", {}], ["bold ", { bold: true }]], [["words", { bold: true }], [" tail", {}]]]
+layout_errors.push "styled wrap #{rows.inspect}" unless rows == want
+if layout_errors.empty?
+  puts "== layout"
+  puts "  ok: transforms, at clause, Latin/CJK/styled wrap"
+else
+  layout_errors.each { |m| warn "  FAIL #{m}" }
+  exit 1
 end
 
 # A genuine RPA-3.0 archive (scripts/renpy/gen_rpa_fixture.py wrote it with
