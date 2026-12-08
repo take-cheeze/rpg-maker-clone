@@ -431,7 +431,7 @@ FLOW_SRC = <<~RPY
           else:
               bonus = -2
           import os
-          for x in log:
+          class Foo:
               bonus = -3
       while n < max:
           $ n += 1
@@ -477,7 +477,7 @@ Dir.mktmpdir do |tmp|
   flow_errors.push "hidden choice not reported" unless log.include?("[RENPY-CHOICE] hidden: Hidden (if n < max)")
   skipped = log.lines.grep(/\[RENPY-PY\]/).map(&:chomp)
   want_skipped = ["[RENPY-PY] skipped: renpy.pause(1) (call to renpy.pause() not supported)",
-                  "[RENPY-PY] skipped: import os (unexpected os)", "[RENPY-PY] skipped: for x in log:"]
+                  "[RENPY-PY] skipped: import os (os not provided)", "[RENPY-PY] skipped: class Foo:"]
   flow_errors.push "python skips #{skipped.inspect}" unless skipped == want_skipped
   flow_errors.push "init python logged as a var" if log.include?("[RENPY-VAR] cap")
   flow_errors.push "python block var not logged" unless log.include?("[RENPY-VAR] bonus = 10")
@@ -497,6 +497,67 @@ Dir.mktmpdir do |tmp|
     puts "  ok: if/elif/else, while, choice conditions, interpolation, python blocks, store save/restore"
   else
     flow_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
+# Python statements past assignment: def/return with keywords, for/while
+# with break/continue, subscript and tuple targets, imports, and persistent
+# fields surviving into a second run through save/persistent (not a slot).
+PY_SRC = <<~RPY
+  default persistent.runs = 0
+  init python:
+      import random
+      from random import choice
+      def tally(items, bonus=0):
+          total = bonus
+          for n in items:
+              if n % 2 == 0:
+                  continue
+              total += n
+          return total
+  label start:
+      $ persistent.runs += 1
+      python:
+          def twice(x):
+              return x * 2
+          scores = {"a": 1}
+          scores["b"] = tally(range(6), bonus=1)
+          a, b = 1, 2
+          a, b = b, a
+          i = 0
+          while True:
+              i += 1
+              if i >= 3:
+                  break
+          import os
+      "runs [persistent.runs] b [scores.get('b')] [a][b] [twice(i)] [choice('z')]"
+      return
+RPY
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", PY_SRC)
+  proj = Renpy::Project.new(tmp)
+  py_errors = []
+  logs = (1..2).map do
+    quietly { RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {}) }
+  end
+  [1, 2].each do |run|
+    line = "[RENPY-DIALOGUE] runs #{run} b 10 21 6 z"
+    py_errors.push "run #{run} dialogue: #{logs[run - 1].lines.grep(/DIALOGUE|RENPY\]/).inspect}" unless logs[run - 1].include?(line)
+  end
+  py_errors.push "persistent not saved" unless logs[0].include?("[RENPY-PERSISTENT] saved 1 field(s)")
+  py_errors.push "persistent not loaded" unless logs[1].include?("[RENPY-PERSISTENT] loaded 1 field(s)")
+  py_errors.push "import os not skipped" unless logs[0].include?("[RENPY-PY] skipped: import os (os not provided)")
+  py_errors.push "import random not accepted" unless logs[0].include?("[RENPY-PY] import random: provided by the subset")
+  st = Renpy.parse_save(tmp, Renpy::AUTO_SLOT)
+  names = st.nil? ? [] : st["vars"].map { |n, _| n }.sort
+  py_errors.push "slot vars #{names.inspect}" unless names == %w[a b i scores]
+  if py_errors.empty?
+    puts "== python statements"
+    puts "  ok: def/return/keywords, for/while/break/continue, subscript and tuple targets, imports, persistent"
+  else
+    py_errors.each { |m| warn "  FAIL #{m}" }
     exit 1
   end
 end

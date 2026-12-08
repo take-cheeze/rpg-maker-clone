@@ -617,8 +617,9 @@ class RenpyVN
         @shown_rel.each { |tag, rel| f.puts "shown=#{tag}:#{rel}" }
         @shown_at.each { |tag, t| f.puts "at=#{tag}:#{t}" }
         # `define`d names are rebuilt from the script at load, as Ren'Py does.
-        @store.each { |name, v| f.puts "var=#{name}:#{Renpy::Expr.repr(v)}" unless @constants[name] }
+        @store.each { |name, v| f.puts "var=#{name}:#{Renpy::Expr.repr(v)}" unless @constants[name] || !Renpy.slot_var?(name, v) }
       end
+      Renpy.save_persistent(@project.dir, @store)
       $stderr.puts "[RENPY-SAVE] slot=#{slot} pc=#{@pc}"
     # StandardError: this mruby build defines no SystemCallError (CI).
     rescue StandardError => e
@@ -673,6 +674,7 @@ class RenpyVN
     def init_store
       @store = {}
       @constants = {}
+      Renpy.load_persistent(@project.dir, @store)
       @stmts.each_with_index do |s, i|
         if s.kind == :define
           next if s.who.to_s.match?(/\A\s*\w*Character\s*\(/)
@@ -682,7 +684,11 @@ class RenpyVN
           Renpy::Python.run(python_body(i), @store).each { |n| @constants[n] = true }
         end
       end
-      @project.defaults.each { |name, expr| @store[name] = Renpy::Expr.value(expr, @store) }
+      @project.defaults.each do |name, expr|
+        # `default persistent.x` only fills a field the persistent file lacks.
+        next if name.start_with?("persistent.") && !@store[name].nil?
+        @store[name] = Renpy::Expr.value(expr, @store)
+      end
     end
 
     # owner[i]: the nearest statement before i indented less than i -- the

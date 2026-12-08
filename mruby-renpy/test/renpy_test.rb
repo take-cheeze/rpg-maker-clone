@@ -210,12 +210,63 @@ end
 assert "Renpy::Python runs assignments, calls and if, skips the rest" do
   st = { "l" => [] }
   lines = [[0, "x = 2"], [0, "x *= 3  # six"], [0, "l.append(x)"], [0, "if x > 5:"],
-           [4, "y = 'big'"], [0, "else:"], [4, "y = 'small'"], [0, "def f():"], [4, "return 1"],
+           [4, "y = 'big'"], [0, "else:"], [4, "y = 'small'"], [0, "class C:"], [4, "z = 1"],
            [0, "renpy.pause()"]]
   assert_equal %w[x x y], Renpy::Python.run(lines, st)
   assert_equal 6, st["x"]
   assert_equal [6], st["l"]
   assert_equal "big", st["y"]
+  assert_false st.key?("z")
+end
+
+assert "Renpy::Python runs def with defaults, keywords and a local scope" do
+  st = { "t" => 100 }
+  lines = [[0, "def add(a, b=10):"], [4, "'''Docstring.'''"], [4, "t = a + b"], [4, "return t"],
+           [0, "def bump(n):"], [4, "global t"], [4, "t += n"],
+           [0, "x = add(1)"], [0, "y = add(1, b=2)"], [0, "z = add(b=3, a=4)"], [0, "bump(5)"],
+           [0, "def fact(n):"], [4, "if n <= 1:"], [8, "return 1"], [4, "return n * fact(n - 1)"],
+           [0, "f = fact(5)"]]
+  Renpy::Python.run(lines, st)
+  assert_equal [11, 3, 7, 105, 120], [st["x"], st["y"], st["z"], st["t"], st["f"]]
+  assert_equal "<function add>", Renpy::Expr.repr(st["add"])
+  assert_equal 9, Renpy::Expr.value("add(4, 5)", st)
+  assert_nil Renpy::Expr.value("add(1, c=2)", st)
+  assert_nil Renpy::Expr.value("add()", st)
+  assert_equal 2.5, Renpy::Expr.value("round(2.54, ndigits=1)", st)
+end
+
+assert "Renpy::Python runs for and while with break and continue" do
+  st = { "d" => { "a" => 1, "b" => 2 } }
+  lines = [[0, "s = 0"], [0, "for i in range(10):"], [4, "if i % 2 == 0:"], [8, "continue"],
+           [4, "if i > 7:"], [8, "break"], [4, "s += i"],
+           [0, "keys = ''"], [0, "for k in d:"], [4, "keys += k"],
+           [0, "chars = []"], [0, "for c in 'hi':"], [4, "chars.append(c)"],
+           [0, "pairs = 0"], [0, "for k, v in d.items():"], [4, "pairs += v"],
+           [0, "n = 0"], [0, "while True:"], [4, "n += 1"], [4, "if n == 3:"], [8, "break"]]
+  Renpy::Python.run(lines, st)
+  assert_equal [16, "ab", ["h", "i"], 3, 3], [st["s"], st["keys"], st["chars"], st["pairs"], st["n"]]
+  assert_equal [5, 3, 1], Renpy::Expr.value("range(5, 0, -2)", {})
+  assert_equal [[0, "a"]], Renpy::Expr.value("enumerate(['a'])", {})
+end
+
+assert "Renpy::Python assigns subscripts and unpacks tuples" do
+  st = { "d" => {}, "l" => [1, 2] }
+  Renpy::Python.run([[0, "d['k'] = 1"], [0, "l[0] += 5"], [0, "l[-1] = 'x'"], [0, "a, b = 1, 2"],
+                     [0, "a, b = b, a"], [0, "[p, (q, r)] = [0, 'qr']"]], st)
+  assert_equal({ "k" => 1 }, st["d"])
+  assert_equal [6, "x"], st["l"]
+  assert_equal [2, 1, 0, "q", "r"], [st["a"], st["b"], st["p"], st["q"], st["r"]]
+end
+
+assert "Renpy::Python imports only the modules it provides" do
+  st = {}
+  assert_equal ["randint"], Renpy::Python.run([[0, "import random, renpy"], [0, "import os"],
+                                               [0, "from random import randint"]], st)
+  assert_equal 4, Renpy::Expr.value("randint(4, 4)", st)
+  assert_equal 4, Renpy::Expr.value("random.randint(4, 4)", st)
+  assert_false Renpy.slot_var?("randint", st["randint"])
+  assert_false Renpy.slot_var?("persistent.seen", true)
+  assert_true Renpy.slot_var?("seen", true)
 end
 
 assert "Renpy::Expr truthiness and repr round trip" do

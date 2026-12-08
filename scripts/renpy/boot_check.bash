@@ -48,7 +48,7 @@ run_engine() {
     "--server-args=-screen 0 640x480x24" \
     "$BIN" --test_play "$@" --timeout_ms=6000 \
     --game_dir "$BED" 2>&1)" || RC=$?
-  echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-AT|RENPY-ATL|RENPY-WRAP|RENPY-OVERFLOW|RENPY-HIDE|RENPY-WITH|RENPY-SAVE|RENPY-CONTINUE|RENPY-LOAD|RENPY-SLOTS|RENPY-RESTORE|RENPY-NVL|RENPY-IF|RENPY-WHILE|RENPY-VAR|RENPY-PY|RENPY-SPEAKER|RENPY-SCREEN' || true
+  echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-AT|RENPY-ATL|RENPY-WRAP|RENPY-OVERFLOW|RENPY-HIDE|RENPY-WITH|RENPY-SAVE|RENPY-CONTINUE|RENPY-LOAD|RENPY-SLOTS|RENPY-RESTORE|RENPY-NVL|RENPY-IF|RENPY-WHILE|RENPY-VAR|RENPY-PY|RENPY-PERSISTENT|RENPY-SPEAKER|RENPY-SCREEN' || true
 }
 
 if [ "$MODE" = "continue" ]; then
@@ -117,6 +117,8 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -q '\[RENPY-IF\] line [0-9]*: elif visits == max_visits and gold >= 10 -> true' || { echo "boot_check: elif not taken; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-DIALOGUE\] Eileen: Visited 3 times with 10 gold.' || { echo "boot_check: interpolated dialogue missing; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-CHOICE\] hidden: Secret path' || { echo "boot_check: conditional choice not hidden; full output:"; echo "$OUT"; exit 1; }
+  # init python's def + for loop (odd numbers below 6, plus 1) feeds [tally].
+  echo "$OUT" | grep -q '\[RENPY-DIALOGUE\] Eileen: Tally 10\.' || { echo "boot_check: python def/for result missing; full output:"; echo "$OUT"; exit 1; }
   # Speakers: extend appends to Eileen's line, an NVL-kind character fills
   # the NVL page outside `nvl show`, a string speaker and centered resolve.
   echo "$OUT" | grep -q '\[RENPY-DIALOGUE\] Eileen: Tagged .* wait\. And more\.' || { echo "boot_check: extend not appended; full output:"; echo "$OUT"; exit 1; }

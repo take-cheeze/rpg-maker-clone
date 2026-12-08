@@ -17,6 +17,14 @@ init python:
     greeting = "Hello"
     if len(greeting) == 5:
         greeting += ", world"
+    def odd_sum(items, bonus=0):
+        total = bonus
+        for n in items:
+            if n % 2 == 0:
+                continue
+            total += n
+        return total
+    tally = odd_sum(range(6), bonus=1)
 
 label start:
     scene bg room with dissolve
@@ -56,6 +64,7 @@ label start:
         e "Visited [visits] times with [gold] gold."
     else:
         e "Too few visits."
+    e "Tally [tally]."
     menu:
         "Secret path" if gold > 100:
             jump left
