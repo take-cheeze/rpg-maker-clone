@@ -255,7 +255,7 @@ end
 assert "Renpy::Python runs assignments, calls and if, skips the rest" do
   st = { "l" => [] }
   lines = [[0, "x = 2"], [0, "x *= 3  # six"], [0, "l.append(x)"], [0, "if x > 5:"],
-           [4, "y = 'big'"], [0, "else:"], [4, "y = 'small'"], [0, "class C:"], [4, "z = 1"],
+           [4, "y = 'big'"], [0, "else:"], [4, "y = 'small'"], [0, "with open('f') as h:"], [4, "z = 1"],
            [0, "renpy.pause()"]]
   assert_equal %w[x x y], Renpy::Python.run(lines, st)
   assert_equal 6, st["x"]
@@ -324,6 +324,46 @@ assert "Renpy::Expr truthiness and repr round trip" do
   end
   assert_equal "None", Renpy::Expr.to_str(nil)
   assert_equal "['a', 1]", Renpy::Expr.to_str(["a", 1])
+end
+
+assert "Renpy::Python runs classes with methods, inheritance and super" do
+  st = {}
+  Renpy::Python.run([[0, "class Bag(object):"], [4, "cap = 2"], [4, "def __init__(self, owner, *items):"],
+                     [8, "self.owner = owner"], [8, "self.items = list(items)"],
+                     [4, "def add(self, x):"], [8, "if len(self.items) < Bag.cap:"], [12, "self.items.append(x)"],
+                     [4, "def __str__(self):"], [8, "return self.owner + ':' + ','.join(self.items)"],
+                     [0, "class Big(Bag):"], [4, "cap = 3"],
+                     [4, "def __init__(self):"], [8, "super().__init__('big')"],
+                     [0, "b = Bag('e', 'map')"], [0, "b.add('key')"], [0, "b.add('x')"],
+                     [0, "g = Big()"], [0, "g.n = 1"], [0, "g.n += 1"]], st)
+  assert_equal "e:map,key", Renpy.interpolate("[b]", st)
+  assert_equal [2, "big", 3], Renpy::Expr.value("[g.n, g.owner, g.cap]", st)
+  assert_equal [true, false], Renpy::Expr.value("[isinstance(g, Bag), isinstance(b, Big)]", st)
+  assert_nil Renpy::Expr.value("b.missing", st)
+  assert_false Renpy.slot_var?("b", st["b"])
+end
+
+assert "Renpy::Expr reads lambdas, comprehensions and conditional expressions" do
+  st = { "l" => [3, 1, 2] }
+  assert_equal [9, 1], Renpy::Expr.value("[x * x for x in l if x != 2]", st)
+  assert_equal({ 3 => 1 }, Renpy::Expr.value("{k: 1 for k in l if k > 2}", st))
+  assert_equal 6, Renpy::Expr.value("sum(x for x in l)", st)
+  assert_equal [3, 2, 1], Renpy::Expr.value("sorted(l, key=lambda v: -v)", st)
+  assert_equal "big", Renpy::Expr.value("'big' if max(l) > 2 else 'small'", st)
+  assert_equal [true, false], Renpy::Expr.value("[any(l), all([1, 0])]", st)
+  assert_equal [[3, "a"]], Renpy::Expr.value("list(zip(l, 'a'))", st)
+  assert_equal 1024, Renpy::Expr.value("2 ** 10", st)
+end
+
+assert "Renpy::Python runs try/except/finally, raise and loop else" do
+  st = {}
+  Renpy::Python.run([[0, "try:"], [4, "v = {}['k']"], [0, "except (KeyError, IndexError) as e:"], [4, "v = str(e)"],
+                     [0, "finally:"], [4, "f = 1"],
+                     [0, "def chk(n):"], [4, "if n < 0:"], [8, "raise ValueError('neg')"], [4, "return n"],
+                     [0, "try:"], [4, "chk(-1)"], [0, "except ValueError as e:"], [4, "w = str(e)"],
+                     [0, "for i in range(2):"], [4, "pass"], [0, "else:"], [4, "fe = i"],
+                     [0, "a = b = 0"], [0, "l = [0, 1, 2]"], [0, "l[0:2] = [5]"]], st)
+  assert_equal ["'k'", 1, "neg", 1, 0, 0, [5, 2]], [st["v"], st["f"], st["w"], st["fe"], st["a"], st["b"], st["l"]]
 end
 
 assert "Renpy.interpolate substitutes [var] before text tags" do

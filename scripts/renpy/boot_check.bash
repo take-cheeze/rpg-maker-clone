@@ -135,6 +135,10 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -q '\[RENPY-CHOICE\] hidden: Secret path' || { echo "boot_check: conditional choice not hidden; full output:"; echo "$OUT"; exit 1; }
   # init python's def + for loop (odd numbers below 6, plus 1) feeds [tally].
   echo "$OUT" | grep -q '\[RENPY-DIALOGUE\] Eileen: Tally 10\.' || { echo "boot_check: python def/for result missing; full output:"; echo "$OUT"; exit 1; }
+  # init python's class: a constructor with *items, a method whose try/except
+  # skips a duplicate, and a generator expression sorted for [bag.summary()].
+  echo "$OUT" | grep -qF "[RENPY-DIALOGUE] Eileen: Eileen's bag: KEY, MAP." || { echo "boot_check: python class result missing; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-PY] except ValueError:' || { echo "boot_check: python except not logged; full output:"; echo "$OUT"; exit 1; }
   # Speakers: extend appends to Eileen's line, an NVL-kind character fills
   # the NVL page outside `nvl show`, a string speaker and centered resolve.
   echo "$OUT" | grep -q '\[RENPY-DIALOGUE\] Eileen: Tagged .* wait\. And more\.' || { echo "boot_check: extend not appended; full output:"; echo "$OUT"; exit 1; }
