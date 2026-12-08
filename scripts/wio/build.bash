@@ -35,8 +35,10 @@ pio_home="${PLATFORMIO_CORE_DIR:-$HOME/.platformio}"
 toolchain="$pio_home/packages/toolchain-gccarmnoneeabi/bin"
 framework="$pio_home/packages/framework-arduino-samd-seeed"
 
-lists="$(BC2CPP_LISTS_WORLD=wio scripts/bc2cpp/static_dispatch_lists.bash "$build_dir")"
-export BC2CPP_STATIC_DISPATCH_LISTS="$lists"
+if [ "${WIO_MRBBC:-0}" != 1 ]; then
+  lists="$(BC2CPP_LISTS_WORLD=wio scripts/bc2cpp/static_dispatch_lists.bash "$build_dir")"
+  export BC2CPP_STATIC_DISPATCH_LISTS="$lists"
+fi
 
 # uni-algo is header-only but for the tables in src/data.cpp, built with cmake/uni-algo-trim.cmake's defines (the
 # PUBLIC list plus the data-TU-only NFKC/NFKD one) and the firmware's Cortex-M4F flags.
@@ -61,30 +63,34 @@ inc="$inc$pio_home/packages/framework-cmsis-atmel/CMSIS/Device/ATMEL/samd51/incl
 inc="$inc:$pio_home/packages/framework-cmsis/CMSIS/Core/Include:$framework/cores/arduino"
 inc="$inc:$framework/variants/wio_terminal:$root/.pio/libdeps/wio_sd_upload/Seeed Arduino FS/src:$root/app/wio"
 
-# shellcheck source=scripts/mruby/standalone_prep.bash
-. "$root/scripts/mruby/standalone_prep.bash"
-(
-  cd "$root/3rd/mruby" || exit 1
-  RPGMAKER_BC2CPP=1 MRUBY_TARGET=wio MRUBY_BUILD_DIR="$build_dir" PROJECT_BUILD_DIR="$build_dir" \
-    RGSS_WIO_ARDUINO_INCLUDES="$inc" MRUBY_CONFIG="$root/build_config.rb" rake -m -j"$(nproc)"
-)
-
-# Without mruby-bigint (build_config.rb) no Integer pool literal may reach the wio world's bytecode.
-if [ "${WIO_BIGINT:-0}" != 1 ]; then
-  # nfcxx's mrbc_rb (no C mrbc is built): its --disasm listing has the -v instruction lines the check reads.
-  mrbc_disasm="$build_dir/mrbc_disasm"
-  printf '#!/bin/bash\nargs=(); for a in "$@"; do [ "$a" = -v ] && continue; args+=("$a"); done\nexec "%s" --disasm "${args[@]}"\n' "$root/3rd/nfcxx/bc2cpp/tools/mrbc_rb/bin/mrbc_rb" > "$mrbc_disasm"
-  chmod +x "$mrbc_disasm"
-  ruby "$root/scripts/wio/bignum_literal_check.rb" "$mrbc_disasm" --self-test
-  ruby "$root/scripts/wio/bignum_literal_check.rb" "$mrbc_disasm" "$build_dir"
-fi
-
-# ROM_GRAPH: WIO_ROM_GRAPH=GRAPH.c (scripts/wio/rom_graph.bash) puts the boot's classes in flash; without it the
-# firmware links an empty graph and every class is on the heap.
-if [ "${WIO_ROM_GRAPH:-}" = probe ]; then
-  "$root/scripts/wio/rom_graph.bash" probe "$build_dir" "$build_dir/rom_graph.c"
+if [ "${WIO_MRBBC:-0}" = 1 ]; then
+  "$root/scripts/wio/mrbbc_mruby.bash" "$build_dir" "$inc"
 else
-  "$root/scripts/wio/rom_graph.bash" lib "$build_dir" "${WIO_ROM_GRAPH:-}"
+  # shellcheck source=scripts/mruby/standalone_prep.bash
+  . "$root/scripts/mruby/standalone_prep.bash"
+  (
+    cd "$root/3rd/mruby" || exit 1
+    RPGMAKER_BC2CPP=1 MRUBY_TARGET=wio MRUBY_BUILD_DIR="$build_dir" PROJECT_BUILD_DIR="$build_dir" \
+      RGSS_WIO_ARDUINO_INCLUDES="$inc" MRUBY_CONFIG="$root/build_config.rb" rake -m -j"$(nproc)"
+  )
+
+  # Without mruby-bigint (build_config.rb) no Integer pool literal may reach the wio world's bytecode.
+  if [ "${WIO_BIGINT:-0}" != 1 ]; then
+    # nfcxx's mrbc_rb (no C mrbc is built): its --disasm listing has the -v instruction lines the check reads.
+    mrbc_disasm="$build_dir/mrbc_disasm"
+    printf '#!/bin/bash\nargs=(); for a in "$@"; do [ "$a" = -v ] && continue; args+=("$a"); done\nexec "%s" --disasm "${args[@]}"\n' "$root/3rd/nfcxx/bc2cpp/tools/mrbc_rb/bin/mrbc_rb" > "$mrbc_disasm"
+    chmod +x "$mrbc_disasm"
+    ruby "$root/scripts/wio/bignum_literal_check.rb" "$mrbc_disasm" --self-test
+    ruby "$root/scripts/wio/bignum_literal_check.rb" "$mrbc_disasm" "$build_dir"
+  fi
+
+  # ROM_GRAPH: WIO_ROM_GRAPH=GRAPH.c (scripts/wio/rom_graph.bash) puts the boot's classes in flash; without it the
+  # firmware links an empty graph and every class is on the heap.
+  if [ "${WIO_ROM_GRAPH:-}" = probe ]; then
+    "$root/scripts/wio/rom_graph.bash" probe "$build_dir" "$build_dir/rom_graph.c"
+  else
+    "$root/scripts/wio/rom_graph.bash" lib "$build_dir" "${WIO_ROM_GRAPH:-}"
+  fi
 fi
 
 log="$build_dir/pio-wio.log"
@@ -107,5 +113,7 @@ ruby "$root/scripts/wio/float_printf_check.rb" "$elf"
 if [ "${WIO_QSPI_XIP:-1}" != 0 ]; then
   [ "$rc" = 0 ] || { echo "error: pio run -e wio failed (exit $rc)" >&2; exit 1; }
   ruby "$root/scripts/wio/qspi_xip_check.rb" "$elf" "$toolchain/arm-none-eabi-"
-  NM="$toolchain/arm-none-eabi-nm" ruby "$root/scripts/wio/qspi_xip_hot.rb" --check "$elf"
+  if [ "${WIO_MRBBC:-0}" != 1 ]; then
+    NM="$toolchain/arm-none-eabi-nm" ruby "$root/scripts/wio/qspi_xip_hot.rb" --check "$elf"
+  fi
 fi
