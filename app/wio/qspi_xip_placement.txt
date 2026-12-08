@@ -44,6 +44,9 @@ rodata pow10_*
 rodata g_mrbbc_*
 rodata _ZN[0-9]*bc2cpp_cs_*
 rodata _ZZN[0-9]*bc2cpp_shard_*
+# Compiled blocks' Proc#arity/#parameters specs, read by those two methods only: static init links their tables in
+# unread (bc2cpp's PROC_SPEC_CHUNK).
+rodata _ZL[0-9]*bc2cpp_proc_spec_*
 rodata _ZN9shinonome*
 # The link-time-optimised code's string literals: the shared section and each function's own.
 rodata str1.*

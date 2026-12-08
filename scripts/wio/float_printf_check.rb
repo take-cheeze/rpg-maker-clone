@@ -24,10 +24,14 @@ abort "#{elf}: no symbol table" unless symtab
 strtab = sections[symtab[6]]
 printf_float = false
 code = []
+funcs = Set.new
 (symtab[5] / 16).times do |i|
   name_off, value, size, info = bytes.unpack('VVVC', offset: symtab[4] + (i * 16))
   printf_float ||= bytes[strtab[4] + name_off, 14] == "_printf_float\0".b
-  code << ((value & ~1)...((value & ~1) + size)) if (info & 0xf) == 2 && size.positive?
+  next unless (info & 0xf) == 2
+
+  funcs << value
+  code << ((value & ~1)...((value & ~1) + size)) if size.positive?
 end
 if printf_float
   puts 'float_printf_check: _printf_float is linked; PASS'
@@ -47,6 +51,9 @@ sections.each do |_, type, flags, addr, offset, size|
   data.scan(/(?<=\0)[\x20-\x7e\t\n]{2,}(?=\0)|\A[\x20-\x7e\t\n]{2,}(?=\0)/n) do
     m = Regexp.last_match
     at = addr + m.begin(0)
+    # A word that is a function's address (a vtable or callback table entry) can read as "%E" (0x00004525).
+    next if (at % 4).zero? && m[0].bytesize < 4 && funcs.include?(data.unpack1('V', offset: m.begin(0)))
+
     found << format('0x%08x %p', at, m[0]) if m[0].match?(FLOAT_CONVERSION) && !in_code.call(at)
   end
 end

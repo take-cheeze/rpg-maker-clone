@@ -1,4 +1,5 @@
-// The SL6806 game firmware: plays the RPG2000/2003 game image in the SPI flash
+// The SL6806 game firmware: plays the RPG2000/2003 game in /rpg2k on the TF
+// card (sl6806_sd.cxx) or, without one, the game image in the SPI flash
 // (scripts/wio/game_rom.rb, written by scripts/sl6806/upload.bash) on the P20
 // Player's panel. The boot shows its steps on the panel, and anything that
 // stops the game ends on a screen naming it.
@@ -20,9 +21,13 @@
 #include <cstdio>
 #include <cstring>
 
+#include "sl6806_stats.h"
+#include "sl6806_update.h"
 #include "wio.hxx"
 #include "wio_game.h"
 #include "wio_game_rom.h"
+#include "wio_profile.h"
+#include "wio_sd.h"
 
 extern "C" unsigned rgss_wio_mrb_state_size(void);
 extern "C" void sl6806_console_write(const uint8_t* buf, size_t len);
@@ -44,6 +49,11 @@ long g_frames = 0;
 
 enum class Step { kBegin, kOpen, kNew, kFrame, kStopped };
 Step g_step = Step::kBegin;
+bool g_from_sd = false;
+// TIMING: every kWindow frames, how long they took and the panel's, the
+// keys' and the card's shares.
+constexpr long kWindow = 60;
+uint32_t g_window_start = 0;
 
 void status(uint16_t colour, const char* text) {
   wio_display_text(kMidX, g_status_y, colour, kW, text);
@@ -89,7 +99,10 @@ void stop(const char* title, const char* detail) {
   char heap[64];
   std::snprintf(heap, sizeof(heap), "heap: %u bytes in use", heap_in_use());
   draw_wrapped(y + kLineH, kGrey, heap);
-  wio_logf("[SL6806] STOPPED: %s: %s\n", title, detail);
+  const struct mallinfo mi = mallinfo();
+  wio_logf("[SL6806] STOPPED: %s: %s (heap %u in use, %u free)\n", title,
+           detail, static_cast<unsigned>(mi.uordblks),
+           static_cast<unsigned>(mi.fordblks));
   g_step = Step::kStopped;
 }
 
@@ -119,10 +132,13 @@ void step_begin() {
         rgss_wio_mrb_state_size(), static_cast<unsigned>(sizeof(mrb_state)));
     return stop("Cannot start", detail);
   }
-  if (!wio_game_rom_present())
+  status(kGrey, "Looking for a game on the TF card");
+  status(kWhite, wio_game_files_begin());
+  g_from_sd = wio_sd_state() == WIO_SD_GAME;
+  if (!g_from_sd && !wio_game_rom_present())
     return stop("No game",
-                "No game image in the flash: write one with "
-                "scripts/sl6806/upload.bash.");
+                "Put the game folder's contents in /rpg2k on a FAT32 TF card, "
+                "or write a game image with scripts/sl6806/upload.bash.");
   status(kGrey, "Starting the engine");
   g_step = Step::kOpen;
 }
@@ -141,10 +157,14 @@ void step_open() {
 }
 
 void step_new() {
-  if (!wio_game_new(g_mrb, g_opt, false))
+  if (!wio_game_new(g_mrb, g_opt, g_from_sd))
     return stop_on_exc("RPG2k.new failed");
   status(kGrey, "Game ready");
+  g_window_start = millis();
+  sl6806_sd_take_stats();
+  sl6806_hal_take_stats();
   wio_logf("[SL6806] game started, heap %u bytes in use\n", heap_in_use());
+  wio_profile_begin();
   g_step = Step::kFrame;
 }
 
@@ -157,11 +177,30 @@ void step_frame() {
     }
     return stop_on_exc("The game stopped");
   }
+  wio_profile_drain();
   char scene[64];
   if (wio_game_scene(g_mrb, scene, sizeof(scene)))
     wio_logf("[SL6806] frame %ld: scene %s, heap %u\n", g_frames, scene,
              heap_in_use());
-  ++g_frames;
+  if (++g_frames % kWindow == 0) {
+    const uint32_t now = millis();
+    const SdStats sd = sl6806_sd_take_stats();
+    const HalStats hal = sl6806_hal_take_stats();
+    wio_logf(
+        "[SL6806] %ld frames in %lu ms; %lu draws in %lu ms, panel %lu ms, "
+        "input %lu "
+        "ms; card: %lu blocks in %lu ms, %lu cache hits, %lu opens; heap "
+        "%u\n",
+        kWindow, static_cast<unsigned long>(now - g_window_start),
+        static_cast<unsigned long>(hal.draws),
+        static_cast<unsigned long>(hal.draw_ms),
+        static_cast<unsigned long>(hal.flush_ms),
+        static_cast<unsigned long>(hal.input_ms),
+        static_cast<unsigned long>(sd.blocks),
+        static_cast<unsigned long>(sd.ms), static_cast<unsigned long>(sd.hits),
+        static_cast<unsigned long>(sd.opens), heap_in_use());
+    g_window_start = now;
+  }
 }
 
 void step() {
@@ -197,40 +236,52 @@ __attribute__((naked, noinline)) void on_engine_stack(void (*)(), void*) {
       "pop {r4, pc}\n");
 }
 
-#if SL6806_DEV
-// The monitor's input: "release" puts the flash controller back the way the
-// boot ROM's own flash commands expect it, ahead of an upload.
+// The port's input: "sl6806-update" hands the port to a firmware upload
+// (scripts/sl6806/serial_upload.py); in DEV, "release" puts the flash
+// controller back the way the boot ROM's own flash commands expect it, ahead
+// of an upload.
 void read_commands() {
-  static char line[16];
+  static char line[24];
   static size_t len = 0;
   while (Serial.available() > 0) {
     const int c = Serial.read();
     if (c == '\r' || c == '\n') {
       line[len] = '\0';
+      len = 0;
+      if (std::strcmp(line, "sl6806-update") == 0) {
+        wio_logf("[SL6806] UPDATE: the game pauses for an upload\n");
+        const bool resumed = sl6806_update_run();
+        wio_logf("[SL6806] UPDATE: %s, back to the game\n",
+                 resumed ? "done" : "the host went quiet");
+      }
+#if SL6806_DEV
       if (std::strcmp(line, "release") == 0) {
         g_step = Step::kStopped;
         sl6806_flash_release();
         wio_logf("[SL6806] RELEASED: flash in boot ROM mode, steps stopped\n");
       }
-      len = 0;
+#endif
     } else if (len + 1 < sizeof(line)) {
       line[len++] = static_cast<char>(c);
     }
   }
 }
-#endif
 
 [[noreturn]] void run_forever() {
   for (;;) {
     step();
     yield();  // services the USB serial port
+    read_commands();
   }
 }
 
 }  // namespace
 
+bool sl6806_log_muted = false;
+
 void wio_log_write(const char* text, size_t len) {
-  sl6806_console_write(reinterpret_cast<const uint8_t*>(text), len);
+  if (!sl6806_log_muted)
+    sl6806_console_write(reinterpret_cast<const uint8_t*>(text), len);
 }
 
 // No way back from operator new: the panel says so, and the board spins (in

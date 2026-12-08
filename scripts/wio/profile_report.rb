@@ -15,7 +15,8 @@
 # only when the sample hit a leaf that had not saved LR yet: read it as a
 # hint. --slow MS keeps only frames that took at least MS milliseconds.
 # Addresses are also split by where the code runs from: internal flash, the
-# QSPI window (app/wio/qspi_xip.ld) or RAM.
+# QSPI window (app/wio/qspi_xip.ld) or RAM; on the SL6806
+# (app/sl6806/src/sl6806_profile.cxx), its SRAM or its SPI flash.
 # NM names the nm to use (default: PlatformIO's arm-none-eabi-nm).
 
 require 'optparse'
@@ -45,6 +46,8 @@ def region(addr)
   if addr < 0x0008_0000 then 'internal flash'
   elsif addr.between?(0x0400_0000, 0x04ff_ffff) then 'QSPI'
   elsif addr.between?(0x2000_0000, 0x2003_ffff) then 'RAM'
+  elsif addr.between?(0x0080_0000, 0x008f_ffff) then 'SL6806 SRAM'
+  elsif addr.between?(0x00c0_0000, 0x00ff_ffff) then 'SL6806 SPI flash'
   else 'other'
   end
 end
