@@ -660,6 +660,8 @@ module Renpy
   def self.place: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.punch_offset: (untyped) -> untyped
   def self.resolve_image: (untyped, untyped) -> untyped
+  def self.reveal_rows: (untyped, untyped, untyped) -> untyped
+  def self.run_cps: (untyped, untyped) -> untyped
   def self.save_persistent: (untyped, untyped) -> untyped
   def self.screen_actions: (untyped) -> untyped
   def self.screen_axis: (untyped, untyped, untyped, untyped, untyped) -> untyped
@@ -1009,6 +1011,7 @@ class RenpyVN::PlayScene
   def apply_atl: (untyped, untyped) -> untyped
   def apply_nvl: (untyped) -> untyped
   def apply_style: (untyped, untyped, ?untyped) -> untyped
+  def begin_reveal: (untyped) -> untyped
   def bind_params: (untyped) -> untyped
   def blend?: (untyped) -> untyped
   def block_end: (untyped) -> untyped
@@ -1021,13 +1024,15 @@ class RenpyVN::PlayScene
   def done?: () -> untyped
   def draw_history: () -> untyped
   def draw_motion: () -> untyped
+  def draw_reveal: () -> untyped
   def draw_rows: (untyped, untyped, untyped, untyped, untyped, ?untyped) -> untyped
-  def draw_say_page: (untyped) -> untyped
+  def draw_say_page: (untyped, ?untyped) -> untyped
   def draw_side: (untyped) -> untyped
   def draw_transition: () -> untyped
   def eval_args: (untyped) -> untyped
   def extend_say: (untyped) -> untyped
   def finish_motion: (untyped) -> untyped
+  def finish_reveal: () -> untyped
   def finish_say: (?untyped) -> untyped
   def flip_image: (untyped, untyped, untyped) -> untyped
   def hide_caption: () -> untyped
@@ -1049,6 +1054,7 @@ class RenpyVN::PlayScene
   def move_ends: (untyped) -> untyped
   def next_pc: (untyped) -> untyped
   def next_stage: () -> untyped
+  def nowait_due?: () -> untyped
   def nvl_add: (untyped) -> untyped
   def open_history: () -> untyped
   def owners: (untyped) -> untyped
@@ -1069,9 +1075,14 @@ class RenpyVN::PlayScene
   def renpy_pause_arg: (untyped) -> untyped
   def resample: (untyped, untyped, untyped, untyped) -> untyped
   def resize_say: (untyped) -> untyped
+  def restore_music: (untyped) -> untyped
   def restore_scope: (untyped) -> untyped
+  def restore_scopes: (untyped) -> untyped
+  def restore_screens: (untyped) -> untyped
   def restore_state: (untyped) -> untyped
+  def reveal_done: () -> untyped
   def reveal_stage: () -> untyped
+  def revealing?: () -> untyped
   def roll_back: () -> untyped
   def run_assign: (untyped, untyped) -> untyped
   def run_audio: (untyped, untyped, untyped) -> untyped
@@ -1080,6 +1091,7 @@ class RenpyVN::PlayScene
   def run_python: (untyped) -> untyped
   def run_screen_action: (untyped, untyped) -> untyped
   def save_state: (?untyped) -> untyped
+  def scope_entries: () -> untyped
   def set_background: (untyped) -> untyped
   def show_caption: (untyped) -> untyped
   def show_centered: (untyped) -> untyped
@@ -1095,9 +1107,12 @@ class RenpyVN::PlayScene
   def start_transition: (untyped) -> untyped
   def step: () -> untyped
   def still: (untyped, untyped) -> untyped
+  def text_cps: (untyped) -> untyped
   def text_segs: (untyped) -> untyped
+  def tick_reveal: () -> untyped
   def transition_ahead?: (untyped) -> untyped
   def transition_for: (untyped) -> untyped
+  def type_runs: (untyped) -> untyped
   def update: () -> untyped
   def update_choices: () -> untyped
   def update_controls: () -> untyped

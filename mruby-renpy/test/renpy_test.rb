@@ -163,7 +163,34 @@ end
 
 assert "Renpy.text_stages drops waits before {fast}" do
   st = Renpy.text_stages(Renpy.expand_text("a{w}b{nw}{fast}c{w}d"))
-  assert_equal [[[["a", {}], ["b", {}], ["c", {}]], [:wait, nil]], [[["d", {}]], nil]], st
+  # The runs before {fast} are marked to show at once, never typed out.
+  f = { fast: true }
+  assert_equal [[[["a", f], ["b", f], ["c", {}]], [:wait, nil]], [[["d", {}]], nil]], st
+end
+
+assert "Renpy.expand_text keeps {cps} speeds" do
+  segs = Renpy.expand_text("{cps=20}a{cps=*2}b{/cps}{/cps}c")
+  assert_equal [["a", { cps: 20.0 }], ["b", { cps: 20.0, cps_mult: 2.0 }], ["c", {}]], segs
+  assert_equal 20.0, Renpy.run_cps(segs[0][1], 0)
+  assert_equal 40.0, Renpy.run_cps(segs[1][1], 0)
+  assert_equal 0, Renpy.run_cps({ cps_mult: 2.0 }, 0)
+  assert_equal 30.0, Renpy.run_cps({ cps_mult: 2.0 }, 15.0)
+  assert_equal 15.0, Renpy.run_cps({}, 15.0)
+end
+
+assert "Renpy.reveal_rows types the current stage's runs in order" do
+  typed = { tw: 1, tw_cps: 30.0 }
+  rows = [[["old ", { tw: 0, tw_cps: 30.0 }], ["abc", typed]], [["de", typed], ["!", {}]]]
+  # 2 frames a character at 30 cps; the earlier stage's run is free.
+  assert_equal [[[["old ", { tw: 0, tw_cps: 30.0 }]]], 4, false], Renpy.reveal_rows(rows, 1, 1)
+  assert_equal [[[["old ", { tw: 0, tw_cps: 30.0 }], ["ab", typed]]], 6, false], Renpy.reveal_rows(rows, 1, 5)
+  out, n, done = Renpy.reveal_rows(rows, 1, 9)
+  assert_equal [[["d", typed]], 8, false], [out[1], n, done]
+  assert_equal [rows, 10, true], Renpy.reveal_rows(rows, 1, 10)
+end
+
+assert "Renpy.character_of reads what_slow_cps" do
+  assert_equal({ name: "S", slow_cps: 25.0 }, Renpy.character_of('Character("S", what_slow_cps=25)'))
 end
 
 assert "Renpy.expand_text reports wait, page and nowait markers" do

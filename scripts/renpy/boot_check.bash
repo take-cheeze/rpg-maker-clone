@@ -48,7 +48,7 @@ run_engine() {
     "--server-args=-screen 0 640x480x24" \
     "$BIN" --test_play "$@" --timeout_ms=6000 \
     --game_dir "$BED" 2>&1)" || RC=$?
-  echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-AT|RENPY-ATL|RENPY-WRAP|RENPY-OVERFLOW|RENPY-HIDE|RENPY-WITH|RENPY-MOVE|RENPY-SAVE|RENPY-CONTINUE|RENPY-LOAD|RENPY-SLOTS|RENPY-RESTORE|RENPY-NVL|RENPY-IF|RENPY-WHILE|RENPY-VAR|RENPY-PY|RENPY-PERSISTENT|RENPY-SPEAKER|RENPY-SCREEN|RENPY-PAUSE|RENPY-WINDOW|RENPY-TEXT|RENPY-IMAGE|RENPY-LABEL|RENPY-CALL|RENPY-MENU|RENPY-SIDE' || true
+  echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-AT|RENPY-ATL|RENPY-WRAP|RENPY-OVERFLOW|RENPY-HIDE|RENPY-WITH|RENPY-MOVE|RENPY-SAVE|RENPY-CONTINUE|RENPY-LOAD|RENPY-SLOTS|RENPY-RESTORE|RENPY-NVL|RENPY-IF|RENPY-WHILE|RENPY-VAR|RENPY-PY|RENPY-PERSISTENT|RENPY-SPEAKER|RENPY-SCREEN|RENPY-PAUSE|RENPY-WINDOW|RENPY-TEXT|RENPY-IMAGE|RENPY-LABEL|RENPY-CALL|RENPY-MENU|RENPY-SIDE|RENPY-CPS' || true
 }
 
 if [ "$MODE" = "continue" ]; then
@@ -142,6 +142,9 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -q '\[RENPY-NVL\] 1 line,' || { echo "boot_check: NVL character line not on the NVL page; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-DIALOGUE\] Sylvie: A string speaker\.' || { echo "boot_check: string speaker missing; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-DIALOGUE\] Centered text\.' || { echo "boot_check: centered line missing; full output:"; echo "$OUT"; exit 1; }
+  # {cps=40} types its words out; the probe's next tap shows the rest.
+  echo "$OUT" | grep -qF '[RENPY-CPS] typing stage 0' || { echo "boot_check: {cps} line not typed out; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qE '\[RENPY-CPS\] (shown at once|typed in)' || { echo "boot_check: {cps} line never finished; full output:"; echo "$OUT"; exit 1; }
   # call screen: the probe's confirm tap picks the first live textbutton,
   # whose action list sets a variable and returns into the script.
   echo "$OUT" | grep -q '\[RENPY-SCREEN\] show hud' || { echo "boot_check: screen not shown; full output:"; echo "$OUT"; exit 1; }

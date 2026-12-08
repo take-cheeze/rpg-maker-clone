@@ -898,8 +898,8 @@
 - Saves go to `save/<n>.rpysave` in the project: slot 1 is an autosave at
   every line (title **Continue**), cancel at a line saves to slots 2–4, and
   title **Load** resumes any slot.
-- Player controls: L (Q/PageUp) rolls back a line (64 steps, vars and
-  sprites included), R (W/PageDown) opens the history of shown lines, held
+- Player controls: L (Q/PageUp) rolls back a line (64 steps, vars, sprites,
+  music, shown screens and call scopes included), R (W/PageDown) opens the history of shown lines, held
   Ctrl skips (all text, not only seen) and A (C key) toggles auto-forward.
 - `with dissolve` / `fade` / `flash`, `Dissolve(t)` and `Fade(out, hold, in)`
   blend the screen change; `move`/`ease`/`movein*`/`moveout*`, wipes, slides,
@@ -909,7 +909,10 @@
   skips); `window show/hide/auto` keep or drop the empty say window. In a say
   line `{w}`/`{w=N}` and `{p}` wait mid-line, `{nw}` runs on, `{fast}` skips
   the earlier waits, and `{i}`/`{u}`/`{s}` are drawn; unknown tags are
-  dropped with a log line. Text appears at once (no typewriter).
+  dropped with a log line. Text types out at `preferences.text_cps` /
+  `config.default_text_cps` (0, instant, by default), `{cps=N}` / `{cps=*N}`
+  and `Character(what_slow_cps=)`; confirm shows the rest at once. NVL and
+  centered text appear at once.
 - `show ... at` places sprites with the built-in position transforms
   (`left`, `right`, `center`, `truecenter`, `top`, `topleft`, `topright`,
   `offscreenleft`, `offscreenright`; bottom-centred by default). `transform`
@@ -922,7 +925,7 @@
   subset (boxes, `text`, `textbutton` with `Return`/`Jump`/`SetVariable`
   actions, `if`), drawn as one vertical stack in a window.
 - Labels take parameters (`label greet(name, polite=True):`, bound for the
-  call and restored at its return); `call`/`jump expression`, `call ... from`,
+  call and restored at its return, also after a rollback or a load); `call`/`jump expression`, `call ... from`,
   menu captions and `menu name:` work. `translate` blocks for other languages
   are skipped. `image` takes colours / `Solid`, `Composite`, `Transform`
   (zoom, alpha, align), `im.Scale` and `im.Flip`, and `Character(image=)`

@@ -865,6 +865,178 @@ Dir.mktmpdir do |tmp|
   end
 end
 
+# Typewriter text (preferences.text_cps, {cps}, what_slow_cps): confirm
+# shows the rest of a stage, a timed {w} and {nw} wait for the typing, skip
+# and auto-forward. Then rollback restoring music, shown screens and
+# label-parameter scopes, a save keeping those scopes across a load, and a
+# side image that cannot load logged once.
+module RGSS
+  module Audio
+    def self.bgm_play(*_args); end
+
+    def self.bgm_stop; end
+
+    def self.se_play(*_args); end
+
+    def self.se_stop; end
+  end
+end
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    define slow = Character("S", what_slow_cps=30)
+    label start:
+        "instant"
+        "{cps=30}abcdef{/cps}{w}gh"
+        "{cps=30}ab{w=0.05}{/cps}c"
+        slow "xy{nw}"
+        extend "z"
+        $ preferences.text_cps = 60
+        "auto"
+        "skipped line"
+        "end"
+        return
+  RPY
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  key = lambda do |k|
+    quietly do
+      RGSS::Input.key = k
+      scene.update
+      RGSS::Input.key = nil
+    end
+  end
+  frames = ->(n) { quietly { n.times { scene.update } } }
+  said = ->(log) { log.lines.grep(/\[RENPY-DIALOGUE\]/).map { |l| l.chomp.sub("[RENPY-DIALOGUE] ", "") } }
+  shown = -> { scene.instance_variable_get(:@reveal_n) }
+  stage = -> { scene.instance_variable_get(:@say_stage) }
+  cps_errors = []
+  log = quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {}) }
+  cps_errors.push "instant line typed #{log.inspect}" if log.include?("[RENPY-CPS]")
+  log = key.call(RGSS::Input::C)
+  cps_errors.push "typing not started #{log.inspect}" unless log.include?("[RENPY-CPS] typing stage 0")
+  frames.call(4)
+  # 30 cps is 2 frames a character: 4 frames show "ab".
+  cps_errors.push "typed #{shown.call} after 4 frames" unless shown.call == 2
+  log = key.call(RGSS::Input::C)
+  cps_errors.push "confirm while typing #{log.inspect}" unless log.include?("[RENPY-CPS] shown at once") && said.call(log).empty?
+  log = key.call(RGSS::Input::C)
+  cps_errors.push "instant second stage #{log.inspect}" if log.include?("[RENPY-CPS] typing") || !said.call(log).empty?
+  log = key.call(RGSS::Input::C)
+  cps_errors.push "timed line #{log.inspect}" unless said.call(log) == ["{cps=30}ab{w=0.05}{/cps}c"]
+  # "ab" types in 4 frames; the 3-frame wait counts from that 4th frame.
+  frames.call(5)
+  cps_errors.push "timed wait ended during typing" unless stage.call.zero?
+  frames.call(1)
+  cps_errors.push "timed wait not done" unless stage.call == 1
+  log = key.call(RGSS::Input::C)
+  log += frames.call(4)
+  cps_errors.push "what_slow_cps + nw #{log.inspect}" unless said.call(log) == ["S: xy{nw}", "S: xy{nw}z"] &&
+                                                           log.include?("[RENPY-CPS] typed in 4 frames")
+  log = frames.call(2)
+  cps_errors.push "extend not typed #{log.inspect}" unless log.include?("[RENPY-CPS] typed in 2 frames")
+  log = key.call(RGSS::Input::A)
+  log += key.call(RGSS::Input::C)
+  cps_errors.push "preference line #{log.inspect}" unless said.call(log) == ["auto"] && log.include?("[RENPY-CPS] typing")
+  # 4 frames of typing at 60 cps; auto-forward's wait counts from the 4th.
+  wait = Renpy.auto_forward_frames("auto")
+  log = frames.call(4 + wait - 2)
+  cps_errors.push "auto forward ran early #{log.inspect}" unless said.call(log).empty?
+  log = frames.call(1)
+  cps_errors.push "auto forward #{log.inspect}" unless said.call(log) == ["skipped line"]
+  key.call(RGSS::Input::A)
+  log = key.call(RGSS::Input::CTRL)
+  cps_errors.push "skip #{log.inspect}" unless said.call(log) == ["end"] && log.include?("[RENPY-CPS] shown at once")
+  if cps_errors.empty?
+    puts "== typewriter text"
+    puts "  ok: {cps}, what_slow_cps, preferences.text_cps, confirm, {w=N}, {nw}+extend, auto, skip"
+  else
+    cps_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    define e = Character("E", image="e")
+    image side e = Movie(play="x.webm")
+    default name = "outer"
+    screen hud():
+        text "HUD"
+    label start:
+        play music "a.ogg"
+        "one"
+        show screen hud
+        play music "b.ogg" volume 0.5
+        call greet("A")
+        "back [name]"
+        return
+    label greet(name):
+        e "hi [name]"
+        e "again [name]"
+        stop music
+        hide screen hud
+        "three"
+        return
+  RPY
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  key = lambda do |k|
+    quietly do
+      RGSS::Input.key = k
+      scene.update
+      RGSS::Input.key = nil
+    end
+  end
+  said = ->(log) { log.lines.grep(/\[RENPY-DIALOGUE\]/).map { |l| l.chomp.sub("[RENPY-DIALOGUE] ", "") } }
+  store = -> { scene.instance_variable_get(:@store) }
+  screens = -> { scene.instance_variable_get(:@screens_shown).keys }
+  rb_errors = []
+  log = quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {}) }
+  log += key.call(RGSS::Input::C)
+  # The autosave of "hi A", inside the call, for the loads below.
+  save = File.read(Renpy.slot_path(tmp, Renpy::AUTO_SLOT))
+  rb_errors.push "save lacks scope #{save.inspect}" unless save.include?("scope=0:name:'outer'")
+  log += key.call(RGSS::Input::C)
+  log += key.call(RGSS::Input::C)
+  rb_errors.push "run #{said.call(log)}" unless said.call(log) == ["one", "E: hi A", "E: again A", "three"]
+  rb_errors.push "side image logged #{log.scan('side: "side e"').size} times" unless log.scan('side: "side e"').size == 1
+  log = key.call(RGSS::Input::L)
+  rb_errors.push "rollback #{log.inspect}" unless said.call(log) == ["E: again A"] && screens.call == ["hud"] &&
+                                                 log.include?("[RENPY-ROLLBACK] music \"b.ogg\"") &&
+                                                 log.include?("[RENPY-SCREEN] show hud")
+  log = key.call(RGSS::Input::C)
+  log += key.call(RGSS::Input::C)
+  rb_errors.push "return after rollback #{log.inspect}" unless said.call(log) == ["three", "back outer"] &&
+                                                              log.include?("return restores name")
+  log = key.call(RGSS::Input::L)
+  log += key.call(RGSS::Input::L)
+  log += key.call(RGSS::Input::L)
+  log += key.call(RGSS::Input::L)
+  rb_errors.push "rollback across the call #{log.inspect}" unless said.call(log).last == "one" && screens.call.empty? &&
+                                                                  store.call["name"] == "outer" &&
+                                                                  log.include?("[RENPY-ROLLBACK] music \"a.ogg\"") &&
+                                                                  scene.instance_variable_get(:@call_stack).empty?
+  # Loading the in-call save: the return restores the outer value.
+  File.write(Renpy.slot_path(tmp, 2), save)
+  log = quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, 0, -> {}, Renpy.parse_save(tmp, 2)) }
+  3.times { log += key.call(RGSS::Input::C) }
+  rb_errors.push "load with scope #{log.inspect}" unless said.call(log).last == "back outer"
+  # A save from before scopes were kept still loads; the return keeps the binding.
+  File.write(Renpy.slot_path(tmp, 3), save.lines.reject { |l| l.start_with?("scope=") }.join)
+  log = quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, 0, -> {}, Renpy.parse_save(tmp, 3)) }
+  3.times { log += key.call(RGSS::Input::C) }
+  rb_errors.push "old save #{log.inspect}" unless said.call(log).last == "back A"
+  if rb_errors.empty?
+    puts "== rollback state and saved scopes"
+    puts "  ok: music, shown screens, call scopes across rollback and load, side image failure logged once"
+  else
+    rb_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
 # Transitions: the spec helper, and the interpreter holding a blend across
 # frames until it ends or confirm skips it.
 spec_errors = []

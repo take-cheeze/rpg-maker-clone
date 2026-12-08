@@ -728,6 +728,8 @@ module Renpy
         ch[:color] = literal_of(val)
       when :what_color, :what_prefix, :what_suffix, :image
         ch[key] = literal_of(val)
+      when :what_slow_cps
+        ch[:slow_cps] = val.to_f if val.match?(/\A\d+(\.\d*)?\z/)
       end
     end
     ch
@@ -865,8 +867,15 @@ module Renpy
         stages.last[1] = [kind, seg[1].nil? ? nil : transition_frames(seg[1])]
         stages.push([kind == :page ? [["\n", {}]] : [], nil])
       elsif kind == :fast
+        # :fast marks the runs shown at once, never typed out.
         runs = []
-        stages.each { |st| runs.concat(st[0]) }
+        stages.each do |st|
+          st[0].each do |r|
+            fst = r[1].dup
+            fst[:fast] = true
+            runs.push([r[0], fst])
+          end
+        end
         stages = [[runs, nil]]
         nowait = false
       elsif kind == :nowait
@@ -901,6 +910,13 @@ module Renpy
       when "color" then st[:color] = arg
       when "size" then st[:size] = arg
       when "font" then st[:font] = arg
+      # {cps=N} sets the speed, {cps=*N} scales it (see Renpy.run_cps).
+      when "cps"
+        if arg.to_s.start_with?("*")
+          st[:cps_mult] = (st[:cps_mult] || 1.0) * arg[1..].to_f
+        else
+          st[:cps] = arg.to_f
+        end
       end
     end
     st
@@ -1093,13 +1109,14 @@ module Renpy
 
   # One slot as {"pc" => n, "call" => [..], "bg" => rel,
   # "shown" => [[tag, rel], ...], "at" => [[tag, transform], ...],
-  # "vars" => [[name, repr], ...]}, or nil when there is none. `at` lines are
-  # separate from `shown` so a slot written before positions existed still
-  # loads (every tag at default). A var's repr is read back with Renpy::Expr.value.
+  # "vars" => [[name, repr], ...], "scope" => [[frame, name, repr], ...]},
+  # or nil when there is none. `at` and `scope` lines are separate so a slot
+  # written before they existed still loads (every tag at default, no
+  # scopes). A var's repr is read back with Renpy::Expr.value.
   def self.parse_save(dir, slot)
     path = slot_path(dir, slot)
     return nil unless File.exist?(path)
-    state = { "call" => [], "shown" => [], "at" => [], "vars" => [] }
+    state = { "call" => [], "shown" => [], "at" => [], "vars" => [], "scope" => [] }
     File.open(path, "r") do |f|
       f.each_line do |l|
         l = l.chomp
@@ -1118,6 +1135,10 @@ module Renpy
         when "var"
           name, repr = v.split(":", 2)
           state["vars"].push([name, repr]) unless repr.nil?
+        when "scope"
+          # frame:name[:repr]; no repr means the name was unset before the call.
+          frame, name, repr = v.split(":", 3)
+          state["scope"].push([frame.to_i, name, repr]) unless name.nil?
         end
       end
     end
