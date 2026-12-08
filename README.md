@@ -891,6 +891,8 @@
 - Saves go to `save/<n>.rpysave` in the project: slot 1 is an autosave at
   every line (title **Continue**), cancel at a line saves to slots 2–4, and
   title **Load** resumes any slot.
+- `with dissolve` / `fade` / `flash`, `Dissolve(t)` and `Fade(out, hold, in)`
+  blend the screen change (confirm skips); other transitions cut instantly.
 - `show ... at` places sprites with the built-in position transforms
   (`left`, `right`, `center`, `truecenter`, `top`, `topleft`, `topright`,
   `offscreenleft`, `offscreenright`; bottom-centred by default); other

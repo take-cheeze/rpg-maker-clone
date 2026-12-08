@@ -359,6 +359,10 @@ module RGSS
     def self.height
       720
     end
+
+    def self.snap_to_bitmap
+      Bitmap.new
+    end
   end
   module Input
     UP = 8
@@ -479,6 +483,66 @@ Dir.mktmpdir do |tmp|
     page_errors.each { |m| warn "  FAIL #{m}" }
     exit 1
   end
+end
+
+# Transitions: the spec helper, and the interpreter holding a blend across
+# frames until it ends or confirm skips it.
+spec_errors = []
+{ "dissolve" => { kind: "dissolve", frames: 30 }, "Dissolve(1.0)" => { kind: "dissolve", frames: 60 },
+  "Dissolve(time=.25)" => { kind: "dissolve", frames: 15 },
+  "fade" => { kind: "fade", out: 30, hold: 0, in: 30, color: "#000" },
+  'Fade(0.5, 1, 0.5, color="#fff")' => { kind: "fade", out: 30, hold: 60, in: 30, color: "#fff" },
+  "None" => { kind: "none" }, "pixellate" => nil, "Dissolve(t)" => nil, "Fade(0.5)" => nil }.each do |src, want|
+  got = Renpy.transition_spec(src)
+  spec_errors.push "transition_spec #{src.inspect}: #{got.inspect}" unless got == want
+end
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    define slow = Dissolve(0.1)
+    label start:
+        show x with dissolve
+        "a"
+        scene
+        show y
+        with slow
+        "b"
+        with Fade(0.1, 0.0, 0.1)
+        "c"
+        with pixellate
+        "d"
+        with dissolve
+  RPY
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  quit = false
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> { quit = true })
+    30.times { scene.update }
+    RGSS::Input.key = RGSS::Input::C
+    scene.update
+    RGSS::Input.key = nil
+    6.times { scene.update }
+    RGSS::Input.key = RGSS::Input::C
+    4.times { scene.update }
+    RGSS::Input.key = nil
+    30.times { scene.update }
+  end
+  want = ["[RENPY-WITH] dissolve 30 frames", "[RENPY-WITH] done at 30/30", "[RENPY-DIALOGUE] a",
+          "[RENPY-WITH] dissolve 6 frames (slow)", "[RENPY-WITH] done at 6/6", "[RENPY-DIALOGUE] b",
+          "[RENPY-WITH] fade 6+0+6 frames (Fade(0.1, 0.0, 0.1))", "[RENPY-WITH] skipped at 1/12",
+          "[RENPY-DIALOGUE] c", "[RENPY-WITH] pixellate (instant cut; not blended)", "[RENPY-DIALOGUE] d",
+          "[RENPY-WITH] dissolve 30 frames", "[RENPY-WITH] done at 30/30"]
+  got = log.lines.map(&:chomp).select { |l| l.start_with?("[RENPY-WITH]", "[RENPY-DIALOGUE]") }
+  spec_errors.push "transition run #{got.inspect}" unless got == want
+  spec_errors.push "script did not end after its last transition" unless quit
+end
+if spec_errors.empty?
+  puts "== transitions"
+  puts "  ok: Dissolve/Fade specs, blends held across frames, skipped by confirm"
+else
+  spec_errors.each { |m| warn "  FAIL #{m}" }
+  exit 1
 end
 
 # A genuine RPA-3.0 archive (scripts/renpy/gen_rpa_fixture.py wrote it with

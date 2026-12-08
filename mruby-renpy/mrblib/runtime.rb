@@ -272,6 +272,8 @@ class RenpyVN
     # Statements one step may run without reaching a say or menu: a
     # `while` whose body never waits would otherwise hang the frame.
     STEP_BUDGET = 100_000
+    # A transition's old-screen still sits above every window and sprite.
+    TRANSITION_Z = 10_000
     def initialize(project, stmts, pc, on_quit, state = nil)
       @project = project
       @stmts = stmts
@@ -322,14 +324,20 @@ class RenpyVN
       @picked = nil
       @reported = false
       @picker = nil
+      # The screen before this interaction's visual changes, held for the
+      # `with` that blends it away; @trans is the blend in flight.
+      @trans_old = nil
+      @trans = nil
       init_store
       restore_state(state) unless state.nil?
-      step until @waiting || @choices_win || done?
+      advance
     end
 
     def update
       probe_drive if @probe
-      if @picker
+      if @trans
+        update_transition
+      elsif @picker
         update_save_picker
       elsif @choices_win
         update_choices
@@ -345,13 +353,17 @@ class RenpyVN
           @waiting = false
           @say.visible = false
           @center.visible = false
-          step until @waiting || @choices_win || done?
+          advance
         end
       end
       @viewport.update
     end
 
     private
+
+    def advance
+      step until @waiting || @choices_win || @trans || done?
+    end
 
     # Saving keeps the line on screen: the pc still points at the say being
     # shown, so loading the slot shows that line again.
@@ -815,13 +827,13 @@ class RenpyVN
         @choices_win.dispose
         @choices_win = nil
         @pc = target
-        step until @waiting || @choices_win || done?
+        advance
       elsif RGSS::Input.trigger?(RGSS::Input::B)
         @choices_win.dispose
         @choices_win = nil
         @pc = @menu_end || next_pc(@pc)
         @menu_end = nil
-        step until @waiting || @choices_win || done?
+        advance
       end
     end
 
@@ -901,24 +913,22 @@ class RenpyVN
             @on_quit.call
             return
           end
-        when :scene
-          clear_shown
-          set_background(s.text)
-          @pc = next_pc(@pc)
-        when :show
-          show_sprite(s.text)
-          @pc = next_pc(@pc)
-        when :hide
-          hide_sprite(s.text)
-          @pc = next_pc(@pc)
-        when :with
-          name = s.text.to_s.strip
-          if name.empty? || name.downcase == "none"
-            $stderr.puts "[RENPY-WITH] none (instant)"
+        when :scene, :show, :hide
+          snap_old if transition_ahead?(@pc)
+          if s.kind == :scene
+            clear_shown
+            set_background(s.text)
+          elsif s.kind == :show
+            show_sprite(s.text)
           else
-            $stderr.puts "[RENPY-WITH] #{name} (instant cut; not blended)"
+            hide_sprite(s.text)
           end
           @pc = next_pc(@pc)
+          clause = Renpy.with_clause(s.text)
+          return if !clause.nil? && start_transition(clause)
+        when :with
+          @pc = next_pc(@pc)
+          return if start_transition(s.text.to_s)
         when :nvl
           apply_nvl(s.text)
           @pc = next_pc(@pc)
@@ -945,6 +955,135 @@ class RenpyVN
         end
       end
       @on_quit.call if done?
+    end
+
+    # A `with` name as its blend; a `define`d name (define slow =
+    # Dissolve(1.0)) resolves through its right-hand side.
+    def transition_for(text)
+      name = text.to_s.strip
+      spec = Renpy.transition_spec(name)
+      spec = Renpy.transition_spec(@project.defines[name]) if spec.nil? && @project.defines.key?(name)
+      spec
+    end
+
+    def blend?(text)
+      spec = transition_for(text)
+      !spec.nil? && spec[:kind] != "none"
+    end
+
+    # Whether a blend will want the screen as it is before statement i
+    # changes it: i's own `with` clause, or a `with` statement reached
+    # through only more scene/show/hide/window lines. A clause cuts what
+    # came before it (Ren'Py runs `with None` first), so it ends the scan.
+    def transition_ahead?(i)
+      return false unless @trans_old.nil?
+      c = Renpy.with_clause(@stmts[i].text)
+      return blend?(c) unless c.nil?
+      j = i + 1
+      while j < @stmts.size
+        s = @stmts[j]
+        return blend?(s.text) if s.kind == :with
+        return false unless %i[scene show hide window].include?(s.kind)
+        return false if s.kind != :window && !Renpy.with_clause(s.text).nil?
+        j += 1
+      end
+      false
+    end
+
+    # snap_to_bitmap draws the current sprite tree, so this is the screen
+    # before the change about to run; nil where the backend cannot capture.
+    def snap_old
+      @trans_old = RGSS::Graphics.snap_to_bitmap
+    end
+
+    # Starts the blend from the held (or, failing that, current) screen to
+    # the new one; true when one is now running and the step must wait.
+    def start_transition(text)
+      name = text.to_s.strip
+      spec = transition_for(name)
+      old = @trans_old
+      @trans_old = nil
+      dissolve = !spec.nil? && spec[:kind] == "dissolve"
+      total = 0
+      unless spec.nil? || spec[:kind] == "none"
+        total = dissolve ? spec[:frames] : spec[:out] + spec[:hold] + spec[:in]
+      end
+      if total <= 0
+        old.dispose unless old.nil?
+        if spec.nil?
+          $stderr.puts "[RENPY-WITH] #{name} (instant cut; not blended)"
+        else
+          $stderr.puts "[RENPY-WITH] #{spec[:kind] == 'none' ? 'none' : name + ' 0 frames'} (instant)"
+        end
+        return false
+      end
+      old = RGSS::Graphics.snap_to_bitmap if old.nil?
+      if old.nil?
+        $stderr.puts "[RENPY-WITH] #{name}: no screen snapshot on this backend; instant cut"
+        return false
+      end
+      top = RGSS::Sprite.new
+      top.bitmap = old
+      top.z = TRANSITION_Z
+      plate = nil
+      unless dissolve
+        w = RGSS::Graphics.width
+        h = RGSS::Graphics.height
+        b = RGSS::Bitmap.new(w, h)
+        b.fill_rect(0, 0, w, h, parse_color(spec[:color]))
+        plate = RGSS::Sprite.new
+        plate.bitmap = b
+        plate.z = TRANSITION_Z + 1
+      end
+      @trans = { spec: spec, frame: 0, total: total, top: top, plate: plate }
+      draw_transition
+      how = dissolve ? total.to_s : "#{spec[:out]}+#{spec[:hold]}+#{spec[:in]}"
+      $stderr.puts "[RENPY-WITH] #{spec[:kind]} #{how} frames#{name == spec[:kind] ? '' : " (#{name})"}"
+      true
+    end
+
+    # One frame of the blend; confirm skips to its end, as a click does in
+    # Ren'Py.
+    def update_transition
+      t = @trans
+      t[:frame] += 1
+      skip = RGSS::Input.trigger?(RGSS::Input::C)
+      if skip || t[:frame] >= t[:total]
+        $stderr.puts "[RENPY-WITH] #{skip ? 'skipped' : 'done'} at #{t[:frame]}/#{t[:total]}"
+        [t[:top], t[:plate]].each do |spr|
+          next if spr.nil?
+          spr.bitmap.dispose
+          spr.dispose
+        end
+        @trans = nil
+        # advance never calls step once done?, and step is what quits.
+        done? ? @on_quit.call : advance
+      else
+        draw_transition
+      end
+    end
+
+    # Dissolve fades the old still out; Fade covers it with the color plate,
+    # holds, then drops the still and uncovers the new screen.
+    def draw_transition
+      t = @trans
+      f = t[:frame]
+      sp = t[:spec]
+      if sp[:kind] == "dissolve"
+        t[:top].opacity = 255 - 255 * f / t[:total]
+        return
+      end
+      o = sp[:out]
+      h = sp[:hold]
+      if f < o
+        t[:plate].opacity = 255 * f / o
+      elsif f < o + h
+        t[:plate].opacity = 255
+      else
+        # in > 0 here: with in == 0 the blend ends at frame o + h.
+        t[:top].visible = false
+        t[:plate].opacity = 255 - 255 * (f - o - h) / sp[:in]
+      end
     end
 
     # Audio statements (renpy.org/doc/html/audio.html), mapped onto
@@ -1084,10 +1223,6 @@ class RenpyVN
         @bg.bitmap = full
         @bg_rel = rel
         $stderr.puts "[RENPY-BG] #{name} -> #{rel}"
-        with_t = desc.to_s[/\bwith\s+(.+?)\s*\z/i, 1]
-        unless with_t.nil? || with_t.strip.empty?
-          $stderr.puts "[RENPY-WITH] #{with_t.strip} (instant cut; not blended)"
-        end
       rescue StandardError => e
         $stderr.puts "[RENPY] scene: #{rel.inspect} failed to load: #{e.class}"
       end
@@ -1121,10 +1256,6 @@ class RenpyVN
         @shown_at[tag] = pick_transform(desc.to_s, @shown_at[tag])
         $stderr.puts "[RENPY-SHOW] #{name} -> #{rel}"
         position_sprite(tag, spr)
-        with_t = desc.to_s[/\bwith\s+(.+?)\s*\z/i, 1]
-        unless with_t.nil? || with_t.strip.empty?
-          $stderr.puts "[RENPY-WITH] #{with_t.strip} (instant cut; not blended)"
-        end
       rescue StandardError => e
         $stderr.puts "[RENPY] show: #{rel.inspect} failed to load: #{e.class}"
       end

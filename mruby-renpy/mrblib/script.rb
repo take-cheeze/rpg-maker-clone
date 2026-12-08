@@ -343,6 +343,59 @@ module Renpy
     names.reject { |n| n.empty? }
   end
 
+  # The transition of a show/scene/hide's trailing `with` clause, or nil.
+  def self.with_clause(text)
+    t = text.to_s[/\bwith\s+(.+?)\s*\z/, 1]
+    t.nil? || t.empty? ? nil : t
+  end
+
+  # Frames per second of Graphics.update, the clock transitions count in.
+  TRANSITION_FPS = 60
+  # Built-in transitions blended here (renpy.org/doc/html/transitions.html),
+  # as the Dissolve/Fade calls Ren'Py defines them with.
+  TRANSITIONS = {
+    "dissolve" => "Dissolve(0.5)",
+    "fade" => "Fade(0.5, 0.0, 0.5)",
+    "flash" => 'Fade(0.1, 0.0, 0.5, color="#fff")'
+  }.freeze
+
+  # A `with` expression as the blend to run, frame counts at TRANSITION_FPS:
+  # { kind: "dissolve", frames: n } or { kind: "fade", out:, hold:, in:,
+  # color: "#rgb" }; { kind: "none" } for None; nil for anything not blended.
+  def self.transition_spec(src)
+    src = src.to_s.strip
+    return { kind: "none" } if src.empty? || src == "None"
+    src = TRANSITIONS[src] || src
+    m = src.match(/\A(Dissolve|Fade)\s*\((.*)\)\z/m)
+    return nil if m.nil?
+    pos = []
+    kw = {}
+    split_args(m[2]).each do |a|
+      km = a.match(/\A([A-Za-z_]\w*)\s*=\s*(.*)\z/m)
+      if km.nil?
+        pos.push(a)
+      else
+        kw[km[1]] = km[2].strip
+      end
+    end
+    if m[1] == "Dissolve"
+      f = transition_frames(pos[0] || kw["time"])
+      return f.nil? ? nil : { kind: "dissolve", frames: f }
+    end
+    o = transition_frames(pos[0] || kw["out_time"])
+    h = transition_frames(pos[1] || kw["hold_time"])
+    i = transition_frames(pos[2] || kw["in_time"])
+    return nil if o.nil? || h.nil? || i.nil?
+    { kind: "fade", out: o, hold: h, in: i, color: literal_of(kw["color"]) || "#000" }
+  end
+
+  # Seconds as a literal ("0.5", "1", ".25") to whole frames; nil otherwise.
+  def self.transition_frames(secs)
+    s = secs.to_s.strip
+    return nil unless s.match?(/\A(\d+\.?\d*|\.\d+)\z/)
+    (s.to_f * TRANSITION_FPS).round.to_i
+  end
+
   # Built-in position transforms (renpy.org/doc/html/transforms.html
   # #built-in-transforms) as [xpos, xanchor, ypos, yanchor] in halves of the
   # screen / image size, so placement stays integer: xalign a is

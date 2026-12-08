@@ -129,7 +129,9 @@ else
   echo "$OUT" | grep -q '\[RENPY-SHOW\] eileen happy -> game/images/eileen happy.png' || { echo "boot_check: sprite not shown; full output:"; echo "$OUT"; exit 1; }
   # No `at`: Ren'Py's default transform, bottom-centred (1280x720, 24x32).
   echo "$OUT" | grep -q '\[RENPY-AT\] eileen default 628,688' || { echo "boot_check: sprite not placed at default; full output:"; echo "$OUT"; exit 1; }
-  echo "$OUT" | grep -q '\[RENPY-WITH\] dissolve (instant cut; not blended)' || { echo "boot_check: with-clause transition not logged; full output:"; echo "$OUT"; exit 1; }
+  # The scene's `with dissolve` blends over 0.5s; with no input it runs out.
+  echo "$OUT" | grep -q '\[RENPY-WITH\] dissolve 30 frames' || { echo "boot_check: with-clause dissolve not started; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -q '\[RENPY-WITH\] done at 30/30' || { echo "boot_check: dissolve did not run to its end; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-WITH\] none (instant)' || { echo "boot_check: with None not logged; full output:"; echo "$OUT"; exit 1; }
 fi
 echo "boot_check: ok ($MODE)"
