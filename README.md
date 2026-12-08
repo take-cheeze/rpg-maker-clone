@@ -897,6 +897,9 @@
 - Saves go to `save/<n>.rpysave` in the project: slot 1 is an autosave at
   every line (title **Continue**), cancel at a line saves to slots 2–4, and
   title **Load** resumes any slot.
+- Player controls: L (Q/PageUp) rolls back a line (64 steps, vars and
+  sprites included), R (W/PageDown) opens the history of shown lines, held
+  Ctrl skips (all text, not only seen) and A (C key) toggles auto-forward.
 - `with dissolve` / `fade` / `flash`, `Dissolve(t)` and `Fade(out, hold, in)`
   blend the screen change (confirm skips); other transitions cut instantly.
 - `pause` / `renpy.pause()` wait for confirm, `pause N` for N seconds (confirm
