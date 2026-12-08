@@ -634,15 +634,20 @@ end
 # Base RBS (scripts/bc2cpp/base_rbs.rb): shapes from the AST, no types.
 # bc2cpp-native: base_renpy
 module Renpy
+  def self.character_of: (untyped) -> untyped
   def self.expand_text: (untyped) -> untyped
   def self.find_image: (untyped, untyped, untyped) -> untyped
+  def self.literal_of: (untyped) -> untyped
   def self.parse_save: (untyped, untyped) -> untyped
   def self.resolve_image: (untyped, untyped) -> untyped
   def self.show_parts: (untyped) -> untyped
   def self.slot_label: (untyped, untyped) -> untyped
   def self.slot_path: (untyped, untyped) -> untyped
+  def self.speaker: (untyped, untyped, ?untyped) -> untyped
+  def self.split_args: (untyped) -> untyped
   def self.style_of: (untyped) -> untyped
   def self.tag_of: (untyped) -> untyped
+  def self.unquote: (untyped) -> untyped
 end
 # bc2cpp-native: base_renpy
 class Renpy::Archive
@@ -739,7 +744,8 @@ class RenpyVN::PlayScene
   def clear_shown: () -> untyped
   def collect_choices: (untyped) -> untyped
   def done?: () -> untyped
-  def draw_tagged: (untyped, untyped, untyped, untyped, untyped) -> untyped
+  def draw_tagged: (untyped, untyped, untyped, untyped, untyped, ?untyped) -> untyped
+  def extend_say: (untyped) -> untyped
   def hide_sprite: (untyped) -> untyped
   def initialize: (untyped, untyped, untyped, untyped, ?untyped) -> untyped
   def nvl_add: (untyped) -> untyped
@@ -753,9 +759,11 @@ class RenpyVN::PlayScene
   def run_audio: (untyped, untyped, untyped) -> untyped
   def save_state: (?untyped) -> untyped
   def set_background: (untyped) -> untyped
+  def show_centered: (untyped) -> untyped
   def show_choices: (untyped) -> untyped
-  def show_say: (untyped, untyped) -> untyped
+  def show_say: (untyped, untyped, ?untyped) -> untyped
   def show_sprite: (untyped) -> untyped
+  def speaker_of: (untyped) -> untyped
   def step: () -> untyped
   def update: () -> untyped
   def update_choices: () -> untyped
