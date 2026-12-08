@@ -98,6 +98,8 @@ log="$build_dir/pio-wio.log"
 # WIO_BUILD_FLAGS: extra firmware flags, e.g. -DWIO_SERIAL_WAIT_MS=5000 (wio_game_main.cxx).
 flags="-Wl,--print-memory-usage ${WIO_BUILD_FLAGS:-}"
 [ "${WIO_QSPI_XIP:-1}" = 0 ] && flags="-Wl,--noinhibit-exec $flags"
+# The mrbbc world keeps Floats (mruby_compat has no MRB_NO_FLOAT), and its natives format them with printf.
+[ "${WIO_MRBBC:-0}" = 1 ] && flags="-Wl,-u,_printf_float $flags"
 rc=0
 WIO_MRUBY_BUILD_DIR="$build_dir/wio" WIO_UNIALGO_LIB_DIR="$unialgo" PLATFORMIO_BUILD_FLAGS="$flags" \
   pio run -e wio >"$log" 2>&1 || rc=$?
