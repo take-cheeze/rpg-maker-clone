@@ -1,0 +1,1 @@
+- SL6806: `scripts/sl6806/serial_upload.py` updates the running game firmware over its USB serial port, with no power cycle.
