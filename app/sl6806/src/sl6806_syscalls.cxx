@@ -1,6 +1,6 @@
 // newlib's bottom end for the SL6806 game firmware, beside wio_game_rom.cxx's
 // file calls (the game image in the flash, or the TF card: sl6806_sd.cxx): the
-// log, the heap, and the Wio image-cache calls, answered with "no cache".
+// log and the heap.
 
 #include <cerrno>
 #include <cstddef>
@@ -10,7 +10,6 @@
 
 #include "wio_game.h"
 #include "wio_game_rom.h"
-#include "wio_image_cache.h"
 
 extern "C" char __heap_start__, __heap_end__;
 
@@ -61,9 +60,3 @@ int _gettimeofday(void*, void*) {
 }
 
 }  // extern "C"
-
-bool wio_image_cache_begin(const char*, mrb_state*) {
-  return false;
-}
-
-void wio_file_cache_ldb(bool) {}

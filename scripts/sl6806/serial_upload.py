@@ -2,10 +2,14 @@
 """Uploads the SL6806 game firmware over the running game's USB serial port: no power cycle.
 
     scripts/sl6806/serial_upload.py [APP_BUILD_DIR, default ./build-sl6806/app] [--log SECONDS]
+    scripts/sl6806/serial_upload.py --put FILE [NAME]      a new file in /rpg2k on the TF card
 
 The game (app/sl6806/src/sl6806_update.cxx) takes the payload, then only the 4 KiB sectors of xip.bin + game.bin that
 differ are erased, written and read back, and it restarts into the new firmware. --log copies the new firmware's log
 to stdout for that long. The first install still goes through scripts/sl6806/upload.bash in bootloader mode.
+
+--put writes FILE into the card's game folder as NAME (default its own name), then the game carries on: a new file only,
+never over one that is there (a taken name is refused).
 """
 
 import glob
@@ -23,7 +27,8 @@ LIMIT = 0x3F9000
 SECTOR = 0x1000
 CHUNK = 0x1000
 STATUS = {1: "address out of range", 2: "CRC mismatch", 3: "read back differs", 4: "no payload",
-          5: "timed out", 6: "unknown ROM flash driver", 7: "the flash is already half-written"}
+          5: "timed out", 6: "unknown ROM flash driver", 7: "the flash is already half-written",
+          8: "the card failed or is full (see the [SL6806] log)", 9: "that name is taken"}
 
 
 def find_port(wait):
@@ -85,8 +90,44 @@ def status(port, what, timeout=10):
         sys.exit("error: %s: %s" % (what, STATUS.get(s, "status %d" % s)))
 
 
+def put(path, name):
+    data = open(path, "rb").read()
+    raw = name.encode("utf-8")
+    port = Port(find_port(5))
+    port.write(b"\nsl6806-update\n")
+    port.until(b"UPDATE READY\n", 60)
+    start = time.time()
+    port.write(b"F" + struct.pack("<IH", len(data), len(raw)) + raw)
+    status(port, "creating %s" % name, 60)
+    done = 0
+    for off in range(0, len(data), CHUNK):
+        chunk = data[off:off + CHUNK]
+        port.write(b"D" + struct.pack("<I", len(chunk)) + chunk + struct.pack("<I", zlib.crc32(chunk)))
+        status(port, "writing at %d" % off, 30)
+        done += len(chunk)
+        if done % (1 << 20) < CHUNK or done == len(data):
+            t = time.time() - start
+            print("\r%d of %d KiB, %.0f KiB/s" % (done // 1024, len(data) // 1024, done / 1024 / max(t, 1e-3)),
+                  end="", flush=True)
+    port.write(b"K")
+    status(port, "committing", 60)
+    port.write(b"V" + struct.pack("<H", len(raw)) + raw)
+    status(port, "reading %s back" % name, 600)
+    (crc,) = struct.unpack("<I", port.read(4, 10))
+    if crc != zlib.crc32(data):
+        sys.exit("error: /rpg2k/%s reads back with CRC %08x, want %08x" % (name, crc, zlib.crc32(data)))
+    port.write(b"X")
+    status(port, "resuming")
+    print("\n/rpg2k/%s written and read back in %.1f s" % (name, time.time() - start))
+
+
 def main():
     args = sys.argv[1:]
+    if args and args[0] == "--put":
+        if len(args) < 2:
+            sys.exit(__doc__)
+        put(args[1], args[2] if len(args) > 2 else os.path.basename(args[1]))
+        return
     log = 0
     if "--log" in args:
         i = args.index("--log")
@@ -104,7 +145,7 @@ def main():
     start = time.time()
     port = Port(find_port(5))
     port.write(b"\nsl6806-update\n")
-    port.until(b"UPDATE READY\n", 10)
+    port.until(b"UPDATE READY\n", 60)
 
     port.write(b"P" + struct.pack("<I", len(payload)) + payload + struct.pack("<I", zlib.crc32(payload)))
     status(port, "payload")

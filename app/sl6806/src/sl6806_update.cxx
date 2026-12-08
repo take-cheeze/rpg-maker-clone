@@ -2,9 +2,9 @@
 // (scripts/sl6806/serial_upload.py). A "sl6806-update" line on the port stops
 // the game and hands the port to this protocol; the flash is written through
 // the boot ROM's own flash driver, and a restart enters the new RAM payload as
-// the boot ROM would. The whole object runs from SRAM (app/sl6806/Makefile,
-// RAM_APP_OBJS): no code may be fetched from the flash while it is erased or
-// programmed.
+// the boot ROM would, its flash writes through sl6806_flash.h. The whole object
+// runs from SRAM (app/sl6806/Makefile, RAM_APP_OBJS): once the flash is being
+// rewritten, no code may be fetched from it.
 //
 // Frames, little-endian; each request gets one reply byte (0 = done), then the
 // reply's fields:
@@ -14,6 +14,10 @@
 //   'P' len data crc          the RAM payload, kept for 'R'  -> status
 //   'R'                       restart into it                -> status
 //   'X'                       back to the game               -> status
+//   'F' size namelen name     a new file in the card's game folder -> status
+//   'D' len data crc          its next bytes (<= 4 KiB)      -> status
+//   'K'                       its directory entry, last      -> status
+//   'V' namelen name          a game file's CRC-32, read back -> status, crc
 // FLASH_DIRTY: once an erase has run, the code in the flash is no longer this
 // firmware's. Nothing outside SRAM is called after it ('P', whose malloc lives
 // in the flash, has to come first), and the game cannot resume: 'X' is
@@ -21,41 +25,28 @@
 
 #include "sl6806_update.h"
 
+#include <cerrno>
+
 #include <cstdint>
 #include <cstdlib>
 
 extern "C" {
 #include "sl6806_usbcdc.h"
 }
+#include "sl6806_flash.h"
+#include "sl6806_sd_put.h"
+#include "wio_sd.h"
 
 extern "C" void sl6806_flash_release(void);
-extern "C" void sl6806_flash_fast(void);
 extern "C" uint32_t millis(void);
 
 namespace {
 
-// The mask ROM's flash driver (maskrom 0x8850 runs command-table entry n
-// against the handle at 0x0080093C). The table, at 0x8A4C, is 12-byte entries
-// with the opcode in the first byte.
-constexpr uintptr_t kRomTable = 0x8A4C;
-constexpr uint32_t kCmdProgram = 2, kErase4K = 3, kErase64K = 5, kRead = 7;
-using EraseFn = int (*)(uint32_t index, uint32_t addr, uint32_t wait);
-using ProgramFn = int (*)(const void* buf,
-                          uint32_t addr,
-                          uint32_t len,
-                          uint32_t wait);
-using ReadFn = int (*)(void* buf, uint32_t addr, uint32_t len, uint32_t index);
-const EraseFn rom_erase = reinterpret_cast<EraseFn>(0x89BCu | 1u);
-const ProgramFn rom_program = reinterpret_cast<ProgramFn>(0x8988u | 1u);
-const ReadFn rom_read = reinterpret_cast<ReadFn>(0x893Cu | 1u);
-
-// What this firmware owns (sl6806.ld's FLASH): the boot loader, the partition
-// table and the TONE/PSMP tail stay out of reach.
-constexpr uint32_t kFlashBase = 0x10000, kFlashLimit = 0x3F9000;
+// The boot ROM's initial stack pointer (its vector table's first word), where
+// it enters the payload (sl6806.ld, SRAM_MAP).
+constexpr uint32_t kBootStack = 0x00806000;
+// Where the boot ROM loads the payload and enters it.
 constexpr uint32_t kPayload = 0x00820000;
-// The boot ROM's stack region (the top 64 KiB, sl6806.ld), where it enters the
-// payload.
-constexpr uint32_t kBootStack = 0x008FFF00;
 
 enum Status : uint8_t {
   kOk = 0,
@@ -66,6 +57,8 @@ enum Status : uint8_t {
   kTimeout = 5,
   kNoDriver = 6,
   kDirty = 7,
+  kCard = 8,
+  kExists = 9,
 };
 
 constexpr uint32_t kChunk = 4096;
@@ -74,12 +67,6 @@ alignas(4) uint8_t g_back[256];
 uint8_t* g_payload = nullptr;
 uint32_t g_payload_len = 0;
 bool g_dirty = false;
-
-bool driver_is_known() {
-  const uint8_t* t = reinterpret_cast<const uint8_t*>(kRomTable);
-  return t[kCmdProgram * 12] == 0x02 && t[kErase4K * 12] == 0x20 &&
-         t[kErase64K * 12] == 0xD8 && t[kRead * 12] == 0x03;
-}
 
 uint32_t crc32(uint32_t crc, const uint8_t* p, uint32_t n) {
   crc = ~crc;
@@ -91,28 +78,12 @@ uint32_t crc32(uint32_t crc, const uint8_t* p, uint32_t n) {
   return ~crc;
 }
 
-// The flash in the boot ROM's mode, with nothing to fetch from it, around
-// each ROM call; the fast quad reads (sl6806_xip_open.c) after.
-struct FlashOp {
-  uint32_t primask;
-  FlashOp() {
-    __asm__ volatile("mrs %0, primask\ncpsid i" : "=r"(primask)::"memory");
-    sl6806_flash_release();
-  }
-  ~FlashOp() {
-    sl6806_flash_fast();
-    __asm__ volatile("msr primask, %0" ::"r"(primask) : "memory");
-  }
-};
-
 void flash_read(void* buf, uint32_t addr, uint32_t len) {
-  FlashOp op;
-  rom_read(buf, addr, len, kRead);
+  sl6806_flash_read(buf, addr, len);
 }
 
 bool in_range(uint32_t addr, uint32_t len) {
-  return addr >= kFlashBase && len <= kFlashLimit - addr &&
-         addr + len <= kFlashLimit;
+  return sl6806_flash_in_range(addr, len);
 }
 
 // The next byte from the host, polling USB; -1 after 5 s of silence.
@@ -196,10 +167,7 @@ uint8_t do_erase(uint32_t addr, uint32_t len) {
   g_dirty = true;
   while (len) {
     const bool block = (addr & 0xFFFFu) == 0 && len >= 0x10000;
-    {
-      FlashOp op;
-      rom_erase(block ? kErase64K : kErase4K, addr, 1);
-    }
+    sl6806_flash_erase(addr, block);
     const uint32_t n = block ? 0x10000 : 0x1000;
     addr += n;
     len -= n;
@@ -225,10 +193,7 @@ uint8_t do_write(uint32_t addr, uint32_t len) {
     return kBadCrc;
   for (uint32_t off = 0; off < len; off += 256) {
     const uint32_t n = len - off < 256 ? len - off : 256;
-    {
-      FlashOp op;
-      rom_program(g_buf + off, addr + off, n, 1);
-    }
+    sl6806_flash_program(addr + off, g_buf + off, n);
     flash_read(g_back, addr + off, n);
     for (uint32_t i = 0; i < n; ++i)
       if (g_back[i] != g_buf[off + i])
@@ -268,8 +233,8 @@ uint8_t do_payload(uint32_t len) {
 // be under it.
 __attribute__((naked)) void trampoline(const void*, void*, uint32_t, uint32_t) {
   __asm__ volatile(
-      "movw ip, #0xFF00\n"
-      "movt ip, #0x008F\n"
+      "movw ip, #0x6000\n"
+      "movt ip, #0x0080\n"
       "mov sp, ip\n"
       "1:\n"
       "cbz r2, 2f\n"
@@ -283,7 +248,7 @@ __attribute__((naked)) void trampoline(const void*, void*, uint32_t, uint32_t) {
       "bx r3\n");
 }
 constexpr uint32_t kTrampolineBytes = 64;
-static_assert(kBootStack == 0x008FFF00, "trampoline's movw/movt");
+static_assert(kBootStack == 0x00806000, "trampoline's movw/movt");
 
 [[noreturn]] void restart() {
   drain_tx();
@@ -310,13 +275,18 @@ static_assert(kBootStack == 0x008FFF00, "trampoline's movw/movt");
 
 bool sl6806_update_run() {
   static const char kReady[] = "\nUPDATE READY\n";
-  if (!driver_is_known()) {
+  if (!sl6806_flash_driver_known()) {
     static const char kNo[] =
         "\nUPDATE UNAVAILABLE: unknown ROM flash driver\n";
     put(kNo, sizeof(kNo) - 1);
     return false;
   }
   put(kReady, sizeof(kReady) - 1);
+  // The replies are binary: no log line may land between them.
+  sl6806_log_muted = true;
+  struct Unmute {
+    ~Unmute() { sl6806_log_muted = false; }
+  } unmute;
   for (;;) {
     const int op = get_byte();
     if (op < 0)
@@ -357,6 +327,69 @@ bool sl6806_update_run() {
         }
         reply(kOk);
         restart();
+      case 'F': {
+        uint8_t nl[2];
+        char name[128];
+        NEED(get_u32(&a) && get(nl, 2));
+        const uint32_t len = nl[0] | (nl[1] << 8);
+        if (len >= sizeof(name)) {
+          for (uint32_t i = 0; i < len; ++i)
+            get_byte();
+          reply(kBadRange);
+          break;
+        }
+        NEED(get(name, len));
+        name[len] = '\0';
+        // The card's code is in the flash: not once it is being rewritten.
+        const int r = g_dirty ? -EBUSY : sl6806_sd_put_begin(name, a);
+        reply(r == 0 ? kOk : r == -EEXIST ? kExists : kCard);
+        break;
+      }
+      case 'D':
+        NEED(get_u32(&a));
+        if (a > kChunk) {
+          reply(kBadRange);
+          break;
+        }
+        NEED(get(g_buf, a) && get_u32(&b));
+        if (crc32(0, g_buf, a) != b)
+          reply(kBadCrc);
+        else
+          reply(g_dirty || sl6806_sd_put_data(g_buf, a) != 0 ? kCard : kOk);
+        break;
+      case 'K': {
+        const int r = g_dirty ? -EBUSY : sl6806_sd_put_commit();
+        reply(r == 0 ? kOk : r == -EEXIST ? kExists : kCard);
+        break;
+      }
+      case 'V': {
+        uint8_t nl[2];
+        char name[128];
+        NEED(get(nl, 2));
+        const uint32_t len = nl[0] | (nl[1] << 8);
+        if (len >= sizeof(name) || g_dirty) {
+          for (uint32_t i = 0; i < len; ++i)
+            get_byte();
+          reply_u32(kBadRange, 0);
+          break;
+        }
+        NEED(get(name, len));
+        name[len] = '\0';
+        const int h = wio_sd_open(name);
+        if (h < 0) {
+          reply_u32(kCard, 0);
+          break;
+        }
+        uint32_t crc = 0;
+        int n;
+        while ((n = wio_sd_read(h, g_buf, kChunk)) > 0) {
+          crc = crc32(crc, g_buf, static_cast<uint32_t>(n));
+          sl6806_usbcdc_poll();
+        }
+        wio_sd_close(h);
+        reply_u32(n < 0 ? kCard : kOk, crc);
+        break;
+      }
       case 'X':
         if (g_dirty) {
           reply(kDirty);
