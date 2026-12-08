@@ -66,7 +66,7 @@ class Node:
 
 for cls in ["Say", "Init", "Label", "Python", "EarlyPython", "Image", "Show",
             "Scene", "Hide", "With", "Call", "Return", "Menu", "Jump", "Pass",
-            "While", "If", "UserStatement", "Define", "Default", "Transform"]:
+            "While", "If", "UserStatement", "Define", "Default", "Transform", "Screen"]:
     c = type(cls, (Node,), {"__module__": "renpy.ast"})
     setattr(ast, cls, c)
 
@@ -120,7 +120,61 @@ class RevertableList(list):
 RevertableList.__module__ = "renpy.revertable"
 revertable.RevertableList = RevertableList
 
+
+
+class Located:
+    """renpy.atl / renpy.sl2.slast nodes: plain-object dict state, the
+    (filename, line) in `loc` (ATL) or `location` (SL2)."""
+
+    LOC = "loc"
+
+    def __init__(self, lineno, **fields):
+        setattr(self, self.LOC, ("game/script.rpy", lineno))
+        for k, v in fields.items():
+            setattr(self, k, v)
+
+
+atl = module("renpy.atl")
+renpy.atl = atl
+for cls in ["RawBlock", "RawMultipurpose", "RawRepeat"]:
+    setattr(atl, cls, type(cls, (Located,), {"__module__": "renpy.atl"}))
+
+sl2 = module("renpy.sl2")
+slast = module("renpy.sl2.slast")
+renpy.sl2 = sl2
+sl2.slast = slast
+for cls in ["SLScreen", "SLDisplayable", "SLIf", "SLBlock"]:
+    setattr(slast, cls, type(cls, (Located,), {"__module__": "renpy.sl2.slast", "LOC": "location"}))
+
+
+def global_ref(path):
+    # A stand-in for the displayable callable SL2 keeps, pickled by name.
+    mod, name = path.rsplit(".", 1)
+    parts = mod.split(".")
+    for i in range(1, len(parts) + 1):
+        if ".".join(parts[:i]) not in sys.modules:
+            module(".".join(parts[:i]))
+    fn = type(name, (), {"__module__": mod})
+    setattr(sys.modules[mod], name, fn)
+    return fn
+
+
+MultiBox = global_ref("renpy.display.layout.MultiBox")
+Text = global_ref("renpy.text.text.Text")
+TextButton = global_ref("renpy.ui._textbutton")
+
 A = ast
+
+
+def mp(line, warper=None, duration="0", props=(), exprs=()):
+    return atl.RawMultipurpose(line, warper=warper, duration=duration, properties=list(props),
+                               expressions=list(exprs), splines=[], revolution=None, circles="0",
+                               warp_function=None)
+
+
+def sl(line, fn, style, pos=(), kw=(), children=()):
+    return slast.SLDisplayable(line, displayable=fn, style=style, positional=list(pos), keyword=list(kw),
+                               children=list(children))
 
 
 def say(line, who, what, **kw):
@@ -181,10 +235,28 @@ def script_stmts():
         ]),
         A.Label(34, _name="after", block=[
             A.Hide(35, imspec=imspec("eileen")),
+            A.Show(35, imspec=imspec("eileen happy"),
+                   atl=atl.RawBlock(35, statements=[mp(35, "ease", "0.5", [("xalign", E("0.25"))]), mp(35, exprs=[("slide", None)])],
+                                    animation=False)),
             say(36, "e", "After the menu."),
             A.Jump(37, target="archived", expression=False, global_label=""),
         ]),
-        A.Transform(38, varname="slide"),
+        init(38, 0, A.Transform(38, varname="slide", parameters=None, store="store", atl=atl.RawBlock(38, statements=[
+            mp(39, props=[("xalign", E("0.0"))]),
+            mp(40, "linear", "0.5", [("xalign", E("1.0"))]),
+            atl.RawRepeat(41, repeats=E("2")),
+        ], animation=False))),
+        init(42, -500, A.Screen(42, screen=slast.SLScreen(
+            42, name="hud", parameters=None, keyword=[], children=[
+                sl(43, MultiBox, "vbox", kw=[("xalign", E("0.5"))], children=[
+                    sl(44, Text, "text", pos=[E('"Compiled HUD"')], kw=[("size", E("20"))]),
+                    slast.SLIf(45, entries=[
+                        (E("seen"), slast.SLBlock(45, keyword=[], children=[
+                            sl(46, TextButton, "button", pos=[E('"Back"')], kw=[("action", E("Return()"))]),
+                        ])),
+                    ]),
+                ]),
+            ]))),
     ]
 
 

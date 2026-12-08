@@ -21,7 +21,6 @@ module Renpy
     # Structure only: no statement of their own in the source.
     SILENT = %w[Pass PostUserStatement EndTranslate].freeze
 
-    # screens: always empty, compiled screens stay unknown.
     attr_reader :stmts, :labels, :defines, :defaults, :images, :unknowns, :transforms, :screens
 
     def self.load(bytes, name)
@@ -72,7 +71,6 @@ module Renpy
       @defaults = {}
       @images = {}
       @unknowns = []
-      # ATL is not read from compiled scripts; a Transform stays unknown.
       @transforms = {}
       @screens = {}
       emit_block(nodes, 0)
@@ -152,9 +150,15 @@ module Renpy
         add(:return, indent, nil, nil, n)
       when "Scene"
         spec = n["imspec"]
-        add(:scene, indent, spec.nil? ? nil : imspec_text(spec), nil, n)
+        text = spec.nil? ? nil : imspec_text(spec)
+        add(:scene, indent, text, nil, n)
+        add(:unknown, indent, "scene #{text}: (ATL)", nil, n) unless n["atl"].nil?
       when "Show"
-        add(:show, indent, imspec_text(n["imspec"]), nil, n)
+        emit_show(n, indent)
+      when "Transform"
+        emit_transform(n, indent)
+      when "Screen"
+        emit_screen(n, indent)
       when "Hide"
         add(:hide, indent, imspec_text(n["imspec"]), nil, n)
       when "With"
@@ -342,18 +346,254 @@ module Renpy
       end
     end
 
-    # pause / nvl / window / play / stop / queue are creator-defined
-    # statements in Ren'Py; their source line goes through Script.parse so
-    # both paths classify them identically.
+    # pause / nvl / window / play / stop / queue and show / hide / call
+    # screen are creator-defined statements in Ren'Py; their source line
+    # goes through Script.parse so both paths classify them identically.
     def emit_user(n, indent)
       line = str(n["line"]).to_s.strip
-      if line.match?(/\A(?:show|hide|call)\s+screen\b/)
-        add(:unknown, indent, line, nil, n)
-        return
-      end
       sub = Script.parse(line, @name).stmts
       add(:unknown, indent, line, nil, n) if sub.empty?
       sub.each { |s| add(s.kind, indent + s.indent, s.text, s.who, n) }
+    end
+
+    def line_of(n)
+      ln = n["linenumber"]
+      ln.is_a?(Integer) ? ln : 0
+    end
+
+    # renpy.atl / renpy.sl2.slast nodes carry (filename, line) in loc /
+    # location instead of linenumber.
+    def loc_line(n, fallback)
+      return fallback unless n.is_a?(PyObject)
+      loc = n["loc"] || n["location"]
+      loc.is_a?(Array) && loc[1].is_a?(Integer) ? loc[1] : fallback
+    end
+
+    def list(v)
+      v.is_a?(Array) ? v : []
+    end
+
+    # A `show ...:` block is keyed "file:line" in #transforms, as Script does.
+    def emit_show(n, indent)
+      text = imspec_text(n["imspec"])
+      unless node?(n["atl"], "RawBlock")
+        add(:show, indent, text, nil, n)
+        return
+      end
+      key = "#{@name}:#{line_of(n)}"
+      add(:show, indent, text, key, n)
+      store_atl(key, n["atl"], line_of(n))
+    end
+
+    def emit_transform(n, indent)
+      name = str(n["varname"])
+      unless name.is_a?(String) && node?(n["atl"], "RawBlock")
+        add(:unknown, indent, describe(n), nil, n)
+        return
+      end
+      add(:transform, indent, name, nil, n)
+      store_atl(name, n["atl"], line_of(n))
+    end
+
+    # The RawBlock is written back as ATL source and read by ATL.parse, so
+    # compiled and source transforms share one reader and its limits.
+    def store_atl(key, block, line)
+      lines = []
+      atl_lines(block, STEP, line, lines)
+      instrs, bad = ATL.parse(lines)
+      @transforms[key] = instrs
+      bad.each { |ln, text| @unknowns.push([@name, ln, "atl: #{text}"]) }
+    end
+
+    def atl_lines(block, indent, line, out)
+      out.push([line, indent, "animation"]) if block["animation"] == true
+      list(block["statements"]).each do |st|
+        ln = loc_line(st, line)
+        text = st.is_a?(PyObject) ? atl_text(st) : nil
+        if text.nil?
+          @unknowns.push([@name, ln, "atl: #{st.is_a?(PyObject) ? st.cls : st.class} not read"])
+        elsif text.is_a?(String)
+          out.push([ln, indent, text])
+        else
+          text.each do |opener, b|
+            out.push([ln, indent, "#{opener}:"])
+            atl_lines(b, indent + STEP, ln, out) if node?(b, "RawBlock")
+          end
+        end
+      end
+    end
+
+    # One raw ATL statement as its source line, or [[opener, RawBlock], ...]
+    # for a block statement; nil for a node this reader does not know.
+    def atl_text(st)
+      case st.short
+      when "RawMultipurpose"
+        t = multipurpose_text(st)
+        t.empty? ? nil : t
+      when "RawRepeat"
+        st["repeats"].nil? ? "repeat" : "repeat #{str(st['repeats'])}"
+      when "RawTime" then "time #{str(st['time'])}"
+      when "RawContainsExpr" then "contains #{str(st['expression'])}"
+      when "RawFunction" then "function #{str(st['expr'])}"
+      when "RawEvent" then "event #{str(st['name'])}"
+      when "RawBlock" then [["block", st]]
+      when "RawParallel" then list(st["blocks"]).map { |b| ["parallel", b] }
+      when "RawChild" then list(st["children"]).map { |b| ["contains", b] }
+      when "RawChoice"
+        list(st["choices"]).map { |c| [str(c[0]) == "1.0" ? "choice" : "choice #{str(c[0])}", c[1]] }
+      when "RawOn"
+        h = st["handlers"]
+        h.is_a?(Hash) ? h.keys.map { |k| ["on #{str(k)}", h[k]] } : nil
+      end
+    end
+
+    # warper and duration, then properties, splines and bare expressions:
+    # one line parse_atl reads back as the same statement.
+    def multipurpose_text(st)
+      words = []
+      dur = str(st["duration"]).to_s
+      if !st["warp_function"].nil?
+        words.push("warp", str(st["warp_function"]), dur)
+      elsif !st["warper"].nil?
+        words.push(str(st["warper"]), dur)
+      end
+      words.push(str(st["revolution"])) unless st["revolution"].nil?
+      circles = str(st["circles"])
+      words.push("circles", circles) unless circles.nil? || circles == "0"
+      list(st["properties"]).each { |p| words.push(str(p[0]), str(p[1])) if p.is_a?(Array) }
+      # A spline's knots come first in its list, its end value last.
+      list(st["splines"]).each do |sp|
+        next unless sp.is_a?(Array) && sp[1].is_a?(Array) && !sp[1].empty?
+        words.push(str(sp[0]), str(sp[1].last))
+        sp[1][0...-1].each { |k| words.push("knot", str(k)) }
+      end
+      list(st["expressions"]).each do |e|
+        next unless e.is_a?(Array)
+        words.push(str(e[0]))
+        words.push("with", str(e[1])) unless e[1].nil?
+      end
+      words.join(" ")
+    end
+
+    # An SL2 screen (renpy.sl2.slast.SLScreen) is written back as screen
+    # language for Renpy.parse_screen; the pre-SL2 ScreenLangScreen is used
+    # when its code holds a source string.
+    def emit_screen(n, indent)
+      s = n["screen"]
+      ln = line_of(n)
+      name = s.is_a?(PyObject) ? str(s["name"]) : nil
+      lines = []
+      if name.is_a?(String) && s.short == "SLScreen"
+        sl_children(s, STEP, ln, lines)
+      elsif name.is_a?(String) && s.short == "ScreenLangScreen" && source_of(s["code"]).is_a?(String)
+        source_of(s["code"]).split("\n").each_with_index do |l, i|
+          t = l.strip
+          lines.push([ln + 1 + i, l[/\A */].size, t]) unless t.empty? || t.start_with?("#")
+        end
+      else
+        add(:unknown, indent, describe(n), nil, n)
+        return
+      end
+      @screens[name] = Renpy.parse_screen(name, ln, lines)
+    end
+
+    # A block's keyword properties go one per line, as the source may have
+    # them, then its children.
+    def sl_children(node, indent, line, out)
+      list(node["keyword"]).each do |kv|
+        out.push([line, indent, "#{str(kv[0])} #{sl_value(kv[1])}"]) if kv.is_a?(Array)
+      end
+      list(node["children"]).each { |c| sl_node(c, indent, line, out) }
+    end
+
+    def sl_node(c, indent, line, out)
+      ln = loc_line(c, line)
+      kind = c.is_a?(PyObject) ? c.short : nil
+      case kind
+      when "SLDisplayable"
+        head = ([sl_word(c)] + list(c["positional"]).map { |p| sl_value(p) }).join(" ")
+        sl_open(head, c, indent, ln, out)
+      when "SLIf", "SLShowIf"
+        list(c["entries"]).each_with_index do |e, i|
+          next unless e.is_a?(Array)
+          head = if e[0].nil? then "else"
+                 elsif i.zero? then "#{kind == 'SLIf' ? 'if' : 'showif'} #{str(e[0])}"
+                 else "elif #{str(e[0])}"
+                 end
+          # Each branch's SLBlock is located at its own if/elif/else line.
+          bl = loc_line(e[1], ln)
+          out.push([bl, indent, "#{head}:"])
+          sl_children(e[1], indent + STEP, bl, out) if e[1].is_a?(PyObject)
+        end
+      when "SLFor"
+        head = "for #{str(c['variable'])}"
+        head += " index #{str(c['index_expression'])}" unless c["index_expression"].nil?
+        sl_open("#{head} in #{str(c['expression'])}", c, indent, ln, out)
+      when "SLUse"
+        args = args_text(c["args"])
+        head = args.nil? ? "use #{str(c['target'])}" : "use #{str(c['target'])}(#{args})"
+        if c["block"].is_a?(PyObject)
+          sl_open(head, c["block"], indent, ln, out)
+        else
+          out.push([ln, indent, head])
+        end
+      when "SLPython"
+        src = source_of(c["code"]).to_s.split("\n").reject { |l| l.strip.empty? }
+        if src.size == 1
+          out.push([ln, indent, "$ #{src[0].strip}"])
+        else
+          out.push([ln, indent, "python:"])
+          src.each { |l| out.push([ln, indent + STEP + l[/\A */].size, l.strip]) }
+        end
+      when "SLDefault"
+        out.push([ln, indent, "default #{str(c['variable'])} = #{str(c['expression'])}"])
+      when "SLPass" then out.push([ln, indent, "pass"])
+      when "SLTransclude" then out.push([ln, indent, "transclude"])
+      when "SLBlock" then sl_children(c, indent, ln, out)
+      else
+        @unknowns.push([@name, ln, "screen: #{c.is_a?(PyObject) ? c.cls : c.class} not read"])
+      end
+    end
+
+    def sl_open(head, c, indent, ln, out)
+      body = !list(c["keyword"]).empty? || !list(c["children"]).empty?
+      out.push([ln, indent, body ? "#{head}:" : head])
+      sl_children(c, indent + STEP, ln, out) if body
+    end
+
+    # A value with a space at top level would split into two screen tokens;
+    # parenthesised it is the same Python expression.
+    def sl_value(v)
+      s = str(v).to_s
+      Renpy.screen_tokens(s).size > 1 ? "(#{s})" : s
+    end
+
+    # SL2 keeps the displayable's callable, not the statement word; the word
+    # comes back from the callable and, for shared ones, the default style.
+    SL_WORDS = {
+      "Text" => "text", "_textbutton" => "textbutton", "_label" => "label",
+      "Null" => "null", "Button" => "button", "_imagebutton" => "imagebutton",
+      "sl2bar" => "bar", "sl2vbar" => "vbar", "Bar" => "bar", "sl2viewport" => "viewport",
+      "Viewport" => "viewport", "sl2vpgrid" => "vpgrid", "Grid" => "grid", "Side" => "side",
+      "Input" => "input", "Timer" => "timer", "OnEvent" => "on", "_key" => "key",
+      "Transform" => "transform", "_imagemap" => "imagemap", "_hotspot" => "hotspot",
+      "_hotbar" => "hotbar", "MouseArea" => "mousearea", "Drag" => "drag", "DragGroup" => "draggroup"
+    }.freeze
+
+    def sl_word(c)
+      d = c["displayable"]
+      fn = d.is_a?(PyGlobal) ? d.name.split(".").last : str(d).to_s
+      style = str(c["style"])
+      case fn
+      when "MultiBox"
+        return style if %w[vbox hbox fixed].include?(style)
+        kw = c["default_keywords"]
+        layout = kw.is_a?(Hash) ? str(kw["layout"]) : nil
+        { "vertical" => "vbox", "horizontal" => "hbox" }[layout] || "fixed"
+      when "Window" then style == "frame" ? "frame" : "window"
+      when "sl2add" then style.nil? ? "add" : "image"
+      else SL_WORDS[fn] || fn
+      end
     end
 
     def describe(n)

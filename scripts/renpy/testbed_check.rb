@@ -184,7 +184,7 @@ else
     [:show, 4, "eileen happy", nil], [:with, 4, "dissolve", nil], [:say, 4, "Compiled hello.", "e"],
     [:say, 4, "Narrated line.", nil], [:assign, 4, "count", "count + (1)"], [:nvl, 4, "clear", nil],
     [:pause, 4, "0.5", nil], [:window, 4, "hide", nil], [:play, 4, 'sound "audio/beep.wav"', "sound"],
-    [:unknown, 4, "show screen hud", nil], [:call, 4, "legacy", nil], [:menu, 4, nil, nil],
+    [:show_screen, 4, "hud", nil], [:call, 4, "legacy", nil], [:menu, 4, nil, nil],
     [:say, 8, "Pick one.", nil], [:choice, 8, "Go left", nil], [:say, 12, "You went left.", "e"],
     [:jump, 12, "after", nil], [:choice, 8, "Go right", "flag"], [:say, 12, "You went right.", "e"],
     [:if, 4, "count > 1", nil], [:say, 8, "Big count.", "e"], [:else, 4, nil, nil],
@@ -205,7 +205,21 @@ legacy = rpyc.stmts[rpyc.labels["legacy"].to_i + 1]
 rpyc_errors.push "legacy say" unless legacy && legacy.kind == :say && legacy.text == "From a legacy rpyc."
 init_py = rpyc.stmts.select { |s| s.kind == :python_line && s.indent.zero? }.map(&:text)
 rpyc_errors.push "init python #{init_py.inspect}" unless init_py == ["init python:"]
-rpyc_errors.push "unknowns #{rpyc.unknowns.size}" unless rpyc.unknowns.map(&:last).include?("transform slide")
+rpyc_errors.push "unknowns #{rpyc.unknowns.inspect}" unless rpyc.unknowns.empty?
+# The compiled transform, show block and screen read as their source does.
+atl_src = Renpy::Script.parse("transform slide:\n    xalign 0.0\n    linear 0.5 xalign 1.0\n    repeat 2\n" \
+                              "show eileen happy:\n    ease 0.5 xalign 0.25\n    slide\n" \
+                              "screen hud():\n    vbox xalign 0.5:\n        text \"Compiled HUD\" size 20\n" \
+                              "        if seen:\n            textbutton \"Back\" action Return()\n", "src.rpy")
+rpyc_errors.push "transform slide #{rpyc.transforms['slide'].inspect}" unless
+  !atl_src.transforms["slide"].empty? && rpyc.transforms["slide"] == atl_src.transforms["slide"]
+shown = rpyc.stmts.find { |s| s.kind == :show && !s.who.nil? }
+rpyc_errors.push "show block #{shown.inspect}" unless
+  shown && shown.who == "game/script.rpyc:35" && rpyc.transforms[shown.who] == atl_src.transforms["src.rpy:5"]
+shape = lambda { |n| [n.kind, n.arg, n.props, n.children.map { |c| shape.call(c) }] }
+hud = rpyc.screens["hud"]
+rpyc_errors.push "screen hud #{hud.inspect}" unless
+  hud && hud.ignored.empty? && shape.call(hud.root) == shape.call(atl_src.screens["hud"].root)
 begin
   Renpy::Compiled.load("RENPY RPC2" + [2, 0, 0, 0, 0, 0].pack("V*"), "noslot.rpyc")
   rpyc_errors.push "missing slot 1 not refused"

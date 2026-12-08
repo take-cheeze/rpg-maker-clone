@@ -739,6 +739,8 @@ class Renpy::Compiled
   def screens: () -> untyped
   def add: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def args_text: (untyped) -> untyped
+  def atl_lines: (untyped, untyped, untyped, untyped) -> untyped
+  def atl_text: (untyped) -> untyped
   def describe: (untyped) -> untyped
   def emit_block: (untyped, untyped) -> untyped
   def emit_default: (untyped, untyped) -> untyped
@@ -749,15 +751,28 @@ class Renpy::Compiled
   def emit_menu: (untyped, untyped, ?untyped) -> untyped
   def emit_node: (untyped, untyped) -> untyped
   def emit_python: (untyped, untyped, untyped, untyped) -> untyped
+  def emit_screen: (untyped, untyped) -> untyped
+  def emit_show: (untyped, untyped) -> untyped
+  def emit_transform: (untyped, untyped) -> untyped
   def emit_user: (untyped, untyped) -> untyped
   def imspec_text: (untyped) -> untyped
   def initialize: (untyped, ?untyped) -> untyped
+  def line_of: (untyped) -> untyped
+  def list: (untyped) -> untyped
   def list_text: (untyped) -> untyped
+  def loc_line: (untyped, untyped) -> untyped
+  def multipurpose_text: (untyped) -> untyped
   def names: (untyped) -> untyped
   def node?: (untyped, untyped) -> untyped
   def params_text: (untyped) -> untyped
   def say_caption?: (untyped) -> untyped
+  def sl_children: (untyped, untyped, untyped, untyped) -> untyped
+  def sl_node: (untyped, untyped, untyped, untyped) -> untyped
+  def sl_open: (untyped, untyped, untyped, untyped, untyped) -> untyped
+  def sl_value: (untyped) -> untyped
+  def sl_word: (untyped) -> untyped
   def source_of: (untyped) -> untyped
+  def store_atl: (untyped, untyped, untyped) -> untyped
   def store_prefix: (untyped) -> untyped
   def store_suffix: (untyped) -> untyped
   def str: (untyped) -> untyped
