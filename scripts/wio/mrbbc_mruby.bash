@@ -90,7 +90,7 @@ ruby -e '
   natives += %w[initialize string read write puts print printf pos pos= rewind seek eof? size length string= close closed? readchar getc readbyte getbyte each_byte lines each_line ungetc <<]
   natives.uniq!
   system(mrbc, "-o", "#{work}/world.mrb", *files) || abort("mrbc failed")
-  args = ["--value=4", "--pointer=4", "--no-ic"] + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]
+  args = ["--value=4", "--pointer=4", "--no-ic", "--shared-dispatch"] + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]
   ir = IO.popen([lower, *args], &:read)
   abort("mrbbc_lower failed") unless $?.success?
   File.write("#{work}/world.ir", ir)
