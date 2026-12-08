@@ -179,19 +179,17 @@ module Renpy
       line
     end
 
-    # Splits a say line into [who, text]: `"text"` or `who "text"`.
+    # Splits a say line into [who, text]: `"text"`, `who "text"` or
+    # `"Name" "text"`. A string speaker keeps its quotes, so Renpy.speaker
+    # can tell a literal name from a variable.
     def split_say(line)
-      m = line.match(/\A(?:([A-Za-z_]\w*)\s+)?("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*\z/m)
+      m = line.match(/\A(?:([A-Za-z_]\w*|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s+)?("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*\z/m)
       return nil if m.nil?
       [m[1], unquote(m[2])]
     end
 
     def unquote(s)
-      q = s[0]
-      inner = s[1...-1]
-      inner = inner.gsub("\\n", "\n").gsub("\\t", "\t")
-      inner = inner.gsub("\\" + q, q).gsub("\\\\", "\\")
-      inner
+      Renpy.unquote(s)
     end
 
     def classify(raw, _ln)
@@ -290,6 +288,123 @@ module Renpy
     cut = words.index { |w| SHOW_PROPS.include?(w) } || words.size
     name = words[0...cut].join(" ")
     [name, name.split.first]
+  end
+
+  # A quoted Python string literal's text: \n, \t, \\ and the escaped quote
+  # are decoded.
+  def self.unquote(s)
+    q = s[0]
+    inner = s[1...-1]
+    inner = inner.gsub("\\n", "\n").gsub("\\t", "\t")
+    inner = inner.gsub("\\" + q, q).gsub("\\\\", "\\")
+    inner
+  end
+
+  # A string literal (optionally wrapped in _() for translation) as its text;
+  # nil for anything else: None, a variable, an expression.
+  def self.literal_of(v)
+    v = v.to_s.strip
+    m = v.match(/\A_\(\s*(.*?)\s*\)\z/m)
+    v = m[1] unless m.nil?
+    m = v.match(/\A[rRuU]?("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\z/m)
+    m.nil? ? nil : unquote(m[1])
+  end
+
+  # Splits call arguments at top-level commas, keeping strings and nested
+  # brackets whole.
+  def self.split_args(s)
+    out = []
+    buf = ""
+    depth = 0
+    in_str = nil
+    esc = false
+    i = 0
+    while i < s.size
+      c = s[i]
+      if in_str
+        if esc
+          esc = false
+        elsif c == "\\"
+          esc = true
+        elsif c == in_str
+          in_str = nil
+        end
+      elsif c == '"' || c == "'"
+        in_str = c
+      elsif c == "(" || c == "[" || c == "{"
+        depth += 1
+      elsif c == ")" || c == "]" || c == "}"
+        depth -= 1
+      elsif c == "," && depth == 0
+        out.push(buf.strip)
+        buf = ""
+        i += 1
+        next
+      end
+      buf += c
+      i += 1
+    end
+    out.push(buf.strip) unless buf.strip.empty?
+    out
+  end
+
+  # A `define` right-hand side `Character(...)` / `NVLCharacter(...)` as a
+  # Hash of the arguments the say renderer uses (:name, :kind, :color,
+  # :what_color, :what_prefix, :what_suffix), holding only those given; nil
+  # for any other value. :kind is the source word: adv, nvl, or the name of
+  # a character to inherit from (renpy.org/doc/html/dialogue.html).
+  def self.character_of(rhs)
+    m = rhs.to_s.strip.match(/\A(Character|NVLCharacter|ADVCharacter)\s*\((.*)\)\z/m)
+    return nil if m.nil?
+    ch = {}
+    ch[:kind] = "nvl" if m[1] == "NVLCharacter"
+    pos = 0
+    split_args(m[2]).each do |a|
+      km = a.match(/\A([A-Za-z_]\w*)\s*=\s*(.*)\z/m)
+      key = km.nil? ? [:name, :kind][pos] : km[1].to_sym
+      val = km.nil? ? a : km[2].strip
+      pos += 1 if km.nil?
+      case key
+      when :name
+        # Only None means "no name"; a variable name is shown as written.
+        ch[:name] = val == "None" ? nil : (literal_of(val) || val)
+      when :kind
+        ch[:kind] = val
+      when :color, :who_color
+        ch[:color] = literal_of(val)
+      when :what_color, :what_prefix, :what_suffix
+        ch[key] = literal_of(val)
+      end
+    end
+    ch
+  end
+
+  # Speakers Ren'Py defines itself: `narrator` (a say with no who) and `adv`
+  # speak nameless in the window, `nvl` on the NVL page, `centered`
+  # mid-screen with no window.
+  BUILTIN_SPEAKERS = { "narrator" => "adv", "adv" => "adv", "nvl" => "nvl", "centered" => "centered" }.freeze
+
+  # The character a say's who resolves to: a quoted literal name, a define'd
+  # Character (kind= inheriting from adv/nvl or another character), a
+  # built-in, else the bare word as the name. A game may redefine the
+  # narrator, so a nil who looks `narrator` up too. The result always has
+  # :name and :kind ("adv", "nvl" or "centered").
+  def self.speaker(defines, who, depth = 0)
+    who = "narrator" if who.nil?
+    lit = literal_of(who)
+    return { name: lit, kind: "adv" } unless lit.nil?
+    ch = character_of(defines[who])
+    if ch.nil?
+      b = BUILTIN_SPEAKERS[who]
+      return { name: nil, kind: b } unless b.nil?
+      return { name: who, kind: "adv" }
+    end
+    parent = ch[:kind] || "adv"
+    # depth bounds a kind= cycle between defines.
+    base = parent != who && depth < 8 ? speaker(defines, parent, depth + 1) : { name: nil, kind: "adv" }
+    out = base.dup
+    ch.each { |k, v| out[k] = v unless k == :kind }
+    out
   end
 
   # Text tags (renpy.org/doc/html/text.html) the say renderer draws with a
@@ -460,7 +575,11 @@ module Renpy
     st = parse_save(project.dir, slot)
     return "#{name}: empty" if st.nil?
     s = project.stmts[st["pc"].to_i]
-    line = s.nil? || s.kind != :say ? "pc #{st['pc']}" : (s.who.nil? ? s.text : "#{s.who}: #{s.text}")
+    line = "pc #{st['pc']}"
+    unless s.nil? || s.kind != :say
+      who = Renpy.speaker(project.defines, s.who)[:name]
+      line = who.nil? || who.empty? ? s.text : "#{who}: #{s.text}"
+    end
     "#{name}: #{line}"
   end
 

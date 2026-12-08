@@ -278,6 +278,13 @@ class RenpyVN
       @nvl.visible = false
       @nvl_lines = []
       @nvl_on = false
+      # The `centered` speaker: text mid-screen, no window.
+      @center = RGSS::Sprite.new(@viewport)
+      @center.bitmap = RGSS::Bitmap.new(w, h)
+      @center.z = 150
+      @center.visible = false
+      @speakers = {}
+      @last_say = nil
       @choices_win = nil
       @choice_rows = []
       @choice_index = 0
@@ -308,6 +315,7 @@ class RenpyVN
         elsif RGSS::Input.trigger?(RGSS::Input::C)
           @waiting = false
           @say.visible = false
+          @center.visible = false
           step until @waiting || @choices_win || done?
         end
       end
@@ -374,20 +382,53 @@ class RenpyVN
       @pc.nil? || @pc >= @stmts.size
     end
 
-    def show_say(who, text)
-      line = who.nil? || who.empty? ? text : who + ": " + text
-      if @nvl_on
-        nvl_add(line)
+    # The Renpy.speaker for a say's who, resolved once per who and logged.
+    def speaker_of(who)
+      return @speakers[who] if @speakers.key?(who)
+      ch = Renpy.speaker(@project.defines, who)
+      unless who.nil?
+        $stderr.puts "[RENPY-SPEAKER] #{who} -> #{ch[:name].inspect} kind=#{ch[:kind]}#{ch[:color].nil? ? '' : ' color=' + ch[:color]}"
+      end
+      @speakers[who] = ch
+    end
+
+    # `extend` re-shows the previous line with the new text appended, by
+    # the previous speaker (renpy.org/doc/html/dialogue.html).
+    def extend_say(text)
+      if @last_say.nil?
+        # Only reachable by loading a save taken at the extend line itself.
+        $stderr.puts "[RENPY] extend with no previous line; shown as narration"
+        show_say(speaker_of(nil), text)
       else
+        show_say(@last_say[0], @last_say[1] + text, true)
+      end
+    end
+
+    # An NVL-kind speaker (or any line while `nvl show` is on) goes to the
+    # NVL page; an ADV speaker hides the page, which keeps its lines until
+    # `nvl clear`, as in Ren'Py.
+    def show_say(ch, raw, extending = false)
+      @last_say = [ch, raw]
+      text = "#{ch[:what_prefix]}#{raw}#{ch[:what_suffix]}"
+      who = ch[:name]
+      line = who.nil? || who.empty? ? text : who + ": " + text
+      if ch[:kind] == "centered"
+        show_centered(text)
+      elsif @nvl_on || ch[:kind] == "nvl"
+        @nvl_lines.pop if extending && !@nvl_lines.empty?
+        nvl_add([who, ch[:color], text])
+      else
+        @nvl.visible = false
         @say.visible = true
         c = @say.contents
         c.clear
         y = 8
         unless who.nil? || who.empty?
+          c.font.color = ch[:color].nil? ? RGSS::Color.new(255, 255, 255, 255) : parse_color(ch[:color])
           c.draw_text(8, y, c.width - 16, 28, who)
           y += 30
         end
-        draw_tagged(c, 8, y, c.width - 16, text)
+        draw_tagged(c, 8, y, c.width - 16, text, ch[:what_color])
       end
       $stderr.puts "[RENPY-DIALOGUE] #{line}"
       if @probe && @picked && !@reported
@@ -403,7 +444,8 @@ class RenpyVN
     # segments go out one after another on the same line, and flow markers
     # are logged beats -- headless runs never block on them, the same
     # discipline as `pause`.
-    def draw_tagged(c, x, y, w, text)
+    def draw_tagged(c, x, y, w, text, base_color = nil)
+      white = base_color.nil? ? RGSS::Color.new(255, 255, 255, 255) : parse_color(base_color)
       segs = Renpy.expand_text(text)
       cx = x
       segs.each do |seg|
@@ -416,7 +458,7 @@ class RenpyVN
         # Each segment sets every attribute it draws with: the font object is
         # shared across segments, so leaving one unset would leak the last
         # segment's color/size/bold into this one.
-        font.color = st[:color].nil? ? RGSS::Color.new(255, 255, 255, 255) : parse_color(st[:color])
+        font.color = st[:color].nil? ? white : parse_color(st[:color])
         font.size = st[:size].nil? ? RGSS::Font.default_size : parse_size(st[:size], font.size)
         font.bold = st[:bold] ? true : false
         c.draw_text(cx, y, w, 28, str)
@@ -424,14 +466,30 @@ class RenpyVN
       end
     end
 
-    # "#rrggbb" (or "#rgb") -> RGSS::Color; anything else is white.
+    # Plain text (tags dropped) centred on the screen, one row per line.
+    def show_centered(text)
+      @say.visible = false
+      b = @center.bitmap
+      b.clear
+      plain = Renpy.expand_text(text).select { |seg| seg[1].is_a?(Hash) }.map { |seg| seg[0] }.join
+      rows = plain.split("\n")
+      y = (b.height - rows.size * 28) / 2
+      rows.each_with_index do |row, i|
+        b.draw_text(0, y + i * 28, b.width, 28, row, 1)
+      end
+      @center.visible = true
+    end
+
+    # "#rgb", "#rgba", "#rrggbb" or "#rrggbbaa" -> RGSS::Color; anything
+    # else is white.
     def parse_color(arg)
       hex = arg.to_s.sub(/\A#/, "")
-      if hex.size == 3
-        hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2]
+      if hex.size == 3 || hex.size == 4
+        hex = (0...hex.size).map { |i| hex[i] + hex[i] }.join
       end
-      if hex.size == 6 && hex.match?(/\A[0-9a-fA-F]{6}\z/)
-        RGSS::Color.new(hex[0, 2].to_i(16), hex[2, 2].to_i(16), hex[4, 2].to_i(16), 255)
+      if (hex.size == 6 || hex.size == 8) && hex.match?(/\A[0-9a-fA-F]+\z/)
+        a = hex.size == 8 ? hex[6, 2].to_i(16) : 255
+        RGSS::Color.new(hex[0, 2].to_i(16), hex[2, 2].to_i(16), hex[4, 2].to_i(16), a)
       else
         RGSS::Color.new(255, 255, 255, 255)
       end
@@ -489,8 +547,9 @@ class RenpyVN
       $stderr.puts "[RENPY-RESTORE] pc=#{@pc} shown=#{@shown.keys.size}"
     end
 
-    # NVL pages: append one line and redraw the full-screen panel. Lines
-    # accumulate until `nvl clear` (or `nvl hide`), like the real engine.
+    # NVL pages: append one [name, color, text] line and redraw the
+    # full-screen panel. Lines accumulate until `nvl clear` (or `nvl hide`),
+    # like the real engine.
     def nvl_add(line)
       @nvl_lines.push(line)
       redraw_nvl
@@ -500,9 +559,17 @@ class RenpyVN
       @nvl.visible = true
       c = @nvl.contents
       c.clear
+      white = RGSS::Color.new(255, 255, 255, 255)
       y = 8
-      @nvl_lines.each do |l|
-        c.draw_text(8, y, c.width - 16, 28, l)
+      @nvl_lines.each do |name, color, text|
+        x = 8
+        unless name.nil? || name.empty?
+          c.font.color = color.nil? ? white : parse_color(color)
+          c.draw_text(x, y, c.width - 16, 28, name)
+          x += c.text_size(name + "  ").width
+        end
+        c.font.color = white
+        c.draw_text(x, y, c.width - 8 - x, 28, text)
         y += 30
       end
       n = @nvl_lines.size
@@ -556,7 +623,11 @@ class RenpyVN
         s = @stmts[@pc]
         case s.kind
         when :say
-          show_say(s.who, s.text)
+          if s.who == "extend"
+            extend_say(s.text)
+          else
+            show_say(speaker_of(s.who), s.text)
+          end
           @pc += 1
           return
         when :menu
