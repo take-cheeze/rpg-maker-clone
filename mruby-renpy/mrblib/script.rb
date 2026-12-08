@@ -5,12 +5,11 @@
 # scripts/renpy/testbed_check.rb, the way mruby-rpgu2u's data.rb and
 # mruby-wolf's wolf.rb do.
 #
-# M1 parses .rpy TEXT only. Ren'Py also runs .rpyc files without a matching
-# .rpy and .rpa archives (renpy.org/doc/html/language_basics.html: the game
-# directory is scanned for .rpy and .rpyc, combined into the script; .rpa
-# archives are used automatically). Those are detected and refused with a
-# clear log line at boot, the same discipline as Wolf Pro-protected refusal:
-# never silently run half a game.
+# The game directory's .rpy and .rpyc files (and .rpyc inside .rpa archives)
+# are combined into one script, as Ren'Py does
+# (renpy.org/doc/html/language_basics.html). A .rpyc goes through
+# Renpy::Compiled (rpyc.rb); one that cannot be read is logged and left out,
+# and a tree where nothing loads is refused at boot, never half-run.
 module Renpy
   class Error < StandardError; end
 
@@ -24,10 +23,14 @@ module Renpy
   #   :assign (`$ name = expr`; `+=`/`-=` are folded into the expression)
   #   :if :elif :while (text = condition) :else -- blocks by indentation
   #   :choice (who = its `if` condition, or nil)
+  #   :call_screen :show_screen :hide_screen (text = screen name); `screen`
+  #   blocks are not statements, they land in #screens (screen.rb)
   #   :python_line (other `$` lines, `python:`/`init python:` openers and
-  #   their bodies -- skipped, logged) :unknown (logged, skipped)
+  #   their bodies -- run by Renpy::Python) :unknown (logged, skipped)
+  #   :transform (text = name; its ATL body is in #transforms, not stmts)
+  #   :show with an ATL block: who = its #transforms key
   class Script
-    attr_reader :stmts, :labels, :defines, :defaults, :images, :unknowns
+    attr_reader :stmts, :labels, :defines, :defaults, :images, :unknowns, :transforms, :screens
 
     def self.parse(text, name = "<script>")
       new(text, name)
@@ -40,22 +43,51 @@ module Renpy
       @defaults = {}
       @images = {}
       @unknowns = []
+      # Name -> ATL instructions; a `show ...:` block is keyed "file:line".
+      @transforms = {}
+      @screens = {}
       logical = join_lines(text)
       indent_stack = [0]
       block_stack = [nil]
       # A `python:` / `init python:` block's body is Python, not Ren'Py: every
-      # line indented past the opener is a skipped python line. Tracked here
+      # line indented past the opener is a python line. Tracked here
       # (not in classify, which sees one line at a time) as an indent stack.
       py_stack = []
+      # An ATL block's body is ATL, not statements: [opener indent, key, lines].
+      atl = nil
+      # The `screen` being read: [name, line, indent, body lines]; its body
+      # is screen language, collected whole for Renpy.parse_screen.
+      scr = nil
       logical.each_with_index do |(ln, raw), i|
         next if raw.strip.empty? || raw.strip.start_with?("#")
         indent = raw[/\A */].size
+        unless atl.nil?
+          if indent > atl[0]
+            atl[2].push([ln, indent, strip_comment(raw.strip)])
+            next
+          end
+          end_atl(atl, name)
+          atl = nil
+        end
+        unless scr.nil?
+          if indent > scr[2]
+            body = strip_comment(raw.strip)
+            scr[3].push([ln, indent, body]) unless body.empty?
+            next
+          end
+          @screens[scr[0]] = Renpy.parse_screen(scr[0], scr[1], scr[3])
+          scr = nil
+        end
         while !py_stack.empty? && indent <= py_stack.last
           py_stack.pop
         end
         if !py_stack.empty?
           stmt = Stmt.new(:python_line, indent, raw.strip, nil, ln)
           @stmts.push(stmt)
+          next
+        end
+        if (m = strip_comment(raw.strip).match(/\Ascreen\s+([A-Za-z_]\w*).*:\z/m))
+          scr = [m[1], ln, indent, []]
           next
         end
         stmt = classify(raw, ln)
@@ -73,6 +105,14 @@ module Renpy
             @images[stmt.text] = stmt.who
           when :python_line
             py_stack.push(stmt.indent) if stmt.text.end_with?(":")
+          when :transform
+            atl = [stmt.indent, stmt.text, []]
+          when :show
+            if stmt.text.end_with?(":")
+              stmt.text = stmt.text[0...-1].rstrip
+              stmt.who = "#{name}:#{ln}"
+              atl = [stmt.indent, stmt.who, []]
+            end
           when :menu
             indent_stack.push(stmt.indent + 1)
             block_stack.push(:menu)
@@ -85,6 +125,8 @@ module Renpy
         _ = i
         _ = block_stack
       end
+      end_atl(atl, name) unless atl.nil?
+      @screens[scr[0]] = Renpy.parse_screen(scr[0], scr[1], scr[3]) unless scr.nil?
     end
 
     # Block context of stmt index in a flat list: the enclosing :menu, if any.
@@ -99,7 +141,15 @@ module Renpy
       nil
     end
 
+    SCREEN_STMTS = { "call" => :call_screen, "show" => :show_screen, "hide" => :hide_screen }.freeze
+
     private
+
+    def end_atl(atl, name)
+      instrs, bad = ATL.parse(atl[2])
+      @transforms[atl[1]] = instrs
+      bad.each { |ln, text| @unknowns.push([name, ln, "atl: #{text}"]) }
+    end
 
     # A logical line starts at a line start and ends at the line end, unless
     # the line ends inside a string or with unmatched ( [ { (language_basics).
@@ -226,6 +276,9 @@ module Renpy
       if (say = split_say(line))
         return mk.call(:say, say[1], say[0])
       end
+      if (m = line.match(/\A(call|show|hide)\s+screen\s+([A-Za-z_]\w*)/))
+        return mk.call(SCREEN_STMTS[m[1]], m[2])
+      end
       if (m = line.match(/\Ajump\s+([A-Za-z_]\w*)/))
         return mk.call(:jump, m[1])
       end
@@ -237,6 +290,9 @@ module Renpy
       end
       if (m = line.match(/\Ascene\s*(.*?)\s*\z/))
         return mk.call(:scene, m[1].empty? ? nil : m[1])
+      end
+      if (m = line.match(/\Atransform\s+([A-Za-z_]\w*)\s*:\z/))
+        return mk.call(:transform, m[1])
       end
       if (m = line.match(/\Ashow\s+(.+?)\s*\z/))
         return mk.call(:show, m[1])
@@ -312,6 +368,224 @@ module Renpy
     cut = words.index { |w| SHOW_PROPS.include?(w) } || words.size
     name = words[0...cut].join(" ")
     [name, name.split.first]
+  end
+
+  # The transform names of a show's `at` clause, split at top-level commas
+  # ("at left, Position(xalign=0.3, yalign=1)" -> two names); [] when the
+  # statement has no `at`.
+  def self.show_at(text)
+    words = text.strip.split
+    i = words.index("at")
+    return [] if i.nil?
+    rest = words[(i + 1)..]
+    cut = rest.index { |w| SHOW_PROPS.include?(w) } || rest.size
+    clause = rest[0...cut].join(" ")
+    names = []
+    buf = ""
+    depth = 0
+    j = 0
+    while j < clause.size
+      c = clause[j]
+      depth += 1 if c == "("
+      depth -= 1 if c == ")" && depth > 0
+      if c == "," && depth == 0
+        names.push(buf.strip)
+        buf = ""
+      else
+        buf += c
+      end
+      j += 1
+    end
+    names.push(buf.strip)
+    names.reject { |n| n.empty? }
+  end
+
+  # The transition of a show/scene/hide's trailing `with` clause, or nil.
+  def self.with_clause(text)
+    t = text.to_s[/\bwith\s+(.+?)\s*\z/, 1]
+    t.nil? || t.empty? ? nil : t
+  end
+
+  # Frames per second of Graphics.update, the clock transitions count in.
+  TRANSITION_FPS = 60
+  # Built-in transitions blended here (renpy.org/doc/html/transitions.html),
+  # as the Dissolve/Fade calls Ren'Py defines them with.
+  TRANSITIONS = {
+    "dissolve" => "Dissolve(0.5)",
+    "fade" => "Fade(0.5, 0.0, 0.5)",
+    "flash" => 'Fade(0.1, 0.0, 0.5, color="#fff")'
+  }.freeze
+
+  # A `with` expression as the blend to run, frame counts at TRANSITION_FPS:
+  # { kind: "dissolve", frames: n } or { kind: "fade", out:, hold:, in:,
+  # color: "#rgb" }; { kind: "none" } for None; nil for anything not blended.
+  def self.transition_spec(src)
+    src = src.to_s.strip
+    return { kind: "none" } if src.empty? || src == "None"
+    src = TRANSITIONS[src] || src
+    m = src.match(/\A(Dissolve|Fade)\s*\((.*)\)\z/m)
+    return nil if m.nil?
+    pos = []
+    kw = {}
+    split_args(m[2]).each do |a|
+      km = a.match(/\A([A-Za-z_]\w*)\s*=\s*(.*)\z/m)
+      if km.nil?
+        pos.push(a)
+      else
+        kw[km[1]] = km[2].strip
+      end
+    end
+    if m[1] == "Dissolve"
+      f = transition_frames(pos[0] || kw["time"])
+      return f.nil? ? nil : { kind: "dissolve", frames: f }
+    end
+    o = transition_frames(pos[0] || kw["out_time"])
+    h = transition_frames(pos[1] || kw["hold_time"])
+    i = transition_frames(pos[2] || kw["in_time"])
+    return nil if o.nil? || h.nil? || i.nil?
+    { kind: "fade", out: o, hold: h, in: i, color: literal_of(kw["color"]) || "#000" }
+  end
+
+  # Seconds as a literal ("0.5", "1", ".25") to whole frames; nil otherwise.
+  def self.transition_frames(secs)
+    s = secs.to_s.strip
+    return nil unless s.match?(/\A(\d+\.?\d*|\.\d+)\z/)
+    (s.to_f * TRANSITION_FPS).round.to_i
+  end
+
+  # Built-in position transforms (renpy.org/doc/html/transforms.html
+  # #built-in-transforms) as [xpos, xanchor, ypos, yanchor] in halves of the
+  # screen / image size, so placement stays integer: xalign a is
+  # xpos = xanchor = a. `default` is what a show without `at` gets.
+  TRANSFORMS = {
+    "default" => [1, 1, 2, 2],
+    "center" => [1, 1, 2, 2],
+    "left" => [0, 0, 2, 2],
+    "right" => [2, 2, 2, 2],
+    "truecenter" => [1, 1, 1, 1],
+    "top" => [1, 1, 0, 0],
+    "topleft" => [0, 0, 0, 0],
+    "topright" => [2, 2, 0, 0],
+    "offscreenleft" => [0, 2, 2, 2],
+    "offscreenright" => [2, 0, 2, 2],
+  }.freeze
+
+  # Top-left [x, y] of an img_w x img_h image under transform name on a
+  # scr_w x scr_h screen, or nil for a transform not in TRANSFORMS.
+  def self.place(name, img_w, img_h, scr_w, scr_h)
+    t = TRANSFORMS[name]
+    return nil if t.nil?
+    [(scr_w * t[0] - img_w * t[1]) / 2, (scr_h * t[2] - img_h * t[3]) / 2]
+  end
+
+  # Breaks styled text runs ([[text, style], ...], flow markers already
+  # dropped) into rows no wider than width: at spaces, at "\n", and between
+  # any two characters of 3+ bytes in UTF-8 (CJK has no spaces to break at).
+  # A word wider than a whole row breaks at a character. The caller owns
+  # the font metrics: measure.call(text, style) is the drawn width. Returns
+  # rows of [[text, style], ...]; adjacent runs of one style are merged.
+  def self.wrap_segments(segs, width, measure)
+    rows = [[]]
+    x = 0
+    segs.each do |seg|
+      st = seg[1]
+      wrap_tokens(seg[0]).each do |tok|
+        if tok == "\n"
+          rows.push([])
+          x = 0
+          next
+        end
+        space = tok.end_with?(" ")
+        word = space ? tok[0, tok.size - 1] : tok
+        unless word.empty?
+          ww = measure.call(word, st)
+          if x > 0 && x + ww > width
+            rows.push([])
+            x = 0
+          end
+          if ww > width
+            k = 0
+            while k < word.size
+              c = word[k]
+              cw = measure.call(c, st)
+              if x > 0 && x + cw > width
+                rows.push([])
+                x = 0
+              end
+              wrap_push(rows.last, c, st)
+              x += cw
+              k += 1
+            end
+          else
+            wrap_push(rows.last, word, st)
+            x += ww
+          end
+        end
+        # Wraps happen only before a word, so a space ends its row and never
+        # starts a wrapped one.
+        next unless space
+        wrap_push(rows.last, " ", st)
+        x += measure.call(" ", st)
+      end
+    end
+    rows
+  end
+
+  # Wrapped rows cut into pages of at most max_rows each, for a say window
+  # that cannot grow to show them all. A cap below 1 still yields one row a
+  # page, so confirming always makes progress.
+  def self.paginate(rows, max_rows)
+    n = max_rows < 1 ? 1 : max_rows
+    return [rows] if rows.size <= n
+    pages = []
+    i = 0
+    while i < rows.size
+      pages.push(rows[i, n])
+      i += n
+    end
+    pages
+  end
+
+  # Index of the first NVL line to keep when lines of these pixel heights
+  # (oldest first, the newest last) share a page avail pixels tall: 0 when
+  # they all fit, else the newest alone -- the page clears rather than scrolls.
+  def self.nvl_page_start(heights, avail)
+    sum = 0
+    heights.each { |h| sum += h }
+    sum <= avail || heights.size <= 1 ? 0 : heights.size - 1
+  end
+
+  # Words with their one trailing space, "\n", and each 3+-byte character
+  # on its own.
+  def self.wrap_tokens(str)
+    out = []
+    buf = ""
+    i = 0
+    while i < str.size
+      c = str[i]
+      if c == "\n" || c.bytesize >= 3
+        out.push(buf) unless buf.empty?
+        out.push(c)
+        buf = ""
+      elsif c == " "
+        out.push(buf + " ")
+        buf = ""
+      else
+        buf += c
+      end
+      i += 1
+    end
+    out.push(buf) unless buf.empty?
+    out
+  end
+
+  def self.wrap_push(row, text, style)
+    last = row.last
+    if !last.nil? && last[1] == style
+      last[0] = last[0] + text
+    else
+      row.push([text, style])
+    end
   end
 
   # A quoted Python string literal's text: \n, \t, \\ and the escaped quote
@@ -608,12 +882,14 @@ module Renpy
   end
 
   # One slot as {"pc" => n, "call" => [..], "bg" => rel,
-  # "shown" => [tag:rel, ...], "vars" => [[name, repr], ...]}, or nil when
-  # there is none. A var's repr is read back with Renpy::Expr.value.
+  # "shown" => [[tag, rel], ...], "at" => [[tag, transform], ...],
+  # "vars" => [[name, repr], ...]}, or nil when there is none. `at` lines are
+  # separate from `shown` so a slot written before positions existed still
+  # loads (every tag at default). A var's repr is read back with Renpy::Expr.value.
   def self.parse_save(dir, slot)
     path = slot_path(dir, slot)
     return nil unless File.exist?(path)
-    state = { "call" => [], "shown" => [], "vars" => [] }
+    state = { "call" => [], "shown" => [], "at" => [], "vars" => [] }
     File.open(path, "r") do |f|
       f.each_line do |l|
         l = l.chomp
@@ -626,6 +902,9 @@ module Renpy
         when "shown"
           tag, rel = v.split(":", 2)
           state["shown"].push([tag, rel])
+        when "at"
+          tag, name = v.split(":", 2)
+          state["at"].push([tag, name])
         when "var"
           name, repr = v.split(":", 2)
           state["vars"].push([name, repr]) unless repr.nil?
@@ -641,8 +920,10 @@ module Renpy
   # flattened into one statement list the way Ren'Py combines all files
   # into a single script (first label definition wins).
   class Project
-    attr_reader :dir, :stmts, :labels, :defines, :defaults, :images, :unknowns,
-                :rpyc_only, :rpa_files, :archives
+    # rpyc_only: loose .rpyc files with no .rpy. compiled: the .rpyc scripts
+    # that loaded; compiled_failed: [name, message] for those that did not.
+    attr_reader :dir, :stmts, :labels, :defines, :defaults, :images, :unknowns, :transforms, :screens,
+                :rpyc_only, :rpa_files, :archives, :compiled, :compiled_failed
 
     def self.project?(dir)
       game = "#{dir}/game"
@@ -665,9 +946,13 @@ module Renpy
       @defaults = {}
       @images = {}
       @unknowns = []
+      @transforms = {}
+      @screens = {}
       @rpyc_only = []
       @rpa_files = []
       @archives = {}
+      @compiled = []
+      @compiled_failed = []
       load_scripts
     end
 
@@ -741,24 +1026,56 @@ module Renpy
           $stderr.puts "[RENPY] game/#{e}: #{err.message}"
         end
       end
-      rpy.sort.each do |e|
-        src = read("game/#{e}")
-        sc = Script.parse(src, e)
-        base = @stmts.size
-        sc.stmts.each { |s| @stmts.push(s) }
-        sc.labels.each { |k, v| @labels[k] = base + v unless @labels.key?(k) }
-        sc.defines.each { |k, v| @defines[k] = v }
-        sc.defaults.each { |k, v| @defaults[k] = v }
-        # An image statement names a file (possibly quoted) for the image;
-        # store it unquoted so the runtime can join it onto the game dir.
-        sc.images.each { |k, v| @images[k] = v.gsub(/\A["']|["']\z/, "") }
-        sc.unknowns.each { |u| @unknowns.push(u) }
-      end
-      have_rpy = {}
-      rpy.each { |e| have_rpy[e.sub(/\.rpy\z/, "")] = true }
+      # One script per game-relative name, combined in name order as Ren'Py
+      # does: a .rpy wins over its .rpyc, a loose .rpyc over an archived one.
+      units = {}
+      rpy.each { |e| units[e.sub(/\.rpy\z/, "")] = [e] }
       rpyc.sort.each do |e|
-        @rpyc_only.push(e) unless have_rpy[e.sub(/\.rpyc\z/, "")]
+        base = e.sub(/\.rpyc\z/, "")
+        next if units.key?(base)
+        @rpyc_only.push(e)
+        units[base] = [e]
       end
+      @archives.each do |file, a|
+        a.entries.each_key do |m|
+          next unless m.end_with?(".rpyc")
+          base = m.sub(%r{\Agame/}, "").sub(/\.rpyc\z/, "")
+          units[base] = [m, file, a] unless units.key?(base)
+        end
+      end
+      units.keys.sort.each do |base|
+        e, file, a = units[base]
+        sc = e.end_with?(".rpy") ? Script.parse(read("game/#{e}"), e) : load_compiled(e, file, a)
+        merge(sc) unless sc.nil?
+      end
+    end
+
+    # A .rpyc that cannot be read is recorded and logged, never half-run.
+    def load_compiled(member, file, archive)
+      name = archive.nil? ? "game/#{member}" : "game/#{file}:#{member}"
+      bytes = archive.nil? ? read("game/#{member}") : archive.read(member)
+      sc = Compiled.load(bytes, name)
+      @compiled.push(name)
+      sc
+    rescue Error => err
+      # Compiled's and Archive's messages already start with the file name.
+      @compiled_failed.push([name, err.message])
+      $stderr.puts "[RENPY] #{err.message}"
+      nil
+    end
+
+    def merge(sc)
+      base = @stmts.size
+      sc.stmts.each { |s| @stmts.push(s) }
+      sc.labels.each { |k, v| @labels[k] = base + v unless @labels.key?(k) }
+      sc.defines.each { |k, v| @defines[k] = v }
+      sc.defaults.each { |k, v| @defaults[k] = v }
+      # An image statement names a file (possibly quoted) for the image;
+      # store it unquoted so the runtime can join it onto the game dir.
+      sc.images.each { |k, v| @images[k] = v.to_s.gsub(/\A["']|["']\z/, "") }
+      sc.unknowns.each { |u| @unknowns.push(u) }
+      sc.transforms.each { |k, v| @transforms[k] = v }
+      sc.screens.each { |k, v| @screens[k] = v }
     end
   end
 end

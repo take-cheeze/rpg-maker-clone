@@ -15,13 +15,17 @@
 # through dialogue, pick the second menu entry) and asserts the probe
 # reports playing out the right branch as [RENPY-CHOICE-PLAY].
 #
-# Usage: [RENPY_MODE=play|choice] ./scripts/renpy/boot_check.bash [server_num]
+# With RENPY_MODE=rpyc (bed scripts/renpy/fixtures/rpyc) the script exists
+# only as compiled .rpyc files: they must load and reach the first line.
+#
+# Usage: [RENPY_MODE=play|choice|refusal|continue|rpyc] \
+#   ./scripts/renpy/boot_check.bash [server_num] [bed]
 #   server_num  xvfb-run --server-num to use (default 116, 117 for the choice
 #               mode in CI; see the reserved numbers note in CMakeLists.txt:
 #               exe_open=99, render_probe=98, audio_probe=97, error_dump=96,
 #               MV smokes=100..108, rpg2k boot=109, MZ=111,
 #               rpgxp boot=112..115, alloc=122, RGSSAD=120, so 116/117 are
-#               free).
+#               free; refusal/continue/rpyc use 118/119/124).
 
 set -u
 SERVER_NUM="${1:-116}"
@@ -44,7 +48,7 @@ run_engine() {
     "--server-args=-screen 0 640x480x24" \
     "$BIN" --test_play "$@" --timeout_ms=6000 \
     --game_dir "$BED" 2>&1)" || RC=$?
-  echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-HIDE|RENPY-WITH|RENPY-SAVE|RENPY-CONTINUE|RENPY-LOAD|RENPY-SLOTS|RENPY-RESTORE|RENPY-NVL|RENPY-IF|RENPY-WHILE|RENPY-VAR|RENPY-PY|RENPY-SPEAKER' || true
+  echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-AT|RENPY-ATL|RENPY-WRAP|RENPY-OVERFLOW|RENPY-HIDE|RENPY-WITH|RENPY-SAVE|RENPY-CONTINUE|RENPY-LOAD|RENPY-SLOTS|RENPY-RESTORE|RENPY-NVL|RENPY-IF|RENPY-WHILE|RENPY-VAR|RENPY-PY|RENPY-SPEAKER|RENPY-SCREEN' || true
 }
 
 if [ "$MODE" = "continue" ]; then
@@ -56,6 +60,7 @@ if [ "$MODE" = "continue" ]; then
   run_engine --renpy_continue_test
   echo "$OUT" | grep -q '\[RENPY-CONTINUE\] slot=1 pc=' || { echo "boot_check: Continue read no save; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-RESTORE\] pc=' || { echo "boot_check: state not restored; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -q '\[RENPY-AT\] eileen default 628,688' || { echo "boot_check: sprite position not restored; full output:"; echo "$OUT"; exit 1; }
   # The bed's two `default`s are saved and restored; its `define` is not.
   echo "$OUT" | grep -q '\[RENPY-RESTORE\] pc=.* vars=2' || { echo "boot_check: store not restored; full output:"; echo "$OUT"; exit 1; }
   rm -rf "$BED/save"
@@ -76,9 +81,21 @@ if [ "$MODE" = "refusal" ]; then
   # ends non-zero, so it can never be mistaken for a game that started.
   echo "$OUT" | grep -q 'refusing to run a compiled-only tree' || { echo "boot_check: no refusal line; full output:"; echo "$OUT"; exit 1; }
   [ "$RC" -ne 0 ] || { echo "boot_check: refused tree exited 0; full output:"; echo "$OUT"; exit 1; }
+elif [ "$MODE" = "rpyc" ]; then
+  echo "$OUT" | grep -q 'game/script.rpyc: compiled script loaded' || { echo "boot_check: script.rpyc not loaded; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -q '\[RENPY-BG\] bg room -> game/bg.png' || { echo "boot_check: compiled image statement not drawn; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -q '\[RENPY-DIALOGUE\] Eileen: Compiled hello.' || { echo "boot_check: compiled dialogue missing; full output:"; echo "$OUT"; exit 1; }
 elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -q '\[RENPY-CHOICE-PLAY\] picked="Go right"' || { echo "boot_check: second choice not picked; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q 'dialogue="Eileen: You went right."' || { echo "boot_check: right branch dialogue missing; full output:"; echo "$OUT"; exit 1; }
+  # The 24x32 sprite re-shown `at left` on the 1280x720 screen: x 0,
+  # bottom-aligned; the long bed line wraps onto more than one row.
+  echo "$OUT" | grep -q '\[RENPY-AT\] eileen left 0,688' || { echo "boot_check: sprite not moved to left; full output:"; echo "$OUT"; exit 1; }
+  # `at slide`: the bed's ATL transform runs from `left` to xalign 1.0.
+  echo "$OUT" | grep -q '\[RENPY-ATL\] eileen slide: linear 0.05 xalign 1.0 (0,688 -> 1256,688)' || { echo "boot_check: ATL step not run; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -q '\[RENPY-ATL\] eileen slide: end at 1256,688' || { echo "boot_check: ATL did not finish; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -q '\[RENPY-WRAP\] [2-9] rows' || { echo "boot_check: long line not wrapped; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -q '\[RENPY-OVERFLOW\] page 2/2' || { echo "boot_check: overlong line not paged; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-HIDE\] eileen' || { echo "boot_check: sprite not hidden on the way to the menu; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-NVL\] nvl show' || { echo "boot_check: nvl show not applied; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-NVL\] 2 lines' || { echo "boot_check: nvl page not accumulated; full output:"; echo "$OUT"; exit 1; }
@@ -104,16 +121,28 @@ elif [ "$MODE" = "choice" ]; then
   # the NVL page outside `nvl show`, a string speaker and centered resolve.
   echo "$OUT" | grep -q '\[RENPY-DIALOGUE\] Eileen: Tagged .* wait\. And more\.' || { echo "boot_check: extend not appended; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-SPEAKER\] s -> "Sam" kind=nvl color=#ffc8c8' || { echo "boot_check: NVL character not resolved; full output:"; echo "$OUT"; exit 1; }
-  echo "$OUT" | grep -q '\[RENPY-NVL\] 1 line$' || { echo "boot_check: NVL character line not on the NVL page; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -q '\[RENPY-NVL\] 1 line,' || { echo "boot_check: NVL character line not on the NVL page; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-DIALOGUE\] Sylvie: A string speaker\.' || { echo "boot_check: string speaker missing; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-DIALOGUE\] Centered text\.' || { echo "boot_check: centered line missing; full output:"; echo "$OUT"; exit 1; }
+  # call screen: the probe's confirm tap picks the first live textbutton,
+  # whose action list sets a variable and returns into the script.
+  echo "$OUT" | grep -q '\[RENPY-SCREEN\] show hud' || { echo "boot_check: screen not shown; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -q '\[RENPY-SCREEN\] call pick "Happy"' || { echo "boot_check: screen button not picked; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -q '\[RENPY-SCREEN\] action Return(1)' || { echo "boot_check: screen Return not run; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -q '\[RENPY-DIALOGUE\] Eileen: Screen returned 1, mood happy\.' || { echo "boot_check: screen result not in the store; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -q '\[RENPY-SCREEN\] hide hud' || { echo "boot_check: screen not hidden; full output:"; echo "$OUT"; exit 1; }
 else
   echo "$OUT" | grep -q '\[RENPY-SCENE\] start' || { echo "boot_check: no start scene; full output:"; echo "$OUT"; exit 1; }
+  # The line is "[greeting].", set by the sample's init python block.
   echo "$OUT" | grep -q '\[RENPY-DIALOGUE\] Eileen: Hello, world\.' || { echo "boot_check: no dialogue line by the resolved speaker; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-SPEAKER\] e -> "Eileen" kind=adv color=#c8ffc8' || { echo "boot_check: speaker not resolved; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-BG\] bg room -> game/images/bg room.png' || { echo "boot_check: background not drawn from images tree; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-SHOW\] eileen happy -> game/images/eileen happy.png' || { echo "boot_check: sprite not shown; full output:"; echo "$OUT"; exit 1; }
-  echo "$OUT" | grep -q '\[RENPY-WITH\] dissolve (instant cut; not blended)' || { echo "boot_check: with-clause transition not logged; full output:"; echo "$OUT"; exit 1; }
+  # No `at`: Ren'Py's default transform, bottom-centred (1280x720, 24x32).
+  echo "$OUT" | grep -q '\[RENPY-AT\] eileen default 628,688' || { echo "boot_check: sprite not placed at default; full output:"; echo "$OUT"; exit 1; }
+  # The scene's `with dissolve` blends over 0.5s; with no input it runs out.
+  echo "$OUT" | grep -q '\[RENPY-WITH\] dissolve 30 frames' || { echo "boot_check: with-clause dissolve not started; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -q '\[RENPY-WITH\] done at 30/30' || { echo "boot_check: dissolve did not run to its end; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-WITH\] none (instant)' || { echo "boot_check: with None not logged; full output:"; echo "$OUT"; exit 1; }
 fi
 echo "boot_check: ok ($MODE)"

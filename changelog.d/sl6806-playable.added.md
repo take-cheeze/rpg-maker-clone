@@ -1,0 +1,1 @@
+- SL6806: Nepheshel plays at a usable speed: a flash cache for the card game's database, maps and pictures (`wio_bitmaps.bin`), files written to the TF card over USB serial (`serial_upload.py --put`), 157 KiB more heap, the hot engine code really in SRAM, and a sampling profiler (`PROFILE_HZ`).

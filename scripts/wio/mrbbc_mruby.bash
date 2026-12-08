@@ -169,6 +169,6 @@ rm -f "$wio_out/lib/libmruby.a"
 # 8. Populate include/ with mruby_compat headers + mrbrt.h (needed by mruby_types.h).
 cp -r "$compat"/* "$wio_out/include/"
 cp "$rt/mrbrt.h" "$wio_out/include/"
-# Adjust mruby_types.h's relative include ("../mrbrt.h" -> "mrbrt.h") in the staged copy.
-sed -i 's|#include "../mrbrt.h"|#include "mrbrt.h"|' "$wio_out/include/mruby_types.h"
+# Adjust relative includes ("../mrbrt.h" -> "mrbrt.h") in the staged copy.
+sed -i 's|#include "../mrbrt.h"|#include "mrbrt.h"|' "$wio_out/include"/*.h
 echo "mrbbc wio libmruby.a built: $wio_out/lib/libmruby.a"

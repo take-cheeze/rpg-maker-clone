@@ -1,0 +1,1 @@
+- SL6806: the game firmware plays the game in `/rpg2k` on the player's TF card (FAT16/FAT32, Japanese file names), read-only.

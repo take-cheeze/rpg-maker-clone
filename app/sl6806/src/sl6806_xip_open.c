@@ -11,7 +11,8 @@
 // +0x20 = 0x02A6BDEB, IO2/IO3 pads on function 2) is 1.9 times as fast again. QE is non-volatile and set once, outside
 // this firmware (app/sl6806/README.md); a chip without it stays on single-line reads.
 //
-// Last, the hot code's flash image is copied to SRAM (sl6806.ld, HOT_RAM).
+// Last, the hot code's flash image is copied to SRAM (sl6806.ld, HOT_RAM), and .lowbss, which _start does not know,
+// is zeroed (SRAM_MAP).
 
 #include <stdint.h>
 
@@ -76,6 +77,15 @@ __attribute__((naked, used, section(".text._xip_open"))) void sl6806_xip_open(vo
       "str r3, [r1], #4\n"
       "b 1b\n"
       "2:\n"
+      "ldr r1, =__lowbss_start__\n"
+      "ldr r2, =__lowbss_end__\n"
+      "movs r3, #0\n"
+      "3:\n"
+      "cmp r1, r2\n"
+      "bhs 4f\n"
+      "str r3, [r1], #4\n"
+      "b 3b\n"
+      "4:\n"
       "dsb\n"
       "isb\n"
       "b _start\n"

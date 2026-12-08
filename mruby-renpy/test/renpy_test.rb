@@ -182,6 +182,40 @@ assert "Renpy::Expr gives None for what it cannot evaluate" do
   assert_nil Renpy::Expr.value("len(x)", {})
   assert_nil Renpy::Expr.value("1 +", {})
   assert_nil Renpy::Expr.value("'a' < 1", {})
+  assert_nil Renpy::Expr.value("foo(1)", {})
+  assert_nil Renpy::Expr.value("[1][3]", {})
+  assert_nil Renpy::Expr.value("int('x')", {})
+end
+
+assert "Renpy::Expr calls builtins and subscripts" do
+  st = { "s" => "abc", "l" => [3, 1, 2], "d" => { "k" => 5 } }
+  assert_equal 3, Renpy::Expr.value("len(s)", st)
+  assert_equal "3x", Renpy::Expr.value("str(len(l)) + 'x'", st)
+  assert_equal(-12, Renpy::Expr.value("int(' -12 ')", st))
+  assert_equal 2.5, Renpy::Expr.value("float('2.5')", st)
+  assert_equal 4, Renpy::Expr.value("abs(-4)", st)
+  assert_equal 1, Renpy::Expr.value("min(l)", st)
+  assert_equal 3, Renpy::Expr.value("max(1, 3, 2)", st)
+  assert_equal 2, Renpy::Expr.value("round(2.5)", st)
+  assert_equal true, Renpy::Expr.value("bool(l)", st)
+  assert_equal "c", Renpy::Expr.value("s[-1]", st)
+  assert_equal "bc", Renpy::Expr.value("s[1:]", st)
+  assert_equal 5, Renpy::Expr.value("d['k']", st)
+  assert_equal({ "a" => [1] }, Renpy::Expr.value("{'a': [1]}", st))
+  r = Renpy::Expr.value("renpy.random.randint(1, 6)", st)
+  assert_true r >= 1 && r <= 6
+  assert_true [3, 1, 2].include?(Renpy::Expr.value("renpy.random.choice(l)", st))
+end
+
+assert "Renpy::Python runs assignments, calls and if, skips the rest" do
+  st = { "l" => [] }
+  lines = [[0, "x = 2"], [0, "x *= 3  # six"], [0, "l.append(x)"], [0, "if x > 5:"],
+           [4, "y = 'big'"], [0, "else:"], [4, "y = 'small'"], [0, "def f():"], [4, "return 1"],
+           [0, "renpy.pause()"]]
+  assert_equal %w[x x y], Renpy::Python.run(lines, st)
+  assert_equal 6, st["x"]
+  assert_equal [6], st["l"]
+  assert_equal "big", st["y"]
 end
 
 assert "Renpy::Expr truthiness and repr round trip" do
@@ -231,6 +265,251 @@ assert "Renpy::Archive refuses non-RPA files" do
   assert_raise(Renpy::Error) { Renpy::Archive.new(__FILE__) }
 end
 
+assert "Renpy::Unpickler reads signed and long integers without bignums" do
+  # BININT -2, LONG1 0xff (-1), LONG1 0x00 0x80 (-32768), LONG1 5 bytes (raw)
+  blob = ("\x80\x02" "\x28" "\x4a\xfe\xff\xff\xff" "\x8a\x01\xff" "\x8a\x02\x00\x80" \
+          "\x8a\x05\xef\xbe\xad\xde\x00" "\x74" "\x2e").b
+  v = Renpy::Unpickler.new(blob).run
+  assert_equal [-2, -1, -32768, true], [v[0], v[1], v[2], v[3].is_a?(Renpy::PyObject)]
+  assert_equal "builtins.int", v[3].cls
+end
+
+assert "Renpy::Unpickler rebuilds objects as data and maps containers" do
+  # GLOBAL renpy.ast Say, EMPTY_TUPLE, NEWOBJ, EMPTY_DICT, "what"="hi",
+  # BUILD; then REDUCE builtins.set(["a"]) -- a list, never a call.
+  blob = ("\x80\x02" "\x28" "\x63renpy.ast\nSay\n" "\x29\x81" "\x7d\x8c\x04what\x8c\x02hi\x73" "\x62" \
+          "\x63builtins\nset\n" "\x5d\x8c\x01a\x61\x85\x52" "\x74" "\x2e").b
+  say, set = Renpy::Unpickler.new(blob).run
+  assert_equal ["renpy.ast.Say", "Say", "hi"], [say.cls, say.short, say["what"]]
+  assert_equal ["a"], set
+end
+
+assert "Renpy::Unpickler keeps a non-dict BUILD state whole" do
+  # PyCode-style tuple state (1, "x = 1").
+  blob = ("\x80\x02" "\x63renpy.ast\nPyCode\n" "\x29\x81" "\x4b\x01\x8c\x05x = 1\x86" "\x62" "\x2e").b
+  code = Renpy::Unpickler.new(blob).run
+  assert_equal [1, "x = 1"], code.state
+end
+
+assert "Renpy::Unpickler refuses an unset memo slot" do
+  assert_raise(Renpy::Error) { Renpy::Unpickler.new("\x80\x02\x68\x05\x2e".b).run }
+end
+
+# ---- Compiled (.rpyc) --------------------------------------------------------
+# A protocol-4 pickle of (data, [Label start: Say, Menu, Return]) in Ren'Py 8's
+# cslot state shape, as scripts/renpy/gen_rpyc_fixture.py writes it.
+RPYC_TEST_AST = (
+  "\x80\x04\x95\xf1\x01\x00\x00\x00\x00\x00\x00\x7d\x5d\x8c\x09\x72" \
+  "\x65\x6e\x70\x79\x2e\x61\x73\x74\x94\x8c\x05\x4c\x61\x62\x65\x6c" \
+  "\x93\x29\x81\x4e\x7d\x28\x8c\x08\x66\x69\x6c\x65\x6e\x61\x6d\x65" \
+  "\x94\x8c\x0f\x67\x61\x6d\x65\x2f\x73\x63\x72\x69\x70\x74\x2e\x72" \
+  "\x70\x79\x94\x8c\x0a\x6c\x69\x6e\x65\x6e\x75\x6d\x62\x65\x72\x94" \
+  "\x4b\x01\x8c\x0a\x63\x6f\x6c\x5f\x6f\x66\x66\x73\x65\x74\x94\x4b" \
+  "\x00\x8c\x04\x6e\x65\x78\x74\x94\x4e\x8c\x05\x5f\x6e\x61\x6d\x65" \
+  "\x8c\x05\x73\x74\x61\x72\x74\x8c\x05\x62\x6c\x6f\x63\x6b\x5d\x28" \
+  "\x68\x00\x8c\x03\x53\x61\x79\x93\x94\x29\x81\x4e\x7d\x28\x68\x01" \
+  "\x68\x02\x68\x03\x4b\x02\x68\x04\x4b\x00\x68\x05\x4e\x8c\x03\x77" \
+  "\x68\x6f\x94\x8c\x01\x65\x8c\x04\x77\x68\x61\x74\x94\x8c\x02\x68" \
+  "\x69\x8c\x05\x77\x69\x74\x68\x5f\x94\x4e\x8c\x0a\x61\x74\x74\x72" \
+  "\x69\x62\x75\x74\x65\x73\x94\x4e\x75\x86\x62\x68\x00\x8c\x04\x4d" \
+  "\x65\x6e\x75\x93\x29\x81\x4e\x7d\x28\x68\x01\x68\x02\x68\x03\x4b" \
+  "\x03\x68\x04\x4b\x00\x68\x05\x4e\x8c\x05\x69\x74\x65\x6d\x73\x5d" \
+  "\x28\x8c\x01\x61\x8c\x04\x54\x72\x75\x65\x5d\x68\x00\x8c\x04\x4a" \
+  "\x75\x6d\x70\x93\x29\x81\x4e\x7d\x28\x68\x01\x68\x02\x68\x03\x4b" \
+  "\x04\x68\x04\x4b\x00\x68\x05\x4e\x8c\x06\x74\x61\x72\x67\x65\x74" \
+  "\x8c\x01\x78\x8c\x0a\x65\x78\x70\x72\x65\x73\x73\x69\x6f\x6e\x94" \
+  "\x89\x8c\x0c\x67\x6c\x6f\x62\x61\x6c\x5f\x6c\x61\x62\x65\x6c\x8c" \
+  "\x00\x75\x86\x62\x61\x87\x8c\x01\x62\x8c\x10\x72\x65\x6e\x70\x79" \
+  "\x2e\x61\x73\x74\x73\x75\x70\x70\x6f\x72\x74\x8c\x06\x50\x79\x45" \
+  "\x78\x70\x72\x93\x8c\x01\x66\x68\x02\x4b\x01\x87\x81\x5d\x68\x06" \
+  "\x29\x81\x4e\x7d\x28\x68\x01\x68\x02\x68\x03\x4b\x06\x68\x04\x4b" \
+  "\x00\x68\x05\x4e\x68\x07\x4e\x68\x08\x8c\x02\x62\x21\x68\x09\x4e" \
+  "\x68\x0a\x4e\x75\x86\x62\x61\x87\x65\x8c\x03\x73\x65\x74\x4e\x68" \
+  "\x09\x4e\x8c\x0b\x68\x61\x73\x5f\x63\x61\x70\x74\x69\x6f\x6e\x89" \
+  "\x8c\x09\x61\x72\x67\x75\x6d\x65\x6e\x74\x73\x4e\x8c\x0e\x69\x74" \
+  "\x65\x6d\x5f\x61\x72\x67\x75\x6d\x65\x6e\x74\x73\x4e\x75\x86\x62" \
+  "\x68\x00\x8c\x06\x52\x65\x74\x75\x72\x6e\x93\x29\x81\x4e\x7d\x28" \
+  "\x68\x01\x68\x02\x68\x03\x4b\x07\x68\x04\x4b\x00\x68\x05\x4e\x68" \
+  "\x0b\x4e\x75\x86\x62\x65\x75\x86\x62\x61\x86\x2e").b
+
+def rpyc_node(cls, attrs)
+  n = Renpy::PyObject.new("renpy.ast.#{cls}", [])
+  attrs.each { |k, v| n.attrs[k] = v }
+  n
+end
+
+assert "Renpy::Compiled translates a pickled label, say and menu" do
+  pair = Renpy::Unpickler.new(RPYC_TEST_AST).run
+  sc = Renpy::Compiled.new(pair[1], "t.rpyc")
+  got = sc.stmts.map { |s| [s.kind, s.indent, s.text, s.who] }
+  want = [[:label, 0, "start", nil], [:say, 4, "hi", "e"], [:menu, 4, nil, nil],
+          [:choice, 8, "a", nil], [:jump, 12, "x", nil], [:choice, 8, "b", "f"],
+          [:say, 12, "b!", nil], [:return, 4, nil, nil]]
+  assert_equal want, got
+  assert_equal 0, sc.labels["start"]
+  assert_equal 2, sc.stmts[1].line_no
+end
+
+assert "Renpy::Compiled unwraps init statements and splits python" do
+  code = Renpy::PyObject.new("renpy.ast.PyCode", [])
+  code.state = [1, "a = 1\nb = 2"]
+  one = Renpy::PyObject.new("renpy.ast.PyCode", [])
+  one.state = [1, "c = 3"]
+  expr = Renpy::PyObject.new("renpy.ast.PyCode", [])
+  expr.state = [1, Renpy::PyObject.new("renpy.astsupport.PyExpr", ["Character('E')", "f", 1])]
+  nodes = [
+    rpyc_node("Init", "priority" => 0, "block" => [rpyc_node("Define", "varname" => "e", "store" => "store", "code" => expr)]),
+    rpyc_node("Init", "priority" => -1, "block" => [rpyc_node("Python", "code" => code)]),
+    rpyc_node("Python", "code" => one),
+    rpyc_node("Init", "priority" => 0, "block" => [rpyc_node("Pass", {}), rpyc_node("Pass", {})])
+  ]
+  sc = Renpy::Compiled.new(nodes)
+  got = sc.stmts.map { |s| [s.kind, s.indent, s.text] }
+  want = [[:define, 0, "e"], [:python_line, 0, "init -1 python:"], [:python_line, 4, "a = 1"],
+          [:python_line, 4, "b = 2"], [:assign, 0, "c"], [:init_begin, 0, "init:"]]
+  assert_equal want, got
+  assert_equal "Character('E')", sc.defines["e"]
+end
+
+assert "Renpy::Compiled maps user statements, with and if like the .rpy parser" do
+  nodes = [
+    rpyc_node("UserStatement", "line" => "window show"),
+    rpyc_node("UserStatement", "line" => "call screen pick"),
+    rpyc_node("With", "expr" => "None", "paired" => "fade"),
+    rpyc_node("Show", "imspec" => [["eileen", "happy"], nil, "e", ["right"], nil, nil, []]),
+    rpyc_node("With", "expr" => "fade", "paired" => nil),
+    rpyc_node("If", "entries" => [["x", [rpyc_node("Return", {})]], ["True", [rpyc_node("Pass", {})]]]),
+    rpyc_node("Screen", {})
+  ]
+  sc = Renpy::Compiled.new(nodes)
+  got = sc.stmts.map { |s| [s.kind, s.indent, s.text] }
+  want = [[:window, 0, "show"], [:unknown, 0, "call screen pick"], [:show, 0, "eileen happy as e at right"],
+          [:with, 0, "fade"], [:if, 0, "x"], [:return, 4, nil], [:else, 0, nil],
+          [:unknown, 0, "renpy.ast.Screen statement"]]
+  assert_equal want, got
+  assert_equal 2, sc.unknowns.size
+end
+
+assert "Renpy::Compiled.slot1 reads the RPC2 table and passes legacy files" do
+  body = "ZZ"
+  table = [1, 46, 2, 0, 0, 0, 0, 0, 0].map { |w| [w & 0xff, (w >> 8) & 0xff, 0, 0].map(&:chr).join }.join
+  file = "RENPY RPC2" + table + body
+  assert_equal "ZZ", Renpy::Compiled.slot1(file, "t")
+  assert_equal "raw", Renpy::Compiled.slot1("raw", "t")
+  assert_raise(Renpy::Error) { Renpy::Compiled.slot1("RENPY RPC2" + "\0" * 12, "t") }
+end
+
+# ---- Layout -----------------------------------------------------------------
+
+assert "Renpy.place puts the built-in transforms on screen" do
+  assert_equal [628, 688], Renpy.place("default", 24, 32, 1280, 720)
+  assert_equal [628, 688], Renpy.place("center", 24, 32, 1280, 720)
+  assert_equal [0, 688], Renpy.place("left", 24, 32, 1280, 720)
+  assert_equal [1256, 688], Renpy.place("right", 24, 32, 1280, 720)
+  assert_equal [628, 344], Renpy.place("truecenter", 24, 32, 1280, 720)
+  assert_equal [628, 0], Renpy.place("top", 24, 32, 1280, 720)
+  assert_equal [0, 0], Renpy.place("topleft", 24, 32, 1280, 720)
+  assert_equal [1256, 0], Renpy.place("topright", 24, 32, 1280, 720)
+  assert_equal [-24, 688], Renpy.place("offscreenleft", 24, 32, 1280, 720)
+  assert_equal [1280, 688], Renpy.place("offscreenright", 24, 32, 1280, 720)
+  assert_nil Renpy.place("sideways", 24, 32, 1280, 720)
+end
+
+assert "Renpy.show_at reads the at clause" do
+  assert_equal [], Renpy.show_at("eileen happy")
+  assert_equal ["left"], Renpy.show_at("eileen happy at left")
+  assert_equal ["left", "Position(xalign=0.3, yalign=1)"],
+               Renpy.show_at("eileen at left, Position(xalign=0.3, yalign=1) with dissolve")
+end
+
+assert "Renpy.transition_spec reads Dissolve and Fade" do
+  assert_equal({ kind: "dissolve", frames: 30 }, Renpy.transition_spec("dissolve"))
+  assert_equal({ kind: "dissolve", frames: 60 }, Renpy.transition_spec("Dissolve(1.0)"))
+  assert_equal({ kind: "fade", out: 30, hold: 0, in: 30, color: "#000" }, Renpy.transition_spec("fade"))
+  assert_equal({ kind: "fade", out: 30, hold: 60, in: 15, color: "#fff" },
+               Renpy.transition_spec('Fade(0.5, 1, 0.25, color="#fff")'))
+  assert_equal({ kind: "none" }, Renpy.transition_spec("None"))
+  assert_nil Renpy.transition_spec("pixellate")
+  assert_nil Renpy.transition_spec("Dissolve(t)")
+  assert_equal "dissolve", Renpy.with_clause("bg room with dissolve")
+  assert_nil Renpy.with_clause("eileen happy at left")
+end
+
+# ---- ATL ----------------------------------------------------------------------
+
+assert "Renpy::Script reads transform and show ATL blocks" do
+  src = "transform slide:\n    left\n    linear 1.0 xalign 1.0\n    repeat\n" \
+        "label start:\n    show e:\n        alpha 0.5\n    \"hi\"\n"
+  sc = Renpy::Script.parse(src, "t.rpy")
+  assert_equal [:transform, :label, :show, :say], sc.stmts.map(&:kind)
+  assert_equal [[:inherit, "left"],
+                [:interp, "linear", 1.0, [["xpos", 1.0], ["xanchor", 1.0]], "linear 1.0 xalign 1.0"],
+                [:repeat, nil]], sc.transforms["slide"]
+  assert_equal "e", sc.stmts[2].text
+  assert_equal [[:set, [["alpha", 0.5]]]], sc.transforms[sc.stmts[2].who]
+end
+
+assert "Renpy::ATL.parse_line reads the statement subset" do
+  assert_equal [:pause, 0.5], Renpy::ATL.parse_line("0.5")
+  assert_equal [:pause, 2.0], Renpy::ATL.parse_line("pause 2")
+  assert_equal [:repeat, 3], Renpy::ATL.parse_line("repeat 3")
+  assert_equal [:set, [["xpos", 10], ["ypos", 0.5]]], Renpy::ATL.parse_line("pos (10, 0.5)")
+  assert_equal [:set, [["xpos", 0.0], ["xanchor", 0.0], ["ypos", 1.0], ["yanchor", 1.0]]],
+               Renpy::ATL.parse_line("align (0.0, 1.0)")
+  assert_nil Renpy::ATL.parse_line("rotate 45")
+  assert_nil Renpy::ATL.parse_line("linear xpos 1")
+end
+
+assert "Renpy::ATL steps linear and eased moves by frame time" do
+  ins = [[:inherit, "left"], [:interp, "linear", 1.0, [["xpos", 1.0], ["xanchor", 1.0]], "linear 1.0 xalign 1.0"],
+         [:interp, "ease", 1.0, [["alpha", 0.0]], "ease 1.0 alpha 0.0"]]
+  pl = Renpy::ATL.new(Renpy::ATL.expand(ins, {}), "e t", 1280, 720, 24, 32).advance(0.0)
+  assert_equal [0, 688, 255, 1.0], pl.sprite
+  pl.advance(0.5)
+  assert_equal [628, 688, 255, 1.0], pl.sprite
+  pl.advance(0.75)
+  assert_equal 1256, pl.sprite[0]
+  assert_equal 218, pl.sprite[2]
+  assert_false pl.done?
+  pl.advance(1.0)
+  assert_true pl.done?
+  assert_equal [1256, 688, 0, 1.0], pl.sprite
+end
+
+WRAP_MEASURE = lambda { |s, _st| s.size * 10 }
+
+assert "Renpy.wrap_segments breaks at spaces" do
+  rows = Renpy.wrap_segments([["aaa bbb ccc", {}]], 70, WRAP_MEASURE)
+  assert_equal [[["aaa bbb ", {}]], [["ccc", {}]]], rows
+end
+
+assert "Renpy.wrap_segments honours newlines and splits overlong words" do
+  assert_equal [[["ab", {}]], [["cd", {}]]], Renpy.wrap_segments([["ab\ncd", {}]], 100, WRAP_MEASURE)
+  rows = Renpy.wrap_segments([["abcdefgh", {}]], 30, WRAP_MEASURE)
+  assert_equal ["abc", "def", "gh"], rows.map { |r| r[0][0] }
+end
+
+assert "Renpy.wrap_segments keeps styles per run" do
+  b = { bold: true }
+  rows = Renpy.wrap_segments([["aa ", {}], ["bb", b], [" cc", {}]], 1000, WRAP_MEASURE)
+  assert_equal [[["aa ", {}], ["bb", b], [" cc", {}]]], rows
+  rows = Renpy.wrap_segments([["aa ", {}], ["bb", b], [" cc", {}]], 50, WRAP_MEASURE)
+  assert_equal [[["aa ", {}], ["bb", b], [" ", {}]], [["cc", {}]]], rows
+  assert_equal [[]], Renpy.wrap_segments([], 50, WRAP_MEASURE)
+end
+
+assert "Renpy.paginate splits rows past the cap" do
+  assert_equal [[1, 2, 3]], Renpy.paginate([1, 2, 3], 3)
+  assert_equal [[1, 2], [3]], Renpy.paginate([1, 2, 3], 2)
+  assert_equal [[1], [2]], Renpy.paginate([1, 2], 0)
+end
+
+assert "Renpy.nvl_page_start clears the page when the new line overflows" do
+  assert_equal 0, Renpy.nvl_page_start([30, 30], 60)
+  assert_equal 2, Renpy.nvl_page_start([30, 30, 1], 60)
+  assert_equal 0, Renpy.nvl_page_start([100], 60)
+end
+
 # ---- Speakers ---------------------------------------------------------------
 
 assert "Renpy::Script keeps a string speaker quoted" do
@@ -268,4 +547,37 @@ assert "Renpy.speaker follows a redefined narrator and stops kind cycles" do
            "a" => 'Character("A", kind=b)', "b" => "Character(kind=a)" }
   assert_equal({ name: nil, kind: "nvl" }, Renpy.speaker(defs, nil))
   assert_equal "A", Renpy.speaker(defs, "a")[:name]
+end
+
+# ---- Screens --------------------------------------------------------------
+
+assert "Renpy::Script reads screen blocks and screen statements" do
+  src = "screen ask(x=1):\n    frame:\n        xalign 0.5\n        vbox:\n            spacing 4\n" \
+        "            text \"Hi [n]\"\n            textbutton \"Go\" action Return(1)\n" \
+        "            if n > 1:\n                textbutton \"Big\" action Jump(\"b\")\n            use other\n" \
+        "label start:\n    show screen ask\n    call screen ask(2)\n    hide screen ask\n"
+  sc = Renpy::Script.parse(src)
+  assert_equal [:label, :show_screen, :call_screen, :hide_screen], sc.stmts.map(&:kind)
+  assert_equal ["ask", "ask", "ask"], sc.stmts[1..3].map(&:text)
+  assert_equal 0, sc.unknowns.size
+  ask = sc.screens["ask"]
+  assert_equal ["use (line 10)"], ask.ignored
+  assert_equal({ "xalign" => "0.5" }, ask.root.children[0].props)
+  assert_equal [[:text, "Hi 1"], [:space, 4], [:button, "Go", "Return(1)"]],
+               Renpy.screen_rows(ask.root, { "n" => 1 })
+  assert_equal [:button, "Big", 'Jump("b")'], Renpy.screen_rows(ask.root, { "n" => 2 }).last
+end
+
+assert "Renpy.screen_actions splits action lists" do
+  assert_equal [["Return", ["1"]]], Renpy.screen_actions("Return(1)")
+  assert_equal [["SetVariable", ['"v"', "[1, 2]"]], ["Return", []]],
+               Renpy.screen_actions('[SetVariable("v", [1, 2]), Return()]')
+  assert_equal [["None", nil]], Renpy.screen_actions("None")
+end
+
+assert "Renpy.screen_origin honors align and pixel or fraction pos" do
+  root = Renpy::Script.parse("screen s():\n    xpos 10\n    ypos 0.5\n    text \"a\"\n").screens["s"].root
+  assert_equal [10, 360], Renpy.screen_origin(root, 100, 100, 1280, 720, {})
+  root = Renpy::Script.parse("screen s():\n    text \"a\"\n").screens["s"].root
+  assert_equal [590, 310], Renpy.screen_origin(root, 100, 100, 1280, 720, {})
 end
