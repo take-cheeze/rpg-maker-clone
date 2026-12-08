@@ -890,8 +890,9 @@
   list enumerate`, `renpy.random.randint/choice/random` and a few
   list/str/dict methods. Other Python (`class`, `try`, other modules and
   calls) is skipped with a log line. Compiled `.rpyc` scripts (loose or inside `.rpa`
-  archives) run when there is no `.rpy` of the same name; a tree where no
-  script loads is refused.
+  archives) run when there is no `.rpy` of the same name, their `transform`,
+  `show ...:` ATL and `screen` blocks included; a tree where no script loads
+  is refused.
   `ruby scripts/renpy/testbed_check.rb path/to/Project` parses every
   script and reports what the subset skips.
 - Saves go to `save/<n>.rpysave` in the project: slot 1 is an autosave at

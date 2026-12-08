@@ -452,11 +452,11 @@ assert "Renpy::Compiled maps user statements, with and if like the .rpy parser" 
   ]
   sc = Renpy::Compiled.new(nodes)
   got = sc.stmts.map { |s| [s.kind, s.indent, s.text] }
-  want = [[:window, 0, "show"], [:unknown, 0, "call screen pick"], [:show, 0, "eileen happy as e at right"],
+  want = [[:window, 0, "show"], [:call_screen, 0, "pick"], [:show, 0, "eileen happy as e at right"],
           [:with, 0, "fade"], [:if, 0, "x"], [:return, 4, nil], [:else, 0, nil],
           [:unknown, 0, "renpy.ast.Screen statement"]]
   assert_equal want, got
-  assert_equal 2, sc.unknowns.size
+  assert_equal 1, sc.unknowns.size
 end
 
 assert "Renpy::Compiled.slot1 reads the RPC2 table and passes legacy files" do
@@ -722,6 +722,101 @@ assert "Renpy::Compiled translates parameters, arguments, captions and translati
   old = rpyc_node("ParameterInfo", "parameters" => [["a", nil], ["b", "1"]], "extrapos" => "rest", "extrakw" => nil)
   sc = Renpy::Compiled.new([rpyc_node("Label", "name" => "l", "parameters" => old, "block" => [])])
   assert_equal "a, b=1, *rest", sc.stmts[0].who
+end
+
+# renpy.atl / renpy.sl2.slast nodes, located like Ren'Py's (file, line).
+def py_node(cls, line, attrs)
+  n = Renpy::PyObject.new(cls, [])
+  n.attrs[cls.start_with?("renpy.atl.") ? "loc" : "location"] = ["t.rpy", line]
+  attrs.each { |k, v| n.attrs[k] = v }
+  n
+end
+
+def atl_mp(line, warper, duration, props, exprs = [])
+  py_node("renpy.atl.RawMultipurpose", line, "warper" => warper, "duration" => duration, "properties" => props,
+                                             "expressions" => exprs, "splines" => [], "revolution" => nil,
+                                             "circles" => "0", "warp_function" => nil)
+end
+
+COMPILED_ATL_SRC = "transform slide:\n    xalign 0.0\n    linear 1.0 xalign 1.0 alpha 0.5\n    pause 0.5\n" \
+                   "    block:\n        alpha 1.0\n    repeat 2\nlabel start:\n    show eileen happy:\n" \
+                   "        ease 0.5 pos (0.25, 1.0)\n        0.5\n        slide\n"
+
+assert "Renpy::Compiled reads Transform and show ATL blocks like the source" do
+  block = lambda { |line, stmts| py_node("renpy.atl.RawBlock", line, "statements" => stmts, "animation" => false) }
+  slide = block.call(1, [
+    atl_mp(2, nil, "0", [["xalign", "0.0"]]),
+    atl_mp(3, "linear", "1.0", [["xalign", "1.0"], ["alpha", "0.5"]]),
+    atl_mp(4, "pause", "0.5", []),
+    block.call(5, [atl_mp(6, nil, "0", [["alpha", "1.0"]])]),
+    py_node("renpy.atl.RawRepeat", 7, "repeats" => "2")
+  ])
+  show = block.call(9, [atl_mp(10, "ease", "0.5", [["pos", "(0.25, 1.0)"]]),
+                        atl_mp(11, nil, "0", [], [["0.5", nil]]), atl_mp(12, nil, "0", [], [["slide", nil]])])
+  nodes = [
+    rpyc_node("Init", "priority" => 0, "block" => [rpyc_node("Transform", "linenumber" => 1, "varname" => "slide",
+                                                                          "atl" => slide, "parameters" => nil)]),
+    rpyc_node("Label", "linenumber" => 8, "name" => "start", "parameters" => nil, "block" => [
+      rpyc_node("Show", "linenumber" => 9, "imspec" => [["eileen", "happy"], nil, nil, [], nil, nil, []], "atl" => show)
+    ])
+  ]
+  sc = Renpy::Compiled.new(nodes, "t.rpyc")
+  src = Renpy::Script.parse(COMPILED_ATL_SRC, "t.rpy")
+  assert_equal src.stmts.map { |s| [s.kind, s.indent, s.text] }, sc.stmts.map { |s| [s.kind, s.indent, s.text] }
+  assert_equal src.transforms["slide"], sc.transforms["slide"]
+  assert_equal "t.rpyc:9", sc.stmts[2].who
+  assert_equal src.transforms[src.stmts[2].who], sc.transforms[sc.stmts[2].who]
+  assert_equal src.unknowns.map { |u| u[1..] }, sc.unknowns.map { |u| u[1..] }
+  odd = block.call(1, [py_node("renpy.atl.RawSomething", 2, {})])
+  sc = Renpy::Compiled.new([rpyc_node("Transform", "varname" => "odd", "atl" => odd)], "t.rpyc")
+  assert_equal [], sc.transforms["odd"]
+  assert_equal [["t.rpyc", 2, "atl: renpy.atl.RawSomething not read"]], sc.unknowns
+end
+
+COMPILED_SCREEN_SRC = "screen hud():\n    modal True\n    vbox xalign 0.5 spacing 4:\n" \
+                      "        text \"Score [score]\" size 20\n        if score > 1:\n" \
+                      "            textbutton \"Go\" action Jump(\"x\")\n        else:\n" \
+                      "            null height 10\n        $ y = 1\n        add \"a.png\"\n"
+
+def screen_shape(node)
+  [node.kind, node.arg, node.props, node.line_no, node.children.map { |c| screen_shape(c) }]
+end
+
+assert "Renpy::Compiled reads SL2 screens like the source" do
+  sl = lambda do |line, fn, style, pos, kw, kids = []|
+    py_node("renpy.sl2.slast.SLDisplayable", line, "displayable" => Renpy::PyGlobal.new(fn), "style" => style,
+                                                   "positional" => pos, "keyword" => kw, "children" => kids)
+  end
+  blk = lambda { |line, kids| py_node("renpy.sl2.slast.SLBlock", line, "keyword" => [], "children" => kids) }
+  code = Renpy::PyObject.new("renpy.ast.PyCode", [])
+  code.state = [1, "y = 1"]
+  vbox = sl.call(3, "renpy.display.layout.MultiBox", "vbox", [], [["xalign", "0.5"], ["spacing", "4"]], [
+    sl.call(4, "renpy.text.text.Text", "text", ['"Score [score]"'], [["size", "20"]]),
+    py_node("renpy.sl2.slast.SLIf", 5, "entries" => [
+      ["score > 1", blk.call(5, [sl.call(6, "renpy.ui._textbutton", "button", ['"Go"'], [["action", 'Jump("x")']])])],
+      [nil, blk.call(7, [sl.call(8, "renpy.display.layout.Null", "default", [], [["height", "10"]])])]
+    ]),
+    py_node("renpy.sl2.slast.SLPython", 9, "code" => code),
+    sl.call(10, "renpy.sl2.sldisplayables.sl2add", nil, ['"a.png"'], [])
+  ])
+  screen = py_node("renpy.sl2.slast.SLScreen", 1, "name" => "hud", "parameters" => nil,
+                                                  "keyword" => [["modal", "True"]], "children" => [vbox])
+  sc = Renpy::Compiled.new([rpyc_node("Init", "priority" => -500, "block" => [
+                             rpyc_node("Screen", "linenumber" => 1, "screen" => screen)
+                           ])], "t.rpyc")
+  src = Renpy::Script.parse(COMPILED_SCREEN_SRC, "t.rpy")
+  assert_equal [], sc.stmts
+  assert_equal screen_shape(src.screens["hud"].root), screen_shape(sc.screens["hud"].root)
+  assert_equal src.screens["hud"].ignored, sc.screens["hud"].ignored
+  old = Renpy::PyObject.new("renpy.ast.PyCode", [])
+  old.state = [1, "vbox:\n    text \"Hi\"\n"]
+  sc = Renpy::Compiled.new([rpyc_node("Screen", "screen" => py_node("renpy.screenlang.ScreenLangScreen", 1,
+                                                                    "name" => "old", "code" => old))])
+  assert_equal :text, sc.screens["old"].root.children[0].children[0].kind
+  sc = Renpy::Compiled.new([rpyc_node("Screen", "screen" => py_node("renpy.sl2.slast.SLScreen", 1, "name" => "x",
+                                                                    "children" => [py_node("renpy.sl2.slast.SLOdd", 2, {})]))])
+  assert_equal [[:screen, "x", {}, 0, []]], [screen_shape(sc.screens["x"].root)]
+  assert_equal [["<rpyc>", 2, "screen: renpy.sl2.slast.SLOdd not read"]], sc.unknowns
 end
 
 ImageProject = Struct.new(:images, :dir)
