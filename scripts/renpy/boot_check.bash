@@ -48,7 +48,7 @@ run_engine() {
     "--server-args=-screen 0 640x480x24" \
     "$BIN" --test_play "$@" --timeout_ms=6000 \
     --game_dir "$BED" 2>&1)" || RC=$?
-  echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-AT|RENPY-ATL|RENPY-WRAP|RENPY-OVERFLOW|RENPY-HIDE|RENPY-WITH|RENPY-SAVE|RENPY-CONTINUE|RENPY-LOAD|RENPY-SLOTS|RENPY-RESTORE|RENPY-NVL|RENPY-IF|RENPY-WHILE|RENPY-VAR|RENPY-PY|RENPY-PERSISTENT|RENPY-SPEAKER|RENPY-SCREEN|RENPY-PAUSE|RENPY-WINDOW|RENPY-TEXT|RENPY-IMAGE|RENPY-LABEL|RENPY-CALL|RENPY-MENU|RENPY-SIDE' || true
+  echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-AT|RENPY-ATL|RENPY-WRAP|RENPY-OVERFLOW|RENPY-HIDE|RENPY-WITH|RENPY-MOVE|RENPY-SAVE|RENPY-CONTINUE|RENPY-LOAD|RENPY-SLOTS|RENPY-RESTORE|RENPY-NVL|RENPY-IF|RENPY-WHILE|RENPY-VAR|RENPY-PY|RENPY-PERSISTENT|RENPY-SPEAKER|RENPY-SCREEN|RENPY-PAUSE|RENPY-WINDOW|RENPY-TEXT|RENPY-IMAGE|RENPY-LABEL|RENPY-CALL|RENPY-MENU|RENPY-SIDE' || true
 }
 
 if [ "$MODE" = "continue" ]; then
@@ -94,6 +94,12 @@ elif [ "$MODE" = "choice" ]; then
   # `at slide`: the bed's ATL transform runs from `left` to xalign 1.0.
   echo "$OUT" | grep -q '\[RENPY-ATL\] eileen slide: linear 0.05 xalign 1.0 (0,688 -> 1256,688)' || { echo "boot_check: ATL step not run; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-ATL\] eileen slide: end at 1256,688' || { echo "boot_check: ATL did not finish; full output:"; echo "$OUT"; exit 1; }
+  # `with move` slides the sprite from default to left; `moveinright` brings
+  # it in past the right edge; `scene ... with wipeleft` wipes over stills.
+  echo "$OUT" | grep -qF '[RENPY-MOVE] eileen 628,688 -> 0,688' || { echo "boot_check: move transition did not slide; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-WITH] move linear 30 frames' || { echo "boot_check: move transition not started; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-MOVE] eileen 1280,688 -> 1256,688' || { echo "boot_check: moveinright did not enter from the edge; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-WITH] crop wipeleft 60 frames' || { echo "boot_check: wipeleft not started; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-WRAP\] [2-9] rows' || { echo "boot_check: long line not wrapped; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-OVERFLOW\] page 2/2' || { echo "boot_check: overlong line not paged; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-HIDE\] eileen' || { echo "boot_check: sprite not hidden on the way to the menu; full output:"; echo "$OUT"; exit 1; }

@@ -463,9 +463,10 @@ module Renpy
   def self.transition_spec(src)
     src = src.to_s.strip
     return { kind: "none" } if src.empty? || src == "None"
-    src = TRANSITIONS[src] || src
+    src = TRANSITIONS[src] || MORE_TRANSITIONS[src] || src
     m = src.match(/\A(Dissolve|Fade)\s*\((.*)\)\z/m)
-    return nil if m.nil?
+    # Moves, wipes, slides and the approximated ones (transition.rb).
+    return motion_spec(src) if m.nil?
     pos = []
     kw = {}
     split_args(m[2]).each do |a|

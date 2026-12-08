@@ -370,7 +370,9 @@ module RGSS
     end
   end
   class Viewport < Stub; end
-  class Sprite < Stub; end
+  class Sprite < Stub
+    attr_accessor :x, :y
+  end
   class Window < Stub; end
   class Bitmap < Stub; end
   class Rect < Stub; end
@@ -419,6 +421,7 @@ module RGSS
   end
 end
 load File.join(mrblib, 'runtime.rb')
+load File.join(mrblib, 'transition.rb')
 load File.join(mrblib, 'controls.rb')
 FLOW_SRC = <<~RPY
   define max = 3
@@ -855,7 +858,7 @@ spec_errors = []
   "Dissolve(time=.25)" => { kind: "dissolve", frames: 15 },
   "fade" => { kind: "fade", out: 30, hold: 0, in: 30, color: "#000" },
   'Fade(0.5, 1, 0.5, color="#fff")' => { kind: "fade", out: 30, hold: 60, in: 30, color: "#fff" },
-  "None" => { kind: "none" }, "pixellate" => nil, "Dissolve(t)" => nil, "Fade(0.5)" => nil }.each do |src, want|
+  "None" => { kind: "none" }, "zoomin" => nil, "Dissolve(t)" => nil, "Fade(0.5)" => nil }.each do |src, want|
   got = Renpy.transition_spec(src)
   spec_errors.push "transition_spec #{src.inspect}: #{got.inspect}" unless got == want
 end
@@ -872,7 +875,7 @@ Dir.mktmpdir do |tmp|
         "b"
         with Fade(0.1, 0.0, 0.1)
         "c"
-        with pixellate
+        with zoomin
         "d"
         with dissolve
   RPY
@@ -894,7 +897,7 @@ Dir.mktmpdir do |tmp|
   want = ["[RENPY-WITH] dissolve 30 frames", "[RENPY-WITH] done at 30/30", "[RENPY-DIALOGUE] a",
           "[RENPY-WITH] dissolve 6 frames (slow)", "[RENPY-WITH] done at 6/6", "[RENPY-DIALOGUE] b",
           "[RENPY-WITH] fade 6+0+6 frames (Fade(0.1, 0.0, 0.1))", "[RENPY-WITH] skipped at 1/12",
-          "[RENPY-DIALOGUE] c", "[RENPY-WITH] pixellate (instant cut; not blended)", "[RENPY-DIALOGUE] d",
+          "[RENPY-DIALOGUE] c", "[RENPY-WITH] zoomin (instant cut; not blended)", "[RENPY-DIALOGUE] d",
           "[RENPY-WITH] dissolve 30 frames", "[RENPY-WITH] done at 30/30"]
   got = log.lines.map(&:chomp).select { |l| l.start_with?("[RENPY-WITH]", "[RENPY-DIALOGUE]") }
   spec_errors.push "transition run #{got.inspect}" unless got == want
@@ -905,6 +908,105 @@ if spec_errors.empty?
   puts "  ok: Dissolve/Fade specs, blends held across frames, skipped by confirm"
 else
   spec_errors.each { |m| warn "  FAIL #{m}" }
+  exit 1
+end
+
+# Move, wipe, slide and punch transitions (transition.rb): the specs, the
+# still placement, and sprites sliding between their old and new places.
+mot_errors = []
+{ "move" => { kind: "move", frames: 30, warp: "linear", enter: nil, leave: nil },
+  "ease" => { kind: "move", frames: 30, warp: "ease", enter: nil, leave: nil },
+  "moveinright" => { kind: "move", frames: 30, warp: "linear", enter: "right", leave: nil },
+  "easeoutleft" => { kind: "move", frames: 30, warp: "ease", enter: nil, leave: "left" },
+  "MoveTransition(0.25, enter=offscreentop)" => { kind: "move", frames: 15, warp: "linear", enter: "top", leave: nil },
+  "wipeleft" => { kind: "crop", frames: 60, mode: "wipeleft" },
+  'CropMove(0.5, "irisout")' => { kind: "crop", frames: 30, mode: "irisout" },
+  "CropMove(1.0)" => { kind: "crop", frames: 60, mode: "slideright" },
+  "pushup" => { kind: "crop", frames: 60, mode: "pushup" },
+  "vpunch" => { kind: "punch", frames: 17, axis: "y" },
+  "pixellate" => { kind: "dissolve", frames: 60, approx: "Pixellate approximated as a dissolve" },
+  "ComposeTransition(dissolve, before=x)" => { kind: "dissolve", frames: 30,
+                                               approx: "ComposeTransition: before/after not applied" },
+  'MultipleTransition([False, dissolve, "bg", wipeleft, True])' =>
+    { kind: "crop", frames: 60, mode: "wipeleft",
+      approx: "MultipleTransition: intermediate scenes skipped; last transition only" },
+  'CropMove(1.0, "bogus")' => nil, "MoveTransition(t)" => nil }.each do |src, want|
+  got = Renpy.transition_spec(src)
+  mot_errors.push "transition_spec #{src.inspect}: #{got.inspect}" unless got == want
+end
+{ ["wipeleft", 0.5] => [[0, 0, 0, 0, 50, 40], nil],
+  ["wiperight", 0.5] => [[50, 0, 50, 0, 50, 40], nil],
+  ["slideleft", 0.25] => [[0, 0, 0, 0, 100, 40], [75, 0, 0, 0, 100, 40]],
+  ["pushdown", 0.5] => [[0, 20, 0, 0, 100, 40], [0, -20, 0, 0, 100, 40]],
+  ["irisout", 0.5] => [[0, 0, 0, 0, 100, 40], [25, 10, 25, 10, 50, 20]],
+  ["irisin", 0.5] => [[25, 10, 25, 10, 50, 20], nil] }.each do |(mode, p), want|
+  got = Renpy.crop_frame(mode, p, 100, 40)
+  mot_errors.push "crop_frame #{mode} #{p}: #{got.inspect}" unless got == want
+end
+punch = [0, 3, 6, 9, 12].map { |f| Renpy.punch_offset(f) }
+mot_errors.push "punch_offset #{punch.inspect}" unless punch == [10, 0, -10, 0, 10]
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    image a = "a.png"
+    image b = "b.png"
+    label start:
+        show a at left
+        "a"
+        show a at right with move
+        "b"
+        show b at center with moveinright
+        "c"
+        hide b with moveoutleft
+        "d"
+        scene with wipeleft
+        "e"
+        with vpunch
+        "f"
+        with move
+        "g"
+  RPY
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  mid = nil
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    tap = lambda do
+      RGSS::Input.key = RGSS::Input::C
+      scene.update
+      RGSS::Input.key = nil
+    end
+    tap.call
+    15.times { scene.update }
+    mid = scene.instance_variable_get(:@shown)["a"].x
+    15.times { scene.update }
+    tap.call
+    40.times { scene.update }
+    tap.call
+    40.times { scene.update }
+    tap.call
+    tap.call
+    tap.call
+    20.times { scene.update }
+    tap.call
+  end
+  want = ["[RENPY-DIALOGUE] a", "[RENPY-MOVE] a 0,720 -> 1280,720", "[RENPY-WITH] move linear 30 frames",
+          "[RENPY-WITH] done at 30/30", "[RENPY-DIALOGUE] b", "[RENPY-MOVE] b 1280,720 -> 640,720",
+          "[RENPY-WITH] move linear enter right 30 frames (moveinright)", "[RENPY-WITH] done at 30/30",
+          "[RENPY-DIALOGUE] c", "[RENPY-MOVE] b 640,720 -> 0,720",
+          "[RENPY-WITH] move linear leave left 30 frames (moveoutleft)", "[RENPY-WITH] done at 30/30",
+          "[RENPY-DIALOGUE] d", "[RENPY-WITH] crop wipeleft 60 frames", "[RENPY-WITH] skipped at 1/60",
+          "[RENPY-DIALOGUE] e", "[RENPY-WITH] punch y punch 17 frames (vpunch)", "[RENPY-WITH] done at 17/17",
+          "[RENPY-DIALOGUE] f", "[RENPY-WITH] move: nothing moved (instant)", "[RENPY-DIALOGUE] g"]
+  got = log.lines.map(&:chomp).select { |l| l.start_with?("[RENPY-WITH]", "[RENPY-DIALOGUE]", "[RENPY-MOVE]") }
+  mot_errors.push "motion run #{got.inspect}" unless got == want
+  mot_errors.push "move midpoint x=#{mid.inspect}" unless mid == 640
+end
+if mot_errors.empty?
+  puts "== move/wipe/slide transitions"
+  puts "  ok: MoveTransition/CropMove/PushMove/punch specs, still placement, sprites slid, confirm skips"
+else
+  mot_errors.each { |m| warn "  FAIL #{m}" }
   exit 1
 end
 

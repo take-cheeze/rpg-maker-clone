@@ -901,7 +901,9 @@
   sprites included), R (W/PageDown) opens the history of shown lines, held
   Ctrl skips (all text, not only seen) and A (C key) toggles auto-forward.
 - `with dissolve` / `fade` / `flash`, `Dissolve(t)` and `Fade(out, hold, in)`
-  blend the screen change (confirm skips); other transitions cut instantly.
+  blend the screen change; `move`/`ease`/`movein*`/`moveout*`, wipes, slides,
+  pushes, irises and `vpunch`/`hpunch` animate it (`pixellate` dissolves).
+  Confirm skips; other transitions cut instantly.
 - `pause` / `renpy.pause()` wait for confirm, `pause N` for N seconds (confirm
   skips); `window show/hide/auto` keep or drop the empty say window. In a say
   line `{w}`/`{w=N}` and `{p}` wait mid-line, `{nw}` runs on, `{fast}` skips

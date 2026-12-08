@@ -350,6 +350,8 @@ class RenpyVN
       # The screen before this interaction's visual changes, held for the
       # `with` that blends it away; @trans is the blend in flight.
       @trans_old = nil
+      # Sprite positions at snap_old, for a move transition (transition.rb).
+      @trans_pos = nil
       @trans = nil
       # The modal `call screen` view (screen.rb) and `show screen`s by name.
       @screen_call = nil
@@ -1248,6 +1250,7 @@ class RenpyVN
     # before the change about to run; nil where the backend cannot capture.
     def snap_old
       @trans_old = RGSS::Graphics.snap_to_bitmap
+      @trans_pos = sprite_snapshot
     end
 
     # Starts the blend from the held (or, failing that, current) screen to
@@ -1258,11 +1261,10 @@ class RenpyVN
       old = @trans_old
       @trans_old = nil
       dissolve = !spec.nil? && spec[:kind] == "dissolve"
-      total = 0
-      unless spec.nil? || spec[:kind] == "none"
-        total = dissolve ? spec[:frames] : spec[:out] + spec[:hold] + spec[:in]
-      end
+      total = spec.nil? ? 0 : Renpy.transition_total(spec)
+      $stderr.puts "[RENPY-WITH] #{name}: #{spec[:approx]}" if !spec.nil? && spec.key?(:approx)
       if total <= 0
+        @trans_pos = nil
         old.dispose unless old.nil?
         if spec.nil?
           $stderr.puts "[RENPY-WITH] #{name} (instant cut; not blended)"
@@ -1271,6 +1273,8 @@ class RenpyVN
         end
         return false
       end
+      return start_motion(name, spec, old, total) unless dissolve || spec[:kind] == "fade"
+      @trans_pos = nil
       old = RGSS::Graphics.snap_to_bitmap if old.nil?
       if old.nil?
         $stderr.puts "[RENPY-WITH] #{name}: no screen snapshot on this backend; instant cut"
@@ -1304,6 +1308,7 @@ class RenpyVN
       skip = RGSS::Input.trigger?(RGSS::Input::C) || RGSS::Input.press?(RGSS::Input::CTRL)
       if skip || t[:frame] >= t[:total]
         $stderr.puts "[RENPY-WITH] #{skip ? 'skipped' : 'done'} at #{t[:frame]}/#{t[:total]}"
+        finish_motion(t) if t[:motion]
         [t[:top], t[:plate]].each do |spr|
           next if spr.nil?
           spr.bitmap.dispose
@@ -1321,6 +1326,7 @@ class RenpyVN
     # holds, then drops the still and uncovers the new screen.
     def draw_transition
       t = @trans
+      return draw_motion if t[:motion]
       f = t[:frame]
       sp = t[:spec]
       if sp[:kind] == "dissolve"

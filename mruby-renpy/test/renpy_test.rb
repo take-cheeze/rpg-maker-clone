@@ -498,10 +498,25 @@ assert "Renpy.transition_spec reads Dissolve and Fade" do
   assert_equal({ kind: "fade", out: 30, hold: 60, in: 15, color: "#fff" },
                Renpy.transition_spec('Fade(0.5, 1, 0.25, color="#fff")'))
   assert_equal({ kind: "none" }, Renpy.transition_spec("None"))
-  assert_nil Renpy.transition_spec("pixellate")
+  assert_nil Renpy.transition_spec("zoomin")
   assert_nil Renpy.transition_spec("Dissolve(t)")
   assert_equal "dissolve", Renpy.with_clause("bg room with dissolve")
   assert_nil Renpy.with_clause("eileen happy at left")
+end
+
+assert "Renpy.transition_spec reads moves, wipes, slides and punches" do
+  assert_equal({ kind: "move", frames: 30, warp: "ease", enter: "right", leave: nil },
+               Renpy.transition_spec("easeinright"))
+  assert_equal({ kind: "move", frames: 15, warp: "linear", enter: nil, leave: "top" },
+               Renpy.transition_spec("MoveTransition(0.25, leave=offscreentop)"))
+  assert_equal({ kind: "crop", frames: 60, mode: "slideawaydown" }, Renpy.transition_spec("slideawaydown"))
+  assert_equal({ kind: "crop", frames: 30, mode: "pushleft" }, Renpy.transition_spec('PushMove(0.5, "pushleft")'))
+  assert_equal({ kind: "punch", frames: 17, axis: "x" }, Renpy.transition_spec("hpunch"))
+  assert_equal "dissolve", Renpy.transition_spec("Pixellate(0.5, 4)")[:kind]
+  assert_nil Renpy.transition_spec('CropMove(1.0, "spin")')
+  assert_equal [[0, 0, 0, 0, 100, 30], nil], Renpy.crop_frame("wipeup", 0.25, 100, 40)
+  assert_equal [-20, 5], Renpy.offscreen("left", [7, 5], 20, 10, 100, 40)
+  assert_equal(-10, Renpy.punch_offset(6))
 end
 
 # ---- ATL ----------------------------------------------------------------------
