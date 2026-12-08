@@ -705,9 +705,7 @@ jobs:
           SKIP_SUBMODULES: >-
             3rd/effekseer 3rd/gflags 3rd/ng-log
             3rd/inicpp 3rd/optcarrot
-        run: |
-          ./scripts/checkout-submodules.bash
-          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp
+        run: ./scripts/checkout-submodules.bash
 
       - uses: nixbuild/nix-quick-install-action@v36
       - name: Restore and cache Nix store
@@ -925,9 +923,7 @@ jobs:
           SKIP_SUBMODULES: >-
             3rd/effekseer 3rd/gflags 3rd/ng-log
             3rd/inicpp 3rd/optcarrot
-        run: |
-          ./scripts/checkout-submodules.bash
-          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp
+        run: ./scripts/checkout-submodules.bash
 
       - uses: nixbuild/nix-quick-install-action@v36
       - name: Restore and cache Nix store
@@ -1045,9 +1041,7 @@ jobs:
           SKIP_SUBMODULES: >-
             3rd/effekseer 3rd/gflags 3rd/ng-log
             3rd/inicpp 3rd/optcarrot
-        run: |
-          ./scripts/checkout-submodules.bash
-          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp
+        run: ./scripts/checkout-submodules.bash
 
       - uses: nixbuild/nix-quick-install-action@v36
       - name: Restore and cache Nix store
@@ -1585,9 +1579,7 @@ jobs:
           SKIP_SUBMODULES: >-
             3rd/effekseer 3rd/gflags 3rd/ng-log
             3rd/inicpp 3rd/optcarrot
-        run: |
-          ./scripts/checkout-submodules.bash
-          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp
+        run: ./scripts/checkout-submodules.bash
 
       - uses: actions/setup-python@v7
         with:
@@ -1692,9 +1684,7 @@ jobs:
           SKIP_SUBMODULES: >-
             3rd/effekseer 3rd/gflags 3rd/ng-log
             3rd/inicpp 3rd/optcarrot
-        run: |
-          ./scripts/checkout-submodules.bash
-          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp
+        run: ./scripts/checkout-submodules.bash
 
       - uses: actions/setup-python@v7
         with:
@@ -2130,9 +2120,7 @@ jobs:
           SKIP_SUBMODULES: >-
             3rd/effekseer 3rd/gflags 3rd/ng-log
             3rd/inicpp 3rd/optcarrot
-        run: |
-          ./scripts/checkout-submodules.bash
-          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp
+        run: ./scripts/checkout-submodules.bash
 
       - name: Download the static dispatch lists
         # The cross build leaves the core ROM entries the lists name out of its method tables (build_config.rb).
