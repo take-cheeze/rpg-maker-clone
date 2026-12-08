@@ -636,12 +636,14 @@ end
 module Renpy
   def self.expand_text: (untyped) -> untyped
   def self.find_image: (untyped, untyped, untyped) -> untyped
+  def self.interpolate: (untyped, untyped) -> untyped
   def self.parse_save: (untyped, untyped) -> untyped
   def self.resolve_image: (untyped, untyped) -> untyped
   def self.show_parts: (untyped) -> untyped
   def self.slot_label: (untyped, untyped) -> untyped
   def self.slot_path: (untyped, untyped) -> untyped
   def self.style_of: (untyped) -> untyped
+  def self.substitute: (untyped, untyped) -> untyped
   def self.tag_of: (untyped) -> untyped
 end
 # bc2cpp-native: base_renpy
@@ -664,11 +666,55 @@ end
 class Renpy::Error < StandardError
 end
 # bc2cpp-native: base_renpy
+class Renpy::Expr
+  def cmp_op: () -> untyped
+  def digit?: (untyped) -> untyped
+  def expect: (untyped) -> untyped
+  def ident_char?: (untyped) -> untyped
+  def ident_start?: (untyped) -> untyped
+  def initialize: (untyped) -> untyped
+  def kw?: (untyped, ?untyped) -> untyped
+  def op?: (untyped) -> untyped
+  def parse: () -> untyped
+  def parse_add: () -> untyped
+  def parse_and: () -> untyped
+  def parse_cmp: () -> untyped
+  def parse_items: (untyped) -> untyped
+  def parse_mul: () -> untyped
+  def parse_not: () -> untyped
+  def parse_or: () -> untyped
+  def parse_primary: () -> untyped
+  def parse_unary: () -> untyped
+  def peek: () -> untyped
+  def read_number: (untyped, untyped, untyped) -> untyped
+  def read_string: (untyped, untyped, untyped) -> untyped
+  def tokenize: (untyped) -> untyped
+  def self.binop: (untyped, untyped, untyped) -> untyped
+  def self.compare: (untyped, untyped, untyped) -> untyped
+  def self.contains?: (untyped, untyped) -> untyped
+  def self.eq?: (untyped, untyped) -> untyped
+  def self.evaluate: (untyped, untyped) -> untyped
+  def self.lookup: (untyped, untyped) -> untyped
+  def self.num: (untyped) -> untyped
+  def self.numeric?: (untyped) -> untyped
+  def self.order: (untyped, untyped, untyped) -> untyped
+  def self.quote: (untyped) -> untyped
+  def self.repr: (untyped) -> untyped
+  def self.to_str: (untyped) -> untyped
+  def self.truthy?: (untyped) -> untyped
+  def self.type_name: (untyped) -> untyped
+  def self.value: (untyped, untyped) -> untyped
+end
+# bc2cpp-native: base_renpy
+class Renpy::ExprError < Renpy::Error
+end
+# bc2cpp-native: base_renpy
 class Renpy::Project
   def dir: () -> untyped
   def stmts: () -> untyped
   def labels: () -> untyped
   def defines: () -> untyped
+  def defaults: () -> untyped
   def images: () -> untyped
   def unknowns: () -> untyped
   def rpyc_only: () -> untyped
@@ -686,6 +732,7 @@ class Renpy::Script
   def stmts: () -> untyped
   def labels: () -> untyped
   def defines: () -> untyped
+  def defaults: () -> untyped
   def images: () -> untyped
   def unknowns: () -> untyped
   def classify: (untyped, untyped) -> untyped
@@ -736,13 +783,20 @@ end
 # bc2cpp-native: base_renpy
 class RenpyVN::PlayScene
   def apply_nvl: (untyped) -> untyped
+  def block_end: (untyped) -> untyped
+  def chain_end: (untyped) -> untyped
   def clear_shown: () -> untyped
   def collect_choices: (untyped) -> untyped
   def done?: () -> untyped
   def draw_tagged: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def hide_sprite: (untyped) -> untyped
+  def holds?: (untyped) -> untyped
+  def init_store: () -> untyped
   def initialize: (untyped, untyped, untyped, untyped, ?untyped) -> untyped
+  def leave: (untyped, untyped) -> untyped
+  def next_pc: (untyped) -> untyped
   def nvl_add: (untyped) -> untyped
+  def owners: (untyped) -> untyped
   def parse_audio_opts: (untyped) -> untyped
   def parse_color: (untyped) -> untyped
   def parse_size: (untyped, untyped) -> untyped
@@ -750,7 +804,9 @@ class RenpyVN::PlayScene
   def redraw_nvl: () -> untyped
   def refresh_choices: () -> untyped
   def restore_state: (untyped) -> untyped
+  def run_assign: (untyped, untyped) -> untyped
   def run_audio: (untyped, untyped, untyped) -> untyped
+  def run_if: (untyped) -> untyped
   def save_state: (?untyped) -> untyped
   def set_background: (untyped) -> untyped
   def show_choices: (untyped) -> untyped
