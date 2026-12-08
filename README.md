@@ -915,9 +915,15 @@
   and transforms are skipped with a log. Dialogue and NVL text
   word-wrap to the window (CJK breaks between characters); a say line too
   long for half the screen pages on confirm, and a full NVL page clears.
-- `call screen` / `show screen` / `hide screen` run a basic screen-language
-  subset (boxes, `text`, `textbutton` with `Return`/`Jump`/`SetVariable`
-  actions, `if`), drawn as one vertical stack in a window.
+- `call screen` / `show screen` / `hide screen` run a screen-language subset:
+  `vbox`/`hbox`/`frame`/`window`/`fixed`/`grid`/`side` laid out with their
+  position and size properties, `text`, `textbutton`, `imagebutton`, `add`,
+  `null`, `if`/`for`/`use`/`$`/`default`, `key` (Escape) and `timer`;
+  actions `Return`, `Jump`, `SetVariable`, `SetScreenVariable`, `Show`/`Hide`.
+  The game's own `main_menu` (`Start()`, `ShowMenu("load")`, `Quit()`) and
+  `choice` screens replace the built-in title and menu window when every
+  statement in them is supported; a `say` screen only moves and sizes the
+  built-in dialogue window.
 - Labels take parameters (`label greet(name, polite=True):`, bound for the
   call and restored at its return); `call`/`jump expression`, `call ... from`,
   menu captions and `menu name:` work. `translate` blocks for other languages

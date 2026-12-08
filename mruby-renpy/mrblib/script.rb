@@ -84,7 +84,7 @@ module Renpy
             scr[3].push([ln, indent, body]) unless body.empty?
             next
           end
-          @screens[scr[0]] = Renpy.parse_screen(scr[0], scr[1], scr[3])
+          @screens[scr[0]] = Renpy.parse_screen(scr[0], scr[1], scr[3], scr[4])
           scr = nil
         end
         while !py_stack.empty? && indent <= py_stack.last
@@ -95,8 +95,8 @@ module Renpy
           @stmts.push(stmt)
           next
         end
-        if (m = strip_comment(raw.strip).match(/\Ascreen\s+([A-Za-z_]\w*).*:\z/m))
-          scr = [m[1], ln, indent, []]
+        if (m = strip_comment(raw.strip).match(/\Ascreen\s+([A-Za-z_]\w*)\s*(?:\((.*)\))?[^()]*:\z/m))
+          scr = [m[1], ln, indent, [], m[2]]
           next
         end
         # Only the default language (None) runs; other languages' blocks are
@@ -148,7 +148,7 @@ module Renpy
         _ = block_stack
       end
       end_atl(atl, name) unless atl.nil?
-      @screens[scr[0]] = Renpy.parse_screen(scr[0], scr[1], scr[3]) unless scr.nil?
+      @screens[scr[0]] = Renpy.parse_screen(scr[0], scr[1], scr[3], scr[4]) unless scr.nil?
     end
 
     # Block context of stmt index in a flat list: the enclosing :menu, if any.
@@ -306,8 +306,8 @@ module Renpy
       if (say = split_say(line))
         return mk.call(:say, say[1], say[0])
       end
-      if (m = line.match(/\A(call|show|hide)\s+screen\s+([A-Za-z_]\w*)/))
-        return mk.call(SCREEN_STMTS[m[1]], m[2])
+      if (m = line.match(/\A(call|show|hide)\s+screen\s+([A-Za-z_]\w*)(?:\s*\((.*)\))?/m))
+        return mk.call(SCREEN_STMTS[m[1]], m[2], m[3])
       end
       if (m = line.match(/\Ajump\s+expression\s+(.+?)\s*\z/m))
         return mk.call(:jump_expr, m[1])

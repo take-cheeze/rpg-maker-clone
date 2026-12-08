@@ -143,6 +143,10 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -q '\[RENPY-SCREEN\] action Return(1)' || { echo "boot_check: screen Return not run; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-DIALOGUE\] Eileen: Screen returned 1, mood happy\.' || { echo "boot_check: screen result not in the store; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-SCREEN\] hide hud' || { echo "boot_check: screen not hidden; full output:"; echo "$OUT"; exit 1; }
+  # The bed's own choice and say screens: the menu draws through the
+  # former, the dialogue window takes its place and size from the latter.
+  echo "$OUT" | grep -qF "[RENPY-SCREEN] choice: 2 options through the game's screen" || { echo "boot_check: choice screen not used; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF "[RENPY-SCREEN] say: window 40,520 1200x200 from the game's screen" || { echo "boot_check: say screen not used; full output:"; echo "$OUT"; exit 1; }
   # Script features: a Solid background, a parameterised call whose binding
   # is undone at return, the menu's say caption, a side image and a skipped
   # translate block.

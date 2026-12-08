@@ -620,6 +620,16 @@ end
 
 # ---- Screens --------------------------------------------------------------
 
+SCREEN_CTX = { measure: ->(s, _size) { [s.size * 10, 28] }, image: ->(_n) { [24, 32] } }
+
+def screen_items(screens, name, store, pos = [])
+  sc = screens[name]
+  ctx = { measure: SCREEN_CTX[:measure], image: SCREEN_CTX[:image], store: store, screens: screens,
+          timers: [], keys: [] }
+  scope = Renpy::ScreenScope.new(Renpy.screen_bind(sc, pos, {}, store), store, store)
+  Renpy.screen_layout(sc, scope, ctx, 1280, 720).map { |it| [it.kind, it.x, it.y, it.w, it.h, it.text] }
+end
+
 assert "Renpy::Script reads screen blocks and screen statements" do
   src = "screen ask(x=1):\n    frame:\n        xalign 0.5\n        vbox:\n            spacing 4\n" \
         "            text \"Hi [n]\"\n            textbutton \"Go\" action Return(1)\n" \
@@ -628,13 +638,16 @@ assert "Renpy::Script reads screen blocks and screen statements" do
   sc = Renpy::Script.parse(src)
   assert_equal [:label, :show_screen, :call_screen, :hide_screen], sc.stmts.map(&:kind)
   assert_equal ["ask", "ask", "ask"], sc.stmts[1..3].map(&:text)
+  assert_equal "2", sc.stmts[2].who
   assert_equal 0, sc.unknowns.size
   ask = sc.screens["ask"]
-  assert_equal ["use (line 10)"], ask.ignored
+  assert_equal [], ask.ignored
+  assert_equal [["x", "1"]], ask.params
+  assert_equal ["ask: use other: no such screen"], Renpy.screen_problems(ask, sc.screens)
   assert_equal({ "xalign" => "0.5" }, ask.root.children[0].props)
-  assert_equal [[:text, "Hi 1"], [:space, 4], [:button, "Go", "Return(1)"]],
-               Renpy.screen_rows(ask.root, { "n" => 1 })
-  assert_equal [:button, "Big", 'Jump("b")'], Renpy.screen_rows(ask.root, { "n" => 2 }).last
+  assert_equal [[:frame, 608, 0, 64, 84, nil], [:text, 620, 12, 40, 28, "Hi 1"], [:button, 620, 44, 36, 28, "Go"]],
+               screen_items(sc.screens, "ask", { "n" => 1 })
+  assert_equal [:button, 617, 76, 46, 28, "Big"], screen_items(sc.screens, "ask", { "n" => 2 }).last
 end
 
 assert "Renpy.screen_actions splits action lists" do
@@ -644,11 +657,25 @@ assert "Renpy.screen_actions splits action lists" do
   assert_equal [["None", nil]], Renpy.screen_actions("None")
 end
 
-assert "Renpy.screen_origin honors align and pixel or fraction pos" do
-  root = Renpy::Script.parse("screen s():\n    xpos 10\n    ypos 0.5\n    text \"a\"\n").screens["s"].root
-  assert_equal [10, 360], Renpy.screen_origin(root, 100, 100, 1280, 720, {})
-  root = Renpy::Script.parse("screen s():\n    text \"a\"\n").screens["s"].root
-  assert_equal [590, 310], Renpy.screen_origin(root, 100, 100, 1280, 720, {})
+assert "Renpy.screen_place honors align, anchor and pixel or fraction pos" do
+  assert_equal 10, Renpy.screen_place({ "xpos" => "10" }, {}, "x", 100, 1280)
+  assert_equal 310, Renpy.screen_place({ "ypos" => "0.5", "yanchor" => "0.5" }, {}, "y", 100, 720)
+  assert_equal 590, Renpy.screen_place({ "xalign" => "0.5" }, {}, "x", 100, 1280)
+  assert_equal 620, Renpy.screen_place({ "align" => "(0.5, 1.0)" }, {}, "y", 100, 720)
+  assert_equal 15, Renpy.screen_place({ "pos" => "(20, 0)", "anchor" => "(0.5, 0)", "xoffset" => "5" }, {}, "x", 20, 1280)
+  assert_equal 0, Renpy.screen_place({}, {}, "x", 100, 1280)
+end
+
+assert "Screen layout runs for, use, $, hbox, grid and the choice items" do
+  src = "screen choice(items):\n    hbox:\n        spacing 5\n        for i in items:\n" \
+        "            textbutton i.caption action i.action\n" \
+        "screen g():\n    grid 2 1:\n        use cell(\"a\")\n        use cell(\"bb\")\n" \
+        "screen cell(t):\n    $ u = t + \"!\"\n    text u\n"
+  sc = Renpy::Script.parse(src)
+  items = Renpy.choice_items(["One", "Two"])
+  got = screen_items(sc.screens, "choice", {}, [items])
+  assert_equal [[:button, 0, 0, 46, 28, "One"], [:button, 51, 0, 46, 28, "Two"]], got
+  assert_equal [[:text, 0, 0, 20, 28, "a!"], [:text, 30, 0, 30, 28, "bb!"]], screen_items(sc.screens, "g", {})
 end
 
 # ---- Player controls ---------------------------------------------------------
