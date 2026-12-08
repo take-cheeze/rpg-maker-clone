@@ -75,6 +75,7 @@ label start:
     else:
         e "Too few visits."
     e "Tally [tally]."
+    e "{cps=40}Typed out{/cps}, then the rest at once."
     menu where_to:
         e "Where to?"
         "Secret path" if gold > 100:
