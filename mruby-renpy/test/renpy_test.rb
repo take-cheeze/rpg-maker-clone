@@ -143,9 +143,27 @@ assert "Renpy.expand_text closes unclosed tags at the end" do
   assert_equal [["bold to the end", { bold: true }]], segs
 end
 
-assert "Renpy.expand_text keeps unknown tags literal and drops stray closes" do
-  assert_equal [["a{foo}b", {}]], Renpy.expand_text("a{foo}b")
+assert "Renpy.expand_text reports unknown tags and drops stray closes" do
+  assert_equal [["a", {}], [:unknown, "foo"], ["b", {}]], Renpy.expand_text("a{foo}b")
+  assert_equal [[:unknown, "space"], ["x", {}]], Renpy.expand_text("{space=10}x")
   assert_equal [["ab", {}]], Renpy.expand_text("a{/b}b")
+  assert_equal [["x", { italic: true, underline: true }], ["y", {}]], Renpy.expand_text("{i}{u}x{/u}{/i}{a=l}y{/a}")
+end
+
+assert "Renpy.text_stages cuts a line at its waits" do
+  st = Renpy.text_stages(Renpy.expand_text("one{w}two{w=0.5}three"))
+  assert_equal [[["one", {}]], [:wait, nil]], st[0]
+  assert_equal [[["two", {}]], [:wait, 30]], st[1]
+  assert_equal [[["three", {}]], nil], st[2]
+  st = Renpy.text_stages(Renpy.expand_text("a{p}b{nw}"))
+  assert_equal [[["a", {}]], [:page, nil]], st[0]
+  assert_equal [[["\n", {}], ["b", {}]], :nowait], st[1]
+  assert_equal [[[], nil]], Renpy.text_stages([])
+end
+
+assert "Renpy.text_stages drops waits before {fast}" do
+  st = Renpy.text_stages(Renpy.expand_text("a{w}b{nw}{fast}c{w}d"))
+  assert_equal [[[["a", {}], ["b", {}], ["c", {}]], [:wait, nil]], [[["d", {}]], nil]], st
 end
 
 assert "Renpy.expand_text reports wait, page and nowait markers" do

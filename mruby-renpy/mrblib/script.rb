@@ -708,15 +708,17 @@ module Renpy
   # Text tags (renpy.org/doc/html/text.html) the say renderer draws with a
   # style change. Opening and closing forms share the name.
   TEXT_STYLE_TAGS = %w[b i u s].freeze
-  # Tags whose argument follows an `=`.
-  TEXT_ARG_TAGS = %w[color size font k outlinecolor alpha].freeze
+  # Tags whose argument follows an `=` (and plain). Only color and size are
+  # drawn; the rest are known so they are not logged as unknown.
+  TEXT_ARG_TAGS = %w[color size font k outlinecolor alpha a cps plain].freeze
   # Flow-control tags: they do not style, they pace the text.
-  TEXT_MARKERS = { "w" => :wait, "p" => :page, "nw" => :nowait }.freeze
+  TEXT_MARKERS = { "w" => :wait, "p" => :page, "nw" => :nowait, "fast" => :fast }.freeze
 
   # Expands one string of dialogue into [[text, style], ...] plus marker
   # entries [[:wait, nil], ...], in order. style is a Hash of the attributes
   # active for that run: :bold, :italic, :underline, :strike, :color, :size,
-  # :font. Unknown tags stay literal, as Ren'Py displays them; escapes are
+  # :font. An unknown tag is dropped from the text and reported as
+  # [:unknown, name], so the caller can log it; escapes are
   # \n, \\, \[, \{ and the doubled {{ }}. Pure string logic, unit-tested.
   def self.expand_text(text)
     out = []
@@ -778,9 +780,8 @@ module Renpy
             open_tags.push(tag)
             style = style_of(open_tags)
           else
-            # Unknown tags stay literal in the flow, merged with the text
-            # around them, as Ren'Py displays them.
-            buf += "{" + tag + "}"
+            flush.call
+            out.push([:unknown, tag.split("=", 2)[0]])
           end
         end
       else
@@ -792,7 +793,35 @@ module Renpy
     out
   end
 
-  # :close for /name, :marker for w/p/nw, :style for a known style tag,
+  # A say's expand_text entries cut at its {w}/{p} waits into stages
+  # [[runs, wait], ...]: runs are the styled runs a stage adds; wait ends it,
+  # [:wait|:page, frames] (frames nil: confirm only), nil on the last stage,
+  # or :nowait there for {nw}. {p}'s next stage starts on a new row; {fast}
+  # drops the waits (and {nw}) before it, as Ren'Py starts the line there.
+  def self.text_stages(segs)
+    stages = [[[], nil]]
+    nowait = false
+    segs.each do |seg|
+      kind = seg[0]
+      if seg[1].is_a?(Hash)
+        stages.last[0].push(seg)
+      elsif kind == :wait || kind == :page
+        stages.last[1] = [kind, seg[1].nil? ? nil : transition_frames(seg[1])]
+        stages.push([kind == :page ? [["\n", {}]] : [], nil])
+      elsif kind == :fast
+        runs = []
+        stages.each { |st| runs.concat(st[0]) }
+        stages = [[runs, nil]]
+        nowait = false
+      elsif kind == :nowait
+        nowait = true
+      end
+    end
+    stages.last[1] = :nowait if nowait
+    stages
+  end
+
+  # :close for /name, :marker for w/p/nw/fast, :style for a known style tag,
   # nil for anything else (kept literal).
   def self.tag_of(tag)
     return :close if tag.start_with?("/")

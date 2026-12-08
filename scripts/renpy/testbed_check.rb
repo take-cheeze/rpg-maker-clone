@@ -469,16 +469,18 @@ Dir.mktmpdir do |tmp|
   end
   log = quietly do
     scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> { quit = true })
-    6.times { press.call(RGSS::Input::C) }
+    # The first press ends the leading renpy.pause(1).
+    7.times { press.call(RGSS::Input::C) }
   end
   said = log.lines.grep(/\[RENPY-DIALOGUE\]/).map { |l| l.chomp.sub("[RENPY-DIALOGUE] ", "") }
   want = ["other 1", "two 2", "after 3 c 10", "picked", "end"]
   flow_errors.push "dialogue #{said.inspect}, want #{want.inspect}" unless said == want
   flow_errors.push "hidden choice not reported" unless log.include?("[RENPY-CHOICE] hidden: Hidden (if n < max)")
   skipped = log.lines.grep(/\[RENPY-PY\]/).map(&:chomp)
-  want_skipped = ["[RENPY-PY] skipped: renpy.pause(1) (call to renpy.pause() not supported)",
-                  "[RENPY-PY] skipped: import os (unexpected os)", "[RENPY-PY] skipped: for x in log:"]
+  want_skipped = ["[RENPY-PY] skipped: import os (unexpected os)", "[RENPY-PY] skipped: for x in log:"]
   flow_errors.push "python skips #{skipped.inspect}" unless skipped == want_skipped
+  flow_errors.push "renpy.pause not run" unless log.include?("[RENPY-PAUSE] renpy.pause(1) 60 frames") &&
+                                                 log.include?("[RENPY-PAUSE] confirmed at 0/60")
   flow_errors.push "init python logged as a var" if log.include?("[RENPY-VAR] cap")
   flow_errors.push "python block var not logged" unless log.include?("[RENPY-VAR] bonus = 10")
   flow_errors.push "while exit not logged" unless log.include?("[RENPY-WHILE] line 24: n < max -> false")
@@ -531,6 +533,77 @@ Dir.mktmpdir do |tmp|
     puts "  ok: overlong line paged, confirm advances after the last page"
   else
     page_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
+# Dialogue pacing: timed and click pauses, {w}/{w=N}/{p} stages of one line,
+# {nw} with extend's {fast}, `window show`, and unknown tags logged once.
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    label start:
+        pause 0.1
+        "a{w}b{w=0.05}c{p}d"
+        "x{nw}"
+        extend " y"
+        window show
+        pause
+        "{i}i{/i}{u}u{/u}{s}s{/s}{space=4}{space=2}{foo}z"
+        window hide
+        $ renpy.pause(delay=0.05)
+        pause 0
+        "end"
+        return
+  RPY
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  quit = false
+  shown = []
+  press = lambda do
+    RGSS::Input.key = RGSS::Input::C
+    scene.update
+    RGSS::Input.key = nil
+  end
+  staged = -> { shown.push(scene.instance_variable_get(:@say_shown).map(&:first).join) }
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> { quit = true })
+    6.times { scene.update }
+    staged.call
+    press.call
+    staged.call
+    3.times { scene.update }
+    staged.call
+    press.call
+    staged.call
+    press.call
+    staged.call
+    press.call
+    shown.push(scene.instance_variable_get(:@window_mode))
+    5.times { scene.update }
+    press.call
+    press.call
+    3.times { scene.update }
+    press.call
+  end
+  pace_errors = []
+  want = ["[RENPY-PAUSE] 0.1 6 frames", "[RENPY-PAUSE] done at 6/6", "[RENPY-TEXT] wait",
+          "[RENPY-DIALOGUE] a{w}b{w=0.05}c{p}d", "[RENPY-TEXT] wait 3 frames", "[RENPY-TEXT] page",
+          "[RENPY-TEXT] nowait", "[RENPY-DIALOGUE] x{nw}", "[RENPY-DIALOGUE] x{nw} y",
+          "[RENPY-WINDOW] show", "[RENPY-PAUSE] click until confirm", "[RENPY-PAUSE] confirmed",
+          "[RENPY-TEXT] unknown tag {space} not drawn", "[RENPY-TEXT] unknown tag {foo} not drawn",
+          "[RENPY-DIALOGUE] {i}i{/i}{u}u{/u}{s}s{/s}{space=4}{space=2}{foo}z", "[RENPY-WINDOW] hide",
+          "[RENPY-PAUSE] renpy.pause(delay=0.05) 3 frames", "[RENPY-PAUSE] done at 3/3",
+          "[RENPY-PAUSE] 0 (instant)", "[RENPY-DIALOGUE] end"]
+  got = log.lines.map(&:chomp).select { |l| l.match?(/\A\[RENPY-(PAUSE|TEXT|DIALOGUE|WINDOW)\]/) }
+  pace_errors.push "pacing run #{got.inspect}" unless got == want
+  pace_errors.push "stages shown #{shown.inspect}" unless shown == ["a", "ab", "abc", "abc\nd", "x y", "show"]
+  pace_errors.push "script did not end" unless quit
+  if pace_errors.empty?
+    puts "== dialogue pacing"
+    puts "  ok: pause/renpy.pause timed and by confirm, {w}/{p} stages, {nw}+extend, window, unknown tags"
+  else
+    pace_errors.each { |m| warn "  FAIL #{m}" }
     exit 1
   end
 end
