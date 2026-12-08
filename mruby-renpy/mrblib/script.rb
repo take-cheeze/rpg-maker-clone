@@ -19,11 +19,15 @@ module Renpy
 
   # Statement kinds M1 executes or skips deliberately:
   #   :label :say :menu :choice :scene :show :hide :with :jump :call :return
-  #   :define :image :init_begin (non-python init block, recorded not executed)
-  #   :python_line (`$`, `python:`/`init python:` openers and their bodies --
-  #   skipped, logged) :unknown (logged, skipped)
+  #   :define :default (text = name, who = expression) :image
+  #   :init_begin (non-python init block, recorded not executed)
+  #   :assign (`$ name = expr`; `+=`/`-=` are folded into the expression)
+  #   :if :elif :while (text = condition) :else -- blocks by indentation
+  #   :choice (who = its `if` condition, or nil)
+  #   :python_line (other `$` lines, `python:`/`init python:` openers and
+  #   their bodies -- skipped, logged) :unknown (logged, skipped)
   class Script
-    attr_reader :stmts, :labels, :defines, :images, :unknowns
+    attr_reader :stmts, :labels, :defines, :defaults, :images, :unknowns
 
     def self.parse(text, name = "<script>")
       new(text, name)
@@ -33,6 +37,7 @@ module Renpy
       @stmts = []
       @labels = {}
       @defines = {}
+      @defaults = {}
       @images = {}
       @unknowns = []
       logical = join_lines(text)
@@ -62,6 +67,8 @@ module Renpy
             @labels[stmt.text] = @stmts.size - 1
           when :define
             @defines[stmt.text] = stmt.who
+          when :default
+            @defaults[stmt.text] = stmt.who
           when :image
             @images[stmt.text] = stmt.who
           when :python_line
@@ -207,6 +214,15 @@ module Renpy
       if (m = line.match(/\A"((?:[^"\\]|\\.)*)"\s*:\s*\z/m) || line.match(/\A'((?:[^'\\]|\\.)*)'\s*:\s*\z/m))
         return mk.call(:choice, unquote(m[0][0] + m[1] + m[0][0]))
       end
+      if (m = line.match(/\A("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s+if\s+(.+?)\s*:\s*\z/m))
+        return mk.call(:choice, unquote(m[1]), m[2])
+      end
+      if (m = line.match(/\A(if|elif|while)\s+(.+?)\s*:\s*\z/m))
+        return mk.call(m[1].to_sym, m[2])
+      end
+      if line.match(/\Aelse\s*:\s*\z/)
+        return mk.call(:else, nil)
+      end
       if (say = split_say(line))
         return mk.call(:say, say[1], say[0])
       end
@@ -249,8 +265,8 @@ module Renpy
         channel = rest.split.first
         return mk.call(m[1].to_sym, rest, channel)
       end
-      if (m = line.match(/\Adefine\s+([A-Za-z_][\w.]*)\s*=\s*(.+?)\s*\z/))
-        return mk.call(:define, m[1], m[2])
+      if (m = line.match(/\A(define|default)\s+([A-Za-z_][\w.]*)\s*=\s*(.+?)\s*\z/m))
+        return mk.call(m[1].to_sym, m[2], m[3])
       end
       if (m = line.match(/\Aimage\s+(.+?)\s*=\s*(.+?)\s*\z/))
         return mk.call(:image, m[1].strip, m[2].strip)
@@ -262,7 +278,14 @@ module Renpy
         return mk.call(:init_begin, line)
       end
       if line.start_with?("$")
-        return mk.call(:python_line, line[1..].strip)
+        py = line[1..].strip
+        m = py.match(/\A([A-Za-z_][\w.]*)\s*([-+]?=)\s*(.*?)\s*\z/m)
+        # `x == y` matches with a right side starting "=": not an assignment.
+        if m.nil? || m[3].start_with?("=")
+          return mk.call(:python_line, py)
+        end
+        expr = m[2] == "=" ? m[3] : "#{m[1]} #{m[2][0]} (#{m[3]})"
+        return mk.call(:assign, m[1], expr)
       end
       if line.match(/\Apython\b.*:\s*\z/)
         return mk.call(:python_line, line)
@@ -585,11 +608,12 @@ module Renpy
   end
 
   # One slot as {"pc" => n, "call" => [..], "bg" => rel,
-  # "shown" => [tag:rel, ...]}, or nil when there is none.
+  # "shown" => [tag:rel, ...], "vars" => [[name, repr], ...]}, or nil when
+  # there is none. A var's repr is read back with Renpy::Expr.value.
   def self.parse_save(dir, slot)
     path = slot_path(dir, slot)
     return nil unless File.exist?(path)
-    state = { "call" => [], "shown" => [] }
+    state = { "call" => [], "shown" => [], "vars" => [] }
     File.open(path, "r") do |f|
       f.each_line do |l|
         l = l.chomp
@@ -602,6 +626,9 @@ module Renpy
         when "shown"
           tag, rel = v.split(":", 2)
           state["shown"].push([tag, rel])
+        when "var"
+          name, repr = v.split(":", 2)
+          state["vars"].push([name, repr]) unless repr.nil?
         end
       end
     end
@@ -614,7 +641,7 @@ module Renpy
   # flattened into one statement list the way Ren'Py combines all files
   # into a single script (first label definition wins).
   class Project
-    attr_reader :dir, :stmts, :labels, :defines, :images, :unknowns,
+    attr_reader :dir, :stmts, :labels, :defines, :defaults, :images, :unknowns,
                 :rpyc_only, :rpa_files, :archives
 
     def self.project?(dir)
@@ -635,6 +662,7 @@ module Renpy
       @stmts = []
       @labels = {}
       @defines = {}
+      @defaults = {}
       @images = {}
       @unknowns = []
       @rpyc_only = []
@@ -720,6 +748,7 @@ module Renpy
         sc.stmts.each { |s| @stmts.push(s) }
         sc.labels.each { |k, v| @labels[k] = base + v unless @labels.key?(k) }
         sc.defines.each { |k, v| @defines[k] = v }
+        sc.defaults.each { |k, v| @defaults[k] = v }
         # An image statement names a file (possibly quoted) for the image;
         # store it unquoted so the runtime can join it onto the game dir.
         sc.images.each { |k, v| @images[k] = v.gsub(/\A["']|["']\z/, "") }

@@ -2,12 +2,15 @@
 # parser) into its main menu and first dialogue, the same role mruby-rpg2k's
 # `class RPG2k` and mruby-rpgu2u's `class RPGU2U` play for their makers.
 #
-# Ren'Py has no scripting language to host in M1: a game's Python (`$`-lines,
-# `python:` blocks, `init python`) is skipped and logged, and the .rpy say /
-# menu / jump subset above runs as a small interpreter over the parsed
-# statements. What exists here besides that is the display foundation every
-# later piece sits on: the project's screen size, a background/say renderer
-# on RGSS::Bitmap/Sprite/Window, and confirm-advance input.
+# Ren'Py has no scripting language to host: the game state a script keeps
+# (`default`/`define`, single-line `$` assignments, `if`/`while`, choice
+# conditions, `[var]` interpolation) runs through Renpy::Expr's Python
+# subset; other Python (`python:` blocks, `init python`, calls) is skipped
+# and logged, and the .rpy say / menu / jump subset above runs as a small
+# interpreter over the parsed statements. What exists here besides that is
+# the display foundation every later piece sits on: the project's screen
+# size, a background/say renderer on RGSS::Bitmap/Sprite/Window, and
+# confirm-advance input.
 class RenpyVN
   # Ren'Py's own default when options.rpy sets no config.screen_width/height.
   DEFAULT_W = 1280
@@ -255,10 +258,14 @@ class RenpyVN
     # CONFIRM_HOLD. Taps repeat back-to-back so the probe advances as fast as
     # the engine will go rather than idling out its timeout budget.
     PROBE_TAP_HOLD = 4
+    # Statements one step may run without reaching a say or menu: a
+    # `while` whose body never waits would otherwise hang the frame.
+    STEP_BUDGET = 100_000
     def initialize(project, stmts, pc, on_quit, state = nil)
       @project = project
       @stmts = stmts
       @pc = pc
+      @owner = owners(stmts)
       @call_stack = []
       @on_quit = on_quit
       w = RGSS::Graphics.width
@@ -296,6 +303,7 @@ class RenpyVN
       @picked = nil
       @reported = false
       @picker = nil
+      init_store
       restore_state(state) unless state.nil?
       step until @waiting || @choices_win || done?
     end
@@ -515,6 +523,8 @@ class RenpyVN
         @call_stack.each { |v| f.puts "call=#{v}" }
         f.puts "bg=#{@bg_rel}" unless @bg_rel.nil?
         @shown_rel.each { |tag, rel| f.puts "shown=#{tag}:#{rel}" }
+        # `define`d names are rebuilt from the script at load, as Ren'Py does.
+        @store.each { |name, v| f.puts "var=#{name}:#{Renpy::Expr.repr(v)}" unless @constants[name] }
       end
       $stderr.puts "[RENPY-SAVE] slot=#{slot} pc=#{@pc}"
     # StandardError: this mruby build defines no SystemCallError (CI).
@@ -543,7 +553,102 @@ class RenpyVN
           $stderr.puts "[RENPY] restore sprite #{tag} failed: #{e.class}"
         end
       end
-      $stderr.puts "[RENPY-RESTORE] pc=#{@pc} shown=#{@shown.keys.size}"
+      state["vars"].each do |name, repr|
+        @store[name] = Renpy::Expr.value(repr, {})
+        @constants.delete(name)
+      end
+      $stderr.puts "[RENPY-RESTORE] pc=#{@pc} shown=#{@shown.keys.size} vars=#{state['vars'].size}"
+    end
+
+    # The store every expression reads: `define`s (constants, not saved),
+    # then `default`s, both evaluated in script order before the first
+    # statement runs; a save's vars override them in restore_state.
+    # Character objects are the speaker layer's, not values here.
+    def init_store
+      @store = {}
+      @constants = {}
+      @project.defines.each do |name, expr|
+        next if expr.to_s.match?(/\A\s*\w*Character\s*\(/)
+        @store[name] = Renpy::Expr.value(expr, @store)
+        @constants[name] = true
+      end
+      @project.defaults.each { |name, expr| @store[name] = Renpy::Expr.value(expr, @store) }
+    end
+
+    # owner[i]: the nearest statement before i indented less than i -- the
+    # header (label, if, while, menu, choice, ...) whose block holds i.
+    def owners(stmts)
+      out = []
+      stack = []
+      stmts.each_with_index do |s, i|
+        stack.pop while !stack.empty? && stmts[stack.last].indent >= s.indent
+        out.push(stack.last)
+        stack.push(i)
+      end
+      out
+    end
+
+    # First index past statement i's indented block.
+    def block_end(i)
+      j = i + 1
+      j += 1 while j < @stmts.size && @stmts[j].indent > @stmts[i].indent
+      j
+    end
+
+    # Where control goes once `from` is finished and `n` is next in line:
+    # n itself, unless that leaves a `while` body, which loops back to the
+    # test. Leaving an if branch needs nothing here: the elif/else it lands
+    # on skips the rest of its chain (see step).
+    def leave(from, n)
+      nind = n < @stmts.size ? @stmts[n].indent : -1
+      o = @owner[from]
+      while !o.nil? && nind <= @stmts[o].indent
+        return o if @stmts[o].kind == :while
+        o = @owner[o]
+      end
+      n
+    end
+
+    def next_pc(from)
+      leave(from, from + 1)
+    end
+
+    # First index past an if/elif/else chain starting at k.
+    def chain_end(k)
+      j = block_end(k)
+      while j < @stmts.size && @stmts[j].indent == @stmts[k].indent &&
+            (@stmts[j].kind == :elif || @stmts[j].kind == :else)
+        j = block_end(j)
+      end
+      j
+    end
+
+    def holds?(src)
+      Renpy::Expr.truthy?(Renpy::Expr.value(src, @store))
+    end
+
+    # The first branch of the chain at i whose test holds, else past it.
+    def run_if(i)
+      k = i
+      while true
+        s = @stmts[k]
+        take = s.kind == :else || holds?(s.text)
+        $stderr.puts "[RENPY-IF] line #{s.line_no}: #{s.kind == :else ? 'else' : "#{s.kind} #{s.text}"} -> #{take}"
+        return next_pc(k) if take
+        j = block_end(k)
+        unless j < @stmts.size && @stmts[j].indent == s.indent &&
+               (@stmts[j].kind == :elif || @stmts[j].kind == :else)
+          return leave(i, j)
+        end
+        k = j
+      end
+    end
+
+    def run_assign(name, expr)
+      v = Renpy::Expr.value(expr, @store)
+      @store[name] = v
+      @constants.delete(name)
+      $stderr.puts "[RENPY-VAR] #{name} = #{Renpy::Expr.repr(v)}"
     end
 
     # NVL pages: append one [name, color, text] line and redraw the
@@ -610,7 +715,7 @@ class RenpyVN
       elsif RGSS::Input.trigger?(RGSS::Input::B)
         @choices_win.dispose
         @choices_win = nil
-        @pc = @menu_end || (@pc + 1)
+        @pc = @menu_end || next_pc(@pc)
         @menu_end = nil
         step until @waiting || @choices_win || done?
       end
@@ -618,31 +723,62 @@ class RenpyVN
 
     # Runs statements until one waits (say/menu) or the script ends.
     def step
+      budget = STEP_BUDGET
       while !done?
+        budget -= 1
+        if budget < 0
+          $stderr.puts "[RENPY] line #{@stmts[@pc].line_no}: #{STEP_BUDGET} statements without a say or menu; stopping"
+          @pc = nil
+          break
+        end
         s = @stmts[@pc]
         case s.kind
         when :say
+          text = Renpy.interpolate(s.text, @store)
           if s.who == "extend"
-            extend_say(s.text)
+            extend_say(text)
           else
-            show_say(speaker_of(s.who), s.text)
+            show_say(speaker_of(s.who), text)
           end
-          @pc += 1
+          @pc = next_pc(@pc)
           return
         when :menu
           rows, after = collect_choices(@pc)
           if rows.empty?
-            @pc += 1
+            # No choice available: Ren'Py's menu returns and the script
+            # continues past it.
+            @pc = after
           else
             @menu_end = after
             show_choices(rows)
             return
           end
+        when :choice
+          # Reached only by falling off the end of the previous choice's
+          # body: continue past the whole menu.
+          menu = @owner[@pc]
+          @pc = menu.nil? ? next_pc(@pc) : leave(menu, block_end(menu))
+        when :if
+          @pc = run_if(@pc)
+        when :elif, :else
+          # Reached only by falling off the end of an earlier branch.
+          @pc = leave(@pc, chain_end(@pc))
+        when :while
+          take = holds?(s.text)
+          $stderr.puts "[RENPY-WHILE] line #{s.line_no}: #{s.text} -> #{take}"
+          @pc = take ? next_pc(@pc) : leave(@pc, block_end(@pc))
+        when :assign
+          run_assign(s.text, s.who)
+          @pc = next_pc(@pc)
+        when :python_line
+          $stderr.puts "[RENPY-PY] skipped: #{s.text}"
+          # A block opener skips its whole Python body in one go.
+          @pc = s.text.end_with?(":") ? leave(@pc, block_end(@pc)) : next_pc(@pc)
         when :jump
           target = @project.labels[s.text]
           if target.nil?
             $stderr.puts "[RENPY] jump to unknown label #{s.text.inspect}"
-            @pc += 1
+            @pc = next_pc(@pc)
           else
             @pc = target
           end
@@ -650,9 +786,9 @@ class RenpyVN
           target = @project.labels[s.text]
           if target.nil?
             $stderr.puts "[RENPY] call to unknown label #{s.text.inspect}"
-            @pc += 1
+            @pc = next_pc(@pc)
           else
-            @call_stack.push(@pc + 1)
+            @call_stack.push(next_pc(@pc))
             @pc = target
           end
         when :return
@@ -664,13 +800,13 @@ class RenpyVN
         when :scene
           clear_shown
           set_background(s.text)
-          @pc += 1
+          @pc = next_pc(@pc)
         when :show
           show_sprite(s.text)
-          @pc += 1
+          @pc = next_pc(@pc)
         when :hide
           hide_sprite(s.text)
-          @pc += 1
+          @pc = next_pc(@pc)
         when :with
           name = s.text.to_s.strip
           if name.empty? || name.downcase == "none"
@@ -678,30 +814,30 @@ class RenpyVN
           else
             $stderr.puts "[RENPY-WITH] #{name} (instant cut; not blended)"
           end
-          @pc += 1
+          @pc = next_pc(@pc)
         when :nvl
           apply_nvl(s.text)
-          @pc += 1
+          @pc = next_pc(@pc)
         when :pause
           # A pause holds the frame for its duration or until the player
           # confirms; headless runs have neither input nor a reason to burn
           # the clock, so it is a logged beat and the script moves on.
           $stderr.puts "[RENPY-PAUSE] #{s.text.to_s.strip.empty? ? 'click' : s.text.to_s.strip} (instant)"
-          @pc += 1
+          @pc = next_pc(@pc)
         when :window
           # window show/hide only controls the empty window during
           # transitions; auto returns to the per-character default. Nothing
           # is drawn here yet, so it is logged and skipped.
           $stderr.puts "[RENPY-WINDOW] #{s.text}"
-          @pc += 1
+          @pc = next_pc(@pc)
         when :play, :stop, :queue
           run_audio(s.kind, s.text.to_s, s.who)
-          @pc += 1
-        when :define, :image, :init_begin, :python_line, :label, :choice
-          @pc += 1
+          @pc = next_pc(@pc)
+        when :define, :default, :image, :init_begin, :label
+          @pc = next_pc(@pc)
         else
           $stderr.puts "[RENPY] skipped: #{s.text}"
-          @pc += 1
+          @pc = next_pc(@pc)
         end
       end
       @on_quit.call if done?
@@ -802,19 +938,26 @@ class RenpyVN
       $stderr.puts "[RENPY-NVL] nvl #{op}"
     end
 
-    # Choice rows under a menu: [caption, target_pc] per :choice, where the
-    # target is the first stmt after the choice line; plus the first index
-    # past the whole menu block (for cancel).
+    # Choice rows under a menu: [caption, target_pc] per :choice whose `if`
+    # condition holds, where the target is the first stmt after the choice
+    # line; plus where control goes past the whole menu (for cancel).
+    # Choices of a menu nested in a choice body belong to that menu.
     def collect_choices(menu_idx)
       rows = []
+      after = block_end(menu_idx)
       i = menu_idx + 1
-      while i < @stmts.size && @stmts[i].indent > @stmts[menu_idx].indent
-        if @stmts[i].kind == :choice
-          rows.push([@stmts[i].text, i + 1])
+      while i < after
+        s = @stmts[i]
+        if s.kind == :choice && @owner[i] == menu_idx
+          if s.who.nil? || holds?(s.who)
+            rows.push([Renpy.interpolate(s.text, @store), i + 1])
+          else
+            $stderr.puts "[RENPY-CHOICE] hidden: #{s.text} (if #{s.who})"
+          end
         end
         i += 1
       end
-      [rows, i]
+      [rows, leave(menu_idx, after)]
     end
 
     def set_background(desc)
