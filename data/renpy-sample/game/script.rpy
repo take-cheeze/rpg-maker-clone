@@ -13,11 +13,16 @@ transform slide:
     left
     linear 0.05 xalign 1.0
 
+init python:
+    greeting = "Hello"
+    if len(greeting) == 5:
+        greeting += ", world"
+
 label start:
     scene bg room with dissolve
     with None
     show eileen happy
-    e "Hello, world."
+    e "[greeting]."
     show eileen happy at left
     e "This line is long on purpose, so the dialogue window has to wrap it at the spaces between words instead of clipping it at the right edge, and it keeps going for a while longer to make sure it takes at least two rows at any font size the engine picks."
     e "Row 1.\nRow 2.\nRow 3.\nRow 4.\nRow 5.\nRow 6.\nRow 7.\nRow 8.\nRow 9.\nRow 10.\nRow 11.\nRow 12."

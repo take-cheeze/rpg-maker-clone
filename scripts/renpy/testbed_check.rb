@@ -314,6 +314,13 @@ expr_cases = {
   "persistent.seen is None" => true, "True + True" => 2, "n != 3.0" => false,
   "[1, 2] + [3]" => [1, 2, 3], "(1,)" => [1], "'it\\'s'" => "it's", "1e2" => 100.0,
   "0x1f" => 31, "-n" => -3, "+n" => 3, '"a" "b"' => "ab",
+  "len(s) + len(l)" => 4, "str(n) + s" => "3ab", "int('-12')" => -12, "int(2.9)" => 2,
+  "float('1.5')" => 1.5, "abs(-n)" => 3, "min(n, 2)" => 2, "max([1, 5, 2])" => 5,
+  "round(2.5)" => 2, "round(3.5)" => 4, "round(f, 1)" => 1.5, "bool([])" => false,
+  "l[-1]" => "x", "s[0] + s[1:]" => "ab", "l[:1]" => [1], "s[5:]" => "",
+  "{'a': 1, 2: [n]}['a']" => 1, "{2: [n]}[2][0]" => 3, "'k' in {'k': 0}" => true,
+  "s.upper()" => "AB", "l.index('x')" => 1, "renpy.random.randint(n, n)" => 3,
+  "renpy.random.choice([s])" => "ab",
 }
 expr_errors = []
 expr_cases.each do |src, want|
@@ -321,17 +328,18 @@ expr_cases.each do |src, want|
   quietly { got = Renpy::Expr.value(src, store) }
   expr_errors.push "#{src}: got #{got.inspect}, want #{want.inspect}" unless got == want && got.class == want.class
 end
-["1 / 0", "foo(1)", "n +", "s < 1", "x = 1", "l[0]"].each do |src|
+["1 / 0", "foo(1)", "n +", "s < 1", "x = 1", "l[2]", "n[0]", "len(n)", "int('x')", "renpy.pause(1)",
+ "renpy.random.randint(2, 1)"].each do |src|
   got = :unset
   log = quietly { got = Renpy::Expr.value(src, store) }
   expr_errors.push "#{src}: should log and give None, got #{got.inspect}" unless got.nil? && log.include?("[RENPY] expr:")
 end
-[nil, true, false, 0, -12, 2.5, "q'\\\n", [1, ["a", nil]]].each do |v|
+[nil, true, false, 0, -12, 2.5, "q'\\\n", [1, ["a", nil]], { "k" => [1], 2 => nil }].each do |v|
   back = Renpy::Expr.value(Renpy::Expr.repr(v), {})
   expr_errors.push "repr round trip #{v.inspect} -> #{back.inspect}" unless back == v
 end
 { "[n] and [[n]" => "3 and [n]", "\\[n]" => "\\[n]", "[s!u]" => "AB", "[l]" => "[1, 'x']",
-  "[nope]" => "None" }.each do |src, want|
+  "[nope]" => "None", "[len(s)]" => "2" }.each do |src, want|
   got = nil
   quietly { got = Renpy.interpolate(src, store) }
   expr_errors.push "interpolate #{src.inspect}: got #{got.inspect}" unless got == want
@@ -406,9 +414,25 @@ FLOW_SRC = <<~RPY
   define c = Character("C")
   default n = 0
   default tag = ""
+  default log = []
+  init python:
+      cap = max * 2
+      if cap > 5:
+          cap += 1
   label start:
+      $ renpy.pause(1)
+      $ log.append(len(tag) + cap)
       python:
-          ignored = 1
+          bonus = 0  # a comment
+          if max > 2:
+              bonus += 10
+          elif max > 1:
+              bonus = -1
+          else:
+              bonus = -2
+          import os
+          for x in log:
+              bonus = -3
       while n < max:
           $ n += 1
           if n == 2:
@@ -417,7 +441,7 @@ FLOW_SRC = <<~RPY
               $ tag = tag + "c"
           else:
               call sub
-      "after [n] [tag]"
+      "after [n] [tag] [max(bonus, cap)]"
       menu:
           "Hidden" if n < max:
               "bad"
@@ -448,22 +472,29 @@ Dir.mktmpdir do |tmp|
     6.times { press.call(RGSS::Input::C) }
   end
   said = log.lines.grep(/\[RENPY-DIALOGUE\]/).map { |l| l.chomp.sub("[RENPY-DIALOGUE] ", "") }
-  want = ["other 1", "two 2", "after 3 c", "picked", "end"]
+  want = ["other 1", "two 2", "after 3 c 10", "picked", "end"]
   flow_errors.push "dialogue #{said.inspect}, want #{want.inspect}" unless said == want
   flow_errors.push "hidden choice not reported" unless log.include?("[RENPY-CHOICE] hidden: Hidden (if n < max)")
-  flow_errors.push "python block not skipped once" unless log.scan("[RENPY-PY]").size == 1
-  flow_errors.push "while exit not logged" unless log.include?("[RENPY-WHILE] line 8: n < max -> false")
+  skipped = log.lines.grep(/\[RENPY-PY\]/).map(&:chomp)
+  want_skipped = ["[RENPY-PY] skipped: renpy.pause(1) (call to renpy.pause() not supported)",
+                  "[RENPY-PY] skipped: import os (unexpected os)", "[RENPY-PY] skipped: for x in log:"]
+  flow_errors.push "python skips #{skipped.inspect}" unless skipped == want_skipped
+  flow_errors.push "init python logged as a var" if log.include?("[RENPY-VAR] cap")
+  flow_errors.push "python block var not logged" unless log.include?("[RENPY-VAR] bonus = 10")
+  flow_errors.push "while exit not logged" unless log.include?("[RENPY-WHILE] line 24: n < max -> false")
   flow_errors.push "script did not end" unless quit
   st = Renpy.parse_save(tmp, Renpy::AUTO_SLOT)
   vars = st.nil? ? nil : st["vars"].sort
-  flow_errors.push "saved vars #{vars.inspect}" unless vars == [["n", "3"], ["tag", "'c'"]]
+  want_vars = [["bonus", "10"], ["log", "[7]"], ["n", "3"], ["tag", "'c'"]]
+  flow_errors.push "saved vars #{vars.inspect}" unless vars == want_vars
   restored = nil
   quietly { restored = RenpyVN::PlayScene.new(proj, proj.stmts, 0, -> {}, st) }
   got = restored.instance_variable_get(:@store)
-  flow_errors.push "restored store #{got.inspect}" unless got == { "max" => 3, "n" => 3, "tag" => "c" }
+  want_store = { "max" => 3, "cap" => 7, "n" => 3, "tag" => "c", "log" => [7], "bonus" => 10 }
+  flow_errors.push "restored store #{got.inspect}" unless got == want_store
   if flow_errors.empty?
     puts "== interpreter flow"
-    puts "  ok: if/elif/else, while, choice conditions, interpolation, store save/restore"
+    puts "  ok: if/elif/else, while, choice conditions, interpolation, python blocks, store save/restore"
   else
     flow_errors.each { |m| warn "  FAIL #{m}" }
     exit 1

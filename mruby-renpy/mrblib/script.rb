@@ -26,7 +26,7 @@ module Renpy
   #   :call_screen :show_screen :hide_screen (text = screen name); `screen`
   #   blocks are not statements, they land in #screens (screen.rb)
   #   :python_line (other `$` lines, `python:`/`init python:` openers and
-  #   their bodies -- skipped, logged) :unknown (logged, skipped)
+  #   their bodies -- run by Renpy::Python) :unknown (logged, skipped)
   #   :transform (text = name; its ATL body is in #transforms, not stmts)
   #   :show with an ATL block: who = its #transforms key
   class Script
@@ -50,7 +50,7 @@ module Renpy
       indent_stack = [0]
       block_stack = [nil]
       # A `python:` / `init python:` block's body is Python, not Ren'Py: every
-      # line indented past the opener is a skipped python line. Tracked here
+      # line indented past the opener is a python line. Tracked here
       # (not in classify, which sees one line at a time) as an indent stack.
       py_stack = []
       # An ATL block's body is ATL, not statements: [opener indent, key, lines].

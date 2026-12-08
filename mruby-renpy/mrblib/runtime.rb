@@ -3,10 +3,9 @@
 # `class RPG2k` and mruby-rpgu2u's `class RPGU2U` play for their makers.
 #
 # Ren'Py has no scripting language to host: the game state a script keeps
-# (`default`/`define`, single-line `$` assignments, `if`/`while`, choice
+# (`default`/`define`, `$` lines and `python:` blocks, `if`/`while`, choice
 # conditions, `[var]` interpolation) runs through Renpy::Expr's Python
-# subset; other Python (`python:` blocks, `init python`, calls) is skipped
-# and logged, and the .rpy say / menu / jump subset above runs as a small
+# subset; Python outside it is skipped and logged (Renpy::Python), and the .rpy say / menu / jump subset above runs as a small
 # interpreter over the parsed statements. What exists here besides that is
 # the display foundation every later piece sits on: the project's screen
 # size, a background/say renderer on RGSS::Bitmap/Sprite/Window, and
@@ -669,13 +668,19 @@ class RenpyVN
     # then `default`s, both evaluated in script order before the first
     # statement runs; a save's vars override them in restore_state.
     # Character objects are the speaker layer's, not values here.
+    # `define`s and init python blocks run in script order (Ren'Py's init
+    # priorities are not applied); names either sets are constants.
     def init_store
       @store = {}
       @constants = {}
-      @project.defines.each do |name, expr|
-        next if expr.to_s.match?(/\A\s*\w*Character\s*\(/)
-        @store[name] = Renpy::Expr.value(expr, @store)
-        @constants[name] = true
+      @stmts.each_with_index do |s, i|
+        if s.kind == :define
+          next if s.who.to_s.match?(/\A\s*\w*Character\s*\(/)
+          @store[s.text] = Renpy::Expr.value(s.who, @store)
+          @constants[s.text] = true
+        elsif s.kind == :python_line && init_python?(s.text)
+          Renpy::Python.run(python_body(i), @store).each { |n| @constants[n] = true }
+        end
       end
       @project.defaults.each { |name, expr| @store[name] = Renpy::Expr.value(expr, @store) }
     end
@@ -750,10 +755,24 @@ class RenpyVN
     end
 
     def run_assign(name, expr)
-      v = Renpy::Expr.value(expr, @store)
-      @store[name] = v
-      @constants.delete(name)
-      $stderr.puts "[RENPY-VAR] #{name} = #{Renpy::Expr.repr(v)}"
+      run_python([[0, "#{name} = #{expr}"]])
+    end
+
+    def run_python(lines)
+      Renpy::Python.run(lines, @store).uniq.each do |name|
+        @constants.delete(name)
+        $stderr.puts "[RENPY-VAR] #{name} = #{Renpy::Expr.repr(@store[name])}"
+      end
+    end
+
+    # `init python`, `init N python` and `python early` openers.
+    def init_python?(text)
+      text.end_with?(":") && text.match?(/\A(init\b.*\bpython|python\s+early)\b/)
+    end
+
+    # The body of the python block opened at i, as Renpy::Python.run lines.
+    def python_body(i)
+      @stmts[(i + 1)...block_end(i)].map { |b| [b.indent, b.text] }
     end
 
     # NVL pages: append one [name, color, text] line and redraw the
@@ -898,9 +917,14 @@ class RenpyVN
           run_assign(s.text, s.who)
           @pc = next_pc(@pc)
         when :python_line
-          $stderr.puts "[RENPY-PY] skipped: #{s.text}"
-          # A block opener skips its whole Python body in one go.
-          @pc = s.text.end_with?(":") ? leave(@pc, block_end(@pc)) : next_pc(@pc)
+          if !s.text.end_with?(":")
+            run_python([[0, s.text]])
+            @pc = next_pc(@pc)
+          else
+            # An init block already ran in init_store.
+            run_python(python_body(@pc)) unless init_python?(s.text)
+            @pc = leave(@pc, block_end(@pc))
+          end
         when :jump
           target = @project.labels[s.text]
           if target.nil?

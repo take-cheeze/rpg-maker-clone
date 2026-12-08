@@ -19,6 +19,8 @@ MRuby::Gem::Specification.new('mruby-renpy') do |spec|
   add_dependency 'mruby-array-ext'
   # Math.cos for the ATL ease warpers (atl.rb).
   add_dependency 'mruby-math'
+  # Kernel#rand for renpy.random.randint/choice/random in Renpy::Expr.
+  add_dependency 'mruby-random'
 
   # Load order: script.rb defines Renpy::Project / Renpy::Script and
   # Renpy::Error (the only layer runtime.rb below builds on); atl.rb's
