@@ -90,8 +90,9 @@ $(OBJ)/app/%.o: %.cxx
 HOT_SWAP_OBJS := startup_payload sl6806_console wiring_time main
 # SD_FIFO: and the SD driver, whose drain loop has to keep up with the card's FIFO; from the flash it falls behind and the
 # block never arrives.
-# The panel's bus and the keys' and touch panel's reads run every frame: from the flash they took a quarter of it.
-RAM_CORE_OBJS := $(HOT_SWAP_OBJS) sl6806_sd sl6806_usbcdc sl6806_padctl sl6806_adc gfx/LcdBus
+# The panel's bus and controller driver and the keys' and touch panel's reads run every frame: from the flash they took
+# a quarter of it, and a full redraw 2 s.
+RAM_CORE_OBJS := $(HOT_SWAP_OBJS) sl6806_sd sl6806_usbcdc sl6806_padctl sl6806_adc gfx/LcdBus sl6806_lcdc
 # UPDATE: sl6806_update runs while the flash is erased and programmed, so none of it may be fetched from there.
 RAM_APP_OBJS  := sl6806_update sl6806_hal sl6806_touch
 # and the library code those call: millis()'s 64-bit division, and the USB driver's memcpy.
