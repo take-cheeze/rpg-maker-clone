@@ -196,9 +196,13 @@ change against what the audit claims (the file's comment says which functions), 
 ### Superseded runs
 
 A push to a pull request cancels the run still going for that PR's previous
-commit (workflow-level `concurrency`, keyed on the PR number). Master pushes,
-merge-queue runs, manual dispatches and `/preview` comments use a per-run group
-and are never cancelled.
+commit (workflow-level `concurrency`, keyed on the PR number), and a master push
+cancels the run still going for the previous master commit (one `master` group).
+A burst of merges therefore leaves one full master run, for the newest commit,
+instead of one per merge competing with PR runs for runners; the commits in
+between are not built on master on their own. A cancelled run's `deploy-pages`
+publishes nothing and the newer run publishes. Merge-queue runs, manual
+dispatches and `/preview` comments use a per-run group and are never cancelled.
 
 ### Profiling bc2cpp on a desktop host
 
