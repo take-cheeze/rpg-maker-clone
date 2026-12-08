@@ -883,7 +883,9 @@
   expression subset: `default`/`define`, single-line `$ x = …` / `+=` / `-=`,
   `if`/`elif`/`else`, `while`, conditional menu choices and `[var]` in
   dialogue. Other Python (`python:` blocks, function calls) is skipped with
-  a log line, and compiled-only `.rpyc` trees are refused.
+  a log line. Compiled `.rpyc` scripts (loose or inside `.rpa` archives) run
+  when there is no `.rpy` of the same name; a tree where no script loads is
+  refused.
   `ruby scripts/renpy/testbed_check.rb path/to/Project` parses every
   script and reports what the subset skips.
 - Saves go to `save/<n>.rpysave` in the project: slot 1 is an autosave at

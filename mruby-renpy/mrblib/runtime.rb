@@ -28,8 +28,9 @@ class RenpyVN
     RGSS::Graphics.resize_screen(w, h)
     RGSS.window_title = @title
     RGSS::Font.default_path ||= RGSS.default_font_path
-    @project.rpyc_only.each do |e|
-      $stderr.puts "[RENPY] game/#{e}: no matching .rpy; compiled-only script not run"
+    # Load failures were logged as they happened (Project#load_compiled).
+    @project.compiled.each do |e|
+      $stderr.puts "[RENPY] #{e}: compiled script loaded"
     end
     @project.rpa_files.each do |e|
       a = @project.archives[e]
@@ -42,7 +43,7 @@ class RenpyVN
     @refused = false
     if @project.stmts.empty? &&
        (!@project.rpyc_only.empty? || !@project.rpa_files.empty?)
-      $stderr.puts "[RENPY] no .rpy scripts: refusing to run a compiled-only tree"
+      $stderr.puts "[RENPY] no script loaded: refusing to run a compiled-only tree"
       @refused = true
     end
     @project.unknowns.each do |name, ln, line|
