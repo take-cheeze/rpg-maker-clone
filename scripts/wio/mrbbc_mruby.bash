@@ -1,0 +1,169 @@
+#!/usr/bin/env bash
+# Builds the Wio libmruby.a and include/ tree using nfcxx's mrbbc C99 backend
+# (--value=4 --pointer=4 --no-ic) and mruby_compat runtime (WIO_MRBBC=1).
+#
+# Usage: scripts/wio/mrbbc_mruby.bash BUILD_DIR [COLON_SEPARATED_ARDUINO_INCLUDES]
+set -euo pipefail
+
+if [ $# -lt 1 ] || [ $# -gt 2 ]; then
+  echo "usage: $0 BUILD_DIR [ARDUINO_INCLUDES]" >&2
+  exit 2
+fi
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+build_dir="$1"
+arduino_inc="${2:-}"
+nfcxx="${NFCXX_DIR:-$root/3rd/nfcxx}"
+mruby_dir="${MRUBY_DIR:-$root/3rd/mruby}"
+unialgo_dir="${UNIALGO_DIR:-$root/3rd/uni-algo}"
+stb_dir="${STB_DIR:-$root/3rd/stb}"
+rt="$nfcxx/tests/mrbbc/runtime"
+compat="$rt/mruby_compat"
+
+wio_out="$build_dir/wio"
+work="$build_dir/mrbbc"
+mkdir -p "$wio_out/lib" "$wio_out/include" "$work/gen_lcf" "$work/gen_rgss" "$work/onig_objs"
+
+CC="${CC_ARM:-arm-none-eabi-gcc}"
+CXX="${CXX_ARM:-arm-none-eabi-g++}"
+AR="${AR_ARM:-arm-none-eabi-ar}"
+CPU="-mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16"
+COMMON_FLAGS="$CPU -Os -ffunction-sections -fdata-sections -DMRBBC_VALUE=4 -DMRBBC_GC_CONSERVATIVE=1 -DWIO_TERMINAL -DARDUINO=10812 -DARDUINO_ARCH_SAMD -DF_CPU=120000000L -D__SAMD51P19A__ -D__SAMD51__ -D__FPU_PRESENT -DARM_MATH_CM4 -DARDUINO_WIO_TERMINAL"
+
+# 1. Host mrbc (use existing build-wio/host/bin/mrbc or build from 3rd/mruby if MRBC is unset).
+mrbc="${MRBC:-$build_dir/host/bin/mrbc}"
+if [ ! -x "$mrbc" ]; then
+  mrbc="$root/build-wio-num/host/bin/mrbc"
+fi
+if [ ! -x "$mrbc" ]; then
+  echo "error: set MRBC=/path/to/mrbc (no host mrbc found)" >&2
+  exit 1
+fi
+
+# 2. Build mrbbc_lower on host.
+lower="$work/mrbbc_lower"
+src="$nfcxx/tools/mrbbc"
+if [ ! -x "$lower" ] || [ -n "$(find "$src" -newer "$lower" -name '*.[ch]pp' | head -n 1)" ]; then
+  c++ -std=c++17 -O2 -Wall -Wextra -Werror -I"$src" -o "$lower" \
+    "$src/mrb_rite.cpp" "$src/mrb_lower.cpp" "$src/mrbbc_lower_main.cpp"
+fi
+
+# 3. Cross-build Onigmo for Cortex-M4F (without Unicode property tables for flash budget).
+onig_out=$(MRBBC_ONIGMO_HOST=arm-none-eabi CFLAGS="-Os $CPU -ffunction-sections -fdata-sections" \
+  LDFLAGS="--specs=nosys.specs" MRBBC_ONIGMO_NO_UNICODE_PROPERTIES=1 \
+  "$rt/onigmo.sh" "$work/onigmo")
+onig_inc=$(printf '%s\n' "$onig_out" | sed -n 1p)
+onig_lib=$(printf '%s\n' "$onig_out" | sed -n 2p)
+
+# 4. Generate cp932 and shinonome tables.
+export cp932_table="${cp932_table:-$root/data/unicode-mappings/bestfit932.txt}"
+export jis0208_table="${jis0208_table:-$root/data/unicode-mappings/JIS0208.TXT}"
+[ -s "$work/gen_lcf/cp932.cc" ] || (cd "$work/gen_lcf" && ruby "$root/mruby-lcf/cp932_to_unicode.rb")
+[ -s "$work/gen_rgss/shinonome.cxx" ] || (cd "$work/gen_rgss" && ruby "$root/mruby-rgss/gen_shinonome_data.rb")
+
+# 5. Lower & C-emit the Wio Ruby world (--value=4 --pointer=4 --no-ic).
+enum_rb="$work/enum.rb"
+ruby -e '
+  src = File.read(ARGV[0])
+  src.sub!(/\n  def hash\n.*?\n  end\n/m, "\n")
+  File.write(ARGV[1], src)
+' "$mruby_dir/mrblib/enum.rb" "$enum_rb"
+
+ruby -e '
+  root, enum_rb, mrbc, lower, work = ARGV
+  files = [enum_rb] + (Dir.glob("#{root}/mruby-lcf/mrblib/*.rb") +
+    Dir.glob("#{root}/mruby-rgss/mrblib/*.rb") +
+    Dir.glob("#{root}/mruby-rpg2k/mrblib/**/*.rb")).sort
+  src = Dir.glob("#{root}/{mruby-lcf,mruby-rgss,mruby-rpg2k}/src/**/*.{c,cpp,cxx,h,hxx}").map { |f| File.read(f) }.join("\n")
+  natives = src.scan(/mrb_define_(?:method|class_method|module_function|singleton_method)\s*\([^,]+,\s*[^,]+,\s*"([^"]+)"/).flatten
+  natives += src.scan(/mrb_define_alias\s*\([^,]+,\s*[^,]+,\s*"([^"]+)"/).flatten
+  natives += src.scan(/MRB_MT_ENTRY\([^,]+,\s*MRB_SYM\(([^)]+)\)/).flatten
+  natives += src.scan(/MRB_MT_ENTRY\([^,]+,\s*MRB_SYM_Q\(([^)]+)\)/).flatten.map { |s| "#{s}?" }
+  natives += src.scan(/MRB_MT_ENTRY\([^,]+,\s*MRB_SYM_B\(([^)]+)\)/).flatten.map { |s| "#{s}!" }
+  natives += src.scan(/MRB_MT_ENTRY\([^,]+,\s*MRB_SYM_E\(([^)]+)\)/).flatten.map { |s| "#{s}=" }
+  natives += %w[initialize string read write puts print printf pos pos= rewind seek eof? size length string= close closed? readchar getc readbyte getbyte each_byte lines each_line ungetc <<]
+  natives.uniq!
+  system(mrbc, "-o", "#{work}/world.mrb", *files) || abort("mrbc failed")
+  args = ["--value=4", "--pointer=4", "--no-ic"] + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]
+  ir = IO.popen([lower, *args], &:read)
+  abort("mrbbc_lower failed") unless $?.success?
+  File.write("#{work}/world.ir", ir)
+' "$root" "$enum_rb" "$mrbc" "$lower" "$work"
+
+ruby "$nfcxx/scripts/pathb-c-emit.rb" "$work/world.ir" > "$work/world.c"
+
+# 6. Write mrbbc_wio_init.c (bridges wio_game.cxx's rpg_maker_init_* entry points).
+cat > "$work/mrbbc_wio_init.c" << 'EOF'
+#include "mruby_c.h"
+void mrb_mruby_lcf_gem_init(mrb_state *M);
+void mrb_mruby_rgss_gem_init(mrb_state *M);
+void mrb_mruby_rpg2k_gem_init(mrb_state *M);
+void mrb_irep_0(MV *ret);
+
+void rpg_maker_init_shared_gems(mrb_state *M) {
+  mrb_mruby_lcf_gem_init(M);
+  mrb_mruby_rgss_gem_init(M);
+}
+
+void rpg_maker_init_rpg2k_gem(mrb_state *M) {
+  MV ret = mrb_nil_value();
+  mrb_mruby_rpg2k_gem_init(M);
+  mrb_irep_0(&ret);
+}
+EOF
+
+# 7. Compile runtime, world, and gem C/C++ objects.
+INC=(-I"$compat" -I"$root/include" -I"$unialgo_dir/include" -I"$stb_dir" -I"$work/gen_lcf" -I"$work/gen_rgss" -I"$root/mruby-lcf/src" -I"$root/mruby-rgss/src" -I"$root/mruby-rpg2k/src" -I"$root/app/wio")
+if [ -n "$arduino_inc" ]; then
+  IFS=':' read -ra extra <<< "$arduino_inc"
+  for d in "${extra[@]}"; do
+    [ -n "$d" ] && INC+=("-I$d")
+  done
+fi
+
+$CC $COMMON_FLAGS -std=c99 -I"$onig_inc" -c "$rt/mrbrt.c" -o "$work/mrbrt.o"
+$CXX $COMMON_FLAGS -std=gnu++17 -I"$compat" -I"$onig_inc" -c "$compat/mruby_c.cpp" -o "$work/mruby_c.o"
+$CC $COMMON_FLAGS -std=c99 -I"$compat" -c "$work/mrbbc_wio_init.c" -o "$work/mrbbc_wio_init.o"
+$CC $CPU -Os -ffunction-sections -fdata-sections -DMRBBC_VALUE=4 -I"$rt" -c "$work/world.c" -o "$work/world.o"
+
+CXX_SRCS=(
+  "$root/mruby-lcf/src/lcf.cxx"
+  "$work/gen_lcf/cp932.cc"
+  "$root/mruby-rpg2k/src/rgss_ext.cxx"
+  "$root/mruby-rgss/src/lib.cxx"
+  "$root/mruby-rgss/src/gfx_own.cxx"
+  "$root/mruby-rgss/src/default_font.cxx"
+  "$root/mruby-rgss/src/log_bridge.cxx"
+  "$root/mruby-rgss/src/profiler.cxx"
+  "$root/mruby-rgss/src/input_bridge.cxx"
+  "$root/mruby-rgss/src/tts_off.cxx"
+  "$work/gen_rgss/shinonome.cxx"
+  "$root/mruby-rgss/src/window_title.cxx"
+)
+if [ -n "$arduino_inc" ]; then
+  CXX_SRCS+=(
+    "$root/mruby-rgss/src/wio.cxx"
+    "$root/mruby-rgss/src/wio_audio.cxx"
+    "$root/mruby-rgss/src/wio_input_bridge.cxx"
+  )
+fi
+
+OBJS=("$work/mrbrt.o" "$work/mruby_c.o" "$work/mrbbc_wio_init.o" "$work/world.o")
+for f in "${CXX_SRCS[@]}"; do
+  obj="$work/$(basename "${f%.*}").o"
+  $CXX $COMMON_FLAGS -std=gnu++17 "${INC[@]}" -c "$f" -o "$obj"
+  OBJS+=("$obj")
+done
+
+(cd "$work/onig_objs" && "$AR" x "$onig_lib")
+OBJS+=("$work/onig_objs"/*.o)
+
+rm -f "$wio_out/lib/libmruby.a"
+"$AR" rcs "$wio_out/lib/libmruby.a" "${OBJS[@]}"
+
+# 8. Populate include/ with mruby_compat headers + mrbrt.h (needed by mruby_types.h).
+cp -r "$compat"/* "$wio_out/include/"
+cp "$rt/mrbrt.h" "$wio_out/include/"
+# Adjust mruby_types.h's relative include ("../mrbrt.h" -> "mrbrt.h") in the staged copy.
+sed -i 's|#include "../mrbrt.h"|#include "mrbrt.h"|' "$wio_out/include/mruby_types.h"
+echo "mrbbc wio libmruby.a built: $wio_out/lib/libmruby.a"
