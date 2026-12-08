@@ -639,6 +639,8 @@ module Renpy
   def self.find_image: (untyped, untyped, untyped) -> untyped
   def self.interpolate: (untyped, untyped) -> untyped
   def self.literal_of: (untyped) -> untyped
+  def self.nvl_page_start: (untyped, untyped) -> untyped
+  def self.paginate: (untyped, untyped) -> untyped
   def self.parse_save: (untyped, untyped) -> untyped
   def self.place: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.resolve_image: (untyped, untyped) -> untyped
@@ -863,12 +865,14 @@ class RenpyVN::PlayScene
   def clear_shown: () -> untyped
   def collect_choices: (untyped) -> untyped
   def done?: () -> untyped
-  def draw_tagged: (untyped, untyped, untyped, untyped, untyped, untyped, ?untyped) -> untyped
+  def draw_rows: (untyped, untyped, untyped, untyped, untyped, ?untyped) -> untyped
+  def draw_say_page: (untyped) -> untyped
   def extend_say: (untyped) -> untyped
   def hide_sprite: (untyped) -> untyped
   def holds?: (untyped) -> untyped
   def init_store: () -> untyped
   def initialize: (untyped, untyped, untyped, untyped, ?untyped) -> untyped
+  def layout_tagged: (untyped, untyped, untyped, untyped, ?untyped) -> untyped
   def leave: (untyped, untyped) -> untyped
   def next_pc: (untyped) -> untyped
   def nvl_add: (untyped) -> untyped
@@ -881,6 +885,7 @@ class RenpyVN::PlayScene
   def probe_drive: () -> untyped
   def redraw_nvl: () -> untyped
   def refresh_choices: () -> untyped
+  def resize_say: (untyped) -> untyped
   def restore_state: (untyped) -> untyped
   def run_assign: (untyped, untyped) -> untyped
   def run_audio: (untyped, untyped, untyped) -> untyped

@@ -261,9 +261,15 @@ runs = segs.select { |sg| sg[1].is_a?(Hash) }
 rows = Renpy.wrap_segments(runs, 120, measure)
 want = [[["plain ", {}], ["bold ", { bold: true }]], [["words", { bold: true }], [" tail", {}]]]
 layout_errors.push "styled wrap #{rows.inspect}" unless rows == want
+got = Renpy.paginate([1, 2, 3, 4, 5], 2)
+layout_errors.push "paginate #{got.inspect}" unless got == [[1, 2], [3, 4], [5]]
+layout_errors.push "paginate fits" unless Renpy.paginate([1, 2], 2) == [[1, 2]] && Renpy.paginate([1, 2], 0) == [[1], [2]]
+layout_errors.push "nvl fits" unless Renpy.nvl_page_start([30, 30, 30], 90).zero?
+layout_errors.push "nvl clears" unless Renpy.nvl_page_start([30, 30, 58], 90) == 2
+layout_errors.push "nvl lone line" unless Renpy.nvl_page_start([500], 90).zero?
 if layout_errors.empty?
   puts "== layout"
-  puts "  ok: transforms, at clause, Latin/CJK/styled wrap"
+  puts "  ok: transforms, at clause, Latin/CJK/styled wrap, say paging, NVL page clear"
 else
   layout_errors.each { |m| warn "  FAIL #{m}" }
   exit 1
@@ -437,6 +443,40 @@ Dir.mktmpdir do |tmp|
     puts "  ok: if/elif/else, while, choice conditions, interpolation, store save/restore"
   else
     flow_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
+# A say taller than the half-screen window cap pages: each confirm shows the
+# next page, and only the last one advances the script.
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  rows = (1..13).map { |i| "r#{i}" }.join("\\n")
+  File.write("#{tmp}/game/script.rpy", "label start:\n    \"#{rows}\"\n    \"after\"\n")
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  steps = []
+  [nil, RGSS::Input::C, RGSS::Input::C].each do |k|
+    steps.push(quietly do
+      if scene.nil?
+        scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+      else
+        RGSS::Input.key = k
+        scene.update
+        RGSS::Input.key = nil
+      end
+    end)
+  end
+  page_errors = []
+  page_errors.push "first page #{steps[0].inspect}" unless steps[0].include?("[RENPY-OVERFLOW] page 1/2")
+  page_errors.push "second page #{steps[1].inspect}" unless steps[1].include?("[RENPY-OVERFLOW] page 2/2") &&
+                                                           !steps[1].include?("after")
+  page_errors.push "no advance #{steps[2].inspect}" unless steps[2].include?("[RENPY-DIALOGUE] after")
+  if page_errors.empty?
+    puts "== say paging"
+    puts "  ok: overlong line paged, confirm advances after the last page"
+  else
+    page_errors.each { |m| warn "  FAIL #{m}" }
     exit 1
   end
 end

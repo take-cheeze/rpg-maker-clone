@@ -291,6 +291,11 @@ class RenpyVN
       @bg_rel = nil
       @say = RenpyVN.text_window(40, h - SAY_H, w - 80, SAY_H)
       @say.visible = false
+      # A say too tall for the window grown to half the screen: its pages,
+      # the one shown, and the speaker; nil when the line fits one page.
+      @say_pages = nil
+      @say_page = 0
+      @say_ch = nil
       # NVL mode (renpy.org/doc/html/nvl_mode.html): full-screen accumulated
       # text instead of the bottom box, toggled by `nvl show`/`nvl hide` and
       # emptied by `nvl clear`. Drawn lazily, only once a line is added.
@@ -333,6 +338,9 @@ class RenpyVN
           # Cancel at a line opens the save picker over the manual slots;
           # the autosave is not offered, it is rewritten at the next say.
           @picker = SlotPicker.new(@project, (Renpy::AUTO_SLOT + 1..Renpy::SAVE_SLOTS).to_a, "Save")
+        elsif RGSS::Input.trigger?(RGSS::Input::C) && !@say_pages.nil? && @say_page + 1 < @say_pages.size
+          @say_page += 1
+          draw_say_page(@say_pages[@say_page])
         elsif RGSS::Input.trigger?(RGSS::Input::C)
           @waiting = false
           @say.visible = false
@@ -433,6 +441,7 @@ class RenpyVN
       text = "#{ch[:what_prefix]}#{raw}#{ch[:what_suffix]}"
       who = ch[:name]
       line = who.nil? || who.empty? ? text : who + ": " + text
+      @say_pages = nil
       if ch[:kind] == "centered"
         show_centered(text)
       elsif @nvl_on || ch[:kind] == "nvl"
@@ -441,16 +450,17 @@ class RenpyVN
       else
         @nvl.visible = false
         @say.visible = true
-        c = @say.contents
-        c.clear
-        y = 8
-        unless who.nil? || who.empty?
-          c.font.color = ch[:color].nil? ? RGSS::Color.new(255, 255, 255, 255) : parse_color(ch[:color])
-          c.draw_text(8, y, c.width - 16, 28, who)
-          y += 30
-        end
-        rows = draw_tagged(c, 8, y, c.width - 16, text, true, ch[:what_color])
-        $stderr.puts "[RENPY-WRAP] #{rows} rows" if rows > 1
+        rows = layout_tagged(@say.contents, @say.contents.width - 16, text, true, ch[:what_color])
+        $stderr.puts "[RENPY-WRAP] #{rows.size} rows" if rows.size > 1
+        # The window grows upward to fit the text, up to half the screen;
+        # past that the line pages, one confirm a page.
+        top = who.nil? || who.empty? ? 8 : 38
+        pages = Renpy.paginate(rows, (RGSS::Graphics.height / 2 - 32 - top - 8) / ROW_H)
+        resize_say([SAY_H, 32 + top + pages[0].size * ROW_H + 8].max)
+        @say_pages = pages.size > 1 ? pages : nil
+        @say_page = 0
+        @say_ch = ch
+        draw_say_page(pages[0])
       end
       $stderr.puts "[RENPY-DIALOGUE] #{line}"
       if @probe && @picked && !@reported
@@ -462,12 +472,36 @@ class RenpyVN
       save_state
     end
 
-    # Draws text with its Ren'Py tags applied (Renpy.expand_text), wrapped
-    # to w (Renpy.wrap_segments) one ROW_H row under the other; returns the
-    # row count. Untagged runs use base_color (a character's what_color).
-    # Flow markers are logged beats when log_markers -- headless runs never
-    # block on them, the same discipline as `pause`.
-    def draw_tagged(c, x, y, w, text, log_markers, base_color = nil)
+    # Bottom-anchored, so a taller window grows upward; contents are
+    # re-made only when the height changes.
+    def resize_say(wh)
+      return if @say.height == wh
+      old = @say.contents
+      @say.y = RGSS::Graphics.height - wh
+      @say.height = wh
+      @say.contents = RGSS::Bitmap.new(@say.width - 32, wh - 32)
+      old.dispose
+    end
+
+    def draw_say_page(page)
+      c = @say.contents
+      c.clear
+      y = 8
+      who = @say_ch[:name]
+      unless who.nil? || who.empty?
+        c.font.color = @say_ch[:color].nil? ? RGSS::Color.new(255, 255, 255, 255) : parse_color(@say_ch[:color])
+        c.draw_text(8, y, c.width - 16, 28, who)
+        y += 30
+      end
+      draw_rows(c, 8, y, c.width - 16, page, @say_ch[:what_color])
+      $stderr.puts "[RENPY-OVERFLOW] page #{@say_page + 1}/#{@say_pages.size}" unless @say_pages.nil?
+    end
+
+    # Text with its Ren'Py tags applied (Renpy.expand_text), wrapped to w
+    # (Renpy.wrap_segments) into rows of styled runs. Flow markers are
+    # logged beats when log_markers -- headless runs never block on them,
+    # the same discipline as `pause`.
+    def layout_tagged(c, w, text, log_markers, base_color = nil)
       runs = []
       Renpy.expand_text(text).each do |seg|
         if seg[1].is_a?(Hash)
@@ -481,7 +515,15 @@ class RenpyVN
         apply_style(font, st, base_color)
         c.text_size(str).width
       end
-      rows = Renpy.wrap_segments(runs, w, measure)
+      Renpy.wrap_segments(runs, w, measure)
+    end
+
+    # Draws wrapped rows one ROW_H under the other; untagged runs use
+    # base_color (a character's what_color). Rows are a fixed ROW_H, so a
+    # {size} run taller than that overlaps its neighbours and pages count
+    # rows, not pixels.
+    def draw_rows(c, x, y, w, rows, base_color = nil)
+      font = c.font
       rows.each_with_index do |row, i|
         cx = x
         row.each do |run|
@@ -491,7 +533,6 @@ class RenpyVN
           cx += c.text_size(str).width
         end
       end
-      rows.size
     end
 
     # Every attribute is set on each call: the font object is shared across
@@ -694,7 +735,7 @@ class RenpyVN
 
     # NVL pages: append one [name, color, text] line and redraw the
     # full-screen panel. Lines accumulate until `nvl clear` (or `nvl hide`),
-    # like the real engine.
+    # like the real engine, or until the next line would not fit.
     def nvl_add(line)
       @nvl_lines.push(line)
       redraw_nvl
@@ -705,20 +746,39 @@ class RenpyVN
       c = @nvl.contents
       c.clear
       white = RGSS::Color.new(255, 255, 255, 255)
+      last = @nvl_lines.size - 1
+      laid = []
+      @nvl_lines.each_with_index do |(name, _color, text), i|
+        x = 8
+        x += c.text_size(name + "  ").width unless name.nil? || name.empty?
+        # Only the new line's markers are logged; the rest were at their add.
+        laid.push([x, layout_tagged(c, c.width - 8 - x, text, i == last)])
+      end
+      # The page is the full screen less the window's 16px insets and the
+      # 8px top margin; each line takes its rows plus a 2px gap.
+      avail = RGSS::Graphics.height - 40
+      start = Renpy.nvl_page_start(laid.map { |l| l[1].size * ROW_H + 2 }, avail)
+      if start > 0
+        $stderr.puts "[RENPY-OVERFLOW] nvl page full; cleared #{start} line#{start == 1 ? '' : 's'}"
+        @nvl_lines = @nvl_lines[start, @nvl_lines.size - start]
+        laid = laid[start, laid.size - start]
+      end
+      max_rows = (avail - 2) / ROW_H
       y = 8
       rows = 0
-      last = @nvl_lines.size - 1
-      @nvl_lines.each_with_index do |(name, color, text), i|
-        x = 8
+      @nvl_lines.each_with_index do |(name, color, _text), i|
+        x, r = laid[i]
+        if r.size > max_rows
+          $stderr.puts "[RENPY-OVERFLOW] nvl line taller than the page; #{r.size - max_rows} rows not shown"
+          r = r[0, max_rows]
+        end
         unless name.nil? || name.empty?
           c.font.color = color.nil? ? white : parse_color(color)
-          c.draw_text(x, y, c.width - 16, ROW_H, name)
-          x += c.text_size(name + "  ").width
+          c.draw_text(8, y, c.width - 16, ROW_H, name)
         end
-        # Only the new line's markers are logged; the rest were at their add.
-        r = draw_tagged(c, x, y, c.width - 8 - x, text, i == last)
-        rows += r
-        y += r * ROW_H + 2
+        draw_rows(c, x, y, c.width - 8 - x, r)
+        rows += r.size
+        y += r.size * ROW_H + 2
       end
       n = @nvl_lines.size
       $stderr.puts "[RENPY-NVL] #{n} line#{n == 1 ? '' : 's'}, #{rows} row#{rows == 1 ? '' : 's'}"

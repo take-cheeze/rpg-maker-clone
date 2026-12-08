@@ -421,6 +421,30 @@ module Renpy
     rows
   end
 
+  # Wrapped rows cut into pages of at most max_rows each, for a say window
+  # that cannot grow to show them all. A cap below 1 still yields one row a
+  # page, so confirming always makes progress.
+  def self.paginate(rows, max_rows)
+    n = max_rows < 1 ? 1 : max_rows
+    return [rows] if rows.size <= n
+    pages = []
+    i = 0
+    while i < rows.size
+      pages.push(rows[i, n])
+      i += n
+    end
+    pages
+  end
+
+  # Index of the first NVL line to keep when lines of these pixel heights
+  # (oldest first, the newest last) share a page avail pixels tall: 0 when
+  # they all fit, else the newest alone -- the page clears rather than scrolls.
+  def self.nvl_page_start(heights, avail)
+    sum = 0
+    heights.each { |h| sum += h }
+    sum <= avail || heights.size <= 1 ? 0 : heights.size - 1
+  end
+
   # Words with their one trailing space, "\n", and each 3+-byte character
   # on its own.
   def self.wrap_tokens(str)

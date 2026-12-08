@@ -410,6 +410,18 @@ assert "Renpy.wrap_segments keeps styles per run" do
   assert_equal [[]], Renpy.wrap_segments([], 50, WRAP_MEASURE)
 end
 
+assert "Renpy.paginate splits rows past the cap" do
+  assert_equal [[1, 2, 3]], Renpy.paginate([1, 2, 3], 3)
+  assert_equal [[1, 2], [3]], Renpy.paginate([1, 2, 3], 2)
+  assert_equal [[1], [2]], Renpy.paginate([1, 2], 0)
+end
+
+assert "Renpy.nvl_page_start clears the page when the new line overflows" do
+  assert_equal 0, Renpy.nvl_page_start([30, 30], 60)
+  assert_equal 2, Renpy.nvl_page_start([30, 30, 1], 60)
+  assert_equal 0, Renpy.nvl_page_start([100], 60)
+end
+
 # ---- Speakers ---------------------------------------------------------------
 
 assert "Renpy::Script keeps a string speaker quoted" do
