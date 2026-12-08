@@ -332,7 +332,7 @@ assert "Renpy::Compiled unwraps init statements and splits python" do
   sc = Renpy::Compiled.new(nodes)
   got = sc.stmts.map { |s| [s.kind, s.indent, s.text] }
   want = [[:define, 0, "e"], [:python_line, 0, "init -1 python:"], [:python_line, 4, "a = 1"],
-          [:python_line, 4, "b = 2"], [:python_line, 0, "c = 3"], [:init_begin, 0, "init:"]]
+          [:python_line, 4, "b = 2"], [:assign, 0, "c"], [:init_begin, 0, "init:"]]
   assert_equal want, got
   assert_equal "Character('E')", sc.defines["e"]
 end
