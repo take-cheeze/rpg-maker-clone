@@ -36,13 +36,14 @@ uint32_t tick_cb(void) {
 }
 
 // IDLE_WFI: the frame pacing's wait sleeps until the next interrupt instead of
-// spinning. Arduino's delay() polls micros() (a SysTick register read) the whole
-// time: on the board that only burns power, but under Renode every read leaves
-// the translated code, and the play run spent about half its time there. The
-// SysTick interrupt bumps millis() every millisecond, so this ends on the tick
-// that makes ms of them -- up to 1 ms short of delay(ms), which the caller's
-// absolute deadline (mruby-rgss/src/lib.cxx, gfx_update) takes back next frame.
-// With interrupts masked no tick would come: delay() then, as before.
+// spinning. Arduino's delay() polls micros() (a SysTick register read) the
+// whole time: on the board that only burns power, but under Renode every read
+// leaves the translated code, and the play run spent about half its time there.
+// The SysTick interrupt bumps millis() every millisecond, so this ends on the
+// tick that makes ms of them -- up to 1 ms short of delay(ms), which the
+// caller's absolute deadline (mruby-rgss/src/lib.cxx, gfx_update) takes back
+// next frame. With interrupts masked no tick would come: delay() then, as
+// before.
 void delay_cb(uint32_t ms) {
   if (__get_PRIMASK()) {
     delay(ms);
