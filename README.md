@@ -895,8 +895,10 @@
   blend the screen change (confirm skips); other transitions cut instantly.
 - `show ... at` places sprites with the built-in position transforms
   (`left`, `right`, `center`, `truecenter`, `top`, `topleft`, `topright`,
-  `offscreenleft`, `offscreenright`; bottom-centred by default); other
-  transforms fall back to the default with a log. Dialogue and NVL text
+  `offscreenleft`, `offscreenright`; bottom-centred by default). `transform`
+  and `show ...:` ATL blocks animate position, alignment, alpha and zoom with
+  `linear`/`ease`/`easein`/`easeout`, `pause` and `repeat`; other ATL lines
+  and transforms are skipped with a log. Dialogue and NVL text
   word-wrap to the window (CJK breaks between characters).
 
 ### Window title
