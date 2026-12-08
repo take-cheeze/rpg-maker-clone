@@ -31,11 +31,15 @@ on:
 
   workflow_dispatch:
 
-# A new push to a pull request supersedes the run for its previous commit.
-# Everything else gets a unique group and is never cancelled.
+# A new push to a pull request supersedes the run for its previous commit, and
+# a new master push the run for the previous master commit: merges land in
+# bursts, and each master run takes the runners for every device job while
+# PRs queue behind it. A cancelled master run's deploy-pages publishes nothing;
+# the newer run publishes the newer site. Merge-queue runs, manual dispatches
+# and `/preview` comments get a unique group and are never cancelled.
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.event_name == 'push' && 'master' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:
   # Path filters for jobs that should skip when their inputs did not change.
