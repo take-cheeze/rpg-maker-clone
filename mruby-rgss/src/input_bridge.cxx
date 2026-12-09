@@ -119,16 +119,18 @@ extern "C" void rgss_sdl_poll(mrb_state* M) {
                    e.press ? MRB_SYM(press) : MRB_SYM(release), 1,
                    mrb_fixnum_value(e.key));
 
+  // Interned at run time: the closed builds' fixed presym table (nfcxx's
+  // nfcx_presym.h) has no entry for these two names.
   if (!g_text.empty()) {
     std::string text;
     text.swap(g_text);
-    mrb_funcall_id(M, mrb_obj_value(input), MRB_SYM(_text_push), 1,
+    mrb_funcall_id(M, mrb_obj_value(input), mrb_intern_lit(M, "_text_push"), 1,
                    mrb_str_new(M, text.data(), text.size()));
   }
   if (g_wheel_y != 0) {
     int dy = g_wheel_y;
     g_wheel_y = 0;
-    mrb_funcall_id(M, mrb_obj_value(input), MRB_SYM(_wheel_push), 1,
+    mrb_funcall_id(M, mrb_obj_value(input), mrb_intern_lit(M, "_wheel_push"), 1,
                    mrb_fixnum_value(dy));
   }
 }
