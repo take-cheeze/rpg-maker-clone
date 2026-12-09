@@ -20,7 +20,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/shim/ng-log"
 printf '%s\n' '#pragma once' '#include <iostream>' '#define LOG(sev) std::cerr << "[" #sev "] "' > "$work/shim/ng-log/logging.h"
 cxx=${CXX:-g++}
-cflags="-std=c++17 -w -I$work/shim -I$rt/mruby_compat -I$rpg/include/mrbbc -I$rt -I$rpg/include -I$rpg/mruby-rgss/src $(pkg-config --cflags sdl2 SDL2_mixer)"
+cflags="-std=c++17 -w -I$work/shim -I$rt/mruby_compat -I$rpg/scripts/mrbbc/include -I$rt -I$rpg/include -I$rpg/mruby-rgss/src $(pkg-config --cflags sdl2 SDL2_mixer)"
 libs="$(pkg-config --libs sdl2 SDL2_mixer) -ldl -lm -lpthread"
 obj() { "$cxx" $cflags -c "$1" -o "$work/$2.o"; }
 obj "$rpg/mruby-rgss/src/audio.cxx" audio

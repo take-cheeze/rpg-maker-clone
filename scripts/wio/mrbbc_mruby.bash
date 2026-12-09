@@ -20,7 +20,7 @@ stb_dir="${STB_DIR:-$root/3rd/stb}"
 rt="$nfcxx/tests/mrbbc/runtime"
 compat="$rt/mruby_compat"
 # the program's presym table (scripts/mrbbc/gen_presym.rb); every unit that includes mruby_compat must see this one
-presym="$root/include/mrbbc"
+presym="$root/scripts/mrbbc/include"
 
 wio_out="$build_dir/wio"
 work="$build_dir/mrbbc"
@@ -101,7 +101,7 @@ NFCXX="$nfcxx" ruby -e '
   # --prune-uncalled: the names C code may call by name (string literals and MRB_SYM of the gems, the app and the runtime)
   rt = File.join(ENV.fetch("NFCXX"), "tests/mrbbc/runtime")
   csrc = src + Dir.glob("#{root}/app/wio/**/*.{c,cpp,cxx,h,hxx}").map { |f| File.read(f) }.join("\n") +
-    Dir.glob(["#{rt}/{*.c,*.h,mruby_compat/*}", "#{root}/include/mrbbc/*.h"]).select { |f| File.file?(f) }.map { |f| File.read(f) }.join("\n")
+    Dir.glob(["#{rt}/{*.c,*.h,mruby_compat/*}", "#{root}/scripts/mrbbc/include/*.h"]).select { |f| File.file?(f) }.map { |f| File.read(f) }.join("\n")
   keep = csrc.scan(/"([A-Za-z_][A-Za-z0-9_]*[?!=]?)"/).flatten
   keep += csrc.scan(/MRB_[IOS]?SYM\((\w+)\)/).flatten
   keep += csrc.scan(/MRB_[IOS]?SYM_Q\((\w+)\)/).flatten.map { |s| "#{s}?" }

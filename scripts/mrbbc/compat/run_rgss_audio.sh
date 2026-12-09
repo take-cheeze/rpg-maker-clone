@@ -12,9 +12,9 @@ work=${TMPDIR:-/tmp}/rgss-audio.$$
 mkdir -p "$work"
 trap 'rm -rf "$work"' EXIT
 cxx=${CXX:-g++}
-"$cxx" -std=c++17 -w -I"$rt/mruby_compat" -I"$rpg/include/mrbbc" -I"$rt" -I"$rpg/include" -I"$rpg/mruby-rgss/src" \
+"$cxx" -std=c++17 -w -I"$rt/mruby_compat" -I"$rpg/scripts/mrbbc/include" -I"$rt" -I"$rpg/include" -I"$rpg/mruby-rgss/src" \
   -c "$rpg/mruby-rgss/src/audio.cxx" -o "$work/audio.o"
-"$cxx" -std=c++17 -w -I"$rt/mruby_compat" -I"$rpg/include/mrbbc" -I"$rt" -I"$rpg/include" -I"$rpg/mruby-rgss/src" \
+"$cxx" -std=c++17 -w -I"$rt/mruby_compat" -I"$rpg/scripts/mrbbc/include" -I"$rt" -I"$rpg/include" -I"$rpg/mruby-rgss/src" \
   -c "$here/rgss_audio_driver.cpp" -o "$work/driver.o"
 cc -std=c99 -w -DMRBBC_VALUE=8 -DMRBBC_GC_CONSERVATIVE=1 -I"$onig_inc" -c "$rt/mrbrt.c" -o "$work/mrbrt.o"
 "$cxx" "$work/driver.o" "$work/audio.o" "$work/mrbrt.o" "$onig_lib" -lm -o "$work/driver"

@@ -13,7 +13,7 @@ work=${TMPDIR:-/tmp}/engine-units.$$
 mkdir -p "$work"
 trap 'rm -rf "$work"' EXIT
 cxx=${CXX:-g++}
-inc="-I$rt/mruby_compat -I$rpg/include/mrbbc -I$rt -I$rpg/include -I$rpg/mruby-rgss/src -I$rpg/mruby-lcf/src -I$rpg/3rd/uni-algo/include -I$rpg/3rd/stb"
+inc="-I$rt/mruby_compat -I$rpg/scripts/mrbbc/include -I$rt -I$rpg/include -I$rpg/mruby-rgss/src -I$rpg/mruby-lcf/src -I$rpg/3rd/uni-algo/include -I$rpg/3rd/stb"
 gen=$work/gen; mkdir -p "$gen"
 # the generated tables of the engine (bestfit932 and the shinonome font) come from the checkout's data
 (cd "$gen" && cp932_table=$rpg/data/unicode-mappings/bestfit932.txt ruby "$rpg/mruby-lcf/cp932_to_unicode.rb" >/dev/null)

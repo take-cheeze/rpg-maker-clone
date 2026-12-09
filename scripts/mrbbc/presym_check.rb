@@ -1,7 +1,7 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
-# The committed presym table (include/mrbbc/nfcx_presym.h) is what gen_presym.rb writes from today's sources: a symbol a
+# The committed presym table (scripts/mrbbc/include/nfcx_presym.h) is what gen_presym.rb writes from today's sources: a symbol a
 # native source names and the table lacks does not compile in the mrbbc build.
 require 'tmpdir'
 require_relative 'gen_presym'
@@ -22,4 +22,4 @@ missing = names.(want) - names.(have)
 stale = names.(have) - names.(want)
 puts "  missing: #{missing.join(' ')}" unless missing.empty?
 puts "  stale: #{stale.join(' ')}" unless stale.empty?
-abort 'presym_check: include/mrbbc/nfcx_presym.h is out of date; run ruby scripts/mrbbc/gen_presym.rb'
+abort 'presym_check: scripts/mrbbc/include/nfcx_presym.h is out of date; run ruby scripts/mrbbc/gen_presym.rb'
