@@ -146,9 +146,11 @@ class RenpyVN
   # returns its slot, cancel returns :cancel, anything else nil. Rows are
   # Renpy.slot_label; `slots` limits which slots are offered.
   class SlotPicker
-    def initialize(project, slots, title)
+    # extras: {symbol => label} rows after the slots, returned as the symbol.
+    def initialize(project, slots, title, extras = {})
       @project = project
-      @slots = slots
+      @extras = extras
+      @slots = slots + extras.keys
       @index = 0
       w = RGSS::Graphics.width
       h = RGSS::Graphics.height
@@ -188,7 +190,7 @@ class RenpyVN
       c.draw_text(8, 4, c.width - 16, 28, @title)
       @slots.each_with_index do |slot, i|
         mark = i == @index ? "> " : "  "
-        c.draw_text(8, 32 + i * 28, c.width - 16, 28, mark + Renpy.slot_label(@project, slot))
+        c.draw_text(8, 32 + i * 28, c.width - 16, 28, mark + (@extras[slot] || Renpy.slot_label(@project, slot)))
       end
       @window.cursor_rect = RGSS::Rect.new(0, 28 + @index * 28, c.width, 28)
     end
@@ -377,6 +379,7 @@ class RenpyVN
     end
 
     def update
+      unplace_layers
       @atl.each do |tag, player|
         apply_atl(@shown[tag], player.advance(Renpy::ATL::FRAME)) unless player.done?
       end
@@ -409,7 +412,8 @@ class RenpyVN
         if RGSS::Input.trigger?(RGSS::Input::B)
           # Cancel at a line opens the save picker over the manual slots;
           # the autosave is not offered, it is rewritten at the next say.
-          @picker = SlotPicker.new(@project, (Renpy::AUTO_SLOT + 1..Renpy::SAVE_SLOTS).to_a, "Save")
+          @picker = SlotPicker.new(@project, (Renpy::AUTO_SLOT + 1..Renpy::SAVE_SLOTS).to_a, "Save",
+                                   { prefs: "Preferences" })
         elsif RGSS::Input.trigger?(RGSS::Input::C) || Pointer.click?
           confirm_say
         elsif due
@@ -417,6 +421,7 @@ class RenpyVN
         end
       end
       sync_overlays
+      place_layers
       @viewport.update
     end
 
@@ -542,9 +547,10 @@ class RenpyVN
     def update_save_picker
       r = @picker.update
       return if r.nil?
-      save_shown(r) unless r == :cancel
+      save_shown(r) unless r == :cancel || r == :prefs
       @picker.dispose
       @picker = nil
+      open_preferences if r == :prefs
     end
 
     # Headless choice probe: tap C through dialogue, and on the first menu
@@ -634,7 +640,7 @@ class RenpyVN
       @say_wait = nil
       @reveal_page = nil
       @side.visible = false unless @side.nil?
-      voice_for_line
+      voice_for_line(ch)
       mode = ch[:kind] == "centered" ? :center : (@nvl_on || ch[:kind] == "nvl" ? :nvl : :say)
       mode_transition(mode)
       @reveal_mode = mode
@@ -908,6 +914,7 @@ class RenpyVN
         @shown_rel.each { |tag, rel| f.puts "shown=#{tag}:#{rel}" }
         @shown_at.each { |tag, t| f.puts "at=#{tag}:#{t}" }
         vars.each { |name, v| f.puts "var=#{name}:#{Renpy::Expr.dump(v, refs)}" }
+        Renpy.save_music_lines(music_state).each { |l| f.puts l }
       end
       Renpy.save_persistent(@project.dir, @store)
       $stderr.puts "[RENPY-SAVE] slot=#{slot} pc=#{@pc}"
@@ -956,6 +963,7 @@ class RenpyVN
         @store[name] = state["live"] ? Renpy::Python.snapshot(repr, memo, @store) : Renpy::Expr.load(repr, @store, loaded)
         @constants.delete(name)
       end
+      restore_audio(state)
       $stderr.puts "[RENPY-RESTORE] pc=#{@pc} shown=#{@shown.keys.size} vars=#{state['vars'].size}"
     end
 
@@ -1063,31 +1071,30 @@ class RenpyVN
       Renpy::Python.run(lines, @store).uniq.each do |name|
         @constants.delete(name)
         $stderr.puts "[RENPY-VAR] #{name} = #{Renpy::Expr.repr(@store[name])}"
+        pref_assigned(name) if name.start_with?("preferences.")
       end
     end
 
-    # Python lines with their top-level renpy.pause, transition and audio
-    # calls run by the interpreter, in order. A call that waits leaves the
-    # lines after it in @py_rest for step to resume; true then. Calls
-    # nested in a Python block go to Renpy::Python, which logs them.
+    # Python lines as a Renpy::PyTask: its renpy.pause, renpy.say,
+    # transition and audio calls (python_hook), at any depth of if/for/
+    # while/def, run by the interpreter; one that waits pauses the block
+    # in @py_task for step to resume. True while it waits.
     def run_block_lines(lines)
-      base = lines.empty? ? 0 : lines[0][0]
-      chunk = []
-      lines.each_with_index do |line, i|
-        hook = line[0] == base ? python_hook(line[1].strip) : nil
-        if hook.nil?
-          chunk.push(line)
-          next
-        end
-        run_python(chunk) unless chunk.empty?
-        chunk = []
-        if hook.call
-          @py_rest = lines[i + 1, lines.size - i - 1]
-          return true
-        end
+      @py_task = Renpy::PyTask.new(lines, @store, lambda { |text| python_hook(text) })
+      resume_python
+    end
+
+    def resume_python
+      task = @py_task
+      waiting = task.resume
+      names = task.assigned.uniq
+      task.assigned.clear
+      names.each do |name|
+        @constants.delete(name)
+        $stderr.puts "[RENPY-VAR] #{name} = #{Renpy::Expr.repr(@store[name])}"
       end
-      run_python(chunk) unless chunk.empty?
-      false
+      @py_task = nil unless waiting
+      waiting
     end
 
     # The interpreter's handler for one Python line, true when it waits;
@@ -1096,8 +1103,17 @@ class RenpyVN
       if (m = text.match(/\Arenpy\.pause\((.*)\)\z/m))
         return lambda { run_pause(renpy_pause_arg(m[1]), "renpy.pause(#{m[1]})", renpy_pause_hard?(m[1])) }
       end
+      if (m = text.match(/\Arenpy\.say\((.*)\)\z/m))
+        return lambda { python_say(Renpy.split_args(m[1])) }
+      end
       call = Renpy.transition_call(text)
       return lambda { run_transition_call(call) } unless call.nil?
+      if (m = text.match(/\A_?preferences\.set_(?:volume|mixer)\((.*)\)\z/m))
+        return lambda do
+          run_pref_volume_call(m[1])
+          false
+        end
+      end
       audio = Renpy.audio_call(text)
       unless audio.nil?
         return lambda do
@@ -1106,6 +1122,20 @@ class RenpyVN
         end
       end
       nil
+    end
+
+    # renpy.say(who, what): who a character's name, a string or None; the
+    # line shows as a say statement's would. True while it waits.
+    def python_say(args)
+      if args.size < 2
+        $stderr.puts "[RENPY-PY] skipped: renpy.say(#{args.join(', ')}) (needs who and what)"
+        return false
+      end
+      who = args[0].sub(/\Awho\s*=\s*/, "")
+      what = Renpy::Expr.to_str(Renpy::Expr.value(args[1].sub(/\Awhat\s*=\s*/, ""), @store))
+      @side_words = nil
+      show_say(speaker_of(who == "None" ? nil : who), Renpy.interpolate(what, @store))
+      @waiting
     end
 
     # `init python`, `init N python` and `python early` openers.
@@ -1253,11 +1283,7 @@ class RenpyVN
 
     # Runs statements until one waits (say/menu) or the script ends.
     def step
-      unless @py_rest.nil?
-        rest = @py_rest
-        @py_rest = nil
-        return if run_block_lines(rest)
-      end
+      return if !@py_task.nil? && resume_python
       budget = STEP_BUDGET
       while !done?
         budget -= 1
@@ -1398,6 +1424,9 @@ class RenpyVN
             @waiting = true
             return
           end
+        when :show_layer, :camera
+          show_layer(s.kind, s.text.to_s, s.who)
+          @pc = next_pc(@pc)
         when :show_screen
           show_screen(s.text, s.who)
           @pc = next_pc(@pc)
@@ -1449,7 +1478,7 @@ class RenpyVN
     # snap_to_bitmap draws the current sprite tree, so this is the screen
     # before the change about to run; nil where the backend cannot capture.
     def snap_old
-      @trans_old = RGSS::Graphics.snap_to_bitmap
+      @trans_old = layers_placed { RGSS::Graphics.snap_to_bitmap }
       @trans_pos = sprite_snapshot
     end
 
@@ -1831,8 +1860,9 @@ class RenpyVN
       ya = spec[2]["yalign"]
       return if xa.nil? && ya.nil?
       b = spr.bitmap
-      x = xa.nil? ? nil : ((RGSS::Graphics.width - b.width) * xa).round
-      y = ya.nil? ? nil : ((RGSS::Graphics.height - b.height) * ya).round
+      pw, ph = placed_size(tag, b)
+      x = xa.nil? ? nil : ((RGSS::Graphics.width - pw) * xa + (pw - b.width) / 2.0).round
+      y = ya.nil? ? nil : ((RGSS::Graphics.height - ph) * ya + (ph - b.height) / 2.0).round
       spr.x = x unless x.nil?
       spr.y = y unless y.nil?
       $stderr.puts "[RENPY-AT] #{tag} image align #{x.nil? ? 'x' : x},#{y.nil? ? 'y' : y}"
@@ -1870,6 +1900,7 @@ class RenpyVN
         return
       end
       name = show_name(name, tag)
+      return if name.nil?
       art, rel, spec = image_bitmap(name, "show")
       return if art.nil?
       begin
@@ -1926,6 +1957,7 @@ class RenpyVN
         label = t.include?(":") ? "#{tag} (show block)" : "#{tag} #{t}"
         from = Renpy::TRANSFORMS.key?(prev) ? prev : "default"
         player = Renpy::ATL.new(instrs, label, w, h, b.width, b.height, from)
+        player.base_rotate(@turned[tag]) unless (@turned || {})[tag].nil?
         @atl[tag] = player
         apply_atl(spr, player.advance(0.0))
         x, y = player.sprite
@@ -1935,7 +1967,7 @@ class RenpyVN
       spr.zoom_x = 1.0
       spr.zoom_y = 1.0
       spr.opacity = 255
-      x, y = Renpy.place(t, b.width, b.height, w, h)
+      x, y = place_turned(tag, t, b, w, h)
       spr.x = x
       spr.y = y
       $stderr.puts "[RENPY-AT] #{tag} #{t} #{x},#{y}"
@@ -1957,6 +1989,7 @@ class RenpyVN
       @shown_rel.delete(tag)
       @shown_at.delete(tag)
       @atl.delete(tag)
+      forget_tag(tag)
       if spr.nil?
         $stderr.puts "[RENPY] hide: nothing showing for #{tag.inspect}"
       else
@@ -1971,6 +2004,7 @@ class RenpyVN
       @shown_rel = {}
       @shown_at = {}
       @atl = {}
+      forget_scene
     end
   end
 end

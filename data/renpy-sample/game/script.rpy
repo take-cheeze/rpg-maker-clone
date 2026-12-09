@@ -6,11 +6,16 @@ define e = Character("Eileen", color="#c8ffc8", image="eileen")
 define s = Character("Sam", kind=nvl, color="#ffc8c8")
 define max_visits = 3
 define slowdissolve = Dissolve(1.0)
+define config.voice_filename_format = "audio/{filename}.wav"
 
 image bg black = Solid("#000")
 image side eileen = Transform("images/eileen happy.png", zoom=2.0)
 image eileen sad = Transform("images/eileen happy.png", alpha=0.6)
 image side eileen sad = Transform("images/eileen happy.png", zoom=2.0, alpha=0.6)
+image lucy coat hat = Transform("images/eileen happy.png", alpha=0.8)
+image lucy happy coat = "images/eileen happy.png"
+image lucy happy hat = "images/eileen happy.png"
+image tilted = Transform("images/eileen happy.png", rotate=45)
 
 layeredimage sprite:
     always:
@@ -34,6 +39,9 @@ transform slide:
     left
     linear 0.05 xalign 1.0
 
+transform layer_zoom:
+    zoom 1.1 xalign 0.5 yalign 0.5
+
 transform bob(x=0.5, t=0.05):
     xalign x
     linear t yalign 0.9
@@ -48,6 +56,24 @@ init python:
         int("many")
     except Exception as exc:
         caught = type(exc).__name__ if isinstance(exc, ValueError) else "other"
+
+init python:
+    from itertools import islice
+    def naturals():
+        n = 1
+        while True:
+            yield n
+            n += 1
+    def running_total():
+        total = 0
+        while True:
+            got = yield total
+            total += got
+    firsts = list(islice(naturals(), 3))
+    acc = running_total()
+    next(acc)
+    acc.send(5)
+    sent_total = acc.send(7)
 
 init python:
     greeting = "Hello"
@@ -98,6 +124,22 @@ label start:
     hide eileen
     show eileen happy at right with moveinright
     hide eileen
+    e sad "Off screen, so only the side image is sad."
+    show eileen at right
+    show layer master at layer_zoom
+    e "The whole layer zooms."
+    camera:
+        xoffset 12
+    "The camera slides."
+    show layer master
+    camera
+    show lucy coat hat
+    show lucy happy
+    show tilted at left
+    "An ambiguous show is skipped; a tilted sprite sits in its rotate box."
+    hide lucy
+    hide tilted
+    hide eileen
     nvl show
     "First NVL line."
     "Second NVL line."
@@ -120,12 +162,25 @@ label start:
     e "Paced {i}line{/i}{w=0.2} goes on,{p}then a new row{nw}"
     extend " {u}and{/u} {s}ends{/s}."
     $ renpy.pause(0.1)
+    python:
+        beats = 0
+        for i in range(2):
+            renpy.pause(0.05)
+            beats += 1
+        if beats == 2:
+            renpy.say(e, "Paused [beats] beats in a python loop.")
     pause
     window hide
     window auto
     play sound audio/beep.wav
     stop sound
+    $ preferences.set_volume("music", 0.8)
     play music ["audio/beep.wav", "audio/beep.wav"] fadein 0.5
+    queue music "audio/beep.wav" noloop
+    voice "beep"
+    e "A voiced line."
+    voice sustain
+    e "The voice carries on."
     stop music fadeout 1.0
     scene bg black with wipeleft
     scene bg room with pixellate
@@ -142,6 +197,7 @@ label start:
         e "Too few visits."
     e "Tally [tally]."
     e "Countdown [launch]; caught [caught]."
+    e "Endless [firsts], sent total [sent_total]."
     e "{cps=40}Typed out{/cps}, then the rest at once."
     e "[bag.owner]'s bag: [bag.summary()]."
     $ pouch = "{} items, {:.2f} each".format(len(bag.items), gold / 4.0) + " (%s)" % bag.owner[::-1].lower()

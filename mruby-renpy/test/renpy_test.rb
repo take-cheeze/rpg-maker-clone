@@ -326,7 +326,7 @@ assert "Renpy::Expr truthiness and repr round trip" do
   assert_equal "['a', 1]", Renpy::Expr.to_str(["a", 1])
 end
 
-assert "Renpy::Python generators run eagerly and serve the iterator protocol" do
+assert "Renpy::Python generators run lazily and serve the iterator protocol" do
   st = {}
   Renpy::Python.run([[0, "def countdown(n):"], [4, "while n > 0:"], [8, "yield n"], [8, "n -= 1"],
                      [0, "def both():"], [4, "yield 0"], [4, "yield from countdown(2)"], [4, "got = yield"],
@@ -340,15 +340,67 @@ assert "Renpy::Python generators run eagerly and serve the iterator protocol" do
                      [0, "again = list(g)"], [0, "seq = list(both())"], [0, "s = Steps(3)"],
                      [0, "walked = [x * 2 for x in Steps(2)]"], [0, "one = next(s)"], [0, "tail = list(s)"],
                      [0, "done = next(s, 'end')"], [0, "it = iter([7, 8])"], [0, "a = next(it)"],
-                     [0, "big = len(list(forever()))"],
+                     [0, "big = len(list(zip(forever(), range(50))))"],
                      [0, "try:"], [4, "next(iter([]))"], [0, "except StopIteration:"], [4, "stopped = True"]], st)
   assert_equal [3, [2, 1], [], [0, 2, 1, nil]], [st["first"], st["rest"], st["again"], st["seq"]]
   assert_equal [[2, 0], 2, [1, 0], "end", 7, true], [st["walked"], st["one"], st["tail"], st["done"], st["a"], st["stopped"]]
-  assert_equal Renpy::Python::MAX_YIELD, st["big"]
+  assert_equal 50, st["big"]
   assert_equal [true, "generator", 6], Renpy::Expr.value("[next((x for x in [1, 2])) == 1, type(countdown(1)).__name__, " \
                                                           "sum(x for x in countdown(3))]", st)
   assert_true Renpy::Expr.value("2 in countdown(3)", st)
   assert_false Renpy.slot_var?("g", st["g"])
+end
+
+assert "Renpy::Python generators pause at each yield: endless ones, send, return values" do
+  st = {}
+  Renpy::Python.run([[0, "trace = []"],
+                     [0, "def forever():"], [4, "i = 0"], [4, "while True:"], [8, "trace.append(i)"], [8, "yield i"],
+                     [8, "i += 1"],
+                     [0, "def echo():"], [4, "total = 0"], [4, "while True:"], [8, "got = yield total"],
+                     [8, "if got is None:"], [12, "return total"], [8, "total += got"],
+                     [0, "def outer():"], [4, "r = yield from echo()"], [4, "yield 'r=%d' % r"],
+                     [0, "g = forever()"], [0, "a = next(g)"], [0, "b = next(g)"], [0, "seen = list(trace)"],
+                     [0, "pairs = list(zip(forever(), 'xy'))"],
+                     [0, "for n in forever():"], [4, "if n == 3:"], [8, "break"],
+                     [0, "import itertools"], [0, "from itertools import islice, count"],
+                     [0, "sl = list(itertools.islice(forever(), 2, 8, 2))"], [0, "cn = list(islice(count(5), 3))"],
+                     [0, "squares = (x * x for x in count())"], [0, "sq = [next(squares), next(squares), next(squares)]"],
+                     [0, "en = list(islice(enumerate(forever()), 2))"],
+                     [0, "e = echo()"], [0, "s0 = next(e)"], [0, "s1 = e.send(5)"], [0, "s2 = e.send(2)"],
+                     [0, "try:"], [4, "e.send(None)"], [0, "except StopIteration as stop:"], [4, "ret = stop.value"],
+                     [0, "o = outer()"], [0, "o0 = next(o)"], [0, "o1 = o.send(4)"], [0, "o2 = o.send(None)"],
+                     [0, "late = next(o, 'gone')"]], st)
+  assert_equal [0, 1, [0, 1]], [st["a"], st["b"], st["seen"]]
+  assert_equal [[0, "x"], [1, "y"]], st["pairs"]
+  assert_equal [3, [2, 4, 6], [5, 6, 7], [0, 1, 4], [[0, 0], [1, 1]]], [st["n"], st["sl"], st["cn"], st["sq"], st["en"]]
+  assert_equal [0, 5, 7, 7], [st["s0"], st["s1"], st["s2"], st["ret"]]
+  assert_equal [0, 4, "r=4", "gone"], [st["o0"], st["o1"], st["o2"], st["late"]]
+end
+
+assert "Renpy::PyTask pauses a block at a waiting call nested in if/for/def" do
+  st = {}
+  waits = []
+  hook = lambda do |code|
+    m = code.match(/\Await\((.*)\)\z/)
+    m.nil? ? nil : lambda { waits.push(Renpy::Expr.value(m[1], st)) }
+  end
+  task = Renpy::PyTask.new([[0, "def helper(k):"], [4, "wait(30)"], [4, "return k"],
+                            [0, "log = []"], [0, "for i in range(2):"], [4, "wait(i)"], [4, "log.append(i)"],
+                            [0, "if log:"], [4, "try:"], [8, "got = helper(3)"], [4, "finally:"], [8, "fin = 1"],
+                            [0, "done = True"]], st, hook)
+  assert_true task.resume
+  assert_equal [[0], []], [waits, st["log"]]
+  assert_equal %w[helper log i], task.assigned
+  assert_true task.resume
+  assert_equal [[0, 1], [0]], [waits, st["log"]]
+  assert_true task.resume
+  assert_equal [0, 1, 30], waits
+  # Paused inside the try: the caller's state has no try in progress.
+  assert_false Renpy::Python.trying?
+  assert_false task.resume
+  assert_equal [3, 1, true, [0, 1]], [st["got"], st["fin"], st["done"], st["log"]]
+  assert_false Renpy::Python.trying?
+  assert_false Renpy::Python.in_function?
 end
 
 assert "Renpy::Expr hashes objects by __hash__/__eq__ and has exception classes as values" do
@@ -1274,6 +1326,33 @@ assert "Renpy audio clauses and calls" do
   assert_nil Renpy.audio_call("renpy.pause(1)")
 end
 
+assert "Renpy voice names, mutes, audio lengths and saved music" do
+  store = { "config.voice_filename_format" => "voice/{filename}.ogg", "persistent._voice_mute" => ["lucy"] }
+  assert_equal "voice/a1.ogg", Renpy.voice_file(store, "a1")
+  assert_equal "a1", Renpy.voice_file({}, "a1")
+  assert_true Renpy.voice_muted?(store, "lucy")
+  assert_false Renpy.voice_muted?(store, "eve")
+  assert_false Renpy.voice_muted?(store, nil)
+  assert_equal "lucy", Renpy.character_of('Character("L", voice_tag="lucy")')[:voice_tag]
+  le = lambda { |v, n| (0...n).map { |k| ((v >> (8 * k)) & 0xff).chr }.join }
+  wav = "RIFF" + le.call(36 + 1600, 4) + "WAVEfmt " + le.call(16, 4) + le.call(1, 2) + le.call(1, 2) +
+        le.call(16_000, 4) + le.call(32_000, 4) + le.call(2, 2) + le.call(16, 2) + "data" + le.call(1600, 4)
+  assert_equal 0.05, Renpy.wav_seconds(wav)
+  page = lambda { |granule, body| "OggS" + 0.chr + 0.chr + le.call(granule, 4) + le.call(0, 4) + ("\0" * 12) + 1.chr + body.size.chr + body }
+  vorbis = page.call(0, "\x01vorbis" + le.call(0, 4) + 1.chr + le.call(22_050, 4) + ("\0" * 14)) + page.call(44_100, "x" * 30)
+  assert_equal 2.0, Renpy.ogg_seconds(vorbis)
+  opus = page.call(0, "OpusHead" + 1.chr + 1.chr + le.call(312, 2) + le.call(48_000, 4) + ("\0" * 3)) + page.call(48_312, "x" * 30)
+  assert_equal 1.0, Renpy.ogg_seconds(opus)
+  assert_nil Renpy.ogg_seconds(page.call(0, "x" * 40))
+  m = { "files" => ["a.ogg", "b.ogg"], "track" => 1, "loop" => false, "queue" => ["c.ogg"], "queue_loop" => true,
+        "vol" => 80, "rel" => 0.8 }
+  lines = Renpy.save_music_lines(m)
+  assert_equal ["music=1:0:1:80:0.8", "mfile=a.ogg", "mfile=b.ogg", "mqueue=c.ogg"], lines
+  assert_equal m, Renpy.music_from_save(["1:0:1:80:0.8"], ["a.ogg", "b.ogg"], ["c.ogg"])
+  assert_nil Renpy.music_from_save(nil, nil, nil)
+  assert_nil Renpy.music_from_save(["x"], ["a.ogg"], nil)
+end
+
 assert "Renpy compose with wipes and moves, nested multiple, AlphaDissolve" do
   cmp = Renpy.transition_spec("ComposeTransition(slideleft, after=moveinright)")
   assert_equal "crop", cmp[:kind]
@@ -1316,8 +1395,41 @@ assert "Renpy Image backgrounds, outlines, fonts and overlay screens" do
   assert_true RenpyVN::PlayScene.quick_runs?("QuickSave()")
   assert_true RenpyVN::PlayScene.quick_runs?("Preference(\"auto-forward\", \"toggle\")")
   assert_true RenpyVN::PlayScene.quick_runs?("ShowMenu('history')")
-  assert_false RenpyVN::PlayScene.quick_runs?("ShowMenu('preferences')")
+  assert_true RenpyVN::PlayScene.quick_runs?("ShowMenu('preferences')")
+  assert_false RenpyVN::PlayScene.quick_runs?("ShowMenu('about')")
   assert_equal Renpy::SAVE_SLOTS + 1, Renpy::QUICK_SLOT
+end
+
+assert "Renpy preferences: values, Preference actions and bars" do
+  store = { "preferences.text_cps" => 30, "config.default_afm_time" => 10 }
+  assert_equal 30, Renpy.pref_text_cps(store)
+  assert_equal 10, Renpy.pref_afm_time(store)
+  store["persistent._preferences.text_cps"] = 0
+  assert_equal 0, Renpy.pref_text_cps(store)
+  assert_equal 1.0, Renpy.pref_volume(store, "sfx")
+  store["persistent._preferences.volumes"] = { "sfx" => 0.5 }
+  assert_equal 0.5, Renpy.pref_volume(store, Renpy.mixer_of("sound"))
+  assert_equal "voice", Renpy.mixer_of("voice")
+  assert_true Renpy.unrolled?("persistent._preferences.volumes")
+  assert_false Renpy.unrolled?("persistent.runs")
+  assert_equal ["skip_unseen", true], Renpy.preference_target(store, "skip", "toggle")
+  assert_equal ["skip_after_choices", true], Renpy.preference_target(store, "after choices", "skip")
+  assert_equal ["fullscreen", false], Renpy.preference_target(store, "display", "window")
+  assert_equal ["volume:music", 0.3], Renpy.preference_target(store, "music volume", 0.3)
+  assert_nil Renpy.preference_target(store, "display", "any")
+  assert_nil Renpy.preference_target(store, "rollback side", "left")
+  assert_true Renpy.preference_selected?(store, "display", "window")
+  assert_false Renpy.preference_selected?(store, "skip", "toggle")
+  bar = Renpy.pref_bar("text speed", store)
+  assert_equal [200, 200, true], [bar[:value], bar[:range], bar[:max_is_zero]]
+  bar[:pref] = "text speed"
+  assert_equal "Preference('text speed', 0)", Renpy.screen_bar_action(bar, 10)
+  assert_equal "Preference('text speed', 190)", Renpy.screen_bar_action(bar, -10)
+  assert_equal 6, Renpy.auto_forward_frames("", 1)
+  assert_true RenpyVN::PrefsMenu.runs?('[Preference("skip", "toggle"), Return()]')
+  assert_false RenpyVN::PrefsMenu.runs?('ShowMenu("save")')
+  sc = RenpyVN::PrefsMenu.builtin_screen
+  assert_equal [], Renpy.screen_problems(sc, {})
 end
 
 # ---- Image attributes, layered and ATL images -------------------------------
@@ -1367,10 +1479,47 @@ assert "Renpy.choose_image and resolve_attributes swap a shown image's attribute
   names = ["eileen happy", "eileen sad", "eileen happy casual", "eileen sad casual", "lucy"]
   pr = ImageProject.new({}, "/nonexistent", {}, {})
   assert_equal "eileen sad", Renpy.choose_image(names, "eileen", ["sad"], ["happy"])
-  assert_equal "eileen sad casual", Renpy.resolve_attributes(pr, names, "eileen", ["sad"], "eileen happy casual")
+  # An image named exactly as asked wins over keeping the shown attributes.
+  assert_equal "eileen sad", Renpy.resolve_attributes(pr, names, "eileen", ["sad"], "eileen happy casual")
+  assert_equal "eileen sad casual", Renpy.resolve_attributes(pr, names, "eileen", ["casual"], "eileen sad")
   assert_equal "eileen happy", Renpy.resolve_attributes(pr, names, "eileen", ["-casual"], "eileen happy casual")
   assert_equal "eileen happy", Renpy.resolve_attributes(pr, names, "eileen", [], "eileen happy")
   assert_nil Renpy.resolve_attributes(pr, names, "eileen", ["angry"], "eileen happy")
+end
+
+assert "Renpy.resolve_attributes reports an ambiguous match instead of picking one" do
+  names = ["lucy happy coat", "lucy happy hat", "lucy sad"]
+  pr = ImageProject.new({}, "/nonexistent", {}, {})
+  amb = []
+  assert_nil Renpy.resolve_attributes(pr, names, "lucy", ["happy"], "lucy sad hat coat", amb)
+  assert_equal ["lucy happy coat", "lucy happy hat"], amb
+  assert_nil Renpy.choose_image(names, "lucy", ["happy"], %w[hat coat])
+  assert_equal "lucy happy hat", Renpy.resolve_attributes(pr, names, "lucy", ["happy"], "lucy sad hat")
+  assert_equal "Showing 'lucy happy' is ambiguous, possible images include: lucy happy coat, lucy happy hat",
+               Renpy.ambiguous_message("lucy happy", amb)
+end
+
+assert "Renpy::ATL places a rotated child by its rotate box, plus offsets" do
+  sc = Renpy::Script.parse("transform r:\n    rotate 90 xalign 0.0 yalign 0.0 xoffset 7\n" \
+                           "transform s:\n    rotate 90 xalign 1.0 yalign 1.0\n")
+  pl = Renpy::ATL.new(sc.transforms["r"], "r", 1280, 720, 30, 40).advance(0.0)
+  # The 50px box (the 30x40 diagonal) at the top-left, then 7px right.
+  assert_equal [32.0, 25.0, 1.0, 90.0, 1.0], pl.placement
+  assert_equal [17, 5], pl.sprite[0, 2]
+  assert_equal 90.0, pl.sprite[4]
+  pl = Renpy::ATL.new(sc.transforms["s"], "s", 1280, 720, 30, 40).advance(0.0)
+  assert_equal [1240, 675], pl.sprite[0, 2]
+  assert_equal 50.0, Renpy.rotate_box(30, 40)
+end
+
+assert "Renpy::Script reads show layer and camera statements" do
+  sc = Renpy::Script.parse("label s:\n    show layer master at t\n    camera:\n        xoffset 5\n" \
+                           "    camera at t\n    show layer master\n", "c.rpy")
+  assert_equal %i[label show_layer camera camera show_layer], sc.stmts.map(&:kind)
+  assert_equal ["master at t", "master", "master at t", "master"], sc.stmts[1..].map(&:text)
+  assert_equal "c.rpy:3", sc.stmts[2].who
+  assert_equal [[:set, [["xoffset", 5]]]], sc.transforms["c.rpy:3"]
+  assert_equal [], sc.unknowns
 end
 
 assert "Renpy layeredimage: groups, defaults, conditions and the drawn layers" do

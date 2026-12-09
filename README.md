@@ -898,8 +898,12 @@
   `assert`, `nonlocal`, one-line bodies and class dunder methods
   (comparisons, operators, `__contains__`, `__iter__`/`__next__`,
   `__hash__`/`__eq__` for dict keys, `__getitem__`, `__call__`, `__bool__`,
-  property setters) work. Generators (`yield`, `yield from`) run to the end
-  when called, up to 1000 values (an endless one is cut there, logged);
+  property setters) work. Generators (`yield`, `yield from`, `send`, a
+  `return` value on `StopIteration`) run lazily, so endless ones work with
+  `next`, `zip`, `break` and `itertools.islice`/`count` (a full drain stops
+  at 100000 values, logged); `renpy.pause`/`renpy.say` wait for the player
+  anywhere in a `python:` block, inside `if`/`for`/`while`/`def` too
+  (not inside a generator: logged and skipped);
   exception classes are values (`isinstance(e, ValueError)`). Sets are
   lists without duplicates; class instances are saved by class name and
   attributes, shared references and cycles kept (a class gone at load gives
@@ -939,11 +943,18 @@
   = nvl_menu` put the choices on the NVL page.
 - Audio: `play`/`queue`/`stop` for `music` (the BGM channel; playlists loop,
   `queue` follows the current track, `noloop`, `fadein`, `stop ... fadeout`,
-  `volume`), `sound`/`audio` (SE; `loop` uses BGS) and `voice` (SE, stopped at
-  the next line unless `voice sustain`), the `voice` statement,
-  `renpy.music.play/queue/stop/set_volume`, `renpy.sound.play` and
+  `volume`), `sound`/`audio` (SE; `loop` uses BGS) and `voice`, the `voice`
+  statement, `renpy.music.play/queue/stop/set_volume`, `renpy.sound.play` and
   `config.main_menu_music`. Overlapping sounds, fades between tracks and
-  other channels are logged, not played.
+  other channels are logged, not played. Rollback and saves keep the
+  playlist, its current track, the loop flag and the queue; the track
+  restarts from its beginning.
+- Voice plays on the BGS channel, stopped at the next line unless `voice
+  sustain`, named through `config.voice_filename_format` and muted for a
+  `Character(voice_tag=)` listed in `persistent._voice_mute`. BGS is the
+  only spare channel: a looping sound and a voice cut each other off, and a
+  voice whose length the file does not give (not WAV, Ogg Vorbis or Opus)
+  plays on SE instead, where stopping it stops sounds too.
 - `show ... at` places sprites with the built-in position transforms
   (`left`, `right`, `center`, `truecenter`, `top`, `topleft`, `topright`,
   `offscreenleft`, `offscreenright`; bottom-centred by default). `transform`
@@ -977,7 +988,16 @@
   `Image()` ones keep their size. `font`, `gui.text_font` and `{font=}` load
   a TTF from `game/`. `config.overlay_screens` (the template's
   `quick_menu`) show with the say window; their Back, History, Skip, Auto,
-  Save, Q.Save and Q.Load buttons work with the mouse.
+  Save, Q.Save, Q.Load and Prefs buttons work with the mouse (hover uses
+  `hover_color`), or with left/right and confirm at a line.
+- Preferences: `ShowMenu("preferences")` (the quick menu, the title, or the
+  Preferences row after the save slots that cancel at a line opens) shows the
+  game's `screen preferences` when it is supported, else a built-in one:
+  display (no fullscreen; logged), unseen-text and after-choices skipping,
+  and bars for text speed, auto-forward time and music/sound/voice volume.
+  Values (also `preferences.x = ...` and `preferences.set_volume()`) are kept
+  in `save/persistent`, are not rolled back, and apply at once. Skipping stops
+  at lines never seen (`save/seen`) unless unseen text is skipped too.
 - Labels take parameters (`label greet(name, polite=True):`, bound for the
   call and restored at its return, also after a rollback or a load); `call`/`jump expression`, `call ... from`,
   menu captions, `menu name:` and local labels (`label .x:`, `jump .x`) work.
@@ -988,8 +1008,13 @@
   properties are logged, not applied); `Character(image=)` shows its `side`
   image. Say attributes (`e happy "..."`, `e @ sad "..."`, `-attr`) and `show`
   swap a shown image's attributes as Ren'Py does, and a say takes `with`.
+  A say's attributes on a hidden tag pick its side image and the next `show`;
+  an ambiguous `show` is logged and skipped.
   `transform t(x=0.5):` takes arguments (`at t(0.2)`); ATL also sets `rotate`
-  and `crop`. `Movie` is logged, not drawn.
+  (placed by its rotate box), `xoffset`/`yoffset` and `crop`.
+  `show layer master at t` and `camera at t` (or an ATL block) move, zoom,
+  turn and fade the background and sprites; other layers are logged.
+  `Movie` is logged, not drawn.
 
 ### Window title
 - The window is named after the game that is running, so the desktop (and the

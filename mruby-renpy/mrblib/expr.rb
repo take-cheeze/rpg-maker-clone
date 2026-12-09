@@ -44,7 +44,8 @@ module Renpy
                         reversed zip isinstance set dict tuple map filter hasattr getattr setattr divmod
                         chr ord hex oct bin repr type issubclass iter next hash].freeze
     CALL_BUILTINS = (BUILTIN_VALUES + %w[super object.__init__ renpy.random.randint random.randint renpy.random.choice
-                                         random.choice renpy.random.random random.random renpy.input]).freeze
+                                         random.choice renpy.random.random random.random renpy.input
+                                         itertools.islice itertools.count]).freeze
     # Keywords each builtin takes; nil: any (dict).
     BUILTIN_KW = { "round" => %w[ndigits], "sorted" => %w[key reverse], "min" => %w[key default],
                    "max" => %w[key default], "sum" => %w[start], "dict" => nil,
@@ -446,19 +447,28 @@ module Renpy
       [args, kw]
     end
 
-    # List, set and dict comprehensions and generator expressions (run
-    # eagerly, as generators are: see Python.run_yield); the targets live in
-    # their own scope, as in Python 3.
+    # List, set and dict comprehensions and generator expressions (a lazy
+    # PyGen whose loop yields each value); the targets live in their own
+    # scope, as in Python 3.
     def self.comprehension(node, store)
+      scope = Scope.new({}, store)
+      if node[1] == :gen
+        gen = nil
+        gen = PyGen.new("<genexpr>", lambda { comp_loop(node, 0, scope, gen) })
+        return gen
+      end
       out = node[1] == :dict ? {} : []
-      comp_loop(node, 0, Scope.new({}, store), out)
-      return uniq(out) if node[1] == :set
-      node[1] == :gen ? PyIter.new(out, "generator") : out
+      comp_loop(node, 0, scope, out)
+      node[1] == :set ? uniq(out) : out
     end
 
     def self.comp_loop(node, k, scope, out)
       clauses = node[3]
       if k == clauses.size
+        if out.is_a?(PyGen)
+          Python.gen_yield(evaluate(node[2], scope))
+          return
+        end
         raise ExprError, "comprehension of more than #{MAX_RANGE} items" if out.size >= MAX_RANGE
         if node[1] == :dict
           out[Expr.key(evaluate(node[2][0], scope))] = evaluate(node[2][1], scope)
@@ -472,7 +482,7 @@ module Renpy
         comp_loop(node, k + 1, scope, out) if truthy?(evaluate(c[1], scope))
         return
       end
-      iter_values(evaluate(c[2], scope)).dup.each do |v|
+      each_value(evaluate(c[2], scope)) do |v|
         Python.assign(c[1], v, scope, [])
         comp_loop(node, k + 1, scope, out)
       end
@@ -656,7 +666,11 @@ module Renpy
         return false
       end
       return container.key?(key(x)) if container.is_a?(Hash)
-      return contains?(iter_values(container), x) if container.is_a?(PyIter)
+      if container.is_a?(PyIter)
+        # Pulled only up to the match, as Python consumes an iterator.
+        each_value(container) { |e| return true if eq?(e, x) }
+        return false
+      end
       found, r = Python.dunder(container, "__contains__", [x])
       return truthy?(r) if found
       return contains?(iter_values(container), x) if container.is_a?(PyInstance) && container.cls.find("__iter__")[0]
@@ -803,20 +817,113 @@ module Renpy
     def self.next_item(args, store)
       want_args("next", args, 1, 2)
       it = args[0]
-      if it.is_a?(PyIter)
-        ok, v = it.advance
-        return v if ok
-      elsif it.is_a?(PyInstance) && it.cls.find("__next__")[0]
-        begin
-          return Python.call_value(Python.getattr(it, "__next__"), [], [], store)
-        rescue PyException => e
-          raise e unless e.names.include?("StopIteration")
-        end
-      else
-        raise ExprError, "'#{type_name(it)}' object is not an iterator"
-      end
+      raise ExprError, "'#{type_name(it)}' object is not an iterator" unless iterator?(it)
+      ok, v = pull(it)
+      return v if ok
       return args[1] if args.size > 1
-      raise PyException.new(Python.exc_chain("StopIteration"), "", Python.exc_object("StopIteration", []))
+      raise stop_iteration(it.is_a?(PyGen) ? it.retval : nil)
+    end
+
+    # itertools.islice(it, stop) / (it, start, stop[, step]): lazy, so it
+    # takes a finite run from an endless iterator.
+    def self.islice(args)
+      want_args("islice", args, 2, 4)
+      it = make_iter(args[0])
+      bounds = args[1, args.size - 1].map { |a| a.nil? ? nil : int_arg(a) }
+      bounds.unshift(0) if bounds.size == 1
+      start, stop, step = bounds
+      start = 0 if start.nil?
+      step = 1 if step.nil?
+      raise ExprError, "ValueError: islice() indices must be None or non-negative" if start < 0 || (!stop.nil? && stop < 0) || step < 1
+      pos = 0
+      want = start
+      src = lambda do
+        while stop.nil? || want < stop
+          ok, v = pull(it)
+          return [false, nil] unless ok
+          pos += 1
+          next if pos - 1 < want
+          want += step
+          return [true, v]
+        end
+        [false, nil]
+      end
+      PyIter.new(nil, "islice", src)
+    end
+
+    # StopIteration(value): a generator's return value rides on it.
+    def self.stop_iteration(value)
+      args = value.nil? ? [] : [value]
+      obj = Python.exc_object("StopIteration", args)
+      obj.attrs["value"] = value
+      PyException.new(Python.exc_chain("StopIteration"), value.nil? ? "" : to_str(value), obj)
+    end
+
+    def self.iterator?(v)
+      v.is_a?(PyIter) || (v.is_a?(PyInstance) && v.cls.find("__next__")[0])
+    end
+
+    # [true, next value] of an iterator, or [false, nil] once it is done.
+    def self.pull(it)
+      return it.advance if it.is_a?(PyIter)
+      begin
+        [true, Python.call_value(Python.getattr(it, "__next__"), [], [], nil)]
+      rescue PyException => e
+        raise e unless e.names.include?("StopIteration")
+        [false, nil]
+      end
+    end
+
+    # The iterator to pull v's values from one at a time, or nil when v is
+    # a list, dict or str, which are walked whole.
+    def self.lazy_source(v)
+      return v if iterator?(v)
+      return nil unless v.is_a?(PyInstance) && v.cls.find("__iter__")[0]
+      make_iter(v)
+    end
+
+    # Yields v's values; an iterator is pulled one value at a time, so a
+    # consumer that stops early (a genexp's next(), break) ends an endless
+    # one. Past Python::MAX_LOOP values it stops, logged.
+    def self.each_value(v)
+      it = lazy_source(v)
+      if it.nil?
+        iter_values(v).dup.each { |x| yield x }
+        return
+      end
+      n = 0
+      while true
+        ok, x = pull(it)
+        return unless ok
+        n += 1
+        if n > Python::MAX_LOOP
+          $stderr.puts "[RENPY-PY] #{type_name(it)} stopped after #{Python::MAX_LOOP} items"
+          return
+        end
+        yield x
+      end
+    end
+
+    # A lazy iterator over rows of iterators' values (zip, enumerate, map,
+    # filter of an iterator): row is called with the next values and returns
+    # [ok, value], or nil to skip (filter).
+    def self.lazy_rows(kind, srcs, row)
+      its = srcs.map { |s| make_iter(s) }
+      src = lambda do
+        while true
+          vals = []
+          k = 0
+          while k < its.size
+            ok, x = pull(its[k])
+            return [false, nil] unless ok
+            vals.push(x)
+            k += 1
+          end
+          r = row.call(vals)
+          return r unless r.nil?
+        end
+      end
+      PyIter.new(nil, kind, src)
     end
 
     # hash(): equal values hash alike (1, 1.0 and True; equal tuples), and an
@@ -948,6 +1055,8 @@ module Renpy
         want_args(name, args, 1, 1)
         iter_values(args[0]).reverse
       when "zip"
+        # Over an iterator, lazily: zip(endless(), xs) stops with xs.
+        return lazy_rows("zip", args, lambda { |vals| [true, vals] }) if args.any? { |a| !lazy_source(a).nil? }
         lists = args.map { |a| iter_values(a) }
         n = lists.empty? ? 0 : lists.map { |l| l.size }.min
         out = []
@@ -956,6 +1065,10 @@ module Renpy
       when "map", "filter"
         want_args(name, args, 2, 2)
         f = args[0]
+        unless lazy_source(args[1]).nil?
+          return lazy_rows(name, [args[1]], lambda { |vals| [true, Python.call_value(f, vals, [], store)] }) if name == "map"
+          return lazy_rows(name, [args[1]], lambda { |vals| truthy?(f.nil? ? vals[0] : Python.call_value(f, vals, [], store)) ? [true, vals[0]] : nil })
+        end
         seq = iter_values(args[1])
         return seq.map { |v| Python.call_value(f, [v], [], store) } if name == "map"
         seq.select { |v| truthy?(f.nil? ? v : Python.call_value(f, [v], [], store)) }
@@ -1002,6 +1115,10 @@ module Renpy
         nil
       when "enumerate"
         want_args(name, args, 1, 1)
+        unless lazy_source(args[0]).nil?
+          n = -1
+          return lazy_rows(name, args, lambda { |vals| [true, [n += 1, vals[0]]] })
+        end
         out = []
         iter_values(args[0]).each_with_index { |v, i| out.push([i, v]) }
         out
@@ -1023,6 +1140,18 @@ module Renpy
         rand
       when "renpy.input"
         renpy_input(args, kw)
+      when "itertools.islice"
+        islice(args)
+      when "itertools.count"
+        want_args("count", args, 0, 2)
+        n = args.empty? ? 0 : num(args[0])
+        step = args.size > 1 ? num(args[1]) : 1
+        src = lambda do
+          v = n
+          n += step
+          [true, v]
+        end
+        PyIter.new(nil, "count", src)
       when "divmod"
         want_args(name, args, 2, 2)
         [binop("//", args[0], args[1]), binop("%", args[0], args[1])]
@@ -1065,6 +1194,7 @@ module Renpy
     # are called; anything else is Expr.method_call's builtin methods.
     def self.call_method(recv, meth, args, kwargs, store, name)
       return Python.call_value(Python.getattr(recv, meth), args, kwargs, store) if Python.object?(recv)
+      return iter_method(recv, meth, args, name) if recv.is_a?(PyIter)
       if recv.is_a?(Array) && meth == "sort"
         want_args(name, args, 0, 0)
         kw = {}
@@ -1090,6 +1220,29 @@ module Renpy
       end
       raise ExprError, "#{name}() takes no keyword arguments" unless kwargs.empty?
       method_call(recv, meth, args, name)
+    end
+
+    # it.__next__(), and a generator's send(v) (what its paused `yield`
+    # returns) and close(). close() drops the paused body without running
+    # its `finally`.
+    def self.iter_method(it, meth, args, name)
+      if meth == "__next__"
+        want_args(name, args, 0, 0)
+        return next_item([it], nil)
+      end
+      raise UnsupportedCall, "call to #{name}() not supported on #{type_name(it)}" unless it.is_a?(PyGen)
+      case meth
+      when "send"
+        want_args(name, args, 1, 1)
+        ok, v = it.advance(args[0])
+        return v if ok
+        raise stop_iteration(it.retval)
+      when "close"
+        want_args(name, args, 0, 0)
+        it.done = true
+        return nil
+      end
+      raise UnsupportedCall, "call to #{name}() not supported on generator"
     end
 
     # Python's sort is stable, reverse included; Ruby's is not, so ties
@@ -2528,30 +2681,102 @@ module Renpy
     end
   end
 
-  # A generator's or iter()'s values, handed out once each. A generator ran
-  # to its end (or Python::MAX_YIELD) when called; a list iterator reads
-  # the live list.
+  # An iterator's values, handed out once each: a list iterator reads the
+  # live list; a lazy one (items nil) asks source, a callable returning
+  # [ok, value], for one value at a time (zip, islice, count, ...).
   class PyIter
     attr_reader :kind
 
-    def initialize(items, kind)
+    def initialize(items, kind, source = nil)
       @items = items
       @pos = 0
       @kind = kind
+      @source = source
+      @done = false
     end
 
     # [true, next value], or [false, nil] once exhausted.
     def advance
+      if @items.nil?
+        return [false, nil] if @done
+        r = @source.call
+        @done = true unless r[0]
+        return r
+      end
       return [false, nil] if @pos >= @items.size
       @pos += 1
       [true, @items[@pos - 1]]
     end
 
-    # The values not yet handed out, which this hands out.
+    # The values not yet handed out, which this hands out; an endless
+    # iterator stops, logged, after Python::MAX_LOOP of them.
     def rest
-      out = @pos >= @items.size ? [] : @items[@pos, @items.size - @pos]
-      @pos = @items.size
-      out
+      unless @items.nil?
+        out = @pos >= @items.size ? [] : @items[@pos, @items.size - @pos]
+        @pos = @items.size
+        return out
+      end
+      out = []
+      while true
+        if out.size >= Python::MAX_LOOP
+          $stderr.puts "[RENPY-PY] #{@kind} stopped after #{Python::MAX_LOOP} items"
+          return out
+        end
+        ok, v = advance
+        return out unless ok
+        out.push(v)
+      end
+    end
+  end
+
+  # A generator: body (a callable) runs in a Fiber that each advance
+  # resumes up to its next yield (Python.resume_gen); a send()'s value is
+  # what that yield returns, and the body's return value ends up in retval.
+  class PyGen < PyIter
+    attr_reader :name, :body
+    attr_accessor :fiber, :running, :done, :retval, :base_trying, :own_trying, :own_handling
+
+    def initialize(name, body)
+      super(nil, "generator")
+      @name = name
+      @body = body
+      @own_trying = 0
+      @base_trying = 0
+      @running = false
+    end
+
+    def advance(sent = nil)
+      Python.resume_gen(self, sent)
+    end
+  end
+
+  # A python block that can wait for the player: it runs in a Fiber, and
+  # hook (statement text -> nil, or a callable that runs the statement and
+  # returns true when it waits) pauses it at a waiting call however deeply
+  # nested (Python.run_hooked). assigned collects the names it set.
+  class PyTask
+    attr_reader :hook, :assigned
+
+    def initialize(lines, store, hook)
+      @hook = hook
+      @assigned = []
+      task = self
+      @fiber = Fiber.new do
+        Python.restore_state([nil, nil, nil, nil, task])
+        Python.run(lines, store, task.assigned)
+        nil
+      end
+    end
+
+    # Runs the block on to its next wait; true while it is waiting.
+    def resume
+      outer = Python.state
+      begin
+        @fiber.resume
+      ensure
+        Python.restore_state(outer)
+      end
+      @fiber.alive?
     end
   end
 
@@ -2673,13 +2898,11 @@ module Renpy
     MAX_LOOP = 100_000
     # Each Python call nests many Ruby frames; stop well before the VM does.
     MAX_DEPTH = 64
-    # A generator runs eagerly to its end when called (there are no
-    # coroutines here); one still yielding past this is stopped, logged.
-    MAX_YIELD = 1000
     YIELD_RHS = /\A\(\s*yield\b(.*)\)\z|\Ayield\b(.*)\z/m
     # Modules whose names Expr already provides: importing one is a no-op.
-    MODULES = %w[renpy random store].freeze
-    RANDOM_NAMES = %w[randint choice random].freeze
+    MODULES = %w[renpy random store itertools].freeze
+    # The names `from m import` binds, as the builtins "m.name".
+    FROM_NAMES = { "random" => %w[randint choice random], "itertools" => %w[islice count] }.freeze
     IDENT = /\A[A-Za-z_]\w*\z/
     DECORATORS = { "staticmethod" => :static, "classmethod" => :classmethod, "property" => :property }.freeze
     # Builtin exceptions, each to its base: what `except Base` also catches.
@@ -2699,8 +2922,7 @@ module Renpy
 
     # Runs lines, [indent, text] pairs of one block; returns the names
     # assigned, in order.
-    def self.run(lines, store)
-      assigned = []
+    def self.run(lines, store, assigned = [])
       lines = expand_inline(lines)
       begin
         stray(run_block(lines, 0, lines.size, store, assigned))
@@ -3219,36 +3441,99 @@ module Renpy
       false
     end
 
-    # `yield v` / `yield from it` in a running generator: the values join
-    # the list its call returns (Python.invoke). Past MAX_YIELD the body is
-    # stopped as by `return`, which is how an endless generator ends here.
+    # `yield v` / `yield from it` in a running generator: suspends its
+    # Fiber (gen_yield). Returns [ok, value]: what a send() handed the
+    # yield, or `yield from`'s result (the inner generator's return value).
     def self.run_yield(code, src, store)
-      top = @yields.nil? ? nil : @yields[-1]
-      if top.nil? || top[0].nil?
+      gen = @yields.nil? ? nil : @yields[-1]
+      unless gen.is_a?(PyGen)
         $stderr.puts "[RENPY-PY] skipped: #{code} ('yield' outside function)"
-        return nil
+        return [false, nil]
       end
-      vals = nil
+      src = src.strip
+      m = src.match(/\Afrom\b\s*(.+)\z/m)
       begin
-        m = src.match(/\Afrom\b\s*(.+)\z/m)
-        vals = if !m.nil?
-                 Expr.iter_values(Expr.evaluate(Expr.new(tuple_src(m[1])).parse, store)).dup
-               elsif src.strip.empty?
-                 [nil]
-               else
-                 [Expr.evaluate(Expr.new(tuple_src(src)).parse, store)]
-               end
+        if m.nil?
+          v = src.empty? ? nil : Expr.evaluate(Expr.new(tuple_src(src)).parse, store)
+          return [true, gen_yield(v)]
+        end
+        it = Expr.make_iter(Expr.evaluate(Expr.new(tuple_src(m[1])).parse, store))
+        sent = nil
+        while true
+          ok, v = it.is_a?(PyGen) ? it.advance(sent) : Expr.pull(it)
+          return [true, it.is_a?(PyGen) ? it.retval : nil] unless ok
+          sent = gen_yield(v)
+        end
       rescue ExprError, TypeError, ArgumentError, NoMethodError, RangeError => e
         failure(e, "[RENPY] expr: #{e.message}: #{code}")
-        return nil
+        [false, nil]
       end
-      out = top[0]
-      vals.each do |v|
-        if out.size >= MAX_YIELD
-          $stderr.puts "[RENPY-PY] generator #{top[1]}() stopped after #{MAX_YIELD} values (generators run eagerly)"
-          return [:return, nil]
-        end
-        out.push(v)
+    end
+
+    # Hands v to the generator's consumer and waits to be resumed; returns
+    # the value sent in (nil under next()). The generator's own try depth
+    # and active exceptions stay with it while it is paused (resume_gen).
+    def self.gen_yield(v)
+      gen = @yields[-1]
+      gen.own_trying = (@trying || 0) - gen.base_trying
+      gen.own_handling = @handling
+      Fiber.yield([:yield, v])
+    end
+
+    # Runs gen to its next yield: [true, value], or [false, nil] once its
+    # body has returned (its value in gen.retval). The interpreter's state
+    # (call depth, try depth, handled exceptions, the wait hook) is the
+    # generator's while it runs and the caller's again after.
+    def self.resume_gen(gen, sent)
+      if gen.done
+        gen.retval = nil
+        return [false, nil]
+      end
+      raise ExprError, "ValueError: generator already executing" if gen.running
+      if gen.fiber.nil?
+        raise ExprError, "TypeError: can't send non-None value to a just-started generator" unless sent.nil?
+        body = gen.body
+        gen.fiber = Fiber.new { [:return, body.call] }
+      end
+      outer = state
+      raise ExprError, "maximum recursion depth exceeded in #{gen.name}()" if (outer[0] || 0) >= MAX_DEPTH
+      gen.base_trying = outer[2] || 0
+      restore_state([(outer[0] || 0) + 1, [gen], gen.base_trying + gen.own_trying, gen.own_handling, nil])
+      gen.running = true
+      r = nil
+      begin
+        r = gen.fiber.resume(sent)
+      ensure
+        gen.running = false
+        gen.done = true unless gen.fiber.alive?
+        restore_state(outer)
+      end
+      return [true, r[1]] if r[0] == :yield
+      gen.retval = r[1]
+      [false, nil]
+    end
+
+    # The interpreter's dynamic state, swapped at every Fiber switch.
+    def self.state
+      [@depth, @yields, @trying, @handling, @task]
+    end
+
+    def self.restore_state(s)
+      @depth, @yields, @trying, @handling, @task = s
+    end
+
+    # A statement the wait hook claimed (renpy.pause, renpy.say, ...): hook
+    # runs it, and when it waits for the player the PyTask's Fiber pauses
+    # here, at any depth of if/for/while/def, until the task is resumed.
+    def self.run_hooked(code, hook)
+      return nil unless hook.call
+      saved = state
+      begin
+        Fiber.yield(:wait)
+      rescue FiberError => e
+        $stderr.puts "[RENPY-PY] #{code}: cannot wait here (#{e.message}); the block runs on"
+      ensure
+        restore_state(saved)
       end
       nil
     end
@@ -3288,8 +3573,8 @@ module Renpy
     end
 
     # Calls a PyFunc: arguments bind to a fresh local scope over the scope
-    # it was defined in. A generator's call runs its body to the end and
-    # returns the values it yielded as a PyIter.
+    # it was defined in. A generator's call returns a PyGen that runs the
+    # body only as it is advanced.
     def self.invoke(fn, args, kwargs, store)
       return Expr.builtin(fn.builtin, args, store || {}, kwargs) unless fn.builtin.nil?
       locals = bind_args(fn, args, kwargs)
@@ -3299,20 +3584,22 @@ module Renpy
       parent = store.is_a?(Scope) ? store.root : store if parent.nil?
       scope = Scope.new(locals, parent || {})
       scope.fn = fn
-      sig = nil
-      # A nil list: a yield in a plain function's body is not this one's.
-      out = fn.generator ? [] : nil
+      return PyGen.new(fn.name, lambda { run_body(fn, scope) }) if fn.generator && fn.expr.nil?
+      # A nil marker: a yield in a plain function's body is not a generator's.
       @yields = [] if @yields.nil?
-      @yields.push([out, fn.name])
+      @yields.push(nil)
       @depth += 1
       begin
         return Expr.evaluate(fn.expr, scope) unless fn.expr.nil?
-        sig = run_block(fn.body, 0, fn.body.size, scope, [])
+        return run_body(fn, scope)
       ensure
         @depth -= 1
         @yields.pop
       end
-      return PyIter.new(out, "generator") unless out.nil?
+    end
+
+    def self.run_body(fn, scope)
+      sig = run_block(fn.body, 0, fn.body.size, scope, [])
       return sig[1] if !sig.nil? && sig[0] == :return
       stray(sig)
       nil
@@ -3361,21 +3648,32 @@ module Renpy
         $stderr.puts "[RENPY-PY] skipped: #{code} (#{e.message})"
         return [nil, true]
       end
+      # An iterator is pulled one value per pass (an endless generator ends
+      # at a break); a list by index, live: items the body appends are
+      # visited too.
+      it = nil
       begin
-        seq = Expr.iter_values(Expr.evaluate(Expr.new(tuple_src(iter_src)).parse, store))
+        v = Expr.evaluate(Expr.new(tuple_src(iter_src)).parse, store)
+        it = Expr.lazy_source(v)
+        seq = Expr.iter_values(v) if it.nil?
       rescue ExprError, TypeError, ArgumentError, NoMethodError, RangeError => e
         failure(e, "[RENPY-PY] skipped: #{code} (#{e.message})")
         return [nil, true]
       end
       k = 0
-      # By index over the live list: items the body appends are visited too.
-      while k < seq.size
+      while it.nil? ? k < seq.size : true
         if k >= MAX_LOOP
           $stderr.puts "[RENPY-PY] #{code} stopped after #{MAX_LOOP} passes"
           return [nil, true]
         end
         begin
-          assign(target, seq[k], store, assigned)
+          if it.nil?
+            item = seq[k]
+          else
+            ok, item = Expr.pull(it)
+            break unless ok
+          end
+          assign(target, item, store, assigned)
         rescue ExprError, TypeError, ArgumentError, NoMethodError, RangeError => e
           failure(e, "[RENPY] expr: #{e.message}: #{code}")
           return [nil, true]
@@ -3416,7 +3714,8 @@ module Renpy
         return nil
       end
       if (m = code.match(/\Ayield\b\s*(.*)\z/m))
-        return run_yield(code, m[1], store)
+        run_yield(code, m[1], store)
+        return nil
       end
       if (m = code.match(/\Aglobal\s+(.+)\z/m))
         m[1].split(",").each { |n| store.declare_global(n.strip) } if store.is_a?(Scope)
@@ -3448,13 +3747,23 @@ module Renpy
         return nil
       end
       parts = split_assign(code)
-      return run_expr(code, store) if parts.nil?
+      if parts.nil?
+        hook = @task.nil? ? nil : @task.hook.call(code)
+        return hook.nil? ? run_expr(code, store) : run_hooked(code, hook)
+      end
       lhs, op, rhs = parts
-      # `x = yield v`: nothing is ever sent in, so x is None, as under next().
+      # `x = yield v`: x is what send() hands in (None under next()).
       if op == "=" && (ym = rhs.match(YIELD_RHS))
-        sig = run_yield(code, ym[1] || ym[2], store)
-        return sig unless sig.nil?
-        rhs = "None"
+        ok, sent = run_yield(code, ym[1] || ym[2], store)
+        return nil unless ok
+        begin
+          target = Expr.new(tuple_src(lhs)).parse
+          raise ExprError, "cannot assign to #{lhs}" unless assignable?(target)
+          assign(target, sent, store, assigned)
+        rescue ExprError, TypeError, ArgumentError, NoMethodError, RangeError => e
+          failure(e, "[RENPY] expr: #{e.message}: #{code}")
+        end
+        return nil
       end
       lhss = [lhs]
       # a = b = 0: every target but the last value takes the same value.
@@ -3718,8 +4027,8 @@ module Renpy
       mods = mods.map { |n| split_as(n) }
       names = names.map { |n| split_as(n) } unless names.nil?
       bad = mods.reject { |m| MODULES.include?(m[0]) }.map { |m| m[0] }
-      if !names.nil? && mods[0][0] == "random"
-        bad = names.reject { |n| RANDOM_NAMES.include?(n[0]) }.map { |n| "random.#{n[0]}" }
+      if !names.nil? && FROM_NAMES.key?(mods[0][0])
+        bad = names.reject { |n| FROM_NAMES[mods[0][0]].include?(n[0]) }.map { |n| "#{mods[0][0]}.#{n[0]}" }
       elsif !names.nil? && mods[0][0] == "renpy"
         bad = names.map { |n| "renpy.#{n[0]}" }
       end
@@ -3733,10 +4042,10 @@ module Renpy
           store[m[1]] = PyModule.new(m[0])
           assigned.push(m[1])
         end
-      elsif mods[0][0] == "random"
+      elsif FROM_NAMES.key?(mods[0][0])
         names.each do |n|
           as = n[1] || n[0]
-          store[as] = PyFunc.new(as, [], {}, [], "random.#{n[0]}")
+          store[as] = PyFunc.new(as, [], {}, [], "#{mods[0][0]}.#{n[0]}")
           assigned.push(as)
         end
       end

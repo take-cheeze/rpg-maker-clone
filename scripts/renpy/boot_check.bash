@@ -48,7 +48,7 @@ run_engine() {
     "--server-args=-screen 0 640x480x24" \
     "$BIN" --test_play "$@" --timeout_ms=6000 \
     --game_dir "$BED" 2>&1)" || RC=$?
-  echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-AT|RENPY-ATL|RENPY-WRAP|RENPY-OVERFLOW|RENPY-HIDE|RENPY-WITH|RENPY-MOVE|RENPY-SAVE|RENPY-CONTINUE|RENPY-LOAD|RENPY-SLOTS|RENPY-RESTORE|RENPY-NVL|RENPY-IF|RENPY-WHILE|RENPY-VAR|RENPY-PY|RENPY-PERSISTENT|RENPY-SPEAKER|RENPY-SCREEN|RENPY-PAUSE|RENPY-WINDOW|RENPY-TEXT|RENPY-IMAGE|RENPY-LABEL|RENPY-CALL|RENPY-MENU|RENPY-SIDE|RENPY-CPS|RENPY-INPUT|RENPY-STYLE|RENPY-AUDIO|RENPY-ATTR|RENPY-ANIM' || true
+  echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-AT|RENPY-ATL|RENPY-WRAP|RENPY-OVERFLOW|RENPY-HIDE|RENPY-WITH|RENPY-MOVE|RENPY-SAVE|RENPY-CONTINUE|RENPY-LOAD|RENPY-SLOTS|RENPY-RESTORE|RENPY-NVL|RENPY-IF|RENPY-WHILE|RENPY-VAR|RENPY-PY|RENPY-PERSISTENT|RENPY-SPEAKER|RENPY-SCREEN|RENPY-PAUSE|RENPY-WINDOW|RENPY-TEXT|RENPY-IMAGE|RENPY-LABEL|RENPY-CALL|RENPY-MENU|RENPY-SIDE|RENPY-CPS|RENPY-INPUT|RENPY-STYLE|RENPY-AUDIO|RENPY-ATTR|RENPY-ANIM|RENPY-PREFS|RENPY-LAYER' || true
 }
 
 if [ "$MODE" = "continue" ]; then
@@ -119,6 +119,9 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -q '\[RENPY-WINDOW\] show' || { echo "boot_check: window show not logged; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-PAUSE\] 0.5 30 frames' || { echo "boot_check: timed pause not started; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-PAUSE\] renpy.pause(0.1) 6 frames' || { echo "boot_check: renpy.pause not run; full output:"; echo "$OUT"; exit 1; }
+  # renpy.pause inside a python for loop waits each pass; renpy.say under if.
+  [ "$(echo "$OUT" | grep -c '\[RENPY-PAUSE\] renpy.pause(0.05) 3 frames')" -ge 2 ] || { echo "boot_check: nested renpy.pause did not wait per pass; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Eileen: Paused 2 beats in a python loop.' || { echo "boot_check: nested renpy.say missing; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-PAUSE\] click until confirm' || { echo "boot_check: click pause not started; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-WINDOW\] hide' || { echo "boot_check: window hide not logged; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-WINDOW\] auto' || { echo "boot_check: window auto not logged; full output:"; echo "$OUT"; exit 1; }
@@ -136,6 +139,11 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -q '\[RENPY-AUDIO\] stop sound' || { echo "boot_check: sound not stopped; full output:"; echo "$OUT"; exit 1; }
   # A two-track playlist, then a fading stop.
   echo "$OUT" | grep -qF '[RENPY-AUDIO] play music -> audio/beep.wav, audio/beep.wav (playlist of 2, looped)' || { echo "boot_check: playlist not played; full output:"; echo "$OUT"; exit 1; }
+  # A queued track after the playlist, then a voice named through
+  # config.voice_filename_format on its own BGS channel, and sustained.
+  echo "$OUT" | grep -qF '[RENPY-AUDIO] queue music -> audio/beep.wav (after the current track)' || { echo "boot_check: music not queued; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-AUDIO] play voice -> audio/beep.wav (BGS channel, 6 frames)' || { echo "boot_check: voice not played; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-AUDIO] voice sustain' || { echo "boot_check: voice sustain not logged; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-AUDIO] stop music fadeout 1000 ms' || { echo "boot_check: music not faded out; full output:"; echo "$OUT"; exit 1; }
   # Game state: the while loop runs to its bound, the elif branch is taken
   # and interpolates the store, and the choice whose condition fails is
@@ -149,6 +157,8 @@ elif [ "$MODE" = "choice" ]; then
   # A generator joined into [launch]; the caught exception's class tested
   # with isinstance and named through type().
   echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Eileen: Countdown 3, 2, 1; caught ValueError.' || { echo "boot_check: python generator/isinstance result missing; full output:"; echo "$OUT"; exit 1; }
+  # An endless generator cut by islice, and send() into a paused yield.
+  echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Eileen: Endless [1, 2, 3], sent total 12.' || { echo "boot_check: lazy generator result missing; full output:"; echo "$OUT"; exit 1; }
   # init python's class: a constructor with *items, a method whose try/except
   # skips a duplicate, and a generator expression sorted for [bag.summary()].
   echo "$OUT" | grep -qF "[RENPY-DIALOGUE] Eileen: Eileen's bag: KEY, MAP." || { echo "boot_check: python class result missing; full output:"; echo "$OUT"; exit 1; }
@@ -181,10 +191,15 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: at fade_in: animated ATL; drawn at its end' || { echo "boot_check: screen at transform not applied; full output:"; echo "$OUT"; exit 1; }
   # The bed's own choice and say screens: the menu draws through the
   # former, the dialogue is drawn at the latter's window, namebox and
-  # say_dialogue places; the quick menu overlay runs all but Prefs.
+  # say_dialogue places; the quick menu overlay runs every button.
   echo "$OUT" | grep -qF "[RENPY-SCREEN] choice: 2 options through the game's screen" || { echo "boot_check: choice screen not used; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF "[RENPY-SCREEN] say: window 40,520 1200x200, dialogue at 64,572 1150 wide, 5 rows, from the game's screen" || { echo "boot_check: say screen not used; full output:"; echo "$OUT"; exit 1; }
-  echo "$OUT" | grep -qF "[RENPY-SCREEN] overlay quick_menu: 4 buttons run here" || { echo "boot_check: quick menu overlay not shown; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF "[RENPY-SCREEN] overlay quick_menu: 5 buttons run here" || { echo "boot_check: quick menu overlay not shown; full output:"; echo "$OUT"; exit 1; }
+  # extras' on "show" opens the built-in preferences screen (the bed has no
+  # screen preferences); the probe's next confirm lands on its Return.
+  echo "$OUT" | grep -qF '[RENPY-PREFS] open (built-in screen)' || { echo "boot_check: preferences screen not opened; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-PREFS] closed' || { echo "boot_check: preferences screen not closed; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF "[RENPY-PREFS] volumes = {'music': 0.8}" || { echo "boot_check: preferences.set_volume not kept; full output:"; echo "$OUT"; exit 1; }
   # Both place their window and box through `style` statements and gui.* defines.
   echo "$OUT" | grep -qF "[RENPY-STYLE] choice: styles choice_button_text, choice_vbox" || { echo "boot_check: choice styles not applied; full output:"; echo "$OUT"; exit 1; }
   # Script features: a Solid background, a parameterised call whose binding
@@ -205,6 +220,15 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -qF '[RENPY-IMAGE] sprite blush: layers game/images/eileen happy.png + transform' || { echo "boot_check: layeredimage not composed; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-AT] sprite bob(0.25) 314,688' || { echo "boot_check: transform parameter not bound; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-ANIM] blinker: 2 frames' || { echo "boot_check: ATL image not started; full output:"; echo "$OUT"; exit 1; }
+  # A say's attributes on a hidden tag are remembered for the next show; an
+  # ambiguous show is skipped; show layer and camera transform the master
+  # layer; a rotated image is placed by its rotate box.
+  echo "$OUT" | grep -qF '[RENPY-ATTR] eileen (remembered sad) -> eileen sad' || { echo "boot_check: remembered attributes not shown; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF "[RENPY] show: Showing 'lucy happy' is ambiguous, possible images include: lucy happy coat, lucy happy hat; not shown" || { echo "boot_check: ambiguous show not reported; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-LAYER] master show layer: origin -64,-36 zoom 1.1 rotate 0 alpha 1' || { echo "boot_check: show layer not applied; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-LAYER] master camera: origin -52,-36 zoom 1.1 rotate 0 alpha 1' || { echo "boot_check: camera not applied; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-LAYER] master camera cleared' || { echo "boot_check: camera not cleared; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-AT] tilted left 8,684' || { echo "boot_check: rotated image not placed by its box; full output:"; echo "$OUT"; exit 1; }
 else
   echo "$OUT" | grep -q '\[RENPY-SCENE\] start' || { echo "boot_check: no start scene; full output:"; echo "$OUT"; exit 1; }
   # The line is "[greeting].", set by the sample's init python block.

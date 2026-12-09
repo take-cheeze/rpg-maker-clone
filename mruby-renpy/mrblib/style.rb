@@ -626,8 +626,12 @@ class RenpyVN
     # The text colour source's value: a button's hover colour when
     # selected, else its idle or plain one.
     def item_color(it, selected)
+      item_color_of(it, selected ? %w[hover_color color idle_color] : %w[idle_color color])
+    end
+
+    # The first of the colour properties keys the item's style sets.
+    def item_color_of(it, keys)
       pre = it.kind == :button ? "text_" : ""
-      keys = selected ? %w[hover_color color idle_color] : %w[idle_color color]
       keys.each do |k|
         src = it.props["#{pre}#{k}"]
         next if src.nil?
@@ -635,6 +639,10 @@ class RenpyVN
         return v if v.is_a?(String)
       end
       nil
+    end
+
+    def checked?(it)
+      it.kind == :button && !@checked.nil? && !it.action.nil? && @checked.call(it.action)
     end
 
     # text_align (a button's text_xalign too) as draw_text's 0/1/2.
@@ -755,8 +763,8 @@ class RenpyVN
       Renpy.screen_actions(src).all? do |name, args|
         next false if args.nil?
         case name
-        when "Preference" then Renpy.literal_of(args[0].to_s) == "auto-forward"
-        when "ShowMenu" then %w[save history].include?(Renpy.literal_of(args[0].to_s))
+        when "Preference" then Renpy::PREF_NAMES.include?(Renpy.literal_of(args[0].to_s))
+        when "ShowMenu" then %w[save history preferences].include?(Renpy.literal_of(args[0].to_s))
         else QUICK_ACTIONS.include?(name)
         end
       end
@@ -969,6 +977,7 @@ class RenpyVN
           next
         end
         v = ScreenView.new(@project, osc, @store, false, nil, lambda { |src| PlayScene.quick_runs?(src) })
+        v.checked = lambda { |src| action_checked?(src) }
         v.visible = false
         @overlays.push(v)
         $stderr.puts "[RENPY-SCREEN] overlay #{n}: #{v.active.size} buttons run here"
@@ -976,35 +985,97 @@ class RenpyVN
     end
 
     # Overlays show while the say window does, re-laid out at each line;
-    # skipping stops at a menu, as in Ren'Py.
+    # skipping stops at a menu unless the player skips after choices.
     def sync_overlays
-      @skip_on = false if @skip_on && !@choices_win.nil?
+      if @skip_on && !@choices_win.nil? && !Renpy::Expr.truthy?(Renpy.pref(@store, "skip_after_choices", false))
+        @skip_on = false
+      end
       return if @overlays.empty?
       if @overlay_said != @last_say.object_id
         @overlay_said = @last_say.object_id
         @overlays.each { |v| v.refresh(@store) }
       end
-      vis = @say.visible && @history_win.nil? && @picker.nil?
+      vis = @say.visible && @history_win.nil? && @picker.nil? && @prefs.nil?
+      set_overlay_focus(nil) if !vis && !@overlay_focus.nil?
+      @overlay_vis = vis
       @overlays.each { |v| v.visible = vis }
     end
 
-    # A click on an overlay button at a line or menu runs its actions (one
-    # this backend cannot run does nothing); true when one took the click.
+    # The overlays' buttons in order, as [view, stop] pairs.
+    def overlay_stops
+      out = []
+      @overlays.each { |v| v.active.each_index { |k| out.push([v, k]) } }
+      out
+    end
+
+    # Focus on the n-th overlay stop (nil: none); keys: it came from the
+    # keyboard, so confirm runs it. Hover alone only highlights.
+    def set_overlay_focus(n, keys = false)
+      stops = overlay_stops
+      n = nil if !n.nil? && n >= stops.size
+      @overlay_focus = n
+      @overlay_keys = keys && !n.nil?
+      at = n.nil? ? nil : stops[n]
+      @overlays.each { |v| v.focus = !at.nil? && at[0].equal?(v) ? at[1] : nil }
+    end
+
+    # The quick menu at a line or menu: hovering highlights a button, a
+    # click runs it; at a line LEFT/RIGHT focus a button, confirm runs it
+    # and cancel leaves it. True when it took this frame's input.
     def overlay_pick
-      return false if @overlays.empty? || !Pointer.click? || !@history_win.nil?
+      return false if @overlays.empty? || !@history_win.nil? || !@prefs.nil? || !@overlay_vis
       return false unless @waiting || @choices_win
+      overlay_hover if Pointer.moved?
+      return overlay_click if Pointer.click?
+      return false if !@waiting || !@choices_win.nil?
+      dir = RGSS::Input.trigger?(RGSS::Input::LEFT) ? -1 : (RGSS::Input.trigger?(RGSS::Input::RIGHT) ? 1 : 0)
+      unless dir.zero?
+        n = overlay_stops.size
+        return false if n.zero?
+        cur = @overlay_keys ? @overlay_focus : (dir > 0 ? -1 : n)
+        set_overlay_focus((cur + dir) % n, true)
+        return true
+      end
+      return false unless @overlay_keys
+      if RGSS::Input.trigger?(RGSS::Input::B)
+        set_overlay_focus(nil)
+        return true
+      end
+      return false unless RGSS::Input.trigger?(RGSS::Input::C)
+      v, k = overlay_stops[@overlay_focus]
+      overlay_run(v, v.items[v.active[k]])
+    end
+
+    def overlay_hover
+      hit = nil
+      n = 0
+      @overlays.each do |v|
+        k = v.stop_at_pointer
+        hit = n + k unless k.nil?
+        n += v.active.size
+      end
+      set_overlay_focus(hit) if hit != @overlay_focus || @overlay_keys
+    end
+
+    # A click on an overlay button runs it (one this backend cannot run
+    # does nothing); false when no button is under the pointer.
+    def overlay_click
       @overlays.each do |v|
         v.items.each do |it|
           next unless (it.kind == :button || it.kind == :imagebutton) && !it.action.nil?
           next unless Pointer.over?(v.shown_rect(it))
           return true unless PlayScene.quick_runs?(it.action)
-          $stderr.puts "[RENPY-SCREEN] #{v.name} pick #{it.text.inspect}"
-          run_screen_item(it, v)
-          v.refresh(@store)
-          return true
+          return overlay_run(v, it)
         end
       end
       false
+    end
+
+    def overlay_run(v, it)
+      $stderr.puts "[RENPY-SCREEN] #{v.name} pick #{it.text.inspect}"
+      run_screen_item(it, v)
+      v.refresh(@store)
+      true
     end
 
     # The quick menu's actions on the built-in controls; false for any
@@ -1018,18 +1089,18 @@ class RenpyVN
         @skip_on = !@skip_on
         $stderr.puts "[RENPY-SKIP] #{@skip_on ? 'on' : 'off'}"
       when "Preference"
-        return false unless Renpy.literal_of(args[0].to_s) == "auto-forward"
-        mode = Renpy.literal_of(args[1].to_s)
-        @auto = mode == "toggle" ? !@auto : mode == "enable"
-        @auto_wait = nil
-        $stderr.puts "[RENPY-AUTO] #{@auto ? 'on' : 'off'}"
+        v = args.size > 1 ? Renpy::Expr.value(args[1], @store) : nil
+        return change_preference(Renpy.literal_of(args[0].to_s), v)
       when "QuickSave"
         save_shown(Renpy::QUICK_SLOT)
       when "QuickLoad"
         quick_load
       when "ShowMenu"
-        return false unless Renpy.literal_of(args[0].to_s) == "history"
-        open_history
+        case Renpy.literal_of(args[0].to_s)
+        when "history" then open_history
+        when "preferences" then open_preferences
+        else return false
+        end
       else
         return false
       end
@@ -1064,8 +1135,10 @@ class RenpyVN
       @nvl_lines = []
       @nvl_on = false
       @nvl.visible = false
+      kept = Renpy.unrolled_entries(@store)
       init_store
       restore_state(st)
+      kept.each { |name, v| @store[name] = v }
       advance
     end
   end
