@@ -877,6 +877,8 @@ module Renpy
   end
 
   BAR_VALUES = %w[StaticValue AnimatedValue VariableValue ScreenVariableValue Preference].freeze
+  # Voice actions (audio.rb), run wherever a Preference button runs.
+  VOICE_ACTIONS = %w[SetVoiceMute ToggleVoiceMute VoiceReplay PlayCharacterVoice].freeze
   BAR_THICK = 16
 
   # A bar's state: { value:, range:, var: (the name an adjustable bar
@@ -1094,6 +1096,8 @@ class RenpyVN
       @checked = nil
       # A non-modal view's focused stop (an index into active), nil: none.
       @focus = nil
+      # The item index of the bar a held press drags, nil: none.
+      @drag = nil
       @sprite = nil
       @images = {}
       @timer_left = {}
@@ -1283,8 +1287,13 @@ class RenpyVN
     end
 
     # Hover selects the stop under the pointer; a click there picks it (a
-    # bar takes the value under the pointer). Returns the picked item.
+    # bar takes the value under the pointer, and follows it while the
+    # press is held). Returns the picked item.
     def pointer_update(act)
+      unless @drag.nil?
+        return bar_drag if Pointer.down?
+        @drag = nil
+      end
       return nil unless Pointer.moved? || Pointer.click?
       hit = nil
       act.each_with_index { |i, k| hit = k if Pointer.over?(shown_rect(@items[i])) }
@@ -1295,8 +1304,19 @@ class RenpyVN
       end
       return nil unless Pointer.click?
       it = @items[act[hit]]
-      return bar_click(it) if it.kind == :bar
+      if it.kind == :bar
+        @drag = act[hit]
+        return bar_click(it)
+      end
       it.kind == :viewport ? nil : it
+    end
+
+    # A dragged bar's value under the pointer; refresh lays the same tree
+    # out again, so the bar keeps its item index.
+    def bar_drag
+      it = @items[@drag]
+      return nil unless Pointer.moved? && !it.nil? && it.kind == :bar
+      bar_click(it)
     end
 
     # Bars a pick can set and viewports that scroll without a button of
@@ -1577,8 +1597,8 @@ class RenpyVN
   # The game's `screen main_menu()` as the title: Start() runs the game,
   # ShowMenu("load") opens the Load slot picker, Quit() ends the run.
   class ScreenMenuScene
-    ACTIONS = %w[Start ShowMenu Quit SetVariable ToggleVariable SetScreenVariable ToggleScreenVariable
-                 NullAction Continue FileLoad Preference].freeze
+    ACTIONS = (%w[Start ShowMenu Quit SetVariable ToggleVariable SetScreenVariable ToggleScreenVariable
+                  NullAction Continue FileLoad Preference] + Renpy::VOICE_ACTIONS).freeze
 
     # on_start takes the Start("label") argument (nil: start).
     def initialize(project, screen, store, on_start, on_load)
@@ -1600,15 +1620,18 @@ class RenpyVN
     def self.runs?(src)
       Renpy.screen_actions(src).all? do |name, args|
         next false if args.nil? || !ACTIONS.include?(name)
-        next Renpy::PREF_NAMES.include?(Renpy.literal_of(args[0].to_s)) if name == "Preference"
+        next Renpy.pref_name?(Renpy.literal_of(args[0].to_s)) if name == "Preference"
         name != "ShowMenu" || %w[load preferences].include?(Renpy.literal_of(args[0].to_s))
       end
     end
 
-    # A Preference button at its current value shows selected.
+    # A Preference button at its current value, or a voice mute in its
+    # state, shows selected.
     def self.checked?(store, src)
       Renpy.screen_actions(src).any? do |name, args|
-        next false if name != "Preference" || args.nil?
+        next false if args.nil?
+        next Renpy.voice_action_selected?(store, name, args) if name == "SetVoiceMute" || name == "ToggleVoiceMute"
+        next false if name != "Preference"
         Renpy.preference_selected?(store, Renpy.literal_of(args[0].to_s),
                                    args.size > 1 ? Renpy::Expr.value(args[1], store) : nil)
       end
@@ -1659,13 +1682,16 @@ class RenpyVN
         when "ShowMenu"
           if Renpy.literal_of(args[0].to_s) == "preferences"
             @prefs = PrefsMenu.new(@project, @store, lambda { |src| ScreenMenuScene.checked?(@store, src) },
-                                   lambda { |n, v| title_preference(n, v) })
+                                   lambda { |n, v| Renpy.title_preference(@store, @project.dir, n, v) })
           else
             @picker = SlotPicker.new(@project, (1..Renpy::SAVE_SLOTS).to_a, "Load")
           end
           return
         when "Preference"
-          title_preference(Renpy.literal_of(args[0].to_s), args.size > 1 ? Renpy::Expr.value(args[1], it.scope) : nil)
+          Renpy.title_preference(@store, @project.dir, Renpy.literal_of(args[0].to_s),
+                                 args.size > 1 ? Renpy::Expr.value(args[1], it.scope) : nil)
+        when "SetVoiceMute", "ToggleVoiceMute", "VoiceReplay", "PlayCharacterVoice"
+          Renpy.title_voice_action(@project, @store, name, args, it.scope)
         when "Quit"
           exit
         when "SetVariable", "ToggleVariable", "SetScreenVariable", "ToggleScreenVariable"
@@ -1694,13 +1720,6 @@ class RenpyVN
       end
     end
 
-    # A preference changed at the title: no game runs yet, so the title
-    # music's volume is the only one to follow it.
-    def title_preference(name, value)
-      return unless Renpy.apply_preference(@store, @project.dir, name, value) == "music"
-      RGSS::Audio.bgm_volume((Renpy.pref_volume(@store, "music") * 100).round)
-    end
-
     # Continue() resumes the autosave, FileLoad(name) the slot it names.
     # Returns whether the title was left; an empty slot keeps it.
     def load_named(name, args, scope)
@@ -1721,6 +1740,13 @@ class RenpyVN
       @on_load.call(slot)
       true
     end
+  end
+
+  # A preference changed at the title: no game runs yet, so the title
+  # music's volume is the only one to follow it.
+  def self.title_preference(store, dir, name, value)
+    r = Renpy.apply_preference(store, dir, name, value)
+    RGSS::Audio.bgm_volume((Renpy.mixer_gain(store, "music") * 100).round) if r == "music" || r == "main"
   end
 
   # SetVariable / ToggleVariable on the store, SetScreenVariable /
@@ -1761,14 +1787,14 @@ class RenpyVN
   end
 
   class PlayScene
-    GAME_ACTIONS = %w[Return Jump SetVariable ToggleVariable SetScreenVariable ToggleScreenVariable
-                      NullAction Show Hide ShowMenu Quit Preference].freeze
+    GAME_ACTIONS = (%w[Return Jump SetVariable ToggleVariable SetScreenVariable ToggleScreenVariable
+                       NullAction Show Hide ShowMenu Quit Preference] + Renpy::VOICE_ACTIONS).freeze
 
     # Whether a called or shown screen can run every action in src.
     def self.runs?(src)
       Renpy.screen_actions(src).all? do |name, args|
         next false if args.nil? || !GAME_ACTIONS.include?(name)
-        next Renpy::PREF_NAMES.include?(Renpy.literal_of(args[0].to_s)) if name == "Preference"
+        next Renpy.pref_name?(Renpy.literal_of(args[0].to_s)) if name == "Preference"
         name != "ShowMenu" || %w[save preferences].include?(Renpy.literal_of(args[0].to_s))
       end
     end
@@ -1792,6 +1818,7 @@ class RenpyVN
         return false
       end
       $stderr.puts "[RENPY-SCREEN] call #{name}"
+      view.checked = lambda { |src| action_checked?(src) }
       @screen_call = view
       run_screen_event(view, "show")
       true
@@ -1913,7 +1940,7 @@ class RenpyVN
       when "NullAction"
         nil
       else
-        $stderr.puts "[RENPY-SCREEN] action #{shown}: not supported; ignored" unless run_control_action(name, args)
+        $stderr.puts "[RENPY-SCREEN] action #{shown}: not supported; ignored" unless run_control_action(name, args, scope)
         nil
       end
     end
@@ -2029,6 +2056,10 @@ class RenpyVN
 
     def self.click?
       @click
+    end
+
+    def self.down?
+      @down
     end
 
     def self.over?(r)

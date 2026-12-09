@@ -753,7 +753,7 @@ end
 class RenpyVN
   # ---- The say screen at its own places, the game font and the quick menu.
   class PlayScene
-    QUICK_ACTIONS = %w[Rollback Skip Preference QuickSave QuickLoad].freeze
+    QUICK_ACTIONS = (%w[Rollback Skip Preference QuickSave QuickLoad] + Renpy::VOICE_ACTIONS).freeze
     # Properties that place the say screen's `what` text itself; without
     # one the built-in window only takes the screen's window geometry.
     SAY_TEXT_PLACE = %w[xpos ypos pos xalign xcenter xsize xysize xmaximum area].freeze
@@ -763,7 +763,7 @@ class RenpyVN
       Renpy.screen_actions(src).all? do |name, args|
         next false if args.nil?
         case name
-        when "Preference" then Renpy::PREF_NAMES.include?(Renpy.literal_of(args[0].to_s))
+        when "Preference" then Renpy.pref_name?(Renpy.literal_of(args[0].to_s))
         when "ShowMenu" then %w[save history preferences].include?(Renpy.literal_of(args[0].to_s))
         else QUICK_ACTIONS.include?(name)
         end
@@ -1078,9 +1078,9 @@ class RenpyVN
       true
     end
 
-    # The quick menu's actions on the built-in controls; false for any
-    # other action.
-    def run_control_action(name, args)
+    # The quick menu's and voice actions on the built-in controls (scope:
+    # what voice arguments read); false for any other action.
+    def run_control_action(name, args, scope = @store)
       return false if args.nil?
       case name
       when "Rollback"
@@ -1102,7 +1102,8 @@ class RenpyVN
         else return false
         end
       else
-        return false
+        return false unless Renpy::VOICE_ACTIONS.include?(name)
+        run_voice_action(name, args, scope)
       end
       true
     end

@@ -126,3 +126,9 @@ style window:
     yalign 1.0
     xsize 1200
     ysize gui.textbox_height
+
+# One pick runs voice actions and preferences; each pair ends where it
+# began, so the saved settings stay put from run to run.
+screen voice_prefs():
+    vbox:
+        textbutton "Voice settings" action [ToggleVoiceMute("eileen"), ToggleVoiceMute("eileen"), VoiceReplay(), Preference("music mute", "enable"), Preference("music mute", "disable"), Preference("self voicing", "enable"), Preference("self voicing", "disable"), Return()]
