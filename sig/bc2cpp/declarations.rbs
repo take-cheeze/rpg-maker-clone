@@ -1179,6 +1179,8 @@ end
 class Renpy::PyGen < Renpy::PyIter
   def name: () -> untyped
   def body: () -> untyped
+  def scope: () -> untyped
+  def children: () -> untyped
   def fiber: () -> untyped
   def fiber=: (untyped) -> untyped
   def running: () -> untyped
@@ -1194,7 +1196,8 @@ class Renpy::PyGen < Renpy::PyIter
   def own_handling: () -> untyped
   def own_handling=: (untyped) -> untyped
   def advance: (?untyped) -> untyped
-  def initialize: (untyped, untyped) -> untyped
+  def initialize: (untyped, untyped, ?untyped) -> untyped
+  def release: () -> untyped
 end
 # bc2cpp-native: base_renpy
 class Renpy::PyGlobal
@@ -1240,6 +1243,15 @@ class Renpy::PyObject
   def short: () -> untyped
 end
 # bc2cpp-native: base_renpy
+class Renpy::PyRef
+  def kind: () -> untyped
+  def src: () -> untyped
+  def character?: () -> untyped
+  def initialize: (untyped, untyped) -> untyped
+  def self.builtin: (untyped) -> untyped
+  def self.transition_call: (untyped, untyped, untyped) -> untyped
+end
+# bc2cpp-native: base_renpy
 class Renpy::PySuper
   def start: () -> untyped
   def obj: () -> untyped
@@ -1250,7 +1262,10 @@ class Renpy::PyTask
   def hook: () -> untyped
   def assigned: () -> untyped
   def input: () -> untyped
-  def initialize: (untyped, untyped, untyped, ?untyped) -> untyped
+  def say: () -> untyped
+  def gens: () -> untyped
+  def abandon: (untyped) -> untyped
+  def initialize: (untyped, untyped, untyped, ?untyped, ?untyped) -> untyped
   def resume: (?untyped) -> untyped
 end
 # bc2cpp-native: base_renpy
@@ -1269,6 +1284,7 @@ module Renpy::Python
   def self.call_value: (untyped, untyped, untyped, untyped) -> untyped
   def self.callable?: (untyped) -> untyped
   def self.close_gen: (untyped) -> untyped
+  def self.close_unreached: (untyped, untyped) -> untyped
   def self.code_only: (untyped) -> untyped
   def self.current_gen: () -> untyped
   def self.define: (untyped, untyped, untyped, untyped, untyped, untyped, ?untyped) -> untyped
@@ -1301,6 +1317,7 @@ module Renpy::Python
   def self.object?: (untyped) -> untyped
   def self.plain: (untyped) -> untyped
   def self.plain?: (untyped) -> untyped
+  def self.reach: (untyped, untyped) -> untyped
   def self.rebind: (untyped, untyped) -> untyped
   def self.restore_state: (untyped) -> untyped
   def self.resume_gen: (untyped, untyped) -> untyped
@@ -1320,6 +1337,7 @@ module Renpy::Python
   def self.run_with: (untyped, untyped, untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.run_yield: (untyped, untyped, untyped) -> untyped
   def self.savable?: (untyped, ?untyped, ?untyped) -> untyped
+  def self.say_call: (untyped, untyped, untyped, untyped) -> untyped
   def self.set_item: (untyped, untyped, untyped) -> untyped
   def self.setattr: (untyped, untyped, untyped) -> untyped
   def self.snapshot: (untyped, untyped, ?untyped) -> untyped
@@ -1336,6 +1354,7 @@ module Renpy::Python
   def self.throw_gen: (untyped, untyped) -> untyped
   def self.thrown: (untyped) -> untyped
   def self.top_level: (untyped) -> untyped
+  def self.track_gen: (untyped) -> untyped
   def self.trying?: () -> untyped
   def self.tuple_src: (untyped) -> untyped
   def self.wait_task: (untyped) -> untyped
@@ -1346,6 +1365,7 @@ end
 # bc2cpp-native: base_renpy
 class Renpy::Scope
   def globals: () -> untyped
+  def locals: () -> untyped
   def fn: () -> untyped
   def fn=: (untyped) -> untyped
   def class_body: () -> untyped
@@ -1410,6 +1430,9 @@ class Renpy::Script
   def strip_comment: (untyped) -> untyped
   def unquote: (untyped) -> untyped
   def self.parse: (untyped, ?untyped) -> untyped
+end
+# bc2cpp-native: base_renpy
+class Renpy::TaskAbort < StandardError
 end
 # bc2cpp-native: base_renpy
 class Renpy::TextEntry
@@ -1502,6 +1525,7 @@ class RenpyVN::PlayScene
   def call_screen: (untyped, ?untyped) -> untyped
   def chain_end: (untyped) -> untyped
   def change_preference: (untyped, untyped) -> untyped
+  def character_call: (untyped, untyped, untyped, untyped) -> untyped
   def choice_screen_view: (untyped) -> untyped
   def clear_shown: () -> untyped
   def collect_choices: (untyped) -> untyped
@@ -1522,6 +1546,7 @@ class RenpyVN::PlayScene
   def draw_side: (untyped) -> untyped
   def draw_text_input: () -> untyped
   def draw_transition: () -> untyped
+  def drop_python: (untyped) -> untyped
   def end_say_attrs: () -> untyped
   def end_sequence: () -> untyped
   def eval_args: (untyped) -> untyped
@@ -1606,7 +1631,10 @@ class RenpyVN::PlayScene
   def put_on_layer: (untyped, untyped) -> untyped
   def python_body: (untyped) -> untyped
   def python_hook: (untyped, ?untyped) -> untyped
+  def python_jump: (untyped, untyped) -> untyped
+  def python_line: (untyped, untyped, untyped, untyped) -> untyped
   def python_say: (untyped, ?untyped) -> untyped
+  def python_speaker: (untyped, untyped) -> untyped
   def quick_load: () -> untyped
   def record_interaction: (untyped, untyped, ?untyped) -> untyped
   def redraw_nvl: (?untyped, ?untyped) -> untyped
@@ -1669,6 +1697,7 @@ class RenpyVN::PlayScene
   def say_wrap_w: () -> untyped
   def scene_clears_layer: () -> untyped
   def scope_entries: (?untyped) -> untyped
+  def scoped_transition: (untyped, untyped) -> untyped
   def set_background: (untyped) -> untyped
   def set_channel_volume: (untyped, untyped, untyped) -> untyped
   def set_cover: (untyped) -> untyped

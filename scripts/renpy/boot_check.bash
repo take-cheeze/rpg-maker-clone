@@ -52,7 +52,7 @@ run_engine() {
     "--server-args=-screen 0 640x480x24" \
     "$BIN" --test_play "$@" --timeout_ms="$TIMEOUT_MS" \
     --game_dir "$BED" 2>&1)" || RC=$?
-  echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-AT|RENPY-ATL|RENPY-WRAP|RENPY-OVERFLOW|RENPY-HIDE|RENPY-WITH|RENPY-MOVE|RENPY-SAVE|RENPY-CONTINUE|RENPY-LOAD|RENPY-SLOTS|RENPY-RESTORE|RENPY-NVL|RENPY-IF|RENPY-WHILE|RENPY-VAR|RENPY-PY|RENPY-PERSISTENT|RENPY-SPEAKER|RENPY-SCREEN|RENPY-PAUSE|RENPY-WINDOW|RENPY-TEXT|RENPY-IMAGE|RENPY-LABEL|RENPY-CALL|RENPY-MENU|RENPY-SIDE|RENPY-CPS|RENPY-INPUT|RENPY-WHEEL|RENPY-STYLE|RENPY-AUDIO|RENPY-ATTR|RENPY-ANIM|RENPY-PREFS|RENPY-LAYER' || true
+  echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-AT|RENPY-ATL|RENPY-WRAP|RENPY-OVERFLOW|RENPY-HIDE|RENPY-WITH|RENPY-MOVE|RENPY-SAVE|RENPY-CONTINUE|RENPY-LOAD|RENPY-SLOTS|RENPY-RESTORE|RENPY-NVL|RENPY-IF|RENPY-WHILE|RENPY-VAR|RENPY-PY|RENPY-PERSISTENT|RENPY-SPEAKER|RENPY-SCREEN|RENPY-PAUSE|RENPY-WINDOW|RENPY-TEXT|RENPY-IMAGE|RENPY-LABEL|RENPY-CALL|RENPY-MENU|RENPY-SIDE|RENPY-CPS|RENPY-INPUT|RENPY-WHEEL|RENPY-STYLE|RENPY-AUDIO|RENPY-ATTR|RENPY-ANIM|RENPY-PREFS|RENPY-LAYER|RENPY-JUMP' || true
 }
 
 if [ "$MODE" = "continue" ]; then
@@ -130,6 +130,15 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Eileen: Said inside a generator.' || { echo "boot_check: renpy.say in a generator did not wait; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-PAUSE] renpy.pause(k) 3 frames' || { echo "boot_check: renpy.pause on a local not run; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Eileen: Heard one, two.' || { echo "boot_check: generator joined after its wait missing; full output:"; echo "$OUT"; exit 1; }
+  # renpy.say's who and with_ from a function's locals, a Character held in
+  # a local called with interact=False, and renpy.jump out of a block.
+  echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Eileen: Said by a speaker held in a local.' || { echo "boot_check: renpy.say with a local speaker missing; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-WITH] dissolve 3 frames (Dissolve(0.05))' || { echo "boot_check: renpy.say with_ from a local not run; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Eileen: Said by calling a Character.' || { echo "boot_check: Character call from a local missing; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-PY] say interact=False: shown, not waited on' || { echo "boot_check: interact=False not applied; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-PY] closing abandoned generator drift_gen()' || { echo "boot_check: abandoned generator not closed; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-JUMP] python block -> drift_done' || { echo "boot_check: renpy.jump not run; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF "[RENPY-DIALOGUE] Eileen: Jumped out of a python block; trail ['left', 'closed']." || { echo "boot_check: finally blocks did not run on renpy.jump; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-PAUSE\] click until confirm' || { echo "boot_check: click pause not started; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-WINDOW\] hide' || { echo "boot_check: window hide not logged; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-WINDOW\] auto' || { echo "boot_check: window auto not logged; full output:"; echo "$OUT"; exit 1; }

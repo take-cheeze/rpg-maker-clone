@@ -36,6 +36,12 @@ module Renpy
   class PyThrown < PyException
   end
 
+  # What an abandoned PyTask is resumed with at its wait (PyTask#abandon):
+  # raised there, it unwinds the block through its finally blocks and with
+  # exits. Not an ExprError, so no Python `except` takes it.
+  class TaskAbort < StandardError
+  end
+
   class Expr
     TWO_CHAR_OPS = %w[== != <= >= // **].freeze
     # `=` only for keyword arguments; anywhere else the parser rejects it.
@@ -157,6 +163,9 @@ module Renpy
         "<bound method #{v.fn.name}>"
       elsif v.is_a?(PyModule)
         "<module '#{v.name}'>"
+      elsif v.is_a?(PyRef)
+        # A transition's text nests in another's (MultipleTransition([...])).
+        v.character? ? "<Character #{v.src}>" : v.src
       else
         v.to_s
       end
@@ -402,6 +411,8 @@ module Renpy
       return nil if name.start_with?("persistent.")
       return builtin_value(name) if BUILTIN_VALUES.include?(name)
       return Python.exc_class(name) if Python::EXC_PARENT.key?(name)
+      ref = PyRef.builtin(name)
+      return ref unless ref.nil?
       raise ExprError, "name '#{name}' is not defined"
     end
 
@@ -468,7 +479,7 @@ module Renpy
       scope = Scope.new({}, store)
       if node[1] == :gen
         gen = nil
-        gen = PyGen.new("<genexpr>", lambda { comp_loop(node, 0, scope, gen) })
+        gen = PyGen.new("<genexpr>", lambda { comp_loop(node, 0, scope, gen) }, scope)
         return gen
       end
       out = node[1] == :dict ? {} : []
@@ -522,6 +533,7 @@ module Renpy
       elsif v.is_a?(PyMethod) then "method"
       elsif v.is_a?(PyModule) then "module"
       elsif v.is_a?(PyIter) then v.kind
+      elsif v.is_a?(PyRef) then v.character? ? "ADVCharacter" : "Transition"
       else v.class.to_s
       end
     end
@@ -988,6 +1000,7 @@ module Renpy
         rfound, recv = resolve(name[0...dot], store)
         return call_method(recv, name[(dot + 1)..], args, kwargs, store, name) if rfound
       end
+      return PyRef.transition_call(name, args, kwargs) if PyRef::TRANSITION_CALLS.include?(name)
       raise UnsupportedCall, "call to #{name}() not supported"
     end
 
@@ -2828,21 +2841,69 @@ module Renpy
   # A generator: body (a callable) runs in a Fiber that each advance
   # resumes up to its next yield (Python.resume_gen); a send()'s value is
   # what that yield returns, and the body's return value ends up in retval.
+  # scope (its frame's locals) and children (the generators made while it
+  # ran) are what Python.close_unreached follows to find the live ones.
   class PyGen < PyIter
-    attr_reader :name, :body
+    attr_reader :name, :body, :scope, :children
     attr_accessor :fiber, :running, :done, :retval, :base_trying, :own_trying, :own_handling
 
-    def initialize(name, body)
+    def initialize(name, body, scope = nil)
       super(nil, "generator")
       @name = name
       @body = body
+      @scope = scope
+      @children = []
       @own_trying = 0
       @base_trying = 0
       @running = false
+      Python.track_gen(self)
     end
 
     def advance(sent = nil)
       Python.resume_gen(self, sent)
+    end
+
+    # Drops the paused body and what it holds; it reads as exhausted after.
+    def release
+      @done = true
+      @fiber = nil
+      @body = nil
+      @scope = nil
+      @children = []
+    end
+  end
+
+  # A Character or a transition as a Python value. src is the speaker's
+  # name a say reads (a define or a built-in like narrator) or the
+  # transition's expression text a `with` reads.
+  class PyRef
+    TRANSITION_CALLS = %w[Dissolve Fade MoveTransition CropMove PushMove Pixellate ComposeTransition
+                          MultipleTransition ImageDissolve AlphaDissolve].freeze
+
+    attr_reader :kind, :src
+
+    def initialize(kind, src)
+      @kind = kind
+      @src = src
+    end
+
+    def character?
+      @kind == :character
+    end
+
+    # A built-in speaker or transition name (no store value shadows it),
+    # else nil.
+    def self.builtin(name)
+      return PyRef.new(:character, name) if BUILTIN_SPEAKERS.key?(name)
+      return nil unless name.match?(/\A[a-z]\w*\z/) && !Renpy.transition_spec(name).nil?
+      PyRef.new(:transition, name)
+    end
+
+    # Dissolve(0.5) and the like as the text a `with` reads back.
+    def self.transition_call(name, args, kwargs)
+      parts = args.map { |a| Expr.repr(a) }
+      kwargs.each { |k, v| parts.push("#{k}=#{Expr.repr(v)}") }
+      PyRef.new(:transition, "#{name}(#{parts.join(', ')})")
     end
   end
 
@@ -2861,14 +2922,19 @@ module Renpy
   # returns true when it waits) pauses it at a waiting call however deeply
   # nested (Python.run_hooked). assigned collects the names it set.
   class PyTask
-    attr_reader :hook, :assigned, :input
+    attr_reader :hook, :assigned, :input, :say, :gens
 
     # input: (prompt, Renpy::TextEntry) -> true when it opened an entry the
-    # block waits on (renpy.input), or nil.
-    def initialize(lines, store, hook, input = nil)
+    # block waits on (renpy.input), or nil. say: (PyRef, args, kwargs,
+    # scope) -> the hook for a Character called as a function, or nil.
+    def initialize(lines, store, hook, input = nil, say = nil)
       @hook = hook
       @input = input
+      @say = say
+      @store = store
       @assigned = []
+      # Generators made at the block's own level (Python.track_gen).
+      @gens = []
       task = self
       @fiber = Fiber.new do
         Python.restore_state([nil, nil, nil, nil, task])
@@ -2879,14 +2945,50 @@ module Renpy
 
     # Runs the block on to its next wait; true while it is waiting. value
     # is what the call it waits at returns (renpy.pause: True if clicked).
+    # A Ruby error out of the block stops it, logged, as an abandonment.
     def resume(value = nil)
+      return false if @fiber.nil?
       outer = Python.state
+      failed = nil
       begin
         @fiber.resume(value)
+      rescue StandardError => e
+        failed = e
       ensure
         Python.restore_state(outer)
       end
-      @fiber.alive?
+      return @fiber.alive? if failed.nil?
+      $stderr.puts "[RENPY-PY] python block stopped: #{failed.class}: #{failed.message}"
+      abandon("error")
+      false
+    end
+
+    # Drops the block where it waits (renpy.jump, rollback, load): TaskAbort
+    # raised at the wait runs its finally blocks and with exits, which cannot
+    # wait (the hooks are off); then the generators it made that the store
+    # no longer reaches are closed. Nothing of the block stays referenced.
+    def abandon(why)
+      fiber = @fiber
+      @fiber = nil
+      @hook = lambda { |_text, _scope| nil }
+      @say = nil
+      @input = nil
+      if !fiber.nil? && fiber.alive?
+        $stderr.puts "[RENPY-PY] python block abandoned (#{why})"
+        outer = Python.state
+        begin
+          fiber.resume(TaskAbort.new(why))
+        rescue TaskAbort
+          # The unwinding reached the top of the block, as meant.
+          nil
+        ensure
+          Python.restore_state(outer)
+        end
+        $stderr.puts "[RENPY-PY] python block kept running past #{why}; dropped" if fiber.alive?
+      end
+      gens = @gens
+      @gens = []
+      Python.close_unreached(gens, @store)
     end
   end
 
@@ -2991,7 +3093,7 @@ module Renpy
   # (the store, Python's globals, or an enclosing call's Scope). Dotted names
   # (persistent.x) and `global` ones write the store.
   class Scope
-    attr_reader :globals
+    attr_reader :globals, :locals
     attr_accessor :fn, :class_body
 
     def initialize(locals, globals)
@@ -3132,7 +3234,7 @@ module Renpy
 
     def self.callable?(v)
       return v.cls.find("__call__")[0] if v.is_a?(PyInstance)
-      v.is_a?(PyFunc) || v.is_a?(PyMethod) || v.is_a?(PyClass) || v.is_a?(PyModule)
+      v.is_a?(PyFunc) || v.is_a?(PyMethod) || v.is_a?(PyClass) || v.is_a?(PyModule) || (v.is_a?(PyRef) && v.character?)
     end
 
     # [found, result] of obj's dunder method name called with args; found is
@@ -3284,8 +3386,18 @@ module Renpy
       return invoke(f.fn, [f.recv] + args, kwargs, store) if f.is_a?(PyMethod)
       return instantiate(f, args, kwargs, store) if f.is_a?(PyClass)
       return Expr.builtin(f.name, args, store, kwargs) if f.is_a?(PyModule)
+      return say_call(f, args, kwargs, store) if f.is_a?(PyRef) && f.character?
       return call_value(getattr(f, "__call__"), args, kwargs, store) if callable?(f)
       raise ExprError, "'#{Expr.type_name(f)}' object is not callable"
+    end
+
+    # e("Hello"): the task's say shows the line and the block waits on it,
+    # as on renpy.say; None after.
+    def self.say_call(ch, args, kwargs, store)
+      say = @task.nil? ? nil : @task.say
+      raise UnsupportedCall, "#{ch.src}(...) needs a python block that can wait" if say.nil?
+      run_hooked("#{ch.src}(...)", say.call(ch, args, kwargs, store))
+      nil
     end
 
     def self.instantiate(cls, args, kwargs, store)
@@ -3491,17 +3603,24 @@ module Renpy
       end
       err = nil
       sig = nil
+      # An abandoned task's unwinding (TaskAbort): no handler takes it, the
+      # finally still runs.
+      abort = nil
       @trying = (@trying || 0) + 1
       begin
         sig = run_block(lines, i + 1, j, store, assigned)
       rescue ExprError, TypeError, ArgumentError, NoMethodError, RangeError => e
         err = e
+      rescue TaskAbort => e
+        abort = e
       ensure
         @trying -= 1
       end
       pending = nil
       begin
-        if !err.nil?
+        if !abort.nil?
+          nil
+        elsif !err.nil?
           pending = err
           names = exc_names(err)
           handlers.each do |spec, hk, he|
@@ -3533,15 +3652,19 @@ module Renpy
         end
       rescue ExprError, TypeError, ArgumentError, NoMethodError, RangeError => e
         pending = e
+      rescue TaskAbort => e
+        abort = e
       end
       unless fin.nil?
         fsig = run_block(lines, fin[0] + 1, fin[1], store, assigned)
+        raise abort unless abort.nil?
         # A return/break in finally discards the exception, as in Python.
         unless fsig.nil?
           sig = fsig
           pending = nil
         end
       end
+      raise abort unless abort.nil?
       unless pending.nil?
         raise pending if trying? || in_function?
         $stderr.puts "[RENPY-PY] uncaught #{pending.message}"
@@ -3761,6 +3884,94 @@ module Renpy
       nil
     end
 
+    # A new generator belongs to the innermost generator running (made in
+    # its frame), else to the running task's block; outside a task, to none.
+    def self.track_gen(gen)
+      return if @task.nil?
+      owner = nil
+      k = @yields.nil? ? 0 : @yields.size
+      while k > 0 && owner.nil?
+        k -= 1
+        owner = @yields[k]
+      end
+      list = owner.nil? ? @task.gens : owner.children
+      # Finished ones are dropped as they pile up, so a long loop holds few.
+      if list.size >= 64
+        live = list.reject { |g| g.done }
+        list.clear
+        list.concat(live)
+      end
+      list.push(gen)
+    end
+
+    # The generators of gens, and those they made, that no value reachable
+    # from roots (the store) holds, closed as CPython collects them:
+    # GeneratorExit at the paused yield runs their finally blocks, outside
+    # any task so a wait there is logged, not taken; then they are released.
+    # Lazy builtins (zip, map, ...) hide what they wrap, so a generator only
+    # one of those holds counts as unreachable.
+    def self.close_unreached(gens, roots)
+      seen = {}
+      reach(roots, seen)
+      todo = gens.dup
+      i = 0
+      while i < todo.size
+        g = todo[i]
+        i += 1
+        next if seen[g.object_id]
+        seen[g.object_id] = true
+        todo.concat(g.children)
+        unless g.done || g.fiber.nil?
+          $stderr.puts "[RENPY-PY] closing abandoned generator #{g.name}()"
+          saved = state
+          restore_state([nil, nil, nil, nil, nil])
+          begin
+            close_gen(g)
+          rescue ExprError, TypeError, ArgumentError, NoMethodError, RangeError => e
+            $stderr.puts "[RENPY-PY] closing #{g.name}(): #{e.message}"
+          ensure
+            restore_state(saved)
+          end
+        end
+        g.release
+      end
+    end
+
+    # Marks in seen every list, dict, object, scope and generator v reaches.
+    def self.reach(v, seen)
+      stack = [v]
+      until stack.empty?
+        x = stack.pop
+        next unless x.is_a?(Array) || x.is_a?(Hash) || x.is_a?(PyInstance) || x.is_a?(PyGen) ||
+                    x.is_a?(Scope) || x.is_a?(PyFunc) || x.is_a?(PyMethod) || x.is_a?(PyClass)
+        next if seen[x.object_id]
+        seen[x.object_id] = true
+        if x.is_a?(Array)
+          stack.concat(x)
+        elsif x.is_a?(Hash)
+          x.each do |k, e|
+            stack.push(k)
+            stack.push(e)
+          end
+        elsif x.is_a?(PyInstance)
+          stack.push(x.attrs)
+        elsif x.is_a?(PyGen)
+          stack.push(x.scope)
+          stack.concat(x.children)
+        elsif x.is_a?(Scope)
+          stack.push(x.locals)
+          stack.push(x.globals)
+        elsif x.is_a?(PyFunc)
+          stack.push(x.closure)
+          stack.push(x.defaults)
+        elsif x.is_a?(PyMethod)
+          stack.push(x.recv)
+        else
+          stack.push(x.ns)
+        end
+      end
+    end
+
     # gen.throw(exc): exc raised at the paused yield; the next value the
     # generator yields, StopIteration when it returns instead.
     def self.throw_gen(gen, exc)
@@ -3801,7 +4012,8 @@ module Renpy
     def self.wait_task(code)
       saved = state
       begin
-        Fiber.yield(:wait)
+        got = Fiber.yield(:wait)
+        raise got if got.is_a?(TaskAbort)
         true
       rescue FiberError => e
         $stderr.puts "[RENPY-PY] #{code}: cannot wait here (#{e.message}); the block runs on"
@@ -3819,7 +4031,9 @@ module Renpy
       return idle unless hook.call
       saved = state
       begin
-        Fiber.yield(:wait)
+        got = Fiber.yield(:wait)
+        raise got if got.is_a?(TaskAbort)
+        got
       rescue FiberError => e
         $stderr.puts "[RENPY-PY] #{code}: cannot wait here (#{e.message}); the block runs on"
         idle
@@ -3907,7 +4121,7 @@ module Renpy
       parent = store.is_a?(Scope) ? store.root : store if parent.nil?
       scope = Scope.new(locals, parent || {})
       scope.fn = fn
-      return PyGen.new(fn.name, lambda { run_body(fn, scope) }) if fn.generator && fn.expr.nil?
+      return PyGen.new(fn.name, lambda { run_body(fn, scope) }, scope) if fn.generator && fn.expr.nil?
       # A nil marker: a yield in a plain function's body is not a generator's.
       @yields = [] if @yields.nil?
       @yields.push(nil)
@@ -4286,6 +4500,10 @@ module Renpy
         raise e unless Expr.truthy?(call_value(getattr(cm, "__exit__"), [err.names[0], err.value, nil], [], store))
         $stderr.puts "[RENPY-PY] with: #{err.names[0]} suppressed by #{cm.cls.name}.__exit__"
         return nil
+      rescue TaskAbort
+        # The abandoned block's unwinding, which __exit__ sees but cannot stop.
+        call_value(getattr(cm, "__exit__"), ["GeneratorExit", nil, nil], [], store)
+        raise
       end
       call_value(getattr(cm, "__exit__"), [nil, nil, nil], [], store)
       sig

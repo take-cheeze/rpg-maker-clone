@@ -422,6 +422,52 @@ assert "Renpy::PyTask waits on locals, as values, in generators and in a sorted(
   assert_equal [7, 2, [0, 1], [1, 3]], [st["a"], st["x"], st["got"], st["s"]]
 end
 
+assert "Renpy::PyRef Characters and transitions as values, called through the task's say" do
+  st = { "e" => Renpy::PyRef.new(:character, "e") }
+  said = []
+  say = lambda do |ch, args, kw, _scope|
+    lambda do
+      said.push([ch.src, args, kw])
+      false
+    end
+  end
+  hook = lambda { |_code, _scope| nil }
+  task = Renpy::PyTask.new([[0, "def f(who, t):"], [4, "who('hi', interact=False)"], [4, "return t"],
+                            [0, "got = f(e, Dissolve(0.5, alpha=True))"], [0, "n = narrator"], [0, "w = wipeleft"],
+                            [0, "r = repr(MultipleTransition([False, dissolve, True]))"]], st, hook, nil, say)
+  assert_false task.resume
+  assert_equal [["e", ["hi"], [["interact", false]]]], said.map { |s, a, k| [s, a, k.to_a] }
+  assert_equal "Dissolve(0.5, alpha=True)", st["got"].src
+  assert_equal [true, "narrator", "wipeleft"], [st["n"].character?, st["n"].src, st["w"].src]
+  assert_equal "MultipleTransition([False, dissolve, True])", st["r"]
+end
+
+assert "Renpy::PyTask#abandon runs finally blocks and closes the generators it left paused" do
+  st = {}
+  hook = lambda do |code, _scope|
+    code == "wait()" ? lambda { true } : nil
+  end
+  task = Renpy::PyTask.new([[0, "trail = []"],
+                            [0, "def gen(tag):"], [4, "try:"], [8, "yield tag"], [8, "yield tag"],
+                            [4, "finally:"], [8, "trail.append(tag)"],
+                            [0, "keep = gen('kept')"], [0, "next(keep)"],
+                            [0, "def run():"], [4, "g = gen('local')"], [4, "next(g)"],
+                            [4, "try:"], [8, "wait()"], [4, "except BaseException:"], [8, "trail.append('caught')"],
+                            [4, "finally:"], [8, "trail.append('run')"],
+                            [0, "run()"], [0, "trail.append('after')"]], st, hook)
+  assert_true task.resume
+  local = task.gens[1]
+  task.abandon("test")
+  # No except takes the abandonment; the finally runs, then the paused
+  # generator the store does not hold is closed.
+  assert_equal %w[run local], st["trail"]
+  assert_equal [true, nil, nil], [local.done, local.fiber, local.body]
+  assert_false st["keep"].done
+  assert_equal [], task.gens
+  assert_false task.resume
+  assert_false Renpy::Python.in_function?
+end
+
 assert "Renpy::Python yield expressions, close() and throw()" do
   st = {}
   Renpy::Python.run([[0, "def acc():"], [4, "total = 0"], [4, "while True:"], [8, "total += yield"], [8, "out.append(total)"],

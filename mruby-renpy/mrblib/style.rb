@@ -1117,6 +1117,7 @@ class RenpyVN
         return
       end
       $stderr.puts "[RENPY-LOAD] slot=#{Renpy::QUICK_SLOT} pc=#{st['pc']}"
+      drop_python("load")
       @waiting = false
       @say.visible = false
       @center.visible = false
