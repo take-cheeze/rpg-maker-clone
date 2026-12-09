@@ -980,10 +980,16 @@
   Save, Q.Save and Q.Load buttons work with the mouse.
 - Labels take parameters (`label greet(name, polite=True):`, bound for the
   call and restored at its return, also after a rollback or a load); `call`/`jump expression`, `call ... from`,
-  menu captions and `menu name:` work. `translate` blocks for other languages
-  are skipped. `image` takes colours / `Solid`, `Composite`, `Transform`
-  (zoom, alpha, align), `im.Scale` and `im.Flip`, and `Character(image=)`
-  shows its `side` image; `LayeredImage` and `Movie` are logged, not drawn.
+  menu captions, `menu name:` and local labels (`label .x:`, `jump .x`) work.
+  `translate` blocks for other languages are skipped. `image` takes colours /
+  `Solid`, `Composite`, `Transform` (zoom, alpha, align, crop, rotate),
+  `im.Scale` and `im.Flip`, `image x:` frame animations and `layeredimage`
+  (`always`, groups, `default`, `auto`, `if_*`/`when`, `if` layers; layer
+  properties are logged, not applied); `Character(image=)` shows its `side`
+  image. Say attributes (`e happy "..."`, `e @ sad "..."`, `-attr`) and `show`
+  swap a shown image's attributes as Ren'Py does, and a say takes `with`.
+  `transform t(x=0.5):` takes arguments (`at t(0.2)`); ATL also sets `rotate`
+  and `crop`. `Movie` is logged, not drawn.
 
 ### Window title
 - The window is named after the game that is running, so the desktop (and the

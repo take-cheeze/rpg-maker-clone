@@ -915,7 +915,7 @@ class RenpyVN
       src = it.props["background"]
       return false if src.nil? || src == "None"
       spec = Renpy.style_background(src, it.scope, "idle_")
-      RenpyVN.paint(c, spec, e[0], e[1], it.w, it.h, lambda { |n| say_image(n) })
+      RenpyVN.paint(c, spec, e[0], e[1], it.w, it.h, lambda { |n| say_bitmap(n) })
     end
 
     def draw_say_who(c, e, name, ch)
@@ -946,7 +946,7 @@ class RenpyVN
       outline_font(font, @text_outline) unless @text_outline.nil?
     end
 
-    def say_image(name)
+    def say_bitmap(name)
       @say_images ||= {}
       return @say_images[name] if @say_images.key?(name)
       @say_images[name] = RenpyVN.screen_image(@project, name, lambda { |m| $stderr.puts "[RENPY-SCREEN] say: #{m}" })

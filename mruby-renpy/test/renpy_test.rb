@@ -800,7 +800,8 @@ assert "Renpy::ATL.parse_line reads the statement subset" do
   assert_equal [:set, [["xpos", 10], ["ypos", 0.5]]], Renpy::ATL.parse_line("pos (10, 0.5)")
   assert_equal [:set, [["xpos", 0.0], ["xanchor", 0.0], ["ypos", 1.0], ["yanchor", 1.0]]],
                Renpy::ATL.parse_line("align (0.0, 1.0)")
-  assert_nil Renpy::ATL.parse_line("rotate 45")
+  assert_equal [:set, [["rotate", 45]]], Renpy::ATL.parse_line("rotate 45")
+  assert_nil Renpy::ATL.parse_line("blur 4")
   assert_nil Renpy::ATL.parse_line("linear xpos 1")
 end
 
@@ -808,16 +809,16 @@ assert "Renpy::ATL steps linear and eased moves by frame time" do
   ins = [[:inherit, "left"], [:interp, "linear", 1.0, [["xpos", 1.0], ["xanchor", 1.0]], "linear 1.0 xalign 1.0"],
          [:interp, "ease", 1.0, [["alpha", 0.0]], "ease 1.0 alpha 0.0"]]
   pl = Renpy::ATL.new(Renpy::ATL.expand(ins, {}), "e t", 1280, 720, 24, 32).advance(0.0)
-  assert_equal [0, 688, 255, 1.0], pl.sprite
+  assert_equal [0, 688, 255, 1.0], pl.sprite[0, 4]
   pl.advance(0.5)
-  assert_equal [628, 688, 255, 1.0], pl.sprite
+  assert_equal [628, 688, 255, 1.0], pl.sprite[0, 4]
   pl.advance(0.75)
   assert_equal 1256, pl.sprite[0]
   assert_equal 218, pl.sprite[2]
   assert_false pl.done?
   pl.advance(1.0)
   assert_true pl.done?
-  assert_equal [1256, 688, 0, 1.0], pl.sprite
+  assert_equal [1256, 688, 0, 1.0], pl.sprite[0, 4]
 end
 
 WRAP_MEASURE = lambda { |s, _st| s.size * 10 }
@@ -1121,12 +1122,12 @@ assert "Renpy::Compiled reads SL2 screens like the source" do
   assert_equal [["<rpyc>", 2, "screen: renpy.sl2.slast.SLOdd not read"]], sc.unknowns
 end
 
-ImageProject = Struct.new(:images, :dir)
+ImageProject = Struct.new(:images, :dir, :transforms, :layered)
 
 assert "Renpy.image_spec reads Solid, Composite, Transform and im images" do
   pr = ImageProject.new({ "bg black" => 'Solid("#000")', "bg white" => "#fff", "f" => "a.png",
                           "pair" => 'Composite((48, 32), (0, 0), "a.png", (24, 0), "bg black")',
-                          "small" => 'Transform("a.png", zoom=0.5, rotate=45)',
+                          "small" => 'Transform("a.png", zoom=0.5, rotate=45, blur=2)',
                           "sc" => 'im.Scale("a.png", 10, 20)', "fl" => 'im.Flip("a.png", horizontal=True)',
                           "mov" => 'Movie(play="x.webm")', "ref" => "bg black", "loop" => "loop",
                           "bad" => 'Composite((1, 1), (0, 0), Movie())' }, "/nonexistent")
@@ -1135,7 +1136,7 @@ assert "Renpy.image_spec reads Solid, Composite, Transform and im images" do
   assert_equal [:solid, "#fff"], Renpy.image_spec(pr, "bg white")
   assert_equal [:solid, "#000"], Renpy.image_spec(pr, "ref")
   assert_equal [:composite, 48, 32, [[0, 0, file], [24, 0, [:solid, "#000"]]]], Renpy.image_spec(pr, "pair")
-  assert_equal [:transform, file, { "zoom" => 0.5 }, ["rotate"]], Renpy.image_spec(pr, "small")
+  assert_equal [:transform, file, { "zoom" => 0.5, "rotate" => 45.0 }, ["blur"]], Renpy.image_spec(pr, "small")
   assert_equal [:scale, file, 10, 20], Renpy.image_spec(pr, "sc")
   assert_equal [:flip, file, true, false], Renpy.image_spec(pr, "fl")
   assert_equal [:unsupported, "Movie"], Renpy.image_spec(pr, "mov")
@@ -1317,4 +1318,83 @@ assert "Renpy Image backgrounds, outlines, fonts and overlay screens" do
   assert_true RenpyVN::PlayScene.quick_runs?("ShowMenu('history')")
   assert_false RenpyVN::PlayScene.quick_runs?("ShowMenu('preferences')")
   assert_equal Renpy::SAVE_SLOTS + 1, Renpy::QUICK_SLOT
+end
+
+# ---- Image attributes, layered and ATL images -------------------------------
+
+assert "Renpy::Script reads say attributes, temporary attributes and with" do
+  sc = Renpy::Script.parse("label start:\n    e happy \"a\"\n    e happy @ sad -x \"b\" with dissolve\n" \
+                           "    \"c\" with fade\n    play music \"m.ogg\"\n    e \"d\"\n")
+  says = sc.stmts.select { |s| s.kind == :say }
+  assert_equal %w[a b c d], says.map(&:text)
+  assert_equal [["happy"], [], nil], says[0].attrs
+  assert_equal [["happy"], ["sad", "-x"], "dissolve"], says[1].attrs
+  assert_equal [nil, [[], [], "fade"]], [says[2].who, says[2].attrs]
+  assert_nil says[3].attrs
+  assert_equal :play, sc.stmts[4].kind
+end
+
+assert "Renpy::Script qualifies local labels and accepts init offset" do
+  sc = Renpy::Script.parse("init offset = 2\ninit 5 python:\n    x = 1\nlabel a:\n    jump .l\n" \
+                           "label .l:\n    call .l\n    return\n")
+  assert_equal %w[python_line python_line label jump label call return], sc.stmts.map { |s| s.kind.to_s }
+  assert_equal %w[a a.l], sc.labels.keys
+  assert_equal "a.l", sc.stmts[3].text
+  assert_equal "a.l", sc.stmts[5].text
+  assert_equal [], sc.unknowns
+end
+
+assert "Renpy::ATL binds transform parameters and reads displayables and crop" do
+  sc = Renpy::Script.parse("transform t(x=0.5, d=1.0):\n    xalign x\n    linear d alpha 0.0\n" \
+                           "image blink:\n    \"a.png\"\n    pause 0.5\n    \"b.png\"\n    crop (0, 0, 10, 10)\n    pause 0.5\n    repeat\n")
+  assert_equal [:params, "x=0.5, d=1.0"], sc.transforms["t"][0]
+  assert_equal [[:set, [["xpos", 0.2], ["xanchor", 0.2]]], [:interp, "linear", 2.0, [["alpha", 0.0]], "linear d alpha 0.0"]],
+               Renpy::ATL.bind(sc.transforms["t"], [0.2], { "d" => 2.0 }, "t")
+  assert_equal [[:set, [["xpos", 0.5], ["xanchor", 0.5]]], [:interp, "linear", 1.0, [["alpha", 0.0]], "linear d alpha 0.0"]],
+               Renpy::ATL.bind(sc.transforms["t"], [], {}, "t")
+  assert_equal :image, sc.stmts[1].kind
+  assert_equal({}, sc.images)
+  pl = Renpy::ATL.new(sc.transforms["image blink"], "blink", 1280, 720, 20, 20).advance(0.0)
+  assert_equal "a.png", pl.take_child
+  assert_nil pl.take_child
+  pl.advance(0.6)
+  assert_equal "b.png", pl.take_child
+  assert_equal [0, 0, 10, 10], pl.sprite[5]
+  assert_equal ["blink", "t"], [Renpy.transform_call("blink")[0], Renpy.transform_call("t(x=0.3)")[0]]
+end
+
+assert "Renpy.choose_image and resolve_attributes swap a shown image's attributes" do
+  names = ["eileen happy", "eileen sad", "eileen happy casual", "eileen sad casual", "lucy"]
+  pr = ImageProject.new({}, "/nonexistent", {}, {})
+  assert_equal "eileen sad", Renpy.choose_image(names, "eileen", ["sad"], ["happy"])
+  assert_equal "eileen sad casual", Renpy.resolve_attributes(pr, names, "eileen", ["sad"], "eileen happy casual")
+  assert_equal "eileen happy", Renpy.resolve_attributes(pr, names, "eileen", ["-casual"], "eileen happy casual")
+  assert_equal "eileen happy", Renpy.resolve_attributes(pr, names, "eileen", [], "eileen happy")
+  assert_nil Renpy.resolve_attributes(pr, names, "eileen", ["angry"], "eileen happy")
+end
+
+assert "Renpy layeredimage: groups, defaults, conditions and the drawn layers" do
+  sc = Renpy::Script.parse("layeredimage hero:\n    always:\n        \"base.png\"\n    group face:\n" \
+                           "        attribute calm default:\n            \"calm.png\"\n        attribute angry \"angry.png\"\n" \
+                           "    attribute hat if_not [\"angry\"]\n    attribute glow when angry and not hat:\n" \
+                           "        \"glow.png\"\n    if mood > 1:\n        \"tear.png\"\n    else:\n        null\n" \
+                           "    xalign 0.5\n", "li.rpy")
+  li = sc.layered["hero"]
+  assert_equal %w[always attribute attribute attribute attribute if], li.map { |l| l["kind"] }
+  assert_equal [["li.rpy", 15, "layeredimage hero: xalign 0.5 not read"]], sc.unknowns
+  pr = ImageProject.new({}, "/nonexistent", {}, sc.layered)
+  f = lambda { |n| [:file, "game/#{n}"] }
+  assert_equal [:layers, [f.call("base.png"), f.call("calm.png"), [:choose, [["mood > 1", f.call("tear.png")], [nil, [:layers, []]]]]]],
+               Renpy.image_spec(pr, "hero")
+  assert_equal [f.call("base.png"), f.call("angry.png"), f.call("glow.png")], Renpy.image_spec(pr, "hero angry glow")[1][0, 3]
+  # glow's `when` and hat's if_not both fail: only the face is drawn.
+  assert_equal [f.call("base.png"), f.call("angry.png")], Renpy.image_spec(pr, "hero angry glow hat")[1][0, 2]
+  assert_equal :choose, Renpy.image_spec(pr, "hero angry glow hat")[1][2][0]
+  hat = Renpy.image_spec(pr, "hero calm hat")
+  assert_equal [:unsupported, "no image \"hero_hat\""], hat[1][2]
+  assert_equal [:unsupported, "layeredimage hero: unknown attribute sad"], Renpy.image_spec(pr, "hero sad")
+  assert_equal "hero angry hat", Renpy.resolve_attributes(pr, [], "hero", ["angry"], "hero calm hat")
+  assert_nil Renpy.resolve_attributes(pr, [], "hero", ["calm", "angry"], nil)
+  assert_true Renpy.when_holds?("(a or b) and not c", ["b"])
+  assert_false Renpy.when_holds?("(a or b) and not c", %w[a c])
 end

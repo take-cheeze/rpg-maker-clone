@@ -380,6 +380,7 @@ class RenpyVN
       @atl.each do |tag, player|
         apply_atl(@shown[tag], player.advance(Renpy::ATL::FRAME)) unless player.done?
       end
+      tick_anims
       tick_reveal if revealing?
       tick_audio
       tick_screens unless @screens_shown.empty?
@@ -464,6 +465,7 @@ class RenpyVN
           @say.visible = false
         end
       end
+      end_say_attrs
       advance
     end
 
@@ -938,7 +940,7 @@ class RenpyVN
           @shown_rel[tag] = rel
           t = at[tag] || "default"
           # An ATL transform restarts from its first step.
-          unless Renpy::TRANSFORMS.key?(t) || @project.transforms.key?(t)
+          unless transform_known?(t)
             $stderr.puts "[RENPY] at: unknown transform #{t.inspect} in save; using default"
             t = "default"
           end
@@ -1271,7 +1273,7 @@ class RenpyVN
           if s.who == "extend"
             extend_say(text)
           else
-            show_say(speaker_of(s.who), text)
+            say_with(s, text)
           end
           @pc = next_pc(@pc)
           return
@@ -1689,15 +1691,11 @@ class RenpyVN
       @side.visible = false unless @side.nil?
     end
 
-    # The side image of a Character(image="tag"): `side tag`, else the first
-    # `side tag ...` image, at the say window's left above it.
+    # The side image of a Character(image="tag") (side_image_for picks it by
+    # the tag's attributes), at the say window's left above it.
     def draw_side(ch)
       tag = ch[:image]
-      name = nil
-      unless tag.nil?
-        names = @project.images.keys.select { |k| k == "side #{tag}" || k.start_with?("side #{tag} ") }.sort
-        name = names[0]
-      end
+      name = tag.nil? ? nil : side_image_for(tag)
       if name.nil?
         @side.visible = false unless @side.nil?
         return
@@ -1779,9 +1777,14 @@ class RenpyVN
         resample(build_image(spec[1], w, h), spec[2], spec[3], 255)
       when :flip
         flip_image(build_image(spec[1], w, h), spec[2], spec[3])
+      when :layers
+        build_layers(spec, w, h)
+      when :atl
+        build_image(spec[3], w, h)
       else # :transform
         c = build_image(spec[1], w, h)
         pr = spec[2]
+        c = crop_bitmap(c, pr["crop"]) unless pr["crop"].nil?
         zx = (pr["zoom"] || 1.0) * (pr["xzoom"] || 1.0)
         zy = (pr["zoom"] || 1.0) * (pr["yzoom"] || 1.0)
         alpha = pr["alpha"] || 1.0
@@ -1866,6 +1869,7 @@ class RenpyVN
         $stderr.puts "[RENPY] show: empty image name"
         return
       end
+      name = show_name(name, tag)
       art, rel, spec = image_bitmap(name, "show")
       return if art.nil?
       begin
@@ -1876,6 +1880,7 @@ class RenpyVN
           @shown[tag] = spr
         end
         spr.bitmap = art
+        note_shown(tag, name, rel, spec, spr)
         @shown_rel[tag] = rel
         prev = @shown_at[tag]
         @shown_at[tag] = pick_transform(desc.to_s, prev, atl_key)
@@ -1899,7 +1904,7 @@ class RenpyVN
       return prev || "default" if names.empty?
       known = nil
       names.each do |n|
-        if Renpy::TRANSFORMS.key?(n) || @project.transforms.key?(n)
+        if transform_known?(n)
           known = n
         else
           $stderr.puts "[RENPY] at: unknown transform #{n.inspect}; not applied"
@@ -1917,7 +1922,7 @@ class RenpyVN
       h = RGSS::Graphics.height
       @atl.delete(tag)
       unless Renpy::TRANSFORMS.key?(t)
-        instrs = Renpy::ATL.expand(@project.transforms[t], @project.transforms)
+        instrs = transform_instrs(t)
         label = t.include?(":") ? "#{tag} (show block)" : "#{tag} #{t}"
         from = Renpy::TRANSFORMS.key?(prev) ? prev : "default"
         player = Renpy::ATL.new(instrs, label, w, h, b.width, b.height, from)
@@ -1943,6 +1948,7 @@ class RenpyVN
       spr.opacity = opacity
       spr.zoom_x = zoom
       spr.zoom_y = zoom
+      apply_atl_extra(spr, player)
     end
 
     def hide_sprite(desc)
