@@ -1588,6 +1588,109 @@ Dir.mktmpdir do |tmp|
   end
 end
 
+# The voice channel: a WAV whose header gives its length plays once on BGS
+# and ends on its own, config.voice_filename_format names it, a muted
+# voice_tag stays silent, renpy.music.play(channel="voice") and the looping
+# sound share BGS. Then a playlist, its track and queue across rollback and
+# a save slot.
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  # 8 kHz mono 8-bit, 800 samples: 0.1 s, 6 frames.
+  File.binwrite("#{tmp}/game/v.wav", "RIFF" + [836].pack("V") + "WAVEfmt " + [16, 1, 1, 8000, 8000, 1, 8].pack("VvvVVvv") +
+                                     "data" + [800].pack("V") + ("\x80" * 800))
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    define config.voice_filename_format = "{filename}.wav"
+    define l = Character("L", voice_tag="lucy")
+    default persistent._voice_mute = ["lucy"]
+    label start:
+        voice "v"
+        "voiced"
+        "after"
+        voice "v"
+        l "muted"
+        play sound "loop.ogg" loop
+        $ renpy.music.play("v.wav", channel="voice")
+        "clash"
+        play music ["a.ogg", "b.ogg"] noloop
+        "one"
+        queue music "c.ogg"
+        "two"
+        "three"
+        return
+  RPY
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  key = lambda do |k|
+    quietly do
+      RGSS::Input.key = k
+      scene.update
+      RGSS::Input.key = nil
+    end
+  end
+  frames = ->(n) { quietly { n.times { scene.update } } }
+  wrap = lambda do
+    RGSS::Audio.pos = 500
+    log = frames.call(1)
+    RGSS::Audio.pos = 100
+    log + frames.call(1)
+  end
+  ivar = ->(n) { scene.instance_variable_get(n) }
+  voice_errors = []
+  voice_errors.push "wav length #{Renpy.audio_seconds("#{tmp}/game/v.wav").inspect}" unless Renpy.audio_seconds("#{tmp}/game/v.wav") == 0.1
+  RGSS::Audio.calls = []
+  log = quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {}) }
+  voice_errors.push "voice play #{log.inspect}" unless log.include?("[RENPY-AUDIO] voice -> v.wav (with the next line)") &&
+                                                      log.include?("[RENPY-AUDIO] play voice -> v.wav (BGS channel, 6 frames)") &&
+                                                      RGSS::Audio.calls == [[:bgs_play, "game/v.wav", 100]]
+  log = frames.call(6)
+  voice_errors.push "voice end #{log.inspect}" unless log.include?("[RENPY-AUDIO] voice ended") && RGSS::Audio.calls.last == [:bgs_stop]
+  RGSS::Audio.calls = []
+  key.call(RGSS::Input::C)
+  voice_errors.push "ended voice stopped again #{RGSS::Audio.calls.inspect}" unless RGSS::Audio.calls.empty?
+  log = key.call(RGSS::Input::C)
+  voice_errors.push "voice_tag mute #{log.inspect}" unless log.include?("[RENPY-AUDIO] voice v.wav muted (voice_tag lucy)") &&
+                                                          RGSS::Audio.calls.empty?
+  log = key.call(RGSS::Input::C)
+  voice_errors.push "voice channel clash #{log.inspect}" unless log.include?("[RENPY-AUDIO] looping sound cut by the voice (one BGS channel)") &&
+                                                               log.include?("[RENPY-AUDIO] voice stopped at the next line") &&
+                                                               RGSS::Audio.calls == [[:bgs_play, "loop.ogg", 100], [:bgs_play, "game/v.wav", 100],
+                                                                                     [:bgs_stop]] &&
+                                                               ivar.call(:@sound_loop) == false
+  key.call(RGSS::Input::C)
+  wrap.call
+  key.call(RGSS::Input::C)
+  save = File.read(Renpy.slot_path(tmp, Renpy::AUTO_SLOT))
+  voice_errors.push "saved music #{save.inspect}" unless save.include?("music=1:0:1:100:1.0\nmfile=a.ogg\nmfile=b.ogg\nmqueue=c.ogg\n")
+  key.call(RGSS::Input::C)
+  log = wrap.call
+  voice_errors.push "queue after the playlist #{log.inspect}" unless log.include?("[RENPY-AUDIO] music: queued c.ogg")
+  RGSS::Audio.calls = []
+  log = key.call(RGSS::Input::L)
+  voice_errors.push "playlist rollback #{log.inspect}" unless log.include?("[RENPY-ROLLBACK] music b.ogg (track 2/2, 1 queued)") &&
+                                                              RGSS::Audio.calls.include?([:bgm_play, "b.ogg", 100, 100, 0, 0]) &&
+                                                              !ivar.call(:@music_loop)
+  log = wrap.call
+  voice_errors.push "rolled-back queue #{log.inspect}" unless log.include?("[RENPY-AUDIO] music: queued c.ogg") && ivar.call(:@music_loop)
+  log = key.call(RGSS::Input::L)
+  voice_errors.push "rollback before the queue #{log.inspect}" unless log.include?("[RENPY-ROLLBACK] music a.ogg (track 1/2)") &&
+                                                                     ivar.call(:@music_queue).empty? && !ivar.call(:@music_loop)
+  File.write(Renpy.slot_path(tmp, 2), save)
+  RGSS::Audio.calls = []
+  log = quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, 0, -> {}, Renpy.parse_save(tmp, 2)) }
+  voice_errors.push "playlist load #{log.inspect}" unless log.include?("[RENPY-RESTORE] music b.ogg (track 2/2, 1 queued)") &&
+                                                          RGSS::Audio.calls.first == [:bgm_play, "b.ogg", 100, 100, 0, 0] &&
+                                                          ivar.call(:@playlist) == ["a.ogg", "b.ogg"] && !ivar.call(:@music_loop)
+  RGSS::Audio.pos = 0
+  if voice_errors.empty?
+    puts "== voice channel and playlist state"
+    puts "  ok: voice on BGS for its length, voice_filename_format, voice_tag mute, channel=\"voice\", BGS shared with"
+    puts "      looping sound; playlist, track, loop flag and queue across rollback and a save slot"
+  else
+    voice_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
 # Transitions: the spec helper, and the interpreter holding a blend across
 # frames until it ends or confirm skips it.
 spec_errors = []

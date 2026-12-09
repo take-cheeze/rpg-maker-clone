@@ -634,7 +634,7 @@ class RenpyVN
       @say_wait = nil
       @reveal_page = nil
       @side.visible = false unless @side.nil?
-      voice_for_line
+      voice_for_line(ch)
       mode = ch[:kind] == "centered" ? :center : (@nvl_on || ch[:kind] == "nvl" ? :nvl : :say)
       mode_transition(mode)
       @reveal_mode = mode
@@ -908,6 +908,7 @@ class RenpyVN
         @shown_rel.each { |tag, rel| f.puts "shown=#{tag}:#{rel}" }
         @shown_at.each { |tag, t| f.puts "at=#{tag}:#{t}" }
         vars.each { |name, v| f.puts "var=#{name}:#{Renpy::Expr.dump(v, refs)}" }
+        Renpy.save_music_lines(music_state).each { |l| f.puts l }
       end
       Renpy.save_persistent(@project.dir, @store)
       $stderr.puts "[RENPY-SAVE] slot=#{slot} pc=#{@pc}"
@@ -956,6 +957,7 @@ class RenpyVN
         @store[name] = state["live"] ? Renpy::Python.snapshot(repr, memo, @store) : Renpy::Expr.load(repr, @store, loaded)
         @constants.delete(name)
       end
+      restore_audio(state)
       $stderr.puts "[RENPY-RESTORE] pc=#{@pc} shown=#{@shown.keys.size} vars=#{state['vars'].size}"
     end
 

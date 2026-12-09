@@ -637,7 +637,9 @@ module Renpy
   def self.audio_call: (untyped) -> untyped
   def self.audio_opts: (untyped) -> untyped
   def self.audio_path: (untyped, untyped) -> untyped
+  def self.audio_seconds: (untyped) -> untyped
   def self.auto_forward_frames: (untyped) -> untyped
+  def self.bytes_at?: (untyped, untyped, untyped) -> untyped
   def self.call_spec: (untyped, untyped, untyped, untyped) -> untyped
   def self.character_of: (untyped) -> untyped
   def self.choice_items: (untyped) -> untyped
@@ -674,6 +676,7 @@ module Renpy
   def self.layered_choose: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.layered_layers: (untyped, untyped, untyped) -> untyped
   def self.layered_spec: (untyped, untyped, untyped, untyped, untyped) -> untyped
+  def self.le_uint: (untyped, untyped, untyped) -> untyped
   def self.lead_expr: (untyped) -> untyped
   def self.li_attribute: (untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.li_group: (untyped, untyped, untyped, untyped, untyped) -> untyped
@@ -686,10 +689,12 @@ module Renpy
   def self.load_persistent: (untyped, untyped) -> untyped
   def self.motion_spec: (untyped, ?untyped) -> untyped
   def self.multiple_spec: (untyped, untyped) -> untyped
+  def self.music_from_save: (untyped, untyped, untyped) -> untyped
   def self.node_style_name: (untyped) -> untyped
   def self.norm_args: (untyped) -> untyped
   def self.nvl_page_start: (untyped, untyped) -> untyped
   def self.offscreen: (untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
+  def self.ogg_seconds: (untyped) -> untyped
   def self.overlay_screens: (untyped) -> untyped
   def self.paginate: (untyped, untyped) -> untyped
   def self.parse_layered: (untyped) -> untyped
@@ -705,6 +710,7 @@ module Renpy
   def self.resolve_image: (untyped, untyped) -> untyped
   def self.reveal_rows: (untyped, untyped, untyped) -> untyped
   def self.run_cps: (untyped, untyped) -> untyped
+  def self.save_music_lines: (untyped) -> untyped
   def self.save_persistent: (untyped, untyped) -> untyped
   def self.say_attributes: (untyped) -> untyped
   def self.say_attrs_of: (untyped, untyped, untyped) -> untyped
@@ -793,6 +799,9 @@ module Renpy
   def self.transition_total: (untyped) -> untyped
   def self.translate_skip: (untyped, untyped) -> untyped
   def self.unquote: (untyped) -> untyped
+  def self.voice_file: (untyped, untyped) -> untyped
+  def self.voice_muted?: (untyped, untyped) -> untyped
+  def self.wav_seconds: (untyped) -> untyped
   def self.when_and: (untyped, untyped, untyped) -> untyped
   def self.when_holds?: (untyped, untyped) -> untyped
   def self.when_not: (untyped, untyped, untyped) -> untyped
@@ -1460,6 +1469,7 @@ class RenpyVN::PlayScene
   def mode_transition: (untyped) -> untyped
   def motion_what: (untyped) -> untyped
   def move_ends: (untyped) -> untyped
+  def music_state: () -> untyped
   def next_pc: (untyped) -> untyped
   def next_phase: (untyped) -> untyped
   def next_stage: () -> untyped
@@ -1495,7 +1505,8 @@ class RenpyVN::PlayScene
   def resample: (untyped, untyped, untyped, untyped) -> untyped
   def resize_say: (untyped) -> untyped
   def resolve_or_log: (untyped, untyped, untyped) -> untyped
-  def restore_music: (untyped) -> untyped
+  def restore_audio: (untyped) -> untyped
+  def restore_music: (untyped, ?untyped) -> untyped
   def restore_scope: (untyped) -> untyped
   def restore_scopes: (untyped, ?untyped) -> untyped
   def restore_screens: (untyped) -> untyped
@@ -1565,6 +1576,7 @@ class RenpyVN::PlayScene
   def start_transition: (untyped) -> untyped
   def step: () -> untyped
   def still: (untyped, untyped) -> untyped
+  def stop_voice: () -> untyped
   def swap_child: (untyped, untyped, untyped, untyped) -> untyped
   def sync_overlays: () -> untyped
   def text_cps: (untyped) -> untyped
@@ -1574,6 +1586,7 @@ class RenpyVN::PlayScene
   def tick_audio: () -> untyped
   def tick_reveal: () -> untyped
   def tick_screens: () -> untyped
+  def tick_voice: () -> untyped
   def transform_instrs: (untyped) -> untyped
   def transform_known?: (untyped) -> untyped
   def transition_ahead?: (untyped) -> untyped
@@ -1589,7 +1602,7 @@ class RenpyVN::PlayScene
   def update_save_picker: () -> untyped
   def update_screen_call: () -> untyped
   def update_transition: () -> untyped
-  def voice_for_line: () -> untyped
+  def voice_for_line: (?untyped) -> untyped
   def wrap_runs: (untyped, untyped, untyped, ?untyped) -> untyped
   def self.quick_runs?: (untyped) -> untyped
   def self.runs?: (untyped) -> untyped

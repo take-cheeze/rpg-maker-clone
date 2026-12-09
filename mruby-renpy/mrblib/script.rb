@@ -808,7 +808,7 @@ module Renpy
         ch[:kind] = val
       when :color, :who_color
         ch[:color] = literal_of(val)
-      when :what_color, :what_prefix, :what_suffix, :image
+      when :what_color, :what_prefix, :what_suffix, :image, :voice_tag
         ch[key] = literal_of(val)
       when :what_slow_cps
         ch[:slow_cps] = val.to_f if val.match?(/\A\d+(\.\d*)?\z/)
@@ -1215,6 +1215,7 @@ module Renpy
         when "pc" then state["pc"] = v
         when "call" then state["call"].push(v.to_i)
         when "bg" then state["bg"] = v
+        when "music", "mfile", "mqueue" then (state[k] ||= []).push(v)
         when "shown"
           tag, rel = v.split(":", 2)
           state["shown"].push([tag, rel])
