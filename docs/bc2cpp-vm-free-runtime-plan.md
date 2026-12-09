@@ -73,7 +73,7 @@ together (they share call sites), then 3, then 5.
 
 ### Phase 0: inventory and checks
 
-Status: done. `scripts/bc2cpp/vm_free_inventory_check.rb <closed-build-dir>` fails above the table's baselines.
+Status: done. `scripts/bc2cpp-rpg/vm_free_inventory_check.rb <closed-build-dir>` fails above the table's baselines.
 Registered in `bc2cpp-build`.
 
 ### Phase 1: direct dispatch everywhere
