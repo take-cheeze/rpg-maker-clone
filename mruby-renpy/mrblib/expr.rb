@@ -30,6 +30,12 @@ module Renpy
     end
   end
 
+  # An exception thrown into a generator at its paused yield (close(),
+  # throw()): it propagates out of the body even where an ordinary failure
+  # would be logged and the statement skipped (Python.failure).
+  class PyThrown < PyException
+  end
+
   class Expr
     TWO_CHAR_OPS = %w[== != <= >= // **].freeze
     # `=` only for keyword arguments; anywhere else the parser rejects it.
@@ -38,7 +44,7 @@ module Renpy
     MAX_RANGE = 1_000_000
     CMP_OPS = %w[== != < <= > >=].freeze
     # Words the grammar owns; a bare one where a value belongs is an error.
-    RESERVED = %w[and or not in is if else for lambda].freeze
+    RESERVED = %w[and or not in is if else for lambda yield].freeze
     # Builtins a bare name reaches as a value (`key=len`, `isinstance(x, int)`).
     BUILTIN_VALUES = %w[len str bool int float abs min max round range list enumerate sum any all sorted
                         reversed zip isinstance set dict tuple map filter hasattr getattr setattr divmod
@@ -79,7 +85,7 @@ module Renpy
       end
       evaluate(node, store)
     rescue ExprError, TypeError, ArgumentError, NoMethodError, RangeError => e
-      raise e if Python.trying? && !e.is_a?(UnsupportedCall)
+      raise e if (Python.trying? && !e.is_a?(UnsupportedCall)) || e.is_a?(PyThrown)
       $stderr.puts "[RENPY] expr: #{e.message}: #{src.to_s.strip}"
       nil
     end
@@ -323,8 +329,16 @@ module Renpy
       when :fstr
         fstring(node[1], store)
       when :call
+        unless Python.task.nil?
+          r = Python.hooked_call(node, store)
+          return r[0] unless r.nil?
+        end
         args, kw = call_args(node[2], node[3], store)
         call(node[1], args, store, kw)
+      when :yield
+        Python.yield_value(node[1].nil? ? nil : evaluate(node[1], store))
+      when :yield_from
+        Python.yield_from(evaluate(node[1], store))
       when :mcall
         recv = evaluate(node[1], store)
         args, kw = call_args(node[3], node[4], store)
@@ -1046,7 +1060,12 @@ module Renpy
       when "any", "all"
         want_args(name, args, 1, 1)
         want = name == "all"
-        iter_values(args[0]).each { |v| return !want if truthy?(v) != want }
+        seq = iter_values(args[0])
+        i = 0
+        while i < seq.size
+          return !want if truthy?(seq[i]) != want
+          i += 1
+        end
         want
       when "sorted"
         want_args(name, args, 1, 1)
@@ -1069,9 +1088,18 @@ module Renpy
           return lazy_rows(name, [args[1]], lambda { |vals| [true, Python.call_value(f, vals, [], store)] }) if name == "map"
           return lazy_rows(name, [args[1]], lambda { |vals| truthy?(f.nil? ? vals[0] : Python.call_value(f, vals, [], store)) ? [true, vals[0]] : nil })
         end
+        # While loops, not blocks: a wait in f pauses the PyTask's Fiber,
+        # which cannot cross a C-implemented iterator on mruby.
         seq = iter_values(args[1])
-        return seq.map { |v| Python.call_value(f, [v], [], store) } if name == "map"
-        seq.select { |v| truthy?(f.nil? ? v : Python.call_value(f, [v], [], store)) }
+        out = []
+        i = 0
+        while i < seq.size
+          v = seq[i]
+          r = f.nil? ? v : Python.call_value(f, [v], [], store)
+          out.push(name == "map" ? r : v) if name == "map" || truthy?(r)
+          i += 1
+        end
+        out
       when "isinstance"
         want_args(name, args, 2, 2)
         instance?(args[0], args[1])
@@ -1239,24 +1267,59 @@ module Renpy
         raise stop_iteration(it.retval)
       when "close"
         want_args(name, args, 0, 0)
-        it.done = true
-        return nil
+        return Python.close_gen(it)
+      when "throw"
+        # throw(type[, value]): the old two-argument form makes value its args.
+        want_args(name, args, 1, 2)
+        return Python.throw_gen(it, Python.exception_from(args[0], args.size > 1 && !args[1].nil? ? [args[1]] : [], nil))
       end
       raise UnsupportedCall, "call to #{name}() not supported on generator"
     end
 
-    # Python's sort is stable, reverse included; Ruby's is not, so ties
-    # fall back to the original position.
+    # Python's sort is stable, reverse included. A merge sort in while
+    # loops rather than Array#sort: a key or __lt__ that waits pauses the
+    # PyTask's Fiber, which cannot cross mruby's C sort!.
     def self.sort_values(seq, key, reverse, store)
-      keys = seq.map { |v| key.nil? ? v : Python.call_value(key, [v], [], store) }
+      n = seq.size
+      keys = []
+      keys.push(key.nil? ? seq[keys.size] : Python.call_value(key, [seq[keys.size]], [], store)) while keys.size < n
       idx = []
-      idx.push(idx.size) while idx.size < seq.size
-      idx = idx.sort do |a, b|
-        c = order("<", keys[a], keys[b])
-        c = -c if reverse
-        c == 0 ? a <=> b : c
+      idx.push(idx.size) while idx.size < n
+      width = 1
+      while width < n
+        merged = []
+        lo = 0
+        while lo < n
+          mid = lo + width < n ? lo + width : n
+          hi = mid + width < n ? mid + width : n
+          a = lo
+          b = mid
+          while a < mid || b < hi
+            take_b = false
+            if a >= mid
+              take_b = true
+            elsif b < hi
+              # Equal keys keep the left run first, so the sort is stable.
+              ka = keys[idx[a]]
+              kb = keys[idx[b]]
+              take_b = (reverse ? order("<", ka, kb) : order("<", kb, ka)) < 0
+            end
+            if take_b
+              merged.push(idx[b])
+              b += 1
+            else
+              merged.push(idx[a])
+              a += 1
+            end
+          end
+          lo = hi
+        end
+        idx = merged
+        width *= 2
       end
-      idx.map { |i| seq[i] }
+      out = []
+      out.push(seq[idx[out.size]]) while out.size < n
+      out
     end
 
     # isinstance(): builtin types are the builtin function values (int is
@@ -1854,7 +1917,11 @@ module Renpy
       key = kw["key"]
       best = seq[0]
       best_k = key.nil? ? best : Python.call_value(key, [best], [], store)
-      seq.each do |v|
+      # A while loop so a waiting key can pause the PyTask (sort_values).
+      i = 1
+      while i < seq.size
+        v = seq[i]
+        i += 1
         k = key.nil? ? v : Python.call_value(key, [v], [], store)
         c = order(name == "min" ? "<" : ">", k, best_k)
         next unless name == "min" ? c < 0 : c > 0
@@ -1935,7 +2002,8 @@ module Renpy
     # [:not|:neg|:pos, n], [:and|:or, a, b], [:bin, op, a, b],
     # [:cmp, [op..], [n..]], [:ifexp, cond, a, b],
     # [:lambda, params, [[p, dflt]..], star, dstar, body] and
-    # [:comp, :list|:set|:dict|:gen, elt, [[:for, target, iter] | [:if, cond]..]].
+    # [:comp, :list|:set|:dict|:gen, elt, [[:for, target, iter] | [:if, cond]..]],
+    # [:yield, n] and [:yield_from, n].
     def parse
       node = parse_test
       raise ExprError, "unexpected #{peek[1]}" unless peek[0] == :eof
@@ -2217,6 +2285,11 @@ module Renpy
       when :op
         if t[1] == "("
           @pos += 1
+          if kw?("yield")
+            node = parse_yield
+            expect(")")
+            return node
+          end
           items = parse_items(")", :gen)
           return items if items[0] == :comp
           # (x) is grouping; (x,) and (x, y) are tuples, read as lists.
@@ -2236,6 +2309,25 @@ module Renpy
       else
         raise ExprError, "unexpected end of expression"
       end
+    end
+
+    # `yield`, `yield v`, `yield a, b` or `yield from it` inside parentheses:
+    # [:yield, n or nil] / [:yield_from, n].
+    def parse_yield
+      @pos += 1
+      if kw?("from")
+        @pos += 1
+        return [:yield_from, parse_test]
+      end
+      return [:yield, nil] if op?(")")
+      items = [parse_test]
+      return [:yield, items[0]] unless op?(",")
+      while op?(",")
+        @pos += 1
+        break if op?(")")
+        items.push(parse_test)
+      end
+      [:yield, [:list, items]]
     end
 
     # Comma-separated expressions up to `close`, consumed; @trailing_comma
@@ -2750,6 +2842,16 @@ module Renpy
     end
   end
 
+  # What close() / throw() resumes a generator with: exc (a PyThrown) is
+  # raised at its paused yield.
+  class GenThrow
+    attr_reader :exc
+
+    def initialize(exc)
+      @exc = exc
+    end
+  end
+
   # A python block that can wait for the player: it runs in a Fiber, and
   # hook (statement text -> nil, or a callable that runs the statement and
   # returns true when it waits) pauses it at a waiting call however deeply
@@ -2768,11 +2870,12 @@ module Renpy
       end
     end
 
-    # Runs the block on to its next wait; true while it is waiting.
-    def resume
+    # Runs the block on to its next wait; true while it is waiting. value
+    # is what the call it waits at returns (renpy.pause: True if clicked).
+    def resume(value = nil)
       outer = Python.state
       begin
-        @fiber.resume
+        @fiber.resume(value)
       ensure
         Python.restore_state(outer)
       end
@@ -2898,7 +3001,8 @@ module Renpy
     MAX_LOOP = 100_000
     # Each Python call nests many Ruby frames; stop well before the VM does.
     MAX_DEPTH = 64
-    YIELD_RHS = /\A\(\s*yield\b(.*)\)\z|\Ayield\b(.*)\z/m
+    # A bare `yield` right side; a parenthesized one is an Expr node.
+    YIELD_RHS = /\Ayield\b(.*)\z/m
     # Modules whose names Expr already provides: importing one is a no-op.
     MODULES = %w[renpy random store itertools].freeze
     # The names `from m import` binds, as the builtins "m.name".
@@ -2912,7 +3016,8 @@ module Renpy
                    "ValueError" => "Exception", "TypeError" => "Exception", "NameError" => "Exception",
                    "AttributeError" => "Exception", "RuntimeError" => "Exception",
                    "RecursionError" => "RuntimeError", "NotImplementedError" => "RuntimeError",
-                   "AssertionError" => "Exception", "StopIteration" => "Exception" }.freeze
+                   "AssertionError" => "Exception", "StopIteration" => "Exception",
+                   "GeneratorExit" => "BaseException" }.freeze
     # Which Python exception an evaluation failure is, by its message.
     EXC_MESSAGES = [[/\AKeyError/, "KeyError"], [/division by zero/, "ZeroDivisionError"],
                     [/out of range/, "IndexError"], [/is not defined/, "NameError"],
@@ -2944,7 +3049,7 @@ module Renpy
     # A statement's evaluation failure: inside `try` it propagates to the
     # handlers; elsewhere it is logged and the statement skipped.
     def self.failure(e, msg)
-      raise e if trying? && !e.is_a?(UnsupportedCall)
+      raise e if (trying? && !e.is_a?(UnsupportedCall)) || e.is_a?(PyThrown)
       $stderr.puts msg
     end
 
@@ -3434,9 +3539,9 @@ module Renpy
           skip = indent
           next
         end
-        return true if code.match?(/\Ayield\b/)
+        return true if code.match?(/\Ayield\b/) || code_only(code).match?(/\(\s*yield\b/)
         parts = split_assign(code)
-        return true if !parts.nil? && parts[1] == "=" && parts[2].match?(YIELD_RHS)
+        return true if !parts.nil? && parts[2].match?(YIELD_RHS)
       end
       false
     end
@@ -3445,48 +3550,83 @@ module Renpy
     # Fiber (gen_yield). Returns [ok, value]: what a send() handed the
     # yield, or `yield from`'s result (the inner generator's return value).
     def self.run_yield(code, src, store)
-      gen = @yields.nil? ? nil : @yields[-1]
-      unless gen.is_a?(PyGen)
+      unless current_gen.is_a?(PyGen)
         $stderr.puts "[RENPY-PY] skipped: #{code} ('yield' outside function)"
         return [false, nil]
       end
       src = src.strip
       m = src.match(/\Afrom\b\s*(.+)\z/m)
       begin
-        if m.nil?
-          v = src.empty? ? nil : Expr.evaluate(Expr.new(tuple_src(src)).parse, store)
-          return [true, gen_yield(v)]
-        end
-        it = Expr.make_iter(Expr.evaluate(Expr.new(tuple_src(m[1])).parse, store))
-        sent = nil
-        while true
-          ok, v = it.is_a?(PyGen) ? it.advance(sent) : Expr.pull(it)
-          return [true, it.is_a?(PyGen) ? it.retval : nil] unless ok
-          sent = gen_yield(v)
-        end
+        return [true, yield_value(src.empty? ? nil : Expr.evaluate(Expr.new(tuple_src(src)).parse, store))] if m.nil?
+        [true, yield_from(Expr.evaluate(Expr.new(tuple_src(m[1])).parse, store))]
       rescue ExprError, TypeError, ArgumentError, NoMethodError, RangeError => e
         failure(e, "[RENPY] expr: #{e.message}: #{code}")
         [false, nil]
       end
     end
 
+    def self.current_gen
+      @yields.nil? ? nil : @yields[-1]
+    end
+
+    # A yield's value: what send() handed in (None under next()); what
+    # close() / throw() handed in is raised here instead.
+    def self.yield_value(v)
+      got = gen_yield(v)
+      raise got.exc if got.is_a?(GenThrow)
+      got
+    end
+
+    # `yield from v`: its values and send()s pass through, a throw() or
+    # close() reaches an inner generator; returns that generator's return
+    # value.
+    def self.yield_from(v)
+      it = Expr.make_iter(v)
+      sent = nil
+      while true
+        if !sent.is_a?(GenThrow)
+          ok, x = it.is_a?(PyGen) ? it.advance(sent) : Expr.pull(it)
+        elsif !it.is_a?(PyGen)
+          raise sent.exc
+        elsif sent.exc.names[0] == "GeneratorExit"
+          close_gen(it)
+          raise sent.exc
+        else
+          begin
+            ok, x = resume_gen(it, sent)
+          rescue PyException => e
+            # Out of the inner generator it is raised at this yield in turn.
+            raise thrown(e)
+          end
+        end
+        return it.is_a?(PyGen) ? it.retval : nil unless ok
+        sent = gen_yield(x)
+      end
+    end
+
     # Hands v to the generator's consumer and waits to be resumed; returns
-    # the value sent in (nil under next()). The generator's own try depth
-    # and active exceptions stay with it while it is paused (resume_gen).
+    # what it was resumed with (a send()'s value, nil under next(), or a
+    # GenThrow). The generator's own try depth and active exceptions stay
+    # with it while it is paused (resume_gen).
     def self.gen_yield(v)
-      gen = @yields[-1]
+      gen = current_gen
+      raise ExprError, "SyntaxError: 'yield' outside function" unless gen.is_a?(PyGen)
       gen.own_trying = (@trying || 0) - gen.base_trying
       gen.own_handling = @handling
       Fiber.yield([:yield, v])
     end
 
     # Runs gen to its next yield: [true, value], or [false, nil] once its
-    # body has returned (its value in gen.retval). The interpreter's state
-    # (call depth, try depth, handled exceptions, the wait hook) is the
-    # generator's while it runs and the caller's again after.
+    # body has returned (its value in gen.retval). sent is a send()'s value
+    # or a GenThrow, raised at the paused yield. The interpreter's state
+    # (call depth, try depth, handled exceptions) is the generator's while it
+    # runs and the caller's again after; the wait hook stays the caller's,
+    # so a wait in the body (run_hooked) passes up to the PyTask.
     def self.resume_gen(gen, sent)
-      if gen.done
+      if gen.done || (gen.fiber.nil? && sent.is_a?(GenThrow))
+        gen.done = true
         gen.retval = nil
+        raise plain(sent.exc) if sent.is_a?(GenThrow)
         return [false, nil]
       end
       raise ExprError, "ValueError: generator already executing" if gen.running
@@ -3498,11 +3638,14 @@ module Renpy
       outer = state
       raise ExprError, "maximum recursion depth exceeded in #{gen.name}()" if (outer[0] || 0) >= MAX_DEPTH
       gen.base_trying = outer[2] || 0
-      restore_state([(outer[0] || 0) + 1, [gen], gen.base_trying + gen.own_trying, gen.own_handling, nil])
+      restore_state([(outer[0] || 0) + 1, [gen], gen.base_trying + gen.own_trying, gen.own_handling, outer[4]])
       gen.running = true
       r = nil
       begin
         r = gen.fiber.resume(sent)
+        r = gen.fiber.resume(forward_wait(gen)) while r == :wait
+      rescue PyThrown => e
+        raise plain(e)
       ensure
         gen.running = false
         gen.done = true unless gen.fiber.alive?
@@ -3511,6 +3654,59 @@ module Renpy
       return [true, r[1]] if r[0] == :yield
       gen.retval = r[1]
       [false, nil]
+    end
+
+    # A wait the generator's body paused at: this Fiber pauses in turn,
+    # out to the PyTask, and hands back what the task was resumed with.
+    def self.forward_wait(gen)
+      saved = state
+      begin
+        Fiber.yield(:wait)
+      rescue FiberError => e
+        $stderr.puts "[RENPY-PY] #{gen.name}(): cannot wait here (#{e.message}); the generator runs on"
+        nil
+      ensure
+        restore_state(saved)
+      end
+    end
+
+    # gen.close(): GeneratorExit at the paused yield, so its finally blocks
+    # run; a generator that yields again instead is a RuntimeError.
+    def self.close_gen(gen)
+      if gen.fiber.nil? || gen.done
+        gen.done = true
+        return nil
+      end
+      r = nil
+      begin
+        r = resume_gen(gen, GenThrow.new(thrown(builtin_exception("GeneratorExit"))))
+      rescue PyException => e
+        return nil if e.names[0] == "GeneratorExit"
+        raise e
+      end
+      raise builtin_exception("RuntimeError", "generator ignored GeneratorExit") if r[0]
+      nil
+    end
+
+    # gen.throw(exc): exc raised at the paused yield; the next value the
+    # generator yields, StopIteration when it returns instead.
+    def self.throw_gen(gen, exc)
+      ok, v = resume_gen(gen, GenThrow.new(thrown(exc)))
+      return v if ok
+      raise Expr.stop_iteration(gen.retval)
+    end
+
+    def self.builtin_exception(name, msg = "")
+      PyException.new(exc_chain(name), msg, exc_object(name, msg.empty? ? [] : [msg]))
+    end
+
+    def self.thrown(e)
+      e.is_a?(PyThrown) ? e : PyThrown.new(e.names, e.msg, e.value)
+    end
+
+    # Out of the generator, a thrown exception is an ordinary one again.
+    def self.plain(e)
+      e.is_a?(PyThrown) ? PyException.new(e.names, e.msg, e.value) : e
     end
 
     # The interpreter's dynamic state, swapped at every Fiber switch.
@@ -3522,20 +3718,59 @@ module Renpy
       @depth, @yields, @trying, @handling, @task = s
     end
 
+    # The running PyTask, whose hook claims the waiting calls; nil outside one.
+    def self.task
+      @task
+    end
+
     # A statement the wait hook claimed (renpy.pause, renpy.say, ...): hook
     # runs it, and when it waits for the player the PyTask's Fiber pauses
     # here, at any depth of if/for/while/def, until the task is resumed.
-    def self.run_hooked(code, hook)
-      return nil unless hook.call
+    # Returns what the task was resumed with, or idle when it did not wait.
+    def self.run_hooked(code, hook, idle = nil)
+      return idle unless hook.call
       saved = state
       begin
         Fiber.yield(:wait)
       rescue FiberError => e
         $stderr.puts "[RENPY-PY] #{code}: cannot wait here (#{e.message}); the block runs on"
+        idle
       ensure
         restore_state(saved)
       end
-      nil
+    end
+
+    # A waiting call inside an expression (`x = renpy.pause(1)`): [result],
+    # or nil when the hook does not claim it. The hook reads argument
+    # source against scope: a name or literal stays as written (a speaker,
+    # a transition); anything else is evaluated into a scratch local.
+    def self.hooked_call(node, store)
+      binds = []
+      parts = []
+      node[2].each do |a|
+        return nil if a[0] == :star
+        parts.push(hook_arg(a, binds))
+      end
+      node[3].each do |k, a|
+        return nil if k.nil?
+        parts.push("#{k}=#{hook_arg(a, binds)}")
+      end
+      text = "#{node[1]}(#{parts.join(', ')})"
+      locals = {}
+      hook = @task.hook.call(text, binds.empty? ? store : Scope.new(locals, store))
+      return nil if hook.nil?
+      binds.each { |n, a| locals[n] = Expr.evaluate(a, store) }
+      # renpy.pause is True only when the player ended it.
+      [run_hooked(text, hook, node[1] == "renpy.pause" ? false : nil)]
+    end
+
+    def self.hook_arg(a, binds)
+      return a[1] if a[0] == :name
+      v = a[1]
+      return Expr.repr(v) if a[0] == :lit && (v.is_a?(String) || v.is_a?(Numeric) || v.nil? || v == true || v == false)
+      n = "_renpy_arg#{binds.size}"
+      binds.push([n, a])
+      n
     end
 
     # `class Name(Base):` runs its body into the class namespace. Single
@@ -3748,17 +3983,20 @@ module Renpy
       end
       parts = split_assign(code)
       if parts.nil?
-        hook = @task.nil? ? nil : @task.hook.call(code)
-        return hook.nil? ? run_expr(code, store) : run_hooked(code, hook)
+        hook = @task.nil? ? nil : @task.hook.call(code, store)
+        hook.nil? ? run_expr(code, store) : run_hooked(code, hook)
+        return nil
       end
       lhs, op, rhs = parts
-      # `x = yield v`: x is what send() hands in (None under next()).
-      if op == "=" && (ym = rhs.match(YIELD_RHS))
-        ok, sent = run_yield(code, ym[1] || ym[2], store)
+      # `x = yield v` / `total += yield`: what send() hands in (None under
+      # next()).
+      if (ym = rhs.match(YIELD_RHS))
+        ok, sent = run_yield(code, ym[1], store)
         return nil unless ok
         begin
           target = Expr.new(tuple_src(lhs)).parse
-          raise ExprError, "cannot assign to #{lhs}" unless assignable?(target)
+          raise ExprError, "cannot assign to #{lhs}" unless assignable?(target) && (op == "=" || target[0] != :list)
+          sent = augment(op, Expr.evaluate(target, store), sent) unless op == "="
           assign(target, sent, store, assigned)
         rescue ExprError, TypeError, ArgumentError, NoMethodError, RangeError => e
           failure(e, "[RENPY] expr: #{e.message}: #{code}")
@@ -3838,14 +4076,19 @@ module Renpy
         return PyException.new(exc_chain(m[1]), msg, exc_object(m[1], args))
       end
       v = Expr.evaluate(Expr.new(src).parse, store)
-      v = instantiate(v, [], [], store) if v.is_a?(PyClass)
-      if v.is_a?(PyInstance) && !v.cls.exc_names.nil?
-        args = v.attrs["args"]
-        msg = args.is_a?(Array) && args.empty? ? "" : Expr.to_str(v)
-        return PyException.new(v.cls.exc_names, msg, v)
-      end
       # `except E as e: ... raise e` re-raises what e was bound to.
       return @handling[-1] if !@handling.nil? && !@handling.empty? && v.equal?(exc_value(@handling[-1]))
+      exception_from(v, [], store)
+    end
+
+    # An exception class (called with args) or instance as a PyException.
+    def self.exception_from(v, args, store)
+      v = instantiate(v, args, [], store) if v.is_a?(PyClass)
+      if v.is_a?(PyInstance) && !v.cls.exc_names.nil?
+        vargs = v.attrs["args"]
+        msg = vargs.is_a?(Array) && vargs.empty? ? "" : Expr.to_str(v)
+        return PyException.new(v.cls.exc_names, msg, v)
+      end
       raise ExprError, "exceptions must derive from BaseException, not #{Expr.type_name(v)}"
     end
 
@@ -4006,7 +4249,7 @@ module Renpy
       return nil if node[0] == :lit && node[1].is_a?(String)
       # Outside try a value with no effect is skipped; inside, it is still
       # evaluated, since it may raise (`d[k]` probing for KeyError).
-      unless node[0] == :call || node[0] == :mcall || node[0] == :callv || trying?
+      unless %i[call mcall callv yield yield_from].include?(node[0]) || trying?
         $stderr.puts "[RENPY-PY] skipped: #{code} (no effect)"
         return nil
       end
@@ -4203,6 +4446,27 @@ module Renpy
     end
 
     # The line up to a `#` outside any string literal, stripped.
+    # text with its string literals' contents left out.
+    def self.code_only(text)
+      out = ""
+      q = nil
+      i = 0
+      while i < text.size
+        c = text[i]
+        if q.nil?
+          q = c if c == '"' || c == "'"
+          out += c
+        elsif c == "\\"
+          i += 1
+        elsif c == q
+          q = nil
+          out += c
+        end
+        i += 1
+      end
+      out
+    end
+
     def self.strip_comment(text)
       q = nil
       i = 0

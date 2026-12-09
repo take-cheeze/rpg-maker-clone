@@ -469,10 +469,10 @@ class RenpyVN
 
     # renpy.music.play/queue/stop/set_volume and renpy.sound.*, mapped
     # onto the statements' paths.
-    def run_audio_call(call)
+    def run_audio_call(call, scope = @store)
       mod, fn, args = call
       pos, kw = Renpy.transition_args(args)
-      val = lambda { |src| src.nil? ? nil : Renpy::Expr.value(src, @store) }
+      val = lambda { |src| src.nil? ? nil : Renpy::Expr.value(src, scope) }
       # channel's place: play/queue(filenames, channel), stop(channel,
       # fadeout), set_volume(volume, delay, channel).
       at = { "play" => 1, "queue" => 1, "stop" => 0, "set_volume" => 2 }[fn]

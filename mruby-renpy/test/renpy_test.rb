@@ -380,9 +380,9 @@ end
 assert "Renpy::PyTask pauses a block at a waiting call nested in if/for/def" do
   st = {}
   waits = []
-  hook = lambda do |code|
+  hook = lambda do |code, scope|
     m = code.match(/\Await\((.*)\)\z/)
-    m.nil? ? nil : lambda { waits.push(Renpy::Expr.value(m[1], st)) }
+    m.nil? ? nil : lambda { waits.push(Renpy::Expr.value(m[1], scope)) }
   end
   task = Renpy::PyTask.new([[0, "def helper(k):"], [4, "wait(30)"], [4, "return k"],
                             [0, "log = []"], [0, "for i in range(2):"], [4, "wait(i)"], [4, "log.append(i)"],
@@ -401,6 +401,55 @@ assert "Renpy::PyTask pauses a block at a waiting call nested in if/for/def" do
   assert_equal [3, 1, true, [0, 1]], [st["got"], st["fin"], st["done"], st["log"]]
   assert_false Renpy::Python.trying?
   assert_false Renpy::Python.in_function?
+end
+
+assert "Renpy::PyTask waits on locals, as values, in generators and in a sorted() key" do
+  st = {}
+  waits = []
+  hook = lambda do |code, scope|
+    m = code.match(/\Await\((.*)\)\z/)
+    m.nil? ? nil : lambda { waits.push(Renpy::Expr.value(m[1], scope)) }
+  end
+  task = Renpy::PyTask.new([[0, "def f(k):"], [4, "wait(k)"], [4, "return k"],
+                            [0, "a = f(7)"], [0, "x = wait(3)"],
+                            [0, "def g():"], [4, "for i in range(2):"], [8, "wait(100 + i)"], [8, "yield i"],
+                            [0, "got = [v for v in g()]"],
+                            [0, "s = sorted([3, 1], key=lambda v: (wait(v), v)[1])"]], st, hook)
+  n = 0
+  n += 1 while task.resume(n)
+  assert_equal [7, 3, 100, 101, 3, 1], waits
+  # x is what the task was resumed with at that wait.
+  assert_equal [7, 2, [0, 1], [1, 3]], [st["a"], st["x"], st["got"], st["s"]]
+end
+
+assert "Renpy::Python yield expressions, close() and throw()" do
+  st = {}
+  Renpy::Python.run([[0, "def acc():"], [4, "total = 0"], [4, "while True:"], [8, "total += yield"], [8, "out.append(total)"],
+                     [0, "out = []"], [0, "c = acc()"], [0, "next(c)"], [0, "c.send(2)"], [0, "c.send(5)"],
+                     [0, "def pr():"], [4, "seen.append((yield 1))"], [4, "x = f2((yield 2))"], [4, "yield x"],
+                     [0, "def f2(v):"], [4, "return v * 10"],
+                     [0, "seen = []"], [0, "q = pr()"], [0, "q0 = next(q)"], [0, "q1 = q.send('a')"], [0, "q2 = q.send(4)"],
+                     [0, "fin = []"],
+                     [0, "def guarded():"], [4, "try:"], [8, "yield 1"], [8, "yield 2"], [4, "finally:"],
+                     [8, "fin.append('closed')"],
+                     [0, "gg = guarded()"], [0, "next(gg)"], [0, "gg.close()"], [0, "after = next(gg, 'gone')"],
+                     [0, "def catcher():"], [4, "while True:"], [8, "try:"], [12, "yield 'ok'"],
+                     [8, "except ValueError as e:"], [12, "yield 'caught ' + str(e)"],
+                     [0, "ct = catcher()"], [0, "c0 = next(ct)"], [0, "c1 = ct.throw(ValueError('bad'))"], [0, "c2 = next(ct)"],
+                     [0, "try:"], [4, "ct.throw(KeyError, 'k')"], [0, "except KeyError as e:"], [4, "kerr = repr(e)"],
+                     [0, "def stubborn():"], [4, "try:"], [8, "yield 1"], [4, "except GeneratorExit:"], [8, "yield 2"],
+                     [0, "sb = stubborn()"], [0, "next(sb)"],
+                     [0, "try:"], [4, "sb.close()"], [0, "except RuntimeError as e:"], [4, "ign = str(e)"],
+                     [0, "def inner():"], [4, "try:"], [8, "yield 1"], [4, "finally:"], [8, "fin.append('inner')"],
+                     [0, "def outer():"], [4, "yield from inner()"],
+                     [0, "oo = outer()"], [0, "next(oo)"], [0, "oo.close()"],
+                     [0, "srt = sorted(['bb', 'a', 'cc', 'd'], key=len, reverse=True)"],
+                     [0, "mx = max([1, 5, 3], key=lambda v: -v)"]], st)
+  assert_equal [[2, 7], ["a"], 1, 2, 40], [st["out"], st["seen"], st["q0"], st["q1"], st["q2"]]
+  assert_equal [%w[closed inner], "gone"], [st["fin"], st["after"]]
+  assert_equal ["ok", "caught bad", "ok", "KeyError('k')"], [st["c0"], st["c1"], st["c2"], st["kerr"]]
+  assert_equal "generator ignored GeneratorExit", st["ign"]
+  assert_equal [%w[bb cc a d], 1], [st["srt"], st["mx"]]
 end
 
 assert "Renpy::Expr hashes objects by __hash__/__eq__ and has exception classes as values" do

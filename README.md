@@ -898,12 +898,14 @@
   `assert`, `nonlocal`, one-line bodies and class dunder methods
   (comparisons, operators, `__contains__`, `__iter__`/`__next__`,
   `__hash__`/`__eq__` for dict keys, `__getitem__`, `__call__`, `__bool__`,
-  property setters) work. Generators (`yield`, `yield from`, `send`, a
+  property setters) work. Generators (`yield`, `yield from`, `(yield)` in
+  an expression, `send`, `throw`, `close` running `finally`, a
   `return` value on `StopIteration`) run lazily, so endless ones work with
   `next`, `zip`, `break` and `itertools.islice`/`count` (a full drain stops
   at 100000 values, logged); `renpy.pause`/`renpy.say` wait for the player
-  anywhere in a `python:` block, inside `if`/`for`/`while`/`def` too
-  (not inside a generator: logged and skipped);
+  anywhere in a `python:` block, inside `if`/`for`/`while`/`def`, a
+  generator or a `sorted`/`min`/`max`/`map`/`filter` key too, and work
+  as values (`clicked = renpy.pause(2)` is True when the player ended it);
   exception classes are values (`isinstance(e, ValueError)`). Sets are
   lists without duplicates; class instances are saved by class name and
   attributes, shared references and cycles kept (a class gone at load gives

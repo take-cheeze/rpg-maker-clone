@@ -1596,6 +1596,60 @@ Dir.mktmpdir do |tmp|
   end
 end
 
+# Waits that read a function's locals, a renpy.pause whose value is used
+# (True when the player ended it), a renpy.say inside a generator body and
+# a sorted() key that waits: each pauses the block and resumes in place.
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    define e = Character("Eileen")
+    label start:
+        python:
+            def beat(k):
+                return renpy.pause(k)
+            def lines(who):
+                yield "a"
+                renpy.say(e, "from " + who)
+                yield "b"
+            timed = beat(0.05)
+            clicked = renpy.pause()
+            got = list(lines("gen"))
+            order = sorted([2, 1], key=lambda v: (renpy.pause(v / 20.0), v)[1])
+        "done [timed] [clicked] [got] [order]"
+        return
+  RPY
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  expr_errors = []
+  said = ->(log) { log.lines.grep(/\[RENPY-DIALOGUE\]/).map { |l| l.chomp.sub("[RENPY-DIALOGUE] ", "") } }
+  confirm = lambda do
+    quietly do
+      RGSS::Input.key = RGSS::Input::C
+      scene.update
+      RGSS::Input.key = nil
+    end
+  end
+  log = quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {}) }
+  st = scene.instance_variable_get(:@store)
+  expr_errors.push "local pause #{log.inspect}" unless log.include?("[RENPY-PAUSE] renpy.pause(k) 3 frames")
+  log = quietly { 4.times { scene.update } }
+  expr_errors.push "timed value #{log.inspect}" unless st["timed"] == false && log.include?("[RENPY-PAUSE] renpy.pause() until confirm")
+  log = confirm.call
+  expr_errors.push "say in a generator #{log.inspect}" unless st["clicked"] == true && said.call(log) == ["Eileen: from gen"]
+  log = confirm.call
+  expr_errors.push "pause in a key #{log.inspect}" unless st["got"] == %w[a b] && log.include?("[RENPY-PAUSE] renpy.pause(_renpy_arg0) 6 frames")
+  log = quietly { 10.times { scene.update } }
+  expr_errors.push "after the block #{log.inspect}" unless said.call(log) == ["done False True ['a', 'b'] [1, 2]"]
+  expr_errors.push "cannot wait logged #{log.inspect}" if log.include?("cannot wait")
+  if expr_errors.empty?
+    puts "== python waits in expressions and generators"
+    puts "  ok: renpy.pause on a local and as a value, renpy.say in a generator, a waiting sorted() key"
+  else
+    expr_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
 # The voice channel: a WAV whose header gives its length plays once on BGS
 # and ends on its own, config.voice_filename_format names it, a muted
 # voice_tag stays silent, renpy.music.play(channel="voice") and the looping

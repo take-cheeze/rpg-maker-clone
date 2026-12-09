@@ -805,8 +805,8 @@ class RenpyVN
     end
 
     # preferences.set_volume(mixer, volume) / set_mixer from a script line.
-    def run_pref_volume_call(arg_src)
-      pos, kw = Renpy.screen_arg_values(arg_src, @store)
+    def run_pref_volume_call(arg_src, scope = @store)
+      pos, kw = Renpy.screen_arg_values(arg_src, scope)
       mixer = pos[0] || kw["mixer"]
       v = pos[1] || kw["volume"]
       if !mixer.is_a?(String) || !v.is_a?(Numeric)

@@ -169,6 +169,16 @@ label start:
             beats += 1
         if beats == 2:
             renpy.say(e, "Paused [beats] beats in a python loop.")
+    python:
+        def beat(k):
+            return renpy.pause(k)
+        def chant():
+            yield "one"
+            renpy.say(e, "Said inside a generator.")
+            yield "two"
+        heard = ", ".join(chant())
+        clicked = beat(0.05)
+        renpy.say(e, "Heard " + heard + ".")
     pause
     window hide
     window auto
