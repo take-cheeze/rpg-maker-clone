@@ -35,3 +35,52 @@ normal control flow.
 
 The bridge forwards blocks through runtime method names to native LCF iterators
 and checks keyword splats and block-form `instance_eval` through StringIO.
+
+## Arduino sketches on the Wio
+
+`app/wio/mrbbc/build.sh [--arduino] [--elf] PROGRAM.rb OUTDIR` lowers a Ruby program with nfcxx's mrbbc for the Wio
+Terminal's Cortex-M4F (value 4 by default, `MRBBC_VALUE`) and leaves `NAME.o`, `mrbrt.o` and `libonigmo.a` in OUTDIR.
+`--arduino` adds the Arduino binding, `mrbbc_arduino.o`: `pinMode`, `digitalWrite`, `digitalRead`, `analogRead`,
+`analogWrite`, `delay`, `millis`, `micros`, the pin constants and `Serial` (the Ruby API is described at the top of
+`app/wio/mrbbc/mrbbc_arduino.c`). Onigmo is built without its Unicode property tables, so `\p{...}` beyond the POSIX
+classes does not parse. Link `NAME.o`, `mrbbc_arduino.o`, `mrbrt.o`, `libonigmo.a` and `-lm` with a sketch; every object
+needs the same `MRBBC_VALUE`. The sketch defines the five `mrbbc_arduino_serial_*` shims of `mrbbc_arduino.h` (weak
+no-op defaults leave Serial silent):
+
+```cpp
+#include <Arduino.h>
+#include "mrbbc_arduino.h"    // and 3rd/nfcxx/tests/mrbbc/runtime/mrbrt.h
+
+extern "C" void mrb_irep_0(MV *ret);
+
+void mrbbc_arduino_serial_begin(long baud) { Serial.begin(baud); }
+size_t mrbbc_arduino_serial_write(const char *data, size_t size) {
+  return Serial.write(reinterpret_cast<const uint8_t *>(data), size);
+}
+int mrbbc_arduino_serial_available(void) { return Serial.available(); }
+int mrbbc_arduino_serial_read(void) { return Serial.read(); }
+void mrbbc_arduino_serial_flush(void) { Serial.flush(); }
+
+static void program(MV *ret) {
+  mrbbc_arduino_init();       // allocates, so it runs under the collector
+  mrb_irep_0(ret);
+}
+
+void setup() { Serial.begin(115200); }
+
+void loop() {
+  MV ret = {};
+  MrbbcCallError error;
+  switch (mrbbc_run_status(program, &ret, &error)) {
+    case MRBBC_RUN_OK: mrbbc_print(&ret); break;
+    case MRBBC_RUN_EXIT: Serial.println(mrbbc_run_exit_status()); break;
+    default: Serial.println(error.message); break;  // an uncaught error, error.kind is its class
+  }
+  delay(1000);
+}
+```
+
+`puts` and `p` write to newlib's stdout: route it to the port with the core's `_write`. `app/wio/mrbbc/arduino_test.sh`
+(CI: `mrbbc.yml`'s `wio-arduino`) builds `arduino/*.rb` with `--arduino --elf`, links `arduino_stubs.c` in place of the
+core and the sketch, runs each on `qemu-system-arm -M mps2-an386` and compares the output with `arduino/*.expected`. It
+needs `arm-none-eabi-gcc` with newlib, `qemu-system-arm` and `bundle exec` (mrbc_rb's Prism).
