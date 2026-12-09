@@ -906,7 +906,10 @@
   anywhere in a `python:` block, inside `if`/`for`/`while`/`def`, a
   generator or a `sorted`/`min`/`max`/`map`/`filter` key too, and work
   as values (`clicked = renpy.pause(2)` is True when the player ended it);
-  exception classes are values (`isinstance(e, ValueError)`). Sets are
+  Characters and transitions are values too, so a speaker or `with_=` held
+  in a local works and `who(what, interact=False)` can be called;
+  `renpy.jump`, rollback and load drop a waiting block, running its
+  `finally` blocks and closing the generators it left paused; exception classes are values (`isinstance(e, ValueError)`). Sets are
   lists without duplicates; class instances are saved by class name and
   attributes, shared references and cycles kept (a class gone at load gives
   None, logged). `with` runs only over a class with
@@ -972,11 +975,14 @@
   `null`, `if`/`for`/`use`/`$`/`default`, `key` (Escape) and `timer`;
   actions `Return`, `Jump`, `SetVariable`, `SetScreenVariable`, `Show`/`Hide`.
   `viewport`/`vpgrid` clip and scroll (up/down, the wheel with `mousewheel`; no drag), `bar`/`vbar`
-  draw their value (a `VariableValue` bar moves with left/right), `button:`
+  draw their value (a `VariableValue`/`FieldValue`/`Preference` bar moves with left/right
+  and the mouse, also in a `show screen` HUD over running dialogue), `button:`
   blocks, `on "show"`/`"hide"` and `at` (static position and alpha; ATL is
   drawn at its end) work, and screen text wraps to its container. `input` and
-  `renpy.input()` take typed text (Backspace, Enter,
-  `length`/`allow`/`exclude`) once the backend delivers it; no backend does yet,
+  `renpy.input()` take typed text (Backspace, Enter, a Left/Right caret,
+  Shift+Enter for `multiline`, `length`/`allow`/`exclude`/`mask`/`pixel_width`,
+  Variable/ScreenVariable/Field/Dict `InputValue`s, `changed`; no Home/End/Delete
+  or clipboard) once the backend delivers it; no backend does yet,
   so `renpy.input()` returns its default, as does the headless choice probe. The mouse
   hovers and clicks screen buttons, menu rows and save slots, and a click
   advances dialogue.
@@ -1005,8 +1011,11 @@
   at lines never seen (`save/seen`) unless unseen text is skipped too.
   `Preference()` also runs transitions (none cuts every blend), mixer mutes
   and main volume, rollback side, auto-forward after click, wait for voice,
-  voice sustain and begin skipping; self voicing is kept but not spoken, and
-  other names are logged. Bars follow a mouse drag. `SetVoiceMute`,
+  voice sustain, begin skipping, emphasize audio (music ducks under a voice),
+  show empty window and high contrast text. Self/clipboard voicing, font size,
+  `gl *`, system cursor and the other host settings are kept but have no effect
+  (logged); fullscreen, `display` scales and the joystick/renderer/accessibility
+  menus are logged as not supported. Bars follow a mouse drag. `SetVoiceMute`,
   `ToggleVoiceMute`, `VoiceReplay` and `PlayCharacterVoice` work, and the
   built-in title has a Preferences row.
 - Labels take parameters (`label greet(name, polite=True):`, bound for the

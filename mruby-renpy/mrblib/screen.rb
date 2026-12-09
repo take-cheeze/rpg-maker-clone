@@ -880,7 +880,7 @@ module Renpy
     ScreenBox.new(w, h, items)
   end
 
-  BAR_VALUES = %w[StaticValue AnimatedValue VariableValue ScreenVariableValue Preference].freeze
+  BAR_VALUES = %w[StaticValue AnimatedValue VariableValue ScreenVariableValue FieldValue Preference].freeze
   # Voice actions (audio.rb), run wherever a Preference button runs.
   VOICE_ACTIONS = %w[SetVoiceMute ToggleVoiceMute VoiceReplay PlayCharacterVoice].freeze
   BAR_THICK = 16
@@ -914,6 +914,8 @@ module Renpy
         spec[:value] = scope[name] if name.is_a?(String)
         spec[:range] = pos[1] || kw["range"]
         spec[:step] = kw["step"]
+      elsif m[1] == "FieldValue"
+        screen_field_bar(spec, src, split_args(m[2])[0].to_s.strip, pos, kw, scope, ctx)
       else
         spec[:value] = pos[0] || kw["value"] || 0
         spec[:range] = pos[1] || kw["range"] || 1
@@ -926,6 +928,21 @@ module Renpy
     r = spec[:range]
     spec[:step] = r.is_a?(Integer) && r >= 10 ? r / 10 : r / 10.0 unless spec[:step].is_a?(Integer) || spec[:step].is_a?(Float)
     spec
+  end
+
+  # FieldValue(object, field, range): the field of a store object a dotted
+  # name reaches (`persistent`, `preferences`, an object's attribute), kept
+  # in the store as "object.field" like any attribute assignment.
+  def self.screen_field_bar(spec, src, obj, pos, kw, scope, ctx)
+    field = pos[1] || kw["field"]
+    unless obj.match?(/\A[A-Za-z_][\w.]*\z/) && field.is_a?(String)
+      screen_note(ctx, "bar value #{src}: needs a named object and a field string; drawn empty")
+      return
+    end
+    spec[:var] = "#{obj}.#{field}"
+    spec[:value] = scope[spec[:var]]
+    spec[:range] = pos[2] || kw["range"]
+    spec[:step] = kw["step"]
   end
 
   def self.screen_bar_box(node, scope, ctx, aw, ah)
@@ -947,44 +964,109 @@ module Renpy
     v = spec[:range] if v > spec[:range]
     unless spec[:pref].nil?
       v = 0 if spec[:max_is_zero] && v >= spec[:range]
+      v += spec[:offset] unless spec[:offset].nil?
       return "Preference(#{Expr.repr(spec[:pref])}, #{Expr.repr(v)})"
     end
     fn = spec[:screen] ? "SetScreenVariable" : "SetVariable"
     "#{fn}(#{Expr.repr(spec[:var])}, #{Expr.repr(v)})"
   end
 
-  # `input`: its value (the variable a [Screen]VariableInputValue names,
-  # else `default`, else what was typed into it) cut to `length`, `allow`
-  # and `exclude`. Typing edits it (ScreenView#type_text). Without a value
-  # it is a button returning that text, as Enter does.
+  INPUT_VALUES = %w[VariableInputValue ScreenVariableInputValue FieldInputValue DictInputValue].freeze
+
+  # `input`: its value (what an InputValue names, else `default`, else what
+  # was typed into it) cut to `length`, `allow`, `exclude` and
+  # `pixel_width`, drawn through `mask`. Typing edits it at a caret
+  # (ScreenView#type_text). Without a value it is a button returning that
+  # text, as Enter does; a value returns on Enter only when returnable.
+  # extra[:var] is the value's target (Renpy.input_value_get).
   def self.screen_input_box(node, scope, ctx)
     key = "input:#{node.line_no}"
     typed = ctx[:inputs].nil? ? nil : ctx[:inputs][key]
     text = node.props.key?("default") ? Expr.to_str(Expr.value(node.props["default"], scope)) : ""
     text = typed unless typed.nil?
     src = node.props["value"]
-    m = src.nil? ? nil : src.match(/\A(VariableInputValue|ScreenVariableInputValue)\s*\((.*)\)\z/m)
+    m = src.nil? ? nil : src.match(/\A([A-Za-z]+)\s*\((.*)\)\z/m)
+    m = nil unless m.nil? || INPUT_VALUES.include?(m[1])
     var = nil
+    focus = true
+    returnable = false
     if !m.nil?
       pos, kw = screen_arg_values(m[2], scope)
-      name = pos[0] || kw["variable"]
-      var = [m[1] == "ScreenVariableInputValue", name] if name.is_a?(String)
-      v = name.is_a?(String) ? scope[name] : nil
-      text = Expr.to_str(v) unless v.nil?
+      var = input_value_target(m[1], pos, kw)
+      at = m[1] == "VariableInputValue" || m[1] == "ScreenVariableInputValue" ? 1 : 2
+      focus = Expr.truthy?(pos.size > at ? pos[at] : (kw.key?("default") ? kw["default"] : true))
+      returnable = Expr.truthy?(pos.size > at + 1 ? pos[at + 1] : kw["returnable"])
+      if var.nil?
+        screen_note(ctx, "input value #{src}: no such target; shows its default")
+      else
+        v = input_value_get(var, scope)
+        text = Expr.to_str(v) unless v.nil?
+      end
     elsif !src.nil?
       screen_note(ctx, "input value #{src}: not supported; shows its default")
     end
-    allow = node.props.key?("allow") ? Expr.value(node.props["allow"], scope) : nil
-    exclude = node.props.key?("exclude") ? Expr.value(node.props["exclude"], scope) : "{}"
-    len = node.props.key?("length") ? screen_int(node.props["length"], scope) : 0
-    entry = [allow, exclude, len]
-    text = TextEntry.new(text, allow, exclude, len).text
+    screen_note(ctx, "input copypaste: no clipboard; ignored") if node.props.key?("copypaste")
+    size = screen_size_prop(node, scope)
+    spec = [node.props.key?("allow") ? Expr.value(node.props["allow"], scope) : nil,
+            node.props.key?("exclude") ? Expr.value(node.props["exclude"], scope) : "{}",
+            node.props.key?("length") ? screen_int(node.props["length"], scope) : 0,
+            node.props.key?("mask") ? Expr.value(node.props["mask"], scope) : nil,
+            node.props.key?("multiline") && Expr.truthy?(Expr.value(node.props["multiline"], scope)),
+            node.props.key?("pixel_width") ? screen_int(node.props["pixel_width"], scope) : 0, size]
+    entry = screen_text_entry(text, spec, ctx[:measure])
+    entry.caret = ctx[:carets][key] unless ctx[:carets].nil?
+    text = entry.text
     screen_note(ctx, "input: shows #{text.inspect}; typing edits it")
-    w, h = ctx[:measure].call(text + "_", screen_size_prop(node, scope))
-    act = src.nil? ? "Return(#{Expr.repr(text)})" : nil
-    ex = { input: key, var: var, entry: entry }
-    ScreenBox.new(w, h, [ScreenItem.new(act.nil? ? :text : :button, 0, 0, w, h, text, act, scope, node.props,
+    screen_note(ctx, "input: #{TextEntry::KEYS_NOTE}")
+    shown = entry.shown
+    w, h = ctx[:measure].call(shown + "_", size)
+    act = src.nil? || returnable ? "Return(#{Expr.repr(text)})" : nil
+    ex = { input: key, var: var, entry: spec, raw: text, before: entry.shown_before, focus: focus,
+           changed: node.props["changed"] }
+    ScreenBox.new(w, h, [ScreenItem.new(act.nil? ? :text : :button, 0, 0, w, h, shown, act, scope, node.props,
                                         nil, nil, ex, nil)])
+  end
+
+  # A TextEntry for an input's spec (screen_input_box's [allow, exclude,
+  # length, mask, multiline, pixel_width, size]); measure: (text, size) ->
+  # [w, h].
+  def self.screen_text_entry(text, spec, measure)
+    allow, exclude, len, mask, multiline, pw, size = spec
+    entry = TextEntry.new(text, allow, exclude, len, mask, multiline)
+    entry.fit!(lambda { |s| measure.call(s, size)[0] <= pw }) if pw.is_a?(Integer) && pw > 0
+    entry
+  end
+
+  # An InputValue's target: [:store or :screen, name], [:field, object,
+  # name] or [:dict, dict, key]; nil when its arguments name none.
+  def self.input_value_target(kind, pos, kw)
+    case kind
+    when "VariableInputValue", "ScreenVariableInputValue"
+      name = pos[0] || kw["variable"]
+      return nil unless name.is_a?(String)
+      [kind == "VariableInputValue" ? :store : :screen, name]
+    when "FieldInputValue"
+      obj = pos[0] || kw["object"]
+      field = pos[1] || kw["field"]
+      return nil unless field.is_a?(String) && (obj.is_a?(PyInstance) || obj.is_a?(PyClass))
+      [:field, obj, field]
+    else
+      dict = pos[0] || kw["dict"]
+      k = pos.size > 1 ? pos[1] : kw["key"]
+      return nil unless dict.is_a?(Hash)
+      [:dict, dict, k]
+    end
+  end
+
+  def self.input_value_get(var, scope)
+    case var[0]
+    when :field
+      Python.getattr(var[1], var[2])
+    when :dict
+      var[1][var[2]]
+    else
+      scope[var[1]]
+    end
   end
 
   # `at t` on a displayable: a built-in position, or an ATL transform's
@@ -1112,6 +1194,8 @@ class RenpyVN
       @focus = nil
       # The item index of the bar a held press drags, nil: none.
       @drag = nil
+      # A non-modal view's adjustable bar under the pointer, nil: none.
+      @bar_hover = nil
       @sprite = nil
       @images = {}
       @timer_left = {}
@@ -1121,6 +1205,10 @@ class RenpyVN
       @scroll = {}
       # A value-less input's typed text, by its key (screen_input_box).
       @inputs = {}
+      # Each input's caret (nil: at the end) and the clicked input's key.
+      @carets = {}
+      @input_focus = nil
+      @caret_item = nil
       @ons = []
       Renpy.screen_problems(screen, project.screens).each { |p| note("ignored #{p}") }
       pos, kw = values.nil? ? [[], {}] : values
@@ -1160,6 +1248,41 @@ class RenpyVN
       hit = nil
       active.each_with_index { |i, k| hit = k if Pointer.over?(shown_rect(@items[i])) }
       hit
+    end
+
+    # Item indices of the bars a press or an arrow key can set.
+    def adjustable_bars
+      out = []
+      @items.each_with_index { |it, i| out.push(i) if it.kind == :bar && bar_adjustable?(it) }
+      out
+    end
+
+    # A shown (non-modal) screen's bars over the running game: a press on
+    # one takes the value under the pointer and follows the held press, and
+    # LEFT/RIGHT step the one under the pointer. Returns the bar item whose
+    # action stores the new value, :held while a drag takes the input, or
+    # nil to leave the frame's input to the game.
+    def bar_input
+      return nil if @modal
+      unless @drag.nil?
+        if Pointer.down?
+          r = bar_drag
+          return r.nil? ? :held : r
+        end
+        @drag = nil
+      end
+      hit = nil
+      adjustable_bars.each { |i| hit = i if Pointer.over?(shown_rect(@items[i])) }
+      if hit != @bar_hover
+        @bar_hover = hit
+        draw
+      end
+      return nil if hit.nil?
+      if Pointer.click?
+        @drag = hit
+        return bar_click(@items[hit])
+      end
+      bar_key.zero? ? nil : bar_step(@items[hit])
     end
 
     # The `on` items for event ("show" or "hide") that carry an action.
@@ -1265,34 +1388,50 @@ class RenpyVN
       n = active.size
       @index = 0 if @index >= n
       @focus = nil if !@focus.nil? && @focus >= n
+      @bar_hover = nil if !@bar_hover.nil? && @bar_hover >= @items.size
       follow_selection
       draw
     end
 
-    # Typed text into the screen's first input: its variable, screen
-    # variable or own text changes and the screen redraws (true). Enter on
-    # a value-less input picks its Return button; elsewhere Enter and an
+    # The input typing goes to: the one last clicked, else the first whose
+    # value is `default` focus (a value-less input always is); nil: none.
+    def focused_input
+      first = nil
+      @items.each do |o|
+        next unless o.extra.is_a?(Hash) && !o.extra[:input].nil?
+        return o if o.extra[:input] == @input_focus
+        first = o if first.nil? && o.extra[:focus]
+      end
+      first
+    end
+
+    # Typed text and caret keys into the focused input: its value or own
+    # text changes (calling `changed`) and the screen redraws (true). A
+    # click on another input focuses it (true). Enter on a value-less or
+    # returnable input picks its Return button; elsewhere Enter and an
     # input-less screen leave the keys to the game (nil).
     def type_text(typed)
-      return nil if typed.empty?
-      it = @items.find { |o| o.extra.is_a?(Hash) && !o.extra[:input].nil? }
+      return true if focus_click
+      it = focused_input
       return nil if it.nil?
       ex = it.extra
-      allow, exclude, len = ex[:entry]
-      entry = Renpy::TextEntry.new(it.text, allow, exclude, len)
-      return nil unless entry.feed(typed)
+      keys = caret_keys(ex[:entry][4])
+      return nil if typed.empty? && keys.empty?
+      entry = Renpy.screen_text_entry(ex[:raw], ex[:entry], lambda { |s, size| measure(s, size) })
+      entry.caret = @carets[ex[:input]]
+      moved = false
+      keys.each { |k| moved = true if entry.key(k) }
+      return nil unless entry.feed(typed, RGSS::Input.press?(RGSS::Input::SHIFT)) || moved
       if entry.done?
-        return nil unless ex[:var].nil? && !it.action.nil?
+        return nil if it.action.nil?
         $stderr.puts "[RENPY-SCREEN] #{@name}: input entered #{entry.text.inspect}"
+        input_set(it, entry.text) unless ex[:var].nil?
         # The laid-out action still holds the text before this frame's typing.
         return Renpy::ScreenItem.new(:button, it.x, it.y, it.w, it.h, entry.text,
                                      "Return(#{Renpy::Expr.repr(entry.text)})", it.scope, it.props, nil, nil, ex, it.vp)
       end
-      if ex[:var].nil?
-        @inputs[ex[:input]] = entry.text
-      else
-        (ex[:var][0] ? @locals : @store)[ex[:var][1]] = entry.text
-      end
+      @carets[ex[:input]] = entry.caret
+      input_set(it, entry.text) unless entry.text == ex[:raw]
       refresh(@store)
       true
     end
@@ -1330,10 +1469,52 @@ class RenpyVN
     # ---- Screen elements: layout hooks, pointer, bars, viewports and
     # clipped drawing.
 
+    # A click on an input other than the focused one moves the focus there.
+    def focus_click
+      return false unless Pointer.click?
+      hit = @items.find { |o| o.extra.is_a?(Hash) && !o.extra[:input].nil? && Pointer.over?(shown_rect(o)) }
+      return false if hit.nil? || hit.equal?(focused_input)
+      @input_focus = hit.extra[:input]
+      draw
+      true
+    end
+
+    # Left/Right (and a multiline input's Up/Down) move the caret unless a
+    # bar or viewport has the cursor, whose own keys they are.
+    def caret_keys(multiline)
+      act = active
+      cur = @modal && !act.empty? ? @items[act[@index]] : nil
+      return [] if !cur.nil? && (cur.kind == :bar || cur.kind == :viewport)
+      # A non-modal bar under the pointer takes the arrows (bar_input).
+      return [] unless @bar_hover.nil?
+      RenpyVN.caret_keys(multiline)
+    end
+
+    # The input's new text into its value's target, or its own typed text;
+    # then its `changed` function, if any, is called with it.
+    def input_set(it, text)
+      ex = it.extra
+      var = ex[:var]
+      case var.nil? ? nil : var[0]
+      when nil then @inputs[ex[:input]] = text
+      when :screen then @locals[var[1]] = text
+      when :store then @store[var[1]] = text
+      when :field then Renpy::Python.setattr(var[1], var[2], text)
+      when :dict then var[1][var[2]] = text
+      end
+      return if ex[:changed].nil?
+      begin
+        Renpy::Python.call_value(Renpy::Expr.value(ex[:changed], it.scope), [text], {}, @store)
+      rescue Renpy::ExprError => e
+        $stderr.puts "[RENPY-SCREEN] #{@name}: input changed #{ex[:changed]}: #{e.message}"
+      end
+    end
+
     def layout_ctx(ctx)
       ctx[:transforms] = @project.transforms
       ctx[:scroll] = @scroll
       ctx[:inputs] = @inputs
+      ctx[:carets] = @carets
       ctx[:ons] = []
       ctx[:notes] = []
       ctx[:wrap] = lambda { |s, size, w| wrap(s, size, w) }
@@ -1389,12 +1570,14 @@ class RenpyVN
     # their own to follow are stops of a modal view's cursor too.
     def element_live?(it)
       return false unless @modal
+      return bar_adjustable?(it) if it.kind == :bar
       ex = it.extra
-      if it.kind == :bar
-        return !ex[:var].nil? && (@live.nil? || @live.call(Renpy.screen_bar_action(ex, 0)))
-      end
       return false unless ex[:max] > 0
       @items.none? { |o| o.vp == ex[:key] && (o.kind == :button || o.kind == :imagebutton) && !o.action.nil? }
+    end
+
+    def bar_adjustable?(it)
+      !it.extra[:var].nil? && (@live.nil? || @live.call(Renpy.screen_bar_action(it.extra, 0)))
     end
 
     def held?(key)
@@ -1598,8 +1781,21 @@ class RenpyVN
       @sprite.bitmap = c
       act = active
       sel = @modal || !@selected_action.nil? ? act[@index] : (@focus.nil? ? nil : act[@focus])
-      @items.each_with_index { |it, i| draw_shown(c, it, it.x - x0, it.y - y0, i == sel) }
+      @caret_item = focused_input
+      @items.each_with_index { |it, i| draw_shown(c, it, it.x - x0, it.y - y0, i == sel || i == @bar_hover) }
       c.font.color = RGSS::Color.new(255, 255, 255, 255)
+    end
+
+    # A bar at the focused input's caret, on its row and after the text
+    # left of it.
+    def draw_caret(c, it, x, y, w, row, align, lines)
+      before = plain(it.extra[:before]).split("\n", -1)
+      before = [""] if before.empty?
+      k = before.size - 1
+      lw = c.text_size(lines[k] || "").width
+      x += align == 1 ? (w - lw) / 2 : (align == 2 ? w - lw : 0)
+      h = row > 12 ? row - 8 : row
+      c.fill_rect(x + c.text_size(before.last).width, y + k * row + (row - h) / 2, 2, h, c.font.color)
     end
 
     def draw_item(c, it, x, y, selected)
@@ -1636,13 +1832,16 @@ class RenpyVN
         c.font.size = size unless size.nil?
         pl, pt, pr, pb = button ? Renpy.screen_button_padding(it.props, it.scope) : [0, 0, 0, 0]
         align = item_align(it)
-        lines = plain(it.text).split("\n")
+        caret = it.extra.is_a?(Hash) && !it.extra[:before].nil? && it.equal?(@caret_item)
+        # An input keeps its trailing empty row, where the caret can be.
+        lines = caret ? plain(it.text).split("\n", -1) : plain(it.text).split("\n")
         th = it.h - pt - pb
         row = lines.empty? ? th : th / lines.size
         text_look(c, it) do
           lines.each_with_index do |l, k|
             draw_text_line(c, it, x + pl, y + pt + k * row, it.w - pl - pr, row, l, align, selected)
           end
+          draw_caret(c, it, x + pl, y + pt, it.w - pl - pr, row, align, lines) if caret
         end
         c.font.size = old unless size.nil?
       when :image, :imagebutton
@@ -1899,7 +2098,9 @@ class RenpyVN
       @screens_shown[name].dispose if @screens_shown.key?(name)
       @screens_shown[name] = ScreenView.new(@project, sc, @store, false, Renpy.screen_arg_values(args, @store),
                                             lambda { |src| PlayScene.runs?(src) })
-      $stderr.puts "[RENPY-SCREEN] show #{name}"
+      bars = @screens_shown[name].items.count { |it| it.kind == :bar }
+      adj = @screens_shown[name].adjustable_bars.size
+      $stderr.puts "[RENPY-SCREEN] show #{name}#{bars.zero? ? '' : " (#{bars} bars, #{adj} adjustable over the game)"}"
       run_screen_event(@screens_shown[name], "show")
     end
 
@@ -1925,11 +2126,27 @@ class RenpyVN
       end
     end
 
-    # Typing this frame into a shown screen's input; true when one took it
-    # (Return and Jump outside call screen are dropped, as tick_screens').
+    # A press, drag or arrow key on a shown screen's bar (ScreenView#bar_input);
+    # true when one took the frame, so that click does not also advance.
+    def bars_in_screens
+      return false if @screens_shown.empty? || !@prefs.nil? || !@history_win.nil?
+      @screens_shown.values.each do |v|
+        r = v.bar_input
+        next if r.nil?
+        if r.is_a?(Renpy::ScreenItem)
+          $stderr.puts "[RENPY-SCREEN] #{v.name}: Return/Jump outside call screen; ignored" unless run_screen_item(r, v).nil?
+          @screens_shown.each_value { |o| o.refresh(@store) }
+        end
+        return true
+      end
+      false
+    end
+
+    # Typing, caret keys or a click this frame into a shown screen's input;
+    # true when one took it (Return and Jump outside call screen are
+    # dropped, as tick_screens').
     def type_into_screens
       typed = RGSS::Input.text
-      return false if typed.empty?
       @screens_shown.values.each do |v|
         r = v.type_text(typed)
         next if r.nil?

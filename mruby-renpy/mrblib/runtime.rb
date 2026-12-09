@@ -402,6 +402,8 @@ class RenpyVN
         update_screen_call
       elsif type_into_screens
         # Typing went to a shown screen's input (screen.rb).
+      elsif bars_in_screens
+        # A shown screen's bar took the press or arrow (screen.rb).
       elsif overlay_pick
         # A quick menu button ran (style.rb).
       elsif update_controls
@@ -483,6 +485,11 @@ class RenpyVN
     end
 
     def show_empty_window
+      unless Renpy.empty_window?(@store)
+        $stderr.puts "[RENPY-WINDOW] no empty window (show empty window preference off)" if @say.visible
+        @say.visible = false
+        return
+      end
       resize_say(@say_h)
       if @say_geo.nil?
         @say.contents.clear
@@ -849,6 +856,7 @@ class RenpyVN
     # runs, so leaving one unset would leak the last run's color/size/bold.
     def apply_style(font, st, base_color = nil)
       color = st[:color] || base_color
+      color = nil if Renpy.high_contrast?(@store)
       font.color = color.nil? ? RGSS::Color.new(255, 255, 255, 255) : parse_color(color)
       base = @text_size || RGSS::Font.default_size
       font.size = st[:size].nil? ? base : parse_size(st[:size], base)
@@ -983,7 +991,8 @@ class RenpyVN
     # The store every expression reads: `define`s (constants, not saved),
     # then `default`s, both evaluated in script order before the first
     # statement runs; a save's vars override them in restore_state.
-    # Character objects are the speaker layer's, not values here.
+    # A Character is a Renpy::PyRef naming its define; the speaker layer
+    # reads the define itself.
     # `define`s and init python blocks run in script order (Ren'Py's init
     # priorities are not applied); names either sets are constants.
     def init_store
@@ -993,8 +1002,11 @@ class RenpyVN
       Renpy.load_persistent(@project.dir, @store)
       @stmts.each_with_index do |s, i|
         if s.kind == :define
-          next if s.who.to_s.match?(/\A\s*\w*Character\s*\(/)
-          @store[s.text] = Renpy::Expr.value(s.who, @store)
+          @store[s.text] = if s.who.to_s.match?(/\A\s*\w*Character\s*\(/)
+                             Renpy::PyRef.new(:character, s.text)
+                           else
+                             Renpy::Expr.value(s.who, @store)
+                           end
           @constants[s.text] = true
         elsif s.kind == :python_line && init_python?(s.text)
           Renpy::Python.run(python_body(i), @store).each { |n| @constants[n] = true }
@@ -1095,18 +1107,28 @@ class RenpyVN
     # waits.
     def run_block_lines(lines)
       @py_task = Renpy::PyTask.new(lines, @store, lambda { |text, scope| python_hook(text, scope) },
-                                   lambda { |prompt, entry| open_text_input(prompt, entry) })
+                                   lambda { |prompt, entry, pw| open_text_input(prompt, entry, pw) },
+                                   lambda { |ch, args, kw, scope| character_call(ch, args, kw, scope) })
       @py_result = nil
       resume_python
     end
 
     # @py_result: what the call the block waited at returns (renpy.pause:
-    # whether the player ended it).
+    # whether the player ended it). A renpy.jump the block waited at drops
+    # it and moves the pc.
     def resume_python
       task = @py_task
       result = @py_result
       @py_result = nil
       waiting = task.resume(result)
+      jump = @py_jump
+      @py_jump = nil
+      if waiting && !jump.nil?
+        task.abandon("renpy.jump(#{jump.inspect})")
+        $stderr.puts "[RENPY-JUMP] python block -> #{jump}"
+        @pc = @project.labels[jump]
+        waiting = false
+      end
       names = task.assigned.uniq
       task.assigned.clear
       names.each do |name|
@@ -1127,8 +1149,9 @@ class RenpyVN
       if (m = text.match(/\Arenpy\.say\((.*)\)\z/m))
         return lambda { python_say(Renpy.split_args(m[1]), scope) }
       end
+      return lambda { python_jump(text[11, text.size - 12], scope) } if text.match?(/\Arenpy\.jump\(.*\)\z/m)
       call = Renpy.transition_call(text)
-      return lambda { run_transition_call(call) } unless call.nil?
+      return lambda { run_transition_call([call[0], scoped_transition(call[1], scope)]) } unless call.nil?
       if (m = text.match(/\A_?preferences\.set_(?:volume|mixer)\((.*)\)\z/m))
         return lambda do
           run_pref_volume_call(m[1], scope)
@@ -1145,18 +1168,116 @@ class RenpyVN
       nil
     end
 
-    # renpy.say(who, what): who a character's name, a string or None; the
-    # line shows as a say statement's would. True while it waits.
+    # renpy.say(who, what, interact=, with_=): who and with_ read against
+    # scope, the store or the calling function's locals; the line shows as
+    # a say statement's would. True while it waits.
     def python_say(args, scope = @store)
-      if args.size < 2
+      pos = []
+      kw = {}
+      args.each do |a|
+        km = a.match(/\A([A-Za-z_]\w*)\s*=(?!=)\s*(.*)\z/m)
+        if km.nil?
+          pos.push(a)
+        else
+          kw[km[1]] = km[2].strip
+        end
+      end
+      who = kw.delete("who") || pos[0]
+      what = kw.delete("what") || pos[1]
+      if who.nil? || what.nil?
         $stderr.puts "[RENPY-PY] skipped: renpy.say(#{args.join(', ')}) (needs who and what)"
         return false
       end
-      who = args[0].sub(/\Awho\s*=\s*/, "")
-      what = Renpy::Expr.to_str(Renpy::Expr.value(args[1].sub(/\Awhat\s*=\s*/, ""), scope))
+      opts = {}
+      kw.each { |k, src| opts[k] = Renpy::Expr.value(src, scope) }
+      python_line(python_speaker(who.strip, scope), Renpy::Expr.value(what, scope), opts, scope)
+    end
+
+    # who(what, interact=, with_=) on a Character value; a hook for
+    # Python.run_hooked.
+    def character_call(ch, args, kwargs, scope)
+      opts = {}
+      kwargs.each { |k, v| opts[k] = v }
+      what = args.empty? ? opts.delete("what") : args[0]
+      lambda { python_line(speaker_of(ch.src), what, opts, scope) }
+    end
+
+    # The speaker of a renpy.say who: a name the scope does not bind is read
+    # as a say statement's who (a define, a built-in or the bare name).
+    def python_speaker(src, scope)
+      return speaker_of(nil) if src == "None"
+      return speaker_of(src) unless Renpy.literal_of(src).nil?
+      if src.match?(/\A[A-Za-z_][\w.]*\z/)
+        found, v = Renpy::Expr.resolve(src, scope)
+        return speaker_of(src) unless found
+      else
+        v = Renpy::Expr.value(src, scope)
+      end
+      return speaker_of(nil) if v.nil?
+      return speaker_of(v.src) if v.is_a?(Renpy::PyRef) && v.character?
+      unless v.is_a?(String)
+        $stderr.puts "[RENPY-PY] renpy.say: who #{src} is a #{Renpy::Expr.type_name(v)}; shown as its str()"
+      end
+      { name: Renpy::Expr.to_str(v), kind: "adv" }
+    end
+
+    # One line from Python: interact=False shows it without waiting (the
+    # next interaction takes over the window), with_ runs as the line shows.
+    def python_line(ch, what, opts, scope)
+      interact = opts.key?("interact") ? Renpy::Expr.truthy?(opts.delete("interact")) : true
+      trans = nil
+      if opts.key?("with_")
+        t = opts.delete("with_")
+        trans = t.is_a?(Renpy::PyRef) && !t.character? ? t.src : nil
+        $stderr.puts "[RENPY-PY] say with_=#{Renpy::Expr.repr(t)}: not a transition; none run" if trans.nil? && !t.nil?
+      end
+      opts.each_key { |k| $stderr.puts "[RENPY-PY] say: #{k}= not applied" }
       @side_words = nil
-      show_say(speaker_of(who == "None" ? nil : who), Renpy.interpolate(what, scope))
-      @waiting
+      snap_old if !trans.nil? && @trans_old.nil? && blend?(trans)
+      show_say(ch, Renpy.interpolate(Renpy::Expr.to_str(what), scope))
+      start_transition(trans) unless trans.nil?
+      return @waiting if interact
+      # Not waiting first: a {nw} line's reveal_done would run the script on.
+      @waiting = false
+      finish_reveal
+      @say_stages = nil
+      @say_wait = nil
+      $stderr.puts "[RENPY-PY] say interact=False: shown, not waited on"
+      false
+    end
+
+    # A transition argument naming a value in scope (a local holding
+    # dissolve, a Dissolve(...) made in Python) as the text a `with` reads;
+    # a define or anything else stays as written.
+    def scoped_transition(src, scope)
+      return src unless src.match?(/\A[A-Za-z_][\w.]*\z/) && !@project.defines.key?(src)
+      found, v = Renpy::Expr.resolve(src, scope)
+      return src unless found
+      return v.src if v.is_a?(Renpy::PyRef) && !v.character?
+      return "None" if v.nil?
+      $stderr.puts "[RENPY-WITH] #{src} is a #{Renpy::Expr.type_name(v)}, not a transition"
+      src
+    end
+
+    # renpy.jump(label) from Python: the block waits here and resume_python
+    # drops it (its finally blocks run) and jumps. False, logged, for no
+    # such label.
+    def python_jump(src, scope)
+      label = Renpy::Expr.value(src, scope)
+      unless label.is_a?(String) && @project.labels.key?(label)
+        $stderr.puts "[RENPY] renpy.jump(#{src}): no label #{Renpy::Expr.repr(label)}"
+        return false
+      end
+      @py_jump = label
+      true
+    end
+
+    # A python block paused at a wait is not resumed past a rollback or load.
+    def drop_python(why)
+      task = @py_task
+      @py_task = nil
+      @py_jump = nil
+      task.abandon(why) unless task.nil?
     end
 
     # `init python`, `init N python` and `python early` openers.

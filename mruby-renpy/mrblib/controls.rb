@@ -55,6 +55,18 @@ module Renpy
 end
 
 class RenpyVN
+  # This frame's caret keys for a text entry (Renpy::TextEntry#key). Up and
+  # Down only move within a multiline entry, so elsewhere they keep focus.
+  def self.caret_keys(multiline)
+    out = []
+    out.push(:left) if RGSS::Input.trigger?(RGSS::Input::LEFT) || RGSS::Input.repeat?(RGSS::Input::LEFT)
+    out.push(:right) if RGSS::Input.trigger?(RGSS::Input::RIGHT) || RGSS::Input.repeat?(RGSS::Input::RIGHT)
+    return out unless multiline
+    out.push(:up) if RGSS::Input.trigger?(RGSS::Input::UP) || RGSS::Input.repeat?(RGSS::Input::UP)
+    out.push(:down) if RGSS::Input.trigger?(RGSS::Input::DOWN) || RGSS::Input.repeat?(RGSS::Input::DOWN)
+    out
+  end
+
   class PlayScene
     # Ren'Py keeps 128 rollback steps by default; 64 bounds the store reprs.
     ROLLBACK_MAX = 64
@@ -63,6 +75,8 @@ class RenpyVN
     # A held skip confirms every this many frames, so lines still flash by.
     SKIP_FRAMES = 2
     HISTORY_Z = 300
+    # Rows a multiline renpy.input box shows.
+    TEXT_INPUT_ROWS = 4
 
     private
 
@@ -206,8 +220,7 @@ class RenpyVN
         @choices_win = nil
       end
       @menu_end = nil
-      # A python block paused at a wait is not resumed past the rollback.
-      @py_task = nil
+      drop_python("rollback")
       clear_shown
       if st["bg"] == @bg_rel
         # Unchanged: keep the stretched bitmap instead of reloading it.
@@ -428,21 +441,29 @@ class RenpyVN
     # renpy.input's entry box over the scene; true when it opened and the
     # python block waits for Enter. The headless choice probe types
     # nothing, so it keeps the default and its run stays fixed.
-    def open_text_input(prompt, entry)
+    def open_text_input(prompt, entry, pixel_width = nil)
       return false if @probe || !RGSS::Input.text_host?
       w = RGSS::Graphics.width * 2 / 3
-      h = ROW_H * 2 + 40
+      h = ROW_H * (entry.multiline? ? TEXT_INPUT_ROWS + 1 : 2) + 40
       win = RenpyVN.text_window((RGSS::Graphics.width - w) / 2, (RGSS::Graphics.height - h) / 2, w, h)
       win.z = HISTORY_Z
+      c = win.contents
+      entry.fit!(lambda { |s| s.split("\n").all? { |l| c.text_size(l).width <= pixel_width } }) unless pixel_width.nil?
       @text_input = [prompt, entry, win]
       $stderr.puts "[RENPY-INPUT] #{prompt.inspect}: typing, default #{entry.text.inspect}"
+      $stderr.puts "[RENPY-INPUT] #{Renpy::TextEntry::KEYS_NOTE}"
       draw_text_input
       true
     end
 
     def update_text_input
       _prompt, entry, win = @text_input
-      return unless entry.feed(RGSS::Input.text)
+      moved = false
+      RenpyVN.caret_keys(entry.multiline?).each { |k| moved = true if entry.key(k) }
+      unless entry.feed(RGSS::Input.text, RGSS::Input.press?(RGSS::Input::SHIFT))
+        draw_text_input if moved
+        return
+      end
       unless entry.done?
         draw_text_input
         return
@@ -457,9 +478,15 @@ class RenpyVN
       prompt, entry, win = @text_input
       c = win.contents
       c.clear
-      c.font.color = RGSS::Color.new(255, 255, 255, 255)
+      white = RGSS::Color.new(255, 255, 255, 255)
+      c.font.color = white
       c.draw_text(4, 4, c.width - 8, ROW_H, prompt)
-      c.draw_text(4, 4 + ROW_H, c.width - 8, ROW_H, "#{entry.text}_")
+      rows = entry.shown.split("\n", -1)
+      rows.each_with_index { |l, k| c.draw_text(4, 4 + ROW_H * (k + 1), c.width - 8, ROW_H, l) }
+      before = entry.shown_before.split("\n", -1)
+      before = [""] if before.empty?
+      x = 4 + c.text_size(before.last).width
+      c.fill_rect(x, 4 + ROW_H * before.size + 4, 2, ROW_H - 8, white)
     end
 
     def draw_history
@@ -498,6 +525,8 @@ module Renpy
   # Mixers a volume or mute preference names; "all" stands for each.
   PREF_MIXERS = %w[music sfx voice main].freeze
   ENABLE_WORDS = { "enable" => true, "disable" => false }.freeze
+  SHOW_WORDS = { "show" => true, "hide" => false }.freeze
+  BOOL_WORDS = { true => true, false => false }.freeze
   # Preferences picked by word, as 00preferences.rpy spells them: name =>
   # [field, {word => value}, toggle's on value, its off value].
   PREF_CHOICES = {
@@ -511,19 +540,61 @@ module Renpy
     "wait for voice" => ["wait_voice", ENABLE_WORDS, true, false],
     "voice sustain" => ["voice_sustain", ENABLE_WORDS, true, false],
     "self voicing" => ["self_voicing", ENABLE_WORDS, true, false],
+    # self_voicing holds which voicing is on, as in Ren'Py.
+    "clipboard voicing" => ["self_voicing", { "enable" => "clipboard", "disable" => false }, "clipboard", false],
+    "debug voicing" => ["self_voicing", { "enable" => "debug", "disable" => false }, "debug", false],
+    "emphasize audio" => ["emphasize_audio", ENABLE_WORDS, true, false],
+    "show empty window" => ["show_empty_window", SHOW_WORDS, true, false],
+    "high contrast text" => ["high_contrast", ENABLE_WORDS, true, false],
+    "video sprites" => ["video_sprites", SHOW_WORDS, true, false],
+    "automatic move" => ["mouse_move", ENABLE_WORDS, true, false],
+    "system cursor" => ["system_cursor", ENABLE_WORDS, true, false],
+    "audio when minimized" => ["audio_when_minimized", ENABLE_WORDS, true, false],
+    "audio when unfocused" => ["audio_when_unfocused", ENABLE_WORDS, true, false],
+    "web cache preload" => ["web_cache_preload", ENABLE_WORDS, true, false],
+    "voice after game menu" => ["voice_after_game_menu", ENABLE_WORDS, true, false],
+    "restore window position" => ["restore_window_position", ENABLE_WORDS, true, false],
+    "gl powersave" => ["gl_powersave", { true => true, false => false, "auto" => "auto" }, nil, nil],
+    "gl tearing" => ["gl_tearing", BOOL_WORDS, true, false],
+    "font transform" => ["font_transform", { nil => nil, "opendyslexic" => "opendyslexic",
+                                             "dejavusans" => "dejavusans" }, nil, nil],
     "rollback side" => ["desktop_rollback_side", { "left" => "left", "right" => "right", "disable" => "disable" },
                         nil, nil]
   }.freeze
   # Ren'Py's defaults for the fields above that do not start off.
-  PREF_DEFAULTS = { "transitions" => 2, "wait_voice" => true, "desktop_rollback_side" => "disable" }.freeze
+  PREF_DEFAULTS = { "transitions" => 2, "wait_voice" => true, "desktop_rollback_side" => "disable",
+                    "show_empty_window" => true, "video_sprites" => true, "mouse_move" => true,
+                    "audio_when_minimized" => true, "audio_when_unfocused" => true,
+                    "voice_after_game_menu" => true, "restore_window_position" => true }.freeze
+  # Number preferences beyond text speed and auto-forward: name => [field,
+  # lowest, highest, default] (font size and spacing are scales around 1.0).
+  PREF_NUMBERS = { "self voicing volume drop" => ["self_voicing_volume_drop", 0.0, 1.0, 0.5],
+                   "font size" => ["font_size", 0.5, 1.5, 1.0],
+                   "font line spacing" => ["font_line_spacing", 0.5, 1.5, 1.0] }.freeze
+  # Kept settings with no effect on this display, and why (logged on set).
+  PREF_NOTES = { "mouse_move" => "the pointer is never moved here", "system_cursor" => "the cursor is the host's",
+                 "audio_when_minimized" => "no focus or minimize events here",
+                 "audio_when_unfocused" => "no focus or minimize events here",
+                 "web_cache_preload" => "nothing is preloaded here", "restore_window_position" => "no window to place",
+                 "gl_powersave" => "the renderer is the engine's", "gl_tearing" => "the renderer is the engine's",
+                 "gl_framerate" => "the frame rate is the engine's", "font_transform" => "no accessibility fonts here",
+                 "font_size" => "text is drawn at its style's size", "font_line_spacing" => "rows keep their height",
+                 "self_voicing_volume_drop" => "no text-to-speech here", "video_sprites" => "no movie sprites here",
+                 "voice_after_game_menu" => "the voice stops with the line, not the menu" }.freeze
+  # Ren'Py's config.emphasize_audio_volume: other channels while a voice plays.
+  EMPHASIZE_VOLUME = 0.8
   # Preference(name, value) names this backend runs besides the mixer ones
   # (pref_mixer); "auto-forward" and "begin skipping" act on the running
   # game only.
-  PREF_NAMES = (PREF_CHOICES.keys + ["text speed", "auto-forward time", "auto-forward", "begin skipping"] +
+  PREF_NAMES = (PREF_CHOICES.keys + PREF_NUMBERS.keys +
+                ["text speed", "auto-forward time", "auto-forward", "begin skipping", "gl framerate"] +
                 PREF_VOLUMES.keys).freeze
   # preferences.<field> a script assignment keeps as the player's.
   PREF_FIELDS = %w[text_cps afm_time fullscreen skip_unseen skip_after_choices transitions afm_after_click
-                   wait_voice voice_sustain self_voicing].freeze
+                   wait_voice voice_sustain self_voicing desktop_rollback_side emphasize_audio show_empty_window
+                   high_contrast video_sprites mouse_move system_cursor audio_when_minimized audio_when_unfocused
+                   web_cache_preload voice_after_game_menu restore_window_position gl_powersave gl_tearing
+                   gl_framerate font_transform self_voicing_volume_drop font_size font_line_spacing].freeze
 
   # Store names that rollback carries over instead of restoring: the
   # player's settings, voice mutes included.
@@ -681,12 +752,19 @@ module Renpy
     c = PREF_CHOICES[name]
     unless c.nil?
       field, words, on, off = c
-      return nil unless value.is_a?(String)
       return words.key?(value) ? [field, words[value]] : nil unless value == "toggle"
       return on.nil? ? nil : [field, pref_on?(store, field, on) ? off : on]
     end
     return value.is_a?(Numeric) ? ["text_cps", value.to_i] : nil if name == "text speed"
     return value.is_a?(Numeric) ? ["afm_time", value] : nil if name == "auto-forward time"
+    return value.nil? || value.is_a?(Numeric) ? ["gl_framerate", value] : nil if name == "gl framerate"
+    n = PREF_NUMBERS[name]
+    unless n.nil?
+      return nil unless value.is_a?(Numeric)
+      v = value < n[1] ? n[1] : value
+      v = n[2] if v > n[2]
+      return [n[0], (v * 100).round / 100.0]
+    end
     mixer = pref_mixer(name, "volume")
     return value.is_a?(Numeric) ? ["volume:#{mixer}", value] : nil unless mixer.nil?
     mixer = pref_mixer(name, "mute")
@@ -724,8 +802,35 @@ module Renpy
       $stderr.puts "[RENPY-PREFS] display fullscreen: this display has no fullscreen mode; stays windowed"
       return false
     end
-    $stderr.puts "[RENPY-PREFS] self voicing: no text-to-speech here; kept, not spoken" if field == "self_voicing" && v
+    if field == "self_voicing" && v
+      $stderr.puts(if v == "debug"
+                     "[RENPY-PREFS] debug voicing: the spoken text is each [RENPY-DIALOGUE] line"
+                   elsif v == "clipboard"
+                     "[RENPY-PREFS] clipboard voicing: no clipboard here; kept, not copied"
+                   else
+                     "[RENPY-PREFS] self voicing: no text-to-speech here; kept, not spoken"
+                   end)
+    end
+    why = PREF_NOTES[field]
+    $stderr.puts "[RENPY-PREFS] #{field}: #{why}; kept" unless why.nil?
     v
+  end
+
+  # "show empty window" off: `window show` leaves no empty window up.
+  def self.empty_window?(store)
+    Expr.truthy?(pref(store, "show_empty_window", true))
+  end
+
+  # "high contrast text": dialogue in plain white, its colors dropped.
+  def self.high_contrast?(store)
+    Expr.truthy?(pref(store, "high_contrast", false))
+  end
+
+  # Other channels' gain while a voice plays ("emphasize audio" on, else 1).
+  def self.emphasize_gain(store)
+    return 1.0 unless Expr.truthy?(pref(store, "emphasize_audio", false))
+    v = store["config.emphasize_audio_volume"]
+    v.is_a?(Numeric) ? v.to_f : EMPHASIZE_VOLUME
   end
 
   # A Preference button is selected while its value is the current one; a
@@ -752,6 +857,12 @@ module Renpy
     when "auto-forward time"
       { value: pref_afm_time(store), range: AFM_RANGE, step: 2, max_is_zero: false }
     else
+      n = PREF_NUMBERS[name]
+      unless n.nil?
+        v = pref(store, n[0], n[3])
+        v = n[3] unless v.is_a?(Numeric)
+        return { value: v - n[1], range: n[2] - n[1], step: 0.1, max_is_zero: false, offset: n[1] }
+      end
       mixer = pref_mixer(name, "volume")
       mixer.nil? || mixer == "all" ? nil : { value: pref_volume(store, mixer), range: 1.0, step: 0.1, max_is_zero: false }
     end

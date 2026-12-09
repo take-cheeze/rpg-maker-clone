@@ -34,6 +34,7 @@ image blinker:
 
 default visits = 0
 default gold = 10
+default answers = {"pet": "cat"}
 
 transform slide:
     left
@@ -160,6 +161,7 @@ label start:
     e "Screen returned [_return], mood [mood]."
     hide screen hud
     $ player = renpy.input("Your name?", default="Player", length=8)
+    $ secret = renpy.input("Password?", default="hunter2", mask="*", copypaste=True, pixel_width=200)
     show screen extras
     show layer screens at layer_zoom
     show layer overlay at layer_zoom
@@ -188,6 +190,17 @@ label start:
         heard = ", ".join(chant())
         clicked = beat(0.05)
         renpy.say(e, "Heard " + heard + ".")
+    python:
+        def relay(cast, t):
+            for who in cast:
+                renpy.say(who, "Said by a speaker held in a local.", with_=t)
+        def hail():
+            caller = e
+            caller("Said by calling a Character.", interact=False)
+            renpy.pause(0.05)
+        relay([e], Dissolve(0.05))
+        hail()
+    call drift
     pause
     window hide
     window auto
@@ -196,10 +209,12 @@ label start:
     $ preferences.set_volume("music", 0.8)
     play music ["audio/beep.wav", "audio/beep.wav"] fadein 0.5
     queue music "audio/beep.wav" noloop
+    $ preferences.emphasize_audio = True
     voice "beep"
     e "A voiced line."
     voice sustain
     e "The voice carries on."
+    $ preferences.emphasize_audio = False
     call screen voice_prefs
     $ preferences.transitions = 0
     scene bg room with dissolve
@@ -249,6 +264,33 @@ label celebrate:
 label greet(name, polite=True):
     if polite:
         e "Nice to meet you, [name]."
+    return
+
+# renpy.jump out of a python block: its finally runs and the generator it
+# left paused is closed.
+label drift:
+    python:
+        trail = []
+        def drift_gen():
+            try:
+                yield 1
+                yield 2
+            finally:
+                trail.append("closed")
+        def wander():
+            g = drift_gen()
+            next(g)
+            try:
+                renpy.jump("drift_done")
+            finally:
+                trail.append("left")
+        wander()
+        trail.append("not reached")
+    e "Not reached."
+    return
+
+label drift_done:
+    e "Jumped out of a python block; trail [trail]."
     return
 
 translate french strings:

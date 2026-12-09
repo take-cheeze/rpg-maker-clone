@@ -422,6 +422,52 @@ assert "Renpy::PyTask waits on locals, as values, in generators and in a sorted(
   assert_equal [7, 2, [0, 1], [1, 3]], [st["a"], st["x"], st["got"], st["s"]]
 end
 
+assert "Renpy::PyRef Characters and transitions as values, called through the task's say" do
+  st = { "e" => Renpy::PyRef.new(:character, "e") }
+  said = []
+  say = lambda do |ch, args, kw, _scope|
+    lambda do
+      said.push([ch.src, args, kw])
+      false
+    end
+  end
+  hook = lambda { |_code, _scope| nil }
+  task = Renpy::PyTask.new([[0, "def f(who, t):"], [4, "who('hi', interact=False)"], [4, "return t"],
+                            [0, "got = f(e, Dissolve(0.5, alpha=True))"], [0, "n = narrator"], [0, "w = wipeleft"],
+                            [0, "r = repr(MultipleTransition([False, dissolve, True]))"]], st, hook, nil, say)
+  assert_false task.resume
+  assert_equal [["e", ["hi"], [["interact", false]]]], said.map { |s, a, k| [s, a, k.to_a] }
+  assert_equal "Dissolve(0.5, alpha=True)", st["got"].src
+  assert_equal [true, "narrator", "wipeleft"], [st["n"].character?, st["n"].src, st["w"].src]
+  assert_equal "MultipleTransition([False, dissolve, True])", st["r"]
+end
+
+assert "Renpy::PyTask#abandon runs finally blocks and closes the generators it left paused" do
+  st = {}
+  hook = lambda do |code, _scope|
+    code == "wait()" ? lambda { true } : nil
+  end
+  task = Renpy::PyTask.new([[0, "trail = []"],
+                            [0, "def gen(tag):"], [4, "try:"], [8, "yield tag"], [8, "yield tag"],
+                            [4, "finally:"], [8, "trail.append(tag)"],
+                            [0, "keep = gen('kept')"], [0, "next(keep)"],
+                            [0, "def run():"], [4, "g = gen('local')"], [4, "next(g)"],
+                            [4, "try:"], [8, "wait()"], [4, "except BaseException:"], [8, "trail.append('caught')"],
+                            [4, "finally:"], [8, "trail.append('run')"],
+                            [0, "run()"], [0, "trail.append('after')"]], st, hook)
+  assert_true task.resume
+  local = task.gens[1]
+  task.abandon("test")
+  # No except takes the abandonment; the finally runs, then the paused
+  # generator the store does not hold is closed.
+  assert_equal %w[run local], st["trail"]
+  assert_equal [true, nil, nil], [local.done, local.fiber, local.body]
+  assert_false st["keep"].done
+  assert_equal [], task.gens
+  assert_false task.resume
+  assert_false Renpy::Python.in_function?
+end
+
 assert "Renpy::Python yield expressions, close() and throw()" do
   st = {}
   Renpy::Python.run([[0, "def acc():"], [4, "total = 0"], [4, "while True:"], [8, "total += yield"], [8, "out.append(total)"],
@@ -1287,12 +1333,22 @@ assert "Bars read static and variable values; adjusting one is a SetVariable" do
   assert_true ctx[:notes].include?("bar AnimatedValue: drawn at its value, not animated")
 end
 
+assert "FieldValue bars set a named object's field" do
+  src = "screen s():\n    bar value FieldValue(persistent, \"zoom\", 10, step=1)\n    bar value FieldValue(f(), \"x\", 1)\n"
+  items, ctx = element_items(src, { "persistent.zoom" => 3 })
+  assert_equal ["persistent.zoom", 3, 10, 1], [items[0].extra[:var], items[0].extra[:value], items[0].extra[:range], items[0].extra[:step]]
+  assert_equal %q(SetVariable('persistent.zoom', 4)), Renpy.screen_bar_action(items[0].extra, 1)
+  assert_nil items[1].extra[:var]
+  assert_true ctx[:notes].any? { |n| n.include?("needs a named object and a field string") }
+end
+
 assert "input shows its value; without one it returns its default" do
   src = "screen s():\n    input value VariableInputValue(\"who\") length 3\n    input default \"a1b2\" allow \"ab\"\n"
   items, ctx = element_items(src, { "who" => "Alexander" })
   assert_equal [[:text, "Ale", nil], [:button, "ab", "Return('ab')"]], items.map { |it| [it.kind, it.text, it.action] }
   assert_true ctx[:notes].include?("input: shows \"Ale\"; typing edits it")
-  assert_equal ["input:2", [false, "who"], [nil, "{}", 3]], [items[0].extra[:input], items[0].extra[:var], items[0].extra[:entry]]
+  assert_equal ["input:2", [:store, "who"], [nil, "{}", 3, nil, false, 0, nil]],
+               [items[0].extra[:input], items[0].extra[:var], items[0].extra[:entry]]
 end
 
 assert "button blocks, on events and at transforms" do
@@ -1347,6 +1403,61 @@ assert "TextEntry edits with backspace and enter inside length, allow and exclud
   assert_equal "\u3042\u3044", e.text
   e.feed("\b")
   assert_equal "\u3042", e.text
+end
+
+assert "TextEntry caret, mask, multiline and pixel width" do
+  e = Renpy::TextEntry.new("h\u00e9llo", nil, "", nil)
+  assert_equal 5, e.caret
+  assert_true e.key(:left)
+  e.key(:left)
+  e.feed("X\b\bZ")
+  assert_equal ["h\u00e9Zlo", 3], [e.text, e.caret]
+  assert_true e.key(:delete)
+  assert_equal "h\u00e9Zo", e.text
+  assert_true e.key(:home)
+  assert_false e.key(:left)
+  e.key(:end)
+  assert_false e.key(:right)
+  assert_false e.key(:up)
+  # Enter ends a single-line entry even with Shift.
+  e.feed("\n", true)
+  assert_true e.done?
+  e = Renpy::TextEntry.new("ab\ncd", nil, "", nil, "*", true)
+  assert_equal ["ab\ncd", "**\n**", true], [e.text, e.shown, e.multiline?]
+  assert_true e.key(:up)
+  assert_equal [2, "**"], [e.caret, e.shown_before]
+  e.feed("\n", true)
+  assert_equal ["ab\n\ncd", false], [e.text, e.done?]
+  e.key(:down)
+  assert_equal 4, e.caret
+  e.feed("\r")
+  assert_true e.done?
+  assert_equal "ab", Renpy::TextEntry.new("a\nb", nil, "", nil).text
+  e = Renpy::TextEntry.new("abcdef", nil, "", nil)
+  e.fit!(lambda { |s| s.size <= 4 })
+  assert_equal ["abcd", 4], [e.text, e.caret]
+  e.key(:home)
+  assert_false e.feed("z")
+  e.caret = 99
+  assert_equal 4, e.caret
+end
+
+assert "input values: field, dict, default focus, returnable and mask" do
+  cls = Renpy::PyClass.new("C", nil, {}, nil)
+  obj = Renpy::PyInstance.new(cls)
+  obj.attrs["name"] = "Zed"
+  store = { "o" => obj, "d" => { "k" => "dv" } }
+  src = "screen s():\n    input value FieldInputValue(o, \"name\") mask \"*\"\n" \
+        "    input value DictInputValue(d, \"k\", default=False, returnable=True)\n" \
+        "    input value Bogus(1)\n"
+  items, ctx = element_items(src, store)
+  assert_equal [[:text, "***", nil], [:button, "dv", "Return('dv')"], [:text, "", nil]],
+               items.map { |it| [it.kind, it.text, it.action] }
+  assert_equal [[:field, obj, "name"], "Zed", true], [items[0].extra[:var], items[0].extra[:raw], items[0].extra[:focus]]
+  assert_equal [:dict, store["d"], "k"], items[1].extra[:var]
+  assert_false items[1].extra[:focus]
+  assert_true ctx[:notes].include?("input value Bogus(1): not supported; shows its default")
+  assert_true ctx[:notes].include?("input: #{Renpy::TextEntry::KEYS_NOTE}")
 end
 
 assert "Renpy::Script reads style statements into a table with inheritance" do
@@ -1498,9 +1609,21 @@ assert "Renpy preferences: values, Preference actions and bars" do
   assert_equal ["skip_unseen", false], Renpy.preference_target(store, "skip", "seen messages")
   assert_equal ["afm_after_click", true], Renpy.preference_target(store, "auto-forward after click", "enable")
   assert_equal ["text_cps", 40], Renpy.preference_target(store, "text speed", 40)
-  assert_nil Renpy.preference_target(store, "emphasize audio", "enable")
+  assert_equal ["emphasize_audio", true], Renpy.preference_target(store, "emphasize audio", "enable")
+  assert_equal ["self_voicing", "clipboard"], Renpy.preference_target(store, "clipboard voicing", "toggle")
+  assert_equal ["show_empty_window", false], Renpy.preference_target(store, "show empty window", "toggle")
+  assert_equal ["gl_tearing", true], Renpy.preference_target(store, "gl tearing", true)
+  assert_equal ["gl_framerate", nil], Renpy.preference_target(store, "gl framerate", nil)
+  assert_equal ["font_size", 1.5], Renpy.preference_target(store, "font size", 3)
+  assert_nil Renpy.preference_target(store, "display", 2.0)
   assert_true Renpy.pref_name?("mixer voice mute")
-  assert_false Renpy.pref_name?("gl powersave")
+  assert_true Renpy.pref_name?("gl powersave")
+  assert_false Renpy.pref_name?("accessibility menu")
+  assert_equal 1.0, Renpy.emphasize_gain(store)
+  store["persistent._preferences.emphasize_audio"] = true
+  assert_equal 0.8, Renpy.emphasize_gain(store)
+  assert_equal [0.5, 1.0, 0.0], [Renpy.pref_bar("font size", store)[:value], Renpy.pref_bar("font size", store)[:range],
+                                 Renpy.pref_bar("self voicing volume drop", store)[:offset]]
   assert_equal ["mute:music", true], Renpy.preference_target(store, "music mute", "toggle")
   assert_equal ["mute:all", true], Renpy.preference_target(store, "all mute", "enable")
   assert_equal ["volume:main", 0.5], Renpy.preference_target(store, "main volume", 0.5)
