@@ -1,5 +1,5 @@
 /* The memory of the Wio Terminal's ATSAMD51P19 (512 KiB flash at 0, 192 KiB SRAM at 0x20000000), for the test ELF that
- * tests/mrbbc/wio/build.sh --elf links and qemu-system-arm -M mps2-an386 runs (that board has more memory at the same
+ * app/wio/mrbbc/build.sh --elf links and qemu-system-arm -M mps2-an386 runs (that board has more memory at the same
  * addresses: the program is held to the Wio's). startup.c is the vector table and the reset handler. The heap (newlib's
  * malloc) grows from `end` up to mrbbc_wio_heap_limit, below the main stack (MRBBC_WIO_STACK, 24 KiB, at the top of the
  * SRAM); startup.c's _sbrk checks that limit instead of the stack pointer, which is in the heap while a fiber runs. */

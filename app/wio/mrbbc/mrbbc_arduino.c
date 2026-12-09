@@ -1,6 +1,6 @@
-/* The Arduino API for a Ruby program lowered by tools/mrbbc (mrbbc_arduino.h; docs/notes/mrbbc-pathb.md, "An Arduino sketch
- * for the Wio"): native methods (mrbrt.h, MRBBC_NATIVE_ID_BASE) that call the Arduino core's C functions. The core (the
- * Seeed SAMD core of the Wio Terminal) defines them with C linkage; the test image links tests/mrbbc/wio/arduino_stubs.c
+/* The Arduino API for a Ruby program lowered by nfcxx's tools/mrbbc (mrbbc_arduino.h; docs/mrbbc.md, "Arduino sketches on
+ * the Wio"): native methods (mrbrt.h, MRBBC_NATIVE_ID_BASE) that call the Arduino core's C functions. The core (the
+ * Seeed SAMD core of the Wio Terminal) defines them with C linkage; the test image links app/wio/mrbbc/arduino_stubs.c
  * instead. C99.
  *
  * The Ruby side: the Arduino C API's own names, as GR-CITRUS's mruby firmware has them (a call without a receiver:

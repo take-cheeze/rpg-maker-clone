@@ -1,10 +1,10 @@
-/* The test image's Arduino core and sketch (tests/mrbbc/wio/build.sh --arduino --elf; arduino_test.sh): stubs of the
+/* The test image's Arduino core and sketch (app/wio/mrbbc/build.sh --arduino --elf; arduino_test.sh): stubs of the
  * functions mrbbc_arduino.c calls, which print each call on stdout (semihosting on qemu) and keep a pretend board, and a
  * main that does what a sketch does: setup() once, then loop() over and over, here three times. Each loop() runs the Ruby
  * program with mrbbc_run_status, so an uncaught error comes back as a status with its class and message (printed here), an
  * exit or exit! as MRBBC_RUN_EXIT with its status, and the next loop() runs; the last loop() halts. It also defines the
  * sketch's serial shims, with a scripted input. Only for the test: on a board the Arduino core defines the functions and
- * the sketch is the one of docs/notes/mrbbc-pathb.md. C99. */
+ * the sketch is the one of docs/mrbbc.md. C99. */
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>

@@ -1,5 +1,5 @@
-# Serial and exit through the Arduino binding (tests/mrbbc/wio/mrbbc_arduino.c), run by arduino_stubs.c's loop() three
-# times (tests/mrbbc/wio/arduino_test.sh). The stubs print each write to the serial port as a C string ([Serial "..."]) and
+# Serial and exit through the Arduino binding (app/wio/mrbbc/mrbbc_arduino.c), run by arduino_stubs.c's loop() three
+# times (app/wio/mrbbc/arduino_test.sh). The stubs print each write to the serial port as a C string ([Serial "..."]) and
 # feed "hi\n" to Serial.read. The first run leaves with exit!(5) (no ensure clause runs), the second with exit 3 from inside
 # a block of a method (the ensure clauses run, no rescue takes it), and the third runs to its end: mrbbc_run_status returns
 # MRBBC_RUN_EXIT for the first two, and the loop() goes on.

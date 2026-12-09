@@ -2,26 +2,34 @@
 # A Ruby program for the Seeed Wio Terminal (ATSAMD51P19: Cortex-M4F, Thumb-2, 512 KiB flash, 192 KiB SRAM, newlib):
 # mrbc_rb compiles it to RITE bytecode, mrbbc_lower --pointer=4 lowers it for ILP32, scripts/pathb-c-emit.rb writes it as
 # C, and arm-none-eabi-gcc builds that, the runtime (tests/mrbbc/runtime/mrbrt.c) and Onigmo (the Regexp, cross-built
-# once for the Cortex-M4F) for -mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 (docs/notes/mrbbc-pathb.md,
-# "Wio Terminal").
+# once for the Cortex-M4F) for -mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 (3rd/nfcxx/docs/notes/
+# mrbbc-pathb.md, "The Wio Terminal"). The lowering, the C emitter and the runtime are nfcxx's (NFCXX_DIR, default
+# 3rd/nfcxx; the paths above are inside it).
 #
-#   tests/mrbbc/wio/build.sh [--arduino] [--elf] PROGRAM.rb OUTDIR
+#   app/wio/mrbbc/build.sh [--arduino] [--elf] PROGRAM.rb OUTDIR
 #
 # OUTDIR gets NAME.c (the program as C), NAME.o (its object: the entry is `void mrb_irep_0(MV *ret)`, run by mrbbc_run),
 # mrbrt.o (the runtime) and libonigmo.a: the files an Arduino sketch or a PlatformIO project links (with -lm). With --elf
 # it also links NAME.elf, a test image for qemu-system-arm -M mps2-an386 with semihosting (startup.c and wio.ld hold it
-# to the Wio's flash and SRAM; tests/mrbbc/wio/qemu.sh runs it), and prints its size.
+# to the Wio's flash and SRAM; app/wio/mrbbc/qemu.sh runs it), and prints its size.
 # --arduino gives the program the Arduino API (mrbbc_arduino.c: pinMode, digitalWrite, ..., HIGH, LED_BUILTIN, Serial):
 # the lowering takes its eight functions and Serial's seven methods as native methods, and OUTDIR also gets
 # mrbbc_arduino.o, which calls the Arduino core's functions and the sketch's serial shims (the sketch runs
 # mrbbc_arduino_init before mrb_irep_0). With --elf the image's core and sketch are
 # arduino_stubs.c (stubs that print each call, and a setup()/loop() main) instead of the runtime's driver.c.
 # MRBBC_VALUE is the value layout (4, the default here: a 32-bit word; or 8 or 16); WIO_CFLAGS adds compile flags (the
-# default optimization is -Os); MRBC names the Ruby compiler (bc2cpp/tools/mrbc_rb/bin/mrbc_rb).
+# default optimization is -Os); MRBC names the Ruby compiler (tools/mrbc_rb/bin/mrbc_rb, which needs bundle exec's Prism).
+# The lowering and Onigmo are built once under build/wio-mrbbc (WIO_MRBBC_WORK).
 set -eu
 root=$(cd "$(dirname "$0")/../../.." && pwd)
-here=$root/tests/mrbbc/wio
-rt=$root/tests/mrbbc/runtime
+here=$root/app/wio/mrbbc
+nfcxx=${NFCXX_DIR:-$root/3rd/nfcxx}
+rt=$nfcxx/tests/mrbbc/runtime
+work=${WIO_MRBBC_WORK:-$root/build/wio-mrbbc}
+# onigmo.sh's default tarball is in nfcxx's own submodule; this repository has the same one
+if [ -z "${MRBBC_ONIGMO_TAR:-}" ] && [ -f "$root/3rd/mruby-onig-regexp/onigmo-6.2.0.tar.gz" ]; then
+  export MRBBC_ONIGMO_TAR=$root/3rd/mruby-onig-regexp/onigmo-6.2.0.tar.gz
+fi
 elf=0
 arduino=0
 while [ $# -gt 0 ]; do
@@ -40,7 +48,7 @@ rb=$1
 out=$2
 name=$(basename "$rb" .rb)
 VALUE=${MRBBC_VALUE:-4}
-MRBC=${MRBC:-$root/bc2cpp/tools/mrbc_rb/bin/mrbc_rb}
+MRBC=${MRBC:-$nfcxx/bc2cpp/tools/mrbc_rb/bin/mrbc_rb}
 export MRBC_FALLBACK=${MRBC_FALLBACK:-/nonexistent}
 CC=arm-none-eabi-gcc
 CPU="-mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16"
@@ -49,8 +57,8 @@ command -v "$CC" > /dev/null || { echo "wio: needs $CC (Debian/Ubuntu: gcc-arm-n
 mkdir -p "$out"
 
 # the lowering, built once (rebuilt when a source is newer)
-lower=$root/build/mrbbc/mrbbc_lower
-src=$root/tools/mrbbc
+lower=$work/mrbbc_lower
+src=$nfcxx/tools/mrbbc
 if [ ! -x "$lower" ] || [ -n "$(find "$src" -newer "$lower" -name '*.[ch]pp' | head -n 1)" ]; then
   mkdir -p "$(dirname "$lower")"
   c++ -std=c++17 -O2 -Wall -Wextra -Werror -I"$src" -o "$lower" "$src/mrb_rite.cpp" "$src/mrb_lower.cpp" \
@@ -60,10 +68,10 @@ fi
 # tables (onigmo.sh, MRBBC_ONIGMO_NO_UNICODE_PROPERTIES): with them the library alone is past the 512 KiB flash.
 # MRBBC_WIO_UNICODE_PROPERTIES=1 keeps them (for a part with more flash).
 if [ "${MRBBC_WIO_UNICODE_PROPERTIES:-0}" = 1 ]; then
-  onig_dir=$root/build/mrbbc-onigmo-m4f-full
+  onig_dir=$work/onigmo-m4f-full
   small=0
 else
-  onig_dir=$root/build/mrbbc-onigmo-m4f
+  onig_dir=$work/onigmo-m4f
   small=1
 fi
 onig_out=$(MRBBC_ONIGMO_HOST=arm-none-eabi CFLAGS="-Os $CPU -ffunction-sections -fdata-sections" \
@@ -82,7 +90,7 @@ if [ "$arduino" -eq 1 ]; then
 fi
 # shellcheck disable=SC2086
 "$lower" --value="$VALUE" --pointer=4 $native "$out/$name.rite" > "$out/$name.ir"
-"$root/scripts/mrb.rb" "$root/scripts/pathb-c-emit.rb" "$out/$name.ir" > "$out/$name.c"
+ruby "$nfcxx/scripts/pathb-c-emit.rb" "$out/$name.ir" > "$out/$name.c"
 # shellcheck disable=SC2086
 $CC $CFLAGS -DMRBBC_VALUE="$VALUE" -I"$rt" -c -o "$out/$name.o" "$out/$name.c"
 # shellcheck disable=SC2086

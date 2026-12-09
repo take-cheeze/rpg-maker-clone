@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# The Arduino binding and the run status on the Wio route: builds each tests/mrbbc/wio/arduino/NAME.rb with
+# The Arduino binding and the run status on the Wio route: builds each app/wio/mrbbc/arduino/NAME.rb with
 # build.sh --arduino --elf (the binding mrbbc_arduino.c, and arduino_stubs.c as the board's core and the sketch: stubs that
 # print each call, and a setup()/loop() main that runs the program with mrbbc_run_status three times), runs it on qemu
 # (qemu.sh), and compares its stdout with arduino/NAME.expected; the run must exit 0 with nothing on stderr (no uncaught
 # error is printed, and none ends the run).
 #
-#   tests/mrbbc/wio/arduino_test.sh
+#   app/wio/mrbbc/arduino_test.sh
 # MRBBC_VALUE is the value layout (4, the default, 8 or 16). Exit 77 (skip) without arm-none-eabi-gcc or qemu-system-arm.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)

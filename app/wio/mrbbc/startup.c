@@ -1,11 +1,11 @@
-/* The start of the Wio test ELF (tests/mrbbc/wio/build.sh --elf; wio.ld): the Cortex-M vector table and a reset handler
+/* The start of the Wio test ELF (app/wio/mrbbc/build.sh --elf; wio.ld): the Cortex-M vector table and a reset handler
  * that copies .data, zeroes .bss, turns the FPU on (the code is built for -mfloat-abi=hard), opens newlib's semihosting
  * streams (librdimon: stdout, stderr and exit reach the host through qemu-system-arm -semihosting) and runs main, the
- * runtime's driver (tests/mrbbc/runtime/driver.c). A fault prints its name and exits with status 3 instead of hanging.
+ * runtime's driver (3rd/nfcxx/tests/mrbbc/runtime/driver.c). A fault prints its name and exits with status 3 instead of hanging.
  * The heap's break is this file's (the ELF is linked with -Wl,--wrap=_sbrk): librdimon's _sbrk refuses to grow the heap past
  * the stack pointer, which is inside the heap while a fiber runs (a fiber's stack is malloc'd), so a fiber could not allocate;
  * here the limit is wio.ld's mrbbc_wio_heap_limit, the bottom of the main stack.
- * On a real Wio Terminal the Arduino core is the start-up code instead (docs/notes/mrbbc-pathb.md, "Wio Terminal"). C99. */
+ * On a real Wio Terminal the Arduino core is the start-up code instead (docs/mrbbc.md). C99. */
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>

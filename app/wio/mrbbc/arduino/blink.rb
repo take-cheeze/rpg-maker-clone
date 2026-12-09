@@ -1,5 +1,5 @@
-# A blink sketch through the Arduino binding (tests/mrbbc/wio/mrbbc_arduino.c), run by arduino_stubs.c's loop() three
-# times (tests/mrbbc/wio/arduino_test.sh). The globals live on between the runs. The first run's error and the third's are
+# A blink sketch through the Arduino binding (app/wio/mrbbc/mrbbc_arduino.c), run by arduino_stubs.c's loop() three
+# times (app/wio/mrbbc/arduino_test.sh). The globals live on between the runs. The first run's error and the third's are
 # not rescued: mrbbc_run_status hands them to the loop(), which goes on.
 class LevelError < StandardError; end
 

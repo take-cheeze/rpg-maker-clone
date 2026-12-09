@@ -10,6 +10,7 @@ on:
       - 3rd/mruby-stringio
       - Gemfile*
       - scripts/mrbbc/**
+      - app/wio/mrbbc/**
       - mruby-lcf/mrblib/lcf.rb
       - mruby-lcf/src/**
       - mruby-lcf/cp932_to_unicode.rb
@@ -53,3 +54,25 @@ jobs:
         env:
           MRBBC_VALUES: ${{ matrix.value }}
         run: bundle exec ruby scripts/mrbbc/engine_check.rb
+
+  # The Wio's Arduino binding and run status (app/wio/mrbbc): each program built for the Cortex-M4F and run on
+  # qemu-system-arm, value 4 and 8.
+  wio-arduino:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check out the compiler and Onigmo
+        run: git submodule update --init --depth 1 3rd/nfcxx 3rd/mruby-onig-regexp
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.4'
+          bundler-cache: true
+      - name: Install the Arm toolchain and qemu
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi qemu-system-arm
+      - name: Run the Arduino programs on qemu
+        run: |
+          bundle exec app/wio/mrbbc/arduino_test.sh
+          MRBBC_VALUE=8 bundle exec app/wio/mrbbc/arduino_test.sh
