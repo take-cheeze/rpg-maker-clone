@@ -48,7 +48,7 @@ run_engine() {
     "--server-args=-screen 0 640x480x24" \
     "$BIN" --test_play "$@" --timeout_ms=6000 \
     --game_dir "$BED" 2>&1)" || RC=$?
-  echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-AT|RENPY-ATL|RENPY-WRAP|RENPY-OVERFLOW|RENPY-HIDE|RENPY-WITH|RENPY-MOVE|RENPY-SAVE|RENPY-CONTINUE|RENPY-LOAD|RENPY-SLOTS|RENPY-RESTORE|RENPY-NVL|RENPY-IF|RENPY-WHILE|RENPY-VAR|RENPY-PY|RENPY-PERSISTENT|RENPY-SPEAKER|RENPY-SCREEN|RENPY-PAUSE|RENPY-WINDOW|RENPY-TEXT|RENPY-IMAGE|RENPY-LABEL|RENPY-CALL|RENPY-MENU|RENPY-SIDE|RENPY-CPS|RENPY-INPUT|RENPY-STYLE|RENPY-AUDIO|RENPY-ATTR|RENPY-ANIM' || true
+  echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-AT|RENPY-ATL|RENPY-WRAP|RENPY-OVERFLOW|RENPY-HIDE|RENPY-WITH|RENPY-MOVE|RENPY-SAVE|RENPY-CONTINUE|RENPY-LOAD|RENPY-SLOTS|RENPY-RESTORE|RENPY-NVL|RENPY-IF|RENPY-WHILE|RENPY-VAR|RENPY-PY|RENPY-PERSISTENT|RENPY-SPEAKER|RENPY-SCREEN|RENPY-PAUSE|RENPY-WINDOW|RENPY-TEXT|RENPY-IMAGE|RENPY-LABEL|RENPY-CALL|RENPY-MENU|RENPY-SIDE|RENPY-CPS|RENPY-INPUT|RENPY-STYLE|RENPY-AUDIO|RENPY-ATTR|RENPY-ANIM|RENPY-LAYER' || true
 }
 
 if [ "$MODE" = "continue" ]; then
@@ -205,6 +205,15 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -qF '[RENPY-IMAGE] sprite blush: layers game/images/eileen happy.png + transform' || { echo "boot_check: layeredimage not composed; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-AT] sprite bob(0.25) 314,688' || { echo "boot_check: transform parameter not bound; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-ANIM] blinker: 2 frames' || { echo "boot_check: ATL image not started; full output:"; echo "$OUT"; exit 1; }
+  # A say's attributes on a hidden tag are remembered for the next show; an
+  # ambiguous show is skipped; show layer and camera transform the master
+  # layer; a rotated image is placed by its rotate box.
+  echo "$OUT" | grep -qF '[RENPY-ATTR] eileen (remembered sad) -> eileen sad' || { echo "boot_check: remembered attributes not shown; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF "[RENPY] show: Showing 'lucy happy' is ambiguous, possible images include: lucy happy coat, lucy happy hat; not shown" || { echo "boot_check: ambiguous show not reported; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-LAYER] master show layer: origin -64,-36 zoom 1.1 rotate 0 alpha 1' || { echo "boot_check: show layer not applied; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-LAYER] master camera: origin -52,-36 zoom 1.1 rotate 0 alpha 1' || { echo "boot_check: camera not applied; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-LAYER] master camera cleared' || { echo "boot_check: camera not cleared; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-AT] tilted left 8,684' || { echo "boot_check: rotated image not placed by its box; full output:"; echo "$OUT"; exit 1; }
 else
   echo "$OUT" | grep -q '\[RENPY-SCENE\] start' || { echo "boot_check: no start scene; full output:"; echo "$OUT"; exit 1; }
   # The line is "[greeting].", set by the sample's init python block.

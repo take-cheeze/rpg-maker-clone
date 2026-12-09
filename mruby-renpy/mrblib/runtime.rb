@@ -377,6 +377,7 @@ class RenpyVN
     end
 
     def update
+      unplace_layers
       @atl.each do |tag, player|
         apply_atl(@shown[tag], player.advance(Renpy::ATL::FRAME)) unless player.done?
       end
@@ -417,6 +418,7 @@ class RenpyVN
         end
       end
       sync_overlays
+      place_layers
       @viewport.update
     end
 
@@ -1398,6 +1400,9 @@ class RenpyVN
             @waiting = true
             return
           end
+        when :show_layer, :camera
+          show_layer(s.kind, s.text.to_s, s.who)
+          @pc = next_pc(@pc)
         when :show_screen
           show_screen(s.text, s.who)
           @pc = next_pc(@pc)
@@ -1449,7 +1454,7 @@ class RenpyVN
     # snap_to_bitmap draws the current sprite tree, so this is the screen
     # before the change about to run; nil where the backend cannot capture.
     def snap_old
-      @trans_old = RGSS::Graphics.snap_to_bitmap
+      @trans_old = layers_placed { RGSS::Graphics.snap_to_bitmap }
       @trans_pos = sprite_snapshot
     end
 
@@ -1831,8 +1836,9 @@ class RenpyVN
       ya = spec[2]["yalign"]
       return if xa.nil? && ya.nil?
       b = spr.bitmap
-      x = xa.nil? ? nil : ((RGSS::Graphics.width - b.width) * xa).round
-      y = ya.nil? ? nil : ((RGSS::Graphics.height - b.height) * ya).round
+      pw, ph = placed_size(tag, b)
+      x = xa.nil? ? nil : ((RGSS::Graphics.width - pw) * xa + (pw - b.width) / 2.0).round
+      y = ya.nil? ? nil : ((RGSS::Graphics.height - ph) * ya + (ph - b.height) / 2.0).round
       spr.x = x unless x.nil?
       spr.y = y unless y.nil?
       $stderr.puts "[RENPY-AT] #{tag} image align #{x.nil? ? 'x' : x},#{y.nil? ? 'y' : y}"
@@ -1870,6 +1876,7 @@ class RenpyVN
         return
       end
       name = show_name(name, tag)
+      return if name.nil?
       art, rel, spec = image_bitmap(name, "show")
       return if art.nil?
       begin
@@ -1926,6 +1933,7 @@ class RenpyVN
         label = t.include?(":") ? "#{tag} (show block)" : "#{tag} #{t}"
         from = Renpy::TRANSFORMS.key?(prev) ? prev : "default"
         player = Renpy::ATL.new(instrs, label, w, h, b.width, b.height, from)
+        player.base_rotate(@turned[tag]) unless (@turned || {})[tag].nil?
         @atl[tag] = player
         apply_atl(spr, player.advance(0.0))
         x, y = player.sprite
@@ -1935,7 +1943,7 @@ class RenpyVN
       spr.zoom_x = 1.0
       spr.zoom_y = 1.0
       spr.opacity = 255
-      x, y = Renpy.place(t, b.width, b.height, w, h)
+      x, y = place_turned(tag, t, b, w, h)
       spr.x = x
       spr.y = y
       $stderr.puts "[RENPY-AT] #{tag} #{t} #{x},#{y}"
@@ -1957,6 +1965,7 @@ class RenpyVN
       @shown_rel.delete(tag)
       @shown_at.delete(tag)
       @atl.delete(tag)
+      forget_tag(tag)
       if spr.nil?
         $stderr.puts "[RENPY] hide: nothing showing for #{tag.inspect}"
       else
@@ -1971,6 +1980,7 @@ class RenpyVN
       @shown_rel = {}
       @shown_at = {}
       @atl = {}
+      forget_scene
     end
   end
 end

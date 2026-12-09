@@ -988,8 +988,13 @@
   properties are logged, not applied); `Character(image=)` shows its `side`
   image. Say attributes (`e happy "..."`, `e @ sad "..."`, `-attr`) and `show`
   swap a shown image's attributes as Ren'Py does, and a say takes `with`.
+  A say's attributes on a hidden tag pick its side image and the next `show`;
+  an ambiguous `show` is logged and skipped.
   `transform t(x=0.5):` takes arguments (`at t(0.2)`); ATL also sets `rotate`
-  and `crop`. `Movie` is logged, not drawn.
+  (placed by its rotate box), `xoffset`/`yoffset` and `crop`.
+  `show layer master at t` and `camera at t` (or an ATL block) move, zoom,
+  turn and fade the background and sprites; other layers are logged.
+  `Movie` is logged, not drawn.
 
 ### Window title
 - The window is named after the game that is running, so the desktop (and the
