@@ -37,7 +37,7 @@ extern "C" void rgss_audio_install_backend(const RgssAudioBackend* backend) {
 }
 
 // C-major scale, one octave up and down, 120 bpm quarter notes. Generated
-// offline (scripts/wio/gen_test_melody.py writes these bytes); a single
+// offline (scripts/wio/gen_test_melody.rb writes these bytes); a single
 // track, one tempo, no SysEx -- the same shape real game BGMs take.
 const uint8_t kTestMelody[] = {
     0x4d, 0x54, 0x68, 0x64, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x01,

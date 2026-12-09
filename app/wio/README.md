@@ -66,7 +66,7 @@ board's 4 MB QSPI flash. A `wio` link writes two images, and the board needs bot
 
 The bootloader cannot write the QSPI flash. To program it:
 
-1. Copy `firmware_qspi.bin` to the microSD card as `/qspi.bin` (a card reader, or `scripts/wio/sd_upload.py`).
+1. Copy `firmware_qspi.bin` to the microSD card as `/qspi.bin` (a card reader, or `scripts/wio/sd_upload.rb`).
 2. `pio run -e wio_qspi_flash -t upload`, then wait for `DONE verified` on the serial monitor.
 3. `pio run -e wio -t upload`.
 
@@ -149,7 +149,7 @@ the LCD, to check the buttons.
    `scripts/wio/profile_report.rb LOG .pio/build/wio/firmware.elf [--slow MS]` ranks where the time went. `[SDIO]`
    lines count each frame's card reads and seeks per file.
    `shot N` writes the panel to `/rpg2k/shot_N.bmp` at frame N (16-bit BMP). The card loader's `GET <path>`
-   sends the file back over USB (`scripts/wio/sd_get.py`).
+   sends the file back over USB (`scripts/wio/sd_get.rb`).
    For an unattended run, put `/rpg2k/wio_scenario.txt` on the card: `mute` (silence the buzzer), `map ID X Y`
    or `battle TROOP` (start there, no title), `frames N` (stop after N frames with `[Wio] SCENARIO DONE`), `shot N`.
 4. **First boot.** The LCD lists the boot steps and where the game comes from (`Game: SD card /rpg2k`). The first
@@ -222,11 +222,11 @@ emulator instead of flashing a board. Renode is not a repo dependency: build it 
 `pio run -e wio_sd_upload -t upload` flashes a throwaway loader that writes
 files to the microSD card over the USB-CDC serial connection, for a dev machine
 with no way to pull the card out and mount it. Drive it with
-`scripts/wio/sd_upload.py`:
+`scripts/wio/sd_upload.rb`:
 
 ```sh
 pio run -e wio_sd_upload -t upload
-scripts/wio/sd_upload.py GAME_DIR:/rpg2k .pio/build/wio/firmware_qspi.bin:/qspi.bin
+scripts/wio/sd_upload.rb GAME_DIR:/rpg2k .pio/build/wio/firmware_qspi.bin:/qspi.bin
 pio run -e wio -t upload        # reflash the game afterwards
 ```
 

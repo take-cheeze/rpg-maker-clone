@@ -3,7 +3,7 @@
 # SD card model and a ready-to-include .repl snippet
 # that wires it onto sercom6_spi -- the emulated equivalent of exporting a
 # map and copying it onto a real microSD card
-# (app/wio/renode/README.md's other half is how scripts/wio/sd_upload.py
+# (app/wio/renode/README.md's other half is how scripts/wio/sd_upload.rb
 # does the same thing for real hardware).
 #
 # Needs mkfs.vfat/mkfs.fat and mtools' mcopy/mmd. If neither is on PATH,

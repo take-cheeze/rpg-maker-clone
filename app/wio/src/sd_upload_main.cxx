@@ -2,7 +2,7 @@
 // board's microSD card over the same USB-CDC serial connection used for
 // flashing, for dev machines with no card reader to pull the card into.
 // It plays no role in running a game and is not meant to stay flashed:
-// run it, push files with scripts/wio/sd_upload.py, then reflash wio.
+// run it, push files with scripts/wio/sd_upload.rb, then reflash wio.
 //
 // Line protocol over Serial, one request at a time:
 //   PING\n                 -> "PONG SD_OK\n" or "PONG SD_FAIL\n"
@@ -262,7 +262,7 @@ void handle_put(const String& rest) {
   while (remaining > 0) {
     size_t chunk = remaining < sizeof(buf) ? remaining : sizeof(buf);
     // A short transfer that ends on a 64-byte USB packet boundary can stall
-    // in the CDC receive path; it comes one byte short (sd_upload.py does the
+    // in the CDC receive path; it comes one byte short (sd_upload.rb does the
     // same split).
     if (chunk < sizeof(buf) && chunk % 64 == 0)
       --chunk;

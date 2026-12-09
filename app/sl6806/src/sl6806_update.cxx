@@ -1,5 +1,5 @@
 // UPDATE: a new firmware over the USB serial port, with no power cycle
-// (scripts/sl6806/serial_upload.py). A "sl6806-update" line on the port stops
+// (scripts/sl6806/serial_upload.rb). A "sl6806-update" line on the port stops
 // the game and hands the port to this protocol; the flash is written through
 // the boot ROM's own flash driver, and a restart enters the new RAM payload as
 // the boot ROM would, its flash writes through sl6806_flash.h. The whole object

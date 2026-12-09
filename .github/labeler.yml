@@ -130,7 +130,7 @@
           - "cmake/emscripten-probe-cache.cmake"
           - "scripts/*emscripten*"
           - "scripts/gen/emscripten_probe_cache.rb"
-          - "scripts/serve.py"
+          - "scripts/serve.rb"
           - "docs/deploy.md"
           - "docs/cors-proxy.md"
 
