@@ -461,6 +461,12 @@ assert "Renpy::PyRef Characters made in Python: attributes, str, equality and th
   assert_true Renpy::Expr.load("__pyref__('character', 'e')", st).equal?(e)
   assert_equal "Dissolve(1.0)", Renpy::Expr.load("__pyref__('transition', 'Dissolve(1.0)')", st).src
   assert_true Renpy.slot_var?("g", st["g"])
+  # Two names (and a list) holding one Character load back holding one.
+  vals = [st["g"], st["g"], [st["g"]]]
+  refs = Renpy::Expr.shared_refs(vals)
+  memo = {}
+  out = vals.map { |v| Renpy::Expr.load(Renpy::Expr.dump(v, refs), st, memo) }
+  assert_true out[0].equal?(out[1]) && out[2][0].equal?(out[0]) && !out[0].equal?(st["g"])
   Renpy::PyRef.store = nil
 end
 
@@ -529,8 +535,46 @@ assert "Renpy::PyTask closes the generators a finished block left paused and not
                             [0, "it = iter(enumerate(g('wrapped')))"], [0, "next(it)"],
                             [0, "trail.append('end')"]], st, lambda { |_c, _s| nil })
   assert_false task.resume
-  assert_equal %w[end temp], st["trail"]
+  assert_equal %w[temp end], st["trail"]
   assert_equal [false, false], [st["kept"].done, st["it"].holds[0].done]
+end
+
+# Python 3.14's order: a generator made and dropped in one statement
+# closes as that statement ends (an if/while test before its body, a for
+# loop's iterator as the loop ends); one a caller's except catches the
+# exception of closes as the handler ends (before its finally), a
+# raising statement's own temporary before the handler runs.
+assert "Renpy::PyTask closes statement temporaries and handled tracebacks' generators in CPython's order" do
+  src = ["trail = []",
+         "def g(tag):", "    try:", "        yield 1", "        yield 2", "    finally:", "        trail.append(tag)",
+         "next(g('temp'))", "trail.append('after next')",
+         "for x in g('loop'):", "    break",
+         "trail.append('after for')",
+         "r = list(zip(g('zip'), [1]))", "trail.append('after zip')",
+         "if next(g('cond')):", "    trail.append('if body')",
+         "while next(g('while')):", "    trail.append('while body')", "    break",
+         "def raiser():", "    gg = g('raiser')", "    next(gg)", "    raise ValueError('x')",
+         "def caller():", "    try:", "        raiser()", "    except ValueError:", "        trail.append('handler')",
+         "    finally:", "        trail.append('finally')",
+         "    trail.append('after try')",
+         "caller()",
+         "def same():", "    try:", "        x = [next(g('same temp')), 1 / 0]", "    except ZeroDivisionError:",
+         "        trail.append('handler 2')",
+         "same()",
+         "def early():", "    try:", "        raiser()", "    except ValueError:", "        trail.append('handler 3')",
+         "        return 5",
+         "early()",
+         "def f():", "    loc = g('callee local')", "    next(loc)", "    x = [next(g('callee temp')), 1 / 0]",
+         "try:", "    f()", "except ZeroDivisionError:", "    trail.append('handler 4')",
+         "def gy():", "    yield next(g('yield temp'))", "    trail.append('resumed')", "    yield 2",
+         "it = gy()", "next(it)", "trail.append('paused')", "next(it)", "trail.append('end')"]
+  lines = src.map { |l| [l.size - l.lstrip.size, l.strip] }
+  st = {}
+  assert_false Renpy::PyTask.new(lines, st, lambda { |_c, _s| nil }).resume
+  assert_equal ["temp", "after next", "loop", "after for", "zip", "after zip", "cond", "if body", "while", "while body",
+                "handler", "raiser", "finally", "after try", "same temp", "handler 2", "handler 3", "raiser",
+                "callee temp", "handler 4", "callee local", "yield temp", "paused", "resumed", "end"],
+               st["trail"]
 end
 
 assert "Renpy::Python random/math helpers, pow, callable, print and more str/dict methods" do
@@ -777,6 +821,39 @@ assert "Renpy.interpolate substitutes [var] before text tags" do
   assert_equal "x[name]", Renpy.expand_text(Renpy.interpolate("x\\[name]", st))[0][0]
 end
 
+assert "Renpy.interpolate reads whole expressions, flags and format specs" do
+  st = { "facts" => [1, "two", 2.5], "d" => { "k" => "v", "a:b" => "c" }, "name" => "eve", "s" => "{b}", "t" => "[name]" }
+  assert_equal "2.5", Renpy.interpolate("[facts[-1]]", st)
+  assert_equal "v c", Renpy.interpolate("[d['k']] [d['a:b']]", st)
+  assert_equal "Eve EVE eve", Renpy.interpolate("[name!c] [name!u] [name!t]", st)
+  assert_equal "{{b}", Renpy.interpolate("[s!q]", st)
+  assert_equal "eve", Renpy.interpolate("[t!i]", st)
+  assert_equal "2.50|  'eve'", Renpy.interpolate("[facts[2]:.2f]|[name!r:>7]", st)
+  assert_equal "True", Renpy.interpolate("[len(facts) != 2]", st)
+  assert_equal "name='eve'", Renpy.interpolate("[name=]", st)
+end
+
+assert "Renpy.say_attributes takes an expression speaker" do
+  assert_equal ["store.e", "hi", nil], Renpy.say_attributes('store.e "hi"')
+  assert_equal ["cast[0]", "hi", [["happy"], [], nil]], Renpy.say_attributes('cast[0] happy "hi"')
+  assert_equal ["e.copy()", "hi", [[], ["sad"], "dissolve"]], Renpy.say_attributes('e.copy() @ sad "hi" with dissolve')
+  assert_equal ["d['a b']", "hi", nil], Renpy.say_attributes("d['a b'] \"hi\"")
+  assert_nil Renpy.say_attributes('show eileen "x"')
+  assert_nil Renpy.say_attributes('call f("x")')
+  assert_true Renpy.expr_who?("cast[0]")
+  assert_false Renpy.expr_who?("e")
+  assert_false Renpy.expr_who?('"Name"')
+end
+
+assert "Renpy.ctc_of and menu_action_call" do
+  assert_equal [:image, "arrow"], Renpy.ctc_of('"arrow"')
+  assert_equal [:text, "a, b"], Renpy.ctc_of('Text("a, b", size=10)')
+  assert_nil Renpy.ctc_of("None")
+  assert_equal ["Quit", ["confirm=True"]], Renpy.menu_action_call("renpy.run(Quit(confirm=True))")
+  assert_equal ["MainMenu", []], Renpy.menu_action_call("MainMenu()()")
+  assert_nil Renpy.menu_action_call("renpy.full_restart()")
+end
+
 # ---- Archive ----------------------------------------------------------------
 # The unpickler is pure (bytes in, value out), so it is testable without zlib;
 # the full header + index + member read is covered by
@@ -1021,7 +1098,7 @@ assert "Renpy::Script reads transform and show ATL blocks" do
   assert_equal [:transform, :label, :show, :say], sc.stmts.map(&:kind)
   assert_equal [[:inherit, "left"],
                 [:interp, "linear", 1.0, [["xpos", 1.0], ["xanchor", 1.0]], "linear 1.0 xalign 1.0"],
-                [:repeat, nil]], sc.transforms["slide"]
+                [:repeat, nil, 0]], sc.transforms["slide"]
   assert_equal "e", sc.stmts[2].text
   assert_equal [[:set, [["alpha", 0.5]]]], sc.transforms[sc.stmts[2].who]
 end
@@ -1929,4 +2006,76 @@ assert('Ren\'Py caret blink and font preferences') do
   store["persistent._preferences.font_size"] = 1.5
   store["preferences.font_line_spacing"] = 0.5
   assert_equal [1.5, 21], [Renpy.font_scale(store), Renpy.scaled_row(store, 28)]
+end
+
+assert "Renpy::Script drops a byte order mark, test scripts, pass and say ids" do
+  sc = Renpy::Script.parse("\xEF\xBB\xBFlabel start:\n    pass\n    e \"Hi.\" id start_1a2b\n" \
+                           "testsuite all:\n    testcase one:\n        advance\n" \
+                           "image pair = Composite((20, 10),\n    (0, 0), \"a.png\")\n")
+  assert_equal [:label, :say, :unknown, :image], sc.stmts.map(&:kind)
+  assert_equal ["e", "Hi."], [sc.stmts[1].who, sc.stmts[1].text]
+  assert_equal "testsuite all: test script, not run", sc.stmts[2].text
+  assert_equal "Composite((20, 10),\n    (0, 0), \"a.png\")", sc.images["pair"]
+  pr = ImageProject.new({}, "/nonexistent", {}, {})
+  assert_equal [:solid, "#000"], Renpy.image_spec(pr, "black")
+end
+
+assert "Renpy creator-defined statements: a script block runs in line, others are skipped" do
+  defs = "python early:\n    renpy.register_statement(\"note\", parse=p, execute=x, block=\"script\")\n" \
+         "    renpy.register_statement('show note',\n        parse=p)\n" \
+         "    renpy.register_statement(\"raw\", parse=p, block=True)\n"
+  cds = Renpy.cds_scan(defs, {})
+  assert_equal({ "note" => "script", "show note" => nil, "raw" => "True" }, cds)
+  sc = Renpy::Script.parse("label start:\n    note big:\n        \"inside\"\n    show note one two\n" \
+                           "    raw:\n        anything here\n    notes \"x\"\n", "t.rpy", cds)
+  assert_equal [:label, :unknown, :say, :unknown, :unknown, :say], sc.stmts.map(&:kind)
+  assert_equal "note big: (creator-defined statement note)", sc.stmts[1].text
+  assert_equal "show note one two (creator-defined statement show note)", sc.stmts[3].text
+  assert_equal "notes", sc.stmts[5].who
+  assert_nil Renpy::Expr.value("renpy.register_statement('note', block='script')", {})
+end
+
+assert "Renpy::ATL reads block, on show, subpixel, xcenter, pass and parameter expressions" do
+  sc = Renpy::Script.parse("transform blink(c=1.0):\n    alpha .5\n    block:\n        linear .2 alpha 1.0\n" \
+                           "        pause (c - .4)\n        subpixel True\n        repeat\n" \
+                           "transform appear:\n    on show:\n        xcenter .25\n        pass\n    on hide:\n        alpha 0\n")
+  assert_equal [[:params, "c=1.0"], [:set, [["alpha", 0.5]]],
+                [:interp, "linear", 0.2, [["alpha", 1.0]], "linear .2 alpha 1.0"],
+                [:pause, [:expr, "c - .4"]], [:pass], [:repeat, nil, 1]], sc.transforms["blink"]
+  assert_equal [[:set, [["xpos", 0.25], ["xanchor", 0.5]]], [:pass]], sc.transforms["appear"]
+  assert_equal ["atl: on hide:", "atl: alpha 0"], sc.unknowns.map { |u| u[2] }
+  bound = Renpy::ATL.bind(sc.transforms["blink"], [], { "c" => 1.4 }, "blink")
+  assert_true((bound[2][1] - 1.0).abs < 1e-9)
+  # The repeat goes back to the block's start, not the transform's: alpha
+  # 0.5 is set once, and the loop fades from where the last pass left it.
+  pl = Renpy::ATL.new(bound, "b", 1280, 720, 10, 10).advance(0.0)
+  pl.advance(0.1)
+  assert_equal 191, pl.sprite[2]
+  pl.advance(1.1)
+  assert_false pl.done?
+  assert_equal 255, pl.sprite[2]
+  pl.advance(0.1)
+  assert_equal 255, pl.sprite[2]
+end
+
+assert "Renpy::ATL.expand moves repeat targets past an inlined transform" do
+  ts = { "twice" => [[:pause, 1.0], [:repeat, 2, 0]] }
+  assert_equal [[:pass], [:pause, 1.0], [:repeat, 2, 1], [:pause, 0.5], [:repeat, nil, 3]],
+               Renpy::ATL.expand([[:pass], [:inherit, "twice"], [:pause, 0.5], [:repeat, nil, 2]], ts)
+end
+
+assert "Renpy screens: has side keeps its positions, pass is empty, bare ShowMenu is save" do
+  items, = element_items("screen s():\n    frame:\n        pass\n        has side \"c r\"\n" \
+                         "        text \"mid\"\n        text \"right\"\n", {})
+  assert_equal ["mid", "right"], items.select { |it| it.kind == :text }.map(&:text)
+  assert_equal "save", Renpy.show_menu_screen([])
+  assert_equal "history", Renpy.show_menu_screen(["\"history\""])
+end
+
+assert "Renpy::Python: build.* and choice_for_skipping do nothing; gui.variant runs on a match" do
+  st = {}
+  Renpy::Python.run([[0, "build.classify('**.bak', None)"], [0, "renpy.choice_for_skipping()"],
+                     [0, "ran = []"], [0, "@gui.variant"], [0, "def small():"], [4, "ran.append('small')"],
+                     [0, "@gui.variant"], [0, "def pc():"], [4, "ran.append('pc')"]], st)
+  assert_equal ["pc"], st["ran"]
 end

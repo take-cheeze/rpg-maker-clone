@@ -134,6 +134,9 @@ module Renpy
       if ind > base
         # Deeper than its siblings with no opener above it.
         ignored.push("#{word} (line #{ln})")
+      elsif body == "pass"
+        # Screen language's empty statement (`frame:` + `pass`).
+        nil
       elsif body.start_with?("$")
         node = ScreenNode.new(:python, [[0, body[1..].strip]], {}, [], ln)
       elsif body == "python" && opens
@@ -162,8 +165,10 @@ module Renpy
         node = ScreenNode.new(word.to_sym, toks[1], {}, [], ln)
         screen_props(node, toks[2..], ignored, ln)
       elsif word == "has" && SCREEN_CONTAINERS.key?(toks[1].to_s)
-        box = ScreenNode.new(SCREEN_CONTAINERS[toks[1]], nil, {}, [], ln)
-        screen_props(box, toks[2..], ignored, ln)
+        rest = toks[2..]
+        n = SCREEN_CONTAINER_ARGS[toks[1]] || 0
+        box = ScreenNode.new(SCREEN_CONTAINERS[toks[1]], n.zero? ? nil : rest[0, n], {}, [], ln)
+        screen_props(box, rest[n..] || [], ignored, ln)
         parent.children.push(box)
         parent = box
         next
@@ -1255,6 +1260,15 @@ class RenpyVN
       refresh(store)
     end
 
+    # Starts every value-less input at text (renpy.input's default).
+    def seed_inputs(text)
+      @items.each do |o|
+        next unless o.extra.is_a?(Hash) && !o.extra[:input].nil? && o.extra[:var].nil?
+        @inputs[o.extra[:input]] = text
+      end
+      refresh(@store)
+    end
+
     # Item indices of the buttons a pick can land on.
     def active
       out = []
@@ -1272,6 +1286,12 @@ class RenpyVN
 
     def timed?
       !@timers.empty?
+    end
+
+    # The Python values the screen holds: its parameters and `default`s,
+    # and the scopes its items, timers and keys run their actions in.
+    def py_roots
+      [@locals, @timers, @keys, @ons, @items.map { |it| it.scope }]
     end
 
     # Focuses the k-th stop of a non-modal view (nil: none); the hover look
@@ -1591,6 +1611,7 @@ class RenpyVN
     # s wrapped to w with the dialogue wrapper, rows joined by "\n" and
     # re-escaped, since the drawing expands text tags again.
     def wrap(s, size, w)
+      size = scaled_size(size)
       f = @scratch.font
       old = f.size
       f.size = size unless size.nil?
@@ -1785,6 +1806,8 @@ class RenpyVN
     end
 
     def measure(s, size)
+      row = Renpy.scaled_row(@store, size.nil? || size + 6 < ROW_H ? ROW_H : size + 6)
+      size = scaled_size(size)
       f = @scratch.font
       old = f.size
       f.size = size unless size.nil?
@@ -1796,8 +1819,14 @@ class RenpyVN
         w = lw if lw > w
       end
       f.size = old unless size.nil?
-      row = size.nil? || size + 6 < ROW_H ? ROW_H : size + 6
       [w, row * lines.size]
+    end
+
+    # A text size (nil: the default) under the "font size" preference.
+    def scaled_size(size)
+      k = Renpy.font_scale(@store)
+      return size if k == 1.0
+      ((size || RGSS::Font.default_size) * k).round
     end
 
     def image_size(name)
@@ -1895,7 +1924,7 @@ class RenpyVN
                          text_color(color)
                        end
         button = it.kind == :button
-        size = Renpy.screen_size_prop(Renpy::ScreenNode.new(button ? :textbutton : :text, nil, it.props, [], 0), it.scope)
+        size = scaled_size(Renpy.screen_size_prop(Renpy::ScreenNode.new(button ? :textbutton : :text, nil, it.props, [], 0), it.scope))
         old = c.font.size
         c.font.size = size unless size.nil?
         pl, pt, pr, pb = button ? Renpy.screen_button_padding(it.props, it.scope) : [0, 0, 0, 0]
@@ -2123,14 +2152,14 @@ class RenpyVN
 
   class PlayScene
     GAME_ACTIONS = (%w[Return Jump SetVariable ToggleVariable SetScreenVariable ToggleScreenVariable
-                       NullAction Show Hide ShowMenu Quit Preference] + Renpy::VOICE_ACTIONS).freeze
+                       NullAction Show Hide ShowMenu Quit MainMenu Preference] + Renpy::VOICE_ACTIONS).freeze
 
     # Whether a called or shown screen can run every action in src.
     def self.runs?(src)
       Renpy.screen_actions(src).all? do |name, args|
         next false if args.nil? || !GAME_ACTIONS.include?(name)
         next Renpy.pref_name?(Renpy.literal_of(args[0].to_s)) if name == "Preference"
-        name != "ShowMenu" || %w[save preferences].include?(Renpy.literal_of(args[0].to_s))
+        name != "ShowMenu" || %w[save preferences].include?(Renpy.show_menu_screen(args))
       end
     end
 
@@ -2159,14 +2188,15 @@ class RenpyVN
       true
     end
 
-    def show_screen(name, args = nil)
+    # values: [positional, keyword] already evaluated (renpy.show_screen).
+    def show_screen(name, args = nil, values = nil)
       sc = @project.screens[name]
       if sc.nil?
         $stderr.puts "[RENPY-SCREEN] show: no screen #{name.inspect}"
         return
       end
       @screens_shown[name].dispose if @screens_shown.key?(name)
-      @screens_shown[name] = ScreenView.new(@project, sc, @store, false, Renpy.screen_arg_values(args, @store),
+      @screens_shown[name] = ScreenView.new(@project, sc, @store, false, values || Renpy.screen_arg_values(args, @store),
                                             lambda { |src| PlayScene.runs?(src) })
       bars = @screens_shown[name].items.count { |it| it.kind == :bar }
       adj = @screens_shown[name].adjustable_bars.size
@@ -2182,6 +2212,42 @@ class RenpyVN
         run_screen_event(view, "hide")
         view.dispose
         $stderr.puts "[RENPY-SCREEN] hide #{name}"
+        collect_gens("hidden screen's")
+      end
+    end
+
+    # renpy.show_screen(name, *args, **kwargs) / renpy.hide_screen(name)
+    # from Python: arguments read against scope. The hook, or nil.
+    def python_screen_hook(text, scope)
+      m = text.match(/\Arenpy\.(show|hide)_screen\((.*)\)\z/m)
+      return nil if m.nil?
+      args = Renpy.split_args(m[2])
+      lambda do
+        name = args.empty? ? nil : Renpy::Expr.value(args[0], scope)
+        unless name.is_a?(String)
+          $stderr.puts "[RENPY-SCREEN] renpy.#{m[1]}_screen(#{m[2]}): needs a screen name"
+          return false
+        end
+        if m[1] == "hide"
+          hide_screen(name)
+          return false
+        end
+        pos = []
+        kw = {}
+        args[1..].each do |a|
+          k = a.match(/\A([A-Za-z_]\w*)\s*=(?!=)\s*(.*)\z/m)
+          if a.start_with?("*")
+            $stderr.puts "[RENPY-SCREEN] renpy.show_screen: unpacked argument #{a} not supported; dropped"
+          elsif k.nil?
+            pos.push(Renpy::Expr.value(a, scope))
+          elsif k[1].start_with?("_")
+            $stderr.puts "[RENPY-SCREEN] renpy.show_screen: #{k[1]}= not supported; ignored"
+          else
+            kw[k[1]] = Renpy::Expr.value(k[2], scope)
+          end
+        end
+        show_screen(name, nil, [pos, kw])
+        false
       end
     end
 
@@ -2245,6 +2311,7 @@ class RenpyVN
       run_screen_event(@screen_call, "hide")
       @screen_call.dispose
       @screen_call = nil
+      collect_gens("called screen's")
       @waiting = false
       @pc = ending if ending.is_a?(Integer)
       @screens_shown.each_value { |v| v.refresh(@store) }
@@ -2259,6 +2326,7 @@ class RenpyVN
         r = run_screen_action(name, args, it.scope, view)
         ending = r unless r.nil?
       end
+      collect_gens("dropped")
       ending
     end
 
@@ -2299,14 +2367,15 @@ class RenpyVN
         end
         nil
       when "ShowMenu"
-        if Renpy.literal_of(args[0].to_s) == "save" && @picker.nil?
+        if Renpy.show_menu_screen(args) == "save" && @picker.nil?
           @picker = SlotPicker.new(@project, (Renpy::AUTO_SLOT + 1..Renpy::SAVE_SLOTS).to_a, "Save")
         elsif !run_control_action(name, args)
           $stderr.puts "[RENPY-SCREEN] action #{shown}: not supported; ignored"
         end
         nil
       when "Quit"
-        exit
+        quit_action(args, scope)
+        nil
       when "NullAction"
         nil
       else

@@ -9,19 +9,22 @@ module Renpy
                     pause with return label menu transform screen style translate voice camera layeredimage
                     if elif while else for pass at as behind onlayer zorder expression].freeze
 
-  # A say with image attributes or a `with` clause -- `e happy "Hi"`,
-  # `e @ sad "Hi"`, `e "Hi" with dissolve` -- as [who, text, attrs] (see
+  # A say with image attributes, a `with` clause or an expression speaker
+  # -- `e happy "Hi"`, `e @ sad "Hi"`, `e "Hi" with dissolve`,
+  # `store.e "Hi"`, `cast[0] "Hi"` -- as [who, text, attrs] (see
   # say_attrs_of); nil for any other line.
   def self.say_attributes(line)
-    m = line.match(/\A([^"']*?)\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')(?:\s+with\s+(.+?))?\s*\z/m)
+    one = line.match(/\A\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')(?:\s+with\s+(.+?))?\s*\z/m)
+    return one[2].nil? ? nil : [nil, unquote(one[1]), say_attrs_of([], [], one[2])] unless one.nil?
+    e = say_who_end(line)
+    return nil if e.nil?
+    who = line[0...e].strip
+    return nil if SAY_KEYWORDS.include?(who[/\A[A-Za-z_]\w*/].to_s)
+    m = line[e..].match(/\A([^"']*?)\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')(?:\s+with\s+(.+?))?\s*\z/m)
     return nil if m.nil?
-    pre = m[1].gsub("@", " @ ").split
-    return nil if pre.empty? && m[3].nil?
-    who = pre.shift
-    return nil if !who.nil? && (!who.match?(/\A[A-Za-z_]\w*\z/) || SAY_KEYWORDS.include?(who))
     attrs = []
     temp = nil
-    pre.each do |w|
+    m[1].gsub("@", " @ ").split.each do |w|
       if w == "@"
         return nil unless temp.nil?
         temp = []
@@ -32,6 +35,61 @@ module Renpy
       end
     end
     [who, unquote(m[2]), say_attrs_of(attrs, temp || [], m[3])]
+  end
+
+  # End of a say's speaker, Ren'Py's say_expression (lexer.simple_expression
+  # without operators): a name, string, number or bracketed group, then any
+  # `.name` and bracketed groups; nil when the line starts with none.
+  def self.say_who_end(s)
+    i = s[/\A\s*/].size
+    c = s[i]
+    if c == '"' || c == "'"
+      i = interp_string_end(s, i)
+    elsif c == "(" || c == "[" || c == "{"
+      i = bracket_end(s, i)
+    else
+      w = s[i..][/\A(?:[A-Za-z_]\w*|\d+(?:\.\d*)?)/]
+      return nil if w.nil?
+      i += w.size
+    end
+    until i.nil?
+      j = i + s[i..][/\A\s*/].size
+      if s[j] == "."
+        w = s[(j + 1)..][/\A\s*[A-Za-z_]\w*/]
+        return nil if w.nil?
+        i = j + 1 + w.size
+      elsif s[j] == "(" || s[j] == "[" || s[j] == "{"
+        i = bracket_end(s, j)
+      else
+        break
+      end
+    end
+    i
+  end
+
+  # A say's who that is an expression to evaluate, not a plain name or a
+  # literal string.
+  def self.expr_who?(who)
+    !who.nil? && !who.match?(/\A[A-Za-z_]\w*\z/) && literal_of(who).nil?
+  end
+
+  # Index past the bracket opening at i and its match, skipping strings;
+  # nil when it does not close.
+  def self.bracket_end(s, i)
+    depth = 0
+    while i < s.size
+      c = s[i]
+      if c == '"' || c == "'"
+        i = interp_string_end(s, i)
+        return nil if i.nil?
+        next
+      end
+      depth += 1 if c == "(" || c == "[" || c == "{"
+      depth -= 1 if c == ")" || c == "]" || c == "}"
+      i += 1
+      return i if depth == 0
+    end
+    nil
   end
 
   # [attributes, temporary attributes, with expression or nil]; nil when
@@ -578,6 +636,27 @@ class RenpyVN
       spr.ox = b.width / 2
       spr.oy = b.height / 2
       spr.angle = -deg
+    end
+
+    # A say whose who is an expression (`store.e`, `cast[0]`): its value
+    # speaks, a Character as itself and any other value as its str();
+    # logged when what it resolves to changes.
+    def expr_speaker(who)
+      v = Renpy::Expr.value(who, @store)
+      if v.is_a?(Renpy::PyRef) && v.character?
+        ch = character_speaker(v)
+      elsif v.nil?
+        $stderr.puts "[RENPY-SPEAKER] #{who} is None; the narrator speaks"
+        return define_speaker(nil)
+      else
+        ch = { name: Renpy::Expr.to_str(v), kind: "adv" }
+      end
+      @expr_logged ||= {}
+      unless @expr_logged[who] == ch
+        @expr_logged[who] = ch
+        $stderr.puts "[RENPY-SPEAKER] expression #{who} -> #{ch[:name].inspect} kind=#{ch[:kind]}"
+      end
+      ch
     end
 
     # A say's attributes, `with` and line: see Renpy.say_attributes.

@@ -33,6 +33,13 @@ module Renpy
   # gui.* and translation calls Expr reaches through Renpy.gui_call.
   GUI_CALLS = %w[_ renpy.variant SideImage Borders gui.init].freeze
 
+  # The screen an in-game ShowMenu(args) opens: a bare ShowMenu() opens
+  # config.game_menu_screen, "save" by default.
+  def self.show_menu_screen(args)
+    return "save" if args.nil? || args.empty?
+    literal_of(args[0].to_s)
+  end
+
   # Folds one `style name [is parent] [prop value ...]:` statement (header
   # rest plus body lines) into styles. Returns what it could not apply.
   def self.style_statement(styles, name, rest, body)
@@ -764,7 +771,7 @@ class RenpyVN
         next false if args.nil?
         case name
         when "Preference" then Renpy.pref_name?(Renpy.literal_of(args[0].to_s))
-        when "ShowMenu" then %w[save history preferences].include?(Renpy.literal_of(args[0].to_s))
+        when "ShowMenu" then %w[save history preferences].include?(Renpy.show_menu_screen(args))
         else QUICK_ACTIONS.include?(name)
         end
       end
@@ -795,12 +802,14 @@ class RenpyVN
     end
 
     def say_measure(c, s, size)
+      row = Renpy.scaled_row(@store, size.nil? || size + 6 < ROW_H ? ROW_H : size + 6)
       f = c.font
       old = f.size
-      f.size = size unless size.nil?
+      k = Renpy.font_scale(@store)
+      f.size = ((size || RGSS::Font.default_size) * k).round unless size.nil? && k == 1.0
       w = c.text_size(s).width + 2
       f.size = old
-      [w, size.nil? || size + 6 < ROW_H ? ROW_H : size + 6]
+      [w, row]
     end
 
     def say_placed?(what)
@@ -835,7 +844,7 @@ class RenpyVN
       x1 = RGSS::Graphics.width if x1 > RGSS::Graphics.width
       y1 = RGSS::Graphics.height if y1 > RGSS::Graphics.height
       text_h = win.y + win.h - what.y
-      rows = text_h / ROW_H
+      rows = text_h / row_h
       { x: x0, y: y0, w: x1 - x0, h: y1 - y0, sc: sc, rows: rows < 1 ? 1 : rows, text_h: text_h, names: {},
         win: [win.x - x0, win.y - y0, win], what: [what.x - x0, what.y - y0, what] }
     end
@@ -1097,11 +1106,9 @@ class RenpyVN
       when "QuickLoad"
         quick_load
       when "MainMenu"
-        # No confirm prompt is drawn: it leaves at once.
-        drop_python("MainMenu()")
-        leave_to_menu("MainMenu()")
+        main_menu_action(args, scope)
       when "ShowMenu"
-        case Renpy.literal_of(args[0].to_s)
+        case Renpy.show_menu_screen(args)
         when "history" then open_history
         when "preferences" then open_preferences
         else return false

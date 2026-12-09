@@ -886,7 +886,10 @@
   `break`/`continue`, `def` with defaults, `*args`/`**kwargs` and `return`,
   `class` with methods and single inheritance, `try`/`except`/`finally` and
   `raise`, `import random [as r]`), `if`/`elif`/`else`, `while`,
-  conditional menu choices and `[var]` in dialogue; `persistent.*` fields
+  conditional menu choices and `[expr]` in dialogue, captions, screen text
+  and names (nested brackets, `!r!s!t!i!q!u!l!c`, `:format`, `[[`); a say's
+  speaker may be an expression (`store.e`, `cast[0] happy "..."`);
+  `persistent.*` fields
   are kept in `save/persistent`. Expressions take lists, dicts, subscripts
   and slices, `x if c else y`, `lambda`, list/dict/set comprehensions and
   generator expressions, the builtins `len str int float abs min max round
@@ -915,8 +918,11 @@
   `MainMenu`, `renpy.jump`, rollback and load drop a waiting block, running its
   `finally` blocks and closing the generators it left paused (as CPython
   does: after the `finally` blocks, innermost frame first; a generator a
-  returning call or a finished block drops is closed then, one the store
-  holds, even inside a `zip`/`map`, is kept); exception classes are values (`isinstance(e, ValueError)`). Sets are
+  statement, a returning call or a finished block drops is closed then, one
+  a caught exception's traceback holds when its handler ends; one the store,
+  a screen, a pending call or a rollback step holds, even inside a
+  `zip`/`map`, is kept); `renpy.show_screen`/`hide_screen` work from Python;
+  exception classes are values (`isinstance(e, ValueError)`). Sets are
   lists without duplicates; class instances are saved by class name and
   attributes, shared references and cycles kept (a class gone at load gives
   None, logged). `with` runs only over a class with
@@ -926,7 +932,11 @@
   `show ...:` ATL and `screen` blocks included (checked against files built by
   Ren'Py 7.4 and 8.5); a tree where no script loads is refused.
   `ruby scripts/renpy/testbed_check.rb path/to/Project` parses every
-  script and reports what the subset skips.
+  script and reports what the subset skips;
+  `ruby scripts/renpy/sdk_games_check.rb path/to/renpy-sdk` plays the SDK's
+  own `the_question` and `tutorial` headless and lists what they hit.
+  A creator-defined statement (`renpy.register_statement`) is logged, not run;
+  its `block="script"` body runs in line.
 - Saves go to `save/<n>.rpysave` in the project: slot 1 is an autosave at
   every line (title **Continue**), cancel at a line saves to slots 2–4, and
   title **Load** resumes any slot.
@@ -992,7 +1002,13 @@
   Variable/ScreenVariable/Field/Dict `InputValue`s, `changed`; no word jumps
   or clipboard) once the backend delivers it; no backend does yet,
   so `renpy.input()` returns its default, as does the headless choice probe;
-  its `with_none` (else `config.implicit_with_none`) runs the `with None` after it. The mouse
+  its `with_none` (else `config.implicit_with_none`) runs the `with None` after it,
+  and its `screen=` (else the game's `input`) is used when the game defines it.
+  `MainMenu()`/`Quit()` ask yes/no (`layout.MAIN_MENU`/`QUIT`) through the
+  game's `confirm` screen or a built-in prompt unless `confirm=False`. A
+  Character's `ctc`/`ctc_pause`/`ctc_timedpause` (an image name or `Text()`,
+  `ctc_position` nestled/nestled-close/fixed) or the game's `ctc` screen
+  shows once a line waits for a click. The mouse
   hovers and clicks screen buttons, menu rows and save slots, and a click
   advances dialogue.
   The game's own `main_menu` (`Start()`/`Start("label")`, `ShowMenu("load")`,
@@ -1022,7 +1038,8 @@
   and main volume, rollback side, auto-forward after click, wait for voice,
   voice sustain, begin skipping, emphasize audio (music ducks under a voice),
   show empty window, high contrast text, and font size / line spacing (dialogue,
-  history and menu rows from the next line). Self/clipboard voicing,
+  history, menus, the game's screens and the input box, redrawn at once).
+  Self/clipboard voicing,
   `gl *`, system cursor and the other host settings are kept but have no effect
   (logged); fullscreen, `display` scales and the joystick/renderer/accessibility
   menus are logged as not supported. Bars follow a mouse drag. `SetVoiceMute`,

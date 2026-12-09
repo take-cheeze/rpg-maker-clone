@@ -42,11 +42,13 @@ module Renpy
   class Script
     attr_reader :stmts, :labels, :defines, :defaults, :images, :unknowns, :transforms, :screens, :styles, :layered
 
-    def self.parse(text, name = "<script>")
-      new(text, name)
+    # cds: creator-defined statements, as Renpy.cds_scan finds them.
+    def self.parse(text, name = "<script>", cds = {})
+      new(text, name, cds)
     end
 
-    def initialize(text, name = "<script>")
+    def initialize(text, name = "<script>", cds = {})
+      @cds = cds
       @stmts = []
       @labels = {}
       @defines = {}
@@ -60,6 +62,9 @@ module Renpy
       @layered = {}
       # The global label `label .x` / `jump .x` resolve against.
       @global_label = nil
+      # A UTF-8 byte order mark (the SDK's own games start with one) is not
+      # part of the first statement.
+      text = text.byteslice(3, text.bytesize - 3) if text.getbyte(0) == 0xEF && text.getbyte(1) == 0xBB && text.getbyte(2) == 0xBF
       logical = join_lines(text)
       indent_stack = [0]
       block_stack = [nil]
@@ -148,6 +153,23 @@ module Renpy
           text = Renpy.translate_skip(m[1], m[2])
           @stmts.push(Stmt.new(:unknown, indent, text, nil, ln))
           @unknowns.push([name, ln, text])
+          next
+        end
+        # Ren'Py's automated-test scripts (testcases.rpy) never run in a
+        # game: one logged unknown per block, its body skipped.
+        if (m = strip_comment(raw.strip).match(/\A(testsuite|testcase)\s+(\w+)\s*:\z/))
+          trn = indent
+          text = "#{m[1]} #{m[2]}: test script, not run"
+          @stmts.push(Stmt.new(:unknown, indent, text, nil, ln))
+          @unknowns.push([name, ln, text])
+          next
+        end
+        if (cd = Renpy.cds_match(@cds, strip_comment(raw.strip)))
+          # A creator-defined statement's Python never runs here; a
+          # block="script" body is ordinary statements and runs in line
+          # (the usual `next` of such a statement), any other body is skipped.
+          trn = indent if cd[1] != "script"
+          @stmts.push(Stmt.new(:unknown, indent, "#{strip_comment(raw.strip)} (creator-defined statement #{cd[0]})", nil, ln))
           next
         end
         @label_around = nil
@@ -331,6 +353,9 @@ module Renpy
     # `"Name" "text"`. A string speaker keeps its quotes, so Renpy.speaker
     # can tell a literal name from a variable.
     def split_say(line)
+      # `id name` fixes the line's translation id; nothing to show.
+      idm = line.match(/\A(.*["'])\s+id\s+[A-Za-z_]\w*\s*\z/m)
+      line = idm[1] unless idm.nil?
       m = line.match(/\A(?:([A-Za-z_]\w*|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s+)?("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*\z/m)
       return [m[1], unquote(m[2]), nil] unless m.nil?
       Renpy.say_attributes(line)
@@ -451,7 +476,7 @@ module Renpy
       if (m = line.match(/\A(define|default)\s+([A-Za-z_][\w.]*)\s*=\s*(.+?)\s*\z/m))
         return mk.call(m[1].to_sym, m[2], m[3])
       end
-      if (m = line.match(/\Aimage\s+(.+?)\s*=\s*(.+?)\s*\z/))
+      if (m = line.match(/\Aimage\s+([^=]+?)\s*=\s*(.+?)\s*\z/m))
         return mk.call(:image, m[1].strip, m[2].strip)
       end
       if (m = line.match(/\Aimage\s+([^=]+?)\s*:\z/))
@@ -463,6 +488,8 @@ module Renpy
       # A parse-time priority shift; init priorities are not applied (see
       # RenpyVN::PlayScene#init_store), and the .rpyc keeps no node for it.
       return nil if line.match(/\Ainit\s+offset\s*=\s*-?\d+\s*\z/)
+      # The empty statement; the .rpyc keeps a Pass node, read as nothing.
+      return nil if line == "pass"
       if line.match(/\Ainit\b.*:\s*\z/) || line == "init:"
         return mk.call(:init_begin, line)
       end
@@ -820,6 +847,10 @@ module Renpy
         ch[:color] = literal_of(val)
       when :what_color, :what_prefix, :what_suffix, :image, :voice_tag
         ch[key] = literal_of(val)
+      when :ctc, :ctc_pause, :ctc_timedpause
+        ch[key] = ctc_of(val)
+      when :ctc_position
+        ch[key] = literal_of(val)
       when :what_slow_cps
         ch[:slow_cps] = val.to_f if val.match?(/\A\d+(\.\d*)?\z/)
       when :dynamic
@@ -828,6 +859,19 @@ module Renpy
       end
     end
     ch
+  end
+
+  # A Character's ctc= source as [:image, name] (a string names an image,
+  # as displayable() reads it) or [:text, str] for Text("..."); nil for None
+  # or anything else (logged).
+  def self.ctc_of(src)
+    lit = literal_of(src)
+    return [:image, lit] unless lit.nil?
+    m = src.to_s.strip.match(/\AText\((.*)\)\z/m)
+    text = m.nil? ? nil : literal_of(split_args(m[1])[0])
+    return [:text, text] unless text.nil?
+    $stderr.puts "[RENPY-CTC] ctc #{src}: not an image name or Text(); not drawn" unless src.to_s.strip == "None"
+    nil
   end
 
   # Speakers Ren'Py defines itself: `narrator` (a say with no who) and `adv`
@@ -846,6 +890,9 @@ module Renpy
     return { name: lit, kind: "adv" } unless lit.nil?
     ch = character_of(defines[who])
     if ch.nil?
+      # The narrator is a Character of kind adv, so a redefined adv's
+      # arguments (ctc=, colours) reach it too.
+      return speaker(defines, "adv", depth + 1) if who == "narrator" && !character_of(defines["adv"]).nil?
       b = BUILTIN_SPEAKERS[who]
       return { name: nil, kind: b } unless b.nil?
       return { name: who, kind: "adv" }
@@ -1040,10 +1087,15 @@ module Renpy
       own = image_block_spec(project, name, depth)
       return own unless own.nil?
       rel = find_image("#{project.dir}/game/images", "game/images", name.downcase)
-      return rel.nil? ? nil : [:file, rel]
+      return [:file, rel] unless rel.nil?
+      return BUILTIN_IMAGES.key?(name) ? [:solid, BUILTIN_IMAGES[name]] : nil
     end
     displayable_spec(project, src, depth)
   end
+
+  # Images Ren'Py's own common code defines, used when the game has none
+  # of that name.
+  BUILTIN_IMAGES = { "black" => "#000" }.freeze
 
   # Displayable classes drawn here; LayeredImage, Movie and the rest are
   # reported as unsupported.
@@ -1256,6 +1308,42 @@ module Renpy
     nil
   end
 
+  # Adds every renpy.register_statement("name", ..., block=...) in text to
+  # cds as name => its block argument ("script", "True", ... or nil).
+  def self.cds_scan(text, cds)
+    at = 0
+    while (i = text.index("renpy.register_statement(", at))
+      at = i + 25
+      depth = 1
+      j = at
+      while j < text.size && depth > 0
+        c = text[j]
+        depth += 1 if c == "("
+        depth -= 1 if c == ")"
+        j += 1
+      end
+      args = text[at...j - 1]
+      m = args.match(/\A\s*(?:name\s*=\s*)?["']([^"']+)["']/)
+      next if m.nil?
+      b = args.match(/\bblock\s*=\s*(["']?)(\w+)\1/)
+      cds[m[1].strip.split.join(" ")] = b.nil? || b[2] == "False" ? nil : b[2]
+    end
+    cds
+  end
+
+  # [name, block] of the registered statement line starts with (the
+  # longest name wins, as in Ren'Py's statement trie), or nil.
+  def self.cds_match(cds, line)
+    best = nil
+    cds.each_key do |name|
+      next unless line.start_with?(name)
+      rest = line[name.size]
+      next unless rest.nil? || rest == " " || rest == ":"
+      best = name if best.nil? || name.size > best.size
+    end
+    best.nil? ? nil : [best, cds[best]]
+  end
+
   # A whole project: the game/ dir plus every .rpy parsed in name order,
   # flattened into one statement list the way Ren'Py combines all files
   # into a single script (first label definition wins).
@@ -1385,9 +1473,17 @@ module Renpy
           units[base] = [m, file, a] unless units.key?(base)
         end
       end
+      # Statements registered anywhere parse in every file.
+      texts = {}
+      cds = {}
+      units.each do |base, u|
+        next unless u[0].end_with?(".rpy")
+        texts[base] = read("game/#{u[0]}")
+        Renpy.cds_scan(texts[base], cds)
+      end
       units.keys.sort.each do |base|
         e, file, a = units[base]
-        sc = e.end_with?(".rpy") ? Script.parse(read("game/#{e}"), e) : load_compiled(e, file, a)
+        sc = e.end_with?(".rpy") ? Script.parse(texts[base], e, cds) : load_compiled(e, file, a)
         merge(sc) unless sc.nil?
       end
     end
