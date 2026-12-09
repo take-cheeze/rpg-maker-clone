@@ -802,7 +802,7 @@ Dir.mktmpdir do |tmp|
   gen_errors.push "shared load #{got.inspect}" unless got["picks"].equal?(got["shelf"]) && got["loop"]["self"].equal?(got["loop"])
   if gen_errors.empty?
     puts "== python generators and shared saves"
-    puts "  ok: eager generator, next(), isinstance on exception classes, shared references and cycles saved and loaded"
+    puts "  ok: lazy generator, next(), isinstance on exception classes, shared references and cycles saved and loaded"
   else
     gen_errors.each { |m| warn "  FAIL #{m}" }
     exit 1
@@ -1529,6 +1529,61 @@ Dir.mktmpdir do |tmp|
     puts "      playlist, queue, noloop, looping sound, voice and sustain, fadeout stops"
   else
     pace_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
+# A python block waiting inside def/for/if/try: each renpy.pause and
+# renpy.say pauses the block, which resumes where it stopped.
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    define e = Character("Eileen")
+    label start:
+        python:
+            def beat(k):
+                renpy.pause(0.05)
+                return k
+            ticks = []
+            for i in range(2):
+                ticks.append(beat(i))
+            if ticks:
+                renpy.say(e, "ticks [ticks]")
+            try:
+                renpy.say(None, "in try")
+            except Exception:
+                pass
+            done = True
+        "after [done]"
+        return
+  RPY
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  wait_errors = []
+  said = ->(log) { log.lines.grep(/\[RENPY-DIALOGUE\]/).map { |l| l.chomp.sub("[RENPY-DIALOGUE] ", "") } }
+  confirm = lambda do
+    quietly do
+      RGSS::Input.key = RGSS::Input::C
+      scene.update
+      RGSS::Input.key = nil
+    end
+  end
+  log = quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {}) }
+  st = scene.instance_variable_get(:@store)
+  wait_errors.push "first pause #{log.inspect}" unless log.include?("[RENPY-PAUSE] renpy.pause(0.05) 3 frames") && st["ticks"] == []
+  log = quietly { 4.times { scene.update } }
+  wait_errors.push "second pause #{log.inspect}" unless log.include?("[RENPY-PAUSE] renpy.pause(0.05) 3 frames") && st["ticks"] == [0]
+  log = quietly { 4.times { scene.update } }
+  wait_errors.push "say under if #{log.inspect}" unless said.call(log) == ["Eileen: ticks [0, 1]"] && st["done"].nil?
+  log = confirm.call
+  wait_errors.push "say in try #{log.inspect}" unless said.call(log) == ["in try"] && !Renpy::Python.trying?
+  log = confirm.call
+  wait_errors.push "after the block #{log.inspect}" unless said.call(log) == ["after True"] && st["ticks"] == [0, 1]
+  if wait_errors.empty?
+    puts "== python block waits"
+    puts "  ok: renpy.pause in a def called from a for loop, renpy.say under if and try, resumed in place"
+  else
+    wait_errors.each { |m| warn "  FAIL #{m}" }
     exit 1
   end
 end

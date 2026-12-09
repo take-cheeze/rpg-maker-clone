@@ -50,6 +50,24 @@ init python:
         caught = type(exc).__name__ if isinstance(exc, ValueError) else "other"
 
 init python:
+    from itertools import islice
+    def naturals():
+        n = 1
+        while True:
+            yield n
+            n += 1
+    def running_total():
+        total = 0
+        while True:
+            got = yield total
+            total += got
+    firsts = list(islice(naturals(), 3))
+    acc = running_total()
+    next(acc)
+    acc.send(5)
+    sent_total = acc.send(7)
+
+init python:
     greeting = "Hello"
     if len(greeting) == 5:
         greeting += ", world"
@@ -120,6 +138,13 @@ label start:
     e "Paced {i}line{/i}{w=0.2} goes on,{p}then a new row{nw}"
     extend " {u}and{/u} {s}ends{/s}."
     $ renpy.pause(0.1)
+    python:
+        beats = 0
+        for i in range(2):
+            renpy.pause(0.05)
+            beats += 1
+        if beats == 2:
+            renpy.say(e, "Paused [beats] beats in a python loop.")
     pause
     window hide
     window auto
@@ -142,6 +167,7 @@ label start:
         e "Too few visits."
     e "Tally [tally]."
     e "Countdown [launch]; caught [caught]."
+    e "Endless [firsts], sent total [sent_total]."
     e "{cps=40}Typed out{/cps}, then the rest at once."
     e "[bag.owner]'s bag: [bag.summary()]."
     $ pouch = "{} items, {:.2f} each".format(len(bag.items), gold / 4.0) + " (%s)" % bag.owner[::-1].lower()

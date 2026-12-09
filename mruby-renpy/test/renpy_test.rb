@@ -326,7 +326,7 @@ assert "Renpy::Expr truthiness and repr round trip" do
   assert_equal "['a', 1]", Renpy::Expr.to_str(["a", 1])
 end
 
-assert "Renpy::Python generators run eagerly and serve the iterator protocol" do
+assert "Renpy::Python generators run lazily and serve the iterator protocol" do
   st = {}
   Renpy::Python.run([[0, "def countdown(n):"], [4, "while n > 0:"], [8, "yield n"], [8, "n -= 1"],
                      [0, "def both():"], [4, "yield 0"], [4, "yield from countdown(2)"], [4, "got = yield"],
@@ -340,15 +340,67 @@ assert "Renpy::Python generators run eagerly and serve the iterator protocol" do
                      [0, "again = list(g)"], [0, "seq = list(both())"], [0, "s = Steps(3)"],
                      [0, "walked = [x * 2 for x in Steps(2)]"], [0, "one = next(s)"], [0, "tail = list(s)"],
                      [0, "done = next(s, 'end')"], [0, "it = iter([7, 8])"], [0, "a = next(it)"],
-                     [0, "big = len(list(forever()))"],
+                     [0, "big = len(list(zip(forever(), range(50))))"],
                      [0, "try:"], [4, "next(iter([]))"], [0, "except StopIteration:"], [4, "stopped = True"]], st)
   assert_equal [3, [2, 1], [], [0, 2, 1, nil]], [st["first"], st["rest"], st["again"], st["seq"]]
   assert_equal [[2, 0], 2, [1, 0], "end", 7, true], [st["walked"], st["one"], st["tail"], st["done"], st["a"], st["stopped"]]
-  assert_equal Renpy::Python::MAX_YIELD, st["big"]
+  assert_equal 50, st["big"]
   assert_equal [true, "generator", 6], Renpy::Expr.value("[next((x for x in [1, 2])) == 1, type(countdown(1)).__name__, " \
                                                           "sum(x for x in countdown(3))]", st)
   assert_true Renpy::Expr.value("2 in countdown(3)", st)
   assert_false Renpy.slot_var?("g", st["g"])
+end
+
+assert "Renpy::Python generators pause at each yield: endless ones, send, return values" do
+  st = {}
+  Renpy::Python.run([[0, "trace = []"],
+                     [0, "def forever():"], [4, "i = 0"], [4, "while True:"], [8, "trace.append(i)"], [8, "yield i"],
+                     [8, "i += 1"],
+                     [0, "def echo():"], [4, "total = 0"], [4, "while True:"], [8, "got = yield total"],
+                     [8, "if got is None:"], [12, "return total"], [8, "total += got"],
+                     [0, "def outer():"], [4, "r = yield from echo()"], [4, "yield 'r=%d' % r"],
+                     [0, "g = forever()"], [0, "a = next(g)"], [0, "b = next(g)"], [0, "seen = list(trace)"],
+                     [0, "pairs = list(zip(forever(), 'xy'))"],
+                     [0, "for n in forever():"], [4, "if n == 3:"], [8, "break"],
+                     [0, "import itertools"], [0, "from itertools import islice, count"],
+                     [0, "sl = list(itertools.islice(forever(), 2, 8, 2))"], [0, "cn = list(islice(count(5), 3))"],
+                     [0, "squares = (x * x for x in count())"], [0, "sq = [next(squares), next(squares), next(squares)]"],
+                     [0, "en = list(islice(enumerate(forever()), 2))"],
+                     [0, "e = echo()"], [0, "s0 = next(e)"], [0, "s1 = e.send(5)"], [0, "s2 = e.send(2)"],
+                     [0, "try:"], [4, "e.send(None)"], [0, "except StopIteration as stop:"], [4, "ret = stop.value"],
+                     [0, "o = outer()"], [0, "o0 = next(o)"], [0, "o1 = o.send(4)"], [0, "o2 = o.send(None)"],
+                     [0, "late = next(o, 'gone')"]], st)
+  assert_equal [0, 1, [0, 1]], [st["a"], st["b"], st["seen"]]
+  assert_equal [[0, "x"], [1, "y"]], st["pairs"]
+  assert_equal [3, [2, 4, 6], [5, 6, 7], [0, 1, 4], [[0, 0], [1, 1]]], [st["n"], st["sl"], st["cn"], st["sq"], st["en"]]
+  assert_equal [0, 5, 7, 7], [st["s0"], st["s1"], st["s2"], st["ret"]]
+  assert_equal [0, 4, "r=4", "gone"], [st["o0"], st["o1"], st["o2"], st["late"]]
+end
+
+assert "Renpy::PyTask pauses a block at a waiting call nested in if/for/def" do
+  st = {}
+  waits = []
+  hook = lambda do |code|
+    m = code.match(/\Await\((.*)\)\z/)
+    m.nil? ? nil : lambda { waits.push(Renpy::Expr.value(m[1], st)) }
+  end
+  task = Renpy::PyTask.new([[0, "def helper(k):"], [4, "wait(30)"], [4, "return k"],
+                            [0, "log = []"], [0, "for i in range(2):"], [4, "wait(i)"], [4, "log.append(i)"],
+                            [0, "if log:"], [4, "try:"], [8, "got = helper(3)"], [4, "finally:"], [8, "fin = 1"],
+                            [0, "done = True"]], st, hook)
+  assert_true task.resume
+  assert_equal [[0], []], [waits, st["log"]]
+  assert_equal %w[helper log i], task.assigned
+  assert_true task.resume
+  assert_equal [[0, 1], [0]], [waits, st["log"]]
+  assert_true task.resume
+  assert_equal [0, 1, 30], waits
+  # Paused inside the try: the caller's state has no try in progress.
+  assert_false Renpy::Python.trying?
+  assert_false task.resume
+  assert_equal [3, 1, true, [0, 1]], [st["got"], st["fin"], st["done"], st["log"]]
+  assert_false Renpy::Python.trying?
+  assert_false Renpy::Python.in_function?
 end
 
 assert "Renpy::Expr hashes objects by __hash__/__eq__ and has exception classes as values" do

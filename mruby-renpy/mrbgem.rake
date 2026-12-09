@@ -23,6 +23,9 @@ MRuby::Gem::Specification.new('mruby-renpy') do |spec|
   add_dependency 'mruby-random'
   # Kernel#format for float specs in str.format, % and f-strings.
   add_dependency 'mruby-sprintf'
+  # Fiber: lazy generators and python blocks that wait for the player
+  # (Renpy::PyGen, Renpy::PyTask).
+  add_dependency 'mruby-fiber'
 
   # Load order: script.rb defines Renpy::Project / Renpy::Script and
   # Renpy::Error (the only layer runtime.rb below builds on); atl.rb's

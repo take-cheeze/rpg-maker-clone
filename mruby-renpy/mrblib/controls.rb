@@ -185,6 +185,8 @@ class RenpyVN
         @choices_win = nil
       end
       @menu_end = nil
+      # A python block paused at a wait is not resumed past the rollback.
+      @py_task = nil
       clear_shown
       if st["bg"] == @bg_rel
         # Unchanged: keep the stretched bitmap instead of reloading it.

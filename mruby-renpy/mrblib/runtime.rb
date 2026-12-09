@@ -1066,28 +1066,26 @@ class RenpyVN
       end
     end
 
-    # Python lines with their top-level renpy.pause, transition and audio
-    # calls run by the interpreter, in order. A call that waits leaves the
-    # lines after it in @py_rest for step to resume; true then. Calls
-    # nested in a Python block go to Renpy::Python, which logs them.
+    # Python lines as a Renpy::PyTask: its renpy.pause, renpy.say,
+    # transition and audio calls (python_hook), at any depth of if/for/
+    # while/def, run by the interpreter; one that waits pauses the block
+    # in @py_task for step to resume. True while it waits.
     def run_block_lines(lines)
-      base = lines.empty? ? 0 : lines[0][0]
-      chunk = []
-      lines.each_with_index do |line, i|
-        hook = line[0] == base ? python_hook(line[1].strip) : nil
-        if hook.nil?
-          chunk.push(line)
-          next
-        end
-        run_python(chunk) unless chunk.empty?
-        chunk = []
-        if hook.call
-          @py_rest = lines[i + 1, lines.size - i - 1]
-          return true
-        end
+      @py_task = Renpy::PyTask.new(lines, @store, lambda { |text| python_hook(text) })
+      resume_python
+    end
+
+    def resume_python
+      task = @py_task
+      waiting = task.resume
+      names = task.assigned.uniq
+      task.assigned.clear
+      names.each do |name|
+        @constants.delete(name)
+        $stderr.puts "[RENPY-VAR] #{name} = #{Renpy::Expr.repr(@store[name])}"
       end
-      run_python(chunk) unless chunk.empty?
-      false
+      @py_task = nil unless waiting
+      waiting
     end
 
     # The interpreter's handler for one Python line, true when it waits;
@@ -1095,6 +1093,9 @@ class RenpyVN
     def python_hook(text)
       if (m = text.match(/\Arenpy\.pause\((.*)\)\z/m))
         return lambda { run_pause(renpy_pause_arg(m[1]), "renpy.pause(#{m[1]})", renpy_pause_hard?(m[1])) }
+      end
+      if (m = text.match(/\Arenpy\.say\((.*)\)\z/m))
+        return lambda { python_say(Renpy.split_args(m[1])) }
       end
       call = Renpy.transition_call(text)
       return lambda { run_transition_call(call) } unless call.nil?
@@ -1106,6 +1107,20 @@ class RenpyVN
         end
       end
       nil
+    end
+
+    # renpy.say(who, what): who a character's name, a string or None; the
+    # line shows as a say statement's would. True while it waits.
+    def python_say(args)
+      if args.size < 2
+        $stderr.puts "[RENPY-PY] skipped: renpy.say(#{args.join(', ')}) (needs who and what)"
+        return false
+      end
+      who = args[0].sub(/\Awho\s*=\s*/, "")
+      what = Renpy::Expr.to_str(Renpy::Expr.value(args[1].sub(/\Awhat\s*=\s*/, ""), @store))
+      @side_words = nil
+      show_say(speaker_of(who == "None" ? nil : who), Renpy.interpolate(what, @store))
+      @waiting
     end
 
     # `init python`, `init N python` and `python early` openers.
@@ -1253,11 +1268,7 @@ class RenpyVN
 
     # Runs statements until one waits (say/menu) or the script ends.
     def step
-      unless @py_rest.nil?
-        rest = @py_rest
-        @py_rest = nil
-        return if run_block_lines(rest)
-      end
+      return if !@py_task.nil? && resume_python
       budget = STEP_BUDGET
       while !done?
         budget -= 1

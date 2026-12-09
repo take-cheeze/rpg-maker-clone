@@ -119,6 +119,9 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -q '\[RENPY-WINDOW\] show' || { echo "boot_check: window show not logged; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-PAUSE\] 0.5 30 frames' || { echo "boot_check: timed pause not started; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-PAUSE\] renpy.pause(0.1) 6 frames' || { echo "boot_check: renpy.pause not run; full output:"; echo "$OUT"; exit 1; }
+  # renpy.pause inside a python for loop waits each pass; renpy.say under if.
+  [ "$(echo "$OUT" | grep -c '\[RENPY-PAUSE\] renpy.pause(0.05) 3 frames')" -ge 2 ] || { echo "boot_check: nested renpy.pause did not wait per pass; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Eileen: Paused 2 beats in a python loop.' || { echo "boot_check: nested renpy.say missing; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-PAUSE\] click until confirm' || { echo "boot_check: click pause not started; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-WINDOW\] hide' || { echo "boot_check: window hide not logged; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-WINDOW\] auto' || { echo "boot_check: window auto not logged; full output:"; echo "$OUT"; exit 1; }
@@ -149,6 +152,8 @@ elif [ "$MODE" = "choice" ]; then
   # A generator joined into [launch]; the caught exception's class tested
   # with isinstance and named through type().
   echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Eileen: Countdown 3, 2, 1; caught ValueError.' || { echo "boot_check: python generator/isinstance result missing; full output:"; echo "$OUT"; exit 1; }
+  # An endless generator cut by islice, and send() into a paused yield.
+  echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Eileen: Endless [1, 2, 3], sent total 12.' || { echo "boot_check: lazy generator result missing; full output:"; echo "$OUT"; exit 1; }
   # init python's class: a constructor with *items, a method whose try/except
   # skips a duplicate, and a generator expression sorted for [bag.summary()].
   echo "$OUT" | grep -qF "[RENPY-DIALOGUE] Eileen: Eileen's bag: KEY, MAP." || { echo "boot_check: python class result missing; full output:"; echo "$OUT"; exit 1; }
