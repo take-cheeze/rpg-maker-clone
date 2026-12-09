@@ -6,6 +6,8 @@ USAGE = <<~TEXT
 
       scripts/sl6806/serial_upload.rb [APP_BUILD_DIR, default ./build-sl6806/app] [--log SECONDS]
       scripts/sl6806/serial_upload.rb --put FILE [NAME]      a new file in /rpg2k on the TF card
+      scripts/sl6806/serial_upload.rb --get NAME [OUT]       a file from /rpg2k on the TF card (a save, say)
+      scripts/sl6806/serial_upload.rb --reg [ADDR | ADDR=VALUE | hz] ...   peripheral registers, in order
 
   The game (app/sl6806/src/sl6806_update.cxx) takes the payload, then only the 4 KiB sectors of xip.bin + game.bin that
   differ are erased, written and read back, and it restarts into the new firmware. --log copies the new firmware's log
@@ -13,6 +15,9 @@ USAGE = <<~TEXT
 
   --put writes FILE into the card's game folder as NAME (default its own name), then the game carries on: a new file only,
   never over one that is there (a taken name is refused).
+
+  --reg reads (ADDR) or stores (ADDR=VALUE) 32-bit peripheral registers, hex, and "hz" measures the core clock against
+  USB's 1 ms frames; then the game carries on.
 TEXT
 
 require 'zlib'
@@ -121,6 +126,48 @@ def put(path, name)
   puts format("\n/rpg2k/%s written and read back in %.1f s", name, now - start)
 end
 
+def reg(items)
+  port = Player.new(find_port(5))
+  port.start_update
+  items.each do |item|
+    if item == 'hz'
+      port.write('H')
+      port.status('measuring', 30)
+      puts "core clock: #{port.read(4, 10).unpack1('V')} Hz"
+    elsif item.include?('=')
+      addr, value = item.split('=', 2).map { |x| Integer(x, 16) }
+      port.write("S#{[addr, value].pack('VV')}".b)
+      port.status(format('storing 0x%08x', addr))
+      puts format('0x%08x <- 0x%08x', addr, value)
+    else
+      addr = Integer(item, 16)
+      port.write("M#{[addr].pack('V')}".b)
+      port.status(format('reading 0x%08x', addr))
+      puts format('0x%08x = 0x%08x', addr, port.read(4, 10).unpack1('V'))
+    end
+  end
+  port.write('X')
+  port.status('resuming')
+end
+
+def get(name, out)
+  raw = name.b
+  port = Player.new(find_port(5))
+  port.start_update
+  port.write("G#{[raw.bytesize].pack('v')}".b + raw)
+  port.status("opening #{name}", 60)
+  size = port.read(4, 10).unpack1('V')
+  data = size.positive? ? port.read(size, 60 + (size / 50_000)) : ''.b
+  port.status("reading #{name}", 60)
+  crc = port.read(4, 10).unpack1('V')
+  port.write('X')
+  port.status('resuming')
+  got = Zlib.crc32(data)
+  abort format("error: %s arrived with CRC %08x, the card's is %08x", name, got, crc) unless crc == got
+  File.binwrite(out, data)
+  puts "#{out}: #{size} bytes"
+end
+
 def pad(bytes)
   bytes + ("\0".b * (-bytes.bytesize % SECTOR))
 end
@@ -188,6 +235,15 @@ def upload(app, log)
 end
 
 args = ARGV.dup
+case args.first
+when '--get'
+  abort USAGE if args.size < 2
+  get(args[1], args[2] || File.basename(args[1]))
+  exit
+when '--reg'
+  reg(args[1..])
+  exit
+end
 if args.first == '--put'
   abort USAGE if args.size < 2
   put(args[1], args[2] || File.basename(args[1]))

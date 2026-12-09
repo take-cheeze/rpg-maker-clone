@@ -1,0 +1,1 @@
+- The Wio mrbbc firmware reads the kanji font from the card's `gothic.bin`, as the C++ firmware does, instead of carrying it in flash (165 KB). The file is in the build's `mrbbc/gen_rgss/` directory.

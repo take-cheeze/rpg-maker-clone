@@ -26,13 +26,17 @@ mkdir -p "$wio_out/lib" "$wio_out/include" "$work/gen_lcf" "$work/gen_rgss"
 
 CC="${CC_ARM:-arm-none-eabi-gcc}"
 CXX="${CXX_ARM:-arm-none-eabi-g++}"
-AR="${AR_ARM:-arm-none-eabi-ar}"
+AR="${AR_ARM:-arm-none-eabi-gcc-ar}"
 WORLD_CC="${MRBBC_WORLD_CC:-clang}"
 # A nix-wrapped clang adds host hardening flags the ARM target rejects; use the compiler it wraps.
 orig_cc="$(dirname "$(command -v "$WORLD_CC")")/../nix-support/orig-cc"
 [ -z "${MRBBC_WORLD_CC:-}" ] && [ -f "$orig_cc" ] && WORLD_CC="$(cat "$orig_cc")/bin/clang"
 CPU="-mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16"
-COMMON_FLAGS="$CPU -Os -ffunction-sections -fdata-sections -DMRBBC_VALUE=4 -DMRBBC_GC_CONSERVATIVE=1 -DSTBI_NO_THREAD_LOCALS -DWIO_TERMINAL -DARDUINO=10812 -DARDUINO_ARCH_SAMD -DF_CPU=120000000L -D__SAMD51P19A__ -D__SAMD51__ -D__FPU_PRESENT -DARM_MATH_CM4 -DARDUINO_WIO_TERMINAL"
+# The gcc objects take the C++ firmware's flags (build_config.rb): LTO with the app (app/wio/lto_link.py; WIO_LTO=0 turns
+# both off), so their archive goes through gcc-ar.
+LTO=-flto
+[ "${WIO_LTO:-1}" = 0 ] && LTO=
+COMMON_FLAGS="$CPU -Os $LTO -fmerge-all-constants -ffunction-sections -fdata-sections -DMRBBC_VALUE=4 -DMRBBC_GC_CONSERVATIVE=1 -DSTBI_NO_THREAD_LOCALS -DWIO_TERMINAL -DARDUINO=10812 -DARDUINO_ARCH_SAMD -DF_CPU=120000000L -D__SAMD51P19A__ -D__SAMD51__ -D__FPU_PRESENT -DARM_MATH_CM4 -DARDUINO_WIO_TERMINAL"
 
 # 1. Host mrbc (use MRBC, existing build-wio host mrbc, or mrbc_rb on Ruby >= 3.4).
 mrbc="${MRBC:-$build_dir/host/bin/mrbc}"
@@ -59,7 +63,10 @@ fi
 export cp932_table="${cp932_table:-$root/data/unicode-mappings/bestfit932.txt}"
 export jis0208_table="${jis0208_table:-$root/data/unicode-mappings/JIS0208.TXT}"
 [ -s "$work/gen_lcf/cp932.cc" ] || (cd "$work/gen_lcf" && ruby "$root/mruby-lcf/cp932_to_unicode.rb")
-[ -s "$work/gen_rgss/shinonome.cxx" ] || (cd "$work/gen_rgss" && ruby "$root/mruby-rgss/gen_shinonome_data.rb")
+# The kanji face goes to the card as in the C++ firmware (build_config.rb): 165 KB of flash otherwise.
+export SHINONOME_GOTHIC_SD_FILE="${SHINONOME_GOTHIC_SD_FILE-gothic.bin}"
+GOTHIC_SD_PATH="${RGSS_SHINONOME_GOTHIC_SD_PATH-/gothic.bin}"
+[ -s "$work/gen_rgss/shinonome.cxx" ] && { [ -z "$SHINONOME_GOTHIC_SD_FILE" ] || [ -s "$work/gen_rgss/$SHINONOME_GOTHIC_SD_FILE" ]; } || (cd "$work/gen_rgss" && ruby "$root/mruby-rgss/gen_shinonome_data.rb")
 
 # 5. Lower & C-emit the Wio Ruby world (--value=4 --pointer=4 --no-ic).
 enum_rb="$work/enum.rb"
@@ -77,6 +84,9 @@ NFCXX="$nfcxx" ruby -e '
   files = [enum_rb] + (Dir.glob("#{root}/mruby-lcf/mrblib/*.rb") +
     Dir.glob("#{root}/mruby-rgss/mrblib/*.rb") +
     rpg2k_files).sort
+  # the wio-only rewrites the C++ firmware compiles (build_config.rb wio_strip_world; WIO_WORLD_STRIP picks the passes)
+  require "#{root}/scripts/wio/world_strip"
+  files = WioWorldStrip.world(files, "#{work}/world_strip", WioWorldStrip.passes)
   src = Dir.glob("#{root}/{mruby-lcf,mruby-rgss,mruby-rpg2k}/src/**/*.{c,cpp,cxx,h,hxx}").map { |f| File.read(f) }.join("\n")
   natives = src.scan(/mrb_define_(?:method|class_method|module_function|singleton_method)\s*\([^,]+,\s*[^,]+,\s*"([^"]+)"/).flatten
   natives += src.scan(/mrb_define_alias\s*\([^,]+,\s*[^,]+,\s*"([^"]+)"/).flatten
@@ -150,6 +160,7 @@ EOF
 
 # 7. Compile runtime, world, and gem C/C++ objects.
 INC=(-I"$compat" -I"$root/include" -I"$unialgo_dir/include" -I"$stb_dir" -I"$work/gen_lcf" -I"$work/gen_rgss" -I"$root/mruby-lcf/src" -I"$root/mruby-rgss/src" -I"$root/mruby-rpg2k/src" -I"$root/app/wio")
+[ -n "$SHINONOME_GOTHIC_SD_FILE" ] && [ -n "$GOTHIC_SD_PATH" ] && INC+=("-DRGSS_SHINONOME_GOTHIC_SD_PATH=\"$GOTHIC_SD_PATH\"")
 if [ -n "$arduino_inc" ]; then
   IFS=':' read -ra extra <<< "$arduino_inc"
   for d in "${extra[@]}"; do
@@ -194,7 +205,7 @@ fi
 OBJS=("$work/mrbrt.o" "$work/mruby_c.o" "$work/mrbbc_wio_init.o" "$work/world.o")
 for f in "${CXX_SRCS[@]}"; do
   obj="$work/$(basename "${f%.*}").o"
-  $CXX $COMMON_FLAGS -std=gnu++17 "${INC[@]}" -c "$f" -o "$obj"
+  $CXX $COMMON_FLAGS -std=gnu++17 -fno-rtti -fno-threadsafe-statics "${INC[@]}" -c "$f" -o "$obj"
   OBJS+=("$obj")
 done
 

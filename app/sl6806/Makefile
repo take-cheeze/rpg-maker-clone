@@ -104,12 +104,14 @@ RAM_CORE_OBJS := $(HOT_SWAP_OBJS) sl6806_sd sl6806_fat sl6806_usbcdc sl6806_padc
 RAM_APP_OBJS  := sl6806_update sl6806_flash sl6806_hal sl6806_touch sl6806_profile
 # and the library code those call: millis()'s 64-bit division, and the USB driver's memcpy.
 RAM_LIB_OBJS  := libgcc.a:_aeabi_uldivmod.o libgcc.a:_udivmoddi4.o libc.a:libc_a-memcpy.o
-$(BUILD_DIR)/ramtext.ld: ../wio/qspi_xip_hot.txt Makefile
+$(BUILD_DIR)/ramtext.ld: ../wio/qspi_xip_hot.txt ram_hot.txt Makefile
 	@mkdir -p $(dir $@)
-	awk '$$1 == "internal" { g = $$2; printf "*(.text.%s .text.%s.* .text.hot.%s .text.hot.%s.* .text.unlikely.%s)\n", g, g, g, g, g }' $< > $@
+	awk '$$1 == "internal" { g = $$2; printf "*(.text.%s .text.%s.* .text.hot.%s .text.hot.%s.* .text.unlikely.%s)\n", g, g, g, g, g }' ../wio/qspi_xip_hot.txt ram_hot.txt > $@
 	for o in $(RAM_CORE_OBJS); do echo "*core/$$o.o(.text .text.* .rodata .rodata.*)" >> $@; done
 	for o in $(RAM_APP_OBJS); do echo "*app/$$o.o(.text .text.* .rodata .rodata.*)" >> $@; done
 	for o in $(RAM_LIB_OBJS); do echo "*$$o(.text .text.*)" >> $@; done
+	@# GCC's switch tables: a hot function's table read from the flash costs it an SPI read a call (pixel_size).
+	echo "*(.rodata.CSWTCH.*)" >> $@
 
 $(ELF): $(OBJS) sl6806.ld $(BUILD_DIR)/ramtext.ld $(MRUBY_BUILD_DIR)/lib/libmruby.a
 	$(CXX) $(LDFLAGS) -L$(BUILD_DIR) $(OBJS) $(LIBS) -o $@

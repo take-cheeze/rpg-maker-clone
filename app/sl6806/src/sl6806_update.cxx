@@ -18,6 +18,12 @@
 //   'D' len data crc          its next bytes (<= 4 KiB)      -> status
 //   'K'                       its directory entry, last      -> status
 //   'V' namelen name          a game file's CRC-32, read back -> status, crc
+//   'G' namelen name          a game file's bytes            -> status, size,
+//                             then the bytes and their CRC-32
+//   'M' addr                  a peripheral register's value  -> status, value
+//   'S' addr value            store to a peripheral register -> status
+//   'H'                       the core clock against USB's 1 kHz frames
+//                             -> status, Hz
 // FLASH_DIRTY: once an erase has run, the code in the flash is no longer this
 // firmware's. Nothing outside SRAM is called after it ('P', whose malloc lives
 // in the flash, has to come first), and the game cannot resume: 'X' is
@@ -137,6 +143,29 @@ void reply_u32(uint8_t status, uint32_t v) {
       status, static_cast<uint8_t>(v), static_cast<uint8_t>(v >> 8),
       static_cast<uint8_t>(v >> 16), static_cast<uint8_t>(v >> 24)};
   put(b, 5);
+}
+
+// Peripheral registers only: a store elsewhere could land on this code.
+bool is_register(uint32_t addr) {
+  return addr >= 0x40000000u && addr < 0x60000000u && !(addr & 3u);
+}
+
+// MUSB FRAME (+0x0C, 11 bits) counts the host's start-of-frame packets, 1 ms
+// apart whatever this core's clock is; millis() counts at F_CPU's assumed
+// rate.
+uint32_t measure_hz() {
+  volatile uint16_t* frame = reinterpret_cast<volatile uint16_t*>(0x4004000Cu);
+  const uint16_t f0 = *frame & 0x7FFu;
+  while ((*frame & 0x7FFu) == f0) {
+  }
+  const uint16_t f1 = *frame & 0x7FFu;
+  const uint32_t t0 = millis();
+  while (((*frame - f1) & 0x7FFu) < 1000u) {
+    if (millis() - t0 > 20000)
+      return 0;
+  }
+  return static_cast<uint32_t>(static_cast<uint64_t>(millis() - t0) * F_CPU /
+                               1000u);
 }
 
 void drain_tx() {
@@ -390,6 +419,54 @@ bool sl6806_update_run() {
         reply_u32(n < 0 ? kCard : kOk, crc);
         break;
       }
+      case 'G': {
+        uint8_t nl[2];
+        char name[128];
+        NEED(get(nl, 2));
+        const uint32_t len = nl[0] | (nl[1] << 8);
+        if (len >= sizeof(name) || g_dirty) {
+          for (uint32_t i = 0; i < len; ++i)
+            get_byte();
+          reply_u32(kBadRange, 0);
+          break;
+        }
+        NEED(get(name, len));
+        name[len] = '\0';
+        const int h = wio_sd_open(name);
+        if (h < 0) {
+          reply_u32(kCard, 0);
+          break;
+        }
+        reply_u32(kOk, wio_sd_size(h));
+        uint32_t crc = 0;
+        int n;
+        while ((n = wio_sd_read(h, g_buf, kChunk)) > 0) {
+          crc = crc32(crc, g_buf, static_cast<uint32_t>(n));
+          put(g_buf, static_cast<uint32_t>(n));
+        }
+        wio_sd_close(h);
+        reply_u32(n < 0 ? kCard : kOk, crc);
+        break;
+      }
+      case 'M':
+        NEED(get_u32(&a));
+        if (!is_register(a))
+          reply_u32(kBadRange, 0);
+        else
+          reply_u32(kOk, *reinterpret_cast<volatile uint32_t*>(a));
+        break;
+      case 'S':
+        NEED(get_u32(&a) && get_u32(&b));
+        if (!is_register(a)) {
+          reply(kBadRange);
+          break;
+        }
+        *reinterpret_cast<volatile uint32_t*>(a) = b;
+        reply(kOk);
+        break;
+      case 'H':
+        reply_u32(kOk, measure_hz());
+        break;
       case 'X':
         if (g_dirty) {
           reply(kDirty);

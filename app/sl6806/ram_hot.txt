@@ -1,0 +1,12 @@
+# HOT_RAM on the SL6806 only, in qspi_xip_hot.txt's format: functions its larger SRAM takes besides the Wio's list.
+# A sprite with a tone, flash or blend effect draws every pixel through these (a loaded save's scene, say); from the
+# flash a frame of it took 18 s.
+internal _ZN12_GLOBAL__N_115sprite_fx_pixelERKNS_6BitmapERKNS_8SpriteFxEiijPh
+internal _ZN12_GLOBAL__N_18bmp_readERKNS_6BitmapEllRiS3_S3_S3_
+internal _ZN12_GLOBAL__N_1L9grid_rowsERNS_6BitmapEiRKNS_12DeferredGridEii
+# Map scenes' hash lookups (entry_key_eql) and the map's autostart scan call these every frame.
+internal mrb_type
+internal mrb_integer_func
+internal mrb_class
+internal mrb_int_value
+internal _Z38RPG2k__Scene__Map_start_autostart_impl9mrb_value
