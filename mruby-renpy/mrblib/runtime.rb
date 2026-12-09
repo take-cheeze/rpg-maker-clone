@@ -1150,11 +1150,14 @@ class RenpyVN
     end
 
     def run_python(lines)
+      look = text_look_key
       Renpy::Python.run(lines, @store).uniq.each do |name|
         @constants.delete(name)
         $stderr.puts "[RENPY-VAR] #{name} = #{Renpy::Expr.repr(@store[name])}"
         pref_assigned(name) if name.start_with?("preferences.")
       end
+      restyle_text(look)
+      collect_gens("dropped")
     end
 
     # Python lines as a Renpy::PyTask: its renpy.pause, renpy.say,
@@ -1165,7 +1168,7 @@ class RenpyVN
     def run_block_lines(lines)
       @py_task = Renpy::PyTask.new(lines, @store, lambda { |text, scope| python_hook(text, scope) },
                                    lambda { |prompt, entry, pw, wn| open_text_input(prompt, entry, pw, wn) },
-                                   lambda { |ch, args, kw, scope| character_call(ch, args, kw, scope) })
+                                   lambda { |ch, args, kw, scope| character_call(ch, args, kw, scope) }, @py_heap)
       @py_result = nil
       resume_python
     end
@@ -1209,6 +1212,8 @@ class RenpyVN
       end
       return lambda { python_jump(text[11, text.size - 12], scope) } if text.match?(/\Arenpy\.jump\(.*\)\z/m)
       return lambda { python_call(Renpy.split_args(text[11, text.size - 12]), scope) } if text.match?(/\Arenpy\.call\(.*\)\z/m)
+      screen = python_screen_hook(text, scope)
+      return screen unless screen.nil?
       if text.match?(/\A(?:renpy\.full_restart\(.*\)|MainMenu\(.*\)\(\)|renpy\.run\(\s*MainMenu\(.*\)\s*\))\z/m)
         return lambda do
           @py_leave = [:restart, text]
@@ -1370,9 +1375,10 @@ class RenpyVN
       @py_leave = nil
       return false if leave.nil?
       if leave[0] == :call
+        # Set first: the abandoned block's generators may live on in them.
+        @call_args = leave[2]
         task.abandon("renpy.call(#{leave[1].inspect})")
         $stderr.puts "[RENPY-CALL] python block -> #{leave[1]}"
-        @call_args = leave[2]
         @call_stack.push(@pc)
         @call_scopes.push({})
         @pc = @project.labels[leave[1]]
@@ -1473,6 +1479,7 @@ class RenpyVN
     # nvl: an NVL menu, its rows on the NVL page (nvl_choices_window).
     def show_choices(rows, nvl = false)
       @choice_rows = rows
+      @choice_nvl = nvl
       @choice_index = 0
       w = RGSS::Graphics.width
       # The game's choice screen draws the rows when it can (screen.rb);
@@ -1968,6 +1975,7 @@ class RenpyVN
         end
       end
       $stderr.puts "[RENPY-LABEL] return restores #{frame.keys.join(', ')}"
+      collect_gens("dropped")
     end
 
     # A say directly inside the menu, before its choices, shows with them

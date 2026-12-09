@@ -159,6 +159,15 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -qF 'ADVCharacter value not saved' && { echo "boot_check: a Character left out of the save; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-CALL] python block -> aside' || { echo "boot_check: renpy.call not run; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Eileen: Back from renpy.call.' || { echo "boot_check: renpy.call did not return; full output:"; echo "$OUT"; exit 1; }
+  # Generators: a statement's temporary closes as it ends; one only a shown
+  # screen or a pending renpy.call argument holds stays open while they do.
+  echo "$OUT" | grep -qF "[RENPY-DIALOGUE] Eileen: Kept so far: ['temp', 'after temp']." || { echo "boot_check: temporary not closed at its statement, or a screen-held generator closed; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF "[RENPY-PY] closing hidden screen's generator keep_gen()" || { echo "boot_check: hidden screen's generator not closed; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF "[RENPY-DIALOGUE] Eileen: Holding a call argument; kept ['temp', 'after temp', 'screen']." || { echo "boot_check: renpy.call argument closed; full output:"; echo "$OUT"; exit 1; }
+  # The font size preference redraws the line on screen at once, the say
+  # screen laid out again at the bigger rows.
+  echo "$OUT" | grep -qF '[RENPY-TEXT] font size 1.5, rows 42 px: redrawn now' || { echo "boot_check: font size change not redrawn at once; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-SCREEN] say: window 40,520 1200x200, dialogue at 64,572 1150 wide, 3 rows' || { echo "boot_check: say screen not laid out at the font size; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-PAUSE\] click until confirm' || { echo "boot_check: click pause not started; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-WINDOW\] hide' || { echo "boot_check: window hide not logged; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-WINDOW\] auto' || { echo "boot_check: window auto not logged; full output:"; echo "$OUT"; exit 1; }

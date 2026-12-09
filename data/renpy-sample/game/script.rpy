@@ -209,6 +209,7 @@ label start:
         hail()
     call drift
     call cast
+    call keep_gens
     pause
     window hide
     window auto
@@ -327,6 +328,34 @@ label cast:
         renpy.call("aside", "renpy.call")
         cast_facts.append("not reached")
     e "Back from [via]."
+    return
+
+# Generators: a temporary closes as its statement ends; one only a shown
+# screen or a pending renpy.call argument holds stays open while they do.
+label keep_gens:
+    python:
+        kept = []
+        def keep_gen(tag):
+            try:
+                yield 1
+                yield 2
+            finally:
+                kept.append(tag)
+        def opened(tag):
+            g = keep_gen(tag)
+            next(g)
+            return g
+        next(keep_gen("temp"))
+        kept.append("after temp")
+        renpy.show_screen("keeper", it=opened("screen"))
+    e "Kept so far: [kept]."
+    hide screen keeper
+    python:
+        renpy.call("keep_callee", opened("call"))
+    return
+
+label keep_callee(held):
+    e "Holding a call argument; kept [kept]."
     return
 
 label aside(how):

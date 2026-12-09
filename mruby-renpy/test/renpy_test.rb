@@ -461,6 +461,12 @@ assert "Renpy::PyRef Characters made in Python: attributes, str, equality and th
   assert_true Renpy::Expr.load("__pyref__('character', 'e')", st).equal?(e)
   assert_equal "Dissolve(1.0)", Renpy::Expr.load("__pyref__('transition', 'Dissolve(1.0)')", st).src
   assert_true Renpy.slot_var?("g", st["g"])
+  # Two names (and a list) holding one Character load back holding one.
+  vals = [st["g"], st["g"], [st["g"]]]
+  refs = Renpy::Expr.shared_refs(vals)
+  memo = {}
+  out = vals.map { |v| Renpy::Expr.load(Renpy::Expr.dump(v, refs), st, memo) }
+  assert_true out[0].equal?(out[1]) && out[2][0].equal?(out[0]) && !out[0].equal?(st["g"])
   Renpy::PyRef.store = nil
 end
 
@@ -529,8 +535,46 @@ assert "Renpy::PyTask closes the generators a finished block left paused and not
                             [0, "it = iter(enumerate(g('wrapped')))"], [0, "next(it)"],
                             [0, "trail.append('end')"]], st, lambda { |_c, _s| nil })
   assert_false task.resume
-  assert_equal %w[end temp], st["trail"]
+  assert_equal %w[temp end], st["trail"]
   assert_equal [false, false], [st["kept"].done, st["it"].holds[0].done]
+end
+
+# Python 3.14's order: a generator made and dropped in one statement
+# closes as that statement ends (an if/while test before its body, a for
+# loop's iterator as the loop ends); one a caller's except catches the
+# exception of closes as the handler ends (before its finally), a
+# raising statement's own temporary before the handler runs.
+assert "Renpy::PyTask closes statement temporaries and handled tracebacks' generators in CPython's order" do
+  src = ["trail = []",
+         "def g(tag):", "    try:", "        yield 1", "        yield 2", "    finally:", "        trail.append(tag)",
+         "next(g('temp'))", "trail.append('after next')",
+         "for x in g('loop'):", "    break",
+         "trail.append('after for')",
+         "r = list(zip(g('zip'), [1]))", "trail.append('after zip')",
+         "if next(g('cond')):", "    trail.append('if body')",
+         "while next(g('while')):", "    trail.append('while body')", "    break",
+         "def raiser():", "    gg = g('raiser')", "    next(gg)", "    raise ValueError('x')",
+         "def caller():", "    try:", "        raiser()", "    except ValueError:", "        trail.append('handler')",
+         "    finally:", "        trail.append('finally')",
+         "    trail.append('after try')",
+         "caller()",
+         "def same():", "    try:", "        x = [next(g('same temp')), 1 / 0]", "    except ZeroDivisionError:",
+         "        trail.append('handler 2')",
+         "same()",
+         "def early():", "    try:", "        raiser()", "    except ValueError:", "        trail.append('handler 3')",
+         "        return 5",
+         "early()",
+         "def f():", "    loc = g('callee local')", "    next(loc)", "    x = [next(g('callee temp')), 1 / 0]",
+         "try:", "    f()", "except ZeroDivisionError:", "    trail.append('handler 4')",
+         "def gy():", "    yield next(g('yield temp'))", "    trail.append('resumed')", "    yield 2",
+         "it = gy()", "next(it)", "trail.append('paused')", "next(it)", "trail.append('end')"]
+  lines = src.map { |l| [l.size - l.lstrip.size, l.strip] }
+  st = {}
+  assert_false Renpy::PyTask.new(lines, st, lambda { |_c, _s| nil }).resume
+  assert_equal ["temp", "after next", "loop", "after for", "zip", "after zip", "cond", "if body", "while", "while body",
+                "handler", "raiser", "finally", "after try", "same temp", "handler 2", "handler 3", "raiser",
+                "callee temp", "handler 4", "callee local", "yield temp", "paused", "resumed", "end"],
+               st["trail"]
 end
 
 assert "Renpy::Python random/math helpers, pow, callable, print and more str/dict methods" do

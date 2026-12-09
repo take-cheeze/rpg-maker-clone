@@ -795,12 +795,14 @@ class RenpyVN
     end
 
     def say_measure(c, s, size)
+      row = Renpy.scaled_row(@store, size.nil? || size + 6 < ROW_H ? ROW_H : size + 6)
       f = c.font
       old = f.size
-      f.size = size unless size.nil?
+      k = Renpy.font_scale(@store)
+      f.size = ((size || RGSS::Font.default_size) * k).round unless size.nil? && k == 1.0
       w = c.text_size(s).width + 2
       f.size = old
-      [w, size.nil? || size + 6 < ROW_H ? ROW_H : size + 6]
+      [w, row]
     end
 
     def say_placed?(what)
@@ -835,7 +837,7 @@ class RenpyVN
       x1 = RGSS::Graphics.width if x1 > RGSS::Graphics.width
       y1 = RGSS::Graphics.height if y1 > RGSS::Graphics.height
       text_h = win.y + win.h - what.y
-      rows = text_h / ROW_H
+      rows = text_h / row_h
       { x: x0, y: y0, w: x1 - x0, h: y1 - y0, sc: sc, rows: rows < 1 ? 1 : rows, text_h: text_h, names: {},
         win: [win.x - x0, win.y - y0, win], what: [what.x - x0, what.y - y0, what] }
     end

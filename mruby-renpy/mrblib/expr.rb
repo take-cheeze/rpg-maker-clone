@@ -206,8 +206,10 @@ module Renpy
       "{" + h.map { |k, e| "#{dump(k, refs)}: #{dump(e, refs)}" }.join(", ") + "}"
     end
 
+    # A Character made in Python counts too: two names holding one load
+    # back holding one.
     def self.container?(v)
-      v.is_a?(Array) || v.is_a?(Hash) || v.is_a?(PyInstance)
+      v.is_a?(Array) || v.is_a?(Hash) || v.is_a?(PyInstance) || (v.is_a?(PyRef) && !v.args.nil?)
     end
 
     # object_id => [ref number, written yet] for each list, dict and object
@@ -229,6 +231,8 @@ module Renpy
       seen[id] = true
       if v.is_a?(Array)
         v.each { |e| count_refs(e, seen, refs) }
+      elsif v.is_a?(PyRef)
+        count_refs(v.args, seen, refs)
       else
         (v.is_a?(Hash) ? v : v.attrs).each do |k, e|
           count_refs(k, seen, refs)
@@ -262,7 +266,11 @@ module Renpy
         h
       when :call
         return load_ref(node[2], store, memo) if node[1] == "__ref__"
-        return load_pyref(node[2], store, memo) if node[1] == "__pyref__"
+        if node[1] == "__pyref__"
+          v = load_pyref(node[2], store, memo)
+          memo[ref] = v unless ref.nil?
+          return v
+        end
         raise ExprError, "call to #{node[1]}() in saved data" unless node[1] == "__pyobj__" && node[2].size == 2
         load_object(node[2], store, memo, ref)
       else
@@ -3003,9 +3011,11 @@ module Renpy
   # what that yield returns, and the body's return value ends up in retval.
   # scope (its frame's locals) and children (the generators made while it
   # ran) are what Python.close_unreached follows to find the live ones.
+  # serial orders creation (Python.close_temps); traced: a traceback being
+  # unwound or handled still holds its frame.
   class PyGen < PyIter
-    attr_reader :name, :body, :scope, :children
-    attr_accessor :fiber, :running, :done, :retval, :base_trying, :own_trying, :own_handling
+    attr_reader :name, :body, :scope, :children, :serial
+    attr_accessor :fiber, :running, :done, :retval, :base_trying, :own_trying, :own_handling, :traced
 
     def initialize(name, body, scope = nil)
       super(nil, "generator")
@@ -3016,6 +3026,8 @@ module Renpy
       @own_trying = 0
       @base_trying = 0
       @running = false
+      @traced = false
+      @serial = Python.next_gen_serial
       Python.track_gen(self)
     end
 
@@ -3202,17 +3214,18 @@ module Renpy
   # returns true when it waits) pauses it at a waiting call however deeply
   # nested (Python.run_hooked). assigned collects the names it set.
   class PyTask
-    attr_reader :hook, :assigned, :input, :say, :gens
+    attr_reader :hook, :assigned, :input, :say, :gens, :heap
 
     # input: (prompt, Renpy::TextEntry, pixel_width or nil) -> true when it
     # opened an entry the block waits on (renpy.input), or nil. say: (PyRef,
     # args, kwargs, scope) -> the hook for a Character called as a function,
-    # or nil.
-    def initialize(lines, store, hook, input = nil, say = nil)
+    # or nil. heap: the scene's PyHeap (default: one over store alone).
+    def initialize(lines, store, hook, input = nil, say = nil, heap = nil)
       @hook = hook
       @input = input
       @say = say
       @store = store
+      @heap = heap || PyHeap.new(lambda { [store] })
       @assigned = []
       # Generators made at the block's own level (Python.track_gen).
       @gens = []
@@ -3229,6 +3242,7 @@ module Renpy
     # A Ruby error out of the block stops it, logged, as an abandonment.
     def resume(value = nil)
       return false if @fiber.nil?
+      @live_base = Python.live.size if @live_base.nil?
       outer = Python.state
       failed = nil
       begin
@@ -3243,9 +3257,10 @@ module Renpy
         # Done: what its own level left paused and the store does not hold
         # is dropped, as CPython does when the block's locals go.
         @fiber = nil
+        drop_live
         gens = @gens
         @gens = []
-        Python.close_unreached(gens, @store, "unreachable")
+        @heap.collect(gens, "unreachable")
         return false
       end
       $stderr.puts "[RENPY-PY] python block stopped: #{failed.class}: #{failed.message}"
@@ -3276,9 +3291,43 @@ module Renpy
         end
         $stderr.puts "[RENPY-PY] python block kept running past #{why}; dropped" if fiber.alive?
       end
+      drop_live
       gens = @gens
       @gens = []
-      Python.close_unreached(gens, @store, "abandoned")
+      @heap.collect(gens, "abandoned")
+    end
+
+    # A block dropped without unwinding leaves its frames on Python.live.
+    def drop_live
+      return if @live_base.nil?
+      live = Python.live
+      live.pop while live.size > @live_base
+      @live_base = nil
+    end
+  end
+
+  # Where a scene keeps Python values: roots (a callable) gives the store
+  # and every value the interpreter holds outside it (shown screens, call
+  # arguments, saved label scopes, rollback). survivors are the generators
+  # that outlived the block that made them; each collect closes those of
+  # them, and of gens, that nothing reaches any more.
+  class PyHeap
+    attr_reader :survivors
+
+    def initialize(roots)
+      @roots = roots
+      @survivors = []
+    end
+
+    def roots
+      [@roots.call, Python.live]
+    end
+
+    def collect(gens, why)
+      all = gens + @survivors
+      return if all.empty?
+      @survivors = []
+      @survivors = Python.close_unreached(all, roots, why) + @survivors
     end
   end
 
@@ -3884,13 +3933,16 @@ module Renpy
         code = strip_comment(lines[i][1])
         j = body_end(lines, i, to)
         sig = nil
+        s0 = gen_serial
         if (m = code.match(/\Aif\s+(.+?)\s*:\s*\z/m))
           i, sig = run_if(lines, i, j, to, m[1], store, assigned)
+          end_statement(s0, store, sig)
           return sig unless sig.nil?
           next
         end
         if code.match?(/\Atry\s*:\s*\z/)
           i, sig = run_try(lines, i, j, to, store, assigned)
+          end_statement(s0, store, sig)
           return sig unless sig.nil?
           next
         end
@@ -3919,6 +3971,7 @@ module Renpy
         end
         $stderr.puts "[RENPY-PY] skipped: decorator @#{deco} on #{code}" unless deco.nil? || code.start_with?("def")
         deco = nil
+        end_statement(s0, store, sig)
         return sig unless sig.nil?
         i = j
       end
@@ -3931,7 +3984,7 @@ module Renpy
       taken = false
       k = i
       while true
-        if !taken && (cond.nil? || Expr.truthy?(Expr.value(cond, store)))
+        if !taken && (cond.nil? || condition(cond, store))
           taken = true
           sig = run_block(lines, k + 1, j, store, assigned)
           return [j, sig] unless sig.nil?
@@ -3948,6 +4001,14 @@ module Renpy
         end
         j = body_end(lines, k, to)
       end
+    end
+
+    # An if/while test; what it made and dropped closes before the body runs.
+    def self.condition(cond, store)
+      s0 = gen_serial
+      ok = Expr.truthy?(Expr.value(cond, store))
+      end_statement(s0, store, nil)
+      ok
     end
 
     # The `else:` at a loop's indent right after its body (ending at j) runs
@@ -3987,6 +4048,7 @@ module Renpy
       # An abandoned task's unwinding (TaskAbort): no handler takes it, the
       # finally still runs.
       abort = nil
+      s0 = gen_serial
       @trying = (@trying || 0) + 1
       begin
         sig = run_block(lines, i + 1, j, store, assigned)
@@ -4014,6 +4076,9 @@ module Renpy
             next unless spec.empty? || types.any? { |t| names.include?(t) }
             err = as_exception(err)
             $stderr.puts "[RENPY-PY] except #{names[0]}: #{err.msg}"
+            # The raising statement's temporaries went as it unwound; the
+            # traceback keeps the frames' until the handler is done.
+            close_temps(s0, store, true)
             pending = nil
             unless var.nil?
               store[var] = exc_value(err)
@@ -4026,6 +4091,7 @@ module Renpy
             ensure
               @handling.pop
             end
+            end_statement(s0, store, sig)
             break
           end
         elsif sig.nil? && !els.nil?
@@ -4134,7 +4200,13 @@ module Renpy
       src = src.strip
       m = src.match(/\Afrom\b\s*(.+)\z/m)
       begin
-        return [true, yield_value(src.empty? ? nil : Expr.evaluate(Expr.new(tuple_src(src)).parse, store))] if m.nil?
+        if m.nil?
+          s0 = gen_serial
+          v = src.empty? ? nil : Expr.evaluate(Expr.new(tuple_src(src)).parse, store)
+          # The value's temporaries go before the generator pauses.
+          end_statement(s0, [store, v], nil)
+          return [true, yield_value(v)]
+        end
         [true, yield_from(Expr.evaluate(Expr.new(tuple_src(m[1])).parse, store))]
       rescue ExprError, TypeError, ArgumentError, NoMethodError, RangeError => e
         failure(e, "[RENPY] expr: #{e.message}: #{code}")
@@ -4218,12 +4290,14 @@ module Renpy
       restore_state([(outer[0] || 0) + 1, [gen], gen.base_trying + gen.own_trying, gen.own_handling, outer[4]])
       gen.running = true
       r = nil
+      live.push(gen.scope)
       begin
         r = gen.fiber.resume(sent)
         r = gen.fiber.resume(forward_wait(gen)) while r == :wait
       rescue PyThrown => e
         raise plain(e)
       ensure
+        live.pop
         gen.running = false
         gen.done = true unless gen.fiber.alive?
         restore_state(outer)
@@ -4295,17 +4369,76 @@ module Renpy
     # A function call's frame ends with gens made in it. On a return, the
     # ones nothing in roots reaches are closed, as CPython frees the frame's
     # locals; the rest pass to the enclosing frame. Unwinding (roots nil),
-    # the traceback keeps the frame, so they all pass on, ahead of the
-    # enclosing frame's: CPython frees the innermost frame first.
-    def self.end_frame(gens, roots)
+    # the traceback keeps the frame (its locals: scope), so they pass on,
+    # traced, ahead of the enclosing frame's: CPython frees the innermost
+    # frame first. Only a Python exception's unwinding (scope given) drops
+    # the raising statement's temporaries on the way.
+    def self.end_frame(gens, roots, scope = nil)
       if roots.nil?
+        gens = close_unreached(gens, [scope, live_roots], nil) unless scope.nil?
+        gens.each { |g| g.traced = true }
         dest = gen_owner
         dest.replace(gens + dest) unless dest.nil?
         return
       end
-      kept = close_unreached(gens, roots, nil)
+      kept = close_unreached(gens, [roots, live_roots], nil)
       dest = gen_owner
       dest.concat(kept) unless dest.nil?
+    end
+
+    def self.next_gen_serial
+      @gen_serial = gen_serial + 1
+    end
+
+    def self.gen_serial
+      @gen_serial || 0
+    end
+
+    # What the running Python holds besides the frame being checked: every
+    # active call's arguments and locals, the running generators' frames
+    # and the iterators for loops are pulling (pushed and popped as they
+    # start and end, across tasks and generators).
+    def self.live
+      @live = [] if @live.nil?
+      @live
+    end
+
+    def self.live_roots
+      [live, @task.nil? ? nil : @task.heap.roots]
+    end
+
+    # A statement ended (sig: its signal): the generators made in it that
+    # nothing holds are closed now, as CPython drops temporaries, except on
+    # a return, whose frame's end does it with the value returned.
+    def self.end_statement(s0, store, sig)
+      return if gen_serial == s0 || @task.nil?
+      return if !sig.nil? && sig[0] == :return
+      close_temps(s0, store)
+    end
+
+    # Closes the running frame's generators made since serial s0 (untraced
+    # only: not those a traceback holds) that neither store (the frame's
+    # scope) nor live_roots reaches; the rest stay where they were.
+    def self.close_temps(s0, store, untraced = false)
+      list = gen_owner
+      return if list.nil?
+      cands = list.select { |g| g.serial > s0 && !(untraced && g.traced) }
+      return if cands.empty?
+      ids = {}
+      cands.each { |g| ids[g.object_id] = true }
+      before = list.dup
+      # Out of the list while reached for: a running generator's children
+      # would otherwise count as held.
+      list.reject! { |g| ids[g.object_id] }
+      kept = close_unreached(cands, [store, live_roots], nil)
+      held = {}
+      kept.each do |g|
+        held[g.object_id] = true
+        g.traced = false
+      end
+      was = {}
+      before.each { |g| was[g.object_id] = true }
+      list.replace(before.select { |g| !ids[g.object_id] || held[g.object_id] } + kept.reject { |g| was[g.object_id] })
     end
 
     # The generators of gens, and those they made, that no value reachable
@@ -4558,16 +4691,24 @@ module Renpy
       frame = []
       @yields = [] if @yields.nil?
       @yields.push(frame)
+      live.push([args, kwargs, scope])
       @depth += 1
       returned = false
+      aborted = false
       r = nil
       begin
         r = fn.expr.nil? ? run_body(fn, scope) : Expr.evaluate(fn.expr, scope)
         returned = true
+      rescue TaskAbort => e
+        aborted = true
+        raise e
       ensure
         @depth -= 1
         @yields.pop
-        end_frame(frame, returned ? [r, args, kwargs, fn.closure, store, scope.root] : nil) unless frame.empty?
+        live.pop
+        unless frame.empty?
+          end_frame(frame, returned ? [r, args, kwargs, fn.closure, store, scope.root] : nil, aborted ? nil : scope)
+        end
       end
       r
     end
@@ -4626,6 +4767,7 @@ module Renpy
       # at a break); a list by index, live: items the body appends are
       # visited too.
       it = nil
+      v = nil
       begin
         v = Expr.evaluate(Expr.new(tuple_src(iter_src)).parse, store)
         it = Expr.lazy_source(v)
@@ -4634,6 +4776,16 @@ module Renpy
         failure(e, "[RENPY-PY] skipped: #{code} (#{e.message})")
         return [nil, true]
       end
+      live.push(v)
+      begin
+        loop_over(target, it, seq, lines, i, j, code, store, assigned)
+      ensure
+        live.pop
+      end
+    end
+
+    # run_for's passes over it (an iterator) or seq (a list).
+    def self.loop_over(target, it, seq, lines, i, j, code, store, assigned)
       k = 0
       while it.nil? ? k < seq.size : true
         if k >= MAX_LOOP
@@ -4662,7 +4814,7 @@ module Renpy
 
     def self.run_while(cond, lines, i, j, store, assigned)
       n = 0
-      while Expr.truthy?(Expr.value(cond, store))
+      while condition(cond, store)
         if n >= MAX_LOOP
           $stderr.puts "[RENPY-PY] while #{cond}: stopped after #{MAX_LOOP} passes"
           return [nil, true]

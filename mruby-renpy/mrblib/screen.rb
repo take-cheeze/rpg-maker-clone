@@ -1274,6 +1274,12 @@ class RenpyVN
       !@timers.empty?
     end
 
+    # The Python values the screen holds: its parameters and `default`s,
+    # and the scopes its items, timers and keys run their actions in.
+    def py_roots
+      [@locals, @timers, @keys, @ons, @items.map { |it| it.scope }]
+    end
+
     # Focuses the k-th stop of a non-modal view (nil: none); the hover look
     # draws on it.
     def focus=(k)
@@ -1591,6 +1597,7 @@ class RenpyVN
     # s wrapped to w with the dialogue wrapper, rows joined by "\n" and
     # re-escaped, since the drawing expands text tags again.
     def wrap(s, size, w)
+      size = scaled_size(size)
       f = @scratch.font
       old = f.size
       f.size = size unless size.nil?
@@ -1785,6 +1792,8 @@ class RenpyVN
     end
 
     def measure(s, size)
+      row = Renpy.scaled_row(@store, size.nil? || size + 6 < ROW_H ? ROW_H : size + 6)
+      size = scaled_size(size)
       f = @scratch.font
       old = f.size
       f.size = size unless size.nil?
@@ -1796,8 +1805,14 @@ class RenpyVN
         w = lw if lw > w
       end
       f.size = old unless size.nil?
-      row = size.nil? || size + 6 < ROW_H ? ROW_H : size + 6
       [w, row * lines.size]
+    end
+
+    # A text size (nil: the default) under the "font size" preference.
+    def scaled_size(size)
+      k = Renpy.font_scale(@store)
+      return size if k == 1.0
+      ((size || RGSS::Font.default_size) * k).round
     end
 
     def image_size(name)
@@ -1895,7 +1910,7 @@ class RenpyVN
                          text_color(color)
                        end
         button = it.kind == :button
-        size = Renpy.screen_size_prop(Renpy::ScreenNode.new(button ? :textbutton : :text, nil, it.props, [], 0), it.scope)
+        size = scaled_size(Renpy.screen_size_prop(Renpy::ScreenNode.new(button ? :textbutton : :text, nil, it.props, [], 0), it.scope))
         old = c.font.size
         c.font.size = size unless size.nil?
         pl, pt, pr, pb = button ? Renpy.screen_button_padding(it.props, it.scope) : [0, 0, 0, 0]
@@ -2159,14 +2174,15 @@ class RenpyVN
       true
     end
 
-    def show_screen(name, args = nil)
+    # values: [positional, keyword] already evaluated (renpy.show_screen).
+    def show_screen(name, args = nil, values = nil)
       sc = @project.screens[name]
       if sc.nil?
         $stderr.puts "[RENPY-SCREEN] show: no screen #{name.inspect}"
         return
       end
       @screens_shown[name].dispose if @screens_shown.key?(name)
-      @screens_shown[name] = ScreenView.new(@project, sc, @store, false, Renpy.screen_arg_values(args, @store),
+      @screens_shown[name] = ScreenView.new(@project, sc, @store, false, values || Renpy.screen_arg_values(args, @store),
                                             lambda { |src| PlayScene.runs?(src) })
       bars = @screens_shown[name].items.count { |it| it.kind == :bar }
       adj = @screens_shown[name].adjustable_bars.size
@@ -2182,6 +2198,42 @@ class RenpyVN
         run_screen_event(view, "hide")
         view.dispose
         $stderr.puts "[RENPY-SCREEN] hide #{name}"
+        collect_gens("hidden screen's")
+      end
+    end
+
+    # renpy.show_screen(name, *args, **kwargs) / renpy.hide_screen(name)
+    # from Python: arguments read against scope. The hook, or nil.
+    def python_screen_hook(text, scope)
+      m = text.match(/\Arenpy\.(show|hide)_screen\((.*)\)\z/m)
+      return nil if m.nil?
+      args = Renpy.split_args(m[2])
+      lambda do
+        name = args.empty? ? nil : Renpy::Expr.value(args[0], scope)
+        unless name.is_a?(String)
+          $stderr.puts "[RENPY-SCREEN] renpy.#{m[1]}_screen(#{m[2]}): needs a screen name"
+          return false
+        end
+        if m[1] == "hide"
+          hide_screen(name)
+          return false
+        end
+        pos = []
+        kw = {}
+        args[1..].each do |a|
+          k = a.match(/\A([A-Za-z_]\w*)\s*=(?!=)\s*(.*)\z/m)
+          if a.start_with?("*")
+            $stderr.puts "[RENPY-SCREEN] renpy.show_screen: unpacked argument #{a} not supported; dropped"
+          elsif k.nil?
+            pos.push(Renpy::Expr.value(a, scope))
+          elsif k[1].start_with?("_")
+            $stderr.puts "[RENPY-SCREEN] renpy.show_screen: #{k[1]}= not supported; ignored"
+          else
+            kw[k[1]] = Renpy::Expr.value(k[2], scope)
+          end
+        end
+        show_screen(name, nil, [pos, kw])
+        false
       end
     end
 
@@ -2245,6 +2297,7 @@ class RenpyVN
       run_screen_event(@screen_call, "hide")
       @screen_call.dispose
       @screen_call = nil
+      collect_gens("called screen's")
       @waiting = false
       @pc = ending if ending.is_a?(Integer)
       @screens_shown.each_value { |v| v.refresh(@store) }
@@ -2259,6 +2312,7 @@ class RenpyVN
         r = run_screen_action(name, args, it.scope, view)
         ending = r unless r.nil?
       end
+      collect_gens("dropped")
       ending
     end
 
