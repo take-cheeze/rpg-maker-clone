@@ -1,0 +1,1 @@
+- The Wio mrbbc firmware compiles the same stripped engine sources as the C++ Wio firmware (`WIO_WORLD_STRIP`: no recovered-error logs, profiler hooks or Float paths, helpers inlined). About 53 KB smaller.
