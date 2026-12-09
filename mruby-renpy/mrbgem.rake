@@ -34,6 +34,8 @@ MRuby::Gem::Specification.new('mruby-renpy') do |spec|
   # namespace; transition.rb reopens its PlayScene for the move, wipe and
   # slide transitions, screen.rb its PlayScene for the screen language,
   # style.rb its ScreenView for styles and gui.* and controls.rb for
-  # rollback, history, skip and auto-forward.
-  spec.rbfiles = %w[script atl expr archive rpyc runtime transition screen style controls].map { |name| "#{dir}/mrblib/#{name}.rb" }
+  # rollback, history, skip and auto-forward; audio.rb maps the audio
+  # statements and calls onto RGSS::Audio; image.rb adds image attributes,
+  # layered and ATL images to Renpy and PlayScene.
+  spec.rbfiles = %w[script atl expr archive rpyc runtime transition screen style controls audio image].map { |name| "#{dir}/mrblib/#{name}.rb" }
 end

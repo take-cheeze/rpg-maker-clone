@@ -31,6 +31,9 @@ module Renpy
   PUSH_MODES.each { |m| MORE_TRANSITIONS[m] = "PushMove(1.0, \"#{m}\")" }
   MORE_TRANSITIONS.freeze
 
+  # AlphaDissolve's soft edge, as an ImageDissolve ramp.
+  ALPHA_RAMP = 128
+
   # Widest an ImageDissolve mask is inverted at: the inversion is a Ruby
   # pixel loop, and _transition_alpha samples the mask stretched anyway.
   MASK_INVERT_WIDTH = 256
@@ -100,8 +103,12 @@ module Renpy
       { kind: "imagedissolve", frames: f, mask: (pos[0] || kw["image"]).to_s, ramp: ramp.to_i,
         reverse: (pos[3] || kw["reverse"]) == "True" }
     when "AlphaDissolve"
+      # The control's animation is not played: its first frame's brightness
+      # shapes an ImageDissolve, a plain dissolve when it does not draw.
       f = transition_frames(pos[1] || kw["delay"] || "0.0")
-      f.nil? ? nil : { kind: "dissolve", frames: f, approx: "AlphaDissolve approximated as a dissolve" }
+      return nil if f.nil?
+      { kind: "imagedissolve", frames: f, mask: (pos[0] || kw["control"]).to_s, ramp: ALPHA_RAMP,
+        reverse: (pos[3] || kw["reverse"]) == "True", approx: "AlphaDissolve: control drawn as a still mask" }
     when "ComposeTransition"
       compose_spec(pos[0] || kw["trans"], pos[1] || kw["before"], pos[2] || kw["after"], defs)
     else
@@ -110,7 +117,8 @@ module Renpy
   end
 
   # ComposeTransition(trans, before, after) with before/after a move or a
-  # dissolve under a dissolving trans; any other mix runs trans alone.
+  # dissolve under a dissolving trans; a move or wipe/slide trans takes
+  # the sides' moves (compose_inner); any other mix runs trans alone.
   def self.compose_spec(trans, before, after, defs)
     inner = transition_spec(trans, defs)
     return nil if inner.nil?
@@ -121,6 +129,8 @@ module Renpy
     end
     unless inner[:kind] == "dissolve" && !(sides[0].nil? && sides[1].nil?)
       return nil if inner[:kind] == "none"
+      mixed = compose_inner(inner, sides)
+      return mixed unless mixed.nil?
       return inner.merge(approx: "ComposeTransition: before/after not applied")
     end
     f = ([inner] + sides.compact).map { |sp| sp[:frames] }.max
@@ -129,19 +139,44 @@ module Renpy
 
   # MultipleTransition([False, t1, scene1, t2, True]): screens at the even
   # places, the transition into each at the odd place before it. An
-  # unknown transition is an instant phase.
+  # unknown transition is an instant phase; a nested MultipleTransition
+  # runs only its last phase, so sequences never nest.
   def self.multiple_spec(arg, defs)
     list = arg.to_s.strip.match(/\A[\[(](.*)[\])]\z/m)
     return nil if list.nil?
     items = split_args(list[1])
     return nil if items.size < 3 || items.size % 2 == 0
     phases = []
+    nested = false
     i = 1
     while i < items.size
-      phases.push([transition_spec(items[i], defs) || { kind: "none" }, items[i + 1], items[i]])
+      sp = transition_spec(items[i], defs) || { kind: "none" }
+      if sp[:kind] == "multiple"
+        nested = true
+        sp = sp[:phases].last[0]
+      end
+      phases.push([sp, items[i + 1], items[i]])
       i += 2
     end
-    { kind: "multiple", frames: phases.inject(0) { |a, ph| a + transition_total(ph[0]) }, phases: phases }
+    out = { kind: "multiple", frames: phases.inject(0) { |a, ph| a + transition_total(ph[0]) }, phases: phases }
+    out[:approx] = "MultipleTransition: a nested MultipleTransition runs its last phase only" if nested
+    out
+  end
+
+  # A move or crop trans under move sides: the move takes their enter and
+  # leave, the crop moves the live sprites under its stills. Dissolve
+  # sides are dropped (logged). nil when no side moves.
+  def self.compose_inner(inner, sides)
+    return nil unless %w[move crop].include?(inner[:kind])
+    mv = compose_move({ before: sides[0], after: sides[1] })
+    return nil if mv.nil?
+    note = sides.compact.any? { |sp| sp[:kind] == "dissolve" } ? "; dissolve side not applied" : ""
+    out = if inner[:kind] == "move"
+            inner.merge(enter: inner[:enter] || mv[:enter], leave: inner[:leave] || mv[:leave])
+          else
+            inner.merge(move: mv)
+          end
+    out.merge(approx: "ComposeTransition: #{inner[:kind]} with the before/after moves#{note}")
   end
 
   # Frames a spec runs for; 0 for none.
@@ -353,6 +388,10 @@ class RenpyVN
         plan_moves(t, t[:move], before) unless t[:move].nil?
         t[:old] = still(old, z)
       else
+        unless spec[:move].nil?
+          t[:move] = spec[:move]
+          plan_moves(t, t[:move], before)
+        end
         t[:old] = still(old, z)
         if live_slide?(spec[:mode])
           # The live layer slides in under the clipped old still, so its
@@ -373,7 +412,7 @@ class RenpyVN
       when "imagedissolve" then "#{sp[:mask]} ramp #{sp[:ramp]}#{sp[:reverse] ? ' reverse' : ''}"
       when "compose"
         "dissolve before #{side_name(sp[:before])} after #{side_name(sp[:after])}"
-      else "#{sp[:mode]}#{t[:live] ? ' live layer' : ''}"
+      else "#{sp[:mode]}#{t[:live] ? ' live layer' : ''}#{t[:move].nil? ? '' : ' + ' + side_name(t[:move])}"
       end
     end
 
@@ -505,6 +544,7 @@ class RenpyVN
         draw_moves(t, t[:move], f) unless t[:move].nil?
         t[:old].opacity = (255 * Renpy.compose_old_weight(sp, f)).round
       else
+        draw_moves(t, t[:move], f) unless t[:move].nil?
         w = RGSS::Graphics.width
         h = RGSS::Graphics.height
         at = Renpy.crop_frame(sp[:mode], f.to_f / t[:total], w, h)

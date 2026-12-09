@@ -16,12 +16,12 @@ module Renpy
     # Column step of one nested block, as in the .rpy sources.
     STEP = 4
     # Ren'Py's parser wraps these in an Init node; Script.parse sees the
-    # bare statement, so a lone one is unwrapped.
+    # bare statement, so a lone one (or a layeredimage) is unwrapped.
     INIT_UNWRAP = %w[Define Default Image Transform Screen Style Testcase].freeze
     # Structure only: no statement of their own in the source.
     SILENT = %w[Pass PostUserStatement EndTranslate].freeze
 
-    attr_reader :stmts, :labels, :defines, :defaults, :images, :unknowns, :transforms, :screens, :styles
+    attr_reader :stmts, :labels, :defines, :defaults, :images, :unknowns, :transforms, :screens, :styles, :layered
 
     def self.load(bytes, name)
       new(read_ast(bytes, name), name)
@@ -74,6 +74,7 @@ module Renpy
       @transforms = {}
       @screens = {}
       @styles = {}
+      @layered = {}
       emit_block(file_body(nodes), 0)
     end
 
@@ -149,7 +150,7 @@ module Renpy
       when :label then @labels[text] = @stmts.size - 1
       when :define then @defines[text] = who
       when :default then @defaults[text] = who
-      when :image then @images[text] = who
+      when :image then @images[text] = who unless who.nil?
       when :unknown then @unknowns.push([@name, ln, text])
       end
     end
@@ -171,6 +172,8 @@ module Renpy
         emit_block(n["block"], indent + STEP)
       when "Say", "TranslateSay"
         add(:say, indent, str(n["what"]), str(n["who"]), n)
+        @stmts.last.attrs = Renpy.say_attrs_of(list(n["attributes"]).map { |a| str(a) },
+                                               list(n["temporary_attributes"]).map { |a| str(a) }, str(n["with_"]))
       when "Menu"
         emit_menu(n, indent)
       when "Jump"
@@ -209,7 +212,8 @@ module Renpy
       when "Image"
         name = names(n["imgname"])
         if n["code"].nil?
-          add(:unknown, indent, "image #{name}: (ATL)", nil, n)
+          add(:image, indent, name, nil, n)
+          store_atl("image #{name}", n["atl"], line_of(n))
         else
           add(:image, indent, name, source_of(n["code"]), n)
         end
@@ -240,9 +244,8 @@ module Renpy
     # Captions (no block) are says inside the menu, as in the source; a
     # choice's condition other than True rides in `who`.
     def emit_menu(n, indent, caption = nil)
-      add(:menu, indent, nil, nil, n)
+      add(:menu, indent, nil, args_text(n["arguments"]), n)
       add(:unknown, indent + STEP, "set #{str(n['set'])}", nil, n) unless n["set"].nil?
-      add(:unknown, indent, "menu arguments (#{args_text(n['arguments'])})", nil, n) unless n["arguments"].nil?
       add(:say, indent + STEP, str(caption["what"]), str(caption["who"]), caption) unless caption.nil?
       items = n["items"]
       return unless items.is_a?(Array)
@@ -393,7 +396,7 @@ module Renpy
       end
       if block.is_a?(Array) && block.size == 1 && block[0].is_a?(PyObject)
         child = block[0]
-        if INIT_UNWRAP.include?(child.short)
+        if INIT_UNWRAP.include?(child.short) || (child.short == "UserStatement" && str(child["line"]).to_s.start_with?("layeredimage"))
           emit_node(child, indent)
           return
         elsif child.short == "Python"
@@ -423,9 +426,31 @@ module Renpy
     # goes through Script.parse so both paths classify them identically.
     def emit_user(n, indent)
       line = str(n["line"]).to_s.strip
-      sub = Script.parse(line, @name).stmts
+      # A block statement (layeredimage) keeps its body lines: written back
+      # as source, it parses as the .rpy does.
+      li = line.start_with?("layeredimage")
+      line = ([line] + block_source(n["block"], STEP)).join("\n") if li
+      sc = Script.parse(line, @name)
+      sc.layered.each { |k, v| @layered[k] = v }
+      # Its unread lines are unknowns of the block, not statements.
+      sc.unknowns.each { |_, _, text| @unknowns.push([@name, line_of(n), text]) } if li
+      sub = sc.stmts
       add(:unknown, indent, line, nil, n) if sub.empty?
       sub.each { |s| add(s.kind, indent + s.indent, s.text, s.who, n) }
+    end
+
+    # Ren'Py 7 keeps (file, line, text, block) tuples, 8 GroupedLine objects
+    # whose arguments end in (..., text, block).
+    def block_source(block, indent)
+      out = []
+      list(block).each do |b|
+        parts = b.is_a?(PyObject) ? b.args : list(b)
+        text = parts.select { |x| x.is_a?(String) }.last
+        next if text.nil?
+        out.push(" " * indent + text)
+        out.concat(block_source(parts.select { |x| x.is_a?(Array) }.last, indent + STEP))
+      end
+      out
     end
 
     def line_of(n)
@@ -464,17 +489,15 @@ module Renpy
         return
       end
       add(:transform, indent, name, nil, n)
-      params = params_text(n["parameters"])
-      @unknowns.push([@name, line_of(n), "transform #{name}(#{params}): parameters not read"]) unless params.nil?
-      store_atl(name, n["atl"], line_of(n))
+      store_atl(name, n["atl"], line_of(n), params_text(n["parameters"]))
     end
 
     # The RawBlock is written back as ATL source and read by ATL.parse, so
     # compiled and source transforms share one reader and its limits.
-    def store_atl(key, block, line)
+    def store_atl(key, block, line, params = nil)
       lines = []
-      atl_lines(block, STEP, line, lines)
-      instrs, bad = ATL.parse(lines)
+      atl_lines(block, STEP, line, lines) if node?(block, "RawBlock")
+      instrs, bad = ATL.parse(lines, params)
       @transforms[key] = instrs
       bad.each { |ln, text| @unknowns.push([@name, ln, "atl: #{text}"]) }
     end

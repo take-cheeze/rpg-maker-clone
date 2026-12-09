@@ -326,6 +326,98 @@ assert "Renpy::Expr truthiness and repr round trip" do
   assert_equal "['a', 1]", Renpy::Expr.to_str(["a", 1])
 end
 
+assert "Renpy::Python generators run eagerly and serve the iterator protocol" do
+  st = {}
+  Renpy::Python.run([[0, "def countdown(n):"], [4, "while n > 0:"], [8, "yield n"], [8, "n -= 1"],
+                     [0, "def both():"], [4, "yield 0"], [4, "yield from countdown(2)"], [4, "got = yield"],
+                     [4, "if got is None:"], [8, "return"], [4, "yield 'never'"],
+                     [0, "def forever():"], [4, "i = 0"], [4, "while True:"], [8, "yield i"], [8, "i += 1"],
+                     [0, "class Steps(object):"], [4, "def __init__(self, n):"], [8, "self.n = n"],
+                     [4, "def __iter__(self):"], [8, "return self"],
+                     [4, "def __next__(self):"], [8, "if self.n == 0:"], [12, "raise StopIteration"],
+                     [8, "self.n -= 1"], [8, "return self.n"],
+                     [0, "g = countdown(3)"], [0, "first = next(g)"], [0, "rest = list(g)"],
+                     [0, "again = list(g)"], [0, "seq = list(both())"], [0, "s = Steps(3)"],
+                     [0, "walked = [x * 2 for x in Steps(2)]"], [0, "one = next(s)"], [0, "tail = list(s)"],
+                     [0, "done = next(s, 'end')"], [0, "it = iter([7, 8])"], [0, "a = next(it)"],
+                     [0, "big = len(list(forever()))"],
+                     [0, "try:"], [4, "next(iter([]))"], [0, "except StopIteration:"], [4, "stopped = True"]], st)
+  assert_equal [3, [2, 1], [], [0, 2, 1, nil]], [st["first"], st["rest"], st["again"], st["seq"]]
+  assert_equal [[2, 0], 2, [1, 0], "end", 7, true], [st["walked"], st["one"], st["tail"], st["done"], st["a"], st["stopped"]]
+  assert_equal Renpy::Python::MAX_YIELD, st["big"]
+  assert_equal [true, "generator", 6], Renpy::Expr.value("[next((x for x in [1, 2])) == 1, type(countdown(1)).__name__, " \
+                                                          "sum(x for x in countdown(3))]", st)
+  assert_true Renpy::Expr.value("2 in countdown(3)", st)
+  assert_false Renpy.slot_var?("g", st["g"])
+end
+
+assert "Renpy::Expr hashes objects by __hash__/__eq__ and has exception classes as values" do
+  st = {}
+  Renpy::Python.run([[0, "class P(object):"], [4, "def __init__(self, x):"], [8, "self.x = x"],
+                     [4, "def __eq__(self, o):"], [8, "return isinstance(o, P) and o.x == self.x"],
+                     [4, "def __hash__(self):"], [8, "return hash(('P', self.x))"],
+                     [0, "class Bare(object):"], [4, "def __eq__(self, o):"], [8, "return True"],
+                     [0, "d = {P(1): 'one'}"], [0, "hit = d[P(1)]"], [0, "has = P(1) in d"], [0, "uniq = len(set([P(2), P(2)]))"],
+                     [0, "try:"], [4, "bad = {Bare(): 1}"], [0, "except TypeError as e:"], [4, "unhash = str(e)"],
+                     [0, "class MyErr(ValueError):"], [4, "pass"],
+                     [0, "try:"], [4, "int('x')"], [0, "except Exception as e:"],
+                     [4, "info = [isinstance(e, ValueError), isinstance(e, KeyError), type(e).__name__, str(e)]"],
+                     [0, "try:"], [4, "raise MyErr('mine')"], [0, "except ValueError as e:"],
+                     [4, "mine = [isinstance(e, MyErr), isinstance(e, Exception), type(e) is MyErr, e.args]"],
+                     [0, "err = KeyError('k')"]], st)
+  assert_equal ["one", true, 1], [st["hit"], st["has"], st["uniq"]]
+  assert_equal "unhashable type: 'Bare'", st["unhash"]
+  assert_equal [true, false, "ValueError", "invalid literal for int(): 'x'"], st["info"]
+  assert_equal [true, true, true, ["mine"]], st["mine"]
+  assert_equal [true, true, true, true, false, true],
+               Renpy::Expr.value("[type(1) == int, type('') is str, type(None).__name__ == 'NoneType', " \
+                                 "issubclass(MyErr, Exception), issubclass(KeyError, ValueError), issubclass(bool, int)]", st)
+  assert_equal [true, "KeyError", "<class 'int'>"], Renpy::Expr.value("[isinstance(err, LookupError), err.__class__.__name__, repr(int)]", st)
+  assert_equal [true, true], Renpy::Expr.value("[hash(1) == hash(1.0), hash((1, 'a')) == hash((1, 'a'))]", st)
+end
+
+assert "Renpy::Expr dumps shared references and cycles once and loads them shared" do
+  st = {}
+  Renpy::Python.run([[0, "class Node(object):"], [4, "pass"], [0, "a = [1]"], [0, "b = {'x': a, 'y': a}"],
+                     [0, "n = Node()"], [0, "n.me = n"], [0, "n.items = a"]], st)
+  refs = Renpy::Expr.shared_refs([st["a"], st["b"], st["n"]])
+  text = [st["a"], st["b"], st["n"]].map { |v| Renpy::Expr.dump(v, refs) }
+  assert_equal ["__ref__(1, [1])", "{'x': __ref__(1), 'y': __ref__(1)}",
+                "__ref__(2, __pyobj__('Node', {'me': __ref__(2), 'items': __ref__(1)}))"], text
+  memo = {}
+  a, b, n = text.map { |t| Renpy::Expr.load(t, st, memo) }
+  assert_true b["x"].equal?(a) && b["y"].equal?(a) && n.attrs["me"].equal?(n) && n.attrs["items"].equal?(a)
+  assert_true Renpy.slot_var?("n", st["n"])
+  # A save from before __ref__ still loads; a dangling reference is logged.
+  assert_equal [[1], [1]], Renpy::Expr.load("[[1], [1]]", {})
+  assert_nil Renpy::Expr.load("__ref__(3)", {})
+  loop = [1]
+  loop.push(loop)
+  assert_equal "[1, [...]]", Renpy::Expr.repr(loop)
+  assert_false Renpy::Python.plain?(loop)
+end
+
+assert "Renpy::Python scope and builtin odds: global in nested defs, shared defaults, str and round" do
+  st = { "x" => 1 }
+  Renpy::Python.run([[0, "def outer():"], [4, "x = 'local'"], [4, "def inner():"], [8, "global x"], [8, "x += 1"],
+                     [8, "return x"], [4, "return [inner(), x]"], [0, "got = outer()"],
+                     [0, "def add(v, acc=[]):"], [4, "acc.append(v)"], [4, "return acc"],
+                     [0, "add(1)"], [0, "shared = add(2)"]], st)
+  assert_equal [[2, "local"], 2, [1, 2]], [st["got"], st["x"], st["shared"]]
+  assert_equal [["a", "=", "b=c"], ["a=b", "=", "c"], ["abc", "", ""], ["", "", "abc"]],
+               Renpy::Expr.value("['a=b=c'.partition('='), 'a=b=c'.rpartition('='), 'abc'.partition('-'), " \
+                                 "'abc'.rpartition('-')]", {})
+  assert_equal [["a", "b", "", "c"], ["a\n", "b\r\n"], "a       b", "ab  c"],
+               Renpy::Expr.value("['a\\nb\\r\\n\\rc'.splitlines(), 'a\\nb\\r\\n'.splitlines(keepends=True), " \
+                                 "'a\\tb'.expandtabs(), 'ab\\tc'.expandtabs(4)]", {})
+  assert_equal [{ "a" => 1, "b" => 2 }, [["b", 1], ["a", 2]], [3, 4], [3]],
+               Renpy::Expr.value("[dict(zip(['a', 'b'], [1, 2])), sorted({'a': 2, 'b': 1}.items(), key=lambda kv: kv[1]), " \
+                                 "max([1, 2], [3, 4]), min([1, 2], [3], key=len)]", {})
+  assert_equal [0, 2, 2, 2.67, 0.12, 1200, 1400, 1200.0, -2],
+               Renpy::Expr.value("[round(0.5), round(1.5), round(2.5), round(2.675, 2), round(0.125, 2), " \
+                                 "round(1250, -2), round(1350, -2), round(1250.0, -2), round(-2.5)]", {})
+end
+
 assert "Renpy::Python runs classes with methods, inheritance and super" do
   st = {}
   Renpy::Python.run([[0, "class Bag(object):"], [4, "cap = 2"], [4, "def __init__(self, owner, *items):"],
@@ -708,7 +800,8 @@ assert "Renpy::ATL.parse_line reads the statement subset" do
   assert_equal [:set, [["xpos", 10], ["ypos", 0.5]]], Renpy::ATL.parse_line("pos (10, 0.5)")
   assert_equal [:set, [["xpos", 0.0], ["xanchor", 0.0], ["ypos", 1.0], ["yanchor", 1.0]]],
                Renpy::ATL.parse_line("align (0.0, 1.0)")
-  assert_nil Renpy::ATL.parse_line("rotate 45")
+  assert_equal [:set, [["rotate", 45]]], Renpy::ATL.parse_line("rotate 45")
+  assert_nil Renpy::ATL.parse_line("blur 4")
   assert_nil Renpy::ATL.parse_line("linear xpos 1")
 end
 
@@ -716,16 +809,16 @@ assert "Renpy::ATL steps linear and eased moves by frame time" do
   ins = [[:inherit, "left"], [:interp, "linear", 1.0, [["xpos", 1.0], ["xanchor", 1.0]], "linear 1.0 xalign 1.0"],
          [:interp, "ease", 1.0, [["alpha", 0.0]], "ease 1.0 alpha 0.0"]]
   pl = Renpy::ATL.new(Renpy::ATL.expand(ins, {}), "e t", 1280, 720, 24, 32).advance(0.0)
-  assert_equal [0, 688, 255, 1.0], pl.sprite
+  assert_equal [0, 688, 255, 1.0], pl.sprite[0, 4]
   pl.advance(0.5)
-  assert_equal [628, 688, 255, 1.0], pl.sprite
+  assert_equal [628, 688, 255, 1.0], pl.sprite[0, 4]
   pl.advance(0.75)
   assert_equal 1256, pl.sprite[0]
   assert_equal 218, pl.sprite[2]
   assert_false pl.done?
   pl.advance(1.0)
   assert_true pl.done?
-  assert_equal [1256, 688, 0, 1.0], pl.sprite
+  assert_equal [1256, 688, 0, 1.0], pl.sprite[0, 4]
 end
 
 WRAP_MEASURE = lambda { |s, _st| s.size * 10 }
@@ -1029,12 +1122,12 @@ assert "Renpy::Compiled reads SL2 screens like the source" do
   assert_equal [["<rpyc>", 2, "screen: renpy.sl2.slast.SLOdd not read"]], sc.unknowns
 end
 
-ImageProject = Struct.new(:images, :dir)
+ImageProject = Struct.new(:images, :dir, :transforms, :layered)
 
 assert "Renpy.image_spec reads Solid, Composite, Transform and im images" do
   pr = ImageProject.new({ "bg black" => 'Solid("#000")', "bg white" => "#fff", "f" => "a.png",
                           "pair" => 'Composite((48, 32), (0, 0), "a.png", (24, 0), "bg black")',
-                          "small" => 'Transform("a.png", zoom=0.5, rotate=45)',
+                          "small" => 'Transform("a.png", zoom=0.5, rotate=45, blur=2)',
                           "sc" => 'im.Scale("a.png", 10, 20)', "fl" => 'im.Flip("a.png", horizontal=True)',
                           "mov" => 'Movie(play="x.webm")', "ref" => "bg black", "loop" => "loop",
                           "bad" => 'Composite((1, 1), (0, 0), Movie())' }, "/nonexistent")
@@ -1043,7 +1136,7 @@ assert "Renpy.image_spec reads Solid, Composite, Transform and im images" do
   assert_equal [:solid, "#fff"], Renpy.image_spec(pr, "bg white")
   assert_equal [:solid, "#000"], Renpy.image_spec(pr, "ref")
   assert_equal [:composite, 48, 32, [[0, 0, file], [24, 0, [:solid, "#000"]]]], Renpy.image_spec(pr, "pair")
-  assert_equal [:transform, file, { "zoom" => 0.5 }, ["rotate"]], Renpy.image_spec(pr, "small")
+  assert_equal [:transform, file, { "zoom" => 0.5, "rotate" => 45.0 }, ["blur"]], Renpy.image_spec(pr, "small")
   assert_equal [:scale, file, 10, 20], Renpy.image_spec(pr, "sc")
   assert_equal [:flip, file, true, false], Renpy.image_spec(pr, "fl")
   assert_equal [:unsupported, "Movie"], Renpy.image_spec(pr, "mov")
@@ -1156,4 +1249,152 @@ assert "Renpy style values: Borders padding, Frame backgrounds, colours" do
   assert_equal [:solid, "#123"], Renpy.style_background('"#123"', store, "idle_")
   assert_equal [255, 0, 0, 136], Renpy.style_rgba("#f008")
   assert_equal "x", Renpy::Expr.value('_("x")', {})
+end
+
+# ---- NVL menus, voice and audio clauses ---------------------------------------
+
+assert "Renpy::Script reads menu arguments, nvl transitions and voice" do
+  src = "label s:\n    menu (nvl=True):\n        \"a\":\n            pass\n    menu m(screen = \"c\"):\n" \
+        "        \"b\":\n            pass\n    nvl show dissolve\n    nvl clear\n    voice \"v.ogg\"\n    voice sustain\n"
+  sc = Renpy::Script.parse(src)
+  menus = sc.stmts.select { |s| s.kind == :menu }
+  assert_equal ["nvl=True", "screen=\"c\""], menus.map(&:who)
+  assert_equal :menu, sc.stmts[sc.labels["m"] + 1].kind
+  nvl = sc.stmts.select { |s| s.kind == :nvl }
+  assert_equal [["show", "dissolve"], ["clear", nil]], nvl.map { |s| [s.text, s.who] }
+  assert_equal ["\"v.ogg\"", "sustain"], sc.stmts.select { |s| s.kind == :voice }.map(&:text)
+end
+
+assert "Renpy audio clauses and calls" do
+  assert_equal ['["a b.ogg", "c"]', "loop"], Renpy.lead_expr('["a b.ogg", "c"] loop')
+  assert_equal ["'x y'", ""], Renpy.lead_expr("'x y'")
+  assert_equal [{ "fadein" => 1.5, "volume" => 0.5, "loop" => true }, ["x"]],
+               Renpy.audio_opts(%w[fadein 1.5 volume 0.5 loop x])
+  assert_equal ["music", "play", '"a.ogg", fadein=1'], Renpy.audio_call('renpy.music.play("a.ogg", fadein=1)')
+  assert_nil Renpy.audio_call("renpy.pause(1)")
+end
+
+assert "Renpy compose with wipes and moves, nested multiple, AlphaDissolve" do
+  cmp = Renpy.transition_spec("ComposeTransition(slideleft, after=moveinright)")
+  assert_equal "crop", cmp[:kind]
+  assert_equal "right", cmp[:move][:enter]
+  mv = Renpy.transition_spec("ComposeTransition(ease, before=moveoutleft)")
+  assert_equal ["move", "ease", "left"], [mv[:kind], mv[:warp], mv[:leave]]
+  multi = Renpy.transition_spec('MultipleTransition([False, dissolve, "a", MultipleTransition([False, fade, "x", pixellate, True]), True])')
+  assert_equal "pixellate", multi[:phases][1][0][:kind]
+  assert_true multi.key?(:approx)
+  ad = Renpy.transition_spec('AlphaDissolve("ctl.png", delay=1.0, reverse=True)')
+  assert_equal ["imagedissolve", 60, '"ctl.png"', true], [ad[:kind], ad[:frames], ad[:mask], ad[:reverse]]
+end
+
+assert "Renpy styles for labels, bars, sliders, scrollbars and size groups" do
+  sc = Renpy::Script.parse("style label_text:\n    size 30\nstyle slider:\n    ysize 20\nstyle vscrollbar:\n    xsize 9\n" \
+                           "screen s():\n    vbox:\n        label \"Hi\" xpadding 4\n" \
+                           "        bar value VariableValue(\"v\", 10)\n        vscrollbar value StaticValue(0, 1)\n" \
+                           "        viewport:\n            ysize 40\n            scrollbars \"vertical\"\n            null\n" \
+                           "        textbutton \"ab\" action Return(1) size_group \"g\"\n" \
+                           "        textbutton \"abcd\" action Return(2) size_group \"g\"\n")
+  ctx = { measure: SCREEN_CTX[:measure], image: SCREEN_CTX[:image], store: {}, screens: sc.screens, timers: [],
+          keys: [], styles: sc.styles }
+  items = Renpy.screen_layout(sc.screens["s"], Renpy::ScreenScope.new({}, {}, {}), ctx, 1280, 720)
+  assert_equal [:text, 4, "30"], [items[0].kind, items[0].x, items[0].props["size"]]
+  assert_equal [:bar, 20, "20"], [items[1].kind, items[1].h, items[1].props["ysize"]]
+  assert_equal [true, 9], [items[2].extra[:vertical], items[2].w]
+  assert_equal "9", items[3].props["vscrollbar_xsize"]
+  assert_equal [items[4].w, items[4].w], [items[4].w, items[5].w]
+  assert_equal %w[label_text slider vscrollbar], ctx[:styles_used].keys.sort
+end
+
+assert "Renpy Image backgrounds, outlines, fonts and overlay screens" do
+  assert_equal [:file, "a.png", [0.5, 1.0]], Renpy.style_background('Image("a.png", xalign=0.5, yalign=1.0)', {}, "idle_")
+  assert_equal [:file, "a.png", [0, 0]], Renpy.style_background('Image("a.png")', {}, "idle_")
+  assert_equal [0, 0, 0, 255], Renpy.style_outline([[2, "#000", 0, 0]])
+  assert_false Renpy.style_outline([])
+  assert_nil Renpy.style_outline(nil)
+  sc = Renpy::Script.parse("init python:\n    config.overlay_screens.append(\"quick_menu\")\nlabel start:\n    return\n")
+  assert_equal ["quick_menu"], Renpy.overlay_screens(sc.stmts)
+  assert_true RenpyVN::PlayScene.quick_runs?("QuickSave()")
+  assert_true RenpyVN::PlayScene.quick_runs?("Preference(\"auto-forward\", \"toggle\")")
+  assert_true RenpyVN::PlayScene.quick_runs?("ShowMenu('history')")
+  assert_false RenpyVN::PlayScene.quick_runs?("ShowMenu('preferences')")
+  assert_equal Renpy::SAVE_SLOTS + 1, Renpy::QUICK_SLOT
+end
+
+# ---- Image attributes, layered and ATL images -------------------------------
+
+assert "Renpy::Script reads say attributes, temporary attributes and with" do
+  sc = Renpy::Script.parse("label start:\n    e happy \"a\"\n    e happy @ sad -x \"b\" with dissolve\n" \
+                           "    \"c\" with fade\n    play music \"m.ogg\"\n    e \"d\"\n")
+  says = sc.stmts.select { |s| s.kind == :say }
+  assert_equal %w[a b c d], says.map(&:text)
+  assert_equal [["happy"], [], nil], says[0].attrs
+  assert_equal [["happy"], ["sad", "-x"], "dissolve"], says[1].attrs
+  assert_equal [nil, [[], [], "fade"]], [says[2].who, says[2].attrs]
+  assert_nil says[3].attrs
+  assert_equal :play, sc.stmts[4].kind
+end
+
+assert "Renpy::Script qualifies local labels and accepts init offset" do
+  sc = Renpy::Script.parse("init offset = 2\ninit 5 python:\n    x = 1\nlabel a:\n    jump .l\n" \
+                           "label .l:\n    call .l\n    return\n")
+  assert_equal %w[python_line python_line label jump label call return], sc.stmts.map { |s| s.kind.to_s }
+  assert_equal %w[a a.l], sc.labels.keys
+  assert_equal "a.l", sc.stmts[3].text
+  assert_equal "a.l", sc.stmts[5].text
+  assert_equal [], sc.unknowns
+end
+
+assert "Renpy::ATL binds transform parameters and reads displayables and crop" do
+  sc = Renpy::Script.parse("transform t(x=0.5, d=1.0):\n    xalign x\n    linear d alpha 0.0\n" \
+                           "image blink:\n    \"a.png\"\n    pause 0.5\n    \"b.png\"\n    crop (0, 0, 10, 10)\n    pause 0.5\n    repeat\n")
+  assert_equal [:params, "x=0.5, d=1.0"], sc.transforms["t"][0]
+  assert_equal [[:set, [["xpos", 0.2], ["xanchor", 0.2]]], [:interp, "linear", 2.0, [["alpha", 0.0]], "linear d alpha 0.0"]],
+               Renpy::ATL.bind(sc.transforms["t"], [0.2], { "d" => 2.0 }, "t")
+  assert_equal [[:set, [["xpos", 0.5], ["xanchor", 0.5]]], [:interp, "linear", 1.0, [["alpha", 0.0]], "linear d alpha 0.0"]],
+               Renpy::ATL.bind(sc.transforms["t"], [], {}, "t")
+  assert_equal :image, sc.stmts[1].kind
+  assert_equal({}, sc.images)
+  pl = Renpy::ATL.new(sc.transforms["image blink"], "blink", 1280, 720, 20, 20).advance(0.0)
+  assert_equal "a.png", pl.take_child
+  assert_nil pl.take_child
+  pl.advance(0.6)
+  assert_equal "b.png", pl.take_child
+  assert_equal [0, 0, 10, 10], pl.sprite[5]
+  assert_equal ["blink", "t"], [Renpy.transform_call("blink")[0], Renpy.transform_call("t(x=0.3)")[0]]
+end
+
+assert "Renpy.choose_image and resolve_attributes swap a shown image's attributes" do
+  names = ["eileen happy", "eileen sad", "eileen happy casual", "eileen sad casual", "lucy"]
+  pr = ImageProject.new({}, "/nonexistent", {}, {})
+  assert_equal "eileen sad", Renpy.choose_image(names, "eileen", ["sad"], ["happy"])
+  assert_equal "eileen sad casual", Renpy.resolve_attributes(pr, names, "eileen", ["sad"], "eileen happy casual")
+  assert_equal "eileen happy", Renpy.resolve_attributes(pr, names, "eileen", ["-casual"], "eileen happy casual")
+  assert_equal "eileen happy", Renpy.resolve_attributes(pr, names, "eileen", [], "eileen happy")
+  assert_nil Renpy.resolve_attributes(pr, names, "eileen", ["angry"], "eileen happy")
+end
+
+assert "Renpy layeredimage: groups, defaults, conditions and the drawn layers" do
+  sc = Renpy::Script.parse("layeredimage hero:\n    always:\n        \"base.png\"\n    group face:\n" \
+                           "        attribute calm default:\n            \"calm.png\"\n        attribute angry \"angry.png\"\n" \
+                           "    attribute hat if_not [\"angry\"]\n    attribute glow when angry and not hat:\n" \
+                           "        \"glow.png\"\n    if mood > 1:\n        \"tear.png\"\n    else:\n        null\n" \
+                           "    xalign 0.5\n", "li.rpy")
+  li = sc.layered["hero"]
+  assert_equal %w[always attribute attribute attribute attribute if], li.map { |l| l["kind"] }
+  assert_equal [["li.rpy", 15, "layeredimage hero: xalign 0.5 not read"]], sc.unknowns
+  pr = ImageProject.new({}, "/nonexistent", {}, sc.layered)
+  f = lambda { |n| [:file, "game/#{n}"] }
+  assert_equal [:layers, [f.call("base.png"), f.call("calm.png"), [:choose, [["mood > 1", f.call("tear.png")], [nil, [:layers, []]]]]]],
+               Renpy.image_spec(pr, "hero")
+  assert_equal [f.call("base.png"), f.call("angry.png"), f.call("glow.png")], Renpy.image_spec(pr, "hero angry glow")[1][0, 3]
+  # glow's `when` and hat's if_not both fail: only the face is drawn.
+  assert_equal [f.call("base.png"), f.call("angry.png")], Renpy.image_spec(pr, "hero angry glow hat")[1][0, 2]
+  assert_equal :choose, Renpy.image_spec(pr, "hero angry glow hat")[1][2][0]
+  hat = Renpy.image_spec(pr, "hero calm hat")
+  assert_equal [:unsupported, "no image \"hero_hat\""], hat[1][2]
+  assert_equal [:unsupported, "layeredimage hero: unknown attribute sad"], Renpy.image_spec(pr, "hero sad")
+  assert_equal "hero angry hat", Renpy.resolve_attributes(pr, [], "hero", ["angry"], "hero calm hat")
+  assert_nil Renpy.resolve_attributes(pr, [], "hero", ["calm", "angry"], nil)
+  assert_true Renpy.when_holds?("(a or b) and not c", ["b"])
+  assert_false Renpy.when_holds?("(a or b) and not c", %w[a c])
 end

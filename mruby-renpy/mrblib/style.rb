@@ -13,7 +13,12 @@ module Renpy
   # The default style of each displayable kind (before the prefix).
   STYLE_KIND = { text: "text", textbutton: "button", imagebutton: "image_button", vbox: "vbox", hbox: "hbox",
                  frame: "frame", window: "window", fixed: "fixed", grid: "grid", side: "side", add: "image",
-                 null: "default" }.freeze
+                 null: "default", viewport: "viewport", vpgrid: "vpgrid", bar: "bar", vbar: "vbar",
+                 scrollbar: "scrollbar", vscrollbar: "vscrollbar", button: "button", input: "input",
+                 label: "label" }.freeze
+  # Kinds that also take a child style's properties, prefixed: a button's
+  # or label's text, a viewport's vertical scrollbar.
+  STYLE_CHILD = { textbutton: ["_text", "text_"], label: ["_text", "text_"] }.freeze
   # The say screen's ids take the speaking Character's styles.
   STYLE_IDS = { "what" => "say_dialogue", "who" => "say_label", "window" => "say_window" }.freeze
   # Variants a desktop build matches (renpy.variant, `style ... variant`).
@@ -22,7 +27,9 @@ module Renpy
   # Properties the layout or the drawing reads; others are logged once.
   STYLE_KNOWN = (%w[xpos ypos pos xalign yalign align xanchor yanchor anchor xoffset yoffset xcenter ycenter
                     xsize ysize xysize xfill yfill xmaximum ymaximum area spacing background color size
-                    font text_align idle_color hover_color selected_color insensitive_color] + PADDING_KEYS).freeze
+                    font text_align idle_color hover_color selected_color insensitive_color
+                    left_bar right_bar top_bar bottom_bar base_bar thumb outlines hover_underline
+                    size_group] + PADDING_KEYS).freeze
   # gui.* and translation calls Expr reaches through Renpy.gui_call.
   GUI_CALLS = %w[_ renpy.variant SideImage Borders gui.init].freeze
 
@@ -180,7 +187,11 @@ module Renpy
     out = {}
     { "font" => "font", "size" => "size", "color" => "color" }.each do |prop, key|
       n = gui_name(base, prop, store)
-      n = "gui.accent_color" if n.nil? && prop == "color" && accent && store.key?("gui.accent_color")
+      # An accent text without a colour of its own takes the accent, not
+      # gui.text_color (gui.text_properties).
+      if prop == "color" && accent && store.key?("gui.accent_color") && n != "gui.#{base}_color"
+        n = "gui.accent_color"
+      end
       out[key] = n unless n.nil?
     end
     xa = gui_name(base, "xalign", store)
@@ -229,6 +240,10 @@ module Renpy
     id = literal_of(node.props["id"].to_s)
     return STYLE_IDS[id] if STYLE_IDS.key?(id)
     base = STYLE_KIND[node.kind] || "default"
+    # A bar the player can move takes the slider style.
+    if (node.kind == :bar || node.kind == :vbar) && node.props["value"].to_s.match?(/\A(Screen)?VariableValue\s*\(/)
+      base = node.kind == :bar ? "slider" : "vslider"
+    end
     node.prefix.nil? || node.prefix.empty? ? base : "#{node.prefix}_#{base}"
   end
 
@@ -247,9 +262,14 @@ module Renpy
     props = style_props(name, styles, store, cache).dup
     hit = style_hit(name, styles)
     used[hit] = true unless hit.nil?
-    if node.kind == :textbutton
-      tname = "#{name}_text"
-      style_props(tname, styles, store, cache).each { |k, v| props["text_#{k}"] = v }
+    child = STYLE_CHILD[node.kind]
+    if node.kind == :viewport || node.kind == :vpgrid
+      pre = node.prefix.nil? || node.prefix.empty? ? "" : "#{node.prefix}_"
+      child = ["", "vscrollbar_", "#{pre}vscrollbar"] if node.props.key?("scrollbars")
+    end
+    unless child.nil?
+      tname = child[2] || "#{name}#{child[0]}"
+      style_props(tname, styles, store, cache).each { |k, v| props["#{child[1]}#{k}"] = v }
       thit = style_hit(tname, styles)
       used[thit] = true unless thit.nil?
     end
@@ -263,7 +283,7 @@ module Renpy
 
   # A style property the subset does not apply, logged once a run.
   def self.style_unknown(key)
-    k = key.start_with?("text_") ? key[5..] : key
+    k = key.sub(/\A(text|vscrollbar)_/, "")
     return if STYLE_KNOWN.include?(k) || @style_noted.key?(k)
     @style_noted[k] = true
     $stderr.puts "[RENPY-STYLE] property #{k}: not applied"
@@ -319,8 +339,9 @@ module Renpy
   end
 
   # What a background source draws: [:frame, file, [l, t, r, b]] (a Frame,
-  # 9-sliced), [:file, file], [:solid, colour], [:image, name], or nil.
-  # state replaces Ren'Py's [prefix_] in file names.
+  # 9-sliced), [:file, file] (stretched), [:file, file, [xalign, yalign]]
+  # (an Image(), at its own size), [:solid, colour], [:image, name], or
+  # nil. state replaces Ren'Py's [prefix_] in file names.
   def self.style_background(src, scope, state)
     s = src.to_s.strip
     m = s.match(/\A(Frame|Image|Solid)\s*\((.*)\)\z/m)
@@ -332,12 +353,26 @@ module Renpy
       return [:image, v]
     end
     pos = []
-    split_args(m[2]).each { |a| pos.push(a) unless a.match?(/\A[A-Za-z_]\w*\s*=(?!=)/) }
+    kw = {}
+    split_args(m[2]).each do |a|
+      km = a.match(/\A([A-Za-z_]\w*)\s*=(?!=)\s*(.+)\z/m)
+      if km.nil?
+        pos.push(a)
+      else
+        kw[km[1]] = km[2]
+      end
+    end
     first = pos[0].nil? ? nil : Expr.value(pos[0], scope)
     return nil unless first.is_a?(String)
     return [:solid, first] if m[1] == "Solid"
     file = first.gsub("[prefix_]", state)
-    return [:file, file] if m[1] == "Image"
+    if m[1] == "Image"
+      al = %w[xalign yalign].map do |k|
+        v = kw.key?(k) ? Expr.value(kw[k], scope) : 0
+        v.is_a?(Integer) || v.is_a?(Float) ? v : 0
+      end
+      return [:file, file, al]
+    end
     nums = pos[1..].map { |a| Expr.value(a, scope) }
     b = nums[0]
     borders = if b.is_a?(PyInstance) && b.attrs["padding"].is_a?(Array)
@@ -405,10 +440,177 @@ module Renpy
     end
     [w, h]
   end
+
+  # ---- Labels, size groups, fonts, outlines and overlay screens.
+
+  # Ren'Py's quick save slot, after the manual ones.
+  QUICK_SLOT = SAVE_SLOTS + 1
+  # Text properties a plain `label` (no text_ form) still gives its text.
+  LABEL_TEXT_KEYS = %w[size color font outlines text_align].freeze
+
+  # `label`: a window (its own padding and background) around a text
+  # whose properties are the label's text_ ones (the label_text style).
+  def self.screen_label_box(node, scope, ctx, aw, ah)
+    tprops = {}
+    LABEL_TEXT_KEYS.each { |k| tprops[k] = node.props[k] if node.props.key?(k) }
+    node.props.each { |k, v| tprops[k[5..]] = v if k.start_with?("text_") }
+    pl, pt, pr, pb = screen_padding(node.props, scope, 0)
+    fw = screen_size(node, scope, "x", aw)
+    fh = screen_size(node, scope, "y", ah)
+    tb = screen_measure(ScreenNode.new(:text, node.arg, tprops, [], node.line_no, node.prefix), scope, ctx,
+                        (fw || aw) - pl - pr, (fh || ah) - pt - pb)
+    cw = fw.nil? ? tb.w : fw - pl - pr
+    ch = fh.nil? ? tb.h : fh - pt - pb
+    w = cw + pl + pr
+    h = ch + pt + pb
+    items = []
+    bg = node.props["background"]
+    items.push(ScreenItem.new(:frame, 0, 0, w, h, nil, nil, scope, node.props, nil)) unless bg.nil? || bg == "None"
+    screen_shift(tb, pl + screen_place(tprops, scope, "x", tb.w, cw), pt + screen_place(tprops, scope, "y", tb.h, ch),
+                 items)
+    ScreenBox.new(w, h, items)
+  end
+
+  # Group name -> widest textbutton of a laid-out screen's size_groups, or
+  # nil when every group's buttons are already one width.
+  def self.screen_size_groups(items)
+    groups = {}
+    differ = false
+    items.each do |it|
+      next unless it.kind == :button && it.extra.nil? && it.props.key?("size_group")
+      g = Expr.value(it.props["size_group"], it.scope)
+      next unless g.is_a?(String)
+      have = groups[g]
+      differ = true unless have.nil? || have == it.w
+      groups[g] = it.w if have.nil? || it.w > have
+    end
+    differ ? groups : nil
+  end
+
+  # A textbutton's width w widened to its size_group's (ctx[:size_groups]).
+  def self.screen_group_w(node, scope, ctx, w)
+    groups = ctx[:size_groups]
+    return w if groups.nil? || !node.props.key?("size_group")
+    gw = groups[Expr.value(node.props["size_group"], scope)]
+    gw.is_a?(Integer) && gw > w ? gw : w
+  end
+
+  @font_paths = {}
+
+  # The file a `font` value names under game/, or nil (logged once a run)
+  # when it is not there: Ren'Py's own DejaVuSans ships with the engine.
+  def self.font_path(project, name)
+    return nil unless name.is_a?(String) && !name.empty?
+    key = "#{project.dir}|#{name}"
+    return @font_paths[key] if @font_paths.key?(key)
+    path = File.join(project.dir, "game", name)
+    ok = File.exist?(path)
+    $stderr.puts "[RENPY-STYLE] font #{name}: #{ok ? 'loaded from game/' : 'not in game/; default font'}"
+    @font_paths[key] = ok ? path : nil
+  end
+
+  # `outlines [(size, color, xoffset, yoffset), ...]` as RGSS's single
+  # outline: false for none, the first one's [r, g, b, a], nil if unread.
+  def self.style_outline(v)
+    return nil unless v.is_a?(Array)
+    return false if v.empty?
+    o = v[0]
+    o.is_a?(Array) && o.size >= 2 ? style_rgba(o[1]) : nil
+  end
+
+  # Screens `config.overlay_screens.append("name")` adds in init python.
+  def self.overlay_screens(stmts)
+    out = []
+    stmts.each do |s|
+      next unless s.kind == :python_line
+      m = s.text.match(/\Aconfig\.overlay_screens\.append\(\s*["'](\w+)["']\s*\)\z/)
+      out.push(m[1]) unless m.nil? || out.include?(m[1])
+    end
+    out
+  end
 end
 
 class RenpyVN
+  # Draws a Renpy.style_background spec into c's x, y, w, h box; load maps
+  # an image name to a Bitmap or nil. False when nothing was drawn.
+  def self.paint(c, spec, x, y, w, h, load)
+    return false if spec.nil? || w <= 0 || h <= 0
+    if spec[0] == :solid
+      rgba = Renpy.style_rgba(spec[1])
+      return false if rgba.nil?
+      c.fill_rect(x, y, w, h, RGSS::Color.new(rgba[0], rgba[1], rgba[2], rgba[3]))
+      return true
+    end
+    b = load.call(spec[1])
+    return false if b.nil?
+    if spec[0] == :frame
+      paint_frame(c, b, x, y, w, h, spec[2])
+    elsif spec[0] == :file && !spec[2].nil?
+      c.blt(x + ((w - b.width) * spec[2][0]).to_i, y + ((h - b.height) * spec[2][1]).to_i, b,
+            RGSS::Rect.new(0, 0, b.width, b.height))
+    else
+      c.stretch_blt(RGSS::Rect.new(x, y, w, h), b, RGSS::Rect.new(0, 0, b.width, b.height))
+    end
+    true
+  end
+
+  # A Frame: corners kept, edges and centre stretched (9-slice).
+  def self.paint_frame(c, b, x, y, w, h, borders)
+    l, t, r, bt = borders
+    l = 0 if l + r > b.width || l + r > w
+    r = 0 if l + r > b.width || l + r > w
+    t = 0 if t + bt > b.height || t + bt > h
+    bt = 0 if t + bt > b.height || t + bt > h
+    sx = [0, l, b.width - r, b.width]
+    sy = [0, t, b.height - bt, b.height]
+    dx = [x, x + l, x + w - r, x + w]
+    dy = [y, y + t, y + h - bt, y + h]
+    3.times do |j|
+      3.times do |i|
+        sw = sx[i + 1] - sx[i]
+        sh = sy[j + 1] - sy[j]
+        dw = dx[i + 1] - dx[i]
+        dh = dy[j + 1] - dy[j]
+        next if sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0
+        c.stretch_blt(RGSS::Rect.new(dx[i], dy[j], dw, dh), b, RGSS::Rect.new(sx[i], sy[j], sw, sh))
+      end
+    end
+  end
+
+  # A screen image: a name with a dot is a file under game/, as Ren'Py
+  # reads a string. Missing or unloadable is noted and nil.
+  def self.screen_image(project, name, note)
+    rel = name.include?(".") ? File.join("game", name) : Renpy.resolve_image(project, name)
+    if rel.nil?
+      note.call("add: no image for #{name.inspect}")
+      return nil
+    end
+    begin
+      RGSS::Bitmap.new(File.join(project.dir, rel))
+    rescue StandardError => e
+      note.call("add: #{rel.inspect} failed to load: #{e.message}")
+      nil
+    end
+  end
+
+  # Runs the block with RGSS's fallback face (draw_text reads it per draw)
+  # set to path; nil keeps the current one.
+  def self.with_font(path)
+    return yield if path.nil?
+    old = RGSS::Font.default_path
+    RGSS::Font.default_path = path
+    begin
+      yield
+    ensure
+      RGSS::Font.default_path = old
+    end
+  end
+
   class ScreenView
+    def visible=(v)
+      @sprite.visible = v unless @sprite.nil?
+    end
+
     private
 
     # The styles this view's layout used, once a view.
@@ -448,50 +650,423 @@ class RenpyVN
     # Draws the item's background property; false when it has none or it
     # cannot be drawn (logged), so a frame keeps the subset's box.
     def draw_background(c, it, x, y, selected)
-      src = it.props["background"]
+      paint_prop(c, it, "background", x, y, it.w, it.h, selected)
+    end
+
+    # Draws the style property key (a background, bar or thumb source) of
+    # item it into the box; false when unset or not drawable (logged).
+    def paint_prop(c, it, key, x, y, w, h, selected)
+      src = it.props[key]
       return false if src.nil? || src == "None"
       spec = Renpy.style_background(src, it.scope, selected ? "hover_" : "idle_")
       if spec.nil?
-        note("background #{src}: not drawable")
+        note("#{key} #{src}: not drawable")
         return false
       end
-      if spec[0] == :solid
-        rgba = Renpy.style_rgba(spec[1])
-        return false if rgba.nil?
-        c.fill_rect(x, y, it.w, it.h, RGSS::Color.new(rgba[0], rgba[1], rgba[2], rgba[3]))
-        return true
-      end
-      b = image(spec[1])
-      return false if b.nil?
-      if spec[0] == :frame
-        draw_frame(c, b, x, y, it.w, it.h, spec[2])
+      RenpyVN.paint(c, spec, x, y, w, h, lambda { |n| image(n) })
+    end
+
+    # A bar from its style's base_bar, left/right (top/bottom for a vbar)
+    # and thumb; false when the style draws none of them.
+    def draw_bar(c, it, x, y, frac, selected)
+      drew = paint_prop(c, it, "base_bar", x, y, it.w, it.h, selected)
+      if it.extra[:vertical]
+        fh = (it.h * frac).round
+        drew = paint_prop(c, it, "top_bar", x, y, it.w, it.h - fh, selected) || drew
+        drew = paint_prop(c, it, "bottom_bar", x, y + it.h - fh, it.w, fh, selected) || drew
+        at = [x, y + it.h - fh]
       else
-        c.stretch_blt(RGSS::Rect.new(x, y, it.w, it.h), b, RGSS::Rect.new(0, 0, b.width, b.height))
+        fw = (it.w * frac).round
+        drew = paint_prop(c, it, "left_bar", x, y, fw, it.h, selected) || drew
+        drew = paint_prop(c, it, "right_bar", x + fw, y, it.w - fw, it.h, selected) || drew
+        at = [x + fw, y]
+      end
+      draw_thumb(c, it, at, selected) || drew
+    end
+
+    # The thumb at its image's size (a Frame or Solid one is square, the
+    # bar's thickness), centred on the fill's edge.
+    def draw_thumb(c, it, at, selected)
+      src = it.props["thumb"]
+      return false if src.nil? || src == "None"
+      spec = Renpy.style_background(src, it.scope, selected ? "hover_" : "idle_")
+      b = spec.nil? || spec[0] == :frame || spec[0] == :solid ? nil : image(spec[1])
+      side = it.extra[:vertical] ? it.w : it.h
+      tw = b.nil? ? side : b.width
+      th = b.nil? ? side : b.height
+      if it.extra[:vertical]
+        paint_prop(c, it, "thumb", at[0] + (it.w - tw) / 2, at[1] - th / 2, tw, th, selected)
+      else
+        paint_prop(c, it, "thumb", at[0] - tw / 2, at[1] + (it.h - th) / 2, tw, th, selected)
+      end
+    end
+
+    # A viewport's vertical scrollbar from its vscrollbar style; false when
+    # that style draws nothing.
+    def draw_vscrollbar(c, it, x, y, th, ty, selected)
+      sw = it.props.key?("vscrollbar_xsize") ? Renpy.screen_int(it.props["vscrollbar_xsize"], it.scope) : 6
+      sx = x + it.w - sw
+      drew = paint_prop(c, it, "vscrollbar_base_bar", sx, y, sw, it.h, selected)
+      paint_prop(c, it, "vscrollbar_thumb", sx, y + ty, sw, th, selected) || drew
+    end
+
+    # Runs the block with the item's font and outlines on c's font.
+    def text_look(c, it)
+      pre = it.kind == :button ? "text_" : ""
+      fsrc = it.props["#{pre}font"]
+      path = fsrc.nil? ? nil : Renpy.font_path(@project, Renpy::Expr.value(fsrc, it.scope))
+      osrc = it.props["#{pre}outlines"]
+      ol = osrc.nil? ? nil : Renpy.style_outline(Renpy::Expr.value(osrc, it.scope))
+      f = c.font
+      old = [f.outline, f.out_color]
+      unless ol.nil?
+        f.outline = ol != false
+        f.out_color = RGSS::Color.new(ol[0], ol[1], ol[2], ol[3]) if ol.is_a?(Array)
+      end
+      RenpyVN.with_font(path) { yield }
+      return if ol.nil?
+      f.outline = old[0]
+      f.out_color = old[1]
+    end
+
+    # One text row; a selected button with hover_underline is underlined.
+    def draw_text_line(c, it, x, y, w, h, l, align, selected)
+      c.draw_text(x, y, w, h, l, align)
+      return unless selected
+      src = it.props[it.kind == :button ? "text_hover_underline" : "hover_underline"]
+      return if src.nil? || !Renpy::Expr.truthy?(Renpy::Expr.value(src, it.scope))
+      tw = c.text_size(l).width
+      tx = x + (align == 1 ? (w - tw) / 2 : (align == 2 ? w - tw : 0))
+      c.fill_rect(tx, y + h - 4, tw, 1, c.font.color)
+    end
+  end
+end
+
+class RenpyVN
+  # ---- The say screen at its own places, the game font and the quick menu.
+  class PlayScene
+    QUICK_ACTIONS = %w[Rollback Skip Preference QuickSave QuickLoad].freeze
+    # Properties that place the say screen's `what` text itself; without
+    # one the built-in window only takes the screen's window geometry.
+    SAY_TEXT_PLACE = %w[xpos ypos pos xalign xcenter xsize xysize xmaximum area].freeze
+
+    # Whether an overlay (quick menu) button can run every action in src.
+    def self.quick_runs?(src)
+      Renpy.screen_actions(src).all? do |name, args|
+        next false if args.nil?
+        case name
+        when "Preference" then Renpy.literal_of(args[0].to_s) == "auto-forward"
+        when "ShowMenu" then %w[save history].include?(Renpy.literal_of(args[0].to_s))
+        else QUICK_ACTIONS.include?(name)
+        end
+      end
+    end
+
+    private
+
+    # Once a scene: the game font and the overlay screens.
+    def init_play_style
+      @say_geo = nil
+      @skip_on = false
+      @base_font = RGSS::Font.default_path
+      path = Renpy.font_path(@project, @store["gui.text_font"])
+      unless path.nil?
+        @base_font = path
+        RGSS::Font.default_path = path
+      end
+      init_overlays
+    end
+
+    # The say screen laid out for speaker who (the what text is a stand-in).
+    def say_items(sc, who)
+      c = @say.contents
+      ctx = { store: @store, screens: @project.screens, timers: [], keys: [], styles: @project.styles,
+              measure: lambda { |s, size| say_measure(c, s, size) }, image: lambda { |_n| nil } }
+      scope = Renpy::ScreenScope.new(Renpy.screen_bind(sc, [who, "What"], {}, @store), @store, @store)
+      Renpy.screen_layout(sc, scope, ctx, RGSS::Graphics.width, RGSS::Graphics.height)
+    end
+
+    def say_measure(c, s, size)
+      f = c.font
+      old = f.size
+      f.size = size unless size.nil?
+      w = c.text_size(s).width + 2
+      f.size = old
+      [w, size.nil? || size + 6 < ROW_H ? ROW_H : size + 6]
+    end
+
+    def say_placed?(what)
+      SAY_TEXT_PLACE.any? { |k| what.props.key?(k) }
+    end
+
+    # [namebox frame, who text] of a laid-out say screen; either nil.
+    def say_name_items(items)
+      who = items.find { |it| it.kind == :text && Renpy.literal_of(it.props["id"].to_s) == "who" }
+      return [nil, nil] if who.nil?
+      nb = items.find { |it| it.kind == :frame && Renpy.literal_of(it.props["id"].to_s) == "namebox" }
+      [nb, who]
+    end
+
+    # The say screen's geometry: the box holding its window, namebox and
+    # texts, and each as [x, y, item] inside that box.
+    def say_geo(sc, items, win, what)
+      nb, who = say_name_items(items)
+      rects = [win, what, nb, who].compact
+      x0 = rects[0].x
+      y0 = rects[0].y
+      x1 = 0
+      y1 = 0
+      rects.each do |r|
+        x0 = r.x if r.x < x0
+        y0 = r.y if r.y < y0
+        x1 = r.x + r.w if r.x + r.w > x1
+        y1 = r.y + r.h if r.y + r.h > y1
+      end
+      x0 = 0 if x0 < 0
+      y0 = 0 if y0 < 0
+      x1 = RGSS::Graphics.width if x1 > RGSS::Graphics.width
+      y1 = RGSS::Graphics.height if y1 > RGSS::Graphics.height
+      rows = (win.y + win.h - what.y) / ROW_H
+      { x: x0, y: y0, w: x1 - x0, h: y1 - y0, sc: sc, rows: rows < 1 ? 1 : rows, names: {},
+        win: [win.x - x0, win.y - y0, win], what: [what.x - x0, what.y - y0, what] }
+    end
+
+    # The built-in window becomes a frameless canvas over the say screen's
+    # box; paging, stages and typing keep drawing into its contents.
+    def apply_say_geo(geo)
+      @say_geo = geo
+      vis = @say.visible
+      @say.dispose
+      @say = RenpyVN.text_window(geo[:x] - 16, geo[:y] - 16, geo[:w] + 32, geo[:h] + 32)
+      @say.opacity = 0
+      @say.visible = vis
+      @say_h = geo[:h] + 32
+      @say_bottom = geo[:y] + geo[:h] + 16
+      what = geo[:what][2]
+      @text_size = say_text_size(what)
+      ol = say_outline(what)
+      # Ren'Py text has no outline unless its style gives one.
+      @text_outline = ol.nil? ? false : ol
+      geo[:color] = say_text_color(what)
+      geo[:align] = say_text_align(what)
+      wx, wy, wit = geo[:what]
+      at = "dialogue at #{geo[:x] + wx},#{geo[:y] + wy} #{wit.w} wide, #{geo[:rows]} rows"
+      $stderr.puts "[RENPY-SCREEN] say: window #{geo[:x]},#{geo[:y]} #{geo[:w]}x#{geo[:h]}, #{at}, from the game's screen"
+    end
+
+    def say_wrap_w
+      @say_geo.nil? ? @say.contents.width - 16 : @say_geo[:what][2].w
+    end
+
+    # A Character's what_color, else the say screen's dialogue colour.
+    def say_what_color(ch)
+      return ch[:what_color] if @say_geo.nil? || !ch[:what_color].nil?
+      @say_geo[:color]
+    end
+
+    def say_text_size(it)
+      Renpy.screen_size_prop(Renpy::ScreenNode.new(:text, nil, it.props, [], 0), it.scope)
+    end
+
+    def say_text_color(it)
+      v = it.props.key?("color") ? Renpy::Expr.value(it.props["color"], it.scope) : nil
+      v.is_a?(String) ? v : nil
+    end
+
+    def say_text_align(it)
+      v = it.props.key?("text_align") ? Renpy::Expr.value(it.props["text_align"], it.scope) : 0
+      return 0 unless v.is_a?(Integer) || v.is_a?(Float)
+      v > 0.25 && v < 0.75 ? 1 : (v >= 0.75 ? 2 : 0)
+    end
+
+    def say_outline(it)
+      it.props.key?("outlines") ? Renpy.style_outline(Renpy::Expr.value(it.props["outlines"], it.scope)) : nil
+    end
+
+    # [namebox, who] as [x, y, item] in the say box for a speaker's name:
+    # the namebox sizes to the name, so each name is laid out once.
+    def say_name_geo(name)
+      g = @say_geo
+      return g[:names][name] if g[:names].key?(name)
+      nb, who = say_name_items(say_items(g[:sc], name))
+      g[:names][name] = [nb, who].map { |it| it.nil? ? nil : [it.x - g[:x], it.y - g[:y], it] }
+    end
+
+    # The say box: window background (a dark fill when it has none it can
+    # draw), the speaker's namebox and name, then the dialogue rows.
+    def draw_say_geo(c, page, ch)
+      g = @say_geo
+      c.clear
+      win = g[:win]
+      c.fill_rect(win[0], win[1], win[2].w, win[2].h, RGSS::Color.new(16, 16, 48, 200)) unless say_paint(c, win)
+      name = ch.nil? ? nil : ch[:name]
+      unless name.nil? || name.empty?
+        nb, who = say_name_geo(name)
+        say_paint(c, nb) unless nb.nil?
+        draw_say_who(c, who, name, ch) unless who.nil?
+      end
+      return if page.nil?
+      wx, wy, wit = g[:what]
+      draw_rows(c, wx, wy, wit.w, page, say_what_color(ch), g[:align])
+    end
+
+    def say_paint(c, e)
+      it = e[2]
+      src = it.props["background"]
+      return false if src.nil? || src == "None"
+      spec = Renpy.style_background(src, it.scope, "idle_")
+      RenpyVN.paint(c, spec, e[0], e[1], it.w, it.h, lambda { |n| say_bitmap(n) })
+    end
+
+    def draw_say_who(c, e, name, ch)
+      it = e[2]
+      f = c.font
+      color = ch[:color] || say_text_color(it)
+      f.color = color.nil? ? RGSS::Color.new(255, 255, 255, 255) : parse_color(color)
+      size = say_text_size(it)
+      f.size = size.nil? ? RGSS::Font.default_size : size
+      f.bold = false
+      f.italic = false
+      outline_font(f, say_outline(it) || false)
+      fsrc = it.props["font"]
+      path = fsrc.nil? ? nil : Renpy.font_path(@project, Renpy::Expr.value(fsrc, it.scope))
+      RenpyVN.with_font(path) { c.draw_text(e[0], e[1], it.w, it.h, name, say_text_align(it)) }
+    end
+
+    def outline_font(f, ol)
+      f.outline = ol != false
+      f.out_color = RGSS::Color.new(ol[0], ol[1], ol[2], ol[3]) if ol.is_a?(Array)
+    end
+
+    # apply_style's face and outline for a run: its {font=} file, else the
+    # game font; the say screen's outline once it sets the look.
+    def text_face(font, st)
+      path = st[:font].nil? ? nil : Renpy.font_path(@project, st[:font])
+      RGSS::Font.default_path = path || @base_font
+      outline_font(font, @text_outline) unless @text_outline.nil?
+    end
+
+    def say_bitmap(name)
+      @say_images ||= {}
+      return @say_images[name] if @say_images.key?(name)
+      @say_images[name] = RenpyVN.screen_image(@project, name, lambda { |m| $stderr.puts "[RENPY-SCREEN] say: #{m}" })
+    end
+
+    # config.overlay_screens, and a quick_menu the say screen `use`s: shown
+    # with the say window, their buttons picked by the mouse.
+    def init_overlays
+      @overlays = []
+      @overlay_said = nil
+      names = Renpy.overlay_screens(@project.stmts)
+      sc = @project.screens["say"]
+      if !sc.nil? && Renpy.screen_uses(sc.root, []).include?("quick_menu") && !names.include?("quick_menu")
+        names.push("quick_menu")
+      end
+      names.each do |n|
+        osc = @project.screens[n]
+        if osc.nil?
+          $stderr.puts "[RENPY-SCREEN] overlay #{n}: no such screen"
+          next
+        end
+        v = ScreenView.new(@project, osc, @store, false, nil, lambda { |src| PlayScene.quick_runs?(src) })
+        v.visible = false
+        @overlays.push(v)
+        $stderr.puts "[RENPY-SCREEN] overlay #{n}: #{v.active.size} buttons run here"
+      end
+    end
+
+    # Overlays show while the say window does, re-laid out at each line;
+    # skipping stops at a menu, as in Ren'Py.
+    def sync_overlays
+      @skip_on = false if @skip_on && !@choices_win.nil?
+      return if @overlays.empty?
+      if @overlay_said != @last_say.object_id
+        @overlay_said = @last_say.object_id
+        @overlays.each { |v| v.refresh(@store) }
+      end
+      vis = @say.visible && @history_win.nil? && @picker.nil?
+      @overlays.each { |v| v.visible = vis }
+    end
+
+    # A click on an overlay button at a line or menu runs its actions (one
+    # this backend cannot run does nothing); true when one took the click.
+    def overlay_pick
+      return false if @overlays.empty? || !Pointer.click? || !@history_win.nil?
+      return false unless @waiting || @choices_win
+      @overlays.each do |v|
+        v.items.each do |it|
+          next unless (it.kind == :button || it.kind == :imagebutton) && !it.action.nil?
+          next unless Pointer.over?(v.shown_rect(it))
+          return true unless PlayScene.quick_runs?(it.action)
+          $stderr.puts "[RENPY-SCREEN] #{v.name} pick #{it.text.inspect}"
+          run_screen_item(it, v)
+          v.refresh(@store)
+          return true
+        end
+      end
+      false
+    end
+
+    # The quick menu's actions on the built-in controls; false for any
+    # other action.
+    def run_control_action(name, args)
+      return false if args.nil?
+      case name
+      when "Rollback"
+        roll_back
+      when "Skip"
+        @skip_on = !@skip_on
+        $stderr.puts "[RENPY-SKIP] #{@skip_on ? 'on' : 'off'}"
+      when "Preference"
+        return false unless Renpy.literal_of(args[0].to_s) == "auto-forward"
+        mode = Renpy.literal_of(args[1].to_s)
+        @auto = mode == "toggle" ? !@auto : mode == "enable"
+        @auto_wait = nil
+        $stderr.puts "[RENPY-AUTO] #{@auto ? 'on' : 'off'}"
+      when "QuickSave"
+        save_shown(Renpy::QUICK_SLOT)
+      when "QuickLoad"
+        quick_load
+      when "ShowMenu"
+        return false unless Renpy.literal_of(args[0].to_s) == "history"
+        open_history
+      else
+        return false
       end
       true
     end
 
-    # A Frame: corners kept, edges and centre stretched (9-slice).
-    def draw_frame(c, b, x, y, w, h, borders)
-      l, t, r, bt = borders
-      l = 0 if l + r > b.width || l + r > w
-      r = 0 if l + r > b.width || l + r > w
-      t = 0 if t + bt > b.height || t + bt > h
-      bt = 0 if t + bt > b.height || t + bt > h
-      sx = [0, l, b.width - r, b.width]
-      sy = [0, t, b.height - bt, b.height]
-      dx = [x, x + l, x + w - r, x + w]
-      dy = [y, y + t, y + h - bt, y + h]
-      3.times do |j|
-        3.times do |i|
-          sw = sx[i + 1] - sx[i]
-          sh = sy[j + 1] - sy[j]
-          dw = dx[i + 1] - dx[i]
-          dh = dy[j + 1] - dy[j]
-          next if sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0
-          c.stretch_blt(RGSS::Rect.new(dx[i], dy[j], dw, dh), b, RGSS::Rect.new(sx[i], sy[j], sw, sh))
-        end
+    # Loads the quick slot over the running scene, the way rollback
+    # restores a snapshot.
+    def quick_load
+      st = Renpy.parse_save(@project.dir, Renpy::QUICK_SLOT)
+      if st.nil?
+        $stderr.puts "[RENPY-LOAD] no save in slot #{Renpy::QUICK_SLOT}"
+        return
       end
+      $stderr.puts "[RENPY-LOAD] slot=#{Renpy::QUICK_SLOT} pc=#{st['pc']}"
+      @waiting = false
+      @say.visible = false
+      @center.visible = false
+      @side.visible = false unless @side.nil?
+      @say_pages = nil
+      @say_stages = nil
+      @say_wait = nil
+      @reveal_page = nil
+      unless @choices_win.nil?
+        @choices_win.dispose
+        @choices_win = nil
+      end
+      @menu_end = nil
+      clear_shown
+      @bg.bitmap = RGSS::Bitmap.new(RGSS::Graphics.width, RGSS::Graphics.height)
+      @bg_rel = nil
+      @nvl_lines = []
+      @nvl_on = false
+      @nvl.visible = false
+      init_store
+      restore_state(st)
+      advance
     end
   end
 end

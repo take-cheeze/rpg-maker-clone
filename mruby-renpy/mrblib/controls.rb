@@ -83,8 +83,10 @@ class RenpyVN
       @reveal_page = nil
       @reveal_t = 0
       @reveal_n = 0
-      # [file, volume] of the music channel, for rollback; nil when stopped.
-      @music = nil
+      # Where the typed text draws: :say, :nvl (the page's last line) or
+      # :center.
+      @reveal_mode = :say
+      init_audio
     end
 
     # Called at every say and menu before it shows: the state to come back
@@ -137,7 +139,7 @@ class RenpyVN
       end
       return false unless @waiting
       # Skips every line, seen or not (Ren'Py's default skips seen text only).
-      if RGSS::Input.press?(RGSS::Input::CTRL)
+      if RGSS::Input.press?(RGSS::Input::CTRL) || @skip_on
         @skip_wait -= 1
         if @skip_wait <= 0
           @skip_wait = SKIP_FRAMES
@@ -213,9 +215,14 @@ class RenpyVN
       return if m == @music
       if m.nil?
         RGSS::Audio.bgm_stop
+        @playlist = nil
       else
-        RGSS::Audio.bgm_play(m[0], m[1], 100)
+        # A playlist comes back as its one track then playing.
+        @playlist = [m[0]]
+        @music_vol = m[1]
+        start_track(0)
       end
+      @music_queue = []
       @music = m
       $stderr.puts "[RENPY-ROLLBACK] music #{m.nil? ? 'stopped' : m[0]}"
     end
@@ -229,14 +236,14 @@ class RenpyVN
 
     # Label-parameter scopes (bind_params) as [frame, name, repr] rows; a
     # nil repr is a name the call found unset. Saves and rollback share it.
-    def scope_entries
+    def scope_entries(refs = nil)
       out = []
       @call_scopes.each_with_index do |frame, i|
         frame.each do |name, saved|
           if !saved[0]
             out.push([i, name, nil])
           elsif Renpy.slot_var?(name, saved[1])
-            out.push([i, name, Renpy::Expr.dump(saved[1])])
+            out.push([i, name, Renpy::Expr.dump(saved[1], refs)])
           else
             $stderr.puts "[RENPY] scope #{name}: a function value is not kept; return leaves it bound"
           end
@@ -247,7 +254,7 @@ class RenpyVN
 
     # One empty scope per call frame (what an older save gets), then the
     # rows that state kept.
-    def restore_scopes(rows)
+    def restore_scopes(rows, memo = {})
       @call_scopes = @call_stack.map { {} }
       rows.each do |i, name, repr|
         frame = @call_scopes[i]
@@ -255,7 +262,7 @@ class RenpyVN
           $stderr.puts "[RENPY] scope #{name}: frame #{i} past the call stack; dropped"
           next
         end
-        frame[name] = repr.nil? ? [false, nil] : [true, Renpy::Expr.load(repr, @store)]
+        frame[name] = repr.nil? ? [false, nil] : [true, Renpy::Expr.load(repr, @store, memo)]
       end
     end
 
@@ -301,9 +308,18 @@ class RenpyVN
       draw_reveal
     end
 
+    # Typed rows drawn where the line shows.
+    def draw_reveal_rows(rows, log)
+      case @reveal_mode
+      when :nvl then redraw_nvl(rows, log)
+      when :center then draw_centered(rows)
+      else draw_say_page(rows, log)
+      end
+    end
+
     def draw_reveal
       rows, n, done = Renpy.reveal_rows(@reveal_page, @say_stage, @reveal_t)
-      draw_say_page(rows, @reveal_t == 0) if n != @reveal_n
+      draw_reveal_rows(rows, @reveal_t == 0) if n != @reveal_n
       @reveal_n = n
       return unless done
       $stderr.puts "[RENPY-CPS] typed in #{@reveal_t} frames" if @reveal_t > 0
@@ -313,7 +329,7 @@ class RenpyVN
     # Shows the rest of the page at once; false when nothing was typing.
     def finish_reveal
       return false unless revealing?
-      draw_say_page(@reveal_page, false)
+      draw_reveal_rows(@reveal_page, false)
       $stderr.puts "[RENPY-CPS] shown at once at frame #{@reveal_t}"
       reveal_done
       true

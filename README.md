@@ -891,15 +891,19 @@
   and slices, `x if c else y`, `lambda`, list/dict/set comprehensions and
   generator expressions, the builtins `len str int float abs min max round
   bool range list tuple set dict enumerate sum any all sorted reversed zip
-  map filter isinstance getattr divmod chr ord hex repr`,
+  map filter isinstance issubclass type iter next hash getattr divmod chr ord
+  hex repr` (`round` rounds halves to even, as Ren'Py 8's Python 3),
   `renpy.random.randint/choice/random`, common list/str/dict methods,
   `str.format`, `%` formatting, f-strings and `[a:b:step]` slices; `del`,
   `assert`, `nonlocal`, one-line bodies and class dunder methods
-  (comparisons, operators, `__contains__`, `__iter__` returning a list,
-  `__getitem__`, `__call__`, `__bool__`, property setters) work. Sets are
+  (comparisons, operators, `__contains__`, `__iter__`/`__next__`,
+  `__hash__`/`__eq__` for dict keys, `__getitem__`, `__call__`, `__bool__`,
+  property setters) work. Generators (`yield`, `yield from`) run to the end
+  when called, up to 1000 values (an endless one is cut there, logged);
+  exception classes are values (`isinstance(e, ValueError)`). Sets are
   lists without duplicates; class instances are saved by class name and
-  attributes (two names sharing one object load as two copies; a class gone
-  at load gives None, logged). `with` runs only over a class with
+  attributes, shared references and cycles kept (a class gone at load gives
+  None, logged). `with` runs only over a class with
   `__enter__`/`__exit__`; other Python (other modules and calls) is skipped
   with a log line. Compiled `.rpyc` scripts (loose or inside `.rpa`
   archives) run when there is no `.rpy` of the same name, their `transform`,
@@ -916,17 +920,30 @@
 - `with dissolve` / `fade` / `flash`, `Dissolve(t)` and `Fade(out, hold, in)`
   blend the screen change; `move`/`ease`/`movein*`/`moveout*`, wipes, slides,
   pushes, irises, `vpunch`/`hpunch`, `pixellate`, `ImageDissolve`,
-  `ComposeTransition` (move/dissolve sides) and `MultipleTransition` animate
-  it, also from `renpy.transition`/`renpy.with_statement`. Confirm skips;
-  other transitions cut instantly.
+  `ComposeTransition` (move/dissolve sides; moves under a wipe or move),
+  `MultipleTransition` (a nested one runs its last phase) and `AlphaDissolve`
+  (its control as a still mask) animate it, also from `renpy.transition` /
+  `renpy.with_statement`, `nvl show/hide <t>` and
+  `config.adv_nvl_transition`/`nvl_adv_transition`. Confirm skips; other
+  transitions cut instantly.
 - `pause` / `renpy.pause()` wait for confirm, `pause N` for N seconds (confirm
-  skips); `window show/hide/auto` keep or drop the empty say window. In a say
+  skips unless `hard`), also inside `python:` blocks; `window show/hide/auto`
+  keep or drop the empty say window. In a say or NVL
   line `{w}`/`{w=N}` and `{p}` wait mid-line, `{nw}` runs on, `{fast}` skips
   the earlier waits, and `{i}`/`{u}`/`{s}` are drawn; unknown tags are
   dropped with a log line. Text types out at `preferences.text_cps` /
   `config.default_text_cps` (0, instant, by default), `{cps=N}` / `{cps=*N}`
-  and `Character(what_slow_cps=)`; confirm shows the rest at once. NVL and
-  centered text appear at once.
+  and `Character(what_slow_cps=)`, in the say window, on the NVL page and
+  for `centered`; confirm shows the rest at once, and a typing menu caption
+  finishes before a choice can be picked. `menu (nvl=True):` and `define menu
+  = nvl_menu` put the choices on the NVL page.
+- Audio: `play`/`queue`/`stop` for `music` (the BGM channel; playlists loop,
+  `queue` follows the current track, `noloop`, `fadein`, `stop ... fadeout`,
+  `volume`), `sound`/`audio` (SE; `loop` uses BGS) and `voice` (SE, stopped at
+  the next line unless `voice sustain`), the `voice` statement,
+  `renpy.music.play/queue/stop/set_volume`, `renpy.sound.play` and
+  `config.main_menu_music`. Overlapping sounds, fades between tracks and
+  other channels are logged, not played.
 - `show ... at` places sprites with the built-in position transforms
   (`left`, `right`, `center`, `truecenter`, `top`, `topleft`, `topright`,
   `offscreenleft`, `offscreenright`; bottom-centred by default). `transform`
@@ -950,17 +967,29 @@
   The game's own `main_menu` (`Start()`/`Start("label")`, `ShowMenu("load")`,
   `Continue()`/`FileLoad(slot)`, `Quit()`) and
   `choice` screens replace the built-in title and menu window when every
-  statement in them is supported; a `say` screen only moves and sizes the
-  built-in dialogue window. `style` statements (`is` inheritance,
-  `style_prefix`, `style "name"`, `properties gui.*_properties(...)`) and
-  `define gui.*` values place them, so the standard project template's
-  screens work; `Frame` backgrounds are 9-sliced, fonts are not loaded.
+  statement in them is supported; a `say` screen whose `what` text is placed
+  draws the window background, namebox and name, and the dialogue at its
+  own places (otherwise it only moves and sizes the built-in window).
+  `style` statements (`is` inheritance, `style_prefix`, `style "name"`,
+  `properties gui.*_properties(...)`) and `define gui.*` values place them
+  and style labels, bars/sliders, scrollbars and inputs, so the standard
+  project template's screens work; `Frame` backgrounds are 9-sliced,
+  `Image()` ones keep their size. `font`, `gui.text_font` and `{font=}` load
+  a TTF from `game/`. `config.overlay_screens` (the template's
+  `quick_menu`) show with the say window; their Back, History, Skip, Auto,
+  Save, Q.Save and Q.Load buttons work with the mouse.
 - Labels take parameters (`label greet(name, polite=True):`, bound for the
   call and restored at its return, also after a rollback or a load); `call`/`jump expression`, `call ... from`,
-  menu captions and `menu name:` work. `translate` blocks for other languages
-  are skipped. `image` takes colours / `Solid`, `Composite`, `Transform`
-  (zoom, alpha, align), `im.Scale` and `im.Flip`, and `Character(image=)`
-  shows its `side` image; `LayeredImage` and `Movie` are logged, not drawn.
+  menu captions, `menu name:` and local labels (`label .x:`, `jump .x`) work.
+  `translate` blocks for other languages are skipped. `image` takes colours /
+  `Solid`, `Composite`, `Transform` (zoom, alpha, align, crop, rotate),
+  `im.Scale` and `im.Flip`, `image x:` frame animations and `layeredimage`
+  (`always`, groups, `default`, `auto`, `if_*`/`when`, `if` layers; layer
+  properties are logged, not applied); `Character(image=)` shows its `side`
+  image. Say attributes (`e happy "..."`, `e @ sad "..."`, `-attr`) and `show`
+  swap a shown image's attributes as Ren'Py does, and a say takes `with`.
+  `transform t(x=0.5):` takes arguments (`at t(0.2)`); ATL also sets `rotate`
+  and `crop`. `Movie` is logged, not drawn.
 
 ### Window title
 - The window is named after the game that is running, so the desktop (and the

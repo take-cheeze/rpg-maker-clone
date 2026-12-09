@@ -1,7 +1,7 @@
 ################################################################################
 ## A trimmed copy of the screens.rpy `renpy new project` writes (Ren'Py 8):
-## the base styles, then the say, quick_menu, navigation, main_menu and
-## choice screens with their styles, as the template spells them.
+## the base and bar styles, then the say, quick_menu, navigation, main_menu
+## and choice screens with their styles, as the template spells them.
 ################################################################################
 
 init offset = -1
@@ -14,6 +14,10 @@ init offset = -1
 style default:
     properties gui.text_properties()
     language gui.language
+
+style input:
+    properties gui.text_properties("input", accent=True)
+    adjust_spacing False
 
 style hyperlink_text:
     properties gui.text_properties("hyperlink", accent=True)
@@ -33,6 +37,31 @@ style button_text is gui_text:
 
 style label_text is gui_text:
     properties gui.text_properties("label", accent=True)
+
+style bar:
+    ysize gui.bar_size
+    left_bar Frame("gui/bar/left.png", gui.bar_borders, tile=gui.bar_tile)
+    right_bar Frame("gui/bar/right.png", gui.bar_borders, tile=gui.bar_tile)
+
+style vbar:
+    xsize gui.bar_size
+    top_bar Frame("gui/bar/top.png", gui.vbar_borders, tile=gui.bar_tile)
+    bottom_bar Frame("gui/bar/bottom.png", gui.vbar_borders, tile=gui.bar_tile)
+
+style scrollbar:
+    ysize gui.scrollbar_size
+    base_bar Frame("gui/scrollbar/horizontal_[prefix_]bar.png", gui.scrollbar_borders, tile=gui.scrollbar_tile)
+    thumb Frame("gui/scrollbar/horizontal_[prefix_]thumb.png", gui.scrollbar_borders, tile=gui.scrollbar_tile)
+
+style vscrollbar:
+    xsize gui.scrollbar_size
+    base_bar Frame("gui/scrollbar/vertical_[prefix_]bar.png", gui.vscrollbar_borders, tile=gui.scrollbar_tile)
+    thumb Frame("gui/scrollbar/vertical_[prefix_]thumb.png", gui.vscrollbar_borders, tile=gui.scrollbar_tile)
+
+style slider:
+    ysize gui.slider_size
+    base_bar Frame("gui/slider/horizontal_[prefix_]bar.png", gui.slider_borders, tile=gui.slider_tile)
+    thumb "gui/slider/horizontal_[prefix_]thumb.png"
 
 style frame:
     padding gui.frame_borders.padding
@@ -169,6 +198,11 @@ screen quick_menu():
             textbutton _("Q.Load") action QuickLoad()
             textbutton _("Prefs") action ShowMenu('preferences')
 
+
+## This code ensures that the quick_menu screen is displayed in-game, whenever
+## the player has not explicitly hidden the interface.
+init python:
+    config.overlay_screens.append("quick_menu")
 
 default quick_menu = True
 
