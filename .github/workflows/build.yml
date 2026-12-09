@@ -177,7 +177,13 @@ jobs:
         uses: actions/cache@v6
         id: cache
         with:
-          path: data
+          # Committed-only beds stay out: restoring an older entry would
+          # overwrite their checked-out files with a stale copy.
+          path: |
+            data
+            !data/renpy-sample
+            !data/maix-hello
+            !data/unicode-mappings
           key: game-${{ hashFiles('./scripts/download/*.bash', './scripts/gen/mv-sample.rb', './scripts/gen/sample-font.rb', './data/mv-sample/data/**', './data/mv-sample/img/**', './data/mv-sample/audio/**', './data/mv-sample/fonts/**', './data/mv-sample/js/main.js', './data/mv-sample/js/plugins.js', './data/mv-sample/index.html', './scripts/gen/mz-sample.rb', './data/mz-sample/data/**', './data/mz-sample/img/**', './data/mz-sample/audio/**', './data/mz-sample/fonts/**', './data/mz-sample/js/plugins.js', './data/mz-sample/index.html') }}
         timeout-minutes: 10
 
@@ -1160,7 +1166,13 @@ jobs:
         uses: actions/cache@v6
         id: cache
         with:
-          path: data
+          # Committed-only beds stay out: restoring an older entry would
+          # overwrite their checked-out files with a stale copy.
+          path: |
+            data
+            !data/renpy-sample
+            !data/maix-hello
+            !data/unicode-mappings
           key: game-${{ hashFiles('./scripts/download/*.bash', './scripts/gen/mv-sample.rb', './scripts/gen/sample-font.rb', './data/mv-sample/data/**', './data/mv-sample/img/**', './data/mv-sample/audio/**', './data/mv-sample/fonts/**', './data/mv-sample/js/main.js', './data/mv-sample/js/plugins.js', './data/mv-sample/index.html', './scripts/gen/mz-sample.rb', './data/mz-sample/data/**', './data/mz-sample/img/**', './data/mz-sample/audio/**', './data/mz-sample/fonts/**', './data/mz-sample/js/plugins.js', './data/mz-sample/index.html') }}
 
       - name: Download game
