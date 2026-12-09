@@ -27,6 +27,10 @@ mkdir -p "$wio_out/lib" "$wio_out/include" "$work/gen_lcf" "$work/gen_rgss"
 CC="${CC_ARM:-arm-none-eabi-gcc}"
 CXX="${CXX_ARM:-arm-none-eabi-g++}"
 AR="${AR_ARM:-arm-none-eabi-ar}"
+WORLD_CC="${MRBBC_WORLD_CC:-clang}"
+# A nix-wrapped clang adds host hardening flags the ARM target rejects; use the compiler it wraps.
+orig_cc="$(dirname "$(command -v "$WORLD_CC")")/../nix-support/orig-cc"
+[ -z "${MRBBC_WORLD_CC:-}" ] && [ -f "$orig_cc" ] && WORLD_CC="$(cat "$orig_cc")/bin/clang"
 CPU="-mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16"
 COMMON_FLAGS="$CPU -Os -ffunction-sections -fdata-sections -DMRBBC_VALUE=4 -DMRBBC_GC_CONSERVATIVE=1 -DSTBI_NO_THREAD_LOCALS -DWIO_TERMINAL -DARDUINO=10812 -DARDUINO_ARCH_SAMD -DF_CPU=120000000L -D__SAMD51P19A__ -D__SAMD51__ -D__FPU_PRESENT -DARM_MATH_CM4 -DARDUINO_WIO_TERMINAL"
 
@@ -144,7 +148,12 @@ fi
 $CC $COMMON_FLAGS -std=c99 "${RT_FLAGS[@]}" -c "$rt/mrbrt.c" -o "$work/mrbrt.o"
 $CXX $COMMON_FLAGS -std=gnu++17 -I"$compat" -c "$compat/mruby_c.cpp" -o "$work/mruby_c.o"
 $CC $COMMON_FLAGS -std=c99 -I"$compat" -c "$work/mrbbc_wio_init.c" -o "$work/mrbbc_wio_init.o"
-$CC $CPU -Os -ffunction-sections -fdata-sections -DMRBBC_VALUE=4 -I"$rt" -c "$work/world.c" -o "$work/world.o"
+# The world is clang -Oz: its machine outliner folds the repeated call sequences, which gcc -Os keeps (the runtime is
+# smaller under gcc). -nostdinc keeps the host's headers out; clang's own and newlib's are the target's.
+newlib_inc="$(dirname "$($CC -print-libgcc-file-name)")/../../../../arm-none-eabi/include"
+"$WORLD_CC" --target=thumbv7em-none-eabihf $CPU -Oz -ffunction-sections -fdata-sections -nostdinc \
+  -isystem "$("$WORLD_CC" -print-resource-dir)/include" -isystem "$newlib_inc" \
+  -DMRBBC_VALUE=4 -I"$rt" -c "$work/world.c" -o "$work/world.o"
 
 CXX_SRCS=(
   "$root/mruby-lcf/src/lcf.cxx"
