@@ -1212,10 +1212,12 @@ module Renpy
       prompt = args.empty? ? kw["prompt"] : args[0]
       text = to_str(args.size > 1 ? args[1] : (kw["default"] || ""))
       exclude = kw.key?("exclude") ? kw["exclude"].to_s : "{}"
-      entry = TextEntry.new(text, kw["allow"], exclude, kw["length"])
+      entry = TextEntry.new(text, kw["allow"], exclude, kw["length"], kw["mask"], truthy?(kw["multiline"]))
+      $stderr.puts "[RENPY-INPUT] renpy.input copypaste: no clipboard; ignored" if truthy?(kw["copypaste"])
+      pw = kw["pixel_width"]
       task = Python.state[4]
       opener = task.nil? ? nil : task.input
-      if !opener.nil? && opener.call(prompt.nil? ? "" : to_str(prompt), entry)
+      if !opener.nil? && opener.call(prompt.nil? ? "" : to_str(prompt), entry, pw.is_a?(Integer) && pw > 0 ? pw : nil)
         return entry.text if Python.wait_task("renpy.input")
       end
       $stderr.puts "[RENPY-INPUT] renpy.input(#{repr(prompt)}): no text entry; returns #{repr(entry.text)}"
@@ -2863,8 +2865,8 @@ module Renpy
   class PyTask
     attr_reader :hook, :assigned, :input
 
-    # input: (prompt, Renpy::TextEntry) -> true when it opened an entry the
-    # block waits on (renpy.input), or nil.
+    # input: (prompt, Renpy::TextEntry, pixel_width or nil) -> true when it
+    # opened an entry the block waits on (renpy.input), or nil.
     def initialize(lines, store, hook, input = nil)
       @hook = hook
       @input = input
@@ -2891,17 +2893,26 @@ module Renpy
   end
 
   # The text of renpy.input or a screen `input`, edited by typed text
-  # (RGSS::Input.text): "\b" deletes, "\n" ends it, other control
-  # characters drop, and a character past length or outside allow /
-  # in exclude is refused, as Ren'Py's Input does.
+  # (RGSS::Input.text) at a caret: "\b" deletes before it, "\n" ends the
+  # entry (Shift+Enter breaks a multiline one), other control characters
+  # drop, and a character past length, outside allow / in exclude or past
+  # the fit! width test (pixel_width) is refused, as Ren'Py's Input does.
   class TextEntry
-    def initialize(text, allow, exclude, length)
+    KEYS_NOTE = "Left/Right move the caret; Home, End and Delete have no RGSS key"
+
+    attr_reader :caret
+
+    def initialize(text, allow, exclude, length, mask = nil, multiline = false)
       @allow = allow.is_a?(String) ? allow : nil
       @exclude = exclude.is_a?(String) ? exclude : ""
       @length = length.is_a?(Integer) && length > 0 ? length : nil
+      @mask = mask.is_a?(String) && !mask.empty? ? mask : nil
+      @multiline = multiline == true
+      @fits = nil
       @chars = []
+      @caret = 0
       @done = false
-      feed(text.delete("\b\n\r"))
+      TextEntry.chars_of(text).each { |c| insert(c) if c != "\n" || @multiline }
     end
 
     # s cut into UTF-8 characters by bytes: the game's mruby has no
@@ -2923,35 +2934,112 @@ module Renpy
       @chars.join
     end
 
+    # What is drawn: the mask in place of each character when there is one.
+    def shown
+      shown_of(@chars)
+    end
+
+    # The drawn text left of the caret, which places it.
+    def shown_before
+      shown_of(@chars[0, @caret])
+    end
+
     def done?
       @done
     end
 
+    def multiline?
+      @multiline
+    end
+
+    # nil puts the caret at the end.
+    def caret=(i)
+      i = @chars.size if i.nil? || i > @chars.size
+      @caret = i < 0 ? 0 : i
+    end
+
+    # fits: shown text -> true when it is narrow enough. What is already too
+    # wide is cut from the end.
+    def fit!(fits)
+      @fits = fits
+      @chars.pop until @chars.empty? || fits.call(shown)
+      self.caret = @caret
+    end
+
     # True when typed changed the text or ended the entry.
-    def feed(typed)
+    def feed(typed, shift = false)
       changed = false
       TextEntry.chars_of(typed).each do |c|
         break if @done
         if c == "\b"
-          next if @chars.empty?
-          @chars.pop
-        elsif c == "\n" || c == "\r"
+          next if @caret == 0
+          @caret -= 1
+          @chars.delete_at(@caret)
+        elsif (c == "\n" || c == "\r") && !(@multiline && shift)
           @done = true
-        elsif takes?(c)
-          @chars.push(c)
         else
-          next
+          next unless insert(c == "\r" ? "\n" : c)
         end
         changed = true
       end
       changed
     end
 
+    # A caret key (:left :right :home :end :delete, and :up :down across a
+    # multiline entry's rows); true when the caret or the text changed.
+    def key(k)
+      was = @caret
+      case k
+      when :left then self.caret = @caret - 1
+      when :right then self.caret = @caret + 1
+      when :home then @caret = 0
+      when :end then @caret = @chars.size
+      when :delete
+        return false if @caret >= @chars.size
+        @chars.delete_at(@caret)
+        return true
+      when :up, :down
+        @caret = row_move(k == :up ? -1 : 1) if @multiline
+      end
+      @caret != was
+    end
+
     private
 
+    def shown_of(chars)
+      return chars.join if @mask.nil?
+      chars.map { |c| c == "\n" ? c : @mask }.join
+    end
+
+    # The caret dy rows up or down at its column, clamped to that row.
+    def row_move(dy)
+      starts = [0]
+      @chars.each_with_index { |c, i| starts.push(i + 1) if c == "\n" }
+      row = starts.size - 1
+      row -= 1 while starts[row] > @caret
+      to = row + dy
+      return @caret if to < 0 || to >= starts.size
+      stop = to + 1 < starts.size ? starts[to + 1] - 1 : @chars.size
+      col = starts[to] + @caret - starts[row]
+      col > stop ? stop : col
+    end
+
+    def insert(c)
+      return false unless takes?(c)
+      @chars.insert(@caret, c)
+      unless @fits.nil? || @fits.call(shown)
+        @chars.delete_at(@caret)
+        return false
+      end
+      @caret += 1
+      true
+    end
+
+    # "\n" only reaches here in a multiline entry.
     def takes?(c)
-      return false if c.bytesize == 1 && (c.getbyte(0) < 32 || c.getbyte(0) == 127)
       return false if !@length.nil? && @chars.size >= @length
+      return true if c == "\n"
+      return false if c.bytesize == 1 && (c.getbyte(0) < 32 || c.getbyte(0) == 127)
       (@allow.nil? || @allow.include?(c)) && !@exclude.include?(c)
     end
   end

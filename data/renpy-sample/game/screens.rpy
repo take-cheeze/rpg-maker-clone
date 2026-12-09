@@ -119,6 +119,7 @@ screen extras():
                 text "Row one"
                 text "Row two"
         input value VariableInputValue("player") length 8
+        input value DictInputValue(answers, "pet", default=False) mask "*" copypaste True
         text "Fades in" at fade_in
 
 style window:

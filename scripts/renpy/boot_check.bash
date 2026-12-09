@@ -200,6 +200,13 @@ elif [ "$MODE" = "choice" ]; then
   # screen's on "show", input and `at` ATL are run or logged as accepted.
   echo "$OUT" | grep -qF "[RENPY-INPUT] renpy.input('Your name?'): no text entry; returns 'Player'" || { echo "boot_check: renpy.input default not returned; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Eileen: Hello, Player.' || { echo "boot_check: renpy.input result not in the store; full output:"; echo "$OUT"; exit 1; }
+  # A masked renpy.input logs its ignored copypaste; a DictInputValue input
+  # shows its masked value and the caret keys it lacks.
+  echo "$OUT" | grep -qF "[RENPY-INPUT] renpy.input('Password?'): no text entry; returns 'hunter2'" || { echo "boot_check: masked renpy.input default not returned; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-INPUT] renpy.input copypaste: no clipboard; ignored' || { echo "boot_check: renpy.input copypaste not logged; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: input: shows "cat"; typing edits it' || { echo "boot_check: DictInputValue input not shown; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: input copypaste: no clipboard; ignored' || { echo "boot_check: input copypaste not logged; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: input: Left/Right move the caret; Home, End and Delete have no RGSS key' || { echo "boot_check: input caret keys not logged; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: on "show"' || { echo "boot_check: on show not run; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: input: shows "Player"; typing edits it' || { echo "boot_check: screen input not drawn; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: at fade_in: animated ATL; drawn at its end' || { echo "boot_check: screen at transform not applied; full output:"; echo "$OUT"; exit 1; }

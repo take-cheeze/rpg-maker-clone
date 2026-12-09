@@ -55,6 +55,18 @@ module Renpy
 end
 
 class RenpyVN
+  # This frame's caret keys for a text entry (Renpy::TextEntry#key). Up and
+  # Down only move within a multiline entry, so elsewhere they keep focus.
+  def self.caret_keys(multiline)
+    out = []
+    out.push(:left) if RGSS::Input.trigger?(RGSS::Input::LEFT) || RGSS::Input.repeat?(RGSS::Input::LEFT)
+    out.push(:right) if RGSS::Input.trigger?(RGSS::Input::RIGHT) || RGSS::Input.repeat?(RGSS::Input::RIGHT)
+    return out unless multiline
+    out.push(:up) if RGSS::Input.trigger?(RGSS::Input::UP) || RGSS::Input.repeat?(RGSS::Input::UP)
+    out.push(:down) if RGSS::Input.trigger?(RGSS::Input::DOWN) || RGSS::Input.repeat?(RGSS::Input::DOWN)
+    out
+  end
+
   class PlayScene
     # Ren'Py keeps 128 rollback steps by default; 64 bounds the store reprs.
     ROLLBACK_MAX = 64
@@ -63,6 +75,8 @@ class RenpyVN
     # A held skip confirms every this many frames, so lines still flash by.
     SKIP_FRAMES = 2
     HISTORY_Z = 300
+    # Rows a multiline renpy.input box shows.
+    TEXT_INPUT_ROWS = 4
 
     private
 
@@ -428,21 +442,29 @@ class RenpyVN
     # renpy.input's entry box over the scene; true when it opened and the
     # python block waits for Enter. The headless choice probe types
     # nothing, so it keeps the default and its run stays fixed.
-    def open_text_input(prompt, entry)
+    def open_text_input(prompt, entry, pixel_width = nil)
       return false if @probe || !RGSS::Input.text_host?
       w = RGSS::Graphics.width * 2 / 3
-      h = ROW_H * 2 + 40
+      h = ROW_H * (entry.multiline? ? TEXT_INPUT_ROWS + 1 : 2) + 40
       win = RenpyVN.text_window((RGSS::Graphics.width - w) / 2, (RGSS::Graphics.height - h) / 2, w, h)
       win.z = HISTORY_Z
+      c = win.contents
+      entry.fit!(lambda { |s| s.split("\n").all? { |l| c.text_size(l).width <= pixel_width } }) unless pixel_width.nil?
       @text_input = [prompt, entry, win]
       $stderr.puts "[RENPY-INPUT] #{prompt.inspect}: typing, default #{entry.text.inspect}"
+      $stderr.puts "[RENPY-INPUT] #{Renpy::TextEntry::KEYS_NOTE}"
       draw_text_input
       true
     end
 
     def update_text_input
       _prompt, entry, win = @text_input
-      return unless entry.feed(RGSS::Input.text)
+      moved = false
+      RenpyVN.caret_keys(entry.multiline?).each { |k| moved = true if entry.key(k) }
+      unless entry.feed(RGSS::Input.text, RGSS::Input.press?(RGSS::Input::SHIFT))
+        draw_text_input if moved
+        return
+      end
       unless entry.done?
         draw_text_input
         return
@@ -457,9 +479,15 @@ class RenpyVN
       prompt, entry, win = @text_input
       c = win.contents
       c.clear
-      c.font.color = RGSS::Color.new(255, 255, 255, 255)
+      white = RGSS::Color.new(255, 255, 255, 255)
+      c.font.color = white
       c.draw_text(4, 4, c.width - 8, ROW_H, prompt)
-      c.draw_text(4, 4 + ROW_H, c.width - 8, ROW_H, "#{entry.text}_")
+      rows = entry.shown.split("\n", -1)
+      rows.each_with_index { |l, k| c.draw_text(4, 4 + ROW_H * (k + 1), c.width - 8, ROW_H, l) }
+      before = entry.shown_before.split("\n", -1)
+      before = [""] if before.empty?
+      x = 4 + c.text_size(before.last).width
+      c.fill_rect(x, 4 + ROW_H * before.size + 4, 2, ROW_H - 8, white)
     end
 
     def draw_history

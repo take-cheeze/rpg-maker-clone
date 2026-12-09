@@ -1292,7 +1292,8 @@ assert "input shows its value; without one it returns its default" do
   items, ctx = element_items(src, { "who" => "Alexander" })
   assert_equal [[:text, "Ale", nil], [:button, "ab", "Return('ab')"]], items.map { |it| [it.kind, it.text, it.action] }
   assert_true ctx[:notes].include?("input: shows \"Ale\"; typing edits it")
-  assert_equal ["input:2", [false, "who"], [nil, "{}", 3]], [items[0].extra[:input], items[0].extra[:var], items[0].extra[:entry]]
+  assert_equal ["input:2", [:store, "who"], [nil, "{}", 3, nil, false, 0, nil]],
+               [items[0].extra[:input], items[0].extra[:var], items[0].extra[:entry]]
 end
 
 assert "button blocks, on events and at transforms" do
@@ -1347,6 +1348,61 @@ assert "TextEntry edits with backspace and enter inside length, allow and exclud
   assert_equal "\u3042\u3044", e.text
   e.feed("\b")
   assert_equal "\u3042", e.text
+end
+
+assert "TextEntry caret, mask, multiline and pixel width" do
+  e = Renpy::TextEntry.new("h\u00e9llo", nil, "", nil)
+  assert_equal 5, e.caret
+  assert_true e.key(:left)
+  e.key(:left)
+  e.feed("X\b\bZ")
+  assert_equal ["h\u00e9Zlo", 3], [e.text, e.caret]
+  assert_true e.key(:delete)
+  assert_equal "h\u00e9Zo", e.text
+  assert_true e.key(:home)
+  assert_false e.key(:left)
+  e.key(:end)
+  assert_false e.key(:right)
+  assert_false e.key(:up)
+  # Enter ends a single-line entry even with Shift.
+  e.feed("\n", true)
+  assert_true e.done?
+  e = Renpy::TextEntry.new("ab\ncd", nil, "", nil, "*", true)
+  assert_equal ["ab\ncd", "**\n**", true], [e.text, e.shown, e.multiline?]
+  assert_true e.key(:up)
+  assert_equal [2, "**"], [e.caret, e.shown_before]
+  e.feed("\n", true)
+  assert_equal ["ab\n\ncd", false], [e.text, e.done?]
+  e.key(:down)
+  assert_equal 4, e.caret
+  e.feed("\r")
+  assert_true e.done?
+  assert_equal "ab", Renpy::TextEntry.new("a\nb", nil, "", nil).text
+  e = Renpy::TextEntry.new("abcdef", nil, "", nil)
+  e.fit!(lambda { |s| s.size <= 4 })
+  assert_equal ["abcd", 4], [e.text, e.caret]
+  e.key(:home)
+  assert_false e.feed("z")
+  e.caret = 99
+  assert_equal 4, e.caret
+end
+
+assert "input values: field, dict, default focus, returnable and mask" do
+  cls = Renpy::PyClass.new("C", nil, {}, nil)
+  obj = Renpy::PyInstance.new(cls)
+  obj.attrs["name"] = "Zed"
+  store = { "o" => obj, "d" => { "k" => "dv" } }
+  src = "screen s():\n    input value FieldInputValue(o, \"name\") mask \"*\"\n" \
+        "    input value DictInputValue(d, \"k\", default=False, returnable=True)\n" \
+        "    input value Bogus(1)\n"
+  items, ctx = element_items(src, store)
+  assert_equal [[:text, "***", nil], [:button, "dv", "Return('dv')"], [:text, "", nil]],
+               items.map { |it| [it.kind, it.text, it.action] }
+  assert_equal [[:field, obj, "name"], "Zed", true], [items[0].extra[:var], items[0].extra[:raw], items[0].extra[:focus]]
+  assert_equal [:dict, store["d"], "k"], items[1].extra[:var]
+  assert_false items[1].extra[:focus]
+  assert_true ctx[:notes].include?("input value Bogus(1): not supported; shows its default")
+  assert_true ctx[:notes].include?("input: #{Renpy::TextEntry::KEYS_NOTE}")
 end
 
 assert "Renpy::Script reads style statements into a table with inheritance" do
