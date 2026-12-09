@@ -100,7 +100,7 @@ label start:
     e "Tally [tally]."
     e "{cps=40}Typed out{/cps}, then the rest at once."
     e "[bag.owner]'s bag: [bag.summary()]."
-    $ pouch = f"{len(bag.items)} items, {gold / 4:.2f} each" + " (%s)" % bag.owner[::-1].lower()
+    $ pouch = "{} items, {:.2f} each".format(len(bag.items), gold / 4.0) + " (%s)" % bag.owner[::-1].lower()
     e "Pouch: [pouch]."
     menu where_to:
         e "Where to?"
