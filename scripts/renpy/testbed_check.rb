@@ -645,6 +645,8 @@ Dir.mktmpdir do |tmp|
   restored = nil
   quietly { restored = RenpyVN::PlayScene.new(proj, proj.stmts, 0, -> {}, st) }
   got = restored.instance_variable_get(:@store)
+  flow_errors.push "define'd Character not a value #{got['c'].inspect}" unless got["c"].is_a?(Renpy::PyRef) && got["c"].src == "c"
+  got = got.reject { |k, _v| k == "c" }
   want_store = { "config.overlay_screens" => [], "max" => 3, "cap" => 7, "n" => 3, "tag" => "c", "log" => [7], "bonus" => 10 }
   flow_errors.push "restored store #{got.inspect}" unless got == want_store
   if flow_errors.empty?
@@ -1661,6 +1663,151 @@ Dir.mktmpdir do |tmp|
     puts "  ok: renpy.pause on a local and as a value, renpy.say in a generator, a waiting sorted() key"
   else
     expr_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
+# Speakers and transitions held in locals: renpy.say's who and with_ read
+# the calling scope, a Character in a local is called, interact=False shows
+# without waiting. Then abandoned blocks: renpy.jump and rollback unwind the
+# block through its finally blocks and close the generators it left paused.
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    define e = Character("Eileen")
+    define s = Character("Sam")
+    label start:
+        python:
+            def speak(who, line, t):
+                renpy.say(who, line, with_=t)
+            speak(s, "local who", Dissolve(0.05))
+            for who in [e, "Bob", None, narrator]:
+                renpy.say(who, "loop")
+            def lines(c):
+                talk = c
+                talk("gen call")
+                yield 1
+            got = list(lines(e))
+            def quiet():
+                renpy.say(e, "no wait", interact=False)
+                renpy.pause(0.05)
+                t = dissolve
+                renpy.with_statement(t)
+            quiet()
+            done = True
+        "after [done]"
+        return
+  RPY
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  sp_errors = []
+  said = ->(log) { log.lines.grep(/\[RENPY-DIALOGUE\]/).map { |l| l.chomp.sub("[RENPY-DIALOGUE] ", "") } }
+  log = quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {}) }
+  log += quietly do
+    9.times do
+      40.times { scene.update }
+      RGSS::Input.key = RGSS::Input::C
+      scene.update
+      RGSS::Input.key = nil
+    end
+  end
+  want = ["Sam: local who", "Eileen: loop", "Bob: loop", "loop", "loop", "Eileen: gen call", "Eileen: no wait", "after True"]
+  sp_errors.push "lines #{said.call(log).inspect}" unless said.call(log) == want
+  sp_errors.push "with_ from a local #{log.inspect}" unless log.include?("[RENPY-WITH] dissolve 3 frames (Dissolve(0.05))")
+  sp_errors.push "interact=False #{log.inspect}" unless log.include?("[RENPY-PY] say interact=False: shown, not waited on") &&
+                                                       log.include?("[RENPY-PAUSE] renpy.pause(0.05) 3 frames")
+  sp_errors.push "with_statement on a local #{log.inspect}" unless log.include?("[RENPY-WITH] dissolve 30 frames")
+  sp_errors.push "skipped calls #{log.inspect}" if log.include?("not supported") || log.include?("is not defined")
+  if sp_errors.empty?
+    puts "== python speakers in locals"
+    puts "  ok: renpy.say who/with_ from function, loop and generator locals, a Character call, interact=False"
+  else
+    sp_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    label start:
+        "first"
+        python:
+            trail = []
+            def gen(tag):
+                try:
+                    yield tag
+                    yield tag
+                finally:
+                    trail.append(tag + " closed")
+            def worker():
+                g = gen("local")
+                next(g)
+                try:
+                    for x in gen("loop"):
+                        renpy.say(None, "waiting " + x)
+                        renpy.jump("away")
+                finally:
+                    trail.append("worker finally")
+                trail.append("not reached")
+            keep = gen("kept")
+            next(keep)
+            worker()
+            trail.append("after worker")
+        "never"
+    label away:
+        "away [trail]"
+        python:
+            def inner():
+                try:
+                    renpy.say(None, "in gen body")
+                    yield 1
+                finally:
+                    trail.append("rolled back")
+            list(inner())
+        "unreached"
+        return
+  RPY
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  ab_errors = []
+  said = ->(log) { log.lines.grep(/\[RENPY-DIALOGUE\]/).map { |l| l.chomp.sub("[RENPY-DIALOGUE] ", "") } }
+  press = lambda do |k|
+    quietly do
+      RGSS::Input.key = k
+      scene.update
+      RGSS::Input.key = nil
+    end
+  end
+  quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {}) }
+  log = press.call(RGSS::Input::C)
+  task = scene.instance_variable_get(:@py_task)
+  gens = task.nil? ? [] : task.gens.dup
+  ab_errors.push "waiting in the loop #{log.inspect}" unless said.call(log) == ["waiting loop"] && gens.size == 3
+  log = press.call(RGSS::Input::C)
+  st = scene.instance_variable_get(:@store)
+  ab_errors.push "jump #{log.inspect}" unless said.call(log) == ["away ['worker finally', 'local closed', 'loop closed']"] &&
+                                              log.include?("[RENPY-JUMP] python block -> away") &&
+                                              log.include?("[RENPY-PY] closing abandoned generator gen()")
+  ab_errors.push "task kept" unless scene.instance_variable_get(:@py_task).nil? && task.gens.empty? &&
+                                    task.instance_variable_get(:@fiber).nil?
+  dropped = gens.reject { |g| g.equal?(st["keep"]) }
+  ab_errors.push "dropped generators hold their frames" unless dropped.size == 2 &&
+                                                             dropped.all? { |g| g.done && g.fiber.nil? && g.body.nil? && g.scope.nil? }
+  ab_errors.push "store-held generator closed" if st["keep"].done || !st["keep"].fiber.alive?
+  trail = st["trail"]
+  log = press.call(RGSS::Input::C)
+  ab_errors.push "say in a generator #{log.inspect}" unless said.call(log) == ["in gen body"]
+  task = scene.instance_variable_get(:@py_task)
+  log = press.call(RGSS::Input::L)
+  ab_errors.push "rollback #{log.inspect}" unless log.include?("[RENPY-PY] python block abandoned (rollback)") &&
+                                                  trail.last == "rolled back" && said.call(log) == ["away ['worker finally', 'local closed', 'loop closed']"]
+  ab_errors.push "rolled back task kept" unless scene.instance_variable_get(:@py_task).nil? && task.instance_variable_get(:@fiber).nil?
+  if ab_errors.empty?
+    puts "== abandoned python blocks"
+    puts "  ok: renpy.jump and rollback run finally blocks, close the paused generators and release the task"
+  else
+    ab_errors.each { |m| warn "  FAIL #{m}" }
     exit 1
   end
 end

@@ -906,7 +906,10 @@
   anywhere in a `python:` block, inside `if`/`for`/`while`/`def`, a
   generator or a `sorted`/`min`/`max`/`map`/`filter` key too, and work
   as values (`clicked = renpy.pause(2)` is True when the player ended it);
-  exception classes are values (`isinstance(e, ValueError)`). Sets are
+  Characters and transitions are values too, so a speaker or `with_=` held
+  in a local works and `who(what, interact=False)` can be called;
+  `renpy.jump`, rollback and load drop a waiting block, running its
+  `finally` blocks and closing the generators it left paused; exception classes are values (`isinstance(e, ValueError)`). Sets are
   lists without duplicates; class instances are saved by class name and
   attributes, shared references and cycles kept (a class gone at load gives
   None, logged). `with` runs only over a class with

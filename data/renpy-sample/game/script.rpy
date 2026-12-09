@@ -188,6 +188,17 @@ label start:
         heard = ", ".join(chant())
         clicked = beat(0.05)
         renpy.say(e, "Heard " + heard + ".")
+    python:
+        def relay(cast, t):
+            for who in cast:
+                renpy.say(who, "Said by a speaker held in a local.", with_=t)
+        def hail():
+            caller = e
+            caller("Said by calling a Character.", interact=False)
+            renpy.pause(0.05)
+        relay([e], Dissolve(0.05))
+        hail()
+    call drift
     pause
     window hide
     window auto
@@ -251,6 +262,33 @@ label celebrate:
 label greet(name, polite=True):
     if polite:
         e "Nice to meet you, [name]."
+    return
+
+# renpy.jump out of a python block: its finally runs and the generator it
+# left paused is closed.
+label drift:
+    python:
+        trail = []
+        def drift_gen():
+            try:
+                yield 1
+                yield 2
+            finally:
+                trail.append("closed")
+        def wander():
+            g = drift_gen()
+            next(g)
+            try:
+                renpy.jump("drift_done")
+            finally:
+                trail.append("left")
+        wander()
+        trail.append("not reached")
+    e "Not reached."
+    return
+
+label drift_done:
+    e "Jumped out of a python block; trail [trail]."
     return
 
 translate french strings:
