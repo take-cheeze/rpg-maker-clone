@@ -89,12 +89,15 @@ class RenpyVN
 
     # Called at every say and menu before it shows: the state to come back
     # to is the one that produced this interaction. Same fields as
-    # save_state's slot (parse_save's shape), held in memory.
+    # save_state's slot (parse_save's shape), held in memory; vars are deep
+    # copies ("live"), not dump text, so objects, functions and shared
+    # references survive and later mutation leaves the snapshot alone.
     def record_interaction(ch, raw, extending = false)
       vars = []
-      @store.each { |name, v| vars.push([name, Renpy::Expr.repr(v)]) unless @constants[name] }
+      memo = {}
+      @store.each { |name, v| vars.push([name, Renpy::Python.snapshot(v, memo)]) unless @constants[name] }
       @rollback.push({ "pc" => @pc, "call" => @call_stack.dup, "bg" => @bg_rel, "shown" => @shown_rel.to_a,
-                       "at" => @shown_at.to_a, "vars" => vars, "nvl" => @nvl_lines.dup, "nvl_on" => @nvl_on,
+                       "at" => @shown_at.to_a, "vars" => vars, "live" => true, "nvl" => @nvl_lines.dup, "nvl_on" => @nvl_on,
                        "last_say" => @last_say, "history" => @history_count, "scope" => scope_entries,
                        "music" => @music, "screens" => @screens_shown.keys })
       @rollback.shift while @rollback.size > ROLLBACK_MAX
@@ -233,7 +236,7 @@ class RenpyVN
           if !saved[0]
             out.push([i, name, nil])
           elsif Renpy.slot_var?(name, saved[1])
-            out.push([i, name, Renpy::Expr.repr(saved[1])])
+            out.push([i, name, Renpy::Expr.dump(saved[1])])
           else
             $stderr.puts "[RENPY] scope #{name}: a function value is not kept; return leaves it bound"
           end
@@ -252,7 +255,7 @@ class RenpyVN
           $stderr.puts "[RENPY] scope #{name}: frame #{i} past the call stack; dropped"
           next
         end
-        frame[name] = repr.nil? ? [false, nil] : [true, Renpy::Expr.value(repr, {})]
+        frame[name] = repr.nil? ? [false, nil] : [true, Renpy::Expr.load(repr, @store)]
       end
     end
 

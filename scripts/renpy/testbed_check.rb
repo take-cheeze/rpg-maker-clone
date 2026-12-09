@@ -514,7 +514,7 @@ Dir.mktmpdir do |tmp|
   flow_errors.push "dialogue #{said.inspect}, want #{want.inspect}" unless said == want
   flow_errors.push "hidden choice not reported" unless log.include?("[RENPY-CHOICE] hidden: Hidden (if n < max)")
   skipped = log.lines.grep(/\[RENPY-PY\]/).map(&:chomp)
-  want_skipped = ["[RENPY-PY] skipped: import os (os not provided)", "[RENPY-PY] skipped: with open('f') as fh:"]
+  want_skipped = ["[RENPY-PY] skipped: import os (os not provided)", "[RENPY-PY] skipped: with open('f') as fh: (call to open() not supported)"]
   flow_errors.push "python skips #{skipped.inspect}" unless skipped == want_skipped
   flow_errors.push "renpy.pause not run" unless log.include?("[RENPY-PAUSE] renpy.pause(1) 60 frames") &&
                                                  log.include?("[RENPY-PAUSE] confirmed at 0/60")
@@ -602,8 +602,8 @@ Dir.mktmpdir do |tmp|
 end
 
 # Python classes, lambdas, comprehensions and try/except through the
-# interpreter: an init python class with a method, a runtime instance kept
-# out of the save slot (logged), and an exception caught by name.
+# interpreter: an init python class with a method, a runtime instance
+# saved to the slot and rebuilt from it, and an exception caught by name.
 CLASS_SRC = <<~RPY
   init python:
       class Counter(object):
@@ -634,13 +634,21 @@ Dir.mktmpdir do |tmp|
   log = quietly { RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {}) }
   cls_errors.push "dialogue #{log.lines.grep(/DIALOGUE|RENPY\]/).inspect}" unless log.include?("[RENPY-DIALOGUE] n 7 pick 0 miss none 4")
   cls_errors.push "except not logged" unless log.include?("[RENPY-PY] except KeyError: 'b'")
-  cls_errors.push "object save not logged" unless log.include?("[RENPY-PY] extra: Counter value not saved")
   st = Renpy.parse_save(tmp, Renpy::AUTO_SLOT)
   names = st.nil? ? [] : st["vars"].map { |n, _| n }.sort
-  cls_errors.push "slot vars #{names.inspect}" unless names == %w[miss pick]
+  cls_errors.push "slot vars #{names.inspect}" unless names == %w[extra miss pick]
+  extra = st.nil? ? nil : st["vars"].find { |n, _| n == "extra" }
+  cls_errors.push "object dump #{extra.inspect}" unless extra == ["extra", "__pyobj__('Counter', {'n': 0})"]
+  loaded = nil
+  quietly { loaded = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {}, st) }
+  obj = loaded.instance_variable_get(:@store)["extra"]
+  cls_errors.push "object load #{obj.inspect}" unless obj.is_a?(Renpy::PyInstance) && obj.cls.name == "Counter" &&
+                                                      obj.attrs["n"].zero?
+  log = quietly { Renpy::Expr.load("__pyobj__('Gone', {})", {}) }
+  cls_errors.push "missing class not logged" unless log.include?("[RENPY-PY] load: class Gone not defined")
   if cls_errors.empty?
     puts "== python classes"
-    puts "  ok: class/method/*args, lambda, comprehension, try/except, objects kept out of slots"
+    puts "  ok: class/method/*args, lambda, comprehension, try/except, objects saved and loaded"
   else
     cls_errors.each { |m| warn "  FAIL #{m}" }
     exit 1
@@ -916,6 +924,52 @@ Dir.mktmpdir do |tmp|
     puts "  ok: rollback (line, vars, sprites, menu), history, skip, auto-forward"
   else
     ctl_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
+# Rollback over runtime objects: an instance, a list mutated after the
+# snapshot and a function defined during play come back as they were.
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    init python:
+        class Bag:
+            def __init__(self): self.items = []
+    default bag = None
+    default seen = []
+    label start:
+        python:
+            bag = Bag(); bag.items.append("key"); seen.append(1)
+            def twice(n): return n * 2
+        "one [len(bag.items)]"
+        $ bag.items.append("map"); seen.append(2)
+        "two [len(bag.items)] [twice(len(seen))]"
+        return
+  RPY
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {}) }
+  obj_errors = []
+  log = quietly do
+    [RGSS::Input::C, RGSS::Input::L].each do |k|
+      RGSS::Input.key = k
+      scene.update
+      RGSS::Input.key = nil
+    end
+  end
+  st = scene.instance_variable_get(:@store)
+  bag = st["bag"]
+  obj_errors.push "rollback log #{log.inspect}" unless log.include?("[RENPY-ROLLBACK]")
+  obj_errors.push "bag #{Renpy::Expr.repr(bag)}" unless bag.is_a?(Renpy::PyInstance) && bag.attrs["items"] == ["key"] &&
+                                                       bag.cls.equal?(st["Bag"])
+  obj_errors.push "seen #{st['seen'].inspect}" unless st["seen"] == [1]
+  obj_errors.push "twice #{st['twice'].inspect}" unless Renpy::Expr.value("twice(4)", st) == 8
+  if obj_errors.empty?
+    puts "== rollback of objects"
+    puts "  ok: instance, mutated list and runtime function restored from deep copies"
+  else
+    obj_errors.each { |m| warn "  FAIL #{m}" }
     exit 1
   end
 end

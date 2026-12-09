@@ -860,6 +860,8 @@ class Renpy::Expr
   def cmp_op: () -> untyped
   def digit?: (untyped) -> untyped
   def expect: (untyped) -> untyped
+  def fstring_field_end: (untyped, untyped) -> untyped
+  def fstring_parts: (untyped) -> untyped
   def ident_char?: (untyped) -> untyped
   def ident_start?: (untyped) -> untyped
   def initialize: (untyped) -> untyped
@@ -883,38 +885,64 @@ class Renpy::Expr
   def parse_unary: () -> untyped
   def peek: () -> untyped
   def read_number: (untyped, untyped, untyped) -> untyped
-  def read_string: (untyped, untyped, untyped) -> untyped
+  def read_string: (untyped, untyped, untyped, ?untyped) -> untyped
+  def str_prefix: (untyped, untyped) -> untyped
   def tokenize: (untyped) -> untyped
   def self.binop: (untyped, untyped, untyped) -> untyped
+  def self.brace_end: (untyped, untyped) -> untyped
   def self.builtin: (untyped, untyped, untyped, untyped) -> untyped
   def self.call: (untyped, untyped, untyped, ?untyped) -> untyped
   def self.call_args: (untyped, untyped, untyped) -> untyped
   def self.call_method: (untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
+  def self.char_test: (untyped, untyped) -> untyped
   def self.comp_loop: (untyped, untyped, untyped, untyped) -> untyped
   def self.compare: (untyped, untyped, untyped) -> untyped
   def self.comprehension: (untyped, untyped) -> untyped
   def self.contains?: (untyped, untyped) -> untyped
+  def self.dict_method: (untyped, untyped, untyped, untyped) -> untyped
+  def self.dump: (untyped) -> untyped
   def self.eq?: (untyped, untyped) -> untyped
   def self.evaluate: (untyped, untyped) -> untyped
   def self.extreme: (untyped, untyped, untyped, untyped) -> untyped
+  def self.find_all: (untyped, untyped) -> untyped
+  def self.format_field: (untyped, untyped, untyped, untyped) -> untyped
+  def self.format_spec: (untyped, untyped) -> untyped
+  def self.format_str: (untyped, untyped, untyped, ?untyped) -> untyped
+  def self.format_value: (untyped, untyped, untyped) -> untyped
+  def self.fstring: (untyped, untyped) -> untyped
+  def self.group: (untyped, untyped) -> untyped
   def self.index: (untyped, untyped) -> untyped
   def self.instance?: (untyped, untyped) -> untyped
+  def self.instance_binop: (untyped, untyped, untyped) -> untyped
   def self.int_arg: (untyped) -> untyped
   def self.iter_values: (untyped) -> untyped
+  def self.letter?: (untyped) -> untyped
+  def self.list_method: (untyped, untyped, untyped, untyped) -> untyped
+  def self.load: (untyped, untyped) -> untyped
+  def self.load_node: (untyped, untyped) -> untyped
   def self.lookup: (untyped, untyped) -> untyped
   def self.method_call: (untyped, untyped, untyped, untyped) -> untyped
+  def self.ne?: (untyped, untyped) -> untyped
   def self.num: (untyped) -> untyped
   def self.numeric?: (untyped) -> untyped
   def self.order: (untyped, untyped, untyped) -> untyped
+  def self.pad: (untyped, untyped, untyped, untyped) -> untyped
+  def self.percent_format: (untyped, untyped) -> untyped
   def self.py_round: (untyped, untyped) -> untyped
+  def self.py_strip: (untyped, untyped, untyped) -> untyped
   def self.quote: (untyped) -> untyped
   def self.range: (untyped) -> untyped
   def self.renpy_input: (untyped, untyped) -> untyped
   def self.repr: (untyped) -> untyped
   def self.resolve: (untyped, untyped) -> untyped
-  def self.slice: (untyped, untyped, untyped) -> untyped
+  def self.rich_compare: (untyped, untyped, untyped) -> untyped
+  def self.slice: (untyped, untyped, untyped, ?untyped) -> untyped
   def self.slice_bounds: (untyped, untyped, untyped) -> untyped
+  def self.slice_clamp: (untyped, untyped, untyped) -> untyped
+  def self.slice_indices: (untyped, untyped, untyped, untyped) -> untyped
   def self.sort_values: (untyped, untyped, untyped, untyped) -> untyped
+  def self.str_method: (untyped, untyped, untyped, untyped) -> untyped
+  def self.title: (untyped) -> untyped
   def self.to_float: (untyped) -> untyped
   def self.to_int: (untyped) -> untyped
   def self.to_str: (untyped) -> untyped
@@ -990,6 +1018,8 @@ class Renpy::PyFunc
   def owner=: (untyped) -> untyped
   def kind: () -> untyped
   def kind=: (untyped) -> untyped
+  def setter: () -> untyped
+  def setter=: (untyped) -> untyped
   def initialize: (untyped, untyped, untyped, untyped, ?untyped) -> untyped
 end
 # bc2cpp-native: base_renpy
@@ -1034,6 +1064,7 @@ class Renpy::PySuper
 end
 # bc2cpp-native: base_renpy
 module Renpy::Python
+  def self.as_exception: (untyped) -> untyped
   def self.assign: (untyped, untyped, untyped, untyped) -> untyped
   def self.assignable?: (untyped) -> untyped
   def self.augment: (untyped, untyped, untyped) -> untyped
@@ -1044,10 +1075,16 @@ module Renpy::Python
   def self.callable?: (untyped) -> untyped
   def self.define: (untyped, untyped, untyped, untyped, untyped, untyped, ?untyped) -> untyped
   def self.define_class: (untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
+  def self.del_item: (untyped, untyped) -> untyped
+  def self.delete: (untyped, untyped) -> untyped
+  def self.delete_name: (untyped, untyped) -> untyped
+  def self.dunder: (untyped, untyped, untyped) -> untyped
   def self.dunder_str: (untyped, untyped) -> untyped
   def self.exc_chain: (untyped) -> untyped
   def self.exc_names: (untyped) -> untyped
+  def self.exc_object: (untyped, untyped) -> untyped
   def self.exc_value: (untyped) -> untyped
+  def self.expand_inline: (untyped) -> untyped
   def self.failure: (untyped, untyped) -> untyped
   def self.getattr: (untyped, untyped) -> untyped
   def self.import: (untyped, untyped, untyped, untyped, untyped) -> untyped
@@ -1059,8 +1096,11 @@ module Renpy::Python
   def self.make_lambda: (untyped, untyped) -> untyped
   def self.object?: (untyped) -> untyped
   def self.plain?: (untyped) -> untyped
+  def self.rebind: (untyped, untyped) -> untyped
   def self.run: (untyped, untyped) -> untyped
+  def self.run_assert: (untyped, untyped, untyped) -> untyped
   def self.run_block: (untyped, untyped, untyped, untyped, untyped) -> untyped
+  def self.run_del: (untyped, untyped, untyped) -> untyped
   def self.run_expr: (untyped, untyped) -> untyped
   def self.run_for: (untyped, untyped, untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.run_if: (untyped, untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
@@ -1068,10 +1108,14 @@ module Renpy::Python
   def self.run_simple: (untyped, untyped, untyped) -> untyped
   def self.run_try: (untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.run_while: (untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
+  def self.run_with: (untyped, untyped, untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
+  def self.savable?: (untyped, ?untyped, ?untyped) -> untyped
   def self.set_item: (untyped, untyped, untyped) -> untyped
   def self.setattr: (untyped, untyped, untyped) -> untyped
+  def self.snapshot: (untyped, untyped, ?untyped) -> untyped
   def self.split_as: (untyped) -> untyped
   def self.split_assign: (untyped) -> untyped
+  def self.split_semis: (untyped) -> untyped
   def self.split_top: (untyped) -> untyped
   def self.stray: (untyped) -> untyped
   def self.strip_comment: (untyped) -> untyped
@@ -1091,8 +1135,12 @@ class Renpy::Scope
   def []: (untyped) -> untyped
   def []=: (untyped, untyped) -> untyped
   def declare_global: (untyped) -> untyped
+  def declare_nonlocal: (untyped) -> untyped
+  def delete: (untyped) -> untyped
+  def enclosing: (untyped) -> untyped
   def initialize: (untyped, untyped) -> untyped
   def key?: (untyped) -> untyped
+  def local?: (untyped) -> untyped
   def root: () -> untyped
 end
 # bc2cpp-native: base_renpy

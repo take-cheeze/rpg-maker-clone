@@ -145,6 +145,8 @@ elif [ "$MODE" = "choice" ]; then
   # skips a duplicate, and a generator expression sorted for [bag.summary()].
   echo "$OUT" | grep -qF "[RENPY-DIALOGUE] Eileen: Eileen's bag: KEY, MAP." || { echo "boot_check: python class result missing; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-PY] except ValueError:' || { echo "boot_check: python except not logged; full output:"; echo "$OUT"; exit 1; }
+  # An f-string with a :.2f spec, % formatting and a [::-1] step slice.
+  echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Eileen: Pouch: 2 items, 2.50 each (neelie).' || { echo "boot_check: f-string/% format result missing; full output:"; echo "$OUT"; exit 1; }
   # Speakers: extend appends to Eileen's line, an NVL-kind character fills
   # the NVL page outside `nvl show`, a string speaker and centered resolve.
   echo "$OUT" | grep -q '\[RENPY-DIALOGUE\] Eileen: Tagged .* wait\. And more\.' || { echo "boot_check: extend not appended; full output:"; echo "$OUT"; exit 1; }
