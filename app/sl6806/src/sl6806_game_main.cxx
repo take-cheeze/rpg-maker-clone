@@ -237,7 +237,7 @@ __attribute__((naked, noinline)) void on_engine_stack(void (*)(), void*) {
 }
 
 // The port's input: "sl6806-update" hands the port to a firmware upload
-// (scripts/sl6806/serial_upload.py); in DEV, "release" puts the flash
+// (scripts/sl6806/serial_upload.rb); in DEV, "release" puts the flash
 // controller back the way the boot ROM's own flash commands expect it, ahead
 // of an upload.
 void read_commands() {

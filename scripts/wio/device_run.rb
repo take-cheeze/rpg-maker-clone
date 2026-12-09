@@ -31,7 +31,7 @@ flash = ->(uf2) { system(ruby, File.join(here, 'wio_flash.rb'), uf2) }
 ok = false
 3.times do
   if flash.call(options[:loader]) &&
-     system('python3', File.join(here, 'sd_upload.py'), "#{options[:qspi]}:/qspi.bin", "#{options[:scenario]}:/rpg2k/wio_scenario.txt")
+     system(ruby, File.join(here, 'sd_upload.rb'), "#{options[:qspi]}:/qspi.bin", "#{options[:scenario]}:/rpg2k/wio_scenario.txt")
     ok = true
     break
   end

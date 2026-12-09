@@ -1286,6 +1286,8 @@ jobs:
               ruby scripts/wio/debug_scenes_check.rb
               # The QSPI_XIP hot list's names survive rebuilds.
               ruby scripts/wio/qspi_xip_hot_check.rb
+              # The board uploaders' serial framing, against fake boards on a pty.
+              ruby scripts/serial/upload_protocol_check.rb
 
       # Runs the host-side checks (the CHECKS list in scripts/coverage/report.rb)
       # under CRuby's Coverage stdlib. Report-only: no floor is enforced.
@@ -2339,7 +2341,7 @@ jobs:
         # 320x240 canvas centred, so the red fraction is diluted. Thresholds sit
         # below the measured values, with headroom.
         run: |
-          python3 scripts/maix/lcd_decode.py maix-spi-rgss.log maix-frame-rgss.ppm \
+          ruby scripts/maix/lcd_decode.rb maix-spi-rgss.log maix-frame-rgss.ppm \
             --expect-color 00f8 --min-fraction 0.35 --min-colors 2 --expect-size 480x320
 
       - name: Download P0 firmware
@@ -2361,7 +2363,7 @@ jobs:
       - name: Decode LCD capture
         # Fails unless the frame is a blue 320x240 screen with white text.
         run: |
-          python3 scripts/maix/lcd_decode.py maix-spi.log maix-frame.ppm \
+          ruby scripts/maix/lcd_decode.rb maix-spi.log maix-frame.ppm \
             --expect-color 001f --min-fraction 0.45 --min-colors 3 --expect-size 320x240
 
       - name: Download game firmware
@@ -2385,7 +2387,7 @@ jobs:
         # Requires at least four distinct colours, so the title UI really drew.
         # Thresholds follow the same panel-centring reasoning as the red check.
         run: |
-          python3 scripts/maix/lcd_decode.py maix-spi-game.log maix-frame-game.ppm \
+          ruby scripts/maix/lcd_decode.rb maix-spi-game.log maix-frame-game.ppm \
             --expect-color 1004 --min-fraction 0.30 --min-colors 4 --expect-size 480x320
 
   # Boots the Wio firmwares under Renode, with the ILI9341 pixel regression

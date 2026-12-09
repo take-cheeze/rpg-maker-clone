@@ -2114,7 +2114,7 @@
   ./scripts/download/freepats.bash                  # MIDI instruments, once
   emcmake cmake -S . -B wasm-build -GNinja
   cmake --build wasm-build
-  python3 scripts/serve.py wasm-build --port 8000   # then open localhost:8000
+  ruby scripts/serve.rb wasm-build --port 8000   # then open localhost:8000
   ```
 
   The first line is what makes an RPG2000 project's `.mid` BGM audible in the
