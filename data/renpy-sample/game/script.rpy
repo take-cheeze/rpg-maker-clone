@@ -42,6 +42,10 @@ transform slide:
 transform layer_zoom:
     zoom 1.1 xalign 0.5 yalign 0.5
 
+transform spin:
+    xalign 0.5 yalign 1.0
+    rotate 30 rotate_pad False transform_anchor True
+
 transform bob(x=0.5, t=0.05):
     xalign x
     linear t yalign 0.9
@@ -137,6 +141,8 @@ label start:
     show lucy happy
     show tilted at left
     "An ambiguous show is skipped; a tilted sprite sits in its rotate box."
+    show tilted at spin
+    "It turns further in a tight box, about its foot."
     hide lucy
     hide tilted
     hide eileen
@@ -155,7 +161,10 @@ label start:
     hide screen hud
     $ player = renpy.input("Your name?", default="Player", length=8)
     show screen extras
+    show layer screens at layer_zoom
+    show layer overlay at layer_zoom
     e "Hello, [player]."
+    show layer screens
     hide screen extras
     window show
     pause 0.5

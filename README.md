@@ -1011,9 +1011,12 @@
   A say's attributes on a hidden tag pick its side image and the next `show`;
   an ambiguous `show` is logged and skipped.
   `transform t(x=0.5):` takes arguments (`at t(0.2)`); ATL also sets `rotate`
-  (placed by its rotate box), `xoffset`/`yoffset` and `crop`.
+  (adding to a rotated image's own; `rotate_pad`, `transform_anchor`),
+  `xoffset`/`yoffset` and `crop`.
   `show layer master at t` and `camera at t` (or an ATL block) move, zoom,
-  turn and fade the background and sprites; other layers are logged.
+  turn and fade the background and sprites, `show layer screens` the drawn
+  screens (pointer hits stay put); they are kept in saves and rollback.
+  Other layers are logged.
   `Movie` is logged, not drawn.
 
 ### Window title

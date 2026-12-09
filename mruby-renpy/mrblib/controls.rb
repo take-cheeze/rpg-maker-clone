@@ -108,7 +108,8 @@ class RenpyVN
       @rollback.push({ "pc" => @pc, "call" => @call_stack.dup, "bg" => @bg_rel, "shown" => @shown_rel.to_a,
                        "at" => @shown_at.to_a, "vars" => vars, "live" => true, "nvl" => @nvl_lines.dup, "nvl_on" => @nvl_on,
                        "last_say" => @last_say, "history" => @history_count, "scope" => scope_entries,
-                       "music" => music_state, "voice" => @voice_next, "screens" => @screens_shown.keys })
+                       "music" => music_state, "voice" => @voice_next, "screens" => @screens_shown.keys,
+                       "layers" => layer_rows })
       @rollback.shift while @rollback.size > ROLLBACK_MAX
       @auto_wait = nil
       return if ch.nil?

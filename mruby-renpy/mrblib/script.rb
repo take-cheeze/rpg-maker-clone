@@ -1027,7 +1027,7 @@ module Renpy
 
   # What an image name displays, as data PlayScene#build_image draws:
   #   [:file, rel] [:solid, "#rgb"] [:composite, w, h, [[x, y, spec], ...]]
-  #   [:transform, spec, {prop => Float}, [ignored prop names]]
+  #   [:transform, spec, {prop => Float, crop Array, rotate_pad bool}, [ignored prop names]]
   #   [:scale, spec, w, h] [:flip, spec, horizontal, vertical]
   #   [:unsupported, what] -- logged by the runtime, never drawn
   # nil when the name resolves to nothing.
@@ -1105,6 +1105,8 @@ module Renpy
         if IMAGE_PROPS.include?(k) && n.is_a?(Numeric)
           props[k] = n.to_f
         elsif k == "crop" && n.is_a?(Array) && n.size == 4 && n.all? { |c| c.is_a?(Numeric) }
+          props[k] = n
+        elsif k == "rotate_pad" && (n == true || n == false)
           props[k] = n
         else
           ignored.push(k)
@@ -1215,7 +1217,7 @@ module Renpy
   def self.parse_save(dir, slot)
     path = slot_path(dir, slot)
     return nil unless File.exist?(path)
-    state = { "call" => [], "shown" => [], "at" => [], "vars" => [], "scope" => [] }
+    state = { "call" => [], "shown" => [], "at" => [], "vars" => [], "scope" => [], "layers" => [] }
     File.open(path, "r") do |f|
       f.each_line do |l|
         l = l.chomp
@@ -1232,6 +1234,10 @@ module Renpy
         when "at"
           tag, name = v.split(":", 2)
           state["at"].push([tag, name])
+        when "layer"
+          # kind|frames|block key|statement text (see layer_rows).
+          row = v.split("|", 4)
+          state["layers"].push(row) if row.size == 4
         when "var"
           name, repr = v.split(":", 2)
           state["vars"].push([name, repr]) unless repr.nil?

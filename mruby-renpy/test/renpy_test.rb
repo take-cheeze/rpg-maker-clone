@@ -1512,6 +1512,34 @@ assert "Renpy::ATL places a rotated child by its rotate box, plus offsets" do
   assert_equal 50.0, Renpy.rotate_box(30, 40)
 end
 
+assert "Renpy::ATL: rotate_pad False, transform_anchor and a rotate over a rotated image" do
+  sc = Renpy::Script.parse("transform tight:\n    rotate 90 rotate_pad False xalign 0.0 yalign 0.0\n" \
+                           "transform spin:\n    xalign 0.5 yalign 1.0\n" \
+                           "    rotate 30 rotate_pad False transform_anchor True\n" \
+                           "transform more:\n    rotate 30\n", "t.rpy")
+  assert_equal [], sc.unknowns
+  assert_equal [:set, [["rotate_pad", false]]], Renpy::ATL.parse_line("rotate_pad False")
+  assert_nil Renpy::ATL.parse_line("linear 1.0 rotate_pad False")
+  # 30x40 turned 90 is a 40x30 box at the top-left.
+  pl = Renpy::ATL.new(sc.transforms["tight"], "t", 1280, 720, 30, 40).advance(0.0)
+  assert_equal [20, 15], pl.placement[0, 2].map(&:round)
+  # A 24x32 image Transform(rotate=45) is a 40x40 child; spin turns it to
+  # 75 degrees, its foot (0, 20) from the centre turned 30 degrees onto
+  # the position.
+  pl = Renpy::ATL.new(sc.transforms["spin"], "s", 1280, 720, 24, 32).advance(0.0)
+  pl.base_rotate(45, true)
+  cx, cy, _, deg = pl.placement
+  assert_equal [650.0, 702.68, 75.0], [cx.round(2), cy.round(2), deg]
+  assert_equal [638, 687], pl.sprite[0, 2]
+  # Padded: the 40x40 child's box is 40 * sqrt(2) wide, placed at left.
+  pl = Renpy::ATL.new(sc.transforms["more"], "m", 1280, 720, 24, 32, "left").advance(0.0)
+  pl.base_rotate(45, true)
+  assert_equal [28.28, 691.72, 75.0], pl.placement.values_at(0, 1, 3).map { |v| v.round(2) }
+  assert_equal [40.0, 30.0], Renpy.rotate_extent(30, 40, 90, false).map(&:round).map(&:to_f)
+  assert_equal [:transform, [:file, "game/a.png"], { "rotate" => 90.0, "rotate_pad" => false }, []],
+               Renpy.displayable_spec(nil, 'Transform("a.png", rotate=90, rotate_pad=False)', 0)
+end
+
 assert "Renpy::Script reads show layer and camera statements" do
   sc = Renpy::Script.parse("label s:\n    show layer master at t\n    camera:\n        xoffset 5\n" \
                            "    camera at t\n    show layer master\n", "c.rpy")

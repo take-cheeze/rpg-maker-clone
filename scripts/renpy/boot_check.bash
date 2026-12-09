@@ -229,6 +229,12 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -qF '[RENPY-LAYER] master camera: origin -52,-36 zoom 1.1 rotate 0 alpha 1' || { echo "boot_check: camera not applied; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-LAYER] master camera cleared' || { echo "boot_check: camera not cleared; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-AT] tilted left 8,684' || { echo "boot_check: rotated image not placed by its box; full output:"; echo "$OUT"; exit 1; }
+  # An ATL rotate adds to the image's own (45+30), in a tight box about the
+  # turned foot (rotate_pad False, transform_anchor True); the screens
+  # layer takes a transform, the overlay layer only logs.
+  echo "$OUT" | grep -qF '[RENPY-AT] tilted spin 638,687' || { echo "boot_check: nested rotation not composed; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-LAYER] screens show layer: origin -64,-36 zoom 1.1 rotate 0 alpha 1' || { echo "boot_check: screens layer not transformed; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY] show layer overlay: only the master and screens layers are drawn here; not applied' || { echo "boot_check: overlay layer not reported; full output:"; echo "$OUT"; exit 1; }
 else
   echo "$OUT" | grep -q '\[RENPY-SCENE\] start' || { echo "boot_check: no start scene; full output:"; echo "$OUT"; exit 1; }
   # The line is "[greeting].", set by the sample's init python block.

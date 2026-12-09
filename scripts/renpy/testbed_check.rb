@@ -2231,6 +2231,78 @@ Dir.mktmpdir do |tmp|
   end
 end
 
+# Layer transforms in a save slot and across rollback: `show layer` and
+# `camera` (master and screens) come back with their ATL run on to the
+# saved frame, a rotated image turns again, scene still drops `show layer`.
+LAYER_STATE_SRC = <<~RPY
+  image tilted = Transform("a.png", rotate=45)
+  transform drift:
+      linear 1.0 xoffset 60
+  label start:
+      show tilted
+      show layer master at drift
+      camera:
+          zoom 2.0
+      show layer screens at drift
+      show layer overlay at drift
+      "One."
+      "Two."
+      scene
+      "Three."
+      return
+RPY
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", LAYER_STATE_SRC)
+  File.write("#{tmp}/game/a.png", "")
+  ls_errors = []
+  proj = Renpy::Project.new(tmp)
+  ls_errors.push "unknowns #{proj.unknowns.inspect}" unless proj.unknowns.empty?
+  scene = nil
+  press = lambda do |k|
+    quietly do
+      RGSS::Input.key = k
+      scene.update
+      RGSS::Input.key = nil
+    end
+  end
+  map = ->(sc) { sc.send(:layer_map, "master").map { |v| v.round(3) } }
+  log = quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {}) }
+  ls_errors.push "overlay layer applied" unless log.include?("[RENPY] show layer overlay: only the master and screens layers are drawn here; not applied")
+  quietly { 20.times { scene.update } }
+  press.call(RGSS::Input::C)
+  # Saved at "Two." after 20 frames: the drift is a third of the way, under the 2x camera.
+  saved = Renpy.parse_save(tmp, Renpy::AUTO_SLOT)
+  # The camera block ended at its first frame; its frame count stops there.
+  want_rows = [["show_layer", "20", "", "master at drift"], ["camera", "0", "script.rpy:7", "master"],
+               ["show_layer", "20", "", "screens at drift"]]
+  ls_errors.push "saved rows #{saved['layers'].inspect}" unless saved["layers"] == want_rows
+  loaded = nil
+  log = quietly { loaded = RenpyVN::PlayScene.new(proj, proj.stmts, saved["pc"].to_i, -> {}, saved) }
+  ls_errors.push "loaded map #{map.call(loaded).inspect}" unless map.call(loaded) == [2.0, 0.0, 20.0, 0.0, 1.0]
+  ls_errors.push "loaded rows #{loaded.send(:layer_rows).inspect}" unless loaded.send(:layer_rows).size == 3
+  ls_errors.push "load log #{log}" unless log.include?("[RENPY-LAYER] restore show_layer master at drift at frame 20")
+  ls_errors.push "loaded tilted not turned" unless loaded.instance_variable_get(:@turned)["tilted"] == [45.0, true]
+  log = press.call(RGSS::Input::L)
+  ls_errors.push "rollback log #{log}" unless log.include?("[RENPY-LAYER] restore show_layer master at drift at frame 0") &&
+                                              !log.include?("scene clears")
+  # Back at frame 0, then the rollback's own frame steps it once.
+  ls_errors.push "rolled back map #{map.call(scene).inspect}" unless map.call(scene) == [2.0, 0.0, 1.0, 0.0, 1.0]
+  ls_errors.push "rolled back tilted not turned" unless scene.instance_variable_get(:@turned)["tilted"] == [45.0, true]
+  press.call(RGSS::Input::C)
+  log = press.call(RGSS::Input::C)
+  ls_errors.push "scene log #{log}" unless log.include?("[RENPY-LAYER] master: scene clears the show layer transform")
+  kinds = scene.send(:layer_rows).map { |r| [r[0], r[3]] }
+  ls_errors.push "after scene #{kinds.inspect}" unless kinds == [%w[camera master], ["show_layer", "screens at drift"]]
+  if ls_errors.empty?
+    puts "== layer state"
+    puts "  ok: show layer and camera in a save slot and across rollback, a restored rotated image, scene"
+  else
+    ls_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
 # The screen language subset: a Ren'Py-template-shaped screens.rpy parses
 # without a single unknown statement, the subset's tree and rows come out
 # as written, and `call screen` runs actions through the interpreter.
