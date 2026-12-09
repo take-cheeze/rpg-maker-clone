@@ -87,6 +87,7 @@ class RenpyVN
   # build's per-frame callback drives this the same way it drives every other
   # maker.
   def main_loop
+    Pointer.poll
     @scene.update if @scene
     RGSS::Input.update
     RGSS::Graphics.update
@@ -99,16 +100,22 @@ class RenpyVN
   # not carry, and Kernel#proc is not core either).
   def build_menu_scene
     # The game's own main_menu screen when screen.rb can draw it.
-    @scene = RenpyVN.game_main_menu(@project, lambda { begin_start }, lambda { |slot| load_slot(slot) })
+    @scene = RenpyVN.game_main_menu(@project, lambda { |label| begin_start(label) }, lambda { |slot| load_slot(slot) })
     return unless @scene.nil?
-    @scene = MenuScene.new(@project, lambda { begin_start },
+    @scene = MenuScene.new(@project, lambda { |_label| begin_start },
                            lambda { continue_saved },
                            lambda { |slot| load_slot(slot) })
   end
 
-  def begin_start
-    $stderr.puts "[RENPY-SCENE] start"
-    @scene = PlayScene.new(@project, @stmts, @pc, lambda { back_to_menu })
+  # label: where Start("label") begins, nil for `start`.
+  def begin_start(label = nil)
+    pc = label.nil? ? @pc : @project.labels[label]
+    if pc.nil?
+      $stderr.puts "[RENPY-SCENE] Start: no label #{label.inspect}; starting at start"
+      pc = @pc
+    end
+    $stderr.puts "[RENPY-SCENE] start#{label.nil? ? '' : " #{label}"}"
+    @scene = PlayScene.new(@project, @stmts, pc, lambda { back_to_menu })
   end
 
   # Continue: resume the autosave, the last line read. No save yet means
@@ -160,7 +167,7 @@ class RenpyVN
       elsif RGSS::Input.trigger?(RGSS::Input::DOWN) || RGSS::Input.repeat?(RGSS::Input::DOWN)
         @index = (@index + 1) % @slots.size
         refresh
-      elsif RGSS::Input.trigger?(RGSS::Input::C)
+      elsif RGSS::Input.trigger?(RGSS::Input::C) || pointer_pick
         return @slots[@index]
       elsif RGSS::Input.trigger?(RGSS::Input::B)
         return :cancel
@@ -219,7 +226,7 @@ class RenpyVN
       elsif RGSS::Input.trigger?(RGSS::Input::C)
         case ENTRIES[@index]
         when "Start"
-          @on_start.call
+          @on_start.call(nil)
         when "Continue"
           @on_continue.call
         when "Load"
@@ -398,7 +405,7 @@ class RenpyVN
           # Cancel at a line opens the save picker over the manual slots;
           # the autosave is not offered, it is rewritten at the next say.
           @picker = SlotPicker.new(@project, (Renpy::AUTO_SLOT + 1..Renpy::SAVE_SLOTS).to_a, "Save")
-        elsif RGSS::Input.trigger?(RGSS::Input::C)
+        elsif RGSS::Input.trigger?(RGSS::Input::C) || Pointer.click?
           confirm_say
         elsif due
           next_stage
@@ -433,6 +440,7 @@ class RenpyVN
 
     def advance
       step until @waiting || @pausing || @choices_win || @trans || done?
+      start_queued_transition
     end
 
     # Dismisses the line and runs on; keep leaves it up ({nw}: the next
@@ -490,7 +498,7 @@ class RenpyVN
 
     # Confirm ends any pause early, as Ren'Py's click does.
     def update_pause
-      if RGSS::Input.trigger?(RGSS::Input::C)
+      if RGSS::Input.trigger?(RGSS::Input::C) || Pointer.click?
         $stderr.puts "[RENPY-PAUSE] confirmed#{@pause_left.nil? ? '' : " at #{@pause_total - @pause_left}/#{@pause_total}"}"
       elsif @pause_left.nil?
         return
@@ -815,7 +823,7 @@ class RenpyVN
         @shown_rel.each { |tag, rel| f.puts "shown=#{tag}:#{rel}" }
         @shown_at.each { |tag, t| f.puts "at=#{tag}:#{t}" }
         # `define`d names are rebuilt from the script at load, as Ren'Py does.
-        @store.each { |name, v| f.puts "var=#{name}:#{Renpy::Expr.repr(v)}" unless @constants[name] || !Renpy.slot_var?(name, v) }
+        @store.each { |name, v| f.puts "var=#{name}:#{Renpy::Expr.dump(v)}" unless @constants[name] || !Renpy.slot_var?(name, v) }
       end
       Renpy.save_persistent(@project.dir, @store)
       $stderr.puts "[RENPY-SAVE] slot=#{slot} pc=#{@pc}"
@@ -857,8 +865,10 @@ class RenpyVN
           $stderr.puts "[RENPY] restore sprite #{tag} failed: #{e.class}"
         end
       end
+      # A rollback snapshot ("live") holds copied values, a slot dump text.
+      memo = {}
       state["vars"].each do |name, repr|
-        @store[name] = Renpy::Expr.value(repr, {})
+        @store[name] = state["live"] ? Renpy::Python.snapshot(repr, memo, @store) : Renpy::Expr.load(repr, @store)
         @constants.delete(name)
       end
       $stderr.puts "[RENPY-RESTORE] pc=#{@pc} shown=#{@shown.keys.size} vars=#{state['vars'].size}"
@@ -1061,7 +1071,7 @@ class RenpyVN
       elsif RGSS::Input.trigger?(RGSS::Input::DOWN) || RGSS::Input.repeat?(RGSS::Input::DOWN)
         @choice_index = (@choice_index + 1) % @choice_rows.size
         refresh_choices
-      elsif RGSS::Input.trigger?(RGSS::Input::C)
+      elsif RGSS::Input.trigger?(RGSS::Input::C) || pointer_choice
         target = @choice_rows[@choice_index][1]
         @choices_win.dispose
         @choices_win = nil
@@ -1133,6 +1143,9 @@ class RenpyVN
           if (m = s.text.match(/\Arenpy\.pause\((.*)\)\s*\z/))
             @pc = next_pc(@pc)
             return if run_pause(renpy_pause_arg(m[1]), "renpy.pause(#{m[1]})")
+          elsif (call = Renpy.transition_call(s.text))
+            @pc = next_pc(@pc)
+            return if run_transition_call(call)
           elsif !s.text.end_with?(":")
             run_python([[0, s.text]])
             @pc = next_pc(@pc)
@@ -1235,10 +1248,7 @@ class RenpyVN
     # A `with` name as its blend; a `define`d name (define slow =
     # Dissolve(1.0)) resolves through its right-hand side.
     def transition_for(text)
-      name = text.to_s.strip
-      spec = Renpy.transition_spec(name)
-      spec = Renpy.transition_spec(@project.defines[name]) if spec.nil? && @project.defines.key?(name)
-      spec
+      Renpy.transition_spec(text.to_s.strip, @project.defines)
     end
 
     def blend?(text)
@@ -1258,6 +1268,8 @@ class RenpyVN
       while j < @stmts.size
         s = @stmts[j]
         return blend?(s.text) if s.kind == :with
+        call = s.kind == :python_line ? Renpy.transition_call(s.text) : nil
+        return blend?(call[1]) if !call.nil? && call[0] == "with_statement"
         return false unless %i[scene show hide window].include?(s.kind)
         return false if s.kind != :window && !Renpy.with_clause(s.text).nil?
         j += 1
@@ -1276,7 +1288,10 @@ class RenpyVN
     # the new one; true when one is now running and the step must wait.
     def start_transition(text)
       name = text.to_s.strip
-      spec = transition_for(name)
+      run_transition(name, transition_for(name))
+    end
+
+    def run_transition(name, spec)
       old = @trans_old
       @trans_old = nil
       dissolve = !spec.nil? && spec[:kind] == "dissolve"
@@ -1334,6 +1349,7 @@ class RenpyVN
           spr.dispose
         end
         @trans = nil
+        return if next_phase(skip)
         # advance never calls step once done?, and step is what quits.
         done? ? @on_quit.call : advance
       else

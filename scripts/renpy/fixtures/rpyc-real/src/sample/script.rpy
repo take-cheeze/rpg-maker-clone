@@ -1,0 +1,133 @@
+define config.name = "Renpy Sample"
+define config.screen_width = 1280
+define config.screen_height = 720
+
+define e = Character("Eileen", color="#c8ffc8", image="eileen")
+define s = Character("Sam", kind=nvl, color="#ffc8c8")
+define max_visits = 3
+define slowdissolve = Dissolve(1.0)
+
+image bg black = Solid("#000")
+image side eileen = Transform("images/eileen happy.png", zoom=2.0)
+
+default visits = 0
+default gold = 10
+
+transform slide:
+    left
+    linear 0.05 xalign 1.0
+
+init python:
+    greeting = "Hello"
+    if len(greeting) == 5:
+        greeting += ", world"
+    def odd_sum(items, bonus=0):
+        total = bonus
+        for n in items:
+            if n % 2 == 0:
+                continue
+            total += n
+        return total
+    tally = odd_sum(range(6), bonus=1)
+    class Bag(object):
+        def __init__(self, owner, *items):
+            self.owner = owner
+            self.items = list(items)
+        def add(self, item):
+            try:
+                self.items.index(item)
+            except ValueError:
+                self.items.append(item)
+        def summary(self):
+            return ", ".join(sorted(n.upper() for n in self.items if n))
+    bag = Bag("Eileen", "map")
+    bag.add("key")
+    bag.add("map")
+
+label start:
+    scene bg room with dissolve
+    with None
+    show eileen happy
+    e "[greeting]."
+    show eileen happy at left with move
+    e "This line is long on purpose, so the dialogue window has to wrap it at the spaces between words instead of clipping it at the right edge, and it keeps going for a while longer to make sure it takes at least two rows at any font size the engine picks."
+    e "Row 1.\nRow 2.\nRow 3.\nRow 4.\nRow 5.\nRow 6.\nRow 7.\nRow 8.\nRow 9.\nRow 10.\nRow 11.\nRow 12."
+    show eileen happy at slide
+    e "Tagged {b}bold{/b} and {color=#f00}red{/color}, then {w} wait."
+    extend " And more."
+    hide eileen
+    show eileen happy at right with moveinright
+    hide eileen
+    nvl show
+    "First NVL line."
+    "Second NVL line."
+    nvl clear
+    nvl hide
+    s "An NVL character line."
+    "Sylvie" "A string speaker."
+    centered "Centered text."
+    show screen hud
+    call screen pick_one
+    e "Screen returned [_return], mood [mood]."
+    hide screen hud
+    $ player = renpy.input("Your name?", default="Player", length=8)
+    show screen extras
+    e "Hello, [player]."
+    hide screen extras
+    window show
+    pause 0.5
+    e "Paced {i}line{/i}{w=0.2} goes on,{p}then a new row{nw}"
+    extend " {u}and{/u} {s}ends{/s}."
+    $ renpy.pause(0.1)
+    pause
+    window hide
+    window auto
+    play sound audio/beep.wav
+    stop sound
+    scene bg black with wipeleft
+    scene bg room with pixellate
+    scene bg black with MultipleTransition([False, slowdissolve, Solid("#fff"), Pixellate(0.5, 3), True])
+    call greet("Eileen")
+    $ visits += 1
+    while visits < max_visits:
+        $ visits += 1
+    if visits > max_visits:
+        e "Too many visits."
+    elif visits == max_visits and gold >= 10:
+        e "Visited [visits] times with [gold] gold."
+    else:
+        e "Too few visits."
+    e "Tally [tally]."
+    e "{cps=40}Typed out{/cps}, then the rest at once."
+    e "[bag.owner]'s bag: [bag.summary()]."
+    $ pouch = "{} items, {:.2f} each".format(len(bag.items), gold / 4.0) + " (%s)" % bag.owner[::-1].lower()
+    e "Pouch: [pouch]."
+    menu where_to:
+        e "Where to?"
+        "Secret path" if gold > 100:
+            jump left
+        "Go left":
+            jump left
+        "Go right":
+            jump right
+
+label left:
+    e "You went left."
+    return
+
+label right:
+    call celebrate
+    return
+
+label celebrate:
+    e "You went right."
+    return
+
+label greet(name, polite=True):
+    if polite:
+        e "Nice to meet you, [name]."
+    return
+
+translate french strings:
+    old "You went left."
+    new "Vous etes alle a gauche."

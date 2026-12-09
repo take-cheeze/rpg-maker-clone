@@ -1,0 +1,91 @@
+screen hud():
+    frame:
+        xalign 1.0
+        yalign 0.0
+        hbox:
+            spacing 8
+            add "eileen happy"
+            text "Gold: [gold]"
+
+screen pick_one():
+    modal True
+    key "K_ESCAPE" action Return(0)
+    frame:
+        xalign 0.5
+        yalign 0.5
+        vbox:
+            spacing 8
+            text "How do you feel?"
+            textbutton "Happy" action [SetVariable("mood", "happy"), Return(1)]
+            textbutton "Sad" action Return(2)
+            if gold > 100:
+                textbutton "Rich" action Jump("right")
+            null height 8
+            textbutton "Nothing"
+
+screen title_buttons(gap=6):
+    vbox:
+        spacing gap
+        textbutton "Start" action Start()
+        textbutton "Continue" action FileLoad("auto-1")
+        textbutton "Load" action ShowMenu("load")
+        textbutton "Quit" action Quit(confirm=False)
+
+screen main_menu():
+    tag menu
+    add "bg room"
+    frame:
+        xalign 0.5
+        yalign 0.5
+        has vbox
+        spacing 12
+        text "[config.name]" size 32
+        use title_buttons(8)
+
+screen choice(items):
+    style_prefix "choice"
+    vbox:
+        for i in items:
+            textbutton i.caption action i.action
+
+style choice_vbox:
+    xalign 0.5
+    ypos 120
+    spacing gui.choice_spacing
+
+style choice_button_text is button_text:
+    color "#ffffcc"
+
+screen say(who, what):
+    style_prefix "say"
+    window:
+        id "window"
+        text what id "what"
+
+transform fade_in:
+    alpha 0.0
+    linear 0.5 alpha 1.0
+
+screen extras():
+    on "show" action SetVariable("extras_seen", True)
+    frame:
+        xalign 0.0
+        yalign 0.0
+        xsize 320
+        has vbox
+        text "A screen line long enough that it has to wrap inside this frame."
+        bar value StaticValue(gold, 100)
+        viewport:
+            xysize (280, 40)
+            scrollbars "vertical"
+            vbox:
+                text "Row one"
+                text "Row two"
+        input value VariableInputValue("player") length 8
+        text "Fades in" at fade_in
+
+style window:
+    xalign 0.5
+    yalign 1.0
+    xsize 1200
+    ysize gui.textbox_height

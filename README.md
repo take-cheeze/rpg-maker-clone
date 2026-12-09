@@ -891,13 +891,20 @@
   and slices, `x if c else y`, `lambda`, list/dict/set comprehensions and
   generator expressions, the builtins `len str int float abs min max round
   bool range list tuple set dict enumerate sum any all sorted reversed zip
-  map filter isinstance getattr`, `renpy.random.randint/choice/random` and a
-  few list/str/dict methods. Sets are lists without duplicates; class
-  instances are not written to save slots (logged). Other Python (`with`,
-  other modules and calls) is skipped with a log line. Compiled `.rpyc` scripts (loose or inside `.rpa`
+  map filter isinstance getattr divmod chr ord hex repr`,
+  `renpy.random.randint/choice/random`, common list/str/dict methods,
+  `str.format`, `%` formatting, f-strings and `[a:b:step]` slices; `del`,
+  `assert`, `nonlocal`, one-line bodies and class dunder methods
+  (comparisons, operators, `__contains__`, `__iter__` returning a list,
+  `__getitem__`, `__call__`, `__bool__`, property setters) work. Sets are
+  lists without duplicates; class instances are saved by class name and
+  attributes (two names sharing one object load as two copies; a class gone
+  at load gives None, logged). `with` runs only over a class with
+  `__enter__`/`__exit__`; other Python (other modules and calls) is skipped
+  with a log line. Compiled `.rpyc` scripts (loose or inside `.rpa`
   archives) run when there is no `.rpy` of the same name, their `transform`,
-  `show ...:` ATL and `screen` blocks included; a tree where no script loads
-  is refused.
+  `show ...:` ATL and `screen` blocks included (checked against files built by
+  Ren'Py 7.4 and 8.5); a tree where no script loads is refused.
   `ruby scripts/renpy/testbed_check.rb path/to/Project` parses every
   script and reports what the subset skips.
 - Saves go to `save/<n>.rpysave` in the project: slot 1 is an autosave at
@@ -908,8 +915,10 @@
   Ctrl skips (all text, not only seen) and A (C key) toggles auto-forward.
 - `with dissolve` / `fade` / `flash`, `Dissolve(t)` and `Fade(out, hold, in)`
   blend the screen change; `move`/`ease`/`movein*`/`moveout*`, wipes, slides,
-  pushes, irises and `vpunch`/`hpunch` animate it (`pixellate` dissolves).
-  Confirm skips; other transitions cut instantly.
+  pushes, irises, `vpunch`/`hpunch`, `pixellate`, `ImageDissolve`,
+  `ComposeTransition` (move/dissolve sides) and `MultipleTransition` animate
+  it, also from `renpy.transition`/`renpy.with_statement`. Confirm skips;
+  other transitions cut instantly.
 - `pause` / `renpy.pause()` wait for confirm, `pause N` for N seconds (confirm
   skips); `window show/hide/auto` keep or drop the empty say window. In a say
   line `{w}`/`{w=N}` and `{p}` wait mid-line, `{nw}` runs on, `{fast}` skips
@@ -931,10 +940,21 @@
   position and size properties, `text`, `textbutton`, `imagebutton`, `add`,
   `null`, `if`/`for`/`use`/`$`/`default`, `key` (Escape) and `timer`;
   actions `Return`, `Jump`, `SetVariable`, `SetScreenVariable`, `Show`/`Hide`.
-  The game's own `main_menu` (`Start()`, `ShowMenu("load")`, `Quit()`) and
+  `viewport`/`vpgrid` clip and scroll (up/down; no wheel or drag), `bar`/`vbar`
+  draw their value (a `VariableValue` bar moves with left/right), `button:`
+  blocks, `on "show"`/`"hide"` and `at` (static position and alpha; ATL is
+  drawn at its end) work, and screen text wraps to its container. There is no
+  text entry: `input` and `renpy.input()` keep their default. The mouse
+  hovers and clicks screen buttons, menu rows and save slots, and a click
+  advances dialogue.
+  The game's own `main_menu` (`Start()`/`Start("label")`, `ShowMenu("load")`,
+  `Continue()`/`FileLoad(slot)`, `Quit()`) and
   `choice` screens replace the built-in title and menu window when every
   statement in them is supported; a `say` screen only moves and sizes the
-  built-in dialogue window.
+  built-in dialogue window. `style` statements (`is` inheritance,
+  `style_prefix`, `style "name"`, `properties gui.*_properties(...)`) and
+  `define gui.*` values place them, so the standard project template's
+  screens work; `Frame` backgrounds are 9-sliced, fonts are not loaded.
 - Labels take parameters (`label greet(name, polite=True):`, bound for the
   call and restored at its return, also after a rollback or a load); `call`/`jump expression`, `call ... from`,
   menu captions and `menu name:` work. `translate` blocks for other languages

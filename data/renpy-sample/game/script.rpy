@@ -5,6 +5,7 @@ define config.screen_height = 720
 define e = Character("Eileen", color="#c8ffc8", image="eileen")
 define s = Character("Sam", kind=nvl, color="#ffc8c8")
 define max_visits = 3
+define slowdissolve = Dissolve(1.0)
 
 image bg black = Solid("#000")
 image side eileen = Transform("images/eileen happy.png", zoom=2.0)
@@ -69,6 +70,10 @@ label start:
     call screen pick_one
     e "Screen returned [_return], mood [mood]."
     hide screen hud
+    $ player = renpy.input("Your name?", default="Player", length=8)
+    show screen extras
+    e "Hello, [player]."
+    hide screen extras
     window show
     pause 0.5
     e "Paced {i}line{/i}{w=0.2} goes on,{p}then a new row{nw}"
@@ -80,6 +85,8 @@ label start:
     play sound audio/beep.wav
     stop sound
     scene bg black with wipeleft
+    scene bg room with pixellate
+    scene bg black with MultipleTransition([False, slowdissolve, Solid("#fff"), Pixellate(0.5, 3), True])
     call greet("Eileen")
     $ visits += 1
     while visits < max_visits:
@@ -93,6 +100,8 @@ label start:
     e "Tally [tally]."
     e "{cps=40}Typed out{/cps}, then the rest at once."
     e "[bag.owner]'s bag: [bag.summary()]."
+    $ pouch = "{} items, {:.2f} each".format(len(bag.items), gold / 4.0) + " (%s)" % bag.owner[::-1].lower()
+    e "Pouch: [pouch]."
     menu where_to:
         e "Where to?"
         "Secret path" if gold > 100:
