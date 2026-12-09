@@ -14,7 +14,7 @@ cd $(dirname $0)/../../data
 # download-killer-knights.bash. Its data/System.json has both
 # hasEncryptedImages and hasEncryptedAudio set, which makes it a genuine
 # real-world bed for the encrypted-asset path that mz_encrypted_check.bash
-# otherwise only exercises against a *derived* project (gen-mz-encrypted.py) --
+# otherwise only exercises against a *derived* project (mz-encrypted.rb) --
 # see that script's comment about "both games sampled from freem" having had
 # Encrypt Images ticked; this is one of the two.
 #

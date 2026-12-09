@@ -8,7 +8,7 @@
 #
 # The engine is fetched by scripts/download/mz-corescript.bash; the authored
 # database and art (data/mz-sample/data, data/mz-sample/img — see
-# scripts/gen/mz-sample.py) are committed. MZ#start (mruby-mvjs/mrblib/mz.rb)
+# scripts/gen/mz-sample.rb) are committed. MZ#start (mruby-mvjs/mrblib/mz.rb)
 # drives all of this on launch and prints:
 #
 #   [MZ-BOOT] booted to <scene> through the WebGL renderer

@@ -433,7 +433,7 @@ end
 
 # ---- Compiled (.rpyc) --------------------------------------------------------
 # A protocol-4 pickle of (data, [Label start: Say, Menu, Return]) in Ren'Py 8's
-# cslot state shape, as scripts/renpy/gen_rpyc_fixture.py writes it.
+# cslot state shape, as scripts/renpy/gen_rpyc_fixture.rb writes it.
 RPYC_TEST_AST = (
   "\x80\x04\x95\xf1\x01\x00\x00\x00\x00\x00\x00\x7d\x5d\x8c\x09\x72" \
   "\x65\x6e\x70\x79\x2e\x61\x73\x74\x94\x8c\x05\x4c\x61\x62\x65\x6c" \

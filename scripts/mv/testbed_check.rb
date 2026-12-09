@@ -16,7 +16,7 @@
 # database would render garbage or fail to reach the map without failing the
 # build. This check is the blocking guard: run under CRuby, it fails the build
 # the moment the committed `data/mv-sample` database (authored by
-# scripts/gen/mv-sample.py) regresses, before the non-blocking native smokes
+# scripts/gen/mv-sample.rb) regresses, before the non-blocking native smokes
 # ever run. It also validates a downloaded MV test bed (data/Lunatic-Core) when
 # present.
 #

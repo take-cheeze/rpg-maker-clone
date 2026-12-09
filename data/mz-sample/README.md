@@ -8,7 +8,7 @@ A tiny, fully-controlled RPG Maker **MZ** project used to exercise the MZ path
 ## What is committed vs fetched
 
 Only our **authored, non-copyrighted** project files live in git, and they are
-generated — run `python3 scripts/gen/mz-sample.py` to rewrite them (it is
+generated — run `ruby scripts/gen/mz-sample.rb` to rewrite them (it is
 deterministic, so re-running is a no-op in git):
 
 - `data/*.json` — a database with one actor/class/skill/state, a tileset, a
