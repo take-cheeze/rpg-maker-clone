@@ -48,8 +48,9 @@ and the flash goes back to the boot ROM's mode), quit the monitor, and run `uplo
 
 With a FAT16/FAT32 card holding a game folder's contents in `/rpg2k` (`/rpg2k/RPG_RT.ldb`, `/rpg2k/Title/...`), the
 game comes from the card; without one, from the flash image below. Japanese file names work. Copy the build's
-`wio/mrbgems/mruby-rgss/gothic.bin` to `/rpg2k/gothic.bin` for kanji, or keep it in the flash image. A card game
-cannot save yet. Without the pack below, pictures are decoded into the heap (about 650 KiB).
+`wio/mrbgems/mruby-rgss/gothic.bin` to `/rpg2k/gothic.bin` for kanji, or keep it in the flash image. Saves go to
+`/rpg2k/SaveNN.lsd`; a power cut while saving keeps the old save or the new one. Without the pack below, pictures are
+decoded into the heap (about 650 KiB).
 
 Every 60 frames the log says how long they took and how much of it went to the panel, the keys and the card.
 
@@ -61,10 +62,13 @@ changes. A new file goes onto the card over USB serial, with the game running:
 
 ```sh
 scripts/sl6806/serial_upload.rb --put GAME_DIR/wio_bitmaps.bin    # read back and checked; a taken name is refused
+scripts/sl6806/serial_upload.rb --get Save01.lsd                   # a file back from /rpg2k
+scripts/sl6806/serial_upload.rb --reg 40080040 hz                  # peripheral registers; the measured core clock
 ```
 
 `make -C app/sl6806 ... PROFILE_HZ=500 BUILD_DIR=<own dir>` adds a sampling profiler: `[PROF]` lines in the log, which
-`scripts/wio/profile_report.rb LOG sl6806_game.elf` ranks.
+`scripts/wio/profile_report.rb LOG sl6806_game.elf` ranks. It also prints `[STALL]` (the PC) when no frame ends for 5 s,
+and `[FAULT]` with the registers on a fault.
 
 ## The game in the flash
 

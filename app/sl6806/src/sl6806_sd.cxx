@@ -1,7 +1,7 @@
 // Game files from the TF card (wio_sd.h): the framework's driver for the slot's
 // host, the card identified by the mask ROM (sl6806_sd_begin_rom), and its FAT
-// reader, which finds long (Japanese) names. Read-only: a save is refused
-// (EROFS), so a card game cannot save yet.
+// reader, which finds long (Japanese) names. A save (wio_sd_create) is held in
+// RAM until its close, then written whole by sl6806_fat_replace.
 
 #include "wio_sd.h"
 
@@ -339,6 +339,39 @@ char g_put_name[128];
 uint32_t g_put_written = 0;
 bool g_putting = false;
 
+// After a write, the game folder's index is brought up to date in place:
+// re-reading it would move a block of up to 32 KiB, and a fragmented heap
+// cannot give the title its 75 KiB picture back.
+void note_written(const char* name) {
+  DirIndex* d = nullptr;
+  for (DirIndex& x : g_dirs)
+    if (x.used && x.dir == g_game_dir)
+      d = &x;
+  if (!d)
+    return;
+  sl6806_fat_entry_t e;
+  if (sl6806_fat_find(&g_fs, g_game_dir, name, &e) != SL6806_FAT_OK) {
+    std::free(d->e);
+    *d = DirIndex{};
+    return;
+  }
+  const uint32_t hashes[2] = {name_hash(name, std::strlen(name)),
+                              name_hash(e.name, std::strlen(e.name))};
+  for (const uint32_t h : hashes) {
+    bool found = false;
+    for (uint32_t i = 0; i < d->n; ++i)
+      if (d->e[i].hash == h) {
+        d->e[i] = {h, e.cluster, e.size, e.attr};
+        found = true;
+      }
+    if (!found && !add_named(d, h, &e)) {
+      std::free(d->e);
+      *d = DirIndex{};
+      return;
+    }
+  }
+}
+
 int card_write(uint32_t lba, const void* buf, void*) {
   // The FAT and directory sectors pass through the cache: drop a stale copy.
   for (Sector& s : g_cache)
@@ -399,27 +432,110 @@ int sl6806_sd_put_commit() {
   g_putting = false;
   const int r = sl6806_fat_commit(&g_fs, card_write, nullptr, g_game_dir,
                                   g_put_name, &g_put);
-  // The game folder's index no longer lists everything.
-  for (DirIndex& d : g_dirs)
-    if (d.used && d.dir == g_game_dir) {
-      std::free(d.e);
-      d = DirIndex{};
-    }
+  note_written(g_put_name);
   wio_logf("[SL6806] SD: %s %s (%d)\n", g_put_name,
            r == SL6806_FAT_OK ? "written" : "not committed", r);
   return r == SL6806_FAT_OK ? 0 : r == SL6806_FAT_ERR_EXISTS ? -EEXIST : -EIO;
 }
 
+// SAVE_FILE: sl6806_fat_alloc needs the size first, so the bytes collect here
+// and the close writes them: new clusters, then the entry switched over to
+// them (sl6806_fat.h, REPLACING), so a power cut keeps the old save or the
+// new one. A file in the game folder itself, one at a time.
+namespace {
+constexpr int kSaveHandle = kMaxFiles;
+uint8_t* g_save = nullptr;
+uint32_t g_save_len = 0, g_save_cap = 0;
+char g_save_name[64];
+bool g_saving = false, g_save_failed = false;
+
+int save_commit() {
+  const uint32_t t = millis();
+  sl6806_fat_alloc_t a;
+  int r = sl6806_fat_alloc(&g_fs, g_save_len, &a);
+  if (r != SL6806_FAT_OK) {
+    wio_logf("[SL6806] SD: %s not saved: %s\n", g_save_name,
+             r == SL6806_FAT_ERR_FULL ? "the card is full" : "the card failed");
+    return r == SL6806_FAT_ERR_FULL ? -ENOSPC : -EIO;
+  }
+  alignas(4) static uint8_t block[SL6806_FAT_SECTOR];
+  for (uint32_t off = 0; off < g_save_len; off += SL6806_FAT_SECTOR) {
+    const uint32_t n = g_save_len - off < SL6806_FAT_SECTOR ? g_save_len - off
+                                                            : SL6806_FAT_SECTOR;
+    std::memcpy(block, g_save + off, n);
+    std::memset(block + n, 0, SL6806_FAT_SECTOR - n);
+    const int err =
+        sl6806_sd_write_block(a.lba + off / SL6806_FAT_SECTOR, block);
+    if (err != SL6806_SD_OK) {
+      wio_logf("[SL6806] SD: %s not saved: %s\n", g_save_name,
+               sl6806_sd_strerror(err));
+      return -EIO;
+    }
+  }
+  r = sl6806_fat_replace(&g_fs, card_write, nullptr, g_game_dir, g_save_name,
+                         &a);
+  note_written(g_save_name);  // a failure part way may have switched it
+  if (r != SL6806_FAT_OK) {
+    wio_logf("[SL6806] SD: %s not saved (%d)\n", g_save_name, r);
+    return -EIO;
+  }
+  wio_logf("[SL6806] SD: %s saved, %lu bytes in %lu ms\n", g_save_name,
+           static_cast<unsigned long>(g_save_len),
+           static_cast<unsigned long>(millis() - t));
+  return 0;
+}
+}  // namespace
+
 int wio_sd_create(const char* rel) {
-  wio_logf("[SL6806] SD: %s not saved: the card is read-only here\n", rel);
-  return -EROFS;
+  if (wio_sd_state() != WIO_SD_GAME)
+    return -ENODEV;
+  if (g_saving || g_putting)
+    return -EBUSY;
+  if (std::strchr(rel, '/') || std::strlen(rel) >= sizeof(g_save_name)) {
+    wio_logf("[SL6806] SD: %s not saved: only files in %s are written\n", rel,
+             WIO_SD_GAME_DIR);
+    return -EROFS;
+  }
+  std::strcpy(g_save_name, rel);
+  g_save_len = 0;
+  g_saving = true;
+  g_save_failed = false;
+  return kSaveHandle;
 }
 
-int wio_sd_write(int, const void*, unsigned) {
-  return -EBADF;
+int wio_sd_write(int h, const void* buf, unsigned len) {
+  if (h != kSaveHandle || !g_saving)
+    return -EBADF;
+  if (g_save_failed)
+    return -EIO;
+  if (len > g_save_cap - g_save_len) {
+    uint32_t cap = g_save_cap ? g_save_cap : 16384;
+    while (cap - g_save_len < len)
+      cap *= 2;
+    uint8_t* grown = static_cast<uint8_t*>(std::realloc(g_save, cap));
+    if (!grown) {
+      wio_logf("[SL6806] SD: %s not saved: no memory for %lu bytes\n",
+               g_save_name, static_cast<unsigned long>(cap));
+      g_save_failed = true;
+      return -EIO;
+    }
+    g_save = grown;
+    g_save_cap = cap;
+  }
+  std::memcpy(g_save + g_save_len, buf, len);
+  g_save_len += len;
+  return static_cast<int>(len);
 }
 
 int wio_sd_close(int h) {
+  if (h == kSaveHandle && g_saving) {
+    g_saving = false;
+    const int r = g_save_failed ? -EIO : save_commit();
+    std::free(g_save);
+    g_save = nullptr;
+    g_save_cap = 0;
+    return r;
+  }
   File* f = file_of(h);
   if (!f)
     return -EBADF;
