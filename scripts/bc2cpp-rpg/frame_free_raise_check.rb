@@ -5,7 +5,7 @@
 # in the closed libmruby.a: the same result, exception and backtrace length, the same frame depth afterwards, a frame
 # below the callee of a nested send, and no frame for a call that returns. frame_free_raise_check.cxx holds the cases.
 #
-#   ruby scripts/bc2cpp/frame_free_raise_check.rb <closed-build-dir>   (the one holding lib/libmruby.a)
+#   ruby scripts/bc2cpp-rpg/frame_free_raise_check.rb <closed-build-dir>   (the one holding lib/libmruby.a)
 require 'open3'
 require 'tmpdir'
 
@@ -13,8 +13,7 @@ dir = ARGV.fetch(0) { abort 'usage: frame_free_raise_check.rb <closed-build-dir>
 lib = File.join(dir, 'lib/libmruby.a')
 abort "missing #{lib}" unless File.file?(lib)
 
-root = File.expand_path('../..', __dir__)
-world = ENV.fetch('BC2CPP_WORLD_ROOT', File.expand_path('../..', root))
+world = ENV.fetch('BC2CPP_WORLD_ROOT', File.expand_path('../..', __dir__))
 source = File.join(__dir__, 'frame_free_raise_check.cxx')
 Dir.mktmpdir('frame_free_raise_check') do |tmp|
   exe = File.join(tmp, 'check')

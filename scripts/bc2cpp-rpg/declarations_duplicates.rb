@@ -5,7 +5,7 @@
 # how many of those repeats carry the same signature. Grouped by the section each copy sits in, so the base stubs, the
 # native tables and the trace-derived sections can be compared.
 #
-#   ruby scripts/bc2cpp/declarations_duplicates.rb [DECLARATIONS]
+#   ruby scripts/bc2cpp-rpg/declarations_duplicates.rb [DECLARATIONS]
 #
 # Needs the RBS version the Gemfile pins (4.0.0): older RBS cannot parse the optional record keys (`?battle: Game::Battle`).
 

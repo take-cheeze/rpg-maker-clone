@@ -4,7 +4,7 @@
 # VM_FREE_INVENTORY (docs/bc2cpp-vm-free-runtime-plan.md, Phase 0): counts each VM dependency in the generated
 # closed-build sources and fails when a count grows past its baseline. Counts only go down as the phases land.
 #
-#   ruby scripts/bc2cpp/vm_free_inventory_check.rb <generated-closed-build-dir>
+#   ruby scripts/bc2cpp-rpg/vm_free_inventory_check.rb <generated-closed-build-dir>
 #
 # The directory is the closed build's generated tree (for example build-closed-bc2cpp/closed). Without it the check
 # has nothing to count and fails, so it is never a silent pass.

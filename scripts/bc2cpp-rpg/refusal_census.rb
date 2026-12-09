@@ -3,7 +3,7 @@
 
 # Census of the bytecode-IR value queries that refuse, by refusal cause.
 #
-#   MRBC=path/to/mrbc ruby scripts/bc2cpp/refusal_census.rb [--tsv FILE] [FILE.rb ...]
+#   MRBC=path/to/mrbc ruby scripts/bc2cpp-rpg/refusal_census.rb [--tsv FILE] [FILE.rb ...]
 #
 # With no files, every mrblib Ruby file of the closed-world gems is used. Each file
 # is compiled by mrbc on its own, then every instruction that reads its leading

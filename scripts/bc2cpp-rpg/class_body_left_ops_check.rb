@@ -9,7 +9,7 @@ require_relative '../../tools/mrbc_rb/mrbc_default.rb'
 # (BC2CPP_STATIC_DISPATCH_LISTS); without them it prints SKIP and exits 0.
 #
 #   MRBC=path/to/host/mrbc BC2CPP_STATIC_DISPATCH_LISTS=build/bc2cpp/static_dispatch_lists.json \
-#     ruby scripts/bc2cpp/class_body_left_ops_check.rb
+#     ruby scripts/bc2cpp-rpg/class_body_left_ops_check.rb
 
 require_relative '../../tools/bc2cpp/world_root'
 require 'open3'

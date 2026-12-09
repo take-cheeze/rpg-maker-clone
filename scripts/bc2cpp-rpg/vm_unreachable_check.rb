@@ -5,7 +5,7 @@
 # loop, and the only objects that can start one are the ones measured to (host sweep: zero starts). Static, so it
 # needs no patched mruby. Counts only go down as the phases land.
 #
-#   ruby scripts/bc2cpp/vm_unreachable_check.rb <generated-closed-build-dir>
+#   ruby scripts/bc2cpp-rpg/vm_unreachable_check.rb <generated-closed-build-dir>
 require 'open3'
 
 dir = ARGV.fetch(0) { abort 'usage: vm_unreachable_check.rb <closed-build-dir (the one holding lib/libmruby.a)>' }

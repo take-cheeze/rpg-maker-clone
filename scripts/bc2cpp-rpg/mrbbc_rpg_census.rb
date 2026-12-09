@@ -1,25 +1,24 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
-# How much of rpg-maker-clone's closed world mrbbc lowers (docs/notes/mrbbc-pathb.md, "rpg-maker-clone census").
+# How much of this repository's closed world nfcxx's mrbbc lowers (nfcxx docs/notes/mrbbc-pathb.md, "rpg-maker-clone census").
 #
-#   bundle exec ruby tests/bc2cpp/mrbbc_rpg_census.rb [--max-refusals N] [--natives] [--refusals] [--require-world]
+#   ruby scripts/bc2cpp-rpg/mrbbc_rpg_census.rb [--max-refusals N] [--natives] [--refusals] [--require-world]
 #     --max-refusals N  fail (exit 1) when there are more than N refusals: a guard for progress
 #     --natives         also print the native method list, one name per line
 #     --refusals        also print every refusal line, as mrbbc_lower --report-all gives it
-#     --require-world   fail instead of skipping when the world checkout is absent (CI)
-#   Environment: BC2CPP_RPG_DIR (the world checkout; default build/bc2cpp/rpg-maker-clone, made by tests/bc2cpp/fetch.sh),
-#   MRBC (the mrbc; default the world's own 3rd/mruby/bin/mrbc, built as tests/bc2cpp/leaf.sh builds it when missing),
-#   BC2CPP_MRBBC_LOWER (default build/mrbbc/mrbbc_lower, built by scripts/setup-mrbbc.sh when missing).
+#     --require-world   fail instead of skipping when 3rd/mruby is not checked out (CI)
+#   Environment: MRBC (the mrbc; default 3rd/mruby/bin/mrbc, built with the optcarrot probe's config when missing),
+#   BC2CPP_MRBBC_LOWER (default 3rd/nfcxx/build/mrbbc/mrbbc_lower, built by 3rd/nfcxx/scripts/setup-mrbbc.sh when missing).
 #
-# The world is the closed build's Ruby: closed_world_mrblib_srcs with no core mrblib (bc2cpp/tools/bc2cpp/compiled_gems.rb),
+# The world is the closed build's Ruby: closed_world_mrblib_srcs with no core mrblib (tools/bc2cpp/compiled_gems.rb),
 # concatenated into one program and compiled by the world's mrbc (the fork the world pins: it compiles `defined?` itself,
 # where a stock mrbc makes it a call). The native methods are every name the closed build's non-core native gems register
 # (the gems of NomethodReviewedProbe.closed_gems outside 3rd/mruby, whose C the mrbbc runtime does not implement: mruby-rgss,
 # mruby-lcf, mruby-stringio, mruby-marshal), read from their C/C++ sources by bc2cpp's own scanner
 # (extract_native_method_names: mrb_define_*method*, the _id and _raw forms, MRB_MT_ENTRY ROM tables with
 # MRB_SYM/SYM_Q/SYM_B/SYM_E/OPSYM) plus the names mrb_define_alias gives. mruby core's natives are the runtime's builtins and
-# are not passed. Skips (exit 0) when the world checkout is absent.
+# are not passed. Skips (exit 0) when 3rd/mruby is not checked out.
 require 'etc'
 require 'open3'
 require 'optparse'
@@ -27,6 +26,7 @@ require 'set'
 require 'tmpdir'
 
 ROOT = File.expand_path('../..', __dir__)
+NFCXX = File.join(ROOT, '3rd/nfcxx')
 options = {}
 OptionParser.new do |o|
   o.on('--max-refusals N', Integer) { |v| options[:max] = v }
@@ -35,26 +35,24 @@ OptionParser.new do |o|
   o.on('--require-world') { options[:require_world] = true }
 end.parse!
 
-world = File.expand_path(ENV.fetch('BC2CPP_RPG_DIR', File.join(ROOT, 'build/bc2cpp/rpg-maker-clone')))
-unless File.file?(File.join(world, '3rd/mruby/lib/mruby/presym.rb')) && File.directory?(File.join(world, 'mruby-rpg2k/mrblib'))
-  msg = "the rpg-maker-clone checkout is absent (#{world}; tests/bc2cpp/fetch.sh makes it)"
+world = ROOT
+unless File.file?(File.join(world, '3rd/mruby/lib/mruby/presym.rb'))
+  msg = "3rd/mruby is not checked out (#{world})"
   abort msg if options[:require_world]
   puts "SKIP #{msg}"
   exit 0
 end
 ENV['BC2CPP_WORLD_ROOT'] = world
-ENV['BC2CPP_TREE_ROOT'] = File.join(ROOT, 'bc2cpp')
-require_relative '../../bc2cpp/tools/bc2cpp/world_root'
-require_relative '../../bc2cpp/tools/bc2cpp/compiled_gems'
-require_relative '../../bc2cpp/tools/bc2cpp/irep' # unescape_c_string
-require_relative '../../bc2cpp/tools/bc2cpp/native_names'
-require_relative '../../bc2cpp/tools/bc2cpp/lists_world'
-require_relative '../../bc2cpp/tools/bc2cpp/nomethod_reviewed_probe'
+require_relative '../../tools/bc2cpp/world_root'
+require_relative '../../tools/bc2cpp/compiled_gems'
+require_relative '../../tools/bc2cpp/irep' # unescape_c_string
+require_relative '../../tools/bc2cpp/native_names'
+require_relative '../../tools/bc2cpp/lists_world'
+require_relative '../../tools/bc2cpp/nomethod_reviewed_probe'
 
-pin = File.read(File.join(ROOT, 'tests/bc2cpp/fetch.sh'))[/^rpg_pin=(\h+)/, 1]
 head, = Open3.capture2('git', '-C', world, 'rev-parse', 'HEAD')
 head = head.strip
-puts "world: #{world} at #{head.empty? ? 'an unknown commit' : head[0, 12]}#{head == pin ? ' (the pin)' : " (the pin is #{pin[0, 12]})"}"
+puts "world: #{world} at #{head.empty? ? 'an unknown commit' : head[0, 12]}"
 
 def run!(*cmd, **opts)
   out, err, status = Open3.capture3(*cmd, **opts)
@@ -101,12 +99,12 @@ natives.each { |n| puts "  #{n}" } if options[:natives]
 mrbc = ENV.fetch('MRBC', File.join(world, '3rd/mruby/bin/mrbc'))
 unless File.executable?(mrbc)
   abort "MRBC=#{mrbc} is not executable" if ENV.key?('MRBC')
-  # tests/bc2cpp/leaf.sh's build of the world's mrbc
-  run!({ 'MRUBY_CONFIG' => File.join(ROOT, 'bc2cpp/tools/optcarrot_probe/mruby_build_config.rb'), 'LD' => nil },
+  # nfcxx tests/bc2cpp/leaf.sh's build of the world's mrbc
+  run!({ 'MRUBY_CONFIG' => File.join(ROOT, 'tools/optcarrot_probe/mruby_build_config.rb'), 'LD' => nil },
        'rake', "-j#{Etc.nprocessors}", chdir: File.join(world, '3rd/mruby'))
 end
-lower = ENV.fetch('BC2CPP_MRBBC_LOWER', File.join(ROOT, 'build/mrbbc/mrbbc_lower'))
-run!(File.join(ROOT, 'scripts/setup-mrbbc.sh')) unless File.executable?(lower)
+lower = ENV.fetch('BC2CPP_MRBBC_LOWER', File.join(NFCXX, 'build/mrbbc/mrbbc_lower'))
+run!(File.join(NFCXX, 'scripts/setup-mrbbc.sh')) unless File.executable?(lower)
 
 lines = summary = nil
 Dir.mktmpdir('mrbbc-rpg-census') do |dir|

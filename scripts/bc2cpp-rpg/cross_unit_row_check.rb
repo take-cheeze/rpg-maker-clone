@@ -11,7 +11,7 @@
 #   - is not a row of the defining gem itself (that gem names the wrapper, not the thunk).
 # The parser is checked first against a source pair with a mismatched aspec, which it must reject.
 #
-#   ruby scripts/bc2cpp/cross_unit_row_check.rb <closed-build-dir>
+#   ruby scripts/bc2cpp-rpg/cross_unit_row_check.rb <closed-build-dir>
 
 ROW = /BC2CPP_OWNER_DIRECT\("([^"]+)", bc2cpp_xrow_([A-Za-z0-9_$]+), (.*?), (MRB_METHOD_(?:PUBLIC|PRIVATE)_FL)\)/
 THUNK = /^mrb_value bc2cpp_xrow_([A-Za-z0-9_$]+)\(mrb_state\* M, mrb_value self\) \{ return ([A-Za-z0-9_$]+)\(M, self\); \}$/

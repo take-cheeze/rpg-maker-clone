@@ -5,7 +5,7 @@
 # in place of mruby's vm.c (tools/bc2cpp/native_vm_build.rb). It defines the 25 functions the link uses, and the ten that
 # nothing references (the interpreter entries among them) have no definition, so a new caller fails to link. Static.
 #
-#   ruby scripts/bc2cpp/frames_only_check.rb <closed-build-dir>   (the one holding lib/libmruby.a)
+#   ruby scripts/bc2cpp-rpg/frames_only_check.rb <closed-build-dir>   (the one holding lib/libmruby.a)
 require 'open3'
 
 dir = ARGV.fetch(0) { abort 'usage: frames_only_check.rb <closed-build-dir>' }

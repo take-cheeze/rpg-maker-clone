@@ -13,7 +13,7 @@
 #   --host TRACE_HOST GAME_DIR: after boot no heap entry duplicates a ROM entry below it and none is a C function of the
 #     generated code (nm), so what stays on the heap is the natives' and class bodies' attr_* procs.
 #
-#   ruby scripts/bc2cpp/rom_method_tables_check.rb <closed-build-dir> [--host TRACE_HOST GAME_DIR]
+#   ruby scripts/bc2cpp-rpg/rom_method_tables_check.rb <closed-build-dir> [--host TRACE_HOST GAME_DIR]
 require 'open3'
 require 'set'
 require_relative '../../tools/bc2cpp/presym_spelling'

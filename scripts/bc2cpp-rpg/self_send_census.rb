@@ -5,7 +5,7 @@ require_relative '../../tools/mrbc_rb/mrbc_default.rb'
 # Self-send census (docs/bc2cpp-self-send.md): every send whose receiver is `self` in the closed world's compiled
 # engine Ruby (mruby-rpg2k, mruby-lcf, mruby-rgss mrblib), and what the generated C++ does with it.
 #
-#   MRBC=path/to/host/mrbc ruby scripts/bc2cpp/self_send_census.rb [--all] [--tsv FILE]
+#   MRBC=path/to/host/mrbc ruby scripts/bc2cpp-rpg/self_send_census.rb [--all] [--tsv FILE]
 #
 # Two steps. A bc2cpp pass runs in a child process with this file loaded by `ruby -r`: its prepended hook on CodeGen
 # records the outcome of every compile_send of a self-receiver send (SSEND family, or a SEND whose receiver register
