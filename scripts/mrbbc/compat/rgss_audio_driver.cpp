@@ -1,6 +1,6 @@
 /* The RGSS Audio module from the rpg-maker-clone source (mruby-rgss/src/audio.cxx, compiled as it is): its method table
  * (MRB_MT_INIT_ROM on the module's singleton, names from MRB_SYM) runs through the compatibility layer. Run by
- * run_rgss_audio.sh, which passes the rpg-maker-clone checkout. */
+ * run_rgss_audio.sh. */
 #include <stdio.h>
 #include "mruby.h"
 extern "C" void mrbbc_user_call(int id, MV *ret, MV *argv, MV *blk, long argc) { mrbbc_native_user_call(id, ret, argv, blk, argc); }

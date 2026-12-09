@@ -1,14 +1,12 @@
 #!/usr/bin/env bash
-# The desktop SDL audio, window/input/title bridge and VOICEVOX TTS backends compiled from the rpg-maker-clone
-# sources and run for real: SDL_mixer through the dummy audio driver, the SDL window under Xvfb, and xdotool
-# supplying the window title lookup and the key presses. The TTS part needs the VOICEVOX CORE assets
-# (scripts/download/voicevox-zundamon.bash in rpg-maker-clone) and is skipped without them.
-#   usage: run_sdl_backends.sh RPG_MAKER_CLONE_DIR
+# The desktop SDL audio, window/input/title bridge and VOICEVOX TTS backends compiled from this checkout's sources against
+# nfcxx's mrbbc compatibility layer (NFCXX_DIR, default 3rd/nfcxx) and run for real: SDL_mixer through the dummy audio
+# driver, the SDL window under Xvfb, and xdotool supplying the window title lookup and the key presses. The TTS part needs
+# the VOICEVOX CORE assets (scripts/download/voicevox-zundamon.bash) and is skipped without them.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-root=$(cd "$here/../../../../../.." && pwd)
-rt=$root/tests/mrbbc/runtime
-rpg=${1:-${RPG_MAKER_CLONE:?usage: run_sdl_backends.sh RPG_MAKER_CLONE_DIR}}
+rpg=$(cd "$here/../../../.." && pwd)
+rt=${NFCXX_DIR:-$rpg/3rd/nfcxx}/tests/mrbbc/runtime
 for tool in pkg-config xvfb-run xdotool; do
   command -v "$tool" >/dev/null || { echo "missing $tool (apt: xvfb x11-utils xdotool libsdl2-dev libsdl2-mixer-dev)"; exit 1; }
 done
@@ -22,7 +20,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/shim/ng-log"
 printf '%s\n' '#pragma once' '#include <iostream>' '#define LOG(sev) std::cerr << "[" #sev "] "' > "$work/shim/ng-log/logging.h"
 cxx=${CXX:-g++}
-cflags="-std=c++17 -w -I$work/shim -I$rt/mruby_compat -I$rt -I$rpg/include -I$rpg/mruby-rgss/src $(pkg-config --cflags sdl2 SDL2_mixer)"
+cflags="-std=c++17 -w -I$work/shim -I$rt/mruby_compat -I$rpg/include/mrbbc -I$rt -I$rpg/include -I$rpg/mruby-rgss/src $(pkg-config --cflags sdl2 SDL2_mixer)"
 libs="$(pkg-config --libs sdl2 SDL2_mixer) -ldl -lm -lpthread"
 obj() { "$cxx" $cflags -c "$1" -o "$work/$2.o"; }
 obj "$rpg/mruby-rgss/src/audio.cxx" audio
