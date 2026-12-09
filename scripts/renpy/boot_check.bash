@@ -48,7 +48,7 @@ run_engine() {
     "--server-args=-screen 0 640x480x24" \
     "$BIN" --test_play "$@" --timeout_ms=6000 \
     --game_dir "$BED" 2>&1)" || RC=$?
-  echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-AT|RENPY-ATL|RENPY-WRAP|RENPY-OVERFLOW|RENPY-HIDE|RENPY-WITH|RENPY-MOVE|RENPY-SAVE|RENPY-CONTINUE|RENPY-LOAD|RENPY-SLOTS|RENPY-RESTORE|RENPY-NVL|RENPY-IF|RENPY-WHILE|RENPY-VAR|RENPY-PY|RENPY-PERSISTENT|RENPY-SPEAKER|RENPY-SCREEN|RENPY-PAUSE|RENPY-WINDOW|RENPY-TEXT|RENPY-IMAGE|RENPY-LABEL|RENPY-CALL|RENPY-MENU|RENPY-SIDE|RENPY-CPS|RENPY-INPUT|RENPY-STYLE|RENPY-AUDIO|RENPY-ATTR|RENPY-ANIM' || true
+  echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-AT|RENPY-ATL|RENPY-WRAP|RENPY-OVERFLOW|RENPY-HIDE|RENPY-WITH|RENPY-MOVE|RENPY-SAVE|RENPY-CONTINUE|RENPY-LOAD|RENPY-SLOTS|RENPY-RESTORE|RENPY-NVL|RENPY-IF|RENPY-WHILE|RENPY-VAR|RENPY-PY|RENPY-PERSISTENT|RENPY-SPEAKER|RENPY-SCREEN|RENPY-PAUSE|RENPY-WINDOW|RENPY-TEXT|RENPY-IMAGE|RENPY-LABEL|RENPY-CALL|RENPY-MENU|RENPY-SIDE|RENPY-CPS|RENPY-INPUT|RENPY-STYLE|RENPY-AUDIO|RENPY-ATTR|RENPY-ANIM|RENPY-PREFS' || true
 }
 
 if [ "$MODE" = "continue" ]; then
@@ -191,10 +191,15 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: at fade_in: animated ATL; drawn at its end' || { echo "boot_check: screen at transform not applied; full output:"; echo "$OUT"; exit 1; }
   # The bed's own choice and say screens: the menu draws through the
   # former, the dialogue is drawn at the latter's window, namebox and
-  # say_dialogue places; the quick menu overlay runs all but Prefs.
+  # say_dialogue places; the quick menu overlay runs every button.
   echo "$OUT" | grep -qF "[RENPY-SCREEN] choice: 2 options through the game's screen" || { echo "boot_check: choice screen not used; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF "[RENPY-SCREEN] say: window 40,520 1200x200, dialogue at 64,572 1150 wide, 5 rows, from the game's screen" || { echo "boot_check: say screen not used; full output:"; echo "$OUT"; exit 1; }
-  echo "$OUT" | grep -qF "[RENPY-SCREEN] overlay quick_menu: 4 buttons run here" || { echo "boot_check: quick menu overlay not shown; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF "[RENPY-SCREEN] overlay quick_menu: 5 buttons run here" || { echo "boot_check: quick menu overlay not shown; full output:"; echo "$OUT"; exit 1; }
+  # extras' on "show" opens the built-in preferences screen (the bed has no
+  # screen preferences); the probe's next confirm lands on its Return.
+  echo "$OUT" | grep -qF '[RENPY-PREFS] open (built-in screen)' || { echo "boot_check: preferences screen not opened; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-PREFS] closed' || { echo "boot_check: preferences screen not closed; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF "[RENPY-PREFS] volumes = {'music': 0.8}" || { echo "boot_check: preferences.set_volume not kept; full output:"; echo "$OUT"; exit 1; }
   # Both place their window and box through `style` statements and gui.* defines.
   echo "$OUT" | grep -qF "[RENPY-STYLE] choice: styles choice_button_text, choice_vbox" || { echo "boot_check: choice styles not applied; full output:"; echo "$OUT"; exit 1; }
   # Script features: a Solid background, a parameterised call whose binding

@@ -146,9 +146,11 @@ class RenpyVN
   # returns its slot, cancel returns :cancel, anything else nil. Rows are
   # Renpy.slot_label; `slots` limits which slots are offered.
   class SlotPicker
-    def initialize(project, slots, title)
+    # extras: {symbol => label} rows after the slots, returned as the symbol.
+    def initialize(project, slots, title, extras = {})
       @project = project
-      @slots = slots
+      @extras = extras
+      @slots = slots + extras.keys
       @index = 0
       w = RGSS::Graphics.width
       h = RGSS::Graphics.height
@@ -188,7 +190,7 @@ class RenpyVN
       c.draw_text(8, 4, c.width - 16, 28, @title)
       @slots.each_with_index do |slot, i|
         mark = i == @index ? "> " : "  "
-        c.draw_text(8, 32 + i * 28, c.width - 16, 28, mark + Renpy.slot_label(@project, slot))
+        c.draw_text(8, 32 + i * 28, c.width - 16, 28, mark + (@extras[slot] || Renpy.slot_label(@project, slot)))
       end
       @window.cursor_rect = RGSS::Rect.new(0, 28 + @index * 28, c.width, 28)
     end
@@ -409,7 +411,8 @@ class RenpyVN
         if RGSS::Input.trigger?(RGSS::Input::B)
           # Cancel at a line opens the save picker over the manual slots;
           # the autosave is not offered, it is rewritten at the next say.
-          @picker = SlotPicker.new(@project, (Renpy::AUTO_SLOT + 1..Renpy::SAVE_SLOTS).to_a, "Save")
+          @picker = SlotPicker.new(@project, (Renpy::AUTO_SLOT + 1..Renpy::SAVE_SLOTS).to_a, "Save",
+                                   { prefs: "Preferences" })
         elsif RGSS::Input.trigger?(RGSS::Input::C) || Pointer.click?
           confirm_say
         elsif due
@@ -542,9 +545,10 @@ class RenpyVN
     def update_save_picker
       r = @picker.update
       return if r.nil?
-      save_shown(r) unless r == :cancel
+      save_shown(r) unless r == :cancel || r == :prefs
       @picker.dispose
       @picker = nil
+      open_preferences if r == :prefs
     end
 
     # Headless choice probe: tap C through dialogue, and on the first menu
@@ -1065,6 +1069,7 @@ class RenpyVN
       Renpy::Python.run(lines, @store).uniq.each do |name|
         @constants.delete(name)
         $stderr.puts "[RENPY-VAR] #{name} = #{Renpy::Expr.repr(@store[name])}"
+        pref_assigned(name) if name.start_with?("preferences.")
       end
     end
 
@@ -1101,6 +1106,12 @@ class RenpyVN
       end
       call = Renpy.transition_call(text)
       return lambda { run_transition_call(call) } unless call.nil?
+      if (m = text.match(/\A_?preferences\.set_(?:volume|mixer)\((.*)\)\z/m))
+        return lambda do
+          run_pref_volume_call(m[1])
+          false
+        end
+      end
       audio = Renpy.audio_call(text)
       unless audio.nil?
         return lambda do

@@ -78,7 +78,8 @@ style say_dialogue:
     ypos 52
     xsize 1150
 
-# The quick menu over the say window; Prefs has no screen here.
+# The quick menu over the say window; Prefs opens the built-in
+# preferences screen, as this game defines no `screen preferences`.
 screen quick_menu():
     hbox:
         style_prefix "quick"
@@ -95,13 +96,15 @@ init python:
 
 style quick_button_text:
     size 14
+    idle_color "#aaaaaa"
+    hover_color "#ffffff"
 
 transform fade_in:
     alpha 0.0
     linear 0.5 alpha 1.0
 
 screen extras():
-    on "show" action SetVariable("extras_seen", True)
+    on "show" action [SetVariable("extras_seen", True), ShowMenu("preferences")]
     frame:
         xalign 0.0
         yalign 0.0

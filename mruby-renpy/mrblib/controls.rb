@@ -11,12 +11,12 @@ module Renpy
   AFM_BONUS = 25
   AFM_TIME = 15
 
-  # Frames (60 a second) auto-forward waits on a line; tags and markers do
-  # not count as characters.
-  def self.auto_forward_frames(text)
+  # Frames (60 a second) auto-forward waits on a line at afm_time seconds;
+  # tags and markers do not count as characters.
+  def self.auto_forward_frames(text, time = AFM_TIME)
     chars = 0
     expand_text(text.to_s).each { |seg| chars += seg[0].size if seg[1].is_a?(Hash) }
-    (chars + AFM_BONUS) * AFM_TIME * 60 / AFM_CHARACTERS
+    ((chars + AFM_BONUS) * time * 60 / AFM_CHARACTERS).to_i
   end
 
   # A run's characters per second: {cps=N} replaces the base speed,
@@ -86,6 +86,11 @@ class RenpyVN
       # Where the typed text draws: :say, :nvl (the page's last line) or
       # :center.
       @reveal_mode = :say
+      # The open preferences screen; the shown line's seen-before flag and
+      # the seen-lines table (read at the first line).
+      @prefs = nil
+      @line_seen = false
+      @seen = nil
       init_audio
     end
 
@@ -97,7 +102,9 @@ class RenpyVN
     def record_interaction(ch, raw, extending = false)
       vars = []
       memo = {}
-      @store.each { |name, v| vars.push([name, Renpy::Python.snapshot(v, memo)]) unless @constants[name] }
+      @store.each do |name, v|
+        vars.push([name, Renpy::Python.snapshot(v, memo)]) unless @constants[name] || Renpy.unrolled?(name)
+      end
       @rollback.push({ "pc" => @pc, "call" => @call_stack.dup, "bg" => @bg_rel, "shown" => @shown_rel.to_a,
                        "at" => @shown_at.to_a, "vars" => vars, "live" => true, "nvl" => @nvl_lines.dup, "nvl_on" => @nvl_on,
                        "last_say" => @last_say, "history" => @history_count, "scope" => scope_entries,
@@ -105,6 +112,8 @@ class RenpyVN
       @rollback.shift while @rollback.size > ROLLBACK_MAX
       @auto_wait = nil
       return if ch.nil?
+      @seen = Renpy.load_seen(@project.dir) if @seen.nil?
+      @line_seen = Renpy.mark_seen(@project.dir, @seen, @pc)
       text = "#{ch[:what_prefix]}#{raw}#{ch[:what_suffix]}"
       @auto_text = text
       # An extend line replaces the line it continues, as Ren'Py's history does.
@@ -120,6 +129,10 @@ class RenpyVN
     # True when a control took this frame's input. Runs only at a say or a
     # menu; transitions, the save picker and called screens come first.
     def update_controls
+      unless @prefs.nil?
+        update_prefs
+        return true
+      end
       if @history_win
         update_history
         return true
@@ -138,8 +151,9 @@ class RenpyVN
         return true
       end
       return false unless @waiting
-      # Skips every line, seen or not (Ren'Py's default skips seen text only).
-      if RGSS::Input.press?(RGSS::Input::CTRL) || @skip_on
+      if (RGSS::Input.press?(RGSS::Input::CTRL) || @skip_on) && skip_stops?
+        @skip_on = false
+      elsif RGSS::Input.press?(RGSS::Input::CTRL) || @skip_on
         @skip_wait -= 1
         if @skip_wait <= 0
           @skip_wait = SKIP_FRAMES
@@ -154,7 +168,7 @@ class RenpyVN
       @skip_wait = 0
       # Auto-forward's timer starts once the line is typed out.
       return false if !@auto || revealing?
-      @auto_wait = Renpy.auto_forward_frames(@auto_text) if @auto_wait.nil?
+      @auto_wait = Renpy.auto_forward_frames(@auto_text, Renpy.pref_afm_time(@store)) if @auto_wait.nil?
       @auto_wait -= 1
       return false if @auto_wait > 0
       @auto_wait = nil
@@ -204,8 +218,10 @@ class RenpyVN
       @last_say = st["last_say"]
       # The store is rebuilt the way loading a slot does: defines and init
       # python, then the snapshot's vars over them.
+      kept = Renpy.unrolled_entries(@store)
       init_store
       restore_state(st)
+      kept.each { |name, v| @store[name] = v }
       # The line's pending voice plays again as it is re-shown.
       @voice_next = st["voice"]
       restore_screens(st["screens"])
@@ -257,9 +273,7 @@ class RenpyVN
     # else preferences.text_cps, else config.default_text_cps, else instant.
     def text_cps(ch)
       return ch[:slow_cps] unless ch[:slow_cps].nil?
-      pref = @store["preferences.text_cps"]
-      pref = @store["config.default_text_cps"] unless pref.is_a?(Numeric)
-      pref.is_a?(Numeric) ? pref.to_f : 0
+      Renpy.pref_text_cps(@store).to_f
     end
 
     # A stage's runs tagged with their speed for reveal_rows; runs before
@@ -403,6 +417,412 @@ class RenpyVN
         i += 1
       end
       $stderr.puts "[RENPY-HISTORY] lines #{@history_top + 1}-#{i} of #{@history.size}"
+    end
+  end
+end
+
+# ---- Preferences: the player's settings, kept in persistent data so they
+# outlive the run and are left alone by rollback and save slots.
+module Renpy
+  PREF_KEY = "persistent._preferences.".freeze
+  # Ren'Py's preference bars: text speed 0..200 cps with the top meaning
+  # instant (max_is_zero), auto-forward time 0..40 s, volumes 0..1.
+  TEXT_CPS_RANGE = 200
+  AFM_RANGE = 40
+  PREF_VOLUMES = { "music volume" => "music", "sound volume" => "sfx", "voice volume" => "voice" }.freeze
+  # Preference(name, value) names this backend runs.
+  PREF_NAMES = (["display", "skip", "after choices", "text speed", "auto-forward time", "auto-forward"] +
+                PREF_VOLUMES.keys).freeze
+  # preferences.<field> a script assignment keeps as the player's.
+  PREF_FIELDS = %w[text_cps afm_time fullscreen skip_unseen skip_after_choices].freeze
+
+  # Store names that rollback carries over instead of restoring.
+  def self.unrolled?(name)
+    name.start_with?(PREF_KEY)
+  end
+
+  def self.unrolled_entries(store)
+    out = []
+    store.each { |name, v| out.push([name, v]) if unrolled?(name) }
+    out
+  end
+
+  # The player's value, else the game's `preferences.name`, else fallback.
+  def self.pref(store, name, fallback = nil)
+    v = store[PREF_KEY + name]
+    v = store["preferences.#{name}"] if v.nil?
+    v.nil? ? fallback : v
+  end
+
+  # Characters per second (0: instant); config.default_text_cps is the
+  # game's default.
+  def self.pref_text_cps(store)
+    v = pref(store, "text_cps")
+    v = store["config.default_text_cps"] unless v.is_a?(Numeric)
+    v.is_a?(Numeric) ? v : 0
+  end
+
+  def self.pref_afm_time(store)
+    v = pref(store, "afm_time")
+    v = store["config.default_afm_time"] unless v.is_a?(Numeric)
+    v.is_a?(Numeric) ? v : AFM_TIME
+  end
+
+  # A channel's mixer, as Ren'Py groups them.
+  def self.mixer_of(channel)
+    channel == "music" || channel == "voice" ? channel : "sfx"
+  end
+
+  # A mixer's volume, 0..1 (_preferences.volumes).
+  def self.pref_volume(store, mixer)
+    vols = store[PREF_KEY + "volumes"]
+    v = vols.is_a?(Hash) ? vols[mixer] : nil
+    v.is_a?(Numeric) ? v.to_f : 1.0
+  end
+
+  # Stores the player's value and writes the persistent file at once, so a
+  # change survives a quit before the next save.
+  def self.set_pref(store, dir, name, v)
+    store[PREF_KEY + name] = v
+    $stderr.puts "[RENPY-PREFS] #{name} = #{Expr.repr(v)}"
+    save_persistent(dir, store)
+  # StandardError: this mruby build defines no SystemCallError (CI).
+  rescue StandardError => e
+    $stderr.puts "[RENPY-PREFS] #{name} not saved: #{e.message}"
+  end
+
+  def self.set_pref_volume(store, dir, mixer, v)
+    vols = store[PREF_KEY + "volumes"]
+    vols = vols.is_a?(Hash) ? vols.dup : {}
+    v = v.to_f
+    v = 0.0 if v < 0
+    v = 1.0 if v > 1
+    vols[mixer] = (v * 100).round / 100.0
+    set_pref(store, dir, "volumes", vols)
+  end
+
+  # Whether the say at pc was shown before; marks it shown.
+  # Says ever shown, as save/seen's statement indices (Ren'Py's
+  # persistent._seen_ever); kept out of the store so rollback and slots
+  # leave it alone. An edited script shifts the indices.
+  def self.seen_path(dir)
+    "#{dir}/save/seen"
+  end
+
+  def self.load_seen(dir)
+    seen = {}
+    path = seen_path(dir)
+    return seen unless File.exist?(path)
+    File.open(path, "r") { |f| f.read }.split("\n").each { |l| seen[l.to_i] = true unless l.empty? }
+    seen
+  rescue StandardError => e
+    $stderr.puts "[RENPY-SKIP] seen lines not read: #{e.message}"
+    seen
+  end
+
+  # Whether the say at pc was shown before; marks it shown, appending a new
+  # one to save/seen.
+  def self.mark_seen(dir, seen, pc)
+    return true if seen[pc]
+    seen[pc] = true
+    Dir.mkdir("#{dir}/save") unless File.directory?("#{dir}/save")
+    File.open(seen_path(dir), "a") { |f| f.write("#{pc}\n") }
+    false
+  rescue StandardError => e
+    $stderr.puts "[RENPY-SKIP] seen line not kept: #{e.message}"
+    false
+  end
+
+  # Preference(name, value) as [field, new value]; nil when this backend
+  # does not run it. Bars pass numbers, buttons the mode words.
+  def self.preference_target(store, name, value)
+    case name
+    when "display"
+      return nil unless %w[window fullscreen toggle].include?(value)
+      ["fullscreen", value == "toggle" ? !Expr.truthy?(pref(store, "fullscreen", false)) : value == "fullscreen"]
+    when "skip"
+      return nil unless %w[seen all toggle].include?(value)
+      ["skip_unseen", value == "toggle" ? !Expr.truthy?(pref(store, "skip_unseen", false)) : value == "all"]
+    when "after choices"
+      return nil unless %w[stop skip toggle].include?(value)
+      ["skip_after_choices", value == "toggle" ? !Expr.truthy?(pref(store, "skip_after_choices", false)) : value == "skip"]
+    when "text speed"
+      value.is_a?(Numeric) ? ["text_cps", value.to_i] : nil
+    when "auto-forward time"
+      value.is_a?(Numeric) ? ["afm_time", value] : nil
+    else
+      mixer = PREF_VOLUMES[name]
+      mixer.nil? || !value.is_a?(Numeric) ? nil : ["volume:#{mixer}", value]
+    end
+  end
+
+  # Runs Preference(name, value) on the player's settings: the mixer whose
+  # volume changed, true, or false (logged) when it is not run here.
+  def self.apply_preference(store, dir, name, value)
+    t = preference_target(store, name, value)
+    if t.nil?
+      $stderr.puts "[RENPY-PREFS] Preference(#{name.inspect}, #{Expr.repr(value)}): not supported; ignored"
+      return false
+    end
+    field, v = t
+    if field.start_with?("volume:")
+      mixer = field[7, field.size - 7]
+      set_pref_volume(store, dir, mixer, v)
+      return mixer
+    end
+    if field == "fullscreen" && v
+      $stderr.puts "[RENPY-PREFS] display fullscreen: this display has no fullscreen mode; stays windowed"
+      v = false
+    end
+    set_pref(store, dir, field, v)
+    true
+  end
+
+  # A Preference button is selected while its value is the current one; a
+  # toggle while the setting is on.
+  def self.preference_selected?(store, name, value)
+    t = preference_target(store, name, value)
+    return false if t.nil? || t[0].start_with?("volume:")
+    cur = pref(store, t[0])
+    return Expr.truthy?(cur) if value == "toggle"
+    t[1] == true || t[1] == false ? Expr.truthy?(cur) == t[1] : cur == t[1]
+  end
+
+  # A preference bar's spec fields: value, range, step and whether its top
+  # stores 0; nil for a name with no bar.
+  def self.pref_bar(name, store)
+    case name
+    when "text speed"
+      cps = pref_text_cps(store)
+      { value: cps <= 0 || cps > TEXT_CPS_RANGE ? TEXT_CPS_RANGE : cps, range: TEXT_CPS_RANGE, step: 10, max_is_zero: true }
+    when "auto-forward time"
+      { value: pref_afm_time(store), range: AFM_RANGE, step: 2, max_is_zero: false }
+    else
+      mixer = PREF_VOLUMES[name]
+      mixer.nil? ? nil : { value: pref_volume(store, mixer), range: 1.0, step: 0.1, max_is_zero: false }
+    end
+  end
+end
+
+class RenpyVN
+  # The preferences screen: the game's `screen preferences` when the subset
+  # draws it and it changes a preference here, else a built-in one. Modal;
+  # Return() or cancel closes it.
+  class PrefsMenu
+    ACTIONS = %w[Preference Return Hide SetVariable ToggleVariable SetScreenVariable ToggleScreenVariable
+                 NullAction].freeze
+    Z = 250
+    # Return leads, so the cursor starts on it and a confirm leaves as
+    # cancel does.
+    BUILTIN = "screen preferences():
+    frame:
+        xalign 0.5
+        yalign 0.5
+        has vbox
+        spacing 4
+        textbutton _(\"Return\") action Return()
+        text _(\"Preferences\") size 28
+        hbox:
+            spacing 12
+            text _(\"Display\")
+            textbutton _(\"Window\") action Preference(\"display\", \"window\")
+            textbutton _(\"Fullscreen\") action Preference(\"display\", \"fullscreen\")
+        hbox:
+            spacing 12
+            text _(\"Skip\")
+            textbutton _(\"Unseen Text\") action Preference(\"skip\", \"toggle\")
+            textbutton _(\"After Choices\") action Preference(\"after choices\", \"toggle\")
+        text _(\"Text Speed\")
+        bar value Preference(\"text speed\")
+        text _(\"Auto-Forward Time\")
+        bar value Preference(\"auto-forward time\")
+        text _(\"Music Volume\")
+        bar value Preference(\"music volume\")
+        text _(\"Sound Volume\")
+        bar value Preference(\"sound volume\")
+        text _(\"Voice Volume\")
+        bar value Preference(\"voice volume\")
+".freeze
+
+    def self.runs?(src)
+      Renpy.screen_actions(src).all? do |name, args|
+        next false if args.nil? || !ACTIONS.include?(name)
+        name != "Preference" || Renpy::PREF_NAMES.include?(Renpy.literal_of(args[0].to_s))
+      end
+    end
+
+    def self.builtin_screen
+      @builtin ||= Renpy::Script.parse(BUILTIN, "<preferences>").screens["preferences"]
+    end
+
+    # checked: action source -> selected?; on_change(name, value) applies
+    # one Preference action.
+    def initialize(project, store, checked, on_change)
+      @project = project
+      @store = store
+      @on_change = on_change
+      @view = game_view(checked)
+      from = "the game's screen"
+      if @view.nil?
+        @view = make_view(PrefsMenu.builtin_screen, checked)
+        from = "built-in screen"
+      end
+      $stderr.puts "[RENPY-PREFS] open (#{from})"
+    end
+
+    # :close once the screen ends, else nil.
+    def update
+      it = @view.update
+      if it.nil? || it.action.nil?
+        return it.nil? && RGSS::Input.trigger?(RGSS::Input::B) ? close : nil
+      end
+      done = false
+      Renpy.screen_actions(it.action).each do |name, args|
+        case name
+        when "Preference"
+          v = args.size > 1 ? Renpy::Expr.value(args[1], it.scope) : nil
+          @on_change.call(Renpy.literal_of(args[0].to_s), v)
+        when "Return", "Hide"
+          done = true
+        when "NullAction"
+          nil
+        else
+          RenpyVN.screen_set(name, args, it.scope, @store, @view)
+        end
+      end
+      return close if done
+      @view.refresh(@store)
+      nil
+    end
+
+    def dispose
+      @view.dispose
+    end
+
+    private
+
+    def close
+      @view.dispose
+      $stderr.puts "[RENPY-PREFS] closed"
+      :close
+    end
+
+    def make_view(sc, checked)
+      v = ScreenView.new(@project, sc, @store, true, nil, lambda { |src| PrefsMenu.runs?(src) })
+      v.z = Z
+      v.checked = checked
+      v
+    end
+
+    # The game's screen, or nil (logged) when it is missing, not drawable
+    # or has no preference this backend changes.
+    def game_view(checked)
+      sc = @project.screens["preferences"]
+      return nil if sc.nil?
+      probs = Renpy.screen_problems(sc, @project.screens)
+      unless probs.empty?
+        $stderr.puts "[RENPY-PREFS] preferences: not drawable (#{probs.join(', ')}); built-in screen"
+        return nil
+      end
+      v = make_view(sc, checked)
+      return v if v.active.any? { |i| pref_item?(v.items[i]) }
+      $stderr.puts "[RENPY-PREFS] preferences: no preference it can change here; built-in screen"
+      v.dispose
+      nil
+    end
+
+    def pref_item?(it)
+      return !it.extra[:pref].nil? if it.kind == :bar
+      Renpy.screen_actions(it.action).any? { |name, _a| name == "Preference" }
+    end
+  end
+
+  class PlayScene
+    private
+
+    # Skipping stops at a line not seen before unless the player skips
+    # unseen text too (logged once a line).
+    def skip_stops?
+      return false if @line_seen || Renpy::Expr.truthy?(Renpy.pref(@store, "skip_unseen", false))
+      $stderr.puts "[RENPY-SKIP] stops at unseen text pc=#{@pc}" if @skip_stop != @pc
+      @skip_stop = @pc
+      true
+    end
+
+    def open_preferences
+      return unless @prefs.nil?
+      @prefs = PrefsMenu.new(@project, @store, lambda { |src| action_checked?(src) },
+                             lambda { |name, v| change_preference(name, v) })
+    end
+
+    def update_prefs
+      return if @prefs.update.nil?
+      @prefs = nil
+      @overlays.each { |v| v.refresh(@store) }
+    end
+
+    # Whether a button's action shows as selected: a toggle that is on, or a
+    # Preference at its current value.
+    def action_checked?(src)
+      Renpy.screen_actions(src).any? do |name, args|
+        next false if args.nil?
+        case name
+        when "Skip" then @skip_on == true
+        when "Preference"
+          pname = Renpy.literal_of(args[0].to_s)
+          if pname == "auto-forward"
+            @auto
+          else
+            v = args.size > 1 ? Renpy::Expr.value(args[1], @store) : nil
+            Renpy.preference_selected?(@store, pname, v)
+          end
+        else false
+        end
+      end
+    end
+
+    # One Preference(name, value): auto-forward is this run's, the rest the
+    # player's persistent settings, applied to text, skip and audio at once.
+    def change_preference(name, value)
+      if name == "auto-forward"
+        @auto = value == "toggle" ? !@auto : value == "enable"
+        @auto_wait = nil
+        $stderr.puts "[RENPY-AUTO] #{@auto ? 'on' : 'off'}"
+        return true
+      end
+      r = Renpy.apply_preference(@store, @project.dir, name, value)
+      @auto_wait = nil
+      follow_music_volume if r == "music"
+      r != false
+    end
+
+    # The playing track at the music mixer's new volume.
+    def follow_music_volume
+      return if @music.nil?
+      @music_vol = audio_volume("music", @music_rel)
+      RGSS::Audio.bgm_volume(@music_vol)
+      @music = [@music[0], @music_vol]
+    end
+
+    # preferences.set_volume(mixer, volume) / set_mixer from a script line.
+    def run_pref_volume_call(arg_src)
+      pos, kw = Renpy.screen_arg_values(arg_src, @store)
+      mixer = pos[0] || kw["mixer"]
+      v = pos[1] || kw["volume"]
+      if !mixer.is_a?(String) || !v.is_a?(Numeric)
+        $stderr.puts "[RENPY-PREFS] set_volume(#{arg_src}): needs a mixer name and a number"
+        return
+      end
+      mixer = "sfx" if mixer == "sound"
+      Renpy.set_pref_volume(@store, @project.dir, mixer, v)
+      follow_music_volume if mixer == "music"
+    end
+
+    # A script's `preferences.field = v` becomes the player's value, as the
+    # preferences object is persistent in Ren'Py.
+    def pref_assigned(name)
+      field = name["preferences.".size, name.size]
+      Renpy.set_pref(@store, @project.dir, field, @store[name]) if Renpy::PREF_FIELDS.include?(field)
     end
   end
 end

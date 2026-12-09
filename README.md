@@ -988,7 +988,16 @@
   `Image()` ones keep their size. `font`, `gui.text_font` and `{font=}` load
   a TTF from `game/`. `config.overlay_screens` (the template's
   `quick_menu`) show with the say window; their Back, History, Skip, Auto,
-  Save, Q.Save and Q.Load buttons work with the mouse.
+  Save, Q.Save, Q.Load and Prefs buttons work with the mouse (hover uses
+  `hover_color`), or with left/right and confirm at a line.
+- Preferences: `ShowMenu("preferences")` (the quick menu, the title, or the
+  Preferences row after the save slots that cancel at a line opens) shows the
+  game's `screen preferences` when it is supported, else a built-in one:
+  display (no fullscreen; logged), unseen-text and after-choices skipping,
+  and bars for text speed, auto-forward time and music/sound/voice volume.
+  Values (also `preferences.x = ...` and `preferences.set_volume()`) are kept
+  in `save/persistent`, are not rolled back, and apply at once. Skipping stops
+  at lines never seen (`save/seen`) unless unseen text is skipped too.
 - Labels take parameters (`label greet(name, polite=True):`, bound for the
   call and restored at its return, also after a rollback or a load); `call`/`jump expression`, `call ... from`,
   menu captions, `menu name:` and local labels (`label .x:`, `jump .x`) work.
