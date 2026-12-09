@@ -122,6 +122,10 @@ elif [ "$MODE" = "choice" ]; then
   # renpy.pause inside a python for loop waits each pass; renpy.say under if.
   [ "$(echo "$OUT" | grep -c '\[RENPY-PAUSE\] renpy.pause(0.05) 3 frames')" -ge 2 ] || { echo "boot_check: nested renpy.pause did not wait per pass; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Eileen: Paused 2 beats in a python loop.' || { echo "boot_check: nested renpy.say missing; full output:"; echo "$OUT"; exit 1; }
+  # A wait inside a generator body and a renpy.pause on a function's local.
+  echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Eileen: Said inside a generator.' || { echo "boot_check: renpy.say in a generator did not wait; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-PAUSE] renpy.pause(k) 3 frames' || { echo "boot_check: renpy.pause on a local not run; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Eileen: Heard one, two.' || { echo "boot_check: generator joined after its wait missing; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-PAUSE\] click until confirm' || { echo "boot_check: click pause not started; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-WINDOW\] hide' || { echo "boot_check: window hide not logged; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-WINDOW\] auto' || { echo "boot_check: window auto not logged; full output:"; echo "$OUT"; exit 1; }

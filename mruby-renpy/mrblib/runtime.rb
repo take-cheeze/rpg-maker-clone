@@ -488,8 +488,8 @@ class RenpyVN
     # whether a pause started; a zero delay does not stop the script. A
     # hard pause ignores confirm; with no delay it could never end, so
     # confirm still does.
-    def run_pause(arg, label, hard = false)
-      frames = pause_frames(arg)
+    def run_pause(arg, label, hard = false, scope = @store)
+      frames = pause_frames(arg, scope)
       if !frames.nil? && frames <= 0
         $stderr.puts "[RENPY-PAUSE] #{label} (instant)"
         return false
@@ -505,12 +505,12 @@ class RenpyVN
 
     # Delay seconds as frames; nil (confirm only) for no delay or a value
     # that is not a number, which is logged.
-    def pause_frames(arg)
+    def pause_frames(arg, scope = @store)
       src = arg.to_s.strip
       return nil if src.empty? || src == "None"
       f = Renpy.transition_frames(src)
       return f unless f.nil?
-      v = Renpy::Expr.value(src, @store)
+      v = Renpy::Expr.value(src, scope)
       return (v.to_f * Renpy::TRANSITION_FPS).round.to_i if v.is_a?(Numeric)
       $stderr.puts "[RENPY-PAUSE] delay #{src} is #{Renpy::Expr.repr(v)}, not a number; waiting for confirm"
       nil
@@ -520,12 +520,14 @@ class RenpyVN
     def update_pause
       if !@pause_hard && (RGSS::Input.trigger?(RGSS::Input::C) || Pointer.click?)
         $stderr.puts "[RENPY-PAUSE] confirmed#{@pause_left.nil? ? '' : " at #{@pause_total - @pause_left}/#{@pause_total}"}"
+        @py_result = true
       elsif @pause_left.nil?
         return
       else
         @pause_left -= 1
         return if @pause_left > 0
         $stderr.puts "[RENPY-PAUSE] done at #{@pause_total}/#{@pause_total}"
+        @py_result = false
       end
       @pausing = false
       advance
@@ -1077,16 +1079,22 @@ class RenpyVN
 
     # Python lines as a Renpy::PyTask: its renpy.pause, renpy.say,
     # transition and audio calls (python_hook), at any depth of if/for/
-    # while/def, run by the interpreter; one that waits pauses the block
-    # in @py_task for step to resume. True while it waits.
+    # while/def or inside an expression, run by the interpreter; one that
+    # waits pauses the block in @py_task for step to resume. True while it
+    # waits.
     def run_block_lines(lines)
-      @py_task = Renpy::PyTask.new(lines, @store, lambda { |text| python_hook(text) })
+      @py_task = Renpy::PyTask.new(lines, @store, lambda { |text, scope| python_hook(text, scope) })
+      @py_result = nil
       resume_python
     end
 
+    # @py_result: what the call the block waited at returns (renpy.pause:
+    # whether the player ended it).
     def resume_python
       task = @py_task
-      waiting = task.resume
+      result = @py_result
+      @py_result = nil
+      waiting = task.resume(result)
       names = task.assigned.uniq
       task.assigned.clear
       names.each do |name|
@@ -1097,27 +1105,28 @@ class RenpyVN
       waiting
     end
 
-    # The interpreter's handler for one Python line, true when it waits;
-    # nil for a line Renpy::Python runs.
-    def python_hook(text)
+    # The interpreter's handler for one Python call, true when it waits;
+    # nil for one Renpy::Python runs. Its arguments read against scope, the
+    # store or the calling function's locals.
+    def python_hook(text, scope = @store)
       if (m = text.match(/\Arenpy\.pause\((.*)\)\z/m))
-        return lambda { run_pause(renpy_pause_arg(m[1]), "renpy.pause(#{m[1]})", renpy_pause_hard?(m[1])) }
+        return lambda { run_pause(renpy_pause_arg(m[1]), "renpy.pause(#{m[1]})", renpy_pause_hard?(m[1]), scope) }
       end
       if (m = text.match(/\Arenpy\.say\((.*)\)\z/m))
-        return lambda { python_say(Renpy.split_args(m[1])) }
+        return lambda { python_say(Renpy.split_args(m[1]), scope) }
       end
       call = Renpy.transition_call(text)
       return lambda { run_transition_call(call) } unless call.nil?
       if (m = text.match(/\A_?preferences\.set_(?:volume|mixer)\((.*)\)\z/m))
         return lambda do
-          run_pref_volume_call(m[1])
+          run_pref_volume_call(m[1], scope)
           false
         end
       end
       audio = Renpy.audio_call(text)
       unless audio.nil?
         return lambda do
-          run_audio_call(audio)
+          run_audio_call(audio, scope)
           false
         end
       end
@@ -1126,15 +1135,15 @@ class RenpyVN
 
     # renpy.say(who, what): who a character's name, a string or None; the
     # line shows as a say statement's would. True while it waits.
-    def python_say(args)
+    def python_say(args, scope = @store)
       if args.size < 2
         $stderr.puts "[RENPY-PY] skipped: renpy.say(#{args.join(', ')}) (needs who and what)"
         return false
       end
       who = args[0].sub(/\Awho\s*=\s*/, "")
-      what = Renpy::Expr.to_str(Renpy::Expr.value(args[1].sub(/\Awhat\s*=\s*/, ""), @store))
+      what = Renpy::Expr.to_str(Renpy::Expr.value(args[1].sub(/\Awhat\s*=\s*/, ""), scope))
       @side_words = nil
-      show_say(speaker_of(who == "None" ? nil : who), Renpy.interpolate(what, @store))
+      show_say(speaker_of(who == "None" ? nil : who), Renpy.interpolate(what, scope))
       @waiting
     end
 
