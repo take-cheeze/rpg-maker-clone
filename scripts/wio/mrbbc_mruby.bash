@@ -218,7 +218,12 @@ rm -f "$wio_out/lib/libmruby.a"
 
 # 8. Populate include/ with mruby_compat headers + mrbrt.h (needed by mruby_types.h).
 cp -r "$compat"/* "$wio_out/include/"
-cp "$rt/mrbrt.h" "$wio_out/include/"
+# The firmware's own sources include these headers without the -D flags above: the staged mrbrt.h pins the value layout and
+# the collector mode the library was built with, or the two halves disagree on MV's size.
+{
+  printf '#ifndef MRBBC_VALUE\n#define MRBBC_VALUE 4\n#endif\n#ifndef MRBBC_GC_CONSERVATIVE\n#define MRBBC_GC_CONSERVATIVE 1\n#endif\n'
+  cat "$rt/mrbrt.h"
+} > "$wio_out/include/mrbrt.h"
 # Adjust relative includes ("../mrbrt.h" -> "mrbrt.h") in the staged copy.
 sed -i 's|#include "../mrbrt.h"|#include "mrbrt.h"|' "$wio_out/include"/*.h
 echo "mrbbc wio libmruby.a built: $wio_out/lib/libmruby.a"
