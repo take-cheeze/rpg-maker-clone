@@ -21,7 +21,7 @@ module Renpy
     # Structure only: no statement of their own in the source.
     SILENT = %w[Pass PostUserStatement EndTranslate].freeze
 
-    attr_reader :stmts, :labels, :defines, :defaults, :images, :unknowns, :transforms, :screens
+    attr_reader :stmts, :labels, :defines, :defaults, :images, :unknowns, :transforms, :screens, :styles
 
     def self.load(bytes, name)
       new(read_ast(bytes, name), name)
@@ -73,10 +73,18 @@ module Renpy
       @unknowns = []
       @transforms = {}
       @screens = {}
-      emit_block(nodes, 0)
+      @styles = {}
+      emit_block(file_body(nodes), 0)
     end
 
     private
+
+    # Ren'Py's parser ends every file's node list with a Return of its own
+    # (renpy/parser.py parse); the source has no such statement.
+    def file_body(nodes)
+      return nodes unless nodes.is_a?(Array) && node?(nodes.last, "Return") && nodes.last["expression"].nil?
+      nodes[0...-1]
+    end
 
     # A menu's say caption compiles to Say(interact=False) just before the
     # Menu; it goes back inside the menu, where the source has it. A run of
@@ -92,6 +100,12 @@ module Renpy
           i += 2
           next
         end
+        trans = paired_with(nodes, i)
+        unless trans.nil?
+          emit_node(nxt, indent, " with #{trans}")
+          i += 3
+          next
+        end
         if node?(n, "TranslateString")
           lang = str(n["language"])
           i += 1 while i + 1 < nodes.size && node?(nodes[i + 1], "TranslateString") && str(nodes[i + 1]["language"]) == lang
@@ -101,6 +115,22 @@ module Renpy
         end
         i += 1
       end
+    end
+
+    # `show x with d` compiles to With(None, paired=d), Show, With(d); it
+    # reads back as the one statement the source has. d, or nil.
+    def paired_with(nodes, i)
+      n = nodes[i]
+      return nil unless node?(n, "With") && !n["paired"].nil?
+      img = nodes[i + 1]
+      last = nodes[i + 2]
+      return nil unless img.is_a?(PyObject) && %w[Show Scene Hide].include?(img.short) && img["imspec"].is_a?(Array)
+      return nil unless node?(last, "With") && last["paired"].nil? && str(last["expr"]) == str(n["paired"])
+      str(n["paired"])
+    end
+
+    def with_text(text, suffix)
+      text.nil? ? nil : text + suffix
     end
 
     def node?(n, short)
@@ -124,7 +154,8 @@ module Renpy
       end
     end
 
-    def emit_node(n, indent)
+    # suffix: a paired `with` clause to append to a show / scene / hide.
+    def emit_node(n, indent, suffix = "")
       unless n.is_a?(PyObject)
         add(:unknown, indent, "not an AST node (#{n.class})", nil, nil)
         return
@@ -151,19 +182,21 @@ module Renpy
       when "Scene"
         spec = n["imspec"]
         text = spec.nil? ? nil : imspec_text(spec)
-        add(:scene, indent, text, nil, n)
+        add(:scene, indent, with_text(text, suffix), nil, n)
         add(:unknown, indent, "scene #{text}: (ATL)", nil, n) unless n["atl"].nil?
       when "Show"
-        emit_show(n, indent)
+        emit_show(n, indent, suffix)
       when "Transform"
         emit_transform(n, indent)
       when "Screen"
         emit_screen(n, indent)
+      when "Style"
+        emit_style(n)
       when "Hide"
-        add(:hide, indent, imspec_text(n["imspec"]), nil, n)
+        add(:hide, indent, with_text(imspec_text(n["imspec"]), suffix), nil, n)
       when "With"
-        # `show x with d` compiles to With(None, paired=d), Show, With(d):
-        # the paired one is bookkeeping, the trailing one the transition.
+        # A paired one paired_with did not fold is bookkeeping; the trailing
+        # one is the transition.
         add(:with, indent, str(n["expr"]), nil, n) if n["paired"].nil?
       when "Python"
         emit_python(n, indent, n["hide"] ? "python hide" : "python", true)
@@ -208,12 +241,16 @@ module Renpy
     # choice's condition other than True rides in `who`.
     def emit_menu(n, indent, caption = nil)
       add(:menu, indent, nil, nil, n)
+      add(:unknown, indent + STEP, "set #{str(n['set'])}", nil, n) unless n["set"].nil?
+      add(:unknown, indent, "menu arguments (#{args_text(n['arguments'])})", nil, n) unless n["arguments"].nil?
       add(:say, indent + STEP, str(caption["what"]), str(caption["who"]), caption) unless caption.nil?
       items = n["items"]
       return unless items.is_a?(Array)
-      items.each do |item|
+      item_args = list(n["item_arguments"])
+      items.each_with_index do |item, i|
         next unless item.is_a?(Array)
         label = str(item[0])
+        add(:unknown, indent + STEP, "#{label.inspect} (#{args_text(item_args[i])}): arguments not read", nil, n) unless item_args[i].nil?
         if item[2].nil?
           add(:say, indent + STEP, label, nil, n)
         else
@@ -236,41 +273,76 @@ module Renpy
       add(kind, indent, target, args, n)
     end
 
-    # ParameterInfo (parameters: [(name, default)], extrapos, extrakw) or
-    # the newer Signature (parameters: {name: Parameter(name, kind,
-    # default)}) back to the source's parameter list; nil without one.
+    # Signature (8.2+: parameters {name: Parameter(name, kind, default)})
+    # or ParameterInfo (parameters [(name, default)], positional, extrapos,
+    # extrakw) back to the source's parameter list; nil without one.
     def params_text(info)
       return nil unless info.is_a?(PyObject)
-      list = info["parameters"]
-      list = list.values if list.is_a?(Hash)
+      ps = info["parameters"]
+      return signature_text(ps.values) if ps.is_a?(Hash)
+      # ParameterInfo lists keyword-only parameters among the rest: those
+      # missing from `positional` go after the * (or *extrapos).
+      pos = info["positional"]
       parts = []
-      (list.is_a?(Array) ? list : []).each do |p|
-        if p.is_a?(Array)
-          name = str(p[0])
-          default = p[1]
-        elsif p.is_a?(PyObject)
-          name = str(p["name"])
-          default = p["default"]
-          name = "*#{name}" if p["kind"] == 2
-          name = "**#{name}" if p["kind"] == 4
-        else
-          next
-        end
-        parts.push(default.nil? ? name : "#{name}=#{str(default)}")
+      kwonly = []
+      list(ps).each do |p|
+        next unless p.is_a?(Array)
+        text = p[1].nil? ? str(p[0]) : "#{str(p[0])}=#{str(p[1])}"
+        (!pos.is_a?(Array) || pos.include?(str(p[0])) ? parts : kwonly).push(text)
       end
-      parts.push("*#{str(info['extrapos'])}") unless info["extrapos"].nil?
+      extra = info["extrapos"]
+      parts.push("*#{str(extra)}") unless extra.nil?
+      parts.push("*") if extra.nil? && !kwonly.empty?
+      parts.concat(kwonly)
       parts.push("**#{str(info['extrakw'])}") unless info["extrakw"].nil?
       parts.join(", ")
     end
 
-    # ArgumentInfo (arguments: [(name or None, expr)]) back to source.
+    # Parameter.kind is inspect's: 0 positional-only, 2 *args, 3
+    # keyword-only, 4 **kwargs; the source marks 0 and 3 with / and *.
+    def signature_text(params)
+      parts = []
+      prev = nil
+      params.each do |p|
+        next unless p.is_a?(PyObject)
+        kind = p["kind"]
+        parts.push("/") if prev == 0 && kind != 0
+        parts.push("*") if kind == 3 && prev != 2 && prev != 3
+        prev = kind
+        name = str(p["name"])
+        name = "*#{name}" if kind == 2
+        name = "**#{name}" if kind == 4
+        parts.push(p["default"].nil? ? name : "#{name}=#{str(p['default'])}")
+      end
+      parts.push("/") if prev == 0
+      parts.join(", ")
+    end
+
+    # ArgumentInfo (arguments: [(name or None, expr)]) back to source; the
+    # * and ** arguments are flagged by index (8.x starred_indexes /
+    # doublestarred_indexes) or held apart (7.x extrapos / extrakw).
     def args_text(info)
       return nil unless info.is_a?(PyObject)
-      list = info["arguments"]
-      return nil unless list.is_a?(Array)
-      list.map do |a|
-        a.is_a?(Array) && !a[0].nil? ? "#{str(a[0])}=#{str(a[1])}" : str(a.is_a?(Array) ? a[1] : a).to_s
-      end.join(", ")
+      args = info["arguments"]
+      return nil unless args.is_a?(Array)
+      star = list(info["starred_indexes"])
+      dstar = list(info["doublestarred_indexes"])
+      parts = []
+      args.each_with_index do |a, i|
+        text = str(a.is_a?(Array) ? a[1] : a).to_s
+        if star.include?(i)
+          parts.push("*#{text}")
+        elsif dstar.include?(i)
+          parts.push("**#{text}")
+        elsif a.is_a?(Array) && !a[0].nil?
+          parts.push("#{str(a[0])}=#{text}")
+        else
+          parts.push(text)
+        end
+      end
+      parts.push("*#{str(info['extrapos'])}") unless info["extrapos"].nil?
+      parts.push("**#{str(info['extrakw'])}") unless info["extrakw"].nil?
+      parts.join(", ")
     end
 
     # Ren'Py compiles `else:` to a last entry whose condition is "True";
@@ -301,7 +373,7 @@ module Renpy
       lines = source_of(n["code"]).to_s.split("\n").reject do |l|
         l.strip.empty? || l.strip.start_with?("#")
       end
-      if dollar && lines.size == 1
+      if dollar && lines.size == 1 && !n["hide"] && store_suffix(n).empty?
         # Classified as the `$` line it was, so assignments run.
         Script.parse("$ #{lines[0].strip}", @name).stmts.each { |s| add(s.kind, indent, s.text, s.who, n) }
         return
@@ -374,8 +446,8 @@ module Renpy
     end
 
     # A `show ...:` block is keyed "file:line" in #transforms, as Script does.
-    def emit_show(n, indent)
-      text = imspec_text(n["imspec"])
+    def emit_show(n, indent, suffix = "")
+      text = with_text(imspec_text(n["imspec"]), suffix)
       unless node?(n["atl"], "RawBlock")
         add(:show, indent, text, nil, n)
         return
@@ -392,6 +464,8 @@ module Renpy
         return
       end
       add(:transform, indent, name, nil, n)
+      params = params_text(n["parameters"])
+      @unknowns.push([@name, line_of(n), "transform #{name}(#{params}): parameters not read"]) unless params.nil?
       store_atl(name, n["atl"], line_of(n))
     end
 
@@ -416,8 +490,9 @@ module Renpy
           out.push([ln, indent, text])
         else
           text.each do |opener, b|
-            out.push([ln, indent, "#{opener}:"])
-            atl_lines(b, indent + STEP, ln, out) if node?(b, "RawBlock")
+            bl = loc_line(b, ln)
+            out.push([bl, indent, "#{opener}:"])
+            atl_lines(b, indent + STEP, bl, out) if node?(b, "RawBlock")
           end
         end
       end
@@ -443,7 +518,9 @@ module Renpy
         list(st["choices"]).map { |c| [str(c[0]) == "1.0" ? "choice" : "choice #{str(c[0])}", c[1]] }
       when "RawOn"
         h = st["handlers"]
-        h.is_a?(Hash) ? h.keys.map { |k| ["on #{str(k)}", h[k]] } : nil
+        # A Ren'Py 7 (Python 2) dict pickles unordered; the blocks' lines
+        # give back the source order.
+        h.is_a?(Hash) ? h.keys.map { |k| ["on #{str(k)}", h[k]] }.sort_by { |_, b| loc_line(b, 0) } : nil
       end
     end
 
@@ -483,8 +560,12 @@ module Renpy
       ln = line_of(n)
       name = s.is_a?(PyObject) ? str(s["name"]) : nil
       lines = []
+      params = nil
       if name.is_a?(String) && s.short == "SLScreen"
+        # tag is the one screen property kept only as an attribute.
+        lines.push([ln, STEP, "tag #{str(s['tag'])}"]) unless s["tag"].nil?
         sl_children(s, STEP, ln, lines)
+        params = params_text(s["parameters"])
       elsif name.is_a?(String) && s.short == "ScreenLangScreen" && source_of(s["code"]).is_a?(String)
         source_of(s["code"]).split("\n").each_with_index do |l, i|
           t = l.strip
@@ -494,16 +575,60 @@ module Renpy
         add(:unknown, indent, describe(n), nil, n)
         return
       end
-      @screens[name] = Renpy.parse_screen(name, ln, lines)
+      @screens[name] = Renpy.parse_screen(name, ln, lines, params)
+    end
+
+    # renpy.ast.Style back to `style` statement words for Renpy.style_statement,
+    # so compiled and source styles share one reader. Ren'Py applies clear,
+    # take and del before the properties, as the words do here.
+    def emit_style(n)
+      name = str(n["style_name"])
+      ln = line_of(n)
+      if name.nil?
+        @unknowns.push([@name, ln, describe(n)])
+        return
+      end
+      words = []
+      words.push("is #{str(n['parent'])}") unless n["parent"].nil?
+      words.push("clear") if n["clear"] == true
+      words.push("take #{str(n['take'])}") unless n["take"].nil?
+      words.push("variant #{sl_value(n['variant'])}") unless n["variant"].nil?
+      list(n["delattr"]).each { |a| @unknowns.push([@name, ln, "style #{name}: del #{str(a)}"]) }
+      props = n["properties"]
+      # A Ren'Py 7 (Python 2) dict is unordered; PyExpr's line restores the
+      # statement order a later property may depend on.
+      keys = props.is_a?(Hash) ? props.keys : []
+      keys = keys.each_with_index.sort_by { |k, i| [expr_line(props[k]), i] }.map(&:first)
+      keys.each { |k| words.push("#{str(k)} #{sl_value(props[k])}") }
+      Renpy.style_statement(@styles, name, "", words).each { |u| @unknowns.push([@name, ln, u]) }
+    end
+
+    # A PyExpr's source line (NEWOBJ args (text, filename, line, ...)), or 0.
+    def expr_line(v)
+      ln = v.is_a?(PyObject) ? v.args[2] : nil
+      ln.is_a?(Integer) ? ln : 0
     end
 
     # A block's keyword properties go one per line, as the source may have
     # them, then its children.
     def sl_children(node, indent, line, out)
+      sl_children_from(node, indent, line, out, 0)
+    end
+
+    # skip: leading children that are parse bookkeeping (sl_unpack). A
+    # keyword named like a screen statement is left to sl_open's head line.
+    def sl_children_from(node, indent, line, out, skip)
       list(node["keyword"]).each do |kv|
-        out.push([line, indent, "#{str(kv[0])} #{sl_value(kv[1])}"]) if kv.is_a?(Array)
+        next unless kv.is_a?(Array) && !sl_statement_word?(kv)
+        out.push([line, indent, "#{str(kv[0])} #{sl_value(kv[1])}"])
       end
-      list(node["children"]).each { |c| sl_node(c, indent, line, out) }
+      list(node["children"])[skip..].each { |c| sl_node(c, indent, line, out) }
+    end
+
+    # `input default "x"` with the keyword on a line of its own would read
+    # as the `default` statement, so it stays on its displayable's line.
+    def sl_statement_word?(kv)
+      SCREEN_STATEMENTS.include?(str(kv[0]))
     end
 
     def sl_node(c, indent, line, out)
@@ -526,7 +651,7 @@ module Renpy
           sl_children(e[1], indent + STEP, bl, out) if e[1].is_a?(PyObject)
         end
       when "SLFor"
-        head = "for #{str(c['variable'])}"
+        head = "for #{sl_for_target(c)}"
         head += " index #{str(c['index_expression'])}" unless c["index_expression"].nil?
         sl_open("#{head} in #{str(c['expression'])}", c, indent, ln, out)
       when "SLUse"
@@ -556,9 +681,33 @@ module Renpy
     end
 
     def sl_open(head, c, indent, ln, out)
-      body = !list(c["keyword"]).empty? || !list(c["children"]).empty?
+      kws = list(c["keyword"]).select { |kv| kv.is_a?(Array) }
+      inline = kws.select { |kv| sl_statement_word?(kv) }
+      head = ([head] + inline.map { |kv| "#{str(kv[0])} #{sl_value(kv[1])}" }).join(" ")
+      body = kws.size > inline.size || !list(c["children"]).empty?
       out.push([ln, indent, body ? "#{head}:" : head])
-      sl_children(c, indent + STEP, ln, out) if body
+      return unless body
+      if c.short == "SLFor" && !sl_unpack(c).nil?
+        sl_children_from(c, indent + STEP, ln, out, 1)
+      else
+        sl_children(c, indent + STEP, ln, out)
+      end
+    end
+
+    # `for a, b in ...` is parsed as `for _sl2_i in ...` plus a first child
+    # SLPython "a, b = _sl2_i" (renpy/sl2/slparser.py ForParser); the
+    # pattern, or nil.
+    def sl_unpack(c)
+      return nil unless str(c["variable"]) == "_sl2_i"
+      first = list(c["children"])[0]
+      return nil unless node?(first, "SLPython")
+      src = source_of(first["code"]).to_s
+      m = src.match(/\A(.*?)\s*=\s*_sl2_i\s*\z/)
+      m.nil? ? nil : m[1]
+    end
+
+    def sl_for_target(c)
+      sl_unpack(c) || str(c["variable"])
     end
 
     # A value with a space at top level would split into two screen tokens;
@@ -581,6 +730,8 @@ module Renpy
     }.freeze
 
     def sl_word(c)
+      # Ren'Py 8 keeps the statement word; 7 has only the callable.
+      return c["name"] if c["name"].is_a?(String)
       d = c["displayable"]
       fn = d.is_a?(PyGlobal) ? d.name.split(".").last : str(d).to_s
       style = str(c["style"])

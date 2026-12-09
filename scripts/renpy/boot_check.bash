@@ -48,7 +48,7 @@ run_engine() {
     "--server-args=-screen 0 640x480x24" \
     "$BIN" --test_play "$@" --timeout_ms=6000 \
     --game_dir "$BED" 2>&1)" || RC=$?
-  echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-AT|RENPY-ATL|RENPY-WRAP|RENPY-OVERFLOW|RENPY-HIDE|RENPY-WITH|RENPY-MOVE|RENPY-SAVE|RENPY-CONTINUE|RENPY-LOAD|RENPY-SLOTS|RENPY-RESTORE|RENPY-NVL|RENPY-IF|RENPY-WHILE|RENPY-VAR|RENPY-PY|RENPY-PERSISTENT|RENPY-SPEAKER|RENPY-SCREEN|RENPY-PAUSE|RENPY-WINDOW|RENPY-TEXT|RENPY-IMAGE|RENPY-LABEL|RENPY-CALL|RENPY-MENU|RENPY-SIDE|RENPY-CPS' || true
+  echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-AT|RENPY-ATL|RENPY-WRAP|RENPY-OVERFLOW|RENPY-HIDE|RENPY-WITH|RENPY-MOVE|RENPY-SAVE|RENPY-CONTINUE|RENPY-LOAD|RENPY-SLOTS|RENPY-RESTORE|RENPY-NVL|RENPY-IF|RENPY-WHILE|RENPY-VAR|RENPY-PY|RENPY-PERSISTENT|RENPY-SPEAKER|RENPY-SCREEN|RENPY-PAUSE|RENPY-WINDOW|RENPY-TEXT|RENPY-IMAGE|RENPY-LABEL|RENPY-CALL|RENPY-MENU|RENPY-SIDE|RENPY-CPS|RENPY-INPUT|RENPY-STYLE' || true
 }
 
 if [ "$MODE" = "continue" ]; then
@@ -100,6 +100,12 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -qF '[RENPY-WITH] move linear 30 frames' || { echo "boot_check: move transition not started; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-MOVE] eileen 1280,688 -> 1256,688' || { echo "boot_check: moveinright did not enter from the edge; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-WITH] crop wipeleft 60 frames' || { echo "boot_check: wipeleft not started; full output:"; echo "$OUT"; exit 1; }
+  # pixellate, then a MultipleTransition through a white Solid whose first
+  # phase is the `define`d slowdissolve (the probe's tap skips the rest).
+  echo "$OUT" | grep -qF '[RENPY-WITH] pixellate 5 steps 60 frames' || { echo "boot_check: pixellate not started; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-WITH] multiple 2 phases 90 frames' || { echo "boot_check: MultipleTransition not started; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-WITH] multiple: scene Solid("#fff")' || { echo "boot_check: MultipleTransition scene not drawn; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-WITH] dissolve 60 frames (slowdissolve)' || { echo "boot_check: MultipleTransition phase not resolved through define; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-WRAP\] [2-9] rows' || { echo "boot_check: long line not wrapped; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-OVERFLOW\] page 2/2' || { echo "boot_check: overlong line not paged; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-HIDE\] eileen' || { echo "boot_check: sprite not hidden on the way to the menu; full output:"; echo "$OUT"; exit 1; }
@@ -139,6 +145,8 @@ elif [ "$MODE" = "choice" ]; then
   # skips a duplicate, and a generator expression sorted for [bag.summary()].
   echo "$OUT" | grep -qF "[RENPY-DIALOGUE] Eileen: Eileen's bag: KEY, MAP." || { echo "boot_check: python class result missing; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-PY] except ValueError:' || { echo "boot_check: python except not logged; full output:"; echo "$OUT"; exit 1; }
+  # An f-string with a :.2f spec, % formatting and a [::-1] step slice.
+  echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Eileen: Pouch: 2 items, 2.50 each (neelie).' || { echo "boot_check: f-string/% format result missing; full output:"; echo "$OUT"; exit 1; }
   # Speakers: extend appends to Eileen's line, an NVL-kind character fills
   # the NVL page outside `nvl show`, a string speaker and centered resolve.
   echo "$OUT" | grep -q '\[RENPY-DIALOGUE\] Eileen: Tagged .* wait\. And more\.' || { echo "boot_check: extend not appended; full output:"; echo "$OUT"; exit 1; }
@@ -156,10 +164,19 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -q '\[RENPY-SCREEN\] action Return(1)' || { echo "boot_check: screen Return not run; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-DIALOGUE\] Eileen: Screen returned 1, mood happy\.' || { echo "boot_check: screen result not in the store; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-SCREEN\] hide hud' || { echo "boot_check: screen not hidden; full output:"; echo "$OUT"; exit 1; }
+  # renpy.input has no text entry: its default comes back. The extras
+  # screen's on "show", input and `at` ATL are run or logged as accepted.
+  echo "$OUT" | grep -qF "[RENPY-INPUT] renpy.input('Your name?'): no text entry; returns 'Player'" || { echo "boot_check: renpy.input default not returned; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Eileen: Hello, Player.' || { echo "boot_check: renpy.input result not in the store; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: on "show"' || { echo "boot_check: on show not run; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: input: no text entry on this backend; shows "Player"' || { echo "boot_check: screen input not drawn; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: at fade_in: animated ATL; drawn at its end' || { echo "boot_check: screen at transform not applied; full output:"; echo "$OUT"; exit 1; }
   # The bed's own choice and say screens: the menu draws through the
   # former, the dialogue window takes its place and size from the latter.
   echo "$OUT" | grep -qF "[RENPY-SCREEN] choice: 2 options through the game's screen" || { echo "boot_check: choice screen not used; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF "[RENPY-SCREEN] say: window 40,520 1200x200 from the game's screen" || { echo "boot_check: say screen not used; full output:"; echo "$OUT"; exit 1; }
+  # Both place their window and box through `style` statements and gui.* defines.
+  echo "$OUT" | grep -qF "[RENPY-STYLE] choice: styles choice_button_text, choice_vbox" || { echo "boot_check: choice styles not applied; full output:"; echo "$OUT"; exit 1; }
   # Script features: a Solid background, a parameterised call whose binding
   # is undone at return, the menu's say caption, a side image and a skipped
   # translate block.
