@@ -89,7 +89,9 @@ class RenpyVN
   def play_title_music
     file = Renpy.title_music(@project)
     return if file.nil?
-    RGSS::Audio.bgm_play(Renpy.audio_path(@project.dir, file), 100)
+    prefs = {}
+    Renpy.load_persistent(@project.dir, prefs)
+    RGSS::Audio.bgm_play(Renpy.audio_path(@project.dir, file), (Renpy.pref_volume(prefs, "music") * 100).round)
     $stderr.puts "[RENPY-AUDIO] title music -> #{file}"
   end
 
@@ -158,9 +160,11 @@ class RenpyVN
       files
     end
 
-    # Volume clause times the channel's set_volume, as an RGSS 0..100.
+    # Volume clause times the channel's set_volume and its mixer's
+    # preference, as an RGSS 0..100.
     def audio_volume(channel, rel)
-      ((rel || 1.0) * (@chan_volume[channel] || 1.0) * 100).round
+      mix = Renpy.pref_volume(@store, Renpy.mixer_of(channel))
+      ((rel || 1.0) * (@chan_volume[channel] || 1.0) * mix * 100).round
     end
 
     def audio_play(channel, files, opts)

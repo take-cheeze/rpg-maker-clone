@@ -125,6 +125,7 @@ label start:
     window auto
     play sound audio/beep.wav
     stop sound
+    $ preferences.set_volume("music", 0.8)
     play music ["audio/beep.wav", "audio/beep.wav"] fadein 0.5
     stop music fadeout 1.0
     scene bg black with wipeleft

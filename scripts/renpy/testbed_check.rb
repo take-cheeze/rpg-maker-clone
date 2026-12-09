@@ -1240,6 +1240,11 @@ Dir.mktmpdir do |tmp|
   log = frames.call(1)
   cps_errors.push "auto forward #{log.inspect}" unless said.call(log) == ["skipped line"]
   key.call(RGSS::Input::A)
+  # An unseen line stops a skip until the player skips unseen text too.
+  log = key.call(RGSS::Input::CTRL)
+  cps_errors.push "unseen skipped #{log.inspect}" unless log.include?("[RENPY-SKIP] stops at unseen text") &&
+                                                         said.call(log).empty?
+  quietly { scene.send(:change_preference, "skip", "all") }
   log = key.call(RGSS::Input::CTRL)
   cps_errors.push "skip #{log.inspect}" unless said.call(log) == ["end"] && log.include?("[RENPY-CPS] shown at once")
   if cps_errors.empty?
@@ -2238,7 +2243,9 @@ Dir.mktmpdir do |tmp|
   menu = nil
   log = quietly do
     menu = RenpyVN.game_main_menu(Renpy::Project.new(tmp), ->(_l) { started = true }, ->(_s) {})
-    [RGSS::Input::DOWN, RGSS::Input::C, RGSS::Input::B, RGSS::Input::UP, RGSS::Input::C].each do |k|
+    # Prefs opens the preferences screen, whose Return leads; then Load, Start.
+    [RGSS::Input::C, RGSS::Input::C, RGSS::Input::DOWN, RGSS::Input::DOWN, RGSS::Input::C, RGSS::Input::B,
+     RGSS::Input::UP, RGSS::Input::C].each do |k|
       RGSS::Input.key = k
       menu.update
       RGSS::Input.key = nil
@@ -2246,7 +2253,7 @@ Dir.mktmpdir do |tmp|
   end
   screen_errors.push "main_menu not started" unless started && menu.is_a?(RenpyVN::ScreenMenuScene)
   ["[RENPY-SCREEN] main_menu: the game's screen is the title",
-   '[RENPY-SCREEN] main_menu: action ShowMenu("preferences"): not supported here; button off',
+   '[RENPY-SCREEN] main_menu pick "Prefs"', "[RENPY-PREFS] open (built-in screen)", "[RENPY-PREFS] closed",
    '[RENPY-SCREEN] main_menu pick "Load"', "[RENPY-SLOTS] Load: 4 slots",
    '[RENPY-SCREEN] main_menu pick "Start"', "[RENPY-SCREEN] action Start()"].each do |want_line|
     screen_errors.push "main_menu log lacks #{want_line}" unless log.include?(want_line)
@@ -2613,7 +2620,7 @@ Dir.mktmpdir do |tmp|
     press.call(scene, RGSS::Input::C)
     said.concat(draws.select { |d| d[0] == :say })
     # Quick menu: Q.Save, Skip on and off, Auto, Back (rollback), Q.Load,
-    # History, then Prefs, which this backend does not run.
+    # History, then Prefs: the preferences screen, closed by cancel.
     click.call(scene, 730, 700)
     click.call(scene, 530, 700)
     click.call(scene, 530, 700)
@@ -2626,6 +2633,7 @@ Dir.mktmpdir do |tmp|
     click.call(scene, 660, 700)
     press.call(scene, RGSS::Input::B)
     click.call(scene, 890, 700)
+    press.call(scene, RGSS::Input::B)
     [RGSS::Input::C, RGSS::Input::DOWN, RGSS::Input::C, RGSS::Input::C].each do |k|
       press.call(scene, k)
     end
@@ -2645,8 +2653,8 @@ want_draws = [[245, 5, 62, 36, "Eileen", 0], [268, 50, 744, 28, "The template's 
               [268, 78, 744, 28, "it onto a second row of the box."]].map { |d| [:say] + d }
 style_errors.push "template say draws #{said.inspect}" unless said == want_draws
 ["[RENPY-SCREEN] say: window 0,535 1280x185, dialogue at 268,585 744 wide, 4 rows, from the game's screen",
- "[RENPY-SCREEN] overlay quick_menu: 7 buttons run here",
- "[RENPY-SCREEN] quick_menu: action ShowMenu('preferences'): not supported here; button off",
+ "[RENPY-SCREEN] overlay quick_menu: 8 buttons run here",
+ "[RENPY-SCREEN] quick_menu pick \"Prefs\"", "[RENPY-PREFS] open (built-in screen)", "[RENPY-PREFS] closed",
  "[RENPY-STYLE] font DejaVuSans.ttf: not in game/; default font",
  "[RENPY-SCREEN] quick_menu pick \"Q.Save\"", "[RENPY-SAVE] slot=5 pc=",
  "[RENPY-SKIP] on", "[RENPY-SKIP] off", "[RENPY-AUTO] on", "[RENPY-AUTO] off",
@@ -2656,13 +2664,130 @@ style_errors.push "template say draws #{said.inspect}" unless said == want_draws
  "[RENPY-DIALOGUE] Eileen: Right it is."].each do |want_line|
   style_errors.push "template play log lacks #{want_line}" unless log.include?(want_line)
 end
-style_errors.push "Prefs ran #{log.inspect}" if log.include?("pick \"Prefs\"")
 if style_errors.empty?
   puts "== styles"
   puts "  ok: style statements, inheritance, gui properties; the template's say/choice/main_menu at its geometry"
 else
   style_errors.each { |m| warn "  FAIL #{m}" }
   exit 1
+end
+
+# Preferences (controls.rb): the quick menu's keyboard focus and hover, the
+# built-in screen's toggles and bars, their effect on text speed and audio,
+# persistence past rollback and into a new run, the game menu's row and a
+# game's own `screen preferences`.
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    define e = Character("Eileen")
+    label start:
+        e "one"
+        e "two"
+        menu:
+            "Pick":
+                "picked"
+        "end"
+        return
+  RPY
+  File.write("#{tmp}/game/screens.rpy", <<~RPY)
+    screen quick_menu():
+        hbox:
+            xalign 0.5
+            yalign 1.0
+            textbutton "Back" action Rollback()
+            textbutton "Prefs" action ShowMenu("preferences")
+    init python:
+        config.overlay_screens.append("quick_menu")
+  RPY
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  press = lambda do |k|
+    quietly do
+      RGSS::Input.key = k
+      scene.update
+      RGSS::Input.key = nil
+    end
+  end
+  pref_errors = []
+  quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {}) }
+  quick = scene.instance_variable_get(:@overlays)[0]
+  press.call(nil)
+  press.call(RGSS::Input::RIGHT)
+  press.call(RGSS::Input::RIGHT)
+  pref_errors.push "key focus #{quick.instance_variable_get(:@focus).inspect}" unless quick.instance_variable_get(:@focus) == 1
+  log = press.call(RGSS::Input::C)
+  pref_errors.push "quick Prefs #{log.inspect}" unless log.include?('quick_menu pick "Prefs"') &&
+                                                       log.include?("[RENPY-PREFS] open (built-in screen)")
+  # Return, Window, Fullscreen, Unseen Text, After Choices, then the bars.
+  log = [RGSS::Input::DOWN, RGSS::Input::DOWN, RGSS::Input::C, RGSS::Input::DOWN, RGSS::Input::C,
+         RGSS::Input::DOWN, RGSS::Input::DOWN, RGSS::Input::LEFT, RGSS::Input::DOWN, RGSS::Input::RIGHT,
+         RGSS::Input::DOWN, RGSS::Input::LEFT].map { |k| press.call(k) }.join
+  ["display fullscreen: this display has no fullscreen mode", "[RENPY-PREFS] skip_unseen = True",
+   "[RENPY-PREFS] text_cps = 190", "[RENPY-PREFS] afm_time = 17", "[RENPY-PREFS] volumes = {'music': 0.9}"].each do |w|
+    pref_errors.push "prefs log lacks #{w}" unless log.include?(w)
+  end
+  log = press.call(RGSS::Input::B)
+  pref_errors.push "prefs close #{log.inspect}" unless log.include?("[RENPY-PREFS] closed") &&
+                                                      scene.instance_variable_get(:@prefs).nil?
+  pref_errors.push "text cps" unless scene.send(:text_cps, {}) == 190.0
+  pref_errors.push "music volume" unless scene.send(:audio_volume, "music", 0.5) == 45
+  pref_errors.push "skip unseen" unless scene.send(:skip_stops?) == false
+  disk = {}
+  quietly { Renpy.load_persistent(tmp, disk) }
+  pref_errors.push "persistent #{disk.inspect}" unless disk["persistent._preferences.text_cps"] == 190
+  press.call(RGSS::Input::C)
+  press.call(RGSS::Input::L)
+  store = scene.instance_variable_get(:@store)
+  pref_errors.push "rolled back prefs" unless Renpy.pref_text_cps(store) == 190 && Renpy.pref_afm_time(store) == 17
+  # Hover highlights the button under the pointer; moving off clears it.
+  back = quick.items.find { |it| it.text == "Back" }
+  RGSS::Input.mouse_x = back.x + 2
+  RGSS::Input.mouse_y = back.y + 2
+  RenpyVN::Pointer.poll
+  press.call(nil)
+  pref_errors.push "hover #{quick.instance_variable_get(:@focus).inspect}" unless quick.instance_variable_get(:@focus).zero?
+  RGSS::Input.mouse_x = 0
+  RGSS::Input.mouse_y = 0
+  RenpyVN::Pointer.poll
+  press.call(nil)
+  pref_errors.push "hover kept" unless quick.instance_variable_get(:@focus).nil?
+  RenpyVN::Pointer.poll
+  # The game menu (cancel at a line) offers Preferences after the slots.
+  press.call(RGSS::Input::B)
+  press.call(RGSS::Input::UP)
+  log = press.call(RGSS::Input::C)
+  pref_errors.push "game menu row #{log.inspect}" unless log.include?("[RENPY-PREFS] open")
+  press.call(RGSS::Input::B)
+  # Skipping goes on past a menu once "After Choices" is set.
+  quietly { scene.send(:change_preference, "after choices", "skip") }
+  scene.instance_variable_set(:@skip_on, true)
+  6.times { press.call(nil) }
+  pref_errors.push "after choices" unless scene.instance_variable_get(:@choices_win) &&
+                                          scene.instance_variable_get(:@skip_on)
+  # A new run reads the player's values back.
+  quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {}) }
+  pref_errors.push "next run" unless scene.send(:text_cps, {}) == 190.0
+  # A game's own screen, when the subset can run a preference in it.
+  File.write("#{tmp}/game/screens.rpy", <<~RPY)
+    screen preferences():
+        vbox:
+            textbutton "Done" action Return()
+            textbutton "Fast" action Preference("text speed", 0)
+  RPY
+  proj = Renpy::Project.new(tmp)
+  quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {}) }
+  log = quietly { scene.send(:open_preferences) }
+  log += [RGSS::Input::DOWN, RGSS::Input::C, RGSS::Input::UP, RGSS::Input::C].map { |k| press.call(k) }.join
+  ["[RENPY-PREFS] open (the game's screen)", "[RENPY-PREFS] text_cps = 0", "[RENPY-PREFS] closed"].each do |w|
+    pref_errors.push "game screen log lacks #{w}" unless log.include?(w)
+  end
+  if pref_errors.empty?
+    puts "== preferences"
+    puts "  ok: quick menu focus/hover, built-in and game screens, text/afm/volume/skip, persistence, game menu"
+  else
+    pref_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
 end
 
 # A genuine RPA-3.0 archive (scripts/renpy/gen_rpa_fixture.rb wrote it, byte

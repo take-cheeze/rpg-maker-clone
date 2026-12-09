@@ -1316,8 +1316,41 @@ assert "Renpy Image backgrounds, outlines, fonts and overlay screens" do
   assert_true RenpyVN::PlayScene.quick_runs?("QuickSave()")
   assert_true RenpyVN::PlayScene.quick_runs?("Preference(\"auto-forward\", \"toggle\")")
   assert_true RenpyVN::PlayScene.quick_runs?("ShowMenu('history')")
-  assert_false RenpyVN::PlayScene.quick_runs?("ShowMenu('preferences')")
+  assert_true RenpyVN::PlayScene.quick_runs?("ShowMenu('preferences')")
+  assert_false RenpyVN::PlayScene.quick_runs?("ShowMenu('about')")
   assert_equal Renpy::SAVE_SLOTS + 1, Renpy::QUICK_SLOT
+end
+
+assert "Renpy preferences: values, Preference actions and bars" do
+  store = { "preferences.text_cps" => 30, "config.default_afm_time" => 10 }
+  assert_equal 30, Renpy.pref_text_cps(store)
+  assert_equal 10, Renpy.pref_afm_time(store)
+  store["persistent._preferences.text_cps"] = 0
+  assert_equal 0, Renpy.pref_text_cps(store)
+  assert_equal 1.0, Renpy.pref_volume(store, "sfx")
+  store["persistent._preferences.volumes"] = { "sfx" => 0.5 }
+  assert_equal 0.5, Renpy.pref_volume(store, Renpy.mixer_of("sound"))
+  assert_equal "voice", Renpy.mixer_of("voice")
+  assert_true Renpy.unrolled?("persistent._preferences.volumes")
+  assert_false Renpy.unrolled?("persistent.runs")
+  assert_equal ["skip_unseen", true], Renpy.preference_target(store, "skip", "toggle")
+  assert_equal ["skip_after_choices", true], Renpy.preference_target(store, "after choices", "skip")
+  assert_equal ["fullscreen", false], Renpy.preference_target(store, "display", "window")
+  assert_equal ["volume:music", 0.3], Renpy.preference_target(store, "music volume", 0.3)
+  assert_nil Renpy.preference_target(store, "display", "any")
+  assert_nil Renpy.preference_target(store, "rollback side", "left")
+  assert_true Renpy.preference_selected?(store, "display", "window")
+  assert_false Renpy.preference_selected?(store, "skip", "toggle")
+  bar = Renpy.pref_bar("text speed", store)
+  assert_equal [200, 200, true], [bar[:value], bar[:range], bar[:max_is_zero]]
+  bar[:pref] = "text speed"
+  assert_equal "Preference('text speed', 0)", Renpy.screen_bar_action(bar, 10)
+  assert_equal "Preference('text speed', 190)", Renpy.screen_bar_action(bar, -10)
+  assert_equal 6, Renpy.auto_forward_frames("", 1)
+  assert_true RenpyVN::PrefsMenu.runs?('[Preference("skip", "toggle"), Return()]')
+  assert_false RenpyVN::PrefsMenu.runs?('ShowMenu("save")')
+  sc = RenpyVN::PrefsMenu.builtin_screen
+  assert_equal [], Renpy.screen_problems(sc, {})
 end
 
 # ---- Image attributes, layered and ATL images -------------------------------
