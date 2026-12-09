@@ -1274,6 +1274,33 @@ assert "Renpy audio clauses and calls" do
   assert_nil Renpy.audio_call("renpy.pause(1)")
 end
 
+assert "Renpy voice names, mutes, audio lengths and saved music" do
+  store = { "config.voice_filename_format" => "voice/{filename}.ogg", "persistent._voice_mute" => ["lucy"] }
+  assert_equal "voice/a1.ogg", Renpy.voice_file(store, "a1")
+  assert_equal "a1", Renpy.voice_file({}, "a1")
+  assert_true Renpy.voice_muted?(store, "lucy")
+  assert_false Renpy.voice_muted?(store, "eve")
+  assert_false Renpy.voice_muted?(store, nil)
+  assert_equal "lucy", Renpy.character_of('Character("L", voice_tag="lucy")')[:voice_tag]
+  le = lambda { |v, n| (0...n).map { |k| ((v >> (8 * k)) & 0xff).chr }.join }
+  wav = "RIFF" + le.call(36 + 1600, 4) + "WAVEfmt " + le.call(16, 4) + le.call(1, 2) + le.call(1, 2) +
+        le.call(16_000, 4) + le.call(32_000, 4) + le.call(2, 2) + le.call(16, 2) + "data" + le.call(1600, 4)
+  assert_equal 0.05, Renpy.wav_seconds(wav)
+  page = lambda { |granule, body| "OggS" + 0.chr + 0.chr + le.call(granule, 4) + le.call(0, 4) + ("\0" * 12) + 1.chr + body.size.chr + body }
+  vorbis = page.call(0, "\x01vorbis" + le.call(0, 4) + 1.chr + le.call(22_050, 4) + ("\0" * 14)) + page.call(44_100, "x" * 30)
+  assert_equal 2.0, Renpy.ogg_seconds(vorbis)
+  opus = page.call(0, "OpusHead" + 1.chr + 1.chr + le.call(312, 2) + le.call(48_000, 4) + ("\0" * 3)) + page.call(48_312, "x" * 30)
+  assert_equal 1.0, Renpy.ogg_seconds(opus)
+  assert_nil Renpy.ogg_seconds(page.call(0, "x" * 40))
+  m = { "files" => ["a.ogg", "b.ogg"], "track" => 1, "loop" => false, "queue" => ["c.ogg"], "queue_loop" => true,
+        "vol" => 80, "rel" => 0.8 }
+  lines = Renpy.save_music_lines(m)
+  assert_equal ["music=1:0:1:80:0.8", "mfile=a.ogg", "mfile=b.ogg", "mqueue=c.ogg"], lines
+  assert_equal m, Renpy.music_from_save(["1:0:1:80:0.8"], ["a.ogg", "b.ogg"], ["c.ogg"])
+  assert_nil Renpy.music_from_save(nil, nil, nil)
+  assert_nil Renpy.music_from_save(["x"], ["a.ogg"], nil)
+end
+
 assert "Renpy compose with wipes and moves, nested multiple, AlphaDissolve" do
   cmp = Renpy.transition_spec("ComposeTransition(slideleft, after=moveinright)")
   assert_equal "crop", cmp[:kind]

@@ -1,8 +1,10 @@
 # Audio statements and calls (renpy.org/doc/html/audio.html) over
 # RGSS::Audio: music is the BGM channel; sound and audio are SE, or BGS
-# when looping; voice is SE too, since RGSS has no voice channel. RGSS has
-# one stream per channel, so overlapping sounds, fades between tracks and
-# custom channels are logged, not honoured. Every action logs [RENPY-AUDIO].
+# when looping. Voice takes BGS, the one channel left (ME would pause the
+# BGM): BGS loops, so a voice whose length the file header gives is stopped
+# after one play, and any other voice falls back to SE. A looping sound and
+# a voice share BGS and cut each other off. Fades between tracks and custom
+# channels are logged, not honoured. Every action logs [RENPY-AUDIO].
 module Renpy
   # Statement options that take a value, and the bare ones.
   AUDIO_VALUE_OPTS = %w[fadein fadeout volume].freeze
@@ -72,6 +74,114 @@ module Renpy
     File.exist?(File.join(dir, "game", file)) ? "game/#{file}" : file
   end
 
+  # config.voice_filename_format ("{filename}" by default) applied to a
+  # `voice` statement's name.
+  def self.voice_file(store, name)
+    fmt = store["config.voice_filename_format"]
+    fmt.is_a?(String) ? fmt.gsub("{filename}", name) : name
+  end
+
+  # A speaker's voice_tag listed in persistent._voice_mute.
+  def self.voice_muted?(store, tag)
+    return false if tag.nil?
+    mute = store["persistent._voice_mute"]
+    mute.is_a?(Array) && mute.include?(tag)
+  end
+
+  # Files over this are not scanned for a length.
+  AUDIO_SCAN_MAX = 8 * 1024 * 1024
+
+  # Play length in seconds of a WAV, Ogg Vorbis or Ogg Opus file, read
+  # from its headers; nil for any other file, a missing one or a bad header.
+  def self.audio_seconds(path)
+    return nil unless File.exist?(path) && File.size(path) <= AUDIO_SCAN_MAX
+    s = File.open(path, "rb") { |f| f.read }
+    return nil if s.nil? || s.bytesize < 44
+    if bytes_at?(s, 0, "RIFF") && bytes_at?(s, 8, "WAVE")
+      wav_seconds(s)
+    elsif bytes_at?(s, 0, "OggS")
+      ogg_seconds(s)
+    end
+  end
+
+  # String#index / [] count characters on a UTF-8 mruby; headers are bytes.
+  def self.bytes_at?(s, at, pat)
+    return false if at < 0 || at + pat.bytesize > s.bytesize
+    i = 0
+    while i < pat.bytesize
+      return false unless s.getbyte(at + i) == pat.getbyte(i)
+      i += 1
+    end
+    true
+  end
+
+  # Little-endian unsigned of n <= 4 bytes; a top byte at 0x80 or over
+  # would need a bignum on 32-bit mrb_int, so it reads as nil.
+  def self.le_uint(s, at, n)
+    return nil if at + n > s.bytesize || s.getbyte(at + n - 1) >= 0x80
+    v = 0
+    (n - 1).downto(0) { |k| v = v * 256 + s.getbyte(at + k) }
+    v
+  end
+
+  # The fmt chunk's byte rate over the data chunk's size.
+  def self.wav_seconds(s)
+    at = 12
+    rate = nil
+    while at + 8 <= s.bytesize
+      size = le_uint(s, at + 4, 4)
+      return nil if size.nil?
+      rate = le_uint(s, at + 16, 4) if bytes_at?(s, at, "fmt ")
+      if bytes_at?(s, at, "data")
+        return nil if rate.nil? || rate.zero?
+        return size.to_f / rate
+      end
+      at += 8 + size + (size & 1)
+    end
+    nil
+  end
+
+  # The last page's granule position over the stream's sample rate (Opus
+  # always counts 48 kHz, less its pre-skip). The granule's high half must
+  # be zero.
+  def self.ogg_seconds(s)
+    rate = nil
+    skip = 0
+    at = 27 + s.getbyte(26)
+    if bytes_at?(s, at, "\x01vorbis")
+      rate = le_uint(s, at + 12, 4)
+    elsif bytes_at?(s, at, "OpusHead")
+      rate = 48_000
+      skip = le_uint(s, at + 10, 2)
+    end
+    return nil if rate.nil? || rate.zero? || skip.nil?
+    i = s.bytesize - 27
+    i -= 1 while i >= 0 && !(bytes_at?(s, i, "OggS") && s.getbyte(i + 4).zero?)
+    return nil if i < 0 || le_uint(s, i + 10, 4) != 0
+    g = le_uint(s, i + 6, 4)
+    g.nil? || g < skip ? nil : (g - skip).to_f / rate
+  end
+
+  # The music channel as slot lines: music=track:loop:queue_loop:vol:rel,
+  # then each playlist entry as mfile= and each queued one as mqueue=.
+  def self.save_music_lines(m)
+    return [] if m.nil?
+    out = ["music=#{m['track']}:#{m['loop'] ? 1 : 0}:#{m['queue_loop'] ? 1 : 0}:#{m['vol']}:#{m['rel']}"]
+    m["files"].each { |f| out.push("mfile=#{f}") }
+    m["queue"].each { |f| out.push("mqueue=#{f}") }
+    out
+  end
+
+  # save_music_lines read back (parse_save gathers each key's lines); nil
+  # when the slot had no music or its line is malformed.
+  def self.music_from_save(music, files, queue)
+    return nil if music.nil? || music.empty? || files.nil? || files.empty?
+    f = music[0].split(":")
+    return nil unless f.size == 5 && f[0].match?(/\A\d+\z/)
+    { "files" => files, "track" => f[0].to_i, "loop" => f[1] == "1", "queue" => queue || [],
+      "queue_loop" => f[2] == "1", "vol" => f[3].to_i, "rel" => f[4].to_f }
+  end
+
   # config.main_menu_music, played when the title menu shows.
   def self.title_music(project)
     src = project.defines["config.main_menu_music"]
@@ -97,8 +207,6 @@ class RenpyVN
     private
 
     def init_audio
-      # [file, RGSS volume] of the music channel, for rollback; nil when stopped.
-      @music = nil
       # The music playlist, the track playing, whether the list loops, the
       # files `queue music` put after it, and bgm_pos last frame.
       @playlist = nil
@@ -115,8 +223,11 @@ class RenpyVN
       @sound_loop = false
       # `voice` waits for the next line; sustain keeps it past one.
       @voice_next = nil
-      @voice_on = false
       @voice_sustain = false
+      # The channel the voice plays on (:bgs, :se; nil: none) and, on BGS,
+      # the frames left before its one play ends.
+      @voice_on = nil
+      @voice_left = 0
     end
 
     # A play / stop / queue / voice statement; rest is its text after the
@@ -172,7 +283,7 @@ class RenpyVN
           $stderr.puts "[RENPY-AUDIO] play music: already playing (if_changed)"
           return
         end
-        $stderr.puts "[RENPY-AUDIO] play music: fadeout of the old track not applied" if opts["fadeout"] && !@music.nil?
+        $stderr.puts "[RENPY-AUDIO] play music: fadeout of the old track not applied" if opts["fadeout"] && !@playlist.nil?
         @playlist = files
         @music_loop = !opts["noloop"]
         @music_queue = []
@@ -184,6 +295,10 @@ class RenpyVN
       when "sound", "audio", "voice"
         return play_voice(files[0], vol) if channel == "voice"
         if opts["loop"]
+          if @voice_on == :bgs
+            $stderr.puts "[RENPY-AUDIO] voice cut by the looping #{channel} (one BGS channel)"
+            @voice_on = nil
+          end
           RGSS::Audio.bgs_play(Renpy.audio_path(@project.dir, files[0]), vol)
           @sound_loop = true
           $stderr.puts "[RENPY-AUDIO] play #{channel} -> #{files[0]} (looping on the BGS channel)"
@@ -219,7 +334,6 @@ class RenpyVN
         ms > 0 ? RGSS::Audio.bgm_fade(ms) : RGSS::Audio.bgm_stop
         @playlist = nil
         @music_queue = []
-        @music = nil
       when "sound", "audio"
         RGSS::Audio.se_stop
         if @sound_loop
@@ -227,8 +341,8 @@ class RenpyVN
           @sound_loop = false
         end
       when "voice"
-        RGSS::Audio.se_stop
-        @voice_on = false
+        stop_voice
+        @voice_next = nil
       else
         $stderr.puts "[RENPY-AUDIO] stop #{channel}: channel not backed"
         return
@@ -240,7 +354,6 @@ class RenpyVN
       @track = i
       f = @playlist[i]
       RGSS::Audio.bgm_play(Renpy.audio_path(@project.dir, f), @music_vol, 100, 0, fadein)
-      @music = [f, @music_vol]
       @music_pos = 0
     end
 
@@ -248,6 +361,7 @@ class RenpyVN
     # track, where the queue, the next playlist entry or noloop's stop
     # takes over. A backend with no position (0) never advances.
     def tick_audio
+      tick_voice if @voice_on == :bgs
       return if @playlist.nil?
       pos = RGSS::Audio.bgm_pos
       last = @music_pos
@@ -265,7 +379,6 @@ class RenpyVN
       elsif !@music_loop
         RGSS::Audio.bgm_stop
         @playlist = nil
-        @music = nil
         $stderr.puts "[RENPY-AUDIO] music: noloop track ended"
       elsif @playlist.size > 1
         start_track(0)
@@ -274,7 +387,8 @@ class RenpyVN
     end
 
     # `voice "f"` plays with the next line; `voice sustain` lets the one
-    # playing run through the next line too.
+    # playing run through the next line too. config.voice_filename_format
+    # turns the name into the file played.
     def run_voice(src)
       if src == "sustain"
         @voice_sustain = true
@@ -286,26 +400,65 @@ class RenpyVN
         $stderr.puts "[RENPY-AUDIO] voice #{src}: no file"
         return
       end
-      @voice_next = files[0]
-      $stderr.puts "[RENPY-AUDIO] voice -> #{files[0]} (with the next line)"
+      @voice_next = Renpy.voice_file(@store, files[0])
+      $stderr.puts "[RENPY-AUDIO] voice -> #{@voice_next} (with the next line)"
     end
 
     def play_voice(file, vol)
-      RGSS::Audio.se_play(Renpy.audio_path(@project.dir, file), vol)
-      @voice_on = true
-      $stderr.puts "[RENPY-AUDIO] play voice -> #{file} (voice on the SE channel)"
+      stop_voice
+      path = Renpy.audio_path(@project.dir, file)
+      secs = Renpy.audio_seconds(File.join(@project.dir, path))
+      if secs.nil?
+        RGSS::Audio.se_play(path, vol)
+        @voice_on = :se
+        $stderr.puts "[RENPY-AUDIO] play voice -> #{file} (length unknown; on the SE channel)"
+        return
+      end
+      if @sound_loop
+        $stderr.puts "[RENPY-AUDIO] looping sound cut by the voice (one BGS channel)"
+        @sound_loop = false
+      end
+      RGSS::Audio.bgs_play(path, vol)
+      @voice_on = :bgs
+      @voice_left = (secs * Renpy::TRANSITION_FPS).ceil
+      $stderr.puts "[RENPY-AUDIO] play voice -> #{file} (BGS channel, #{@voice_left} frames)"
+    end
+
+    # A voice on SE stops every sound with it: SE stops as a whole.
+    def stop_voice
+      if @voice_on == :bgs
+        RGSS::Audio.bgs_stop
+      elsif @voice_on == :se
+        RGSS::Audio.se_stop
+      end
+      @voice_on = nil
+    end
+
+    # BGS repeats the file; the voice ends once its length has played.
+    def tick_voice
+      @voice_left -= 1
+      return if @voice_left > 0
+      RGSS::Audio.bgs_stop
+      @voice_on = nil
+      $stderr.puts "[RENPY-AUDIO] voice ended"
     end
 
     # At each say: the pending voice starts, else the last one stops unless
-    # sustained. SE stops as a whole, so sounds playing stop with it.
-    def voice_for_line
-      if !@voice_next.nil?
+    # sustained. A speaker whose voice_tag is in persistent._voice_mute
+    # stays silent.
+    def voice_for_line(ch = nil)
+      tag = ch.nil? ? nil : ch[:voice_tag]
+      if !@voice_next.nil? && Renpy.voice_muted?(@store, tag)
+        $stderr.puts "[RENPY-AUDIO] voice #{@voice_next} muted (voice_tag #{tag})"
+        stop_voice
+        @voice_next = nil
+      elsif !@voice_next.nil?
         play_voice(@voice_next, audio_volume("voice", nil))
         @voice_next = nil
-      elsif @voice_on && !@voice_sustain
-        RGSS::Audio.se_stop
-        @voice_on = false
-        $stderr.puts "[RENPY-AUDIO] voice stopped at the next line (SE stopped)"
+      elsif !@voice_on.nil? && !@voice_sustain
+        how = @voice_on == :se ? " (SE stopped)" : ""
+        stop_voice
+        $stderr.puts "[RENPY-AUDIO] voice stopped at the next line#{how}"
       end
       @voice_sustain = false
     end
@@ -357,10 +510,47 @@ class RenpyVN
       end
       @chan_volume[channel] = v.to_f
       $stderr.puts "[RENPY-AUDIO] #{channel} volume #{v}#{delay.nil? ? '' : " (delay #{delay} not applied)"}"
-      return unless channel == "music" && !@music.nil?
+      return unless channel == "music" && !@playlist.nil?
       @music_vol = audio_volume("music", @music_rel)
       RGSS::Audio.bgm_volume(@music_vol)
-      @music = [@music[0], @music_vol]
+    end
+
+    # The music channel for rollback and saves: the playlist, the track
+    # playing, the loop flag and the queue after it; nil when stopped.
+    def music_state
+      return nil if @playlist.nil?
+      { "files" => @playlist.dup, "track" => @track, "loop" => @music_loop, "queue" => @music_queue.dup,
+        "queue_loop" => @queue_loop, "vol" => @music_vol, "rel" => @music_rel }
+    end
+
+    # Puts music_state back; the track restarts from its beginning, since
+    # RGSS cannot seek a playlist entry. tag names the log (ROLLBACK, RESTORE).
+    def restore_music(m, tag = "ROLLBACK")
+      return if m == music_state
+      if m.nil?
+        RGSS::Audio.bgm_stop
+        @playlist = nil
+        @music_queue = []
+        $stderr.puts "[RENPY-#{tag}] music stopped"
+        return
+      end
+      @playlist = m["files"].dup
+      @music_loop = m["loop"]
+      @music_queue = m["queue"].dup
+      @queue_loop = m["queue_loop"]
+      @music_vol = m["vol"]
+      @music_rel = m["rel"]
+      track = m["track"] < @playlist.size ? m["track"] : 0
+      start_track(track)
+      info = "track #{track + 1}/#{@playlist.size}#{@music_loop ? ', looped' : ''}"
+      info += ", #{@music_queue.size} queued" unless @music_queue.empty?
+      $stderr.puts "[RENPY-#{tag}] music #{@playlist[track]} (#{info})"
+    end
+
+    # Audio back from a rollback snapshot or a slot (Renpy.save_music_lines).
+    def restore_audio(state)
+      return restore_music(state["music"]) if state["live"]
+      restore_music(Renpy.music_from_save(state["music"], state["mfile"], state["mqueue"]), "RESTORE")
     end
   end
 end

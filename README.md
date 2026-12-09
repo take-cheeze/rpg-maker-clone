@@ -939,11 +939,18 @@
   = nvl_menu` put the choices on the NVL page.
 - Audio: `play`/`queue`/`stop` for `music` (the BGM channel; playlists loop,
   `queue` follows the current track, `noloop`, `fadein`, `stop ... fadeout`,
-  `volume`), `sound`/`audio` (SE; `loop` uses BGS) and `voice` (SE, stopped at
-  the next line unless `voice sustain`), the `voice` statement,
-  `renpy.music.play/queue/stop/set_volume`, `renpy.sound.play` and
+  `volume`), `sound`/`audio` (SE; `loop` uses BGS) and `voice`, the `voice`
+  statement, `renpy.music.play/queue/stop/set_volume`, `renpy.sound.play` and
   `config.main_menu_music`. Overlapping sounds, fades between tracks and
-  other channels are logged, not played.
+  other channels are logged, not played. Rollback and saves keep the
+  playlist, its current track, the loop flag and the queue; the track
+  restarts from its beginning.
+- Voice plays on the BGS channel, stopped at the next line unless `voice
+  sustain`, named through `config.voice_filename_format` and muted for a
+  `Character(voice_tag=)` listed in `persistent._voice_mute`. BGS is the
+  only spare channel: a looping sound and a voice cut each other off, and a
+  voice whose length the file does not give (not WAV, Ogg Vorbis or Opus)
+  plays on SE instead, where stopping it stops sounds too.
 - `show ... at` places sprites with the built-in position transforms
   (`left`, `right`, `center`, `truecenter`, `top`, `topleft`, `topright`,
   `offscreenleft`, `offscreenright`; bottom-centred by default). `transform`

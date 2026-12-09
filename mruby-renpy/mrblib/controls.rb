@@ -101,7 +101,7 @@ class RenpyVN
       @rollback.push({ "pc" => @pc, "call" => @call_stack.dup, "bg" => @bg_rel, "shown" => @shown_rel.to_a,
                        "at" => @shown_at.to_a, "vars" => vars, "live" => true, "nvl" => @nvl_lines.dup, "nvl_on" => @nvl_on,
                        "last_say" => @last_say, "history" => @history_count, "scope" => scope_entries,
-                       "music" => @music, "screens" => @screens_shown.keys })
+                       "music" => music_state, "voice" => @voice_next, "screens" => @screens_shown.keys })
       @rollback.shift while @rollback.size > ROLLBACK_MAX
       @auto_wait = nil
       return if ch.nil?
@@ -204,27 +204,12 @@ class RenpyVN
       # python, then the snapshot's vars over them.
       init_store
       restore_state(st)
-      restore_music(st["music"])
+      # The line's pending voice plays again as it is re-shown.
+      @voice_next = st["voice"]
       restore_screens(st["screens"])
       @screens_shown.each_value { |v| v.refresh(@store) }
       $stderr.puts "[RENPY-ROLLBACK] pc=#{@pc} steps=#{@rollback.size}"
       advance
-    end
-
-    def restore_music(m)
-      return if m == @music
-      if m.nil?
-        RGSS::Audio.bgm_stop
-        @playlist = nil
-      else
-        # A playlist comes back as its one track then playing.
-        @playlist = [m[0]]
-        @music_vol = m[1]
-        start_track(0)
-      end
-      @music_queue = []
-      @music = m
-      $stderr.puts "[RENPY-ROLLBACK] music #{m.nil? ? 'stopped' : m[0]}"
     end
 
     # Shown screens back to the snapshot's names; a re-shown screen starts

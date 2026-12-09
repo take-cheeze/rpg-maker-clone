@@ -136,6 +136,11 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -q '\[RENPY-AUDIO\] stop sound' || { echo "boot_check: sound not stopped; full output:"; echo "$OUT"; exit 1; }
   # A two-track playlist, then a fading stop.
   echo "$OUT" | grep -qF '[RENPY-AUDIO] play music -> audio/beep.wav, audio/beep.wav (playlist of 2, looped)' || { echo "boot_check: playlist not played; full output:"; echo "$OUT"; exit 1; }
+  # A queued track after the playlist, then a voice named through
+  # config.voice_filename_format on its own BGS channel, and sustained.
+  echo "$OUT" | grep -qF '[RENPY-AUDIO] queue music -> audio/beep.wav (after the current track)' || { echo "boot_check: music not queued; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-AUDIO] play voice -> audio/beep.wav (BGS channel, 6 frames)' || { echo "boot_check: voice not played; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-AUDIO] voice sustain' || { echo "boot_check: voice sustain not logged; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-AUDIO] stop music fadeout 1000 ms' || { echo "boot_check: music not faded out; full output:"; echo "$OUT"; exit 1; }
   # Game state: the while loop runs to its bound, the elif branch is taken
   # and interpolates the store, and the choice whose condition fails is

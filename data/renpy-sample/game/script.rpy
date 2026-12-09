@@ -6,6 +6,7 @@ define e = Character("Eileen", color="#c8ffc8", image="eileen")
 define s = Character("Sam", kind=nvl, color="#ffc8c8")
 define max_visits = 3
 define slowdissolve = Dissolve(1.0)
+define config.voice_filename_format = "audio/{filename}.wav"
 
 image bg black = Solid("#000")
 image side eileen = Transform("images/eileen happy.png", zoom=2.0)
@@ -126,6 +127,11 @@ label start:
     play sound audio/beep.wav
     stop sound
     play music ["audio/beep.wav", "audio/beep.wav"] fadein 0.5
+    queue music "audio/beep.wav" noloop
+    voice "beep"
+    e "A voiced line."
+    voice sustain
+    e "The voice carries on."
     stop music fadeout 1.0
     scene bg black with wipeleft
     scene bg room with pixellate
