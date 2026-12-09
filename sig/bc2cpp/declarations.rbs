@@ -984,6 +984,7 @@ class Renpy::Expr
   def self.instance_binop: (untyped, untyped, untyped) -> untyped
   def self.int_arg: (untyped) -> untyped
   def self.iter_values: (untyped) -> untyped
+  def self.key: (untyped) -> untyped
   def self.letter?: (untyped) -> untyped
   def self.list_method: (untyped, untyped, untyped, untyped) -> untyped
   def self.load: (untyped, untyped, ?untyped) -> untyped

@@ -310,7 +310,7 @@ module Renpy
         node[1].map { |n| evaluate(n, store) }
       when :dict
         h = {}
-        node[1].each { |k, v| h[evaluate(k, store)] = evaluate(v, store) }
+        node[1].each { |k, v| h[key(evaluate(k, store))] = evaluate(v, store) }
         h
       when :index
         index(evaluate(node[1], store), evaluate(node[2], store))
@@ -461,7 +461,7 @@ module Renpy
       if k == clauses.size
         raise ExprError, "comprehension of more than #{MAX_RANGE} items" if out.size >= MAX_RANGE
         if node[1] == :dict
-          out[evaluate(node[2][0], scope)] = evaluate(node[2][1], scope)
+          out[Expr.key(evaluate(node[2][0], scope))] = evaluate(node[2][1], scope)
         else
           out.push(evaluate(node[2], scope))
         end
@@ -655,12 +655,19 @@ module Renpy
         container.each { |e| return true if eq?(e, x) }
         return false
       end
-      return container.key?(x) if container.is_a?(Hash)
+      return container.key?(key(x)) if container.is_a?(Hash)
       return contains?(iter_values(container), x) if container.is_a?(PyIter)
       found, r = Python.dunder(container, "__contains__", [x])
       return truthy?(r) if found
       return contains?(iter_values(container), x) if container.is_a?(PyInstance) && container.cls.find("__iter__")[0]
       raise ExprError, "argument of type #{type_name(container)} is not iterable"
+    end
+
+    # mruby's small hashes compare keys without calling #hash, so an
+    # unhashable instance (see PyInstance#hash) is checked here explicitly.
+    def self.key(k)
+      k.hash if k.is_a?(PyInstance)
+      k
     end
 
     def self.int_arg(v)
@@ -670,7 +677,7 @@ module Renpy
 
     def self.index(c, k)
       if c.is_a?(Hash)
-        raise ExprError, "KeyError: #{repr(k)}" unless c.key?(k)
+        raise ExprError, "KeyError: #{repr(k)}" unless c.key?(key(k))
         return c[k]
       end
       found, r = Python.dunder(c, "__getitem__", [k])
@@ -3795,7 +3802,7 @@ module Renpy
 
     def self.set_item(c, k, v)
       if c.is_a?(Hash)
-        c[k] = v
+        c[Expr.key(k)] = v
         return
       end
       return if dunder(c, "__setitem__", [k, v])[0]
