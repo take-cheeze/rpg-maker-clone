@@ -141,6 +141,9 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -q '\[RENPY-CHOICE\] hidden: Secret path' || { echo "boot_check: conditional choice not hidden; full output:"; echo "$OUT"; exit 1; }
   # init python's def + for loop (odd numbers below 6, plus 1) feeds [tally].
   echo "$OUT" | grep -q '\[RENPY-DIALOGUE\] Eileen: Tally 10\.' || { echo "boot_check: python def/for result missing; full output:"; echo "$OUT"; exit 1; }
+  # A generator joined into [launch]; the caught exception's class tested
+  # with isinstance and named through type().
+  echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Eileen: Countdown 3, 2, 1; caught ValueError.' || { echo "boot_check: python generator/isinstance result missing; full output:"; echo "$OUT"; exit 1; }
   # init python's class: a constructor with *items, a method whose try/except
   # skips a duplicate, and a generator expression sorted for [bag.summary()].
   echo "$OUT" | grep -qF "[RENPY-DIALOGUE] Eileen: Eileen's bag: KEY, MAP." || { echo "boot_check: python class result missing; full output:"; echo "$OUT"; exit 1; }

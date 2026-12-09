@@ -326,6 +326,98 @@ assert "Renpy::Expr truthiness and repr round trip" do
   assert_equal "['a', 1]", Renpy::Expr.to_str(["a", 1])
 end
 
+assert "Renpy::Python generators run eagerly and serve the iterator protocol" do
+  st = {}
+  Renpy::Python.run([[0, "def countdown(n):"], [4, "while n > 0:"], [8, "yield n"], [8, "n -= 1"],
+                     [0, "def both():"], [4, "yield 0"], [4, "yield from countdown(2)"], [4, "got = yield"],
+                     [4, "if got is None:"], [8, "return"], [4, "yield 'never'"],
+                     [0, "def forever():"], [4, "i = 0"], [4, "while True:"], [8, "yield i"], [8, "i += 1"],
+                     [0, "class Steps(object):"], [4, "def __init__(self, n):"], [8, "self.n = n"],
+                     [4, "def __iter__(self):"], [8, "return self"],
+                     [4, "def __next__(self):"], [8, "if self.n == 0:"], [12, "raise StopIteration"],
+                     [8, "self.n -= 1"], [8, "return self.n"],
+                     [0, "g = countdown(3)"], [0, "first = next(g)"], [0, "rest = list(g)"],
+                     [0, "again = list(g)"], [0, "seq = list(both())"], [0, "s = Steps(3)"],
+                     [0, "walked = [x * 2 for x in Steps(2)]"], [0, "one = next(s)"], [0, "tail = list(s)"],
+                     [0, "done = next(s, 'end')"], [0, "it = iter([7, 8])"], [0, "a = next(it)"],
+                     [0, "big = len(list(forever()))"],
+                     [0, "try:"], [4, "next(iter([]))"], [0, "except StopIteration:"], [4, "stopped = True"]], st)
+  assert_equal [3, [2, 1], [], [0, 2, 1, nil]], [st["first"], st["rest"], st["again"], st["seq"]]
+  assert_equal [[2, 0], 2, [1, 0], "end", 7, true], [st["walked"], st["one"], st["tail"], st["done"], st["a"], st["stopped"]]
+  assert_equal Renpy::Python::MAX_YIELD, st["big"]
+  assert_equal [true, "generator", 6], Renpy::Expr.value("[next((x for x in [1, 2])) == 1, type(countdown(1)).__name__, " \
+                                                          "sum(x for x in countdown(3))]", st)
+  assert_true Renpy::Expr.value("2 in countdown(3)", st)
+  assert_false Renpy.slot_var?("g", st["g"])
+end
+
+assert "Renpy::Expr hashes objects by __hash__/__eq__ and has exception classes as values" do
+  st = {}
+  Renpy::Python.run([[0, "class P(object):"], [4, "def __init__(self, x):"], [8, "self.x = x"],
+                     [4, "def __eq__(self, o):"], [8, "return isinstance(o, P) and o.x == self.x"],
+                     [4, "def __hash__(self):"], [8, "return hash(('P', self.x))"],
+                     [0, "class Bare(object):"], [4, "def __eq__(self, o):"], [8, "return True"],
+                     [0, "d = {P(1): 'one'}"], [0, "hit = d[P(1)]"], [0, "has = P(1) in d"], [0, "uniq = len(set([P(2), P(2)]))"],
+                     [0, "try:"], [4, "bad = {Bare(): 1}"], [0, "except TypeError as e:"], [4, "unhash = str(e)"],
+                     [0, "class MyErr(ValueError):"], [4, "pass"],
+                     [0, "try:"], [4, "int('x')"], [0, "except Exception as e:"],
+                     [4, "info = [isinstance(e, ValueError), isinstance(e, KeyError), type(e).__name__, str(e)]"],
+                     [0, "try:"], [4, "raise MyErr('mine')"], [0, "except ValueError as e:"],
+                     [4, "mine = [isinstance(e, MyErr), isinstance(e, Exception), type(e) is MyErr, e.args]"],
+                     [0, "err = KeyError('k')"]], st)
+  assert_equal ["one", true, 1], [st["hit"], st["has"], st["uniq"]]
+  assert_equal "unhashable type: 'Bare'", st["unhash"]
+  assert_equal [true, false, "ValueError", "invalid literal for int(): 'x'"], st["info"]
+  assert_equal [true, true, true, ["mine"]], st["mine"]
+  assert_equal [true, true, true, true, false, true],
+               Renpy::Expr.value("[type(1) == int, type('') is str, type(None).__name__ == 'NoneType', " \
+                                 "issubclass(MyErr, Exception), issubclass(KeyError, ValueError), issubclass(bool, int)]", st)
+  assert_equal [true, "KeyError", "<class 'int'>"], Renpy::Expr.value("[isinstance(err, LookupError), err.__class__.__name__, repr(int)]", st)
+  assert_equal [true, true], Renpy::Expr.value("[hash(1) == hash(1.0), hash((1, 'a')) == hash((1, 'a'))]", st)
+end
+
+assert "Renpy::Expr dumps shared references and cycles once and loads them shared" do
+  st = {}
+  Renpy::Python.run([[0, "class Node(object):"], [4, "pass"], [0, "a = [1]"], [0, "b = {'x': a, 'y': a}"],
+                     [0, "n = Node()"], [0, "n.me = n"], [0, "n.items = a"]], st)
+  refs = Renpy::Expr.shared_refs([st["a"], st["b"], st["n"]])
+  text = [st["a"], st["b"], st["n"]].map { |v| Renpy::Expr.dump(v, refs) }
+  assert_equal ["__ref__(1, [1])", "{'x': __ref__(1), 'y': __ref__(1)}",
+                "__ref__(2, __pyobj__('Node', {'me': __ref__(2), 'items': __ref__(1)}))"], text
+  memo = {}
+  a, b, n = text.map { |t| Renpy::Expr.load(t, st, memo) }
+  assert_true b["x"].equal?(a) && b["y"].equal?(a) && n.attrs["me"].equal?(n) && n.attrs["items"].equal?(a)
+  assert_true Renpy.slot_var?("n", st["n"])
+  # A save from before __ref__ still loads; a dangling reference is logged.
+  assert_equal [[1], [1]], Renpy::Expr.load("[[1], [1]]", {})
+  assert_nil Renpy::Expr.load("__ref__(3)", {})
+  loop = [1]
+  loop.push(loop)
+  assert_equal "[1, [...]]", Renpy::Expr.repr(loop)
+  assert_false Renpy::Python.plain?(loop)
+end
+
+assert "Renpy::Python scope and builtin odds: global in nested defs, shared defaults, str and round" do
+  st = { "x" => 1 }
+  Renpy::Python.run([[0, "def outer():"], [4, "x = 'local'"], [4, "def inner():"], [8, "global x"], [8, "x += 1"],
+                     [8, "return x"], [4, "return [inner(), x]"], [0, "got = outer()"],
+                     [0, "def add(v, acc=[]):"], [4, "acc.append(v)"], [4, "return acc"],
+                     [0, "add(1)"], [0, "shared = add(2)"]], st)
+  assert_equal [[2, "local"], 2, [1, 2]], [st["got"], st["x"], st["shared"]]
+  assert_equal [["a", "=", "b=c"], ["a=b", "=", "c"], ["abc", "", ""], ["", "", "abc"]],
+               Renpy::Expr.value("['a=b=c'.partition('='), 'a=b=c'.rpartition('='), 'abc'.partition('-'), " \
+                                 "'abc'.rpartition('-')]", {})
+  assert_equal [["a", "b", "", "c"], ["a\n", "b\r\n"], "a       b", "ab  c"],
+               Renpy::Expr.value("['a\\nb\\r\\n\\rc'.splitlines(), 'a\\nb\\r\\n'.splitlines(keepends=True), " \
+                                 "'a\\tb'.expandtabs(), 'ab\\tc'.expandtabs(4)]", {})
+  assert_equal [{ "a" => 1, "b" => 2 }, [["b", 1], ["a", 2]], [3, 4], [3]],
+               Renpy::Expr.value("[dict(zip(['a', 'b'], [1, 2])), sorted({'a': 2, 'b': 1}.items(), key=lambda kv: kv[1]), " \
+                                 "max([1, 2], [3, 4]), min([1, 2], [3], key=len)]", {})
+  assert_equal [0, 2, 2, 2.67, 0.12, 1200, 1400, 1200.0, -2],
+               Renpy::Expr.value("[round(0.5), round(1.5), round(2.5), round(2.675, 2), round(0.125, 2), " \
+                                 "round(1250, -2), round(1350, -2), round(1250.0, -2), round(-2.5)]", {})
+end
+
 assert "Renpy::Python runs classes with methods, inheritance and super" do
   st = {}
   Renpy::Python.run([[0, "class Bag(object):"], [4, "cap = 2"], [4, "def __init__(self, owner, *items):"],

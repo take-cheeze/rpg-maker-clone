@@ -815,15 +815,19 @@ class RenpyVN
 
     def save_state(slot = Renpy::AUTO_SLOT)
       Dir.mkdir("#{@project.dir}/#{SAVE_DIR}") unless File.directory?("#{@project.dir}/#{SAVE_DIR}")
+      # `define`d names are rebuilt from the script at load, as Ren'Py does.
+      vars = []
+      @store.each { |name, v| vars.push([name, v]) unless @constants[name] || !Renpy.slot_var?(name, v) }
+      # One ref table over the slot, so names sharing a value load sharing it.
+      refs = Renpy::Expr.shared_refs(vars.map { |nv| nv[1] } + @call_scopes.map { |fr| fr.values.map { |saved| saved[1] } })
       File.open(Renpy.slot_path(@project.dir, slot), "w") do |f|
         f.puts "pc=#{@pc}"
         @call_stack.each { |v| f.puts "call=#{v}" }
-        scope_entries.each { |i, name, repr| f.puts "scope=#{i}:#{name}#{repr.nil? ? '' : ':' + repr}" }
+        scope_entries(refs).each { |i, name, repr| f.puts "scope=#{i}:#{name}#{repr.nil? ? '' : ':' + repr}" }
         f.puts "bg=#{@bg_rel}" unless @bg_rel.nil?
         @shown_rel.each { |tag, rel| f.puts "shown=#{tag}:#{rel}" }
         @shown_at.each { |tag, t| f.puts "at=#{tag}:#{t}" }
-        # `define`d names are rebuilt from the script at load, as Ren'Py does.
-        @store.each { |name, v| f.puts "var=#{name}:#{Renpy::Expr.dump(v)}" unless @constants[name] || !Renpy.slot_var?(name, v) }
+        vars.each { |name, v| f.puts "var=#{name}:#{Renpy::Expr.dump(v, refs)}" }
       end
       Renpy.save_persistent(@project.dir, @store)
       $stderr.puts "[RENPY-SAVE] slot=#{slot} pc=#{@pc}"
@@ -835,7 +839,8 @@ class RenpyVN
     def restore_state(state)
       @pc = state["pc"].to_i
       @call_stack = state["call"]
-      restore_scopes(state["scope"] || [])
+      loaded = {}
+      restore_scopes(state["scope"] || [], loaded)
       unless state["bg"].nil?
         begin
           @bg.bitmap = load_rel(state["bg"])
@@ -868,7 +873,7 @@ class RenpyVN
       # A rollback snapshot ("live") holds copied values, a slot dump text.
       memo = {}
       state["vars"].each do |name, repr|
-        @store[name] = state["live"] ? Renpy::Python.snapshot(repr, memo, @store) : Renpy::Expr.load(repr, @store)
+        @store[name] = state["live"] ? Renpy::Python.snapshot(repr, memo, @store) : Renpy::Expr.load(repr, @store, loaded)
         @constants.delete(name)
       end
       $stderr.puts "[RENPY-RESTORE] pc=#{@pc} shown=#{@shown.keys.size} vars=#{state['vars'].size}"

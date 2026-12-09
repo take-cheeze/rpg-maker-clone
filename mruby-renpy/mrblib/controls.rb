@@ -229,14 +229,14 @@ class RenpyVN
 
     # Label-parameter scopes (bind_params) as [frame, name, repr] rows; a
     # nil repr is a name the call found unset. Saves and rollback share it.
-    def scope_entries
+    def scope_entries(refs = nil)
       out = []
       @call_scopes.each_with_index do |frame, i|
         frame.each do |name, saved|
           if !saved[0]
             out.push([i, name, nil])
           elsif Renpy.slot_var?(name, saved[1])
-            out.push([i, name, Renpy::Expr.dump(saved[1])])
+            out.push([i, name, Renpy::Expr.dump(saved[1], refs)])
           else
             $stderr.puts "[RENPY] scope #{name}: a function value is not kept; return leaves it bound"
           end
@@ -247,7 +247,7 @@ class RenpyVN
 
     # One empty scope per call frame (what an older save gets), then the
     # rows that state kept.
-    def restore_scopes(rows)
+    def restore_scopes(rows, memo = {})
       @call_scopes = @call_stack.map { {} }
       rows.each do |i, name, repr|
         frame = @call_scopes[i]
@@ -255,7 +255,7 @@ class RenpyVN
           $stderr.puts "[RENPY] scope #{name}: frame #{i} past the call stack; dropped"
           next
         end
-        frame[name] = repr.nil? ? [false, nil] : [true, Renpy::Expr.load(repr, @store)]
+        frame[name] = repr.nil? ? [false, nil] : [true, Renpy::Expr.load(repr, @store, memo)]
       end
     end
 

@@ -768,6 +768,53 @@ Dir.mktmpdir do |tmp|
   end
 end
 
+# Generators, exception classes as values and shared references through a
+# save slot: two names holding one list (and an object holding itself) load
+# back sharing it.
+GEN_SRC = <<~RPY
+  init python:
+      def evens(limit):
+          n = 0
+          while n < limit:
+              yield n
+              n += 2
+  label start:
+      python:
+          picks = list(evens(5))
+          shelf = picks
+          try:
+              int("x")
+          except Exception as err:
+              kind = type(err).__name__
+              caught = isinstance(err, ValueError)
+          loop = {"tag": "l"}
+          loop["self"] = loop
+      "picks [picks] [kind] [caught] [next(evens(9), -1)]"
+      return
+RPY
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", GEN_SRC)
+  proj = Renpy::Project.new(tmp)
+  gen_errors = []
+  log = quietly { RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {}) }
+  gen_errors.push "dialogue #{log.lines.grep(/DIALOGUE|RENPY\]/).inspect}" unless log.include?("[RENPY-DIALOGUE] picks [0, 2, 4] ValueError True 0")
+  st = Renpy.parse_save(tmp, Renpy::AUTO_SLOT)
+  vars = st.nil? ? {} : st["vars"].to_h
+  gen_errors.push "shared dump #{vars.inspect}" unless vars["picks"] == "__ref__(1, [0, 2, 4])" && vars["shelf"] == "__ref__(1)"
+  loaded = nil
+  quietly { loaded = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {}, st) }
+  got = loaded.instance_variable_get(:@store)
+  gen_errors.push "shared load #{got.inspect}" unless got["picks"].equal?(got["shelf"]) && got["loop"]["self"].equal?(got["loop"])
+  if gen_errors.empty?
+    puts "== python generators and shared saves"
+    puts "  ok: eager generator, next(), isinstance on exception classes, shared references and cycles saved and loaded"
+  else
+    gen_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
 # Label parameters bound per call and put back at return, call/jump
 # expressions, a menu caption with a named menu, a skipped translate block,
 # and image definitions drawn (or refused) through the stubs.

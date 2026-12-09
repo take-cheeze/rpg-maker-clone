@@ -3,11 +3,12 @@
 # sides and `[var]` interpolation. Python values map onto Ruby ones: None
 # nil, True/False true/false, int Integer, float Float, str String, list and
 # tuple and set Array (a set is a list without duplicates), dict Hash, class
-# instances Renpy::PyInstance. Calls reach the builtins and methods in
-# Expr.builtin / Expr.method_call, `def`s and lambdas (Renpy::PyFunc) and
-# classes in the store; anything else is UnsupportedCall. A class's dunder
-# methods (comparisons, operators, __contains__, __iter__, __getitem__,
-# __call__, __bool__, __len__) take part in the matching builtin operations.
+# instances Renpy::PyInstance, generators and iterators Renpy::PyIter. Calls
+# reach the builtins and methods in Expr.builtin / Expr.method_call, `def`s
+# and lambdas (Renpy::PyFunc) and classes in the store; anything else is
+# UnsupportedCall. A class's dunder methods (comparisons, operators,
+# __contains__, __iter__, __next__, __getitem__, __call__, __bool__, __len__,
+# __hash__) take part in the matching builtin operations.
 #
 # Pure Ruby in the mruby/CRuby common subset (see script.rb), so the CRuby
 # harness and the per-gem tests exercise this exact source.
@@ -41,7 +42,7 @@ module Renpy
     # Builtins a bare name reaches as a value (`key=len`, `isinstance(x, int)`).
     BUILTIN_VALUES = %w[len str bool int float abs min max round range list enumerate sum any all sorted
                         reversed zip isinstance set dict tuple map filter hasattr getattr setattr divmod
-                        chr ord hex oct bin repr].freeze
+                        chr ord hex oct bin repr type issubclass iter next hash].freeze
     CALL_BUILTINS = (BUILTIN_VALUES + %w[super object.__init__ renpy.random.randint random.randint renpy.random.choice
                                          random.choice renpy.random.random random.random renpy.input]).freeze
     # Keywords each builtin takes; nil: any (dict).
@@ -55,6 +56,11 @@ module Renpy
     # Rich comparisons and the reflection tried when the left side has none.
     CMP_DUNDERS = { "<" => "__lt__", "<=" => "__le__", ">" => "__gt__", ">=" => "__ge__" }.freeze
     CMP_REFLECT = { "<" => ">", "<=" => ">=", ">" => "<", ">=" => "<=" }.freeze
+    # The builtin values type() hands back and isinstance() accepts.
+    TYPE_NAMES = %w[int float str bool list tuple set dict type NoneType function method module generator
+                    iterator].freeze
+    # Keeps hashes in the fixnum range of a 32-bit mrb_int (see AGENTS.md).
+    HASH_MASK = 0x3fff_ffff
     # [[fill]align][sign][#][0][width][,][.precision][type] of str.format.
     FORMAT_SPEC = /\A(?:(.)?([<>=^]))?([-+ ])?(#)?(0)?(\d+)?([,_])?(?:\.(\d+))?([bcdeEfFgGnosxX%])?\z/
 
@@ -105,7 +111,9 @@ module Renpy
     end
 
     # Python repr(), which value() reads back (the save format relies on it).
-    def self.repr(v)
+    # path holds the lists and dicts being written: one inside itself shows
+    # as [...] / {...}, as in Python.
+    def self.repr(v, path = [])
       if v.nil?
         "None"
       elsif v == true
@@ -114,12 +122,22 @@ module Renpy
         "False"
       elsif v.is_a?(String)
         quote(v)
+      elsif (v.is_a?(Array) || v.is_a?(Hash)) && path.any? { |p| p.equal?(v) }
+        v.is_a?(Array) ? "[...]" : "{...}"
       elsif v.is_a?(Array)
-        "[" + v.map { |e| repr(e) }.join(", ") + "]"
+        path.push(v)
+        s = "[" + v.map { |e| repr(e, path) }.join(", ") + "]"
+        path.pop
+        s
       elsif v.is_a?(Hash)
-        "{" + v.map { |k, e| "#{repr(k)}: #{repr(e)}" }.join(", ") + "}"
+        path.push(v)
+        s = "{" + v.map { |k, e| "#{repr(k, path)}: #{repr(e, path)}" }.join(", ") + "}"
+        path.pop
+        s
       elsif v.is_a?(PyFunc)
-        "<function #{v.name}>"
+        TYPE_NAMES.include?(v.builtin) ? "<class '#{v.name}'>" : "<function #{v.name}>"
+      elsif v.is_a?(PyIter)
+        "<#{v.kind} object>"
       elsif v.is_a?(PyInstance)
         s = Python.dunder_str(v, "__repr__")
         return s unless s.nil?
@@ -138,53 +156,124 @@ module Renpy
     end
 
     # repr() for a save slot: an instance becomes __pyobj__('Class', {attrs}),
-    # which Expr.load rebuilds. Each reference is written out in full, so two
-    # names sharing one object load as two separate objects.
-    def self.dump(v)
+    # which Expr.load rebuilds. A list, dict or object reached more than once
+    # (refs, from shared_refs over every value one save writes) is written as
+    # __ref__(n, value) the first time and __ref__(n) after, so shared
+    # references and cycles load back shared.
+    def self.dump(v, refs = nil)
+      refs = shared_refs([v]) if refs.nil?
+      ref = container?(v) ? refs[v.object_id] : nil
+      unless ref.nil?
+        return "__ref__(#{ref[0]})" if ref[1]
+        ref[1] = true
+      end
+      body = if v.is_a?(Array)
+               "[" + v.map { |e| dump(e, refs) }.join(", ") + "]"
+             elsif v.is_a?(Hash)
+               dump_pairs(v, refs)
+             elsif v.is_a?(PyInstance)
+               "__pyobj__(#{quote(v.cls.name)}, #{dump_pairs(v.attrs, refs)})"
+             else
+               repr(v)
+             end
+      ref.nil? ? body : "__ref__(#{ref[0]}, #{body})"
+    end
+
+    def self.dump_pairs(h, refs)
+      "{" + h.map { |k, e| "#{dump(k, refs)}: #{dump(e, refs)}" }.join(", ") + "}"
+    end
+
+    def self.container?(v)
+      v.is_a?(Array) || v.is_a?(Hash) || v.is_a?(PyInstance)
+    end
+
+    # object_id => [ref number, written yet] for each list, dict and object
+    # reached more than once from values.
+    def self.shared_refs(values)
+      refs = {}
+      seen = {}
+      values.each { |v| count_refs(v, seen, refs) }
+      refs
+    end
+
+    def self.count_refs(v, seen, refs)
+      return unless container?(v)
+      id = v.object_id
+      if seen.key?(id)
+        refs[id] = [refs.size + 1, false] unless refs.key?(id)
+        return
+      end
+      seen[id] = true
       if v.is_a?(Array)
-        "[" + v.map { |e| dump(e) }.join(", ") + "]"
-      elsif v.is_a?(Hash)
-        "{" + v.map { |k, e| "#{dump(k)}: #{dump(e)}" }.join(", ") + "}"
-      elsif v.is_a?(PyInstance)
-        "__pyobj__(#{quote(v.cls.name)}, #{dump(v.attrs)})"
+        v.each { |e| count_refs(e, seen, refs) }
       else
-        repr(v)
+        (v.is_a?(Hash) ? v : v.attrs).each do |k, e|
+          count_refs(k, seen, refs)
+          count_refs(e, seen, refs)
+        end
       end
     end
 
-    # Reads a dump() back. An object's class is looked up by name in store
+    # Reads a dump() back; memo (ref number => value) is shared by every
+    # line of one save. An object's class is looked up by name in store
     # and the object rebuilt without calling __init__, as pickle does; a
     # class the store lacks is logged and its object read as None.
-    def self.load(src, store)
-      load_node(new(src).parse, store)
+    def self.load(src, store, memo = {})
+      load_node(new(src).parse, store, memo)
     rescue ExprError, TypeError, ArgumentError, NoMethodError, RangeError => e
       $stderr.puts "[RENPY] load: #{e.message}: #{src.to_s.strip}"
       nil
     end
 
-    def self.load_node(node, store)
+    def self.load_node(node, store, memo = {}, ref = nil)
       case node[0]
       when :list
-        node[1].map { |n| load_node(n, store) }
+        out = []
+        memo[ref] = out unless ref.nil?
+        node[1].each { |n| out.push(load_node(n, store, memo)) }
+        out
       when :dict
         h = {}
-        node[1].each { |k, v| h[load_node(k, store)] = load_node(v, store) }
+        memo[ref] = h unless ref.nil?
+        node[1].each { |k, v| h[load_node(k, store, memo)] = load_node(v, store, memo) }
         h
       when :call
+        return load_ref(node[2], store, memo) if node[1] == "__ref__"
         raise ExprError, "call to #{node[1]}() in saved data" unless node[1] == "__pyobj__" && node[2].size == 2
-        name = load_node(node[2][0], store)
-        attrs = load_node(node[2][1], store)
-        found, cls = resolve(name.to_s, store)
-        unless found && cls.is_a?(PyClass) && attrs.is_a?(Hash)
-          $stderr.puts "[RENPY-PY] load: class #{name} not defined; its object reads as None"
-          return nil
-        end
-        obj = PyInstance.new(cls)
-        attrs.each { |k, v| obj.attrs[k] = v }
-        obj
+        load_object(node[2], store, memo, ref)
       else
-        evaluate(node, {})
+        v = evaluate(node, {})
+        memo[ref] = v unless ref.nil?
+        v
       end
+    end
+
+    # __ref__(n, value) registers value before reading its items (a cycle
+    # refers back to it); __ref__(n) is that value again.
+    def self.load_ref(args, store, memo)
+      n = args[0]
+      raise ExprError, "bad __ref__ in saved data" unless !n.nil? && n[0] == :lit && n[1].is_a?(Integer) && args.size <= 2
+      return load_node(args[1], store, memo, n[1]) if args.size == 2
+      raise ExprError, "__ref__(#{n[1]}) before its value" unless memo.key?(n[1])
+      memo[n[1]]
+    end
+
+    def self.load_object(args, store, memo, ref)
+      name = load_node(args[0], store, memo).to_s
+      raise ExprError, "object attributes must be a dict" unless args[1][0] == :dict
+      found, cls = resolve(name, store)
+      found, cls = [true, Python.exc_class(name)] if !found && Python::EXC_PARENT.key?(name)
+      obj = found && cls.is_a?(PyClass) ? PyInstance.new(cls) : nil
+      memo[ref] = obj unless ref.nil?
+      # Attributes are read even for a missing class: they may hold the
+      # first copy of a reference a later value repeats.
+      args[1][1].each do |k, v|
+        key = load_node(k, store, memo)
+        x = load_node(v, store, memo)
+        obj.attrs[key] = x unless obj.nil?
+      end
+      $stderr.puts "[RENPY-PY] load: class #{name} not defined; its object reads as None" if obj.nil?
+      obj
     end
 
     # A single-quoted literal with no raw newline, so it fits one save line.
@@ -296,8 +385,16 @@ module Renpy
         return v if found
       end
       return nil if name.start_with?("persistent.")
-      return PyFunc.new(name, [], {}, [], name) if BUILTIN_VALUES.include?(name)
+      return builtin_value(name) if BUILTIN_VALUES.include?(name)
+      return Python.exc_class(name) if Python::EXC_PARENT.key?(name)
       raise ExprError, "name '#{name}' is not defined"
+    end
+
+    # One value per builtin name, so `type(1) == int` and `is` hold.
+    def self.builtin_value(name)
+      @builtin_values = {} if @builtin_values.nil?
+      @builtin_values[name] = PyFunc.new(name, [], {}, [], name) unless @builtin_values.key?(name)
+      @builtin_values[name]
     end
 
     # [found, value] for a name, a dotted one walking attributes from the
@@ -349,12 +446,14 @@ module Renpy
       [args, kw]
     end
 
-    # List, set and dict comprehensions and generator expressions (read as
-    # lists); the targets live in their own scope, as in Python 3.
+    # List, set and dict comprehensions and generator expressions (run
+    # eagerly, as generators are: see Python.run_yield); the targets live in
+    # their own scope, as in Python 3.
     def self.comprehension(node, store)
       out = node[1] == :dict ? {} : []
       comp_loop(node, 0, Scope.new({}, store), out)
-      node[1] == :set ? uniq(out) : out
+      return uniq(out) if node[1] == :set
+      node[1] == :gen ? PyIter.new(out, "generator") : out
     end
 
     def self.comp_loop(node, k, scope, out)
@@ -398,6 +497,7 @@ module Renpy
       elsif v.is_a?(PyClass) then "type"
       elsif v.is_a?(PyMethod) then "method"
       elsif v.is_a?(PyModule) then "module"
+      elsif v.is_a?(PyIter) then v.kind
       else v.class.to_s
       end
     end
@@ -556,6 +656,7 @@ module Renpy
         return false
       end
       return container.key?(x) if container.is_a?(Hash)
+      return contains?(iter_values(container), x) if container.is_a?(PyIter)
       found, r = Python.dunder(container, "__contains__", [x])
       return truthy?(r) if found
       return contains?(iter_values(container), x) if container.is_a?(PyInstance) && container.cls.find("__iter__")[0]
@@ -638,14 +739,16 @@ module Renpy
 
     # What a for loop or an unpacking walks: a list itself, a dict's keys,
     # a str's characters.
+    # An iterator (a generator, iter()'s value, an object with __next__) is
+    # drained, so a second pass over it sees nothing, as in Python.
     def self.iter_values(v)
       return v if v.is_a?(Array)
       return v.keys if v.is_a?(Hash)
-      # __iter__ must hand back a list, str or dict (or a class that does):
-      # generators and __next__ iterators are outside the subset.
+      return v.rest if v.is_a?(PyIter)
       found, r = Python.dunder(v, "__iter__", [])
       if found
-        raise ExprError, "__iter__ returned #{type_name(r)}, not a list" if r.equal?(v)
+        return drain(r) if r.is_a?(PyInstance) && r.cls.find("__next__")[0]
+        raise ExprError, "iter() returned non-iterator of type '#{type_name(r)}'" if r.equal?(v)
         return iter_values(r)
       end
       raise ExprError, "'#{type_name(v)}' object is not iterable" unless v.is_a?(String)
@@ -656,6 +759,75 @@ module Renpy
         i += 1
       end
       out
+    end
+
+    # Calls it.__next__() until StopIteration, at most MAX_LOOP times.
+    def self.drain(it)
+      out = []
+      f = Python.getattr(it, "__next__")
+      while true
+        if out.size >= Python::MAX_LOOP
+          $stderr.puts "[RENPY-PY] iterator #{type_name(it)} stopped after #{Python::MAX_LOOP} items"
+          return out
+        end
+        begin
+          out.push(Python.call_value(f, [], [], nil))
+        rescue PyException => e
+          return out if e.names.include?("StopIteration")
+          raise e
+        end
+      end
+    end
+
+    # iter(v): an iterator over v, which an object's __iter__ supplies.
+    def self.make_iter(v)
+      return v if v.is_a?(PyIter)
+      return PyIter.new(v, "iterator") if v.is_a?(Array)
+      if v.is_a?(PyInstance)
+        found, r = Python.dunder(v, "__iter__", [])
+        raise ExprError, "'#{type_name(v)}' object is not iterable" unless found
+        return r if r.is_a?(PyIter) || (r.is_a?(PyInstance) && r.cls.find("__next__")[0])
+        return make_iter(r)
+      end
+      PyIter.new(iter_values(v).dup, "iterator")
+    end
+
+    # next(it[, default]); StopIteration once it is done and no default.
+    def self.next_item(args, store)
+      want_args("next", args, 1, 2)
+      it = args[0]
+      if it.is_a?(PyIter)
+        ok, v = it.advance
+        return v if ok
+      elsif it.is_a?(PyInstance) && it.cls.find("__next__")[0]
+        begin
+          return Python.call_value(Python.getattr(it, "__next__"), [], [], store)
+        rescue PyException => e
+          raise e unless e.names.include?("StopIteration")
+        end
+      else
+        raise ExprError, "'#{type_name(it)}' object is not an iterator"
+      end
+      return args[1] if args.size > 1
+      raise PyException.new(Python.exc_chain("StopIteration"), "", Python.exc_object("StopIteration", []))
+    end
+
+    # hash(): equal values hash alike (1, 1.0 and True; equal tuples), and an
+    # object by its __hash__ (PyInstance#hash).
+    def self.hash_value(v)
+      return 0 if v.nil? || v == false
+      return 1 if v == true
+      return v & HASH_MASK if v.is_a?(Integer)
+      return v.to_i & HASH_MASK if v.is_a?(Float) && v.finite? && v == v.floor
+      return v.hash & HASH_MASK if v.is_a?(Float) || v.is_a?(String) || v.is_a?(PyInstance)
+      if v.is_a?(Array)
+        h = 0x345678
+        # Masked before multiplying so no step leaves the 32-bit fixnums.
+        v.each { |e| h = (((h & 0xfffff) * 31) + (hash_value(e) & 0xfffff)) & HASH_MASK }
+        return h
+      end
+      raise ExprError, "TypeError: unhashable type: '#{type_name(v)}'" if v.is_a?(Hash)
+      v.object_id & HASH_MASK
     end
 
     def self.range(args)
@@ -682,6 +854,7 @@ module Renpy
       return Python.call_value(f, args, kwargs, store) if found && Python.callable?(f)
       return builtin(name, args, store, kwargs) if CALL_BUILTINS.include?(name)
       return Renpy.gui_call(name, args, store) if GUI_CALLS.include?(name)
+      return Python.instantiate(Python.exc_class(name), args, kwargs, store) if Python::EXC_PARENT.key?(name)
       dot = name.rindex(".")
       unless dot.nil?
         rfound, recv = resolve(name[0...dot], store)
@@ -782,6 +955,20 @@ module Renpy
       when "isinstance"
         want_args(name, args, 2, 2)
         instance?(args[0], args[1])
+      when "issubclass"
+        want_args(name, args, 2, 2)
+        subclass?(args[0], args[1])
+      when "type"
+        want_args(name, args, 1, 1)
+        args[0].is_a?(PyInstance) ? args[0].cls : builtin_value(type_name(args[0]))
+      when "iter"
+        want_args(name, args, 1, 1)
+        make_iter(args[0])
+      when "next"
+        next_item(args, store)
+      when "hash"
+        want_args(name, args, 1, 1)
+        hash_value(args[0])
       when "hasattr", "getattr"
         want_args(name, args, 2, name == "getattr" ? 3 : 2)
         raise ExprError, "attribute name must be string" unless args[1].is_a?(String)
@@ -890,6 +1077,10 @@ module Renpy
         kw.each { |k, v| recv[k] = v }
         return nil
       end
+      if recv.is_a?(String) && args.empty? && kwargs.size == 1 &&
+         [%w[splitlines keepends], %w[expandtabs tabsize]].include?([meth, kwargs[0][0]])
+        return method_call(recv, meth, [kwargs[0][1]], name)
+      end
       raise ExprError, "#{name}() takes no keyword arguments" unless kwargs.empty?
       method_call(recv, meth, args, name)
     end
@@ -916,16 +1107,30 @@ module Renpy
         return false
       end
       return v.is_a?(PyInstance) && v.cls.subclass_of?(t) if t.is_a?(PyClass)
-      raise ExprError, "isinstance() arg 2 must be a type" unless t.is_a?(PyFunc) && !t.builtin.nil?
+      raise ExprError, "isinstance() arg 2 must be a type" unless t.is_a?(PyFunc) && TYPE_NAMES.include?(t.builtin)
       case t.builtin
       when "int" then v.is_a?(Integer) || v == true || v == false
-      when "float" then v.is_a?(Float)
-      when "str" then v.is_a?(String)
-      when "bool" then v == true || v == false
       when "list", "tuple", "set" then v.is_a?(Array)
-      when "dict" then v.is_a?(Hash)
-      else raise ExprError, "isinstance() arg 2 must be a type"
+      else type_name(v) == t.builtin
       end
+    end
+
+    # issubclass(): user and exception classes by inheritance, builtin
+    # types by name (bool is an int).
+    def self.subclass?(c, t)
+      if t.is_a?(Array)
+        t.each { |x| return true if subclass?(c, x) }
+        return false
+      end
+      raise ExprError, "TypeError: issubclass() arg 1 must be a class" unless c.is_a?(PyClass) || type_value?(c)
+      raise ExprError, "TypeError: issubclass() arg 2 must be a class" unless t.is_a?(PyClass) || type_value?(t)
+      return c.subclass_of?(t) if c.is_a?(PyClass) && t.is_a?(PyClass)
+      return false if c.is_a?(PyClass) || t.is_a?(PyClass)
+      c.equal?(t) || (c.builtin == "bool" && t.builtin == "int")
+    end
+
+    def self.type_value?(v)
+      v.is_a?(PyFunc) && TYPE_NAMES.include?(v.builtin)
     end
 
     # Methods on a store value. List methods mutate it in place, as Python's
@@ -1041,8 +1246,62 @@ module Renpy
         want_args(name, args, 2, 2)
         raise ExprError, "replace() needs str arguments" unless args[0].is_a?(String) && args[1].is_a?(String)
         return [true, recv.gsub(args[0], args[1])]
+      when "partition", "rpartition"
+        want_args(name, args, 1, 1)
+        sep = args[0]
+        raise ExprError, "#{meth}() needs a str" unless sep.is_a?(String)
+        raise ExprError, "ValueError: empty separator" if sep.empty?
+        i = meth == "partition" ? recv.index(sep) : recv.rindex(sep)
+        return [true, meth == "partition" ? [recv, "", ""] : ["", "", recv]] if i.nil?
+        return [true, [recv[0, i], sep, recv[(i + sep.size)..]]]
+      when "splitlines"
+        want_args(name, args, 0, 1)
+        return [true, splitlines(recv, truthy?(args[0]))]
+      when "expandtabs"
+        want_args(name, args, 0, 1)
+        return [true, expandtabs(recv, args.empty? ? 8 : int_arg(args[0]))]
       end
       [false]
+    end
+
+    # str.splitlines over \n, \r\n and \r; keepends keeps each break.
+    def self.splitlines(s, keepends)
+      out = []
+      start = 0
+      i = 0
+      while i < s.size
+        c = s[i]
+        if c == "\n" || c == "\r"
+          stop = i
+          i += 1 if c == "\r" && s[i + 1] == "\n"
+          out.push(s[start, (keepends ? i + 1 : stop) - start])
+          start = i + 1
+        end
+        i += 1
+      end
+      out.push(s[start..]) if start < s.size
+      out
+    end
+
+    # str.expandtabs: each tab pads to the next multiple of size, the
+    # column counted from the last line break.
+    def self.expandtabs(s, size)
+      out = ""
+      col = 0
+      i = 0
+      while i < s.size
+        c = s[i]
+        if c == "\t"
+          n = size > 0 ? size - col % size : 0
+          out += " " * n
+          col += n
+        else
+          out += c
+          col = c == "\n" || c == "\r" ? 0 : col + 1
+        end
+        i += 1
+      end
+      out
     end
 
     def self.dict_method(recv, meth, args, name)
@@ -1445,18 +1704,63 @@ module Renpy
       best
     end
 
-    # Python 3 rounds halves to even; with ndigits a float stays a float.
+    # Python 3's round (Ren'Py 8; Ren'Py 7's Python 2 rounds halves away
+    # from zero): halves to even, judged on the float's exact binary value,
+    # so round(2.675, 2) is 2.67. With ndigits a float stays a float.
     def self.py_round(x, digits)
       if digits.nil?
         return x if x.is_a?(Integer)
-        f = x.floor
-        d = x - f
-        return f + 1 if d > 0.5 || (d == 0.5 && f % 2 != 0)
-        return f
+        raise ExprError, "ValueError: cannot convert float #{repr(x)} to integer" unless x.finite?
+        return half_even(x)
       end
-      return x if x.is_a?(Integer) && digits >= 0
-      raise ExprError, "round() of an int to negative digits not supported" if x.is_a?(Integer)
-      x.round(digits).to_f
+      if x.is_a?(Integer)
+        return x if digits >= 0
+        m = 10**-digits
+        q = x / m
+        r = x % m
+        q += 1 if r * 2 > m || (r * 2 == m && q % 2 != 0)
+        return q * m
+      end
+      return x if !x.finite? || digits > 22
+      if digits < 0
+        m = 10.0**-digits
+        return (half_even(x / m) * m).to_f
+      end
+      m = 10.0**digits
+      y = x * m
+      # Past 2**52 every float is whole: nothing to round.
+      return x if y.abs >= 4503599627370496.0
+      # Float arithmetic only (no Integer past 32 bits; see AGENTS.md).
+      d = y % 1.0
+      f = y - d
+      up = d > 0.5
+      # x * m rounded to a half: the product's exact error picks the side,
+      # a true tie goes to even.
+      if d == 0.5
+        err = product_error(x, m, y)
+        up = err > 0 || (err == 0 && f % 2.0 != 0)
+      end
+      (up ? f + 1.0 : f) / m
+    end
+
+    # a * b - prod, exactly (Dekker's two-product).
+    def self.product_error(a, b, prod)
+      ah, al = split_float(a)
+      bh, bl = split_float(b)
+      ((ah * bh - prod) + ah * bl + al * bh) + al * bl
+    end
+
+    # a as hi + lo, each with at most 26 significant bits (Veltkamp).
+    def self.split_float(a)
+      c = 134217729.0 * a
+      hi = c - (c - a)
+      [hi, a - hi]
+    end
+
+    def self.half_even(x)
+      f = x.floor
+      d = x - f
+      d > 0.5 || (d == 0.5 && f % 2 != 0) ? f + 1 : f
     end
 
     def initialize(src)
@@ -1471,7 +1775,7 @@ module Renpy
     # [:not|:neg|:pos, n], [:and|:or, a, b], [:bin, op, a, b],
     # [:cmp, [op..], [n..]], [:ifexp, cond, a, b],
     # [:lambda, params, [[p, dflt]..], star, dstar, body] and
-    # [:comp, :list|:set|:dict, elt, [[:for, target, iter] | [:if, cond]..]].
+    # [:comp, :list|:set|:dict|:gen, elt, [[:for, target, iter] | [:if, cond]..]].
     def parse
       node = parse_test
       raise ExprError, "unexpected #{peek[1]}" unless peek[0] == :eof
@@ -1753,7 +2057,7 @@ module Renpy
       when :op
         if t[1] == "("
           @pos += 1
-          items = parse_items(")")
+          items = parse_items(")", :gen)
           return items if items[0] == :comp
           # (x) is grouping; (x,) and (x, y) are tuples, read as lists.
           return items[0] if items.size == 1 && !@trailing_comma
@@ -1817,7 +2121,7 @@ module Renpy
         else
           raise ExprError, "positional argument follows keyword argument" unless kw.empty?
           a = parse_test
-          a = [:comp, :list, a, parse_comp] if kw?("for")
+          a = [:comp, :gen, a, parse_comp] if kw?("for")
           args.push(a)
         end
         break unless op?(",")
@@ -2124,10 +2428,11 @@ module Renpy
   # node) or, with `builtin`, a name bound to the Expr.builtin of that name.
   # closure is the scope it was defined in; owner the class whose body
   # defined it (for super()); kind a decorator (:static, :classmethod,
-  # :property, whose @x.setter function is setter).
+  # :property, whose @x.setter function is setter); generator when its body
+  # yields (see Python.run_yield).
   class PyFunc
     attr_reader :name, :params, :defaults, :body, :builtin
-    attr_accessor :closure, :star, :dstar, :expr, :owner, :kind, :setter
+    attr_accessor :closure, :star, :dstar, :expr, :owner, :kind, :setter, :generator
 
     def initialize(name, params, defaults, body, builtin = nil)
       @name = name
@@ -2167,7 +2472,10 @@ module Renpy
         return true if c.equal?(other)
         c = c.base
       end
-      false
+      # A builtin exception class (Python.exc_class) is matched by name.
+      return false unless other.is_a?(PyClass) && other.base.nil? && other.exc_base == other.name
+      names = exc_names
+      !names.nil? && names.include?(other.name)
     end
 
     # The names `except` matches this class by, or nil when it is not an
@@ -2192,6 +2500,51 @@ module Renpy
     def initialize(cls)
       @cls = cls
       @attrs = {}
+    end
+
+    # As a dict key or `in` a dict: by __hash__ / __eq__ when the class
+    # defines them; __eq__ alone makes it unhashable, as in Python 3.
+    def hash
+      found, f = @cls.find("__hash__")
+      if found && f.is_a?(PyFunc)
+        h = Python.call_value(Python.bind(f, self, @cls), [], [], nil)
+        raise ExprError, "TypeError: __hash__ method should return an integer" unless h.is_a?(Integer)
+        return h & Expr::HASH_MASK
+      end
+      raise ExprError, "TypeError: unhashable type: '#{@cls.name}'" if @cls.find("__eq__")[0]
+      super
+    end
+
+    def eql?(other)
+      return true if equal?(other)
+      @cls.find("__eq__")[0] && Expr.eq?(self, other)
+    end
+  end
+
+  # A generator's or iter()'s values, handed out once each. A generator ran
+  # to its end (or Python::MAX_YIELD) when called; a list iterator reads
+  # the live list.
+  class PyIter
+    attr_reader :kind
+
+    def initialize(items, kind)
+      @items = items
+      @pos = 0
+      @kind = kind
+    end
+
+    # [true, next value], or [false, nil] once exhausted.
+    def advance
+      return [false, nil] if @pos >= @items.size
+      @pos += 1
+      [true, @items[@pos - 1]]
+    end
+
+    # The values not yet handed out, which this hands out.
+    def rest
+      out = @pos >= @items.size ? [] : @items[@pos, @items.size - @pos]
+      @pos = @items.size
+      out
     end
   end
 
@@ -2244,10 +2597,13 @@ module Renpy
     end
 
     def key?(name)
+      return root.key?(name) if @global_names[name] == true
       @locals.key?(name) || @globals.key?(name)
     end
 
+    # A `global` name reads the store past any enclosing call's local.
     def [](name)
+      return root[name] if @global_names[name] == true
       @locals.key?(name) ? @locals[name] : @globals[name]
     end
 
@@ -2300,7 +2656,7 @@ module Renpy
   # attributes, subscripts, slices and tuples, bare calls, `pass`,
   # if/elif/else, for/while (with else) and break/continue, `def` with
   # return, `class`, try/except/else/finally and raise, `del`, `assert`,
-  # `global`, `nonlocal`, `with` over a class with __enter__/__exit__, and
+  # `global`, `nonlocal`, `yield`, `with` over a class with __enter__/__exit__, and
   # imports of the modules the subset provides; one-line bodies (`if x: y`)
   # and `;`-joined statements are split first. Any other line (`with` over
   # anything else, an unknown module, a call outside Expr.call) is logged
@@ -2310,6 +2666,10 @@ module Renpy
     MAX_LOOP = 100_000
     # Each Python call nests many Ruby frames; stop well before the VM does.
     MAX_DEPTH = 64
+    # A generator runs eagerly to its end when called (there are no
+    # coroutines here); one still yielding past this is stopped, logged.
+    MAX_YIELD = 1000
+    YIELD_RHS = /\A\(\s*yield\b(.*)\)\z|\Ayield\b(.*)\z/m
     # Modules whose names Expr already provides: importing one is a no-op.
     MODULES = %w[renpy random store].freeze
     RANDOM_NAMES = %w[randint choice random].freeze
@@ -2384,11 +2744,12 @@ module Renpy
     end
 
     # What Expr.dump writes and Expr.load reads back: plain values and, with
-    # objects, instances whose attributes are savable. A cycle is not.
+    # objects, instances whose attributes are savable. A cycle only with
+    # objects: repr (persistent data) has no __ref__ to close it.
     def self.savable?(v, objects = true, path = [])
       return true if v.nil? || v == true || v == false || v.is_a?(Integer) || v.is_a?(Float) || v.is_a?(String)
       return false unless v.is_a?(Array) || v.is_a?(Hash) || (objects && v.is_a?(PyInstance))
-      return false if path.any? { |p| p.equal?(v) }
+      return objects if path.any? { |p| p.equal?(v) }
       path.push(v)
       ok = true
       if v.is_a?(Array)
@@ -2443,15 +2804,22 @@ module Renpy
       g.owner = f.owner
       g.kind = f.kind
       g.setter = f.setter
+      g.generator = f.generator
       g.closure = closure
       g
     end
 
-    # A builtin exception's instance, so `except E as e` gives e.args.
-    def self.exc_object(name, args)
+    # A builtin exception's class: one per name, the value `ValueError`
+    # reads as and the class of its instances.
+    def self.exc_class(name)
       @exc_classes = {} if @exc_classes.nil?
       @exc_classes[name] = PyClass.new(name, nil, {}, name) unless @exc_classes.key?(name)
-      obj = PyInstance.new(@exc_classes[name])
+      @exc_classes[name]
+    end
+
+    # A builtin exception's instance, so `except E as e` gives e.args.
+    def self.exc_object(name, args)
+      obj = PyInstance.new(exc_class(name))
       obj.attrs["args"] = args
       obj
     end
@@ -2472,6 +2840,8 @@ module Renpy
         return PyMethod.new(v.obj, PyFunc.new("__init__", [], {}, [], "object.__init__")) if attr == "__init__"
       elsif v.is_a?(PyModule)
         return PyModule.new("#{v.name}.#{attr}")
+      elsif v.is_a?(PyFunc)
+        return v.name if attr == "__name__"
       end
       raise ExprError, "AttributeError: '#{Expr.type_name(v)}' object has no attribute '#{attr}'"
     end
@@ -2805,6 +3175,7 @@ module Renpy
       f = PyFunc.new(name, params, defaults, body)
       f.star = star
       f.dstar = dstar
+      f.generator = yields?(body)
       # Methods see the module's names, not the class body's, as in Python.
       f.closure = store.is_a?(Scope) && store.class_body ? store.globals : store
       unless deco.nil?
@@ -2821,6 +3192,58 @@ module Renpy
       end
       store[name] = f
       assigned.push(name)
+    end
+
+    # Whether a def body yields, its nested defs and classes aside.
+    def self.yields?(body)
+      skip = nil
+      body.each do |indent, text|
+        next if !skip.nil? && indent > skip
+        skip = nil
+        code = strip_comment(text)
+        if code.match?(/\A(def|class)\b/)
+          skip = indent
+          next
+        end
+        return true if code.match?(/\Ayield\b/)
+        parts = split_assign(code)
+        return true if !parts.nil? && parts[1] == "=" && parts[2].match?(YIELD_RHS)
+      end
+      false
+    end
+
+    # `yield v` / `yield from it` in a running generator: the values join
+    # the list its call returns (Python.invoke). Past MAX_YIELD the body is
+    # stopped as by `return`, which is how an endless generator ends here.
+    def self.run_yield(code, src, store)
+      top = @yields.nil? ? nil : @yields[-1]
+      if top.nil? || top[0].nil?
+        $stderr.puts "[RENPY-PY] skipped: #{code} ('yield' outside function)"
+        return nil
+      end
+      vals = nil
+      begin
+        m = src.match(/\Afrom\b\s*(.+)\z/m)
+        vals = if !m.nil?
+                 Expr.iter_values(Expr.evaluate(Expr.new(tuple_src(m[1])).parse, store)).dup
+               elsif src.strip.empty?
+                 [nil]
+               else
+                 [Expr.evaluate(Expr.new(tuple_src(src)).parse, store)]
+               end
+      rescue ExprError, TypeError, ArgumentError, NoMethodError, RangeError => e
+        failure(e, "[RENPY] expr: #{e.message}: #{code}")
+        return nil
+      end
+      out = top[0]
+      vals.each do |v|
+        if out.size >= MAX_YIELD
+          $stderr.puts "[RENPY-PY] generator #{top[1]}() stopped after #{MAX_YIELD} values (generators run eagerly)"
+          return [:return, nil]
+        end
+        out.push(v)
+      end
+      nil
     end
 
     # `class Name(Base):` runs its body into the class namespace. Single
@@ -2858,7 +3281,8 @@ module Renpy
     end
 
     # Calls a PyFunc: arguments bind to a fresh local scope over the scope
-    # it was defined in.
+    # it was defined in. A generator's call runs its body to the end and
+    # returns the values it yielded as a PyIter.
     def self.invoke(fn, args, kwargs, store)
       return Expr.builtin(fn.builtin, args, store || {}, kwargs) unless fn.builtin.nil?
       locals = bind_args(fn, args, kwargs)
@@ -2869,13 +3293,19 @@ module Renpy
       scope = Scope.new(locals, parent || {})
       scope.fn = fn
       sig = nil
+      # A nil list: a yield in a plain function's body is not this one's.
+      out = fn.generator ? [] : nil
+      @yields = [] if @yields.nil?
+      @yields.push([out, fn.name])
       @depth += 1
       begin
         return Expr.evaluate(fn.expr, scope) unless fn.expr.nil?
         sig = run_block(fn.body, 0, fn.body.size, scope, [])
       ensure
         @depth -= 1
+        @yields.pop
       end
+      return PyIter.new(out, "generator") unless out.nil?
       return sig[1] if !sig.nil? && sig[0] == :return
       stray(sig)
       nil
@@ -2978,6 +3408,9 @@ module Renpy
         run_raise(code, m[1], store)
         return nil
       end
+      if (m = code.match(/\Ayield\b\s*(.*)\z/m))
+        return run_yield(code, m[1], store)
+      end
       if (m = code.match(/\Aglobal\s+(.+)\z/m))
         m[1].split(",").each { |n| store.declare_global(n.strip) } if store.is_a?(Scope)
         return nil
@@ -3010,6 +3443,12 @@ module Renpy
       parts = split_assign(code)
       return run_expr(code, store) if parts.nil?
       lhs, op, rhs = parts
+      # `x = yield v`: nothing is ever sent in, so x is None, as under next().
+      if op == "=" && (ym = rhs.match(YIELD_RHS))
+        sig = run_yield(code, ym[1] || ym[2], store)
+        return sig unless sig.nil?
+        rhs = "None"
+      end
       lhss = [lhs]
       # a = b = 0: every target but the last value takes the same value.
       while op == "=" && !(more = split_assign(rhs)).nil? && more[1] == "=" && target?(more[0])

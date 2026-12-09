@@ -891,15 +891,19 @@
   and slices, `x if c else y`, `lambda`, list/dict/set comprehensions and
   generator expressions, the builtins `len str int float abs min max round
   bool range list tuple set dict enumerate sum any all sorted reversed zip
-  map filter isinstance getattr divmod chr ord hex repr`,
+  map filter isinstance issubclass type iter next hash getattr divmod chr ord
+  hex repr` (`round` rounds halves to even, as Ren'Py 8's Python 3),
   `renpy.random.randint/choice/random`, common list/str/dict methods,
   `str.format`, `%` formatting, f-strings and `[a:b:step]` slices; `del`,
   `assert`, `nonlocal`, one-line bodies and class dunder methods
-  (comparisons, operators, `__contains__`, `__iter__` returning a list,
-  `__getitem__`, `__call__`, `__bool__`, property setters) work. Sets are
+  (comparisons, operators, `__contains__`, `__iter__`/`__next__`,
+  `__hash__`/`__eq__` for dict keys, `__getitem__`, `__call__`, `__bool__`,
+  property setters) work. Generators (`yield`, `yield from`) run to the end
+  when called, up to 1000 values (an endless one is cut there, logged);
+  exception classes are values (`isinstance(e, ValueError)`). Sets are
   lists without duplicates; class instances are saved by class name and
-  attributes (two names sharing one object load as two copies; a class gone
-  at load gives None, logged). `with` runs only over a class with
+  attributes, shared references and cycles kept (a class gone at load gives
+  None, logged). `with` runs only over a class with
   `__enter__`/`__exit__`; other Python (other modules and calls) is skipped
   with a log line. Compiled `.rpyc` scripts (loose or inside `.rpa`
   archives) run when there is no `.rpy` of the same name, their `transform`,

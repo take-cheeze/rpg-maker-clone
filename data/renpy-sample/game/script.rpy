@@ -18,6 +18,17 @@ transform slide:
     linear 0.05 xalign 1.0
 
 init python:
+    def countdown(n):
+        while n > 0:
+            yield n
+            n -= 1
+    launch = ", ".join(str(n) for n in countdown(3))
+    try:
+        int("many")
+    except Exception as exc:
+        caught = type(exc).__name__ if isinstance(exc, ValueError) else "other"
+
+init python:
     greeting = "Hello"
     if len(greeting) == 5:
         greeting += ", world"
@@ -98,6 +109,7 @@ label start:
     else:
         e "Too few visits."
     e "Tally [tally]."
+    e "Countdown [launch]; caught [caught]."
     e "{cps=40}Typed out{/cps}, then the rest at once."
     e "[bag.owner]'s bag: [bag.summary()]."
     $ pouch = "{} items, {:.2f} each".format(len(bag.items), gold / 4.0) + " (%s)" % bag.owner[::-1].lower()
