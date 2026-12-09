@@ -394,11 +394,14 @@ class RenpyVN
       end
       tick_anims
       tick_reveal if revealing?
+      sync_ctc
       tick_audio
       tick_screens unless @screens_shown.empty?
       probe_drive if @probe
       if @trans
         update_transition
+      elsif @confirm
+        update_confirm
       elsif @picker
         update_save_picker
       elsif @text_input
@@ -465,7 +468,7 @@ class RenpyVN
     end
 
     def advance
-      step until @waiting || @pausing || @choices_win || @trans || @text_input || done?
+      step until @waiting || @pausing || @choices_win || @trans || @text_input || @confirm || done?
       start_queued_transition
     end
 
@@ -627,6 +630,7 @@ class RenpyVN
     # The speaker for a say's who: what a store variable of that name holds
     # (held_speaker), else the define or built-in (define_speaker).
     def speaker_of(who)
+      return expr_speaker(who) if Renpy.expr_who?(who)
       held = held_speaker(who)
       held.nil? ? define_speaker(who) : held
     end
@@ -647,6 +651,7 @@ class RenpyVN
     def held_speaker(who)
       return nil if who.nil? || !@store.key?(who)
       v = @store[who]
+      return expr_speaker(who) if v.nil?
       if v.is_a?(Renpy::PyRef) && v.character?
         return nil if v.args.nil? && v.src == who
         ch = character_speaker(v)
@@ -1209,7 +1214,9 @@ class RenpyVN
       end
       return lambda { python_jump(text[11, text.size - 12], scope) } if text.match?(/\Arenpy\.jump\(.*\)\z/m)
       return lambda { python_call(Renpy.split_args(text[11, text.size - 12]), scope) } if text.match?(/\Arenpy\.call\(.*\)\z/m)
-      if text.match?(/\A(?:renpy\.full_restart\(.*\)|MainMenu\(.*\)\(\)|renpy\.run\(\s*MainMenu\(.*\)\s*\))\z/m)
+      act = Renpy.menu_action_call(text)
+      return lambda { python_menu_action(act, text, scope) } unless act.nil?
+      if text.match?(/\Arenpy\.full_restart\(.*\)\z/m)
         return lambda do
           @py_leave = [:restart, text]
           true

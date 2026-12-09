@@ -820,6 +820,10 @@ module Renpy
         ch[:color] = literal_of(val)
       when :what_color, :what_prefix, :what_suffix, :image, :voice_tag
         ch[key] = literal_of(val)
+      when :ctc, :ctc_pause, :ctc_timedpause
+        ch[key] = ctc_of(val)
+      when :ctc_position
+        ch[key] = literal_of(val)
       when :what_slow_cps
         ch[:slow_cps] = val.to_f if val.match?(/\A\d+(\.\d*)?\z/)
       when :dynamic
@@ -828,6 +832,19 @@ module Renpy
       end
     end
     ch
+  end
+
+  # A Character's ctc= source as [:image, name] (a string names an image,
+  # as displayable() reads it) or [:text, str] for Text("..."); nil for None
+  # or anything else (logged).
+  def self.ctc_of(src)
+    lit = literal_of(src)
+    return [:image, lit] unless lit.nil?
+    m = src.to_s.strip.match(/\AText\((.*)\)\z/m)
+    text = m.nil? ? nil : literal_of(split_args(m[1])[0])
+    return [:text, text] unless text.nil?
+    $stderr.puts "[RENPY-CTC] ctc #{src}: not an image name or Text(); not drawn" unless src.to_s.strip == "None"
+    nil
   end
 
   # Speakers Ren'Py defines itself: `narrator` (a say with no who) and `adv`
@@ -846,6 +863,9 @@ module Renpy
     return { name: lit, kind: "adv" } unless lit.nil?
     ch = character_of(defines[who])
     if ch.nil?
+      # The narrator is a Character of kind adv, so a redefined adv's
+      # arguments (ctc=, colours) reach it too.
+      return speaker(defines, "adv", depth + 1) if who == "narrator" && !character_of(defines["adv"]).nil?
       b = BUILTIN_SPEAKERS[who]
       return { name: nil, kind: b } unless b.nil?
       return { name: who, kind: "adv" }

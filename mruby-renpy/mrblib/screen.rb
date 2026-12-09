@@ -1255,6 +1255,15 @@ class RenpyVN
       refresh(store)
     end
 
+    # Starts every value-less input at text (renpy.input's default).
+    def seed_inputs(text)
+      @items.each do |o|
+        next unless o.extra.is_a?(Hash) && !o.extra[:input].nil? && o.extra[:var].nil?
+        @inputs[o.extra[:input]] = text
+      end
+      refresh(@store)
+    end
+
     # Item indices of the buttons a pick can land on.
     def active
       out = []
@@ -2123,7 +2132,7 @@ class RenpyVN
 
   class PlayScene
     GAME_ACTIONS = (%w[Return Jump SetVariable ToggleVariable SetScreenVariable ToggleScreenVariable
-                       NullAction Show Hide ShowMenu Quit Preference] + Renpy::VOICE_ACTIONS).freeze
+                       NullAction Show Hide ShowMenu Quit MainMenu Preference] + Renpy::VOICE_ACTIONS).freeze
 
     # Whether a called or shown screen can run every action in src.
     def self.runs?(src)
@@ -2306,7 +2315,8 @@ class RenpyVN
         end
         nil
       when "Quit"
-        exit
+        quit_action(args, scope)
+        nil
       when "NullAction"
         nil
       else

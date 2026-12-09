@@ -1879,7 +1879,7 @@ Dir.mktmpdir do |tmp|
   ch_errors.push "speaker log #{log.inspect}" unless log.include?('[RENPY-SPEAKER] who holds <Character e> -> "Eileen" kind=adv') &&
                                                      log.include?("[RENPY-CALL] python block -> aside") &&
                                                      log.include?('[RENPY-PY] python block abandoned (renpy.call("aside"))') &&
-                                                     log.include?("[RENPY-PY] Character ctc=: kept, not drawn")
+                                                     log.include?('[RENPY] ctc: no image for "arrow"')
   ch_errors.push "not saved #{log.inspect}" if log.include?("not saved") || log.include?("not supported")
   save = File.read(Renpy.slot_path(tmp, Renpy::AUTO_SLOT))
   ch_errors.push "saved #{save.inspect}" unless save.include?("var=who:__pyref__('character', 'e')") &&
@@ -1939,7 +1939,7 @@ Dir.mktmpdir do |tmp|
   quits = 0
   quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["paused"], -> { quits += 1 }) }
   task = scene.instance_variable_get(:@py_task)
-  log = quietly { scene.send(:run_control_action, "MainMenu", []) }
+  log = quietly { scene.send(:run_control_action, "MainMenu", ["confirm=False"]) }
   log += press.call(RGSS::Input::C)
   mm_errors.push "MainMenu #{log.inspect}" unless !task.nil? && quits == 1 && scene.instance_variable_get(:@py_task).nil? &&
                                                   log.include?("[RENPY-PY] python block abandoned (MainMenu())") && !log.include?("never")
@@ -1948,6 +1948,117 @@ Dir.mktmpdir do |tmp|
     puts "  ok: renpy.full_restart and MainMenu abandon the block (its finally runs) and leave once"
   else
     mm_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
+# Expression speakers, click-to-continue indicators, yes/no confirms and a
+# game's renpy.input screen.
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    define n = Character("Nia", ctc="arrow", ctc_pause=Text("..."), ctc_timedpause=Text("t"), ctc_position="fixed")
+    define adv = Character(None, ctc=Text("v"))
+    image arrow = Solid("#fff")
+    default kit = {"toys": ["ball", "rope"]}
+    screen code_in(prompt):
+        modal True
+        input length 4
+    label start:
+        $ crew = [n]
+        crew[0] "one{w=0.5} two{w} three"
+        "narrated"
+        store.n "x [kit['toys'][-1]!u]"
+        $ nobody = None
+        nobody "from None"
+        $ renpy.run(Quit(confirm=True))
+        $ renpy.run(MainMenu())
+        "after no"
+        $ code = renpy.input("Code?", default="abc", screen="code_in")
+        "code [code]"
+        $ renpy.run(MainMenu())
+        "never"
+        return
+  RPY
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  sp_errors = []
+  quits = 0
+  said = ->(log) { log.lines.grep(/\[RENPY-DIALOGUE\]/).map { |l| l.chomp.sub("[RENPY-DIALOGUE] ", "") } }
+  press = lambda do |k|
+    quietly do
+      RGSS::Input.key = k
+      scene.update
+      RGSS::Input.key = nil
+      2.times { scene.update }
+    end
+  end
+  log = quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> { quits += 1 }) }
+  log += press.call(nil)
+  6.times { log += press.call(RGSS::Input::C) }
+  # Quit(confirm=True): the built-in prompt starts on No.
+  log += press.call(RGSS::Input::C)
+  # MainMenu() confirms by default; cancel is No.
+  log += press.call(RGSS::Input::B)
+  log += press.call(RGSS::Input::C)
+  RGSS::Input.text = "\bz\n"
+  log += press.call(nil)
+  RGSS::Input.text = ""
+  log += press.call(RGSS::Input::C)
+  log += press.call(RGSS::Input::LEFT)
+  log += press.call(RGSS::Input::C)
+  want = ["Nia: one{w=0.5} two{w} three", "narrated", "Nia: x ROPE", "from None", "after no", "code abz"]
+  sp_errors.push "lines #{said.call(log).inspect}" unless said.call(log) == want
+  ['[RENPY-CTC] timed text "t" fixed', '[RENPY-CTC] pause text "..." fixed', '[RENPY-CTC] last image "arrow" fixed',
+   '[RENPY-CTC] last text "v" nestled', '[RENPY-SPEAKER] expression crew[0] -> "Nia" kind=adv',
+   '[RENPY-SPEAKER] expression store.n -> "Nia" kind=adv', "[RENPY-SPEAKER] nobody is None; the narrator speaks",
+   '[RENPY-CONFIRM] layout.QUIT: "Are you sure you want to quit?"', "[RENPY-CONFIRM] layout.MAIN_MENU",
+   "[RENPY-CONFIRM] No", "[RENPY-CONFIRM] Yes", "[RENPY-INPUT] screen code_in: the game's input screen",
+   '[RENPY-INPUT] "Code?": typing in screen code_in, default "abc"', '[RENPY-INPUT] entered "abz"',
+   "[RENPY-PY] renpy.run(MainMenu()): back to the main menu"].each do |s|
+    sp_errors.push "log lacks #{s}" unless log.include?(s)
+  end
+  sp_errors.push "quits #{quits}" unless quits == 1 && !log.include?("never")
+
+  # The game's confirm and ctc screens take over from the built-in ones.
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    define e = Character("E", ctc="arrow")
+    image arrow = Solid("#fff")
+    screen confirm(message, yes_action, no_action):
+        modal True
+        vbox:
+            text message
+            textbutton "Yes" action yes_action
+            textbutton "No" action no_action
+    screen ctc(arg=None):
+        if arg:
+            add arg
+    label start:
+        e "hi"
+        $ MainMenu()()
+        "after"
+        return
+  RPY
+  proj = Renpy::Project.new(tmp)
+  quits = 0
+  log = quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> { quits += 1 }) }
+  log += press.call(nil)
+  log += press.call(RGSS::Input::C)
+  log += press.call(RGSS::Input::DOWN)
+  log += press.call(RGSS::Input::C)
+  log += quietly { scene.send(:run_control_action, "MainMenu", []) }
+  log += press.call(RGSS::Input::C)
+  sp_errors.push "screens lines #{said.call(log).inspect}" unless said.call(log) == ["E: hi", "after"]
+  ["[RENPY-CTC] last: the game's ctc screen (arrow)", "[RENPY-CONFIRM] the game's confirm screen",
+   "[RENPY-CONFIRM] No", "[RENPY-CONFIRM] Yes", "[RENPY-PY] MainMenu(): back to the main menu"].each do |s|
+    sp_errors.push "screens log lacks #{s}" unless log.include?(s)
+  end
+  sp_errors.push "screens quits #{quits}" unless quits == 1
+  if sp_errors.empty?
+    puts "== expression speakers, ctc, confirm, input screen"
+    puts "  ok: list/store speakers, ctc kinds and screen, built-in and game confirm, renpy.input(screen=)"
+  else
+    sp_errors.each { |m| warn "  FAIL #{m}" }
     exit 1
   end
 end
