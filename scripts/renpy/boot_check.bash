@@ -32,6 +32,10 @@ SERVER_NUM="${1:-116}"
 BED="${2:-data/renpy-sample}"
 BIN="${BIN:-./build/rpg_maker_clone}"
 MODE="${RENPY_MODE:-play}"
+# The choice probe plays the whole sample up to its menu, so it gets the
+# longer limit; every run lasts its full limit.
+TIMEOUT_MS=6000
+[ "$MODE" = "choice" ] && TIMEOUT_MS=15000
 
 if [ ! -d "$BED/game" ]; then
   echo "boot_check: no bed at $BED; skipping"
@@ -46,7 +50,7 @@ run_engine() {
   RC=0
   OUT="$(xvfb-run --server-num="$SERVER_NUM" \
     "--server-args=-screen 0 640x480x24" \
-    "$BIN" --test_play "$@" --timeout_ms=6000 \
+    "$BIN" --test_play "$@" --timeout_ms="$TIMEOUT_MS" \
     --game_dir "$BED" 2>&1)" || RC=$?
   echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-AT|RENPY-ATL|RENPY-WRAP|RENPY-OVERFLOW|RENPY-HIDE|RENPY-WITH|RENPY-MOVE|RENPY-SAVE|RENPY-CONTINUE|RENPY-LOAD|RENPY-SLOTS|RENPY-RESTORE|RENPY-NVL|RENPY-IF|RENPY-WHILE|RENPY-VAR|RENPY-PY|RENPY-PERSISTENT|RENPY-SPEAKER|RENPY-SCREEN|RENPY-PAUSE|RENPY-WINDOW|RENPY-TEXT|RENPY-IMAGE|RENPY-LABEL|RENPY-CALL|RENPY-MENU|RENPY-SIDE|RENPY-CPS|RENPY-INPUT|RENPY-WHEEL|RENPY-STYLE|RENPY-AUDIO|RENPY-ATTR|RENPY-ANIM|RENPY-PREFS|RENPY-LAYER' || true
 }
