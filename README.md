@@ -892,8 +892,9 @@
   generator expressions, the builtins `len str int float abs min max round
   bool range list tuple set dict enumerate sum any all sorted reversed zip
   map filter isinstance issubclass type iter next hash getattr divmod chr ord
-  hex repr` (`round` rounds halves to even, as Ren'Py 8's Python 3),
-  `renpy.random.randint/choice/random`, common list/str/dict methods,
+  hex repr pow callable print` (`round` rounds halves to even, as Ren'Py 8's Python 3),
+  `renpy.random.randint/choice/random/shuffle/sample/uniform/randrange`,
+  `math.floor/ceil/sqrt`, `dict.fromkeys`, common list/str/dict methods,
   `str.format`, `%` formatting, f-strings and `[a:b:step]` slices; `del`,
   `assert`, `nonlocal`, one-line bodies and class dunder methods
   (comparisons, operators, `__contains__`, `__iter__`/`__next__`,
@@ -909,7 +910,10 @@
   Characters and transitions are values too, so a speaker or `with_=` held
   in a local works and `who(what, interact=False)` can be called;
   `renpy.jump`, rollback and load drop a waiting block, running its
-  `finally` blocks and closing the generators it left paused; exception classes are values (`isinstance(e, ValueError)`). Sets are
+  `finally` blocks and closing the generators it left paused (as CPython
+  does: after the `finally` blocks, innermost frame first; a generator a
+  returning call or a finished block drops is closed then, one the store
+  holds, even inside a `zip`/`map`, is kept); exception classes are values (`isinstance(e, ValueError)`). Sets are
   lists without duplicates; class instances are saved by class name and
   attributes, shared references and cycles kept (a class gone at load gives
   None, logged). `with` runs only over a class with
@@ -975,7 +979,7 @@
   `null`, `if`/`for`/`use`/`$`/`default`, `key` (Escape) and `timer`;
   actions `Return`, `Jump`, `SetVariable`, `SetScreenVariable`, `Show`/`Hide`.
   `viewport`/`vpgrid` clip and scroll (up/down, the wheel with `mousewheel`; no drag), `bar`/`vbar`
-  draw their value (a `VariableValue`/`FieldValue`/`Preference` bar moves with left/right
+  draw their value (`AnimatedValue` moves to it over its delay; a `VariableValue`/`FieldValue`/`Preference` bar moves with left/right
   and the mouse, also in a `show screen` HUD over running dialogue), `button:`
   blocks, `on "show"`/`"hide"` and `at` (static position and alpha; ATL is
   drawn at its end) work, and screen text wraps to its container. `input` and
@@ -983,7 +987,8 @@
   Shift+Enter for `multiline`, `length`/`allow`/`exclude`/`mask`/`pixel_width`,
   Variable/ScreenVariable/Field/Dict `InputValue`s, `changed`; no Home/End/Delete
   or clipboard) once the backend delivers it; no backend does yet,
-  so `renpy.input()` returns its default, as does the headless choice probe. The mouse
+  so `renpy.input()` returns its default, as does the headless choice probe;
+  its `with_none` (else `config.implicit_with_none`) runs the `with None` after it. The mouse
   hovers and clicks screen buttons, menu rows and save slots, and a click
   advances dialogue.
   The game's own `main_menu` (`Start()`/`Start("label")`, `ShowMenu("load")`,

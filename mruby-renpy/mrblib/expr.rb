@@ -54,15 +54,19 @@ module Renpy
     # Builtins a bare name reaches as a value (`key=len`, `isinstance(x, int)`).
     BUILTIN_VALUES = %w[len str bool int float abs min max round range list enumerate sum any all sorted
                         reversed zip isinstance set dict tuple map filter hasattr getattr setattr divmod
-                        chr ord hex oct bin repr type issubclass iter next hash].freeze
+                        chr ord hex oct bin repr type issubclass iter next hash pow callable].freeze
     CALL_BUILTINS = (BUILTIN_VALUES + %w[super object.__init__ renpy.random.randint random.randint renpy.random.choice
                                          random.choice renpy.random.random random.random renpy.input
-                                         itertools.islice itertools.count]).freeze
+                                         itertools.islice itertools.count print dict.fromkeys
+                                         renpy.random.shuffle random.shuffle renpy.random.sample random.sample
+                                         renpy.random.uniform random.uniform renpy.random.randrange random.randrange
+                                         math.floor math.ceil math.sqrt]).freeze
     # Keywords each builtin takes; nil: any (dict).
     BUILTIN_KW = { "round" => %w[ndigits], "sorted" => %w[key reverse], "min" => %w[key default],
                    "max" => %w[key default], "sum" => %w[start], "dict" => nil,
                    "renpy.input" => %w[prompt default allow exclude length with_none pixel_width screen mask
-                                       copypaste multiline] }.freeze
+                                       copypaste multiline],
+                   "print" => %w[sep end] }.freeze
     # Operator to its dunder method; the reflected one is "__r" + name[2..].
     BIN_DUNDERS = { "+" => "__add__", "-" => "__sub__", "*" => "__mul__", "/" => "__truediv__",
                     "//" => "__floordiv__", "%" => "__mod__", "**" => "__pow__" }.freeze
@@ -874,7 +878,7 @@ module Renpy
         end
         [false, nil]
       end
-      PyIter.new(nil, "islice", src)
+      PyIter.new(nil, "islice", src, [it])
     end
 
     # StopIteration(value): a generator's return value rides on it.
@@ -932,8 +936,8 @@ module Renpy
 
     # A lazy iterator over rows of iterators' values (zip, enumerate, map,
     # filter of an iterator): row is called with the next values and returns
-    # [ok, value], or nil to skip (filter).
-    def self.lazy_rows(kind, srcs, row)
+    # [ok, value], or nil to skip (filter); f is the function row calls.
+    def self.lazy_rows(kind, srcs, row, f = nil)
       its = srcs.map { |s| make_iter(s) }
       src = lambda do
         while true
@@ -949,7 +953,7 @@ module Renpy
           return r unless r.nil?
         end
       end
-      PyIter.new(nil, kind, src)
+      PyIter.new(nil, kind, src, f.nil? ? its : its + [f])
     end
 
     # hash(): equal values hash alike (1, 1.0 and True; equal tuples), and an
@@ -1098,8 +1102,8 @@ module Renpy
         want_args(name, args, 2, 2)
         f = args[0]
         unless lazy_source(args[1]).nil?
-          return lazy_rows(name, [args[1]], lambda { |vals| [true, Python.call_value(f, vals, [], store)] }) if name == "map"
-          return lazy_rows(name, [args[1]], lambda { |vals| truthy?(f.nil? ? vals[0] : Python.call_value(f, vals, [], store)) ? [true, vals[0]] : nil })
+          return lazy_rows(name, [args[1]], lambda { |vals| [true, Python.call_value(f, vals, [], store)] }, f) if name == "map"
+          return lazy_rows(name, [args[1]], lambda { |vals| truthy?(f.nil? ? vals[0] : Python.call_value(f, vals, [], store)) ? [true, vals[0]] : nil }, f)
         end
         # While loops, not blocks: a wait in f pauses the PyTask's Fiber,
         # which cannot cross a C-implemented iterator on mruby.
@@ -1179,8 +1183,35 @@ module Renpy
       when "renpy.random.random", "random.random"
         want_args(name, args, 0, 0)
         rand
+      when "renpy.random.shuffle", "random.shuffle", "renpy.random.sample", "random.sample",
+           "renpy.random.uniform", "random.uniform", "renpy.random.randrange", "random.randrange"
+        random_call(name[(name.rindex(".") + 1)..], args)
+      when "math.floor", "math.ceil", "math.sqrt"
+        want_args(name, args, 1, 1)
+        x = num(args[0])
+        return x.floor if name == "math.floor"
+        return x.ceil if name == "math.ceil"
+        raise ExprError, "ValueError: math domain error" if x < 0
+        Math.sqrt(x)
+      when "pow"
+        want_args(name, args, 2, 3)
+        r = binop("**", args[0], args[1])
+        args.size == 3 ? binop("%", r, args[2]) : r
+      when "callable"
+        want_args(name, args, 1, 1)
+        Python.callable?(args[0])
+      when "print"
+        # Ren'Py sends print to its log; so does this.
+        sep = kw.key?("sep") && !kw["sep"].nil? ? to_str(kw["sep"]) : " "
+        $stderr.puts "[RENPY-PY] print: #{args.map { |a| to_str(a) }.join(sep)}"
+        nil
+      when "dict.fromkeys"
+        want_args(name, args, 1, 2)
+        out = {}
+        iter_values(args[0]).each { |k| out[key(k)] = args[1] }
+        out
       when "renpy.input"
-        renpy_input(args, kw)
+        renpy_input(args, kw, store)
       when "itertools.islice"
         islice(args)
       when "itertools.count"
@@ -1216,11 +1247,50 @@ module Renpy
       end
     end
 
+    # random.shuffle (in place), sample, uniform and randrange.
+    def self.random_call(meth, args)
+      case meth
+      when "shuffle"
+        want_args(meth, args, 1, 1)
+        seq = args[0]
+        raise ExprError, "shuffle() needs a list" unless seq.is_a?(Array)
+        i = seq.size - 1
+        while i > 0
+          j = rand(i + 1)
+          seq[i], seq[j] = seq[j], seq[i]
+          i -= 1
+        end
+        nil
+      when "sample"
+        want_args(meth, args, 2, 2)
+        pool = iter_values(args[0]).dup
+        k = int_arg(args[1])
+        raise ExprError, "ValueError: Sample larger than population or is negative" if k < 0 || k > pool.size
+        out = []
+        out.push(pool.delete_at(rand(pool.size))) while out.size < k
+        out
+      when "uniform"
+        want_args(meth, args, 2, 2)
+        a = num(args[0])
+        a + (num(args[1]) - a) * rand
+      else
+        want_args(meth, args, 1, 3)
+        start, stop = args.size == 1 ? [0, int_arg(args[0])] : [int_arg(args[0]), int_arg(args[1])]
+        step = args.size == 3 ? int_arg(args[2]) : 1
+        raise ExprError, "ValueError: zero step for randrange()" if step == 0
+        n = step > 0 ? (stop - start + step - 1) / step : (start - stop - step - 1) / -step
+        raise ExprError, "ValueError: empty range for randrange()" if n <= 0
+        start + step * rand(n)
+      end
+    end
+
     # renpy.input(prompt, default=""): inside a python block the interpreter
     # opens a text entry (PyTask#input) and the block waits for Enter;
     # anywhere else, or when it declines, the default comes back, cut to
     # length and allow / exclude, and logged.
-    def self.renpy_input(args, kw)
+    # with_none (else config.implicit_with_none, True by default) is handed
+    # to the opener, which runs the `with None` after the input.
+    def self.renpy_input(args, kw, store = {})
       want_args("renpy.input", args, 0, 2)
       prompt = args.empty? ? kw["prompt"] : args[0]
       text = to_str(args.size > 1 ? args[1] : (kw["default"] || ""))
@@ -1228,9 +1298,13 @@ module Renpy
       entry = TextEntry.new(text, kw["allow"], exclude, kw["length"], kw["mask"], truthy?(kw["multiline"]))
       $stderr.puts "[RENPY-INPUT] renpy.input copypaste: no clipboard; ignored" if truthy?(kw["copypaste"])
       pw = kw["pixel_width"]
+      scr = kw["screen"]
+      $stderr.puts "[RENPY-INPUT] renpy.input screen=#{repr(scr)}: the built-in entry box stands in" unless scr.nil? || scr == "input"
+      wn = kw["with_none"]
+      wn = store.key?("config.implicit_with_none") ? store["config.implicit_with_none"] : true if wn.nil?
       task = Python.state[4]
       opener = task.nil? ? nil : task.input
-      if !opener.nil? && opener.call(prompt.nil? ? "" : to_str(prompt), entry, pw.is_a?(Integer) && pw > 0 ? pw : nil)
+      if !opener.nil? && opener.call(prompt.nil? ? "" : to_str(prompt), entry, pw.is_a?(Integer) && pw > 0 ? pw : nil, truthy?(wn))
         return entry.text if Python.wait_task("renpy.input")
       end
       $stderr.puts "[RENPY-INPUT] renpy.input(#{repr(prompt)}): no text entry; returns #{repr(entry.text)}"
@@ -1471,19 +1545,30 @@ module Renpy
         fill = args.size > 1 ? args[1] : " "
         raise ExprError, "#{meth}() fill must be one character" unless fill.is_a?(String) && fill.size == 1
         return [true, pad(recv, int_arg(args[0]), fill, { "ljust" => "<", "rjust" => ">", "center" => "^" }[meth])]
-      when "isdigit", "isalpha", "isalnum", "isspace", "isupper", "islower"
+      when "isdigit", "isalpha", "isalnum", "isspace", "isupper", "islower", "isnumeric", "isdecimal"
         want_args(name, args, 0, 0)
-        return [true, char_test(recv, meth)]
+        return [true, char_test(recv, meth == "isnumeric" || meth == "isdecimal" ? "isdigit" : meth)]
+      when "casefold"
+        want_args(name, args, 0, 0)
+        return [true, recv.downcase]
+      when "removeprefix", "removesuffix"
+        want_args(name, args, 1, 1)
+        x = args[0]
+        raise ExprError, "#{meth}() needs a str" unless x.is_a?(String)
+        return [true, recv[x.size..]] if meth == "removeprefix" && !x.empty? && recv.start_with?(x)
+        return [true, recv[0, recv.size - x.size]] if meth == "removesuffix" && !x.empty? && recv.end_with?(x)
+        return [true, recv]
       when "join"
         want_args(name, args, 1, 1)
         parts = iter_values(args[0])
         parts.each { |x| raise ExprError, "join() needs str items, not #{type_name(x)}" unless x.is_a?(String) }
         return [true, parts.join(recv)]
-      when "split"
-        want_args(name, args, 0, 1)
-        return [true, recv.split] if args.empty? || args[0].nil?
-        raise ExprError, "split() needs a non-empty str" unless args[0].is_a?(String) && !args[0].empty?
-        return [true, recv.split(args[0], -1)]
+      when "split", "rsplit"
+        want_args(name, args, 0, 2)
+        n = args.size > 1 ? int_arg(args[1]) : -1
+        sep = args[0]
+        raise ExprError, "#{meth}() needs a non-empty str" unless sep.nil? || (sep.is_a?(String) && !sep.empty?)
+        return [true, py_split(recv, sep, n, meth == "rsplit")]
       when "replace"
         want_args(name, args, 2, 2)
         raise ExprError, "replace() needs str arguments" unless args[0].is_a?(String) && args[1].is_a?(String)
@@ -1504,6 +1589,46 @@ module Renpy
         return [true, expandtabs(recv, args.empty? ? 8 : int_arg(args[0]))]
       end
       [false]
+    end
+
+    # str.split / rsplit: at most n cuts (n < 0: all), counted from the
+    # right for rsplit; sep nil splits on whitespace runs and drops the ends.
+    def self.py_split(s, sep, n, right)
+      if sep.nil?
+        s = right ? s.rstrip : s.lstrip
+        words = s.split
+        return words if n < 0 || words.size <= n + 1
+        return words if words.empty?
+        out = []
+        if right
+          while out.size < n
+            m = s.match(/\A(.*\S)\s+(\S+)\z/m)
+            out.unshift(m[2])
+            s = m[1]
+          end
+          return [s] + out
+        end
+        while out.size < n
+          m = s.match(/\A(\S+)\s+(.*)\z/m)
+          out.push(m[1])
+          s = m[2]
+        end
+        return out + [s]
+      end
+      return s.split(sep, -1) if n < 0
+      out = []
+      while out.size < n
+        i = right ? s.rindex(sep) : s.index(sep)
+        break if i.nil?
+        if right
+          out.unshift(s[(i + sep.size)..])
+          s = s[0, i]
+        else
+          out.push(s[0, i])
+          s = s[(i + sep.size)..]
+        end
+      end
+      right ? [s] + out : out + [s]
     end
 
     # str.splitlines over \n, \r\n and \r; keepends keeps each break.
@@ -1582,6 +1707,11 @@ module Renpy
         want_args(name, args, 0, 0)
         recv.clear
         return [true, nil]
+      when "popitem"
+        want_args(name, args, 0, 0)
+        raise ExprError, "KeyError: 'popitem(): dictionary is empty'" if recv.empty?
+        k = recv.keys[-1]
+        return [true, [k, recv.delete(k)]]
       end
       [false]
     end
@@ -2794,15 +2924,17 @@ module Renpy
 
   # An iterator's values, handed out once each: a list iterator reads the
   # live list; a lazy one (items nil) asks source, a callable returning
-  # [ok, value], for one value at a time (zip, islice, count, ...).
+  # [ok, value], for one value at a time (zip, islice, count, ...); holds
+  # lists what source wraps, so Python.reach sees through it.
   class PyIter
-    attr_reader :kind
+    attr_reader :kind, :items, :holds
 
-    def initialize(items, kind, source = nil)
+    def initialize(items, kind, source = nil, holds = [])
       @items = items
       @pos = 0
       @kind = kind
       @source = source
+      @holds = holds
       @done = false
     end
 
@@ -2960,7 +3092,16 @@ module Renpy
       ensure
         Python.restore_state(outer)
       end
-      return @fiber.alive? if failed.nil?
+      if failed.nil?
+        return true if @fiber.alive?
+        # Done: what its own level left paused and the store does not hold
+        # is dropped, as CPython does when the block's locals go.
+        @fiber = nil
+        gens = @gens
+        @gens = []
+        Python.close_unreached(gens, @store, "unreachable")
+        return false
+      end
       $stderr.puts "[RENPY-PY] python block stopped: #{failed.class}: #{failed.message}"
       abandon("error")
       false
@@ -2991,7 +3132,7 @@ module Renpy
       end
       gens = @gens
       @gens = []
-      Python.close_unreached(gens, @store)
+      Python.close_unreached(gens, @store, "abandoned")
     end
   end
 
@@ -3268,9 +3409,10 @@ module Renpy
     # A bare `yield` right side; a parenthesized one is an Expr node.
     YIELD_RHS = /\Ayield\b(.*)\z/m
     # Modules whose names Expr already provides: importing one is a no-op.
-    MODULES = %w[renpy random store itertools].freeze
+    MODULES = %w[renpy random store itertools math].freeze
     # The names `from m import` binds, as the builtins "m.name".
-    FROM_NAMES = { "random" => %w[randint choice random], "itertools" => %w[islice count] }.freeze
+    FROM_NAMES = { "random" => %w[randint choice random shuffle uniform randrange sample], "itertools" => %w[islice count],
+                   "math" => %w[floor ceil sqrt] }.freeze
     IDENT = /\A[A-Za-z_]\w*\z/
     DECORATORS = { "staticmethod" => :static, "classmethod" => :classmethod, "property" => :property }.freeze
     # Builtin exceptions, each to its base: what `except Base` also catches.
@@ -3973,66 +4115,108 @@ module Renpy
       nil
     end
 
-    # A new generator belongs to the innermost generator running (made in
-    # its frame), else to the running task's block; outside a task, to none.
+    # A new generator belongs to the innermost frame running: a generator
+    # (its children), a function call (invoke's frame list), else the
+    # running task's block; outside a task, to none.
     def self.track_gen(gen)
-      return if @task.nil?
-      owner = nil
-      k = @yields.nil? ? 0 : @yields.size
-      while k > 0 && owner.nil?
-        k -= 1
-        owner = @yields[k]
-      end
-      list = owner.nil? ? @task.gens : owner.children
+      list = gen_owner
+      return if list.nil?
       # Finished ones are dropped as they pile up, so a long loop holds few.
       if list.size >= 64
-        live = list.reject { |g| g.done }
+        live = list.reject { |g| g.done && g.children.empty? }
         list.clear
         list.concat(live)
       end
       list.push(gen)
     end
 
+    def self.gen_owner
+      return nil if @task.nil?
+      k = @yields.nil? ? 0 : @yields.size
+      while k > 0
+        k -= 1
+        o = @yields[k]
+        return o if o.is_a?(Array)
+        return o.children if o.is_a?(PyGen)
+      end
+      @task.gens
+    end
+
+    # A function call's frame ends with gens made in it. On a return, the
+    # ones nothing in roots reaches are closed, as CPython frees the frame's
+    # locals; the rest pass to the enclosing frame. Unwinding (roots nil),
+    # the traceback keeps the frame, so they all pass on, ahead of the
+    # enclosing frame's: CPython frees the innermost frame first.
+    def self.end_frame(gens, roots)
+      if roots.nil?
+        dest = gen_owner
+        dest.replace(gens + dest) unless dest.nil?
+        return
+      end
+      kept = close_unreached(gens, roots, nil)
+      dest = gen_owner
+      dest.concat(kept) unless dest.nil?
+    end
+
     # The generators of gens, and those they made, that no value reachable
-    # from roots (the store) holds, closed as CPython collects them:
-    # GeneratorExit at the paused yield runs their finally blocks, outside
-    # any task so a wait there is logged, not taken; then they are released.
-    # Lazy builtins (zip, map, ...) hide what they wrap, so a generator only
-    # one of those holds counts as unreachable.
-    def self.close_unreached(gens, roots)
+    # from roots holds, closed as CPython collects them: GeneratorExit at
+    # the paused yield runs their finally blocks; then they are released.
+    # why (logged) closes them outside any task, so a wait there is logged,
+    # not taken; nil closes them in the running frame. Returns the reached
+    # ones still to be tracked.
+    def self.close_unreached(gens, roots, why)
       seen = {}
       reach(roots, seen)
+      visited = {}
+      kept = []
       todo = gens.dup
       i = 0
       while i < todo.size
         g = todo[i]
         i += 1
-        next if seen[g.object_id]
+        next if visited[g.object_id]
+        visited[g.object_id] = true
+        if seen[g.object_id]
+          # A finished generator's frame is gone; what it made stands alone.
+          if g.done
+            todo.concat(g.children)
+            g.children.clear
+          else
+            kept.push(g)
+          end
+          next
+        end
         seen[g.object_id] = true
         todo.concat(g.children)
-        unless g.done || g.fiber.nil?
-          $stderr.puts "[RENPY-PY] closing abandoned generator #{g.name}()"
-          saved = state
-          restore_state([nil, nil, nil, nil, nil])
-          begin
-            close_gen(g)
-          rescue ExprError, TypeError, ArgumentError, NoMethodError, RangeError => e
-            $stderr.puts "[RENPY-PY] closing #{g.name}(): #{e.message}"
-          ensure
-            restore_state(saved)
-          end
-        end
+        close_dropped(g, why) unless g.done || g.fiber.nil?
         g.release
+      end
+      kept
+    end
+
+    def self.close_dropped(g, why)
+      saved = state
+      unless why.nil?
+        $stderr.puts "[RENPY-PY] closing #{why} generator #{g.name}()"
+        restore_state([nil, nil, nil, nil, nil])
+      end
+      begin
+        close_gen(g)
+      rescue ExprError, TypeError, ArgumentError, NoMethodError, RangeError => e
+        $stderr.puts "[RENPY-PY] closing #{g.name}(): #{e.message}"
+      ensure
+        restore_state(saved)
       end
     end
 
-    # Marks in seen every list, dict, object, scope and generator v reaches.
+    # Marks in seen every list, dict, object, scope, iterator and generator
+    # v reaches. A finished generator holds nothing: its frame is gone.
     def self.reach(v, seen)
       stack = [v]
       until stack.empty?
         x = stack.pop
-        next unless x.is_a?(Array) || x.is_a?(Hash) || x.is_a?(PyInstance) || x.is_a?(PyGen) ||
-                    x.is_a?(Scope) || x.is_a?(PyFunc) || x.is_a?(PyMethod) || x.is_a?(PyClass)
+        next unless x.is_a?(Array) || x.is_a?(Hash) || x.is_a?(PyInstance) || x.is_a?(PyIter) ||
+                    x.is_a?(Scope) || x.is_a?(PyFunc) || x.is_a?(PyMethod) || x.is_a?(PyClass) || x.is_a?(PySuper)
         next if seen[x.object_id]
         seen[x.object_id] = true
         if x.is_a?(Array)
@@ -4045,8 +4229,13 @@ module Renpy
         elsif x.is_a?(PyInstance)
           stack.push(x.attrs)
         elsif x.is_a?(PyGen)
-          stack.push(x.scope)
-          stack.concat(x.children)
+          unless x.done
+            stack.push(x.scope)
+            stack.concat(x.children)
+          end
+        elsif x.is_a?(PyIter)
+          stack.push(x.items) unless x.items.nil?
+          stack.concat(x.holds)
         elsif x.is_a?(Scope)
           stack.push(x.locals)
           stack.push(x.globals)
@@ -4055,6 +4244,9 @@ module Renpy
           stack.push(x.defaults)
         elsif x.is_a?(PyMethod)
           stack.push(x.recv)
+          stack.push(x.fn)
+        elsif x.is_a?(PySuper)
+          stack.push(x.obj)
         else
           stack.push(x.ns)
         end
@@ -4211,17 +4403,23 @@ module Renpy
       scope = Scope.new(locals, parent || {})
       scope.fn = fn
       return PyGen.new(fn.name, lambda { run_body(fn, scope) }, scope) if fn.generator && fn.expr.nil?
-      # A nil marker: a yield in a plain function's body is not a generator's.
+      # The frame's generator list (track_gen); not a PyGen, so a yield in
+      # a plain function's body is not a generator's.
+      frame = []
       @yields = [] if @yields.nil?
-      @yields.push(nil)
+      @yields.push(frame)
       @depth += 1
+      returned = false
+      r = nil
       begin
-        return Expr.evaluate(fn.expr, scope) unless fn.expr.nil?
-        return run_body(fn, scope)
+        r = fn.expr.nil? ? run_body(fn, scope) : Expr.evaluate(fn.expr, scope)
+        returned = true
       ensure
         @depth -= 1
         @yields.pop
+        end_frame(frame, returned ? [r, args, kwargs, fn.closure, store, scope.root] : nil) unless frame.empty?
       end
+      r
     end
 
     def self.run_body(fn, scope)

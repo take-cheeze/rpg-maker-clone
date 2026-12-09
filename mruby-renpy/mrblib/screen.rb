@@ -890,6 +890,7 @@ module Renpy
   def self.screen_bar_spec(node, scope, ctx)
     spec = { value: 0, range: 1, var: nil, screen: false, step: nil,
              vertical: node.kind == :vbar || node.kind == :vscrollbar }
+    animated = nil
     src = node.props["value"]
     m = src.nil? ? nil : src.match(/\A([A-Za-z_]\w*)\s*\((.*)\)\z/m)
     if m.nil? || !BAR_VALUES.include?(m[1])
@@ -919,7 +920,7 @@ module Renpy
       else
         spec[:value] = pos[0] || kw["value"] || 0
         spec[:range] = pos[1] || kw["range"] || 1
-        screen_note(ctx, "bar AnimatedValue: drawn at its value, not animated") if m[1] == "AnimatedValue"
+        animated = [pos, kw] if m[1] == "AnimatedValue"
       end
     end
     spec[:value] = 0 unless spec[:value].is_a?(Integer) || spec[:value].is_a?(Float)
@@ -927,7 +928,41 @@ module Renpy
     spec[:range] = 1 unless (r.is_a?(Integer) || r.is_a?(Float)) && r > 0
     r = spec[:range]
     spec[:step] = r.is_a?(Integer) && r >= 10 ? r / 10 : r / 10.0 unless spec[:step].is_a?(Integer) || spec[:step].is_a?(Float)
+    screen_animated_bar(spec, node, animated[0], animated[1], ctx) unless animated.nil?
     spec
+  end
+
+  # AnimatedValue(value, range, delay=1.0, old_value=None): drawn moving
+  # from old_value to value over delay seconds, a frame at a time
+  # (ScreenView#tick). Its progress lives in ctx[:anims] across re-layouts,
+  # by line and occurrence; a changed value, range, delay or old_value
+  # starts it over, as a new unequal AnimatedValue does in Ren'Py.
+  def self.screen_animated_bar(spec, node, pos, kw, ctx)
+    anims = ctx[:anims]
+    return if anims.nil?
+    delay = pos.size > 2 ? pos[2] : (kw.key?("delay") ? kw["delay"] : 1.0)
+    old = pos.size > 3 ? pos[3] : kw["old_value"]
+    to = spec[:value]
+    old = to unless old.is_a?(Integer) || old.is_a?(Float)
+    delay = 0 unless (delay.is_a?(Integer) || delay.is_a?(Float)) && delay > 0
+    seen = (ctx[:anim_seen] ||= {})
+    n = seen[node.line_no] || 0
+    seen[node.line_no] = n + 1
+    key = "#{node.line_no}:#{n}"
+    sig = [to, spec[:range], delay, old]
+    st = anims[key]
+    if st.nil? || st[:sig] != sig
+      st = { sig: sig, from: old, to: to, delay: delay, t: 0.0 }
+      anims[key] = st
+      screen_note(ctx, "bar AnimatedValue #{Expr.repr(old)} -> #{Expr.repr(to)} over #{Expr.repr(delay)}s") unless old == to
+    end
+    spec[:anim] = st
+    spec[:value] = screen_anim_value(st)
+  end
+
+  def self.screen_anim_value(st)
+    return st[:to] if st[:delay] <= 0 || st[:t] >= st[:delay]
+    st[:from] + (st[:to] - st[:from]) * st[:t] / st[:delay]
   end
 
   # FieldValue(object, field, range): the field of a store object a dotted
@@ -1205,6 +1240,8 @@ class RenpyVN
       @scroll = {}
       # A value-less input's typed text, by its key (screen_input_box).
       @inputs = {}
+      # AnimatedValue bars' progress (Renpy.screen_animated_bar).
+      @anims = {}
       # Each input's caret (nil: at the end) and the clicked input's key.
       @carets = {}
       @input_focus = nil
@@ -1343,6 +1380,7 @@ class RenpyVN
     # Steps the screen's timers a frame; a timer that runs out comes back as
     # a :timer item carrying its action (once, unless `repeat True`).
     def tick
+      step_anims
       fired = nil
       @timers.each_with_index do |pair, k|
         n, s = pair
@@ -1365,6 +1403,23 @@ class RenpyVN
         end
       end
       fired
+    end
+
+    # Moves each animating bar (Renpy.screen_animated_bar) a frame on and
+    # redraws when one moved.
+    def step_anims
+      return if @items.nil?
+      moved = false
+      @items.each do |it|
+        next unless it.kind == :bar
+        st = it.extra[:anim]
+        next if st.nil? || st[:from] == st[:to] || st[:t] >= st[:delay]
+        st[:t] += Renpy::ATL::FRAME
+        it.extra[:value] = Renpy.screen_anim_value(st)
+        $stderr.puts "[RENPY-SCREEN] #{@name}: bar animated to #{Renpy::Expr.repr(st[:to])}" if st[:t] >= st[:delay]
+        moved = true
+      end
+      draw if moved
     end
 
     # Re-evaluates the tree (store changes, if branches) and redraws.
@@ -1515,6 +1570,7 @@ class RenpyVN
       ctx[:scroll] = @scroll
       ctx[:inputs] = @inputs
       ctx[:carets] = @carets
+      ctx[:anims] = @anims
       ctx[:ons] = []
       ctx[:notes] = []
       ctx[:wrap] = lambda { |s, size, w| wrap(s, size, w) }

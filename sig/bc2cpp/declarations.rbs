@@ -746,6 +746,8 @@ module Renpy
   def self.screen_actions: (untyped) -> untyped
   def self.screen_add_name: (untyped, untyped) -> untyped
   def self.screen_alpha: (untyped, untyped) -> untyped
+  def self.screen_anim_value: (untyped) -> untyped
+  def self.screen_animated_bar: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.screen_arg_values: (untyped, untyped) -> untyped
   def self.screen_at: (untyped, untyped) -> untyped
   def self.screen_bar_action: (untyped, untyped) -> untyped
@@ -1054,7 +1056,7 @@ class Renpy::Expr
   def self.iter_values: (untyped) -> untyped
   def self.iterator?: (untyped) -> untyped
   def self.key: (untyped) -> untyped
-  def self.lazy_rows: (untyped, untyped, untyped) -> untyped
+  def self.lazy_rows: (untyped, untyped, untyped, ?untyped) -> untyped
   def self.lazy_source: (untyped) -> untyped
   def self.letter?: (untyped) -> untyped
   def self.list_method: (untyped, untyped, untyped, untyped) -> untyped
@@ -1075,10 +1077,12 @@ class Renpy::Expr
   def self.product_error: (untyped, untyped, untyped) -> untyped
   def self.pull: (untyped) -> untyped
   def self.py_round: (untyped, untyped) -> untyped
+  def self.py_split: (untyped, untyped, untyped, untyped) -> untyped
   def self.py_strip: (untyped, untyped, untyped) -> untyped
   def self.quote: (untyped) -> untyped
+  def self.random_call: (untyped, untyped) -> untyped
   def self.range: (untyped) -> untyped
-  def self.renpy_input: (untyped, untyped) -> untyped
+  def self.renpy_input: (untyped, untyped, ?untyped) -> untyped
   def self.repr: (untyped, ?untyped) -> untyped
   def self.resolve: (untyped, untyped) -> untyped
   def self.rich_compare: (untyped, untyped, untyped) -> untyped
@@ -1222,8 +1226,10 @@ end
 # bc2cpp-native: base_renpy
 class Renpy::PyIter
   def kind: () -> untyped
+  def items: () -> untyped
+  def holds: () -> untyped
   def advance: () -> untyped
-  def initialize: (untyped, untyped, ?untyped) -> untyped
+  def initialize: (untyped, untyped, ?untyped, ?untyped) -> untyped
   def rest: () -> untyped
 end
 # bc2cpp-native: base_renpy
@@ -1290,8 +1296,9 @@ module Renpy::Python
   def self.builtin_exception: (untyped, ?untyped) -> untyped
   def self.call_value: (untyped, untyped, untyped, untyped) -> untyped
   def self.callable?: (untyped) -> untyped
+  def self.close_dropped: (untyped, untyped) -> untyped
   def self.close_gen: (untyped) -> untyped
-  def self.close_unreached: (untyped, untyped) -> untyped
+  def self.close_unreached: (untyped, untyped, untyped) -> untyped
   def self.code_only: (untyped) -> untyped
   def self.current_gen: () -> untyped
   def self.define: (untyped, untyped, untyped, untyped, untyped, untyped, ?untyped) -> untyped
@@ -1301,6 +1308,7 @@ module Renpy::Python
   def self.delete_name: (untyped, untyped) -> untyped
   def self.dunder: (untyped, untyped, untyped) -> untyped
   def self.dunder_str: (untyped, untyped) -> untyped
+  def self.end_frame: (untyped, untyped) -> untyped
   def self.exc_chain: (untyped) -> untyped
   def self.exc_class: (untyped) -> untyped
   def self.exc_names: (untyped) -> untyped
@@ -1310,6 +1318,7 @@ module Renpy::Python
   def self.expand_inline: (untyped) -> untyped
   def self.failure: (untyped, untyped) -> untyped
   def self.forward_wait: (untyped) -> untyped
+  def self.gen_owner: () -> untyped
   def self.gen_yield: (untyped) -> untyped
   def self.getattr: (untyped, untyped) -> untyped
   def self.hook_arg: (untyped, untyped) -> untyped
@@ -1594,6 +1603,7 @@ class RenpyVN::PlayScene
   def init_python?: (untyped) -> untyped
   def init_store: () -> untyped
   def initialize: (untyped, untyped, untyped, untyped, ?untyped) -> untyped
+  def input_with_none: (untyped) -> untyped
   def inverted_mask: (untyped) -> untyped
   def label_of: (untyped) -> untyped
   def layer_choice: (untyped) -> untyped
@@ -1624,7 +1634,7 @@ class RenpyVN::PlayScene
   def nvl_menu?: (untyped) -> untyped
   def open_history: () -> untyped
   def open_preferences: () -> untyped
-  def open_text_input: (untyped, untyped, ?untyped) -> untyped
+  def open_text_input: (untyped, untyped, ?untyped, ?untyped) -> untyped
   def outline_font: (untyped, untyped) -> untyped
   def overlay_click: () -> untyped
   def overlay_hover: () -> untyped
@@ -1880,6 +1890,7 @@ class RenpyVN::ScreenView
   def scroll_into_view: () -> untyped
   def select_action: (untyped) -> untyped
   def shown_rect: (untyped) -> untyped
+  def step_anims: () -> untyped
   def stop_at_pointer: () -> untyped
   def text_color: (untyped) -> untyped
   def text_look: (untyped, untyped) -> untyped
