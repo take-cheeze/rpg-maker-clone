@@ -1427,6 +1427,7 @@ class RenpyVN::PlayScene
   def run_transition: (untyped, untyped) -> untyped
   def run_transition_call: (untyped) -> untyped
   def run_voice: (untyped) -> untyped
+  def save_shown: (untyped) -> untyped
   def save_state: (?untyped) -> untyped
   def say_geo: (untyped, untyped, untyped, untyped) -> untyped
   def say_image: (untyped) -> untyped

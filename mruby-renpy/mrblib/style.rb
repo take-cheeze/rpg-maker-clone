@@ -1024,11 +1024,7 @@ class RenpyVN
         @auto_wait = nil
         $stderr.puts "[RENPY-AUTO] #{@auto ? 'on' : 'off'}"
       when "QuickSave"
-        # At the pc of the line or menu on screen, so loading shows it again.
-        pc = @pc
-        @pc = @rollback.last["pc"] unless @rollback.empty?
-        save_state(Renpy::QUICK_SLOT)
-        @pc = pc
+        save_shown(Renpy::QUICK_SLOT)
       when "QuickLoad"
         quick_load
       when "ShowMenu"

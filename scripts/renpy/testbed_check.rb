@@ -1091,6 +1091,32 @@ Dir.mktmpdir do |tmp|
   end
 end
 
+# The save picker saves at the line on screen (step has already moved the
+# pc past it), so the slot loads back onto that line.
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", "label start:\n    \"one\"\n    \"two\"\n    return\n")
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {}) }
+  [RGSS::Input::B, RGSS::Input::C].each do |k|
+    quietly do
+      RGSS::Input.key = k
+      scene.update
+      RGSS::Input.key = nil
+    end
+  end
+  want = proj.stmts.index { |st| st.kind == :say && st.text == "one" }
+  got = Renpy.parse_save(tmp, Renpy::AUTO_SLOT + 1)
+  if !got.nil? && got["pc"].to_i == want
+    puts "== save picker"
+    puts "  ok: a manual save keeps the line on screen"
+  else
+    warn "  FAIL save picker pc #{got && got['pc']}, want #{want}"
+    exit 1
+  end
+end
+
 # Rollback over runtime objects: an instance, a list mutated after the
 # snapshot and a function defined during play come back as they were.
 Dir.mktmpdir do |tmp|

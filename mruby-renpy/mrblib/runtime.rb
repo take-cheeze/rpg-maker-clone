@@ -537,12 +537,10 @@ class RenpyVN
       Renpy.split_args(args).any? { |a| a.match?(/\Ahard\s*=\s*True\z/) }
     end
 
-    # Saving keeps the line on screen: the pc still points at the say being
-    # shown, so loading the slot shows that line again.
     def update_save_picker
       r = @picker.update
       return if r.nil?
-      save_state(r) unless r == :cancel
+      save_shown(r) unless r == :cancel
       @picker.dispose
       @picker = nil
     end
@@ -882,6 +880,16 @@ class RenpyVN
     # shown tags with their files, as key=value lines (no JSON dependency),
     # `call`/`shown` repeating.
     SAVE_DIR = "save"
+
+    # Saves at the line or menu on screen, so loading shows it again: step
+    # has already moved @pc past it, and the last rollback record holds it.
+    def save_shown(slot)
+      pc = @pc
+      @pc = @rollback.last["pc"] unless @rollback.empty?
+      save_state(slot)
+    ensure
+      @pc = pc
+    end
 
     def save_state(slot = Renpy::AUTO_SLOT)
       Dir.mkdir("#{@project.dir}/#{SAVE_DIR}") unless File.directory?("#{@project.dir}/#{SAVE_DIR}")
