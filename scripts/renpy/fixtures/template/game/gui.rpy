@@ -1,6 +1,6 @@
 ## A trimmed copy of the gui.rpy `renpy new project` writes (Ren'Py 8,
 ## 1280x720): the values the say, choice, main_menu, navigation and
-## quick_menu screens and their styles read.
+## quick_menu screens and the bar styles read.
 
 init offset = -2
 
@@ -92,3 +92,17 @@ define gui.navigation_spacing = 4
 define gui.choice_spacing = 22
 define gui.frame_borders = Borders(4, 4, 4, 4)
 define gui.frame_tile = False
+
+## Bars, scrollbars and sliders
+
+define gui.bar_size = 38
+define gui.scrollbar_size = 18
+define gui.slider_size = 38
+define gui.bar_tile = False
+define gui.scrollbar_tile = False
+define gui.slider_tile = False
+define gui.bar_borders = Borders(6, 6, 6, 6)
+define gui.scrollbar_borders = Borders(6, 6, 6, 6)
+define gui.slider_borders = Borders(6, 6, 6, 6)
+define gui.vbar_borders = Borders(6, 6, 6, 6)
+define gui.vscrollbar_borders = Borders(6, 6, 6, 6)

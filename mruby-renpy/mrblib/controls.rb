@@ -137,7 +137,7 @@ class RenpyVN
       end
       return false unless @waiting
       # Skips every line, seen or not (Ren'Py's default skips seen text only).
-      if RGSS::Input.press?(RGSS::Input::CTRL)
+      if RGSS::Input.press?(RGSS::Input::CTRL) || @skip_on
         @skip_wait -= 1
         if @skip_wait <= 0
           @skip_wait = SKIP_FRAMES

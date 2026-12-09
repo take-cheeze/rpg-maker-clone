@@ -82,11 +82,12 @@ module Renpy
                         "button" => :button }.freeze
   # Positional arguments a container takes before its properties.
   SCREEN_CONTAINER_ARGS = { "grid" => 2, "side" => 1 }.freeze
-  # `label` is the screen displayable, drawn as text.
-  SCREEN_LEAVES = { "text" => :text, "label" => :text, "textbutton" => :textbutton,
+  # `label` is a text in a window of its own (Renpy.screen_label_box).
+  SCREEN_LEAVES = { "text" => :text, "label" => :label, "textbutton" => :textbutton,
                     "null" => :null, "add" => :add, "imagebutton" => :imagebutton,
-                    "bar" => :bar, "vbar" => :vbar, "input" => :input }.freeze
-  SCREEN_NO_ARG = %i[null imagebutton bar vbar input].freeze
+                    "bar" => :bar, "vbar" => :vbar, "scrollbar" => :scrollbar, "vscrollbar" => :vscrollbar,
+                    "input" => :input }.freeze
+  SCREEN_NO_ARG = %i[null imagebutton bar vbar scrollbar vscrollbar input].freeze
   # Two-word statements that would otherwise read as `property value`.
   SCREEN_STATEMENTS = %w[use has key on timer default transclude python for].freeze
   # Frame/window padding and a textbutton's side margin, in pixels.
@@ -329,7 +330,14 @@ module Renpy
   # [w, h] or nil), and :timers / :keys, which collect [node, scope] pairs.
   def self.screen_layout(screen, scope, ctx, w, h)
     pairs = screen_expand(screen.root.children, scope, ctx, [])
-    screen_place_all(pairs, ctx, w, h, w, h).items
+    items = screen_place_all(pairs, ctx, w, h, w, h).items
+    groups = ctx[:size_groups].nil? ? screen_size_groups(items) : nil
+    return items if groups.nil?
+    # Once more with the size_group widths known; what the first pass
+    # collected is dropped.
+    ctx[:size_groups] = groups
+    %i[timers keys ons notes].each { |k| ctx[k] = [] if ctx.key?(k) }
+    screen_layout(screen, scope, ctx, w, h)
   end
 
   # Children with the statements run: if/elif/else keep the branch that
@@ -437,7 +445,7 @@ module Renpy
       s = screen_text(node.arg, scope)
       w, h = ctx[:measure].call(s, screen_size_prop(node, scope))
       pl, pt, pr, pb = screen_button_padding(node.props, scope)
-      w += pl + pr
+      w = screen_group_w(node, scope, ctx, w + pl + pr)
       h += pt + pb
       act = screen_action_of(node, scope)
       box = ScreenBox.new(w, h, [ScreenItem.new(:button, 0, 0, w, h, s, act, scope, node.props, nil)])
@@ -454,6 +462,8 @@ module Renpy
       box = ScreenBox.new(w, h, [ScreenItem.new(:image, 0, 0, w, h, name, nil, scope, node.props, nil)])
     when :null
       box = ScreenBox.new(screen_int(node.props["width"], scope), screen_int(node.props["height"], scope), [])
+    when :label
+      return screen_label_box(node, scope, ctx, aw, ah)
     when :vbox, :hbox
       return screen_lay_box(node, scope, ctx, aw, ah, node.kind == :vbox)
     when :grid
@@ -470,7 +480,7 @@ module Renpy
       return screen_lay_viewport(node, scope, ctx, aw, ah)
     when :button
       return screen_lay_button(node, scope, ctx, aw, ah)
-    when :bar, :vbar
+    when :bar, :vbar, :scrollbar, :vscrollbar
       box = screen_bar_box(node, scope, ctx, aw, ah)
     when :input
       box = screen_input_box(node, scope, ctx)
@@ -872,7 +882,8 @@ module Renpy
   # A bar's state: { value:, range:, var: (the name an adjustable bar
   # sets, or nil), screen: (var is a screen variable), step:, vertical: }.
   def self.screen_bar_spec(node, scope, ctx)
-    spec = { value: 0, range: 1, var: nil, screen: false, step: nil, vertical: node.kind == :vbar }
+    spec = { value: 0, range: 1, var: nil, screen: false, step: nil,
+             vertical: node.kind == :vbar || node.kind == :vscrollbar }
     src = node.props["value"]
     m = src.nil? ? nil : src.match(/\A([A-Za-z_]\w*)\s*\((.*)\)\z/m)
     if m.nil? || !BAR_VALUES.include?(m[1])
@@ -1018,7 +1029,7 @@ module Renpy
   # The store the title screen reads before any game runs: persistent
   # fields, `define`s, init python blocks and `default`s, in script order.
   def self.title_store(project)
-    store = { "main_menu" => true, "_in_replay" => nil }
+    store = { "main_menu" => true, "_in_replay" => nil, "config.overlay_screens" => [] }
     load_persistent(project.dir, store)
     stmts = project.stmts
     stmts.each_with_index do |s, i|
@@ -1352,10 +1363,14 @@ class RenpyVN
     def draw_element(c, it, x, y, selected)
       ex = it.extra
       if it.kind == :bar
-        c.fill_rect(x, y, it.w, it.h, RGSS::Color.new(32, 32, 64, 200))
         frac = ex[:value].to_f / ex[:range]
         frac = 0.0 if frac < 0
         frac = 1.0 if frac > 1
+        if draw_bar(c, it, x, y, frac, selected)
+          outline(c, x, y, it.w, it.h, RGSS::Color.new(255, 255, 255, 200)) if selected
+          return
+        end
+        c.fill_rect(x, y, it.w, it.h, RGSS::Color.new(32, 32, 64, 200))
         fill = RGSS::Color.new(128, 160, 255, 255)
         if ex[:vertical]
           fh = (it.h * frac).round
@@ -1366,8 +1381,10 @@ class RenpyVN
       elsif ex[:max] > 0 && %w[vertical both True].include?(ex[:scrollbars])
         th = it.h * it.h / (it.h + ex[:max])
         ty = (it.h - th) * ex[:off] / ex[:max]
-        c.fill_rect(x + it.w - 6, y, 6, it.h, RGSS::Color.new(32, 32, 64, 160))
-        c.fill_rect(x + it.w - 6, y + ty, 6, th, RGSS::Color.new(200, 200, 255, 200))
+        unless draw_vscrollbar(c, it, x, y, th, ty, selected)
+          c.fill_rect(x + it.w - 6, y, 6, it.h, RGSS::Color.new(32, 32, 64, 160))
+          c.fill_rect(x + it.w - 6, y + ty, 6, th, RGSS::Color.new(200, 200, 255, 200))
+        end
       end
       outline(c, x, y, it.w, it.h, RGSS::Color.new(255, 255, 255, 200)) if selected
     end
@@ -1418,19 +1435,7 @@ class RenpyVN
     # A missing or unloadable image is logged and takes no room.
     def image(name)
       return @images[name] if @images.key?(name)
-      # A name with a dot is a file under game/, as Ren'Py reads a string.
-      rel = name.include?(".") ? File.join("game", name) : Renpy.resolve_image(@project, name)
-      bmp = nil
-      if rel.nil?
-        note("add: no image for #{name.inspect}")
-      else
-        begin
-          bmp = RGSS::Bitmap.new(File.join(@project.dir, rel))
-        rescue StandardError => e
-          note("add: #{rel.inspect} failed to load: #{e.message}")
-        end
-      end
-      @images[name] = bmp
+      @images[name] = RenpyVN.screen_image(@project, name, lambda { |m| note(m) })
     end
 
     def draw
@@ -1508,7 +1513,11 @@ class RenpyVN
         lines = plain(it.text).split("\n")
         th = it.h - pt - pb
         row = lines.empty? ? th : th / lines.size
-        lines.each_with_index { |l, k| c.draw_text(x + pl, y + pt + k * row, it.w - pl - pr, row, l, align) }
+        text_look(c, it) do
+          lines.each_with_index do |l, k|
+            draw_text_line(c, it, x + pl, y + pt + k * row, it.w - pl - pr, row, l, align, selected)
+          end
+        end
         c.font.size = old unless size.nil?
       when :image, :imagebutton
         name = it.kind == :imagebutton && selected && !it.image.nil? && !image(it.image).nil? ? it.image : it.text
@@ -1823,7 +1832,7 @@ class RenpyVN
       when "ShowMenu"
         if Renpy.literal_of(args[0].to_s) == "save" && @picker.nil?
           @picker = SlotPicker.new(@project, (Renpy::AUTO_SLOT + 1..Renpy::SAVE_SLOTS).to_a, "Save")
-        else
+        elsif !run_control_action(name, args)
           $stderr.puts "[RENPY-SCREEN] action #{shown}: not supported; ignored"
         end
         nil
@@ -1832,7 +1841,7 @@ class RenpyVN
       when "NullAction"
         nil
       else
-        $stderr.puts "[RENPY-SCREEN] action #{shown}: not supported; ignored"
+        $stderr.puts "[RENPY-SCREEN] action #{shown}: not supported; ignored" unless run_control_action(name, args)
         nil
       end
     end
@@ -1867,6 +1876,7 @@ class RenpyVN
     def apply_say_screen
       @say_h = SAY_H
       @say_bottom = RGSS::Graphics.height
+      init_play_style
       sc = @project.screens["say"]
       return if sc.nil?
       geo = say_screen_window(sc)
@@ -1874,6 +1884,7 @@ class RenpyVN
         $stderr.puts "[RENPY-SCREEN] say: #{geo}; built-in say window"
         return
       end
+      return apply_say_geo(geo) if geo.is_a?(Hash)
       x, y, w, h, fixed_h = geo
       @say_h = h if fixed_h
       @say_bottom = y + h
@@ -1888,11 +1899,7 @@ class RenpyVN
     # [x, y, w, h, height fixed?] of the say screen's dialogue window, or
     # why it is not used.
     def say_screen_window(sc)
-      c = @say.contents
-      ctx = { store: @store, screens: @project.screens, timers: [], keys: [], styles: @project.styles,
-              measure: lambda { |s, _size| [c.text_size(s).width + 2, ROW_H] }, image: lambda { |_n| nil } }
-      scope = Renpy::ScreenScope.new(Renpy.screen_bind(sc, ["Who", "What"], {}, @store), @store, @store)
-      items = Renpy.screen_layout(sc, scope, ctx, RGSS::Graphics.width, RGSS::Graphics.height)
+      items = say_items(sc, "Who")
       what = items.find { |it| it.kind == :text && Renpy.literal_of(it.props["id"].to_s) == "what" }
       return "no text with id \"what\"" if what.nil?
       win = nil
@@ -1908,6 +1915,7 @@ class RenpyVN
       end
       return "its window takes its width from styles" unless %w[xsize xfill xysize area].any? { |k| pr.key?(k) }
       return "its window is #{win.w}x#{win.h}, too small" if win.w < 64 || win.h < 32
+      return say_geo(sc, items, win, what) if say_placed?(what)
       [win.x, win.y, win.w, win.h, %w[ysize yfill xysize area].any? { |k| pr.key?(k) }]
     end
   end

@@ -388,6 +388,8 @@ class RenpyVN
         update_save_picker
       elsif @screen_call
         update_screen_call
+      elsif overlay_pick
+        # A quick menu button ran (style.rb).
       elsif update_controls
         # Rollback, history, skip or auto-forward took the frame (controls.rb).
       elsif @choices_win
@@ -411,6 +413,7 @@ class RenpyVN
           next_stage
         end
       end
+      sync_overlays
       @viewport.update
     end
 
@@ -464,7 +467,11 @@ class RenpyVN
 
     def show_empty_window
       resize_say(@say_h)
-      @say.contents.clear
+      if @say_geo.nil?
+        @say.contents.clear
+      else
+        draw_say_geo(@say.contents, nil, nil)
+      end
       @say.visible = true
     end
 
@@ -631,14 +638,19 @@ class RenpyVN
         @say_stages = Renpy.text_stages(text_segs(src))
         all = []
         @say_stages.each { |st| all.concat(st[0]) }
-        rows = wrap_runs(@say.contents, @say.contents.width - 16, all, ch[:what_color])
+        rows = wrap_runs(@say.contents, say_wrap_w, all, say_what_color(ch))
         $stderr.puts "[RENPY-WRAP] #{rows.size} rows" if rows.size > 1
-        # The window grows upward to fit the whole text, up to half the
-        # screen; past that the line pages, one confirm a page.
-        top = who.nil? || who.empty? ? 8 : 38
-        @say_cap = (RGSS::Graphics.height / 2 - 32 - top - 8) / ROW_H
-        pages = Renpy.paginate(rows, @say_cap)
-        resize_say([@say_h, 32 + top + pages[0].size * ROW_H + 8].max)
+        if @say_geo.nil?
+          # The window grows upward to fit the whole text, up to half the
+          # screen; past that the line pages, one confirm a page.
+          top = who.nil? || who.empty? ? 8 : 38
+          @say_cap = (RGSS::Graphics.height / 2 - 32 - top - 8) / ROW_H
+          pages = Renpy.paginate(rows, @say_cap)
+          resize_say([@say_h, 32 + top + pages[0].size * ROW_H + 8].max)
+        else
+          # The say screen's text area is fixed; a longer line pages.
+          @say_cap = @say_geo[:rows]
+        end
         @say_ch = ch
         @say_stage = 0
         @say_shown = []
@@ -662,7 +674,7 @@ class RenpyVN
     def reveal_stage
       runs, wait = @say_stages[@say_stage]
       @say_shown.concat(type_runs(runs))
-      rows = wrap_runs(@say.contents, @say.contents.width - 16, @say_shown, @say_ch[:what_color])
+      rows = wrap_runs(@say.contents, say_wrap_w, @say_shown, say_what_color(@say_ch))
       pages = Renpy.paginate(rows, @say_cap)
       @say_pages = pages.size > 1 ? pages : nil
       @say_page = @say_stage == 0 ? 0 : pages.size - 1
@@ -691,15 +703,19 @@ class RenpyVN
     # log: false for the typewriter's redraws of a page already logged.
     def draw_say_page(page, log = true)
       c = @say.contents
-      c.clear
-      y = 8
-      who = @say_ch[:name]
-      unless who.nil? || who.empty?
-        c.font.color = @say_ch[:color].nil? ? RGSS::Color.new(255, 255, 255, 255) : parse_color(@say_ch[:color])
-        c.draw_text(8, y, c.width - 16, 28, who)
-        y += 30
+      if @say_geo.nil?
+        c.clear
+        y = 8
+        who = @say_ch[:name]
+        unless who.nil? || who.empty?
+          c.font.color = @say_ch[:color].nil? ? RGSS::Color.new(255, 255, 255, 255) : parse_color(@say_ch[:color])
+          c.draw_text(8, y, c.width - 16, 28, who)
+          y += 30
+        end
+        draw_rows(c, 8, y, c.width - 16, page, @say_ch[:what_color])
+      else
+        draw_say_geo(c, page, @say_ch)
       end
-      draw_rows(c, 8, y, c.width - 16, page, @say_ch[:what_color])
       $stderr.puts "[RENPY-OVERFLOW] page #{@say_page + 1}/#{@say_pages.size}" unless @say_pages.nil? || !log
     end
 
@@ -736,17 +752,28 @@ class RenpyVN
         apply_style(font, st, base_color)
         c.text_size(str).width
       end
-      Renpy.wrap_segments(runs, w, measure)
+      rows = Renpy.wrap_segments(runs, w, measure)
+      RGSS::Font.default_path = @base_font
+      rows
     end
 
     # Draws wrapped rows one ROW_H under the other; untagged runs use
     # base_color (a character's what_color). Rows are a fixed ROW_H, so a
     # {size} run taller than that overlaps its neighbours and pages count
     # rows, not pixels.
-    def draw_rows(c, x, y, w, rows, base_color = nil)
+    # align 1/2 centres / right-aligns each row in w.
+    def draw_rows(c, x, y, w, rows, base_color = nil, align = 0)
       font = c.font
       rows.each_with_index do |row, i|
         cx = x
+        if align != 0
+          rw = 0
+          row.each do |run|
+            apply_style(font, run[1], base_color)
+            rw += c.text_size(run[0]).width
+          end
+          cx += align == 1 ? (w - rw) / 2 : w - rw
+        end
         row.each do |run|
           str, st = run
           apply_style(font, st, base_color)
@@ -758,6 +785,7 @@ class RenpyVN
           cx += tw
         end
       end
+      RGSS::Font.default_path = @base_font
     end
 
     # Every attribute is set on each call: the font object is shared across
@@ -765,9 +793,11 @@ class RenpyVN
     def apply_style(font, st, base_color = nil)
       color = st[:color] || base_color
       font.color = color.nil? ? RGSS::Color.new(255, 255, 255, 255) : parse_color(color)
-      font.size = st[:size].nil? ? RGSS::Font.default_size : parse_size(st[:size], RGSS::Font.default_size)
+      base = @text_size || RGSS::Font.default_size
+      font.size = st[:size].nil? ? base : parse_size(st[:size], base)
       font.bold = st[:bold] ? true : false
       font.italic = st[:italic] ? true : false
+      text_face(font, st)
     end
 
     # Plain text (tags dropped) centred on the screen, one row per line.
@@ -881,8 +911,9 @@ class RenpyVN
     # `define`s and init python blocks run in script order (Ren'Py's init
     # priorities are not applied); names either sets are constants.
     def init_store
-      @store = {}
-      @constants = {}
+      # config lists the template's init python appends to.
+      @store = { "config.overlay_screens" => [] }
+      @constants = { "config.overlay_screens" => true }
       Renpy.load_persistent(@project.dir, @store)
       @stmts.each_with_index do |s, i|
         if s.kind == :define
@@ -1625,7 +1656,8 @@ class RenpyVN
         @side_name = name
         $stderr.puts "[RENPY-SIDE] #{tag} -> #{name}"
       end
-      @side.x = @say.x
+      # The say screen's SideImage sits at the screen's left edge.
+      @side.x = @say_geo.nil? ? @say.x : 0
       @side.y = RGSS::Graphics.height - @side.bitmap.height
       @side.visible = true
     end
