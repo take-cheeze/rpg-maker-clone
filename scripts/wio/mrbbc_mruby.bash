@@ -77,6 +77,9 @@ NFCXX="$nfcxx" ruby -e '
   files = [enum_rb] + (Dir.glob("#{root}/mruby-lcf/mrblib/*.rb") +
     Dir.glob("#{root}/mruby-rgss/mrblib/*.rb") +
     rpg2k_files).sort
+  # the wio-only rewrites the C++ firmware compiles (build_config.rb wio_strip_world; WIO_WORLD_STRIP picks the passes)
+  require "#{root}/scripts/wio/world_strip"
+  files = WioWorldStrip.world(files, "#{work}/world_strip", WioWorldStrip.passes)
   src = Dir.glob("#{root}/{mruby-lcf,mruby-rgss,mruby-rpg2k}/src/**/*.{c,cpp,cxx,h,hxx}").map { |f| File.read(f) }.join("\n")
   natives = src.scan(/mrb_define_(?:method|class_method|module_function|singleton_method)\s*\([^,]+,\s*[^,]+,\s*"([^"]+)"/).flatten
   natives += src.scan(/mrb_define_alias\s*\([^,]+,\s*[^,]+,\s*"([^"]+)"/).flatten
