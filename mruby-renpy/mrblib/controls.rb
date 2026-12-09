@@ -429,7 +429,7 @@ class RenpyVN
     # python block waits for Enter. The headless choice probe types
     # nothing, so it keeps the default and its run stays fixed.
     def open_text_input(prompt, entry)
-      return false if @probe
+      return false if @probe || !RGSS::Input.text_host?
       w = RGSS::Graphics.width * 2 / 3
       h = ROW_H * 2 + 40
       win = RenpyVN.text_window((RGSS::Graphics.width - w) / 2, (RGSS::Graphics.height - h) / 2, w, h)

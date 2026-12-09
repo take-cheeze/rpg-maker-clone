@@ -541,6 +541,10 @@ module RGSS
     def self.mouse_pressed?
       @mouse_down == true
     end
+    # A host that delivers typed text, so renpy.input opens its box.
+    def self.text_host?
+      true
+    end
     def self.trigger?(k)
       @key == k
     end

@@ -1,5 +1,5 @@
-- **Ren'Py text entry and mouse wheel**: `renpy.input()` opens an entry box and
-  the screen `input` displayable edits its value from typed text (Backspace,
-  Enter, `length`/`allow`/`exclude`/`default`); the wheel rolls back (up),
-  advances (down) and scrolls `mousewheel` viewports. The SDL backend
-  (desktop and browser) feeds the new `RGSS::Input.text` / `scroll_y`.
+- **Ren'Py text entry and mouse wheel**: `renpy.input()` and the screen `input`
+  displayable edit typed text (Backspace, Enter, `length`/`allow`/`exclude`/
+  `default`), and the wheel rolls back, advances and scrolls `mousewheel`
+  viewports, reading the new `RGSS::Input.text` / `scroll_y`. No backend feeds
+  them yet, so `renpy.input()` still returns its default.

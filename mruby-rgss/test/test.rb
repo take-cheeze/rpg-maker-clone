@@ -2850,6 +2850,7 @@ end
 
 assert "RGSS::Input.text and scroll_y hold one frame's typing and wheel" do
   RGSS::Input.update
+  assert_false RGSS::Input.text_host?
   assert_equal "", RGSS::Input.text
   assert_equal 0, RGSS::Input.scroll_y
   RGSS::Input._text_push("ab")

@@ -1871,6 +1871,7 @@ module RGSS
     @text_pending = ""
     @scroll_y = 0
     @scroll_pending = 0
+    @text_host = false
 
     # Key index for either spelling. An unrecognised key reads as unpressed
     # rather than raising (a script may probe a key this build has no name for),
@@ -2000,11 +2001,20 @@ module RGSS
       RGSS.mouse_pressed?
     end
 
-    # UTF-8 typed since the last update: text input from the SDL backend
-    # (desktop and browser), with "\b" for Backspace and "\n" for Enter.
-    # Empty under backends with no keyboard text.
+    # UTF-8 typed since the last update, with "\b" for Backspace and "\n"
+    # for Enter. Empty unless a backend feeds it (see text_host?).
     def self.text
       @text
+    end
+
+    # True once a backend has said it delivers typed text; a text box
+    # opened without one could never be finished.
+    def self.text_host?
+      @text_host
+    end
+
+    def self._text_host!
+      @text_host = true
     end
 
     # Wheel clicks since the last update, up positive; 0 without a wheel.
@@ -2012,7 +2022,7 @@ module RGSS
       @scroll_y
     end
 
-    # Called by the backend's drain (input_bridge.cxx) and by tests.
+    # Called by a backend's drain and by tests.
     def self._text_push(s)
       @text_pending = @text_pending + s
     end

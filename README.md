@@ -923,7 +923,7 @@
 - Player controls: L (Q/PageUp) rolls back a line (64 steps, vars, sprites,
   music, shown screens and call scopes included), R (W/PageDown) opens the history of shown lines, held
   Ctrl skips (all text, not only seen) and A (C key) toggles auto-forward.
-  The mouse wheel rolls back (up) and advances (down).
+  The mouse wheel rolls back (up) and advances (down) once the backend reports it (not yet).
 - `with dissolve` / `fade` / `flash`, `Dissolve(t)` and `Fade(out, hold, in)`
   blend the screen change; `move`/`ease`/`movein*`/`moveout*`, wipes, slides,
   pushes, irises, `vpunch`/`hpunch`, `pixellate`, `ImageDissolve`,
@@ -975,8 +975,9 @@
   draw their value (a `VariableValue` bar moves with left/right), `button:`
   blocks, `on "show"`/`"hide"` and `at` (static position and alpha; ATL is
   drawn at its end) work, and screen text wraps to its container. `input` and
-  `renpy.input()` take typed text (desktop and browser; Backspace, Enter,
-  `length`/`allow`/`exclude`); the headless choice probe keeps the default. The mouse
+  `renpy.input()` take typed text (Backspace, Enter,
+  `length`/`allow`/`exclude`) once the backend delivers it; no backend does yet,
+  so `renpy.input()` returns its default, as does the headless choice probe. The mouse
   hovers and clicks screen buttons, menu rows and save slots, and a click
   advances dialogue.
   The game's own `main_menu` (`Start()`/`Start("label")`, `ShowMenu("load")`,

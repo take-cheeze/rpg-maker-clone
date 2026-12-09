@@ -17,7 +17,6 @@
 #include <mruby/class.h>
 #include <mruby/value.h>
 
-#include <string>
 #include <vector>
 
 namespace {
@@ -70,42 +69,20 @@ extern "C" int rgss_mouse_pressed(void) {
   return g_mouse_pressed ? 1 : 0;
 }
 
-// --- typed text and wheel ---------------------------------------------------
-// Typed UTF-8 (SDL_TEXTINPUT, plus "\b" for Backspace and "\n" for Enter) and
-// the wheel's summed vertical clicks since the last drain; rgss_sdl_poll hands
-// them to RGSS::Input._text_push / _wheel_push.
-namespace {
-std::string g_text;
-int g_wheel_y = 0;
-}  // namespace
-
-extern "C" void rgss_sdl_text_push(const char* utf8) {
-  g_text += utf8;
-}
-
-// dy > 0 is the wheel turned away from the player (up).
-extern "C" void rgss_sdl_wheel_push(int dy) {
-  g_wheel_y += dy;
-}
-
 // Drains buffered SDL key transitions into RGSS::Input. Called every frame from
 // Graphics.update, next to rgss_terminal_poll.
 extern "C" void rgss_sdl_poll(mrb_state* M) {
-  if (g_pending.empty() && g_text.empty() && g_wheel_y == 0)
+  if (g_pending.empty())
     return;
 
   RClass* rgss = mrb_module_get_id(M, MRB_SYM(RGSS));
   if (!rgss) {
     g_pending.clear();
-    g_text.clear();
-    g_wheel_y = 0;
     return;
   }
   RClass* input = mrb_module_get_under_id(M, rgss, MRB_SYM(Input));
   if (!input) {
     g_pending.clear();
-    g_text.clear();
-    g_wheel_y = 0;
     return;
   }
 
@@ -118,25 +95,4 @@ extern "C" void rgss_sdl_poll(mrb_state* M) {
     mrb_funcall_id(M, mrb_obj_value(input),
                    e.press ? MRB_SYM(press) : MRB_SYM(release), 1,
                    mrb_fixnum_value(e.key));
-
-  // Interned at run time: the pinned nfcxx's committed presym table
-  // (nfcx_presym.h) has no entry for these names yet, so MRB_SYM does not
-  // compile in the closed builds. Builds with no run-time symbols (Wio,
-  // SL6806) have no SDL either, so nothing is ever pushed there.
-#ifndef MRB_NO_RUNTIME_SYMBOLS
-  static const char* const kTextPush = "_text_push";
-  static const char* const kWheelPush = "_wheel_push";
-  if (!g_text.empty()) {
-    std::string text;
-    text.swap(g_text);
-    mrb_funcall_id(M, mrb_obj_value(input), mrb_intern_cstr(M, kTextPush), 1,
-                   mrb_str_new(M, text.data(), text.size()));
-  }
-  if (g_wheel_y != 0) {
-    int dy = g_wheel_y;
-    g_wheel_y = 0;
-    mrb_funcall_id(M, mrb_obj_value(input), mrb_intern_cstr(M, kWheelPush), 1,
-                   mrb_fixnum_value(dy));
-  }
-#endif
 }
