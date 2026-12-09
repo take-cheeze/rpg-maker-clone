@@ -40,10 +40,12 @@ module Renpy
     BUILTIN_VALUES = %w[len str bool int float abs min max round range list enumerate sum any all sorted
                         reversed zip isinstance set dict tuple map filter hasattr getattr setattr].freeze
     CALL_BUILTINS = (BUILTIN_VALUES + %w[super object.__init__ renpy.random.randint random.randint renpy.random.choice
-                                         random.choice renpy.random.random random.random]).freeze
+                                         random.choice renpy.random.random random.random renpy.input]).freeze
     # Keywords each builtin takes; nil: any (dict).
     BUILTIN_KW = { "round" => %w[ndigits], "sorted" => %w[key reverse], "min" => %w[key default],
-                   "max" => %w[key default], "sum" => %w[start], "dict" => nil }.freeze
+                   "max" => %w[key default], "sum" => %w[start], "dict" => nil,
+                   "renpy.input" => %w[prompt default allow exclude length with_none pixel_width screen mask
+                                       copypaste multiline] }.freeze
 
     # The value of `src` against `store`, or nil (None) after logging when
     # the source is outside the subset or fails the way Python would raise.
@@ -659,9 +661,26 @@ module Renpy
       when "renpy.random.random", "random.random"
         want_args(name, args, 0, 0)
         rand
+      when "renpy.input"
+        renpy_input(args, kw)
       else
         raise UnsupportedCall, "call to #{name}() not supported"
       end
+    end
+
+    # renpy.input(prompt, default=""): there is no text entry, so the
+    # default comes back, cut to length and allow / exclude, and logged.
+    def self.renpy_input(args, kw)
+      want_args("renpy.input", args, 0, 2)
+      prompt = args.empty? ? kw["prompt"] : args[0]
+      text = to_str(args.size > 1 ? args[1] : (kw["default"] || ""))
+      allow = kw["allow"]
+      exclude = kw.key?("exclude") ? kw["exclude"].to_s : "{}"
+      text = text.chars.select { |c| (!allow.is_a?(String) || allow.include?(c)) && !exclude.include?(c) }.join
+      len = kw["length"]
+      text = text[0, len] if len.is_a?(Integer) && len > 0
+      $stderr.puts "[RENPY-INPUT] renpy.input(#{repr(prompt)}): no text entry; returns #{repr(text)}"
+      text
     end
 
     # A method call on a value: attributes of objects, classes and modules

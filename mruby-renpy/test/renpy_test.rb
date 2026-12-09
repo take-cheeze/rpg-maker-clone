@@ -954,3 +954,78 @@ assert "Renpy.image_spec reads Solid, Composite, Transform and im images" do
   assert_equal "game/a.png", Renpy.resolve_image(pr, "f")
   assert_equal "composite 48x32 of game/a.png, solid #000", Renpy.describe_image(Renpy.image_spec(pr, "pair"))
 end
+
+# ---- Screen elements ------------------------------------------------------
+
+def element_items(src, store)
+  sc = Renpy::Script.parse(src)
+  ctx = { measure: SCREEN_CTX[:measure], image: SCREEN_CTX[:image], store: store, screens: sc.screens,
+          timers: [], keys: [], transforms: sc.transforms, scroll: {} }
+  scope = Renpy::ScreenScope.new({}, store, store)
+  items = Renpy.screen_layout(sc.screens["s"], scope, ctx, 1280, 720)
+  [items, ctx]
+end
+
+assert "A viewport clips and scrolls its children; vpgrid lays a grid" do
+  src = "screen s():\n    viewport:\n        xysize (100, 40)\n        yinitial 1.0\n        vbox:\n" \
+        "            text \"a\"\n            text \"b\"\n    vpgrid:\n        cols 2\n        ypos 100\n" \
+        "        text \"c\"\n        text \"d\"\n        text \"e\"\n"
+  items, ctx = element_items(src, {})
+  assert_equal [:viewport, 0, 0, 100, 40], [items[0].kind, items[0].x, items[0].y, items[0].w, items[0].h]
+  assert_equal 16, items[0].extra[:off]
+  assert_equal [0, 0, 10, 12], items[1].clip
+  assert_equal [0, 12, 10, 28], items[2].clip
+  assert_equal [[10, 100], [0, 128]], [[items[5].x, items[5].y], [items[6].x, items[6].y]]
+  assert_equal({ "viewport:2" => 16, "vpgrid:8" => 0 }, ctx[:scroll])
+end
+
+assert "Bars read static and variable values; adjusting one is a SetVariable" do
+  src = "screen s():\n    bar value StaticValue(0.25, 1.0)\n    vbar value VariableValue(\"v\", 10, step=2)\n" \
+        "    bar value AnimatedValue(5, 20)\n"
+  items, ctx = element_items(src, { "v" => 4 })
+  assert_equal [0.25, 1.0, nil], [items[0].extra[:value], items[0].extra[:range], items[0].extra[:var]]
+  assert_equal [:bar, 16, 200], [items[1].kind, items[1].w, items[1].h]
+  assert_equal [4, 10, "v", 2], [items[1].extra[:value], items[1].extra[:range], items[1].extra[:var], items[1].extra[:step]]
+  assert_equal %q(SetVariable('v', 6)), Renpy.screen_bar_action(items[1].extra, 2)
+  assert_equal %q(SetVariable('v', 10)), Renpy.screen_bar_action(items[1].extra, 99)
+  assert_equal 5, items[2].extra[:value]
+  assert_true ctx[:notes].include?("bar AnimatedValue: drawn at its value, not animated")
+end
+
+assert "input shows its value; without one it returns its default" do
+  src = "screen s():\n    input value VariableInputValue(\"who\") length 3\n    input default \"a1b2\" allow \"ab\"\n"
+  items, ctx = element_items(src, { "who" => "Alexander" })
+  assert_equal [[:text, "Ale", nil], [:button, "ab", "Return('ab')"]], items.map { |it| [it.kind, it.text, it.action] }
+  assert_true ctx[:notes].include?("input: no text entry on this backend; shows \"Ale\"")
+end
+
+assert "button blocks, on events and at transforms" do
+  src = "transform half:\n    alpha 0.5\n    xalign 1.0\ntransform fade:\n    alpha 0.0\n    linear 0.5 alpha 1.0\n" \
+        "screen s():\n    on \"show\" action Return(1)\n    button:\n        action Return(2)\n        text \"Box\"\n" \
+        "    text \"x\" at half\n    text \"y\" at fade\n    text \"z\" at right\n"
+  items, ctx = element_items(src, {})
+  assert_equal [:button, "Box", "Return(2)", true], [items[0].kind, items[0].text, items[0].action, items[0].extra[:container]]
+  assert_equal [:text, "Box"], [items[1].kind, items[1].text]
+  assert_equal [1270, 128], [items[2].x, Renpy.screen_alpha(items[2].props, {})]
+  assert_equal 255, Renpy.screen_alpha(items[3].props, {})
+  assert_equal [1270, 692], [items[4].x, items[4].y]
+  assert_equal 1, ctx[:ons].size
+  assert_true ctx[:notes].include?("at fade: animated ATL; drawn at its end")
+end
+
+assert "screen text wraps to its room through ctx[:wrap]" do
+  sc = Renpy::Script.parse("screen s():\n    frame:\n        xsize 124\n        text \"aaaa bbbb cccc\"\n")
+  ctx = { measure: ->(s, _size) { [s.split("\n").map(&:size).max * 10, 28 * s.split("\n").size] },
+          image: SCREEN_CTX[:image], store: {}, screens: sc.screens, timers: [], keys: [],
+          wrap: ->(s, _size, w) { s.split(" ").each_slice(w / 50).map { |r| r.join(" ") }.join("\n") } }
+  items = Renpy.screen_layout(sc.screens["s"], Renpy::ScreenScope.new({}, {}, {}), ctx, 1280, 720)
+  assert_equal ["aaaa bbbb\ncccc", 90, 56], [items[1].text, items[1].w, items[1].h]
+end
+
+assert "FileLoad slots and renpy.input" do
+  assert_equal Renpy::AUTO_SLOT, Renpy.file_slot("auto-1")
+  assert_equal 2, Renpy.file_slot(2)
+  assert_nil Renpy.file_slot(99)
+  assert_equal "Bo", Renpy::Expr.value('renpy.input("Name?", default="Bob", length=2)', {})
+  assert_equal "", Renpy::Expr.value('renpy.input("Name?")', {})
+end

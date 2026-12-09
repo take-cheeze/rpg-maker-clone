@@ -87,6 +87,7 @@ class RenpyVN
   # build's per-frame callback drives this the same way it drives every other
   # maker.
   def main_loop
+    Pointer.poll
     @scene.update if @scene
     RGSS::Input.update
     RGSS::Graphics.update
@@ -99,16 +100,22 @@ class RenpyVN
   # not carry, and Kernel#proc is not core either).
   def build_menu_scene
     # The game's own main_menu screen when screen.rb can draw it.
-    @scene = RenpyVN.game_main_menu(@project, lambda { begin_start }, lambda { |slot| load_slot(slot) })
+    @scene = RenpyVN.game_main_menu(@project, lambda { |label| begin_start(label) }, lambda { |slot| load_slot(slot) })
     return unless @scene.nil?
-    @scene = MenuScene.new(@project, lambda { begin_start },
+    @scene = MenuScene.new(@project, lambda { |_label| begin_start },
                            lambda { continue_saved },
                            lambda { |slot| load_slot(slot) })
   end
 
-  def begin_start
-    $stderr.puts "[RENPY-SCENE] start"
-    @scene = PlayScene.new(@project, @stmts, @pc, lambda { back_to_menu })
+  # label: where Start("label") begins, nil for `start`.
+  def begin_start(label = nil)
+    pc = label.nil? ? @pc : @project.labels[label]
+    if pc.nil?
+      $stderr.puts "[RENPY-SCENE] Start: no label #{label.inspect}; starting at start"
+      pc = @pc
+    end
+    $stderr.puts "[RENPY-SCENE] start#{label.nil? ? '' : " #{label}"}"
+    @scene = PlayScene.new(@project, @stmts, pc, lambda { back_to_menu })
   end
 
   # Continue: resume the autosave, the last line read. No save yet means
@@ -160,7 +167,7 @@ class RenpyVN
       elsif RGSS::Input.trigger?(RGSS::Input::DOWN) || RGSS::Input.repeat?(RGSS::Input::DOWN)
         @index = (@index + 1) % @slots.size
         refresh
-      elsif RGSS::Input.trigger?(RGSS::Input::C)
+      elsif RGSS::Input.trigger?(RGSS::Input::C) || pointer_pick
         return @slots[@index]
       elsif RGSS::Input.trigger?(RGSS::Input::B)
         return :cancel
@@ -219,7 +226,7 @@ class RenpyVN
       elsif RGSS::Input.trigger?(RGSS::Input::C)
         case ENTRIES[@index]
         when "Start"
-          @on_start.call
+          @on_start.call(nil)
         when "Continue"
           @on_continue.call
         when "Load"
@@ -398,7 +405,7 @@ class RenpyVN
           # Cancel at a line opens the save picker over the manual slots;
           # the autosave is not offered, it is rewritten at the next say.
           @picker = SlotPicker.new(@project, (Renpy::AUTO_SLOT + 1..Renpy::SAVE_SLOTS).to_a, "Save")
-        elsif RGSS::Input.trigger?(RGSS::Input::C)
+        elsif RGSS::Input.trigger?(RGSS::Input::C) || Pointer.click?
           confirm_say
         elsif due
           next_stage
@@ -490,7 +497,7 @@ class RenpyVN
 
     # Confirm ends any pause early, as Ren'Py's click does.
     def update_pause
-      if RGSS::Input.trigger?(RGSS::Input::C)
+      if RGSS::Input.trigger?(RGSS::Input::C) || Pointer.click?
         $stderr.puts "[RENPY-PAUSE] confirmed#{@pause_left.nil? ? '' : " at #{@pause_total - @pause_left}/#{@pause_total}"}"
       elsif @pause_left.nil?
         return
@@ -1061,7 +1068,7 @@ class RenpyVN
       elsif RGSS::Input.trigger?(RGSS::Input::DOWN) || RGSS::Input.repeat?(RGSS::Input::DOWN)
         @choice_index = (@choice_index + 1) % @choice_rows.size
         refresh_choices
-      elsif RGSS::Input.trigger?(RGSS::Input::C)
+      elsif RGSS::Input.trigger?(RGSS::Input::C) || pointer_choice
         target = @choice_rows[@choice_index][1]
         @choices_win.dispose
         @choices_win = nil

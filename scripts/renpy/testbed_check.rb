@@ -418,8 +418,15 @@ module RGSS
     R = 21
     A = 22
     CTRL = 23
+    LEFT = 4
+    RIGHT = 6
+    @mouse_x = 0
+    @mouse_y = 0
     class << self
-      attr_accessor :key
+      attr_accessor :key, :mouse_x, :mouse_y, :mouse_down
+    end
+    def self.mouse_pressed?
+      @mouse_down == true
     end
     def self.trigger?(k)
       @key == k
@@ -1581,7 +1588,7 @@ Dir.mktmpdir do |tmp|
   started = false
   menu = nil
   log = quietly do
-    menu = RenpyVN.game_main_menu(Renpy::Project.new(tmp), -> { started = true }, ->(_s) {})
+    menu = RenpyVN.game_main_menu(Renpy::Project.new(tmp), ->(_l) { started = true }, ->(_s) {})
     [RGSS::Input::DOWN, RGSS::Input::C, RGSS::Input::B, RGSS::Input::UP, RGSS::Input::C].each do |k|
       RGSS::Input.key = k
       menu.update
@@ -1595,7 +1602,7 @@ Dir.mktmpdir do |tmp|
    '[RENPY-SCREEN] main_menu pick "Start"', "[RENPY-SCREEN] action Start()"].each do |want_line|
     screen_errors.push "main_menu log lacks #{want_line}" unless log.include?(want_line)
   end
-  { "    bar value 1\n" => "main_menu: not drawable (main_menu: bar (line 10)); built-in title",
+  { "    imagemap:\n" => "main_menu: not drawable (main_menu: imagemap (line 10)); built-in title",
     "" => nil }.each do |extra, want_line|
     File.write("#{tmp}/game/screens.rpy", menu_src.sub("Start()", "NullAction()") + extra)
     got = :unset
@@ -1609,6 +1616,147 @@ if screen_errors.empty?
   puts "  ok: template-shaped screens parse, layout, actions, call screen flow, game title/say/choice screens"
 else
   screen_errors.each { |m| warn "  FAIL #{m}" }
+  exit 1
+end
+
+# Screen elements in the interpreter: a viewport following the cursor, an
+# adjustable bar, on show/hide, a container button and choice rows picked by
+# the mouse, a click advancing dialogue, renpy.input, and the title's
+# Continue / FileLoad / Start("label").
+element_errors = []
+ELEMENTS_SRC = <<~RPY
+  transform fadein:
+      alpha 0.0
+      linear 0.5 alpha 1.0
+  screen elems():
+      default vol = 3
+      on "show" action SetVariable("shown", True)
+      on "hide" action SetVariable("shown", False)
+      viewport:
+          xysize (200, 60)
+          scrollbars "vertical"
+          mousewheel True
+          vbox:
+              textbutton "r0" action Return(0)
+              textbutton "r1" action Return(1)
+              textbutton "r2" action Return(2)
+              textbutton "r3" action Return(3)
+      bar value ScreenVariableValue("vol", 10) ypos 220
+      input value VariableInputValue("pname") length 4 ypos 240
+      button:
+          ypos 300
+          action Return(vol)
+          text "Box"
+      text "y" at fadein ypos 400
+  screen choice(items):
+      vbox:
+          ypos 100
+          for i in items:
+              textbutton i.caption action i.action
+RPY
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/screens.rpy", ELEMENTS_SRC)
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    default pname = "Alexander"
+    default shown = False
+    label start:
+        $ n = renpy.input("Name?", default="Bob", length=2)
+        call screen elems
+        "got [_return] [shown] [n]"
+        menu:
+            "One":
+                "picked one"
+            "Two":
+                "picked two"
+        "end"
+  RPY
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  scroll = nil
+  frame = lambda do |key = nil, mx = nil, my = nil, down = false|
+    RGSS::Input.mouse_x = mx unless mx.nil?
+    RGSS::Input.mouse_y = my unless my.nil?
+    RGSS::Input.mouse_down = down
+    RenpyVN::Pointer.poll
+    RGSS::Input.key = key
+    scene.update
+    RGSS::Input.key = nil
+  end
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    3.times { frame.call(RGSS::Input::DOWN) }
+    scroll = scene.instance_variable_get(:@screen_call).instance_variable_get(:@scroll).values
+    frame.call(RGSS::Input::DOWN)
+    frame.call(RGSS::Input::RIGHT)
+    # Hover the Box button (2px wide: the stub font measures 0), click it,
+    # then click through the line.
+    frame.call(nil, 1, 310)
+    frame.call(nil, 1, 310, true)
+    frame.call(nil, 1, 310)
+    frame.call(nil, 1, 310, true)
+    # The choice screen's rows sit at y 100 and 128: hover Two, click it.
+    frame.call(nil, 5, 135)
+    frame.call(nil, 5, 135, true)
+    frame.call(nil, 5, 135)
+  end
+  RGSS::Input.mouse_x = 0
+  RGSS::Input.mouse_y = 0
+  # Two polls at rest, so no move edge is left for later sections.
+  2.times { RenpyVN::Pointer.poll }
+  said = log.lines.grep(/\[RENPY-DIALOGUE\]/).map { |l| l.chomp.sub("[RENPY-DIALOGUE] ", "") }
+  element_errors.push "elements dialogue #{said.inspect}" unless said == ["got 4 False Bo", "picked two"]
+  element_errors.push "viewport scroll #{scroll.inspect}" unless scroll == [52]
+  ["[RENPY-INPUT] renpy.input('Name?'): no text entry; returns 'Bo'",
+   '[RENPY-SCREEN] elems: on "show"', "[RENPY-SCREEN] action SetVariable(\"shown\", True)",
+   "[RENPY-SCREEN] action SetScreenVariable('vol', 4)", '[RENPY-SCREEN] call pick "Box"',
+   '[RENPY-SCREEN] action Return(vol)', '[RENPY-SCREEN] elems: on "hide"',
+   "[RENPY-SCREEN] elems: viewport mousewheel: no wheel or drag input; up/down scroll it",
+   "[RENPY-SCREEN] elems: input: no text entry on this backend; shows \"Alex\"",
+   "[RENPY-SCREEN] elems: at fadein: animated ATL; drawn at its end"].each do |want_line|
+    element_errors.push "elements log lacks #{want_line}" unless log.include?(want_line)
+  end
+end
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", "label start:\n    \"hi\"\nlabel ch2:\n    \"two\"\n")
+  File.write("#{tmp}/game/screens.rpy", <<~RPY)
+    screen main_menu():
+        on "show" action SetVariable("seen", True)
+        vbox:
+            textbutton "Cont" action Continue()
+            textbutton "Slot" action FileLoad(2)
+            textbutton "Ch2" action Start("ch2")
+  RPY
+  proj = Renpy::Project.new(tmp)
+  started = []
+  loaded = []
+  title = lambda { RenpyVN.game_main_menu(proj, ->(l) { started.push(l) }, ->(s) { loaded.push(s) }) }
+  press = lambda do |menu, keys|
+    keys.each do |k|
+      RGSS::Input.key = k
+      menu.update
+      RGSS::Input.key = nil
+    end
+  end
+  log = quietly do
+    press.call(title.call, [RGSS::Input::C])
+    # A line read writes the autosave Continue resumes.
+    RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    press.call(title.call, [RGSS::Input::C])
+    press.call(title.call, [RGSS::Input::DOWN, RGSS::Input::C, RGSS::Input::DOWN, RGSS::Input::C])
+  end
+  element_errors.push "title loads #{loaded.inspect} starts #{started.inspect}" unless loaded == [1] && started == ["ch2"]
+  ["[RENPY-SCREEN] Continue: slot 1 is empty", "[RENPY-SCREEN] FileLoad: slot 2 is empty",
+   '[RENPY-SCREEN] action SetVariable("seen", True)', '[RENPY-SCREEN] action Start("ch2")'].each do |want_line|
+    element_errors.push "title log lacks #{want_line}" unless log.include?(want_line)
+  end
+end
+if element_errors.empty?
+  puts "== screen elements"
+  puts "  ok: viewport, bar, input, button, on show/hide, at, mouse picks, title Continue/FileLoad/Start(label)"
+else
+  element_errors.each { |m| warn "  FAIL #{m}" }
   exit 1
 end
 

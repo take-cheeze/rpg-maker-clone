@@ -27,6 +27,7 @@ screen title_buttons(gap=6):
     vbox:
         spacing gap
         textbutton "Start" action Start()
+        textbutton "Continue" action FileLoad("auto-1")
         textbutton "Load" action ShowMenu("load")
         textbutton "Quit" action Quit(confirm=False)
 
@@ -56,3 +57,25 @@ screen say(who, what):
         xsize 1200
         ysize 200
         text what id "what"
+
+transform fade_in:
+    alpha 0.0
+    linear 0.5 alpha 1.0
+
+screen extras():
+    on "show" action SetVariable("extras_seen", True)
+    frame:
+        xalign 0.0
+        yalign 0.0
+        xsize 320
+        has vbox
+        text "A screen line long enough that it has to wrap inside this frame."
+        bar value StaticValue(gold, 100)
+        viewport:
+            xysize (280, 40)
+            scrollbars "vertical"
+            vbox:
+                text "Row one"
+                text "Row two"
+        input value VariableInputValue("player") length 8
+        text "Fades in" at fade_in

@@ -69,6 +69,10 @@ label start:
     call screen pick_one
     e "Screen returned [_return], mood [mood]."
     hide screen hud
+    $ player = renpy.input("Your name?", default="Player", length=8)
+    show screen extras
+    e "Hello, [player]."
+    hide screen extras
     window show
     pause 0.5
     e "Paced {i}line{/i}{w=0.2} goes on,{p}then a new row{nw}"
