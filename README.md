@@ -943,7 +943,7 @@
 - Player controls: L (Q/PageUp) rolls back a line (64 steps, vars, sprites,
   music, shown screens and call scopes included), R (W/PageDown) opens the history of shown lines, held
   Ctrl skips (all text, not only seen) and A (C key) toggles auto-forward.
-  The mouse wheel rolls back (up) and advances (down) once the backend reports it (not yet).
+  The mouse wheel rolls back (up) and advances (down) in the SDL builds (desktop and browser).
 - `with dissolve` / `fade` / `flash`, `Dissolve(t)` and `Fade(out, hold, in)`
   blend the screen change; `move`/`ease`/`movein*`/`moveout*`, wipes, slides,
   pushes, irises, `vpunch`/`hpunch`, `pixellate`, `ImageDissolve`,
@@ -1000,8 +1000,8 @@
   Left/Right/Home/End, Delete, Shift+Enter for `multiline`,
   `length`/`allow`/`exclude`/`mask`/`pixel_width`,
   Variable/ScreenVariable/Field/Dict `InputValue`s, `changed`; no word jumps
-  or clipboard) once the backend delivers it; no backend does yet,
-  so `renpy.input()` returns its default, as does the headless choice probe;
+  or clipboard) in the SDL builds; elsewhere (Wio, PSP, the terminal)
+  `renpy.input()` returns its default, as does the headless choice probe;
   its `with_none` (else `config.implicit_with_none`) runs the `with None` after it,
   and its `screen=` (else the game's `input`) is used when the game defines it.
   `MainMenu()`/`Quit()` ask yes/no (`layout.MAIN_MENU`/`QUIT`) through the

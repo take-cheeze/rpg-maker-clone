@@ -2436,7 +2436,7 @@ class RGSS::HashArchive
 end
 # bc2cpp-native: base_rgss
 module RGSS::Input
-  def self._text_host!: () -> untyped
+  def self._text_host: (untyped) -> untyped
   def self._text_push: (untyped) -> untyped
   def self._wheel_push: (untyped) -> untyped
   def self.dir4: () -> untyped
