@@ -934,7 +934,10 @@
   The game's own `main_menu` (`Start()`, `ShowMenu("load")`, `Quit()`) and
   `choice` screens replace the built-in title and menu window when every
   statement in them is supported; a `say` screen only moves and sizes the
-  built-in dialogue window.
+  built-in dialogue window. `style` statements (`is` inheritance,
+  `style_prefix`, `style "name"`, `properties gui.*_properties(...)`) and
+  `define gui.*` values place them, so the standard project template's
+  screens work; `Frame` backgrounds are 9-sliced, fonts are not loaded.
 - Labels take parameters (`label greet(name, polite=True):`, bound for the
   call and restored at its return, also after a rollback or a load); `call`/`jump expression`, `call ... from`,
   menu captions and `menu name:` work. `translate` blocks for other languages

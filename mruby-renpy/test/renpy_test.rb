@@ -954,3 +954,30 @@ assert "Renpy.image_spec reads Solid, Composite, Transform and im images" do
   assert_equal "game/a.png", Renpy.resolve_image(pr, "f")
   assert_equal "composite 48x32 of game/a.png, solid #000", Renpy.describe_image(Renpy.image_spec(pr, "pair"))
 end
+
+assert "Renpy::Script reads style statements into a table with inheritance" do
+  sc = Renpy::Script.parse("style frame:\n    padding gui.pad.padding\n    xalign 0.5\n" \
+                           "style choice_button is button\nstyle choice_button:\n    xsize 300\n" \
+                           "style frame:\n    variant \"small\"\n    xalign 0.0\n" \
+                           "screen s():\n    style_prefix \"choice\"\n    vbox:\n        textbutton \"a\"\n", "s.rpy")
+  assert_equal %w[frame choice_button], sc.styles.keys
+  assert_equal({ "padding" => "gui.pad.padding", "xalign" => "0.5" }, sc.styles["frame"].props)
+  assert_equal "button", sc.styles["choice_button"].parent
+  assert_equal 1, sc.unknowns.size
+  button = sc.screens["s"].root.children[0].children[0]
+  assert_equal "choice", button.prefix
+  assert_equal "choice_button", Renpy.node_style_name(button)
+  assert_equal "frame", Renpy.style_parent("say_frame", sc.styles)
+  assert_equal({ "xsize" => "300" }, Renpy.style_props("choice_button", sc.styles, {}, {}))
+end
+
+assert "Renpy style values: Borders padding, Frame backgrounds, colours" do
+  store = { "gui.pad" => Renpy::Expr.value("Borders(1, 2, 3, 4)", {}) }
+  assert_equal [1, 2, 3, 4], Renpy.screen_padding({ "padding" => "gui.pad.padding" }, store, 0)
+  assert_equal [5, 2, 5, 4], Renpy.screen_padding({ "padding" => "gui.pad.padding", "xpadding" => "5" }, store, 0)
+  assert_equal [:frame, "gui/idle_bg.png", [1, 2, 3, 4]],
+               Renpy.style_background('Frame("gui/[prefix_]bg.png", gui.pad, tile=False)', store, "idle_")
+  assert_equal [:solid, "#123"], Renpy.style_background('"#123"', store, "idle_")
+  assert_equal [255, 0, 0, 136], Renpy.style_rgba("#f008")
+  assert_equal "x", Renpy::Expr.value('_("x")', {})
+end

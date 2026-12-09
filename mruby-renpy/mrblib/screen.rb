@@ -11,8 +11,9 @@ module Renpy
   # condition, [target, iterable] for a for, [[indent, code], ...] for
   # python, [name, expr] for default, [name, args source] for use, the
   # positional sources of grid/side, the key or the timer delay. props:
-  # property name -> source text, `action` included.
-  ScreenNode = Struct.new(:kind, :arg, :props, :children, :line_no)
+  # property name -> source text, `action` included. prefix: the
+  # style_prefix in effect (style.rb).
+  ScreenNode = Struct.new(:kind, :arg, :props, :children, :line_no, :prefix)
 
   # A parsed screen. params: [[name, default source or nil], ...]; ignored
   # lists the statements the subset does not run (first word and line).
@@ -99,6 +100,7 @@ module Renpy
     while i < lines.size
       i = screen_block(lines, i, root, ignored)
     end
+    style_prefix_walk(root, nil)
     Screen.new(name, root, ignored, screen_params(params_src))
   end
 
@@ -357,7 +359,7 @@ module Renpy
       when :key, :timer
         ctx[ch.kind == :key ? :keys : :timers].push([ch, scope])
       else
-        out.push([ch, scope])
+        out.push([screen_styled(ch, ctx), scope])
       end
     end
     out
@@ -417,6 +419,7 @@ module Renpy
   # One displayable's box, its items relative to its top-left corner;
   # aw x ah is the room its container offers.
   def self.screen_measure(node, scope, ctx, aw, ah)
+    return screen_capped(node, scope, ctx, aw, ah) if node.props.key?("xmaximum") || node.props.key?("ymaximum")
     case node.kind
     when :text
       s = screen_text(node.arg, scope)
@@ -425,7 +428,9 @@ module Renpy
     when :textbutton
       s = screen_text(node.arg, scope)
       w, h = ctx[:measure].call(s, screen_size_prop(node, scope))
-      w += SCREEN_BUTTON_PAD * 2
+      pl, pt, pr, pb = screen_button_padding(node.props, scope)
+      w += pl + pr
+      h += pt + pb
       act = screen_action_of(node, scope)
       box = ScreenBox.new(w, h, [ScreenItem.new(:button, 0, 0, w, h, s, act, scope, node.props, nil)])
     when :imagebutton
@@ -435,7 +440,8 @@ module Renpy
       act = screen_action_of(node, scope)
       box = ScreenBox.new(w, h, [ScreenItem.new(:imagebutton, 0, 0, w, h, idle, act, scope, node.props, hover)])
     when :add
-      name = screen_text(node.arg, scope)
+      name = screen_add_name(node.arg, scope)
+      return ScreenBox.new(0, 0, []) if name.nil?
       w, h = ctx[:image].call(name) || [0, 0]
       box = ScreenBox.new(w, h, [ScreenItem.new(:image, 0, 0, w, h, name, nil, scope, node.props, nil)])
     when :null
@@ -595,11 +601,11 @@ module Renpy
   # A frame/window: a background box padded around its children, which sit
   # by their own positions; sized to them unless it sets a size.
   def self.screen_lay_frame(node, scope, ctx, aw, ah)
-    pad = node.props.key?("padding") ? screen_int(node.props["padding"], scope) : SCREEN_PAD
+    pl, pt, pr, pb = screen_padding(node.props, scope, SCREEN_PAD)
     fw = screen_size(node, scope, "x", aw)
     fh = screen_size(node, scope, "y", ah)
-    iw = (fw || aw) - pad * 2
-    ih = (fh || ah) - pad * 2
+    iw = (fw || aw) - pl - pr
+    ih = (fh || ah) - pt - pb
     kids = screen_expand(node.children, scope, ctx, []).map { |n, s| [n, s, screen_measure(n, s, ctx, iw, ih)] }
     cw = 0
     ch = 0
@@ -607,15 +613,15 @@ module Renpy
       cw = b.w if b.w > cw
       ch = b.h if b.h > ch
     end
-    cw = fw - pad * 2 unless fw.nil?
-    ch = fh - pad * 2 unless fh.nil?
-    w = cw + pad * 2
-    h = ch + pad * 2
+    cw = fw - pl - pr unless fw.nil?
+    ch = fh - pt - pb unless fh.nil?
+    w = cw + pl + pr
+    h = ch + pt + pb
     items = []
     bg = node.props["background"]
     items.push(ScreenItem.new(:frame, 0, 0, w, h, nil, nil, scope, node.props, nil)) unless bg == "None"
     kids.each do |n, s, b|
-      screen_shift(b, pad + screen_place(n.props, s, "x", b.w, cw), pad + screen_place(n.props, s, "y", b.h, ch), items)
+      screen_shift(b, pl + screen_place(n.props, s, "x", b.w, cw), pt + screen_place(n.props, s, "y", b.h, ch), items)
     end
     ScreenBox.new(w, h, items)
   end
@@ -679,9 +685,11 @@ module Renpy
     nil
   end
 
+  # A textbutton's text_size (its text style's size) wins over size.
   def self.screen_size_prop(node, scope)
-    return nil unless node.props.key?("size")
-    v = Expr.value(node.props["size"], scope)
+    key = node.kind == :textbutton && node.props.key?("text_size") ? "text_size" : "size"
+    return nil unless node.props.key?(key)
+    v = Expr.value(node.props[key], scope)
     v.is_a?(Integer) ? v : nil
   end
 
@@ -869,12 +877,13 @@ class RenpyVN
     # Re-evaluates the tree (store changes, if branches) and redraws.
     def refresh(store)
       @store = store
-      ctx = { store: store, screens: @project.screens, timers: [], keys: [],
+      ctx = { store: store, screens: @project.screens, timers: [], keys: [], styles: @project.styles,
               measure: lambda { |s, size| measure(s, size) }, image: lambda { |n| image_size(n) } }
       scope = Renpy::ScreenScope.new(@locals, store, store)
       @items = Renpy.screen_layout(@screen, scope, ctx, RGSS::Graphics.width, RGSS::Graphics.height)
       @timers = ctx[:timers]
       @keys = ctx[:keys]
+      note_styles(ctx)
       @items.each do |it|
         next unless (it.kind == :button || it.kind == :imagebutton) && !it.action.nil? && !live?(it)
         note("action #{it.action}: not supported here; button off")
@@ -942,7 +951,8 @@ class RenpyVN
     # A missing or unloadable image is logged and takes no room.
     def image(name)
       return @images[name] if @images.key?(name)
-      rel = Renpy.resolve_image(@project, name)
+      # A name with a dot is a file under game/, as Ren'Py reads a string.
+      rel = name.include?(".") ? File.join("game", name) : Renpy.resolve_image(@project, name)
       bmp = nil
       if rel.nil?
         note("add: no image for #{name.inspect}")
@@ -1000,6 +1010,7 @@ class RenpyVN
     def draw_item(c, it, x, y, selected)
       case it.kind
       when :frame
+        return if draw_background(c, it, x, y, selected)
         c.fill_rect(x, y, it.w, it.h, RGSS::Color.new(16, 16, 48, 200))
         edge = RGSS::Color.new(255, 255, 255, 128)
         c.fill_rect(x, y, it.w, 1, edge)
@@ -1007,22 +1018,26 @@ class RenpyVN
         c.fill_rect(x, y, 1, it.h, edge)
         c.fill_rect(x + it.w - 1, y, 1, it.h, edge)
       when :text, :button
+        draw_background(c, it, x, y, selected) if it.kind == :button
         c.fill_rect(x, y, it.w, it.h, RGSS::Color.new(255, 255, 255, 64)) if selected
-        color = it.props["color"]
+        color = item_color(it, selected)
         c.font.color = if it.kind == :button && !live?(it)
                          RGSS::Color.new(128, 128, 128, 255)
                        elsif color.nil?
                          RGSS::Color.new(255, 255, 255, 255)
                        else
-                         text_color(Renpy.literal_of(color))
+                         text_color(color)
                        end
-        size = Renpy.screen_size_prop(Renpy::ScreenNode.new(:text, nil, it.props, [], 0), it.scope)
+        button = it.kind == :button
+        size = Renpy.screen_size_prop(Renpy::ScreenNode.new(button ? :textbutton : :text, nil, it.props, [], 0), it.scope)
         old = c.font.size
         c.font.size = size unless size.nil?
-        pad = it.kind == :button ? Renpy::SCREEN_BUTTON_PAD : 0
+        pl, pt, pr, pb = button ? Renpy.screen_button_padding(it.props, it.scope) : [0, 0, 0, 0]
+        align = item_align(it)
         lines = plain(it.text).split("\n")
-        row = lines.empty? ? it.h : it.h / lines.size
-        lines.each_with_index { |l, k| c.draw_text(x + pad, y + k * row, it.w - pad, row, l) }
+        th = it.h - pt - pb
+        row = lines.empty? ? th : th / lines.size
+        lines.each_with_index { |l, k| c.draw_text(x + pl, y + pt + k * row, it.w - pl - pr, row, l, align) }
         c.font.size = old unless size.nil?
       when :image, :imagebutton
         name = it.kind == :imagebutton && selected && !it.image.nil? && !image(it.image).nil? ? it.image : it.text
@@ -1033,10 +1048,9 @@ class RenpyVN
     end
 
     def text_color(hex)
-      h = hex.to_s.sub(/\A#/, "")
-      h = (0...h.size).map { |i| h[i] + h[i] }.join if h.size == 3
-      return RGSS::Color.new(255, 255, 255, 255) unless h.size == 6 && h.match?(/\A[0-9a-fA-F]+\z/)
-      RGSS::Color.new(h[0, 2].to_i(16), h[2, 2].to_i(16), h[4, 2].to_i(16), 255)
+      rgba = Renpy.style_rgba(hex)
+      return RGSS::Color.new(255, 255, 255, 255) if rgba.nil?
+      RGSS::Color.new(rgba[0], rgba[1], rgba[2], rgba[3])
     end
   end
 
@@ -1365,7 +1379,7 @@ class RenpyVN
     # why it is not used.
     def say_screen_window(sc)
       c = @say.contents
-      ctx = { store: @store, screens: @project.screens, timers: [], keys: [],
+      ctx = { store: @store, screens: @project.screens, timers: [], keys: [], styles: @project.styles,
               measure: lambda { |s, _size| [c.text_size(s).width + 2, ROW_H] }, image: lambda { |_n| nil } }
       scope = Renpy::ScreenScope.new(Renpy.screen_bind(sc, ["Who", "What"], {}, @store), @store, @store)
       items = Renpy.screen_layout(sc, scope, ctx, RGSS::Graphics.width, RGSS::Graphics.height)

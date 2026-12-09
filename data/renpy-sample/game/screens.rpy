@@ -42,17 +42,27 @@ screen main_menu():
         use title_buttons(8)
 
 screen choice(items):
+    style_prefix "choice"
     vbox:
-        xalign 0.5
-        ypos 120
-        spacing 8
         for i in items:
             textbutton i.caption action i.action
 
+style choice_vbox:
+    xalign 0.5
+    ypos 120
+    spacing gui.choice_spacing
+
+style choice_button_text is button_text:
+    color "#ffffcc"
+
 screen say(who, what):
+    style_prefix "say"
     window:
-        xalign 0.5
-        yalign 1.0
-        xsize 1200
-        ysize 200
+        id "window"
         text what id "what"
+
+style window:
+    xalign 0.5
+    yalign 1.0
+    xsize 1200
+    ysize gui.textbox_height
