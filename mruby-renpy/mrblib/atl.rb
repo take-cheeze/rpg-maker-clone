@@ -5,12 +5,15 @@
 # copies #sprite onto its RGSS::Sprite.
 #
 # Instructions: [:set, pairs], [:interp, warper, seconds, pairs, source],
-# [:pause, seconds], [:repeat, count or nil], [:inherit, name]; pairs are
-# [[prop, value], ...] over PROPS, value an Integer (pixels) or a Float
-# (fraction of the screen for *pos, of the image for *anchor).
+# [:pause, seconds], [:repeat, count or nil], [:inherit, name], [:child,
+# displayable source], [:params, parameter list] (first, in a
+# `transform t(x=0.5):`); pairs are [[prop, value], ...] over PROPS, value
+# an Integer (pixels) or a Float (fraction of the screen for *pos, of the
+# image for *anchor), [:var, name] for a parameter until ATL.bind, and for
+# crop an [x, y, w, h] Array.
 module Renpy
   class ATL
-    PROPS = %w[xpos ypos xanchor yanchor alpha zoom].freeze
+    PROPS = %w[xpos ypos xanchor yanchor alpha zoom rotate].freeze
     WARPERS = %w[linear ease easein easeout].freeze
     # Frames run at 60 fps (RenpyVN#main_loop).
     FRAME = 1.0 / 60
@@ -18,9 +21,14 @@ module Renpy
     # Body lines [[line_no, indent, text], ...] -> [instructions,
     # [[line_no, text], ...] it could not read]. A nested block (`block:`,
     # `parallel:`, `on show:` ...) is unread as a whole, opener and body.
-    def self.parse(lines)
+    def self.parse(lines, params = nil)
       out = []
       bad = []
+      vars = []
+      unless params.nil?
+        out.push([:params, params])
+        vars = Renpy.split_args(params).map { |a| a.sub(/=.*\z/m, "").strip }
+      end
       base = lines.empty? ? 0 : lines[0][1]
       nested = nil
       lines.each do |ln, indent, text|
@@ -34,7 +42,7 @@ module Renpy
           bad.push([ln, text])
           next
         end
-        ins = parse_line(text)
+        ins = parse_line(text, vars)
         if ins.nil?
           bad.push([ln, text])
         else
@@ -44,15 +52,19 @@ module Renpy
       [out, bad]
     end
 
-    def self.parse_line(text)
+    def self.parse_line(text, vars = [])
+      # A string line is a displayable: the image shown from here on.
+      lit = text.match(/\A("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\z/)
+      return [:child, Renpy.unquote(lit[1])] unless lit.nil?
       words = tokens(text)
       return nil if words.empty?
       head = words[0]
       if words.size == 1 && number(head)
         return [:pause, number(head).to_f]
       end
-      if head == "pause" && words.size == 2 && number(words[1])
-        return [:pause, number(words[1]).to_f]
+      if head == "pause" && words.size == 2 && value(words[1], vars)
+        v = value(words[1], vars)
+        return [:pause, v.is_a?(Array) ? v : v.to_f]
       end
       if head == "repeat" && words.size <= 2
         return [:repeat, nil] if words.size == 1
@@ -60,16 +72,25 @@ module Renpy
         return n.is_a?(Integer) && n > 0 ? [:repeat, n] : nil
       end
       if WARPERS.include?(head)
-        t = words.size >= 2 ? number(words[1]) : nil
+        t = words.size >= 2 ? value(words[1], vars) : nil
         return nil if t.nil?
-        pairs = props(words[2..])
-        return pairs.nil? ? nil : [:interp, head, t.to_f, pairs, text]
+        pairs = props(words[2..], vars)
+        # crop is set, never interpolated here.
+        return nil if pairs.nil? || pairs.any? { |p, _| p == "crop" }
+        return [:interp, head, t.is_a?(Array) ? t : t.to_f, pairs, text]
       end
       if words.size == 1 && head.match(/\A[A-Za-z_]\w*\z/)
         return [:inherit, head]
       end
-      pairs = props(words)
+      pairs = props(words, vars)
       pairs.nil? || pairs.empty? ? nil : [:set, pairs]
+    end
+
+    # A number, or [:var, name] for a transform parameter; nil otherwise.
+    def self.value(s, vars)
+      n = number(s)
+      return n unless n.nil?
+      vars.include?(s) ? [:var, s] : nil
     end
 
     # Words split at spaces outside parentheses: "pos (0.5, 1.0)" stays two.
@@ -103,18 +124,24 @@ module Renpy
 
     # Property words as pairs over PROPS: xalign/yalign set pos and anchor
     # together; pos/anchor/align take an (x, y) pair. nil if any is unknown.
-    def self.props(words)
+    def self.props(words, vars = [])
       pairs = []
       i = 0
       while i < words.size
         name = words[i]
         arg = words[i + 1]
         return nil if arg.nil?
-        if %w[pos anchor align].include?(name)
+        if name == "crop"
+          m = arg.match(/\A\(\s*([^,\s]+)\s*,\s*([^,\s]+)\s*,\s*([^,\s]+)\s*,\s*([^,\s]+)\s*\)\z/)
+          return nil if m.nil?
+          q = [m[1], m[2], m[3], m[4]].map { |c| number(c) }
+          return nil if q.any? { |c| c.nil? }
+          pairs.push(["crop", q])
+        elsif %w[pos anchor align].include?(name)
           m = arg.match(/\A\(\s*([^,\s]+)\s*,\s*([^,\s]+)\s*\)\z/)
           return nil if m.nil?
-          x = number(m[1])
-          y = number(m[2])
+          x = value(m[1], vars)
+          y = value(m[2], vars)
           return nil if x.nil? || y.nil?
           if name == "align"
             pairs.push(["xpos", x], ["xanchor", x], ["ypos", y], ["yanchor", y])
@@ -122,7 +149,7 @@ module Renpy
             pairs.push(["x#{name}", x], ["y#{name}", y])
           end
         else
-          v = number(arg)
+          v = value(arg, vars)
           return nil if v.nil?
           if name == "xalign" || name == "yalign"
             pairs.push(["#{name[0]}pos", v], ["#{name[0]}anchor", v])
@@ -151,12 +178,47 @@ module Renpy
         if !b.nil?
           out.push([:set, [["xpos", b[0] / 2.0], ["xanchor", b[1] / 2.0], ["ypos", b[2] / 2.0], ["yanchor", b[3] / 2.0]]])
         elsif transforms.key?(name) && depth < 8
-          expand(transforms[name], transforms, depth + 1).each { |x| out.push(x) }
+          expand(bind(transforms[name], [], {}, name), transforms, depth + 1).each { |x| out.push(x) }
         else
           $stderr.puts "[RENPY-ATL] unknown transform #{name.inspect}; not inherited"
         end
       end
       out
+    end
+
+    # The instructions with their [:params] dropped and every [:var] replaced
+    # by its argument: positional pos, then keyword kw, then the default.
+    # A parameter with none of them logs and reads as 0.
+    def self.bind(instrs, pos, kw, label)
+      return instrs if instrs.empty? || instrs[0][0] != :params
+      env = {}
+      Renpy.split_args(instrs[0][1]).each_with_index do |a, i|
+        m = a.match(/\A([A-Za-z_]\w*)\s*(?:=(.*))?\z/m)
+        next if m.nil?
+        if i < pos.size
+          env[m[1]] = pos[i]
+        elsif kw.key?(m[1])
+          env[m[1]] = kw[m[1]]
+        elsif !m[2].nil?
+          env[m[1]] = Expr.value(m[2].strip, {})
+        else
+          $stderr.puts "[RENPY-ATL] #{label}: parameter #{m[1]} not given; 0"
+          env[m[1]] = 0
+        end
+      end
+      # Only numbers reach the player's properties and timings.
+      env.keys.each do |k|
+        next if env[k].is_a?(Numeric)
+        $stderr.puts "[RENPY-ATL] #{label}: parameter #{k} = #{env[k].inspect} is not a number; 0"
+        env[k] = 0
+      end
+      instrs[1..].map { |ins| bind_value(ins, env) }
+    end
+
+    def self.bind_value(v, env)
+      return v unless v.is_a?(Array)
+      return env[v[1]] if v.size == 2 && v[0] == :var
+      v.map { |x| bind_value(x, env) }
     end
 
     # Warped progress for t in 0..1 (Ren'Py's warpers.py).
@@ -179,7 +241,16 @@ module Renpy
       b = TRANSFORMS[from] || TRANSFORMS["default"]
       @state = { "xpos" => scr_w * b[0] / 2.0, "xanchor" => img_w * b[1] / 2.0,
                  "ypos" => scr_h * b[2] / 2.0, "yanchor" => img_h * b[3] / 2.0,
-                 "alpha" => 1.0, "zoom" => 1.0 }
+                 "alpha" => 1.0, "zoom" => 1.0, "rotate" => 0.0 }
+      @img = [img_w, img_h]
+      # Rotation and crop reach the sprite only once a step names them, so
+      # a plain transform leaves the sprite's own angle and src_rect alone.
+      @rotates = false
+      @crop = nil
+      # The displayable a [:child] step showed last, and how many it has.
+      @child = nil
+      @children = 0
+      @taken = 0
       @pc = 0
       @t = 0.0
       @from = nil
@@ -193,6 +264,15 @@ module Renpy
 
     def done?
       @done
+    end
+
+    attr_reader :child, :children
+
+    # The displayable a step showed since the last call, else nil.
+    def take_child
+      return nil if @taken == @children
+      @taken = @children
+      @child
     end
 
     # A property value in pixels (Float) or as is for alpha/zoom.
@@ -213,7 +293,18 @@ module Renpy
         end
         case ins[0]
         when :set
-          ins[1].each { |p, v| @state[p] = resolve(p, v) }
+          ins[1].each do |p, v|
+            if p == "crop"
+              @crop = crop_px(v)
+            else
+              @rotates = true if p == "rotate"
+              @state[p] = resolve(p, v)
+            end
+          end
+          @pc += 1
+        when :child
+          @child = ins[1]
+          @children += 1
           @pc += 1
         when :pause
           need = ins[1] - @t
@@ -226,7 +317,10 @@ module Renpy
         when :interp
           if @from.nil?
             @from = @state.dup
-            ins[3].each { |p, v| @state[p] = resolve(p, v) }
+            ins[3].each do |p, v|
+              @rotates = true if p == "rotate"
+              @state[p] = resolve(p, v)
+            end
             @to = @state.dup
             @state = @from.dup
             $stderr.puts "[RENPY-ATL] #{@label}: #{ins[4]} (#{xy(@from)} -> #{xy(@to)})"
@@ -256,16 +350,25 @@ module Renpy
       self
     end
 
-    # Top-left [x, y], opacity 0..255 and zoom for an RGSS::Sprite: zoom
-    # scales the image from its top-left, so the anchor scales with it.
+    # Top-left [x, y], opacity 0..255, zoom, rotate (degrees clockwise, nil
+    # until set) and crop ([x, y, w, h] pixels or nil) for an RGSS::Sprite:
+    # zoom scales the image from its top-left, so the anchor scales with it.
     def sprite
       z = @state["zoom"]
       [(@state["xpos"] - @state["xanchor"] * z).round,
        (@state["ypos"] - @state["yanchor"] * z).round,
-       [[(@state["alpha"] * 255).round, 0].max, 255].min, z]
+       [[(@state["alpha"] * 255).round, 0].max, 255].min, z,
+       @rotates ? @state["rotate"] : nil, @crop]
     end
 
     private
+
+    # A Float is a fraction of the image, an Integer pixels.
+    def crop_px(q)
+      out = []
+      4.times { |i| out.push(q[i].is_a?(Float) ? (q[i] * @img[i % 2]).round : q[i]) }
+      out
+    end
 
     def next_step
       @pc += 1

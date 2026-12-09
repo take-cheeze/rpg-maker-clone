@@ -20,6 +20,7 @@ load File.join(mrblib, 'atl.rb')
 load File.join(mrblib, 'expr.rb')
 load File.join(mrblib, 'archive.rb')
 load File.join(mrblib, 'rpyc.rb')
+load File.join(mrblib, 'image.rb')
 # screen.rb's parser runs at parse time; its PlayScene part is reopened
 # again by runtime.rb below.
 load File.join(mrblib, 'screen.rb')
@@ -240,32 +241,18 @@ end
 # read as the .rpy parse of the same source. KNOWN lists the statements on
 # which the two sides differ, as [side, kind, indent, text, who]: where the
 # .rpy parser logs a line it does not read but the compiled tree is
-# explicit (local labels, say attributes, init priorities, menu arguments).
+# explicit (menu arguments, show clause order).
 REAL_DIR = File.expand_path('fixtures/rpyc-real', __dir__)
 # A frozen copy of the sample, so editing data/renpy-sample needs no SDK rerun.
 REAL_SOURCES = ["#{REAL_DIR}/src/sample", "#{REAL_DIR}/src"].freeze
 REAL_KNOWN = {
   "extra" => [
-    [:src, :unknown, 0, "image x anim:", nil], [:cmp, :unknown, 0, "image x anim: (ATL)", nil],
-    [:src, :say, 4, "images/eileen happy.png", nil], [:src, :pause, 4, "0.5", nil],
-    [:src, :say, 4, "images/bg room.png", nil], [:src, :unknown, 4, "repeat", nil],
-    [:src, :unknown, 0, "transform x_bounce(dist=0.1):", nil], [:src, :unknown, 4, "xalign 0.0", nil],
-    [:src, :unknown, 4, "ease 0.5 xalign 1.0", nil], [:src, :unknown, 4, "linear 0.25 yalign 0.5", nil],
-    [:src, :pause, 4, "0.1", nil], [:src, :unknown, 4, "repeat 2", nil], [:cmp, :transform, 0, "x_bounce", nil],
-    [:src, :init_begin, 0, "init 5 python:", nil], [:src, :unknown, 4, "x_late = 1", nil],
-    [:cmp, :python_line, 0, "init 5 python:", nil], [:cmp, :python_line, 4, "x_late = 1", nil],
     [:src, :unknown, 12, "pass", nil]
   ],
   "more" => [
-    [:src, :init_begin, 0, "init -1 python:", nil], [:src, :unknown, 4, "y_early = 2", nil],
-    [:cmp, :python_line, 0, "init -1 python:", nil], [:cmp, :python_line, 4, "y_early = 2", nil],
     [:src, :show, 4, "expression \"images/bg room.png\" as y_bg behind eileen onlayer master zorder 2", nil],
     [:cmp, :show, 4, "expression \"images/bg room.png\" as y_bg onlayer master zorder 2 behind eileen", nil],
     [:src, :show, 4, "eileen happy at left, y_more as y_e", nil], [:cmp, :show, 4, "eileen happy as y_e at left, y_more", nil],
-    [:src, :unknown, 4, "e happy \"Attribute say.\"", nil], [:cmp, :say, 4, "Attribute say.", "e"],
-    [:src, :unknown, 4, "e \"Say with transition.\" with dissolve", nil], [:cmp, :say, 4, "Say with transition.", "e"],
-    [:src, :unknown, 4, "jump .local", nil], [:cmp, :jump, 4, "y_start.local", nil],
-    [:src, :unknown, 0, "label .local:", nil], [:cmp, :label, 0, "y_start.local", nil],
     [:src, :unknown, 4, "menu y_menu(screen=\"choice\"):", nil], [:cmp, :label, 4, "y_menu", nil],
     [:cmp, :menu, 4, nil, nil], [:cmp, :unknown, 4, "menu arguments (screen=\"choice\")", nil],
     [:src, :unknown, 8, "\"One\" (x=1):", nil], [:cmp, :unknown, 8, "\"One\" (x=1): arguments not read", nil],
@@ -317,14 +304,18 @@ Dir.children(REAL_DIR).reject { |v| v == "src" }.sort.each do |version|
     src = Renpy::Script.parse(File.read(src_path), "#{base}.rpy")
     cmp = Renpy::Compiled.load(compiled[base], "#{base}.rpyc")
     # A show block's transform key names its own file.
-    row = lambda { |s| [s.kind, s.indent, s.text, s.who.is_a?(String) ? s.who.sub(/\.rpyc:(\d+)\z/, ".rpy:\\1") : s.who] }
+    row = lambda do |s|
+      r = [s.kind, s.indent, s.text, s.who.is_a?(String) ? s.who.sub(/\.rpyc:(\d+)\z/, ".rpy:\\1") : s.who]
+      # A say's attributes and with clause, only where it has them.
+      s.attrs.nil? ? r : r + [s.attrs]
+    end
     only = real_only(src.stmts.map(&row), cmp.stmts.map(&row))
     known = REAL_KNOWN.fetch(base, [])
     known_seen += (only & known).size
     real_errors.push "#{version}/#{base}: differs #{(only - known).inspect}" unless (only - known).empty?
     real_errors.push "#{version}/#{base}: known difference gone #{(known - only).inspect}" unless (known - only).empty?
     # inspect: style properties must also keep their statement order.
-    %i[defines defaults images styles].each do |m|
+    %i[defines defaults images styles layered].each do |m|
       real_errors.push "#{version}/#{base}: #{m} #{cmp.send(m).inspect}" unless cmp.send(m).inspect == src.send(m).inspect
     end
     src.transforms.each do |k, v|
@@ -1572,13 +1563,13 @@ instrs = Renpy::ATL.expand(sc.transforms["slide"], sc.transforms)
 pl = nil
 log = quietly do
   pl = Renpy::ATL.new(instrs, "e slide", 1280, 720, 24, 32).advance(0.0)
-  atl_errors.push "start #{pl.sprite.inspect}" unless pl.sprite == [0, 656, 0, 2]
+  atl_errors.push "start #{pl.sprite.inspect}" unless pl.sprite[0, 4] == [0, 656, 0, 2]
   pl.advance(0.5)
-  atl_errors.push "half #{pl.sprite.inspect}" unless pl.sprite == [616, 656, 128, 2]
+  atl_errors.push "half #{pl.sprite.inspect}" unless pl.sprite[0, 4] == [616, 656, 128, 2]
   pl.advance(0.5 + 0.5 + 0.25 + 0.5)
-  atl_errors.push "repeat restart #{pl.sprite.inspect}" unless pl.sprite == [0, 656, 0, 2] && !pl.done?
+  atl_errors.push "repeat restart #{pl.sprite.inspect}" unless pl.sprite[0, 4] == [0, 656, 0, 2] && !pl.done?
   pl.advance(2.75)
-  atl_errors.push "repeat 2 end #{pl.sprite.inspect}" unless pl.done? && pl.sprite == [52, 296, 255, 2]
+  atl_errors.push "repeat 2 end #{pl.sprite.inspect}" unless pl.done? && pl.sprite[0, 4] == [52, 296, 255, 2]
 end
 atl_errors.push "interp log #{log.inspect}" unless log.include?("[RENPY-ATL] e slide: linear 1.0 xalign 1.0 alpha 1.0 (0,656 -> 1232,656)")
 atl_errors.push "end log" unless log.include?("[RENPY-ATL] e slide: end at 52,296") && log.scan("linear 1.0").size == 2
@@ -1612,6 +1603,87 @@ if atl_errors.empty?
 else
   atl_errors.each { |m| warn "  FAIL #{m}" }
   exit 1
+end
+
+# Image attributes through the interpreter: say attributes on a hidden and
+# a shown tag (side image following), temporary ones put back after the
+# line, a say `with`, a layered image, an `image x:` animation, a
+# parameterised transform, `init offset` and a local label.
+ATTR_SRC = <<~RPY
+  define e = Character("E", image="eileen")
+  image eileen happy = "a.png"
+  image eileen sad = "b.png"
+  image side eileen = "a.png"
+  image side eileen sad = "b.png"
+  image blink:
+      "a.png"
+      pause 0.1
+      "b.png"
+      pause 0.1
+      repeat
+  layeredimage hero:
+      always:
+          "a.png"
+      group face:
+          attribute calm default "b.png"
+          attribute angry "c.png"
+  transform nudge(x=0.5):
+      xalign x
+  init offset = 1
+  label start:
+      e happy "Not shown yet."
+      show eileen happy
+      e sad "Now sad."
+      e @ happy "Briefly happy."
+      "Still sad." with dissolve
+      show hero
+      show hero angry at nudge(0.0)
+      show blink
+      call .sub
+      "End."
+      return
+  label .sub:
+      "In sub."
+      return
+RPY
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", ATTR_SRC)
+  %w[a b c].each { |n| File.write("#{tmp}/game/#{n}.png", "") }
+  attr_errors = []
+  proj = Renpy::Project.new(tmp)
+  attr_errors.push "unknowns #{proj.unknowns.inspect}" unless proj.unknowns.empty?
+  quit = false
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> { quit = true })
+    12.times do
+      RGSS::Input.key = RGSS::Input::C
+      scene.update
+      RGSS::Input.key = nil
+      8.times { scene.update }
+    end
+  end
+  said = log.lines.grep(/\[RENPY-DIALOGUE\]/).map { |l| l.chomp.sub("[RENPY-DIALOGUE] ", "") }
+  want = ["E: Not shown yet.", "E: Now sad.", "E: Briefly happy.", "Still sad.", "In sub.", "End."]
+  attr_errors.push "dialogue #{said.inspect}, want #{want.inspect}" unless said == want
+  ["[RENPY-ATTR] eileen not shown; side image takes happy", "[RENPY-SIDE] eileen -> side eileen",
+   "[RENPY-ATTR] eileen happy -> eileen sad", "[RENPY-SHOW] eileen sad -> game/b.png",
+   "[RENPY-SIDE] eileen -> side eileen sad", "[RENPY-ATTR] eileen sad -> eileen happy",
+   "[RENPY-ATTR] eileen temporary attributes end -> eileen sad", "[RENPY-WITH] dissolve 30 frames",
+   "[RENPY-IMAGE] hero: layers game/a.png + game/b.png", "[RENPY-ATTR] hero -> hero angry",
+   "[RENPY-IMAGE] hero angry: layers game/a.png + game/c.png", "[RENPY-AT] hero nudge(0.0) 0,720",
+   "[RENPY-ANIM] blink: 2 frames", "[RENPY-ANIM] blink frame 2: b.png"].each do |line|
+    attr_errors.push "log lacks #{line}" unless log.include?(line)
+  end
+  attr_errors.push "temporary attributes not put back" unless log.scan("[RENPY-SHOW] eileen sad -> game/b.png").size == 2
+  attr_errors.push "script did not end" unless quit
+  if attr_errors.empty?
+    puts "== image attributes"
+    puts "  ok: say attributes, side image, temporary attributes, say with, layeredimage, ATL image, transform parameters"
+  else
+    attr_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
 end
 
 # The screen language subset: a Ren'Py-template-shaped screens.rpy parses

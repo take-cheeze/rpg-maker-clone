@@ -14,7 +14,8 @@ module Renpy
   class Error < StandardError; end
 
   # One parsed statement: kind, indent level, payload, source line.
-  Stmt = Struct.new(:kind, :indent, :text, :who, :line_no)
+  # attrs: a say's [attributes, temporary attributes, with] (image.rb), else nil.
+  Stmt = Struct.new(:kind, :indent, :text, :who, :line_no, :attrs)
 
   # Statement kinds M1 executes or skips deliberately:
   #   :label :say :menu :choice :scene :show :hide :with :jump :call :return
@@ -32,8 +33,10 @@ module Renpy
   #   their bodies -- run by Renpy::Python) :unknown (logged, skipped)
   #   :transform (text = name; its ATL body is in #transforms, not stmts)
   #   :show with an ATL block: who = its #transforms key
+  #   :image with who nil: an `image x:` ATL block (#transforms "image x")
+  #   or a `layeredimage` (#layered)
   class Script
-    attr_reader :stmts, :labels, :defines, :defaults, :images, :unknowns, :transforms, :screens, :styles
+    attr_reader :stmts, :labels, :defines, :defaults, :images, :unknowns, :transforms, :screens, :styles, :layered
 
     def self.parse(text, name = "<script>")
       new(text, name)
@@ -50,6 +53,9 @@ module Renpy
       @transforms = {}
       @screens = {}
       @styles = {}
+      @layered = {}
+      # The global label `label .x` / `jump .x` resolve against.
+      @global_label = nil
       logical = join_lines(text)
       indent_stack = [0]
       block_stack = [nil]
@@ -67,6 +73,8 @@ module Renpy
       sty = nil
       # Opener indent of a `translate` block being skipped.
       trn = nil
+      # The `layeredimage` being read: [name, line, indent, body lines].
+      lim = nil
       logical.each_with_index do |(ln, raw), i|
         next if raw.strip.empty? || raw.strip.start_with?("#")
         indent = raw[/\A */].size
@@ -91,6 +99,14 @@ module Renpy
           @screens[scr[0]] = Renpy.parse_screen(scr[0], scr[1], scr[3], scr[4])
           scr = nil
         end
+        unless lim.nil?
+          if indent > lim[2]
+            lim[3].push([ln, indent, strip_comment(raw.strip)])
+            next
+          end
+          end_layered(lim, name)
+          lim = nil
+        end
         unless sty.nil?
           if indent > sty[2]
             body = strip_comment(raw.strip)
@@ -110,6 +126,11 @@ module Renpy
         end
         if (m = strip_comment(raw.strip).match(/\Ascreen\s+([A-Za-z_]\w*)\s*(?:\((.*)\))?[^()]*:\z/m))
           scr = [m[1], ln, indent, [], m[2]]
+          next
+        end
+        if (m = strip_comment(raw.strip).match(/\Alayeredimage\s+(.+?)\s*:\z/))
+          lim = [m[1], ln, indent, []]
+          @stmts.push(Stmt.new(:image, indent, m[1], nil, ln))
           next
         end
         if (m = strip_comment(raw.strip).match(/\Astyle\s+([A-Za-z_]\w*)\s*(.*?)\s*:?\z/m))
@@ -140,11 +161,16 @@ module Renpy
           when :default
             @defaults[stmt.text] = stmt.who
           when :image
-            @images[stmt.text] = stmt.who
+            if stmt.who.nil?
+              atl = [stmt.indent, "image #{stmt.text}", []]
+            else
+              @images[stmt.text] = stmt.who
+            end
           when :python_line
             py_stack.push(stmt.indent) if stmt.text.end_with?(":")
           when :transform
-            atl = [stmt.indent, stmt.text, []]
+            atl = [stmt.indent, stmt.text, [], stmt.who]
+            stmt.who = nil
           when :show
             if stmt.text.end_with?(":")
               stmt.text = stmt.text[0...-1].rstrip
@@ -167,6 +193,13 @@ module Renpy
       end_atl(atl, name) unless atl.nil?
       @screens[scr[0]] = Renpy.parse_screen(scr[0], scr[1], scr[3], scr[4]) unless scr.nil?
       end_style(sty, name) unless sty.nil?
+      end_layered(lim, name) unless lim.nil?
+    end
+
+    def end_layered(lim, name)
+      li, bad = Renpy.parse_layered(lim[3])
+      @layered[lim[0]] = li
+      bad.each { |ln, text| @unknowns.push([name, ln, "layeredimage #{lim[0]}: #{text}"]) }
     end
 
     # What the style statement could not apply is an unknown, logged at boot.
@@ -197,8 +230,9 @@ module Renpy
       @labels[label] = @stmts.size - 1
     end
 
+    # atl[3]: a transform's parameter list, kept as its first instruction.
     def end_atl(atl, name)
-      instrs, bad = ATL.parse(atl[2])
+      instrs, bad = ATL.parse(atl[2], atl[3])
       @transforms[atl[1]] = instrs
       bad.each { |ln, text| @unknowns.push([name, ln, "atl: #{text}"]) }
     end
@@ -294,12 +328,19 @@ module Renpy
     # can tell a literal name from a variable.
     def split_say(line)
       m = line.match(/\A(?:([A-Za-z_]\w*|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s+)?("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*\z/m)
-      return nil if m.nil?
-      [m[1], unquote(m[2])]
+      return [m[1], unquote(m[2]), nil] unless m.nil?
+      Renpy.say_attributes(line)
     end
 
     def unquote(s)
       Renpy.unquote(s)
+    end
+
+    # `.x` names a label local to the last global label, as Ren'Py's
+    # parser qualifies it.
+    def local_label(name)
+      return name unless name.start_with?(".")
+      @global_label.nil? ? name[1..] : @global_label + name
     end
 
     def classify(raw, _ln)
@@ -307,8 +348,9 @@ module Renpy
       line = strip_comment(raw.strip)
       return nil if line.empty?
       mk = ->(kind, text = nil, who = nil) { Stmt.new(kind, indent, text, who, 0) }
-      if (m = line.match(/\Alabel\s+([A-Za-z_]\w*)\s*(?:\((.*)\))?\s*:\s*\z/m))
-        return mk.call(:label, m[1], m[2].nil? ? nil : Renpy.norm_args(m[2]))
+      if (m = line.match(/\Alabel\s+((?:[A-Za-z_]\w*)?(?:\.[A-Za-z_]\w*)?)\s*(?:\((.*)\))?\s*:\s*\z/m)) && !m[1].empty?
+        @global_label = m[1] unless m[1].include?(".")
+        return mk.call(:label, local_label(m[1]), m[2].nil? ? nil : Renpy.norm_args(m[2]))
       end
       if (m = line.match(/\Amenu\s*([A-Za-z_]\w*)?\s*:\s*\z/))
         @label_around = [:before, m[1]] unless m[1].nil?
@@ -327,7 +369,9 @@ module Renpy
         return mk.call(:else, nil)
       end
       if (say = split_say(line))
-        return mk.call(:say, say[1], say[0])
+        st = mk.call(:say, say[1], say[0])
+        st.attrs = say[2]
+        return st
       end
       if (m = line.match(/\A(call|show|hide)\s+screen\s+([A-Za-z_]\w*)(?:\s*\((.*)\))?/m))
         return mk.call(SCREEN_STMTS[m[1]], m[2], m[3])
@@ -335,19 +379,19 @@ module Renpy
       if (m = line.match(/\Ajump\s+expression\s+(.+?)\s*\z/m))
         return mk.call(:jump_expr, m[1])
       end
-      if (m = line.match(/\Ajump\s+([A-Za-z_]\w*)/))
-        return mk.call(:jump, m[1])
+      if (m = line.match(/\Ajump\s+(\.?[A-Za-z_][\w.]*)/))
+        return mk.call(:jump, local_label(m[1]))
       end
       if (m = line.match(/\Acall\s+expression\s+(.+?)(?:\s+pass\s*\((.*)\))?(?:\s+from\s+([A-Za-z_]\w*))?\s*\z/m))
         @label_around = [:after, m[3]] unless m[3].nil?
         return mk.call(:call_expr, m[1], m[2].nil? ? nil : Renpy.norm_args(m[2]))
       end
-      if (m = line.match(/\Acall\s+([A-Za-z_]\w*)\s*(?:\((.*)\))?(?:\s+from\s+([A-Za-z_]\w*))?\s*\z/m))
+      if (m = line.match(/\Acall\s+(\.?[A-Za-z_][\w.]*)\s*(?:\((.*)\))?(?:\s+from\s+([A-Za-z_]\w*))?\s*\z/m))
         @label_around = [:after, m[3]] unless m[3].nil?
-        return mk.call(:call, m[1], m[2].nil? ? nil : Renpy.norm_args(m[2]))
+        return mk.call(:call, local_label(m[1]), m[2].nil? ? nil : Renpy.norm_args(m[2]))
       end
-      if (m = line.match(/\Acall\s+([A-Za-z_]\w*)/))
-        return mk.call(:call, m[1])
+      if (m = line.match(/\Acall\s+(\.?[A-Za-z_][\w.]*)/))
+        return mk.call(:call, local_label(m[1]))
       end
       if line.match(/\Areturn\s*\z/)
         return mk.call(:return, nil)
@@ -355,8 +399,9 @@ module Renpy
       if (m = line.match(/\Ascene\s*(.*?)\s*\z/))
         return mk.call(:scene, m[1].empty? ? nil : m[1])
       end
-      if (m = line.match(/\Atransform\s+([A-Za-z_]\w*)\s*:\z/))
-        return mk.call(:transform, m[1])
+      if (m = line.match(/\Atransform\s+([A-Za-z_]\w*)\s*(?:\((.*)\))?\s*:\z/m))
+        # who carries the parameters to end_atl only; the stmt drops them.
+        return mk.call(:transform, m[1], m[2].nil? ? nil : Renpy.norm_args(m[2]))
       end
       if (m = line.match(/\Ashow\s+(.+?)\s*\z/))
         return mk.call(:show, m[1])
@@ -391,9 +436,15 @@ module Renpy
       if (m = line.match(/\Aimage\s+(.+?)\s*=\s*(.+?)\s*\z/))
         return mk.call(:image, m[1].strip, m[2].strip)
       end
-      if line.match(/\Ainit\s+python\b.*:\s*\z/)
+      if (m = line.match(/\Aimage\s+([^=]+?)\s*:\z/))
+        return mk.call(:image, m[1])
+      end
+      if line.match(/\Ainit\s+(?:-?\d+\s+)?python\b.*:\s*\z/)
         return mk.call(:python_line, line)
       end
+      # A parse-time priority shift; init priorities are not applied (see
+      # RenpyVN::PlayScene#init_store), and the .rpyc keeps no node for it.
+      return nil if line.match(/\Ainit\s+offset\s*=\s*-?\d+\s*\z/)
       if line.match(/\Ainit\b.*:\s*\z/) || line == "init:"
         return mk.call(:init_begin, line)
       end
@@ -965,6 +1016,8 @@ module Renpy
   def self.image_spec(project, name, depth = 0)
     src = project.images[name]
     if src.nil? || src.empty?
+      own = image_block_spec(project, name, depth)
+      return own unless own.nil?
       rel = find_image("#{project.dir}/game/images", "game/images", name.downcase)
       return rel.nil? ? nil : [:file, rel]
     end
@@ -975,7 +1028,8 @@ module Renpy
   # reported as unsupported.
   IMAGE_CALLS = %w[Solid Composite LiveComposite Transform Image im.Scale im.Flip].freeze
   # Transform properties applied to the image; others are logged as ignored.
-  IMAGE_PROPS = %w[zoom xzoom yzoom alpha xalign yalign].freeze
+  # rotate turns the sprite showing it (image.rb); crop cuts the drawn child.
+  IMAGE_PROPS = %w[zoom xzoom yzoom alpha xalign yalign rotate].freeze
 
   # A string is a colour ("#..."), a file (has a dot) or another image's
   # name, as renpy.easy.displayable reads it. Project#merge stores literals
@@ -1032,6 +1086,8 @@ module Renpy
         n = Expr.value(v, {})
         if IMAGE_PROPS.include?(k) && n.is_a?(Numeric)
           props[k] = n.to_f
+        elsif k == "crop" && n.is_a?(Array) && n.size == 4 && n.all? { |c| c.is_a?(Numeric) }
+          props[k] = n
         else
           ignored.push(k)
         end
@@ -1064,6 +1120,7 @@ module Renpy
       end
       nil
     when :transform, :scale, :flip then image_unsupported(spec[1])
+    when :layers, :choose, :atl then image_block_unsupported(spec)
     end
   end
 
@@ -1078,6 +1135,7 @@ module Renpy
       "transform #{props} of #{describe_image(spec[1])}"
     when :scale then "scale #{spec[2]}x#{spec[3]} of #{describe_image(spec[1])}"
     when :flip then "flip#{spec[2] ? ' h' : ''}#{spec[3] ? ' v' : ''} of #{describe_image(spec[1])}"
+    when :layers, :choose, :atl then describe_image_block(spec)
     else "unsupported #{spec[1]}"
     end
   end
@@ -1177,7 +1235,7 @@ module Renpy
     # rpyc_only: loose .rpyc files with no .rpy. compiled: the .rpyc scripts
     # that loaded; compiled_failed: [name, message] for those that did not.
     attr_reader :dir, :stmts, :labels, :defines, :defaults, :images, :unknowns, :transforms, :screens,
-                :styles, :rpyc_only, :rpa_files, :archives, :compiled, :compiled_failed
+                :styles, :layered, :rpyc_only, :rpa_files, :archives, :compiled, :compiled_failed
 
     def self.project?(dir)
       game = "#{dir}/game"
@@ -1203,6 +1261,7 @@ module Renpy
       @transforms = {}
       @screens = {}
       @styles = {}
+      @layered = {}
       @rpyc_only = []
       @rpa_files = []
       @archives = {}
@@ -1331,6 +1390,7 @@ module Renpy
       sc.unknowns.each { |u| @unknowns.push(u) }
       sc.transforms.each { |k, v| @transforms[k] = v }
       sc.screens.each { |k, v| @screens[k] = v }
+      sc.layered.each { |k, v| @layered[k] = v }
       Renpy.style_merge(@styles, sc.styles)
     end
   end

@@ -9,6 +9,23 @@ define slowdissolve = Dissolve(1.0)
 
 image bg black = Solid("#000")
 image side eileen = Transform("images/eileen happy.png", zoom=2.0)
+image eileen sad = Transform("images/eileen happy.png", alpha=0.6)
+image side eileen sad = Transform("images/eileen happy.png", zoom=2.0, alpha=0.6)
+
+layeredimage sprite:
+    always:
+        "images/eileen happy.png"
+    group mood:
+        attribute calm default null
+        attribute blush:
+            Transform("images/eileen happy.png", crop=(0, 16, 24, 16), alpha=0.5)
+
+image blinker:
+    "images/eileen happy.png"
+    pause 0.2
+    "eileen sad"
+    pause 0.2
+    repeat
 
 default visits = 0
 default gold = 10
@@ -16,6 +33,10 @@ default gold = 10
 transform slide:
     left
     linear 0.05 xalign 1.0
+
+transform bob(x=0.5, t=0.05):
+    xalign x
+    linear t yalign 0.9
 
 init python:
     greeting = "Hello"
@@ -55,6 +76,14 @@ label start:
     show eileen happy at slide
     e "Tagged {b}bold{/b} and {color=#f00}red{/color}, then {w} wait."
     extend " And more."
+    e sad "Attributes swap the sprite."
+    e @ happy "Happy for one line."
+    "Back to sad." with dissolve
+    show sprite blush at bob(0.25)
+    show blinker at right
+    e "A layered sprite and a blinking one."
+    hide sprite
+    hide blinker
     hide eileen
     show eileen happy at right with moveinright
     hide eileen
