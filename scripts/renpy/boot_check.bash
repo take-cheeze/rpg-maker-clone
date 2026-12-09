@@ -138,7 +138,14 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -qF '[RENPY-PY] say interact=False: shown, not waited on' || { echo "boot_check: interact=False not applied; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-PY] closing abandoned generator drift_gen()' || { echo "boot_check: abandoned generator not closed; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-JUMP] python block -> drift_done' || { echo "boot_check: renpy.jump not run; full output:"; echo "$OUT"; exit 1; }
-  echo "$OUT" | grep -qF "[RENPY-DIALOGUE] Eileen: Jumped out of a python block; trail ['left', 'closed']." || { echo "boot_check: finally blocks did not run on renpy.jump; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF "[RENPY-DIALOGUE] Eileen: Jumped out of a python block; trail ['peeked', 'left', 'closed']." || { echo "boot_check: finally blocks did not run on renpy.jump; full output:"; echo "$OUT"; exit 1; }
+  # A zip in the store keeps its generator past the abandonment.
+  [ "$(echo "$OUT" | grep -c 'closing abandoned generator')" -eq 1 ] || { echo "boot_check: a store-held generator was closed; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-SCREEN] hud: bar animated to 10' || { echo "boot_check: AnimatedValue bar in a shown screen did not animate; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-SCREEN] pick_one: bar AnimatedValue 100 -> 10 over 0.05s' || { echo "boot_check: AnimatedValue bar in a called screen not started; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-INPUT] with None after the input' || { echo "boot_check: renpy.input did not run its with None; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-INPUT] with_none=False: no with None' || { echo "boot_check: renpy.input with_none=False not honoured; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF "[RENPY-PY] print: pockets ['coin', 'key'] root 10 x" || { echo "boot_check: print/dict.fromkeys/math/removesuffix not run; full output:"; echo "$OUT"; exit 1; }
   # Characters as values: a store variable holding one speaks as it, one
   # made in Python inherits kind=, a dynamic and a [var] name read the store
   # at the line; none is left out of the save. renpy.call returns past its

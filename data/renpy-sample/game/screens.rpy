@@ -8,6 +8,7 @@ screen hud():
             text "Gold: [gold]"
             # Read-only, and a slider that takes the pointer over dialogue.
             bar value StaticValue(gold, 100) xsize 80
+            bar value AnimatedValue(gold, 100, 0.05, 0) xsize 80
             bar value Preference("music volume") xsize 120
 
 screen pick_one():
@@ -19,6 +20,7 @@ screen pick_one():
         vbox:
             spacing 8
             text "How do you feel?"
+            bar value AnimatedValue(gold, 100, 0.05, 100) xsize 80
             textbutton "Happy" action [SetVariable("mood", "happy"), Return(1)]
             textbutton "Sad" action Return(2)
             if gold > 100:

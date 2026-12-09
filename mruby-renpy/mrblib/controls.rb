@@ -440,16 +440,20 @@ class RenpyVN
 
     # renpy.input's entry box over the scene; true when it opened and the
     # python block waits for Enter. The headless choice probe types
-    # nothing, so it keeps the default and its run stays fixed.
-    def open_text_input(prompt, entry, pixel_width = nil)
-      return false if @probe || !RGSS::Input.text_host?
+    # nothing, so it keeps the default and its run stays fixed. with_none:
+    # the `with None` that follows the input (input_with_none).
+    def open_text_input(prompt, entry, pixel_width = nil, with_none = true)
+      if @probe || !RGSS::Input.text_host?
+        input_with_none(with_none)
+        return false
+      end
       w = RGSS::Graphics.width * 2 / 3
       h = ROW_H * (entry.multiline? ? TEXT_INPUT_ROWS + 1 : 2) + 40
       win = RenpyVN.text_window((RGSS::Graphics.width - w) / 2, (RGSS::Graphics.height - h) / 2, w, h)
       win.z = HISTORY_Z
       c = win.contents
       entry.fit!(lambda { |s| s.split("\n").all? { |l| c.text_size(l).width <= pixel_width } }) unless pixel_width.nil?
-      @text_input = [prompt, entry, win]
+      @text_input = [prompt, entry, win, with_none]
       $stderr.puts "[RENPY-INPUT] #{prompt.inspect}: typing, default #{entry.text.inspect}"
       $stderr.puts "[RENPY-INPUT] #{Renpy::TextEntry::KEYS_NOTE}"
       draw_text_input
@@ -469,9 +473,23 @@ class RenpyVN
         return
       end
       win.dispose
+      with_none = @text_input[3]
       @text_input = nil
       $stderr.puts "[RENPY-INPUT] entered #{entry.text.inspect}"
+      input_with_none(with_none)
       advance
+    end
+
+    # Ren'Py's `with None` after renpy.input: the screen held for a coming
+    # transition is let go, so the next `with` starts from the scene as the
+    # input left it. Without it the held screen stays for that `with`.
+    def input_with_none(with_none)
+      if with_none == false
+        $stderr.puts "[RENPY-INPUT] with_none=False: no with None; #{@trans_old.nil? ? 'no screen held' : 'the held screen waits for the next with'}"
+        return
+      end
+      $stderr.puts "[RENPY-INPUT] with None after the input"
+      start_transition("None")
     end
 
     def draw_text_input

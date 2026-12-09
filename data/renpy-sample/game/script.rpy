@@ -164,7 +164,11 @@ label start:
     e "Screen returned [_return], mood [mood]."
     hide screen hud
     $ player = renpy.input("Your name?", default="Player", length=8)
-    $ secret = renpy.input("Password?", default="hunter2", mask="*", copypaste=True, pixel_width=200)
+    $ secret = renpy.input("Password?", default="hunter2", mask="*", copypaste=True, pixel_width=200, with_none=False)
+    python:
+        import math
+        pockets = dict.fromkeys(["coin", "key"], 1)
+        print("pockets", sorted(pockets), "root", math.floor(math.sqrt(gold * 10)), "x.rpy".removesuffix(".rpy"))
     show screen extras
     show layer screens at layer_zoom
     show layer overlay at layer_zoom
@@ -271,23 +275,30 @@ label greet(name, polite=True):
     return
 
 # renpy.jump out of a python block: its finally runs and the generator it
-# left paused is closed.
+# left paused is closed; one a returning call dropped closed at its return,
+# and one the store holds through a zip lives on.
 label drift:
     python:
         trail = []
-        def drift_gen():
+        def drift_gen(tag):
             try:
                 yield 1
                 yield 2
             finally:
-                trail.append("closed")
+                trail.append(tag)
+        def peek():
+            p = drift_gen("peeked")
+            return next(p)
         def wander():
-            g = drift_gen()
+            g = drift_gen("closed")
             next(g)
+            peek()
             try:
                 renpy.jump("drift_done")
             finally:
                 trail.append("left")
+        drift_pair = zip(drift_gen("zipped"), "ab")
+        next(drift_pair)
         wander()
         trail.append("not reached")
     e "Not reached."

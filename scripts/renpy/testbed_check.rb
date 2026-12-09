@@ -1783,8 +1783,10 @@ Dir.mktmpdir do |tmp|
   quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {}) }
   log = press.call(RGSS::Input::C)
   task = scene.instance_variable_get(:@py_task)
-  gens = task.nil? ? [] : task.gens.dup
-  ab_errors.push "waiting in the loop #{log.inspect}" unless said.call(log) == ["waiting loop"] && gens.size == 3
+  # The block's own level holds keep; worker's frame the other two.
+  gens = ObjectSpace.each_object(Renpy::PyGen).select { |g| g.name == "gen" && !g.done }
+  ab_errors.push "waiting in the loop #{log.inspect}" unless said.call(log) == ["waiting loop"] && gens.size == 3 &&
+                                                            task.gens.size == 1
   log = press.call(RGSS::Input::C)
   st = scene.instance_variable_get(:@store)
   ab_errors.push "jump #{log.inspect}" unless said.call(log) == ["away ['worker finally', 'local closed', 'loop closed']"] &&
@@ -3180,6 +3182,80 @@ if typing_errors.empty?
   puts "  ok: wheel advance/rollback/viewport scroll, shown and called screen inputs, renpy.input entry, probe default"
 else
   typing_errors.each { |m| warn "  FAIL #{m}" }
+  exit 1
+end
+
+# AnimatedValue bars move a frame at a time in shown and called screens;
+# renpy.input's with_none (else config.implicit_with_none) decides the
+# `with None` after it.
+anim_errors = []
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    default hp = 30
+    default old_hp = 30
+    screen hpbar():
+        bar value AnimatedValue(hp, 100, 0.5, old_hp)
+    screen hpcall():
+        bar value AnimatedValue(value=hp, range=100, delay=0.25, old_value=old_hp)
+        textbutton "ok" action Return(1)
+    label start:
+        $ old_hp, hp = hp, 80
+        show screen hpbar
+        "shown"
+        $ old_hp, hp = hp, 20
+        call screen hpcall
+        $ a = renpy.input("A?", with_none=False)
+        $ b = renpy.input("B?")
+        $ config.implicit_with_none = False
+        $ c = renpy.input("C?")
+        "done [a] [b] [c]"
+  RPY
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  frame = lambda do |key: nil, text: ""|
+    RGSS::Input.key = key
+    RGSS::Input.text = text
+    scene.update
+    RGSS::Input.key = nil
+    RGSS::Input.text = ""
+  end
+  bar = ->(v) { v.items.find { |it| it.kind == :bar }.extra[:value] }
+  seen = []
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    shown = scene.instance_variable_get(:@screens_shown)["hpbar"]
+    seen.push(bar.call(shown))
+    15.times { frame.call }
+    seen.push(bar.call(shown).round)
+    16.times { frame.call }
+    seen.push(bar.call(shown))
+    frame.call(key: RGSS::Input::C)
+    called = scene.instance_variable_get(:@screen_call)
+    seen.push(bar.call(called))
+    20.times { frame.call }
+    seen.push(bar.call(called))
+    frame.call(key: RGSS::Input::C)
+    frame.call(text: "x\n")
+    frame.call(text: "y\n")
+    frame.call(text: "z\n")
+  end
+  said = log.lines.grep(/\[RENPY-DIALOGUE\]/).map { |l| l.chomp.sub("[RENPY-DIALOGUE] ", "") }
+  anim_errors.push "bar values #{seen.inspect}" unless seen == [30, 55, 80, 80, 20]
+  anim_errors.push "dialogue #{said.inspect}" unless said == ["shown", "done x y z"]
+  ["[RENPY-SCREEN] hpbar: bar AnimatedValue 30 -> 80 over 0.5s", "[RENPY-SCREEN] hpbar: bar animated to 80",
+   "[RENPY-SCREEN] hpcall: bar animated to 20", "[RENPY-INPUT] with_none=False: no with None",
+   "[RENPY-INPUT] with None after the input\n[RENPY-WITH] none (instant)"].each do |want_line|
+    anim_errors.push "log lacks #{want_line}" unless log.include?(want_line)
+  end
+  anim_errors.push "with_none count #{log.inspect}" unless log.scan("with_none=False").size == 2 &&
+                                                           log.scan("with None after the input").size == 1
+end
+if anim_errors.empty?
+  puts "== animated bars and renpy.input with_none"
+  puts "  ok: AnimatedValue in shown and called screens, with_none / config.implicit_with_none"
+else
+  anim_errors.each { |m| warn "  FAIL #{m}" }
   exit 1
 end
 
