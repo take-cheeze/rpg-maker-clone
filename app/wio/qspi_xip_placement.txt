@@ -63,3 +63,14 @@ rodata _ZN9shinonome*
 # The link-time-optimised code's string literals: the shared section and each function's own.
 rodata str1.*
 rodata *.str1.*
+
+# The mrbbc-compiled Ruby: methods, blocks, class bodies, top-level irep, and shared dispatchers.
+text mrb_m*
+text mrb_b*
+text mrb_k*
+text mrb_irep_*
+text mrbbc_user_*
+text mrbbc_find_and_call
+rodata d_mrbbc_*
+rodata tbl.*
+rodata heap_bits.*

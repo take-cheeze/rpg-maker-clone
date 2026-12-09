@@ -22,7 +22,7 @@ compat="$rt/mruby_compat"
 
 wio_out="$build_dir/wio"
 work="$build_dir/mrbbc"
-mkdir -p "$wio_out/lib" "$wio_out/include" "$work/gen_lcf" "$work/gen_rgss" "$work/onig_objs"
+mkdir -p "$wio_out/lib" "$wio_out/include" "$work/gen_lcf" "$work/gen_rgss"
 
 CC="${CC_ARM:-arm-none-eabi-gcc}"
 CXX="${CXX_ARM:-arm-none-eabi-g++}"
@@ -50,13 +50,6 @@ if [ ! -x "$lower" ] || [ -n "$(find "$src" -newer "$lower" -name '*.[ch]pp' | h
   c++ -std=c++17 -O2 -Wall -Wextra -Werror -I"$src" -o "$lower" \
     "$src/mrb_rite.cpp" "$src/mrb_lower.cpp" "$src/mrbbc_lower_main.cpp"
 fi
-
-# 3. Cross-build Onigmo for Cortex-M4F (without Unicode property tables for flash budget).
-onig_out=$(MRBBC_ONIGMO_HOST=arm-none-eabi CFLAGS="-Os $CPU -ffunction-sections -fdata-sections" \
-  LDFLAGS="--specs=nosys.specs" MRBBC_ONIGMO_NO_UNICODE_PROPERTIES=1 \
-  "$rt/onigmo.sh" "$work/onigmo")
-onig_inc=$(printf '%s\n' "$onig_out" | sed -n 1p)
-onig_lib=$(printf '%s\n' "$onig_out" | sed -n 2p)
 
 # 4. Generate cp932 and shinonome tables.
 export cp932_table="${cp932_table:-$root/data/unicode-mappings/bestfit932.txt}"
@@ -90,13 +83,34 @@ ruby -e '
   natives += %w[initialize string read write puts print printf pos pos= rewind seek eof? size length string= close closed? readchar getc readbyte getbyte each_byte lines each_line ungetc <<]
   natives.uniq!
   system(mrbc, "-o", "#{work}/world.mrb", *files) || abort("mrbc failed")
-  args = ["--value=4", "--pointer=4", "--no-ic"] + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]
+  # mruby-time is not in the C++ firmware either (build_config.rb): Time is a NameError, which the engine rescues.
+  args = ["--value=4", "--pointer=4", "--no-ic", "--shared-dispatch", "--without-gem=mruby-time"] + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]
   ir = IO.popen([lower, *args], &:read)
   abort("mrbbc_lower failed") unless $?.success?
   File.write("#{work}/world.ir", ir)
 ' "$root" "$enum_rb" "$mrbc" "$lower" "$work"
 
 ruby "$nfcxx/scripts/pathb-c-emit.rb" "$work/world.ir" > "$work/world.c"
+
+# 5b. The runtime this world needs: no gem parts (mruby-time is out above; mruby-complex, -random and -enum-lazy are not in
+# the C++ firmware either, and their stand-ins raise NotImplementedError), newlib's libm instead of CORE-MATH's correctly
+# rounded one, only the builtin codes the world passes (mrbbc-used-builtins.rb), and Onigmo only when the world names
+# Regexp, URI or grapheme_clusters, whose UTF-8 path needs it (otherwise a String pattern matches as a literal and those
+# raise NotImplementedError).
+RT_FLAGS=(-DMRBBC_SEPARATE_GEMS=1 -DMRBBC_CRMATH=0 -include "$work/mrbbc_used.h")
+ruby "$nfcxx/scripts/mrbbc-used-builtins.rb" "$work/world.ir" "$rt" > "$work/mrbbc_used.h"
+rm -rf "$work/onig_objs"
+mkdir -p "$work/onig_objs"
+if grep -qE '\(string "(Regexp|URI|grapheme_clusters)\\000"\)' "$work/world.ir"; then
+  # Onigmo for Cortex-M4F (without Unicode property tables for flash budget).
+  onig_out=$(MRBBC_ONIGMO_HOST=arm-none-eabi CFLAGS="-Os $CPU -ffunction-sections -fdata-sections" \
+    LDFLAGS="--specs=nosys.specs" MRBBC_ONIGMO_NO_UNICODE_PROPERTIES=1 \
+    "$rt/onigmo.sh" "$work/onigmo")
+  RT_FLAGS+=(-I"$(printf '%s\n' "$onig_out" | sed -n 1p)")
+  (cd "$work/onig_objs" && "$AR" x "$(printf '%s\n' "$onig_out" | sed -n 2p)")
+else
+  RT_FLAGS+=(-DMRBBC_NO_REGEXP=1)
+fi
 
 # 6. Write mrbbc_wio_init.c (bridges wio_game.cxx's rpg_maker_init_* entry points).
 cat > "$work/mrbbc_wio_init.c" << 'EOF'
@@ -127,8 +141,8 @@ if [ -n "$arduino_inc" ]; then
   done
 fi
 
-$CC $COMMON_FLAGS -std=c99 -I"$onig_inc" -c "$rt/mrbrt.c" -o "$work/mrbrt.o"
-$CXX $COMMON_FLAGS -std=gnu++17 -I"$compat" -I"$onig_inc" -c "$compat/mruby_c.cpp" -o "$work/mruby_c.o"
+$CC $COMMON_FLAGS -std=c99 "${RT_FLAGS[@]}" -c "$rt/mrbrt.c" -o "$work/mrbrt.o"
+$CXX $COMMON_FLAGS -std=gnu++17 -I"$compat" -c "$compat/mruby_c.cpp" -o "$work/mruby_c.o"
 $CC $COMMON_FLAGS -std=c99 -I"$compat" -c "$work/mrbbc_wio_init.c" -o "$work/mrbbc_wio_init.o"
 $CC $CPU -Os -ffunction-sections -fdata-sections -DMRBBC_VALUE=4 -I"$rt" -c "$work/world.c" -o "$work/world.o"
 
@@ -163,8 +177,9 @@ for f in "${CXX_SRCS[@]}"; do
   OBJS+=("$obj")
 done
 
-(cd "$work/onig_objs" && "$AR" x "$onig_lib")
-OBJS+=("$work/onig_objs"/*.o)
+for o in "$work"/onig_objs/*.o; do
+  [ -e "$o" ] && OBJS+=("$o")
+done
 
 rm -f "$wio_out/lib/libmruby.a"
 "$AR" rcs "$wio_out/lib/libmruby.a" "${OBJS[@]}"
