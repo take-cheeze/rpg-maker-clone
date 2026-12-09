@@ -140,8 +140,9 @@ module UploadProtocolCheck
     end
   end
 
-  # flash: a String standing for the whole chip; card: name => bytes; log: what the "new firmware" prints after R.
-  def sl6806_device(flash, card, log: nil)
+  # flash: a String standing for the whole chip; card: name => bytes; regs: address => value; log: what the "new
+  # firmware" prints after R.
+  def sl6806_device(flash, card, regs: {}, log: nil)
     lambda do |b|
       b.skip_past("sl6806-update\n")
       b.send("UPDATE READY\n")
@@ -191,6 +192,15 @@ module UploadProtocolCheck
         when 'V'
           name = b.take(b.take(2).unpack1('v'))
           b.send(ok + [Zlib.crc32(card.fetch(name))].pack('V'))
+        when 'G'
+          data = card.fetch(b.take(b.take(2).unpack1('v')))
+          b.send(ok + [data.bytesize].pack('V') + data + ok + [Zlib.crc32(data)].pack('V'))
+        when 'M' then b.send(ok + [regs.fetch(b.take(4).unpack1('V'))].pack('V'))
+        when 'S'
+          addr, value = b.take(8).unpack('VV')
+          regs[addr] = value
+          b.send(ok)
+        when 'H' then b.send(ok + [64_000_000].pack('V'))
         when 'X' then b.send(ok)
         else raise 'unknown frame'
         end
@@ -281,6 +291,17 @@ module UploadProtocolCheck
       expect(sd == { '画像.bin'.b => File.binread(File.join(dir, 'wio_bitmaps.bin')) }, 'sl6806 card contents')
       status, out, = run(put, sl6806_device(flash, sd))
       expect(!status.success? && out.include?('that name is taken'), "sl6806 --put over a taken name:\n#{out}")
+
+      got = File.join(dir, 'got.bin')
+      status, out, = run([ruby, "#{ROOT}/scripts/sl6806/serial_upload.rb", '--get', '画像.bin', got],
+                         sl6806_device(flash, sd))
+      expect(status.success? && File.binread(got) == sd['画像.bin'.b], "sl6806 --get:\n#{out}")
+
+      regs = { 0x40080040 => 9 }
+      status, out, = run([ruby, "#{ROOT}/scripts/sl6806/serial_upload.rb", '--reg', '40080040', '40080040=5', 'hz'],
+                         sl6806_device(flash, sd, regs: regs))
+      expect(status.success? && regs[0x40080040] == 5 && out.include?('0x40080040 = 0x00000009') &&
+             out.include?('core clock: 64000000 Hz'), "sl6806 --reg:\n#{out}")
     end
     puts 'upload_protocol_check: OK'
   end

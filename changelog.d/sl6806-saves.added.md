@@ -1,0 +1,1 @@
+- SL6806: a game on the TF card saves (`/rpg2k/SaveNN.lsd`, replaced whole so a power cut keeps one save intact), `serial_upload.rb --get` and `--reg`, `[STALL]`/`[FAULT]` reports in profiler builds, and sprite effects, switch tables and a few mruby helpers in SRAM.

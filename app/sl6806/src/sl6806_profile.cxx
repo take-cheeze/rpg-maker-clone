@@ -13,8 +13,10 @@
 
 extern "C" {
 #include "sl6806.h"
+#include "sl6806_usbcdc.h"
 #include "wiring_time.h"
 }
+#include "sl6806_update.h"
 #include "wio_game.h"
 
 namespace {
@@ -52,10 +54,59 @@ void put_hex(char* out, uint32_t v) {
     out[i] = kDigits[v & 15];
 }
 
+// STALL: no drain for kStallTicks, so the game loop is stuck where the
+// interrupted PC is; the handler says so itself, the loop's log being stuck
+// with it. Every kStallTicks while it lasts.
+constexpr uint32_t kStallTicks = 5u * WIO_PROFILE_HZ;
+volatile uint32_t g_drain_tick = 0;
+
+void raw_write(const char* p, int n) {
+  for (uint32_t spins = 0; n > 0 && spins < 2000000u; ++spins) {
+    const unsigned w = sl6806_usbcdc_write(p, static_cast<unsigned>(n));
+    p += w;
+    n -= static_cast<int>(w);
+    sl6806_usbcdc_poll();
+  }
+}
+
+void report(const char* tag, const uint32_t* frame, uint32_t a, uint32_t b) {
+  char line[96];
+  const int n = std::snprintf(
+      line, sizeof(line), "\n[%s] pc %08lx lr %08lx r0 %08lx %08lx %08lx\n",
+      tag, static_cast<unsigned long>(frame[6]),
+      static_cast<unsigned long>(frame[5]),
+      static_cast<unsigned long>(frame[0]), static_cast<unsigned long>(a),
+      static_cast<unsigned long>(b));
+  raw_write(line, n);
+}
+
 }  // namespace
+
+// FAULT: the registers, then USB kept answering so they can be read; nothing
+// else runs (SysTick cannot preempt a HardFault).
+extern "C" void sl6806_profile_fault(const uint32_t* frame) {
+  for (;;) {
+    report("FAULT", frame, SCB->CFSR, SCB->BFAR);
+    for (uint32_t i = 0; i < 300000u; ++i)
+      sl6806_usbcdc_poll();
+  }
+}
+
+extern "C" __attribute__((naked)) void sl6806_profile_fault_entry(void) {
+  __asm volatile(
+      "tst lr, #4\n"
+      "ite eq\n"
+      "mrseq r0, msp\n"
+      "mrsne r0, psp\n"
+      "b sl6806_profile_fault\n");
+}
 
 extern "C" void sl6806_profile_sample(const uint32_t* frame) {
   sl6806_time_tick();
+  // The update protocol's replies are binary (sl6806_log_muted).
+  if (!sl6806_log_muted && g_tick - g_drain_tick >= kStallTicks &&
+      (g_tick - g_drain_tick) % kStallTicks == 0)
+    report("STALL", frame, g_tick - g_drain_tick, 0);
   if (++g_tick % g_stride != 0)
     return;
   const uint32_t head = g_head;
@@ -85,6 +136,8 @@ void wio_profile_begin() {
     g_vectors[i] = rom[i];
   g_vectors[kSysTickVector] =
       reinterpret_cast<uint32_t>(&sl6806_profile_systick) | 1u;
+  for (int v = 3; v <= 6; ++v)  // HardFault, MemManage, BusFault, UsageFault
+    g_vectors[v] = reinterpret_cast<uint32_t>(&sl6806_profile_fault_entry) | 1u;
   const uint32_t pm = sl6806_irq_save();
   SCB->VTOR = reinterpret_cast<uint32_t>(g_vectors);
   __asm volatile("dsb\nisb" ::: "memory");
@@ -121,6 +174,7 @@ void wio_profile_seek(int fd) {
 // line; each stands for <stride> ticks. Then "[SDIO] <path> <reads> <bytes>
 // <seeks>" for each card file the frame used.
 void wio_profile_drain() {
+  g_drain_tick = g_tick;
   const uint32_t now = millis();
   const uint32_t frame_ms = now - g_frame_start;
   g_frame_start = now;
