@@ -428,6 +428,13 @@ module Renpy
     # goes through Script.parse so both paths classify them identically.
     def emit_user(n, indent)
       line = str(n["line"]).to_s.strip
+      # A creator-defined statement with block="script" keeps its body as
+      # compiled nodes, run in line as Script does for the .rpy.
+      if n["code_block"].is_a?(Array)
+        add(:unknown, indent, "#{line} (creator-defined statement)", nil, n)
+        emit_block(n["code_block"], indent + STEP)
+        return
+      end
       # A block statement (layeredimage) keeps its body lines: written back
       # as source, it parses as the .rpy does.
       li = line.start_with?("layeredimage")

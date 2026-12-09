@@ -134,6 +134,9 @@ module Renpy
       if ind > base
         # Deeper than its siblings with no opener above it.
         ignored.push("#{word} (line #{ln})")
+      elsif body == "pass"
+        # Screen language's empty statement (`frame:` + `pass`).
+        nil
       elsif body.start_with?("$")
         node = ScreenNode.new(:python, [[0, body[1..].strip]], {}, [], ln)
       elsif body == "python" && opens
@@ -162,8 +165,10 @@ module Renpy
         node = ScreenNode.new(word.to_sym, toks[1], {}, [], ln)
         screen_props(node, toks[2..], ignored, ln)
       elsif word == "has" && SCREEN_CONTAINERS.key?(toks[1].to_s)
-        box = ScreenNode.new(SCREEN_CONTAINERS[toks[1]], nil, {}, [], ln)
-        screen_props(box, toks[2..], ignored, ln)
+        rest = toks[2..]
+        n = SCREEN_CONTAINER_ARGS[toks[1]] || 0
+        box = ScreenNode.new(SCREEN_CONTAINERS[toks[1]], n.zero? ? nil : rest[0, n], {}, [], ln)
+        screen_props(box, rest[n..] || [], ignored, ln)
         parent.children.push(box)
         parent = box
         next
@@ -2130,7 +2135,7 @@ class RenpyVN
       Renpy.screen_actions(src).all? do |name, args|
         next false if args.nil? || !GAME_ACTIONS.include?(name)
         next Renpy.pref_name?(Renpy.literal_of(args[0].to_s)) if name == "Preference"
-        name != "ShowMenu" || %w[save preferences].include?(Renpy.literal_of(args[0].to_s))
+        name != "ShowMenu" || %w[save preferences].include?(Renpy.show_menu_screen(args))
       end
     end
 
@@ -2299,7 +2304,7 @@ class RenpyVN
         end
         nil
       when "ShowMenu"
-        if Renpy.literal_of(args[0].to_s) == "save" && @picker.nil?
+        if Renpy.show_menu_screen(args) == "save" && @picker.nil?
           @picker = SlotPicker.new(@project, (Renpy::AUTO_SLOT + 1..Renpy::SAVE_SLOTS).to_a, "Save")
         elsif !run_control_action(name, args)
           $stderr.puts "[RENPY-SCREEN] action #{shown}: not supported; ignored"

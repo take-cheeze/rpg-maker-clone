@@ -33,6 +33,13 @@ module Renpy
   # gui.* and translation calls Expr reaches through Renpy.gui_call.
   GUI_CALLS = %w[_ renpy.variant SideImage Borders gui.init].freeze
 
+  # The screen an in-game ShowMenu(args) opens: a bare ShowMenu() opens
+  # config.game_menu_screen, "save" by default.
+  def self.show_menu_screen(args)
+    return "save" if args.nil? || args.empty?
+    literal_of(args[0].to_s)
+  end
+
   # Folds one `style name [is parent] [prop value ...]:` statement (header
   # rest plus body lines) into styles. Returns what it could not apply.
   def self.style_statement(styles, name, rest, body)
@@ -764,7 +771,7 @@ class RenpyVN
         next false if args.nil?
         case name
         when "Preference" then Renpy.pref_name?(Renpy.literal_of(args[0].to_s))
-        when "ShowMenu" then %w[save history preferences].include?(Renpy.literal_of(args[0].to_s))
+        when "ShowMenu" then %w[save history preferences].include?(Renpy.show_menu_screen(args))
         else QUICK_ACTIONS.include?(name)
         end
       end
@@ -1101,7 +1108,7 @@ class RenpyVN
         drop_python("MainMenu()")
         leave_to_menu("MainMenu()")
       when "ShowMenu"
-        case Renpy.literal_of(args[0].to_s)
+        case Renpy.show_menu_screen(args)
         when "history" then open_history
         when "preferences" then open_preferences
         else return false

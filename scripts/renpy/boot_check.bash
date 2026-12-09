@@ -293,6 +293,11 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -qF '[RENPY-AT] tilted spin 638,687' || { echo "boot_check: nested rotation not composed; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-LAYER] screens show layer: origin -64,-36 zoom 1.1 rotate 0 alpha 1' || { echo "boot_check: screens layer not transformed; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY] show layer overlay: only the master and screens layers are drawn here; not applied' || { echo "boot_check: overlay layer not reported; full output:"; echo "$OUT"; exit 1; }
+  # A creator-defined statement's script block runs in line (its Python is
+  # logged as not run); an ATL block's repeat loops it, then the transform ends.
+  echo "$OUT" | grep -qF '[RENPY] skipped: sidenote: (creator-defined statement sidenote)' || { echo "boot_check: creator-defined statement not reported; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF "[RENPY-DIALOGUE] Eileen: A creator-defined statement's block runs in line." || { echo "boot_check: creator-defined block not run; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-ATL] eileen pulse: end at' || { echo "boot_check: ATL block repeat did not end; full output:"; echo "$OUT"; exit 1; }
 else
   echo "$OUT" | grep -q '\[RENPY-SCENE\] start' || { echo "boot_check: no start scene; full output:"; echo "$OUT"; exit 1; }
   # The line is "[greeting].", set by the sample's init python block.

@@ -54,6 +54,20 @@ transform bob(x=0.5, t=0.05):
     xalign x
     linear t yalign 0.9
 
+transform pulse(t=0.05):
+    alpha 0.5
+    block:
+        linear t alpha 1.0
+        pause (t * 2)
+        repeat 2
+
+python early:
+    def sidenote_parse(lexer):
+        return None
+    def sidenote_run(data):
+        return None
+    renpy.register_statement("sidenote", parse=sidenote_parse, execute=sidenote_run, block="script")
+
 init python:
     def countdown(n):
         while n > 0:
@@ -251,6 +265,10 @@ label start:
     e "[bag.owner]'s bag: [bag.summary()]."
     $ pouch = "{} items, {:.2f} each".format(len(bag.items), gold / 4.0) + " (%s)" % bag.owner[::-1].lower()
     e "Pouch: [pouch]."
+    sidenote:
+        show eileen happy at pulse
+        e "A creator-defined statement's block runs in line." id sample_sidenote_1
+    pass
     menu where_to:
         e "Where to?"
         "Secret path" if gold > 100:

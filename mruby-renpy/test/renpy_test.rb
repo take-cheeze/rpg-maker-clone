@@ -1021,7 +1021,7 @@ assert "Renpy::Script reads transform and show ATL blocks" do
   assert_equal [:transform, :label, :show, :say], sc.stmts.map(&:kind)
   assert_equal [[:inherit, "left"],
                 [:interp, "linear", 1.0, [["xpos", 1.0], ["xanchor", 1.0]], "linear 1.0 xalign 1.0"],
-                [:repeat, nil]], sc.transforms["slide"]
+                [:repeat, nil, 0]], sc.transforms["slide"]
   assert_equal "e", sc.stmts[2].text
   assert_equal [[:set, [["alpha", 0.5]]]], sc.transforms[sc.stmts[2].who]
 end
@@ -1929,4 +1929,76 @@ assert('Ren\'Py caret blink and font preferences') do
   store["persistent._preferences.font_size"] = 1.5
   store["preferences.font_line_spacing"] = 0.5
   assert_equal [1.5, 21], [Renpy.font_scale(store), Renpy.scaled_row(store, 28)]
+end
+
+assert "Renpy::Script drops a byte order mark, test scripts, pass and say ids" do
+  sc = Renpy::Script.parse("\xEF\xBB\xBFlabel start:\n    pass\n    e \"Hi.\" id start_1a2b\n" \
+                           "testsuite all:\n    testcase one:\n        advance\n" \
+                           "image pair = Composite((20, 10),\n    (0, 0), \"a.png\")\n")
+  assert_equal [:label, :say, :unknown, :image], sc.stmts.map(&:kind)
+  assert_equal ["e", "Hi."], [sc.stmts[1].who, sc.stmts[1].text]
+  assert_equal "testsuite all: test script, not run", sc.stmts[2].text
+  assert_equal "Composite((20, 10),\n    (0, 0), \"a.png\")", sc.images["pair"]
+  pr = ImageProject.new({}, "/nonexistent", {}, {})
+  assert_equal [:solid, "#000"], Renpy.image_spec(pr, "black")
+end
+
+assert "Renpy creator-defined statements: a script block runs in line, others are skipped" do
+  defs = "python early:\n    renpy.register_statement(\"note\", parse=p, execute=x, block=\"script\")\n" \
+         "    renpy.register_statement('show note',\n        parse=p)\n" \
+         "    renpy.register_statement(\"raw\", parse=p, block=True)\n"
+  cds = Renpy.cds_scan(defs, {})
+  assert_equal({ "note" => "script", "show note" => nil, "raw" => "True" }, cds)
+  sc = Renpy::Script.parse("label start:\n    note big:\n        \"inside\"\n    show note one two\n" \
+                           "    raw:\n        anything here\n    notes \"x\"\n", "t.rpy", cds)
+  assert_equal [:label, :unknown, :say, :unknown, :unknown, :say], sc.stmts.map(&:kind)
+  assert_equal "note big: (creator-defined statement note)", sc.stmts[1].text
+  assert_equal "show note one two (creator-defined statement show note)", sc.stmts[3].text
+  assert_equal "notes", sc.stmts[5].who
+  assert_nil Renpy::Expr.value("renpy.register_statement('note', block='script')", {})
+end
+
+assert "Renpy::ATL reads block, on show, subpixel, xcenter, pass and parameter expressions" do
+  sc = Renpy::Script.parse("transform blink(c=1.0):\n    alpha .5\n    block:\n        linear .2 alpha 1.0\n" \
+                           "        pause (c - .4)\n        subpixel True\n        repeat\n" \
+                           "transform appear:\n    on show:\n        xcenter .25\n        pass\n    on hide:\n        alpha 0\n")
+  assert_equal [[:params, "c=1.0"], [:set, [["alpha", 0.5]]],
+                [:interp, "linear", 0.2, [["alpha", 1.0]], "linear .2 alpha 1.0"],
+                [:pause, [:expr, "c - .4"]], [:pass], [:repeat, nil, 1]], sc.transforms["blink"]
+  assert_equal [[:set, [["xpos", 0.25], ["xanchor", 0.5]]], [:pass]], sc.transforms["appear"]
+  assert_equal ["atl: on hide:", "atl: alpha 0"], sc.unknowns.map { |u| u[2] }
+  bound = Renpy::ATL.bind(sc.transforms["blink"], [], { "c" => 1.4 }, "blink")
+  assert_true((bound[2][1] - 1.0).abs < 1e-9)
+  # The repeat goes back to the block's start, not the transform's: alpha
+  # 0.5 is set once, and the loop fades from where the last pass left it.
+  pl = Renpy::ATL.new(bound, "b", 1280, 720, 10, 10).advance(0.0)
+  pl.advance(0.1)
+  assert_equal 191, pl.sprite[2]
+  pl.advance(1.1)
+  assert_false pl.done?
+  assert_equal 255, pl.sprite[2]
+  pl.advance(0.1)
+  assert_equal 255, pl.sprite[2]
+end
+
+assert "Renpy::ATL.expand moves repeat targets past an inlined transform" do
+  ts = { "twice" => [[:pause, 1.0], [:repeat, 2, 0]] }
+  assert_equal [[:pass], [:pause, 1.0], [:repeat, 2, 1], [:pause, 0.5], [:repeat, nil, 3]],
+               Renpy::ATL.expand([[:pass], [:inherit, "twice"], [:pause, 0.5], [:repeat, nil, 2]], ts)
+end
+
+assert "Renpy screens: has side keeps its positions, pass is empty, bare ShowMenu is save" do
+  items, = element_items("screen s():\n    frame:\n        pass\n        has side \"c r\"\n" \
+                         "        text \"mid\"\n        text \"right\"\n", {})
+  assert_equal ["mid", "right"], items.select { |it| it.kind == :text }.map(&:text)
+  assert_equal "save", Renpy.show_menu_screen([])
+  assert_equal "history", Renpy.show_menu_screen(["\"history\""])
+end
+
+assert "Renpy::Python: build.* and choice_for_skipping do nothing; gui.variant runs on a match" do
+  st = {}
+  Renpy::Python.run([[0, "build.classify('**.bak', None)"], [0, "renpy.choice_for_skipping()"],
+                     [0, "ran = []"], [0, "@gui.variant"], [0, "def small():"], [4, "ran.append('small')"],
+                     [0, "@gui.variant"], [0, "def pc():"], [4, "ran.append('pc')"]], st)
+  assert_equal ["pc"], st["ran"]
 end

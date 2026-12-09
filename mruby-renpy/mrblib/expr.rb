@@ -1031,8 +1031,14 @@ module Renpy
       end
       return PyRef.transition_call(name, args, kwargs) if PyRef::TRANSITION_CALLS.include?(name)
       return PyRef.character_call(name, args, kwargs) if PyRef::CHARACTER_CALLS.include?(name)
+      return nil if NO_EFFECT_CALLS.include?(name) || name.start_with?("build.")
       raise UnsupportedCall, "call to #{name}() not supported"
     end
+
+    # Calls with nothing to do in this player, answered None: build.*
+    # configures distribution packaging; a menu ends skipping on its own;
+    # statements are registered by the parser (Renpy.cds_scan).
+    NO_EFFECT_CALLS = %w[renpy.choice_for_skipping renpy.register_statement].freeze
 
     def self.builtin(name, args, store, kwargs)
       kw = {}
@@ -4099,10 +4105,13 @@ module Renpy
           return
         end
         f.kind = DECORATORS[deco]
-        $stderr.puts "[RENPY-PY] skipped: decorator @#{deco} (not supported); #{name} left undecorated" if f.kind.nil?
+        $stderr.puts "[RENPY-PY] skipped: decorator @#{deco} (not supported); #{name} left undecorated" if f.kind.nil? && deco != "gui.variant"
       end
       store[name] = f
       assigned.push(name)
+      # gui.variant runs the function at once when its name is a variant
+      # of this platform (small, touch, ... are not).
+      call_value(f, [], [], store) if deco == "gui.variant" && Renpy.gui_call("renpy.variant", [name], store)
     end
 
     # Whether a def body yields, its nested defs and classes aside.

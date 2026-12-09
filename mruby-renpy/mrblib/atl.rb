@@ -21,8 +21,10 @@ module Renpy
     FRAME = 1.0 / 60
 
     # Body lines [[line_no, indent, text], ...] -> [instructions,
-    # [[line_no, text], ...] it could not read]. A nested block (`block:`,
-    # `parallel:`, `on show:` ...) is unread as a whole, opener and body.
+    # [[line_no, text], ...] it could not read]. `block:` and an `on show:`
+    # handler (the event a shown image starts with) are read in line; any
+    # other nested block (`parallel:`, `choice:`, `on hide:` ...) is unread
+    # as a whole, opener and body.
     def self.parse(lines, params = nil)
       out = []
       bad = []
@@ -31,27 +33,52 @@ module Renpy
         out.push([:params, params])
         vars = Renpy.split_args(params).map { |a| a.sub(/=.*\z/m, "").strip }
       end
-      base = lines.empty? ? 0 : lines[0][1]
-      nested = nil
-      lines.each do |ln, indent, text|
-        if !nested.nil? && indent > nested
+      parse_block(lines, 0, lines.size, out, params.nil? ? 0 : 1, bad, vars)
+      [out, bad]
+    end
+
+    # lines[from...to] at one indent into out. A `repeat` there goes back to
+    # this block's first instruction: [:repeat, count, index], index counted
+    # without the [:params] head (skip), as ATL.bind leaves the list.
+    def self.parse_block(lines, from, to, out, skip, bad, vars)
+      return if from >= to
+      base = lines[from][1]
+      start = out.size - skip
+      i = from
+      while i < to
+        ln, indent, text = lines[i]
+        i += 1
+        if indent > base
           bad.push([ln, text])
           next
         end
-        nested = nil
-        if indent > base || text.end_with?(":")
-          nested = indent if text.end_with?(":")
-          bad.push([ln, text])
+        if text.end_with?(":")
+          j = i
+          j += 1 while j < to && lines[j][1] > indent
+          if inline_block?(text[0...-1].strip)
+            parse_block(lines, i, j, out, skip, bad, vars)
+          else
+            bad.push([ln, text])
+            lines[i...j].each { |l| bad.push([l[0], l[2]]) }
+          end
+          i = j
           next
         end
         ins = parse_line(text, vars)
         if ins.nil?
           bad.push([ln, text])
+        elsif ins[0] == :repeat
+          out.push([:repeat, ins[1], start])
         else
           out.push(ins)
         end
       end
-      [out, bad]
+    end
+
+    def self.inline_block?(opener)
+      return true if opener == "block"
+      m = opener.match(/\Aon\s+(.+)\z/)
+      !m.nil? && m[1].split(",").map(&:strip).include?("show")
     end
 
     def self.parse_line(text, vars = [])
@@ -81,18 +108,26 @@ module Renpy
         return nil if pairs.nil? || pairs.any? { |p, _| p == "crop" || FLAGS.include?(p) }
         return [:interp, head, t.is_a?(Array) ? t : t.to_f, pairs, text]
       end
+      return [:pass] if text == "pass"
       if words.size == 1 && head.match(/\A[A-Za-z_]\w*\z/)
         return [:inherit, head]
       end
       pairs = props(words, vars)
-      pairs.nil? || pairs.empty? ? nil : [:set, pairs]
+      return nil if pairs.nil?
+      # Only no-op properties (subpixel): a step that sets nothing.
+      pairs.empty? ? [:pass] : [:set, pairs]
     end
 
     # A number, or [:var, name] for a transform parameter; nil otherwise.
+    # A parenthesized expression over parameters is [:expr, source],
+    # evaluated by ATL.bind.
     def self.value(s, vars)
       n = number(s)
       return n unless n.nil?
-      vars.include?(s) ? [:var, s] : nil
+      return [:var, s] if vars.include?(s)
+      m = s.match(/\A\((.+)\)\z/m)
+      return nil if m.nil? || m[1].split(/[^\w.]+/).none? { |w| vars.include?(w) }
+      [:expr, m[1]]
     end
 
     # Words split at spaces outside parentheses: "pos (0.5, 1.0)" stays two.
@@ -139,6 +174,9 @@ module Renpy
           q = [m[1], m[2], m[3], m[4]].map { |c| number(c) }
           return nil if q.any? { |c| c.nil? }
           pairs.push(["crop", q])
+        elsif name == "subpixel"
+          # Sub-pixel placement only refines drawing; sprites sit on whole pixels.
+          return nil unless arg == "True" || arg == "False"
         elsif FLAGS.include?(name)
           return nil unless arg == "True" || arg == "False"
           pairs.push([name, arg == "True"])
@@ -158,6 +196,8 @@ module Renpy
           return nil if v.nil?
           if name == "xalign" || name == "yalign"
             pairs.push(["#{name[0]}pos", v], ["#{name[0]}anchor", v])
+          elsif name == "xcenter" || name == "ycenter"
+            pairs.push(["#{name[0]}pos", v], ["#{name[0]}anchor", 0.5])
           elsif PROPS.include?(name)
             pairs.push([name, v])
           else
@@ -171,11 +211,15 @@ module Renpy
 
     # Inlines inherited transforms: a built-in TRANSFORMS name becomes its
     # position, an ATL one its instructions. depth bounds a cycle.
+    # A repeat's target index moves with the instructions an inlined
+    # transform adds before it, and an inlined one's points into its copy.
     def self.expand(instrs, transforms, depth = 0)
       out = []
-      instrs.each do |ins|
+      at = []
+      instrs.each_with_index do |ins, i|
+        at[i] = out.size
         if ins[0] != :inherit
-          out.push(ins)
+          out.push(ins[0] == :repeat ? [:repeat, ins[1], at[ins[2] || 0]] : ins)
           next
         end
         name = ins[1]
@@ -183,7 +227,10 @@ module Renpy
         if !b.nil?
           out.push([:set, [["xpos", b[0] / 2.0], ["xanchor", b[1] / 2.0], ["ypos", b[2] / 2.0], ["yanchor", b[3] / 2.0]]])
         elsif transforms.key?(name) && depth < 8
-          expand(bind(transforms[name], [], {}, name), transforms, depth + 1).each { |x| out.push(x) }
+          base = out.size
+          expand(bind(transforms[name], [], {}, name), transforms, depth + 1).each do |x|
+            out.push(x[0] == :repeat ? [:repeat, x[1], (x[2] || 0) + base] : x)
+          end
         else
           $stderr.puts "[RENPY-ATL] unknown transform #{name.inspect}; not inherited"
         end
@@ -223,6 +270,10 @@ module Renpy
     def self.bind_value(v, env)
       return v unless v.is_a?(Array)
       return env[v[1]] if v.size == 2 && v[0] == :var
+      if v.size == 2 && v[0] == :expr
+        r = Expr.value(v[1], env)
+        return r.is_a?(Numeric) ? r : 0
+      end
       v.map { |x| bind_value(x, env) }
     end
 
@@ -269,9 +320,6 @@ module Renpy
       @from = nil
       @to = nil
       @counts = {}
-      # Index of the first step that takes time: a `repeat` before it would
-      # spin within one frame, so it ends the transform instead.
-      @first_timed = instrs.index { |i| (i[0] == :pause && i[1] > 0) || (i[0] == :interp && i[2] > 0) }
       @done = false
     end
 
@@ -354,8 +402,13 @@ module Renpy
         when :repeat
           n = (@counts[@pc] || 0) + 1
           @counts[@pc] = n
-          if !@first_timed.nil? && @first_timed < @pc && (ins[1].nil? || n < ins[1])
-            @pc = 0
+          # A repeat over nothing that takes time would spin within one
+          # frame, so it ends its block instead.
+          back = ins[2] || 0
+          if timed?(back, @pc) && (ins[1].nil? || n < ins[1])
+            # Inner repeats count afresh on each pass.
+            (back...@pc).each { |k| @counts.delete(k) }
+            @pc = back
           else
             @pc += 1
           end
@@ -479,6 +532,10 @@ module Renpy
       out = []
       4.times { |i| out.push(q[i].is_a?(Float) ? (q[i] * @img[i % 2]).round : q[i]) }
       out
+    end
+
+    def timed?(from, to)
+      @instrs[from...to].any? { |i| (i[0] == :pause && i[1].is_a?(Numeric) && i[1] > 0) || (i[0] == :interp && i[2].is_a?(Numeric) && i[2] > 0) }
     end
 
     def next_step

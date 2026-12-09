@@ -926,7 +926,11 @@
   `show ...:` ATL and `screen` blocks included (checked against files built by
   Ren'Py 7.4 and 8.5); a tree where no script loads is refused.
   `ruby scripts/renpy/testbed_check.rb path/to/Project` parses every
-  script and reports what the subset skips.
+  script and reports what the subset skips;
+  `ruby scripts/renpy/sdk_games_check.rb path/to/renpy-sdk` plays the SDK's
+  own `the_question` and `tutorial` headless and lists what they hit.
+  A creator-defined statement (`renpy.register_statement`) is logged, not run;
+  its `block="script"` body runs in line.
 - Saves go to `save/<n>.rpysave` in the project: slot 1 is an autosave at
   every line (title **Continue**), cancel at a line saves to slots 2–4, and
   title **Load** resumes any slot.

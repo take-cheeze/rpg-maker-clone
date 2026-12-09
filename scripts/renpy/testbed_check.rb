@@ -249,15 +249,12 @@ REAL_DIR = File.expand_path('fixtures/rpyc-real', __dir__)
 # A frozen copy of the sample, so editing data/renpy-sample needs no SDK rerun.
 REAL_SOURCES = ["#{REAL_DIR}/src/sample", "#{REAL_DIR}/src"].freeze
 REAL_KNOWN = {
-  "extra" => [
-    [:src, :unknown, 12, "pass", nil]
-  ],
   "more" => [
     [:src, :show, 4, "expression \"images/bg room.png\" as y_bg behind eileen onlayer master zorder 2", nil],
     [:cmp, :show, 4, "expression \"images/bg room.png\" as y_bg onlayer master zorder 2 behind eileen", nil],
     [:src, :show, 4, "eileen happy at left, y_more as y_e", nil], [:cmp, :show, 4, "eileen happy as y_e at left, y_more", nil],
     [:src, :unknown, 8, "\"One\" (x=1):", nil], [:cmp, :unknown, 8, "\"One\" (x=1): arguments not read", nil],
-    [:cmp, :choice, 8, "One", nil], [:src, :unknown, 12, "pass", nil]
+    [:cmp, :choice, 8, "One", nil]
   ]
 }.freeze
 
@@ -2325,7 +2322,7 @@ Dir.mktmpdir do |tmp|
           "[RENPY-MOVE] a 640,720 -> 0,720", "[RENPY-WITH] move linear 30 frames", "[RENPY-WITH] done at 30/30",
           "[RENPY-DIALOGUE] f",
           "[RENPY-WITH] multiple 2 phases 12 frames (MultipleTransition([False, slow, \"black\", slow, True]))",
-          "[RENPY-WITH] multiple: scene \"black\": no image \"black\"; black", "[RENPY-WITH] dissolve 6 frames (slow)",
+          "[RENPY-WITH] multiple: scene \"black\"", "[RENPY-WITH] dissolve 6 frames (slow)",
           "[RENPY-WITH] skipped at 4/6", "[RENPY-WITH] multiple: rest skipped", "[RENPY-DIALOGUE] g",
           "[RENPY-WITH] crop pushleft live layer 60 frames"]
   got = log.lines.map(&:chomp).select { |l| l.start_with?("[RENPY-WITH]", "[RENPY-DIALOGUE]", "[RENPY-MOVE]") }
@@ -2350,7 +2347,7 @@ ATL_SRC = <<~RPY
       0.25
       ease 0.5 pos (100, 0.5)
       repeat 2
-      block:
+      parallel:
           xpos 0
       bogus 1
   label start:
@@ -2368,9 +2365,9 @@ atl_errors.push "kinds #{sc.stmts.map(&:kind).inspect}" unless sc.stmts.map(&:ki
 want = [[:inherit, "left"], [:set, [["alpha", 0.0], ["zoom", 2]]],
         [:interp, "linear", 1.0, [["xpos", 1.0], ["xanchor", 1.0], ["alpha", 1.0]], "linear 1.0 xalign 1.0 alpha 1.0"],
         [:pause, 0.5], [:pause, 0.25],
-        [:interp, "ease", 0.5, [["xpos", 100], ["ypos", 0.5]], "ease 0.5 pos (100, 0.5)"], [:repeat, 2]]
+        [:interp, "ease", 0.5, [["xpos", 100], ["ypos", 0.5]], "ease 0.5 pos (100, 0.5)"], [:repeat, 2, 0]]
 atl_errors.push "slide #{sc.transforms['slide'].inspect}" unless sc.transforms["slide"] == want
-atl_errors.push "unknowns #{sc.unknowns.inspect}" unless sc.unknowns.map { |u| u[2] } == ["atl: block:", "atl: xpos 0", "atl: bogus 1"]
+atl_errors.push "unknowns #{sc.unknowns.inspect}" unless sc.unknowns.map { |u| u[2] } == ["atl: parallel:", "atl: xpos 0", "atl: bogus 1"]
 blk = sc.stmts[4]
 atl_errors.push "show block #{blk.text.inspect} #{blk.who.inspect}" unless blk.text == "eileen" && blk.who == "atl.rpy:15"
 atl_errors.push "block instrs" unless sc.transforms["atl.rpy:15"] == [[:set, [["xpos", 0.5], ["xanchor", 0.5], ["ypos", 0.0], ["yanchor", 0.0]]]]
