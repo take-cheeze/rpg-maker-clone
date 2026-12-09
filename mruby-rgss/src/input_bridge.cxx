@@ -121,7 +121,9 @@ extern "C" void rgss_sdl_poll(mrb_state* M) {
 
   // Interned at run time: the pinned nfcxx's committed presym table
   // (nfcx_presym.h) has no entry for these names yet, so MRB_SYM does not
-  // compile in the closed builds.
+  // compile in the closed builds. Builds with no run-time symbols (Wio,
+  // SL6806) have no SDL either, so nothing is ever pushed there.
+#ifndef MRB_NO_RUNTIME_SYMBOLS
   static const char* const kTextPush = "_text_push";
   static const char* const kWheelPush = "_wheel_push";
   if (!g_text.empty()) {
@@ -136,4 +138,5 @@ extern "C" void rgss_sdl_poll(mrb_state* M) {
     mrb_funcall_id(M, mrb_obj_value(input), mrb_intern_cstr(M, kWheelPush), 1,
                    mrb_fixnum_value(dy));
   }
+#endif
 }
