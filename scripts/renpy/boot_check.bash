@@ -65,8 +65,9 @@ if [ "$MODE" = "continue" ]; then
   echo "$OUT" | grep -q '\[RENPY-CONTINUE\] slot=1 pc=' || { echo "boot_check: Continue read no save; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-RESTORE\] pc=' || { echo "boot_check: state not restored; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-AT\] eileen default 628,688' || { echo "boot_check: sprite position not restored; full output:"; echo "$OUT"; exit 1; }
-  # The bed's two `default`s are saved and restored; its `define` is not.
-  echo "$OUT" | grep -q '\[RENPY-RESTORE\] pc=.* vars=2' || { echo "boot_check: store not restored; full output:"; echo "$OUT"; exit 1; }
+  # The bed's `default`s are saved and restored; its `define`s are not.
+  defaults=$(cat "$BED"/game/*.rpy | grep -c '^default ')
+  echo "$OUT" | grep -q "\[RENPY-RESTORE\] pc=.* vars=$defaults\$" || { echo "boot_check: store not restored ($defaults defaults); full output:"; echo "$OUT"; exit 1; }
   rm -rf "$BED/save"
   echo "boot_check: ok ($MODE)"
   exit 0
