@@ -9,9 +9,9 @@
 # The index is a pickle of a dict mapping each member's name to a list of
 # (offset, length, prefix) tuples -- a member may be split in pieces, and
 # `prefix` is bytes stored inline before the data at `offset`. Version 2 is
-# `RPA-2.0 <hex offset>` with no key; version 3 XORs every data byte with
-# the key (a 64-bit int, big-endian over the bytes of each 32-bit word --
-# see #xor_key). Version 1 is `RPA-1.0 <hex offset>` whose index is a
+# `RPA-2.0 <hex offset>` with no key; version 3 stores each offset and
+# length XORed with its 32-bit key (renpy/loader.py RPAv3ArchiveHandler);
+# the data itself is plain. Version 1 is `RPA-1.0 <hex offset>` whose index is a
 # Python literal rather than a pickle; like Ren'Py itself, it is refused
 # here as too old to be worth the parser.
 #
@@ -42,6 +42,7 @@ module Renpy
     MAGIC1 = "RPA-1.0 "
     HEADER_MAX = 1024
 
+    # key: the RPA-3.0 key's four bytes, low first ([0, 0, 0, 0] for 2.0).
     attr_reader :path, :version, :key, :entries
 
     def self.open(path)
@@ -63,7 +64,7 @@ module Renpy
           raise Error, "#{path}: index is not a dict (#{pick.class})"
         end
         pick.each do |name, pieces|
-          @entries[name] = pieces.map { |t| [t[0], t[1], t[2] || ""] }
+          @entries[name] = pieces.map { |t| [unkey(t[0]), unkey(t[1]), t[2] || ""] }
         end
       end
     end
@@ -83,7 +84,7 @@ module Renpy
           if chunk.nil? || chunk.bytesize != length
             raise Error, "#{@path}: short read for #{rel.inspect}"
           end
-          data << deobfuscate(chunk)
+          data << chunk
         end
       end
       first = pieces.first
@@ -110,13 +111,13 @@ module Renpy
         raise Error, "#{@path}: bad RPA-3.0 header" unless fields.size == 2
         @version = 3
         @index_offset = hex(fields[0])
-        @key = hex(fields[1])
+        @key = key_bytes(fields[1])
       elsif header.start_with?(MAGIC2)
         fields = header[MAGIC2.size..].split
         raise Error, "#{@path}: bad RPA-2.0 header" unless fields.size == 1
         @version = 2
         @index_offset = hex(fields[0])
-        @key = 0
+        @key = [0, 0, 0, 0]
       elsif header.start_with?(MAGIC1)
         raise Error, "#{@path}: RPA-1.0 (pre-2008) archives are not supported"
       else
@@ -135,25 +136,29 @@ module Renpy
       Renpy.zlib_inflate(bytes, @path)
     end
 
-    # XOR the data with the key, byte by byte, in the order Ren'Py uses: the
-    # key is spread big-endian over 4-byte words, so byte i of the data is
-    # XORed with byte (i % 4) of the 32-bit word -- for a 64-bit key that is
-    # its (3 - i % 4)th of the low 32 bits on even words, and the high 32 on
-    # odd ones. Rather than re-derive the endian dance, the key is turned
-    # into a byte string once and indexed by (i % 4) from the END of the
-    # 8-byte string, which is exactly what Ren'Py's `substr(key, ...)`
-    # produces for the common little-endian 0x4242424242424242 case:
-    # 4 equal bytes anyway. For a key whose bytes differ this is the one
-    # place to re-check against renpy/loader.py's Archive.read.
-    def deobfuscate(chunk)
-      return chunk if @key.zero?
-      key_bytes = []
-      4.times { |i| key_bytes.unshift((@key >> (8 * (3 - i))) & 0xff) }
-      out = ""
-      chunk.each_byte.with_index do |b, i|
-        out << ((b ^ key_bytes[i % 4]) & 0xff).chr
+    # Ren'Py reads the key as 8 hex digits; kept as bytes so a key past
+    # 0x7fff_ffff never becomes a bignum on a 32-bit mrb_int.
+    def key_bytes(s)
+      raise Error, "#{@path}: bad hex #{s.inspect}" unless s.match?(/\A[0-9a-fA-F]{1,8}\z/)
+      digits = ("0000000" + s)[-8, 8]
+      [6, 4, 2, 0].map { |at| digits[at, 2].to_i(16) }
+    end
+
+    # An index offset or length XOR the key, byte-wise over the low 32 bits.
+    # Past 0x7fff_ffff the pickle holds a 5-byte long (Unpickler keeps it
+    # raw); a member that far into the file is refused.
+    def unkey(v)
+      if v.is_a?(Integer) && v >= 0
+        b = [v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff, (v >> 24) & 0xff]
+      elsif v.is_a?(PyObject) && v.cls == "builtins.int" && v.args[0].is_a?(String)
+        raw = v.args[0]
+        b = [0, 1, 2, 3].map { |k| k < raw.size ? raw.getbyte(k) : 0 }
+      else
+        raise Error, "#{@path}: bad index value #{v.inspect}"
       end
-      out
+      b = [0, 1, 2, 3].map { |k| b[k] ^ @key[k] }
+      raise Error, "#{@path}: member past 2 GiB" if b[3] >= 0x80
+      b[0] | (b[1] << 8) | (b[2] << 16) | (b[3] << 24)
     end
   end
 

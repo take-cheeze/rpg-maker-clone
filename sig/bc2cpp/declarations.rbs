@@ -744,14 +744,15 @@ class Renpy::Archive
   def version: () -> untyped
   def key: () -> untyped
   def entries: () -> untyped
-  def deobfuscate: (untyped) -> untyped
   def exist?: (untyped) -> untyped
   def hex: (untyped) -> untyped
   def inflate: (untyped) -> untyped
   def initialize: (untyped) -> untyped
+  def key_bytes: (untyped) -> untyped
   def parse_header: (untyped) -> untyped
   def read: (untyped) -> untyped
   def read_header: (untyped) -> untyped
+  def unkey: (untyped) -> untyped
   def self.open: (untyped) -> untyped
 end
 # bc2cpp-native: base_renpy
@@ -776,12 +777,13 @@ class Renpy::Compiled
   def emit_if: (untyped, untyped) -> untyped
   def emit_init: (untyped, untyped) -> untyped
   def emit_menu: (untyped, untyped, ?untyped) -> untyped
-  def emit_node: (untyped, untyped) -> untyped
+  def emit_node: (untyped, untyped, ?untyped) -> untyped
   def emit_python: (untyped, untyped, untyped, untyped) -> untyped
   def emit_screen: (untyped, untyped) -> untyped
-  def emit_show: (untyped, untyped) -> untyped
+  def emit_show: (untyped, untyped, ?untyped) -> untyped
   def emit_transform: (untyped, untyped) -> untyped
   def emit_user: (untyped, untyped) -> untyped
+  def file_body: (untyped) -> untyped
   def imspec_text: (untyped) -> untyped
   def initialize: (untyped, ?untyped) -> untyped
   def line_of: (untyped) -> untyped
@@ -791,11 +793,16 @@ class Renpy::Compiled
   def multipurpose_text: (untyped) -> untyped
   def names: (untyped) -> untyped
   def node?: (untyped, untyped) -> untyped
+  def paired_with: (untyped, untyped) -> untyped
   def params_text: (untyped) -> untyped
   def say_caption?: (untyped) -> untyped
+  def signature_text: (untyped) -> untyped
   def sl_children: (untyped, untyped, untyped, untyped) -> untyped
+  def sl_children_from: (untyped, untyped, untyped, untyped, untyped) -> untyped
+  def sl_for_target: (untyped) -> untyped
   def sl_node: (untyped, untyped, untyped, untyped) -> untyped
   def sl_open: (untyped, untyped, untyped, untyped, untyped) -> untyped
+  def sl_unpack: (untyped) -> untyped
   def sl_value: (untyped) -> untyped
   def sl_word: (untyped) -> untyped
   def source_of: (untyped) -> untyped
@@ -803,6 +810,7 @@ class Renpy::Compiled
   def store_prefix: (untyped) -> untyped
   def store_suffix: (untyped) -> untyped
   def str: (untyped) -> untyped
+  def with_text: (untyped, untyped) -> untyped
   def self.load: (untyped, untyped) -> untyped
   def self.read_ast: (untyped, untyped) -> untyped
   def self.slot1: (untyped, untyped) -> untyped

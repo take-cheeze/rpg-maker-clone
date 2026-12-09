@@ -181,7 +181,7 @@ else
   got = rpyc.stmts[start...after].map { |s| [s.kind, s.indent - rpyc.stmts[start].indent, s.text, s.who] }
   want = [
     [:label, 0, "start", nil], [:scene, 4, "bg room", nil], [:show, 4, "eileen happy at left", nil],
-    [:show, 4, "eileen happy", nil], [:with, 4, "dissolve", nil], [:say, 4, "Compiled hello.", "e"],
+    [:show, 4, "eileen happy with dissolve", nil], [:say, 4, "Compiled hello.", "e"],
     [:say, 4, "Narrated line.", nil], [:assign, 4, "count", "count + (1)"], [:nvl, 4, "clear", nil],
     [:pause, 4, "0.5", nil], [:window, 4, "hide", nil], [:play, 4, 'sound "audio/beep.wav"', "sound"],
     [:show_screen, 4, "hud", nil], [:call, 4, "legacy", nil], [:menu, 4, nil, nil],
@@ -231,6 +231,117 @@ if rpyc_errors.empty?
   puts "  ok: RPC2, legacy and archived .rpyc translated; .rpy shadows .rpyc"
 else
   rpyc_errors.each { |m| warn "  FAIL #{m}" }
+  exit 1
+end
+
+# .rpyc compiled by real Ren'Py SDKs (scripts/renpy/gen_rpyc_real.bash), loose
+# and, for 8.5.2, inside an .rpa written by Ren'Py's own archiver, must
+# read as the .rpy parse of the same source. KNOWN lists the statements on
+# which the two sides differ, as [side, kind, indent, text, who]: where the
+# .rpy parser logs a line it does not read but the compiled tree is
+# explicit (local labels, say attributes, init priorities, menu arguments).
+REAL_DIR = File.expand_path('fixtures/rpyc-real', __dir__)
+REAL_SOURCES = [File.expand_path('../../data/renpy-sample/game', __dir__), "#{REAL_DIR}/src"].freeze
+REAL_KNOWN = {
+  "extra" => [
+    [:src, :unknown, 0, "image x anim:", nil], [:cmp, :unknown, 0, "image x anim: (ATL)", nil],
+    [:src, :say, 4, "images/eileen happy.png", nil], [:src, :pause, 4, "0.5", nil],
+    [:src, :say, 4, "images/bg room.png", nil], [:src, :unknown, 4, "repeat", nil],
+    [:src, :unknown, 0, "transform x_bounce(dist=0.1):", nil], [:src, :unknown, 4, "xalign 0.0", nil],
+    [:src, :unknown, 4, "ease 0.5 xalign 1.0", nil], [:src, :unknown, 4, "linear 0.25 yalign 0.5", nil],
+    [:src, :pause, 4, "0.1", nil], [:src, :unknown, 4, "repeat 2", nil], [:cmp, :transform, 0, "x_bounce", nil],
+    [:src, :init_begin, 0, "init 5 python:", nil], [:src, :unknown, 4, "x_late = 1", nil],
+    [:cmp, :python_line, 0, "init 5 python:", nil], [:cmp, :python_line, 4, "x_late = 1", nil],
+    [:src, :unknown, 12, "pass", nil]
+  ],
+  "more" => [
+    [:src, :init_begin, 0, "init -1 python:", nil], [:src, :unknown, 4, "y_early = 2", nil],
+    [:cmp, :python_line, 0, "init -1 python:", nil], [:cmp, :python_line, 4, "y_early = 2", nil],
+    [:src, :show, 4, "expression \"images/bg room.png\" as y_bg behind eileen onlayer master zorder 2", nil],
+    [:cmp, :show, 4, "expression \"images/bg room.png\" as y_bg onlayer master zorder 2 behind eileen", nil],
+    [:src, :show, 4, "eileen happy at left, y_more as y_e", nil], [:cmp, :show, 4, "eileen happy as y_e at left, y_more", nil],
+    [:src, :unknown, 4, "e happy \"Attribute say.\"", nil], [:cmp, :say, 4, "Attribute say.", "e"],
+    [:src, :unknown, 4, "e \"Say with transition.\" with dissolve", nil], [:cmp, :say, 4, "Say with transition.", "e"],
+    [:src, :unknown, 4, "jump .local", nil], [:cmp, :jump, 4, "y_start.local", nil],
+    [:src, :unknown, 0, "label .local:", nil], [:cmp, :label, 0, "y_start.local", nil],
+    [:src, :unknown, 4, "menu y_menu(screen=\"choice\"):", nil], [:cmp, :label, 4, "y_menu", nil],
+    [:cmp, :menu, 4, nil, nil], [:cmp, :unknown, 4, "menu arguments (screen=\"choice\")", nil],
+    [:src, :unknown, 8, "\"One\" (x=1):", nil], [:cmp, :unknown, 8, "\"One\" (x=1): arguments not read", nil],
+    [:cmp, :choice, 8, "One", nil], [:src, :unknown, 12, "pass", nil]
+  ]
+}.freeze
+
+# The statements only one side has, by longest common subsequence.
+def real_only(a, b)
+  t = Array.new(a.size + 1) { Array.new(b.size + 1, 0) }
+  (a.size - 1).downto(0) do |i|
+    (b.size - 1).downto(0) do |j|
+      t[i][j] = a[i] == b[j] ? t[i + 1][j + 1] + 1 : [t[i + 1][j], t[i][j + 1]].max
+    end
+  end
+  out = []
+  i = j = 0
+  while i < a.size || j < b.size
+    if i < a.size && j < b.size && a[i] == b[j]
+      i += 1
+      j += 1
+    elsif j < b.size && (i == a.size || t[i][j + 1] >= t[i + 1][j])
+      out.push([:cmp] + b[j])
+      j += 1
+    else
+      out.push([:src] + a[i])
+      i += 1
+    end
+  end
+  out
+end
+
+real_errors = []
+real_shape = lambda { |n| [n.kind, n.arg, n.props, n.children.map { |c| real_shape.call(c) }] }
+Dir.children(REAL_DIR).reject { |v| v == "src" }.sort.each do |version|
+  dir = "#{REAL_DIR}/#{version}"
+  proj = Renpy::Project.new(dir)
+  real_errors.push "#{version}: failed #{proj.compiled_failed.inspect}" unless proj.compiled_failed.empty?
+  real_errors.push "#{version}: no start label" if proj.labels["start"].nil?
+  compiled = {}
+  Dir.glob("#{dir}/game/*.rpyc").each { |f| compiled[File.basename(f, ".rpyc")] = File.binread(f) }
+  Dir.glob("#{dir}/game/*.rpa").each do |f|
+    arc = Renpy::Archive.open(f)
+    arc.entries.keys.each { |m| compiled[File.basename(m, ".rpyc")] = arc.read(m) }
+  end
+  known_seen = 0
+  compiled.keys.sort.each do |base|
+    src_path = REAL_SOURCES.map { |d| "#{d}/#{base}.rpy" }.find { |p| File.exist?(p) }
+    src = Renpy::Script.parse(File.read(src_path), "#{base}.rpy")
+    cmp = Renpy::Compiled.load(compiled[base], "#{base}.rpyc")
+    # A show block's transform key names its own file.
+    row = lambda { |s| [s.kind, s.indent, s.text, s.who.is_a?(String) ? s.who.sub(/\.rpyc:(\d+)\z/, ".rpy:\\1") : s.who] }
+    only = real_only(src.stmts.map(&row), cmp.stmts.map(&row))
+    known = REAL_KNOWN.fetch(base, [])
+    known_seen += (only & known).size
+    real_errors.push "#{version}/#{base}: differs #{(only - known).inspect}" unless (only - known).empty?
+    real_errors.push "#{version}/#{base}: known difference gone #{(known - only).inspect}" unless (known - only).empty?
+    %i[defines defaults images].each do |m|
+      real_errors.push "#{version}/#{base}: #{m} #{cmp.send(m).inspect}" unless cmp.send(m) == src.send(m)
+    end
+    src.transforms.each do |k, v|
+      got = cmp.transforms[k.sub(".rpy:", ".rpyc:")]
+      real_errors.push "#{version}/#{base}: transform #{k} #{got.inspect}" unless got == v
+    end
+    src.screens.each do |k, v|
+      c = cmp.screens[k]
+      next if c && real_shape.call(c.root) == real_shape.call(v.root) && c.params == v.params && c.ignored == v.ignored
+      real_errors.push "#{version}/#{base}: screen #{k} #{c && real_shape.call(c.root).inspect}"
+    end
+    real_errors.push "#{version}/#{base}: screens #{cmp.screens.keys}" unless cmp.screens.keys.sort == src.screens.keys.sort
+  end
+  puts "== #{dir}"
+  puts "  note: #{compiled.keys.sort.join(' ')} compiled; #{known_seen} known statement differences (REAL_KNOWN)"
+end
+if real_errors.empty?
+  puts "  ok: real Ren'Py .rpyc read as their .rpy sources"
+else
+  real_errors.each { |m| warn "  FAIL #{m}" }
   exit 1
 end
 
@@ -1618,7 +1729,7 @@ ARCHIVE_DIR = File.expand_path('fixtures/rpa/game', __dir__)
 archive = Renpy::Archive.open(File.join(ARCHIVE_DIR, "data.rpa"))
 archive_errors = []
 archive_errors.push "version #{archive.version}" unless archive.version == 3
-archive_errors.push "key #{archive.key.to_s(16)}" unless archive.key == 0x4242424242424242
+archive_errors.push "key #{archive.key.inspect}" unless archive.key == [0x42, 0x42, 0x42, 0x42]
 archive_errors.push "entries #{archive.entries.keys.inspect}" unless archive.entries.keys.sort == ["game/images/bg.png", "game/script.rpy"]
 archive_errors.push "script content" unless archive.read("game/script.rpy") == "label start:\n    \"from the archive\"\n"
 archive_errors.push "binary content" unless archive.read("game/images/bg.png") == (0...64).map(&:chr).join

@@ -290,16 +290,16 @@ def rpc2(blob):
 
 
 def rpa(members):
-    key = 0x4242424242424242
-    header_len = 42
+    key = 0x42424242
+    header_len = 34
     data = bytearray()
     index = {}
     for name, blob in members.items():
-        index[name] = [(header_len + len(data), len(blob), b"")]
+        index[name] = [((header_len + len(data)) ^ key, len(blob) ^ key, b"")]
         data += blob
     packed = zlib.compress(pickle.dumps(index, protocol=4))
-    header = ("RPA-3.0 %016x %016x\n" % (header_len + len(data), key)).encode()
-    return header + bytes(b ^ (key & 0xFF) for b in data) + packed
+    header = ("RPA-3.0 %016x %08x\n" % (header_len + len(data), key)).encode()
+    return header + bytes(data) + packed
 
 
 def write(name, blob):
