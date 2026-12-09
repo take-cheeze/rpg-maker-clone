@@ -5,7 +5,9 @@
 # tuple and set Array (a set is a list without duplicates), dict Hash, class
 # instances Renpy::PyInstance. Calls reach the builtins and methods in
 # Expr.builtin / Expr.method_call, `def`s and lambdas (Renpy::PyFunc) and
-# classes in the store; anything else is UnsupportedCall.
+# classes in the store; anything else is UnsupportedCall. A class's dunder
+# methods (comparisons, operators, __contains__, __iter__, __getitem__,
+# __call__, __bool__, __len__) take part in the matching builtin operations.
 #
 # Pure Ruby in the mruby/CRuby common subset (see script.rb), so the CRuby
 # harness and the per-gem tests exercise this exact source.
@@ -38,12 +40,21 @@ module Renpy
     RESERVED = %w[and or not in is if else for lambda].freeze
     # Builtins a bare name reaches as a value (`key=len`, `isinstance(x, int)`).
     BUILTIN_VALUES = %w[len str bool int float abs min max round range list enumerate sum any all sorted
-                        reversed zip isinstance set dict tuple map filter hasattr getattr setattr].freeze
+                        reversed zip isinstance set dict tuple map filter hasattr getattr setattr divmod
+                        chr ord hex oct bin repr].freeze
     CALL_BUILTINS = (BUILTIN_VALUES + %w[super object.__init__ renpy.random.randint random.randint renpy.random.choice
                                          random.choice renpy.random.random random.random]).freeze
     # Keywords each builtin takes; nil: any (dict).
     BUILTIN_KW = { "round" => %w[ndigits], "sorted" => %w[key reverse], "min" => %w[key default],
                    "max" => %w[key default], "sum" => %w[start], "dict" => nil }.freeze
+    # Operator to its dunder method; the reflected one is "__r" + name[2..].
+    BIN_DUNDERS = { "+" => "__add__", "-" => "__sub__", "*" => "__mul__", "/" => "__truediv__",
+                    "//" => "__floordiv__", "%" => "__mod__", "**" => "__pow__" }.freeze
+    # Rich comparisons and the reflection tried when the left side has none.
+    CMP_DUNDERS = { "<" => "__lt__", "<=" => "__le__", ">" => "__gt__", ">=" => "__ge__" }.freeze
+    CMP_REFLECT = { "<" => ">", "<=" => ">=", ">" => "<", ">=" => "<=" }.freeze
+    # [[fill]align][sign][#][0][width][,][.precision][type] of str.format.
+    FORMAT_SPEC = /\A(?:(.)?([<>=^]))?([-+ ])?(#)?(0)?(\d+)?([,_])?(?:\.(\d+))?([bcdeEfFgGnosxX%])?\z/
 
     # The value of `src` against `store`, or nil (None) after logging when
     # the source is outside the subset or fails the way Python would raise.
@@ -69,7 +80,13 @@ module Renpy
       return false if v.nil? || v == false
       return v != 0 if v.is_a?(Integer) || v.is_a?(Float)
       return !v.empty? if v.is_a?(String) || v.is_a?(Array) || v.is_a?(Hash)
-      true
+      return true unless v.is_a?(PyInstance)
+      %w[__bool__ __nonzero__].each do |m|
+        found, r = Python.dunder(v, m, [])
+        return truthy?(r) if found
+      end
+      found, r = Python.dunder(v, "__len__", [])
+      !found || truthy?(r)
     end
 
     # Python str(): what `[var]` interpolation shows.
@@ -102,7 +119,11 @@ module Renpy
       elsif v.is_a?(PyFunc)
         "<function #{v.name}>"
       elsif v.is_a?(PyInstance)
-        Python.dunder_str(v, "__repr__") || "<#{v.cls.name} object>"
+        s = Python.dunder_str(v, "__repr__")
+        return s unless s.nil?
+        args = v.attrs["args"]
+        return "#{v.cls.name}(#{args.map { |e| repr(e) }.join(', ')})" if args.is_a?(Array) && !v.cls.exc_names.nil?
+        "<#{v.cls.name} object>"
       elsif v.is_a?(PyClass)
         "<class '#{v.name}'>"
       elsif v.is_a?(PyMethod)
@@ -111,6 +132,56 @@ module Renpy
         "<module '#{v.name}'>"
       else
         v.to_s
+      end
+    end
+
+    # repr() for a save slot: an instance becomes __pyobj__('Class', {attrs}),
+    # which Expr.load rebuilds. Each reference is written out in full, so two
+    # names sharing one object load as two separate objects.
+    def self.dump(v)
+      if v.is_a?(Array)
+        "[" + v.map { |e| dump(e) }.join(", ") + "]"
+      elsif v.is_a?(Hash)
+        "{" + v.map { |k, e| "#{dump(k)}: #{dump(e)}" }.join(", ") + "}"
+      elsif v.is_a?(PyInstance)
+        "__pyobj__(#{quote(v.cls.name)}, #{dump(v.attrs)})"
+      else
+        repr(v)
+      end
+    end
+
+    # Reads a dump() back. An object's class is looked up by name in store
+    # and the object rebuilt without calling __init__, as pickle does; a
+    # class the store lacks is logged and its object read as None.
+    def self.load(src, store)
+      load_node(new(src).parse, store)
+    rescue ExprError, TypeError, ArgumentError, NoMethodError, RangeError => e
+      $stderr.puts "[RENPY] load: #{e.message}: #{src.to_s.strip}"
+      nil
+    end
+
+    def self.load_node(node, store)
+      case node[0]
+      when :list
+        node[1].map { |n| load_node(n, store) }
+      when :dict
+        h = {}
+        node[1].each { |k, v| h[load_node(k, store)] = load_node(v, store) }
+        h
+      when :call
+        raise ExprError, "call to #{node[1]}() in saved data" unless node[1] == "__pyobj__" && node[2].size == 2
+        name = load_node(node[2][0], store)
+        attrs = load_node(node[2][1], store)
+        found, cls = resolve(name.to_s, store)
+        unless found && cls.is_a?(PyClass) && attrs.is_a?(Hash)
+          $stderr.puts "[RENPY-PY] load: class #{name} not defined; its object reads as None"
+          return nil
+        end
+        obj = PyInstance.new(cls)
+        attrs.each { |k, v| obj.attrs[k] = v }
+        obj
+      else
+        evaluate(node, {})
       end
     end
 
@@ -155,7 +226,10 @@ module Renpy
       when :slice
         lo = node[2].nil? ? nil : evaluate(node[2], store)
         hi = node[3].nil? ? nil : evaluate(node[3], store)
-        slice(evaluate(node[1], store), lo, hi)
+        step = node[4].nil? ? nil : evaluate(node[4], store)
+        slice(evaluate(node[1], store), lo, hi, step)
+      when :fstr
+        fstring(node[1], store)
       when :call
         args, kw = call_args(node[2], node[3], store)
         call(node[1], args, store, kw)
@@ -186,7 +260,9 @@ module Renpy
         a = evaluate(node[1], store)
         truthy?(a) ? a : evaluate(node[2], store)
       when :neg
-        -num(evaluate(node[1], store))
+        v = evaluate(node[1], store)
+        found, r = Python.dunder(v, "__neg__", [])
+        found ? r : -num(v)
       when :pos
         num(evaluate(node[1], store))
       when :bin
@@ -337,6 +413,8 @@ module Renpy
     end
 
     def self.binop(op, a, b)
+      return instance_binop(op, a, b) if a.is_a?(PyInstance) || b.is_a?(PyInstance)
+      return percent_format(a, b) if op == "%" && a.is_a?(String)
       case op
       when "+"
         if (a.is_a?(String) && b.is_a?(String)) || (a.is_a?(Array) && b.is_a?(Array))
@@ -380,15 +458,40 @@ module Renpy
       end
     end
 
+    # a.__op__(b), else b.__rop__(a).
+    def self.instance_binop(op, a, b)
+      name = BIN_DUNDERS[op]
+      raise ExprError, "operator #{op} not supported" if name.nil?
+      found, r = Python.dunder(a, name, [b])
+      return r if found
+      found, r = Python.dunder(b, "__r#{name[2..]}", [a])
+      return r if found
+      raise ExprError, "unsupported operand type(s) for #{op}: '#{type_name(a)}' and '#{type_name(b)}'"
+    end
+
+    # a.__lt__(b) and the like, else the reflection on b; nil when neither
+    # side defines one.
+    def self.rich_compare(op, a, b)
+      found, r = Python.dunder(a, CMP_DUNDERS[op], [b])
+      return truthy?(r) if found
+      found, r = Python.dunder(b, CMP_DUNDERS[CMP_REFLECT[op]], [a])
+      found ? truthy?(r) : nil
+    end
+
     def self.compare(op, a, b)
       case op
       when "==" then eq?(a, b)
-      when "!=" then !eq?(a, b)
+      when "!=" then ne?(a, b)
       when "in" then contains?(b, a)
       when "not in" then !contains?(b, a)
       when "is" then a.equal?(b)
       when "is not" then !a.equal?(b)
       else
+        if a.is_a?(PyInstance) || b.is_a?(PyInstance)
+          r = rich_compare(op, a, b)
+          raise ExprError, "'#{op}' not supported between #{type_name(a)} and #{type_name(b)}" if r.nil?
+          return r
+        end
         c = order(op, a, b)
         case op
         when "<" then c < 0
@@ -399,8 +502,18 @@ module Renpy
       end
     end
 
+    def self.ne?(a, b)
+      found, r = Python.dunder(a, "__ne__", [b])
+      found ? truthy?(r) : !eq?(a, b)
+    end
+
     def self.eq?(a, b)
       return num(a) == num(b) if numeric?(a) && numeric?(b)
+      if a.is_a?(PyInstance) || b.is_a?(PyInstance)
+        found, r = Python.dunder(a, "__eq__", [b])
+        found, r = Python.dunder(b, "__eq__", [a]) unless found
+        return found ? truthy?(r) : a.equal?(b)
+      end
       if a.is_a?(Array) && b.is_a?(Array)
         return false unless a.size == b.size
         i = 0
@@ -415,7 +528,14 @@ module Renpy
 
     def self.order(op, a, b)
       c = nil
-      if numeric?(a) && numeric?(b)
+      if a.is_a?(PyInstance) || b.is_a?(PyInstance)
+        # sorted/min/max: ordered by __lt__ (or its reflection) alone.
+        lt = rich_compare("<", a, b)
+        unless lt.nil?
+          return -1 if lt
+          return rich_compare("<", b, a) ? 1 : 0
+        end
+      elsif numeric?(a) && numeric?(b)
         c = num(a) <=> num(b)
       elsif (a.is_a?(String) && b.is_a?(String)) || (a.is_a?(Array) && b.is_a?(Array))
         c = a <=> b
@@ -434,6 +554,9 @@ module Renpy
         return false
       end
       return container.key?(x) if container.is_a?(Hash)
+      found, r = Python.dunder(container, "__contains__", [x])
+      return truthy?(r) if found
+      return contains?(iter_values(container), x) if container.is_a?(PyInstance) && container.cls.find("__iter__")[0]
       raise ExprError, "argument of type #{type_name(container)} is not iterable"
     end
 
@@ -447,6 +570,8 @@ module Renpy
         raise ExprError, "KeyError: #{repr(k)}" unless c.key?(k)
         return c[k]
       end
+      found, r = Python.dunder(c, "__getitem__", [k])
+      return r if found
       raise ExprError, "'#{type_name(c)}' object is not subscriptable" unless c.is_a?(Array) || c.is_a?(String)
       i = int_arg(k)
       i += c.size if i < 0
@@ -455,10 +580,40 @@ module Renpy
     end
 
     # Python slices clamp out-of-range bounds instead of raising.
-    def self.slice(c, lo, hi)
+    def self.slice(c, lo, hi, step = nil)
       raise ExprError, "'#{type_name(c)}' object is not subscriptable" unless c.is_a?(Array) || c.is_a?(String)
-      a, b = slice_bounds(c.size, lo, hi)
-      c[a, b - a]
+      if step.nil? || step == 1
+        a, b = slice_bounds(c.size, lo, hi)
+        return c[a, b - a]
+      end
+      out = slice_indices(c.size, lo, hi, step).map { |i| c[i] }
+      c.is_a?(String) ? out.join : out
+    end
+
+    # The indices an extended slice [lo:hi:step] picks, as CPython's
+    # PySlice_AdjustIndices clamps them.
+    def self.slice_indices(n, lo, hi, step)
+      step = int_arg(step)
+      raise ExprError, "ValueError: slice step cannot be zero" if step == 0
+      a = lo.nil? ? (step < 0 ? n - 1 : 0) : slice_clamp(int_arg(lo), n, step)
+      b = hi.nil? ? (step < 0 ? -1 : n) : slice_clamp(int_arg(hi), n, step)
+      out = []
+      i = a
+      while step > 0 ? i < b : i > b
+        out.push(i)
+        i += step
+      end
+      out
+    end
+
+    def self.slice_clamp(i, n, step)
+      if i < 0
+        i += n
+        return step < 0 ? -1 : 0 if i < 0
+      elsif i >= n
+        return step < 0 ? n - 1 : n
+      end
+      i
     end
 
     # [start, end] of a slice over n items, clamped, end never below start.
@@ -484,6 +639,13 @@ module Renpy
     def self.iter_values(v)
       return v if v.is_a?(Array)
       return v.keys if v.is_a?(Hash)
+      # __iter__ must hand back a list, str or dict (or a class that does):
+      # generators and __next__ iterators are outside the subset.
+      found, r = Python.dunder(v, "__iter__", [])
+      if found
+        raise ExprError, "__iter__ returned #{type_name(r)}, not a list" if r.equal?(v)
+        return iter_values(r)
+      end
       raise ExprError, "'#{type_name(v)}' object is not iterable" unless v.is_a?(String)
       out = []
       i = 0
@@ -543,6 +705,9 @@ module Renpy
       when "str"
         want_args(name, args, 0, 1)
         args.empty? ? "" : to_str(args[0])
+      when "repr"
+        want_args(name, args, 1, 1)
+        repr(args[0])
       when "bool"
         want_args(name, args, 0, 1)
         !args.empty? && truthy?(args[0])
@@ -659,6 +824,24 @@ module Renpy
       when "renpy.random.random", "random.random"
         want_args(name, args, 0, 0)
         rand
+      when "divmod"
+        want_args(name, args, 2, 2)
+        [binop("//", args[0], args[1]), binop("%", args[0], args[1])]
+      when "chr"
+        want_args(name, args, 1, 1)
+        c = int_arg(args[0])
+        raise ExprError, "ValueError: chr() arg not in range(0x110000)" if c < 0 || c > 0x10ffff
+        # String#<< with an Integer appends the UTF-8 encoded code point.
+        "".dup << c
+      when "ord"
+        want_args(name, args, 1, 1)
+        raise ExprError, "ord() expected a character, but got #{repr(args[0])}" unless args[0].is_a?(String) && args[0].size == 1
+        args[0].ord
+      when "hex", "oct", "bin"
+        want_args(name, args, 1, 1)
+        n = int_arg(args[0])
+        base = { "hex" => 16, "oct" => 8, "bin" => 2 }[name]
+        (n < 0 ? "-0" : "0") + "xob"[[16, 8, 2].index(base)] + n.abs.to_s(base)
       else
         raise UnsupportedCall, "call to #{name}() not supported"
       end
@@ -676,6 +859,15 @@ module Renpy
           kw[k] = v
         end
         recv.replace(sort_values(recv, kw["key"], truthy?(kw["reverse"]), store))
+        return nil
+      end
+      kw = {}
+      kwargs.each { |k, v| kw[k] = v }
+      return format_str(recv, args, kw) if recv.is_a?(String) && meth == "format"
+      if recv.is_a?(Hash) && meth == "update"
+        want_args(name, args, 0, 1)
+        args.each { |a| method_call(recv, "update", [a], name) }
+        kw.each { |k, v| recv[k] = v }
         return nil
       end
       raise ExprError, "#{name}() takes no keyword arguments" unless kwargs.empty?
@@ -719,76 +911,478 @@ module Renpy
     # Methods on a store value. List methods mutate it in place, as Python's
     # do, so the store (and a save) holds the change.
     def self.method_call(recv, meth, args, name)
-      if recv.is_a?(Array)
-        case meth
-        when "append"
-          want_args(name, args, 1, 1)
-          recv.push(args[0])
-          return nil
-        when "extend"
-          want_args(name, args, 1, 1)
-          raise ExprError, "extend() needs a list" unless args[0].is_a?(Array)
-          recv.concat(args[0])
-          return nil
-        when "pop"
-          want_args(name, args, 0, 1)
-          raise ExprError, "pop from empty list" if recv.empty?
-          i = args.empty? ? -1 : int_arg(args[0])
-          i += recv.size if i < 0
-          raise ExprError, "pop index out of range" if i < 0 || i >= recv.size
-          return recv.delete_at(i)
-        when "index", "remove", "count"
-          want_args(name, args, 1, 1)
-          hits = []
-          recv.each_with_index { |e, i| hits.push(i) if eq?(e, args[0]) }
-          return hits.size if meth == "count"
-          raise ExprError, "#{repr(args[0])} is not in list" if hits.empty?
-          return hits[0] if meth == "index"
-          recv.delete_at(hits[0])
-          return nil
+      r = if recv.is_a?(Array)
+            list_method(recv, meth, args, name)
+          elsif recv.is_a?(String)
+            str_method(recv, meth, args, name)
+          elsif recv.is_a?(Hash)
+            dict_method(recv, meth, args, name)
+          else
+            [false]
+          end
+      raise UnsupportedCall, "call to #{name}() not supported on #{type_name(recv)}" unless r[0]
+      r[1]
+    end
+
+    # [handled, result] of a list method.
+    def self.list_method(recv, meth, args, name)
+      case meth
+      when "append"
+        want_args(name, args, 1, 1)
+        recv.push(args[0])
+      when "extend"
+        want_args(name, args, 1, 1)
+        recv.concat(iter_values(args[0]).dup)
+      when "insert"
+        want_args(name, args, 2, 2)
+        i = int_arg(args[0])
+        i += recv.size if i < 0
+        i = 0 if i < 0
+        i = recv.size if i > recv.size
+        recv.insert(i, args[1])
+      when "pop"
+        want_args(name, args, 0, 1)
+        raise ExprError, "pop from empty list" if recv.empty?
+        i = args.empty? ? -1 : int_arg(args[0])
+        i += recv.size if i < 0
+        raise ExprError, "pop index out of range" if i < 0 || i >= recv.size
+        return [true, recv.delete_at(i)]
+      when "index", "remove", "count"
+        want_args(name, args, 1, 1)
+        hits = []
+        recv.each_with_index { |e, i| hits.push(i) if eq?(e, args[0]) }
+        return [true, hits.size] if meth == "count"
+        raise ExprError, "#{repr(args[0])} is not in list" if hits.empty?
+        return [true, hits[0]] if meth == "index"
+        recv.delete_at(hits[0])
+      when "reverse", "clear"
+        want_args(name, args, 0, 0)
+        meth == "clear" ? recv.clear : recv.reverse!
+      when "copy"
+        want_args(name, args, 0, 0)
+        return [true, recv.dup]
+      else
+        return [false]
+      end
+      [true, nil]
+    end
+
+    def self.str_method(recv, meth, args, name)
+      case meth
+      when "upper", "lower", "title", "capitalize"
+        want_args(name, args, 0, 0)
+        return [true, recv.upcase] if meth == "upper"
+        return [true, recv.downcase] if meth == "lower"
+        return [true, recv.empty? ? "" : recv[0].upcase + recv[1..].downcase] if meth == "capitalize"
+        return [true, title(recv)]
+      when "strip", "lstrip", "rstrip"
+        want_args(name, args, 0, 1)
+        return [true, py_strip(recv, meth, args[0])]
+      when "startswith", "endswith"
+        want_args(name, args, 1, 1)
+        subs = args[0].is_a?(Array) ? args[0] : [args[0]]
+        subs.each do |x|
+          raise ExprError, "#{meth}() needs a str or a tuple of str" unless x.is_a?(String)
+          return [true, true] if meth == "startswith" ? recv.start_with?(x) : recv.end_with?(x)
         end
-      elsif recv.is_a?(String)
-        case meth
-        when "upper", "lower", "strip"
-          want_args(name, args, 0, 0)
-          return recv.upcase if meth == "upper"
-          return meth == "lower" ? recv.downcase : recv.strip
-        when "startswith", "endswith"
-          want_args(name, args, 1, 1)
-          raise ExprError, "#{meth}() needs a str" unless args[0].is_a?(String)
-          return meth == "startswith" ? recv.start_with?(args[0]) : recv.end_with?(args[0])
-        when "join"
-          want_args(name, args, 1, 1)
-          parts = iter_values(args[0])
-          parts.each { |x| raise ExprError, "join() needs str items, not #{type_name(x)}" unless x.is_a?(String) }
-          return parts.join(recv)
-        when "split"
-          want_args(name, args, 0, 1)
-          return recv.split if args.empty? || args[0].nil?
-          raise ExprError, "split() needs a non-empty str" unless args[0].is_a?(String) && !args[0].empty?
-          return recv.split(args[0], -1)
-        when "replace"
-          want_args(name, args, 2, 2)
-          raise ExprError, "replace() needs str arguments" unless args[0].is_a?(String) && args[1].is_a?(String)
-          return recv.gsub(args[0], args[1])
+        return [true, false]
+      when "find", "rfind", "index", "rindex", "count"
+        want_args(name, args, 1, 3)
+        raise ExprError, "#{meth}() needs a str" unless args[0].is_a?(String)
+        a, b = slice_bounds(recv.size, args[1], args[2])
+        hits = find_all(recv[a, b - a], args[0])
+        return [true, hits.size] if meth == "count"
+        raise ExprError, "ValueError: substring not found" if hits.empty? && meth.end_with?("index")
+        return [true, -1] if hits.empty?
+        return [true, a + (meth.start_with?("r") ? hits[-1] : hits[0])]
+      when "zfill"
+        want_args(name, args, 1, 1)
+        sign = recv.start_with?("-") || recv.start_with?("+") ? recv[0] : ""
+        return [true, sign + "0" * [int_arg(args[0]) - recv.size, 0].max + recv[sign.size..]]
+      when "ljust", "rjust", "center"
+        want_args(name, args, 1, 2)
+        fill = args.size > 1 ? args[1] : " "
+        raise ExprError, "#{meth}() fill must be one character" unless fill.is_a?(String) && fill.size == 1
+        return [true, pad(recv, int_arg(args[0]), fill, { "ljust" => "<", "rjust" => ">", "center" => "^" }[meth])]
+      when "isdigit", "isalpha", "isalnum", "isspace", "isupper", "islower"
+        want_args(name, args, 0, 0)
+        return [true, char_test(recv, meth)]
+      when "join"
+        want_args(name, args, 1, 1)
+        parts = iter_values(args[0])
+        parts.each { |x| raise ExprError, "join() needs str items, not #{type_name(x)}" unless x.is_a?(String) }
+        return [true, parts.join(recv)]
+      when "split"
+        want_args(name, args, 0, 1)
+        return [true, recv.split] if args.empty? || args[0].nil?
+        raise ExprError, "split() needs a non-empty str" unless args[0].is_a?(String) && !args[0].empty?
+        return [true, recv.split(args[0], -1)]
+      when "replace"
+        want_args(name, args, 2, 2)
+        raise ExprError, "replace() needs str arguments" unless args[0].is_a?(String) && args[1].is_a?(String)
+        return [true, recv.gsub(args[0], args[1])]
+      end
+      [false]
+    end
+
+    def self.dict_method(recv, meth, args, name)
+      case meth
+      when "get"
+        want_args(name, args, 1, 2)
+        return [true, recv.key?(args[0]) ? recv[args[0]] : args[1]]
+      when "keys", "values", "items", "copy"
+        want_args(name, args, 0, 0)
+        return [true, recv.keys] if meth == "keys"
+        return [true, recv.values] if meth == "values"
+        return [true, recv.dup] if meth == "copy"
+        return [true, recv.keys.map { |k| [k, recv[k]] }]
+      when "setdefault"
+        want_args(name, args, 1, 2)
+        recv[args[0]] = args[1] unless recv.key?(args[0])
+        return [true, recv[args[0]]]
+      when "pop"
+        want_args(name, args, 1, 2)
+        return [true, recv.delete(args[0])] if recv.key?(args[0])
+        raise ExprError, "KeyError: #{repr(args[0])}" if args.size < 2
+        return [true, args[1]]
+      when "update"
+        want_args(name, args, 1, 1)
+        if args[0].is_a?(Hash)
+          args[0].each { |k, v| recv[k] = v }
+        else
+          iter_values(args[0]).each do |pair|
+            kv = iter_values(pair)
+            raise ExprError, "dictionary update sequence element has length #{kv.size}; 2 is required" unless kv.size == 2
+            recv[kv[0]] = kv[1]
+          end
         end
-      elsif recv.is_a?(Hash)
-        case meth
-        when "get"
-          want_args(name, args, 1, 2)
-          return recv.key?(args[0]) ? recv[args[0]] : args[1]
-        when "keys"
-          want_args(name, args, 0, 0)
-          return recv.keys
-        when "values"
-          want_args(name, args, 0, 0)
-          return recv.values
-        when "items"
-          want_args(name, args, 0, 0)
-          return recv.keys.map { |k| [k, recv[k]] }
+        return [true, nil]
+      when "clear"
+        want_args(name, args, 0, 0)
+        recv.clear
+        return [true, nil]
+      end
+      [false]
+    end
+
+    # Start offsets of the non-overlapping occurrences of sub in s; an empty
+    # sub matches between every character, as Python's count/find do.
+    def self.find_all(s, sub)
+      out = []
+      i = 0
+      while i <= s.size
+        k = s.index(sub, i)
+        break if k.nil?
+        out.push(k)
+        i = sub.empty? ? k + 1 : k + sub.size
+      end
+      out
+    end
+
+    def self.py_strip(s, meth, chars)
+      if chars.nil?
+        return s.strip if meth == "strip"
+        return meth == "lstrip" ? s.lstrip : s.rstrip
+      end
+      raise ExprError, "#{meth}() arg must be str or None" unless chars.is_a?(String)
+      a = 0
+      b = s.size
+      a += 1 while meth != "rstrip" && a < b && chars.include?(s[a])
+      b -= 1 while meth != "lstrip" && b > a && chars.include?(s[b - 1])
+      s[a, b - a]
+    end
+
+    def self.letter?(c)
+      (c >= "a" && c <= "z") || (c >= "A" && c <= "Z")
+    end
+
+    # str.title: a letter after a non-letter is upper-cased, the rest
+    # lower-cased (ASCII letters only).
+    def self.title(s)
+      out = ""
+      prev = false
+      i = 0
+      while i < s.size
+        c = s[i]
+        cur = letter?(c)
+        out += if cur
+                 prev ? c.downcase : c.upcase
+               else
+                 c
+               end
+        prev = cur
+        i += 1
+      end
+      out
+    end
+
+    def self.char_test(s, meth)
+      return false if s.empty?
+      cased = false
+      i = 0
+      while i < s.size
+        c = s[i]
+        digit = c >= "0" && c <= "9"
+        ok = case meth
+             when "isdigit" then digit
+             when "isalpha" then letter?(c)
+             when "isalnum" then digit || letter?(c)
+             when "isspace" then c == " " || c == "\t" || c == "\n" || c == "\r"
+             when "isupper" then !(c >= "a" && c <= "z")
+             else !(c >= "A" && c <= "Z")
+             end
+        return false unless ok
+        cased = true if letter?(c)
+        i += 1
+      end
+      meth == "isupper" || meth == "islower" ? cased : true
+    end
+
+    # s padded to width with fill: align < > ^ (and = treated as >).
+    def self.pad(s, width, fill, align)
+      n = width - s.size
+      return s if n <= 0
+      return s + fill * n if align == "<"
+      return fill * (n / 2) + s + fill * (n - n / 2) if align == "^"
+      fill * n + s
+    end
+
+    # str.format: {} / {0} / {name}, then .attr / [key] accessors, !r / !s
+    # and a :spec (which may itself hold {} fields).
+    def self.format_str(fmt, args, kw, auto = [0])
+      out = ""
+      i = 0
+      while i < fmt.size
+        c = fmt[i]
+        if (c == "{" || c == "}") && fmt[i + 1] == c
+          out += c
+          i += 2
+          next
+        end
+        raise ExprError, "ValueError: Single '}' encountered in format string" if c == "}"
+        if c != "{"
+          out += c
+          i += 1
+          next
+        end
+        close = brace_end(fmt, i)
+        field = fmt[(i + 1)...close]
+        i = close + 1
+        spec = ""
+        cut = field.index(":")
+        unless cut.nil?
+          spec = format_str(field[(cut + 1)..], args, kw, auto)
+          field = field[0...cut]
+        end
+        conv = nil
+        bang = field.index("!")
+        unless bang.nil?
+          conv = field[(bang + 1)..]
+          field = field[0...bang]
+        end
+        out += format_value(format_field(field, args, kw, auto), conv, spec)
+      end
+      out
+    end
+
+    # Index of the } closing the { at i, nested fields counted.
+    def self.brace_end(s, i)
+      depth = 0
+      j = i
+      while j < s.size
+        depth += 1 if s[j] == "{"
+        depth -= 1 if s[j] == "}"
+        return j if depth.zero?
+        j += 1
+      end
+      raise ExprError, "ValueError: expected '}' before end of string"
+    end
+
+    def self.format_field(field, args, kw, auto)
+      m = field.match(/\A([^.\[]*)(.*)\z/m)
+      head = m[1]
+      v = nil
+      if head.empty?
+        raise ExprError, "IndexError: Replacement index #{auto[0]} out of range" if auto[0] >= args.size
+        v = args[auto[0]]
+        auto[0] += 1
+      elsif head.match?(/\A\d+\z/)
+        raise ExprError, "IndexError: Replacement index #{head} out of range" if head.to_i >= args.size
+        v = args[head.to_i]
+      else
+        raise ExprError, "KeyError: #{repr(head)}" unless kw.key?(head)
+        v = kw[head]
+      end
+      rest = m[2]
+      until rest.empty?
+        if (a = rest.match(/\A\.(\w+)(.*)\z/m))
+          v = Python.getattr(v, a[1])
+        elsif (a = rest.match(/\A\[([^\]]*)\](.*)\z/m))
+          v = index(v, a[1].match?(/\A\d+\z/) ? a[1].to_i : a[1])
+        else
+          raise ExprError, "ValueError: bad format field #{field}"
+        end
+        rest = a[2]
+      end
+      v
+    end
+
+    # One replacement field's text: the !conversion, then the spec.
+    def self.format_value(v, conv, spec)
+      if conv == "r"
+        v = repr(v)
+      elsif conv == "s"
+        v = to_str(v)
+      elsif !conv.nil?
+        raise ExprError, "ValueError: Unknown conversion specifier #{conv}"
+      end
+      spec.empty? ? to_str(v) : format_spec(v, spec)
+    end
+
+    # format(v, spec) for the builtin types.
+    def self.format_spec(v, spec)
+      m = spec.match(FORMAT_SPEC)
+      raise ExprError, "ValueError: Invalid format specifier '#{spec}'" if m.nil?
+      fill = m[1] || " "
+      align = m[2]
+      sign = m[3] || "-"
+      width = m[6].nil? ? 0 : m[6].to_i
+      prec = m[8].nil? ? nil : m[8].to_i
+      type = m[9]
+      unless m[5].nil? || !align.nil?
+        fill = "0"
+        align = "="
+      end
+      unless numeric?(v)
+        raise ExprError, "ValueError: Unknown format code '#{type}' for object of type '#{type_name(v)}'" unless type.nil? || type == "s"
+        s = to_str(v)
+        s = s[0, prec] unless prec.nil?
+        return pad(s, width, fill, align || "<")
+      end
+      x = num(v)
+      body = nil
+      case type
+      when "d", "n", "x", "X", "o", "b", "c"
+        raise ExprError, "ValueError: Unknown format code '#{type}' for object of type 'float'" unless x.is_a?(Integer)
+        if type == "c"
+          body = "".dup << x
+        else
+          base = { "x" => 16, "X" => 16, "o" => 8, "b" => 2 }[type] || 10
+          body = x.abs.to_s(base)
+          body = body.upcase if type == "X"
+          body = "0" + type + body if !m[4].nil? && base != 10
+        end
+      when "f", "F", "e", "E", "g", "G", "%"
+        f = type == "%" ? x.to_f * 100 : x.to_f
+        # Ruby's format has no %F.
+        body = format("%.#{prec || 6}#{type == '%' || type == 'F' ? 'f' : type}", f.abs)
+        body = body.upcase if type == "F"
+        body += "%" if type == "%"
+      else
+        if x.is_a?(Float) && !prec.nil?
+          body = format("%.#{prec}g", x.abs)
+        else
+          body = x.is_a?(Float) ? repr(x.abs) : x.abs.to_s
         end
       end
-      raise UnsupportedCall, "call to #{name}() not supported on #{type_name(recv)}"
+      body = group(body, m[7]) unless m[7].nil?
+      neg = x < 0 || (x.is_a?(Float) && x.zero? && 1.0 / x < 0)
+      sg = if neg then "-"
+           elsif sign == "+" then "+"
+           elsif sign == " " then " "
+           else ""
+           end
+      return sg + pad(body, width - sg.size, fill, ">") if align == "="
+      pad(sg + body, width, fill, align || ">")
+    end
+
+    # Thousands separators in the integer part of digits.
+    def self.group(digits, sep)
+      int = digits
+      frac = ""
+      dot = digits.index(".")
+      unless dot.nil?
+        int = digits[0...dot]
+        frac = digits[dot..]
+      end
+      out = ""
+      k = 0
+      while k < int.size
+        out = sep + out if k > 0 && (k % 3).zero?
+        out = int[int.size - 1 - k] + out
+        k += 1
+      end
+      out + frac
+    end
+
+    # printf-style `fmt % args`, a dict on the right the mapping. Lists and
+    # tuples are one type here: a list is the argument tuple unless fmt has
+    # one conversion and the list is not one item long.
+    def self.percent_format(fmt, arg)
+      args = arg.is_a?(Array) ? arg : [arg]
+      args = [arg] if arg.is_a?(Array) && arg.size != 1 && fmt.split("%%").join.count("%") == 1
+      out = ""
+      used = 0
+      i = 0
+      while i < fmt.size
+        c = fmt[i]
+        if c != "%"
+          out += c
+          i += 1
+          next
+        end
+        m = fmt[(i + 1)..].match(/\A(\(([^)]*)\))?([-+ 0#]*)(\d+)?(?:\.(\d+))?([diouxXeEfFgGcrsa%])/)
+        raise ExprError, "ValueError: unsupported format character at index #{i}" if m.nil?
+        i += 1 + m[0].size
+        if m[6] == "%"
+          out += "%"
+          next
+        end
+        v = nil
+        if m[1].nil?
+          raise ExprError, "not enough arguments for format string" if used >= args.size
+          v = args[used]
+          used += 1
+        else
+          raise ExprError, "format requires a mapping" unless arg.is_a?(Hash)
+          raise ExprError, "KeyError: #{repr(m[2])}" unless arg.key?(m[2])
+          v = arg[m[2]]
+        end
+        flags = m[3]
+        type = m[6]
+        type = "d" if type == "i" || type == "u"
+        if type == "s" || type == "r" || type == "a"
+          v = type == "s" ? to_str(v) : repr(v)
+          type = "s"
+        elsif type == "d" && v.is_a?(Float)
+          v = v.to_i
+        end
+        spec = flags.include?("-") ? "<" : (type == "s" ? ">" : "")
+        spec += "+" if flags.include?("+")
+        spec += " " if flags.include?(" ") && !flags.include?("+")
+        spec += "#" if flags.include?("#")
+        spec += "0" if flags.include?("0") && !flags.include?("-") && type != "s"
+        spec += m[4].to_s
+        spec += ".#{m[5]}" unless m[5].nil?
+        spec += type
+        out += format_spec(v, spec)
+      end
+      raise ExprError, "not all arguments converted during string formatting" if used < args.size && !arg.is_a?(Hash)
+      out
+    end
+
+    # An f-string's parts: literal text, or [node, conversion, spec node].
+    def self.fstring(parts, store)
+      out = ""
+      parts.each do |p|
+        if p.is_a?(String)
+          out += p
+        else
+          spec = p[2].nil? ? "" : evaluate(p[2], store)
+          out += format_value(evaluate(p[0], store), p[1], spec)
+        end
+      end
+      out
     end
 
     def self.to_int(v)
@@ -1058,9 +1652,14 @@ module Renpy
           lo = op?(":") ? nil : parse_test
           if op?(":")
             @pos += 1
-            hi = op?("]") ? nil : parse_test
+            hi = op?("]") || op?(":") ? nil : parse_test
+            step = nil
+            if op?(":")
+              @pos += 1
+              step = op?("]") ? nil : parse_test
+            end
             expect("]")
-            node = [:slice, node, lo, hi]
+            node = [:slice, node, lo, hi, step]
           else
             expect("]")
             node = [:index, node, lo]
@@ -1096,14 +1695,30 @@ module Renpy
       when :num
         @pos += 1
         [:lit, t[1]]
-      when :str
-        # Adjacent literals concatenate, as in Python.
-        s = ""
-        while peek[0] == :str
-          s += peek[1]
+      when :str, :fstr
+        # Adjacent literals concatenate, as in Python; any f-string among
+        # them makes the whole an :fstr node.
+        parts = []
+        lit = ""
+        while peek[0] == :str || peek[0] == :fstr
+          if peek[0] == :str
+            lit += peek[1]
+          else
+            fstring_parts(peek[1]).each do |p|
+              if p.is_a?(String)
+                lit += p
+              else
+                parts.push(lit) unless lit.empty?
+                lit = ""
+                parts.push(p)
+              end
+            end
+          end
           @pos += 1
         end
-        [:lit, s]
+        return [:lit, lit] if parts.empty?
+        parts.push(lit) unless lit.empty?
+        [:fstr, parts]
       when :name
         @pos += 1
         name = t[1]
@@ -1263,6 +1878,8 @@ module Renpy
           # An attribute after a call, subscript or literal: f(x).y.
           toks.push([:op, "."])
           i += 1
+        elsif (pre = str_prefix(s, i))
+          i = read_string(s, i + pre.size, toks, pre.downcase)
         elsif ident_start?(c)
           j = i + 1
           # Dotted names (persistent.x, config.name) are one store key.
@@ -1313,17 +1930,101 @@ module Renpy
       j
     end
 
-    def read_string(s, i, toks)
+    # The r/f/b/u prefix (up to two letters) of a string literal at i, or nil.
+    def str_prefix(s, i)
+      j = i
+      j += 1 while j < s.size && j - i < 2 && "rRfFbBuU".include?(s[j])
+      return nil if j == i || !(s[j] == '"' || s[j] == "'")
+      s[i...j]
+    end
+
+    # An f-string's text as literal strings and [node, conversion, spec]
+    # fields; a spec with {} fields of its own is an :fstr node, else a
+    # [:lit] one.
+    def fstring_parts(text)
+      out = []
+      lit = ""
+      i = 0
+      while i < text.size
+        c = text[i]
+        if (c == "{" || c == "}") && text[i + 1] == c
+          lit += c
+          i += 2
+          next
+        end
+        raise ExprError, "f-string: single '}' is not allowed" if c == "}"
+        if c != "{"
+          lit += c
+          i += 1
+          next
+        end
+        close = fstring_field_end(text, i)
+        field = text[(i + 1)...close]
+        i = close + 1
+        cut = Python.top_level(field).find { |k| field[k] == ":" || (field[k] == "!" && field[k + 1] != "=") }
+        src = cut.nil? ? field : field[0...cut]
+        conv = nil
+        spec = nil
+        unless cut.nil?
+          rest = field[cut..]
+          if rest.start_with?("!")
+            conv = rest[1]
+            rest = rest[2..]
+          end
+          if rest.start_with?(":")
+            sub = fstring_parts(rest[1..])
+            spec = sub.all? { |p| p.is_a?(String) } ? [:lit, sub.join] : [:fstr, sub]
+          end
+        end
+        out.push(lit) unless lit.empty?
+        lit = ""
+        out.push([Expr.new(Python.tuple_src(src)).parse, conv, spec])
+      end
+      out.push(lit) unless lit.empty?
+      out
+    end
+
+    # Index of the } closing the field at i, past brackets and strings.
+    def fstring_field_end(text, i)
+      depth = 0
+      q = nil
+      j = i + 1
+      while j < text.size
+        c = text[j]
+        if !q.nil?
+          q = nil if c == q
+        elsif c == "'" || c == '"'
+          q = c
+        elsif c == "{" || c == "[" || c == "("
+          depth += 1
+        elsif c == "]" || c == ")"
+          depth -= 1
+        elsif c == "}"
+          return j if depth.zero?
+          depth -= 1
+        end
+        j += 1
+      end
+      raise ExprError, "f-string: expecting '}'"
+    end
+
+    # prefix: the literal's lower-cased r/f/b/u letters. A raw string keeps
+    # its backslashes; an f-string is an :fstr token for parse_atom.
+    def read_string(s, i, toks, prefix = "")
       q = s[i]
       out = ""
+      raw = prefix.include?("r")
       j = i + 1
       while j < s.size
         c = s[j]
         if c == q
-          toks.push([:str, out])
+          toks.push([prefix.include?("f") ? :fstr : :str, out])
           return j + 1
         end
-        if c == "\\" && j + 1 < s.size
+        if raw && c == "\\" && j + 1 < s.size
+          out += c + s[j + 1]
+          j += 2
+        elsif c == "\\" && j + 1 < s.size
           e = s[j + 1]
           out += if e == "n"
                    "\n"
@@ -1349,7 +2050,7 @@ module Renpy
   # Ren'Py's `[name]` substitution in dialogue and choice captions, done
   # before text tags are read (expand_text). `[[` is a literal `[`; a
   # backslash pair passes through untouched for expand_text to unescape.
-  # Conversions !r !u !l !c apply; a :format spec is logged and dropped.
+  # Conversions !r !u !l !c apply after a :format spec (Expr.format_spec).
   def self.interpolate(text, store)
     s = text.to_s
     return s unless s.include?("[")
@@ -1382,9 +2083,16 @@ module Renpy
   def self.substitute(field, store)
     field, fmt = field.split(":", 2)
     field, conv = field.split("!", 2)
-    $stderr.puts "[RENPY] interpolate: format spec :#{fmt} not applied" unless fmt.nil?
     v = Expr.value(field, store)
-    str = conv.to_s.include?("r") ? Expr.repr(v) : Expr.to_str(v)
+    v = Expr.repr(v) if conv.to_s.include?("r")
+    str = Expr.to_str(v)
+    unless fmt.nil?
+      begin
+        str = Expr.format_spec(v, fmt)
+      rescue ExprError => e
+        $stderr.puts "[RENPY] interpolate: format spec :#{fmt} not applied (#{e.message})"
+      end
+    end
     str = str.upcase if conv.to_s.include?("u")
     str = str.downcase if conv.to_s.include?("l")
     str = str[0].upcase + str[1..] if conv.to_s.include?("c") && !str.empty?
@@ -1396,10 +2104,10 @@ module Renpy
   # node) or, with `builtin`, a name bound to the Expr.builtin of that name.
   # closure is the scope it was defined in; owner the class whose body
   # defined it (for super()); kind a decorator (:static, :classmethod,
-  # :property).
+  # :property, whose @x.setter function is setter).
   class PyFunc
     attr_reader :name, :params, :defaults, :body, :builtin
-    attr_accessor :closure, :star, :dstar, :expr, :owner, :kind
+    attr_accessor :closure, :star, :dstar, :expr, :owner, :kind, :setter
 
     def initialize(name, params, defaults, body, builtin = nil)
       @name = name
@@ -1449,7 +2157,9 @@ module Renpy
       c = self
       until c.nil?
         names.push(c.name)
-        return names + Python.exc_chain(c.exc_base) unless c.exc_base.nil?
+        # uniq: a builtin exception's own class (Python.exc_class) is named
+        # after its exc_base.
+        return (names + Python.exc_chain(c.exc_base)).uniq unless c.exc_base.nil?
         c = c.base
       end
       nil
@@ -1522,7 +2232,9 @@ module Renpy
     end
 
     def []=(name, v)
-      if @global_names[name]
+      if @global_names[name] == :nonlocal
+        enclosing(name)[name] = v
+      elsif @global_names[name]
         root[name] = v
       elsif name.include?(".")
         @globals[name] = v
@@ -1531,8 +2243,35 @@ module Renpy
       end
     end
 
+    def local?(name)
+      @locals.key?(name)
+    end
+
+    # `del name`.
+    def delete(name)
+      return enclosing(name).delete(name) if @global_names[name] == :nonlocal
+      return Python.delete_name(root, name) if @global_names[name]
+      raise ExprError, "name '#{name}' is not defined" unless @locals.key?(name)
+      @locals.delete(name)
+    end
+
     def declare_global(name)
       @global_names[name] = true
+    end
+
+    def declare_nonlocal(name)
+      enclosing(name)
+      @global_names[name] = :nonlocal
+    end
+
+    # The nearest enclosing call scope binding name, for `nonlocal`.
+    def enclosing(name)
+      s = @globals
+      while s.is_a?(Scope)
+        return s if s.local?(name)
+        s = s.globals
+      end
+      raise ExprError, "SyntaxError: no binding for nonlocal '#{name}' found"
     end
   end
 
@@ -1540,9 +2279,12 @@ module Renpy
   # lines. Runs assignments (= += -= *= /= //= %=, chained) to names,
   # attributes, subscripts, slices and tuples, bare calls, `pass`,
   # if/elif/else, for/while (with else) and break/continue, `def` with
-  # return, `class`, try/except/else/finally and raise, `global`, and imports
-  # of the modules the subset provides. Any other line (with, an unknown
-  # module, a call outside Expr.call) is logged and skipped, with its body.
+  # return, `class`, try/except/else/finally and raise, `del`, `assert`,
+  # `global`, `nonlocal`, `with` over a class with __enter__/__exit__, and
+  # imports of the modules the subset provides; one-line bodies (`if x: y`)
+  # and `;`-joined statements are split first. Any other line (`with` over
+  # anything else, an unknown module, a call outside Expr.call) is logged
+  # and skipped, with its body.
   module Python
     # A loop stops (logged) past this many passes rather than hang the game.
     MAX_LOOP = 100_000
@@ -1572,6 +2314,7 @@ module Renpy
     # assigned, in order.
     def self.run(lines, store)
       assigned = []
+      lines = expand_inline(lines)
       begin
         stray(run_block(lines, 0, lines.size, store, assigned))
       rescue ExprError, TypeError, ArgumentError, NoMethodError, RangeError => e
@@ -1601,20 +2344,96 @@ module Renpy
     end
 
     def self.callable?(v)
+      return v.cls.find("__call__")[0] if v.is_a?(PyInstance)
       v.is_a?(PyFunc) || v.is_a?(PyMethod) || v.is_a?(PyClass) || v.is_a?(PyModule)
     end
 
-    # A value that repr() writes and Expr.value reads back: what a save may
-    # hold.
+    # [found, result] of obj's dunder method name called with args; found is
+    # false for a non-instance or a class without it.
+    def self.dunder(obj, name, args)
+      return [false, nil] unless obj.is_a?(PyInstance)
+      found, f = obj.cls.find(name)
+      return [false, nil] unless found && f.is_a?(PyFunc)
+      [true, call_value(bind(f, obj, obj.cls), args, [], nil)]
+    end
+
+    # A value that repr() writes and Expr.value reads back: what persistent
+    # data may hold.
     def self.plain?(v)
+      savable?(v, false, [])
+    end
+
+    # What Expr.dump writes and Expr.load reads back: plain values and, with
+    # objects, instances whose attributes are savable. A cycle is not.
+    def self.savable?(v, objects = true, path = [])
       return true if v.nil? || v == true || v == false || v.is_a?(Integer) || v.is_a?(Float) || v.is_a?(String)
+      return false unless v.is_a?(Array) || v.is_a?(Hash) || (objects && v.is_a?(PyInstance))
+      return false if path.any? { |p| p.equal?(v) }
+      path.push(v)
+      ok = true
       if v.is_a?(Array)
-        v.each { |e| return false unless plain?(e) }
-        return true
+        v.each { |e| ok &&= savable?(e, objects, path) }
+      else
+        (v.is_a?(Hash) ? v : v.attrs).each { |k, e| ok &&= savable?(k, objects, path) && savable?(e, objects, path) }
       end
-      return false unless v.is_a?(Hash)
-      v.each { |k, e| return false unless plain?(k) && plain?(e) }
-      true
+      path.pop
+      ok
+    end
+
+    # A deep copy for rollback: lists, dicts and instances are copied (one
+    # copy per original, via memo, so shared references stay shared within
+    # a snapshot); scalars, functions, classes and modules are kept. With
+    # store (restoring), an instance takes the store's class of its name and
+    # a module-level function the store as its globals, since a rollback
+    # rebuilds the store and the init-time classes.
+    def self.snapshot(v, memo, store = nil)
+      if v.is_a?(Array) || v.is_a?(Hash) || v.is_a?(PyInstance) || (v.is_a?(PyFunc) && !store.nil?)
+        id = v.object_id
+        return memo[id] if memo.key?(id)
+      end
+      if v.is_a?(Array)
+        out = []
+        memo[id] = out
+        v.each { |e| out.push(snapshot(e, memo, store)) }
+        out
+      elsif v.is_a?(Hash)
+        out = {}
+        memo[id] = out
+        v.each { |k, e| out[snapshot(k, memo, store)] = snapshot(e, memo, store) }
+        out
+      elsif v.is_a?(PyInstance)
+        cls = v.cls
+        cls = store[cls.name] if !store.nil? && store[cls.name].is_a?(PyClass) && store[cls.name].name == cls.name
+        out = PyInstance.new(cls)
+        memo[id] = out
+        v.attrs.each { |k, e| out.attrs[k] = snapshot(e, memo, store) }
+        out
+      elsif v.is_a?(PyFunc) && !store.nil? && v.closure.is_a?(Hash) && !v.closure.equal?(store)
+        memo[id] = rebind(v, store)
+      else
+        v
+      end
+    end
+
+    def self.rebind(f, closure)
+      g = PyFunc.new(f.name, f.params, f.defaults, f.body, f.builtin)
+      g.star = f.star
+      g.dstar = f.dstar
+      g.expr = f.expr
+      g.owner = f.owner
+      g.kind = f.kind
+      g.setter = f.setter
+      g.closure = closure
+      g
+    end
+
+    # A builtin exception's instance, so `except E as e` gives e.args.
+    def self.exc_object(name, args)
+      @exc_classes = {} if @exc_classes.nil?
+      @exc_classes[name] = PyClass.new(name, nil, {}, name) unless @exc_classes.key?(name)
+      obj = PyInstance.new(@exc_classes[name])
+      obj.attrs["args"] = args
+      obj
     end
 
     def self.getattr(v, attr)
@@ -1649,6 +2468,12 @@ module Renpy
 
     def self.setattr(v, attr, x)
       if v.is_a?(PyInstance)
+        found, prop = v.cls.find(attr)
+        if found && prop.is_a?(PyFunc) && prop.kind == :property
+          raise ExprError, "AttributeError: can't set attribute '#{attr}'" if prop.setter.nil?
+          invoke(prop.setter, [v, x], [], nil)
+          return
+        end
         v.attrs[attr] = x
       elsif v.is_a?(PyClass)
         v.ns[attr] = x
@@ -1662,6 +2487,7 @@ module Renpy
       return invoke(f.fn, [f.recv] + args, kwargs, store) if f.is_a?(PyMethod)
       return instantiate(f, args, kwargs, store) if f.is_a?(PyClass)
       return Expr.builtin(f.name, args, store, kwargs) if f.is_a?(PyModule)
+      return call_value(getattr(f, "__call__"), args, kwargs, store) if callable?(f)
       raise ExprError, "'#{Expr.type_name(f)}' object is not callable"
     end
 
@@ -1728,8 +2554,17 @@ module Renpy
       exc_chain("TypeError")
     end
 
-    # What `except ... as e` binds and str(e) shows: the message without the
-    # exception name, or a user exception's instance.
+    # e as a PyException carrying an exception instance: an evaluation
+    # failure's message becomes the instance's args.
+    def self.as_exception(e)
+      return e if e.is_a?(PyException) && !e.value.nil?
+      names = exc_names(e)
+      msg = e.is_a?(PyException) ? e.msg : exc_value(e)
+      PyException.new(names, msg, exc_object(names[0], msg.empty? ? [] : [msg]))
+    end
+
+    # What `except ... as e` binds (an exception instance once as_exception
+    # made it one; str(e) shows its message), else the message text.
     def self.exc_value(e)
       if e.is_a?(PyException)
         return e.value.nil? ? e.msg : e.value
@@ -1784,6 +2619,9 @@ module Renpy
         elsif (m = code.match(/\Awhile\s+(.+?)\s*:\s*\z/m))
           sig, broke = run_while(m[1], lines, i, j, store, assigned)
           j, sig = loop_else(lines, i, j, to, broke, sig, store, assigned)
+        elsif (m = code.match(/\Awith\s+(.+?)\s*:\s*\z/m))
+          items = split_top(m[1]).map { |s| split_as(s.strip) }
+          sig = run_with(items, 0, lines, i, j, code, store, assigned)
         elsif code.end_with?(":")
           $stderr.puts "[RENPY-PY] skipped: #{code}"
         elsif !code.empty?
@@ -1877,7 +2715,8 @@ module Renpy
             end
             types = spec.gsub("(", "").gsub(")", "").split(",").map { |t| t.strip }
             next unless spec.empty? || types.any? { |t| names.include?(t) }
-            $stderr.puts "[RENPY-PY] except #{names[0]}: #{err.is_a?(PyException) ? err.msg : exc_value(err)}"
+            err = as_exception(err)
+            $stderr.puts "[RENPY-PY] except #{names[0]}: #{err.msg}"
             pending = nil
             unless var.nil?
               store[var] = exc_value(err)
@@ -1949,6 +2788,14 @@ module Renpy
       # Methods see the module's names, not the class body's, as in Python.
       f.closure = store.is_a?(Scope) && store.class_body ? store.globals : store
       unless deco.nil?
+        m = deco.match(/\A(\w+)\.setter\z/)
+        prop = m.nil? || !store.key?(m[1]) ? nil : store[m[1]]
+        if prop.is_a?(PyFunc) && prop.kind == :property
+          prop.setter = f
+          store[name] = prop
+          assigned.push(name)
+          return
+        end
         f.kind = DECORATORS[deco]
         $stderr.puts "[RENPY-PY] skipped: decorator @#{deco} (not supported); #{name} left undecorated" if f.kind.nil?
       end
@@ -1981,7 +2828,11 @@ module Renpy
       scope.class_body = true
       stray(run_block(body, 0, body.size, scope, []))
       cls = PyClass.new(name, base, ns, exc_base)
-      ns.each_value { |f| f.owner = cls if f.is_a?(PyFunc) && f.builtin.nil? && f.owner.nil? }
+      ns.each_value do |f|
+        next unless f.is_a?(PyFunc) && f.builtin.nil? && f.owner.nil?
+        f.owner = cls
+        f.setter.owner = cls unless f.setter.nil?
+      end
       store[name] = cls
       assigned.push(name)
     end
@@ -2111,6 +2962,23 @@ module Renpy
         m[1].split(",").each { |n| store.declare_global(n.strip) } if store.is_a?(Scope)
         return nil
       end
+      if (m = code.match(/\Anonlocal\s+(.+)\z/m))
+        begin
+          raise ExprError, "SyntaxError: nonlocal declaration not allowed at module level" unless store.is_a?(Scope)
+          m[1].split(",").each { |n| store.declare_nonlocal(n.strip) }
+        rescue ExprError => e
+          $stderr.puts "[RENPY-PY] skipped: #{code} (#{e.message})"
+        end
+        return nil
+      end
+      if (m = code.match(/\Adel\s+(.+)\z/m))
+        run_del(code, m[1], store)
+        return nil
+      end
+      if (m = code.match(/\Aassert\s+(.+)\z/m))
+        run_assert(code, m[1], store)
+        return nil
+      end
       if (m = code.match(/\Aimport\s+(.+)\z/m))
         import(code, m[1].split(",").map { |n| n.strip }, nil, store, assigned)
         return nil
@@ -2192,7 +3060,7 @@ module Renpy
       if !m.nil? && EXC_PARENT.key?(m[1]) && !store.key?(m[1])
         args = m[3].nil? || m[3].strip.empty? ? [] : Expr.evaluate(Expr.new("[#{m[3]}]").parse, store)
         msg = args.size == 1 ? Expr.to_str(args[0]) : (args.empty? ? "" : Expr.repr(args))
-        return PyException.new(exc_chain(m[1]), msg)
+        return PyException.new(exc_chain(m[1]), msg, exc_object(m[1], args))
       end
       v = Expr.evaluate(Expr.new(src).parse, store)
       v = instantiate(v, [], [], store) if v.is_a?(PyClass)
@@ -2204,6 +3072,150 @@ module Renpy
       # `except E as e: ... raise e` re-raises what e was bound to.
       return @handling[-1] if !@handling.nil? && !@handling.empty? && v.equal?(exc_value(@handling[-1]))
       raise ExprError, "exceptions must derive from BaseException, not #{Expr.type_name(v)}"
+    end
+
+    # `del a, d[k], l[i], l[a:b], obj.attr`.
+    def self.run_del(code, src, store)
+      split_top(src).each { |t| delete(Expr.new(t.strip).parse, store) }
+    rescue ExprError, TypeError, ArgumentError, NoMethodError, RangeError => e
+      failure(e, "[RENPY] expr: #{e.message}: #{code}")
+    end
+
+    def self.delete(node, store)
+      case node[0]
+      when :name
+        if store.is_a?(Scope)
+          store.delete(node[1])
+        else
+          delete_name(store, node[1])
+        end
+      when :attr
+        obj = Expr.evaluate(node[1], store)
+        unless obj.is_a?(PyInstance) && obj.attrs.key?(node[2])
+          raise ExprError, "AttributeError: '#{Expr.type_name(obj)}' object has no attribute '#{node[2]}'"
+        end
+        obj.attrs.delete(node[2])
+      when :index
+        del_item(Expr.evaluate(node[1], store), Expr.evaluate(node[2], store))
+      when :slice
+        c = Expr.evaluate(node[1], store)
+        raise ExprError, "'#{Expr.type_name(c)}' object does not support item deletion" unless c.is_a?(Array)
+        lo, hi, step = [node[2], node[3], node[4]].map { |n| n.nil? ? nil : Expr.evaluate(n, store) }
+        idx = Expr.slice_indices(c.size, lo, hi, step || 1)
+        idx.sort.reverse.each { |i| c.delete_at(i) }
+      when :list
+        node[1].each { |n| delete(n, store) }
+      else
+        raise ExprError, "cannot delete #{node[0]}"
+      end
+    end
+
+    def self.delete_name(store, name)
+      raise ExprError, "name '#{name}' is not defined" unless store.key?(name)
+      store.delete(name)
+    end
+
+    def self.del_item(c, k)
+      if c.is_a?(Hash)
+        raise ExprError, "KeyError: #{Expr.repr(k)}" unless c.key?(k)
+        c.delete(k)
+        return
+      end
+      found = dunder(c, "__delitem__", [k])[0]
+      return if found
+      raise ExprError, "'#{Expr.type_name(c)}' object does not support item deletion" unless c.is_a?(Array)
+      i = Expr.int_arg(k)
+      i += c.size if i < 0
+      raise ExprError, "list assignment index out of range" if i < 0 || i >= c.size
+      c.delete_at(i)
+    end
+
+    # `assert cond[, msg]`: a failure is an AssertionError, which propagates
+    # inside try or a function and is logged at the top level.
+    def self.run_assert(code, src, store)
+      parts = split_top(src)
+      ok = true
+      msg = ""
+      begin
+        ok = Expr.truthy?(Expr.evaluate(Expr.new(parts[0]).parse, store))
+        msg = Expr.to_str(Expr.evaluate(Expr.new(parts[1]).parse, store)) if !ok && parts.size > 1
+      rescue ExprError, TypeError, ArgumentError, NoMethodError, RangeError => e
+        failure(e, "[RENPY] expr: #{e.message}: #{code}")
+        return
+      end
+      return if ok
+      e = PyException.new(exc_chain("AssertionError"), msg, exc_object("AssertionError", msg.empty? ? [] : [msg]))
+      raise e if trying? || in_function?
+      $stderr.puts "[RENPY-PY] assert failed: #{msg.empty? ? parts[0].strip : msg} (#{code})"
+    end
+
+    # `with a as x, b:` over instances with __enter__/__exit__, nested from
+    # items[k]; __exit__ sees the exception type name (a str), the value and
+    # None, and a true return swallows it. Other context managers (files,
+    # locks, renpy's) are outside the subset: the statement is skipped with
+    # its body, which would run without what the manager provides.
+    def self.run_with(items, k, lines, i, j, code, store, assigned)
+      return run_block(lines, i + 1, j, store, assigned) if k == items.size
+      src, target = items[k]
+      cm = nil
+      begin
+        cm = Expr.evaluate(Expr.new(src).parse, store)
+        unless cm.is_a?(PyInstance) && cm.cls.find("__enter__")[0] && cm.cls.find("__exit__")[0]
+          raise UnsupportedCall, "#{Expr.type_name(cm)} is not a context manager the subset runs"
+        end
+        v = call_value(getattr(cm, "__enter__"), [], [], store)
+        assign(Expr.new(tuple_src(target)).parse, v, store, assigned) unless target.nil?
+      rescue UnsupportedCall => e
+        $stderr.puts "[RENPY-PY] skipped: #{code} (#{e.message})"
+        return nil
+      rescue ExprError, TypeError, ArgumentError, NoMethodError, RangeError => e
+        failure(e, "[RENPY-PY] skipped: #{code} (#{e.message})")
+        return nil
+      end
+      sig = nil
+      begin
+        sig = run_with(items, k + 1, lines, i, j, code, store, assigned)
+      rescue ExprError, TypeError, ArgumentError, NoMethodError, RangeError => e
+        err = as_exception(e)
+        raise e unless Expr.truthy?(call_value(getattr(cm, "__exit__"), [err.names[0], err.value, nil], [], store))
+        $stderr.puts "[RENPY-PY] with: #{err.names[0]} suppressed by #{cm.cls.name}.__exit__"
+        return nil
+      end
+      call_value(getattr(cm, "__exit__"), [nil, nil, nil], [], store)
+      sig
+    end
+
+    # Header keywords whose body may follow the colon on the same line.
+    COMPOUND = /\A(if|elif|else|for|while|def|class|try|except|finally|with)\b/
+
+    # lines with each one-line compound (`if x: a; b`) split into its header
+    # and an indented body, and `a; b` into separate statements.
+    def self.expand_inline(lines)
+      out = []
+      lines.each do |indent, text|
+        code = strip_comment(text)
+        cut = code.match?(COMPOUND) ? top_level(code).find { |k| code[k] == ":" } : nil
+        rest = cut.nil? ? "" : code[(cut + 1)..].strip
+        if rest.empty?
+          split_semis(code).each { |s| out.push([indent, s]) }
+        else
+          out.push([indent, code[0..cut]])
+          split_semis(rest).each { |s| out.push([indent + 1, s]) }
+        end
+      end
+      out
+    end
+
+    def self.split_semis(code)
+      parts = []
+      start = 0
+      top_level(code).each do |k|
+        next unless code[k] == ";"
+        parts.push(code[start...k].strip)
+        start = k + 1
+      end
+      parts.push(code[start..].strip)
+      parts.reject { |p| p.empty? }
     end
 
     # An expression statement: only a call has an effect; a bare string is
@@ -2303,8 +3315,18 @@ module Renpy
         raise ExprError, "'#{Expr.type_name(c)}' object does not support slice assignment" unless c.is_a?(Array)
         lo = node[2].nil? ? nil : Expr.evaluate(node[2], store)
         hi = node[3].nil? ? nil : Expr.evaluate(node[3], store)
-        a, b = Expr.slice_bounds(c.size, lo, hi)
-        c[a, b - a] = Expr.iter_values(v).dup
+        step = node[4].nil? ? nil : Expr.evaluate(node[4], store)
+        vals = Expr.iter_values(v).dup
+        if step.nil? || step == 1
+          a, b = Expr.slice_bounds(c.size, lo, hi)
+          c[a, b - a] = vals
+          return
+        end
+        idx = Expr.slice_indices(c.size, lo, hi, step)
+        unless idx.size == vals.size
+          raise ExprError, "ValueError: attempt to assign sequence of size #{vals.size} to extended slice of size #{idx.size}"
+        end
+        idx.each_with_index { |i, k| c[i] = vals[k] }
       else
         vals = Expr.iter_values(v)
         raise ExprError, "cannot unpack #{vals.size} values into #{node[1].size}" unless vals.size == node[1].size
@@ -2317,6 +3339,7 @@ module Renpy
         c[k] = v
         return
       end
+      return if dunder(c, "__setitem__", [k, v])[0]
       raise ExprError, "'#{Expr.type_name(c)}' object does not support item assignment" unless c.is_a?(Array)
       i = Expr.int_arg(k)
       i += c.size if i < 0
@@ -2324,9 +3347,14 @@ module Renpy
       c[i] = v
     end
 
-    # list += list extends in place, as Python's does.
+    # list += list extends in place, as Python's does; an instance's
+    # __iadd__ (and the like) comes before its __add__.
     def self.augment(op, cur, v)
       return cur.concat(v) if op == "+" && cur.is_a?(Array) && v.is_a?(Array)
+      if cur.is_a?(PyInstance) && Expr::BIN_DUNDERS.key?(op)
+        found, r = dunder(cur, "__i#{Expr::BIN_DUNDERS[op][2..]}", [v])
+        return r if found
+      end
       Expr.binop(op, cur, v)
     end
 
@@ -2425,12 +3453,13 @@ module Renpy
     "#{dir}/save/persistent"
   end
 
-  # Whether a store name belongs in a save slot: persistent fields live in
-  # their own file; functions, modules, classes and objects have no repr to
-  # read back (an object is logged, once per name, as left out).
+  # Whether a store name belongs in a save slot (written with Expr.dump):
+  # persistent fields live in their own file; functions, modules, classes
+  # and cyclic or otherwise unsavable values have no dump to read back (one
+  # is logged, once per name, as left out).
   def self.slot_var?(name, v)
     return false if name.start_with?("persistent.") || v.is_a?(PyFunc) || v.is_a?(PyModule)
-    return true if Python.plain?(v)
+    return true if Python.savable?(v)
     @unsaved = {} if @unsaved.nil?
     unless @unsaved[name]
       @unsaved[name] = true

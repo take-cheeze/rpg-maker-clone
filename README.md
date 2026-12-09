@@ -891,10 +891,17 @@
   and slices, `x if c else y`, `lambda`, list/dict/set comprehensions and
   generator expressions, the builtins `len str int float abs min max round
   bool range list tuple set dict enumerate sum any all sorted reversed zip
-  map filter isinstance getattr`, `renpy.random.randint/choice/random` and a
-  few list/str/dict methods. Sets are lists without duplicates; class
-  instances are not written to save slots (logged). Other Python (`with`,
-  other modules and calls) is skipped with a log line. Compiled `.rpyc` scripts (loose or inside `.rpa`
+  map filter isinstance getattr divmod chr ord hex repr`,
+  `renpy.random.randint/choice/random`, common list/str/dict methods,
+  `str.format`, `%` formatting, f-strings and `[a:b:step]` slices; `del`,
+  `assert`, `nonlocal`, one-line bodies and class dunder methods
+  (comparisons, operators, `__contains__`, `__iter__` returning a list,
+  `__getitem__`, `__call__`, `__bool__`, property setters) work. Sets are
+  lists without duplicates; class instances are saved by class name and
+  attributes (two names sharing one object load as two copies; a class gone
+  at load gives None, logged). `with` runs only over a class with
+  `__enter__`/`__exit__`; other Python (other modules and calls) is skipped
+  with a log line. Compiled `.rpyc` scripts (loose or inside `.rpa`
   archives) run when there is no `.rpy` of the same name, their `transform`,
   `show ...:` ATL and `screen` blocks included; a tree where no script loads
   is refused.

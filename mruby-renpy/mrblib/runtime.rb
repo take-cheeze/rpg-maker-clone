@@ -815,7 +815,7 @@ class RenpyVN
         @shown_rel.each { |tag, rel| f.puts "shown=#{tag}:#{rel}" }
         @shown_at.each { |tag, t| f.puts "at=#{tag}:#{t}" }
         # `define`d names are rebuilt from the script at load, as Ren'Py does.
-        @store.each { |name, v| f.puts "var=#{name}:#{Renpy::Expr.repr(v)}" unless @constants[name] || !Renpy.slot_var?(name, v) }
+        @store.each { |name, v| f.puts "var=#{name}:#{Renpy::Expr.dump(v)}" unless @constants[name] || !Renpy.slot_var?(name, v) }
       end
       Renpy.save_persistent(@project.dir, @store)
       $stderr.puts "[RENPY-SAVE] slot=#{slot} pc=#{@pc}"
@@ -857,8 +857,10 @@ class RenpyVN
           $stderr.puts "[RENPY] restore sprite #{tag} failed: #{e.class}"
         end
       end
+      # A rollback snapshot ("live") holds copied values, a slot dump text.
+      memo = {}
       state["vars"].each do |name, repr|
-        @store[name] = Renpy::Expr.value(repr, {})
+        @store[name] = state["live"] ? Renpy::Python.snapshot(repr, memo, @store) : Renpy::Expr.load(repr, @store)
         @constants.delete(name)
       end
       $stderr.puts "[RENPY-RESTORE] pc=#{@pc} shown=#{@shown.keys.size} vars=#{state['vars'].size}"

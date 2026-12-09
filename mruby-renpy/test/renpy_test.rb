@@ -340,7 +340,85 @@ assert "Renpy::Python runs classes with methods, inheritance and super" do
   assert_equal [2, "big", 3], Renpy::Expr.value("[g.n, g.owner, g.cap]", st)
   assert_equal [true, false], Renpy::Expr.value("[isinstance(g, Bag), isinstance(b, Big)]", st)
   assert_nil Renpy::Expr.value("b.missing", st)
-  assert_false Renpy.slot_var?("b", st["b"])
+  assert_true Renpy.slot_var?("b", st["b"])
+  text = Renpy::Expr.dump([st["b"]])
+  assert_equal "[__pyobj__('Bag', {'owner': 'e', 'items': ['map', 'key']})]", text
+  back = Renpy::Expr.load(text, { "Bag" => st["Bag"] })[0]
+  assert_equal ["Bag", "e:map,key"], [back.cls.name, Renpy::Expr.to_str(back)]
+  assert_nil Renpy::Expr.load(text, {})[0]
+  memo = {}
+  snap = Renpy::Python.snapshot([st["b"], st["b"]], memo)
+  assert_true snap[0].equal?(snap[1]) && !snap[0].equal?(st["b"])
+  st["b"].attrs["items"].push("later")
+  assert_equal ["map", "key"], snap[0].attrs["items"]
+end
+
+assert "Renpy::Expr formats with str.format, % and f-strings" do
+  st = { "x" => 3, "y" => 2.345, "n" => "eve", "l" => [1, 2, 3, 4, 5] }
+  assert_equal ["1 and b", "aba", "hi!"],
+               Renpy::Expr.value("['{} and {}'.format(1, 'b'), '{0}{1}{0}'.format('a', 'b'), '{name}!'.format(name='hi')]", st)
+  assert_equal ["2.35", "   ab|", "-0042", "1,234,567", "ff 0xff", "25.6%"],
+               Renpy::Expr.value("['{:.2f}'.format(2.345001), '{:>5}|'.format('ab'), '{:05d}'.format(-42), " \
+                                 "'{:,}'.format(1234567), '{:x} {:#x}'.format(255, 255), '{:.1%}'.format(0.256)]", st)
+  assert_equal ["3", "eve 3", "3.50", "    a|b    |", "007%", "[1, 2]"],
+               Renpy::Expr.value("['%d' % x, '%s %s' % (n, x), '%.2f' % 3.5, '%5s|%-5s|' % ('a', 'b'), " \
+                                 "'%03d%%' % 7, '%s' % [1, 2]]", st)
+  assert_equal "3 and 2.3, 'eve', {x}", Renpy::Expr.value("f\"{x} and {y:.1f}, {n!r}, {{x}}\"", st)
+  assert_equal "x=  3", Renpy.interpolate("x=[x:>3]", st)
+end
+
+assert "Renpy::Expr reads step slices and more str, list and dict methods" do
+  st = { "l" => [1, 2, 3, 4, 5], "d" => { "a" => 1 } }
+  assert_equal [[5, 4, 3, 2, 1], [2, 4], "olleh", [5, 3]],
+               Renpy::Expr.value("[l[::-1], l[1:4:2], 'hello'[::-1], l[-1:0:-2]]", st)
+  assert_equal ["hi", 1, 3, 3, "Hello World", "Hello", "00042", true, true],
+               Renpy::Expr.value("['xxhixx'.strip('x'), 'banana'.find('an'), 'banana'.rfind('an'), " \
+                                 "'banana'.count('a'), 'hello world'.title(), 'hELLO'.capitalize(), '42'.zfill(5), " \
+                                 "'abc'.startswith(('x', 'a')), 'abc'.endswith('c')]", st)
+  assert_equal [[3, 1], [-4, 1], "A", 65, "0xff", "-0x1", "0b101"],
+               Renpy::Expr.value("[divmod(7, 2), divmod(-7, 2), chr(65), ord('A'), hex(255), hex(-1), bin(5)]", st)
+  Renpy::Python.run([[0, "d.update({'b': 2}, c=3)"], [0, "s = d.setdefault('e', 5)"], [0, "p = d.pop('a')"],
+                     [0, "l.insert(0, 9); l.reverse(); l.remove(9)"], [0, "n = l.index(3) + l.count(1)"]], st)
+  assert_equal [{ "b" => 2, "c" => 3, "e" => 5 }, 5, 1, [5, 4, 3, 2, 1], 3],
+               [st["d"], st["s"], st["p"], st["l"], st["n"]]
+end
+
+assert "Renpy::Python runs dunder methods and property setters" do
+  st = {}
+  Renpy::Python.run([[0, "class V(object):"], [4, "def __init__(self, n): self.n = n"],
+                     [4, "def __eq__(self, o): return isinstance(o, V) and self.n == o.n"],
+                     [4, "def __lt__(self, o): return self.n < o.n"],
+                     [4, "def __add__(self, o): return V(self.n + o.n)"],
+                     [4, "def __bool__(self): return self.n != 0"],
+                     [4, "def __call__(self, k): return self.n * k"],
+                     [4, "def __contains__(self, k): return k == self.n"],
+                     [4, "def __iter__(self): return list(range(self.n))"],
+                     [4, "def __getitem__(self, k): return k * 10"],
+                     [4, "@property"], [4, "def half(self): return self.n // 2"],
+                     [4, "@half.setter"], [4, "def half(self, v): self.n = v * 2"],
+                     [0, "a = V(2); c = V(5)"],
+                     [0, "r = [a == V(2), a != c, a < c, c > a, [v.n for v in sorted([c, a])], (a + c).n]"],
+                     [0, "r += [bool(V(0)), c(3), 5 in c, list(a), a[4]]"],
+                     [0, "a.half = 4"]], st)
+  assert_equal [true, true, true, true, [2, 5], 7, false, 15, true, [0, 1], 40], st["r"]
+  assert_equal 8, st["a"].attrs["n"]
+end
+
+assert "Renpy::Python runs del, assert, nonlocal, with and one-line bodies" do
+  st = {}
+  Renpy::Python.run([[0, "x = 1; y = [1, 2, 3]; d = {'a': 1, 'b': 2}"], [0, "del x, y[0], d['a']"],
+                     [0, "z = [0, 1, 2, 3, 4, 5]"], [0, "del z[::2]"],
+                     [0, "def outer():"], [4, "n = 0"], [4, "def inc():"], [8, "nonlocal n"], [8, "n += 1"],
+                     [4, "inc(); inc()"], [4, "return n"], [0, "nl = outer()"],
+                     [0, "try:"], [4, "assert False, 'boom'"], [0, "except AssertionError as e: am = str(e)"],
+                     [0, "try: q = 1 / 0"], [0, "except ZeroDivisionError as e: ea = e.args"],
+                     [0, "class Ctx:"], [4, "def __enter__(self): return 42"],
+                     [4, "def __exit__(self, t, v, tb): return True"],
+                     [0, "with Ctx() as got:"], [4, "inside = got"],
+                     [0, "if not nl: neg = 1"], [0, "else: neg = 0"]], st)
+  assert_false st.key?("x")
+  assert_equal [[2, 3], { "b" => 2 }, [1, 3, 5], 2, "boom", ["division by zero"], 42, 0],
+               [st["y"], st["d"], st["z"], st["nl"], st["am"], st["ea"], st["inside"], st["neg"]]
 end
 
 assert "Renpy::Expr reads lambdas, comprehensions and conditional expressions" do
