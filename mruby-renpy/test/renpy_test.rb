@@ -593,13 +593,16 @@ assert "Renpy::Compiled maps user statements, with and if like the .rpy parser" 
     rpyc_node("Show", "imspec" => [["eileen", "happy"], nil, "e", ["right"], nil, nil, []]),
     rpyc_node("With", "expr" => "fade", "paired" => nil),
     rpyc_node("If", "entries" => [["x", [rpyc_node("Return", {})]], ["True", [rpyc_node("Pass", {})]]]),
-    rpyc_node("Screen", {})
+    rpyc_node("Screen", {}),
+    rpyc_node("With", "expr" => "dissolve", "paired" => nil),
+    # The Return Ren'Py's parser appends to every file.
+    rpyc_node("Return", {})
   ]
   sc = Renpy::Compiled.new(nodes)
   got = sc.stmts.map { |s| [s.kind, s.indent, s.text] }
-  want = [[:window, 0, "show"], [:call_screen, 0, "pick"], [:show, 0, "eileen happy as e at right"],
-          [:with, 0, "fade"], [:if, 0, "x"], [:return, 4, nil], [:else, 0, nil],
-          [:unknown, 0, "renpy.ast.Screen statement"]]
+  want = [[:window, 0, "show"], [:call_screen, 0, "pick"], [:show, 0, "eileen happy as e at right with fade"],
+          [:if, 0, "x"], [:return, 4, nil], [:else, 0, nil],
+          [:unknown, 0, "renpy.ast.Screen statement"], [:with, 0, "dissolve"]]
   assert_equal want, got
   assert_equal 1, sc.unknowns.size
 end

@@ -903,8 +903,8 @@
   `__enter__`/`__exit__`; other Python (other modules and calls) is skipped
   with a log line. Compiled `.rpyc` scripts (loose or inside `.rpa`
   archives) run when there is no `.rpy` of the same name, their `transform`,
-  `show ...:` ATL and `screen` blocks included; a tree where no script loads
-  is refused.
+  `show ...:` ATL and `screen` blocks included (checked against files built by
+  Ren'Py 7.4 and 8.5); a tree where no script loads is refused.
   `ruby scripts/renpy/testbed_check.rb path/to/Project` parses every
   script and reports what the subset skips.
 - Saves go to `save/<n>.rpysave` in the project: slot 1 is an autosave at
