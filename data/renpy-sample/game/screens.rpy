@@ -138,3 +138,26 @@ style window:
 screen voice_prefs():
     vbox:
         textbutton "Voice settings" action [ToggleVoiceMute("eileen"), ToggleVoiceMute("eileen"), VoiceReplay(), Preference("music mute", "enable"), Preference("music mute", "disable"), Preference("self voicing", "enable"), Preference("self voicing", "disable"), Preference("high contrast text", "enable"), Preference("high contrast text", "disable"), Preference("show empty window", "hide"), Preference("show empty window", "show"), Return()]
+
+# renpy.input(screen="code_input") types into this screen; the probe has no
+# text entry, so it only logs that the screen was picked.
+screen code_input(prompt):
+    modal True
+    frame:
+        xalign 0.5
+        yalign 0.5
+        has vbox
+        text prompt
+        input length 6
+
+# MainMenu()/Quit() ask through this screen (the probe answers No).
+screen confirm(message, yes_action, no_action):
+    modal True
+    key "game_menu" action no_action
+    frame:
+        xalign 0.5
+        yalign 0.5
+        has vbox
+        text message
+        textbutton "Yes" action yes_action
+        textbutton "No" action no_action

@@ -11,6 +11,13 @@ module Renpy
   AFM_BONUS = 25
   AFM_TIME = 15
 
+  # A python call running MainMenu or Quit -- `MainMenu(...)()`,
+  # `renpy.run(Quit(...))` -- as [name, argument sources], else nil.
+  def self.menu_action_call(text)
+    m = text.match(/\A(MainMenu|Quit)\((.*)\)\(\)\z/m) || text.match(/\Arenpy\.run\(\s*(MainMenu|Quit)\((.*)\)\s*\)\z/m)
+    m.nil? ? nil : [m[1], split_args(m[2])]
+  end
+
   # Frames (60 a second) auto-forward waits on a line at afm_time seconds;
   # tags and markers do not count as characters.
   def self.auto_forward_frames(text, time = AFM_TIME)
@@ -122,6 +129,12 @@ class RenpyVN
       @seen = nil
       # renpy.input's open entry: [prompt, Renpy::TextEntry, window].
       @text_input = nil
+      # The open yes/no prompt (ask_confirm) and the ctc shown (sync_ctc).
+      @confirm = nil
+      @ctc_key = nil
+      @ctc_view = nil
+      @ctc_spr = nil
+      @shown_page = nil
       init_audio
     end
 
@@ -333,6 +346,7 @@ class RenpyVN
     # of the current stage with a speed.
     def begin_reveal(page)
       @reveal_page = page
+      @shown_page = page
       @reveal_t = 0
       @reveal_n = -1
       draw_reveal
@@ -374,6 +388,294 @@ class RenpyVN
     def reveal_done
       @reveal_page = nil
       finish_say(true) if @waiting && nowait_due?
+    end
+
+    CTC_Z = 160
+
+    # The click-to-continue indicator follows the line each frame: up once
+    # the shown page or stage is typed out and waits for a click, gone
+    # otherwise. The game's `screen ctc` (Ren'Py shows it whenever it
+    # exists) takes the Character's ctc as its argument.
+    def sync_ctc
+      key = ctc_wanted
+      return if key == @ctc_key
+      hide_ctc
+      @ctc_key = key
+      return if key.nil?
+      kind = key[0]
+      spec = ctc_spec(@say_ch || {}, kind)
+      sc = @project.screens["ctc"]
+      if !sc.nil?
+        args = spec.nil? || spec[0] != :image ? [] : [spec[1]]
+        @ctc_view = ScreenView.new(@project, sc, @store, false, [args, {}])
+        @ctc_view.z = CTC_Z
+        @ctc_view.refresh(@store)
+        $stderr.puts "[RENPY-CTC] #{kind}: the game's ctc screen#{args.empty? ? '' : " (#{args[0]})"}"
+      elsif !spec.nil?
+        show_ctc_sprite(spec, kind)
+      end
+    end
+
+    # [kind, stage, page, line] while a fully shown line waits for a click,
+    # else nil. kind: :last at the line's end, :timed at a {w=N}/{p=N},
+    # :pause at any other stop.
+    def ctc_wanted
+      return nil if !@waiting || revealing? || @say_stages.nil? || !@choices_win.nil? || !@screen_call.nil?
+      return nil if @pausing || !@picker.nil? || !@text_input.nil? || !@confirm.nil?
+      wait = @say_stages[@say_stage][1]
+      more_pages = !@say_pages.nil? && @say_page + 1 < @say_pages.size
+      kind = if more_pages || @say_stage + 1 < @say_stages.size
+               wait.is_a?(Array) && !wait[1].nil? && !more_pages ? :timed : :pause
+             else
+               :last
+             end
+      [kind, @say_stage, @say_page, @last_say.object_id]
+    end
+
+    # Ren'Py's pick: ctc at the end, ctc_timedpause (else ctc_pause) at a
+    # timed stop, ctc_pause at a click stop.
+    def ctc_spec(ch, kind)
+      case kind
+      when :last then ch[:ctc]
+      when :timed then ch[:ctc_timedpause] || ch[:ctc_pause]
+      else ch[:ctc_pause]
+      end
+    end
+
+    def hide_ctc
+      @ctc_view.dispose unless @ctc_view.nil?
+      @ctc_view = nil
+      @ctc_spr.visible = false unless @ctc_spr.nil?
+    end
+
+    # The indicator as a sprite: an image, or Text("...") drawn in the
+    # dialogue font. ctc_position "fixed" sits it at the window's bottom
+    # right; "nestled" right after the text, on a new row when the row is
+    # full; "nestled-close" stays on the last row.
+    def show_ctc_sprite(spec, kind)
+      b = ctc_bitmap(spec)
+      return if b.nil?
+      @ctc_spr ||= RGSS::Sprite.new(@viewport)
+      @ctc_spr.bitmap = b
+      @ctc_spr.z = CTC_Z
+      pos = @say_ch[:ctc_position] || "nestled"
+      unless %w[nestled nestled-close fixed].include?(pos)
+        $stderr.puts "[RENPY-CTC] ctc_position #{pos.inspect}: not supported; nestled"
+        pos = "nestled"
+      end
+      x, y = pos == "fixed" || @reveal_mode != :say ? ctc_fixed_at(b) : ctc_nestled_at(b, pos == "nestled-close")
+      @ctc_spr.x = x
+      @ctc_spr.y = y
+      @ctc_spr.visible = true
+      $stderr.puts "[RENPY-CTC] #{kind} #{spec[0]} #{spec[1].inspect} #{pos} at #{x},#{y}"
+    end
+
+    def ctc_bitmap(spec)
+      @ctc_bitmaps ||= {}
+      return @ctc_bitmaps[spec] if @ctc_bitmaps.key?(spec)
+      if spec[0] == :text
+        probe = RGSS::Bitmap.new(1, 1)
+        apply_style(probe.font, {}, say_what_color(@say_ch))
+        sz = probe.text_size(spec[1])
+        b = RGSS::Bitmap.new([sz.width, 1].max, row_h)
+        apply_style(b.font, {}, say_what_color(@say_ch))
+        b.draw_text(0, 0, b.width, b.height, spec[1])
+        probe.dispose
+        RGSS::Font.default_path = @base_font
+      else
+        got = image_bitmap(spec[1], "ctc")
+        b = got.nil? ? nil : got[0]
+      end
+      @ctc_bitmaps[spec] = b
+    end
+
+    # Bottom right inside the say window (the screen's, off the say window).
+    def ctc_fixed_at(b)
+      if @reveal_mode == :say
+        [@say.x + @say.width - 16 - b.width, @say.y + @say.height - 16 - b.height]
+      else
+        [RGSS::Graphics.width - 16 - b.width, RGSS::Graphics.height - 16 - b.height]
+      end
+    end
+
+    # Just past the last character of the shown page.
+    def ctc_nestled_at(b, close)
+      page = @shown_page || []
+      ox, oy, w, align = say_text_origin
+      rh = row_h
+      row = page.empty? ? [] : page.last
+      c = @say.contents
+      rw = 0
+      row.each do |run|
+        apply_style(c.font, run[1], say_what_color(@say_ch))
+        rw += c.text_size(run[0]).width
+      end
+      RGSS::Font.default_path = @base_font
+      cx = ox + (align == 1 ? (w - rw) / 2 : (align == 2 ? w - rw : 0)) + rw
+      cy = oy + [page.size - 1, 0].max * rh
+      if !close && rw + b.width > w
+        cx = ox
+        cy += rh
+      end
+      [@say.x + 16 + cx, @say.y + 16 + cy + (rh - b.height) / 2]
+    end
+
+    # Where draw_say_page puts the dialogue rows in the window contents:
+    # [x, y, width, align].
+    def say_text_origin
+      unless @say_geo.nil?
+        wx, wy, wit = @say_geo[:what]
+        return [wx, wy, wit.w, @say_geo[:align] || 0]
+      end
+      who = @say_ch[:name]
+      [8, who.nil? || who.empty? ? 8 : 8 + row_h + 2, @say.contents.width - 16, 0]
+    end
+
+    # ---- Yes/no confirm (Ren'Py's layout.yesno_screen): the game's
+    # `screen confirm(message, yes_action, no_action)`, else a built-in box.
+
+    # Whether an action's confirm= (args: its argument sources) asks;
+    # MainMenu and Quit ask by default in a game.
+    def action_confirm?(args, scope)
+      (args || []).each do |a|
+        m = a.match(/\Aconfirm\s*=\s*(.*)\z/m)
+        next if m.nil?
+        v = Renpy::Expr.value(m[1], scope)
+        return v.nil? || Renpy::Expr.truthy?(v)
+      end
+      true
+    end
+
+    # Asks layout.<what>; on_yes / on_no run on the answer. Returns whether
+    # the prompt is up (the headless probe answers No at once).
+    def ask_confirm(what, on_yes, on_no = nil)
+      msg = Renpy::Expr.to_str(Renpy::Expr.lookup("layout.#{what}", @store))
+      $stderr.puts "[RENPY-CONFIRM] layout.#{what}: #{msg.inspect}"
+      if @probe
+        # Not on_no: the caller goes on as if no prompt had been up.
+        shown = @project.screens.key?("confirm") ? "the game's confirm screen" : "the built-in prompt"
+        $stderr.puts "[RENPY-CONFIRM] probe answers No (#{shown})"
+        return false
+      end
+      view = confirm_screen_view(msg)
+      @confirm = { view: view, yes: on_yes, no: on_no, msg: msg, pick: 1, win: nil }
+      draw_confirm if view.nil?
+      true
+    end
+
+    def confirm_screen_view(msg)
+      sc = @project.screens["confirm"]
+      return nil if sc.nil?
+      probs = Renpy.screen_problems(sc, @project.screens)
+      unless probs.empty?
+        $stderr.puts "[RENPY-CONFIRM] confirm screen not drawable (#{probs.join(', ')}); built-in prompt"
+        return nil
+      end
+      kw = { "message" => msg, "yes_action" => Renpy::ScreenAction.new("Return(True)"),
+             "no_action" => Renpy::ScreenAction.new("Return(False)") }
+      view = ScreenView.new(@project, sc, @store, true, [[], kw], lambda { |src| PlayScene.runs?(src) })
+      view.z = HISTORY_Z + 10
+      view.refresh(@store)
+      $stderr.puts "[RENPY-CONFIRM] the game's confirm screen"
+      view
+    end
+
+    # The built-in prompt: the message, then Yes and No; the cursor starts
+    # on No so a stray confirm does not leave the game.
+    def draw_confirm
+      c = @confirm
+      lines = c[:msg].split("\n")
+      if c[:win].nil?
+        w = RGSS::Graphics.width * 2 / 3
+        h = ROW_H * (lines.size + 1) + 48
+        c[:win] = RenpyVN.text_window((RGSS::Graphics.width - w) / 2, (RGSS::Graphics.height - h) / 2, w, h)
+        c[:win].z = HISTORY_Z + 10
+      end
+      b = c[:win].contents
+      b.clear
+      b.font.color = RGSS::Color.new(255, 255, 255, 255)
+      lines.each_with_index { |l, i| b.draw_text(0, i * ROW_H, b.width, ROW_H, l, 1) }
+      y = lines.size * ROW_H + 8
+      half = b.width / 2
+      b.fill_rect(c[:pick] * half + 8, y, half - 16, ROW_H, RGSS::Color.new(80, 80, 160, 200))
+      b.draw_text(0, y, half, ROW_H, "Yes", 1)
+      b.draw_text(half, y, half, ROW_H, "No", 1)
+    end
+
+    def update_confirm
+      c = @confirm
+      ans = nil
+      if c[:view].nil?
+        if RGSS::Input.trigger?(RGSS::Input::LEFT) || RGSS::Input.trigger?(RGSS::Input::RIGHT) ||
+           RGSS::Input.trigger?(RGSS::Input::UP) || RGSS::Input.trigger?(RGSS::Input::DOWN)
+          c[:pick] = 1 - c[:pick]
+          draw_confirm
+        elsif RGSS::Input.trigger?(RGSS::Input::C)
+          ans = c[:pick] == 0
+        elsif RGSS::Input.trigger?(RGSS::Input::B)
+          ans = false
+        end
+      else
+        it = c[:view].update
+        if !it.nil? && !it.action.nil?
+          name, args = Renpy.screen_actions(it.action).last
+          ans = name == "Return" && !args.nil? && !args.empty? && Renpy::Expr.truthy?(Renpy::Expr.value(args[0], it.scope))
+        elsif RGSS::Input.trigger?(RGSS::Input::B)
+          ans = false
+        end
+      end
+      return if ans.nil?
+      c[:view].dispose unless c[:view].nil?
+      c[:win].dispose unless c[:win].nil?
+      @confirm = nil
+      $stderr.puts "[RENPY-CONFIRM] #{ans ? 'Yes' : 'No'}"
+      act = ans ? c[:yes] : c[:no]
+      act.call unless act.nil?
+    end
+
+    # MainMenu(): back to the title, after a Yes when it confirms.
+    def main_menu_action(args, scope)
+      leave = lambda do
+        drop_python("MainMenu()")
+        leave_to_menu("MainMenu()")
+      end
+      if action_confirm?(args, scope)
+        ask_confirm("MAIN_MENU", leave)
+      else
+        leave.call
+      end
+    end
+
+    # MainMenu(...)() / Quit(...)() / renpy.run(either) in a python block:
+    # the block waits on the prompt and goes on past a No. True while it
+    # waits.
+    def python_menu_action(act, text, scope)
+      name, args = act
+      quit = name == "Quit"
+      unless action_confirm?(args, scope)
+        exit if quit
+        @py_leave = [:restart, text]
+        return true
+      end
+      yes = lambda do
+        exit if quit
+        drop_python(text)
+        leave_to_menu(text)
+      end
+      no = lambda do
+        @py_result = false
+        advance
+      end
+      ask_confirm(quit ? "QUIT" : "MAIN_MENU", yes, no)
+    end
+
+    # Quit(): the run ends, after a Yes when it confirms.
+    def quit_action(args, scope)
+      if action_confirm?(args, scope)
+        ask_confirm("QUIT", lambda { exit })
+      else
+        exit
+      end
     end
 
     # The last stage is shown, ends in {nw} and is typed out.
@@ -458,10 +760,13 @@ class RenpyVN
     # nothing, so it keeps the default and its run stays fixed. with_none:
     # the `with None` that follows the input (input_with_none).
     def open_text_input(prompt, entry, pixel_width = nil, with_none = true)
+      sc = input_screen(entry)
       if @probe || !RGSS::Input.text_host?
+        $stderr.puts "[RENPY-INPUT] no text entry here; screen #{sc.name} not shown" unless sc.nil?
         input_with_none(with_none)
         return false
       end
+      return open_input_screen(sc, prompt, entry, with_none) unless sc.nil?
       w = RGSS::Graphics.width * 2 / 3
       h = ROW_H * (entry.multiline? ? TEXT_INPUT_ROWS + 1 : 2) + 40
       win = RenpyVN.text_window((RGSS::Graphics.width - w) / 2, (RGSS::Graphics.height - h) / 2, w, h)
@@ -476,7 +781,55 @@ class RenpyVN
       true
     end
 
+    # renpy.input's screen: screen= when given, else the game's `input`;
+    # nil (the built-in box) when the game has neither or cannot draw it.
+    def input_screen(entry)
+      name = entry.screen || "input"
+      sc = @project.screens[name]
+      if sc.nil?
+        $stderr.puts "[RENPY-INPUT] screen=#{name.inspect}: no such screen; the built-in entry box stands in" unless entry.screen.nil?
+        return nil
+      end
+      probs = Renpy.screen_problems(sc, @project.screens)
+      unless probs.empty?
+        $stderr.puts "[RENPY-INPUT] screen #{name}: not drawable (#{probs.join(', ')}); the built-in entry box stands in"
+        return nil
+      end
+      $stderr.puts "[RENPY-INPUT] screen #{name}: the game's input screen"
+      sc
+    end
+
+    # The input screen, modal, given prompt=; its value-less inputs start
+    # at the default and Enter's Return(text) is what renpy.input returns.
+    def open_input_screen(sc, prompt, entry, with_none)
+      view = ScreenView.new(@project, sc, @store, true, [[], { "prompt" => prompt }], lambda { |src| PlayScene.runs?(src) })
+      view.z = HISTORY_Z
+      view.seed_inputs(entry.text)
+      @text_input = [prompt, entry, nil, with_none, view]
+      $stderr.puts "[RENPY-INPUT] #{prompt.inspect}: typing in screen #{sc.name}, default #{entry.text.inspect}"
+      true
+    end
+
+    def update_input_screen
+      _prompt, entry, _win, with_none, view = @text_input
+      it = view.update
+      return if it.nil? || it.action.nil?
+      name, args = Renpy.screen_actions(it.action).last
+      unless name == "Return" && !args.nil? && !args.empty?
+        run_screen_item(it, view)
+        view.refresh(@store)
+        return
+      end
+      entry.text = Renpy::Expr.to_str(Renpy::Expr.value(args[0], it.scope))
+      view.dispose
+      @text_input = nil
+      $stderr.puts "[RENPY-INPUT] entered #{entry.text.inspect}"
+      input_with_none(with_none)
+      advance
+    end
+
     def update_text_input
+      return update_input_screen unless @text_input[4].nil?
       _prompt, entry, win = @text_input
       moved = false
       RenpyVN.caret_keys(entry.multiline?).each { |k| moved = true if entry.key(k) }

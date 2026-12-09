@@ -6,6 +6,9 @@ define e = Character("Eileen", color="#c8ffc8", image="eileen")
 define s = Character("Sam", kind=nvl, color="#ffc8c8")
 define p = Character("[player]", color="#c8c8ff")
 define hero = Character("hero_name", dynamic=True)
+define n = Character("Nia", ctc="ctc_arrow", ctc_pause=Text("..."), ctc_position="fixed")
+define ne = Character("Nell", ctc=Text(">>"), ctc_position="nestled-close")
+image ctc_arrow = Transform("images/eileen happy.png", zoom=0.5)
 define max_visits = 3
 define slowdissolve = Dissolve(1.0)
 define config.voice_filename_format = "audio/{filename}.wav"
@@ -223,6 +226,7 @@ label start:
         hail()
     call drift
     call cast
+    call speakers
     pause
     window hide
     window auto
@@ -355,3 +359,18 @@ label aside(how):
 translate french strings:
     old "You went left."
     new "Vous etes alle a gauche."
+
+# Speakers as expressions, [ ] fields with nested brackets, flags and format
+# specs, click-to-continue indicators, a confirmed MainMenu and a custom
+# renpy.input screen.
+label speakers:
+    $ crew = [e, n]
+    $ kit = {"pet": "cat", "toys": ["ball", "rope"]}
+    store.e "Last toy [kit['toys'][-1]], pet [kit['pet']!u], [gold / 3.0:.2f] each, [[kept]."
+    crew[1] "Said through a list,{w} with a ctc at the pause."
+    crew[0] sad "A list speaker with an attribute."
+    ne "Nestled close."
+    $ renpy.run(MainMenu(confirm=True))
+    $ code = renpy.input("Code?", default="abc", screen="code_input")
+    e "Code [code!q]."
+    return

@@ -777,6 +777,39 @@ assert "Renpy.interpolate substitutes [var] before text tags" do
   assert_equal "x[name]", Renpy.expand_text(Renpy.interpolate("x\\[name]", st))[0][0]
 end
 
+assert "Renpy.interpolate reads whole expressions, flags and format specs" do
+  st = { "facts" => [1, "two", 2.5], "d" => { "k" => "v", "a:b" => "c" }, "name" => "eve", "s" => "{b}", "t" => "[name]" }
+  assert_equal "2.5", Renpy.interpolate("[facts[-1]]", st)
+  assert_equal "v c", Renpy.interpolate("[d['k']] [d['a:b']]", st)
+  assert_equal "Eve EVE eve", Renpy.interpolate("[name!c] [name!u] [name!t]", st)
+  assert_equal "{{b}", Renpy.interpolate("[s!q]", st)
+  assert_equal "eve", Renpy.interpolate("[t!i]", st)
+  assert_equal "2.50|  'eve'", Renpy.interpolate("[facts[2]:.2f]|[name!r:>7]", st)
+  assert_equal "True", Renpy.interpolate("[len(facts) != 2]", st)
+  assert_equal "name='eve'", Renpy.interpolate("[name=]", st)
+end
+
+assert "Renpy.say_attributes takes an expression speaker" do
+  assert_equal ["store.e", "hi", nil], Renpy.say_attributes('store.e "hi"')
+  assert_equal ["cast[0]", "hi", [["happy"], [], nil]], Renpy.say_attributes('cast[0] happy "hi"')
+  assert_equal ["e.copy()", "hi", [[], ["sad"], "dissolve"]], Renpy.say_attributes('e.copy() @ sad "hi" with dissolve')
+  assert_equal ["d['a b']", "hi", nil], Renpy.say_attributes("d['a b'] \"hi\"")
+  assert_nil Renpy.say_attributes('show eileen "x"')
+  assert_nil Renpy.say_attributes('call f("x")')
+  assert_true Renpy.expr_who?("cast[0]")
+  assert_false Renpy.expr_who?("e")
+  assert_false Renpy.expr_who?('"Name"')
+end
+
+assert "Renpy.ctc_of and menu_action_call" do
+  assert_equal [:image, "arrow"], Renpy.ctc_of('"arrow"')
+  assert_equal [:text, "a, b"], Renpy.ctc_of('Text("a, b", size=10)')
+  assert_nil Renpy.ctc_of("None")
+  assert_equal ["Quit", ["confirm=True"]], Renpy.menu_action_call("renpy.run(Quit(confirm=True))")
+  assert_equal ["MainMenu", []], Renpy.menu_action_call("MainMenu()()")
+  assert_nil Renpy.menu_action_call("renpy.full_restart()")
+end
+
 # ---- Archive ----------------------------------------------------------------
 # The unpickler is pure (bytes in, value out), so it is testable without zlib;
 # the full header + index + member read is covered by

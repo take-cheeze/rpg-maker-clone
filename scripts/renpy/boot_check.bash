@@ -52,7 +52,7 @@ run_engine() {
     "--server-args=-screen 0 640x480x24" \
     "$BIN" --test_play "$@" --timeout_ms="$TIMEOUT_MS" \
     --game_dir "$BED" 2>&1)" || RC=$?
-  echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-AT|RENPY-ATL|RENPY-WRAP|RENPY-OVERFLOW|RENPY-HIDE|RENPY-WITH|RENPY-MOVE|RENPY-SAVE|RENPY-CONTINUE|RENPY-LOAD|RENPY-SLOTS|RENPY-RESTORE|RENPY-NVL|RENPY-IF|RENPY-WHILE|RENPY-VAR|RENPY-PY|RENPY-PERSISTENT|RENPY-SPEAKER|RENPY-SCREEN|RENPY-PAUSE|RENPY-WINDOW|RENPY-TEXT|RENPY-IMAGE|RENPY-LABEL|RENPY-CALL|RENPY-MENU|RENPY-SIDE|RENPY-CPS|RENPY-INPUT|RENPY-WHEEL|RENPY-STYLE|RENPY-AUDIO|RENPY-ATTR|RENPY-ANIM|RENPY-PREFS|RENPY-LAYER|RENPY-JUMP' || true
+  echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-AT|RENPY-ATL|RENPY-WRAP|RENPY-OVERFLOW|RENPY-HIDE|RENPY-WITH|RENPY-MOVE|RENPY-SAVE|RENPY-CONTINUE|RENPY-LOAD|RENPY-SLOTS|RENPY-RESTORE|RENPY-NVL|RENPY-IF|RENPY-WHILE|RENPY-VAR|RENPY-PY|RENPY-PERSISTENT|RENPY-SPEAKER|RENPY-SCREEN|RENPY-PAUSE|RENPY-WINDOW|RENPY-TEXT|RENPY-IMAGE|RENPY-LABEL|RENPY-CALL|RENPY-MENU|RENPY-SIDE|RENPY-CPS|RENPY-INPUT|RENPY-WHEEL|RENPY-STYLE|RENPY-AUDIO|RENPY-ATTR|RENPY-ANIM|RENPY-PREFS|RENPY-LAYER|RENPY-JUMP|RENPY-CTC|RENPY-CONFIRM' || true
 }
 
 if [ "$MODE" = "continue" ]; then
@@ -242,6 +242,18 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -qF "[RENPY-INPUT] renpy.input('Password?'): no text entry; returns 'hunter2'" || { echo "boot_check: masked renpy.input default not returned; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-INPUT] renpy.input copypaste: no clipboard; ignored' || { echo "boot_check: renpy.input copypaste not logged; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: input: shows "cat"; typing edits it' || { echo "boot_check: DictInputValue input not shown; full output:"; echo "$OUT"; exit 1; }
+  # label speakers: expression speakers, [ ] fields with nested brackets,
+  # flags and format specs, ctc indicators, a confirmed MainMenu (the probe
+  # answers No) and renpy.input through the game's screen.
+  echo "$OUT" | grep -qF '[RENPY-SPEAKER] expression store.e -> "Eileen" kind=adv' || { echo "boot_check: store.e speaker not resolved; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Eileen: Last toy rope, pet CAT, 3.33 each, [kept].' || { echo "boot_check: nested interpolation not applied; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-SPEAKER] expression crew[1] -> "Nia" kind=adv' || { echo "boot_check: list speaker not resolved; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-CTC] pause text "..." fixed at' || { echo "boot_check: ctc_pause not drawn; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-CTC] last image "ctc_arrow" fixed at' || { echo "boot_check: ctc image not drawn; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-CTC] last text ">>" nestled-close at' || { echo "boot_check: nestled ctc not drawn; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF "[RENPY-CONFIRM] probe answers No (the game's confirm screen)" || { echo "boot_check: MainMenu confirm not asked; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF "[RENPY-INPUT] screen code_input: the game's input screen" || { echo "boot_check: renpy.input screen= not used; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Eileen: Code abc.' || { echo "boot_check: renpy.input default lost; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: input copypaste: no clipboard; ignored' || { echo "boot_check: input copypaste not logged; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: input: Left/Right, Home and End move the caret, Delete removes the character after it; no word jumps' || { echo "boot_check: input caret keys not logged; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: on "show"' || { echo "boot_check: on show not run; full output:"; echo "$OUT"; exit 1; }

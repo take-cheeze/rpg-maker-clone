@@ -886,7 +886,10 @@
   `break`/`continue`, `def` with defaults, `*args`/`**kwargs` and `return`,
   `class` with methods and single inheritance, `try`/`except`/`finally` and
   `raise`, `import random [as r]`), `if`/`elif`/`else`, `while`,
-  conditional menu choices and `[var]` in dialogue; `persistent.*` fields
+  conditional menu choices and `[expr]` in dialogue, captions, screen text
+  and names (nested brackets, `!r!s!t!i!q!u!l!c`, `:format`, `[[`); a say's
+  speaker may be an expression (`store.e`, `cast[0] happy "..."`);
+  `persistent.*` fields
   are kept in `save/persistent`. Expressions take lists, dicts, subscripts
   and slices, `x if c else y`, `lambda`, list/dict/set comprehensions and
   generator expressions, the builtins `len str int float abs min max round
@@ -996,7 +999,13 @@
   Variable/ScreenVariable/Field/Dict `InputValue`s, `changed`; no word jumps
   or clipboard) once the backend delivers it; no backend does yet,
   so `renpy.input()` returns its default, as does the headless choice probe;
-  its `with_none` (else `config.implicit_with_none`) runs the `with None` after it. The mouse
+  its `with_none` (else `config.implicit_with_none`) runs the `with None` after it,
+  and its `screen=` (else the game's `input`) is used when the game defines it.
+  `MainMenu()`/`Quit()` ask yes/no (`layout.MAIN_MENU`/`QUIT`) through the
+  game's `confirm` screen or a built-in prompt unless `confirm=False`. A
+  Character's `ctc`/`ctc_pause`/`ctc_timedpause` (an image name or `Text()`,
+  `ctc_position` nestled/nestled-close/fixed) or the game's `ctc` screen
+  shows once a line waits for a click. The mouse
   hovers and clicks screen buttons, menu rows and save slots, and a click
   advances dialogue.
   The game's own `main_menu` (`Start()`/`Start("label")`, `ShowMenu("load")`,
