@@ -26,13 +26,17 @@ mkdir -p "$wio_out/lib" "$wio_out/include" "$work/gen_lcf" "$work/gen_rgss"
 
 CC="${CC_ARM:-arm-none-eabi-gcc}"
 CXX="${CXX_ARM:-arm-none-eabi-g++}"
-AR="${AR_ARM:-arm-none-eabi-ar}"
+AR="${AR_ARM:-arm-none-eabi-gcc-ar}"
 WORLD_CC="${MRBBC_WORLD_CC:-clang}"
 # A nix-wrapped clang adds host hardening flags the ARM target rejects; use the compiler it wraps.
 orig_cc="$(dirname "$(command -v "$WORLD_CC")")/../nix-support/orig-cc"
 [ -z "${MRBBC_WORLD_CC:-}" ] && [ -f "$orig_cc" ] && WORLD_CC="$(cat "$orig_cc")/bin/clang"
 CPU="-mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16"
-COMMON_FLAGS="$CPU -Os -ffunction-sections -fdata-sections -DMRBBC_VALUE=4 -DMRBBC_GC_CONSERVATIVE=1 -DSTBI_NO_THREAD_LOCALS -DWIO_TERMINAL -DARDUINO=10812 -DARDUINO_ARCH_SAMD -DF_CPU=120000000L -D__SAMD51P19A__ -D__SAMD51__ -D__FPU_PRESENT -DARM_MATH_CM4 -DARDUINO_WIO_TERMINAL"
+# The gcc objects take the C++ firmware's flags (build_config.rb): LTO with the app (app/wio/lto_link.py; WIO_LTO=0 turns
+# both off), so their archive goes through gcc-ar.
+LTO=-flto
+[ "${WIO_LTO:-1}" = 0 ] && LTO=
+COMMON_FLAGS="$CPU -Os $LTO -fmerge-all-constants -ffunction-sections -fdata-sections -DMRBBC_VALUE=4 -DMRBBC_GC_CONSERVATIVE=1 -DSTBI_NO_THREAD_LOCALS -DWIO_TERMINAL -DARDUINO=10812 -DARDUINO_ARCH_SAMD -DF_CPU=120000000L -D__SAMD51P19A__ -D__SAMD51__ -D__FPU_PRESENT -DARM_MATH_CM4 -DARDUINO_WIO_TERMINAL"
 
 # 1. Host mrbc (use MRBC, existing build-wio host mrbc, or mrbc_rb on Ruby >= 3.4).
 mrbc="${MRBC:-$build_dir/host/bin/mrbc}"
@@ -201,7 +205,7 @@ fi
 OBJS=("$work/mrbrt.o" "$work/mruby_c.o" "$work/mrbbc_wio_init.o" "$work/world.o")
 for f in "${CXX_SRCS[@]}"; do
   obj="$work/$(basename "${f%.*}").o"
-  $CXX $COMMON_FLAGS -std=gnu++17 "${INC[@]}" -c "$f" -o "$obj"
+  $CXX $COMMON_FLAGS -std=gnu++17 -fno-rtti -fno-threadsafe-statics "${INC[@]}" -c "$f" -o "$obj"
   OBJS+=("$obj")
 done
 
