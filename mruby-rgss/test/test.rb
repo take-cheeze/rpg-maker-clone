@@ -2040,13 +2040,13 @@ end
 #
 # Unlike the RPG2000/XP/VX/Ace archive above, an MV/MZ project with "Encrypt
 # Audio" ticked never packs its Audio/ tree -- each file sits loose on disk,
-# individually obfuscated (scripts/gen/mz-encrypted.py's own `encrypt`, which
+# individually obfuscated (scripts/gen/mz-encrypted.rb's own `encrypt`, which
 # this mirrors) and renamed with a trailing `.ogg_`/`.m4a_` (MZ) or
 # `.rpgmvo`/`.rpgmvm` (MV). Found missing against a real downloaded MZ release
 # (EgoicAnswers) whose every BGM/SE logged "no BGM/SE found" despite the file
 # being right there -- see mruby-mvjs/mrblib/mv.rb's
 # #maybe_enable_audio_decryption for the boot-time wiring this backs.
-assert "RGSS::Audio.decrypt_mv_asset reverses gen-mz-encrypted.py's own scheme" do
+assert "RGSS::Audio.decrypt_mv_asset reverses mz-encrypted.rb's own scheme" do
   # Independently produced by that script's own `encrypt()` for the plaintext
   # below and a fixed key, not round-tripped through this method itself --
   # this checks the reverse of a real reference encoding, not just internal

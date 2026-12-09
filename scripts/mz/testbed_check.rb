@@ -23,7 +23,7 @@
 #
 # Both are invisible to a JSON-shape check and fatal (or silently wrong) at run
 # time, which is what makes this worth running. It is the blocking guard for the
-# committed `data/mz-sample` (authored by scripts/gen/mz-sample.py) ahead of the
+# committed `data/mz-sample` (authored by scripts/gen/mz-sample.rb) ahead of the
 # non-blocking native MZ smoke, and it is equally useful pointed at a real,
 # user-supplied MZ project.
 #

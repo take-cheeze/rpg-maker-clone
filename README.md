@@ -531,7 +531,7 @@
   `mruby-mvjs/test/gl_test.rb`
 - The MZ engine is not redistributable (unlike MV's MIT corescript), so
   `data/mz-sample` commits only an authored database and art —
-  `scripts/gen/mz-sample.py` writes both — and
+  `scripts/gen/mz-sample.rb` writes both — and
   `scripts/download/mz-corescript.bash` fetches the engine at build time.
   `scripts/mz/boot_check.bash` boots that bed headlessly and asserts what the
   requested `MZ_MODE` claims — `play` (the default: the map is reached and a held
@@ -2431,7 +2431,7 @@ part that explains it). Nothing else is collected.
 - The patches ride in their own `timidity*.data` packages rather than the
   runtime's `index.data`, split to keep every published file under Cloudflare
   Pages' 25 MiB per-file limit so PR previews can deploy
-  (`scripts/pack-timidity-data.py`, ADR 0031). Serving the page means serving
+  (`scripts/pack-timidity-data.rb`, ADR 0031). Serving the page means serving
   `timidity.js` and those packages alongside `index.*`
 - **More resilient audio timing in the browser.** Unlike the desktop build,
   where SDL_mixer mixes on a real OS audio thread (see "Profiling" above and

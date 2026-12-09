@@ -242,7 +242,7 @@ SCENE_CHANGE_MIN = 50.0
 # The animation plays centred on the player, who stands mid-screen, so the burst
 # lands inside the middle 30% of each axis. Measured: 36.2% of that box changes
 # (a disc of radius 72 in it), and it is the same 36.2% run after run because
-# the bed's cells are equal-area — see gen-mz-sample.py's gen_animation.
+# the bed's cells are equal-area — see mz-sample.rb's gen_animation.
 ANIM_BOX_MIN_F = 0.35
 ANIM_BOX_MAX_F = 0.65
 ANIM_BOX_MIN = 15.0

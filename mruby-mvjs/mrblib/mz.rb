@@ -116,7 +116,7 @@ class MZ
 
   # Where the transfer probe sends the player, and how long it waits for the
   # destination to load (see #maybe_transfer_test). Map 2 and the tile are the
-  # bed's (scripts/gen/mz-sample.py); the wait covers the fade out, the scene
+  # bed's (scripts/gen/mz-sample.rb); the wait covers the fade out, the scene
   # re-creation, `DataManager.loadMapData` and the fade back in, all at
   # software-GL speed.
   TRANSFER_MAP_ID = 2
@@ -833,7 +833,7 @@ class MZ
     # changed; it does not prove the new map's data was fetched or that its
     # events were set up. The bed's second map runs a parallel event writing
     # variable 2, which only ever becomes non-zero if the arriving map really
-    # loaded and its interpreter is running — see scripts/gen/mz-sample.py.
+    # loaded and its interpreter is running — see scripts/gen/mz-sample.rb.
     def transfer_state_js
       "(function(){ var m = (typeof $gameMap !== 'undefined' && $gameMap) ? " \
       "$gameMap.mapId() : -1; " \
@@ -2445,8 +2445,8 @@ class MZ
   # chain — AudioManager -> the bridge's op queue -> #pump_audio -> RGSS::Audio
   # -> the SDL mixer — rather than only that the bridge is installed. The sample
   # ships an authored `audio/se/Beep.ogg` for exactly this (named `.ogg` so
-  # scripts/gen/mz-encrypted.py's own encryption sweep picks it up too --
-  # see scripts/gen/mz-sample.py's comment on that asset). One-shot; a no-op
+  # scripts/gen/mz-encrypted.rb's own encryption sweep picks it up too --
+  # see scripts/gen/mz-sample.rb's comment on that asset). One-shot; a no-op
   # during normal play. Mirrors MV#maybe_audio_test.
   def maybe_audio_test
     return if @audio_test_done

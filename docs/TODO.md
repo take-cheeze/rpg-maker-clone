@@ -35233,7 +35233,7 @@ Full design and rationale: `docs/adr/0004-javascript-maker-mv-quickjs.md`.
           `lineWidth`-thick bars through the same native fill, so the transform,
           alpha and composite mode behave exactly as for a filled rect.
         - **The bed was too thin to leave the loading scene.** `data/mz-sample`
-          is now authored by `scripts/gen/mz-sample.py` (like MV's bed): real
+          is now authored by `scripts/gen/mz-sample.rb` (like MV's bed): real
           terms, a tileset + `MapInfos` entry, a walled 17×13 room, a party
           sprite, and the system art MZ *requires* — `img/system/ButtonSet.png`
           at ≥ 11×48 px wide, because `Sprite_Button.checkBitmap` throws
@@ -35380,7 +35380,7 @@ Full design and rationale: `docs/adr/0004-javascript-maker-mv-quickjs.md`.
         never has a plain `audio/bgm/foo.ogg` on disk — only
         `audio/bgm/foo.ogg_` (MZ) or `foo.rpgmvo` (MV), obfuscated with a
         fixed 16-byte header plus the file's own first 16 bytes XORed against
-        `System.json`'s `encryptionKey` (see `scripts/gen/mz-encrypted.py`'s
+        `System.json`'s `encryptionKey` (see `scripts/gen/mz-encrypted.rb`'s
         own `encrypt`, the reference `RGSS::Audio.decrypt_mv_asset` mirrors).
         The corescript's own `AudioManager`/`WebAudio` decrypts this itself
         over `fetch` — the same route `Bitmap`/`Decrypter` already use for
@@ -35392,7 +35392,7 @@ Full design and rationale: `docs/adr/0004-javascript-maker-mv-quickjs.md`.
         therefore logged "no BGM/SE found" despite the file sitting right
         there — invisible to `mz_encrypted_check.bash`'s own derived project
         because its one audio fixture (`Beep.wav`) is a `.wav`, an extension
-        `gen-mz-encrypted.py` never encrypts, so the play-mode audio probe
+        `mz-encrypted.rb` never encrypts, so the play-mode audio probe
         never actually touched an encrypted asset. Found running the real
         downloaded MZ release `data/EgoicAnswers` (`hasEncryptedImages`/
         `hasEncryptedAudio`, fetched by `scripts/download/egoicanswers.bash`
@@ -35425,12 +35425,12 @@ Full design and rationale: `docs/adr/0004-javascript-maker-mv-quickjs.md`.
           test above and one hand-run against the 924 MB downloaded
           `EgoicAnswers` release. That gap was real: this fix's *own*
           `mz_encrypted_check.bash` run had zero encrypted audio bytes to
-          decrypt. `scripts/gen/mz-encrypted.py`'s `MZ_EXT` only sweeps
+          decrypt. `scripts/gen/mz-encrypted.rb`'s `MZ_EXT` only sweeps
           `.png`/`.ogg`/`.m4a` into the derived encrypted project (matching
           real MZ — the fetched corescript's `AudioManager.audioFileExt`
           unconditionally returns `.ogg`,
           `data/mz-sample/js/rmmz_managers.js:1418-1420` — ships no `.wav`
-          at all), but `scripts/gen/mz-sample.py`'s only audio fixture was
+          at all), but `scripts/gen/mz-sample.rb`'s only audio fixture was
           `audio/se/Beep.wav` — a `.wav` chosen purely because `write_wav`
           is the one audio encoder this project can hand-roll with no
           library (see its own docstring). So the derived project's
@@ -35440,7 +35440,7 @@ Full design and rationale: `docs/adr/0004-javascript-maker-mv-quickjs.md`.
           `decrypt_mv_asset`) was never reached even once by any check CI
           runs. Fixed by renaming the fixture to `audio/se/Beep.ogg` — same
           `write_wav` bytes, no new dependency, no new probe — so
-          `gen-mz-encrypted.py` now folds it into `Beep.ogg_` like any other
+          `mz-encrypted.rb` now folds it into `Beep.ogg_` like any other
           audio asset and the existing `play`-mode `--mz_audio_test` probe
           decrypts and plays it for real. Verified genuinely decodable
           (not merely "the bytes are handed to `_se_play_mem`"): SDL_mixer's
@@ -35456,8 +35456,8 @@ Full design and rationale: `docs/adr/0004-javascript-maker-mv-quickjs.md`.
           reusing `write_wav` under a different extension was the fix that
           added no dependency rather than the one that merely avoided
           looking for one. `data/mv-sample` is untouched: MV's bed has its
-          own separate `gen-mv-sample.py`/`write_wav`/`Beep.wav`, and no
-          script runs `gen-mz-encrypted.py --mv` against it. See
+          own separate `mv-sample.rb`/`write_wav`/`Beep.wav`, and no
+          script runs `mz-encrypted.rb --mv` against it. See
           `changelog.d/mz-encrypted-audio-fixture.changed.md`.
       - ✅ **`MZ_MOVE_SETTLE_MAX_FRAMES`: a per-invocation override for
         `mz_boot_check.bash`'s `play` mode, so it can be driven manually past

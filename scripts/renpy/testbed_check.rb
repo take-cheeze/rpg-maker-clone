@@ -162,8 +162,8 @@ else
   exit 1
 end
 
-# Compiled scripts (scripts/renpy/gen_rpyc_fixture.py wrote them with Python's
-# pickle/zlib over renpy.ast-shaped classes): an RPC2 file at the highest
+# Compiled scripts (scripts/renpy/gen_rpyc_fixture.rb wrote them, byte for
+# byte as Python's pickle/zlib does, over renpy.ast-shaped classes): an RPC2 file at the highest
 # protocol, a legacy bare-zlib protocol-2 file, one inside an .rpa, and a
 # .rpyc its .rpy must shadow. The translated list must match what the .rpy
 # parser gives for the same source.
@@ -1612,8 +1612,8 @@ else
   exit 1
 end
 
-# A genuine RPA-3.0 archive (scripts/renpy/gen_rpa_fixture.py wrote it with
-# Python's own pickle/zlib): the reader's header, index and member reads.
+# A genuine RPA-3.0 archive (scripts/renpy/gen_rpa_fixture.rb wrote it, byte
+# for byte as Python's own pickle/zlib does): the reader's header, index and member reads.
 ARCHIVE_DIR = File.expand_path('fixtures/rpa/game', __dir__)
 archive = Renpy::Archive.open(File.join(ARCHIVE_DIR, "data.rpa"))
 archive_errors = []
