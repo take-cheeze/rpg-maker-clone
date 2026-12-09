@@ -99,6 +99,7 @@ class RenpyVN
   # mruby core; Kernel#method lives in the mruby-method gem this build does
   # not carry, and Kernel#proc is not core either).
   def build_menu_scene
+    play_title_music
     # The game's own main_menu screen when screen.rb can draw it.
     @scene = RenpyVN.game_main_menu(@project, lambda { |label| begin_start(label) }, lambda { |slot| load_slot(slot) })
     return unless @scene.nil?
@@ -380,6 +381,7 @@ class RenpyVN
         apply_atl(@shown[tag], player.advance(Renpy::ATL::FRAME)) unless player.done?
       end
       tick_reveal if revealing?
+      tick_audio
       tick_screens unless @screens_shown.empty?
       probe_drive if @probe
       if @trans
@@ -469,8 +471,10 @@ class RenpyVN
     end
 
     # `pause` / renpy.pause: arg is the delay source ("" for none). Returns
-    # whether a pause started; a zero delay does not stop the script.
-    def run_pause(arg, label)
+    # whether a pause started; a zero delay does not stop the script. A
+    # hard pause ignores confirm; with no delay it could never end, so
+    # confirm still does.
+    def run_pause(arg, label, hard = false)
       frames = pause_frames(arg)
       if !frames.nil? && frames <= 0
         $stderr.puts "[RENPY-PAUSE] #{label} (instant)"
@@ -479,7 +483,9 @@ class RenpyVN
       @pausing = true
       @pause_left = frames
       @pause_total = frames || 0
-      $stderr.puts "[RENPY-PAUSE] #{label}#{frames.nil? ? ' until confirm' : " #{frames} frames"}"
+      @pause_hard = hard && !frames.nil?
+      $stderr.puts "[RENPY-PAUSE] hard pause with no delay; confirm ends it" if hard && frames.nil?
+      $stderr.puts "[RENPY-PAUSE] #{label}#{frames.nil? ? ' until confirm' : " #{frames} frames"}#{@pause_hard ? ' (hard)' : ''}"
       true
     end
 
@@ -498,7 +504,7 @@ class RenpyVN
 
     # Confirm ends any pause early, as Ren'Py's click does.
     def update_pause
-      if RGSS::Input.trigger?(RGSS::Input::C) || Pointer.click?
+      if !@pause_hard && (RGSS::Input.trigger?(RGSS::Input::C) || Pointer.click?)
         $stderr.puts "[RENPY-PAUSE] confirmed#{@pause_left.nil? ? '' : " at #{@pause_total - @pause_left}/#{@pause_total}"}"
       elsif @pause_left.nil?
         return
@@ -518,6 +524,10 @@ class RenpyVN
         return a if i == 0 && !a.match?(/\A\w+\s*=[^=]/)
       end
       ""
+    end
+
+    def renpy_pause_hard?(args)
+      Renpy.split_args(args).any? { |a| a.match?(/\Ahard\s*=\s*True\z/) }
     end
 
     # Saving keeps the line on screen: the pc still points at the say being
@@ -547,7 +557,8 @@ class RenpyVN
           RGSS::Input._push(RGSS::Input::C, false)
           @probe_t0 = @probe_frames
         end
-        if @choices_win
+        # A caption still typing takes the taps first (update_choices).
+        if @choices_win && !revealing?
           # The tap in flight may still be holding C; release it so the
           # confirm below starts from a released key (a press while held
           # is no edge and would never trigger).
@@ -616,21 +627,31 @@ class RenpyVN
       @say_wait = nil
       @reveal_page = nil
       @side.visible = false unless @side.nil?
-      if ch[:kind] == "centered"
-        show_centered(text)
-      elsif @nvl_on || ch[:kind] == "nvl"
+      voice_for_line
+      mode = ch[:kind] == "centered" ? :center : (@nvl_on || ch[:kind] == "nvl" ? :nvl : :say)
+      mode_transition(mode)
+      @reveal_mode = mode
+      @say_ch = ch
+      @say_stage = 0
+      @say_shown = []
+      src = staged.nil? ? text : "#{ch[:what_prefix]}#{staged}#{ch[:what_suffix]}"
+      @say_stages = Renpy.text_stages(text_segs(src))
+      all = []
+      @say_stages.each { |st| all.concat(st[0]) }
+      if mode == :center
+        @say.visible = false
+        b = @center.bitmap
+        @center_total = wrap_runs(b, b.width - 16, all).size
+      elsif mode == :nvl
         # A {nw} line may have left the say window up.
         @say.visible = false
         @nvl_lines.pop if extending && !@nvl_lines.empty?
-        nvl_add([who, ch[:color], text])
+        # The line's typed runs so far (reveal_stage fills them).
+        @nvl_lines.push([who, ch[:color], text, @say_shown])
       else
         @nvl.visible = false
         @say.visible = true
         draw_side(ch)
-        src = staged.nil? ? text : "#{ch[:what_prefix]}#{staged}#{ch[:what_suffix]}"
-        @say_stages = Renpy.text_stages(text_segs(src))
-        all = []
-        @say_stages.each { |st| all.concat(st[0]) }
         rows = wrap_runs(@say.contents, @say.contents.width - 16, all, ch[:what_color])
         $stderr.puts "[RENPY-WRAP] #{rows.size} rows" if rows.size > 1
         # The window grows upward to fit the whole text, up to half the
@@ -639,11 +660,8 @@ class RenpyVN
         @say_cap = (RGSS::Graphics.height / 2 - 32 - top - 8) / ROW_H
         pages = Renpy.paginate(rows, @say_cap)
         resize_say([@say_h, 32 + top + pages[0].size * ROW_H + 8].max)
-        @say_ch = ch
-        @say_stage = 0
-        @say_shown = []
-        reveal_stage
       end
+      reveal_stage
       $stderr.puts "[RENPY-DIALOGUE] #{line}"
       if @probe && @picked && !@reported
         $stderr.puts "[RENPY-CHOICE-PLAY] picked=#{@picked.inspect} dialogue=#{line.inspect}"
@@ -657,15 +675,24 @@ class RenpyVN
       save_state
     end
 
-    # Draws the say up to the current stage. A later stage shows the last
-    # page, where its text landed.
+    # Draws the line up to the current stage. A later stage of a say shows
+    # the last page, where its text landed; NVL and centered text do not
+    # page.
     def reveal_stage
       runs, wait = @say_stages[@say_stage]
       @say_shown.concat(type_runs(runs))
-      rows = wrap_runs(@say.contents, @say.contents.width - 16, @say_shown, @say_ch[:what_color])
-      pages = Renpy.paginate(rows, @say_cap)
-      @say_pages = pages.size > 1 ? pages : nil
-      @say_page = @say_stage == 0 ? 0 : pages.size - 1
+      if @reveal_mode == :nvl
+        page = nvl_layout(@nvl.contents, @nvl_lines.last, false)[1]
+        $stderr.puts "[RENPY-NVL] stage #{@say_stage + 1}/#{@say_stages.size}" if @say_stages.size > 1
+      elsif @reveal_mode == :center
+        page = wrap_runs(@center.bitmap, @center.bitmap.width - 16, @say_shown)
+      else
+        rows = wrap_runs(@say.contents, @say.contents.width - 16, @say_shown, @say_ch[:what_color])
+        pages = Renpy.paginate(rows, @say_cap)
+        @say_pages = pages.size > 1 ? pages : nil
+        @say_page = @say_stage == 0 ? 0 : pages.size - 1
+        page = pages[@say_page]
+      end
       @say_wait = nil
       if wait.is_a?(Array)
         @say_wait = wait[1]
@@ -674,7 +701,21 @@ class RenpyVN
         $stderr.puts "[RENPY-TEXT] nowait"
       end
       # Last: a {nw} stage shown at once runs the script on from here.
-      begin_reveal(pages[@say_page])
+      begin_reveal(page)
+    end
+
+    # config.adv_nvl_transition / nvl_adv_transition when a line moves
+    # between the say window and the NVL page, run once the line shows.
+    def mode_transition(mode)
+      prev = @last_mode
+      @last_mode = mode
+      return if prev.nil? || prev == mode || mode == :center || prev == :center
+      key = mode == :nvl ? "config.adv_nvl_transition" : "config.nvl_adv_transition"
+      src = @project.defines[key]
+      return if src.nil? || !blend?(src)
+      snap_old if @trans_old.nil?
+      @trans_next = src
+      $stderr.puts "[RENPY-NVL] #{key} #{src}"
     end
 
     # Bottom-anchored, so a taller window grows upward; contents are
@@ -770,16 +811,15 @@ class RenpyVN
       font.italic = st[:italic] ? true : false
     end
 
-    # Plain text (tags dropped) centred on the screen, one row per line.
-    def show_centered(text)
-      @say.visible = false
+    # Wrapped rows centred on the screen as plain text (styles dropped);
+    # placed by the whole line's row count so typing does not shift them.
+    def draw_centered(rows)
       b = @center.bitmap
       b.clear
-      plain = text_segs(text).select { |seg| seg[1].is_a?(Hash) }.map { |seg| seg[0] }.join
-      rows = plain.split("\n")
-      y = (b.height - rows.size * 28) / 2
+      apply_style(b.font, {})
+      y = (b.height - @center_total * ROW_H) / 2
       rows.each_with_index do |row, i|
-        b.draw_text(0, y + i * 28, b.width, 28, row, 1)
+        b.draw_text(0, y + i * ROW_H, b.width, ROW_H, row.map { |run| run[0] }.join, 1)
       end
       @center.visible = true
     end
@@ -980,6 +1020,48 @@ class RenpyVN
       end
     end
 
+    # Python lines with their top-level renpy.pause, transition and audio
+    # calls run by the interpreter, in order. A call that waits leaves the
+    # lines after it in @py_rest for step to resume; true then. Calls
+    # nested in a Python block go to Renpy::Python, which logs them.
+    def run_block_lines(lines)
+      base = lines.empty? ? 0 : lines[0][0]
+      chunk = []
+      lines.each_with_index do |line, i|
+        hook = line[0] == base ? python_hook(line[1].strip) : nil
+        if hook.nil?
+          chunk.push(line)
+          next
+        end
+        run_python(chunk) unless chunk.empty?
+        chunk = []
+        if hook.call
+          @py_rest = lines[i + 1, lines.size - i - 1]
+          return true
+        end
+      end
+      run_python(chunk) unless chunk.empty?
+      false
+    end
+
+    # The interpreter's handler for one Python line, true when it waits;
+    # nil for a line Renpy::Python runs.
+    def python_hook(text)
+      if (m = text.match(/\Arenpy\.pause\((.*)\)\z/m))
+        return lambda { run_pause(renpy_pause_arg(m[1]), "renpy.pause(#{m[1]})", renpy_pause_hard?(m[1])) }
+      end
+      call = Renpy.transition_call(text)
+      return lambda { run_transition_call(call) } unless call.nil?
+      audio = Renpy.audio_call(text)
+      unless audio.nil?
+        return lambda do
+          run_audio_call(audio)
+          false
+        end
+      end
+      nil
+    end
+
     # `init python`, `init N python` and `python early` openers.
     def init_python?(text)
       text.end_with?(":") && text.match?(/\A(init\b.*\bpython|python\s+early)\b/)
@@ -990,33 +1072,37 @@ class RenpyVN
       @stmts[(i + 1)...block_end(i)].map { |b| [b.indent, b.text] }
     end
 
-    # NVL pages: append one [name, color, text] line and redraw the
-    # full-screen panel. Lines accumulate until `nvl clear` (or `nvl hide`),
-    # like the real engine, or until the next line would not fit.
-    def nvl_add(line)
-      @nvl_lines.push(line)
-      redraw_nvl
+    # [x, rows] of an NVL line, [name, color, text, typed runs]: its text
+    # wrapped beside the name. A line show_say typed draws its typed runs.
+    def nvl_layout(c, line, log_markers)
+      name = line[0]
+      x = 8
+      x += c.text_size(name + "  ").width unless name.nil? || name.empty?
+      w = c.width - 8 - x
+      [x, line[3].nil? ? layout_tagged(c, w, line[2], log_markers) : wrap_runs(c, w, line[3])]
     end
 
-    def redraw_nvl
+    # NVL pages: the full-screen panel of the accumulated lines. Lines
+    # accumulate until `nvl clear` (or `nvl hide`), like the real engine,
+    # or until the next line would not fit. cut: the rows of the last line
+    # typed so far; log: false for the typewriter's redraws.
+    def redraw_nvl(cut = nil, log = true)
       @nvl.visible = true
       c = @nvl.contents
       c.clear
       white = RGSS::Color.new(255, 255, 255, 255)
       last = @nvl_lines.size - 1
       laid = []
-      @nvl_lines.each_with_index do |(name, _color, text), i|
-        x = 8
-        x += c.text_size(name + "  ").width unless name.nil? || name.empty?
+      @nvl_lines.each_with_index do |line, i|
         # Only the new line's markers are logged; the rest were at their add.
-        laid.push([x, layout_tagged(c, c.width - 8 - x, text, i == last)])
+        laid.push(nvl_layout(c, line, log && i == last))
       end
       # The page is the full screen less the window's 16px insets and the
       # 8px top margin; each line takes its rows plus a 2px gap.
       avail = RGSS::Graphics.height - 40
       start = Renpy.nvl_page_start(laid.map { |l| l[1].size * ROW_H + 2 }, avail)
       if start > 0
-        $stderr.puts "[RENPY-OVERFLOW] nvl page full; cleared #{start} line#{start == 1 ? '' : 's'}"
+        $stderr.puts "[RENPY-OVERFLOW] nvl page full; cleared #{start} line#{start == 1 ? '' : 's'}" if log
         @nvl_lines = @nvl_lines[start, @nvl_lines.size - start]
         laid = laid[start, laid.size - start]
       end
@@ -1026,31 +1112,56 @@ class RenpyVN
       @nvl_lines.each_with_index do |(name, color, _text), i|
         x, r = laid[i]
         if r.size > max_rows
-          $stderr.puts "[RENPY-OVERFLOW] nvl line taller than the page; #{r.size - max_rows} rows not shown"
+          $stderr.puts "[RENPY-OVERFLOW] nvl line taller than the page; #{r.size - max_rows} rows not shown" if log
           r = r[0, max_rows]
         end
         unless name.nil? || name.empty?
           c.font.color = color.nil? ? white : parse_color(color)
           c.draw_text(8, y, c.width - 16, ROW_H, name)
         end
-        draw_rows(c, x, y, c.width - 8 - x, r)
+        # The full rows still place what follows (an NVL menu).
+        draw_rows(c, x, y, c.width - 8 - x, !cut.nil? && i == @nvl_lines.size - 1 ? cut : r)
         rows += r.size
         y += r.size * ROW_H + 2
       end
+      @nvl_bottom = y
       n = @nvl_lines.size
-      $stderr.puts "[RENPY-NVL] #{n} line#{n == 1 ? '' : 's'}, #{rows} row#{rows == 1 ? '' : 's'}"
+      $stderr.puts "[RENPY-NVL] #{n} line#{n == 1 ? '' : 's'}, #{rows} row#{rows == 1 ? '' : 's'}" if log
     end
 
-    def show_choices(rows)
+    # nvl: an NVL menu, its rows on the NVL page (nvl_choices_window).
+    def show_choices(rows, nvl = false)
       @choice_rows = rows
       @choice_index = 0
       w = RGSS::Graphics.width
       # The game's choice screen draws the rows when it can (screen.rb);
       # the index and picks stay this window's either way.
-      @choice_view = choice_screen_view(rows)
-      @choices_win = @choice_view || RenpyVN.text_window(w / 2 - 200, 120, 400, rows.size * 28 + 40)
+      @choice_view = nvl ? nil : choice_screen_view(rows)
+      @choices_win = @choice_view || (nvl ? nvl_choices_window(rows.size) : RenpyVN.text_window(w / 2 - 200, 120, 400, rows.size * 28 + 40))
       refresh_choices
       $stderr.puts "[RENPY-CHOICE] #{rows.size} options"
+      $stderr.puts "[RENPY-MENU] choices wait for the caption to type out" if revealing?
+    end
+
+    # `menu (nvl=True):`, or every menu under `define menu = nvl_menu`.
+    def nvl_menu?(s)
+      args = s.who.to_s
+      $stderr.puts "[RENPY-MENU] arguments (#{args}): only nvl= is read" unless args.empty? || args.match?(/\Anvl=True\z/)
+      args.match?(/\bnvl=True\b/) || @project.defines["menu"].to_s.strip == "nvl_menu"
+    end
+
+    # The rows sit under the page's last line, the window frame hidden so
+    # they read as part of the page; pushed up when they would not fit.
+    def nvl_choices_window(n)
+      redraw_nvl(nil, false) unless revealing?
+      h = n * ROW_H + 40
+      y = @nvl.y + 16 + @nvl_bottom.to_i
+      y = RGSS::Graphics.height - h if y + h > RGSS::Graphics.height
+      win = RenpyVN.text_window(@nvl.x, y, @nvl.width, h)
+      win.opacity = 0
+      win.z = (@nvl.z || 0) + 1
+      $stderr.puts "[RENPY-MENU] nvl menu: #{n} options on the NVL page"
+      win
     end
 
     def refresh_choices
@@ -1065,6 +1176,12 @@ class RenpyVN
     end
 
     def update_choices
+      # A caption still typing takes confirm (showing the rest) before any
+      # choice can be picked.
+      if revealing?
+        finish_reveal if RGSS::Input.trigger?(RGSS::Input::C) || Pointer.click?
+        return
+      end
       if RGSS::Input.trigger?(RGSS::Input::UP) || RGSS::Input.repeat?(RGSS::Input::UP)
         @choice_index = (@choice_index - 1) % @choice_rows.size
         refresh_choices
@@ -1090,6 +1207,11 @@ class RenpyVN
 
     # Runs statements until one waits (say/menu) or the script ends.
     def step
+      unless @py_rest.nil?
+        rest = @py_rest
+        @py_rest = nil
+        return if run_block_lines(rest)
+      end
       budget = STEP_BUDGET
       while !done?
         budget -= 1
@@ -1118,8 +1240,9 @@ class RenpyVN
           else
             @menu_end = after
             record_interaction(nil, nil)
-            show_caption(@pc)
-            show_choices(rows)
+            nvl = nvl_menu?(s)
+            show_caption(@pc, nvl)
+            show_choices(rows, nvl)
             return
           end
         when :choice
@@ -1140,20 +1263,15 @@ class RenpyVN
           run_assign(s.text, s.who)
           @pc = next_pc(@pc)
         when :python_line
-          if (m = s.text.match(/\Arenpy\.pause\((.*)\)\s*\z/))
-            @pc = next_pc(@pc)
-            return if run_pause(renpy_pause_arg(m[1]), "renpy.pause(#{m[1]})")
-          elsif (call = Renpy.transition_call(s.text))
-            @pc = next_pc(@pc)
-            return if run_transition_call(call)
-          elsif !s.text.end_with?(":")
-            run_python([[0, s.text]])
+          if !s.text.end_with?(":")
+            lines = [[0, s.text]]
             @pc = next_pc(@pc)
           else
             # An init block already ran in init_store.
-            run_python(python_body(@pc)) unless init_python?(s.text)
+            lines = init_python?(s.text) ? [] : python_body(@pc)
             @pc = leave(@pc, block_end(@pc))
           end
+          return if run_block_lines(lines)
         when :jump, :jump_expr
           name = s.kind == :jump ? s.text : label_of(s.text)
           target = name.nil? ? nil : @project.labels[name]
@@ -1203,12 +1321,17 @@ class RenpyVN
           @pc = next_pc(@pc)
           return if start_transition(s.text.to_s)
         when :nvl
+          # who: `nvl show dissolve`'s own transition.
+          snap_old if s.who.nil? ? transition_ahead?(@pc) : @trans_old.nil? && blend?(s.who)
           apply_nvl(s.text)
           @pc = next_pc(@pc)
+          return if !s.who.nil? && start_transition(s.who)
         when :pause
           @pc = next_pc(@pc)
           t = s.text.to_s.strip
-          return if run_pause(t, t.empty? ? "click" : t)
+          hard = t.match?(/(\A|\s)hard\z/)
+          t = t.sub(/\s*hard\z/, "") if hard
+          return if run_pause(t, t.empty? ? "click" : t, hard)
         when :window
           # show keeps the empty window up between lines; hide and auto
           # drop it until the next line (a say always shows its window).
@@ -1220,7 +1343,7 @@ class RenpyVN
             @say.visible = false
           end
           @pc = next_pc(@pc)
-        when :play, :stop, :queue
+        when :play, :stop, :queue, :voice
           run_audio(s.kind, s.text.to_s, s.who)
           @pc = next_pc(@pc)
         when :call_screen
@@ -1270,7 +1393,7 @@ class RenpyVN
         return blend?(s.text) if s.kind == :with
         call = s.kind == :python_line ? Renpy.transition_call(s.text) : nil
         return blend?(call[1]) if !call.nil? && call[0] == "with_statement"
-        return false unless %i[scene show hide window].include?(s.kind)
+        return false unless %i[scene show hide window nvl].include?(s.kind)
         return false if s.kind != :window && !Renpy.with_clause(s.text).nil?
         j += 1
       end
@@ -1379,85 +1502,6 @@ class RenpyVN
         t[:top].visible = false
         t[:plate].opacity = 255 - 255 * (f - o - h) / sp[:in]
       end
-    end
-
-    # Audio statements (renpy.org/doc/html/audio.html), mapped onto
-    # RGSS::Audio: music is the BGM channel, sound and voice are SE (RGSS
-    # has no separate voice channel), everything else (audio, custom
-    # channels) is logged as unsupported rather than guessed at. The file is
-    # the first quoted-looking token after the channel; options
-    # (fadein/fadeout/loop/volume/...) map where the API has them and are
-    # logged otherwise. Every action logs [RENPY-AUDIO] so headless runs can
-    # assert it.
-    def run_audio(kind, rest, channel)
-      words = rest.split
-      words.shift  # the channel, already captured
-      case kind
-      when :play
-        file = words.shift
-        if file.nil?
-          $stderr.puts "[RENPY-AUDIO] play #{channel}: no file"
-          return
-        end
-        opts = parse_audio_opts(words)
-        case channel
-        when "music"
-          RGSS::Audio.bgm_play(file, opts["volume"] || 100, 100, 0, opts["fadein"] || 0)
-          @music = [file, opts["volume"] || 100]
-          $stderr.puts "[RENPY-AUDIO] play music -> #{file}"
-        when "sound", "voice"
-          RGSS::Audio.se_play(file, opts["volume"] || 100)
-          note = channel == "voice" ? " (voice on the SE channel)" : ""
-          $stderr.puts "[RENPY-AUDIO] play #{channel} -> #{file}#{note}"
-        else
-          $stderr.puts "[RENPY-AUDIO] play #{channel}: channel not backed"
-        end
-        opts.each do |k, v|
-          $stderr.puts "[RENPY-AUDIO] option #{k}=#{v} not applied" unless %w[volume fadein].include?(k)
-        end
-      when :stop
-        case channel
-        when "music"
-          RGSS::Audio.bgm_stop
-          @music = nil
-          $stderr.puts "[RENPY-AUDIO] stop music"
-        when "sound", "voice"
-          RGSS::Audio.se_stop
-          $stderr.puts "[RENPY-AUDIO] stop #{channel}"
-        else
-          $stderr.puts "[RENPY-AUDIO] stop #{channel}: channel not backed"
-        end
-      when :queue
-        $stderr.puts "[RENPY-AUDIO] queue #{channel}: not backed"
-      end
-    end
-
-    # "fadein 1.5 volume 0.5 loop" -> {"fadein" => 1500, "volume" => 50,
-    # "loop" => true}: numeric options are read as Ren'Py reads them
-    # (seconds for fades, 0..1 for volume) and converted to RGSS units
-    # (milliseconds, 0..100).
-    def parse_audio_opts(words)
-      opts = {}
-      i = 0
-      while i < words.size
-        w = words[i]
-        case w
-        when "fadein", "fadeout"
-          n = words[i + 1]
-          opts[w] = (n.to_f * 1000).to_i unless n.nil?
-          i += 2
-        when "volume"
-          n = words[i + 1]
-          opts[w] = (n.to_f * 100).to_i unless n.nil?
-          i += 2
-        when "loop", "noloop"
-          opts[w] = true
-          i += 1
-        else
-          i += 1
-        end
-      end
-      opts
     end
 
     # `nvl show` enters the full-screen mode, `nvl hide` leaves it (and
@@ -1579,12 +1623,15 @@ class RenpyVN
 
     # A say directly inside the menu, before its choices, shows with them
     # (Ren'Py's menu caption); it does not wait for a confirm of its own.
-    def show_caption(menu_idx)
+    # An NVL menu's caption goes on the NVL page.
+    def show_caption(menu_idx, nvl = false)
       j = menu_idx + 1
       while j < @stmts.size && @stmts[j].indent > @stmts[menu_idx].indent && @stmts[j].kind != :choice
         s = @stmts[j]
         if s.kind == :say && @owner[j] == menu_idx
-          show_say(speaker_of(s.who), Renpy.interpolate(s.text, @store))
+          ch = speaker_of(s.who)
+          ch = ch.merge(kind: "nvl") if nvl && ch[:kind] == "adv"
+          show_say(ch, Renpy.interpolate(s.text, @store))
           @waiting = false
           $stderr.puts "[RENPY-MENU] caption: #{s.text}"
           return

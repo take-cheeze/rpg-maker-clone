@@ -48,7 +48,7 @@ run_engine() {
     "--server-args=-screen 0 640x480x24" \
     "$BIN" --test_play "$@" --timeout_ms=6000 \
     --game_dir "$BED" 2>&1)" || RC=$?
-  echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-AT|RENPY-ATL|RENPY-WRAP|RENPY-OVERFLOW|RENPY-HIDE|RENPY-WITH|RENPY-MOVE|RENPY-SAVE|RENPY-CONTINUE|RENPY-LOAD|RENPY-SLOTS|RENPY-RESTORE|RENPY-NVL|RENPY-IF|RENPY-WHILE|RENPY-VAR|RENPY-PY|RENPY-PERSISTENT|RENPY-SPEAKER|RENPY-SCREEN|RENPY-PAUSE|RENPY-WINDOW|RENPY-TEXT|RENPY-IMAGE|RENPY-LABEL|RENPY-CALL|RENPY-MENU|RENPY-SIDE|RENPY-CPS|RENPY-INPUT|RENPY-STYLE' || true
+  echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-AT|RENPY-ATL|RENPY-WRAP|RENPY-OVERFLOW|RENPY-HIDE|RENPY-WITH|RENPY-MOVE|RENPY-SAVE|RENPY-CONTINUE|RENPY-LOAD|RENPY-SLOTS|RENPY-RESTORE|RENPY-NVL|RENPY-IF|RENPY-WHILE|RENPY-VAR|RENPY-PY|RENPY-PERSISTENT|RENPY-SPEAKER|RENPY-SCREEN|RENPY-PAUSE|RENPY-WINDOW|RENPY-TEXT|RENPY-IMAGE|RENPY-LABEL|RENPY-CALL|RENPY-MENU|RENPY-SIDE|RENPY-CPS|RENPY-INPUT|RENPY-STYLE|RENPY-AUDIO' || true
 }
 
 if [ "$MODE" = "continue" ]; then
@@ -113,6 +113,8 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -q '\[RENPY-NVL\] 2 lines' || { echo "boot_check: nvl page not accumulated; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-NVL\] nvl clear' || { echo "boot_check: nvl clear not applied; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-NVL\] nvl hide' || { echo "boot_check: nvl hide not applied; full output:"; echo "$OUT"; exit 1; }
+  # The third NVL line waits at its {w}; the probe's tap shows the rest.
+  echo "$OUT" | grep -qF '[RENPY-NVL] stage 2/2' || { echo "boot_check: NVL {w} line not paced; full output:"; echo "$OUT"; exit 1; }
   # Pauses hold the script: the probe's taps end them (or the frames run out).
   echo "$OUT" | grep -q '\[RENPY-WINDOW\] show' || { echo "boot_check: window show not logged; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-PAUSE\] 0.5 30 frames' || { echo "boot_check: timed pause not started; full output:"; echo "$OUT"; exit 1; }
@@ -132,6 +134,9 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -q '\[RENPY-DIALOGUE\] Eileen: Paced .*{nw} {u}and{/u} {s}ends{/s}\.' || { echo "boot_check: nowait line not extended; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-AUDIO\] play sound -> audio/beep.wav' || { echo "boot_check: sound not played; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-AUDIO\] stop sound' || { echo "boot_check: sound not stopped; full output:"; echo "$OUT"; exit 1; }
+  # A two-track playlist, then a fading stop.
+  echo "$OUT" | grep -qF '[RENPY-AUDIO] play music -> audio/beep.wav, audio/beep.wav (playlist of 2, looped)' || { echo "boot_check: playlist not played; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-AUDIO] stop music fadeout 1000 ms' || { echo "boot_check: music not faded out; full output:"; echo "$OUT"; exit 1; }
   # Game state: the while loop runs to its bound, the elif branch is taken
   # and interpolates the store, and the choice whose condition fails is
   # hidden (the probe's second entry would otherwise be "Go left").

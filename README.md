@@ -916,17 +916,30 @@
 - `with dissolve` / `fade` / `flash`, `Dissolve(t)` and `Fade(out, hold, in)`
   blend the screen change; `move`/`ease`/`movein*`/`moveout*`, wipes, slides,
   pushes, irises, `vpunch`/`hpunch`, `pixellate`, `ImageDissolve`,
-  `ComposeTransition` (move/dissolve sides) and `MultipleTransition` animate
-  it, also from `renpy.transition`/`renpy.with_statement`. Confirm skips;
-  other transitions cut instantly.
+  `ComposeTransition` (move/dissolve sides; moves under a wipe or move),
+  `MultipleTransition` (a nested one runs its last phase) and `AlphaDissolve`
+  (its control as a still mask) animate it, also from `renpy.transition` /
+  `renpy.with_statement`, `nvl show/hide <t>` and
+  `config.adv_nvl_transition`/`nvl_adv_transition`. Confirm skips; other
+  transitions cut instantly.
 - `pause` / `renpy.pause()` wait for confirm, `pause N` for N seconds (confirm
-  skips); `window show/hide/auto` keep or drop the empty say window. In a say
+  skips unless `hard`), also inside `python:` blocks; `window show/hide/auto`
+  keep or drop the empty say window. In a say or NVL
   line `{w}`/`{w=N}` and `{p}` wait mid-line, `{nw}` runs on, `{fast}` skips
   the earlier waits, and `{i}`/`{u}`/`{s}` are drawn; unknown tags are
   dropped with a log line. Text types out at `preferences.text_cps` /
   `config.default_text_cps` (0, instant, by default), `{cps=N}` / `{cps=*N}`
-  and `Character(what_slow_cps=)`; confirm shows the rest at once. NVL and
-  centered text appear at once.
+  and `Character(what_slow_cps=)`, in the say window, on the NVL page and
+  for `centered`; confirm shows the rest at once, and a typing menu caption
+  finishes before a choice can be picked. `menu (nvl=True):` and `define menu
+  = nvl_menu` put the choices on the NVL page.
+- Audio: `play`/`queue`/`stop` for `music` (the BGM channel; playlists loop,
+  `queue` follows the current track, `noloop`, `fadein`, `stop ... fadeout`,
+  `volume`), `sound`/`audio` (SE; `loop` uses BGS) and `voice` (SE, stopped at
+  the next line unless `voice sustain`), the `voice` statement,
+  `renpy.music.play/queue/stop/set_volume`, `renpy.sound.play` and
+  `config.main_menu_music`. Overlapping sounds, fades between tracks and
+  other channels are logged, not played.
 - `show ... at` places sprites with the built-in position transforms
   (`left`, `right`, `center`, `truecenter`, `top`, `topleft`, `topright`,
   `offscreenleft`, `offscreenright`; bottom-centred by default). `transform`

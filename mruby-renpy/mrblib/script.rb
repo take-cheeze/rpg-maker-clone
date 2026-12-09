@@ -32,6 +32,8 @@ module Renpy
   #   their bodies -- run by Renpy::Python) :unknown (logged, skipped)
   #   :transform (text = name; its ATL body is in #transforms, not stmts)
   #   :show with an ATL block: who = its #transforms key
+  #   :menu who = its argument list; :nvl who = its transition; :voice
+  #   (text = the file expression, or "sustain")
   class Script
     attr_reader :stmts, :labels, :defines, :defaults, :images, :unknowns, :transforms, :screens, :styles
 
@@ -310,9 +312,10 @@ module Renpy
       if (m = line.match(/\Alabel\s+([A-Za-z_]\w*)\s*(?:\((.*)\))?\s*:\s*\z/m))
         return mk.call(:label, m[1], m[2].nil? ? nil : Renpy.norm_args(m[2]))
       end
-      if (m = line.match(/\Amenu\s*([A-Za-z_]\w*)?\s*:\s*\z/))
+      if (m = line.match(/\Amenu\s*([A-Za-z_]\w*)?\s*(?:\((.*)\))?\s*:\s*\z/m))
         @label_around = [:before, m[1]] unless m[1].nil?
-        return mk.call(:menu, nil)
+        # who: the menu's arguments (`menu (nvl=True):`), nil without any.
+        return mk.call(:menu, nil, m[2].nil? ? nil : Renpy.norm_args(m[2]))
       end
       if (m = line.match(/\A"((?:[^"\\]|\\.)*)"\s*:\s*\z/m) || line.match(/\A'((?:[^'\\]|\\.)*)'\s*:\s*\z/m))
         return mk.call(:choice, unquote(m[0][0] + m[1] + m[0][0]))
@@ -325,6 +328,10 @@ module Renpy
       end
       if line.match(/\Aelse\s*:\s*\z/)
         return mk.call(:else, nil)
+      end
+      # Before say: `voice "f.ogg"` reads like a line by a speaker `voice`.
+      if (m = line.match(/\Avoice\s+(.+?)\s*\z/))
+        return mk.call(:voice, m[1])
       end
       if (say = split_say(line))
         return mk.call(:say, say[1], say[0])
@@ -367,8 +374,9 @@ module Renpy
       if line.match(/\Awith\s+/)
         return mk.call(:with, line.sub(/\Awith\s+/, ""))
       end
-      if (m = line.match(/\Anvl\s+(clear|show|hide)\b/))
-        return mk.call(:nvl, m[1])
+      if (m = line.match(/\Anvl\s+(clear|show|hide)\b\s*(.*?)\s*\z/))
+        # who: `nvl show dissolve`'s transition, nil without one.
+        return mk.call(:nvl, m[1], m[2].empty? ? nil : m[2])
       end
       if line.match(/\Apause\b/)
         return mk.call(:pause, line.sub(/\Apause\s*/, ""))

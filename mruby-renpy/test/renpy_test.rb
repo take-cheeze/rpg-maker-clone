@@ -1157,3 +1157,39 @@ assert "Renpy style values: Borders padding, Frame backgrounds, colours" do
   assert_equal [255, 0, 0, 136], Renpy.style_rgba("#f008")
   assert_equal "x", Renpy::Expr.value('_("x")', {})
 end
+
+# ---- NVL menus, voice and audio clauses ---------------------------------------
+
+assert "Renpy::Script reads menu arguments, nvl transitions and voice" do
+  src = "label s:\n    menu (nvl=True):\n        \"a\":\n            pass\n    menu m(screen = \"c\"):\n" \
+        "        \"b\":\n            pass\n    nvl show dissolve\n    nvl clear\n    voice \"v.ogg\"\n    voice sustain\n"
+  sc = Renpy::Script.parse(src)
+  menus = sc.stmts.select { |s| s.kind == :menu }
+  assert_equal ["nvl=True", "screen=\"c\""], menus.map(&:who)
+  assert_equal :menu, sc.stmts[sc.labels["m"] + 1].kind
+  nvl = sc.stmts.select { |s| s.kind == :nvl }
+  assert_equal [["show", "dissolve"], ["clear", nil]], nvl.map { |s| [s.text, s.who] }
+  assert_equal ["\"v.ogg\"", "sustain"], sc.stmts.select { |s| s.kind == :voice }.map(&:text)
+end
+
+assert "Renpy audio clauses and calls" do
+  assert_equal ['["a b.ogg", "c"]', "loop"], Renpy.lead_expr('["a b.ogg", "c"] loop')
+  assert_equal ["'x y'", ""], Renpy.lead_expr("'x y'")
+  assert_equal [{ "fadein" => 1.5, "volume" => 0.5, "loop" => true }, ["x"]],
+               Renpy.audio_opts(%w[fadein 1.5 volume 0.5 loop x])
+  assert_equal ["music", "play", '"a.ogg", fadein=1'], Renpy.audio_call('renpy.music.play("a.ogg", fadein=1)')
+  assert_nil Renpy.audio_call("renpy.pause(1)")
+end
+
+assert "Renpy compose with wipes and moves, nested multiple, AlphaDissolve" do
+  cmp = Renpy.transition_spec("ComposeTransition(slideleft, after=moveinright)")
+  assert_equal "crop", cmp[:kind]
+  assert_equal "right", cmp[:move][:enter]
+  mv = Renpy.transition_spec("ComposeTransition(ease, before=moveoutleft)")
+  assert_equal ["move", "ease", "left"], [mv[:kind], mv[:warp], mv[:leave]]
+  multi = Renpy.transition_spec('MultipleTransition([False, dissolve, "a", MultipleTransition([False, fade, "x", pixellate, True]), True])')
+  assert_equal "pixellate", multi[:phases][1][0][:kind]
+  assert_true multi.key?(:approx)
+  ad = Renpy.transition_spec('AlphaDissolve("ctl.png", delay=1.0, reverse=True)')
+  assert_equal ["imagedissolve", 60, '"ctl.png"', true], [ad[:kind], ad[:frames], ad[:mask], ad[:reverse]]
+end
