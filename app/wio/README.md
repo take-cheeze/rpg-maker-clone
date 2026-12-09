@@ -110,7 +110,8 @@ cannot be copied, the PNG is decoded as before, and a `[Wio] image cache:` line 
 card's `RPG_RT.ldb` and maps once read (`[Wio] file cache:` lines), which are then read in place, so a large map needs
 no room in RAM; the first boot copies the database (1.3 MB for Nepheshel) before the title. The pack's checksum covers
 the game's LCF files, so rebuild it whenever the game changes. Japanese text needs the kanji font: copy the build's
-`build-wio/wio/mrbgems/mruby-rgss/gothic.bin` to `/rpg2k/gothic.bin`.
+`build-wio/wio/mrbgems/mruby-rgss/gothic.bin` (`build-wio/mrbbc/gen_rgss/gothic.bin` for a `WIO_MRBBC=1` build) to
+`/rpg2k/gothic.bin`.
 
 ## Saves
 

@@ -59,7 +59,10 @@ fi
 export cp932_table="${cp932_table:-$root/data/unicode-mappings/bestfit932.txt}"
 export jis0208_table="${jis0208_table:-$root/data/unicode-mappings/JIS0208.TXT}"
 [ -s "$work/gen_lcf/cp932.cc" ] || (cd "$work/gen_lcf" && ruby "$root/mruby-lcf/cp932_to_unicode.rb")
-[ -s "$work/gen_rgss/shinonome.cxx" ] || (cd "$work/gen_rgss" && ruby "$root/mruby-rgss/gen_shinonome_data.rb")
+# The kanji face goes to the card as in the C++ firmware (build_config.rb): 165 KB of flash otherwise.
+export SHINONOME_GOTHIC_SD_FILE="${SHINONOME_GOTHIC_SD_FILE-gothic.bin}"
+GOTHIC_SD_PATH="${RGSS_SHINONOME_GOTHIC_SD_PATH-/gothic.bin}"
+[ -s "$work/gen_rgss/shinonome.cxx" ] && { [ -z "$SHINONOME_GOTHIC_SD_FILE" ] || [ -s "$work/gen_rgss/$SHINONOME_GOTHIC_SD_FILE" ]; } || (cd "$work/gen_rgss" && ruby "$root/mruby-rgss/gen_shinonome_data.rb")
 
 # 5. Lower & C-emit the Wio Ruby world (--value=4 --pointer=4 --no-ic).
 enum_rb="$work/enum.rb"
@@ -150,6 +153,7 @@ EOF
 
 # 7. Compile runtime, world, and gem C/C++ objects.
 INC=(-I"$compat" -I"$root/include" -I"$unialgo_dir/include" -I"$stb_dir" -I"$work/gen_lcf" -I"$work/gen_rgss" -I"$root/mruby-lcf/src" -I"$root/mruby-rgss/src" -I"$root/mruby-rpg2k/src" -I"$root/app/wio")
+[ -n "$SHINONOME_GOTHIC_SD_FILE" ] && [ -n "$GOTHIC_SD_PATH" ] && INC+=("-DRGSS_SHINONOME_GOTHIC_SD_PATH=\"$GOTHIC_SD_PATH\"")
 if [ -n "$arduino_inc" ]; then
   IFS=':' read -ra extra <<< "$arduino_inc"
   for d in "${extra[@]}"; do
