@@ -242,7 +242,8 @@ end
 # .rpy parser logs a line it does not read but the compiled tree is
 # explicit (local labels, say attributes, init priorities, menu arguments).
 REAL_DIR = File.expand_path('fixtures/rpyc-real', __dir__)
-REAL_SOURCES = [File.expand_path('../../data/renpy-sample/game', __dir__), "#{REAL_DIR}/src"].freeze
+# A frozen copy of the sample, so editing data/renpy-sample needs no SDK rerun.
+REAL_SOURCES = ["#{REAL_DIR}/src/sample", "#{REAL_DIR}/src"].freeze
 REAL_KNOWN = {
   "extra" => [
     [:src, :unknown, 0, "image x anim:", nil], [:cmp, :unknown, 0, "image x anim: (ATL)", nil],

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Regenerates scripts/renpy/fixtures/rpyc-real/<version>/game: .rpyc files
-# compiled by a real Ren'Py SDK from data/renpy-sample/game/*.rpy plus
-# scripts/renpy/fixtures/rpyc-real/src/*.rpy, read back by
+# compiled by a real Ren'Py SDK from src/sample/*.rpy (a frozen copy of
+# data/renpy-sample/game) plus scripts/renpy/fixtures/rpyc-real/src/*.rpy, read back by
 # scripts/renpy/testbed_check.rb against the source parse.
 #
 # Committed versions: 8.5.2 (Python 3, Signature parameters, cslots) and
@@ -22,7 +22,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 mkdir -p "$work/game"
-cp "$root"/data/renpy-sample/game/*.rpy "$root"/scripts/renpy/fixtures/rpyc-real/src/*.rpy "$work/game/"
+cp "$root"/scripts/renpy/fixtures/rpyc-real/src/sample/*.rpy "$root"/scripts/renpy/fixtures/rpyc-real/src/*.rpy "$work/game/"
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy "$sdk/renpy.sh" "$work" compile
 
 rm -rf "$out"
