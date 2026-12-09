@@ -649,6 +649,11 @@ module Renpy
   def self.expand_text: (untyped) -> untyped
   def self.file_slot: (untyped) -> untyped
   def self.find_image: (untyped, untyped, untyped) -> untyped
+  def self.gui_button_props: (untyped, untyped) -> untyped
+  def self.gui_call: (untyped, untyped, untyped) -> untyped
+  def self.gui_name: (untyped, untyped, untyped) -> untyped
+  def self.gui_screen_size: (untyped, untyped, untyped) -> untyped
+  def self.gui_text_props: (untyped, untyped, untyped, untyped) -> untyped
   def self.image_spec: (untyped, untyped, ?untyped) -> untyped
   def self.image_unsupported: (untyped) -> untyped
   def self.int_pair?: (untyped) -> untyped
@@ -657,6 +662,7 @@ module Renpy
   def self.load_persistent: (untyped, untyped) -> untyped
   def self.motion_spec: (untyped, ?untyped) -> untyped
   def self.multiple_spec: (untyped, untyped) -> untyped
+  def self.node_style_name: (untyped) -> untyped
   def self.norm_args: (untyped) -> untyped
   def self.nvl_page_start: (untyped, untyped) -> untyped
   def self.offscreen: (untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
@@ -675,6 +681,7 @@ module Renpy
   def self.save_persistent: (untyped, untyped) -> untyped
   def self.screen_action_of: (untyped, untyped) -> untyped
   def self.screen_actions: (untyped) -> untyped
+  def self.screen_add_name: (untyped, untyped) -> untyped
   def self.screen_alpha: (untyped, untyped) -> untyped
   def self.screen_arg_values: (untyped, untyped) -> untyped
   def self.screen_at: (untyped, untyped) -> untyped
@@ -685,6 +692,8 @@ module Renpy
   def self.screen_bind_name: (untyped, untyped, untyped) -> untyped
   def self.screen_block: (untyped, untyped, untyped, untyped) -> untyped
   def self.screen_button_image: (untyped, untyped, untyped) -> untyped
+  def self.screen_button_padding: (untyped, untyped) -> untyped
+  def self.screen_capped: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.screen_clip: (untyped, untyped) -> untyped
   def self.screen_expand: (untyped, untyped, untyped, untyped) -> untyped
   def self.screen_for: (untyped, untyped, untyped, untyped) -> untyped
@@ -699,6 +708,7 @@ module Renpy
   def self.screen_layout: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.screen_measure: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.screen_note: (untyped, untyped) -> untyped
+  def self.screen_padding: (untyped, untyped, untyped) -> untyped
   def self.screen_pair: (untyped, untyped, untyped) -> untyped
   def self.screen_params: (untyped) -> untyped
   def self.screen_place: (untyped, untyped, untyped, untyped, untyped) -> untyped
@@ -711,6 +721,7 @@ module Renpy
   def self.screen_side_offsets: (untyped, untyped) -> untyped
   def self.screen_size: (untyped, untyped, untyped, untyped) -> untyped
   def self.screen_size_prop: (untyped, untyped) -> untyped
+  def self.screen_styled: (untyped, untyped) -> untyped
   def self.screen_text: (untyped, untyped) -> untyped
   def self.screen_tokens: (untyped) -> untyped
   def self.screen_use: (untyped, untyped, untyped, untyped) -> untyped
@@ -725,7 +736,17 @@ module Renpy
   def self.slot_var?: (untyped, untyped) -> untyped
   def self.speaker: (untyped, untyped, ?untyped) -> untyped
   def self.split_args: (untyped) -> untyped
+  def self.style_background: (untyped, untyped, untyped) -> untyped
+  def self.style_hit: (untyped, untyped) -> untyped
+  def self.style_merge: (untyped, untyped) -> untyped
   def self.style_of: (untyped) -> untyped
+  def self.style_parent: (untyped, untyped) -> untyped
+  def self.style_prefix_walk: (untyped, untyped) -> untyped
+  def self.style_properties: (untyped, untyped) -> untyped
+  def self.style_props: (untyped, untyped, untyped, untyped, ?untyped) -> untyped
+  def self.style_rgba: (untyped) -> untyped
+  def self.style_statement: (untyped, untyped, untyped, untyped) -> untyped
+  def self.style_unknown: (untyped) -> untyped
   def self.substitute: (untyped, untyped) -> untyped
   def self.tag_of: (untyped) -> untyped
   def self.text_stages: (untyped) -> untyped
@@ -917,6 +938,7 @@ class Renpy::Project
   def unknowns: () -> untyped
   def transforms: () -> untyped
   def screens: () -> untyped
+  def styles: () -> untyped
   def rpyc_only: () -> untyped
   def rpa_files: () -> untyped
   def archives: () -> untyped
@@ -1106,8 +1128,10 @@ class Renpy::Script
   def unknowns: () -> untyped
   def transforms: () -> untyped
   def screens: () -> untyped
+  def styles: () -> untyped
   def classify: (untyped, untyped) -> untyped
   def end_atl: (untyped, untyped) -> untyped
+  def end_style: (untyped, untyped) -> untyped
   def initialize: (untyped, ?untyped) -> untyped
   def join_lines: (untyped) -> untyped
   def menu_of: (untyped) -> untyped
@@ -1344,7 +1368,9 @@ class RenpyVN::ScreenView
   def container?: (untyped) -> untyped
   def dispose: () -> untyped
   def draw: () -> untyped
+  def draw_background: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def draw_element: (untyped, untyped, untyped, untyped, untyped) -> untyped
+  def draw_frame: (untyped, untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
   def draw_item: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def draw_shown: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def element_live?: (untyped) -> untyped
@@ -1353,10 +1379,13 @@ class RenpyVN::ScreenView
   def image: (untyped) -> untyped
   def image_size: (untyped) -> untyped
   def initialize: (untyped, untyped, untyped, untyped, ?untyped, ?untyped) -> untyped
+  def item_align: (untyped) -> untyped
+  def item_color: (untyped, untyped) -> untyped
   def layout_ctx: (untyped) -> untyped
   def live?: (untyped) -> untyped
   def measure: (untyped, untyped) -> untyped
   def note: (untyped) -> untyped
+  def note_styles: (untyped) -> untyped
   def on_items: (untyped) -> untyped
   def outline: (untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
   def plain: (untyped) -> untyped

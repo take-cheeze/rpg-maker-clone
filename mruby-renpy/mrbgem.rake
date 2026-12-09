@@ -30,7 +30,8 @@ MRuby::Gem::Specification.new('mruby-renpy') do |spec|
   # turns .rpyc ASTs into Script's statements; runtime.rb's RenpyVN boot
   # class depends on all of the above plus mruby-rgss's shared RGSS
   # namespace; transition.rb reopens its PlayScene for the move, wipe and
-  # slide transitions, screen.rb its PlayScene for the screen language and
-  # controls.rb for rollback, history, skip and auto-forward.
-  spec.rbfiles = %w[script atl expr archive rpyc runtime transition screen controls].map { |name| "#{dir}/mrblib/#{name}.rb" }
+  # slide transitions, screen.rb its PlayScene for the screen language,
+  # style.rb its ScreenView for styles and gui.* and controls.rb for
+  # rollback, history, skip and auto-forward.
+  spec.rbfiles = %w[script atl expr archive rpyc runtime transition screen style controls].map { |name| "#{dir}/mrblib/#{name}.rb" }
 end

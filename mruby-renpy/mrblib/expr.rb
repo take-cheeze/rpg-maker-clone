@@ -519,6 +519,7 @@ module Renpy
       found, f = resolve(name, store)
       return Python.call_value(f, args, kwargs, store) if found && Python.callable?(f)
       return builtin(name, args, store, kwargs) if CALL_BUILTINS.include?(name)
+      return Renpy.gui_call(name, args, store) if GUI_CALLS.include?(name)
       dot = name.rindex(".")
       unless dot.nil?
         rfound, recv = resolve(name[0...dot], store)

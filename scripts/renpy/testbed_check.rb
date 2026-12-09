@@ -23,6 +23,7 @@ load File.join(mrblib, 'rpyc.rb')
 # screen.rb's parser runs at parse time; its PlayScene part is reopened
 # again by runtime.rb below.
 load File.join(mrblib, 'screen.rb')
+load File.join(mrblib, 'style.rb')
 
 # The game build gets zlib from mruby-rgss's native RGSS.zlib_inflate; under
 # CRuby the stdlib stands in, the same method name so archive.rb is the code
@@ -238,6 +239,7 @@ end
 # pointing past the says, so labels cover a say line, a non-say pc and an
 # empty slot, and the parser round-trips call/shown entries.
 require 'tmpdir'
+require 'fileutils'
 Dir.mktmpdir do |tmp|
   Dir.mkdir("#{tmp}/game")
   File.write("#{tmp}/game/script.rpy", "define e = Character(\"Eileen\")\nlabel start:\n    e \"Hello\"\n    \"Narr\"\n    return\n")
@@ -1867,6 +1869,108 @@ if element_errors.empty?
   puts "  ok: viewport, bar, input, button, on show/hide, at, mouse picks, title Continue/FileLoad/Start(label)"
 else
   element_errors.each { |m| warn "  FAIL #{m}" }
+  exit 1
+end
+
+# Styles and gui.*: statements, inheritance, and the standard project
+# template's own say/choice/main_menu screens laid out at its geometry.
+style_errors = []
+styles = {}
+got = Renpy.style_statement(styles, "a_button", "is base", ["xpos 3 take other", "size 5"])
+style_errors.push "statement #{got.inspect}" unless got == ["style a_button: take other"] &&
+                                                  styles["a_button"].parent == "base" &&
+                                                  styles["a_button"].props == { "xpos" => "3", "size" => "5" }
+got = Renpy.style_statement(styles, "a_button", "", ['variant "small"', "xpos 9"])
+style_errors.push "variant #{got.inspect}" unless got.size == 1 && styles["a_button"].props["xpos"] == "3"
+Renpy.style_statement(styles, "button", "", ["ypos 7", "xpos 1"])
+Renpy.style_statement(styles, "base", "xalign 0.5", [])
+style_errors.push "derived parent" unless Renpy.style_parent("say_button", styles) == "button" &&
+                                          Renpy.style_parent("x_y", styles) == "default" &&
+                                          Renpy.style_parent("default", styles).nil?
+got = Renpy.style_props("a_button", styles, {}, {})
+style_errors.push "inherited #{got.inspect}" unless got == { "xalign" => "0.5", "xpos" => "3", "size" => "5" }
+gui = { "gui.button_text_size" => 1, "gui.text_size" => 2, "gui.choice_button_borders" => nil }
+got = Renpy.style_properties('gui.button_text_properties("choice_button")', gui)
+style_errors.push "text_properties #{got.inspect}" unless got == { "size" => "gui.button_text_size" }
+got = Renpy.style_properties('gui.button_properties("choice_button")', gui)
+style_errors.push "button_properties #{got.inspect}" unless
+  got["padding"] == "gui.choice_button_borders.padding" &&
+  got["background"].start_with?('Frame("gui/button/choice_[prefix_]background.png"')
+quietly do
+  style_errors.push "Borders padding" unless Renpy::Expr.value("Borders(1, 2, 3, 4).padding", {}) == [1, 2, 3, 4]
+  style_errors.push "_() / variant" unless Renpy::Expr.value('_("x") if renpy.variant("pc") else 1', {}) == "x"
+end
+TEMPLATE_DIR = File.expand_path('fixtures/template', __dir__)
+tpl = Renpy::Project.new(TEMPLATE_DIR)
+style_errors.push "template screen size #{tpl.screen_size.inspect}" unless tpl.screen_size == [1280, 720]
+%w[say choice main_menu navigation quick_menu].each do |n|
+  probs = Renpy.screen_problems(tpl.screens[n], tpl.screens)
+  style_errors.push "template #{n} problems #{probs.inspect}" unless probs.empty?
+end
+tstore = nil
+quietly { tstore = Renpy.title_store(tpl) }
+tlay = lambda do |name, store, pos|
+  sc = tpl.screens[name]
+  ctx = LAYOUT_CTX.merge(store: store, screens: tpl.screens, timers: [], keys: [], styles: tpl.styles,
+                         image: ->(_n) { nil })
+  scope = Renpy::ScreenScope.new(Renpy.screen_bind(sc, pos, {}, store), store, store)
+  items = nil
+  quietly { items = Renpy.screen_layout(sc, scope, ctx, 1280, 720) }
+  items.map { |it| [it.kind, it.x, it.y, it.w, it.h, it.text, it.action] }
+end
+# choice_vbox centred at ypos 270; buttons gui.choice_button_width wide,
+# gui.choice_button_borders' 5 px above and below, gui.choice_spacing apart.
+got = tlay.call("choice", tstore, [Renpy.choice_items(%w[One Two])])
+style_errors.push "template choice #{got.inspect}" unless got == [[:button, 245, 221, 790, 38, "One", "_choice(0)"],
+                                                                   [:button, 245, 281, 790, 38, "Two", "_choice(1)"]]
+# The window at the bottom, gui.textbox_height tall; namebox and dialogue
+# at the gui name/dialogue positions.
+got = tlay.call("say", tstore, %w[Eileen Hello])
+style_errors.push "template say #{got.inspect}" unless got == [[:frame, 0, 535, 1280, 185, nil, nil],
+                                                                [:frame, 240, 535, 70, 38, nil, nil],
+                                                                [:text, 245, 540, 60, 28, "Eileen", nil],
+                                                                [:text, 268, 585, 744, 28, "Hello", nil]]
+# Navigation at gui.navigation_xpos, buttons gui.navigation_button_width
+# wide; the darkening frame; the title bottom-right.
+got = tlay.call("main_menu", tstore, [])
+style_errors.push "template main_menu #{got.inspect}" unless
+  got[1] == [:frame, 0, 0, 280, 720, nil, nil] && got[2] == [:button, 40, 242, 250, 36, "Start", "Start()"] &&
+  got[2..7].map { |g| g[5] } == %w[Start Load Preferences About Help Quit] &&
+  got[8] == [:text, 1100, 644, 160, 28, "Template Fixture", nil]
+started = false
+log = quietly do
+  menu = RenpyVN.game_main_menu(tpl, ->(_l) { started = true }, ->(_s) {})
+  RGSS::Input.key = RGSS::Input::C
+  menu.update
+  RGSS::Input.key = nil
+end
+style_errors.push "template title not started #{log.inspect}" unless started &&
+                                                                  log.include?("[RENPY-SCREEN] main_menu: the game's screen is the title")
+# Played from a copy: the run autosaves into the project's save/.
+log = nil
+Dir.mktmpdir do |tmp|
+  FileUtils.cp_r(File.join(TEMPLATE_DIR, "game"), tmp)
+  play = Renpy::Project.new(tmp)
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(play, play.stmts, play.labels["start"], -> {})
+    [RGSS::Input::C, RGSS::Input::DOWN, RGSS::Input::C, RGSS::Input::C].each do |k|
+      RGSS::Input.key = k
+      scene.update
+      RGSS::Input.key = nil
+    end
+  end
+end
+["[RENPY-SCREEN] say: window 0,535 1280x185 from the game's screen",
+ "[RENPY-SCREEN] choice: 2 options through the game's screen",
+ "[RENPY-STYLE] choice: styles choice_button, choice_button_text, choice_vbox",
+ "[RENPY-DIALOGUE] Eileen: Right it is."].each do |want_line|
+  style_errors.push "template play log lacks #{want_line}" unless log.include?(want_line)
+end
+if style_errors.empty?
+  puts "== styles"
+  puts "  ok: style statements, inheritance, gui properties; the template's say/choice/main_menu at its geometry"
+else
+  style_errors.each { |m| warn "  FAIL #{m}" }
   exit 1
 end
 

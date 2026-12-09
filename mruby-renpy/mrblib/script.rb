@@ -33,7 +33,7 @@ module Renpy
   #   :transform (text = name; its ATL body is in #transforms, not stmts)
   #   :show with an ATL block: who = its #transforms key
   class Script
-    attr_reader :stmts, :labels, :defines, :defaults, :images, :unknowns, :transforms, :screens
+    attr_reader :stmts, :labels, :defines, :defaults, :images, :unknowns, :transforms, :screens, :styles
 
     def self.parse(text, name = "<script>")
       new(text, name)
@@ -49,6 +49,7 @@ module Renpy
       # Name -> ATL instructions; a `show ...:` block is keyed "file:line".
       @transforms = {}
       @screens = {}
+      @styles = {}
       logical = join_lines(text)
       indent_stack = [0]
       block_stack = [nil]
@@ -61,6 +62,9 @@ module Renpy
       # The `screen` being read: [name, line, indent, body lines]; its body
       # is screen language, collected whole for Renpy.parse_screen.
       scr = nil
+      # The `style` statement being read: [name, line, indent, header rest,
+      # body lines]; style.rb folds it into #styles.
+      sty = nil
       # Opener indent of a `translate` block being skipped.
       trn = nil
       logical.each_with_index do |(ln, raw), i|
@@ -87,6 +91,15 @@ module Renpy
           @screens[scr[0]] = Renpy.parse_screen(scr[0], scr[1], scr[3], scr[4])
           scr = nil
         end
+        unless sty.nil?
+          if indent > sty[2]
+            body = strip_comment(raw.strip)
+            sty[4].push(body) unless body.empty?
+            next
+          end
+          end_style(sty, name)
+          sty = nil
+        end
         while !py_stack.empty? && indent <= py_stack.last
           py_stack.pop
         end
@@ -97,6 +110,10 @@ module Renpy
         end
         if (m = strip_comment(raw.strip).match(/\Ascreen\s+([A-Za-z_]\w*)\s*(?:\((.*)\))?[^()]*:\z/m))
           scr = [m[1], ln, indent, [], m[2]]
+          next
+        end
+        if (m = strip_comment(raw.strip).match(/\Astyle\s+([A-Za-z_]\w*)\s*(.*?)\s*:?\z/m))
+          sty = [m[1], ln, indent, m[2], []]
           next
         end
         # Only the default language (None) runs; other languages' blocks are
@@ -149,6 +166,12 @@ module Renpy
       end
       end_atl(atl, name) unless atl.nil?
       @screens[scr[0]] = Renpy.parse_screen(scr[0], scr[1], scr[3], scr[4]) unless scr.nil?
+      end_style(sty, name) unless sty.nil?
+    end
+
+    # What the style statement could not apply is an unknown, logged at boot.
+    def end_style(sty, name)
+      Renpy.style_statement(@styles, sty[0], sty[3], sty[4]).each { |u| @unknowns.push([name, sty[1], u]) }
     end
 
     # Block context of stmt index in a flat list: the enclosing :menu, if any.
@@ -1154,7 +1177,7 @@ module Renpy
     # rpyc_only: loose .rpyc files with no .rpy. compiled: the .rpyc scripts
     # that loaded; compiled_failed: [name, message] for those that did not.
     attr_reader :dir, :stmts, :labels, :defines, :defaults, :images, :unknowns, :transforms, :screens,
-                :rpyc_only, :rpa_files, :archives, :compiled, :compiled_failed
+                :styles, :rpyc_only, :rpa_files, :archives, :compiled, :compiled_failed
 
     def self.project?(dir)
       game = "#{dir}/game"
@@ -1179,6 +1202,7 @@ module Renpy
       @unknowns = []
       @transforms = {}
       @screens = {}
+      @styles = {}
       @rpyc_only = []
       @rpa_files = []
       @archives = {}
@@ -1219,10 +1243,10 @@ module Renpy
       File.basename(@dir)
     end
 
-    # config.screen_width/height out of options.rpy; Ren'Py default 1280x720.
+    # config.screen_width/height out of gui.init(w, h), a define or
+    # options.rpy; Ren'Py default 1280x720.
     def screen_size
-      w = 1280
-      h = 720
+      w, h = Renpy.gui_screen_size(@stmts, 1280, 720)
       begin
         opt = read("game/options.rpy")
         mw = opt.match(/config\.screen_width\s*=\s*(\d+)/)
@@ -1307,6 +1331,7 @@ module Renpy
       sc.unknowns.each { |u| @unknowns.push(u) }
       sc.transforms.each { |k, v| @transforms[k] = v }
       sc.screens.each { |k, v| @screens[k] = v }
+      Renpy.style_merge(@styles, sc.styles) if sc.is_a?(Script)
     end
   end
 end
