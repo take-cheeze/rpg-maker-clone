@@ -69,7 +69,7 @@ ruby -e '
   File.write(ARGV[1], src)
 ' "$mruby_dir/mrblib/enum.rb" "$enum_rb"
 
-ruby -e '
+NFCXX="$nfcxx" ruby -e '
   root, enum_rb, mrbc, lower, work = ARGV
   rpg2k_excl = %w[debug_menu.rb chipset_editor.rb map_viewer.rb]
   rpg2k_files = Dir.glob("#{root}/mruby-rpg2k/mrblib/**/*.rb").sort.reject { |f| rpg2k_excl.include?(File.basename(f)) }
@@ -86,9 +86,21 @@ ruby -e '
   natives += src.scan(/MRB_MT_ENTRY\([^,]+,\s*MRB_SYM_E\(([^)]+)\)/).flatten.map { |s| "#{s}=" }
   natives += %w[initialize string read write puts print printf pos pos= rewind seek eof? size length string= close closed? readchar getc readbyte getbyte each_byte lines each_line ungetc <<]
   natives.uniq!
+  # --prune-uncalled: the names C code may call by name (string literals and MRB_SYM of the gems, the app and the runtime)
+  rt = File.join(ENV.fetch("NFCXX"), "tests/mrbbc/runtime")
+  csrc = src + Dir.glob("#{root}/app/wio/**/*.{c,cpp,cxx,h,hxx}").map { |f| File.read(f) }.join("\n") +
+    Dir.glob("#{rt}/{*.c,*.h,mruby_compat/*}").select { |f| File.file?(f) }.map { |f| File.read(f) }.join("\n")
+  keep = csrc.scan(/"([A-Za-z_][A-Za-z0-9_]*[?!=]?)"/).flatten
+  keep += csrc.scan(/MRB_[IOS]?SYM\((\w+)\)/).flatten
+  keep += csrc.scan(/MRB_[IOS]?SYM_Q\((\w+)\)/).flatten.map { |s| "#{s}?" }
+  keep += csrc.scan(/MRB_[IOS]?SYM_B\((\w+)\)/).flatten.map { |s| "#{s}!" }
+  keep += csrc.scan(/MRB_[IOS]?SYM_E\((\w+)\)/).flatten.map { |s| "#{s}=" }
+  File.write("#{work}/keep_names.txt", keep.uniq.sort.join("\n") + "\n")
   system(mrbc, "-o", "#{work}/world.mrb", *files) || abort("mrbc failed")
   # mruby-time is not in the C++ firmware either (build_config.rb): Time is a NameError, which the engine rescues.
-  args = ["--value=4", "--pointer=4", "--no-ic", "--shared-dispatch", "--without-gem=mruby-time"] + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]
+  # WIO_MRBBC_PRUNE=0 keeps every method body (a measurement baseline)
+  prune = ENV["WIO_MRBBC_PRUNE"] == "0" ? [] : ["--prune-uncalled", "--keep-names=#{work}/keep_names.txt"]
+  args = ["--value=4", "--pointer=4", "--no-ic", "--shared-dispatch", "--flat-dispatch", "--sym-ids", "--without-gem=mruby-time"] + prune + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]
   ir = IO.popen([lower, *args], &:read)
   abort("mrbbc_lower failed") unless $?.success?
   File.write("#{work}/world.ir", ir)
