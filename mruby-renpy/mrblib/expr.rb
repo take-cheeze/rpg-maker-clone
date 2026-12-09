@@ -1203,19 +1203,23 @@ module Renpy
       end
     end
 
-    # renpy.input(prompt, default=""): there is no text entry, so the
-    # default comes back, cut to length and allow / exclude, and logged.
+    # renpy.input(prompt, default=""): inside a python block the interpreter
+    # opens a text entry (PyTask#input) and the block waits for Enter;
+    # anywhere else, or when it declines, the default comes back, cut to
+    # length and allow / exclude, and logged.
     def self.renpy_input(args, kw)
       want_args("renpy.input", args, 0, 2)
       prompt = args.empty? ? kw["prompt"] : args[0]
       text = to_str(args.size > 1 ? args[1] : (kw["default"] || ""))
-      allow = kw["allow"]
       exclude = kw.key?("exclude") ? kw["exclude"].to_s : "{}"
-      text = text.chars.select { |c| (!allow.is_a?(String) || allow.include?(c)) && !exclude.include?(c) }.join
-      len = kw["length"]
-      text = text[0, len] if len.is_a?(Integer) && len > 0
-      $stderr.puts "[RENPY-INPUT] renpy.input(#{repr(prompt)}): no text entry; returns #{repr(text)}"
-      text
+      entry = TextEntry.new(text, kw["allow"], exclude, kw["length"])
+      task = Python.state[4]
+      opener = task.nil? ? nil : task.input
+      if !opener.nil? && opener.call(prompt.nil? ? "" : to_str(prompt), entry)
+        return entry.text if Python.wait_task("renpy.input")
+      end
+      $stderr.puts "[RENPY-INPUT] renpy.input(#{repr(prompt)}): no text entry; returns #{repr(entry.text)}"
+      entry.text
     end
 
     # A method call on a value: attributes of objects, classes and modules
@@ -2857,10 +2861,13 @@ module Renpy
   # returns true when it waits) pauses it at a waiting call however deeply
   # nested (Python.run_hooked). assigned collects the names it set.
   class PyTask
-    attr_reader :hook, :assigned
+    attr_reader :hook, :assigned, :input
 
-    def initialize(lines, store, hook)
+    # input: (prompt, Renpy::TextEntry) -> true when it opened an entry the
+    # block waits on (renpy.input), or nil.
+    def initialize(lines, store, hook, input = nil)
       @hook = hook
+      @input = input
       @assigned = []
       task = self
       @fiber = Fiber.new do
@@ -2880,6 +2887,72 @@ module Renpy
         Python.restore_state(outer)
       end
       @fiber.alive?
+    end
+  end
+
+  # The text of renpy.input or a screen `input`, edited by typed text
+  # (RGSS::Input.text): "\b" deletes, "\n" ends it, other control
+  # characters drop, and a character past length or outside allow /
+  # in exclude is refused, as Ren'Py's Input does.
+  class TextEntry
+    def initialize(text, allow, exclude, length)
+      @allow = allow.is_a?(String) ? allow : nil
+      @exclude = exclude.is_a?(String) ? exclude : ""
+      @length = length.is_a?(Integer) && length > 0 ? length : nil
+      @chars = []
+      @done = false
+      feed(text.delete("\b\n\r"))
+    end
+
+    # s cut into UTF-8 characters by bytes: the game's mruby has no
+    # MRB_UTF8_STRING, so String#size and each_char count bytes there.
+    def self.chars_of(s)
+      out = []
+      i = 0
+      n = s.bytesize
+      while i < n
+        j = i + 1
+        j += 1 while j < n && (s.getbyte(j) & 0xc0) == 0x80
+        out.push(s.byteslice(i, j - i))
+        i = j
+      end
+      out
+    end
+
+    def text
+      @chars.join
+    end
+
+    def done?
+      @done
+    end
+
+    # True when typed changed the text or ended the entry.
+    def feed(typed)
+      changed = false
+      TextEntry.chars_of(typed).each do |c|
+        break if @done
+        if c == "\b"
+          next if @chars.empty?
+          @chars.pop
+        elsif c == "\n" || c == "\r"
+          @done = true
+        elsif takes?(c)
+          @chars.push(c)
+        else
+          next
+        end
+        changed = true
+      end
+      changed
+    end
+
+    private
+
+    def takes?(c)
+      return false if c.bytesize == 1 && (c.getbyte(0) < 32 || c.getbyte(0) == 127)
+      return false if !@length.nil? && @chars.size >= @length
+      (@allow.nil? || @allow.include?(c)) && !@exclude.include?(c)
     end
   end
 
@@ -3721,6 +3794,21 @@ module Renpy
     # The running PyTask, whose hook claims the waiting calls; nil outside one.
     def self.task
       @task
+    end
+
+    # Pauses the running PyTask until it is resumed; false (logged) where it
+    # cannot wait.
+    def self.wait_task(code)
+      saved = state
+      begin
+        Fiber.yield(:wait)
+        true
+      rescue FiberError => e
+        $stderr.puts "[RENPY-PY] #{code}: cannot wait here (#{e.message}); the block runs on"
+        false
+      ensure
+        restore_state(saved)
+      end
     end
 
     # A statement the wait hook claimed (renpy.pause, renpy.say, ...): hook

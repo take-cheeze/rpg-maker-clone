@@ -1864,6 +1864,13 @@ module RGSS
     @triggered = Array.new(36, false)
     @repeated = Array.new(36, false)
     @count = Array.new(36, 0)
+    # Typed text and wheel clicks: pushes land in the pending pair and
+    # surface at the next update, so a push mid-frame is read a frame later
+    # like a key's.
+    @text = ""
+    @text_pending = ""
+    @scroll_y = 0
+    @scroll_pending = 0
 
     # Key index for either spelling. An unrecognised key reads as unpressed
     # rather than raising (a script may probe a key this build has no name for),
@@ -1901,6 +1908,10 @@ module RGSS
       # Then this frame's transitions arrive (.press / .release set pressed and
       # triggered), so a tap that landed since the last call is visible now.
       _poll
+      @text = @text_pending
+      @text_pending = ""
+      @scroll_y = @scroll_pending
+      @scroll_pending = 0
 
       # Update repeat state. Timings measured against the genuine RPG_RT.exe
       # (RPG Maker 2000 runtime) under wine: holding a direction key on a
@@ -1987,6 +1998,27 @@ module RGSS
 
     def self.mouse_pressed?
       RGSS.mouse_pressed?
+    end
+
+    # UTF-8 typed since the last update: text input from the SDL backend
+    # (desktop and browser), with "\b" for Backspace and "\n" for Enter.
+    # Empty under backends with no keyboard text.
+    def self.text
+      @text
+    end
+
+    # Wheel clicks since the last update, up positive; 0 without a wheel.
+    def self.scroll_y
+      @scroll_y
+    end
+
+    # Called by the backend's drain (input_bridge.cxx) and by tests.
+    def self._text_push(s)
+      @text_pending = @text_pending + s
+    end
+
+    def self._wheel_push(dy)
+      @scroll_pending += dy
     end
   end
 end

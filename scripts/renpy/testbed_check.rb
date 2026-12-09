@@ -533,8 +533,10 @@ module RGSS
     RIGHT = 6
     @mouse_x = 0
     @mouse_y = 0
+    @text = ""
+    @scroll_y = 0
     class << self
-      attr_accessor :key, :mouse_x, :mouse_y, :mouse_down
+      attr_accessor :key, :mouse_x, :mouse_y, :mouse_down, :text, :scroll_y
     end
     def self.mouse_pressed?
       @mouse_down == true
@@ -2718,6 +2720,10 @@ Dir.mktmpdir do |tmp|
   end
   log = quietly do
     scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    # renpy.input's entry: backspace, a character past length 2, Enter.
+    RGSS::Input.text = "\bJo\n"
+    frame.call
+    RGSS::Input.text = ""
     3.times { frame.call(RGSS::Input::DOWN) }
     scroll = scene.instance_variable_get(:@screen_call).instance_variable_get(:@scroll).values
     frame.call(RGSS::Input::DOWN)
@@ -2738,14 +2744,13 @@ Dir.mktmpdir do |tmp|
   # Two polls at rest, so no move edge is left for later sections.
   2.times { RenpyVN::Pointer.poll }
   said = log.lines.grep(/\[RENPY-DIALOGUE\]/).map { |l| l.chomp.sub("[RENPY-DIALOGUE] ", "") }
-  element_errors.push "elements dialogue #{said.inspect}" unless said == ["got 4 False Bo", "picked two"]
+  element_errors.push "elements dialogue #{said.inspect}" unless said == ["got 4 False BJ", "picked two"]
   element_errors.push "viewport scroll #{scroll.inspect}" unless scroll == [52]
-  ["[RENPY-INPUT] renpy.input('Name?'): no text entry; returns 'Bo'",
+  ['[RENPY-INPUT] "Name?": typing, default "Bo"', '[RENPY-INPUT] entered "BJ"',
    '[RENPY-SCREEN] elems: on "show"', "[RENPY-SCREEN] action SetVariable(\"shown\", True)",
    "[RENPY-SCREEN] action SetScreenVariable('vol', 4)", '[RENPY-SCREEN] call pick "Box"',
    '[RENPY-SCREEN] action Return(vol)', '[RENPY-SCREEN] elems: on "hide"',
-   "[RENPY-SCREEN] elems: viewport mousewheel: no wheel or drag input; up/down scroll it",
-   "[RENPY-SCREEN] elems: input: no text entry on this backend; shows \"Alex\"",
+   "[RENPY-SCREEN] elems: input: shows \"Alex\"; typing edits it",
    "[RENPY-SCREEN] elems: at fadein: animated ATL; drawn at its end"].each do |want_line|
     element_errors.push "elements log lacks #{want_line}" unless log.include?(want_line)
   end
@@ -2790,6 +2795,105 @@ if element_errors.empty?
   puts "  ok: viewport, bar, input, button, on show/hide, at, mouse picks, title Continue/FileLoad/Start(label)"
 else
   element_errors.each { |m| warn "  FAIL #{m}" }
+  exit 1
+end
+
+# Typed text and the wheel (RGSS::Input.text / scroll_y): the wheel advances,
+# rolls back and scrolls a mousewheel viewport under the pointer; typing
+# edits a shown screen's input, a called screen's input returns on Enter,
+# and renpy.input waits for Enter under allow. The choice probe keeps the
+# default.
+typing_errors = []
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/screens.rpy", <<~RPY)
+    screen notes():
+        viewport:
+            xysize (200, 56)
+            mousewheel True
+            vbox:
+                text "a0"
+                text "a1"
+                text "a2"
+                text "a3"
+        input value VariableInputValue("nick") length 3 ypos 300
+    screen ask():
+        input default "x" exclude "z" ypos 400
+  RPY
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    default nick = "ab"
+    label start:
+        show screen notes
+        "one"
+        "two"
+        "three [nick]"
+        call screen ask
+        "asked [_return]"
+        $ age = renpy.input("Age?", allow="0123456789")
+        "age [age]"
+  RPY
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  frame = lambda do |key: nil, text: "", wheel: 0, at: [900, 700]|
+    RGSS::Input.mouse_x, RGSS::Input.mouse_y = at
+    RenpyVN::Pointer.poll
+    RGSS::Input.key = key
+    RGSS::Input.text = text
+    RGSS::Input.scroll_y = wheel
+    scene.update
+    RGSS::Input.key = nil
+    RGSS::Input.text = ""
+    RGSS::Input.scroll_y = 0
+  end
+  offsets = nil
+  store = nil
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    frame.call(wheel: -1)
+    frame.call(wheel: 1)
+    frame.call(wheel: -1, at: [5, 5])
+    offsets = scene.instance_variable_get(:@screens_shown)["notes"].instance_variable_get(:@scroll).values
+    frame.call(text: "c")
+    frame.call(text: "d")
+    store = scene.instance_variable_get(:@store)
+    frame.call(key: RGSS::Input::C)
+    frame.call(key: RGSS::Input::C)
+    frame.call(key: RGSS::Input::C)
+    frame.call(text: "\bq z\n")
+    frame.call(key: RGSS::Input::C)
+    frame.call(text: "4a2\n")
+  end
+  RGSS::Input.mouse_x = 0
+  RGSS::Input.mouse_y = 0
+  2.times { RenpyVN::Pointer.poll }
+  said = log.lines.grep(/\[RENPY-DIALOGUE\]/).map { |l| l.chomp.sub("[RENPY-DIALOGUE] ", "") }
+  want = ["one", "two", "one", "two", "three abc", "asked q ", "age 42"]
+  typing_errors.push "typing dialogue #{said.inspect}" unless said == want
+  typing_errors.push "wheel viewport offset #{offsets.inspect}" unless offsets == [28]
+  typing_errors.push "typed nick #{store['nick'].inspect}" unless store["nick"] == "abc"
+  ["[RENPY-WHEEL] down: advance", "[RENPY-WHEEL] up: rollback", '[RENPY-SCREEN] ask: input entered "q "',
+   '[RENPY-INPUT] "Age?": typing, default ""', '[RENPY-INPUT] entered "42"'].each do |want_line|
+    typing_errors.push "typing log lacks #{want_line}" unless log.include?(want_line)
+  end
+  # The choice probe types nothing and never waits on renpy.input.
+  log = quietly do
+    Object.const_set(:RENPY_CHOICE_TEST, true)
+    RGSS::Input.define_singleton_method(:_push) { |_k, _p| nil }
+    at = proj.stmts.index { |s| s.kind == :assign && s.who.include?("renpy.input") }
+    RenpyVN::PlayScene.new(proj, proj.stmts, at, -> {})
+  ensure
+    Object.send(:remove_const, :RENPY_CHOICE_TEST)
+    RGSS::Input.singleton_class.send(:remove_method, :_push)
+  end
+  unless log.include?("[RENPY-INPUT] renpy.input('Age?'): no text entry; returns ''") && log.include?("[RENPY-DIALOGUE] age ")
+    typing_errors.push "probe renpy.input #{log.inspect}"
+  end
+end
+if typing_errors.empty?
+  puts "== typing and wheel"
+  puts "  ok: wheel advance/rollback/viewport scroll, shown and called screen inputs, renpy.input entry, probe default"
+else
+  typing_errors.each { |m| warn "  FAIL #{m}" }
   exit 1
 end
 

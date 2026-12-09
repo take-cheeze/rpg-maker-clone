@@ -1291,7 +1291,8 @@ assert "input shows its value; without one it returns its default" do
   src = "screen s():\n    input value VariableInputValue(\"who\") length 3\n    input default \"a1b2\" allow \"ab\"\n"
   items, ctx = element_items(src, { "who" => "Alexander" })
   assert_equal [[:text, "Ale", nil], [:button, "ab", "Return('ab')"]], items.map { |it| [it.kind, it.text, it.action] }
-  assert_true ctx[:notes].include?("input: no text entry on this backend; shows \"Ale\"")
+  assert_true ctx[:notes].include?("input: shows \"Ale\"; typing edits it")
+  assert_equal ["input:2", [false, "who"], [nil, "{}", 3]], [items[0].extra[:input], items[0].extra[:var], items[0].extra[:entry]]
 end
 
 assert "button blocks, on events and at transforms" do
@@ -1323,6 +1324,29 @@ assert "FileLoad slots and renpy.input" do
   assert_nil Renpy.file_slot(99)
   assert_equal "Bo", Renpy::Expr.value('renpy.input("Name?", default="Bob", length=2)', {})
   assert_equal "", Renpy::Expr.value('renpy.input("Name?")', {})
+  assert_equal "ab", Renpy::Expr.value('renpy.input("N", "a{b}c", exclude="c{}")', {})
+end
+
+assert "TextEntry edits with backspace and enter inside length, allow and exclude" do
+  e = Renpy::TextEntry.new("Bob", nil, "{}", 2)
+  assert_equal "Bo", e.text
+  assert_false e.feed("x")
+  assert_true e.feed("\b\bJ{\x01o")
+  assert_equal "Jo", e.text
+  assert_false e.done?
+  assert_true e.feed("\nzz")
+  assert_true e.done?
+  assert_equal "Jo", e.text
+  e = Renpy::TextEntry.new("", "0123456789", "", nil)
+  assert_false e.feed("\b")
+  e.feed("1a2")
+  assert_equal "12", e.text
+  # Whole UTF-8 characters, also where String#size counts bytes.
+  e = Renpy::TextEntry.new("", nil, "", 2)
+  e.feed("\u3042\u3044\u3046")
+  assert_equal "\u3042\u3044", e.text
+  e.feed("\b")
+  assert_equal "\u3042", e.text
 end
 
 assert "Renpy::Script reads style statements into a table with inheritance" do

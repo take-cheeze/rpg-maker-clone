@@ -1249,7 +1249,8 @@ end
 class Renpy::PyTask
   def hook: () -> untyped
   def assigned: () -> untyped
-  def initialize: (untyped, untyped, untyped) -> untyped
+  def input: () -> untyped
+  def initialize: (untyped, untyped, untyped, ?untyped) -> untyped
   def resume: (?untyped) -> untyped
 end
 # bc2cpp-native: base_renpy
@@ -1337,6 +1338,7 @@ module Renpy::Python
   def self.top_level: (untyped) -> untyped
   def self.trying?: () -> untyped
   def self.tuple_src: (untyped) -> untyped
+  def self.wait_task: (untyped) -> untyped
   def self.yield_from: (untyped) -> untyped
   def self.yield_value: (untyped) -> untyped
   def self.yields?: (untyped) -> untyped
@@ -1408,6 +1410,15 @@ class Renpy::Script
   def strip_comment: (untyped) -> untyped
   def unquote: (untyped) -> untyped
   def self.parse: (untyped, ?untyped) -> untyped
+end
+# bc2cpp-native: base_renpy
+class Renpy::TextEntry
+  def done?: () -> untyped
+  def feed: (untyped) -> untyped
+  def initialize: (untyped, untyped, untyped, untyped) -> untyped
+  def takes?: (untyped) -> untyped
+  def text: () -> untyped
+  def self.chars_of: (untyped) -> untyped
 end
 # bc2cpp-native: base_renpy
 class Renpy::Unpickler
@@ -1509,6 +1520,7 @@ class RenpyVN::PlayScene
   def draw_say_page: (untyped, ?untyped) -> untyped
   def draw_say_who: (untyped, untyped, untyped, untyped) -> untyped
   def draw_side: (untyped) -> untyped
+  def draw_text_input: () -> untyped
   def draw_transition: () -> untyped
   def end_say_attrs: () -> untyped
   def end_sequence: () -> untyped
@@ -1567,6 +1579,7 @@ class RenpyVN::PlayScene
   def nvl_menu?: (untyped) -> untyped
   def open_history: () -> untyped
   def open_preferences: () -> untyped
+  def open_text_input: (untyped, untyped) -> untyped
   def outline_font: (untyped, untyped) -> untyped
   def overlay_click: () -> untyped
   def overlay_hover: () -> untyped
@@ -1704,6 +1717,7 @@ class RenpyVN::PlayScene
   def transition_mask: (untyped) -> untyped
   def transition_pref: (untyped, untyped) -> untyped
   def turn: (untyped, untyped) -> untyped
+  def type_into_screens: () -> untyped
   def type_runs: (untyped) -> untyped
   def unplace_layers: () -> untyped
   def update: () -> untyped
@@ -1714,7 +1728,9 @@ class RenpyVN::PlayScene
   def update_prefs: () -> untyped
   def update_save_picker: () -> untyped
   def update_screen_call: () -> untyped
+  def update_text_input: () -> untyped
   def update_transition: () -> untyped
+  def update_wheel: () -> untyped
   def voice_for_line: (?untyped) -> untyped
   def voice_holds_auto?: () -> untyped
   def wrap_runs: (untyped, untyped, untyped, ?untyped) -> untyped
@@ -1812,8 +1828,10 @@ class RenpyVN::ScreenView
   def text_look: (untyped, untyped) -> untyped
   def tick: () -> untyped
   def timed?: () -> untyped
+  def type_text: (untyped) -> untyped
   def update: () -> untyped
   def visible=: (untyped) -> untyped
+  def wheel: (untyped) -> untyped
   def wrap: (untyped, untyped, untyped) -> untyped
 end
 # bc2cpp-native: base_renpy
@@ -2248,6 +2266,8 @@ class RGSS::HashArchive
 end
 # bc2cpp-native: base_rgss
 module RGSS::Input
+  def self._text_push: (untyped) -> untyped
+  def self._wheel_push: (untyped) -> untyped
   def self.dir4: () -> untyped
   def self.dir8: () -> untyped
   def self.key_index: (untyped) -> untyped
@@ -2258,6 +2278,8 @@ module RGSS::Input
   def self.press?: (untyped) -> untyped
   def self.release: (untyped) -> untyped
   def self.repeat?: (untyped) -> untyped
+  def self.scroll_y: () -> untyped
+  def self.text: () -> untyped
   def self.trigger?: (untyped) -> untyped
   def self.update: () -> untyped
 end
