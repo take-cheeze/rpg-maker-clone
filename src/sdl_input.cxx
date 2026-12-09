@@ -15,6 +15,8 @@
 // Buffer sinks implemented in mruby-rgss/src/input_bridge.cxx.
 extern "C" void rgss_sdl_input_push(int key, bool press);
 extern "C" void rgss_sdl_mouse_push(int x, int y, bool pressed);
+extern "C" void rgss_sdl_text_push(const char* utf8);
+extern "C" void rgss_sdl_wheel_push(int dy);
 
 #ifdef __EMSCRIPTEN__
 // src/main.cxx: shows/hides the frame-rate label (sdl_display_show_perf).
@@ -315,6 +317,13 @@ int SDLCALL event_watch(void* /*user*/, SDL_Event* event) {
   bool press = false;
   switch (event->type) {
     case SDL_KEYDOWN:
+      // Text entry's editing keys, auto-repeat included; SDL_TEXTINPUT
+      // carries no control characters.
+      if (event->key.keysym.sym == SDLK_BACKSPACE)
+        rgss_sdl_text_push("\b");
+      else if (event->key.keysym.sym == SDLK_RETURN ||
+               event->key.keysym.sym == SDLK_KP_ENTER)
+        rgss_sdl_text_push("\n");
       // Ignore auto-repeat: RGSS::Input derives its own repeat timing from the
       // held state, so only the initial press should re-trigger.
       if (event->key.repeat)
@@ -352,6 +361,14 @@ int SDLCALL event_watch(void* /*user*/, SDL_Event* event) {
       if (event->button.button == SDL_BUTTON_LEFT)
         rgss_sdl_mouse_push(event->button.x, event->button.y,
                             event->type == SDL_MOUSEBUTTONDOWN);
+      return 0;
+    case SDL_TEXTINPUT:
+      rgss_sdl_text_push(event->text.text);
+      return 0;
+    case SDL_MOUSEWHEEL:
+      rgss_sdl_wheel_push(event->wheel.direction == SDL_MOUSEWHEEL_FLIPPED
+                              ? -event->wheel.y
+                              : event->wheel.y);
       return 0;
     default:
       return 0;

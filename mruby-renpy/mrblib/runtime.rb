@@ -392,8 +392,12 @@ class RenpyVN
         update_transition
       elsif @picker
         update_save_picker
+      elsif @text_input
+        update_text_input
       elsif @screen_call
         update_screen_call
+      elsif type_into_screens
+        # Typing went to a shown screen's input (screen.rb).
       elsif overlay_pick
         # A quick menu button ran (style.rb).
       elsif update_controls
@@ -450,7 +454,7 @@ class RenpyVN
     end
 
     def advance
-      step until @waiting || @pausing || @choices_win || @trans || done?
+      step until @waiting || @pausing || @choices_win || @trans || @text_input || done?
       start_queued_transition
     end
 
@@ -1080,7 +1084,8 @@ class RenpyVN
     # while/def, run by the interpreter; one that waits pauses the block
     # in @py_task for step to resume. True while it waits.
     def run_block_lines(lines)
-      @py_task = Renpy::PyTask.new(lines, @store, lambda { |text| python_hook(text) })
+      @py_task = Renpy::PyTask.new(lines, @store, lambda { |text| python_hook(text) },
+                                   lambda { |prompt, entry| open_text_input(prompt, entry) })
       resume_python
     end
 
@@ -1332,8 +1337,13 @@ class RenpyVN
           $stderr.puts "[RENPY-WHILE] line #{s.line_no}: #{s.text} -> #{take}"
           @pc = take ? next_pc(@pc) : leave(@pc, block_end(@pc))
         when :assign
-          run_assign(s.text, s.who)
           @pc = next_pc(@pc)
+          # renpy.input waits for the player, which only a task can do.
+          if s.who.include?("renpy.input")
+            return if run_block_lines([[0, "#{s.text} = #{s.who}"]])
+          else
+            run_assign(s.text, s.who)
+          end
         when :python_line
           if !s.text.end_with?(":")
             lines = [[0, s.text]]

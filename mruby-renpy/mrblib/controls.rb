@@ -1,8 +1,8 @@
 # Player controls over runtime.rb's PlayScene: rollback, the history
-# (backlog) window, skip and auto-forward. Keys are RGSS buttons, since
-# RGSS::Input has no wheel or raw keycodes: L (Q/PageUp) rolls back, R
-# (W/PageDown) opens the history, holding CTRL skips, A (the C key) toggles
-# auto-forward.
+# (backlog) window, skip and auto-forward, and renpy.input's text entry.
+# Keys are RGSS buttons, since RGSS::Input has no raw keycodes: L (Q/PageUp)
+# or the wheel up rolls back, the wheel down advances, R (W/PageDown) opens
+# the history, holding CTRL skips, A (the C key) toggles auto-forward.
 module Renpy
   # Ren'Py's auto-forward defaults (config.afm_characters/afm_bonus and the
   # afm_time preference, in seconds): a line waits (chars + bonus) / chars *
@@ -91,6 +91,8 @@ class RenpyVN
       @prefs = nil
       @line_seen = false
       @seen = nil
+      # renpy.input's open entry: [prompt, Renpy::TextEntry, window].
+      @text_input = nil
       init_audio
     end
 
@@ -138,6 +140,7 @@ class RenpyVN
         return true
       end
       return false unless @waiting || @choices_win
+      return true if update_wheel
       if RGSS::Input.trigger?(RGSS::Input::L)
         roll_back
         return true
@@ -358,14 +361,16 @@ class RenpyVN
     end
 
     def update_history
+      wheel = RGSS::Input.scroll_y
       if RGSS::Input.trigger?(RGSS::Input::B) || RGSS::Input.trigger?(RGSS::Input::R)
         @history_win.dispose
         @history_win = nil
         $stderr.puts "[RENPY-HISTORY] closed"
-      elsif (RGSS::Input.trigger?(RGSS::Input::UP) || RGSS::Input.repeat?(RGSS::Input::UP)) && @history_top > 0
+      elsif (RGSS::Input.trigger?(RGSS::Input::UP) || RGSS::Input.repeat?(RGSS::Input::UP) || wheel > 0) &&
+            @history_top > 0
         @history_top -= 1
         draw_history
-      elsif (RGSS::Input.trigger?(RGSS::Input::DOWN) || RGSS::Input.repeat?(RGSS::Input::DOWN)) &&
+      elsif (RGSS::Input.trigger?(RGSS::Input::DOWN) || RGSS::Input.repeat?(RGSS::Input::DOWN) || wheel < 0) &&
             @history_top < history_last_top
         @history_top += 1
         draw_history
@@ -395,6 +400,62 @@ class RenpyVN
         i -= 1
       end
       [i, @history.size - 1].min
+    end
+
+    # Ren'Py's wheel at a say or menu: a shown screen's mousewheel viewport
+    # under the pointer scrolls first, else up rolls back and down advances
+    # a say (there is no roll forward to replay). True when it took the frame.
+    def update_wheel
+      dy = RGSS::Input.scroll_y
+      return false if dy.zero?
+      return true if @screens_shown.values.any? { |v| v.wheel(dy) }
+      if dy > 0
+        $stderr.puts "[RENPY-WHEEL] up: rollback"
+        roll_back
+      elsif @waiting
+        $stderr.puts "[RENPY-WHEEL] down: advance"
+        confirm_say
+      else
+        return false
+      end
+      true
+    end
+
+    # renpy.input's entry box over the scene; true when it opened and the
+    # python block waits for Enter. The headless choice probe types
+    # nothing, so it keeps the default and its run stays fixed.
+    def open_text_input(prompt, entry)
+      return false if @probe
+      w = RGSS::Graphics.width * 2 / 3
+      h = ROW_H * 2 + 40
+      win = RenpyVN.text_window((RGSS::Graphics.width - w) / 2, (RGSS::Graphics.height - h) / 2, w, h)
+      win.z = HISTORY_Z
+      @text_input = [prompt, entry, win]
+      $stderr.puts "[RENPY-INPUT] #{prompt.inspect}: typing, default #{entry.text.inspect}"
+      draw_text_input
+      true
+    end
+
+    def update_text_input
+      _prompt, entry, win = @text_input
+      return unless entry.feed(RGSS::Input.text)
+      unless entry.done?
+        draw_text_input
+        return
+      end
+      win.dispose
+      @text_input = nil
+      $stderr.puts "[RENPY-INPUT] entered #{entry.text.inspect}"
+      advance
+    end
+
+    def draw_text_input
+      prompt, entry, win = @text_input
+      c = win.contents
+      c.clear
+      c.font.color = RGSS::Color.new(255, 255, 255, 255)
+      c.draw_text(4, 4, c.width - 8, ROW_H, prompt)
+      c.draw_text(4, 4 + ROW_H, c.width - 8, ROW_H, "#{entry.text}_")
     end
 
     def draw_history
