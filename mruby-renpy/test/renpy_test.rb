@@ -442,6 +442,28 @@ assert "Renpy::PyRef Characters and transitions as values, called through the ta
   assert_equal "MultipleTransition([False, dissolve, True])", st["r"]
 end
 
+assert "Renpy::PyRef Characters made in Python: attributes, str, equality and the save text" do
+  e = Renpy::PyRef.new(:character, "e", nil, { name: "Eileen", kind: "adv", color: "#fff", image: "eileen" })
+  st = { "e" => e, "hero" => "Lee" }
+  Renpy::PyRef.store = st
+  Renpy::Python.run([[0, "g = Character('Guest', kind=e, who_color='#f00', what_suffix='!')"],
+                     [0, "d = Character('hero', dynamic=True)"], [0, "n = NVLCharacter(None)"],
+                     [0, "facts = [g.name, g.who_args, g.what_suffix, g.image_tag, str(d), d.name, n.mode, str(e)]"],
+                     [0, "same = [e == e, g == Character('Guest', kind=e, who_color='#f00', what_suffix='!'), g == e]"]], st)
+  assert_equal ["Guest", { "color" => "#f00" }, "!", "eileen", "Lee", "hero", "nvl", "Eileen"], st["facts"]
+  assert_equal [true, true, false], st["same"]
+  assert_equal "__pyref__('character', 'e')", Renpy::Expr.dump(e)
+  text = Renpy::Expr.dump(st["g"])
+  back = Renpy::Expr.load(text, st)
+  assert_equal st["g"], back
+  assert_equal "#f00", back.spec[:color]
+  assert_true Renpy::Expr.load(Renpy::Expr.dump(st["n"]), st) == st["n"]
+  assert_true Renpy::Expr.load("__pyref__('character', 'e')", st).equal?(e)
+  assert_equal "Dissolve(1.0)", Renpy::Expr.load("__pyref__('transition', 'Dissolve(1.0)')", st).src
+  assert_true Renpy.slot_var?("g", st["g"])
+  Renpy::PyRef.store = nil
+end
+
 assert "Renpy::PyTask#abandon runs finally blocks and closes the generators it left paused" do
   st = {}
   hook = lambda do |code, _scope|
@@ -456,16 +478,80 @@ assert "Renpy::PyTask#abandon runs finally blocks and closes the generators it l
                             [4, "finally:"], [8, "trail.append('run')"],
                             [0, "run()"], [0, "trail.append('after')"]], st, hook)
   assert_true task.resume
-  local = task.gens[1]
   task.abandon("test")
   # No except takes the abandonment; the finally runs, then the paused
   # generator the store does not hold is closed.
   assert_equal %w[run local], st["trail"]
-  assert_equal [true, nil, nil], [local.done, local.fiber, local.body]
   assert_false st["keep"].done
   assert_equal [], task.gens
   assert_false task.resume
   assert_false Renpy::Python.in_function?
+end
+
+# The order CPython 3 gives (an exception raised where the block waits):
+# every finally first, as the traceback keeps the frames; then the frames'
+# paused generators, innermost frame first. A returning frame's dropped
+# generator closes at the return; one a lazy builtin in the store holds
+# lives on.
+assert "Renpy::PyTask closes paused generators in CPython's order" do
+  st = {}
+  hook = lambda { |code, _scope| code == "wait()" ? lambda { true } : nil }
+  task = Renpy::PyTask.new([[0, "trail = []"],
+                            [0, "def g(tag):"], [4, "try:"], [8, "yield 1"], [8, "yield 2"], [4, "finally:"],
+                            [8, "trail.append(tag)"],
+                            [0, "def inner():"], [4, "x = g('inner')"], [4, "next(x)"],
+                            [4, "try:"], [8, "wait()"], [4, "finally:"], [8, "trail.append('inner finally')"],
+                            [0, "def run():"], [4, "y = g('run')"], [4, "next(y)"],
+                            [4, "try:"], [8, "inner()"], [4, "finally:"], [8, "trail.append('run finally')"],
+                            [0, "def made():"], [4, "z = g('returned')"], [4, "next(z)"], [4, "w = g('ret-local')"],
+                            [4, "next(w)"], [4, "trail.append('made returns')"], [4, "return z"],
+                            [0, "keep = g('kept')"], [0, "next(keep)"],
+                            [0, "def top():"], [4, "t = made()"], [4, "trail.append('top got')"],
+                            [4, "global held, box"], [4, "held = zip(g('zipped'), [1, 2])"], [4, "next(held)"],
+                            [4, "mapped = map(str, g('mapped'))"], [4, "box = [mapped]"], [4, "next(mapped)"],
+                            [4, "run()"],
+                            [0, "try:"], [4, "top()"], [0, "finally:"], [4, "trail.append('outer finally')"]], st, hook)
+  assert_true task.resume
+  task.abandon("test")
+  assert_equal ["made returns", "ret-local", "top got", "inner finally", "run finally", "outer finally",
+                "inner", "run", "returned"], st["trail"]
+  assert_false st["keep"].done
+  Renpy::Python.run([[0, "h = next(held)"], [0, "m = next(box[0])"]], st)
+  assert_equal [[2, 2], "2"], [st["h"], st["m"]]
+end
+
+assert "Renpy::PyTask closes the generators a finished block left paused and nothing holds" do
+  st = {}
+  task = Renpy::PyTask.new([[0, "trail = []"],
+                            [0, "def g(tag):"], [4, "try:"], [8, "yield 1"], [8, "yield 2"], [4, "finally:"],
+                            [8, "trail.append(tag)"],
+                            [0, "kept = g('kept')"], [0, "next(kept)"], [0, "next(g('temp'))"],
+                            [0, "it = iter(enumerate(g('wrapped')))"], [0, "next(it)"],
+                            [0, "trail.append('end')"]], st, lambda { |_c, _s| nil })
+  assert_false task.resume
+  assert_equal %w[end temp], st["trail"]
+  assert_equal [false, false], [st["kept"].done, st["it"].holds[0].done]
+end
+
+assert "Renpy::Python random/math helpers, pow, callable, print and more str/dict methods" do
+  st = {}
+  Renpy::Python.run([[0, "import math"], [0, "from random import shuffle, sample, uniform, randrange"],
+                     [0, "xs = [1, 2, 3, 4]"], [0, "shuffle(xs)"], [0, "s = sorted(xs)"],
+                     [0, "smp = sorted(sample([5, 6, 7], 3))"], [0, "u = 1 <= uniform(1, 2) <= 2"],
+                     [0, "rr = (randrange(0, 10, 5) in (0, 5), renpy.random.randrange(1), randrange(3, 0, -3))"],
+                     [0, "fl = (math.floor(2.7), math.ceil(2.1), math.sqrt(16))"],
+                     [0, "p = (pow(2, 10), pow(3, 4, 5), callable(len), callable(3))"],
+                     [0, "print('hi', 3, sep='-')"],
+                     [0, "fk = dict.fromkeys(['a', 'b'], 0)"], [0, "pi = fk.popitem()"],
+                     [0, "sp = ('a,b,c'.split(',', 1), 'a,b,c'.rsplit(',', 1), '  a b  c '.split(None, 1), " \
+                         "'  a b  c '.rsplit(None, 1), 'a b'.rsplit())"],
+                     [0, "sm = ('Hello'.casefold(), 'v1.2'.removeprefix('v'), 'x.rpy'.removesuffix('.rpy'), " \
+                         "'12'.isnumeric(), 'a'.isdecimal())"]], st)
+  assert_equal [[1, 2, 3, 4], [5, 6, 7], true, [true, 0, 3]], [st["s"], st["smp"], st["u"], st["rr"]]
+  assert_equal [[2, 3, 4.0], [1024, 1, true, false]], [st["fl"], st["p"]]
+  assert_equal [{ "a" => 0 }, ["b", 0]], [st["fk"], st["pi"]]
+  assert_equal [%w[a b,c], %w[a,b c], ["a", "b  c "], ["  a b", "c"], %w[a b]], st["sp"]
+  assert_equal ["hello", "1.2", "x", true, false], st["sm"]
 end
 
 assert "Renpy::Python yield expressions, close() and throw()" do
@@ -1330,7 +1416,34 @@ assert "Bars read static and variable values; adjusting one is a SetVariable" do
   assert_equal %q(SetVariable('v', 6)), Renpy.screen_bar_action(items[1].extra, 2)
   assert_equal %q(SetVariable('v', 10)), Renpy.screen_bar_action(items[1].extra, 99)
   assert_equal 5, items[2].extra[:value]
-  assert_true ctx[:notes].include?("bar AnimatedValue: drawn at its value, not animated")
+end
+
+assert "AnimatedValue bars move from old_value to value over delay, kept across re-layouts" do
+  src = "screen s():\n    bar value AnimatedValue(hp, 100, 0.5, old)\n    for k in (1, 2):\n" \
+        "        bar value AnimatedValue(k * 10, 20, delay=1.0)\n"
+  store = { "hp" => 80, "old" => 20 }
+  sc = Renpy::Script.parse(src)
+  anims = {}
+  lay = lambda do
+    ctx = { measure: SCREEN_CTX[:measure], image: SCREEN_CTX[:image], store: store, screens: sc.screens,
+            timers: [], keys: [], transforms: sc.transforms, scroll: {}, anims: anims, notes: [] }
+    [Renpy.screen_layout(sc.screens["s"], Renpy::ScreenScope.new({}, store, store), ctx, 1280, 720), ctx]
+  end
+  items, ctx = lay.call
+  assert_equal [20, 10, 20], items.map { |it| it.extra[:value] }
+  assert_equal ["bar AnimatedValue 20 -> 80 over 0.5s"], ctx[:notes]
+  st = items[0].extra[:anim]
+  st[:t] = 0.25
+  assert_equal 50.0, Renpy.screen_anim_value(st)
+  items, ctx = lay.call
+  assert_equal [50.0, []], [items[0].extra[:value], ctx[:notes]]
+  st[:t] = 0.5
+  assert_equal 80, lay.call[0][0].extra[:value]
+  # A new value starts it over from the new old_value.
+  store["old"] = 80
+  store["hp"] = 40
+  assert_equal 80, lay.call[0][0].extra[:value]
+  assert_equal 3, anims.size
 end
 
 assert "FieldValue bars set a named object's field" do
@@ -1802,4 +1915,18 @@ assert "Renpy layeredimage: groups, defaults, conditions and the drawn layers" d
   assert_nil Renpy.resolve_attributes(pr, [], "hero", ["calm", "angry"], nil)
   assert_true Renpy.when_holds?("(a or b) and not c", ["b"])
   assert_false Renpy.when_holds?("(a or b) and not c", %w[a c])
+end
+
+assert('Ren\'Py caret blink and font preferences') do
+  store = {}
+  # Shown a whole 1.0 s period, then off and on each 0.5 s (30 frames).
+  assert_equal [true, true, false, true, false], [0, 59, 60, 90, 120].map { |t| RenpyVN.caret_shown?(store, t) }
+  store["config.input_caret_blink"] = false
+  assert_true RenpyVN.caret_shown?(store, 60)
+  store["config.input_caret_blink"] = 0.5
+  assert_equal [true, false, true], [29, 30, 45].map { |t| RenpyVN.caret_shown?(store, t) }
+  assert_equal [1.0, 28], [Renpy.font_scale(store), Renpy.scaled_row(store, 28)]
+  store["persistent._preferences.font_size"] = 1.5
+  store["preferences.font_line_spacing"] = 0.5
+  assert_equal [1.5, 21], [Renpy.font_scale(store), Renpy.scaled_row(store, 28)]
 end

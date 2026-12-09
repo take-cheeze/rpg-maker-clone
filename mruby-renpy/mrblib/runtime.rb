@@ -290,6 +290,11 @@ class RenpyVN
     STEP_BUDGET = 100_000
     # A transition's old-screen still sits above every window and sprite.
     TRANSITION_Z = 10_000
+
+    # ROW_H under the player's font size and line spacing preferences.
+    def row_h
+      Renpy.scaled_row(@store, ROW_H)
+    end
     def initialize(project, stmts, pc, on_quit, state = nil)
       @project = project
       @stmts = stmts
@@ -619,14 +624,56 @@ class RenpyVN
       @pc.nil? || @pc >= @stmts.size
     end
 
-    # The Renpy.speaker for a say's who, resolved once per who and logged.
+    # The speaker for a say's who: what a store variable of that name holds
+    # (held_speaker), else the define or built-in (define_speaker).
     def speaker_of(who)
+      held = held_speaker(who)
+      held.nil? ? define_speaker(who) : held
+    end
+
+    # The Renpy.speaker for a say's who, resolved once per who and logged.
+    def define_speaker(who)
       return @speakers[who] if @speakers.key?(who)
       ch = Renpy.speaker(@project.defines, who)
       unless who.nil?
         $stderr.puts "[RENPY-SPEAKER] #{who} -> #{ch[:name].inspect} kind=#{ch[:kind]}#{ch[:color].nil? ? '' : ' color=' + ch[:color]}"
       end
       @speakers[who] = ch
+    end
+
+    # A say's who is a Python expression in Ren'Py: a store variable holding
+    # a Character (other than the define of that name) or a str speaks as
+    # that value. nil when the name holds neither.
+    def held_speaker(who)
+      return nil if who.nil? || !@store.key?(who)
+      v = @store[who]
+      if v.is_a?(Renpy::PyRef) && v.character?
+        return nil if v.args.nil? && v.src == who
+        ch = character_speaker(v)
+      elsif v.is_a?(String)
+        ch = { name: v, kind: "adv" }
+      else
+        return nil
+      end
+      @held_logged = {} if @held_logged.nil?
+      unless @held_logged[who] == ch
+        @held_logged[who] = ch
+        $stderr.puts "[RENPY-SPEAKER] #{who} holds #{Renpy::Expr.repr(v)} -> #{ch[:name].inspect} kind=#{ch[:kind]}"
+      end
+      ch
+    end
+
+    # The speaker of a Character value: a define's own, or the one an
+    # ad-hoc Character's arguments make.
+    def character_speaker(ref)
+      ref.args.nil? || ref.spec.nil? ? define_speaker(ref.src) : ref.spec
+    end
+
+    # The name a line shows: see Renpy::PyRef.live_name.
+    def live_speaker(ch)
+      name = ch[:name]
+      return ch unless name.is_a?(String) && (ch[:dynamic] || name.include?("["))
+      ch.merge(name: Renpy::PyRef.live_name(name, ch[:dynamic], @store))
     end
 
     # `extend` re-shows the previous line with the new text appended, by
@@ -647,6 +694,7 @@ class RenpyVN
     # NVL page; an ADV speaker hides the page, which keeps its lines until
     # `nvl clear`, as in Ren'Py.
     def show_say(ch, raw, extending = false, staged = nil)
+      ch = live_speaker(ch)
       record_interaction(ch, raw, extending)
       @last_say = [ch, raw]
       text = "#{ch[:what_prefix]}#{raw}#{ch[:what_suffix]}"
@@ -684,16 +732,20 @@ class RenpyVN
         draw_side(ch)
         rows = wrap_runs(@say.contents, say_wrap_w, all, say_what_color(ch))
         $stderr.puts "[RENPY-WRAP] #{rows.size} rows" if rows.size > 1
+        $stderr.puts "[RENPY-TEXT] font size #{Renpy.font_scale(@store)}: rows #{row_h} px" unless row_h == ROW_H
         if @say_geo.nil?
           # The window grows upward to fit the whole text, up to half the
           # screen; past that the line pages, one confirm a page.
-          top = who.nil? || who.empty? ? 8 : 38
-          @say_cap = (RGSS::Graphics.height / 2 - 32 - top - 8) / ROW_H
+          rh = row_h
+          top = who.nil? || who.empty? ? 8 : rh + 10
+          @say_cap = (RGSS::Graphics.height / 2 - 32 - top - 8) / rh
+          @say_cap = 1 if @say_cap < 1
           pages = Renpy.paginate(rows, @say_cap)
-          resize_say([@say_h, 32 + top + pages[0].size * ROW_H + 8].max)
+          resize_say([@say_h, 32 + top + pages[0].size * rh + 8].max)
         else
           # The say screen's text area is fixed; a longer line pages.
-          @say_cap = @say_geo[:rows]
+          @say_cap = @say_geo[:text_h] / row_h
+          @say_cap = 1 if @say_cap < 1
         end
       end
       reveal_stage
@@ -773,8 +825,9 @@ class RenpyVN
         who = @say_ch[:name]
         unless who.nil? || who.empty?
           c.font.color = @say_ch[:color].nil? ? RGSS::Color.new(255, 255, 255, 255) : parse_color(@say_ch[:color])
-          c.draw_text(8, y, c.width - 16, 28, who)
-          y += 30
+          c.font.size = (RGSS::Font.default_size * Renpy.font_scale(@store)).round
+          c.draw_text(8, y, c.width - 16, row_h, who)
+          y += row_h + 2
         end
         draw_rows(c, 8, y, c.width - 16, page, @say_ch[:what_color])
       else
@@ -821,13 +874,14 @@ class RenpyVN
       rows
     end
 
-    # Draws wrapped rows one ROW_H under the other; untagged runs use
-    # base_color (a character's what_color). Rows are a fixed ROW_H, so a
+    # Draws wrapped rows one row_h under the other; untagged runs use
+    # base_color (a character's what_color). Rows are a fixed row_h, so a
     # {size} run taller than that overlaps its neighbours and pages count
     # rows, not pixels.
     # align 1/2 centres / right-aligns each row in w.
     def draw_rows(c, x, y, w, rows, base_color = nil, align = 0)
       font = c.font
+      rh = row_h
       rows.each_with_index do |row, i|
         cx = x
         if align != 0
@@ -841,11 +895,11 @@ class RenpyVN
         row.each do |run|
           str, st = run
           apply_style(font, st, base_color)
-          ry = y + i * ROW_H
-          c.draw_text(cx, ry, w, ROW_H, str)
+          ry = y + i * rh
+          c.draw_text(cx, ry, w, rh, str)
           tw = c.text_size(str).width
-          c.fill_rect(cx, ry + ROW_H - 4, tw, 1, font.color) if st[:underline]
-          c.fill_rect(cx, ry + ROW_H / 2, tw, 1, font.color) if st[:strike]
+          c.fill_rect(cx, ry + rh - 4, tw, 1, font.color) if st[:underline]
+          c.fill_rect(cx, ry + rh / 2, tw, 1, font.color) if st[:strike]
           cx += tw
         end
       end
@@ -859,7 +913,8 @@ class RenpyVN
       color = nil if Renpy.high_contrast?(@store)
       font.color = color.nil? ? RGSS::Color.new(255, 255, 255, 255) : parse_color(color)
       base = @text_size || RGSS::Font.default_size
-      font.size = st[:size].nil? ? base : parse_size(st[:size], base)
+      size = st[:size].nil? ? base : parse_size(st[:size], base)
+      font.size = (size * Renpy.font_scale(@store)).round
       font.bold = st[:bold] ? true : false
       font.italic = st[:italic] ? true : false
       text_face(font, st)
@@ -871,9 +926,10 @@ class RenpyVN
       b = @center.bitmap
       b.clear
       apply_style(b.font, {})
-      y = (b.height - @center_total * ROW_H) / 2
+      rh = row_h
+      y = (b.height - @center_total * rh) / 2
       rows.each_with_index do |row, i|
-        b.draw_text(0, y + i * ROW_H, b.width, ROW_H, row.map { |run| run[0] }.join, 1)
+        b.draw_text(0, y + i * rh, b.width, rh, row.map { |run| run[0] }.join, 1)
       end
       @center.visible = true
     end
@@ -999,11 +1055,12 @@ class RenpyVN
       # config lists the template's init python appends to.
       @store = { "config.overlay_screens" => [] }
       @constants = { "config.overlay_screens" => true }
+      Renpy::PyRef.store = @store
       Renpy.load_persistent(@project.dir, @store)
       @stmts.each_with_index do |s, i|
         if s.kind == :define
           @store[s.text] = if s.who.to_s.match?(/\A\s*\w*Character\s*\(/)
-                             Renpy::PyRef.new(:character, s.text)
+                             Renpy::PyRef.new(:character, s.text, nil, Renpy.speaker(@project.defines, s.text))
                            else
                              Renpy::Expr.value(s.who, @store)
                            end
@@ -1107,7 +1164,7 @@ class RenpyVN
     # waits.
     def run_block_lines(lines)
       @py_task = Renpy::PyTask.new(lines, @store, lambda { |text, scope| python_hook(text, scope) },
-                                   lambda { |prompt, entry, pw| open_text_input(prompt, entry, pw) },
+                                   lambda { |prompt, entry, pw, wn| open_text_input(prompt, entry, pw, wn) },
                                    lambda { |ch, args, kw, scope| character_call(ch, args, kw, scope) })
       @py_result = nil
       resume_python
@@ -1129,6 +1186,7 @@ class RenpyVN
         @pc = @project.labels[jump]
         waiting = false
       end
+      waiting = false if waiting && leave_python(task)
       names = task.assigned.uniq
       task.assigned.clear
       names.each do |name|
@@ -1150,6 +1208,13 @@ class RenpyVN
         return lambda { python_say(Renpy.split_args(m[1]), scope) }
       end
       return lambda { python_jump(text[11, text.size - 12], scope) } if text.match?(/\Arenpy\.jump\(.*\)\z/m)
+      return lambda { python_call(Renpy.split_args(text[11, text.size - 12]), scope) } if text.match?(/\Arenpy\.call\(.*\)\z/m)
+      if text.match?(/\A(?:renpy\.full_restart\(.*\)|MainMenu\(.*\)\(\)|renpy\.run\(\s*MainMenu\(.*\)\s*\))\z/m)
+        return lambda do
+          @py_leave = [:restart, text]
+          true
+        end
+      end
       call = Renpy.transition_call(text)
       return lambda { run_transition_call([call[0], scoped_transition(call[1], scope)]) } unless call.nil?
       if (m = text.match(/\A_?preferences\.set_(?:volume|mixer)\((.*)\)\z/m))
@@ -1199,7 +1264,7 @@ class RenpyVN
       opts = {}
       kwargs.each { |k, v| opts[k] = v }
       what = args.empty? ? opts.delete("what") : args[0]
-      lambda { python_line(speaker_of(ch.src), what, opts, scope) }
+      lambda { python_line(character_speaker(ch), what, opts, scope) }
     end
 
     # The speaker of a renpy.say who: a name the scope does not bind is read
@@ -1214,7 +1279,7 @@ class RenpyVN
         v = Renpy::Expr.value(src, scope)
       end
       return speaker_of(nil) if v.nil?
-      return speaker_of(v.src) if v.is_a?(Renpy::PyRef) && v.character?
+      return character_speaker(v) if v.is_a?(Renpy::PyRef) && v.character?
       unless v.is_a?(String)
         $stderr.puts "[RENPY-PY] renpy.say: who #{src} is a #{Renpy::Expr.type_name(v)}; shown as its str()"
       end
@@ -1272,11 +1337,68 @@ class RenpyVN
       true
     end
 
+    # renpy.call(label, *args, **kwargs) from Python: like python_jump, then
+    # the call returns to the statement after the python one.
+    def python_call(args, scope)
+      label = args.empty? ? nil : Renpy::Expr.value(args[0], scope)
+      unless label.is_a?(String) && @project.labels.key?(label)
+        $stderr.puts "[RENPY] renpy.call(#{args.join(', ')}): no label #{Renpy::Expr.repr(label)}"
+        return false
+      end
+      pos = []
+      kw = {}
+      args[1..].each do |a|
+        m = a.match(/\A([A-Za-z_]\w*)\s*=(?!=)\s*(.*)\z/m)
+        if a.start_with?("*")
+          $stderr.puts "[RENPY] renpy.call: unpacked argument #{a} not supported; dropped"
+        elsif m.nil?
+          pos.push(Renpy::Expr.value(a, scope))
+        elsif m[1] == "from_current"
+          $stderr.puts "[RENPY] renpy.call: from_current= not supported; returns after the python statement"
+        else
+          kw[m[1]] = Renpy::Expr.value(m[2], scope)
+        end
+      end
+      @py_leave = [:call, label, pos.empty? && kw.empty? ? nil : [pos, kw]]
+      true
+    end
+
+    # The renpy.call or main-menu return (renpy.full_restart, MainMenu) the
+    # block waited at: it is dropped as on a renpy.jump. True when it left.
+    def leave_python(task)
+      leave = @py_leave
+      @py_leave = nil
+      return false if leave.nil?
+      if leave[0] == :call
+        task.abandon("renpy.call(#{leave[1].inspect})")
+        $stderr.puts "[RENPY-CALL] python block -> #{leave[1]}"
+        @call_args = leave[2]
+        @call_stack.push(@pc)
+        @call_scopes.push({})
+        @pc = @project.labels[leave[1]]
+      else
+        task.abandon(leave[1])
+        leave_to_menu(leave[1])
+      end
+      true
+    end
+
+    # Ends the game for the main menu, once: a step that then finds the
+    # script done does not quit again.
+    def leave_to_menu(why)
+      $stderr.puts "[RENPY-PY] #{why}: back to the main menu"
+      @pc = nil
+      quit = @on_quit
+      @on_quit = lambda {}
+      quit.call
+    end
+
     # A python block paused at a wait is not resumed past a rollback or load.
     def drop_python(why)
       task = @py_task
       @py_task = nil
       @py_jump = nil
+      @py_leave = nil
       task.abandon(why) unless task.nil?
     end
 
@@ -1318,13 +1440,14 @@ class RenpyVN
       # The page is the full screen less the window's 16px insets and the
       # 8px top margin; each line takes its rows plus a 2px gap.
       avail = RGSS::Graphics.height - 40
-      start = Renpy.nvl_page_start(laid.map { |l| l[1].size * ROW_H + 2 }, avail)
+      rh = row_h
+      start = Renpy.nvl_page_start(laid.map { |l| l[1].size * rh + 2 }, avail)
       if start > 0
         $stderr.puts "[RENPY-OVERFLOW] nvl page full; cleared #{start} line#{start == 1 ? '' : 's'}" if log
         @nvl_lines = @nvl_lines[start, @nvl_lines.size - start]
         laid = laid[start, laid.size - start]
       end
-      max_rows = (avail - 2) / ROW_H
+      max_rows = (avail - 2) / rh
       y = 8
       rows = 0
       @nvl_lines.each_with_index do |(name, color, _text), i|
@@ -1335,12 +1458,12 @@ class RenpyVN
         end
         unless name.nil? || name.empty?
           c.font.color = color.nil? ? white : parse_color(color)
-          c.draw_text(8, y, c.width - 16, ROW_H, name)
+          c.draw_text(8, y, c.width - 16, rh, name)
         end
         # The full rows still place what follows (an NVL menu).
         draw_rows(c, x, y, c.width - 8 - x, !cut.nil? && i == @nvl_lines.size - 1 ? cut : r)
         rows += r.size
-        y += r.size * ROW_H + 2
+        y += r.size * rh + 2
       end
       @nvl_bottom = y
       n = @nvl_lines.size
@@ -1355,7 +1478,7 @@ class RenpyVN
       # The game's choice screen draws the rows when it can (screen.rb);
       # the index and picks stay this window's either way.
       @choice_view = nvl ? nil : choice_screen_view(rows)
-      @choices_win = @choice_view || (nvl ? nvl_choices_window(rows.size) : RenpyVN.text_window(w / 2 - 200, 120, 400, rows.size * 28 + 40))
+      @choices_win = @choice_view || (nvl ? nvl_choices_window(rows.size) : RenpyVN.text_window(w / 2 - 200, 120, 400, rows.size * row_h + 40))
       refresh_choices
       $stderr.puts "[RENPY-CHOICE] #{rows.size} options"
       $stderr.puts "[RENPY-MENU] choices wait for the caption to type out" if revealing?
@@ -1372,7 +1495,7 @@ class RenpyVN
     # they read as part of the page; pushed up when they would not fit.
     def nvl_choices_window(n)
       redraw_nvl(nil, false) unless revealing?
-      h = n * ROW_H + 40
+      h = n * row_h + 40
       y = @nvl.y + 16 + @nvl_bottom.to_i
       y = RGSS::Graphics.height - h if y + h > RGSS::Graphics.height
       win = RenpyVN.text_window(@nvl.x, y, @nvl.width, h)
@@ -1386,11 +1509,13 @@ class RenpyVN
       return @choice_view.select_action("_choice(#{@choice_index})") unless @choice_view.nil?
       c = @choices_win.contents
       c.clear
+      rh = row_h
+      c.font.size = (RGSS::Font.default_size * Renpy.font_scale(@store)).round
       @choice_rows.each_with_index do |r, i|
         mark = i == @choice_index ? "> " : "  "
-        c.draw_text(8, 8 + i * 28, c.width - 16, 28, mark + r[0])
+        c.draw_text(8, 8 + i * rh, c.width - 16, rh, mark + r[0])
       end
-      @choices_win.cursor_rect = RGSS::Rect.new(0, @choice_index * 28, c.width, 28)
+      @choices_win.cursor_rect = RGSS::Rect.new(0, @choice_index * rh, c.width, rh)
     end
 
     def update_choices

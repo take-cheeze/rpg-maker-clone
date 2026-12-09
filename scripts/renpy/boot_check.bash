@@ -139,7 +139,26 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -qF '[RENPY-PY] say interact=False: shown, not waited on' || { echo "boot_check: interact=False not applied; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-PY] closing abandoned generator drift_gen()' || { echo "boot_check: abandoned generator not closed; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-JUMP] python block -> drift_done' || { echo "boot_check: renpy.jump not run; full output:"; echo "$OUT"; exit 1; }
-  echo "$OUT" | grep -qF "[RENPY-DIALOGUE] Eileen: Jumped out of a python block; trail ['left', 'closed']." || { echo "boot_check: finally blocks did not run on renpy.jump; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF "[RENPY-DIALOGUE] Eileen: Jumped out of a python block; trail ['peeked', 'left', 'closed']." || { echo "boot_check: finally blocks did not run on renpy.jump; full output:"; echo "$OUT"; exit 1; }
+  # A zip in the store keeps its generator past the abandonment.
+  [ "$(echo "$OUT" | grep -c 'closing abandoned generator')" -eq 1 ] || { echo "boot_check: a store-held generator was closed; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-SCREEN] hud: bar animated to 10' || { echo "boot_check: AnimatedValue bar in a shown screen did not animate; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-SCREEN] pick_one: bar AnimatedValue 100 -> 10 over 0.05s' || { echo "boot_check: AnimatedValue bar in a called screen not started; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-INPUT] with None after the input' || { echo "boot_check: renpy.input did not run its with None; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-INPUT] with_none=False: no with None' || { echo "boot_check: renpy.input with_none=False not honoured; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF "[RENPY-PY] print: pockets ['coin', 'key'] root 10 x" || { echo "boot_check: print/dict.fromkeys/math/removesuffix not run; full output:"; echo "$OUT"; exit 1; }
+  # Characters as values: a store variable holding one speaks as it, one
+  # made in Python inherits kind=, a dynamic and a [var] name read the store
+  # at the line; none is left out of the save. renpy.call returns past its
+  # python statement.
+  echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Eileen: Said by a Character held in a variable.' || { echo "boot_check: held Character not used; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Guest: <Said by a Character made in Python.>' || { echo "boot_check: Python-made Character not used; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Lucy: A dynamic name.' || { echo "boot_check: dynamic name not evaluated; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Player: Named after the player.' || { echo "boot_check: [var] name not substituted; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF "[RENPY-DIALOGUE] Eileen: Cast ['Guest', 'Lucy', True, False]." || { echo "boot_check: Character attributes wrong; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF 'ADVCharacter value not saved' && { echo "boot_check: a Character left out of the save; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-CALL] python block -> aside' || { echo "boot_check: renpy.call not run; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Eileen: Back from renpy.call.' || { echo "boot_check: renpy.call did not return; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-PAUSE\] click until confirm' || { echo "boot_check: click pause not started; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-WINDOW\] hide' || { echo "boot_check: window hide not logged; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-WINDOW\] auto' || { echo "boot_check: window auto not logged; full output:"; echo "$OUT"; exit 1; }
@@ -169,11 +188,14 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -qF '[RENPY-AUDIO] VoiceReplay audio/beep.wav' || { echo "boot_check: VoiceReplay not run; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF "[RENPY-PREFS] mute = {'music': True}" || { echo "boot_check: music mute not set; full output:"; echo "$OUT"; exit 1; }
   # The HUD's music slider takes the pointer over dialogue; its gold bar is read-only.
-  echo "$OUT" | grep -qF '[RENPY-SCREEN] show hud (2 bars, 1 adjustable over the game)' || { echo "boot_check: HUD bars not live; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-SCREEN] show hud (3 bars, 1 adjustable over the game)' || { echo "boot_check: HUD bars not live; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-AUDIO] music at 64 under the voice (emphasize audio)' || { echo "boot_check: emphasize audio not applied; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-PREFS] high_contrast = True' || { echo "boot_check: high contrast text not set; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-PREFS] show_empty_window = False' || { echo "boot_check: show empty window not set; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-WITH] dissolve: skipped (transitions preference none)' || { echo "boot_check: transitions preference not applied; full output:"; echo "$OUT"; exit 1; }
+  # preferences.font_size scales the next line's text and its rows.
+  echo "$OUT" | grep -qF '[RENPY-PREFS] font_size = 1.5' || { echo "boot_check: font size preference not set; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-TEXT] font size 1.5: rows 42 px' || { echo "boot_check: font size not applied to dialogue; full output:"; echo "$OUT"; exit 1; }
   # Game state: the while loop runs to its bound, the elif branch is taken
   # and interpolates the store, and the choice whose condition fails is
   # hidden (the probe's second entry would otherwise be "Go left").
@@ -221,7 +243,7 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -qF '[RENPY-INPUT] renpy.input copypaste: no clipboard; ignored' || { echo "boot_check: renpy.input copypaste not logged; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: input: shows "cat"; typing edits it' || { echo "boot_check: DictInputValue input not shown; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: input copypaste: no clipboard; ignored' || { echo "boot_check: input copypaste not logged; full output:"; echo "$OUT"; exit 1; }
-  echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: input: Left/Right move the caret; Home, End and Delete have no RGSS key' || { echo "boot_check: input caret keys not logged; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: input: Left/Right, Home and End move the caret, Delete removes the character after it; no word jumps' || { echo "boot_check: input caret keys not logged; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: on "show"' || { echo "boot_check: on show not run; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: input: shows "Player"; typing edits it' || { echo "boot_check: screen input not drawn; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: at fade_in: animated ATL; drawn at its end' || { echo "boot_check: screen at transform not applied; full output:"; echo "$OUT"; exit 1; }

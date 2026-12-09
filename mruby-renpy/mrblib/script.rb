@@ -822,6 +822,9 @@ module Renpy
         ch[key] = literal_of(val)
       when :what_slow_cps
         ch[:slow_cps] = val.to_f if val.match?(/\A\d+(\.\d*)?\z/)
+      when :dynamic
+        # The name is then an expression, read at each line (PyRef.live_name).
+        ch[:dynamic] = val == "True"
       end
     end
     ch
