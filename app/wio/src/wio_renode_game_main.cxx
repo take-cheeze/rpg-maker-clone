@@ -202,6 +202,9 @@ void flush_hook(int32_t x,
     fh_copy(x, y, w, h, px);
 }
 
+// The mrbbc build's mruby_compat (NFCX_MRUBY_COMPAT_H) has no VM heap to walk:
+// no census there.
+#ifndef NFCX_MRUBY_COMPAT_H
 struct IvTbl {
   int size, alloc;
   mrb_value* ptr;
@@ -251,6 +254,7 @@ int census_each(mrb_state*, RBasic* o, void* ud) {
   }
   return MRB_EACH_OBJ_OK;
 }
+#endif
 
 // The stack's low-water mark since the last probe: the gap between the heap
 // top and the stack is painted, and the lowest overwritten word is the deepest
@@ -320,6 +324,7 @@ void probe(const char* phase) {
       static_cast<unsigned>(sp - top),
       static_cast<unsigned>(&__StackTop - g_stack_low),
       static_cast<unsigned>(g_big_new), g_big_new_n);
+#ifndef NFCX_MRUBY_COMPAT_H
   if (g_mrb && g_census) {
     Census c{};
     mrb_objspace_each_objects(g_mrb, census_each, &c);
@@ -331,6 +336,7 @@ void probe(const char* phase) {
       if (c.tt[t])
         wio_diag_printf(" %d:%u", t, static_cast<unsigned>(c.tt[t]));
   }
+#endif
   wio_diag_write("\n", 1);
   report_refusals();
   if (wio_heapwalk_probe)
@@ -339,7 +345,21 @@ void probe(const char* phase) {
   paint_gap(static_cast<char*>(_sbrk(0)), sp);
 }
 
+// HARNESS_SYM: the C++ Wio build has no names to intern a symbol by
+// (MRB_NO_PRESYM_NAMES), so it names them with MRB_SYM; the mrbbc build's
+// presym list does not have the harness's names, so it interns them.
+#ifdef NFCX_MRUBY_COMPAT_H
+#define HARNESS_SYM(name) mrb_intern_lit(g_mrb, #name)
+#else
+#define HARNESS_SYM(name) MRB_SYM(name)
+#endif
+
 void report_exc(const char* where) {
+#ifdef NFCX_MRUBY_COMPAT_H  // no Exception#inspect to call from C there
+  char why[160];
+  wio_game_describe_exc(g_mrb, why, sizeof why);
+  wio_diag_printf("EXC %s %s\n", where, why);
+#else
   mrb_value exc = mrb_obj_value(g_mrb->exc);
   g_mrb->exc = nullptr;
   mrb_value s = mrb_inspect(g_mrb, exc);
@@ -350,14 +370,15 @@ void report_exc(const char* where) {
   }
   wio_diag_printf("EXC %s %.*s\n", where, static_cast<int>(RSTRING_LEN(s)),
                   RSTRING_PTR(s));
+#endif
 }
 
 // A keys= name's RGSS::Input constant, matched by its text: a Wio build has no
 // symbol names to intern one by (MRB_NO_PRESYM_NAMES). 0 for any other name.
 mrb_sym input_key(const char* k, size_t n) {
-#define WIO_KEY(name)    \
-  {                      \
-    #name, MRB_SYM(name) \
+#define WIO_KEY(name)        \
+  {                          \
+    #name, HARNESS_SYM(name) \
   }
   static const struct {
     const char* name;
@@ -388,7 +409,7 @@ void tap_keys() {
   if (!*g_keys)
     return;
   RClass* input = mrb_module_get_under_id(
-      g_mrb, mrb_module_get_id(g_mrb, MRB_SYM(RGSS)), MRB_SYM(Input));
+      g_mrb, mrb_module_get_id(g_mrb, HARNESS_SYM(RGSS)), HARNESS_SYM(Input));
   for (const char* p = g_keys; *p;) {
     long f = strtol(p, const_cast<char**>(&p), 10);
     if (*p != ':')
@@ -400,7 +421,8 @@ void tap_keys() {
     if (name && (f == g_frame || f == g_frame - 1)) {
       mrb_value key = mrb_const_get(g_mrb, mrb_obj_value(input), name);
       mrb_funcall_id(g_mrb, mrb_obj_value(input),
-                     f == g_frame ? MRB_SYM(press) : MRB_SYM(release), 1, key);
+                     f == g_frame ? HARNESS_SYM(press) : HARNESS_SYM(release),
+                     1, key);
     }
     if (*p == ',')
       ++p;
@@ -498,6 +520,8 @@ void setup(void) {
     return;
   }
   probe("init");
+  // The ROM class graph is the VM's: under mrbbc there are no classes to dump.
+#ifndef NFCX_MRUBY_COMPAT_H
   if (config_long("rom_graph", 0) != 0) {
     static const char* const ram_classes[] = {ROM_GRAPH_RAM_CLASSES, nullptr};
     mrb_rom_graph_dump(g_mrb, rom_graph_line, nullptr, ram_classes);
@@ -509,6 +533,7 @@ void setup(void) {
     g_result = g_rom_graph_full ? kFailBoot : kDone;
     return;
   }
+#endif
 
   if (!wio_game_new(g_mrb, opt, from_sd)) {
     report_exc("RPG2k.new");

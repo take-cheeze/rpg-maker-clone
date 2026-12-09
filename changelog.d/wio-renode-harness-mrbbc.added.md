@@ -1,0 +1,1 @@
+- The Renode game harness (`wio_renode_game`) builds against the Wio mrbbc library too, so a `WIO_MRBBC=1` firmware can boot under Renode; it leaves out the VM-only heap census and class-graph dump there.
