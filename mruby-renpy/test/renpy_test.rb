@@ -1803,3 +1803,17 @@ assert "Renpy layeredimage: groups, defaults, conditions and the drawn layers" d
   assert_true Renpy.when_holds?("(a or b) and not c", ["b"])
   assert_false Renpy.when_holds?("(a or b) and not c", %w[a c])
 end
+
+assert('Ren\'Py caret blink and font preferences') do
+  store = {}
+  # Shown a whole 1.0 s period, then off and on each 0.5 s (30 frames).
+  assert_equal [true, true, false, true, false], [0, 59, 60, 90, 120].map { |t| RenpyVN.caret_shown?(store, t) }
+  store["config.input_caret_blink"] = false
+  assert_true RenpyVN.caret_shown?(store, 60)
+  store["config.input_caret_blink"] = 0.5
+  assert_equal [true, false, true], [29, 30, 45].map { |t| RenpyVN.caret_shown?(store, t) }
+  assert_equal [1.0, 28], [Renpy.font_scale(store), Renpy.scaled_row(store, 28)]
+  store["persistent._preferences.font_size"] = 1.5
+  store["preferences.font_line_spacing"] = 0.5
+  assert_equal [1.5, 21], [Renpy.font_scale(store), Renpy.scaled_row(store, 28)]
+end

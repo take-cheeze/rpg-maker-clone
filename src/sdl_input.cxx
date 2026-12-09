@@ -84,6 +84,10 @@ enum RgssKey {
   KEY_MULTIPLY = 33,
   KEY_DIVIDE = 34,
   KEY_PERIOD = 35,
+  // Text-entry caret keys (RGSS::Input::HOME/END_KEY/DELETE).
+  KEY_HOME = 36,
+  KEY_END = 37,
+  KEY_DELETE = 38,
 };
 
 // Map an SDL keysym to an RGSS::Input key id, or -1 when the key is unbound.
@@ -195,6 +199,12 @@ int map_key(SDL_Keycode k) {
     case SDLK_PERIOD:
     case SDLK_KP_PERIOD:
       return KEY_PERIOD;
+    case SDLK_HOME:
+      return KEY_HOME;
+    case SDLK_END:
+      return KEY_END;
+    case SDLK_DELETE:
+      return KEY_DELETE;
     default:
       return -1;
   }

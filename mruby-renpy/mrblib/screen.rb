@@ -1209,6 +1209,8 @@ class RenpyVN
       @carets = {}
       @input_focus = nil
       @caret_item = nil
+      # Frames since the focused input's last edit (RenpyVN.caret_shown?).
+      @caret_t = 0
       @ons = []
       Renpy.screen_problems(screen, project.screens).each { |p| note("ignored #{p}") }
       pos, kw = values.nil? ? [[], {}] : values
@@ -1343,6 +1345,7 @@ class RenpyVN
     # Steps the screen's timers a frame; a timer that runs out comes back as
     # a :timer item carrying its action (once, unless `repeat True`).
     def tick
+      blink_caret
       fired = nil
       @timers.each_with_index do |pair, k|
         n, s = pair
@@ -1431,6 +1434,7 @@ class RenpyVN
                                      "Return(#{Renpy::Expr.repr(entry.text)})", it.scope, it.props, nil, nil, ex, it.vp)
       end
       @carets[ex[:input]] = entry.caret
+      @caret_t = 0
       input_set(it, entry.text) unless entry.text == ex[:raw]
       refresh(@store)
       true
@@ -1475,8 +1479,16 @@ class RenpyVN
       hit = @items.find { |o| o.extra.is_a?(Hash) && !o.extra[:input].nil? && Pointer.over?(shown_rect(o)) }
       return false if hit.nil? || hit.equal?(focused_input)
       @input_focus = hit.extra[:input]
+      @caret_t = 0
       draw
       true
+    end
+
+    # Steps the focused input's caret a frame, redrawing when it blinks.
+    def blink_caret
+      return if @caret_item.nil?
+      @caret_t += 1
+      draw if RenpyVN.caret_shown?(@store, @caret_t) != RenpyVN.caret_shown?(@store, @caret_t - 1)
     end
 
     # Left/Right (and a multiline input's Up/Down) move the caret unless a
@@ -1832,9 +1844,11 @@ class RenpyVN
         c.font.size = size unless size.nil?
         pl, pt, pr, pb = button ? Renpy.screen_button_padding(it.props, it.scope) : [0, 0, 0, 0]
         align = item_align(it)
-        caret = it.extra.is_a?(Hash) && !it.extra[:before].nil? && it.equal?(@caret_item)
+        input = it.extra.is_a?(Hash) && !it.extra[:before].nil? && it.equal?(@caret_item)
         # An input keeps its trailing empty row, where the caret can be.
-        lines = caret ? plain(it.text).split("\n", -1) : plain(it.text).split("\n")
+        lines = input ? plain(it.text).split("\n", -1) : plain(it.text).split("\n")
+        # Only the input typing goes to has a caret (Ren'Py's editable one).
+        caret = input && RenpyVN.caret_shown?(@store, @caret_t)
         th = it.h - pt - pb
         row = lines.empty? ? th : th / lines.size
         text_look(c, it) do

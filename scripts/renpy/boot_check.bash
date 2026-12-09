@@ -173,6 +173,9 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -qF '[RENPY-PREFS] high_contrast = True' || { echo "boot_check: high contrast text not set; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-PREFS] show_empty_window = False' || { echo "boot_check: show empty window not set; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-WITH] dissolve: skipped (transitions preference none)' || { echo "boot_check: transitions preference not applied; full output:"; echo "$OUT"; exit 1; }
+  # preferences.font_size scales the next line's text and its rows.
+  echo "$OUT" | grep -qF '[RENPY-PREFS] font_size = 1.5' || { echo "boot_check: font size preference not set; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-TEXT] font size 1.5: rows 42 px' || { echo "boot_check: font size not applied to dialogue; full output:"; echo "$OUT"; exit 1; }
   # Game state: the while loop runs to its bound, the elif branch is taken
   # and interpolates the store, and the choice whose condition fails is
   # hidden (the probe's second entry would otherwise be "Go left").
@@ -220,7 +223,7 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -qF '[RENPY-INPUT] renpy.input copypaste: no clipboard; ignored' || { echo "boot_check: renpy.input copypaste not logged; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: input: shows "cat"; typing edits it' || { echo "boot_check: DictInputValue input not shown; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: input copypaste: no clipboard; ignored' || { echo "boot_check: input copypaste not logged; full output:"; echo "$OUT"; exit 1; }
-  echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: input: Left/Right move the caret; Home, End and Delete have no RGSS key' || { echo "boot_check: input caret keys not logged; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: input: Left/Right, Home and End move the caret, Delete removes the character after it; no word jumps' || { echo "boot_check: input caret keys not logged; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: on "show"' || { echo "boot_check: on show not run; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: input: shows "Player"; typing edits it' || { echo "boot_check: screen input not drawn; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: at fade_in: animated ATL; drawn at its end' || { echo "boot_check: screen at transform not applied; full output:"; echo "$OUT"; exit 1; }

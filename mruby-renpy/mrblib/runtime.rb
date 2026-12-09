@@ -290,6 +290,11 @@ class RenpyVN
     STEP_BUDGET = 100_000
     # A transition's old-screen still sits above every window and sprite.
     TRANSITION_Z = 10_000
+
+    # ROW_H under the player's font size and line spacing preferences.
+    def row_h
+      Renpy.scaled_row(@store, ROW_H)
+    end
     def initialize(project, stmts, pc, on_quit, state = nil)
       @project = project
       @stmts = stmts
@@ -684,16 +689,20 @@ class RenpyVN
         draw_side(ch)
         rows = wrap_runs(@say.contents, say_wrap_w, all, say_what_color(ch))
         $stderr.puts "[RENPY-WRAP] #{rows.size} rows" if rows.size > 1
+        $stderr.puts "[RENPY-TEXT] font size #{Renpy.font_scale(@store)}: rows #{row_h} px" unless row_h == ROW_H
         if @say_geo.nil?
           # The window grows upward to fit the whole text, up to half the
           # screen; past that the line pages, one confirm a page.
-          top = who.nil? || who.empty? ? 8 : 38
-          @say_cap = (RGSS::Graphics.height / 2 - 32 - top - 8) / ROW_H
+          rh = row_h
+          top = who.nil? || who.empty? ? 8 : rh + 10
+          @say_cap = (RGSS::Graphics.height / 2 - 32 - top - 8) / rh
+          @say_cap = 1 if @say_cap < 1
           pages = Renpy.paginate(rows, @say_cap)
-          resize_say([@say_h, 32 + top + pages[0].size * ROW_H + 8].max)
+          resize_say([@say_h, 32 + top + pages[0].size * rh + 8].max)
         else
           # The say screen's text area is fixed; a longer line pages.
-          @say_cap = @say_geo[:rows]
+          @say_cap = @say_geo[:text_h] / row_h
+          @say_cap = 1 if @say_cap < 1
         end
       end
       reveal_stage
@@ -773,8 +782,9 @@ class RenpyVN
         who = @say_ch[:name]
         unless who.nil? || who.empty?
           c.font.color = @say_ch[:color].nil? ? RGSS::Color.new(255, 255, 255, 255) : parse_color(@say_ch[:color])
-          c.draw_text(8, y, c.width - 16, 28, who)
-          y += 30
+          c.font.size = (RGSS::Font.default_size * Renpy.font_scale(@store)).round
+          c.draw_text(8, y, c.width - 16, row_h, who)
+          y += row_h + 2
         end
         draw_rows(c, 8, y, c.width - 16, page, @say_ch[:what_color])
       else
@@ -821,13 +831,14 @@ class RenpyVN
       rows
     end
 
-    # Draws wrapped rows one ROW_H under the other; untagged runs use
-    # base_color (a character's what_color). Rows are a fixed ROW_H, so a
+    # Draws wrapped rows one row_h under the other; untagged runs use
+    # base_color (a character's what_color). Rows are a fixed row_h, so a
     # {size} run taller than that overlaps its neighbours and pages count
     # rows, not pixels.
     # align 1/2 centres / right-aligns each row in w.
     def draw_rows(c, x, y, w, rows, base_color = nil, align = 0)
       font = c.font
+      rh = row_h
       rows.each_with_index do |row, i|
         cx = x
         if align != 0
@@ -841,11 +852,11 @@ class RenpyVN
         row.each do |run|
           str, st = run
           apply_style(font, st, base_color)
-          ry = y + i * ROW_H
-          c.draw_text(cx, ry, w, ROW_H, str)
+          ry = y + i * rh
+          c.draw_text(cx, ry, w, rh, str)
           tw = c.text_size(str).width
-          c.fill_rect(cx, ry + ROW_H - 4, tw, 1, font.color) if st[:underline]
-          c.fill_rect(cx, ry + ROW_H / 2, tw, 1, font.color) if st[:strike]
+          c.fill_rect(cx, ry + rh - 4, tw, 1, font.color) if st[:underline]
+          c.fill_rect(cx, ry + rh / 2, tw, 1, font.color) if st[:strike]
           cx += tw
         end
       end
@@ -859,7 +870,8 @@ class RenpyVN
       color = nil if Renpy.high_contrast?(@store)
       font.color = color.nil? ? RGSS::Color.new(255, 255, 255, 255) : parse_color(color)
       base = @text_size || RGSS::Font.default_size
-      font.size = st[:size].nil? ? base : parse_size(st[:size], base)
+      size = st[:size].nil? ? base : parse_size(st[:size], base)
+      font.size = (size * Renpy.font_scale(@store)).round
       font.bold = st[:bold] ? true : false
       font.italic = st[:italic] ? true : false
       text_face(font, st)
@@ -871,9 +883,10 @@ class RenpyVN
       b = @center.bitmap
       b.clear
       apply_style(b.font, {})
-      y = (b.height - @center_total * ROW_H) / 2
+      rh = row_h
+      y = (b.height - @center_total * rh) / 2
       rows.each_with_index do |row, i|
-        b.draw_text(0, y + i * ROW_H, b.width, ROW_H, row.map { |run| run[0] }.join, 1)
+        b.draw_text(0, y + i * rh, b.width, rh, row.map { |run| run[0] }.join, 1)
       end
       @center.visible = true
     end
@@ -1318,13 +1331,14 @@ class RenpyVN
       # The page is the full screen less the window's 16px insets and the
       # 8px top margin; each line takes its rows plus a 2px gap.
       avail = RGSS::Graphics.height - 40
-      start = Renpy.nvl_page_start(laid.map { |l| l[1].size * ROW_H + 2 }, avail)
+      rh = row_h
+      start = Renpy.nvl_page_start(laid.map { |l| l[1].size * rh + 2 }, avail)
       if start > 0
         $stderr.puts "[RENPY-OVERFLOW] nvl page full; cleared #{start} line#{start == 1 ? '' : 's'}" if log
         @nvl_lines = @nvl_lines[start, @nvl_lines.size - start]
         laid = laid[start, laid.size - start]
       end
-      max_rows = (avail - 2) / ROW_H
+      max_rows = (avail - 2) / rh
       y = 8
       rows = 0
       @nvl_lines.each_with_index do |(name, color, _text), i|
@@ -1335,12 +1349,12 @@ class RenpyVN
         end
         unless name.nil? || name.empty?
           c.font.color = color.nil? ? white : parse_color(color)
-          c.draw_text(8, y, c.width - 16, ROW_H, name)
+          c.draw_text(8, y, c.width - 16, rh, name)
         end
         # The full rows still place what follows (an NVL menu).
         draw_rows(c, x, y, c.width - 8 - x, !cut.nil? && i == @nvl_lines.size - 1 ? cut : r)
         rows += r.size
-        y += r.size * ROW_H + 2
+        y += r.size * rh + 2
       end
       @nvl_bottom = y
       n = @nvl_lines.size
@@ -1355,7 +1369,7 @@ class RenpyVN
       # The game's choice screen draws the rows when it can (screen.rb);
       # the index and picks stay this window's either way.
       @choice_view = nvl ? nil : choice_screen_view(rows)
-      @choices_win = @choice_view || (nvl ? nvl_choices_window(rows.size) : RenpyVN.text_window(w / 2 - 200, 120, 400, rows.size * 28 + 40))
+      @choices_win = @choice_view || (nvl ? nvl_choices_window(rows.size) : RenpyVN.text_window(w / 2 - 200, 120, 400, rows.size * row_h + 40))
       refresh_choices
       $stderr.puts "[RENPY-CHOICE] #{rows.size} options"
       $stderr.puts "[RENPY-MENU] choices wait for the caption to type out" if revealing?
@@ -1372,7 +1386,7 @@ class RenpyVN
     # they read as part of the page; pushed up when they would not fit.
     def nvl_choices_window(n)
       redraw_nvl(nil, false) unless revealing?
-      h = n * ROW_H + 40
+      h = n * row_h + 40
       y = @nvl.y + 16 + @nvl_bottom.to_i
       y = RGSS::Graphics.height - h if y + h > RGSS::Graphics.height
       win = RenpyVN.text_window(@nvl.x, y, @nvl.width, h)
@@ -1386,11 +1400,13 @@ class RenpyVN
       return @choice_view.select_action("_choice(#{@choice_index})") unless @choice_view.nil?
       c = @choices_win.contents
       c.clear
+      rh = row_h
+      c.font.size = (RGSS::Font.default_size * Renpy.font_scale(@store)).round
       @choice_rows.each_with_index do |r, i|
         mark = i == @choice_index ? "> " : "  "
-        c.draw_text(8, 8 + i * 28, c.width - 16, 28, mark + r[0])
+        c.draw_text(8, 8 + i * rh, c.width - 16, rh, mark + r[0])
       end
-      @choices_win.cursor_rect = RGSS::Rect.new(0, @choice_index * 28, c.width, 28)
+      @choices_win.cursor_rect = RGSS::Rect.new(0, @choice_index * rh, c.width, rh)
     end
 
     def update_choices

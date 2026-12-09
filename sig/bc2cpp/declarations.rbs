@@ -663,6 +663,7 @@ module Renpy
   def self.file_slot: (untyped) -> untyped
   def self.find_image: (untyped, untyped, untyped) -> untyped
   def self.font_path: (untyped, untyped) -> untyped
+  def self.font_scale: (untyped) -> untyped
   def self.gui_button_props: (untyped, untyped) -> untyped
   def self.gui_call: (untyped, untyped, untyped) -> untyped
   def self.gui_name: (untyped, untyped, untyped) -> untyped
@@ -742,6 +743,7 @@ module Renpy
   def self.save_persistent: (untyped, untyped) -> untyped
   def self.say_attributes: (untyped) -> untyped
   def self.say_attrs_of: (untyped, untyped, untyped) -> untyped
+  def self.scaled_row: (untyped, untyped) -> untyped
   def self.screen_action_of: (untyped, untyped) -> untyped
   def self.screen_actions: (untyped) -> untyped
   def self.screen_add_name: (untyped, untyped) -> untyped
@@ -1500,6 +1502,7 @@ class RenpyVN
   def play_title_music: () -> untyped
   def start: () -> untyped
   def self.caret_keys: (untyped) -> untyped
+  def self.caret_shown?: (untyped, untyped) -> untyped
   def self.game_main_menu: (untyped, untyped, untyped) -> untyped
   def self.paint: (untyped, untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.paint_frame: (untyped, untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
@@ -1678,6 +1681,7 @@ class RenpyVN::PlayScene
   def revealing?: () -> untyped
   def roll_back: () -> untyped
   def rollback_side_click: () -> untyped
+  def row_h: () -> untyped
   def run_assign: (untyped, untyped) -> untyped
   def run_audio: (untyped, untyped, untyped) -> untyped
   def run_audio_call: (untyped, ?untyped) -> untyped
@@ -1838,6 +1842,7 @@ class RenpyVN::ScreenView
   def bar_input: () -> untyped
   def bar_key: () -> untyped
   def bar_step: (untyped, ?untyped) -> untyped
+  def blink_caret: () -> untyped
   def caret_keys: (untyped) -> untyped
   def checked?: (untyped) -> untyped
   def container?: (untyped) -> untyped
@@ -11255,14 +11260,18 @@ module RGSS::Input
   B: Integer
   C: Integer
   CTRL: Integer
+  DELETE: Integer
   DIVIDE: Integer
   DOWN: Integer
+  END_KEY: Integer
   F12: Integer
   F5: Integer
   F6: Integer
   F7: Integer
   F8: Integer
   F9: Integer
+  HOME: Integer
+  KEY_COUNT: Integer
   L: Integer
   LEFT: Integer
   MINUS: Integer

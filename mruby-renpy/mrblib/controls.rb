@@ -61,10 +61,25 @@ class RenpyVN
     out = []
     out.push(:left) if RGSS::Input.trigger?(RGSS::Input::LEFT) || RGSS::Input.repeat?(RGSS::Input::LEFT)
     out.push(:right) if RGSS::Input.trigger?(RGSS::Input::RIGHT) || RGSS::Input.repeat?(RGSS::Input::RIGHT)
+    out.push(:home) if RGSS::Input.trigger?(RGSS::Input::HOME)
+    out.push(:end) if RGSS::Input.trigger?(RGSS::Input::END_KEY)
+    out.push(:delete) if RGSS::Input.trigger?(RGSS::Input::DELETE) || RGSS::Input.repeat?(RGSS::Input::DELETE)
     return out unless multiline
     out.push(:up) if RGSS::Input.trigger?(RGSS::Input::UP) || RGSS::Input.repeat?(RGSS::Input::UP)
     out.push(:down) if RGSS::Input.trigger?(RGSS::Input::DOWN) || RGSS::Input.repeat?(RGSS::Input::DOWN)
     out
+  end
+
+  # Whether a text entry's caret shows t frames after its last edit, as
+  # Ren'Py's CaretBlink: on for one config.input_caret_blink period (1.0 s;
+  # False keeps it steady), then off and on each half period.
+  def self.caret_shown?(store, t)
+    blink = store["config.input_caret_blink"]
+    blink = 1.0 if blink.nil? || blink == true
+    return true unless blink.is_a?(Numeric) && blink > 0
+    half = (blink / 2.0 / Renpy::ATL::FRAME).round
+    half = 1 if half < 1
+    t < 2 * half || (t / half) % 2 == 1
   end
 
   class PlayScene
@@ -412,7 +427,7 @@ class RenpyVN
       used = 0
       i = @history.size
       while i > 0
-        used += history_layout(c, @history[i - 1])[1].size * ROW_H + 2
+        used += history_layout(c, @history[i - 1])[1].size * row_h + 2
         break if used > history_avail
         i -= 1
       end
@@ -450,6 +465,7 @@ class RenpyVN
       c = win.contents
       entry.fit!(lambda { |s| s.split("\n").all? { |l| c.text_size(l).width <= pixel_width } }) unless pixel_width.nil?
       @text_input = [prompt, entry, win]
+      @caret_t = 0
       $stderr.puts "[RENPY-INPUT] #{prompt.inspect}: typing, default #{entry.text.inspect}"
       $stderr.puts "[RENPY-INPUT] #{Renpy::TextEntry::KEYS_NOTE}"
       draw_text_input
@@ -460,12 +476,15 @@ class RenpyVN
       _prompt, entry, win = @text_input
       moved = false
       RenpyVN.caret_keys(entry.multiline?).each { |k| moved = true if entry.key(k) }
-      unless entry.feed(RGSS::Input.text, RGSS::Input.press?(RGSS::Input::SHIFT))
-        draw_text_input if moved
+      typed = entry.feed(RGSS::Input.text, RGSS::Input.press?(RGSS::Input::SHIFT))
+      if (moved || typed) && !entry.done?
+        @caret_t = 0
+        draw_text_input
         return
       end
-      unless entry.done?
-        draw_text_input
+      unless typed
+        @caret_t += 1
+        draw_text_input if RenpyVN.caret_shown?(@store, @caret_t) != RenpyVN.caret_shown?(@store, @caret_t - 1)
         return
       end
       win.dispose
@@ -485,6 +504,7 @@ class RenpyVN
       rows.each_with_index { |l, k| c.draw_text(4, 4 + ROW_H * (k + 1), c.width - 8, ROW_H, l) }
       before = entry.shown_before.split("\n", -1)
       before = [""] if before.empty?
+      return unless RenpyVN.caret_shown?(@store, @caret_t)
       x = 4 + c.text_size(before.last).width
       c.fill_rect(x, 4 + ROW_H * before.size + 4, 2, ROW_H - 8, white)
     end
@@ -493,19 +513,20 @@ class RenpyVN
       c = @history_win.contents
       c.clear
       white = RGSS::Color.new(255, 255, 255, 255)
+      rh = row_h
       y = 8
       i = @history_top
       while i < @history.size
         name, color, _text = @history[i]
         x, rows = history_layout(c, @history[i])
         # The first entry always draws, clipped if it is taller than the page.
-        break if i > @history_top && y + rows.size * ROW_H > history_avail + 8
+        break if i > @history_top && y + rows.size * rh > history_avail + 8
         unless name.nil? || name.empty?
           c.font.color = color.nil? ? white : parse_color(color)
-          c.draw_text(8, y, c.width - 16, ROW_H, name)
+          c.draw_text(8, y, c.width - 16, rh, name)
         end
         draw_rows(c, x, y, c.width - 8 - x, rows)
-        y += rows.size * ROW_H + 2
+        y += rows.size * rh + 2
         i += 1
       end
       $stderr.puts "[RENPY-HISTORY] lines #{@history_top + 1}-#{i} of #{@history.size}"
@@ -578,7 +599,6 @@ module Renpy
                  "web_cache_preload" => "nothing is preloaded here", "restore_window_position" => "no window to place",
                  "gl_powersave" => "the renderer is the engine's", "gl_tearing" => "the renderer is the engine's",
                  "gl_framerate" => "the frame rate is the engine's", "font_transform" => "no accessibility fonts here",
-                 "font_size" => "text is drawn at its style's size", "font_line_spacing" => "rows keep their height",
                  "self_voicing_volume_drop" => "no text-to-speech here", "video_sprites" => "no movie sprites here",
                  "voice_after_game_menu" => "the voice stops with the line, not the menu" }.freeze
   # Ren'Py's config.emphasize_audio_volume: other channels while a voice plays.
@@ -811,6 +831,9 @@ module Renpy
                      "[RENPY-PREFS] self voicing: no text-to-speech here; kept, not spoken"
                    end)
     end
+    if field == "font_size" || field == "font_line_spacing"
+      $stderr.puts "[RENPY-PREFS] #{field}: dialogue, history and menus use it from the next line"
+    end
     why = PREF_NOTES[field]
     $stderr.puts "[RENPY-PREFS] #{field}: #{why}; kept" unless why.nil?
     v
@@ -819,6 +842,21 @@ module Renpy
   # "show empty window" off: `window show` leaves no empty window up.
   def self.empty_window?(store)
     Expr.truthy?(pref(store, "show_empty_window", true))
+  end
+
+  # The "font size" preference: the scale on every text size here.
+  def self.font_scale(store)
+    v = pref(store, "font_size", 1.0)
+    v.is_a?(Numeric) && v > 0 ? v.to_f : 1.0
+  end
+
+  # A text row of row_h pixels at 1.0, scaled by "font size" and "font line
+  # spacing" (Ren'Py scales the line height with both).
+  def self.scaled_row(store, row_h)
+    v = pref(store, "font_line_spacing", 1.0)
+    v = 1.0 unless v.is_a?(Numeric) && v > 0
+    h = (row_h * font_scale(store) * v).round
+    h < 8 ? 8 : h
   end
 
   # "high contrast text": dialogue in plain white, its colors dropped.

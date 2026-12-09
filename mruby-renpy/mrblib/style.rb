@@ -834,8 +834,9 @@ class RenpyVN
       y0 = 0 if y0 < 0
       x1 = RGSS::Graphics.width if x1 > RGSS::Graphics.width
       y1 = RGSS::Graphics.height if y1 > RGSS::Graphics.height
-      rows = (win.y + win.h - what.y) / ROW_H
-      { x: x0, y: y0, w: x1 - x0, h: y1 - y0, sc: sc, rows: rows < 1 ? 1 : rows, names: {},
+      text_h = win.y + win.h - what.y
+      rows = text_h / ROW_H
+      { x: x0, y: y0, w: x1 - x0, h: y1 - y0, sc: sc, rows: rows < 1 ? 1 : rows, text_h: text_h, names: {},
         win: [win.x - x0, win.y - y0, win], what: [what.x - x0, what.y - y0, what] }
     end
 
@@ -932,7 +933,7 @@ class RenpyVN
       color = ch[:color] || say_text_color(it)
       f.color = color.nil? ? RGSS::Color.new(255, 255, 255, 255) : parse_color(color)
       size = say_text_size(it)
-      f.size = size.nil? ? RGSS::Font.default_size : size
+      f.size = ((size.nil? ? RGSS::Font.default_size : size) * Renpy.font_scale(@store)).round
       f.bold = false
       f.italic = false
       outline_font(f, say_outline(it) || false)

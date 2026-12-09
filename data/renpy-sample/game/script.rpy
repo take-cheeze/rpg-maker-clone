@@ -219,6 +219,9 @@ label start:
     $ preferences.transitions = 0
     scene bg room with dissolve
     $ preferences.transitions = 2
+    $ preferences.font_size = 1.5
+    e "Bigger text: the font size preference scales this line and its rows."
+    $ preferences.font_size = 1.0
     stop music fadeout 1.0
     scene bg black with wipeleft
     scene bg room with pixellate

@@ -2883,7 +2883,7 @@ assert "RGSS::Input accepts RGSS2/RGSS3 symbol keys" do
 
     # Every RGSS3 key name maps, and an unknown one reads as unpressed instead
     # of raising out of the game loop.
-    assert_equal 36, RGSS::Input::SYMBOL_KEYS.size
+    assert_equal 39, RGSS::Input::SYMBOL_KEYS.size
     RGSS::Input::SYMBOL_KEYS.each do |name, index|
       assert_equal index, RGSS::Input.key_index(name), "key #{name} maps wrong"
     end
@@ -2920,6 +2920,21 @@ assert "RGSS::Input::N0..N9/PLUS..PERIOD are distinct ids continuing past F12" d
   ensure
     RGSS::Input.release(RGSS::Input::N3)
     RGSS::Input.release(RGSS::Input::PERIOD)
+  end
+end
+
+assert "RGSS::Input::HOME/END_KEY/DELETE are text-entry keys past PERIOD" do
+  keys = [RGSS::Input::HOME, RGSS::Input::END_KEY, RGSS::Input::DELETE]
+  assert_equal [36, 37, 38], keys
+  assert_equal RGSS::Input::DELETE + 1, RGSS::Input::KEY_COUNT
+  assert_equal RGSS::Input::END_KEY, RGSS::Input.key_index(:END)
+  begin
+    RGSS::Input.press(RGSS::Input::DELETE)
+    assert_true RGSS::Input.press?(:DELETE)
+    assert_true RGSS::Input.trigger?(RGSS::Input::DELETE)
+    assert_false RGSS::Input.press?(:HOME), "a neighbouring key must stay unpressed"
+  ensure
+    RGSS::Input.release(RGSS::Input::DELETE)
   end
 end
 
