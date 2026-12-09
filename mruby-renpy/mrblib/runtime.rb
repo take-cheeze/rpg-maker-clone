@@ -619,14 +619,56 @@ class RenpyVN
       @pc.nil? || @pc >= @stmts.size
     end
 
-    # The Renpy.speaker for a say's who, resolved once per who and logged.
+    # The speaker for a say's who: what a store variable of that name holds
+    # (held_speaker), else the define or built-in (define_speaker).
     def speaker_of(who)
+      held = held_speaker(who)
+      held.nil? ? define_speaker(who) : held
+    end
+
+    # The Renpy.speaker for a say's who, resolved once per who and logged.
+    def define_speaker(who)
       return @speakers[who] if @speakers.key?(who)
       ch = Renpy.speaker(@project.defines, who)
       unless who.nil?
         $stderr.puts "[RENPY-SPEAKER] #{who} -> #{ch[:name].inspect} kind=#{ch[:kind]}#{ch[:color].nil? ? '' : ' color=' + ch[:color]}"
       end
       @speakers[who] = ch
+    end
+
+    # A say's who is a Python expression in Ren'Py: a store variable holding
+    # a Character (other than the define of that name) or a str speaks as
+    # that value. nil when the name holds neither.
+    def held_speaker(who)
+      return nil if who.nil? || !@store.key?(who)
+      v = @store[who]
+      if v.is_a?(Renpy::PyRef) && v.character?
+        return nil if v.args.nil? && v.src == who
+        ch = character_speaker(v)
+      elsif v.is_a?(String)
+        ch = { name: v, kind: "adv" }
+      else
+        return nil
+      end
+      @held_logged = {} if @held_logged.nil?
+      unless @held_logged[who] == ch
+        @held_logged[who] = ch
+        $stderr.puts "[RENPY-SPEAKER] #{who} holds #{Renpy::Expr.repr(v)} -> #{ch[:name].inspect} kind=#{ch[:kind]}"
+      end
+      ch
+    end
+
+    # The speaker of a Character value: a define's own, or the one an
+    # ad-hoc Character's arguments make.
+    def character_speaker(ref)
+      ref.args.nil? || ref.spec.nil? ? define_speaker(ref.src) : ref.spec
+    end
+
+    # The name a line shows: see Renpy::PyRef.live_name.
+    def live_speaker(ch)
+      name = ch[:name]
+      return ch unless name.is_a?(String) && (ch[:dynamic] || name.include?("["))
+      ch.merge(name: Renpy::PyRef.live_name(name, ch[:dynamic], @store))
     end
 
     # `extend` re-shows the previous line with the new text appended, by
@@ -647,6 +689,7 @@ class RenpyVN
     # NVL page; an ADV speaker hides the page, which keeps its lines until
     # `nvl clear`, as in Ren'Py.
     def show_say(ch, raw, extending = false, staged = nil)
+      ch = live_speaker(ch)
       record_interaction(ch, raw, extending)
       @last_say = [ch, raw]
       text = "#{ch[:what_prefix]}#{raw}#{ch[:what_suffix]}"
@@ -999,11 +1042,12 @@ class RenpyVN
       # config lists the template's init python appends to.
       @store = { "config.overlay_screens" => [] }
       @constants = { "config.overlay_screens" => true }
+      Renpy::PyRef.store = @store
       Renpy.load_persistent(@project.dir, @store)
       @stmts.each_with_index do |s, i|
         if s.kind == :define
           @store[s.text] = if s.who.to_s.match?(/\A\s*\w*Character\s*\(/)
-                             Renpy::PyRef.new(:character, s.text)
+                             Renpy::PyRef.new(:character, s.text, nil, Renpy.speaker(@project.defines, s.text))
                            else
                              Renpy::Expr.value(s.who, @store)
                            end
@@ -1129,6 +1173,7 @@ class RenpyVN
         @pc = @project.labels[jump]
         waiting = false
       end
+      waiting = false if waiting && leave_python(task)
       names = task.assigned.uniq
       task.assigned.clear
       names.each do |name|
@@ -1150,6 +1195,13 @@ class RenpyVN
         return lambda { python_say(Renpy.split_args(m[1]), scope) }
       end
       return lambda { python_jump(text[11, text.size - 12], scope) } if text.match?(/\Arenpy\.jump\(.*\)\z/m)
+      return lambda { python_call(Renpy.split_args(text[11, text.size - 12]), scope) } if text.match?(/\Arenpy\.call\(.*\)\z/m)
+      if text.match?(/\A(?:renpy\.full_restart\(.*\)|MainMenu\(.*\)\(\)|renpy\.run\(\s*MainMenu\(.*\)\s*\))\z/m)
+        return lambda do
+          @py_leave = [:restart, text]
+          true
+        end
+      end
       call = Renpy.transition_call(text)
       return lambda { run_transition_call([call[0], scoped_transition(call[1], scope)]) } unless call.nil?
       if (m = text.match(/\A_?preferences\.set_(?:volume|mixer)\((.*)\)\z/m))
@@ -1199,7 +1251,7 @@ class RenpyVN
       opts = {}
       kwargs.each { |k, v| opts[k] = v }
       what = args.empty? ? opts.delete("what") : args[0]
-      lambda { python_line(speaker_of(ch.src), what, opts, scope) }
+      lambda { python_line(character_speaker(ch), what, opts, scope) }
     end
 
     # The speaker of a renpy.say who: a name the scope does not bind is read
@@ -1214,7 +1266,7 @@ class RenpyVN
         v = Renpy::Expr.value(src, scope)
       end
       return speaker_of(nil) if v.nil?
-      return speaker_of(v.src) if v.is_a?(Renpy::PyRef) && v.character?
+      return character_speaker(v) if v.is_a?(Renpy::PyRef) && v.character?
       unless v.is_a?(String)
         $stderr.puts "[RENPY-PY] renpy.say: who #{src} is a #{Renpy::Expr.type_name(v)}; shown as its str()"
       end
@@ -1272,11 +1324,68 @@ class RenpyVN
       true
     end
 
+    # renpy.call(label, *args, **kwargs) from Python: like python_jump, then
+    # the call returns to the statement after the python one.
+    def python_call(args, scope)
+      label = args.empty? ? nil : Renpy::Expr.value(args[0], scope)
+      unless label.is_a?(String) && @project.labels.key?(label)
+        $stderr.puts "[RENPY] renpy.call(#{args.join(', ')}): no label #{Renpy::Expr.repr(label)}"
+        return false
+      end
+      pos = []
+      kw = {}
+      args[1..].each do |a|
+        m = a.match(/\A([A-Za-z_]\w*)\s*=(?!=)\s*(.*)\z/m)
+        if a.start_with?("*")
+          $stderr.puts "[RENPY] renpy.call: unpacked argument #{a} not supported; dropped"
+        elsif m.nil?
+          pos.push(Renpy::Expr.value(a, scope))
+        elsif m[1] == "from_current"
+          $stderr.puts "[RENPY] renpy.call: from_current= not supported; returns after the python statement"
+        else
+          kw[m[1]] = Renpy::Expr.value(m[2], scope)
+        end
+      end
+      @py_leave = [:call, label, pos.empty? && kw.empty? ? nil : [pos, kw]]
+      true
+    end
+
+    # The renpy.call or main-menu return (renpy.full_restart, MainMenu) the
+    # block waited at: it is dropped as on a renpy.jump. True when it left.
+    def leave_python(task)
+      leave = @py_leave
+      @py_leave = nil
+      return false if leave.nil?
+      if leave[0] == :call
+        task.abandon("renpy.call(#{leave[1].inspect})")
+        $stderr.puts "[RENPY-CALL] python block -> #{leave[1]}"
+        @call_args = leave[2]
+        @call_stack.push(@pc)
+        @call_scopes.push({})
+        @pc = @project.labels[leave[1]]
+      else
+        task.abandon(leave[1])
+        leave_to_menu(leave[1])
+      end
+      true
+    end
+
+    # Ends the game for the main menu, once: a step that then finds the
+    # script done does not quit again.
+    def leave_to_menu(why)
+      $stderr.puts "[RENPY-PY] #{why}: back to the main menu"
+      @pc = nil
+      quit = @on_quit
+      @on_quit = lambda {}
+      quit.call
+    end
+
     # A python block paused at a wait is not resumed past a rollback or load.
     def drop_python(why)
       task = @py_task
       @py_task = nil
       @py_jump = nil
+      @py_leave = nil
       task.abandon(why) unless task.nil?
     end
 

@@ -1095,6 +1095,10 @@ class RenpyVN
         save_shown(Renpy::QUICK_SLOT)
       when "QuickLoad"
         quick_load
+      when "MainMenu"
+        # No confirm prompt is drawn: it leaves at once.
+        drop_python("MainMenu()")
+        leave_to_menu("MainMenu()")
       when "ShowMenu"
         case Renpy.literal_of(args[0].to_s)
         when "history" then open_history

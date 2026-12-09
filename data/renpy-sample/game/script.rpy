@@ -4,6 +4,8 @@ define config.screen_height = 720
 
 define e = Character("Eileen", color="#c8ffc8", image="eileen")
 define s = Character("Sam", kind=nvl, color="#ffc8c8")
+define p = Character("[player]", color="#c8c8ff")
+define hero = Character("hero_name", dynamic=True)
 define max_visits = 3
 define slowdissolve = Dissolve(1.0)
 define config.voice_filename_format = "audio/{filename}.wav"
@@ -35,6 +37,7 @@ image blinker:
 default visits = 0
 default gold = 10
 default answers = {"pet": "cat"}
+default hero_name = "Hero"
 
 transform slide:
     left
@@ -201,6 +204,7 @@ label start:
         relay([e], Dissolve(0.05))
         hail()
     call drift
+    call cast
     pause
     window hide
     window auto
@@ -291,6 +295,29 @@ label drift:
 
 label drift_done:
     e "Jumped out of a python block; trail [trail]."
+    return
+
+# Characters as values: made in Python, held in a variable, a dynamic name;
+# renpy.call comes back past the python statement.
+label cast:
+    $ guest = Character("Guest", kind=e, who_color="#ffd080", what_prefix="<", what_suffix=">")
+    $ who = e
+    who "Said by a Character held in a variable."
+    guest "Said by a Character made in Python."
+    $ hero_name = "Lucy"
+    hero "A dynamic name."
+    p "Named after the player."
+    $ cast_facts = [guest.name, str(hero), who == e, guest == e]
+    e "Cast [cast_facts]."
+    python:
+        renpy.call("aside", "renpy.call")
+        cast_facts.append("not reached")
+    e "Back from [via]."
+    return
+
+label aside(how):
+    $ via = how
+    e "Called by [how]."
     return
 
 translate french strings:

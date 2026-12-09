@@ -139,6 +139,18 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -qF '[RENPY-PY] closing abandoned generator drift_gen()' || { echo "boot_check: abandoned generator not closed; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-JUMP] python block -> drift_done' || { echo "boot_check: renpy.jump not run; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF "[RENPY-DIALOGUE] Eileen: Jumped out of a python block; trail ['left', 'closed']." || { echo "boot_check: finally blocks did not run on renpy.jump; full output:"; echo "$OUT"; exit 1; }
+  # Characters as values: a store variable holding one speaks as it, one
+  # made in Python inherits kind=, a dynamic and a [var] name read the store
+  # at the line; none is left out of the save. renpy.call returns past its
+  # python statement.
+  echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Eileen: Said by a Character held in a variable.' || { echo "boot_check: held Character not used; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Guest: <Said by a Character made in Python.>' || { echo "boot_check: Python-made Character not used; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Lucy: A dynamic name.' || { echo "boot_check: dynamic name not evaluated; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Player: Named after the player.' || { echo "boot_check: [var] name not substituted; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF "[RENPY-DIALOGUE] Eileen: Cast ['Guest', 'Lucy', True, False]." || { echo "boot_check: Character attributes wrong; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF 'ADVCharacter value not saved' && { echo "boot_check: a Character left out of the save; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-CALL] python block -> aside' || { echo "boot_check: renpy.call not run; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Eileen: Back from renpy.call.' || { echo "boot_check: renpy.call did not return; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-PAUSE\] click until confirm' || { echo "boot_check: click pause not started; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-WINDOW\] hide' || { echo "boot_check: window hide not logged; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-WINDOW\] auto' || { echo "boot_check: window auto not logged; full output:"; echo "$OUT"; exit 1; }

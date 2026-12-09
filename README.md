@@ -908,7 +908,10 @@
   as values (`clicked = renpy.pause(2)` is True when the player ended it);
   Characters and transitions are values too, so a speaker or `with_=` held
   in a local works and `who(what, interact=False)` can be called;
-  `renpy.jump`, rollback and load drop a waiting block, running its
+  `Character(...)` works in Python, a say's speaker may be a variable
+  holding one (saved and rolled back), and `dynamic=True` / `[var]` names
+  read the store at each line; `renpy.call`, `renpy.full_restart`,
+  `MainMenu`, `renpy.jump`, rollback and load drop a waiting block, running its
   `finally` blocks and closing the generators it left paused; exception classes are values (`isinstance(e, ValueError)`). Sets are
   lists without duplicates; class instances are saved by class name and
   attributes, shared references and cycles kept (a class gone at load gives

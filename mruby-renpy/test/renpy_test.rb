@@ -442,6 +442,28 @@ assert "Renpy::PyRef Characters and transitions as values, called through the ta
   assert_equal "MultipleTransition([False, dissolve, True])", st["r"]
 end
 
+assert "Renpy::PyRef Characters made in Python: attributes, str, equality and the save text" do
+  e = Renpy::PyRef.new(:character, "e", nil, { name: "Eileen", kind: "adv", color: "#fff", image: "eileen" })
+  st = { "e" => e, "hero" => "Lee" }
+  Renpy::PyRef.store = st
+  Renpy::Python.run([[0, "g = Character('Guest', kind=e, who_color='#f00', what_suffix='!')"],
+                     [0, "d = Character('hero', dynamic=True)"], [0, "n = NVLCharacter(None)"],
+                     [0, "facts = [g.name, g.who_args, g.what_suffix, g.image_tag, str(d), d.name, n.mode, str(e)]"],
+                     [0, "same = [e == e, g == Character('Guest', kind=e, who_color='#f00', what_suffix='!'), g == e]"]], st)
+  assert_equal ["Guest", { "color" => "#f00" }, "!", "eileen", "Lee", "hero", "nvl", "Eileen"], st["facts"]
+  assert_equal [true, true, false], st["same"]
+  assert_equal "__pyref__('character', 'e')", Renpy::Expr.dump(e)
+  text = Renpy::Expr.dump(st["g"])
+  back = Renpy::Expr.load(text, st)
+  assert_equal st["g"], back
+  assert_equal "#f00", back.spec[:color]
+  assert_true Renpy::Expr.load(Renpy::Expr.dump(st["n"]), st) == st["n"]
+  assert_true Renpy::Expr.load("__pyref__('character', 'e')", st).equal?(e)
+  assert_equal "Dissolve(1.0)", Renpy::Expr.load("__pyref__('transition', 'Dissolve(1.0)')", st).src
+  assert_true Renpy.slot_var?("g", st["g"])
+  Renpy::PyRef.store = nil
+end
+
 assert "Renpy::PyTask#abandon runs finally blocks and closes the generators it left paused" do
   st = {}
   hook = lambda do |code, _scope|

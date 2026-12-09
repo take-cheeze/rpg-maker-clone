@@ -1813,6 +1813,140 @@ Dir.mktmpdir do |tmp|
   end
 end
 
+# Characters as values: made in Python, held in store variables (say
+# statements speak as them), dynamic and [var] names, attributes and
+# equality, kept by rollback and saved by reference; renpy.call from a
+# python block.
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    define e = Character("Eileen", color="#c8ffc8")
+    define s = Character("Sam", kind=nvl)
+    define p = Character("[pname]")
+    define d = Character("pname", dynamic=True)
+    default pname = "Pat"
+    label start:
+        $ guest = Character("Guest", kind=e, who_color="#ffd080", what_prefix="<", what_suffix=">", ctc="arrow")
+        $ who = e
+        $ late = NVLCharacter("Nina")
+        $ title = "Mr. X"
+        who "held"
+        guest "made"
+        title "string"
+        $ pname = "Lee"
+        p "sub"
+        d "dyn"
+        $ facts = [guest.name, guest.who_args, guest.what_prefix, str(e), str(d), who == e, guest == e, e == s, late.mode]
+        "[facts]"
+        python:
+            renpy.call("aside", "py", tag=2)
+            facts.append("not reached")
+        $ last = facts[-1]
+        "back [via] [last]"
+        return
+    label aside(how, tag=0):
+        $ via = how + str(tag)
+        "called [how] [tag]"
+        return
+  RPY
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  ch_errors = []
+  said = ->(log) { log.lines.grep(/\[RENPY-DIALOGUE\]/).map { |l| l.chomp.sub("[RENPY-DIALOGUE] ", "") } }
+  press = lambda do |k|
+    quietly do
+      RGSS::Input.key = k
+      scene.update
+      RGSS::Input.key = nil
+      40.times { scene.update }
+    end
+  end
+  log = quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {}) }
+  log += press.call(RGSS::Input::C)
+  log += press.call(RGSS::Input::L)
+  st = scene.instance_variable_get(:@store)
+  ch_errors.push "rollback #{st['who'].inspect}" unless st["who"] == st["e"] && st["guest"].spec[:name] == "Guest"
+  7.times { log += press.call(RGSS::Input::C) }
+  want = ["Eileen: held", "Guest: <made>", "Eileen: held", "Guest: <made>", "Mr. X: string", "Lee: sub", "Lee: dyn",
+          "['Guest', {'color': '#ffd080'}, '<', 'Eileen', 'Lee', True, False, False, 'nvl']",
+          "called py 2", "back py2 nvl"]
+  ch_errors.push "lines #{said.call(log).inspect} #{log.lines.grep(/RENPY\] /).join}" unless said.call(log) == want
+  ch_errors.push "speaker log #{log.inspect}" unless log.include?('[RENPY-SPEAKER] who holds <Character e> -> "Eileen" kind=adv') &&
+                                                     log.include?("[RENPY-CALL] python block -> aside") &&
+                                                     log.include?('[RENPY-PY] python block abandoned (renpy.call("aside"))') &&
+                                                     log.include?("[RENPY-PY] Character ctc=: kept, not drawn")
+  ch_errors.push "not saved #{log.inspect}" if log.include?("not saved") || log.include?("not supported")
+  save = File.read(Renpy.slot_path(tmp, Renpy::AUTO_SLOT))
+  ch_errors.push "saved #{save.inspect}" unless save.include?("var=who:__pyref__('character', 'e')") &&
+                                                save.include?("var=guest:__pyref__('character', 'Character', {")
+  log = quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, 0, -> {}, Renpy.parse_save(tmp, Renpy::AUTO_SLOT)) }
+  st = scene.instance_variable_get(:@store)
+  ch_errors.push "loaded #{log.inspect}" unless st["who"].equal?(st["e"]) && st["guest"].spec[:color] == "#ffd080" &&
+                                                st["guest"].spec[:what_prefix] == "<" && st["late"].spec[:kind] == "nvl" &&
+                                                !log.include?("[RENPY] load")
+  if ch_errors.empty?
+    puts "== characters as values"
+    puts "  ok: Character() in Python, held speakers, dynamic and [var] names, attributes, equality, rollback, save/load, renpy.call"
+  else
+    ch_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
+# renpy.full_restart and the MainMenu action while a python block waits.
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    label start:
+        python:
+            try:
+                renpy.say(None, "before")
+                renpy.full_restart()
+            finally:
+                gone = True
+        "never"
+        return
+    label paused:
+        python:
+            renpy.pause(0.05)
+        "never either"
+        return
+  RPY
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  mm_errors = []
+  quits = 0
+  press = lambda do |k|
+    quietly do
+      RGSS::Input.key = k
+      scene.update
+      RGSS::Input.key = nil
+      scene.update
+    end
+  end
+  quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> { quits += 1 }) }
+  log = press.call(RGSS::Input::C)
+  log += press.call(RGSS::Input::C)
+  st = scene.instance_variable_get(:@store)
+  mm_errors.push "full_restart #{log.inspect}" unless quits == 1 && st["gone"] == true && scene.instance_variable_get(:@py_task).nil? &&
+                                                      log.include?("[RENPY-PY] renpy.full_restart(): back to the main menu") &&
+                                                      !log.include?("never")
+  quits = 0
+  quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["paused"], -> { quits += 1 }) }
+  task = scene.instance_variable_get(:@py_task)
+  log = quietly { scene.send(:run_control_action, "MainMenu", []) }
+  log += press.call(RGSS::Input::C)
+  mm_errors.push "MainMenu #{log.inspect}" unless !task.nil? && quits == 1 && scene.instance_variable_get(:@py_task).nil? &&
+                                                  log.include?("[RENPY-PY] python block abandoned (MainMenu())") && !log.include?("never")
+  if mm_errors.empty?
+    puts "== main menu from a waiting python block"
+    puts "  ok: renpy.full_restart and MainMenu abandon the block (its finally runs) and leave once"
+  else
+    mm_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
 # The voice channel: a WAV whose header gives its length plays once on BGS
 # and ends on its own, config.voice_filename_format names it, a muted
 # voice_tag stays silent, renpy.music.play(channel="voice") and the looping

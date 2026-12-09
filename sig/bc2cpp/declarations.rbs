@@ -1061,6 +1061,7 @@ class Renpy::Expr
   def self.load: (untyped, untyped, ?untyped) -> untyped
   def self.load_node: (untyped, untyped, ?untyped, ?untyped) -> untyped
   def self.load_object: (untyped, untyped, untyped, untyped) -> untyped
+  def self.load_pyref: (untyped, untyped, untyped) -> untyped
   def self.load_ref: (untyped, untyped, untyped) -> untyped
   def self.lookup: (untyped, untyped) -> untyped
   def self.make_iter: (untyped) -> untyped
@@ -1253,9 +1254,24 @@ end
 class Renpy::PyRef
   def kind: () -> untyped
   def src: () -> untyped
+  def args: () -> untyped
+  def spec: () -> untyped
+  def spec=: (untyped) -> untyped
+  def ==: (untyped) -> untyped
+  def attr: (untyped) -> untyped
   def character?: () -> untyped
-  def initialize: (untyped, untyped) -> untyped
+  def dump: (untyped) -> untyped
+  def eql?: (untyped) -> untyped
+  def hash: () -> untyped
+  def initialize: (untyped, untyped, ?untyped, ?untyped) -> untyped
+  def savable?: () -> untyped
+  def str: () -> untyped
   def self.builtin: (untyped) -> untyped
+  def self.character_call: (untyped, untyped, untyped) -> untyped
+  def self.live_name: (untyped, untyped, untyped) -> untyped
+  def self.spec_of: (untyped) -> untyped
+  def self.store: () -> untyped
+  def self.store=: (untyped) -> untyped
   def self.transition_call: (untyped, untyped, untyped) -> untyped
 end
 # bc2cpp-native: base_renpy
@@ -1545,12 +1561,14 @@ class RenpyVN::PlayScene
   def chain_end: (untyped) -> untyped
   def change_preference: (untyped, untyped) -> untyped
   def character_call: (untyped, untyped, untyped, untyped) -> untyped
+  def character_speaker: (untyped) -> untyped
   def choice_screen_view: (untyped) -> untyped
   def clear_shown: () -> untyped
   def collect_choices: (untyped) -> untyped
   def confirm_say: () -> untyped
   def cover_bitmap: (untyped) -> untyped
   def crop_bitmap: (untyped, untyped) -> untyped
+  def define_speaker: (untyped) -> untyped
   def done?: () -> untyped
   def draw_centered: (untyped) -> untyped
   def draw_history: () -> untyped
@@ -1578,6 +1596,7 @@ class RenpyVN::PlayScene
   def follow_music_volume: () -> untyped
   def forget_scene: () -> untyped
   def forget_tag: (untyped) -> untyped
+  def held_speaker: (untyped) -> untyped
   def hide_caption: () -> untyped
   def hide_screen: (untyped) -> untyped
   def hide_sprite: (untyped) -> untyped
@@ -1605,7 +1624,10 @@ class RenpyVN::PlayScene
   def layers_placed: () -> untyped
   def layout_tagged: (untyped, untyped, untyped, untyped, ?untyped) -> untyped
   def leave: (untyped, untyped) -> untyped
+  def leave_python: (untyped) -> untyped
+  def leave_to_menu: (untyped) -> untyped
   def live_slide?: (untyped) -> untyped
+  def live_speaker: (untyped) -> untyped
   def load_rel: (untyped) -> untyped
   def log_bad_opts: (untyped) -> untyped
   def milli: (untyped) -> untyped
@@ -1650,6 +1672,7 @@ class RenpyVN::PlayScene
   def put_layers: () -> untyped
   def put_on_layer: (untyped, untyped) -> untyped
   def python_body: (untyped) -> untyped
+  def python_call: (untyped, untyped) -> untyped
   def python_hook: (untyped, ?untyped) -> untyped
   def python_jump: (untyped, untyped) -> untyped
   def python_line: (untyped, untyped, untyped, untyped) -> untyped

@@ -113,6 +113,7 @@ module Renpy
     # Python str(): what `[var]` interpolation shows.
     def self.to_str(v)
       return v if v.is_a?(String)
+      return v.str if v.is_a?(PyRef) && v.character?
       if v.is_a?(PyInstance)
         s = Python.dunder_str(v, "__str__")
         return s unless s.nil?
@@ -165,7 +166,7 @@ module Renpy
         "<module '#{v.name}'>"
       elsif v.is_a?(PyRef)
         # A transition's text nests in another's (MultipleTransition([...])).
-        v.character? ? "<Character #{v.src}>" : v.src
+        v.character? ? "<Character #{v.args.nil? ? v.src : repr(v.args["name"])}>" : v.src
       else
         v.to_s
       end
@@ -189,6 +190,8 @@ module Renpy
                dump_pairs(v, refs)
              elsif v.is_a?(PyInstance)
                "__pyobj__(#{quote(v.cls.name)}, #{dump_pairs(v.attrs, refs)})"
+             elsif v.is_a?(PyRef)
+               v.dump(refs)
              else
                repr(v)
              end
@@ -255,6 +258,7 @@ module Renpy
         h
       when :call
         return load_ref(node[2], store, memo) if node[1] == "__ref__"
+        return load_pyref(node[2], store, memo) if node[1] == "__pyref__"
         raise ExprError, "call to #{node[1]}() in saved data" unless node[1] == "__pyobj__" && node[2].size == 2
         load_object(node[2], store, memo, ref)
       else
@@ -272,6 +276,27 @@ module Renpy
       return load_node(args[1], store, memo, n[1]) if args.size == 2
       raise ExprError, "__ref__(#{n[1]}) before its value" unless memo.key?(n[1])
       memo[n[1]]
+    end
+
+    # PyRef#dump read back. A define's Character is the store's own value,
+    # so it follows the script's current define.
+    def self.load_pyref(args, store, memo)
+      kind = args.empty? ? nil : load_node(args[0], store, memo)
+      src = args.size < 2 ? nil : load_node(args[1], store, memo)
+      raise ExprError, "bad __pyref__ in saved data" unless src.is_a?(String) && args.size <= 3 &&
+                                                            (kind == "character" || kind == "transition")
+      return PyRef.new(:transition, src) if kind == "transition"
+      if args.size == 3
+        a = load_node(args[2], store, memo)
+        raise ExprError, "bad __pyref__ arguments in saved data" unless a.is_a?(Hash) && PyRef::CHARACTER_CALLS.include?(src)
+        return PyRef.character_call(src, [], a.to_a)
+      end
+      v = store[src]
+      return v if v.is_a?(PyRef) && v.character? && v.args.nil? && v.src == src
+      b = PyRef.builtin(src)
+      return b if !b.nil? && b.character?
+      $stderr.puts "[RENPY] load: Character #{src} is no longer defined; its name speaks"
+      PyRef.new(:character, src)
     end
 
     def self.load_object(args, store, memo, ref)
@@ -1001,6 +1026,7 @@ module Renpy
         return call_method(recv, name[(dot + 1)..], args, kwargs, store, name) if rfound
       end
       return PyRef.transition_call(name, args, kwargs) if PyRef::TRANSITION_CALLS.include?(name)
+      return PyRef.character_call(name, args, kwargs) if PyRef::CHARACTER_CALLS.include?(name)
       raise UnsupportedCall, "call to #{name}() not supported"
     end
 
@@ -2877,28 +2903,148 @@ module Renpy
 
   # A Character or a transition as a Python value. src is the speaker's
   # name a say reads (a define or a built-in like narrator) or the
-  # transition's expression text a `with` reads.
+  # transition's expression text a `with` reads. A Character made in Python
+  # has args (its constructor's arguments; src is the constructor's name).
+  # spec is a Character's speaker Hash (Renpy.speaker's shape), nil when
+  # unknown.
   class PyRef
     TRANSITION_CALLS = %w[Dissolve Fade MoveTransition CropMove PushMove Pixellate ComposeTransition
                           MultipleTransition ImageDissolve AlphaDissolve].freeze
+    CHARACTER_CALLS = %w[Character NVLCharacter ADVCharacter].freeze
+    # Constructor arguments the speaker Hash carries, by its key.
+    CHARACTER_KEYS = { "color" => :color, "who_color" => :color, "what_color" => :what_color,
+                       "what_prefix" => :what_prefix, "what_suffix" => :what_suffix,
+                       "image" => :image, "voice_tag" => :voice_tag, "ctc" => :ctc }.freeze
 
-    attr_reader :kind, :src
+    attr_reader :kind, :src, :args
+    attr_accessor :spec
 
-    def initialize(kind, src)
+    def initialize(kind, src, args = nil, spec = nil)
       @kind = kind
       @src = src
+      @args = args
+      @spec = spec
     end
 
     def character?
       @kind == :character
     end
 
+    # Two refs to one define, or ad-hoc Characters made alike, are equal.
+    def ==(other)
+      other.is_a?(PyRef) && other.kind == @kind && other.src == @src && other.args == @args
+    end
+
+    def eql?(other)
+      self == other
+    end
+
+    def hash
+      @src.hash
+    end
+
+    # The store a dynamic name or a [var] in a name reads (str(e) gets no
+    # store); the play scene sets it.
+    def self.store=(store)
+      @store = store
+    end
+
+    def self.store
+      @store
+    end
+
     # A built-in speaker or transition name (no store value shadows it),
     # else nil.
     def self.builtin(name)
-      return PyRef.new(:character, name) if BUILTIN_SPEAKERS.key?(name)
+      return PyRef.new(:character, name, nil, { name: nil, kind: BUILTIN_SPEAKERS[name] }) if BUILTIN_SPEAKERS.key?(name)
       return nil unless name.match?(/\A[a-z]\w*\z/) && !Renpy.transition_spec(name).nil?
       PyRef.new(:transition, name)
+    end
+
+    # Character(name, kind, **kw) called in Python: an ad-hoc Character.
+    def self.character_call(name, args, kwargs)
+      raise ExprError, "#{name}() takes at most 2 positional arguments" if args.size > 2
+      a = {}
+      a["name"] = args[0] unless args.empty?
+      a["kind"] = args[1] if args.size > 1
+      kwargs.each { |k, v| a[k] = v }
+      a["kind"] = PyRef.builtin("nvl") if name == "NVLCharacter" && !a.key?("kind")
+      PyRef.new(:character, name, a, spec_of(a))
+    end
+
+    # The speaker Hash of constructor arguments: kind= is the Character
+    # inherited from; a name stays as given (see live_name).
+    def self.spec_of(a)
+      k = a["kind"]
+      parent = k.is_a?(PyRef) && k.character?
+      out = parent && !k.spec.nil? ? k.spec.dup : { name: nil, kind: "adv" }
+      a.each do |key, v|
+        if key == "name"
+          out[:name] = v.nil? ? nil : Expr.to_str(v)
+        elsif key == "kind"
+          $stderr.puts "[RENPY-PY] Character kind=#{Expr.repr(v)}: not a Character; adv" unless parent
+        elsif CHARACTER_KEYS.key?(key)
+          out[CHARACTER_KEYS[key]] = v.nil? ? nil : Expr.to_str(v)
+          $stderr.puts "[RENPY-PY] Character ctc=: kept, not drawn" if key == "ctc"
+        elsif key == "what_slow_cps"
+          out[:slow_cps] = v.to_f if v.is_a?(Integer) || v.is_a?(Float)
+        elsif key == "dynamic"
+          out[:dynamic] = Expr.truthy?(v)
+        else
+          $stderr.puts "[RENPY-PY] Character #{key}=: not applied"
+        end
+      end
+      out
+    end
+
+    # A speaker's name as shown: dynamic=True evaluates it, and a [var] in
+    # any other name is substituted, both against store.
+    def self.live_name(name, dynamic, store)
+      return name if store.nil? || !name.is_a?(String)
+      return Renpy.interpolate(name, store) unless dynamic
+      Expr.to_str(Expr.value(name, store))
+    end
+
+    # str(e): the name as a say would show it.
+    def str
+      sp = @spec || { name: @src }
+      name = PyRef.live_name(sp[:name], sp[:dynamic], PyRef.store)
+      name.nil? ? "" : name
+    end
+
+    # e.name, e.who_args, e.what_args, ... as far as the speaker Hash
+    # models them: [found, value].
+    def attr(name)
+      sp = @spec || { name: @src, kind: "adv" }
+      case name
+      when "name" then [true, sp[:name]]
+      when "who_args" then [true, sp[:color].nil? ? {} : { "color" => sp[:color] }]
+      when "what_args"
+        h = {}
+        h["color"] = sp[:what_color] unless sp[:what_color].nil?
+        h["slow_cps"] = sp[:slow_cps] unless sp[:slow_cps].nil?
+        [true, h]
+      when "what_prefix" then [true, sp[:what_prefix] || ""]
+      when "what_suffix" then [true, sp[:what_suffix] || ""]
+      when "dynamic" then [true, sp[:dynamic] == true]
+      when "mode" then [true, sp[:kind]]
+      when "image_tag" then [true, sp[:image]]
+      when "ctc" then [true, sp[:ctc]]
+      else [false, nil]
+      end
+    end
+
+    # The save text Expr.load_pyref reads back: a define by name, an ad-hoc
+    # Character by its arguments, a transition by its text.
+    def dump(refs)
+      return "__pyref__('transition', #{Expr.repr(@src)})" unless character?
+      return "__pyref__('character', #{Expr.repr(@src)})" if @args.nil?
+      "__pyref__('character', #{Expr.repr(@src)}, #{Expr.dump(@args, refs)})"
+    end
+
+    def savable?
+      return true if @args.nil?
+      @args.values.all? { |v| v.is_a?(PyRef) ? v.savable? : Python.savable?(v) }
     end
 
     # Dissolve(0.5) and the like as the text a `with` reads back.
@@ -3318,7 +3464,7 @@ module Renpy
     end
 
     def self.object?(v)
-      v.is_a?(PyInstance) || v.is_a?(PyClass) || v.is_a?(PySuper) || v.is_a?(PyModule)
+      v.is_a?(PyInstance) || v.is_a?(PyClass) || v.is_a?(PySuper) || v.is_a?(PyModule) || (v.is_a?(PyRef) && v.character?)
     end
 
     def self.callable?(v)
@@ -3346,6 +3492,7 @@ module Renpy
     # objects: repr (persistent data) has no __ref__ to close it.
     def self.savable?(v, objects = true, path = [])
       return true if v.nil? || v == true || v == false || v.is_a?(Integer) || v.is_a?(Float) || v.is_a?(String)
+      return objects && v.savable? if v.is_a?(PyRef)
       return false unless v.is_a?(Array) || v.is_a?(Hash) || (objects && v.is_a?(PyInstance))
       return objects if path.any? { |p| p.equal?(v) }
       path.push(v)
@@ -3440,6 +3587,9 @@ module Renpy
         return PyModule.new("#{v.name}.#{attr}")
       elsif v.is_a?(PyFunc)
         return v.name if attr == "__name__"
+      elsif v.is_a?(PyRef) && v.character?
+        found, x = v.attr(attr)
+        return x if found
       end
       raise ExprError, "AttributeError: '#{Expr.type_name(v)}' object has no attribute '#{attr}'"
     end
