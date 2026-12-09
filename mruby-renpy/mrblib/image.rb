@@ -101,6 +101,17 @@ module Renpy
     Math.sqrt(w * w + h * h)
   end
 
+  # [w, h] of the box a w x h child turned deg clockwise is drawn in: the
+  # rotate_pad square, or with pad false the turned corners' bounding box
+  # (accelerator.pyx's transform_render).
+  def self.rotate_extent(w, h, deg, pad)
+    return [rotate_box(w, h), rotate_box(w, h)] if pad
+    r = deg * Math::PI / 180.0
+    c = Math.cos(r).abs
+    s = Math.sin(r).abs
+    [w * c + h * s, w * s + h * c]
+  end
+
   # Every image name the project defines: image statements, ATL and
   # layered images, and files under game/images (lowercased, no extension).
   def self.image_names(project)
@@ -522,28 +533,41 @@ class RenpyVN
       @shown_names ||= {}
       @shown_names[tag] = [name, rel]
       start_anim(tag, spec, spr)
+      note_turned(tag, spec, spr)
+    end
+
+    # A rotated image Transform turns its sprite; @turned[tag] keeps
+    # [degrees, rotate_pad] for placing it (nil: not rotated).
+    def note_turned(tag, spec, spr)
       rot = spec[0] == :transform ? spec[2]["rotate"] : nil
       @turned ||= {}
       turn(spr, rot || 0.0) if !rot.nil? || @turned[tag]
-      @turned[tag] = rot
+      @turned[tag] = rot.nil? ? nil : [rot, spec[2]["rotate_pad"] != false]
+    end
+
+    # A sprite restored from a save or a rollback turns as its image does.
+    def restore_turned(tag, rel, spr)
+      return unless rel.start_with?("image:")
+      spec = Renpy.image_spec(@project, rel[6..])
+      note_turned(tag, spec, spr) unless spec.nil?
     end
 
     # Top-left of tag's sprite placed by a built-in transform. A rotated
-    # image is placed by its rotate box (Renpy.rotate_box), turning about
-    # its centre in the box's middle.
+    # image is placed by its rotate box (Renpy.rotate_extent), turning
+    # about its centre in the box's middle.
     def place_turned(tag, t, b, w, h)
       return Renpy.place(t, b.width, b.height, w, h) if (@turned || {})[tag].nil?
-      d = Renpy.rotate_box(b.width, b.height)
-      x, y = Renpy.place(t, d, d, w, h)
-      [(x + (d - b.width) / 2.0).round, (y + (d - b.height) / 2.0).round]
+      bw, bh = placed_size(tag, b)
+      x, y = Renpy.place(t, bw, bh, w, h)
+      [(x + (bw - b.width) / 2.0).round, (y + (bh - b.height) / 2.0).round]
     end
 
     # The size align fractions place tag's sprite by: its rotate box when
     # turned, else the bitmap.
     def placed_size(tag, b)
-      return [b.width, b.height] if (@turned || {})[tag].nil?
-      d = Renpy.rotate_box(b.width, b.height)
-      [d, d]
+      tn = (@turned || {})[tag]
+      return [b.width, b.height] if tn.nil?
+      Renpy.rotate_extent(b.width, b.height, tn[0], tn[1])
     end
 
     # Ren'Py turns clockwise about the image centre; RGSS's angle is
@@ -620,15 +644,10 @@ class RenpyVN
       @turned.delete(tag) unless @turned.nil?
     end
 
-    # scene forgets every tag on the layer, and its `show layer` transform
-    # (config.scene_clears_layer_at_list); the camera stays.
+    # scene (and a rollback or load) forgets every tag on the layer.
     def forget_scene
       @say_attrs = {}
       @turned = {}
-      unless (@layer_tf || {})[:show_layer].nil?
-        @layer_tf.delete(:show_layer)
-        $stderr.puts "[RENPY-LAYER] master: scene clears the show layer transform"
-      end
     end
 
     # Puts back what a line's temporary attributes replaced.
@@ -783,36 +802,45 @@ class RenpyVN
 
     # ---- layer transforms ------------------------------------------------------
 
-    # `show layer master at t` and `camera at t` (kind :show_layer /
-    # :camera): the master layer -- background and sprites -- drawn under
-    # the transforms, each an ATL player over a screen-sized child. With no
+    # Layers a `show layer` / `camera` transform moves here: master (the
+    # background and sprites) and screens (the drawn screens).
+    LAYERS_DRAWN = %w[master screens].freeze
+    LAYER_IDENTITY = [1.0, 0.0, 0.0, 0.0, 1.0].freeze
+
+    # `show layer L at t` and `camera L at t` (kind :show_layer / :camera):
+    # the layer drawn under the transforms, each an ATL player (layer_map).
+    # frames fast-forwards one restored from a save or a rollback. With no
     # `at` and no block the kind's transforms are dropped.
-    def show_layer(kind, text, atl_key)
-      what = kind == :camera ? "camera" : "show layer"
+    def show_layer(kind, text, atl_key, frames = 0)
+      kind = kind.to_s
+      what = kind == "camera" ? "camera" : "show layer"
       layer = text.split[0] || "master"
-      unless layer == "master"
-        $stderr.puts "[RENPY] #{what} #{layer}: only the master layer is drawn here; not applied"
+      unless LAYERS_DRAWN.include?(layer)
+        $stderr.puts "[RENPY] #{what} #{layer}: only the master and screens layers are drawn here; not applied"
         return
       end
       players = []
       Renpy.show_at(text).each do |t|
         if transform_known?(t)
-          players.push(layer_player(layer_instrs(t), "#{what} #{t}"))
+          players.push(layer_player(layer_instrs(t), "#{what} #{t}", frames))
         else
           $stderr.puts "[RENPY] #{what}: unknown transform #{t.inspect}; not applied"
         end
       end
-      players.push(layer_player(transform_instrs(atl_key), "#{what} block")) if @project.transforms.key?(atl_key)
+      players.push(layer_player(transform_instrs(atl_key), "#{what} block", frames)) if @project.transforms.key?(atl_key)
       @layer_tf ||= {}
+      tf = @layer_tf[layer] ||= {}
       if players.empty?
-        $stderr.puts "[RENPY-LAYER] master #{what} cleared" unless @layer_tf.delete(kind).nil?
+        $stderr.puts "[RENPY-LAYER] #{layer} #{what} cleared" unless tf.delete(kind).nil?
         return
       end
-      @layer_tf[kind] = players
-      a, b, tx, ty, alpha = layer_map
+      tf[kind] = [players, text, atl_key]
+      a, b, tx, ty, alpha = layer_map(layer)
       deg = Math.atan2(b, a) * 180.0 / Math::PI
-      $stderr.puts "[RENPY-LAYER] master #{what}: origin #{tx.round},#{ty.round} zoom #{milli(Math.sqrt(a * a + b * b))} " \
+      $stderr.puts "[RENPY-LAYER] #{layer} #{what}: origin #{tx.round},#{ty.round} zoom #{milli(Math.sqrt(a * a + b * b))} " \
                    "rotate #{milli(deg)} alpha #{milli(alpha)}"
+      return unless layer == "screens"
+      $stderr.puts "[RENPY-LAYER] screens: drawn screens follow; pointer hits and text windows stay untransformed"
     end
 
     def milli(v)
@@ -825,52 +853,113 @@ class RenpyVN
       Renpy::ATL.expand([[:inherit, t]], @project.transforms)
     end
 
-    # A layer's transform starts it at the top-left, as Ren'Py places a
-    # layer whose transform sets no position.
-    def layer_player(instrs, label)
+    def layer_player(instrs, label, frames)
       w = RGSS::Graphics.width
       h = RGSS::Graphics.height
-      Renpy::ATL.new(instrs, label, w, h, w, h, "topleft").advance(0.0)
+      pl = Renpy::ATL.new(instrs, label, w, h, w, h, "topleft").advance(0.0)
+      frames > 0 ? pl.advance(frames * Renpy::ATL::FRAME) : pl
     end
 
-    # The master layer's map [a, b, tx, ty, alpha]: a layer point (x, y)
-    # lands at (a*x - b*y + tx, b*x + a*y + ty). Ren'Py wraps the layer in
-    # its `show layer` transforms, then the camera ones, each around the last.
-    def layer_map
-      m = [1.0, 0.0, 0.0, 0.0, 1.0]
-      hw = RGSS::Graphics.width / 2.0
-      hh = RGSS::Graphics.height / 2.0
-      %i[show_layer camera].each do |k|
-        (@layer_tf[k] || []).each do |pl|
-          cx, cy, z, rot, alpha = pl.placement
-          r = rot * Math::PI / 180.0
-          a = z * Math.cos(r)
-          b = z * Math.sin(r)
-          o = [a, b, cx - (a * hw - b * hh), cy - (b * hw + a * hh), alpha]
-          m = [o[0] * m[0] - o[1] * m[1], o[0] * m[1] + o[1] * m[0],
-               o[0] * m[2] - o[1] * m[3] + o[2], o[1] * m[2] + o[0] * m[3] + o[3], o[4] * m[4]]
+    # The layer transforms as save rows [kind, frames run, block key,
+    # statement text]; saves and rollback snapshots share them. A finished
+    # player stops counting, so the longest-running one has the frames.
+    def layer_rows
+      out = []
+      (@layer_tf || {}).each_value do |tf|
+        %w[show_layer camera].each do |k|
+          e = tf[k]
+          next if e.nil?
+          t = e[0].map { |pl| pl.elapsed }.max
+          out.push([k, (t / Renpy::ATL::FRAME).round.to_s, e[2].to_s, e[1]])
         end
       end
-      m
+      out
     end
 
-    # Steps the layer players a frame, then draws the master layer through
-    # them (undone by unplace_layers at the next frame's start, so every
-    # other part of the scene keeps working in layer coordinates).
+    # Puts back the rows' transforms, their ATL run on to where it was.
+    def restore_layers(rows)
+      unplace_layers
+      @layer_tf = {}
+      rows.each do |kind, frames, key, text|
+        $stderr.puts "[RENPY-LAYER] restore #{kind} #{text} at frame #{frames}"
+        show_layer(kind, text, key.empty? ? nil : key, frames.to_i)
+      end
+    end
+
+    # scene drops the master layer's `show layer` transform
+    # (config.scene_clears_layer_at_list); the camera stays.
+    def scene_clears_layer
+      tf = (@layer_tf || {})["master"]
+      return if tf.nil? || tf.delete("show_layer").nil?
+      $stderr.puts "[RENPY-LAYER] master: scene clears the show layer transform"
+    end
+
+    # The layer's map [a, b, tx, ty, alpha]: a layer point (x, y) lands at
+    # (a*x - b*y + tx, b*x + a*y + ty). Ren'Py wraps the layer in its `show
+    # layer` transforms, then the camera ones, each around the last: each
+    # sees the box the one inside drew (ATL#extent) with the layer's centre
+    # in its middle; position and anchor come per property from the
+    # outermost transform that sets them, and the offsets add up.
+    def layer_map(layer)
+      w = RGSS::Graphics.width.to_f
+      h = RGSS::Graphics.height.to_f
+      cw = w
+      ch = h
+      a = 1.0
+      b = 0.0
+      alpha = 1.0
+      pos = { "xpos" => 0.0, "ypos" => 0.0, "xanchor" => [:px, 0.0], "yanchor" => [:px, 0.0] }
+      off = [0.0, 0.0]
+      tf = (@layer_tf || {})[layer] || {}
+      %w[show_layer camera].each do |k|
+        next if tf[k].nil?
+        tf[k][0].each do |pl|
+          pd = pl.placed(cw, ch)
+          %w[xpos ypos xanchor yanchor].each { |p| pos[p] = pd[p] unless pd[p].nil? }
+          off = [off[0] + pd["xoffset"], off[1] + pd["yoffset"]]
+          cw, ch = pl.extent(cw, ch)
+          r = pl.angle * Math::PI / 180.0
+          na = pl.zoom * Math.cos(r)
+          nb = pl.zoom * Math.sin(r)
+          a, b = [na * a - nb * b, na * b + nb * a]
+          alpha *= pl.alpha
+        end
+      end
+      cx = pos["xpos"] - Renpy::ATL.in_box(pos["xanchor"], cw) + cw / 2.0 + off[0]
+      cy = pos["ypos"] - Renpy::ATL.in_box(pos["yanchor"], ch) + ch / 2.0 + off[1]
+      [a, b, cx - (a * w / 2.0 - b * h / 2.0), cy - (b * w / 2.0 + a * h / 2.0), alpha]
+    end
+
+    # The sprites a layer draws: master's background and image tags, the
+    # screens layer's drawn screens (called, shown, choice and overlays).
+    def layer_sprites(layer)
+      return [@bg] + @shown.values if layer == "master"
+      out = []
+      ([@screen_call, @choice_view] + @screens_shown.values + (@overlays || [])).each do |v|
+        out.push(v.sprite) if v.is_a?(ScreenView) && !v.sprite.nil?
+      end
+      out
+    end
+
+    # Steps the layer players a frame, then draws the layers through them
+    # (undone by unplace_layers at the next frame's start, so every other
+    # part of the scene keeps working in layer coordinates).
     def place_layers
       return if @layer_tf.nil? || @layer_tf.empty?
-      @layer_tf.each_value do |pls|
-        pls.each { |pl| pl.advance(Renpy::ATL::FRAME) unless pl.done? }
+      @layer_tf.each_value do |tf|
+        tf.each_value { |e| e[0].each { |pl| pl.advance(Renpy::ATL::FRAME) unless pl.done? } }
       end
       put_layers
     end
 
     def put_layers
       return if @layer_tf.nil? || @layer_tf.empty? || !@layer_saved.nil?
-      m = layer_map
-      return if m == [1.0, 0.0, 0.0, 0.0, 1.0]
       @layer_saved = []
-      ([@bg] + @shown.values).each { |spr| put_on_layer(spr, m) }
+      @layer_tf.each do |layer, tf|
+        next if tf.empty?
+        m = layer_map(layer)
+        layer_sprites(layer).each { |spr| put_on_layer(spr, m) } unless m == LAYER_IDENTITY
+      end
     end
 
     # The sprite turns and scales about its pivot (ox, oy) at (x + ox,
@@ -899,11 +988,12 @@ class RenpyVN
       spr.opacity = op < 0 ? 0 : (op > 255 ? 255 : op)
     end
 
+    # A screen redrawn meanwhile has a new sprite; the old one is gone.
     def unplace_layers
       saved = @layer_saved
       return if saved.nil?
       @layer_saved = nil
-      live = [@bg] + @shown.values
+      live = layer_sprites("master") + layer_sprites("screens")
       saved.each do |spr, x, y, zoomed, op|
         next unless live.any? { |s| s.equal?(spr) }
         spr.x = x
@@ -917,7 +1007,7 @@ class RenpyVN
       end
     end
 
-    # The block's result, with the master layer drawn transformed meanwhile.
+    # The block's result, with the layers drawn transformed meanwhile.
     def layers_placed
       placed = @layer_saved.nil?
       put_layers if placed

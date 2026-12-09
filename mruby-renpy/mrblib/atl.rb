@@ -10,10 +10,12 @@
 # `transform t(x=0.5):`); pairs are [[prop, value], ...] over PROPS, value
 # an Integer (pixels) or a Float (fraction of the screen for *pos, of the
 # image for *anchor), [:var, name] for a parameter until ATL.bind, and for
-# crop an [x, y, w, h] Array.
+# crop an [x, y, w, h] Array; FLAGS take true or false.
 module Renpy
   class ATL
     PROPS = %w[xpos ypos xanchor yanchor xoffset yoffset alpha zoom rotate].freeze
+    # True/False properties: set by a step, never interpolated.
+    FLAGS = %w[rotate_pad transform_anchor].freeze
     WARPERS = %w[linear ease easein easeout].freeze
     # Frames run at 60 fps (RenpyVN#main_loop).
     FRAME = 1.0 / 60
@@ -75,8 +77,8 @@ module Renpy
         t = words.size >= 2 ? value(words[1], vars) : nil
         return nil if t.nil?
         pairs = props(words[2..], vars)
-        # crop is set, never interpolated here.
-        return nil if pairs.nil? || pairs.any? { |p, _| p == "crop" }
+        # crop and the flags are set, never interpolated here.
+        return nil if pairs.nil? || pairs.any? { |p, _| p == "crop" || FLAGS.include?(p) }
         return [:interp, head, t.is_a?(Array) ? t : t.to_f, pairs, text]
       end
       if words.size == 1 && head.match(/\A[A-Za-z_]\w*\z/)
@@ -137,6 +139,9 @@ module Renpy
           q = [m[1], m[2], m[3], m[4]].map { |c| number(c) }
           return nil if q.any? { |c| c.nil? }
           pairs.push(["crop", q])
+        elsif FLAGS.include?(name)
+          return nil unless arg == "True" || arg == "False"
+          pairs.push([name, arg == "True"])
         elsif %w[pos anchor align].include?(name)
           m = arg.match(/\A\(\s*([^,\s]+)\s*,\s*([^,\s]+)\s*\)\z/)
           return nil if m.nil?
@@ -247,6 +252,14 @@ module Renpy
       # a plain transform leaves the sprite's own angle and src_rect alone.
       @rotates = false
       @crop = nil
+      @flags = { "rotate_pad" => true, "transform_anchor" => false }
+      # The rotated image's own [degrees, rotate_pad] (base_rotate), nil: none.
+      @base = nil
+      # Properties a step wrote (a wrapping transform inherits the rest),
+      # and anchors given as Integer pixels rather than fractions.
+      @set = {}
+      @anchor_px = {}
+      @elapsed = 0.0
       # The displayable a [:child] step showed last, and how many it has.
       @child = nil
       @children = 0
@@ -266,7 +279,7 @@ module Renpy
       @done
     end
 
-    attr_reader :child, :children
+    attr_reader :child, :children, :elapsed
 
     # The displayable a step showed since the last call, else nil.
     def take_child
@@ -285,6 +298,7 @@ module Renpy
     # Advances dt seconds; returns self.
     def advance(dt)
       left = dt
+      @elapsed += dt unless @done
       until @done
         ins = @instrs[@pc]
         if ins.nil?
@@ -296,8 +310,10 @@ module Renpy
           ins[1].each do |p, v|
             if p == "crop"
               @crop = crop_px(v)
+            elsif FLAGS.include?(p)
+              @flags[p] = v
             else
-              @rotates = true if p == "rotate"
+              note_set(p, v)
               @state[p] = resolve(p, v)
             end
           end
@@ -318,7 +334,7 @@ module Renpy
           if @from.nil?
             @from = @state.dup
             ins[3].each do |p, v|
-              @rotates = true if p == "rotate"
+              note_set(p, v)
               @state[p] = resolve(p, v)
             end
             @to = @state.dup
@@ -356,42 +372,107 @@ module Renpy
     # scales about its centre (PlayScene#turn).
     def sprite
       z = @state["zoom"]
-      if @rotates
-        cx, cy = placement
-        x = cx - @img[0] / 2.0
-        y = cy - @img[1] / 2.0
-      else
-        x = @state["xpos"] - @state["xanchor"] * z + @state["xoffset"]
-        y = @state["ypos"] - @state["yanchor"] * z + @state["yoffset"]
-      end
-      [x.round, y.round,
+      turned = @rotates || !@base.nil?
+      cx, cy, _, deg = placement
+      hw = turned ? @img[0] / 2.0 : @img[0] * z / 2.0
+      hh = turned ? @img[1] / 2.0 : @img[1] * z / 2.0
+      [(cx - hw).round, (cy - hh).round,
        [[(@state["alpha"] * 255).round, 0].max, 255].min, z,
-       @rotates ? @state["rotate"] : nil, @crop]
+       turned ? deg : nil, @crop]
     end
 
     # [centre x, centre y, zoom, rotate degrees clockwise, alpha] of the
-    # child on screen. Once rotate is set the anchor places the rotate box
-    # (rotate_pad, Ren'Py's default): a square as wide as the zoomed
-    # child's diagonal, the child turned about its centre in the middle.
+    # child on screen: the anchor places the box the child is drawn in
+    # (extent), the child turned about its centre in the box's middle. A
+    # rotated image is a child the size of its own box, and the angles add
+    # up, as Ren'Py's nested Transforms do.
     def placement
-      z = @state["zoom"]
-      bw = @img[0] * z
-      bh = @img[1] * z
-      bw = bh = Math.sqrt(bw * bw + bh * bh) if @rotates
-      fx = @img[0] == 0 ? 0.0 : @state["xanchor"] / @img[0]
-      fy = @img[1] == 0 ? 0.0 : @state["yanchor"] / @img[1]
-      [@state["xpos"] - fx * bw + bw / 2.0 + @state["xoffset"],
-       @state["ypos"] - fy * bh + bh / 2.0 + @state["yoffset"],
-       z, @rotates ? @state["rotate"] : 0.0, @state["alpha"]]
+      cw, ch = child_size
+      bw, bh = extent(cw, ch)
+      ax, ay = anchor_raw(cw, ch)
+      [@state["xpos"] - ATL.in_box(ax, bw) + bw / 2.0 + @state["xoffset"],
+       @state["ypos"] - ATL.in_box(ay, bh) + bh / 2.0 + @state["yoffset"],
+       @state["zoom"], angle + (@base.nil? ? 0.0 : @base[0]), @state["alpha"]]
     end
 
-    # Starts the child turned by deg, as a rotated image Transform shows it.
-    def base_rotate(deg)
-      @rotates = true
-      @state["rotate"] = deg.to_f
+    # The image as this transform's child: a rotated image is its box.
+    def child_size
+      return @img if @base.nil?
+      Renpy.rotate_extent(@img[0], @img[1], @base[0], @base[1])
+    end
+
+    # The box a cw x ch child is drawn in: zoomed, then the rotate_pad
+    # square or, with rotate_pad False, the turned child's bounding box.
+    def extent(cw, ch)
+      z = @state["zoom"]
+      return [cw * z, ch * z] unless @rotates
+      Renpy.rotate_extent(cw * z, ch * z, @state["rotate"], @flags["rotate_pad"])
+    end
+
+    # The anchor per axis as [:frac, f] of the box or [:px, v] in it. With
+    # transform_anchor it is a point of the child, zoomed and turned about
+    # the child's centre into the box (accelerator.pyx's reverse matrix).
+    def anchor_raw(cw, ch)
+      raw = [anchor_of("xanchor", 0), anchor_of("yanchor", 1)]
+      return raw unless @flags["transform_anchor"]
+      bw, bh = extent(cw, ch)
+      ax = ATL.in_box(raw[0], cw) - cw / 2.0
+      ay = ATL.in_box(raw[1], ch) - ch / 2.0
+      z = @state["zoom"]
+      r = angle * Math::PI / 180.0
+      c = Math.cos(r)
+      s = Math.sin(r)
+      [[:px, z * (ax * c - ay * s) + bw / 2.0], [:px, z * (ax * s + ay * c) + bh / 2.0]]
+    end
+
+    # For a transform wrapped by another (layer transforms): the placement
+    # properties a step set, nil for the ones the wrapper inherits, and the
+    # offsets, which add up.
+    def placed(cw, ch)
+      ax, ay = anchor_raw(cw, ch)
+      tfa = @flags["transform_anchor"]
+      { "xpos" => @set["xpos"] ? @state["xpos"] : nil, "ypos" => @set["ypos"] ? @state["ypos"] : nil,
+        "xanchor" => @set["xanchor"] || tfa ? ax : nil, "yanchor" => @set["yanchor"] || tfa ? ay : nil,
+        "xoffset" => @state["xoffset"], "yoffset" => @state["yoffset"] }
+    end
+
+    def zoom
+      @state["zoom"]
+    end
+
+    def alpha
+      @state["alpha"]
+    end
+
+    # Degrees this transform turns its child by; 0 until a step sets it.
+    def angle
+      @rotates ? @state["rotate"] : 0.0
+    end
+
+    # The child is an image already turned by deg in its own box (rotate_pad
+    # pad), as a rotated image Transform shows it.
+    def base_rotate(deg, pad = true)
+      @base = [deg.to_f, pad]
+    end
+
+    # A raw anchor ([:frac, f] or [:px, v]) in pixels of a box size wide.
+    def self.in_box(raw, size)
+      raw[0] == :px ? raw[1] : raw[1] * size
     end
 
     private
+
+    def note_set(p, v)
+      @rotates = true if p == "rotate"
+      @set[p] = true
+      @anchor_px[p] = v.is_a?(Integer) if p == "xanchor" || p == "yanchor"
+    end
+
+    # Ren'Py reads an Integer anchor as pixels, a Float as a fraction.
+    def anchor_of(p, i)
+      return [:px, @state[p]] if @anchor_px[p]
+      [:frac, @img[i] == 0 ? 0.0 : @state[p] / @img[i]]
+    end
 
     # A Float is a fraction of the image, an Integer pixels.
     def crop_px(q)

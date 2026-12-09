@@ -1082,6 +1082,8 @@ class RenpyVN
     # z: the sprite's; checked: action source -> whether its button shows
     # as selected (a toggle that is on), nil for none.
     attr_writer :z, :checked
+    # The drawn screen (nil: nothing drawn); layer transforms move it.
+    attr_reader :sprite
 
     # values: [positional, keyword] parameter values; live: action source
     # -> whether a pick can run it (nil: every action).

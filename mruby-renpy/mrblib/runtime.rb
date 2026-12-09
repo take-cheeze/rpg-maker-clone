@@ -919,6 +919,7 @@ class RenpyVN
         f.puts "bg=#{@bg_rel}" unless @bg_rel.nil?
         @shown_rel.each { |tag, rel| f.puts "shown=#{tag}:#{rel}" }
         @shown_at.each { |tag, t| f.puts "at=#{tag}:#{t}" }
+        layer_rows.each { |row| f.puts "layer=#{row.join('|')}" }
         vars.each { |name, v| f.puts "var=#{name}:#{Renpy::Expr.dump(v, refs)}" }
         Renpy.save_music_lines(music_state).each { |l| f.puts l }
       end
@@ -951,6 +952,7 @@ class RenpyVN
           spr.bitmap = load_rel(rel)
           @shown[tag] = spr
           @shown_rel[tag] = rel
+          restore_turned(tag, rel, spr)
           t = at[tag] || "default"
           # An ATL transform restarts from its first step.
           unless transform_known?(t)
@@ -970,6 +972,7 @@ class RenpyVN
         @constants.delete(name)
       end
       restore_audio(state)
+      restore_layers(state["layers"] || [])
       $stderr.puts "[RENPY-RESTORE] pc=#{@pc} shown=#{@shown.keys.size} vars=#{state['vars'].size}"
     end
 
@@ -1393,6 +1396,7 @@ class RenpyVN
           snap_old if transition_ahead?(@pc)
           if s.kind == :scene
             clear_shown
+            scene_clears_layer
             set_background(s.text)
           elsif s.kind == :show
             show_sprite(s.text, s.who)
@@ -1971,7 +1975,7 @@ class RenpyVN
         label = t.include?(":") ? "#{tag} (show block)" : "#{tag} #{t}"
         from = Renpy::TRANSFORMS.key?(prev) ? prev : "default"
         player = Renpy::ATL.new(instrs, label, w, h, b.width, b.height, from)
-        player.base_rotate(@turned[tag]) unless (@turned || {})[tag].nil?
+        player.base_rotate(@turned[tag][0], @turned[tag][1]) unless (@turned || {})[tag].nil?
         @atl[tag] = player
         apply_atl(spr, player.advance(0.0))
         x, y = player.sprite
