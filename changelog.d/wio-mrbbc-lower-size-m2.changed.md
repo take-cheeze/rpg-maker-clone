@@ -1,0 +1,1 @@
+- The Wio mrbbc firmware lowers the world with `--sym-ids`, `--flat-dispatch` and `--prune-uncalled` (bodies of methods nothing can call by name are left out). About 220 KB smaller.
