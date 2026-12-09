@@ -1909,8 +1909,11 @@ module RGSS
       # Then this frame's transitions arrive (.press / .release set pressed and
       # triggered), so a tap that landed since the last call is visible now.
       _poll
-      @text = @text_pending
-      @text_pending = ""
+      # No new string on an idle frame: the Wio title checks its heap stays flat.
+      unless @text.empty? && @text_pending.empty?
+        @text = @text_pending
+        @text_pending = ""
+      end
       @scroll_y = @scroll_pending
       @scroll_pending = 0
 
