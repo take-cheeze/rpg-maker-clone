@@ -118,3 +118,15 @@ screen y_more_screen(a, *args, b=1, **kw):
 screen y_inner_t():
     vbox:
         transclude
+
+style y_base is default:
+    xalign 0.5
+    size 18
+
+style y_derived is y_base:
+    clear
+    take y_base
+    size 20
+
+style y_small variant "small":
+    size 10

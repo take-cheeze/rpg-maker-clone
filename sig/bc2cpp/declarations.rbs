@@ -809,6 +809,7 @@ class Renpy::Compiled
   def unknowns: () -> untyped
   def transforms: () -> untyped
   def screens: () -> untyped
+  def styles: () -> untyped
   def add: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def args_text: (untyped) -> untyped
   def atl_lines: (untyped, untyped, untyped, untyped) -> untyped
@@ -825,8 +826,10 @@ class Renpy::Compiled
   def emit_python: (untyped, untyped, untyped, untyped) -> untyped
   def emit_screen: (untyped, untyped) -> untyped
   def emit_show: (untyped, untyped, ?untyped) -> untyped
+  def emit_style: (untyped) -> untyped
   def emit_transform: (untyped, untyped) -> untyped
   def emit_user: (untyped, untyped) -> untyped
+  def expr_line: (untyped) -> untyped
   def file_body: (untyped) -> untyped
   def imspec_text: (untyped) -> untyped
   def initialize: (untyped, ?untyped) -> untyped
@@ -846,6 +849,7 @@ class Renpy::Compiled
   def sl_for_target: (untyped) -> untyped
   def sl_node: (untyped, untyped, untyped, untyped) -> untyped
   def sl_open: (untyped, untyped, untyped, untyped, untyped) -> untyped
+  def sl_statement_word?: (untyped) -> untyped
   def sl_unpack: (untyped) -> untyped
   def sl_value: (untyped) -> untyped
   def sl_word: (untyped) -> untyped

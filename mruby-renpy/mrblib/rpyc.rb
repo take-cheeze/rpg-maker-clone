@@ -21,7 +21,7 @@ module Renpy
     # Structure only: no statement of their own in the source.
     SILENT = %w[Pass PostUserStatement EndTranslate].freeze
 
-    attr_reader :stmts, :labels, :defines, :defaults, :images, :unknowns, :transforms, :screens
+    attr_reader :stmts, :labels, :defines, :defaults, :images, :unknowns, :transforms, :screens, :styles
 
     def self.load(bytes, name)
       new(read_ast(bytes, name), name)
@@ -73,6 +73,7 @@ module Renpy
       @unknowns = []
       @transforms = {}
       @screens = {}
+      @styles = {}
       emit_block(file_body(nodes), 0)
     end
 
@@ -189,6 +190,8 @@ module Renpy
         emit_transform(n, indent)
       when "Screen"
         emit_screen(n, indent)
+      when "Style"
+        emit_style(n)
       when "Hide"
         add(:hide, indent, with_text(imspec_text(n["imspec"]), suffix), nil, n)
       when "With"
@@ -575,18 +578,57 @@ module Renpy
       @screens[name] = Renpy.parse_screen(name, ln, lines, params)
     end
 
+    # renpy.ast.Style back to `style` statement words for Renpy.style_statement,
+    # so compiled and source styles share one reader. Ren'Py applies clear,
+    # take and del before the properties, as the words do here.
+    def emit_style(n)
+      name = str(n["style_name"])
+      ln = line_of(n)
+      if name.nil?
+        @unknowns.push([@name, ln, describe(n)])
+        return
+      end
+      words = []
+      words.push("is #{str(n['parent'])}") unless n["parent"].nil?
+      words.push("clear") if n["clear"] == true
+      words.push("take #{str(n['take'])}") unless n["take"].nil?
+      words.push("variant #{sl_value(n['variant'])}") unless n["variant"].nil?
+      list(n["delattr"]).each { |a| @unknowns.push([@name, ln, "style #{name}: del #{str(a)}"]) }
+      props = n["properties"]
+      # A Ren'Py 7 (Python 2) dict is unordered; PyExpr's line restores the
+      # statement order a later property may depend on.
+      keys = props.is_a?(Hash) ? props.keys : []
+      keys = keys.each_with_index.sort_by { |k, i| [expr_line(props[k]), i] }.map(&:first)
+      keys.each { |k| words.push("#{str(k)} #{sl_value(props[k])}") }
+      Renpy.style_statement(@styles, name, "", words).each { |u| @unknowns.push([@name, ln, u]) }
+    end
+
+    # A PyExpr's source line (NEWOBJ args (text, filename, line, ...)), or 0.
+    def expr_line(v)
+      ln = v.is_a?(PyObject) ? v.args[2] : nil
+      ln.is_a?(Integer) ? ln : 0
+    end
+
     # A block's keyword properties go one per line, as the source may have
     # them, then its children.
     def sl_children(node, indent, line, out)
       sl_children_from(node, indent, line, out, 0)
     end
 
-    # skip: leading children that are parse bookkeeping (sl_unpack).
+    # skip: leading children that are parse bookkeeping (sl_unpack). A
+    # keyword named like a screen statement is left to sl_open's head line.
     def sl_children_from(node, indent, line, out, skip)
       list(node["keyword"]).each do |kv|
-        out.push([line, indent, "#{str(kv[0])} #{sl_value(kv[1])}"]) if kv.is_a?(Array)
+        next unless kv.is_a?(Array) && !sl_statement_word?(kv)
+        out.push([line, indent, "#{str(kv[0])} #{sl_value(kv[1])}"])
       end
       list(node["children"])[skip..].each { |c| sl_node(c, indent, line, out) }
+    end
+
+    # `input default "x"` with the keyword on a line of its own would read
+    # as the `default` statement, so it stays on its displayable's line.
+    def sl_statement_word?(kv)
+      SCREEN_STATEMENTS.include?(str(kv[0]))
     end
 
     def sl_node(c, indent, line, out)
@@ -639,7 +681,10 @@ module Renpy
     end
 
     def sl_open(head, c, indent, ln, out)
-      body = !list(c["keyword"]).empty? || !list(c["children"]).empty?
+      kws = list(c["keyword"]).select { |kv| kv.is_a?(Array) }
+      inline = kws.select { |kv| sl_statement_word?(kv) }
+      head = ([head] + inline.map { |kv| "#{str(kv[0])} #{sl_value(kv[1])}" }).join(" ")
+      body = kws.size > inline.size || !list(c["children"]).empty?
       out.push([ln, indent, body ? "#{head}:" : head])
       return unless body
       if c.short == "SLFor" && !sl_unpack(c).nil?

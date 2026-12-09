@@ -1331,7 +1331,7 @@ module Renpy
       sc.unknowns.each { |u| @unknowns.push(u) }
       sc.transforms.each { |k, v| @transforms[k] = v }
       sc.screens.each { |k, v| @screens[k] = v }
-      Renpy.style_merge(@styles, sc.styles) if sc.is_a?(Script)
+      Renpy.style_merge(@styles, sc.styles)
     end
   end
 end

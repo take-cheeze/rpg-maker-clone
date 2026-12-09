@@ -322,8 +322,9 @@ Dir.children(REAL_DIR).reject { |v| v == "src" }.sort.each do |version|
     known_seen += (only & known).size
     real_errors.push "#{version}/#{base}: differs #{(only - known).inspect}" unless (only - known).empty?
     real_errors.push "#{version}/#{base}: known difference gone #{(known - only).inspect}" unless (known - only).empty?
-    %i[defines defaults images].each do |m|
-      real_errors.push "#{version}/#{base}: #{m} #{cmp.send(m).inspect}" unless cmp.send(m) == src.send(m)
+    # inspect: style properties must also keep their statement order.
+    %i[defines defaults images styles].each do |m|
+      real_errors.push "#{version}/#{base}: #{m} #{cmp.send(m).inspect}" unless cmp.send(m).inspect == src.send(m).inspect
     end
     src.transforms.each do |k, v|
       got = cmp.transforms[k.sub(".rpy:", ".rpyc:")]
