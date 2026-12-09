@@ -898,12 +898,14 @@
   `assert`, `nonlocal`, one-line bodies and class dunder methods
   (comparisons, operators, `__contains__`, `__iter__`/`__next__`,
   `__hash__`/`__eq__` for dict keys, `__getitem__`, `__call__`, `__bool__`,
-  property setters) work. Generators (`yield`, `yield from`, `send`, a
+  property setters) work. Generators (`yield`, `yield from`, `(yield)` in
+  an expression, `send`, `throw`, `close` running `finally`, a
   `return` value on `StopIteration`) run lazily, so endless ones work with
   `next`, `zip`, `break` and `itertools.islice`/`count` (a full drain stops
   at 100000 values, logged); `renpy.pause`/`renpy.say` wait for the player
-  anywhere in a `python:` block, inside `if`/`for`/`while`/`def` too
-  (not inside a generator: logged and skipped);
+  anywhere in a `python:` block, inside `if`/`for`/`while`/`def`, a
+  generator or a `sorted`/`min`/`max`/`map`/`filter` key too, and work
+  as values (`clicked = renpy.pause(2)` is True when the player ended it);
   exception classes are values (`isinstance(e, ValueError)`). Sets are
   lists without duplicates; class instances are saved by class name and
   attributes, shared references and cycles kept (a class gone at load gives
@@ -921,6 +923,7 @@
 - Player controls: L (Q/PageUp) rolls back a line (64 steps, vars, sprites,
   music, shown screens and call scopes included), R (W/PageDown) opens the history of shown lines, held
   Ctrl skips (all text, not only seen) and A (C key) toggles auto-forward.
+  The mouse wheel rolls back (up) and advances (down) once the backend reports it (not yet).
 - `with dissolve` / `fade` / `flash`, `Dissolve(t)` and `Fade(out, hold, in)`
   blend the screen change; `move`/`ease`/`movein*`/`moveout*`, wipes, slides,
   pushes, irises, `vpunch`/`hpunch`, `pixellate`, `ImageDissolve`,
@@ -948,7 +951,7 @@
   `config.main_menu_music`. Overlapping sounds, fades between tracks and
   other channels are logged, not played. Rollback and saves keep the
   playlist, its current track, the loop flag and the queue; the track
-  restarts from its beginning.
+  resumes near where it was (where the backend reports a position).
 - Voice plays on the BGS channel, stopped at the next line unless `voice
   sustain`, named through `config.voice_filename_format` and muted for a
   `Character(voice_tag=)` listed in `persistent._voice_mute`. BGS is the
@@ -968,11 +971,13 @@
   position and size properties, `text`, `textbutton`, `imagebutton`, `add`,
   `null`, `if`/`for`/`use`/`$`/`default`, `key` (Escape) and `timer`;
   actions `Return`, `Jump`, `SetVariable`, `SetScreenVariable`, `Show`/`Hide`.
-  `viewport`/`vpgrid` clip and scroll (up/down; no wheel or drag), `bar`/`vbar`
+  `viewport`/`vpgrid` clip and scroll (up/down, the wheel with `mousewheel`; no drag), `bar`/`vbar`
   draw their value (a `VariableValue` bar moves with left/right), `button:`
   blocks, `on "show"`/`"hide"` and `at` (static position and alpha; ATL is
-  drawn at its end) work, and screen text wraps to its container. There is no
-  text entry: `input` and `renpy.input()` keep their default. The mouse
+  drawn at its end) work, and screen text wraps to its container. `input` and
+  `renpy.input()` take typed text (Backspace, Enter,
+  `length`/`allow`/`exclude`) once the backend delivers it; no backend does yet,
+  so `renpy.input()` returns its default, as does the headless choice probe. The mouse
   hovers and clicks screen buttons, menu rows and save slots, and a click
   advances dialogue.
   The game's own `main_menu` (`Start()`/`Start("label")`, `ShowMenu("load")`,
@@ -998,6 +1003,12 @@
   Values (also `preferences.x = ...` and `preferences.set_volume()`) are kept
   in `save/persistent`, are not rolled back, and apply at once. Skipping stops
   at lines never seen (`save/seen`) unless unseen text is skipped too.
+  `Preference()` also runs transitions (none cuts every blend), mixer mutes
+  and main volume, rollback side, auto-forward after click, wait for voice,
+  voice sustain and begin skipping; self voicing is kept but not spoken, and
+  other names are logged. Bars follow a mouse drag. `SetVoiceMute`,
+  `ToggleVoiceMute`, `VoiceReplay` and `PlayCharacterVoice` work, and the
+  built-in title has a Preferences row.
 - Labels take parameters (`label greet(name, polite=True):`, bound for the
   call and restored at its return, also after a rollback or a load); `call`/`jump expression`, `call ... from`,
   menu captions, `menu name:` and local labels (`label .x:`, `jump .x`) work.
@@ -1011,9 +1022,12 @@
   A say's attributes on a hidden tag pick its side image and the next `show`;
   an ambiguous `show` is logged and skipped.
   `transform t(x=0.5):` takes arguments (`at t(0.2)`); ATL also sets `rotate`
-  (placed by its rotate box), `xoffset`/`yoffset` and `crop`.
+  (adding to a rotated image's own; `rotate_pad`, `transform_anchor`),
+  `xoffset`/`yoffset` and `crop`.
   `show layer master at t` and `camera at t` (or an ATL block) move, zoom,
-  turn and fade the background and sprites; other layers are logged.
+  turn and fade the background and sprites, `show layer screens` the drawn
+  screens (pointer hits stay put); they are kept in saves and rollback.
+  Other layers are logged.
   `Movie` is logged, not drawn.
 
 ### Window title

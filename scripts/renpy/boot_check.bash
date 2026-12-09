@@ -32,6 +32,10 @@ SERVER_NUM="${1:-116}"
 BED="${2:-data/renpy-sample}"
 BIN="${BIN:-./build/rpg_maker_clone}"
 MODE="${RENPY_MODE:-play}"
+# The choice probe plays the whole sample up to its menu, so it gets the
+# longer limit; every run lasts its full limit.
+TIMEOUT_MS=6000
+[ "$MODE" = "choice" ] && TIMEOUT_MS=15000
 
 if [ ! -d "$BED/game" ]; then
   echo "boot_check: no bed at $BED; skipping"
@@ -46,9 +50,9 @@ run_engine() {
   RC=0
   OUT="$(xvfb-run --server-num="$SERVER_NUM" \
     "--server-args=-screen 0 640x480x24" \
-    "$BIN" --test_play "$@" --timeout_ms=6000 \
+    "$BIN" --test_play "$@" --timeout_ms="$TIMEOUT_MS" \
     --game_dir "$BED" 2>&1)" || RC=$?
-  echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-AT|RENPY-ATL|RENPY-WRAP|RENPY-OVERFLOW|RENPY-HIDE|RENPY-WITH|RENPY-MOVE|RENPY-SAVE|RENPY-CONTINUE|RENPY-LOAD|RENPY-SLOTS|RENPY-RESTORE|RENPY-NVL|RENPY-IF|RENPY-WHILE|RENPY-VAR|RENPY-PY|RENPY-PERSISTENT|RENPY-SPEAKER|RENPY-SCREEN|RENPY-PAUSE|RENPY-WINDOW|RENPY-TEXT|RENPY-IMAGE|RENPY-LABEL|RENPY-CALL|RENPY-MENU|RENPY-SIDE|RENPY-CPS|RENPY-INPUT|RENPY-STYLE|RENPY-AUDIO|RENPY-ATTR|RENPY-ANIM|RENPY-PREFS|RENPY-LAYER' || true
+  echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-AT|RENPY-ATL|RENPY-WRAP|RENPY-OVERFLOW|RENPY-HIDE|RENPY-WITH|RENPY-MOVE|RENPY-SAVE|RENPY-CONTINUE|RENPY-LOAD|RENPY-SLOTS|RENPY-RESTORE|RENPY-NVL|RENPY-IF|RENPY-WHILE|RENPY-VAR|RENPY-PY|RENPY-PERSISTENT|RENPY-SPEAKER|RENPY-SCREEN|RENPY-PAUSE|RENPY-WINDOW|RENPY-TEXT|RENPY-IMAGE|RENPY-LABEL|RENPY-CALL|RENPY-MENU|RENPY-SIDE|RENPY-CPS|RENPY-INPUT|RENPY-WHEEL|RENPY-STYLE|RENPY-AUDIO|RENPY-ATTR|RENPY-ANIM|RENPY-PREFS|RENPY-LAYER' || true
 }
 
 if [ "$MODE" = "continue" ]; then
@@ -122,6 +126,10 @@ elif [ "$MODE" = "choice" ]; then
   # renpy.pause inside a python for loop waits each pass; renpy.say under if.
   [ "$(echo "$OUT" | grep -c '\[RENPY-PAUSE\] renpy.pause(0.05) 3 frames')" -ge 2 ] || { echo "boot_check: nested renpy.pause did not wait per pass; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Eileen: Paused 2 beats in a python loop.' || { echo "boot_check: nested renpy.say missing; full output:"; echo "$OUT"; exit 1; }
+  # A wait inside a generator body and a renpy.pause on a function's local.
+  echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Eileen: Said inside a generator.' || { echo "boot_check: renpy.say in a generator did not wait; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-PAUSE] renpy.pause(k) 3 frames' || { echo "boot_check: renpy.pause on a local not run; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Eileen: Heard one, two.' || { echo "boot_check: generator joined after its wait missing; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-PAUSE\] click until confirm' || { echo "boot_check: click pause not started; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-WINDOW\] hide' || { echo "boot_check: window hide not logged; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-WINDOW\] auto' || { echo "boot_check: window auto not logged; full output:"; echo "$OUT"; exit 1; }
@@ -145,6 +153,12 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -qF '[RENPY-AUDIO] play voice -> audio/beep.wav (BGS channel, 6 frames)' || { echo "boot_check: voice not played; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-AUDIO] voice sustain' || { echo "boot_check: voice sustain not logged; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-AUDIO] stop music fadeout 1000 ms' || { echo "boot_check: music not faded out; full output:"; echo "$OUT"; exit 1; }
+  # voice_prefs' one button: voice mute, VoiceReplay and mixer mute; then
+  # the transitions preference at none cuts a dissolve.
+  echo "$OUT" | grep -qF '[RENPY-AUDIO] voice_tag eileen muted' || { echo "boot_check: ToggleVoiceMute not run; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-AUDIO] VoiceReplay audio/beep.wav' || { echo "boot_check: VoiceReplay not run; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF "[RENPY-PREFS] mute = {'music': True}" || { echo "boot_check: music mute not set; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-WITH] dissolve: skipped (transitions preference none)' || { echo "boot_check: transitions preference not applied; full output:"; echo "$OUT"; exit 1; }
   # Game state: the while loop runs to its bound, the elif branch is taken
   # and interpolates the store, and the choice whose condition fails is
   # hidden (the probe's second entry would otherwise be "Go left").
@@ -182,12 +196,12 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -q '\[RENPY-SCREEN\] action Return(1)' || { echo "boot_check: screen Return not run; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-DIALOGUE\] Eileen: Screen returned 1, mood happy\.' || { echo "boot_check: screen result not in the store; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-SCREEN\] hide hud' || { echo "boot_check: screen not hidden; full output:"; echo "$OUT"; exit 1; }
-  # renpy.input has no text entry: its default comes back. The extras
+  # The probe types nothing, so renpy.input keeps its default. The extras
   # screen's on "show", input and `at` ATL are run or logged as accepted.
   echo "$OUT" | grep -qF "[RENPY-INPUT] renpy.input('Your name?'): no text entry; returns 'Player'" || { echo "boot_check: renpy.input default not returned; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Eileen: Hello, Player.' || { echo "boot_check: renpy.input result not in the store; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: on "show"' || { echo "boot_check: on show not run; full output:"; echo "$OUT"; exit 1; }
-  echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: input: no text entry on this backend; shows "Player"' || { echo "boot_check: screen input not drawn; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: input: shows "Player"; typing edits it' || { echo "boot_check: screen input not drawn; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: at fade_in: animated ATL; drawn at its end' || { echo "boot_check: screen at transform not applied; full output:"; echo "$OUT"; exit 1; }
   # The bed's own choice and say screens: the menu draws through the
   # former, the dialogue is drawn at the latter's window, namebox and
@@ -229,6 +243,12 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -qF '[RENPY-LAYER] master camera: origin -52,-36 zoom 1.1 rotate 0 alpha 1' || { echo "boot_check: camera not applied; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-LAYER] master camera cleared' || { echo "boot_check: camera not cleared; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-AT] tilted left 8,684' || { echo "boot_check: rotated image not placed by its box; full output:"; echo "$OUT"; exit 1; }
+  # An ATL rotate adds to the image's own (45+30), in a tight box about the
+  # turned foot (rotate_pad False, transform_anchor True); the screens
+  # layer takes a transform, the overlay layer only logs.
+  echo "$OUT" | grep -qF '[RENPY-AT] tilted spin 638,687' || { echo "boot_check: nested rotation not composed; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-LAYER] screens show layer: origin -64,-36 zoom 1.1 rotate 0 alpha 1' || { echo "boot_check: screens layer not transformed; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY] show layer overlay: only the master and screens layers are drawn here; not applied' || { echo "boot_check: overlay layer not reported; full output:"; echo "$OUT"; exit 1; }
 else
   echo "$OUT" | grep -q '\[RENPY-SCENE\] start' || { echo "boot_check: no start scene; full output:"; echo "$OUT"; exit 1; }
   # The line is "[greeting].", set by the sample's init python block.

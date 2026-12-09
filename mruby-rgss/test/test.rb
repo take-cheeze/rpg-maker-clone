@@ -2848,6 +2848,25 @@ assert "RGSS::Input.update applies buffered keys, so a scene loop sees them" do
   end
 end
 
+assert "RGSS::Input.text and scroll_y hold one frame's typing and wheel" do
+  RGSS::Input.update
+  assert_false RGSS::Input.text_host?
+  assert_equal "", RGSS::Input.text
+  assert_equal 0, RGSS::Input.scroll_y
+  RGSS::Input._text_push("ab")
+  RGSS::Input._text_push("\b")
+  RGSS::Input._wheel_push(1)
+  RGSS::Input._wheel_push(2)
+  # Not before the next update, as a pushed key.
+  assert_equal "", RGSS::Input.text
+  RGSS::Input.update
+  assert_equal "ab\b", RGSS::Input.text
+  assert_equal 3, RGSS::Input.scroll_y
+  RGSS::Input.update
+  assert_equal "", RGSS::Input.text
+  assert_equal 0, RGSS::Input.scroll_y
+end
+
 assert "RGSS::Input accepts RGSS2/RGSS3 symbol keys" do
   # VX and VX Ace name the keys with symbols (Input.trigger?(:C)); XP and the
   # C++ input bridge use the integer constants. Both must reach the same key.

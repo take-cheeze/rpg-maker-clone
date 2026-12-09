@@ -81,11 +81,87 @@ module Renpy
     fmt.is_a?(String) ? fmt.gsub("{filename}", name) : name
   end
 
+  VOICE_MUTE_KEY = "persistent._voice_mute".freeze
+
   # A speaker's voice_tag listed in persistent._voice_mute.
   def self.voice_muted?(store, tag)
     return false if tag.nil?
-    mute = store["persistent._voice_mute"]
+    mute = store[VOICE_MUTE_KEY]
     mute.is_a?(Array) && mute.include?(tag)
+  end
+
+  # persistent._character_volume[tag], 0..1 of the voice mixer.
+  def self.character_volume(store, tag)
+    vols = store["persistent._character_volume"]
+    v = vols.is_a?(Hash) && !tag.nil? ? vols[tag] : nil
+    v.is_a?(Numeric) ? v.to_f : 1.0
+  end
+
+  # Mutes or unmutes a voice_tag and writes the persistent file at once.
+  def self.set_voice_mute(store, dir, tag, on)
+    unless tag.is_a?(String)
+      $stderr.puts "[RENPY-AUDIO] voice mute: #{Expr.repr(tag)} is not a voice_tag"
+      return
+    end
+    mute = store[VOICE_MUTE_KEY]
+    mute = mute.is_a?(Array) ? mute.dup : []
+    if on
+      mute.push(tag) unless mute.include?(tag)
+    else
+      mute.delete(tag)
+    end
+    store[VOICE_MUTE_KEY] = mute
+    $stderr.puts "[RENPY-AUDIO] voice_tag #{tag} #{on ? 'muted' : 'unmuted'}"
+    save_persistent(dir, store)
+  # StandardError: this mruby build defines no SystemCallError (CI).
+  rescue StandardError => e
+    $stderr.puts "[RENPY-AUDIO] voice mute not saved: #{e.message}"
+  end
+
+  # A voice action's store part: SetVoiceMute / ToggleVoiceMute change
+  # persistent._voice_mute here; VoiceReplay comes back as [:replay] and
+  # PlayCharacterVoice as [:play, file, tag] for the caller to play.
+  def self.voice_action(store, dir, name, args, scope)
+    pos, kw = screen_arg_values(args.join(", "), scope)
+    tag = pos[0] || kw["voice_tag"]
+    case name
+    when "SetVoiceMute"
+      set_voice_mute(store, dir, tag, Expr.truthy?(pos.size > 1 ? pos[1] : kw["mute"]))
+    when "ToggleVoiceMute"
+      set_voice_mute(store, dir, tag, !voice_muted?(store, tag))
+    when "VoiceReplay"
+      return [:replay]
+    when "PlayCharacterVoice"
+      file = pos[1] || kw["sample"]
+      return [:play, file, tag] if file.is_a?(String)
+      $stderr.puts "[RENPY-AUDIO] PlayCharacterVoice: needs a sample file"
+    end
+    nil
+  end
+
+  # SetVoiceMute(tag, mute) is selected while the tag's state is mute;
+  # ToggleVoiceMute(tag) while muted (unmuted with invert).
+  def self.voice_action_selected?(store, name, args)
+    return false if args.nil? || args.empty?
+    pos, kw = screen_arg_values(args.join(", "), store)
+    muted = voice_muted?(store, pos[0] || kw["voice_tag"])
+    case name
+    when "SetVoiceMute" then Expr.truthy?(pos.size > 1 ? pos[1] : kw["mute"]) == muted
+    when "ToggleVoiceMute" then Expr.truthy?(pos.size > 1 ? pos[1] : kw["invert"]) ? !muted : muted
+    else false
+    end
+  end
+
+  # A voice action at the title: no voice has played yet, and a sample
+  # plays on SE.
+  def self.title_voice_action(project, store, name, args, scope)
+    r = voice_action(store, project.dir, name, args, scope)
+    return if r.nil?
+    return $stderr.puts("[RENPY-AUDIO] VoiceReplay: no voice played yet") if r[0] == :replay
+    return $stderr.puts("[RENPY-AUDIO] voice #{r[1]} muted (voice_tag #{r[2]})") if voice_muted?(store, r[2])
+    vol = (mixer_gain(store, "voice") * character_volume(store, r[2]) * 100).round
+    RGSS::Audio.se_play(audio_path(project.dir, r[1]), vol)
+    $stderr.puts "[RENPY-AUDIO] play voice -> #{r[1]} (title; on the SE channel)"
   end
 
   # Files over this are not scanned for a length.
@@ -162,24 +238,26 @@ module Renpy
     g.nil? || g < skip ? nil : (g - skip).to_f / rate
   end
 
-  # The music channel as slot lines: music=track:loop:queue_loop:vol:rel,
-  # then each playlist entry as mfile= and each queued one as mqueue=.
+  # The music channel as slot lines: music=track:loop:queue_loop:vol:rel:pos
+  # (pos: ms into the track), then each playlist entry as mfile= and each
+  # queued one as mqueue=.
   def self.save_music_lines(m)
     return [] if m.nil?
-    out = ["music=#{m['track']}:#{m['loop'] ? 1 : 0}:#{m['queue_loop'] ? 1 : 0}:#{m['vol']}:#{m['rel']}"]
+    out = ["music=#{m['track']}:#{m['loop'] ? 1 : 0}:#{m['queue_loop'] ? 1 : 0}:#{m['vol']}:#{m['rel']}:#{m['pos'] || 0}"]
     m["files"].each { |f| out.push("mfile=#{f}") }
     m["queue"].each { |f| out.push("mqueue=#{f}") }
     out
   end
 
   # save_music_lines read back (parse_save gathers each key's lines); nil
-  # when the slot had no music or its line is malformed.
+  # when the slot had no music or its line is malformed. Slots written
+  # before pos was kept have five fields.
   def self.music_from_save(music, files, queue)
     return nil if music.nil? || music.empty? || files.nil? || files.empty?
     f = music[0].split(":")
-    return nil unless f.size == 5 && f[0].match?(/\A\d+\z/)
+    return nil unless (f.size == 5 || f.size == 6) && f[0].match?(/\A\d+\z/)
     { "files" => files, "track" => f[0].to_i, "loop" => f[1] == "1", "queue" => queue || [],
-      "queue_loop" => f[2] == "1", "vol" => f[3].to_i, "rel" => f[4].to_f }
+      "queue_loop" => f[2] == "1", "vol" => f[3].to_i, "rel" => f[4].to_f, "pos" => f.size == 6 ? f[5].to_i : 0 }
   end
 
   # config.main_menu_music, played when the title menu shows.
@@ -201,7 +279,7 @@ class RenpyVN
     return if file.nil?
     prefs = {}
     Renpy.load_persistent(@project.dir, prefs)
-    RGSS::Audio.bgm_play(Renpy.audio_path(@project.dir, file), (Renpy.pref_volume(prefs, "music") * 100).round)
+    RGSS::Audio.bgm_play(Renpy.audio_path(@project.dir, file), (Renpy.mixer_gain(prefs, "music") * 100).round)
     $stderr.puts "[RENPY-AUDIO] title music -> #{file}"
   end
 
@@ -230,6 +308,8 @@ class RenpyVN
       # the frames left before its one play ends.
       @voice_on = nil
       @voice_left = 0
+      # The last voice played with a line, for VoiceReplay: [file, tag].
+      @voice_last = nil
     end
 
     # A play / stop / queue / voice statement; rest is its text after the
@@ -272,9 +352,9 @@ class RenpyVN
     end
 
     # Volume clause times the channel's set_volume and its mixer's
-    # preference, as an RGSS 0..100.
+    # preferences, as an RGSS 0..100.
     def audio_volume(channel, rel)
-      mix = Renpy.pref_volume(@store, Renpy.mixer_of(channel))
+      mix = Renpy.mixer_gain(@store, Renpy.mixer_of(channel))
       ((rel || 1.0) * (@chan_volume[channel] || 1.0) * mix * 100).round
     end
 
@@ -354,11 +434,12 @@ class RenpyVN
       $stderr.puts "[RENPY-AUDIO] stop #{channel}#{how}"
     end
 
-    def start_track(i, fadein = 0)
+    # pos: ms into the track to start at (bgm_pos's unit).
+    def start_track(i, fadein = 0, pos = 0)
       @track = i
       f = @playlist[i]
-      RGSS::Audio.bgm_play(Renpy.audio_path(@project.dir, f), @music_vol, 100, 0, fadein)
-      @music_pos = 0
+      RGSS::Audio.bgm_play(Renpy.audio_path(@project.dir, f), @music_vol, 100, pos, fadein)
+      @music_pos = pos
     end
 
     # RGSS BGM loops on its own; bgm_pos wrapping back marks the end of a
@@ -457,8 +538,11 @@ class RenpyVN
         stop_voice
         @voice_next = nil
       elsif !@voice_next.nil?
-        play_voice(@voice_next, audio_volume("voice", nil))
+        play_voice(@voice_next, audio_volume("voice", Renpy.character_volume(@store, tag)))
+        @voice_last = [@voice_next, tag]
         @voice_next = nil
+      elsif !@voice_on.nil? && !@voice_sustain && Renpy::Expr.truthy?(Renpy.pref(@store, "voice_sustain", false))
+        $stderr.puts "[RENPY-AUDIO] voice sustained into the next line (voice sustain preference)"
       elsif !@voice_on.nil? && !@voice_sustain
         how = @voice_on == :se ? " (SE stopped)" : ""
         stop_voice
@@ -467,12 +551,26 @@ class RenpyVN
       @voice_sustain = false
     end
 
+    # A voice action from a screen (Renpy.voice_action); VoiceReplay and
+    # PlayCharacterVoice play on the voice channel at the tag's volume.
+    def run_voice_action(name, args, scope)
+      r = Renpy.voice_action(@store, @project.dir, name, args, scope)
+      return if r.nil?
+      if r[0] == :replay
+        return $stderr.puts("[RENPY-AUDIO] VoiceReplay: no voice played yet") if @voice_last.nil?
+        r = [:play, @voice_last[0], @voice_last[1]]
+        $stderr.puts "[RENPY-AUDIO] VoiceReplay #{r[1]}"
+      end
+      return $stderr.puts("[RENPY-AUDIO] voice #{r[1]} muted (voice_tag #{r[2]})") if Renpy.voice_muted?(@store, r[2])
+      play_voice(r[1], audio_volume("voice", Renpy.character_volume(@store, r[2])))
+    end
+
     # renpy.music.play/queue/stop/set_volume and renpy.sound.*, mapped
     # onto the statements' paths.
-    def run_audio_call(call)
+    def run_audio_call(call, scope = @store)
       mod, fn, args = call
       pos, kw = Renpy.transition_args(args)
-      val = lambda { |src| src.nil? ? nil : Renpy::Expr.value(src, @store) }
+      val = lambda { |src| src.nil? ? nil : Renpy::Expr.value(src, scope) }
       # channel's place: play/queue(filenames, channel), stop(channel,
       # fadeout), set_volume(volume, delay, channel).
       at = { "play" => 1, "queue" => 1, "stop" => 0, "set_volume" => 2 }[fn]
@@ -520,17 +618,29 @@ class RenpyVN
     end
 
     # The music channel for rollback and saves: the playlist, the track
-    # playing, the loop flag and the queue after it; nil when stopped.
+    # playing, the loop flag, the queue after it and the ms into the track
+    # (RGSS::Audio.bgm_pos; 0 where the backend has no position); nil when
+    # stopped.
     def music_state
       return nil if @playlist.nil?
       { "files" => @playlist.dup, "track" => @track, "loop" => @music_loop, "queue" => @music_queue.dup,
-        "queue_loop" => @queue_loop, "vol" => @music_vol, "rel" => @music_rel }
+        "queue_loop" => @queue_loop, "vol" => @music_vol, "rel" => @music_rel, "pos" => RGSS::Audio.bgm_pos }
     end
 
-    # Puts music_state back; the track restarts from its beginning, since
-    # RGSS cannot seek a playlist entry. tag names the log (ROLLBACK, RESTORE).
+    # The same music, wherever in the track: it plays on untouched.
+    def same_music?(a, b)
+      return a.nil? && b.nil? if a.nil? || b.nil?
+      a = a.dup
+      b = b.dup
+      a.delete("pos")
+      b.delete("pos")
+      a == b
+    end
+
+    # Puts music_state back; the track resumes at its saved position
+    # (bgm_play's pos). tag names the log (ROLLBACK, RESTORE).
     def restore_music(m, tag = "ROLLBACK")
-      return if m == music_state
+      return if same_music?(m, music_state)
       if m.nil?
         RGSS::Audio.bgm_stop
         @playlist = nil
@@ -545,8 +655,10 @@ class RenpyVN
       @music_vol = m["vol"]
       @music_rel = m["rel"]
       track = m["track"] < @playlist.size ? m["track"] : 0
-      start_track(track)
+      pos = m["pos"].is_a?(Integer) && m["pos"] > 0 && track == m["track"] ? m["pos"] : 0
+      start_track(track, 0, pos)
       info = "track #{track + 1}/#{@playlist.size}#{@music_loop ? ', looped' : ''}"
+      info += ", at #{pos} ms" if pos > 0
       info += ", #{@music_queue.size} queued" unless @music_queue.empty?
       $stderr.puts "[RENPY-#{tag}] music #{@playlist[track]} (#{info})"
     end

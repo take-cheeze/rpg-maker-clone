@@ -790,9 +790,13 @@ module Renpy
   def self.screen_lay_viewport(node, scope, ctx, aw, ah)
     w = screen_size(node, scope, "x", aw) || aw
     h = screen_size(node, scope, "y", ah) || ah
-    %w[mousewheel draggable edgescroll].each do |k|
-      screen_note(ctx, "viewport #{k}: no wheel or drag input; up/down scroll it") if node.props.key?(k)
+    %w[draggable edgescroll].each do |k|
+      screen_note(ctx, "viewport #{k}: no drag input; up/down or the wheel scroll it") if node.props.key?(k)
     end
+    # mousewheel True / "change" scrolls vertically; "horizontal" has no
+    # horizontal scroll to drive.
+    wheel = node.props.key?("mousewheel") ? Expr.value(node.props["mousewheel"], scope) : false
+    wheel = wheel.is_a?(String) ? !wheel.start_with?("horizontal") : Expr.truthy?(wheel)
     content = if node.kind == :vpgrid
                 screen_vpgrid_box(node, scope, ctx, w, h)
               else
@@ -812,7 +816,7 @@ module Renpy
     off = 0 if off < 0
     scroll[key] = off
     bars = node.props.key?("scrollbars") ? (Renpy.literal_of(node.props["scrollbars"]) || node.props["scrollbars"]) : ""
-    ex = { key: key, off: off, max: max, scrollbars: bars }
+    ex = { key: key, off: off, max: max, scrollbars: bars, wheel: wheel }
     items = [ScreenItem.new(:viewport, 0, 0, w, h, nil, nil, scope, node.props, nil, nil, ex, nil)]
     content.items.each do |it|
       it.y -= off
@@ -877,6 +881,8 @@ module Renpy
   end
 
   BAR_VALUES = %w[StaticValue AnimatedValue VariableValue ScreenVariableValue Preference].freeze
+  # Voice actions (audio.rb), run wherever a Preference button runs.
+  VOICE_ACTIONS = %w[SetVoiceMute ToggleVoiceMute VoiceReplay PlayCharacterVoice].freeze
   BAR_THICK = 16
 
   # A bar's state: { value:, range:, var: (the name an adjustable bar
@@ -947,30 +953,38 @@ module Renpy
     "#{fn}(#{Expr.repr(spec[:var])}, #{Expr.repr(v)})"
   end
 
-  # `input`: there is no text entry, so it shows its value (the variable a
-  # VariableInputValue names, else `default`) cut to `length` and `allow`.
-  # Without a value it is a button returning that text, as Enter would.
+  # `input`: its value (the variable a [Screen]VariableInputValue names,
+  # else `default`, else what was typed into it) cut to `length`, `allow`
+  # and `exclude`. Typing edits it (ScreenView#type_text). Without a value
+  # it is a button returning that text, as Enter does.
   def self.screen_input_box(node, scope, ctx)
+    key = "input:#{node.line_no}"
+    typed = ctx[:inputs].nil? ? nil : ctx[:inputs][key]
     text = node.props.key?("default") ? Expr.to_str(Expr.value(node.props["default"], scope)) : ""
+    text = typed unless typed.nil?
     src = node.props["value"]
     m = src.nil? ? nil : src.match(/\A(VariableInputValue|ScreenVariableInputValue)\s*\((.*)\)\z/m)
+    var = nil
     if !m.nil?
       pos, kw = screen_arg_values(m[2], scope)
       name = pos[0] || kw["variable"]
+      var = [m[1] == "ScreenVariableInputValue", name] if name.is_a?(String)
       v = name.is_a?(String) ? scope[name] : nil
       text = Expr.to_str(v) unless v.nil?
     elsif !src.nil?
       screen_note(ctx, "input value #{src}: not supported; shows its default")
     end
     allow = node.props.key?("allow") ? Expr.value(node.props["allow"], scope) : nil
-    text = text.chars.select { |c| allow.include?(c) }.join if allow.is_a?(String)
+    exclude = node.props.key?("exclude") ? Expr.value(node.props["exclude"], scope) : "{}"
     len = node.props.key?("length") ? screen_int(node.props["length"], scope) : 0
-    text = text[0, len] if len > 0
-    screen_note(ctx, "input: no text entry on this backend; shows #{text.inspect}")
+    entry = [allow, exclude, len]
+    text = TextEntry.new(text, allow, exclude, len).text
+    screen_note(ctx, "input: shows #{text.inspect}; typing edits it")
     w, h = ctx[:measure].call(text + "_", screen_size_prop(node, scope))
     act = src.nil? ? "Return(#{Expr.repr(text)})" : nil
+    ex = { input: key, var: var, entry: entry }
     ScreenBox.new(w, h, [ScreenItem.new(act.nil? ? :text : :button, 0, 0, w, h, text, act, scope, node.props,
-                                        nil, nil, nil, nil)])
+                                        nil, nil, ex, nil)])
   end
 
   # `at t` on a displayable: a built-in position, or an ATL transform's
@@ -1080,6 +1094,8 @@ class RenpyVN
     # z: the sprite's; checked: action source -> whether its button shows
     # as selected (a toggle that is on), nil for none.
     attr_writer :z, :checked
+    # The drawn screen (nil: nothing drawn); layer transforms move it.
+    attr_reader :sprite
 
     # values: [positional, keyword] parameter values; live: action source
     # -> whether a pick can run it (nil: every action).
@@ -1094,6 +1110,8 @@ class RenpyVN
       @checked = nil
       # A non-modal view's focused stop (an index into active), nil: none.
       @focus = nil
+      # The item index of the bar a held press drags, nil: none.
+      @drag = nil
       @sprite = nil
       @images = {}
       @timer_left = {}
@@ -1101,6 +1119,8 @@ class RenpyVN
       @scratch = RGSS::Bitmap.new(1, 1)
       @noted = {}
       @scroll = {}
+      # A value-less input's typed text, by its key (screen_input_box).
+      @inputs = {}
       @ons = []
       Renpy.screen_problems(screen, project.screens).each { |p| note("ignored #{p}") }
       pos, kw = values.nil? ? [[], {}] : values
@@ -1168,6 +1188,9 @@ class RenpyVN
       fired = tick
       return fired unless fired.nil?
       return nil unless @modal
+      typed = type_text(RGSS::Input.text)
+      return typed if typed.is_a?(Renpy::ScreenItem)
+      return nil if typed || wheel(RGSS::Input.scroll_y)
       if RGSS::Input.trigger?(RGSS::Input::B)
         @keys.each do |n, s|
           next unless %w[K_ESCAPE game_menu mouseup_3].include?(Renpy.literal_of(n.arg).to_s)
@@ -1246,6 +1269,52 @@ class RenpyVN
       draw
     end
 
+    # Typed text into the screen's first input: its variable, screen
+    # variable or own text changes and the screen redraws (true). Enter on
+    # a value-less input picks its Return button; elsewhere Enter and an
+    # input-less screen leave the keys to the game (nil).
+    def type_text(typed)
+      return nil if typed.empty?
+      it = @items.find { |o| o.extra.is_a?(Hash) && !o.extra[:input].nil? }
+      return nil if it.nil?
+      ex = it.extra
+      allow, exclude, len = ex[:entry]
+      entry = Renpy::TextEntry.new(it.text, allow, exclude, len)
+      return nil unless entry.feed(typed)
+      if entry.done?
+        return nil unless ex[:var].nil? && !it.action.nil?
+        $stderr.puts "[RENPY-SCREEN] #{@name}: input entered #{entry.text.inspect}"
+        # The laid-out action still holds the text before this frame's typing.
+        return Renpy::ScreenItem.new(:button, it.x, it.y, it.w, it.h, entry.text,
+                                     "Return(#{Renpy::Expr.repr(entry.text)})", it.scope, it.props, nil, nil, ex, it.vp)
+      end
+      if ex[:var].nil?
+        @inputs[ex[:input]] = entry.text
+      else
+        (ex[:var][0] ? @locals : @store)[ex[:var][1]] = entry.text
+      end
+      refresh(@store)
+      true
+    end
+
+    # The wheel over a mousewheel viewport scrolls it a row a click (up
+    # shows earlier rows); true when one moved.
+    def wheel(dy)
+      return false if dy.zero?
+      vp = @items.find do |o|
+        o.kind == :viewport && o.extra[:wheel] && o.extra[:max] > 0 && Pointer.over?(shown_rect(o))
+      end
+      return false if vp.nil?
+      ex = vp.extra
+      off = ex[:off] - dy * ROW_H
+      off = 0 if off < 0
+      off = ex[:max] if off > ex[:max]
+      return false if off == ex[:off]
+      @scroll[ex[:key]] = off
+      refresh(@store)
+      true
+    end
+
     def dispose
       unless @sprite.nil?
         @sprite.bitmap.dispose
@@ -1264,6 +1333,7 @@ class RenpyVN
     def layout_ctx(ctx)
       ctx[:transforms] = @project.transforms
       ctx[:scroll] = @scroll
+      ctx[:inputs] = @inputs
       ctx[:ons] = []
       ctx[:notes] = []
       ctx[:wrap] = lambda { |s, size, w| wrap(s, size, w) }
@@ -1283,8 +1353,13 @@ class RenpyVN
     end
 
     # Hover selects the stop under the pointer; a click there picks it (a
-    # bar takes the value under the pointer). Returns the picked item.
+    # bar takes the value under the pointer, and follows it while the
+    # press is held). Returns the picked item.
     def pointer_update(act)
+      unless @drag.nil?
+        return bar_drag if Pointer.down?
+        @drag = nil
+      end
       return nil unless Pointer.moved? || Pointer.click?
       hit = nil
       act.each_with_index { |i, k| hit = k if Pointer.over?(shown_rect(@items[i])) }
@@ -1295,8 +1370,19 @@ class RenpyVN
       end
       return nil unless Pointer.click?
       it = @items[act[hit]]
-      return bar_click(it) if it.kind == :bar
+      if it.kind == :bar
+        @drag = act[hit]
+        return bar_click(it)
+      end
       it.kind == :viewport ? nil : it
+    end
+
+    # A dragged bar's value under the pointer; refresh lays the same tree
+    # out again, so the bar keeps its item index.
+    def bar_drag
+      it = @items[@drag]
+      return nil unless Pointer.moved? && !it.nil? && it.kind == :bar
+      bar_click(it)
     end
 
     # Bars a pick can set and viewports that scroll without a button of
@@ -1577,8 +1663,8 @@ class RenpyVN
   # The game's `screen main_menu()` as the title: Start() runs the game,
   # ShowMenu("load") opens the Load slot picker, Quit() ends the run.
   class ScreenMenuScene
-    ACTIONS = %w[Start ShowMenu Quit SetVariable ToggleVariable SetScreenVariable ToggleScreenVariable
-                 NullAction Continue FileLoad Preference].freeze
+    ACTIONS = (%w[Start ShowMenu Quit SetVariable ToggleVariable SetScreenVariable ToggleScreenVariable
+                  NullAction Continue FileLoad Preference] + Renpy::VOICE_ACTIONS).freeze
 
     # on_start takes the Start("label") argument (nil: start).
     def initialize(project, screen, store, on_start, on_load)
@@ -1600,15 +1686,18 @@ class RenpyVN
     def self.runs?(src)
       Renpy.screen_actions(src).all? do |name, args|
         next false if args.nil? || !ACTIONS.include?(name)
-        next Renpy::PREF_NAMES.include?(Renpy.literal_of(args[0].to_s)) if name == "Preference"
+        next Renpy.pref_name?(Renpy.literal_of(args[0].to_s)) if name == "Preference"
         name != "ShowMenu" || %w[load preferences].include?(Renpy.literal_of(args[0].to_s))
       end
     end
 
-    # A Preference button at its current value shows selected.
+    # A Preference button at its current value, or a voice mute in its
+    # state, shows selected.
     def self.checked?(store, src)
       Renpy.screen_actions(src).any? do |name, args|
-        next false if name != "Preference" || args.nil?
+        next false if args.nil?
+        next Renpy.voice_action_selected?(store, name, args) if name == "SetVoiceMute" || name == "ToggleVoiceMute"
+        next false if name != "Preference"
         Renpy.preference_selected?(store, Renpy.literal_of(args[0].to_s),
                                    args.size > 1 ? Renpy::Expr.value(args[1], store) : nil)
       end
@@ -1659,13 +1748,16 @@ class RenpyVN
         when "ShowMenu"
           if Renpy.literal_of(args[0].to_s) == "preferences"
             @prefs = PrefsMenu.new(@project, @store, lambda { |src| ScreenMenuScene.checked?(@store, src) },
-                                   lambda { |n, v| title_preference(n, v) })
+                                   lambda { |n, v| Renpy.title_preference(@store, @project.dir, n, v) })
           else
             @picker = SlotPicker.new(@project, (1..Renpy::SAVE_SLOTS).to_a, "Load")
           end
           return
         when "Preference"
-          title_preference(Renpy.literal_of(args[0].to_s), args.size > 1 ? Renpy::Expr.value(args[1], it.scope) : nil)
+          Renpy.title_preference(@store, @project.dir, Renpy.literal_of(args[0].to_s),
+                                 args.size > 1 ? Renpy::Expr.value(args[1], it.scope) : nil)
+        when "SetVoiceMute", "ToggleVoiceMute", "VoiceReplay", "PlayCharacterVoice"
+          Renpy.title_voice_action(@project, @store, name, args, it.scope)
         when "Quit"
           exit
         when "SetVariable", "ToggleVariable", "SetScreenVariable", "ToggleScreenVariable"
@@ -1694,13 +1786,6 @@ class RenpyVN
       end
     end
 
-    # A preference changed at the title: no game runs yet, so the title
-    # music's volume is the only one to follow it.
-    def title_preference(name, value)
-      return unless Renpy.apply_preference(@store, @project.dir, name, value) == "music"
-      RGSS::Audio.bgm_volume((Renpy.pref_volume(@store, "music") * 100).round)
-    end
-
     # Continue() resumes the autosave, FileLoad(name) the slot it names.
     # Returns whether the title was left; an empty slot keeps it.
     def load_named(name, args, scope)
@@ -1721,6 +1806,13 @@ class RenpyVN
       @on_load.call(slot)
       true
     end
+  end
+
+  # A preference changed at the title: no game runs yet, so the title
+  # music's volume is the only one to follow it.
+  def self.title_preference(store, dir, name, value)
+    r = Renpy.apply_preference(store, dir, name, value)
+    RGSS::Audio.bgm_volume((Renpy.mixer_gain(store, "music") * 100).round) if r == "music" || r == "main"
   end
 
   # SetVariable / ToggleVariable on the store, SetScreenVariable /
@@ -1761,14 +1853,14 @@ class RenpyVN
   end
 
   class PlayScene
-    GAME_ACTIONS = %w[Return Jump SetVariable ToggleVariable SetScreenVariable ToggleScreenVariable
-                      NullAction Show Hide ShowMenu Quit Preference].freeze
+    GAME_ACTIONS = (%w[Return Jump SetVariable ToggleVariable SetScreenVariable ToggleScreenVariable
+                       NullAction Show Hide ShowMenu Quit Preference] + Renpy::VOICE_ACTIONS).freeze
 
     # Whether a called or shown screen can run every action in src.
     def self.runs?(src)
       Renpy.screen_actions(src).all? do |name, args|
         next false if args.nil? || !GAME_ACTIONS.include?(name)
-        next Renpy::PREF_NAMES.include?(Renpy.literal_of(args[0].to_s)) if name == "Preference"
+        next Renpy.pref_name?(Renpy.literal_of(args[0].to_s)) if name == "Preference"
         name != "ShowMenu" || %w[save preferences].include?(Renpy.literal_of(args[0].to_s))
       end
     end
@@ -1792,6 +1884,7 @@ class RenpyVN
         return false
       end
       $stderr.puts "[RENPY-SCREEN] call #{name}"
+      view.checked = lambda { |src| action_checked?(src) }
       @screen_call = view
       run_screen_event(view, "show")
       true
@@ -1830,6 +1923,23 @@ class RenpyVN
         ending = run_screen_item(it, v)
         $stderr.puts "[RENPY-SCREEN] #{v.name}: Return/Jump outside call screen; ignored" unless ending.nil?
       end
+    end
+
+    # Typing this frame into a shown screen's input; true when one took it
+    # (Return and Jump outside call screen are dropped, as tick_screens').
+    def type_into_screens
+      typed = RGSS::Input.text
+      return false if typed.empty?
+      @screens_shown.values.each do |v|
+        r = v.type_text(typed)
+        next if r.nil?
+        if r.is_a?(Renpy::ScreenItem)
+          $stderr.puts "[RENPY-SCREEN] #{v.name}: Return/Jump outside call screen; ignored" unless run_screen_item(r, v).nil?
+        end
+        @screens_shown.each_value { |o| o.refresh(@store) unless o.equal?(v) }
+        return true
+      end
+      false
     end
 
     # While a screen is called the scene also holds @waiting, so every
@@ -1913,7 +2023,7 @@ class RenpyVN
       when "NullAction"
         nil
       else
-        $stderr.puts "[RENPY-SCREEN] action #{shown}: not supported; ignored" unless run_control_action(name, args)
+        $stderr.puts "[RENPY-SCREEN] action #{shown}: not supported; ignored" unless run_control_action(name, args, scope)
         nil
       end
     end
@@ -2029,6 +2139,10 @@ class RenpyVN
 
     def self.click?
       @click
+    end
+
+    def self.down?
+      @down
     end
 
     def self.over?(r)

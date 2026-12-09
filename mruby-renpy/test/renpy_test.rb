@@ -380,9 +380,9 @@ end
 assert "Renpy::PyTask pauses a block at a waiting call nested in if/for/def" do
   st = {}
   waits = []
-  hook = lambda do |code|
+  hook = lambda do |code, scope|
     m = code.match(/\Await\((.*)\)\z/)
-    m.nil? ? nil : lambda { waits.push(Renpy::Expr.value(m[1], st)) }
+    m.nil? ? nil : lambda { waits.push(Renpy::Expr.value(m[1], scope)) }
   end
   task = Renpy::PyTask.new([[0, "def helper(k):"], [4, "wait(30)"], [4, "return k"],
                             [0, "log = []"], [0, "for i in range(2):"], [4, "wait(i)"], [4, "log.append(i)"],
@@ -401,6 +401,55 @@ assert "Renpy::PyTask pauses a block at a waiting call nested in if/for/def" do
   assert_equal [3, 1, true, [0, 1]], [st["got"], st["fin"], st["done"], st["log"]]
   assert_false Renpy::Python.trying?
   assert_false Renpy::Python.in_function?
+end
+
+assert "Renpy::PyTask waits on locals, as values, in generators and in a sorted() key" do
+  st = {}
+  waits = []
+  hook = lambda do |code, scope|
+    m = code.match(/\Await\((.*)\)\z/)
+    m.nil? ? nil : lambda { waits.push(Renpy::Expr.value(m[1], scope)) }
+  end
+  task = Renpy::PyTask.new([[0, "def f(k):"], [4, "wait(k)"], [4, "return k"],
+                            [0, "a = f(7)"], [0, "x = wait(3)"],
+                            [0, "def g():"], [4, "for i in range(2):"], [8, "wait(100 + i)"], [8, "yield i"],
+                            [0, "got = [v for v in g()]"],
+                            [0, "s = sorted([3, 1], key=lambda v: (wait(v), v)[1])"]], st, hook)
+  n = 0
+  n += 1 while task.resume(n)
+  assert_equal [7, 3, 100, 101, 3, 1], waits
+  # x is what the task was resumed with at that wait.
+  assert_equal [7, 2, [0, 1], [1, 3]], [st["a"], st["x"], st["got"], st["s"]]
+end
+
+assert "Renpy::Python yield expressions, close() and throw()" do
+  st = {}
+  Renpy::Python.run([[0, "def acc():"], [4, "total = 0"], [4, "while True:"], [8, "total += yield"], [8, "out.append(total)"],
+                     [0, "out = []"], [0, "c = acc()"], [0, "next(c)"], [0, "c.send(2)"], [0, "c.send(5)"],
+                     [0, "def pr():"], [4, "seen.append((yield 1))"], [4, "x = f2((yield 2))"], [4, "yield x"],
+                     [0, "def f2(v):"], [4, "return v * 10"],
+                     [0, "seen = []"], [0, "q = pr()"], [0, "q0 = next(q)"], [0, "q1 = q.send('a')"], [0, "q2 = q.send(4)"],
+                     [0, "fin = []"],
+                     [0, "def guarded():"], [4, "try:"], [8, "yield 1"], [8, "yield 2"], [4, "finally:"],
+                     [8, "fin.append('closed')"],
+                     [0, "gg = guarded()"], [0, "next(gg)"], [0, "gg.close()"], [0, "after = next(gg, 'gone')"],
+                     [0, "def catcher():"], [4, "while True:"], [8, "try:"], [12, "yield 'ok'"],
+                     [8, "except ValueError as e:"], [12, "yield 'caught ' + str(e)"],
+                     [0, "ct = catcher()"], [0, "c0 = next(ct)"], [0, "c1 = ct.throw(ValueError('bad'))"], [0, "c2 = next(ct)"],
+                     [0, "try:"], [4, "ct.throw(KeyError, 'k')"], [0, "except KeyError as e:"], [4, "kerr = repr(e)"],
+                     [0, "def stubborn():"], [4, "try:"], [8, "yield 1"], [4, "except GeneratorExit:"], [8, "yield 2"],
+                     [0, "sb = stubborn()"], [0, "next(sb)"],
+                     [0, "try:"], [4, "sb.close()"], [0, "except RuntimeError as e:"], [4, "ign = str(e)"],
+                     [0, "def inner():"], [4, "try:"], [8, "yield 1"], [4, "finally:"], [8, "fin.append('inner')"],
+                     [0, "def outer():"], [4, "yield from inner()"],
+                     [0, "oo = outer()"], [0, "next(oo)"], [0, "oo.close()"],
+                     [0, "srt = sorted(['bb', 'a', 'cc', 'd'], key=len, reverse=True)"],
+                     [0, "mx = max([1, 5, 3], key=lambda v: -v)"]], st)
+  assert_equal [[2, 7], ["a"], 1, 2, 40], [st["out"], st["seen"], st["q0"], st["q1"], st["q2"]]
+  assert_equal [%w[closed inner], "gone"], [st["fin"], st["after"]]
+  assert_equal ["ok", "caught bad", "ok", "KeyError('k')"], [st["c0"], st["c1"], st["c2"], st["kerr"]]
+  assert_equal "generator ignored GeneratorExit", st["ign"]
+  assert_equal [%w[bb cc a d], 1], [st["srt"], st["mx"]]
 end
 
 assert "Renpy::Expr hashes objects by __hash__/__eq__ and has exception classes as values" do
@@ -1242,7 +1291,8 @@ assert "input shows its value; without one it returns its default" do
   src = "screen s():\n    input value VariableInputValue(\"who\") length 3\n    input default \"a1b2\" allow \"ab\"\n"
   items, ctx = element_items(src, { "who" => "Alexander" })
   assert_equal [[:text, "Ale", nil], [:button, "ab", "Return('ab')"]], items.map { |it| [it.kind, it.text, it.action] }
-  assert_true ctx[:notes].include?("input: no text entry on this backend; shows \"Ale\"")
+  assert_true ctx[:notes].include?("input: shows \"Ale\"; typing edits it")
+  assert_equal ["input:2", [false, "who"], [nil, "{}", 3]], [items[0].extra[:input], items[0].extra[:var], items[0].extra[:entry]]
 end
 
 assert "button blocks, on events and at transforms" do
@@ -1274,6 +1324,29 @@ assert "FileLoad slots and renpy.input" do
   assert_nil Renpy.file_slot(99)
   assert_equal "Bo", Renpy::Expr.value('renpy.input("Name?", default="Bob", length=2)', {})
   assert_equal "", Renpy::Expr.value('renpy.input("Name?")', {})
+  assert_equal "ab", Renpy::Expr.value('renpy.input("N", "a{b}c", exclude="c{}")', {})
+end
+
+assert "TextEntry edits with backspace and enter inside length, allow and exclude" do
+  e = Renpy::TextEntry.new("Bob", nil, "{}", 2)
+  assert_equal "Bo", e.text
+  assert_false e.feed("x")
+  assert_true e.feed("\b\bJ{\x01o")
+  assert_equal "Jo", e.text
+  assert_false e.done?
+  assert_true e.feed("\nzz")
+  assert_true e.done?
+  assert_equal "Jo", e.text
+  e = Renpy::TextEntry.new("", "0123456789", "", nil)
+  assert_false e.feed("\b")
+  e.feed("1a2")
+  assert_equal "12", e.text
+  # Whole UTF-8 characters, also where String#size counts bytes.
+  e = Renpy::TextEntry.new("", nil, "", 2)
+  e.feed("\u3042\u3044\u3046")
+  assert_equal "\u3042\u3044", e.text
+  e.feed("\b")
+  assert_equal "\u3042", e.text
 end
 
 assert "Renpy::Script reads style statements into a table with inheritance" do
@@ -1345,10 +1418,12 @@ assert "Renpy voice names, mutes, audio lengths and saved music" do
   assert_equal 1.0, Renpy.ogg_seconds(opus)
   assert_nil Renpy.ogg_seconds(page.call(0, "x" * 40))
   m = { "files" => ["a.ogg", "b.ogg"], "track" => 1, "loop" => false, "queue" => ["c.ogg"], "queue_loop" => true,
-        "vol" => 80, "rel" => 0.8 }
+        "vol" => 80, "rel" => 0.8, "pos" => 12_500 }
   lines = Renpy.save_music_lines(m)
-  assert_equal ["music=1:0:1:80:0.8", "mfile=a.ogg", "mfile=b.ogg", "mqueue=c.ogg"], lines
-  assert_equal m, Renpy.music_from_save(["1:0:1:80:0.8"], ["a.ogg", "b.ogg"], ["c.ogg"])
+  assert_equal ["music=1:0:1:80:0.8:12500", "mfile=a.ogg", "mfile=b.ogg", "mqueue=c.ogg"], lines
+  assert_equal m, Renpy.music_from_save(["1:0:1:80:0.8:12500"], ["a.ogg", "b.ogg"], ["c.ogg"])
+  # A slot from before pos was kept starts the track over.
+  assert_equal 0, Renpy.music_from_save(["1:0:1:80:0.8"], ["a.ogg"], nil)["pos"]
   assert_nil Renpy.music_from_save(nil, nil, nil)
   assert_nil Renpy.music_from_save(["x"], ["a.ogg"], nil)
 end
@@ -1417,7 +1492,37 @@ assert "Renpy preferences: values, Preference actions and bars" do
   assert_equal ["fullscreen", false], Renpy.preference_target(store, "display", "window")
   assert_equal ["volume:music", 0.3], Renpy.preference_target(store, "music volume", 0.3)
   assert_nil Renpy.preference_target(store, "display", "any")
-  assert_nil Renpy.preference_target(store, "rollback side", "left")
+  assert_equal ["desktop_rollback_side", "left"], Renpy.preference_target(store, "rollback side", "left")
+  assert_nil Renpy.preference_target(store, "rollback side", "toggle")
+  assert_equal ["transitions", 0], Renpy.preference_target(store, "transitions", "toggle")
+  assert_equal ["skip_unseen", false], Renpy.preference_target(store, "skip", "seen messages")
+  assert_equal ["afm_after_click", true], Renpy.preference_target(store, "auto-forward after click", "enable")
+  assert_equal ["text_cps", 40], Renpy.preference_target(store, "text speed", 40)
+  assert_nil Renpy.preference_target(store, "emphasize audio", "enable")
+  assert_true Renpy.pref_name?("mixer voice mute")
+  assert_false Renpy.pref_name?("gl powersave")
+  assert_equal ["mute:music", true], Renpy.preference_target(store, "music mute", "toggle")
+  assert_equal ["mute:all", true], Renpy.preference_target(store, "all mute", "enable")
+  assert_equal ["volume:main", 0.5], Renpy.preference_target(store, "main volume", 0.5)
+  store["persistent._preferences.mute"] = { "music" => true }
+  assert_equal 0.0, Renpy.mixer_gain(store, "music")
+  assert_true Renpy.preference_selected?(store, "music mute", "toggle")
+  assert_false Renpy.preference_selected?(store, "all mute", "enable")
+  store["persistent._preferences.volumes"] = { "sfx" => 0.5, "main" => 0.5 }
+  assert_equal 0.25, Renpy.mixer_gain(store, "sfx")
+  assert_true Renpy.preference_selected?(store, "transitions", "all")
+  assert_true Renpy.transitions_on?(store)
+  store["persistent._preferences.transitions"] = 0
+  assert_false Renpy.transitions_on?(store)
+  assert_true Renpy.preference_selected?(store, "rollback side", "disable")
+  assert_true Renpy.unrolled?("persistent._voice_mute")
+  store["persistent._voice_mute"] = ["e"]
+  assert_true Renpy.voice_action_selected?(store, "ToggleVoiceMute", ['"e"'])
+  assert_false Renpy.voice_action_selected?(store, "ToggleVoiceMute", ['"e"', "True"])
+  assert_true Renpy.voice_action_selected?(store, "SetVoiceMute", ['"e"', "True"])
+  assert_true Renpy.voice_action_selected?(store, "SetVoiceMute", ['"s"', "False"])
+  assert_equal [:play, "v.ogg", "e"], Renpy.voice_action(store, ".", "PlayCharacterVoice", ['"e"', '"v.ogg"'], store)
+  assert_true RenpyVN::PrefsMenu.runs?('ToggleVoiceMute("e")')
   assert_true Renpy.preference_selected?(store, "display", "window")
   assert_false Renpy.preference_selected?(store, "skip", "toggle")
   bar = Renpy.pref_bar("text speed", store)
@@ -1510,6 +1615,34 @@ assert "Renpy::ATL places a rotated child by its rotate box, plus offsets" do
   pl = Renpy::ATL.new(sc.transforms["s"], "s", 1280, 720, 30, 40).advance(0.0)
   assert_equal [1240, 675], pl.sprite[0, 2]
   assert_equal 50.0, Renpy.rotate_box(30, 40)
+end
+
+assert "Renpy::ATL: rotate_pad False, transform_anchor and a rotate over a rotated image" do
+  sc = Renpy::Script.parse("transform tight:\n    rotate 90 rotate_pad False xalign 0.0 yalign 0.0\n" \
+                           "transform spin:\n    xalign 0.5 yalign 1.0\n" \
+                           "    rotate 30 rotate_pad False transform_anchor True\n" \
+                           "transform more:\n    rotate 30\n", "t.rpy")
+  assert_equal [], sc.unknowns
+  assert_equal [:set, [["rotate_pad", false]]], Renpy::ATL.parse_line("rotate_pad False")
+  assert_nil Renpy::ATL.parse_line("linear 1.0 rotate_pad False")
+  # 30x40 turned 90 is a 40x30 box at the top-left.
+  pl = Renpy::ATL.new(sc.transforms["tight"], "t", 1280, 720, 30, 40).advance(0.0)
+  assert_equal [20, 15], pl.placement[0, 2].map(&:round)
+  # A 24x32 image Transform(rotate=45) is a 40x40 child; spin turns it to
+  # 75 degrees, its foot (0, 20) from the centre turned 30 degrees onto
+  # the position.
+  pl = Renpy::ATL.new(sc.transforms["spin"], "s", 1280, 720, 24, 32).advance(0.0)
+  pl.base_rotate(45, true)
+  cx, cy, _, deg = pl.placement
+  assert_equal [650.0, 702.68, 75.0], [cx.round(2), cy.round(2), deg]
+  assert_equal [638, 687], pl.sprite[0, 2]
+  # Padded: the 40x40 child's box is 40 * sqrt(2) wide, placed at left.
+  pl = Renpy::ATL.new(sc.transforms["more"], "m", 1280, 720, 24, 32, "left").advance(0.0)
+  pl.base_rotate(45, true)
+  assert_equal [28.28, 691.72, 75.0], pl.placement.values_at(0, 1, 3).map { |v| v.round(2) }
+  assert_equal [40.0, 30.0], Renpy.rotate_extent(30, 40, 90, false).map(&:round).map(&:to_f)
+  assert_equal [:transform, [:file, "game/a.png"], { "rotate" => 90.0, "rotate_pad" => false }, []],
+               Renpy.displayable_spec(nil, 'Transform("a.png", rotate=90, rotate_pad=False)', 0)
 end
 
 assert "Renpy::Script reads show layer and camera statements" do
