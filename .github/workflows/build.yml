@@ -839,6 +839,11 @@ jobs:
       - name: Check host-rooted code generation
         run: ruby scripts/bc2cpp-rpg/main_roots_check.rb
 
+      # How much of the closed world nfcxx's mrbbc lowers: every function, so a lowering gap the engine's Ruby reaches
+      # fails here (MRBC is the closed build's fork mrbc, prepared above).
+      - name: mrbbc census of the closed world
+        run: ruby scripts/bc2cpp-rpg/mrbbc_rpg_census.rb --require-world --max-refusals 0
+
       # The engine-gem fixture checks (scripts/bc2cpp-rpg/): they read mruby-lcf, mruby-rgss and mruby-rpg2k, so they
       # run here with the full-core fixture libraries prepared above, not in nfcxx's checks job.
       - name: Engine-gem bc2cpp checks
@@ -902,22 +907,22 @@ jobs:
           unset LD
           ruby scripts/ci/timed_checks.rb > "$RUNNER_TEMP/bc2cpp-closed-checks.sh" <<'CHECKS'
           # ci:parallel begin 4
-          BC2CPP_STATIC_DISPATCH_LISTS="$GITHUB_WORKSPACE/build/bc2cpp-lists/static_dispatch_lists.json" ruby scripts/bc2cpp/class_body_left_ops_check.rb
-          ruby scripts/bc2cpp/frames_only_check.rb build-closed-bc2cpp/closed
-          ruby scripts/bc2cpp/frame_free_raise_check.rb build-closed-bc2cpp/closed
-          ruby scripts/bc2cpp/rom_method_tables_check.rb build-closed-bc2cpp/closed
-          ruby scripts/bc2cpp/vm_bytecode_free_check.rb
-          ruby scripts/bc2cpp/vm_free_inventory_check.rb build-closed-bc2cpp/closed
-          ruby scripts/bc2cpp/vm_unreachable_check.rb build-closed-bc2cpp/closed
-          ruby scripts/bc2cpp/cross_unit_row_check.rb build-closed-bc2cpp/closed
+          BC2CPP_STATIC_DISPATCH_LISTS="$GITHUB_WORKSPACE/build/bc2cpp-lists/static_dispatch_lists.json" ruby scripts/bc2cpp-rpg/class_body_left_ops_check.rb
+          ruby scripts/bc2cpp-rpg/frames_only_check.rb build-closed-bc2cpp/closed
+          ruby scripts/bc2cpp-rpg/frame_free_raise_check.rb build-closed-bc2cpp/closed
+          ruby scripts/bc2cpp-rpg/rom_method_tables_check.rb build-closed-bc2cpp/closed
+          ruby scripts/bc2cpp-rpg/vm_bytecode_free_check.rb
+          ruby scripts/bc2cpp-rpg/vm_free_inventory_check.rb build-closed-bc2cpp/closed
+          ruby scripts/bc2cpp-rpg/vm_unreachable_check.rb build-closed-bc2cpp/closed
+          ruby scripts/bc2cpp-rpg/cross_unit_row_check.rb build-closed-bc2cpp/closed
           ruby scripts/bc2cpp/base_section_check.rb --output build-closed-bc2cpp/base_rbs --jobs 4 build-closed-bc2cpp/closed
           RGSS_MRUBY_BUILD_DIR=build-closed-bc2cpp/host ruby scripts/native/binding_split.rb check --facts "$RUNNER_TEMP/binding-facts"
           # ci:parallel end
           CHECKS
           source "$RUNNER_TEMP/bc2cpp-closed-checks.sh"
 
-  # The fixture checks (scripts/bc2cpp/checks.list) run in nfcxx's .github/workflows/bc2cpp.yml, where bc2cpp lives
-  # (AGENTS.md); its world there is a pinned commit of this repository.
+  # The fixture checks (scripts/bc2cpp/checks.list) run in nfcxx's checks job, where bc2cpp lives (AGENTS.md), against
+  # a pinned commit of this repository; nfcxx's own registry classifies them.
 
   # HOST_SWEEP: the closed build played as the game it ships, in both forms, off bc2cpp-build's critical path.
   # scripts/bc2cpp/host_sweep.bash plays Nepheshel's scripted scenarios and every map on the plain closed build,
@@ -1000,7 +1005,7 @@ jobs:
       # ROM_METHOD_TABLES: after boot no compiled entry sits in a heap method table (the sweep built the host).
       - name: Check the compiled methods' tables are ROM
         run: |
-          ruby scripts/bc2cpp/rom_method_tables_check.rb build-closed-sweep/closed \
+          ruby scripts/bc2cpp-rpg/rom_method_tables_check.rb build-closed-sweep/closed \
             --host build-closed-sweep/trace-host/trace_host data/Nepheshel206beta/Nepheshel206Rbeta
 
       - name: Build the closed-world mruby in verify mode

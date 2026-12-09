@@ -130,10 +130,12 @@ module Bc2cppCheckRegistry
 
     coverage = stdout.scan(PATH_PATTERN)
     jobs = workflow_checks(YAML.load_file(File.join(root, '.github/workflows/build.yml')))
-    # The fixture shards run in nfcxx, where bc2cpp lives, from bc2cpp's own command list (scripts/bc2cpp/checks.list).
-    jobs['bc2cpp-checks'] = File.read(File.join(root, 'scripts/bc2cpp/checks.list')).lines
-                                .reject { |line| line.lstrip.start_with?('#') }.join.scan(PATH_PATTERN)
-    discovered = Dir.chdir(root) { Dir['scripts/bc2cpp{,-rpg}/*_check.rb'].to_set }
+    # scripts/bc2cpp is nfcxx's (a link into 3rd/nfcxx), and nfcxx's registry classifies its checks. Here: this
+    # repository's own checks, and those of nfcxx's that this repository's runners schedule.
+    scheduled = (coverage + jobs.values.flatten).grep(%r{\Ascripts/bc2cpp/})
+    discovered = Dir.chdir(root) do
+      (Dir['scripts/bc2cpp-rpg/*_check.rb'] + scheduled.select { |path| File.file?(path) }).to_set
+    end
     policy = YAML.load_file(File.join(root, 'scripts/ci/bc2cpp_check_policy.yml'))
     [discovered, coverage, jobs, policy]
   end

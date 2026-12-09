@@ -90,10 +90,10 @@ The status check `bc2cpp` in `build.yml` requires `bc2cpp-build` and `bc2cpp-swe
 docs-only changes. Require `bc2cpp`.
 
 The fixture checks moved to nfcxx along with bc2cpp (AGENTS.md, "bc2cpp lives in nfcxx"). Their commands are
-`scripts/bc2cpp/checks.list`, in bc2cpp's own tree. nfcxx's `.github/workflows/bc2cpp.yml` runs them in three shards
-against a pinned commit of this repository, with its `3rd/nfcxx` replaced by the nfcxx checkout under test.
-`scripts/ci/check_registry.rb` still reads that file as the `bc2cpp-checks` runner, so a check missing from every
-list fails here.
+`scripts/bc2cpp/checks.list`, in bc2cpp's own tree. nfcxx's `checks` job runs them in three shards against a pinned
+commit of this repository, with its `3rd/nfcxx` replaced by the nfcxx checkout under test, and nfcxx's own registry
+classifies them. The checks that inspect only this repository (the closed-build guards, the mrbbc census of the
+closed world) are in `scripts/bc2cpp-rpg/` and run in `bc2cpp-build` and `bc2cpp-sweep`.
 
 ### bc2cpp job setup and check scheduling
 
@@ -103,8 +103,7 @@ separate `nix-bc2cpp-` prefix. The environment export helper accepts this
 installable as its optional first argument; other jobs keep the default shell.
 
 The closed archive and its base-section, native-binding, class-body proof and VM/bytecode-free checks stay in
-`bc2cpp-build`. The other fixture commands (`scripts/bc2cpp/checks.list`) run in nfcxx's three `checks` shards,
-which start after path filtering rather than waiting for the engine build. Each job restores or
+`bc2cpp-build`. The other fixture commands (`scripts/bc2cpp/checks.list`) run in nfcxx's three `checks` shards. Each job restores or
 builds its own full-core fixture library from the same exact cache key: the pinned Nix toolchain,
 mruby and stringio revisions, build helpers and mruby patches. `MRBC`, `BC2CPP_MRUBY_FULL` and
 `BC2CPP_BUILD_INCLUDE` point to that library's compiler, archive and generated headers. The
@@ -161,8 +160,10 @@ run its fixtures; without it the suite reports a skip, as its predecessors did.
 `ruby scripts/ci/check_registry.rb` reads the coverage reporter's actual
 `--list` output and the workflow's shell steps, including nested parallel
 steps. It rejects references to deleted checks, duplicate invocations within
-one job or the coverage list, and newly discovered bc2cpp checks without a
-registration or an explanation in `scripts/ci/bc2cpp_check_policy.yml`.
+one job or the coverage list, and newly discovered `scripts/bc2cpp-rpg` checks without a
+registration or an explanation in `scripts/ci/bc2cpp_check_policy.yml`. Of nfcxx's
+`scripts/bc2cpp` checks it audits only those this repository schedules; a check nfcxx adds
+needs no entry here until a runner here schedules it.
 A check may appear in both the host coverage runner and the compiler job;
 these exercise different fixture capabilities.
 

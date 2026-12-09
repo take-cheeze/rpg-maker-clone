@@ -42,7 +42,9 @@ cases concurrently against the same files.
 
 ## Validate the registration and the behavior
 
-Run `ruby scripts/ci/check_registry.rb` and the relevant focused checks. Exercise
+A check of bc2cpp itself lives in nfcxx (`bc2cpp/scripts/bc2cpp/`, scheduled by its `checks.list` and classified by
+its `check_policy.yml`); a check that reads this repository's engine, data or closed build lives in
+`scripts/bc2cpp-rpg/`. Run `ruby scripts/ci/check_registry.rb` and the relevant focused checks. Exercise
 host-only and actual compiler/runtime sections when both exist; inspect skip
 messages rather than treating an exit status alone as proof of full coverage.
 Use the coverage reporter's `--list` and `--only` options to check registration.

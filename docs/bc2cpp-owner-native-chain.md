@@ -8,7 +8,7 @@ On by default. With `BC2CPP_OWNER_NATIVE_READ=0` the output is the one the name-
 
 CHA_SELF enumerates every class an instance of `self`'s class can be (the class and its descendants). For each one it
 needs the lookup of the name to land on a known Ruby definition. `inherited_lookup_safe?` answers that by name: a
-name that any outside source defines is refused for every class. The census (`scripts/bc2cpp/self_send_census.rb`)
+name that any outside source defines is refused for every class. The census (`scripts/bc2cpp-rpg/self_send_census.rb`)
 shows the effect on the engine: `read` is defined natively on IO, StringIO and Dir, so the 243 `read` self-sends of
 `LCF::SaveTyped::Record` fell to the POLY chain and its owner-table else. A native `read` on IO is not on the lookup
 path of any `LCF::SaveTyped` record, so the name-level refusal is more than the proof needs.
@@ -53,7 +53,7 @@ gate then refuses everything the name-level gate refused.
   mixes in a module defining `read`, and a class under StringIO, keep their by-name self-send with the flag on. Against
   the pre-change `bc2cpp.rb` (`BC2CPP_TOOL=`) the positive cases fail.
 
-## Measured (census, `scripts/bc2cpp/self_send_census.rb`)
+## Measured (census, `scripts/bc2cpp-rpg/self_send_census.rb`)
 
 | | flag off | flag on |
 | --- | ---: | ---: |

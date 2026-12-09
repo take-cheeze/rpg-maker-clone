@@ -26,7 +26,7 @@ Sharing is sound only because no layer writes to the Hash. Every layer and
 every helper it is passed to (`checked_send_level`,
 `class_narrowing_guard_plan`, `checked_pool_plan`, `nilable_receiver_plan`,
 `computed_send_plan`, `computed_send_guarded`) only reads it. The report
-modules loaded by `BC2CPP_*_REPORT` and `scripts/bc2cpp/self_send_census.rb`
+modules loaded by `BC2CPP_*_REPORT` and `scripts/bc2cpp-rpg/self_send_census.rb`
 take the same signature. `SelfNewConstruct` tests `insn.sym == 'new'` before it
 splats the Hash into `self_new_construct`. That method returned nil for any
 other name, so the extra test changes only how often the Hash is copied.

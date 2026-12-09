@@ -1,6 +1,6 @@
 # bc2cpp refusal census
 
-`scripts/bc2cpp/refusal_census.rb` counts how often the bytecode-IR value query
+`scripts/bc2cpp-rpg/refusal_census.rb` counts how often the bytecode-IR value query
 (`BytecodeIR::Types#at`, see [IR value types](bc2cpp-ir-types.md)) returns an
 answer and, when it refuses, why. It ranks the refusal causes so that work on
 the analysis can start from measured counts. It generates no code and changes no
@@ -9,7 +9,7 @@ output.
 ## Running it
 
 ```sh
-MRBC=path/to/mrbc ruby scripts/bc2cpp/refusal_census.rb [--tsv FILE] [FILE.rb ...]
+MRBC=path/to/mrbc ruby scripts/bc2cpp-rpg/refusal_census.rb [--tsv FILE] [FILE.rb ...]
 ```
 
 With no files it uses every `mrblib/**/*.rb` of `mruby-rpg2k`, `mruby-lcf` and
