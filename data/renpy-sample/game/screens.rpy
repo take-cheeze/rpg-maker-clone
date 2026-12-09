@@ -6,6 +6,9 @@ screen hud():
             spacing 8
             add "eileen happy"
             text "Gold: [gold]"
+            # Read-only, and a slider that takes the pointer over dialogue.
+            bar value StaticValue(gold, 100) xsize 80
+            bar value Preference("music volume") xsize 120
 
 screen pick_one():
     modal True
@@ -131,4 +134,4 @@ style window:
 # began, so the saved settings stay put from run to run.
 screen voice_prefs():
     vbox:
-        textbutton "Voice settings" action [ToggleVoiceMute("eileen"), ToggleVoiceMute("eileen"), VoiceReplay(), Preference("music mute", "enable"), Preference("music mute", "disable"), Preference("self voicing", "enable"), Preference("self voicing", "disable"), Return()]
+        textbutton "Voice settings" action [ToggleVoiceMute("eileen"), ToggleVoiceMute("eileen"), VoiceReplay(), Preference("music mute", "enable"), Preference("music mute", "disable"), Preference("self voicing", "enable"), Preference("self voicing", "disable"), Preference("high contrast text", "enable"), Preference("high contrast text", "disable"), Preference("show empty window", "hide"), Preference("show empty window", "show"), Return()]

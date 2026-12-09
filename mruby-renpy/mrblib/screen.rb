@@ -880,7 +880,7 @@ module Renpy
     ScreenBox.new(w, h, items)
   end
 
-  BAR_VALUES = %w[StaticValue AnimatedValue VariableValue ScreenVariableValue Preference].freeze
+  BAR_VALUES = %w[StaticValue AnimatedValue VariableValue ScreenVariableValue FieldValue Preference].freeze
   # Voice actions (audio.rb), run wherever a Preference button runs.
   VOICE_ACTIONS = %w[SetVoiceMute ToggleVoiceMute VoiceReplay PlayCharacterVoice].freeze
   BAR_THICK = 16
@@ -914,6 +914,8 @@ module Renpy
         spec[:value] = scope[name] if name.is_a?(String)
         spec[:range] = pos[1] || kw["range"]
         spec[:step] = kw["step"]
+      elsif m[1] == "FieldValue"
+        screen_field_bar(spec, src, split_args(m[2])[0].to_s.strip, pos, kw, scope, ctx)
       else
         spec[:value] = pos[0] || kw["value"] || 0
         spec[:range] = pos[1] || kw["range"] || 1
@@ -926,6 +928,21 @@ module Renpy
     r = spec[:range]
     spec[:step] = r.is_a?(Integer) && r >= 10 ? r / 10 : r / 10.0 unless spec[:step].is_a?(Integer) || spec[:step].is_a?(Float)
     spec
+  end
+
+  # FieldValue(object, field, range): the field of a store object a dotted
+  # name reaches (`persistent`, `preferences`, an object's attribute), kept
+  # in the store as "object.field" like any attribute assignment.
+  def self.screen_field_bar(spec, src, obj, pos, kw, scope, ctx)
+    field = pos[1] || kw["field"]
+    unless obj.match?(/\A[A-Za-z_][\w.]*\z/) && field.is_a?(String)
+      screen_note(ctx, "bar value #{src}: needs a named object and a field string; drawn empty")
+      return
+    end
+    spec[:var] = "#{obj}.#{field}"
+    spec[:value] = scope[spec[:var]]
+    spec[:range] = pos[2] || kw["range"]
+    spec[:step] = kw["step"]
   end
 
   def self.screen_bar_box(node, scope, ctx, aw, ah)
@@ -947,6 +964,7 @@ module Renpy
     v = spec[:range] if v > spec[:range]
     unless spec[:pref].nil?
       v = 0 if spec[:max_is_zero] && v >= spec[:range]
+      v += spec[:offset] unless spec[:offset].nil?
       return "Preference(#{Expr.repr(spec[:pref])}, #{Expr.repr(v)})"
     end
     fn = spec[:screen] ? "SetScreenVariable" : "SetVariable"
@@ -1112,6 +1130,8 @@ class RenpyVN
       @focus = nil
       # The item index of the bar a held press drags, nil: none.
       @drag = nil
+      # A non-modal view's adjustable bar under the pointer, nil: none.
+      @bar_hover = nil
       @sprite = nil
       @images = {}
       @timer_left = {}
@@ -1160,6 +1180,41 @@ class RenpyVN
       hit = nil
       active.each_with_index { |i, k| hit = k if Pointer.over?(shown_rect(@items[i])) }
       hit
+    end
+
+    # Item indices of the bars a press or an arrow key can set.
+    def adjustable_bars
+      out = []
+      @items.each_with_index { |it, i| out.push(i) if it.kind == :bar && bar_adjustable?(it) }
+      out
+    end
+
+    # A shown (non-modal) screen's bars over the running game: a press on
+    # one takes the value under the pointer and follows the held press, and
+    # LEFT/RIGHT step the one under the pointer. Returns the bar item whose
+    # action stores the new value, :held while a drag takes the input, or
+    # nil to leave the frame's input to the game.
+    def bar_input
+      return nil if @modal
+      unless @drag.nil?
+        if Pointer.down?
+          r = bar_drag
+          return r.nil? ? :held : r
+        end
+        @drag = nil
+      end
+      hit = nil
+      adjustable_bars.each { |i| hit = i if Pointer.over?(shown_rect(@items[i])) }
+      if hit != @bar_hover
+        @bar_hover = hit
+        draw
+      end
+      return nil if hit.nil?
+      if Pointer.click?
+        @drag = hit
+        return bar_click(@items[hit])
+      end
+      bar_key.zero? ? nil : bar_step(@items[hit])
     end
 
     # The `on` items for event ("show" or "hide") that carry an action.
@@ -1265,6 +1320,7 @@ class RenpyVN
       n = active.size
       @index = 0 if @index >= n
       @focus = nil if !@focus.nil? && @focus >= n
+      @bar_hover = nil if !@bar_hover.nil? && @bar_hover >= @items.size
       follow_selection
       draw
     end
@@ -1389,12 +1445,14 @@ class RenpyVN
     # their own to follow are stops of a modal view's cursor too.
     def element_live?(it)
       return false unless @modal
+      return bar_adjustable?(it) if it.kind == :bar
       ex = it.extra
-      if it.kind == :bar
-        return !ex[:var].nil? && (@live.nil? || @live.call(Renpy.screen_bar_action(ex, 0)))
-      end
       return false unless ex[:max] > 0
       @items.none? { |o| o.vp == ex[:key] && (o.kind == :button || o.kind == :imagebutton) && !o.action.nil? }
+    end
+
+    def bar_adjustable?(it)
+      !it.extra[:var].nil? && (@live.nil? || @live.call(Renpy.screen_bar_action(it.extra, 0)))
     end
 
     def held?(key)
@@ -1598,7 +1656,7 @@ class RenpyVN
       @sprite.bitmap = c
       act = active
       sel = @modal || !@selected_action.nil? ? act[@index] : (@focus.nil? ? nil : act[@focus])
-      @items.each_with_index { |it, i| draw_shown(c, it, it.x - x0, it.y - y0, i == sel) }
+      @items.each_with_index { |it, i| draw_shown(c, it, it.x - x0, it.y - y0, i == sel || i == @bar_hover) }
       c.font.color = RGSS::Color.new(255, 255, 255, 255)
     end
 
@@ -1899,7 +1957,9 @@ class RenpyVN
       @screens_shown[name].dispose if @screens_shown.key?(name)
       @screens_shown[name] = ScreenView.new(@project, sc, @store, false, Renpy.screen_arg_values(args, @store),
                                             lambda { |src| PlayScene.runs?(src) })
-      $stderr.puts "[RENPY-SCREEN] show #{name}"
+      bars = @screens_shown[name].items.count { |it| it.kind == :bar }
+      adj = @screens_shown[name].adjustable_bars.size
+      $stderr.puts "[RENPY-SCREEN] show #{name}#{bars.zero? ? '' : " (#{bars} bars, #{adj} adjustable over the game)"}"
       run_screen_event(@screens_shown[name], "show")
     end
 
@@ -1923,6 +1983,22 @@ class RenpyVN
         ending = run_screen_item(it, v)
         $stderr.puts "[RENPY-SCREEN] #{v.name}: Return/Jump outside call screen; ignored" unless ending.nil?
       end
+    end
+
+    # A press, drag or arrow key on a shown screen's bar (ScreenView#bar_input);
+    # true when one took the frame, so that click does not also advance.
+    def bars_in_screens
+      return false if @screens_shown.empty? || !@prefs.nil? || !@history_win.nil?
+      @screens_shown.values.each do |v|
+        r = v.bar_input
+        next if r.nil?
+        if r.is_a?(Renpy::ScreenItem)
+          $stderr.puts "[RENPY-SCREEN] #{v.name}: Return/Jump outside call screen; ignored" unless run_screen_item(r, v).nil?
+          @screens_shown.each_value { |o| o.refresh(@store) }
+        end
+        return true
+      end
+      false
     end
 
     # Typing this frame into a shown screen's input; true when one took it

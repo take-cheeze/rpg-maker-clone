@@ -3385,6 +3385,130 @@ Dir.mktmpdir do |tmp|
   end
 end
 
+# Bars of a shown screen over the running game (screen.rb) and the
+# preferences that are kept or acted on (controls.rb): a press and drag on a
+# HUD bar that does not advance the line, arrows over a hovered bar, a click
+# off the bars that does, read-only bars drawn, emphasize audio, show empty
+# window, high contrast text, the voicing modes and number preferences.
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    define e = Character("Eileen")
+    default persistent.zoom = 5
+    default v = 2
+    label start:
+        show screen hud
+        e "one"
+        e "two"
+        window show
+        e "three"
+        return
+  RPY
+  File.write("#{tmp}/game/screens.rpy", <<~RPY)
+    screen hud():
+        vbox:
+            xpos 0
+            ypos 0
+            bar value Preference("music volume") xsize 200
+            bar value StaticValue(3, 10) xsize 200
+            bar value FieldValue(persistent, "zoom", 10) xsize 200
+            vbar value VariableValue("v", 10) ysize 100
+  RPY
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  press = lambda do |k|
+    quietly do
+      RGSS::Input.key = k
+      scene.update
+      RGSS::Input.key = nil
+    end
+  end
+  mouse = lambda do |x, y, down|
+    RGSS::Input.mouse_x = x
+    RGSS::Input.mouse_y = y
+    RGSS::Input.mouse_down = down
+    RenpyVN::Pointer.poll
+    press.call(nil)
+  end
+  hud_errors = []
+  log = quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {}) }
+  hud_errors.push "show log #{log.inspect}" unless log.include?("[RENPY-SCREEN] show hud (4 bars, 3 adjustable over the game)")
+  store = scene.instance_variable_get(:@store)
+  view = scene.instance_variable_get(:@screens_shown)["hud"]
+  bars = view.items.select { |it| it.kind == :bar }
+  music, static, field, vbar = bars
+  hud_errors.push "read-only bar #{static.extra.inspect}" unless static.extra[:var].nil? && static.extra[:value] == 3 &&
+                                                                 !view.adjustable_bars.include?(view.items.index(static)) &&
+                                                                 !view.sprite.nil?
+  # A press on the music bar sets it and follows the held press; the line
+  # stays where it is.
+  log = mouse.call(music.x + music.w / 5, music.y + 2, true)
+  log += mouse.call(music.x + music.w / 2, music.y + 2, true)
+  log += mouse.call(music.x + music.w / 2, music.y + 2, false)
+  hud_errors.push "hud drag #{log.inspect}" unless log.include?("volumes = {'music': 0.2}") &&
+                                                   log.include?("volumes = {'music': 0.5}") &&
+                                                   !log.include?("Eileen: two") && Renpy.pref_volume(store, "music") == 0.5
+  # RIGHT over the FieldValue bar steps the persistent field; the vbar
+  # takes the value under the pointer.
+  mouse.call(field.x + 4, field.y + 2, false)
+  log = press.call(RGSS::Input::RIGHT)
+  log += mouse.call(vbar.x + 2, vbar.y + vbar.h / 2, true)
+  mouse.call(vbar.x + 2, vbar.y + vbar.h / 2, false)
+  hud_errors.push "field/vbar #{log.inspect}" unless store["persistent.zoom"] == 6 && store["v"] == 5 &&
+                                                     !log.include?("Eileen: two")
+  # A click away from the bars advances the line as before.
+  mouse.call(600, 400, false)
+  log = mouse.call(600, 400, true)
+  mouse.call(600, 400, false)
+  hud_errors.push "click off the bars #{log.inspect}" unless log.include?("[RENPY-DIALOGUE] Eileen: two")
+  # Emphasize audio ducks the playing track while a voice plays.
+  quietly { scene.send(:change_preference, "music volume", 1.0) }
+  quietly { scene.send(:change_preference, "emphasize audio", "enable") }
+  scene.instance_variable_set(:@playlist, ["a.ogg"])
+  scene.instance_variable_set(:@voice_on, :bgs)
+  log = quietly { scene.send(:emphasize_follow) }
+  scene.instance_variable_set(:@voice_left, 1)
+  log += quietly { scene.send(:tick_voice) }
+  hud_errors.push "emphasize #{log.inspect}" unless log.include?("music at 80 under the voice (emphasize audio)") &&
+                                                    log.include?("music at 100 (emphasize audio)")
+  quietly { scene.send(:change_preference, "emphasize audio", "disable") }
+  scene.instance_variable_set(:@playlist, nil)
+  # "show empty window" hide: `window show` leaves no window between lines.
+  quietly { scene.send(:change_preference, "show empty window", "hide") }
+  log = press.call(RGSS::Input::C)
+  hud_errors.push "empty window #{log.inspect}" unless log.include?("[RENPY-WINDOW] show\n[RENPY-WINDOW] no empty window")
+  quietly { scene.send(:change_preference, "show empty window", "show") }
+  # High contrast, voicing modes and the number preferences.
+  quietly { scene.send(:change_preference, "high contrast text", "toggle") }
+  hud_errors.push "high contrast" unless Renpy.high_contrast?(store)
+  log = quietly { scene.send(:change_preference, "debug voicing", "enable") }
+  hud_errors.push "debug voicing #{log.inspect}" unless log.include?("debug voicing: the spoken text") &&
+                                                        scene.send(:action_checked?, 'Preference("debug voicing", "toggle")') &&
+                                                        !scene.send(:action_checked?, 'Preference("clipboard voicing", "toggle")')
+  quietly { scene.send(:change_preference, "debug voicing", "disable") }
+  log = quietly { scene.send(:change_preference, "font size", 2.0) }
+  spec = Renpy.pref_bar("font size", store).merge(pref: "font size")
+  hud_errors.push "font size #{log.inspect} #{spec.inspect}" unless log.include?("font_size = 1.5") && spec[:value] == 1.0 &&
+                                                                    Renpy.screen_bar_action(spec, -0.5) == "Preference('font size', 1.0)"
+  log = quietly { scene.send(:change_preference, "gl tearing", true) }
+  log += quietly { scene.send(:change_preference, "display", 2.0) }
+  hud_errors.push "kept/unsupported #{log.inspect}" unless log.include?("gl_tearing: the renderer is the engine's; kept") &&
+                                                           log.include?('Preference("display", 2.0): not supported')
+  hud_errors.push "menus are not preferences" if Renpy.pref_name?("accessibility menu") || Renpy.pref_name?("joystick")
+  quietly { scene.send(:change_preference, "high contrast text", "disable") }
+  RGSS::Input.mouse_down = false
+  RGSS::Input.mouse_x = 0
+  RGSS::Input.mouse_y = 0
+  RenpyVN::Pointer.poll
+  if hud_errors.empty?
+    puts "== screen bars and kept preferences"
+    puts "  ok: HUD bar drag/arrows over dialogue, FieldValue, read-only bars, emphasize audio, empty window, voicing"
+  else
+    hud_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
 # A genuine RPA-3.0 archive (scripts/renpy/gen_rpa_fixture.rb wrote it, byte
 # for byte as Python's own pickle/zlib does): the reader's header, index and member reads.
 ARCHIVE_DIR = File.expand_path('fixtures/rpa/game', __dir__)

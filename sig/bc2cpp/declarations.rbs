@@ -657,6 +657,8 @@ module Renpy
   def self.describe_image: (untyped) -> untyped
   def self.describe_image_block: (untyped) -> untyped
   def self.displayable_spec: (untyped, untyped, untyped) -> untyped
+  def self.emphasize_gain: (untyped) -> untyped
+  def self.empty_window?: (untyped) -> untyped
   def self.expand_text: (untyped) -> untyped
   def self.file_slot: (untyped) -> untyped
   def self.find_image: (untyped, untyped, untyped) -> untyped
@@ -666,6 +668,7 @@ module Renpy
   def self.gui_name: (untyped, untyped, untyped) -> untyped
   def self.gui_screen_size: (untyped, untyped, untyped) -> untyped
   def self.gui_text_props: (untyped, untyped, untyped, untyped) -> untyped
+  def self.high_contrast?: (untyped) -> untyped
   def self.image_block_spec: (untyped, untyped, untyped) -> untyped
   def self.image_block_unsupported: (untyped) -> untyped
   def self.image_file_names: (untyped, untyped) -> untyped
@@ -754,6 +757,7 @@ module Renpy
   def self.screen_capped: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.screen_clip: (untyped, untyped) -> untyped
   def self.screen_expand: (untyped, untyped, untyped, untyped) -> untyped
+  def self.screen_field_bar: (untyped, untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.screen_for: (untyped, untyped, untyped, untyped) -> untyped
   def self.screen_group_w: (untyped, untyped, untyped, untyped) -> untyped
   def self.screen_input_box: (untyped, untyped, untyped) -> untyped
@@ -1493,6 +1497,7 @@ class RenpyVN::PlayScene
   def audio_stop: (untyped, untyped) -> untyped
   def audio_volume: (untyped, untyped) -> untyped
   def auto_click_ends: () -> untyped
+  def bars_in_screens: () -> untyped
   def begin_reveal: (untyped) -> untyped
   def bind_params: (untyped) -> untyped
   def blend?: (untyped) -> untyped
@@ -1522,6 +1527,7 @@ class RenpyVN::PlayScene
   def draw_side: (untyped) -> untyped
   def draw_text_input: () -> untyped
   def draw_transition: () -> untyped
+  def emphasize_follow: () -> untyped
   def end_say_attrs: () -> untyped
   def end_sequence: () -> untyped
   def eval_args: (untyped) -> untyped
@@ -1782,8 +1788,11 @@ class RenpyVN::ScreenView
   def checked=: (untyped) -> untyped
   def sprite: () -> untyped
   def active: () -> untyped
+  def adjustable_bars: () -> untyped
+  def bar_adjustable?: (untyped) -> untyped
   def bar_click: (untyped) -> untyped
   def bar_drag: () -> untyped
+  def bar_input: () -> untyped
   def bar_key: () -> untyped
   def bar_step: (untyped, ?untyped) -> untyped
   def checked?: (untyped) -> untyped

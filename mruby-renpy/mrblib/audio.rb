@@ -355,6 +355,7 @@ class RenpyVN
     # preferences, as an RGSS 0..100.
     def audio_volume(channel, rel)
       mix = Renpy.mixer_gain(@store, Renpy.mixer_of(channel))
+      mix *= Renpy.emphasize_gain(@store) if @voice_on == :bgs && channel != "voice"
       ((rel || 1.0) * (@chan_volume[channel] || 1.0) * mix * 100).round
     end
 
@@ -507,6 +508,15 @@ class RenpyVN
       @voice_on = :bgs
       @voice_left = (secs * Renpy::TRANSITION_FPS).ceil
       $stderr.puts "[RENPY-AUDIO] play voice -> #{file} (BGS channel, #{@voice_left} frames)"
+      emphasize_follow
+    end
+
+    # "emphasize audio": the playing track ducks while a voice plays and
+    # comes back once it ends.
+    def emphasize_follow
+      return if @playlist.nil? || Renpy.emphasize_gain(@store) == 1.0
+      follow_music_volume
+      $stderr.puts "[RENPY-AUDIO] music at #{@music_vol}#{@voice_on == :bgs ? ' under the voice' : ''} (emphasize audio)"
     end
 
     # A voice on SE stops every sound with it: SE stops as a whole.
@@ -516,7 +526,9 @@ class RenpyVN
       elsif @voice_on == :se
         RGSS::Audio.se_stop
       end
+      was = @voice_on
       @voice_on = nil
+      emphasize_follow if was == :bgs
     end
 
     # BGS repeats the file; the voice ends once its length has played.
@@ -526,6 +538,7 @@ class RenpyVN
       RGSS::Audio.bgs_stop
       @voice_on = nil
       $stderr.puts "[RENPY-AUDIO] voice ended"
+      emphasize_follow
     end
 
     # At each say: the pending voice starts, else the last one stops unless

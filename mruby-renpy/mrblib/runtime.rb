@@ -402,6 +402,8 @@ class RenpyVN
         update_screen_call
       elsif type_into_screens
         # Typing went to a shown screen's input (screen.rb).
+      elsif bars_in_screens
+        # A shown screen's bar took the press or arrow (screen.rb).
       elsif overlay_pick
         # A quick menu button ran (style.rb).
       elsif update_controls
@@ -483,6 +485,11 @@ class RenpyVN
     end
 
     def show_empty_window
+      unless Renpy.empty_window?(@store)
+        $stderr.puts "[RENPY-WINDOW] no empty window (show empty window preference off)" if @say.visible
+        @say.visible = false
+        return
+      end
       resize_say(@say_h)
       if @say_geo.nil?
         @say.contents.clear
@@ -849,6 +856,7 @@ class RenpyVN
     # runs, so leaving one unset would leak the last run's color/size/bold.
     def apply_style(font, st, base_color = nil)
       color = st[:color] || base_color
+      color = nil if Renpy.high_contrast?(@store)
       font.color = color.nil? ? RGSS::Color.new(255, 255, 255, 255) : parse_color(color)
       base = @text_size || RGSS::Font.default_size
       font.size = st[:size].nil? ? base : parse_size(st[:size], base)
