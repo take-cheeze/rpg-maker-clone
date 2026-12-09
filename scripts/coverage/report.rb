@@ -149,6 +149,8 @@ CHECKS = [
   { name: 'ci-dynamic-names-report', command: %w[scripts/ci/dynamic_names_report_check.rb] },
   # The maix-smoke boot-marker matcher's self-test: no mrblib lines, listed to mirror `ruby-checks`.
   { name: 'maix-boot-marker', command: %w[scripts/maix/boot_marker_check.rb] },
+  # The serial uploaders' framing, against fake boards on a pty: no mrblib lines, listed to mirror `ruby-checks`.
+  { name: 'serial-upload-protocol', command: %w[scripts/serial/upload_protocol_check.rb] },
   # The generator's scan cache: no mrblib lines, listed to mirror `ruby-checks`.
   { name: 'bc2cpp-scan-cache', command: %w[scripts/bc2cpp/scan_cache_check.rb] },
   # The candidate-promotion step (tools/bc2cpp/promote_candidates.rb): no mrblib lines, listed to mirror `ruby-checks`.

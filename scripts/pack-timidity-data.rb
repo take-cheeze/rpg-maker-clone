@@ -1,0 +1,121 @@
+# frozen_string_literal: true
+
+# Package the MIDI patch set into Emscripten data files small enough to deploy.
+#
+# The browser build mounts the FreePats patch set at /timidity so SDL_mixer's TiMidity synthesiser can find its
+# instruments (ADR 0026). emcc's --preload-file would fold them into the single index.data, and Cloudflare Pages,
+# where `/preview` deploys, rejects any file over 25 MiB. So the patches are packaged separately here, split across as
+# many data files as it takes to stay under a size budget, with Emscripten's tools/file_packager.py (the tool
+# --preload-file drives). The generated loaders are concatenated into one timidity.js: each registers a run
+# dependency, so main() does not start until every package has unpacked.
+#
+# The split is by size alone: patches are bin-packed largest-first into whichever package is currently smallest, so
+# the only invariant is that no single file exceeds the budget.
+#
+# Always writes timidity.js, even with no patches installed, so the page's script tag resolves.
+#
+# Usage: pack-timidity-data.rb PATCH_DIR OUT_DIR --file-packager PATH [--python EXE] [--budget-mib N] [--mount PATH]
+require 'fileutils'
+require 'find'
+require 'open3'
+require 'optparse'
+
+# Cloudflare Pages' per-file ceiling is 25 MiB. Aim well under it: the packager adds its own framing, and a growing
+# patch set should cost another package rather than creep up on the limit.
+DEFAULT_BUDGET_MIB = 16
+
+# Every file under `patch_dir`, largest first, as [size, path, relpath].
+def collect(patch_dir)
+  found = []
+  Find.find(patch_dir) do |path|
+    next if File.directory?(path)
+
+    found << [File.size(path), path, path.delete_prefix("#{patch_dir.chomp('/')}/")]
+  end
+  found.sort.reverse
+end
+
+# Greedy largest-first bin packing into groups of at most `budget` bytes. Largest-first keeps it from degenerating:
+# a big patch placed last has nowhere to go, whereas placed first it shapes a package the small ones then fill.
+def bin_pack(files, budget)
+  groups = []
+  sizes = []
+  files.each do |size, path, rel|
+    target = nil
+    sizes.each_with_index do |used, i|
+      target = i if used + size <= budget && (target.nil? || used < sizes[target])
+    end
+    if target.nil?
+      groups << []
+      sizes << 0
+      target = groups.size - 1
+    end
+    groups[target] << [path, rel]
+    sizes[target] += size
+  end
+  [groups, sizes]
+end
+
+def mib(bytes)
+  format('%.1f', bytes / 1_048_576.0)
+end
+
+def main(argv)
+  opts = { budget_mib: DEFAULT_BUDGET_MIB, mount: '/timidity', python: 'python3' }
+  parser = OptionParser.new do |o|
+    o.banner = 'usage: pack-timidity-data.rb PATCH_DIR OUT_DIR --file-packager PATH [options]'
+    o.on('--file-packager PATH', "path to Emscripten's tools/file_packager.py") { |v| opts[:file_packager] = v }
+    o.on('--python EXE', 'the Python that runs file_packager.py (default python3)') { |v| opts[:python] = v }
+    o.on('--budget-mib N', Integer, "per-package ceiling (default #{DEFAULT_BUDGET_MIB})") { |v| opts[:budget_mib] = v }
+    o.on('--mount PATH', 'virtual filesystem path to mount the patches at') { |v| opts[:mount] = v }
+  end
+  patch_dir, out_dir = parser.parse(argv)
+  abort parser.banner unless out_dir && opts[:file_packager]
+
+  budget = opts[:budget_mib] * 1024 * 1024
+  FileUtils.mkdir_p(out_dir)
+  loader_path = File.join(out_dir, 'timidity.js')
+
+  # Packages from a previous, differently-shaped split would still be uploaded and loaded. Clear them first,
+  # including on the no-patches path, where a switch from ON to OFF would otherwise strand them.
+  Dir.children(out_dir).each do |name|
+    File.delete(File.join(out_dir, name)) if name.start_with?('timidity') && name.end_with?('.data', '.js')
+  end
+
+  files = File.directory?(patch_dir) ? collect(patch_dir) : []
+  if files.empty?
+    # src/sdl_audio.cxx finds no config, warns, and the page says so.
+    File.write(loader_path, "// No MIDI patch set was packaged into this page; a .mid will not play.\n" \
+                            "// Run scripts/download/freepats.bash and rebuild. See ADR 0026 / 0031.\n")
+    puts "timidity: no patches in #{patch_dir}; wrote an empty #{loader_path}"
+    return 0
+  end
+
+  groups, sizes = bin_pack(files, budget)
+  loaders = groups.each_with_index.map do |group, i|
+    data = File.join(out_dir, "timidity#{i}.data")
+    js = File.join(out_dir, "timidity#{i}.js")
+    cmd = [opts[:python], opts[:file_packager], data, "--js-output=#{js}", '--preload']
+    cmd += group.map { |path, rel| "#{path}@#{opts[:mount]}/#{rel}" }
+    out, status = Open3.capture2e(*cmd)
+    unless status.success?
+      warn out
+      warn "timidity: file_packager failed on package #{i}"
+      return 1
+    end
+    loader = File.read(js)
+    File.delete(js) # folded into the single loader below
+    puts "timidity: package #{i}: #{group.size} files, #{mib(sizes[i])} MiB"
+    loader
+  end
+
+  File.write(loader_path, "// GENERATED by scripts/pack-timidity-data.rb -- do not edit.\n" \
+                          "// One Emscripten file_packager loader per timidity*.data, concatenated so\n" \
+                          "// the page needs a single script tag however many packages the split made.\n" +
+                          loaders.join("\n"))
+  puts "timidity: #{files.size} files, #{mib(sizes.sum)} MiB across #{groups.size} package(s), " \
+       "largest #{mib(sizes.max)} MiB"
+  0
+end
+
+exit main(ARGV)

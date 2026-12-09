@@ -29,7 +29,7 @@ log: `picocom /dev/ttyACM0`, or `cat` it. It no longer answers the boot ROM's US
 that port instead, with no power cycle:
 
 ```sh
-scripts/sl6806/serial_upload.py build-sl6806/app [--log SECONDS]   # the game running
+scripts/sl6806/serial_upload.rb build-sl6806/app [--log SECONDS]   # the game running
 ```
 
 It stops the game, rewrites the 4 KiB sectors that differ (each read back), and restarts into the new firmware (about
@@ -60,7 +60,7 @@ game copies its database (about 20 s for Nepheshel's 1.3 MB); later ones do not.
 changes. A new file goes onto the card over USB serial, with the game running:
 
 ```sh
-scripts/sl6806/serial_upload.py --put GAME_DIR/wio_bitmaps.bin    # read back and checked; a taken name is refused
+scripts/sl6806/serial_upload.rb --put GAME_DIR/wio_bitmaps.bin    # read back and checked; a taken name is refused
 ```
 
 `make -C app/sl6806 ... PROFILE_HZ=500 BUILD_DIR=<own dir>` adds a sampling profiler: `[PROF]` lines in the log, which

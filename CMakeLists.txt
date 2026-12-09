@@ -724,7 +724,7 @@ if(EMSCRIPTEN)
   #
   # These do NOT go through --preload-file, which would fold them into the one
   # index.data and push it past Cloudflare Pages' 25 MiB per-file limit, where
-  # `/preview` deploys. scripts/pack-timidity-data.py splits them across as many
+  # `/preview` deploys. scripts/pack-timidity-data.rb splits them across as many
   # timidity*.data packages as the budget needs and emits a single timidity.js
   # loader for them, which src/shell.html pulls in ahead of the runtime script.
   #
@@ -775,7 +775,8 @@ if(EMSCRIPTEN)
   # saying so, which keeps src/shell.html's script tag unconditional rather than
   # leaving a 404 on every slim build. The packages themselves are ordinary
   # build outputs, so they are produced by a target the page depends on, well
-  # after CI's download barrier.
+  # after CI's download barrier. file_packager.py is Python; the packer runs it
+  # with this interpreter.
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   get_filename_component(EMSCRIPTEN_TOOLS "${EMSCRIPTEN_ROOT_PATH}/tools"
                          ABSOLUTE)
@@ -790,11 +791,10 @@ if(EMSCRIPTEN)
   add_custom_command(
     OUTPUT ${TIMIDITY_LOADER}
     COMMAND
-      ${Python3_EXECUTABLE}
-      ${CMAKE_CURRENT_SOURCE_DIR}/scripts/pack-timidity-data.py
+      ruby ${CMAKE_CURRENT_SOURCE_DIR}/scripts/pack-timidity-data.rb
       ${timidity_pack_input} ${CMAKE_CURRENT_BINARY_DIR} --file-packager
-      ${EMSCRIPTEN_TOOLS}/file_packager.py
-    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/scripts/pack-timidity-data.py
+      ${EMSCRIPTEN_TOOLS}/file_packager.py --python ${Python3_EXECUTABLE}
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/scripts/pack-timidity-data.rb
     COMMENT "Packaging the MIDI patch set for the browser"
     VERBATIM)
   add_custom_target(timidity_data DEPENDS ${TIMIDITY_LOADER})

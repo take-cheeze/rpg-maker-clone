@@ -76,7 +76,8 @@
           - "data/mv-sample/**"
           - "scripts/*mv*"
           - "scripts/download/mv-corescript.bash"
-          - "scripts/gen/mv-sample.py"
+          - "scripts/gen/mv-sample.rb"
+          - "scripts/gen/sample_writer.rb"
           - "scripts/mv/testbed_check.rb"
 
 "engine:mz":
@@ -87,8 +88,9 @@
           - "data/mz-sample/**"
           - "scripts/*mz*"
           - "scripts/download/mz-corescript.bash"
-          - "scripts/gen/mz-encrypted.py"
-          - "scripts/gen/mz-sample.py"
+          - "scripts/gen/mz-encrypted.rb"
+          - "scripts/gen/mz-sample.rb"
+          - "scripts/gen/sample_writer.rb"
           - "scripts/mz/boot_check.bash"
           - "scripts/mz/encrypted_check.bash"
           - "scripts/mz/frame_check.rb"
@@ -130,7 +132,7 @@
           - "cmake/emscripten-probe-cache.cmake"
           - "scripts/*emscripten*"
           - "scripts/gen/emscripten_probe_cache.rb"
-          - "scripts/serve.py"
+          - "scripts/serve.rb"
           - "docs/deploy.md"
           - "docs/cors-proxy.md"
 
@@ -227,7 +229,7 @@
           - "assets/fonts/**"
           - "scripts/*font*"
           - "scripts/download/default-font.bash"
-          - "scripts/gen/sample-font.py"
+          - "scripts/gen/sample-font.rb"
           - "scripts/*render*"
           - "scripts/rpg2k/render_check.rb"
           - "scripts/*frame_check*"
@@ -288,8 +290,9 @@
           - "scripts/rpgvx/testbed_check.rb"
           - "scripts/rpgxp/testbed_check.rb"
           - "scripts/wolf/testbed_check.rb"
-          - "scripts/gen/mv-sample.py"
-          - "scripts/gen/mz-sample.py"
+          - "scripts/gen/mv-sample.rb"
+          - "scripts/gen/mz-sample.rb"
+          - "scripts/gen/sample_writer.rb"
           - "scripts/analyze_game.rb"
 
 "component:save":

@@ -13,8 +13,8 @@
 # until M6.3r.
 #
 # The encrypted project is *derived* rather than committed (see
-# scripts/gen/mz-encrypted.py): it is byte-for-byte as large as the plain bed,
-# and deriving it keeps scripts/gen/mz-sample.py the single source of truth for
+# scripts/gen/mz-encrypted.rb): it is byte-for-byte as large as the plain bed,
+# and deriving it keeps scripts/gen/mz-sample.rb the single source of truth for
 # what the bed contains.
 #
 # `play` mode is the right check here because it asserts the whole chain — the
@@ -37,7 +37,7 @@ if [ ! -f "${SRC}/js/rmmz_core.js" ] ; then
     exit 0
 fi
 
-python3 scripts/gen/mz-encrypted.py "${SRC}" "${DST}"
+ruby scripts/gen/mz-encrypted.rb "${SRC}" "${DST}"
 
 MZ_SCREENSHOT="${MZ_SCREENSHOT:-ss/mz_encrypted.png}" \
     MZ_MODE=play ./scripts/mz/boot_check.bash "${SERVER_NUM}" "${DST}"

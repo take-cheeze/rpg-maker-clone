@@ -1484,7 +1484,7 @@ module RGSS
       end
 
       # Reverses RPG Maker MV/MZ's own asset-encryption scheme (see
-      # scripts/gen/mz-encrypted.py's `encrypt`, the reference this mirrors): a fixed 16-byte "RPGMV" header the real file never
+      # scripts/gen/mz-encrypted.rb's `encrypt`, the reference this mirrors): a fixed 16-byte "RPGMV" header the real file never
       # had, then the file's own first 16 bytes XORed with the 16-byte key,
       # then the rest of the file verbatim. Unauthenticated obfuscation, not
       # encryption -- there is no integrity check, so a truncated or corrupt

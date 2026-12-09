@@ -1,5 +1,5 @@
 // The [Wio] texts of wio_msg_table.inc and the line they make. This object is
-// cold (qspi_xip.py COLD_OBJECTS), so its texts are read from QSPI when a line
+// cold (qspi_xip.rb COLD_OBJECTS), so its texts are read from QSPI when a line
 // is written.
 #include "wio_msg.h"
 

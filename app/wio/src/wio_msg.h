@@ -1,6 +1,6 @@
 // Log formats of the [Wio] lines, kept in QSPI flash: a line names its id, and
 // the text is in wio_msg_table.inc, read by wio_msg.cxx (its object is a
-// COLD_OBJECTS entry in app/wio/qspi_xip.py).
+// COLD_OBJECTS entry in scripts/wio/qspi_xip.rb).
 #pragma once
 
 #include <cstdint>
