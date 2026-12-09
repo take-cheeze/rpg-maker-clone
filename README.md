@@ -948,7 +948,7 @@
   `config.main_menu_music`. Overlapping sounds, fades between tracks and
   other channels are logged, not played. Rollback and saves keep the
   playlist, its current track, the loop flag and the queue; the track
-  restarts from its beginning.
+  resumes near where it was (where the backend reports a position).
 - Voice plays on the BGS channel, stopped at the next line unless `voice
   sustain`, named through `config.voice_filename_format` and muted for a
   `Character(voice_tag=)` listed in `persistent._voice_mute`. BGS is the
@@ -998,6 +998,12 @@
   Values (also `preferences.x = ...` and `preferences.set_volume()`) are kept
   in `save/persistent`, are not rolled back, and apply at once. Skipping stops
   at lines never seen (`save/seen`) unless unseen text is skipped too.
+  `Preference()` also runs transitions (none cuts every blend), mixer mutes
+  and main volume, rollback side, auto-forward after click, wait for voice,
+  voice sustain and begin skipping; self voicing is kept but not spoken, and
+  other names are logged. Bars follow a mouse drag. `SetVoiceMute`,
+  `ToggleVoiceMute`, `VoiceReplay` and `PlayCharacterVoice` work, and the
+  built-in title has a Preferences row.
 - Labels take parameters (`label greet(name, polite=True):`, bound for the
   call and restored at its return, also after a rollback or a load); `call`/`jump expression`, `call ... from`,
   menu captions, `menu name:` and local labels (`label .x:`, `jump .x`) work.

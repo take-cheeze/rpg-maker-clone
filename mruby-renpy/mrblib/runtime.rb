@@ -196,12 +196,12 @@ class RenpyVN
     end
   end
 
-  # The title menu: Start / Continue / Load / Quit as plain text rows over
-  # the window size the project asked for. Start runs `start` when present,
-  # else the first statement; Continue resumes the autosave; Load picks any
-  # slot; Quit ends the run.
+  # The title menu: Start / Continue / Load / Preferences / Quit as plain
+  # text rows over the window size the project asked for. Start runs `start`
+  # when present, else the first statement; Continue resumes the autosave;
+  # Load picks any slot; Preferences opens PrefsMenu; Quit ends the run.
   class MenuScene
-    ENTRIES = ["Start", "Continue", "Load", "Quit"].freeze
+    ENTRIES = ["Start", "Continue", "Load", "Preferences", "Quit"].freeze
 
     def initialize(project, on_start, on_continue, on_load)
       @project = project
@@ -220,6 +220,8 @@ class RenpyVN
     def update
       if @picker
         update_picker
+      elsif @prefs
+        @prefs = nil unless @prefs.update.nil?
       elsif RGSS::Input.trigger?(RGSS::Input::UP) || RGSS::Input.repeat?(RGSS::Input::UP)
         @index = (@index - 1) % ENTRIES.size
         refresh
@@ -234,6 +236,8 @@ class RenpyVN
           @on_continue.call
         when "Load"
           @picker = SlotPicker.new(@project, (1..Renpy::SAVE_SLOTS).to_a, "Load")
+        when "Preferences"
+          open_preferences
         when "Quit"
           exit
         end
@@ -1451,7 +1455,7 @@ class RenpyVN
 
     def blend?(text)
       spec = transition_for(text)
-      !spec.nil? && spec[:kind] != "none"
+      !spec.nil? && spec[:kind] != "none" && Renpy.transitions_on?(@store)
     end
 
     # Whether a blend will want the screen as it is before statement i
@@ -1490,6 +1494,7 @@ class RenpyVN
     end
 
     def run_transition(name, spec)
+      spec = transition_pref(name, spec)
       old = @trans_old
       @trans_old = nil
       dissolve = !spec.nil? && spec[:kind] == "dissolve"

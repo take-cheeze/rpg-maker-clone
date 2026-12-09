@@ -145,6 +145,12 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -qF '[RENPY-AUDIO] play voice -> audio/beep.wav (BGS channel, 6 frames)' || { echo "boot_check: voice not played; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-AUDIO] voice sustain' || { echo "boot_check: voice sustain not logged; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-AUDIO] stop music fadeout 1000 ms' || { echo "boot_check: music not faded out; full output:"; echo "$OUT"; exit 1; }
+  # voice_prefs' one button: voice mute, VoiceReplay and mixer mute; then
+  # the transitions preference at none cuts a dissolve.
+  echo "$OUT" | grep -qF '[RENPY-AUDIO] voice_tag eileen muted' || { echo "boot_check: ToggleVoiceMute not run; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-AUDIO] VoiceReplay audio/beep.wav' || { echo "boot_check: VoiceReplay not run; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF "[RENPY-PREFS] mute = {'music': True}" || { echo "boot_check: music mute not set; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-WITH] dissolve: skipped (transitions preference none)' || { echo "boot_check: transitions preference not applied; full output:"; echo "$OUT"; exit 1; }
   # Game state: the while loop runs to its bound, the elif branch is taken
   # and interpolates the store, and the choice whose condition fails is
   # hidden (the probe's second entry would otherwise be "Go left").

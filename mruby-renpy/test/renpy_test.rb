@@ -1345,10 +1345,12 @@ assert "Renpy voice names, mutes, audio lengths and saved music" do
   assert_equal 1.0, Renpy.ogg_seconds(opus)
   assert_nil Renpy.ogg_seconds(page.call(0, "x" * 40))
   m = { "files" => ["a.ogg", "b.ogg"], "track" => 1, "loop" => false, "queue" => ["c.ogg"], "queue_loop" => true,
-        "vol" => 80, "rel" => 0.8 }
+        "vol" => 80, "rel" => 0.8, "pos" => 12_500 }
   lines = Renpy.save_music_lines(m)
-  assert_equal ["music=1:0:1:80:0.8", "mfile=a.ogg", "mfile=b.ogg", "mqueue=c.ogg"], lines
-  assert_equal m, Renpy.music_from_save(["1:0:1:80:0.8"], ["a.ogg", "b.ogg"], ["c.ogg"])
+  assert_equal ["music=1:0:1:80:0.8:12500", "mfile=a.ogg", "mfile=b.ogg", "mqueue=c.ogg"], lines
+  assert_equal m, Renpy.music_from_save(["1:0:1:80:0.8:12500"], ["a.ogg", "b.ogg"], ["c.ogg"])
+  # A slot from before pos was kept starts the track over.
+  assert_equal 0, Renpy.music_from_save(["1:0:1:80:0.8"], ["a.ogg"], nil)["pos"]
   assert_nil Renpy.music_from_save(nil, nil, nil)
   assert_nil Renpy.music_from_save(["x"], ["a.ogg"], nil)
 end
@@ -1417,7 +1419,37 @@ assert "Renpy preferences: values, Preference actions and bars" do
   assert_equal ["fullscreen", false], Renpy.preference_target(store, "display", "window")
   assert_equal ["volume:music", 0.3], Renpy.preference_target(store, "music volume", 0.3)
   assert_nil Renpy.preference_target(store, "display", "any")
-  assert_nil Renpy.preference_target(store, "rollback side", "left")
+  assert_equal ["desktop_rollback_side", "left"], Renpy.preference_target(store, "rollback side", "left")
+  assert_nil Renpy.preference_target(store, "rollback side", "toggle")
+  assert_equal ["transitions", 0], Renpy.preference_target(store, "transitions", "toggle")
+  assert_equal ["skip_unseen", false], Renpy.preference_target(store, "skip", "seen messages")
+  assert_equal ["afm_after_click", true], Renpy.preference_target(store, "auto-forward after click", "enable")
+  assert_equal ["text_cps", 40], Renpy.preference_target(store, "text speed", 40)
+  assert_nil Renpy.preference_target(store, "emphasize audio", "enable")
+  assert_true Renpy.pref_name?("mixer voice mute")
+  assert_false Renpy.pref_name?("gl powersave")
+  assert_equal ["mute:music", true], Renpy.preference_target(store, "music mute", "toggle")
+  assert_equal ["mute:all", true], Renpy.preference_target(store, "all mute", "enable")
+  assert_equal ["volume:main", 0.5], Renpy.preference_target(store, "main volume", 0.5)
+  store["persistent._preferences.mute"] = { "music" => true }
+  assert_equal 0.0, Renpy.mixer_gain(store, "music")
+  assert_true Renpy.preference_selected?(store, "music mute", "toggle")
+  assert_false Renpy.preference_selected?(store, "all mute", "enable")
+  store["persistent._preferences.volumes"] = { "sfx" => 0.5, "main" => 0.5 }
+  assert_equal 0.25, Renpy.mixer_gain(store, "sfx")
+  assert_true Renpy.preference_selected?(store, "transitions", "all")
+  assert_true Renpy.transitions_on?(store)
+  store["persistent._preferences.transitions"] = 0
+  assert_false Renpy.transitions_on?(store)
+  assert_true Renpy.preference_selected?(store, "rollback side", "disable")
+  assert_true Renpy.unrolled?("persistent._voice_mute")
+  store["persistent._voice_mute"] = ["e"]
+  assert_true Renpy.voice_action_selected?(store, "ToggleVoiceMute", ['"e"'])
+  assert_false Renpy.voice_action_selected?(store, "ToggleVoiceMute", ['"e"', "True"])
+  assert_true Renpy.voice_action_selected?(store, "SetVoiceMute", ['"e"', "True"])
+  assert_true Renpy.voice_action_selected?(store, "SetVoiceMute", ['"s"', "False"])
+  assert_equal [:play, "v.ogg", "e"], Renpy.voice_action(store, ".", "PlayCharacterVoice", ['"e"', '"v.ogg"'], store)
+  assert_true RenpyVN::PrefsMenu.runs?('ToggleVoiceMute("e")')
   assert_true Renpy.preference_selected?(store, "display", "window")
   assert_false Renpy.preference_selected?(store, "skip", "toggle")
   bar = Renpy.pref_bar("text speed", store)

@@ -1233,6 +1233,8 @@ Dir.mktmpdir do |tmp|
                                                            log.include?("[RENPY-CPS] typed in 4 frames")
   log = frames.call(2)
   cps_errors.push "extend not typed #{log.inspect}" unless log.include?("[RENPY-CPS] typed in 2 frames")
+  # A click ends auto-forward unless "auto-forward after click" is on.
+  quietly { scene.send(:change_preference, "auto-forward after click", "enable") }
   log = key.call(RGSS::Input::A)
   log += key.call(RGSS::Input::C)
   cps_errors.push "preference line #{log.inspect}" unless said.call(log) == ["auto"] && log.include?("[RENPY-CPS] typing")
@@ -1242,7 +1244,14 @@ Dir.mktmpdir do |tmp|
   cps_errors.push "auto forward ran early #{log.inspect}" unless said.call(log).empty?
   log = frames.call(1)
   cps_errors.push "auto forward #{log.inspect}" unless said.call(log) == ["skipped line"]
-  key.call(RGSS::Input::A)
+  quietly { scene.send(:change_preference, "auto-forward after click", "disable") }
+  log = quietly do
+    RGSS::Input.key = RGSS::Input::C
+    scene.send(:auto_click_ends)
+    RGSS::Input.key = nil
+  end
+  cps_errors.push "click kept auto #{log.inspect}" unless log.include?("[RENPY-AUTO] off (a click ends it)") &&
+                                                         !scene.instance_variable_get(:@auto)
   # An unseen line stops a skip until the player skips unseen text too.
   log = key.call(RGSS::Input::CTRL)
   cps_errors.push "unseen skipped #{log.inspect}" unless log.include?("[RENPY-SKIP] stops at unseen text") &&
@@ -1668,14 +1677,14 @@ Dir.mktmpdir do |tmp|
   wrap.call
   key.call(RGSS::Input::C)
   save = File.read(Renpy.slot_path(tmp, Renpy::AUTO_SLOT))
-  voice_errors.push "saved music #{save.inspect}" unless save.include?("music=1:0:1:100:1.0\nmfile=a.ogg\nmfile=b.ogg\nmqueue=c.ogg\n")
+  voice_errors.push "saved music #{save.inspect}" unless save.include?("music=1:0:1:100:1.0:100\nmfile=a.ogg\nmfile=b.ogg\nmqueue=c.ogg\n")
   key.call(RGSS::Input::C)
   log = wrap.call
   voice_errors.push "queue after the playlist #{log.inspect}" unless log.include?("[RENPY-AUDIO] music: queued c.ogg")
   RGSS::Audio.calls = []
   log = key.call(RGSS::Input::L)
-  voice_errors.push "playlist rollback #{log.inspect}" unless log.include?("[RENPY-ROLLBACK] music b.ogg (track 2/2, 1 queued)") &&
-                                                              RGSS::Audio.calls.include?([:bgm_play, "b.ogg", 100, 100, 0, 0]) &&
+  voice_errors.push "playlist rollback #{log.inspect}" unless log.include?("[RENPY-ROLLBACK] music b.ogg (track 2/2, at 100 ms, 1 queued)") &&
+                                                              RGSS::Audio.calls.include?([:bgm_play, "b.ogg", 100, 100, 100, 0]) &&
                                                               !ivar.call(:@music_loop)
   log = wrap.call
   voice_errors.push "rolled-back queue #{log.inspect}" unless log.include?("[RENPY-AUDIO] music: queued c.ogg") && ivar.call(:@music_loop)
@@ -1685,8 +1694,8 @@ Dir.mktmpdir do |tmp|
   File.write(Renpy.slot_path(tmp, 2), save)
   RGSS::Audio.calls = []
   log = quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, 0, -> {}, Renpy.parse_save(tmp, 2)) }
-  voice_errors.push "playlist load #{log.inspect}" unless log.include?("[RENPY-RESTORE] music b.ogg (track 2/2, 1 queued)") &&
-                                                          RGSS::Audio.calls.first == [:bgm_play, "b.ogg", 100, 100, 0, 0] &&
+  voice_errors.push "playlist load #{log.inspect}" unless log.include?("[RENPY-RESTORE] music b.ogg (track 2/2, at 100 ms, 1 queued)") &&
+                                                          RGSS::Audio.calls.first == [:bgm_play, "b.ogg", 100, 100, 100, 0] &&
                                                           ivar.call(:@playlist) == ["a.ogg", "b.ogg"] && !ivar.call(:@music_loop)
   RGSS::Audio.pos = 0
   if voice_errors.empty?
@@ -3028,6 +3037,116 @@ Dir.mktmpdir do |tmp|
     puts "  ok: quick menu focus/hover, built-in and game screens, text/afm/volume/skip, persistence, game menu"
   else
     pref_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
+# More preferences and voice actions (controls.rb, audio.rb, screen.rb): a
+# bar dragged by the mouse, a click on the rollback side, mixer mutes, wait
+# for voice and voice sustain, the voice actions, and the built-in title's
+# Preferences row.
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    define e = Character("Eileen", voice_tag="eileen")
+    label start:
+        e "one"
+        e "two"
+        e "three"
+        return
+  RPY
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  press = lambda do |k|
+    quietly do
+      RGSS::Input.key = k
+      scene.update
+      RGSS::Input.key = nil
+    end
+  end
+  mouse = lambda do |x, y, down|
+    RGSS::Input.mouse_x = x
+    RGSS::Input.mouse_y = y
+    RGSS::Input.mouse_down = down
+    RenpyVN::Pointer.poll
+    press.call(nil)
+  end
+  more_errors = []
+  quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {}) }
+  store = scene.instance_variable_get(:@store)
+  # Press on the music bar's middle, drag to a fifth, release, move on.
+  quietly { scene.send(:open_preferences) }
+  view = scene.instance_variable_get(:@prefs).instance_variable_get(:@view)
+  bar = view.items.find { |it| it.kind == :bar && it.extra[:pref] == "music volume" }
+  y = bar.y + 2
+  log = mouse.call(bar.x + bar.w / 2, y, true)
+  log += mouse.call(bar.x + bar.w / 5, y, true)
+  log += mouse.call(bar.x + bar.w / 5, y, false)
+  log += mouse.call(bar.x + bar.w - 1, y, false)
+  more_errors.push "bar drag #{log.inspect}" unless log.include?("volumes = {'music': 0.5}") &&
+                                                    log.include?("volumes = {'music': 0.2}") &&
+                                                    Renpy.pref_volume(store, "music") == 0.2
+  press.call(RGSS::Input::B)
+  # Mutes zero a mixer; "all" covers main too.
+  quietly { scene.send(:change_preference, "music mute", "enable") }
+  more_errors.push "music mute" unless scene.send(:audio_volume, "music", 1.0).zero? &&
+                                       scene.send(:action_checked?, 'Preference("music mute", "toggle")')
+  quietly { scene.send(:change_preference, "all mute", "toggle") }
+  quietly { scene.send(:change_preference, "all mute", "toggle") }
+  more_errors.push "all mute" unless Renpy.mixers_muted?(store, "all") == false && scene.send(:audio_volume, "sfx", 1.0) == 100
+  # A click on the left fifth at a line rolls back once the side is set.
+  press.call(RGSS::Input::C)
+  quietly { scene.send(:change_preference, "rollback side", "left") }
+  mouse.call(600, 300, false)
+  log = mouse.call(10, 300, true)
+  mouse.call(10, 300, false)
+  more_errors.push "rollback side #{log.inspect}" unless log.include?("[RENPY-ROLLBACK] click on the left side") &&
+                                                         log.include?("[RENPY-DIALOGUE] Eileen: one")
+  # Auto-forward holds while a voice of known length plays, unless off.
+  scene.instance_variable_set(:@voice_on, :bgs)
+  more_errors.push "wait voice on" unless scene.send(:voice_holds_auto?)
+  quietly { scene.send(:change_preference, "wait for voice", "disable") }
+  more_errors.push "wait voice off" if scene.send(:voice_holds_auto?)
+  quietly { scene.send(:change_preference, "voice sustain", "enable") }
+  log = quietly { scene.send(:voice_for_line, nil) }
+  more_errors.push "voice sustain #{log.inspect}" unless log.include?("voice sustained into the next line") &&
+                                                         scene.instance_variable_get(:@voice_on) == :bgs
+  quietly { scene.send(:change_preference, "voice sustain", "disable") }
+  scene.instance_variable_set(:@voice_on, nil)
+  # Voice actions: mutes kept in persistent._voice_mute, the replay of the
+  # last voice and a character's sample. Rollback made a new store.
+  store = scene.instance_variable_get(:@store)
+  log = quietly { scene.send(:run_control_action, "VoiceReplay", []) }
+  log += quietly { scene.send(:run_control_action, "ToggleVoiceMute", ['"eileen"']) }
+  more_errors.push "voice mute #{log.inspect}" unless log.include?("VoiceReplay: no voice played yet") &&
+                                                      Renpy.voice_muted?(store, "eileen") &&
+                                                      scene.send(:action_checked?, 'ToggleVoiceMute("eileen")')
+  log = quietly { scene.send(:run_control_action, "PlayCharacterVoice", ['"eileen"', '"v.ogg"']) }
+  log += quietly { scene.send(:run_control_action, "SetVoiceMute", ['"eileen"', "False"]) }
+  log += quietly { scene.send(:run_control_action, "PlayCharacterVoice", ['"eileen"', '"v.ogg"']) }
+  more_errors.push "character voice #{log.inspect}" unless log.include?("voice v.ogg muted (voice_tag eileen)") &&
+                                                           log.include?("play voice -> v.ogg (length unknown") &&
+                                                           !Renpy.voice_muted?(store, "eileen")
+  disk = {}
+  quietly { Renpy.load_persistent(tmp, disk) }
+  more_errors.push "voice mute saved #{disk.inspect}" unless disk["persistent._voice_mute"] == []
+  # The built-in title (no main_menu screen) has a Preferences row.
+  title = nil
+  quietly { title = RenpyVN::MenuScene.new(proj, ->(_l) {}, -> {}, ->(_s) {}) }
+  scene = title
+  log = [RGSS::Input::DOWN, RGSS::Input::DOWN, RGSS::Input::DOWN, RGSS::Input::C].map { |k| press.call(k) }.join
+  more_errors.push "title prefs #{log.inspect}" unless log.include?("[RENPY-PREFS] open (built-in screen)")
+  log = press.call(RGSS::Input::B)
+  more_errors.push "title prefs close #{log.inspect}" unless log.include?("[RENPY-PREFS] closed")
+  RGSS::Input.mouse_down = false
+  RGSS::Input.mouse_x = 0
+  RGSS::Input.mouse_y = 0
+  RenpyVN::Pointer.poll
+  if more_errors.empty?
+    puts "== more preferences"
+    puts "  ok: bar drag, mutes, rollback side, wait for voice, voice sustain, voice actions, title Preferences"
+  else
+    more_errors.each { |m| warn "  FAIL #{m}" }
     exit 1
   end
 end

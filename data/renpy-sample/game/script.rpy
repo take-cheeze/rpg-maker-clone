@@ -181,6 +181,10 @@ label start:
     e "A voiced line."
     voice sustain
     e "The voice carries on."
+    call screen voice_prefs
+    $ preferences.transitions = 0
+    scene bg room with dissolve
+    $ preferences.transitions = 2
     stop music fadeout 1.0
     scene bg black with wipeleft
     scene bg room with pixellate
