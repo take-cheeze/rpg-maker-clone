@@ -505,6 +505,10 @@ module RGSS
   class Rect < Stub; end
   class Color < Stub; end
   class Font < Stub
+    class << self
+      attr_accessor :default_path
+    end
+
     def self.default_size
       22
     end
@@ -641,7 +645,7 @@ Dir.mktmpdir do |tmp|
   restored = nil
   quietly { restored = RenpyVN::PlayScene.new(proj, proj.stmts, 0, -> {}, st) }
   got = restored.instance_variable_get(:@store)
-  want_store = { "max" => 3, "cap" => 7, "n" => 3, "tag" => "c", "log" => [7], "bonus" => 10 }
+  want_store = { "config.overlay_screens" => [], "max" => 3, "cap" => 7, "n" => 3, "tag" => "c", "log" => [7], "bonus" => 10 }
   flow_errors.push "restored store #{got.inspect}" unless got == want_store
   if flow_errors.empty?
     puts "== interpreter flow"
@@ -1939,7 +1943,7 @@ frame = ask.root.children[0]
 vbox = frame.children[0]
 screen_errors.push "ask tree" unless frame.kind == :frame && frame.props == { "xalign" => "0.25" } &&
                                     vbox.kind == :vbox &&
-                                    vbox.children.map(&:kind) == %i[text textbutton textbutton if else null textbutton]
+                                    vbox.children.map(&:kind) == %i[label textbutton textbutton if else null textbutton]
 nav = sc.screens["navigation"].root.children[0]
 screen_errors.push "nav props #{nav.props.inspect}" unless nav.props == { "xpos" => "60", "yalign" => "0.5", "spacing" => "10" }
 screen_errors.push "nav button" unless nav.children[0].arg == '_("Start")' && nav.children[0].props["action"] == "Start()"
@@ -2381,26 +2385,180 @@ log = quietly do
 end
 style_errors.push "template title not started #{log.inspect}" unless started &&
                                                                   log.include?("[RENPY-SCREEN] main_menu: the game's screen is the title")
-# Played from a copy: the run autosaves into the project's save/.
+# The quick menu: an hbox centred on the bottom edge, each button padded by
+# gui.quick_button_borders (10, 4, 10, 0) around its text.
+got = tlay.call("quick_menu", tstore, [])
+want = [["Back", 360, 60], ["History", 420, 90], ["Skip", 510, 60], ["Auto", 570, 60], ["Save", 630, 60],
+        ["Q.Save", 690, 80], ["Q.Load", 770, 80], ["Prefs", 850, 70]].map do |t, x, w|
+  [:button, x, 688, w, 32, t]
+end
+style_errors.push "template quick_menu #{got.inspect}" unless got.map { |g| g[0, 6] } == want
+# Labels, bars, sliders, scrollbars and inputs take the template's styles.
+wsrc = <<~RPY
+  screen widgets():
+      vbox:
+          label "Settings"
+          bar value StaticValue(3, 10) xsize 200
+          bar value VariableValue("vol", 10) xsize 200
+          vbar value StaticValue(1, 2) ysize 100
+          vscrollbar value StaticValue(0, 1) ysize 100
+          viewport:
+              xysize (100, 50)
+              scrollbars "vertical"
+              vbox:
+                  text "a"
+                  text "b"
+                  text "c"
+          input default "Pat"
+RPY
+wscreens = Renpy::Script.parse(wsrc).screens
+witems = nil
+quietly do
+  wctx = LAYOUT_CTX.merge(store: tstore.merge("vol" => 5), screens: wscreens, timers: [], keys: [],
+                          styles: tpl.styles, image: ->(_n) { nil })
+  wscope = Renpy::ScreenScope.new({}, wctx[:store], wctx[:store])
+  witems = Renpy.screen_layout(wscreens["widgets"], wscope, wctx, 1280, 720)
+end
+got = witems.map { |it| [it.kind, it.x, it.y, it.w, it.h] }
+style_errors.push "template widgets #{got.inspect}" unless
+  got == [[:text, 0, 0, 80, 28], [:bar, 0, 28, 200, 38], [:bar, 0, 66, 200, 38], [:bar, 0, 104, 38, 100],
+          [:bar, 0, 204, 18, 100], [:viewport, 0, 304, 100, 50], [:text, 0, 304, 10, 28], [:text, 0, 332, 10, 28],
+          [:text, 0, 360, 10, 28], [:button, 0, 354, 40, 28]]
+label_it, bar_it, slider_it, vbar_it, vsb_it, vp_it = witems
+style_errors.push "template label text #{label_it.props.inspect}" unless
+  label_it.props["size"] == "gui.label_text_size" && label_it.props["color"] == "gui.accent_color"
+style_errors.push "template bar style #{bar_it.props.inspect}" unless
+  bar_it.props["left_bar"].start_with?('Frame("gui/bar/left.png"') &&
+  slider_it.props["thumb"] == '"gui/slider/horizontal_[prefix_]thumb.png"' &&
+  vbar_it.props["bottom_bar"].start_with?('Frame("gui/bar/bottom.png"') &&
+  vsb_it.props["base_bar"].start_with?('Frame("gui/scrollbar/vertical_[prefix_]bar.png"') &&
+  vp_it.props["vscrollbar_thumb"].start_with?('Frame("gui/scrollbar/vertical_[prefix_]thumb.png"') &&
+  witems[9].props["color"] == "gui.accent_color"
+# Drawn, each takes its style's images (idle_ for the unselected).
+wlog = quietly do
+  view = RenpyVN::ScreenView.new(tpl, wscreens["widgets"], tstore.merge("vol" => 5), false)
+  loaded = view.instance_variable_get(:@images).keys.sort
+  want_imgs = ["gui/bar/bottom.png", "gui/bar/left.png", "gui/bar/right.png", "gui/bar/top.png",
+               "gui/scrollbar/vertical_idle_bar.png", "gui/scrollbar/vertical_idle_thumb.png",
+               "gui/slider/horizontal_idle_bar.png", "gui/slider/horizontal_idle_thumb.png"]
+  style_errors.push "template widget images #{loaded.inspect}" unless loaded == want_imgs
+end
+style_errors.push "template widget styles #{wlog.inspect}" unless
+  wlog.include?("[RENPY-STYLE] widgets: styles bar, default, input, label_text, slider, vbar, vscrollbar")
+# An Image() background keeps its size, placed by its own align.
+spec = Renpy.style_background('Image("gui/textbox.png", xalign=0.5, yalign=1.0)', {}, "idle_")
+style_errors.push "Image() spec #{spec.inspect}" unless spec == [:file, "gui/textbox.png", [0.5, 1.0]]
+canvas = Class.new do
+  attr_reader :calls
+
+  def initialize
+    @calls = []
+  end
+
+  def blt(x, y, _b, _r)
+    @calls.push([:blt, x, y])
+  end
+end.new
+img = Struct.new(:width, :height).new(1000, 100)
+RenpyVN.paint(canvas, spec, 0, 535, 1280, 185, ->(_n) { img })
+style_errors.push "Image() placed #{canvas.calls.inspect}" unless canvas.calls == [[:blt, 140, 620]]
+# size_group: the narrower button is widened to its group's widest.
+gsc = Renpy::Script.parse(<<~RPY).screens["g"]
+  screen g():
+      vbox:
+          textbutton "ab" action Return(1) size_group "n"
+          textbutton "abcdef" action Return(2) size_group "n"
+RPY
+got = nil
+quietly do
+  gstore = {}
+  gctx = LAYOUT_CTX.merge(store: gstore, screens: { "g" => gsc }, timers: [], keys: [])
+  got = Renpy.screen_layout(gsc, Renpy::ScreenScope.new({}, gstore, gstore), gctx, 1280, 720).map(&:w)
+end
+style_errors.push "size_group #{got.inspect}" unless got == [76, 76]
+style_errors.push "outlines" unless Renpy.style_outline([[2, "#000", 0, 0]]) == [0, 0, 0, 255] &&
+                                    Renpy.style_outline([]) == false && Renpy.style_outline(nil).nil?
+# Played from a copy: the run autosaves into the project's save/. Text is
+# 10 px a character, and every draw_text is recorded.
 log = nil
+draws = []
+# The stub Window's contents is the window itself.
+[RGSS::Bitmap, RGSS::Window].each do |k|
+  k.class_eval do
+    define_method(:text_size) { |s| Struct.new(:width, :height).new(s.to_s.size * 10, 28) }
+    define_method(:draw_text) { |*a| draws.push([k == RGSS::Window ? :say : :screen] + a) }
+  end
+end
+press = lambda do |scene, k|
+  RGSS::Input.key = k
+  scene.update
+  RGSS::Input.key = nil
+end
+click = lambda do |scene, x, y|
+  RGSS::Input.mouse_x = x
+  RGSS::Input.mouse_y = y
+  RGSS::Input.mouse_down = true
+  RenpyVN::Pointer.poll
+  scene.update
+  RGSS::Input.mouse_down = false
+  RenpyVN::Pointer.poll
+end
+said = nil
 Dir.mktmpdir do |tmp|
   FileUtils.cp_r(File.join(TEMPLATE_DIR, "game"), tmp)
   play = Renpy::Project.new(tmp)
   log = quietly do
     scene = RenpyVN::PlayScene.new(play, play.stmts, play.labels["start"], -> {})
+    scene.update
+    said = draws.select { |d| d[0] == :say }
+    draws.clear
+    press.call(scene, RGSS::Input::C)
+    said.concat(draws.select { |d| d[0] == :say })
+    # Quick menu: Q.Save, Skip on and off, Auto, Back (rollback), Q.Load,
+    # History, then Prefs, which this backend does not run.
+    click.call(scene, 730, 700)
+    click.call(scene, 530, 700)
+    click.call(scene, 530, 700)
+    click.call(scene, 600, 700)
+    click.call(scene, 600, 700)
+    click.call(scene, 380, 700)
+    click.call(scene, 810, 700)
+    click.call(scene, 450, 700)
+    press.call(scene, RGSS::Input::B)
+    click.call(scene, 660, 700)
+    press.call(scene, RGSS::Input::B)
+    click.call(scene, 890, 700)
     [RGSS::Input::C, RGSS::Input::DOWN, RGSS::Input::C, RGSS::Input::C].each do |k|
-      RGSS::Input.key = k
-      scene.update
-      RGSS::Input.key = nil
+      press.call(scene, k)
     end
   end
 end
-["[RENPY-SCREEN] say: window 0,535 1280x185 from the game's screen",
+[RGSS::Bitmap, RGSS::Window].each do |k|
+  k.class_eval do
+    remove_method :text_size
+    remove_method :draw_text
+  end
+end
+# Eileen's name in the namebox at gui.name_xpos plus its 5 px border, the
+# line at gui.dialogue_xpos/ypos; both relative to the say box's top-left
+# (0, 535). The narrated line wraps at gui.dialogue_width.
+want_draws = [[245, 5, 62, 36, "Eileen", 0], [268, 50, 744, 28, "The template's say screen draws this."],
+              [268, 50, 744, 28, "A narrated line long enough that the template's dialogue width has to wrap "],
+              [268, 78, 744, 28, "it onto a second row of the box."]].map { |d| [:say] + d }
+style_errors.push "template say draws #{said.inspect}" unless said == want_draws
+["[RENPY-SCREEN] say: window 0,535 1280x185, dialogue at 268,585 744 wide, 4 rows, from the game's screen",
+ "[RENPY-SCREEN] overlay quick_menu: 7 buttons run here",
+ "[RENPY-SCREEN] quick_menu: action ShowMenu('preferences'): not supported here; button off",
+ "[RENPY-STYLE] font DejaVuSans.ttf: not in game/; default font",
+ "[RENPY-SCREEN] quick_menu pick \"Q.Save\"", "[RENPY-SAVE] slot=5 pc=",
+ "[RENPY-SKIP] on", "[RENPY-SKIP] off", "[RENPY-AUTO] on", "[RENPY-AUTO] off",
+ "[RENPY-ROLLBACK] pc=", "[RENPY-LOAD] slot=5 pc=", "[RENPY-HISTORY]",
  "[RENPY-SCREEN] choice: 2 options through the game's screen",
  "[RENPY-STYLE] choice: styles choice_button, choice_button_text, choice_vbox",
  "[RENPY-DIALOGUE] Eileen: Right it is."].each do |want_line|
   style_errors.push "template play log lacks #{want_line}" unless log.include?(want_line)
 end
+style_errors.push "Prefs ran #{log.inspect}" if log.include?("pick \"Prefs\"")
 if style_errors.empty?
   puts "== styles"
   puts "  ok: style statements, inheritance, gui properties; the template's say/choice/main_menu at its geometry"

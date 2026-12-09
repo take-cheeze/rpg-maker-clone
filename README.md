@@ -967,11 +967,17 @@
   The game's own `main_menu` (`Start()`/`Start("label")`, `ShowMenu("load")`,
   `Continue()`/`FileLoad(slot)`, `Quit()`) and
   `choice` screens replace the built-in title and menu window when every
-  statement in them is supported; a `say` screen only moves and sizes the
-  built-in dialogue window. `style` statements (`is` inheritance,
-  `style_prefix`, `style "name"`, `properties gui.*_properties(...)`) and
-  `define gui.*` values place them, so the standard project template's
-  screens work; `Frame` backgrounds are 9-sliced, fonts are not loaded.
+  statement in them is supported; a `say` screen whose `what` text is placed
+  draws the window background, namebox and name, and the dialogue at its
+  own places (otherwise it only moves and sizes the built-in window).
+  `style` statements (`is` inheritance, `style_prefix`, `style "name"`,
+  `properties gui.*_properties(...)`) and `define gui.*` values place them
+  and style labels, bars/sliders, scrollbars and inputs, so the standard
+  project template's screens work; `Frame` backgrounds are 9-sliced,
+  `Image()` ones keep their size. `font`, `gui.text_font` and `{font=}` load
+  a TTF from `game/`. `config.overlay_screens` (the template's
+  `quick_menu`) show with the say window; their Back, History, Skip, Auto,
+  Save, Q.Save and Q.Load buttons work with the mouse.
 - Labels take parameters (`label greet(name, polite=True):`, bound for the
   call and restored at its return, also after a rollback or a load); `call`/`jump expression`, `call ... from`,
   menu captions and `menu name:` work. `translate` blocks for other languages

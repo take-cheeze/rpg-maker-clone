@@ -180,9 +180,11 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: input: no text entry on this backend; shows "Player"' || { echo "boot_check: screen input not drawn; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: at fade_in: animated ATL; drawn at its end' || { echo "boot_check: screen at transform not applied; full output:"; echo "$OUT"; exit 1; }
   # The bed's own choice and say screens: the menu draws through the
-  # former, the dialogue window takes its place and size from the latter.
+  # former, the dialogue is drawn at the latter's window, namebox and
+  # say_dialogue places; the quick menu overlay runs all but Prefs.
   echo "$OUT" | grep -qF "[RENPY-SCREEN] choice: 2 options through the game's screen" || { echo "boot_check: choice screen not used; full output:"; echo "$OUT"; exit 1; }
-  echo "$OUT" | grep -qF "[RENPY-SCREEN] say: window 40,520 1200x200 from the game's screen" || { echo "boot_check: say screen not used; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF "[RENPY-SCREEN] say: window 40,520 1200x200, dialogue at 64,572 1150 wide, 5 rows, from the game's screen" || { echo "boot_check: say screen not used; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF "[RENPY-SCREEN] overlay quick_menu: 4 buttons run here" || { echo "boot_check: quick menu overlay not shown; full output:"; echo "$OUT"; exit 1; }
   # Both place their window and box through `style` statements and gui.* defines.
   echo "$OUT" | grep -qF "[RENPY-STYLE] choice: styles choice_button_text, choice_vbox" || { echo "boot_check: choice styles not applied; full output:"; echo "$OUT"; exit 1; }
   # Script features: a Solid background, a parameterised call whose binding

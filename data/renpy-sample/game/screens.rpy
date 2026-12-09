@@ -60,7 +60,41 @@ screen say(who, what):
     style_prefix "say"
     window:
         id "window"
+        if who is not None:
+            window:
+                id "namebox"
+                style "namebox"
+                text who id "who"
         text what id "what"
+
+style namebox:
+    xpos 16
+    ypos 8
+    padding (8, 2)
+    background Solid("#00000080")
+
+style say_dialogue:
+    xpos 24
+    ypos 52
+    xsize 1150
+
+# The quick menu over the say window; Prefs has no screen here.
+screen quick_menu():
+    hbox:
+        style_prefix "quick"
+        xalign 0.5
+        yalign 1.0
+        textbutton _("Back") action Rollback()
+        textbutton _("Skip") action Skip()
+        textbutton _("Auto") action Preference("auto-forward", "toggle")
+        textbutton _("Q.Save") action QuickSave()
+        textbutton _("Prefs") action ShowMenu("preferences")
+
+init python:
+    config.overlay_screens.append("quick_menu")
+
+style quick_button_text:
+    size 14
 
 transform fade_in:
     alpha 0.0

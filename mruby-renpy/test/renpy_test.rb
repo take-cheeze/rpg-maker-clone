@@ -1285,3 +1285,36 @@ assert "Renpy compose with wipes and moves, nested multiple, AlphaDissolve" do
   ad = Renpy.transition_spec('AlphaDissolve("ctl.png", delay=1.0, reverse=True)')
   assert_equal ["imagedissolve", 60, '"ctl.png"', true], [ad[:kind], ad[:frames], ad[:mask], ad[:reverse]]
 end
+
+assert "Renpy styles for labels, bars, sliders, scrollbars and size groups" do
+  sc = Renpy::Script.parse("style label_text:\n    size 30\nstyle slider:\n    ysize 20\nstyle vscrollbar:\n    xsize 9\n" \
+                           "screen s():\n    vbox:\n        label \"Hi\" xpadding 4\n" \
+                           "        bar value VariableValue(\"v\", 10)\n        vscrollbar value StaticValue(0, 1)\n" \
+                           "        viewport:\n            ysize 40\n            scrollbars \"vertical\"\n            null\n" \
+                           "        textbutton \"ab\" action Return(1) size_group \"g\"\n" \
+                           "        textbutton \"abcd\" action Return(2) size_group \"g\"\n")
+  ctx = { measure: SCREEN_CTX[:measure], image: SCREEN_CTX[:image], store: {}, screens: sc.screens, timers: [],
+          keys: [], styles: sc.styles }
+  items = Renpy.screen_layout(sc.screens["s"], Renpy::ScreenScope.new({}, {}, {}), ctx, 1280, 720)
+  assert_equal [:text, 4, "30"], [items[0].kind, items[0].x, items[0].props["size"]]
+  assert_equal [:bar, 20, "20"], [items[1].kind, items[1].h, items[1].props["ysize"]]
+  assert_equal [true, 9], [items[2].extra[:vertical], items[2].w]
+  assert_equal "9", items[3].props["vscrollbar_xsize"]
+  assert_equal [items[4].w, items[4].w], [items[4].w, items[5].w]
+  assert_equal %w[label_text slider vscrollbar], ctx[:styles_used].keys.sort
+end
+
+assert "Renpy Image backgrounds, outlines, fonts and overlay screens" do
+  assert_equal [:file, "a.png", [0.5, 1.0]], Renpy.style_background('Image("a.png", xalign=0.5, yalign=1.0)', {}, "idle_")
+  assert_equal [:file, "a.png", [0, 0]], Renpy.style_background('Image("a.png")', {}, "idle_")
+  assert_equal [0, 0, 0, 255], Renpy.style_outline([[2, "#000", 0, 0]])
+  assert_false Renpy.style_outline([])
+  assert_nil Renpy.style_outline(nil)
+  sc = Renpy::Script.parse("init python:\n    config.overlay_screens.append(\"quick_menu\")\nlabel start:\n    return\n")
+  assert_equal ["quick_menu"], Renpy.overlay_screens(sc.stmts)
+  assert_true RenpyVN::PlayScene.quick_runs?("QuickSave()")
+  assert_true RenpyVN::PlayScene.quick_runs?("Preference(\"auto-forward\", \"toggle\")")
+  assert_true RenpyVN::PlayScene.quick_runs?("ShowMenu('history')")
+  assert_false RenpyVN::PlayScene.quick_runs?("ShowMenu('preferences')")
+  assert_equal Renpy::SAVE_SLOTS + 1, Renpy::QUICK_SLOT
+end
