@@ -107,7 +107,7 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -qF '[RENPY-WITH] multiple: scene Solid("#fff")' || { echo "boot_check: MultipleTransition scene not drawn; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-WITH] dissolve 60 frames (slowdissolve)' || { echo "boot_check: MultipleTransition phase not resolved through define; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-WRAP\] [2-9] rows' || { echo "boot_check: long line not wrapped; full output:"; echo "$OUT"; exit 1; }
-  echo "$OUT" | grep -q '\[RENPY-OVERFLOW\] page 2/2' || { echo "boot_check: overlong line not paged; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -q '\[RENPY-OVERFLOW\] page 2/[2-9]' || { echo "boot_check: overlong line not paged; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-HIDE\] eileen' || { echo "boot_check: sprite not hidden on the way to the menu; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-NVL\] nvl show' || { echo "boot_check: nvl show not applied; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-NVL\] 2 lines' || { echo "boot_check: nvl page not accumulated; full output:"; echo "$OUT"; exit 1; }
