@@ -979,8 +979,10 @@
   and the mouse, also in a `show screen` HUD over running dialogue), `button:`
   blocks, `on "show"`/`"hide"` and `at` (static position and alpha; ATL is
   drawn at its end) work, and screen text wraps to its container. `input` and
-  `renpy.input()` take typed text (Backspace, Enter,
-  `length`/`allow`/`exclude`) once the backend delivers it; no backend does yet,
+  `renpy.input()` take typed text (Backspace, Enter, a Left/Right caret,
+  Shift+Enter for `multiline`, `length`/`allow`/`exclude`/`mask`/`pixel_width`,
+  Variable/ScreenVariable/Field/Dict `InputValue`s, `changed`; no Home/End/Delete
+  or clipboard) once the backend delivers it; no backend does yet,
   so `renpy.input()` returns its default, as does the headless choice probe. The mouse
   hovers and clicks screen buttons, menu rows and save slots, and a click
   advances dialogue.

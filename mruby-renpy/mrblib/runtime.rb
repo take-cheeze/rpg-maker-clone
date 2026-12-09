@@ -1107,7 +1107,7 @@ class RenpyVN
     # waits.
     def run_block_lines(lines)
       @py_task = Renpy::PyTask.new(lines, @store, lambda { |text, scope| python_hook(text, scope) },
-                                   lambda { |prompt, entry| open_text_input(prompt, entry) },
+                                   lambda { |prompt, entry, pw| open_text_input(prompt, entry, pw) },
                                    lambda { |ch, args, kw, scope| character_call(ch, args, kw, scope) })
       @py_result = nil
       resume_python

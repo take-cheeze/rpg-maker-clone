@@ -531,6 +531,7 @@ module RGSS
     CTRL = 23
     LEFT = 4
     RIGHT = 6
+    SHIFT = 16
     @mouse_x = 0
     @mouse_y = 0
     @text = ""
@@ -3045,6 +3046,81 @@ if typing_errors.empty?
   puts "  ok: wheel advance/rollback/viewport scroll, shown and called screen inputs, renpy.input entry, probe default"
 else
   typing_errors.each { |m| warn "  FAIL #{m}" }
+  exit 1
+end
+
+# Text entry editing: the caret (Left/Right, a multiline entry's Shift+Enter),
+# FieldInputValue / DictInputValue targets, `changed`, focus by click,
+# returnable, and renpy.input's mask / multiline / copypaste.
+caret_errors = []
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    init python:
+        class Prof:
+            name = "Al"
+        def on_change(s):
+            changes.append(s)
+    default prof = Prof()
+    default changes = []
+    default d = {"k": "v"}
+    screen form():
+        input value FieldInputValue(prof, "name") ypos 100 changed on_change
+        input value DictInputValue(d, "k", returnable=True) ypos 200
+    label start:
+        call screen form
+        $ summary = prof.name + "|" + d["k"] + "|" + ",".join(changes)
+        "[summary] [_return]"
+        $ pw = renpy.input("Pass?", mask="*", multiline=True, copypaste=True)
+        $ pw2 = pw.replace("\\n", "/")
+        "pw [pw2]"
+  RPY
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  frame = lambda do |key: nil, text: "", at: [900, 700], down: false|
+    RGSS::Input.mouse_x, RGSS::Input.mouse_y = at
+    RGSS::Input.mouse_down = down
+    RenpyVN::Pointer.poll
+    RGSS::Input.key = key
+    RGSS::Input.text = text
+    scene.update
+    RGSS::Input.key = nil
+    RGSS::Input.text = ""
+    RGSS::Input.mouse_down = false
+  end
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    frame.call(key: RGSS::Input::LEFT)
+    frame.call(text: "e")
+    frame.call(key: RGSS::Input::RIGHT)
+    frame.call(text: "x")
+    # Focus the dict input by clicking it, then edit and return it.
+    frame.call(at: [1, 205])
+    frame.call(at: [1, 205], down: true)
+    frame.call(text: "\bw\n")
+    frame.call(key: RGSS::Input::C)
+    frame.call(text: "ab")
+    frame.call(key: RGSS::Input::SHIFT, text: "\n")
+    frame.call(text: "c")
+    frame.call(key: RGSS::Input::LEFT)
+    frame.call(text: "d\n")
+  end
+  RGSS::Input.mouse_x = 0
+  RGSS::Input.mouse_y = 0
+  2.times { RenpyVN::Pointer.poll }
+  said = log.lines.grep(/\[RENPY-DIALOGUE\]/).map { |l| l.chomp.sub("[RENPY-DIALOGUE] ", "") }
+  caret_errors.push "caret dialogue #{said.inspect}" unless said == ["Aelx|w|Ael,Aelx w", "pw ab/dc"]
+  ['[RENPY-SCREEN] form: input entered "w"', '[RENPY-INPUT] "Pass?": typing, default ""',
+   "[RENPY-INPUT] #{Renpy::TextEntry::KEYS_NOTE}", "[RENPY-INPUT] renpy.input copypaste: no clipboard; ignored",
+   "[RENPY-INPUT] entered \"ab\\ndc\""].each do |want_line|
+    caret_errors.push "caret log lacks #{want_line}" unless log.include?(want_line)
+  end
+end
+if caret_errors.empty?
+  puts "== text entry caret"
+  puts "  ok: caret keys, Shift+Enter, FieldInputValue/DictInputValue, changed, click focus, returnable, mask"
+else
+  caret_errors.each { |m| warn "  FAIL #{m}" }
   exit 1
 end
 

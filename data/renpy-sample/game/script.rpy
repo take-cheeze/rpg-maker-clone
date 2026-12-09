@@ -34,6 +34,7 @@ image blinker:
 
 default visits = 0
 default gold = 10
+default answers = {"pet": "cat"}
 
 transform slide:
     left
@@ -160,6 +161,7 @@ label start:
     e "Screen returned [_return], mood [mood]."
     hide screen hud
     $ player = renpy.input("Your name?", default="Player", length=8)
+    $ secret = renpy.input("Password?", default="hunter2", mask="*", copypaste=True, pixel_width=200)
     show screen extras
     show layer screens at layer_zoom
     show layer overlay at layer_zoom

@@ -676,6 +676,8 @@ module Renpy
   def self.image_names: (untyped) -> untyped
   def self.image_spec: (untyped, untyped, ?untyped) -> untyped
   def self.image_unsupported: (untyped) -> untyped
+  def self.input_value_get: (untyped, untyped) -> untyped
+  def self.input_value_target: (untyped, untyped, untyped) -> untyped
   def self.int_pair?: (untyped) -> untyped
   def self.interpolate: (untyped, untyped) -> untyped
   def self.layer_holds?: (untyped, untyped) -> untyped
@@ -788,6 +790,7 @@ module Renpy
   def self.screen_size_prop: (untyped, untyped) -> untyped
   def self.screen_styled: (untyped, untyped) -> untyped
   def self.screen_text: (untyped, untyped) -> untyped
+  def self.screen_text_entry: (untyped, untyped, untyped) -> untyped
   def self.screen_tokens: (untyped) -> untyped
   def self.screen_use: (untyped, untyped, untyped, untyped) -> untyped
   def self.screen_uses: (untyped, untyped) -> untyped
@@ -1417,9 +1420,19 @@ class Renpy::Script
 end
 # bc2cpp-native: base_renpy
 class Renpy::TextEntry
+  def caret: () -> untyped
+  def caret=: (untyped) -> untyped
   def done?: () -> untyped
-  def feed: (untyped) -> untyped
-  def initialize: (untyped, untyped, untyped, untyped) -> untyped
+  def feed: (untyped, ?untyped) -> untyped
+  def fit!: (untyped) -> untyped
+  def initialize: (untyped, untyped, untyped, untyped, ?untyped, ?untyped) -> untyped
+  def insert: (untyped) -> untyped
+  def key: (untyped) -> untyped
+  def multiline?: () -> untyped
+  def row_move: (untyped) -> untyped
+  def shown: () -> untyped
+  def shown_before: () -> untyped
+  def shown_of: (untyped) -> untyped
   def takes?: (untyped) -> untyped
   def text: () -> untyped
   def self.chars_of: (untyped) -> untyped
@@ -1463,6 +1476,7 @@ class RenpyVN
   def main_loop: () -> untyped
   def play_title_music: () -> untyped
   def start: () -> untyped
+  def self.caret_keys: (untyped) -> untyped
   def self.game_main_menu: (untyped, untyped, untyped) -> untyped
   def self.paint: (untyped, untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.paint_frame: (untyped, untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
@@ -1585,7 +1599,7 @@ class RenpyVN::PlayScene
   def nvl_menu?: (untyped) -> untyped
   def open_history: () -> untyped
   def open_preferences: () -> untyped
-  def open_text_input: (untyped, untyped) -> untyped
+  def open_text_input: (untyped, untyped, ?untyped) -> untyped
   def outline_font: (untyped, untyped) -> untyped
   def overlay_click: () -> untyped
   def overlay_hover: () -> untyped
@@ -1795,12 +1809,14 @@ class RenpyVN::ScreenView
   def bar_input: () -> untyped
   def bar_key: () -> untyped
   def bar_step: (untyped, ?untyped) -> untyped
+  def caret_keys: (untyped) -> untyped
   def checked?: (untyped) -> untyped
   def container?: (untyped) -> untyped
   def dispose: () -> untyped
   def draw: () -> untyped
   def draw_background: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def draw_bar: (untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
+  def draw_caret: (untyped, untyped, untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
   def draw_element: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def draw_item: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def draw_shown: (untyped, untyped, untyped, untyped, untyped) -> untyped
@@ -1809,11 +1825,14 @@ class RenpyVN::ScreenView
   def draw_vscrollbar: (untyped, untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
   def element_live?: (untyped) -> untyped
   def focus=: (untyped) -> untyped
+  def focus_click: () -> untyped
+  def focused_input: () -> untyped
   def follow_selection: () -> untyped
   def held?: (untyped) -> untyped
   def image: (untyped) -> untyped
   def image_size: (untyped) -> untyped
   def initialize: (untyped, untyped, untyped, untyped, ?untyped, ?untyped) -> untyped
+  def input_set: (untyped, untyped) -> untyped
   def item_align: (untyped) -> untyped
   def item_color: (untyped, untyped) -> untyped
   def item_color_of: (untyped, untyped) -> untyped
