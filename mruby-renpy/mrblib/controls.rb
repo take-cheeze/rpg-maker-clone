@@ -135,7 +135,23 @@ class RenpyVN
       @ctc_view = nil
       @ctc_spr = nil
       @shown_page = nil
+      # Generators outliving their block, rechecked as values drop.
+      @py_heap = Renpy::PyHeap.new(lambda { py_roots })
       init_audio
+    end
+
+    # Every Python value the scene holds: the store (persistent fields
+    # included) and, outside it, the screens' parameters and scopes, a
+    # pending call's arguments, the label scopes calls saved and the
+    # rollback snapshots.
+    def py_roots
+      views = [@screen_call, @choice_view] + @screens_shown.values + (@overlays || [])
+      [@store, views.compact.map { |v| v.py_roots }, @call_args, @call_scopes, @rollback.map { |r| r["vars"] }]
+    end
+
+    # Closes the generators nothing reaches any more (why: logged).
+    def collect_gens(why)
+      @py_heap.collect([], why)
     end
 
     # Called at every say and menu before it shows: the state to come back
@@ -767,13 +783,11 @@ class RenpyVN
         return false
       end
       return open_input_screen(sc, prompt, entry, with_none) unless sc.nil?
-      w = RGSS::Graphics.width * 2 / 3
-      h = ROW_H * (entry.multiline? ? TEXT_INPUT_ROWS + 1 : 2) + 40
-      win = RenpyVN.text_window((RGSS::Graphics.width - w) / 2, (RGSS::Graphics.height - h) / 2, w, h)
+      x, y, w, h = text_input_rect(entry)
+      win = RenpyVN.text_window(x, y, w, h)
       win.z = HISTORY_Z
-      c = win.contents
-      entry.fit!(lambda { |s| s.split("\n").all? { |l| c.text_size(l).width <= pixel_width } }) unless pixel_width.nil?
       @text_input = [prompt, entry, win, with_none]
+      entry.fit!(lambda { |s| text_input_fits?(s, pixel_width) }) unless pixel_width.nil?
       @caret_t = 0
       $stderr.puts "[RENPY-INPUT] #{prompt.inspect}: typing, default #{entry.text.inspect}"
       $stderr.puts "[RENPY-INPUT] #{Renpy::TextEntry::KEYS_NOTE}"
@@ -864,20 +878,49 @@ class RenpyVN
       start_transition("None")
     end
 
+    # renpy.input's box, centered, its rows at the text preferences.
+    def text_input_rect(entry)
+      w = RGSS::Graphics.width * 2 / 3
+      h = row_h * (entry.multiline? ? TEXT_INPUT_ROWS + 1 : 2) + 40
+      [(RGSS::Graphics.width - w) / 2, (RGSS::Graphics.height - h) / 2, w, h]
+    end
+
+    # The pixel_width test, at the font the box draws in.
+    def text_input_fits?(s, pixel_width)
+      c = @text_input[2].contents
+      c.font.size = (RGSS::Font.default_size * Renpy.font_scale(@store)).round
+      s.split("\n").all? { |l| c.text_size(l).width <= pixel_width }
+    end
+
+    def restyle_text_input
+      return if @text_input.nil?
+      win = @text_input[2]
+      x, y, w, h = text_input_rect(@text_input[1])
+      old = win.contents
+      win.x = x
+      win.y = y
+      win.height = h
+      win.contents = RGSS::Bitmap.new(w - 32, h - 32)
+      old.dispose
+      draw_text_input
+    end
+
     def draw_text_input
       prompt, entry, win = @text_input
       c = win.contents
       c.clear
+      rh = row_h
       white = RGSS::Color.new(255, 255, 255, 255)
       c.font.color = white
-      c.draw_text(4, 4, c.width - 8, ROW_H, prompt)
+      c.font.size = (RGSS::Font.default_size * Renpy.font_scale(@store)).round
+      c.draw_text(4, 4, c.width - 8, rh, prompt)
       rows = entry.shown.split("\n", -1)
-      rows.each_with_index { |l, k| c.draw_text(4, 4 + ROW_H * (k + 1), c.width - 8, ROW_H, l) }
+      rows.each_with_index { |l, k| c.draw_text(4, 4 + rh * (k + 1), c.width - 8, rh, l) }
       before = entry.shown_before.split("\n", -1)
       before = [""] if before.empty?
       return unless RenpyVN.caret_shown?(@store, @caret_t)
       x = 4 + c.text_size(before.last).width
-      c.fill_rect(x, 4 + ROW_H * before.size + 4, 2, ROW_H - 8, white)
+      c.fill_rect(x, 4 + rh * before.size + 4, 2, rh - 8, white)
     end
 
     def draw_history
@@ -1203,7 +1246,7 @@ module Renpy
                    end)
     end
     if field == "font_size" || field == "font_line_spacing"
-      $stderr.puts "[RENPY-PREFS] #{field}: dialogue, history and menus use it from the next line"
+      $stderr.puts "[RENPY-PREFS] #{field}: dialogue, history, menus, screens and the input box follow it"
     end
     why = PREF_NOTES[field]
     $stderr.puts "[RENPY-PREFS] #{field}: #{why}; kept" unless why.nil?
@@ -1479,10 +1522,96 @@ class RenpyVN
         $stderr.puts "[RENPY-SKIP] on (Preference \"begin skipping\")"
         return true
       end
+      look = text_look_key
       r = Renpy.apply_preference(@store, @project.dir, name, value)
       @auto_wait = nil
       follow_music_volume if r == "music" || r == "main"
+      restyle_text(look)
       r != false
+    end
+
+    # [font scale, row height]: what "font size" and "font line spacing"
+    # move.
+    def text_look_key
+      [Renpy.font_scale(@store), row_h]
+    end
+
+    # Ren'Py redraws text as soon as either preference changes: the say
+    # screen is laid out again, the line on screen re-wrapped (still typing
+    # on), and the menu, screens and input box follow. look: the key before.
+    def restyle_text(look)
+      return if look == text_look_key
+      unless @say_geo.nil?
+        geo = say_screen_window(@say_geo[:sc])
+        apply_say_geo(geo) if geo.is_a?(Hash)
+      end
+      redraw_line
+      redraw_menu
+      ([@screen_call] + @screens_shown.values + (@overlays || [])).each { |v| v.refresh(@store) unless v.nil? }
+      restyle_text_input
+      $stderr.puts "[RENPY-TEXT] font size #{Renpy.font_scale(@store)}, rows #{row_h} px: redrawn now"
+    end
+
+    # The shown line at the current preferences, on the page it was on.
+    def redraw_line
+      return if @say_ch.nil?
+      if @reveal_mode == :nvl
+        return unless @nvl.visible && !@nvl_lines.empty?
+        return redraw_nvl(nil, false) unless revealing?
+        page = nvl_layout(@nvl.contents, @nvl_lines.last, false)[1]
+      elsif @reveal_mode == :center
+        return unless @center.visible
+        page = wrap_runs(@center.bitmap, @center.bitmap.width - 16, @say_shown)
+      else
+        return unless @say.visible
+        page = say_line_page
+      end
+      return draw_reveal_rows(page, false) unless revealing?
+      @reveal_page = page
+      @reveal_n = -1
+    end
+
+    # show_say's sizing and reveal_stage's paging over again.
+    def say_line_page
+      all = []
+      @say_stages.each { |st| all.concat(st[0]) } unless @say_stages.nil?
+      all = @say_shown if all.empty?
+      rh = row_h
+      color = say_what_color(@say_ch)
+      if @say_geo.nil?
+        who = @say_ch[:name]
+        top = who.nil? || who.empty? ? 8 : rh + 10
+        @say_cap = (RGSS::Graphics.height / 2 - 32 - top - 8) / rh
+        @say_cap = 1 if @say_cap < 1
+        first = Renpy.paginate(wrap_runs(@say.contents, say_wrap_w, all, color), @say_cap)[0]
+        resize_say([@say_h, 32 + top + first.size * rh + 8].max)
+      else
+        @say_cap = @say_geo[:text_h] / rh
+        @say_cap = 1 if @say_cap < 1
+      end
+      pages = Renpy.paginate(wrap_runs(@say.contents, say_wrap_w, @say_shown, color), @say_cap)
+      @say_pages = pages.size > 1 ? pages : nil
+      @say_page = pages.size - 1 if @say_page >= pages.size
+      pages[@say_page]
+    end
+
+    # An open menu at the current preferences: the built-in window resized,
+    # the game's choice screen laid out again.
+    def redraw_menu
+      return if @choices_win.nil?
+      if !@choice_view.nil? && @choices_win.equal?(@choice_view)
+        @choice_view.refresh(@store)
+      else
+        old = @choices_win
+        w = RGSS::Graphics.width
+        @choices_win = if @choice_nvl
+                         nvl_choices_window(@choice_rows.size)
+                       else
+                         RenpyVN.text_window(w / 2 - 200, 120, 400, @choice_rows.size * row_h + 40)
+                       end
+        old.dispose
+      end
+      refresh_choices
     end
 
     # With "rollback side" left or right, a click in that side's

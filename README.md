@@ -918,8 +918,11 @@
   `MainMenu`, `renpy.jump`, rollback and load drop a waiting block, running its
   `finally` blocks and closing the generators it left paused (as CPython
   does: after the `finally` blocks, innermost frame first; a generator a
-  returning call or a finished block drops is closed then, one the store
-  holds, even inside a `zip`/`map`, is kept); exception classes are values (`isinstance(e, ValueError)`). Sets are
+  statement, a returning call or a finished block drops is closed then, one
+  a caught exception's traceback holds when its handler ends; one the store,
+  a screen, a pending call or a rollback step holds, even inside a
+  `zip`/`map`, is kept); `renpy.show_screen`/`hide_screen` work from Python;
+  exception classes are values (`isinstance(e, ValueError)`). Sets are
   lists without duplicates; class instances are saved by class name and
   attributes, shared references and cycles kept (a class gone at load gives
   None, logged). `with` runs only over a class with
@@ -1035,7 +1038,8 @@
   and main volume, rollback side, auto-forward after click, wait for voice,
   voice sustain, begin skipping, emphasize audio (music ducks under a voice),
   show empty window, high contrast text, and font size / line spacing (dialogue,
-  history and menu rows from the next line). Self/clipboard voicing,
+  history, menus, the game's screens and the input box, redrawn at once).
+  Self/clipboard voicing,
   `gl *`, system cursor and the other host settings are kept but have no effect
   (logged); fullscreen, `display` scales and the joystick/renderer/accessibility
   menus are logged as not supported. Bars follow a mouse drag. `SetVoiceMute`,

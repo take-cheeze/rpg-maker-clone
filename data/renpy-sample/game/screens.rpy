@@ -11,6 +11,10 @@ screen hud():
             bar value AnimatedValue(gold, 100, 0.05, 0) xsize 80
             bar value Preference("music volume") xsize 120
 
+# Holds a generator renpy.show_screen handed it (script.rpy keep_gens).
+screen keeper(it):
+    text "Kept" xalign 0.0 yalign 0.0
+
 screen pick_one():
     modal True
     key "K_ESCAPE" action Return(0)

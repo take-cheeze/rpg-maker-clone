@@ -1815,6 +1815,102 @@ Dir.mktmpdir do |tmp|
   end
 end
 
+# Generators the interpreter holds outside the store stay open: a shown or
+# called screen's parameters and item scopes, a pending renpy.call
+# argument, a call's saved label scope, a persistent field and a rollback
+# snapshot. Each closes once the last holder lets go.
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    screen holder(it):
+        text "held"
+    screen lister(gs):
+        for g in gs:
+            text "listed"
+    screen waiter(it):
+        timer 0.05 action SetVariable("cg", None)
+        timer 0.3 action Return()
+    label start:
+        python:
+            trail = []
+            def gen(tag):
+                try:
+                    yield tag
+                    yield tag
+                finally:
+                    trail.append(tag)
+            def mk(tag):
+                g = gen(tag)
+                next(g)
+                return g
+            def show_it():
+                renpy.show_screen("holder", it=mk("shown"))
+            show_it()
+            cg = mk("called")
+        call screen waiter(cg)
+        "one [trail]"
+        hide screen holder
+        "two [trail]"
+        python:
+            box = [mk("listed")]
+        show screen lister(box)
+        python:
+            box.pop()
+        $ nl = len(trail)
+        hide screen lister
+        python:
+            x = mk("saved")
+        call sub(x=1)
+        $ x = None
+        python:
+            persistent.pg = mk("persistent")
+            r = mk("rolled")
+        "three [trail]"
+        $ r = None
+        python:
+            renpy.call("callee", mk("arg"))
+        "four [trail]"
+        return
+    label sub(x):
+        python:
+            y = len(trail)
+        return
+    label callee(a):
+        "callee [trail]"
+        return
+  RPY
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  rt_errors = []
+  said = ->(log) { log.lines.grep(/\[RENPY-DIALOGUE\]/).map { |l| l.chomp.sub("[RENPY-DIALOGUE] ", "") } }
+  log = quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {}) }
+  log += quietly do
+    6.times do
+      40.times { scene.update }
+      RGSS::Input.key = RGSS::Input::C
+      scene.update
+      RGSS::Input.key = nil
+    end
+  end
+  want = ["one ['called']", "two ['called', 'shown']", "three ['called', 'shown', 'listed', 'saved']",
+          "callee ['called', 'shown', 'listed', 'saved']", "four ['called', 'shown', 'listed', 'saved']"]
+  rt_errors.push "lines #{said.call(log).inspect}" unless said.call(log) == want
+  st = scene.instance_variable_get(:@store)
+  rt_errors.push "held while hidden #{[st['nl'], st['y']].inspect}" unless st["nl"] == 2 && st["y"] == 3
+  rt_errors.push "persistent generator closed" unless st["persistent.pg"].is_a?(Renpy::PyGen) && !st["persistent.pg"].done
+  rt_errors.push "closing log #{log.inspect}" unless log.include?("[RENPY-PY] closing called screen's generator gen()") &&
+                                                     log.include?("[RENPY-PY] closing hidden screen's generator gen()") &&
+                                                     log.include?("[RENPY-PY] closing dropped generator gen()")
+  rt_errors.push "show_screen #{log.inspect}" if log.include?("not supported")
+  if rt_errors.empty?
+    puts "== generators held by the interpreter"
+    puts "  ok: screens (arguments, item scopes, called), renpy.call arguments, saved label scopes, persistent, rollback"
+  else
+    rt_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
 # Characters as values: made in Python, held in store variables (say
 # statements speak as them), dynamic and [var] names, attributes and
 # equality, kept by rollback and saved by reference; renpy.call from a
@@ -1829,6 +1925,7 @@ Dir.mktmpdir do |tmp|
     default pname = "Pat"
     label start:
         $ guest = Character("Guest", kind=e, who_color="#ffd080", what_prefix="<", what_suffix=">", ctc="arrow")
+        $ guest2 = guest
         $ who = e
         $ late = NVLCharacter("Nina")
         $ title = "Mr. X"
@@ -1880,10 +1977,11 @@ Dir.mktmpdir do |tmp|
   ch_errors.push "not saved #{log.inspect}" if log.include?("not saved") || log.include?("not supported")
   save = File.read(Renpy.slot_path(tmp, Renpy::AUTO_SLOT))
   ch_errors.push "saved #{save.inspect}" unless save.include?("var=who:__pyref__('character', 'e')") &&
-                                                save.include?("var=guest:__pyref__('character', 'Character', {")
+                                                save.match?(/var=guest:__ref__\((\d+), __pyref__\('character', 'Character', \{.*var=guest2:__ref__\(\1\)\n/m)
   log = quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, 0, -> {}, Renpy.parse_save(tmp, Renpy::AUTO_SLOT)) }
   st = scene.instance_variable_get(:@store)
-  ch_errors.push "loaded #{log.inspect}" unless st["who"].equal?(st["e"]) && st["guest"].spec[:color] == "#ffd080" &&
+  ch_errors.push "loaded #{log.inspect}" unless st["who"].equal?(st["e"]) && st["guest2"].equal?(st["guest"]) &&
+                                                st["guest"].spec[:color] == "#ffd080" &&
                                                 st["guest"].spec[:what_prefix] == "<" && st["late"].spec[:kind] == "nvl" &&
                                                 !log.include?("[RENPY] load")
   if ch_errors.empty?
@@ -3486,7 +3584,11 @@ Dir.mktmpdir do |tmp|
     ys = row_ys.call
     font_errors.push "rows at 1.0 #{ys.inspect}" unless ys.size > 1 && ys.each_cons(2).all? { |a, b| b - a == 28 }
     scene.send(:change_preference, "font size", 1.5)
+    calls.clear
     scene.send(:change_preference, "font line spacing", 1.2)
+    # The line on screen is drawn again at once.
+    ys = row_ys.call
+    font_errors.push "redrawn at 1.5x1.2 #{ys.inspect}" unless ys.size > 1 && ys.each_cons(2).all? { |a, b| b - a == 50 }
     calls.clear
     RGSS::Input.key = RGSS::Input::C
     scene.update
@@ -3514,11 +3616,12 @@ Dir.mktmpdir do |tmp|
   RGSS::Window.class_eval { remove_method :width }
   font_errors.push "blink redraws #{blinks.inspect}" unless blinks == [[60, 0], [90, 1]]
   font_errors.push "font log #{log.inspect}" unless
-    log.include?("[RENPY-PREFS] font_size: dialogue, history and menus use it from the next line")
+    log.include?("[RENPY-PREFS] font_size: dialogue, history, menus, screens and the input box follow it") &&
+    log.include?("[RENPY-TEXT] font size 1.5, rows 50 px: redrawn now")
 end
 if font_errors.empty?
   puts "== font size and caret blink"
-  puts "  ok: scaled dialogue rows, caret blink on the focused input only"
+  puts "  ok: scaled dialogue rows, redrawn as the preference changes, caret blink on the focused input only"
 else
   font_errors.each { |m| warn "  FAIL #{m}" }
   exit 1
@@ -3780,6 +3883,77 @@ else
   exit 1
 end
 
+
+# The font preferences on the game's own say and choice screens and on
+# renpy.input's box, each redrawn the moment the preference changes.
+font_errors = []
+Dir.mktmpdir do |tmp|
+  FileUtils.cp_r(File.join(TEMPLATE_DIR, "game"), tmp)
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    define e = Character("Eileen")
+    label start:
+        e "Before the change."
+        menu:
+            "Left":
+                pass
+            "Right":
+                pass
+        python:
+            name = renpy.input("Name?")
+        "done"
+  RPY
+  proj = Renpy::Project.new(tmp)
+  fdraws = []
+  [RGSS::Bitmap, RGSS::Window].each do |k|
+    k.class_eval do
+      define_method(:text_size) { |s| Struct.new(:width, :height).new(s.to_s.size * 10, 28) }
+      define_method(:draw_text) { |*a| fdraws.push([k == RGSS::Window ? :say : :screen] + a) }
+    end
+  end
+  heights = lambda do |sc|
+    sc.instance_variable_get(:@choice_view).items.select { |it| it.kind == :button }.map(&:h)
+  end
+  got = {}
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    scene.update
+    got[:say1] = fdraws.select { |d| d[0] == :say }.map { |d| [d[4], d[5]] }
+    fdraws.clear
+    scene.send(:change_preference, "font size", 1.5)
+    got[:say2] = fdraws.select { |d| d[0] == :say }.map { |d| [d[4], d[5]] }
+    scene.send(:change_preference, "font size", 1.0)
+    press.call(scene, RGSS::Input::C)
+    got[:menu1] = heights.call(scene)
+    scene.send(:change_preference, "font line spacing", 1.5)
+    got[:menu2] = heights.call(scene)
+    scene.send(:change_preference, "font line spacing", 1.0)
+    press.call(scene, RGSS::Input::C)
+    win = scene.instance_variable_get(:@text_input)
+    got[:input1] = win.nil? ? nil : scene.send(:text_input_rect, win[1])[3]
+    fdraws.clear
+    scene.send(:change_preference, "font size", 1.5)
+    got[:input2] = win.nil? ? nil : scene.send(:text_input_rect, win[1])[3]
+    got[:prompt] = fdraws.select { |d| d[5] == "Name?" }.map { |d| d[4] }
+  end
+  [RGSS::Bitmap, RGSS::Window].each do |k|
+    k.class_eval do
+      remove_method :text_size
+      remove_method :draw_text
+    end
+  end
+  want = { say1: [[36, "Eileen"], [28, "Before the change."]], say2: [[54, "Eileen"], [42, "Before the change."]],
+           menu1: [38, 38], menu2: [52, 52], input1: 96, input2: 124, prompt: [42] }
+  font_errors.push "game screens at the font preferences #{got.inspect}" unless got == want
+  font_errors.push "restyle log #{log.inspect}" unless log.include?("[RENPY-TEXT] font size 1.5, rows 42 px: redrawn now") &&
+                                                       log.include?("[RENPY-SCREEN] say: window 0,535 1280x185, dialogue at 268,585 744 wide, 3 rows")
+end
+if font_errors.empty?
+  puts "== font preferences on the game's screens"
+  puts "  ok: say and choice screens, renpy.input's box, redrawn as the preference changes"
+else
+  font_errors.each { |m| warn "  FAIL #{m}" }
+  exit 1
+end
 # Preferences (controls.rb): the quick menu's keyboard focus and hover, the
 # built-in screen's toggles and bars, their effect on text speed and audio,
 # persistence past rollback and into a new run, the game menu's row and a
