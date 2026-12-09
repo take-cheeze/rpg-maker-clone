@@ -638,7 +638,12 @@ module Renpy
   def self.call_spec: (untyped, untyped, untyped, untyped) -> untyped
   def self.character_of: (untyped) -> untyped
   def self.choice_items: (untyped) -> untyped
+  def self.clip_old: (untyped, untyped, untyped, untyped, untyped) -> untyped
+  def self.compose_move: (untyped) -> untyped
+  def self.compose_old_weight: (untyped, untyped) -> untyped
+  def self.compose_spec: (untyped, untyped, untyped, untyped) -> untyped
   def self.crop_frame: (untyped, untyped, untyped, untyped) -> untyped
+  def self.defined_transition: (untyped, untyped) -> untyped
   def self.describe_image: (untyped) -> untyped
   def self.displayable_spec: (untyped, untyped, untyped) -> untyped
   def self.expand_text: (untyped) -> untyped
@@ -649,7 +654,8 @@ module Renpy
   def self.interpolate: (untyped, untyped) -> untyped
   def self.literal_of: (untyped) -> untyped
   def self.load_persistent: (untyped, untyped) -> untyped
-  def self.motion_spec: (untyped) -> untyped
+  def self.motion_spec: (untyped, ?untyped) -> untyped
+  def self.multiple_spec: (untyped, untyped) -> untyped
   def self.norm_args: (untyped) -> untyped
   def self.nvl_page_start: (untyped, untyped) -> untyped
   def self.offscreen: (untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
@@ -658,7 +664,9 @@ module Renpy
   def self.parse_screen: (untyped, untyped, untyped, ?untyped) -> untyped
   def self.persistent_lines: (untyped) -> untyped
   def self.persistent_path: (untyped) -> untyped
+  def self.pixellate_block: (untyped, untyped, untyped) -> untyped
   def self.place: (untyped, untyped, untyped, untyped, untyped) -> untyped
+  def self.progress: (untyped, untyped) -> untyped
   def self.punch_offset: (untyped) -> untyped
   def self.resolve_image: (untyped, untyped) -> untyped
   def self.reveal_rows: (untyped, untyped, untyped) -> untyped
@@ -698,6 +706,7 @@ module Renpy
   def self.screen_uses: (untyped, untyped) -> untyped
   def self.show_at: (untyped) -> untyped
   def self.show_parts: (untyped) -> untyped
+  def self.side_old_weight: (untyped, untyped, untyped) -> untyped
   def self.slot_label: (untyped, untyped) -> untyped
   def self.slot_path: (untyped, untyped) -> untyped
   def self.slot_var?: (untyped, untyped) -> untyped
@@ -709,8 +718,9 @@ module Renpy
   def self.text_stages: (untyped) -> untyped
   def self.title_store: (untyped) -> untyped
   def self.transition_args: (untyped) -> untyped
+  def self.transition_call: (untyped) -> untyped
   def self.transition_frames: (untyped) -> untyped
-  def self.transition_spec: (untyped) -> untyped
+  def self.transition_spec: (untyped, ?untyped) -> untyped
   def self.transition_total: (untyped) -> untyped
   def self.translate_skip: (untyped, untyped) -> untyped
   def self.unquote: (untyped) -> untyped
@@ -1162,14 +1172,17 @@ class RenpyVN::PlayScene
   def clear_shown: () -> untyped
   def collect_choices: (untyped) -> untyped
   def confirm_say: () -> untyped
+  def cover_bitmap: (untyped) -> untyped
   def done?: () -> untyped
   def draw_history: () -> untyped
   def draw_motion: () -> untyped
+  def draw_moves: (untyped, untyped, untyped) -> untyped
   def draw_reveal: () -> untyped
   def draw_rows: (untyped, untyped, untyped, untyped, untyped, ?untyped) -> untyped
   def draw_say_page: (untyped, ?untyped) -> untyped
   def draw_side: (untyped) -> untyped
   def draw_transition: () -> untyped
+  def end_sequence: () -> untyped
   def eval_args: (untyped) -> untyped
   def extend_say: (untyped) -> untyped
   def finish_motion: (untyped) -> untyped
@@ -1188,12 +1201,16 @@ class RenpyVN::PlayScene
   def init_python?: (untyped) -> untyped
   def init_store: () -> untyped
   def initialize: (untyped, untyped, untyped, untyped, ?untyped) -> untyped
+  def inverted_mask: (untyped) -> untyped
   def label_of: (untyped) -> untyped
   def layout_tagged: (untyped, untyped, untyped, untyped, ?untyped) -> untyped
   def leave: (untyped, untyped) -> untyped
+  def live_slide?: (untyped) -> untyped
   def load_rel: (untyped) -> untyped
+  def motion_what: (untyped) -> untyped
   def move_ends: (untyped) -> untyped
   def next_pc: (untyped) -> untyped
+  def next_phase: (untyped) -> untyped
   def next_stage: () -> untyped
   def nowait_due?: () -> untyped
   def nvl_add: (untyped) -> untyped
@@ -1229,13 +1246,17 @@ class RenpyVN::PlayScene
   def run_audio: (untyped, untyped, untyped) -> untyped
   def run_if: (untyped) -> untyped
   def run_pause: (untyped, untyped) -> untyped
+  def run_phase: (untyped) -> untyped
   def run_python: (untyped) -> untyped
   def run_screen_action: (untyped, untyped, untyped, untyped) -> untyped
   def run_screen_item: (untyped, untyped) -> untyped
+  def run_transition: (untyped, untyped) -> untyped
+  def run_transition_call: (untyped) -> untyped
   def save_state: (?untyped) -> untyped
   def say_screen_window: (untyped) -> untyped
   def scope_entries: () -> untyped
   def set_background: (untyped) -> untyped
+  def set_cover: (untyped) -> untyped
   def show_caption: (untyped) -> untyped
   def show_centered: (untyped) -> untyped
   def show_choices: (untyped) -> untyped
@@ -1243,10 +1264,14 @@ class RenpyVN::PlayScene
   def show_say: (untyped, untyped, ?untyped, ?untyped) -> untyped
   def show_screen: (untyped, ?untyped) -> untyped
   def show_sprite: (untyped, ?untyped) -> untyped
+  def side_name: (untyped) -> untyped
   def snap_old: () -> untyped
   def speaker_of: (untyped) -> untyped
   def sprite_snapshot: () -> untyped
   def start_motion: (untyped, untyped, untyped, untyped) -> untyped
+  def start_queued_transition: () -> untyped
+  def start_sequence: (untyped, untyped, untyped) -> untyped
+  def start_stills: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def start_transition: (untyped) -> untyped
   def step: () -> untyped
   def still: (untyped, untyped) -> untyped
@@ -1256,6 +1281,7 @@ class RenpyVN::PlayScene
   def tick_screens: () -> untyped
   def transition_ahead?: (untyped) -> untyped
   def transition_for: (untyped) -> untyped
+  def transition_mask: (untyped) -> untyped
   def type_runs: (untyped) -> untyped
   def update: () -> untyped
   def update_choices: () -> untyped

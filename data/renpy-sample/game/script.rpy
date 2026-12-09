@@ -5,6 +5,7 @@ define config.screen_height = 720
 define e = Character("Eileen", color="#c8ffc8", image="eileen")
 define s = Character("Sam", kind=nvl, color="#ffc8c8")
 define max_visits = 3
+define slowdissolve = Dissolve(1.0)
 
 image bg black = Solid("#000")
 image side eileen = Transform("images/eileen happy.png", zoom=2.0)
@@ -80,6 +81,8 @@ label start:
     play sound audio/beep.wav
     stop sound
     scene bg black with wipeleft
+    scene bg room with pixellate
+    scene bg black with MultipleTransition([False, slowdissolve, Solid("#fff"), Pixellate(0.5, 3), True])
     call greet("Eileen")
     $ visits += 1
     while visits < max_visits:

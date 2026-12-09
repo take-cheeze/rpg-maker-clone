@@ -1156,12 +1156,12 @@ mot_errors = []
   "CropMove(1.0)" => { kind: "crop", frames: 60, mode: "slideright" },
   "pushup" => { kind: "crop", frames: 60, mode: "pushup" },
   "vpunch" => { kind: "punch", frames: 17, axis: "y" },
-  "pixellate" => { kind: "dissolve", frames: 60, approx: "Pixellate approximated as a dissolve" },
+  "pixellate" => { kind: "pixellate", frames: 60, steps: 5 },
   "ComposeTransition(dissolve, before=x)" => { kind: "dissolve", frames: 30,
                                                approx: "ComposeTransition: before/after not applied" },
   'MultipleTransition([False, dissolve, "bg", wipeleft, True])' =>
-    { kind: "crop", frames: 60, mode: "wipeleft",
-      approx: "MultipleTransition: intermediate scenes skipped; last transition only" },
+    { kind: "multiple", frames: 90, phases: [[{ kind: "dissolve", frames: 30 }, '"bg"', "dissolve"],
+                                             [{ kind: "crop", frames: 60, mode: "wipeleft" }, "True", "wipeleft"]] },
   'CropMove(1.0, "bogus")' => nil, "MoveTransition(t)" => nil }.each do |src, want|
   got = Renpy.transition_spec(src)
   mot_errors.push "transition_spec #{src.inspect}: #{got.inspect}" unless got == want
@@ -1239,6 +1239,116 @@ if mot_errors.empty?
   puts "  ok: MoveTransition/CropMove/PushMove/punch specs, still placement, sprites slid, confirm skips"
 else
   mot_errors.each { |m| warn "  FAIL #{m}" }
+  exit 1
+end
+
+# Pixellate, ImageDissolve, ComposeTransition, MultipleTransition through
+# `define`d names, and renpy.transition/with_statement from Python.
+more_errors = []
+defs = { "slow" => "Dissolve(0.1)", "slower" => "slow" }
+{ ["Pixellate(0.5, 3)", nil] => { kind: "pixellate", frames: 30, steps: 3 },
+  ['ImageDissolve("m.png", 1.0, 8, reverse=True)', nil] =>
+    { kind: "imagedissolve", frames: 60, mask: '"m.png"', ramp: 8, reverse: true },
+  ["AlphaDissolve(c, 0.5)", nil] => { kind: "dissolve", frames: 30, approx: "AlphaDissolve approximated as a dissolve" },
+  ["slower", defs] => { kind: "dissolve", frames: 6 },
+  ["ComposeTransition(slower, after=moveinright)", defs] =>
+    { kind: "compose", frames: 30, trans: { kind: "dissolve", frames: 6 }, before: nil,
+      after: { kind: "move", frames: 30, warp: "linear", enter: "right", leave: nil } },
+  ["ComposeTransition(wipeleft, before=dissolve)", nil] =>
+    { kind: "crop", frames: 60, mode: "wipeleft", approx: "ComposeTransition: before/after not applied" },
+  ['MultipleTransition([False, slower, Solid("#fff"), nope, True])', defs] =>
+    { kind: "multiple", frames: 6, phases: [[{ kind: "dissolve", frames: 6 }, 'Solid("#fff")', "slower"],
+                                            [{ kind: "none" }, "True", "nope"]] },
+  ["MultipleTransition([False, dissolve])", nil] => nil }.each do |(src, d), want|
+  got = Renpy.transition_spec(src, d)
+  more_errors.push "transition_spec #{src.inspect}: #{got.inspect}" unless got == want
+end
+blocks = [0, 24, 30, 59].map { |f| Renpy.pixellate_block(f, 60, 5) }
+more_errors.push "pixellate_block #{blocks.inspect}" unless blocks == [[false, 2], [false, 32], [true, 32], [true, 2]]
+cmp = { trans: { kind: "dissolve", frames: 30 }, before: nil, after: { kind: "dissolve", frames: 30 } }
+w = [0, 15, 30].map { |f| Renpy.compose_old_weight(cmp, f) }
+more_errors.push "compose_old_weight #{w.inspect}" unless w == [1.0, 0.75, 0.0]
+{ [[0, 0, 0, 0, 100, 40], -50, 0] => [50, 0, 50, 0, 50, 40],
+  [[-50, 0, 0, 0, 100, 40], 50, 0] => [-50, 0, 0, 0, 100, 40],
+  [[0, 0, 0, 0, 100, 40], 0, 10] => [0, 0, 0, 0, 100, 10],
+  [[0, 0, 0, 0, 100, 40], 0, 0] => nil }.each do |(at, nx, ny), want|
+  got = Renpy.clip_old(at, nx, ny, 100, 40)
+  more_errors.push "clip_old #{at.inspect} #{nx},#{ny}: #{got.inspect}" unless got == want
+end
+more_errors.push "transition_call" unless Renpy.transition_call("renpy.transition(dissolve, layer='master')") ==
+                                          ["transition", "dissolve"] && Renpy.transition_call("renpy.pause(1)").nil?
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    define slow = Dissolve(0.1)
+    image a = "a.png"
+    transform spin:
+        linear 1.0 xalign 1.0
+        repeat
+    label start:
+        scene with pixellate
+        "a"
+        scene with MultipleTransition([False, slow, Solid("#fff"), Pixellate(0.1, 2), True])
+        "b"
+        show a with ComposeTransition(dissolve, before=moveoutleft, after=moveinright)
+        "c"
+        with ImageDissolve("mask.png", 0.1, 8)
+        "d"
+        $ renpy.transition(dissolve)
+        "e"
+        show a at left
+        $ renpy.with_statement(move)
+        "f"
+        scene with MultipleTransition([False, slow, "black", slow, True])
+        "g"
+        show a at spin
+        with pushleft
+        "h"
+  RPY
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    6.times do
+      70.times { scene.update }
+      RGSS::Input.key = RGSS::Input::C
+      scene.update
+      RGSS::Input.key = nil
+    end
+    3.times { scene.update }
+    2.times do
+      RGSS::Input.key = RGSS::Input::C
+      scene.update
+      RGSS::Input.key = nil
+    end
+    30.times { scene.update }
+  end
+  want = ["[RENPY-WITH] pixellate 5 steps 60 frames", "[RENPY-WITH] done at 60/60", "[RENPY-DIALOGUE] a",
+          "[RENPY-WITH] multiple 2 phases 12 frames (MultipleTransition([False, slow, Solid(\"#fff\"), Pixellate(0.1, 2), True]))",
+          "[RENPY-WITH] multiple: scene Solid(\"#fff\")", "[RENPY-WITH] dissolve 6 frames (slow)",
+          "[RENPY-WITH] done at 6/6", "[RENPY-WITH] pixellate 2 steps 6 frames (Pixellate(0.1, 2))",
+          "[RENPY-WITH] done at 6/6", "[RENPY-DIALOGUE] b", "[RENPY-MOVE] a 1280,720 -> 640,720",
+          "[RENPY-WITH] compose dissolve before move leave left after move enter right 30 frames " \
+          "(ComposeTransition(dissolve, before=moveoutleft, after=moveinright))",
+          "[RENPY-WITH] done at 30/30", "[RENPY-DIALOGUE] c",
+          "[RENPY-WITH] imagedissolve \"mask.png\" ramp 8 6 frames (ImageDissolve(\"mask.png\", 0.1, 8))",
+          "[RENPY-WITH] done at 6/6", "[RENPY-DIALOGUE] d",
+          "[RENPY-WITH] renpy.transition(dissolve) queued for the next interaction",
+          "[RENPY-DIALOGUE] e", "[RENPY-WITH] dissolve 30 frames", "[RENPY-WITH] done at 30/30",
+          "[RENPY-MOVE] a 640,720 -> 0,720", "[RENPY-WITH] move linear 30 frames", "[RENPY-WITH] done at 30/30",
+          "[RENPY-DIALOGUE] f",
+          "[RENPY-WITH] multiple 2 phases 12 frames (MultipleTransition([False, slow, \"black\", slow, True]))",
+          "[RENPY-WITH] multiple: scene \"black\": no image \"black\"; black", "[RENPY-WITH] dissolve 6 frames (slow)",
+          "[RENPY-WITH] skipped at 4/6", "[RENPY-WITH] multiple: rest skipped", "[RENPY-DIALOGUE] g",
+          "[RENPY-WITH] crop pushleft live layer 60 frames"]
+  got = log.lines.map(&:chomp).select { |l| l.start_with?("[RENPY-WITH]", "[RENPY-DIALOGUE]", "[RENPY-MOVE]") }
+  more_errors.push "run #{got.inspect}" unless got == want
+end
+if more_errors.empty?
+  puts "== pixellate/image dissolve/compose/multiple"
+  puts "  ok: specs through defines, block steps, compose weights, live-slide clip, sequences, renpy.transition"
+else
+  more_errors.each { |m| warn "  FAIL #{m}" }
   exit 1
 end
 

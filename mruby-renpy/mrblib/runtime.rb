@@ -433,6 +433,7 @@ class RenpyVN
 
     def advance
       step until @waiting || @pausing || @choices_win || @trans || done?
+      start_queued_transition
     end
 
     # Dismisses the line and runs on; keep leaves it up ({nw}: the next
@@ -1133,6 +1134,9 @@ class RenpyVN
           if (m = s.text.match(/\Arenpy\.pause\((.*)\)\s*\z/))
             @pc = next_pc(@pc)
             return if run_pause(renpy_pause_arg(m[1]), "renpy.pause(#{m[1]})")
+          elsif (call = Renpy.transition_call(s.text))
+            @pc = next_pc(@pc)
+            return if run_transition_call(call)
           elsif !s.text.end_with?(":")
             run_python([[0, s.text]])
             @pc = next_pc(@pc)
@@ -1235,10 +1239,7 @@ class RenpyVN
     # A `with` name as its blend; a `define`d name (define slow =
     # Dissolve(1.0)) resolves through its right-hand side.
     def transition_for(text)
-      name = text.to_s.strip
-      spec = Renpy.transition_spec(name)
-      spec = Renpy.transition_spec(@project.defines[name]) if spec.nil? && @project.defines.key?(name)
-      spec
+      Renpy.transition_spec(text.to_s.strip, @project.defines)
     end
 
     def blend?(text)
@@ -1258,6 +1259,8 @@ class RenpyVN
       while j < @stmts.size
         s = @stmts[j]
         return blend?(s.text) if s.kind == :with
+        call = s.kind == :python_line ? Renpy.transition_call(s.text) : nil
+        return blend?(call[1]) if !call.nil? && call[0] == "with_statement"
         return false unless %i[scene show hide window].include?(s.kind)
         return false if s.kind != :window && !Renpy.with_clause(s.text).nil?
         j += 1
@@ -1276,7 +1279,10 @@ class RenpyVN
     # the new one; true when one is now running and the step must wait.
     def start_transition(text)
       name = text.to_s.strip
-      spec = transition_for(name)
+      run_transition(name, transition_for(name))
+    end
+
+    def run_transition(name, spec)
       old = @trans_old
       @trans_old = nil
       dissolve = !spec.nil? && spec[:kind] == "dissolve"
@@ -1334,6 +1340,7 @@ class RenpyVN
           spr.dispose
         end
         @trans = nil
+        return if next_phase(skip)
         # advance never calls step once done?, and step is what quits.
         done? ? @on_quit.call : advance
       else

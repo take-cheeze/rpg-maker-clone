@@ -908,8 +908,10 @@
   Ctrl skips (all text, not only seen) and A (C key) toggles auto-forward.
 - `with dissolve` / `fade` / `flash`, `Dissolve(t)` and `Fade(out, hold, in)`
   blend the screen change; `move`/`ease`/`movein*`/`moveout*`, wipes, slides,
-  pushes, irises and `vpunch`/`hpunch` animate it (`pixellate` dissolves).
-  Confirm skips; other transitions cut instantly.
+  pushes, irises, `vpunch`/`hpunch`, `pixellate`, `ImageDissolve`,
+  `ComposeTransition` (move/dissolve sides) and `MultipleTransition` animate
+  it, also from `renpy.transition`/`renpy.with_statement`. Confirm skips;
+  other transitions cut instantly.
 - `pause` / `renpy.pause()` wait for confirm, `pause N` for N seconds (confirm
   skips); `window show/hide/auto` keep or drop the empty say window. In a say
   line `{w}`/`{w=N}` and `{p}` wait mid-line, `{nw}` runs on, `{fast}` skips

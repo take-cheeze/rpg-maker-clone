@@ -460,13 +460,13 @@ module Renpy
   # A `with` expression as the blend to run, frame counts at TRANSITION_FPS:
   # { kind: "dissolve", frames: n } or { kind: "fade", out:, hold:, in:,
   # color: "#rgb" }; { kind: "none" } for None; nil for anything not blended.
-  def self.transition_spec(src)
-    src = src.to_s.strip
+  # defs (Project#defines) resolves `define`d names, nested ones included.
+  def self.transition_spec(src, defs = nil)
+    src = defined_transition(src.to_s.strip, defs)
     return { kind: "none" } if src.empty? || src == "None"
-    src = TRANSITIONS[src] || MORE_TRANSITIONS[src] || src
     m = src.match(/\A(Dissolve|Fade)\s*\((.*)\)\z/m)
     # Moves, wipes, slides and the approximated ones (transition.rb).
-    return motion_spec(src) if m.nil?
+    return motion_spec(src, defs) if m.nil?
     pos = []
     kw = {}
     split_args(m[2]).each do |a|

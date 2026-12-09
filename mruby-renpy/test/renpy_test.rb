@@ -579,11 +579,31 @@ assert "Renpy.transition_spec reads moves, wipes, slides and punches" do
   assert_equal({ kind: "crop", frames: 60, mode: "slideawaydown" }, Renpy.transition_spec("slideawaydown"))
   assert_equal({ kind: "crop", frames: 30, mode: "pushleft" }, Renpy.transition_spec('PushMove(0.5, "pushleft")'))
   assert_equal({ kind: "punch", frames: 17, axis: "x" }, Renpy.transition_spec("hpunch"))
-  assert_equal "dissolve", Renpy.transition_spec("Pixellate(0.5, 4)")[:kind]
+  assert_equal({ kind: "pixellate", frames: 30, steps: 4 }, Renpy.transition_spec("Pixellate(0.5, 4)"))
   assert_nil Renpy.transition_spec('CropMove(1.0, "spin")')
   assert_equal [[0, 0, 0, 0, 100, 30], nil], Renpy.crop_frame("wipeup", 0.25, 100, 40)
   assert_equal [-20, 5], Renpy.offscreen("left", [7, 5], 20, 10, 100, 40)
   assert_equal(-10, Renpy.punch_offset(6))
+end
+
+assert "Renpy pixellate, compose and multiple transitions" do
+  assert_equal [false, 2], Renpy.pixellate_block(0, 30, 3)
+  assert_equal [false, 8], Renpy.pixellate_block(14, 30, 3)
+  assert_equal [true, 8], Renpy.pixellate_block(15, 30, 3)
+  assert_equal [true, 2], Renpy.pixellate_block(29, 30, 3)
+  defs = { "slow" => "Dissolve(1.0)" }
+  multi = Renpy.transition_spec('MultipleTransition([False, slow, "black", pixellate, True])', defs)
+  assert_equal "multiple", multi[:kind]
+  assert_equal 120, multi[:frames]
+  assert_equal ['"black"', "True"], multi[:phases].map { |ph| ph[1] }
+  cmp = Renpy.transition_spec("ComposeTransition(slow, before=moveoutleft, after=moveinright)", defs)
+  assert_equal "compose", cmp[:kind]
+  assert_equal({ kind: "move", frames: 30, warp: "linear", enter: "right", leave: "left" }, Renpy.compose_move(cmp))
+  assert_equal 0.0, Renpy.compose_old_weight(cmp, 10)
+  assert_equal({ kind: "imagedissolve", frames: 30, mask: '"m.png"', ramp: 5, reverse: false },
+               Renpy.transition_spec('ImageDissolve("m.png", 0.5)'))
+  assert_equal ["with_statement", "None"], Renpy.transition_call("renpy.with_statement(None)")
+  assert_equal [50, 0, 50, 0, 50, 40], Renpy.clip_old([0, 0, 0, 0, 100, 40], -50, 0, 100, 40)
 end
 
 # ---- ATL ----------------------------------------------------------------------

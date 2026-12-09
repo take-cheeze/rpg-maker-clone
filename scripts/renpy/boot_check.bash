@@ -100,6 +100,12 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -qF '[RENPY-WITH] move linear 30 frames' || { echo "boot_check: move transition not started; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-MOVE] eileen 1280,688 -> 1256,688' || { echo "boot_check: moveinright did not enter from the edge; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-WITH] crop wipeleft 60 frames' || { echo "boot_check: wipeleft not started; full output:"; echo "$OUT"; exit 1; }
+  # pixellate, then a MultipleTransition through a white Solid whose first
+  # phase is the `define`d slowdissolve (the probe's tap skips the rest).
+  echo "$OUT" | grep -qF '[RENPY-WITH] pixellate 5 steps 60 frames' || { echo "boot_check: pixellate not started; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-WITH] multiple 2 phases 90 frames' || { echo "boot_check: MultipleTransition not started; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-WITH] multiple: scene Solid("#fff")' || { echo "boot_check: MultipleTransition scene not drawn; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-WITH] dissolve 60 frames (slowdissolve)' || { echo "boot_check: MultipleTransition phase not resolved through define; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-WRAP\] [2-9] rows' || { echo "boot_check: long line not wrapped; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-OVERFLOW\] page 2/2' || { echo "boot_check: overlong line not paged; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q '\[RENPY-HIDE\] eileen' || { echo "boot_check: sprite not hidden on the way to the menu; full output:"; echo "$OUT"; exit 1; }
