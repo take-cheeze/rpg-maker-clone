@@ -187,6 +187,11 @@ jobs:
           key: game-${{ hashFiles('./scripts/download/*.bash', './scripts/gen/mv-sample.rb', './scripts/gen/sample-font.rb', './data/mv-sample/data/**', './data/mv-sample/img/**', './data/mv-sample/audio/**', './data/mv-sample/fonts/**', './data/mv-sample/js/main.js', './data/mv-sample/js/plugins.js', './data/mv-sample/index.html', './scripts/gen/mz-sample.rb', './data/mz-sample/data/**', './data/mz-sample/img/**', './data/mz-sample/audio/**', './data/mz-sample/fonts/**', './data/mz-sample/js/plugins.js', './data/mz-sample/index.html') }}
         timeout-minutes: 10
 
+      # The exclusions above do not keep a subdirectory of data out of an
+      # entry, so put every committed file back over what the cache restored.
+      - name: restore committed data
+        run: git checkout HEAD -- data
+
       # The vendored SDL submodules are linked only by the Android build; here
       # CMake finds the nix devshell's SDL2. See scripts/checkout-submodules.bash.
       - name: Init submodules
@@ -1174,6 +1179,11 @@ jobs:
             !data/maix-hello
             !data/unicode-mappings
           key: game-${{ hashFiles('./scripts/download/*.bash', './scripts/gen/mv-sample.rb', './scripts/gen/sample-font.rb', './data/mv-sample/data/**', './data/mv-sample/img/**', './data/mv-sample/audio/**', './data/mv-sample/fonts/**', './data/mv-sample/js/main.js', './data/mv-sample/js/plugins.js', './data/mv-sample/index.html', './scripts/gen/mz-sample.rb', './data/mz-sample/data/**', './data/mz-sample/img/**', './data/mz-sample/audio/**', './data/mz-sample/fonts/**', './data/mz-sample/js/plugins.js', './data/mz-sample/index.html') }}
+
+      # The exclusions above do not keep a subdirectory of data out of an
+      # entry, so put every committed file back over what the cache restored.
+      - name: restore committed data
+        run: git checkout HEAD -- data
 
       - name: Download game
         timeout-minutes: 15
