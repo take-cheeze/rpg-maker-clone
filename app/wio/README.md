@@ -78,7 +78,7 @@ the code a map or battle frame spends its QSPI cache misses in internal. To redo
 that survive unrelated rebuilds; `scripts/wio/build.bash` fails when over a quarter of them match nothing
 (`qspi_xip_hot.rb --check`), which means the list needs new traces.
 The link then moves single small functions across where that saves more of the 8-byte long-branch veneers between
-the two flashes than it costs (`app/wio/veneer_place.py`; `WIO_VENEER_PLACE=0` turns it off).
+the two flashes than it costs (`scripts/wio/veneer_place.rb`; `WIO_VENEER_PLACE=0` turns it off).
 
 `MRUBY_TARGET=wio` without `RPGMAKER_BC2CPP=1` fails in `build_config.rb`.
 `env:wio` plays the game (`app/wio/src/wio_game_main.cxx`, its loop shared with `wio_renode_game` in
