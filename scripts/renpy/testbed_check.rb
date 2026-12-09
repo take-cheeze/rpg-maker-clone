@@ -240,7 +240,7 @@ end
 # read as the .rpy parse of the same source. KNOWN lists the statements on
 # which the two sides differ, as [side, kind, indent, text, who]: where the
 # .rpy parser logs a line it does not read but the compiled tree is
-# explicit (local labels, say attributes, init priorities, menu arguments).
+# explicit (local labels, say attributes, init priorities, choice arguments).
 REAL_DIR = File.expand_path('fixtures/rpyc-real', __dir__)
 # A frozen copy of the sample, so editing data/renpy-sample needs no SDK rerun.
 REAL_SOURCES = ["#{REAL_DIR}/src/sample", "#{REAL_DIR}/src"].freeze
@@ -266,8 +266,6 @@ REAL_KNOWN = {
     [:src, :unknown, 4, "e \"Say with transition.\" with dissolve", nil], [:cmp, :say, 4, "Say with transition.", "e"],
     [:src, :unknown, 4, "jump .local", nil], [:cmp, :jump, 4, "y_start.local", nil],
     [:src, :unknown, 0, "label .local:", nil], [:cmp, :label, 0, "y_start.local", nil],
-    [:src, :unknown, 4, "menu y_menu(screen=\"choice\"):", nil], [:cmp, :label, 4, "y_menu", nil],
-    [:cmp, :menu, 4, nil, nil], [:cmp, :unknown, 4, "menu arguments (screen=\"choice\")", nil],
     [:src, :unknown, 8, "\"One\" (x=1):", nil], [:cmp, :unknown, 8, "\"One\" (x=1): arguments not read", nil],
     [:cmp, :choice, 8, "One", nil], [:src, :unknown, 12, "pass", nil]
   ]
@@ -559,6 +557,7 @@ end
 load File.join(mrblib, 'runtime.rb')
 load File.join(mrblib, 'transition.rb')
 load File.join(mrblib, 'controls.rb')
+load File.join(mrblib, 'audio.rb')
 FLOW_SRC = <<~RPY
   define max = 3
   define c = Character("C")
@@ -1140,14 +1139,20 @@ end
 # label-parameter scopes, a save keeping those scopes across a load, and a
 # side image that cannot load logged once.
 module RGSS
+  # Records each call as [name, args...]; pos is what bgm_pos reports.
   module Audio
-    def self.bgm_play(*_args); end
+    class << self
+      attr_accessor :calls, :pos
+    end
+    @calls = []
+    @pos = 0
+    %i[bgm_play bgm_stop bgm_fade bgm_volume bgs_play bgs_stop bgs_fade se_play se_stop].each do |name|
+      define_singleton_method(name) { |*args| @calls.push([name] + args) }
+    end
 
-    def self.bgm_stop; end
-
-    def self.se_play(*_args); end
-
-    def self.se_stop; end
+    def self.bgm_pos
+      @pos
+    end
   end
 end
 Dir.mktmpdir do |tmp|
@@ -1273,7 +1278,7 @@ Dir.mktmpdir do |tmp|
   rb_errors.push "side image logged #{log.scan('side: "side e"').size} times" unless log.scan('side: "side e"').size == 1
   log = key.call(RGSS::Input::L)
   rb_errors.push "rollback #{log.inspect}" unless said.call(log) == ["E: again A"] && screens.call == ["hud"] &&
-                                                 log.include?("[RENPY-ROLLBACK] music \"b.ogg\"") &&
+                                                 log.include?("[RENPY-ROLLBACK] music b.ogg") &&
                                                  log.include?("[RENPY-SCREEN] show hud")
   log = key.call(RGSS::Input::C)
   log += key.call(RGSS::Input::C)
@@ -1285,7 +1290,7 @@ Dir.mktmpdir do |tmp|
   log += key.call(RGSS::Input::L)
   rb_errors.push "rollback across the call #{log.inspect}" unless said.call(log).last == "one" && screens.call.empty? &&
                                                                   store.call["name"] == "outer" &&
-                                                                  log.include?("[RENPY-ROLLBACK] music \"a.ogg\"") &&
+                                                                  log.include?("[RENPY-ROLLBACK] music a.ogg") &&
                                                                   scene.instance_variable_get(:@call_stack).empty?
   # Loading the in-call save: the return restores the outer value.
   File.write(Renpy.slot_path(tmp, 2), save)
@@ -1302,6 +1307,207 @@ Dir.mktmpdir do |tmp|
     puts "  ok: music, shown screens, call scopes across rollback and load, side image failure logged once"
   else
     rb_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
+# Pacing and audio: an NVL line paced by {w}, typed NVL and centered text,
+# an NVL menu whose typed caption holds back the choices, hard pauses,
+# renpy.pause / renpy.transition / renpy.music inside a python block, and
+# the audio statements on the recording RGSS::Audio stub.
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    define config.adv_nvl_transition = dissolve
+    define config.main_menu_music = "title.ogg"
+    define slow = Character("S", what_slow_cps=30)
+    label start:
+        "adv line"
+        nvl show
+        "nvl one{w} two"
+        slow "{cps=30}ab{/cps}"
+        nvl clear
+        centered "{cps=30}cd{/cps}"
+        menu (nvl=True):
+            slow "Pick?"
+            "A":
+                "picked a"
+            "B":
+                "picked b"
+        nvl hide
+        pause 0.1 hard
+        python:
+            n = 1
+            renpy.pause(0.05)
+            n = 2
+            renpy.transition(dissolve)
+            renpy.music.play(["x.ogg", "y.ogg"], fadein=0.5)
+            renpy.music.set_volume(0.5)
+            renpy.sound.play("s.ogg")
+        "n=[n]"
+        play music ["a.ogg", "b.ogg"] volume 0.5
+        "playing"
+        queue music "c.ogg" noloop
+        play sound "l.ogg" loop
+        play audio "o.ogg"
+        voice "v.ogg"
+        "voiced"
+        voice sustain
+        "sustained"
+        "unvoiced"
+        stop sound fadeout 0.5
+        stop music fadeout 1.0
+        play custom "z.ogg" fadein 1.0 bogus
+        "end"
+        return
+  RPY
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  key = lambda do |k|
+    quietly do
+      RGSS::Input.key = k
+      scene.update
+      RGSS::Input.key = nil
+    end
+  end
+  frames = ->(n) { quietly { n.times { scene.update } } }
+  wrap = lambda do
+    RGSS::Audio.pos = 500
+    log = frames.call(1)
+    RGSS::Audio.pos = 100
+    log + frames.call(1)
+  end
+  said = ->(log) { log.lines.grep(/\[RENPY-DIALOGUE\]/).map { |l| l.chomp.sub("[RENPY-DIALOGUE] ", "") } }
+  ivar = ->(n) { scene.instance_variable_get(n) }
+  pace_errors = []
+  RGSS::Audio.calls = []
+  log = quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {}) }
+  log += key.call(RGSS::Input::C)
+  pace_errors.push "adv->nvl transition #{log.inspect}" unless log.include?("[RENPY-NVL] config.adv_nvl_transition dissolve") &&
+                                                              log.include?("[RENPY-WITH] dissolve 30 frames")
+  log = key.call(RGSS::Input::C)
+  pace_errors.push "nvl {w} stage #{ivar.call(:@say_stage)}" unless ivar.call(:@say_stage).zero? && ivar.call(:@waiting)
+  log = key.call(RGSS::Input::C)
+  pace_errors.push "nvl {w} second stage #{log.inspect}" unless ivar.call(:@say_stage) == 1 && said.call(log).empty?
+  log = key.call(RGSS::Input::C)
+  pace_errors.push "nvl typed line #{log.inspect}" unless said.call(log) == ["S: {cps=30}ab{/cps}"] &&
+                                                         log.include?("[RENPY-CPS] typing stage 0") &&
+                                                         ivar.call(:@reveal_mode) == :nvl
+  log = frames.call(4)
+  pace_errors.push "nvl line not typed #{log.inspect}" unless log.include?("[RENPY-CPS] typed in 4 frames") &&
+                                                             ivar.call(:@nvl_lines).size == 2
+  log = key.call(RGSS::Input::C)
+  pace_errors.push "centered typed #{log.inspect}" unless said.call(log) == ["{cps=30}cd{/cps}"] &&
+                                                         log.include?("[RENPY-CPS] typing stage 0") &&
+                                                         ivar.call(:@reveal_mode) == :center
+  frames.call(4)
+  log = key.call(RGSS::Input::C)
+  pace_errors.push "nvl menu #{log.inspect}" unless log.include?("[RENPY-MENU] nvl menu: 2 options on the NVL page") &&
+                                                   log.include?("[RENPY-MENU] choices wait for the caption to type out") &&
+                                                   ivar.call(:@nvl_lines).last[0] == "S"
+  key.call(RGSS::Input::DOWN)
+  pace_errors.push "choice moved while the caption typed" unless ivar.call(:@choice_index).zero?
+  log = key.call(RGSS::Input::C)
+  pace_errors.push "caption confirm #{log.inspect}" unless log.include?("[RENPY-CPS] shown at once") && !ivar.call(:@choices_win).nil?
+  key.call(RGSS::Input::DOWN)
+  log = key.call(RGSS::Input::C)
+  pace_errors.push "nvl menu pick #{log.inspect}" unless said.call(log) == ["picked b"]
+  log = key.call(RGSS::Input::C)
+  pace_errors.push "hard pause #{log.inspect}" unless log.include?("[RENPY-PAUSE] 0.1 6 frames (hard)")
+  log = key.call(RGSS::Input::C)
+  pace_errors.push "hard pause ended by confirm" unless ivar.call(:@pausing) && !log.include?("confirmed")
+  log = frames.call(5)
+  pace_errors.push "python block pause #{log.inspect}" unless log.include?("[RENPY-PAUSE] done at 6/6") &&
+                                                              log.include?("[RENPY-PAUSE] renpy.pause(0.05) 3 frames") &&
+                                                              ivar.call(:@store)["n"] == 1
+  RGSS::Audio.calls = []
+  log = key.call(RGSS::Input::C)
+  calls = RGSS::Audio.calls
+  pace_errors.push "python block rest #{log.inspect}" unless said.call(log) == ["n=2"] &&
+                                                             log.include?("renpy.transition(dissolve) queued") &&
+                                                             log.include?("[RENPY-WITH] dissolve 30 frames")
+  pace_errors.push "python audio #{calls.inspect}" unless calls == [[:bgm_play, "x.ogg", 100, 100, 0, 500], [:bgm_volume, 50],
+                                                                    [:se_play, "s.ogg", 100]]
+  key.call(RGSS::Input::C)
+  RGSS::Audio.calls = []
+  log = key.call(RGSS::Input::C)
+  pace_errors.push "playlist #{log.inspect}" unless log.include?("[RENPY-AUDIO] play music -> a.ogg, b.ogg (playlist of 2, looped)") &&
+                                                   RGSS::Audio.calls == [[:bgm_play, "a.ogg", 25, 100, 0, 0]]
+  log = wrap.call
+  log += wrap.call
+  pace_errors.push "playlist advance #{log.inspect}" unless log.include?("[RENPY-AUDIO] music: next track b.ogg") &&
+                                                           log.include?("[RENPY-AUDIO] music: playlist loops to a.ogg")
+  RGSS::Audio.calls = []
+  log = key.call(RGSS::Input::C)
+  pace_errors.push "queue/loop/voice #{log.inspect}" unless said.call(log) == ["voiced"] &&
+                                                           log.include?("[RENPY-AUDIO] queue music -> c.ogg (after the current track)") &&
+                                                           log.include?("[RENPY-AUDIO] play sound -> l.ogg (looping on the BGS channel)") &&
+                                                           log.include?("[RENPY-AUDIO] voice -> v.ogg (with the next line)") &&
+                                                           RGSS::Audio.calls == [[:bgs_play, "l.ogg", 100], [:se_play, "o.ogg", 100],
+                                                                                 [:se_play, "v.ogg", 100]]
+  log = wrap.call
+  log += wrap.call
+  pace_errors.push "queue then noloop #{log.inspect}" unless log.include?("[RENPY-AUDIO] music: queued c.ogg") &&
+                                                             log.include?("[RENPY-AUDIO] music: noloop track ended")
+  RGSS::Audio.calls = []
+  log = key.call(RGSS::Input::C)
+  pace_errors.push "voice sustain #{log.inspect}" unless log.include?("[RENPY-AUDIO] voice sustain") && RGSS::Audio.calls.empty?
+  log = key.call(RGSS::Input::C)
+  pace_errors.push "voice stop #{log.inspect}" unless log.include?("[RENPY-AUDIO] voice stopped at the next line")
+  RGSS::Audio.calls = []
+  log = key.call(RGSS::Input::C)
+  pace_errors.push "stops #{log.inspect}" unless said.call(log) == ["end"] &&
+                                                 log.include?("[RENPY-AUDIO] stop music fadeout 1000 ms") &&
+                                                 log.include?("[RENPY-AUDIO] play custom: channel not backed") &&
+                                                 log.include?("[RENPY-AUDIO] option bogus not applied") &&
+                                                 RGSS::Audio.calls == [[:se_stop], [:bgs_fade, 500], [:bgm_fade, 1000]]
+  pace_errors.push "title music" unless Renpy.title_music(proj) == "title.ogg"
+  RGSS::Audio.pos = 0
+  # A wipe composed with moves, a nested MultipleTransition and
+  # with_statement / nvl show transitions from a python block and nvl.
+  Dir.mkdir("#{tmp}/t2")
+  Dir.mkdir("#{tmp}/t2/game")
+  File.write("#{tmp}/t2/game/script.rpy", <<~RPY)
+    image a = "a.png"
+    label start:
+        show a with ComposeTransition(wipeleft, before=moveoutleft, after=moveinright)
+        "c"
+        scene with MultipleTransition([False, Dissolve(0.1), "black", MultipleTransition([False, dissolve, "x", Dissolve(0.05), True]), True])
+        "m"
+        python:
+            renpy.with_statement(Dissolve(0.05))
+        nvl show Dissolve(0.05)
+        "n"
+        return
+  RPY
+  proj = Renpy::Project.new("#{tmp}/t2")
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    3.times do
+      70.times { scene.update }
+      RGSS::Input.key = RGSS::Input::C
+      scene.update
+      RGSS::Input.key = nil
+    end
+  end
+  got = log.lines.map(&:chomp).select { |l| l.start_with?("[RENPY-WITH]", "[RENPY-DIALOGUE]", "[RENPY-MOVE]") }
+  want = ["[RENPY-WITH] ComposeTransition(wipeleft, before=moveoutleft, after=moveinright): " \
+          "ComposeTransition: crop with the before/after moves",
+          "[RENPY-MOVE] a 1280,720 -> 640,720",
+          "[RENPY-WITH] crop wipeleft + move enter right leave left 60 frames " \
+          "(ComposeTransition(wipeleft, before=moveoutleft, after=moveinright))",
+          "[RENPY-WITH] done at 60/60", "[RENPY-DIALOGUE] c"]
+  pace_errors.push "compose wipe #{got.inspect}" unless got[0, want.size] == want
+  pace_errors.push "nested multiple #{got.inspect}" unless got.any? { |l| l.start_with?("[RENPY-WITH] dissolve 3 frames (MultipleTransition(") } &&
+                                                           got.any? { |l| l.end_with?("a nested MultipleTransition runs its last phase only") }
+  pace_errors.push "python with_statement / nvl show #{got.inspect}" unless got.count("[RENPY-WITH] dissolve 3 frames (Dissolve(0.05))") == 2 &&
+                                                                            got.last == "[RENPY-DIALOGUE] n"
+  if pace_errors.empty?
+    puts "== pacing and audio"
+    puts "  ok: NVL {w} and typing, centered typing, NVL menu caption, hard pause, python-block pause/transition/audio,"
+    puts "      playlist, queue, noloop, looping sound, voice and sustain, fadeout stops"
+  else
+    pace_errors.each { |m| warn "  FAIL #{m}" }
     exit 1
   end
 end
@@ -1472,7 +1678,22 @@ defs = { "slow" => "Dissolve(0.1)", "slower" => "slow" }
 { ["Pixellate(0.5, 3)", nil] => { kind: "pixellate", frames: 30, steps: 3 },
   ['ImageDissolve("m.png", 1.0, 8, reverse=True)', nil] =>
     { kind: "imagedissolve", frames: 60, mask: '"m.png"', ramp: 8, reverse: true },
-  ["AlphaDissolve(c, 0.5)", nil] => { kind: "dissolve", frames: 30, approx: "AlphaDissolve approximated as a dissolve" },
+  ["AlphaDissolve(c, 0.5)", nil] =>
+    { kind: "imagedissolve", frames: 30, mask: "c", ramp: Renpy::ALPHA_RAMP, reverse: false,
+      approx: "AlphaDissolve: control drawn as a still mask" },
+  ["ComposeTransition(wipeleft, before=moveoutleft, after=dissolve)", nil] =>
+    { kind: "crop", frames: 60, mode: "wipeleft",
+      move: { kind: "move", frames: 30, warp: "linear", enter: nil, leave: "left" },
+      approx: "ComposeTransition: crop with the before/after moves; dissolve side not applied" },
+  ["ComposeTransition(move, after=moveinright)", nil] =>
+    { kind: "move", frames: 30, warp: "linear", enter: "right", leave: nil,
+      approx: "ComposeTransition: move with the before/after moves" },
+  ['MultipleTransition([False, slower, "a", MultipleTransition([False, dissolve, "b", pixellate, True]), True])', defs] =>
+    { kind: "multiple", frames: 66,
+      phases: [[{ kind: "dissolve", frames: 6 }, '"a"', "slower"],
+               [{ kind: "pixellate", frames: 60, steps: 5 }, "True",
+                'MultipleTransition([False, dissolve, "b", pixellate, True])']],
+      approx: "MultipleTransition: a nested MultipleTransition runs its last phase only" },
   ["slower", defs] => { kind: "dissolve", frames: 6 },
   ["ComposeTransition(slower, after=moveinright)", defs] =>
     { kind: "compose", frames: 30, trans: { kind: "dissolve", frames: 6 }, before: nil,

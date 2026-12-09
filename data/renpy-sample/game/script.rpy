@@ -72,6 +72,7 @@ label start:
     nvl show
     "First NVL line."
     "Second NVL line."
+    "Third NVL{w} line."
     nvl clear
     nvl hide
     s "An NVL character line."
@@ -95,6 +96,8 @@ label start:
     window auto
     play sound audio/beep.wav
     stop sound
+    play music ["audio/beep.wav", "audio/beep.wav"] fadein 0.5
+    stop music fadeout 1.0
     scene bg black with wipeleft
     scene bg room with pixellate
     scene bg black with MultipleTransition([False, slowdissolve, Solid("#fff"), Pixellate(0.5, 3), True])

@@ -240,9 +240,8 @@ module Renpy
     # Captions (no block) are says inside the menu, as in the source; a
     # choice's condition other than True rides in `who`.
     def emit_menu(n, indent, caption = nil)
-      add(:menu, indent, nil, nil, n)
+      add(:menu, indent, nil, args_text(n["arguments"]), n)
       add(:unknown, indent + STEP, "set #{str(n['set'])}", nil, n) unless n["set"].nil?
-      add(:unknown, indent, "menu arguments (#{args_text(n['arguments'])})", nil, n) unless n["arguments"].nil?
       add(:say, indent + STEP, str(caption["what"]), str(caption["who"]), caption) unless caption.nil?
       items = n["items"]
       return unless items.is_a?(Array)
