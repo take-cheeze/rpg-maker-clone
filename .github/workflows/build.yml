@@ -2046,6 +2046,68 @@ jobs:
         if: always()
         run: ruby scripts/wio/size_report.rb build-wio/pio-wio.log build-wio/pio-wio_sd_upload.log
 
+  wio-mrbbc:
+    # Links the Wio firmware with WIO_MRBBC=1 (nfcxx mrbbc C99 backend + mruby_compat)
+    # and WIO_QSPI_XIP=0 to verify zero undefined refs, vector table, and memory usage.
+    needs: changes
+    if: >-
+      ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+          (github.event_name == 'pull_request' && needs.changes.outputs.wio == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      RUBY_YJIT_ENABLE: "1"
+    steps:
+      - run: git config --global submodule.fetchJobs 4
+      - uses: actions/checkout@v7
+        with:
+          submodules: false
+          show-progress: false
+          persist-credentials: false
+
+      - name: Init submodules
+        env:
+          SKIP_SUBMODULES: >-
+            3rd/effekseer 3rd/gflags 3rd/ng-log
+            3rd/inicpp 3rd/optcarrot
+        run: |
+          ./scripts/checkout-submodules.bash
+          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.x"
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.platformio
+            ~/.cache/pip
+          key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+          restore-keys: pio-${{ runner.os }}-
+
+      - name: Install PlatformIO
+        run: pip install -q --disable-pip-version-check --upgrade platformio
+
+      - uses: nixbuild/nix-quick-install-action@v35
+      - name: Restore and cache Nix store
+        uses: nix-community/cache-nix-action@v7
+        with:
+          primary-key: nix-bc2cpp-${{ runner.os }}-${{ hashFiles('flake.*') }}
+          restore-prefixes-first-match: nix-bc2cpp-${{ runner.os }}-
+
+      - name: Set up development environment
+        run: ./scripts/nix/develop-export-env.bash .#bc2cpp
+
+      - name: Build Wio firmware with mrbbc
+        env:
+          WIO_MRBBC: "1"
+          WIO_QSPI_XIP: "0"
+        run: |
+          scripts/wio/build.bash build-wio-mrbbc
+          grep -E '^(RAM|Flash):' build-wio-mrbbc/pio-wio.log || true
+
   # Maix Amigo (Kendryte K210). Like the PSP job, this builds the P0 and
   # game firmwares plus the `maix` mruby cross-build, so a patch or gem that
   # stops cross-compiling breaks CI. `maix-smoke` boots them under Renode.

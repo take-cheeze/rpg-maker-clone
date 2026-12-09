@@ -1,0 +1,1 @@
+- The Wio mrbbc firmware links a runtime trimmed to the engine: no Onigmo, only the builtins the engine calls, no Time (as the C++ firmware), and newlib's math. About 330 KB smaller.
