@@ -1,0 +1,1 @@
+- The Wio mrbbc firmware compiles the lowered Ruby world with clang `-Oz`, whose machine outliner folds its repeated call sequences. About 280 KB smaller.
