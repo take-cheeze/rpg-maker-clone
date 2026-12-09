@@ -12,6 +12,10 @@ image bg black = Solid("#000")
 image side eileen = Transform("images/eileen happy.png", zoom=2.0)
 image eileen sad = Transform("images/eileen happy.png", alpha=0.6)
 image side eileen sad = Transform("images/eileen happy.png", zoom=2.0, alpha=0.6)
+image lucy coat hat = Transform("images/eileen happy.png", alpha=0.8)
+image lucy happy coat = "images/eileen happy.png"
+image lucy happy hat = "images/eileen happy.png"
+image tilted = Transform("images/eileen happy.png", rotate=45)
 
 layeredimage sprite:
     always:
@@ -34,6 +38,9 @@ default gold = 10
 transform slide:
     left
     linear 0.05 xalign 1.0
+
+transform layer_zoom:
+    zoom 1.1 xalign 0.5 yalign 0.5
 
 transform bob(x=0.5, t=0.05):
     xalign x
@@ -116,6 +123,22 @@ label start:
     hide blinker
     hide eileen
     show eileen happy at right with moveinright
+    hide eileen
+    e sad "Off screen, so only the side image is sad."
+    show eileen at right
+    show layer master at layer_zoom
+    e "The whole layer zooms."
+    camera:
+        xoffset 12
+    "The camera slides."
+    show layer master
+    camera
+    show lucy coat hat
+    show lucy happy
+    show tilted at left
+    "An ambiguous show is skipped; a tilted sprite sits in its rotate box."
+    hide lucy
+    hide tilted
     hide eileen
     nvl show
     "First NVL line."

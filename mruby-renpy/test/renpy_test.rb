@@ -1479,10 +1479,47 @@ assert "Renpy.choose_image and resolve_attributes swap a shown image's attribute
   names = ["eileen happy", "eileen sad", "eileen happy casual", "eileen sad casual", "lucy"]
   pr = ImageProject.new({}, "/nonexistent", {}, {})
   assert_equal "eileen sad", Renpy.choose_image(names, "eileen", ["sad"], ["happy"])
-  assert_equal "eileen sad casual", Renpy.resolve_attributes(pr, names, "eileen", ["sad"], "eileen happy casual")
+  # An image named exactly as asked wins over keeping the shown attributes.
+  assert_equal "eileen sad", Renpy.resolve_attributes(pr, names, "eileen", ["sad"], "eileen happy casual")
+  assert_equal "eileen sad casual", Renpy.resolve_attributes(pr, names, "eileen", ["casual"], "eileen sad")
   assert_equal "eileen happy", Renpy.resolve_attributes(pr, names, "eileen", ["-casual"], "eileen happy casual")
   assert_equal "eileen happy", Renpy.resolve_attributes(pr, names, "eileen", [], "eileen happy")
   assert_nil Renpy.resolve_attributes(pr, names, "eileen", ["angry"], "eileen happy")
+end
+
+assert "Renpy.resolve_attributes reports an ambiguous match instead of picking one" do
+  names = ["lucy happy coat", "lucy happy hat", "lucy sad"]
+  pr = ImageProject.new({}, "/nonexistent", {}, {})
+  amb = []
+  assert_nil Renpy.resolve_attributes(pr, names, "lucy", ["happy"], "lucy sad hat coat", amb)
+  assert_equal ["lucy happy coat", "lucy happy hat"], amb
+  assert_nil Renpy.choose_image(names, "lucy", ["happy"], %w[hat coat])
+  assert_equal "lucy happy hat", Renpy.resolve_attributes(pr, names, "lucy", ["happy"], "lucy sad hat")
+  assert_equal "Showing 'lucy happy' is ambiguous, possible images include: lucy happy coat, lucy happy hat",
+               Renpy.ambiguous_message("lucy happy", amb)
+end
+
+assert "Renpy::ATL places a rotated child by its rotate box, plus offsets" do
+  sc = Renpy::Script.parse("transform r:\n    rotate 90 xalign 0.0 yalign 0.0 xoffset 7\n" \
+                           "transform s:\n    rotate 90 xalign 1.0 yalign 1.0\n")
+  pl = Renpy::ATL.new(sc.transforms["r"], "r", 1280, 720, 30, 40).advance(0.0)
+  # The 50px box (the 30x40 diagonal) at the top-left, then 7px right.
+  assert_equal [32.0, 25.0, 1.0, 90.0, 1.0], pl.placement
+  assert_equal [17, 5], pl.sprite[0, 2]
+  assert_equal 90.0, pl.sprite[4]
+  pl = Renpy::ATL.new(sc.transforms["s"], "s", 1280, 720, 30, 40).advance(0.0)
+  assert_equal [1240, 675], pl.sprite[0, 2]
+  assert_equal 50.0, Renpy.rotate_box(30, 40)
+end
+
+assert "Renpy::Script reads show layer and camera statements" do
+  sc = Renpy::Script.parse("label s:\n    show layer master at t\n    camera:\n        xoffset 5\n" \
+                           "    camera at t\n    show layer master\n", "c.rpy")
+  assert_equal %i[label show_layer camera camera show_layer], sc.stmts.map(&:kind)
+  assert_equal ["master at t", "master", "master at t", "master"], sc.stmts[1..].map(&:text)
+  assert_equal "c.rpy:3", sc.stmts[2].who
+  assert_equal [[:set, [["xoffset", 5]]]], sc.transforms["c.rpy:3"]
+  assert_equal [], sc.unknowns
 end
 
 assert "Renpy layeredimage: groups, defaults, conditions and the drawn layers" do

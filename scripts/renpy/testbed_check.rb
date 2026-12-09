@@ -114,10 +114,13 @@ class Checker
     project.stmts.each do |s|
       next unless s.kind == :scene || s.kind == :show
       next if s.text.nil? || s.text.strip.empty?
-      name, _tag = Renpy.show_parts(s.text)
+      name, tag = Renpy.show_parts(s.text)
       next if name.empty?
       spec = Renpy.image_spec(project, name)
-      if spec.nil?
+      if spec.nil? && s.kind == :show && Renpy.image_names(project).any? { |n| n.start_with?("#{tag} ") }
+        # Attributes resolve against what the tag shows or remembers then.
+        puts "  note: show #{name} resolves by attributes at run time"
+      elsif spec.nil?
         fail "#{dir}: #{s.kind} #{s.text.strip.inspect} resolves to nothing"
       else
         bad = Renpy.image_unsupported(spec)
@@ -2143,6 +2146,87 @@ Dir.mktmpdir do |tmp|
     puts "  ok: say attributes, side image, temporary attributes, say with, layeredimage, ATL image, transform parameters"
   else
     attr_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
+# Remembered say attributes picked up by the next show, an ambiguous show
+# logged and skipped, and `show layer` / `camera` transforms drawing the
+# master layer moved and zoomed, then cleared.
+EDGE_SRC = <<~RPY
+  define e = Character("E", image="eileen")
+  image eileen happy = "a.png"
+  image eileen sad = "b.png"
+  image side eileen = "a.png"
+  image side eileen sad = "b.png"
+  image lucy happy coat = "a.png"
+  image lucy happy hat = "b.png"
+  image lucy coat hat = "a.png"
+  transform zoomy:
+      zoom 2.0 xoffset 10
+  label start:
+      e sad "Off screen."
+      show eileen
+      show lucy coat hat
+      show lucy happy
+      "After the ambiguous show."
+      show layer master at zoomy
+      "Zoomed layer."
+      camera:
+          xoffset 5 yoffset 3
+      "Camera moved."
+      show layer master
+      camera
+      "Cleared."
+      hide eileen
+      show eileen
+      "No memory."
+      return
+RPY
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", EDGE_SRC)
+  %w[a b].each { |n| File.write("#{tmp}/game/#{n}.png", "") }
+  edge_errors = []
+  proj = Renpy::Project.new(tmp)
+  edge_errors.push "unknowns #{proj.unknowns.inspect}" unless proj.unknowns.empty?
+  quit = false
+  moved = nil
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> { quit = true })
+    8.times do
+      RGSS::Input.key = RGSS::Input::C
+      scene.update
+      RGSS::Input.key = nil
+      3.times { scene.update }
+      next unless moved.nil? && $stderr.string.include?("[RENPY-DIALOGUE] Camera moved.")
+      spr = scene.instance_variable_get(:@shown)["eileen"]
+      shown = [spr.x, spr.y]
+      scene.send(:unplace_layers)
+      moved = shown + [spr.x, spr.y]
+    end
+  end
+  said = log.lines.grep(/\[RENPY-DIALOGUE\]/).map { |l| l.chomp.sub("[RENPY-DIALOGUE] ", "") }
+  want = ["E: Off screen.", "After the ambiguous show.", "Zoomed layer.", "Camera moved.", "Cleared.", "No memory."]
+  edge_errors.push "dialogue #{said.inspect}, want #{want.inspect}" unless said == want
+  ["[RENPY-ATTR] eileen not shown; side image takes sad", "[RENPY-ATTR] eileen (remembered sad) -> eileen sad",
+   "[RENPY-SHOW] eileen sad -> game/b.png",
+   "[RENPY] show: Showing 'lucy happy' is ambiguous, possible images include: lucy happy coat, lucy happy hat; not shown",
+   "[RENPY-LAYER] master show layer: origin 10,0 zoom 2 rotate 0 alpha 1",
+   "[RENPY-LAYER] master camera: origin 15,3 zoom 2 rotate 0 alpha 1",
+   "[RENPY-LAYER] master show layer cleared", "[RENPY-LAYER] master camera cleared",
+   "[RENPY] show: no image for \"eileen\""].each do |line|
+    edge_errors.push "log lacks #{line}" unless log.include?(line)
+  end
+  edge_errors.push "ambiguous lucy shown" if log.include?("[RENPY-SHOW] lucy happy")
+  # default puts the (stub, 0x0) sprite at 640,720; the layer doubles it and the camera adds 5,3.
+  edge_errors.push "layer placement #{moved.inspect}" unless moved == [1295, 1443, 640, 720]
+  edge_errors.push "script did not end" unless quit
+  if edge_errors.empty?
+    puts "== image edges"
+    puts "  ok: remembered say attributes, ambiguous show, show layer and camera transforms"
+  else
+    edge_errors.each { |m| warn "  FAIL #{m}" }
     exit 1
   end
 end

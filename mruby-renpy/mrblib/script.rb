@@ -33,6 +33,8 @@ module Renpy
   #   their bodies -- run by Renpy::Python) :unknown (logged, skipped)
   #   :transform (text = name; its ATL body is in #transforms, not stmts)
   #   :show with an ATL block: who = its #transforms key
+  #   :show_layer :camera (text = layer and `at` clause; who = its ATL
+  #   block's #transforms key, or nil)
   #   :menu who = its argument list; :nvl who = its transition; :voice
   #   (text = the file expression, or "sustain")
   #   :image with who nil: an `image x:` ATL block (#transforms "image x")
@@ -173,7 +175,7 @@ module Renpy
           when :transform
             atl = [stmt.indent, stmt.text, [], stmt.who]
             stmt.who = nil
-          when :show
+          when :show, :show_layer, :camera
             if stmt.text.end_with?(":")
               stmt.text = stmt.text[0...-1].rstrip
               stmt.who = "#{name}:#{ln}"
@@ -409,6 +411,14 @@ module Renpy
       if (m = line.match(/\Atransform\s+([A-Za-z_]\w*)\s*(?:\((.*)\))?\s*:\z/m))
         # who carries the parameters to end_atl only; the stmt drops them.
         return mk.call(:transform, m[1], m[2].nil? ? nil : Renpy.norm_args(m[2]))
+      end
+      # `show layer` and `camera` are statements of their own, as in Ren'Py's parser.
+      if (m = line.match(/\A(?:show\s+layer\s+(.+?)|camera\b(.*?))\s*\z/))
+        return mk.call(:show_layer, m[1]) unless m[1].nil?
+        t = m[2].strip
+        # camera's layer defaults to master.
+        t = "master #{t}".rstrip if t.empty? || t.start_with?(":") || t.split[0] == "at"
+        return mk.call(:camera, t)
       end
       if (m = line.match(/\Ashow\s+(.+?)\s*\z/))
         return mk.call(:show, m[1])

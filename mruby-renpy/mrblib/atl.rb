@@ -13,7 +13,7 @@
 # crop an [x, y, w, h] Array.
 module Renpy
   class ATL
-    PROPS = %w[xpos ypos xanchor yanchor alpha zoom rotate].freeze
+    PROPS = %w[xpos ypos xanchor yanchor xoffset yoffset alpha zoom rotate].freeze
     WARPERS = %w[linear ease easein easeout].freeze
     # Frames run at 60 fps (RenpyVN#main_loop).
     FRAME = 1.0 / 60
@@ -241,7 +241,7 @@ module Renpy
       b = TRANSFORMS[from] || TRANSFORMS["default"]
       @state = { "xpos" => scr_w * b[0] / 2.0, "xanchor" => img_w * b[1] / 2.0,
                  "ypos" => scr_h * b[2] / 2.0, "yanchor" => img_h * b[3] / 2.0,
-                 "alpha" => 1.0, "zoom" => 1.0, "rotate" => 0.0 }
+                 "xoffset" => 0.0, "yoffset" => 0.0, "alpha" => 1.0, "zoom" => 1.0, "rotate" => 0.0 }
       @img = [img_w, img_h]
       # Rotation and crop reach the sprite only once a step names them, so
       # a plain transform leaves the sprite's own angle and src_rect alone.
@@ -352,13 +352,43 @@ module Renpy
 
     # Top-left [x, y], opacity 0..255, zoom, rotate (degrees clockwise, nil
     # until set) and crop ([x, y, w, h] pixels or nil) for an RGSS::Sprite:
-    # zoom scales the image from its top-left, so the anchor scales with it.
+    # zoom scales the image from its top-left, a rotated one turns and
+    # scales about its centre (PlayScene#turn).
     def sprite
       z = @state["zoom"]
-      [(@state["xpos"] - @state["xanchor"] * z).round,
-       (@state["ypos"] - @state["yanchor"] * z).round,
+      if @rotates
+        cx, cy = placement
+        x = cx - @img[0] / 2.0
+        y = cy - @img[1] / 2.0
+      else
+        x = @state["xpos"] - @state["xanchor"] * z + @state["xoffset"]
+        y = @state["ypos"] - @state["yanchor"] * z + @state["yoffset"]
+      end
+      [x.round, y.round,
        [[(@state["alpha"] * 255).round, 0].max, 255].min, z,
        @rotates ? @state["rotate"] : nil, @crop]
+    end
+
+    # [centre x, centre y, zoom, rotate degrees clockwise, alpha] of the
+    # child on screen. Once rotate is set the anchor places the rotate box
+    # (rotate_pad, Ren'Py's default): a square as wide as the zoomed
+    # child's diagonal, the child turned about its centre in the middle.
+    def placement
+      z = @state["zoom"]
+      bw = @img[0] * z
+      bh = @img[1] * z
+      bw = bh = Math.sqrt(bw * bw + bh * bh) if @rotates
+      fx = @img[0] == 0 ? 0.0 : @state["xanchor"] / @img[0]
+      fy = @img[1] == 0 ? 0.0 : @state["yanchor"] / @img[1]
+      [@state["xpos"] - fx * bw + bw / 2.0 + @state["xoffset"],
+       @state["ypos"] - fy * bh + bh / 2.0 + @state["yoffset"],
+       z, @rotates ? @state["rotate"] : 0.0, @state["alpha"]]
+    end
+
+    # Starts the child turned by deg, as a rotated image Transform shows it.
+    def base_rotate(deg)
+      @rotates = true
+      @state["rotate"] = deg.to_f
     end
 
     private
@@ -383,7 +413,7 @@ module Renpy
 
     def xy(st)
       z = st["zoom"]
-      "#{(st['xpos'] - st['xanchor'] * z).round},#{(st['ypos'] - st['yanchor'] * z).round}"
+      "#{(st['xpos'] - st['xanchor'] * z + st['xoffset']).round},#{(st['ypos'] - st['yanchor'] * z + st['yoffset']).round}"
     end
   end
 end

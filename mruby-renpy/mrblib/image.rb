@@ -41,9 +41,9 @@ module Renpy
   end
 
   # Ren'Py's choose_image: among names of tag, those whose attributes are
-  # all required or optional and include every required one; the most
-  # attributes wins, an exact match breaks a tie. nil when none fits.
-  def self.choose_image(names, tag, required, optional)
+  # all required or optional and include every required one, keeping the
+  # ones with the most attributes.
+  def self.image_matches(names, tag, required, optional)
     best = -1
     matches = []
     names.each do |n|
@@ -58,22 +58,47 @@ module Renpy
       best = len
       matches.push(n)
     end
-    return nil if matches.empty?
-    matches.find { |n| n.split[1..] == required } || matches.sort[0]
+    matches
+  end
+
+  # The single best match; nil when none fits or several tie, as Ren'Py's
+  # choose_image does without an exception name.
+  def self.choose_image(names, tag, required, optional)
+    m = image_matches(names, tag, required, optional)
+    m.size == 1 ? m[0] : nil
   end
 
   # The image a tag shows when words (attributes, `-x` removing one) are
-  # asked of it while current (nil: not showing) is shown: the asked ones
-  # are required, the shown ones optional. A layered image takes any
-  # attribute set its groups allow.
-  def self.resolve_attributes(project, names, tag, words, current)
+  # asked of it while current (nil: none) is its shown or remembered name:
+  # an image named exactly so wins, else the asked ones are required, the
+  # current ones optional. A layered image takes any attribute set its
+  # groups allow. nil when nothing fits, or when several do (Ren'Py raises
+  # then) with the candidates pushed onto ambiguous.
+  def self.resolve_attributes(project, names, tag, words, current, ambiguous = nil)
+    li = project.layered[tag]
+    exact = ([tag] + words).join(" ")
+    return exact if li.nil? && names.include?(exact)
     neg = words.select { |w| w.start_with?("-") }.map { |w| w[1..] }
     req = words.reject { |w| w.start_with?("-") }
     opt = current.nil? ? [] : current.split[1..].reject { |a| neg.include?(a) || req.include?(a) }
-    li = project.layered[tag]
-    return choose_image(names, tag, req, opt) if li.nil?
+    if li.nil?
+      m = image_matches(names, tag, req, opt)
+      return m[0] if m.size == 1
+      m.each { |n| ambiguous.push(n) } unless ambiguous.nil?
+      return nil
+    end
     got = layered_choose(project, tag, li, req, opt)
     got.nil? ? nil : ([tag] + got).join(" ")
+  end
+
+  # Ren'Py's error text for an ambiguous show.
+  def self.ambiguous_message(name, matches)
+    "Showing '#{name}' is ambiguous, possible images include: #{matches.join(', ')}"
+  end
+
+  # Ren'Py's rotate_pad box: the side of the square a w x h child turns in.
+  def self.rotate_box(w, h)
+    Math.sqrt(w * w + h * h)
   end
 
   # Every image name the project defines: image statements, ATL and
@@ -465,20 +490,30 @@ class RenpyVN
       rel.start_with?("image:") ? rel[6..] : rel.split("/").last.to_s.sub(/\.[^.]*\z/, "").downcase
     end
 
-    # The name a show displays: with its tag showing (or layered), the
-    # asked attributes replace the shown ones (Renpy.resolve_attributes).
+    # The name a show displays: with its tag showing, remembered from a say
+    # (or layered), the asked attributes replace those
+    # (Renpy.resolve_attributes). nil skips an ambiguous show.
     def show_name(name, tag)
       # `show expression "x.png"` names a file, not attributes.
       return name if @show_exact || name.include?('"') || name.include?("'")
-      cur = shown_name(tag)
+      shown = shown_name(tag)
+      mem = shown.nil? ? (@say_attrs || {})[tag] : nil
+      cur = mem.nil? ? shown : ([tag] + mem).join(" ")
       words = name.split[1..]
-      return name if cur.nil? && @project.layered[tag].nil?
-      got = Renpy.resolve_attributes(@project, image_names, tag, words, cur)
+      amb = []
+      got = Renpy.resolve_attributes(@project, image_names, tag, words, cur, amb)
+      unless amb.empty?
+        $stderr.puts "[RENPY] show: #{Renpy.ambiguous_message(name, amb)}; not shown"
+        return nil
+      end
+      # A name the image list lacks may still resolve (Renpy.image_spec).
+      return name if got.nil? && cur.nil? && @project.layered[tag].nil?
       if got.nil?
         $stderr.puts "[RENPY] show: no image of #{tag} has #{words.join(' ')}#{cur.nil? ? '' : ' with ' + cur}"
         return name
       end
-      $stderr.puts "[RENPY-ATTR] #{cur || tag} -> #{got}" if got != (cur || name)
+      from = mem.nil? ? shown || tag : "#{tag} (remembered #{mem.join(' ')})"
+      $stderr.puts "[RENPY-ATTR] #{from} -> #{got}" if got != (shown || name)
       got
     end
 
@@ -490,7 +525,25 @@ class RenpyVN
       rot = spec[0] == :transform ? spec[2]["rotate"] : nil
       @turned ||= {}
       turn(spr, rot || 0.0) if !rot.nil? || @turned[tag]
-      @turned[tag] = !rot.nil?
+      @turned[tag] = rot
+    end
+
+    # Top-left of tag's sprite placed by a built-in transform. A rotated
+    # image is placed by its rotate box (Renpy.rotate_box), turning about
+    # its centre in the box's middle.
+    def place_turned(tag, t, b, w, h)
+      return Renpy.place(t, b.width, b.height, w, h) if (@turned || {})[tag].nil?
+      d = Renpy.rotate_box(b.width, b.height)
+      x, y = Renpy.place(t, d, d, w, h)
+      [(x + (d - b.width) / 2.0).round, (y + (d - b.height) / 2.0).round]
+    end
+
+    # The size align fractions place tag's sprite by: its rotate box when
+    # turned, else the bitmap.
+    def placed_size(tag, b)
+      return [b.width, b.height] if (@turned || {})[tag].nil?
+      d = Renpy.rotate_box(b.width, b.height)
+      [d, d]
     end
 
     # Ren'Py turns clockwise about the image centre; RGSS's angle is
@@ -525,8 +578,10 @@ class RenpyVN
       @say_attrs ||= {}
       cur = shown_name(tag)
       if cur.nil?
-        @say_attrs[tag] = attrs unless attrs.empty?
-        @side_words = (@say_attrs[tag] || []) + temp
+        mem = @say_attrs[tag]
+        mem = side_attrs(tag, attrs, mem) unless attrs.empty?
+        @say_attrs[tag] = mem unless mem.nil?
+        @side_words = temp.empty? ? (mem || []) : side_attrs(tag, temp, mem)
         $stderr.puts "[RENPY-ATTR] #{tag} not shown; side image takes #{@side_words.join(' ')}"
         return
       end
@@ -537,9 +592,43 @@ class RenpyVN
     end
 
     def resolve_or_log(tag, words, cur)
-      got = Renpy.resolve_attributes(@project, image_names, tag, words, cur)
-      $stderr.puts "[RENPY] say: no image of #{tag} has #{words.join(' ')} with #{cur}; kept" if got.nil?
+      amb = []
+      got = Renpy.resolve_attributes(@project, image_names, tag, words, cur, amb)
+      if !amb.empty?
+        $stderr.puts "[RENPY] say: #{Renpy.ambiguous_message(([tag] + words).join(' '), amb)}; kept #{cur}"
+      elsif got.nil?
+        $stderr.puts "[RENPY] say: no image of #{tag} has #{words.join(' ')} with #{cur}; kept"
+      end
       got || cur
+    end
+
+    # The attributes a say leaves on a tag that is not shown (Ren'Py's
+    # say_attributes_use_side_image): those of the side image they and
+    # the remembered mem pick, else the asked ones.
+    def side_attrs(tag, words, mem)
+      sides = image_names.select { |k| k.split[0] == "side" }
+      cur = mem.nil? ? nil : (["side", tag] + mem).join(" ")
+      amb = []
+      got = Renpy.resolve_attributes(@project, sides, "side", [tag] + words, cur, amb)
+      $stderr.puts "[RENPY] say: #{Renpy.ambiguous_message((['side', tag] + words).join(' '), amb)}" unless amb.empty?
+      got.nil? ? words.reject { |w| w.start_with?("-") } : got.split[2..]
+    end
+
+    # hide forgets a tag's attributes and rotation, as Ren'Py's predict_hide.
+    def forget_tag(tag)
+      @say_attrs.delete(tag) unless @say_attrs.nil?
+      @turned.delete(tag) unless @turned.nil?
+    end
+
+    # scene forgets every tag on the layer, and its `show layer` transform
+    # (config.scene_clears_layer_at_list); the camera stays.
+    def forget_scene
+      @say_attrs = {}
+      @turned = {}
+      unless (@layer_tf || {})[:show_layer].nil?
+        @layer_tf.delete(:show_layer)
+        $stderr.puts "[RENPY-LAYER] master: scene clears the show layer transform"
+      end
     end
 
     # Puts back what a line's temporary attributes replaced.
@@ -690,6 +779,155 @@ class RenpyVN
       out.blt(0, 0, src, RGSS::Rect.new(px[0], px[1], px[2], px[3]))
       src.dispose
       out
+    end
+
+    # ---- layer transforms ------------------------------------------------------
+
+    # `show layer master at t` and `camera at t` (kind :show_layer /
+    # :camera): the master layer -- background and sprites -- drawn under
+    # the transforms, each an ATL player over a screen-sized child. With no
+    # `at` and no block the kind's transforms are dropped.
+    def show_layer(kind, text, atl_key)
+      what = kind == :camera ? "camera" : "show layer"
+      layer = text.split[0] || "master"
+      unless layer == "master"
+        $stderr.puts "[RENPY] #{what} #{layer}: only the master layer is drawn here; not applied"
+        return
+      end
+      players = []
+      Renpy.show_at(text).each do |t|
+        if transform_known?(t)
+          players.push(layer_player(layer_instrs(t), "#{what} #{t}"))
+        else
+          $stderr.puts "[RENPY] #{what}: unknown transform #{t.inspect}; not applied"
+        end
+      end
+      players.push(layer_player(transform_instrs(atl_key), "#{what} block")) if @project.transforms.key?(atl_key)
+      @layer_tf ||= {}
+      if players.empty?
+        $stderr.puts "[RENPY-LAYER] master #{what} cleared" unless @layer_tf.delete(kind).nil?
+        return
+      end
+      @layer_tf[kind] = players
+      a, b, tx, ty, alpha = layer_map
+      deg = Math.atan2(b, a) * 180.0 / Math::PI
+      $stderr.puts "[RENPY-LAYER] master #{what}: origin #{tx.round},#{ty.round} zoom #{milli(Math.sqrt(a * a + b * b))} " \
+                   "rotate #{milli(deg)} alpha #{milli(alpha)}"
+    end
+
+    def milli(v)
+      r = (v * 1000).round
+      r % 1000 == 0 ? (r / 1000).to_s : (r / 1000.0).to_s
+    end
+
+    def layer_instrs(t)
+      return transform_instrs(t) unless Renpy::TRANSFORMS.key?(t)
+      Renpy::ATL.expand([[:inherit, t]], @project.transforms)
+    end
+
+    # A layer's transform starts it at the top-left, as Ren'Py places a
+    # layer whose transform sets no position.
+    def layer_player(instrs, label)
+      w = RGSS::Graphics.width
+      h = RGSS::Graphics.height
+      Renpy::ATL.new(instrs, label, w, h, w, h, "topleft").advance(0.0)
+    end
+
+    # The master layer's map [a, b, tx, ty, alpha]: a layer point (x, y)
+    # lands at (a*x - b*y + tx, b*x + a*y + ty). Ren'Py wraps the layer in
+    # its `show layer` transforms, then the camera ones, each around the last.
+    def layer_map
+      m = [1.0, 0.0, 0.0, 0.0, 1.0]
+      hw = RGSS::Graphics.width / 2.0
+      hh = RGSS::Graphics.height / 2.0
+      %i[show_layer camera].each do |k|
+        (@layer_tf[k] || []).each do |pl|
+          cx, cy, z, rot, alpha = pl.placement
+          r = rot * Math::PI / 180.0
+          a = z * Math.cos(r)
+          b = z * Math.sin(r)
+          o = [a, b, cx - (a * hw - b * hh), cy - (b * hw + a * hh), alpha]
+          m = [o[0] * m[0] - o[1] * m[1], o[0] * m[1] + o[1] * m[0],
+               o[0] * m[2] - o[1] * m[3] + o[2], o[1] * m[2] + o[0] * m[3] + o[3], o[4] * m[4]]
+        end
+      end
+      m
+    end
+
+    # Steps the layer players a frame, then draws the master layer through
+    # them (undone by unplace_layers at the next frame's start, so every
+    # other part of the scene keeps working in layer coordinates).
+    def place_layers
+      return if @layer_tf.nil? || @layer_tf.empty?
+      @layer_tf.each_value do |pls|
+        pls.each { |pl| pl.advance(Renpy::ATL::FRAME) unless pl.done? }
+      end
+      put_layers
+    end
+
+    def put_layers
+      return if @layer_tf.nil? || @layer_tf.empty? || !@layer_saved.nil?
+      m = layer_map
+      return if m == [1.0, 0.0, 0.0, 0.0, 1.0]
+      @layer_saved = []
+      ([@bg] + @shown.values).each { |spr| put_on_layer(spr, m) }
+    end
+
+    # The sprite turns and scales about its pivot (ox, oy) at (x + ox,
+    # y + oy), so the pivot point is mapped and the rest follows it.
+    def put_on_layer(spr, m)
+      a, b, tx, ty, alpha = m
+      z = Math.sqrt(a * a + b * b)
+      deg = Math.atan2(b, a) * 180.0 / Math::PI
+      turns = z != 1.0 || deg != 0.0
+      @layer_saved.push([spr, spr.x, spr.y, turns ? [spr.zoom_x, spr.zoom_y, spr.angle] : nil,
+                         alpha != 1.0 ? spr.opacity : nil])
+      ox = sprite_num(spr.ox, 0)
+      oy = sprite_num(spr.oy, 0)
+      px = sprite_num(spr.x, 0) + ox
+      py = sprite_num(spr.y, 0) + oy
+      spr.x = (a * px - b * py + tx - ox).round
+      spr.y = (b * px + a * py + ty - oy).round
+      if turns
+        spr.zoom_x = sprite_num(spr.zoom_x, 1.0) * z
+        spr.zoom_y = sprite_num(spr.zoom_y, 1.0) * z
+        # Assigning angle also pins the native pivot to (ox, oy).
+        spr.angle = sprite_num(spr.angle, 0) - deg
+      end
+      return if alpha == 1.0
+      op = (sprite_num(spr.opacity, 255) * alpha).round
+      spr.opacity = op < 0 ? 0 : (op > 255 ? 255 : op)
+    end
+
+    def unplace_layers
+      saved = @layer_saved
+      return if saved.nil?
+      @layer_saved = nil
+      live = [@bg] + @shown.values
+      saved.each do |spr, x, y, zoomed, op|
+        next unless live.any? { |s| s.equal?(spr) }
+        spr.x = x
+        spr.y = y
+        unless zoomed.nil?
+          spr.zoom_x = zoomed[0]
+          spr.zoom_y = zoomed[1]
+          spr.angle = zoomed[2]
+        end
+        spr.opacity = op unless op.nil?
+      end
+    end
+
+    # The block's result, with the master layer drawn transformed meanwhile.
+    def layers_placed
+      placed = @layer_saved.nil?
+      put_layers if placed
+      got = yield
+      unplace_layers if placed
+      got
+    end
+
+    def sprite_num(v, d)
+      v.is_a?(Numeric) ? v : d
     end
   end
 end

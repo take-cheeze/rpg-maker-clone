@@ -189,6 +189,8 @@ module Renpy
         add(:unknown, indent, "scene #{text}: (ATL)", nil, n) unless n["atl"].nil?
       when "Show"
         emit_show(n, indent, suffix)
+      when "ShowLayer", "Camera"
+        emit_show_layer(n, indent)
       when "Transform"
         emit_transform(n, indent)
       when "Screen"
@@ -480,6 +482,17 @@ module Renpy
       key = "#{@name}:#{line_of(n)}"
       add(:show, indent, text, key, n)
       store_atl(key, n["atl"], line_of(n))
+    end
+
+    # ShowLayer / Camera (layer, at_list, atl) as Script's :show_layer /
+    # :camera.
+    def emit_show_layer(n, indent)
+      at = n["at_list"]
+      text = ([str(n["layer"]) || "master"] + (at.is_a?(Array) && !at.empty? ? ["at #{list_text(at)}"] : [])).join(" ")
+      kind = n.short == "Camera" ? :camera : :show_layer
+      key = node?(n["atl"], "RawBlock") ? "#{@name}:#{line_of(n)}" : nil
+      add(kind, indent, text, key, n)
+      store_atl(key, n["atl"], line_of(n)) unless key.nil?
     end
 
     def emit_transform(n, indent)
