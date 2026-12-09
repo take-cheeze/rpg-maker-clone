@@ -1,0 +1,1 @@
+- The Wio mrbbc firmware compiles its runtime and native gems with the C++ firmware's flags (LTO with the app, `-fno-rtti`, `-fno-threadsafe-statics`, `-fmerge-all-constants`). About 25 KB smaller; `WIO_LTO=0` turns LTO off.
