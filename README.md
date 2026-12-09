@@ -986,9 +986,10 @@
   and the mouse, also in a `show screen` HUD over running dialogue), `button:`
   blocks, `on "show"`/`"hide"` and `at` (static position and alpha; ATL is
   drawn at its end) work, and screen text wraps to its container. `input` and
-  `renpy.input()` take typed text (Backspace, Enter, a Left/Right caret,
-  Shift+Enter for `multiline`, `length`/`allow`/`exclude`/`mask`/`pixel_width`,
-  Variable/ScreenVariable/Field/Dict `InputValue`s, `changed`; no Home/End/Delete
+  `renpy.input()` take typed text (Backspace, Enter, a blinking caret moved by
+  Left/Right/Home/End, Delete, Shift+Enter for `multiline`,
+  `length`/`allow`/`exclude`/`mask`/`pixel_width`,
+  Variable/ScreenVariable/Field/Dict `InputValue`s, `changed`; no word jumps
   or clipboard) once the backend delivers it; no backend does yet,
   so `renpy.input()` returns its default, as does the headless choice probe;
   its `with_none` (else `config.implicit_with_none`) runs the `with None` after it. The mouse
@@ -1020,7 +1021,8 @@
   `Preference()` also runs transitions (none cuts every blend), mixer mutes
   and main volume, rollback side, auto-forward after click, wait for voice,
   voice sustain, begin skipping, emphasize audio (music ducks under a voice),
-  show empty window and high contrast text. Self/clipboard voicing, font size,
+  show empty window, high contrast text, and font size / line spacing (dialogue,
+  history and menu rows from the next line). Self/clipboard voicing,
   `gl *`, system cursor and the other host settings are kept but have no effect
   (logged); fullscreen, `display` scales and the joystick/renderer/accessibility
   menus are logged as not supported. Bars follow a mouse drag. `SetVoiceMute`,

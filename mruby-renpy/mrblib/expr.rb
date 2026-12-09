@@ -3288,7 +3288,7 @@ module Renpy
   # drop, and a character past length, outside allow / in exclude or past
   # the fit! width test (pixel_width) is refused, as Ren'Py's Input does.
   class TextEntry
-    KEYS_NOTE = "Left/Right move the caret; Home, End and Delete have no RGSS key"
+    KEYS_NOTE = "Left/Right, Home and End move the caret, Delete removes the character after it; no word jumps"
 
     attr_reader :caret
 

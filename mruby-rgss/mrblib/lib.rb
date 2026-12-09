@@ -1840,6 +1840,14 @@ module RGSS
     MULTIPLY = 33
     DIVIDE = 34
     PERIOD = 35
+    # Text-entry caret keys (a Ren'Py input's Home/End/Delete). `END` is a
+    # Ruby keyword, so its constant is END_KEY; the symbol spelling is :END.
+    # Only the SDL backend binds them (src/sdl_input.cxx).
+    HOME = 36
+    END_KEY = 37
+    DELETE = 38
+    # One past the highest id: the size of every per-key array below.
+    KEY_COUNT = 39
 
     # RGSS2 (VX) and RGSS3 (VX Ace) name the keys with **symbols** —
     # `Input.trigger?(:C)` — where RGSS1 (XP) used the integer constants above.
@@ -1857,13 +1865,14 @@ module RGSS
       F5: F5, F6: F6, F7: F7, F8: F8, F9: F9, F12: F12,
       N0: N0, N1: N1, N2: N2, N3: N3, N4: N4,
       N5: N5, N6: N6, N7: N7, N8: N8, N9: N9,
-      PLUS: PLUS, MINUS: MINUS, MULTIPLY: MULTIPLY, DIVIDE: DIVIDE, PERIOD: PERIOD
+      PLUS: PLUS, MINUS: MINUS, MULTIPLY: MULTIPLY, DIVIDE: DIVIDE, PERIOD: PERIOD,
+      HOME: HOME, END: END_KEY, DELETE: DELETE
     }.freeze
 
-    @pressed = Array.new(36, false)
-    @triggered = Array.new(36, false)
-    @repeated = Array.new(36, false)
-    @count = Array.new(36, 0)
+    @pressed = Array.new(KEY_COUNT, false)
+    @triggered = Array.new(KEY_COUNT, false)
+    @repeated = Array.new(KEY_COUNT, false)
+    @count = Array.new(KEY_COUNT, 0)
     # Typed text and wheel clicks: pushes land in the pending pair and
     # surface at the next update, so a push mid-frame is read a frame later
     # like a key's.

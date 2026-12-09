@@ -532,6 +532,9 @@ module RGSS
     LEFT = 4
     RIGHT = 6
     SHIFT = 16
+    HOME = 30
+    END_KEY = 31
+    DELETE = 32
     @mouse_x = 0
     @mouse_y = 0
     @text = ""
@@ -3313,24 +3316,103 @@ Dir.mktmpdir do |tmp|
     frame.call(key: RGSS::Input::SHIFT, text: "\n")
     frame.call(text: "c")
     frame.call(key: RGSS::Input::LEFT)
-    frame.call(text: "d\n")
+    frame.call(text: "d")
+    # Home, Delete (the "a" after the caret), End, then type at the end.
+    frame.call(key: RGSS::Input::HOME)
+    frame.call(key: RGSS::Input::DELETE)
+    frame.call(key: RGSS::Input::END_KEY)
+    frame.call(text: "e\n")
   end
   RGSS::Input.mouse_x = 0
   RGSS::Input.mouse_y = 0
   2.times { RenpyVN::Pointer.poll }
   said = log.lines.grep(/\[RENPY-DIALOGUE\]/).map { |l| l.chomp.sub("[RENPY-DIALOGUE] ", "") }
-  caret_errors.push "caret dialogue #{said.inspect}" unless said == ["Aelx|w|Ael,Aelx w", "pw ab/dc"]
+  caret_errors.push "caret dialogue #{said.inspect}" unless said == ["Aelx|w|Ael,Aelx w", "pw b/dce"]
   ['[RENPY-SCREEN] form: input entered "w"', '[RENPY-INPUT] "Pass?": typing, default ""',
    "[RENPY-INPUT] #{Renpy::TextEntry::KEYS_NOTE}", "[RENPY-INPUT] renpy.input copypaste: no clipboard; ignored",
-   "[RENPY-INPUT] entered \"ab\\ndc\""].each do |want_line|
+   "[RENPY-INPUT] entered \"b\\ndce\""].each do |want_line|
     caret_errors.push "caret log lacks #{want_line}" unless log.include?(want_line)
   end
 end
 if caret_errors.empty?
   puts "== text entry caret"
-  puts "  ok: caret keys, Shift+Enter, FieldInputValue/DictInputValue, changed, click focus, returnable, mask"
+  puts "  ok: caret keys, Home/End/Delete, Shift+Enter, FieldInputValue/DictInputValue, changed, click focus, returnable, mask"
 else
   caret_errors.each { |m| warn "  FAIL #{m}" }
+  exit 1
+end
+
+# The font size / line spacing preferences on dialogue rows, and the caret
+# blinking on the focused input only (Ren'Py's CaretBlink at 1.0 s).
+font_errors = []
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    default other = "zz"
+    screen ask():
+        input default "ab" ypos 100
+        input value VariableInputValue("other", default=False) ypos 200
+    label start:
+        "One two three four five six seven eight nine ten eleven twelve."
+        "Three four five six seven eight nine ten eleven twelve thirteen."
+        show screen ask
+        "Five."
+  RPY
+  proj = Renpy::Project.new(tmp)
+  calls = []
+  [RGSS::Bitmap, RGSS::Window].each do |k|
+    k.class_eval do
+      define_method(:draw_text) { |*a| calls.push([k, :text] + a) }
+      define_method(:fill_rect) { |*a| calls.push([k, :fill] + a) }
+      define_method(:text_size) { |t| Struct.new(:width, :height).new(t.to_s.size * 10, 28) }
+    end
+  end
+  RGSS::Window.class_eval { define_method(:width) { 300 } }
+  row_ys = lambda do
+    calls.select { |c| c[0] == RGSS::Window && c[1] == :text }.map { |c| c[3] }.uniq
+  end
+  blinks = []
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    scene.update
+    ys = row_ys.call
+    font_errors.push "rows at 1.0 #{ys.inspect}" unless ys.size > 1 && ys.each_cons(2).all? { |a, b| b - a == 28 }
+    scene.send(:change_preference, "font size", 1.5)
+    scene.send(:change_preference, "font line spacing", 1.2)
+    calls.clear
+    RGSS::Input.key = RGSS::Input::C
+    scene.update
+    RGSS::Input.key = nil
+    ys = row_ys.call
+    font_errors.push "rows at 1.5x1.2 #{ys.inspect}" unless ys.size > 1 && ys.each_cons(2).all? { |a, b| b - a == 50 }
+    RGSS::Input.key = RGSS::Input::C
+    scene.update
+    RGSS::Input.key = nil
+    95.times do |f|
+      calls.clear
+      scene.update
+      drew = calls.any? { |c| c[0] == RGSS::Bitmap && c[1] == :text }
+      carets = calls.count { |c| c[0] == RGSS::Bitmap && c[1] == :fill && c[4] == 2 }
+      blinks.push([f + 1, carets]) if drew
+    end
+  end
+  [RGSS::Bitmap, RGSS::Window].each do |k|
+    k.class_eval do
+      remove_method :draw_text
+      remove_method :fill_rect
+      remove_method :text_size
+    end
+  end
+  RGSS::Window.class_eval { remove_method :width }
+  font_errors.push "blink redraws #{blinks.inspect}" unless blinks == [[60, 0], [90, 1]]
+  font_errors.push "font log #{log.inspect}" unless
+    log.include?("[RENPY-PREFS] font_size: dialogue, history and menus use it from the next line")
+end
+if font_errors.empty?
+  puts "== font size and caret blink"
+  puts "  ok: scaled dialogue rows, caret blink on the focused input only"
+else
+  font_errors.each { |m| warn "  FAIL #{m}" }
   exit 1
 end
 
