@@ -1,1 +1,1 @@
-- The Wio mrbbc firmware builds with nfcxx main, whose shared-dispatch sends pass their call shape packed into one argument. About 52 KB smaller.
+- The Wio mrbbc firmware builds with nfcxx main and lowers the world with `--no-flt-inline` (Float operators go to the runtime). It now fits the board: about 350 KB of internal flash and 1.5 MB of QSPI, from 2.26 MB that did not fit.
