@@ -1,0 +1,1 @@
+- The Wio mrbbc firmware's own sources see the same value layout as its library: the staged `mrbrt.h` pins `MRBBC_VALUE=4` and the conservative collector, where they defaulted to an 8-byte value and broke every native gem at boot.
