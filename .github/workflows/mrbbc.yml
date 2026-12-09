@@ -15,7 +15,9 @@ on:
       - mruby-lcf/src/**
       - mruby-lcf/cp932_to_unicode.rb
       - mruby-rgss/src/profiler.*
+      - mruby-rgss/src/audio.*
       - include/lcf_file_map.h
+      - scripts/mrbbc/include/**
       - data/unicode-mappings/bestfit932.txt
   workflow_dispatch:
 
@@ -54,6 +56,12 @@ jobs:
         env:
           MRBBC_VALUES: ${{ matrix.value }}
         run: bundle exec ruby scripts/mrbbc/engine_check.rb
+      # The profiler, the CP932 codec and RGSS::Audio's ROM table, compiled as they are against mruby_compat.
+      - name: Run native engine units through mruby_compat
+        if: matrix.value == 8
+        run: |
+          bash scripts/mrbbc/compat/run_engine_units.sh
+          bash scripts/mrbbc/compat/run_rgss_audio.sh
 
   # The Wio's Arduino binding and run status (app/wio/mrbbc): each program built for the Cortex-M4F and run on
   # qemu-system-arm, value 4 and 8.

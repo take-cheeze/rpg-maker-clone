@@ -19,6 +19,8 @@ unialgo_dir="${UNIALGO_DIR:-$root/3rd/uni-algo}"
 stb_dir="${STB_DIR:-$root/3rd/stb}"
 rt="$nfcxx/tests/mrbbc/runtime"
 compat="$rt/mruby_compat"
+# the program's presym table (scripts/mrbbc/gen_presym.rb); every unit that includes mruby_compat must see this one
+presym="$root/scripts/mrbbc/include"
 
 wio_out="$build_dir/wio"
 work="$build_dir/mrbbc"
@@ -99,7 +101,7 @@ NFCXX="$nfcxx" ruby -e '
   # --prune-uncalled: the names C code may call by name (string literals and MRB_SYM of the gems, the app and the runtime)
   rt = File.join(ENV.fetch("NFCXX"), "tests/mrbbc/runtime")
   csrc = src + Dir.glob("#{root}/app/wio/**/*.{c,cpp,cxx,h,hxx}").map { |f| File.read(f) }.join("\n") +
-    Dir.glob("#{rt}/{*.c,*.h,mruby_compat/*}").select { |f| File.file?(f) }.map { |f| File.read(f) }.join("\n")
+    Dir.glob(["#{rt}/{*.c,*.h,mruby_compat/*}", "#{root}/scripts/mrbbc/include/*.h"]).select { |f| File.file?(f) }.map { |f| File.read(f) }.join("\n")
   keep = csrc.scan(/"([A-Za-z_][A-Za-z0-9_]*[?!=]?)"/).flatten
   keep += csrc.scan(/MRB_[IOS]?SYM\((\w+)\)/).flatten
   keep += csrc.scan(/MRB_[IOS]?SYM_Q\((\w+)\)/).flatten.map { |s| "#{s}?" }
@@ -159,7 +161,7 @@ void rpg_maker_init_rpg2k_gem(mrb_state *M) {
 EOF
 
 # 7. Compile runtime, world, and gem C/C++ objects.
-INC=(-I"$compat" -I"$root/include" -I"$unialgo_dir/include" -I"$stb_dir" -I"$work/gen_lcf" -I"$work/gen_rgss" -I"$root/mruby-lcf/src" -I"$root/mruby-rgss/src" -I"$root/mruby-rpg2k/src" -I"$root/app/wio")
+INC=(-I"$compat" -I"$presym" -I"$root/include" -I"$unialgo_dir/include" -I"$stb_dir" -I"$work/gen_lcf" -I"$work/gen_rgss" -I"$root/mruby-lcf/src" -I"$root/mruby-rgss/src" -I"$root/mruby-rpg2k/src" -I"$root/app/wio")
 [ -n "$SHINONOME_GOTHIC_SD_FILE" ] && [ -n "$GOTHIC_SD_PATH" ] && INC+=("-DRGSS_SHINONOME_GOTHIC_SD_PATH=\"$GOTHIC_SD_PATH\"")
 if [ -n "$arduino_inc" ]; then
   IFS=':' read -ra extra <<< "$arduino_inc"
@@ -169,8 +171,8 @@ if [ -n "$arduino_inc" ]; then
 fi
 
 $CC $COMMON_FLAGS -std=c99 "${RT_FLAGS[@]}" -c "$rt/mrbrt.c" -o "$work/mrbrt.o"
-$CXX $COMMON_FLAGS -std=gnu++17 -I"$compat" -c "$compat/mruby_c.cpp" -o "$work/mruby_c.o"
-$CC $COMMON_FLAGS -std=c99 -I"$compat" -c "$work/mrbbc_wio_init.c" -o "$work/mrbbc_wio_init.o"
+$CXX $COMMON_FLAGS -std=gnu++17 -I"$compat" -I"$presym" -c "$compat/mruby_c.cpp" -o "$work/mruby_c.o"
+$CC $COMMON_FLAGS -std=c99 -I"$compat" -I"$presym" -c "$work/mrbbc_wio_init.c" -o "$work/mrbbc_wio_init.o"
 # The world is clang -Oz: its machine outliner folds the repeated call sequences, which gcc -Os keeps (the runtime is
 # smaller under gcc). -nostdinc keeps the host's headers out; clang's own and newlib's are the target's.
 newlib_inc="$(dirname "$($CC -print-libgcc-file-name)")/../../../../arm-none-eabi/include"
@@ -218,6 +220,8 @@ rm -f "$wio_out/lib/libmruby.a"
 
 # 8. Populate include/ with mruby_compat headers + mrbrt.h (needed by mruby_types.h).
 cp -r "$compat"/* "$wio_out/include/"
+# An nfcxx that still ships its own table keeps it beside mruby.h, where it wins over -I"$presym" above; stage the same one.
+[ -e "$compat/nfcx_presym.h" ] || cp "$presym/nfcx_presym.h" "$wio_out/include/"
 # The firmware's own sources include these headers without the -D flags above: the staged mrbrt.h pins the value layout and
 # the collector mode the library was built with, or the two halves disagree on MV's size.
 {

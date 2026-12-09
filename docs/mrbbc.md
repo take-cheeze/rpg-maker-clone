@@ -36,6 +36,16 @@ normal control flow.
 The bridge forwards blocks through runtime method names to native LCF iterators
 and checks keyword splats and block-form `instance_eval` through StringIO.
 
+## Presym table and native unit tests
+
+mrbbc builds name the natives' `MRB_SYM` symbols from `scripts/mrbbc/include/nfcx_presym.h`, which nfcxx's `mruby_compat`
+finds on the include path. A native source that adds a symbol needs `ruby scripts/mrbbc/gen_presym.rb`;
+`scripts/mrbbc/presym_check.rb` fails until the committed header matches.
+
+`scripts/mrbbc/compat/run_engine_units.sh` (profiler, CP932 codec) and `run_rgss_audio.sh` (RGSS::Audio's ROM table)
+compile the native sources against `mruby_compat` and run them. `sdl_backends/run_sdl_backends.sh` runs the SDL audio,
+window/input and VOICEVOX TTS backends for real; it needs SDL2, SDL2_mixer, Xvfb and xdotool and is not run in CI.
+
 ## Arduino sketches on the Wio
 
 `app/wio/mrbbc/build.sh [--arduino] [--elf] PROGRAM.rb OUTDIR` lowers a Ruby program with nfcxx's mrbbc for the Wio

@@ -88,7 +88,7 @@ Dir.mktmpdir('mrbbc-engine') do |dir|
     sources = [File.join(__dir__, 'engine_driver.cxx'), File.join(root, 'mruby-lcf/src/lcf.cxx'),
                File.join(root, 'mruby-rgss/src/profiler.cxx'), File.join(runtime, 'mruby_compat/mruby_c.cpp'),
                File.join(dir, 'cp932.cc')]
-    includes = [runtime, File.join(runtime, 'mruby_compat'), dir, File.join(root, 'include'),
+    includes = [runtime, File.join(runtime, 'mruby_compat'), File.join(root, 'scripts/mrbbc/include'), dir, File.join(root, 'include'),
                 File.join(root, 'mruby-rgss/src'), File.join(root, '3rd/uni-algo/include')].map { |path| "-I#{path}" }
     objects = sources.each_with_index.map do |source, i|
       object = File.join(dir, "native#{i}.o")
