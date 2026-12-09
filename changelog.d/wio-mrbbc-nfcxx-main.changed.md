@@ -1,0 +1,1 @@
+- The Wio mrbbc firmware builds with nfcxx main, whose shared-dispatch sends pass their call shape packed into one argument. About 52 KB smaller.
