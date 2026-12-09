@@ -933,7 +933,15 @@
   position and size properties, `text`, `textbutton`, `imagebutton`, `add`,
   `null`, `if`/`for`/`use`/`$`/`default`, `key` (Escape) and `timer`;
   actions `Return`, `Jump`, `SetVariable`, `SetScreenVariable`, `Show`/`Hide`.
-  The game's own `main_menu` (`Start()`, `ShowMenu("load")`, `Quit()`) and
+  `viewport`/`vpgrid` clip and scroll (up/down; no wheel or drag), `bar`/`vbar`
+  draw their value (a `VariableValue` bar moves with left/right), `button:`
+  blocks, `on "show"`/`"hide"` and `at` (static position and alpha; ATL is
+  drawn at its end) work, and screen text wraps to its container. There is no
+  text entry: `input` and `renpy.input()` keep their default. The mouse
+  hovers and clicks screen buttons, menu rows and save slots, and a click
+  advances dialogue.
+  The game's own `main_menu` (`Start()`/`Start("label")`, `ShowMenu("load")`,
+  `Continue()`/`FileLoad(slot)`, `Quit()`) and
   `choice` screens replace the built-in title and menu window when every
   statement in them is supported; a `say` screen only moves and sizes the
   built-in dialogue window.
