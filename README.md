@@ -972,7 +972,8 @@
   `null`, `if`/`for`/`use`/`$`/`default`, `key` (Escape) and `timer`;
   actions `Return`, `Jump`, `SetVariable`, `SetScreenVariable`, `Show`/`Hide`.
   `viewport`/`vpgrid` clip and scroll (up/down, the wheel with `mousewheel`; no drag), `bar`/`vbar`
-  draw their value (a `VariableValue` bar moves with left/right), `button:`
+  draw their value (a `VariableValue`/`FieldValue`/`Preference` bar moves with left/right
+  and the mouse, also in a `show screen` HUD over running dialogue), `button:`
   blocks, `on "show"`/`"hide"` and `at` (static position and alpha; ATL is
   drawn at its end) work, and screen text wraps to its container. `input` and
   `renpy.input()` take typed text (Backspace, Enter,
@@ -1005,8 +1006,11 @@
   at lines never seen (`save/seen`) unless unseen text is skipped too.
   `Preference()` also runs transitions (none cuts every blend), mixer mutes
   and main volume, rollback side, auto-forward after click, wait for voice,
-  voice sustain and begin skipping; self voicing is kept but not spoken, and
-  other names are logged. Bars follow a mouse drag. `SetVoiceMute`,
+  voice sustain, begin skipping, emphasize audio (music ducks under a voice),
+  show empty window and high contrast text. Self/clipboard voicing, font size,
+  `gl *`, system cursor and the other host settings are kept but have no effect
+  (logged); fullscreen, `display` scales and the joystick/renderer/accessibility
+  menus are logged as not supported. Bars follow a mouse drag. `SetVoiceMute`,
   `ToggleVoiceMute`, `VoiceReplay` and `PlayCharacterVoice` work, and the
   built-in title has a Preferences row.
 - Labels take parameters (`label greet(name, polite=True):`, bound for the

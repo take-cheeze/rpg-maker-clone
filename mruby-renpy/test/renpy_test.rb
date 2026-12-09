@@ -1287,6 +1287,15 @@ assert "Bars read static and variable values; adjusting one is a SetVariable" do
   assert_true ctx[:notes].include?("bar AnimatedValue: drawn at its value, not animated")
 end
 
+assert "FieldValue bars set a named object's field" do
+  src = "screen s():\n    bar value FieldValue(persistent, \"zoom\", 10, step=1)\n    bar value FieldValue(f(), \"x\", 1)\n"
+  items, ctx = element_items(src, { "persistent.zoom" => 3 })
+  assert_equal ["persistent.zoom", 3, 10, 1], [items[0].extra[:var], items[0].extra[:value], items[0].extra[:range], items[0].extra[:step]]
+  assert_equal %q(SetVariable('persistent.zoom', 4)), Renpy.screen_bar_action(items[0].extra, 1)
+  assert_nil items[1].extra[:var]
+  assert_true ctx[:notes].any? { |n| n.include?("needs a named object and a field string") }
+end
+
 assert "input shows its value; without one it returns its default" do
   src = "screen s():\n    input value VariableInputValue(\"who\") length 3\n    input default \"a1b2\" allow \"ab\"\n"
   items, ctx = element_items(src, { "who" => "Alexander" })
@@ -1498,9 +1507,21 @@ assert "Renpy preferences: values, Preference actions and bars" do
   assert_equal ["skip_unseen", false], Renpy.preference_target(store, "skip", "seen messages")
   assert_equal ["afm_after_click", true], Renpy.preference_target(store, "auto-forward after click", "enable")
   assert_equal ["text_cps", 40], Renpy.preference_target(store, "text speed", 40)
-  assert_nil Renpy.preference_target(store, "emphasize audio", "enable")
+  assert_equal ["emphasize_audio", true], Renpy.preference_target(store, "emphasize audio", "enable")
+  assert_equal ["self_voicing", "clipboard"], Renpy.preference_target(store, "clipboard voicing", "toggle")
+  assert_equal ["show_empty_window", false], Renpy.preference_target(store, "show empty window", "toggle")
+  assert_equal ["gl_tearing", true], Renpy.preference_target(store, "gl tearing", true)
+  assert_equal ["gl_framerate", nil], Renpy.preference_target(store, "gl framerate", nil)
+  assert_equal ["font_size", 1.5], Renpy.preference_target(store, "font size", 3)
+  assert_nil Renpy.preference_target(store, "display", 2.0)
   assert_true Renpy.pref_name?("mixer voice mute")
-  assert_false Renpy.pref_name?("gl powersave")
+  assert_true Renpy.pref_name?("gl powersave")
+  assert_false Renpy.pref_name?("accessibility menu")
+  assert_equal 1.0, Renpy.emphasize_gain(store)
+  store["persistent._preferences.emphasize_audio"] = true
+  assert_equal 0.8, Renpy.emphasize_gain(store)
+  assert_equal [0.5, 1.0, 0.0], [Renpy.pref_bar("font size", store)[:value], Renpy.pref_bar("font size", store)[:range],
+                                 Renpy.pref_bar("self voicing volume drop", store)[:offset]]
   assert_equal ["mute:music", true], Renpy.preference_target(store, "music mute", "toggle")
   assert_equal ["mute:all", true], Renpy.preference_target(store, "all mute", "enable")
   assert_equal ["volume:main", 0.5], Renpy.preference_target(store, "main volume", 0.5)

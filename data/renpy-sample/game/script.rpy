@@ -196,10 +196,12 @@ label start:
     $ preferences.set_volume("music", 0.8)
     play music ["audio/beep.wav", "audio/beep.wav"] fadein 0.5
     queue music "audio/beep.wav" noloop
+    $ preferences.emphasize_audio = True
     voice "beep"
     e "A voiced line."
     voice sustain
     e "The voice carries on."
+    $ preferences.emphasize_audio = False
     call screen voice_prefs
     $ preferences.transitions = 0
     scene bg room with dissolve
