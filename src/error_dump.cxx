@@ -17,7 +17,9 @@
 #include <mruby/class.h>
 #include <mruby/string.h>
 #include <mruby/variable.h>
+#ifndef RPGMAKER_MRBBC
 #include <mruby/version.h>
+#endif
 
 #include <gflags/gflags.h>
 
@@ -83,8 +85,14 @@ mrb_value call(mrb_state* M, mrb_value recv, const char* name) {
 // mrb_const_get for a missing constant raises, which is exactly what a report
 // path must not do.
 mrb_value const_or_nil(mrb_state* M, mrb_value owner, const char* name) {
+#ifdef RPGMAKER_MRBBC
+  // mruby_compat types a module as a class too (MRB_TT_CLASS)
+  if (mrb_type(owner) != MRB_TT_CLASS)
+    return mrb_nil_value();
+#else
   if (!mrb_class_p(owner) && !mrb_module_p(owner))
     return mrb_nil_value();
+#endif
   const mrb_sym sym = mrb_intern_cstr(M, name);
   if (!mrb_const_defined(M, owner, sym))
     return mrb_nil_value();
@@ -129,7 +137,11 @@ std::string build(mrb_state* M, mrb_value exc, const char* where) {
   r += "- build type: " RPG_BUILD_TYPE "\n";
   r += std::string("- platform: ") + platform_name() + " (" +
        std::to_string(sizeof(void*) * 8) + "-bit)\n";
+#ifdef RPGMAKER_MRBBC
+  r += "- runtime: nfcxx mrbbc\n\n";
+#else
   r += "- mruby: " MRUBY_VERSION "\n\n";
+#endif
 
   r += "## Run\n\n";
   r += std::string("- caught at: ") + (where ? where : "(unspecified)") + "\n";
@@ -142,6 +154,16 @@ std::string build(mrb_state* M, mrb_value exc, const char* where) {
     r += "No Ruby exception was pending; see the log below.\n\n";
   } else {
     const std::string cls = mrb_obj_classname(M, exc);
+#ifdef RPGMAKER_MRBBC
+    // mruby_compat calls only the program's methods, not Exception#message:
+    // read the message field (as wio_game.cxx does)
+    RBasic* mesg = mrb_exc_ptr(exc)->mesg;
+    const std::string text = mesg && mesg->tt == MRB_TT_STRING
+                                 ? to_std_string(mrb_obj_value(mesg))
+                                 : std::string();
+    append_fenced(r, cls + ": " + text);
+    r += "### Backtrace\n\nNot available (the mrbbc runtime keeps none).\n\n";
+#else
     append_fenced(r, cls + ": " + to_std_string(call(M, exc, "message")));
 
     // mruby's own printer walks the backtrace from the outermost frame to the
@@ -162,6 +184,7 @@ std::string build(mrb_state* M, mrb_value exc, const char* where) {
       r += "### Backtrace\n\nNot available (the failing code was compiled "
            "without debug info).\n\n";
     }
+#endif
   }
 
   const std::string log = runtime_log_tail(M);

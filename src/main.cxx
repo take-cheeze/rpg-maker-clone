@@ -988,6 +988,12 @@ GameKind detect_game_kind(const fs::path& game_dir) {
 
 // Body shims for mrb_protect_error (mruby/error.h): each just calls the
 // matching rpg_maker_init_*_gem extern declared above.
+#ifdef RPGMAKER_MRBBC
+// only the RPG2000/2003 world is lowered into this build
+// (cmake/mrbbc-desktop.cmake)
+constexpr char kMrbbcRpg2kOnly[] =
+    "this build (RPGMAKER_MRBBC) runs RPG Maker 2000/2003 games only";
+#endif
 mrb_value protect_body_shared(mrb_state* M, void*) {
   rpg_maker_init_shared_gems(M);
   return mrb_nil_value();
@@ -997,27 +1003,51 @@ mrb_value protect_body_rpg2k(mrb_state* M, void*) {
   return mrb_nil_value();
 }
 mrb_value protect_body_rpgxp(mrb_state* M, void*) {
+#ifdef RPGMAKER_MRBBC
+  mrb_raise(M, mrb_class_get(M, "NotImplementedError"), kMrbbcRpg2kOnly);
+#else
   rpg_maker_init_rpgxp_gem(M);
+#endif
   return mrb_nil_value();
 }
 mrb_value protect_body_rpgvx(mrb_state* M, void*) {
+#ifdef RPGMAKER_MRBBC
+  mrb_raise(M, mrb_class_get(M, "NotImplementedError"), kMrbbcRpg2kOnly);
+#else
   rpg_maker_init_rpgvx_gem(M);
+#endif
   return mrb_nil_value();
 }
 mrb_value protect_body_wolf(mrb_state* M, void*) {
+#ifdef RPGMAKER_MRBBC
+  mrb_raise(M, mrb_class_get(M, "NotImplementedError"), kMrbbcRpg2kOnly);
+#else
   rpg_maker_init_wolf_gem(M);
+#endif
   return mrb_nil_value();
 }
 mrb_value protect_body_rpgu2u(mrb_state* M, void*) {
+#ifdef RPGMAKER_MRBBC
+  mrb_raise(M, mrb_class_get(M, "NotImplementedError"), kMrbbcRpg2kOnly);
+#else
   rpg_maker_init_rpgu2u_gem(M);
+#endif
   return mrb_nil_value();
 }
 mrb_value protect_body_mvjs(mrb_state* M, void*) {
+#ifdef RPGMAKER_MRBBC
+  mrb_raise(M, mrb_class_get(M, "NotImplementedError"), kMrbbcRpg2kOnly);
+#else
   rpg_maker_init_mvjs_gem(M);
+#endif
   return mrb_nil_value();
 }
 mrb_value protect_body_renpy(mrb_state* M, void*) {
+#ifdef RPGMAKER_MRBBC
+  mrb_raise(M, mrb_class_get(M, "NotImplementedError"), kMrbbcRpg2kOnly);
+#else
   rpg_maker_init_renpy_gem(M);
+#endif
   return mrb_nil_value();
 }
 
@@ -1779,7 +1809,12 @@ int main(int argc, char** argv) {
   if (profiling)
     profiler_set_downstream_allocf(heap_allocf);
   g_alloc_through_profiler = profiling;
+#ifdef RPGMAKER_MRBBC
+  // the mrbbc runtime's state lives as long as the process: nothing to close
+  std::shared_ptr<mrb_state> mrb(mrb_open_core(), [](mrb_state*) {});
+#else
   std::shared_ptr<mrb_state> mrb(mrb_open_core(), mrb_close);
+#endif
 #endif
   mrb_state* M = mrb.get();
   CHECK_NO_EXC(M);
