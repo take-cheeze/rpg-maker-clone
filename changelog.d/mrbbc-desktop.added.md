@@ -1,1 +1,1 @@
-- `cmake -DRPGMAKER_MRBBC=ON` builds the desktop executable on nfcxx's mrbbc runtime instead of the mruby VM (RPG Maker 2000/2003 games only; `scripts/mrbbc/desktop.rb`). It builds and starts; the RPG2k engine does not reach the title screen yet.
+- `cmake -DRPGMAKER_MRBBC=ON` builds the desktop executable on nfcxx's mrbbc runtime instead of the mruby VM (RPG Maker 2000/2003 games only; `scripts/mrbbc/desktop.rb`). It boots a game through the title screen into its first map (`--rpg2k_new_game`).
