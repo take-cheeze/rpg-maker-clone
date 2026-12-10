@@ -14,7 +14,6 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 build_dir="$1"
 arduino_inc="${2:-}"
 nfcxx="${NFCXX_DIR:-$root/3rd/nfcxx}"
-mruby_dir="${MRUBY_DIR:-$root/3rd/mruby}"
 unialgo_dir="${UNIALGO_DIR:-$root/3rd/uni-algo}"
 stb_dir="${STB_DIR:-$root/3rd/stb}"
 rt="$nfcxx/tests/mrbbc/runtime"
@@ -76,7 +75,7 @@ ruby -e '
   src = File.read(ARGV[0])
   src.sub!(/\n  def hash\n.*?\n  end\n/m, "\n")
   File.write(ARGV[1], src)
-' "$mruby_dir/mrblib/enum.rb" "$enum_rb"
+' "$root/scripts/mrbbc/mrblib/enum.rb" "$enum_rb"
 
 NFCXX="$nfcxx" ruby -e '
   root, enum_rb, mrbc, lower, work = ARGV

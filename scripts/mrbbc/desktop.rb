@@ -43,10 +43,10 @@ end
 # 1. The closed world and the native method names, as scripts/bc2cpp-rpg/mrbbc_rpg_census.rb has them.
 gems = NomethodReviewedProbe.closed_gems(ROOT)
 external = (BC2CPP_EXTERNAL_MRBLIB_GEMS & gems.map(&:first)).flat_map { |n| Dir["#{ROOT}/3rd/#{n}/mrblib/**/*.rb"].sort }
-# Enumerable is Ruby in mruby (its mrblib), not a runtime builtin; Enumerable#hash is left out as in the Wio build
+# Enumerable is Ruby (mruby's, scripts/mrbbc/mrblib), not a runtime builtin; Enumerable#hash is left out as in the Wio build
 # (scripts/wio/mrbbc_mruby.bash)
 enum_rb = File.join(work, 'enum.rb')
-File.write(enum_rb, File.read(File.join(ROOT, '3rd/mruby/mrblib/enum.rb')).sub(/\n  def hash\n.*?\n  end\n/m, "\n"))
+File.write(enum_rb, File.read(File.join(ROOT, 'scripts/mrbbc/mrblib/enum.rb')).sub(/\n  def hash\n.*?\n  end\n/m, "\n"))
 srcs = [enum_rb] + external + closed_world_mrblib_srcs(ROOT, core_gems: nil)
 native_srcs = gems.flat_map do |name, dir|
   next [] if dir.start_with?(File.join(ROOT, '3rd/mruby/')) || name.end_with?('-compiled')
