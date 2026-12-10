@@ -1368,6 +1368,35 @@ void rgss_own_draw_now(RgssOwnDisplay* d) {
   rgss::gfx::draw_now(*reinterpret_cast<rgss::gfx::Display*>(d));
 }
 
+namespace {
+void dump_node(const rgss::gfx::Node* n,
+               int depth,
+               void (*line)(const char*, void*),
+               void* ctx) {
+  char text[200];
+  std::snprintf(
+      text, sizeof text,
+      "%*s%p kind %d src %d%s at %ld,%ld..%ld,%ld pic %dx%d opa %u blend %d "
+      "color %u,%u,%u,%u scale %u,%u rot %d",
+      depth * 2, "", n->owner, static_cast<int>(n->kind),
+      static_cast<int>(n->src), n->hidden ? " hidden" : "",
+      static_cast<long>(n->coords.x1), static_cast<long>(n->coords.y1),
+      static_cast<long>(n->coords.x2), static_cast<long>(n->coords.y2), n->iw,
+      n->ih, n->opa, static_cast<int>(n->blend), n->color[2], n->color[1],
+      n->color[0], n->color[3], n->scale_x, n->scale_y, n->rotation);
+  line(text, ctx);
+  for (const rgss::gfx::Node* c = n->first; c; c = c->next)
+    dump_node(c, depth + 1, line, ctx);
+}
+}  // namespace
+
+void rgss_own_dump(RgssOwnDisplay* display,
+                   void (*line)(const char* text, void* ctx),
+                   void* ctx) {
+  dump_node(&reinterpret_cast<rgss::gfx::Display*>(display)->root, 0, line,
+            ctx);
+}
+
 // lv_display_set_resolution: the root follows the screen, which redraws
 // whole. The width-sized scratch is made again for the new width.
 void rgss_own_set_size(RgssOwnDisplay* display,

@@ -142,7 +142,7 @@ module UploadProtocolCheck
 
   # flash: a String standing for the whole chip; card: name => bytes; regs: address => value; log: what the "new
   # firmware" prints after R.
-  def sl6806_device(flash, card, regs: {}, log: nil)
+  def sl6806_device(flash, card, regs: {}, keys: [], log: nil)
     lambda do |b|
       b.skip_past("sl6806-update\n")
       b.send("UPDATE READY\n")
@@ -201,6 +201,15 @@ module UploadProtocolCheck
           regs[addr] = value
           b.send(ok)
         when 'H' then b.send(ok + [64_000_000].pack('V'))
+        when 'N' then b.send("#{ok}0x1 kind 0 src 0 at 0,0..319,239\n  0x2 kind 3 src 1\n\0#{ok}")
+        when 'Y'
+          b.take(2).unpack1('v').times { keys << b.take(10).unpack('Q<v') }
+          b.send(ok)
+        when 'I'
+          path = b.take(b.take(2).unpack1('v'))
+          b.send("#{ok}path #{path}\n@s__662 = 100\n\0#{ok}")
+        when 'Q' # one 2x1 rectangle at (3, 2): pure red, then pure blue
+          b.send(ok + [3, 2, 2, 1, 0xF800, 0x001F].pack('v6') + ([0] * 4).pack('v4') + ok)
         when 'X' then b.send(ok)
         else raise 'unknown frame'
         end
@@ -302,6 +311,28 @@ module UploadProtocolCheck
                          sl6806_device(flash, sd, regs: regs))
       expect(status.success? && regs[0x40080040] == 5 && out.include?('0x40080040 = 0x00000009') &&
              out.include?('core clock: 64000000 Hz'), "sl6806 --reg:\n#{out}")
+
+      status, out, = run([ruby, "#{ROOT}/scripts/sl6806/serial_upload.rb", '--tree'], sl6806_device(flash, sd))
+      expect(status.success? && out.include?("0x1 kind 0 src 0 at 0,0..319,239\n  0x2 kind 3 src 1\n"),
+             "sl6806 --tree:\n#{out}")
+
+      File.write(File.join(dir, 'id.h'), "  MRB_IVSYM__scenes = 702,\n  MRB_IVSYM__r = 662,\n  MRB_SYM__Tone = 9,\n")
+      status, out, = run([ruby, "#{ROOT}/scripts/sl6806/serial_upload.rb", '--ivars', '@scenes[-1]'],
+                         sl6806_device(flash, sd), env: { 'SL6806_PRESYM' => File.join(dir, 'id.h') })
+      expect(status.success? && out.include?("== @scenes[-1]\npath #702[-1]\n@r = 100\n"), "sl6806 --ivars:\n#{out}")
+
+      pressed = []
+      status, out, = run([ruby, "#{ROOT}/scripts/sl6806/serial_upload.rb", '--keys', 'down', 'c*10', 'wait:30', 'a+b'],
+                         sl6806_device(flash, sd, keys: pressed))
+      expect(status.success? && pressed == [[2, 4], [0, 4], [64, 10], [0, 4], [0, 30], [48, 4], [0, 4]],
+             "sl6806 --keys sent #{pressed.inspect}:\n#{out}")
+
+      shot = File.join(dir, 'screen.ppm')
+      status, out, = run([ruby, "#{ROOT}/scripts/sl6806/serial_upload.rb", '--screen', shot], sl6806_device(flash, sd))
+      ppm = status.success? && File.binread(shot)
+      at = ->(x, y) { ppm.byteslice(ppm.bytesize - (320 * 240 * 3) + (((y * 320) + x) * 3), 3).bytes }
+      expect(ppm && ppm.start_with?("P6\n320 240\n255\n") && at.call(3, 2) == [255, 0, 0] &&
+             at.call(4, 2) == [0, 0, 255] && at.call(0, 0) == [0, 0, 0], "sl6806 --screen:\n#{out}")
     end
     puts 'upload_protocol_check: OK'
   end

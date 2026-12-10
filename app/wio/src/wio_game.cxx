@@ -228,6 +228,10 @@ void wio_game_describe_exc(mrb_state* M, char* buf, size_t cap) {
   std::snprintf(buf, cap, "%s: %.*s", mrb_obj_classname(M, e), len, text);
 }
 
+mrb_value wio_game_object() {
+  return g_game;
+}
+
 bool wio_game_scene(mrb_state* M, char* buf, size_t cap) {
   const int ai = mrb_gc_arena_save(M);
   mrb_value name = bc2cpp_entry_RPG2k_current_scene_name(M, g_game);

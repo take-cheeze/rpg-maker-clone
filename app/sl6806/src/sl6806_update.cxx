@@ -24,6 +24,16 @@
 //   'S' addr value            store to a peripheral register -> status
 //   'H'                       the core clock against USB's 1 kHz frames
 //                             -> status, Hz
+//   'Q'                       the whole screen, drawn again -> status,
+//                             rectangles (x y w h u16, RGB565), 0 0 0 0, status
+//   'N'                       the compositor's nodes -> status, text lines,
+//   NUL,
+//                             status
+//   'I' namelen path          the game's object at path and its instance
+//                             variables -> status, text lines, NUL, status
+//   'Y' n (keys u64 frames u16) x n, n <= 32
+//                             button presses for the game to read once 'X'
+//                             resumes it (REMOTE_KEYS) -> status
 // FLASH_DIRTY: once an erase has run, the code in the flash is no longer this
 // firmware's. Nothing outside SRAM is called after it ('P', whose malloc lives
 // in the flash, has to come first), and the game cannot resume: 'X' is
@@ -41,7 +51,15 @@ extern "C" {
 }
 #include "sl6806_flash.h"
 #include "sl6806_sd_put.h"
+#include "sl6806_stats.h"
+#include "wio.hxx"
 #include "wio_sd.h"
+
+void sl6806_display_capture(WioFlushHook hook);
+void sl6806_display_dump(void (*line)(const char* text, void* ctx), void* ctx);
+void sl6806_game_probe(const char* path,
+                       void (*line)(const char* text, void* ctx),
+                       void* ctx);
 
 extern "C" void sl6806_flash_release(void);
 extern "C" uint32_t millis(void);
@@ -132,6 +150,27 @@ void put(const void* data, uint32_t n) {
     n -= w;
     sl6806_usbcdc_poll();
   }
+}
+
+// 'Q': each rectangle as x, y, w, h (u16) and its RGB565 rows.
+void capture_rect(int32_t x,
+                  int32_t y,
+                  int32_t w,
+                  int32_t h,
+                  const uint16_t* px) {
+  const uint16_t head[4] = {static_cast<uint16_t>(x), static_cast<uint16_t>(y),
+                            static_cast<uint16_t>(w), static_cast<uint16_t>(h)};
+  put(head, sizeof(head));
+  put(px, static_cast<uint32_t>(w * h) * 2);
+}
+
+// 'N': one line of the node dump.
+void dump_line(const char* text, void*) {
+  uint32_t n = 0;
+  while (text[n])
+    ++n;
+  put(text, n);
+  put("\n", 1);
 }
 
 void reply(uint8_t status) {
@@ -467,6 +506,65 @@ bool sl6806_update_run() {
       case 'H':
         reply_u32(kOk, measure_hz());
         break;
+      case 'Q': {
+        if (g_dirty) {
+          reply(kDirty);
+          break;
+        }
+        reply(kOk);
+        sl6806_display_capture(capture_rect);
+        const uint16_t end[4] = {0, 0, 0, 0};
+        put(end, sizeof(end));
+        reply(kOk);
+        break;
+      }
+      case 'N':
+        if (g_dirty) {
+          reply(kDirty);
+          break;
+        }
+        reply(kOk);
+        sl6806_display_dump(dump_line, nullptr);
+        put("", 1);
+        reply(kOk);
+        break;
+      case 'I': {
+        uint8_t nl[2];
+        char path[128];
+        NEED(get(nl, 2));
+        const uint32_t len = nl[0] | (nl[1] << 8);
+        if (len >= sizeof(path) || g_dirty) {
+          for (uint32_t i = 0; i < len; ++i)
+            get_byte();
+          reply(kBadRange);
+          break;
+        }
+        NEED(get(path, len));
+        path[len] = '\0';
+        reply(kOk);
+        sl6806_game_probe(path, dump_line, nullptr);
+        put("", 1);
+        reply(kOk);
+        break;
+      }
+      case 'Y': {
+        uint8_t nb[2];
+        NEED(get(nb, 2));
+        const uint32_t n = nb[0] | (nb[1] << 8);
+        RemoteKey keys[32];
+        bool fits = n <= 32;
+        for (uint32_t i = 0; i < n; ++i) {
+          uint8_t e[10];
+          NEED(get(e, sizeof(e)));
+          if (i >= 32)
+            continue;
+          keys[i] = RemoteKey{static_cast<uint16_t>(e[0] | (e[1] << 8)),
+                              static_cast<uint16_t>(e[8] | (e[9] << 8))};
+        }
+        fits = fits && sl6806_remote_keys(keys, n);
+        reply(fits ? kOk : kBadRange);
+        break;
+      }
       case 'X':
         if (g_dirty) {
           reply(kDirty);

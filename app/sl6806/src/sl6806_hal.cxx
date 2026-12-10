@@ -172,6 +172,26 @@ void wio_display_set_flush_hook(WioFlushHook hook) {
   g_hook = hook;
 }
 
+// The whole screen, drawn into `hook` instead of the panel.
+void sl6806_display_capture(WioFlushHook hook) {
+  if (!g_disp)
+    return;
+  const WioFlushHook saved = g_hook;
+  g_hook = hook;
+  // Setting the size it already has is how the compositor is told to draw
+  // everything again.
+  rgss_own_set_size(g_disp, kGameW, kPanelH, g_buf,
+                    sizeof(g_buf) / sizeof(g_buf[0]));
+  rgss_own_draw_now(g_disp);
+  g_hook = saved;
+}
+
+// The compositor's node tree, one line per node.
+void sl6806_display_dump(void (*line)(const char* text, void* ctx), void* ctx) {
+  if (g_disp)
+    rgss_own_dump(g_disp, line, ctx);
+}
+
 void wio_display_draw_every_frame(void) {
   if (g_disp)
     rgss_own_set_refresh_period(g_disp, 0);
@@ -233,9 +253,45 @@ void wio_input_init(void) {
   g_touch_ok = sl6806_touch_begin(&id) != 0;
 }
 
+namespace {
+constexpr uint32_t kRemoteMax = 32;  // LOWRAM has little room
+RemoteKey g_remote[kRemoteMax];
+uint32_t g_remote_head = 0, g_remote_count = 0, g_remote_left = 0;
+
+// The queue's front, one scan's worth of it.
+uint64_t remote_scan() {
+  while (g_remote_count) {
+    const RemoteKey& k = g_remote[g_remote_head];
+    if (g_remote_left == 0)
+      g_remote_left = k.frames;
+    if (g_remote_left) {
+      --g_remote_left;
+      const uint64_t keys = k.keys;
+      if (g_remote_left == 0) {
+        g_remote_head = (g_remote_head + 1) % kRemoteMax;
+        --g_remote_count;
+      }
+      return keys;
+    }
+    g_remote_head = (g_remote_head + 1) % kRemoteMax;  // a 0-frame entry
+    --g_remote_count;
+  }
+  return 0;
+}
+}  // namespace
+
+bool sl6806_remote_keys(const RemoteKey* keys, uint32_t n) {
+  if (n > kRemoteMax - g_remote_count)
+    return false;
+  for (uint32_t i = 0; i < n; ++i)
+    g_remote[(g_remote_head + g_remote_count + i) % kRemoteMax] = keys[i];
+  g_remote_count += n;
+  return true;
+}
+
 uint64_t wio_input_scan(void) {
   const uint32_t t = millis();
-  const uint64_t keys = key_scan() | touch_scan();
+  const uint64_t keys = key_scan() | touch_scan() | remote_scan();
   g_stats.input_ms += millis() - t;
   return keys;
 }

@@ -44,6 +44,11 @@ RgssOwnDisplay* rgss_own_display_create(const RgssOwnConfig* config);
 void rgss_own_set_refresh_period(RgssOwnDisplay* d, uint32_t ms);
 // Draws what changed now, whatever the refresh period says.
 void rgss_own_draw_now(RgssOwnDisplay* d);
+// Every node of the tree, parent before children and back to front, one line
+// each, for a debugger to read.
+void rgss_own_dump(RgssOwnDisplay* d,
+                   void (*line)(const char* text, void* ctx),
+                   void* ctx);
 // The screen changes size; the strip is the port's for the new one (at least
 // a row of it). Everything is drawn again.
 void rgss_own_set_size(RgssOwnDisplay* d,

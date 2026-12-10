@@ -17,8 +17,14 @@
 #include <malloc.h>
 
 #include <mruby.h>
+#include <mruby/array.h>
+#include <mruby/class.h>
+#include <mruby/data.h>
+#include <mruby/string.h>
+#include <mruby/variable.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include "sl6806_stats.h"
@@ -202,6 +208,117 @@ void step_frame() {
     g_window_start = now;
   }
 }
+
+// One value of sl6806_game_probe's listing. Reads only, through the C API: no
+// Ruby method runs, so it is safe between frames whatever the game is doing.
+void probe_value(mrb_state* M, mrb_value v, char* out, size_t n) {
+  if (mrb_nil_p(v))
+    std::snprintf(out, n, "nil");
+  else if (mrb_true_p(v) || mrb_false_p(v))
+    std::snprintf(out, n, "%s", mrb_true_p(v) ? "true" : "false");
+  else if (mrb_integer_p(v))
+    std::snprintf(out, n, "%ld", static_cast<long>(mrb_integer(v)));
+  else if (mrb_symbol_p(v))
+    std::snprintf(out, n, ":%s", mrb_sym_name(M, mrb_symbol(v)));
+  else if (mrb_string_p(v))
+    std::snprintf(out, n, "\"%.*s\"",
+                  static_cast<int>(RSTRING_LEN(v) > 40 ? 40 : RSTRING_LEN(v)),
+                  RSTRING_PTR(v));
+  else if (mrb_array_p(v))
+    std::snprintf(out, n, "Array[%ld]", static_cast<long>(RARRAY_LEN(v)));
+  else if (mrb_data_p(v) && DATA_PTR(v) &&
+           (std::strcmp(mrb_obj_classname(M, v), "Tone") == 0 ||
+            std::strcmp(mrb_obj_classname(M, v), "Color") == 0)) {
+    // rgss's Tone and Color: four rgss::Real (float on this build).
+    const float* f = static_cast<const float*>(DATA_PTR(v));
+    std::snprintf(out, n, "%s(%d, %d, %d, %d)", mrb_obj_classname(M, v),
+                  static_cast<int>(f[0]), static_cast<int>(f[1]),
+                  static_cast<int>(f[2]), static_cast<int>(f[3]));
+  } else
+    std::snprintf(out, n, "%s %p", mrb_obj_classname(M, v), mrb_ptr(v));
+}
+
+struct ProbeOut {
+  mrb_state* M;
+  void (*line)(const char*, void*);
+  void* ctx;
+};
+
+int probe_ivar(mrb_state* M, mrb_sym name, mrb_value v, void* p) {
+  const ProbeOut& o = *static_cast<ProbeOut*>(p);
+  char value[96];
+  probe_value(M, v, value, sizeof(value));
+  char text[160];
+  std::snprintf(text, sizeof(text), "%s = %s", mrb_sym_name(M, name), value);
+  o.line(text, o.ctx);
+  return 0;
+}
+
+}  // namespace
+
+// wio_game.cxx's RPG2k game object (nil before wio_game_new).
+mrb_value wio_game_object();
+
+// The object at `path` from the game object, then its instance variables. A
+// path is instance variables by symbol id ("#702[-1].#764": the firmware keeps
+// no symbol names, and interning one here is not safe) and array indices.
+void sl6806_game_probe(const char* path,
+                       void (*line)(const char* text, void* ctx),
+                       void* ctx) {
+  mrb_state* M = g_mrb;
+  if (!M) {
+    line("no game", ctx);
+    return;
+  }
+  const int ai = mrb_gc_arena_save(M);
+  mrb_value v = wio_game_object();
+  char text[160];
+  for (const char* p = path; *p;) {
+    if (*p == '.') {
+      ++p;
+    } else if (*p == '[') {
+      const long i = std::strtol(p + 1, const_cast<char**>(&p), 10);
+      if (*p == ']')
+        ++p;
+      if (!mrb_array_p(v)) {
+        line("not an array", ctx);
+        mrb_gc_arena_restore(M, ai);
+        return;
+      }
+      v = mrb_ary_entry(v, i);
+    } else if (*p == '#') {
+      const mrb_sym sym =
+          static_cast<mrb_sym>(std::strtoul(p + 1, const_cast<char**>(&p), 10));
+      if (mrb_immediate_p(v)) {
+        line("not an object", ctx);
+        mrb_gc_arena_restore(M, ai);
+        return;
+      }
+      v = mrb_iv_get(M, v, sym);
+    } else {
+      line("bad path", ctx);
+      mrb_gc_arena_restore(M, ai);
+      return;
+    }
+  }
+  probe_value(M, v, text, sizeof(text));
+  line(text, ctx);
+  if (!mrb_immediate_p(v)) {
+    ProbeOut o{M, line, ctx};
+    mrb_iv_foreach(M, v, probe_ivar, &o);
+  }
+  if (mrb_array_p(v))
+    for (mrb_int i = 0; i < RARRAY_LEN(v) && i < 16; ++i) {
+      char value[96];
+      probe_value(M, mrb_ary_entry(v, i), value, sizeof(value));
+      std::snprintf(text, sizeof(text), "[%ld] = %s", static_cast<long>(i),
+                    value);
+      line(text, ctx);
+    }
+  mrb_gc_arena_restore(M, ai);
+}
+
+namespace {
 
 void step() {
   switch (g_step) {

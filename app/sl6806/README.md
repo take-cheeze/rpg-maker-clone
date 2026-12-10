@@ -64,6 +64,8 @@ changes. A new file goes onto the card over USB serial, with the game running:
 scripts/sl6806/serial_upload.rb --put GAME_DIR/wio_bitmaps.bin    # read back and checked; a taken name is refused
 scripts/sl6806/serial_upload.rb --get Save01.lsd                   # a file back from /rpg2k
 scripts/sl6806/serial_upload.rb --reg 40080040 hz                  # peripheral registers; the measured core clock
+scripts/sl6806/serial_upload.rb --screen shot.ppm                  # the screen, drawn again whole
+scripts/sl6806/serial_upload.rb --keys down down c                  # button presses, as if from the player
 ```
 
 `make -C app/sl6806 ... PROFILE_HZ=500 BUILD_DIR=<own dir>` adds a sampling profiler: `[PROF]` lines in the log, which

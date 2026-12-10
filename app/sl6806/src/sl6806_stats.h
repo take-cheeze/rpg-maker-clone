@@ -21,3 +21,12 @@ struct HalStats {
 };
 
 HalStats sl6806_hal_take_stats();
+
+// REMOTE_KEYS: presses from the USB serial port (sl6806_update.cxx 'Y'), held
+// for `frames` input scans each, played back in order on top of the real keys.
+struct RemoteKey {
+  uint16_t keys;    // (1 << WioKey) bits, the buttons only; 0 waits
+  uint16_t frames;  // input scans to hold them for
+};
+// False (nothing queued) when they do not all fit after what is still queued.
+bool sl6806_remote_keys(const RemoteKey* keys, uint32_t n);

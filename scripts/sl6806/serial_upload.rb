@@ -8,6 +8,13 @@ USAGE = <<~TEXT
       scripts/sl6806/serial_upload.rb --put FILE [NAME]      a new file in /rpg2k on the TF card
       scripts/sl6806/serial_upload.rb --get NAME [OUT]       a file from /rpg2k on the TF card (a save, say)
       scripts/sl6806/serial_upload.rb --reg [ADDR | ADDR=VALUE | hz] ...   peripheral registers, in order
+      scripts/sl6806/serial_upload.rb --screen OUT.ppm       the screen as the game draws it now
+      scripts/sl6806/serial_upload.rb --tree                 the compositor's nodes, back to front
+      scripts/sl6806/serial_upload.rb --keys KEY ...         button presses, in order: up down left right c (decide)
+                                                             b (cancel) a, each 4 frames then 4 released; KEY*N holds
+                                                             it N frames, a+b presses both, wait:N waits N frames
+      scripts/sl6806/serial_upload.rb --ivars [PATH] ...     the game object's instance variables, or those of the
+                                                             object at PATH ("@scenes[-1].@state.@screen")
 
   The game (app/sl6806/src/sl6806_update.cxx) takes the payload, then only the 4 KiB sectors of xip.bin + game.bin that
   differ are erased, written and read back, and it restarts into the new firmware. --log copies the new firmware's log
@@ -168,6 +175,112 @@ def get(name, out)
   puts "#{out}: #{size} bytes"
 end
 
+# The rectangles are in the game's 320x240 coordinates, before the panel narrows them.
+def screen(out)
+  port = Player.new(find_port(5))
+  port.start_update
+  port.write('Q')
+  port.status('capturing', 10)
+  width = 320
+  height = 240
+  rgb = "\0".b * (width * height * 3)
+  loop do
+    x, y, w, h = port.read(8, 30).unpack('v4')
+    break if w.zero?
+
+    px = port.read(w * h * 2, 30).unpack('v*')
+    h.times do |r|
+      w.times do |c|
+        v = px[(r * w) + c]
+        o = (((y + r) * width) + x + c) * 3
+        rgb.setbyte(o, ((v >> 11) & 31) * 255 / 31)
+        rgb.setbyte(o + 1, ((v >> 5) & 63) * 255 / 63)
+        rgb.setbyte(o + 2, (v & 31) * 255 / 31)
+      end
+    end
+  end
+  port.status('capturing', 10)
+  port.write('X')
+  port.status('resuming')
+  File.binwrite(out, "P6\n#{width} #{height}\n255\n".b + rgb)
+  puts "#{out}: #{width}x#{height}"
+end
+
+# A request answered by status, text up to a NUL, status.
+def text_reply(port, frame, what)
+  port.write(frame)
+  port.status(what, 10)
+  text = +''.b
+  text << port.read(1, 10) until text.end_with?("\0")
+  port.status(what, 10)
+  text.chomp("\0").force_encoding('UTF-8').scrub
+end
+
+def tree
+  port = Player.new(find_port(5))
+  port.start_update
+  puts text_reply(port, 'N', 'listing')
+  port.write('X')
+  port.status('resuming')
+end
+
+# The firmware keeps symbols as ids only: names go out as ids and come back as names, through the libmruby's
+# presym table (SL6806_PRESYM, default the build-sl6806 one).
+def presym
+  path = ENV.fetch('SL6806_PRESYM', File.join(__dir__, '../../build-sl6806/wio/include/mruby/presym/id.h'))
+  ids = {}
+  File.foreach(path) do |l|
+    m = l.match(/MRB_(IV|CV|G)?SYM(?:_[QEB])?__(\w+) = (\d+),/) or next
+    prefix = { 'IV' => '@', 'CV' => '@@', 'G' => '$' }.fetch(m[1], '')
+    ids[m[3].to_i] = "#{prefix}#{m[2]}"
+  end
+  ids
+end
+
+def ivars(paths)
+  names = presym
+  ids = names.invert
+  port = Player.new(find_port(5))
+  port.start_update
+  (paths.empty? ? [''] : paths).each do |path|
+    puts "== #{path.empty? ? 'the game' : path}"
+    wire = path.gsub(/@\w+/) { |n| "##{ids.fetch(n) { abort "error: no symbol #{n} in the presym table" }}" }
+    text = text_reply(port, "I#{[wire.bytesize].pack('v')}".b + wire.b, "reading #{path}")
+    puts text.gsub(/(@?)[sS]__(\d+)/) { names.fetch(Regexp.last_match(2).to_i) { Regexp.last_match(0) } }
+  end
+  port.write('X')
+  port.status('resuming')
+end
+
+KEY_BITS = { 'up' => 0, 'down' => 1, 'left' => 2, 'right' => 3, 'a' => 4, 'b' => 5, 'c' => 6 }.freeze
+
+# Each KEY becomes a press and a release (REMOTE_KEYS): [bits, frames] pairs.
+def key_entries(words)
+  words.flat_map do |w|
+    if (m = w.match(/\Await:(\d+)\z/))
+      next [[0, Integer(m[1])]]
+    end
+
+    names, frames = w.split('*', 2)
+    bits = names.split('+').sum do |n|
+      1 << KEY_BITS.fetch(n.downcase) { abort "error: no key #{n} (#{KEY_BITS.keys.join(' ')})" }
+    end
+    [[bits, frames ? Integer(frames) : 4], [0, 4]]
+  end
+end
+
+def keys(words)
+  entries = key_entries(words)
+  abort 'error: at most 32 presses and waits at a time (16 keys)' if entries.size > 32
+  port = Player.new(find_port(5))
+  port.start_update
+  port.write("Y#{[entries.size].pack('v')}".b + entries.map { |bits, n| [bits, n].pack('Q<v') }.join)
+  port.status('queueing the keys')
+  port.write('X')
+  port.status('resuming')
+  puts "#{entries.sum { |_, n| n }} frames of keys queued"
+end
+
 def pad(bytes)
   bytes + ("\0".b * (-bytes.bytesize % SECTOR))
 end
@@ -242,6 +355,20 @@ when '--get'
   exit
 when '--reg'
   reg(args[1..])
+  exit
+when '--ivars'
+  ivars(args[1..])
+  exit
+when '--keys'
+  abort USAGE if args.size < 2
+  keys(args[1..])
+  exit
+when '--tree'
+  tree
+  exit
+when '--screen'
+  abort USAGE if args.size < 2
+  screen(args[1])
   exit
 end
 if args.first == '--put'
