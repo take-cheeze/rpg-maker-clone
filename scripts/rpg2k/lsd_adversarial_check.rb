@@ -52,12 +52,13 @@ module RGSS
 end
 
 ROOT = File.expand_path('../..', __dir__)
+require_relative 'engine_loader'
 lcf_lib = File.join(ROOT, 'mruby-lcf', 'mrblib')
-%w[lcf.rb schema.rb lcf_file.rb save_typed.rb save_typed_accessors.rb].each { |f| load File.join(lcf_lib, f) }
+%w[lcf.rb schema.rb lcf_file.rb save_typed.rb save_typed_accessors.rb].each { |f| EngineLoader.load('mruby-lcf', f) }
 require_relative '../lcf/native_stand_ins'
 lib = File.join(ROOT, 'mruby-rpg2k', 'mrblib')
 %w[game.rb game/battle.rb game/battle_support.rb game/legacy_lsd.rb game/lsd_io.rb
-   interpreter.rb main.rb].each { |f| load File.join(lib, f) }
+   interpreter.rb main.rb].each { |f| EngineLoader.load('mruby-rpg2k', f) }
    require_relative 'native_stand_ins'
 
 # -- a fake database (the shape scripts/rpg2k/lsd_authoritative_check.rb uses) ---------
@@ -224,7 +225,7 @@ def sample_value(field, depth = 0)
   when :int then 12_345 - depth
   when :uint8 then 200
   when :bool then true
-  when :double then 41_000.5
+  when :double then EngineLoader.nofloat ? (41_000.5 * 1024).round : 41_000.5 # 1/1024 units without Float
   when :string then 'Sample'
   when :int8_array then [1, 2, 3, 250]
   when :bool_array then [true, false, true]

@@ -3816,11 +3816,10 @@ module Game
         cap = exp_max
         return result > cap ? cap : result
       end
-      # FLOAT-BEGIN exp
-      # The Float loop runs in C (Game.exp_curve, src/exp_curve.hxx): in Ruby every step boxed its Floats.
+      # The Float loop runs in C (Game.exp_curve, src/exp_curve.hxx), on every build: in Ruby every step boxed its
+      # Floats.
       result = Game.exp_curve(db_exp_param(:exp_basic), db_exp_param(:exp_increase), db_exp_param(:exp_correction),
                               n, exp_max)
-      # FLOAT-END exp
       cap = exp_max
       result > cap ? cap : result
     end
@@ -8989,10 +8988,15 @@ module Game
       return fix(default) if v.nil?
       raw ? clamp_fixed(v) : fix(v)
     end
-    # Opacity (fixed) of a native :double transparency percentage.
+    # A save :int field (whole units) as a clamped fixed value, or nil for an absent field. Unlike #fixed_of,
+    # this scales an Integer on the no-Float build too, where #fixed_of takes one as fixed already.
+    def self.fixed_of_int(v)
+      v.nil? ? nil : fix(v)
+    end
+    # Opacity (fixed) of a fixed transparency percentage.
     def self.fixed_opacity(trans)
       return nil if trans.nil?
-      (102_400 - Game.clamp(fixed_of(trans), 0, 102_400)) * 255 / 100
+      (102_400 - Game.clamp(trans, 0, 102_400)) * 255 / 100
     end
     # a / b rounded half away from zero, b > 0. Compares the remainder instead of adding b / 2 to a, which
     # could leave 32 bits for a near 2 * FIXED_MAX.

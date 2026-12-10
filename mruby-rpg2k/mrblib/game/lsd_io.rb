@@ -1237,6 +1237,7 @@ module Game
       # SAVE_SCREEN defaults.
       scr = save[102]
       if scr
+        # double-field: the tint_load block below converts them
         current = [scr[:tint_current_red], scr[:tint_current_green], scr[:tint_current_blue], scr[:tint_current_sat]]
 # FLOAT-BEGIN tint_load
 # FLOAT-END tint_load
@@ -1466,18 +1467,23 @@ module Game
         end
         time_left = pic[:time_left] || 0
         moving = time_left > 0
-        transparency = moving || pic.key?(8) ? pic[:current_transparency] : pic[:transparency]
+        # Fields 4-18 are :double and 31-44's zoom, transparency and tone are :int: each converts by its own type.
+        transparency = if moving || pic.key?(8)
+                         Picture.fixed_of(pic[:current_transparency])
+                       else
+                         Picture.fixed_of_int(pic[:transparency])
+                       end
         state.show_picture(id, name: name, raw: true,
                                x: Picture.fixed_of(moving ? pic[:current_x] : pic[:finish_x]),
                                y: Picture.fixed_of(moving ? pic[:current_y] : pic[:finish_y]),
                                show_x: Picture.fixed_of(pic.key?(2) ? pic[:show_x] : nil),
                                show_y: Picture.fixed_of(pic.key?(3) ? pic[:show_y] : nil),
-                               zoom: Picture.fixed_of(moving ? pic[:current_zoom] : pic[:zoom]),
+                               zoom: moving ? Picture.fixed_of(pic[:current_zoom]) : Picture.fixed_of_int(pic[:zoom]),
                                opacity: Picture.fixed_opacity(transparency),
-                               red: Picture.fixed_of(moving ? pic[:current_tone_red] : pic[:tone_red]),
-                               green: Picture.fixed_of(moving ? pic[:current_tone_green] : pic[:tone_green]),
-                               blue: Picture.fixed_of(moving ? pic[:current_tone_blue] : pic[:tone_blue]),
-                               saturation: Picture.fixed_of(moving ? pic[:current_tone_saturation] : pic[:tone_saturation]),
+                               red: moving ? Picture.fixed_of(pic[:current_tone_red]) : Picture.fixed_of_int(pic[:tone_red]),
+                               green: moving ? Picture.fixed_of(pic[:current_tone_green]) : Picture.fixed_of_int(pic[:tone_green]),
+                               blue: moving ? Picture.fixed_of(pic[:current_tone_blue]) : Picture.fixed_of_int(pic[:tone_blue]),
+                               saturation: moving ? Picture.fixed_of(pic[:current_tone_saturation]) : Picture.fixed_of_int(pic[:tone_saturation]),
                                fixed_to_map: pic[:fixed_to_map],
                                use_transparent_color: pic[:use_transparent_color])
         state.erase_picture(id) if pic[:name].nil? || pic[:name].empty?
@@ -1485,12 +1491,12 @@ module Game
         finish_trans = pic[:transparency]
         state.move_picture_fixed(id, Picture.arg(Picture.fixed_of(pic[:finish_x]), true, 0),
                                  Picture.arg(Picture.fixed_of(pic[:finish_y]), true, 0),
-                                 Picture.arg(Picture.fixed_of(pic[:zoom]), true, 100),
+                                 Picture.arg(Picture.fixed_of_int(pic[:zoom]), true, 100),
                                  Picture.arg(finish_trans ? Game.trans_to_opacity(finish_trans) << 10 : nil, true, 255),
-                                 Picture.arg(Picture.fixed_of(pic[:tone_red]), true, 100),
-                                 Picture.arg(Picture.fixed_of(pic[:tone_green]), true, 100),
-                                 Picture.arg(Picture.fixed_of(pic[:tone_blue]), true, 100),
-                                 Picture.arg(Picture.fixed_of(pic[:tone_saturation]), true, 100), time_left)
+                                 Picture.arg(Picture.fixed_of_int(pic[:tone_red]), true, 100),
+                                 Picture.arg(Picture.fixed_of_int(pic[:tone_green]), true, 100),
+                                 Picture.arg(Picture.fixed_of_int(pic[:tone_blue]), true, 100),
+                                 Picture.arg(Picture.fixed_of_int(pic[:tone_saturation]), true, 100), time_left)
       end
     end
 

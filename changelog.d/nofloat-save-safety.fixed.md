@@ -1,0 +1,1 @@
+- RPG2000 on Wio and SL6806 (the no-Float builds): a picture restored from a save is drawn at its saved size and tone again (it came back 1/1024 of it), and RPG2000 actors level up on the RPG2000 EXP curve, not the RPG2003 one. CI now runs the save checks against the no-Float code too, and lints every read of a fractional save field.

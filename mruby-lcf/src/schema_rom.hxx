@@ -11,7 +11,6 @@
 #include <mruby/string.h>
 #include <mruby/variable.h>
 
-#include <cmath>
 #include <cstdint>
 
 struct lcf_rom_ext_entry {
@@ -27,6 +26,8 @@ extern const uint16_t lcf_rom_pairs[];
 extern const lcf_rom_ext_entry lcf_rom_ext[];
 extern const uint16_t lcf_rom_words[];
 extern const double lcf_rom_doubles[];
+// lcf_rom_doubles in 1/1024 units, as a no-Float build holds a :double.
+extern const int32_t lcf_rom_doubles_fixed[];
 extern const char lcf_rom_pool[];
 
 // A word holds a Symbol as its presym id. lcf_schema_rom_check.rb links a
@@ -94,8 +95,7 @@ inline mrb_value ext_value(mrb_state* M, unsigned i) {
 #else
       // Every Float in the schema is a :double default, which the no-Float
       // codec holds in 1/1024 units (LCF.double_default).
-      v = mrb_fixnum_value(
-          static_cast<mrb_int>(std::lround(lcf_rom_doubles[e.a] * 1024)));
+      v = mrb_fixnum_value(lcf_rom_doubles_fixed[e.a]);
 #endif
       break;
     default: {

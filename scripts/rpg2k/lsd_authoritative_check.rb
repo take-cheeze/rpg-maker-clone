@@ -44,23 +44,24 @@ module RGSS
 end
 
 ROOT = File.expand_path('../..', __dir__)
+require_relative 'engine_loader'
 lcf_lib = File.join(ROOT, 'mruby-lcf', 'mrblib')
-load File.join(lcf_lib, 'lcf.rb')
+EngineLoader.load('mruby-lcf', 'lcf.rb')
 require_relative '../lcf/native_stand_ins'
-load File.join(lcf_lib, 'schema.rb')
-load File.join(lcf_lib, 'lcf_file.rb')
-load File.join(lcf_lib, 'save_typed.rb')
-load File.join(lcf_lib, 'save_typed_accessors.rb')
+EngineLoader.load('mruby-lcf', 'schema.rb')
+EngineLoader.load('mruby-lcf', 'lcf_file.rb')
+EngineLoader.load('mruby-lcf', 'save_typed.rb')
+EngineLoader.load('mruby-lcf', 'save_typed_accessors.rb')
 
 lib = File.join(ROOT, 'mruby-rpg2k', 'mrblib')
-load File.join(lib, 'game.rb')
+EngineLoader.load('mruby-rpg2k', 'game.rb')
 require_relative 'native_stand_ins'
-load File.join(lib, 'game', 'battle.rb')
-load File.join(lib, 'game', 'battle_support.rb')
-load File.join(lib, 'game', 'legacy_lsd.rb')
-load File.join(lib, 'game', 'lsd_io.rb')
-load File.join(lib, 'interpreter.rb')
-load File.join(lib, 'main.rb')
+EngineLoader.load('mruby-rpg2k', 'game/battle.rb')
+EngineLoader.load('mruby-rpg2k', 'game/battle_support.rb')
+EngineLoader.load('mruby-rpg2k', 'game/legacy_lsd.rb')
+EngineLoader.load('mruby-rpg2k', 'game/lsd_io.rb')
+EngineLoader.load('mruby-rpg2k', 'interpreter.rb')
+EngineLoader.load('mruby-rpg2k', 'main.rb')
 
 # -- fixtures (the same fake database scripts/rpg2k/logic_check.rb uses) -------
 
@@ -200,7 +201,7 @@ def deep_diff(a, b, path = '')
     a.each_index { |i| out.concat(deep_diff(a[i], b[i], "#{path}[#{i}]")) }
   elsif a.is_a?(Numeric) && b.is_a?(Numeric) && (a - b).abs < 1e-9
     # Wire double conversions may introduce one rounding bit.
-  elsif a.is_a?(Numeric) && b.is_a?(Numeric) && path.end_with?('opacity') && (a - b).abs < 0.005
+  elsif a.is_a?(Numeric) && b.is_a?(Numeric) && path.end_with?('opacity') && (a - b).abs < px(0.005)
     # A picture opacity is saved as a whole-percent transparency in 1/1024 units (Picture#fixed_opacity), so
     # it round-trips to within one such unit (about 0.0025 px), not exactly.
   elsif a != b
@@ -254,12 +255,12 @@ def rich_state(db = rich_party_db)
   st.pre_battle_bgm = { name: 'Old', fadein: 0, volume: 60, tempo: 100, balance: 50 }
   st.system_bgm = { 1 => { name: 'Fight', fadein: 0, volume: 90, tempo: 100, balance: 50 } }
   st.system_sfx = { 2 => { name: 'Cur', volume: 50, tempo: 100, balance: 50 } }
-  st.player_flash = { red: 8, green: 0, blue: 16, power: 40.0, frames: 9, total: 12 }
+  st.player_flash = { red: 8, green: 0, blue: 16, power: 40, frames: 9, total: 12 }
   st.player_transparent = true
   st.player_through = true
   st.weather.set(2, 2)
   st.screen.tint_to(10, 20, 30, 40, 50)
-  st.show_picture(3, { name: 'pic', x: 10, y: 20, zoom: 100, opacity: 200.25,
+  st.show_picture(3, { name: 'pic', x: 10, y: 20, zoom: 100, opacity: 200,
                        fixed_to_map: true, use_transparent_color: true })
   st.show_picture(4, { name: 'erased', x: 1, y: 2, zoom: 100, opacity: 255 })
   st.erase_picture(4)
@@ -393,19 +394,25 @@ def copy_fields(value)
   end
 end
 
+# A picture value in the units Picture#to_h gives: pixels, or 1/1024 on a no-Float build (Picture.unfloat).
+def px(x) = EngineLoader.nofloat ? x * 1024 : x
+# A save timestamp (days since 1899-12-30) as the build holds it: 1/1024 days on a no-Float build.
+def ole(x) = EngineLoader.nofloat ? (x * 1024).round : x
+
 # Only the native format's documented information losses are canonicalized.
 def native_snapshot(st)
   h = copy_fields(live_fields(st))
   if (flash = h[:player_flash]) && flash[:frames] > 0
     total = flash[:total] && flash[:total] > 0 ? flash[:total] : flash[:frames]
-    flash[:power] = flash[:power].to_f * flash[:frames] / total
+    # The no-Float build saves the level in 1/1024 units and reads its whole part back (gen_rpg2k_nofloat.rb).
+    flash[:power] = EngineLoader.nofloat ? flash[:power] * flash[:frames] / total : flash[:power].to_f * flash[:frames] / total
     flash[:total] = flash[:frames]
   end
   h[:pictures].each do |id, pic|
     pic[:name] = '' unless st.pictures[id].shown?
     if pic[:topacity]
-      trans = (100.0 - pic[:topacity] * 100.0 / 255.0).round
-      pic[:topacity] = Game.trans_to_opacity(trans)
+      trans = (100.0 - (pic[:topacity] / px(1.0)) * 100.0 / 255.0).round
+      pic[:topacity] = px(Game.trans_to_opacity(trans))
     end
   end
   h
@@ -461,7 +468,7 @@ SCENARIOS = {
     st = seeded_state(rich_party_db, 2, 1, 1)
     st.show_picture(7, { name: 'moving', x: 5, y: 6, zoom: 100, opacity: 255 })
     st.move_picture(7, 50, 60, 150, 128, 10, 20, 30, 40, 24)
-    st.player_flash = { red: 31, green: 0, blue: 0, power: 17.5, frames: 3, total: 9 }
+    st.player_flash = { red: 31, green: 0, blue: 0, power: 18, frames: 3, total: 9 }
     st
   end,
   'boat boarded' => lambda do
@@ -493,6 +500,7 @@ end
 
 check 'a fractional picture opacity survives the LSD save exactly, not rounded to ' \
       'the 0..100 transparency chunk 103 carries' do
+  next if EngineLoader.nofloat # no fractional opacity without Float
   db = rich_party_db
   st = rich_state(db)
   st.show_picture(9, { name: 'frac', x: 0, y: 0, zoom: 100, opacity: 199.7 })
@@ -547,7 +555,7 @@ end
 # Captured from the pre-migration writer, including every legacy record kind.
 LEGACY_EXTENSION = [0, 1, 1, 1, 2, 2, 2, 2, 1, 3, 3, 1, 3, 4, 13, 8, 0, 16, 9, 12,
   0, 0, 0, 0, 0, 0, 68, 64, 5, 2, 1, 2, 6, 31, 3, 3, 112, 105, 99, 0, 0, 0, 0,
-  0, 8, 105, 64, 0, 4, 6, 101, 114, 97, 115, 101, 100, 0, 0, 0, 0, 0, 224, 111,
+  0, 0, 105, 64, 0, 4, 6, 101, 114, 97, 115, 101, 100, 0, 0, 0, 0, 0, 224, 111,
   64, 0, 7, 41, 0, 0, 0, 0, 0, 0, 240, 63, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   0, 0, 64, 64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 240, 63, 0].freeze
 
@@ -699,7 +707,7 @@ end
 LSD_SECTIONS = [100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 113, 114].freeze
 
 def section_digests(st, ids = LSD_SECTIONS)
-  save = st.to_lsd(st.save_count, 44_000.5, 2, rich_party_db)
+  save = st.to_lsd(st.save_count, ole(44_000.5), 2, rich_party_db)
   ids.filter_map { |id| (v = save[id]) && "#{id}:#{Digest::SHA256.hexdigest(v.to_lcf)[0, 12]}" }.join(' ')
 end
 
@@ -718,7 +726,7 @@ SCENARIOS.each do |label, build|
     # Reading the save back and writing it again gives the same sections, but for the pictures' documented
     # precision losses (see native_snapshot).
     db = rich_party_db
-    again = Game::State.from_lsd(db, LCF::SaveData.new(StringIO.new(st.to_lsd(st.save_count, 44_000.5, 2, db).to_lcf)))
+    again = Game::State.from_lsd(db, LCF::SaveData.new(StringIO.new(st.to_lsd(st.save_count, ole(44_000.5), 2, db).to_lcf)))
     eq section_digests(st, LSD_SECTIONS - [103]), section_digests(again, LSD_SECTIONS - [103]), 'after a load'
   end
 end
@@ -733,7 +741,7 @@ if (game_dir = ENV['RPG2K_LSD_GAME_DIR'])
   real_tree = LCF::MapTree.new(File.open(File.join(game_dir, 'RPG_RT.lmt'), 'rb'))
   real_saves = Dir[File.join(game_dir, 'Save*.lsd')].sort
   check("#{game_dir} has saves") { ok !real_saves.empty?, 'no Save*.lsd' }
-  resave = ->(st) { st.to_lsd(st.save_count, 44_000.5, 2, real_db, real_tree).to_lcf }
+  resave = ->(st) { st.to_lsd(st.save_count, ole(44_000.5), 2, real_db, real_tree).to_lcf }
   load_bytes = ->(bytes) { Game::State.from_lsd(real_db, LCF::SaveData.new(StringIO.new(bytes))) }
   real_saves.each do |path|
     check "a real save re-saves stably: #{File.basename(path)}" do
@@ -757,10 +765,10 @@ else
 end
 
 # LSD SECTION PINS
-# rich state (every field) = 100:7fb66f3c7830 101:2e9b1c28c343 102:cff29ee14d34 103:e7a1bcf959ca 104:e600fb919435 105:69b9444412c7 106:d2cab57c460a 107:c3175ccfef74 108:87aa0ea70e4f 109:6fde676e73e8 110:bff10d898426 111:1bf1e231a40b 114:8bd34b4cc198
+# rich state (every field) = 100:7fb66f3c7830 101:2e9b1c28c343 102:cff29ee14d34 103:bf8c6066644e 104:e600fb919435 105:69b9444412c7 106:d2cab57c460a 107:c3175ccfef74 108:87aa0ea70e4f 109:6fde676e73e8 110:bff10d898426 111:1bf1e231a40b 114:8bd34b4cc198
 # events mid-execution = 100:26412bed622e 101:df110ac63e2c 102:6e340b9cffb3 103:d4dba6883206 104:e0b0113d9cc4 105:d176a7426269 106:d2cab57c460a 107:90f4256011a7 108:3b3b6828d3da 109:58c870685097 110:fb50dc0717ff 111:571b84036bb2 113:75844b15b387 114:d780daf22833
 # default new party = 100:26412bed622e 101:df110ac63e2c 102:6e340b9cffb3 103:d4dba6883206 104:77ddc1fb4236 105:d176a7426269 106:d2cab57c460a 107:90f4256011a7 108:3b3b6828d3da 109:58c870685097 110:fb50dc0717ff
-# live moving picture and flash = 100:26412bed622e 101:df110ac63e2c 102:6e340b9cffb3 103:db77635b1048 104:51761e305d4c 105:d176a7426269 106:d2cab57c460a 107:90f4256011a7 108:3b3b6828d3da 109:58c870685097 110:fb50dc0717ff
+# live moving picture and flash = 100:26412bed622e 101:df110ac63e2c 102:6e340b9cffb3 103:db77635b1048 104:3367d189b639 105:d176a7426269 106:d2cab57c460a 107:90f4256011a7 108:3b3b6828d3da 109:58c870685097 110:fb50dc0717ff
 # boat boarded = 100:26412bed622e 101:df110ac63e2c 102:6e340b9cffb3 103:d4dba6883206 104:f37da8eb87d4 105:d176a7426269 106:d2cab57c460a 107:90f4256011a7 108:3b3b6828d3da 109:58c870685097 110:fb50dc0717ff
 # ship boarded, weather rain = 100:26412bed622e 101:df110ac63e2c 102:cd84436b4a0a 103:d4dba6883206 104:fbc5994b8d58 105:d176a7426269 106:d2cab57c460a 107:90f4256011a7 108:3b3b6828d3da 109:58c870685097 110:fb50dc0717ff
 # END LSD SECTION PINS
