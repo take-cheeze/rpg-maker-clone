@@ -303,6 +303,11 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -qF '[RENPY-IMAGE] sprite blush: layers game/images/eileen happy.png + transform' || { echo "boot_check: layeredimage not composed; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-AT] sprite bob(0.25) 314,688' || { echo "boot_check: transform parameter not bound; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-ANIM] blinker: 2 frames' || { echo "boot_check: ATL image not started; full output:"; echo "$OUT"; exit 1; }
+  # An `on show, replace` handler runs parallel blocks (one a choice); the
+  # `on hide` handler keeps the hidden sprite until it ends.
+  echo "$OUT" | grep -qF '[RENPY-ATL] sprite flicker: linear 0.05 alpha 1.0' || { echo "boot_check: ATL on replace/parallel not run; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-HIDE] sprite (on hide plays first)' || { echo "boot_check: on hide did not hold the sprite; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-HIDE] sprite: on hide ended' || { echo "boot_check: on hide never ended; full output:"; echo "$OUT"; exit 1; }
   # A say's attributes on a hidden tag are remembered for the next show; an
   # ambiguous show is skipped; show layer and camera transform the master
   # layer; a rotated image is placed by its rotate box.

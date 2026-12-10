@@ -844,6 +844,7 @@ module Renpy
   def self.style_unknown: (untyped) -> untyped
   def self.substitute: (untyped, untyped, untyped, untyped, ?untyped) -> untyped
   def self.tag_of: (untyped) -> untyped
+  def self.text_gap: (untyped, untyped) -> untyped
   def self.text_stages: (untyped) -> untyped
   def self.title_music: (untyped) -> untyped
   def self.title_store: (untyped) -> untyped
@@ -888,29 +889,44 @@ class Renpy::ATL
   def child_size: () -> untyped
   def crop_px: (untyped) -> untyped
   def done?: () -> untyped
+  def event: (untyped) -> untyped
   def extent: (untyped, untyped) -> untyped
   def finish: () -> untyped
-  def initialize: (untyped, untyped, untyped, untyped, untyped, untyped, ?untyped) -> untyped
-  def next_step: () -> untyped
+  def hiding?: () -> untyped
+  def initialize: (untyped, untyped, untyped, untyped, untyped, untyped, ?untyped, ?untyped) -> untyped
+  def lerp_crop: (untyped, untyped) -> untyped
+  def next_step: (untyped) -> untyped
   def note_set: (untyped, untyped) -> untyped
   def placed: (untyped, untyped) -> untyped
   def placement: () -> untyped
   def resolve: (untyped, untyped) -> untyped
+  def run: (untyped, untyped, untyped) -> untyped
+  def run_on: (untyped, untyped, untyped) -> untyped
+  def run_subs: (untyped, untyped) -> untyped
   def sprite: () -> untyped
+  def start_interp: (untyped, untyped) -> untyped
   def take_child: () -> untyped
-  def timed?: (untyped, untyped) -> untyped
   def xy: (untyped) -> untyped
   def zoom: () -> untyped
   def self.bind: (untyped, untyped, untyped, untyped) -> untyped
   def self.bind_value: (untyped, untyped) -> untyped
   def self.expand: (untyped, untyped, ?untyped) -> untyped
+  def self.first_child: (untyped) -> untyped
+  def self.handler_for: (untyped, untyped) -> untyped
   def self.in_box: (untyped, untyped) -> untyped
-  def self.inline_block?: (untyped) -> untyped
+  def self.map_bodies: (untyped) -> untyped
   def self.number: (untyped) -> untyped
+  def self.opener: (untyped) -> untyped
   def self.parse: (untyped, ?untyped) -> untyped
   def self.parse_block: (untyped, untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.parse_line: (untyped, ?untyped) -> untyped
+  def self.pick: (untyped) -> untyped
   def self.props: (untyped, ?untyped) -> untyped
+  def self.random: () -> untyped
+  def self.resting: (untyped) -> untyped
+  def self.seed: (untyped) -> untyped
+  def self.thread: () -> untyped
+  def self.timed?: (untyped) -> untyped
   def self.tokens: (untyped) -> untyped
   def self.value: (untyped, untyped) -> untyped
   def self.warp: (untyped, untyped) -> untyped
@@ -1648,6 +1664,7 @@ class RenpyVN::PlayScene
   def draw_side: (untyped) -> untyped
   def draw_text_input: () -> untyped
   def draw_transition: () -> untyped
+  def drop_hiding: (?untyped) -> untyped
   def drop_python: (untyped) -> untyped
   def emphasize_follow: () -> untyped
   def end_say_attrs: () -> untyped
@@ -1670,6 +1687,7 @@ class RenpyVN::PlayScene
   def history_avail: () -> untyped
   def history_last_top: () -> untyped
   def history_layout: (untyped, untyped) -> untyped
+  def hold_for_hide: (untyped, untyped, untyped) -> untyped
   def holds?: (untyped) -> untyped
   def image_bitmap: (untyped, untyped) -> untyped
   def image_names: () -> untyped
@@ -1708,6 +1726,7 @@ class RenpyVN::PlayScene
   def next_pc: (untyped) -> untyped
   def next_phase: (untyped) -> untyped
   def next_stage: () -> untyped
+  def note_replaced: (untyped, untyped, untyped) -> untyped
   def note_shown: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def note_turned: (untyped, untyped, untyped) -> untyped
   def nowait_due?: () -> untyped
@@ -1737,7 +1756,7 @@ class RenpyVN::PlayScene
   def plan_moves: (untyped, untyped, untyped) -> untyped
   def play_voice: (untyped, untyped) -> untyped
   def pointer_choice: () -> untyped
-  def position_sprite: (untyped, untyped, ?untyped) -> untyped
+  def position_sprite: (untyped, untyped, ?untyped, ?untyped) -> untyped
   def pref_assigned: (untyped) -> untyped
   def probe_drive: () -> untyped
   def put_layers: () -> untyped
@@ -1798,6 +1817,7 @@ class RenpyVN::PlayScene
   def run_transition_call: (untyped) -> untyped
   def run_voice: (untyped) -> untyped
   def run_voice_action: (untyped, untyped, untyped) -> untyped
+  def run_width: (untyped, untyped, untyped) -> untyped
   def same_music?: (untyped, untyped) -> untyped
   def save_shown: (untyped) -> untyped
   def save_state: (?untyped) -> untyped
@@ -1866,6 +1886,7 @@ class RenpyVN::PlayScene
   def text_segs: (untyped) -> untyped
   def tick_anims: () -> untyped
   def tick_audio: () -> untyped
+  def tick_hiding: () -> untyped
   def tick_reveal: () -> untyped
   def tick_screens: () -> untyped
   def tick_voice: () -> untyped

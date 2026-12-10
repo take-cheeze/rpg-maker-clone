@@ -995,7 +995,7 @@ Dir.mktmpdir do |tmp|
           "[RENPY-DIALOGUE] a{w}b{w=0.05}c{p}d", "[RENPY-TEXT] wait 3 frames", "[RENPY-TEXT] page",
           "[RENPY-TEXT] nowait", "[RENPY-DIALOGUE] x{nw}", "[RENPY-DIALOGUE] x{nw} y",
           "[RENPY-WINDOW] show", "[RENPY-PAUSE] click until confirm", "[RENPY-PAUSE] confirmed",
-          "[RENPY-TEXT] unknown tag {space} not drawn", "[RENPY-TEXT] unknown tag {foo} not drawn",
+          "[RENPY-TEXT] unknown tag {foo} not drawn",
           "[RENPY-DIALOGUE] {i}i{/i}{u}u{/u}{s}s{/s}{space=4}{space=2}{foo}z", "[RENPY-WINDOW] hide",
           "[RENPY-PAUSE] renpy.pause(delay=0.05) 3 frames", "[RENPY-PAUSE] done at 3/3",
           "[RENPY-PAUSE] 0 (instant)", "[RENPY-DIALOGUE] end"]
@@ -2556,7 +2556,7 @@ ATL_SRC = <<~RPY
       0.25
       ease 0.5 pos (100, 0.5)
       repeat 2
-      parallel:
+      contains:
           xpos 0
       bogus 1
   label start:
@@ -2576,7 +2576,7 @@ want = [[:inherit, "left"], [:set, [["alpha", 0.0], ["zoom", 2]]],
         [:pause, 0.5], [:pause, 0.25],
         [:interp, "ease", 0.5, [["xpos", 100], ["ypos", 0.5]], "ease 0.5 pos (100, 0.5)"], [:repeat, 2, 0]]
 atl_errors.push "slide #{sc.transforms['slide'].inspect}" unless sc.transforms["slide"] == want
-atl_errors.push "unknowns #{sc.unknowns.inspect}" unless sc.unknowns.map { |u| u[2] } == ["atl: parallel:", "atl: xpos 0", "atl: bogus 1"]
+atl_errors.push "unknowns #{sc.unknowns.inspect}" unless sc.unknowns.map { |u| u[2] } == ["atl: contains:", "atl: xpos 0", "atl: bogus 1"]
 blk = sc.stmts[4]
 atl_errors.push "show block #{blk.text.inspect} #{blk.who.inspect}" unless blk.text == "eileen" && blk.who == "atl.rpy:15"
 atl_errors.push "block instrs" unless sc.transforms["atl.rpy:15"] == [[:set, [["xpos", 0.5], ["xanchor", 0.5], ["ypos", 0.0], ["yanchor", 0.0]]]]
@@ -2629,6 +2629,66 @@ if atl_errors.empty?
 else
   atl_errors.each { |m| warn "  FAIL #{m}" }
   exit 1
+end
+
+# ATL events through the interpreter: a re-show plays `on replace`, a hide
+# keeps the sprite until `on hide` ends, a show of the tag cuts it short;
+# {space}/{vspace} widen and lower the say's text.
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  Dir.mkdir("#{tmp}/game/images")
+  File.write("#{tmp}/game/images/eileen.png", "")
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    transform fade:
+        on show:
+            xpos 10
+        on replace:
+            parallel:
+                xpos 20
+            parallel:
+                choice:
+                    ypos 30
+        on hide:
+            linear 0.1 alpha 0.0
+    label start:
+        show eileen at fade
+        show eileen at fade
+        hide eileen
+        "a{space=40}b{vspace=60}c"
+        show eileen at fade
+        hide eileen
+        show eileen
+        "end"
+        return
+  RPY
+  ev_errors = []
+  scene = nil
+  log = quietly do
+    proj = Renpy::Project.new(tmp)
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    held = scene.instance_variable_get(:@hiding)
+    ev_errors.push "not held #{held.inspect}" unless held.is_a?(Hash) && held.key?("eileen")
+    10.times { scene.update }
+    rows = scene.send(:wrap_runs, RGSS::Bitmap.new(400, 400), 400, Renpy.expand_text("a{space=40}b{vspace=60}c"))
+    ev_errors.push "vspace rows #{rows.inspect}" unless rows.size >= 3 && rows[0].size == 3 && rows.last == [["c", {}]]
+    ev_errors.push "space width" unless scene.send(:run_width, nil, "  ", { space: 40 }) == 80
+    RGSS::Input.key = RGSS::Input::C
+    scene.update
+    RGSS::Input.key = nil
+  end
+  %w[[RENPY-AT]\ eileen\ fade\ 10, [RENPY-AT]\ eileen\ fade\ 20, [RENPY-HIDE]\ eileen\ (on\ hide\ plays\ first)
+     [RENPY-HIDE]\ eileen:\ on\ hide\ ended].each do |want|
+    ev_errors.push "missing #{want}" unless log.include?(want)
+  end
+  ev_errors.push "second hide not cut short" unless log.scan("(on hide plays first)").size == 2 && log.scan("on hide ended").size == 1
+  ev_errors.push "text tags logged #{log.inspect}" if log.include?("unknown tag {space}") || log.include?("unknown tag {vspace}")
+  if ev_errors.empty?
+    puts "== atl events"
+    puts "  ok: on show/replace/hide in the interpreter, parallel+choice, hide held then dropped, {space}/{vspace}"
+  else
+    ev_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
 end
 
 # Image attributes through the interpreter: say attributes on a hidden and

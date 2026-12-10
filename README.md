@@ -957,7 +957,8 @@
   skips unless `hard`), also inside `python:` blocks; `window show/hide/auto`
   keep or drop the empty say window. In a say or NVL
   line `{w}`/`{w=N}` and `{p}` wait mid-line, `{nw}` runs on, `{fast}` skips
-  the earlier waits, and `{i}`/`{u}`/`{s}` are drawn; unknown tags are
+  the earlier waits, `{i}`/`{u}`/`{s}` are drawn and `{space=N}`/`{vspace=N}`
+  leave gaps; unknown tags are
   dropped with a log line. Text types out at `preferences.text_cps` /
   `config.default_text_cps` (0, instant, by default), `{cps=N}` / `{cps=*N}`
   and `Character(what_slow_cps=)`, in the say window, on the NVL page and
@@ -982,7 +983,9 @@
   (`left`, `right`, `center`, `truecenter`, `top`, `topleft`, `topright`,
   `offscreenleft`, `offscreenright`; bottom-centred by default). `transform`
   and `show ...:` ATL blocks animate position, alignment, alpha and zoom with
-  `linear`/`ease`/`easein`/`easeout`, `pause` and `repeat`; other ATL lines
+  `linear`/`ease`/`easein`/`easeout` (crop too), `pause`, `repeat`,
+  `parallel`, weighted `choice`, `on` handlers and `event` (`on hide` keeps
+  the image until it ends; `on replaced` is not played); other ATL lines
   and transforms are skipped with a log. Dialogue and NVL text
   word-wrap to the window (CJK breaks between characters); a say line too
   long for half the screen pages on confirm, and a full NVL page clears.
