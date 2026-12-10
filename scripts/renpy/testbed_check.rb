@@ -563,6 +563,7 @@ load File.join(mrblib, 'runtime.rb')
 load File.join(mrblib, 'transition.rb')
 load File.join(mrblib, 'controls.rb')
 load File.join(mrblib, 'audio.rb')
+load File.join(mrblib, 'native_py.rb')
 FLOW_SRC = <<~RPY
   define max = 3
   define c = Character("C")

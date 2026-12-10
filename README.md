@@ -1065,6 +1065,11 @@
   screens (pointer hits stay put); they are kept in saves and rollback.
   Other layers are logged.
   `Movie` is logged, not drawn.
+- Experimental: built with `-DRENPY_NATIVE_PY=ON` and run with
+  `RENPY_NATIVE_PY=1`, `python:` blocks and `$` lines run on nfcxx's
+  nfcast-py instead (`renpy.pause`/`say`/`jump`, Characters and the other
+  `renpy.*` calls reach the game; a block it cannot compile falls back).
+  Functions and classes a block defines stay in that engine.
 
 ### Window title
 - The window is named after the game that is running, so the desktop (and the

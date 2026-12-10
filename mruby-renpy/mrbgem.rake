@@ -40,5 +40,23 @@ MRuby::Gem::Specification.new('mruby-renpy') do |spec|
   # rollback, history, skip and auto-forward; audio.rb maps the audio
   # statements and calls onto RGSS::Audio; image.rb adds image attributes,
   # layered and ATL images to Renpy and PlayScene.
-  spec.rbfiles = %w[script atl expr archive rpyc runtime transition screen style controls audio image].map { |name| "#{dir}/mrblib/#{name}.rb" }
+  # native_py.rb routes python blocks to Renpy::NativePy when it is built
+  # and switched on (below).
+  spec.rbfiles = %w[script atl expr archive rpyc runtime transition screen style controls audio image native_py].map { |name| "#{dir}/mrblib/#{name}.rb" }
+
+  # RENPY_NATIVE_PY=1 (CMake -DRENPY_NATIVE_PY=ON) builds Renpy::NativePy:
+  # nfcxx's nfcast-py engine and native/nfcast_py_binding.cxx. Without it the
+  # gem has no native code.
+  if ENV['RENPY_NATIVE_PY'] == '1'
+    py_dir = File.expand_path('../3rd/nfcxx/lib/ast/py', dir)
+    cxx.include_paths << py_dir
+    sources = Dir["#{py_dir}/*.cpp"].sort + ["#{dir}/native/nfcast_py_binding.cxx"]
+    sources.each do |src|
+      obj = objfile("#{build_dir}/native/#{File.basename(src, '.*')}")
+      file obj => [src, "#{py_dir}/nfcast_py.hpp", "#{py_dir}/nfcast_py_impl.hpp", __FILE__] do |t|
+        cxx.run t.name, src
+      end
+      objs << obj
+    end
+  end
 end

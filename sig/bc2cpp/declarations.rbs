@@ -1136,6 +1136,35 @@ class Renpy::GenThrow
   def initialize: (untyped) -> untyped
 end
 # bc2cpp-native: base_renpy
+class Renpy::NativeEngine
+  def py: () -> untyped
+  def store: () -> untyped
+  def call: (untyped, untyped, untyped) -> untyped
+  def flush_output: () -> untyped
+  def getattr: (untyped, untyped) -> untyped
+  def host: (untyped, untyped, untyped, untyped) -> untyped
+  def initialize: (untyped, ?untyped) -> untyped
+  def pull: (untyped) -> untyped
+  def push: () -> untyped
+  def setattr: (untyped, untyped, untyped) -> untyped
+  def self.available?: () -> untyped
+  def self.source: (untyped) -> untyped
+end
+# bc2cpp-native: base_renpy
+class Renpy::NativeNS
+  def path: () -> untyped
+  def initialize: (untyped) -> untyped
+end
+# bc2cpp-native: base_renpy
+class Renpy::NativeTask
+  def abandon: (untyped) -> untyped
+  def assigned: () -> untyped
+  def finish: (untyped) -> untyped
+  def initialize: (untyped, untyped, untyped) -> untyped
+  def resume: (?untyped) -> untyped
+  def to_ruby: (untyped, untyped) -> untyped
+end
+# bc2cpp-native: base_renpy
 class Renpy::Project
   def dir: () -> untyped
   def stmts: () -> untyped
@@ -1701,6 +1730,10 @@ class RenpyVN::PlayScene
   def motion_what: (untyped) -> untyped
   def move_ends: (untyped) -> untyped
   def music_state: () -> untyped
+  def native_py_call: (untyped, untyped, untyped) -> untyped
+  def native_py_say: (untyped, untyped, untyped) -> untyped
+  def native_py_task: (untyped, untyped) -> untyped
+  def native_speaker: (untyped) -> untyped
   def next_pc: (untyped) -> untyped
   def next_phase: (untyped) -> untyped
   def next_stage: () -> untyped

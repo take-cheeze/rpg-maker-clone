@@ -52,7 +52,7 @@ run_engine() {
     "--server-args=-screen 0 640x480x24" \
     "$BIN" --test_play "$@" --timeout_ms="$TIMEOUT_MS" \
     --game_dir "$BED" 2>&1)" || RC=$?
-  echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-AT|RENPY-ATL|RENPY-WRAP|RENPY-OVERFLOW|RENPY-HIDE|RENPY-WITH|RENPY-MOVE|RENPY-SAVE|RENPY-CONTINUE|RENPY-LOAD|RENPY-SLOTS|RENPY-RESTORE|RENPY-NVL|RENPY-IF|RENPY-WHILE|RENPY-VAR|RENPY-PY|RENPY-PERSISTENT|RENPY-SPEAKER|RENPY-SCREEN|RENPY-PAUSE|RENPY-WINDOW|RENPY-TEXT|RENPY-IMAGE|RENPY-LABEL|RENPY-CALL|RENPY-MENU|RENPY-SIDE|RENPY-CPS|RENPY-INPUT|RENPY-WHEEL|RENPY-STYLE|RENPY-AUDIO|RENPY-ATTR|RENPY-ANIM|RENPY-PREFS|RENPY-LAYER|RENPY-JUMP|RENPY-CTC|RENPY-CONFIRM' || true
+  echo "$OUT" | grep -E 'RENPY-SCENE|RENPY-DIALOGUE|RENPY-CHOICE|RENPY-SCRIPT|RENPY-BG|RENPY-SHOW|RENPY-AT|RENPY-ATL|RENPY-WRAP|RENPY-OVERFLOW|RENPY-HIDE|RENPY-WITH|RENPY-MOVE|RENPY-SAVE|RENPY-CONTINUE|RENPY-LOAD|RENPY-SLOTS|RENPY-RESTORE|RENPY-NVL|RENPY-IF|RENPY-WHILE|RENPY-VAR|RENPY-PY|RENPY-PERSISTENT|RENPY-SPEAKER|RENPY-SCREEN|RENPY-PAUSE|RENPY-WINDOW|RENPY-TEXT|RENPY-IMAGE|RENPY-LABEL|RENPY-CALL|RENPY-MENU|RENPY-SIDE|RENPY-CPS|RENPY-INPUT|RENPY-WHEEL|RENPY-STYLE|RENPY-AUDIO|RENPY-ATTR|RENPY-ANIM|RENPY-PREFS|RENPY-LAYER|RENPY-JUMP|RENPY-CTC|RENPY-CONFIRM|RENPY-NATIVE' || true
 }
 
 if [ "$MODE" = "continue" ]; then
@@ -93,6 +93,15 @@ elif [ "$MODE" = "rpyc" ]; then
 elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -q '\[RENPY-CHOICE-PLAY\] picked="Go right"' || { echo "boot_check: second choice not picked; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -q 'dialogue="Eileen: You went right."' || { echo "boot_check: right branch dialogue missing; full output:"; echo "$OUT"; exit 1; }
+  # RENPY_NATIVE_PY=1 on a -DRENPY_NATIVE_PY=ON build: the blocks run on
+  # nfcast-py, whose logs differ from the Ruby interpreter's checked below.
+  if [ "${RENPY_NATIVE_PY:-}" = 1 ]; then
+    echo "$OUT" | grep -qF '[RENPY-NATIVE] python block done' || { echo "boot_check: no block ran on nfcast-py; full output:"; echo "$OUT"; exit 1; }
+    echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Eileen: Paused 2 beats in a python loop.' || { echo "boot_check: nfcast-py renpy.pause loop; full output:"; echo "$OUT"; exit 1; }
+    echo "$OUT" | grep -qF "[RENPY-DIALOGUE] Eileen: Jumped out of a python block; trail ['peeked', 'left', 'closed']." || { echo "boot_check: nfcast-py renpy.jump; full output:"; echo "$OUT"; exit 1; }
+    echo "boot_check: ok ($MODE, nfcast-py)"
+    exit 0
+  fi
   # The 24x32 sprite re-shown `at left` on the 1280x720 screen: x 0,
   # bottom-aligned; the long bed line wraps onto more than one row.
   echo "$OUT" | grep -q '\[RENPY-AT\] eileen left 0,688' || { echo "boot_check: sprite not moved to left; full output:"; echo "$OUT"; exit 1; }
