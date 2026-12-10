@@ -70,11 +70,13 @@ inline mrb_value ext_value(mrb_state* M, unsigned i) {
   if (e.kind == 0) {
     return mrb_int_value(M, static_cast<int32_t>(e.a));
   }
-  RObject* lcf = reinterpret_cast<RObject*>(mrb_module_get(M, "LCF"));
-  mrb_value slots = mrb_obj_iv_get(M, lcf, LCF_ROM_LEAVES_SYM(M));
+  // the module's value, not an RObject cast: mruby_compat (the mrbbc build) has
+  // no RObject behind a class
+  const mrb_value lcf = mrb_obj_value(mrb_module_get(M, "LCF"));
+  mrb_value slots = mrb_iv_get(M, lcf, LCF_ROM_LEAVES_SYM(M));
   if (mrb_nil_p(slots)) {
     slots = mrb_ary_new_capa(M, static_cast<mrb_int>(lcf_rom_ext_count));
-    mrb_obj_iv_set(M, lcf, LCF_ROM_LEAVES_SYM(M), slots);
+    mrb_iv_set(M, lcf, LCF_ROM_LEAVES_SYM(M), slots);
   }
   mrb_value v = mrb_ary_entry(slots, static_cast<mrb_int>(i));
   if (!mrb_nil_p(v)) {

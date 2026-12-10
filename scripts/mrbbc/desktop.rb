@@ -94,10 +94,16 @@ run!({ 'cp932_table' => File.join(ROOT, 'data/unicode-mappings/bestfit932.txt') 
 run!({ 'jis0208_table' => File.join(ROOT, 'data/unicode-mappings/JIS0208.TXT') }, RbConfig.ruby,
      File.join(ROOT, 'mruby-rgss/gen_shinonome_data.rb'), chdir: gen)
 onig_inc, onig_lib = run!('bash', File.join(RT, 'onigmo.sh')).lines.map(&:strip)
+# ROM_SCHEMA (mruby-lcf/mrbgem.rake): the world reads LCF::Schema through mrblib_rom/schema.rb's handles, whose tables are
+# generated here and read by lcf.cxx (LCF_ROM_SCHEMA)
+lcf = File.join(ROOT, 'mruby-lcf')
+schema_rom = File.join(gen, 'schema_rom.cxx') # .cxx: gen_presym.rb reads its symbols
+run!(RbConfig.ruby, File.join(lcf, 'gen_schema_rom.rb'), File.join(lcf, 'mrblib/schema.rb'), File.join(lcf, 'mrblib/lcf.rb'),
+     '--cc', schema_rom)
 # The presym table of every native source this archive and src/*.cxx compile (scripts/mrbbc/gen_presym.rb's, wider).
-presym_dirs = %w[mruby-rgss/src mruby-lcf/src mruby-rpg2k/src src 3rd/mruby-stringio/src 3rd/mruby-marshal/src]
-run!(RbConfig.ruby, File.join(COMPAT, 'gen_presym.rb'), File.join(gen, 'nfcx_presym.h'), *presym_dirs.map { |d| File.join(ROOT, d) })
-defines = %w[-DMRBBC_VALUE=8 -DMRBBC_GC_CONSERVATIVE=1 -DMRBBC_LIBUV=1 -DRPGMAKER_MRBBC=1 -DRPG2K_SEALED_HOST=1 -DMRUBY_RELEASE_MAJOR=4 -DMRUBY_RELEASE_MINOR=0]
+presym_dirs = %w[mruby-rgss/src mruby-lcf/src mruby-rpg2k/src src 3rd/mruby-stringio/src 3rd/mruby-marshal/src].map { |d| File.join(ROOT, d) } + [gen]
+run!(RbConfig.ruby, File.join(COMPAT, 'gen_presym.rb'), File.join(gen, 'nfcx_presym.h'), *presym_dirs)
+defines = %w[-DMRBBC_VALUE=8 -DMRBBC_GC_CONSERVATIVE=1 -DMRBBC_LIBUV=1 -DLCF_ROM_SCHEMA=1 -DRPGMAKER_MRBBC=1 -DRPG2K_SEALED_HOST=1 -DMRUBY_RELEASE_MAJOR=4 -DMRUBY_RELEASE_MINOR=0]
 includes = [gen, COMPAT, RT, File.join(ROOT, 'mruby-rgss/src'), File.join(ROOT, 'mruby-lcf/src'),
             File.join(ROOT, 'mruby-rpg2k/src'), File.join(ROOT, '3rd/mruby-marshal/include'), File.join(ROOT, '3rd/uni-algo/include'),
             File.join(ROOT, '3rd/stb'), File.join(ROOT, 'include')].map { |d| "-I#{d}" }
@@ -125,7 +131,7 @@ File.write(init, <<~C)
   }
 C
 cxx_srcs = gem_srcs.reject { |p| p.end_with?('.c') } +
-           [File.join(COMPAT, 'mruby_c.cpp'), File.join(gen, 'cp932.cc'), File.join(gen, 'shinonome.cxx')]
+           [File.join(COMPAT, 'mruby_c.cpp'), File.join(gen, 'cp932.cc'), File.join(gen, 'shinonome.cxx'), schema_rom]
 c_srcs = gem_srcs.select { |p| p.end_with?('.c') } + [init]
 jobs = []
 objects = []
