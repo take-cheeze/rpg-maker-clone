@@ -21,7 +21,8 @@ file(
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rpg2k/src/*
   ${MRBBC_RUNTIME_DIR}/*.c
   ${MRBBC_RUNTIME_DIR}/*.h
-  ${MRBBC_RUNTIME_DIR}/mruby_compat/*)
+  ${MRBBC_RUNTIME_DIR}/mruby_compat/*
+  ${CMAKE_CURRENT_SOURCE_DIR}/3rd/nfcxx/tools/mrbbc/*)
 add_custom_command(
   OUTPUT "${MRBBC_LIBMRUBY}"
   COMMAND
