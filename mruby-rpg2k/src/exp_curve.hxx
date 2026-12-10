@@ -24,7 +24,7 @@ F rounded_product(F a, F b) {
   return p;
 }
 
-// The RPG2000 EXP curve (Game::Actor#calc_exp) on F, mrb_float in the native.
+// The RPG2000 EXP curve (Game::Actor#calc_exp) on F, double in the native.
 // Each step is the Ruby loop it replaced, one rounded operation at a time:
 // scripts/rpg2k/exp_curve_check.rb holds it to that Ruby over every editor
 // input. overflow is where the Ruby total passed 64 bits; from Integer inputs a

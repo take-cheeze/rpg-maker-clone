@@ -1303,6 +1303,13 @@ jobs:
               ruby scripts/rpg2k/lsd_pan_picture_check.rb
               # The screen tint through the no-Float build's save codec.
               ruby scripts/rpg2k/lsd_nofloat_tint_check.rb
+              # The same saves through the no-Float firmware's code (scripts/rpg2k/engine_loader.rb): the pinned
+              # bytes are the Float build's, so both builds write the same .lsd.
+              NOFLOAT=1 ruby scripts/rpg2k/lsd_authoritative_check.rb
+              NOFLOAT=1 ruby scripts/rpg2k/lsd_pan_picture_check.rb
+              NOFLOAT=1 ruby scripts/rpg2k/lsd_adversarial_check.rb
+              # Every read of a :double save field converts it on both builds.
+              ruby scripts/rpg2k/double_field_lint.rb
               # Typed save read path, plus saves this engine did not write: mismatches
               # become logged empty slots, and corruption never crashes.
               ruby scripts/lcf_save_typed_check.rb
