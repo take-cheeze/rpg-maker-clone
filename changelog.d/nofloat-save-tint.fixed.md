@@ -1,0 +1,1 @@
+- RPG2000 on Wio and SL6806 (the no-Float builds): a loaded save shows its map again instead of a black screen. A save's fractional fields left at their defaults (the screen tint, a picture's zoom and tone) read back as 0, and the screen tint was not converted to and from the save's 1/1024 units.

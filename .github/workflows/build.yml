@@ -1301,6 +1301,8 @@ jobs:
               ruby scripts/rpg2k/lsd_authoritative_check.rb
               # Native pan lock, in-flight pan, and a moving picture with a Float opacity target.
               ruby scripts/rpg2k/lsd_pan_picture_check.rb
+              # The screen tint through the no-Float build's save codec.
+              ruby scripts/rpg2k/lsd_nofloat_tint_check.rb
               # Typed save read path, plus saves this engine did not write: mismatches
               # become logged empty slots, and corruption never crashes.
               ruby scripts/lcf_save_typed_check.rb
