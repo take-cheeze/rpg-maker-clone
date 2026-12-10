@@ -297,6 +297,7 @@ class RenpyVN
     end
     def initialize(project, stmts, pc, on_quit, state = nil)
       @project = project
+      Renpy::PyLib.bind_scene(project, lambda { |text, scope| python_hook(text, scope) })
       @stmts = stmts
       @pc = pc
       @owner = owners(stmts)

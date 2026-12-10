@@ -25,6 +25,7 @@ load File.join(mrblib, 'image.rb')
 # again by runtime.rb below.
 load File.join(mrblib, 'screen.rb')
 load File.join(mrblib, 'style.rb')
+load File.join(mrblib, 'pylib.rb')
 
 # The game build gets zlib from mruby-rgss's native RGSS.zlib_inflate; under
 # CRuby the stdlib stands in, the same method name so archive.rb is the code
@@ -584,7 +585,7 @@ FLOW_SRC = <<~RPY
               bonus = -1
           else:
               bonus = -2
-          import os
+          import socket
           with open('f') as fh:
               bonus = -3
       while n < max:
@@ -631,7 +632,7 @@ Dir.mktmpdir do |tmp|
   flow_errors.push "dialogue #{said.inspect}, want #{want.inspect}" unless said == want
   flow_errors.push "hidden choice not reported" unless log.include?("[RENPY-CHOICE] hidden: Hidden (if n < max)")
   skipped = log.lines.grep(/\[RENPY-PY\]/).map(&:chomp)
-  want_skipped = ["[RENPY-PY] skipped: import os (os not provided)", "[RENPY-PY] skipped: with open('f') as fh: (call to open() not supported)"]
+  want_skipped = ["[RENPY-PY] skipped: import socket (socket not provided)", "[RENPY-PY] skipped: with open('f') as fh: (call to open() not supported)"]
   flow_errors.push "python skips #{skipped.inspect}" unless skipped == want_skipped
   flow_errors.push "renpy.pause not run" unless log.include?("[RENPY-PAUSE] renpy.pause(1) 60 frames") &&
                                                  log.include?("[RENPY-PAUSE] confirmed at 0/60")
@@ -688,7 +689,7 @@ PY_SRC = <<~RPY
               i += 1
               if i >= 3:
                   break
-          import os
+          import socket
       "runs [persistent.runs] b [scores.get('b')] [a][b] [twice(i)] [choice('z')]"
       return
 RPY
@@ -706,7 +707,7 @@ Dir.mktmpdir do |tmp|
   end
   py_errors.push "persistent not saved" unless logs[0].include?("[RENPY-PERSISTENT] saved 1 field(s)")
   py_errors.push "persistent not loaded" unless logs[1].include?("[RENPY-PERSISTENT] loaded 1 field(s)")
-  py_errors.push "import os not skipped" unless logs[0].include?("[RENPY-PY] skipped: import os (os not provided)")
+  py_errors.push "import socket not skipped" unless logs[0].include?("[RENPY-PY] skipped: import socket (socket not provided)")
   py_errors.push "import random not accepted" unless logs[0].include?("[RENPY-PY] import random: provided by the subset")
   st = Renpy.parse_save(tmp, Renpy::AUTO_SLOT)
   names = st.nil? ? [] : st["vars"].map { |n, _| n }.sort
@@ -3465,6 +3466,118 @@ if anim_errors.empty?
   puts "  ok: AnimatedValue in shown and called screens, with_none / config.implicit_with_none"
 else
   anim_errors.each { |m| warn "  FAIL #{m}" }
+  exit 1
+end
+
+# User Python classes on screens (Renpy::PyLib): a renpy.Displayable gets
+# pointer events and ends its called screen with event()'s result; Action,
+# BarValue and InputValue subclasses run, draw and take typing.
+pyclass_errors = []
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    init python:
+        class Clicks(renpy.Displayable):
+            def __init__(self):
+                renpy.Displayable.__init__(self)
+                self.hits = 0
+            def render(self, w, h, st, at):
+                r = renpy.Render(w, h)
+                r.blit(renpy.render(Solid("#00ff00", xsize=10, ysize=10), w, h, st, at), (self.hits, 0))
+                return r
+            def event(self, ev, x, y, st):
+                if ev.type == pygame.MOUSEBUTTONDOWN:
+                    self.hits += 1
+                    renpy.restart_interaction()
+                    if self.hits == 2:
+                        return (x, y)
+                raise renpy.IgnoreEvent()
+        class Pick(Action):
+            def __init__(self, v):
+                self.v = v
+            def __call__(self):
+                return self.v * 2
+            def get_sensitive(self):
+                return self.v > 0
+        class Name(InputValue):
+            def __init__(self):
+                self.text = "Ann"
+                self.returnable = True
+            def get_text(self):
+                return self.text
+            def set_text(self, s):
+                self.text = s
+        class Meter(BarValue):
+            def get_adjustment(self):
+                return ui.adjustment(range=4, value=3)
+        name_value = Name()
+    screen field():
+        default m = Clicks()
+        add m
+        text "hits [m.hits]"
+    screen picks():
+        vbox:
+            bar value Meter()
+            textbutton "off" action Pick(0)
+            textbutton "two" action Pick(2)
+    screen typed():
+        input value name_value
+    label start:
+        call screen field
+        "field [_return]"
+        call screen picks
+        "picked [_return]"
+        call screen typed
+        "typed [_return] [name_value.text]"
+  RPY
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  frame = lambda do |key: nil, text: "", down: false|
+    RGSS::Input.key = key
+    RGSS::Input.text = text
+    RGSS::Input.mouse_down = down
+    RenpyVN::Pointer.poll
+    scene.update
+    RGSS::Input.key = nil
+    RGSS::Input.text = ""
+  end
+  texts = []
+  bars = nil
+  live = nil
+  log = quietly do
+    RGSS::Input.mouse_x = 100
+    RGSS::Input.mouse_y = 50
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    view = scene.instance_variable_get(:@screen_call)
+    frame.call(down: true)
+    frame.call
+    texts.push(view.items.find { |it| it.kind == :text }.text)
+    frame.call(down: true)
+    frame.call(key: RGSS::Input::C)
+    view = scene.instance_variable_get(:@screen_call)
+    bar = view.items.find { |it| it.kind == :bar }
+    bars = [bar.extra[:value], bar.extra[:range]]
+    live = view.active.map { |i| view.items[i].text }
+    frame.call(key: RGSS::Input::C)
+    frame.call(key: RGSS::Input::C)
+    frame.call(text: "x\n")
+    RGSS::Input.mouse_x = 0
+    RGSS::Input.mouse_y = 0
+    RenpyVN::Pointer.poll
+  end
+  said = log.lines.grep(/\[RENPY-DIALOGUE\]/).map { |l| l.chomp.sub("[RENPY-DIALOGUE] ", "") }
+  pyclass_errors.push "texts #{texts.inspect}" unless texts == ["hits 1"]
+  pyclass_errors.push "bar #{bars.inspect}" unless bars == [3, 4]
+  pyclass_errors.push "live buttons #{live.inspect}" unless live == ["two"]
+  pyclass_errors.push "dialogue #{said.inspect}" unless said == ["field [100, 50]", "picked 4", "typed Annx Annx"]
+  pyclass_errors.push "log #{log}" if log.include?("not supported") || log.include?("[RENPY-PY]") ||
+                                      !log.include?("picks: action Pick(0): get_sensitive() is false; button off")
+end
+if pyclass_errors.empty?
+  puts "== Python classes on screens"
+  puts "  ok: renpy.Displayable events and render, Action, BarValue and InputValue subclasses"
+else
+  pyclass_errors.each { |m| warn "  FAIL #{m}" }
   exit 1
 end
 

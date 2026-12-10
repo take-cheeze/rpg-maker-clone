@@ -165,3 +165,14 @@ screen confirm(message, yes_action, no_action):
         text message
         textbutton "Yes" action yes_action
         textbutton "No" action no_action
+
+screen ticker():
+    modal True
+    default t = Ticker()
+    add t
+
+screen shout_one():
+    modal True
+    vbox:
+        textbutton "Yes" action Shout("yes")
+        textbutton "No" action Shout("no")

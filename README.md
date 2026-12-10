@@ -922,7 +922,14 @@
   a caught exception's traceback holds when its handler ends; one the store,
   a screen, a pending call or a rollback step holds, even inside a
   `zip`/`map`, is kept); `renpy.show_screen`/`hide_screen` work from Python;
-  exception classes are values (`isinstance(e, ValueError)`). Sets are
+  exception classes are values (`isinstance(e, ValueError)`). Subsets of
+  `re` (Python syntax over Onigmo; `\w`/`\d` are ASCII-only), `datetime`
+  (date/datetime/timedelta, `strftime`) and `os.path` (`exists` against the
+  game folder and archives; `os.environ` reads empty) are provided. Classes
+  may subclass `Action`, `BarValue`, `InputValue` and `renpy.Displayable`:
+  a screen runs such an action, draws the bar's `ui.adjustment`, edits the
+  input value, and renders the displayable (`renpy.Render`, `Solid`), sending
+  it mouse and `renpy.timeout` events. Sets are
   lists without duplicates; class instances are saved by class name and
   attributes, shared references and cycles kept (a class gone at load gives
   None, logged). `with` runs only over a class with

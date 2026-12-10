@@ -127,6 +127,30 @@ init python:
     bag.add("key")
     bag.add("map")
 
+# A creator-defined displayable and an Action subclass (screens ticker and
+# shout_one).
+init python:
+    class Ticker(renpy.Displayable):
+        def __init__(self, **kwargs):
+            super(Ticker, self).__init__(**kwargs)
+            self.ticks = 0
+            self.mark = Solid("#c0c040", xsize=40, ysize=8)
+        def render(self, width, height, st, at):
+            r = renpy.Render(width, height)
+            r.blit(renpy.render(self.mark, width, height, st, at), (self.ticks * 10, 0))
+            renpy.timeout(0)
+            return r
+        def event(self, ev, x, y, st):
+            self.ticks += 1
+            if self.ticks >= 3:
+                return self.ticks
+            raise renpy.IgnoreEvent()
+    class Shout(Action):
+        def __init__(self, word):
+            self.word = word
+        def __call__(self):
+            return self.word.upper()
+
 label start:
     scene bg room with dissolve
     with None
@@ -186,6 +210,16 @@ label start:
         import math
         pockets = dict.fromkeys(["coin", "key"], 1)
         print("pockets", sorted(pockets), "root", math.floor(math.sqrt(gold * 10)), "x.rpy".removesuffix(".rpy"))
+    python:
+        import re, datetime, os.path
+        m = re.match(r"(?P<word>\w+)-(\d+)", "cave-42")
+        day = datetime.date(2024, 3, 19) + datetime.timedelta(days=1)
+        print("pylib", m.group("word"), m.group(2), re.sub(r"\d", "#", "a1b2"), day.strftime("%a %d %b %Y"),
+              os.path.splitext("script.rpy")[1], os.path.exists(os.path.join(config.gamedir, "script.rpy")))
+    call screen ticker
+    e "The ticker returned [_return]."
+    call screen shout_one
+    e "The action returned [_return]."
     show screen extras
     show layer screens at layer_zoom
     show layer overlay at layer_zoom
