@@ -11,6 +11,7 @@
 #include <mruby/string.h>
 #include <mruby/variable.h>
 
+#include <cmath>
 #include <cstdint>
 
 struct lcf_rom_ext_entry {
@@ -89,9 +90,10 @@ inline mrb_value ext_value(mrb_state* M, unsigned i) {
 #ifndef MRB_NO_FLOAT
       v = mrb_float_value(M, lcf_rom_doubles[e.a]);
 #else
-      // The parser reads a Float literal as 0 under MRB_NO_FLOAT, so
-      // schema.rb's own Hash held 0.
-      v = mrb_fixnum_value(0);
+      // Every Float in the schema is a :double default, which the no-Float
+      // codec holds in 1/1024 units (LCF.double_default).
+      v = mrb_fixnum_value(
+          static_cast<mrb_int>(std::lround(lcf_rom_doubles[e.a] * 1024)));
 #endif
       break;
     default: {
