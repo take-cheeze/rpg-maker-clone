@@ -3,14 +3,11 @@
 #
 # The screen tint (chunk 102) through the no-Float build's save codec (MRB_NO_FLOAT, the Wio and SL6806 firmware):
 # there a :double field is an Integer in 1/1024 units, while Game::Screen keeps whole tint units. Loads the no-Float
-# copies that mruby-lcf/gen_lcf_nofloat.rb and mruby-rpg2k/gen_rpg2k_nofloat.rb write, with the :double defaults the
-# firmware's schema gives (mruby-lcf/src/schema_rom.hxx, mruby-lcf/gen_schema_blob.rb).
+# copies of the engine whatever NOFLOAT says (scripts/rpg2k/engine_loader.rb).
 #
 # Usage: ruby scripts/rpg2k/lsd_nofloat_tint_check.rb   (exits non-zero on failure)
 
-require 'fileutils'
 require 'stringio'
-require 'tmpdir'
 
 module LCF
   def cp932_to_utf8(s)
@@ -37,48 +34,18 @@ module RGSS
   def self.warn_stub(*); end
 end
 
-ROOT = File.expand_path('../..', __dir__)
-NOFLOAT_DIR = Dir.mktmpdir('lsd_nofloat_tint_check')
-at_exit { FileUtils.rm_rf(NOFLOAT_DIR) }
-
-# The no-Float copy of one mrblib file, as the firmware build writes it.
-def nofloat(gem, rel, gen)
-  out = File.join(NOFLOAT_DIR, gem, rel)
-  FileUtils.mkdir_p(File.dirname(out))
-  ok = system(RbConfig.ruby, File.join(ROOT, gem, gen), File.join(ROOT, gem, 'mrblib', rel), out, err: File::NULL)
-  abort "lsd_nofloat_tint_check: #{gen} failed on #{rel}" unless ok
-  out
-end
-
-lcf_lib = File.join(ROOT, 'mruby-lcf', 'mrblib')
-load nofloat('mruby-lcf', 'lcf.rb', 'gen_lcf_nofloat.rb')
+require_relative 'engine_loader'
+EngineLoader.nofloat = true
+EngineLoader.load('mruby-lcf', 'lcf.rb')
 require_relative '../lcf/native_stand_ins'
-load File.join(lcf_lib, 'schema.rb')
-load File.join(lcf_lib, 'lcf_file.rb')
-%w[save_typed.rb save_typed_accessors.rb save_typed_put.rb save_typed_setters.rb].each do |f|
-  load File.join(lcf_lib, f)
+%w[schema.rb lcf_file.rb save_typed.rb save_typed_accessors.rb save_typed_put.rb save_typed_setters.rb].each do |f|
+  EngineLoader.load('mruby-lcf', f)
 end
-
-# schema.rb spells a :double default as a Float; the firmware's schema gives it as LCF.double_default does.
-def blob_defaults(v, seen = {})
-  return if seen[v.object_id]
-
-  seen[v.object_id] = true
-  case v
-  when Hash
-    v[:default] = LCF.double_default(v[:default].to_i) if v[:type] == :double && v[:default].is_a?(Float)
-    v.each_value { |x| blob_defaults(x, seen) }
-  when Array then v.each { |x| blob_defaults(x, seen) }
-  end
-end
-LCF::Schema.constants.each { |c| blob_defaults(LCF::Schema.const_get(c)) }
-
-load nofloat('mruby-rpg2k', 'game.rb', 'gen_rpg2k_nofloat.rb')
+EngineLoader.load('mruby-rpg2k', 'game.rb')
 require_relative 'native_stand_ins'
-lib = File.join(ROOT, 'mruby-rpg2k', 'mrblib')
-%w[game/battle.rb game/battle_support.rb game/legacy_lsd.rb].each { |f| load File.join(lib, f) }
-load nofloat('mruby-rpg2k', 'game/lsd_io.rb', 'gen_rpg2k_nofloat.rb')
-load nofloat('mruby-rpg2k', 'interpreter.rb', 'gen_rpg2k_nofloat.rb')
+%w[game/battle.rb game/battle_support.rb game/legacy_lsd.rb game/lsd_io.rb interpreter.rb].each do |f|
+  EngineLoader.load('mruby-rpg2k', f)
+end
 
 FakeSystem = Struct.new(:party, :equipment_setting)
 

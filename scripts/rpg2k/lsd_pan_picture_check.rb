@@ -42,23 +42,24 @@ module RGSS
 end
 
 ROOT = File.expand_path('../..', __dir__)
+require_relative 'engine_loader'
 lcf_lib = File.join(ROOT, 'mruby-lcf', 'mrblib')
-load File.join(lcf_lib, 'lcf.rb')
+EngineLoader.load('mruby-lcf', 'lcf.rb')
 require_relative '../lcf/native_stand_ins'
-load File.join(lcf_lib, 'schema.rb')
-load File.join(lcf_lib, 'lcf_file.rb')
-load File.join(lcf_lib, 'save_typed.rb')
-load File.join(lcf_lib, 'save_typed_accessors.rb')
+EngineLoader.load('mruby-lcf', 'schema.rb')
+EngineLoader.load('mruby-lcf', 'lcf_file.rb')
+EngineLoader.load('mruby-lcf', 'save_typed.rb')
+EngineLoader.load('mruby-lcf', 'save_typed_accessors.rb')
 
 lib = File.join(ROOT, 'mruby-rpg2k', 'mrblib')
-load File.join(lib, 'game.rb')
+EngineLoader.load('mruby-rpg2k', 'game.rb')
 require_relative 'native_stand_ins'
-load File.join(lib, 'game', 'battle.rb')
-load File.join(lib, 'game', 'battle_support.rb')
-load File.join(lib, 'game', 'legacy_lsd.rb')
-load File.join(lib, 'game', 'lsd_io.rb')
-load File.join(lib, 'interpreter.rb')
-load File.join(lib, 'main.rb')
+EngineLoader.load('mruby-rpg2k', 'game/battle.rb')
+EngineLoader.load('mruby-rpg2k', 'game/battle_support.rb')
+EngineLoader.load('mruby-rpg2k', 'game/legacy_lsd.rb')
+EngineLoader.load('mruby-rpg2k', 'game/lsd_io.rb')
+EngineLoader.load('mruby-rpg2k', 'interpreter.rb')
+EngineLoader.load('mruby-rpg2k', 'main.rb')
 
 # -- minimal database: an empty RPG2000 party, enough for Game::State ----------
 

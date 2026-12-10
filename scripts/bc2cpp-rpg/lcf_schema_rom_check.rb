@@ -7,7 +7,8 @@
 #
 #   handles  mruby-lcf/mrblib_rom/schema.rb is what the generator writes from schema.rb today
 #   tables   a Ruby reading of the generated C++ tables gives every constant of schema.rb back (lambdas called): the
-#            same keys in the same order, the same values, one node per Hash object and one entry per String/Array
+#            same keys in the same order, the same values, one node per Hash object and one entry per String/Array;
+#            and the no-Float build's :double defaults are those Floats in 1/1024 units
 #   readers  under CRuby, LCF's readers give the same answers over handles (LCF.rom_get/rom_keys answered from the
 #            tables) as over the Hashes: every field of every table read absent, its name lookup, and a write and
 #            read back of every field that has a default
@@ -44,7 +45,7 @@ HANDLES = "#{ROOT_DIR}/mruby-lcf/mrblib_rom/schema.rb"
 
 # The Ruby reading of the generated tables: the C++ text parsed back into words.
 class RomTables
-  attr_reader :first, :pairs, :ext, :words, :doubles, :pool
+  attr_reader :first, :pairs, :ext, :words, :doubles, :doubles_fixed, :pool
 
   def initialize(cpp)
     @first = ints(array(cpp, 'lcf_rom_node_first'))
@@ -52,6 +53,7 @@ class RomTables
     @ext = array(cpp, 'lcf_rom_ext', braces: true).map { |t| t.scan(/\d+/).map(&:to_i) }
     @words = array(cpp, 'lcf_rom_words').map { |t| word(t) }
     @doubles = cpp[/lcf_rom_doubles\[\] = \{([^}]*)\}/, 1].split(',').map(&:to_f)
+    @doubles_fixed = cpp[/lcf_rom_doubles_fixed\[\] = \{([^}]*)\}/, 1].split(',').map(&:to_i)
     lit = cpp[/lcf_rom_pool\[\] = "((?:[^"\\]|\\.)*)";/, 1]
     @pool = lit.gsub(/\\([0-7]{3})/) { Regexp.last_match(1).to_i(8).chr }.b
     @slots = {}
@@ -249,8 +251,13 @@ Dir.mktmpdir('lcf-schema-rom') do |dir|
   suite.check('the dump covers every node (1,000+)', want.scan(/#\d+\{/).size == enc.nodes.size && enc.nodes.size > 1000)
   suite.check('an alias constant is the same node (SAVE_FOREGROUND_EVENT is SAVE_EVENT_EXEC_STATE)',
               rom_consts[:SAVE_FOREGROUND_EVENT] == rom_consts[:SAVE_EVENT_EXEC_STATE])
+  # schema_rom.hxx hands a no-Float build these instead of the Floats: each in the codec's 1/1024 units.
+  suite.check('a no-Float build reads each :double default in 1/1024 units (100.0 is 102400)',
+              rom.doubles_fixed.size == rom.doubles.size &&
+              rom.doubles.zip(rom.doubles_fixed).all? { |d, f| f == (d * 1024).round } &&
+              rom.doubles_fixed[rom.doubles.index(100.0) || -1] == 102_400)
   bytes = rom.first.size * 2 + rom.pairs.size * 2 + rom.ext.size * 12 + rom.words.size * 2 + rom.pool.bytesize +
-          rom.doubles.size * 8
+          rom.doubles.size * 12
   puts "    tables: #{enc.nodes.size} nodes, #{rom.pairs.size / 2} pairs, #{rom.ext.size} ext entries, #{bytes} bytes"
   suite.check('the tables are small (under 24 KB)', bytes < 24_576)
 

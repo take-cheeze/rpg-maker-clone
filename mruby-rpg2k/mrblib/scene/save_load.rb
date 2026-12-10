@@ -327,7 +327,7 @@ class RPG2k
       # a drawn field takes the full #load_save_state lookup instead.
       def read_slot(slot)
         title = slot_title(slot)
-        @times << (title ? title[:timestamp] : nil)
+        @times << (title ? title[:timestamp] : nil) # double-field: only compared with the other slots' times
         preview = title ? Preview.of_title(title, Game.rpg2003_database?(@db)) : nil
         @slots << (preview || Preview.of_state(parent.load_save_state(slot), MAX_SLOT_FACES))
       end
