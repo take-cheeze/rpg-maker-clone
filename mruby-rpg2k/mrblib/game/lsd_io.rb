@@ -477,9 +477,12 @@ module Game
       # SavePartyLocation rather than these screen translation fields.
       scr = LCF::Array1D.blank_record(LCF::Schema::SAVE_SCREEN)
       finish, current, frames = @screen.tint_save_data
+# FLOAT-BEGIN tint_save
+# FLOAT-END tint_save
       n = Screen::NEUTRAL
+      nd = LCF.double_default(n) # the current channels are :double fields
       State.put_fields(scr, [1, finish[0], n, 2, finish[1], n, 3, finish[2], n, 4, finish[3], n,
-                             11, current[0], n, 12, current[1], n, 13, current[2], n, 14, current[3], n,
+                             11, current[0], nd, 12, current[1], nd, 13, current[2], nd, 14, current[3], nd,
                              15, frames, 0, 48, @weather.type, 0, 49, @weather.strength, 0])
       save[102] = scr
 
@@ -1234,11 +1237,12 @@ module Game
       # SAVE_SCREEN defaults.
       scr = save[102]
       if scr
+        current = [scr[:tint_current_red], scr[:tint_current_green], scr[:tint_current_blue], scr[:tint_current_sat]]
+# FLOAT-BEGIN tint_load
+# FLOAT-END tint_load
         state.screen.restore_tint([scr[:tint_finish_red], scr[:tint_finish_green],
                                     scr[:tint_finish_blue], scr[:tint_finish_sat]],
-                                   [scr[:tint_current_red], scr[:tint_current_green],
-                                    scr[:tint_current_blue], scr[:tint_current_sat]],
-                                   scr[:tint_time_left])
+                                   current, scr[:tint_time_left])
         state.weather.set(scr[:weather], scr[:weather_strength])
       end
       # Older unmarked exports used only SaveScreen's pixel offsets.

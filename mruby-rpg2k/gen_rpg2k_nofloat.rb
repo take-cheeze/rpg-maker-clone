@@ -43,6 +43,9 @@ REPLACEMENTS = {
     'db = @tb - @b; @b += db < 0 ? -((-db + (@frames >> 1)) / @frames) : (db + (@frames >> 1)) / @frames',
     'ds = @tsat - @sat; @sat += ds < 0 ? -((-ds + (@frames >> 1)) / @frames) : (ds + (@frames >> 1)) / @frames'
   ],
+  # Chunk 102's current tint is a :double field, 1/1024 units here; Screen keeps whole units.
+  'tint_save' => ['current = current.map { |v| v << 10 }'],
+  'tint_load' => ['current = current.map { |v| v >> 10 }'],
   # The wave transition needs Float arguments in its native blit, so no-Float runs the plain transition instead.
   'wave' => ['false'],
   'wave_phase' => ['phase = 0 # the wave transition is off in the no-Float build (see wave?)'],
