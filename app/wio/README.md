@@ -77,6 +77,8 @@ the code a map or battle frame spends its QSPI cache misses in internal. To redo
 `scripts/wio/qspi_xip_traces.bash` and run `scripts/wio/qspi_xip_hot.rb` on the traces. Its lines name functions by globs
 that survive unrelated rebuilds; `scripts/wio/build.bash` fails when over a quarter of them match nothing
 (`qspi_xip_hot.rb --check`), which means the list needs new traces.
+The mrbbc firmware (`WIO_MRBBC=1`) also keeps the compiled Ruby that `app/wio/mrbbc_hot.txt` names in internal flash,
+by Ruby name; `scripts/wio/mrbbc_hot.rb` says how to choose them again from a profile of the desktop mrbbc build.
 The link then moves single small functions across where that saves more of the 8-byte long-branch veneers between
 the two flashes than it costs (`scripts/wio/veneer_place.rb`; `WIO_VENEER_PLACE=0` turns it off).
 
