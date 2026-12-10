@@ -21,9 +21,12 @@ file(
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rpg2k/src/*
   ${MRBBC_RUNTIME_DIR}/*.c
   ${MRBBC_RUNTIME_DIR}/*.h
-  ${MRBBC_RUNTIME_DIR}/mruby_compat/*)
+  ${MRBBC_RUNTIME_DIR}/mruby_compat/*
+  ${CMAKE_CURRENT_SOURCE_DIR}/3rd/nfcxx/tools/mrbbc/*)
+# The presym table is an output too: the app's sources include it, and ninja
+# must see it change before it decides they are up to date.
 add_custom_command(
-  OUTPUT "${MRBBC_LIBMRUBY}"
+  OUTPUT "${MRBBC_LIBMRUBY}" "${MRBBC_DESKTOP_DIR}/work/gen/nfcx_presym.h"
   COMMAND
     ${RUBY_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/mrbbc/desktop.rb
     "${MRBBC_DESKTOP_DIR}"

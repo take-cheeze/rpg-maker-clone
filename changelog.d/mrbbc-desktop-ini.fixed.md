@@ -1,0 +1,1 @@
+- The `-DRPGMAKER_MRBBC=ON` desktop build reads `RPG_RT.ini`, and an incremental rebuild no longer crashes at start-up with a stale presym table.
