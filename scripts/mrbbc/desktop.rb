@@ -1,0 +1,172 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# The desktop's libmruby on nfcxx's mrbbc runtime instead of the mruby VM (CMake's RPGMAKER_MRBBC): the RPG2000/2003
+# closed world lowered by mrbbc_lower and emitted as C, the runtime and its mruby C API layer (mruby_compat), and the
+# native gems. src/*.cxx compiles against mruby_compat's headers and links this archive.
+#
+#   ruby scripts/mrbbc/desktop.rb BUILD_DIR
+#
+# Writes BUILD_DIR/libmruby.a. mrbbc_lower is built into BUILD_DIR/work (BC2CPP_MRBBC_LOWER names another); the Ruby is
+# compiled by nfcxx's mrbc_rb (MRBC names another mrbc).
+
+require 'etc'
+require 'fileutils'
+require 'open3'
+require 'set'
+require 'shellwords'
+
+ROOT = File.expand_path('../..', __dir__)
+NFCXX = File.join(ROOT, '3rd/nfcxx')
+RT = File.join(NFCXX, 'tests/mrbbc/runtime')
+COMPAT = File.join(RT, 'mruby_compat')
+ENV['BC2CPP_WORLD_ROOT'] = ROOT
+require File.join(NFCXX, 'bc2cpp/tools/bc2cpp/world_root')
+require File.join(NFCXX, 'bc2cpp/tools/bc2cpp/compiled_gems')
+require File.join(NFCXX, 'bc2cpp/tools/bc2cpp/irep')
+require File.join(NFCXX, 'bc2cpp/tools/bc2cpp/native_names')
+require File.join(NFCXX, 'bc2cpp/tools/bc2cpp/lists_world')
+require File.join(NFCXX, 'bc2cpp/tools/bc2cpp/nomethod_reviewed_probe')
+
+abort "usage: #{$PROGRAM_NAME} BUILD_DIR" unless ARGV.size == 1
+out = File.expand_path(ARGV[0])
+work = File.join(out, 'work')
+FileUtils.mkdir_p(work)
+
+def run!(*cmd, **opts)
+  stdout, stderr, status = Open3.capture3(*cmd, **opts)
+  abort "#{cmd.first(3).join(' ')} failed (#{status.exitstatus}):\n#{stderr}#{stdout}" unless status.success?
+
+  stdout
+end
+
+# 1. The closed world and the native method names, as scripts/bc2cpp-rpg/mrbbc_rpg_census.rb has them.
+gems = NomethodReviewedProbe.closed_gems(ROOT)
+external = (BC2CPP_EXTERNAL_MRBLIB_GEMS & gems.map(&:first)).flat_map { |n| Dir["#{ROOT}/3rd/#{n}/mrblib/**/*.rb"].sort }
+# Enumerable is Ruby in mruby (its mrblib), not a runtime builtin; Enumerable#hash is left out as in the Wio build
+# (scripts/wio/mrbbc_mruby.bash)
+enum_rb = File.join(work, 'enum.rb')
+File.write(enum_rb, File.read(File.join(ROOT, '3rd/mruby/mrblib/enum.rb')).sub(/\n  def hash\n.*?\n  end\n/m, "\n"))
+srcs = [enum_rb] + external + closed_world_mrblib_srcs(ROOT, core_gems: nil)
+native_srcs = gems.flat_map do |name, dir|
+  next [] if dir.start_with?(File.join(ROOT, '3rd/mruby/')) || name.end_with?('-compiled')
+  next bc2cpp_rgss_native_srcs(ROOT, ListsWorld.name) if name == 'mruby-rgss'
+
+  Dir["#{dir}/src/**/*.{c,cc,cpp,cxx}"]
+end.sort
+# the desktop's own: the terminal displays stay (src/main.cxx offers them), the TTS is the real one (src/voicevox_tts.cxx
+# installs a backend), the PSP and M5Stack backends go
+gem_srcs = native_srcs.reject { |p| p.match?(%r{/(psp|psp_input_bridge|m5stack)\.cxx\z}) }
+                      .map { |p| p.end_with?('/tts_off.cxx') ? p.sub(%r{tts_off\.cxx\z}, 'tts.cxx') : p }
+natives = extract_native_method_names(gem_srcs).to_set
+name_re = /"((?:[^"\\]|\\.)*)"/
+gem_srcs.each do |path|
+  src = File.read(path)
+  src.scan(/mrb_define_(?:method|class_method|module_function|private_method|singleton_method)\s*\(\s*\w+\s*,[^,;]+,\s*#{name_re}/m) do |m|
+    natives << unescape_c_string(m.first)
+  end
+  src.scan(/mrb_define_alias\s*\(\s*\w+\s*,[^,;]+,\s*#{name_re}/m) { |m| natives << unescape_c_string(m.first) }
+end
+natives = (natives.to_a - %w[new]).sort
+
+# 2. Lower and emit C.
+mrbc = ENV.fetch('MRBC', File.join(NFCXX, 'bc2cpp/tools/mrbc_rb/bin/mrbc_rb'))
+lower = ENV.fetch('BC2CPP_MRBBC_LOWER', File.join(work, 'mrbbc_lower'))
+unless ENV.key?('BC2CPP_MRBBC_LOWER')
+  tools = File.join(NFCXX, 'tools/mrbbc')
+  srcs_lower = %w[mrb_rite mrb_lower mrbbc_lower_main].map { |f| File.join(tools, "#{f}.cpp") }
+  if !File.exist?(lower) || Dir[File.join(tools, '*.[ch]pp')].any? { |f| File.mtime(f) > File.mtime(lower) }
+    run!(ENV.fetch('CXX', 'c++'), '-std=c++17', '-O2', "-I#{tools}", '-o', lower, *srcs_lower)
+  end
+end
+program = File.join(work, 'world.rb')
+File.write(program, srcs.map { |p| File.read(p).chomp + "\n" }.join)
+run!(mrbc, '-o', File.join(work, 'world.mrb'), program)
+ir = run!(lower, '--value=8', '--pointer=8', *natives.map { |n| "--native-method=#{n}" }, File.join(work, 'world.mrb'))
+File.write(File.join(work, 'world.ir'), ir)
+File.write(File.join(work, 'world.c'), run!(RbConfig.ruby, File.join(NFCXX, 'scripts/pathb-c-emit.rb'), File.join(work, 'world.ir')))
+
+# 3. Compile and link.
+gen = File.join(work, 'gen')
+FileUtils.mkdir_p(gen)
+run!({ 'cp932_table' => File.join(ROOT, 'data/unicode-mappings/bestfit932.txt') }, RbConfig.ruby,
+     File.join(ROOT, 'mruby-lcf/cp932_to_unicode.rb'), chdir: gen)
+run!({ 'jis0208_table' => File.join(ROOT, 'data/unicode-mappings/JIS0208.TXT') }, RbConfig.ruby,
+     File.join(ROOT, 'mruby-rgss/gen_shinonome_data.rb'), chdir: gen)
+onig_inc, onig_lib = run!('bash', File.join(RT, 'onigmo.sh')).lines.map(&:strip)
+# The presym table of every native source this archive and src/*.cxx compile (scripts/mrbbc/gen_presym.rb's, wider).
+presym_dirs = %w[mruby-rgss/src mruby-lcf/src mruby-rpg2k/src src 3rd/mruby-stringio/src 3rd/mruby-marshal/src]
+run!(RbConfig.ruby, File.join(COMPAT, 'gen_presym.rb'), File.join(gen, 'nfcx_presym.h'), *presym_dirs.map { |d| File.join(ROOT, d) })
+defines = %w[-DMRBBC_VALUE=8 -DMRBBC_GC_CONSERVATIVE=1 -DMRBBC_LIBUV=1 -DRPGMAKER_MRBBC=1 -DRPG2K_SEALED_HOST=1 -DMRUBY_RELEASE_MAJOR=4 -DMRUBY_RELEASE_MINOR=0]
+includes = [gen, COMPAT, RT, File.join(ROOT, 'mruby-rgss/src'), File.join(ROOT, 'mruby-lcf/src'),
+            File.join(ROOT, 'mruby-rpg2k/src'), File.join(ROOT, '3rd/mruby-marshal/include'), File.join(ROOT, '3rd/uni-algo/include'),
+            File.join(ROOT, '3rd/stb'), File.join(ROOT, 'include')].map { |d| "-I#{d}" }
+# src/main.cxx's gem entry points (the mruby build generates them): the shared gems, then RPG2k's natives and the world's
+# top level, which defines every class and method
+init = File.join(gen, 'mrbbc_desktop_init.c')
+File.write(init, <<~C)
+  #include "mruby.h"
+  void mrb_mruby_stringio_gem_init(mrb_state *M);
+  void mrb_mruby_marshal_gem_init(mrb_state *M);
+  void mrb_mruby_lcf_gem_init(mrb_state *M);
+  void mrb_mruby_rgss_gem_init(mrb_state *M);
+  void mrb_mruby_rpg2k_gem_init(mrb_state *M);
+  void mrb_irep_0(MV *ret);
+  void rpg_maker_init_shared_gems(mrb_state *M) {
+    mrb_mruby_stringio_gem_init(M);
+    mrb_mruby_marshal_gem_init(M);
+    mrb_mruby_lcf_gem_init(M);
+    mrb_mruby_rgss_gem_init(M);
+  }
+  void rpg_maker_init_rpg2k_gem(mrb_state *M) {
+    MV ret = mrb_nil_value();
+    mrb_mruby_rpg2k_gem_init(M);
+    mrb_irep_0(&ret);
+  }
+C
+cxx_srcs = gem_srcs.reject { |p| p.end_with?('.c') } +
+           [File.join(COMPAT, 'mruby_c.cpp'), File.join(gen, 'cp932.cc'), File.join(gen, 'shinonome.cxx')]
+c_srcs = gem_srcs.select { |p| p.end_with?('.c') } + [init]
+jobs = []
+objects = []
+cxx_srcs.uniq.each_with_index do |src, i|
+  obj = File.join(work, "#{i}_#{File.basename(src)}.o")
+  objects << obj
+  jobs << [ENV.fetch('CXX', 'c++'), '-std=gnu++17', '-O1', '-w', *defines, *includes, '-c', src, '-o', obj]
+end
+c_srcs.each_with_index do |src, i|
+  obj = File.join(work, "c#{i}_#{File.basename(src)}.o")
+  objects << obj
+  jobs << [ENV.fetch('CC', 'cc'), '-std=gnu11', '-O1', '-w', *defines, *includes, '-c', src, '-o', obj]
+end
+# the runtime's host I/O (files, the clock) is libuv's
+uv_cflags = Shellwords.split(run!('pkg-config', '--cflags', 'libuv'))
+[['mrbrt.c', ["-I#{onig_inc}", *uv_cflags]], ['mrbrt_uv.c', uv_cflags], ['world.c', []]].each do |name, extra|
+  src = name == 'world.c' ? File.join(work, name) : File.join(RT, name)
+  obj = File.join(work, "#{name}.o")
+  objects << obj
+  jobs << [ENV.fetch('CC', 'cc'), '-std=gnu99', '-O1', '-w', *defines, "-I#{RT}", *extra, '-c', src, '-o', obj]
+end
+failures = []
+queue = Queue.new
+jobs.each { |j| queue << j }
+workers = Array.new([Etc.nprocessors, 8].min) do
+  Thread.new do
+    while (job = (queue.pop(true) rescue nil))
+      _o, err, status = Open3.capture3(*job)
+      failures << "#{job[-3]}:\n#{job.first(4).join(" ")}\n#{err.lines.first(20).join}" unless status.success?
+    end
+  end
+end
+workers.each(&:join)
+abort "compile failures (#{failures.size}):\n#{failures.join("\n")}" unless failures.empty?
+
+# Onigmo's objects join the archive, so the link needs only it.
+onig = File.join(work, 'onig')
+FileUtils.rm_rf(onig)
+FileUtils.mkdir_p(onig)
+run!(ENV.fetch('AR', 'ar'), 'x', onig_lib, chdir: onig)
+lib = File.join(out, 'libmruby.a')
+FileUtils.rm_f(lib)
+run!(ENV.fetch('AR', 'ar'), 'rcs', lib, *objects, *Dir[File.join(onig, '*.o')])
+puts lib

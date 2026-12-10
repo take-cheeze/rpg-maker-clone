@@ -443,36 +443,50 @@ endif()
 # Build libmruby.a via mruby's own rake-based build system (build_config.rb),
 # factored into cmake/build-mruby.cmake since the PSP EBOOT build
 # (app/psp/CMakeLists.txt) drives the exact same rake invocation with only the
-# target name, gem list and a few extra rake options differing.
-include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/build-mruby.cmake)
-rpg2k_add_mruby(
-  TARGET_NAME
-  ${MRUBY_TARGET_NAME}
-  REPO_ROOT
-  ${CMAKE_CURRENT_SOURCE_DIR}
-  PROJECT_BUILD_DIR
-  ${CMAKE_CURRENT_BINARY_DIR}
-  GEMS
-  mruby-rgss
-  mruby-lcf
-  mruby-rpg2k
-  mruby-rpgxp
-  mruby-rpgvx
-  mruby-wolf
-  mruby-rpgu2u
-  mruby-renpy
-  mruby-mvjs
-  # No *-compiled gem: bc2cpp compiles closed-world builds only (psp/wio/maix),
-  # and every build this file makes loads or defines Ruby at runtime, so it is
-  # always the plain mruby build.
-  MRB_OPTS
-  BUILD_DIR=${MRUBY_BUILD_DIR}
-  "CXX=${CMAKE_CXX_COMPILER_LAUNCHER} ${CMAKE_CXX_COMPILER}"
-  "CC=${CMAKE_C_COMPILER_LAUNCHER} ${CMAKE_C_COMPILER}"
-  "CXXFLAGS=${CMAKE_CXX_FLAGS}"
-  "CFLAGS=${CMAKE_C_FLAGS}"
-  "LDFLAGS=${CMAKE_CXX_FLAGS}"
-  ${MRUBY_EXTRA_OPTS})
+# target name, gem list and a few extra rake options differing. RPGMAKER_MRBBC:
+# the RPG2000/2003 game on nfcxx's mrbbc runtime instead of the mruby VM
+# (cmake/mrbbc-desktop.cmake). It is a sealed host: only the closed world is
+# compiled in.
+option(
+  RPGMAKER_MRBBC
+  "Run the RPG2000/2003 engine on nfcxx's mrbbc runtime instead of the mruby VM"
+  OFF)
+if(RPGMAKER_MRBBC)
+  set(RPG2K_SEALED_HOST
+      ON
+      CACHE BOOL "" FORCE)
+  include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/mrbbc-desktop.cmake)
+else()
+  include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/build-mruby.cmake)
+  rpg2k_add_mruby(
+    TARGET_NAME
+    ${MRUBY_TARGET_NAME}
+    REPO_ROOT
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    PROJECT_BUILD_DIR
+    ${CMAKE_CURRENT_BINARY_DIR}
+    GEMS
+    mruby-rgss
+    mruby-lcf
+    mruby-rpg2k
+    mruby-rpgxp
+    mruby-rpgvx
+    mruby-wolf
+    mruby-rpgu2u
+    mruby-renpy
+    mruby-mvjs
+    # No *-compiled gem: bc2cpp compiles closed-world builds only
+    # (psp/wio/maix), and every build this file makes loads or defines Ruby at
+    # runtime, so it is always the plain mruby build.
+    MRB_OPTS
+    BUILD_DIR=${MRUBY_BUILD_DIR}
+    "CXX=${CMAKE_CXX_COMPILER_LAUNCHER} ${CMAKE_CXX_COMPILER}"
+    "CC=${CMAKE_C_COMPILER_LAUNCHER} ${CMAKE_C_COMPILER}"
+    "CXXFLAGS=${CMAKE_CXX_FLAGS}"
+    "CFLAGS=${CMAKE_C_FLAGS}"
+    "LDFLAGS=${CMAKE_CXX_FLAGS}"
+    ${MRUBY_EXTRA_OPTS})
+endif()
 list(APPEND ADDITIONAL_CLEAN_FILES "${MRUBY_BUILD_DIR}")
 
 if(EMSCRIPTEN)
