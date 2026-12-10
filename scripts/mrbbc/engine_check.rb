@@ -39,7 +39,7 @@ Dir.mktmpdir('mrbbc-engine') do |dir|
   run.call({ 'cp932_table' => File.join(root, 'data/unicode-mappings/bestfit932.txt') },
            RbConfig.ruby, File.join(root, 'mruby-lcf/cp932_to_unicode.rb'), chdir: dir)
   codec_path = File.join(root, 'mruby-lcf/mrblib/lcf.rb')
-  enum_path = File.join(root, '3rd/mruby/mrblib/enum.rb')
+  enum_path = File.join(root, 'scripts/mrbbc/mrblib/enum.rb')
   enum_parsed = Prism.parse_file(enum_path)
   abort "cannot parse #{enum_path}: #{enum_parsed.errors.map(&:message).join(', ')}" unless enum_parsed.success?
   enum_module = enum_parsed.value.statements.body.find { |node| node.is_a?(Prism::ModuleNode) && node.constant_path.full_name == 'Enumerable' }
@@ -51,7 +51,7 @@ Dir.mktmpdir('mrbbc-engine') do |dir|
     node.is_a?(Prism::DefNode) && [:hash, :sort].include?(node.name)
   }.map { |node| node.location.slice }.join("\n")
 
-  cursor_path = File.join(root, '3rd/mruby/mrbgems/mruby-enumerator/mrblib/enumerator.rb')
+  cursor_path = File.join(root, 'scripts/mrbbc/mrblib/enumerator.rb')
   cursor = Prism.parse_file(cursor_path)
   abort "cannot parse #{cursor_path}: #{cursor.errors.map(&:message).join(', ')}" unless cursor.success?
   cursor_class = cursor.value.statements.body.find { |node| node.is_a?(Prism::ClassNode) && node.constant_path.full_name == 'Enumerator' }
@@ -66,7 +66,7 @@ Dir.mktmpdir('mrbbc-engine') do |dir|
   abort 'Kernel to_enum/enum_for definitions not found' unless to_enum && enum_for
 
   stream_path = File.join(root, '3rd/mruby-stringio/mrblib/stringio.rb')
-  error_path = File.join(root, '3rd/mruby/mrblib/10error.rb')
+  error_path = File.join(root, 'scripts/mrbbc/mrblib/10error.rb')
   errors = Prism.parse_file(error_path)
   abort "cannot parse #{error_path}: #{errors.errors.map(&:message).join(', ')}" unless errors.success?
   stop_iteration = errors.value.statements.body.find { |node| node.is_a?(Prism::ClassNode) && node.constant_path.full_name == 'StopIteration' }
