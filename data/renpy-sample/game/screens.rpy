@@ -177,3 +177,14 @@ screen town_map():
         hotspot (40, 40, 100, 100) action Return("park") alt "Park"
         hotspot (200, 40, 100, 100) action Return("shop") alt "Shop"
         hotbar (40, 200, 260, 20) value VariableValue("gold", 20)
+
+screen ticker():
+    modal True
+    default t = Ticker()
+    add t
+
+screen shout_one():
+    modal True
+    vbox:
+        textbutton "Yes" action Shout("yes")
+        textbutton "No" action Shout("no")

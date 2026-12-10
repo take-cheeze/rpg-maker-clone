@@ -461,10 +461,15 @@ module Renpy
       act = screen_action_of(node, scope)
       box = ScreenBox.new(w, h, [ScreenItem.new(:imagebutton, 0, 0, w, h, idle, act, scope, node.props, hover)])
     when :add
-      name = screen_add_name(node.arg, scope)
-      return ScreenBox.new(0, 0, []) if name.nil?
-      w, h = ctx[:image].call(name) || [0, 0]
-      box = ScreenBox.new(w, h, [ScreenItem.new(:image, 0, 0, w, h, name, nil, scope, node.props, nil)])
+      cdd = PyLib.displayable_of(node.arg, scope)
+      if cdd.nil?
+        name = screen_add_name(node.arg, scope)
+        return ScreenBox.new(0, 0, []) if name.nil?
+        w, h = ctx[:image].call(name) || [0, 0]
+        box = ScreenBox.new(w, h, [ScreenItem.new(:image, 0, 0, w, h, name, nil, scope, node.props, nil)])
+      else
+        box = PyLib.displayable_box(cdd, scope, node.props, aw, ah)
+      end
     when :null
       box = ScreenBox.new(screen_int(node.props["width"], scope), screen_int(node.props["height"], scope), [])
     when :label
@@ -903,7 +908,9 @@ module Renpy
     animated = nil
     src = node.props["value"]
     m = src.nil? ? nil : src.match(/\A([A-Za-z_]\w*)\s*\((.*)\)\z/m)
-    if m.nil? || !BAR_VALUES.include?(m[1])
+    if (m.nil? || !BAR_VALUES.include?(m[1])) && PyLib.bar_value(spec, src, scope)
+      nil
+    elsif m.nil? || !BAR_VALUES.include?(m[1])
       screen_note(ctx, "bar value #{src}: not a supported value; drawn as a number") unless m.nil?
       spec[:value] = Expr.value(src, scope) unless src.nil?
       spec[:range] = Expr.value(node.props["range"], scope) if node.props.key?("range")
@@ -1126,6 +1133,11 @@ module Renpy
         v = input_value_get(var, scope)
         text = Expr.to_str(v) unless v.nil?
       end
+    elsif !(var = PyLib.input_value(src, scope)).nil?
+      focus = PyLib.input_flag(var[1], "default", true)
+      returnable = PyLib.input_flag(var[1], "returnable", false)
+      v = PyLib.input_get(var[1], scope)
+      text = Expr.to_str(v) unless v.nil?
     elsif !src.nil?
       screen_note(ctx, "input value #{src}: not supported; shows its default")
     end
@@ -1369,7 +1381,7 @@ class RenpyVN
     end
 
     def timed?
-      !@timers.empty?
+      !@timers.empty? || cdd?
     end
 
     # The Python values the screen holds: its parameters and `default`s,
@@ -1488,6 +1500,8 @@ class RenpyVN
     def tick
       step_anims
       blink_caret
+      ended = step_cdds
+      return ended unless ended.nil?
       fired = nil
       @timers.each_with_index do |pair, k|
         n, s = pair
@@ -1544,7 +1558,8 @@ class RenpyVN
       note_styles(ctx)
       @items.each do |it|
         next unless (it.kind == :button || it.kind == :imagebutton) && !it.action.nil? && !live?(it)
-        note("action #{it.action}: not supported here; button off")
+        why = Renpy::PyLib.action_objects(it.action, it.scope).nil? ? "not supported here" : "get_sensitive() is false"
+        note("action #{it.action}: #{why}; button off")
       end
       @keys.each { |n, _s| note("key #{n.arg}: accepted#{n.props.key?('action') ? '' : ', no action'}") }
       n = active.size
@@ -1672,6 +1687,7 @@ class RenpyVN
       when :store then @store[var[1]] = text
       when :field then Renpy::Python.setattr(var[1], var[2], text)
       when :dict then var[1][var[2]] = text
+      when :py then Renpy::PyLib.input_set(var[1], text, it.scope)
       end
       return if ex[:changed].nil?
       begin
@@ -1913,7 +1929,8 @@ class RenpyVN
 
     def live?(it)
       return element_live?(it) if it.kind == :bar || it.kind == :viewport
-      (it.kind == :button || it.kind == :imagebutton) && !it.action.nil? && (@live.nil? || @live.call(it.action))
+      (it.kind == :button || it.kind == :imagebutton) && !it.action.nil? &&
+        (@live.nil? || @live.call(it.action) || Renpy::PyLib.action_live?(it.action, it.scope))
     end
 
     # Each message once per view.
@@ -2035,6 +2052,8 @@ class RenpyVN
         c.fill_rect(x + it.w - 1, y, 1, it.h, edge)
       when :bar, :viewport
         draw_element(c, it, x, y, selected)
+      when :cdd
+        draw_cdd(c, it, x, y)
       when :text, :button
         draw_background(c, it, x, y, selected) if it.kind == :button
         c.fill_rect(x, y, it.w, it.h, RGSS::Color.new(255, 255, 255, 64)) if selected
@@ -2192,6 +2211,7 @@ class RenpyVN
         when "NullAction"
           nil
         else
+          next unless Renpy::PyLib.run_action(name, args, it.scope).nil?
           $stderr.puts "[RENPY-SCREEN] action #{name}: not supported at the title; ignored"
         end
       end
@@ -2508,6 +2528,8 @@ class RenpyVN
       when "NullAction"
         nil
       else
+        handled, ending = run_py_action(name, args, scope)
+        return ending if handled
         $stderr.puts "[RENPY-SCREEN] action #{shown}: not supported; ignored" unless run_control_action(name, args, scope)
         nil
       end

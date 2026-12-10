@@ -13,7 +13,8 @@
 # GAME defaults to "the_question tutorial". At its m-th menu run k picks row
 # bit m of k (first or second, so runs 0..3 try every pair of answers to the
 # first two menus); from the ninth menu on, row m + k, cycling. A called
-# screen's buttons are picked first, second, ... in turn. Statements reached
+# screen's buttons are picked first, second, ... in turn; one drawn by a
+# displayable object is clicked. Statements reached
 # are the union over the runs. With no SDK_DIR, or one that does not exist,
 # it prints "skipped: no SDK" and exits 0: the SDK is in neither the
 # repository nor CI, so this is a local tool. Exits 1 on a Ruby exception.
@@ -40,7 +41,7 @@ end
 games = args.empty? ? %w[the_question tutorial] : args
 
 mrblib = File.expand_path('../../mruby-renpy/mrblib', __dir__)
-%w[script atl expr archive rpyc image screen style].each { |f| load File.join(mrblib, "#{f}.rb") }
+%w[script atl expr archive rpyc image screen style pylib].each { |f| load File.join(mrblib, "#{f}.rb") }
 load File.join(__dir__, 'rgss_stubs.rb')
 %w[runtime transition controls audio].each { |f| load File.join(mrblib, "#{f}.rb") }
 
@@ -124,6 +125,14 @@ def play_once(game, offset, log)
             press(vn, RGSS::Input::C)
             picks += 1
             calls += 1
+            next
+          end
+          # A called screen's displayable object (a minigame) gets clicks.
+          if view && view.cdd?
+            RGSS::Input.mouse_down = true
+            vn.main_loop
+            RGSS::Input.mouse_down = false
+            vn.main_loop
             next
           end
         elsif played

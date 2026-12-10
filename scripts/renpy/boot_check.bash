@@ -147,6 +147,9 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -qF '[RENPY-INPUT] with None after the input' || { echo "boot_check: renpy.input did not run its with None; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-INPUT] with_none=False: no with None' || { echo "boot_check: renpy.input with_none=False not honoured; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF "[RENPY-PY] print: pockets ['coin', 'key'] root 10 x" || { echo "boot_check: print/dict.fromkeys/math/removesuffix not run; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF "[RENPY-PY] print: pylib cave 42 a#b# Wed 20 Mar 2024 .rpy True" || { echo "boot_check: re/datetime/os.path not run; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Eileen: The ticker returned 3.' || { echo "boot_check: creator-defined displayable did not end its screen; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Eileen: The action returned YES.' || { echo "boot_check: Action subclass not run; full output:"; echo "$OUT"; exit 1; }
   # Characters as values: a store variable holding one speaks as it, one
   # made in Python inherits kind=, a dynamic and a [var] name read the store
   # at the line; none is left out of the save. renpy.call returns past its
