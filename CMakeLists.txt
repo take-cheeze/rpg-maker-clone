@@ -440,6 +440,13 @@ else()
   set(MRUBY_EXTRA_OPTS "")
 endif()
 
+# mruby-renpy's Renpy::NativePy (nfcxx's nfcast-py); RENPY_NATIVE_PY=1 at run
+# time sends python blocks to it.
+option(RENPY_NATIVE_PY "Build the nfcast-py engine into mruby-renpy" OFF)
+if(RENPY_NATIVE_PY)
+  list(APPEND MRUBY_EXTRA_OPTS RENPY_NATIVE_PY=1)
+endif()
+
 # Build libmruby.a via mruby's own rake-based build system (build_config.rb),
 # factored into cmake/build-mruby.cmake since the PSP EBOOT build
 # (app/psp/CMakeLists.txt) drives the exact same rake invocation with only the
