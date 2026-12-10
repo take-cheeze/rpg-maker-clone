@@ -2090,6 +2090,53 @@ jobs:
         if: always()
         run: ruby scripts/wio/size_report.rb build-wio/pio-wio.log build-wio/pio-wio_sd_upload.log
 
+  # The desktop engine built with mrbbc (cmake -DRPGMAKER_MRBBC=ON: nfcxx's lowered world and runtime, no mruby VM),
+  # played through the RPG2000 boot check: both games to the map, a battle entered and a fight played to its result.
+  desktop-mrbbc:
+    if: ${{ github.event_name != 'issue_comment' && needs.changes.outputs.code == 'true' }}
+    needs: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - run: git config --global submodule.fetchJobs 4
+      - uses: actions/checkout@v7
+        with:
+          submodules: false
+          show-progress: false
+          persist-credentials: false
+
+      - uses: nixbuild/nix-quick-install-action@v36
+      - name: Restore and cache Nix store
+        uses: nix-community/cache-nix-action@v7
+        with:
+          primary-key: nix-${{ runner.os }}-${{ hashFiles('flake.*') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-
+        timeout-minutes: 15
+
+      - name: Init submodules
+        env:
+          SKIP_SUBMODULES: 3rd/optcarrot
+        run: |
+          ./scripts/checkout-submodules.bash
+          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp
+
+      - run: ./scripts/nix/develop-export-env.bash
+
+      - name: Download the games
+        run: |
+          ./scripts/download/nepheshel.bash
+          ./scripts/download/mtf-meido-action.bash
+
+      - name: Build
+        run: |
+          cmake -S . -B build-mrbbc -GNinja -DRPGMAKER_MRBBC=ON
+          cmake --build build-mrbbc -t rpg_maker_clone
+
+      - name: RPG2k boot check
+        env:
+          ENGINE: ./build-mrbbc/rpg_maker_clone
+        run: ./scripts/rpg2k/boot_check.bash 109
+
   wio-mrbbc:
     # Links the Wio firmware with WIO_MRBBC=1 (nfcxx mrbbc C99 backend + mruby_compat)
     # and WIO_QSPI_XIP=0 to verify zero undefined refs, vector table, and memory usage.
