@@ -1,0 +1,1 @@
+- The Wio mrbbc firmware builds with current nfcxx main and lowers the world with `--no-mul-inline` (Integer `*` goes to the runtime) and `--no-live-roots` (no stores of nil into dead registers). Without them the new main's world overflows the QSPI region by 58 KB; with them it fits (98.5%).
