@@ -979,6 +979,9 @@ module Renpy
             flush.call
             open_tags.push(tag)
             style = style_of(open_tags)
+          when :gap
+            flush.call
+            out.push(text_gap(tag, style))
           else
             flush.call
             out.push([:unknown, tag.split("=", 2)[0]])
@@ -1028,12 +1031,23 @@ module Renpy
     stages
   end
 
-  # :close for /name, :marker for w/p/nw/fast, :style for a known style tag,
+  # {space=N} as a " " run N pixels wide, {vspace=N} as a line break with
+  # N pixels under it (style :space / :vspace; PlayScene#wrap_runs).
+  def self.text_gap(tag, style)
+    name, arg = tag.split("=", 2)
+    st = style.dup
+    st[name.to_sym] = arg.to_s.strip.match?(/\A\d+\z/) ? arg.to_i : 0
+    [name == "space" ? " " : "\n", st]
+  end
+
+  # :close for /name, :marker for w/p/nw/fast, :gap for space/vspace,
+  # :style for a known style tag,
   # nil for anything else (kept literal).
   def self.tag_of(tag)
     return :close if tag.start_with?("/")
     name = tag.split("=", 2)[0]
     return :marker if TEXT_MARKERS.key?(name)
+    return :gap if name == "space" || name == "vspace"
     return :style if TEXT_STYLE_TAGS.include?(name) || TEXT_ARG_TAGS.include?(name)
     nil
   end

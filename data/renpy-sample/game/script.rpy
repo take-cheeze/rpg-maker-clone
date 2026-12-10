@@ -57,6 +57,19 @@ transform bob(x=0.5, t=0.05):
     xalign x
     linear t yalign 0.9
 
+transform flicker:
+    on show, replace:
+        alpha 0.0
+        parallel:
+            linear 0.05 alpha 1.0
+        parallel:
+            choice:
+                xalign 0.2
+            choice:
+                xalign 0.8
+    on hide:
+        linear 0.05 alpha 0.0
+
 transform pulse(t=0.05):
     alpha 0.5
     block:
@@ -143,7 +156,8 @@ label start:
     "Back to sad." with dissolve
     show sprite blush at bob(0.25)
     show blinker at right
-    e "A layered sprite and a blinking one."
+    show sprite blush at flicker
+    e "A layered sprite{space=8}and a blinking one.{vspace=12}It flickers."
     hide sprite
     hide blinker
     hide eileen

@@ -1125,7 +1125,7 @@ module Renpy
         %w[xpos xanchor ypos yanchor].each_with_index { |k, i| props[k] = (b[i] / 2.0).to_s }
       elsif transforms.key?(name)
         moves = false
-        ATL.expand(transforms[name], transforms).each do |ins|
+        ATL.resting(ATL.expand(transforms[name], transforms)).each do |ins|
           moves = true if ins[0] == :interp || ins[0] == :repeat
           pairs = ins[0] == :set ? ins[1] : (ins[0] == :interp ? ins[3] : [])
           pairs.each do |p, v|

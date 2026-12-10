@@ -10,7 +10,11 @@
 # `transform t(x=0.5):`); pairs are [[prop, value], ...] over PROPS, value
 # an Integer (pixels) or a Float (fraction of the screen for *pos, of the
 # image for *anchor), [:var, name] for a parameter until ATL.bind, and for
-# crop an [x, y, w, h] Array; FLAGS take true or false.
+# crop an [x, y, w, h] Array; FLAGS take true or false. Block statements
+# hold their own instruction lists (a repeat in one counts within it):
+# [:parallel, [body, ...]], [:choice, [[weight, body], ...]], [:on, {event
+# => body}]; consecutive ones of a kind merge, as in Ren'Py. [:event, name]
+# raises an event for an enclosing `on`.
 module Renpy
   class ATL
     PROPS = %w[xpos ypos xanchor yanchor xoffset yoffset alpha zoom rotate].freeze
@@ -21,10 +25,9 @@ module Renpy
     FRAME = 1.0 / 60
 
     # Body lines [[line_no, indent, text], ...] -> [instructions,
-    # [[line_no, text], ...] it could not read]. `block:` and an `on show:`
-    # handler (the event a shown image starts with) are read in line; any
-    # other nested block (`parallel:`, `choice:`, `on hide:` ...) is unread
-    # as a whole, opener and body.
+    # [[line_no, text], ...] it could not read]. `block:` is read in line;
+    # any other nested block (`contains:` ...) is unread as a whole, opener
+    # and body.
     def self.parse(lines, params = nil)
       out = []
       bad = []
@@ -45,6 +48,8 @@ module Renpy
       base = lines[from][1]
       start = out.size - skip
       i = from
+      # The block statement just read, which a next one of its kind joins.
+      prev = nil
       while i < to
         ln, indent, text = lines[i]
         i += 1
@@ -55,15 +60,31 @@ module Renpy
         if text.end_with?(":")
           j = i
           j += 1 while j < to && lines[j][1] > indent
-          if inline_block?(text[0...-1].strip)
+          kind, arg = opener(text[0...-1].strip)
+          if kind == :block
             parse_block(lines, i, j, out, skip, bad, vars)
-          else
+            prev = nil
+          elsif kind.nil?
             bad.push([ln, text])
             lines[i...j].each { |l| bad.push([l[0], l[2]]) }
+            prev = nil
+          else
+            body = []
+            parse_block(lines, i, j, body, 0, bad, vars)
+            unless !prev.nil? && prev[0] == kind
+              prev = [kind, kind == :on ? {} : []]
+              out.push(prev)
+            end
+            if kind == :on
+              arg.each { |e| prev[1][e] = body }
+            else
+              prev[1].push(kind == :choice ? [arg, body] : body)
+            end
           end
           i = j
           next
         end
+        prev = nil
         ins = parse_line(text, vars)
         if ins.nil?
           bad.push([ln, text])
@@ -75,10 +96,21 @@ module Renpy
       end
     end
 
-    def self.inline_block?(opener)
-      return true if opener == "block"
-      m = opener.match(/\Aon\s+(.+)\z/)
-      !m.nil? && m[1].split(",").map(&:strip).include?("show")
+    # [kind, argument] of a block opener: [:block], [:parallel], [:choice,
+    # weight], [:on, event names]; nil for one not read.
+    def self.opener(text)
+      return [:block, nil] if text == "block"
+      return [:parallel, nil] if text == "parallel"
+      m = text.match(/\Achoice(?:\s+(\S+))?\z/)
+      unless m.nil?
+        return [:choice, 1.0] if m[1].nil?
+        w = number(m[1])
+        return w.nil? ? nil : [:choice, w.to_f]
+      end
+      m = text.match(/\Aon\s+(.+)\z/)
+      return nil if m.nil?
+      names = m[1].split(",").map(&:strip)
+      names.all? { |n| n.match(/\A[A-Za-z_]\w*\z/) } ? [:on, names] : nil
     end
 
     def self.parse_line(text, vars = [])
@@ -104,11 +136,12 @@ module Renpy
         t = words.size >= 2 ? value(words[1], vars) : nil
         return nil if t.nil?
         pairs = props(words[2..], vars)
-        # crop and the flags are set, never interpolated here.
-        return nil if pairs.nil? || pairs.any? { |p, _| p == "crop" || FLAGS.include?(p) }
+        # The flags are set, never interpolated.
+        return nil if pairs.nil? || pairs.any? { |p, _| FLAGS.include?(p) }
         return [:interp, head, t.is_a?(Array) ? t : t.to_f, pairs, text]
       end
       return [:pass] if text == "pass"
+      return [:event, words[1]] if head == "event" && words.size == 2 && words[1].match(/\A[A-Za-z_]\w*\z/)
       if words.size == 1 && head.match(/\A[A-Za-z_]\w*\z/)
         return [:inherit, head]
       end
@@ -219,7 +252,11 @@ module Renpy
       instrs.each_with_index do |ins, i|
         at[i] = out.size
         if ins[0] != :inherit
-          out.push(ins[0] == :repeat ? [:repeat, ins[1], at[ins[2] || 0]] : ins)
+          if ins[0] == :repeat
+            out.push([:repeat, ins[1], at[ins[2] || 0]])
+          else
+            out.push(ATL.map_bodies(ins) { |b| expand(b, transforms, depth) })
+          end
           next
         end
         name = ins[1]
@@ -267,7 +304,103 @@ module Renpy
       instrs[1..].map { |ins| bind_value(ins, env) }
     end
 
+    # A block statement with fn applied to each of its bodies; any other
+    # instruction as it is.
+    def self.map_bodies(ins, &fn)
+      case ins[0]
+      when :parallel then [:parallel, ins[1].map { |b| fn.call(b) }]
+      when :choice then [:choice, ins[1].map { |w, b| [w, fn.call(b)] }]
+      when :on
+        h = {}
+        ins[1].each { |k, b| h[k] = fn.call(b) }
+        [:on, h]
+      else ins
+      end
+    end
+
+    # The first displayable a [:child] step shows, looking into blocks.
+    def self.first_child(instrs)
+      instrs.each do |ins|
+        return ins if ins[0] == :child
+        found = nil
+        map_bodies(ins) { |b| found ||= first_child(b) }
+        return found unless found.nil?
+      end
+      nil
+    end
+
+    # The instructions an image comes to rest by, for a static draw: a
+    # parallel's bodies in turn, a choice's first, an `on`'s show handler.
+    def self.resting(instrs)
+      out = []
+      instrs.each do |ins|
+        case ins[0]
+        when :parallel then ins[1].each { |b| out.concat(resting(b)) }
+        when :choice then out.concat(resting(ins[1][0][1])) unless ins[1].empty?
+        when :on then out.concat(resting(ins[1]["show"] || ins[1]["start"] || []))
+        else out.push(ins)
+        end
+      end
+      out
+    end
+
+    # Seeds the RNG `choice` picks with; nil goes back to Kernel#rand.
+    def self.seed(n)
+      @rng = n.nil? ? nil : Random.new(n)
+    end
+
+    def self.random
+      @rng.nil? ? rand : @rng.rand
+    end
+
+    # A body of [[weight, body], ...] picked by weight.
+    def self.pick(choices)
+      total = 0.0
+      choices.each { |w, _| total += w }
+      r = random * total
+      choices.each do |w, b|
+        return b if r < w
+        r -= w
+      end
+      choices.last[1]
+    end
+
+    # The handler an event runs: its name, else the name less its first
+    # `_` part (selected_hover -> hover); nil when none is there.
+    def self.handler_for(handlers, ev)
+      while !ev.nil? && !ev.empty?
+        return ev if handlers.key?(ev)
+        ev = ev.partition("_")[2]
+      end
+      nil
+    end
+
+    # Whether a pass over instrs takes time, so a repeat over it cannot spin.
+    def self.timed?(instrs)
+      instrs.any? do |i|
+        case i[0]
+        when :pause then i[1].is_a?(Numeric) && i[1] > 0
+        when :interp then i[2].is_a?(Numeric) && i[2] > 0
+        when :parallel then i[1].any? { |b| timed?(b) }
+        when :choice then !i[1].empty? && i[1].all? { |_, b| timed?(b) }
+        when :on then true
+        else false
+        end
+      end
+    end
+
+    # A fresh run through one instruction list: its step, time into that
+    # step, an interpolation's [from, to], repeat counts and nested runs.
+    def self.thread
+      { pc: 0, t: 0.0, to: nil, counts: {} }
+    end
+
     def self.bind_value(v, env)
+      if v.is_a?(Hash)
+        h = {}
+        v.each { |k, x| h[k] = bind_value(x, env) }
+        return h
+      end
       return v unless v.is_a?(Array)
       return env[v[1]] if v.size == 2 && v[0] == :var
       if v.size == 2 && v[0] == :expr
@@ -289,8 +422,9 @@ module Renpy
 
     # label names the log lines ("eileen slide"). The state starts where
     # the built-in transform `from` (or default) puts the image, unzoomed
-    # and opaque; positions and anchors are kept in pixels.
-    def initialize(instrs, label, scr_w, scr_h, img_w, img_h, from = "default")
+    # and opaque; positions and anchors are kept in pixels. event is the
+    # one an `on` sees first: show, or replace for a tag already shown.
+    def initialize(instrs, label, scr_w, scr_h, img_w, img_h, from = "default", event = "show")
       @instrs = instrs
       @label = label
       @dims = { "xpos" => scr_w, "ypos" => scr_h, "xanchor" => img_w, "yanchor" => img_h }
@@ -315,12 +449,25 @@ module Renpy
       @child = nil
       @children = 0
       @taken = 0
-      @pc = 0
-      @t = 0.0
-      @from = nil
-      @to = nil
-      @counts = {}
+      @top = ATL.thread
+      # Events the next advance hands to the `on` statements it runs.
+      @events = [event]
+      # A hide or replaced handler is still playing (the image stays).
+      @hide_busy = false
       @done = false
+    end
+
+    # Hands an event to the running `on` statements; true when a hide or
+    # replaced handler now plays, so the image stays until it ends.
+    def event(name)
+      return false if @done
+      @events.push(name)
+      advance(0.0)
+      @hide_busy
+    end
+
+    def hiding?
+      @hide_busy
     end
 
     def done?
@@ -347,12 +494,29 @@ module Renpy
     def advance(dt)
       left = dt
       @elapsed += dt unless @done
+      @hide_busy = false
       until @done
-        ins = @instrs[@pc]
-        if ins.nil?
-          finish
-          break
+        r = run(@instrs, @top, left)
+        break if r.nil?
+        if r.is_a?(Array)
+          # Raised past every `on`: Ren'Py drops it and plays on.
+          $stderr.puts "[RENPY-ATL] #{@label}: event #{r[1]} has no handler"
+          left = r[2]
+          next
         end
+        finish
+      end
+      @events = []
+      self
+    end
+
+    # Runs th through instrs for left seconds: the time left over when the
+    # list ends, nil when a step waits on with it all spent, or [:event,
+    # name, time left] for an event statement no `on` below took.
+    def run(instrs, th, left)
+      while true
+        ins = instrs[th[:pc]]
+        return left if ins.nil?
         case ins[0]
         when :set
           ins[1].each do |p, v|
@@ -365,58 +529,65 @@ module Renpy
               @state[p] = resolve(p, v)
             end
           end
-          @pc += 1
+          th[:pc] += 1
         when :child
           @child = ins[1]
           @children += 1
-          @pc += 1
+          th[:pc] += 1
         when :pause
-          need = ins[1] - @t
+          need = ins[1] - th[:t]
           if left < need
-            @t += left
-            break
+            th[:t] += left
+            return nil
           end
           left -= need
-          next_step
+          next_step(th)
         when :interp
-          if @from.nil?
-            @from = @state.dup
-            ins[3].each do |p, v|
-              note_set(p, v)
-              @state[p] = resolve(p, v)
-            end
-            @to = @state.dup
-            @state = @from.dup
-            $stderr.puts "[RENPY-ATL] #{@label}: #{ins[4]} (#{xy(@from)} -> #{xy(@to)})"
-          end
-          need = ins[2] - @t
+          start_interp(ins, th) if th[:to].nil?
+          from, to = th[:to]
+          need = ins[2] - th[:t]
           if left < need
-            @t += left
-            k = ATL.warp(ins[1], @t / ins[2])
-            @to.each { |p, v| @state[p] = @from[p] + (v - @from[p]) * k }
-            break
+            th[:t] += left
+            k = ATL.warp(ins[1], th[:t] / ins[2])
+            to.each { |p, v| @state[p] = from[p] + (v - from[p]) * k }
+            lerp_crop(th[:crop], k)
+            return nil
           end
           left -= need
-          @state = @to
-          next_step
+          to.each { |p, v| @state[p] = v }
+          lerp_crop(th[:crop], 1.0)
+          next_step(th)
         when :repeat
-          n = (@counts[@pc] || 0) + 1
-          @counts[@pc] = n
+          n = (th[:counts][th[:pc]] || 0) + 1
+          th[:counts][th[:pc]] = n
           # A repeat over nothing that takes time would spin within one
           # frame, so it ends its block instead.
           back = ins[2] || 0
-          if timed?(back, @pc) && (ins[1].nil? || n < ins[1])
+          if ATL.timed?(instrs[back...th[:pc]]) && (ins[1].nil? || n < ins[1])
             # Inner repeats count afresh on each pass.
-            (back...@pc).each { |k| @counts.delete(k) }
-            @pc = back
+            (back...th[:pc]).each { |k| th[:counts].delete(k) }
+            th[:pc] = back
           else
-            @pc += 1
+            th[:pc] += 1
           end
+        when :parallel, :choice
+          if th[:subs].nil?
+            bodies = ins[0] == :parallel ? ins[1] : [ATL.pick(ins[1])]
+            th[:subs] = bodies.map { |b| [b, ATL.thread] }
+          end
+          r = run_subs(th[:subs], left)
+          return r unless r.is_a?(Numeric)
+          left = r
+          next_step(th)
+        when :on
+          return run_on(ins[1], th, left)
+        when :event
+          th[:pc] += 1
+          return [:event, ins[1], left]
         else
-          @pc += 1
+          th[:pc] += 1
         end
       end
-      self
     end
 
     # Top-left [x, y], opacity 0..255, zoom, rotate (degrees clockwise, nil
@@ -534,14 +705,96 @@ module Renpy
       out
     end
 
-    def timed?(from, to)
-      @instrs[from...to].any? { |i| (i[0] == :pause && i[1].is_a?(Numeric) && i[1] > 0) || (i[0] == :interp && i[2].is_a?(Numeric) && i[2] > 0) }
+    # Only the properties the step names move, so parallel bodies each
+    # interpolate their own.
+    def start_interp(ins, th)
+      keys = ins[3].map { |p, _| p }.uniq - ["crop"]
+      before = @state.dup
+      th[:crop] = nil
+      ins[3].each do |p, v|
+        if p == "crop"
+          # From the last crop, else the whole image.
+          th[:crop] = [@crop || [0, 0, @img[0], @img[1]], crop_px(v)]
+          next
+        end
+        note_set(p, v)
+        @state[p] = resolve(p, v)
+      end
+      from = {}
+      to = {}
+      keys.each do |p|
+        from[p] = before[p]
+        to[p] = @state[p]
+      end
+      $stderr.puts "[RENPY-ATL] #{@label}: #{ins[4]} (#{xy(before)} -> #{xy(@state)})"
+      from.each { |p, v| @state[p] = v }
+      th[:to] = [from, to]
     end
 
-    def next_step
-      @pc += 1
-      @t = 0.0
-      @from = nil
+    # A parallel's bodies (or a choice's pick) side by side: the least time
+    # left once every one ended, nil while one plays on, or an event one raised.
+    def run_subs(subs, left)
+      least = left
+      waiting = false
+      subs.each do |b, th|
+        next if th[:done]
+        r = run(b, th, left)
+        return r if r.is_a?(Array)
+        if r.nil?
+          waiting = true
+        else
+          th[:done] = true
+          least = r if r < least
+        end
+      end
+      waiting ? nil : least
+    end
+
+    # An `on` never ends: it plays the handler of its latest event, then
+    # default (after anything but hide/replaced), then waits. A hide or
+    # replaced handler is not cut short by a later event.
+    def run_on(handlers, th, left)
+      th[:ev] = "start" unless th.key?(:ev)
+      unless th[:ev] == "hide" || th[:ev] == "replaced"
+        @events.each do |e|
+          n = ATL.handler_for(handlers, e)
+          next if n.nil?
+          th[:ev] = n
+          th[:sub] = nil
+        end
+      end
+      while true
+        body = th[:ev].nil? ? nil : handlers[th[:ev]]
+        return nil if body.nil?
+        th[:sub] ||= ATL.thread
+        r = run(body, th[:sub], left)
+        if r.nil?
+          @hide_busy = true if th[:ev] == "hide" || th[:ev] == "replaced"
+          return nil
+        end
+        th[:sub] = nil
+        if r.is_a?(Array)
+          n = ATL.handler_for(handlers, r[1])
+          return r if n.nil?
+          th[:ev] = n
+          left = r[2]
+          next
+        end
+        th[:ev] = %w[default hide replaced].include?(th[:ev]) ? nil : "default"
+        left = r
+      end
+    end
+
+    def lerp_crop(c, k)
+      return if c.nil?
+      @crop = (0...4).map { |i| (c[0][i] + (c[1][i] - c[0][i]) * k).round }
+    end
+
+    def next_step(th)
+      th[:pc] += 1
+      th[:t] = 0.0
+      th[:to] = nil
+      th[:subs] = nil
     end
 
     def finish

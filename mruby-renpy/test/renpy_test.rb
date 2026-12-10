@@ -145,7 +145,9 @@ end
 
 assert "Renpy.expand_text reports unknown tags and drops stray closes" do
   assert_equal [["a", {}], [:unknown, "foo"], ["b", {}]], Renpy.expand_text("a{foo}b")
-  assert_equal [[:unknown, "space"], ["x", {}]], Renpy.expand_text("{space=10}x")
+  assert_equal [[" ", { space: 10 }], ["x", {}]], Renpy.expand_text("{space=10}x")
+  assert_equal [["a", { bold: true }], ["\n", { bold: true, vspace: 20 }], ["b", { bold: true }]],
+               Renpy.expand_text("{b}a{vspace=20}b")
   assert_equal [["ab", {}]], Renpy.expand_text("a{/b}b")
   assert_equal [["x", { italic: true, underline: true }], ["y", {}]], Renpy.expand_text("{i}{u}x{/u}{/i}{a=l}y{/a}")
 end
@@ -2035,6 +2037,79 @@ assert "Renpy creator-defined statements: a script block runs in line, others ar
   assert_nil Renpy::Expr.value("renpy.register_statement('note', block='script')", {})
 end
 
+assert "Renpy::ATL plays parallel bodies side by side and ends with the last" do
+  sc = Renpy::Script.parse("transform both:\n    parallel:\n        xpos 0 xanchor 0\n        linear 1.0 xpos 100\n" \
+                           "    parallel:\n        alpha 1.0\n        linear 0.5 alpha 0.0\n        repeat 2\n    ypos 50 yanchor 0\n")
+  assert_equal [], sc.unknowns
+  ins = sc.transforms["both"]
+  assert_equal :parallel, ins[0][0]
+  assert_equal 2, ins[0][1].size
+  assert_equal [:repeat, 2, 0], ins[0][1][1][2]
+  pl = Renpy::ATL.new(ins, "p", 1280, 720, 10, 10).advance(0.0)
+  pl.advance(0.25)
+  assert_equal [25, 128], [pl.sprite[0], pl.sprite[2]]
+  pl.advance(0.5)
+  assert_equal [75, 128], [pl.sprite[0], pl.sprite[2]]
+  assert_false pl.done?
+  pl.advance(0.5)
+  assert_true pl.done?
+  assert_equal [100, 50, 0], pl.sprite[0, 3]
+end
+
+assert "Renpy::ATL interpolates crop from the whole image" do
+  sc = Renpy::Script.parse("transform c:\n    linear 1.0 crop (10, 20, 30, 40)\n")
+  pl = Renpy::ATL.new(sc.transforms["c"], "c", 1280, 720, 100, 60).advance(0.0)
+  assert_equal [5, 10, 65, 50], pl.advance(0.5).sprite[5]
+  assert_equal [10, 20, 30, 40], pl.advance(0.5).sprite[5]
+end
+
+assert "Renpy::ATL choice picks by weight under a seeded RNG" do
+  sc = Renpy::Script.parse("transform pick:\n    choice:\n        xpos 1\n    choice 3.0:\n        xpos 2\n" \
+                           "    choice 0:\n        xpos 3\n    pause 0.1\n    repeat\n")
+  ins = sc.transforms["pick"]
+  assert_equal [1.0, 3.0, 0.0], ins[0][1].map { |w, _| w }
+  run = lambda do
+    Renpy::ATL.seed(7)
+    pl = Renpy::ATL.new(ins, "c", 1280, 720, 0, 0).advance(0.0)
+    (0...40).map { pl.advance(0.1).sprite[0] }
+  end
+  a = run.call
+  assert_equal a, run.call
+  Renpy::ATL.seed(nil)
+  assert_false a.include?(3)
+  assert_true a.count(2) > a.count(1)
+end
+
+assert "Renpy::ATL on: show, replace, hide held until its handler ends, event and default" do
+  sc = Renpy::Script.parse("transform fade:\n    on show, replace:\n        alpha 0.0\n        linear 1.0 alpha 1.0\n" \
+                           "    on hide:\n        linear 0.5 alpha 0.0\n" \
+                           "transform ev:\n    on start:\n        event go\n    on go:\n        xpos 5\n    on default:\n        ypos 7\n")
+  ins = sc.transforms["fade"]
+  assert_equal %w[hide replace show], ins[0][1].keys.sort
+  pl = Renpy::ATL.new(ins, "f", 1280, 720, 0, 0).advance(0.0)
+  assert_equal 0, pl.sprite[2]
+  pl.advance(0.5)
+  assert_equal 128, pl.sprite[2]
+  pl.advance(0.5)
+  assert_equal 255, pl.sprite[2]
+  assert_false pl.done?
+  assert_true pl.event("hide")
+  pl.advance(0.25)
+  assert_true pl.hiding?
+  assert_equal 128, pl.sprite[2]
+  pl.advance(0.25)
+  assert_false pl.hiding?
+  # replace plays the same block; an event with no handler leaves it be.
+  rp = Renpy::ATL.new(ins, "f", 1280, 720, 0, 0, "default", "replace").advance(0.0)
+  assert_equal 0, rp.sprite[2]
+  assert_false Renpy::ATL.new(ins, "f", 1280, 720, 0, 0).advance(0.0).event("idle")
+  # A plain transform has no hide handler: the image goes at once.
+  assert_false Renpy::ATL.new([[:set, [["alpha", 0.5]]]], "n", 1280, 720, 0, 0).advance(0.0).event("hide")
+  e = Renpy::ATL.new(Renpy::ATL.bind(sc.transforms["ev"], [], {}, "ev"), "e", 1280, 720, 0, 0, "default", "start").advance(0.0)
+  assert_equal [5, 7], e.sprite[0, 2]
+  assert_equal "hover", Renpy::ATL.handler_for({ "hover" => [] }, "selected_hover")
+end
+
 assert "Renpy::ATL reads block, on show, subpixel, xcenter, pass and parameter expressions" do
   sc = Renpy::Script.parse("transform blink(c=1.0):\n    alpha .5\n    block:\n        linear .2 alpha 1.0\n" \
                            "        pause (c - .4)\n        subpixel True\n        repeat\n" \
@@ -2042,8 +2117,9 @@ assert "Renpy::ATL reads block, on show, subpixel, xcenter, pass and parameter e
   assert_equal [[:params, "c=1.0"], [:set, [["alpha", 0.5]]],
                 [:interp, "linear", 0.2, [["alpha", 1.0]], "linear .2 alpha 1.0"],
                 [:pause, [:expr, "c - .4"]], [:pass], [:repeat, nil, 1]], sc.transforms["blink"]
-  assert_equal [[:set, [["xpos", 0.25], ["xanchor", 0.5]]], [:pass]], sc.transforms["appear"]
-  assert_equal ["atl: on hide:", "atl: alpha 0"], sc.unknowns.map { |u| u[2] }
+  assert_equal [[:on, { "show" => [[:set, [["xpos", 0.25], ["xanchor", 0.5]]], [:pass]],
+                        "hide" => [[:set, [["alpha", 0]]]] }]], sc.transforms["appear"]
+  assert_equal [], sc.unknowns
   bound = Renpy::ATL.bind(sc.transforms["blink"], [], { "c" => 1.4 }, "blink")
   assert_true((bound[2][1] - 1.0).abs < 1e-9)
   # The repeat goes back to the block's start, not the transform's: alpha
