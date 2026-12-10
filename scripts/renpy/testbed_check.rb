@@ -25,6 +25,7 @@ load File.join(mrblib, 'image.rb')
 # again by runtime.rb below.
 load File.join(mrblib, 'screen.rb')
 load File.join(mrblib, 'style.rb')
+load File.join(mrblib, 'pylib.rb')
 
 # The game build gets zlib from mruby-rgss's native RGSS.zlib_inflate; under
 # CRuby the stdlib stands in, the same method name so archive.rb is the code
@@ -584,7 +585,7 @@ FLOW_SRC = <<~RPY
               bonus = -1
           else:
               bonus = -2
-          import os
+          import socket
           with open('f') as fh:
               bonus = -3
       while n < max:
@@ -631,7 +632,7 @@ Dir.mktmpdir do |tmp|
   flow_errors.push "dialogue #{said.inspect}, want #{want.inspect}" unless said == want
   flow_errors.push "hidden choice not reported" unless log.include?("[RENPY-CHOICE] hidden: Hidden (if n < max)")
   skipped = log.lines.grep(/\[RENPY-PY\]/).map(&:chomp)
-  want_skipped = ["[RENPY-PY] skipped: import os (os not provided)", "[RENPY-PY] skipped: with open('f') as fh: (call to open() not supported)"]
+  want_skipped = ["[RENPY-PY] skipped: import socket (socket not provided)", "[RENPY-PY] skipped: with open('f') as fh: (call to open() not supported)"]
   flow_errors.push "python skips #{skipped.inspect}" unless skipped == want_skipped
   flow_errors.push "renpy.pause not run" unless log.include?("[RENPY-PAUSE] renpy.pause(1) 60 frames") &&
                                                  log.include?("[RENPY-PAUSE] confirmed at 0/60")
@@ -688,7 +689,7 @@ PY_SRC = <<~RPY
               i += 1
               if i >= 3:
                   break
-          import os
+          import socket
       "runs [persistent.runs] b [scores.get('b')] [a][b] [twice(i)] [choice('z')]"
       return
 RPY
@@ -706,7 +707,7 @@ Dir.mktmpdir do |tmp|
   end
   py_errors.push "persistent not saved" unless logs[0].include?("[RENPY-PERSISTENT] saved 1 field(s)")
   py_errors.push "persistent not loaded" unless logs[1].include?("[RENPY-PERSISTENT] loaded 1 field(s)")
-  py_errors.push "import os not skipped" unless logs[0].include?("[RENPY-PY] skipped: import os (os not provided)")
+  py_errors.push "import socket not skipped" unless logs[0].include?("[RENPY-PY] skipped: import socket (socket not provided)")
   py_errors.push "import random not accepted" unless logs[0].include?("[RENPY-PY] import random: provided by the subset")
   st = Renpy.parse_save(tmp, Renpy::AUTO_SLOT)
   names = st.nil? ? [] : st["vars"].map { |n, _| n }.sort
@@ -995,7 +996,7 @@ Dir.mktmpdir do |tmp|
           "[RENPY-DIALOGUE] a{w}b{w=0.05}c{p}d", "[RENPY-TEXT] wait 3 frames", "[RENPY-TEXT] page",
           "[RENPY-TEXT] nowait", "[RENPY-DIALOGUE] x{nw}", "[RENPY-DIALOGUE] x{nw} y",
           "[RENPY-WINDOW] show", "[RENPY-PAUSE] click until confirm", "[RENPY-PAUSE] confirmed",
-          "[RENPY-TEXT] unknown tag {space} not drawn", "[RENPY-TEXT] unknown tag {foo} not drawn",
+          "[RENPY-TEXT] unknown tag {foo} not drawn",
           "[RENPY-DIALOGUE] {i}i{/i}{u}u{/u}{s}s{/s}{space=4}{space=2}{foo}z", "[RENPY-WINDOW] hide",
           "[RENPY-PAUSE] renpy.pause(delay=0.05) 3 frames", "[RENPY-PAUSE] done at 3/3",
           "[RENPY-PAUSE] 0 (instant)", "[RENPY-DIALOGUE] end"]
@@ -2556,7 +2557,7 @@ ATL_SRC = <<~RPY
       0.25
       ease 0.5 pos (100, 0.5)
       repeat 2
-      parallel:
+      contains:
           xpos 0
       bogus 1
   label start:
@@ -2576,7 +2577,7 @@ want = [[:inherit, "left"], [:set, [["alpha", 0.0], ["zoom", 2]]],
         [:pause, 0.5], [:pause, 0.25],
         [:interp, "ease", 0.5, [["xpos", 100], ["ypos", 0.5]], "ease 0.5 pos (100, 0.5)"], [:repeat, 2, 0]]
 atl_errors.push "slide #{sc.transforms['slide'].inspect}" unless sc.transforms["slide"] == want
-atl_errors.push "unknowns #{sc.unknowns.inspect}" unless sc.unknowns.map { |u| u[2] } == ["atl: parallel:", "atl: xpos 0", "atl: bogus 1"]
+atl_errors.push "unknowns #{sc.unknowns.inspect}" unless sc.unknowns.map { |u| u[2] } == ["atl: contains:", "atl: xpos 0", "atl: bogus 1"]
 blk = sc.stmts[4]
 atl_errors.push "show block #{blk.text.inspect} #{blk.who.inspect}" unless blk.text == "eileen" && blk.who == "atl.rpy:15"
 atl_errors.push "block instrs" unless sc.transforms["atl.rpy:15"] == [[:set, [["xpos", 0.5], ["xanchor", 0.5], ["ypos", 0.0], ["yanchor", 0.0]]]]
@@ -2629,6 +2630,66 @@ if atl_errors.empty?
 else
   atl_errors.each { |m| warn "  FAIL #{m}" }
   exit 1
+end
+
+# ATL events through the interpreter: a re-show plays `on replace`, a hide
+# keeps the sprite until `on hide` ends, a show of the tag cuts it short;
+# {space}/{vspace} widen and lower the say's text.
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  Dir.mkdir("#{tmp}/game/images")
+  File.write("#{tmp}/game/images/eileen.png", "")
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    transform fade:
+        on show:
+            xpos 10
+        on replace:
+            parallel:
+                xpos 20
+            parallel:
+                choice:
+                    ypos 30
+        on hide:
+            linear 0.1 alpha 0.0
+    label start:
+        show eileen at fade
+        show eileen at fade
+        hide eileen
+        "a{space=40}b{vspace=60}c"
+        show eileen at fade
+        hide eileen
+        show eileen
+        "end"
+        return
+  RPY
+  ev_errors = []
+  scene = nil
+  log = quietly do
+    proj = Renpy::Project.new(tmp)
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    held = scene.instance_variable_get(:@hiding)
+    ev_errors.push "not held #{held.inspect}" unless held.is_a?(Hash) && held.key?("eileen")
+    10.times { scene.update }
+    rows = scene.send(:wrap_runs, RGSS::Bitmap.new(400, 400), 400, Renpy.expand_text("a{space=40}b{vspace=60}c"))
+    ev_errors.push "vspace rows #{rows.inspect}" unless rows.size >= 3 && rows[0].size == 3 && rows.last == [["c", {}]]
+    ev_errors.push "space width" unless scene.send(:run_width, nil, "  ", { space: 40 }) == 80
+    RGSS::Input.key = RGSS::Input::C
+    scene.update
+    RGSS::Input.key = nil
+  end
+  %w[[RENPY-AT]\ eileen\ fade\ 10, [RENPY-AT]\ eileen\ fade\ 20, [RENPY-HIDE]\ eileen\ (on\ hide\ plays\ first)
+     [RENPY-HIDE]\ eileen:\ on\ hide\ ended].each do |want|
+    ev_errors.push "missing #{want}" unless log.include?(want)
+  end
+  ev_errors.push "second hide not cut short" unless log.scan("(on hide plays first)").size == 2 && log.scan("on hide ended").size == 1
+  ev_errors.push "text tags logged #{log.inspect}" if log.include?("unknown tag {space}") || log.include?("unknown tag {vspace}")
+  if ev_errors.empty?
+    puts "== atl events"
+    puts "  ok: on show/replace/hide in the interpreter, parallel+choice, hide held then dropped, {space}/{vspace}"
+  else
+    ev_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
 end
 
 # Image attributes through the interpreter: say attributes on a hidden and
@@ -3134,7 +3195,7 @@ Dir.mktmpdir do |tmp|
    '[RENPY-SCREEN] main_menu pick "Start"', "[RENPY-SCREEN] action Start()"].each do |want_line|
     screen_errors.push "main_menu log lacks #{want_line}" unless log.include?(want_line)
   end
-  { "    imagemap:\n" => "main_menu: not drawable (main_menu: imagemap (line 10)); built-in title",
+  { "    drag:\n" => "main_menu: not drawable (main_menu: drag (line 10)); built-in title",
     "" => nil }.each do |extra, want_line|
     File.write("#{tmp}/game/screens.rpy", menu_src.sub("Start()", "NullAction()") + extra)
     got = :unset
@@ -3148,6 +3209,120 @@ if screen_errors.empty?
   puts "  ok: template-shaped screens parse, layout, actions, call screen flow, game title/say/choice screens"
 else
   screen_errors.each { |m| warn "  FAIL #{m}" }
+  exit 1
+end
+
+# Imagemaps: the ground image under hotspot buttons and a hotbar, each cut
+# from the state images at its rect; the cursor moves between hotspots like
+# buttons, and `auto` fills the images that exist.
+imagemap_errors = []
+IMAGEMAP_SRC = <<~RPY
+  screen map():
+      imagemap:
+          xpos 10 ypos 20
+          auto "vol %s"
+          alpha False
+          hotspot (5, 6, 30, 40) action Jump("a") alt "A"
+          hotspot (50, 6, 30, 40) action Return(2)
+          hotbar (0, 60, 100, 10) value VariableValue("vol", 10)
+          text "on top"
+  screen bare():
+      imagemap:
+          ground "g"
+          hover "h"
+      hotspot (0, 0, 1, 1) action Return(1)
+RPY
+isc = Renpy::Script.parse(IMAGEMAP_SRC)
+imagemap_errors.push "ignored #{isc.screens['map'].ignored.inspect}" unless isc.screens["map"].ignored.empty?
+known = ["vol idle", "vol hover", "vol selected_idle", "vol insensitive", "g", "h"]
+ictx = nil
+iitems = nil
+quietly do
+  istore = { "vol" => 4 }
+  ictx = LAYOUT_CTX.merge(store: istore, screens: isc.screens, timers: [], keys: [],
+                          image: ->(n) { known.include?(n) ? [100, 80] : nil }, has_image: ->(n) { known.include?(n) })
+  iitems = Renpy.screen_layout(isc.screens["map"], Renpy::ScreenScope.new({}, istore, istore), ictx, 1280, 720)
+end
+got = iitems.map { |it| [it.kind, it.x, it.y, it.w, it.h, it.text, it.action] }
+want = [[:image, 10, 20, 100, 80, "vol idle", nil], [:imagebutton, 15, 26, 30, 40, "A", 'Jump("a")'],
+        [:imagebutton, 60, 26, 30, 40, "hotspot 50,6", "Return(2)"], [:bar, 10, 80, 100, 10, nil, nil],
+        [:text, 10, 20, 60, 28, "on top", nil]]
+imagemap_errors.push "layout #{got.inspect}" unless got == want
+map = iitems[1].extra[:map]
+# No "vol ground" or "vol selected_hover": ground is idle's, selected_hover hover's.
+want_map = { "ground" => "vol idle", "idle" => "vol idle", "selected_idle" => "vol selected_idle",
+             "hover" => "vol hover", "selected_hover" => "vol hover", "insensitive" => "vol insensitive" }
+imagemap_errors.push "auto images #{map.inspect}" unless map == want_map
+bar = iitems[3].extra
+imagemap_errors.push "hotbar #{bar.inspect}" unless bar[:value] == 4 && bar[:range] == 10 && bar[:var] == "vol" &&
+                                                     !bar[:vertical] && bar[:crop] == [0, 60, 100, 10]
+imagemap_errors.push "alpha note #{ictx[:notes].inspect}" unless
+  ictx[:notes].include?("imagemap alpha: hotspots hit by their rectangle")
+quietly do
+  bstore = {}
+  bctx = LAYOUT_CTX.merge(store: bstore, screens: isc.screens, timers: [], keys: [])
+  bitems = Renpy.screen_layout(isc.screens["bare"], Renpy::ScreenScope.new({}, bstore, bstore), bctx, 1280, 720)
+  imagemap_errors.push "bare #{bitems.map(&:kind).inspect}" unless bitems.map(&:kind) == [:image]
+  imagemap_errors.push "stray hotspot #{bctx[:notes].inspect}" unless
+    bctx[:notes].include?("hotspot (line 14): outside an imagemap; not drawn")
+end
+# Drawn and driven as a called screen: the focused hotspot shows its hover
+# crop, the others idle; DOWN/C pick like buttons; RIGHT moves the hotbar.
+Dir.mktmpdir do |tmp|
+  FileUtils.mkdir_p("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", "#{IMAGEMAP_SRC}label start:\n    \"x\"\n")
+  proj = Renpy::Project.new(tmp)
+  blts = []
+  img = Struct.new(:name, :width, :height)
+  RGSS::Bitmap.class_eval { define_method(:blt) { |x, y, b, *_r| blts.push([x, y, b.name]) if b.respond_to?(:name) } }
+  begin
+    quietly do
+      view = RenpyVN::ScreenView.new(proj, proj.screens["map"], { "vol" => 4 }, true)
+      view.define_singleton_method(:image) { |n| known.include?(n) ? img.new(n, 100, 80) : nil }
+      view.define_singleton_method(:image_known?) { |n| known.include?(n) }
+      view.refresh({ "vol" => 4 })
+      blts.clear
+      view.send(:draw)
+      shown = blts.map { |b| b[2] }
+      imagemap_errors.push "drawn #{shown.inspect}" unless
+        shown == ["vol idle", "vol hover", "vol idle", "vol selected_idle", "vol idle"]
+      press = lambda do |k|
+        RGSS::Input.key = k
+        r = view.update
+        RGSS::Input.key = nil
+        r
+      end
+      press.call(RGSS::Input::DOWN)
+      blts.clear
+      view.send(:draw)
+      imagemap_errors.push "focus moved #{blts.inspect}" unless blts.map { |b| b[2] }[1, 2] == ["vol idle", "vol hover"]
+      picked = press.call(RGSS::Input::C)
+      imagemap_errors.push "picked #{picked.inspect}" unless picked&.action == "Return(2)"
+      press.call(RGSS::Input::DOWN)
+      stepped = press.call(RGSS::Input::RIGHT)
+      imagemap_errors.push "hotbar step #{stepped.inspect}" unless stepped&.action == "SetVariable('vol', 5)"
+      view.checked = ->(a) { a == 'Jump("a")' }
+      view.instance_variable_set(:@live, ->(a) { a != "Return(2)" })
+      view.refresh({ "vol" => 4 })
+      blts.clear
+      view.send(:draw)
+      # The checked hotspot keeps the cursor: selected_hover, here hover's.
+      imagemap_errors.push "checked/insensitive #{blts.inspect}" unless
+        blts.map { |b| b[2] }[1, 2] == ["vol hover", "vol insensitive"]
+      press.call(RGSS::Input::DOWN)
+      blts.clear
+      view.send(:draw)
+      imagemap_errors.push "checked unfocused #{blts.inspect}" unless blts.map { |b| b[2] }[1] == "vol selected_idle"
+    end
+  ensure
+    RGSS::Bitmap.class_eval { remove_method :blt }
+  end
+end
+if imagemap_errors.empty?
+  puts "== imagemap"
+  puts "  ok: imagemap ground, auto images, hotspot/hotbar crops, focus and picks"
+else
+  imagemap_errors.each { |m| warn "  FAIL #{m}" }
   exit 1
 end
 
@@ -3465,6 +3640,118 @@ if anim_errors.empty?
   puts "  ok: AnimatedValue in shown and called screens, with_none / config.implicit_with_none"
 else
   anim_errors.each { |m| warn "  FAIL #{m}" }
+  exit 1
+end
+
+# User Python classes on screens (Renpy::PyLib): a renpy.Displayable gets
+# pointer events and ends its called screen with event()'s result; Action,
+# BarValue and InputValue subclasses run, draw and take typing.
+pyclass_errors = []
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    init python:
+        class Clicks(renpy.Displayable):
+            def __init__(self):
+                renpy.Displayable.__init__(self)
+                self.hits = 0
+            def render(self, w, h, st, at):
+                r = renpy.Render(w, h)
+                r.blit(renpy.render(Solid("#00ff00", xsize=10, ysize=10), w, h, st, at), (self.hits, 0))
+                return r
+            def event(self, ev, x, y, st):
+                if ev.type == pygame.MOUSEBUTTONDOWN:
+                    self.hits += 1
+                    renpy.restart_interaction()
+                    if self.hits == 2:
+                        return (x, y)
+                raise renpy.IgnoreEvent()
+        class Pick(Action):
+            def __init__(self, v):
+                self.v = v
+            def __call__(self):
+                return self.v * 2
+            def get_sensitive(self):
+                return self.v > 0
+        class Name(InputValue):
+            def __init__(self):
+                self.text = "Ann"
+                self.returnable = True
+            def get_text(self):
+                return self.text
+            def set_text(self, s):
+                self.text = s
+        class Meter(BarValue):
+            def get_adjustment(self):
+                return ui.adjustment(range=4, value=3)
+        name_value = Name()
+    screen field():
+        default m = Clicks()
+        add m
+        text "hits [m.hits]"
+    screen picks():
+        vbox:
+            bar value Meter()
+            textbutton "off" action Pick(0)
+            textbutton "two" action Pick(2)
+    screen typed():
+        input value name_value
+    label start:
+        call screen field
+        "field [_return]"
+        call screen picks
+        "picked [_return]"
+        call screen typed
+        "typed [_return] [name_value.text]"
+  RPY
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  frame = lambda do |key: nil, text: "", down: false|
+    RGSS::Input.key = key
+    RGSS::Input.text = text
+    RGSS::Input.mouse_down = down
+    RenpyVN::Pointer.poll
+    scene.update
+    RGSS::Input.key = nil
+    RGSS::Input.text = ""
+  end
+  texts = []
+  bars = nil
+  live = nil
+  log = quietly do
+    RGSS::Input.mouse_x = 100
+    RGSS::Input.mouse_y = 50
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    view = scene.instance_variable_get(:@screen_call)
+    frame.call(down: true)
+    frame.call
+    texts.push(view.items.find { |it| it.kind == :text }.text)
+    frame.call(down: true)
+    frame.call(key: RGSS::Input::C)
+    view = scene.instance_variable_get(:@screen_call)
+    bar = view.items.find { |it| it.kind == :bar }
+    bars = [bar.extra[:value], bar.extra[:range]]
+    live = view.active.map { |i| view.items[i].text }
+    frame.call(key: RGSS::Input::C)
+    frame.call(key: RGSS::Input::C)
+    frame.call(text: "x\n")
+    RGSS::Input.mouse_x = 0
+    RGSS::Input.mouse_y = 0
+    RenpyVN::Pointer.poll
+  end
+  said = log.lines.grep(/\[RENPY-DIALOGUE\]/).map { |l| l.chomp.sub("[RENPY-DIALOGUE] ", "") }
+  pyclass_errors.push "texts #{texts.inspect}" unless texts == ["hits 1"]
+  pyclass_errors.push "bar #{bars.inspect}" unless bars == [3, 4]
+  pyclass_errors.push "live buttons #{live.inspect}" unless live == ["two"]
+  pyclass_errors.push "dialogue #{said.inspect}" unless said == ["field [100, 50]", "picked 4", "typed Annx Annx"]
+  pyclass_errors.push "log #{log}" if log.include?("not supported") || log.include?("[RENPY-PY]") ||
+                                      !log.include?("picks: action Pick(0): get_sensitive() is false; button off")
+end
+if pyclass_errors.empty?
+  puts "== Python classes on screens"
+  puts "  ok: renpy.Displayable events and render, Action, BarValue and InputValue subclasses"
+else
+  pyclass_errors.each { |m| warn "  FAIL #{m}" }
   exit 1
 end
 

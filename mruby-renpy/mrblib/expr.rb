@@ -126,6 +126,7 @@ module Renpy
     def self.to_str(v)
       return v if v.is_a?(String)
       return v.str if v.is_a?(PyRef) && v.character?
+      return PyLib.native_str(v) if v.is_a?(PyNative)
       if v.is_a?(PyInstance)
         s = Python.dunder_str(v, "__str__")
         return s unless s.nil?
@@ -461,6 +462,8 @@ module Renpy
       return Python.exc_class(name) if Python::EXC_PARENT.key?(name)
       ref = PyRef.builtin(name)
       return ref unless ref.nil?
+      found, v = PyLib.lookup(name, store)
+      return v if found
       raise ExprError, "name '#{name}' is not defined"
     end
 
@@ -582,6 +585,7 @@ module Renpy
       elsif v.is_a?(PyModule) then "module"
       elsif v.is_a?(PyIter) then v.kind
       elsif v.is_a?(PyRef) then v.character? ? "ADVCharacter" : "Transition"
+      elsif v.is_a?(PyNative) then PyLib.type_name(v)
       else v.class.to_s
       end
     end
@@ -600,6 +604,7 @@ module Renpy
 
     def self.binop(op, a, b)
       return instance_binop(op, a, b) if a.is_a?(PyInstance) || b.is_a?(PyInstance)
+      return PyLib.binop(op, a, b) if a.is_a?(PyNative) || b.is_a?(PyNative)
       return percent_format(a, b) if op == "%" && a.is_a?(String)
       case op
       when "+"
@@ -723,7 +728,7 @@ module Renpy
         end
       elsif numeric?(a) && numeric?(b)
         c = num(a) <=> num(b)
-      elsif (a.is_a?(String) && b.is_a?(String)) || (a.is_a?(Array) && b.is_a?(Array))
+      elsif (a.is_a?(String) && b.is_a?(String)) || (a.is_a?(Array) && b.is_a?(Array)) || a.is_a?(PyNative)
         c = a <=> b
       end
       raise ExprError, "'#{op}' not supported between #{type_name(a)} and #{type_name(b)}" if c.nil?
@@ -1043,6 +1048,7 @@ module Renpy
       return builtin(name, args, store, kwargs) if CALL_BUILTINS.include?(name)
       return Renpy.gui_call(name, args, store) if GUI_CALLS.include?(name)
       return Python.instantiate(Python.exc_class(name), args, kwargs, store) if Python::EXC_PARENT.key?(name)
+      return PyLib.call(name, args, kwargs, store) if PyLib.call?(name)
       dot = name.rindex(".")
       unless dot.nil?
         rfound, recv = resolve(name[0...dot], store)
@@ -1060,6 +1066,7 @@ module Renpy
     NO_EFFECT_CALLS = %w[renpy.choice_for_skipping renpy.register_statement].freeze
 
     def self.builtin(name, args, store, kwargs)
+      return PyLib.call(name, args, kwargs, store) if PyLib.call?(name)
       kw = {}
       kwargs.each do |k, v|
         allowed = BUILTIN_KW[name]
@@ -1201,8 +1208,11 @@ module Renpy
         Python.setattr(args[0], args[1], args[2])
         nil
       when "super"
-        want_args(name, args, 0, 0)
-        Python.super_of(store)
+        # super(Class, obj), the Python 2 spelling, as well as super().
+        want_args(name, args, 0, 2)
+        return Python.super_of(store) if args.empty?
+        raise ExprError, "TypeError: super() needs a class and an object" unless args.size == 2 && args[0].is_a?(PyClass)
+        PySuper.new(args[0].base, args[1])
       when "object.__init__"
         # super().__init__(...) past the user classes: an exception class
         # keeps its arguments, as BaseException does.
@@ -3716,10 +3726,12 @@ module Renpy
     # A bare `yield` right side; a parenthesized one is an Expr node.
     YIELD_RHS = /\Ayield\b(.*)\z/m
     # Modules whose names Expr already provides: importing one is a no-op.
-    MODULES = %w[renpy random store itertools math].freeze
+    MODULES = %w[renpy random store itertools math re datetime os os.path time pygame].freeze
     # The names `from m import` binds, as the builtins "m.name".
     FROM_NAMES = { "random" => %w[randint choice random shuffle uniform randrange sample], "itertools" => %w[islice count],
-                   "math" => %w[floor ceil sqrt] }.freeze
+                   "math" => %w[floor ceil sqrt], "datetime" => %w[date datetime timedelta],
+                   "re" => %w[compile match search fullmatch sub subn findall finditer split escape],
+                   "os.path" => %w[join basename dirname split splitext exists isfile isdir normpath] }.freeze
     IDENT = /\A[A-Za-z_]\w*\z/
     DECORATORS = { "staticmethod" => :static, "classmethod" => :classmethod, "property" => :property }.freeze
     # Builtin exceptions, each to its base: what `except Base` also catches.
@@ -3767,7 +3779,8 @@ module Renpy
     end
 
     def self.object?(v)
-      v.is_a?(PyInstance) || v.is_a?(PyClass) || v.is_a?(PySuper) || v.is_a?(PyModule) || (v.is_a?(PyRef) && v.character?)
+      v.is_a?(PyInstance) || v.is_a?(PyClass) || v.is_a?(PySuper) || v.is_a?(PyModule) || v.is_a?(PyNative) ||
+        (v.is_a?(PyRef) && v.character?)
     end
 
     def self.callable?(v)
@@ -3873,6 +3886,7 @@ module Renpy
     end
 
     def self.getattr(v, attr)
+      return PyLib.getattr(v, attr) if v.is_a?(PyNative)
       if v.is_a?(PyInstance)
         return v.attrs[attr] if v.attrs.key?(attr)
         return v.cls if attr == "__class__"
@@ -3918,6 +3932,8 @@ module Renpy
         v.attrs[attr] = x
       elsif v.is_a?(PyClass)
         v.ns[attr] = x
+      elsif v.is_a?(PyNative)
+        PyLib.setattr(v, attr, x)
       else
         raise ExprError, "AttributeError: '#{Expr.type_name(v)}' object attribute '#{attr}' is read-only"
       end

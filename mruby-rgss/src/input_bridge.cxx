@@ -17,6 +17,7 @@
 #include <mruby/class.h>
 #include <mruby/value.h>
 
+#include <string>
 #include <vector>
 
 namespace {
@@ -69,20 +70,49 @@ extern "C" int rgss_mouse_pressed(void) {
   return g_mouse_pressed ? 1 : 0;
 }
 
-// Drains buffered SDL key transitions into RGSS::Input. Called every frame from
-// Graphics.update, next to rgss_terminal_poll.
+// --- typed text and wheel ---------------------------------------------------
+// Typed UTF-8 (SDL_TEXTINPUT, plus "\b" for Backspace and "\n" for Enter) and
+// the wheel's summed vertical clicks since the last drain.
+namespace {
+std::string g_text;
+int g_wheel_y = 0;
+// Set by the SDL backend's init; RGSS::Input.text_host? stays false elsewhere,
+// so Ren'Py never opens a text box no key could fill.
+bool g_text_host = false;
+bool g_text_host_told = false;
+}  // namespace
+
+extern "C" void rgss_sdl_text_host(void) {
+  g_text_host = true;
+}
+
+extern "C" void rgss_sdl_text_push(const char* utf8) {
+  g_text += utf8;
+}
+
+// dy > 0 is the wheel turned away from the player (up).
+extern "C" void rgss_sdl_wheel_push(int dy) {
+  g_wheel_y += dy;
+}
+
+// Drains buffered SDL input into RGSS::Input; called from RGSS::Input._poll.
 extern "C" void rgss_sdl_poll(mrb_state* M) {
-  if (g_pending.empty())
+  bool tell_host = g_text_host && !g_text_host_told;
+  if (g_pending.empty() && g_text.empty() && g_wheel_y == 0 && !tell_host)
     return;
 
   RClass* rgss = mrb_module_get_id(M, MRB_SYM(RGSS));
   if (!rgss) {
     g_pending.clear();
+    g_text.clear();
+    g_wheel_y = 0;
     return;
   }
   RClass* input = mrb_module_get_under_id(M, rgss, MRB_SYM(Input));
   if (!input) {
     g_pending.clear();
+    g_text.clear();
+    g_wheel_y = 0;
     return;
   }
 
@@ -95,4 +125,22 @@ extern "C" void rgss_sdl_poll(mrb_state* M) {
     mrb_funcall_id(M, mrb_obj_value(input),
                    e.press ? MRB_SYM(press) : MRB_SYM(release), 1,
                    mrb_fixnum_value(e.key));
+
+  if (tell_host) {
+    g_text_host_told = true;
+    mrb_funcall_id(M, mrb_obj_value(input), MRB_SYM(_text_host), 1,
+                   mrb_true_value());
+  }
+  if (!g_text.empty()) {
+    std::string text;
+    text.swap(g_text);
+    mrb_funcall_id(M, mrb_obj_value(input), MRB_SYM(_text_push), 1,
+                   mrb_str_new(M, text.data(), text.size()));
+  }
+  if (g_wheel_y != 0) {
+    int dy = g_wheel_y;
+    g_wheel_y = 0;
+    mrb_funcall_id(M, mrb_obj_value(input), MRB_SYM(_wheel_push), 1,
+                   mrb_fixnum_value(dy));
+  }
 }

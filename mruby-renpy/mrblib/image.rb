@@ -201,7 +201,7 @@ module Renpy
     tf = project.transforms
     instrs = tf.nil? ? nil : tf["image #{name}"]
     unless instrs.nil?
-      first = instrs.find { |i| i[0] == :child }
+      first = Renpy::ATL.first_child(instrs)
       fs = first.nil? ? [:unsupported, "ATL image without a displayable"] : displayable_spec(project, first[1], depth + 1)
       return [:atl, name, instrs, fs]
     end
@@ -727,6 +727,7 @@ class RenpyVN
     def forget_scene
       @say_attrs = {}
       @turned = {}
+      drop_hiding
     end
 
     # Puts back what a line's temporary attributes replaced.
@@ -755,6 +756,42 @@ class RenpyVN
     end
 
     # ---- ATL images and transform extras ------------------------------------
+
+    # A hidden tag whose transform has an `on hide` keeps its sprite, off the
+    # layer's tags, until that handler ends (Ren'Py's hide_request).
+    def hold_for_hide(tag, spr, player)
+      return false if player.nil? || !player.event("hide")
+      @hiding ||= {}
+      drop_hiding(tag)
+      @hiding[tag] = [spr, player]
+      apply_atl(spr, player)
+      true
+    end
+
+    def tick_hiding
+      @hiding.keys.each do |tag|
+        spr, player = @hiding[tag]
+        apply_atl(spr, player.advance(Renpy::ATL::FRAME))
+        next if player.hiding? && !player.done?
+        drop_hiding(tag)
+        $stderr.puts "[RENPY-HIDE] #{tag}: on hide ended"
+      end
+    end
+
+    # A show of the tag, or a scene, ends its hide at once.
+    def drop_hiding(tag = nil)
+      return if @hiding.nil?
+      (tag.nil? ? @hiding.keys : [tag]).each do |t|
+        e = @hiding.delete(t)
+        e[0].dispose unless e.nil?
+      end
+    end
+
+    # The replaced image's transform stops with the show: one sprite per tag.
+    def note_replaced(tag, old, event)
+      return if old.nil? || event != "replace" || !old.event("replaced")
+      $stderr.puts "[RENPY-ATL] #{tag}: on replaced not played; the new image takes the sprite"
+    end
 
     def start_anim(tag, spec, spr)
       @anims ||= {}

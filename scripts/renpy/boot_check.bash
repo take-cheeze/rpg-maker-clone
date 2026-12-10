@@ -147,6 +147,9 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -qF '[RENPY-INPUT] with None after the input' || { echo "boot_check: renpy.input did not run its with None; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-INPUT] with_none=False: no with None' || { echo "boot_check: renpy.input with_none=False not honoured; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF "[RENPY-PY] print: pockets ['coin', 'key'] root 10 x" || { echo "boot_check: print/dict.fromkeys/math/removesuffix not run; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF "[RENPY-PY] print: pylib cave 42 a#b# Wed 20 Mar 2024 .rpy True" || { echo "boot_check: re/datetime/os.path not run; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Eileen: The ticker returned 3.' || { echo "boot_check: creator-defined displayable did not end its screen; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Eileen: The action returned YES.' || { echo "boot_check: Action subclass not run; full output:"; echo "$OUT"; exit 1; }
   # Characters as values: a store variable holding one speaks as it, one
   # made in Python inherits kind=, a dynamic and a [var] name read the store
   # at the line; none is left out of the save. renpy.call returns past its
@@ -196,6 +199,10 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -qF '[RENPY-AUDIO] voice_tag eileen muted' || { echo "boot_check: ToggleVoiceMute not run; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-AUDIO] VoiceReplay audio/beep.wav' || { echo "boot_check: VoiceReplay not run; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF "[RENPY-PREFS] mute = {'music': True}" || { echo "boot_check: music mute not set; full output:"; echo "$OUT"; exit 1; }
+  # town_map's imagemap: the confirm tap picks its first hotspot.
+  echo "$OUT" | grep -qF '[RENPY-SCREEN] call pick "Park"' || { echo "boot_check: imagemap hotspot not picked; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Eileen: Map picked park.' || { echo "boot_check: imagemap Return not in the store; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-SCREEN] town_map: imagemap alpha: hotspots hit by their rectangle' || { echo "boot_check: imagemap alpha not logged; full output:"; echo "$OUT"; exit 1; }
   # The HUD's music slider takes the pointer over dialogue; its gold bar is read-only.
   echo "$OUT" | grep -qF '[RENPY-SCREEN] show hud (3 bars, 1 adjustable over the game)' || { echo "boot_check: HUD bars not live; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-AUDIO] music at 64 under the voice (emphasize audio)' || { echo "boot_check: emphasize audio not applied; full output:"; echo "$OUT"; exit 1; }
@@ -299,6 +306,11 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -qF '[RENPY-IMAGE] sprite blush: layers game/images/eileen happy.png + transform' || { echo "boot_check: layeredimage not composed; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-AT] sprite bob(0.25) 314,688' || { echo "boot_check: transform parameter not bound; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-ANIM] blinker: 2 frames' || { echo "boot_check: ATL image not started; full output:"; echo "$OUT"; exit 1; }
+  # An `on show, replace` handler runs parallel blocks (one a choice); the
+  # `on hide` handler keeps the hidden sprite until it ends.
+  echo "$OUT" | grep -qF '[RENPY-ATL] sprite flicker: linear 0.05 alpha 1.0' || { echo "boot_check: ATL on replace/parallel not run; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-HIDE] sprite (on hide plays first)' || { echo "boot_check: on hide did not hold the sprite; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-HIDE] sprite: on hide ended' || { echo "boot_check: on hide never ended; full output:"; echo "$OUT"; exit 1; }
   # A say's attributes on a hidden tag are remembered for the next show; an
   # ambiguous show is skipped; show layer and camera transform the master
   # layer; a rotated image is placed by its rotate box.
