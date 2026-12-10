@@ -196,6 +196,10 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -qF '[RENPY-AUDIO] voice_tag eileen muted' || { echo "boot_check: ToggleVoiceMute not run; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-AUDIO] VoiceReplay audio/beep.wav' || { echo "boot_check: VoiceReplay not run; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF "[RENPY-PREFS] mute = {'music': True}" || { echo "boot_check: music mute not set; full output:"; echo "$OUT"; exit 1; }
+  # town_map's imagemap: the confirm tap picks its first hotspot.
+  echo "$OUT" | grep -qF '[RENPY-SCREEN] call pick "Park"' || { echo "boot_check: imagemap hotspot not picked; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Eileen: Map picked park.' || { echo "boot_check: imagemap Return not in the store; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-SCREEN] town_map: imagemap alpha: hotspots hit by their rectangle' || { echo "boot_check: imagemap alpha not logged; full output:"; echo "$OUT"; exit 1; }
   # The HUD's music slider takes the pointer over dialogue; its gold bar is read-only.
   echo "$OUT" | grep -qF '[RENPY-SCREEN] show hud (3 bars, 1 adjustable over the game)' || { echo "boot_check: HUD bars not live; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-AUDIO] music at 64 under the voice (emphasize audio)' || { echo "boot_check: emphasize audio not applied; full output:"; echo "$OUT"; exit 1; }

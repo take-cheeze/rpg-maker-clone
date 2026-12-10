@@ -994,7 +994,8 @@
   `viewport`/`vpgrid` clip and scroll (up/down, the wheel with `mousewheel`; no drag), `bar`/`vbar`
   draw their value (`AnimatedValue` moves to it over its delay; a `VariableValue`/`FieldValue`/`Preference` bar moves with left/right
   and the mouse, also in a `show screen` HUD over running dialogue), `button:`
-  blocks, `on "show"`/`"hide"` and `at` (static position and alpha; ATL is
+  blocks, `imagemap` (`hotspot`s pick like buttons, `hotbar`s like bars, cut
+  from the state images or `auto`), `on "show"`/`"hide"` and `at` (static position and alpha; ATL is
   drawn at its end) work, and screen text wraps to its container. `input` and
   `renpy.input()` take typed text (Backspace, Enter, a blinking caret moved by
   Left/Right/Home/End, Delete, Shift+Enter for `multiline`,

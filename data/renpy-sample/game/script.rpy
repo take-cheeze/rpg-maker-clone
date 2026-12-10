@@ -243,6 +243,8 @@ label start:
     e "The voice carries on."
     $ preferences.emphasize_audio = False
     call screen voice_prefs
+    call screen town_map
+    e "Map picked [_return]."
     $ preferences.transitions = 0
     scene bg room with dissolve
     $ preferences.transitions = 2

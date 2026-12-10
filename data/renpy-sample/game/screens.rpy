@@ -165,3 +165,15 @@ screen confirm(message, yes_action, no_action):
         text message
         textbutton "Yes" action yes_action
         textbutton "No" action no_action
+
+# An imagemap: hotspots crop the hover image over the ground, and the
+# probe's confirm tap picks the first one.
+screen town_map():
+    imagemap:
+        ground "bg room"
+        hover "eileen happy"
+        auto "town %s"
+        alpha False
+        hotspot (40, 40, 100, 100) action Return("park") alt "Park"
+        hotspot (200, 40, 100, 100) action Return("shop") alt "Shop"
+        hotbar (40, 200, 260, 20) value VariableValue("gold", 20)

@@ -2079,3 +2079,16 @@ assert "Renpy::Python: build.* and choice_for_skipping do nothing; gui.variant r
                      [0, "@gui.variant"], [0, "def pc():"], [4, "ran.append('pc')"]], st)
   assert_equal ["pc"], st["ran"]
 end
+
+assert "Renpy imagemap: ground, auto images, hotspots as image buttons and a hotbar" do
+  items, = element_items("screen s():\n    imagemap:\n        ypos 5\n        auto \"m %s\"\n        idle \"plain\"\n" \
+                         "        hotspot (1, 2, 3, 4) action Return(1) alt \"One\"\n" \
+                         "        hotbar (0, 10, 5, 20) value StaticValue(1, 2)\n", {})
+  assert_equal [[:image, 0, 5, "m ground"], [:imagebutton, 1, 7, "One"], [:bar, 0, 15, nil]],
+               items.map { |it| [it.kind, it.x, it.y, it.text] }
+  map = items[1].extra[:map]
+  assert_equal ["plain", "m hover", "m selected_idle", "m insensitive"],
+               [map["idle"], map["hover"], map["selected_idle"], map["insensitive"]]
+  assert_equal ["Return(1)", [1, 2, 3, 4]], [items[1].action, items[1].extra[:crop]]
+  assert_equal [true, 1, 2], [items[2].extra[:vertical], items[2].extra[:value], items[2].extra[:range]]
+end

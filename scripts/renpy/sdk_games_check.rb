@@ -87,6 +87,8 @@ def play_once(game, offset, log)
   frame = 0
   picks = 0
   calls = 0
+  # Calls per screen name, so one screen's picks do not shift another's.
+  calls_of = Hash.new(0)
   total = []
   # The project dir is a scratch one whose game/ links the SDK's, so the
   # autosave and seen-lines files are not written into the SDK.
@@ -113,10 +115,12 @@ def play_once(game, offset, log)
             next
           end
           view = ivar(scene, :@screen_call)
-          # A called screen's buttons cycle on their own count, so a screen
-          # the game keeps returning to (a chapter list) offers each in turn.
+          # A called screen's buttons cycle on that screen's own count, so a
+          # screen the game keeps returning to (a chapter list) offers each in
+          # turn.
           if view && ivar(scene, :@prefs).nil? && !view.active.empty?
-            ((offset + calls) % view.active.size).times { press(vn, RGSS::Input::DOWN) }
+            ((offset + calls_of[view.name]) % view.active.size).times { press(vn, RGSS::Input::DOWN) }
+            calls_of[view.name] += 1
             press(vn, RGSS::Input::C)
             picks += 1
             calls += 1
