@@ -778,6 +778,8 @@ module Renpy
   def self.screen_field_bar: (untyped, untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.screen_for: (untyped, untyped, untyped, untyped) -> untyped
   def self.screen_group_w: (untyped, untyped, untyped, untyped) -> untyped
+  def self.screen_hot_item: (untyped, untyped, untyped, untyped) -> untyped
+  def self.screen_imagemap_images: (untyped, untyped, untyped) -> untyped
   def self.screen_input_box: (untyped, untyped, untyped) -> untyped
   def self.screen_int: (untyped, untyped) -> untyped
   def self.screen_label_box: (untyped, untyped, untyped, untyped, untyped) -> untyped
@@ -785,9 +787,11 @@ module Renpy
   def self.screen_lay_button: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.screen_lay_frame: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.screen_lay_grid: (untyped, untyped, untyped, untyped, untyped, ?untyped) -> untyped
+  def self.screen_lay_imagemap: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.screen_lay_side: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.screen_lay_viewport: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.screen_layout: (untyped, untyped, untyped, untyped, untyped) -> untyped
+  def self.screen_map_pick: (untyped, untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.screen_measure: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.screen_note: (untyped, untyped) -> untyped
   def self.screen_padding: (untyped, untyped, untyped) -> untyped
@@ -1955,7 +1959,10 @@ class RenpyVN::ScreenView
   def draw_background: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def draw_bar: (untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
   def draw_caret: (untyped, untyped, untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
+  def draw_crop: (untyped, untyped, untyped, untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
   def draw_element: (untyped, untyped, untyped, untyped, untyped) -> untyped
+  def draw_hotbar: (untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
+  def draw_hotspot: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def draw_item: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def draw_shown: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def draw_text_line: (untyped, untyped, untyped, untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
@@ -1968,6 +1975,7 @@ class RenpyVN::ScreenView
   def follow_selection: () -> untyped
   def held?: (untyped) -> untyped
   def image: (untyped) -> untyped
+  def image_known?: (untyped) -> untyped
   def image_size: (untyped) -> untyped
   def initialize: (untyped, untyped, untyped, untyped, ?untyped, ?untyped) -> untyped
   def input_set: (untyped, untyped) -> untyped

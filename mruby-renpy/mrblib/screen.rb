@@ -6,7 +6,7 @@
 module Renpy
   # kind: :screen, the containers :vbox :hbox :frame :window :fixed :grid
   # :side :viewport :vpgrid :button, the displayables :text :textbutton
-  # :imagebutton :null :add :bar :vbar :input, and the statements :if :elif
+  # :imagebutton :null :add :bar :vbar :input :hotspot :hotbar, and the statements :if :elif
   # :else :for :python :default :use :transclude :key :timer :on. arg: the text / button label / image source, an if
   # condition, [target, iterable] for a for, [[indent, code], ...] for
   # python, [name, expr] for default, [name, args source] for use, the
@@ -79,14 +79,14 @@ module Renpy
   SCREEN_CONTAINERS = { "vbox" => :vbox, "hbox" => :hbox, "frame" => :frame,
                         "window" => :window, "fixed" => :fixed, "grid" => :grid,
                         "side" => :side, "viewport" => :viewport, "vpgrid" => :vpgrid,
-                        "button" => :button }.freeze
+                        "button" => :button, "imagemap" => :imagemap }.freeze
   # Positional arguments a container takes before its properties.
   SCREEN_CONTAINER_ARGS = { "grid" => 2, "side" => 1 }.freeze
   # `label` is a text in a window of its own (Renpy.screen_label_box).
   SCREEN_LEAVES = { "text" => :text, "label" => :label, "textbutton" => :textbutton,
                     "null" => :null, "add" => :add, "imagebutton" => :imagebutton,
                     "bar" => :bar, "vbar" => :vbar, "scrollbar" => :scrollbar, "vscrollbar" => :vscrollbar,
-                    "input" => :input }.freeze
+                    "input" => :input, "hotspot" => :hotspot, "hotbar" => :hotbar }.freeze
   SCREEN_NO_ARG = %i[null imagebutton bar vbar scrollbar vscrollbar input].freeze
   # Two-word statements that would otherwise read as `property value`.
   SCREEN_STATEMENTS = %w[use has key on timer default transclude python for].freeze
@@ -485,6 +485,11 @@ module Renpy
       return screen_lay_viewport(node, scope, ctx, aw, ah)
     when :button
       return screen_lay_button(node, scope, ctx, aw, ah)
+    when :imagemap
+      return screen_lay_imagemap(node, scope, ctx, aw, ah)
+    when :hotspot, :hotbar
+      screen_note(ctx, "#{node.kind} (line #{node.line_no}): outside an imagemap; not drawn")
+      box = ScreenBox.new(0, 0, [])
     when :bar, :vbar, :scrollbar, :vscrollbar
       box = screen_bar_box(node, scope, ctx, aw, ah)
     when :input
@@ -1009,6 +1014,85 @@ module Renpy
     end
     fn = spec[:screen] ? "SetScreenVariable" : "SetVariable"
     "#{fn}(#{Expr.repr(spec[:var])}, #{Expr.repr(v)})"
+  end
+
+  # `imagemap`: its ground image with the other children placed on it like
+  # a fixed's; each hotspot is an :imagebutton item and each hotbar a :bar
+  # item at its rect, extra[:map] naming the state images they crop.
+  def self.screen_lay_imagemap(node, scope, ctx, aw, ah)
+    map = screen_imagemap_images(node, scope, ctx)
+    if map.nil?
+      screen_note(ctx, "imagemap (line #{node.line_no}): no ground or idle image; not drawn")
+      return ScreenBox.new(0, 0, [])
+    end
+    gw, gh = ctx[:image].call(map["ground"]) || [0, 0]
+    w = screen_size(node, scope, "x", aw) || gw
+    h = screen_size(node, scope, "y", ah) || gh
+    screen_note(ctx, "imagemap alpha: hotspots hit by their rectangle") if node.props.key?("alpha")
+    items = [ScreenItem.new(:image, 0, 0, gw, gh, map["ground"], nil, scope, {}, nil)]
+    others = []
+    screen_expand(node.children, scope, ctx, []).each do |n, s|
+      if n.kind == :hotspot || n.kind == :hotbar
+        it = screen_hot_item(n, s, ctx, map)
+        items.push(it) unless it.nil?
+      else
+        others.push([n, s])
+      end
+    end
+    items.concat(screen_place_all(others, ctx, w, h, w, h).items)
+    ScreenBox.new(w, h, items)
+  end
+
+  # State name -> image name, defaulted as Ren'Py's _imagemap picks them:
+  # `auto` % state when that image exists, else the fallback state's.
+  # nil without a ground or idle image.
+  def self.screen_imagemap_images(node, scope, ctx)
+    pr = node.props
+    auto = pr.key?("auto") ? screen_text(pr["auto"], scope) : nil
+    known = ctx[:has_image] || lambda { |n| !ctx[:image].call(n).nil? }
+    m = {}
+    m["ground"] = screen_map_pick(pr, scope, auto, known, "ground", %w[ground idle],
+                                  pr.key?("idle") ? screen_text(pr["idle"], scope) : nil)
+    m["idle"] = screen_map_pick(pr, scope, auto, known, "idle", %w[idle], m["ground"])
+    return nil if m["ground"].nil?
+    m["selected_idle"] = screen_map_pick(pr, scope, auto, known, "selected_idle", %w[selected_idle], m["idle"])
+    m["hover"] = screen_map_pick(pr, scope, auto, known, "hover", %w[hover], m["ground"])
+    m["selected_hover"] = screen_map_pick(pr, scope, auto, known, "selected_hover", %w[selected_hover], m["hover"])
+    m["insensitive"] = screen_map_pick(pr, scope, auto, known, "insensitive", %w[insensitive], m["ground"])
+    m
+  end
+
+  def self.screen_map_pick(props, scope, auto, known, key, states, other)
+    return screen_text(props[key], scope) if props.key?(key)
+    unless auto.nil?
+      states.each do |st|
+        n = auto.gsub("%s", st)
+        return n if known.call(n)
+      end
+    end
+    other
+  end
+
+  # A hotspot's or hotbar's item at its (x, y, w, h), or nil (noted) for
+  # a spot that is not four numbers.
+  def self.screen_hot_item(node, scope, ctx, map)
+    spot = node.arg.nil? ? nil : Expr.value(node.arg, scope)
+    unless spot.is_a?(Array) && spot.size == 4 && spot.all? { |v| v.is_a?(Integer) || v.is_a?(Float) }
+      screen_note(ctx, "#{node.kind} #{node.arg} (line #{node.line_no}): not an (x, y, w, h); not drawn")
+      return nil
+    end
+    x, y, w, h = spot.map(&:to_i)
+    screen_note(ctx, "#{node.kind} (line #{node.line_no}): children not drawn") unless node.children.empty?
+    if node.kind == :hotbar
+      spec = screen_bar_spec(node, scope, ctx)
+      spec[:vertical] = h > w
+      spec[:map] = map
+      spec[:crop] = [x, y, w, h]
+      return ScreenItem.new(:bar, x, y, w, h, nil, nil, scope, node.props, nil, nil, spec, nil)
+    end
+    alt = node.props.key?("alt") ? screen_text(node.props["alt"], scope) : "hotspot #{x},#{y}"
+    ScreenItem.new(:imagebutton, x, y, w, h, alt, screen_action_of(node, scope), scope, node.props, nil, nil,
+                   { map: map, crop: [x, y, w, h] }, nil)
   end
 
   INPUT_VALUES = %w[VariableInputValue ScreenVariableInputValue FieldInputValue DictInputValue].freeze
@@ -1606,6 +1690,7 @@ class RenpyVN
       ctx[:ons] = []
       ctx[:notes] = []
       ctx[:wrap] = lambda { |s, size, w| wrap(s, size, w) }
+      ctx[:has_image] = lambda { |n| image_known?(n) }
     end
 
     # s wrapped to w with the dialogue wrapper, rows joined by "\n" and
@@ -1760,6 +1845,7 @@ class RenpyVN
         frac = ex[:value].to_f / ex[:range]
         frac = 0.0 if frac < 0
         frac = 1.0 if frac > 1
+        return draw_hotbar(c, it, x, y, frac, selected) unless ex[:map].nil?
         if draw_bar(c, it, x, y, frac, selected)
           outline(c, x, y, it.w, it.h, RGSS::Color.new(255, 255, 255, 200)) if selected
           return
@@ -1781,6 +1867,42 @@ class RenpyVN
         end
       end
       outline(c, x, y, it.w, it.h, RGSS::Color.new(255, 255, 255, 200)) if selected
+    end
+
+    # An imagemap hotspot: its rect cut from the state's image.
+    def draw_hotspot(c, it, x, y, selected)
+      map = it.extra[:map]
+      on = !@checked.nil? && !it.action.nil? && @checked.call(it.action)
+      state = if !live?(it) then "insensitive"
+              elsif on then selected ? "selected_hover" : "selected_idle"
+              else selected ? "hover" : "idle"
+              end
+      draw_crop(c, map[state], it.extra[:crop], 0, 0, it.w, it.h, x, y)
+    end
+
+    # An imagemap hotbar: the filled part cut from the selected image, the
+    # rest from the plain one, hover ones while it is focused.
+    def draw_hotbar(c, it, x, y, frac, selected)
+      ex = it.extra
+      full = ex[:map][selected ? "selected_hover" : "selected_idle"]
+      empty = ex[:map][selected ? "hover" : "idle"]
+      if ex[:vertical]
+        fh = (it.h * frac).round
+        draw_crop(c, empty, ex[:crop], 0, 0, it.w, it.h - fh, x, y)
+        draw_crop(c, full, ex[:crop], 0, it.h - fh, it.w, fh, x, y)
+      else
+        fw = (it.w * frac).round
+        draw_crop(c, full, ex[:crop], 0, 0, fw, it.h, x, y)
+        draw_crop(c, empty, ex[:crop], fw, 0, it.w - fw, it.h, x, y)
+      end
+    end
+
+    # The (dx, dy, w, h) part of the crop rect of image name, drawn at
+    # (x + dx, y + dy).
+    def draw_crop(c, name, crop, dx, dy, w, h, x, y)
+      b = image(name)
+      return if b.nil? || w <= 0 || h <= 0
+      c.blt(x + dx, y + dy, b, RGSS::Rect.new(crop[0] + dx, crop[1] + dy, w, h))
     end
     # ---- end of screen elements
 
@@ -1832,6 +1954,12 @@ class RenpyVN
     def image_size(name)
       b = image(name)
       b.nil? ? nil : [b.width, b.height]
+    end
+
+    # Whether name is an image, without logging a missing one (an
+    # imagemap's `auto` probes names that need not exist).
+    def image_known?(name)
+      name.include?(".") ? !image(name).nil? : !Renpy.resolve_image(@project, name).nil?
     end
 
     # A missing or unloadable image is logged and takes no room.
@@ -1944,6 +2072,7 @@ class RenpyVN
         end
         c.font.size = old unless size.nil?
       when :image, :imagebutton
+        return draw_hotspot(c, it, x, y, selected) if it.extra.is_a?(Hash) && !it.extra[:map].nil?
         name = it.kind == :imagebutton && selected && !it.image.nil? && !image(it.image).nil? ? it.image : it.text
         b = name.nil? ? nil : image(name)
         c.blt(x, y, b, RGSS::Rect.new(0, 0, b.width, b.height)) unless b.nil?

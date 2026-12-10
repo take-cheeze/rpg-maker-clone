@@ -3134,7 +3134,7 @@ Dir.mktmpdir do |tmp|
    '[RENPY-SCREEN] main_menu pick "Start"', "[RENPY-SCREEN] action Start()"].each do |want_line|
     screen_errors.push "main_menu log lacks #{want_line}" unless log.include?(want_line)
   end
-  { "    imagemap:\n" => "main_menu: not drawable (main_menu: imagemap (line 10)); built-in title",
+  { "    drag:\n" => "main_menu: not drawable (main_menu: drag (line 10)); built-in title",
     "" => nil }.each do |extra, want_line|
     File.write("#{tmp}/game/screens.rpy", menu_src.sub("Start()", "NullAction()") + extra)
     got = :unset
@@ -3148,6 +3148,120 @@ if screen_errors.empty?
   puts "  ok: template-shaped screens parse, layout, actions, call screen flow, game title/say/choice screens"
 else
   screen_errors.each { |m| warn "  FAIL #{m}" }
+  exit 1
+end
+
+# Imagemaps: the ground image under hotspot buttons and a hotbar, each cut
+# from the state images at its rect; the cursor moves between hotspots like
+# buttons, and `auto` fills the images that exist.
+imagemap_errors = []
+IMAGEMAP_SRC = <<~RPY
+  screen map():
+      imagemap:
+          xpos 10 ypos 20
+          auto "vol %s"
+          alpha False
+          hotspot (5, 6, 30, 40) action Jump("a") alt "A"
+          hotspot (50, 6, 30, 40) action Return(2)
+          hotbar (0, 60, 100, 10) value VariableValue("vol", 10)
+          text "on top"
+  screen bare():
+      imagemap:
+          ground "g"
+          hover "h"
+      hotspot (0, 0, 1, 1) action Return(1)
+RPY
+isc = Renpy::Script.parse(IMAGEMAP_SRC)
+imagemap_errors.push "ignored #{isc.screens['map'].ignored.inspect}" unless isc.screens["map"].ignored.empty?
+known = ["vol idle", "vol hover", "vol selected_idle", "vol insensitive", "g", "h"]
+ictx = nil
+iitems = nil
+quietly do
+  istore = { "vol" => 4 }
+  ictx = LAYOUT_CTX.merge(store: istore, screens: isc.screens, timers: [], keys: [],
+                          image: ->(n) { known.include?(n) ? [100, 80] : nil }, has_image: ->(n) { known.include?(n) })
+  iitems = Renpy.screen_layout(isc.screens["map"], Renpy::ScreenScope.new({}, istore, istore), ictx, 1280, 720)
+end
+got = iitems.map { |it| [it.kind, it.x, it.y, it.w, it.h, it.text, it.action] }
+want = [[:image, 10, 20, 100, 80, "vol idle", nil], [:imagebutton, 15, 26, 30, 40, "A", 'Jump("a")'],
+        [:imagebutton, 60, 26, 30, 40, "hotspot 50,6", "Return(2)"], [:bar, 10, 80, 100, 10, nil, nil],
+        [:text, 10, 20, 60, 28, "on top", nil]]
+imagemap_errors.push "layout #{got.inspect}" unless got == want
+map = iitems[1].extra[:map]
+# No "vol ground" or "vol selected_hover": ground is idle's, selected_hover hover's.
+want_map = { "ground" => "vol idle", "idle" => "vol idle", "selected_idle" => "vol selected_idle",
+             "hover" => "vol hover", "selected_hover" => "vol hover", "insensitive" => "vol insensitive" }
+imagemap_errors.push "auto images #{map.inspect}" unless map == want_map
+bar = iitems[3].extra
+imagemap_errors.push "hotbar #{bar.inspect}" unless bar[:value] == 4 && bar[:range] == 10 && bar[:var] == "vol" &&
+                                                     !bar[:vertical] && bar[:crop] == [0, 60, 100, 10]
+imagemap_errors.push "alpha note #{ictx[:notes].inspect}" unless
+  ictx[:notes].include?("imagemap alpha: hotspots hit by their rectangle")
+quietly do
+  bstore = {}
+  bctx = LAYOUT_CTX.merge(store: bstore, screens: isc.screens, timers: [], keys: [])
+  bitems = Renpy.screen_layout(isc.screens["bare"], Renpy::ScreenScope.new({}, bstore, bstore), bctx, 1280, 720)
+  imagemap_errors.push "bare #{bitems.map(&:kind).inspect}" unless bitems.map(&:kind) == [:image]
+  imagemap_errors.push "stray hotspot #{bctx[:notes].inspect}" unless
+    bctx[:notes].include?("hotspot (line 14): outside an imagemap; not drawn")
+end
+# Drawn and driven as a called screen: the focused hotspot shows its hover
+# crop, the others idle; DOWN/C pick like buttons; RIGHT moves the hotbar.
+Dir.mktmpdir do |tmp|
+  FileUtils.mkdir_p("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", "#{IMAGEMAP_SRC}label start:\n    \"x\"\n")
+  proj = Renpy::Project.new(tmp)
+  blts = []
+  img = Struct.new(:name, :width, :height)
+  RGSS::Bitmap.class_eval { define_method(:blt) { |x, y, b, *_r| blts.push([x, y, b.name]) if b.respond_to?(:name) } }
+  begin
+    quietly do
+      view = RenpyVN::ScreenView.new(proj, proj.screens["map"], { "vol" => 4 }, true)
+      view.define_singleton_method(:image) { |n| known.include?(n) ? img.new(n, 100, 80) : nil }
+      view.define_singleton_method(:image_known?) { |n| known.include?(n) }
+      view.refresh({ "vol" => 4 })
+      blts.clear
+      view.send(:draw)
+      shown = blts.map { |b| b[2] }
+      imagemap_errors.push "drawn #{shown.inspect}" unless
+        shown == ["vol idle", "vol hover", "vol idle", "vol selected_idle", "vol idle"]
+      press = lambda do |k|
+        RGSS::Input.key = k
+        r = view.update
+        RGSS::Input.key = nil
+        r
+      end
+      press.call(RGSS::Input::DOWN)
+      blts.clear
+      view.send(:draw)
+      imagemap_errors.push "focus moved #{blts.inspect}" unless blts.map { |b| b[2] }[1, 2] == ["vol idle", "vol hover"]
+      picked = press.call(RGSS::Input::C)
+      imagemap_errors.push "picked #{picked.inspect}" unless picked&.action == "Return(2)"
+      press.call(RGSS::Input::DOWN)
+      stepped = press.call(RGSS::Input::RIGHT)
+      imagemap_errors.push "hotbar step #{stepped.inspect}" unless stepped&.action == "SetVariable('vol', 5)"
+      view.checked = ->(a) { a == 'Jump("a")' }
+      view.instance_variable_set(:@live, ->(a) { a != "Return(2)" })
+      view.refresh({ "vol" => 4 })
+      blts.clear
+      view.send(:draw)
+      # The checked hotspot keeps the cursor: selected_hover, here hover's.
+      imagemap_errors.push "checked/insensitive #{blts.inspect}" unless
+        blts.map { |b| b[2] }[1, 2] == ["vol hover", "vol insensitive"]
+      press.call(RGSS::Input::DOWN)
+      blts.clear
+      view.send(:draw)
+      imagemap_errors.push "checked unfocused #{blts.inspect}" unless blts.map { |b| b[2] }[1] == "vol selected_idle"
+    end
+  ensure
+    RGSS::Bitmap.class_eval { remove_method :blt }
+  end
+end
+if imagemap_errors.empty?
+  puts "== imagemap"
+  puts "  ok: imagemap ground, auto images, hotspot/hotbar crops, focus and picks"
+else
+  imagemap_errors.each { |m| warn "  FAIL #{m}" }
   exit 1
 end
 

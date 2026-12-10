@@ -88,6 +88,11 @@ screen y_more_screen(a, *args, b=1, **kw):
         action NullAction()
         text "In button"
     imagebutton idle "images/bg room.png" action Return(0)
+    imagemap:
+        ground "images/bg room.png"
+        hover "images/bg room.png"
+        hotspot (0, 0, 10, 10) action Return(1) alt "Hot"
+        hotbar (0, 20, 50, 10) value StaticValue(3, 10)
     bar value 5 range 10
     vbar value 5 range 10
     viewport:
