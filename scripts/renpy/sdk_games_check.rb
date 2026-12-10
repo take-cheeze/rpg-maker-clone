@@ -13,7 +13,8 @@
 # GAME defaults to "the_question tutorial". At its m-th menu run k picks row
 # bit m of k (first or second, so runs 0..3 try every pair of answers to the
 # first two menus); from the ninth menu on, row m + k, cycling. A called
-# screen's buttons are picked first, second, ... in turn. Statements reached
+# screen's buttons are picked first, second, ... in turn; one drawn by a
+# displayable object is clicked. Statements reached
 # are the union over the runs. With no SDK_DIR, or one that does not exist,
 # it prints "skipped: no SDK" and exits 0: the SDK is in neither the
 # repository nor CI, so this is a local tool. Exits 1 on a Ruby exception.
@@ -40,7 +41,7 @@ end
 games = args.empty? ? %w[the_question tutorial] : args
 
 mrblib = File.expand_path('../../mruby-renpy/mrblib', __dir__)
-%w[script atl expr archive rpyc image screen style].each { |f| load File.join(mrblib, "#{f}.rb") }
+%w[script atl expr archive rpyc image screen style pylib].each { |f| load File.join(mrblib, "#{f}.rb") }
 load File.join(__dir__, 'rgss_stubs.rb')
 %w[runtime transition controls audio].each { |f| load File.join(mrblib, "#{f}.rb") }
 
@@ -87,6 +88,8 @@ def play_once(game, offset, log)
   frame = 0
   picks = 0
   calls = 0
+  # Calls per screen name, so one screen's picks do not shift another's.
+  calls_of = Hash.new(0)
   total = []
   # The project dir is a scratch one whose game/ links the SDK's, so the
   # autosave and seen-lines files are not written into the SDK.
@@ -113,13 +116,23 @@ def play_once(game, offset, log)
             next
           end
           view = ivar(scene, :@screen_call)
-          # A called screen's buttons cycle on their own count, so a screen
-          # the game keeps returning to (a chapter list) offers each in turn.
+          # A called screen's buttons cycle on that screen's own count, so a
+          # screen the game keeps returning to (a chapter list) offers each in
+          # turn.
           if view && ivar(scene, :@prefs).nil? && !view.active.empty?
-            ((offset + calls) % view.active.size).times { press(vn, RGSS::Input::DOWN) }
+            ((offset + calls_of[view.name]) % view.active.size).times { press(vn, RGSS::Input::DOWN) }
+            calls_of[view.name] += 1
             press(vn, RGSS::Input::C)
             picks += 1
             calls += 1
+            next
+          end
+          # A called screen's displayable object (a minigame) gets clicks.
+          if view && view.cdd?
+            RGSS::Input.mouse_down = true
+            vn.main_loop
+            RGSS::Input.mouse_down = false
+            vn.main_loop
             next
           end
         elsif played

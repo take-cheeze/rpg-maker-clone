@@ -297,6 +297,7 @@ class RenpyVN
     end
     def initialize(project, stmts, pc, on_quit, state = nil)
       @project = project
+      Renpy::PyLib.bind_scene(project, lambda { |text, scope| python_hook(text, scope) })
       @stmts = stmts
       @pc = pc
       @owner = owners(stmts)
@@ -392,6 +393,7 @@ class RenpyVN
       @atl.each do |tag, player|
         apply_atl(@shown[tag], player.advance(Renpy::ATL::FRAME)) unless player.done?
       end
+      tick_hiding unless @hiding.nil? || @hiding.empty?
       tick_anims
       tick_reveal if revealing?
       sync_ctc
@@ -872,8 +874,10 @@ class RenpyVN
       font = c.font
       measure = lambda do |str, st|
         apply_style(font, st, base_color)
-        c.text_size(str).width
+        run_width(c, str, st)
       end
+      # Rows are one row_h each, so a vspace is whole blank rows.
+      runs = runs.map { |r| r[1][:vspace].nil? ? r : ["\n" * (1 + (r[1][:vspace].to_f / row_h).round), r[1]] }
       rows = Renpy.wrap_segments(runs, w, measure)
       RGSS::Font.default_path = @base_font
       rows
@@ -893,7 +897,7 @@ class RenpyVN
           rw = 0
           row.each do |run|
             apply_style(font, run[1], base_color)
-            rw += c.text_size(run[0]).width
+            rw += run_width(c, run[0], run[1])
           end
           cx += align == 1 ? (w - rw) / 2 : w - rw
         end
@@ -901,14 +905,19 @@ class RenpyVN
           str, st = run
           apply_style(font, st, base_color)
           ry = y + i * rh
-          c.draw_text(cx, ry, w, rh, str)
-          tw = c.text_size(str).width
+          c.draw_text(cx, ry, w, rh, str) if st[:space].nil?
+          tw = run_width(c, str, st)
           c.fill_rect(cx, ry + rh - 4, tw, 1, font.color) if st[:underline]
           c.fill_rect(cx, ry + rh / 2, tw, 1, font.color) if st[:strike]
           cx += tw
         end
       end
       RGSS::Font.default_path = @base_font
+    end
+
+    # A {space=N} run is N pixels a character (merged runs repeat it).
+    def run_width(c, str, st)
+      st[:space].nil? ? c.text_size(str).width : st[:space] * str.size
     end
 
     # Every attribute is set on each call: the font object is shared across
@@ -2198,6 +2207,8 @@ class RenpyVN
       return if art.nil?
       begin
         spr = @shown[tag]
+        shown = !spr.nil?
+        drop_hiding(tag)
         if spr.nil?
           spr = RGSS::Sprite.new(@viewport)
           spr.z = 10 + @shown.size
@@ -2212,7 +2223,7 @@ class RenpyVN
         # A re-show with no `at` or block keeps a running ATL going, as
         # Ren'Py keeps the transform's state across an image change.
         keep = @atl.key?(tag) && atl_key.nil? && Renpy.show_at(desc.to_s).empty?
-        position_sprite(tag, spr, prev) unless keep
+        position_sprite(tag, spr, prev, shown ? "replace" : "show") unless keep
         place_by_image(tag, spr, spec)
       rescue StandardError => e
         $stderr.puts "[RENPY] show: #{rel.inspect} failed to load: #{e.class}"
@@ -2239,17 +2250,17 @@ class RenpyVN
 
     # Moves the tag's sprite to where its (known) transform puts its bitmap,
     # or starts its ATL from where the built-in `prev` (else default) put it.
-    def position_sprite(tag, spr, prev = nil)
+    def position_sprite(tag, spr, prev = nil, event = "show")
       t = @shown_at[tag]
       b = spr.bitmap
       w = RGSS::Graphics.width
       h = RGSS::Graphics.height
-      @atl.delete(tag)
+      note_replaced(tag, @atl.delete(tag), event)
       unless Renpy::TRANSFORMS.key?(t)
         instrs = transform_instrs(t)
         label = t.include?(":") ? "#{tag} (show block)" : "#{tag} #{t}"
         from = Renpy::TRANSFORMS.key?(prev) ? prev : "default"
-        player = Renpy::ATL.new(instrs, label, w, h, b.width, b.height, from)
+        player = Renpy::ATL.new(instrs, label, w, h, b.width, b.height, from, event)
         player.base_rotate(@turned[tag][0], @turned[tag][1]) unless (@turned || {})[tag].nil?
         @atl[tag] = player
         apply_atl(spr, player.advance(0.0))
@@ -2281,10 +2292,12 @@ class RenpyVN
       spr = @shown.delete(tag)
       @shown_rel.delete(tag)
       @shown_at.delete(tag)
-      @atl.delete(tag)
+      player = @atl.delete(tag)
       forget_tag(tag)
       if spr.nil?
         $stderr.puts "[RENPY] hide: nothing showing for #{tag.inspect}"
+      elsif hold_for_hide(tag, spr, player)
+        $stderr.puts "[RENPY-HIDE] #{tag} (on hide plays first)"
       else
         spr.dispose
         $stderr.puts "[RENPY-HIDE] #{tag}"

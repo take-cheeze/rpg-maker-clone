@@ -145,7 +145,9 @@ end
 
 assert "Renpy.expand_text reports unknown tags and drops stray closes" do
   assert_equal [["a", {}], [:unknown, "foo"], ["b", {}]], Renpy.expand_text("a{foo}b")
-  assert_equal [[:unknown, "space"], ["x", {}]], Renpy.expand_text("{space=10}x")
+  assert_equal [[" ", { space: 10 }], ["x", {}]], Renpy.expand_text("{space=10}x")
+  assert_equal [["a", { bold: true }], ["\n", { bold: true, vspace: 20 }], ["b", { bold: true }]],
+               Renpy.expand_text("{b}a{vspace=20}b")
   assert_equal [["ab", {}]], Renpy.expand_text("a{/b}b")
   assert_equal [["x", { italic: true, underline: true }], ["y", {}]], Renpy.expand_text("{i}{u}x{/u}{/i}{a=l}y{/a}")
 end
@@ -305,7 +307,7 @@ end
 
 assert "Renpy::Python imports only the modules it provides" do
   st = {}
-  assert_equal ["randint"], Renpy::Python.run([[0, "import random, renpy"], [0, "import os"],
+  assert_equal ["randint"], Renpy::Python.run([[0, "import random, renpy"], [0, "import socket"],
                                                [0, "from random import randint"]], st)
   assert_equal 4, Renpy::Expr.value("randint(4, 4)", st)
   assert_equal 4, Renpy::Expr.value("random.randint(4, 4)", st)
@@ -2035,6 +2037,79 @@ assert "Renpy creator-defined statements: a script block runs in line, others ar
   assert_nil Renpy::Expr.value("renpy.register_statement('note', block='script')", {})
 end
 
+assert "Renpy::ATL plays parallel bodies side by side and ends with the last" do
+  sc = Renpy::Script.parse("transform both:\n    parallel:\n        xpos 0 xanchor 0\n        linear 1.0 xpos 100\n" \
+                           "    parallel:\n        alpha 1.0\n        linear 0.5 alpha 0.0\n        repeat 2\n    ypos 50 yanchor 0\n")
+  assert_equal [], sc.unknowns
+  ins = sc.transforms["both"]
+  assert_equal :parallel, ins[0][0]
+  assert_equal 2, ins[0][1].size
+  assert_equal [:repeat, 2, 0], ins[0][1][1][2]
+  pl = Renpy::ATL.new(ins, "p", 1280, 720, 10, 10).advance(0.0)
+  pl.advance(0.25)
+  assert_equal [25, 128], [pl.sprite[0], pl.sprite[2]]
+  pl.advance(0.5)
+  assert_equal [75, 128], [pl.sprite[0], pl.sprite[2]]
+  assert_false pl.done?
+  pl.advance(0.5)
+  assert_true pl.done?
+  assert_equal [100, 50, 0], pl.sprite[0, 3]
+end
+
+assert "Renpy::ATL interpolates crop from the whole image" do
+  sc = Renpy::Script.parse("transform c:\n    linear 1.0 crop (10, 20, 30, 40)\n")
+  pl = Renpy::ATL.new(sc.transforms["c"], "c", 1280, 720, 100, 60).advance(0.0)
+  assert_equal [5, 10, 65, 50], pl.advance(0.5).sprite[5]
+  assert_equal [10, 20, 30, 40], pl.advance(0.5).sprite[5]
+end
+
+assert "Renpy::ATL choice picks by weight under a seeded RNG" do
+  sc = Renpy::Script.parse("transform pick:\n    choice:\n        xpos 1\n    choice 3.0:\n        xpos 2\n" \
+                           "    choice 0:\n        xpos 3\n    pause 0.1\n    repeat\n")
+  ins = sc.transforms["pick"]
+  assert_equal [1.0, 3.0, 0.0], ins[0][1].map { |w, _| w }
+  run = lambda do
+    Renpy::ATL.seed(7)
+    pl = Renpy::ATL.new(ins, "c", 1280, 720, 0, 0).advance(0.0)
+    (0...40).map { pl.advance(0.1).sprite[0] }
+  end
+  a = run.call
+  assert_equal a, run.call
+  Renpy::ATL.seed(nil)
+  assert_false a.include?(3)
+  assert_true a.count(2) > a.count(1)
+end
+
+assert "Renpy::ATL on: show, replace, hide held until its handler ends, event and default" do
+  sc = Renpy::Script.parse("transform fade:\n    on show, replace:\n        alpha 0.0\n        linear 1.0 alpha 1.0\n" \
+                           "    on hide:\n        linear 0.5 alpha 0.0\n" \
+                           "transform ev:\n    on start:\n        event go\n    on go:\n        xpos 5\n    on default:\n        ypos 7\n")
+  ins = sc.transforms["fade"]
+  assert_equal %w[hide replace show], ins[0][1].keys.sort
+  pl = Renpy::ATL.new(ins, "f", 1280, 720, 0, 0).advance(0.0)
+  assert_equal 0, pl.sprite[2]
+  pl.advance(0.5)
+  assert_equal 128, pl.sprite[2]
+  pl.advance(0.5)
+  assert_equal 255, pl.sprite[2]
+  assert_false pl.done?
+  assert_true pl.event("hide")
+  pl.advance(0.25)
+  assert_true pl.hiding?
+  assert_equal 128, pl.sprite[2]
+  pl.advance(0.25)
+  assert_false pl.hiding?
+  # replace plays the same block; an event with no handler leaves it be.
+  rp = Renpy::ATL.new(ins, "f", 1280, 720, 0, 0, "default", "replace").advance(0.0)
+  assert_equal 0, rp.sprite[2]
+  assert_false Renpy::ATL.new(ins, "f", 1280, 720, 0, 0).advance(0.0).event("idle")
+  # A plain transform has no hide handler: the image goes at once.
+  assert_false Renpy::ATL.new([[:set, [["alpha", 0.5]]]], "n", 1280, 720, 0, 0).advance(0.0).event("hide")
+  e = Renpy::ATL.new(Renpy::ATL.bind(sc.transforms["ev"], [], {}, "ev"), "e", 1280, 720, 0, 0, "default", "start").advance(0.0)
+  assert_equal [5, 7], e.sprite[0, 2]
+  assert_equal "hover", Renpy::ATL.handler_for({ "hover" => [] }, "selected_hover")
+end
+
 assert "Renpy::ATL reads block, on show, subpixel, xcenter, pass and parameter expressions" do
   sc = Renpy::Script.parse("transform blink(c=1.0):\n    alpha .5\n    block:\n        linear .2 alpha 1.0\n" \
                            "        pause (c - .4)\n        subpixel True\n        repeat\n" \
@@ -2042,8 +2117,9 @@ assert "Renpy::ATL reads block, on show, subpixel, xcenter, pass and parameter e
   assert_equal [[:params, "c=1.0"], [:set, [["alpha", 0.5]]],
                 [:interp, "linear", 0.2, [["alpha", 1.0]], "linear .2 alpha 1.0"],
                 [:pause, [:expr, "c - .4"]], [:pass], [:repeat, nil, 1]], sc.transforms["blink"]
-  assert_equal [[:set, [["xpos", 0.25], ["xanchor", 0.5]]], [:pass]], sc.transforms["appear"]
-  assert_equal ["atl: on hide:", "atl: alpha 0"], sc.unknowns.map { |u| u[2] }
+  assert_equal [[:on, { "show" => [[:set, [["xpos", 0.25], ["xanchor", 0.5]]], [:pass]],
+                        "hide" => [[:set, [["alpha", 0]]]] }]], sc.transforms["appear"]
+  assert_equal [], sc.unknowns
   bound = Renpy::ATL.bind(sc.transforms["blink"], [], { "c" => 1.4 }, "blink")
   assert_true((bound[2][1] - 1.0).abs < 1e-9)
   # The repeat goes back to the block's start, not the transform's: alpha
@@ -2078,4 +2154,87 @@ assert "Renpy::Python: build.* and choice_for_skipping do nothing; gui.variant r
                      [0, "ran = []"], [0, "@gui.variant"], [0, "def small():"], [4, "ran.append('small')"],
                      [0, "@gui.variant"], [0, "def pc():"], [4, "ran.append('pc')"]], st)
   assert_equal ["pc"], st["ran"]
+end
+
+assert "Renpy imagemap: ground, auto images, hotspots as image buttons and a hotbar" do
+  items, = element_items("screen s():\n    imagemap:\n        ypos 5\n        auto \"m %s\"\n        idle \"plain\"\n" \
+                         "        hotspot (1, 2, 3, 4) action Return(1) alt \"One\"\n" \
+                         "        hotbar (0, 10, 5, 20) value StaticValue(1, 2)\n", {})
+  assert_equal [[:image, 0, 5, "m ground"], [:imagebutton, 1, 7, "One"], [:bar, 0, 15, nil]],
+               items.map { |it| [it.kind, it.x, it.y, it.text] }
+  map = items[1].extra[:map]
+  assert_equal ["plain", "m hover", "m selected_idle", "m insensitive"],
+               [map["idle"], map["hover"], map["selected_idle"], map["insensitive"]]
+  assert_equal ["Return(1)", [1, 2, 3, 4]], [items[1].action, items[1].extra[:crop]]
+  assert_equal [true, 1, 2], [items[2].extra[:vertical], items[2].extra[:value], items[2].extra[:range]]
+end
+
+assert "Renpy::PyLib re: Python syntax, groups, sub with templates and functions" do
+  st = {}
+  Renpy::Python.run([[0, "import re"],
+                     [0, "rx = re.compile(r'(?P<w>[a-z]+)(\\d)?')"],
+                     [0, "m = rx.match('ab1 cd')"],
+                     [0, "g = [m.group(), m.group('w'), m.group(2), m.groups(), m.start('w'), m.end(), m.span(2)]"],
+                     [0, "s = re.sub(r'(\\w)-(\\w)', r'\\2\\g<1>', 'a-b c-d')"],
+                     [0, "f = rx.sub(lambda m: m.group('w').upper(), 'ab1 cd')"],
+                     [0, "fa = [re.findall(r'\\d', 'a1b2'), re.findall(r'(\\w)(\\d)', 'a1b2'), re.split(r'[,;]', 'a,b;c', 1)]"],
+                     [0, "an = [re.search('b$', 'ab\\n') is not None, re.search('^b', 'a\\nb'), re.search('^b', 'a\\nb', re.M).group()]"],
+                     [0, "fm = [re.fullmatch('a+', 'aab'), re.match('b', 'ab'), re.search('B', 'ab', re.I).start(), re.escape('a.b')]"]], st)
+  assert_equal ["ab1", "ab", "1", %w[ab 1], 0, 3, [2, 3]], st["g"]
+  assert_equal "ba dc", st["s"]
+  assert_equal "AB CD", st["f"]
+  assert_equal [%w[1 2], [%w[a 1], %w[b 2]], ["a", "b;c"]], st["fa"]
+  assert_equal [true, nil, "b"], st["an"]
+  assert_equal [nil, nil, 1, "a\\.b"], st["fm"]
+end
+
+assert "Renpy::PyLib datetime and os.path" do
+  st = {}
+  Renpy::Python.run([[0, "import datetime, os.path"],
+                     [0, "d = datetime.date(2024, 2, 28) + datetime.timedelta(days=2)"],
+                     [0, "dt = datetime.datetime(2023, 12, 31, 23, 59, 30) + datetime.timedelta(seconds=45)"],
+                     [0, "out = [str(d), d.weekday(), d.strftime('%A %B %d %y %j'), (d - datetime.date(2024, 1, 1)).days]"],
+                     [0, "out2 = [str(dt), dt.year, dt.strftime('%H:%M:%S %p'), d < datetime.date(2024, 3, 2), d == datetime.date(2024, 3, 1)]"],
+                     [0, "td = datetime.timedelta(hours=1, minutes=30) * 2"],
+                     [0, "out3 = [td.seconds, td.total_seconds(), str(td), datetime.date.today().year > 2000]"],
+                     [0, "p = [os.path.join('a', 'b/', 'c'), os.path.join('a', '/b'), os.path.split('a/b.c'), os.path.splitext('.rc'), 'HOME' in os.environ]"]], st)
+  assert_equal ["2024-03-01", 4, "Friday March 01 24 061", 60], st["out"]
+  assert_equal ["2024-01-01 00:00:15", 2024, "00:00:15 AM", true, true], st["out2"]
+  assert_equal [10_800, 10_800.0, "3:00:00", true], st["out3"]
+  assert_equal ["a/b/c", "/b", ["a", "b.c"], [".rc", ""], false], st["p"]
+end
+
+assert "Renpy::PyLib Action, BarValue and Displayable subclasses" do
+  st = {}
+  Renpy::Python.run([[0, "class Pick(Action):"], [4, "def __init__(self, v):"], [8, "self.v = v"],
+                     [4, "def __call__(self):"], [8, "return self.v"],
+                     [4, "def get_selected(self):"], [8, "return self.v == 2"],
+                     [0, "class Off(Action):"], [4, "def __call__(self):"], [8, "return None"],
+                     [4, "def get_sensitive(self):"], [8, "return False"],
+                     [0, "class Meter(BarValue):"], [4, "def get_adjustment(self):"],
+                     [8, "return ui.adjustment(range=10, value=7)"],
+                     [0, "class Box(renpy.Displayable):"], [4, "def __init__(self):"], [8, "renpy.Displayable.__init__(self)"],
+                     [8, "self.fill = Solid('#ff0000', xsize=3, ysize=4)"],
+                     [4, "def render(self, w, h, st, at):"], [8, "r = renpy.Render(w, h)"],
+                     [8, "r.blit(renpy.render(self.fill, w, h, st, at), (5, 6))"], [8, "return r"],
+                     [4, "def event(self, ev, x, y, st):"], [8, "if ev.type == pygame.MOUSEBUTTONDOWN:"], [12, "return x"],
+                     [8, "raise renpy.IgnoreEvent()"],
+                     [0, "box = Box()"]], st)
+  assert_equal [:return, 3], Renpy::PyLib.run_action("Pick", ["3"], st)
+  assert_equal [:done], Renpy::PyLib.run_action("Off", [], st)
+  assert_nil Renpy::PyLib.run_action("Return", ["1"], st)
+  assert_true Renpy::PyLib.action_live?("Pick(1)", st)
+  assert_false Renpy::PyLib.action_live?("Off()", st)
+  assert_true Renpy::PyLib.action_selected?("Pick(2)", st)
+  spec = {}
+  assert_true Renpy::PyLib.bar_value(spec, "Meter()", st)
+  assert_equal [7, 10], [spec[:value], spec[:range]]
+  box = Renpy::PyLib.displayable_of("box", st)
+  r = Renpy::PyLib.render(box, 20, 10, 0.0, st)
+  blit = r.data[:blits][0]
+  assert_equal [20, 10, 5, 6, 3, "#ff0000"], [r.data[:w], r.data[:h], blit[1], blit[2], blit[0].data[:w], blit[0].data[:fill]]
+  ev = Renpy::PyNative.new(:event, { "type" => 1025 })
+  assert_equal [true, 9], Renpy::PyLib.screen_call(Renpy::Python.getattr(box, "event"), [ev, 9, 0, 0.0], st, "event")
+  ev = Renpy::PyNative.new(:event, { "type" => 1024 })
+  assert_equal [true, :ignore], Renpy::PyLib.screen_call(Renpy::Python.getattr(box, "event"), [ev, 9, 0, 0.0], st, "event")
 end

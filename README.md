@@ -922,7 +922,14 @@
   a caught exception's traceback holds when its handler ends; one the store,
   a screen, a pending call or a rollback step holds, even inside a
   `zip`/`map`, is kept); `renpy.show_screen`/`hide_screen` work from Python;
-  exception classes are values (`isinstance(e, ValueError)`). Sets are
+  exception classes are values (`isinstance(e, ValueError)`). Subsets of
+  `re` (Python syntax over Onigmo; `\w`/`\d` are ASCII-only), `datetime`
+  (date/datetime/timedelta, `strftime`) and `os.path` (`exists` against the
+  game folder and archives; `os.environ` reads empty) are provided. Classes
+  may subclass `Action`, `BarValue`, `InputValue` and `renpy.Displayable`:
+  a screen runs such an action, draws the bar's `ui.adjustment`, edits the
+  input value, and renders the displayable (`renpy.Render`, `Solid`), sending
+  it mouse and `renpy.timeout` events. Sets are
   lists without duplicates; class instances are saved by class name and
   attributes, shared references and cycles kept (a class gone at load gives
   None, logged). `with` runs only over a class with
@@ -943,7 +950,7 @@
 - Player controls: L (Q/PageUp) rolls back a line (64 steps, vars, sprites,
   music, shown screens and call scopes included), R (W/PageDown) opens the history of shown lines, held
   Ctrl skips (all text, not only seen) and A (C key) toggles auto-forward.
-  The mouse wheel rolls back (up) and advances (down) once the backend reports it (not yet).
+  The mouse wheel rolls back (up) and advances (down) in the SDL builds (desktop and browser).
 - `with dissolve` / `fade` / `flash`, `Dissolve(t)` and `Fade(out, hold, in)`
   blend the screen change; `move`/`ease`/`movein*`/`moveout*`, wipes, slides,
   pushes, irises, `vpunch`/`hpunch`, `pixellate`, `ImageDissolve`,
@@ -957,7 +964,8 @@
   skips unless `hard`), also inside `python:` blocks; `window show/hide/auto`
   keep or drop the empty say window. In a say or NVL
   line `{w}`/`{w=N}` and `{p}` wait mid-line, `{nw}` runs on, `{fast}` skips
-  the earlier waits, and `{i}`/`{u}`/`{s}` are drawn; unknown tags are
+  the earlier waits, `{i}`/`{u}`/`{s}` are drawn and `{space=N}`/`{vspace=N}`
+  leave gaps; unknown tags are
   dropped with a log line. Text types out at `preferences.text_cps` /
   `config.default_text_cps` (0, instant, by default), `{cps=N}` / `{cps=*N}`
   and `Character(what_slow_cps=)`, in the say window, on the NVL page and
@@ -982,7 +990,9 @@
   (`left`, `right`, `center`, `truecenter`, `top`, `topleft`, `topright`,
   `offscreenleft`, `offscreenright`; bottom-centred by default). `transform`
   and `show ...:` ATL blocks animate position, alignment, alpha and zoom with
-  `linear`/`ease`/`easein`/`easeout`, `pause` and `repeat`; other ATL lines
+  `linear`/`ease`/`easein`/`easeout` (crop too), `pause`, `repeat`,
+  `parallel`, weighted `choice`, `on` handlers and `event` (`on hide` keeps
+  the image until it ends; `on replaced` is not played); other ATL lines
   and transforms are skipped with a log. Dialogue and NVL text
   word-wrap to the window (CJK breaks between characters); a say line too
   long for half the screen pages on confirm, and a full NVL page clears.
@@ -994,14 +1004,15 @@
   `viewport`/`vpgrid` clip and scroll (up/down, the wheel with `mousewheel`; no drag), `bar`/`vbar`
   draw their value (`AnimatedValue` moves to it over its delay; a `VariableValue`/`FieldValue`/`Preference` bar moves with left/right
   and the mouse, also in a `show screen` HUD over running dialogue), `button:`
-  blocks, `on "show"`/`"hide"` and `at` (static position and alpha; ATL is
+  blocks, `imagemap` (`hotspot`s pick like buttons, `hotbar`s like bars, cut
+  from the state images or `auto`), `on "show"`/`"hide"` and `at` (static position and alpha; ATL is
   drawn at its end) work, and screen text wraps to its container. `input` and
   `renpy.input()` take typed text (Backspace, Enter, a blinking caret moved by
   Left/Right/Home/End, Delete, Shift+Enter for `multiline`,
   `length`/`allow`/`exclude`/`mask`/`pixel_width`,
   Variable/ScreenVariable/Field/Dict `InputValue`s, `changed`; no word jumps
-  or clipboard) once the backend delivers it; no backend does yet,
-  so `renpy.input()` returns its default, as does the headless choice probe;
+  or clipboard) in the SDL builds; elsewhere (Wio, PSP, the terminal)
+  `renpy.input()` returns its default, as does the headless choice probe;
   its `with_none` (else `config.implicit_with_none`) runs the `with None` after it,
   and its `screen=` (else the game's `input`) is used when the game defines it.
   `MainMenu()`/`Quit()` ask yes/no (`layout.MAIN_MENU`/`QUIT`) through the

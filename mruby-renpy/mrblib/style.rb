@@ -649,7 +649,8 @@ class RenpyVN
     end
 
     def checked?(it)
-      it.kind == :button && !@checked.nil? && !it.action.nil? && @checked.call(it.action)
+      it.kind == :button && !it.action.nil? &&
+        ((!@checked.nil? && @checked.call(it.action)) || Renpy::PyLib.action_selected?(it.action, it.scope))
     end
 
     # text_align (a button's text_xalign too) as draw_text's 0/1/2.

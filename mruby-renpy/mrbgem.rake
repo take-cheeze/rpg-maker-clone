@@ -26,6 +26,9 @@ MRuby::Gem::Specification.new('mruby-renpy') do |spec|
   # Fiber: lazy generators and python blocks that wait for the player
   # (Renpy::PyGen, Renpy::PyTask).
   add_dependency 'mruby-fiber'
+  # Time.now for datetime.date.today() / datetime.now() and time.time()
+  # (pylib.rb).
+  add_dependency 'mruby-time'
 
   # Load order: script.rb defines Renpy::Project / Renpy::Script and
   # Renpy::Error (the only layer runtime.rb below builds on); atl.rb's
@@ -39,10 +42,11 @@ MRuby::Gem::Specification.new('mruby-renpy') do |spec|
   # style.rb its ScreenView for styles and gui.* and controls.rb for
   # rollback, history, skip and auto-forward; audio.rb maps the audio
   # statements and calls onto RGSS::Audio; image.rb adds image attributes,
-  # layered and ATL images to Renpy and PlayScene.
+  # layered and ATL images to Renpy and PlayScene; pylib.rb adds the Python
+  # modules (re, datetime, os) and Ren'Py base classes Expr and screens use.
   # native_py.rb routes python blocks to Renpy::NativePy when it is built
   # and switched on (below).
-  spec.rbfiles = %w[script atl expr archive rpyc runtime transition screen style controls audio image native_py].map { |name| "#{dir}/mrblib/#{name}.rb" }
+  spec.rbfiles = %w[script atl expr archive rpyc runtime transition screen style controls audio image pylib native_py].map { |name| "#{dir}/mrblib/#{name}.rb" }
 
   # RENPY_NATIVE_PY=1 (CMake -DRENPY_NATIVE_PY=ON) builds Renpy::NativePy:
   # nfcxx's nfcast-py engine and native/nfcast_py_binding.cxx. Without it the

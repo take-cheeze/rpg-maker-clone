@@ -1,0 +1,1208 @@
+# Python library pieces games import, kept apart from expr.rb's interpreter
+# (which reaches them through a few PyLib hooks):
+# - `re`: match/search/fullmatch/sub/subn/findall/finditer/split/escape/
+#   compile over Onigmo. Patterns are rewritten to Ruby syntax: (?P<n>...)
+#   and (?P=n), \Z, and ^/$ anchored to the whole string unless re.M.
+#   Differences: \w, \d and \s are ASCII-only, and an empty match at the very
+#   end of the string is not found under mruby (sub/findall skip it).
+# - `datetime`: date, datetime (today/now, fields, strftime's common codes,
+#   isoformat, arithmetic and comparison) and timedelta.
+# - `os` / `os.path`: join, basename, dirname, split, splitext and exists/
+#   isfile/isdir against the game directory and its archives; os.environ
+#   reads as empty. `time.time()`; pygame's event constants.
+# - The Ren'Py classes user Python subclasses: Action, BarValue, InputValue
+#   and renpy.Displayable, with renpy.Render/render/redraw/timeout, Solid
+#   and ui.adjustment, and what a screen does with their instances (an
+#   action is called, a displayable rendered and sent pointer events).
+# Anything else these modules have raises UnsupportedCall, which is logged.
+module Renpy
+  # A value of one of those modules: kind names it (:re_pattern, :re_match,
+  # :date, :datetime, :timedelta, :render, :solid, :event, :adjustment), data
+  # holds its fields.
+  class PyNative
+    attr_reader :kind, :data
+
+    def initialize(kind, data)
+      @kind = kind
+      @data = data
+    end
+
+    def to_s
+      PyLib.native_repr(self)
+    end
+
+    def ==(other)
+      other.is_a?(PyNative) && PyLib.native_cmp(self, other) == 0
+    end
+
+    def eql?(other)
+      self == other
+    end
+
+    def hash
+      PyLib.time_key(self).nil? ? object_id : PyLib.time_key(self).hash
+    end
+
+    # Dates and times order among their own kind; nil otherwise.
+    def <=>(other)
+      other.is_a?(PyNative) ? PyLib.native_cmp(self, other) : nil
+    end
+  end
+
+  module PyLib
+    # Python's flag values; Ruby's Regexp options differ.
+    RE_FLAGS = { "I" => 2, "IGNORECASE" => 2, "M" => 8, "MULTILINE" => 8, "S" => 16, "DOTALL" => 16,
+                 "X" => 64, "VERBOSE" => 64, "A" => 256, "ASCII" => 256, "U" => 32, "UNICODE" => 32 }.freeze
+    # What re.escape backslashes (Python 3.7+).
+    RE_SPECIAL = "()[]{}?*+-|^$\\.&~# \t\n\r\v\f"
+    PYGAME = { "QUIT" => 256, "KEYDOWN" => 768, "KEYUP" => 769, "MOUSEMOTION" => 1024,
+               "MOUSEBUTTONDOWN" => 1025, "MOUSEBUTTONUP" => 1026 }.freeze
+    # What a displayable's event() gets for renpy.timeout (Ren'Py's TIMEEVENT).
+    TIMEEVENT = 0x8003
+    DAY_NAMES = %w[Monday Tuesday Wednesday Thursday Friday Saturday Sunday].freeze
+    MONTH_NAMES = %w[January February March April May June July August September October November December].freeze
+    # The Ren'Py classes user code subclasses, each with its default methods
+    # (unbound builtins: none of the defaults needs self).
+    BASES = { "Action" => %w[__init__ __call__ get_sensitive get_selected get_tooltip periodic predict unhovered],
+              "BarValue" => %w[__init__ get_adjustment get_style get_tooltip periodic replaces],
+              "InputValue" => %w[__init__ get_text set_text enter],
+              "renpy.Displayable" => %w[__init__ render event visit per_interact focusable] }.freeze
+    CALLS = %w[re.compile re.match re.search re.fullmatch re.sub re.subn re.findall re.finditer re.split re.escape
+               datetime.date datetime.datetime datetime.timedelta datetime.date.today datetime.datetime.now
+               datetime.datetime.today os.path.join os.path.basename os.path.dirname os.path.split
+               os.path.splitext os.path.exists os.path.isfile os.path.isdir os.path.normpath os.getenv
+               time.time time.monotonic renpy.Render renpy.render renpy.redraw renpy.timeout
+               renpy.restart_interaction renpy.IgnoreEvent ui.adjustment Solid].freeze
+
+    @project = nil
+    @hook = nil
+    @redraw = false
+    @timeout = false
+    @restart = false
+
+    # The running game's project (os.path against its files) and the scene's
+    # Python hook (audio and the like from screen-side Python).
+    def self.bind_scene(project, hook)
+      @project = project
+      @hook = hook
+    end
+
+    def self.call?(name)
+      CALLS.include?(name) || name.start_with?("<") || !base_method(name).nil?
+    end
+
+    # "Action.__init__" and the like: [class, method], else nil.
+    def self.base_method(name)
+      dot = name.rindex(".")
+      dot.nil? || !BASES.key?(name[0, dot]) ? nil : [name[0, dot], name[(dot + 1)..]]
+    end
+
+    # ---- names: modules' constants and Ren'Py's base classes
+
+    # [found, value] of a name nothing else defines.
+    def self.lookup(name, store)
+      return [true, base_class(name)] if BASES.key?(name)
+      return [true, ignore_event] if name == "renpy.IgnoreEvent"
+      dot = name.index(".")
+      return [false, nil] if dot.nil?
+      mod = name[0, dot]
+      rest = name[(dot + 1)..]
+      case mod
+      when "re" then return [true, RE_FLAGS[rest]] if RE_FLAGS.key?(rest)
+      when "pygame" then return [true, PYGAME[rest]] if PYGAME.key?(rest)
+      when "os"
+        return [true, {}] if rest == "environ"
+        return [true, "/"] if rest == "sep" || rest == "path.sep"
+        return [true, "posix"] if rest == "name"
+      when "datetime"
+        return [true, PyFunc.new(rest, [], {}, [], name)] if %w[date datetime timedelta].include?(rest)
+      when "renpy", "config"
+        key = mod == "config" ? rest : (rest.start_with?("config.") ? rest[7..] : nil)
+        unless key.nil?
+          return [true, game_dir] if key == "gamedir" && !@project.nil?
+          return [true, @project.dir] if key == "basedir" && !@project.nil?
+          return [true, Expr.lookup("config.#{key}", store)] if mod == "renpy"
+        end
+      end
+      [false, nil]
+    end
+
+    def self.base_class(name)
+      @bases = {} if @bases.nil?
+      return @bases[name] if @bases.key?(name)
+      ns = {}
+      BASES[name].each { |m| ns[m] = PyFunc.new(m, [], {}, [], "<#{name}>.#{m}") }
+      @bases[name] = PyClass.new(name, nil, ns, nil)
+    end
+
+    def self.ignore_event
+      @ignore_event = PyClass.new("renpy.IgnoreEvent", nil, {}, "Exception") if @ignore_event.nil?
+      @ignore_event
+    end
+
+    def self.subclass?(v, base)
+      v.is_a?(PyInstance) && v.cls.subclass_of?(base_class(base))
+    end
+
+    def self.game_dir
+      "#{@project.dir}/game"
+    end
+
+    # ---- calls
+
+    def self.call(name, args, kwargs, store)
+      kw = {}
+      kwargs.each { |k, v| kw[k] = v }
+      return native_call(name, args, kw, store) if name.start_with?("<")
+      bm = base_method(name)
+      return native_call("<#{bm[0]}>.#{bm[1]}", args, kw, store) unless bm.nil?
+      mod = name[0, name.index(".") || name.size]
+      case mod
+      when "re" then re_call(name[3..], args, kw, store)
+      when "datetime" then datetime_call(name[9..], args, kw)
+      when "os" then os_call(name[3..], args)
+      when "time"
+        Expr.want_args(name, args, 0, 0)
+        Time.now.to_f
+      when "ui" then adjustment(kw)
+      when "Solid" then solid(args, kw)
+      else renpy_call(name, args, kw, store)
+      end
+    end
+
+    # A base class's default method, or a native value's method (args[0] is
+    # the value).
+    def self.native_call(name, args, kw, store)
+      cls, meth = name[1..].split(">.")
+      if BASES.key?(cls)
+        case meth
+        when "get_sensitive", "focusable", "editable" then return true
+        when "get_selected" then return false
+        when "visit" then return []
+        when "get_text" then return ""
+        when "get_style" then return %w[bar vbar]
+        when "render" then raise ExprError, "NotImplementedError: #{cls}.render"
+        when "__call__" then raise ExprError, "NotImplementedError: #{cls}.__call__"
+        end
+        return nil
+      end
+      obj = args[0]
+      rest = args[1, args.size - 1]
+      case obj.kind
+      when :re_pattern then pattern_method(obj, meth, rest, kw, store)
+      when :re_match then match_method(obj, meth, rest)
+      when :date, :datetime, :timedelta then time_method(obj, meth, rest, kw)
+      when :render then render_method(obj, meth, rest)
+      when :adjustment
+        Expr.want_args(meth, rest, 1, 1)
+        obj.data["value"] = rest[0]
+        nil
+      else raise UnsupportedCall, "call to #{meth}() not supported on #{type_name(obj)}"
+      end
+    end
+
+    def self.type_name(v)
+      { re_pattern: "re.Pattern", re_match: "re.Match", date: "datetime.date", datetime: "datetime.datetime",
+        timedelta: "datetime.timedelta", render: "renpy.Render", solid: "Solid", event: "pygame.event.Event",
+        adjustment: "ui.adjustment" }[v.kind]
+    end
+
+    METHODS = { re_pattern: %w[match search fullmatch sub subn findall finditer split],
+                re_match: %w[group groups groupdict start end span],
+                date: %w[strftime isoformat weekday isoweekday toordinal replace],
+                datetime: %w[strftime isoformat weekday isoweekday toordinal replace date timestamp],
+                timedelta: %w[total_seconds], render: %w[blit subpixel_blit fill get_size canvas place],
+                adjustment: %w[change] }.freeze
+
+    def self.getattr(v, attr)
+      return PyMethod.new(v, PyFunc.new(attr, [], {}, [], "<#{v.kind}>.#{attr}")) if (METHODS[v.kind] || []).include?(attr)
+      d = v.data
+      case v.kind
+      when :re_pattern
+        return d[:src] if attr == "pattern"
+        return d[:flags] if attr == "flags"
+        return d[:n] if attr == "groups"
+      when :re_match
+        return d[:md].string if attr == "string"
+        return d[:pat] if attr == "re"
+        return d[:last] if attr == "lastindex"
+      when :date, :datetime
+        y, mo, dd = civil(d[:days])
+        return { "year" => y, "month" => mo, "day" => dd }[attr] if %w[year month day].include?(attr)
+        if v.kind == :datetime
+          s = d[:secs]
+          return { "hour" => s / 3600, "minute" => s / 60 % 60, "second" => s % 60, "microsecond" => d[:us] }[attr] if %w[hour minute second microsecond].include?(attr)
+        end
+      when :timedelta
+        return d[:days] if attr == "days"
+        return d[:secs] if attr == "seconds"
+        return d[:us] if attr == "microseconds"
+      when :render
+        return d[:w] if attr == "width"
+        return d[:h] if attr == "height"
+      when :event, :adjustment
+        return d[attr] if d.key?(attr)
+      when :solid
+        return d[:color] if attr == "color"
+      end
+      raise ExprError, "AttributeError: '#{type_name(v)}' object has no attribute '#{attr}'"
+    end
+
+    def self.setattr(v, attr, x)
+      raise ExprError, "AttributeError: '#{type_name(v)}' object attribute '#{attr}' is read-only" unless v.kind == :adjustment
+      v.data[attr] = x
+    end
+
+    def self.native_repr(v)
+      d = v.data
+      case v.kind
+      when :re_pattern then "re.compile(#{Expr.repr(d[:src])})"
+      when :re_match then "<re.Match object; span=(#{d[:md].begin(0)}, #{d[:md].end(0)}), match=#{Expr.repr(d[:md][0])}>"
+      when :date then "datetime.date(#{civil(d[:days]).join(', ')})"
+      when :datetime
+        y, mo, dd = civil(d[:days])
+        parts = [y, mo, dd, d[:secs] / 3600, d[:secs] / 60 % 60]
+        parts.push(d[:secs] % 60) if d[:secs] % 60 != 0 || d[:us] != 0
+        parts.push(d[:us]) if d[:us] != 0
+        "datetime.datetime(#{parts.join(', ')})"
+      when :timedelta then "datetime.timedelta(days=#{d[:days]}, seconds=#{d[:secs]}, microseconds=#{d[:us]})"
+      when :solid then "Solid(#{Expr.repr(d[:color])})"
+      when :render then "<renpy.Render #{d[:w]}x#{d[:h]}>"
+      else "<#{type_name(v)} object>"
+      end
+    end
+
+    # str(): dates and times show as Python's do.
+    def self.native_str(v)
+      case v.kind
+      when :date then isoformat(v, "T")
+      when :datetime then isoformat(v, " ")
+      when :timedelta
+        d = v.data
+        s = "#{d[:secs] / 3600}:#{pad2(d[:secs] / 60 % 60)}:#{pad2(d[:secs] % 60)}"
+        s += ".#{d[:us].to_s.rjust(6, '0')}" if d[:us] != 0
+        d[:days] == 0 ? s : "#{d[:days]} day#{d[:days].abs == 1 ? '' : 's'}, #{s}"
+      else native_repr(v)
+      end
+    end
+
+    # ---- re
+
+    def self.re_call(fn, args, kw, store)
+      if fn == "escape"
+        Expr.want_args("re.escape", args, 1, 1)
+        out = ""
+        Expr.to_str(args[0]).each_char { |c| out += RE_SPECIAL.include?(c) ? "\\#{c}" : c }
+        return out
+      end
+      at = { "compile" => 1, "match" => 2, "search" => 2, "fullmatch" => 2, "findall" => 2, "finditer" => 2,
+             "split" => 3, "sub" => 4, "subn" => 4 }[fn]
+      Expr.want_args("re.#{fn}", args, 1, at + 1)
+      flags = args.size > at ? args[at] : (kw["flags"] || 0)
+      pat = compile(args[0], flags)
+      return pat if fn == "compile"
+      rest = args[1, at - 1]
+      kw2 = {}
+      kw2["count"] = kw["count"] if kw.key?("count")
+      kw2["maxsplit"] = kw["maxsplit"] if kw.key?("maxsplit")
+      pattern_method(pat, fn, rest, kw2, store)
+    end
+
+    def self.compile(src, flags)
+      return src if src.is_a?(PyNative) && src.kind == :re_pattern
+      raise ExprError, "TypeError: first argument must be string or compiled pattern" unless src.is_a?(String)
+      flags = Expr.int_arg(flags)
+      @re_cache = {} if @re_cache.nil?
+      key = "#{flags}:#{src}"
+      return @re_cache[key] if @re_cache.key?(key)
+      ruby, names, n, flags = re_translate(src, flags)
+      opts = (flags & 2 != 0 ? 1 : 0) | (flags & 64 != 0 ? 2 : 0) | (flags & 16 != 0 ? 4 : 0)
+      begin
+        rx = { search: Regexp.new(ruby, opts), match: Regexp.new("\\G(?:#{ruby})", opts),
+               fullmatch: Regexp.new("\\G(?:#{ruby})\\z", opts) }
+      rescue StandardError => e
+        # RegexpError under CRuby; mruby-onig-regexp raises its own class.
+        raise ExprError, "re.error: #{e.message}"
+      end
+      @re_cache[key] = PyNative.new(:re_pattern, { src: src, flags: flags, rx: rx, names: names, n: n })
+    end
+
+    # [Ruby source, group name => number, group count, flags] of a Python
+    # pattern. Named groups become plain ones (Onigmo stops numbering the
+    # unnamed groups once a pattern has a named one; Python does not).
+    def self.re_translate(src, flags)
+      lead = src.match(/\A\(\?([aiLmsux]+)\)/)
+      unless lead.nil?
+        lead[1].each_char { |c| flags |= { "i" => 2, "m" => 8, "s" => 16, "x" => 64, "a" => 256, "u" => 32, "L" => 0 }[c] }
+        src = src[lead[0].size..]
+      end
+      multi = flags & 8 != 0
+      out = ""
+      names = {}
+      n = 0
+      i = 0
+      cls = nil
+      while i < src.size
+        c = src[i]
+        if c == "\\"
+          nx = src[i + 1] || ""
+          if cls.nil? && nx == "Z"
+            out += "\\z"
+          elsif cls.nil? && nx.match?(/\A[1-9]\z/)
+            j = i + 2
+            j += 1 if (src[j] || "").match?(/\A\d\z/)
+            out += "\\k<#{src[(i + 1)...j]}>"
+            i = j
+            next
+          else
+            out += c + nx
+          end
+          i += 2
+          next
+        end
+        if !cls.nil?
+          out += c
+          cls = nil if c == "]" && i > cls
+        elsif c == "["
+          out += c
+          cls = i + 1
+          cls += 1 if src[i + 1] == "^"
+          # A ] right after [ or [^ is a literal.
+          if src[cls] == "]"
+            out += src[(i + 1)..cls]
+            i = cls
+            cls += 1
+          end
+        elsif c == "("
+          if src[i + 1] != "?"
+            n += 1
+            out += c
+          elsif (m = src[i..].match(/\A\(\?P?<([A-Za-z_]\w*)>/))
+            n += 1
+            names[m[1]] = n
+            out += "("
+            i += m[0].size
+            next
+          elsif (m = src[i..].match(/\A\(\?P=([A-Za-z_]\w*)\)/))
+            raise ExprError, "re.error: unknown group name '#{m[1]}'" unless names.key?(m[1])
+            out += "\\k<#{names[m[1]]}>"
+            i += m[0].size
+            next
+          elsif (m = src[i..].match(/\A\(\?([aiLmsux]+)(-[imsx]+)?:/))
+            on = m[1].delete("aLmu").tr("s", "m")
+            off = m[2].nil? ? "" : m[2].delete("m").tr("s", "m")
+            out += "(?#{on}#{off == '-' ? '' : off}:"
+            i += m[0].size
+            next
+          else
+            out += c
+          end
+        elsif c == "^"
+          out += multi ? "^" : "\\A"
+        elsif c == "$"
+          out += multi ? "$" : "(?=\\n?\\z)"
+        else
+          out += c
+        end
+        i += 1
+      end
+      [out, names, n, flags]
+    end
+
+    def self.re_match(pat, md)
+      last = nil
+      k = pat.data[:n]
+      while k > 0
+        unless md[k].nil?
+          last = k
+          break
+        end
+        k -= 1
+      end
+      PyNative.new(:re_match, { md: md, pat: pat, last: last })
+    end
+
+    # Matches from pos on: [MatchData or nil].
+    def self.re_scan(pat, s)
+      out = []
+      pos = 0
+      rx = pat.data[:rx][:search]
+      while pos <= s.size
+        md = rx.match(s, pos)
+        break if md.nil?
+        out.push(md)
+        b = md.begin(0)
+        e = md.end(0)
+        pos = e == b ? e + 1 : e
+      end
+      out
+    end
+
+    def self.pattern_method(pat, meth, args, kw, store)
+      s = args[0]
+      raise ExprError, "TypeError: expected string, got #{Expr.type_name(s)}" if meth != "sub" && meth != "subn" && !s.is_a?(String)
+      case meth
+      when "match", "search", "fullmatch"
+        Expr.want_args(meth, args, 1, 1)
+        md = pat.data[:rx][meth.to_sym].match(s, 0)
+        md.nil? ? nil : re_match(pat, md)
+      when "findall"
+        Expr.want_args(meth, args, 1, 1)
+        n = pat.data[:n]
+        re_scan(pat, s).map do |md|
+          if n == 0 then md[0]
+          elsif n == 1 then md[1] || ""
+          else (1..n).map { |g| md[g] || "" }
+          end
+        end
+      when "finditer"
+        Expr.want_args(meth, args, 1, 1)
+        re_scan(pat, s).map { |md| re_match(pat, md) }
+      when "split"
+        Expr.want_args(meth, args, 1, 2)
+        max = Expr.int_arg(args.size > 1 ? args[1] : (kw["maxsplit"] || 0))
+        out = []
+        pos = 0
+        re_scan(pat, s).each do |md|
+          break if max > 0 && out.size / (pat.data[:n] + 1) >= max
+          out.push(s[pos...md.begin(0)])
+          (1..pat.data[:n]).each { |g| out.push(md[g]) }
+          pos = md.end(0)
+        end
+        out.push(s[pos..] || "")
+        out
+      else
+        Expr.want_args(meth, args, 2, 3)
+        repl = args[0]
+        s = args[1]
+        raise ExprError, "TypeError: expected string, got #{Expr.type_name(s)}" unless s.is_a?(String)
+        count = Expr.int_arg(args.size > 2 ? args[2] : (kw["count"] || 0))
+        out = ""
+        pos = 0
+        n = 0
+        re_scan(pat, s).each do |md|
+          break if count > 0 && n >= count
+          r = if repl.is_a?(String)
+                re_expand(repl, md, pat)
+              else
+                Expr.to_str(Python.call_value(repl, [re_match(pat, md)], [], store))
+              end
+          out += s[pos...md.begin(0)] + r
+          pos = md.end(0)
+          n += 1
+        end
+        out += s[pos..] || ""
+        meth == "subn" ? [out, n] : out
+      end
+    end
+
+    # A sub() template: \1, \g<1>, \g<name> and the string escapes.
+    def self.re_expand(tpl, md, pat)
+      out = ""
+      i = 0
+      while i < tpl.size
+        c = tpl[i]
+        if c != "\\" || i + 1 >= tpl.size
+          out += c
+          i += 1
+          next
+        end
+        nx = tpl[i + 1]
+        if nx.match?(/\A\d\z/)
+          j = i + 2
+          j += 1 if (tpl[j] || "").match?(/\A\d\z/)
+          out += md[tpl[(i + 1)...j].to_i] || ""
+          i = j
+          next
+        elsif nx == "g" && (m = tpl[i..].match(/\A\\g<(\w+)>/))
+          g = m[1].match?(/\A\d+\z/) ? m[1].to_i : pat.data[:names][m[1]]
+          raise ExprError, "IndexError: unknown group name '#{m[1]}'" if g.nil?
+          out += md[g] || ""
+          i += m[0].size
+          next
+        end
+        esc = { "n" => "\n", "t" => "\t", "r" => "\r", "\\" => "\\", "a" => "\a", "f" => "\f", "v" => "\v" }[nx]
+        out += esc.nil? ? c + nx : esc
+        i += 2
+      end
+      out
+    end
+
+    def self.group_index(m, g)
+      d = m.data
+      k = if g.is_a?(String)
+            d[:pat].data[:names][g]
+          else
+            g.is_a?(Integer) && g >= 0 && g <= d[:pat].data[:n] ? g : nil
+          end
+      raise ExprError, "IndexError: no such group" if k.nil?
+      k
+    end
+
+    def self.match_method(m, meth, args)
+      md = m.data[:md]
+      case meth
+      when "group"
+        return md[0] if args.empty?
+        return md[group_index(m, args[0])] if args.size == 1
+        args.map { |g| md[group_index(m, g)] }
+      when "groups"
+        Expr.want_args(meth, args, 0, 1)
+        (1..m.data[:pat].data[:n]).map { |g| md[g].nil? ? args[0] : md[g] }
+      when "groupdict"
+        Expr.want_args(meth, args, 0, 1)
+        h = {}
+        m.data[:pat].data[:names].each { |k, g| h[k] = md[g].nil? ? args[0] : md[g] }
+        h
+      else
+        Expr.want_args(meth, args, 0, 1)
+        g = group_index(m, args.empty? ? 0 : args[0])
+        b = md[g].nil? ? -1 : md.begin(g)
+        e = md[g].nil? ? -1 : md.end(g)
+        { "start" => b, "end" => e, "span" => [b, e] }[meth]
+      end
+    end
+
+    # ---- datetime
+
+    # Days since 1970-01-01 of a proleptic Gregorian date, and back
+    # (Howard Hinnant's civil algorithms; every value fits 32 bits).
+    def self.days_of(y, m, d)
+      y -= 1 if m <= 2
+      era = (y >= 0 ? y : y - 399) / 400
+      yoe = y - era * 400
+      doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1
+      doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+      era * 146_097 + doe - 719_468
+    end
+
+    def self.civil(z)
+      z += 719_468
+      era = (z >= 0 ? z : z - 146_096) / 146_097
+      doe = z - era * 146_097
+      yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365
+      doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+      mp = (5 * doy + 2) / 153
+      d = doy - (153 * mp + 2) / 5 + 1
+      m = mp < 10 ? mp + 3 : mp - 9
+      [yoe + era * 400 + (m <= 2 ? 1 : 0), m, d]
+    end
+
+    def self.make_date(y, m, d)
+      [y, m, d].each { |v| raise ExprError, "TypeError: an integer is required (got #{Expr.type_name(v)})" unless v.is_a?(Integer) }
+      raise ExprError, "ValueError: month must be in 1..12" unless m >= 1 && m <= 12
+      raise ExprError, "ValueError: year #{y} is out of range" unless y >= 1 && y <= 9999
+      days = days_of(y, m, d)
+      raise ExprError, "ValueError: day is out of range for month" unless d >= 1 && civil(days) == [y, m, d]
+      days
+    end
+
+    def self.make_datetime(days, secs, us)
+      PyNative.new(:datetime, { days: days + secs / 86_400, secs: secs % 86_400, us: us })
+    end
+
+    # days, seconds and microseconds, normalized as Python's timedelta.
+    def self.make_delta(days, secs, us)
+      us = us.round
+      secs += us / 1_000_000
+      us %= 1_000_000
+      days += secs / 86_400
+      PyNative.new(:timedelta, { days: days, secs: secs % 86_400, us: us })
+    end
+
+    def self.datetime_call(fn, args, kw)
+      case fn
+      when "date"
+        Expr.want_args("datetime.date", args, 0, 3)
+        y, m, d = date_args(args, kw, %w[year month day])
+        PyNative.new(:date, { days: make_date(y, m, d) })
+      when "datetime"
+        Expr.want_args("datetime.datetime", args, 0, 7)
+        y, m, d, h, mi, s, us = date_args(args, kw, %w[year month day hour minute second microsecond])
+        h ||= 0
+        mi ||= 0
+        s ||= 0
+        us ||= 0
+        raise ExprError, "ValueError: time out of range" unless h >= 0 && h < 24 && mi >= 0 && mi < 60 && s >= 0 && s < 60 && us >= 0 && us < 1_000_000
+        make_datetime(make_date(y, m, d), h * 3600 + mi * 60 + s, us)
+      when "timedelta"
+        Expr.want_args("datetime.timedelta", args, 0, 7)
+        v = date_args(args, kw, %w[days seconds microseconds milliseconds minutes hours weeks]).map { |x| x.nil? ? 0 : Expr.num(x) }
+        days = v[0] + v[6] * 7
+        secs = v[1] + v[4] * 60 + v[5] * 3600
+        us = v[2] + v[3] * 1000
+        whole = days.floor
+        secs += (days - whole) * 86_400
+        days = whole
+        whole = secs.floor
+        us += (secs - whole) * 1_000_000
+        make_delta(days, whole, us)
+      else
+        Expr.want_args("datetime.#{fn}", args, 0, 0)
+        t = Time.now
+        days = days_of(t.year, t.month, t.day)
+        return PyNative.new(:date, { days: days }) if fn == "date.today"
+        make_datetime(days, t.hour * 3600 + t.min * 60 + t.sec, t.usec)
+      end
+    end
+
+    def self.date_args(args, kw, names)
+      out = []
+      names.each_with_index { |n, i| out.push(i < args.size ? args[i] : kw[n]) }
+      out
+    end
+
+    def self.pad2(v)
+      v.to_s.rjust(2, "0")
+    end
+
+    def self.isoformat(v, sep)
+      d = v.data
+      y, m, dd = civil(d[:days])
+      s = "#{y.to_s.rjust(4, '0')}-#{pad2(m)}-#{pad2(dd)}"
+      return s if v.kind == :date
+      s += "#{sep}#{pad2(d[:secs] / 3600)}:#{pad2(d[:secs] / 60 % 60)}:#{pad2(d[:secs] % 60)}"
+      d[:us] == 0 ? s : "#{s}.#{d[:us].to_s.rjust(6, '0')}"
+    end
+
+    def self.time_method(v, meth, args, kw)
+      d = v.data
+      case meth
+      when "total_seconds" then d[:days] * 86_400.0 + d[:secs] + d[:us] / 1_000_000.0
+      when "weekday" then (d[:days] + 3) % 7
+      when "isoweekday" then (d[:days] + 3) % 7 + 1
+      when "toordinal" then d[:days] + 719_163
+      when "isoformat"
+        Expr.want_args(meth, args, 0, 1)
+        isoformat(v, args.empty? ? (kw["sep"] || "T") : args[0])
+      when "strftime"
+        Expr.want_args(meth, args, 1, 1)
+        strftime(v, Expr.to_str(args[0]))
+      when "date" then PyNative.new(:date, { days: d[:days] })
+      when "timestamp"
+        raise UnsupportedCall, "call to datetime.timestamp() not supported (no time zone)"
+      else
+        y, m, dd = civil(d[:days])
+        y = kw["year"] if kw.key?("year")
+        m = kw["month"] if kw.key?("month")
+        dd = kw["day"] if kw.key?("day")
+        days = make_date(y, m, dd)
+        return PyNative.new(:date, { days: days }) if v.kind == :date
+        hms = [d[:secs] / 3600, d[:secs] / 60 % 60, d[:secs] % 60]
+        %w[hour minute second].each_with_index { |k, i| hms[i] = Expr.int_arg(kw[k]) if kw.key?(k) }
+        make_datetime(days, hms[0] * 3600 + hms[1] * 60 + hms[2], kw.key?("microsecond") ? Expr.int_arg(kw["microsecond"]) : d[:us])
+      end
+    end
+
+    # The codes games format dates with, in the C locale.
+    def self.strftime(v, fmt)
+      d = v.data
+      y, m, dd = civil(d[:days])
+      secs = v.kind == :datetime ? d[:secs] : 0
+      h = secs / 3600
+      wd = (d[:days] + 3) % 7
+      out = ""
+      i = 0
+      while i < fmt.size
+        c = fmt[i]
+        if c != "%" || i + 1 >= fmt.size
+          out += c
+          i += 1
+          next
+        end
+        code = fmt[i + 1]
+        out += case code
+               when "Y" then y.to_s
+               when "y" then pad2(y % 100)
+               when "m" then pad2(m)
+               when "d" then pad2(dd)
+               when "e" then dd.to_s.rjust(2, " ")
+               when "H" then pad2(h)
+               when "I" then pad2(h % 12 == 0 ? 12 : h % 12)
+               when "M" then pad2(secs / 60 % 60)
+               when "S" then pad2(secs % 60)
+               when "f" then (v.kind == :datetime ? d[:us] : 0).to_s.rjust(6, "0")
+               when "p" then h < 12 ? "AM" : "PM"
+               when "A" then DAY_NAMES[wd]
+               when "a" then DAY_NAMES[wd][0, 3]
+               when "B" then MONTH_NAMES[m - 1]
+               when "b", "h" then MONTH_NAMES[m - 1][0, 3]
+               when "j" then (d[:days] - days_of(y, 1, 1) + 1).to_s.rjust(3, "0")
+               when "w" then ((wd + 1) % 7).to_s
+               when "x" then strftime(v, "%m/%d/%y")
+               when "X" then strftime(v, "%H:%M:%S")
+               when "c" then strftime(v, "%a %b %e %H:%M:%S %Y")
+               when "%" then "%"
+               else
+                 $stderr.puts "[RENPY-PY] strftime %#{code}: not supported; kept as written"
+                 "%#{code}"
+               end
+        i += 2
+      end
+      out
+    end
+
+    # [days, seconds, microseconds] ordering key of a date or time value.
+    def self.time_key(v)
+      return nil unless %i[date datetime timedelta].include?(v.kind)
+      [v.data[:days], v.data[:secs] || 0, v.data[:us] || 0]
+    end
+
+    def self.native_cmp(a, b)
+      ka = time_key(a)
+      kb = time_key(b)
+      return (a.equal?(b) ? 0 : nil) if ka.nil? || kb.nil?
+      return nil unless a.kind == b.kind
+      ka <=> kb
+    end
+
+    def self.binop(op, a, b)
+      if a.is_a?(PyNative) && b.is_a?(PyNative) && b.kind == :timedelta && (op == "+" || op == "-")
+        bd = b.data
+        sign = op == "+" ? 1 : -1
+        case a.kind
+        when :date then return PyNative.new(:date, { days: a.data[:days] + sign * bd[:days] })
+        when :datetime
+          ad = a.data
+          us = ad[:us] + sign * bd[:us]
+          secs = ad[:secs] + sign * bd[:secs] + us / 1_000_000
+          return make_datetime(ad[:days] + sign * bd[:days], secs, us % 1_000_000)
+        when :timedelta
+          ad = a.data
+          return make_delta(ad[:days] + sign * bd[:days], ad[:secs] + sign * bd[:secs], ad[:us] + sign * bd[:us])
+        end
+      end
+      if op == "+" && b.is_a?(PyNative) && a.is_a?(PyNative) && a.kind == :timedelta && b.kind != :timedelta
+        return binop("+", b, a)
+      end
+      if op == "-" && a.is_a?(PyNative) && b.is_a?(PyNative) && a.kind == b.kind && (a.kind == :date || a.kind == :datetime)
+        ad = a.data
+        bd = b.data
+        return make_delta(ad[:days] - bd[:days], (ad[:secs] || 0) - (bd[:secs] || 0), (ad[:us] || 0) - (bd[:us] || 0))
+      end
+      if op == "*" && a.is_a?(PyNative) && a.kind == :timedelta && b.is_a?(Integer)
+        ad = a.data
+        return make_delta(ad[:days] * b, ad[:secs] * b, ad[:us] * b)
+      end
+      return binop(op, b, a) if op == "*" && a.is_a?(Integer) && b.is_a?(PyNative)
+      raise ExprError, "TypeError: unsupported operand type(s) for #{op}: '#{Expr.type_name(a)}' and '#{Expr.type_name(b)}'"
+    end
+
+    # ---- os
+
+    def self.os_call(fn, args)
+      if fn == "getenv"
+        Expr.want_args("os.getenv", args, 1, 2)
+        return args[1]
+      end
+      if fn == "path.join"
+        out = ""
+        args.each do |a|
+          a = Expr.to_str(a)
+          out = if a.start_with?("/") || out.empty? then a
+                elsif out.end_with?("/") then out + a
+                else "#{out}/#{a}"
+                end
+        end
+        return out
+      end
+      Expr.want_args("os.#{fn}", args, 1, 1)
+      p = args[0]
+      raise ExprError, "TypeError: expected str, not #{Expr.type_name(p)}" unless p.is_a?(String)
+      slash = p.rindex("/")
+      head = slash.nil? ? "" : p[0...slash]
+      head = "/" if head.empty? && !slash.nil?
+      tail = slash.nil? ? p : p[(slash + 1)..]
+      case fn
+      when "path.basename" then tail
+      when "path.dirname" then head
+      when "path.split" then [head, tail]
+      when "path.splitext"
+        dot = tail.rindex(".")
+        dot.nil? || tail[0, dot].delete(".").empty? ? [p, ""] : [p[0, p.size - tail.size + dot], tail[dot..]]
+      when "path.normpath" then normpath(p)
+      else game_file?(p, fn)
+      end
+    end
+
+    def self.normpath(p)
+      parts = []
+      p.split("/").each do |s|
+        next if s.empty? || s == "."
+        if s == ".." && !parts.empty? && parts[-1] != ".."
+          parts.pop
+        else
+          parts.push(s)
+        end
+      end
+      out = (p.start_with?("/") ? "/" : "") + parts.join("/")
+      out.empty? ? "." : out
+    end
+
+    # exists/isfile/isdir: a path under the base directory, on disk or in an
+    # archive; any other path is refused, logged.
+    def self.game_file?(p, fn)
+      if @project.nil?
+        $stderr.puts "[RENPY-PY] os.#{fn}(#{Expr.repr(p)}): no game loaded; False"
+        return false
+      end
+      base = @project.dir
+      rel = if p.start_with?("#{base}/") then p[(base.size + 1)..]
+            elsif !p.start_with?("/") then p
+            end
+      if rel.nil?
+        $stderr.puts "[RENPY-PY] os.#{fn}(#{Expr.repr(p)}): outside the game; False"
+        return false
+      end
+      rel = normpath(rel)
+      full = "#{base}/#{rel}"
+      return true if fn != "path.isfile" && File.directory?(full)
+      return true if fn != "path.isdir" && File.exist?(full) && !File.directory?(full)
+      # Archive members are named from the base or the game directory.
+      names = rel.start_with?("game/") ? [rel, rel[5..]] : [rel]
+      @project.archives.each_value do |a|
+        names.each do |n|
+          return true if fn != "path.isdir" && a.exist?(n)
+          return true if fn != "path.isfile" && a.entries.keys.any? { |k| k.start_with?("#{n}/") }
+        end
+      end
+      false
+    end
+
+    # ---- Ren'Py displayables and values
+
+    def self.renpy_call(name, args, kw, store)
+      case name
+      when "renpy.IgnoreEvent" then Python.instantiate(ignore_event, args, [], store)
+      when "renpy.Render"
+        Expr.want_args(name, args, 2, 2)
+        PyNative.new(:render, { w: Expr.num(args[0]), h: Expr.num(args[1]), blits: [], fill: nil, image: nil })
+      when "renpy.render"
+        Expr.want_args(name, args, 3, 5)
+        render(args[0], args[1], args[2], args.size > 3 ? args[3] : 0.0, store)
+      when "renpy.redraw"
+        @redraw = true
+        nil
+      when "renpy.timeout"
+        @timeout = true
+        nil
+      else
+        @restart = true
+        nil
+      end
+    end
+
+    def self.solid(args, kw)
+      Expr.want_args("Solid", args, 1, 1)
+      w = kw["xsize"]
+      h = kw["ysize"]
+      w, h = kw["xysize"] if kw["xysize"].is_a?(Array)
+      kw.each_key { |k| $stderr.puts "[RENPY-PY] Solid #{k}=: not applied" unless %w[xsize ysize xysize].include?(k) }
+      PyNative.new(:solid, { color: Expr.to_str(args[0]), w: w, h: h })
+    end
+
+    def self.adjustment(kw)
+      d = { "range" => 1, "value" => 0, "step" => nil, "page" => nil, "changed" => nil }
+      kw.each do |k, v|
+        raise ExprError, "ui.adjustment() got an unexpected keyword argument '#{k}'" unless d.key?(k) || k == "adjustable"
+        d[k] = v
+      end
+      PyNative.new(:adjustment, d)
+    end
+
+    # renpy.render(d, w, h, st, at): a Render of a Solid, an image name or a
+    # displayable object (its own render()).
+    def self.render(d, w, h, st, store)
+      if d.is_a?(PyNative) && d.kind == :solid
+        dd = d.data
+        return PyNative.new(:render, { w: dd[:w] || w, h: dd[:h] || h, blits: [], fill: dd[:color], image: nil })
+      end
+      return PyNative.new(:render, { w: 0, h: 0, blits: [], fill: nil, image: d }) if d.is_a?(String)
+      return d if d.is_a?(PyNative) && d.kind == :render
+      unless subclass?(d, "renpy.Displayable")
+        raise UnsupportedCall, "renpy.render of #{Expr.type_name(d)} not supported"
+      end
+      r = Python.call_value(Python.getattr(d, "render"), [w, h, st, st], [], store)
+      raise ExprError, "#{d.cls.name}.render returned #{Expr.type_name(r)}, not a Render" unless r.is_a?(PyNative) && r.kind == :render
+      r
+    end
+
+    def self.render_method(r, meth, args)
+      d = r.data
+      case meth
+      when "blit", "subpixel_blit"
+        Expr.want_args(meth, args, 2, 4)
+        src = args[0]
+        pos = args[1]
+        raise ExprError, "TypeError: blit needs a Render" unless src.is_a?(PyNative) && src.kind == :render
+        raise ExprError, "TypeError: blit position must be (x, y)" unless pos.is_a?(Array) && pos.size == 2
+        d[:blits].push([src, Expr.num(pos[0]).round, Expr.num(pos[1]).round])
+        nil
+      when "fill"
+        Expr.want_args(meth, args, 1, 1)
+        d[:fill] = Expr.to_str(args[0])
+        nil
+      when "get_size" then [d[:w], d[:h]]
+      else raise UnsupportedCall, "call to Render.#{meth}() not supported"
+      end
+    end
+
+    # A Python call from a screen (an action, a displayable's render or
+    # event): no block waits there, so it runs under a task whose hook only
+    # serves calls that return at once. [ok, value]; renpy.IgnoreEvent is ok
+    # with :ignore; a failure is logged.
+    def self.screen_call(fn, args, store, what)
+      task = PyTask.new([], store, lambda { |text, scope| @hook.nil? ? nil : @hook.call(text, scope) })
+      outer = Python.state
+      Python.restore_state([nil, nil, nil, nil, task])
+      begin
+        [true, Python.call_value(fn, args, [], store)]
+      rescue PyException => e
+        return [true, :ignore] if e.names.include?("renpy.IgnoreEvent")
+        $stderr.puts "[RENPY-PY] #{what}: #{e.message}"
+        [false, nil]
+      rescue ExprError, TypeError, ArgumentError, NoMethodError, RangeError => e
+        $stderr.puts "[RENPY-PY] #{what}: #{e.message}"
+        [false, nil]
+      ensure
+        Python.restore_state(outer)
+      end
+    end
+
+    # The Action object an action source names: `MyAction(args)` with
+    # MyAction a class with __call__, or a name holding a callable object.
+    def self.action_object(name, args, scope)
+      found, f = Expr.resolve(name, scope)
+      return nil unless found
+      if args.nil?
+        return f.is_a?(PyInstance) && Python.callable?(f) ? f : nil
+      end
+      return nil unless f.is_a?(PyClass) && f.find("__call__")[0]
+      obj = Expr.value("#{name}(#{args.join(', ')})", scope)
+      obj.is_a?(PyInstance) ? obj : nil
+    end
+
+    def self.action_objects(src, scope)
+      out = []
+      Renpy.screen_actions(src).each do |name, args|
+        obj = action_object(name, args, scope)
+        return nil if obj.nil?
+        out.push(obj)
+      end
+      out
+    end
+
+    def self.ask(obj, meth, scope)
+      ok, v = screen_call(Python.getattr(obj, meth), [], scope, "#{obj.cls.name}.#{meth}")
+      ok ? Expr.truthy?(v) : nil
+    end
+
+    # A button whose actions are all Python objects can run when each one's
+    # get_sensitive() says so.
+    def self.action_live?(src, scope)
+      objs = scope.nil? ? nil : action_objects(src, scope)
+      !objs.nil? && !objs.empty? && objs.all? { |o| ask(o, "get_sensitive", scope) }
+    end
+
+    def self.action_selected?(src, scope)
+      objs = scope.nil? ? nil : action_objects(src, scope)
+      !objs.nil? && !objs.empty? && objs.all? { |o| ask(o, "get_selected", scope) }
+    end
+
+    # Runs one action if it is a Python object: nil when it is not, else
+    # [:done] or [:return, value] (a non-None result ends the interaction).
+    def self.run_action(name, args, scope)
+      obj = action_object(name, args, scope)
+      return nil if obj.nil?
+      ok, v = screen_call(obj, [], scope, "#{obj.cls.name}()")
+      ok && !v.nil? ? [:return, v] : [:done]
+    end
+
+    # What `add src` shows when it is a displayable object or a Solid; nil
+    # for an image name.
+    def self.displayable_of(src, scope)
+      s = src.to_s.strip
+      name = s[/\A[A-Za-z_][\w.]*/]
+      return nil if name.nil?
+      found, f = Expr.resolve(name, scope)
+      return nil unless found || name == "Solid"
+      return nil if found && !(f.is_a?(PyClass) || f.is_a?(PyInstance))
+      v = Expr.value(s, scope)
+      return v if subclass?(v, "renpy.Displayable") || (v.is_a?(PyNative) && v.kind == :solid)
+      nil
+    end
+
+    def self.displayable_box(d, scope, props, aw, ah)
+      w = aw
+      h = ah
+      if d.is_a?(PyNative)
+        w = d.data[:w] || aw
+        h = d.data[:h] || ah
+      end
+      ScreenBox.new(w, h, [ScreenItem.new(:cdd, 0, 0, w, h, nil, nil, scope, props, nil, nil, { cdd: d }, nil)])
+    end
+
+    # A bar value object's ui.adjustment (get_adjustment()) into spec; false
+    # when src is not one.
+    def self.bar_value(spec, src, scope)
+      return false if src.nil?
+      name = src.to_s.strip[/\A[A-Za-z_][\w.]*/]
+      found, f = name.nil? ? [false, nil] : Expr.resolve(name, scope)
+      return false unless found && (f.is_a?(PyClass) || f.is_a?(PyInstance))
+      obj = Expr.value(src, scope)
+      return false unless subclass?(obj, "BarValue")
+      ok, adj = screen_call(Python.getattr(obj, "get_adjustment"), [], scope, "#{obj.cls.name}.get_adjustment")
+      return true unless ok
+      unless adj.is_a?(PyNative) && adj.kind == :adjustment
+        $stderr.puts "[RENPY-SCREEN] bar value #{src}: get_adjustment gave #{Expr.type_name(adj)}; drawn empty"
+        return true
+      end
+      spec[:value] = adj.data["value"]
+      spec[:range] = adj.data["range"]
+      true
+    end
+
+    # An input value object: [:py, object], else nil.
+    def self.input_value(src, scope)
+      name = src.to_s.strip[/\A[A-Za-z_][\w.]*/]
+      found, f = name.nil? ? [false, nil] : Expr.resolve(name, scope)
+      return nil unless found && (f.is_a?(PyClass) || f.is_a?(PyInstance))
+      obj = Expr.value(src, scope)
+      subclass?(obj, "InputValue") ? [:py, obj] : nil
+    end
+
+    def self.input_get(obj, scope)
+      ok, v = screen_call(Python.getattr(obj, "get_text"), [], scope, "#{obj.cls.name}.get_text")
+      ok ? v : nil
+    end
+
+    def self.input_set(obj, text, scope)
+      screen_call(Python.getattr(obj, "set_text"), [text], scope, "#{obj.cls.name}.set_text")
+    end
+
+    # An input value's attribute (default, returnable), Ren'Py's class
+    # defaults when the object has none.
+    def self.input_flag(obj, attr, default)
+      v = Python.getattr(obj, attr)
+      Expr.truthy?(v)
+    rescue ExprError
+      default
+    end
+
+    def self.take_redraw
+      r = @redraw
+      @redraw = false
+      r
+    end
+
+    def self.take_timeout
+      r = @timeout
+      @timeout = false
+      r
+    end
+
+    def self.take_restart
+      r = @restart
+      @restart = false
+      r
+    end
+  end
+end
+
+class RenpyVN
+  class ScreenView
+    def cdd?
+      !@items.nil? && @items.any? { |it| it.kind == :cdd && !it.extra[:cdd].is_a?(Renpy::PyNative) }
+    end
+
+    private
+
+    # A frame of the displayable objects shown: pointer moves and clicks
+    # (and a renpy.timeout) go to event(); a non-None result comes back as
+    # a Return item. renpy.redraw draws again, restart_interaction re-lays.
+    def step_cdds
+      return nil if @items.nil?
+      items = @items.select { |it| it.kind == :cdd && !it.extra[:cdd].is_a?(Renpy::PyNative) }
+      return nil if items.empty?
+      @cdd_frames = (@cdd_frames || 0) + 1
+      st = @cdd_frames * Renpy::ATL::FRAME
+      evs = []
+      evs.push({ "type" => Renpy::PyLib::PYGAME["MOUSEMOTION"] }) if Pointer.moved?
+      evs.push({ "type" => Renpy::PyLib::PYGAME["MOUSEBUTTONDOWN"], "button" => 1 }) if Pointer.click?
+      evs.push({ "type" => Renpy::PyLib::TIMEEVENT }) if Renpy::PyLib.take_timeout
+      ended = nil
+      items.each do |it|
+        obj = it.extra[:cdd]
+        evs.each do |e|
+          next unless ended.nil?
+          x = Pointer.x - it.x
+          y = Pointer.y - it.y
+          e["pos"] = [x, y]
+          ev = Renpy::PyNative.new(:event, e)
+          ok, r = Renpy::PyLib.screen_call(Renpy::Python.getattr(obj, "event"), [ev, x, y, st], it.scope,
+                                           "#{obj.cls.name}.event")
+          ended = r if ok && !r.nil? && r != :ignore
+        end
+      end
+      unless ended.nil?
+        $stderr.puts "[RENPY-SCREEN] #{@name}: displayable returned #{Renpy::Expr.repr(ended)}"
+        return Renpy::ScreenItem.new(:cdd, 0, 0, 0, 0, nil, "Return(_renpy_cdd_value)",
+                                     { "_renpy_cdd_value" => ended }, {}, nil)
+      end
+      if Renpy::PyLib.take_restart
+        refresh(@store)
+      elsif Renpy::PyLib.take_redraw || !evs.empty?
+        draw
+      end
+      nil
+    end
+
+    def draw_cdd(c, it, x, y)
+      d = it.extra[:cdd]
+      st = (@cdd_frames || 0) * Renpy::ATL::FRAME
+      @cdd_off = {} if @cdd_off.nil?
+      return if @cdd_off[d.object_id]
+      r = nil
+      if d.is_a?(Renpy::PyNative)
+        r = Renpy::PyLib.render(d, it.w, it.h, st, it.scope)
+      else
+        ok, r = Renpy::PyLib.screen_call(Renpy::Python.getattr(d, "render"), [it.w, it.h, st, st], it.scope,
+                                         "#{d.cls.name}.render")
+        unless ok && r.is_a?(Renpy::PyNative) && r.kind == :render
+          note("#{d.cls.name}: render failed; not drawn") if ok
+          @cdd_off[d.object_id] = true
+          return
+        end
+      end
+      paint_render(c, r, x, y)
+    end
+
+    def paint_render(c, r, x, y)
+      d = r.data
+      unless d[:fill].nil?
+        rgba = Renpy.style_rgba(d[:fill])
+        c.fill_rect(x, y, d[:w].round, d[:h].round, RGSS::Color.new(rgba[0], rgba[1], rgba[2], rgba[3])) unless rgba.nil?
+      end
+      unless d[:image].nil?
+        b = image(d[:image])
+        c.blt(x, y, b, RGSS::Rect.new(0, 0, b.width, b.height)) unless b.nil?
+      end
+      d[:blits].each { |src, bx, by| paint_render(c, src, x + bx, y + by) }
+    end
+  end
+
+  class PlayScene
+    private
+
+    # A Python Action object's run (Renpy::PyLib.run_action): [handled,
+    # ending], ending :return when its result ends a called screen.
+    def run_py_action(name, args, scope)
+      r = Renpy::PyLib.run_action(name, args, scope)
+      return [false, nil] if r.nil?
+      return [true, nil] if r[0] == :done
+      @store["_return"] = r[1]
+      @constants.delete("_return")
+      [true, :return]
+    end
+  end
+end

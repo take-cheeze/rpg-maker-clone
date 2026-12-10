@@ -778,6 +778,8 @@ module Renpy
   def self.screen_field_bar: (untyped, untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.screen_for: (untyped, untyped, untyped, untyped) -> untyped
   def self.screen_group_w: (untyped, untyped, untyped, untyped) -> untyped
+  def self.screen_hot_item: (untyped, untyped, untyped, untyped) -> untyped
+  def self.screen_imagemap_images: (untyped, untyped, untyped) -> untyped
   def self.screen_input_box: (untyped, untyped, untyped) -> untyped
   def self.screen_int: (untyped, untyped) -> untyped
   def self.screen_label_box: (untyped, untyped, untyped, untyped, untyped) -> untyped
@@ -785,9 +787,11 @@ module Renpy
   def self.screen_lay_button: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.screen_lay_frame: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.screen_lay_grid: (untyped, untyped, untyped, untyped, untyped, ?untyped) -> untyped
+  def self.screen_lay_imagemap: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.screen_lay_side: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.screen_lay_viewport: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.screen_layout: (untyped, untyped, untyped, untyped, untyped) -> untyped
+  def self.screen_map_pick: (untyped, untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.screen_measure: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.screen_note: (untyped, untyped) -> untyped
   def self.screen_padding: (untyped, untyped, untyped) -> untyped
@@ -840,6 +844,7 @@ module Renpy
   def self.style_unknown: (untyped) -> untyped
   def self.substitute: (untyped, untyped, untyped, untyped, ?untyped) -> untyped
   def self.tag_of: (untyped) -> untyped
+  def self.text_gap: (untyped, untyped) -> untyped
   def self.text_stages: (untyped) -> untyped
   def self.title_music: (untyped) -> untyped
   def self.title_store: (untyped) -> untyped
@@ -884,29 +889,44 @@ class Renpy::ATL
   def child_size: () -> untyped
   def crop_px: (untyped) -> untyped
   def done?: () -> untyped
+  def event: (untyped) -> untyped
   def extent: (untyped, untyped) -> untyped
   def finish: () -> untyped
-  def initialize: (untyped, untyped, untyped, untyped, untyped, untyped, ?untyped) -> untyped
-  def next_step: () -> untyped
+  def hiding?: () -> untyped
+  def initialize: (untyped, untyped, untyped, untyped, untyped, untyped, ?untyped, ?untyped) -> untyped
+  def lerp_crop: (untyped, untyped) -> untyped
+  def next_step: (untyped) -> untyped
   def note_set: (untyped, untyped) -> untyped
   def placed: (untyped, untyped) -> untyped
   def placement: () -> untyped
   def resolve: (untyped, untyped) -> untyped
+  def run: (untyped, untyped, untyped) -> untyped
+  def run_on: (untyped, untyped, untyped) -> untyped
+  def run_subs: (untyped, untyped) -> untyped
   def sprite: () -> untyped
+  def start_interp: (untyped, untyped) -> untyped
   def take_child: () -> untyped
-  def timed?: (untyped, untyped) -> untyped
   def xy: (untyped) -> untyped
   def zoom: () -> untyped
   def self.bind: (untyped, untyped, untyped, untyped) -> untyped
   def self.bind_value: (untyped, untyped) -> untyped
   def self.expand: (untyped, untyped, ?untyped) -> untyped
+  def self.first_child: (untyped) -> untyped
+  def self.handler_for: (untyped, untyped) -> untyped
   def self.in_box: (untyped, untyped) -> untyped
-  def self.inline_block?: (untyped) -> untyped
+  def self.map_bodies: (untyped) -> untyped
   def self.number: (untyped) -> untyped
+  def self.opener: (untyped) -> untyped
   def self.parse: (untyped, ?untyped) -> untyped
   def self.parse_block: (untyped, untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.parse_line: (untyped, ?untyped) -> untyped
+  def self.pick: (untyped) -> untyped
   def self.props: (untyped, ?untyped) -> untyped
+  def self.random: () -> untyped
+  def self.resting: (untyped) -> untyped
+  def self.seed: (untyped) -> untyped
+  def self.thread: () -> untyped
+  def self.timed?: (untyped) -> untyped
   def self.tokens: (untyped) -> untyped
   def self.value: (untyped, untyped) -> untyped
   def self.warp: (untyped, untyped) -> untyped
@@ -1136,6 +1156,11 @@ class Renpy::GenThrow
   def initialize: (untyped) -> untyped
 end
 # bc2cpp-native: base_renpy
+class Renpy::NativeAction
+  def src: () -> untyped
+  def initialize: (untyped) -> untyped
+end
+# bc2cpp-native: base_renpy
 class Renpy::NativeEngine
   def py: () -> untyped
   def store: () -> untyped
@@ -1146,7 +1171,11 @@ class Renpy::NativeEngine
   def initialize: (untyped, ?untyped) -> untyped
   def pull: (untyped) -> untyped
   def push: () -> untyped
+  def ruby_call: (untyped, untyped, untyped) -> untyped
   def setattr: (untyped, untyped, untyped) -> untyped
+  def sync: (untyped) -> untyped
+  def self.arg_repr: (untyped) -> untyped
+  def self.arg_src: (untyped, untyped) -> untyped
   def self.available?: () -> untyped
   def self.source: (untyped) -> untyped
 end
@@ -1291,6 +1320,72 @@ class Renpy::PyIter
   def rest: () -> untyped
 end
 # bc2cpp-native: base_renpy
+module Renpy::PyLib
+  def self.action_live?: (untyped, untyped) -> untyped
+  def self.action_object: (untyped, untyped, untyped) -> untyped
+  def self.action_objects: (untyped, untyped) -> untyped
+  def self.action_selected?: (untyped, untyped) -> untyped
+  def self.adjustment: (untyped) -> untyped
+  def self.ask: (untyped, untyped, untyped) -> untyped
+  def self.bar_value: (untyped, untyped, untyped) -> untyped
+  def self.base_class: (untyped) -> untyped
+  def self.base_method: (untyped) -> untyped
+  def self.bind_scene: (untyped, untyped) -> untyped
+  def self.binop: (untyped, untyped, untyped) -> untyped
+  def self.call: (untyped, untyped, untyped, untyped) -> untyped
+  def self.call?: (untyped) -> untyped
+  def self.civil: (untyped) -> untyped
+  def self.compile: (untyped, untyped) -> untyped
+  def self.date_args: (untyped, untyped, untyped) -> untyped
+  def self.datetime_call: (untyped, untyped, untyped) -> untyped
+  def self.days_of: (untyped, untyped, untyped) -> untyped
+  def self.displayable_box: (untyped, untyped, untyped, untyped, untyped) -> untyped
+  def self.displayable_of: (untyped, untyped) -> untyped
+  def self.game_dir: () -> untyped
+  def self.game_file?: (untyped, untyped) -> untyped
+  def self.getattr: (untyped, untyped) -> untyped
+  def self.group_index: (untyped, untyped) -> untyped
+  def self.ignore_event: () -> untyped
+  def self.input_flag: (untyped, untyped, untyped) -> untyped
+  def self.input_get: (untyped, untyped) -> untyped
+  def self.input_set: (untyped, untyped, untyped) -> untyped
+  def self.input_value: (untyped, untyped) -> untyped
+  def self.isoformat: (untyped, untyped) -> untyped
+  def self.lookup: (untyped, untyped) -> untyped
+  def self.make_date: (untyped, untyped, untyped) -> untyped
+  def self.make_datetime: (untyped, untyped, untyped) -> untyped
+  def self.make_delta: (untyped, untyped, untyped) -> untyped
+  def self.match_method: (untyped, untyped, untyped) -> untyped
+  def self.native_call: (untyped, untyped, untyped, untyped) -> untyped
+  def self.native_cmp: (untyped, untyped) -> untyped
+  def self.native_repr: (untyped) -> untyped
+  def self.native_str: (untyped) -> untyped
+  def self.normpath: (untyped) -> untyped
+  def self.os_call: (untyped, untyped) -> untyped
+  def self.pad2: (untyped) -> untyped
+  def self.pattern_method: (untyped, untyped, untyped, untyped, untyped) -> untyped
+  def self.re_call: (untyped, untyped, untyped, untyped) -> untyped
+  def self.re_expand: (untyped, untyped, untyped) -> untyped
+  def self.re_match: (untyped, untyped) -> untyped
+  def self.re_scan: (untyped, untyped) -> untyped
+  def self.re_translate: (untyped, untyped) -> untyped
+  def self.render: (untyped, untyped, untyped, untyped, untyped) -> untyped
+  def self.render_method: (untyped, untyped, untyped) -> untyped
+  def self.renpy_call: (untyped, untyped, untyped, untyped) -> untyped
+  def self.run_action: (untyped, untyped, untyped) -> untyped
+  def self.screen_call: (untyped, untyped, untyped, untyped) -> untyped
+  def self.setattr: (untyped, untyped, untyped) -> untyped
+  def self.solid: (untyped, untyped) -> untyped
+  def self.strftime: (untyped, untyped) -> untyped
+  def self.subclass?: (untyped, untyped) -> untyped
+  def self.take_redraw: () -> untyped
+  def self.take_restart: () -> untyped
+  def self.take_timeout: () -> untyped
+  def self.time_key: (untyped) -> untyped
+  def self.time_method: (untyped, untyped, untyped, untyped) -> untyped
+  def self.type_name: (untyped) -> untyped
+end
+# bc2cpp-native: base_renpy
 class Renpy::PyMethod
   def recv: () -> untyped
   def fn: () -> untyped
@@ -1300,6 +1395,17 @@ end
 class Renpy::PyModule
   def name: () -> untyped
   def initialize: (untyped) -> untyped
+end
+# bc2cpp-native: base_renpy
+class Renpy::PyNative
+  def kind: () -> untyped
+  def data: () -> untyped
+  def <=>: (untyped) -> untyped
+  def ==: (untyped) -> untyped
+  def eql?: (untyped) -> untyped
+  def hash: () -> untyped
+  def initialize: (untyped, untyped) -> untyped
+  def to_s: () -> untyped
 end
 # bc2cpp-native: base_renpy
 class Renpy::PyObject
@@ -1673,6 +1779,7 @@ class RenpyVN::PlayScene
   def draw_side: (untyped) -> untyped
   def draw_text_input: () -> untyped
   def draw_transition: () -> untyped
+  def drop_hiding: (?untyped) -> untyped
   def drop_python: (untyped) -> untyped
   def emphasize_follow: () -> untyped
   def end_say_attrs: () -> untyped
@@ -1695,6 +1802,7 @@ class RenpyVN::PlayScene
   def history_avail: () -> untyped
   def history_last_top: () -> untyped
   def history_layout: (untyped, untyped) -> untyped
+  def hold_for_hide: (untyped, untyped, untyped) -> untyped
   def holds?: (untyped) -> untyped
   def image_bitmap: (untyped, untyped) -> untyped
   def image_names: () -> untyped
@@ -1730,6 +1838,7 @@ class RenpyVN::PlayScene
   def motion_what: (untyped) -> untyped
   def move_ends: (untyped) -> untyped
   def music_state: () -> untyped
+  def native_py_assigned: (untyped) -> untyped
   def native_py_call: (untyped, untyped, untyped) -> untyped
   def native_py_say: (untyped, untyped, untyped) -> untyped
   def native_py_task: (untyped, untyped) -> untyped
@@ -1737,6 +1846,7 @@ class RenpyVN::PlayScene
   def next_pc: (untyped) -> untyped
   def next_phase: (untyped) -> untyped
   def next_stage: () -> untyped
+  def note_replaced: (untyped, untyped, untyped) -> untyped
   def note_shown: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def note_turned: (untyped, untyped, untyped) -> untyped
   def nowait_due?: () -> untyped
@@ -1766,7 +1876,7 @@ class RenpyVN::PlayScene
   def plan_moves: (untyped, untyped, untyped) -> untyped
   def play_voice: (untyped, untyped) -> untyped
   def pointer_choice: () -> untyped
-  def position_sprite: (untyped, untyped, ?untyped) -> untyped
+  def position_sprite: (untyped, untyped, ?untyped, ?untyped) -> untyped
   def pref_assigned: (untyped) -> untyped
   def probe_drive: () -> untyped
   def put_layers: () -> untyped
@@ -1819,6 +1929,7 @@ class RenpyVN::PlayScene
   def run_pause: (untyped, untyped, ?untyped, ?untyped) -> untyped
   def run_phase: (untyped) -> untyped
   def run_pref_volume_call: (untyped, ?untyped) -> untyped
+  def run_py_action: (untyped, untyped, untyped) -> untyped
   def run_python: (untyped) -> untyped
   def run_screen_action: (untyped, untyped, untyped, untyped) -> untyped
   def run_screen_event: (untyped, untyped) -> untyped
@@ -1827,6 +1938,7 @@ class RenpyVN::PlayScene
   def run_transition_call: (untyped) -> untyped
   def run_voice: (untyped) -> untyped
   def run_voice_action: (untyped, untyped, untyped) -> untyped
+  def run_width: (untyped, untyped, untyped) -> untyped
   def same_music?: (untyped, untyped) -> untyped
   def save_shown: (untyped) -> untyped
   def save_state: (?untyped) -> untyped
@@ -1895,6 +2007,7 @@ class RenpyVN::PlayScene
   def text_segs: (untyped) -> untyped
   def tick_anims: () -> untyped
   def tick_audio: () -> untyped
+  def tick_hiding: () -> untyped
   def tick_reveal: () -> untyped
   def tick_screens: () -> untyped
   def tick_voice: () -> untyped
@@ -1981,6 +2094,7 @@ class RenpyVN::ScreenView
   def bar_step: (untyped, ?untyped) -> untyped
   def blink_caret: () -> untyped
   def caret_keys: (untyped) -> untyped
+  def cdd?: () -> untyped
   def checked?: (untyped) -> untyped
   def container?: (untyped) -> untyped
   def dispose: () -> untyped
@@ -1988,7 +2102,11 @@ class RenpyVN::ScreenView
   def draw_background: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def draw_bar: (untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
   def draw_caret: (untyped, untyped, untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
+  def draw_cdd: (untyped, untyped, untyped, untyped) -> untyped
+  def draw_crop: (untyped, untyped, untyped, untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
   def draw_element: (untyped, untyped, untyped, untyped, untyped) -> untyped
+  def draw_hotbar: (untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
+  def draw_hotspot: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def draw_item: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def draw_shown: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def draw_text_line: (untyped, untyped, untyped, untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
@@ -2001,6 +2119,7 @@ class RenpyVN::ScreenView
   def follow_selection: () -> untyped
   def held?: (untyped) -> untyped
   def image: (untyped) -> untyped
+  def image_known?: (untyped) -> untyped
   def image_size: (untyped) -> untyped
   def initialize: (untyped, untyped, untyped, untyped, ?untyped, ?untyped) -> untyped
   def input_set: (untyped, untyped) -> untyped
@@ -2015,6 +2134,7 @@ class RenpyVN::ScreenView
   def on_items: (untyped) -> untyped
   def outline: (untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
   def paint_prop: (untyped, untyped, untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
+  def paint_render: (untyped, untyped, untyped, untyped) -> untyped
   def plain: (untyped) -> untyped
   def pointer_update: (untyped) -> untyped
   def py_roots: () -> untyped
@@ -2026,6 +2146,7 @@ class RenpyVN::ScreenView
   def select_action: (untyped) -> untyped
   def shown_rect: (untyped) -> untyped
   def step_anims: () -> untyped
+  def step_cdds: () -> untyped
   def stop_at_pointer: () -> untyped
   def text_color: (untyped) -> untyped
   def text_look: (untyped, untyped) -> untyped
@@ -2469,7 +2590,7 @@ class RGSS::HashArchive
 end
 # bc2cpp-native: base_rgss
 module RGSS::Input
-  def self._text_host!: () -> untyped
+  def self._text_host: (untyped) -> untyped
   def self._text_push: (untyped) -> untyped
   def self._wheel_push: (untyped) -> untyped
   def self.dir4: () -> untyped

@@ -2025,8 +2025,9 @@ module RGSS
       @text_host
     end
 
-    def self._text_host!
-      @text_host = true
+    # Called once by a backend that delivers typed text (input_bridge.cxx).
+    def self._text_host(on)
+      @text_host = on
     end
 
     # Wheel clicks since the last update, up positive; 0 without a wheel.
