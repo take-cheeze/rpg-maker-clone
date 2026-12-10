@@ -57,7 +57,8 @@ function(rpg2k_add_mruby)
       ${ARG_REPO_ROOT}/${g}/src/*.cpp
       ${ARG_REPO_ROOT}/${g}/src/*.h
       ${ARG_REPO_ROOT}/${g}/src/*.hpp
-      ${ARG_REPO_ROOT}/${g}/src/*.hxx)
+      ${ARG_REPO_ROOT}/${g}/src/*.hxx
+      ${ARG_REPO_ROOT}/${g}/native/*.cxx)
     file(GLOB_RECURSE rb CONFIGURE_DEPENDS ${ARG_REPO_ROOT}/${g}/mrblib/*.rb)
     list(APPEND mrb_files ${src} ${rb} ${ARG_REPO_ROOT}/${g}/mrbgem.rake)
   endforeach()

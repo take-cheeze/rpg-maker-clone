@@ -1180,9 +1180,13 @@ class RenpyVN
     # waits pauses the block in @py_task for step to resume. True while it
     # waits.
     def run_block_lines(lines)
-      @py_task = Renpy::PyTask.new(lines, @store, lambda { |text, scope| python_hook(text, scope) },
-                                   lambda { |prompt, entry, pw, wn| open_text_input(prompt, entry, pw, wn) },
-                                   lambda { |ch, args, kw, scope| character_call(ch, args, kw, scope) }, @py_heap)
+      ruby_task = lambda do
+        Renpy::PyTask.new(lines, @store, lambda { |text, scope| python_hook(text, scope) },
+                          lambda { |prompt, entry, pw, wn| open_text_input(prompt, entry, pw, wn) },
+                          lambda { |ch, args, kw, scope| character_call(ch, args, kw, scope) }, @py_heap)
+      end
+      # native_py.rb: the nfcast-py engine when built and switched on.
+      @py_task = native_py_task(lines, ruby_task) || ruby_task.call
       @py_result = nil
       resume_python
     end
