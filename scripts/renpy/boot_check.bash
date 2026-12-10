@@ -97,6 +97,9 @@ elif [ "$MODE" = "choice" ]; then
   # nfcast-py, whose logs differ from the Ruby interpreter's checked below.
   if [ "${RENPY_NATIVE_PY:-}" = 1 ]; then
     echo "$OUT" | grep -qF '[RENPY-NATIVE] python block done' || { echo "boot_check: no block ran on nfcast-py; full output:"; echo "$OUT"; exit 1; }
+    if echo "$OUT" | grep -qF '[RENPY-NATIVE] python block stopped'; then echo "boot_check: a block stopped on nfcast-py; full output:"; echo "$OUT"; exit 1; fi
+    echo "$OUT" | grep -qF '[RENPY-NATIVE] imports re; the block runs on the Ruby interpreter' || { echo "boot_check: re block not routed to the Ruby interpreter; full output:"; echo "$OUT"; exit 1; }
+    echo "$OUT" | grep -qF '[RENPY-PY] print: pylib cave 42' || { echo "boot_check: re/datetime block missing; full output:"; echo "$OUT"; exit 1; }
     echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Eileen: Paused 2 beats in a python loop.' || { echo "boot_check: nfcast-py renpy.pause loop; full output:"; echo "$OUT"; exit 1; }
     echo "$OUT" | grep -qF "[RENPY-DIALOGUE] Eileen: Jumped out of a python block; trail ['peeked', 'left', 'closed']." || { echo "boot_check: nfcast-py renpy.jump; full output:"; echo "$OUT"; exit 1; }
     echo "boot_check: ok ($MODE, nfcast-py)"

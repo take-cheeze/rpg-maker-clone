@@ -1177,6 +1177,7 @@ class Renpy::NativeEngine
   def self.arg_repr: (untyped) -> untyped
   def self.arg_src: (untyped, untyped) -> untyped
   def self.available?: () -> untyped
+  def self.ruby_module: (untyped) -> untyped
   def self.source: (untyped) -> untyped
 end
 # bc2cpp-native: base_renpy

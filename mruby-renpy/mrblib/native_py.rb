@@ -39,6 +39,28 @@ module Renpy
     ACTIONS = %w[MainMenu Quit].freeze
     # Objects whose fields are dotted store names, there before any is set.
     HEADS = %w[config persistent preferences gui].freeze
+    # Modules only the Ruby interpreter has (pylib.rb): their values cross as
+    # host objects, which have no operators, so a block importing one runs there.
+    RUBY_MODULES = %w[re datetime os time].freeze
+
+    # The first module of RUBY_MODULES the source imports, else nil.
+    def self.ruby_module(src)
+      src.each_line do |line|
+        t = line.strip
+        names = if t.start_with?("import ")
+                  t[7..].split(",").map { |n| n.strip.split(" ")[0].to_s }
+                elsif t.start_with?("from ")
+                  [t[5..].strip.split(" ")[0].to_s]
+                else
+                  []
+                end
+        names.each do |n|
+          head = n.split(".")[0]
+          return head if RUBY_MODULES.include?(head)
+        end
+      end
+      nil
+    end
 
     # Python source for a call's arguments, for the scene's text hooks.
     def self.arg_src(args, kw)
@@ -235,6 +257,8 @@ module Renpy
       py = @engine.py
       if @state == :new
         return to_ruby("another block is waiting", value) if py.suspended?
+        mod = NativeEngine.ruby_module(@src)
+        return to_ruby("imports #{mod}", value) unless mod.nil?
         @engine.push
         @state = :running
         r = py.exec(@src, "<python block>")
