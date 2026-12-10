@@ -179,6 +179,9 @@ newlib_inc="$(dirname "$($CC -print-libgcc-file-name)")/../../../../arm-none-eab
 "$WORLD_CC" --target=thumbv7em-none-eabihf $CPU -Oz -ffunction-sections -fdata-sections -nostdinc \
   -isystem "$("$WORLD_CC" -print-resource-dir)/include" -isystem "$newlib_inc" \
   -DMRBBC_VALUE=4 -I"$rt" -c "$work/world.c" -o "$work/world.o"
+# The world's hot functions stay in internal flash: app/wio/mrbbc_hot.txt's Ruby names as this world numbers them, which
+# scripts/wio/qspi_xip.rb reads from the build dir.
+ruby "$root/scripts/wio/mrbbc_names.rb" place "$work/world.ir" "$root/app/wio/mrbbc_hot.txt" "$wio_out/qspi_xip_hot_mrbbc.txt"
 
 CXX_SRCS=(
   "$root/mruby-lcf/src/lcf.cxx"

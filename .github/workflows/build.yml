@@ -1326,6 +1326,8 @@ jobs:
               ruby scripts/wio/debug_scenes_check.rb
               # The QSPI_XIP hot list's names survive rebuilds.
               ruby scripts/wio/qspi_xip_hot_check.rb
+              # The mrbbc world's functions keep their Ruby names (app/wio/mrbbc_hot.txt).
+              ruby scripts/wio/mrbbc_names_check.rb
               # The board uploaders' serial framing, against fake boards on a pty.
               ruby scripts/serial/upload_protocol_check.rb
 

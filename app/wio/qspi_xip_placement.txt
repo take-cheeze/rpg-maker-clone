@@ -64,13 +64,12 @@ rodata _ZN9shinonome*
 rodata str1.*
 rodata *.str1.*
 
-# The mrbbc-compiled Ruby: methods, blocks, class bodies, top-level irep, and shared dispatchers.
+# The mrbbc-compiled Ruby: methods, blocks, class bodies and the top-level irep, but the hot ones app/wio/mrbbc_hot.txt
+# names. Its dispatchers (mrbbc_user_call_kw, mrbbc_user_yield), which every dynamic call and yield runs, stay internal.
 text mrb_m*
 text mrb_b*
 text mrb_k*
 text mrb_irep_*
-text mrbbc_user_*
-text mrbbc_find_and_call
 rodata d_mrbbc_*
 rodata tbl.*
 rodata heap_bits.*
