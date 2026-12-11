@@ -1,0 +1,67 @@
+// RPGMAKER_MRBBC_XP: the XP engine, lowered in module mode and linked in
+// (symbols renamed), adopted by an nfcast-rb World that then loads the game's
+// script sections.
+#include <cstdio>
+#include <string>
+
+#include "mruby.h"
+#include "mruby/string.h"
+#include "nfcast_rb_world.hpp"
+
+extern "C" {
+void xp_user_call(int, MV*, MV*, MV*, long);
+void xp_user_call_kw(int, MV*, MV*, MV*, long, long);
+void xp_user_yield(MV*, const MV*, MV*, long);
+void xp_irep_0(MV*);
+void mrb_mruby_rpgxp_engine_adopt(mrb_state* M);
+}
+
+namespace {
+nfcast_rb::World* g_world;
+
+const char* setting(const char* name, const char* fallback) {
+  const char* v = std::getenv(name);
+  return v && *v ? v : fallback;
+}
+
+// RPGXP.__world_eval(source, name): the section's top level, run as a module of
+// the World
+mrb_value world_eval(mrb_state* M, mrb_value) {
+  const char* src;
+  mrb_int len;
+  const char* name;
+  mrb_get_args(M, "sz", &src, &len, &name);
+  nfcast_rb::RunError err;
+  MV ret;
+  if (!g_world->eval(std::string(src, static_cast<size_t>(len)), &ret, &err,
+                     name)) {
+    if (mrbbc_tag(&err.exception) == MRBBC_OBJ)
+      mrb_exc_raise(M, err.exception);
+    const std::string msg =
+        std::string(name) + ": " + err.kind + ": " + err.message;
+    mrb_raise(M, mrb_class_get(M, "RuntimeError"), msg.c_str());
+  }
+  return ret;
+}
+}  // namespace
+
+extern "C" void mrb_mruby_rpgxp_engine_adopt(mrb_state* M) {
+  static nfcast_rb::PipelineCompiler compiler(
+      setting("NFCAST_RB_MRBC", RPGMAKER_XP_MRBC),
+      setting("NFCAST_RB_LOWER", RPGMAKER_XP_LOWER));
+  static nfcast_rb::World world(&compiler);
+  g_world = &world;
+  const nfcast_rb::World::Compiled engine{xp_user_call,  xp_user_call_kw,
+                                          xp_user_yield, xp_irep_0,
+                                          XP_METHODS,    XP_BLOCKS};
+  nfcast_rb::RunError err;
+  MV ret;
+  if (!world.adopt(engine, &ret, &err)) {
+    std::fprintf(stderr, "[RPGXP] engine: %s: %s\n", err.kind.c_str(),
+                 err.message.c_str());
+    mrb_raise(M, mrb_class_get(M, "RuntimeError"),
+              "the XP engine did not load");
+  }
+  mrb_define_class_method(M, mrb_class_get(M, "RPGXP"), "__world_eval",
+                          world_eval, MRB_ARGS_REQ(2));
+}
