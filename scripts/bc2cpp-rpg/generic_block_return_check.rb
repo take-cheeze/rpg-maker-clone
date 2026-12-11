@@ -20,6 +20,11 @@
 # Usage: MRBC=path/to/mrbc ruby scripts/bc2cpp-rpg/generic_block_return_check.rb   (without MRBC only the host half runs)
 
 require_relative '../../tools/bc2cpp/world_root'
+# compile_ireps and build_registry are no longer loaded by bc2cpp.rb
+require_relative '../../tools/bc2cpp/irep'
+require_relative '../../tools/bc2cpp/registry'
+# literal_container_class (which build_registry calls) is defined in dispatch_targets.rb
+require_relative '../../tools/bc2cpp/dispatch_targets'
 # bc2cpp's closed-world core gems read the generated mruby-*-compiled/ trees (tools/bc2cpp/compiled_gem_sources.rb).
 require_relative '../../tools/bc2cpp/compiled_gem_sources'
 CompiledGemSources.write!(File.expand_path('../..', __dir__), File.expand_path('../..', __dir__))
@@ -320,7 +325,7 @@ generate = lambda do |world, sigs, native_sigs: nil, native: nil|
       File.write(native_path, native)
       world_env['NATIVE_SRCS'] = Shellwords.join(Shellwords.split(world_env['NATIVE_SRCS']) + [native_path])
     end
-    Open3.capture3(world_env, RbConfig.ruby, File.join(BC2CPP_TREE_ROOT, 'tools/bc2cpp/bc2cpp.rb'), '--annotated', path)
+    Open3.capture3(world_env, RbConfig.ruby, File.join(BC2CPP_TREE_ROOT, 'tools/bc2cpp/legacy_cpp.rb'), '--annotated', path)
   end
 end
 

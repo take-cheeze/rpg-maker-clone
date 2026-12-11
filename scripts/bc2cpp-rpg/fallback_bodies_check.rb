@@ -28,6 +28,8 @@ require 'tmpdir'
 ENV['BC2CPP_SIG_DIRS'] = ''
 
 require_relative '../../tools/bc2cpp/bc2cpp'
+# the classes the checks name (CodeGen, IrContextResults) come from legacy_cpp, which bc2cpp.rb no longer loads
+require_relative '../../tools/bc2cpp/legacy_cpp'
 require_relative '../bc2cpp/fixture_runtime'
 require_relative '../bc2cpp/cxx'
 require_relative '../../tools/bc2cpp/closed_world_env'
@@ -327,7 +329,8 @@ FIXTURE_METHODS = %w[big neg masked scan handler_sees after_use guard count nest
 def fixture(source)
   Dir.mktmpdir do |dir|
     code, = Bc2cppFixtureRuntime.generate(source, dir, core: true, only_owners: %w[Fb], skip_unsupported: false)
-    names = code.scan(%r{^// Fb#(\S+) \(compiled from irep}).flatten.uniq
+    # The Fb methods generate compiled (their records, not the `// Fb#name (compiled from irep` comments).
+    names = Bc2cppFixtureRuntime.method_annotations(dir).select { |m| m['owner'] == 'Fb' }.map { |m| m['name'] }.uniq
     codes = names.to_h { |name| [name, +''] }
     # The symbol table the closed world names symbols by (bc2cpp_sym(M, i) is names[i]).
     symbols = code[/bc2cpp_sym_names\[\d+\] = \{(.*?)\};/m, 1].to_s.scan(/"([^"]*)"/).flatten
@@ -415,7 +418,7 @@ if system(mrbc, '--version', out: File::NULL, err: File::NULL) || system(mrbc, '
       core_natives = Bc2cppFixtureRuntime.closed_world_native_srcs.reject { |path| path.include?('/mruby-rgss/src/') }
       env = { 'MRBC' => mrbc, 'OUT_SYMBOL' => 'bc2cpp_fb', 'OUT_DIR' => dir, 'SKIP_UNSUPPORTED' => '1',
               'BC2CPP_SELF_REGISTERING' => '1', 'NATIVE_SRCS' => Shellwords.join(core_natives) }
-      out, err, status = Open3.capture3(bc2cpp_closed_world_probe_env(env), RbConfig.ruby, File.join(BC2CPP_TREE_ROOT, 'tools/bc2cpp/bc2cpp.rb'), '--annotated', src,
+      out, err, status = Open3.capture3(bc2cpp_closed_world_probe_env(env), RbConfig.ruby, File.join(BC2CPP_TREE_ROOT, 'tools/bc2cpp/legacy_cpp.rb'), '--annotated', src,
                                         chdir: ROOT)
       abort "bc2cpp.rb failed:\n#{err[-3000..] || err}" unless status.success?
       File.write(File.join(dir, 'fb_gen.cpp'), out)
