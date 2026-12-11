@@ -239,14 +239,10 @@ class RPGXP
     # a game is actually driven, so a project with no scripts never wraps it.
     def self.install_graphics_yield
       return if RGSS::Graphics.respond_to?(:_update_native)
+      # _update_driven is defined ahead (end of this file): mrbbc lowers no def inside a block
       RGSS::Graphics.singleton_class.class_eval do
         alias_method :_update_native, :update
-        def update
-          _update_native
-          return unless ::RPGXP::ScriptHost.driving?
-          ::RPGXP::ScriptHost.watch_frame
-          Fiber.yield
-        end
+        alias_method :update, :_update_driven
       end
     end
 
@@ -662,4 +658,16 @@ end
 def rgss_eval_section(source, name)
   top = Object.const_defined?(:TOPLEVEL_BINDING) ? TOPLEVEL_BINDING : nil
   eval(source, top, name, 1)
+end
+
+# Graphics.update of a driven game (ScriptHost.install_graphics_yield aliases it over the native one).
+module RGSS
+  module Graphics
+    def self._update_driven
+      _update_native
+      return unless ::RPGXP::ScriptHost.driving?
+      ::RPGXP::ScriptHost.watch_frame
+      Fiber.yield
+    end
+  end
 end
