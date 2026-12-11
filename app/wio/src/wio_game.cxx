@@ -31,6 +31,21 @@ extern "C" void rpg_maker_init_shared_gems(mrb_state* mrb);
 extern "C" void rpg_maker_init_rpg2k_gem(mrb_state* mrb);
 extern "C" bool rgss_oom_gc(void);
 
+#ifdef NFCX_MRUBY_COMPAT_H
+extern "C" int mrbbc_entry_RPG2k_initialize(mrb_value*,
+                                            mrb_value*,
+                                            mrb_value*,
+                                            long);
+extern "C" int mrbbc_entry_RPG2k_main_loop(mrb_value*,
+                                           mrb_value*,
+                                           mrb_value*,
+                                           long);
+extern "C" int mrbbc_entry_RPG2k_current_scene_name(mrb_value*,
+                                                    mrb_value*,
+                                                    mrb_value*,
+                                                    long);
+#endif
+
 namespace {
 
 mrb_value g_game = mrb_nil_value();
@@ -199,7 +214,17 @@ bool new_game(mrb_state* M, const WioGameOptions& opt, bool from_sd) {
     set_const(M, MRB_SYM(RPG2K_EAGER_COMMON_EVENTS), mrb_true_value());
 
   mrb_value args = mrb_ary_new(M);
+#ifdef NFCX_MRUBY_COMPAT_H
+  RObject* object = mrb_obj_alloc(M, MRB_TT_OBJECT, mrb_class_get(M, "RPG2k"));
+  mrb_value init_args[] = {object->v, args};
+  mrb_value ignored = mrb_nil_value();
+  mrb_value block = mrb_nil_value();
+  if (!mrbbc_entry_RPG2k_initialize(&ignored, init_args, &block, 1))
+    mrb_funcall(M, object->v, "initialize", 1, args);
+  g_game = object->v;
+#else
   g_game = bc2cpp_entry_RPG2k_new(M, 1, &args);
+#endif
   if (M->exc)
     return false;
   mrb_gc_register(M, g_game);
@@ -233,8 +258,18 @@ bool wio_game_frame(mrb_state* M) {
   // Every call leaves its result in the GC arena (mrb_funcall's contract);
   // without the restore it grows by a slot per frame.
   const int ai = mrb_gc_arena_save(M);
-  if (!M->exc)
-    in_run(M, [&] { bc2cpp_entry_RPG2k_main_loop(M, g_game); });
+  if (!M->exc) {
+    in_run(M, [&] {
+#ifdef NFCX_MRUBY_COMPAT_H
+      mrb_value self = g_game;
+      mrb_value result = mrb_nil_value();
+      mrb_value block = mrb_nil_value();
+      if (mrbbc_entry_RPG2k_main_loop(&result, &self, &block, 0))
+        return;
+#endif
+      bc2cpp_entry_RPG2k_main_loop(M, g_game);
+    });
+  }
   mrb_gc_arena_restore(M, ai);
   return !M->exc;
 }
@@ -264,7 +299,16 @@ void wio_game_describe_exc(mrb_state* M, char* buf, size_t cap) {
 
 bool wio_game_scene(mrb_state* M, char* buf, size_t cap) {
   const int ai = mrb_gc_arena_save(M);
-  mrb_value name = bc2cpp_entry_RPG2k_current_scene_name(M, g_game);
+  mrb_value name = mrb_nil_value();
+  in_run(M, [&] {
+#ifdef NFCX_MRUBY_COMPAT_H
+    mrb_value self = g_game;
+    mrb_value block = mrb_nil_value();
+    if (mrbbc_entry_RPG2k_current_scene_name(&name, &self, &block, 0))
+      return;
+#endif
+    name = bc2cpp_entry_RPG2k_current_scene_name(M, g_game);
+  });
   bool changed = false;
   if (M->exc) {
     char why[96];
