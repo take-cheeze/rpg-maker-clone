@@ -32,18 +32,13 @@ extern "C" void rpg_maker_init_rpg2k_gem(mrb_state* mrb);
 extern "C" bool rgss_oom_gc(void);
 
 #ifdef NFCX_MRUBY_COMPAT_H
-extern "C" int mrbbc_entry_RPG2k_initialize(mrb_value*,
-                                            mrb_value*,
-                                            mrb_value*,
-                                            long);
-extern "C" int mrbbc_entry_RPG2k_main_loop(mrb_value*,
-                                           mrb_value*,
-                                           mrb_value*,
-                                           long);
-extern "C" int mrbbc_entry_RPG2k_current_scene_name(mrb_value*,
-                                                    mrb_value*,
-                                                    mrb_value*,
-                                                    long);
+extern "C" void mrbbc_entry_RPG2k_initialize(mrb_value*,
+                                             mrb_value*,
+                                             mrb_value*);
+extern "C" void mrbbc_entry_RPG2k_main_loop(mrb_value*, mrb_value*, mrb_value*);
+extern "C" void mrbbc_entry_RPG2k_current_scene_name(mrb_value*,
+                                                     mrb_value*,
+                                                     mrb_value*);
 #endif
 
 namespace {
@@ -219,8 +214,7 @@ bool new_game(mrb_state* M, const WioGameOptions& opt, bool from_sd) {
   mrb_value init_args[] = {object->v, args};
   mrb_value ignored = mrb_nil_value();
   mrb_value block = mrb_nil_value();
-  if (!mrbbc_entry_RPG2k_initialize(&ignored, init_args, &block, 1))
-    mrb_funcall(M, object->v, "initialize", 1, args);
+  mrbbc_entry_RPG2k_initialize(&ignored, init_args, &block);
   g_game = object->v;
 #else
   g_game = bc2cpp_entry_RPG2k_new(M, 1, &args);
@@ -264,10 +258,10 @@ bool wio_game_frame(mrb_state* M) {
       mrb_value self = g_game;
       mrb_value result = mrb_nil_value();
       mrb_value block = mrb_nil_value();
-      if (mrbbc_entry_RPG2k_main_loop(&result, &self, &block, 0))
-        return;
-#endif
+      mrbbc_entry_RPG2k_main_loop(&result, &self, &block);
+#else
       bc2cpp_entry_RPG2k_main_loop(M, g_game);
+#endif
     });
   }
   mrb_gc_arena_restore(M, ai);
@@ -304,10 +298,10 @@ bool wio_game_scene(mrb_state* M, char* buf, size_t cap) {
 #ifdef NFCX_MRUBY_COMPAT_H
     mrb_value self = g_game;
     mrb_value block = mrb_nil_value();
-    if (mrbbc_entry_RPG2k_current_scene_name(&name, &self, &block, 0))
-      return;
-#endif
+    mrbbc_entry_RPG2k_current_scene_name(&name, &self, &block);
+#else
     name = bc2cpp_entry_RPG2k_current_scene_name(M, g_game);
+#endif
   });
   bool changed = false;
   if (M->exc) {
