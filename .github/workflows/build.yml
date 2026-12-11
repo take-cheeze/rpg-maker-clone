@@ -2149,6 +2149,36 @@ jobs:
           RPGXP_BOOT_PASS: script_host
         run: ./scripts/rpgxp/boot_check.bash 115 data/PrayforYou
 
+      - name: Ren'Py boot smoke test
+        env:
+          BIN: ./build-mrbbc-xp/rpg_maker_clone
+          RENPY_MODE: play
+        run: ./scripts/renpy/boot_check.bash 116
+
+      - name: Ren'Py choice smoke test
+        env:
+          BIN: ./build-mrbbc-xp/rpg_maker_clone
+          RENPY_MODE: choice
+        run: ./scripts/renpy/boot_check.bash 117
+
+      - name: Ren'Py refusal smoke test
+        env:
+          BIN: ./build-mrbbc-xp/rpg_maker_clone
+          RENPY_MODE: refusal
+        run: ./scripts/renpy/boot_check.bash 118 scripts/renpy/fixtures/refusals
+
+      - name: Ren'Py rpyc smoke test
+        env:
+          BIN: ./build-mrbbc-xp/rpg_maker_clone
+          RENPY_MODE: rpyc
+        run: ./scripts/renpy/boot_check.bash 124 scripts/renpy/fixtures/rpyc
+
+      - name: Ren'Py continue smoke test
+        env:
+          BIN: ./build-mrbbc-xp/rpg_maker_clone
+          RENPY_MODE: continue
+        run: ./scripts/renpy/boot_check.bash 119
+
   wio-mrbbc:
     # Links the Wio firmware with WIO_MRBBC=1 (nfcxx mrbbc C99 backend + mruby_compat)
     # and WIO_QSPI_XIP=0 to verify zero undefined refs, vector table, and memory usage.

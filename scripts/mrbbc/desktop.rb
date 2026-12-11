@@ -60,7 +60,10 @@ if XP
   xp_files = %w[lib rgss_data rgss_library script_host rgssad].map { |f| "#{ROOT}/mruby-rpgxp/mrblib/#{f}.rb" }
   xp_files[2] = library
   srcs = [enum_rb] + Dir["#{ROOT}/3rd/mruby-stringio/mrblib/*.rb"].sort + Dir["#{ROOT}/mruby-rgss/mrblib/*.rb"].sort +
-         xp_files + Dir["#{ROOT}/mruby-rpgxp/mrblib_mrbbc/*.rb"].sort
+         xp_files + Dir["#{ROOT}/mruby-rpgxp/mrblib_mrbbc/*.rb"].sort +
+         # Ren'Py, in mrbgem.rake's order
+         %w[script atl expr archive rpyc runtime transition screen style controls audio image pylib native_py]
+           .map { |f| "#{ROOT}/mruby-renpy/mrblib/#{f}.rb" }
 end
 native_srcs = gems.flat_map do |name, dir|
   next [] if dir.start_with?(File.join(ROOT, '3rd/mruby/')) || name.end_with?('-compiled')
@@ -152,6 +155,7 @@ if XP
     .sub(/void rpg_maker_init_rpg2k_gem.*\z/m, <<~C))
       void rpg_maker_init_rpg2k_gem(mrb_state *M) { (void)M; }
       void rpg_maker_init_rpgxp_gem(mrb_state *M) { mrb_mruby_rpgxp_engine_adopt(M); }
+      void rpg_maker_init_renpy_gem(mrb_state *M) { mrb_mruby_rpgxp_engine_adopt(M); }
     C
 end
 cxx_srcs = gem_srcs.reject { |p| p.end_with?('.c') } +

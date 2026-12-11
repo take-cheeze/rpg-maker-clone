@@ -28,7 +28,8 @@ module Renpy
     unless defined?(RGSS) && RGSS.respond_to?(:zlib_inflate)
       raise Error, "#{path}: zlib_unavailable (no RGSS.zlib_inflate)"
     end
-    RGSS.zlib_inflate(bytes)
+    # binary, as Zlib's: the pickle reader indexes it by byte, a UTF-8 String by character
+    RGSS.zlib_inflate(bytes).b
   # StandardError: the game raises RGSS::RGSSError, the harness Zlib::Error;
   # either is a corrupt stream, reported as this file's Error.
   rescue StandardError => e

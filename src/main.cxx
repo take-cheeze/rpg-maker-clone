@@ -1051,7 +1051,7 @@ mrb_value protect_body_mvjs(mrb_state* M, void*) {
   return mrb_nil_value();
 }
 mrb_value protect_body_renpy(mrb_state* M, void*) {
-#ifdef RPGMAKER_MRBBC
+#if defined(RPGMAKER_MRBBC) && !defined(RPGMAKER_MRBBC_XP)
   mrb_raise(M, mrb_class_get(M, "NotImplementedError"), kMrbbcOneEngine);
 #else
   rpg_maker_init_renpy_gem(M);

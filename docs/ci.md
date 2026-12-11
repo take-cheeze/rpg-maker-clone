@@ -44,6 +44,9 @@ With `-DRPGMAKER_MRBBC_XP=ON` as well, the build runs RPG Maker XP games instead
 the game's scripts run in nfcxx's nfcast-rb. The job boots Pray for You on it. The binary compiles those scripts when the
 game starts, with the two programs in `xp-tools/` next to it (copy that directory along with it); it needs no Ruby.
 
+That binary also plays Ren'Py projects (`mruby-renpy` is compiled into the same world); the job runs the five
+`scripts/renpy/boot_check.bash` smokes (play, choice, refusal, rpyc, continue) on it.
+
 ## bc2cpp gate
 
 bc2cpp compiles closed-world programs only (ADR 0466), so `bc2cpp-build` builds a closed world:
