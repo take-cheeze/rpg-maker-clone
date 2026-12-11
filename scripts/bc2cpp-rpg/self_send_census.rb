@@ -23,6 +23,8 @@ require_relative '../../tools/mrbc_rb/mrbc_default.rb'
 # Class and module bodies are a separate kind: their sends run in the class-body load program, not in a method.
 
 require_relative '../../tools/bc2cpp/world_root'
+# compile_ireps and build_registry are no longer loaded by bc2cpp.rb
+require_relative '../../tools/bc2cpp/irep'
 require 'json'
 require 'open3'
 require 'rbconfig'
@@ -108,7 +110,7 @@ SelfSendCensus.install_hook! if ENV[SelfSendCensus::OUT_ENV]
 
 if $PROGRAM_NAME == __FILE__
   ROOT = BC2CPP_WORLD_ROOT
-  BC2CPP = File.join(BC2CPP_TREE_ROOT, 'tools/bc2cpp/bc2cpp.rb')
+  BC2CPP = File.join(BC2CPP_TREE_ROOT, 'tools/bc2cpp/legacy_cpp.rb')
   $LOAD_PATH.unshift(File.join(BC2CPP_TREE_ROOT, 'tools/bc2cpp'))
   require 'compiled_gems'
   require 'nomethod_reviewed_probe'

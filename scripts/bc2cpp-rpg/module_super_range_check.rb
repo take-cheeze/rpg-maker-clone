@@ -45,7 +45,7 @@ env = {
   'BC2CPP_BUILD_NAME' => 'closed',
   'BC2CPP_BUILD_GEMS' => Shellwords.join(NomethodReviewedProbe.closed_gems(ROOT).map { |n, d| "#{n}=#{d}" })
 }
-cmd = [RbConfig.ruby, File.join(BC2CPP_TREE_ROOT, 'tools/bc2cpp/bc2cpp.rb'), '--annotated', *srcs].shelljoin
+cmd = [RbConfig.ruby, File.join(BC2CPP_TREE_ROOT, 'tools/bc2cpp/legacy_cpp.rb'), '--annotated', *srcs].shelljoin
 
 generate = lambda do |dir|
   Dir.mktmpdir do |d|

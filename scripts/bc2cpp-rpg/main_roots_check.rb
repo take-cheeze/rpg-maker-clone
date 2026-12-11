@@ -10,6 +10,10 @@ require_relative '../../tools/bc2cpp/bc2cpp'
 require_relative '../../tools/bc2cpp/initializer_tables'
 require_relative '../../tools/bc2cpp/native_inventory'
 require_relative '../../tools/bc2cpp/compiled_gem_sources'
+# build_registry (the registry of each program's classes) is no longer loaded by bc2cpp.rb
+require_relative '../../tools/bc2cpp/registry'
+# literal_container_class (which build_registry calls) is defined in dispatch_targets.rb
+require_relative '../../tools/bc2cpp/dispatch_targets'
 require 'rake'
 
 # The fixture defines its own program rather than the engine's signature classes.
