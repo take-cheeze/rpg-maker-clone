@@ -128,235 +128,1045 @@ enum {
   MRB_SYM_Q__eof = 123,
   MRB_SYM_Q__mouse_pressed = 124,
   MRB_SYM_Q__tracing = 125,
-  MRB_SYM__Bitmap = 126,
-  MRB_SYM__Color = 127,
-  MRB_SYM__EOFError = 128,
-  MRB_SYM__Font = 129,
-  MRB_SYM__GAME_DIR = 130,
-  MRB_SYM__Graphics = 131,
-  MRB_SYM__IO = 132,
-  MRB_SYM__IOError = 133,
-  MRB_SYM__Input = 134,
-  MRB_SYM__LCF_EAGER_DATABASE = 135,
-  MRB_SYM__NO_RENDER_WAIT = 136,
-  MRB_SYM__Plane = 137,
-  MRB_SYM__RENDER_FPS = 138,
-  MRB_SYM__RGSS = 139,
-  MRB_SYM__RGSSError = 140,
-  MRB_SYM__RPG2K_BATTLE_PLAY = 141,
-  MRB_SYM__RPG2K_BATTLE_TROOP = 142,
-  MRB_SYM__RPG2K_CONTINUE = 143,
-  MRB_SYM__RPG2K_EAGER_COMMON_EVENTS = 144,
-  MRB_SYM__RPG2K_NEW_GAME = 145,
-  MRB_SYM__RPG2K_PREVIEW_MAP = 146,
-  MRB_SYM__RTP_DIR = 147,
-  MRB_SYM__Rect = 148,
-  MRB_SYM__RuntimeError = 149,
-  MRB_SYM__SEEK_CUR = 150,
-  MRB_SYM__SEEK_END = 151,
-  MRB_SYM__SEEK_SET = 152,
-  MRB_SYM__Sprite = 153,
-  MRB_SYM__StringIO = 154,
-  MRB_SYM__SystemCallError = 155,
-  MRB_SYM__TEST_PLAY = 156,
-  MRB_SYM__TIMEOUT_MS = 157,
-  MRB_SYM__Tilemap = 158,
-  MRB_SYM__Timeout = 159,
-  MRB_SYM__Tone = 160,
-  MRB_SYM__TypeError = 161,
-  MRB_SYM____classname__ = 162,
-  MRB_SYM____lcf_rom_leaves = 163,
-  MRB_SYM____log_bridge_write = 164,
-  MRB_SYM____outer__ = 165,
-  MRB_SYM___begin_load = 166,
-  MRB_SYM___bgm_fade = 167,
-  MRB_SYM___bgm_pan = 168,
-  MRB_SYM___bgm_play = 169,
-  MRB_SYM___bgm_play_mem = 170,
-  MRB_SYM___bgm_pos = 171,
-  MRB_SYM___bgm_stop = 172,
-  MRB_SYM___bgm_volume = 173,
-  MRB_SYM___bgs_fade = 174,
-  MRB_SYM___bgs_play = 175,
-  MRB_SYM___bgs_play_mem = 176,
-  MRB_SYM___bgs_pos = 177,
-  MRB_SYM___bgs_stop = 178,
-  MRB_SYM___defer = 179,
-  MRB_SYM___display = 180,
-  MRB_SYM___dump = 181,
-  MRB_SYM___game_start = 182,
-  MRB_SYM___init_file = 183,
-  MRB_SYM___init_memory = 184,
-  MRB_SYM___init_size = 185,
-  MRB_SYM___load = 186,
-  MRB_SYM___load_error = 187,
-  MRB_SYM___me_fade = 188,
-  MRB_SYM___me_play = 189,
-  MRB_SYM___me_play_mem = 190,
-  MRB_SYM___me_stop = 191,
-  MRB_SYM___midi_available = 192,
-  MRB_SYM___pixel_bytes = 193,
-  MRB_SYM___poll = 194,
-  MRB_SYM___push = 195,
-  MRB_SYM___rgss1_initialize = 196,
-  MRB_SYM___rom_bitmap_pins = 197,
-  MRB_SYM___rom_bitmap_source = 198,
-  MRB_SYM___rom_bitmaps = 199,
-  MRB_SYM___se_play = 200,
-  MRB_SYM___se_play_mem = 201,
-  MRB_SYM___se_stop = 202,
-  MRB_SYM___stbi_error = 203,
-  MRB_SYM___sys_fail = 204,
-  MRB_SYM___text_host = 205,
-  MRB_SYM___text_push = 206,
-  MRB_SYM___transition_alpha = 207,
-  MRB_SYM___update = 208,
-  MRB_SYM___wheel_push = 209,
-  MRB_SYM___z_updated = 210,
-  MRB_SYM___zobjs = 211,
-  MRB_SYM__allocs = 212,
-  MRB_SYM__alpha = 213,
-  MRB_SYM__append_ber = 214,
-  MRB_SYM__avg_ms = 215,
-  MRB_SYM__ber_at = 216,
-  MRB_SYM__ber_next = 217,
-  MRB_SYM__ber_shift = 218,
-  MRB_SYM__ber_value = 219,
-  MRB_SYM__bitmaps = 220,
-  MRB_SYM__blend_text = 221,
-  MRB_SYM__blt = 222,
-  MRB_SYM__blt_quads = 223,
-  MRB_SYM__blue = 224,
-  MRB_SYM__blur = 225,
-  MRB_SYM__calls = 226,
-  MRB_SYM__chunk_at = 227,
-  MRB_SYM__clear = 228,
-  MRB_SYM__close = 229,
-  MRB_SYM__color = 230,
-  MRB_SYM__copy_blt = 231,
-  MRB_SYM__cp932_to_utf8 = 232,
-  MRB_SYM__default_font_path = 233,
-  MRB_SYM__dim = 234,
-  MRB_SYM__dispose = 235,
-  MRB_SYM__draw_text = 236,
-  MRB_SYM__dup = 237,
-  MRB_SYM__each = 238,
-  MRB_SYM__empty = 239,
-  MRB_SYM__eof = 240,
-  MRB_SYM__event_code = 241,
-  MRB_SYM__event_count = 242,
-  MRB_SYM__event_indent = 243,
-  MRB_SYM__event_index = 244,
-  MRB_SYM__event_param = 245,
-  MRB_SYM__event_param_count = 246,
-  MRB_SYM__event_params = 247,
-  MRB_SYM__event_string = 248,
-  MRB_SYM__fill_rect = 249,
-  MRB_SYM__flash = 250,
-  MRB_SYM__fps = 251,
-  MRB_SYM__frame = 252,
-  MRB_SYM__frame_avg_ms = 253,
-  MRB_SYM__frame_drops = 254,
-  MRB_SYM__frame_max_ms = 255,
-  MRB_SYM__frame_reset = 256,
-  MRB_SYM__frames = 257,
-  MRB_SYM__from_lcf = 258,
-  MRB_SYM__get = 259,
-  MRB_SYM__get_pixel = 260,
-  MRB_SYM__getbyte = 261,
-  MRB_SYM__getc = 262,
-  MRB_SYM__gets = 263,
-  MRB_SYM__gradient_fill_rect = 264,
-  MRB_SYM__gray = 265,
-  MRB_SYM__green = 266,
-  MRB_SYM__heap_used_bytes = 267,
-  MRB_SYM__height = 268,
-  MRB_SYM__hue_change = 269,
-  MRB_SYM__initialize = 270,
-  MRB_SYM__initialize_copy = 271,
-  MRB_SYM__length = 272,
-  MRB_SYM__lineno = 273,
-  MRB_SYM__live = 274,
-  MRB_SYM__live_blocks = 275,
-  MRB_SYM__mapped_file = 276,
-  MRB_SYM__max_ms = 277,
-  MRB_SYM__mosaic_blt = 278,
-  MRB_SYM__mouse_x = 279,
-  MRB_SYM__mouse_y = 280,
-  MRB_SYM__name = 281,
-  MRB_SYM__new = 282,
-  MRB_SYM__object_types = 283,
-  MRB_SYM__ox = 284,
-  MRB_SYM__oy = 285,
-  MRB_SYM__pack_double = 286,
-  MRB_SYM__pack_int32 = 287,
-  MRB_SYM__pack_int8 = 288,
-  MRB_SYM__pos = 289,
-  MRB_SYM__press = 290,
-  MRB_SYM__radial_blur = 291,
-  MRB_SYM__read = 292,
-  MRB_SYM__rect = 293,
-  MRB_SYM__red = 294,
-  MRB_SYM__release = 295,
-  MRB_SYM__reopen = 296,
-  MRB_SYM__replace = 297,
-  MRB_SYM__report = 298,
-  MRB_SYM__reset = 299,
-  MRB_SYM__resize = 300,
-  MRB_SYM__rewind = 301,
-  MRB_SYM__rom_field_id = 302,
-  MRB_SYM__rom_get = 303,
-  MRB_SYM__rom_keys = 304,
-  MRB_SYM__row_end = 305,
-  MRB_SYM__row_int = 306,
-  MRB_SYM__rss_bytes = 307,
-  MRB_SYM__schema_table = 308,
-  MRB_SYM__section = 309,
-  MRB_SYM__sections = 310,
-  MRB_SYM__seek = 311,
-  MRB_SYM__set = 312,
-  MRB_SYM__set_pixel = 313,
-  MRB_SYM__size = 314,
-  MRB_SYM__snap_to_bitmap = 315,
-  MRB_SYM__speak = 316,
-  MRB_SYM__stats = 317,
-  MRB_SYM__stop = 318,
-  MRB_SYM__stretch_blt = 319,
-  MRB_SYM__syswrite = 320,
-  MRB_SYM__tell = 321,
-  MRB_SYM__text_size = 322,
-  MRB_SYM__tile_grid = 323,
-  MRB_SYM__to_a = 324,
-  MRB_SYM__to_lcf = 325,
-  MRB_SYM__to_nfd = 326,
-  MRB_SYM__to_s = 327,
-  MRB_SYM__to_strio = 328,
-  MRB_SYM__tone = 329,
-  MRB_SYM__tone_blt = 330,
-  MRB_SYM__trace_start = 331,
-  MRB_SYM__trace_stop = 332,
-  MRB_SYM__unpack_double = 333,
-  MRB_SYM__unpack_int16 = 334,
-  MRB_SYM__unpack_int32 = 335,
-  MRB_SYM__update = 336,
-  MRB_SYM__utf8_to_cp932 = 337,
-  MRB_SYM__visible = 338,
-  MRB_SYM__vx_table_leg_quads = 339,
-  MRB_SYM__vx_tile_quads = 340,
-  MRB_SYM__warn_stub = 341,
-  MRB_SYM__wave_blt = 342,
-  MRB_SYM__width = 343,
-  MRB_SYM__window_title = 344,
-  MRB_SYM__write = 345,
-  MRB_SYM__x = 346,
-  MRB_SYM__xsize = 347,
-  MRB_SYM__y = 348,
-  MRB_SYM__ysize = 349,
-  MRB_SYM__zlib_inflate = 350,
-  MRB_SYM__zsize = 351,
+  MRB_SYM__Array1D = 126,
+  MRB_SYM__Array2D = 127,
+  MRB_SYM__Bitmap = 128,
+  MRB_SYM__Color = 129,
+  MRB_SYM__DataBase = 130,
+  MRB_SYM__EOFError = 131,
+  MRB_SYM__Font = 132,
+  MRB_SYM__GAME_DIR = 133,
+  MRB_SYM__Graphics = 134,
+  MRB_SYM__IO = 135,
+  MRB_SYM__IOError = 136,
+  MRB_SYM__Input = 137,
+  MRB_SYM__LCF_EAGER_DATABASE = 138,
+  MRB_SYM__Map = 139,
+  MRB_SYM__NO_RENDER_WAIT = 140,
+  MRB_SYM__Plane = 141,
+  MRB_SYM__RENDER_FPS = 142,
+  MRB_SYM__RGSS = 143,
+  MRB_SYM__RGSSError = 144,
+  MRB_SYM__RPG2K_BATTLE_PLAY = 145,
+  MRB_SYM__RPG2K_BATTLE_TROOP = 146,
+  MRB_SYM__RPG2K_CONTINUE = 147,
+  MRB_SYM__RPG2K_EAGER_COMMON_EVENTS = 148,
+  MRB_SYM__RPG2K_NEW_GAME = 149,
+  MRB_SYM__RPG2K_PREVIEW_MAP = 150,
+  MRB_SYM__RTP_DIR = 151,
+  MRB_SYM__Rect = 152,
+  MRB_SYM__RuntimeError = 153,
+  MRB_SYM__SEEK_CUR = 154,
+  MRB_SYM__SEEK_END = 155,
+  MRB_SYM__SEEK_SET = 156,
+  MRB_SYM__Save = 157,
+  MRB_SYM__Sprite = 158,
+  MRB_SYM__StringIO = 159,
+  MRB_SYM__SystemCallError = 160,
+  MRB_SYM__TEST_PLAY = 161,
+  MRB_SYM__TIMEOUT_MS = 162,
+  MRB_SYM__Tilemap = 163,
+  MRB_SYM__Timeout = 164,
+  MRB_SYM__Tone = 165,
+  MRB_SYM__Tree = 166,
+  MRB_SYM__TypeError = 167,
+  MRB_SYM____classname__ = 168,
+  MRB_SYM____lcf_rom_leaves = 169,
+  MRB_SYM____log_bridge_write = 170,
+  MRB_SYM____outer__ = 171,
+  MRB_SYM___begin_load = 172,
+  MRB_SYM___bgm_fade = 173,
+  MRB_SYM___bgm_pan = 174,
+  MRB_SYM___bgm_play = 175,
+  MRB_SYM___bgm_play_mem = 176,
+  MRB_SYM___bgm_pos = 177,
+  MRB_SYM___bgm_stop = 178,
+  MRB_SYM___bgm_volume = 179,
+  MRB_SYM___bgs_fade = 180,
+  MRB_SYM___bgs_play = 181,
+  MRB_SYM___bgs_play_mem = 182,
+  MRB_SYM___bgs_pos = 183,
+  MRB_SYM___bgs_stop = 184,
+  MRB_SYM___defer = 185,
+  MRB_SYM___display = 186,
+  MRB_SYM___dump = 187,
+  MRB_SYM___game_start = 188,
+  MRB_SYM___init_file = 189,
+  MRB_SYM___init_memory = 190,
+  MRB_SYM___init_size = 191,
+  MRB_SYM___load = 192,
+  MRB_SYM___load_error = 193,
+  MRB_SYM___me_fade = 194,
+  MRB_SYM___me_play = 195,
+  MRB_SYM___me_play_mem = 196,
+  MRB_SYM___me_stop = 197,
+  MRB_SYM___midi_available = 198,
+  MRB_SYM___pixel_bytes = 199,
+  MRB_SYM___poll = 200,
+  MRB_SYM___push = 201,
+  MRB_SYM___rgss1_initialize = 202,
+  MRB_SYM___rom_bitmap_pins = 203,
+  MRB_SYM___rom_bitmap_source = 204,
+  MRB_SYM___rom_bitmaps = 205,
+  MRB_SYM___se_play = 206,
+  MRB_SYM___se_play_mem = 207,
+  MRB_SYM___se_stop = 208,
+  MRB_SYM___stbi_error = 209,
+  MRB_SYM___sys_fail = 210,
+  MRB_SYM___text_host = 211,
+  MRB_SYM___text_push = 212,
+  MRB_SYM___transition_alpha = 213,
+  MRB_SYM___update = 214,
+  MRB_SYM___wheel_push = 215,
+  MRB_SYM___z_updated = 216,
+  MRB_SYM___zobjs = 217,
+  MRB_SYM__a_rate = 218,
+  MRB_SYM__aboard = 219,
+  MRB_SYM__abort_on_escape = 220,
+  MRB_SYM__absorb_damage = 221,
+  MRB_SYM__accessory = 222,
+  MRB_SYM__accessory_id = 223,
+  MRB_SYM__actions = 224,
+  MRB_SYM__actor_critical = 225,
+  MRB_SYM__actor_damaged = 226,
+  MRB_SYM__actor_damaged_se = 227,
+  MRB_SYM__actor_hp_absorbed = 228,
+  MRB_SYM__actor_hp_max = 229,
+  MRB_SYM__actor_hp_min = 230,
+  MRB_SYM__actor_id = 231,
+  MRB_SYM__actor_name = 232,
+  MRB_SYM__actor_set = 233,
+  MRB_SYM__actor_set_size = 234,
+  MRB_SYM__actor_undamaged = 235,
+  MRB_SYM__actors = 236,
+  MRB_SYM__affect_agility = 237,
+  MRB_SYM__affect_attack = 238,
+  MRB_SYM__affect_attr_defence = 239,
+  MRB_SYM__affect_defense = 240,
+  MRB_SYM__affect_hp = 241,
+  MRB_SYM__affect_sp = 242,
+  MRB_SYM__affect_spirit = 243,
+  MRB_SYM__affect_type = 244,
+  MRB_SYM__after_image = 245,
+  MRB_SYM__agi = 246,
+  MRB_SYM__agi_points1 = 247,
+  MRB_SYM__agi_points2 = 248,
+  MRB_SYM__agility = 249,
+  MRB_SYM__agility_mod = 250,
+  MRB_SYM__airship = 251,
+  MRB_SYM__airship_bgm = 252,
+  MRB_SYM__airship_index = 253,
+  MRB_SYM__airship_land = 254,
+  MRB_SYM__airship_map_id = 255,
+  MRB_SYM__airship_music = 256,
+  MRB_SYM__airship_name = 257,
+  MRB_SYM__airship_pass = 258,
+  MRB_SYM__airship_x = 259,
+  MRB_SYM__airship_y = 260,
+  MRB_SYM__allocs = 261,
+  MRB_SYM__ally_damaged_se = 262,
+  MRB_SYM__alpha = 263,
+  MRB_SYM__animation_data = 264,
+  MRB_SYM__animation_data_size = 265,
+  MRB_SYM__animation_id = 266,
+  MRB_SYM__animation_name = 267,
+  MRB_SYM__animation_speed = 268,
+  MRB_SYM__animation_type = 269,
+  MRB_SYM__appear_randomly = 270,
+  MRB_SYM__append_ber = 271,
+  MRB_SYM__area = 272,
+  MRB_SYM__armor = 273,
+  MRB_SYM__armor_id = 274,
+  MRB_SYM__atb_mode = 275,
+  MRB_SYM__atk = 276,
+  MRB_SYM__atk_points1 = 277,
+  MRB_SYM__atk_points2 = 278,
+  MRB_SYM__attack = 279,
+  MRB_SYM__attack_all = 280,
+  MRB_SYM__attack_mod = 281,
+  MRB_SYM__attack_times = 282,
+  MRB_SYM__attacking = 283,
+  MRB_SYM__attribute_effects = 284,
+  MRB_SYM__attribute_effects_size = 285,
+  MRB_SYM__attribute_ranks = 286,
+  MRB_SYM__attribute_ranks_size = 287,
+  MRB_SYM__attribute_set = 288,
+  MRB_SYM__attribute_set_size = 289,
+  MRB_SYM__auto_battle = 290,
+  MRB_SYM__auto_release_prob = 291,
+  MRB_SYM__auto_start = 292,
+  MRB_SYM__autodestruction = 293,
+  MRB_SYM__avg_ms = 294,
+  MRB_SYM__avoid_attacks = 295,
+  MRB_SYM__b_rate = 296,
+  MRB_SYM__backdrop_file = 297,
+  MRB_SYM__backdrop_type = 298,
+  MRB_SYM__background_a_name = 299,
+  MRB_SYM__background_a_scrollh = 300,
+  MRB_SYM__background_a_scrollh_speed = 301,
+  MRB_SYM__background_a_scrollv = 302,
+  MRB_SYM__background_a_scrollv_speed = 303,
+  MRB_SYM__background_b = 304,
+  MRB_SYM__background_b_name = 305,
+  MRB_SYM__background_b_scrollh = 306,
+  MRB_SYM__background_b_scrollh_speed = 307,
+  MRB_SYM__background_b_scrollv = 308,
+  MRB_SYM__background_b_scrollv_speed = 309,
+  MRB_SYM__background_name = 310,
+  MRB_SYM__background_type = 311,
+  MRB_SYM__balance = 312,
+  MRB_SYM__basic = 313,
+  MRB_SYM__battle_animation_id = 314,
+  MRB_SYM__battle_anime = 315,
+  MRB_SYM__battle_attack = 316,
+  MRB_SYM__battle_auto = 317,
+  MRB_SYM__battle_background = 318,
+  MRB_SYM__battle_bgm = 319,
+  MRB_SYM__battle_commands = 320,
+  MRB_SYM__battle_defend = 321,
+  MRB_SYM__battle_end_bgm = 322,
+  MRB_SYM__battle_end_erase_transition = 323,
+  MRB_SYM__battle_end_fadein = 324,
+  MRB_SYM__battle_end_fadeout = 325,
+  MRB_SYM__battle_end_game = 326,
+  MRB_SYM__battle_end_music = 327,
+  MRB_SYM__battle_end_show_transition = 328,
+  MRB_SYM__battle_equipment = 329,
+  MRB_SYM__battle_escape = 330,
+  MRB_SYM__battle_fight = 331,
+  MRB_SYM__battle_item = 332,
+  MRB_SYM__battle_music = 333,
+  MRB_SYM__battle_save = 334,
+  MRB_SYM__battle_se = 335,
+  MRB_SYM__battle_skill = 336,
+  MRB_SYM__battle_start = 337,
+  MRB_SYM__battle_start_erase_transition = 338,
+  MRB_SYM__battle_start_fadein = 339,
+  MRB_SYM__battle_start_fadeout = 340,
+  MRB_SYM__battle_start_se = 341,
+  MRB_SYM__battle_start_show_transition = 342,
+  MRB_SYM__battle_test_background = 343,
+  MRB_SYM__battle_test_condition = 344,
+  MRB_SYM__battle_test_data = 345,
+  MRB_SYM__battle_test_formation = 346,
+  MRB_SYM__battle_test_terrain = 347,
+  MRB_SYM__battle_type = 348,
+  MRB_SYM__battle_x = 349,
+  MRB_SYM__battle_y = 350,
+  MRB_SYM__battlecommands = 351,
+  MRB_SYM__battler_animation = 352,
+  MRB_SYM__battler_animation_data = 353,
+  MRB_SYM__battler_animation_data_size = 354,
+  MRB_SYM__battler_animation_id = 355,
+  MRB_SYM__battler_hue = 356,
+  MRB_SYM__battler_index = 357,
+  MRB_SYM__battler_name = 358,
+  MRB_SYM__battler_position = 359,
+  MRB_SYM__battleranimations = 360,
+  MRB_SYM__battles = 361,
+  MRB_SYM__before_battle_music = 362,
+  MRB_SYM__before_vehicle_music = 363,
+  MRB_SYM__ber_at = 364,
+  MRB_SYM__ber_next = 365,
+  MRB_SYM__ber_shift = 366,
+  MRB_SYM__ber_value = 367,
+  MRB_SYM__bgm = 368,
+  MRB_SYM__bgm_stopping = 369,
+  MRB_SYM__bgm_type = 370,
+  MRB_SYM__bitmaps = 371,
+  MRB_SYM__blend_text = 372,
+  MRB_SYM__blt = 373,
+  MRB_SYM__blt_quads = 374,
+  MRB_SYM__blue = 375,
+  MRB_SYM__blur = 376,
+  MRB_SYM__boarding = 377,
+  MRB_SYM__boat = 378,
+  MRB_SYM__boat_bgm = 379,
+  MRB_SYM__boat_index = 380,
+  MRB_SYM__boat_map_id = 381,
+  MRB_SYM__boat_music = 382,
+  MRB_SYM__boat_name = 383,
+  MRB_SYM__boat_pass = 384,
+  MRB_SYM__boat_x = 385,
+  MRB_SYM__boat_y = 386,
+  MRB_SYM__bool = 387,
+  MRB_SYM__bool_array = 388,
+  MRB_SYM__bot_transparency = 389,
+  MRB_SYM__bottom = 390,
+  MRB_SYM__bush_depth = 391,
+  MRB_SYM__buzzer_se = 392,
+  MRB_SYM__c_rate = 393,
+  MRB_SYM__called = 394,
+  MRB_SYM__calls = 395,
+  MRB_SYM__cancel_se = 396,
+  MRB_SYM__cell_id = 397,
+  MRB_SYM__cells = 398,
+  MRB_SYM__changed_battle_commands = 399,
+  MRB_SYM__charset_index = 400,
+  MRB_SYM__charset_name = 401,
+  MRB_SYM__chip_replacement_lower = 402,
+  MRB_SYM__chip_replacement_upper = 403,
+  MRB_SYM__chipset = 404,
+  MRB_SYM__chipset_id = 405,
+  MRB_SYM__chipset_name = 406,
+  MRB_SYM__chunk_at = 407,
+  MRB_SYM__class_id = 408,
+  MRB_SYM__class_set = 409,
+  MRB_SYM__class_set_size = 410,
+  MRB_SYM__clear = 411,
+  MRB_SYM__close = 412,
+  MRB_SYM__color = 413,
+  MRB_SYM__command_actor_id = 414,
+  MRB_SYM__command_id = 415,
+  MRB_SYM__command_size = 416,
+  MRB_SYM__commands = 417,
+  MRB_SYM__common_event = 418,
+  MRB_SYM__common_events = 419,
+  MRB_SYM__compare_operator = 420,
+  MRB_SYM__condition = 421,
+  MRB_SYM__condition_param1 = 422,
+  MRB_SYM__condition_param2 = 423,
+  MRB_SYM__condition_type = 424,
+  MRB_SYM__continue = 425,
+  MRB_SYM__copy_blt = 426,
+  MRB_SYM__cp932_to_utf8 = 427,
+  MRB_SYM__critical_hit = 428,
+  MRB_SYM__critical_hit_chance = 429,
+  MRB_SYM__critical_rate = 430,
+  MRB_SYM__current_bgm = 431,
+  MRB_SYM__current_bot_transparency = 432,
+  MRB_SYM__current_command = 433,
+  MRB_SYM__current_tone_blue = 434,
+  MRB_SYM__current_tone_green = 435,
+  MRB_SYM__current_tone_red = 436,
+  MRB_SYM__current_tone_saturation = 437,
+  MRB_SYM__current_transparency = 438,
+  MRB_SYM__current_x = 439,
+  MRB_SYM__current_y = 440,
+  MRB_SYM__current_zoom = 441,
+  MRB_SYM__cursed = 442,
+  MRB_SYM__cursor_se = 443,
+  MRB_SYM__custom_battle_command = 444,
+  MRB_SYM__custom_battle_command_name = 445,
+  MRB_SYM__d_rate = 446,
+  MRB_SYM__damage = 447,
+  MRB_SYM__death_event = 448,
+  MRB_SYM__death_handler = 449,
+  MRB_SYM__death_teleport = 450,
+  MRB_SYM__death_teleport_face = 451,
+  MRB_SYM__death_teleport_id = 452,
+  MRB_SYM__death_teleport_x = 453,
+  MRB_SYM__death_teleport_y = 454,
+  MRB_SYM__decision_se = 455,
+  MRB_SYM__def = 456,
+  MRB_SYM__def_points1 = 457,
+  MRB_SYM__def_points2 = 458,
+  MRB_SYM__default = 459,
+  MRB_SYM__default_font_path = 460,
+  MRB_SYM__defeat = 461,
+  MRB_SYM__defeats = 462,
+  MRB_SYM__defending = 463,
+  MRB_SYM__defense = 464,
+  MRB_SYM__defense_mod = 465,
+  MRB_SYM__description = 466,
+  MRB_SYM__dim = 467,
+  MRB_SYM__direction = 468,
+  MRB_SYM__dispose = 469,
+  MRB_SYM__dodge = 470,
+  MRB_SYM__dodge_se = 471,
+  MRB_SYM__double = 472,
+  MRB_SYM__double_hand = 473,
+  MRB_SYM__draw_text = 474,
+  MRB_SYM__drop_id = 475,
+  MRB_SYM__drop_prob = 476,
+  MRB_SYM__dual_attack = 477,
+  MRB_SYM__dup = 478,
+  MRB_SYM__e_rate = 479,
+  MRB_SYM__each = 480,
+  MRB_SYM__elements = 481,
+  MRB_SYM__empty = 482,
+  MRB_SYM__encount_steps = 483,
+  MRB_SYM__encounter = 484,
+  MRB_SYM__encounter_rate = 485,
+  MRB_SYM__encounter_steps = 486,
+  MRB_SYM__end_game_confirm = 487,
+  MRB_SYM__enemy = 488,
+  MRB_SYM__enemy_attack_se = 489,
+  MRB_SYM__enemy_critical = 490,
+  MRB_SYM__enemy_damaged = 491,
+  MRB_SYM__enemy_damaged_se = 492,
+  MRB_SYM__enemy_death_se = 493,
+  MRB_SYM__enemy_escape = 494,
+  MRB_SYM__enemy_group = 495,
+  MRB_SYM__enemy_group_id = 496,
+  MRB_SYM__enemy_groups = 497,
+  MRB_SYM__enemy_hp_absorbed = 498,
+  MRB_SYM__enemy_hp_max = 499,
+  MRB_SYM__enemy_hp_min = 500,
+  MRB_SYM__enemy_id = 501,
+  MRB_SYM__enemy_transform = 502,
+  MRB_SYM__enemy_undamaged = 503,
+  MRB_SYM__enums = 504,
+  MRB_SYM__eof = 505,
+  MRB_SYM__equipment = 506,
+  MRB_SYM__equipment_fixed = 507,
+  MRB_SYM__equipment_setting = 508,
+  MRB_SYM__equipped_items = 509,
+  MRB_SYM__escape = 510,
+  MRB_SYM__escape_allowed = 511,
+  MRB_SYM__escape_failure = 512,
+  MRB_SYM__escape_se = 513,
+  MRB_SYM__escape_success = 514,
+  MRB_SYM__escapes = 515,
+  MRB_SYM__evasion_se = 516,
+  MRB_SYM__event = 517,
+  MRB_SYM__event_code = 518,
+  MRB_SYM__event_command_size = 519,
+  MRB_SYM__event_commands = 520,
+  MRB_SYM__event_count = 521,
+  MRB_SYM__event_id = 522,
+  MRB_SYM__event_indent = 523,
+  MRB_SYM__event_index = 524,
+  MRB_SYM__event_packed = 525,
+  MRB_SYM__event_param = 526,
+  MRB_SYM__event_param_count = 527,
+  MRB_SYM__event_params = 528,
+  MRB_SYM__event_size = 529,
+  MRB_SYM__event_string = 530,
+  MRB_SYM__events = 531,
+  MRB_SYM__execution_state = 532,
+  MRB_SYM__exp = 533,
+  MRB_SYM__exp_basic = 534,
+  MRB_SYM__exp_correction = 535,
+  MRB_SYM__exp_default = 536,
+  MRB_SYM__exp_increase = 537,
+  MRB_SYM__exp_received = 538,
+  MRB_SYM__exp_short = 539,
+  MRB_SYM__extension = 540,
+  MRB_SYM__face1_index = 541,
+  MRB_SYM__face1_name = 542,
+  MRB_SYM__face2_index = 543,
+  MRB_SYM__face2_name = 544,
+  MRB_SYM__face3_index = 545,
+  MRB_SYM__face3_name = 546,
+  MRB_SYM__face4_index = 547,
+  MRB_SYM__face4_name = 548,
+  MRB_SYM__face_flip = 549,
+  MRB_SYM__face_index = 550,
+  MRB_SYM__face_name = 551,
+  MRB_SYM__face_right_position = 552,
+  MRB_SYM__faceset_index = 553,
+  MRB_SYM__faceset_name = 554,
+  MRB_SYM__fade_in = 555,
+  MRB_SYM__failure_message = 556,
+  MRB_SYM__fatigue_max = 557,
+  MRB_SYM__fatigue_min = 558,
+  MRB_SYM__file = 559,
+  MRB_SYM__fill_rect = 560,
+  MRB_SYM__finish_x = 561,
+  MRB_SYM__finish_y = 562,
+  MRB_SYM__fixed_to_map = 563,
+  MRB_SYM__flags = 564,
+  MRB_SYM__flash = 565,
+  MRB_SYM__flash_blue = 566,
+  MRB_SYM__flash_current_level = 567,
+  MRB_SYM__flash_green = 568,
+  MRB_SYM__flash_power = 569,
+  MRB_SYM__flash_red = 570,
+  MRB_SYM__flash_scope = 571,
+  MRB_SYM__flash_time_left = 572,
+  MRB_SYM__flying_animation = 573,
+  MRB_SYM__focus = 574,
+  MRB_SYM__font = 575,
+  MRB_SYM__font_id = 576,
+  MRB_SYM__footstep = 577,
+  MRB_SYM__force_ai = 578,
+  MRB_SYM__foreground_event = 579,
+  MRB_SYM__format = 580,
+  MRB_SYM__fps = 581,
+  MRB_SYM__frame = 582,
+  MRB_SYM__frame_avg_ms = 583,
+  MRB_SYM__frame_count = 584,
+  MRB_SYM__frame_drops = 585,
+  MRB_SYM__frame_max_ms = 586,
+  MRB_SYM__frame_name = 587,
+  MRB_SYM__frame_reset = 588,
+  MRB_SYM__frames = 589,
+  MRB_SYM__from_lcf = 590,
+  MRB_SYM__gameover_bgm = 591,
+  MRB_SYM__gameover_music = 592,
+  MRB_SYM__gameover_name = 593,
+  MRB_SYM__generator_extra_b = 594,
+  MRB_SYM__generator_extra_c = 595,
+  MRB_SYM__generator_flag = 596,
+  MRB_SYM__generator_floor_b = 597,
+  MRB_SYM__generator_floor_c = 598,
+  MRB_SYM__generator_height = 599,
+  MRB_SYM__generator_mode = 600,
+  MRB_SYM__generator_surround = 601,
+  MRB_SYM__generator_tile_ids = 602,
+  MRB_SYM__generator_tiles = 603,
+  MRB_SYM__generator_upper_wall = 604,
+  MRB_SYM__generator_width = 605,
+  MRB_SYM__generator_x = 606,
+  MRB_SYM__generator_y = 607,
+  MRB_SYM__get = 608,
+  MRB_SYM__get_pixel = 609,
+  MRB_SYM__getbyte = 610,
+  MRB_SYM__getc = 611,
+  MRB_SYM__gets = 612,
+  MRB_SYM__gold = 613,
+  MRB_SYM__gold_received_a = 614,
+  MRB_SYM__gold_received_b = 615,
+  MRB_SYM__gradient_fill_rect = 616,
+  MRB_SYM__gray = 617,
+  MRB_SYM__green = 618,
+  MRB_SYM__grid = 619,
+  MRB_SYM__grid_elongation = 620,
+  MRB_SYM__grid_inclination = 621,
+  MRB_SYM__grid_location = 622,
+  MRB_SYM__grid_top_y = 623,
+  MRB_SYM__half_sp_cost = 624,
+  MRB_SYM__has_critical_rate = 625,
+  MRB_SYM__heap_used_bytes = 626,
+  MRB_SYM__height = 627,
+  MRB_SYM__helmet = 628,
+  MRB_SYM__helmet_id = 629,
+  MRB_SYM__hero = 630,
+  MRB_SYM__hero_hp = 631,
+  MRB_SYM__hero_level = 632,
+  MRB_SYM__hero_name = 633,
+  MRB_SYM__hit = 634,
+  MRB_SYM__hold_turn = 635,
+  MRB_SYM__hp = 636,
+  MRB_SYM__hp_change_map_steps = 637,
+  MRB_SYM__hp_change_map_val = 638,
+  MRB_SYM__hp_change_max = 639,
+  MRB_SYM__hp_change_type = 640,
+  MRB_SYM__hp_change_val = 641,
+  MRB_SYM__hp_mod = 642,
+  MRB_SYM__hp_recovery = 643,
+  MRB_SYM__hp_short = 644,
+  MRB_SYM__hue_change = 645,
+  MRB_SYM__ignore_defense = 646,
+  MRB_SYM__ignore_evasion = 647,
+  MRB_SYM__indentation = 648,
+  MRB_SYM__initial = 649,
+  MRB_SYM__initial_equipment = 650,
+  MRB_SYM__initial_level = 651,
+  MRB_SYM__initial_map_id = 652,
+  MRB_SYM__initial_x = 653,
+  MRB_SYM__initial_y = 654,
+  MRB_SYM__initialize = 655,
+  MRB_SYM__initialize_copy = 656,
+  MRB_SYM__inn_a_accept = 657,
+  MRB_SYM__inn_a_cancel = 658,
+  MRB_SYM__inn_a_greeting_1 = 659,
+  MRB_SYM__inn_a_greeting_2 = 660,
+  MRB_SYM__inn_a_greeting_3 = 661,
+  MRB_SYM__inn_b_accept = 662,
+  MRB_SYM__inn_b_cancel = 663,
+  MRB_SYM__inn_b_greeting_1 = 664,
+  MRB_SYM__inn_b_greeting_2 = 665,
+  MRB_SYM__inn_b_greeting_3 = 666,
+  MRB_SYM__inn_bgm = 667,
+  MRB_SYM__inn_music = 668,
+  MRB_SYM__int = 669,
+  MRB_SYM__int16_array = 670,
+  MRB_SYM__int16_packed = 671,
+  MRB_SYM__int32_array = 672,
+  MRB_SYM__int8_array = 673,
+  MRB_SYM__inventory = 674,
+  MRB_SYM__invert_animations = 675,
+  MRB_SYM__invisible = 676,
+  MRB_SYM__item = 677,
+  MRB_SYM__item_count = 678,
+  MRB_SYM__item_counts = 679,
+  MRB_SYM__item_id = 680,
+  MRB_SYM__item_ids = 681,
+  MRB_SYM__item_received = 682,
+  MRB_SYM__item_se = 683,
+  MRB_SYM__item_usage = 684,
+  MRB_SYM__job = 685,
+  MRB_SYM__keyinput_2k3down = 686,
+  MRB_SYM__keyinput_2k3left = 687,
+  MRB_SYM__keyinput_2k3right = 688,
+  MRB_SYM__keyinput_2k3up = 689,
+  MRB_SYM__keyinput_2kdown_2k3operators = 690,
+  MRB_SYM__keyinput_2kleft_2k3shift = 691,
+  MRB_SYM__keyinput_2kright = 692,
+  MRB_SYM__keyinput_2kshift_2k3numbers = 693,
+  MRB_SYM__keyinput_2kup = 694,
+  MRB_SYM__keyinput_all_directions = 695,
+  MRB_SYM__keyinput_cancel = 696,
+  MRB_SYM__keyinput_decision = 697,
+  MRB_SYM__keyinput_time_variable = 698,
+  MRB_SYM__keyinput_timed = 699,
+  MRB_SYM__keyinput_variable = 700,
+  MRB_SYM__keyinput_wait = 701,
+  MRB_SYM__kind = 702,
+  MRB_SYM__ko_only = 703,
+  MRB_SYM__large = 704,
+  MRB_SYM__layer = 705,
+  MRB_SYM__left = 706,
+  MRB_SYM__length = 707,
+  MRB_SYM__level = 708,
+  MRB_SYM__level_max = 709,
+  MRB_SYM__level_short = 710,
+  MRB_SYM__level_up = 711,
+  MRB_SYM__levitate = 712,
+  MRB_SYM__lineno = 713,
+  MRB_SYM__live = 714,
+  MRB_SYM__live_blocks = 715,
+  MRB_SYM__load_file_select = 716,
+  MRB_SYM__lock_equipment = 717,
+  MRB_SYM__lower_layer = 718,
+  MRB_SYM__lsd_ext = 719,
+  MRB_SYM__magical_rate = 720,
+  MRB_SYM__maker_version = 721,
+  MRB_SYM__map_events = 722,
+  MRB_SYM__map_id = 723,
+  MRB_SYM__map_properties = 724,
+  MRB_SYM__mapped_file = 725,
+  MRB_SYM__max_hp = 726,
+  MRB_SYM__max_hp_points = 727,
+  MRB_SYM__max_level = 728,
+  MRB_SYM__max_mp = 729,
+  MRB_SYM__max_ms = 730,
+  MRB_SYM__max_sp = 731,
+  MRB_SYM__max_sp_points = 732,
+  MRB_SYM__members = 733,
+  MRB_SYM__menu_allowed = 734,
+  MRB_SYM__menu_calling = 735,
+  MRB_SYM__menu_commands = 736,
+  MRB_SYM__menu_commands_size = 737,
+  MRB_SYM__message_actor = 738,
+  MRB_SYM__message_affected = 739,
+  MRB_SYM__message_already = 740,
+  MRB_SYM__message_continue_events = 741,
+  MRB_SYM__message_enemy = 742,
+  MRB_SYM__message_position = 743,
+  MRB_SYM__message_prevent_overlap = 744,
+  MRB_SYM__message_recovery = 745,
+  MRB_SYM__message_stretch = 746,
+  MRB_SYM__message_transparent = 747,
+  MRB_SYM__mind = 748,
+  MRB_SYM__miss = 749,
+  MRB_SYM__mosaic_blt = 750,
+  MRB_SYM__mouse_x = 751,
+  MRB_SYM__mouse_y = 752,
+  MRB_SYM__move_commands = 753,
+  MRB_SYM__move_frequency = 754,
+  MRB_SYM__move_route = 755,
+  MRB_SYM__move_route_index = 756,
+  MRB_SYM__move_speed = 757,
+  MRB_SYM__move_type = 758,
+  MRB_SYM__movement = 759,
+  MRB_SYM__mp = 760,
+  MRB_SYM__mp_cost = 761,
+  MRB_SYM__mp_short = 762,
+  MRB_SYM__name = 763,
+  MRB_SYM__need_flag = 764,
+  MRB_SYM__new = 765,
+  MRB_SYM__new_game = 766,
+  MRB_SYM__no = 767,
+  MRB_SYM__no_terrain_damage = 768,
+  MRB_SYM__node_extracted = 769,
+  MRB_SYM__normal_status = 770,
+  MRB_SYM__object_types = 771,
+  MRB_SYM__observing = 772,
+  MRB_SYM__occasion_battle = 773,
+  MRB_SYM__occasion_field = 774,
+  MRB_SYM__occasion_field1 = 775,
+  MRB_SYM__occasion_field2 = 776,
+  MRB_SYM__on_damage_se = 777,
+  MRB_SYM__order = 778,
+  MRB_SYM__overlap_forbidden = 779,
+  MRB_SYM__ox = 780,
+  MRB_SYM__oy = 781,
+  MRB_SYM__pack_double = 782,
+  MRB_SYM__pack_int32 = 783,
+  MRB_SYM__pack_int8 = 784,
+  MRB_SYM__pages = 785,
+  MRB_SYM__pan_current_x = 786,
+  MRB_SYM__pan_current_y = 787,
+  MRB_SYM__pan_finish_x = 788,
+  MRB_SYM__pan_finish_y = 789,
+  MRB_SYM__pan_speed = 790,
+  MRB_SYM__pan_state = 791,
+  MRB_SYM__pan_x = 792,
+  MRB_SYM__pan_y = 793,
+  MRB_SYM__parallax_autoloop_x = 794,
+  MRB_SYM__parallax_autoloop_y = 795,
+  MRB_SYM__parallax_flag = 796,
+  MRB_SYM__parallax_horz = 797,
+  MRB_SYM__parallax_horz_auto = 798,
+  MRB_SYM__parallax_horz_speed = 799,
+  MRB_SYM__parallax_loop_x = 800,
+  MRB_SYM__parallax_loop_y = 801,
+  MRB_SYM__parallax_name = 802,
+  MRB_SYM__parallax_sx = 803,
+  MRB_SYM__parallax_sy = 804,
+  MRB_SYM__parallax_vert = 805,
+  MRB_SYM__parallax_vert_auto = 806,
+  MRB_SYM__parallax_vert_speed = 807,
+  MRB_SYM__parallel = 808,
+  MRB_SYM__parallel_event_execstate = 809,
+  MRB_SYM__parameter_decrease = 810,
+  MRB_SYM__parameter_increase = 811,
+  MRB_SYM__parameters = 812,
+  MRB_SYM__parent_map_id = 813,
+  MRB_SYM__party = 814,
+  MRB_SYM__party_count = 815,
+  MRB_SYM__party_size = 816,
+  MRB_SYM__passable_data_lower = 817,
+  MRB_SYM__passable_data_upper = 818,
+  MRB_SYM__pattern = 819,
+  MRB_SYM__physical_rate = 820,
+  MRB_SYM__pictures = 821,
+  MRB_SYM__pitch = 822,
+  MRB_SYM__placement = 823,
+  MRB_SYM__player = 824,
+  MRB_SYM__pos = 825,
+  MRB_SYM__poses = 826,
+  MRB_SYM__position = 827,
+  MRB_SYM__possessed_items = 828,
+  MRB_SYM__power = 829,
+  MRB_SYM__preboard_move_speed = 830,
+  MRB_SYM__preemptive = 831,
+  MRB_SYM__press = 832,
+  MRB_SYM__prevent_critical = 833,
+  MRB_SYM__price = 834,
+  MRB_SYM__priority = 835,
+  MRB_SYM__property = 836,
+  MRB_SYM__radial_blur = 837,
+  MRB_SYM__raise_evasion = 838,
+  MRB_SYM__ranged_weapon = 839,
+  MRB_SYM__rating = 840,
+  MRB_SYM__read = 841,
+  MRB_SYM__recover_hp = 842,
+  MRB_SYM__recover_hp_rate = 843,
+  MRB_SYM__recover_sp = 844,
+  MRB_SYM__recover_sp_rate = 845,
+  MRB_SYM__rect = 846,
+  MRB_SYM__red = 847,
+  MRB_SYM__reduce_hit_ratio = 848,
+  MRB_SYM__reflect_magic = 849,
+  MRB_SYM__release = 850,
+  MRB_SYM__release_by_attack = 851,
+  MRB_SYM__reopen = 852,
+  MRB_SYM__repeat = 853,
+  MRB_SYM__replace = 854,
+  MRB_SYM__report = 855,
+  MRB_SYM__reset = 856,
+  MRB_SYM__resistance_decrease = 857,
+  MRB_SYM__resistance_increase = 858,
+  MRB_SYM__resize = 859,
+  MRB_SYM__restrict_magic = 860,
+  MRB_SYM__restrict_magic_level = 861,
+  MRB_SYM__restrict_skill = 862,
+  MRB_SYM__restrict_skill_level = 863,
+  MRB_SYM__restriction = 864,
+  MRB_SYM__reverse_state_effect = 865,
+  MRB_SYM__rewind = 866,
+  MRB_SYM__right = 867,
+  MRB_SYM__rom_field_id = 868,
+  MRB_SYM__rom_get = 869,
+  MRB_SYM__rom_keys = 870,
+  MRB_SYM__row = 871,
+  MRB_SYM__row_end = 872,
+  MRB_SYM__row_int = 873,
+  MRB_SYM__rss_bytes = 874,
+  MRB_SYM__save = 875,
+  MRB_SYM__save_allowed = 876,
+  MRB_SYM__save_count = 877,
+  MRB_SYM__save_count_2k3e = 878,
+  MRB_SYM__save_file_select = 879,
+  MRB_SYM__save_slot = 880,
+  MRB_SYM__saved_times = 881,
+  MRB_SYM__scene = 882,
+  MRB_SYM__schema_table = 883,
+  MRB_SYM__scope = 884,
+  MRB_SYM__screen = 885,
+  MRB_SYM__screen_shaking = 886,
+  MRB_SYM__scroll_type = 887,
+  MRB_SYM__scroll_x = 888,
+  MRB_SYM__scroll_y = 889,
+  MRB_SYM__scrollbar_x = 890,
+  MRB_SYM__scrollbar_y = 891,
+  MRB_SYM__se = 892,
+  MRB_SYM__section = 893,
+  MRB_SYM__section_26 = 894,
+  MRB_SYM__section_27 = 895,
+  MRB_SYM__section_28 = 896,
+  MRB_SYM__section_31 = 897,
+  MRB_SYM__section_flags_24 = 898,
+  MRB_SYM__section_flags_9 = 899,
+  MRB_SYM__sections = 900,
+  MRB_SYM__seek = 901,
+  MRB_SYM__selected_condition = 902,
+  MRB_SYM__selected_hero = 903,
+  MRB_SYM__semi_transparent = 904,
+  MRB_SYM__set = 905,
+  MRB_SYM__set_pixel = 906,
+  MRB_SYM__shield = 907,
+  MRB_SYM__shield_id = 908,
+  MRB_SYM__ship = 909,
+  MRB_SYM__ship_bgm = 910,
+  MRB_SYM__ship_index = 911,
+  MRB_SYM__ship_map_id = 912,
+  MRB_SYM__ship_music = 913,
+  MRB_SYM__ship_name = 914,
+  MRB_SYM__ship_pass = 915,
+  MRB_SYM__ship_x = 916,
+  MRB_SYM__ship_y = 917,
+  MRB_SYM__shop_buy1 = 918,
+  MRB_SYM__shop_buy2 = 919,
+  MRB_SYM__shop_buy3 = 920,
+  MRB_SYM__shop_buy_number1 = 921,
+  MRB_SYM__shop_buy_number2 = 922,
+  MRB_SYM__shop_buy_number3 = 923,
+  MRB_SYM__shop_buy_select1 = 924,
+  MRB_SYM__shop_buy_select2 = 925,
+  MRB_SYM__shop_buy_select3 = 926,
+  MRB_SYM__shop_greeting1 = 927,
+  MRB_SYM__shop_greeting2 = 928,
+  MRB_SYM__shop_greeting3 = 929,
+  MRB_SYM__shop_leave1 = 930,
+  MRB_SYM__shop_leave2 = 931,
+  MRB_SYM__shop_leave3 = 932,
+  MRB_SYM__shop_purchased1 = 933,
+  MRB_SYM__shop_purchased2 = 934,
+  MRB_SYM__shop_purchased3 = 935,
+  MRB_SYM__shop_regreeting1 = 936,
+  MRB_SYM__shop_regreeting2 = 937,
+  MRB_SYM__shop_regreeting3 = 938,
+  MRB_SYM__shop_sell1 = 939,
+  MRB_SYM__shop_sell2 = 940,
+  MRB_SYM__shop_sell3 = 941,
+  MRB_SYM__shop_sell_number1 = 942,
+  MRB_SYM__shop_sell_number2 = 943,
+  MRB_SYM__shop_sell_number3 = 944,
+  MRB_SYM__shop_sell_select1 = 945,
+  MRB_SYM__shop_sell_select2 = 946,
+  MRB_SYM__shop_sell_select3 = 947,
+  MRB_SYM__shop_sold1 = 948,
+  MRB_SYM__shop_sold2 = 949,
+  MRB_SYM__shop_sold3 = 950,
+  MRB_SYM__show_frame = 951,
+  MRB_SYM__show_message = 952,
+  MRB_SYM__show_title = 953,
+  MRB_SYM__show_x = 954,
+  MRB_SYM__show_y = 955,
+  MRB_SYM__shutdown = 956,
+  MRB_SYM__situation = 957,
+  MRB_SYM__size = 958,
+  MRB_SYM__skill = 959,
+  MRB_SYM__skill_failure_a = 960,
+  MRB_SYM__skill_failure_b = 961,
+  MRB_SYM__skill_failure_c = 962,
+  MRB_SYM__skill_id = 963,
+  MRB_SYM__skill_learned = 964,
+  MRB_SYM__skill_size = 965,
+  MRB_SYM__skills = 966,
+  MRB_SYM__skippable = 967,
+  MRB_SYM__snap_to_bitmap = 968,
+  MRB_SYM__sound_effect = 969,
+  MRB_SYM__sp_change_map_steps = 970,
+  MRB_SYM__sp_change_map_val = 971,
+  MRB_SYM__sp_change_max = 972,
+  MRB_SYM__sp_change_type = 973,
+  MRB_SYM__sp_change_val = 974,
+  MRB_SYM__sp_cost = 975,
+  MRB_SYM__sp_mod = 976,
+  MRB_SYM__sp_percent = 977,
+  MRB_SYM__sp_type = 978,
+  MRB_SYM__speak = 979,
+  MRB_SYM__special_back_enemies = 980,
+  MRB_SYM__special_back_party = 981,
+  MRB_SYM__special_combat = 982,
+  MRB_SYM__special_flags = 983,
+  MRB_SYM__special_lateral_enemies = 984,
+  MRB_SYM__special_lateral_party = 985,
+  MRB_SYM__speed = 986,
+  MRB_SYM__spi_points1 = 987,
+  MRB_SYM__spi_points2 = 988,
+  MRB_SYM__spirit = 989,
+  MRB_SYM__spirit_mod = 990,
+  MRB_SYM__sprite_direction = 991,
+  MRB_SYM__sprite_id = 992,
+  MRB_SYM__sprite_name = 993,
+  MRB_SYM__sprite_transparent = 994,
+  MRB_SYM__stack = 995,
+  MRB_SYM__start_term = 996,
+  MRB_SYM__state_chance = 997,
+  MRB_SYM__state_effects = 998,
+  MRB_SYM__state_effects_size = 999,
+  MRB_SYM__state_ranks = 1000,
+  MRB_SYM__state_ranks_size = 1001,
+  MRB_SYM__state_set = 1002,
+  MRB_SYM__state_set_size = 1003,
+  MRB_SYM__state_size = 1004,
+  MRB_SYM__states = 1005,
+  MRB_SYM__stats = 1006,
+  MRB_SYM__status = 1007,
+  MRB_SYM__steps = 1008,
+  MRB_SYM__stop = 1009,
+  MRB_SYM__stored_bgm = 1010,
+  MRB_SYM__stretch_blt = 1011,
+  MRB_SYM__string = 1012,
+  MRB_SYM__strong_defence = 1013,
+  MRB_SYM__subcommand_path = 1014,
+  MRB_SYM__subcommand_path_size = 1015,
+  MRB_SYM__super_guard = 1016,
+  MRB_SYM__switch = 1017,
+  MRB_SYM__switch_a_id = 1018,
+  MRB_SYM__switch_b_id = 1019,
+  MRB_SYM__switch_id = 1020,
+  MRB_SYM__switch_off = 1021,
+  MRB_SYM__switch_off_id = 1022,
+  MRB_SYM__switch_on = 1023,
+  MRB_SYM__switch_on_id = 1024,
+  MRB_SYM__switch_size = 1025,
+  MRB_SYM__switches = 1026,
+  MRB_SYM__system = 1027,
+  MRB_SYM__system2_name = 1028,
+  MRB_SYM__system_graphic = 1029,
+  MRB_SYM__syswrite = 1030,
+  MRB_SYM__targets = 1031,
+  MRB_SYM__teleport = 1032,
+  MRB_SYM__teleport_allowed = 1033,
+  MRB_SYM__teleport_erase_transition = 1034,
+  MRB_SYM__teleport_show_transition = 1035,
+  MRB_SYM__tell = 1036,
+  MRB_SYM__term = 1037,
+  MRB_SYM__terrain = 1038,
+  MRB_SYM__terrain_data = 1039,
+  MRB_SYM__terrain_data_size = 1040,
+  MRB_SYM__terrain_set = 1041,
+  MRB_SYM__text_size = 1042,
+  MRB_SYM__through = 1043,
+  MRB_SYM__tile_grid = 1044,
+  MRB_SYM__time_left = 1045,
+  MRB_SYM__timer1_active = 1046,
+  MRB_SYM__timer1_battle = 1047,
+  MRB_SYM__timer1_frames = 1048,
+  MRB_SYM__timer1_visible = 1049,
+  MRB_SYM__timer2_active = 1050,
+  MRB_SYM__timer2_battle = 1051,
+  MRB_SYM__timer2_frames = 1052,
+  MRB_SYM__timer2_sec = 1053,
+  MRB_SYM__timer2_visible = 1054,
+  MRB_SYM__timer_sec = 1055,
+  MRB_SYM__timestamp = 1056,
+  MRB_SYM__timings = 1057,
+  MRB_SYM__tint_current_blue = 1058,
+  MRB_SYM__tint_current_green = 1059,
+  MRB_SYM__tint_current_red = 1060,
+  MRB_SYM__tint_current_sat = 1061,
+  MRB_SYM__tint_finish_blue = 1062,
+  MRB_SYM__tint_finish_green = 1063,
+  MRB_SYM__tint_finish_red = 1064,
+  MRB_SYM__tint_finish_sat = 1065,
+  MRB_SYM__tint_time_left = 1066,
+  MRB_SYM__title = 1067,
+  MRB_SYM__title_bgm = 1068,
+  MRB_SYM__title_music = 1069,
+  MRB_SYM__to_a = 1070,
+  MRB_SYM__to_lcf = 1071,
+  MRB_SYM__to_nfd = 1072,
+  MRB_SYM__to_s = 1073,
+  MRB_SYM__to_strio = 1074,
+  MRB_SYM__tone = 1075,
+  MRB_SYM__tone_blt = 1076,
+  MRB_SYM__tone_blue = 1077,
+  MRB_SYM__tone_gray = 1078,
+  MRB_SYM__tone_green = 1079,
+  MRB_SYM__tone_red = 1080,
+  MRB_SYM__tone_saturation = 1081,
+  MRB_SYM__top = 1082,
+  MRB_SYM__top_level = 1083,
+  MRB_SYM__total_encounter_rate = 1084,
+  MRB_SYM__trace_start = 1085,
+  MRB_SYM__trace_stop = 1086,
+  MRB_SYM__transition_in = 1087,
+  MRB_SYM__transition_out = 1088,
+  MRB_SYM__translucent = 1089,
+  MRB_SYM__transparency = 1090,
+  MRB_SYM__transparent = 1091,
+  MRB_SYM__tree = 1092,
+  MRB_SYM__trigger = 1093,
+  MRB_SYM__triggered_by_decision_key = 1094,
+  MRB_SYM__turn_a = 1095,
+  MRB_SYM__turn_actor_a = 1096,
+  MRB_SYM__turn_actor_b = 1097,
+  MRB_SYM__turn_actor_id = 1098,
+  MRB_SYM__turn_b = 1099,
+  MRB_SYM__turn_enemy_a = 1100,
+  MRB_SYM__turn_enemy_b = 1101,
+  MRB_SYM__turn_enemy_id = 1102,
+  MRB_SYM__turns = 1103,
+  MRB_SYM__two_handed = 1104,
+  MRB_SYM__two_weapon = 1105,
+  MRB_SYM__type = 1106,
+  MRB_SYM__uint8 = 1107,
+  MRB_SYM__unarmed_animation = 1108,
+  MRB_SYM__unboarding = 1109,
+  MRB_SYM__unchecked = 1110,
+  MRB_SYM__unpack_double = 1111,
+  MRB_SYM__unpack_int16 = 1112,
+  MRB_SYM__unpack_int32 = 1113,
+  MRB_SYM__update = 1114,
+  MRB_SYM__upper_layer = 1115,
+  MRB_SYM__use_item = 1116,
+  MRB_SYM__use_skill = 1117,
+  MRB_SYM__use_transparent_color = 1118,
+  MRB_SYM__uses = 1119,
+  MRB_SYM__using_message = 1120,
+  MRB_SYM__using_message1 = 1121,
+  MRB_SYM__using_message2 = 1122,
+  MRB_SYM__utf8_to_cp932 = 1123,
+  MRB_SYM__variable = 1124,
+  MRB_SYM__variable_id = 1125,
+  MRB_SYM__variable_size = 1126,
+  MRB_SYM__variable_value = 1127,
+  MRB_SYM__variables = 1128,
+  MRB_SYM__variance = 1129,
+  MRB_SYM__vehicle = 1130,
+  MRB_SYM__victories = 1131,
+  MRB_SYM__victory = 1132,
+  MRB_SYM__visible = 1133,
+  MRB_SYM__volume = 1134,
+  MRB_SYM__vx_table_leg_quads = 1135,
+  MRB_SYM__vx_tile_quads = 1136,
+  MRB_SYM__wait_key_enter = 1137,
+  MRB_SYM__wait_movement = 1138,
+  MRB_SYM__wait_off = 1139,
+  MRB_SYM__wait_on = 1140,
+  MRB_SYM__wait_time = 1141,
+  MRB_SYM__wallpaper_type = 1142,
+  MRB_SYM__warn_stub = 1143,
+  MRB_SYM__wave_blt = 1144,
+  MRB_SYM__weapon = 1145,
+  MRB_SYM__weapon_cba = 1146,
+  MRB_SYM__weapon_data = 1147,
+  MRB_SYM__weapon_id = 1148,
+  MRB_SYM__weather = 1149,
+  MRB_SYM__weather_strength = 1150,
+  MRB_SYM__width = 1151,
+  MRB_SYM__window_title = 1152,
+  MRB_SYM__write = 1153,
+  MRB_SYM__x = 1154,
+  MRB_SYM__xsize = 1155,
+  MRB_SYM__y = 1156,
+  MRB_SYM__yes = 1157,
+  MRB_SYM__ysize = 1158,
+  MRB_SYM__zlib_inflate = 1159,
+  MRB_SYM__zoom = 1160,
+  MRB_SYM__zsize = 1161,
 };
 
-#define NFCX_PRESYM_COUNT 351
+#define NFCX_PRESYM_COUNT 1161
 /* mruby's bound of the presym ids (a table packing an id in a few bits checks against it) */
 #define MRB_PRESYM_MAX NFCX_PRESYM_COUNT
 
@@ -492,8 +1302,11 @@ static const char *const nfcx_presym_names[NFCX_PRESYM_COUNT + 1] = {
   "eof?", /* MRB_SYM_Q__eof */
   "mouse_pressed?", /* MRB_SYM_Q__mouse_pressed */
   "tracing?", /* MRB_SYM_Q__tracing */
+  "Array1D", /* MRB_SYM__Array1D */
+  "Array2D", /* MRB_SYM__Array2D */
   "Bitmap", /* MRB_SYM__Bitmap */
   "Color", /* MRB_SYM__Color */
+  "DataBase", /* MRB_SYM__DataBase */
   "EOFError", /* MRB_SYM__EOFError */
   "Font", /* MRB_SYM__Font */
   "GAME_DIR", /* MRB_SYM__GAME_DIR */
@@ -502,6 +1315,7 @@ static const char *const nfcx_presym_names[NFCX_PRESYM_COUNT + 1] = {
   "IOError", /* MRB_SYM__IOError */
   "Input", /* MRB_SYM__Input */
   "LCF_EAGER_DATABASE", /* MRB_SYM__LCF_EAGER_DATABASE */
+  "Map", /* MRB_SYM__Map */
   "NO_RENDER_WAIT", /* MRB_SYM__NO_RENDER_WAIT */
   "Plane", /* MRB_SYM__Plane */
   "RENDER_FPS", /* MRB_SYM__RENDER_FPS */
@@ -519,6 +1333,7 @@ static const char *const nfcx_presym_names[NFCX_PRESYM_COUNT + 1] = {
   "SEEK_CUR", /* MRB_SYM__SEEK_CUR */
   "SEEK_END", /* MRB_SYM__SEEK_END */
   "SEEK_SET", /* MRB_SYM__SEEK_SET */
+  "Save", /* MRB_SYM__Save */
   "Sprite", /* MRB_SYM__Sprite */
   "StringIO", /* MRB_SYM__StringIO */
   "SystemCallError", /* MRB_SYM__SystemCallError */
@@ -527,6 +1342,7 @@ static const char *const nfcx_presym_names[NFCX_PRESYM_COUNT + 1] = {
   "Tilemap", /* MRB_SYM__Tilemap */
   "Timeout", /* MRB_SYM__Timeout */
   "Tone", /* MRB_SYM__Tone */
+  "Tree", /* MRB_SYM__Tree */
   "TypeError", /* MRB_SYM__TypeError */
   "__classname__", /* MRB_SYM____classname__ */
   "__lcf_rom_leaves", /* MRB_SYM____lcf_rom_leaves */
@@ -578,118 +1394,858 @@ static const char *const nfcx_presym_names[NFCX_PRESYM_COUNT + 1] = {
   "_wheel_push", /* MRB_SYM___wheel_push */
   "_z_updated", /* MRB_SYM___z_updated */
   "_zobjs", /* MRB_SYM___zobjs */
+  "a_rate", /* MRB_SYM__a_rate */
+  "aboard", /* MRB_SYM__aboard */
+  "abort_on_escape", /* MRB_SYM__abort_on_escape */
+  "absorb_damage", /* MRB_SYM__absorb_damage */
+  "accessory", /* MRB_SYM__accessory */
+  "accessory_id", /* MRB_SYM__accessory_id */
+  "actions", /* MRB_SYM__actions */
+  "actor_critical", /* MRB_SYM__actor_critical */
+  "actor_damaged", /* MRB_SYM__actor_damaged */
+  "actor_damaged_se", /* MRB_SYM__actor_damaged_se */
+  "actor_hp_absorbed", /* MRB_SYM__actor_hp_absorbed */
+  "actor_hp_max", /* MRB_SYM__actor_hp_max */
+  "actor_hp_min", /* MRB_SYM__actor_hp_min */
+  "actor_id", /* MRB_SYM__actor_id */
+  "actor_name", /* MRB_SYM__actor_name */
+  "actor_set", /* MRB_SYM__actor_set */
+  "actor_set_size", /* MRB_SYM__actor_set_size */
+  "actor_undamaged", /* MRB_SYM__actor_undamaged */
+  "actors", /* MRB_SYM__actors */
+  "affect_agility", /* MRB_SYM__affect_agility */
+  "affect_attack", /* MRB_SYM__affect_attack */
+  "affect_attr_defence", /* MRB_SYM__affect_attr_defence */
+  "affect_defense", /* MRB_SYM__affect_defense */
+  "affect_hp", /* MRB_SYM__affect_hp */
+  "affect_sp", /* MRB_SYM__affect_sp */
+  "affect_spirit", /* MRB_SYM__affect_spirit */
+  "affect_type", /* MRB_SYM__affect_type */
+  "after_image", /* MRB_SYM__after_image */
+  "agi", /* MRB_SYM__agi */
+  "agi_points1", /* MRB_SYM__agi_points1 */
+  "agi_points2", /* MRB_SYM__agi_points2 */
+  "agility", /* MRB_SYM__agility */
+  "agility_mod", /* MRB_SYM__agility_mod */
+  "airship", /* MRB_SYM__airship */
+  "airship_bgm", /* MRB_SYM__airship_bgm */
+  "airship_index", /* MRB_SYM__airship_index */
+  "airship_land", /* MRB_SYM__airship_land */
+  "airship_map_id", /* MRB_SYM__airship_map_id */
+  "airship_music", /* MRB_SYM__airship_music */
+  "airship_name", /* MRB_SYM__airship_name */
+  "airship_pass", /* MRB_SYM__airship_pass */
+  "airship_x", /* MRB_SYM__airship_x */
+  "airship_y", /* MRB_SYM__airship_y */
   "allocs", /* MRB_SYM__allocs */
+  "ally_damaged_se", /* MRB_SYM__ally_damaged_se */
   "alpha", /* MRB_SYM__alpha */
+  "animation_data", /* MRB_SYM__animation_data */
+  "animation_data_size", /* MRB_SYM__animation_data_size */
+  "animation_id", /* MRB_SYM__animation_id */
+  "animation_name", /* MRB_SYM__animation_name */
+  "animation_speed", /* MRB_SYM__animation_speed */
+  "animation_type", /* MRB_SYM__animation_type */
+  "appear_randomly", /* MRB_SYM__appear_randomly */
   "append_ber", /* MRB_SYM__append_ber */
+  "area", /* MRB_SYM__area */
+  "armor", /* MRB_SYM__armor */
+  "armor_id", /* MRB_SYM__armor_id */
+  "atb_mode", /* MRB_SYM__atb_mode */
+  "atk", /* MRB_SYM__atk */
+  "atk_points1", /* MRB_SYM__atk_points1 */
+  "atk_points2", /* MRB_SYM__atk_points2 */
+  "attack", /* MRB_SYM__attack */
+  "attack_all", /* MRB_SYM__attack_all */
+  "attack_mod", /* MRB_SYM__attack_mod */
+  "attack_times", /* MRB_SYM__attack_times */
+  "attacking", /* MRB_SYM__attacking */
+  "attribute_effects", /* MRB_SYM__attribute_effects */
+  "attribute_effects_size", /* MRB_SYM__attribute_effects_size */
+  "attribute_ranks", /* MRB_SYM__attribute_ranks */
+  "attribute_ranks_size", /* MRB_SYM__attribute_ranks_size */
+  "attribute_set", /* MRB_SYM__attribute_set */
+  "attribute_set_size", /* MRB_SYM__attribute_set_size */
+  "auto_battle", /* MRB_SYM__auto_battle */
+  "auto_release_prob", /* MRB_SYM__auto_release_prob */
+  "auto_start", /* MRB_SYM__auto_start */
+  "autodestruction", /* MRB_SYM__autodestruction */
   "avg_ms", /* MRB_SYM__avg_ms */
+  "avoid_attacks", /* MRB_SYM__avoid_attacks */
+  "b_rate", /* MRB_SYM__b_rate */
+  "backdrop_file", /* MRB_SYM__backdrop_file */
+  "backdrop_type", /* MRB_SYM__backdrop_type */
+  "background_a_name", /* MRB_SYM__background_a_name */
+  "background_a_scrollh", /* MRB_SYM__background_a_scrollh */
+  "background_a_scrollh_speed", /* MRB_SYM__background_a_scrollh_speed */
+  "background_a_scrollv", /* MRB_SYM__background_a_scrollv */
+  "background_a_scrollv_speed", /* MRB_SYM__background_a_scrollv_speed */
+  "background_b", /* MRB_SYM__background_b */
+  "background_b_name", /* MRB_SYM__background_b_name */
+  "background_b_scrollh", /* MRB_SYM__background_b_scrollh */
+  "background_b_scrollh_speed", /* MRB_SYM__background_b_scrollh_speed */
+  "background_b_scrollv", /* MRB_SYM__background_b_scrollv */
+  "background_b_scrollv_speed", /* MRB_SYM__background_b_scrollv_speed */
+  "background_name", /* MRB_SYM__background_name */
+  "background_type", /* MRB_SYM__background_type */
+  "balance", /* MRB_SYM__balance */
+  "basic", /* MRB_SYM__basic */
+  "battle_animation_id", /* MRB_SYM__battle_animation_id */
+  "battle_anime", /* MRB_SYM__battle_anime */
+  "battle_attack", /* MRB_SYM__battle_attack */
+  "battle_auto", /* MRB_SYM__battle_auto */
+  "battle_background", /* MRB_SYM__battle_background */
+  "battle_bgm", /* MRB_SYM__battle_bgm */
+  "battle_commands", /* MRB_SYM__battle_commands */
+  "battle_defend", /* MRB_SYM__battle_defend */
+  "battle_end_bgm", /* MRB_SYM__battle_end_bgm */
+  "battle_end_erase_transition", /* MRB_SYM__battle_end_erase_transition */
+  "battle_end_fadein", /* MRB_SYM__battle_end_fadein */
+  "battle_end_fadeout", /* MRB_SYM__battle_end_fadeout */
+  "battle_end_game", /* MRB_SYM__battle_end_game */
+  "battle_end_music", /* MRB_SYM__battle_end_music */
+  "battle_end_show_transition", /* MRB_SYM__battle_end_show_transition */
+  "battle_equipment", /* MRB_SYM__battle_equipment */
+  "battle_escape", /* MRB_SYM__battle_escape */
+  "battle_fight", /* MRB_SYM__battle_fight */
+  "battle_item", /* MRB_SYM__battle_item */
+  "battle_music", /* MRB_SYM__battle_music */
+  "battle_save", /* MRB_SYM__battle_save */
+  "battle_se", /* MRB_SYM__battle_se */
+  "battle_skill", /* MRB_SYM__battle_skill */
+  "battle_start", /* MRB_SYM__battle_start */
+  "battle_start_erase_transition", /* MRB_SYM__battle_start_erase_transition */
+  "battle_start_fadein", /* MRB_SYM__battle_start_fadein */
+  "battle_start_fadeout", /* MRB_SYM__battle_start_fadeout */
+  "battle_start_se", /* MRB_SYM__battle_start_se */
+  "battle_start_show_transition", /* MRB_SYM__battle_start_show_transition */
+  "battle_test_background", /* MRB_SYM__battle_test_background */
+  "battle_test_condition", /* MRB_SYM__battle_test_condition */
+  "battle_test_data", /* MRB_SYM__battle_test_data */
+  "battle_test_formation", /* MRB_SYM__battle_test_formation */
+  "battle_test_terrain", /* MRB_SYM__battle_test_terrain */
+  "battle_type", /* MRB_SYM__battle_type */
+  "battle_x", /* MRB_SYM__battle_x */
+  "battle_y", /* MRB_SYM__battle_y */
+  "battlecommands", /* MRB_SYM__battlecommands */
+  "battler_animation", /* MRB_SYM__battler_animation */
+  "battler_animation_data", /* MRB_SYM__battler_animation_data */
+  "battler_animation_data_size", /* MRB_SYM__battler_animation_data_size */
+  "battler_animation_id", /* MRB_SYM__battler_animation_id */
+  "battler_hue", /* MRB_SYM__battler_hue */
+  "battler_index", /* MRB_SYM__battler_index */
+  "battler_name", /* MRB_SYM__battler_name */
+  "battler_position", /* MRB_SYM__battler_position */
+  "battleranimations", /* MRB_SYM__battleranimations */
+  "battles", /* MRB_SYM__battles */
+  "before_battle_music", /* MRB_SYM__before_battle_music */
+  "before_vehicle_music", /* MRB_SYM__before_vehicle_music */
   "ber_at", /* MRB_SYM__ber_at */
   "ber_next", /* MRB_SYM__ber_next */
   "ber_shift", /* MRB_SYM__ber_shift */
   "ber_value", /* MRB_SYM__ber_value */
+  "bgm", /* MRB_SYM__bgm */
+  "bgm_stopping", /* MRB_SYM__bgm_stopping */
+  "bgm_type", /* MRB_SYM__bgm_type */
   "bitmaps", /* MRB_SYM__bitmaps */
   "blend_text", /* MRB_SYM__blend_text */
   "blt", /* MRB_SYM__blt */
   "blt_quads", /* MRB_SYM__blt_quads */
   "blue", /* MRB_SYM__blue */
   "blur", /* MRB_SYM__blur */
+  "boarding", /* MRB_SYM__boarding */
+  "boat", /* MRB_SYM__boat */
+  "boat_bgm", /* MRB_SYM__boat_bgm */
+  "boat_index", /* MRB_SYM__boat_index */
+  "boat_map_id", /* MRB_SYM__boat_map_id */
+  "boat_music", /* MRB_SYM__boat_music */
+  "boat_name", /* MRB_SYM__boat_name */
+  "boat_pass", /* MRB_SYM__boat_pass */
+  "boat_x", /* MRB_SYM__boat_x */
+  "boat_y", /* MRB_SYM__boat_y */
+  "bool", /* MRB_SYM__bool */
+  "bool_array", /* MRB_SYM__bool_array */
+  "bot_transparency", /* MRB_SYM__bot_transparency */
+  "bottom", /* MRB_SYM__bottom */
+  "bush_depth", /* MRB_SYM__bush_depth */
+  "buzzer_se", /* MRB_SYM__buzzer_se */
+  "c_rate", /* MRB_SYM__c_rate */
+  "called", /* MRB_SYM__called */
   "calls", /* MRB_SYM__calls */
+  "cancel_se", /* MRB_SYM__cancel_se */
+  "cell_id", /* MRB_SYM__cell_id */
+  "cells", /* MRB_SYM__cells */
+  "changed_battle_commands", /* MRB_SYM__changed_battle_commands */
+  "charset_index", /* MRB_SYM__charset_index */
+  "charset_name", /* MRB_SYM__charset_name */
+  "chip_replacement_lower", /* MRB_SYM__chip_replacement_lower */
+  "chip_replacement_upper", /* MRB_SYM__chip_replacement_upper */
+  "chipset", /* MRB_SYM__chipset */
+  "chipset_id", /* MRB_SYM__chipset_id */
+  "chipset_name", /* MRB_SYM__chipset_name */
   "chunk_at", /* MRB_SYM__chunk_at */
+  "class_id", /* MRB_SYM__class_id */
+  "class_set", /* MRB_SYM__class_set */
+  "class_set_size", /* MRB_SYM__class_set_size */
   "clear", /* MRB_SYM__clear */
   "close", /* MRB_SYM__close */
   "color", /* MRB_SYM__color */
+  "command_actor_id", /* MRB_SYM__command_actor_id */
+  "command_id", /* MRB_SYM__command_id */
+  "command_size", /* MRB_SYM__command_size */
+  "commands", /* MRB_SYM__commands */
+  "common_event", /* MRB_SYM__common_event */
+  "common_events", /* MRB_SYM__common_events */
+  "compare_operator", /* MRB_SYM__compare_operator */
+  "condition", /* MRB_SYM__condition */
+  "condition_param1", /* MRB_SYM__condition_param1 */
+  "condition_param2", /* MRB_SYM__condition_param2 */
+  "condition_type", /* MRB_SYM__condition_type */
+  "continue", /* MRB_SYM__continue */
   "copy_blt", /* MRB_SYM__copy_blt */
   "cp932_to_utf8", /* MRB_SYM__cp932_to_utf8 */
+  "critical_hit", /* MRB_SYM__critical_hit */
+  "critical_hit_chance", /* MRB_SYM__critical_hit_chance */
+  "critical_rate", /* MRB_SYM__critical_rate */
+  "current_bgm", /* MRB_SYM__current_bgm */
+  "current_bot_transparency", /* MRB_SYM__current_bot_transparency */
+  "current_command", /* MRB_SYM__current_command */
+  "current_tone_blue", /* MRB_SYM__current_tone_blue */
+  "current_tone_green", /* MRB_SYM__current_tone_green */
+  "current_tone_red", /* MRB_SYM__current_tone_red */
+  "current_tone_saturation", /* MRB_SYM__current_tone_saturation */
+  "current_transparency", /* MRB_SYM__current_transparency */
+  "current_x", /* MRB_SYM__current_x */
+  "current_y", /* MRB_SYM__current_y */
+  "current_zoom", /* MRB_SYM__current_zoom */
+  "cursed", /* MRB_SYM__cursed */
+  "cursor_se", /* MRB_SYM__cursor_se */
+  "custom_battle_command", /* MRB_SYM__custom_battle_command */
+  "custom_battle_command_name", /* MRB_SYM__custom_battle_command_name */
+  "d_rate", /* MRB_SYM__d_rate */
+  "damage", /* MRB_SYM__damage */
+  "death_event", /* MRB_SYM__death_event */
+  "death_handler", /* MRB_SYM__death_handler */
+  "death_teleport", /* MRB_SYM__death_teleport */
+  "death_teleport_face", /* MRB_SYM__death_teleport_face */
+  "death_teleport_id", /* MRB_SYM__death_teleport_id */
+  "death_teleport_x", /* MRB_SYM__death_teleport_x */
+  "death_teleport_y", /* MRB_SYM__death_teleport_y */
+  "decision_se", /* MRB_SYM__decision_se */
+  "def", /* MRB_SYM__def */
+  "def_points1", /* MRB_SYM__def_points1 */
+  "def_points2", /* MRB_SYM__def_points2 */
+  "default", /* MRB_SYM__default */
   "default_font_path", /* MRB_SYM__default_font_path */
+  "defeat", /* MRB_SYM__defeat */
+  "defeats", /* MRB_SYM__defeats */
+  "defending", /* MRB_SYM__defending */
+  "defense", /* MRB_SYM__defense */
+  "defense_mod", /* MRB_SYM__defense_mod */
+  "description", /* MRB_SYM__description */
   "dim", /* MRB_SYM__dim */
+  "direction", /* MRB_SYM__direction */
   "dispose", /* MRB_SYM__dispose */
+  "dodge", /* MRB_SYM__dodge */
+  "dodge_se", /* MRB_SYM__dodge_se */
+  "double", /* MRB_SYM__double */
+  "double_hand", /* MRB_SYM__double_hand */
   "draw_text", /* MRB_SYM__draw_text */
+  "drop_id", /* MRB_SYM__drop_id */
+  "drop_prob", /* MRB_SYM__drop_prob */
+  "dual_attack", /* MRB_SYM__dual_attack */
   "dup", /* MRB_SYM__dup */
+  "e_rate", /* MRB_SYM__e_rate */
   "each", /* MRB_SYM__each */
+  "elements", /* MRB_SYM__elements */
   "empty", /* MRB_SYM__empty */
+  "encount_steps", /* MRB_SYM__encount_steps */
+  "encounter", /* MRB_SYM__encounter */
+  "encounter_rate", /* MRB_SYM__encounter_rate */
+  "encounter_steps", /* MRB_SYM__encounter_steps */
+  "end_game_confirm", /* MRB_SYM__end_game_confirm */
+  "enemy", /* MRB_SYM__enemy */
+  "enemy_attack_se", /* MRB_SYM__enemy_attack_se */
+  "enemy_critical", /* MRB_SYM__enemy_critical */
+  "enemy_damaged", /* MRB_SYM__enemy_damaged */
+  "enemy_damaged_se", /* MRB_SYM__enemy_damaged_se */
+  "enemy_death_se", /* MRB_SYM__enemy_death_se */
+  "enemy_escape", /* MRB_SYM__enemy_escape */
+  "enemy_group", /* MRB_SYM__enemy_group */
+  "enemy_group_id", /* MRB_SYM__enemy_group_id */
+  "enemy_groups", /* MRB_SYM__enemy_groups */
+  "enemy_hp_absorbed", /* MRB_SYM__enemy_hp_absorbed */
+  "enemy_hp_max", /* MRB_SYM__enemy_hp_max */
+  "enemy_hp_min", /* MRB_SYM__enemy_hp_min */
+  "enemy_id", /* MRB_SYM__enemy_id */
+  "enemy_transform", /* MRB_SYM__enemy_transform */
+  "enemy_undamaged", /* MRB_SYM__enemy_undamaged */
+  "enums", /* MRB_SYM__enums */
   "eof", /* MRB_SYM__eof */
+  "equipment", /* MRB_SYM__equipment */
+  "equipment_fixed", /* MRB_SYM__equipment_fixed */
+  "equipment_setting", /* MRB_SYM__equipment_setting */
+  "equipped_items", /* MRB_SYM__equipped_items */
+  "escape", /* MRB_SYM__escape */
+  "escape_allowed", /* MRB_SYM__escape_allowed */
+  "escape_failure", /* MRB_SYM__escape_failure */
+  "escape_se", /* MRB_SYM__escape_se */
+  "escape_success", /* MRB_SYM__escape_success */
+  "escapes", /* MRB_SYM__escapes */
+  "evasion_se", /* MRB_SYM__evasion_se */
+  "event", /* MRB_SYM__event */
   "event_code", /* MRB_SYM__event_code */
+  "event_command_size", /* MRB_SYM__event_command_size */
+  "event_commands", /* MRB_SYM__event_commands */
   "event_count", /* MRB_SYM__event_count */
+  "event_id", /* MRB_SYM__event_id */
   "event_indent", /* MRB_SYM__event_indent */
   "event_index", /* MRB_SYM__event_index */
+  "event_packed", /* MRB_SYM__event_packed */
   "event_param", /* MRB_SYM__event_param */
   "event_param_count", /* MRB_SYM__event_param_count */
   "event_params", /* MRB_SYM__event_params */
+  "event_size", /* MRB_SYM__event_size */
   "event_string", /* MRB_SYM__event_string */
+  "events", /* MRB_SYM__events */
+  "execution_state", /* MRB_SYM__execution_state */
+  "exp", /* MRB_SYM__exp */
+  "exp_basic", /* MRB_SYM__exp_basic */
+  "exp_correction", /* MRB_SYM__exp_correction */
+  "exp_default", /* MRB_SYM__exp_default */
+  "exp_increase", /* MRB_SYM__exp_increase */
+  "exp_received", /* MRB_SYM__exp_received */
+  "exp_short", /* MRB_SYM__exp_short */
+  "extension", /* MRB_SYM__extension */
+  "face1_index", /* MRB_SYM__face1_index */
+  "face1_name", /* MRB_SYM__face1_name */
+  "face2_index", /* MRB_SYM__face2_index */
+  "face2_name", /* MRB_SYM__face2_name */
+  "face3_index", /* MRB_SYM__face3_index */
+  "face3_name", /* MRB_SYM__face3_name */
+  "face4_index", /* MRB_SYM__face4_index */
+  "face4_name", /* MRB_SYM__face4_name */
+  "face_flip", /* MRB_SYM__face_flip */
+  "face_index", /* MRB_SYM__face_index */
+  "face_name", /* MRB_SYM__face_name */
+  "face_right_position", /* MRB_SYM__face_right_position */
+  "faceset_index", /* MRB_SYM__faceset_index */
+  "faceset_name", /* MRB_SYM__faceset_name */
+  "fade_in", /* MRB_SYM__fade_in */
+  "failure_message", /* MRB_SYM__failure_message */
+  "fatigue_max", /* MRB_SYM__fatigue_max */
+  "fatigue_min", /* MRB_SYM__fatigue_min */
+  "file", /* MRB_SYM__file */
   "fill_rect", /* MRB_SYM__fill_rect */
+  "finish_x", /* MRB_SYM__finish_x */
+  "finish_y", /* MRB_SYM__finish_y */
+  "fixed_to_map", /* MRB_SYM__fixed_to_map */
+  "flags", /* MRB_SYM__flags */
   "flash", /* MRB_SYM__flash */
+  "flash_blue", /* MRB_SYM__flash_blue */
+  "flash_current_level", /* MRB_SYM__flash_current_level */
+  "flash_green", /* MRB_SYM__flash_green */
+  "flash_power", /* MRB_SYM__flash_power */
+  "flash_red", /* MRB_SYM__flash_red */
+  "flash_scope", /* MRB_SYM__flash_scope */
+  "flash_time_left", /* MRB_SYM__flash_time_left */
+  "flying_animation", /* MRB_SYM__flying_animation */
+  "focus", /* MRB_SYM__focus */
+  "font", /* MRB_SYM__font */
+  "font_id", /* MRB_SYM__font_id */
+  "footstep", /* MRB_SYM__footstep */
+  "force_ai", /* MRB_SYM__force_ai */
+  "foreground_event", /* MRB_SYM__foreground_event */
+  "format", /* MRB_SYM__format */
   "fps", /* MRB_SYM__fps */
   "frame", /* MRB_SYM__frame */
   "frame_avg_ms", /* MRB_SYM__frame_avg_ms */
+  "frame_count", /* MRB_SYM__frame_count */
   "frame_drops", /* MRB_SYM__frame_drops */
   "frame_max_ms", /* MRB_SYM__frame_max_ms */
+  "frame_name", /* MRB_SYM__frame_name */
   "frame_reset", /* MRB_SYM__frame_reset */
   "frames", /* MRB_SYM__frames */
   "from_lcf", /* MRB_SYM__from_lcf */
+  "gameover_bgm", /* MRB_SYM__gameover_bgm */
+  "gameover_music", /* MRB_SYM__gameover_music */
+  "gameover_name", /* MRB_SYM__gameover_name */
+  "generator_extra_b", /* MRB_SYM__generator_extra_b */
+  "generator_extra_c", /* MRB_SYM__generator_extra_c */
+  "generator_flag", /* MRB_SYM__generator_flag */
+  "generator_floor_b", /* MRB_SYM__generator_floor_b */
+  "generator_floor_c", /* MRB_SYM__generator_floor_c */
+  "generator_height", /* MRB_SYM__generator_height */
+  "generator_mode", /* MRB_SYM__generator_mode */
+  "generator_surround", /* MRB_SYM__generator_surround */
+  "generator_tile_ids", /* MRB_SYM__generator_tile_ids */
+  "generator_tiles", /* MRB_SYM__generator_tiles */
+  "generator_upper_wall", /* MRB_SYM__generator_upper_wall */
+  "generator_width", /* MRB_SYM__generator_width */
+  "generator_x", /* MRB_SYM__generator_x */
+  "generator_y", /* MRB_SYM__generator_y */
   "get", /* MRB_SYM__get */
   "get_pixel", /* MRB_SYM__get_pixel */
   "getbyte", /* MRB_SYM__getbyte */
   "getc", /* MRB_SYM__getc */
   "gets", /* MRB_SYM__gets */
+  "gold", /* MRB_SYM__gold */
+  "gold_received_a", /* MRB_SYM__gold_received_a */
+  "gold_received_b", /* MRB_SYM__gold_received_b */
   "gradient_fill_rect", /* MRB_SYM__gradient_fill_rect */
   "gray", /* MRB_SYM__gray */
   "green", /* MRB_SYM__green */
+  "grid", /* MRB_SYM__grid */
+  "grid_elongation", /* MRB_SYM__grid_elongation */
+  "grid_inclination", /* MRB_SYM__grid_inclination */
+  "grid_location", /* MRB_SYM__grid_location */
+  "grid_top_y", /* MRB_SYM__grid_top_y */
+  "half_sp_cost", /* MRB_SYM__half_sp_cost */
+  "has_critical_rate", /* MRB_SYM__has_critical_rate */
   "heap_used_bytes", /* MRB_SYM__heap_used_bytes */
   "height", /* MRB_SYM__height */
+  "helmet", /* MRB_SYM__helmet */
+  "helmet_id", /* MRB_SYM__helmet_id */
+  "hero", /* MRB_SYM__hero */
+  "hero_hp", /* MRB_SYM__hero_hp */
+  "hero_level", /* MRB_SYM__hero_level */
+  "hero_name", /* MRB_SYM__hero_name */
+  "hit", /* MRB_SYM__hit */
+  "hold_turn", /* MRB_SYM__hold_turn */
+  "hp", /* MRB_SYM__hp */
+  "hp_change_map_steps", /* MRB_SYM__hp_change_map_steps */
+  "hp_change_map_val", /* MRB_SYM__hp_change_map_val */
+  "hp_change_max", /* MRB_SYM__hp_change_max */
+  "hp_change_type", /* MRB_SYM__hp_change_type */
+  "hp_change_val", /* MRB_SYM__hp_change_val */
+  "hp_mod", /* MRB_SYM__hp_mod */
+  "hp_recovery", /* MRB_SYM__hp_recovery */
+  "hp_short", /* MRB_SYM__hp_short */
   "hue_change", /* MRB_SYM__hue_change */
+  "ignore_defense", /* MRB_SYM__ignore_defense */
+  "ignore_evasion", /* MRB_SYM__ignore_evasion */
+  "indentation", /* MRB_SYM__indentation */
+  "initial", /* MRB_SYM__initial */
+  "initial_equipment", /* MRB_SYM__initial_equipment */
+  "initial_level", /* MRB_SYM__initial_level */
+  "initial_map_id", /* MRB_SYM__initial_map_id */
+  "initial_x", /* MRB_SYM__initial_x */
+  "initial_y", /* MRB_SYM__initial_y */
   "initialize", /* MRB_SYM__initialize */
   "initialize_copy", /* MRB_SYM__initialize_copy */
+  "inn_a_accept", /* MRB_SYM__inn_a_accept */
+  "inn_a_cancel", /* MRB_SYM__inn_a_cancel */
+  "inn_a_greeting_1", /* MRB_SYM__inn_a_greeting_1 */
+  "inn_a_greeting_2", /* MRB_SYM__inn_a_greeting_2 */
+  "inn_a_greeting_3", /* MRB_SYM__inn_a_greeting_3 */
+  "inn_b_accept", /* MRB_SYM__inn_b_accept */
+  "inn_b_cancel", /* MRB_SYM__inn_b_cancel */
+  "inn_b_greeting_1", /* MRB_SYM__inn_b_greeting_1 */
+  "inn_b_greeting_2", /* MRB_SYM__inn_b_greeting_2 */
+  "inn_b_greeting_3", /* MRB_SYM__inn_b_greeting_3 */
+  "inn_bgm", /* MRB_SYM__inn_bgm */
+  "inn_music", /* MRB_SYM__inn_music */
+  "int", /* MRB_SYM__int */
+  "int16_array", /* MRB_SYM__int16_array */
+  "int16_packed", /* MRB_SYM__int16_packed */
+  "int32_array", /* MRB_SYM__int32_array */
+  "int8_array", /* MRB_SYM__int8_array */
+  "inventory", /* MRB_SYM__inventory */
+  "invert_animations", /* MRB_SYM__invert_animations */
+  "invisible", /* MRB_SYM__invisible */
+  "item", /* MRB_SYM__item */
+  "item_count", /* MRB_SYM__item_count */
+  "item_counts", /* MRB_SYM__item_counts */
+  "item_id", /* MRB_SYM__item_id */
+  "item_ids", /* MRB_SYM__item_ids */
+  "item_received", /* MRB_SYM__item_received */
+  "item_se", /* MRB_SYM__item_se */
+  "item_usage", /* MRB_SYM__item_usage */
+  "job", /* MRB_SYM__job */
+  "keyinput_2k3down", /* MRB_SYM__keyinput_2k3down */
+  "keyinput_2k3left", /* MRB_SYM__keyinput_2k3left */
+  "keyinput_2k3right", /* MRB_SYM__keyinput_2k3right */
+  "keyinput_2k3up", /* MRB_SYM__keyinput_2k3up */
+  "keyinput_2kdown_2k3operators", /* MRB_SYM__keyinput_2kdown_2k3operators */
+  "keyinput_2kleft_2k3shift", /* MRB_SYM__keyinput_2kleft_2k3shift */
+  "keyinput_2kright", /* MRB_SYM__keyinput_2kright */
+  "keyinput_2kshift_2k3numbers", /* MRB_SYM__keyinput_2kshift_2k3numbers */
+  "keyinput_2kup", /* MRB_SYM__keyinput_2kup */
+  "keyinput_all_directions", /* MRB_SYM__keyinput_all_directions */
+  "keyinput_cancel", /* MRB_SYM__keyinput_cancel */
+  "keyinput_decision", /* MRB_SYM__keyinput_decision */
+  "keyinput_time_variable", /* MRB_SYM__keyinput_time_variable */
+  "keyinput_timed", /* MRB_SYM__keyinput_timed */
+  "keyinput_variable", /* MRB_SYM__keyinput_variable */
+  "keyinput_wait", /* MRB_SYM__keyinput_wait */
+  "kind", /* MRB_SYM__kind */
+  "ko_only", /* MRB_SYM__ko_only */
+  "large", /* MRB_SYM__large */
+  "layer", /* MRB_SYM__layer */
+  "left", /* MRB_SYM__left */
   "length", /* MRB_SYM__length */
+  "level", /* MRB_SYM__level */
+  "level_max", /* MRB_SYM__level_max */
+  "level_short", /* MRB_SYM__level_short */
+  "level_up", /* MRB_SYM__level_up */
+  "levitate", /* MRB_SYM__levitate */
   "lineno", /* MRB_SYM__lineno */
   "live", /* MRB_SYM__live */
   "live_blocks", /* MRB_SYM__live_blocks */
+  "load_file_select", /* MRB_SYM__load_file_select */
+  "lock_equipment", /* MRB_SYM__lock_equipment */
+  "lower_layer", /* MRB_SYM__lower_layer */
+  "lsd_ext", /* MRB_SYM__lsd_ext */
+  "magical_rate", /* MRB_SYM__magical_rate */
+  "maker_version", /* MRB_SYM__maker_version */
+  "map_events", /* MRB_SYM__map_events */
+  "map_id", /* MRB_SYM__map_id */
+  "map_properties", /* MRB_SYM__map_properties */
   "mapped_file", /* MRB_SYM__mapped_file */
+  "max_hp", /* MRB_SYM__max_hp */
+  "max_hp_points", /* MRB_SYM__max_hp_points */
+  "max_level", /* MRB_SYM__max_level */
+  "max_mp", /* MRB_SYM__max_mp */
   "max_ms", /* MRB_SYM__max_ms */
+  "max_sp", /* MRB_SYM__max_sp */
+  "max_sp_points", /* MRB_SYM__max_sp_points */
+  "members", /* MRB_SYM__members */
+  "menu_allowed", /* MRB_SYM__menu_allowed */
+  "menu_calling", /* MRB_SYM__menu_calling */
+  "menu_commands", /* MRB_SYM__menu_commands */
+  "menu_commands_size", /* MRB_SYM__menu_commands_size */
+  "message_actor", /* MRB_SYM__message_actor */
+  "message_affected", /* MRB_SYM__message_affected */
+  "message_already", /* MRB_SYM__message_already */
+  "message_continue_events", /* MRB_SYM__message_continue_events */
+  "message_enemy", /* MRB_SYM__message_enemy */
+  "message_position", /* MRB_SYM__message_position */
+  "message_prevent_overlap", /* MRB_SYM__message_prevent_overlap */
+  "message_recovery", /* MRB_SYM__message_recovery */
+  "message_stretch", /* MRB_SYM__message_stretch */
+  "message_transparent", /* MRB_SYM__message_transparent */
+  "mind", /* MRB_SYM__mind */
+  "miss", /* MRB_SYM__miss */
   "mosaic_blt", /* MRB_SYM__mosaic_blt */
   "mouse_x", /* MRB_SYM__mouse_x */
   "mouse_y", /* MRB_SYM__mouse_y */
+  "move_commands", /* MRB_SYM__move_commands */
+  "move_frequency", /* MRB_SYM__move_frequency */
+  "move_route", /* MRB_SYM__move_route */
+  "move_route_index", /* MRB_SYM__move_route_index */
+  "move_speed", /* MRB_SYM__move_speed */
+  "move_type", /* MRB_SYM__move_type */
+  "movement", /* MRB_SYM__movement */
+  "mp", /* MRB_SYM__mp */
+  "mp_cost", /* MRB_SYM__mp_cost */
+  "mp_short", /* MRB_SYM__mp_short */
   "name", /* MRB_SYM__name */
+  "need_flag", /* MRB_SYM__need_flag */
   "new", /* MRB_SYM__new */
+  "new_game", /* MRB_SYM__new_game */
+  "no", /* MRB_SYM__no */
+  "no_terrain_damage", /* MRB_SYM__no_terrain_damage */
+  "node_extracted", /* MRB_SYM__node_extracted */
+  "normal_status", /* MRB_SYM__normal_status */
   "object_types", /* MRB_SYM__object_types */
+  "observing", /* MRB_SYM__observing */
+  "occasion_battle", /* MRB_SYM__occasion_battle */
+  "occasion_field", /* MRB_SYM__occasion_field */
+  "occasion_field1", /* MRB_SYM__occasion_field1 */
+  "occasion_field2", /* MRB_SYM__occasion_field2 */
+  "on_damage_se", /* MRB_SYM__on_damage_se */
+  "order", /* MRB_SYM__order */
+  "overlap_forbidden", /* MRB_SYM__overlap_forbidden */
   "ox", /* MRB_SYM__ox */
   "oy", /* MRB_SYM__oy */
   "pack_double", /* MRB_SYM__pack_double */
   "pack_int32", /* MRB_SYM__pack_int32 */
   "pack_int8", /* MRB_SYM__pack_int8 */
+  "pages", /* MRB_SYM__pages */
+  "pan_current_x", /* MRB_SYM__pan_current_x */
+  "pan_current_y", /* MRB_SYM__pan_current_y */
+  "pan_finish_x", /* MRB_SYM__pan_finish_x */
+  "pan_finish_y", /* MRB_SYM__pan_finish_y */
+  "pan_speed", /* MRB_SYM__pan_speed */
+  "pan_state", /* MRB_SYM__pan_state */
+  "pan_x", /* MRB_SYM__pan_x */
+  "pan_y", /* MRB_SYM__pan_y */
+  "parallax_autoloop_x", /* MRB_SYM__parallax_autoloop_x */
+  "parallax_autoloop_y", /* MRB_SYM__parallax_autoloop_y */
+  "parallax_flag", /* MRB_SYM__parallax_flag */
+  "parallax_horz", /* MRB_SYM__parallax_horz */
+  "parallax_horz_auto", /* MRB_SYM__parallax_horz_auto */
+  "parallax_horz_speed", /* MRB_SYM__parallax_horz_speed */
+  "parallax_loop_x", /* MRB_SYM__parallax_loop_x */
+  "parallax_loop_y", /* MRB_SYM__parallax_loop_y */
+  "parallax_name", /* MRB_SYM__parallax_name */
+  "parallax_sx", /* MRB_SYM__parallax_sx */
+  "parallax_sy", /* MRB_SYM__parallax_sy */
+  "parallax_vert", /* MRB_SYM__parallax_vert */
+  "parallax_vert_auto", /* MRB_SYM__parallax_vert_auto */
+  "parallax_vert_speed", /* MRB_SYM__parallax_vert_speed */
+  "parallel", /* MRB_SYM__parallel */
+  "parallel_event_execstate", /* MRB_SYM__parallel_event_execstate */
+  "parameter_decrease", /* MRB_SYM__parameter_decrease */
+  "parameter_increase", /* MRB_SYM__parameter_increase */
+  "parameters", /* MRB_SYM__parameters */
+  "parent_map_id", /* MRB_SYM__parent_map_id */
+  "party", /* MRB_SYM__party */
+  "party_count", /* MRB_SYM__party_count */
+  "party_size", /* MRB_SYM__party_size */
+  "passable_data_lower", /* MRB_SYM__passable_data_lower */
+  "passable_data_upper", /* MRB_SYM__passable_data_upper */
+  "pattern", /* MRB_SYM__pattern */
+  "physical_rate", /* MRB_SYM__physical_rate */
+  "pictures", /* MRB_SYM__pictures */
+  "pitch", /* MRB_SYM__pitch */
+  "placement", /* MRB_SYM__placement */
+  "player", /* MRB_SYM__player */
   "pos", /* MRB_SYM__pos */
+  "poses", /* MRB_SYM__poses */
+  "position", /* MRB_SYM__position */
+  "possessed_items", /* MRB_SYM__possessed_items */
+  "power", /* MRB_SYM__power */
+  "preboard_move_speed", /* MRB_SYM__preboard_move_speed */
+  "preemptive", /* MRB_SYM__preemptive */
   "press", /* MRB_SYM__press */
+  "prevent_critical", /* MRB_SYM__prevent_critical */
+  "price", /* MRB_SYM__price */
+  "priority", /* MRB_SYM__priority */
+  "property", /* MRB_SYM__property */
   "radial_blur", /* MRB_SYM__radial_blur */
+  "raise_evasion", /* MRB_SYM__raise_evasion */
+  "ranged_weapon", /* MRB_SYM__ranged_weapon */
+  "rating", /* MRB_SYM__rating */
   "read", /* MRB_SYM__read */
+  "recover_hp", /* MRB_SYM__recover_hp */
+  "recover_hp_rate", /* MRB_SYM__recover_hp_rate */
+  "recover_sp", /* MRB_SYM__recover_sp */
+  "recover_sp_rate", /* MRB_SYM__recover_sp_rate */
   "rect", /* MRB_SYM__rect */
   "red", /* MRB_SYM__red */
+  "reduce_hit_ratio", /* MRB_SYM__reduce_hit_ratio */
+  "reflect_magic", /* MRB_SYM__reflect_magic */
   "release", /* MRB_SYM__release */
+  "release_by_attack", /* MRB_SYM__release_by_attack */
   "reopen", /* MRB_SYM__reopen */
+  "repeat", /* MRB_SYM__repeat */
   "replace", /* MRB_SYM__replace */
   "report", /* MRB_SYM__report */
   "reset", /* MRB_SYM__reset */
+  "resistance_decrease", /* MRB_SYM__resistance_decrease */
+  "resistance_increase", /* MRB_SYM__resistance_increase */
   "resize", /* MRB_SYM__resize */
+  "restrict_magic", /* MRB_SYM__restrict_magic */
+  "restrict_magic_level", /* MRB_SYM__restrict_magic_level */
+  "restrict_skill", /* MRB_SYM__restrict_skill */
+  "restrict_skill_level", /* MRB_SYM__restrict_skill_level */
+  "restriction", /* MRB_SYM__restriction */
+  "reverse_state_effect", /* MRB_SYM__reverse_state_effect */
   "rewind", /* MRB_SYM__rewind */
+  "right", /* MRB_SYM__right */
   "rom_field_id", /* MRB_SYM__rom_field_id */
   "rom_get", /* MRB_SYM__rom_get */
   "rom_keys", /* MRB_SYM__rom_keys */
+  "row", /* MRB_SYM__row */
   "row_end", /* MRB_SYM__row_end */
   "row_int", /* MRB_SYM__row_int */
   "rss_bytes", /* MRB_SYM__rss_bytes */
+  "save", /* MRB_SYM__save */
+  "save_allowed", /* MRB_SYM__save_allowed */
+  "save_count", /* MRB_SYM__save_count */
+  "save_count_2k3e", /* MRB_SYM__save_count_2k3e */
+  "save_file_select", /* MRB_SYM__save_file_select */
+  "save_slot", /* MRB_SYM__save_slot */
+  "saved_times", /* MRB_SYM__saved_times */
+  "scene", /* MRB_SYM__scene */
   "schema_table", /* MRB_SYM__schema_table */
+  "scope", /* MRB_SYM__scope */
+  "screen", /* MRB_SYM__screen */
+  "screen_shaking", /* MRB_SYM__screen_shaking */
+  "scroll_type", /* MRB_SYM__scroll_type */
+  "scroll_x", /* MRB_SYM__scroll_x */
+  "scroll_y", /* MRB_SYM__scroll_y */
+  "scrollbar_x", /* MRB_SYM__scrollbar_x */
+  "scrollbar_y", /* MRB_SYM__scrollbar_y */
+  "se", /* MRB_SYM__se */
   "section", /* MRB_SYM__section */
+  "section_26", /* MRB_SYM__section_26 */
+  "section_27", /* MRB_SYM__section_27 */
+  "section_28", /* MRB_SYM__section_28 */
+  "section_31", /* MRB_SYM__section_31 */
+  "section_flags_24", /* MRB_SYM__section_flags_24 */
+  "section_flags_9", /* MRB_SYM__section_flags_9 */
   "sections", /* MRB_SYM__sections */
   "seek", /* MRB_SYM__seek */
+  "selected_condition", /* MRB_SYM__selected_condition */
+  "selected_hero", /* MRB_SYM__selected_hero */
+  "semi_transparent", /* MRB_SYM__semi_transparent */
   "set", /* MRB_SYM__set */
   "set_pixel", /* MRB_SYM__set_pixel */
+  "shield", /* MRB_SYM__shield */
+  "shield_id", /* MRB_SYM__shield_id */
+  "ship", /* MRB_SYM__ship */
+  "ship_bgm", /* MRB_SYM__ship_bgm */
+  "ship_index", /* MRB_SYM__ship_index */
+  "ship_map_id", /* MRB_SYM__ship_map_id */
+  "ship_music", /* MRB_SYM__ship_music */
+  "ship_name", /* MRB_SYM__ship_name */
+  "ship_pass", /* MRB_SYM__ship_pass */
+  "ship_x", /* MRB_SYM__ship_x */
+  "ship_y", /* MRB_SYM__ship_y */
+  "shop_buy1", /* MRB_SYM__shop_buy1 */
+  "shop_buy2", /* MRB_SYM__shop_buy2 */
+  "shop_buy3", /* MRB_SYM__shop_buy3 */
+  "shop_buy_number1", /* MRB_SYM__shop_buy_number1 */
+  "shop_buy_number2", /* MRB_SYM__shop_buy_number2 */
+  "shop_buy_number3", /* MRB_SYM__shop_buy_number3 */
+  "shop_buy_select1", /* MRB_SYM__shop_buy_select1 */
+  "shop_buy_select2", /* MRB_SYM__shop_buy_select2 */
+  "shop_buy_select3", /* MRB_SYM__shop_buy_select3 */
+  "shop_greeting1", /* MRB_SYM__shop_greeting1 */
+  "shop_greeting2", /* MRB_SYM__shop_greeting2 */
+  "shop_greeting3", /* MRB_SYM__shop_greeting3 */
+  "shop_leave1", /* MRB_SYM__shop_leave1 */
+  "shop_leave2", /* MRB_SYM__shop_leave2 */
+  "shop_leave3", /* MRB_SYM__shop_leave3 */
+  "shop_purchased1", /* MRB_SYM__shop_purchased1 */
+  "shop_purchased2", /* MRB_SYM__shop_purchased2 */
+  "shop_purchased3", /* MRB_SYM__shop_purchased3 */
+  "shop_regreeting1", /* MRB_SYM__shop_regreeting1 */
+  "shop_regreeting2", /* MRB_SYM__shop_regreeting2 */
+  "shop_regreeting3", /* MRB_SYM__shop_regreeting3 */
+  "shop_sell1", /* MRB_SYM__shop_sell1 */
+  "shop_sell2", /* MRB_SYM__shop_sell2 */
+  "shop_sell3", /* MRB_SYM__shop_sell3 */
+  "shop_sell_number1", /* MRB_SYM__shop_sell_number1 */
+  "shop_sell_number2", /* MRB_SYM__shop_sell_number2 */
+  "shop_sell_number3", /* MRB_SYM__shop_sell_number3 */
+  "shop_sell_select1", /* MRB_SYM__shop_sell_select1 */
+  "shop_sell_select2", /* MRB_SYM__shop_sell_select2 */
+  "shop_sell_select3", /* MRB_SYM__shop_sell_select3 */
+  "shop_sold1", /* MRB_SYM__shop_sold1 */
+  "shop_sold2", /* MRB_SYM__shop_sold2 */
+  "shop_sold3", /* MRB_SYM__shop_sold3 */
+  "show_frame", /* MRB_SYM__show_frame */
+  "show_message", /* MRB_SYM__show_message */
+  "show_title", /* MRB_SYM__show_title */
+  "show_x", /* MRB_SYM__show_x */
+  "show_y", /* MRB_SYM__show_y */
+  "shutdown", /* MRB_SYM__shutdown */
+  "situation", /* MRB_SYM__situation */
   "size", /* MRB_SYM__size */
+  "skill", /* MRB_SYM__skill */
+  "skill_failure_a", /* MRB_SYM__skill_failure_a */
+  "skill_failure_b", /* MRB_SYM__skill_failure_b */
+  "skill_failure_c", /* MRB_SYM__skill_failure_c */
+  "skill_id", /* MRB_SYM__skill_id */
+  "skill_learned", /* MRB_SYM__skill_learned */
+  "skill_size", /* MRB_SYM__skill_size */
+  "skills", /* MRB_SYM__skills */
+  "skippable", /* MRB_SYM__skippable */
   "snap_to_bitmap", /* MRB_SYM__snap_to_bitmap */
+  "sound_effect", /* MRB_SYM__sound_effect */
+  "sp_change_map_steps", /* MRB_SYM__sp_change_map_steps */
+  "sp_change_map_val", /* MRB_SYM__sp_change_map_val */
+  "sp_change_max", /* MRB_SYM__sp_change_max */
+  "sp_change_type", /* MRB_SYM__sp_change_type */
+  "sp_change_val", /* MRB_SYM__sp_change_val */
+  "sp_cost", /* MRB_SYM__sp_cost */
+  "sp_mod", /* MRB_SYM__sp_mod */
+  "sp_percent", /* MRB_SYM__sp_percent */
+  "sp_type", /* MRB_SYM__sp_type */
   "speak", /* MRB_SYM__speak */
+  "special_back_enemies", /* MRB_SYM__special_back_enemies */
+  "special_back_party", /* MRB_SYM__special_back_party */
+  "special_combat", /* MRB_SYM__special_combat */
+  "special_flags", /* MRB_SYM__special_flags */
+  "special_lateral_enemies", /* MRB_SYM__special_lateral_enemies */
+  "special_lateral_party", /* MRB_SYM__special_lateral_party */
+  "speed", /* MRB_SYM__speed */
+  "spi_points1", /* MRB_SYM__spi_points1 */
+  "spi_points2", /* MRB_SYM__spi_points2 */
+  "spirit", /* MRB_SYM__spirit */
+  "spirit_mod", /* MRB_SYM__spirit_mod */
+  "sprite_direction", /* MRB_SYM__sprite_direction */
+  "sprite_id", /* MRB_SYM__sprite_id */
+  "sprite_name", /* MRB_SYM__sprite_name */
+  "sprite_transparent", /* MRB_SYM__sprite_transparent */
+  "stack", /* MRB_SYM__stack */
+  "start_term", /* MRB_SYM__start_term */
+  "state_chance", /* MRB_SYM__state_chance */
+  "state_effects", /* MRB_SYM__state_effects */
+  "state_effects_size", /* MRB_SYM__state_effects_size */
+  "state_ranks", /* MRB_SYM__state_ranks */
+  "state_ranks_size", /* MRB_SYM__state_ranks_size */
+  "state_set", /* MRB_SYM__state_set */
+  "state_set_size", /* MRB_SYM__state_set_size */
+  "state_size", /* MRB_SYM__state_size */
+  "states", /* MRB_SYM__states */
   "stats", /* MRB_SYM__stats */
+  "status", /* MRB_SYM__status */
+  "steps", /* MRB_SYM__steps */
   "stop", /* MRB_SYM__stop */
+  "stored_bgm", /* MRB_SYM__stored_bgm */
   "stretch_blt", /* MRB_SYM__stretch_blt */
+  "string", /* MRB_SYM__string */
+  "strong_defence", /* MRB_SYM__strong_defence */
+  "subcommand_path", /* MRB_SYM__subcommand_path */
+  "subcommand_path_size", /* MRB_SYM__subcommand_path_size */
+  "super_guard", /* MRB_SYM__super_guard */
+  "switch", /* MRB_SYM__switch */
+  "switch_a_id", /* MRB_SYM__switch_a_id */
+  "switch_b_id", /* MRB_SYM__switch_b_id */
+  "switch_id", /* MRB_SYM__switch_id */
+  "switch_off", /* MRB_SYM__switch_off */
+  "switch_off_id", /* MRB_SYM__switch_off_id */
+  "switch_on", /* MRB_SYM__switch_on */
+  "switch_on_id", /* MRB_SYM__switch_on_id */
+  "switch_size", /* MRB_SYM__switch_size */
+  "switches", /* MRB_SYM__switches */
+  "system", /* MRB_SYM__system */
+  "system2_name", /* MRB_SYM__system2_name */
+  "system_graphic", /* MRB_SYM__system_graphic */
   "syswrite", /* MRB_SYM__syswrite */
+  "targets", /* MRB_SYM__targets */
+  "teleport", /* MRB_SYM__teleport */
+  "teleport_allowed", /* MRB_SYM__teleport_allowed */
+  "teleport_erase_transition", /* MRB_SYM__teleport_erase_transition */
+  "teleport_show_transition", /* MRB_SYM__teleport_show_transition */
   "tell", /* MRB_SYM__tell */
+  "term", /* MRB_SYM__term */
+  "terrain", /* MRB_SYM__terrain */
+  "terrain_data", /* MRB_SYM__terrain_data */
+  "terrain_data_size", /* MRB_SYM__terrain_data_size */
+  "terrain_set", /* MRB_SYM__terrain_set */
   "text_size", /* MRB_SYM__text_size */
+  "through", /* MRB_SYM__through */
   "tile_grid", /* MRB_SYM__tile_grid */
+  "time_left", /* MRB_SYM__time_left */
+  "timer1_active", /* MRB_SYM__timer1_active */
+  "timer1_battle", /* MRB_SYM__timer1_battle */
+  "timer1_frames", /* MRB_SYM__timer1_frames */
+  "timer1_visible", /* MRB_SYM__timer1_visible */
+  "timer2_active", /* MRB_SYM__timer2_active */
+  "timer2_battle", /* MRB_SYM__timer2_battle */
+  "timer2_frames", /* MRB_SYM__timer2_frames */
+  "timer2_sec", /* MRB_SYM__timer2_sec */
+  "timer2_visible", /* MRB_SYM__timer2_visible */
+  "timer_sec", /* MRB_SYM__timer_sec */
+  "timestamp", /* MRB_SYM__timestamp */
+  "timings", /* MRB_SYM__timings */
+  "tint_current_blue", /* MRB_SYM__tint_current_blue */
+  "tint_current_green", /* MRB_SYM__tint_current_green */
+  "tint_current_red", /* MRB_SYM__tint_current_red */
+  "tint_current_sat", /* MRB_SYM__tint_current_sat */
+  "tint_finish_blue", /* MRB_SYM__tint_finish_blue */
+  "tint_finish_green", /* MRB_SYM__tint_finish_green */
+  "tint_finish_red", /* MRB_SYM__tint_finish_red */
+  "tint_finish_sat", /* MRB_SYM__tint_finish_sat */
+  "tint_time_left", /* MRB_SYM__tint_time_left */
+  "title", /* MRB_SYM__title */
+  "title_bgm", /* MRB_SYM__title_bgm */
+  "title_music", /* MRB_SYM__title_music */
   "to_a", /* MRB_SYM__to_a */
   "to_lcf", /* MRB_SYM__to_lcf */
   "to_nfd", /* MRB_SYM__to_nfd */
@@ -697,26 +2253,90 @@ static const char *const nfcx_presym_names[NFCX_PRESYM_COUNT + 1] = {
   "to_strio", /* MRB_SYM__to_strio */
   "tone", /* MRB_SYM__tone */
   "tone_blt", /* MRB_SYM__tone_blt */
+  "tone_blue", /* MRB_SYM__tone_blue */
+  "tone_gray", /* MRB_SYM__tone_gray */
+  "tone_green", /* MRB_SYM__tone_green */
+  "tone_red", /* MRB_SYM__tone_red */
+  "tone_saturation", /* MRB_SYM__tone_saturation */
+  "top", /* MRB_SYM__top */
+  "top_level", /* MRB_SYM__top_level */
+  "total_encounter_rate", /* MRB_SYM__total_encounter_rate */
   "trace_start", /* MRB_SYM__trace_start */
   "trace_stop", /* MRB_SYM__trace_stop */
+  "transition_in", /* MRB_SYM__transition_in */
+  "transition_out", /* MRB_SYM__transition_out */
+  "translucent", /* MRB_SYM__translucent */
+  "transparency", /* MRB_SYM__transparency */
+  "transparent", /* MRB_SYM__transparent */
+  "tree", /* MRB_SYM__tree */
+  "trigger", /* MRB_SYM__trigger */
+  "triggered_by_decision_key", /* MRB_SYM__triggered_by_decision_key */
+  "turn_a", /* MRB_SYM__turn_a */
+  "turn_actor_a", /* MRB_SYM__turn_actor_a */
+  "turn_actor_b", /* MRB_SYM__turn_actor_b */
+  "turn_actor_id", /* MRB_SYM__turn_actor_id */
+  "turn_b", /* MRB_SYM__turn_b */
+  "turn_enemy_a", /* MRB_SYM__turn_enemy_a */
+  "turn_enemy_b", /* MRB_SYM__turn_enemy_b */
+  "turn_enemy_id", /* MRB_SYM__turn_enemy_id */
+  "turns", /* MRB_SYM__turns */
+  "two_handed", /* MRB_SYM__two_handed */
+  "two_weapon", /* MRB_SYM__two_weapon */
+  "type", /* MRB_SYM__type */
+  "uint8", /* MRB_SYM__uint8 */
+  "unarmed_animation", /* MRB_SYM__unarmed_animation */
+  "unboarding", /* MRB_SYM__unboarding */
+  "unchecked", /* MRB_SYM__unchecked */
   "unpack_double", /* MRB_SYM__unpack_double */
   "unpack_int16", /* MRB_SYM__unpack_int16 */
   "unpack_int32", /* MRB_SYM__unpack_int32 */
   "update", /* MRB_SYM__update */
+  "upper_layer", /* MRB_SYM__upper_layer */
+  "use_item", /* MRB_SYM__use_item */
+  "use_skill", /* MRB_SYM__use_skill */
+  "use_transparent_color", /* MRB_SYM__use_transparent_color */
+  "uses", /* MRB_SYM__uses */
+  "using_message", /* MRB_SYM__using_message */
+  "using_message1", /* MRB_SYM__using_message1 */
+  "using_message2", /* MRB_SYM__using_message2 */
   "utf8_to_cp932", /* MRB_SYM__utf8_to_cp932 */
+  "variable", /* MRB_SYM__variable */
+  "variable_id", /* MRB_SYM__variable_id */
+  "variable_size", /* MRB_SYM__variable_size */
+  "variable_value", /* MRB_SYM__variable_value */
+  "variables", /* MRB_SYM__variables */
+  "variance", /* MRB_SYM__variance */
+  "vehicle", /* MRB_SYM__vehicle */
+  "victories", /* MRB_SYM__victories */
+  "victory", /* MRB_SYM__victory */
   "visible", /* MRB_SYM__visible */
+  "volume", /* MRB_SYM__volume */
   "vx_table_leg_quads", /* MRB_SYM__vx_table_leg_quads */
   "vx_tile_quads", /* MRB_SYM__vx_tile_quads */
+  "wait_key_enter", /* MRB_SYM__wait_key_enter */
+  "wait_movement", /* MRB_SYM__wait_movement */
+  "wait_off", /* MRB_SYM__wait_off */
+  "wait_on", /* MRB_SYM__wait_on */
+  "wait_time", /* MRB_SYM__wait_time */
+  "wallpaper_type", /* MRB_SYM__wallpaper_type */
   "warn_stub", /* MRB_SYM__warn_stub */
   "wave_blt", /* MRB_SYM__wave_blt */
+  "weapon", /* MRB_SYM__weapon */
+  "weapon_cba", /* MRB_SYM__weapon_cba */
+  "weapon_data", /* MRB_SYM__weapon_data */
+  "weapon_id", /* MRB_SYM__weapon_id */
+  "weather", /* MRB_SYM__weather */
+  "weather_strength", /* MRB_SYM__weather_strength */
   "width", /* MRB_SYM__width */
   "window_title", /* MRB_SYM__window_title */
   "write", /* MRB_SYM__write */
   "x", /* MRB_SYM__x */
   "xsize", /* MRB_SYM__xsize */
   "y", /* MRB_SYM__y */
+  "yes", /* MRB_SYM__yes */
   "ysize", /* MRB_SYM__ysize */
   "zlib_inflate", /* MRB_SYM__zlib_inflate */
+  "zoom", /* MRB_SYM__zoom */
   "zsize", /* MRB_SYM__zsize */
 };
 

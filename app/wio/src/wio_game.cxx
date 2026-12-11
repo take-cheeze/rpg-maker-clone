@@ -67,6 +67,26 @@ void set_const(mrb_state* M, mrb_sym name, mrb_value v) {
   mrb_const_set(M, mrb_obj_value(M->object_class), name, v);
 }
 
+// MRBBC_RUN: the mrbbc runtime frees nothing outside mrbbc_run_status, which
+// also marks where its scan of the C stack ends, so every entry into the game
+// that allocates goes through one. A raise that leaves body is M->exc, as one
+// body catches itself. mruby (the VM build) just calls body.
+template <class Body>
+void in_run(mrb_state* M, Body body) {
+#ifdef NFCX_MRUBY_COMPAT_H
+  static Body* pending;
+  pending = &body;
+  mrb_value ret = mrb_nil_value();
+  MrbbcCallError error;
+  if (mrbbc_run_status([](mrb_value*) { (*pending)(); }, &ret, &error) !=
+      MRBBC_RUN_OK)
+    M->exc = mrb_obj_ptr(nfcx_error_object(M, &error));
+#else
+  (void)M;
+  body();
+#endif
+}
+
 }  // namespace
 
 void wio_logf(const char* fmt, ...) {
@@ -120,11 +140,9 @@ void operator delete[](void* p, size_t) noexcept {
   operator delete(p);
 }
 
-mrb_state* wio_game_open(const WioGameOptions& opt, const char** step) {
-  *step = "mrb_open_core";
-  mrb_state* M = mrb_open_core();
-  if (!M || M->exc)
-    return M;
+namespace {
+
+void open_gems(mrb_state* M, const WioGameOptions& opt, const char** step) {
   // GC_STEP_RATIO: mruby paces an incremental mark step by object allocations,
   // and a map load stores far more references than it allocates. At the
   // default a large map's whole load ran inside one unfinished mark.
@@ -137,18 +155,17 @@ mrb_state* wio_game_open(const WioGameOptions& opt, const char** step) {
     opt.opened(M);
   *step = "rpg_maker_init_shared_gems";
   if (!run_step(M, init_shared_gems))
-    return M;
+    return;
   *step = "rpg_maker_init_rpg2k_gem";
   if (!run_step(M, init_rpg2k_gem))
-    return M;
+    return;
   // The boot's load scaffolding is garbage now: collect it before the game
   // allocates around it.
   *step = "mrb_full_gc";
   run_step(M, full_gc);
-  return M;
 }
 
-bool wio_game_new(mrb_state* M, const WioGameOptions& opt, bool from_sd) {
+bool new_game(mrb_state* M, const WioGameOptions& opt, bool from_sd) {
   wio_display_attach(M);
   // What the boot leaves in the GC arena is kept by a constant or by the game,
   // registered below; the arena entries would hold the rest forever.
@@ -195,12 +212,29 @@ bool wio_game_new(mrb_state* M, const WioGameOptions& opt, bool from_sd) {
   return true;
 }
 
+}  // namespace
+
+mrb_state* wio_game_open(const WioGameOptions& opt, const char** step) {
+  *step = "mrb_open_core";
+  mrb_state* M = mrb_open_core();
+  if (!M || M->exc)
+    return M;
+  in_run(M, [&] { open_gems(M, opt, step); });
+  return M;
+}
+
+bool wio_game_new(mrb_state* M, const WioGameOptions& opt, bool from_sd) {
+  bool ok = false;
+  in_run(M, [&] { ok = new_game(M, opt, from_sd); });
+  return ok;
+}
+
 bool wio_game_frame(mrb_state* M) {
   // Every call leaves its result in the GC arena (mrb_funcall's contract);
   // without the restore it grows by a slot per frame.
   const int ai = mrb_gc_arena_save(M);
   if (!M->exc)
-    bc2cpp_entry_RPG2k_main_loop(M, g_game);
+    in_run(M, [&] { bc2cpp_entry_RPG2k_main_loop(M, g_game); });
   mrb_gc_arena_restore(M, ai);
   return !M->exc;
 }

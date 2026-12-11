@@ -8,6 +8,7 @@
 #
 #   ruby scripts/mrbbc/gen_presym.rb [OUT_HEADER]
 require 'rbconfig'
+require 'tmpdir'
 
 module NfcxPresym
   ROOT = File.expand_path('../..', __dir__)
@@ -24,7 +25,14 @@ module NfcxPresym
     missing = [GENERATOR, *SOURCES].reject { |path| File.exist?(path) }
     abort "gen_presym: missing #{missing.join(', ')} (check out the submodules)" unless missing.empty?
 
-    system(RbConfig.ruby, GENERATOR, out, *SOURCES, out: File::NULL) || abort("gen_presym: #{GENERATOR} failed")
+    # the ROM schema's tables (mrbbc_mruby.bash) name the schema's symbols, and are generated at build time
+    Dir.mktmpdir('presym-schema') do |dir|
+      schema = %w[gen_schema_rom.rb mrblib/schema.rb mrblib/lcf.rb].map { |f| File.join(ROOT, 'mruby-lcf', f) }
+      system(RbConfig.ruby, *schema, '--cc', File.join(dir, 'schema_rom.cc')) || abort('gen_presym: gen_schema_rom failed')
+      # gen_presym.rb of the layer reads .cxx, not .cc
+      File.rename(File.join(dir, 'schema_rom.cc'), File.join(dir, 'schema_rom.cxx'))
+      system(RbConfig.ruby, GENERATOR, out, *SOURCES, dir, out: File::NULL) || abort("gen_presym: #{GENERATOR} failed")
+    end
   end
 end
 
