@@ -28,6 +28,7 @@ mkdir -p "$wio_out/lib" "$wio_out/include" "$work/gen_lcf" "$work/gen_rgss"
 CC="${CC_ARM:-arm-none-eabi-gcc}"
 CXX="${CXX_ARM:-arm-none-eabi-g++}"
 AR="${AR_ARM:-arm-none-eabi-gcc-ar}"
+OBJDUMP="${OBJDUMP_ARM:-arm-none-eabi-objdump}"
 WORLD_CC="${MRBBC_WORLD_CC:-clang}"
 # A nix-wrapped clang adds host hardening flags the ARM target rejects; use the compiler it wraps.
 orig_cc="$(dirname "$(command -v "$WORLD_CC")")/../nix-support/orig-cc"
@@ -89,9 +90,12 @@ ruby -e '
 
 NFCXX="$nfcxx" ruby -e '
   root, enum_rb, mrbc, lower, work = ARGV
-  rpg2k_excl = %w[debug_menu.rb chipset_editor.rb map_viewer.rb]
-  rpg2k_files = Dir.glob("#{root}/mruby-rpg2k/mrblib/**/*.rb").sort.reject { |f| rpg2k_excl.include?(File.basename(f)) }
+  require "#{root}/tools/rpg2k_debug_tools_config"
+  rpg2k_excl = Rpg2kDebugToolsConfig::DROPPED_RBS.map { |f| "#{root}/#{f}" }
+  rpg2k_files = Dir.glob("#{root}/mruby-rpg2k/mrblib/**/*.rb").sort - rpg2k_excl
+  rpg2k_files << "#{root}/#{Rpg2kDebugToolsConfig::OFF_RB}"
   rpg2k_files.map! { |f| File.basename(f) == "map_tts.rb" ? "#{root}/mruby-rpg2k/mrblib_limited/map_tts_off.rb" : f }
+  Rpg2kDebugToolsConfig.verify_world!(rpg2k_files)
   files = [enum_rb] + (Dir.glob("#{root}/mruby-lcf/mrblib/*.rb") +
     Dir.glob("#{root}/mruby-rgss/mrblib/*.rb") +
     rpg2k_files).sort
@@ -184,15 +188,15 @@ fi
 $CC $COMMON_FLAGS -std=c99 "${RT_FLAGS[@]}" -c "$rt/mrbrt.c" -o "$work/mrbrt.o"
 $CXX $COMMON_FLAGS -std=gnu++17 -I"$compat" -I"$presym" -c "$compat/mruby_c.cpp" -o "$work/mruby_c.o"
 $CC $COMMON_FLAGS -std=c99 -I"$compat" -I"$presym" -c "$work/mrbbc_wio_init.c" -o "$work/mrbbc_wio_init.o"
-# The world is clang -Oz: its machine outliner folds the repeated call sequences, which gcc -Os keeps (the runtime is
-# smaller under gcc). -nostdinc keeps the host's headers out; clang's own and newlib's are the target's.
+# Clang's IR and machine outliners share the repeated call sequences in the Ruby world.
+# -nostdinc keeps the host's headers out; clang's own and newlib's are the target's.
 newlib_inc="$(dirname "$($CC -print-libgcc-file-name)")/../../../../arm-none-eabi/include"
 "$WORLD_CC" --target=thumbv7em-none-eabihf $CPU -Oz -ffunction-sections -fdata-sections -nostdinc \
   -isystem "$("$WORLD_CC" -print-resource-dir)/include" -isystem "$newlib_inc" \
+  -Xclang -fmerge-functions -mllvm -ir-outliner \
   -DMRBBC_VALUE=4 -I"$rt" -c "$work/world.c" -o "$work/world.o"
-# The world's hot functions stay in internal flash: app/wio/mrbbc_hot.txt's Ruby names as this world numbers them, which
-# scripts/wio/qspi_xip.rb reads from the build dir.
-ruby "$root/scripts/wio/mrbbc_names.rb" place "$work/world.ir" "$root/app/wio/mrbbc_hot.txt" "$wio_out/qspi_xip_hot_mrbbc.txt"
+ruby "$root/scripts/wio/mrbbc_names.rb" place "$work/world.ir" "$root/app/wio/mrbbc_hot.txt" \
+  "$wio_out/qspi_xip_hot_mrbbc.txt" "$work/world.o" "$OBJDUMP"
 
 CXX_SRCS=(
   "$root/mruby-lcf/src/lcf.cxx"

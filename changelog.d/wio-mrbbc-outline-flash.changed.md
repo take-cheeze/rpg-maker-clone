@@ -1,0 +1,1 @@
+- The Wio mrbbc firmware uses less internal and QSPI flash by sharing repeated generated code and placing cold shared code beside its callers. It uses the Wio debug-tool stubs included in the C++ build.
