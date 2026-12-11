@@ -2195,7 +2195,7 @@ jobs:
       - name: Install PlatformIO
         run: pip install -q --disable-pip-version-check --upgrade platformio
 
-      - uses: nixbuild/nix-quick-install-action@v35
+      - uses: nixbuild/nix-quick-install-action@v36
       - name: Restore and cache Nix store
         uses: nix-community/cache-nix-action@v7
         with:
