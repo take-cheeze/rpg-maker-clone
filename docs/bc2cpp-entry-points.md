@@ -109,16 +109,15 @@ unaffected.
 
 ## Wio mrbbc builds
 
-`mrbbc_lower --entry-point='RPG2k#main_loop'` keeps the method name and its
+`mrbbc_lower --entry-point='RPG2k#main_loop/0'` keeps the method name and its
 dependencies when pruning and exports `mrbbc_entry_RPG2k_main_loop` for the host.
 Repeat the option for each entry. The owner and method must be simple
 identifiers, and the compiler requires one matching Ruby definition.
 The Wio build declares `initialize`, `main_loop`, and `current_scene_name`.
-Each entry calls its compiled body when lookup finds that definition.
-Otherwise the host uses ordinary Ruby dispatch. For the frame and scene
-entries, Wio remembers the successful lookup for its current game object.
-Subsequent calls go directly to the compiled body until Ruby changes method
-lookup or the host replaces the game object.
+Each entry binds to its compiled body at build time and requires a fixed
+positional signature. The optional argument count checks the host signature
+at build time. The host supplies the receiver and arguments for that
+body. Ruby overrides do not replace a bound host entry.
 
 ## Adding an entry point
 
