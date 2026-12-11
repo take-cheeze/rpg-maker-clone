@@ -19,6 +19,10 @@ file(
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-lcf/src/*
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rpg2k/mrblib/*.rb
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rpg2k/src/*
+  ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rpgxp/mrblib/*.rb
+  ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rpgxp/mrblib_mrbbc/*.rb
+  ${CMAKE_CURRENT_SOURCE_DIR}/scripts/mrbbc/xp_world.cxx
+  ${CMAKE_CURRENT_SOURCE_DIR}/3rd/nfcxx/lib/ast/rb/*
   ${MRBBC_RUNTIME_DIR}/*.c
   ${MRBBC_RUNTIME_DIR}/*.h
   ${MRBBC_RUNTIME_DIR}/mruby_compat/*
@@ -28,8 +32,10 @@ file(
 add_custom_command(
   OUTPUT "${MRBBC_LIBMRUBY}" "${MRBBC_DESKTOP_DIR}/work/gen/nfcx_presym.h"
   COMMAND
-    ${RUBY_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/mrbbc/desktop.rb
-    "${MRBBC_DESKTOP_DIR}"
+    ${CMAKE_COMMAND} -E env
+    "RPGMAKER_MRBBC_ENGINE=$<IF:$<BOOL:${RPGMAKER_MRBBC_XP}>,xp,rpg2k>"
+    "RPGMAKER_XP_TOOLS=${CMAKE_CURRENT_BINARY_DIR}/xp-tools" ${RUBY_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/scripts/mrbbc/desktop.rb "${MRBBC_DESKTOP_DIR}"
   DEPENDS ${mrbbc_desktop_inputs}
           ${CMAKE_CURRENT_SOURCE_DIR}/scripts/mrbbc/desktop.rb
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
@@ -37,8 +43,19 @@ add_custom_command(
   VERBATIM)
 add_custom_target(mruby_build DEPENDS "${MRBBC_LIBMRUBY}")
 
-add_library(mruby STATIC IMPORTED)
-set_target_properties(mruby PROPERTIES IMPORTED_LOCATION "${MRBBC_LIBMRUBY}")
+if(RPGMAKER_MRBBC_XP)
+  # nfcast-rb finds the runtime's functions with dlsym: the archive is linked
+  # whole, and its symbols exported
+  add_library(mruby INTERFACE)
+  target_compile_definitions(mruby INTERFACE RPGMAKER_MRBBC_XP=1)
+  target_link_libraries(
+    mruby INTERFACE "-Wl,--whole-archive,${MRBBC_LIBMRUBY},--no-whole-archive"
+                    ${CMAKE_DL_LIBS})
+  target_link_options(mruby INTERFACE -rdynamic)
+else()
+  add_library(mruby STATIC IMPORTED)
+  set_target_properties(mruby PROPERTIES IMPORTED_LOCATION "${MRBBC_LIBMRUBY}")
+endif()
 target_include_directories(
   mruby INTERFACE "${MRBBC_DESKTOP_DIR}/work/gen"
                   "${MRBBC_RUNTIME_DIR}/mruby_compat" "${MRBBC_RUNTIME_DIR}")

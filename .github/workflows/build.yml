@@ -2118,7 +2118,7 @@ jobs:
           SKIP_SUBMODULES: 3rd/optcarrot
         run: |
           ./scripts/checkout-submodules.bash
-          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp
+          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp 3rd/qbe
 
       - run: ./scripts/nix/develop-export-env.bash
 
@@ -2136,6 +2136,18 @@ jobs:
         env:
           ENGINE: ./build-mrbbc/rpg_maker_clone
         run: ./scripts/rpg2k/boot_check.bash 109
+
+      - name: Build the XP engine
+        run: |
+          ./scripts/download/prayforyou.bash
+          cmake -S . -B build-mrbbc-xp -GNinja -DRPGMAKER_MRBBC=ON -DRPGMAKER_MRBBC_XP=ON
+          cmake --build build-mrbbc-xp -t rpg_maker_clone
+
+      - name: RPG XP boot check
+        env:
+          ENGINE: ./build-mrbbc-xp/rpg_maker_clone
+          RPGXP_BOOT_PASS: script_host
+        run: ./scripts/rpgxp/boot_check.bash 115 data/PrayforYou
 
   wio-mrbbc:
     # Links the Wio firmware with WIO_MRBBC=1 (nfcxx mrbbc C99 backend + mruby_compat)
