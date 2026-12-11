@@ -1,0 +1,1 @@
+- The Wio firmware uses less RAM between screenshots. The mrbbc build also uses smaller method and instance-variable lookup caches.
