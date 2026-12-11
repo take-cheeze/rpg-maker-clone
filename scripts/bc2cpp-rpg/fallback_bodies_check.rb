@@ -28,6 +28,8 @@ require 'tmpdir'
 ENV['BC2CPP_SIG_DIRS'] = ''
 
 require_relative '../../tools/bc2cpp/bc2cpp'
+# the classes the checks name (CodeGen, IrContextResults) come from legacy_cpp, which bc2cpp.rb no longer loads
+require_relative '../../tools/bc2cpp/legacy_cpp'
 require_relative '../bc2cpp/fixture_runtime'
 require_relative '../bc2cpp/cxx'
 require_relative '../../tools/bc2cpp/closed_world_env'
