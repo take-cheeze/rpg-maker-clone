@@ -139,7 +139,7 @@ ruby "$nfcxx/scripts/pathb-c-emit.rb" "$work/world.ir" > "$work/world.c"
 # rounded one, only the builtin codes the world passes (mrbbc-used-builtins.rb), and Onigmo only when the world names
 # Regexp, URI or grapheme_clusters, whose UTF-8 path needs it (otherwise a String pattern matches as a literal and those
 # raise NotImplementedError).
-RT_FLAGS=(-DMRBBC_SEPARATE_GEMS=1 -DMRBBC_CRMATH=0 -include "$work/mrbbc_used.h")
+RT_FLAGS=(-DMRBBC_SEPARATE_GEMS=1 -DMRBBC_CRMATH=0 -DMRBBC_LOOKUP_CACHE=32 -include "$work/mrbbc_used.h")
 ruby "$nfcxx/scripts/mrbbc-used-builtins.rb" "$work/world.ir" "$rt" > "$work/mrbbc_used.h"
 rm -rf "$work/onig_objs"
 mkdir -p "$work/onig_objs"
