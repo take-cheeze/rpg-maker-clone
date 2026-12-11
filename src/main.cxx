@@ -2248,7 +2248,36 @@ int main(int argc, char** argv) {
     }
   }
 
+#ifdef RPGMAKER_MRBBC
+  // The mrbbc collector runs only inside a run, and scans the C stack up to
+  // where the run started: outside one the game never frees anything, so its
+  // loop is a run of its own. game_obj sits above that, hence the registration.
+  mrb_gc_register(M, game_obj);
+  static mrb_state* loop_state;
+  static mrb_value loop_game;
+  loop_state = M;
+  loop_game = game_obj;
+  MrbbcCallError run_error{};
+  mrb_value run_value = mrb_nil_value();
+  const int run = mrbbc_run_status(
+      [](mrb_value* ret) {
+        mrb_funcall(loop_state, loop_game, "start", 0);
+        *ret = mrb_nil_value();
+      },
+      &run_value, &run_error);
+  if (run != MRBBC_RUN_OK) {
+    rgss_tts_shutdown();
+    rgss_audio_shutdown();
+    gflags::ShutDownCommandLineFlags();
+    if (run == MRBBC_RUN_EXIT)
+      return mrbbc_run_exit_status();
+    LOG(ERROR) << "mrbbc: " << run_error.message << " (" << run_error.kind
+               << ")";
+    return EXIT_FAILURE;
+  }
+#else
   mrb_funcall(M, game_obj, "start", 0);
+#endif
   // The game ran to its end or died in it; either way this is the last chance
   // to report, so the exception goes out as a full report rather than as a
   // backtrace plus an ng-log abort. A SystemExit is the exception: the player
