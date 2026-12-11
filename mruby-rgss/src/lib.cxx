@@ -6166,7 +6166,13 @@ constexpr size_t display_slot(size_t i) {
 #else
 #define DISPLAY_IVAR(name, i) \
   MRB_DATA_IVAR_ENTRY(name, display_slot(i), MRB_DATA_IVAR_VALUE)
+#ifdef RPGMAKER_MRBBC
+// mrbbc's compiled Ruby reads an ivar itself (Sprite's `attr_reader :bitmap`),
+// never through these slots, so they stay ivars.
+#define DISPLAY_IVAR_COUNT(ivars) 0
+#else
 #define DISPLAY_IVAR_COUNT(ivars) (sizeof(ivars) / sizeof(ivars[0]))
+#endif
 #endif
 #define DISPLAY_TYPE(name, ivars)                        \
   {name,                                                 \
