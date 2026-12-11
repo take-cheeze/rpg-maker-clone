@@ -39,11 +39,11 @@ extern "C" int mrbbc_entry_RPG2k_initialize(mrb_value*,
 extern "C" int mrbbc_cached_entry_RPG2k_main_loop(mrb_value*,
                                                   mrb_value*,
                                                   mrb_value*,
-                                                  long*);
+                                                  void*);
 extern "C" int mrbbc_cached_entry_RPG2k_current_scene_name(mrb_value*,
                                                            mrb_value*,
                                                            mrb_value*,
-                                                           long*);
+                                                           void*);
 #endif
 
 namespace {
