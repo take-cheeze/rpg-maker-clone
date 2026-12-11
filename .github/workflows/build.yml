@@ -2118,7 +2118,7 @@ jobs:
           SKIP_SUBMODULES: 3rd/optcarrot
         run: |
           ./scripts/checkout-submodules.bash
-          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp
+          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp 3rd/qbe
 
       - run: ./scripts/nix/develop-export-env.bash
 

@@ -164,9 +164,7 @@ if XP
   includes += ["-I#{nfcast}"]
   # the glue and the World; their settings are the runtime's
   xp_defines = ['-DNFCAST_RB_TRAMPOLINES=8192', "-DNFCAST_RB_ROOT=#{NFCXX.inspect}", "-DXP_METHODS=#{count.call('m')}",
-                "-DXP_BLOCKS=#{count.call('b')}",
-                "-DRPGMAKER_XP_MRBC=#{"#{RbConfig.ruby} #{File.join(NFCXX, 'bc2cpp/tools/mrbc_rb/bin/mrbc_rb')}".inspect}",
-                "-DRPGMAKER_XP_LOWER=#{lower.inspect}"]
+                "-DXP_BLOCKS=#{count.call('b')}"]
   defines += xp_defines
   cxx_srcs += [File.join(ROOT, 'scripts/mrbbc/xp_world.cxx'), File.join(nfcast, 'nfcast_rb.cpp'),
                File.join(nfcast, 'nfcast_rb_world.cpp')]
@@ -217,3 +215,26 @@ lib = File.join(out, 'libmruby.a')
 FileUtils.rm_f(lib)
 run!(ENV.fetch('AR', 'ar'), 'rcs', lib, *objects, *Dir[File.join(onig, '*.o')])
 puts lib
+
+# 4. XP: the programs the engine runs on a game's scripts (xp_world.cxx), native so that the host needs no Ruby. Put next
+# to the executable (RPGMAKER_XP_TOOLS): mrbc_rb compiled by mrbbc itself (nfcxx's native/build.rb, with QBE), and the
+# lowerer.
+if XP
+  tools_out = ENV.fetch('RPGMAKER_XP_TOOLS', File.join(out, 'xp-tools'))
+  FileUtils.mkdir_p(tools_out)
+  FileUtils.cp(lower, File.join(tools_out, 'mrbbc_lower'))
+  compiler = File.join(tools_out, 'mrbc_rb')
+  inputs = Dir[File.join(NFCXX, '{bc2cpp/tools/{mrbc_rb,bc2cpp,script_world},tests/mrbbc/runtime}/**/*.{rb,c,h}'),
+               File.join(NFCXX, 'scripts/pathb-qbe-emit.rb')] + [lower]
+  if !File.executable?(compiler) || inputs.any? { |f| File.mtime(f) > File.mtime(compiler) }
+    # QBE built in a copy, so the submodule stays clean (as nfcxx's scripts/setup-qbe.sh does)
+    qbe = File.join(work, 'qbe')
+    abort 'run: git -C 3rd/nfcxx submodule update --init 3rd/qbe' unless File.exist?(File.join(NFCXX, '3rd/qbe/Makefile'))
+    FileUtils.rm_rf(qbe)
+    FileUtils.cp_r(File.join(NFCXX, '3rd/qbe'), qbe)
+    FileUtils.rm_f([File.join(qbe, '.git'), File.join(qbe, 'config.h')])
+    run!('make', '-C', qbe)
+    run!({ 'QBE' => File.join(qbe, 'qbe'), 'BC2CPP_MRBBC_LOWER' => lower }, RbConfig.ruby,
+         File.join(NFCXX, 'bc2cpp/tools/mrbc_rb/native/build.rb'), '-o', compiler)
+  end
+end

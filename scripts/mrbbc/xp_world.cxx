@@ -1,7 +1,10 @@
 // RPGMAKER_MRBBC_XP: the XP engine, lowered in module mode and linked in
 // (symbols renamed), adopted by an nfcast-rb World that then loads the game's
 // script sections.
+#include <unistd.h>
+
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 
 #include "mruby.h"
@@ -19,9 +22,24 @@ void mrb_mruby_rpgxp_engine_adopt(mrb_state* M);
 namespace {
 nfcast_rb::World* g_world;
 
-const char* setting(const char* name, const char* fallback) {
-  const char* v = std::getenv(name);
-  return v && *v ? v : fallback;
+// A tool of the build, in xp-tools/ next to the executable; NAME in the
+// environment names another.
+std::string tool(const char* env, const char* file) {
+  const char* v = std::getenv(env);
+  if (v && *v)
+    return v;
+  char exe[4096];
+  const ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+  const std::string path(exe, n > 0 ? static_cast<size_t>(n) : 0);
+  return path.substr(0, path.rfind('/') + 1) + "xp-tools/" + file;
+}
+
+// the World runs the compiler through the shell
+std::string quoted(const std::string& path) {
+  std::string out = "'";
+  for (const char c : path)
+    out += c == '\'' ? std::string("'\\''") : std::string(1, c);
+  return out + "'";
 }
 
 // RPGXP.__world_eval(source, name): the section's top level, run as a module of
@@ -46,9 +64,10 @@ mrb_value world_eval(mrb_state* M, mrb_value) {
 }  // namespace
 
 extern "C" void mrb_mruby_rpgxp_engine_adopt(mrb_state* M) {
+  const std::string mrbc = tool("NFCAST_RB_MRBC", "mrbc_rb");
   static nfcast_rb::PipelineCompiler compiler(
-      setting("NFCAST_RB_MRBC", RPGMAKER_XP_MRBC),
-      setting("NFCAST_RB_LOWER", RPGMAKER_XP_LOWER));
+      std::getenv("NFCAST_RB_MRBC") ? mrbc : quoted(mrbc),
+      tool("NFCAST_RB_LOWER", "mrbbc_lower"));
   static nfcast_rb::World world(&compiler);
   g_world = &world;
   const nfcast_rb::World::Compiled engine{xp_user_call,  xp_user_call_kw,

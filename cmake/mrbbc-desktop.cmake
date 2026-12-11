@@ -34,8 +34,8 @@ add_custom_command(
   COMMAND
     ${CMAKE_COMMAND} -E env
     "RPGMAKER_MRBBC_ENGINE=$<IF:$<BOOL:${RPGMAKER_MRBBC_XP}>,xp,rpg2k>"
-    ${RUBY_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/mrbbc/desktop.rb
-    "${MRBBC_DESKTOP_DIR}"
+    "RPGMAKER_XP_TOOLS=${CMAKE_CURRENT_BINARY_DIR}/xp-tools" ${RUBY_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/scripts/mrbbc/desktop.rb "${MRBBC_DESKTOP_DIR}"
   DEPENDS ${mrbbc_desktop_inputs}
           ${CMAKE_CURRENT_SOURCE_DIR}/scripts/mrbbc/desktop.rb
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
