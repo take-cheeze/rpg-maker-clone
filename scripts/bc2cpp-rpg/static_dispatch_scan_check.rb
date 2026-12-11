@@ -55,6 +55,8 @@ require_relative '../../tools/bc2cpp/world_root'
 # compile_ireps and build_registry are no longer loaded by bc2cpp.rb
 require_relative '../../tools/bc2cpp/irep'
 require_relative '../../tools/bc2cpp/registry'
+# literal_container_class (which build_registry calls) is defined in dispatch_targets.rb
+require_relative '../../tools/bc2cpp/dispatch_targets'
 require 'set'
 require_relative '../../tools/bc2cpp/static_dispatch_registrations'
 require_relative '../../tools/bc2cpp/compiled_gem_sources'

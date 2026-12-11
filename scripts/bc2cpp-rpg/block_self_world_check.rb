@@ -30,6 +30,8 @@ require_relative '../../tools/bc2cpp/compiled_gem_sources'
 # compile_ireps and build_registry are no longer loaded by bc2cpp.rb
 require_relative '../../tools/bc2cpp/irep'
 require_relative '../../tools/bc2cpp/registry'
+# literal_container_class (which build_registry calls) is defined in dispatch_targets.rb
+require_relative '../../tools/bc2cpp/dispatch_targets'
 require_relative '../../tools/bc2cpp/block_self_world'
 # CodeGen and ClosedWorld are not loaded by bc2cpp.rb either (see type_check_run_check.rb)
 require_relative '../../tools/bc2cpp/legacy_cpp'
