@@ -69,6 +69,16 @@ export SHINONOME_GOTHIC_SD_FILE="${SHINONOME_GOTHIC_SD_FILE-gothic.bin}"
 GOTHIC_SD_PATH="${RGSS_SHINONOME_GOTHIC_SD_PATH-/gothic.bin}"
 [ -s "$work/gen_rgss/shinonome.cxx" ] && { [ -z "$SHINONOME_GOTHIC_SD_FILE" ] || [ -s "$work/gen_rgss/$SHINONOME_GOTHIC_SD_FILE" ]; } || (cd "$work/gen_rgss" && ruby "$root/mruby-rgss/gen_shinonome_data.rb")
 
+# ROM_SCHEMA: LCF::Schema as constant tables in flash, as in the C++ firmware (mruby-lcf/mrbgem.rake), not Hashes on
+# the heap. The world compiles the checked-in handles (mrblib_rom/schema.rb), so they must be what schema.rb gives today.
+schema_gen=("$root/mruby-lcf/gen_schema_rom.rb" "$root/mruby-lcf/mrblib/schema.rb" "$root/mruby-lcf/mrblib/lcf.rb")
+ruby "${schema_gen[@]}" --rb "$work/gen_lcf/schema_handles.rb"
+cmp -s "$work/gen_lcf/schema_handles.rb" "$root/mruby-lcf/mrblib_rom/schema.rb" || {
+  echo "error: mruby-lcf/mrblib_rom/schema.rb is stale (see gen_schema_rom.rb)" >&2
+  exit 1
+}
+ruby "${schema_gen[@]}" --cc "$work/gen_lcf/schema_rom.cc"
+
 # 5. Lower & C-emit the Wio Ruby world (--value=4 --pointer=4 --no-ic).
 enum_rb="$work/enum.rb"
 ruby -e '
@@ -85,6 +95,7 @@ NFCXX="$nfcxx" ruby -e '
   files = [enum_rb] + (Dir.glob("#{root}/mruby-lcf/mrblib/*.rb") +
     Dir.glob("#{root}/mruby-rgss/mrblib/*.rb") +
     rpg2k_files).sort
+  files.map! { |f| f == "#{root}/mruby-lcf/mrblib/schema.rb" ? "#{root}/mruby-lcf/mrblib_rom/schema.rb" : f }
   # the wio-only rewrites the C++ firmware compiles (build_config.rb wio_strip_world; WIO_WORLD_STRIP picks the passes)
   require "#{root}/scripts/wio/world_strip"
   files = WioWorldStrip.world(files, "#{work}/world_strip", WioWorldStrip.passes)
@@ -161,6 +172,7 @@ EOF
 
 # 7. Compile runtime, world, and gem C/C++ objects.
 INC=(-I"$compat" -I"$presym" -I"$root/include" -I"$unialgo_dir/include" -I"$stb_dir" -I"$work/gen_lcf" -I"$work/gen_rgss" -I"$root/mruby-lcf/src" -I"$root/mruby-rgss/src" -I"$root/mruby-rpg2k/src" -I"$root/app/wio")
+INC+=(-DLCF_ROM_SCHEMA)
 [ -n "$SHINONOME_GOTHIC_SD_FILE" ] && [ -n "$GOTHIC_SD_PATH" ] && INC+=("-DRGSS_SHINONOME_GOTHIC_SD_PATH=\"$GOTHIC_SD_PATH\"")
 if [ -n "$arduino_inc" ]; then
   IFS=':' read -ra extra <<< "$arduino_inc"
@@ -185,6 +197,7 @@ ruby "$root/scripts/wio/mrbbc_names.rb" place "$work/world.ir" "$root/app/wio/mr
 CXX_SRCS=(
   "$root/mruby-lcf/src/lcf.cxx"
   "$work/gen_lcf/cp932.cc"
+  "$work/gen_lcf/schema_rom.cc"
   "$root/mruby-rpg2k/src/rgss_ext.cxx"
   "$root/mruby-rgss/src/lib.cxx"
   "$root/mruby-rgss/src/audio.cxx"
