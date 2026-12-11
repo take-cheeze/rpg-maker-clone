@@ -27,6 +27,9 @@
 require_relative '../../tools/bc2cpp/world_root'
 # bc2cpp's closed-world core gems read the generated mruby-*-compiled/ trees (tools/bc2cpp/compiled_gem_sources.rb).
 require_relative '../../tools/bc2cpp/compiled_gem_sources'
+# compile_ireps and build_registry are no longer loaded by bc2cpp.rb
+require_relative '../../tools/bc2cpp/irep'
+require_relative '../../tools/bc2cpp/registry'
 CompiledGemSources.write!(File.expand_path('../..', __dir__), File.expand_path('../..', __dir__))
 require 'set'
 require 'tmpdir'

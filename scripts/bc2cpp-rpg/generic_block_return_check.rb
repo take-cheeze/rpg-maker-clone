@@ -20,6 +20,9 @@
 # Usage: MRBC=path/to/mrbc ruby scripts/bc2cpp-rpg/generic_block_return_check.rb   (without MRBC only the host half runs)
 
 require_relative '../../tools/bc2cpp/world_root'
+# compile_ireps and build_registry are no longer loaded by bc2cpp.rb
+require_relative '../../tools/bc2cpp/irep'
+require_relative '../../tools/bc2cpp/registry'
 # bc2cpp's closed-world core gems read the generated mruby-*-compiled/ trees (tools/bc2cpp/compiled_gem_sources.rb).
 require_relative '../../tools/bc2cpp/compiled_gem_sources'
 CompiledGemSources.write!(File.expand_path('../..', __dir__), File.expand_path('../..', __dir__))

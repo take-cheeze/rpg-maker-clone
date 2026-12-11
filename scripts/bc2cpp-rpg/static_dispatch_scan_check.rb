@@ -52,6 +52,9 @@
 # Usage: [MRBC=path/to/mrbc] ruby scripts/bc2cpp-rpg/static_dispatch_scan_check.rb
 
 require_relative '../../tools/bc2cpp/world_root'
+# compile_ireps and build_registry are no longer loaded by bc2cpp.rb
+require_relative '../../tools/bc2cpp/irep'
+require_relative '../../tools/bc2cpp/registry'
 require 'set'
 require_relative '../../tools/bc2cpp/static_dispatch_registrations'
 require_relative '../../tools/bc2cpp/compiled_gem_sources'
