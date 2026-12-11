@@ -30,6 +30,9 @@ require File.join(NFCXX, 'bc2cpp/tools/bc2cpp/nomethod_reviewed_probe')
 
 abort "usage: #{$PROGRAM_NAME} BUILD_DIR" unless ARGV.size == 1
 out = File.expand_path(ARGV[0])
+# RPGMAKER_MRBBC_ENGINE=xp (cmake RPGMAKER_MRBBC_XP): instead of the closed RPG2000/2003 world, the XP engine lowered in
+# module mode, with nfcast-rb's World to run the game's scripts on it (scripts/mrbbc/xp_world.cxx)
+XP = ENV['RPGMAKER_MRBBC_ENGINE'] == 'xp'
 work = File.join(out, 'work')
 FileUtils.mkdir_p(work)
 
@@ -48,6 +51,17 @@ external = (BC2CPP_EXTERNAL_MRBLIB_GEMS & gems.map(&:first)).flat_map { |n| Dir[
 enum_rb = File.join(work, 'enum.rb')
 File.write(enum_rb, File.read(File.join(ROOT, 'scripts/mrbbc/mrblib/enum.rb')).sub(/\n  def hash\n.*?\n  end\n/m, "\n"))
 srcs = [enum_rb] + external + closed_world_mrblib_srcs(ROOT, core_gems: nil)
+if XP
+  # rgss_library.rb without the fill-ins for mruby (Errno, Module, Time, String, Dir): the runtime has its own, and these
+  # reopen classes it does not let a program reopen
+  library = File.join(work, 'rgss_library.rb')
+  File.write(library, File.read("#{ROOT}/mruby-rpgxp/mrblib/rgss_library.rb")
+                          .sub(/^class SystemCallError < StandardError.*?(?=^class Win32API)/m, ''))
+  xp_files = %w[lib rgss_data rgss_library script_host rgssad].map { |f| "#{ROOT}/mruby-rpgxp/mrblib/#{f}.rb" }
+  xp_files[2] = library
+  srcs = [enum_rb] + Dir["#{ROOT}/3rd/mruby-stringio/mrblib/*.rb"].sort + Dir["#{ROOT}/mruby-rgss/mrblib/*.rb"].sort +
+         xp_files + Dir["#{ROOT}/mruby-rpgxp/mrblib_mrbbc/*.rb"].sort
+end
 native_srcs = gems.flat_map do |name, dir|
   next [] if dir.start_with?(File.join(ROOT, '3rd/mruby/')) || name.end_with?('-compiled')
   next bc2cpp_rgss_native_srcs(ROOT, ListsWorld.name) if name == 'mruby-rgss'
@@ -67,6 +81,7 @@ gem_srcs.each do |path|
   end
   src.scan(/mrb_define_alias\s*\(\s*\w+\s*,[^,;]+,\s*#{name_re}/m) { |m| natives << unescape_c_string(m.first) }
 end
+natives << '__world_eval' if XP
 natives = (natives.to_a - %w[new]).sort
 
 # 2. Lower and emit C.
@@ -82,7 +97,7 @@ end
 program = File.join(work, 'world.rb')
 File.write(program, srcs.map { |p| File.read(p).chomp + "\n" }.join)
 run!(mrbc, '-o', File.join(work, 'world.mrb'), program)
-ir = run!(lower, '--value=8', '--pointer=8', *natives.map { |n| "--native-method=#{n}" }, File.join(work, 'world.mrb'))
+ir = run!(lower, '--value=8', '--pointer=8', *(XP ? ['--module=0,0'] : []), *natives.map { |n| "--native-method=#{n}" }, File.join(work, 'world.mrb'))
 File.write(File.join(work, 'world.ir'), ir)
 File.write(File.join(work, 'world.c'), run!(RbConfig.ruby, File.join(NFCXX, 'scripts/pathb-c-emit.rb'), File.join(work, 'world.ir')))
 
@@ -130,9 +145,30 @@ File.write(init, <<~C)
     mrb_irep_0(&ret);
   }
 C
+if XP
+  File.write(init, File.read(init)
+    .sub('void mrb_mruby_rpg2k_gem_init(mrb_state *M);', 'void mrb_mruby_rpgxp_engine_adopt(mrb_state *M);')
+    .sub('void mrb_irep_0(MV *ret);', '')
+    .sub(/void rpg_maker_init_rpg2k_gem.*\z/m, <<~C))
+      void rpg_maker_init_rpg2k_gem(mrb_state *M) { (void)M; }
+      void rpg_maker_init_rpgxp_gem(mrb_state *M) { mrb_mruby_rpgxp_engine_adopt(M); }
+    C
+end
 cxx_srcs = gem_srcs.reject { |p| p.end_with?('.c') } +
            [File.join(COMPAT, 'mruby_c.cpp'), File.join(gen, 'cp932.cc'), File.join(gen, 'shinonome.cxx'), schema_rom]
 c_srcs = gem_srcs.select { |p| p.end_with?('.c') } + [init]
+if XP
+  world_c = File.read(File.join(work, 'world.c'))
+  count = ->(kind) { world_c.scan(/^void mrb_#{kind}(\d+)\(/).flatten.map(&:to_i).max.to_i + 1 }
+  nfcast = File.join(NFCXX, 'lib/ast/rb')
+  includes += ["-I#{nfcast}"]
+  # the glue and the World; their settings are the runtime's
+  xp_defines = ['-DNFCAST_RB_TRAMPOLINES=8192', "-DNFCAST_RB_ROOT=#{NFCXX.inspect}", "-DXP_METHODS=#{count.call('m')}",
+                "-DXP_BLOCKS=#{count.call('b')}"]
+  defines += xp_defines
+  cxx_srcs += [File.join(ROOT, 'scripts/mrbbc/xp_world.cxx'), File.join(nfcast, 'nfcast_rb.cpp'),
+               File.join(nfcast, 'nfcast_rb_world.cpp')]
+end
 jobs = []
 objects = []
 cxx_srcs.uniq.each_with_index do |src, i|
@@ -151,6 +187,9 @@ uv_cflags = Shellwords.split(run!('pkg-config', '--cflags', 'libuv'))
   src = name == 'world.c' ? File.join(work, name) : File.join(RT, name)
   obj = File.join(work, "#{name}.o")
   objects << obj
+  # the engine's dispatchers and top level, renamed: the World defines the process's
+  extra += %w[mrbbc_user_call mrbbc_user_call_kw mrbbc_user_yield].map { |n| "-D#{n}=#{n.sub('mrbbc', 'xp')}" } +
+           ['-Dmrb_irep_0=xp_irep_0'] if XP && name == 'world.c'
   jobs << [ENV.fetch('CC', 'cc'), '-std=gnu99', '-O1', '-w', *defines, "-I#{RT}", *extra, '-c', src, '-o', obj]
 end
 failures = []
@@ -176,3 +215,26 @@ lib = File.join(out, 'libmruby.a')
 FileUtils.rm_f(lib)
 run!(ENV.fetch('AR', 'ar'), 'rcs', lib, *objects, *Dir[File.join(onig, '*.o')])
 puts lib
+
+# 4. XP: the programs the engine runs on a game's scripts (xp_world.cxx), native so that the host needs no Ruby. Put next
+# to the executable (RPGMAKER_XP_TOOLS): mrbc_rb compiled by mrbbc itself (nfcxx's native/build.rb, with QBE), and the
+# lowerer.
+if XP
+  tools_out = ENV.fetch('RPGMAKER_XP_TOOLS', File.join(out, 'xp-tools'))
+  FileUtils.mkdir_p(tools_out)
+  FileUtils.cp(lower, File.join(tools_out, 'mrbbc_lower'))
+  compiler = File.join(tools_out, 'mrbc_rb')
+  inputs = Dir[File.join(NFCXX, '{bc2cpp/tools/{mrbc_rb,bc2cpp,script_world},tests/mrbbc/runtime}/**/*.{rb,c,h}'),
+               File.join(NFCXX, 'scripts/pathb-qbe-emit.rb')] + [lower]
+  if !File.executable?(compiler) || inputs.any? { |f| File.mtime(f) > File.mtime(compiler) }
+    # QBE built in a copy, so the submodule stays clean (as nfcxx's scripts/setup-qbe.sh does)
+    qbe = File.join(work, 'qbe')
+    abort 'run: git -C 3rd/nfcxx submodule update --init 3rd/qbe' unless File.exist?(File.join(NFCXX, '3rd/qbe/Makefile'))
+    FileUtils.rm_rf(qbe)
+    FileUtils.cp_r(File.join(NFCXX, '3rd/qbe'), qbe)
+    FileUtils.rm_f([File.join(qbe, '.git'), File.join(qbe, 'config.h')])
+    run!('make', '-C', qbe)
+    run!({ 'QBE' => File.join(qbe, 'qbe'), 'BC2CPP_MRBBC_LOWER' => lower }, RbConfig.ruby,
+         File.join(NFCXX, 'bc2cpp/tools/mrbc_rb/native/build.rb'), '-o', compiler)
+  end
+end

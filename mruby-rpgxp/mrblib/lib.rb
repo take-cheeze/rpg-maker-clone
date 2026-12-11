@@ -33,6 +33,18 @@ Table = RGSS::Table
 Color = RGSS::Color
 Tone = RGSS::Tone
 Rect = RGSS::Rect
+# The rest too: `class Bitmap` in a script reopens the engine's class only when
+# the constant is Object's own (CRuby's rule, which nfcxx follows).
+Bitmap = RGSS::Bitmap
+Sprite = RGSS::Sprite
+Viewport = RGSS::Viewport
+Window = RGSS::Window
+Plane = RGSS::Plane
+Tilemap = RGSS::Tilemap
+Font = RGSS::Font
+Graphics = RGSS::Graphics
+Input = RGSS::Input
+Audio = RGSS::Audio
 
 class RPGXP
   # RPG Maker XP renders at 640x480. src/main.cxx sizes the window to match when

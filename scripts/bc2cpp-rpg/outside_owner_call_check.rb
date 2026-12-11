@@ -24,6 +24,8 @@
 require 'tmpdir'
 require_relative '../bc2cpp/fixture_runtime'
 require_relative '../../tools/bc2cpp/bc2cpp'
+# CodeGen is not loaded by bc2cpp.rb (see type_check_run_check.rb)
+require_relative '../../tools/bc2cpp/legacy_cpp'
 
 ENV['BC2CPP_SIG_DIRS'] ||= ''
 # As a real build (OWNER_ROWS_TRIM): direct rows only for owners the build leaves out, none in this fixture.

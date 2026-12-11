@@ -458,6 +458,9 @@ option(
   RPGMAKER_MRBBC
   "Run the RPG2000/2003 engine on nfcxx's mrbbc runtime instead of the mruby VM"
   OFF)
+# RPGMAKER_MRBBC_XP: the XP engine instead of the 2000/2003 world, with
+# nfcast-rb's World running the game's scripts (scripts/mrbbc/xp_world.cxx)
+option(RPGMAKER_MRBBC_XP "Build the mrbbc engine for RPG Maker XP" OFF)
 if(RPGMAKER_MRBBC)
   set(RPG2K_SEALED_HOST
       ON

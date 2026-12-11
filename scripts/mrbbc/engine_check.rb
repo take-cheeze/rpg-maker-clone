@@ -76,11 +76,14 @@ Dir.mktmpdir('mrbbc-engine') do |dir|
   File.write(primitive_path, "module Enumerable\n#{enum_body}\nend\n#{enum_extensions.location.slice}\n" \
                             "#{stop_iteration.location.slice}\n#{cursor_class.location.slice}\n" \
                             "module Kernel\n#{to_enum.location.slice}\n#{enum_for.location.slice}\nend\n")
+  # bc2cpp takes --backend=mrbbc in the nfcxx revisions that have the flag; an older pin runs the mrbbc backend for Ruby
+  # input without it, and rejects the flag, so the flag goes only to a bc2cpp that has it.
+  bc2cpp = File.join(nfcxx, 'bc2cpp/tools/bc2cpp/bc2cpp.rb')
+  backend_flag = File.read(bc2cpp).include?('--backend=') ? ['--backend=mrbbc'] : []
   values.each do |value|
     env = { 'BC2CPP_NO_MRBC' => '1', 'BC2CPP_MRBBC_LOWER' => lower, 'OUT_DIR' => dir, 'OUT_SYMBOL' => 'engine',
             'BC2CPP_MRBBC_NATIVE' => natives.join(',') }
-    ir = run.call(env, RbConfig.ruby, File.join(nfcxx, 'bc2cpp/tools/bc2cpp/bc2cpp.rb'),
-                  '--backend=mrbbc', "--mrbbc-value=#{value}", primitive_path, stream_path, codec_path, File.join(__dir__, 'lcf_events.rb'), File.join(__dir__, 'engine.rb'), File.join(__dir__, 'iteration.rb'))
+    ir = run.call(env, RbConfig.ruby, bc2cpp, *backend_flag, "--mrbbc-value=#{value}", primitive_path, stream_path, codec_path, File.join(__dir__, 'lcf_events.rb'), File.join(__dir__, 'engine.rb'), File.join(__dir__, 'iteration.rb'))
     File.write(File.join(dir, 'engine.ir'), ir)
     File.write(File.join(dir, 'engine.ssa'), run.call(RbConfig.ruby, File.join(nfcxx, 'scripts/pathb-qbe-emit.rb'), File.join(dir, 'engine.ir')))
     File.write(File.join(dir, 'engine.s'), run.call(qbe, File.join(dir, 'engine.ssa')))

@@ -2118,7 +2118,7 @@ jobs:
           SKIP_SUBMODULES: 3rd/optcarrot
         run: |
           ./scripts/checkout-submodules.bash
-          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp
+          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp 3rd/qbe
 
       - run: ./scripts/nix/develop-export-env.bash
 
@@ -2136,6 +2136,21 @@ jobs:
         env:
           ENGINE: ./build-mrbbc/rpg_maker_clone
         run: ./scripts/rpg2k/boot_check.bash 109
+
+      - name: Build the XP engine
+        run: |
+          ./scripts/download/prayforyou.bash
+          # The mrbc_rb build reads the prism gem from the bundle (Gemfile.lock pins 1.9.0); the Nix Ruby's default
+          # prism 1.8.1 has no lib/prism/node.rb.
+          bundle install
+          bundle exec cmake -S . -B build-mrbbc-xp -GNinja -DRPGMAKER_MRBBC=ON -DRPGMAKER_MRBBC_XP=ON
+          bundle exec cmake --build build-mrbbc-xp -t rpg_maker_clone
+
+      - name: RPG XP boot check
+        env:
+          ENGINE: ./build-mrbbc-xp/rpg_maker_clone
+          RPGXP_BOOT_PASS: script_host
+        run: ./scripts/rpgxp/boot_check.bash 115 data/PrayforYou
 
   wio-mrbbc:
     # Check that the mrbbc firmware fits in both flash regions and generates the QSPI image.
