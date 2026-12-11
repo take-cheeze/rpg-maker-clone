@@ -14,7 +14,6 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 build_dir="$1"
 arduino_inc="${2:-}"
 nfcxx="${NFCXX_DIR:-$root/3rd/nfcxx}"
-mruby_dir="${MRUBY_DIR:-$root/3rd/mruby}"
 unialgo_dir="${UNIALGO_DIR:-$root/3rd/uni-algo}"
 stb_dir="${STB_DIR:-$root/3rd/stb}"
 rt="$nfcxx/tests/mrbbc/runtime"
@@ -38,7 +37,7 @@ CPU="-mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16"
 # both off), so their archive goes through gcc-ar.
 LTO=-flto
 [ "${WIO_LTO:-1}" = 0 ] && LTO=
-COMMON_FLAGS="$CPU -Os $LTO -fmerge-all-constants -ffunction-sections -fdata-sections -DMRBBC_VALUE=4 -DMRBBC_GC_CONSERVATIVE=1 -DSTBI_NO_THREAD_LOCALS -DWIO_TERMINAL -DARDUINO=10812 -DARDUINO_ARCH_SAMD -DF_CPU=120000000L -D__SAMD51P19A__ -D__SAMD51__ -D__FPU_PRESENT -DARM_MATH_CM4 -DARDUINO_WIO_TERMINAL"
+COMMON_FLAGS="$CPU -Os $LTO -fmerge-all-constants -ffunction-sections -fdata-sections -DMRBBC_VALUE=4 -DRPGMAKER_MRBBC=1 -DMRBBC_GC_CONSERVATIVE=1 -DSTBI_NO_THREAD_LOCALS -DWIO_TERMINAL -DARDUINO=10812 -DARDUINO_ARCH_SAMD -DF_CPU=120000000L -D__SAMD51P19A__ -D__SAMD51__ -D__FPU_PRESENT -DARM_MATH_CM4 -DARDUINO_WIO_TERMINAL"
 
 # 1. Host mrbc (use MRBC, existing build-wio host mrbc, or mrbc_rb on Ruby >= 3.4).
 mrbc="${MRBC:-$build_dir/host/bin/mrbc}"
@@ -76,7 +75,7 @@ ruby -e '
   src = File.read(ARGV[0])
   src.sub!(/\n  def hash\n.*?\n  end\n/m, "\n")
   File.write(ARGV[1], src)
-' "$mruby_dir/mrblib/enum.rb" "$enum_rb"
+' "$root/scripts/mrbbc/mrblib/enum.rb" "$enum_rb"
 
 NFCXX="$nfcxx" ruby -e '
   root, enum_rb, mrbc, lower, work = ARGV
