@@ -8,6 +8,8 @@ ivar_scopes:
   - 1af6d9dcda4bde4bc2649fd7964641cf890fe793601d0fed9e2da2ebdffd120e
   - b4ab9e6a09d95137c174c9da1f0ad39606593525a829601bdb7b2e05ca50d00a
   - ab655669a359b67babfbfdc5c9039ad23a62ef336a2b9bed3169fbff2f191ac4
+  # RPGMAKER_MRBBC empties the display objects' slot tables; the bc2cpp build does not define it.
+  - bec7a8dbc60ab32cad2be287067ddf8b8c5a31d85ff62fc3ad221252ac118249
   include/rgss_construct.hxx: 0d9891de5a9824af72008084e6625306b131e2961bf397a0b6b0dd535dfe4fa4
   include/rgss_native_direct.hxx: f7e0c2f49eb80d858d5c46cc49b04c5faba0cfcf7df14de21dde02be2ea4e6de
 class_results:
@@ -19,6 +21,8 @@ class_results:
     - 1af6d9dcda4bde4bc2649fd7964641cf890fe793601d0fed9e2da2ebdffd120e
     - b4ab9e6a09d95137c174c9da1f0ad39606593525a829601bdb7b2e05ca50d00a
     - ab655669a359b67babfbfdc5c9039ad23a62ef336a2b9bed3169fbff2f191ac4
+    # RPGMAKER_MRBBC empties the display objects' slot tables; the bc2cpp build does not define it.
+    - bec7a8dbc60ab32cad2be287067ddf8b8c5a31d85ff62fc3ad221252ac118249
     # mruby-onig-regexp 355af1b changes only the internal character/byte offset conversions (identity on a single-byte
     # string); the natives' result classes and argument handling the tree's pin audits are the same. Both digests stay
     # listed, so the tree's pin of 2116496 and this one are each valid.
