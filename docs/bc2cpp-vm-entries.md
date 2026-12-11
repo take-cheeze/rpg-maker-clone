@@ -213,7 +213,7 @@ Block-operand sites in the engine Ruby that pass a non-literal block (`&x`):
 
 | Site | Operand |
 | --- | --- |
-| `mruby-rpgxp/mrblib/rgss_library.rb:401` `results.each(&block)` | block parameter of `self.glob` (line 392) |
+| `mruby-rpgxp/mrblib/rgss_library.rb:325` `results.each(&block)` | block parameter of `self.glob` (line 316) |
 | `mruby-rpg2k/mrblib/game.rb:3891` `all.each(&blk)` | block parameter of `each` |
 | `mruby-rpg2k/mrblib/game.rb:4028` `@actors.each(&blk)` | block parameter of `each` |
 

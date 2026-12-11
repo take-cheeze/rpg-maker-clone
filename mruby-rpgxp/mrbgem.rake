@@ -50,7 +50,7 @@ MRuby::Gem::Specification.new('mruby-rpgxp') do |spec|
   # of the native RGSS::Sprite), which the script host evaluates a game's own
   # scripts against. Set the order explicitly rather than relying on the default
   # alphabetical glob.
-  spec.rbfiles = %w[lib rgss_data rgss_library script_host rgssad].map do |name|
+  spec.rbfiles = %w[lib rgss_data module_function_compat rgss_library script_host rgssad].map do |name|
     "#{dir}/mrblib/#{name}.rb"
   end
 end
