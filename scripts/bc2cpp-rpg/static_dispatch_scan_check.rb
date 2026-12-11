@@ -188,11 +188,11 @@ S.native_name_tokens("OP_MATH(add); x = MRB_OPSYM(sub); iv_get(flags);\n", op_to
 check('native: MRB_OPSYM(add) is the operator +, not a method named add',
       %w[add sub flags].none? { |n| op_tokens.include?(n) })
 
-# PROC_SPEC_STAND_IN: the stand-in bc2cpp.rb emits is read by Proc#arity and Proc#parameters only, so the text
-# bc2cpp.rb really emits holds no bytecode proc.
-emitter = File.read(File.expand_path('../../tools/bc2cpp/bc2cpp.rb', __dir__))
+# PROC_SPEC_STAND_IN: the stand-in legacy_cpp.rb emits is read by Proc#arity and Proc#parameters only, so the text
+# legacy_cpp.rb really emits holds no bytecode proc.
+emitter = File.read(File.expand_path('../../tools/bc2cpp/legacy_cpp.rb', __dir__))  # (the stand-in moved there from bc2cpp.rb)
 stand_in_text = emitter[/    static mrb_value bc2cpp_proc_spec_stand_in\(.*?(?=    \/\/ Called once per state from the owner)/m]
-check('bytecode proc: bc2cpp.rb\'s Proc stand-in is found', !stand_in_text.nil? && stand_in_text.match?(S::BYTECODE_PROC))
+check('bytecode proc: legacy_cpp.rb\'s Proc stand-in is found', !stand_in_text.nil? && stand_in_text.match?(S::BYTECODE_PROC))
 check('bytecode proc: the stand-in\'s definition and its two reads are no bytecode proc',
       stand_in_text && !S.runnable_proc_text(stand_in_text).match?(S::BYTECODE_PROC))
 check('bytecode proc: any other use of the stand-in keeps the text',
