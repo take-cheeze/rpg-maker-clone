@@ -323,7 +323,7 @@ generate = lambda do |world, sigs, native_sigs: nil, native: nil|
       File.write(native_path, native)
       world_env['NATIVE_SRCS'] = Shellwords.join(Shellwords.split(world_env['NATIVE_SRCS']) + [native_path])
     end
-    Open3.capture3(world_env, RbConfig.ruby, File.join(BC2CPP_TREE_ROOT, 'tools/bc2cpp/bc2cpp.rb'), '--annotated', path)
+    Open3.capture3(world_env, RbConfig.ruby, File.join(BC2CPP_TREE_ROOT, 'tools/bc2cpp/legacy_cpp.rb'), '--annotated', path)
   end
 end
 

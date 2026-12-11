@@ -110,7 +110,7 @@ SelfSendCensus.install_hook! if ENV[SelfSendCensus::OUT_ENV]
 
 if $PROGRAM_NAME == __FILE__
   ROOT = BC2CPP_WORLD_ROOT
-  BC2CPP = File.join(BC2CPP_TREE_ROOT, 'tools/bc2cpp/bc2cpp.rb')
+  BC2CPP = File.join(BC2CPP_TREE_ROOT, 'tools/bc2cpp/legacy_cpp.rb')
   $LOAD_PATH.unshift(File.join(BC2CPP_TREE_ROOT, 'tools/bc2cpp'))
   require 'compiled_gems'
   require 'nomethod_reviewed_probe'

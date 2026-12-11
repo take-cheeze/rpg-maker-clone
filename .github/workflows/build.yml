@@ -2140,8 +2140,11 @@ jobs:
       - name: Build the XP engine
         run: |
           ./scripts/download/prayforyou.bash
-          cmake -S . -B build-mrbbc-xp -GNinja -DRPGMAKER_MRBBC=ON -DRPGMAKER_MRBBC_XP=ON
-          cmake --build build-mrbbc-xp -t rpg_maker_clone
+          # The mrbc_rb build reads the prism gem from the bundle (Gemfile.lock pins 1.9.0); the Nix Ruby's default
+          # prism 1.8.1 has no lib/prism/node.rb.
+          bundle install
+          bundle exec cmake -S . -B build-mrbbc-xp -GNinja -DRPGMAKER_MRBBC=ON -DRPGMAKER_MRBBC_XP=ON
+          bundle exec cmake --build build-mrbbc-xp -t rpg_maker_clone
 
       - name: RPG XP boot check
         env:

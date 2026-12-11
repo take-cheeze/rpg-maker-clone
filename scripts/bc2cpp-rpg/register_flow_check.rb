@@ -27,7 +27,7 @@ require_relative '../bc2cpp/cxx'
 require_relative '../../tools/bc2cpp/closed_world_env'
 
 ROOT = BC2CPP_WORLD_ROOT
-BC2CPP = File.join(BC2CPP_TREE_ROOT, 'tools/bc2cpp/bc2cpp.rb')
+BC2CPP = File.join(BC2CPP_TREE_ROOT, 'tools/bc2cpp/legacy_cpp.rb')
 
 failures = []
 check = lambda do |what, ok|
