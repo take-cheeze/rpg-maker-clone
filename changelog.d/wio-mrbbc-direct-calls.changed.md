@@ -1,0 +1,1 @@
+- Wio mrbbc emits direct calls automatically for sends with a single compiled method candidate, while preserving Ruby method lookup.
