@@ -115,7 +115,10 @@ Repeat the option for each entry. The owner and method must be simple
 identifiers, and the compiler requires one matching Ruby definition.
 The Wio build declares `initialize`, `main_loop`, and `current_scene_name`.
 Each entry calls its compiled body when lookup finds that definition.
-Otherwise the host uses ordinary Ruby dispatch.
+Otherwise the host uses ordinary Ruby dispatch. For the frame and scene
+entries, Wio remembers the successful lookup for its current game object.
+Subsequent calls go directly to the compiled body until Ruby changes method
+lookup or the host replaces the game object.
 
 ## Adding an entry point
 
