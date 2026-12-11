@@ -1,0 +1,1 @@
+- Wio mrbbc builds can use `WIO_MRBBC_DIRECT_CALLS` to emit direct calls for a comma-separated list of method names, with runtime lookup to preserve Ruby dispatch.

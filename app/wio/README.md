@@ -79,6 +79,8 @@ that survive unrelated rebuilds; `scripts/wio/build.bash` fails when over a quar
 (`qspi_xip_hot.rb --check`), which means the list needs new traces.
 The mrbbc firmware (`WIO_MRBBC=1`) also keeps the compiled Ruby that `app/wio/mrbbc_hot.txt` names in internal flash,
 by Ruby name; `scripts/wio/mrbbc_hot.rb` says how to choose them again from a profile of the desktop mrbbc build.
+Set `WIO_MRBBC_DIRECT_CALLS` to a comma-separated list of Ruby method names to emit direct call branches after lookup.
+This can increase flash use because each selected call site carries its own branches.
 The link then moves single small functions across where that saves more of the 8-byte long-branch veneers between
 the two flashes than it costs (`scripts/wio/veneer_place.rb`; `WIO_VENEER_PLACE=0` turns it off).
 
