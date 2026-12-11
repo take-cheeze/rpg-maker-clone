@@ -126,7 +126,8 @@ NFCXX="$nfcxx" ruby -e '
   # mruby-time is not in the C++ firmware either (build_config.rb): Time is a NameError, which the engine rescues.
   # WIO_MRBBC_PRUNE=0 keeps every method body (a measurement baseline)
   prune = ENV["WIO_MRBBC_PRUNE"] == "0" ? [] : ["--prune-uncalled", "--keep-names=#{work}/keep_names.txt"]
-  args = ["--value=4", "--pointer=4", "--no-ic", "--shared-dispatch", "--flat-dispatch", "--no-flt-inline", "--no-mul-inline", "--no-live-roots", "--sym-ids", "--without-gem=mruby-time"] + prune + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]
+  entries = %w[initialize main_loop current_scene_name].map { |name| "--entry-point=RPG2k##{name}" }
+  args = entries + ["--value=4", "--pointer=4", "--no-ic", "--no-enter-inline", "--no-rt-direct", "--shared-dispatch", "--flat-dispatch", "--no-flt-inline", "--no-mul-inline", "--no-live-roots", "--sym-ids", "--without-gem=mruby-time"] + prune + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]
   ir = IO.popen([lower, *args], &:read)
   abort("mrbbc_lower failed") unless $?.success?
   File.write("#{work}/world.ir", ir)

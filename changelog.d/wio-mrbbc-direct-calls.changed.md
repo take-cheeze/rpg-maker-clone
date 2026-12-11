@@ -1,1 +1,1 @@
-- Wio mrbbc emits direct calls automatically for sends with a single compiled method candidate, while preserving Ruby method lookup.
+Wio mrbbc builds retain and call compiled RPG2k entry points for game initialization, frame updates, and scene reporting.

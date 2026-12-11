@@ -107,6 +107,16 @@ The direct call pushes no call frame, so the entry method itself has no frame
 in an exception's backtrace. Calls from it, and the exception itself, are
 unaffected.
 
+## Wio mrbbc builds
+
+`mrbbc_lower --entry-point='RPG2k#main_loop'` keeps the method name and its
+dependencies when pruning and exports `mrbbc_entry_RPG2k_main_loop` for the host.
+Repeat the option for each entry. The owner and method must be simple
+identifiers, and the compiler requires one matching Ruby definition.
+The Wio build declares `initialize`, `main_loop`, and `current_scene_name`.
+Each entry calls its compiled body when lookup finds that definition.
+Otherwise the host uses ordinary Ruby dispatch.
+
 ## Adding an entry point
 
 Add `Owner#name/argc` (or `Owner.new/argc`) to `ENTRY_POINTS`, or to
