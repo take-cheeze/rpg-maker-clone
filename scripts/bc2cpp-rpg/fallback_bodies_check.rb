@@ -329,7 +329,8 @@ FIXTURE_METHODS = %w[big neg masked scan handler_sees after_use guard count nest
 def fixture(source)
   Dir.mktmpdir do |dir|
     code, = Bc2cppFixtureRuntime.generate(source, dir, core: true, only_owners: %w[Fb], skip_unsupported: false)
-    names = code.scan(%r{^// Fb#(\S+) \(compiled from irep}).flatten.uniq
+    # The Fb methods generate compiled (their records, not the `// Fb#name (compiled from irep` comments).
+    names = Bc2cppFixtureRuntime.method_annotations(dir).select { |m| m['owner'] == 'Fb' }.map { |m| m['name'] }.uniq
     codes = names.to_h { |name| [name, +''] }
     # The symbol table the closed world names symbols by (bc2cpp_sym(M, i) is names[i]).
     symbols = code[/bc2cpp_sym_names\[\d+\] = \{(.*?)\};/m, 1].to_s.scan(/"([^"]*)"/).flatten
