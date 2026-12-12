@@ -77,6 +77,14 @@ void set_const(mrb_state* M, mrb_sym name, mrb_value v) {
   mrb_const_set(M, mrb_obj_value(M->object_class), name, v);
 }
 
+#ifdef NFCX_MRUBY_COMPAT_H
+void run_entry(mrb_state* M, void (*entry)(mrb_value*), mrb_value* result) {
+  MrbbcCallError error;
+  if (mrbbc_run_status(entry, result, &error) != MRBBC_RUN_OK)
+    M->exc = mrb_obj_ptr(nfcx_error_object(M, &error));
+}
+#endif
+
 // MRBBC_RUN: the mrbbc runtime frees nothing outside mrbbc_run_status, which
 // also marks where its scan of the C stack ends, so every entry into the game
 // that allocates goes through one. A raise that leaves body is M->exc, as one
@@ -87,10 +95,7 @@ void in_run(mrb_state* M, Body body) {
   static Body* pending;
   pending = &body;
   mrb_value ret = mrb_nil_value();
-  MrbbcCallError error;
-  if (mrbbc_run_status([](mrb_value*) { (*pending)(); }, &ret, &error) !=
-      MRBBC_RUN_OK)
-    M->exc = mrb_obj_ptr(nfcx_error_object(M, &error));
+  run_entry(M, [](mrb_value*) { (*pending)(); }, &ret);
 #else
   (void)M;
   body();
@@ -253,16 +258,19 @@ bool wio_game_frame(mrb_state* M) {
   // without the restore it grows by a slot per frame.
   const int ai = mrb_gc_arena_save(M);
   if (!M->exc) {
-    in_run(M, [&] {
 #ifdef NFCX_MRUBY_COMPAT_H
-      mrb_value self = g_game;
-      mrb_value result = mrb_nil_value();
-      mrb_value block = mrb_nil_value();
-      mrbbc_entry_RPG2k_main_loop(&result, &self, &block);
+    mrb_value result = mrb_nil_value();
+    run_entry(
+        M,
+        [](mrb_value* ret) {
+          mrb_value self = g_game;
+          mrb_value block = mrb_nil_value();
+          mrbbc_entry_RPG2k_main_loop(ret, &self, &block);
+        },
+        &result);
 #else
-      bc2cpp_entry_RPG2k_main_loop(M, g_game);
+    in_run(M, [&] { bc2cpp_entry_RPG2k_main_loop(M, g_game); });
 #endif
-    });
   }
   mrb_gc_arena_restore(M, ai);
   return !M->exc;
@@ -294,15 +302,18 @@ void wio_game_describe_exc(mrb_state* M, char* buf, size_t cap) {
 bool wio_game_scene(mrb_state* M, char* buf, size_t cap) {
   const int ai = mrb_gc_arena_save(M);
   mrb_value name = mrb_nil_value();
-  in_run(M, [&] {
 #ifdef NFCX_MRUBY_COMPAT_H
-    mrb_value self = g_game;
-    mrb_value block = mrb_nil_value();
-    mrbbc_entry_RPG2k_current_scene_name(&name, &self, &block);
+  run_entry(
+      M,
+      [](mrb_value* ret) {
+        mrb_value self = g_game;
+        mrb_value block = mrb_nil_value();
+        mrbbc_entry_RPG2k_current_scene_name(ret, &self, &block);
+      },
+      &name);
 #else
-    name = bc2cpp_entry_RPG2k_current_scene_name(M, g_game);
+  name = bc2cpp_entry_RPG2k_current_scene_name(M, g_game);
 #endif
-  });
   bool changed = false;
   if (M->exc) {
     char why[96];
