@@ -615,20 +615,9 @@ class RPG2k
         # The adapter that lets move routes / autonomous movement query the map
         # (@rng is built at the top of #initialize).
         RGSS::Profiler.section(:"map.transition.world") do
-          @world = MapWorld.new(self, @rng)
-          # One VehicleWorld per type, wrapping #vehicle_passable? instead of the
-          # hero's own on-foot #char_passable? -- see #force_vehicle_route.
-          # A plain loop, not each_with_object: no block of its own, so `self`
-          # here is this section block's, which is this scene's (BLOCK_SELF), with no uncompiled core iterator in between.
-          types = Game::Vehicle::TYPES
-          worlds = {}
-          i = 0
-          while i < types.size
-            type = types[i]
-            worlds[type] = VehicleWorld.new(self, @rng, type)
-            i += 1
-          end
-          @vehicle_worlds = worlds
+          # The adapters (MapWorld, VehicleWorld) are not stored here: each adapter holds this scene, so a stored one would be a
+          # cycle (scene -> adapter -> scene) that a reference-counting runtime never frees. They are built where a move uses them
+          # (#map_world, #vehicle_world).
         end
         # Erased events, and the state revision the active pages were chosen at.
         @erased_events = {}
@@ -4590,7 +4579,7 @@ class RPG2k
         oy = ch.y
         status = nil
         if forced
-          status = run_route_step(forced, ch, @world) unless forced.done?
+          status = run_route_step(forced, ch, map_world) unless forced.done?
           if forced.done? # revert to page movement
             e.forced_route = nil
             # The page's own Move Frequency reasserts itself once the forced
@@ -4600,9 +4589,9 @@ class RPG2k
             ch.move_frequency = page_move_frequency(e.page)
           end
         elsif e.route
-          status = run_route_step(e.route, ch, @world) unless e.route.done?
+          status = run_route_step(e.route, ch, map_world) unless e.route.done?
         else
-          dir = Game::MoveType.next_direction(e.move_type, ch, @world)
+          dir = Game::MoveType.next_direction(e.move_type, ch, map_world)
           move_autonomous(e, dir, allow_trigger) if dir
         end
         # A Set Move Route (forced) or page-authored custom route stepping
@@ -4750,7 +4739,7 @@ class RPG2k
           e.crossed_hero_this_frame = crossing
           start_event(e) if allow_trigger && !crossing &&
                              e.trigger == TRIGGER_EVENT_TOUCH && e.commands
-        elsif @world.passable?(ch, dir)
+        elsif map_world.passable?(ch, dir)
           ch.move(dir)
         end
       end
@@ -5920,7 +5909,7 @@ class RPG2k
         @vehicle_route_timers[type] -= 1
         return if @vehicle_route_timers[type] > 0
         @vehicle_route_timers[type] = EVENT_MOVE_DELAY[ch.move_frequency] || 40
-        run_route_step(route, ch, @vehicle_worlds[type]) unless route.done?
+        run_route_step(route, ch, vehicle_world(type)) unless route.done?
         v = @state.vehicle(type)
         v.x = ch.x
         v.y = ch.y
@@ -6029,7 +6018,7 @@ class RPG2k
         # (or an airship's own event-blind rule) applies here exactly as it
         # already does for #try_move (the input-driven path, see
         # @state.boarded? above).
-        world = @state.boarded? ? @vehicle_worlds[@state.boarded] : @world
+        world = @state.boarded? ? vehicle_world(@state.boarded) : map_world
         run_route_step(@player_route, ch, world) unless @player_route.done?
         # Read again: a route step runs movement commands, and the mirror is this scene's to replace.
         ch = @player_char
@@ -6139,7 +6128,7 @@ class RPG2k
         e.move_timer = EVENT_MOVE_DELAY[freq] || 40
         ox = ch.x
         oy = ch.y
-        run_route_step(e.forced_route, ch, @world) unless e.forced_route.done?
+        run_route_step(e.forced_route, ch, map_world) unless e.forced_route.done?
         e.forced_route = nil if e.forced_route.done?
         # A jump that lands where it started still needs the render slide, so
         # the hop is visible; an ordinary step only when the tile changed.
@@ -6189,6 +6178,16 @@ class RPG2k
           v = @state.vehicle(type)
           v && v.placed? && v.map_id == @state.map_id && v.x == x && v.y == y
         end
+      end
+
+      # The move-route adapter of the hero's own movement (MapWorld), built per use: see the transition's note.
+      def map_world
+        MapWorld.new(self, @rng)
+      end
+
+      # The move-route adapter of a vehicle (VehicleWorld), wrapping #vehicle_passable? for `type` (see #force_vehicle_route).
+      def vehicle_world(type)
+        VehicleWorld.new(self, @rng, type)
       end
 
       # Collision test for an event stepping one tile in `dir`: in bounds,

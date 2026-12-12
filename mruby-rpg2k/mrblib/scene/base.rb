@@ -492,11 +492,11 @@ class RPG2k
     class MapWorld
       # Same two proven argument classes as VehicleWorld's own annotation
       # below, and for the same reason: the only construction site in the
-      # whole closed world is Scene::Map#transition's own
-      # `MapWorld.new(self, @rng)` (mruby-rpg2k/mrblib/scene/map.rb), three
-      # lines below the `@rng = Game::Rng.new(0x2000)` that produces the
-      # second argument, with `self` inside `class RPG2k; module Scene;
-      # class Map` -- which nothing in this codebase subclasses (grepped).
+      # whole closed world is Scene::Map#map_world's `MapWorld.new(self, @rng)`
+      # (mruby-rpg2k/mrblib/scene/map.rb), where `@rng` is the
+      # `Game::Rng.new(0x2000)` that #initialize builds, and `self` is inside
+      # `class RPG2k; module Scene; class Map` -- which nothing in this
+      # codebase subclasses (grepped). The adapter is built per use, not stored.
       def initialize(scene, rng)
         @scene = scene
         @rng = rng
