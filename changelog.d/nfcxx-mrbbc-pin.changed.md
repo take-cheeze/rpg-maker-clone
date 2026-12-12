@@ -1,0 +1,1 @@
+- The Wio mrbbc firmware builds against nfcxx's mrbbc symbol pin with the typed natives merged in.
