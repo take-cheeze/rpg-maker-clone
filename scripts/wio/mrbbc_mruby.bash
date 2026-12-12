@@ -141,6 +141,7 @@ ruby "$nfcxx/scripts/pathb-c-emit.rb" "$work/world.ir" > "$work/world.c"
 # Regexp, URI or grapheme_clusters, whose UTF-8 path needs it (otherwise a String pattern matches as a literal and those
 # raise NotImplementedError).
 RT_FLAGS=(
+  -DMRBBC_HOST_IO=1
   -DMRBBC_SEPARATE_GEMS=1 -DMRBBC_CRMATH=0 -DMRBBC_LOOKUP_CACHE=16
   -DMRBBC_NO_SYM_CACHE=1 -DMRBBC_NO_GVAR_CACHE=1 -DMRBBC_NO_IVAR_CACHE=1 -DMRBBC_POOL_CHUNK=2048
   -include "$work/mrbbc_used.h"
@@ -191,6 +192,8 @@ if [ -n "$arduino_inc" ]; then
 fi
 
 $CC $COMMON_FLAGS -std=c99 "${RT_FLAGS[@]}" -c "$rt/mrbrt.c" -o "$work/mrbrt.o"
+$CC $COMMON_FLAGS -std=c99 -I"$rt" -c "$root/app/wio/mrbbc/files.c" -o "$work/files.o"
+$CC $COMMON_FLAGS -std=c99 -I"$rt" -c "$rt/mrbrt_host_default.c" -o "$work/host_default.o"
 $CXX $COMMON_FLAGS -std=gnu++17 -I"$compat" -I"$presym" -c "$compat/mruby_c.cpp" -o "$work/mruby_c.o"
 $CC $COMMON_FLAGS -std=c99 -I"$compat" -I"$presym" -c "$work/mrbbc_wio_init.c" -o "$work/mrbbc_wio_init.o"
 # Clang's IR and machine outliners share the repeated call sequences in the Ruby world.
@@ -228,7 +231,7 @@ if [ -n "$arduino_inc" ]; then
   )
 fi
 
-OBJS=("$work/mrbrt.o" "$work/mruby_c.o" "$work/mrbbc_wio_init.o" "$work/world.o")
+OBJS=("$work/mrbrt.o" "$work/files.o" "$work/host_default.o" "$work/mruby_c.o" "$work/mrbbc_wio_init.o" "$work/world.o")
 for f in "${CXX_SRCS[@]}"; do
   obj="$work/$(basename "${f%.*}").o"
   $CXX $COMMON_FLAGS -std=gnu++17 -fno-rtti -fno-threadsafe-statics "${INC[@]}" -c "$f" -o "$obj"

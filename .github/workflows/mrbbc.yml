@@ -11,6 +11,8 @@ on:
       - Gemfile*
       - scripts/mrbbc/**
       - app/wio/mrbbc/**
+      - scripts/wio/mrbbc_files_check.bash
+      - scripts/wio/mrbbc_mruby.bash
       - mruby-lcf/mrblib/lcf.rb
       - mruby-lcf/src/**
       - mruby-lcf/cp932_to_unicode.rb
@@ -84,3 +86,7 @@ jobs:
         run: |
           bundle exec app/wio/mrbbc/arduino_test.sh
           MRBBC_VALUE=8 bundle exec app/wio/mrbbc/arduino_test.sh
+      - name: Check Wio file operations without the mruby checkout
+        env:
+          BC2CPP_MRBBC_LOWER: ${{ github.workspace }}/build/wio-mrbbc/mrbbc_lower
+        run: bundle exec bash scripts/wio/mrbbc_files_check.bash
