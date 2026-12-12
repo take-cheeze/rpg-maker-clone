@@ -37,12 +37,12 @@ class RPG2k
       # field-map case exactly as before.
       def try_open_debug_menu
         return if event_busy? && @battle.nil?
-        return unless @parent.test_play
+        return unless parent.test_play
         return unless Input.trigger?(Input::F9)
         # psp's rbfiles drop debug_menu.rb (mruby-rpg2k/mrbgem.rake) but keep this file: a no-op rather than a
         # NameError there.
         return unless defined?(Scene::DebugMenu)
-        @parent.push Scene::DebugMenu.new(@parent, @state)
+        parent.push Scene::DebugMenu.new(parent, @state)
       end
     end
   end

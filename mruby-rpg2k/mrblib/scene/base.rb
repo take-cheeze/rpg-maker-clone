@@ -15,15 +15,38 @@ class RPG2k
       # src/main.cxx's own two `mrb_obj_new(M, mrb_class_get(M, "RPG2k"),
       # ...)` boot paths -- so `mrb_obj_class(parent) == RPG2k` really is
       # exact, not merely "kind_of".
+      # The parent is held weakly: it is the one RPG2k object, which lives as long as the game, and a scene and its parent
+      # refer to each other, a cycle that reference counting does not free. WeakRef is builtin in mrbbc; a build without it
+      # (the VM) holds the object itself.
+      class ParentRef
+        def initialize(obj)
+          @ref = obj
+          @weak = false
+          begin
+            @ref = WeakRef.new(obj)
+            @weak = true
+          rescue NameError
+          end
+        end
+
+        def get
+          @weak ? @ref.__getobj__ : @ref
+        end
+      end
+
       def initialize parent
-        @parent = parent
+        @parent_ref = ParentRef.new(parent)
         @db = parent.db
         @map_tree = parent.map_tree
       end
       def update ; end
       def dispose ; end
 
-      attr_reader :parent, :db, :map_tree
+      def parent
+        @parent_ref.get
+      end
+
+      attr_reader :db, :map_tree
 
       # Load the System/ windowskin declared in the database (nil when missing,
       # so Window falls back to a plain panel). Colour-keyed, matching the map

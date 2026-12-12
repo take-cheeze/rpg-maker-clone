@@ -1,0 +1,1 @@
+- rpg2k: a scene holds its RPG2k parent weakly (WeakRef where the runtime has it, which keeps the scene and its root from forming a reference cycle). Scene::Base#parent is the accessor.

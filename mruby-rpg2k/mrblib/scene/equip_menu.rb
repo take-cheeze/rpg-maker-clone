@@ -244,7 +244,7 @@ class RPG2k
         party = @state.party.actors
         if Input.trigger?(Input::B)
           play_system_se(SFX_CANCEL)
-          @parent.pop
+          parent.pop
         elsif Input.trigger?(Input::DOWN) || Input.repeat?(Input::DOWN)
           move_slot_cursor(1)
         elsif Input.trigger?(Input::UP) || Input.repeat?(Input::UP)

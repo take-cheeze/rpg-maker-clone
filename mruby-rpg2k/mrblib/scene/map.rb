@@ -5551,7 +5551,7 @@ class RPG2k
           owner.resume
         else
           @event_save_load = it
-          @parent.push Scene::SaveLoad.new(@parent, @state, :save)
+          parent.push Scene::SaveLoad.new(parent, @state, :save)
         end
       end
 
@@ -5582,7 +5582,7 @@ class RPG2k
           owner.resume
         else
           @event_save_load = it
-          @parent.push Scene::SaveLoad.new(@parent, nil, :load)
+          parent.push Scene::SaveLoad.new(parent, nil, :load)
         end
       end
 
@@ -5622,7 +5622,7 @@ class RPG2k
           owner.resume
         else
           @event_menu = it
-          @parent.push Scene::Menu.new(@parent, @state)
+          parent.push Scene::Menu.new(parent, @state)
         end
       end
 
@@ -6395,7 +6395,7 @@ class RPG2k
         return if event_busy?
         return unless @state.menu_access
         return unless Input.trigger?(Input::B)
-        @parent.push Scene::Menu.new(@parent, @state)
+        parent.push Scene::Menu.new(parent, @state)
       end
 
       def drive_event
@@ -8146,7 +8146,7 @@ class RPG2k
       def perform_game_over(interp = @interpreter)
         $stderr.puts '[RPG2k] game over'
         interp.stop
-        @parent.show_game_over(@state)
+        parent.show_game_over(@state)
       end
 
       # -- Enter Hero Name (name-entry widget) --------------------------------
@@ -9742,7 +9742,7 @@ class RPG2k
           @interpreter.stop
           return
         end
-        @map = RGSS::Profiler.section(:"map.transition.load") { @parent.load_map(map_id) }
+        @map = RGSS::Profiler.section(:"map.transition.load") { parent.load_map(map_id) }
         @state.map = @map
         @state.map_id = map_id
         # The destination's chipset is copied into the image cache here, while
@@ -9901,7 +9901,7 @@ class RPG2k
       # exactly like the foreground can.
       def perform_return_to_title(it = @interpreter)
         it.stop
-        @parent.return_to_title
+        parent.return_to_title
       end
 
       # -- message / choice window --------------------------------------------
@@ -10686,7 +10686,7 @@ class RPG2k
         # speeds up one paragraph's reveal, it does not blow through
         # paragraph after paragraph on its own. Gated on RPG2k#test_play the
         # same way #debug_through? is, so a released game never sees it.
-        shift_forward = @parent.test_play && Input.press?(Input::SHIFT)
+        shift_forward = parent.test_play && Input.press?(Input::SHIFT)
         fast_forward = confirm || shift_forward
         unless reveal.done?
           pause = reveal.pending_pause
@@ -11293,7 +11293,7 @@ class RPG2k
       # behaviour, not independently confirmed against genuine RPG_RT under
       # wine.
       def debug_through?
-        @parent.test_play && Input.press?(Input::CTRL)
+        parent.test_play && Input.press?(Input::CTRL)
       end
 
       # One ordinary step's roll for a wandering-monster fight. A hit picks a

@@ -119,7 +119,7 @@ class RPG2k
       def update_left
         if Input.trigger?(Input::B)
           play_system_se(SFX_CANCEL)
-          @counter == 0 ? @parent.pop : undo_last_pick
+          @counter == 0 ? parent.pop : undo_last_pick
         elsif Input.trigger?(Input::DOWN) || Input.repeat?(Input::DOWN)
           move_cursor(1)
         elsif Input.trigger?(Input::UP) || Input.repeat?(Input::UP)
@@ -207,7 +207,7 @@ class RPG2k
       def confirm_order
         play_system_se(SFX_DECISION)
         @state.party.reorder(@picked.compact)
-        @parent.pop
+        parent.pop
       end
 
       def redo_picks
