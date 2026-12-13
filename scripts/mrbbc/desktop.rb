@@ -24,9 +24,7 @@ ENV['BC2CPP_WORLD_ROOT'] = ROOT
 require File.join(NFCXX, 'bc2cpp/tools/bc2cpp/world_root')
 require File.join(NFCXX, 'bc2cpp/tools/bc2cpp/compiled_gems')
 require File.join(NFCXX, 'bc2cpp/tools/bc2cpp/irep')
-require File.join(NFCXX, 'bc2cpp/tools/bc2cpp/native_names')
 require File.join(NFCXX, 'bc2cpp/tools/bc2cpp/lists_world')
-require File.join(NFCXX, 'bc2cpp/tools/bc2cpp/nomethod_reviewed_probe')
 
 abort "usage: #{$PROGRAM_NAME} BUILD_DIR" unless ARGV.size == 1
 out = File.expand_path(ARGV[0])
@@ -43,14 +41,12 @@ def run!(*cmd, **opts)
   stdout
 end
 
-# 1. The closed world and the native method names, as scripts/bc2cpp-rpg/mrbbc_rpg_census.rb has them.
-gems = NomethodReviewedProbe.closed_gems(ROOT)
-external = (BC2CPP_EXTERNAL_MRBLIB_GEMS & gems.map(&:first)).flat_map { |n| Dir["#{ROOT}/3rd/#{n}/mrblib/**/*.rb"].sort }
+# 1. Only the native gems linked into the desktop archive contribute methods.
+external = Dir["#{ROOT}/3rd/mruby-stringio/mrblib/**/*.rb"].sort
 # Enumerable is Ruby (mruby's, scripts/mrbbc/mrblib), not a runtime builtin; Enumerable#hash is left out as in the Wio build
 # (scripts/wio/mrbbc_mruby.bash)
 enum_rb = File.join(work, 'enum.rb')
 File.write(enum_rb, File.read(File.join(ROOT, 'scripts/mrbbc/mrblib/enum.rb')).sub(/\n  def hash\n.*?\n  end\n/m, "\n"))
-srcs = [enum_rb] + external + closed_world_mrblib_srcs(ROOT, core_gems: nil)
 if XP
   # rgss_library.rb without the fill-ins for mruby (Errno, Module, Time, String, Dir): the runtime has its own, and these
   # reopen classes it does not let a program reopen
@@ -59,24 +55,41 @@ if XP
                           .sub(/^class SystemCallError < StandardError.*?(?=^class Win32API)/m, ''))
   xp_files = %w[lib rgss_data rgss_library script_host rgssad].map { |f| "#{ROOT}/mruby-rpgxp/mrblib/#{f}.rb" }
   xp_files[2] = library
-  srcs = [enum_rb] + Dir["#{ROOT}/3rd/mruby-stringio/mrblib/*.rb"].sort + Dir["#{ROOT}/mruby-rgss/mrblib/*.rb"].sort +
+  srcs = [enum_rb] + external + Dir["#{ROOT}/mruby-rgss/mrblib/*.rb"].sort +
          xp_files + Dir["#{ROOT}/mruby-rpgxp/mrblib_mrbbc/*.rb"].sort
+else
+  srcs = [enum_rb] + external + closed_world_mrblib_srcs(ROOT, core_gems: nil)
 end
-native_srcs = gems.flat_map do |name, dir|
-  next [] if dir.start_with?(File.join(ROOT, '3rd/mruby/')) || name.end_with?('-compiled')
-  next bc2cpp_rgss_native_srcs(ROOT, ListsWorld.name) if name == 'mruby-rgss'
-
-  Dir["#{dir}/src/**/*.{c,cc,cpp,cxx}"]
-end.sort
+native_dirs = %w[3rd/mruby-stringio 3rd/mruby-marshal mruby-lcf mruby-rpg2k]
+native_srcs = native_dirs.flat_map { |dir| Dir["#{ROOT}/#{dir}/src/**/*.{c,cc,cpp,cxx}"] }
+native_srcs.concat(bc2cpp_rgss_native_srcs(ROOT, ListsWorld.name)).sort!
 # the desktop's own: the terminal displays stay (src/main.cxx offers them), the TTS is the real one (src/voicevox_tts.cxx
 # installs a backend), the PSP and M5Stack backends go
 gem_srcs = native_srcs.reject { |p| p.match?(%r{/(psp|psp_input_bridge|m5stack)\.cxx\z}) }
                       .map { |p| p.end_with?('/tts_off.cxx') ? p.sub(%r{tts_off\.cxx\z}, 'tts.cxx') : p }
-natives = extract_native_method_names(gem_srcs).to_set
+gen = File.join(work, 'gen')
+FileUtils.mkdir_p(gen)
+# ROM_SCHEMA (mruby-lcf/mrbgem.rake): the world reads LCF::Schema through mrblib_rom/schema.rb's handles, whose tables are
+# generated here and read by lcf.cxx (LCF_ROM_SCHEMA)
+lcf = File.join(ROOT, 'mruby-lcf')
+schema_rom = File.join(gen, 'schema_rom.cxx') # .cxx: gen_presym.rb reads its symbols
+run!(RbConfig.ruby, File.join(lcf, 'gen_schema_rom.rb'), File.join(lcf, 'mrblib/schema.rb'), File.join(lcf, 'mrblib/lcf.rb'),
+     '--cc', schema_rom)
+# The presym table of every native source this archive and src/*.cxx compile (scripts/mrbbc/gen_presym.rb's, wider).
+presym_dirs = (native_dirs + %w[mruby-rgss .]).map { |d| File.join(ROOT, d, 'src') } + [gen]
+run!(RbConfig.ruby, File.join(COMPAT, 'gen_presym.rb'), File.join(gen, 'nfcx_presym.h'), *presym_dirs)
+# Resolve ROM method tokens with the same operator spellings as mruby_compat.
+symbols = File.read(File.join(gen, 'nfcx_presym.h')).scan(/"([^"]+)", \/\* (MRB_\w+) \*\//).to_h { |name, id| [id, name] }
+natives = Set.new
 name_re = /"((?:[^"\\]|\\.)*)"/
+define_method = /mrb_define_(?:method|class_method|module_function|private_method|singleton_method)/
+symbol_arg = /(MRB_(?:OPSYM|SYM(?:_[QBE])?))\(\s*(\w+)\s*\)/
 gem_srcs.each do |path|
   src = File.read(path)
-  src.scan(/mrb_define_(?:method|class_method|module_function|private_method|singleton_method)\s*\(\s*\w+\s*,[^,;]+,\s*#{name_re}/m) do |m|
+  src.scan(/(?:MRB_MT_ENTRY|#{define_method}_(?:id|raw))\s*\([^;]*?,\s*#{symbol_arg}/) do |macro, id|
+    natives << symbols.fetch("#{macro}__#{id}")
+  end
+  src.scan(/#{define_method}\s*\(\s*\w+\s*,[^,;]+,\s*#{name_re}/m) do |m|
     natives << unescape_c_string(m.first)
   end
   src.scan(/mrb_define_alias\s*\(\s*\w+\s*,[^,;]+,\s*#{name_re}/m) { |m| natives << unescape_c_string(m.first) }
@@ -102,22 +115,11 @@ File.write(File.join(work, 'world.ir'), ir)
 File.write(File.join(work, 'world.c'), run!(RbConfig.ruby, File.join(NFCXX, 'scripts/pathb-c-emit.rb'), File.join(work, 'world.ir')))
 
 # 3. Compile and link.
-gen = File.join(work, 'gen')
-FileUtils.mkdir_p(gen)
 run!({ 'cp932_table' => File.join(ROOT, 'data/unicode-mappings/bestfit932.txt') }, RbConfig.ruby,
      File.join(ROOT, 'mruby-lcf/cp932_to_unicode.rb'), chdir: gen)
 run!({ 'jis0208_table' => File.join(ROOT, 'data/unicode-mappings/JIS0208.TXT') }, RbConfig.ruby,
      File.join(ROOT, 'mruby-rgss/gen_shinonome_data.rb'), chdir: gen)
 onig_inc, onig_lib = run!('bash', File.join(RT, 'onigmo.sh')).lines.map(&:strip)
-# ROM_SCHEMA (mruby-lcf/mrbgem.rake): the world reads LCF::Schema through mrblib_rom/schema.rb's handles, whose tables are
-# generated here and read by lcf.cxx (LCF_ROM_SCHEMA)
-lcf = File.join(ROOT, 'mruby-lcf')
-schema_rom = File.join(gen, 'schema_rom.cxx') # .cxx: gen_presym.rb reads its symbols
-run!(RbConfig.ruby, File.join(lcf, 'gen_schema_rom.rb'), File.join(lcf, 'mrblib/schema.rb'), File.join(lcf, 'mrblib/lcf.rb'),
-     '--cc', schema_rom)
-# The presym table of every native source this archive and src/*.cxx compile (scripts/mrbbc/gen_presym.rb's, wider).
-presym_dirs = %w[mruby-rgss/src mruby-lcf/src mruby-rpg2k/src src 3rd/mruby-stringio/src 3rd/mruby-marshal/src].map { |d| File.join(ROOT, d) } + [gen]
-run!(RbConfig.ruby, File.join(COMPAT, 'gen_presym.rb'), File.join(gen, 'nfcx_presym.h'), *presym_dirs)
 defines = %w[-DMRBBC_VALUE=8 -DMRBBC_GC_CONSERVATIVE=1 -DMRBBC_LIBUV=1 -DLCF_ROM_SCHEMA=1 -DRPGMAKER_MRBBC=1 -DRPG2K_SEALED_HOST=1 -DMRUBY_RELEASE_MAJOR=4 -DMRUBY_RELEASE_MINOR=0]
 includes = [gen, COMPAT, RT, File.join(ROOT, 'mruby-rgss/src'), File.join(ROOT, 'mruby-lcf/src'),
             File.join(ROOT, 'mruby-rpg2k/src'), File.join(ROOT, '3rd/mruby-marshal/include'), File.join(ROOT, '3rd/uni-algo/include'),
