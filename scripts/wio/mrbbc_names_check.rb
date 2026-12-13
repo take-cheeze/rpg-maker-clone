@@ -49,6 +49,12 @@ want = { 'mrb_m7' => 'Outer::Inner#a', 'mrb_m9' => 'Outer::Inner#b', 'mrb_m10' =
 want.each { |fn, name| check("#{fn} is #{name}", got[fn] == name, got[fn].inspect) }
 check('no other function is named', got.keys.sort == want.keys.sort, got.keys.sort.inspect)
 
+sliced = IR.gsub('mrbbc_defn0', 'mrbbc_defn').gsub('mrbbc_defi0', 'mrbbc_defi')
+           .sub('mrbbc_def_table"', 'mrbbc_def_table_slice"')
+           .sub('(const long 2) %32 (const int 0)', '(const long 1) (const long 1) %32 (const int 4)')
+slice_names = MrbbcNames.names(sliced.lines)
+check('only the selected row is a singleton method', slice_names == want.reject { |k, _| k == 'mrb_m7' }.merge('mrb_m9' => 'Outer::Inner.b'))
+
 Dir.mktmpdir do |dir|
   File.write("#{dir}/world.ir", IR)
   File.write("#{dir}/hot.txt", "# a comment\nOuter::Inner.d\nOuter#e/b0\nNot::There#x\n")

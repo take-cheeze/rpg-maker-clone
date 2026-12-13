@@ -34,7 +34,7 @@ module MrbbcNames
         data[m[1]] = unescape(m[2]).b if m
       elsif l.start_with?('(global "mrbbc_symtab"')
         symtab = l.scan(/@"(\w+)"/).flatten
-      elsif (m = l.match(/\A\(global "(mrbbc_defn\d+)"/))
+      elsif (m = l.match(/\A\(global "(mrbbc_defn\d*)"/))
         defn[m[1]] = l.scan(/@"(\w+)"/).flatten
       elsif (m = l.match(/\A\(function "(\w+)"/))
         cur = funcs[m[1]] = []
@@ -62,11 +62,14 @@ module MrbbcNames
           owner[k] ||= made || "#{me}::<sclass>"
           queue << k
         end
-        if (m = l.match(/&"mrbbc_def_table" %\d+ @"(mrbbc_defn\d+)" @"(mrbbc_defi\d+)" \(const long \d+\) %\d+ \(const int (\d+)\)/))
-          # info: 4 bytes a def, the method number in bits 0-13 of the first little-endian word (mrbrt.c's def table)
-          info = data[m[2]] || ''.b
-          sep = %w[1 4].include?(m[3]) ? '.' : '#'
-          (defn[m[1]] || []).each_with_index do |dn, i|
+        if (m = l.match(/&"mrbbc_def_table(?:_slice)?" %\d+ @"(mrbbc_defn\d*)" @"(mrbbc_defi\d*)" (?:\(const long (\d+)\) )?\(const long (\d+)\) %\d+ \(const int (\d+)\)/))
+          # A slice names only this owner's rows. Older separate tables always start at zero.
+          names = defn.fetch(m[1])
+          info = data.fetch(m[2])
+          sep = %w[1 4].include?(m[5]) ? '.' : '#'
+          start = m[3].to_i
+          (start...start + m[4].to_i).each do |i|
+            dn = names.fetch(i)
             w = info.byteslice(4 * i, 2)&.unpack1('v')
             out["mrb_m#{w & 0x3fff}"] ||= "#{me}#{sep}#{str.call(dn)}" if w
           end
