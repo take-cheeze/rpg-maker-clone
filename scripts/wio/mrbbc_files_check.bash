@@ -18,6 +18,13 @@ end
 File.open(path, File::RDONLY) do |f|
   raise unless f.read(3) == "abc" && f.read(4) == "\x00def"
 end
+payload = "a" * 511 + "\x00bc" + "d" * 513
+File.write(path, payload)
+raise unless File.read(path) == payload
+File.open(path, File::RDONLY) do |f|
+  raise unless f.read(514) == "a" * 511 + "\x00bc"
+  raise unless f.read(1024) == "d" * 513 && f.read(1).nil?
+end
 File.write(path, "x")
 raise unless File.read(path) == "x"
 File.delete(path)
