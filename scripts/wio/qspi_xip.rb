@@ -55,7 +55,7 @@ module QspiXip
   def write_fragments(build)
     rules = patterns(File.join(HERE, 'qspi_xip_placement.txt'))
     rules += patterns(File.join(HERE, 'qspi_xip_hot.txt')).map { |_, g| ['internal', g] }
-    # the mrbbc world's hot list, numbered for this build (scripts/wio/mrbbc_mruby.bash writes it)
+    # mrbbc functions and outlined sequences are numbered per build.
     mrbbc_hot = File.join(ENV.fetch('WIO_MRUBY_BUILD_DIR', ''), 'qspi_xip_hot_mrbbc.txt')
     rules += patterns(mrbbc_hot) if ENV['WIO_MRUBY_BUILD_DIR'] && File.file?(mrbbc_hot)
     %w[internal text rodata].each do |where|

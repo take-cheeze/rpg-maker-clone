@@ -31,6 +31,16 @@ extern "C" void rpg_maker_init_shared_gems(mrb_state* mrb);
 extern "C" void rpg_maker_init_rpg2k_gem(mrb_state* mrb);
 extern "C" bool rgss_oom_gc(void);
 
+#ifdef NFCX_MRUBY_COMPAT_H
+extern "C" void mrbbc_entry_RPG2k_initialize(mrb_value*,
+                                             mrb_value*,
+                                             mrb_value*);
+extern "C" void mrbbc_entry_RPG2k_main_loop(mrb_value*, mrb_value*, mrb_value*);
+extern "C" void mrbbc_entry_RPG2k_current_scene_name(mrb_value*,
+                                                     mrb_value*,
+                                                     mrb_value*);
+#endif
+
 namespace {
 
 mrb_value g_game = mrb_nil_value();
@@ -67,6 +77,14 @@ void set_const(mrb_state* M, mrb_sym name, mrb_value v) {
   mrb_const_set(M, mrb_obj_value(M->object_class), name, v);
 }
 
+#ifdef NFCX_MRUBY_COMPAT_H
+void run_entry(mrb_state* M, void (*entry)(mrb_value*), mrb_value* result) {
+  MrbbcCallError error;
+  if (mrbbc_run_status(entry, result, &error) != MRBBC_RUN_OK)
+    M->exc = mrb_obj_ptr(nfcx_error_object(M, &error));
+}
+#endif
+
 // MRBBC_RUN: the mrbbc runtime frees nothing outside mrbbc_run_status, which
 // also marks where its scan of the C stack ends, so every entry into the game
 // that allocates goes through one. A raise that leaves body is M->exc, as one
@@ -77,10 +95,7 @@ void in_run(mrb_state* M, Body body) {
   static Body* pending;
   pending = &body;
   mrb_value ret = mrb_nil_value();
-  MrbbcCallError error;
-  if (mrbbc_run_status([](mrb_value*) { (*pending)(); }, &ret, &error) !=
-      MRBBC_RUN_OK)
-    M->exc = mrb_obj_ptr(nfcx_error_object(M, &error));
+  run_entry(M, [](mrb_value*) { (*pending)(); }, &ret);
 #else
   (void)M;
   body();
@@ -199,7 +214,16 @@ bool new_game(mrb_state* M, const WioGameOptions& opt, bool from_sd) {
     set_const(M, MRB_SYM(RPG2K_EAGER_COMMON_EVENTS), mrb_true_value());
 
   mrb_value args = mrb_ary_new(M);
+#ifdef NFCX_MRUBY_COMPAT_H
+  RObject* object = mrb_obj_alloc(M, MRB_TT_OBJECT, mrb_class_get(M, "RPG2k"));
+  mrb_value init_args[] = {object->v, args};
+  mrb_value ignored = mrb_nil_value();
+  mrb_value block = mrb_nil_value();
+  mrbbc_entry_RPG2k_initialize(&ignored, init_args, &block);
+  g_game = object->v;
+#else
   g_game = bc2cpp_entry_RPG2k_new(M, 1, &args);
+#endif
   if (M->exc)
     return false;
   mrb_gc_register(M, g_game);
@@ -233,8 +257,21 @@ bool wio_game_frame(mrb_state* M) {
   // Every call leaves its result in the GC arena (mrb_funcall's contract);
   // without the restore it grows by a slot per frame.
   const int ai = mrb_gc_arena_save(M);
-  if (!M->exc)
+  if (!M->exc) {
+#ifdef NFCX_MRUBY_COMPAT_H
+    mrb_value result = mrb_nil_value();
+    run_entry(
+        M,
+        [](mrb_value* ret) {
+          mrb_value self = g_game;
+          mrb_value block = mrb_nil_value();
+          mrbbc_entry_RPG2k_main_loop(ret, &self, &block);
+        },
+        &result);
+#else
     in_run(M, [&] { bc2cpp_entry_RPG2k_main_loop(M, g_game); });
+#endif
+  }
   mrb_gc_arena_restore(M, ai);
   return !M->exc;
 }
@@ -264,7 +301,19 @@ void wio_game_describe_exc(mrb_state* M, char* buf, size_t cap) {
 
 bool wio_game_scene(mrb_state* M, char* buf, size_t cap) {
   const int ai = mrb_gc_arena_save(M);
-  mrb_value name = bc2cpp_entry_RPG2k_current_scene_name(M, g_game);
+  mrb_value name = mrb_nil_value();
+#ifdef NFCX_MRUBY_COMPAT_H
+  run_entry(
+      M,
+      [](mrb_value* ret) {
+        mrb_value self = g_game;
+        mrb_value block = mrb_nil_value();
+        mrbbc_entry_RPG2k_current_scene_name(ret, &self, &block);
+      },
+      &name);
+#else
+  name = bc2cpp_entry_RPG2k_current_scene_name(M, g_game);
+#endif
   bool changed = false;
   if (M->exc) {
     char why[96];
