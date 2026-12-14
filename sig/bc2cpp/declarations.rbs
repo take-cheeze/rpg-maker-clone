@@ -10173,7 +10173,7 @@ module LCF
 end
 module LCF
   class EventCommand
-    def initialize: (LCF::EventList list, Integer index) -> untyped
+    def initialize: (String bytes, String starts, Integer index) -> untyped
   end
 end
 module LCF
