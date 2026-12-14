@@ -1,0 +1,1 @@
+- Ren'Py plays the outgoing image's ATL `on replaced` handler alongside its replacement.

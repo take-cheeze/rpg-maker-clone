@@ -1474,10 +1474,12 @@ end
 
 assert "A viewport clips and scrolls its children; vpgrid lays a grid" do
   src = "screen s():\n    viewport:\n        xysize (100, 40)\n        yinitial 1.0\n        vbox:\n" \
-        "            text \"a\"\n            text \"b\"\n    vpgrid:\n        cols 2\n        ypos 100\n" \
+        "            text \"a\"\n            text \"b\"\n    vpgrid:\n        cols 2\n        ypos 100\n        draggable True\n" \
         "        text \"c\"\n        text \"d\"\n        text \"e\"\n"
   items, ctx = element_items(src, {})
   assert_equal [:viewport, 0, 0, 100, 40], [items[0].kind, items[0].x, items[0].y, items[0].w, items[0].h]
+  assert_false items[0].extra[:draggable]
+  assert_true items[3].extra[:draggable]
   assert_equal 16, items[0].extra[:off]
   assert_equal [0, 0, 10, 12], items[1].clip
   assert_equal [0, 12, 10, 28], items[2].clip
@@ -1595,6 +1597,24 @@ assert "TextEntry edits with backspace and enter inside length, allow and exclud
   assert_equal "\u3042\u3044", e.text
   e.feed("\b")
   assert_equal "\u3042", e.text
+end
+
+assert "TextEntry word jumps skip spaces and cross rows in masked UTF-8 text" do
+  e = Renpy::TextEntry.new("éa  b\n猫\u3000d", nil, "", nil, "*", true)
+  [8, 6, 4, 0].each do |pos|
+    assert_true e.key(:word_left)
+    assert_equal pos, e.caret
+  end
+  assert_false e.key(:word_left)
+  [4, 6, 8, 9].each do |pos|
+    assert_true e.key(:word_right)
+    assert_equal pos, e.caret
+  end
+  assert_false e.key(:word_right)
+  e.caret = 1
+  e.key(:word_right)
+  e.feed("X")
+  assert_equal "éa  Xb\n猫\u3000d", e.text
 end
 
 assert "TextEntry caret, mask, multiline and pixel width" do
@@ -2199,6 +2219,16 @@ assert "Renpy::PyLib re: Python syntax, groups, sub with templates and functions
   assert_equal [nil, nil, 1, "a\\.b"], st["fm"]
 end
 
+assert "Imported date constructors keep their class methods through aliases" do
+  st = {}
+  Renpy::Python.run([[0, "from datetime import date, datetime as dt, timedelta"],
+                     [0, "today = date.today"], [0, "d = today()"], [0, "tomorrow = d + timedelta(days=1)"],
+                     [0, "days = (tomorrow - d).days"], [0, "weekday = tomorrow.weekday() == (d.weekday() + 1) % 7"],
+                     [0, "years = dt.now().year > 2000 and dt.today().year > 2000"],
+                     [0, "fixed = date(2024, 2, 29).isoformat()"]], st)
+  assert_equal [1, true, true, "2024-02-29"], [st["days"], st["weekday"], st["years"], st["fixed"]]
+end
+
 assert "Renpy::PyLib datetime and os.path" do
   st = {}
   Renpy::Python.run([[0, "import datetime, os.path"],
@@ -2248,4 +2278,19 @@ assert "Renpy::PyLib Action, BarValue and Displayable subclasses" do
   assert_equal [true, 9], Renpy::PyLib.screen_call(Renpy::Python.getattr(box, "event"), [ev, 9, 0, 0.0], st, "event")
   ev = Renpy::PyNative.new(:event, { "type" => 1024 })
   assert_equal [true, :ignore], Renpy::PyLib.screen_call(Renpy::Python.getattr(box, "event"), [ev, 9, 0, 0.0], st, "event")
+end
+
+assert("Renpy set mutations and saves preserve set semantics") do
+  e = Renpy::Expr
+  st = { "s" => e.value("set()", {}) }
+  assert_nil e.value("s.add(1)", st)
+  e.value("s.update([1, 2], [3])", st)
+  e.value("s.discard(4)", st)
+  e.value("s.remove(2)", st)
+  assert_true e.value("s == {3, 1}", st)
+  assert_false e.value("s == [1, 3]", st)
+  st["t"] = e.load(e.dump(e.value("s.copy()", st)), st)
+  e.value("t.discard(1)", st)
+  assert_equal 3, e.value("t.pop()", st)
+  assert_true e.value("isinstance(t, set) and len(s) == 2", st)
 end

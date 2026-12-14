@@ -13,6 +13,9 @@
 # Pure Ruby in the mruby/CRuby common subset (see script.rb), so the CRuby
 # harness and the per-gem tests exercise this exact source.
 module Renpy
+  class PySet < Array
+  end
+
   class ExprError < Error; end
   # A call outside the supported builtins: a python statement holding one is
   # skipped whole rather than run with a None in its place.
@@ -155,6 +158,7 @@ module Renpy
         path.push(v)
         s = "[" + v.map { |e| repr(e, path) }.join(", ") + "]"
         path.pop
+        return v.empty? ? "set()" : "{" + s[1...-1] + "}" if v.is_a?(PySet)
         s
       elsif v.is_a?(Hash)
         path.push(v)
@@ -198,7 +202,8 @@ module Renpy
         ref[1] = true
       end
       body = if v.is_a?(Array)
-               "[" + v.map { |e| dump(e, refs) }.join(", ") + "]"
+               items = "[" + v.map { |e| dump(e, refs) }.join(", ") + "]"
+               v.is_a?(PySet) ? "set(#{items})" : items
              elsif v.is_a?(Hash)
                dump_pairs(v, refs)
              elsif v.is_a?(PyInstance)
@@ -275,6 +280,12 @@ module Renpy
         h
       when :call
         return load_ref(node[2], store, memo) if node[1] == "__ref__"
+        if node[1] == "set" && node[2].size == 1 && node[2][0][0] == :list
+          out = PySet.new
+          memo[ref] = out unless ref.nil?
+          node[2][0][1].each { |n| out.push(load_node(n, store, memo)) }
+          return out
+        end
         if node[1] == "__pyref__"
           v = load_pyref(node[2], store, memo)
           memo[ref] = v unless ref.nil?
@@ -565,7 +576,7 @@ module Renpy
     end
 
     def self.uniq(list)
-      out = []
+      out = PySet.new
       list.each { |v| out.push(v) unless contains?(out, v) }
       out
     end
@@ -576,6 +587,7 @@ module Renpy
       elsif v.is_a?(Integer) then "int"
       elsif v.is_a?(Float) then "float"
       elsif v.is_a?(String) then "str"
+      elsif v.is_a?(PySet) then "set"
       elsif v.is_a?(Array) then "list"
       elsif v.is_a?(Hash) then "dict"
       elsif v.is_a?(PyFunc) then "function"
@@ -704,6 +716,9 @@ module Renpy
         found, r = Python.dunder(a, "__eq__", [b])
         found, r = Python.dunder(b, "__eq__", [a]) unless found
         return found ? truthy?(r) : a.equal?(b)
+      end
+      if a.is_a?(PySet) || b.is_a?(PySet)
+        return a.is_a?(PySet) && b.is_a?(PySet) && a.size == b.size && a.all? { |x| contains?(b, x) }
       end
       if a.is_a?(Array) && b.is_a?(Array)
         return false unless a.size == b.size
@@ -1108,10 +1123,10 @@ module Renpy
         range(args)
       when "list", "tuple"
         want_args(name, args, 0, 1)
-        args.empty? ? [] : iter_values(args[0]).dup
+        args.empty? ? [] : iter_values(args[0]).to_a.dup
       when "set"
         want_args(name, args, 0, 1)
-        args.empty? ? [] : uniq(iter_values(args[0]))
+        args.empty? ? PySet.new : uniq(iter_values(args[0]))
       when "dict"
         want_args(name, args, 0, 1)
         h = {}
@@ -1486,7 +1501,8 @@ module Renpy
       raise ExprError, "isinstance() arg 2 must be a type" unless t.is_a?(PyFunc) && TYPE_NAMES.include?(t.builtin)
       case t.builtin
       when "int" then v.is_a?(Integer) || v == true || v == false
-      when "list", "tuple", "set" then v.is_a?(Array)
+      when "set" then v.is_a?(PySet)
+      when "list", "tuple" then v.is_a?(Array) && !v.is_a?(PySet)
       else type_name(v) == t.builtin
       end
     end
@@ -1512,7 +1528,9 @@ module Renpy
     # Methods on a store value. List methods mutate it in place, as Python's
     # do, so the store (and a save) holds the change.
     def self.method_call(recv, meth, args, name)
-      r = if recv.is_a?(Array)
+      r = if recv.is_a?(PySet)
+            set_method(recv, meth, args, name)
+          elsif recv.is_a?(Array)
             list_method(recv, meth, args, name)
           elsif recv.is_a?(String)
             str_method(recv, meth, args, name)
@@ -1523,6 +1541,34 @@ module Renpy
           end
       raise UnsupportedCall, "call to #{name}() not supported on #{type_name(recv)}" unless r[0]
       r[1]
+    end
+
+    def self.set_method(recv, meth, args, name)
+      case meth
+      when "add", "discard", "remove"
+        want_args(name, args, 1, 1)
+        x = args[0]
+        if meth == "add"
+          recv.push(x) unless contains?(recv, x)
+        else
+          i = recv.index { |v| eq?(v, x) }
+          raise ExprError, "KeyError: #{repr(x)}" if i.nil? && meth == "remove"
+          recv.delete_at(i) unless i.nil?
+        end
+      when "update"
+        args.each { |arg| each_value(arg) { |v| recv.push(v) unless contains?(recv, v) } }
+      when "clear", "copy", "pop"
+        want_args(name, args, 0, 0)
+        return [true, recv.dup] if meth == "copy"
+        if meth == "pop"
+          raise ExprError, "KeyError: pop from an empty set" if recv.empty?
+          return [true, recv.pop]
+        end
+        recv.clear
+      else
+        return [false]
+      end
+      [true, nil]
     end
 
     # [handled, result] of a list method.
@@ -3545,13 +3591,18 @@ module Renpy
       changed
     end
 
-    # A caret key (:left :right :home :end :delete, and :up :down across a
-    # multiline entry's rows); true when the caret or the text changed.
+    # True when the caret or the text changed.
     def key(k)
       was = @caret
       case k
       when :left then self.caret = @caret - 1
       when :right then self.caret = @caret + 1
+      when :word_left
+        @caret -= 1 while @caret > 0 && separator?(@chars[@caret - 1])
+        @caret -= 1 while @caret > 0 && !separator?(@chars[@caret - 1])
+      when :word_right
+        @caret += 1 while @caret < @chars.size && !separator?(@chars[@caret])
+        @caret += 1 while @caret < @chars.size && separator?(@chars[@caret])
       when :home then @caret = 0
       when :end then @caret = @chars.size
       when :delete
@@ -3565,6 +3616,10 @@ module Renpy
     end
 
     private
+
+    def separator?(c)
+      c == " " || c == "\n" || c == "\t" || c == "\u3000"
+    end
 
     def shown_of(chars)
       return chars.join if @mask.nil?
@@ -3787,6 +3842,7 @@ module Renpy
 
     def self.object?(v)
       v.is_a?(PyInstance) || v.is_a?(PyClass) || v.is_a?(PySuper) || v.is_a?(PyModule) || v.is_a?(PyNative) ||
+        v.is_a?(PyFunc) ||
         (v.is_a?(PyRef) && v.character?)
     end
 
@@ -3911,6 +3967,10 @@ module Renpy
         return PyModule.new("#{v.name}.#{attr}")
       elsif v.is_a?(PyFunc)
         return v.name if attr == "__name__"
+        if v.builtin == "datetime.date" || v.builtin == "datetime.datetime"
+          method = "#{v.builtin}.#{attr}"
+          return PyFunc.new(attr, [], {}, [], method) if PyLib.call?(method)
+        end
       elsif v.is_a?(PyRef) && v.character?
         found, x = v.attr(attr)
         return x if found

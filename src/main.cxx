@@ -940,27 +940,29 @@ enum class GameKind {
   kRenpy
 };
 
-// A Ren'Py visual-novel project: a game/ dir holding at least one .rpy
-// script file, or compiled-only .rpyc files without their source (the
-// archives game/*.rpa alone are not enough -- Ren'Py combines .rpy and
-// .rpyc, and M1 refuses .rpyc-only and .rpa trees at boot with a clear log
-// rather than guessing). Mirrors is_wolf_game below; the Ruby side
-// re-checks through Renpy::Project.project? once it has the directory.
+// Keep discovery in sync with Renpy::Project.each_script. Archives alone
+// don't identify a project.
 bool is_renpy_game(const fs::path& game_dir) {
   const fs::path game = game_dir / "game";
   std::error_code ec;
-  if (!fs::is_directory(game, ec) || ec)
+  if (!fs::is_directory(game, ec))
     return false;
-  for (const auto& entry : fs::directory_iterator(game, ec)) {
-    if (ec)
-      break;
-    if (!entry.is_regular_file())
+  for (fs::recursive_directory_iterator it(game, ec), end; !ec && it != end;
+       it.increment(ec)) {
+    const auto& path = it->path();
+    const auto name = path.filename().string();
+    if (name.front() == '.' || path == game / "saves" ||
+        path == game / "cache" ||
+        (path.parent_path() == game / "tl" && name != "None")) {
+      it.disable_recursion_pending();
       continue;
-    const std::string name = entry.path().filename().string();
-    if (name.size() > 4 && (name.compare(name.size() - 4, 4, ".rpy") == 0 ||
-                            name.compare(name.size() - 5, 5, ".rpyc") == 0))
+    }
+    if ((path.extension() == ".rpy" || path.extension() == ".rpyc") &&
+        it->is_regular_file(ec))
       return true;
   }
+  if (ec)
+    LOG(WARNING) << "Ren'Py: scanning " << game << ": " << ec.message();
   return false;
 }
 

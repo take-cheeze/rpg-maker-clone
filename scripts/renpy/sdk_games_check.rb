@@ -10,6 +10,11 @@
 #
 # Usage:
 #   ruby scripts/renpy/sdk_games_check.rb SDK_DIR [GAME ...] [--frames N] [--runs N] [--log FILE]
+# --require-labels A,B requires one run of each game to visit all listed
+# labels. A missing checkout then fails instead of skipping the check.
+# With both checkouts under GAMES, exercise the interview and an Act 1 route:
+#   ruby scripts/renpy/sdk_games_check.rb GAMES LearnToCodeRPG --runs 1 --frames 200 --require-labels start_interview_question2,start_interview_question3,start_after_interview,stage1
+#   ruby scripts/renpy/sdk_games_check.rb GAMES ksre --runs 1 --frames 10000 --require-labels a1_monday,a1_tuesday,a1_wednesday,a1_thursday,a1_friday,a1_saturday,a1_sunday,credits
 # GAME defaults to "the_question tutorial". At its m-th menu run k picks row
 # bit m of k (first or second, so runs 0..3 try every pair of answers to the
 # first two menus); from the ninth menu on, row m + k, cycling. A called
@@ -23,18 +28,22 @@ require 'stringio'
 require 'tmpdir'
 
 args = ARGV.dup
-opts = { "--frames" => "8000", "--runs" => "4", "--log" => nil }
+opts = { "--frames" => "8000", "--runs" => "4", "--log" => nil, "--require-labels" => nil }
 opts.each_key do |k|
   i = args.index(k)
   next if i.nil?
+  abort "missing value for #{k}" if args[i + 1].nil? || args[i + 1].start_with?("--")
   opts[k] = args[i + 1]
   args.slice!(i, 2)
 end
 FRAMES = opts["--frames"].to_i
 RUNS = opts["--runs"].to_i
 LOG_PATH = opts["--log"]
+REQUIRED = opts["--require-labels"].to_s.split(",")
+abort "expected --require-labels A,B" if opts["--require-labels"] && REQUIRED.empty?
 sdk = args.shift
 if sdk.nil? || !File.directory?(sdk)
+  abort "missing project directory" unless REQUIRED.empty?
   puts "skipped: no SDK#{sdk.nil? ? '' : " at #{sdk}"}"
   exit 0
 end
@@ -43,7 +52,7 @@ games = args.empty? ? %w[the_question tutorial] : args
 mrblib = File.expand_path('../../mruby-renpy/mrblib', __dir__)
 %w[script atl expr archive rpyc image screen style pylib].each { |f| load File.join(mrblib, "#{f}.rb") }
 load File.join(__dir__, 'rgss_stubs.rb')
-%w[runtime transition controls audio].each { |f| load File.join(mrblib, "#{f}.rb") }
+%w[runtime transition controls audio native_py].each { |f| load File.join(mrblib, "#{f}.rb") }
 
 # Every statement index the interpreter steps onto: PlayScene#step runs
 # many statements per call, so the line that fetches each one is traced.
@@ -153,32 +162,40 @@ end
 def play(sdk, name)
   game = File.join(sdk, name, "game")
   unless File.directory?(game)
-    puts "== #{name}: skipped: no #{game}"
-    return true
+    puts "== #{name}: #{REQUIRED.empty? ? 'skipped' : 'failed'}: no #{game}"
+    return REQUIRED.empty?
   end
   puts "== #{name}"
   ok = true
   log = StringIO.new
-  $sdk_reached = {}
+  reached = {}
+  passed = REQUIRED.empty?
   total = []
   RUNS.times do |r|
+    $sdk_reached = {}
     ending, frame, picks, total, e = play_once(game, r, log)
-    puts "  run #{r}: #{ending} (#{frame} frames, #{picks} menu picks), reached so far #{$sdk_reached.size}"
+    reached.merge!($sdk_reached)
+    labels = $sdk_reached.keys.filter_map { |pc| total[pc].text if total[pc]&.kind == :label }
+    missing = REQUIRED - labels
+    passed = true if missing.empty?
+    puts "  run #{r}: #{ending} (#{frame} frames, #{picks} menu picks), reached so far #{reached.size}"
+    puts "  reached labels: #{labels.join(', ')}" unless labels.empty?
+    puts "  missing labels: #{missing.join(', ')}" unless missing.empty?
     next if e.nil?
     ok = false
     puts "  EXCEPTION #{e.class}: #{e.message}"
     e.backtrace.first(25).each { |l| puts "    #{l}" }
   end
   File.write("#{LOG_PATH}.#{name}", log.string) if LOG_PATH
-  puts "  statements reached: #{$sdk_reached.size} / #{total.size}"
+  puts "  statements reached: #{reached.size} / #{total.size}"
   says = total.each_index.select { |k| total[k].kind == :say }
-  puts "  say statements reached: #{says.count { |k| $sdk_reached[k] }} / #{says.size}"
+  puts "  say statements reached: #{says.count { |k| reached[k] }} / #{says.size}"
   # Unreached says by the label above them: where the playthroughs stop.
   missed = Hash.new(0)
   label = "(before any label)"
   total.each_with_index do |s, k|
     label = s.text if s.kind == :label
-    missed[label] += 1 if s.kind == :say && !$sdk_reached[k]
+    missed[label] += 1 if s.kind == :say && !reached[k]
   end
   top = missed.sort_by { |l, n| [-n, l] }.first(12).map { |l, n| "#{l} #{n}" }
   puts "  unreached says by label: #{top.join(', ')}" unless top.empty?
@@ -189,7 +206,7 @@ def play(sdk, name)
   end
   puts "  distinct gap lines: #{gaps.size}"
   gaps.sort_by { |l, n| [-n, l] }.each { |l, n| puts format("  %5d  %s", n, l) }
-  ok
+  ok && passed
 end
 
 ok = true

@@ -1,0 +1,1 @@
+- The Ren'Py headless game check runs Python blocks again and can require story milestones with `--require-labels`.

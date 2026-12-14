@@ -1,0 +1,1 @@
+- Ren'Py supports today() and now() on directly imported Python date and datetime constructors, including aliases.

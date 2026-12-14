@@ -5,12 +5,12 @@
 #
 # The parser (mruby-renpy/mrblib/script.rb) is written in the mruby/CRuby
 # common subset, so this harness loads that exact source under CRuby and
-# parses every game/*.rpy of the project, the way
+# parses every game/**/*.rpy of the project, the way
 # scripts/rpgu2u/testbed_check.rb does for the U2U data layer.
 #
 # Usage:
 #   ruby scripts/renpy/testbed_check.rb [PROJECT_DIR ...]
-# With no arguments it scans ./data for directories that hold game/*.rpy.
+# With no arguments it scans ./data for directories that hold game/**/*.rpy.
 # Exits non-zero if any file fails to parse, a .rpyc fails to load, or the
 # start label is missing.
 
@@ -53,7 +53,7 @@ class Checker
   def check_project(dir)
     puts "== #{dir}"
     unless Renpy::Project.project?(dir)
-      fail "#{dir}: no game/*.rpy found"
+      fail "#{dir}: no game/**/*.rpy found"
       return
     end
     project = Renpy::Project.new(dir)
@@ -343,6 +343,26 @@ end
 # empty slot, and the parser round-trips call/shown entries.
 require 'tmpdir'
 require 'fileutils'
+
+Dir.mktmpdir do |dir|
+  game = "#{dir}/game"
+  %w[cache saves .hidden tl/french].each do |sub|
+    FileUtils.mkdir_p("#{game}/#{sub}")
+    File.write("#{game}/#{sub}/ignored.rpy", "label ignored:\n    return\n")
+  end
+  abort "ignored folders detected as scripts" if Renpy::Project.project?(dir)
+  FileUtils.mkdir_p("#{game}/scripts/labels")
+  File.write("#{game}/scripts/labels/start.rpy", "label start:\n    call quiz\n")
+  File.write("#{game}/scripts/labels/start.rpyc", "shadowed")
+  FileUtils.cp("#{RPYC_DIR}/game/legacy.rpyc", "#{game}/scripts/legacy.rpyc")
+  File.write("#{game}/scripts/quiz.rpy", "label quiz:\n    return\n")
+  abort "nested project missed" unless Renpy::Project.project?(dir)
+  nested = Renpy::Project.new(dir)
+  abort "wrong nested labels" unless nested.labels.key?("start") && nested.labels.key?("quiz") && !nested.labels.key?("ignored")
+  abort "nested .rpyc precedence" unless nested.compiled == ["game/scripts/legacy.rpyc"] && nested.compiled_failed.empty?
+  puts "  ok: nested source and compiled scripts, source precedence and ignored folders"
+end
+
 Dir.mktmpdir do |tmp|
   Dir.mkdir("#{tmp}/game")
   File.write("#{tmp}/game/script.rpy", "define e = Character(\"Eileen\")\nlabel start:\n    e \"Hello\"\n    \"Narr\"\n    return\n")
@@ -1561,6 +1581,36 @@ Dir.mktmpdir do |tmp|
   end
 end
 
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    label start:
+        $ answers = [("Yes", True), ("No", False)]
+        $ correct = renpy.display_menu(answers)
+        python:
+            def ask(topic):
+                return renpy.display_menu([("Pick [topic]", None), ("First", 0), ("Second", 1)])
+            choice = ask("one")
+        "Result [correct] [choice]"
+        $ cancelled = renpy.display_menu(answers)
+        "Cancelled [cancelled]"
+  RPY
+  log = quietly do
+    proj = Renpy::Project.new(tmp)
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    [RGSS::Input::DOWN, RGSS::Input::C, RGSS::Input::C, RGSS::Input::C, RGSS::Input::B].each do |key|
+      RGSS::Input.key = key
+      scene.update
+    end
+    RGSS::Input.key = nil
+  end
+  unless log.scan("[RENPY-CHOICE] 2 options").size == 3 && log.include?("Result False 0") && log.include?("Cancelled None")
+    warn "FAIL Python menu #{log}"
+    exit 1
+  end
+  puts "  ok: Python menus wait for choices and return False, zero and cancellation"
+end
+
 # A python block waiting inside def/for/if/try: each renpy.pause and
 # renpy.say pauses the block, which resumes where it stopped.
 Dir.mktmpdir do |tmp|
@@ -2694,6 +2744,8 @@ Dir.mktmpdir do |tmp|
             parallel:
                 choice:
                     ypos 30
+        on replaced:
+            linear 0.05 xpos 100
         on hide:
             linear 0.1 alpha 0.0
     label start:
@@ -2714,7 +2766,14 @@ Dir.mktmpdir do |tmp|
     scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
     held = scene.instance_variable_get(:@hiding)
     ev_errors.push "not held #{held.inspect}" unless held.is_a?(Hash) && held.key?("eileen")
-    10.times { scene.update }
+    old = held.values.find { |entry| entry[3] == "replaced" }
+    ev_errors.push "replacement lost its own sprite" unless old && old[0] != held["eileen"][0]
+    scene.update
+    ev_errors.push "outgoing motion" unless old && old[0].x > 10 && old[0].x < 100
+    3.times { scene.update }
+    ev_errors.push "independent exits" unless held.keys == ["eileen"]
+    6.times { scene.update }
+    ev_errors.push "outgoing sprites leaked" unless held.empty?
     rows = scene.send(:wrap_runs, RGSS::Bitmap.new(400, 400), 400, Renpy.expand_text("a{space=40}b{vspace=60}c"))
     ev_errors.push "vspace rows #{rows.inspect}" unless rows.size >= 3 && rows[0].size == 3 && rows.last == [["c", {}]]
     ev_errors.push "space width" unless scene.send(:run_width, nil, "  ", { space: 40 }) == 80
@@ -2730,7 +2789,7 @@ Dir.mktmpdir do |tmp|
   ev_errors.push "text tags logged #{log.inspect}" if log.include?("unknown tag {space}") || log.include?("unknown tag {vspace}")
   if ev_errors.empty?
     puts "== atl events"
-    puts "  ok: on show/replace/hide in the interpreter, parallel+choice, hide held then dropped, {space}/{vspace}"
+    puts "  ok: on show/replace/replaced/hide in the interpreter, parallel+choice, hide held then dropped, {space}/{vspace}"
   else
     ev_errors.each { |m| warn "  FAIL #{m}" }
     exit 1
@@ -3387,6 +3446,7 @@ ELEMENTS_SRC = <<~RPY
       viewport:
           xysize (200, 60)
           scrollbars "vertical"
+          draggable True
           mousewheel True
           vbox:
               textbutton "r0" action Return(0)
@@ -3441,6 +3501,13 @@ Dir.mktmpdir do |tmp|
     RGSS::Input.text = "\bJo\n"
     frame.call
     RGSS::Input.text = ""
+    frame.call(nil, 150, 50, true)
+    frame.call(nil, 150, 20, true)
+    view = scene.instance_variable_get(:@screen_call)
+    element_errors.push "called viewport drag" unless view.instance_variable_get(:@scroll).values == [30]
+    frame.call(nil, 150, 80, true)
+    frame.call(nil, 150, 80)
+    element_errors.push "called viewport clamp" unless view.instance_variable_get(:@scroll).values == [0]
     3.times { frame.call(RGSS::Input::DOWN) }
     scroll = scene.instance_variable_get(:@screen_call).instance_variable_get(:@scroll).values
     frame.call(RGSS::Input::DOWN)
@@ -3527,6 +3594,8 @@ Dir.mktmpdir do |tmp|
     screen notes():
         viewport:
             xysize (200, 56)
+            edgescroll (4, 60)
+            draggable True
             mousewheel True
             vbox:
                 text "a0"
@@ -3570,6 +3639,19 @@ Dir.mktmpdir do |tmp|
     frame.call(wheel: 1)
     frame.call(wheel: -1, at: [5, 5])
     offsets = scene.instance_variable_get(:@screens_shown)["notes"].instance_variable_get(:@scroll).values
+    notes = scene.instance_variable_get(:@screens_shown)["notes"]
+    RGSS::Input.mouse_down = true
+    frame.call(at: [5, 45])
+    frame.call(at: [250, 10])
+    typing_errors.push "shown drag clamp" unless notes.instance_variable_get(:@scroll).values == [56]
+    RGSS::Input.mouse_down = false
+    frame.call(at: [5, 45])
+    typing_errors.push "shown drag release" unless notes.instance_variable_get(:@scroll).values == [56]
+    4.times { frame.call(at: [5, 2]) }
+    typing_errors.push "fractional edge scroll" unless notes.instance_variable_get(:@scroll).values == [54]
+    frame.call(at: [5, 55])
+    frame.call(at: [201, 55])
+    typing_errors.push "edge bounds" unless notes.instance_variable_get(:@scroll).values == [55]
     frame.call(text: "c")
     frame.call(text: "d")
     store = scene.instance_variable_get(:@store)

@@ -111,12 +111,14 @@ void file_in_use(void*, const WicRange* ranges, uint32_t n, bool* used) {
 }
 
 // The files MAPPED_LCF asks for that the cache takes: the maps, and the
-// database unless wio_file_cache_ldb(false).
+// database and the map tree unless wio_file_cache_ldb(false) (both are read
+// at boot, where a heap copy of either is what the boot heap cannot spare).
 bool cached_file(const char* rel) {
   const size_t n = std::strlen(rel);
   if (n > 4 && std::strcmp(rel + n - 4, ".lmu") == 0)
     return true;
-  return g_cache_ldb && std::strcmp(rel, "RPG_RT.ldb") == 0;
+  return g_cache_ldb && (std::strcmp(rel, "RPG_RT.ldb") == 0 ||
+                         std::strcmp(rel, "RPG_RT.lmt") == 0);
 }
 
 void log_line(const char* line) {

@@ -1366,16 +1366,26 @@ module Renpy
     attr_reader :dir, :stmts, :labels, :defines, :defaults, :images, :unknowns, :transforms, :screens,
                 :styles, :layered, :rpyc_only, :rpa_files, :archives, :compiled, :compiled_failed
 
+    def self.each_script(game, prefix = "", &block)
+      Dir.foreach("#{game}/#{prefix}") do |e|
+        next if e.start_with?(".")
+        rel = prefix + e
+        path = "#{game}/#{rel}"
+        if File.directory?(path)
+          next if rel == "saves" || rel == "cache" || (prefix == "tl/" && e != "None")
+          # mruby-io raises NotImplementedError for symlink? on Windows.
+          next if File::ALT_SEPARATOR.nil? && File.symlink?(path)
+          each_script(game, rel + "/", &block)
+        elsif e.end_with?(".rpy") || e.end_with?(".rpyc") || (prefix.empty? && e.end_with?(".rpa"))
+          block.call(rel)
+        end
+      end
+    end
+
     def self.project?(dir)
       game = "#{dir}/game"
       return false unless File.directory?(game)
-      found = false
-      Dir.foreach(game) do |e|
-        found = true if e.end_with?(".rpy") || e.end_with?(".rpyc")
-      end
-      found
-    # StandardError, as find_image: no SystemCallError in this mruby.
-    rescue StandardError
+      each_script(game) { |e| return true unless e.end_with?(".rpa") }
       false
     end
 
@@ -1453,8 +1463,7 @@ module Renpy
       game = "#{@dir}/game"
       rpy = []
       rpyc = []
-      Dir.foreach(game) do |e|
-        next if e == "." || e == ".."
+      Project.each_script(game) do |e|
         rpy.push(e) if e.end_with?(".rpy")
         rpyc.push(e) if e.end_with?(".rpyc")
         @rpa_files.push(e) if e.end_with?(".rpa")

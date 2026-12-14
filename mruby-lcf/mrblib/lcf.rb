@@ -455,6 +455,12 @@ module LCF
     def field? sym ; @by_name.key? sym end
   end
 
+  # MAPPED_LCF: what an LCF::File reads +path+ from: the bytes where the platform holds them (LCF.mapped_file), so no stream
+  # is opened (mrbbc's File.open reads the whole file into the heap), else the file opened for reading.
+  def self.source path
+    mapped_file(path) || ::File.open(path)
+  end
+
   # MAPPED_LCF: the bytes of the open file +io+ where the platform holds them (LCF.mapped_file), or nil.
   def self.map_io io
     io.is_a?(::File) ? mapped_file(io.path) : nil
@@ -465,6 +471,61 @@ module LCF
   class ShortArray
     def [] i ; get i end
     def []= i, v ; set i, v end
+  end
+
+  # MAPPED_SECTIONS: the end of the section +s+ that starts at +pos+ in the bytes +b+, checking each row as
+  # LCF.row_end does.
+  def self.section_end b, pos, s
+    case sget(s, :type)
+    when :Array2D
+      count = ber_at b, pos
+      pos = ber_next b, pos
+      raise "truncated table: #{count} rows declared" if count < 0 || count > b.bytesize - pos
+
+      k = 0
+      while k < count
+        pos = row_end b, ber_next(b, pos)
+        k += 1
+      end
+      pos
+    when :Array1D then row_end b, pos
+    when :Tree
+      count = ber_at b, pos
+      pos = ber_next b, pos
+      raise "truncated tree: #{count} maps declared" if count < 0 || count > b.bytesize - pos
+
+      k = 0
+      while k <= count # the ids, then the selected one
+        pos = ber_next b, pos
+        k += 1
+      end
+      pos
+    else
+      raise "Unsupported section type: #{sget(s, :type)}"
+    end
+  end
+
+  # MAPPED_SECTIONS: section +s+ from its bytes +b+ (LCF.section_end's span). A table keeps only each row's offset in
+  # +b+ (LAZY_RECORD), and a long slice of mapped bytes shares them, so the rows stay in the mapping as LAZY_MAP_TREE
+  # leaves them in the file.
+  def self.bytes_section b, s
+    case sget(s, :type)
+    when :Array2D then Array2D.new b, s
+    when :Array1D then Array1D.new b, s
+    when :Tree
+      count = ber_at b, 0
+      pos = ber_next b, 0
+      maps = [nil] * count
+      i = 0
+      while i < count
+        maps[i] = ber_at b, pos
+        pos = ber_next b, pos
+        i += 1
+      end
+      Tree.new ber_at(b, pos), Tree.packed(maps)
+    else
+      raise "Unsupported section type: #{sget(s, :type)}"
+    end
   end
 
   # Read one section of a file sequentially from the stream +io+. With +lazy+
