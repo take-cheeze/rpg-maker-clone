@@ -5308,6 +5308,12 @@ class RPG2k3::Scene::Battle < RPG2k::Scene::Battle
   def start_gauge_action: (untyped) -> untyped
   def update: () -> untyped
 end
+# bc2cpp-native: base_rpg
+class WeakRef
+  def __getobj__: () -> untyped
+  def initialize: (untyped) -> untyped
+  def weakref_alive?: () -> untyped
+end
 
 # Base RBS (scripts/bc2cpp/base_rbs.rb): shapes from the AST, no types.
 # bc2cpp-native: base_rpgu2u
