@@ -2115,7 +2115,7 @@ jobs:
 
       - name: Init submodules
         env:
-          SKIP_SUBMODULES: 3rd/optcarrot
+          SKIP_SUBMODULES: 3rd/optcarrot 3rd/mruby
         run: |
           ./scripts/checkout-submodules.bash
           git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp 3rd/qbe
@@ -2153,8 +2153,7 @@ jobs:
         run: ./scripts/rpgxp/boot_check.bash 115 data/PrayforYou
 
   wio-mrbbc:
-    # Links the Wio firmware with WIO_MRBBC=1 (nfcxx mrbbc C99 backend + mruby_compat)
-    # and WIO_QSPI_XIP=0 to verify zero undefined refs, vector table, and memory usage.
+    # Check that the mrbbc firmware fits in both flash regions and generates the QSPI image.
     needs: changes
     if: >-
       ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
@@ -2175,7 +2174,7 @@ jobs:
         env:
           SKIP_SUBMODULES: >-
             3rd/effekseer 3rd/gflags 3rd/ng-log
-            3rd/inicpp 3rd/optcarrot
+            3rd/inicpp 3rd/optcarrot 3rd/mruby
         run: |
           ./scripts/checkout-submodules.bash
           git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp
@@ -2196,7 +2195,7 @@ jobs:
       - name: Install PlatformIO
         run: pip install -q --disable-pip-version-check --upgrade platformio
 
-      - uses: nixbuild/nix-quick-install-action@v35
+      - uses: nixbuild/nix-quick-install-action@v36
       - name: Restore and cache Nix store
         uses: nix-community/cache-nix-action@v7
         with:
@@ -2209,10 +2208,9 @@ jobs:
       - name: Build Wio firmware with mrbbc
         env:
           WIO_MRBBC: "1"
-          WIO_QSPI_XIP: "0"
         run: |
           scripts/wio/build.bash build-wio-mrbbc
-          grep -E '^(RAM|Flash):' build-wio-mrbbc/pio-wio.log || true
+          grep -E '^[[:space:]]+(FLASH|QSPI|RAM):' build-wio-mrbbc/pio-wio.log
 
   # Maix Amigo (Kendryte K210). Like the PSP job, this builds the P0 and
   # game firmwares plus the `maix` mruby cross-build, so a patch or gem that

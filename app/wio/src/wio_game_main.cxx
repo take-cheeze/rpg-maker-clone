@@ -212,10 +212,8 @@ void setup(void) {
 long g_scenario_frames = 0;
 
 // SCREENSHOT: the panel as it is when a "shot N" scenario line's frame ends,
-// saved as /rpg2k/shot_N.bmp (a 16-bit BMP, top row first). Read back a few
-// rows at a time, so no frame-sized buffer is needed.
+// saved as /rpg2k/shot_N.bmp (a 16-bit BMP, top row first).
 long g_shot_frame = 0;
-constexpr int32_t kShotRows = 4;
 
 void put_le32(uint8_t* p, uint32_t v) {
   for (int i = 0; i < 4; ++i)
@@ -246,10 +244,11 @@ bool write_shot(long frame) {
   put_le32(head + 58, 0x07E0);
   put_le32(head + 62, 0x001F);
   bool ok = wio_sd_write(h, head, sizeof(head)) == sizeof(head);
-  static uint16_t rows[kShotRows * 320];
-  for (int32_t y = 0; ok && y < static_cast<int32_t>(ht); y += kShotRows) {
-    wio_lcd_read(0, y, w, kShotRows, rows);
-    ok = wio_sd_write(h, rows, sizeof(rows)) == static_cast<int>(sizeof(rows));
+  // A single row fits on the reserved stack and uses no RAM between shots.
+  uint16_t row[w];
+  for (int32_t y = 0; ok && y < static_cast<int32_t>(ht); ++y) {
+    wio_lcd_read(0, y, w, 1, row);
+    ok = wio_sd_write(h, row, sizeof(row)) == static_cast<int>(sizeof(row));
   }
   wio_sd_close(h);
   wio_logf("[Wio] SCREENSHOT %s %s\n", rel, ok ? "saved" : "FAILED");

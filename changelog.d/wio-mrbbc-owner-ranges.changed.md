@@ -1,0 +1,1 @@
+- Wio mrbbc uses less startup heap for method ownership by storing runs of method numbers that share an owner.

@@ -49,6 +49,12 @@ want = { 'mrb_m7' => 'Outer::Inner#a', 'mrb_m9' => 'Outer::Inner#b', 'mrb_m10' =
 want.each { |fn, name| check("#{fn} is #{name}", got[fn] == name, got[fn].inspect) }
 check('no other function is named', got.keys.sort == want.keys.sort, got.keys.sort.inspect)
 
+sliced = IR.gsub('mrbbc_defn0', 'mrbbc_defn').gsub('mrbbc_defi0', 'mrbbc_defi')
+           .sub('mrbbc_def_table"', 'mrbbc_def_table_slice"')
+           .sub('(const long 2) %32 (const int 0)', '(const long 1) (const long 1) %32 (const int 4)')
+slice_names = MrbbcNames.names(sliced.lines)
+check('only the selected row is a singleton method', slice_names == want.reject { |k, _| k == 'mrb_m7' }.merge('mrb_m9' => 'Outer::Inner.b'))
+
 Dir.mktmpdir do |dir|
   File.write("#{dir}/world.ir", IR)
   File.write("#{dir}/hot.txt", "# a comment\nOuter::Inner.d\nOuter#e/b0\nNot::There#x\n")
@@ -58,5 +64,21 @@ Dir.mktmpdir do |dir|
         File.read("#{dir}/out.txt").inspect)
   check('place says how many names it found', out.include?('2 of 3 names'), out)
 end
+
+relocations = <<~RELOCS
+  RELOCATION RECORDS FOR [.text.mrb_m11]:
+  00000010 R_ARM_THM_CALL    OUTLINED_FUNCTION_1
+  RELOCATION RECORDS FOR [.text.mrb_k1]:
+  00000000 R_ARM_THM_CALL    OUTLINED_FUNCTION_2
+  RELOCATION RECORDS FOR [.text.mrbbc_user_yield]:
+  00000000 R_ARM_THM_JUMP24  outlined_ir_func_3
+  RELOCATION RECORDS FOR [.text.OUTLINED_FUNCTION_1]:
+  00000000 R_ARM_THM_CALL    .text.OUTLINED_FUNCTION_4
+  RELOCATION RECORDS FOR [.ARM.exidx.text.OUTLINED_FUNCTION_1]:
+  00000000 R_ARM_PREL31      OUTLINED_FUNCTION_5
+RELOCS
+internal = MrbbcNames.internal_outlines(relocations, ['mrb_m11'])
+check('hot Ruby and internal dispatch pin the outlines they call transitively',
+      internal == %w[OUTLINED_FUNCTION_1 OUTLINED_FUNCTION_4 outlined_ir_func_3], internal.inspect)
 
 exit($failures.zero? ? 0 : 1)

@@ -28,6 +28,7 @@ mkdir -p "$wio_out/lib" "$wio_out/include" "$work/gen_lcf" "$work/gen_rgss"
 CC="${CC_ARM:-arm-none-eabi-gcc}"
 CXX="${CXX_ARM:-arm-none-eabi-g++}"
 AR="${AR_ARM:-arm-none-eabi-gcc-ar}"
+OBJDUMP="${OBJDUMP_ARM:-arm-none-eabi-objdump}"
 WORLD_CC="${MRBBC_WORLD_CC:-clang}"
 # A nix-wrapped clang adds host hardening flags the ARM target rejects; use the compiler it wraps.
 orig_cc="$(dirname "$(command -v "$WORLD_CC")")/../nix-support/orig-cc"
@@ -89,9 +90,12 @@ ruby -e '
 
 NFCXX="$nfcxx" ruby -e '
   root, enum_rb, mrbc, lower, work = ARGV
-  rpg2k_excl = %w[debug_menu.rb chipset_editor.rb map_viewer.rb]
-  rpg2k_files = Dir.glob("#{root}/mruby-rpg2k/mrblib/**/*.rb").sort.reject { |f| rpg2k_excl.include?(File.basename(f)) }
+  require "#{root}/tools/rpg2k_debug_tools_config"
+  rpg2k_excl = Rpg2kDebugToolsConfig::DROPPED_RBS.map { |f| "#{root}/#{f}" }
+  rpg2k_files = Dir.glob("#{root}/mruby-rpg2k/mrblib/**/*.rb").sort - rpg2k_excl
+  rpg2k_files << "#{root}/#{Rpg2kDebugToolsConfig::OFF_RB}"
   rpg2k_files.map! { |f| File.basename(f) == "map_tts.rb" ? "#{root}/mruby-rpg2k/mrblib_limited/map_tts_off.rb" : f }
+  Rpg2kDebugToolsConfig.verify_world!(rpg2k_files)
   files = [enum_rb] + (Dir.glob("#{root}/mruby-lcf/mrblib/*.rb") +
     Dir.glob("#{root}/mruby-rgss/mrblib/*.rb") +
     rpg2k_files).sort
@@ -122,7 +126,8 @@ NFCXX="$nfcxx" ruby -e '
   # mruby-time is not in the C++ firmware either (build_config.rb): Time is a NameError, which the engine rescues.
   # WIO_MRBBC_PRUNE=0 keeps every method body (a measurement baseline)
   prune = ENV["WIO_MRBBC_PRUNE"] == "0" ? [] : ["--prune-uncalled", "--keep-names=#{work}/keep_names.txt"]
-  args = ["--value=4", "--pointer=4", "--no-ic", "--shared-dispatch", "--flat-dispatch", "--no-flt-inline", "--no-mul-inline", "--no-live-roots", "--sym-ids", "--without-gem=mruby-time"] + prune + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]
+  entries = %w[initialize/1 main_loop/0 current_scene_name/0].map { |name| "--entry-point=RPG2k##{name}" }
+  args = entries + ["--value=4", "--pointer=4", "--no-ic", "--no-enter-inline", "--no-rt-direct", "--shared-dispatch", "--flat-dispatch", "--no-flt-inline", "--no-mul-inline", "--no-live-roots", "--sym-ids", "--without-gem=mruby-time"] + prune + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]
   ir = IO.popen([lower, *args], &:read)
   abort("mrbbc_lower failed") unless $?.success?
   File.write("#{work}/world.ir", ir)
@@ -135,7 +140,12 @@ ruby "$nfcxx/scripts/pathb-c-emit.rb" "$work/world.ir" > "$work/world.c"
 # rounded one, only the builtin codes the world passes (mrbbc-used-builtins.rb), and Onigmo only when the world names
 # Regexp, URI or grapheme_clusters, whose UTF-8 path needs it (otherwise a String pattern matches as a literal and those
 # raise NotImplementedError).
-RT_FLAGS=(-DMRBBC_SEPARATE_GEMS=1 -DMRBBC_CRMATH=0 -include "$work/mrbbc_used.h")
+RT_FLAGS=(
+  -DMRBBC_HOST_IO=1
+  -DMRBBC_SEPARATE_GEMS=1 -DMRBBC_CRMATH=0 -DMRBBC_LOOKUP_CACHE=16
+  -DMRBBC_NO_SYM_CACHE=1 -DMRBBC_NO_GVAR_CACHE=1 -DMRBBC_NO_IVAR_CACHE=1 -DMRBBC_POOL_CHUNK=2048
+  -include "$work/mrbbc_used.h"
+)
 ruby "$nfcxx/scripts/mrbbc-used-builtins.rb" "$work/world.ir" "$rt" > "$work/mrbbc_used.h"
 rm -rf "$work/onig_objs"
 mkdir -p "$work/onig_objs"
@@ -182,17 +192,19 @@ if [ -n "$arduino_inc" ]; then
 fi
 
 $CC $COMMON_FLAGS -std=c99 "${RT_FLAGS[@]}" -c "$rt/mrbrt.c" -o "$work/mrbrt.o"
+$CC $COMMON_FLAGS -std=c99 -I"$rt" -c "$root/app/wio/mrbbc/files.c" -o "$work/files.o"
+$CC $COMMON_FLAGS -std=c99 -I"$rt" -c "$rt/mrbrt_host_default.c" -o "$work/host_default.o"
 $CXX $COMMON_FLAGS -std=gnu++17 -I"$compat" -I"$presym" -c "$compat/mruby_c.cpp" -o "$work/mruby_c.o"
 $CC $COMMON_FLAGS -std=c99 -I"$compat" -I"$presym" -c "$work/mrbbc_wio_init.c" -o "$work/mrbbc_wio_init.o"
-# The world is clang -Oz: its machine outliner folds the repeated call sequences, which gcc -Os keeps (the runtime is
-# smaller under gcc). -nostdinc keeps the host's headers out; clang's own and newlib's are the target's.
+# Clang's IR and machine outliners share the repeated call sequences in the Ruby world.
+# -nostdinc keeps the host's headers out; clang's own and newlib's are the target's.
 newlib_inc="$(dirname "$($CC -print-libgcc-file-name)")/../../../../arm-none-eabi/include"
 "$WORLD_CC" --target=thumbv7em-none-eabihf $CPU -Oz -ffunction-sections -fdata-sections -nostdinc \
   -isystem "$("$WORLD_CC" -print-resource-dir)/include" -isystem "$newlib_inc" \
+  -Xclang -fmerge-functions -mllvm -ir-outliner \
   -DMRBBC_VALUE=4 -I"$rt" -c "$work/world.c" -o "$work/world.o"
-# The world's hot functions stay in internal flash: app/wio/mrbbc_hot.txt's Ruby names as this world numbers them, which
-# scripts/wio/qspi_xip.rb reads from the build dir.
-ruby "$root/scripts/wio/mrbbc_names.rb" place "$work/world.ir" "$root/app/wio/mrbbc_hot.txt" "$wio_out/qspi_xip_hot_mrbbc.txt"
+ruby "$root/scripts/wio/mrbbc_names.rb" place "$work/world.ir" "$root/app/wio/mrbbc_hot.txt" \
+  "$wio_out/qspi_xip_hot_mrbbc.txt" "$work/world.o" "$OBJDUMP"
 
 CXX_SRCS=(
   "$root/mruby-lcf/src/lcf.cxx"
@@ -219,7 +231,7 @@ if [ -n "$arduino_inc" ]; then
   )
 fi
 
-OBJS=("$work/mrbrt.o" "$work/mruby_c.o" "$work/mrbbc_wio_init.o" "$work/world.o")
+OBJS=("$work/mrbrt.o" "$work/files.o" "$work/host_default.o" "$work/mruby_c.o" "$work/mrbbc_wio_init.o" "$work/world.o")
 for f in "${CXX_SRCS[@]}"; do
   obj="$work/$(basename "${f%.*}").o"
   $CXX $COMMON_FLAGS -std=gnu++17 -fno-rtti -fno-threadsafe-statics "${INC[@]}" -c "$f" -o "$obj"
