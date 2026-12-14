@@ -62,20 +62,31 @@ The runtime compile is brake-equal: gcc `-Os` and clang `-Oz` both give
 
 ## What remains
 
-1. **Type facts that survive joins and `new`.** Union facts (a register that
-   is class A on one path and class B on another keeps both) and class-object
-   facts for `Foo.new` would let `recv_direct_prepare`/`new_pc` bind far more
-   sends. Each flipped send saves ~50–70 B; ~11k candidates.
-2. **Multi-arm inline dispatch** for the proven-but-multi-candidate sends,
-   as bc2cpp's `colo` arms do, instead of the generic lookup.
-3. **Dominance-based unwind-check elision.** ~332 checks are redundant even
+1. **Multi-arm dispatch for proven receivers.** The facts now prove 5,079 of
+   17,860 receivers (28.4%) — nested constants (`LCF::Array1D`, `Game::Party`
+   through module bases), lexical reads in any scope, and subclass joins
+   (nfcxx `mrbbc-receiver-facts`). But binds stayed at 2,228: the binding
+   gates are not the facts. Disabling the visibility gate alone adds 2
+   binds. The real blockers in `unique_method_on` are the single-definition
+   rule (sibling classes define the same names — `save_put` alone has 284
+   proven sends) and native names (`read`). bc2cpp binds these with
+   per-class arms (`colo`); the lowering needs the same: proven `inst:C` →
+   class check → the arm for C's method of the name, generic fallback
+   otherwise. Each flipped send saves ~35 B of lookup/marshaling.
+2. **Dominance-based unwind-check elision.** ~332 checks are redundant even
    naively; sound elision needs every predecessor to have checked with no
    intervening call. Worth ≤15 KB; needs the dominator tree.
-4. **Metadata encoding.** `defn[]` is a pointer table into `symtab` strings;
+3. **Metadata encoding.** `defn[]` is a pointer table into `symtab` strings;
    16-bit indexes would halve it (~7.8 KB). The 650 name-only dispatch slots
    cost 4 B each in the union table (~2.6 KB) — already minimal.
 
-Items 1–2 are nfcxx lowering work (a PR there, then a pin bump here);
-item 3 lives in the same lowering. The build's flag set in
+Also measured and ruled out: the visibility gate (`g_visibility_used`) —
+removing it adds 2 binds on the Wio world, so a per-method visibility scan
+is not the lever. Direct binds must stay refused in class bodies and
+blocks, which run while their class is being defined (a later def does
+not exist yet at an earlier call; `rterr/cls_before_def`).
+
+Item 1 is nfcxx lowering work (a PR there, then a pin bump here); item 2
+lives in the same lowering. The build's flag set in
 `scripts/wio/mrbbc_mruby.bash` is already the measured optimum among the
 variants above.
