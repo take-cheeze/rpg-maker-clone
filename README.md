@@ -875,7 +875,7 @@
 
 ### Ren'Py
 
-- A **Ren'Py** visual-novel project (a folder with `game/*.rpy`) is
+- A **Ren'Py** visual-novel project (a folder with `game/**/*.rpy`) is
   recognised and boots into its title menu: the script subset (labels, say,
   menus, scene/show/hide, jumps) runs as a small interpreter rendering
   dialogue and choices through the RGSS stack, sized from the project's own
