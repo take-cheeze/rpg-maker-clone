@@ -62,17 +62,21 @@ The runtime compile is brake-equal: gcc `-Os` and clang `-Oz` both give
 
 ## What remains
 
-1. **Multi-arm dispatch for proven receivers.** The facts now prove 5,079 of
-   17,860 receivers (28.4%) — nested constants (`LCF::Array1D`, `Game::Party`
-   through module bases), lexical reads in any scope, and subclass joins
-   (nfcxx `mrbbc-receiver-facts`). But binds stayed at 2,228: the binding
-   gates are not the facts. Disabling the visibility gate alone adds 2
-   binds. The real blockers in `unique_method_on` are the single-definition
-   rule (sibling classes define the same names — `save_put` alone has 284
-   proven sends) and native names (`read`). bc2cpp binds these with
-   per-class arms (`colo`); the lowering needs the same: proven `inst:C` →
-   class check → the arm for C's method of the name, generic fallback
-   otherwise. Each flipped send saves ~35 B of lookup/marshaling.
+1. **Smaller calls (in flight) and multi-arm dispatch.** The facts prove
+   5,079 of 17,860 receivers (28.4%) — nested constants (`LCF::Array1D`,
+   `Game::Party` through module bases), lexical reads in any scope, and
+   subclass joins (nfcxx `mrbbc-receiver-facts`). Exact-class facts from
+   `Class#new` results (233 sends on this world) bind along the class chain
+   including prepends/includes (`chain_method_on`), but every target there
+   is a native or an accessor, so binds stay at 2,228. Disabling the
+   visibility gate alone adds 2 binds. The remaining dispatch blockers are
+   `unique_method_on`'s single-definition rule (sibling classes define the
+   same names — `save_put` alone has 284 proven sends) and native names
+   (`read`); bc2cpp binds these with per-class arms (`colo`). The bigger
+   measured win is the calling shape itself — passing the caller's
+   registers as the argument vector instead of copying to a slot, the
+   pending-exit flag returned from calls, packed argc/kw — worth ~156 KB
+   of QSPI in nfcxx #2600.
 2. **Dominance-based unwind-check elision.** ~332 checks are redundant even
    naively; sound elision needs every predecessor to have checked with no
    intervening call. Worth ≤15 KB; needs the dominator tree.
@@ -84,7 +88,10 @@ Also measured and ruled out: the visibility gate (`g_visibility_used`) —
 removing it adds 2 binds on the Wio world, so a per-method visibility scan
 is not the lever. Direct binds must stay refused in class bodies and
 blocks, which run while their class is being defined (a later def does
-not exist yet at an earlier call; `rterr/cls_before_def`).
+not exist yet at an earlier call; `rterr/cls_before_def`), through
+reopened classes (their methods appear over time;
+`direct_reopen_order`), and for names an accessor also defines
+(`attr_reader` replaced by an explicit def later; `obj_stack`).
 
 Item 1 is nfcxx lowering work (a PR there, then a pin bump here); item 2
 lives in the same lowering. The build's flag set in
