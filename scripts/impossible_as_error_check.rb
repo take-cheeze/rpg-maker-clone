@@ -18,7 +18,7 @@
 require 'stringio'
 require 'tmpdir'
 require 'set'
-require_relative '../tools/bc2cpp_tree'
+BC2CPP_TREE = File.expand_path('../3rd/nfcxx/bc2cpp', __dir__)
 require File.join(BC2CPP_TREE, 'tools/bc2cpp/source_text')
 require File.join(BC2CPP_TREE, 'tools/bc2cpp/integer_constants')
 

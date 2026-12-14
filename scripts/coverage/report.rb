@@ -86,13 +86,11 @@ CHECKS = [
     needs: :rpg2k_game },
   { name: 'error-report',       command: %w[scripts/error_report_check.rb] },
   { name: 'impossible-as-error', command: %w[scripts/impossible_as_error_check.rb] },
-  # CI helpers (compiler launcher, mutant pool, timing wrapper): no mrblib lines, listed to mirror `ruby-checks`.
-  { name: 'ci-helpers', command: %w[scripts/ci/helpers_check.rb] },
-  { name: 'ci-dynamic-names-report', command: %w[scripts/ci/dynamic_names_report_check.rb] },
   # The maix-smoke boot-marker matcher's self-test: no mrblib lines, listed to mirror `ruby-checks`.
   { name: 'maix-boot-marker', command: %w[scripts/maix/boot_marker_check.rb] },
   # The serial uploaders' framing, against fake boards on a pty: no mrblib lines, listed to mirror `ruby-checks`.
   { name: 'serial-upload-protocol', command: %w[scripts/serial/upload_protocol_check.rb] },
+  # No CRuby-side lines of mrblib, but every scripts/**/*_check.rb rides here.
   { name: 'native-presym-names', command: %w[scripts/native/presym_names_check.rb] },
   { name: 'mrbbc-presym-table', command: %w[scripts/mrbbc/presym_check.rb] },
   # The mruby-rgss mrbtest suite (mruby-rgss/test/test.rb) run under CRuby
