@@ -125,11 +125,12 @@ NFCXX="$nfcxx" ruby -e '
   keep += csrc.scan(/MRB_[IOS]?SYM_E\((\w+)\)/).flatten.map { |s| "#{s}=" }
   File.write("#{work}/keep_names.txt", keep.uniq.sort.join("\n") + "\n")
   system(mrbc, "-o", "#{work}/world.mrb", *files) || abort("mrbc failed")
+  # EventCommand#parameters is the only parameters reader. Proc reflection would retain every method signature.
   # mruby-time is not in the C++ firmware either (build_config.rb): Time is a NameError, which the engine rescues.
   # WIO_MRBBC_PRUNE=0 keeps every method body (a measurement baseline)
   prune = ENV["WIO_MRBBC_PRUNE"] == "0" ? [] : ["--prune-uncalled", "--keep-names=#{work}/keep_names.txt"]
   entries = %w[initialize/1 main_loop/0 current_scene_name/0].map { |name| "--entry-point=RPG2k##{name}" }
-  args = entries + ["--value=4", "--pointer=4", "--no-ic", "--no-ver-loops", "--no-ver-regions", "--no-enter-inline", "--no-rt-direct", "--shared-dispatch", "--flat-dispatch", "--no-flt-inline", "--no-mul-inline", "--no-live-roots", "--sym-ids", "--without-gem=mruby-time"] + prune + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]
+  args = entries + ["--value=4", "--pointer=4", "--no-ic", "--no-ver-loops", "--no-ver-regions", "--no-enter-inline", "--no-rt-direct", "--shared-dispatch", "--flat-dispatch", "--no-flt-inline", "--no-mul-inline", "--no-live-roots", "--sym-ids", "--without-gem=mruby-time", "--without-gem=mruby-proc-ext"] + prune + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]
   ir = IO.popen([lower, *args], &:read)
   abort("mrbbc_lower failed") unless $?.success?
   File.write("#{work}/world.ir", ir)

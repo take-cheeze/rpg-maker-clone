@@ -1,0 +1,1 @@
+- Wio mrbbc reads RPG2k event command parameters without linking Proc and Method reflection data.
