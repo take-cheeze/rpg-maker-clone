@@ -82,6 +82,7 @@ module LCF
   def self.read_section: (untyped, untyped, ?untyped) -> untyped
   def self.sget: (untyped, untyped) -> untyped
   def self.skeys: (untyped) -> untyped
+  def self.source: (untyped) -> untyped
   def self.to_rb: (untyped, untyped) -> untyped
   def self.var_max: () -> untyped
   def self.var_min: () -> untyped
