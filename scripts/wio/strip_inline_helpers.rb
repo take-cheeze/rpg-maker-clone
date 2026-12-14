@@ -843,9 +843,9 @@ REWRITES = {
         expect_lines: 4, digest: 'ecf87b5825ff256a' },
     ],
     substitutions: [
-      { old: '    @db = LCF::Database.new File.open RPG2k.db_path
+      { old: '    @db = LCF::Database.new LCF.source(RPG2k.db_path)
 ',
-        new: '    @db = LCF::Database.new File.open ("#{GAME_DIR}/RPG_RT.ldb")
+        new: '    @db = LCF::Database.new LCF.source("#{GAME_DIR}/RPG_RT.ldb")
 ' }, # db_path
       { old: '    path = "#{GAME_DIR}/bugreport_#{bug_report_stamp}.md"
 ',

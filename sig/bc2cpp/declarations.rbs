@@ -55,6 +55,7 @@ module LCF
   def self.append_event_command: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.bare_move: (untyped) -> untyped
   def self.byte_str: (untyped) -> untyped
+  def self.bytes_section: (untyped, untyped) -> untyped
   def self.double_decode: (untyped) -> untyped
   def self.double_default: (untyped) -> untyped
   def self.double_encode: (untyped) -> untyped
@@ -80,8 +81,10 @@ module LCF
   def self.pc_hp_max: () -> untyped
   def self.read_ber: (untyped) -> untyped
   def self.read_section: (untyped, untyped, ?untyped) -> untyped
+  def self.section_end: (untyped, untyped, untyped) -> untyped
   def self.sget: (untyped, untyped) -> untyped
   def self.skeys: (untyped) -> untyped
+  def self.source: (untyped) -> untyped
   def self.to_rb: (untyped, untyped) -> untyped
   def self.var_max: () -> untyped
   def self.var_min: () -> untyped
