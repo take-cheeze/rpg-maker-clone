@@ -744,7 +744,7 @@ class RPG2k
 
     @test_play = args.include?('TestPlay') || native_test_play?
     @hide_title = args.include?('HideTitle')
-    @map_tree = LCF::MapTree.new File.open "#{GAME_DIR}/RPG_RT.lmt"  # (section-based: read from the stream, not mapped bytes)
+    @map_tree = LCF::MapTree.new LCF.source("#{GAME_DIR}/RPG_RT.lmt")
     # Put the game's own name on the window (and on the browser tab in the web
     # build), the way RPG_RT.exe titles its own.
     @title = read_ini_title

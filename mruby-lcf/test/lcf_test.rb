@@ -161,6 +161,8 @@ assert "section-based files read from their bytes (LCF.source's mapped path)" do
     props + lcf_tree([1], 1) + initial)
   assert_equal 5, lmt[:initial][:initial_x]
   assert_equal "MAP1", lmt[:map_properties][1][:name]
+  assert_equal [1], lmt[:tree].maps
+  assert_equal 1, lmt[:tree].selected_id
 end
 
 assert "LCF::Database item armour option flags (chunks 25-28) and equip animation" do
