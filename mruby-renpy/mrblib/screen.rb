@@ -805,7 +805,11 @@ module Renpy
   def self.screen_lay_viewport(node, scope, ctx, aw, ah)
     w = screen_size(node, scope, "x", aw) || aw
     h = screen_size(node, scope, "y", ah) || ah
-    screen_note(ctx, "viewport edgescroll: unsupported") if node.props.key?("edgescroll")
+    edge = Expr.value(node.props["edgescroll"], scope) if node.props.key?("edgescroll")
+    unless edge.nil? || (edge.is_a?(Array) && edge.size == 2 && edge.all? { |n| n.is_a?(Numeric) && n > 0 })
+      screen_note(ctx, "viewport edgescroll: expected positive (distance, speed), no custom speed function")
+      edge = nil
+    end
     draggable = node.props.key?("draggable") && Expr.truthy?(Expr.value(node.props["draggable"], scope))
     # mousewheel True / "change" scrolls vertically; "horizontal" has no
     # horizontal scroll to drive.
@@ -830,7 +834,7 @@ module Renpy
     off = 0 if off < 0
     scroll[key] = off
     bars = node.props.key?("scrollbars") ? (Renpy.literal_of(node.props["scrollbars"]) || node.props["scrollbars"]) : ""
-    ex = { key: key, off: off, max: max, scrollbars: bars, wheel: wheel, draggable: draggable }
+    ex = { key: key, off: off, max: max, scrollbars: bars, wheel: wheel, draggable: draggable, edge: edge }
     items = [ScreenItem.new(:viewport, 0, 0, w, h, nil, nil, scope, node.props, nil, nil, ex, nil)]
     content.items.each do |it|
       it.y -= off
@@ -1498,6 +1502,7 @@ class RenpyVN
     # Steps the screen's timers a frame; a timer that runs out comes back as
     # a :timer item carrying its action (once, unless `repeat True`).
     def tick
+      edge_scroll
       step_anims
       blink_caret
       ended = step_cdds
@@ -1551,6 +1556,7 @@ class RenpyVN
       layout_ctx(ctx)
       scope = Renpy::ScreenScope.new(@locals, store, store)
       @items = Renpy.screen_layout(@screen, scope, ctx, RGSS::Graphics.width, RGSS::Graphics.height)
+      @edge_views = @items.select { |it| it.kind == :viewport && it.extra[:edge] && it.extra[:max] > 0 }.reverse
       @timers = ctx[:timers]
       @keys = ctx[:keys]
       @ons = ctx[:ons]
@@ -1814,6 +1820,32 @@ class RenpyVN
       target = ex[:range] * frac
       target = target.round if ex[:range].is_a?(Integer)
       bar_step(it, target - ex[:value])
+    end
+
+    def edge_scroll
+      return if @edge_views.empty? || !Pointer.active?
+      vp = @edge_views.find { |it| Pointer.over?(shown_rect(it)) } unless Pointer.down?
+      if vp.nil?
+        @edge_key = nil
+        return
+      end
+      ex = vp.extra
+      distance, speed = ex[:edge]
+      y = Pointer.y - vp.y
+      bottom = vp.h - 1 - y
+      near = y < bottom ? y : bottom
+      if near >= distance || y == bottom
+        @edge_key = nil
+        return
+      end
+      # Keep subpixel motion between frames even when the layout hasn't moved.
+      @edge_fraction = 0.0 if @edge_key != ex[:key]
+      @edge_key = ex[:key]
+      delta = (1.0 - near.to_f / distance) * speed * Renpy::ATL::FRAME
+      @edge_fraction += y < bottom ? -delta : delta
+      pixels = @edge_fraction.to_i
+      @edge_fraction -= pixels
+      scroll_to(vp, ex[:off] + pixels) unless pixels.zero?
     end
 
     def scroll_to(vp, off)
@@ -2647,6 +2679,7 @@ class RenpyVN
     @down = false
     @moved = false
     @click = false
+    @active = false
 
     def self.poll
       x = RGSS::Input.mouse_x
@@ -2654,6 +2687,7 @@ class RenpyVN
       down = RGSS::Input.mouse_pressed?
       @moved = x != @x || y != @y
       @click = down && !@down
+      @active = true if @moved || down
       @x = x
       @y = y
       @down = down
@@ -2665,6 +2699,10 @@ class RenpyVN
 
     def self.y
       @y
+    end
+
+    def self.active?
+      @active
     end
 
     def self.moved?

@@ -3491,6 +3491,7 @@ Dir.mktmpdir do |tmp|
     screen notes():
         viewport:
             xysize (200, 56)
+            edgescroll (4, 60)
             draggable True
             mousewheel True
             vbox:
@@ -3543,6 +3544,11 @@ Dir.mktmpdir do |tmp|
     RGSS::Input.mouse_down = false
     frame.call(at: [5, 45])
     typing_errors.push "shown drag release" unless notes.instance_variable_get(:@scroll).values == [56]
+    4.times { frame.call(at: [5, 2]) }
+    typing_errors.push "fractional edge scroll" unless notes.instance_variable_get(:@scroll).values == [54]
+    frame.call(at: [5, 55])
+    frame.call(at: [201, 55])
+    typing_errors.push "edge bounds" unless notes.instance_variable_get(:@scroll).values == [55]
     frame.call(text: "c")
     frame.call(text: "d")
     store = scene.instance_variable_get(:@store)
