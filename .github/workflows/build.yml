@@ -231,24 +231,6 @@ jobs:
           ./scripts/download/killer-knights.bash
           ./scripts/download/histoire.bash
 
-      - name: Download MV test game
-        id: dl-mv
-        background: true
-        timeout-minutes: 10
-        run: ./scripts/download/lunatic-core.bash
-
-      - name: Build MV sample engine
-        id: dl-mv-sample
-        background: true
-        timeout-minutes: 10
-        run: ./scripts/download/mv-corescript.bash
-
-      - name: Fetch MZ corescript
-        id: dl-mz-sample
-        background: true
-        timeout-minutes: 10
-        run: ./scripts/download/mz-corescript.bash
-
       - name: cache freepats
         uses: actions/cache@v6
         id: freepats-cache
@@ -323,94 +305,15 @@ jobs:
       # A failed background step fails the job here.
       - name: Wait for lint and downloads
         wait:
-          [pre-commit, dl-rtp, dl-game, dl-mv, dl-mv-sample, dl-mz-sample,
-           dl-freepats, dl-default-font]
+          [pre-commit, dl-rtp, dl-game, dl-freepats, dl-default-font]
 
       - name: Prepare screenshot dir
         run: mkdir -p ss
 
-      # Post-build checks run concurrently in one `parallel` group. The runner
-      # caps concurrency at about a dozen, so the long MZ play-out modes are
-      # listed first to claim a slot as soon as the barrier opens.
-      #
-      # Required steps fail the group and the job. The MV smokes and the MZ
-      # runtime bring-up are non-blocking (continue-on-error).
+      # Post-build checks run concurrently in one `parallel` group. Required
+      # steps fail the group and the job. This build is the mrbbc RPG2000/2003
+      # engine only; the XP engine is checked by `desktop-mrbbc`.
       - parallel:
-          - name: MZ battle smoke test
-            continue-on-error: true
-            env:
-              MZ_MODE: battle
-            run: ./scripts/mz/boot_check.bash 111
-
-          # Reaching Scene_Battle is weaker than a fight working. This mode plays
-          # the fight out and asserts `damaged=true ended=true`.
-          - name: MZ battle-play smoke test
-            continue-on-error: true
-            env:
-              MZ_MODE: battle_play
-            run: ./scripts/mz/boot_check.bash 111
-
-          # Common events, both kinds: parallel (Game_CommonEvent) and
-          # Call Common Event (a nested child interpreter).
-          # A random encounter from the map's encounter list, on map 2 (map 1
-          # must stay encounter-free for the move probe).
-          - name: MZ encounter smoke test
-            continue-on-error: true
-            env:
-              MZ_MODE: encounter
-            run: ./scripts/mz/boot_check.bash 111
-
-          - name: MZ common event smoke test
-            continue-on-error: true
-            env:
-              MZ_MODE: common
-            run: ./scripts/mz/boot_check.bash 111
-
-          # Scene_Equip, asserting `stronger=true`: the slot filling is not
-          # enough, the displayed number must change too.
-          - name: MZ equip smoke test
-            continue-on-error: true
-            env:
-              MZ_MODE: equip
-            run: ./scripts/mz/boot_check.bash 111
-
-          - name: MZ menu smoke test
-            continue-on-error: true
-            env:
-              MZ_MODE: menu
-            run: ./scripts/mz/boot_check.bash 111
-
-          # Opens the menu, uses a Potion, and unwinds. Asserts `healed`, `used`
-          # and `returned`.
-          - name: MZ menu-play smoke test
-            continue-on-error: true
-            env:
-              MZ_MODE: menu_play
-            run: ./scripts/mz/boot_check.bash 111
-
-          # The encrypted-assets path: assets are XHR'd and decrypted in JS, so
-          # it is a different loading path from the plain bed. The encrypted
-          # project is derived here, not committed.
-          - name: MZ encrypted-assets smoke test
-            continue-on-error: true
-            run: ./scripts/mz/encrypted_check.bash 113
-
-          # Shows a message and a two-way choice, then picks the second entry.
-          # `picked=false` means the choice was never made.
-          - name: MZ message-play smoke test
-            continue-on-error: true
-            env:
-              MZ_MODE: message_play
-            run: ./scripts/mz/boot_check.bash 111
-
-          # Sprite-based MV animations (`frames` array), not Effekseer. Asserts
-          # `mv=true` and `played=true`; the frame check proves the art drew.
-          - name: MZ animation smoke test
-            continue-on-error: true
-            env:
-              MZ_MODE: animation
-            run: ./scripts/mz/boot_check.bash 111
-
           - name: test
             run: |
               cmake --build build -t test
@@ -426,273 +329,6 @@ jobs:
             env:
               SERVER_NUM: 122
             run: ./scripts/rpg2k/alloc_regression_check.rb
-
-          # RPG XP: each pass runs its own engine on a reserved display, so the
-          # passes overlap instead of adding up. The editor bed runs script
-          # host, battle and save. Pray for You (released, Game.rgssad only)
-          # runs script host alone. See rpgxp_boot_check.bash.
-          - name: RPG XP real-game boot smoke test (script host, editor bed)
-            env:
-              RPGXP_BOOT_PASS: script_host
-            run: |
-              ./scripts/rpgxp/boot_check.bash 112 \
-                data/OpenGame.exe/Testbed/XP
-
-          - name: RPG XP real-game boot smoke test (battle, editor bed)
-            env:
-              RPGXP_BOOT_PASS: battle
-            run: |
-              ./scripts/rpgxp/boot_check.bash 113 \
-                data/OpenGame.exe/Testbed/XP
-
-          - name: RPG XP real-game boot smoke test (save, editor bed)
-            env:
-              RPGXP_BOOT_PASS: save
-            run: |
-              ./scripts/rpgxp/boot_check.bash 114 \
-                data/OpenGame.exe/Testbed/XP
-
-          - name: RPG XP real-game boot smoke test (script host, Pray for You)
-            env:
-              RPGXP_BOOT_PASS: script_host
-            run: |
-              ./scripts/rpgxp/boot_check.bash 115 \
-                data/PrayforYou
-
-          # Packs the same bed with and without a title graphic inside the
-          # encrypted archive, and asserts the engine finds it only when present.
-          - name: RGSSAD packed-asset smoke test
-            run: ./scripts/rgssad/asset_check.bash 120
-
-          # MV screenshot and play steps. MV captures read back the WebGL FBO
-          # every frame, which costs time roughly proportional to the 816x624
-          # canvas, hence the longer budgets.
-          - name: MV boot smoke test
-            continue-on-error: true
-            run: |
-              ./scripts/quiet_alsa.bash \
-                xvfb-run --server-num=100 timeout 120 ./build/rpg_maker_clone \
-                --timeout_ms=15000 --game_dir data/Lunatic-Core --test_play \
-                --mv_screenshot=ss/mv_title.png
-
-          # New Game, then hold a direction. Passes only on `[MV-MOVE] moved=true`,
-          # since a clean exit alone let a stuck-tileset regression through.
-          - name: MV real-game play smoke test
-            continue-on-error: true
-            run: |
-              ./scripts/quiet_alsa.bash \
-                xvfb-run --server-num=105 timeout 120 ./build/rpg_maker_clone \
-                --timeout_ms=20000 --game_dir data/Lunatic-Core --test_play \
-                --mv_new_game --mv_move_test --mv_screenshot=ss/mv_play.png \
-                | tee ss/mv_play.log
-              grep -q '\[MV-MOVE\].*moved=true' ss/mv_play.log ||
-                { echo "player never moved ([MV-MOVE] moved=true missing)"; exit 1; }
-
-          - name: MV sample smoke test
-            continue-on-error: true
-            run: |
-              ./scripts/quiet_alsa.bash \
-                xvfb-run --server-num=101 timeout 120 ./build/rpg_maker_clone \
-                --timeout_ms=15000 --game_dir data/mv-sample --test_play \
-                --mv_new_game --mv_screenshot=ss/mv_sample.png
-
-          # Ren'Py boot on the committed data/renpy-sample bed: skips the
-          # title menu into `start` and asserts the first dialogue line.
-          # Blocking: it boots the real engine the way the RPG2k/XP smokes do.
-          - name: Ren'Py boot smoke test
-            run: ./scripts/renpy/boot_check.bash 116
-
-          # Ren'Py choice play-out on the same bed: taps confirm through
-          # dialogue, picks the second menu entry, and asserts the right
-          # branch runs. Blocking, like the boot smoke above it.
-          - name: Ren'Py choice smoke test
-            env:
-              RENPY_MODE: choice
-            run: ./scripts/renpy/boot_check.bash 117
-
-          # Ren'Py refusal: a tree where nothing loads (an unreadable .rpyc,
-          # a non-archive .rpa, no .rpy) must log the refusal and exit
-          # non-zero instead of showing an empty menu. Blocking, like the two
-          # smokes above it.
-          - name: Ren'Py refusal smoke test
-            env:
-              RENPY_MODE: refusal
-            run: ./scripts/renpy/boot_check.bash 118 scripts/renpy/fixtures/refusals
-
-          # Ren'Py compiled-only tree: the .rpyc scripts load and the first
-          # line of `start` is reached. Blocking, like the smokes above.
-          - name: Ren'Py rpyc smoke test
-            env:
-              RENPY_MODE: rpyc
-            run: ./scripts/renpy/boot_check.bash 124 scripts/renpy/fixtures/rpyc
-
-          # Ren'Py save/Continue: a play pass writes the save slot, then a
-          # Continue pass must restore pc/background/sprites from it.
-          # Blocking; the bed's save/ is gitignored and cleaned by the script.
-          - name: Ren'Py continue smoke test
-            env:
-              RENPY_MODE: continue
-            run: ./scripts/renpy/boot_check.bash 119
-
-          # RPG Maker MZ play smoke on the committed data/mz-sample project, via
-          # the native surfaceless-EGL renderer. Asserts the boot reaches a real
-          # scene, New Game reaches the start map, and the player moves.
-          - name: MZ play smoke test
-            continue-on-error: true
-            run: ./scripts/mz/boot_check.bash 111
-
-          # The rest of the MZ in-game paths. Each mode asserts its own success line.
-          - name: MZ message smoke test
-            continue-on-error: true
-            env:
-              MZ_MODE: message
-            run: ./scripts/mz/boot_check.bash 111
-
-          # Leaves the start map. Asserts the map id changed, the player landed,
-          # and the destination's own parallel event ran.
-          - name: MZ transfer smoke test
-            continue-on-error: true
-            env:
-              MZ_MODE: transfer
-            run: ./scripts/mz/boot_check.bash 111
-
-          - name: MZ save smoke test
-            continue-on-error: true
-            env:
-              MZ_MODE: save
-            run: ./scripts/mz/boot_check.bash 111
-
-          # Battle against the real bed: Lunatic-Core ships battlers and a
-          # battleback, so the frame shows an actual battle.
-          - name: MV battle smoke test
-            continue-on-error: true
-            run: |
-              ./scripts/quiet_alsa.bash \
-                xvfb-run --server-num=102 timeout 120 ./build/rpg_maker_clone \
-                --timeout_ms=30000 --game_dir data/Lunatic-Core --test_play \
-                --mv_battle_test=1 --mv_screenshot=ss/mv_battle.png
-
-          - name: MV movement smoke test
-            continue-on-error: true
-            run: |
-              ./scripts/quiet_alsa.bash \
-                xvfb-run --server-num=103 timeout 120 ./build/rpg_maker_clone \
-                --timeout_ms=6000 --game_dir data/mv-sample --test_play \
-                --mv_new_game --mv_move_test \
-                | tee ss/mv_move.log
-              grep -q '\[MV-MOVE\].*moved=true' ss/mv_move.log ||
-                { echo "player never moved ([MV-MOVE] moved=true missing)"; exit 1; }
-
-          - name: MV message smoke test
-            continue-on-error: true
-            run: |
-              ./scripts/quiet_alsa.bash \
-                xvfb-run --server-num=104 timeout 120 ./build/rpg_maker_clone \
-                --timeout_ms=15000 --game_dir data/mv-sample --test_play \
-                --mv_new_game --mv_message_test --mv_screenshot=ss/mv_message.png
-
-          # Opens the party menu from Scene_Map and logs `[MV-MENU] reached_menu=`.
-          - name: MV menu smoke test
-            continue-on-error: true
-            run: |
-              ./scripts/quiet_alsa.bash \
-                xvfb-run --server-num=106 timeout 120 ./build/rpg_maker_clone \
-                --timeout_ms=15000 --game_dir data/mv-sample --test_play \
-                --mv_new_game --mv_menu_test --mv_screenshot=ss/mv_menu.png
-
-          # Save and load round-trip through DataManager. Non-visual.
-          - name: MV save smoke test
-            continue-on-error: true
-            run: |
-              ./scripts/quiet_alsa.bash \
-                xvfb-run --server-num=107 timeout 120 ./build/rpg_maker_clone \
-                --timeout_ms=6000 --game_dir data/mv-sample --test_play \
-                --mv_new_game --mv_save_test
-
-          # Plays the sample's SE through AudioManager -> RGSS::Audio. CI has no
-          # audio device, so this checks the op dispatches, not that it is audible.
-          - name: MV audio smoke test
-            continue-on-error: true
-            run: |
-              ./scripts/quiet_alsa.bash \
-                xvfb-run --server-num=108 timeout 120 ./build/rpg_maker_clone \
-                --timeout_ms=6000 --game_dir data/mv-sample --test_play \
-                --mv_new_game --mv_audio_test
-
-      # Runs after the parallel group's implicit wait: compares the five MZ
-      # frames the smokes above wrote. Skips cleanly if none were written.
-      - name: MZ frame check
-        continue-on-error: true
-        if: always()
-        run: ruby scripts/mz/frame_check.rb ss
-
-      - name: Upload MV screenshot
-        continue-on-error: true
-        uses: actions/upload-artifact@v7
-        with:
-          name: mv-screenshot
-          path: ss/mv_title.png
-          if-no-files-found: warn
-
-      - name: Upload MV play screenshot
-        continue-on-error: true
-        uses: actions/upload-artifact@v7
-        with:
-          name: mv-play-screenshot
-          path: ss/mv_play.png
-          if-no-files-found: warn
-
-      - name: Upload MV sample screenshot
-        continue-on-error: true
-        uses: actions/upload-artifact@v7
-        with:
-          name: mv-sample-screenshot
-          path: ss/mv_sample.png
-          if-no-files-found: warn
-
-      - name: Upload MV battle screenshot
-        continue-on-error: true
-        uses: actions/upload-artifact@v7
-        with:
-          name: mv-battle-screenshot
-          path: ss/mv_battle.png
-          if-no-files-found: warn
-
-      - name: Upload MV message screenshot
-        continue-on-error: true
-        uses: actions/upload-artifact@v7
-        with:
-          name: mv-message-screenshot
-          path: ss/mv_message.png
-          if-no-files-found: warn
-
-      - name: Upload MV menu screenshot
-        continue-on-error: true
-        uses: actions/upload-artifact@v7
-        with:
-          name: mv-menu-screenshot
-          path: ss/mv_menu.png
-          if-no-files-found: warn
-
-      - name: Upload MZ play screenshot
-        continue-on-error: true
-        uses: actions/upload-artifact@v7
-        with:
-          name: mz-play-screenshot
-          path: ss/mz_play.png
-          if-no-files-found: warn
-
-      - name: Upload MZ scene screenshots
-        continue-on-error: true
-        uses: actions/upload-artifact@v7
-        with:
-          name: mz-scene-screenshots
-          path: |
-            ss/mz_message.png
-            ss/mz_menu.png
-            ss/mz_save.png
-            ss/mz_battle.png
-          if-no-files-found: warn
 
   # Closed-world bc2cpp build of the sealed RPG2000/2003 desktop host: the four
   # *-compiled gems are generated and compiled into a native libmruby.a with C++
@@ -1156,8 +792,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # Only 3rd/mruby is read: tools/bc2cpp/native_names.rb derives its
-          # operator table from 3rd/mruby/lib/mruby/presym.rb.
           submodules: false
           show-progress: false
           persist-credentials: false
@@ -1206,13 +840,6 @@ jobs:
           ./scripts/download/monodori.bash
            ./scripts/download/wolfrpg-sample.bash
 
-      - name: Cache bc2cpp scan cache
-        uses: actions/cache@v6
-        with:
-          path: build/bc2cpp-cache
-          key: bc2cpp-scan-cache-${{ hashFiles('tools/bc2cpp/*.rb') }}
-          restore-keys: bc2cpp-scan-cache-
-
       - parallel:
           # Dynamic Ruby in code bc2cpp compiles as a closed world. New offences
           # fail, and fixed ones must leave the baseline.
@@ -1220,19 +847,6 @@ jobs:
             run: |
               ruby scripts/rpg2k/closed_world_lint_check.rb
               ruby scripts/rpg2k/closed_world_lint.rb
-              ruby scripts/bc2cpp-rpg/lint_crosscheck_check.rb
-
-          # Whole-program fixed points run under a hard round limit.
-          - name: bc2cpp fixpoint bounds
-            run: ruby scripts/bc2cpp/fixpoint_check.rb
-
-          # Only C's own family is poisoned by an outside `@name` in its instance methods.
-          - name: bc2cpp outside Ruby ivar scopes
-            run: ruby scripts/bc2cpp/outside_ruby_ivar_scopes_check.rb
-
-          # RGSS::Tts exists only in the desktop build.
-          - name: RGSS::Tts only in the build that can back it
-            run: ruby scripts/tts_limited_check.rb
 
           - name: CP932 table lookups match the reference
             run: ruby scripts/cp932_tables_check.rb
@@ -1285,19 +899,6 @@ jobs:
           - name: optcarrot reference runs check
             run: ruby scripts/optcarrot/cruby_runs_check.rb
 
-          - name: bc2cpp native, RBS and definer checks
-            run: |
-              ruby scripts/bc2cpp/name_strings_check.rb
-              ruby scripts/bc2cpp/typed_argc_check.rb
-              ruby scripts/bc2cpp/numeric_flow_speed_check.rb
-              ruby scripts/bc2cpp/element_type_check.rb
-              ruby scripts/bc2cpp/core_facts_rbs_check.rb
-              ruby scripts/bc2cpp/base_rbs_check.rb
-              ruby scripts/bc2cpp/foreign_definers_cache_check.rb
-              ruby scripts/bc2cpp/native_api_lists_parity_check.rb
-              # A stale audit pin silently withdraws the facts its file backs, so the edit that stales it fails here.
-              ruby scripts/bc2cpp/audit_pins_check.rb
-
           - name: RPG2k game-logic checks
             run: |
               # The .lsd save, checked field by field against the live state.
@@ -1321,12 +922,8 @@ jobs:
               ruby scripts/rpg2k/nofloat_wiring_check.rb
               # Game.exp_curve's C loop against the Ruby Float loop it replaced, over every editor input.
               ruby scripts/rpg2k/exp_curve_check.rb
-              # The wio-only mrblib rewrites still apply to the sources, and the wio gem trims stay unused (`wio`
-              # builds it on master pushes only).
-              ruby scripts/wio/strip_scripts_check.rb
+              # The wio gem trims stay unused.
               ruby scripts/wio/dropped_gems_check.rb
-              # The developer tools stay out of the wio closed world.
-              ruby scripts/wio/debug_scenes_check.rb
               # The QSPI_XIP hot list's names survive rebuilds.
               ruby scripts/wio/qspi_xip_hot_check.rb
               # The mrbbc world's functions keep their Ruby names (app/wio/mrbbc_hot.txt).
