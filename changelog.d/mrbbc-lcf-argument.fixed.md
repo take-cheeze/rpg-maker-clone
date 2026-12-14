@@ -1,0 +1,1 @@
+- Wio and desktop mrbbc builds avoid leaking a copy of the database on each native LCF read.
