@@ -910,6 +910,8 @@
   anywhere in a `python:` block, inside `if`/`for`/`while`/`def`, a
   generator or a `sorted`/`min`/`max`/`map`/`filter` key too, and work
   as values (`clicked = renpy.pause(2)` is True when the player ended it);
+  `renpy.display_menu(items)` waits for a choice and returns its value
+  (`None` marks a caption; optional menu arguments are unsupported).
   Characters and transitions are values too, so a speaker or `with_=` held
   in a local works and `who(what, interact=False)` can be called;
   `Character(...)` works in Python, a say's speaker may be a variable
