@@ -41,16 +41,8 @@ if [[ " $steps " == *" lib "* ]]; then
     "$toolchain/arm-none-eabi-ar" rcs "$unialgo/libuni-algo.a" "$unialgo/data.o"
   fi
 
-  # shellcheck source=scripts/mruby/standalone_prep.bash
-  . "$root/scripts/mruby/standalone_prep.bash"
-  (
-    cd "$root/3rd/mruby" || exit 1
-    RPGMAKER_BC2CPP=1 MRUBY_TARGET=wio RGSS_WIO_EXTERNAL_HAL=1 MRUBY_BUILD_DIR="$build_dir" \
-      PROJECT_BUILD_DIR="$build_dir" RGSS_WIO_ARDUINO_INCLUDES="$sl6806/cores/sl6806:$sl6806/variants/p20_player" \
-      MRUBY_CONFIG="$root/build_config.rb" rake -m -j"$(nproc)"
-  )
-  # No ROM class graph: every class is on the heap, which the SL6806 has room for.
-  "$root/scripts/wio/rom_graph.bash" lib "$build_dir"
+  echo "error: SL6806 build is not yet migrated to mrbbc (3rd/nfcxx); 3rd/mruby has been removed." >&2
+  exit 1
 fi
 
 if [[ " $steps " == *" app "* ]]; then

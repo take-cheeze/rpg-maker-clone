@@ -95,7 +95,6 @@ jobs:
               - 'mruby-lcf/**'
               - 'include/**'
               - 'sig/**'
-              - '3rd/mruby'
               - '3rd/nfcxx'
               - '.github/workflows/build.yml'
             sl6806:
@@ -113,7 +112,6 @@ jobs:
               - 'mruby-lcf/**'
               - 'include/**'
               - 'sig/**'
-              - '3rd/mruby'
               - '3rd/nfcxx'
               - '3rd/sl6806'
               - '.github/workflows/build.yml'
@@ -197,7 +195,9 @@ jobs:
       - name: Init submodules
         env:
           SKIP_SUBMODULES: 3rd/optcarrot
-        run: ./scripts/checkout-submodules.bash
+        run: |
+          ./scripts/checkout-submodules.bash
+          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp 3rd/qbe
 
       # Realises the dev shell and exports PATH, compiler launchers, etc. into
       # $GITHUB_ENV and $GITHUB_PATH, so later steps run commands directly.
@@ -700,7 +700,8 @@ jobs:
   # cross build uses -fno-exceptions. The RISC-V cross-compile is covered by the `maix` job.
   # `bc2cpp` aggregates this job under the old status-check name.
   bc2cpp-build:
-    if: ${{ github.event_name != 'issue_comment' && needs.changes.outputs.code == 'true' }}
+    # Disabled: 3rd/mruby removed; pending migration to mrbbc (3rd/nfcxx).
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -930,7 +931,8 @@ jobs:
   # is a stub that fails loudly when reached (docs/bc2cpp-unregistered-methods.md). A lookup the registration
   # proof missed, or a stubbed mrblib body that runs, fails the job.
   bc2cpp-sweep:
-    if: ${{ github.event_name != 'issue_comment' && needs.changes.outputs.code == 'true' }}
+    # Disabled: 3rd/mruby removed; pending migration to mrbbc (3rd/nfcxx).
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -1049,7 +1051,8 @@ jobs:
   # proof's output. It needs the nix `bc2cpp` shell (Ruby with Prism, a host mrbc), which neither device job has, so
   # this job computes the lists and the device jobs download them. Not on a pull request, like the device jobs.
   bc2cpp-lists:
-    if: ${{ github.event_name != 'issue_comment' && github.event_name != 'pull_request' }}
+    # Disabled: 3rd/mruby removed; pending migration to mrbbc (3rd/nfcxx).
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 45
 
@@ -1121,7 +1124,8 @@ jobs:
   # Aggregate the closed build and sweep under the stable `bc2cpp` check, so a required check on it needs no
   # settings change. The fixture shards run in nfcxx (above).
   bc2cpp:
-    if: ${{ always() && github.event_name != 'issue_comment' }}
+    # Disabled: 3rd/mruby removed; pending migration to mrbbc (3rd/nfcxx).
+    if: false
     needs: [changes, bc2cpp-build, bc2cpp-sweep]
     runs-on: ubuntu-24.04
     steps:
@@ -1158,10 +1162,9 @@ jobs:
           show-progress: false
           persist-credentials: false
 
-      # Shallow, and only the gems the closed-world closure reads
-      # (compiled_gems.rb bc2cpp_rake_dependencies).
-      - name: Init mruby submodules
-        run: git submodule update --init --depth 1 3rd/mruby 3rd/mruby-stringio 3rd/mruby-marshal 3rd/mruby-onig-regexp 3rd/nfcxx
+      # Shallow, and only the gems the closed-world closure reads.
+      - name: Init mruby gem submodules
+        run: git submodule update --init --depth 1 3rd/mruby-stringio 3rd/mruby-marshal 3rd/mruby-onig-regexp 3rd/nfcxx
 
       - uses: nixbuild/nix-quick-install-action@v36
       - name: Restore and cache Nix store
@@ -1391,13 +1394,9 @@ jobs:
 
   # Browser build (Emscripten). Also serves the `/preview` flow for the PR head.
   wasm:
-    # Outside the comment flow, preview-gate is skipped and would skip this job
-    # too, so the condition spells out both cases.
+    # Disabled: 3rd/mruby removed; pending migration to mrbbc (3rd/nfcxx).
+    if: false
     needs: preview-gate
-    if: >-
-      ${{ !cancelled()
-          && (github.event_name != 'issue_comment'
-              || needs.preview-gate.result == 'success') }}
     runs-on: ubuntu-24.04
     permissions:
       # A /preview can build a fork's branch, so the token stays read-only.
@@ -1422,7 +1421,9 @@ jobs:
       - name: Init submodules
         env:
           SKIP_SUBMODULES: 3rd/optcarrot
-        run: ./scripts/checkout-submodules.bash
+        run: |
+          ./scripts/checkout-submodules.bash
+          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp 3rd/qbe
 
       - uses: nixbuild/nix-quick-install-action@v36
       - name: Restore and cache Nix store
@@ -1609,10 +1610,9 @@ jobs:
   # SL6806 (P20 Player) firmware: the wio libmruby with app/sl6806's display and input, linked by app/sl6806's
   # Makefile, with the walk game's image. Same triggers as `wio`. See app/sl6806/README.md.
   sl6806:
+    # Disabled: 3rd/mruby removed; pending migration to mrbbc (3rd/nfcxx).
+    if: false
     needs: changes
-    if: >-
-      ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
-          (github.event_name == 'pull_request' && needs.changes.outputs.sl6806 == 'true') }}
     runs-on: ubuntu-24.04
     env:
       RUBY_YJIT_ENABLE: "1"
@@ -1707,12 +1707,9 @@ jobs:
   # Wio Terminal (SAMD51) firmwares, built with PlatformIO. Push to master and
   # manual dispatch only: the closed-world wio build takes long (docs/ci.md).
   wio:
-    # Builds the Wio game firmware `wio` (closed world only) and the
-    # `wio_sd_upload` SD loader. See app/wio/README.md.
+    # Disabled: superseded by wio-mrbbc (3rd/mruby removed).
+    if: false
     needs: changes
-    if: >-
-      ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
-          (github.event_name == 'pull_request' && needs.changes.outputs.wio == 'true') }}
     runs-on: ubuntu-24.04
     env:
       RUBY_YJIT_ENABLE: "1"
@@ -2115,7 +2112,7 @@ jobs:
 
       - name: Init submodules
         env:
-          SKIP_SUBMODULES: 3rd/optcarrot 3rd/mruby
+          SKIP_SUBMODULES: 3rd/optcarrot
         run: |
           ./scripts/checkout-submodules.bash
           git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp 3rd/qbe
@@ -2174,7 +2171,7 @@ jobs:
         env:
           SKIP_SUBMODULES: >-
             3rd/effekseer 3rd/gflags 3rd/ng-log
-            3rd/inicpp 3rd/optcarrot 3rd/mruby
+            3rd/inicpp 3rd/optcarrot
         run: |
           ./scripts/checkout-submodules.bash
           git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp
@@ -2216,8 +2213,8 @@ jobs:
   # game firmwares plus the `maix` mruby cross-build, so a patch or gem that
   # stops cross-compiling breaks CI. `maix-smoke` boots them under Renode.
   maix:
-    # Not on a pull request (docs/ci.md, "Device jobs"): the merge queue and the push to master build it.
-    if: ${{ github.event_name != 'issue_comment' && github.event_name != 'pull_request' }}
+    # Disabled: 3rd/mruby removed; pending migration to mrbbc (3rd/nfcxx).
+    if: false
     needs: [changes, bc2cpp-lists]
     runs-on: ubuntu-24.04
     steps:
@@ -2509,7 +2506,9 @@ jobs:
       - name: Init submodules
         env:
           SKIP_SUBMODULES: 3rd/optcarrot
-        run: ./scripts/checkout-submodules.bash
+        run: |
+          ./scripts/checkout-submodules.bash
+          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp 3rd/qbe
 
       - uses: actions/setup-python@v7
         with:
@@ -2694,10 +2693,9 @@ jobs:
   # compiles: no emulator runs here, so `psp-smoke` boots the EBOOT under PPSSPP.
   # Gated on `changes`, so it runs only when app/psp changed or on a manual run.
   psp:
+    # Disabled: 3rd/mruby removed; pending migration to mrbbc (3rd/nfcxx).
+    if: false
     needs: [changes, bc2cpp-lists]
-    if: >-
-      ${{ github.event_name != 'issue_comment' && github.event_name != 'pull_request' &&
-          (github.event_name == 'workflow_dispatch' || needs.changes.outputs.psp == 'true') }}
     runs-on: ubuntu-24.04
     steps:
       - run: git config --global submodule.fetchJobs 4
@@ -2959,8 +2957,8 @@ jobs:
   # Android debug APK. The `android-smoke` job below boots it on an emulator.
   # See app/android/README.md.
   android:
-    # Not on a pull request (docs/ci.md, "Device jobs"): the merge queue and the push to master build it.
-    if: ${{ github.event_name != 'issue_comment' && github.event_name != 'pull_request' }}
+    # Disabled: 3rd/mruby removed; pending migration to mrbbc (3rd/nfcxx).
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     steps:

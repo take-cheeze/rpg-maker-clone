@@ -20,11 +20,6 @@ ROOT = File.expand_path('../..', __dir__)
 NFCXX = File.join(ROOT, '3rd/nfcxx')
 RT = File.join(NFCXX, 'tests/mrbbc/runtime')
 COMPAT = File.join(RT, 'mruby_compat')
-ENV['BC2CPP_WORLD_ROOT'] = ROOT
-require File.join(NFCXX, 'bc2cpp/tools/bc2cpp/world_root')
-require File.join(NFCXX, 'bc2cpp/tools/bc2cpp/compiled_gems')
-require File.join(NFCXX, 'bc2cpp/tools/bc2cpp/irep')
-require File.join(NFCXX, 'bc2cpp/tools/bc2cpp/lists_world')
 
 abort "usage: #{$PROGRAM_NAME} BUILD_DIR" unless ARGV.size == 1
 out = File.expand_path(ARGV[0])
@@ -33,6 +28,11 @@ out = File.expand_path(ARGV[0])
 XP = ENV['RPGMAKER_MRBBC_ENGINE'] == 'xp'
 work = File.join(out, 'work')
 FileUtils.mkdir_p(work)
+
+def unescape_c_string(s)
+  s.gsub(/\\x([0-9a-fA-F]{2})/) { [Regexp.last_match(1)].pack('H2') }
+   .gsub('\\\\', '\\').gsub('\\"', '"').gsub('\\n', "\n").gsub('\\t', "\t")
+end
 
 def run!(*cmd, **opts)
   stdout, stderr, status = Open3.capture3(*cmd, **opts)
@@ -60,12 +60,16 @@ if XP
 else
   # mrbbc has a builtin WeakRef, which its lowering calls by name (__getobj__). mruby-rpg2k/mrblib/weakref.rb, the shim
   # for the builds without one, would make that name a program method and take the call off the builtin path.
-  srcs = [enum_rb] + external + closed_world_mrblib_srcs(ROOT, core_gems: nil)
-                                .reject { |path| path.end_with?('/mruby-rpg2k/mrblib/weakref.rb') }
+  rpg2k = Dir["#{ROOT}/mruby-rpg2k/mrblib/**/*.rb"]
+          .reject { |path| path.end_with?('/weakref.rb', '/map_tts.rb') } +
+          ["#{ROOT}/mruby-rpg2k/mrblib_limited/map_tts_off.rb"]
+  lcf_rom = "#{ROOT}/mruby-lcf/mrblib_rom/schema.rb"
+  lcf_srcs = Dir["#{ROOT}/mruby-lcf/mrblib/*.rb"].map { |p| p.end_with?('/schema.rb') && File.file?(lcf_rom) ? lcf_rom : p }
+  srcs = [enum_rb] + external + (rpg2k + lcf_srcs + Dir["#{ROOT}/mruby-rgss/mrblib/*.rb"]).sort
 end
 native_dirs = %w[3rd/mruby-stringio 3rd/mruby-marshal mruby-lcf mruby-rpg2k]
 native_srcs = native_dirs.flat_map { |dir| Dir["#{ROOT}/#{dir}/src/**/*.{c,cc,cpp,cxx}"] }
-native_srcs.concat(bc2cpp_rgss_native_srcs(ROOT, ListsWorld.name)).sort!
+native_srcs.concat(Dir["#{ROOT}/mruby-rgss/src/*.cxx"]).sort!
 # the desktop's own: the terminal displays stay (src/main.cxx offers them), the TTS is the real one (src/voicevox_tts.cxx
 # installs a backend), the PSP and M5Stack backends go
 gem_srcs = native_srcs.reject { |p| p.match?(%r{/(psp|psp_input_bridge|m5stack)\.cxx\z}) }

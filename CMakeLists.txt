@@ -403,117 +403,24 @@ if(NOT EMSCRIPTEN
   set(EFFEKSEER_LIBS Effekseer EffekseerRendererCommon EffekseerRendererGL)
 endif()
 
-set(MRUBY_BUILD_DIR "${CMAKE_CURRENT_BINARY_DIR}/mruby")
-if(EMSCRIPTEN)
-  # The native "host" build only produces mrbc; the app links the cross build.
-  set(MRUBY_TARGET_NAME "emscripten")
-  # mruby-onig-regexp normally extracts onigmo's objects into libmruby.a, but
-  # under emscripten that fails: the bundled onigmo builds its libonigmo.a with
-  # a host ranlib whose symbol table llvm-ar/wasm-ld cannot read (bulk
-  # extraction fails on the "/" member and produces corrupt objects). The
-  # pristine per-file wasm objects are still emitted next to the archive, so
-  # re-archive those with emar and link the result. Version tracks the pin in
-  # 3rd/mruby-onig-regexp/mrbgem.rake.
-  set(ONIGMO_DIR
-      "${MRUBY_BUILD_DIR}/emscripten/mrbgems/mruby-onig-regexp/onigmo-6.2.0")
-  set(ONIGMO_A "${CMAKE_CURRENT_BINARY_DIR}/libonigmo_clean.a")
-  # Tell build_config.rb to emit the emscripten cross build, and give it native
-  # compilers to build mrbc with (CXX=/CC= below point at em++/emcc).
-  set(MRUBY_EXTRA_OPTS MRUBY_TARGET=emscripten "HOST_CC=cc" "HOST_CXX=c++")
-elseif(ANDROID)
-  # Same reasoning as the Emscripten branch above: this configure's own
-  # CMAKE_C_COMPILER/CMAKE_CXX_COMPILER are the NDK's cross clang (set by
-  # android.toolchain.cmake), and the "host" MRuby::Build below -- which only
-  # exists to produce the natively-executable mrbc bytecode compiler -- must not
-  # use it. HOST_CC/HOST_CXX force it back to the ambient native compiler; the
-  # android cross target (build_config.rb) picks up its own NDK clang
-  # independently via mruby's built-in :android toolchain
-  # (ANDROID_NDK_HOME/ANDROID_ARCH/ANDROID_PLATFORM below), not through
-  # CMAKE_CXX_COMPILER at all.
-  set(MRUBY_TARGET_NAME "android")
-  set(MRUBY_EXTRA_OPTS
-      MRUBY_TARGET=android "HOST_CC=cc" "HOST_CXX=c++"
-      "ANDROID_NDK_HOME=$ENV{ANDROID_NDK_HOME}" "ANDROID_ARCH=${ANDROID_ABI}"
-      "ANDROID_PLATFORM=${ANDROID_NATIVE_API_LEVEL}")
-else()
-  set(MRUBY_TARGET_NAME "host")
-  set(MRUBY_EXTRA_OPTS "")
+if(EMSCRIPTEN OR ANDROID)
+  message(
+    FATAL_ERROR
+      "Emscripten and Android builds are not yet migrated to mrbbc (3rd/nfcxx); 3rd/mruby has been removed."
+  )
 endif()
 
-# mruby-renpy's Renpy::NativePy (nfcxx's nfcast-py); RENPY_NATIVE_PY=1 at run
-# time sends python blocks to it.
-option(RENPY_NATIVE_PY "Build the nfcast-py engine into mruby-renpy" OFF)
-if(RENPY_NATIVE_PY)
-  list(APPEND MRUBY_EXTRA_OPTS RENPY_NATIVE_PY=1)
-endif()
-
-# Build libmruby.a via mruby's own rake-based build system (build_config.rb),
-# factored into cmake/build-mruby.cmake since the PSP EBOOT build
-# (app/psp/CMakeLists.txt) drives the exact same rake invocation with only the
-# target name, gem list and a few extra rake options differing. RPGMAKER_MRBBC:
-# the RPG2000/2003 game on nfcxx's mrbbc runtime instead of the mruby VM
-# (cmake/mrbbc-desktop.cmake). It is a sealed host: only the closed world is
-# compiled in.
-option(
-  RPGMAKER_MRBBC
-  "Run the RPG2000/2003 engine on nfcxx's mrbbc runtime instead of the mruby VM"
-  OFF)
+# RPGMAKER_MRBBC: run the engine on nfcxx's mrbbc runtime
+# (cmake/mrbbc-desktop.cmake) instead of the removed 3rd/mruby VM. It is a
+# sealed host: only the closed world is compiled in.
+option(RPGMAKER_MRBBC "Run the RPG2000/2003 engine on nfcxx's mrbbc runtime" ON)
 # RPGMAKER_MRBBC_XP: the XP engine instead of the 2000/2003 world, with
 # nfcast-rb's World running the game's scripts (scripts/mrbbc/xp_world.cxx)
 option(RPGMAKER_MRBBC_XP "Build the mrbbc engine for RPG Maker XP" OFF)
-if(RPGMAKER_MRBBC)
-  set(RPG2K_SEALED_HOST
-      ON
-      CACHE BOOL "" FORCE)
-  include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/mrbbc-desktop.cmake)
-else()
-  include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/build-mruby.cmake)
-  rpg2k_add_mruby(
-    TARGET_NAME
-    ${MRUBY_TARGET_NAME}
-    REPO_ROOT
-    ${CMAKE_CURRENT_SOURCE_DIR}
-    PROJECT_BUILD_DIR
-    ${CMAKE_CURRENT_BINARY_DIR}
-    GEMS
-    mruby-rgss
-    mruby-lcf
-    mruby-rpg2k
-    mruby-rpgxp
-    mruby-rpgvx
-    mruby-wolf
-    mruby-rpgu2u
-    mruby-renpy
-    mruby-mvjs
-    # No *-compiled gem: bc2cpp compiles closed-world builds only
-    # (psp/wio/maix), and every build this file makes loads or defines Ruby at
-    # runtime, so it is always the plain mruby build.
-    MRB_OPTS
-    BUILD_DIR=${MRUBY_BUILD_DIR}
-    "CXX=${CMAKE_CXX_COMPILER_LAUNCHER} ${CMAKE_CXX_COMPILER}"
-    "CC=${CMAKE_C_COMPILER_LAUNCHER} ${CMAKE_C_COMPILER}"
-    "CXXFLAGS=${CMAKE_CXX_FLAGS}"
-    "CFLAGS=${CMAKE_C_FLAGS}"
-    "LDFLAGS=${CMAKE_CXX_FLAGS}"
-    ${MRUBY_EXTRA_OPTS})
-endif()
-list(APPEND ADDITIONAL_CLEAN_FILES "${MRUBY_BUILD_DIR}")
-
-if(EMSCRIPTEN)
-  # Re-archive onigmo's pristine per-file wasm objects (see ONIGMO_A above).
-  # Depend on the mruby_build TARGET, not the ${LIBMRUBY_A} file: a file-level
-  # DEPENDS makes CMake copy the libmruby.a recipe into onigmo_clean.dir too, so
-  # `make -j` runs rake twice concurrently and the two runs corrupt onigmo's
-  # generated config.status. A target dependency just orders us after it.
-  add_custom_command(
-    OUTPUT "${ONIGMO_A}"
-    COMMAND
-      sh -c
-      "${CMAKE_AR} crs '${ONIGMO_A}' $(find '${ONIGMO_DIR}' -name '*.o' -not -path '*/.libs/*')"
-    DEPENDS mruby_build
-    VERBATIM)
-  add_custom_target(onigmo_clean DEPENDS "${ONIGMO_A}")
-endif()
+set(RPG2K_SEALED_HOST
+    ON
+    CACHE BOOL "" FORCE)
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/mrbbc-desktop.cmake)
 
 set(RPG_SOURCES
     src/main.cxx
@@ -887,10 +794,6 @@ enable_testing()
 # either; the closest equivalent would be an instrumented run under adb/an
 # emulator, not wired up here).
 if(NOT EMSCRIPTEN AND NOT ANDROID)
-  add_test(
-    NAME mruby_test
-    COMMAND env ${MRB_OPTS} rake test
-    WORKING_DIRECTORY "${MRUBY_PREFIX}")
 
   # A patch missing from the downloaded set is silent at run time (TiMidity just
   # drops that instrument), so check the config against the files. The script
@@ -1031,62 +934,74 @@ if(NOT EMSCRIPTEN AND NOT ANDROID)
   # code runs and the screen never changes fails a test instead of shipping. It
   # needs no game directory — the probe builds its own sprite (RGSS.effect_probe
   # in mruby-rgss/mrblib/lib.rb).
-  set(render_probe_cmd ${CMAKE_CURRENT_BINARY_DIR}/rpg_maker_clone --test_play
-                       --rgss_effect_probe --width=544 --height=416)
-  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  if(NOT RPGMAKER_MRBBC)
     set(render_probe_cmd
-        xvfb-run --server-num=98 "--server-args=-screen 0 640x480x24"
-        ${render_probe_cmd})
-  endif()
-  add_test(
-    NAME render_probe
-    COMMAND ${render_probe_cmd}
-    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+        ${CMAKE_CURRENT_BINARY_DIR}/rpg_maker_clone --test_play
+        --rgss_effect_probe --width=544 --height=416)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+      set(render_probe_cmd
+          xvfb-run --server-num=98 "--server-args=-screen 0 640x480x24"
+          ${render_probe_cmd})
+    endif()
+    add_test(
+      NAME render_probe
+      COMMAND ${render_probe_cmd}
+      WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
-  # The audio counterpart: play a sound from a loose file and then out of an
-  # encrypted archive, and check both reach the mixer. mruby_test cannot — that
-  # binary installs no audio backend, so every Audio call there is a no-op and a
-  # broken memory path looks exactly like a working one. See RGSS.audio_probe.
-  set(audio_probe_cmd ${CMAKE_CURRENT_BINARY_DIR}/rpg_maker_clone --test_play
-                      --rgss_audio_probe)
-  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    set(audio_probe_cmd xvfb-run --server-num=97
-                        "--server-args=-screen 0 640x480x24" ${audio_probe_cmd})
-  endif()
-  add_test(
-    NAME audio_probe
-    COMMAND ${audio_probe_cmd}
-    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
-  # SDL's dummy driver decodes and mixes with no sound card, so this runs on a
-  # CI box with no audio device — where Mix_OpenAudio would otherwise fail and
-  # leave the backend uninstalled, making the probe untestable rather than
-  # failing. It writes its own fixture into the working directory.
-  set_tests_properties(audio_probe PROPERTIES ENVIRONMENT
-                                              "SDL_AUDIODRIVER=dummy")
+    # The audio counterpart: play a sound from a loose file and then out of an
+    # encrypted archive, and check both reach the mixer. mruby_test cannot —
+    # that binary installs no audio backend, so every Audio call there is a
+    # no-op and a broken memory path looks exactly like a working one. See
+    # RGSS.audio_probe.
+    set(audio_probe_cmd ${CMAKE_CURRENT_BINARY_DIR}/rpg_maker_clone --test_play
+                        --rgss_audio_probe)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+      set(audio_probe_cmd
+          xvfb-run --server-num=97 "--server-args=-screen 0 640x480x24"
+          ${audio_probe_cmd})
+    endif()
+    add_test(
+      NAME audio_probe
+      COMMAND ${audio_probe_cmd}
+      WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    # SDL's dummy driver decodes and mixes with no sound card, so this runs on a
+    # CI box with no audio device — where Mix_OpenAudio would otherwise fail and
+    # leave the backend uninstalled, making the probe untestable rather than
+    # failing. It writes its own fixture into the working directory.
+    set_tests_properties(audio_probe PROPERTIES ENVIRONMENT
+                                                "SDL_AUDIODRIVER=dummy")
 
-  # The crash report end to end, in the real binary: raise a Ruby exception and
-  # check the report that comes out still carries the exception, its backtrace,
-  # the log captured before it and the run context, and that the file a reporter
-  # would attach holds the same text. Nothing else can catch a report that
-  # quietly lost a section — by the time one is wanted, the crash has happened.
-  # Runs in the build directory, where the probe writes and then removes its
-  # report file. Reserved display 96 (see the exe_open note above).
-  set(error_dump_cmd ${CMAKE_CURRENT_BINARY_DIR}/rpg_maker_clone --test_play
-                     --error_dump_probe --error_dump=error-report-probe.md)
-  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    set(error_dump_cmd xvfb-run --server-num=96
-                       "--server-args=-screen 0 640x480x24" ${error_dump_cmd})
+    # The crash report end to end, in the real binary: raise a Ruby exception
+    # and check the report that comes out still carries the exception, its
+    # backtrace, the log captured before it and the run context, and that the
+    # file a reporter would attach holds the same text. Nothing else can catch a
+    # report that quietly lost a section — by the time one is wanted, the crash
+    # has happened. Runs in the build directory, where the probe writes and then
+    # removes its report file. Reserved display 96 (see the exe_open note
+    # above).
+    set(error_dump_cmd ${CMAKE_CURRENT_BINARY_DIR}/rpg_maker_clone --test_play
+                       --error_dump_probe --error_dump=error-report-probe.md)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+      set(error_dump_cmd xvfb-run --server-num=96
+                         "--server-args=-screen 0 640x480x24" ${error_dump_cmd})
+    endif()
+    add_test(
+      NAME error_dump
+      COMMAND ${error_dump_cmd}
+      WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
   endif()
-  add_test(
-    NAME error_dump
-    COMMAND ${error_dump_cmd}
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # Xvfb provides X11; an inherited Wayland session must not select another
     # SDL backend and bypass the test's reserved virtual display.
     set_property(
-      TEST exe_open render_probe audio_probe error_dump
+      TEST exe_open
       APPEND
       PROPERTY ENVIRONMENT "SDL_VIDEODRIVER=x11")
+    if(NOT RPGMAKER_MRBBC)
+      set_property(
+        TEST render_probe audio_probe error_dump
+        APPEND
+        PROPERTY ENVIRONMENT "SDL_VIDEODRIVER=x11")
+    endif()
   endif()
 endif()

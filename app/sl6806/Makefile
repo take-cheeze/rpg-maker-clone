@@ -43,7 +43,7 @@ DEFS     := -DF_CPU=$(F_CPU)UL -DSL6806=1 -DSL6806_BUILD_PAYLOAD=1 -DSL6806_BUIL
 MRB_DEFS := -DWIO_TERMINAL -DRGSS_WIO_EXTERNAL_HAL -DMRB_USE_CUSTOM_RO_DATA_P -DMRB_LINK_TIME_RO_DATA_P -DMRB_NO_FLOAT -DMRB_NO_PRESYM_NAMES -DMRB_ROM_CLASS_GRAPH \
             -DMRB_GRAY_STACK_SIZE=256 -DMRB_METHOD_CACHE_SIZE=64 -DMRB_ROWS_CACHE_SIZE=16 \
             -DWIO_GC_STEP_RATIO=1000 -DWIO_GC_INTERVAL_RATIO=110
-INCS     := -I$(CORE) -I$(VARIANT) -Isrc -I../wio/src -I../wio -I$(ROOT)/include -I$(ROOT)/3rd/mruby/include \
+INCS     := -I$(CORE) -I$(VARIANT) -Isrc -I../wio/src -I../wio -I$(ROOT)/include \
             -I$(MRUBY_BUILD_DIR)/include
 CFLAGS   := $(ARCH) $(OPT) $(DEFS) $(INCS) -std=gnu11
 CXXFLAGS := $(ARCH) $(OPT) $(DEFS) $(INCS) -std=gnu++17 -fno-exceptions -fno-rtti -fno-threadsafe-statics \

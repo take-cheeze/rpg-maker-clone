@@ -124,46 +124,10 @@ add_subdirectory(${REPO_ROOT}/3rd/uni-algo 3rd/uni-algo EXCLUDE_FROM_ALL)
 include(${REPO_ROOT}/cmake/uni-algo-trim.cmake)
 rpg2k_trim_uni_algo()
 
-# Build libmruby.a for the psp target via mruby's own rake-based build system
-# (build_config.rb's `psp` MRuby::CrossBuild), the same way the root
-# CMakeLists.txt does for the desktop/wasm builds -- factored into
-# cmake/build-mruby.cmake since both drive the same rake invocation with only
-# the target name, gem list and a few extra rake options differing.
-#
-# Unlike the root build, no native `mrbc`-producing host build needs its own
-# CC/CXX override here: build_config.rb's psp block hardcodes psp-gcc/psp-g++
-# directly (conf.cc.command = 'psp-gcc', ...), and the host build alongside it
-# (which still produces mrbc) uses the ambient CC/CXX -- ordinary host
-# compilers, since this CMake project's own C/CXX compiler *is* the psp
-# cross-compiler (set via the pspdev toolchain file), not a host one.
-include(${REPO_ROOT}/cmake/build-mruby.cmake)
-rpg2k_add_mruby(
-  TARGET_NAME
-  psp
-  REPO_ROOT
-  ${REPO_ROOT}
-  PROJECT_BUILD_DIR
-  ${CMAKE_CURRENT_BINARY_DIR}
-  # Mirrors the root CMakeLists.txt's gem list, trimmed to what
-  # build_config.rb's psp cross-build actually pulls in (rpg_maker_gems with
-  # include_mvjs: false -- no mruby-mvjs/quickjs on this target).
-  GEMS
-  mruby-rgss
-  mruby-lcf
-  mruby-rpg2k
-  mruby-rpgxp
-  mruby-rpgvx
-  mruby-wolf
-  # The RPGMAKER_BC2CPP=1-only compiled gems (build_config.rb adds them to the
-  # closed-world psp/wio/maix builds). Listed so an edit to one (its
-  # src/register.cxx, generated from compiled_gems.yml) re-runs rake on a plain
-  # incremental `cmake --build`.
-  mruby-lcf-compiled
-  mruby-rpg2k-compiled
-  mruby-rgss-compiled
-  mruby-core-compiled
-  MRB_OPTS
-  MRUBY_TARGET=psp)
+message(
+  FATAL_ERROR
+    "PSP build is not yet migrated to mrbbc (3rd/nfcxx); 3rd/mruby has been removed."
+)
 
 # The bring-up HAL (mruby-rgss/src/psp.cxx) comes from libmruby.a -- the psp
 # cross-build compiles it as part of the mruby-rgss gem, self-guarded on

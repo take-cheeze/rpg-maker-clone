@@ -42,12 +42,6 @@
           build = pkgs.stdenv.mkDerivation {
             name = "rpg-maker-clone";
             srcs = [ ./. ];
-            # bison and gperf regenerate vendored mruby's own compiler
-            # (mrbgems/mruby-compiler/core/{parse.y,keywords} ->
-            # y.tab.c/lex.def) whenever a 3rd/mruby patch touches either
-            # source -- a no-op on an ordinary build, since the checked-in
-            # generated files are already newer, but load-bearing the moment
-            # one does (the pinned fork commit (mruby-defined-keyword, docs/patch-fork-tracking.md), the first to).
             nativeBuildInputs =
               with pkgs;
               [
