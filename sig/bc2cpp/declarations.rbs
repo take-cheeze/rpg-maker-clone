@@ -3297,18 +3297,16 @@ class Game::Interpreter
   def triggered_by_decision_key=: (untyped) -> untyped
   def battle: () -> untyped
   def battle=: (untyped) -> untyped
-  def battle_screen: () -> untyped
-  def battle_screen=: (untyped) -> untyped
   def battle_source: () -> untyped
   def battle_source=: (untyped) -> untyped
-  def map_info: () -> untyped
-  def map_info=: (untyped) -> untyped
   def event_id: () -> untyped
   def event_id=: (untyped) -> untyped
   def call_frame_event_id: () -> untyped
   def battle_actor_condition: (untyped) -> untyped
   def battle_command_condition: (untyped) -> untyped
   def battle_enemy_condition: (untyped) -> untyped
+  def battle_screen: () -> untyped
+  def battle_screen=: (untyped) -> untyped
   def battle_target_enemy_condition: (untyped) -> untyped
   def block_pending_battle_command: () -> untyped
   def block_pending_exp_level_command: (untyped) -> untyped
@@ -3415,6 +3413,8 @@ class Game::Interpreter
   def key_input_result: (untyped) -> untyped
   def level_up_message: (untyped, untyped) -> untyped
   def map_event_call: (untyped, untyped) -> untyped
+  def map_info: () -> untyped
+  def map_info=: (untyped) -> untyped
   def monster_change_amount: (untyped, untyped) -> untyped
   def other_operand: (untyped) -> untyped
   def param_on?: (untyped, untyped) -> untyped
