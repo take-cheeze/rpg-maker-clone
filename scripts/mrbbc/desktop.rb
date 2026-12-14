@@ -58,7 +58,10 @@ if XP
   srcs = [enum_rb] + external + Dir["#{ROOT}/mruby-rgss/mrblib/*.rb"].sort +
          xp_files + Dir["#{ROOT}/mruby-rpgxp/mrblib_mrbbc/*.rb"].sort
 else
+  # mrbbc has a builtin WeakRef, which its lowering calls by name (__getobj__). mruby-rpg2k/mrblib/weakref.rb, the shim
+  # for the builds without one, would make that name a program method and take the call off the builtin path.
   srcs = [enum_rb] + external + closed_world_mrblib_srcs(ROOT, core_gems: nil)
+                                .reject { |path| path.end_with?('/mruby-rpg2k/mrblib/weakref.rb') }
 end
 native_dirs = %w[3rd/mruby-stringio 3rd/mruby-marshal mruby-lcf mruby-rpg2k]
 native_srcs = native_dirs.flat_map { |dir| Dir["#{ROOT}/#{dir}/src/**/*.{c,cc,cpp,cxx}"] }
