@@ -535,7 +535,7 @@ Dir.mktmpdir('lcf-schema-rom') do |dir|
   # SHA256 of the method's source; a change to one is checked against what the readers may do with a handle (pass it
   # to sget/skeys/elements_of/Array1D.new/Array2D.new, compare it with equal?, test it with is_a?/nil) and re-pinned.
   readers = {
-    'LCF.read_section' => nil, 'LCF.to_rb' => nil, 'LCF.int16_format' => nil, 'LCF.sget' => nil, 'LCF.skeys' => nil,
+    'LCF.read_section' => nil, 'LCF.section_end' => nil, 'LCF.bytes_section' => nil, 'LCF.to_rb' => nil, 'LCF.int16_format' => nil, 'LCF.sget' => nil, 'LCF.skeys' => nil,
     'LCF.elements_of' => nil,
     'LCF::Array1D#initialize' => nil, 'LCF::Array1D#[]' => nil, 'LCF::Array1D#int16_values' => nil,
     'LCF::Array1D#int16_at' => nil,
@@ -650,6 +650,8 @@ suite.finish!
 
 # READER PINS
 # LCF.read_section 7fe82d8127f3ae5d
+# LCF.section_end 67a6ebbe0089955f
+# LCF.bytes_section 4d42593e8fc8b761
 # LCF.to_rb 2a68896adf0cabc5
 # LCF.int16_format 99da2f9273aac7ef
 # LCF.sget f352029d7ab23e37
@@ -675,7 +677,7 @@ suite.finish!
 # LCF::Array2D.blank_table b85106192df023c6
 # LCF::Array2D.lazy_section 6c2733a3ebac90bf
 # LCF::File#initialize ea9332deec6d15dd
-# LCF::File#read_bytes 49abcfbb9eba0cf6
+# LCF::File#read_bytes 0cc9f9db60afffe0
 # LCF::File#schema 417816763ff50949
 # LCF::File#build_root 427cef6960ffe7fe
 # LCF::File#to_lcf c01e042875ee2a2c
