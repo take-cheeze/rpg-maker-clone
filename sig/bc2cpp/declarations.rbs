@@ -1125,6 +1125,7 @@ class Renpy::Expr
   def self.repr: (untyped, ?untyped) -> untyped
   def self.resolve: (untyped, untyped) -> untyped
   def self.rich_compare: (untyped, untyped, untyped) -> untyped
+  def self.set_method: (untyped, untyped, untyped, untyped) -> untyped
   def self.shared_refs: (untyped) -> untyped
   def self.slice: (untyped, untyped, untyped, ?untyped) -> untyped
   def self.slice_bounds: (untyped, untyped, untyped) -> untyped
@@ -1443,6 +1444,9 @@ class Renpy::PyRef
   def self.store: () -> untyped
   def self.store=: (untyped) -> untyped
   def self.transition_call: (untyped, untyped, untyped) -> untyped
+end
+# bc2cpp-native: base_renpy
+class Renpy::PySet < Array
 end
 # bc2cpp-native: base_renpy
 class Renpy::PySuper

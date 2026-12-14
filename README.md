@@ -929,8 +929,8 @@
   may subclass `Action`, `BarValue`, `InputValue` and `renpy.Displayable`:
   a screen runs such an action, draws the bar's `ui.adjustment`, edits the
   input value, and renders the displayable (`renpy.Render`, `Solid`), sending
-  it mouse and `renpy.timeout` events. Sets are
-  lists without duplicates; class instances are saved by class name and
+  it mouse and `renpy.timeout` events. Sets support `add`, `discard`,
+  `remove`, `update`, `clear`, `copy` and `pop`. Class instances are saved by class name and
   attributes, shared references and cycles kept (a class gone at load gives
   None, logged). `with` runs only over a class with
   `__enter__`/`__exit__`; other Python (other modules and calls) is skipped
