@@ -18,24 +18,14 @@ class RPG2k
       # The parent is held weakly: it is the one RPG2k object, which lives as long as the game, and a scene and its parent
       # refer to each other, a cycle that reference counting does not free. WeakRef is builtin in mrbbc; a build without it
       # (the VM) holds the object itself.
-      class ParentRef
-        def initialize(obj)
-          @ref = obj
-          @weak = false
-          begin
-            @ref = WeakRef.new(obj)
-            @weak = true
-          rescue NameError
-          end
-        end
-
-        def get
-          @weak ? @ref.__getobj__ : @ref
-        end
-      end
-
       def initialize parent
-        @parent_ref = ParentRef.new(parent)
+        @weak = false
+        begin
+          @parent_ref = WeakRef.new(parent)
+          @weak = true
+        rescue NameError
+          @parent_ref = parent
+        end
         @db = parent.db
         @map_tree = parent.map_tree
       end
@@ -43,7 +33,7 @@ class RPG2k
       def dispose ; end
 
       def parent
-        @parent_ref.get
+        @weak ? @parent_ref.__getobj__ : @parent_ref
       end
 
       attr_reader :db, :map_tree

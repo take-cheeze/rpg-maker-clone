@@ -955,13 +955,19 @@ class FakeParent
   def continue_game(slot = 1); continue_calls << slot; end
 end
 
-# A scene holds its parent weakly (Scene::Base::ParentRef): the game keeps the one RPG2k object alive for its whole run, so a
-# check keeps each parent it hands out alive the same way.
+# A scene holds its parent weakly (Scene::Base#initialize: @weak, @parent_ref): the game keeps the one RPG2k object alive for
+# its whole run, so a check keeps each parent it hands out alive the same way.
 KEPT_PARENTS = []
 
 def set_parent(scene, obj)
   KEPT_PARENTS << obj
-  scene.instance_variable_set(:@parent_ref, RPG2k::Scene::Base::ParentRef.new(obj))
+  begin
+    scene.instance_variable_set(:@parent_ref, WeakRef.new(obj))
+    scene.instance_variable_set(:@weak, true)
+  rescue NameError
+    scene.instance_variable_set(:@parent_ref, obj)
+    scene.instance_variable_set(:@weak, false)
+  end
 end
 
 def fake_parent(db)

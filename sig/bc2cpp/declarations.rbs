@@ -4241,7 +4241,6 @@ module RPG2k::Scene
 end
 # bc2cpp-native: base_rpg
 class RPG2k::Scene::Base
-  def parent: () -> untyped
   def db: () -> untyped
   def map_tree: () -> untyped
   def contents_bitmap: (untyped, untyped) -> untyped
@@ -4249,6 +4248,7 @@ class RPG2k::Scene::Base
   def draw_list_arrow_fallback: (untyped, untyped) -> untyped
   def draw_stat_segment: (untyped, untyped, untyped, untyped, untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
   def draw_wrapped_hint: (untyped, untyped, untyped) -> untyped
+  def parent: () -> untyped
   def play_animation_se: (untyped) -> untyped
   def screen_height: () -> untyped
   def screen_width: () -> untyped
@@ -4806,6 +4806,7 @@ class RPG2k::Scene::Map < RPG2k::Scene::Base
   def live_event: (untyped) -> untyped
   def map_animation_flash_target: (untyped) -> untyped
   def map_node_properties: () -> untyped
+  def map_world: () -> untyped
   def message_color: (untyped) -> untyped
   def missing_animation_wait: (untyped) -> untyped
   def move_autonomous: (untyped, untyped, ?untyped) -> untyped
@@ -4911,6 +4912,7 @@ class RPG2k::Scene::Map < RPG2k::Scene::Base
   def vehicle_bgm: (untyped) -> untyped
   def vehicle_passable?: (untyped, untyped, untyped, untyped) -> untyped
   def vehicle_pixel: (untyped) -> untyped
+  def vehicle_world: (untyped) -> untyped
   def victory_bgm: () -> untyped
   def warn_stale_terrain: (untyped, untyped, untyped) -> untyped
   def weather_drift: (untyped) -> untyped
