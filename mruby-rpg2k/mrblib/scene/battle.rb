@@ -643,11 +643,15 @@ class RPG2k
         return unless @state.party.respond_to?(:alternate_battle_layout?) &&
                       @state.party.alternate_battle_layout?
         allies = @ui.allies
-        @ui.actor_sprites = Array.new(allies.size) do |i|
+        sprites = Array.new(allies.size)
+        i = 0
+        while i < sprites.size
           ally = allies[i]
-          build_actor_sprite(ally.actor, i, defending: ally.defending, dead: ally.dead?,
-                             states: ally.states)
+          sprites[i] = build_actor_sprite(ally.actor, i, defending: ally.defending, dead: ally.dead?,
+                                          states: ally.states)
+          i += 1
         end
+        @ui.actor_sprites = sprites
       end
 
       # Idle, Dead, Bad-status and Defend pose ids within a

@@ -52,9 +52,18 @@ module QspiXip
     end
   end
 
+  # A constructor takes the address of each individually registered row before QSPI opens.
+  # Chunk registration only names its chunk, so the rows inside can stay external.
+  def constructor_rows(dir)
+    Dir.glob(File.join(dir, 'mrbgems', '*-compiled', '*_gen*.cpp')).flat_map do |path|
+      File.read(path).scan(/bc2cpp_proc_spec_register\(&(bc2cpp_proc_spec_\d+_row\d+)\)/).flatten
+    end.uniq.sort.map { |name| ['data', "_ZL#{name.bytesize}#{name}*"] }
+  end
+
   def write_fragments(build)
     rules = patterns(File.join(HERE, 'qspi_xip_placement.txt'))
     rules += patterns(File.join(HERE, 'qspi_xip_hot.txt')).map { |_, g| ['internal', g] }
+    rules += constructor_rows(ENV['WIO_MRUBY_BUILD_DIR']) if ENV['WIO_MRUBY_BUILD_DIR']
     # mrbbc functions and outlined sequences are numbered per build.
     mrbbc_hot = File.join(ENV.fetch('WIO_MRUBY_BUILD_DIR', ''), 'qspi_xip_hot_mrbbc.txt')
     rules += patterns(mrbbc_hot) if ENV['WIO_MRUBY_BUILD_DIR'] && File.file?(mrbbc_hot)

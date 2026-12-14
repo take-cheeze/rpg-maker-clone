@@ -542,17 +542,16 @@ class RPG2k
 
       def draw_status_row(sc, a, y)
         w = sc.width
-        line = ->(n) { y + n * LINE_H }
-        draw_system_text sc, STATUS_TEXT_X, line.call(0), w - STATUS_TEXT_X, LINE_H,
+        draw_system_text sc, STATUS_TEXT_X, y, w - STATUS_TEXT_X, LINE_H,
                          a.name.to_s, @skin
-        y2 = line.call(1)
+        y2 = y + LINE_H
         draw_system_text sc, STATUS_TEXT_X, y2, w - STATUS_TEXT_X, LINE_H,
                          term(:level_short), @skin, LABEL_COLOR
         draw_system_text sc, STATUS_LEVEL_X, y2, w - STATUS_LEVEL_X, LINE_H,
                          a.level.to_s, @skin
         draw_actor_state sc, a, STATUS_STATE_X, y2, w - STATUS_STATE_X, LINE_H, @skin
         draw_status_stat sc, y2, term(:hp_short), a.hp, a.display_max_hp, true
-        y3 = line.call(2)
+        y3 = y + 2 * LINE_H
         draw_status_exp sc, a, y3
         draw_status_stat sc, y3, term(:mp_short), a.mp, a.display_max_mp, false
       end
