@@ -991,8 +991,8 @@
   `offscreenleft`, `offscreenright`; bottom-centred by default). `transform`
   and `show ...:` ATL blocks animate position, alignment, alpha and zoom with
   `linear`/`ease`/`easein`/`easeout` (crop too), `pause`, `repeat`,
-  `parallel`, weighted `choice`, `on` handlers and `event` (`on hide` keeps
-  the image until it ends; `on replaced` is not played); other ATL lines
+  `parallel`, weighted `choice`, `on` handlers and `event` (`on hide` and
+  `on replaced` keep the outgoing image until the handler ends); other ATL lines
   and transforms are skipped with a log. Dialogue and NVL text
   word-wrap to the window (CJK breaks between characters); a say line too
   long for half the screen pages on confirm, and a full NVL page clears.
