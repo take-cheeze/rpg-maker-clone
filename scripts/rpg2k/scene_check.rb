@@ -794,7 +794,8 @@ end
 # raises TypeError on anything else).
 class ECmd < LCF::EventCommand
   def initialize(code, params = [], indent: 0, string: '')
-    super(LCF::EventList.new(LCF.append_event_command(String.new, code, indent, string, params)), 0)
+    bytes = LCF.append_event_command(String.new, code, indent, string, params)
+    super(bytes, LCF.event_index(bytes), 0)
   end
 end
 

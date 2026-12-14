@@ -67,6 +67,8 @@ load File.join(lib, 'game', 'battle.rb') # Game::Battle now lives in its own fil
 load File.join(lib, 'game', 'battle_support.rb') # battle-only helpers dropped from game.rb/interpreter.rb
 load File.join(lib, 'game', 'legacy_lsd.rb')
 load File.join(lib, 'game', 'lsd_io.rb') # Game::State#to_lsd/.from_lsd, split out for wio
+# The game's WeakRef shim: the interpreter holds its map and battle screen as WeakRefs.
+load File.join(lib, 'weakref.rb')
 load File.join(lib, 'interpreter.rb')
 
 # -- tiny test framework ------------------------------------------------------
@@ -193,7 +195,8 @@ end
 # raises TypeError on anything else).
 class FakeCmd < LCF::EventCommand
   def initialize(code, params = [], indent: 0, string: '')
-    super(LCF::EventList.new(LCF.append_event_command(String.new, code, indent, string, params)), 0)
+    bytes = LCF.append_event_command(String.new, code, indent, string, params)
+    super(bytes, LCF.event_index(bytes), 0)
   end
 end
 
