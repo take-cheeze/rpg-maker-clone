@@ -71,6 +71,7 @@ module Renpy
                datetime.date datetime.datetime datetime.timedelta datetime.date.today datetime.datetime.now
                datetime.datetime.today os.path.join os.path.basename os.path.dirname os.path.split
                os.path.splitext os.path.exists os.path.isfile os.path.isdir os.path.normpath os.getenv
+               Composite Transform renpy.seen_label
                time.time time.monotonic renpy.Render renpy.render renpy.redraw renpy.timeout
                renpy.restart_interaction renpy.register_statement renpy.IgnoreEvent ui.adjustment Solid].freeze
 
@@ -83,8 +84,13 @@ module Renpy
     # The running game's project (os.path against its files) and the scene's
     # Python hook (audio and the like from screen-side Python).
     def self.bind_scene(project, hook)
+      @seen_labels = nil
       @project = project
       @hook = hook
+    end
+
+    def self.mark_label_seen(pc)
+      @seen_labels[pc] = true unless @seen_labels.nil?
     end
 
     def self.call?(name)
@@ -108,6 +114,7 @@ module Renpy
       mod = name[0, dot]
       rest = name[(dot + 1)..]
       case mod
+      when "math" then return [true, Math::PI] if rest == "pi"
       when "re" then return [true, RE_FLAGS[rest]] if RE_FLAGS.key?(rest)
       when "pygame" then return [true, PYGAME[rest]] if PYGAME.key?(rest)
       when "os"
@@ -924,6 +931,32 @@ module Renpy
       when "renpy.render"
         Expr.want_args(name, args, 3, 5)
         render(args[0], args[1], args[2], args.size > 3 ? args[3] : 0.0, store)
+      when "renpy.seen_label"
+        Expr.want_args(name, args, 1, 1)
+        return false if @project.nil?
+        @seen_labels ||= Renpy.load_seen(@project.dir)
+        @seen_labels.key?(@project.labels[args[0]])
+      when "Transform"
+        Expr.want_args(name, args, 1, 1)
+        raise UnsupportedCall, "Transform supports image alpha only" unless args[0].is_a?(String) &&
+          kw.keys.all? { |k| k == "alpha" || k == "subpixel" }
+        r = render(args[0], 0, 0, 0, store)
+        r.data[:alpha] = (Expr.num(kw.fetch("alpha", 1.0)) * 255).round
+        r
+      when "Composite"
+        raise ExprError, "Composite needs a size and position/image pairs" unless args.size.odd?
+        size = args[0]
+        raise ExprError, "invalid Composite size" unless size.is_a?(Array) && size.size == 2
+        w, h = Expr.num(size[0]), Expr.num(size[1])
+        blits = []
+        i = 1
+        while i < args.size
+          pos = args[i]
+          raise ExprError, "invalid Composite position" unless pos.is_a?(Array) && pos.size == 2
+          blits.push([render(args[i + 1], w, h, 0, store), Expr.num(pos[0]).round, Expr.num(pos[1]).round])
+          i += 2
+        end
+        PyNative.new(:render, { w: w, h: h, blits: blits })
       when "renpy.redraw"
         @redraw = true
         nil
@@ -1229,7 +1262,7 @@ class RenpyVN
       end
       unless d[:image].nil?
         b = image(d[:image])
-        c.blt(x, y, b, RGSS::Rect.new(0, 0, b.width, b.height)) unless b.nil?
+        c.blt(x, y, b, RGSS::Rect.new(0, 0, b.width, b.height), d[:alpha] || 255) unless b.nil?
       end
       d[:blits].each { |src, bx, by| paint_render(c, src, x + bx, y + by) }
     end

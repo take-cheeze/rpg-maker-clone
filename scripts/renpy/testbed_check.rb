@@ -4175,6 +4175,33 @@ wlog = quietly do
 end
 style_errors.push "template widget styles #{wlog.inspect}" unless
   wlog.include?("[RENPY-STYLE] widgets: styles bar, default, input, label_text, slider, vbar, vscrollbar")
+Dir.mktmpdir do |tmp|
+  Dir.mkdir(File.join(tmp, "game"))
+  File.write(File.join(tmp, "game", "script.rpy"), <<~RPY)
+    python early:
+        def layers(st, at):
+            calls.append(st)
+            if st == 0:
+                return Composite((40, 30)), 0.03
+            return Composite((80, 30)), None
+    default calls = []
+    image backdrop = DynamicDisplayable(layers)
+    screen main_menu():
+        add "backdrop"
+    label start:
+        return
+  RPY
+  proj = Renpy::Project.new(tmp)
+  store = Renpy.title_store(proj)
+  view = RenpyVN::ScreenView.new(proj, proj.screens["main_menu"], store, true)
+  widths = [view.items.first.w]
+  5.times do
+    view.tick
+    widths.push(view.items.first.w)
+  end
+  style_errors.push "dynamic screen timing #{widths.inspect}" unless
+    widths == [40, 40, 80, 80, 80, 80] && store["calls"].size == 2
+end
 # An Image() background keeps its size, placed by its own align.
 spec = Renpy.style_background('Image("gui/textbox.png", xalign=0.5, yalign=1.0)', {}, "idle_")
 style_errors.push "Image() spec #{spec.inspect}" unless spec == [:file, "gui/textbox.png", [0.5, 1.0]]

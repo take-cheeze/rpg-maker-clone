@@ -71,7 +71,7 @@ module Renpy
                                          itertools.islice itertools.count print dict.fromkeys
                                          renpy.random.shuffle random.shuffle renpy.random.sample random.sample
                                          renpy.random.uniform random.uniform renpy.random.randrange random.randrange
-                                         math.floor math.ceil math.sqrt]).freeze
+                                         math.floor math.ceil math.sqrt math.cos]).freeze
     # Keywords each builtin takes; nil: any (dict).
     BUILTIN_KW = { "round" => %w[ndigits], "sorted" => %w[key reverse], "min" => %w[key default],
                    "max" => %w[key default], "sum" => %w[start], "dict" => nil,
@@ -1261,11 +1261,12 @@ module Renpy
       when "renpy.random.shuffle", "random.shuffle", "renpy.random.sample", "random.sample",
            "renpy.random.uniform", "random.uniform", "renpy.random.randrange", "random.randrange"
         random_call(name[(name.rindex(".") + 1)..], args)
-      when "math.floor", "math.ceil", "math.sqrt"
+      when "math.floor", "math.ceil", "math.sqrt", "math.cos"
         want_args(name, args, 1, 1)
         x = num(args[0])
         return x.floor if name == "math.floor"
         return x.ceil if name == "math.ceil"
+        return Math.cos(x) if name == "math.cos"
         raise ExprError, "ValueError: math domain error" if x < 0
         Math.sqrt(x)
       when "pow"
@@ -3783,7 +3784,7 @@ module Renpy
     MODULES = %w[renpy random store itertools math re datetime os os.path time pygame].freeze
     # The names `from m import` binds, as the builtins "m.name".
     FROM_NAMES = { "random" => %w[randint choice random shuffle uniform randrange sample], "itertools" => %w[islice count],
-                   "math" => %w[floor ceil sqrt], "datetime" => %w[date datetime timedelta],
+                   "math" => %w[floor ceil sqrt cos], "datetime" => %w[date datetime timedelta],
                    "re" => %w[compile match search fullmatch sub subn findall finditer split escape],
                    "os.path" => %w[join basename dirname split splitext exists isfile isdir normpath] }.freeze
     IDENT = /\A[A-Za-z_]\w*\z/

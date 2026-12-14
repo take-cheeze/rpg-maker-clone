@@ -1720,6 +1720,9 @@ class RenpyVN
             @pc = target
           end
         when :label
+          @seen ||= Renpy.load_seen(@project.dir)
+          Renpy.mark_seen(@project.dir, @seen, @pc)
+          Renpy::PyLib.mark_label_seen(@pc)
           bind_params(s)
           @pc = next_pc(@pc)
         when :return

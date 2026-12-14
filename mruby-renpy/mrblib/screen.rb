@@ -1277,6 +1277,7 @@ module Renpy
   # The store the title screen reads before any game runs: persistent
   # fields, `define`s, init python blocks and `default`s, in script order.
   def self.title_store(project)
+    PyLib.bind_scene(project, nil)
     store = { "main_menu" => true, "_in_replay" => nil, "config.overlay_screens" => [] }
     load_persistent(project.dir, store)
     stmts = project.stmts
@@ -1284,7 +1285,7 @@ module Renpy
       if s.kind == :define
         next if s.who.to_s.match?(/\A\s*\w*Character\s*\(/)
         store[s.text] = Expr.value(s.who, store)
-      elsif s.kind == :python_line && s.text.end_with?(":") && s.text.match?(/\Ainit\b.*\bpython\b/)
+      elsif s.kind == :python_line && s.text.end_with?(":") && s.text.match?(/\A(init\b.*\bpython|python\s+early)\b/)
         body = []
         j = i + 1
         while j < stmts.size && stmts[j].indent > s.indent
@@ -1337,6 +1338,8 @@ class RenpyVN
       @bar_hover = nil
       @sprite = nil
       @images = {}
+      @dynamic = {}
+      @elapsed = 0.0
       @timer_left = {}
       @selected_action = nil
       @scratch = RGSS::Bitmap.new(1, 1)
@@ -1504,6 +1507,10 @@ class RenpyVN
     def tick
       edge_scroll
       step_anims
+      @elapsed += Renpy::ATL::FRAME
+      due = @dynamic.values.select { |d| d[:next] && d[:next] <= @elapsed }
+      due.each { |d| update_dynamic(d) }
+      refresh(@store) unless due.empty?
       blink_caret
       ended = step_cdds
       return ended unless ended.nil?
@@ -1560,6 +1567,7 @@ class RenpyVN
       @timers = ctx[:timers]
       @keys = ctx[:keys]
       @ons = ctx[:ons]
+      @dynamic.delete_if { |name, _| !@items.any? { |it| it.kind == :image && it.text == name } }
       ctx[:notes].each { |m| note(m) }
       note_styles(ctx)
       @items.each do |it|
@@ -2026,7 +2034,37 @@ class RenpyVN
       ((size || RGSS::Font.default_size) * k).round
     end
 
+    def update_dynamic(d)
+      t = @elapsed - d[:start]
+      d[:next] = nil
+      ok, pair = Renpy::PyLib.screen_call(d[:fn], [t, t], @store, "DynamicDisplayable")
+      return unless ok
+      unless pair.is_a?(Array) && pair.size == 2
+        note("DynamicDisplayable callback must return (displayable, delay)")
+        return
+      end
+      child, delay = pair
+      r = Renpy::PyLib.render(child, RGSS::Graphics.width, RGSS::Graphics.height, t, @store)
+      d[:render] = r
+      d[:next] = @elapsed + Renpy::Expr.num(delay) unless delay.nil?
+    rescue Renpy::ExprError => e
+      note("DynamicDisplayable: #{e.message}")
+    end
+
     def image_size(name)
+      src = @project.images[name]
+      callback = src.is_a?(String) ? src[/\ADynamicDisplayable\(\s*([\w.]+)\s*\)\z/, 1] : nil
+      unless callback.nil?
+        unless @dynamic.key?(name)
+          fn = Renpy::Expr.value(callback, @store)
+          @dynamic[name] = { fn: fn, start: @elapsed }
+          update_dynamic(@dynamic[name])
+        end
+        r = @dynamic[name][:render]
+        return nil if r.nil?
+        return [r.data[:w].round, r.data[:h].round] if r.data[:image].nil?
+        name = r.data[:image]
+      end
       b = image(name)
       b.nil? ? nil : [b.width, b.height]
     end
@@ -2151,6 +2189,10 @@ class RenpyVN
       when :image, :imagebutton
         return draw_hotspot(c, it, x, y, selected) if it.extra.is_a?(Hash) && !it.extra[:map].nil?
         name = it.kind == :imagebutton && selected && !it.image.nil? && !image(it.image).nil? ? it.image : it.text
+        if @dynamic.key?(name)
+          r = @dynamic[name][:render]
+          return r.nil? ? nil : paint_render(c, r, x, y)
+        end
         b = name.nil? ? nil : image(name)
         c.blt(x, y, b, RGSS::Rect.new(0, 0, b.width, b.height)) unless b.nil?
         c.fill_rect(x, y + it.h - 2, it.w, 2, RGSS::Color.new(255, 255, 255, 160)) if selected && name == it.text
