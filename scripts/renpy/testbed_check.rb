@@ -3343,6 +3343,7 @@ ELEMENTS_SRC = <<~RPY
       viewport:
           xysize (200, 60)
           scrollbars "vertical"
+          draggable True
           mousewheel True
           vbox:
               textbutton "r0" action Return(0)
@@ -3397,6 +3398,13 @@ Dir.mktmpdir do |tmp|
     RGSS::Input.text = "\bJo\n"
     frame.call
     RGSS::Input.text = ""
+    frame.call(nil, 150, 50, true)
+    frame.call(nil, 150, 20, true)
+    view = scene.instance_variable_get(:@screen_call)
+    element_errors.push "called viewport drag" unless view.instance_variable_get(:@scroll).values == [30]
+    frame.call(nil, 150, 80, true)
+    frame.call(nil, 150, 80)
+    element_errors.push "called viewport clamp" unless view.instance_variable_get(:@scroll).values == [0]
     3.times { frame.call(RGSS::Input::DOWN) }
     scroll = scene.instance_variable_get(:@screen_call).instance_variable_get(:@scroll).values
     frame.call(RGSS::Input::DOWN)
@@ -3483,6 +3491,7 @@ Dir.mktmpdir do |tmp|
     screen notes():
         viewport:
             xysize (200, 56)
+            draggable True
             mousewheel True
             vbox:
                 text "a0"
@@ -3526,6 +3535,14 @@ Dir.mktmpdir do |tmp|
     frame.call(wheel: 1)
     frame.call(wheel: -1, at: [5, 5])
     offsets = scene.instance_variable_get(:@screens_shown)["notes"].instance_variable_get(:@scroll).values
+    notes = scene.instance_variable_get(:@screens_shown)["notes"]
+    RGSS::Input.mouse_down = true
+    frame.call(at: [5, 45])
+    frame.call(at: [250, 10])
+    typing_errors.push "shown drag clamp" unless notes.instance_variable_get(:@scroll).values == [56]
+    RGSS::Input.mouse_down = false
+    frame.call(at: [5, 45])
+    typing_errors.push "shown drag release" unless notes.instance_variable_get(:@scroll).values == [56]
     frame.call(text: "c")
     frame.call(text: "d")
     store = scene.instance_variable_get(:@store)
