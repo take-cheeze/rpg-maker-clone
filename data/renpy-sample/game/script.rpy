@@ -79,9 +79,13 @@ transform pulse(t=0.05):
 
 python early:
     def sidenote_parse(lexer):
-        return None
-    def sidenote_run(data):
-        return None
+        topic = lexer.require(lexer.word)
+        lexer.require(":")
+        lexer.expect_eol()
+        return topic
+    def sidenote_run(topic):
+        global sidenote_topic
+        sidenote_topic = topic
     renpy.register_statement("sidenote", parse=sidenote_parse, execute=sidenote_run, block="script")
 
 init python:
@@ -320,9 +324,9 @@ label start:
     e "[bag.owner]'s bag: [bag.summary()]."
     $ pouch = "{} items, {:.2f} each".format(len(bag.items), gold / 4.0) + " (%s)" % bag.owner[::-1].lower()
     e "Pouch: [pouch]."
-    sidenote:
+    sidenote margin:
         show eileen happy at pulse
-        e "A creator-defined statement's block runs in line." id sample_sidenote_1
+        e "A creator-defined statement's block runs in line after its [sidenote_topic] callback." id sample_sidenote_1
     pass
     menu where_to:
         e "Where to?"

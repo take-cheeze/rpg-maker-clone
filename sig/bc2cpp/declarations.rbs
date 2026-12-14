@@ -1357,6 +1357,7 @@ module Renpy::PyLib
   def self.input_set: (untyped, untyped, untyped) -> untyped
   def self.input_value: (untyped, untyped) -> untyped
   def self.isoformat: (untyped, untyped) -> untyped
+  def self.lexer_method: (untyped, untyped, untyped, untyped) -> untyped
   def self.lookup: (untyped, untyped) -> untyped
   def self.make_date: (untyped, untyped, untyped) -> untyped
   def self.make_datetime: (untyped, untyped, untyped) -> untyped
@@ -1529,6 +1530,7 @@ module Renpy::Python
   def self.make_lambda: (untyped, untyped) -> untyped
   def self.next_gen_serial: () -> untyped
   def self.object?: (untyped) -> untyped
+  def self.parse_statement: (untyped, untyped, untyped) -> untyped
   def self.plain: (untyped) -> untyped
   def self.plain?: (untyped) -> untyped
   def self.reach: (untyped, untyped) -> untyped
@@ -1886,6 +1888,7 @@ class RenpyVN::PlayScene
   def pointer_choice: () -> untyped
   def position_sprite: (untyped, untyped, ?untyped, ?untyped) -> untyped
   def pref_assigned: (untyped) -> untyped
+  def prepare_statements: (untyped) -> untyped
   def probe_drive: () -> untyped
   def put_layers: () -> untyped
   def put_on_layer: (untyped, untyped) -> untyped
