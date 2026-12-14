@@ -1010,6 +1010,19 @@ struct InUse {
   }
 };
 
+#ifdef NFCX_MRUBY_COMPAT_H
+__attribute__((cold)) void in_use_str(const char* p, long len, void* data) {
+  static_cast<InUse*>(data)->mark(p, static_cast<size_t>(len));
+}
+
+__attribute__((cold)) void in_use_data(void* ptr,
+                                       const mrb_data_type* t,
+                                       void* data) {
+  const ShortArray* a = static_cast<const ShortArray*>(ptr);
+  if (t == &short_array_type && a && a->view)
+    static_cast<InUse*>(data)->mark(a->view, static_cast<size_t>(a->len) * 2);
+}
+#else
 __attribute__((cold)) int in_use_object(mrb_state*, RBasic* obj, void* data) {
   InUse& u = *static_cast<InUse*>(data);
   if (obj->tt == MRB_TT_STRING) {
@@ -1024,6 +1037,7 @@ __attribute__((cold)) int in_use_object(mrb_state*, RBasic* obj, void* data) {
   }
   return MRB_EACH_OBJ_OK;
 }
+#endif
 
 // MAPPED_LCF (include/lcf_file_map.h).
 lcf_file_map_fn g_file_map = nullptr;
@@ -1079,12 +1093,18 @@ extern "C" __attribute__((cold)) void lcf_mapped_in_use(
   for (size_t i = 0; i < n; ++i)
     used[i] = false;
   InUse u{ranges, n, used};
+#ifdef NFCX_MRUBY_COMPAT_H
+  // mrbbc has no mruby heap to walk: it reports its borrows after a
+  // collection, and copies every symbol's name.
+  nfcx_each_borrowed(M, in_use_str, in_use_data, &u);
+#else
   // It runs a full GC first, so only what is still reachable counts.
   mrb_objspace_each_objects(M, in_use_object, &u);
   for (mrb_sym i = 1; i <= M->symidx; ++i)
     u.mark(reinterpret_cast<const void*>(
                reinterpret_cast<uintptr_t>(M->symtbl[i]) & ~uintptr_t(1)),
            1);
+#endif
 }
 
 // OWNER_CALL_DIRECT rows (NATIVE_ROWS in tools/bc2cpp/owner_call_direct.rb):
