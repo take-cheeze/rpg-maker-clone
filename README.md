@@ -1001,7 +1001,9 @@
   position and size properties, `text`, `textbutton`, `imagebutton`, `add`,
   `null`, `if`/`for`/`use`/`$`/`default`, `key` (Escape) and `timer`;
   actions `Return`, `Jump`, `SetVariable`, `SetScreenVariable`, `Show`/`Hide`.
-  `viewport`/`vpgrid` clip and scroll (up/down, the wheel with `mousewheel`; no drag), `bar`/`vbar`
+  `viewport`/`vpgrid` clip and scroll vertically (up/down, the wheel with `mousewheel`,
+  dragging non-interactive content with `draggable True`, or hovering near an edge
+  with `edgescroll (distance, speed)` in pixels and pixels per second). `bar`/`vbar`
   draw their value (`AnimatedValue` moves to it over its delay; a `VariableValue`/`FieldValue`/`Preference` bar moves with left/right
   and the mouse, also in a `show screen` HUD over running dialogue), `button:`
   blocks, `imagemap` (`hotspot`s pick like buttons, `hotbar`s like bars, cut

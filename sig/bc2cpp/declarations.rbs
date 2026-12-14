@@ -1739,7 +1739,6 @@ class RenpyVN::PlayScene
   def audio_stop: (untyped, untyped) -> untyped
   def audio_volume: (untyped, untyped) -> untyped
   def auto_click_ends: () -> untyped
-  def bars_in_screens: () -> untyped
   def begin_reveal: (untyped) -> untyped
   def bind_params: (untyped) -> untyped
   def blend?: (untyped) -> untyped
@@ -1965,6 +1964,7 @@ class RenpyVN::PlayScene
   def scene_clears_layer: () -> untyped
   def scope_entries: (?untyped) -> untyped
   def scoped_transition: (untyped, untyped) -> untyped
+  def scroll_or_adjust_screens: () -> untyped
   def set_background: (untyped) -> untyped
   def set_channel_volume: (untyped, untyped, untyped) -> untyped
   def set_cover: (untyped) -> untyped
@@ -2043,6 +2043,7 @@ class RenpyVN::PlayScene
 end
 # bc2cpp-native: base_renpy
 module RenpyVN::Pointer
+  def self.active?: () -> untyped
   def self.click?: () -> untyped
   def self.down?: () -> untyped
   def self.moved?: () -> untyped
@@ -2099,6 +2100,7 @@ class RenpyVN::ScreenView
   def checked?: (untyped) -> untyped
   def container?: (untyped) -> untyped
   def dispose: () -> untyped
+  def drag_viewport: () -> untyped
   def draw: () -> untyped
   def draw_background: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def draw_bar: (untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
@@ -2113,6 +2115,7 @@ class RenpyVN::ScreenView
   def draw_text_line: (untyped, untyped, untyped, untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
   def draw_thumb: (untyped, untyped, untyped, untyped) -> untyped
   def draw_vscrollbar: (untyped, untyped, untyped, untyped, untyped, untyped, untyped) -> untyped
+  def edge_scroll: () -> untyped
   def element_live?: (untyped) -> untyped
   def focus=: (untyped) -> untyped
   def focus_click: () -> untyped
@@ -2143,6 +2146,7 @@ class RenpyVN::ScreenView
   def scaled_size: (untyped) -> untyped
   def scroll_focused: (untyped) -> untyped
   def scroll_into_view: () -> untyped
+  def scroll_to: (untyped, untyped) -> untyped
   def seed_inputs: (untyped) -> untyped
   def select_action: (untyped) -> untyped
   def shown_rect: (untyped) -> untyped

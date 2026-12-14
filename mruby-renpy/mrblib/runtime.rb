@@ -412,8 +412,8 @@ class RenpyVN
         update_screen_call
       elsif type_into_screens
         # Typing went to a shown screen's input (screen.rb).
-      elsif bars_in_screens
-        # A shown screen's bar took the press or arrow (screen.rb).
+      elsif scroll_or_adjust_screens
+        # A shown viewport or bar took the input (screen.rb).
       elsif overlay_pick
         # A quick menu button ran (style.rb).
       elsif update_controls

@@ -1,0 +1,1 @@
+- Ren'Py screens support vertical dragging in `viewport` and `vpgrid` with `draggable True`.

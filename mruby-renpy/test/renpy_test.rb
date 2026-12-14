@@ -1474,10 +1474,12 @@ end
 
 assert "A viewport clips and scrolls its children; vpgrid lays a grid" do
   src = "screen s():\n    viewport:\n        xysize (100, 40)\n        yinitial 1.0\n        vbox:\n" \
-        "            text \"a\"\n            text \"b\"\n    vpgrid:\n        cols 2\n        ypos 100\n" \
+        "            text \"a\"\n            text \"b\"\n    vpgrid:\n        cols 2\n        ypos 100\n        draggable True\n" \
         "        text \"c\"\n        text \"d\"\n        text \"e\"\n"
   items, ctx = element_items(src, {})
   assert_equal [:viewport, 0, 0, 100, 40], [items[0].kind, items[0].x, items[0].y, items[0].w, items[0].h]
+  assert_false items[0].extra[:draggable]
+  assert_true items[3].extra[:draggable]
   assert_equal 16, items[0].extra[:off]
   assert_equal [0, 0, 10, 12], items[1].clip
   assert_equal [0, 12, 10, 28], items[2].clip
