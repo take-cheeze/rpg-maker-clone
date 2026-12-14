@@ -1,0 +1,1 @@
+- Wio mrbbc uses direct calls for eligible RPG2k methods and smaller heap records for method definitions.

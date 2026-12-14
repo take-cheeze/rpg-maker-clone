@@ -1,0 +1,1 @@
+- Wio mrbbc uses smaller class records and collects temporary objects earlier so the RPG2k title menu can load within 192 KiB of RAM.

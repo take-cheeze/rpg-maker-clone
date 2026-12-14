@@ -1,0 +1,1 @@
+- Wio mrbbc uses the built-in WeakRef implementation to avoid a missing `__getobj__` error during startup.
