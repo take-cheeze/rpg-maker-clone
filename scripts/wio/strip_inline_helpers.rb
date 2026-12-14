@@ -261,7 +261,7 @@ REWRITES = {
         expect_lines: 4, digest: '6b5b53c42754ef54' },
       { first: '      def try_open_menu',
         last: '      end', # def try_open_menu's own `end`
-        expect_lines: 6, digest: '1a32b8a1d8cc15e0' },
+        expect_lines: 6, digest: 'f49bd247e5bbee45' },
       { first: '      def close_name_input',
         last: '      end', # def close_name_input's own `end`
         expect_lines: 12, digest: 'a3b5e75b8efaa27e' },
@@ -492,7 +492,7 @@ REWRITES = {
 ' }, # player_jump_offset
       { old: '            try_open_menu
 ',
-        new: '            (unless (event_busy?) || !(@state.menu_access) || !(Input.trigger?(Input::B)); @parent.push Scene::Menu.new(@parent, @state); end)
+        new: '            (unless (event_busy?) || !(@state.menu_access) || !(Input.trigger?(Input::B)); parent.push Scene::Menu.new(parent, @state); end)
 ' }, # try_open_menu
       { old: '        close_name_input
 ',
@@ -857,7 +857,7 @@ REWRITES = {
     deletions: [
       { first: '      def update_slots',
         last: '      end', # def update_slots's own `end`
-        expect_lines: 52, digest: 'e6e6522241a88889' },
+        expect_lines: 52, digest: '35f47662d7de4c7e' },
       { first: '      def cand_row_count',
         last: '      end', # def cand_row_count's own `end`
         expect_lines: 3, digest: '668435a33f54776d' },
@@ -873,7 +873,7 @@ REWRITES = {
 ',
         new: '        @mode == :items ? update_items : (party = @state.party.actors; if Input.trigger?(Input::B)
           play_system_se(SFX_CANCEL)
-          @parent.pop
+          parent.pop
         elsif Input.trigger?(Input::DOWN) || Input.repeat?(Input::DOWN)
           move_slot_cursor(1)
         elsif Input.trigger?(Input::UP) || Input.repeat?(Input::UP)
@@ -955,7 +955,7 @@ REWRITES = {
         expect_lines: 6, digest: '4d1f1a8dcca95d75' },
       { first: '      def update_end_game_confirm',
         last: '      end', # def update_end_game_confirm's own `end`
-        expect_lines: 19, digest: 'ac9071419b88afdd' },
+        expect_lines: 19, digest: '6d9a857f4d110bf4' },
       { first: '      def wait_term_for(key, term_name)',
         last: '      end', # def wait_term_for's own `end`
         expect_lines: 4, digest: '38cb6ccdef58fbba' },
@@ -998,7 +998,7 @@ REWRITES = {
           play_system_se(SFX_DECISION)
           if @confirm_index == END_GAME_YES
             RGSS::Audio.bgm_fade(400)
-            @parent.return_to_title
+            parent.return_to_title
           else
             close_end_game_confirm
           end
@@ -1041,7 +1041,7 @@ REWRITES = {
     deletions: [
       { first: '      def update_skills',
         last: '      end', # def update_skills's own `end`
-        expect_lines: 23, digest: '580c93e6d8be2760' },
+        expect_lines: 23, digest: 'bd5f7e912a646dd4' },
       { first: '      def leave_target',
         last: '      end', # def leave_target's own `end`
         expect_lines: 25, digest: '0479fa75a0e45813' },
@@ -1057,7 +1057,7 @@ REWRITES = {
 ',
         new: '        else (if Input.trigger?(Input::B)
           play_system_se(SFX_CANCEL)
-          @parent.pop
+          parent.pop
         elsif Input.trigger?(Input::DOWN) || Input.repeat?(Input::DOWN)
           move_skill_cursor(COLUMN_MAX)
         elsif Input.trigger?(Input::UP) || Input.repeat?(Input::UP)

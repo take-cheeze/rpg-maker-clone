@@ -194,7 +194,7 @@ class RPG2k
       def update_skills
         if Input.trigger?(Input::B)
           play_system_se(SFX_CANCEL)
-          @parent.pop
+          parent.pop
         elsif Input.trigger?(Input::DOWN) || Input.repeat?(Input::DOWN)
           move_skill_cursor(COLUMN_MAX)
         elsif Input.trigger?(Input::UP) || Input.repeat?(Input::UP)
@@ -410,7 +410,7 @@ class RPG2k
         if switch
           @state.switches[switch] = true
           play_skill_sound_effect(sid)
-          @parent.pop_to_map
+          parent.pop_to_map
         else
           play_system_se(SFX_BUZZER)
         end
@@ -555,7 +555,7 @@ class RPG2k
       def queue_teleport(target)
         @state.switches[target[:switch_id]] = true if target[:switch_id]
         @state.pending_teleport = [target[:map_id], target[:x], target[:y], 0]
-        @parent.pop_to_map
+        parent.pop_to_map
       end
 
       # :teleport_target's own left side -- unlike :target mode (which

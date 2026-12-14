@@ -256,7 +256,7 @@ class RPG2k
 
         if Input.trigger?(Input::B)
           play_system_se(SFX_CANCEL)
-          @parent.pop
+          parent.pop
         # Holding Down/Up auto-repeats the cursor after the initial delay, not
         # just a single step per tap -- `Input.repeat?`'s own timing (this
         # build's own `mruby-rgss/mrblib/lib.rb`) is independently measured
@@ -383,15 +383,15 @@ class RPG2k
         case @mode
         when :save
           play_system_se(SFX_DECISION)
-          @parent.save_game(@game_state, slot)
-          @parent.pop
+          parent.save_game(@game_state, slot)
+          parent.pop
         when :load
           # An empty slot has nothing to resume -- refused (Buzzer), like the
           # selection key on a title screen Continue with no save at all
           # (Scene::Title#update).
           if @slots[@index]
             play_system_se(SFX_DECISION)
-            @parent.continue_game(slot)
+            parent.continue_game(slot)
           else
             play_system_se(SFX_BUZZER)
           end

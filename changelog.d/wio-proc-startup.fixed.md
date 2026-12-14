@@ -1,0 +1,1 @@
+- Wio keeps procedure metadata needed by startup constructors in internal flash.

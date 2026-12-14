@@ -17,6 +17,8 @@
 require 'ostruct'
 require 'stringio'
 require 'tmpdir'
+# The game's WeakRef shim (the closed build and the VM have no builtin one), so a scene's parent is held as in the game.
+load File.expand_path('../../mruby-rpg2k/mrblib/weakref.rb', __dir__)
 
 # -- RGSS stubs (just enough for Scene::Map to build, render and tick) --------
 
@@ -955,8 +957,19 @@ class FakeParent
   def continue_game(slot = 1); continue_calls << slot; end
 end
 
+# A scene holds its parent weakly (Scene::Base#initialize: @parent_ref): the game keeps the one RPG2k object alive for
+# its whole run, so a check keeps each parent it hands out alive the same way.
+KEPT_PARENTS = []
+
+def set_parent(scene, obj)
+  KEPT_PARENTS << obj
+  scene.instance_variable_set(:@parent_ref, WeakRef.new(obj))
+end
+
 def fake_parent(db)
-  FakeParent.new(db) { |id| fake_map(id, {}) }
+  parent = FakeParent.new(db) { |id| fake_map(id, {}) }
+  KEPT_PARENTS << parent
+  parent
 end
 
 # Stands in for the real LCF::MapUnit a Game::Map wraps, for the Map Editor's
@@ -4053,7 +4066,7 @@ check "a Common Event Parallel Process's own waiting Key Input Proc leaves " \
   ce = OpenStruct.new(start_term: 4, need_flag: false, switch_id: nil,
                       event: [ECmd.new(ic::KEY_INPUT_PROC, [1, 1, 0, 1, 0, 0, 0, 0, 0, 0])])
   scene = new_scene({}, common: { 7 => ce })
-  parent = scene.instance_variable_get(:@parent)
+  parent = scene.parent
   scene.update # the Parallel Process arms the wait -- genuinely parked, no message window up
   p = scene.instance_variable_get(:@parallels).find { |pp| pp.common_event_id == 7 }
   eq :key_input, p.interp.wait_kind,
@@ -4584,7 +4597,7 @@ check 'Return to Title Screen hands control back to the app' do
   auto = page(trigger: 3)
   auto.event_commands = [ECmd.new(ic::RETURN_TO_TITLE, [])]
   scene = new_scene({ 1 => event(2, 2, auto) }, player: [5, 5])
-  parent = scene.instance_variable_get(:@parent)
+  parent = scene.parent
   5.times { scene.update }
   ok parent.returned_to_title, 'the app was told to return to the title screen'
 end
@@ -4602,7 +4615,7 @@ check 'Return to Title Screen issued from a Parallel Process also hands control 
   par = page(trigger: 4) # Parallel Process
   par.event_commands = [ECmd.new(ic::RETURN_TO_TITLE, [])]
   scene = new_scene({ 1 => event(2, 2, par) }, player: [0, 0])
-  parent = scene.instance_variable_get(:@parent)
+  parent = scene.parent
   5.times { scene.update }
   ok parent.returned_to_title,
      'the app was told to return to the title screen from a Parallel Process too'
@@ -5206,7 +5219,7 @@ check 'a Show Choices that forbids cancelling swallows the cancel key' do
   scene.update
   RGSS::Input.reset
   ok scene.instance_variable_get(:@message), 'the choice stayed on screen'
-  parent = scene.instance_variable_get(:@parent)
+  parent = scene.parent
   ok parent.pushed.empty?, 'and the cancel key did not leak to the main menu'
 end
 
@@ -5806,7 +5819,7 @@ end
 
 check 'the menu opens on cancel only when menu access is allowed' do
   scene = new_scene({}, player: [2, 2])
-  parent = scene.instance_variable_get(:@parent)
+  parent = scene.parent
   st = scene.instance_variable_get(:@state)
 
   st.menu_access = false
@@ -8365,7 +8378,7 @@ check 'Enemy Encounter scene: a Lose-branch recovery beats a racing ' \
   # A frail hero the two Slimes overwhelm.
   st.instance_variable_set(:@party,
                            BattleStubParty.new(BattleStubActor.new(atk: 6, dfn: 0, agi: 3, hp: 10)))
-  parent = scene.instance_variable_get(:@parent)
+  parent = scene.parent
   scene.update
   battle_attack_to_end(scene)
   RGSS::Input.triggered = [RGSS::Input::C] # dismiss the defeat result -> finish_battle
@@ -8397,7 +8410,7 @@ check 'Enemy Encounter scene: a game-over defeat returns to the title' do
   RGSS::Input.triggered = []
   # finish_battle wrote the wipe back to the party, then went to the title.
   ok st.party.all_dead?, 'the party was wiped out'
-  parent = scene.instance_variable_get(:@parent)
+  parent = scene.parent
   ok parent.game_over_shown, 'a game-over defeat puts up the Game Over screen'
 end
 
@@ -8619,7 +8632,7 @@ check 'Enemy Encounter scene: a game-over defeat returns to the title' do
                            BattleStubParty.new(BattleStubActor.new(atk: 6, dfn: 0, agi: 3, hp: 10)))
   scene.update
   battle_attack_to_end(scene) # the hero is worn down -> the defeat result shows
-  parent = scene.instance_variable_get(:@parent)
+  parent = scene.parent
   ok !parent.game_over_shown, 'still on the defeat result, not yet game over'
   RGSS::Input.triggered = [RGSS::Input::C] # dismiss the defeat result
   scene.update
@@ -8664,7 +8677,7 @@ check 'a game-over defeat does not touch this scene\'s own sprites after ' \
   st = scene.instance_variable_get(:@state)
   st.instance_variable_set(:@party,
                            BattleStubParty.new(BattleStubActor.new(atk: 6, dfn: 0, agi: 3, hp: 10)))
-  parent = scene.instance_variable_get(:@parent)
+  parent = scene.parent
   parent.define_singleton_method(:show_game_over) do |state = nil|
     @game_over_shown = true
     @game_over_state = state
@@ -8688,7 +8701,7 @@ check 'Game Over event command returns to the title, abandoning the event' do
   ]
   scene = new_scene({ 1 => event(2, 2, auto) })
   st = scene.instance_variable_get(:@state)
-  parent = scene.instance_variable_get(:@parent)
+  parent = scene.parent
   5.times do
     scene.update
     break if parent.game_over_shown
@@ -8731,7 +8744,7 @@ check 'an event that wipes the party drops into Game Over' do
   scene = new_scene({ 1 => event(2, 2, auto) })
   st = scene.instance_variable_get(:@state)
   st.instance_variable_set(:@party, WipeStubParty.new)
-  parent = scene.instance_variable_get(:@parent)
+  parent = scene.parent
   5.times do
     scene.update
     break if parent.game_over_shown
@@ -8851,7 +8864,7 @@ check 'a game-over battle defeat hands its Game::State to the Game Over screen' 
   RGSS::Input.triggered = [RGSS::Input::C] # dismiss the defeat result window
   scene.update
   RGSS::Input.triggered = []
-  parent = scene.instance_variable_get(:@parent)
+  parent = scene.parent
   ok parent.game_over_shown, 'the defeat reached Game Over'
   eq st, parent.game_over_state, 'carrying the very Game::State the battle ran on'
 end
@@ -11851,7 +11864,7 @@ check 'a Parallel Process that wipes the party drops into Game Over too' do
   scene = new_scene({}, common: { 1 => ce })
   st = scene.instance_variable_get(:@state)
   st.instance_variable_set(:@party, WipeStubParty.new)
-  parent = scene.instance_variable_get(:@parent)
+  parent = scene.parent
   5.times do
     scene.update
     break if parent.game_over_shown
@@ -14763,7 +14776,7 @@ end
 
 def title_selector(flag)
   scene = RPG2k::Scene::Title.allocate
-  scene.instance_variable_set(:@parent, Object.new.extend(TitleLauncherFlags))
+  set_parent(scene, Object.new.extend(TitleLauncherFlags))
   scene.instance_variable_set(:@auto_started, false)
   scene.instance_variable_set(:@selected_index, 0)
   Object.const_set(flag, true) unless Object.const_defined?(flag)
@@ -14799,7 +14812,7 @@ end
 check 'neither flag set leaves the title screen waiting for input' do
   clear_title_flags
   scene = RPG2k::Scene::Title.allocate
-  scene.instance_variable_set(:@parent, Object.new.extend(TitleLauncherFlags))
+  set_parent(scene, Object.new.extend(TitleLauncherFlags))
   scene.instance_variable_set(:@auto_started, false)
   scene.instance_variable_set(:@selected_index, 0)
   ok !scene.send(:auto_select?), 'no auto-select without a flag'
@@ -14905,7 +14918,7 @@ check '--rpg2k_preview_map auto-selects New Game, like --rpg2k_new_game' do
   scene = RPG2k::Scene::Title.allocate
   scene.instance_variable_set(:@auto_started, false)
   scene.instance_variable_set(:@selected_index, 0)
-  scene.instance_variable_set(:@parent, parent)
+  set_parent(scene, parent)
   ok scene.send(:auto_select?), 'the first frame fires the auto-select'
   eq 0, scene.instance_variable_get(:@selected_index), 'New Game is entry 1'
   ok !scene.send(:auto_select?), 'it does not fire again on the next frame'
@@ -14919,7 +14932,7 @@ check '--rpg2k_battle_troop auto-selects New Game, like --rpg2k_new_game' do
   scene = RPG2k::Scene::Title.allocate
   scene.instance_variable_set(:@auto_started, false)
   scene.instance_variable_set(:@selected_index, 0)
-  scene.instance_variable_set(:@parent, parent)
+  set_parent(scene, parent)
   ok scene.send(:auto_select?), 'the first frame fires the auto-select'
   eq 0, scene.instance_variable_get(:@selected_index), 'New Game is entry 1'
   ok !scene.send(:auto_select?), 'it does not fire again on the next frame'
@@ -14992,7 +15005,7 @@ check '--rpg2k_map_editor / --rpg2k_chipset_editor / --rpg2k_preview_animation e
     scene = RPG2k::Scene::Title.allocate
     scene.instance_variable_set(:@auto_started, false)
     scene.instance_variable_set(:@selected_index, 0)
-    scene.instance_variable_set(:@parent, parent)
+    set_parent(scene, parent)
     scene
   end
 
@@ -15872,7 +15885,7 @@ end
 check 'Open Main Menu pushes the field menu and resumes when it closes' do
   cmds = [ECmd.new(IC2::OPEN_MAIN_MENU, []), add_var_cmd(6)]
   scene = new_scene({}, player: [0, 0])
-  parent = scene.instance_variable_get(:@parent)
+  parent = scene.parent
   st = scene.instance_variable_get(:@state)
   scene.instance_variable_get(:@interpreter).start(cmds)
   scene.update # runs the command and raises the :menu wait
@@ -15896,7 +15909,7 @@ check 'Open Main Menu issued from a Parallel Process also pushes the field menu'
   par = page(trigger: 4) # Parallel Process
   par.event_commands = [ECmd.new(IC2::OPEN_MAIN_MENU, []), add_var_cmd(6)]
   scene = new_scene({ 1 => event(2, 2, par) }, player: [0, 0])
-  parent = scene.instance_variable_get(:@parent)
+  parent = scene.parent
   st = scene.instance_variable_get(:@state)
   2.times { scene.update } # raises the :menu wait, then opens the menu
   eq 1, parent.pushed.length, 'the menu scene was pushed for a Parallel-Process-issued command'
@@ -15917,7 +15930,7 @@ check 'Open Main Menu ignores a Change Main Menu Access lock -- unlike the ' \
   # where nothing exercised that specific claim.
   cmds = [ECmd.new(IC2::OPEN_MAIN_MENU, [])]
   scene = new_scene({}, player: [0, 0])
-  parent = scene.instance_variable_get(:@parent)
+  parent = scene.parent
   st = scene.instance_variable_get(:@state)
   st.menu_access = false
   scene.instance_variable_get(:@interpreter).start(cmds)
@@ -21809,7 +21822,7 @@ check 'Open Save Menu pushes Scene::SaveLoad in :save mode and resumes the event
       'once it closes' do
   cmds = [ECmd.new(IC2::OPEN_SAVE_MENU, []), add_var_cmd(7)]
   scene = new_scene({}, player: [0, 0])
-  parent = scene.instance_variable_get(:@parent)
+  parent = scene.parent
   st = scene.instance_variable_get(:@state)
   scene.instance_variable_get(:@interpreter).start(cmds)
   scene.update # runs the command and raises the :save_menu wait
@@ -21837,7 +21850,7 @@ check 'Open Save Menu issued from a Parallel Process also pushes the save picker
   par = page(trigger: 4) # Parallel Process
   par.event_commands = [ECmd.new(IC2::OPEN_SAVE_MENU, []), add_var_cmd(7)]
   scene = new_scene({ 1 => event(2, 2, par) }, player: [0, 0])
-  parent = scene.instance_variable_get(:@parent)
+  parent = scene.parent
   st = scene.instance_variable_get(:@state)
   2.times { scene.update } # raises the :save_menu wait, then opens the picker
   eq 1, parent.pushed.length,
@@ -21854,7 +21867,7 @@ check 'Open Save Menu: confirming a slot in the pushed picker really saves throu
       'the app' do
   cmds = [ECmd.new(IC2::OPEN_SAVE_MENU, []), add_var_cmd(7)]
   scene = new_scene({}, player: [0, 0])
-  parent = scene.instance_variable_get(:@parent)
+  parent = scene.parent
   st = scene.instance_variable_get(:@state)
   scene.instance_variable_get(:@interpreter).start(cmds)
   2.times { scene.update } # raises the :save_menu wait, then opens the picker
@@ -21878,7 +21891,7 @@ check 'Open Save Menu ignores a Change Save Access lock -- unlike Scene::Menu\'s
   # which is exactly why the real event never opened anything in Nepheshel.
   cmds = [ECmd.new(IC2::OPEN_SAVE_MENU, []), add_var_cmd(8)]
   scene = new_scene({}, player: [0, 0])
-  parent = scene.instance_variable_get(:@parent)
+  parent = scene.parent
   st = scene.instance_variable_get(:@state)
   st.save_access = false
   scene.instance_variable_get(:@interpreter).start(cmds)
@@ -21895,7 +21908,7 @@ end
 check 'Open Load Menu pushes Scene::SaveLoad in :load mode' do
   cmds = [ECmd.new(IC2::OPEN_LOAD_MENU, []), add_var_cmd(9)]
   scene = new_scene({}, player: [0, 0], rpg2003: true)
-  parent = scene.instance_variable_get(:@parent)
+  parent = scene.parent
   st = scene.instance_variable_get(:@state)
   scene.instance_variable_get(:@interpreter).start(cmds)
   scene.update # raises the :load_menu wait
@@ -21911,7 +21924,7 @@ check 'Open Load Menu: cancelling the picker resumes the event -- unlike the old
       'single-slot version, a cancelled load does not abandon it' do
   cmds = [ECmd.new(IC2::OPEN_LOAD_MENU, []), add_var_cmd(9)]
   scene = new_scene({}, player: [0, 0], rpg2003: true)
-  parent = scene.instance_variable_get(:@parent)
+  parent = scene.parent
   st = scene.instance_variable_get(:@state)
   scene.instance_variable_get(:@interpreter).start(cmds)
   2.times { scene.update } # raises the wait, then opens the picker
@@ -21931,7 +21944,7 @@ end
 check 'Open Load Menu: confirming an occupied slot resumes the app through continue_game' do
   cmds = [ECmd.new(IC2::OPEN_LOAD_MENU, []), add_var_cmd(9)]
   scene = new_scene({}, player: [0, 0], rpg2003: true)
-  parent = scene.instance_variable_get(:@parent)
+  parent = scene.parent
   parent.save_states[3] = menu_state
   scene.instance_variable_get(:@interpreter).start(cmds)
   2.times { scene.update } # raises the wait, then opens the picker
@@ -27615,7 +27628,7 @@ check 'Nepheshel-shaped Save choice event: a Show Choices "SAVE" branch reaches 
     ECmd.new(ic::CHOICE_END, [], indent: 0),
   ]
   scene = new_scene({}, player: [0, 0])
-  parent = scene.instance_variable_get(:@parent)
+  parent = scene.parent
   st = scene.instance_variable_get(:@state)
   st.save_access = false # Nepheshel's own Crystal Gate map forbids Save at the tree level
   scene.instance_variable_get(:@interpreter).start(cmds)

@@ -15,15 +15,22 @@ class RPG2k
       # src/main.cxx's own two `mrb_obj_new(M, mrb_class_get(M, "RPG2k"),
       # ...)` boot paths -- so `mrb_obj_class(parent) == RPG2k` really is
       # exact, not merely "kind_of".
+      # The parent is held weakly: it is the one RPG2k object, which lives as long as the game, and a scene and its parent
+      # refer to each other, a cycle that reference counting does not free. WeakRef is builtin in mrbbc; the closed build and
+      # the VM have the shim in weakref.rb, which holds the object.
       def initialize parent
-        @parent = parent
+        @parent_ref = WeakRef.new(parent)
         @db = parent.db
         @map_tree = parent.map_tree
       end
       def update ; end
       def dispose ; end
 
-      attr_reader :parent, :db, :map_tree
+      def parent
+        @parent_ref.__getobj__
+      end
+
+      attr_reader :db, :map_tree
 
       # Load the System/ windowskin declared in the database (nil when missing,
       # so Window falls back to a plain panel). Colour-keyed, matching the map
@@ -492,11 +499,11 @@ class RPG2k
     class MapWorld
       # Same two proven argument classes as VehicleWorld's own annotation
       # below, and for the same reason: the only construction site in the
-      # whole closed world is Scene::Map#transition's own
-      # `MapWorld.new(self, @rng)` (mruby-rpg2k/mrblib/scene/map.rb), three
-      # lines below the `@rng = Game::Rng.new(0x2000)` that produces the
-      # second argument, with `self` inside `class RPG2k; module Scene;
-      # class Map` -- which nothing in this codebase subclasses (grepped).
+      # whole closed world is Scene::Map#map_world's `MapWorld.new(self, @rng)`
+      # (mruby-rpg2k/mrblib/scene/map.rb), where `@rng` is the
+      # `Game::Rng.new(0x2000)` that #initialize builds, and `self` is inside
+      # `class RPG2k; module Scene; class Map` -- which nothing in this
+      # codebase subclasses (grepped). The adapter is built per use, not stored.
       def initialize(scene, rng)
         @scene = scene
         @rng = rng

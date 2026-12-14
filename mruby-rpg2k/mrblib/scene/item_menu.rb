@@ -219,7 +219,7 @@ class RPG2k
       def update_items
         if Input.trigger?(Input::B)
           play_system_se(SFX_CANCEL)
-          @parent.pop
+          parent.pop
         elsif Input.trigger?(Input::DOWN) || Input.repeat?(Input::DOWN)
           move_item_cursor(COLUMN_MAX)
         elsif Input.trigger?(Input::UP) || Input.repeat?(Input::UP)
@@ -473,7 +473,7 @@ class RPG2k
         sid = @state.party.use_switch_item(id)
         if sid
           @state.switches[sid] = true
-          @parent.pop_to_map
+          parent.pop_to_map
         else
           play_system_se(SFX_BUZZER)
         end
@@ -506,7 +506,7 @@ class RPG2k
         switch = @state.party.use_special_switch_item(id, @state.party.leader)
         if switch
           @state.switches[switch] = true
-          @parent.pop_to_map
+          parent.pop_to_map
         else
           play_system_se(SFX_BUZZER)
         end
@@ -531,7 +531,7 @@ class RPG2k
       def queue_teleport(target)
         @state.switches[target[:switch_id]] = true if target[:switch_id]
         @state.pending_teleport = [target[:map_id], target[:x], target[:y], 0]
-        @parent.pop_to_map
+        parent.pop_to_map
       end
 
       # The destination list is a two-column grid too, not a single stacked

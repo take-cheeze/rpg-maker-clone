@@ -100,7 +100,7 @@ class RPG2k
       # See @quit_on_close's own comment on #initialize.
       def close
         return exit if @quit_on_close
-        @parent.pop
+        parent.pop
       end
 
       def switch_tab
@@ -176,8 +176,8 @@ class RPG2k
 
       def save_to_disk
         return unless @chip && @dirty
-        @db.save_to(@parent.db_path)
-        map_scene = @parent.respond_to?(:map_scene) ? @parent.map_scene : nil
+        @db.save_to(parent.db_path)
+        map_scene = parent.respond_to?(:map_scene) ? parent.map_scene : nil
         map_scene.rebuild_chipset if map_scene.respond_to?(:rebuild_chipset)
         @dirty = false
         refresh

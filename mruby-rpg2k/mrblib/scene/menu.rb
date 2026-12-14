@@ -251,7 +251,7 @@ class RPG2k
           play_system_se(SFX_CURSOR)
         elsif Input.trigger?(Input::B)
           play_system_se(SFX_CANCEL)
-          @parent.pop
+          parent.pop
         elsif Input.trigger?(Input::C)
           select_command
         end
@@ -299,9 +299,9 @@ class RPG2k
         key, index = @pending_key, @actor_index
         leave_actor_selection
         case key
-        when :skill  then @parent.push Scene::SkillMenu.new(@parent, @state, index)
-        when :equip  then @parent.push Scene::EquipMenu.new(@parent, @state, index)
-        when :status then @parent.push Scene::StatusMenu.new(@parent, @state, index)
+        when :skill  then parent.push Scene::SkillMenu.new(parent, @state, index)
+        when :equip  then parent.push Scene::EquipMenu.new(parent, @state, index)
+        when :status then parent.push Scene::StatusMenu.new(parent, @state, index)
         when :row
           # No sub-scene: it toggles the picked actor's row right on the
           # actor-selection panel and falls straight back to the command
@@ -542,17 +542,16 @@ class RPG2k
 
       def draw_status_row(sc, a, y)
         w = sc.width
-        line = ->(n) { y + n * LINE_H }
-        draw_system_text sc, STATUS_TEXT_X, line.call(0), w - STATUS_TEXT_X, LINE_H,
+        draw_system_text sc, STATUS_TEXT_X, y, w - STATUS_TEXT_X, LINE_H,
                          a.name.to_s, @skin
-        y2 = line.call(1)
+        y2 = y + LINE_H
         draw_system_text sc, STATUS_TEXT_X, y2, w - STATUS_TEXT_X, LINE_H,
                          term(:level_short), @skin, LABEL_COLOR
         draw_system_text sc, STATUS_LEVEL_X, y2, w - STATUS_LEVEL_X, LINE_H,
                          a.level.to_s, @skin
         draw_actor_state sc, a, STATUS_STATE_X, y2, w - STATUS_STATE_X, LINE_H, @skin
         draw_status_stat sc, y2, term(:hp_short), a.hp, a.display_max_hp, true
-        y3 = line.call(2)
+        y3 = y + 2 * LINE_H
         draw_status_exp sc, a, y3
         draw_status_stat sc, y3, term(:mp_short), a.mp, a.display_max_mp, false
       end
@@ -738,7 +737,7 @@ class RPG2k
             play_system_se(SFX_BUZZER)
           else
             play_system_se(SFX_DECISION)
-            @parent.push Scene::ItemMenu.new(@parent, @state)
+            parent.push Scene::ItemMenu.new(parent, @state)
           end
         when :skill, :equip, :status, :row
           # Row shares the exact same empty-party gate as Skill/Equipment/
@@ -784,7 +783,7 @@ class RPG2k
             play_system_se(SFX_BUZZER)
           else
             play_system_se(SFX_DECISION)
-            @parent.push Scene::Order.new(@parent, @state)
+            parent.push Scene::Order.new(parent, @state)
           end
         when :wait
           # The active-time Wait/active toggle: play the Decision SE, flip
@@ -818,7 +817,7 @@ class RPG2k
           # matching RPG2000's own Term table, which has no slot for it.
           if @state.save_access
             play_system_se(SFX_DECISION)
-            @parent.push Scene::SaveLoad.new(@parent, @state, :save)
+            parent.push Scene::SaveLoad.new(parent, @state, :save)
           else
             play_system_se(SFX_BUZZER)
           end
@@ -939,7 +938,7 @@ class RPG2k
           play_system_se(SFX_DECISION)
           if @confirm_index == END_GAME_YES
             RGSS::Audio.bgm_fade(400)
-            @parent.return_to_title
+            parent.return_to_title
           else
             close_end_game_confirm
           end

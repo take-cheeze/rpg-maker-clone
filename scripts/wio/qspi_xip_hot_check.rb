@@ -7,6 +7,9 @@
 #
 #   ruby scripts/wio/qspi_xip_hot_check.rb      # pure Ruby
 
+require 'tmpdir'
+require 'fileutils'
+require_relative 'qspi_xip'
 require_relative 'qspi_xip_hot'
 
 $failures = 0
@@ -17,6 +20,20 @@ def check(name, ok, detail = nil)
     $failures += 1
     puts "FAIL #{name}#{detail ? " -- #{detail}" : ''}"
   end
+end
+
+Dir.mktmpdir do |dir|
+  gem = File.join(dir, 'mrbgems', 'mruby-core-compiled')
+  FileUtils.mkdir_p(gem)
+  File.write(File.join(gem, 'core_compiled_gen_shard2.cpp'), <<~CPP)
+    static const int a = bc2cpp_proc_spec_register(&bc2cpp_proc_spec_524_row0);
+    static const int b = bc2cpp_proc_spec_register(&bc2cpp_proc_spec_524_row1);
+    static const Bc2cppProcSpec* const rows[] = { &bc2cpp_proc_spec_525_row0 };
+    static const int c = bc2cpp_proc_spec_register(&bc2cpp_proc_spec_chunk);
+  CPP
+  check 'pin individual constructor rows, leave chunk rows in QSPI',
+        QspiXip.constructor_rows(dir) == [%w[data _ZL25bc2cpp_proc_spec_524_row0*],
+                                          %w[data _ZL25bc2cpp_proc_spec_524_row1*]]
 end
 
 # [name before, the same function after a rebuild, an unrelated function the line must not match]

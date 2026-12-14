@@ -131,7 +131,7 @@ class RPG2k
 
       def update_block_focus
         if Input.trigger?(Input::B)
-          @parent.pop
+          parent.pop
         elsif Input.trigger?(Input::DOWN) || Input.repeat?(Input::DOWN)
           move_block(1)
         elsif Input.trigger?(Input::UP) || Input.repeat?(Input::UP)
@@ -168,7 +168,7 @@ class RPG2k
       # between these three invented pages" answer across all three.
       def update_chipset_page
         if Input.trigger?(Input::B)
-          @parent.pop
+          parent.pop
         elsif Input.trigger?(Input::RIGHT)
           cycle_mode(1)
         elsif Input.trigger?(Input::LEFT)
@@ -236,7 +236,7 @@ class RPG2k
 
       def update_animation
         if Input.trigger?(Input::B)
-          @parent.pop
+          parent.pop
         elsif Input.trigger?(Input::RIGHT)
           cycle_mode(1)
         elsif Input.trigger?(Input::LEFT)
@@ -259,7 +259,7 @@ class RPG2k
       # way plain C used to before @map_id existed.
       def update_map_page
         if Input.trigger?(Input::B)
-          @parent.pop
+          parent.pop
         elsif Input.trigger?(Input::RIGHT)
           cycle_mode(1)
         elsif Input.trigger?(Input::LEFT)
@@ -284,12 +284,12 @@ class RPG2k
       # is what's on screen next, the same way opening the Map Editor's
       # teleport does.
       def play_animation
-        scene = @parent.respond_to?(:map_scene) ? @parent.map_scene : nil
+        scene = parent.respond_to?(:map_scene) ? parent.map_scene : nil
         return unless scene.respond_to?(:build_animation)
         target = scene.anim_target(SCREEN_W / 2, SCREEN_H / 2, height: nil, index: nil,
                                                                 flash_target: nil)
         scene.map_animation = scene.build_animation(@anim_id, [target], true)
-        @parent.pop_to_map
+        parent.pop_to_map
       end
 
       def activate_row
@@ -297,7 +297,7 @@ class RPG2k
           open_map_viewer
           return
         elsif @mode == :chipset
-          @parent.push Scene::ChipsetEditor.new(@parent, @state)
+          parent.push Scene::ChipsetEditor.new(parent, @state)
           return
         end
         id = current_id
@@ -319,17 +319,17 @@ class RPG2k
       # raising into the debug menu.
       def open_map_viewer
         if @state.map && @map_id == @state.map.id
-          @parent.push Scene::MapViewer.new(@parent, @state, map: @state.map)
+          parent.push Scene::MapViewer.new(parent, @state, map: @state.map)
           return
         end
         map = begin
-          @parent.load_map(@map_id)
+          parent.load_map(@map_id)
         rescue StandardError => e
           $stderr.puts "[RPG2k] map ##{@map_id} could not be loaded: #{e.message}"
           nil
         end
         return unless map
-        @parent.push Scene::MapViewer.new(@parent, @state, map: map)
+        parent.push Scene::MapViewer.new(parent, @state, map: map)
       end
 
       def row_name(id)

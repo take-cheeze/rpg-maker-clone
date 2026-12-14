@@ -222,7 +222,7 @@ class RPG2k
       # See @quit_on_close's own comment on #initialize.
       def close
         return exit if @quit_on_close
-        @parent.pop
+        parent.pop
       end
 
       def enter_select_mode
@@ -302,7 +302,7 @@ class RPG2k
 
       def save_to_disk
         @map.sync_layers_to_unit
-        @map.unit.save_to(@parent.map_path(@map.id))
+        @map.unit.save_to(parent.map_path(@map.id))
         @dirty = false
         refresh
       rescue StandardError => e
@@ -350,7 +350,7 @@ class RPG2k
       # Scene::ItemMenu/SkillMenu#queue_teleport use for their own warps.
       def teleport_to_cursor
         @state.pending_teleport = [@map.id, @cx, @cy, 0]
-        @parent.pop_to_map
+        parent.pop_to_map
       end
 
       def build_chipset

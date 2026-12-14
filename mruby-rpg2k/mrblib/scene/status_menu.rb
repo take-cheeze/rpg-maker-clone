@@ -137,7 +137,7 @@ class RPG2k
         party = @state.party.actors
         if Input.trigger?(Input::B)
           play_system_se(SFX_CANCEL)
-          @parent.pop
+          parent.pop
         # A solo party leaves RIGHT/LEFT silent no-ops -- ported from a
         # reference implementation's source, NOT independently confirmed
         # against genuine RPG_RT under wine (kk1.12's party is three members
