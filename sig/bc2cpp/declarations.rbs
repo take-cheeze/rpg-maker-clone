@@ -1885,6 +1885,7 @@ class RenpyVN::PlayScene
   def py_roots: () -> untyped
   def python_body: (untyped) -> untyped
   def python_call: (untyped, untyped) -> untyped
+  def python_display_menu: (untyped, untyped) -> untyped
   def python_hook: (untyped, ?untyped) -> untyped
   def python_jump: (untyped, untyped) -> untyped
   def python_line: (untyped, untyped, untyped, untyped) -> untyped

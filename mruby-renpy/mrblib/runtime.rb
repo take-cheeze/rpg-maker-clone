@@ -1225,6 +1225,10 @@ class RenpyVN
       if (m = text.match(/\Arenpy\.pause\((.*)\)\z/m))
         return lambda { run_pause(renpy_pause_arg(m[1]), "renpy.pause(#{m[1]})", renpy_pause_hard?(m[1]), scope) }
       end
+      if (m = text.match(/\Arenpy\.display_menu\((.*)\)\z/m))
+        args = Renpy.split_args(m[1])
+        return lambda { python_display_menu(args, scope) }
+      end
       if (m = text.match(/\Arenpy\.say\((.*)\)\z/m))
         return lambda { python_say(Renpy.split_args(m[1]), scope) }
       end
@@ -1256,6 +1260,27 @@ class RenpyVN
         end
       end
       nil
+    end
+
+    def python_display_menu(args, scope)
+      raise Renpy::ExprError, "renpy.display_menu expects items only" unless args.size == 1
+      items = Renpy::Expr.value(args[0].sub(/\Aitems\s*=(?!=)\s*/, ""), scope)
+      unless items.is_a?(Array) && items.all? { |it| it.is_a?(Array) && it.size == 2 && it[0].is_a?(String) }
+        raise Renpy::ExprError, "renpy.display_menu needs (text, value) pairs"
+      end
+      rows = []
+      captions = []
+      items.each do |text, value|
+        label = Renpy.interpolate(text, scope)
+        value.nil? ? captions.push(label) : rows.push([label, value])
+      end
+      return false if rows.empty?
+      unless captions.empty?
+        show_say(speaker_of(nil), captions.join("\n"))
+        @waiting = false
+      end
+      show_choices(rows)
+      true
     end
 
     # renpy.say(who, what, interact=, with_=): who and with_ read against
@@ -1563,13 +1588,17 @@ class RenpyVN
         @choices_win.dispose
         @choices_win = nil
         hide_caption
-        @pc = target
+        if @py_task.nil?
+          @pc = target
+        else
+          @py_result = target
+        end
         advance
       elsif RGSS::Input.trigger?(RGSS::Input::B)
         @choices_win.dispose
         @choices_win = nil
         hide_caption
-        @pc = @menu_end || next_pc(@pc)
+        @pc = @menu_end || next_pc(@pc) if @py_task.nil?
         @menu_end = nil
         advance
       end
@@ -1627,8 +1656,7 @@ class RenpyVN
           @pc = take ? next_pc(@pc) : leave(@pc, block_end(@pc))
         when :assign
           @pc = next_pc(@pc)
-          # renpy.input waits for the player, which only a task can do.
-          if s.who.include?("renpy.input")
+          if s.who.include?("renpy.input") || s.who.include?("renpy.display_menu")
             return if run_block_lines([[0, "#{s.text} = #{s.who}"]])
           else
             run_assign(s.text, s.who)

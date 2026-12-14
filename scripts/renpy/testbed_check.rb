@@ -1561,6 +1561,36 @@ Dir.mktmpdir do |tmp|
   end
 end
 
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    label start:
+        $ answers = [("Yes", True), ("No", False)]
+        $ correct = renpy.display_menu(answers)
+        python:
+            def ask(topic):
+                return renpy.display_menu([("Pick [topic]", None), ("First", 0), ("Second", 1)])
+            choice = ask("one")
+        "Result [correct] [choice]"
+        $ cancelled = renpy.display_menu(answers)
+        "Cancelled [cancelled]"
+  RPY
+  log = quietly do
+    proj = Renpy::Project.new(tmp)
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    [RGSS::Input::DOWN, RGSS::Input::C, RGSS::Input::C, RGSS::Input::C, RGSS::Input::B].each do |key|
+      RGSS::Input.key = key
+      scene.update
+    end
+    RGSS::Input.key = nil
+  end
+  unless log.scan("[RENPY-CHOICE] 2 options").size == 3 && log.include?("Result False 0") && log.include?("Cancelled None")
+    warn "FAIL Python menu #{log}"
+    exit 1
+  end
+  puts "  ok: Python menus wait for choices and return False, zero and cancellation"
+end
+
 # A python block waiting inside def/for/if/try: each renpy.pause and
 # renpy.say pauses the block, which resumes where it stopped.
 Dir.mktmpdir do |tmp|

@@ -1,0 +1,1 @@
+- Ren'Py Python scripts can show a choice with `renpy.display_menu(items)` and use its result.
