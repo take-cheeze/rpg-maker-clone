@@ -3780,6 +3780,7 @@ module Renpy
 
     def self.object?(v)
       v.is_a?(PyInstance) || v.is_a?(PyClass) || v.is_a?(PySuper) || v.is_a?(PyModule) || v.is_a?(PyNative) ||
+        v.is_a?(PyFunc) ||
         (v.is_a?(PyRef) && v.character?)
     end
 
@@ -3904,6 +3905,10 @@ module Renpy
         return PyModule.new("#{v.name}.#{attr}")
       elsif v.is_a?(PyFunc)
         return v.name if attr == "__name__"
+        if v.builtin == "datetime.date" || v.builtin == "datetime.datetime"
+          method = "#{v.builtin}.#{attr}"
+          return PyFunc.new(attr, [], {}, [], method) if PyLib.call?(method)
+        end
       elsif v.is_a?(PyRef) && v.character?
         found, x = v.attr(attr)
         return x if found

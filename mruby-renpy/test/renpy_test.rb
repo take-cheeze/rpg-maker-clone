@@ -2188,6 +2188,16 @@ assert "Renpy::PyLib re: Python syntax, groups, sub with templates and functions
   assert_equal [nil, nil, 1, "a\\.b"], st["fm"]
 end
 
+assert "Imported date constructors keep their class methods through aliases" do
+  st = {}
+  Renpy::Python.run([[0, "from datetime import date, datetime as dt, timedelta"],
+                     [0, "today = date.today"], [0, "d = today()"], [0, "tomorrow = d + timedelta(days=1)"],
+                     [0, "days = (tomorrow - d).days"], [0, "weekday = tomorrow.weekday() == (d.weekday() + 1) % 7"],
+                     [0, "years = dt.now().year > 2000 and dt.today().year > 2000"],
+                     [0, "fixed = date(2024, 2, 29).isoformat()"]], st)
+  assert_equal [1, true, true, "2024-02-29"], [st["days"], st["weekday"], st["years"], st["fixed"]]
+end
+
 assert "Renpy::PyLib datetime and os.path" do
   st = {}
   Renpy::Python.run([[0, "import datetime, os.path"],
