@@ -16,26 +16,10 @@ class RPG2k
       # ...)` boot paths -- so `mrb_obj_class(parent) == RPG2k` really is
       # exact, not merely "kind_of".
       # The parent is held weakly: it is the one RPG2k object, which lives as long as the game, and a scene and its parent
-      # refer to each other, a cycle that reference counting does not free. WeakRef is builtin in mrbbc; a build without it
-      # (the VM) holds the object itself.
-      class ParentRef
-        def initialize(obj)
-          @ref = obj
-          @weak = false
-          begin
-            @ref = WeakRef.new(obj)
-            @weak = true
-          rescue NameError
-          end
-        end
-
-        def get
-          @weak ? @ref.__getobj__ : @ref
-        end
-      end
-
+      # refer to each other, a cycle that reference counting does not free. WeakRef is builtin in mrbbc; the closed build and
+      # the VM have the shim in weakref.rb, which holds the object.
       def initialize parent
-        @parent_ref = ParentRef.new(parent)
+        @parent_ref = WeakRef.new(parent)
         @db = parent.db
         @map_tree = parent.map_tree
       end
@@ -43,7 +27,7 @@ class RPG2k
       def dispose ; end
 
       def parent
-        @parent_ref.get
+        @parent_ref.__getobj__
       end
 
       attr_reader :db, :map_tree

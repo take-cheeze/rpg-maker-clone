@@ -17,6 +17,8 @@
 require 'ostruct'
 require 'stringio'
 require 'tmpdir'
+# The game's WeakRef shim (the closed build and the VM have no builtin one), so a scene's parent is held as in the game.
+load File.expand_path('../../mruby-rpg2k/mrblib/weakref.rb', __dir__)
 
 # -- RGSS stubs (just enough for Scene::Map to build, render and tick) --------
 
@@ -955,13 +957,13 @@ class FakeParent
   def continue_game(slot = 1); continue_calls << slot; end
 end
 
-# A scene holds its parent weakly (Scene::Base::ParentRef): the game keeps the one RPG2k object alive for its whole run, so a
-# check keeps each parent it hands out alive the same way.
+# A scene holds its parent weakly (Scene::Base#initialize: @parent_ref): the game keeps the one RPG2k object alive for
+# its whole run, so a check keeps each parent it hands out alive the same way.
 KEPT_PARENTS = []
 
 def set_parent(scene, obj)
   KEPT_PARENTS << obj
-  scene.instance_variable_set(:@parent_ref, RPG2k::Scene::Base::ParentRef.new(obj))
+  scene.instance_variable_set(:@parent_ref, WeakRef.new(obj))
 end
 
 def fake_parent(db)
