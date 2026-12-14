@@ -167,7 +167,7 @@ end
 class LCF::EventCommand
   def code: () -> untyped
   def indent: () -> untyped
-  def initialize: (untyped, untyped) -> untyped
+  def initialize: (untyped, untyped, untyped) -> untyped
   def param_count: () -> untyped
   def parameters: () -> untyped
   def string: () -> untyped

@@ -161,31 +161,35 @@ module LCF
   end
 
   # One RPG2000 event command: an opcode, an indent level (used for branch/loop nesting), an optional string argument
-  # and an integer parameter list. FLYWEIGHT_COMMAND: it is command @index of an EventList and decodes each field from
-  # the list's bytes when read, so a command keeps no String or Array of its own (#parameters is a new Array a call).
+  # and an integer parameter list. FLYWEIGHT_COMMAND: it is command @index of an EventList's bytes and decodes each field
+  # from them when read, so a command keeps no String or Array of its own (#parameters is a new Array a call). It holds the
+  # bytes and their index, not the list: the list caches its commands (EventList#command), and a command holding the list
+  # would be a cycle that reference counting never frees.
   class EventCommand
     # A command of its own, in a one-command list.
     def self.build(code, indent, string, parameters)
-      EventCommand.new(EventList.new(LCF.append_event_command(String.new, code, indent, string, parameters)), 0)
+      bytes = LCF.append_event_command(String.new, code, indent, string, parameters)
+      EventCommand.new(bytes, LCF.event_index(bytes), 0)
     end
 
-    def initialize(list, index)
-      @list = list
+    def initialize(bytes, starts, index)
+      @bytes = bytes
+      @starts = starts
       @index = index
     end
 
-    def code; @list.code_at(@index) end
+    def code; LCF.event_code(@bytes, @starts, @index) end
 
-    def indent; @list.indent_at(@index) end
+    def indent; LCF.event_indent(@bytes, @starts, @index) end
 
-    def string; @list.string_at(@index) end
+    def string; LCF.pool_str(LCF.event_string(@bytes, @starts, @index) || LCF.empty_str) end
 
-    def parameters; @list.params_at(@index) end
+    def parameters; LCF.event_params(@bytes, @starts, @index) end
 
     # Parameter +i+, 0 past the end of the list: RPG2000 reads a missing parameter as 0.
-    def param(i); @list.param_at(@index, i) end
+    def param(i); LCF.event_param(@bytes, @starts, @index, i) end
 
-    def param_count; @list.param_count_at(@index) end
+    def param_count; LCF.event_param_count(@bytes, @starts, @index) end
   end
 
   # EVENT_LIST: an event command list as its LCF bytes and the native index of
@@ -220,7 +224,7 @@ module LCF
       i += n if i < 0
       return nil if i < 0 || i >= n
 
-      EventCommand.new(self, i)
+      EventCommand.new(@bytes, @starts, i)
     end
 
     # Command +i+ as #[] reads it. A list read straight through (a cutscene)

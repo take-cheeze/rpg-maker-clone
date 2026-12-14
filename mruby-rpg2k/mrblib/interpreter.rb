@@ -446,8 +446,16 @@ module Game
     # some later redraw) is ported from a reference implementation, not
     # independently confirmed against genuine RPG_RT
     # under wine. nil outside battle (same scope as
-    # `@battle`), so the notification is a no-op there.
-    attr_accessor :battle_screen
+    # `@battle`), so the notification is a no-op there. Held weakly: the screen holds this interpreter (its events), a cycle
+    # that reference counting does not free (see Scene::Base#initialize on WeakRef).
+    def battle_screen
+      ref = @battle_screen_ref
+      ref && ref.weakref_alive? ? ref.__getobj__ : nil
+    end
+
+    def battle_screen=(screen)
+      @battle_screen_ref = screen ? WeakRef.new(screen) : nil
+    end
     # The battler a *per-battler* battle-event page run happens for -- the
     # same `source` `Scene::Battle#run_battle_events` already threads
     # through to `Game::BattlePage.active?`'s own `command_actor`/`turn_*`
@@ -461,8 +469,16 @@ module Game
     attr_accessor :battle_source
     # Answers tile queries for Store Terrain / Event ID: responds to
     # `terrain_id(x, y)` and `event_id_at(x, y)`. Set by the owning scene; nil
-    # makes those commands store 0 (the map is not queryable without it).
-    attr_accessor :map_info
+    # makes those commands store 0 (the map is not queryable without it). Held weakly, as #battle_screen is: the owning
+    # scene holds this interpreter.
+    def map_info
+      ref = @map_info_ref
+      ref && ref.weakref_alive? ? ref.__getobj__ : nil
+    end
+
+    def map_info=(info)
+      @map_info_ref = info ? WeakRef.new(info) : nil
+    end
     # The id of the map event whose page this interpreter is running, which is
     # what a "this event" (0 / 10005) character reference resolves to. Set by the
     # owning scene alongside #map_info; nil for a common event and for a battle
@@ -2252,8 +2268,8 @@ module Game
         end
       elsif ref >= CHAR_BOAT && ref <= CHAR_AIRSHIP
         vehicle_operand(ref, attr)
-      elsif ref > 0 && ref < 10000 && @map_info.respond_to?(:event_position)
-        pos = @map_info.event_position(ref)
+      elsif ref > 0 && ref < 10000 && (info = map_info).respond_to?(:event_position)
+        pos = info.event_position(ref)
         unless pos
           $stderr.puts "[RPG2k] Control Variables: map event #{ref} not found"
           return 0
@@ -2271,7 +2287,7 @@ module Game
     end
 
     # A vehicle's own stored position, read straight off `Game::State` rather
-    # than through `@map_info` -- unlike a map event, a vehicle is tracked
+    # than through `#map_info` -- unlike a map event, a vehicle is tracked
     # independently of any loaded map (`Scene::Map#follow_vehicle` keeps the
     # ridden one's position live every step, and an unridden one simply sits
     # wherever it was last placed), so this needs no scene hook and works the
@@ -2301,8 +2317,9 @@ module Game
                      'event to refer to (running inside a common event)'
         return 0
       end
-      return 0 unless @map_info.respond_to?(:character_screen_position)
-      pos = @map_info.character_screen_position(ref)
+      info = map_info
+      return 0 unless info.respond_to?(:character_screen_position)
+      pos = info.character_screen_position(ref)
       unless pos
         $stderr.puts "[RPG2k] Control Variables: character #{ref} has no " \
                      'screen position (not on the current map)'
@@ -2512,7 +2529,7 @@ module Game
     # this a companion swap left the map showing whichever leader's graphic
     # happened to be cached, which for Nepheshel's 5205 Change Party Member
     # commands is most of the game. When this runs from a battle-event page
-    # (@battle_screen set, see its own comment), also pushes the change to
+    # (#battle_screen set, see its own comment), also pushes the change to
     # the open battle screen's actor sprites and status window immediately.
     def do_change_party(cmd)
       id = cmd.param(1) == 0 ? cmd.param(2) : variables[cmd.param(2)]
@@ -2525,9 +2542,10 @@ module Game
       # actor back from the roster (not @actors, which no longer holds it
       # after a remove) since #on_battle_party_changed needs the same
       # Game::Actor either way.
-      if @battle_screen && party.include_actor?(id) != was_member
+      screen = battle_screen
+      if screen && party.include_actor?(id) != was_member
         actor = party.roster[id]
-        @battle_screen.on_battle_party_changed(actor, added) if actor
+        screen.on_battle_party_changed(actor, added) if actor
       end
       @actor_graphic_changed = true
       check_game_over
@@ -3672,12 +3690,12 @@ module Game
       elsif id >= CHAR_BOAT && id <= CHAR_AIRSHIP
         # A vehicle ref, mirroring #vehicle_operand's identical lookup
         # (Control Variables operand 6 attr 3) -- read straight off
-        # `Game::State` rather than through `@map_info`, since a vehicle is
+        # `Game::State` rather than through `#map_info`, since a vehicle is
         # tracked independently of whatever map is currently loaded.
         v = @state.vehicle(Vehicle::TYPES[id - CHAR_BOAT])
         v && v.direction
-      elsif id > 0 && id < 10000 && @map_info.respond_to?(:event_position)
-        pos = @map_info.event_position(id)
+      elsif id > 0 && id < 10000 && (info = map_info).respond_to?(:event_position)
+        pos = info.event_position(id)
         pos && pos[:direction]
       end
     end
@@ -3873,14 +3891,16 @@ module Game
     # error) it stores 0.
     def do_store_terrain_id(cmd)
       x, y = query_position(cmd)
-      variables[cmd.param(3)] = @map_info ? (@map_info.terrain_id(x, y) || 0) : 0
+      info = map_info
+      variables[cmd.param(3)] = info ? (info.terrain_id(x, y) || 0) : 0
     end
 
     # Store Event ID: write the id of the event standing on the tile at (x, y)
     # into the variable named by param3 (0 when no event is there). Non-blocking.
     def do_store_event_id(cmd)
       x, y = query_position(cmd)
-      variables[cmd.param(3)] = @map_info ? (@map_info.event_id_at(x, y) || 0) : 0
+      info = map_info
+      variables[cmd.param(3)] = info ? (info.event_id_at(x, y) || 0) : 0
     end
 
     # The (x, y) tile a Store Terrain / Event ID command targets: param0 == 0
@@ -4388,7 +4408,8 @@ module Game
     # headless interpreter, or a battle page) there is no message window to
     # block against.
     def message_window_blocks_command?
-      @map_info.respond_to?(:message_window_open?) && @map_info.message_window_open?
+      info = map_info
+      info.respond_to?(:message_window_open?) && info.message_window_open?
     end
 
     # Real RPG_RT does not permanently discard a Show/Move/Erase Picture
