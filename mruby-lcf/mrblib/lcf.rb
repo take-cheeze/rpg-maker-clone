@@ -455,6 +455,13 @@ module LCF
     def field? sym ; @by_name.key? sym end
   end
 
+  # MAPPED_LCF: what an LCF::File reads +path+ from: the bytes where the platform holds them (LCF.mapped_file), so no stream
+  # is opened (mrbbc's File.open reads the whole file into the heap), else the file opened for reading. Only for a class that
+  # reads its bytes in place (read_bytes): a section-based file (MapTree) reads a stream.
+  def self.source path
+    mapped_file(path) || ::File.open(path)
+  end
+
   # MAPPED_LCF: the bytes of the open file +io+ where the platform holds them (LCF.mapped_file), or nil.
   def self.map_io io
     io.is_a?(::File) ? mapped_file(io.path) : nil

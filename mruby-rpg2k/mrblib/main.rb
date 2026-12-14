@@ -730,7 +730,7 @@ class RPG2k
     # LCF::Database for the checked `Game::Party.new(@db)` / `Game::Shop.new(db,
     # ...)` parameters. None of the calls below reads @db, so the order changes
     # nothing.
-    @db = LCF::Database.new File.open RPG2k.db_path
+    @db = LCF::Database.new LCF.source(RPG2k.db_path)
     # Before any call on self too, so #current_scene_name and every other reader sees an Array, never nil.
     @scenes = []
 
@@ -744,7 +744,7 @@ class RPG2k
 
     @test_play = args.include?('TestPlay') || native_test_play?
     @hide_title = args.include?('HideTitle')
-    @map_tree = LCF::MapTree.new File.open "#{GAME_DIR}/RPG_RT.lmt"
+    @map_tree = LCF::MapTree.new File.open "#{GAME_DIR}/RPG_RT.lmt"  # (section-based: read from the stream, not mapped bytes)
     # Put the game's own name on the window (and on the browser tab in the web
     # build), the way RPG_RT.exe titles its own.
     @title = read_ini_title
@@ -949,7 +949,7 @@ class RPG2k
   def load_map id
     path = map_path(id)
     # mrbbc reads the whole file at open, even when the platform already maps it.
-    Game::Map.new id, LCF::MapUnit.new(LCF.mapped_file(path) || File.open(path))
+    Game::Map.new id, LCF::MapUnit.new(LCF.source(path))
   end
 
   # New Game: build the initial party from the database, read the start
