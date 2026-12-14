@@ -1,0 +1,1 @@
+- **Ren'Py**: screens can show named DynamicDisplayable images and redraw layered backgrounds with timed opacity changes (Composite/Transform displayables, `renpy.seen_label`, `math.cos`/`math.pi`).

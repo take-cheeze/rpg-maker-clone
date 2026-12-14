@@ -2204,6 +2204,20 @@ assert "Renpy::PyLib datetime and os.path" do
   assert_equal ["a/b/c", "/b", ["a", "b.c"], [".rc", ""], false], st["p"]
 end
 
+assert("Renpy dynamic callback returns a layered image and redraw delay") do
+  st = {}
+  Renpy::Python.run([[0, "import math"], [0, "def layers(st, at):"],
+                     [4, "a = 1.0 - math.cos(st * math.pi / 2.0)"],
+                     [4, "return Composite((64, 32), (2, 3), Transform('icon.png', alpha=a)), 0.0"]], st)
+  ok, pair = Renpy::PyLib.screen_call(st["layers"], [1.0, 1.0], st, "layers")
+  assert_true ok
+  render, delay = pair
+  assert_equal 0.0, delay
+  assert_equal 64, render.data[:w]
+  child, x, y = render.data[:blits][0]
+  assert_equal [2, 3, "icon.png", 255], [x, y, child.data[:image], child.data[:alpha]]
+end
+
 assert "Renpy::PyLib Action, BarValue and Displayable subclasses" do
   st = {}
   Renpy::Python.run([[0, "class Pick(Action):"], [4, "def __init__(self, v):"], [8, "self.v = v"],

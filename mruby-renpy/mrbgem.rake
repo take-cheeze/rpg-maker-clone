@@ -17,6 +17,7 @@ MRuby::Gem::Specification.new('mruby-renpy') do |spec|
   add_dependency 'mruby-numeric-ext'
   add_dependency 'mruby-string-ext'
   add_dependency 'mruby-array-ext'
+  add_dependency 'mruby-hash-ext'
   # Math.cos for the ATL ease warpers (atl.rb).
   add_dependency 'mruby-math'
   # Kernel#rand for renpy.random.randint/choice/random in Renpy::Expr.

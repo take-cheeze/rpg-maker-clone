@@ -1356,6 +1356,7 @@ module Renpy::PyLib
   def self.make_date: (untyped, untyped, untyped) -> untyped
   def self.make_datetime: (untyped, untyped, untyped) -> untyped
   def self.make_delta: (untyped, untyped, untyped) -> untyped
+  def self.mark_label_seen: (untyped) -> untyped
   def self.match_method: (untyped, untyped, untyped) -> untyped
   def self.native_call: (untyped, untyped, untyped, untyped) -> untyped
   def self.native_cmp: (untyped, untyped) -> untyped
@@ -2155,6 +2156,7 @@ class RenpyVN::ScreenView
   def timed?: () -> untyped
   def type_text: (untyped) -> untyped
   def update: () -> untyped
+  def update_dynamic: (untyped) -> untyped
   def visible=: (untyped) -> untyped
   def wheel: (untyped) -> untyped
   def wrap: (untyped, untyped, untyped) -> untyped
