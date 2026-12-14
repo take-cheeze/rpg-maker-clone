@@ -140,13 +140,12 @@ const uint8_t* wic_file(WicCache* c, const char* path, uint32_t* len);
 struct mrb_state;
 // The board's glue: a cache in the QSPI flash after the code and game images
 // for the card's /rpg2k/wio_bitmaps.bin, installed as mruby-rgss's
-// ROM_BITMAP_SOURCE under `root`, and as `M`'s MAPPED_LCF for the database,
-// the map tree and the maps (FILE_CACHE). Logs the outcome with a [Wio] tag;
-// false leaves every image and file to the card.
+// ROM_BITMAP_SOURCE under `root`, and as `M`'s MAPPED_LCF for the database
+// and maps (FILE_CACHE). Logs the outcome with a [Wio] tag; false leaves
+// every image and file to the card.
 bool wio_image_cache_begin(const char* root, mrb_state* M);
-// FILE_CACHE: 1 copies RPG_RT.ldb and RPG_RT.lmt into the cache too, else they
-// are read from the card (the database by its lazy reader); the maps are
-// always cached.
+// FILE_CACHE: 1 copies RPG_RT.ldb into the cache too, else it is read from
+// the card (its lazy reader); the maps are always cached.
 #ifndef WIO_FILE_CACHE_LDB
 #define WIO_FILE_CACHE_LDB 1
 #endif
