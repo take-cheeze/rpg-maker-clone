@@ -2683,6 +2683,50 @@ else
   exit 1
 end
 
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/defs.rpy", <<~RPY)
+    python early:
+        def parse_note(l):
+            name = l.require(l.word)
+            msg = l.require(l.string)
+            l.expect_eol()
+            return name + ": " + msg
+        def show_note(msg):
+            renpy.say(None, msg)
+            renpy.say(None, "resumed")
+        def parse_section(l):
+            name = l.require(l.word)
+            l.require(":")
+            l.expect_eol()
+            return name
+        def section(name):
+            renpy.say(None, name)
+        renpy.register_statement("section", parse=parse_section, execute=section, block="script")
+        renpy.register_statement("show note", parse=parse_note, execute=show_note)
+  RPY
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    label start:
+        show note bad "skip" extra
+        section Intro:
+            show note Sam "hi"
+        "done"
+  RPY
+  log = quietly do
+    proj = Renpy::Project.new(tmp)
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    RGSS::Input.key = RGSS::Input::C
+    3.times { scene.update }
+    RGSS::Input.key = nil
+  end
+  said = log.lines.grep(/\[RENPY-DIALOGUE\]/).map { |l| l.chomp.sub("[RENPY-DIALOGUE] ", "") }
+  unless said == ["Intro", "Sam: hi", "resumed", "done"] && log.include?("show note parse failed")
+    warn "FAIL creator-defined statements #{log}"
+    exit 1
+  end
+  puts "  ok: creator-defined statements parse, reject malformed arguments and resume after dialogue"
+end
+
 # ATL events through the interpreter: a re-show plays `on replace`, a hide
 # keeps the sprite until `on hide` ends, a show of the tag cuts it short;
 # {space}/{vspace} widen and lower the say's text.
@@ -4131,6 +4175,33 @@ wlog = quietly do
 end
 style_errors.push "template widget styles #{wlog.inspect}" unless
   wlog.include?("[RENPY-STYLE] widgets: styles bar, default, input, label_text, slider, vbar, vscrollbar")
+Dir.mktmpdir do |tmp|
+  Dir.mkdir(File.join(tmp, "game"))
+  File.write(File.join(tmp, "game", "script.rpy"), <<~RPY)
+    python early:
+        def layers(st, at):
+            calls.append(st)
+            if st == 0:
+                return Composite((40, 30)), 0.03
+            return Composite((80, 30)), None
+    default calls = []
+    image backdrop = DynamicDisplayable(layers)
+    screen main_menu():
+        add "backdrop"
+    label start:
+        return
+  RPY
+  proj = Renpy::Project.new(tmp)
+  store = Renpy.title_store(proj)
+  view = RenpyVN::ScreenView.new(proj, proj.screens["main_menu"], store, true)
+  widths = [view.items.first.w]
+  5.times do
+    view.tick
+    widths.push(view.items.first.w)
+  end
+  style_errors.push "dynamic screen timing #{widths.inspect}" unless
+    widths == [40, 40, 80, 80, 80, 80] && store["calls"].size == 2
+end
 # An Image() background keeps its size, placed by its own align.
 spec = Renpy.style_background('Image("gui/textbox.png", xalign=0.5, yalign=1.0)', {}, "idle_")
 style_errors.push "Image() spec #{spec.inspect}" unless spec == [:file, "gui/textbox.png", [0.5, 1.0]]

@@ -2050,11 +2050,22 @@ assert "Renpy creator-defined statements: a script block runs in line, others ar
   assert_equal({ "note" => "script", "show note" => nil, "raw" => "True" }, cds)
   sc = Renpy::Script.parse("label start:\n    note big:\n        \"inside\"\n    show note one two\n" \
                            "    raw:\n        anything here\n    notes \"x\"\n", "t.rpy", cds)
-  assert_equal [:label, :unknown, :say, :unknown, :unknown, :say], sc.stmts.map(&:kind)
-  assert_equal "note big: (creator-defined statement note)", sc.stmts[1].text
-  assert_equal "show note one two (creator-defined statement show note)", sc.stmts[3].text
+  assert_equal [:label, :custom, :say, :custom, :custom, :say], sc.stmts.map(&:kind)
+  assert_equal ["note", "big:"], [sc.stmts[1].who, sc.stmts[1].text]
+  assert_equal ["show note", "one two"], [sc.stmts[3].who, sc.stmts[3].text]
   assert_equal "notes", sc.stmts[5].who
   assert_nil Renpy::Expr.value("renpy.register_statement('note', block='script')", {})
+end
+
+assert "Renpy statement lexer consumes tokens and leaves unmatched input intact" do
+  store = { "l" => Renpy::PyNative.new(:lexer, { rest: "at 42: some text" }) }
+  assert_nil Renpy::Expr.value("l.keyword('after')", store)
+  assert_equal "at", Renpy::Expr.value("l.require(l.word)", store)
+  assert_equal "42", Renpy::Expr.value("l.integer()", store)
+  assert_equal ":", Renpy::Expr.value("l.require(':')", store)
+  assert_false Renpy::Expr.value("l.eol()", store)
+  assert_equal "some text", Renpy::Expr.value("l.rest()", store)
+  assert_true Renpy::Expr.value("l.eol()", store)
 end
 
 assert "Renpy::ATL plays parallel bodies side by side and ends with the last" do
@@ -2232,6 +2243,20 @@ assert "Renpy::PyLib datetime and os.path" do
   assert_equal ["2024-01-01 00:00:15", 2024, "00:00:15 AM", true, true], st["out2"]
   assert_equal [10_800, 10_800.0, "3:00:00", true], st["out3"]
   assert_equal ["a/b/c", "/b", ["a", "b.c"], [".rc", ""], false], st["p"]
+end
+
+assert("Renpy dynamic callback returns a layered image and redraw delay") do
+  st = {}
+  Renpy::Python.run([[0, "import math"], [0, "def layers(st, at):"],
+                     [4, "a = 1.0 - math.cos(st * math.pi / 2.0)"],
+                     [4, "return Composite((64, 32), (2, 3), Transform('icon.png', alpha=a)), 0.0"]], st)
+  ok, pair = Renpy::PyLib.screen_call(st["layers"], [1.0, 1.0], st, "layers")
+  assert_true ok
+  render, delay = pair
+  assert_equal 0.0, delay
+  assert_equal 64, render.data[:w]
+  child, x, y = render.data[:blits][0]
+  assert_equal [2, 3, "icon.png", 255], [x, y, child.data[:image], child.data[:alpha]]
 end
 
 assert "Renpy::PyLib Action, BarValue and Displayable subclasses" do

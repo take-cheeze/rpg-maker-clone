@@ -71,8 +71,9 @@ module Renpy
                datetime.date datetime.datetime datetime.timedelta datetime.date.today datetime.datetime.now
                datetime.datetime.today os.path.join os.path.basename os.path.dirname os.path.split
                os.path.splitext os.path.exists os.path.isfile os.path.isdir os.path.normpath os.getenv
+               Composite Transform renpy.seen_label
                time.time time.monotonic renpy.Render renpy.render renpy.redraw renpy.timeout
-               renpy.restart_interaction renpy.IgnoreEvent ui.adjustment Solid].freeze
+               renpy.restart_interaction renpy.register_statement renpy.IgnoreEvent ui.adjustment Solid].freeze
 
     @project = nil
     @hook = nil
@@ -83,8 +84,13 @@ module Renpy
     # The running game's project (os.path against its files) and the scene's
     # Python hook (audio and the like from screen-side Python).
     def self.bind_scene(project, hook)
+      @seen_labels = nil
       @project = project
       @hook = hook
+    end
+
+    def self.mark_label_seen(pc)
+      @seen_labels[pc] = true unless @seen_labels.nil?
     end
 
     def self.call?(name)
@@ -108,6 +114,7 @@ module Renpy
       mod = name[0, dot]
       rest = name[(dot + 1)..]
       case mod
+      when "math" then return [true, Math::PI] if rest == "pi"
       when "re" then return [true, RE_FLAGS[rest]] if RE_FLAGS.key?(rest)
       when "pygame" then return [true, PYGAME[rest]] if PYGAME.key?(rest)
       when "os"
@@ -189,6 +196,7 @@ module Renpy
       obj = args[0]
       rest = args[1, args.size - 1]
       case obj.kind
+      when :lexer then lexer_method(obj, meth, rest, store)
       when :re_pattern then pattern_method(obj, meth, rest, kw, store)
       when :re_match then match_method(obj, meth, rest)
       when :date, :datetime, :timedelta then time_method(obj, meth, rest, kw)
@@ -204,7 +212,7 @@ module Renpy
     def self.type_name(v)
       { re_pattern: "re.Pattern", re_match: "re.Match", date: "datetime.date", datetime: "datetime.datetime",
         timedelta: "datetime.timedelta", render: "renpy.Render", solid: "Solid", event: "pygame.event.Event",
-        adjustment: "ui.adjustment" }[v.kind]
+        lexer: "renpy.lexer.Lexer", adjustment: "ui.adjustment" }[v.kind]
     end
 
     METHODS = { re_pattern: %w[match search fullmatch sub subn findall finditer split],
@@ -212,7 +220,7 @@ module Renpy
                 date: %w[strftime isoformat weekday isoweekday toordinal replace],
                 datetime: %w[strftime isoformat weekday isoweekday toordinal replace date timestamp],
                 timedelta: %w[total_seconds], render: %w[blit subpixel_blit fill get_size canvas place],
-                adjustment: %w[change] }.freeze
+                lexer: %w[word integer string rest eol expect_eol keyword require], adjustment: %w[change] }.freeze
 
     def self.getattr(v, attr)
       return PyMethod.new(v, PyFunc.new(attr, [], {}, [], "<#{v.kind}>.#{attr}")) if (METHODS[v.kind] || []).include?(attr)
@@ -871,8 +879,51 @@ module Renpy
 
     # ---- Ren'Py displayables and values
 
+    def self.lexer_method(obj, meth, args, store)
+      src = obj.data[:rest]
+      case meth
+      when "eol" then return src.empty?
+      when "expect_eol"
+        raise ExprError, "expected end of line before #{src.inspect}" unless src.empty?
+        return nil
+      when "require"
+        Expr.want_args(meth, args, 1, 2)
+        token = args[0]
+        if token.is_a?(String)
+          m = compile(token, 0).data[:rx][:match].match(src, 0)
+          value = m.nil? ? nil : m[0]
+          obj.data[:rest] = src[value.size..].lstrip unless value.nil?
+        else
+          value = Python.call_value(token, [], [], store)
+        end
+        raise ExprError, "expected #{args[1] || Expr.repr(token)}" if value.nil?
+        return value
+      when "rest"
+        obj.data[:rest] = ""
+        return src
+      when "word", "keyword"
+        Expr.want_args(meth, args, 1, 1) if meth == "keyword"
+        m = src.match(/\A[A-Za-z_]\w*/)
+      when "integer" then m = src.match(/\A-?\d+/)
+      when "string" then m = src.match(/\A("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')/m)
+      end
+      return nil if m.nil? || (meth == "keyword" && m[0] != args[0])
+      obj.data[:rest] = src[m[0].size..].lstrip
+      meth == "string" ? Renpy.unquote(m[0]) : m[0]
+    end
+
     def self.renpy_call(name, args, kw, store)
       case name
+      when "renpy.register_statement"
+        registry = store["__renpy_statements"]
+        unless registry.nil?
+          key = (kw["name"] || args[0]).to_s.strip.split.join(" ")
+          if kw["next"] || args[5]
+            $stderr.puts "[RENPY] #{key}: custom next callback unsupported"
+          end
+          registry[key] = [kw["parse"] || args[1], kw["execute"] || args[3], kw["block"] || args[7]]
+        end
+        nil
       when "renpy.IgnoreEvent" then Python.instantiate(ignore_event, args, [], store)
       when "renpy.Render"
         Expr.want_args(name, args, 2, 2)
@@ -880,6 +931,32 @@ module Renpy
       when "renpy.render"
         Expr.want_args(name, args, 3, 5)
         render(args[0], args[1], args[2], args.size > 3 ? args[3] : 0.0, store)
+      when "renpy.seen_label"
+        Expr.want_args(name, args, 1, 1)
+        return false if @project.nil?
+        @seen_labels ||= Renpy.load_seen(@project.dir)
+        @seen_labels.key?(@project.labels[args[0]])
+      when "Transform"
+        Expr.want_args(name, args, 1, 1)
+        raise UnsupportedCall, "Transform supports image alpha only" unless args[0].is_a?(String) &&
+          kw.keys.all? { |k| k == "alpha" || k == "subpixel" }
+        r = render(args[0], 0, 0, 0, store)
+        r.data[:alpha] = (Expr.num(kw.fetch("alpha", 1.0)) * 255).round
+        r
+      when "Composite"
+        raise ExprError, "Composite needs a size and position/image pairs" unless args.size.odd?
+        size = args[0]
+        raise ExprError, "invalid Composite size" unless size.is_a?(Array) && size.size == 2
+        w, h = Expr.num(size[0]), Expr.num(size[1])
+        blits = []
+        i = 1
+        while i < args.size
+          pos = args[i]
+          raise ExprError, "invalid Composite position" unless pos.is_a?(Array) && pos.size == 2
+          blits.push([render(args[i + 1], w, h, 0, store), Expr.num(pos[0]).round, Expr.num(pos[1]).round])
+          i += 2
+        end
+        PyNative.new(:render, { w: w, h: h, blits: blits })
       when "renpy.redraw"
         @redraw = true
         nil
@@ -1185,7 +1262,7 @@ class RenpyVN
       end
       unless d[:image].nil?
         b = image(d[:image])
-        c.blt(x, y, b, RGSS::Rect.new(0, 0, b.width, b.height)) unless b.nil?
+        c.blt(x, y, b, RGSS::Rect.new(0, 0, b.width, b.height), d[:alpha] || 255) unless b.nil?
       end
       d[:blits].each { |src, bx, by| paint_render(c, src, x + bx, y + by) }
     end

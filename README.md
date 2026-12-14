@@ -944,8 +944,10 @@
   script and reports what the subset skips;
   `ruby scripts/renpy/sdk_games_check.rb path/to/renpy-sdk` plays the SDK's
   own `the_question` and `tutorial` headless and lists what they hit.
-  A creator-defined statement (`renpy.register_statement`) is logged, not run;
-  its `block="script"` body runs in line.
+  In `.rpy`, `renpy.register_statement` supports `parse` and `execute` for
+  single lines and inline `block="script"` bodies. The lexer supports `word`,
+  `keyword`, `integer`, `string`, `rest`, `require`, `eol` and `expect_eol`.
+  Custom block parsers and `next` callbacks are unsupported.
 - Saves go to `save/<n>.rpysave` in the project: slot 1 is an autosave at
   every line (title **Continue**), cancel at a line saves to slots 2–4, and
   title **Load** resumes any slot.

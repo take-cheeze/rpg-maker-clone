@@ -71,7 +71,7 @@ module Renpy
                                          itertools.islice itertools.count print dict.fromkeys
                                          renpy.random.shuffle random.shuffle renpy.random.sample random.sample
                                          renpy.random.uniform random.uniform renpy.random.randrange random.randrange
-                                         math.floor math.ceil math.sqrt]).freeze
+                                         math.floor math.ceil math.sqrt math.cos]).freeze
     # Keywords each builtin takes; nil: any (dict).
     BUILTIN_KW = { "round" => %w[ndigits], "sorted" => %w[key reverse], "min" => %w[key default],
                    "max" => %w[key default], "sum" => %w[start], "dict" => nil,
@@ -1076,9 +1076,8 @@ module Renpy
     end
 
     # Calls with nothing to do in this player, answered None: build.*
-    # configures distribution packaging; a menu ends skipping on its own;
-    # statements are registered by the parser (Renpy.cds_scan).
-    NO_EFFECT_CALLS = %w[renpy.choice_for_skipping renpy.register_statement].freeze
+    # configures distribution packaging; a menu ends skipping on its own.
+    NO_EFFECT_CALLS = %w[renpy.choice_for_skipping].freeze
 
     def self.builtin(name, args, store, kwargs)
       return PyLib.call(name, args, kwargs, store) if PyLib.call?(name)
@@ -1262,11 +1261,12 @@ module Renpy
       when "renpy.random.shuffle", "random.shuffle", "renpy.random.sample", "random.sample",
            "renpy.random.uniform", "random.uniform", "renpy.random.randrange", "random.randrange"
         random_call(name[(name.rindex(".") + 1)..], args)
-      when "math.floor", "math.ceil", "math.sqrt"
+      when "math.floor", "math.ceil", "math.sqrt", "math.cos"
         want_args(name, args, 1, 1)
         x = num(args[0])
         return x.floor if name == "math.floor"
         return x.ceil if name == "math.ceil"
+        return Math.cos(x) if name == "math.cos"
         raise ExprError, "ValueError: math domain error" if x < 0
         Math.sqrt(x)
       when "pow"
@@ -3379,7 +3379,7 @@ module Renpy
     # opened an entry the block waits on (renpy.input), or nil. say: (PyRef,
     # args, kwargs, scope) -> the hook for a Character called as a function,
     # or nil. heap: the scene's PyHeap (default: one over store alone).
-    def initialize(lines, store, hook, input = nil, say = nil, heap = nil)
+    def initialize(lines, store, hook, input = nil, say = nil, heap = nil, &body)
       @hook = hook
       @input = input
       @say = say
@@ -3391,7 +3391,7 @@ module Renpy
       task = self
       @fiber = Fiber.new do
         Python.restore_state([nil, nil, nil, nil, task])
-        Python.run(lines, store, task.assigned)
+        body.nil? ? Python.run(lines, store, task.assigned) : body.call
         nil
       end
     end
@@ -3784,7 +3784,7 @@ module Renpy
     MODULES = %w[renpy random store itertools math re datetime os os.path time pygame].freeze
     # The names `from m import` binds, as the builtins "m.name".
     FROM_NAMES = { "random" => %w[randint choice random shuffle uniform randrange sample], "itertools" => %w[islice count],
-                   "math" => %w[floor ceil sqrt], "datetime" => %w[date datetime timedelta],
+                   "math" => %w[floor ceil sqrt cos], "datetime" => %w[date datetime timedelta],
                    "re" => %w[compile match search fullmatch sub subn findall finditer split escape],
                    "os.path" => %w[join basename dirname split splitext exists isfile isdir normpath] }.freeze
     IDENT = /\A[A-Za-z_]\w*\z/
@@ -3826,10 +3826,18 @@ module Renpy
       !@depth.nil? && @depth > 0
     end
 
+    # A skipped lexer operation would pass a partial result to execute.
+    def self.parse_statement(parse, src, store)
+      @parsing_statement = true
+      call_value(parse, [PyNative.new(:lexer, { rest: src })], [], store)
+    ensure
+      @parsing_statement = false
+    end
+
     # A statement's evaluation failure: inside `try` it propagates to the
     # handlers; elsewhere it is logged and the statement skipped.
     def self.failure(e, msg)
-      raise e if (trying? && !e.is_a?(UnsupportedCall)) || e.is_a?(PyThrown)
+      raise e if @parsing_statement || (trying? && !e.is_a?(UnsupportedCall)) || e.is_a?(PyThrown)
       $stderr.puts msg
     end
 

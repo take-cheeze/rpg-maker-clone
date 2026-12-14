@@ -86,8 +86,10 @@ bool viewport_set_color(Node* frame,
                         uint8_t r,
                         uint8_t a);
 
-// Ties `owner` (the wrapper's RData) to the node: when the node goes, by
-// node_delete or with its parent, the backend calls node_released(owner).
+// Ties `owner` (the wrapper's DisplayHead, which outlives its node) to the
+// node: when the node goes, by node_delete or with its parent, the backend
+// calls node_released(owner). Not the wrapper object itself: under mrbbc an
+// object pointer is not an RData.
 void node_bind(Node* n, void* owner);
 void node_delete(Node* n);
 Node* node_parent(Node* n);
