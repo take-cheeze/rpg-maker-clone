@@ -805,9 +805,12 @@ module Renpy
   def self.screen_lay_viewport(node, scope, ctx, aw, ah)
     w = screen_size(node, scope, "x", aw) || aw
     h = screen_size(node, scope, "y", ah) || ah
-    %w[draggable edgescroll].each do |k|
-      screen_note(ctx, "viewport #{k}: no drag input; up/down or the wheel scroll it") if node.props.key?(k)
+    edge = Expr.value(node.props["edgescroll"], scope) if node.props.key?("edgescroll")
+    unless edge.nil? || (edge.is_a?(Array) && edge.size == 2 && edge.all? { |n| n.is_a?(Numeric) && n > 0 })
+      screen_note(ctx, "viewport edgescroll: expected positive (distance, speed), no custom speed function")
+      edge = nil
     end
+    draggable = node.props.key?("draggable") && Expr.truthy?(Expr.value(node.props["draggable"], scope))
     # mousewheel True / "change" scrolls vertically; "horizontal" has no
     # horizontal scroll to drive.
     wheel = node.props.key?("mousewheel") ? Expr.value(node.props["mousewheel"], scope) : false
@@ -831,7 +834,7 @@ module Renpy
     off = 0 if off < 0
     scroll[key] = off
     bars = node.props.key?("scrollbars") ? (Renpy.literal_of(node.props["scrollbars"]) || node.props["scrollbars"]) : ""
-    ex = { key: key, off: off, max: max, scrollbars: bars, wheel: wheel }
+    ex = { key: key, off: off, max: max, scrollbars: bars, wheel: wheel, draggable: draggable, edge: edge }
     items = [ScreenItem.new(:viewport, 0, 0, w, h, nil, nil, scope, node.props, nil, nil, ex, nil)]
     content.items.each do |it|
       it.y -= off
@@ -1339,6 +1342,7 @@ class RenpyVN
       @scratch = RGSS::Bitmap.new(1, 1)
       @noted = {}
       @scroll = {}
+      @viewport_drag = nil
       # A value-less input's typed text, by its key (screen_input_box).
       @inputs = {}
       # AnimatedValue bars' progress (Renpy.screen_animated_bar).
@@ -1468,7 +1472,7 @@ class RenpyVN
       return nil unless @modal
       typed = type_text(RGSS::Input.text)
       return typed if typed.is_a?(Renpy::ScreenItem)
-      return nil if typed || wheel(RGSS::Input.scroll_y)
+      return nil if typed || drag_viewport || wheel(RGSS::Input.scroll_y)
       if RGSS::Input.trigger?(RGSS::Input::B)
         @keys.each do |n, s|
           next unless %w[K_ESCAPE game_menu mouseup_3].include?(Renpy.literal_of(n.arg).to_s)
@@ -1498,6 +1502,7 @@ class RenpyVN
     # Steps the screen's timers a frame; a timer that runs out comes back as
     # a :timer item carrying its action (once, unless `repeat True`).
     def tick
+      edge_scroll
       step_anims
       blink_caret
       ended = step_cdds
@@ -1551,6 +1556,7 @@ class RenpyVN
       layout_ctx(ctx)
       scope = Renpy::ScreenScope.new(@locals, store, store)
       @items = Renpy.screen_layout(@screen, scope, ctx, RGSS::Graphics.width, RGSS::Graphics.height)
+      @edge_views = @items.select { |it| it.kind == :viewport && it.extra[:edge] && it.extra[:max] > 0 }.reverse
       @timers = ctx[:timers]
       @keys = ctx[:keys]
       @ons = ctx[:ons]
@@ -1622,13 +1628,31 @@ class RenpyVN
         o.kind == :viewport && o.extra[:wheel] && o.extra[:max] > 0 && Pointer.over?(shown_rect(o))
       end
       return false if vp.nil?
-      ex = vp.extra
-      off = ex[:off] - dy * ROW_H
-      off = 0 if off < 0
-      off = ex[:max] if off > ex[:max]
-      return false if off == ex[:off]
-      @scroll[ex[:key]] = off
-      refresh(@store)
+      scroll_to(vp, vp.extra[:off] - dy * ROW_H)
+    end
+
+    def drag_viewport
+      unless Pointer.down?
+        @viewport_drag = nil
+        return false
+      end
+      if Pointer.click?
+        @viewport_drag = nil
+        @items.reverse_each do |it|
+          next unless Pointer.over?(shown_rect(it))
+          if it.kind == :viewport
+            next unless it.extra[:draggable] && it.extra[:max] > 0
+            @viewport_drag = [it.extra[:key], Pointer.y + it.extra[:off]]
+            return true
+          end
+          return false if it.kind == :bar ? bar_adjustable?(it) : live?(it)
+        end
+      end
+      return false if @viewport_drag.nil?
+      key, origin = @viewport_drag
+      vp = @items.find { |it| it.kind == :viewport && it.extra[:key] == key && it.extra[:draggable] }
+      return false if vp.nil?
+      scroll_to(vp, origin - Pointer.y)
       true
     end
 
@@ -1798,6 +1822,42 @@ class RenpyVN
       bar_step(it, target - ex[:value])
     end
 
+    def edge_scroll
+      return if @edge_views.empty? || !Pointer.active?
+      vp = @edge_views.find { |it| Pointer.over?(shown_rect(it)) } unless Pointer.down?
+      if vp.nil?
+        @edge_key = nil
+        return
+      end
+      ex = vp.extra
+      distance, speed = ex[:edge]
+      y = Pointer.y - vp.y
+      bottom = vp.h - 1 - y
+      near = y < bottom ? y : bottom
+      if near >= distance || y == bottom
+        @edge_key = nil
+        return
+      end
+      # Keep subpixel motion between frames even when the layout hasn't moved.
+      @edge_fraction = 0.0 if @edge_key != ex[:key]
+      @edge_key = ex[:key]
+      delta = (1.0 - near.to_f / distance) * speed * Renpy::ATL::FRAME
+      @edge_fraction += y < bottom ? -delta : delta
+      pixels = @edge_fraction.to_i
+      @edge_fraction -= pixels
+      scroll_to(vp, ex[:off] + pixels) unless pixels.zero?
+    end
+
+    def scroll_to(vp, off)
+      ex = vp.extra
+      off = 0 if off < 0
+      off = ex[:max] if off > ex[:max]
+      return false if off == ex[:off]
+      @scroll[ex[:key]] = off
+      refresh(@store)
+      true
+    end
+
     # Up/down scroll the focused viewport a row while it can go that way.
     def scroll_focused(vp)
       ex = vp.extra
@@ -1805,9 +1865,7 @@ class RenpyVN
       dir = -1 if held?(RGSS::Input::UP) && ex[:off] > 0
       dir = 1 if held?(RGSS::Input::DOWN) && ex[:off] < ex[:max]
       return false if dir.zero?
-      @scroll[ex[:key]] = ex[:off] + dir * ROW_H
-      refresh(@store)
-      true
+      scroll_to(vp, ex[:off] + dir * ROW_H)
     end
 
     # Scrolls the viewport holding the cursor's item so it shows, then
@@ -2411,11 +2469,12 @@ class RenpyVN
       end
     end
 
-    # A press, drag or arrow key on a shown screen's bar (ScreenView#bar_input);
+    # A drag on a shown viewport or input to a shown bar;
     # true when one took the frame, so that click does not also advance.
-    def bars_in_screens
+    def scroll_or_adjust_screens
       return false if @screens_shown.empty? || !@prefs.nil? || !@history_win.nil?
       @screens_shown.values.each do |v|
+        return true if v.drag_viewport
         r = v.bar_input
         next if r.nil?
         if r.is_a?(Renpy::ScreenItem)
@@ -2620,6 +2679,7 @@ class RenpyVN
     @down = false
     @moved = false
     @click = false
+    @active = false
 
     def self.poll
       x = RGSS::Input.mouse_x
@@ -2627,6 +2687,7 @@ class RenpyVN
       down = RGSS::Input.mouse_pressed?
       @moved = x != @x || y != @y
       @click = down && !@down
+      @active = true if @moved || down
       @x = x
       @y = y
       @down = down
@@ -2638,6 +2699,10 @@ class RenpyVN
 
     def self.y
       @y
+    end
+
+    def self.active?
+      @active
     end
 
     def self.moved?

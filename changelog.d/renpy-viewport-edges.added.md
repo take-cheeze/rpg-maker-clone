@@ -1,0 +1,1 @@
+- Ren'Py viewports scroll vertically near the pointer with `edgescroll (distance, speed)`.

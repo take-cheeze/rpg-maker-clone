@@ -875,7 +875,7 @@
 
 ### Ren'Py
 
-- A **Ren'Py** visual-novel project (a folder with `game/*.rpy`) is
+- A **Ren'Py** visual-novel project (a folder with `game/**/*.rpy`) is
   recognised and boots into its title menu: the script subset (labels, say,
   menus, scene/show/hide, jumps) runs as a small interpreter rendering
   dialogue and choices through the RGSS stack, sized from the project's own
@@ -910,6 +910,8 @@
   anywhere in a `python:` block, inside `if`/`for`/`while`/`def`, a
   generator or a `sorted`/`min`/`max`/`map`/`filter` key too, and work
   as values (`clicked = renpy.pause(2)` is True when the player ended it);
+  `renpy.display_menu(items)` waits for a choice and returns its value
+  (`None` marks a caption; optional menu arguments are unsupported).
   Characters and transitions are values too, so a speaker or `with_=` held
   in a local works and `who(what, interact=False)` can be called;
   `Character(...)` works in Python, a say's speaker may be a variable
@@ -929,8 +931,8 @@
   may subclass `Action`, `BarValue`, `InputValue` and `renpy.Displayable`:
   a screen runs such an action, draws the bar's `ui.adjustment`, edits the
   input value, and renders the displayable (`renpy.Render`, `Solid`), sending
-  it mouse and `renpy.timeout` events. Sets are
-  lists without duplicates; class instances are saved by class name and
+  it mouse and `renpy.timeout` events. Sets support `add`, `discard`,
+  `remove`, `update`, `clear`, `copy` and `pop`. Class instances are saved by class name and
   attributes, shared references and cycles kept (a class gone at load gives
   None, logged). `with` runs only over a class with
   `__enter__`/`__exit__`; other Python (other modules and calls) is skipped
@@ -991,8 +993,8 @@
   `offscreenleft`, `offscreenright`; bottom-centred by default). `transform`
   and `show ...:` ATL blocks animate position, alignment, alpha and zoom with
   `linear`/`ease`/`easein`/`easeout` (crop too), `pause`, `repeat`,
-  `parallel`, weighted `choice`, `on` handlers and `event` (`on hide` keeps
-  the image until it ends; `on replaced` is not played); other ATL lines
+  `parallel`, weighted `choice`, `on` handlers and `event` (`on hide` and
+  `on replaced` keep the outgoing image until the handler ends); other ATL lines
   and transforms are skipped with a log. Dialogue and NVL text
   word-wrap to the window (CJK breaks between characters); a say line too
   long for half the screen pages on confirm, and a full NVL page clears.
@@ -1001,17 +1003,18 @@
   position and size properties, `text`, `textbutton`, `imagebutton`, `add`,
   `null`, `if`/`for`/`use`/`$`/`default`, `key` (Escape) and `timer`;
   actions `Return`, `Jump`, `SetVariable`, `SetScreenVariable`, `Show`/`Hide`.
-  `viewport`/`vpgrid` clip and scroll (up/down, the wheel with `mousewheel`; no drag), `bar`/`vbar`
+  `viewport`/`vpgrid` clip and scroll vertically (up/down, the wheel with `mousewheel`,
+  dragging non-interactive content with `draggable True`, or hovering near an edge
+  with `edgescroll (distance, speed)` in pixels and pixels per second). `bar`/`vbar`
   draw their value (`AnimatedValue` moves to it over its delay; a `VariableValue`/`FieldValue`/`Preference` bar moves with left/right
   and the mouse, also in a `show screen` HUD over running dialogue), `button:`
   blocks, `imagemap` (`hotspot`s pick like buttons, `hotbar`s like bars, cut
   from the state images or `auto`), `on "show"`/`"hide"` and `at` (static position and alpha; ATL is
   drawn at its end) work, and screen text wraps to its container. `input` and
   `renpy.input()` take typed text (Backspace, Enter, a blinking caret moved by
-  Left/Right/Home/End, Delete, Shift+Enter for `multiline`,
+  Left/Right/Home/End, Ctrl+Left/Right for word jumps, Delete, Shift+Enter for `multiline`,
   `length`/`allow`/`exclude`/`mask`/`pixel_width`,
-  Variable/ScreenVariable/Field/Dict `InputValue`s, `changed`; no word jumps
-  or clipboard) in the SDL builds; elsewhere (Wio, PSP, the terminal)
+  Variable/ScreenVariable/Field/Dict `InputValue`s, `changed`; no clipboard) in the SDL builds; elsewhere (Wio, PSP, the terminal)
   `renpy.input()` returns its default, as does the headless choice probe;
   its `with_none` (else `config.implicit_with_none`) runs the `with None` after it,
   and its `screen=` (else the game's `input`) is used when the game defines it.

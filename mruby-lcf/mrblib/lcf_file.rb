@@ -56,17 +56,27 @@ module LCF
     # them in place, or nil to read +io+.
     def mapped_bytes(_io) nil end
 
-    # A file from its bytes, +s+ (a String): the root record reads its chunks in place (LAZY_RECORD).
+    # A file from its bytes, +s+ (a String): the root record reads its chunks in place (LAZY_RECORD), and a
+    # multi-section file's sections are slices of +s+ (LCF.bytes_section).
     def read_bytes s
-      raise 'section-based file from bytes not implemented' if schema.is_a? Array
-
       h_len = LCF.ber_at s, 0
       pos = LCF.ber_next s, 0
       h = h_len >= 0 && h_len <= s.bytesize - pos ? s.byteslice(pos, h_len) : nil
       raise "Invalid header: #{h} (expected: #{header})" if h != header
 
       pos += h_len
-      @root = build_root(s.byteslice(pos, s.bytesize - pos), schema)
+      return @root = build_root(s.byteslice(pos, s.bytesize - pos), schema) unless schema.is_a? Array
+
+      sections = LCF::Sections.new
+      i = 0
+      while i < schema.size
+        sec = schema[i]
+        stop = LCF.section_end s, pos, sec
+        sections.add LCF.sget(sec, :name), LCF.bytes_section(s.byteslice(pos, stop - pos), sec)
+        pos = stop
+        i += 1
+      end
+      @root = sections
     end
 
     def header; raise end

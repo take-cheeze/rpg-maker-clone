@@ -148,6 +148,23 @@ assert "LCF::MapTree multi-part parse exposes start position" do
   assert_equal "MAP1", lmt[:map_properties][1][:name]
 end
 
+assert "section-based files read from their bytes (LCF.source's mapped path)" do
+  actor = lcf_array1d([lcf_str_field(1, "Hero")])
+  db = LCF::Database.new(lcf_ber("LcfDataBase".bytesize) + "LcfDataBase" +
+    lcf_array1d([lcf_field(11, lcf_array2d([[1, actor]]))]))
+  assert_equal "Hero", db[:player][1][:name]
+
+  props = lcf_array2d([[1, lcf_array1d([lcf_str_field(1, "MAP1")])]])
+  initial = lcf_array1d([lcf_int_field(1, 1), lcf_int_field(2, 5),
+                         lcf_int_field(3, 7)])
+  lmt = LCF::MapTree.new(lcf_ber("LcfMapTree".bytesize) + "LcfMapTree" +
+    props + lcf_tree([1], 1) + initial)
+  assert_equal 5, lmt[:initial][:initial_x]
+  assert_equal "MAP1", lmt[:map_properties][1][:name]
+  assert_equal [1], lmt[:tree].maps
+  assert_equal 1, lmt[:tree].selected_id
+end
+
 assert "LCF::Database item armour option flags (chunks 25-28) and equip animation" do
   # 使用時アニメ (chunk 70) is an object list; its weapon fields (3/4/12) come
   # from the item page, so the shared BATTLER_ANIMATION union must decode them.

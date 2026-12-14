@@ -1,0 +1,1 @@
+- Ren'Py detects and loads loose `.rpy` and `.rpyc` scripts in subdirectories of `game/`.

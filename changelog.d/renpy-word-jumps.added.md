@@ -1,0 +1,1 @@
+- Ren'Py text inputs support Ctrl+Left and Ctrl+Right to move between words.
