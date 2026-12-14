@@ -716,11 +716,19 @@ module RGSS
         # this file's reason rather than some earlier image's.
         Bitmap._begin_load
         i = self._init_file(f, s)
-        [GAME_DIR, RTP_DIR].each do |d|
+        # Avoid a directory array and captured blocks on every bitmap allocation.
+        dir_index = 0
+        while !i && dir_index < 2
+          d = dir_index.zero? ? GAME_DIR : RTP_DIR
+          dir_index += 1
           next if d.nil? || d.empty?
-          i = self._init_file("#{d}/#{f}", s) unless i
-          Bitmap.extensions.each do |ext|
-            i = self._init_file("#{d}/#{f}.#{ext}", s) unless i
+          path = "#{d}/#{f}"
+          i = self._init_file(path, s)
+          extensions = Bitmap.extensions
+          ext_index = 0
+          while !i && ext_index < extensions.length
+            i = self._init_file("#{path}.#{extensions[ext_index]}", s)
+            ext_index += 1
           end
         end
         # A released game packs its whole Graphics/ tree into the encrypted

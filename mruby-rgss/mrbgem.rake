@@ -9,6 +9,7 @@ MRuby::Gem::Specification.new('mruby-rgss') do |spec|
   add_test_dependency 'mruby-marshal'
   # The tilemap allocation probe reads its native companion object through Ruby reflection.
   add_dependency 'mruby-metaprog'
+  add_dependency 'mruby-numeric-ext'
   # RGSS::Audio.decrypt_mv_asset (mrblib/lib.rb) reverses RPG Maker MV/MZ's
   # loose-asset encryption with String#unpack("C*")/Array#pack("C*"); a real
   # dependency (not test-only), same as mruby-lcf/mruby-rpgxp declaring it for

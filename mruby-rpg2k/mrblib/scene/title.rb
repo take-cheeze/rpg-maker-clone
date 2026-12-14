@@ -62,7 +62,14 @@ class RPG2k
         # RPG_RT sizes the window to the widest label plus one border on each
         # side — no extra padding — and one 16px row per entry.
         measure = Bitmap.new 1, 1
-        content_w = @menu_items.map { |t| measure.text_size(t).width }.max
+        # Keep both passes block-free so mrbbc can keep this frame on the stack.
+        content_w = 0
+        index = 0
+        while index < @menu_items.length
+          width = measure.text_size(@menu_items[index]).width
+          content_w = width if width > content_w
+          index += 1
+        end
         content_h = @menu_items.length * LINE_HEIGHT
 
         window_width = content_w + Window::BORDER * 2
@@ -100,7 +107,9 @@ class RPG2k
         # flat gray when there is no skin to sample, so the `font.color` set
         # below is unchanged, just no longer the only path.
         contents = contents_bitmap content_w, content_h
-        @menu_items.each_with_index do |item, index|
+        index = 0
+        while index < @menu_items.length
+          item = @menu_items[index]
           y = index * LINE_HEIGHT
           if index == 1 && !@continue_available
             contents.font.color = Color.new(128, 128, 128, 255)
@@ -109,6 +118,7 @@ class RPG2k
             contents.font.color = Color.new(255, 255, 255, 255)
             draw_system_text contents, 0, y, content_w, LINE_HEIGHT, item, skin
           end
+          index += 1
         end
         @window.contents = contents
 
