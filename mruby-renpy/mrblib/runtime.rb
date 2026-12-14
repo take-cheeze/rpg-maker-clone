@@ -2209,9 +2209,13 @@ class RenpyVN
         spr = @shown[tag]
         shown = !spr.nil?
         drop_hiding(tag)
-        if spr.nil?
+        # A re-show with no `at` or block keeps a running ATL going, as
+        # Ren'Py keeps the transform's state across an image change.
+        keep = @atl.key?(tag) && atl_key.nil? && Renpy.show_at(desc.to_s).empty?
+        if !shown || (!keep && hold_outgoing(tag, spr, @atl[tag], "replaced"))
+          z = shown ? spr.z : 10 + @shown.size
           spr = RGSS::Sprite.new(@viewport)
-          spr.z = 10 + @shown.size
+          spr.z = z
           @shown[tag] = spr
         end
         spr.bitmap = art
@@ -2220,9 +2224,6 @@ class RenpyVN
         prev = @shown_at[tag]
         @shown_at[tag] = pick_transform(desc.to_s, prev, atl_key)
         $stderr.puts "[RENPY-SHOW] #{name} -> #{rel}"
-        # A re-show with no `at` or block keeps a running ATL going, as
-        # Ren'Py keeps the transform's state across an image change.
-        keep = @atl.key?(tag) && atl_key.nil? && Renpy.show_at(desc.to_s).empty?
         position_sprite(tag, spr, prev, shown ? "replace" : "show") unless keep
         place_by_image(tag, spr, spec)
       rescue StandardError => e
@@ -2255,7 +2256,7 @@ class RenpyVN
       b = spr.bitmap
       w = RGSS::Graphics.width
       h = RGSS::Graphics.height
-      note_replaced(tag, @atl.delete(tag), event)
+      @atl.delete(tag)
       unless Renpy::TRANSFORMS.key?(t)
         instrs = transform_instrs(t)
         label = t.include?(":") ? "#{tag} (show block)" : "#{tag} #{t}"
@@ -2296,7 +2297,7 @@ class RenpyVN
       forget_tag(tag)
       if spr.nil?
         $stderr.puts "[RENPY] hide: nothing showing for #{tag.inspect}"
-      elsif hold_for_hide(tag, spr, player)
+      elsif hold_outgoing(tag, spr, player, "hide")
         $stderr.puts "[RENPY-HIDE] #{tag} (on hide plays first)"
       else
         spr.dispose

@@ -2650,6 +2650,8 @@ Dir.mktmpdir do |tmp|
             parallel:
                 choice:
                     ypos 30
+        on replaced:
+            linear 0.05 xpos 100
         on hide:
             linear 0.1 alpha 0.0
     label start:
@@ -2670,7 +2672,14 @@ Dir.mktmpdir do |tmp|
     scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
     held = scene.instance_variable_get(:@hiding)
     ev_errors.push "not held #{held.inspect}" unless held.is_a?(Hash) && held.key?("eileen")
-    10.times { scene.update }
+    old = held.values.find { |entry| entry[3] == "replaced" }
+    ev_errors.push "replacement lost its own sprite" unless old && old[0] != held["eileen"][0]
+    scene.update
+    ev_errors.push "outgoing motion" unless old && old[0].x > 10 && old[0].x < 100
+    3.times { scene.update }
+    ev_errors.push "independent exits" unless held.keys == ["eileen"]
+    6.times { scene.update }
+    ev_errors.push "outgoing sprites leaked" unless held.empty?
     rows = scene.send(:wrap_runs, RGSS::Bitmap.new(400, 400), 400, Renpy.expand_text("a{space=40}b{vspace=60}c"))
     ev_errors.push "vspace rows #{rows.inspect}" unless rows.size >= 3 && rows[0].size == 3 && rows.last == [["c", {}]]
     ev_errors.push "space width" unless scene.send(:run_width, nil, "  ", { space: 40 }) == 80
@@ -2686,7 +2695,7 @@ Dir.mktmpdir do |tmp|
   ev_errors.push "text tags logged #{log.inspect}" if log.include?("unknown tag {space}") || log.include?("unknown tag {vspace}")
   if ev_errors.empty?
     puts "== atl events"
-    puts "  ok: on show/replace/hide in the interpreter, parallel+choice, hide held then dropped, {space}/{vspace}"
+    puts "  ok: on show/replace/replaced/hide in the interpreter, parallel+choice, hide held then dropped, {space}/{vspace}"
   else
     ev_errors.each { |m| warn "  FAIL #{m}" }
     exit 1

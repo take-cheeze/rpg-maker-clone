@@ -757,40 +757,33 @@ class RenpyVN
 
     # ---- ATL images and transform extras ------------------------------------
 
-    # A hidden tag whose transform has an `on hide` keeps its sprite, off the
-    # layer's tags, until that handler ends (Ren'Py's hide_request).
-    def hold_for_hide(tag, spr, player)
-      return false if player.nil? || !player.event("hide")
+    # A replacement can still be leaving when its successor is hidden.
+    # Only a normal hide is cancelled by showing the same tag again.
+    def hold_outgoing(tag, spr, player, event)
+      return false if player.nil? || !player.event(event)
       @hiding ||= {}
-      drop_hiding(tag)
-      @hiding[tag] = [spr, player]
+      key = event == "hide" ? tag : player
+      @hiding[key] = [spr, player, tag, event]
       apply_atl(spr, player)
       true
     end
 
     def tick_hiding
-      @hiding.keys.each do |tag|
-        spr, player = @hiding[tag]
+      @hiding.keys.each do |key|
+        spr, player, tag, event = @hiding[key]
         apply_atl(spr, player.advance(Renpy::ATL::FRAME))
         next if player.hiding? && !player.done?
-        drop_hiding(tag)
-        $stderr.puts "[RENPY-HIDE] #{tag}: on hide ended"
+        drop_hiding(key)
+        $stderr.puts "[RENPY-HIDE] #{tag}: on #{event} ended"
       end
     end
 
-    # A show of the tag, or a scene, ends its hide at once.
-    def drop_hiding(tag = nil)
+    def drop_hiding(key = nil)
       return if @hiding.nil?
-      (tag.nil? ? @hiding.keys : [tag]).each do |t|
+      (key.nil? ? @hiding.keys : [key]).each do |t|
         e = @hiding.delete(t)
         e[0].dispose unless e.nil?
       end
-    end
-
-    # The replaced image's transform stops with the show: one sprite per tag.
-    def note_replaced(tag, old, event)
-      return if old.nil? || event != "replace" || !old.event("replaced")
-      $stderr.puts "[RENPY-ATL] #{tag}: on replaced not played; the new image takes the sprite"
     end
 
     def start_anim(tag, spec, spr)
@@ -1049,7 +1042,11 @@ class RenpyVN
     # The sprites a layer draws: master's background and image tags, the
     # screens layer's drawn screens (called, shown, choice and overlays).
     def layer_sprites(layer)
-      return [@bg] + @shown.values if layer == "master"
+      if layer == "master"
+        sprites = [@bg] + @shown.values
+        @hiding.each_value { |entry| sprites.push(entry[0]) } unless @hiding.nil?
+        return sprites
+      end
       out = []
       ([@screen_call, @choice_view] + @screens_shown.values + (@overlays || [])).each do |v|
         out.push(v.sprite) if v.is_a?(ScreenView) && !v.sprite.nil?

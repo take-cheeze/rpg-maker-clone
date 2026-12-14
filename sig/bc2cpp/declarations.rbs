@@ -1802,7 +1802,7 @@ class RenpyVN::PlayScene
   def history_avail: () -> untyped
   def history_last_top: () -> untyped
   def history_layout: (untyped, untyped) -> untyped
-  def hold_for_hide: (untyped, untyped, untyped) -> untyped
+  def hold_outgoing: (untyped, untyped, untyped, untyped) -> untyped
   def holds?: (untyped) -> untyped
   def image_bitmap: (untyped, untyped) -> untyped
   def image_names: () -> untyped
@@ -1846,7 +1846,6 @@ class RenpyVN::PlayScene
   def next_pc: (untyped) -> untyped
   def next_phase: (untyped) -> untyped
   def next_stage: () -> untyped
-  def note_replaced: (untyped, untyped, untyped) -> untyped
   def note_shown: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def note_turned: (untyped, untyped, untyped) -> untyped
   def nowait_due?: () -> untyped
