@@ -6279,8 +6279,9 @@ void display_init(mrb_state* M, mrb_value self, const mrb_data_type* type) {
 // Bind a node to its mruby wrapper, which the backend invalidates when the node
 // goes (gfx::node_released below).
 void wrap_node(mrb_state* M, mrb_value self, gfx::Node* obj) {
-  static_cast<DisplayHead*>(DATA_PTR(self))->node = obj;
-  gfx::node_bind(obj, mrb_ptr(self));
+  DisplayHead* h = static_cast<DisplayHead*>(DATA_PTR(self));
+  h->node = obj;
+  gfx::node_bind(obj, h);
 }
 
 // obj_dispose (see bmp_require's own citation, its Bitmap counterpart above)
@@ -6495,8 +6496,7 @@ namespace gfx {
 // Sprites inside a Viewport that owns them: whichever wrapper the GC frees
 // first, the others are invalidated.
 void node_released(void* owner) {
-  static_cast<DisplayHead*>(static_cast<struct RData*>(owner)->data)->node =
-      nullptr;
+  static_cast<DisplayHead*>(owner)->node = nullptr;
 }
 
 DrawHold::DrawHold() {
