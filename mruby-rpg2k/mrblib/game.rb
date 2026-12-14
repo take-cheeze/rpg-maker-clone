@@ -6245,12 +6245,8 @@ module Game
     # rewriting tiles must bump it or the change will not reach the screen.
     attr_reader :revision
 
-    # `unit` is always a real `LCF::MapUnit`: `RPG2k#load_map`
-    # (mruby-rpg2k/mrblib/main.rb) is the one and only `Game::Map.new` site
-    # in the whole closed world, and it passes a literal
-    # `LCF::MapUnit.new(File.open(map_path(id)))`. `LCF::MapUnit` is a
-    # `LCF::File` subclass but is not itself subclassed by anything
-    # (grepped), so the class-exact `mrb_obj_class` guard holds.
+    # RPG2k#load_map is the only constructor site in the closed world.
+    # Both mapped and streamed maps pass an exact LCF::MapUnit here.
     def initialize(id, unit)
       @revision = 0
       @id = id

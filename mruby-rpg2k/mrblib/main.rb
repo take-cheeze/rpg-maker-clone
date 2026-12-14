@@ -947,7 +947,9 @@ class RPG2k
 
   # Load one map (.lmu) by id.
   def load_map id
-    Game::Map.new id, LCF::MapUnit.new(File.open(map_path(id)))
+    path = map_path(id)
+    # mrbbc reads the whole file at open, even when the platform already maps it.
+    Game::Map.new id, LCF::MapUnit.new(LCF.mapped_file(path) || File.open(path))
   end
 
   # New Game: build the initial party from the database, read the start

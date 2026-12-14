@@ -409,6 +409,26 @@ def eq(exp, act, msg = nil)
   raise "expected #{exp.inspect}, got #{act.inspect}#{msg ? " (#{msg})" : ''}"
 end
 
+check 'load_map uses mapped bytes before opening a file and falls back to the stream' do
+  game = RPG2k.allocate
+  unit = LCF::MapUnit.new
+  unit[:width] = 20
+  unit[:height] = 15
+  bytes = unit.to_lcf.freeze
+  original = LCF.method(:mapped_file)
+  Dir.mktmpdir do |dir|
+    game.define_singleton_method(:map_path) { |id| File.join(dir, "Map#{id}.lmu") }
+    LCF.define_singleton_method(:mapped_file) { |path| path == game.map_path(1) ? bytes : nil }
+    File.binwrite(game.map_path(2), bytes)
+    [1, 2].each do |id|
+      map = game.load_map(id)
+      eq [id, 20, 15], [map.id, map.width, map.height]
+    end
+  end
+ensure
+  LCF.define_singleton_method(:mapped_file, original) if original
+end
+
 # The fight's own live state (RPG2k::Scene::Battle#ui, a Scene::Battle::Ui) --
 # reached through the scene's own @battle (nil between encounters), so this is
 # the one place a check has to know the fight moved out to its own scene

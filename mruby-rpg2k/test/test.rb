@@ -71,12 +71,7 @@ assert "Game::Transition.new survives real GC pressure, independently, field-for
   assert_equal 0, transitions[1].frame
 end
 
-# A minimal duck-typed stand-in for LCF::MapUnit (mruby-lcf/mrblib/lcf.rb) --
-# Game::Map#initialize only ever reads `unit[:width]`/`[:height]`/
-# `[:chipset_id]`/`[:lower_layer]`/`[:upper_layer]` (LCF::Array1D#[]) on its own `unit` argument (mruby-rpg2k/mrblib/
-# game.rb), so a real parsed .lmu file is not needed to exercise the exact
-# same construction shape RPG2k#load_map's own real `Game::Map.new id,
-# LCF::MapUnit.new(File.open(map_path(id)))` call site uses.
+# The fields Game::Map reads from LCF::MapUnit in RPG2k#load_map.
 class RPG2kMapUnitTestStub
   def initialize(width, height, chipset_id)
     @width = width
