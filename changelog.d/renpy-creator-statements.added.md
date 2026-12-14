@@ -1,0 +1,1 @@
+- Ren'Py source scripts can run creator-defined statements with Python `parse` and `execute` callbacks, including dialogue that waits for input.

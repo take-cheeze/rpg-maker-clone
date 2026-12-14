@@ -1067,7 +1067,7 @@ class RenpyVN
     # priorities are not applied); names either sets are constants.
     def init_store
       # config lists the template's init python appends to.
-      @store = { "config.overlay_screens" => [] }
+      @store = { "config.overlay_screens" => [], "__renpy_statements" => {} }
       @constants = { "config.overlay_screens" => true }
       Renpy::PyRef.store = @store
       Renpy.load_persistent(@project.dir, @store)
@@ -1083,10 +1083,30 @@ class RenpyVN
           Renpy::Python.run(python_body(i), @store).each { |n| @constants[n] = true }
         end
       end
+      prepare_statements(@store.delete("__renpy_statements"))
       @project.defaults.each do |name, expr|
         # `default persistent.x` only fills a field the persistent file lacks.
         next if name.start_with?("persistent.") && !@store[name].nil?
         @store[name] = Renpy::Expr.value(expr, @store)
+      end
+    end
+
+    # Parse once per script location, even when a loop revisits the statement.
+    def prepare_statements(registry)
+      @custom = {}
+      @stmts.each_with_index do |s, i|
+        next unless s.kind == :custom
+        parse, execute, block = registry[s.who]
+        if execute.nil? || (block && block != "script")
+          $stderr.puts "[RENPY] line #{s.line_no}: creator-defined statement #{s.who} unsupported"
+          next
+        end
+        begin
+          value = parse.nil? ? nil : Renpy::Python.parse_statement(parse, s.text, @store)
+          @custom[i] = [execute, value]
+        rescue Renpy::ExprError => e
+          $stderr.puts "[RENPY] line #{s.line_no}: #{s.who} parse failed: #{e.message}"
+        end
       end
     end
 
@@ -1179,14 +1199,14 @@ class RenpyVN
     # while/def or inside an expression, run by the interpreter; one that
     # waits pauses the block in @py_task for step to resume. True while it
     # waits.
-    def run_block_lines(lines)
+    def run_block_lines(lines, &body)
       ruby_task = lambda do
         Renpy::PyTask.new(lines, @store, lambda { |text, scope| python_hook(text, scope) },
                           lambda { |prompt, entry, pw, wn| open_text_input(prompt, entry, pw, wn) },
-                          lambda { |ch, args, kw, scope| character_call(ch, args, kw, scope) }, @py_heap)
+                          lambda { |ch, args, kw, scope| character_call(ch, args, kw, scope) }, @py_heap, &body)
       end
       # native_py.rb: the nfcast-py engine when built and switched on.
-      @py_task = native_py_task(lines, ruby_task) || ruby_task.call
+      @py_task = body.nil? ? (native_py_task(lines, ruby_task) || ruby_task.call) : ruby_task.call
       @py_result = nil
       resume_python
     end
@@ -1632,6 +1652,12 @@ class RenpyVN
             return if run_block_lines([[0, "#{s.text} = #{s.who}"]])
           else
             run_assign(s.text, s.who)
+          end
+        when :custom
+          callback = @custom[@pc]
+          @pc = next_pc(@pc)
+          unless callback.nil?
+            return if run_block_lines([]) { Renpy::Python.call_value(callback[0], [callback[1]], [], @store) }
           end
         when :python_line
           if !s.text.end_with?(":")

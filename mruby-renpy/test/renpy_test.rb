@@ -2030,11 +2030,22 @@ assert "Renpy creator-defined statements: a script block runs in line, others ar
   assert_equal({ "note" => "script", "show note" => nil, "raw" => "True" }, cds)
   sc = Renpy::Script.parse("label start:\n    note big:\n        \"inside\"\n    show note one two\n" \
                            "    raw:\n        anything here\n    notes \"x\"\n", "t.rpy", cds)
-  assert_equal [:label, :unknown, :say, :unknown, :unknown, :say], sc.stmts.map(&:kind)
-  assert_equal "note big: (creator-defined statement note)", sc.stmts[1].text
-  assert_equal "show note one two (creator-defined statement show note)", sc.stmts[3].text
+  assert_equal [:label, :custom, :say, :custom, :custom, :say], sc.stmts.map(&:kind)
+  assert_equal ["note", "big:"], [sc.stmts[1].who, sc.stmts[1].text]
+  assert_equal ["show note", "one two"], [sc.stmts[3].who, sc.stmts[3].text]
   assert_equal "notes", sc.stmts[5].who
   assert_nil Renpy::Expr.value("renpy.register_statement('note', block='script')", {})
+end
+
+assert "Renpy statement lexer consumes tokens and leaves unmatched input intact" do
+  store = { "l" => Renpy::PyNative.new(:lexer, { rest: "at 42: some text" }) }
+  assert_nil Renpy::Expr.value("l.keyword('after')", store)
+  assert_equal "at", Renpy::Expr.value("l.require(l.word)", store)
+  assert_equal "42", Renpy::Expr.value("l.integer()", store)
+  assert_equal ":", Renpy::Expr.value("l.require(':')", store)
+  assert_false Renpy::Expr.value("l.eol()", store)
+  assert_equal "some text", Renpy::Expr.value("l.rest()", store)
+  assert_true Renpy::Expr.value("l.eol()", store)
 end
 
 assert "Renpy::ATL plays parallel bodies side by side and ends with the last" do

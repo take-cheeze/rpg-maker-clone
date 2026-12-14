@@ -1061,9 +1061,8 @@ module Renpy
     end
 
     # Calls with nothing to do in this player, answered None: build.*
-    # configures distribution packaging; a menu ends skipping on its own;
-    # statements are registered by the parser (Renpy.cds_scan).
-    NO_EFFECT_CALLS = %w[renpy.choice_for_skipping renpy.register_statement].freeze
+    # configures distribution packaging; a menu ends skipping on its own.
+    NO_EFFECT_CALLS = %w[renpy.choice_for_skipping].freeze
 
     def self.builtin(name, args, store, kwargs)
       return PyLib.call(name, args, kwargs, store) if PyLib.call?(name)
@@ -3333,7 +3332,7 @@ module Renpy
     # opened an entry the block waits on (renpy.input), or nil. say: (PyRef,
     # args, kwargs, scope) -> the hook for a Character called as a function,
     # or nil. heap: the scene's PyHeap (default: one over store alone).
-    def initialize(lines, store, hook, input = nil, say = nil, heap = nil)
+    def initialize(lines, store, hook, input = nil, say = nil, heap = nil, &body)
       @hook = hook
       @input = input
       @say = say
@@ -3345,7 +3344,7 @@ module Renpy
       task = self
       @fiber = Fiber.new do
         Python.restore_state([nil, nil, nil, nil, task])
-        Python.run(lines, store, task.assigned)
+        body.nil? ? Python.run(lines, store, task.assigned) : body.call
         nil
       end
     end
@@ -3771,10 +3770,18 @@ module Renpy
       !@depth.nil? && @depth > 0
     end
 
+    # A skipped lexer operation would pass a partial result to execute.
+    def self.parse_statement(parse, src, store)
+      @parsing_statement = true
+      call_value(parse, [PyNative.new(:lexer, { rest: src })], [], store)
+    ensure
+      @parsing_statement = false
+    end
+
     # A statement's evaluation failure: inside `try` it propagates to the
     # handlers; elsewhere it is logged and the statement skipped.
     def self.failure(e, msg)
-      raise e if (trying? && !e.is_a?(UnsupportedCall)) || e.is_a?(PyThrown)
+      raise e if @parsing_statement || (trying? && !e.is_a?(UnsupportedCall)) || e.is_a?(PyThrown)
       $stderr.puts msg
     end
 

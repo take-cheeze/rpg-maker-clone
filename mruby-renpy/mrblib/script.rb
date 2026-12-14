@@ -29,6 +29,7 @@ module Renpy
   #   :choice (who = its `if` condition, or nil)
   #   :call_screen :show_screen :hide_screen (text = screen name); `screen`
   #   blocks are not statements, they land in #screens (screen.rb)
+  #   :custom who = registered statement name, text = its arguments
   #   :python_line (other `$` lines, `python:`/`init python:` openers and
   #   their bodies -- run by Renpy::Python) :unknown (logged, skipped)
   #   :transform (text = name; its ATL body is in #transforms, not stmts)
@@ -165,11 +166,9 @@ module Renpy
           next
         end
         if (cd = Renpy.cds_match(@cds, strip_comment(raw.strip)))
-          # A creator-defined statement's Python never runs here; a
-          # block="script" body is ordinary statements and runs in line
-          # (the usual `next` of such a statement), any other body is skipped.
           trn = indent if cd[1] != "script"
-          @stmts.push(Stmt.new(:unknown, indent, "#{strip_comment(raw.strip)} (creator-defined statement #{cd[0]})", nil, ln))
+          args = strip_comment(raw.strip)[cd[0].size..].strip
+          @stmts.push(Stmt.new(:custom, indent, args, cd[0], ln))
           next
         end
         @label_around = nil

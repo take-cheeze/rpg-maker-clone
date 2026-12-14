@@ -72,7 +72,7 @@ module Renpy
                datetime.datetime.today os.path.join os.path.basename os.path.dirname os.path.split
                os.path.splitext os.path.exists os.path.isfile os.path.isdir os.path.normpath os.getenv
                time.time time.monotonic renpy.Render renpy.render renpy.redraw renpy.timeout
-               renpy.restart_interaction renpy.IgnoreEvent ui.adjustment Solid].freeze
+               renpy.restart_interaction renpy.register_statement renpy.IgnoreEvent ui.adjustment Solid].freeze
 
     @project = nil
     @hook = nil
@@ -189,6 +189,7 @@ module Renpy
       obj = args[0]
       rest = args[1, args.size - 1]
       case obj.kind
+      when :lexer then lexer_method(obj, meth, rest, store)
       when :re_pattern then pattern_method(obj, meth, rest, kw, store)
       when :re_match then match_method(obj, meth, rest)
       when :date, :datetime, :timedelta then time_method(obj, meth, rest, kw)
@@ -204,7 +205,7 @@ module Renpy
     def self.type_name(v)
       { re_pattern: "re.Pattern", re_match: "re.Match", date: "datetime.date", datetime: "datetime.datetime",
         timedelta: "datetime.timedelta", render: "renpy.Render", solid: "Solid", event: "pygame.event.Event",
-        adjustment: "ui.adjustment" }[v.kind]
+        lexer: "renpy.lexer.Lexer", adjustment: "ui.adjustment" }[v.kind]
     end
 
     METHODS = { re_pattern: %w[match search fullmatch sub subn findall finditer split],
@@ -212,7 +213,7 @@ module Renpy
                 date: %w[strftime isoformat weekday isoweekday toordinal replace],
                 datetime: %w[strftime isoformat weekday isoweekday toordinal replace date timestamp],
                 timedelta: %w[total_seconds], render: %w[blit subpixel_blit fill get_size canvas place],
-                adjustment: %w[change] }.freeze
+                lexer: %w[word integer string rest eol expect_eol keyword require], adjustment: %w[change] }.freeze
 
     def self.getattr(v, attr)
       return PyMethod.new(v, PyFunc.new(attr, [], {}, [], "<#{v.kind}>.#{attr}")) if (METHODS[v.kind] || []).include?(attr)
@@ -871,8 +872,51 @@ module Renpy
 
     # ---- Ren'Py displayables and values
 
+    def self.lexer_method(obj, meth, args, store)
+      src = obj.data[:rest]
+      case meth
+      when "eol" then return src.empty?
+      when "expect_eol"
+        raise ExprError, "expected end of line before #{src.inspect}" unless src.empty?
+        return nil
+      when "require"
+        Expr.want_args(meth, args, 1, 2)
+        token = args[0]
+        if token.is_a?(String)
+          m = compile(token, 0).data[:rx][:match].match(src, 0)
+          value = m.nil? ? nil : m[0]
+          obj.data[:rest] = src[value.size..].lstrip unless value.nil?
+        else
+          value = Python.call_value(token, [], [], store)
+        end
+        raise ExprError, "expected #{args[1] || Expr.repr(token)}" if value.nil?
+        return value
+      when "rest"
+        obj.data[:rest] = ""
+        return src
+      when "word", "keyword"
+        Expr.want_args(meth, args, 1, 1) if meth == "keyword"
+        m = src.match(/\A[A-Za-z_]\w*/)
+      when "integer" then m = src.match(/\A-?\d+/)
+      when "string" then m = src.match(/\A("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')/m)
+      end
+      return nil if m.nil? || (meth == "keyword" && m[0] != args[0])
+      obj.data[:rest] = src[m[0].size..].lstrip
+      meth == "string" ? Renpy.unquote(m[0]) : m[0]
+    end
+
     def self.renpy_call(name, args, kw, store)
       case name
+      when "renpy.register_statement"
+        registry = store["__renpy_statements"]
+        unless registry.nil?
+          key = (kw["name"] || args[0]).to_s.strip.split.join(" ")
+          if kw["next"] || args[5]
+            $stderr.puts "[RENPY] #{key}: custom next callback unsupported"
+          end
+          registry[key] = [kw["parse"] || args[1], kw["execute"] || args[3], kw["block"] || args[7]]
+        end
+        nil
       when "renpy.IgnoreEvent" then Python.instantiate(ignore_event, args, [], store)
       when "renpy.Render"
         Expr.want_args(name, args, 2, 2)
