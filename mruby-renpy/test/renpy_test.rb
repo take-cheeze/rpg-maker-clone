@@ -2250,3 +2250,18 @@ assert "Renpy::PyLib Action, BarValue and Displayable subclasses" do
   ev = Renpy::PyNative.new(:event, { "type" => 1024 })
   assert_equal [true, :ignore], Renpy::PyLib.screen_call(Renpy::Python.getattr(box, "event"), [ev, 9, 0, 0.0], st, "event")
 end
+
+assert("Renpy set mutations and saves preserve set semantics") do
+  e = Renpy::Expr
+  st = { "s" => e.value("set()", {}) }
+  assert_nil e.value("s.add(1)", st)
+  e.value("s.update([1, 2], [3])", st)
+  e.value("s.discard(4)", st)
+  e.value("s.remove(2)", st)
+  assert_true e.value("s == {3, 1}", st)
+  assert_false e.value("s == [1, 3]", st)
+  st["t"] = e.load(e.dump(e.value("s.copy()", st)), st)
+  e.value("t.discard(1)", st)
+  assert_equal 3, e.value("t.pop()", st)
+  assert_true e.value("isinstance(t, set) and len(s) == 2", st)
+end
