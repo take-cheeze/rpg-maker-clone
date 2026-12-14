@@ -1,0 +1,1 @@
+- Wio mrbbc formats numeric map IDs correctly when opening files such as `Map0001.lmu`.
