@@ -144,6 +144,8 @@ ruby "$nfcxx/scripts/pathb-c-emit.rb" "$work/world.ir" > "$work/world.c"
 # Regexp, URI or grapheme_clusters, whose UTF-8 path needs it (otherwise a String pattern matches as a literal and those
 # raise NotImplementedError).
 RT_FLAGS=(
+  # Collect before transient title objects fill the pool and crowd out native graphics allocations.
+  -DMRBBC_GC_MIN_THRESHOLD=4096 -DMRBBC_GC_GROWTH_PERCENT=6
   -DMRBBC_HOST_IO=1
   -DMRBBC_SEPARATE_GEMS=1 -DMRBBC_CRMATH=0 -DMRBBC_LOOKUP_CACHE=8
   -DMRBBC_NO_SYM_CACHE=1 -DMRBBC_NO_GVAR_CACHE=1 -DMRBBC_NO_IVAR_CACHE=1 -DMRBBC_POOL_CHUNK=2048
