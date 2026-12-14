@@ -1012,10 +1012,9 @@
   from the state images or `auto`), `on "show"`/`"hide"` and `at` (static position and alpha; ATL is
   drawn at its end) work, and screen text wraps to its container. `input` and
   `renpy.input()` take typed text (Backspace, Enter, a blinking caret moved by
-  Left/Right/Home/End, Delete, Shift+Enter for `multiline`,
+  Left/Right/Home/End, Ctrl+Left/Right for word jumps, Delete, Shift+Enter for `multiline`,
   `length`/`allow`/`exclude`/`mask`/`pixel_width`,
-  Variable/ScreenVariable/Field/Dict `InputValue`s, `changed`; no word jumps
-  or clipboard) in the SDL builds; elsewhere (Wio, PSP, the terminal)
+  Variable/ScreenVariable/Field/Dict `InputValue`s, `changed`; no clipboard) in the SDL builds; elsewhere (Wio, PSP, the terminal)
   `renpy.input()` returns its default, as does the headless choice probe;
   its `with_none` (else `config.implicit_with_none`) runs the `with None` after it,
   and its `screen=` (else the game's `input`) is used when the game defines it.

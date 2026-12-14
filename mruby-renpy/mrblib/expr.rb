@@ -3592,13 +3592,18 @@ module Renpy
       changed
     end
 
-    # A caret key (:left :right :home :end :delete, and :up :down across a
-    # multiline entry's rows); true when the caret or the text changed.
+    # True when the caret or the text changed.
     def key(k)
       was = @caret
       case k
       when :left then self.caret = @caret - 1
       when :right then self.caret = @caret + 1
+      when :word_left
+        @caret -= 1 while @caret > 0 && separator?(@chars[@caret - 1])
+        @caret -= 1 while @caret > 0 && !separator?(@chars[@caret - 1])
+      when :word_right
+        @caret += 1 while @caret < @chars.size && !separator?(@chars[@caret])
+        @caret += 1 while @caret < @chars.size && separator?(@chars[@caret])
       when :home then @caret = 0
       when :end then @caret = @chars.size
       when :delete
@@ -3612,6 +3617,10 @@ module Renpy
     end
 
     private
+
+    def separator?(c)
+      c == " " || c == "\n" || c == "\t" || c == "\u3000"
+    end
 
     def shown_of(chars)
       return chars.join if @mask.nil?
