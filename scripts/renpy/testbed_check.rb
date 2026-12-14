@@ -5,12 +5,12 @@
 #
 # The parser (mruby-renpy/mrblib/script.rb) is written in the mruby/CRuby
 # common subset, so this harness loads that exact source under CRuby and
-# parses every game/*.rpy of the project, the way
+# parses every game/**/*.rpy of the project, the way
 # scripts/rpgu2u/testbed_check.rb does for the U2U data layer.
 #
 # Usage:
 #   ruby scripts/renpy/testbed_check.rb [PROJECT_DIR ...]
-# With no arguments it scans ./data for directories that hold game/*.rpy.
+# With no arguments it scans ./data for directories that hold game/**/*.rpy.
 # Exits non-zero if any file fails to parse, a .rpyc fails to load, or the
 # start label is missing.
 
@@ -53,7 +53,7 @@ class Checker
   def check_project(dir)
     puts "== #{dir}"
     unless Renpy::Project.project?(dir)
-      fail "#{dir}: no game/*.rpy found"
+      fail "#{dir}: no game/**/*.rpy found"
       return
     end
     project = Renpy::Project.new(dir)
@@ -343,6 +343,26 @@ end
 # empty slot, and the parser round-trips call/shown entries.
 require 'tmpdir'
 require 'fileutils'
+
+Dir.mktmpdir do |dir|
+  game = "#{dir}/game"
+  %w[cache saves .hidden tl/french].each do |sub|
+    FileUtils.mkdir_p("#{game}/#{sub}")
+    File.write("#{game}/#{sub}/ignored.rpy", "label ignored:\n    return\n")
+  end
+  abort "ignored folders detected as scripts" if Renpy::Project.project?(dir)
+  FileUtils.mkdir_p("#{game}/scripts/labels")
+  File.write("#{game}/scripts/labels/start.rpy", "label start:\n    call quiz\n")
+  File.write("#{game}/scripts/labels/start.rpyc", "shadowed")
+  FileUtils.cp("#{RPYC_DIR}/game/legacy.rpyc", "#{game}/scripts/legacy.rpyc")
+  File.write("#{game}/scripts/quiz.rpy", "label quiz:\n    return\n")
+  abort "nested project missed" unless Renpy::Project.project?(dir)
+  nested = Renpy::Project.new(dir)
+  abort "wrong nested labels" unless nested.labels.key?("start") && nested.labels.key?("quiz") && !nested.labels.key?("ignored")
+  abort "nested .rpyc precedence" unless nested.compiled == ["game/scripts/legacy.rpyc"] && nested.compiled_failed.empty?
+  puts "  ok: nested source and compiled scripts, source precedence and ignored folders"
+end
+
 Dir.mktmpdir do |tmp|
   Dir.mkdir("#{tmp}/game")
   File.write("#{tmp}/game/script.rpy", "define e = Character(\"Eileen\")\nlabel start:\n    e \"Hello\"\n    \"Narr\"\n    return\n")

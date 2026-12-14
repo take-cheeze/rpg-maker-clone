@@ -1219,6 +1219,7 @@ class Renpy::Project
   def read: (untyped) -> untyped
   def screen_size: () -> untyped
   def title: () -> untyped
+  def self.each_script: (untyped, ?untyped) -> untyped
   def self.project?: (untyped) -> untyped
 end
 # bc2cpp-native: base_renpy
