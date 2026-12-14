@@ -1597,6 +1597,24 @@ assert "TextEntry edits with backspace and enter inside length, allow and exclud
   assert_equal "\u3042", e.text
 end
 
+assert "TextEntry word jumps skip spaces and cross rows in masked UTF-8 text" do
+  e = Renpy::TextEntry.new("éa  b\n猫\u3000d", nil, "", nil, "*", true)
+  [8, 6, 4, 0].each do |pos|
+    assert_true e.key(:word_left)
+    assert_equal pos, e.caret
+  end
+  assert_false e.key(:word_left)
+  [4, 6, 8, 9].each do |pos|
+    assert_true e.key(:word_right)
+    assert_equal pos, e.caret
+  end
+  assert_false e.key(:word_right)
+  e.caret = 1
+  e.key(:word_right)
+  e.feed("X")
+  assert_equal "éa  Xb\n猫\u3000d", e.text
+end
+
 assert "TextEntry caret, mask, multiline and pixel width" do
   e = Renpy::TextEntry.new("h\u00e9llo", nil, "", nil)
   assert_equal 5, e.caret

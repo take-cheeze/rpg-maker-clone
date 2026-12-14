@@ -66,8 +66,9 @@ class RenpyVN
   # Down only move within a multiline entry, so elsewhere they keep focus.
   def self.caret_keys(multiline)
     out = []
-    out.push(:left) if RGSS::Input.trigger?(RGSS::Input::LEFT) || RGSS::Input.repeat?(RGSS::Input::LEFT)
-    out.push(:right) if RGSS::Input.trigger?(RGSS::Input::RIGHT) || RGSS::Input.repeat?(RGSS::Input::RIGHT)
+    ctrl = RGSS::Input.press?(RGSS::Input::CTRL)
+    out.push(ctrl ? :word_left : :left) if RGSS::Input.trigger?(RGSS::Input::LEFT) || RGSS::Input.repeat?(RGSS::Input::LEFT)
+    out.push(ctrl ? :word_right : :right) if RGSS::Input.trigger?(RGSS::Input::RIGHT) || RGSS::Input.repeat?(RGSS::Input::RIGHT)
     out.push(:home) if RGSS::Input.trigger?(RGSS::Input::HOME)
     out.push(:end) if RGSS::Input.trigger?(RGSS::Input::END_KEY)
     out.push(:delete) if RGSS::Input.trigger?(RGSS::Input::DELETE) || RGSS::Input.repeat?(RGSS::Input::DELETE)
