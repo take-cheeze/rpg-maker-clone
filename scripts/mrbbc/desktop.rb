@@ -105,7 +105,8 @@ natives << '__world_eval' if XP
 natives = (natives.to_a - %w[new]).sort
 
 # 2. Lower and emit C.
-mrbc = ENV.fetch('MRBC', File.join(NFCXX, 'bc2cpp/tools/mrbc_rb/bin/mrbc_rb'))
+# mrbc_rb run by this Ruby, not its `/usr/bin/env ruby` line: the Nix build sandbox has no /usr/bin/env
+mrbc = ENV.key?('MRBC') ? [ENV['MRBC']] : [RbConfig.ruby, File.join(NFCXX, 'bc2cpp/tools/mrbc_rb/bin/mrbc_rb')]
 lower = ENV.fetch('BC2CPP_MRBBC_LOWER', File.join(work, 'mrbbc_lower'))
 unless ENV.key?('BC2CPP_MRBBC_LOWER')
   tools = File.join(NFCXX, 'tools/mrbbc')
@@ -116,7 +117,7 @@ unless ENV.key?('BC2CPP_MRBBC_LOWER')
 end
 program = File.join(work, 'world.rb')
 File.write(program, srcs.map { |p| File.read(p).chomp + "\n" }.join)
-run!(mrbc, '-o', File.join(work, 'world.mrb'), program)
+run!(*mrbc, '-o', File.join(work, 'world.mrb'), program)
 ir = run!(lower, '--value=8', '--pointer=8', *(XP ? ['--module=0,0'] : []), *natives.map { |n| "--native-method=#{n}" }, File.join(work, 'world.mrb'))
 File.write(File.join(work, 'world.ir'), ir)
 File.write(File.join(work, 'world.c'), run!(RbConfig.ruby, File.join(NFCXX, 'scripts/pathb-c-emit.rb'), File.join(work, 'world.ir')))

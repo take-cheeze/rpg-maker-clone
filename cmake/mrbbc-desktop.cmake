@@ -28,11 +28,13 @@ file(
   ${MRBBC_RUNTIME_DIR}/mruby_compat/*
   ${CMAKE_CURRENT_SOURCE_DIR}/3rd/nfcxx/tools/mrbbc/*)
 # The presym table is an output too: the app's sources include it, and ninja
-# must see it change before it decides they are up to date.
+# must see it change before it decides they are up to date. The sources are
+# UTF-8, and Ruby reads them in the locale's encoding (US-ASCII in the Nix build
+# sandbox), hence LC_ALL.
 add_custom_command(
   OUTPUT "${MRBBC_LIBMRUBY}" "${MRBBC_DESKTOP_DIR}/work/gen/nfcx_presym.h"
   COMMAND
-    ${CMAKE_COMMAND} -E env
+    ${CMAKE_COMMAND} -E env LC_ALL=C.UTF-8
     "RPGMAKER_MRBBC_ENGINE=$<IF:$<BOOL:${RPGMAKER_MRBBC_XP}>,xp,rpg2k>"
     "RPGMAKER_XP_TOOLS=${CMAKE_CURRENT_BINARY_DIR}/xp-tools" ${RUBY_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/scripts/mrbbc/desktop.rb "${MRBBC_DESKTOP_DIR}"

@@ -2770,7 +2770,7 @@ jobs:
         env:
           CLONE_TEST262: ${{ vars.CLONE_TEST262 }}
 
-      # 3rd/nfcxx is here for bc2cpp only; its own submodules (EDG, QBE, cproc) were left out by the checkout.
+      # The build reads only nfcxx's mrbbc runtime and Onigmo; its other submodules were left out by the checkout.
       - name: Skip 3rd/nfcxx's own submodules
         run: ./scripts/skip-nfcxx-submodules.bash
 

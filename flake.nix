@@ -59,6 +59,7 @@
                 mold
                 ninja
                 nixfmt
+                pkg-config
                 pre-commit
                 ruby_4_0
                 sccache
@@ -83,6 +84,8 @@
               [
                 SDL2
                 SDL2_mixer
+                # the mrbbc runtime's host I/O (cmake/mrbbc-desktop.cmake)
+                libuv
               ]
               # libglvnd supplies the <EGL/egl.h> / <GLES2/gl2.h> headers and
               # the libEGL / libGLESv2 dispatch libraries the RPG Maker MZ
@@ -381,10 +384,6 @@
             # entirely: nothing in the tree ever called it.
             nativeBuildInputs =
               old.nativeBuildInputs
-              ++ [
-                pkgs.libuv
-                pkgs.pkg-config
-              ]
               ++ pkgs.lib.optionals (system == "x86_64-linux") [
                 pkgs.winePackages.staging
                 pkgs.winePackages.fonts

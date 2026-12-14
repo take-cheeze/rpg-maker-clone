@@ -55,7 +55,10 @@ if [ "${RECURSIVE:-}" = 1 ]; then
       for name in $(git -C 3rd/nfcxx config --file .gitmodules --get-regexp '\.path$' | awk '{print $1}' |
                     sed -e 's/^submodule\.//' -e 's/\.path$//'); do
         # bc2cpp/3rd/* (the RBS and Prism forks of the bc2cpp runner) are kept; see the non-recursive pass below.
-        case "$(git -C 3rd/nfcxx config --file .gitmodules "submodule.${name}.path")" in bc2cpp/3rd/*) continue ;; esac
+        # 3rd/mruby-onig-regexp holds the Onigmo tarball the mrbbc runtime links (cmake/mrbbc-desktop.cmake).
+        case "$(git -C 3rd/nfcxx config --file .gitmodules "submodule.${name}.path")" in
+          bc2cpp/3rd/* | 3rd/mruby-onig-regexp) continue ;;
+        esac
         git -C 3rd/nfcxx config "submodule.${name}.update" none
       done
     fi
