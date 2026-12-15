@@ -2501,15 +2501,14 @@ jobs:
   maix:
     # Not on a pull request (docs/ci.md, "Device jobs"): the merge queue and the push to master build it.
     if: ${{ github.event_name != 'issue_comment' && github.event_name != 'pull_request' }}
-    needs: [changes, bc2cpp-lists]
+    needs: [changes]
     runs-on: ubuntu-24.04
     steps:
       - run: git config --global submodule.fetchJobs 4
       - uses: actions/checkout@v7
         with:
-          # The mruby cross-build needs 3rd/mruby, uni-algo, stb, quickjs,
-          # mruby-marshal, mruby-stringio, mruby-onig-regexp and mgem-list. The
-          # rest go unused by this job.
+          # The mrbbc library needs nfcxx, uni-algo and stb. The rest go unused
+          # by this job.
           submodules: false
           show-progress: false
           persist-credentials: false
@@ -2521,29 +2520,18 @@ jobs:
             3rd/inicpp 3rd/optcarrot
         run: ./scripts/checkout-submodules.bash
 
-      - name: Download the static dispatch lists
-        # The cross build leaves the core ROM entries the lists name out of its method tables (build_config.rb).
-        uses: actions/download-artifact@v8
-        with:
-          name: bc2cpp-lists
-          path: build-lists
-      - name: Use the static dispatch lists
-        run: echo "BC2CPP_STATIC_DISPATCH_LISTS=$GITHUB_WORKSPACE/build-lists/static_dispatch_lists.json" >> "$GITHUB_ENV"
-
       - uses: actions/setup-python@v7
         with:
           python-version: "3.x"
 
-      - name: Install ruby/rake/gperf/bison
-        # gperf and bison regenerate mruby-compiler's lexer and grammar when a
-        # patch touches their sources, as the pinned fork commit does.
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q ruby rake gperf bison
+      - uses: ruby/setup-ruby@v1
+        # nfcxx's mrbc_rb compiles the world with Prism, which needs Ruby 3.4.
+        with:
+          ruby-version: "3.4"
 
       - name: Cache PlatformIO
-        # Also installs the Kendryte toolchain that build_config.rb's maix
-        # cross-build prefers, so the mruby objects and firmware share a compiler.
+        # Also installs the Kendryte toolchain scripts/maix/mrbbc_mruby.bash
+        # prefers, so the library and firmware share a compiler.
         uses: actions/cache@v6
         with:
           path: |
@@ -2570,8 +2558,10 @@ jobs:
             .pio/build/maix_amigo/firmware.elf
           if-no-files-found: error
 
-      - name: Build maix mruby cross lib + uni-algo
-        # The interpreter and Unicode tables the firmware links below.
+      - name: Build maix mrbbc lib + uni-algo
+        # The Ruby world on mrbbc and the Unicode tables the firmware links below.
+        env:
+          MAIX_MRBBC: "1"
         run: |
           scripts/maix/mruby_build.bash
           scripts/maix/unialgo_build.bash

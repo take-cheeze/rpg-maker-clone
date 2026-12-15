@@ -25,12 +25,13 @@
 #include <mruby/array.h>
 #include <mruby/class.h>
 #include <mruby/compile.h>
+#include <mruby/error.h>
 #include <mruby/gc.h>
 #include <mruby/string.h>
 #include <mruby/variable.h>
 
-#include "bc2cpp_entry.hxx"
 #include "maix.hxx"
+#include "maix_ruby.hxx"
 #include "mrb_array_access.hxx"
 
 extern "C" void rgss_maix_poll(mrb_state* M);
@@ -43,16 +44,31 @@ bool g_failed = false;
 int g_frame = 0;
 
 void report_scene(void) {
-  mrb_value name = bc2cpp_entry_RPG2k_current_scene_name(g_mrb, g_game);
-  if (g_mrb->exc) {
-    g_mrb->exc = nullptr;
-    return;
-  }
-  name = mrb_str_to_str(g_mrb, name);
-  Serial.print("maix-game scene: ");
-  Serial.println(RSTRING_PTR(name));
+  maix_ruby_run(g_mrb, [] {
+    mrb_value name =
+        mrb_obj_as_string(g_mrb, maix_ruby_scene_name(g_mrb, g_game));
+    Serial.print("maix-game scene: ");
+    Serial.println(RSTRING_PTR(name));
+  });
+  g_mrb->exc = nullptr;
 }
 
+#ifdef NFCX_MRUBY_COMPAT_H
+// Naming the exception cannot allocate, so a NoMemoryError is still shown.
+void report_exc(void) {
+  const mrb_value e = mrb_obj_value(g_mrb->exc);
+  g_mrb->exc = nullptr;
+  Serial.print("maix-game EXCEPTION: ");
+  Serial.print(mrb_obj_classname(g_mrb, e));
+  Serial.print(" ");
+  RBasic* mesg = mrb_exc_ptr(e)->mesg;
+  if (mesg && mesg->tt == MRB_TT_STRING) {
+    const mrb_value m = mrb_obj_value(mesg);
+    Serial.write(RSTRING_PTR(m), RSTRING_LEN(m));
+  }
+  Serial.println();
+}
+#else
 void report_exc(void) {
   mrb_value exc = mrb_obj_value(g_mrb->exc);
   mrb_value cls = mrb_funcall(g_mrb, exc, "class", 0);
@@ -76,6 +92,51 @@ void report_exc(void) {
     }
   }
   g_mrb->exc = nullptr;
+}
+#endif
+
+// The game's constants and RPG2k.new; call it inside maix_ruby_run.
+void boot_game(RgssOwnDisplay* disp) {
+  rgss_set_display(g_mrb, disp);
+#ifdef MAIX_WITH_SD
+  // Game data lives on the card under /sd/<game> (pushed with
+  // scripts/maix/sd_upload.rb); the SD layer strips the /sd prefix, so the
+  // card holds /maixgame/... (8.3-safe). Without the flag, embedded data.
+  mrb_const_set(g_mrb, mrb_obj_value(g_mrb->object_class),
+                mrb_intern_lit(g_mrb, "GAME_DIR"),
+                mrb_str_new_cstr(g_mrb, "/sd/maixgame"));
+#else
+  mrb_const_set(g_mrb, mrb_obj_value(g_mrb->object_class),
+                mrb_intern_lit(g_mrb, "GAME_DIR"),
+                mrb_str_new_cstr(g_mrb, "/game"));
+#endif
+  mrb_const_set(g_mrb, mrb_obj_value(g_mrb->object_class),
+                mrb_intern_lit(g_mrb, "RTP_DIR"), mrb_str_new_cstr(g_mrb, ""));
+
+  mrb_value args = mrb_ary_new(g_mrb);
+  // KNOWN ISSUE (env:maix_game_sd only, real hardware): this hangs, dead,
+  // reading the SD card. Isolated with a raw fopen/fread bypassing mruby
+  // entirely: fopen("/sd/maixgame/RPG_RT.ldb") succeeds (the directory-area
+  // reads that resolve it all work, including a fresh re-upload -- ruled
+  // out stale/corrupt data), but the first fread() on the file's own data
+  // cluster never returns, even 15+s later, on a correctly-detected 32 GB
+  // SDHC card. The hang is below Sd2Card::waitStartBlock's own
+  // millis()-based timeout, so most likely inside the K210 SPI HAL's
+  // untimed FIFO busy-wait (sipeed_spi_transfer_data_standard,
+  // framework-maixduino's Maix_SPI.cpp).
+  //
+  // Originally found on SPI0 (see maix_tf_sd.h's own history) with a
+  // hand-rolled DVP-mux dance shared with the LCD; moving the TF card to
+  // SPI1 (the peripheral the official schematic actually specifies, no
+  // sharing with anything) reproduces the identical hang, confirmed on
+  // hardware -- so SPI0/DVP contention was a real correctness bug worth
+  // fixing on its own, but not the cause of this one. Also confirmed
+  // clock-speed-independent (400 kHz reproduces it too). Needs a
+  // scope/logic analyzer on the SPI1 lines, or a different SD card to rule
+  // out a media-specific fault -- env:maix_game (flash-embedded data) is
+  // unaffected and boots to the title screen.
+  Serial.println("maix-game: RPG2k.new...");
+  g_game = maix_ruby_new_game(g_mrb, args);
 }
 
 }  // namespace
@@ -105,7 +166,7 @@ void setup(void) {
   maix_gamepad_create();
   Serial.println("maix-game: gamepad ok");
 
-  g_mrb = mrb_open();
+  g_mrb = maix_ruby_open();
   if (g_mrb == nullptr) {
     Serial.println("maix-game: mrb_open failed");
     return;
@@ -117,49 +178,10 @@ void setup(void) {
     report_exc();
     return;
   }
-  rgss_set_display(g_mrb, disp);
-#ifdef MAIX_WITH_SD
-  // Game data lives on the card under /sd/<game> (pushed with
-  // scripts/maix/sd_upload.rb); the SD layer strips the /sd prefix, so the
-  // card holds /maixgame/... (8.3-safe). Without the flag, embedded data.
-  mrb_const_set(g_mrb, mrb_obj_value(g_mrb->object_class),
-                mrb_intern_lit(g_mrb, "GAME_DIR"),
-                mrb_str_new_cstr(g_mrb, "/sd/maixgame"));
-#else
-  mrb_const_set(g_mrb, mrb_obj_value(g_mrb->object_class),
-                mrb_intern_lit(g_mrb, "GAME_DIR"),
-                mrb_str_new_cstr(g_mrb, "/game"));
-#endif
-  mrb_const_set(g_mrb, mrb_obj_value(g_mrb->object_class),
-                mrb_intern_lit(g_mrb, "RTP_DIR"), mrb_str_new_cstr(g_mrb, ""));
-
   // What the boot leaves in the GC arena is kept by a constant or by the game,
   // registered below; the arena entries would hold the rest forever.
   const int boot_ai = mrb_gc_arena_save(g_mrb);
-  mrb_value args = mrb_ary_new(g_mrb);
-  // KNOWN ISSUE (env:maix_game_sd only, real hardware): this hangs, dead,
-  // reading the SD card. Isolated with a raw fopen/fread bypassing mruby
-  // entirely: fopen("/sd/maixgame/RPG_RT.ldb") succeeds (the directory-area
-  // reads that resolve it all work, including a fresh re-upload -- ruled
-  // out stale/corrupt data), but the first fread() on the file's own data
-  // cluster never returns, even 15+s later, on a correctly-detected 32 GB
-  // SDHC card. The hang is below Sd2Card::waitStartBlock's own
-  // millis()-based timeout, so most likely inside the K210 SPI HAL's
-  // untimed FIFO busy-wait (sipeed_spi_transfer_data_standard,
-  // framework-maixduino's Maix_SPI.cpp).
-  //
-  // Originally found on SPI0 (see maix_tf_sd.h's own history) with a
-  // hand-rolled DVP-mux dance shared with the LCD; moving the TF card to
-  // SPI1 (the peripheral the official schematic actually specifies, no
-  // sharing with anything) reproduces the identical hang, confirmed on
-  // hardware -- so SPI0/DVP contention was a real correctness bug worth
-  // fixing on its own, but not the cause of this one. Also confirmed
-  // clock-speed-independent (400 kHz reproduces it too). Needs a
-  // scope/logic analyzer on the SPI1 lines, or a different SD card to rule
-  // out a media-specific fault -- env:maix_game (flash-embedded data) is
-  // unaffected and boots to the title screen.
-  Serial.println("maix-game: RPG2k.new...");
-  g_game = bc2cpp_entry_RPG2k_new(g_mrb, 1, &args);
+  maix_ruby_run(g_mrb, [disp] { boot_game(disp); });
   if (g_mrb->exc) {
     report_exc();
     return;
@@ -174,7 +196,7 @@ void loop(void) {
   // contract); without the restore it grows by a slot per frame.
   const int ai = g_mrb ? mrb_gc_arena_save(g_mrb) : 0;
   if (g_mrb && !g_failed && !mrb_nil_p(g_game)) {
-    bc2cpp_entry_RPG2k_main_loop(g_mrb, g_game);
+    maix_ruby_run(g_mrb, [] { maix_ruby_main_loop(g_mrb, g_game); });
     if (g_mrb->exc) {
       report_exc();
       g_failed = true;
@@ -183,7 +205,11 @@ void loop(void) {
     }
   }
   if (g_mrb) {
-    rgss_maix_poll(g_mrb);
+    maix_ruby_run(g_mrb, [] { rgss_maix_poll(g_mrb); });
+    if (g_mrb->exc && !g_failed) {
+      report_exc();
+      g_failed = true;
+    }
     mrb_gc_arena_restore(g_mrb, ai);
   }
   delay(5);
