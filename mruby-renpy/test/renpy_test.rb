@@ -1115,6 +1115,25 @@ assert "Renpy::ATL.parse_line reads the statement subset" do
   assert_equal [:set, [["rotate", 45]]], Renpy::ATL.parse_line("rotate 45")
   assert_nil Renpy::ATL.parse_line("blur 4")
   assert_nil Renpy::ATL.parse_line("linear xpos 1")
+  assert_equal [:child, "vfx/fx-rain-bg1.png"],
+               Renpy::ATL.parse_line('"vfx/fx-rain-bg1.png" with rain_trans')
+  assert_equal [:child, "x.png"], Renpy::ATL.parse_line('"x.png"')
+end
+
+assert "Renpy::ATL.parse_line accepts inline placement keywords" do
+  tc = [["xpos", 0.5], ["xanchor", 0.5], ["ypos", 0.5], ["yanchor", 0.5]]
+  assert_equal [:set, tc + [["alpha", 0.5]]], Renpy::ATL.parse_line("truecenter alpha 0.5")
+  assert_equal [:interp, "easein", 0.5, tc + [["alpha", 1.0]], "easein 0.5 truecenter alpha 1.0"],
+               Renpy::ATL.parse_line("easein 0.5 truecenter alpha 1.0")
+  c = [["xpos", 0.5], ["xanchor", 0.5], ["ypos", 1.0], ["yanchor", 1.0]]
+  assert_equal [:interp, "ease", 0.5, c, "ease 0.5 center"],
+               Renpy::ATL.parse_line("ease 0.5 center")
+end
+
+assert "Renpy::ATL.parse_line reads the compiled warp prefix" do
+  assert_equal [:interp, "acdc_warp", 0.5, [["xpos", 0.5], ["xanchor", 0.5]],
+                "warp acdc_warp 0.5 xalign 0.5"],
+               Renpy::ATL.parse_line("warp acdc_warp 0.5 xalign 0.5")
 end
 
 assert "Renpy::ATL steps linear and eased moves by frame time" do
