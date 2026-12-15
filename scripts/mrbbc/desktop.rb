@@ -24,6 +24,10 @@ require 'open3'
 require 'set'
 require 'shellwords'
 
+# the Nix build sandbox has no locale: the Ruby sources are UTF-8, here and in the programs run below
+ENV['LC_ALL'] ||= 'C.UTF-8'
+Encoding.default_external = Encoding::UTF_8
+
 ROOT = File.expand_path('../..', __dir__)
 NFCXX = File.join(ROOT, '3rd/nfcxx')
 RT = File.join(NFCXX, 'tests/mrbbc/runtime')
@@ -133,7 +137,8 @@ File.write(File.join(work, 'natives.txt'), closed_natives.join("\n"))
 File.write(File.join(xp_work, 'natives.txt'), xp_natives.join("\n"))
 
 # 2. Lower and emit C, the two worlds at once.
-mrbc = ENV.fetch('MRBC', File.join(NFCXX, 'bc2cpp/tools/mrbc_rb/bin/mrbc_rb'))
+# mrbc_rb run by this Ruby, not its `/usr/bin/env ruby` line: the Nix build sandbox has no /usr/bin/env
+mrbc = ENV.key?('MRBC') ? [ENV['MRBC']] : [RbConfig.ruby, File.join(NFCXX, 'bc2cpp/tools/mrbc_rb/bin/mrbc_rb')]
 lower = ENV.fetch('BC2CPP_MRBBC_LOWER', File.join(work, 'mrbbc_lower'))
 lower_dir = File.join(NFCXX, 'tools/mrbbc')
 srcs_lower = %w[mrb_rite mrb_lower mrbbc_lower_main].map { |f| File.join(lower_dir, "#{f}.cpp") }
@@ -167,7 +172,7 @@ worlds_to_lower.map do |dir, srcs, natives, mode|
   Thread.new do
     # the sources as one program (mrbc compiles several files as their concatenation), with their debug information: the
     # lowering keeps each frame's file and line (--source-positions; caller, and RGSS::ErrorReport's script location)
-    run!(mrbc, '-g', '-o', File.join(dir, 'world.mrb'), *srcs)
+    run!(*mrbc, '-g', '-o', File.join(dir, 'world.mrb'), *srcs)
     ir = run!(lower, *word, '--source-positions', *mode, *natives.map { |n| "--native-method=#{n}" },
               File.join(dir, 'world.mrb'))
     File.write(File.join(dir, 'world.ir'), ir)

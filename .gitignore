@@ -7,6 +7,7 @@
 /build-maix-mruby
 /build-maix-unialgo
 /wasm-build
+/wasm-build-asyncify
 /emsdk
 # gprof's default output file, written to the current working directory by
 # any -pg-instrumented binary invoked without GMON_OUT_PREFIX -- several
@@ -111,3 +112,7 @@
 # pio-lock's build snapshot (written by its build hook on every PlatformIO build).
 # Machine-local, not part of the lock.
 /build_snapshot.json
+/build-wio
+/build-sl6806
+/build-maix-mruby
+/build-maix-unialgo
