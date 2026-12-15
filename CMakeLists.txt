@@ -451,16 +451,11 @@ endif()
 # factored into cmake/build-mruby.cmake since the PSP EBOOT build
 # (app/psp/CMakeLists.txt) drives the exact same rake invocation with only the
 # target name, gem list and a few extra rake options differing. RPGMAKER_MRBBC:
-# the RPG2000/2003 game on nfcxx's mrbbc runtime instead of the mruby VM
-# (cmake/mrbbc-desktop.cmake). It is a sealed host: only the closed world is
-# compiled in.
-option(
-  RPGMAKER_MRBBC
-  "Run the RPG2000/2003 and MV/MZ engines on nfcxx's mrbbc runtime instead of the mruby VM"
-  OFF)
-# RPGMAKER_MRBBC_XP: the XP engine instead of the 2000/2003 world, with
-# nfcast-rb's World running the game's scripts (scripts/mrbbc/xp_world.cxx)
-option(RPGMAKER_MRBBC_XP "Build the mrbbc engine for RPG Maker XP" OFF)
+# every engine on nfcxx's mrbbc runtime instead of the mruby VM
+# (cmake/mrbbc-desktop.cmake). It is a sealed host: the engines are compiled in,
+# and only an XP / VX game's own scripts are compiled at run time.
+option(RPGMAKER_MRBBC
+       "Run every engine on nfcxx's mrbbc runtime instead of the mruby VM" OFF)
 if(RPGMAKER_MRBBC)
   set(RPG2K_SEALED_HOST
       ON
