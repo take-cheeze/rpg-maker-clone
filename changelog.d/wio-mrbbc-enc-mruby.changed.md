@@ -1,0 +1,1 @@
+- Wio mrbbc builds use mruby's string-encoding semantics (`MRBBC_ENC_MRUBY`), as the VM firmware did.
