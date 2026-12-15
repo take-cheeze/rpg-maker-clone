@@ -220,15 +220,14 @@ on that same port.
 
 ## The mruby cross-build (PSP-style)
 
-`scripts/maix/mruby_build.bash` builds `build_config.rb`'s `maix`
-`MRuby::CrossBuild`: a native host mruby first (for `mrbc`), then the
-riscv64 cross `libmruby.a` (RV64IMACFD, `medany/lp64f/rv64imafc` to match the
-firmware half) the firmware links in a later slice -- the PSP EBOOT pipeline's
-exact analog. Single-format RPG2k-only, like the PSP/Wio builds (no
-XP/VX/Wolf/MV, no onigmo). Two Kendryte-toolchain findings, both verified by
-building, are documented in the stanza: bare newlib's hard `#error` on
+`scripts/maix/mruby_build.bash` builds the riscv64 `libmruby.a`
+(RV64IMACFD, `medany/lp64f/rv64imafc` to match the firmware half) on nfcxx's
+mrbbc: the RPG2k closed world lowered to C, the mrbbc runtime and the gems'
+natives, all built for the K210. The firmware links in `maix/lib/libmruby.a`
+and `maix/include`. Single-format RPG2k-only, like the PSP/Wio builds (no
+XP/VX/Wolf/MV). The Kendryte toolchain's bare newlib has a hard `#error` on
 `<dirent.h>` (shared `hal-wio-io`, plus `MAIX_BUILD` gates for the dirent
-paths) and its libstdc++ missing C99 stdio/TR1 (`_GLIBCXX_USE_C99_STDIO=1`,
+paths) and its libstdc++ lacks C99 stdio/TR1 (`_GLIBCXX_USE_C99_STDIO=1`,
 `::lround` at the kept call sites).
 
 ```sh
@@ -236,17 +235,10 @@ scripts/maix/mruby_build.bash            # ./build-maix-mruby/maix/lib/libmruby.
 scripts/maix/mruby_build.bash /tmp/maix  # ...or wherever
 ```
 
-Needs `ruby`, `rake`, `bison`, `gperf` and the Kendryte toolchain (present
-after any `pio run -e maix_amigo`, which the stanza prefers); the Unicode
-tables are fetched with the same pins/hashes the `psp` CI job uses.
-
-`MAIX_MRBBC=1 scripts/maix/mruby_build.bash` builds the same
-`maix/lib/libmruby.a` on nfcxx's mrbbc instead (`scripts/maix/mrbbc_mruby.bash`:
-the RPG2k closed world lowered to C, no `3rd/mruby`); CI's `maix` job uses it.
-It needs Ruby 3.4 and the Kendryte toolchain. The firmware links about 4.1 MB
-of code and data (`Flash:` in the link) against the VM's 3.1 MB; the runtime
-has no compiler, so `maix_rgss_boot`'s probe calls compiled Ruby instead of
-evaluating a string.
+Needs Ruby 3.4 (nfcxx's `mrbc_rb`), a host C++ compiler and the Kendryte
+toolchain (present after any `pio run -e maix_amigo`). The runtime has no
+compiler, so `maix_rgss_boot`'s probe calls compiled Ruby instead of evaluating
+a string.
 
 ## Emulation (Renode)
 

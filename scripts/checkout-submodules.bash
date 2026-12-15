@@ -10,11 +10,10 @@ set -eu -o pipefail
 # the largest vendored trees, on jobs that never build them. SDL itself is not
 # a submodule any more: the Android branch of CMakeLists.txt downloads the
 # pinned release tarball at configure time. Every other target either
-# `find_package(SDL2)`s a system/nix package (the native `build`/`bc2cpp-*`
-# jobs) or gets it as an Emscripten port (`wasm`, `-sUSE_SDL=2`), and the
+# `find_package(SDL2)`s a system/nix package (the native `build`
+# job) or gets it as an Emscripten port (`wasm`, `-sUSE_SDL=2`), and the
 # PlatformIO-driven embedded ports (wio/maix/psp/m5stack) never touch SDL. Same idea for 3rd/optcarrot: nothing in
-# CMakeLists.txt references it, and only the `bc2cpp-checks` jobs' Optcarrot
-# benchmark (tools/optcarrot_probe/) reads it.
+# CMakeLists.txt references it.
 #
 # Run after a checkout with `submodules: false`, so this is the only thing
 # that populates 3rd/.
@@ -46,7 +45,7 @@ echo "initializing: ${init[*]}"
 recursive=()
 if [ "${RECURSIVE:-}" = 1 ]; then
   recursive=(--recursive)
-  # 3rd/nfcxx is here for bc2cpp (its bc2cpp/ tree) only; its own submodules (the EDG front end, ~200 MB, QBE, cproc)
+  # 3rd/nfcxx is here for the mrbbc runtime and its lowering tools; its own submodules (the EDG front end, ~200 MB, QBE, cproc)
   # are its compiler's. They are marked `update = none` in that checkout before the recursive pass, so it leaves them
   # out the way it leaves out quickjs's test262 (scripts/skip-nfcxx-submodules.bash drops the entries for Nix).
   for path in "${init[@]}"; do
@@ -54,8 +53,11 @@ if [ "${RECURSIVE:-}" = 1 ]; then
       git submodule update --init --depth 1 -- 3rd/nfcxx
       for name in $(git -C 3rd/nfcxx config --file .gitmodules --get-regexp '\.path$' | awk '{print $1}' |
                     sed -e 's/^submodule\.//' -e 's/\.path$//'); do
-        # bc2cpp/3rd/* (the RBS and Prism forks of the bc2cpp runner) are kept; see the non-recursive pass below.
-        case "$(git -C 3rd/nfcxx config --file .gitmodules "submodule.${name}.path")" in bc2cpp/3rd/*) continue ;; esac
+        # bc2cpp/3rd/* (the RBS and Prism forks of nfcxx's tools) are kept; see the non-recursive pass below.
+        # 3rd/mruby-onig-regexp holds the Onigmo tarball the mrbbc runtime links (cmake/mrbbc-desktop.cmake).
+        case "$(git -C 3rd/nfcxx config --file .gitmodules "submodule.${name}.path")" in
+          bc2cpp/3rd/* | 3rd/mruby-onig-regexp | 3rd/qbe) continue ;;
+        esac
         git -C 3rd/nfcxx config "submodule.${name}.update" none
       done
     fi
@@ -64,7 +66,7 @@ fi
 
 git submodule update --init --depth 1 "${recursive[@]}" -- "${init[@]}"
 
-# The bc2cpp runner builds its RBS and Prism gems from bc2cpp/3rd in nfcxx, so a non-recursive checkout still needs them.
+# nfcxx's tools build their RBS and Prism gems from bc2cpp/3rd in nfcxx, so a non-recursive checkout still needs them.
 if [ -e 3rd/nfcxx/.git ]; then
-  git -C 3rd/nfcxx submodule update --init --depth 1 -- bc2cpp/3rd/prism bc2cpp/3rd/rbs
+  git -C 3rd/nfcxx submodule update --init --depth 1 -- bc2cpp/3rd/prism bc2cpp/3rd/rbs 3rd/qbe
 fi

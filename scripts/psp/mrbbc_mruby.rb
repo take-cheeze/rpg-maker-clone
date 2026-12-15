@@ -21,10 +21,7 @@ ROOT = File.expand_path('../..', __dir__)
 NFCXX = File.join(ROOT, '3rd/nfcxx')
 RT = File.join(NFCXX, 'tests/mrbbc/runtime')
 COMPAT = File.join(RT, 'mruby_compat')
-ENV['BC2CPP_WORLD_ROOT'] = ROOT
-require File.join(NFCXX, 'bc2cpp/tools/bc2cpp/world_root')
-require File.join(NFCXX, 'bc2cpp/tools/bc2cpp/compiled_gems')
-require File.join(NFCXX, 'bc2cpp/tools/bc2cpp/irep')
+require_relative '../mrbbc/world'
 
 abort "usage: #{$PROGRAM_NAME} BUILD_DIR" unless ARGV.size == 1
 out = File.expand_path(ARGV[0])
@@ -44,7 +41,7 @@ end
 enum_rb = File.join(work, 'enum.rb')
 File.write(enum_rb, File.read(File.join(ROOT, 'scripts/mrbbc/mrblib/enum.rb')).sub(/\n  def hash\n.*?\n  end\n/m, "\n"))
 srcs = [enum_rb] + Dir["#{ROOT}/3rd/mruby-stringio/mrblib/**/*.rb"].sort +
-       closed_world_mrblib_srcs(ROOT, core_gems: nil).reject { |path| path.end_with?('/mruby-rpg2k/mrblib/weakref.rb') }
+       closed_world_mrblib_srcs(ROOT).reject { |path| path.end_with?('/mruby-rpg2k/mrblib/weakref.rb') }
 # the PSP's HAL stays (PSP_BUILD), the other boards' and the TTS backend go (tts_off.cxx is the no-op RGSS::Tts)
 gem_srcs = (%w[3rd/mruby-stringio 3rd/mruby-marshal mruby-lcf mruby-rpg2k mruby-rgss]
   .flat_map { |dir| Dir["#{ROOT}/#{dir}/src/**/*.{c,cc,cpp,cxx}"] })

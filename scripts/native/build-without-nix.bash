@@ -11,12 +11,12 @@ set -euo pipefail
 # flake supplies has a plain equivalent, and the five things that actually block
 # a from-scratch build are unremarkable.
 #
-#   1. SDL2 and SDL2_mixer headers.        CMakeLists.txt does find_package(SDL2 REQUIRED).
+#   1. SDL2, SDL2_mixer and libuv headers. CMakeLists.txt does find_package(SDL2 REQUIRED) and the mrbbc runtime's
+#                                          host I/O needs libuv (pkg-config).
 #   2. The `3rd/` submodules.              A plain clone leaves them empty and the
 #                                          configure fails on missing CMakeLists.
-#   3. `rake` on PATH.                     mruby builds itself with it, through /bin/sh,
-#                                          so an rbenv shim that is only on the
-#                                          interactive PATH is not enough.
+#   3. Ruby >= 3.4 with the bundle's prism. scripts/mrbbc/desktop.rb lowers the engines with nfcxx's
+#                                          mrbc_rb, which reads prism from `bundle exec`.
 #   4. Two Unicode mapping tables.         mruby-lcf/cp932_to_unicode.rb and
 #                                          mruby-rgss/gen_shinonome_data.rb read them
 #                                          from $cp932_table / $jis0208_table, which the
@@ -25,17 +25,10 @@ set -euo pipefail
 #                                          checked against the flake's own sha256 hashes,
 #                                          so the build consumes the same bytes Nix would
 #                                          hand it -- not a lookalike.
-#   5. `gperf` and `bison`.                This project's mruby-defined-keyword.patch
-#                                          touches mrbgems/mruby-compiler/core/keywords,
-#                                          forcing rake to regenerate lex.def/y.tab.c on
-#                                          every build (see flake.nix's own comment on
-#                                          this pair) rather than only when a patch first
-#                                          lands -- so both are needed unconditionally,
-#                                          not just when the SDL2 headers are missing.
 #
 # Why bother: the Ruby harnesses (rpg2k_logic_check.rb and friends) load the
-# runtime's pure-Ruby sources under *CRuby*, which cannot see mruby/CRuby
-# divergence, and cannot see rendering at all. A native build reaches both --
+# runtime's pure-Ruby sources under *CRuby*, which cannot see divergence from
+# the compiled runtime, and cannot see rendering at all. A native build reaches both --
 # `--rgss_effect_probe` measures real pixels, and the boot checks drive real game
 # data to the map.
 #
@@ -86,24 +79,17 @@ tables="${TABLES_DIR:-$root/.native-build-tables}"
 say() { printf '\n== %s\n' "$*"; }
 
 say "1/5 system packages"
-# Gate on every package this step installs, not just SDL2 -- a container that
-# already has SDL2 dev headers (this one did) but not e.g. gperf skipped the
-# whole branch and failed 700 ninja steps later with the unhelpful "sh: 1:
-# gperf: not found" deep inside mruby's own rake build, since the
-# mruby-defined-keyword.patch this project carries touches
-# mrbgems/mruby-compiler/core/keywords and forces lex.def to regenerate on
-# every build (see flake.nix's own comment on the bison/gperf pair).
-if pkg-config --exists sdl2 && pkg-config --exists SDL2_mixer \
+# Gate on every package this step installs, not just SDL2.
+if pkg-config --exists sdl2 && pkg-config --exists SDL2_mixer && pkg-config --exists libuv \
   && command -v cmake >/dev/null 2>&1 && command -v ninja >/dev/null 2>&1 \
-  && command -v g++ >/dev/null 2>&1 && command -v xvfb-run >/dev/null 2>&1 \
-  && command -v gperf >/dev/null 2>&1 && command -v bison >/dev/null 2>&1; then
+  && command -v g++ >/dev/null 2>&1 && command -v xvfb-run >/dev/null 2>&1; then
   echo "system packages already present"
 else
   # A stale package index 404s on the individual .deb files, which reads as a
   # network failure rather than the cache miss it is -- so always refresh first.
   apt-get update -qq
   apt-get install -y --no-install-recommends \
-    libsdl2-dev libsdl2-mixer-dev xvfb cmake ninja-build g++ gperf bison
+    libsdl2-dev libsdl2-mixer-dev libuv1-dev pkg-config xvfb cmake ninja-build g++
 fi
 
 say "2/5 submodules"
@@ -112,28 +98,12 @@ say "2/5 submodules"
 # to be skipped, which only holds if it is never asked for).
 git -C "$root" submodule update --init --recursive --depth 1
 
-say "3/5 rake on PATH"
-if /bin/sh -c 'command -v rake' >/dev/null 2>&1; then
-  echo "rake already reachable from /bin/sh"
-else
-  rake_bin="$(command -v rake || true)"
-  # A version manager (rbenv, asdf, rvm) puts rake in a per-version bin that is
-  # only on an *interactive* PATH, so `command -v` misses it here even though
-  # `rake` works in a terminal -- and "gem install rake" is then both wrong and,
-  # behind a proxy that blocks rubygems, impossible. Ruby knows where its own
-  # gem executables live, so ask it before giving up.
-  if [ -z "$rake_bin" ] && command -v ruby >/dev/null 2>&1; then
-    gem_bin="$(ruby -e 'print Gem.bindir' 2>/dev/null || true)"
-    [ -n "$gem_bin" ] && [ -x "$gem_bin/rake" ] && rake_bin="$gem_bin/rake"
-  fi
-  [ -n "$rake_bin" ] || {
-    echo "no rake found on PATH, and ruby -e 'print Gem.bindir' has none" >&2
-    echo "install it with: gem install rake" >&2
-    exit 1
-  }
-  ln -sf "$rake_bin" /usr/local/bin/rake
-  echo "linked $rake_bin -> /usr/local/bin/rake"
-fi
+say "3/5 Ruby with the bundle's prism"
+ruby -e 'exit(Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("3.4.0") ? 0 : 1)' || {
+  echo "Ruby >= 3.4 is needed (nfcxx's mrbc_rb uses Prism)" >&2
+  exit 1
+}
+(cd "$root" && bundle install)
 
 say "4/5 Unicode mapping tables"
 mkdir -p "$tables"
@@ -160,8 +130,8 @@ export cp932_table="$tables/bestfit932.txt"
 export jis0208_table="$tables/JIS0208.TXT"
 
 say "5/5 configure and build -> $build_dir"
-cmake -S "$root" -B "$build_dir" -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build "$build_dir" -j"$(nproc)"
+(cd "$root" && bundle exec cmake -S "$root" -B "$build_dir" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  && bundle exec cmake --build "$build_dir" -j"$(nproc)")
 echo "built $build_dir/rpg_maker_clone"
 
 if [ "${VERIFY:-1}" = "0" ]; then

@@ -1,10 +1,9 @@
-# RPGMAKER_MRBBC: the `mruby` target as nfcxx's mrbbc runtime under the
-# RPG2000/2003, MV/MZ, U2U, WOLF RPG Editor and Ren'Py closed world and the XP /
-# VX engine (scripts/mrbbc/desktop.rb) instead of mruby's rake build. The
-# sources that include <mruby.h> compile against mruby_compat's headers and the
-# presym table desktop.rb writes. Under Emscripten it is the browser's archive,
-# built with emcc, and the XP / VX compiler a second wasm module (desktop.rb's
-# RPGMAKER_MRBBC_TARGET).
+# The `mruby` target is nfcxx's mrbbc runtime under the RPG2000/2003, MV/MZ,
+# U2U, WOLF RPG Editor and Ren'Py closed world and the XP / VX engine
+# (scripts/mrbbc/desktop.rb). The sources that include <mruby.h> compile against
+# mruby_compat's headers and the presym table desktop.rb writes. Under
+# Emscripten it is the browser's archive, built with emcc, and the XP / VX
+# compiler a second wasm module (desktop.rb's RPGMAKER_MRBBC_TARGET).
 set(MRBBC_DESKTOP_DIR "${CMAKE_CURRENT_BINARY_DIR}/mrbbc")
 set(MRBBC_RUNTIME_DIR
     "${CMAKE_CURRENT_SOURCE_DIR}/3rd/nfcxx/tests/mrbbc/runtime")
@@ -122,6 +121,7 @@ add_custom_command(
     ${MRBBC_PACKAGE_TOOLS}
   DEPENDS ${mrbbc_desktop_inputs}
           ${CMAKE_CURRENT_SOURCE_DIR}/scripts/mrbbc/desktop.rb
+          ${CMAKE_CURRENT_SOURCE_DIR}/scripts/mrbbc/world.rb
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
   COMMENT "Lowering the engines with mrbbc and building their runtime"
   VERBATIM)

@@ -47,8 +47,7 @@ What runs today:
   interpreter (`mrb_open`, reported via the `RPG2K_PSP_MRUBY_OPEN` marker).
   RGSS is already registered the moment `mrb_open()` returns — `libmruby.a`'s
   gem_init runs every bundled gem's native `Init`, `RPG2k`/`RPGXP`/`RPGVX`
-  included, the same as every other target (see `build_config.rb`'s
-  `rpg_maker_gems`) — so nothing extra wires it in. `main.cxx` sets the
+  included, the same as every other target — so nothing extra wires it in. `main.cxx` sets the
   `GAME_DIR`/`RTP_DIR` mruby constants the game gems' own mrblib read
   directly, and if a project was detected, constructs the matching class and
   drives its per-frame `#main_loop` once per C++ loop iteration instead of
@@ -60,7 +59,7 @@ What runs today:
   (pspdebug text) and pad-scanning only run while idle (no project found, or
   construction failed). Construction and a clean-exit-vs-crash exit are
   reported via the `RPG2K_PSP_GAME_START` and `RPG2K_PSP_GAME_STOP` markers
-  below. mruby's heap is its own fixed arena (see "Memory budget").
+  below.
 
 ## Building
 
@@ -97,8 +96,7 @@ cmake --build build-psp          # -> build-psp/EBOOT.PBP
 The EBOOT links nfcxx's mrbbc runtime with the RPG2000/2003 world compiled
 to C (`scripts/psp/mrbbc_mruby.rb`; it needs Ruby >= 3.4 and a host C++
 compiler). The PSP runs RPG2000/2003 projects only: an XP or VX project
-reports `RPG2K_PSP_GAME_START RPGXP unsupported`. Until the mruby VM is
-removed, `-DRPG2K_PSP_MRBBC=OFF` builds it instead, which runs all three.
+reports `RPG2K_PSP_GAME_START RPGXP unsupported`.
 
 Run `EBOOT.PBP` under an emulator such as
 [PPSSPP](https://www.ppsspp.org/), or copy it, together with an RPG Maker
@@ -473,14 +471,6 @@ The pieces below are scaffolded but **not** part of the EBOOT yet:
   equivalent of the desktop build's `--game_dir` flag or the browser build's
   runtime project loader, since the PSP EBOOT has no command line and no
   way to be told a different location after it starts.
-- **Validating the arena's size.** mruby's whole heap lives in its own fixed
-  arena (`main.cxx`'s `mrb_basic_alloc_func`). The size is now game-validated: Nepheshel's
-  New Game pins the arena at ~12.0 MB steady-state under PPSSPP-headless
-  (the title screen alone sits at ~4.3 MB), so the arena is 12 MB — 8 MB
-  exhausted mid-map-load and the failed-allocation unwind corrupted VM state
- , and 16 MB starves the shared newlib heap.
-  The `RPG2K_PSP_BRINGUP` heartbeat now reports the arena's own occupancy as
-  `arena_used=` directly, next to free RAM.
 - **Accelerated rendering.** The bring-up flushes with a CPU `memcpy` into the
   framebuffer. Moving the blit onto the `sceGu` GPU is a later optimisation,
   and the natural place to also do real scaling (above) instead of clipping.
@@ -491,27 +481,15 @@ CI has no project at `kGameDir`, so it only ever exercises the idle HAL —
 answering how the game's live heap and decoded assets actually
 fit inside the PSP's ~24 MB of RAM still needs a real game run on real
 hardware or an emulator with a Memory Stick image, not just CI's `psp-smoke`.
-mruby's entire heap lives in a fixed 12 MB arena of its own
-(`main.cxx`'s `mrb_basic_alloc_func`) rather than growing unbounded on plain
-malloc, so the interpreter OOMs into a catchable `NoMemoryError` instead of
-colliding with the decoded-bitmap heap. The size is measured, not guessed:
-Nepheshel's New Game pins steady-state usage at ~12.0 MB, while 16 MB takes
-RAM the decoded-bitmap/newlib heap needs. The decoded bitmaps stay in the
-newlib heap, uncapped.
-
-Beyond the arena, this port also shrinks the live footprint in three smaller
-ways: the compositor's strip is sized to the game's own canvas (RPG2k's
-320×240 fits ~38 KB instead of the fixed panel-width 64 KB — see `psp.cxx`),
-the mruby cross-build runs
-the embedded tuning knobs (`MRB_HEAP_PAGE_SIZE`/`KHASH_INITIAL_SIZE` — see
-`build_config.rb`), and the uni-algo Unicode tables are cut to the modules this
-project calls (`cmake/uni-algo-trim.cmake`), which alone is ~506 KB — on the
-PSP every PT_LOAD segment of the EBOOT is mapped into RAM at launch, so a
-read-only table is live memory, not just file size. The
-`RPG2K_PSP_BRINGUP` heartbeat is the place to read the
-result: `free`/`maxfree` from `sceKernelTotalFreeMemSize` are the device's real
-free RAM, and `arena_used=` is the
-mruby arena's occupancy once a game is actually running.
+The mrbbc runtime's objects come from the newlib heap, shared with the decoded
+bitmaps. This port shrinks the live footprint in two ways: the compositor's
+strip is sized to the game's own canvas (RPG2k's 320×240 fits ~38 KB instead of
+the fixed panel-width 64 KB — see `psp.cxx`), and the uni-algo Unicode tables
+are cut to the modules this project calls (`cmake/uni-algo-trim.cmake`), which
+alone is ~506 KB — on the PSP every PT_LOAD segment of the EBOOT is mapped into
+RAM at launch, so a read-only table is live memory, not just file size. The
+`RPG2K_PSP_BRINGUP` heartbeat is the place to read the result: `free`/`maxfree`
+from `sceKernelTotalFreeMemSize` are the device's real free RAM.
 
 For a packed RPG Maker XP/VX/VX Ace title,
 [`scripts/rgssad/unpack.rb`](../../scripts/rgssad/unpack.rb) unpacks

@@ -28,11 +28,7 @@ ROOT = File.expand_path('../..', __dir__)
 NFCXX = File.join(ROOT, '3rd/nfcxx')
 RT = File.join(NFCXX, 'tests/mrbbc/runtime')
 COMPAT = File.join(RT, 'mruby_compat')
-ENV['BC2CPP_WORLD_ROOT'] = ROOT
-require File.join(NFCXX, 'bc2cpp/tools/bc2cpp/world_root')
-require File.join(NFCXX, 'bc2cpp/tools/bc2cpp/compiled_gems')
-require File.join(NFCXX, 'bc2cpp/tools/bc2cpp/irep')
-require File.join(NFCXX, 'bc2cpp/tools/bc2cpp/lists_world')
+require_relative 'world'
 
 abort "usage: #{$PROGRAM_NAME} BUILD_DIR" unless ARGV.size == 1
 out = File.expand_path(ARGV[0])
@@ -64,7 +60,7 @@ File.write(enum_rb, File.read(File.join(ROOT, 'scripts/mrbbc/mrblib/enum.rb')).s
 # the closed world. mrbbc has a builtin WeakRef, which its lowering calls by name (__getobj__).
 # mruby-rpg2k/mrblib/weakref.rb, the shim for the builds without one, would make that name a program method and take the
 # call off the builtin path.
-closed_srcs = [enum_rb] + external + closed_world_mrblib_srcs(ROOT, core_gems: nil)
+closed_srcs = [enum_rb] + external + closed_world_mrblib_srcs(ROOT)
                                      .reject { |path| path.end_with?('/mruby-rpg2k/mrblib/weakref.rb') }
 # RPG Maker MV/MZ: the game's JavaScript runs in QuickJS (mruby-mvjs/src); only the Ruby host joins the world
 closed_srcs += Dir["#{ROOT}/mruby-mvjs/mrblib/*.rb"].sort
@@ -95,7 +91,7 @@ native_dirs = xp_native_dirs + %w[mruby-mvjs mruby-wolf]
 # installs a backend), the PSP and M5Stack backends go
 gem_srcs_of = lambda do |dirs|
   dirs.flat_map { |dir| Dir["#{ROOT}/#{dir}/src/**/*.{c,cc,cpp,cxx}"] }
-      .concat(bc2cpp_rgss_native_srcs(ROOT, ListsWorld.name)).sort
+      .concat(closed_world_rgss_native_srcs(ROOT)).sort
       .reject { |p| p.match?(%r{/(psp|psp_input_bridge|m5stack)\.cxx\z}) }
       .map { |p| p.end_with?('/tts_off.cxx') ? p.sub(%r{tts_off\.cxx\z}, 'tts.cxx') : p }
 end

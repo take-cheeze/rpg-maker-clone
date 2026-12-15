@@ -8,51 +8,28 @@ build, and no demo firmware.
 ## Building
 
 The `wio` environment links a libmruby and uni-algo built outside
-`platformio.ini`:
+`platformio.ini`. `scripts/wio/build.bash` runs all of it from a bare checkout (in `nix develop .#mrbbc`; it needs
+Ruby 3.4 for nfcxx's `mrbc_rb` and `clang`), as CI's `wio` job does:
 
 ```sh
-# the lists proven for the wio world (bc2cpp's closed-list proof)
-export BC2CPP_STATIC_DISPATCH_LISTS="$(BC2CPP_LISTS_WORLD=wio scripts/bc2cpp/static_dispatch_lists.bash)"
-RPGMAKER_BC2CPP=1 MRUBY_TARGET=wio \
-  RGSS_WIO_ARDUINO_INCLUDES=<colon-separated PlatformIO framework -I dirs> \
-  rake                                          # libmruby.a (closed world)
-# uni-algo: a standalone arm-none-eabi cross-build of 3rd/uni-algo
-WIO_MRUBY_BUILD_DIR=<that build>/wio \
-WIO_UNIALGO_LIB_DIR=<uni-algo lib dir> \
-  pio run -e wio
+scripts/wio/build.bash [BUILD_DIR]     # libmruby (scripts/wio/mrbbc_mruby.bash), uni-algo, then pio run -e wio
 ```
 
-`scripts/wio/build.bash` runs all of it from a bare checkout (in `nix develop .#bc2cpp`), as CI's
-`wio` job does.
+Its steps by hand: `scripts/wio/mrbbc_mruby.bash BUILD_DIR ARDUINO_INCLUDES` lowers the RPG2k world with mrbbc and
+builds `BUILD_DIR/wio/lib/libmruby.a` and `include/`, a standalone arm-none-eabi cross-build of `3rd/uni-algo` gives
+the other library, and
+
+```sh
+WIO_MRUBY_BUILD_DIR=<BUILD_DIR>/wio WIO_UNIALGO_LIB_DIR=<uni-algo lib dir> pio run -e wio
+```
+
+links the firmware.
 
 ## Display backend
 
 The Wio build draws through the engine's compositor (`mruby-rgss/src/gfx_own.cxx`), as every port does: zoom,
 rotation and add/subtract blending included, with no allocation while drawing. The first zoomed or rotated sprite takes
 a 2.5 KB row buffer, the first add/subtract one 1.25 KB.
-
-## Classes in flash (ROM class graph)
-
-`WIO_ROM_GRAPH=probe scripts/wio/build.bash` links the class graph the boot leaves as const data, so the classes,
-modules, singleton classes and their constant tables are in internal flash instead of the heap. The probe boots the
-build's own libmruby under qemu-arm (`qemu-arm` or `qemu-arm-static` on PATH, or `QEMU_ARM`) before the firmware link,
-writes the graph to `build-wio/rom_graph.c`, and fails unless a boot on that graph leaves the same graph.
-`WIO_ROM_GRAPH=GRAPH.c` links a graph made earlier; without `WIO_ROM_GRAPH` every class is on the heap.
-
-A Renode boot of a firmware is the reference the probe is held to (`RENODE_BIN`, see `renode/README.md`):
-
-```sh
-scripts/wio/rom_graph.bash oracle build-wio GAME_DIR build-wio/rom_graph.c   # fails unless Renode dumps the same file
-```
-
-A graph from another libmruby fails to compile or to boot; rebuild it after a change to the engine. A class's
-structure is fixed once it is in the graph (mruby's `doc/guides/rom-class-graph.md`); its constants and class
-variables still change, in a heap copy.
-
-CI's `wio` job makes the graph with the probe on every build, so the firmware it uploads are on a graph of their own
-libmruby. It runs the Renode oracle on `master`, on `workflow_dispatch` and on a pull request that touches the probe,
-the firmware's boot or the mruby fork. The dump stops before a game loads, so the game it boots
-(`scripts/gen/wio-sd-game.rb`) does not change the graph.
 
 ## The QSPI flash image
 

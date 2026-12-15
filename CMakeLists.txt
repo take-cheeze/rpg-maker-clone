@@ -91,7 +91,7 @@ if(EMSCRIPTEN)
   # mruby is built with MRB_USE_CXX_EXCEPTION and throws real C++ exceptions for
   # its internal control flow, so exception support must be enabled across the
   # whole binary; otherwise the first throw aborts in the catch machinery.
-  if(RPGMAKER_MRBBC AND NOT "${RPGMAKER_MRBBC_FIBERS}" STREQUAL "asyncify")
+  if(NOT "${RPGMAKER_MRBBC_FIBERS}" STREQUAL "asyncify")
     # mrbbc's fibers switch stacks with JSPI, which cannot suspend through the
     # JS frames Emscripten's JS-based exceptions and longjmp put on the stack:
     # wasm's own exception handling has none (and smaller code). Asyncify (the
@@ -412,112 +412,13 @@ if(NOT EMSCRIPTEN
   set(EFFEKSEER_LIBS Effekseer EffekseerRendererCommon EffekseerRendererGL)
 endif()
 
-set(MRUBY_BUILD_DIR "${CMAKE_CURRENT_BINARY_DIR}/mruby")
-if(EMSCRIPTEN)
-  # The native "host" build only produces mrbc; the app links the cross build.
-  set(MRUBY_TARGET_NAME "emscripten")
-  # mruby-onig-regexp normally extracts onigmo's objects into libmruby.a, but
-  # under emscripten that fails: the bundled onigmo builds its libonigmo.a with
-  # a host ranlib whose symbol table llvm-ar/wasm-ld cannot read (bulk
-  # extraction fails on the "/" member and produces corrupt objects). The
-  # pristine per-file wasm objects are still emitted next to the archive, so
-  # re-archive those with emar and link the result. Version tracks the pin in
-  # 3rd/mruby-onig-regexp/mrbgem.rake.
-  set(ONIGMO_DIR
-      "${MRUBY_BUILD_DIR}/emscripten/mrbgems/mruby-onig-regexp/onigmo-6.2.0")
-  set(ONIGMO_A "${CMAKE_CURRENT_BINARY_DIR}/libonigmo_clean.a")
-  # Tell build_config.rb to emit the emscripten cross build, and give it native
-  # compilers to build mrbc with (CXX=/CC= below point at em++/emcc).
-  set(MRUBY_EXTRA_OPTS MRUBY_TARGET=emscripten "HOST_CC=cc" "HOST_CXX=c++")
-elseif(ANDROID)
-  # Same reasoning as the Emscripten branch above: this configure's own
-  # CMAKE_C_COMPILER/CMAKE_CXX_COMPILER are the NDK's cross clang (set by
-  # android.toolchain.cmake), and the "host" MRuby::Build below -- which only
-  # exists to produce the natively-executable mrbc bytecode compiler -- must not
-  # use it. HOST_CC/HOST_CXX force it back to the ambient native compiler; the
-  # android cross target (build_config.rb) picks up its own NDK clang
-  # independently via mruby's built-in :android toolchain
-  # (ANDROID_NDK_HOME/ANDROID_ARCH/ANDROID_PLATFORM below), not through
-  # CMAKE_CXX_COMPILER at all.
-  set(MRUBY_TARGET_NAME "android")
-  set(MRUBY_EXTRA_OPTS
-      MRUBY_TARGET=android "HOST_CC=cc" "HOST_CXX=c++"
-      "ANDROID_NDK_HOME=$ENV{ANDROID_NDK_HOME}" "ANDROID_ARCH=${ANDROID_ABI}"
-      "ANDROID_PLATFORM=${ANDROID_NATIVE_API_LEVEL}")
-else()
-  set(MRUBY_TARGET_NAME "host")
-  set(MRUBY_EXTRA_OPTS "")
-endif()
-
-# mruby-renpy's Renpy::NativePy (nfcxx's nfcast-py); RENPY_NATIVE_PY=1 at run
-# time sends python blocks to it.
-option(RENPY_NATIVE_PY "Build the nfcast-py engine into mruby-renpy" OFF)
-if(RENPY_NATIVE_PY)
-  list(APPEND MRUBY_EXTRA_OPTS RENPY_NATIVE_PY=1)
-endif()
-
-# Build libmruby.a via mruby's own rake-based build system (build_config.rb),
-# factored into cmake/build-mruby.cmake since the PSP EBOOT build
-# (app/psp/CMakeLists.txt) drives the exact same rake invocation with only the
-# target name, gem list and a few extra rake options differing. RPGMAKER_MRBBC:
-# every engine on nfcxx's mrbbc runtime instead of the mruby VM
-# (cmake/mrbbc-desktop.cmake). It is a sealed host: the engines are compiled in,
-# and only an XP / VX game's own scripts are compiled at run time.
-option(RPGMAKER_MRBBC
-       "Run every engine on nfcxx's mrbbc runtime instead of the mruby VM" OFF)
-if(RPGMAKER_MRBBC)
-  set(RPG2K_SEALED_HOST
-      ON
-      CACHE BOOL "" FORCE)
-  include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/mrbbc-desktop.cmake)
-else()
-  include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/build-mruby.cmake)
-  rpg2k_add_mruby(
-    TARGET_NAME
-    ${MRUBY_TARGET_NAME}
-    REPO_ROOT
-    ${CMAKE_CURRENT_SOURCE_DIR}
-    PROJECT_BUILD_DIR
-    ${CMAKE_CURRENT_BINARY_DIR}
-    GEMS
-    mruby-rgss
-    mruby-lcf
-    mruby-rpg2k
-    mruby-rpgxp
-    mruby-rpgvx
-    mruby-wolf
-    mruby-rpgu2u
-    mruby-renpy
-    mruby-mvjs
-    # No *-compiled gem: bc2cpp compiles closed-world builds only
-    # (psp/wio/maix), and every build this file makes loads or defines Ruby at
-    # runtime, so it is always the plain mruby build.
-    MRB_OPTS
-    BUILD_DIR=${MRUBY_BUILD_DIR}
-    "CXX=${CMAKE_CXX_COMPILER_LAUNCHER} ${CMAKE_CXX_COMPILER}"
-    "CC=${CMAKE_C_COMPILER_LAUNCHER} ${CMAKE_C_COMPILER}"
-    "CXXFLAGS=${CMAKE_CXX_FLAGS}"
-    "CFLAGS=${CMAKE_C_FLAGS}"
-    "LDFLAGS=${CMAKE_CXX_FLAGS}"
-    ${MRUBY_EXTRA_OPTS})
-endif()
-list(APPEND ADDITIONAL_CLEAN_FILES "${MRUBY_BUILD_DIR}")
-
-if(EMSCRIPTEN AND NOT RPGMAKER_MRBBC)
-  # Re-archive onigmo's pristine per-file wasm objects (see ONIGMO_A above).
-  # Depend on the mruby_build TARGET, not the ${LIBMRUBY_A} file: a file-level
-  # DEPENDS makes CMake copy the libmruby.a recipe into onigmo_clean.dir too, so
-  # `make -j` runs rake twice concurrently and the two runs corrupt onigmo's
-  # generated config.status. A target dependency just orders us after it.
-  add_custom_command(
-    OUTPUT "${ONIGMO_A}"
-    COMMAND
-      sh -c
-      "${CMAKE_AR} crs '${ONIGMO_A}' $(find '${ONIGMO_DIR}' -name '*.o' -not -path '*/.libs/*')"
-    DEPENDS mruby_build
-    VERBATIM)
-  add_custom_target(onigmo_clean DEPENDS "${ONIGMO_A}")
-endif()
+# Every engine runs on nfcxx's mrbbc runtime (cmake/mrbbc-desktop.cmake). It is
+# a sealed host: the engines are compiled in, and only an XP / VX game's own
+# scripts are compiled at run time.
+set(RPG2K_SEALED_HOST
+    ON
+    CACHE BOOL "" FORCE)
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/mrbbc-desktop.cmake)
 
 set(RPG_SOURCES
     src/main.cxx
@@ -541,15 +442,9 @@ if(ANDROID)
 else()
   add_executable(${PROJECT_NAME} ${RPG_SOURCES})
 endif()
-# A sealed RPG2000/2003 host (the bc2cpp closed world): compiles out the
-# --script loader, the one path that runs arbitrary Ruby (src/main.cxx). OFF in
-# every shipped build.
-option(RPG2K_SEALED_HOST
-       "Build a sealed RPG2000/2003 host: no --script arbitrary-Ruby loader"
-       OFF)
-if(RPG2K_SEALED_HOST)
-  target_compile_definitions(${PROJECT_NAME} PRIVATE RPG2K_SEALED_HOST)
-endif()
+# Compiles out the --script loader, the one path that runs arbitrary Ruby
+# (src/main.cxx); ON in every build (see above).
+target_compile_definitions(${PROJECT_NAME} PRIVATE RPG2K_SEALED_HOST)
 target_link_libraries(
   ${PROJECT_NAME}
   mruby
@@ -642,10 +537,6 @@ if(EMSCRIPTEN)
   # interpreter and game assets fit.
   set_target_properties(${PROJECT_NAME} PROPERTIES SUFFIX ".html" OUTPUT_NAME
                                                                   "index")
-  if(NOT RPGMAKER_MRBBC)
-    add_dependencies(${PROJECT_NAME} onigmo_clean)
-    target_link_options(${PROJECT_NAME} PRIVATE "${ONIGMO_A}")
-  endif()
   # Browser-only shim exporting Module._rgss_wasm_key, used by the on-screen
   # keypad in the shell page below to feed RGSS::Input.
   target_sources(${PROJECT_NAME} PRIVATE src/wasm_keypad.cxx)
@@ -677,23 +568,6 @@ if(EMSCRIPTEN)
     # corruption early instead of as an opaque trap.
     "-sEXCEPTION_STACK_TRACES=1"
     "-sASSERTIONS=2"
-    # SAFE_HEAP=2, not 1: mode 2 keeps the out-of-bounds and null heap-access
-    # checks and downgrades the alignment check to a one-shot warning. Mode 1
-    # aborts on it, and that killed the page at startup -- "Aborted(alignment
-    # fault)" out of JS_CallInternal, before any game code ran. The unaligned
-    # access is quickjs's: a JSFunctionBytecode's constant pool is laid out
-    # directly behind the struct (cpool_offset = sizeof(*b)), and that struct is
-    # 92 bytes on wasm32 -- 4-byte aligned, being all 32-bit fields -- so the
-    # JSValue array behind it starts 4 bytes off its natural 8-byte alignment.
-    # Every OP_fclosure/OP_push_const load from it trips the check, so any
-    # script holding a nested function does, our own host preamble
-    # (mruby-mvjs/src/mvjs.cxx) included. Only mode 1's strictness is lost:
-    # unaligned accesses are legal in wasm, and mode 1 rejects them so that a
-    # build stays valid through wasm2js as well, which this page never uses. A
-    # single "warning: alignment fault" line in a page log is that check, and is
-    # expected rather than a symptom. Not under mrbbc: its check of every access
-    # would double a compiled world already the size of the budget.
-    "$<$<NOT:$<BOOL:${RPGMAKER_MRBBC}>>:-sSAFE_HEAP=2>"
     "-sSTACK_OVERFLOW_CHECK=2"
     # The shell page needs FS + ccall for the runtime loader, and its two
     # KEEPALIVE entry points kept in the JS exports past dead-code elimination:
@@ -887,40 +761,32 @@ endif()
 
 enable_testing()
 
-# These ctests all exec the just-built ${PROJECT_NAME} (or mruby's own rake test
-# binaries) directly on the machine running the configure -- fine for the
-# desktop build, meaningless for Emscripten (a browser runtime, not a host
-# executable) and for Android (an ARM/x86 .so a Gradle/Java host can't exec
-# either; the closest equivalent would be an instrumented run under adb/an
-# emulator, not wired up here).
+# These ctests all exec the just-built ${PROJECT_NAME} directly on the machine
+# running the configure -- fine for the desktop build, meaningless for
+# Emscripten (a browser runtime, not a host executable) and for Android (an
+# ARM/x86 .so a Gradle/Java host can't exec either; the closest equivalent would
+# be an instrumented run under adb/an emulator, not wired up here).
 if(NOT EMSCRIPTEN AND NOT ANDROID)
-  if(RPGMAKER_MRBBC)
-    # The gems' unit tests compiled by mrbbc and linked with the desktop's
-    # archive (scripts/mrbbc/gem_test.rb), with the libraries its natives call.
-    set(mrbbc_gem_test_libs --lib $<TARGET_FILE:qjs> --lib
-                            $<TARGET_FILE:uni-algo::uni-algo>)
-    foreach(lib IN LISTS EFFEKSEER_LIBS)
-      list(APPEND mrbbc_gem_test_libs --lib $<TARGET_FILE:${lib}>)
-    endforeach()
-    # what mruby_test needs built, without the app (CI's mruby-test-mrbbc job)
-    add_custom_target(mrbbc_gem_test_deps)
-    add_dependencies(mrbbc_gem_test_deps mruby_build qjs uni-algo
-                     ${EFFEKSEER_LIBS})
-    add_test(
-      NAME mruby_test
-      COMMAND
-        ${RUBY_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/mrbbc/gem_test.rb
-        ${MRBBC_DESKTOP_DIR} ${CMAKE_CURRENT_BINARY_DIR}/mrbbc-gem-test
-        ${mrbbc_gem_test_libs} --xp-tools ${CMAKE_CURRENT_BINARY_DIR}/xp-tools
-      WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
-    # it lowers and compiles a world per gem
-    set_tests_properties(mruby_test PROPERTIES TIMEOUT 5400)
-  else()
-    add_test(
-      NAME mruby_test
-      COMMAND env ${MRB_OPTS} rake test
-      WORKING_DIRECTORY "${MRUBY_PREFIX}")
-  endif()
+  # The gems' unit tests compiled by mrbbc and linked with the desktop's archive
+  # (scripts/mrbbc/gem_test.rb), with the libraries its natives call.
+  set(mrbbc_gem_test_libs --lib $<TARGET_FILE:qjs> --lib
+                          $<TARGET_FILE:uni-algo::uni-algo>)
+  foreach(lib IN LISTS EFFEKSEER_LIBS)
+    list(APPEND mrbbc_gem_test_libs --lib $<TARGET_FILE:${lib}>)
+  endforeach()
+  # what mruby_test needs built, without the app (CI's mruby-test job)
+  add_custom_target(mrbbc_gem_test_deps)
+  add_dependencies(mrbbc_gem_test_deps mruby_build qjs uni-algo
+                   ${EFFEKSEER_LIBS})
+  add_test(
+    NAME mruby_test
+    COMMAND
+      ${RUBY_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/mrbbc/gem_test.rb
+      ${MRBBC_DESKTOP_DIR} ${CMAKE_CURRENT_BINARY_DIR}/mrbbc-gem-test
+      ${mrbbc_gem_test_libs} --xp-tools ${CMAKE_CURRENT_BINARY_DIR}/xp-tools
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+  # it lowers and compiles a world per gem
+  set_tests_properties(mruby_test PROPERTIES TIMEOUT 5400)
 
   # A patch missing from the downloaded set is silent at run time (TiMidity just
   # drops that instrument), so check the config against the files. The script

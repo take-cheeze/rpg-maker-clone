@@ -2,18 +2,12 @@
 	path = 3rd/stb
 	url = https://github.com/take-cheeze/stb.git
 	branch = "rpg-maker"
-[submodule "third_party/mruby"]
-	path = 3rd/mruby
-	url = https://github.com/take-cheeze/mruby.git
 [submodule "third_party/ng-log"]
 	path = 3rd/ng-log
 	url = https://github.com/ng-log/ng-log.git
 [submodule "3rd/gflags"]
 	path = 3rd/gflags
 	url = https://github.com/gflags/gflags.git
-[submodule "3rd/mgem-list"]
-	path = 3rd/mgem-list
-	url = https://github.com/mruby/mgem-list.git
 [submodule "3rd/mruby-marshal"]
 	path = 3rd/mruby-marshal
 	url = https://github.com/mrbgems/mruby-marshal.git
@@ -36,9 +30,6 @@
 	path = 3rd/effekseer
 	url = https://github.com/effekseer/Effekseer.git
 	ignore = dirty
-[submodule "3rd/optcarrot"]
-	path = 3rd/optcarrot
-	url = https://github.com/mame/optcarrot.git
 [submodule "3rd/nfcxx"]
 	path = 3rd/nfcxx
 	url = https://github.com/take-cheeze/nfcxx.git

@@ -42,29 +42,22 @@
           build = pkgs.stdenv.mkDerivation {
             name = "rpg-maker-clone";
             srcs = [ ./. ];
-            # bison and gperf regenerate vendored mruby's own compiler
-            # (mrbgems/mruby-compiler/core/{parse.y,keywords} ->
-            # y.tab.c/lex.def) whenever a 3rd/mruby patch touches either
-            # source -- a no-op on an ordinary build, since the checked-in
-            # generated files are already newer, but load-bearing the moment
-            # one does (the pinned fork commit (mruby-defined-keyword, docs/patch-fork-tracking.md), the first to).
             nativeBuildInputs =
               with pkgs;
               [
                 autoconf
                 automake
-                bison
                 ccache
                 cmake
                 cmake-format
                 emscripten
                 git
-                gperf
                 lhasa
                 libXi
                 mold
                 ninja
                 nixfmt
+                pkg-config
                 pre-commit
                 ruby_4_0
                 sccache
@@ -89,6 +82,8 @@
               [
                 SDL2
                 SDL2_mixer
+                # the mrbbc runtime's host I/O (cmake/mrbbc-desktop.cmake)
+                libuv
               ]
               # libglvnd supplies the <EGL/egl.h> / <GLES2/gl2.h> headers and
               # the libEGL / libGLESv2 dispatch libraries the RPG Maker MZ
@@ -416,15 +411,13 @@
             '';
           });
 
-          # Only host tools used by the closed-world bc2cpp gate. `unar` is
+          # Only host tools the mrbbc lowering and the device builds use. `unar` is
           # there for the Nepheshel download (scripts/download/nepheshel.bash).
-          bc2cpp = pkgs.mkShell {
+          mrbbc = pkgs.mkShell {
             packages = with pkgs; [
               ruby_4_0
               gcc
               clang
-              bison
-              gperf
               git
               curl
               python3
@@ -432,20 +425,6 @@
               libuv
               unar
             ];
-          };
-
-          # libclang and its Python bindings, for scripts/native/binding_facts.py
-          # `nix develop .#clang -c ruby scripts/native/binding_split.rb check`.
-          # Kept out of the default shell so nothing else pays for the LLVM
-          # closure. The script also needs 3rd/ and a built mruby include
-          # directory (RGSS_MRUBY_BUILD_DIR, default build/mruby/host).
-          clang = pkgs.mkShell {
-            packages = [
-              pkgs.ruby_4_0
-              (pkgs.python3.withPackages (ps: [ ps.libclang ]))
-            ];
-            LIBCLANG_FILE = "${pkgs.llvmPackages.libclang.lib}/lib/libclang.so";
-            RUBY_YJIT_ENABLE = "1";
           };
 
           # PSP development: everything `psp-cmake`/`cmake --build` needs to
@@ -460,10 +439,7 @@
           # devShells.default above, rather than a fresh mkShell re-listing
           # the host tools: every addition to the package build's
           # environment (cmake/ninja/ruby/autoconf/automake/pre-commit, the
-          # gperf/bison pair mruby's lexer regeneration needs on a nix
-          # machine -- the trap PSP-HANDOFF.md's environment notes describe,
-          # where a stale direnv shell fails mid-regeneration and leaves a
-          # zero-byte lex.def behind) reaches PSP builds without a second
+          # machine) reaches PSP builds without a second
           # copy of the list drifting out of sync. Only what PSP work adds
           # beyond the native baseline lives here.
           #
@@ -492,7 +468,7 @@
 
           # The Android build shell, to the `psp` shell what packages.pspdev is
           # to the PSP toolchain: the base build environment (cmake/ninja/
-          # ruby/gperf/bison, the Unicode mapping tables) plus the SDK+NDK
+          # ruby, the Unicode mapping tables) plus the SDK+NDK
           # composition above and a JDK for Gradle, wired through the
           # environment variables AGP and gradlew actually read -- ANDROID_HOME
           # for the SDK root (AGP finds ndk/<version> and cmake/<version>

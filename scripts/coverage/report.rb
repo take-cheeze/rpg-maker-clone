@@ -57,54 +57,6 @@ SOURCE_GLOBS = ['mruby-*/mrblib/**/*.rb'].freeze
 # the run, the same way the harnesses themselves skip, unless --require-needs is
 # given (CI passes it, so a missing test bed still fails the job).
 CHECKS = [
-  { name: 'bc2cpp-class-arg-types', command: %w[scripts/bc2cpp/class_arg_types_check.rb] },
-  { name: 'ci-check-registry', command: %w[scripts/ci/check_registry_check.rb] },
-  { name: 'bc2cpp-native-api-lists', command: %w[scripts/bc2cpp/native_api_lists_parity_check.rb] },
-  { name: 'bc2cpp-class-hierarchy', command: %w[scripts/bc2cpp/class_hierarchy_check.rb] },
-  { name: 'bc2cpp-conversion-returns', command: %w[scripts/bc2cpp/conversion_returns_check.rb] },
-  { name: 'bc2cpp-param-trace-return', command: %w[scripts/bc2cpp/param_trace_return_check.rb] },
-  { name: 'bc2cpp-param-trace-elements', command: %w[scripts/bc2cpp/param_trace_elements_check.rb] },
-  { name: 'bc2cpp-predicate-returns', command: %w[scripts/bc2cpp/predicate_returns_check.rb] },
-  { name: 'bc2cpp-recv-trace', command: %w[scripts/bc2cpp/recv_trace_check.rb] },
-  { name: 'bc2cpp-trace-types', command: %w[scripts/bc2cpp/trace_types_check.rb] },
-  { name: 'bc2cpp-ir-trace-evidence', command: %w[scripts/bc2cpp/ir_trace_evidence_check.rb] },
-  { name: 'bc2cpp-rbs-suggestion-trace', command: %w[scripts/bc2cpp/rbs_suggestion_trace_check.rb] },
-  { name: 'bc2cpp-core-ruby-query', command: %w[scripts/bc2cpp/core_ruby_query_check.rb] },
-  { name: 'bc2cpp-type-check-run', command: %w[scripts/bc2cpp-rpg/type_check_run_check.rb] },
-  { name: 'bc2cpp-block-yield-types', command: %w[scripts/bc2cpp-rpg/block_yield_types_check.rb] },
-  { name: 'bc2cpp-type-check-provenance', command: %w[scripts/bc2cpp/type_check_provenance_check.rb] },
-  { name: 'bc2cpp-ir-context-results', command: %w[scripts/bc2cpp/ir_context_results_check.rb] },
-  { name: 'bc2cpp-ir-blocks', command: %w[scripts/bc2cpp/ir_blocks_check.rb] },
-  { name: 'bc2cpp-ir-facts', command: %w[scripts/bc2cpp/ir_facts_check.rb] },
-  { name: 'bc2cpp-typed-argc', command: %w[scripts/bc2cpp/typed_argc_check.rb] },
-  { name: 'bc2cpp-name-strings', command: %w[scripts/bc2cpp/name_strings_check.rb] },
-  { name: 'bc2cpp-audit-pins', command: %w[scripts/bc2cpp/audit_pins_check.rb] },
-  { name: 'bc2cpp-typed-immediates', command: %w[scripts/bc2cpp/typed_immediates_check.rb] },
-  { name: 'bc2cpp-ir-binary-operands', command: %w[scripts/bc2cpp/ir_binary_operands_check.rb] },
-  { name: 'bc2cpp-rbs-mixin-contracts', command: %w[scripts/bc2cpp-rpg/rbs_mixin_contracts_check.rb] },
-  { name: 'bc2cpp-self-call-override-contracts', command: %w[scripts/bc2cpp-rpg/self_call_override_contracts_check.rb] },
-  { name: 'bc2cpp-explicit-receiver-override-contracts', command: %w[scripts/bc2cpp/explicit_receiver_override_contracts_check.rb] },
-  { name: 'bc2cpp-module-includer-bound', command: %w[scripts/bc2cpp/module_includer_bound_check.rb] },
-  { name: 'bc2cpp-numeric-roots-reaching', command: %w[scripts/bc2cpp/numeric_roots_reaching_check.rb] },
-  { name: 'bc2cpp-game-variables-receiver', command: %w[scripts/bc2cpp/game_variables_receiver_check.rb] },
-  { name: 'bc2cpp-ir-block-protocols', command: %w[scripts/bc2cpp/ir_block_protocols_check.rb] },
-  { name: 'bc2cpp-ir-arguments', command: %w[scripts/bc2cpp/ir_argument_types_check.rb] },
-  { name: 'bc2cpp-ir-ivars', command: %w[scripts/bc2cpp/ir_ivar_types_check.rb] },
-  { name: 'bc2cpp-ivar-candidates', command: %w[scripts/bc2cpp/ivar_candidates_check.rb] },
-  # Needs MRBC (SKIPs without it, so it adds no lines here until the bc2cpp job sets it).
-  { name: 'bc2cpp-immediate-ivars', command: %w[scripts/bc2cpp/immediate_ivars_check.rb] },
-  # Needs MRBC (SKIPs without it, so it adds no lines here until the bc2cpp job sets it).
-  { name: 'bc2cpp-array-literal-block', command: %w[scripts/bc2cpp/array_literal_block_check.rb] },
-  # Needs MRBC (and a full-core libmruby for its behaviour half); SKIPs without them.
-  { name: 'bc2cpp-send-arg-facts', command: %w[scripts/bc2cpp/send_arg_facts_check.rb] },
-  # Needs MRBC and a full-core libmruby (SKIPs without them, so it adds no lines here until the bc2cpp job sets them).
-  { name: 'bc2cpp-placement-harness', command: %w[scripts/bc2cpp/placement_harness_check.rb] },
-  { name: 'bc2cpp-class-bodies', command: %w[scripts/bc2cpp/class_bodies_check.rb] },
-  { name: 'bc2cpp-const-site-cache', command: %w[scripts/bc2cpp/const_site_cache_check.rb] },
-  { name: 'bc2cpp-ir-soundness-classes', command: %w[scripts/bc2cpp/ir_soundness_classes_check.rb] },
-  # Needs MRBC (SKIPs without it, so it adds no lines here until the bc2cpp job sets it).
-  { name: 'bc2cpp-ir-join-soundness', command: %w[scripts/bc2cpp/ir_join_soundness_check.rb] },
-  { name: 'bc2cpp-dispatch-ir-trace', command: %w[scripts/bc2cpp/dispatch_ir_trace_check.rb] },
   { name: 'lcf-testbed',        command: %w[scripts/lcf/testbed_check.rb] },
   { name: 'lcf-bracket-access', command: %w[scripts/lcf/bracket_access_check.rb] },
   { name: 'rpg2k-command-soak', command: %w[scripts/rpg2k/command_soak.rb],
@@ -136,92 +88,20 @@ CHECKS = [
     needs: :rpg2k_game },
   { name: 'error-report',       command: %w[scripts/error_report_check.rb] },
   { name: 'impossible-as-error', command: %w[scripts/impossible_as_error_check.rb] },
-  # bc2cpp's hand-built-irep half only (no mrbc under the reporter): it reaches
-  # no mrblib line, listed so the CHECKS list keeps mirroring `ruby-checks`.
-  { name: 'bc2cpp-fallback-bodies', command: %w[scripts/bc2cpp-rpg/fallback_bodies_check.rb] },
-  # Its hand-built-irep half (the compiled half needs mrbc, bc2cpp-build in build.yml): no mrblib lines.
-  { name: 'bc2cpp-loop-element-writes', command: %w[scripts/bc2cpp/loop_element_writes_check.rb] },
-  { name: 'bc2cpp-struct-receiver', command: %w[scripts/bc2cpp/struct_receiver_check.rb] },
-  # Its codegen and behaviour halves need mrbc and a full-core libmruby (the bc2cpp-build job); no mrblib lines.
-  { name: 'bc2cpp-skipped-direct-call', command: %w[scripts/bc2cpp/skipped_direct_call_check.rb] },
-  { name: 'bc2cpp-receiver-origin-join', command: %w[scripts/bc2cpp/receiver_origin_join_check.rb] },
-  { name: 'bc2cpp-upvar-walks', command: %w[scripts/bc2cpp/upvar_walks_check.rb] },
-  { name: 'bc2cpp-irep-tree', command: %w[scripts/bc2cpp/irep_tree_check.rb] },
   # CI helpers (compiler launcher, mutant pool, timing wrapper): no mrblib lines, listed to mirror `ruby-checks`.
   { name: 'ci-helpers', command: %w[scripts/ci/helpers_check.rb] },
-  { name: 'ci-dynamic-names-report', command: %w[scripts/ci/dynamic_names_report_check.rb] },
   # The maix-smoke boot-marker matcher's self-test: no mrblib lines, listed to mirror `ruby-checks`.
   { name: 'maix-boot-marker', command: %w[scripts/maix/boot_marker_check.rb] },
   # The serial uploaders' framing, against fake boards on a pty: no mrblib lines, listed to mirror `ruby-checks`.
   { name: 'serial-upload-protocol', command: %w[scripts/serial/upload_protocol_check.rb] },
-  # The generator's scan cache: no mrblib lines, listed to mirror `ruby-checks`.
-  { name: 'bc2cpp-scan-cache', command: %w[scripts/bc2cpp/scan_cache_check.rb] },
-  # The candidate-promotion step (tools/bc2cpp/promote_candidates.rb): no mrblib lines, listed to mirror `ruby-checks`.
-  { name: 'bc2cpp-promote-candidates', command: %w[scripts/bc2cpp/promote_candidates_check.rb] },
-  { name: 'bc2cpp-native-registration', command: %w[scripts/bc2cpp/native_registration_check.rb] },
-  { name: 'bc2cpp-native-results', command: %w[scripts/bc2cpp/native_results_check.rb] },
-  { name: 'bc2cpp-native-arity', command: %w[scripts/bc2cpp/native_arity_check.rb] },
-  { name: 'bc2cpp-native-ast-returns', command: %w[scripts/bc2cpp/native_ast_returns_check.rb] },
-  { name: 'bc2cpp-native-return-classes', command: %w[scripts/bc2cpp/native_return_classes_check.rb] },
-  { name: 'bc2cpp-native-rom-owners', command: %w[scripts/bc2cpp/native_rom_owners_check.rb] },
-  # The generator's Prism parse memo: no mrblib lines, listed to mirror `ruby-checks`.
-  { name: 'bc2cpp-ruby-parse-cache', command: %w[scripts/bc2cpp-rpg/ruby_parse_cache_check.rb] },
-  # No CRuby-side lines of mrblib, but every scripts/**/*_check.rb rides here.
-  { name: 'native-binding-split', command: %w[scripts/native/binding_split_check.rb] },
   { name: 'native-presym-names', command: %w[scripts/native/presym_names_check.rb] },
   { name: 'mrbbc-presym-table', command: %w[scripts/mrbbc/presym_check.rb] },
   # The mruby-rgss mrbtest suite (mruby-rgss/test/test.rb) run under CRuby
   # through the RGSS compatibility layer (scripts/rgss/cruby_compat.rb), so the
   # RGSS mrblib lines its 87 assertions reach count here instead of reading 0%.
   { name: 'rgss-cruby-test',    command: %w[scripts/rgss/cruby_test_check.rb] },
-  # The host-only sections of the bc2cpp soundness checks; the fixture
-  # sections need mrbc and skip here.
-  { name: 'bc2cpp-join-dominance', command: %w[scripts/bc2cpp/join_dominance_check.rb] },
-  { name: 'bc2cpp-declared-return-guard', command: %w[scripts/bc2cpp/declared_return_guard_check.rb] },
-  # The host-only hand-built shapes of the register flow pass.
-  { name: 'bc2cpp-enum-target-flow', command: %w[scripts/bc2cpp/enum_target_flow_check.rb] },
-  { name: 'bc2cpp-def-value-flow', command: %w[scripts/bc2cpp/def_value_flow_check.rb] },
-  { name: 'bc2cpp-register-flow', command: %w[scripts/bc2cpp-rpg/register_flow_check.rb] },
-  # The computed-name send expansion; its generated fixture needs the host mrbc and skips without it.
-  { name: 'bc2cpp-computed-send', command: %w[scripts/bc2cpp/computed_send_check.rb] },
-  { name: 'bc2cpp-core-mixins',  command: %w[scripts/bc2cpp/core_mixins_check.rb] },
-  # LEXICAL_CONST: the fixtures need the host mrbc and skip without MRBC; no mrblib lines.
-  { name: 'bc2cpp-lexical-const', command: %w[scripts/bc2cpp/lexical_const_check.rb] },
-  { name: 'bc2cpp-name-argument-flow', command: %w[scripts/bc2cpp/name_argument_flow_check.rb] },
-  { name: 'bc2cpp-constant-proofs', command: %w[scripts/bc2cpp/constant_proofs_check.rb] },
-  { name: 'bc2cpp-typed-reflection', command: %w[scripts/bc2cpp/typed_reflection_check.rb] },
-  # Reads every schema field through the real LCF reader.
-  { name: 'bc2cpp-lcf-schema-oracle', command: %w[scripts/bc2cpp-rpg/lcf_schema_oracle_check.rb] },
-  # The LCF row model against the real reader and the Array2D#[]= invariant; the compiled
-  # fixtures skip here.
-  { name: 'bc2cpp-lcf-row-flow', command: %w[scripts/bc2cpp-rpg/lcf_row_flow_check.rb] },
-  # NumericFlow on hand-built bytecode; the fixture sections skip here.
-  { name: 'bc2cpp-numeric-operand', command: %w[scripts/bc2cpp/numeric_operand_check.rb] },
-  # The Integer bit-operator result class on hand-built bytecode; no mrblib lines.
-  { name: 'bc2cpp-bitop-results', command: %w[scripts/bc2cpp/bitop_results_check.rb] },
-  # The blockless Enumerable Enumerator result and the reserved bit that names no class (host only).
-  { name: 'bc2cpp-enumerator-result', command: %w[scripts/bc2cpp/enumerator_result_check.rb] },
-  # The Symbol class bit of frozen tables (the model half; the fixture half needs mrbc).
-  { name: 'bc2cpp-symbol-class', command: %w[scripts/bc2cpp/symbol_class_check.rb] },
-  # The Symbol bit of a LOADSYM register and the Symbol class chain (the model half; the fixture half needs mrbc).
-  { name: 'bc2cpp-loadsym-class', command: %w[scripts/bc2cpp/loadsym_class_check.rb] },
-  # The RGSS native result facts against the native sources, and the ClosedWorld questions;
-  # the generated-code section skips here.
-  { name: 'bc2cpp-native-result-facts', command: %w[scripts/bc2cpp-rpg/native_result_facts_check.rb] },
-  # TouchScan's static-helper names and prototypes (pure host Ruby).
-  { name: 'bc2cpp-touch-scan-native-helper', command: %w[scripts/bc2cpp/touch_scan_native_helper_check.rb] },
-  # The owner map's exact-class arms and their kill switch; the generated-code section skips without MRBC.
-  { name: 'bc2cpp-native-owner-map', command: %w[scripts/bc2cpp-rpg/native_owner_map_check.rb] },
-  # The AREF transfer and the tuple shape on hand-built bytecode; the fixture sections skip here.
-  { name: 'bc2cpp-tuple-return', command: %w[scripts/bc2cpp/tuple_return_check.rb] },
-  # The class-object resolver on hand-built bytecode; the fixture section skips here.
-  { name: 'bc2cpp-class-object-args', command: %w[scripts/bc2cpp/class_object_args_check.rb] },
-  # The frozen-table slot class on hand-built bytecode; the compiled section needs mrbc and skips here.
-  { name: 'bc2cpp-frozen-slot', command: %w[scripts/bc2cpp/frozen_slot_check.rb] },
   # The rpg2k_game predicate: the committed maix-hello fixture must not count as a test bed.
   { name: 'coverage-test-bed', command: %w[scripts/coverage/test_bed_check.rb] },
-  { name: 'optcarrot-class-body-hoist', command: %w[scripts/optcarrot/class_body_hoist_check.rb] },
-  { name: 'optcarrot-cruby-runs', command: %w[scripts/optcarrot/cruby_runs_check.rb] }
 ].freeze
 
 # `needs:` predicates. A downloaded RPG2000/2003 game is the only prerequisite

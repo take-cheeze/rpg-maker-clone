@@ -234,7 +234,6 @@
           - "scripts/*render*"
           - "scripts/rpg2k/render_check.rb"
           - "scripts/*frame_check*"
-          - "scripts/bc2cpp/optional_block_frame_check.rb"
           - "scripts/mz/frame_check.rb"
 
 "component:audio":
@@ -261,8 +260,6 @@
 "component:runtime-mruby":
   - changed-files:
       - any-glob-to-any-file:
-          - "build_config.rb"
-          - "build_config.rb.lock"
           - "**/mrbgem.rake"
 
 "component:runtime-js":

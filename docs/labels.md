@@ -36,8 +36,8 @@ Some choices worth knowing:
 - **`type:parity` is the repo's own axis**: the behaviour is implemented, it
   just does not match RPG_RT / the corescript yet. The wine comparison
   harnesses (`scripts/compare-*-wine.bash`) produce these.
-- **`component:runtime-mruby` is the mruby VM and its gems** (`build_config.rb`,
-  `mrbgem.rake`, mruby/CRuby divergence). Ruby code that implements a *game*
+- **`component:runtime-mruby` is the gem layout of the mruby-style runtime** (`mrbgem.rake`,
+  mruby/CRuby divergence). Ruby code that implements a *game*
   belongs to whatever it implements — `component:events`, `component:scenes`, …
 - **`component:runtime-js` is the QuickJS host** for MV/MZ: the bindings,
   canvas and WebGL under `mruby-mvjs/src`. The corescript-facing Ruby

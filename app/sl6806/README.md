@@ -16,12 +16,11 @@ scripts/sl6806/upload.bash --restore sl6806-flash.bin            # puts the MP3 
 ## Building and running
 
 ```sh
-nix develop .#bc2cpp -c scripts/sl6806/build.bash build-sl6806 GAME_DIR   # libmruby, then the firmware and game image
+nix develop .#mrbbc -c scripts/sl6806/build.bash build-sl6806 GAME_DIR   # libmruby, then the firmware and game image
 scripts/sl6806/upload.bash build-sl6806/app                               # player in USB bootloader mode
 ```
 
-`SL6806_MRBBC=1` builds the engine library with nfcxx's mrbbc instead (the Wio Terminal's mrbbc world,
-`scripts/wio/mrbbc_mruby.bash`), without the mruby VM; its code takes about 1.9 MB of the flash instead of 1.4 MB.
+The engine library is nfcxx's mrbbc running the Wio Terminal's world (`scripts/wio/mrbbc_mruby.bash`).
 
 `upload.bash` writes the code and the game image to the flash (skipped when the flash already holds them; otherwise
 erased, written and read back) and starts the RAM payload that enters it. A flash write sometimes fails part-way and
@@ -51,7 +50,7 @@ and the flash goes back to the boot ROM's mode), quit the monitor, and run `uplo
 
 With a FAT16/FAT32 card holding a game folder's contents in `/rpg2k` (`/rpg2k/RPG_RT.ldb`, `/rpg2k/Title/...`), the
 game comes from the card; without one, from the flash image below. Japanese file names work. Copy the build's
-`wio/mrbgems/mruby-rgss/gothic.bin` to `/rpg2k/gothic.bin` for kanji, or keep it in the flash image. Saves go to
+`mrbbc/gen_rgss/gothic.bin` to `/rpg2k/gothic.bin` for kanji, or keep it in the flash image. Saves go to
 `/rpg2k/SaveNN.lsd`; a power cut while saving keeps the old save or the new one. Without the pack below, pictures are
 decoded into the heap (about 650 KiB).
 

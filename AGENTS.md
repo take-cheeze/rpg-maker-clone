@@ -60,45 +60,29 @@ directly. Before opening one:
   push. Only ask when a conflict is genuinely ambiguous — both sides changed the
   same logic and picking one silently drops behavior.
 
-## bc2cpp lives in nfcxx
+## The runtime lives in nfcxx
 
-bc2cpp's code is in [take-cheeze/nfcxx](https://github.com/take-cheeze/nfcxx) under `bc2cpp/`, checked out here as the
-`3rd/nfcxx` submodule. `tools/bc2cpp`, `scripts/bc2cpp`, `tools/optcarrot_probe`, `scripts/optcarrot` and
-`host-libs/mruby-bc2cpp-{runner,sources}` are symlinks into it, so every path and command keeps working.
+Every engine runs on `mrbbc`, the Ruby-to-C compiler and runtime in [take-cheeze/nfcxx](https://github.com/take-cheeze/nfcxx),
+checked out here as the `3rd/nfcxx` submodule. There is no mruby VM in this repository.
 
-- **Changing bc2cpp is an nfcxx PR**, followed by a PR here that bumps `3rd/nfcxx` (and moves any ceiling it changes),
-  the same flow as the mruby fork.
-- A commit here that edits files through those symlinks changes nothing in this repository. It only dirties the
+- **Changing mrbbc or its tools is an nfcxx PR**, followed by a PR here that bumps `3rd/nfcxx`.
+- A commit here that edits files under `3rd/nfcxx` changes nothing in this repository. It only dirties the
   submodule.
-- bc2cpp finds this repository as the program it compiles by itself (`tools/bc2cpp/world_root.rb`). See nfcxx's
-  `docs/notes/bc2cpp-migration.md`.
-- `scripts/checkout-submodules.bash` leaves nfcxx's own submodules (its EDG front end) out.
+- `scripts/checkout-submodules.bash` leaves nfcxx's own submodules (its EDG front end) out, but keeps the ones the
+  mrbbc build needs (QBE, Onigmo).
 
 ## Code Style & Patterns
 
 - Codes are formatted by precommit. Please run it after code edit finishes
 - Most dependencies are managed by nix flake. See flake.nix for detail
 
-### mruby stdlib methods live in core `*-ext` mrbgems — depend on them
+### mruby stdlib methods come from the mrbbc runtime — use them
 
-mruby's base classes are deliberately minimal; many methods you expect from
-CRuby live in separate **core mrbgems** (`mruby-array-ext` for `Array#-` /
-`#difference` / `#compact` / …, `mruby-numeric-ext` for `Integer#zero?`,
-`mruby-hash-ext`, `mruby-string-ext`, `mruby-enum-ext`, …). If your Ruby uses
-such a method, **do not hand-roll a workaround** (e.g. `reject`/`==` instead of
-`-`/`zero?`) — use the real method and make sure the providing core gem is
-present:
-
-- **Declare it in the gem that uses it.** Add `add_dependency '<gem>'` to that
-  gem's `mrbgem.rake` (see `mruby-mvjs/mrbgem.rake` depending on
-  `mruby-array-ext`). This is what makes the method available in the gem's own
-  **test** build — the per-gem `rake test` binary only pulls the gem plus its
-  declared dependencies, so a method that works in the full game build can still
-  be "undefined method" in CI's `mruby_test` if the dependency is not declared.
-  This exact gap produced `undefined method '-' for Array` for MZ.
-- If the whole game needs it too, it also belongs in the shared list in
-  `build_config.rb` (`rpg_maker_gems`) — but the gem-level `add_dependency` is
-  the part that keeps the tests honest, so prefer to always add it there.
+The Ruby here runs on nfcxx's mrbbc runtime, which implements the methods of mruby's core classes and core gems
+(`Array#-`, `Integer#zero?`, ...) as builtins. If your Ruby uses such a method, **do not hand-roll a workaround**
+(e.g. `reject`/`==` instead of `-`/`zero?`) — use the real method. A method the runtime lacks shows up as an
+`undefined method` in the gem tests (`mruby-test` job, `scripts/mrbbc/gem_test.rb`): add it to the runtime in an nfcxx
+PR instead of avoiding it here.
 
 ### `mrb_int` is 32-bit on the cross targets — keep bignums out of C conversions
 
@@ -116,10 +100,8 @@ v &= 0xffff_ffff
 v >= 0x8000_0000 ? v - 0x1_0000_0000 : v
 ```
 
-CI runs a 32-bit-`mrb_int` and a no-bigint libmruby only for the width-sensitive
-bc2cpp checks (`bc2cpp-width`, `docs/ci.md`); a codec or any other
-Ruby is not run on one, so these bugs still pass the rest of CI and only show
-up in the deployed page. When you touch a codec, reason about the 32-bit case
+CI does not run a codec on a 32-bit `mrb_int` runtime except in the browser build's headless-Chrome smokes (`wasm`
+job, `docs/ci.md`), so these bugs can pass the rest of CI and only show up in the deployed page. When you touch a codec, reason about the 32-bit case
 by hand.
 
 A second, easier-to-miss trap in the same area: **spell a >32-bit constant as
@@ -142,9 +124,9 @@ per-call literal (the "computed once, at load time" win only needs the
 constant hoisted out of the hot method, not the value itself computed via
 an expression).
 
-### Keep the bc2cpp-compiled Ruby statically visible
+### Keep the mrbbc-compiled Ruby statically visible
 
-`mruby-rpg2k`, `mruby-lcf` and `mruby-rgss` mrblib is compiled by bc2cpp as a
+`mruby-rpg2k`, `mruby-lcf` and `mruby-rgss` mrblib is compiled by mrbbc as a
 closed world. Avoid `method_missing`, `send` with a computed name,
 `const_get`, ivar reflection, `define_method`/`alias`, `eval` and `rescue`
 modifiers there: `scripts/rpg2k/closed_world_lint.rb` fails on new ones (see
@@ -167,9 +149,6 @@ in place with `# rpg2k-lint:allow Cop/Name -- reason`.
 - Comments inside generated-code templates (heredocs emitted into C++) are
   output, not source comments — do not change them without updating the
   checks that read them.
-- A comment-only change to `tools/bc2cpp/*.rb` can be proven code-neutral with
-  `ruby scripts/bc2cpp/comment_only_check.rb [BASE_REF [HEAD_REF]]`, which
-  compares the Prism ASTs with comments and locations stripped.
 
 ## Error Handling
 

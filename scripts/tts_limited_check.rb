@@ -31,14 +31,9 @@ require 'open3'
 require 'ripper'
 require 'rbconfig'
 require 'tmpdir'
-# bc2cpp's closed-world core gems read the generated mruby-*-compiled/ trees (tools/bc2cpp/compiled_gem_sources.rb).
-require_relative '../tools/bc2cpp/compiled_gem_sources'
-CompiledGemSources.write!(File.expand_path('..', __dir__), File.expand_path('..', __dir__))
 
 ROOT = File.expand_path('..', __dir__)
 require_relative '../tools/rgss_tts_config'
-require_relative '../tools/bc2cpp_tree'
-require File.join(BC2CPP_TREE, 'tools/bc2cpp/compiled_gems')
 
 $failures = 0
 def check(name, ok, detail = nil)
@@ -151,25 +146,6 @@ check 'tts.cxx is the one that registers RGSS::Tts', tts_cxx.include?('mrb_defin
 
 # -- 4. the bc2cpp world agrees with each build -------------------------------------
 
-def tail_names(srcs) = srcs.map { |s| s.sub(%r{\A.*/(?=mruby-)}, '') }
-
-BUILDS.each do |b|
-  host = b == 'host'
-  world = tail_names(closed_world_mrblib_srcs(ROOT, tts: RgssTtsConfig.backend_possible?(b)))
-  check "closed world #{b}: map_tts.rb #{host ? 'in' : 'out'}", world.include?('mruby-rpg2k/mrblib/scene/map_tts.rb') == host
-  check "closed world #{b}: map_tts_off.rb #{host ? 'out' : 'in'}", world.include?('mruby-rpg2k/mrblib_limited/map_tts_off.rb') == !host
-  natives = bc2cpp_rgss_native_srcs(ROOT, b).map { |s| File.basename(s) }
-  check "native sources #{b}: tts.cxx #{host ? 'in' : 'out'}", natives.include?('tts.cxx') == host
-  outside_native, = bc2cpp_closed_world_outside_srcs(b, { 'mruby-rgss' => File.join(ROOT, 'mruby-rgss') }, ROOT)
-  check "outside sources #{b}: tts.cxx #{host ? 'in' : 'out'}", outside_native.any? { |p| p.end_with?('/mruby-rgss/src/tts.cxx') } == host
-end
-canonical = tail_names(closed_world_mrblib_srcs(ROOT))
-check 'canonical (wio) world has no map_tts.rb', !canonical.include?('mruby-rpg2k/mrblib/scene/map_tts.rb')
-check 'the stand-in sorts after map.rb in the world',
-      canonical.index('mruby-rpg2k/mrblib_limited/map_tts_off.rb') > canonical.index('mruby-rpg2k/mrblib/scene/map.rb')
-check 'prerequisites name both files', (tail_names(bc2cpp_closed_world_prerequisites(ROOT)) &
-  %w[mruby-rpg2k/mrblib/scene/map_tts.rb mruby-rpg2k/mrblib_limited/map_tts_off.rb]).size == 2
-
 # -- 5. speak_message ---------------------------------------------------------------
 
 map_rb = File.read(File.join(ROOT, 'mruby-rpg2k/mrblib/scene/map.rb'), encoding: 'UTF-8')
@@ -232,7 +208,7 @@ check 'desktop speak_message really speaks', speak_run(sources: [tts_src], lines
 
 if ARGV.include?('--bc2cpp')
   mrbc = ENV.fetch('MRBC') { abort 'MRBC=path/to/mrbc is required for --bc2cpp' }
-  require File.join(BC2CPP_TREE, 'tools/bc2cpp/nomethod_reviewed_probe')
+  require File.join(ROOT, '3rd/nfcxx/bc2cpp/tools/bc2cpp/nomethod_reviewed_probe')
   out, err, status = NomethodReviewedProbe.run('mruby-rpg2k-compiled', ROOT, mrbc)
   check 'bc2cpp (wio closed world, mruby-rpg2k-compiled) runs', status.success?, err[-500..]
   check 'bc2cpp output never names Tts', !out.match?(/Tts|tts_(available|speak|stop)/), out.lines.grep(/Tts|tts_/).first(3).join
