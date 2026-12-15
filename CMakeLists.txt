@@ -91,10 +91,11 @@ if(EMSCRIPTEN)
   # mruby is built with MRB_USE_CXX_EXCEPTION and throws real C++ exceptions for
   # its internal control flow, so exception support must be enabled across the
   # whole binary; otherwise the first throw aborts in the catch machinery.
-  if(RPGMAKER_MRBBC)
+  if(RPGMAKER_MRBBC AND NOT "${RPGMAKER_MRBBC_FIBERS}" STREQUAL "asyncify")
     # mrbbc's fibers switch stacks with JSPI, which cannot suspend through the
     # JS frames Emscripten's JS-based exceptions and longjmp put on the stack:
-    # wasm's own exception handling has none (and smaller code).
+    # wasm's own exception handling has none (and smaller code). Asyncify (the
+    # other switch) does not support wasm's, so that build keeps the JS ones.
     add_compile_options("-fwasm-exceptions" "-sSUPPORT_LONGJMP=wasm")
     add_link_options("-fwasm-exceptions" "-sSUPPORT_LONGJMP=wasm")
   else()
@@ -698,7 +699,7 @@ if(EMSCRIPTEN)
     # KEEPALIVE entry points kept in the JS exports past dead-code elimination:
     # rpg_start_game (start a project unzipped into /game at runtime) and
     # rgss_wasm_key (the on-screen keypad's key bridge).
-    "-sEXPORTED_FUNCTIONS=['_main','_rpg_start_game','_rgss_wasm_key','_malloc','_free']"
+    "-sEXPORTED_FUNCTIONS=['_main','_rpg_start_game','_rgss_wasm_key','_malloc','_free'${MRBBC_WASM_EXPORTS}]"
     "-sEXPORTED_RUNTIME_METHODS=['ccall','cwrap','FS']"
     # Pulls in Emscripten's IndexedDB-backed filesystem so src/shell.html can
     # mount FS.filesystems.IDBFS and call FS.syncfs -- persisting save data

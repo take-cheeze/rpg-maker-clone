@@ -1612,8 +1612,8 @@ jobs:
             wasm-build/timidity*.data
 
   # The browser build on mrbbc (emcmake cmake -DRPGMAKER_MRBBC=ON): the closed world's engines lowered and compiled with
-  # emcc, no mruby VM. Built and checked against Cloudflare's per-file limit only; the deployed page is still the `wasm`
-  # job's, as RPG Maker XP / VX are not in this build.
+  # emcc, no mruby VM, with its Asyncify fallback in asyncify/. Built and checked against Cloudflare's per-file limit only;
+  # the deployed page is still the `wasm` job's, as RPG Maker XP / VX are not in this build.
   wasm-mrbbc:
     if: ${{ github.event_name != 'issue_comment' && needs.changes.outputs.code == 'true' }}
     needs: changes
@@ -1659,12 +1659,24 @@ jobs:
             bundle exec emcmake cmake -S . -B wasm-mrbbc -GNinja -DRPGMAKER_MRBBC=ON -DWASM_MIDI_PATCHES=OFF
           env EM_CACHE="$HOME/.emscripten_cache" bundle exec cmake --build wasm-mrbbc
 
+      # The page's second build, for a browser without JSPI: fibers switched with Asyncify, served from asyncify/
+      - name: Build the Asyncify fallback
+        run: |
+          env EM_CACHE="$HOME/.emscripten_cache" CMAKE_C_COMPILER_LAUNCHER= CMAKE_CXX_COMPILER_LAUNCHER= \
+            bundle exec emcmake cmake -S . -B wasm-mrbbc-asyncify -GNinja -DRPGMAKER_MRBBC=ON -DWASM_MIDI_PATCHES=OFF \
+            -DRPGMAKER_MRBBC_FIBERS=asyncify
+          env EM_CACHE="$HOME/.emscripten_cache" bundle exec cmake --build wasm-mrbbc-asyncify
+          mkdir -p wasm-mrbbc/asyncify
+          cp wasm-mrbbc-asyncify/index.js wasm-mrbbc-asyncify/index.wasm wasm-mrbbc/asyncify/
+          if [ -f wasm-mrbbc-asyncify/index.data ]; then cp wasm-mrbbc-asyncify/index.data wasm-mrbbc/asyncify/; fi
+
       - name: Check no published file exceeds Cloudflare's 25 MiB limit
         run: |
           limit=$((25 * 1024 * 1024))
           status=0
           for f in wasm-mrbbc/index.html wasm-mrbbc/index.js wasm-mrbbc/index.wasm wasm-mrbbc/index.wasm.map \
-                   wasm-mrbbc/index.data; do
+                   wasm-mrbbc/index.data wasm-mrbbc/asyncify/index.js wasm-mrbbc/asyncify/index.wasm \
+                   wasm-mrbbc/asyncify/index.data; do
             [ -f "$f" ] || continue
             size="$(stat -c%s "$f")"
             printf '%-34s %6.1f MiB\n' "${f#wasm-mrbbc/}" "$(echo "$size" | awk '{print $1/1048576}')"

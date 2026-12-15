@@ -802,6 +802,10 @@ void main_loop() {
 // keeps the module alive after main() returns, so these globals stay valid
 // until the tab is closed.
 std::shared_ptr<mrb_state> em_mrb;
+#ifdef RPGMAKER_MRBBC
+// rpg_frame's answer: the game exited or raised (main_loop_)
+bool em_frames_stopped = false;
+#endif
 void (*em_set_resolution)(int32_t, int32_t) = nullptr;
 mrb_value em_args;
 #endif
@@ -1125,7 +1129,7 @@ static bool pending_exit(mrb_state* M, int* status) {
 // virtual filesystem. Returns 0 on success, 1 when no recognisable game is
 // present or its construction raised a Ruby exception. Safe to call only once:
 // once a game is running the browser owns the frame loop.
-extern "C" EMSCRIPTEN_KEEPALIVE int rpg_start_game(void) {
+static int rpg_start_game_impl(void) {
   mrb_state* M = em_mrb.get();
   if (M == nullptr)
     return 1;
@@ -1273,6 +1277,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE int rpg_start_game(void) {
   static mrb_value frame_game;
   frame_state = M;
   frame_game = game_obj;
+  em_frames_stopped = false;
   main_loop_ = []() {
     MrbbcCallError run_error{};
     mrb_value run_value = mrb_nil_value();
@@ -1290,7 +1295,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE int rpg_start_game(void) {
     else
       LOG(ERROR) << "mrbbc: " << run_error.message << " (" << run_error.kind
                  << ")";
-    emscripten_cancel_main_loop();
+    em_frames_stopped = true;
   };
 #else
   main_loop_ = [M, game_obj]() {
@@ -1325,9 +1330,39 @@ extern "C" EMSCRIPTEN_KEEPALIVE int rpg_start_game(void) {
   // setTimeout yields back to the browser between calls, which is what keeps
   // the single JS thread free to service the Web Audio callback and avoid
   // audio glitches/delay.
+#ifdef RPGMAKER_MRBBC
+  // The page runs the frames (src/mrbbc_page.js): each through a promising
+  // export, so a fiber the frame resumes can suspend (mrbrt_jspi.js).
+  EM_ASM({ Module['rpgStartFrames'](); });
+#else
   emscripten_set_main_loop(main_loop, 60, 0);
+#endif
   return 0;
 }
+
+// The status of the last start, also an export of its own: an Asyncify
+// build's fiber switch leaves the call that started it with no value.
+static int em_start_status = 1;
+extern "C" EMSCRIPTEN_KEEPALIVE int rpg_start_game(void) {
+  em_start_status = rpg_start_game_impl();
+  return em_start_status;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE int rpg_start_status(void) {
+  return em_start_status;
+}
+
+#ifdef RPGMAKER_MRBBC
+// One frame for the page's loop, and whether the game has stopped since. The
+// answers are exports of their own: an Asyncify build's switch unwinds the
+// call that started it, which then returns no value to the page.
+extern "C" EMSCRIPTEN_KEEPALIVE void rpg_frame(void) {
+  if (!em_frames_stopped)
+    main_loop();
+}
+extern "C" EMSCRIPTEN_KEEPALIVE int rpg_frame_stopped(void) {
+  return em_frames_stopped ? 1 : 0;
+}
+#endif
 #endif
 
 // The value RGSS_SCRIPT_HOST asks for. The script host is on by default, so the
@@ -2095,7 +2130,12 @@ int main(int argc, char** argv) {
   em_args = args;
   mrb_gc_register(M, em_args);
   if (detect_game_kind(game_dir_path) != GameKind::kUnknown) {
+#ifdef RPGMAKER_MRBBC
+    // through the page, as a promising call (src/mrbbc_page.js)
+    EM_ASM({ setTimeout(() = > Module['rpgStartGame']()); });
+#else
     rpg_start_game();
+#endif
   } else {
     LOG(INFO) << "No project baked in; waiting for the page to load one "
                  "into /game.";

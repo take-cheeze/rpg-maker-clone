@@ -13,9 +13,20 @@ file(MAKE_DIRECTORY "${MRBBC_DESKTOP_DIR}/work/gen")
 find_program(RUBY_EXECUTABLE ruby REQUIRED)
 set(MRBBC_TARGET_ENV "")
 if(EMSCRIPTEN)
+  # The fibers' switch: JSPI (the page's own), or Asyncify for the page's second
+  # build, which a browser without JSPI loads (src/shell.html).
+  set(RPGMAKER_MRBBC_FIBERS
+      "jspi"
+      CACHE STRING "The browser build's fiber switch: jspi or asyncify")
+  set_property(CACHE RPGMAKER_MRBBC_FIBERS PROPERTY STRINGS jspi asyncify)
+  if(NOT RPGMAKER_MRBBC_FIBERS MATCHES "^(jspi|asyncify)$")
+    message(FATAL_ERROR "RPGMAKER_MRBBC_FIBERS is jspi or asyncify, not "
+                        "'${RPGMAKER_MRBBC_FIBERS}'")
+  endif()
   set(MRBBC_TARGET_ENV
       "RPGMAKER_MRBBC_TARGET=emscripten" "CC=${CMAKE_C_COMPILER}"
-      "CXX=${CMAKE_CXX_COMPILER}" "AR=${CMAKE_AR}")
+      "CXX=${CMAKE_CXX_COMPILER}" "AR=${CMAKE_AR}"
+      "RPGMAKER_MRBBC_FIBERS=${RPGMAKER_MRBBC_FIBERS}")
 endif()
 # mruby-mvjs's Effekseer renderer, when the top level built Effekseer
 set(MRBBC_MVJS_EFFEKSEER 0)
@@ -73,6 +84,28 @@ if(EMSCRIPTEN)
   # precise roots: wasm keeps locals off the stack a conservative scan reads
   target_compile_definitions(
     mruby INTERFACE MRBBC_VALUE=4 MRBBC_GC_CONSERVATIVE=0 RPGMAKER_MRBBC=1)
+  # The fibers switch with JSPI (the runtime's mrbrt_jspi.js), and the page runs
+  # the game's start and frames as promising exports (src/mrbbc_page.js); or
+  # with Asyncify, whose instrumented exports run them through.
+  set(MRBBC_WASM_EXPORTS
+      ",'_rpg_frame','_rpg_frame_stopped','_rpg_start_status'")
+  if(RPGMAKER_MRBBC_FIBERS STREQUAL "asyncify")
+    # Emscripten's own unwinds (a sleep) save every frame's locals too, and a
+    # game's are deep: its buffer as large as a fiber's (mrbrt.c)
+    target_link_options(mruby INTERFACE "-sASYNCIFY"
+                        "-sASYNCIFY_STACK_SIZE=1048576")
+  else()
+    target_link_options(
+      mruby INTERFACE "--js-library=${MRBBC_RUNTIME_DIR}/mrbrt_jspi.js"
+      "--pre-js=${MRBBC_RUNTIME_DIR}/mrbrt_jspi_pre.js")
+    string(
+      APPEND
+      MRBBC_WASM_EXPORTS
+      ",'_mrbbc_jspi_fiber_start','_mrbbc_jspi_fiber_limits','_mrbbc_jspi_root_rest','__emscripten_stack_restore'"
+    )
+  endif()
+  target_link_options(mruby INTERFACE
+                      "--pre-js=${CMAKE_CURRENT_SOURCE_DIR}/src/mrbbc_page.js")
 else()
   # nfcast-rb finds the runtime's functions with dlsym: the archive is linked
   # whole, and its symbols exported

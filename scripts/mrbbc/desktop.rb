@@ -182,12 +182,18 @@ defines = %w[-DLCF_ROM_SCHEMA=1 -DRPGMAKER_MRBBC=1 -DRPG2K_SEALED_HOST=1 -DMRUBY
 # wasm keeps a C function's locals off the stack a conservative scan reads, so the browser's collector has the precise roots
 # (the lowered frames, and the arena for the natives' objects: mruby_compat's nfcx_ruby_enter)
 defines += if WASM
-             %w[-DMRBBC_VALUE=4 -DMRBBC_GC_CONSERVATIVE=0 -DMRBBC_HOST_IO=1]
+             # the fibers' switch: JSPI, or Asyncify for the browsers without it (RPGMAKER_MRBBC_FIBERS=asyncify)
+             %W[-DMRBBC_VALUE=4 -DMRBBC_GC_CONSERVATIVE=0 -DMRBBC_HOST_IO=1
+                -DMRBBC_FIBER_#{ENV['RPGMAKER_MRBBC_FIBERS'] == 'asyncify' ? 'ASYNCIFY' : 'JSPI'}=1]
            else
              %w[-DMRBBC_VALUE=8 -DMRBBC_GC_CONSERVATIVE=1 -DMRBBC_LIBUV=1]
            end
-# the page's settings (CMakeLists.txt's EMSCRIPTEN branch): SDL's ports, and wasm's exceptions and longjmp
-defines += %w[-fwasm-exceptions -sSUPPORT_LONGJMP=wasm -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sSDL2_MIXER_FORMATS=ogg,mid] if WASM
+# the page's settings (CMakeLists.txt's EMSCRIPTEN branch): SDL's ports, and wasm's exceptions and longjmp (JS's under
+# Asyncify, which does not support wasm's)
+if WASM
+  defines += ENV['RPGMAKER_MRBBC_FIBERS'] == 'asyncify' ? %w[-fexceptions] : %w[-fwasm-exceptions -sSUPPORT_LONGJMP=wasm]
+  defines += %w[-sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sSDL2_MIXER_FORMATS=ogg,mid]
+end
 includes = [gen, COMPAT, RT, File.join(ROOT, 'mruby-rgss/src'), File.join(ROOT, 'mruby-lcf/src'),
             File.join(ROOT, 'mruby-rpg2k/src'), File.join(ROOT, '3rd/mruby-marshal/include'), File.join(ROOT, '3rd/uni-algo/include'),
             File.join(ROOT, '3rd/stb'), File.join(ROOT, 'include')].map { |d| "-I#{d}" }
