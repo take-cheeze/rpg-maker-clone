@@ -18,7 +18,7 @@
 #   # rpg2k-lint:allow Cop/Name -- reason
 # comment; the reason is required.
 
-require_relative '../../tools/bc2cpp_tree'
+BC2CPP_TREE = File.expand_path('../../3rd/nfcxx/bc2cpp', __dir__) unless defined?(BC2CPP_TREE)
 require File.join(BC2CPP_TREE, 'tools/bc2cpp/ruby_parse_cache')
 require 'set'
 
