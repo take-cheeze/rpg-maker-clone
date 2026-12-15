@@ -2268,6 +2268,16 @@ assert("Ren'Py platform booleans and renpy.version for the options screen") do
   assert_equal [false, false, false, true, false, false, [8, 3, 7]], pair
 end
 
+assert("Ren'Py achievement module: has reports no unlocks and sync is a no-op") do
+  st = {}
+  Renpy::Python.run([[0, "def ach():"],
+                     [4, "achievement.sync()"],
+                     [4, "return achievement.has('ksre.unlock')"]], st)
+  ok, ret = Renpy::PyLib.screen_call(st["ach"], [], st, "ach")
+  assert_true ok
+  assert_equal false, ret
+end
+
 assert "Renpy::PyLib Action, BarValue and Displayable subclasses" do
   st = {}
   Renpy::Python.run([[0, "class Pick(Action):"], [4, "def __init__(self, v):"], [8, "self.v = v"],

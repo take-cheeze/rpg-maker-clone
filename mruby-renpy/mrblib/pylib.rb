@@ -73,7 +73,7 @@ module Renpy
                os.path.splitext os.path.exists os.path.isfile os.path.isdir os.path.normpath os.getenv
                Composite Transform renpy.seen_label
                time.time time.monotonic renpy.Render renpy.render renpy.version renpy.list_files renpy.redraw renpy.timeout
-               renpy.restart_interaction renpy.register_statement renpy.IgnoreEvent ui.adjustment Solid].freeze
+               renpy.restart_interaction renpy.register_statement renpy.IgnoreEvent ui.adjustment Solid achievement.has achievement.sync].freeze
 
     # Version tuple games gate features on; the headless SDK bed is the 8.3 series.
     RENPY_VERSION = [8, 3, 7].freeze
@@ -1001,6 +1001,12 @@ module Renpy
       when "renpy.list_files"
         Expr.want_args(name, args, 0, 1)
         list_game_files
+      when "achievement.has"
+        Expr.want_args(name, args, 1, 1)
+        false
+      when "achievement.sync"
+        Expr.want_args(name, args, 0, 0)
+        nil
       when "Transform"
         Expr.want_args(name, args, 1, 1)
         raise UnsupportedCall, "Transform supports image alpha only" unless args[0].is_a?(String) &&
