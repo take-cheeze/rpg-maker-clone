@@ -412,10 +412,10 @@ if(NOT EMSCRIPTEN
   set(EFFEKSEER_LIBS Effekseer EffekseerRendererCommon EffekseerRendererGL)
 endif()
 
-if(EMSCRIPTEN OR ANDROID)
+if(ANDROID)
   message(
     FATAL_ERROR
-      "Emscripten and Android builds are not yet migrated to mrbbc (3rd/nfcxx); 3rd/mruby has been removed."
+      "Android build is not yet migrated to mrbbc (3rd/nfcxx); 3rd/mruby has been removed."
   )
 endif()
 
