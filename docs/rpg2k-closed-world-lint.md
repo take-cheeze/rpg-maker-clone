@@ -1,7 +1,7 @@
 # RPG2k closed-world lint
 
-bc2cpp compiles the Ruby in `mruby-rpg2k`, `mruby-lcf` and `mruby-rgss` as a
-closed world. A compiled call can skip dynamic dispatch only when every method
+bc2cpp and mrbbc compile the Ruby in `mruby-rpg2k`, `mruby-lcf`, `mruby-rgss`
+and `mruby-mvjs` as a closed world. A compiled call can skip dynamic dispatch only when every method
 it might reach is visible to that analysis, so these constructs are linted:
 
 | Cop | Flags |
@@ -13,7 +13,7 @@ it might reach is visible to that analysis, so these constructs are linted:
 | `Dynamic/MethodDefinition` | `define_method`, `alias`/`alias_method`, `undef`, `remove_method` |
 | `Dynamic/GlobalVariableReassignment` | A global variable written at multiple sites, or in a repeatable context (method, block or loop) |
 | `Dynamic/ConstantReassignment` | A constant written at more than one site (a reopened body counts), in a block or loop, under a condition or a rescue, or by `||=`/`&&=`/`op=` |
-| `Dynamic/Eval` | `eval`, `instance_eval`/`class_eval`, `*_exec`, `binding`, `method(...)` |
+| `Dynamic/Eval` | `eval` (not `Const.eval`, a class's own method), `instance_eval`/`class_eval`, `*_exec`, `binding`, `method(...)` |
 | `Dynamic/Extend` | `obj.extend` on anything but `self` |
 | `Dynamic/RescueModifier` | `expr rescue value` |
 

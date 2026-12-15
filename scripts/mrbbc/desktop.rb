@@ -1,8 +1,8 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
-# The desktop's libmruby on nfcxx's mrbbc runtime instead of the mruby VM (CMake's RPGMAKER_MRBBC): the RPG2000/2003
-# closed world lowered by mrbbc_lower and emitted as C, the runtime and its mruby C API layer (mruby_compat), and the
+# The desktop's libmruby on nfcxx's mrbbc runtime instead of the mruby VM (CMake's RPGMAKER_MRBBC): the RPG2000/2003 and
+# MV/MZ closed world lowered by mrbbc_lower and emitted as C, the runtime and its mruby C API layer (mruby_compat), and the
 # native gems. src/*.cxx compiles against mruby_compat's headers and links this archive.
 #
 #   ruby scripts/mrbbc/desktop.rb BUILD_DIR
@@ -62,8 +62,13 @@ else
   # for the builds without one, would make that name a program method and take the call off the builtin path.
   srcs = [enum_rb] + external + closed_world_mrblib_srcs(ROOT, core_gems: nil)
                                 .reject { |path| path.end_with?('/mruby-rpg2k/mrblib/weakref.rb') }
+  # RPG Maker MV/MZ: the game's JavaScript runs in QuickJS (mruby-mvjs/src); only the Ruby host joins the world
+  srcs += Dir["#{ROOT}/mruby-mvjs/mrblib/*.rb"].sort
+  # RPG Maker U2U shares the world: it draws through mruby-rgss and has no natives. Its mrbgem.rake's rbfiles order.
+  srcs += %w[json data runtime].map { |f| "#{ROOT}/mruby-rpgu2u/mrblib/#{f}.rb" }
 end
 native_dirs = %w[3rd/mruby-stringio 3rd/mruby-marshal mruby-lcf mruby-rpg2k]
+native_dirs << 'mruby-mvjs' unless XP
 native_srcs = native_dirs.flat_map { |dir| Dir["#{ROOT}/#{dir}/src/**/*.{c,cc,cpp,cxx}"] }
 native_srcs.concat(bc2cpp_rgss_native_srcs(ROOT, ListsWorld.name)).sort!
 # the desktop's own: the terminal displays stay (src/main.cxx offers them), the TTS is the real one (src/voicevox_tts.cxx
@@ -127,8 +132,18 @@ defines = %w[-DMRBBC_VALUE=8 -DMRBBC_GC_CONSERVATIVE=1 -DMRBBC_LIBUV=1 -DLCF_ROM
 includes = [gen, COMPAT, RT, File.join(ROOT, 'mruby-rgss/src'), File.join(ROOT, 'mruby-lcf/src'),
             File.join(ROOT, 'mruby-rpg2k/src'), File.join(ROOT, '3rd/mruby-marshal/include'), File.join(ROOT, '3rd/uni-algo/include'),
             File.join(ROOT, '3rd/stb'), File.join(ROOT, 'include')].map { |d| "-I#{d}" }
-# src/main.cxx's gem entry points (the mruby build generates them): the shared gems, then RPG2k's natives and the world's
-# top level, which defines every class and method
+unless XP
+  includes << "-I#{File.join(ROOT, '3rd/quickjs')}"
+  # RPGMAKER_MVJS_EFFEKSEER=1: CMake built Effekseer (EFFEKSEER_LIBS), so mvefk.cxx compiles the renderer against it
+  # (as mruby-mvjs/mrbgem.rake's GLES3 branch)
+  if ENV['RPGMAKER_MVJS_EFFEKSEER'] == '1'
+    efk = File.join(ROOT, '3rd/effekseer/Dev/Cpp')
+    includes += %w[Effekseer EffekseerRendererCommon EffekseerRendererGL].map { |d| "-I#{File.join(efk, d)}" }
+    defines += %w[-D__EFFEKSEER_RENDERER_GLES3__ -DMVJS_EFFEKSEER_BUILD_ENABLED]
+  end
+end
+# src/main.cxx's gem entry points (the mruby build generates them): the shared gems, then the engine's natives (RPG2k's or
+# MV/MZ's) and the world's top level, which defines every class and method
 init = File.join(gen, 'mrbbc_desktop_init.c')
 File.write(init, <<~C)
   #include "mruby.h"
@@ -144,17 +159,29 @@ File.write(init, <<~C)
     mrb_mruby_lcf_gem_init(M);
     mrb_mruby_rgss_gem_init(M);
   }
-  void rpg_maker_init_rpg2k_gem(mrb_state *M) {
+  void mrb_mruby_mvjs_gem_init(mrb_state *M);
+  static void run_world(void) {
+    static int done;
     MV ret = mrb_nil_value();
-    mrb_mruby_rpg2k_gem_init(M);
+    if (done) return;
+    done = 1;
     mrb_irep_0(&ret);
   }
+  void rpg_maker_init_rpg2k_gem(mrb_state *M) {
+    mrb_mruby_rpg2k_gem_init(M);
+    run_world();
+  }
+  void rpg_maker_init_mvjs_gem(mrb_state *M) {
+    mrb_mruby_mvjs_gem_init(M);
+    run_world();
+  }
+  void rpg_maker_init_rpgu2u_gem(mrb_state *M) { rpg_maker_init_rpg2k_gem(M); }
 C
 if XP
   File.write(init, File.read(init)
     .sub('void mrb_mruby_rpg2k_gem_init(mrb_state *M);', 'void mrb_mruby_rpgxp_engine_adopt(mrb_state *M);')
     .sub('void mrb_irep_0(MV *ret);', '')
-    .sub(/void rpg_maker_init_rpg2k_gem.*\z/m, <<~C))
+    .sub(/void mrb_mruby_mvjs_gem_init.*\z/m, <<~C))
       void rpg_maker_init_rpg2k_gem(mrb_state *M) { (void)M; }
       void rpg_maker_init_rpgxp_gem(mrb_state *M) { mrb_mruby_rpgxp_engine_adopt(M); }
     C
