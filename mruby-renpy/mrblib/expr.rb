@@ -64,7 +64,7 @@ module Renpy
     RESERVED = %w[and or not in is if else for lambda yield].freeze
     # Builtins a bare name reaches as a value (`key=len`, `isinstance(x, int)`).
     BUILTIN_VALUES = %w[len str bool int float abs min max round range list enumerate sum any all sorted
-                        reversed zip isinstance set dict tuple map filter hasattr getattr setattr divmod
+                        reversed zip isinstance set frozenset dict tuple map filter hasattr getattr setattr divmod _
                         chr ord hex oct bin repr type issubclass iter next hash pow callable].freeze
     CALL_BUILTINS = (BUILTIN_VALUES + %w[super object.__init__ renpy.random.randint random.randint renpy.random.choice
                                          random.choice renpy.random.random random.random renpy.input
@@ -1127,7 +1127,10 @@ module Renpy
       when "list", "tuple"
         want_args(name, args, 0, 1)
         args.empty? ? [] : iter_values(args[0]).to_a.dup
-      when "set"
+      when "_"
+        # Gettext identity in the default language: no translation runs.
+        return args[0]
+      when "set", "frozenset"
         want_args(name, args, 0, 1)
         args.empty? ? PySet.new : uniq(iter_values(args[0]))
       when "dict"
