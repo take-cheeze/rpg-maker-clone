@@ -57,7 +57,7 @@ if [ "${RECURSIVE:-}" = 1 ]; then
         # bc2cpp/3rd/* (the RBS and Prism forks of the bc2cpp runner) are kept; see the non-recursive pass below.
         # 3rd/mruby-onig-regexp holds the Onigmo tarball the mrbbc runtime links (cmake/mrbbc-desktop.cmake).
         case "$(git -C 3rd/nfcxx config --file .gitmodules "submodule.${name}.path")" in
-          bc2cpp/3rd/* | 3rd/mruby-onig-regexp | 3rd/naraku) continue ;;
+          bc2cpp/3rd/* | 3rd/mruby-onig-regexp | 3rd/naraku | 3rd/qbe) continue ;;
         esac
         git -C 3rd/nfcxx config "submodule.${name}.update" none
       done
@@ -69,5 +69,5 @@ git submodule update --init --depth 1 "${recursive[@]}" -- "${init[@]}"
 
 # The bc2cpp runner builds its RBS and Prism gems from bc2cpp/3rd in nfcxx, so a non-recursive checkout still needs them.
 if [ -e 3rd/nfcxx/.git ]; then
-  git -C 3rd/nfcxx submodule update --init --depth 1 -- bc2cpp/3rd/prism bc2cpp/3rd/rbs 3rd/naraku
+  git -C 3rd/nfcxx submodule update --init --depth 1 -- bc2cpp/3rd/prism bc2cpp/3rd/rbs 3rd/naraku 3rd/qbe
 fi

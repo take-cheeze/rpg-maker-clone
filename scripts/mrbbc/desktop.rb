@@ -297,7 +297,26 @@ end
 onig = File.join(work, 'onig')
 FileUtils.rm_rf(onig)
 FileUtils.mkdir_p(onig)
-run!(ENV.fetch('AR', 'ar'), 'x', onig_lib, chdir: onig)
+# libnaraku.a has duplicate member basenames (e.g. encoding.o), so `ar x` would overwrite them.
+data = File.binread(onig_lib)
+abort "bad archive: #{onig_lib}" unless data.start_with?("!<arch>\n")
+pos = 8
+idx = 0
+while pos < data.bytesize
+  hdr = data.byteslice(pos, 60)
+  pos += 60
+  name = hdr.byteslice(0, 16).strip
+  size = hdr.byteslice(48, 10).to_i
+  body = data.byteslice(pos, size)
+  pos += size + (size & 1)
+  next if ['/', '//', '/SYM64/'].include?(name)
+
+  if name.start_with?('#1/')
+    ext = name[3..].to_i
+    body = body.byteslice(ext..)
+  end
+  File.binwrite(File.join(onig, format('naraku_%04d.o', idx += 1)), body)
+end
 lib = File.join(out, 'libmruby.a')
 FileUtils.rm_f(lib)
 run!(ENV.fetch('AR', 'ar'), 'rcs', lib, *objects, *Dir[File.join(onig, '*.o')])
