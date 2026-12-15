@@ -107,7 +107,8 @@ ruby "$nfcxx/scripts/pathb-c-emit.rb" "$work/world.ir" > "$work/world.c"
 # 4. The runtime this world needs: only the builtins it calls (mrbbc-used-builtins.rb), newlib's libm, and Onigmo only
 # when the world names Regexp, URI or grapheme_clusters (as scripts/wio/mrbbc_mruby.bash).
 ruby "$nfcxx/scripts/mrbbc-used-builtins.rb" "$work/world.ir" "$rt" > "$work/mrbbc_used.h"
-RT_FLAGS=(-DMRBBC_HOST_IO=1 -DMRBBC_SEPARATE_GEMS=1 -DMRBBC_CRMATH=0 -include "$work/mrbbc_used.h")
+# mruby's strings and ENV, as the VM build's (scripts/mrbbc/desktop.rb)
+RT_FLAGS=(-DMRBBC_ENC_MRUBY=1 -DMRBBC_ENV_WRITABLE=1 -DMRBBC_HOST_IO=1 -DMRBBC_SEPARATE_GEMS=1 -DMRBBC_CRMATH=0 -include "$work/mrbbc_used.h")
 rm -rf "$work/onig_objs"
 mkdir -p "$work/onig_objs"
 if grep -qE '\(string "(Regexp|URI|grapheme_clusters)\\000"\)' "$work/world.ir"; then

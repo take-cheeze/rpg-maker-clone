@@ -150,7 +150,8 @@ hot = %w[gfx_own.cxx lib.cxx psp.cxx].map { |f| File.join(ROOT, 'mruby-rgss/src'
 cxx_srcs.each { |src| add.call(cxx, '-std=gnu++17', src, ['-w', *(hot.include?(src) ? ['-O2'] : []), *includes]) }
 (gem_srcs.select { |p| p.end_with?('.c') } + [init]).each { |src| add.call(cc, '-std=gnu11', src, ['-w', *includes]) }
 # The runtime's file system is newlib's POSIX layer (pspsdk's libcglue); Regexp is Onigmo's only if the world names it.
-rt_flags = ["-I#{RT}", '-DMRBBC_HOST_IO=1', '-DMRBBC_LIBUV=1']
+# mruby's strings and ENV, as the VM build's (scripts/mrbbc/desktop.rb).
+rt_flags = ["-I#{RT}", '-DMRBBC_HOST_IO=1', '-DMRBBC_LIBUV=1', '-DMRBBC_ENC_MRUBY=1', '-DMRBBC_ENV_WRITABLE=1']
 onig_objs = []
 if ir.match?(/\(string "(Regexp|URI|grapheme_clusters)\\000"\)/)
   onig_dir = File.join(work, 'onigmo')
