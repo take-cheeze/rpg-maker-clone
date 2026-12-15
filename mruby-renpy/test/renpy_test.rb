@@ -2259,6 +2259,15 @@ assert("Renpy dynamic callback returns a layered image and redraw delay") do
   assert_equal [2, 3, "icon.png", 255], [x, y, child.data[:image], child.data[:alpha]]
 end
 
+assert("Ren'Py platform booleans and renpy.version for the options screen") do
+  st = {}
+  Renpy::Python.run([[0, "def menu_info():"],
+                     [4, "return (renpy.android, renpy.ios, renpy.emscripten, renpy.linux, renpy.windows, renpy.macintosh, renpy.version(True))"]], st)
+  ok, pair = Renpy::PyLib.screen_call(st["menu_info"], [], st, "menu_info")
+  assert_true ok
+  assert_equal [false, false, false, true, false, false, [8, 3, 7]], pair
+end
+
 assert "Renpy::PyLib Action, BarValue and Displayable subclasses" do
   st = {}
   Renpy::Python.run([[0, "class Pick(Action):"], [4, "def __init__(self, v):"], [8, "self.v = v"],

@@ -72,8 +72,11 @@ module Renpy
                datetime.datetime.today os.path.join os.path.basename os.path.dirname os.path.split
                os.path.splitext os.path.exists os.path.isfile os.path.isdir os.path.normpath os.getenv
                Composite Transform renpy.seen_label
-               time.time time.monotonic renpy.Render renpy.render renpy.redraw renpy.timeout
+               time.time time.monotonic renpy.Render renpy.render renpy.version renpy.redraw renpy.timeout
                renpy.restart_interaction renpy.register_statement renpy.IgnoreEvent ui.adjustment Solid].freeze
+
+    # Version tuple games gate features on; the headless SDK bed is the 8.3 series.
+    RENPY_VERSION = [8, 3, 7].freeze
 
     @project = nil
     @hook = nil
@@ -105,6 +108,28 @@ module Renpy
 
     # ---- names: modules' constants and Ren'Py's base classes
 
+    # renpy.android/ios/emscripten/windows/macintosh/linux host booleans.
+    # mruby has no Ruby-level target string; unknown hosts use the desktop profile.
+    def self.platform_flags(p)
+      s = p.to_s.downcase
+      k = :linux
+      if s.include?("emscripten") || s.include?("wasm")
+        k = :emscripten
+      elsif s.include?("android")
+        k = :android
+      elsif s.include?("ios") || s.include?("iphone") || s.include?("ipad")
+        k = :ios
+      elsif s.include?("mingw") || s.include?("mswin") || s.include?("windows")
+        k = :windows
+      elsif s.include?("darwin") || s.include?("mac")
+        k = :macintosh
+      end
+      { "android" => k == :android, "ios" => k == :ios, "emscripten" => k == :emscripten,
+        "windows" => k == :windows, "macintosh" => k == :macintosh, "linux" => k == :linux }.freeze
+    end
+
+    HOST_PLATFORM = platform_flags(Object.const_defined?(:RUBY_PLATFORM) ? RUBY_PLATFORM : "linux").freeze
+
     # [found, value] of a name nothing else defines.
     def self.lookup(name, store)
       return [true, base_class(name)] if BASES.key?(name)
@@ -124,6 +149,9 @@ module Renpy
       when "datetime"
         return [true, PyFunc.new(rest, [], {}, [], name)] if %w[date datetime timedelta].include?(rest)
       when "renpy", "config"
+        if mod == "renpy" && HOST_PLATFORM.key?(rest)
+          return [true, HOST_PLATFORM[rest]]
+        end
         key = mod == "config" ? rest : (rest.start_with?("config.") ? rest[7..] : nil)
         unless key.nil?
           return [true, game_dir] if key == "gamedir" && !@project.nil?
@@ -936,6 +964,9 @@ module Renpy
         return false if @project.nil?
         @seen_labels ||= Renpy.load_seen(@project.dir)
         @seen_labels.key?(@project.labels[args[0]])
+      when "renpy.version"
+        Expr.want_args(name, args, 0, 1)
+        args[0] ? RENPY_VERSION : RENPY_VERSION.join(".")
       when "Transform"
         Expr.want_args(name, args, 1, 1)
         raise UnsupportedCall, "Transform supports image alpha only" unless args[0].is_a?(String) &&

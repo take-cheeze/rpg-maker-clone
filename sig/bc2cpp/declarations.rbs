@@ -1372,6 +1372,7 @@ module Renpy::PyLib
   def self.os_call: (untyped, untyped) -> untyped
   def self.pad2: (untyped) -> untyped
   def self.pattern_method: (untyped, untyped, untyped, untyped, untyped) -> untyped
+  def self.platform_flags: (untyped) -> untyped
   def self.re_call: (untyped, untyped, untyped, untyped) -> untyped
   def self.re_expand: (untyped, untyped, untyped) -> untyped
   def self.re_match: (untyped, untyped) -> untyped
