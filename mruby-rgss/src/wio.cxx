@@ -18,12 +18,12 @@ namespace {
 // pins in the Seeed board package).
 TFT_eSPI g_tft;
 
-// The draw strip: ten rows of RGB565 across the 320-wide panel, 6.4 KB (a full
+// The draw strip: five rows of RGB565 across the 320-wide panel, 3.2 KB (a full
 // 320x240x2 framebuffer would take 150 KB of the 192 KB SRAM). One is enough:
 // a flush returns only once the transfer is done, so a second strip could never
 // be drawn into while the first one is pushed.
 constexpr int32_t kPanelWidth = 320;
-constexpr int32_t kBufRows = 10;
+constexpr int32_t kBufRows = 5;
 uint16_t g_buf[kPanelWidth * kBufRows];
 
 // The least time between two draws (30 frames a second).
