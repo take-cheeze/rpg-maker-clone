@@ -107,7 +107,7 @@ ar = ENV.fetch('PSP_AR', 'psp-ar')
 pspsdk = run!('psp-config', '--pspsdk-path').strip
 # -G0: pspsdk's libraries use no gp-relative small data (app/psp/CMakeLists.txt). STBI_NO_STDIO: mruby-rgss decodes from
 # memory only (build_config.rb's psp block).
-flags = %W[-G0 -Os -DPSP_BUILD -DSTBI_NO_STDIO -DMRBBC_VALUE=4 -DMRBBC_GC_CONSERVATIVE=1 -DRPGMAKER_MRBBC=1
+flags = %W[-G0 -Os -DPSP_BUILD -DSTBI_NO_STDIO -DMRBBC_VALUE=4 -DMRBBC_GC_CONSERVATIVE=1 -DMRBBC_COMPAT_INT32=1 -DRPGMAKER_MRBBC=1
            -DLCF_ROM_SCHEMA=1 -DRPG2K_SEALED_HOST=1 -DMRUBY_RELEASE_MAJOR=4 -DMRUBY_RELEASE_MINOR=0
            -I#{pspsdk}/include]
 includes = [gen, COMPAT, RT, File.join(ROOT, 'mruby-rgss/src'), File.join(ROOT, 'mruby-lcf/src'),
@@ -145,7 +145,9 @@ add = lambda do |compiler, std, src, extra = []|
 end
 cxx_srcs = gem_srcs.reject { |p| p.end_with?('.c') } +
            [File.join(COMPAT, 'mruby_c.cpp'), File.join(gen, 'cp932.cc'), File.join(gen, 'shinonome.cxx'), schema_rom]
-cxx_srcs.each { |src| add.call(cxx, '-std=gnu++17', src, ['-w', *includes]) }
+# The drawing is a frame's other hot path: -O2, as the VM build compiles every gem (mruby's -O3), for 150 KB.
+hot = %w[gfx_own.cxx lib.cxx psp.cxx].map { |f| File.join(ROOT, 'mruby-rgss/src', f) }
+cxx_srcs.each { |src| add.call(cxx, '-std=gnu++17', src, ['-w', *(hot.include?(src) ? ['-O2'] : []), *includes]) }
 (gem_srcs.select { |p| p.end_with?('.c') } + [init]).each { |src| add.call(cc, '-std=gnu11', src, ['-w', *includes]) }
 # The runtime's file system is newlib's POSIX layer (pspsdk's libcglue); Regexp is Onigmo's only if the world names it.
 rt_flags = ["-I#{RT}", '-DMRBBC_HOST_IO=1', '-DMRBBC_LIBUV=1']
@@ -163,8 +165,11 @@ if ir.match?(/\(string "(Regexp|URI|grapheme_clusters)\\000"\)/)
 else
   rt_flags << '-DMRBBC_NO_REGEXP=1'
 end
-# The runtime's dispatch is the hot path: -O2 takes a fifth off a map frame for 250 KB.
-add.call(cc, '-std=gnu99', File.join(RT, 'mrbrt.c'), ['-w', '-O2', *rt_flags])
+# The runtime's dispatch is the hot path: -O2 takes a fifth off a map frame for 250 KB. A map frame reads more constants and
+# methods than the small-target lookup caches hold (about 200 KB of tables here), and the shared send sites take a table of
+# inline caches.
+add.call(cc, '-std=gnu99', File.join(RT, 'mrbrt.c'),
+         ['-w', '-O2', '-DMRBBC_LOOKUP_CACHE=4096', '-DMRBBC_CONST_CACHE=4096', '-DMRBBC_SEND_CACHE=1024', *rt_flags])
 add.call(cc, '-std=gnu99', File.join(RT, 'mrbrt_posix.c'), ['-w', "-I#{RT}"])
 add.call(cc, '-std=gnu99', File.join(work, 'world.c'), ['-w', "-I#{RT}"])
 failures = []

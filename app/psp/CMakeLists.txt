@@ -166,7 +166,8 @@ if(RPG2K_PSP_MRBBC)
     mruby INTERFACE "${MRBBC_PSP_DIR}/gen" "${MRBBC_RUNTIME_DIR}/mruby_compat"
                     "${MRBBC_RUNTIME_DIR}")
   target_compile_definitions(
-    mruby INTERFACE MRBBC_VALUE=4 MRBBC_GC_CONSERVATIVE=1 RPGMAKER_MRBBC=1)
+    mruby INTERFACE MRBBC_VALUE=4 MRBBC_GC_CONSERVATIVE=1 MRBBC_COMPAT_INT32=1
+                    RPGMAKER_MRBBC=1)
   add_dependencies(mruby mruby_build)
 else()
   # Build libmruby.a for the psp target via mruby's own rake-based build system

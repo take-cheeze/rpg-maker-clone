@@ -96,9 +96,9 @@ cmake --build build-psp          # -> build-psp/EBOOT.PBP
 
 The EBOOT links nfcxx's mrbbc runtime with the RPG2000/2003 world compiled
 to C (`scripts/psp/mrbbc_mruby.rb`; it needs Ruby >= 3.4 and a host C++
-compiler). It runs RPG2000/2003 projects only: an XP or VX project reports
-`RPG2K_PSP_GAME_START RPGXP unsupported`. `-DRPG2K_PSP_MRBBC=OFF` builds the
-mruby VM instead, which runs all three.
+compiler). The PSP runs RPG2000/2003 projects only: an XP or VX project
+reports `RPG2K_PSP_GAME_START RPGXP unsupported`. Until the mruby VM is
+removed, `-DRPG2K_PSP_MRBBC=OFF` builds it instead, which runs all three.
 
 Run `EBOOT.PBP` under an emulator such as
 [PPSSPP](https://www.ppsspp.org/), or copy it, together with an RPG Maker
