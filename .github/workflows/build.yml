@@ -2135,6 +2135,7 @@ jobs:
           ./scripts/download/lunatic-core.bash
           ./scripts/download/mv-corescript.bash
           ./scripts/download/mz-corescript.bash
+          ./scripts/download/wolfrpg-sample.bash
 
       - name: Build
         run: |
@@ -2334,6 +2335,11 @@ jobs:
         env:
           ENGINE: ./build-mrbbc/rpg_maker_clone
         run: ./scripts/rpgu2u/boot_check.bash 125
+
+      - name: WOLF RPG Editor boot check
+        env:
+          ENGINE: ./build-mrbbc/rpg_maker_clone
+        run: ./scripts/wolf/boot_check.bash 126
 
       - name: Build the XP engine
         run: |
