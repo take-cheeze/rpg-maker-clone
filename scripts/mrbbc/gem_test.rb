@@ -12,8 +12,9 @@
 #   ruby scripts/mrbbc/gem_test.rb DESKTOP_DIR OUT_DIR [--lib LIB]... [--xp-tools DIR] [GEM...]
 #
 # DESKTOP_DIR is desktop.rb's BUILD_DIR. LIB: a library the natives call (QuickJS, uni-algo, GLES), linked after the
-# archive. DIR: desktop.rb's RPGMAKER_XP_TOOLS (DESKTOP_DIR/xp-tools by default). GEM defaults to every gem below. A test the runtime cannot pass yet is listed in
-# scripts/mrbbc/test/known_failures.txt: the run fails on any other failure, and on a listed test that passes.
+# archive. DIR: desktop.rb's RPGMAKER_XP_TOOLS (DESKTOP_DIR/xp-tools by default). GEM defaults to every gem below. A
+# test the runtime cannot pass yet is listed in scripts/mrbbc/test/known_failures.txt: the run fails on any other
+# failure, and on a listed test that passes.
 
 require 'etc'
 require 'fileutils'
@@ -84,8 +85,8 @@ File.write(stop_iteration, File.read(File.join(ROOT, 'scripts/mrbbc/mrblib/10err
 prelude = [File.join(desk_work, 'enum.rb')] + Dir["#{ROOT}/3rd/mruby-stringio/mrblib/**/*.rb"].sort + [stop_iteration]
 lower = File.join(desk_work, 'mrbbc_lower')
 mrbc = ENV.fetch('MRBC', File.join(NFCXX, 'bc2cpp/tools/mrbc_rb/bin/mrbc_rb'))
-defines = %w[-DMRBBC_VALUE=8 -DMRBBC_GC_CONSERVATIVE=1 -DMRBBC_LIBUV=1 -DLCF_ROM_SCHEMA=1 -DRPGMAKER_MRBBC=1
-             -DRPG2K_SEALED_HOST=1 -DMRUBY_RELEASE_MAJOR=4 -DMRUBY_RELEASE_MINOR=0]
+defines = %w[-DMRBBC_VALUE=8 -DMRBBC_GC_CONSERVATIVE=1 -DMRBBC_LIBUV=1 -DMRBBC_ENC_MRUBY=1 -DMRBBC_ENV_WRITABLE=1
+             -DLCF_ROM_SCHEMA=1 -DRPGMAKER_MRBBC=1 -DRPG2K_SEALED_HOST=1 -DMRUBY_RELEASE_MAJOR=4 -DMRUBY_RELEASE_MINOR=0]
 includes = [File.join(desk_work, 'gen'), COMPAT, RT] +
            %w[mruby-rgss/src mruby-lcf/src mruby-rpg2k/src include 3rd/stb].map { |d| File.join(ROOT, d) }
 includes = includes.map { |d| "-I#{d}" }
@@ -139,6 +140,8 @@ build = lambda do |gem|
   # native_py_test.rb tests nfcast-py, which the desktop leaves out (native_py_off.rb); it calls methods only a build
   # with it defines, which a closed world cannot lower
   tests = Dir[File.join(ROOT, gem, 'test/*.rb')].sort.reject { |p| p.end_with?('/mruby-renpy/test/native_py_test.rb') }
+  # MRBBC_GEM_TESTS=FILE:FILE runs those files in the gem's world instead (to try one test)
+  tests = ENV['MRBBC_GEM_TESTS'].split(':').map { |p| File.expand_path(p) } unless ENV.fetch('MRBBC_GEM_TESTS', '').empty?
   test_natives = Dir[File.join(ROOT, gem, 'test/*.{c,cxx}')].sort
   report = "mt_report(#{gem.inspect})\n"
   exe = File.join(dir, 'test')

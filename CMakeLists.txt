@@ -890,6 +890,10 @@ if(NOT EMSCRIPTEN AND NOT ANDROID)
     foreach(lib IN LISTS EFFEKSEER_LIBS)
       list(APPEND mrbbc_gem_test_libs --lib $<TARGET_FILE:${lib}>)
     endforeach()
+    # what mruby_test needs built, without the app (CI's mruby-test-mrbbc job)
+    add_custom_target(mrbbc_gem_test_deps)
+    add_dependencies(mrbbc_gem_test_deps mruby_build qjs uni-algo
+                     ${EFFEKSEER_LIBS})
     add_test(
       NAME mruby_test
       COMMAND
