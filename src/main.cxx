@@ -997,8 +997,8 @@ constexpr char kMrbbcOneEngine[] =
     "this build (RPGMAKER_MRBBC_XP) runs RPG Maker XP games only";
 #else
 constexpr char kMrbbcOneEngine[] =
-    "this build (RPGMAKER_MRBBC) runs RPG Maker 2000/2003, MV/MZ and U2U "
-    "games only";
+    "this build (RPGMAKER_MRBBC) runs RPG Maker 2000/2003, MV/MZ, U2U and WOLF "
+    "RPG Editor games only";
 #endif
 #endif
 mrb_value protect_body_shared(mrb_state* M, void*) {
@@ -1030,7 +1030,7 @@ mrb_value protect_body_rpgvx(mrb_state* M, void*) {
   return mrb_nil_value();
 }
 mrb_value protect_body_wolf(mrb_state* M, void*) {
-#ifdef RPGMAKER_MRBBC
+#ifdef RPGMAKER_MRBBC_XP
   mrb_raise(M, mrb_class_get(M, "NotImplementedError"), kMrbbcOneEngine);
 #else
   rpg_maker_init_wolf_gem(M);
