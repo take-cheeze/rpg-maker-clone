@@ -136,10 +136,10 @@ unless ENV.key?('BC2CPP_MRBBC_LOWER')
 end
 [[work, closed_srcs, closed_natives, []], [xp_work, xp_srcs, xp_natives, ['--module=0,0']]].map do |dir, srcs, natives, mode|
   Thread.new do
-    program = File.join(dir, 'world.rb')
-    File.write(program, srcs.map { |p| File.read(p).chomp + "\n" }.join)
-    run!(mrbc, '-o', File.join(dir, 'world.mrb'), program)
-    ir = run!(lower, '--value=8', '--pointer=8', *mode, *natives.map { |n| "--native-method=#{n}" },
+    # the sources as one program (mrbc compiles several files as their concatenation), with their debug information: the
+    # lowering keeps each frame's file and line (--source-positions; caller, and RGSS::ErrorReport's script location)
+    run!(mrbc, '-g', '-o', File.join(dir, 'world.mrb'), *srcs)
+    ir = run!(lower, '--value=8', '--pointer=8', '--source-positions', *mode, *natives.map { |n| "--native-method=#{n}" },
               File.join(dir, 'world.mrb'))
     File.write(File.join(dir, 'world.ir'), ir)
     File.write(File.join(dir, 'world.c'),
@@ -153,9 +153,10 @@ run!({ 'cp932_table' => File.join(ROOT, 'data/unicode-mappings/bestfit932.txt') 
 run!({ 'jis0208_table' => File.join(ROOT, 'data/unicode-mappings/JIS0208.TXT') }, RbConfig.ruby,
      File.join(ROOT, 'mruby-rgss/gen_shinonome_data.rb'), chdir: gen)
 onig_inc, onig_lib = run!('bash', File.join(RT, 'onigmo.sh')).lines.map(&:strip)
-# MRBBC_ENC_MRUBY and MRBBC_ENV_WRITABLE: mruby's strings (no encoding errors, no transcoding) and ENV, as the VM's
+# MRBBC_ENC_MRUBY and MRBBC_ENV_WRITABLE: mruby's strings (no encoding errors, no transcoding) and ENV, as the VM's;
+# MRBBC_SOURCE_POSITIONS: the frame records the worlds' --source-positions lowering fills (every unit agrees on their size)
 defines = %w[-DMRBBC_VALUE=8 -DMRBBC_GC_CONSERVATIVE=1 -DMRBBC_LIBUV=1 -DMRBBC_ENC_MRUBY=1 -DMRBBC_ENV_WRITABLE=1
-             -DLCF_ROM_SCHEMA=1 -DRPGMAKER_MRBBC=1 -DRPG2K_SEALED_HOST=1 -DMRUBY_RELEASE_MAJOR=4 -DMRUBY_RELEASE_MINOR=0]
+             -DMRBBC_SOURCE_POSITIONS=1 -DLCF_ROM_SCHEMA=1 -DRPGMAKER_MRBBC=1 -DRPG2K_SEALED_HOST=1 -DMRUBY_RELEASE_MAJOR=4 -DMRUBY_RELEASE_MINOR=0]
 includes = [gen, COMPAT, RT, File.join(ROOT, 'mruby-rgss/src'), File.join(ROOT, 'mruby-lcf/src'),
             File.join(ROOT, 'mruby-rpg2k/src'), File.join(ROOT, '3rd/mruby-marshal/include'), File.join(ROOT, '3rd/uni-algo/include'),
             File.join(ROOT, '3rd/stb'), File.join(ROOT, 'include')].map { |d| "-I#{d}" }

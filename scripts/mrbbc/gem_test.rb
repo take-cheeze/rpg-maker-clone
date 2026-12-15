@@ -86,7 +86,7 @@ prelude = [File.join(desk_work, 'enum.rb')] + Dir["#{ROOT}/3rd/mruby-stringio/mr
 lower = File.join(desk_work, 'mrbbc_lower')
 mrbc = ENV.fetch('MRBC', File.join(NFCXX, 'bc2cpp/tools/mrbc_rb/bin/mrbc_rb'))
 defines = %w[-DMRBBC_VALUE=8 -DMRBBC_GC_CONSERVATIVE=1 -DMRBBC_LIBUV=1 -DMRBBC_ENC_MRUBY=1 -DMRBBC_ENV_WRITABLE=1
-             -DLCF_ROM_SCHEMA=1 -DRPGMAKER_MRBBC=1 -DRPG2K_SEALED_HOST=1 -DMRUBY_RELEASE_MAJOR=4 -DMRUBY_RELEASE_MINOR=0]
+             -DMRBBC_SOURCE_POSITIONS=1 -DLCF_ROM_SCHEMA=1 -DRPGMAKER_MRBBC=1 -DRPG2K_SEALED_HOST=1 -DMRUBY_RELEASE_MAJOR=4 -DMRUBY_RELEASE_MINOR=0]
 includes = [File.join(desk_work, 'gen'), COMPAT, RT] +
            %w[mruby-rgss/src mruby-lcf/src mruby-rpg2k/src include 3rd/stb].map { |d| File.join(ROOT, d) }
 includes = includes.map { |d| "-I#{d}" }
@@ -166,8 +166,10 @@ build = lambda do |gem|
     next [exe, *sections]
   end
   program = File.join(dir, 'test.rb')
-  srcs = prelude + WORLDS.fetch(gem) + [File.join(__dir__, 'test/assert.rb')] + tests
-  text = srcs.map { |p| File.read(p).chomp + "\n" }.join + report
+  report_rb = File.join(dir, 'report.rb')
+  File.write(report_rb, report) unless File.exist?(report_rb) && File.read(report_rb) == report
+  srcs = prelude + WORLDS.fetch(gem) + [File.join(__dir__, 'test/assert.rb')] + tests + [report_rb]
+  text = srcs.map { |p| "#{p}\n#{File.read(p)}" }.join
   inputs = srcs + test_natives + [main_src, archive, lower, __FILE__]
   next [exe] if File.exist?(exe) && File.exist?(program) && File.read(program) == text &&
                 inputs.all? { |p| File.mtime(p) <= File.mtime(exe) }
@@ -175,8 +177,9 @@ build = lambda do |gem|
   File.write(program, text)
   natives = File.read(File.join(desk_work, 'natives.txt')).split("\n") +
             test_natives.flat_map { |p| File.read(p).scan(native_name).flatten }
-  run!(mrbc, '-o', File.join(dir, 'test.mrb'), program)
-  ir = run!(lower, '--value=8', '--pointer=8', *natives.uniq.map { |n| "--native-method=#{n}" },
+  # the files as one program, with their positions (as desktop.rb's world)
+  run!(mrbc, '-g', '-o', File.join(dir, 'test.mrb'), *srcs)
+  ir = run!(lower, '--value=8', '--pointer=8', '--source-positions', *natives.uniq.map { |n| "--native-method=#{n}" },
             File.join(dir, 'test.mrb'))
   File.write(File.join(dir, 'test.ir'), ir)
   world_c = File.join(dir, 'world.c')

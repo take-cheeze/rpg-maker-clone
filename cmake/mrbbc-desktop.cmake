@@ -67,8 +67,11 @@ target_link_options(mruby INTERFACE -rdynamic)
 target_include_directories(
   mruby INTERFACE "${MRBBC_DESKTOP_DIR}/work/gen"
                   "${MRBBC_RUNTIME_DIR}/mruby_compat" "${MRBBC_RUNTIME_DIR}")
+# MRBBC_SOURCE_POSITIONS: the runtime's frame records are those of a world
+# lowered with source positions (scripts/mrbbc/desktop.rb)
 target_compile_definitions(
-  mruby INTERFACE MRBBC_VALUE=8 MRBBC_GC_CONSERVATIVE=1 RPGMAKER_MRBBC=1)
+  mruby INTERFACE MRBBC_VALUE=8 MRBBC_GC_CONSERVATIVE=1 RPGMAKER_MRBBC=1
+                  MRBBC_SOURCE_POSITIONS=1)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(MRBBC_UV REQUIRED IMPORTED_TARGET libuv)
 target_link_libraries(mruby INTERFACE PkgConfig::MRBBC_UV)

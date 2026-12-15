@@ -1,4 +1,2 @@
 # The gem tests that fail on mrbbc, for a gap of nfcxx's runtime, mruby_compat or nfcast-rb, one per line:
 # GEM<TAB>assert name. scripts/mrbbc/gem_test.rb fails on any other failure and on a listed test that passes.
-# a native reads no Ruby call stack (mruby's ci) for the logging script's file:line
-mruby-rgss	RGSS::ErrorReport stamps a bridged line with the script's location
