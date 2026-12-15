@@ -2278,6 +2278,16 @@ assert("Ren'Py setattr(store, name, value) writes a dynamic store variable") do
   assert_equal "demo.ogg", ret
 end
 
+assert("Ren'Py achievement module: has reports no unlocks and sync is a no-op") do
+  st = {}
+  Renpy::Python.run([[0, "def ach():"],
+                     [4, "achievement.sync()"],
+                     [4, "return achievement.has('ksre.unlock')"]], st)
+  ok, ret = Renpy::PyLib.screen_call(st["ach"], [], st, "ach")
+  assert_true ok
+  assert_equal false, ret
+end
+
 assert "Renpy::PyLib Action, BarValue and Displayable subclasses" do
   st = {}
   Renpy::Python.run([[0, "class Pick(Action):"], [4, "def __init__(self, v):"], [8, "self.v = v"],
