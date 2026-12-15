@@ -70,6 +70,10 @@ else
   srcs += %w[json data runtime].map { |f| "#{ROOT}/mruby-rpgu2u/mrblib/#{f}.rb" }
   # WOLF RPG Editor, in mrbgem.rake's load order
   srcs += %w[wolf data_wolf data vars save_data interpreter runtime].map { |f| "#{ROOT}/mruby-wolf/mrblib/#{f}.rb" }
+  # Ren'Py's .rpy and Python are data to this world (expr.rb interprets them); its files in mrbgem.rake's load order,
+  # without the nfcast-py engine (native_py.rb)
+  srcs += %w[script atl expr archive rpyc runtime transition screen style controls audio image pylib]
+          .map { |name| "#{ROOT}/mruby-renpy/mrblib/#{name}.rb" } + ["#{ROOT}/mruby-renpy/mrblib_mrbbc/native_py_off.rb"]
 end
 native_dirs = %w[3rd/mruby-stringio 3rd/mruby-marshal mruby-lcf mruby-rpg2k]
 native_dirs << 'mruby-mvjs' unless XP
@@ -184,6 +188,10 @@ File.write(init, <<~C)
   void rpg_maker_init_rpgu2u_gem(mrb_state *M) { rpg_maker_init_rpg2k_gem(M); }
   void rpg_maker_init_wolf_gem(mrb_state *M) {
     mrb_mruby_wolf_gem_init(M);
+    run_world();
+  }
+  void rpg_maker_init_renpy_gem(mrb_state *M) {
+    (void)M;
     run_world();
   }
 C

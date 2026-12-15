@@ -45,14 +45,14 @@ module Renpy
     def self.slot1(bytes, name)
       return bytes unless bytes.start_with?(RPC2)
       pos = RPC2.size
-      while pos + 12 <= bytes.size
+      while pos + 12 <= bytes.bytesize
         slot = word(bytes, pos)
         break if slot.zero?
         if slot == 1
           start = word(bytes, pos + 4)
           len = word(bytes, pos + 8)
-          raise Error, "#{name}: slot 1 past the end" if start + len > bytes.size
-          return bytes[start, len]
+          raise Error, "#{name}: slot 1 past the end" if start + len > bytes.bytesize
+          return bytes.byteslice(start, len)
         end
         pos += 12
       end

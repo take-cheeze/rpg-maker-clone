@@ -41,6 +41,8 @@ continue to select their backend through SDL's usual configuration.
 runs `scripts/rpg2k/boot_check.bash` and the build job's MV/MZ smokes on it, with `ENGINE` pointing at that binary.
 The same world holds RPG Maker U2U: the job also runs `scripts/rpgu2u/boot_check.bash` on it, and mruby-rpgu2u's unit
 tests compiled by mrbbc (`scripts/rpgu2u/mrbbc_unit_check.bash`, which needs QBE).
+The same binary runs Ren'Py games (python blocks on the Ruby interpreter, no nfcast-py), and the job runs the build
+job's Ren'Py smokes on it.
 
 With `-DRPGMAKER_MRBBC_XP=ON` as well, the build runs RPG Maker XP, VX and VX Ace games instead: the engine is compiled
 ahead of time and the game's scripts run in nfcxx's nfcast-rb. The job runs the build job's RPG XP and RGSSAD smokes on it. The binary compiles those scripts when the
