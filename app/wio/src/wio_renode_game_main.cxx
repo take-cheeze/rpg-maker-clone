@@ -15,6 +15,8 @@
 //   census=0|1      count live objects at each phase (a full GC each time)
 //   every=N         also a census line every N frames (0: none)
 //   eager_db=0|1    read RPG_RT.ldb whole (LCF_EAGER_DATABASE, LAZY_CHUNKS off)
+//   release_map_view=0|1  RELEASE_MAP_VIEW (wio_game.cxx; default 1)
+//   view_test=NAME  --rpg2k_view_test (src/main.cxx) with battle_troop
 //   eager_ce=0|1    common events as before LAZY_COMMON_EVENTS
 //                   (RPG2K_EAGER_COMMON_EVENTS)
 //   gc_step=N       mrb->gc.step_ratio (default WIO_GC_STEP_RATIO, as env:wio)
@@ -28,6 +30,9 @@
 //   (mrb_rom_graph_dump) and stop: renode_game.bash
 //                   --rom-graph FILE saves it (scripts/wio/rom_graph.bash links
 //                   it back in)
+//   guard_test=1    store into the guard above the heap (STACK_GUARD,
+//                   wio_sbrk.cxx): the run ends in "=== FAULT
+//                   HardFault_Handler"
 //   framehash=1     an "FH <frame> <hash>" line per frame (FRAMEHASH below):
 //                   renode_game.bash --framehash FILE saves them
 // The constants are the ones scripts/bc2cpp/trace_host.cxx sets, so a run
@@ -94,6 +99,7 @@ constexpr uint32_t kFailFrame = 0x6A6EBAD3;
 constexpr uint32_t kNoRom = 0x6A6EBAD4;
 
 constexpr uint32_t kFailOom = 0x6A6EBAD5;
+constexpr uint32_t kFailExit = 0x6A6EBAD6;
 
 // Halts the core for good once the run is over, so the rest of Renode's time
 // budget passes without emulating a spin.
@@ -263,9 +269,18 @@ constexpr uint32_t kPaint = 0xA5A5A5A5u;
 uint32_t* g_painted_from = nullptr;
 char* g_stack_low = nullptr;
 
+// The gap from the heap's top, past the guard above it (STACK_GUARD,
+// wio_sbrk.cxx).
+uint32_t* gap_start(char* top) {
+  uintptr_t p = (reinterpret_cast<uintptr_t>(top) + 3) & ~3u;
+  const uintptr_t guard_end = wio_sbrk_stats()->guard_end;
+  if (guard_end > p)
+    p = guard_end;
+  return reinterpret_cast<uint32_t*>(p);
+}
+
 void paint_gap(char* top, char* sp) {
-  uint32_t* p =
-      reinterpret_cast<uint32_t*>((reinterpret_cast<uintptr_t>(top) + 3) & ~3u);
+  uint32_t* p = gap_start(top);
   uint32_t* e = reinterpret_cast<uint32_t*>(sp - 64);
   g_painted_from = p;
   while (p < e)
@@ -276,8 +291,7 @@ char* stack_low(char* top, char* sp) {
   uint32_t* p = g_painted_from;
   if (!p)
     return sp;
-  uint32_t* lo =
-      reinterpret_cast<uint32_t*>((reinterpret_cast<uintptr_t>(top) + 3) & ~3u);
+  uint32_t* lo = gap_start(top);
   if (p < lo)
     p = lo;
   while (reinterpret_cast<char*>(p) < sp && *p == kPaint)
@@ -305,7 +319,7 @@ void report_stack() {
       static_cast<unsigned long>(low),
       static_cast<long>(floor) - static_cast<long>(low),
       static_cast<unsigned long>(floor),
-      static_cast<unsigned>(WIO_STACK_RESERVE));
+      static_cast<unsigned>(wio_sbrk_reserve()));
 }
 
 void probe(const char* phase) {
@@ -473,7 +487,23 @@ void setup(void) {
     wio_diag_printf("[Wio] hog: %ld bytes %s\n", hog,
                     held ? "held" : "refused");
   }
+  if (config_long("guard_test", 0)) {
+    // STACK_GUARD (wio_sbrk.cxx): a store into the region above the heap's top
+    // faults.
+    *reinterpret_cast<volatile uint32_t*>(wio_sbrk_stats()->guard_end - 4) = 0;
+    wio_diag_printf("[Wio] guard_test: the store did not fault\n");
+  }
   probe("setup");
+  // A fatal error ends in exit() (mrbbc's uncaught NoMemoryError), whose _exit
+  // spins: the run is over, so renode_game.bash stops at once.
+  atexit([] {
+    if (g_result != kRunning)
+      return;
+    probe("exit");
+    report_stack();
+    wio_diag_printf("STOP frame=%ld reason=exit\n", g_frame);
+    g_result = kFailExit;
+  });
   wio_game_files_begin();
   const bool from_sd = wio_sd_state() == WIO_SD_GAME;
   probe("sd");
@@ -500,6 +530,11 @@ void setup(void) {
   opt.battle_play = config_long("battle_play", 0) != 0;
   opt.eager_db = config_long("eager_db", 0) != 0;
   opt.eager_ce = config_long("eager_ce", 0) != 0;
+  opt.release_map_view = config_long("release_map_view", 1) != 0;
+  static char view_test[64];
+  if (!wio_game_rom_config("view_test", view_test, sizeof(view_test)))
+    view_test[0] = '\0';
+  opt.view_test = view_test;
   opt.cache_ldb = config_long("cache_ldb", WIO_FILE_CACHE_LDB) != 0;
   opt.no_render_wait = true;
   opt.gc_step = static_cast<int>(config_long("gc_step", WIO_GC_STEP_RATIO));

@@ -6638,7 +6638,10 @@ struct Pal565 {
   uint32_t opaque[8];
   uint16_t c[256];
 };
-static Pal565 g_pal565[4];
+// Two palettes (560 bytes each of .bss): a map scene draws its chipset and the
+// charsets it shows, and a miss re-derives 256 colours.
+constexpr unsigned kPal565Slots = 2;
+static Pal565 g_pal565[kPal565Slots];
 static unsigned g_pal565_next = 0;
 
 static uint32_t pal_hash(const uint8_t* p) {
@@ -6662,7 +6665,7 @@ static const Pal565* pal565_of(const uint8_t* pal) {
       slot = &e;
   if (!slot) {
     slot = &g_pal565[g_pal565_next];
-    g_pal565_next = (g_pal565_next + 1) % 4;
+    g_pal565_next = (g_pal565_next + 1) % kPal565Slots;
     slot->pal = pal;
     slot->hash = h;
     slot->binary = true;

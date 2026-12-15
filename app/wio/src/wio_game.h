@@ -22,6 +22,10 @@ struct WioGameOptions {
   bool battle_play = false;
   bool eager_db = false;
   bool eager_ce = false;
+  // RELEASE_MAP_VIEW (wio_game.cxx): off only to compare frames with it
+  bool release_map_view = true;
+  // --rpg2k_view_test (src/main.cxx): a Picture name, empty for none
+  const char* view_test = "";
   bool cache_ldb = WIO_FILE_CACHE_LDB != 0;
   // True runs the frames back to back; false paces them at 60 a second on
   // millis() (mruby-rgss/src/lib.cxx, gfx_update).

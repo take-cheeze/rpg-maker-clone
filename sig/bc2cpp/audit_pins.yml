@@ -12,6 +12,8 @@ ivar_scopes:
   - bec7a8dbc60ab32cad2be287067ddf8b8c5a31d85ff62fc3ad221252ac118249
   # Released nodes clear the DisplayHead they are bound to; no ivar or class-result change.
   - 7f74079febbd0a1d5114978c643cb12004dfe74c11ea139f92a683d45f52b50b
+  # Two RGB565 palette cache slots instead of four (static .bss); no ivar or class-result change.
+  - d2a7a49a57810409af0653ad028015b8aca70d845908ae53559ebe17aebb3261
   include/rgss_construct.hxx: 0d9891de5a9824af72008084e6625306b131e2961bf397a0b6b0dd535dfe4fa4
   include/rgss_native_direct.hxx: f7e0c2f49eb80d858d5c46cc49b04c5faba0cfcf7df14de21dde02be2ea4e6de
 class_results:
@@ -27,6 +29,8 @@ class_results:
     - bec7a8dbc60ab32cad2be287067ddf8b8c5a31d85ff62fc3ad221252ac118249
     # Released nodes clear the DisplayHead they are bound to; no ivar or class-result change.
     - 7f74079febbd0a1d5114978c643cb12004dfe74c11ea139f92a683d45f52b50b
+    # Two RGB565 palette cache slots instead of four (static .bss); no ivar or class-result change.
+    - d2a7a49a57810409af0653ad028015b8aca70d845908ae53559ebe17aebb3261
     # mruby-onig-regexp 355af1b changes only the internal character/byte offset conversions (identity on a single-byte
     # string); the natives' result classes and argument handling the tree's pin audits are the same. Both digests stay
     # listed, so the tree's pin of 2116496 and this one are each valid.

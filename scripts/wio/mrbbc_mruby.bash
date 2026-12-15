@@ -149,6 +149,8 @@ RT_FLAGS=(
   -DMRBBC_HOST_IO=1
   -DMRBBC_SEPARATE_GEMS=1 -DMRBBC_CRMATH=0 -DMRBBC_LOOKUP_CACHE=8
   -DMRBBC_NO_SYM_CACHE=1 -DMRBBC_NO_GVAR_CACHE=1 -DMRBBC_NO_IVAR_CACHE=1 -DMRBBC_POOL_CHUNK=2048
+  # mruby's string encodings, as the VM firmware had: no Encoding::CompatibilityError, and no transcoding to an encoding it lacks
+  -DMRBBC_ENC_MRUBY=1
   -include "$work/mrbbc_used.h"
 )
 ruby "$nfcxx/scripts/mrbbc-used-builtins.rb" "$work/world.ir" "$rt" > "$work/mrbbc_used.h"
