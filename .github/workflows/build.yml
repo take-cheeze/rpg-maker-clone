@@ -2342,6 +2342,36 @@ jobs:
           ENGINE: ./build-mrbbc/rpg_maker_clone
         run: ./scripts/wolf/boot_check.bash 126
 
+      # The Ren'Py smokes of the build job, on the same engine lowered by mrbbc.
+      - name: Ren'Py boot smoke test
+        env:
+          BIN: ./build-mrbbc/rpg_maker_clone
+        run: ./scripts/renpy/boot_check.bash 116
+
+      - name: Ren'Py choice smoke test
+        env:
+          BIN: ./build-mrbbc/rpg_maker_clone
+          RENPY_MODE: choice
+        run: ./scripts/renpy/boot_check.bash 117
+
+      - name: Ren'Py refusal smoke test
+        env:
+          BIN: ./build-mrbbc/rpg_maker_clone
+          RENPY_MODE: refusal
+        run: ./scripts/renpy/boot_check.bash 118 scripts/renpy/fixtures/refusals
+
+      - name: Ren'Py rpyc smoke test
+        env:
+          BIN: ./build-mrbbc/rpg_maker_clone
+          RENPY_MODE: rpyc
+        run: ./scripts/renpy/boot_check.bash 124 scripts/renpy/fixtures/rpyc
+
+      - name: Ren'Py continue smoke test
+        env:
+          BIN: ./build-mrbbc/rpg_maker_clone
+          RENPY_MODE: continue
+        run: ./scripts/renpy/boot_check.bash 119
+
       # The build job's caches, restored only: this job installs the XP RTP alone, which must not become their entry
       - name: restore RTP
         uses: actions/cache/restore@v6

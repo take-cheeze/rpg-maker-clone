@@ -1,7 +1,8 @@
-# RPGMAKER_MRBBC: the `mruby` target as the RPG2000/2003, MV/MZ, U2U and WOLF
-# RPG Editor closed world on nfcxx's mrbbc runtime (scripts/mrbbc/desktop.rb)
-# instead of mruby's rake build. The sources that include <mruby.h> compile
-# against mruby_compat's headers and the presym table desktop.rb writes.
+# RPGMAKER_MRBBC: the `mruby` target as the RPG2000/2003, MV/MZ, U2U, WOLF RPG
+# Editor and Ren'Py closed world on nfcxx's mrbbc runtime
+# (scripts/mrbbc/desktop.rb) instead of mruby's rake build. The sources that
+# include <mruby.h> compile against mruby_compat's headers and the presym table
+# desktop.rb writes.
 set(MRBBC_DESKTOP_DIR "${CMAKE_CURRENT_BINARY_DIR}/mrbbc")
 set(MRBBC_RUNTIME_DIR
     "${CMAKE_CURRENT_SOURCE_DIR}/3rd/nfcxx/tests/mrbbc/runtime")
@@ -29,6 +30,8 @@ file(
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rpgu2u/mrblib/*.rb
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-wolf/mrblib/*.rb
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-wolf/src/*
+  ${CMAKE_CURRENT_SOURCE_DIR}/mruby-renpy/mrblib/*.rb
+  ${CMAKE_CURRENT_SOURCE_DIR}/mruby-renpy/mrblib_mrbbc/*.rb
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rpgxp/mrblib/*.rb
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rpgxp/mrblib_mrbbc/*.rb
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rpgvx/mrblib/*.rb

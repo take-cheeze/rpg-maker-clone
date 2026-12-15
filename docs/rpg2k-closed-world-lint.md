@@ -2,9 +2,9 @@
 
 bc2cpp and mrbbc compile the Ruby in `mruby-rpg2k`, `mruby-lcf`, `mruby-rgss`
 and `mruby-mvjs` as a closed world, and the mrbbc desktop build lowers
-`mruby-rpgu2u` and `mruby-wolf` with them. A compiled call can skip dynamic
-dispatch only when every method it might reach is visible to that analysis, so
-these constructs are linted:
+`mruby-rpgu2u`, `mruby-wolf` and `mruby-renpy` with them. A compiled call can
+skip dynamic dispatch only when every method it might reach is visible to that
+analysis, so these constructs are linted:
 
 | Cop | Flags |
 | --- | --- |
