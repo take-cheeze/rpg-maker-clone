@@ -456,7 +456,7 @@ endif()
 # compiled in.
 option(
   RPGMAKER_MRBBC
-  "Run the RPG2000/2003 engine on nfcxx's mrbbc runtime instead of the mruby VM"
+  "Run the RPG2000/2003 and MV/MZ engines on nfcxx's mrbbc runtime instead of the mruby VM"
   OFF)
 # RPGMAKER_MRBBC_XP: the XP engine instead of the 2000/2003 world, with
 # nfcast-rb's World running the game's scripts (scripts/mrbbc/xp_world.cxx)

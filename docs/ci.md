@@ -38,7 +38,7 @@ continue to select their backend through SDL's usual configuration.
 ## Desktop mrbbc build
 
 `desktop-mrbbc` builds the desktop engine with `-DRPGMAKER_MRBBC=ON` (nfcxx's mrbbc world and runtime, no mruby VM) and
-runs `scripts/rpg2k/boot_check.bash` on it, with `ENGINE` pointing at that binary.
+runs `scripts/rpg2k/boot_check.bash` and the build job's MV/MZ smokes on it, with `ENGINE` pointing at that binary.
 
 With `-DRPGMAKER_MRBBC_XP=ON` as well, the build runs RPG Maker XP games instead: the engine is compiled ahead of time and
 the game's scripts run in nfcxx's nfcast-rb. The job boots Pray for You on it. The binary compiles those scripts when the
