@@ -534,6 +534,11 @@ jobs:
               RENPY_MODE: continue
             run: ./scripts/renpy/boot_check.bash 119
 
+          # RPG Maker U2U boot on the committed synthetic project: the start map
+          # opens with every ground, autotile and roof cell drawn.
+          - name: RPG Maker U2U boot smoke test
+            run: ./scripts/rpgu2u/boot_check.bash 125
+
           # RPG Maker MZ play smoke on the committed data/mz-sample project, via
           # the native surfaceless-EGL renderer. Asserts the boot reaches a real
           # scene, New Game reaches the start map, and the player moves.
@@ -2091,7 +2096,8 @@ jobs:
         run: ruby scripts/wio/size_report.rb build-wio/pio-wio.log build-wio/pio-wio_sd_upload.log
 
   # The desktop engine built with mrbbc (cmake -DRPGMAKER_MRBBC=ON: nfcxx's lowered world and runtime, no mruby VM),
-  # played through the RPG2000 boot check: both games to the map, a battle entered and a fight played to its result.
+  # played through the RPG2000 boot check: both games to the map, a battle entered and a fight played to its result;
+  # and the U2U boot check on the same build.
   desktop-mrbbc:
     if: ${{ github.event_name != 'issue_comment' && needs.changes.outputs.code == 'true' }}
     needs: changes
@@ -2137,6 +2143,11 @@ jobs:
           ENGINE: ./build-mrbbc/rpg_maker_clone
         run: ./scripts/rpg2k/boot_check.bash 109
 
+      - name: RPG Maker U2U boot check
+        env:
+          ENGINE: ./build-mrbbc/rpg_maker_clone
+        run: ./scripts/rpgu2u/boot_check.bash 125
+
       - name: Build the XP engine
         run: |
           ./scripts/download/prayforyou.bash
@@ -2151,6 +2162,15 @@ jobs:
           ENGINE: ./build-mrbbc-xp/rpg_maker_clone
           RPGXP_BOOT_PASS: script_host
         run: ./scripts/rpgxp/boot_check.bash 115 data/PrayforYou
+
+      # mruby_test runs mruby-rpgu2u's unit tests on the VM; these run them compiled by mrbbc (mrbc_rb reads the
+      # bundle's prism, as the XP build above does).
+      - name: RPG Maker U2U unit tests on mrbbc
+        run: |
+          cp -r 3rd/nfcxx/3rd/qbe "${RUNNER_TEMP}/qbe"
+          rm -f "${RUNNER_TEMP}/qbe/.git" "${RUNNER_TEMP}/qbe/config.h"
+          make -C "${RUNNER_TEMP}/qbe"
+          QBE="${RUNNER_TEMP}/qbe/qbe" bundle exec ./scripts/rpgu2u/mrbbc_unit_check.bash
 
   wio-mrbbc:
     # Check that the mrbbc firmware fits in both flash regions and generates the QSPI image.

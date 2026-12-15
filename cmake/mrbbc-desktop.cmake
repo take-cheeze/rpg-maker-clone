@@ -19,6 +19,7 @@ file(
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-lcf/src/*
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rpg2k/mrblib/*.rb
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rpg2k/src/*
+  ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rpgu2u/mrblib/*.rb
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rpgxp/mrblib/*.rb
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rpgxp/mrblib_mrbbc/*.rb
   ${CMAKE_CURRENT_SOURCE_DIR}/scripts/mrbbc/xp_world.cxx

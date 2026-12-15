@@ -62,6 +62,8 @@ else
   # for the builds without one, would make that name a program method and take the call off the builtin path.
   srcs = [enum_rb] + external + closed_world_mrblib_srcs(ROOT, core_gems: nil)
                                 .reject { |path| path.end_with?('/mruby-rpg2k/mrblib/weakref.rb') }
+  # RPG Maker U2U shares the world: it draws through mruby-rgss and has no natives. Its mrbgem.rake's rbfiles order.
+  srcs += %w[json data runtime].map { |f| "#{ROOT}/mruby-rpgu2u/mrblib/#{f}.rb" }
 end
 native_dirs = %w[3rd/mruby-stringio 3rd/mruby-marshal mruby-lcf mruby-rpg2k]
 native_srcs = native_dirs.flat_map { |dir| Dir["#{ROOT}/#{dir}/src/**/*.{c,cc,cpp,cxx}"] }
@@ -149,6 +151,7 @@ File.write(init, <<~C)
     mrb_mruby_rpg2k_gem_init(M);
     mrb_irep_0(&ret);
   }
+  void rpg_maker_init_rpgu2u_gem(mrb_state *M) { rpg_maker_init_rpg2k_gem(M); }
 C
 if XP
   File.write(init, File.read(init)
