@@ -1298,7 +1298,10 @@ static int rpg_start_game_impl(void) {
     mrb_value run_value = mrb_nil_value();
     const int run = mrbbc_run_status(
         [](mrb_value* ret) {
+          // mrb_funcall leaves its result in the GC arena (HOST_ARENA).
+          const int ai = mrb_gc_arena_save(frame_state);
           mrb_funcall(frame_state, frame_game, "main_loop", 0);
+          mrb_gc_arena_restore(frame_state, ai);
           *ret = mrb_nil_value();
         },
         &run_value, &run_error);
