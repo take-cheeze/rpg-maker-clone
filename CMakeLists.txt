@@ -413,7 +413,9 @@ endif()
 # RPGMAKER_MRBBC: run the engine on nfcxx's mrbbc runtime
 # (cmake/mrbbc-desktop.cmake) instead of the removed 3rd/mruby VM. It is a
 # sealed host: only the closed world is compiled in.
-option(RPGMAKER_MRBBC "Run the RPG2000/2003 engine on nfcxx's mrbbc runtime" ON)
+option(RPGMAKER_MRBBC
+       "Run the RPG2000/2003, MV/MZ, and U2U engines on nfcxx's mrbbc runtime"
+       ON)
 # RPGMAKER_MRBBC_XP: the XP engine instead of the 2000/2003 world, with
 # nfcast-rb's World running the game's scripts (scripts/mrbbc/xp_world.cxx)
 option(RPGMAKER_MRBBC_XP "Build the mrbbc engine for RPG Maker XP" OFF)

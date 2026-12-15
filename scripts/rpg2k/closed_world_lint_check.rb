@@ -21,7 +21,7 @@ cops = ->(src) { lint.call(src)[0].map(&:cop) }
   'Dynamic/ConstReflection' => ['Foo.const_get(sym)', 'Foo.const_set(:X, 1)', 'def self.const_missing(n); end'],
   'Dynamic/IvarReflection' => ['o.instance_variable_get(:@a)', 'o.instance_variable_set(:@a, 1)'],
   'Dynamic/MethodDefinition' => ['define_method(:x) { }', 'alias_method :a, :b', 'alias a b', 'undef x'],
-  'Dynamic/Eval' => ['eval(src)', 'obj.instance_eval { }', 'Foo.class_eval { }', 'obj.method(:x)', 'binding'],
+  'Dynamic/Eval' => ['eval(src)', 'Kernel.eval(src)', 'obj.instance_eval { }', 'Foo.class_eval { }', 'obj.method(:x)', 'binding'],
   'Dynamic/Extend' => ['obj.extend(Mod)'],
   'Dynamic/RescueModifier' => ['x = (a.b rescue nil)'],
   'Dynamic/CoreReopen' => ["class Array\n  def x; end\nend", "class Object\n  include RGSS\nend", 'module Kernel; end']
@@ -30,7 +30,7 @@ cops = ->(src) { lint.call(src)[0].map(&:cop) }
 end
 
 [
-  'obj.send(:fixed)', 'extend Mod', 'self.extend(Mod)', 'method = 1', 'x.method',
+  'obj.send(:fixed)', 'MV::JS.eval(src)', 'JS.eval(src)', 'extend Mod', 'self.extend(Mod)', 'method = 1', 'x.method',
   'class RPG2k::Array; end', 'class Mine < Array; end', 'class RGSS; end',
   "begin\n  a.b\nrescue StandardError\n  nil\nend"
 ].each { |src| check.call("`#{src.lines.first.strip}` is not flagged", cops.call(src).empty?) }
