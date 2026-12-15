@@ -3254,15 +3254,20 @@ jobs:
           show-progress: false
           persist-credentials: false
 
-      # Android has no system SDL2, so it builds the vendored 3rd/SDL and
-      # 3rd/SDL_mixer, plus every submodule the desktop build needs, nested ones too.
-      # 3rd/nfcxx is not built here, but build_config.rb's host mruby build loads its bc2cpp/host-libs gems
-      # (mruby-require, mruby-rbs), so it must be checked out. Its own submodules (the compiler's) stay out,
-      # as checkout-submodules.bash does for RECURSIVE=1.
+      # The engines run on nfcxx's mrbbc (cmake/mrbbc-desktop.cmake), so 3rd/mruby stays out. Of nfcxx's own
+      # submodules only QBE is built: the XP tools' mrbc_rb is compiled through it for arm64.
       - name: Init submodules
         env:
-          RECURSIVE: 1
-        run: ./scripts/checkout-submodules.bash
+          SKIP_SUBMODULES: 3rd/optcarrot 3rd/mruby
+        run: |
+          ./scripts/checkout-submodules.bash
+          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/qbe
+
+      # The lowering runs nfcxx's mrbc_rb, which needs the bundle's prism (Gemfile.lock)
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.4'
+          bundler-cache: true
 
       - name: Copy vendored Unicode mapping tables
         # Same as the `psp` job's step of the same name.
@@ -3337,7 +3342,7 @@ jobs:
           jis0208_table: ${{ github.workspace }}/.native-build-tables/JIS0208.TXT
         run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
-          ./gradlew :app:assembleDebug --console=plain
+          bundle exec ./gradlew :app:assembleDebug -PrpgmakerMrbbc=true --console=plain
 
       - uses: actions/upload-artifact@v7
         with:
