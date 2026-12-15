@@ -215,6 +215,8 @@ bool new_game(mrb_state* M, const WioGameOptions& opt, bool from_sd) {
   // RELEASE_MAP_VIEW (mruby-rpg2k scene/map.rb): a battle drops the hidden map
   // layers' recorded draws and recomposes them after, for the RAM its screen
   // needs.
+  set_const(M, mrb_intern_lit(M, "RPG2K_VIEW_TEST"),
+            mrb_str_new_cstr(M, opt.view_test));
   if (opt.release_map_view)
     set_const(M, mrb_intern_lit(M, "RPG2K_RELEASE_MAP_VIEW"), mrb_true_value());
 

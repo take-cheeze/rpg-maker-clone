@@ -7999,6 +7999,25 @@ class RPG2k
       end
       public :headless_battle
 
+      # --rpg2k_view_test=PICTURE (test play; Renode view_test=PICTURE): a picture,
+      # rain, a tint, a long flash and shake and a shown timer, then the encounter,
+      # as one list on the map's interpreter, so a frame comparison of a battle
+      # (RELEASE_MAP_VIEW) covers every overlay the battle hides.
+      def view_test(troop_id, picture)
+        c = LCF::EventCommand
+        @interpreter.start([
+          c.build(11110, 0, picture, [1, 0, 160, 120, 0, 100, 0, 1, 100, 100, 100, 100, 0, 0]),
+          c.build(11070, 0, '', [1, 2]),
+          c.build(11030, 0, '', [120, 80, 80, 100, 0, 0]),
+          c.build(11040, 0, '', [31, 16, 16, 20, 300, 0]),
+          c.build(11050, 0, '', [3, 5, 300, 0]),
+          c.build(10230, 0, '', [0, 0, 300, 0, 0, 0]),
+          c.build(10230, 0, '', [1, 0, 0, 1, 1, 0]),
+          c.build(10710, 0, '', [0, troop_id, 0, 1, 1, 0, 0, 0, 0])
+        ])
+      end
+      public :view_test
+
       # The live Scene::Battle this map is driving through #drive_battle, or
       # nil while no fight is open. `@battle` itself stays private (nothing
       # outside this file drives a fight directly -- see #drive_battle/

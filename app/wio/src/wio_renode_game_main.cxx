@@ -16,6 +16,7 @@
 //   every=N         also a census line every N frames (0: none)
 //   eager_db=0|1    read RPG_RT.ldb whole (LCF_EAGER_DATABASE, LAZY_CHUNKS off)
 //   release_map_view=0|1  RELEASE_MAP_VIEW (wio_game.cxx; default 1)
+//   view_test=NAME  --rpg2k_view_test (src/main.cxx) with battle_troop
 //   eager_ce=0|1    common events as before LAZY_COMMON_EVENTS
 //                   (RPG2K_EAGER_COMMON_EVENTS)
 //   gc_step=N       mrb->gc.step_ratio (default WIO_GC_STEP_RATIO, as env:wio)
@@ -530,6 +531,10 @@ void setup(void) {
   opt.eager_db = config_long("eager_db", 0) != 0;
   opt.eager_ce = config_long("eager_ce", 0) != 0;
   opt.release_map_view = config_long("release_map_view", 1) != 0;
+  static char view_test[64];
+  if (!wio_game_rom_config("view_test", view_test, sizeof(view_test)))
+    view_test[0] = '\0';
+  opt.view_test = view_test;
   opt.cache_ldb = config_long("cache_ldb", WIO_FILE_CACHE_LDB) != 0;
   opt.no_render_wait = true;
   opt.gc_step = static_cast<int>(config_long("gc_step", WIO_GC_STEP_RATIO));
