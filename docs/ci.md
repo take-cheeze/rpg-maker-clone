@@ -42,8 +42,8 @@ runs `scripts/rpg2k/boot_check.bash` and the build job's MV/MZ smokes on it, wit
 The same world holds RPG Maker U2U: the job also runs `scripts/rpgu2u/boot_check.bash` on it, and mruby-rpgu2u's unit
 tests compiled by mrbbc (`scripts/rpgu2u/mrbbc_unit_check.bash`, which needs QBE).
 
-With `-DRPGMAKER_MRBBC_XP=ON` as well, the build runs RPG Maker XP games instead: the engine is compiled ahead of time and
-the game's scripts run in nfcxx's nfcast-rb. The job boots Pray for You on it. The binary compiles those scripts when the
+With `-DRPGMAKER_MRBBC_XP=ON` as well, the build runs RPG Maker XP, VX and VX Ace games instead: the engine is compiled
+ahead of time and the game's scripts run in nfcxx's nfcast-rb. The job runs the build job's RPG XP and RGSSAD smokes on it. The binary compiles those scripts when the
 game starts, with the two programs in `xp-tools/` next to it (copy that directory along with it); it needs no Ruby.
 
 ## bc2cpp gate
