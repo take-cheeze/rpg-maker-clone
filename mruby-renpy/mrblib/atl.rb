@@ -115,7 +115,9 @@ module Renpy
 
     def self.parse_line(text, vars = [])
       # A string line is a displayable: the image shown from here on.
-      lit = text.match(/\A("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\z/)
+      # A trailing `with <trans>` requests a child-change blend; the pure
+      # ATL player has no blend handle, so swap instantly (drop the clause).
+      lit = text.match(/\A("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')(?:\s+with\s+.+)?\z/)
       return [:child, Renpy.unquote(lit[1])] unless lit.nil?
       words = tokens(text)
       return nil if words.empty?
