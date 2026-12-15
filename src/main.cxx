@@ -1266,6 +1266,33 @@ extern "C" EMSCRIPTEN_KEEPALIVE int rpg_start_game(void) {
   // so control returns cleanly to the JS caller instead of unwinding the stack.
   mrb_gc_register(M, game_obj);
   mrb_gc_arena_restore(M, boot_ai);
+#ifdef RPGMAKER_MRBBC
+  // The mrbbc collector runs only inside a run (see main() below), so each
+  // frame is one; an error or exit comes out of it rather than in M->exc.
+  static mrb_state* frame_state;
+  static mrb_value frame_game;
+  frame_state = M;
+  frame_game = game_obj;
+  main_loop_ = []() {
+    MrbbcCallError run_error{};
+    mrb_value run_value = mrb_nil_value();
+    const int run = mrbbc_run_status(
+        [](mrb_value* ret) {
+          mrb_funcall(frame_state, frame_game, "main_loop", 0);
+          *ret = mrb_nil_value();
+        },
+        &run_value, &run_error);
+    if (run == MRBBC_RUN_OK)
+      return;
+    if (run == MRBBC_RUN_EXIT)
+      LOG(INFO) << "The game exited (status " << mrbbc_run_exit_status()
+                << ").";
+    else
+      LOG(ERROR) << "mrbbc: " << run_error.message << " (" << run_error.kind
+                 << ")";
+    emscripten_cancel_main_loop();
+  };
+#else
   main_loop_ = [M, game_obj]() {
     // mrb_funcall leaves its result in the GC arena; restored, so the arena
     // does not grow by a slot per frame.
@@ -1286,6 +1313,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE int rpg_start_game(void) {
       emscripten_cancel_main_loop();
     }
   };
+#endif
   // fps=60 (rather than 0/vsync) makes Emscripten pace calls itself via a
   // non-blocking setTimeout-style schedule instead of requestAnimationFrame.
   // On a >60Hz display, rAF would call main_loop more often than the game
@@ -1769,7 +1797,9 @@ int main(int argc, char** argv) {
   // Before any game runs, so the first window drawn already has its font.
   init_default_font(launch_dir);
 
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) && defined(RPGMAKER_MRBBC)
+  std::shared_ptr<mrb_state> mrb(mrb_open_core(), [](mrb_state*) {});
+#elif defined(__EMSCRIPTEN__)
   // mruby's own default allocator (emscripten's malloc is 16-byte aligned, as
   // mruby's word boxing needs).
   std::shared_ptr<mrb_state> mrb(mrb_open_core(), mrb_close);

@@ -494,7 +494,7 @@ else()
 endif()
 list(APPEND ADDITIONAL_CLEAN_FILES "${MRUBY_BUILD_DIR}")
 
-if(EMSCRIPTEN)
+if(EMSCRIPTEN AND NOT RPGMAKER_MRBBC)
   # Re-archive onigmo's pristine per-file wasm objects (see ONIGMO_A above).
   # Depend on the mruby_build TARGET, not the ${LIBMRUBY_A} file: a file-level
   # DEPENDS makes CMake copy the libmruby.a recipe into onigmo_clean.dir too, so
@@ -633,7 +633,10 @@ if(EMSCRIPTEN)
   # interpreter and game assets fit.
   set_target_properties(${PROJECT_NAME} PROPERTIES SUFFIX ".html" OUTPUT_NAME
                                                                   "index")
-  add_dependencies(${PROJECT_NAME} onigmo_clean)
+  if(NOT RPGMAKER_MRBBC)
+    add_dependencies(${PROJECT_NAME} onigmo_clean)
+    target_link_options(${PROJECT_NAME} PRIVATE "${ONIGMO_A}")
+  endif()
   # Browser-only shim exporting Module._rgss_wasm_key, used by the on-screen
   # keypad in the shell page below to feed RGSS::Input.
   target_sources(${PROJECT_NAME} PRIVATE src/wasm_keypad.cxx)
@@ -679,8 +682,9 @@ if(EMSCRIPTEN)
     # unaligned accesses are legal in wasm, and mode 1 rejects them so that a
     # build stays valid through wasm2js as well, which this page never uses. A
     # single "warning: alignment fault" line in a page log is that check, and is
-    # expected rather than a symptom.
-    "-sSAFE_HEAP=2"
+    # expected rather than a symptom. Not under mrbbc: its check of every access
+    # would double a compiled world already the size of the budget.
+    "$<$<NOT:$<BOOL:${RPGMAKER_MRBBC}>>:-sSAFE_HEAP=2>"
     "-sSTACK_OVERFLOW_CHECK=2"
     # The shell page needs FS + ccall for the runtime loader, and its two
     # KEEPALIVE entry points kept in the JS exports past dead-code elimination:
@@ -706,8 +710,7 @@ if(EMSCRIPTEN)
     # Custom page (src/shell.html): a canvas with an on-screen keypad plus a
     # loader that fetches/opens a zip or GitHub-hosted RPG2k project and mounts
     # it under /game.
-    "--shell-file=${CMAKE_CURRENT_SOURCE_DIR}/src/shell.html"
-    "${ONIGMO_A}")
+    "--shell-file=${CMAKE_CURRENT_SOURCE_DIR}/src/shell.html")
   # Relink the page when the shell changes (CMake does not track the
   # --shell-file input on its own).
   set_target_properties(

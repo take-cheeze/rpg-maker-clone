@@ -13,6 +13,10 @@
 #
 # Writes BUILD_DIR/libmruby.a. mrbbc_lower is built into BUILD_DIR/work (BC2CPP_MRBBC_LOWER names another); the Ruby is
 # compiled by nfcxx's mrbc_rb (MRBC names another mrbc).
+#
+# RPGMAKER_MRBBC_TARGET=emscripten builds the browser's archive with emcc instead (CC, CXX and AR name the Emscripten
+# tools): the closed world only, lowered for wasm32's 4-byte values and pointers, with the POSIX host layer. The XP / VX
+# engine is left out: its scripts' run-time compile has no subprocess in a browser.
 
 require 'etc'
 require 'fileutils'
@@ -35,6 +39,8 @@ out = File.expand_path(ARGV[0])
 work = File.join(out, 'work')
 xp_work = File.join(work, 'xp')
 FileUtils.mkdir_p(xp_work)
+WASM = ENV['RPGMAKER_MRBBC_TARGET'] == 'emscripten'
+abort "RPGMAKER_MRBBC_TARGET=#{ENV['RPGMAKER_MRBBC_TARGET']}: only emscripten" if ENV.fetch('RPGMAKER_MRBBC_TARGET', '') !~ /\A(emscripten)?\z/
 
 def run!(*cmd, **opts)
   stdout, stderr, status = Open3.capture3(*cmd, **opts)
@@ -131,12 +137,16 @@ unless ENV.key?('BC2CPP_MRBBC_LOWER')
     run!(ENV.fetch('CXX', 'c++'), '-std=c++17', '-O2', "-I#{tools}", '-o', lower, *srcs_lower)
   end
 end
-[[work, closed_srcs, closed_natives, []], [xp_work, xp_srcs, xp_natives, ['--module=0,0']]].map do |dir, srcs, natives, mode|
+# wasm32's ILP32, its 31-bit small integers as the VM's 32-bit mrb_int on the page
+word = WASM ? %w[--value=4 --pointer=4] : %w[--value=8 --pointer=8]
+worlds_to_lower = [[work, closed_srcs, closed_natives, []]]
+worlds_to_lower << [xp_work, xp_srcs, xp_natives, ['--module=0,0']] unless WASM
+worlds_to_lower.map do |dir, srcs, natives, mode|
   Thread.new do
     program = File.join(dir, 'world.rb')
     File.write(program, srcs.map { |p| File.read(p).chomp + "\n" }.join)
     run!(mrbc, '-o', File.join(dir, 'world.mrb'), program)
-    ir = run!(lower, '--value=8', '--pointer=8', *mode, *natives.map { |n| "--native-method=#{n}" },
+    ir = run!(lower, *word, *mode, *natives.map { |n| "--native-method=#{n}" },
               File.join(dir, 'world.mrb'))
     File.write(File.join(dir, 'world.ir'), ir)
     File.write(File.join(dir, 'world.c'),
@@ -149,8 +159,18 @@ run!({ 'cp932_table' => File.join(ROOT, 'data/unicode-mappings/bestfit932.txt') 
      File.join(ROOT, 'mruby-lcf/cp932_to_unicode.rb'), chdir: gen)
 run!({ 'jis0208_table' => File.join(ROOT, 'data/unicode-mappings/JIS0208.TXT') }, RbConfig.ruby,
      File.join(ROOT, 'mruby-rgss/gen_shinonome_data.rb'), chdir: gen)
-onig_inc, onig_lib = run!('bash', File.join(RT, 'onigmo.sh')).lines.map(&:strip)
-defines = %w[-DMRBBC_VALUE=8 -DMRBBC_GC_CONSERVATIVE=1 -DMRBBC_LIBUV=1 -DLCF_ROM_SCHEMA=1 -DRPGMAKER_MRBBC=1 -DRPG2K_SEALED_HOST=1 -DMRUBY_RELEASE_MAJOR=4 -DMRUBY_RELEASE_MINOR=0]
+onig_env = WASM ? { 'MRBBC_ONIGMO_HOST' => 'wasm32-unknown-linux', 'CFLAGS' => '-O2', 'RANLIB' => 'emranlib' } : {}
+onig_inc, onig_lib = run!(onig_env, 'bash', File.join(RT, 'onigmo.sh'), *(WASM ? [File.join(work, 'onigmo')] : [])).lines.map(&:strip)
+defines = %w[-DLCF_ROM_SCHEMA=1 -DRPGMAKER_MRBBC=1 -DRPG2K_SEALED_HOST=1 -DMRUBY_RELEASE_MAJOR=4 -DMRUBY_RELEASE_MINOR=0]
+# wasm keeps a C function's locals off the stack a conservative scan reads, so the browser's collector has the precise roots
+# (the lowered frames, and the arena for the natives' objects: mruby_compat's nfcx_ruby_enter)
+defines += if WASM
+             %w[-DMRBBC_VALUE=4 -DMRBBC_GC_CONSERVATIVE=0 -DMRBBC_HOST_IO=1]
+           else
+             %w[-DMRBBC_VALUE=8 -DMRBBC_GC_CONSERVATIVE=1 -DMRBBC_LIBUV=1]
+           end
+# the page's settings (CMakeLists.txt's EMSCRIPTEN branch): SDL's ports, and C++ exceptions across the binary
+defines += %w[-fexceptions -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sSDL2_MIXER_FORMATS=ogg,mid] if WASM
 includes = [gen, COMPAT, RT, File.join(ROOT, 'mruby-rgss/src'), File.join(ROOT, 'mruby-lcf/src'),
             File.join(ROOT, 'mruby-rpg2k/src'), File.join(ROOT, '3rd/mruby-marshal/include'), File.join(ROOT, '3rd/uni-algo/include'),
             File.join(ROOT, '3rd/stb'), File.join(ROOT, 'include')].map { |d| "-I#{d}" }
@@ -220,54 +240,81 @@ File.write(init, <<~C)
   }
   void rpg_maker_init_rpgvx_gem(mrb_state *M) { rpg_maker_init_rpgxp_gem(M); }
 C
+# the browser's: the closed world alone, so its entries are the runtime's, under their own names
+if WASM
+  File.write(init, File.read(init).sub('void closed_irep_0(MV *ret);', 'void mrb_irep_0(MV *ret);')
+                                  .sub('closed_irep_0(&ret);', 'mrb_irep_0(&ret);') + <<~C)
+    void mrb_mruby_rpgxp_engine_adopt(mrb_state *M) {
+      mrb_raise(M, mrb_class_get(M, "NotImplementedError"), "RPG Maker XP / VX is not in the browser's mrbbc build");
+    }
+  C
+end
 cxx_srcs = gem_srcs.reject { |p| p.end_with?('.c') } +
            [File.join(COMPAT, 'mruby_c.cpp'), File.join(gen, 'cp932.cc'), File.join(gen, 'shinonome.cxx'), schema_rom]
 c_srcs = gem_srcs.select { |p| p.end_with?('.c') } + [init]
-xp_c = File.read(File.join(xp_work, 'world.c'))
-count = ->(kind) { xp_c.scan(/^void mrb_#{kind}(\d+)\(/).flatten.map(&:to_i).max.to_i + 1 }
 nfcast = File.join(NFCXX, 'lib/ast/rb')
-includes += ["-I#{nfcast}"]
-# the glue and the World; their settings are the runtime's
-defines += ['-DNFCAST_RB_TRAMPOLINES=8192', "-DNFCAST_RB_ROOT=#{NFCXX.inspect}", "-DXP_METHODS=#{count.call('m')}",
-            "-DXP_BLOCKS=#{count.call('b')}"]
-cxx_srcs += [File.join(ROOT, 'scripts/mrbbc/xp_world.cxx'), File.join(nfcast, 'nfcast_rb.cpp')]
+unless WASM
+  xp_c = File.read(File.join(xp_work, 'world.c'))
+  count = ->(kind) { xp_c.scan(/^void mrb_#{kind}(\d+)\(/).flatten.map(&:to_i).max.to_i + 1 }
+  includes += ["-I#{nfcast}"]
+  # the glue and the World; their settings are the runtime's
+  defines += ['-DNFCAST_RB_TRAMPOLINES=8192', "-DNFCAST_RB_ROOT=#{NFCXX.inspect}", "-DXP_METHODS=#{count.call('m')}",
+              "-DXP_BLOCKS=#{count.call('b')}"]
+  cxx_srcs += [File.join(ROOT, 'scripts/mrbbc/xp_world.cxx'), File.join(nfcast, 'nfcast_rb.cpp')]
+end
 jobs = []
 objects = []
+# the browser's code is sized for a download, the world's most of all (RPGMAKER_MRBBC_WORLD_OPT overrides its level)
+opt = WASM ? '-O2' : '-O1'
+world_opt = ENV.fetch('RPGMAKER_MRBBC_WORLD_OPT', WASM ? '-Os' : '-O1')
 cxx_srcs.uniq.each_with_index do |src, i|
   obj = File.join(work, "#{i}_#{File.basename(src)}.o")
   objects << obj
-  jobs << [ENV.fetch('CXX', 'c++'), '-std=gnu++17', '-O1', '-w', *defines, *includes, '-c', src, '-o', obj]
+  jobs << [ENV.fetch('CXX', 'c++'), '-std=gnu++17', opt, '-w', *defines, *includes, '-c', src, '-o', obj]
 end
 c_srcs.each_with_index do |src, i|
   obj = File.join(work, "c#{i}_#{File.basename(src)}.o")
   objects << obj
-  jobs << [ENV.fetch('CC', 'cc'), '-std=gnu11', '-O1', '-w', *defines, *includes, '-c', src, '-o', obj]
+  jobs << [ENV.fetch('CC', 'cc'), '-std=gnu11', opt, '-w', *defines, *includes, '-c', src, '-o', obj]
 end
-# the runtime's host I/O (files, the clock) is libuv's
-uv_cflags = Shellwords.split(run!('pkg-config', '--cflags', 'libuv'))
-[['mrbrt.c', ["-I#{onig_inc}", *uv_cflags]], ['mrbrt_uv.c', uv_cflags]].each do |name, extra|
+# the runtime's host I/O (files, the clock) is libuv's; the browser's is POSIX (Emscripten's file system)
+host_io = if WASM
+            [['mrbrt.c', ["-I#{onig_inc}"]], ['mrbrt_posix.c', []]]
+          else
+            uv_cflags = Shellwords.split(run!('pkg-config', '--cflags', 'libuv'))
+            [['mrbrt.c', ["-I#{onig_inc}", *uv_cflags]], ['mrbrt_uv.c', uv_cflags]]
+          end
+host_io.each do |name, extra|
   obj = File.join(work, "#{name}.o")
   objects << obj
-  jobs << [ENV.fetch('CC', 'cc'), '-std=gnu99', '-O1', '-w', *defines, "-I#{RT}", *extra, '-c', File.join(RT, name), '-o', obj]
+  jobs << [ENV.fetch('CC', 'cc'), '-std=gnu99', opt, '-w', *defines, "-I#{RT}", *extra, '-c', File.join(RT, name), '-o', obj]
 end
 # The two worlds' entries, renamed apart (closed_* and xp_*); the runtime's calls into the program go to the one that
 # runs (scripts/mrbbc/xp_world.cxx defines the process's). Every other symbol of a world is made local, so the two
 # worlds' numbered functions do not meet at the link.
 ENTRIES = %w[mrbbc_user_call mrbbc_user_call_kw mrbbc_user_yield mrb_irep_0].freeze
-worlds = { 'closed' => work, 'xp' => xp_work }
+worlds = WASM ? { nil => work } : { 'closed' => work, 'xp' => xp_work }
 world_objects = worlds.map do |prefix, dir|
   obj = File.join(dir, 'world.c.o')
-  renames = ENTRIES.map { |n| "-D#{n}=#{prefix}_#{n.delete_prefix('mrbbc_').delete_prefix('mrb_')}" }
-  jobs << [ENV.fetch('CC', 'cc'), '-std=gnu99', '-O1', '-w', *defines, "-I#{RT}", *renames, '-c', File.join(dir, 'world.c'),
-           '-o', obj]
+  renames = prefix ? ENTRIES.map { |n| "-D#{n}=#{prefix}_#{n.delete_prefix('mrbbc_').delete_prefix('mrb_')}" } : []
+  jobs << [ENV.fetch('CC', 'cc'), '-std=gnu99', world_opt, '-w', *defines, "-I#{RT}", *renames, '-c',
+           File.join(dir, 'world.c'), '-o', obj]
   [prefix, obj]
 end
-# nfcast-rb's World, its runtime entries renamed for xp_world.cxx to call
-world_cpp = File.join(work, 'nfcast_rb_world.cpp.o')
-objects << world_cpp
-jobs << [ENV.fetch('CXX', 'c++'), '-std=gnu++17', '-O1', '-w', *defines, *includes,
-         '-Dmrbbc_user_call=nfcast_world_user_call', '-Dmrbbc_user_yield=nfcast_world_user_yield', '-c',
-         File.join(nfcast, 'nfcast_rb_world.cpp'), '-o', world_cpp]
+unless WASM
+  # nfcast-rb's World, its runtime entries renamed for xp_world.cxx to call
+  world_cpp = File.join(work, 'nfcast_rb_world.cpp.o')
+  objects << world_cpp
+  jobs << [ENV.fetch('CXX', 'c++'), '-std=gnu++17', '-O1', '-w', *defines, *includes,
+           '-Dmrbbc_user_call=nfcast_world_user_call', '-Dmrbbc_user_yield=nfcast_world_user_yield', '-c',
+           File.join(nfcast, 'nfcast_rb_world.cpp'), '-o', world_cpp]
+end
+# Emscripten fetches and builds SDL's ports at their first use, and parallel first uses race on the download
+if WASM
+  warm = File.join(work, 'ports.c')
+  File.write(warm, "#include <SDL_mixer.h>\n")
+  run!(ENV.fetch('CC', 'cc'), *defines, '-c', warm, '-o', "#{warm}.o")
+end
 failures = []
 queue = Queue.new
 jobs.each { |j| queue << j }
@@ -282,6 +329,9 @@ end
 workers.each(&:join)
 abort "compile failures (#{failures.size}):\n#{failures.join("\n")}" unless failures.empty?
 world_objects.each do |prefix, obj|
+  # one world: nothing to keep apart
+  next objects << obj if prefix.nil?
+
   local = File.join(File.dirname(obj), 'world.o')
   keep = ENTRIES.flat_map { |n| ['--keep-global-symbol', "#{prefix}_#{n.delete_prefix('mrbbc_').delete_prefix('mrb_')}"] }
   run!(ENV.fetch('OBJCOPY', 'objcopy'), *keep, obj, local)
@@ -297,6 +347,7 @@ lib = File.join(out, 'libmruby.a')
 FileUtils.rm_f(lib)
 run!(ENV.fetch('AR', 'ar'), 'rcs', lib, *objects, *Dir[File.join(onig, '*.o')])
 puts lib
+exit if WASM
 
 # 4. The programs the engine runs on a game's scripts (xp_world.cxx), native so that the host needs no Ruby. Put next
 # to the executable (RPGMAKER_XP_TOOLS): mrbc_rb compiled by mrbbc itself (nfcxx's native/build.rb, with QBE), and the
