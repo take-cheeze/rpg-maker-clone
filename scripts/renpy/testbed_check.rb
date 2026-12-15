@@ -4771,6 +4771,24 @@ else
   exit 1
 end
 
+Dir.mktmpdir do |tmp|
+  g = File.join(tmp, "game")
+  FileUtils.mkdir_p(File.join(g, "images", "sub"))
+  FileUtils.mkdir_p(File.join(g, "saves"))
+  File.write(File.join(g, "notes.txt"), "x")
+  File.write(File.join(g, "images", "a.png"), "x")
+  File.write(File.join(g, "images", "sub", "b.jpg"), "x")
+  File.write(File.join(g, "saves", "skip.sav"), "x")
+  proj = Struct.new(:dir, :archives).new(tmp, {})
+  Renpy::PyLib.bind_scene(proj, nil)
+  files = Renpy::PyLib.call("renpy.list_files", [], {}, {})
+  want = ["images/a.png", "images/sub/b.jpg", "notes.txt"]
+  unless files == want
+    warn "  FAIL renpy.list_files: #{files.inspect} != #{want.inspect}"
+    exit 1
+  end
+end
+
 dirs = ARGV.dup
 if dirs.empty?
   Dir.glob("data/*/game").select { |g| Dir.glob("#{g}/*.rpy").any? }.each do |g|

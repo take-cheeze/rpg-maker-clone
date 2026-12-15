@@ -72,7 +72,7 @@ module Renpy
                datetime.datetime.today os.path.join os.path.basename os.path.dirname os.path.split
                os.path.splitext os.path.exists os.path.isfile os.path.isdir os.path.normpath os.getenv
                Composite Transform renpy.seen_label
-               time.time time.monotonic renpy.Render renpy.render renpy.version renpy.redraw renpy.timeout
+               time.time time.monotonic renpy.Render renpy.render renpy.version renpy.list_files renpy.redraw renpy.timeout
                renpy.restart_interaction renpy.register_statement renpy.IgnoreEvent ui.adjustment Solid].freeze
 
     # Version tuple games gate features on; the headless SDK bed is the 8.3 series.
@@ -905,6 +905,37 @@ module Renpy
       false
     end
 
+    # renpy.list_files(): loose game/ files plus archive members, game-relative.
+    # The walk mirrors Project.each_script; saves/cache are runtime dirs, not content.
+    def self.each_game_file(game, prefix = "", &block)
+      Dir.foreach("#{game}/#{prefix}") do |e|
+        next if e.start_with?(".")
+        rel = prefix + e
+        path = "#{game}/#{rel}"
+        if File.directory?(path)
+          next if rel == "saves" || rel == "cache"
+          next if File::ALT_SEPARATOR.nil? && File.symlink?(path)
+          each_game_file(game, rel + "/", &block)
+        else
+          block.call(rel)
+        end
+      end
+    end
+
+    def self.list_game_files
+      return [] if @project.nil?
+      game = "#{@project.dir}/game"
+      out = []
+      each_game_file(game) { |rel| out << rel }
+      @project.archives.each_value do |a|
+        a.entries.each_key do |m|
+          n = m.sub(%r{\Agame/}, "")
+          out << n unless out.include?(n)
+        end
+      end
+      out.uniq.sort
+    end
+
     # ---- Ren'Py displayables and values
 
     def self.lexer_method(obj, meth, args, store)
@@ -967,6 +998,9 @@ module Renpy
       when "renpy.version"
         Expr.want_args(name, args, 0, 1)
         args[0] ? RENPY_VERSION : RENPY_VERSION.join(".")
+      when "renpy.list_files"
+        Expr.want_args(name, args, 0, 1)
+        list_game_files
       when "Transform"
         Expr.want_args(name, args, 1, 1)
         raise UnsupportedCall, "Transform supports image alpha only" unless args[0].is_a?(String) &&
