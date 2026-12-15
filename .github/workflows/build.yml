@@ -2126,6 +2126,7 @@ jobs:
         run: |
           ./scripts/download/nepheshel.bash
           ./scripts/download/mtf-meido-action.bash
+          ./scripts/download/wolfrpg-sample.bash
 
       - name: Build
         run: |
@@ -2136,6 +2137,11 @@ jobs:
         env:
           ENGINE: ./build-mrbbc/rpg_maker_clone
         run: ./scripts/rpg2k/boot_check.bash 109
+
+      - name: WOLF RPG Editor boot check
+        env:
+          ENGINE: ./build-mrbbc/rpg_maker_clone
+        run: ./scripts/wolf/boot_check.bash 125
 
       - name: Build the XP engine
         run: |

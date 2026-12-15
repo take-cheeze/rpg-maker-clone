@@ -23,7 +23,7 @@ require File.join(BC2CPP_TREE, 'tools/bc2cpp/ruby_parse_cache')
 require 'set'
 
 ROOT = File.expand_path('../..', __dir__) unless defined?(ROOT)
-GEMS = %w[mruby-rpg2k mruby-lcf mruby-rgss].freeze
+GEMS = %w[mruby-rpg2k mruby-lcf mruby-rgss mruby-wolf].freeze
 BASELINE = File.join(__dir__, 'closed_world_lint_baseline.txt')
 
 COPS = {

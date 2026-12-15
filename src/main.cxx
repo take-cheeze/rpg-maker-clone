@@ -991,13 +991,14 @@ GameKind detect_game_kind(const fs::path& game_dir) {
 // Body shims for mrb_protect_error (mruby/error.h): each just calls the
 // matching rpg_maker_init_*_gem extern declared above.
 #ifdef RPGMAKER_MRBBC
-// only one engine is lowered into this build (cmake/mrbbc-desktop.cmake)
+// only some engines are lowered into this build (cmake/mrbbc-desktop.cmake)
 #ifdef RPGMAKER_MRBBC_XP
 constexpr char kMrbbcOneEngine[] =
     "this build (RPGMAKER_MRBBC_XP) runs RPG Maker XP games only";
 #else
 constexpr char kMrbbcOneEngine[] =
-    "this build (RPGMAKER_MRBBC) runs RPG Maker 2000/2003 games only";
+    "this build (RPGMAKER_MRBBC) runs RPG Maker 2000/2003 and WOLF RPG Editor "
+    "games only";
 #endif
 #endif
 mrb_value protect_body_shared(mrb_state* M, void*) {
@@ -1029,7 +1030,7 @@ mrb_value protect_body_rpgvx(mrb_state* M, void*) {
   return mrb_nil_value();
 }
 mrb_value protect_body_wolf(mrb_state* M, void*) {
-#ifdef RPGMAKER_MRBBC
+#ifdef RPGMAKER_MRBBC_XP
   mrb_raise(M, mrb_class_get(M, "NotImplementedError"), kMrbbcOneEngine);
 #else
   rpg_maker_init_wolf_gem(M);
