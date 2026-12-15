@@ -37,6 +37,19 @@
         system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
+          # nfcxx's mrbc_rb (which lowers the engines, scripts/mrbbc/desktop.rb) wants the Prism the bundle pins
+          # (Gemfile.lock); the one nixpkgs ships is older and has no lib/prism/node.rb.
+          prismGem = pkgs.buildRubyGem {
+            ruby = pkgs.ruby_4_0;
+            gemName = "prism";
+            version = "1.9.0";
+            source = {
+              remotes = [ "https://rubygems.org" ];
+              sha256 = "11ggfikcs1lv17nhmhqyyp6z8nq5pkfcj6a904047hljkxm0qlvv";
+              type = "gem";
+            };
+          };
+          rubyWithPrism = pkgs.ruby_4_0.withPackages (_: [ prismGem ]);
         in
         {
           build = pkgs.stdenv.mkDerivation {
@@ -59,7 +72,7 @@
                 nixfmt
                 pkg-config
                 pre-commit
-                ruby_4_0
+                rubyWithPrism
                 sccache
                 unar
                 wget
@@ -97,6 +110,11 @@
             # The package build only builds; tests run separately via CTest.
             # Prevents nixpkgs' pytest check hook from hijacking the check phase
             # (it collects no tests and fails with exit code 5).
+            # The sandbox has no /usr/bin/env, which nfcxx's scripts the mrbbc
+            # build runs (the Onigmo build) name in their shebangs.
+            postPatch = ''
+              patchShebangs --build 3rd/nfcxx/tests/mrbbc/runtime 3rd/nfcxx/scripts
+            '';
             doCheck = false;
             dontUsePytestCheck = true;
             CMAKE_BUILD_TYPE = "RelWithDebInfo";
