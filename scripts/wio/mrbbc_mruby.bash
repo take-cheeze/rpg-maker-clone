@@ -146,6 +146,8 @@ ruby "$nfcxx/scripts/pathb-c-emit.rb" "$work/world.ir" > "$work/world.c"
 # Regexp, URI or grapheme_clusters, whose UTF-8 path needs it (otherwise a String pattern matches as a literal and those
 # raise NotImplementedError).
 RT_FLAGS=(
+  # mruby's strings and ENV, as the VM build's (scripts/mrbbc/desktop.rb)
+  -DMRBBC_ENC_MRUBY=1 -DMRBBC_ENV_WRITABLE=1
   # Collect before transient title objects fill the pool and crowd out native graphics allocations.
   -DMRBBC_GC_MIN_THRESHOLD=4096 -DMRBBC_GC_GROWTH_PERCENT=6
   -DMRBBC_HOST_IO=1

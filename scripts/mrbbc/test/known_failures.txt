@@ -1,0 +1,2 @@
+# The gem tests that fail on mrbbc, for a gap of nfcxx's runtime, mruby_compat or nfcast-rb, one per line:
+# GEM<TAB>assert name. scripts/mrbbc/gem_test.rb fails on any other failure and on a listed test that passes.

@@ -2497,19 +2497,55 @@ jobs:
           RPGXP_BOOT_PASS: script_host
         run: ./scripts/rpgxp/boot_check.bash 115 data/PrayforYou
 
-      # mruby_test runs mruby-rpgu2u's unit tests on the VM; these run them compiled by mrbbc (mrbc_rb reads the
-      # bundle's prism, as the build above does).
-      - name: RPG Maker U2U unit tests on mrbbc
-        run: |
-          cp -r 3rd/nfcxx/3rd/qbe "${RUNNER_TEMP}/qbe"
-          rm -f "${RUNNER_TEMP}/qbe/.git" "${RUNNER_TEMP}/qbe/config.h"
-          make -C "${RUNNER_TEMP}/qbe"
-          QBE="${RUNNER_TEMP}/qbe/qbe" bundle exec ./scripts/rpgu2u/mrbbc_unit_check.bash
-
       - name: RGSSAD packed-asset check
         env:
           ENGINE: ./build-mrbbc/rpg_maker_clone
         run: ./scripts/rgssad/asset_check.bash 120
+
+  # Every gem's unit tests (mruby-*/test) compiled by mrbbc against the desktop's archive (scripts/mrbbc/gem_test.rb),
+  # beside desktop-mrbbc, which builds the same archive for the app.
+  mruby-test-mrbbc:
+    if: ${{ github.event_name != 'issue_comment' && needs.changes.outputs.code == 'true' }}
+    needs: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - run: git config --global submodule.fetchJobs 4
+      - uses: actions/checkout@v7
+        with:
+          submodules: false
+          show-progress: false
+          persist-credentials: false
+
+      - uses: nixbuild/nix-quick-install-action@v36
+      - name: Restore and cache Nix store
+        uses: nix-community/cache-nix-action@v7
+        with:
+          primary-key: nix-${{ runner.os }}-${{ hashFiles('flake.*') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-
+        timeout-minutes: 15
+
+      - name: Init submodules
+        env:
+          SKIP_SUBMODULES: 3rd/optcarrot 3rd/mruby
+        run: |
+          ./scripts/checkout-submodules.bash
+          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp 3rd/qbe
+
+      - run: ./scripts/nix/develop-export-env.bash
+
+      # mrbc_rb reads the bundle's prism (Gemfile.lock pins 1.9.0)
+      - name: Build the archive and the libraries its natives call
+        run: |
+          bundle install
+          bundle exec cmake -S . -B build-mrbbc -GNinja -DRPGMAKER_MRBBC=ON
+          bundle exec cmake --build build-mrbbc -t mrbbc_gem_test_deps
+
+      - name: mruby gem tests on mrbbc
+        env:
+          # one world's lowering takes a few GB
+          MRBBC_TEST_JOBS: 2
+        run: bundle exec ctest --test-dir build-mrbbc -R '^mruby_test$' --output-on-failure
 
   wio-mrbbc:
     # Check that the mrbbc firmware fits in both flash regions and generates the QSPI image.
