@@ -94,7 +94,8 @@ CPP
 wire_cpp = File.join(ARGV.fetch(0), 'libraries', 'Wire', 'src', 'Wire.cpp')
 exit unless File.file?(wire_cpp)
 
-content = File.binread(wire_cpp)
+# The package ships CRLF files; compare and write LF, as the old Python hook (text mode) did.
+content = File.binread(wire_cpp).gsub("\r\n", "\n")
 exit if content.include?(MARKER) # already patched
 
 { HEADER_OLD => 'header include', WRITE_OLD => 'writeTransmission wait loop',
