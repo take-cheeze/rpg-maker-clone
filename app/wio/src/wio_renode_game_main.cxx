@@ -28,6 +28,9 @@
 //   (mrb_rom_graph_dump) and stop: renode_game.bash
 //                   --rom-graph FILE saves it (scripts/wio/rom_graph.bash links
 //                   it back in)
+//   guard_test=1    store into the guard above the heap (STACK_GUARD,
+//                   wio_sbrk.cxx): the run ends in "=== FAULT
+//                   HardFault_Handler"
 //   framehash=1     an "FH <frame> <hash>" line per frame (FRAMEHASH below):
 //                   renode_game.bash --framehash FILE saves them
 // The constants are the ones scripts/bc2cpp/trace_host.cxx sets, so a run
@@ -263,9 +266,18 @@ constexpr uint32_t kPaint = 0xA5A5A5A5u;
 uint32_t* g_painted_from = nullptr;
 char* g_stack_low = nullptr;
 
+// The gap from the heap's top, past the guard above it (STACK_GUARD,
+// wio_sbrk.cxx).
+uint32_t* gap_start(char* top) {
+  uintptr_t p = (reinterpret_cast<uintptr_t>(top) + 3) & ~3u;
+  const uintptr_t guard_end = wio_sbrk_stats()->guard_end;
+  if (guard_end > p)
+    p = guard_end;
+  return reinterpret_cast<uint32_t*>(p);
+}
+
 void paint_gap(char* top, char* sp) {
-  uint32_t* p =
-      reinterpret_cast<uint32_t*>((reinterpret_cast<uintptr_t>(top) + 3) & ~3u);
+  uint32_t* p = gap_start(top);
   uint32_t* e = reinterpret_cast<uint32_t*>(sp - 64);
   g_painted_from = p;
   while (p < e)
@@ -276,8 +288,7 @@ char* stack_low(char* top, char* sp) {
   uint32_t* p = g_painted_from;
   if (!p)
     return sp;
-  uint32_t* lo =
-      reinterpret_cast<uint32_t*>((reinterpret_cast<uintptr_t>(top) + 3) & ~3u);
+  uint32_t* lo = gap_start(top);
   if (p < lo)
     p = lo;
   while (reinterpret_cast<char*>(p) < sp && *p == kPaint)
@@ -305,7 +316,7 @@ void report_stack() {
       static_cast<unsigned long>(low),
       static_cast<long>(floor) - static_cast<long>(low),
       static_cast<unsigned long>(floor),
-      static_cast<unsigned>(WIO_STACK_RESERVE));
+      static_cast<unsigned>(wio_sbrk_reserve()));
 }
 
 void probe(const char* phase) {
@@ -472,6 +483,12 @@ void setup(void) {
     held = malloc(static_cast<size_t>(hog));
     wio_diag_printf("[Wio] hog: %ld bytes %s\n", hog,
                     held ? "held" : "refused");
+  }
+  if (config_long("guard_test", 0)) {
+    // STACK_GUARD (wio_sbrk.cxx): a store into the region above the heap's top
+    // faults.
+    *reinterpret_cast<volatile uint32_t*>(wio_sbrk_stats()->guard_end - 4) = 0;
+    wio_diag_printf("[Wio] guard_test: the store did not fault\n");
   }
   probe("setup");
   wio_game_files_begin();
