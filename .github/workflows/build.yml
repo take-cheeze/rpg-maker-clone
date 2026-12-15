@@ -201,7 +201,7 @@ jobs:
           SKIP_SUBMODULES: 3rd/optcarrot
         run: |
           ./scripts/checkout-submodules.bash
-          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp 3rd/naraku 3rd/qbe
+          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp 3rd/qbe
 
       # Realises the dev shell and exports PATH, compiler launchers, etc. into
       # $GITHUB_ENV and $GITHUB_PATH, so later steps run commands directly.
@@ -1341,7 +1341,7 @@ jobs:
           SKIP_SUBMODULES: 3rd/optcarrot
         run: |
           ./scripts/checkout-submodules.bash
-          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp 3rd/naraku 3rd/qbe
+          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp 3rd/qbe
 
       - uses: nixbuild/nix-quick-install-action@v36
       - name: Restore and cache Nix store
@@ -2225,7 +2225,7 @@ jobs:
           SKIP_SUBMODULES: 3rd/optcarrot
         run: |
           ./scripts/checkout-submodules.bash
-          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp 3rd/naraku 3rd/qbe
+          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp 3rd/qbe
 
       - run: ./scripts/nix/develop-export-env.bash
 
@@ -2597,7 +2597,7 @@ jobs:
             3rd/inicpp 3rd/optcarrot
         run: |
           ./scripts/checkout-submodules.bash
-          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp 3rd/naraku
+          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp
 
       - uses: actions/setup-python@v7
         with:
@@ -2921,7 +2921,7 @@ jobs:
           SKIP_SUBMODULES: 3rd/optcarrot
         run: |
           ./scripts/checkout-submodules.bash
-          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp 3rd/naraku 3rd/qbe
+          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp 3rd/qbe
 
       - uses: actions/setup-python@v7
         with:
