@@ -663,7 +663,7 @@ if(EMSCRIPTEN)
     # file:line in console stack traces (the printed trace text resolves from
     # the map with no base URL needed), and C++ exception throw sites get real
     # stack traces too.
-    "-gsource-map"
+    "$<$<NOT:$<STREQUAL:${RPGMAKER_MRBBC_FIBERS},asyncify>>:-gsource-map>"
     # Keep the DWARF debug info OUT of index.wasm. RelWithDebInfo compiles with
     # -g, and left embedded that DWARF pushed index.wasm past Cloudflare Pages'
     # 25 MiB per-file deploy limit (the preview-cloudflare step rejected it);
@@ -671,7 +671,7 @@ if(EMSCRIPTEN)
     # a side file (index.debug.wasm, which we do not deploy) instead, so
     # index.wasm carries no DWARF -- it only fed an interactive debugger anyway,
     # not the printed traces above.
-    "-gseparate-dwarf"
+    "$<$<NOT:$<STREQUAL:${RPGMAKER_MRBBC_FIBERS},asyncify>>:-gseparate-dwarf>"
     # Runtime checks for the browser — verbose assertions, heap-access
     # validation and stack-overflow detection — to catch the mruby init
     # corruption early instead of as an opaque trap.

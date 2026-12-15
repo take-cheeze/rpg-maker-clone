@@ -91,9 +91,12 @@ if(EMSCRIPTEN)
       ",'_rpg_frame','_rpg_frame_stopped','_rpg_start_status'")
   if(RPGMAKER_MRBBC_FIBERS STREQUAL "asyncify")
     # Emscripten's own unwinds (a sleep) save every frame's locals too, and a
-    # game's are deep: its buffer as large as a fiber's (mrbrt.c)
+    # game's are deep: its buffer as large as a fiber's (mrbrt.c) Optimized for
+    # size and without its debug information (the source map and the DWARF keep
+    # the link from the full optimization): Asyncify's instrumentation would
+    # otherwise take it past Cloudflare's 25 MiB a file.
     target_link_options(mruby INTERFACE "-sASYNCIFY"
-                        "-sASYNCIFY_STACK_SIZE=1048576")
+                        "-sASYNCIFY_STACK_SIZE=1048576" "-Os" "-g0")
   else()
     target_link_options(
       mruby INTERFACE "--js-library=${MRBBC_RUNTIME_DIR}/mrbrt_jspi.js"
