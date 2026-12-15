@@ -1,0 +1,1 @@
+- **Ren'Py**: the compiled `warp <warper> <duration>` ATL form (user-defined warpers such as the games' `acdc_warp`) now parses instead of skipping; the custom Python curve isn't invoked, so the move runs with linear timing.

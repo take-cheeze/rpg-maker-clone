@@ -132,6 +132,16 @@ module Renpy
         n = number(words[1])
         return n.is_a?(Integer) && n > 0 ? [:repeat, n] : nil
       end
+      if head == "warp" && words.size >= 3
+        # Compiled user-warper form: `warp <name> <seconds> [props...]`.
+        # The Python warper isn't callable; ATL.warp falls back to linear.
+        warper = words[1]
+        wt = value(words[2], vars)
+        return nil if wt.nil?
+        wpairs = props(words[3..], vars)
+        return nil if wpairs.nil? || wpairs.any? { |p, _| FLAGS.include?(p) }
+        return [:interp, warper, wt.is_a?(Array) ? wt : wt.to_f, wpairs, text]
+      end
       if WARPERS.include?(head)
         t = words.size >= 2 ? value(words[1], vars) : nil
         return nil if t.nil?
