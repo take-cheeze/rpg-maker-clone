@@ -24,6 +24,10 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 build_dir="${1:-$root/build-maix-mruby}"
+# MAIX_MRBBC=1: the same library on nfcxx's mrbbc instead of the mruby VM (no 3rd/mruby, no static dispatch lists).
+if [ "${MAIX_MRBBC:-0}" = 1 ]; then
+  exec "$root/scripts/maix/mrbbc_mruby.bash" "$build_dir"
+fi
 # Tools, Unicode tables and mruby patches (shared with the `closed` build).
 # shellcheck source=scripts/mruby/standalone_prep.bash
 . "$root/scripts/mruby/standalone_prep.bash"

@@ -240,6 +240,14 @@ Needs `ruby`, `rake`, `bison`, `gperf` and the Kendryte toolchain (present
 after any `pio run -e maix_amigo`, which the stanza prefers); the Unicode
 tables are fetched with the same pins/hashes the `psp` CI job uses.
 
+`MAIX_MRBBC=1 scripts/maix/mruby_build.bash` builds the same
+`maix/lib/libmruby.a` on nfcxx's mrbbc instead (`scripts/maix/mrbbc_mruby.bash`:
+the RPG2k closed world lowered to C, no `3rd/mruby`); CI's `maix` job uses it.
+It needs Ruby 3.4 and the Kendryte toolchain. The firmware links about 4.1 MB
+of code and data (`Flash:` in the link) against the VM's 3.1 MB; the runtime
+has no compiler, so `maix_rgss_boot`'s probe calls compiled Ruby instead of
+evaluating a string.
+
 ## Emulation (Renode)
 
 `scripts/maix/renode_boot.bash` boots a firmware ELF under **stock**
