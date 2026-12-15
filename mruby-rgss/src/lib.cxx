@@ -4302,6 +4302,7 @@ static void stretch_pixels_direct(Bitmap& dst,
     --i1;
   if (i0 >= i1)
     return;
+  const mrb_int step_q = sr.width / dr.width, step_r = sr.width % dr.width;
   for (mrb_int j = 0; j < dr.height; ++j) {
     const mrb_int dy_full = dr.y + j;
     if (dy_full < 0 || dy_full >= dst_h)
@@ -4315,11 +4316,20 @@ static void stretch_pixels_direct(Bitmap& dst,
     const SrcRow src(sb, sy);
     uint8_t* d = dst.buffer.data() +
                  (static_cast<size_t>(dy) * dst.width + dr.x + i0) * bpp;
+    // sx = sr.x + i * sr.width / dr.width, stepped: a division per pixel is
+    // a libgcc call where mrb_int is wider than the CPU (the PSP's mrbbc).
+    mrb_int q = i0 * sr.width / dr.width, rem = i0 * sr.width % dr.width;
     for (mrb_int i = i0; i < i1; ++i, d += bpp) {
-      const uint8_t* p = src.at(sr.x + i * sr.width / dr.width);
+      const uint8_t* p = src.at(sr.x + q);
       const int alpha = src.alpha(p) * opacity / 255;
       if (alpha > 0)
         over_px(d, bpp, p, alpha);
+      q += step_q;
+      rem += step_r;
+      if (rem >= dr.width) {
+        ++q;
+        rem -= dr.width;
+      }
     }
   }
 }
@@ -10859,6 +10869,7 @@ struct ScriptLocation {
 // RGSS.warn_once / .warn_stub are the engine's own forwarders on top of it --
 // stamping the log with any of them would just name the plumbing on every
 // line, which is the same uselessness as naming log_bridge.cxx.
+#if !(defined(RPGMAKER_MRBBC) && MRBBC_SOURCE_POSITIONS)
 static bool log_forwarder_frame(mrb_state* M,
                                 const mrb_callinfo* ci,
                                 const char* file) {
@@ -10875,6 +10886,7 @@ static bool log_forwarder_frame(mrb_state* M,
   return mid != nullptr && (std::strcmp(mid, "warn_once") == 0 ||
                             std::strcmp(mid, "warn_stub") == 0);
 }
+#endif
 
 // The script location the innermost non-forwarder Ruby frame is at. Walks the
 // interpreter's call stack the way mruby's own backtrace does (see
@@ -10885,6 +10897,30 @@ static bool log_forwarder_frame(mrb_state* M,
 // the stack) falls back to the next frame that can answer, and only a stack
 // that can answer nowhere gives up.
 static bool script_location(mrb_state* M, ScriptLocation* out) {
+#if defined(RPGMAKER_MRBBC) && MRBBC_SOURCE_POSITIONS
+  // mrbbc: the lowered frames' positions (mrbbc_lower --source-positions); the
+  // forwarders are skipped by their file, as there are no method names to tell
+  // warn_once and warn_stub by
+  (void)M;
+  const char* files[32];
+  long lines[32];
+  const long n = mrbbc_source_positions(files, lines, 32);
+  for (long i = 0; i < n; ++i) {
+    const char* base = files[i];
+    for (const char* p = files[i]; *p != '\0'; ++p) {
+      if (*p == '/' || *p == '\\')
+        base = p + 1;
+    }
+    if (std::strcmp(base, "error_report.rb") == 0)
+      continue;
+    out->file = files[i];
+    out->line = static_cast<int>(lines[i]);
+    return true;
+  }
+  out->file = nullptr;
+  out->line = 0;
+  return false;
+#else
   for (const mrb_callinfo* ci = M->c->ci; ci >= M->c->cibase; --ci) {
     const struct RProc* proc = ci->proc;
     if (proc == nullptr || MRB_PROC_CFUNC_P(proc))
@@ -10910,6 +10946,7 @@ static bool script_location(mrb_state* M, ScriptLocation* out) {
   out->file = nullptr;
   out->line = 0;
   return false;
+#endif
 }
 
 // RGSS.__log_bridge_write(line) -- called by RGSS::ErrorReport.push

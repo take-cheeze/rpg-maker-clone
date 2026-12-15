@@ -10,9 +10,10 @@ set(MRBBC_LIBMRUBY "${MRBBC_DESKTOP_DIR}/libmruby.a")
 file(MAKE_DIRECTORY "${MRBBC_DESKTOP_DIR}/work/gen")
 
 find_program(RUBY_EXECUTABLE ruby REQUIRED)
-# mruby-mvjs's Effekseer renderer, when the top level built Effekseer
+# mruby-mvjs's Effekseer renderer, when the top level built Effekseer. Not on
+# Android, where mvgl.cxx has no GL context to draw it in.
 set(MRBBC_MVJS_EFFEKSEER 0)
-if(EFFEKSEER_LIBS)
+if(EFFEKSEER_LIBS AND NOT ANDROID)
   set(MRBBC_MVJS_EFFEKSEER 1)
 endif()
 file(
@@ -41,15 +42,66 @@ file(
   ${MRBBC_RUNTIME_DIR}/*.h
   ${MRBBC_RUNTIME_DIR}/mruby_compat/*
   ${CMAKE_CURRENT_SOURCE_DIR}/3rd/nfcxx/tools/mrbbc/*)
+# Android: the archive and the XP tools are built with the NDK's compilers (the
+# lowerer that runs here with the build machine's), the I/O on POSIX calls (no
+# libuv there) and Onigmo cross-configured. The tools are packaged as native
+# libraries, the only files an app gets installed executable
+# (RpgMakerCloneActivity sets their paths).
+set(MRBBC_XP_TOOLS "${CMAKE_CURRENT_BINARY_DIR}/xp-tools")
+set(MRBBC_CROSS_ENV "")
+set(MRBBC_PACKAGE_TOOLS "")
+if(ANDROID)
+  if(NOT ANDROID_ABI STREQUAL "arm64-v8a")
+    message(FATAL_ERROR "RPGMAKER_MRBBC on Android: arm64-v8a only")
+  endif()
+  set(MRBBC_XP_TOOLS "${MRBBC_DESKTOP_DIR}/xp-tools")
+  # beside lib${PROJECT_NAME}.so, where Gradle collects the libraries
+  set(mrbbc_lib_dir "${CMAKE_LIBRARY_OUTPUT_DIRECTORY}")
+  if(NOT mrbbc_lib_dir)
+    set(mrbbc_lib_dir "${CMAKE_CURRENT_BINARY_DIR}")
+  endif()
+  set(MRBBC_PACKAGE_TOOLS
+      COMMAND
+      ${CMAKE_COMMAND}
+      -E
+      copy
+      "${MRBBC_XP_TOOLS}/mrbc_rb"
+      "${mrbbc_lib_dir}/libmrbc_rb.so"
+      COMMAND
+      ${CMAKE_COMMAND}
+      -E
+      copy
+      "${MRBBC_XP_TOOLS}/mrbbc_lower"
+      "${mrbbc_lib_dir}/libmrbbc_lower.so")
+  # -g0: the world's C with the toolchain's -g takes over 15 GB to compile
+  set(mrbbc_target "--target=${CMAKE_C_COMPILER_TARGET} -fPIC")
+  # configure's --host: the triple without the vendor and the API level
+  string(REGEX REPLACE "-none|[0-9]+$" "" mrbbc_onigmo_host
+                       "${CMAKE_C_COMPILER_TARGET}")
+  set(MRBBC_CROSS_ENV
+      "CC=${CMAKE_C_COMPILER} ${mrbbc_target} ${CMAKE_C_FLAGS} -g0"
+      "CXX=${CMAKE_CXX_COMPILER} ${mrbbc_target} ${CMAKE_CXX_FLAGS} -g0"
+      "HOST_CXX=c++"
+      "AR=${CMAKE_AR}"
+      "OBJCOPY=${CMAKE_OBJCOPY}"
+      "RPGMAKER_MRBBC_HOST_IO=posix"
+      "XP_TOOLS_QBE_TARGET=arm64"
+      "XP_TOOLS_LDFLAGS=-static-libstdc++"
+      "MRBBC_ONIGMO_HOST=${mrbbc_onigmo_host}"
+      "MRBBC_ONIGMO_DIR=${MRBBC_DESKTOP_DIR}/onigmo"
+      "MRBBC_ONIGMO_TAR=${CMAKE_CURRENT_SOURCE_DIR}/3rd/mruby-onig-regexp/onigmo-6.2.0.tar.gz"
+  )
+endif()
 # The presym table is an output too: the app's sources include it, and ninja
 # must see it change before it decides they are up to date.
 add_custom_command(
   OUTPUT "${MRBBC_LIBMRUBY}" "${MRBBC_DESKTOP_DIR}/work/gen/nfcx_presym.h"
   COMMAND
-    ${CMAKE_COMMAND} -E env
-    "RPGMAKER_XP_TOOLS=${CMAKE_CURRENT_BINARY_DIR}/xp-tools"
+    ${CMAKE_COMMAND} -E env ${MRBBC_CROSS_ENV}
+    "RPGMAKER_XP_TOOLS=${MRBBC_XP_TOOLS}"
     "RPGMAKER_MVJS_EFFEKSEER=${MRBBC_MVJS_EFFEKSEER}" ${RUBY_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/scripts/mrbbc/desktop.rb "${MRBBC_DESKTOP_DIR}"
+    ${MRBBC_PACKAGE_TOOLS}
   DEPENDS ${mrbbc_desktop_inputs}
           ${CMAKE_CURRENT_SOURCE_DIR}/scripts/mrbbc/desktop.rb
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
@@ -63,13 +115,19 @@ add_library(mruby INTERFACE)
 target_link_libraries(
   mruby INTERFACE "-Wl,--whole-archive,${MRBBC_LIBMRUBY},--no-whole-archive"
                   ${CMAKE_DL_LIBS})
-target_link_options(mruby INTERFACE -rdynamic)
 target_include_directories(
   mruby INTERFACE "${MRBBC_DESKTOP_DIR}/work/gen"
                   "${MRBBC_RUNTIME_DIR}/mruby_compat" "${MRBBC_RUNTIME_DIR}")
+# MRBBC_SOURCE_POSITIONS: the runtime's frame records are those of a world
+# lowered with source positions (scripts/mrbbc/desktop.rb)
 target_compile_definitions(
-  mruby INTERFACE MRBBC_VALUE=8 MRBBC_GC_CONSERVATIVE=1 RPGMAKER_MRBBC=1)
-find_package(PkgConfig REQUIRED)
-pkg_check_modules(MRBBC_UV REQUIRED IMPORTED_TARGET libuv)
-target_link_libraries(mruby INTERFACE PkgConfig::MRBBC_UV)
+  mruby INTERFACE MRBBC_VALUE=8 MRBBC_GC_CONSERVATIVE=1 RPGMAKER_MRBBC=1
+                  MRBBC_SOURCE_POSITIONS=1)
+# Android's is a shared library, whose symbols are exported already
+if(NOT ANDROID)
+  target_link_options(mruby INTERFACE -rdynamic)
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(MRBBC_UV REQUIRED IMPORTED_TARGET libuv)
+  target_link_libraries(mruby INTERFACE PkgConfig::MRBBC_UV)
+endif()
 add_dependencies(mruby mruby_build)

@@ -104,6 +104,10 @@ jobs:
               - 'app/wio/qspi_xip_hot.txt'
               - 'scripts/sl6806/**'
               - 'scripts/wio/build.bash'
+              - 'scripts/wio/mrbbc_mruby.bash'
+              - 'scripts/wio/mrbbc_names.rb'
+              - 'app/wio/mrbbc/**'
+              - 'app/wio/mrbbc_hot.txt'
               - 'scripts/wio/game_rom.rb'
               - 'scripts/wio/rom_graph.bash'
               - 'scripts/gen/walk-game.rb'
@@ -1049,8 +1053,8 @@ jobs:
           cat "$RUNNER_TEMP/bc2cpp-retained-entries.tsv"
           echo "::endgroup::"
 
-  # STATIC_DISPATCH_LISTS for the device builds. The interpreted maix and psp builds leave the core ROM entries the
-  # closed-list proof lists out of their method tables (build_config.rb, bc2cpp_core_mt_exclude), so they need the
+  # STATIC_DISPATCH_LISTS for the device builds. The interpreted maix build leaves the core ROM entries the
+  # closed-list proof lists out of its method tables (build_config.rb, bc2cpp_core_mt_exclude), so it needs the
   # proof's output. It needs the nix `bc2cpp` shell (Ruby with Prism, a host mrbc), which neither device job has, so
   # this job computes the lists and the device jobs download them. Not on a pull request, like the device jobs.
   bc2cpp-lists:
@@ -1707,6 +1711,78 @@ jobs:
             build-sl6806/app/payload.bin
             build-sl6806/app/xip.bin
             build-sl6806/app/game.bin
+          if-no-files-found: error
+
+  # The SL6806 firmware on nfcxx's mrbbc engine library (SL6806_MRBBC=1): no 3rd/mruby.
+  sl6806-mrbbc:
+    needs: changes
+    if: >-
+      ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+          (github.event_name == 'pull_request' && needs.changes.outputs.sl6806 == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      RUBY_YJIT_ENABLE: "1"
+    steps:
+      - run: git config --global submodule.fetchJobs 4
+      - uses: actions/checkout@v7
+        with:
+          submodules: false
+          show-progress: false
+          persist-credentials: false
+
+      - name: Init submodules
+        env:
+          SKIP_SUBMODULES: >-
+            3rd/effekseer 3rd/gflags 3rd/ng-log
+            3rd/inicpp 3rd/optcarrot 3rd/mruby
+        run: |
+          ./scripts/checkout-submodules.bash
+          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.x"
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.platformio
+            ~/.cache/pip
+          key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+          restore-keys: pio-${{ runner.os }}-
+      - name: Install PlatformIO
+        run: pip install -q --disable-pip-version-check --upgrade platformio
+
+      - uses: nixbuild/nix-quick-install-action@v36
+      - name: Restore and cache Nix store
+        uses: nix-community/cache-nix-action@v7
+        with:
+          primary-key: nix-bc2cpp-${{ runner.os }}-${{ hashFiles('flake.*') }}
+          restore-prefixes-first-match: nix-bc2cpp-${{ runner.os }}-
+      - name: Set up development environment
+        run: ./scripts/nix/develop-export-env.bash .#bc2cpp
+
+      - name: Build the mrbbc libmruby, the firmware and the walk game's image
+        # As in `sl6806`: the link fails on an undefined reference or a region overflow, game_rom.rb when the image
+        # does not fit.
+        env:
+          SL6806_MRBBC: "1"
+        run: |
+          ruby scripts/gen/walk-game.rb /tmp/sl6806-walk-game
+          scripts/sl6806/build.bash build-sl6806-mrbbc /tmp/sl6806-walk-game
+
+      - name: Upload the SL6806 mrbbc firmware
+        uses: actions/upload-artifact@v7
+        with:
+          name: sl6806-mrbbc-firmware
+          path: |
+            build-sl6806-mrbbc/app/sl6806_game.elf
+            build-sl6806-mrbbc/app/sl6806_game.map
+            build-sl6806-mrbbc/app/payload.bin
+            build-sl6806-mrbbc/app/xip.bin
+            build-sl6806-mrbbc/app/game.bin
           if-no-files-found: error
 
   # Wio Terminal (SAMD51) firmwares, built with PlatformIO. Push to master and
@@ -2421,19 +2497,55 @@ jobs:
           RPGXP_BOOT_PASS: script_host
         run: ./scripts/rpgxp/boot_check.bash 115 data/PrayforYou
 
-      # mruby_test runs mruby-rpgu2u's unit tests on the VM; these run them compiled by mrbbc (mrbc_rb reads the
-      # bundle's prism, as the build above does).
-      - name: RPG Maker U2U unit tests on mrbbc
-        run: |
-          cp -r 3rd/nfcxx/3rd/qbe "${RUNNER_TEMP}/qbe"
-          rm -f "${RUNNER_TEMP}/qbe/.git" "${RUNNER_TEMP}/qbe/config.h"
-          make -C "${RUNNER_TEMP}/qbe"
-          QBE="${RUNNER_TEMP}/qbe/qbe" bundle exec ./scripts/rpgu2u/mrbbc_unit_check.bash
-
       - name: RGSSAD packed-asset check
         env:
           ENGINE: ./build-mrbbc/rpg_maker_clone
         run: ./scripts/rgssad/asset_check.bash 120
+
+  # Every gem's unit tests (mruby-*/test) compiled by mrbbc against the desktop's archive (scripts/mrbbc/gem_test.rb),
+  # beside desktop-mrbbc, which builds the same archive for the app.
+  mruby-test-mrbbc:
+    if: ${{ github.event_name != 'issue_comment' && needs.changes.outputs.code == 'true' }}
+    needs: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - run: git config --global submodule.fetchJobs 4
+      - uses: actions/checkout@v7
+        with:
+          submodules: false
+          show-progress: false
+          persist-credentials: false
+
+      - uses: nixbuild/nix-quick-install-action@v36
+      - name: Restore and cache Nix store
+        uses: nix-community/cache-nix-action@v7
+        with:
+          primary-key: nix-${{ runner.os }}-${{ hashFiles('flake.*') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-
+        timeout-minutes: 15
+
+      - name: Init submodules
+        env:
+          SKIP_SUBMODULES: 3rd/optcarrot 3rd/mruby
+        run: |
+          ./scripts/checkout-submodules.bash
+          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp 3rd/qbe
+
+      - run: ./scripts/nix/develop-export-env.bash
+
+      # mrbc_rb reads the bundle's prism (Gemfile.lock pins 1.9.0)
+      - name: Build the archive and the libraries its natives call
+        run: |
+          bundle install
+          bundle exec cmake -S . -B build-mrbbc -GNinja -DRPGMAKER_MRBBC=ON
+          bundle exec cmake --build build-mrbbc -t mrbbc_gem_test_deps
+
+      - name: mruby gem tests on mrbbc
+        env:
+          # one world's lowering takes a few GB
+          MRBBC_TEST_JOBS: 2
+        run: bundle exec ctest --test-dir build-mrbbc -R '^mruby_test$' --output-on-failure
 
   wio-mrbbc:
     # Check that the mrbbc firmware fits in both flash regions and generates the QSPI image.
@@ -2501,15 +2613,14 @@ jobs:
   maix:
     # Not on a pull request (docs/ci.md, "Device jobs"): the merge queue and the push to master build it.
     if: ${{ github.event_name != 'issue_comment' && github.event_name != 'pull_request' }}
-    needs: [changes, bc2cpp-lists]
+    needs: [changes]
     runs-on: ubuntu-24.04
     steps:
       - run: git config --global submodule.fetchJobs 4
       - uses: actions/checkout@v7
         with:
-          # The mruby cross-build needs 3rd/mruby, uni-algo, stb, quickjs,
-          # mruby-marshal, mruby-stringio, mruby-onig-regexp and mgem-list. The
-          # rest go unused by this job.
+          # The mrbbc library needs nfcxx, uni-algo and stb. The rest go unused
+          # by this job.
           submodules: false
           show-progress: false
           persist-credentials: false
@@ -2521,29 +2632,18 @@ jobs:
             3rd/inicpp 3rd/optcarrot
         run: ./scripts/checkout-submodules.bash
 
-      - name: Download the static dispatch lists
-        # The cross build leaves the core ROM entries the lists name out of its method tables (build_config.rb).
-        uses: actions/download-artifact@v8
-        with:
-          name: bc2cpp-lists
-          path: build-lists
-      - name: Use the static dispatch lists
-        run: echo "BC2CPP_STATIC_DISPATCH_LISTS=$GITHUB_WORKSPACE/build-lists/static_dispatch_lists.json" >> "$GITHUB_ENV"
-
       - uses: actions/setup-python@v7
         with:
           python-version: "3.x"
 
-      - name: Install ruby/rake/gperf/bison
-        # gperf and bison regenerate mruby-compiler's lexer and grammar when a
-        # patch touches their sources, as the pinned fork commit does.
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q ruby rake gperf bison
+      - uses: ruby/setup-ruby@v1
+        # nfcxx's mrbc_rb compiles the world with Prism, which needs Ruby 3.4.
+        with:
+          ruby-version: "3.4"
 
       - name: Cache PlatformIO
-        # Also installs the Kendryte toolchain that build_config.rb's maix
-        # cross-build prefers, so the mruby objects and firmware share a compiler.
+        # Also installs the Kendryte toolchain scripts/maix/mrbbc_mruby.bash
+        # prefers, so the library and firmware share a compiler.
         uses: actions/cache@v6
         with:
           path: |
@@ -2570,8 +2670,10 @@ jobs:
             .pio/build/maix_amigo/firmware.elf
           if-no-files-found: error
 
-      - name: Build maix mruby cross lib + uni-algo
-        # The interpreter and Unicode tables the firmware links below.
+      - name: Build maix mrbbc lib + uni-algo
+        # The Ruby world on mrbbc and the Unicode tables the firmware links below.
+        env:
+          MAIX_MRBBC: "1"
         run: |
           scripts/maix/mruby_build.bash
           scripts/maix/unialgo_build.bash
@@ -2977,7 +3079,7 @@ jobs:
   # compiles: no emulator runs here, so `psp-smoke` boots the EBOOT under PPSSPP.
   # Gated on `changes`, so it runs only when app/psp changed or on a manual run.
   psp:
-    needs: [changes, bc2cpp-lists]
+    needs: [changes]
     if: >-
       ${{ github.event_name != 'issue_comment' && github.event_name != 'pull_request' &&
           (github.event_name == 'workflow_dispatch' || needs.changes.outputs.psp == 'true') }}
@@ -2986,10 +3088,8 @@ jobs:
       - run: git config --global submodule.fetchJobs 4
       - uses: actions/checkout@v7
         with:
-          # The psp mruby cross-build reads 3rd/mruby and its gems, 3rd/stb, and
-          # uni-algo for app/psp. It also needs 3rd/quickjs: rake's
-          # host bootstrap builds mruby-mvjs, which includes quickjs.h. The
-          # `single_format_only` gate does not cover it.
+          # The mrbbc build reads 3rd/nfcxx, mruby-stringio and mruby-marshal,
+          # 3rd/stb, and uni-algo for app/psp; not 3rd/mruby.
           submodules: false
           show-progress: false
           persist-credentials: false
@@ -2997,16 +3097,9 @@ jobs:
       - name: Init submodules
         env:
           SKIP_SUBMODULES: >-
-            3rd/gflags 3rd/ng-log
+            3rd/gflags 3rd/ng-log 3rd/mruby 3rd/quickjs
             3rd/effekseer 3rd/inicpp 3rd/optcarrot
         run: ./scripts/checkout-submodules.bash
-
-      - name: Download the static dispatch lists
-        # The cross build leaves the core ROM entries the lists name out of its method tables (build_config.rb).
-        uses: actions/download-artifact@v8
-        with:
-          name: bc2cpp-lists
-          path: build-lists
 
       - name: Copy vendored Unicode mapping tables
         # mruby-lcf and mruby-rgss rake-time generators read $cp932_table and
@@ -3036,9 +3129,9 @@ jobs:
 
       - name: Build EBOOT (pspdev container)
         # The pspdev image has psp-gcc, cmake and psp-cmake, but no Ruby and no
-        # native gcc. rake's host sub-build needs gcc, and the mruby compiler's
-        # lexer and grammar need gperf and bison (the pinned fork commit
-        # regenerates them). git is for psp_fixup_imports.bash.
+        # native gcc. The mrbbc build (scripts/psp/mrbbc_mruby.rb) needs Ruby
+        # >= 3.4 for nfcxx's mrbc_rb and a host g++ for mrbbc_lower. git is for
+        # psp_fixup_imports.bash.
         #
         # The script replaces $PSPDEV/bin/psp-fixup-imports, which `create_pbp_file`
         # runs after linking, with a patched build. The stock tool mis-links some of
@@ -3051,9 +3144,8 @@ jobs:
           docker run --rm -v "$PWD:/src" -w /src \
             -e cp932_table=/src/.native-build-tables/bestfit932.txt \
             -e jis0208_table=/src/.native-build-tables/JIS0208.TXT \
-            -e BC2CPP_STATIC_DISPATCH_LISTS=/src/build-lists/static_dispatch_lists.json \
             pspdev/pspdev:latest sh -euc '
-            apk add --no-cache ruby ruby-rake build-base git gperf bison
+            apk add --no-cache ruby build-base git
             bash scripts/build/psp_fixup_imports.bash
             psp-cmake -S app/psp -B build-psp
             cmake --build build-psp -j"$(nproc)"
@@ -3254,15 +3346,20 @@ jobs:
           show-progress: false
           persist-credentials: false
 
-      # Android has no system SDL2, so it builds the vendored 3rd/SDL and
-      # 3rd/SDL_mixer, plus every submodule the desktop build needs, nested ones too.
-      # 3rd/nfcxx is not built here, but build_config.rb's host mruby build loads its bc2cpp/host-libs gems
-      # (mruby-require, mruby-rbs), so it must be checked out. Its own submodules (the compiler's) stay out,
-      # as checkout-submodules.bash does for RECURSIVE=1.
+      # The engines run on nfcxx's mrbbc (cmake/mrbbc-desktop.cmake), so 3rd/mruby stays out. Of nfcxx's own
+      # submodules only QBE is built: the XP tools' mrbc_rb is compiled through it for arm64.
       - name: Init submodules
         env:
-          RECURSIVE: 1
-        run: ./scripts/checkout-submodules.bash
+          SKIP_SUBMODULES: 3rd/optcarrot 3rd/mruby
+        run: |
+          ./scripts/checkout-submodules.bash
+          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/qbe
+
+      # The lowering runs nfcxx's mrbc_rb, which needs the bundle's prism (Gemfile.lock)
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.4'
+          bundler-cache: true
 
       - name: Copy vendored Unicode mapping tables
         # Same as the `psp` job's step of the same name.
@@ -3337,7 +3434,7 @@ jobs:
           jis0208_table: ${{ github.workspace }}/.native-build-tables/JIS0208.TXT
         run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
-          ./gradlew :app:assembleDebug --console=plain
+          bundle exec ./gradlew :app:assembleDebug -PrpgmakerMrbbc=true --console=plain
 
       - uses: actions/upload-artifact@v7
         with:

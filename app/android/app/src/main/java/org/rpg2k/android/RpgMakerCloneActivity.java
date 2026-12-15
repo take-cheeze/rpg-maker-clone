@@ -1,5 +1,9 @@
 package org.rpg2k.android;
 
+import android.system.ErrnoException;
+import android.system.Os;
+import android.util.Log;
+import java.io.File;
 import org.libsdl.app.SDLActivity;
 
 /**
@@ -22,6 +26,7 @@ public class RpgMakerCloneActivity extends SDLActivity {
 
     @Override
     protected String[] getArguments() {
+        setXpToolsEnv();
         String gameDir = getExternalFilesDir(null) + "/game";
         // Ensure the directory itself exists, not just its `files` parent:
         // getExternalFilesDir(null) creates that parent as a side effect, but
@@ -50,5 +55,29 @@ public class RpgMakerCloneActivity extends SDLActivity {
             }
         }
         return args.toArray(new String[0]);
+    }
+
+    /**
+     * The mrbbc build's XP / VX engine compiles a game's scripts with two
+     * programs, packaged as native libraries (app/build.gradle) since only
+     * those are installed executable. The engine finds them, and a scratch
+     * directory, through the environment (scripts/mrbbc/xp_world.cxx).
+     */
+    private void setXpToolsEnv() {
+        String libDir = getApplicationInfo().nativeLibraryDir;
+        String[][] vars = {
+            {"NFCAST_RB_MRBC", libDir + "/libmrbc_rb.so"},
+            {"NFCAST_RB_LOWER", libDir + "/libmrbbc_lower.so"},
+        };
+        try {
+            for (String[] v : vars) {
+                if (new File(v[1]).canExecute()) {
+                    Os.setenv(v[0], v[1], true);
+                }
+            }
+            Os.setenv("TMPDIR", getCacheDir().getPath(), false);
+        } catch (ErrnoException e) {
+            Log.e("RPG2K", "[RPGXP] setenv failed: " + e.getMessage());
+        }
     }
 }

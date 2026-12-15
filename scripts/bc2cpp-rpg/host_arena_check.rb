@@ -17,8 +17,8 @@
 require_relative '../../tools/bc2cpp/world_root'
 
 ROOT = BC2CPP_WORLD_ROOT
-FRAME = /bc2cpp_entry_\w+_main_loop\(|game_info->main_loop\(|mrb_funcall\(\w+, \w+, "main_loop"/
-BOOT = /bc2cpp_entry_RPG2k_new\(|game_info->make\(|mrb_obj_new\(M, mrb_class_get\(M, "RPG2k"\)/
+FRAME = /bc2cpp_entry_\w+_main_loop\(|game_info->main_loop\(|mrb_funcall\(\w+, \w+, "main_loop"|maix_ruby_main_loop\(g_mrb/
+BOOT = /bc2cpp_entry_RPG2k_new\(|game_info->make\(|mrb_obj_new\(M, mrb_class_get\(M, "RPG2k"\)|boot_game\(disp\)/
 HOSTS = {
   'app/wio/src/wio_game.cxx' => [FRAME, BOOT],
   'app/wio/src/maix_game_main.cxx' => [FRAME, BOOT],
