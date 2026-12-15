@@ -1612,8 +1612,8 @@ jobs:
             wasm-build/timidity*.data
 
   # The browser build on mrbbc (emcmake cmake -DRPGMAKER_MRBBC=ON): the closed world's engines lowered and compiled with
-  # emcc, no mruby VM, with its Asyncify fallback in asyncify/. Built and checked against Cloudflare's per-file limit only;
-  # the deployed page is still the `wasm` job's, as RPG Maker XP / VX are not in this build.
+  # emcc, no mruby VM, with its Asyncify fallback in asyncify/ and the XP / VX script compiler (xp-tools.*). Built and
+  # checked against Cloudflare's per-file limit; the deployed page is still the `wasm` job's.
   wasm-mrbbc:
     if: ${{ github.event_name != 'issue_comment' && needs.changes.outputs.code == 'true' }}
     needs: changes
@@ -1676,7 +1676,7 @@ jobs:
           status=0
           for f in wasm-mrbbc/index.html wasm-mrbbc/index.js wasm-mrbbc/index.wasm wasm-mrbbc/index.wasm.map \
                    wasm-mrbbc/index.data wasm-mrbbc/asyncify/index.js wasm-mrbbc/asyncify/index.wasm \
-                   wasm-mrbbc/asyncify/index.data; do
+                   wasm-mrbbc/asyncify/index.data wasm-mrbbc/xp-tools.js wasm-mrbbc/xp-tools.wasm; do
             [ -f "$f" ] || continue
             size="$(stat -c%s "$f")"
             printf '%-34s %6.1f MiB\n' "${f#wasm-mrbbc/}" "$(echo "$size" | awk '{print $1/1048576}')"

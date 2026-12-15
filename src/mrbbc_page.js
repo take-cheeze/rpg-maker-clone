@@ -2,7 +2,25 @@
 // switch with JSPI (mrbrt_jspi_pre.js's mrbbcJspiPromising), so a fiber a game resumes can suspend; in the Asyncify build
 // (and without JSPI) they are plain calls, which Asyncify's instrumented exports run fibers through.
 const rpgCall = (name) => Module['mrbbcJspiPromising'] ? Module['mrbbcJspiPromising'](name) : async () => wasmExports[name]();
+// An XP or VX game's scripts are compiled as they load (scripts/mrbbc/xp_world.cxx): the compiler (xp-tools.js, from
+// scripts/mrbbc/xp_tools.rb) is loaded first, from the page's directory (one for both builds).
+const xpGame = () => ['/game/Game.ini', '/game/Data/System.rvdata', '/game/Data/System.rvdata2'].some(
+  (p) => FS.analyzePath(p).exists);
+const loadXpTools = async () => {
+  if (Module['xpTools']) return;
+  if (typeof createXpTools != 'function') {
+    await new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = 'xp-tools.js';
+      s.onload = resolve;
+      s.onerror = () => reject(new Error('could not load the XP / VX script compiler (xp-tools.js)'));
+      document.body.appendChild(s);
+    });
+  }
+  Module['xpTools'] = await createXpTools();
+};
 Module['rpgStartGame'] = async () => {
+  if (xpGame()) await loadXpTools();
   await rpgCall('rpg_start_game')();
   return wasmExports['rpg_start_status']();
 };

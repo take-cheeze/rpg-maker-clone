@@ -2132,7 +2132,7 @@ int main(int argc, char** argv) {
   if (detect_game_kind(game_dir_path) != GameKind::kUnknown) {
 #ifdef RPGMAKER_MRBBC
     // through the page, as a promising call (src/mrbbc_page.js)
-    EM_ASM({ setTimeout(() = > Module['rpgStartGame']()); });
+    EM_ASM({ setTimeout(function() { Module['rpgStartGame'](); }); });
 #else
     rpg_start_game();
 #endif
