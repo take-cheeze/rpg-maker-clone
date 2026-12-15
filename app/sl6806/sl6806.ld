@@ -49,11 +49,12 @@ SECTIONS
     /* SRAM_MAP: the mask ROM keeps its data and stack below 0x00806000 (its vector table's initial SP) and its
      * download mode's 2 KiB USB buffer at 0x0081D000; nothing of the ROM's is above that. This firmware takes over
      * USB, so the stock application's load range in between holds the app's own .bss (the engine stack, the panel and
-     * card buffers), and the heap runs to the end of SRAM. src/sl6806_xip_open.c zeroes .lowbss. */
+     * card buffers), and the heap runs to the end of SRAM. src/sl6806_xip_open.c zeroes .lowbss. wio_game.o is the
+     * engine glue, whose state grows with the libmruby's headers (mrbbc's mruby_compat) and LOWRAM has no slack for. */
     .lowbss (NOLOAD) : ALIGN(8)
     {
         __lowbss_start__ = .;
-        EXCLUDE_FILE(*sl6806_profile.o *sl6806_update.o) *obj/app/*.o(.bss .bss.* COMMON)
+        EXCLUDE_FILE(*sl6806_profile.o *sl6806_update.o *wio_game.o) *obj/app/*.o(.bss .bss.* COMMON)
         *obj/variant/*.o(.bss .bss.* COMMON)
         . = ALIGN(4);
         __lowbss_end__ = .;

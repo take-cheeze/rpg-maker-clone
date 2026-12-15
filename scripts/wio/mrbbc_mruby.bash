@@ -38,7 +38,9 @@ CPU="-mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16"
 # both off), so their archive goes through gcc-ar.
 LTO=-flto
 [ "${WIO_LTO:-1}" = 0 ] && LTO=
-COMMON_FLAGS="$CPU -Os $LTO -fmerge-all-constants -ffunction-sections -fdata-sections -DMRBBC_VALUE=4 -DRPGMAKER_MRBBC=1 -DMRBBC_GC_CONSERVATIVE=1 -DSTBI_NO_THREAD_LOCALS -DWIO_TERMINAL -DARDUINO=10812 -DARDUINO_ARCH_SAMD -DF_CPU=120000000L -D__SAMD51P19A__ -D__SAMD51__ -D__FPU_PRESENT -DARM_MATH_CM4 -DARDUINO_WIO_TERMINAL"
+# MRBBC_BOARD_DEFS: another Cortex-M4F board's defines in place of the Wio Terminal's (scripts/sl6806/build.bash).
+BOARD_DEFS="${MRBBC_BOARD_DEFS:--DWIO_TERMINAL -DARDUINO=10812 -DARDUINO_ARCH_SAMD -DF_CPU=120000000L -D__SAMD51P19A__ -D__SAMD51__ -D__FPU_PRESENT -DARM_MATH_CM4 -DARDUINO_WIO_TERMINAL}"
+COMMON_FLAGS="$CPU -Os $LTO -fmerge-all-constants -ffunction-sections -fdata-sections -DMRBBC_VALUE=4 -DRPGMAKER_MRBBC=1 -DMRBBC_GC_CONSERVATIVE=1 -DSTBI_NO_THREAD_LOCALS $BOARD_DEFS"
 
 # 1. Host mrbc (use MRBC, existing build-wio host mrbc, or mrbc_rb on Ruby >= 3.4).
 mrbc="${MRBC:-$build_dir/host/bin/mrbc}"
