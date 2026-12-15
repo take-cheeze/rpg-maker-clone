@@ -1117,6 +1117,16 @@ assert "Renpy::ATL.parse_line reads the statement subset" do
   assert_nil Renpy::ATL.parse_line("linear xpos 1")
 end
 
+assert "Renpy::ATL.parse_line accepts inline placement keywords" do
+  tc = [["xpos", 0.5], ["xanchor", 0.5], ["ypos", 0.5], ["yanchor", 0.5]]
+  assert_equal [:set, tc + [["alpha", 0.5]]], Renpy::ATL.parse_line("truecenter alpha 0.5")
+  assert_equal [:interp, "easein", 0.5, tc + [["alpha", 1.0]], "easein 0.5 truecenter alpha 1.0"],
+               Renpy::ATL.parse_line("easein 0.5 truecenter alpha 1.0")
+  c = [["xpos", 0.5], ["xanchor", 0.5], ["ypos", 1.0], ["yanchor", 1.0]]
+  assert_equal [:interp, "ease", 0.5, c, "ease 0.5 center"],
+               Renpy::ATL.parse_line("ease 0.5 center")
+end
+
 assert "Renpy::ATL steps linear and eased moves by frame time" do
   ins = [[:inherit, "left"], [:interp, "linear", 1.0, [["xpos", 1.0], ["xanchor", 1.0]], "linear 1.0 xalign 1.0"],
          [:interp, "ease", 1.0, [["alpha", 0.0]], "ease 1.0 alpha 0.0"]]
