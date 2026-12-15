@@ -1,0 +1,1 @@
+- The Wio Arduino qemu test image builds its runtime with the firmware's size-only defines, so it fits the 512 KiB flash.

@@ -30,11 +30,12 @@ SCENARIOS = [
     expects: ['\\[RPG2k-MAP\\] map=371', '\\[RPG2k-BATTLE\\] troop=1'] }
 ].freeze
 
-# Virtual seconds per run, an upper bound: renode_game.bash stops once the game has played its frame count.
-options = { seconds: 120, only: nil, log: nil, jobs: Etc.sysconf(Etc::SC_NPROCESSORS_ONLN) }
+# Virtual seconds per run, an upper bound: renode_game.bash stops once the game has played its frame count (a map's 1800
+# frames take about 210) or the firmware has stopped on an error.
+options = { seconds: 300, only: nil, log: nil, jobs: Etc.sysconf(Etc::SC_NPROCESSORS_ONLN) }
 OptionParser.new do |o|
   o.banner = 'usage: renode_scenarios.rb ELF GAME_DIR [--seconds N] [--only NAME] [--log DIR] [--jobs N]'
-  o.on('--seconds N', Integer, 'virtual seconds per run (default 120)') { |v| options[:seconds] = v }
+  o.on('--seconds N', Integer, 'virtual seconds per run (default 300)') { |v| options[:seconds] = v }
   o.on('--only NAME') { |v| options[:only] = v }
   o.on('--log DIR') { |v| options[:log] = v }
   o.on('--jobs N', Integer, 'scenarios run at once (default: the online CPU count)') { |v| options[:jobs] = v }

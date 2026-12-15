@@ -12,8 +12,9 @@ ivar_scopes:
   - bec7a8dbc60ab32cad2be287067ddf8b8c5a31d85ff62fc3ad221252ac118249
   # Released nodes clear the DisplayHead they are bound to; no ivar or class-result change.
   - 7f74079febbd0a1d5114978c643cb12004dfe74c11ea139f92a683d45f52b50b
-  # A stretch's stepped source column and the mrbbc script location; no ivar or class-result change.
-  - 1b812f2842b09d9a2f530c65c98baf10592742d436e61f1957d9f1f23267c39e
+  # Two RGB565 palette cache slots, a stretch's stepped source column and the mrbbc script location; no ivar or
+  # class-result change.
+  - 244f7d12d4ddf6aa3adf580b51704e5603ece7d782f10444693ce55fc7620c6e
   include/rgss_construct.hxx: 0d9891de5a9824af72008084e6625306b131e2961bf397a0b6b0dd535dfe4fa4
   include/rgss_native_direct.hxx: f7e0c2f49eb80d858d5c46cc49b04c5faba0cfcf7df14de21dde02be2ea4e6de
 class_results:
@@ -29,8 +30,9 @@ class_results:
     - bec7a8dbc60ab32cad2be287067ddf8b8c5a31d85ff62fc3ad221252ac118249
     # Released nodes clear the DisplayHead they are bound to; no ivar or class-result change.
     - 7f74079febbd0a1d5114978c643cb12004dfe74c11ea139f92a683d45f52b50b
-    # A stretch's stepped source column and the mrbbc script location; no ivar or class-result change.
-    - 1b812f2842b09d9a2f530c65c98baf10592742d436e61f1957d9f1f23267c39e
+    # Two RGB565 palette cache slots, a stretch's stepped source column and the mrbbc script location; no ivar or
+    # class-result change.
+    - 244f7d12d4ddf6aa3adf580b51704e5603ece7d782f10444693ce55fc7620c6e
     # mruby-onig-regexp 355af1b changes only the internal character/byte offset conversions (identity on a single-byte
     # string); the natives' result classes and argument handling the tree's pin audits are the same. Both digests stay
     # listed, so the tree's pin of 2116496 and this one are each valid.

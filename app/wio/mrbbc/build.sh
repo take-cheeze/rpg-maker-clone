@@ -93,8 +93,11 @@ fi
 ruby "$nfcxx/scripts/pathb-c-emit.rb" "$out/$name.ir" > "$out/$name.c"
 # shellcheck disable=SC2086
 $CC $CFLAGS -DMRBBC_VALUE="$VALUE" -I"$rt" -c -o "$out/$name.o" "$out/$name.c"
+# The firmware's size-only runtime defines (scripts/wio/mrbbc_mruby.bash): newlib's libm, and no per-site caches. Without
+# them the full runtime this build links is past the 512 KiB flash.
+RT_FLAGS="-DMRBBC_CRMATH=0 -DMRBBC_LOOKUP_CACHE=8 -DMRBBC_NO_SYM_CACHE=1 -DMRBBC_NO_GVAR_CACHE=1 -DMRBBC_NO_IVAR_CACHE=1"
 # shellcheck disable=SC2086
-$CC $CFLAGS -DMRBBC_VALUE="$VALUE" -I"$onig_inc" -c -o "$out/mrbrt.o" "$rt/mrbrt.c"
+$CC $CFLAGS $RT_FLAGS -DMRBBC_VALUE="$VALUE" -I"$onig_inc" -c -o "$out/mrbrt.o" "$rt/mrbrt.c"
 objs=
 if [ "$arduino" -eq 1 ]; then
   # shellcheck disable=SC2086
