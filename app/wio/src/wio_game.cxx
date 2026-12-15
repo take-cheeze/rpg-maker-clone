@@ -212,6 +212,11 @@ bool new_game(mrb_state* M, const WioGameOptions& opt, bool from_sd) {
     set_const(M, MRB_SYM(LCF_EAGER_DATABASE), mrb_true_value());
   if (opt.eager_ce)
     set_const(M, MRB_SYM(RPG2K_EAGER_COMMON_EVENTS), mrb_true_value());
+  // RELEASE_MAP_VIEW (mruby-rpg2k scene/map.rb): a battle drops the hidden map
+  // layers' recorded draws and recomposes them after, for the RAM its screen
+  // needs.
+  if (opt.release_map_view)
+    set_const(M, mrb_intern_lit(M, "RPG2K_RELEASE_MAP_VIEW"), mrb_true_value());
 
   mrb_value args = mrb_ary_new(M);
 #ifdef NFCX_MRUBY_COMPAT_H
