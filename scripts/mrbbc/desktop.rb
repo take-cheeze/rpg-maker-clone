@@ -36,6 +36,11 @@ def unescape_c_string(s)
    .gsub('\\\\', '\\').gsub('\\"', '"').gsub('\\n', "\n").gsub('\\t', "\t")
 end
 
+# The target's tools: CC, CXX, AR and OBJCOPY, each a command line (a cross build gives the compiler its flags there).
+# HOST_CXX builds the lowerer, which runs on the build machine.
+def tool(name, default) = Shellwords.split(ENV.fetch(name, default))
+CC = tool('CC', 'cc')
+CXX = tool('CXX', 'c++')
 def run!(*cmd, **opts)
   stdout, stderr, status = Open3.capture3(*cmd, **opts)
   abort "#{cmd.first(3).join(' ')} failed (#{status.exitstatus}):\n#{stderr}#{stdout}" unless status.success?
@@ -124,24 +129,28 @@ natives_of = lambda do |paths|
 end
 closed_natives = natives_of.call(gem_srcs)
 xp_natives = (natives_of.call(gem_srcs_of.call(xp_native_dirs)) + ['__world_eval']).sort
+# scripts/mrbbc/gem_test.rb lowers the gems' tests against the same natives
+File.write(File.join(work, 'natives.txt'), closed_natives.join("\n"))
+File.write(File.join(xp_work, 'natives.txt'), xp_natives.join("\n"))
 
 # 2. Lower and emit C, the two worlds at once.
 # mrbc_rb run by this Ruby, not its `/usr/bin/env ruby` line: the Nix build sandbox has no /usr/bin/env
 mrbc = ENV.key?('MRBC') ? [ENV['MRBC']] : [RbConfig.ruby, File.join(NFCXX, 'bc2cpp/tools/mrbc_rb/bin/mrbc_rb')]
 lower = ENV.fetch('BC2CPP_MRBBC_LOWER', File.join(work, 'mrbbc_lower'))
+lower_dir = File.join(NFCXX, 'tools/mrbbc')
+srcs_lower = %w[mrb_rite mrb_lower mrbbc_lower_main].map { |f| File.join(lower_dir, "#{f}.cpp") }
 unless ENV.key?('BC2CPP_MRBBC_LOWER')
-  tools = File.join(NFCXX, 'tools/mrbbc')
-  srcs_lower = %w[mrb_rite mrb_lower mrbbc_lower_main].map { |f| File.join(tools, "#{f}.cpp") }
+  tools = lower_dir
   if !File.exist?(lower) || Dir[File.join(tools, '*.[ch]pp')].any? { |f| File.mtime(f) > File.mtime(lower) }
-    run!(ENV.fetch('CXX', 'c++'), '-std=c++17', '-O2', "-I#{tools}", '-o', lower, *srcs_lower)
+    run!(*tool('HOST_CXX', ENV.fetch('CXX', 'c++')), '-std=c++17', '-O2', "-I#{tools}", '-o', lower, *srcs_lower)
   end
 end
 [[work, closed_srcs, closed_natives, []], [xp_work, xp_srcs, xp_natives, ['--module=0,0']]].map do |dir, srcs, natives, mode|
   Thread.new do
-    program = File.join(dir, 'world.rb')
-    File.write(program, srcs.map { |p| File.read(p).chomp + "\n" }.join)
-    run!(*mrbc, '-o', File.join(dir, 'world.mrb'), program)
-    ir = run!(lower, '--value=8', '--pointer=8', *mode, *natives.map { |n| "--native-method=#{n}" },
+    # the sources as one program (mrbc compiles several files as their concatenation), with their debug information: the
+    # lowering keeps each frame's file and line (--source-positions; caller, and RGSS::ErrorReport's script location)
+    run!(*mrbc, '-g', '-o', File.join(dir, 'world.mrb'), *srcs)
+    ir = run!(lower, '--value=8', '--pointer=8', '--source-positions', *mode, *natives.map { |n| "--native-method=#{n}" },
               File.join(dir, 'world.mrb'))
     File.write(File.join(dir, 'world.ir'), ir)
     File.write(File.join(dir, 'world.c'),
@@ -155,7 +164,10 @@ run!({ 'cp932_table' => File.join(ROOT, 'data/unicode-mappings/bestfit932.txt') 
 run!({ 'jis0208_table' => File.join(ROOT, 'data/unicode-mappings/JIS0208.TXT') }, RbConfig.ruby,
      File.join(ROOT, 'mruby-rgss/gen_shinonome_data.rb'), chdir: gen)
 onig_inc, onig_lib = run!('bash', File.join(RT, 'naraku.sh')).lines.map(&:strip)
-defines = %w[-DMRBBC_VALUE=8 -DMRBBC_GC_CONSERVATIVE=1 -DMRBBC_LIBUV=1 -DLCF_ROM_SCHEMA=1 -DRPGMAKER_MRBBC=1 -DRPG2K_SEALED_HOST=1 -DMRUBY_RELEASE_MAJOR=4 -DMRUBY_RELEASE_MINOR=0]
+# MRBBC_ENC_MRUBY and MRBBC_ENV_WRITABLE: mruby's strings (no encoding errors, no transcoding) and ENV, as the VM's;
+# MRBBC_SOURCE_POSITIONS: the frame records the worlds' --source-positions lowering fills (every unit agrees on their size)
+defines = %w[-DMRBBC_VALUE=8 -DMRBBC_GC_CONSERVATIVE=1 -DMRBBC_LIBUV=1 -DMRBBC_ENC_MRUBY=1 -DMRBBC_ENV_WRITABLE=1
+             -DMRBBC_SOURCE_POSITIONS=1 -DLCF_ROM_SCHEMA=1 -DRPGMAKER_MRBBC=1 -DRPG2K_SEALED_HOST=1 -DMRUBY_RELEASE_MAJOR=4 -DMRUBY_RELEASE_MINOR=0]
 includes = [gen, COMPAT, RT, File.join(ROOT, 'mruby-rgss/src'), File.join(ROOT, 'mruby-lcf/src'),
             File.join(ROOT, 'mruby-rpg2k/src'), File.join(ROOT, '3rd/mruby-marshal/include'), File.join(ROOT, '3rd/uni-algo/include'),
             File.join(ROOT, '3rd/stb'), File.join(ROOT, 'include')].map { |d| "-I#{d}" }
@@ -241,19 +253,21 @@ objects = []
 cxx_srcs.uniq.each_with_index do |src, i|
   obj = File.join(work, "#{i}_#{File.basename(src)}.o")
   objects << obj
-  jobs << [ENV.fetch('CXX', 'c++'), '-std=gnu++17', '-O1', '-w', *defines, *includes, '-c', src, '-o', obj]
+  jobs << [*CXX, '-std=gnu++17', '-O1', '-w', *defines, *includes, '-c', src, '-o', obj]
 end
 c_srcs.each_with_index do |src, i|
   obj = File.join(work, "c#{i}_#{File.basename(src)}.o")
   objects << obj
-  jobs << [ENV.fetch('CC', 'cc'), '-std=gnu11', '-O1', '-w', *defines, *includes, '-c', src, '-o', obj]
+  jobs << [*CC, '-std=gnu11', '-O1', '-w', *defines, *includes, '-c', src, '-o', obj]
 end
-# the runtime's host I/O (files, the clock) is libuv's
-uv_cflags = Shellwords.split(run!('pkg-config', '--cflags', 'libuv'))
-[['mrbrt.c', ["-I#{onig_inc}", *uv_cflags]], ['mrbrt_uv.c', uv_cflags]].each do |name, extra|
+# the runtime's host I/O (files, the clock) is libuv's, or plain POSIX calls' with RPGMAKER_MRBBC_HOST_IO=posix (a
+# target without libuv: Android)
+posix_io = ENV['RPGMAKER_MRBBC_HOST_IO'] == 'posix'
+uv_cflags = posix_io ? [] : Shellwords.split(run!('pkg-config', '--cflags', 'libuv'))
+[['mrbrt.c', ["-I#{onig_inc}", *uv_cflags]], [posix_io ? 'mrbrt_posix.c' : 'mrbrt_uv.c', uv_cflags]].each do |name, extra|
   obj = File.join(work, "#{name}.o")
   objects << obj
-  jobs << [ENV.fetch('CC', 'cc'), '-std=gnu99', '-O1', '-w', *defines, "-I#{RT}", *extra, '-c', File.join(RT, name), '-o', obj]
+  jobs << [*CC, '-std=gnu99', '-O1', '-w', *defines, "-I#{RT}", *extra, '-c', File.join(RT, name), '-o', obj]
 end
 # The two worlds' entries, renamed apart (closed_* and xp_*); the runtime's calls into the program go to the one that
 # runs (scripts/mrbbc/xp_world.cxx defines the process's). Every other symbol of a world is made local, so the two
@@ -263,14 +277,14 @@ worlds = { 'closed' => work, 'xp' => xp_work }
 world_objects = worlds.map do |prefix, dir|
   obj = File.join(dir, 'world.c.o')
   renames = ENTRIES.map { |n| "-D#{n}=#{prefix}_#{n.delete_prefix('mrbbc_').delete_prefix('mrb_')}" }
-  jobs << [ENV.fetch('CC', 'cc'), '-std=gnu99', '-O1', '-w', *defines, "-I#{RT}", *renames, '-c', File.join(dir, 'world.c'),
+  jobs << [*CC, '-std=gnu99', '-O1', '-w', *defines, "-I#{RT}", *renames, '-c', File.join(dir, 'world.c'),
            '-o', obj]
   [prefix, obj]
 end
 # nfcast-rb's World, its runtime entries renamed for xp_world.cxx to call
 world_cpp = File.join(work, 'nfcast_rb_world.cpp.o')
 objects << world_cpp
-jobs << [ENV.fetch('CXX', 'c++'), '-std=gnu++17', '-O1', '-w', *defines, *includes,
+jobs << [*CXX, '-std=gnu++17', '-O1', '-w', *defines, *includes,
          '-Dmrbbc_user_call=nfcast_world_user_call', '-Dmrbbc_user_yield=nfcast_world_user_yield', '-c',
          File.join(nfcast, 'nfcast_rb_world.cpp'), '-o', world_cpp]
 failures = []
@@ -289,7 +303,7 @@ abort "compile failures (#{failures.size}):\n#{failures.join("\n")}" unless fail
 world_objects.each do |prefix, obj|
   local = File.join(File.dirname(obj), 'world.o')
   keep = ENTRIES.flat_map { |n| ['--keep-global-symbol', "#{prefix}_#{n.delete_prefix('mrbbc_').delete_prefix('mrb_')}"] }
-  run!(ENV.fetch('OBJCOPY', 'objcopy'), *keep, obj, local)
+  run!(*tool('OBJCOPY', 'objcopy'), *keep, obj, local)
   objects << local
 end
 
@@ -319,15 +333,25 @@ while pos < data.bytesize
 end
 lib = File.join(out, 'libmruby.a')
 FileUtils.rm_f(lib)
-run!(ENV.fetch('AR', 'ar'), 'rcs', lib, *objects, *Dir[File.join(onig, '*.o')])
+run!(*tool('AR', 'ar'), 'rcs', lib, *objects, *Dir[File.join(onig, '*.o')])
+# the archive's members: scripts/mrbbc/gem_test.rb links them with a gem's tests in place of a world
+File.write(File.join(work, 'objects.txt'), (objects + Dir[File.join(onig, '*.o')]).join("\n"))
 puts lib
 
 # 4. The programs the engine runs on a game's scripts (xp_world.cxx), native so that the host needs no Ruby. Put next
 # to the executable (RPGMAKER_XP_TOOLS): mrbc_rb compiled by mrbbc itself (nfcxx's native/build.rb, with QBE), and the
 # lowerer.
+# XP_TOOLS_QBE_TARGET (a cross build): they are the target's, built with CC and CXX (XP_TOOLS_LDFLAGS added to the
+# lowerer's link), mrbc_rb's assembly QBE's for that target.
 tools_out = ENV.fetch('RPGMAKER_XP_TOOLS', File.join(out, 'xp-tools'))
+qbe_target = ENV['XP_TOOLS_QBE_TARGET'].to_s
 FileUtils.mkdir_p(tools_out)
-FileUtils.cp(lower, File.join(tools_out, 'mrbbc_lower'))
+if qbe_target.empty?
+  FileUtils.cp(lower, File.join(tools_out, 'mrbbc_lower'))
+else
+  run!(*CXX, '-std=c++17', '-O2', "-I#{lower_dir}", *tool('XP_TOOLS_LDFLAGS', ''), '-o', File.join(tools_out, 'mrbbc_lower'),
+       *srcs_lower)
+end
 compiler = File.join(tools_out, 'mrbc_rb')
 inputs = Dir[File.join(NFCXX, '{bc2cpp/tools/{mrbc_rb,bc2cpp,script_world},tests/mrbbc/runtime}/**/*.{rb,c,h}'),
              File.join(NFCXX, 'scripts/pathb-qbe-emit.rb')] + [lower]
@@ -339,6 +363,21 @@ if !File.executable?(compiler) || inputs.any? { |f| File.mtime(f) > File.mtime(c
   FileUtils.cp_r(File.join(NFCXX, '3rd/qbe'), qbe)
   FileUtils.rm_f([File.join(qbe, '.git'), File.join(qbe, 'config.h')])
   run!('make', '-C', qbe)
-  run!({ 'QBE' => File.join(qbe, 'qbe'), 'BC2CPP_MRBBC_LOWER' => lower }, RbConfig.ruby,
-       File.join(NFCXX, 'bc2cpp/tools/mrbc_rb/native/build.rb'), '-o', compiler)
+  qbe_cmd = File.join(qbe, 'qbe')
+  unless qbe_target.empty?
+    # build.rb runs QBE with no target option
+    qbe_cmd = File.join(work, 'qbe-target')
+    File.write(qbe_cmd, "#!/bin/sh\nexec #{Shellwords.escape(File.join(qbe, 'qbe'))} -t #{Shellwords.escape(qbe_target)} \"$@\"\n")
+    File.chmod(0o755, qbe_cmd)
+  end
+  env = { 'QBE' => qbe_cmd, 'BC2CPP_MRBBC_LOWER' => lower }
+  env['MRBBC_HOST_BACKEND'] = 'posix' if posix_io
+  if CC.size > 1
+    # build.rb runs CC as one word
+    cc = File.join(work, 'tools-cc')
+    File.write(cc, "#!/bin/sh\nexec #{Shellwords.join(CC)} \"$@\"\n")
+    File.chmod(0o755, cc)
+    env['CC'] = cc
+  end
+  run!(env, RbConfig.ruby, File.join(NFCXX, 'bc2cpp/tools/mrbc_rb/native/build.rb'), '-o', compiler)
 end

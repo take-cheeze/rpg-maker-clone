@@ -6,6 +6,7 @@
 # Usage: scripts/sl6806/build.bash [BUILD_DIR, default ./build-sl6806] [GAME_DIR]
 #   SL6806_STEPS="lib app"  which halves to run (default both)
 #   SL6806_DEV=1            the poll-mode firmware (app/sl6806/README.md), into BUILD_DIR/app-dev
+#   SL6806_MRBBC=1          the engine library from nfcxx's mrbbc (scripts/wio/mrbbc_mruby.bash): no mruby VM
 # Needs what scripts/wio/build.bash needs (the nix `bc2cpp` shell) and the PlatformIO arm-none-eabi toolchain.
 set -euo pipefail
 
@@ -24,10 +25,9 @@ toolchain="$pio_home/packages/toolchain-gccarmnoneeabi/bin"
 sl6806="$root/3rd/sl6806"
 [ -f "$sl6806/cores/sl6806/Arduino.h" ] || git submodule update --init 3rd/sl6806
 
-if [[ " $steps " == *" lib "* ]]; then
-  lists="$(BC2CPP_LISTS_WORLD=wio scripts/bc2cpp/static_dispatch_lists.bash "$build_dir")"
-  export BC2CPP_STATIC_DISPATCH_LISTS="$lists"
+mrbbc="${SL6806_MRBBC:-0}"
 
+if [[ " $steps " == *" lib "* ]]; then
   unialgo="$build_dir/unialgo"
   if [ ! -s "$unialgo/libuni-algo.a" ]; then
     mkdir -p "$unialgo"
@@ -40,6 +40,16 @@ if [[ " $steps " == *" lib "* ]]; then
       "$root/3rd/uni-algo/src/data.cpp" -o "$unialgo/data.o"
     "$toolchain/arm-none-eabi-ar" rcs "$unialgo/libuni-algo.a" "$unialgo/data.o"
   fi
+fi
+
+if [[ " $steps " == *" lib "* ]] && [ "$mrbbc" = 1 ]; then
+  # The Wio's mrbbc world, with this board's defines and Arduino core.
+  PATH="$toolchain:$PATH" \
+    MRBBC_BOARD_DEFS="-DWIO_TERMINAL -DRGSS_WIO_EXTERNAL_HAL -DSL6806=1 -DF_CPU=64000000UL" \
+    "$root/scripts/wio/mrbbc_mruby.bash" "$build_dir" "$sl6806/cores/sl6806:$sl6806/variants/p20_player"
+elif [[ " $steps " == *" lib "* ]]; then
+  lists="$(BC2CPP_LISTS_WORLD=wio scripts/bc2cpp/static_dispatch_lists.bash "$build_dir")"
+  export BC2CPP_STATIC_DISPATCH_LISTS="$lists"
 
   echo "error: SL6806 build is not yet migrated to mrbbc (3rd/nfcxx); 3rd/mruby has been removed." >&2
   exit 1
@@ -49,7 +59,7 @@ if [[ " $steps " == *" app "* ]]; then
   app_dir="$build_dir/app"
   [ "${SL6806_DEV:-0}" = 1 ] && app_dir="$build_dir/app-dev"
   args=(BUILD_DIR="$app_dir" DEV="${SL6806_DEV:-0}" MRUBY_BUILD_DIR="$build_dir/wio" UNIALGO_DIR="$build_dir/unialgo"
-        SL6806_DIR="$sl6806" PREFIX="$toolchain/arm-none-eabi-")
+        SL6806_DIR="$sl6806" PREFIX="$toolchain/arm-none-eabi-" MRBBC="$mrbbc")
   [ -n "$game_dir" ] && args+=(GAME_DIR="$game_dir")
   make -C "$root/app/sl6806" "${args[@]}" -j"$(nproc)"
 fi

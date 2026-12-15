@@ -119,4 +119,7 @@ extern "C" void mrb_mruby_rpgxp_engine_adopt(mrb_state* M) {
   }
   mrb_define_class_method(M, mrb_class_get(M, "RPGXP"), "__world_eval",
                           world_eval, MRB_ARGS_REQ(2));
+  // the main object, a section's self, for Kernel#eval
+  // (mruby-rpgxp/mrblib_mrbbc/world_eval.rb)
+  mrb_gv_set(M, mrb_intern_lit(M, "$__xp_main"), mrb_top_self(M));
 }

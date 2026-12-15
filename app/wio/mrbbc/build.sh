@@ -94,8 +94,11 @@ if grep -qE '\(string "(Regexp|URI|grapheme_clusters)\\000"\)' "$out/$name.ir"; 
 else
   rt_extra_flags+=(-DMRBBC_NO_REGEXP=1)
 fi
+# The firmware's size-only runtime defines (scripts/wio/mrbbc_mruby.bash): newlib's libm, and no per-site caches. Without
+# them the full runtime this build links is past the 512 KiB flash.
+RT_FLAGS="-DMRBBC_CRMATH=0 -DMRBBC_LOOKUP_CACHE=8 -DMRBBC_NO_SYM_CACHE=1 -DMRBBC_NO_GVAR_CACHE=1 -DMRBBC_NO_IVAR_CACHE=1"
 # shellcheck disable=SC2086
-$CC $CFLAGS -DMRBBC_VALUE="$VALUE" "${rt_extra_flags[@]}" -c -o "$out/mrbrt.o" "$rt/mrbrt.c"
+$CC $CFLAGS $RT_FLAGS -DMRBBC_VALUE="$VALUE" "${rt_extra_flags[@]}" -c -o "$out/mrbrt.o" "$rt/mrbrt.c"
 objs=
 if [ "$arduino" -eq 1 ]; then
   # shellcheck disable=SC2086

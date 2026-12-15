@@ -400,11 +400,13 @@ assert "LCF decodes boolean chunks (1 byte 0/1)" do
   assert_equal 3, db[:common_event][1][:start_term]
 end
 
+# An event command's bytes. At the top level: a closed world (scripts/mrbbc/gem_test.rb) defines no method in a block.
+def lcf_command(code, indent, str, params)
+  lcf_ber(code) + lcf_ber(indent) + lcf_ber(str.bytesize) + str +
+    lcf_ber(params.size) + params.map { |p| lcf_ber(p) }.join
+end
+
 assert "LCF.parse_event_commands decodes an event command list" do
-  def lcf_command(code, indent, str, params)
-    lcf_ber(code) + lcf_ber(indent) + lcf_ber(str.bytesize) + str +
-      lcf_ber(params.size) + params.map { |p| lcf_ber(p) }.join
-  end
   blob = lcf_command(10110, 0, "Hi", [1, 2]) + lcf_command(10210, 1, "", [0, 3, 3, 0])
   cmds = LCF.parse_event_commands(blob)
   assert_equal 2, cmds.size
@@ -416,10 +418,6 @@ assert "LCF.parse_event_commands decodes an event command list" do
 end
 
 assert "LCF::EventList reads each command as parse_event_commands does" do
-  def lcf_command(code, indent, str, params)
-    lcf_ber(code) + lcf_ber(indent) + lcf_ber(str.bytesize) + str +
-      lcf_ber(params.size) + params.map { |p| lcf_ber(p) }.join
-  end
   blob = lcf_command(10110, 0, "Hi", [1, -2]) + lcf_command(10210, 1, "", [0, 3, 3, 0]) +
          lcf_command(10, 0, "", []) + lcf_command(12010, 2, "\x82\xa0", [2147483647])
   list = LCF::EventList.new(blob)
@@ -538,10 +536,6 @@ assert "LCF.parse_move_commands shares one command per parameterless id" do
 end
 
 assert "LCF.encode_event_commands is the exact inverse of .parse_event_commands" do
-  def lcf_command(code, indent, str, params)
-    lcf_ber(code) + lcf_ber(indent) + lcf_ber(str.bytesize) + str +
-      lcf_ber(params.size) + params.map { |p| lcf_ber(p) }.join
-  end
   cmds = [LCF::EventCommand.build(10110, 0, "Hi", [1, 2]),
           LCF::EventCommand.build(10210, 1, "", [0, 3, 3, 0])]
   expected = lcf_command(10110, 0, "Hi", [1, 2]) + lcf_command(10210, 1, "", [0, 3, 3, 0])

@@ -998,7 +998,11 @@ class RPG2k
     # map's own interpreter and opens on the map's next frame, exactly like a
     # random encounter's would; the battle then waits for input until the run
     # times out. A no-op when the flag is unset.
-    scene.headless_battle(headless_battle_troop) if headless_battle_troop
+    if headless_battle_troop && view_test_picture
+      scene.view_test(headless_battle_troop, view_test_picture)
+    elsif headless_battle_troop
+      scene.headless_battle(headless_battle_troop)
+    end
     # --rpg2k_map_editor / --rpg2k_chipset_editor / --rpg2k_preview_animation:
     # jump straight to the named debug tool once the map is up, the same way
     # --rpg2k_battle_troop jumps straight to a fight -- skips navigating
@@ -1048,6 +1052,13 @@ class RPG2k
   # never define it) raises NameError, rescued to nil.
   def headless_battle_troop
     RPG2K_BATTLE_TROOP.zero? ? nil : RPG2K_BATTLE_TROOP
+  rescue NameError
+    nil
+  end
+
+  # --rpg2k_view_test: the picture Scene::Map#view_test shows, or nil when unset.
+  def view_test_picture
+    RPG2K_VIEW_TEST.empty? ? nil : RPG2K_VIEW_TEST
   rescue NameError
     nil
   end

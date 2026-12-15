@@ -1,0 +1,1 @@
+- **Ren'Py**: inline placement keywords (`truecenter`, `center`, …) on multi-property ATL lines and warper statements like `ease 0.5 center alpha 1.0` now expand to their pos/anchor transform pairs instead of being skipped, unblocking the menu/sprite transforms the real games run.

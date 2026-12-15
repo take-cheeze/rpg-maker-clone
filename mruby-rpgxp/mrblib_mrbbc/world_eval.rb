@@ -39,6 +39,10 @@ end
 # the caller as self. The caller's local variables are not visible to it.
 module Kernel
   def eval(source, _binding = nil, file = '(eval)', _line = 1)
+    # the top level's eval (self the main object, $__xp_main: scripts/mrbbc/xp_world.cxx) is a section of its own, so that
+    # its class and module definitions stay top-level ones
+    return RPGXP.__world_eval(source, file) if equal?($__xp_main)
+
     saved = $__xp_eval_self
     $__xp_eval_self = self
     begin

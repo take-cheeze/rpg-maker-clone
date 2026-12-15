@@ -24,5 +24,5 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 build_dir="${1:-$root/build-maix-mruby}"
-echo "error: Maix build is not yet migrated to mrbbc (3rd/nfcxx); 3rd/mruby has been removed." >&2
-exit 1
+# Maix uses nfcxx's mrbbc runtime (3rd/mruby has been removed).
+exec "$root/scripts/maix/mrbbc_mruby.bash" "$build_dir"

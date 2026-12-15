@@ -354,7 +354,7 @@ end
 
 assert "Wolf::Project.project? also recognizes a packed Data.wolf" do
   dir = "tmp_wolf_test_data_wolf_detect"
-  Dir.mkdir(dir) unless FileTest.directory?(dir)
+  Dir.mkdir(dir) unless File.directory?(dir)
   begin
     assert_false Wolf::Project.project?(dir)
     File.open("#{dir}/Data.wolf", "wb") { |f| f.write(Wolf::DataWolf.pack([["f.bin", "x"]])) }
@@ -362,7 +362,7 @@ assert "Wolf::Project.project? also recognizes a packed Data.wolf" do
     assert_equal "#{dir}/Data.wolf", Wolf::DataWolf.find(dir)
   ensure
     File.delete("#{dir}/Data.wolf") if File.exist?("#{dir}/Data.wolf")
-    Dir.delete(dir) if FileTest.directory?(dir)
+    Dir.delete(dir) if File.directory?(dir)
   end
 end
 
@@ -2836,7 +2836,7 @@ end
 
 assert "Wolf::Interpreter#exec_save_load round-trips variables/strings/map/hero-position through a real save file" do
   root = "tmp_wolf_test_save_project"
-  Dir.mkdir(root) unless FileTest.directory?(root)
+  Dir.mkdir(root) unless File.directory?(root)
   begin
     store = Wolf::VarStore.new(WolfTestFakeProject.new)
     store.set_number(2_000_040, 111)
@@ -2859,14 +2859,14 @@ assert "Wolf::Interpreter#exec_save_load round-trips variables/strings/map/hero-
     assert_equal [4, 7, 8], interp2.pending_teleport
   ensure
     File.delete("#{root}/Save/SaveData20.sav") if File.exist?("#{root}/Save/SaveData20.sav")
-    Dir.delete("#{root}/Save") if FileTest.directory?("#{root}/Save")
-    Dir.delete(root) if FileTest.directory?(root)
+    Dir.delete("#{root}/Save") if File.directory?("#{root}/Save")
+    Dir.delete(root) if File.directory?(root)
   end
 end
 
 assert "Wolf::Interpreter#exec_save_load's Load is a no-op (help/04ev_file.html's own documented default) when no save exists" do
   root = "tmp_wolf_test_save_project"
-  Dir.mkdir(root) unless FileTest.directory?(root)
+  Dir.mkdir(root) unless File.directory?(root)
   begin
     store = Wolf::VarStore.new(WolfTestFakeProject.new)
     store.set_number(2_000_041, 999)
@@ -2876,7 +2876,7 @@ assert "Wolf::Interpreter#exec_save_load's Load is a no-op (help/04ev_file.html'
     assert_equal 999, store.number(2_000_041) # untouched
     assert_nil interp.pending_teleport
   ensure
-    Dir.delete(root) if FileTest.directory?(root)
+    Dir.delete(root) if File.directory?(root)
   end
 end
 
@@ -2891,7 +2891,7 @@ end
 
 assert "Wolf::Interpreter#exec_save_load's Load stops the Run that issued it early and drops every other active Run" do
   root = "tmp_wolf_test_save_project"
-  Dir.mkdir(root) unless FileTest.directory?(root)
+  Dir.mkdir(root) unless File.directory?(root)
   begin
     store = Wolf::VarStore.new(WolfTestFakeProject.new)
     store.set_number(2_000_040, 111)
@@ -2926,8 +2926,8 @@ assert "Wolf::Interpreter#exec_save_load's Load stops the Run that issued it ear
     assert_false interp.blocking? # every Run, including the still-active blocker, was dropped
   ensure
     File.delete("#{root}/Save/SaveData23.sav") if File.exist?("#{root}/Save/SaveData23.sav")
-    Dir.delete("#{root}/Save") if FileTest.directory?("#{root}/Save")
-    Dir.delete(root) if FileTest.directory?(root)
+    Dir.delete("#{root}/Save") if File.directory?("#{root}/Save")
+    Dir.delete(root) if File.directory?(root)
   end
 end
 
@@ -2935,7 +2935,7 @@ end
 
 assert "Wolf::Interpreter#exec_save_variable/#exec_load_variable round-trip a number and a string through a real save file" do
   root = "tmp_wolf_test_save_project"
-  Dir.mkdir(root) unless FileTest.directory?(root)
+  Dir.mkdir(root) unless File.directory?(root)
   begin
     store = Wolf::VarStore.new(WolfTestFakeProject.new)
     store.set_number(2_000_010, 99)
@@ -2957,14 +2957,14 @@ assert "Wolf::Interpreter#exec_save_variable/#exec_load_variable round-trip a nu
     assert_equal "hello save", store2.string(3_000_020)
   ensure
     File.delete("#{root}/Save/SaveData07.sav") if File.exist?("#{root}/Save/SaveData07.sav")
-    Dir.delete("#{root}/Save") if FileTest.directory?("#{root}/Save")
-    Dir.delete(root) if FileTest.directory?(root)
+    Dir.delete("#{root}/Save") if File.directory?("#{root}/Save")
+    Dir.delete(root) if File.directory?(root)
   end
 end
 
 assert "Wolf::Interpreter#exec_load_variable defaults to 0/\"\" for a save file or key that does not exist" do
   root = "tmp_wolf_test_save_project"
-  Dir.mkdir(root) unless FileTest.directory?(root)
+  Dir.mkdir(root) unless File.directory?(root)
   begin
     store = Wolf::VarStore.new(WolfTestFakeProject.new)
     interp = Wolf::Interpreter.new(WolfTestFakeProject.new, store)
@@ -2974,7 +2974,7 @@ assert "Wolf::Interpreter#exec_load_variable defaults to 0/\"\" for a save file 
     assert_equal 0, store.number(2_000_021)
     assert_equal "", store.string(3_000_021)
   ensure
-    Dir.delete(root) if FileTest.directory?(root)
+    Dir.delete(root) if File.directory?(root)
   end
 end
 
@@ -2983,7 +2983,7 @@ assert "Wolf::Interpreter#exec_load_variable special-cases system variable 24 to
   # 0=失敗)" -- confirmed by real data (CE#94's own save/load screen
   # renderer reads it first, before any other slot preview info).
   root = "tmp_wolf_test_save_project"
-  Dir.mkdir(root) unless FileTest.directory?(root)
+  Dir.mkdir(root) unless File.directory?(root)
   begin
     store = Wolf::VarStore.new(WolfTestFakeProject.new)
     interp = Wolf::Interpreter.new(WolfTestFakeProject.new, store)
@@ -2998,14 +2998,14 @@ assert "Wolf::Interpreter#exec_load_variable special-cases system variable 24 to
     assert_equal 1, store.number(2_000_022)
   ensure
     File.delete("#{root}/Save/SaveData09.sav") if File.exist?("#{root}/Save/SaveData09.sav")
-    Dir.delete("#{root}/Save") if FileTest.directory?("#{root}/Save")
-    Dir.delete(root) if FileTest.directory?(root)
+    Dir.delete("#{root}/Save") if File.directory?("#{root}/Save")
+    Dir.delete(root) if File.directory?(root)
   end
 end
 
 assert "Wolf::Interpreter#exec_save_variable/#exec_load_variable can name the save file directly via a string variable" do
   root = "tmp_wolf_test_save_project"
-  Dir.mkdir(root) unless FileTest.directory?(root)
+  Dir.mkdir(root) unless File.directory?(root)
   begin
     store = Wolf::VarStore.new(WolfTestFakeProject.new)
     store.set_string(3_000_030, "custom_save.sav")
@@ -3027,7 +3027,7 @@ assert "Wolf::Interpreter#exec_save_variable/#exec_load_variable can name the sa
     assert_false File.exist?("../escape.sav")
   ensure
     File.delete("#{root}/custom_save.sav") if File.exist?("#{root}/custom_save.sav")
-    Dir.delete(root) if FileTest.directory?(root)
+    Dir.delete(root) if File.directory?(root)
   end
 end
 

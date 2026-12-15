@@ -3,13 +3,13 @@
 // setup() brings up, in order: Serial, the display
 // (maix_display_create over the real panel driver), the touch controller,
 // then the cross-built interpreter (mrb_open over the full RPG2k+LCF+RGSS
-// gem set, one string eval). It then paints the frame solid red and pushes
-// it through the flush a drawn frame takes -- the
-// Renode LCD-capture rig (CI's maix-smoke job) asserts those red pixels,
-// which proves the HAL pushes real frames through the real driver path, not
-// just that it links. loop() polls input into RGSS::Input every frame and
-// echoes the bitmask over Serial on change (idle under Renode), plus the
-// usual heartbeat.
+// gem set, one probe: a string eval on the VM; on mrbbc, which has no
+// compiler, a call into the compiled Ruby). It then paints the frame solid red
+// and pushes it through the flush a drawn frame takes -- the Renode LCD-capture
+// rig (CI's maix-smoke job) asserts those red pixels, which proves the HAL
+// pushes real frames through the real driver path, not just that it links.
+// loop() polls input into RGSS::Input every frame and echoes the bitmask over
+// Serial on change (idle under Renode), plus the usual heartbeat.
 //
 // No game scene yet -- display/input/SD are proven here so the scene tree
 // can land on working HAL in the next slice (see app/maix/README.md).
@@ -20,30 +20,45 @@
 #include <Arduino.h>
 
 #include <mruby.h>
+#include <mruby/array.h>
 #include <mruby/compile.h>
+#include <mruby/error.h>
 #include <mruby/string.h>
 
 #include "maix.hxx"
+#include "maix_ruby.hxx"
 
 // Evaluated inside the opened interpreter; the smoke test asserts this
 // exact line on Serial. Side-effect free: no game code runs here, only
 // proof the parser, the VM and string handling all work on this chip.
-constexpr char kProbe[] = "\"maix-ruby-alive\"";
+[[maybe_unused]] constexpr char kProbe[] = "\"maix-ruby-alive\"";
 
 namespace {
 
 mrb_state* g_mrb = nullptr;
 uint32_t g_last_keys = 0;
 
-void report_string(mrb_state* mrb, mrb_value value) {
+void report_probe(mrb_state* mrb) {
+  maix_ruby_run(mrb, [mrb] {
+#ifdef NFCX_MRUBY_COMPAT_H
+    // A method of the compiled world (mruby-rgss's Array#include?).
+    mrb_value value = mrb_str_new_cstr(mrb, "maix-ruby-alive");
+    mrb_value list = mrb_ary_new(mrb);
+    mrb_ary_push(mrb, list, value);
+    if (!mrb_test(mrb_funcall(mrb, list, "include?", 1, value)))
+      value = mrb_str_new_cstr(mrb, "(include? is false)");
+#else
+    mrb_value value = mrb_load_string(mrb, kProbe);
+    if (mrb->exc)
+      return;
+#endif
+    Serial.print("maix-rgss-boot: eval -> ");
+    Serial.println(RSTRING_PTR(value));
+  });
   if (mrb->exc) {
     Serial.println("maix-rgss-boot: EXCEPTION during eval");
     mrb->exc = nullptr;
-    return;
   }
-  value = mrb_str_to_str(mrb, value);
-  Serial.print("maix-rgss-boot: eval -> ");
-  Serial.println(RSTRING_PTR(value));
 }
 
 void show_keys(uint32_t mask) {
@@ -69,7 +84,7 @@ void setup(void) {
   Serial.println("maix-rgss-boot: display ok");
   maix_input_init();
 
-  g_mrb = mrb_open();
+  g_mrb = maix_ruby_open();
   if (g_mrb == nullptr) {
     Serial.println("maix-rgss-boot: mrb_open failed");
     return;
@@ -78,13 +93,20 @@ void setup(void) {
   if (g_mrb->exc) {
     mrb_value exc = mrb_obj_value(g_mrb->exc);
     g_mrb->exc = nullptr;
-    mrb_value text = mrb_inspect(g_mrb, exc);
     Serial.print("maix-rgss-boot: gem init failed: ");
-    Serial.println(g_mrb->exc ? "(inspect raised)" : RSTRING_PTR(text));
+    Serial.print(mrb_obj_classname(g_mrb, exc));
+    Serial.print(" ");
+    // Naming the exception cannot allocate, so a NoMemoryError is still shown.
+    RBasic* mesg = mrb_exc_ptr(exc)->mesg;
+    if (mesg && mesg->tt == MRB_TT_STRING) {
+      const mrb_value m = mrb_obj_value(mesg);
+      Serial.write(RSTRING_PTR(m), RSTRING_LEN(m));
+    }
+    Serial.println();
     return;
   }
   Serial.println("maix-rgss-boot: mrb_open ok");
-  report_string(g_mrb, mrb_load_string(g_mrb, kProbe));
+  report_probe(g_mrb);
 
   // Solid red through the frame and the flush a drawn frame takes: the LCD
   // capture asserts these pixels (see app/maix/README.md "LCD capture").
@@ -100,7 +122,7 @@ void loop(void) {
   if (g_mrb) {
     // Each RGSS::Input call leaves its result in the GC arena.
     const int ai = mrb_gc_arena_save(g_mrb);
-    rgss_maix_poll(g_mrb);
+    maix_ruby_run(g_mrb, [] { rgss_maix_poll(g_mrb); });
     mrb_gc_arena_restore(g_mrb, ai);
   }
   show_keys(maix_input_scan());

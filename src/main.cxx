@@ -140,6 +140,21 @@ DEFINE_bool(
     "--rpg2k_battle_troop=N to also be set (unlike --rpg2k_battle_troop, this "
     "does not imply a default troop -- there is no fight to play out without "
     "one). False disables it (default)");
+DEFINE_string(
+    rpg2k_view_test,
+    "",
+    "For RPG Maker 2000/2003, with --rpg2k_battle_troop: before the fight, "
+    "show "
+    "this Picture and start rain, a tint, a long flash and shake and a shown "
+    "timer (Scene::Map#view_test), so a frame comparison of the battle covers "
+    "every overlay it hides");
+DEFINE_bool(
+    rpg2k_release_map_view,
+    false,
+    "For RPG Maker 2000/2003: drop the map's hidden layer drawings while a "
+    "battle runs and recompose them after it (RELEASE_MAP_VIEW, which the Wio "
+    "build always sets for the RAM its battle screen needs); for comparing "
+    "frames with and without it");
 DEFINE_bool(
     rpg2k_map_editor,
     false,
@@ -1360,6 +1375,8 @@ static void disable_non_test_play_flags() {
   reset_int(FLAGS_rpg2k_preview_map, "rpg2k_preview_map");
   reset_int(FLAGS_rpg2k_battle_troop, "rpg2k_battle_troop");
   reset_bool(FLAGS_rpg2k_battle_play, "rpg2k_battle_play");
+  reset_bool(FLAGS_rpg2k_release_map_view, "rpg2k_release_map_view");
+  reset_string(FLAGS_rpg2k_view_test, "rpg2k_view_test");
   reset_bool(FLAGS_rgss_host_new_game, "rgss_host_new_game");
   reset_bool(FLAGS_rgss_host_move_test, "rgss_host_move_test");
   reset_bool(FLAGS_rgss_host_menu_test, "rgss_host_menu_test");
@@ -1889,6 +1906,13 @@ int main(int argc, char** argv) {
   mrb_const_set(M, mrb_obj_value(M->object_class),
                 mrb_intern_lit(M, "RPG2K_BATTLE_PLAY"),
                 mrb_bool_value(FLAGS_rpg2k_battle_play));
+  mrb_const_set(M, mrb_obj_value(M->object_class),
+                mrb_intern_lit(M, "RPG2K_VIEW_TEST"),
+                mrb_str_new_cstr(M, FLAGS_rpg2k_view_test.c_str()));
+  if (FLAGS_rpg2k_release_map_view)
+    mrb_const_set(M, mrb_obj_value(M->object_class),
+                  mrb_intern_lit(M, "RPG2K_RELEASE_MAP_VIEW"),
+                  mrb_true_value());
   // --rpg2k_map_editor / --rpg2k_chipset_editor / --rpg2k_preview_animation:
   // RPG2k#start_new_game opens the named debug tool once the map is up. See
   // each flag's own definition above.

@@ -132,6 +132,16 @@ module Renpy
         n = number(words[1])
         return n.is_a?(Integer) && n > 0 ? [:repeat, n] : nil
       end
+      if head == "warp" && words.size >= 3
+        # Compiled user-warper form: `warp <name> <seconds> [props...]`.
+        # The Python warper isn't callable; ATL.warp falls back to linear.
+        warper = words[1]
+        wt = value(words[2], vars)
+        return nil if wt.nil?
+        wpairs = props(words[3..], vars)
+        return nil if wpairs.nil? || wpairs.any? { |p, _| FLAGS.include?(p) }
+        return [:interp, warper, wt.is_a?(Array) ? wt : wt.to_f, wpairs, text]
+      end
       if WARPERS.include?(head)
         t = words.size >= 2 ? value(words[1], vars) : nil
         return nil if t.nil?
@@ -199,6 +209,14 @@ module Renpy
       i = 0
       while i < words.size
         name = words[i]
+        b = TRANSFORMS[name]
+        unless b.nil?
+          # Placement keywords (center/truecenter/...) take no value.
+          pairs.push(["xpos", b[0] / 2.0], ["xanchor", b[1] / 2.0],
+                     ["ypos", b[2] / 2.0], ["yanchor", b[3] / 2.0])
+          i += 1
+          next
+        end
         arg = words[i + 1]
         return nil if arg.nil?
         if name == "crop"
