@@ -1,6 +1,8 @@
-// RPGMAKER_MRBBC_XP: the XP engine, lowered in module mode and linked in
+// The mrbbc desktop's XP / VX engine, lowered in module mode and linked in
 // (symbols renamed), adopted by an nfcast-rb World that then loads the game's
-// script sections.
+// script sections; and the runtime's entries into the program, which go to
+// that World once it exists and to the closed world otherwise
+// (scripts/mrbbc/desktop.rb).
 #include <unistd.h>
 
 #include <cstdio>
@@ -9,6 +11,7 @@
 
 #include "mruby.h"
 #include "mruby/string.h"
+#include "nfcast_rb_mruby.hpp"
 #include "nfcast_rb_world.hpp"
 
 extern "C" {
@@ -16,6 +19,11 @@ void xp_user_call(int, MV*, MV*, MV*, long);
 void xp_user_call_kw(int, MV*, MV*, MV*, long, long);
 void xp_user_yield(MV*, const MV*, MV*, long);
 void xp_irep_0(MV*);
+void closed_user_call(int, MV*, MV*, MV*, long);
+void closed_user_yield(MV*, const MV*, MV*, long);
+// nfcast_rb_world.cpp's mrbbc_user_call and mrbbc_user_yield, renamed
+void nfcast_world_user_call(int, MV*, MV*, MV*, long);
+void nfcast_world_user_yield(MV*, const MV*, MV*, long);
 void mrb_mruby_rpgxp_engine_adopt(mrb_state* M);
 }
 
@@ -63,7 +71,27 @@ mrb_value world_eval(mrb_state* M, mrb_value) {
 }
 }  // namespace
 
+// One engine family runs per process (src/main.cxx's init_maker_gem), so the
+// World, once made, owns every program method number.
+extern "C" void mrbbc_user_call(int id, MV* ret, MV* argv, MV* blk, long argc) {
+  if (g_world)
+    nfcast_world_user_call(id, ret, argv, blk, argc);
+  else
+    closed_user_call(id, ret, argv, blk, argc);
+}
+extern "C" void mrbbc_user_yield(MV* ret, const MV* blk, MV* argv, long argc) {
+  if (g_world)
+    nfcast_world_user_yield(ret, blk, argv, argc);
+  else
+    closed_user_yield(ret, blk, argv, argc);
+}
+
 extern "C" void mrb_mruby_rpgxp_engine_adopt(mrb_state* M) {
+  // XP's and VX's gem inits both come here; the engine is one module
+  static bool adopted;
+  if (adopted)
+    return;
+  adopted = true;
   const std::string mrbc = tool("NFCAST_RB_MRBC", "mrbc_rb");
   static nfcast_rb::PipelineCompiler compiler(
       std::getenv("NFCAST_RB_MRBC") ? mrbc : quoted(mrbc),
@@ -77,6 +105,14 @@ extern "C" void mrb_mruby_rpgxp_engine_adopt(mrb_state* M) {
   MV ret;
   if (!world.adopt(engine, &ret, &err)) {
     std::fprintf(stderr, "[RPGXP] engine: %s: %s\n", err.kind.c_str(),
+                 err.message.c_str());
+    mrb_raise(M, mrb_class_get(M, "RuntimeError"),
+              "the XP engine did not load");
+  }
+  // the natives' mrb_funcall of a builtin (mruby-marshal's IO#write) runs it
+  // through the World
+  if (!nfcast_rb::attach_mruby(&world, &err)) {
+    std::fprintf(stderr, "[RPGXP] World prelude: %s: %s\n", err.kind.c_str(),
                  err.message.c_str());
     mrb_raise(M, mrb_class_get(M, "RuntimeError"),
               "the XP engine did not load");

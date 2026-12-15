@@ -1,4 +1,4 @@
-# The mrbbc XP build (cmake RPGMAKER_MRBBC_XP): a script section is a module loaded into nfcast-rb's World
+# The mrbbc desktop's XP / VX engine: a script section is a module loaded into nfcast-rb's World
 # (scripts/mrbbc/xp_world.cxx), since a compiled engine has no Kernel#eval. Loaded after script_host.rb, whose
 # definition it replaces.
 def rgss_eval_section(source, name)

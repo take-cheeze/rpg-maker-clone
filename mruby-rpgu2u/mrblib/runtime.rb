@@ -245,9 +245,7 @@ class RPGU2U
         @sheets[name] = nil
         return nil
       end
-      # Not File.join: mrbbc lowers File's host methods by name only while the world defines no File of
-      # its own, and LCF::File is one.
-      bitmap = RGSS::Bitmap.new("#{@project.dir}/#{rel}")
+      bitmap = RGSS::Bitmap.new(File.join(@project.dir, rel))
       @sheets[name] = bitmap
       settings = @project.tileset(name)
       @sheet_widths[name] = settings ? settings.sheet_w : 16

@@ -1,0 +1,1 @@
+- **Ren'Py**: the root `store` module is now a value `setattr(store, name, value)` can target — dynamic store-variable writes such as audio file aliases resolve and persist instead of raising `name 'store' is not defined`.
