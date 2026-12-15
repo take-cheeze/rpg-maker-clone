@@ -1127,6 +1127,12 @@ assert "Renpy::ATL.parse_line accepts inline placement keywords" do
                Renpy::ATL.parse_line("ease 0.5 center")
 end
 
+assert "Renpy::ATL.parse_line reads the compiled warp prefix" do
+  assert_equal [:interp, "acdc_warp", 0.5, [["xpos", 0.5], ["xanchor", 0.5]],
+                "warp acdc_warp 0.5 xalign 0.5"],
+               Renpy::ATL.parse_line("warp acdc_warp 0.5 xalign 0.5")
+end
+
 assert "Renpy::ATL steps linear and eased moves by frame time" do
   ins = [[:inherit, "left"], [:interp, "linear", 1.0, [["xpos", 1.0], ["xanchor", 1.0]], "linear 1.0 xalign 1.0"],
          [:interp, "ease", 1.0, [["alpha", 0.0]], "ease 1.0 alpha 0.0"]]
