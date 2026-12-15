@@ -461,6 +461,9 @@ module Renpy
     # is Python's NameError.
     def self.lookup(name, store)
       return store[name] if store.key?(name)
+      # The root store module as a value: setattr(store, dynamic_name, v).
+      # `store.x` reads are special-cased below straight through the scope.
+      return PyModule.new("store") if name == "store"
       if name.include?(".")
         # `store.x` is the store's own x (Ren'Py's store module).
         return lookup(name[6..], store) if name.start_with?("store.") && name.size > 6
@@ -1219,7 +1222,11 @@ module Renpy
       when "setattr"
         want_args(name, args, 3, 3)
         raise ExprError, "attribute name must be string" unless args[1].is_a?(String)
-        Python.setattr(args[0], args[1], args[2])
+        if args[0].is_a?(PyModule) && args[0].name == "store"
+          store[args[1]] = args[2]
+        else
+          Python.setattr(args[0], args[1], args[2])
+        end
         nil
       when "super"
         # super(Class, obj), the Python 2 spelling, as well as super().

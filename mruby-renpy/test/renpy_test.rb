@@ -2268,6 +2268,16 @@ assert("Ren'Py platform booleans and renpy.version for the options screen") do
   assert_equal [false, false, false, true, false, false, [8, 3, 7]], pair
 end
 
+assert("Ren'Py setattr(store, name, value) writes a dynamic store variable") do
+  st = {}
+  Renpy::Python.run([[0, "def sa():"],
+                     [4, "setattr(store, 'music_demo', 'demo.ogg')"],
+                     [4, "return music_demo"]], st)
+  ok, ret = Renpy::PyLib.screen_call(st["sa"], [], st, "sa")
+  assert_true ok
+  assert_equal "demo.ogg", ret
+end
+
 assert "Renpy::PyLib Action, BarValue and Displayable subclasses" do
   st = {}
   Renpy::Python.run([[0, "class Pick(Action):"], [4, "def __init__(self, v):"], [8, "self.v = v"],
