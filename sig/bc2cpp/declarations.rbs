@@ -1347,6 +1347,7 @@ module Renpy::PyLib
   def self.days_of: (untyped, untyped, untyped) -> untyped
   def self.displayable_box: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def self.displayable_of: (untyped, untyped) -> untyped
+  def self.each_game_file: (untyped, ?untyped) -> untyped
   def self.game_dir: () -> untyped
   def self.game_file?: (untyped, untyped) -> untyped
   def self.getattr: (untyped, untyped) -> untyped
@@ -1358,6 +1359,7 @@ module Renpy::PyLib
   def self.input_value: (untyped, untyped) -> untyped
   def self.isoformat: (untyped, untyped) -> untyped
   def self.lexer_method: (untyped, untyped, untyped, untyped) -> untyped
+  def self.list_game_files: () -> untyped
   def self.lookup: (untyped, untyped) -> untyped
   def self.make_date: (untyped, untyped, untyped) -> untyped
   def self.make_datetime: (untyped, untyped, untyped) -> untyped

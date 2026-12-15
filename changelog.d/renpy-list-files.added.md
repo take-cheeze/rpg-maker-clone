@@ -1,0 +1,1 @@
+- **Ren'Py**: `renpy.list_files()` lists loose game files and archive members for Python and screens that scan the game's assets.
