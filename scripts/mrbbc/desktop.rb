@@ -1,9 +1,9 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
-# The desktop's libmruby on nfcxx's mrbbc runtime instead of the mruby VM (CMake's RPGMAKER_MRBBC): the RPG2000/2003 and
-# MV/MZ closed world lowered by mrbbc_lower and emitted as C, the runtime and its mruby C API layer (mruby_compat), and the
-# native gems. src/*.cxx compiles against mruby_compat's headers and links this archive.
+# The desktop's libmruby on nfcxx's mrbbc runtime instead of the mruby VM (CMake's RPGMAKER_MRBBC): the RPG2000/2003,
+# MV/MZ, U2U and WOLF RPG Editor closed world lowered by mrbbc_lower and emitted as C, the runtime and its mruby C API
+# layer (mruby_compat), and the native gems. src/*.cxx compiles against mruby_compat's headers and links this archive.
 #
 #   ruby scripts/mrbbc/desktop.rb BUILD_DIR
 #
@@ -55,8 +55,10 @@ if XP
                           .sub(/^class SystemCallError < StandardError.*?(?=^class Win32API)/m, ''))
   xp_files = %w[lib rgss_data rgss_library script_host rgssad].map { |f| "#{ROOT}/mruby-rpgxp/mrblib/#{f}.rb" }
   xp_files[2] = library
+  # VX / VX Ace (mruby-rpgvx) run on the same engine: its sources in its gem's load order
+  vx_files = %w[lib rgss2_data rgss2_runtime rgss_data].map { |f| "#{ROOT}/mruby-rpgvx/mrblib/#{f}.rb" }
   srcs = [enum_rb] + external + Dir["#{ROOT}/mruby-rgss/mrblib/*.rb"].sort +
-         xp_files + Dir["#{ROOT}/mruby-rpgxp/mrblib_mrbbc/*.rb"].sort
+         xp_files + Dir["#{ROOT}/mruby-rpgxp/mrblib_mrbbc/*.rb"].sort + vx_files
 else
   # mrbbc has a builtin WeakRef, which its lowering calls by name (__getobj__). mruby-rpg2k/mrblib/weakref.rb, the shim
   # for the builds without one, would make that name a program method and take the call off the builtin path.
@@ -66,9 +68,12 @@ else
   srcs += Dir["#{ROOT}/mruby-mvjs/mrblib/*.rb"].sort
   # RPG Maker U2U shares the world: it draws through mruby-rgss and has no natives. Its mrbgem.rake's rbfiles order.
   srcs += %w[json data runtime].map { |f| "#{ROOT}/mruby-rpgu2u/mrblib/#{f}.rb" }
+  # WOLF RPG Editor, in mrbgem.rake's load order
+  srcs += %w[wolf data_wolf data vars save_data interpreter runtime].map { |f| "#{ROOT}/mruby-wolf/mrblib/#{f}.rb" }
 end
 native_dirs = %w[3rd/mruby-stringio 3rd/mruby-marshal mruby-lcf mruby-rpg2k]
 native_dirs << 'mruby-mvjs' unless XP
+native_dirs << 'mruby-wolf' unless XP
 native_srcs = native_dirs.flat_map { |dir| Dir["#{ROOT}/#{dir}/src/**/*.{c,cc,cpp,cxx}"] }
 native_srcs.concat(bc2cpp_rgss_native_srcs(ROOT, ListsWorld.name)).sort!
 # the desktop's own: the terminal displays stay (src/main.cxx offers them), the TTS is the real one (src/voicevox_tts.cxx
@@ -142,8 +147,8 @@ unless XP
     defines += %w[-D__EFFEKSEER_RENDERER_GLES3__ -DMVJS_EFFEKSEER_BUILD_ENABLED]
   end
 end
-# src/main.cxx's gem entry points (the mruby build generates them): the shared gems, then the engine's natives (RPG2k's or
-# MV/MZ's) and the world's top level, which defines every class and method
+# src/main.cxx's gem entry points (the mruby build generates them): the shared gems, then the engine's natives (RPG2k's,
+# MV/MZ's or WOLF's) and the world's top level, which defines every class and method
 init = File.join(gen, 'mrbbc_desktop_init.c')
 File.write(init, <<~C)
   #include "mruby.h"
@@ -160,6 +165,7 @@ File.write(init, <<~C)
     mrb_mruby_rgss_gem_init(M);
   }
   void mrb_mruby_mvjs_gem_init(mrb_state *M);
+  void mrb_mruby_wolf_gem_init(mrb_state *M);
   static void run_world(void) {
     static int done;
     MV ret = mrb_nil_value();
@@ -176,6 +182,10 @@ File.write(init, <<~C)
     run_world();
   }
   void rpg_maker_init_rpgu2u_gem(mrb_state *M) { rpg_maker_init_rpg2k_gem(M); }
+  void rpg_maker_init_wolf_gem(mrb_state *M) {
+    mrb_mruby_wolf_gem_init(M);
+    run_world();
+  }
 C
 if XP
   File.write(init, File.read(init)
@@ -184,6 +194,7 @@ if XP
     .sub(/void mrb_mruby_mvjs_gem_init.*\z/m, <<~C))
       void rpg_maker_init_rpg2k_gem(mrb_state *M) { (void)M; }
       void rpg_maker_init_rpgxp_gem(mrb_state *M) { mrb_mruby_rpgxp_engine_adopt(M); }
+      void rpg_maker_init_rpgvx_gem(mrb_state *M) { mrb_mruby_rpgxp_engine_adopt(M); }
     C
 end
 cxx_srcs = gem_srcs.reject { |p| p.end_with?('.c') } +

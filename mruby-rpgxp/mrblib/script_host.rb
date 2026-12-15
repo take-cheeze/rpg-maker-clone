@@ -194,7 +194,6 @@ class RPGXP
     BACKTRACE_FRAMES = 12
 
     def self.report_backtrace(e)
-      return unless e.respond_to?(:backtrace)
       frames = e.backtrace
       return if frames.nil? || frames.empty?
       frames.first(BACKTRACE_FRAMES).each do |frame|

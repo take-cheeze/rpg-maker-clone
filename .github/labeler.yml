@@ -102,6 +102,7 @@
           - "mruby-wolf/**"
           - "scripts/*wolf*"
           - "scripts/download/wolfrpg-sample.bash"
+          - "scripts/wolf/boot_check.bash"
           - "scripts/wolf/data_wolf_check.rb"
           - "scripts/wolf/interpreter_check.rb"
           - "scripts/wolf/testbed_check.rb"
