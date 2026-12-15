@@ -4254,6 +4254,7 @@ class RPG2k
   def return_to_title: () -> untyped
   def show_game_over: (?untyped) -> untyped
   def start: () -> untyped
+  def view_test_picture: () -> untyped
   def self.db_path: () -> untyped
 end
 # bc2cpp-native: base_rpg
@@ -4879,6 +4880,8 @@ class RPG2k::Scene::Map < RPG2k::Scene::Base
   def rebuild_live_event: (untyped, untyped, untyped, untyped, untyped) -> untyped
   def record_compact_positions: () -> untyped
   def record_value: (untyped, untyped, untyped) -> untyped
+  def release_map_view: () -> untyped
+  def release_map_view?: () -> untyped
   def reload_windowskin: () -> untyped
   def reset_compact_events: () -> untyped
   def reset_fade_bitmap: () -> untyped
@@ -4935,6 +4938,7 @@ class RPG2k::Scene::Map < RPG2k::Scene::Base
   def vehicle_pixel: (untyped) -> untyped
   def vehicle_world: (untyped) -> untyped
   def victory_bgm: () -> untyped
+  def view_test: (untyped, untyped) -> untyped
   def warn_stale_terrain: (untyped, untyped, untyped) -> untyped
   def weather_drift: (untyped) -> untyped
   def weather_particle_count: (untyped) -> untyped
