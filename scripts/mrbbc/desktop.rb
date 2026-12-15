@@ -62,6 +62,10 @@ else
   # for the builds without one, would make that name a program method and take the call off the builtin path.
   srcs = [enum_rb] + external + closed_world_mrblib_srcs(ROOT, core_gems: nil)
                                 .reject { |path| path.end_with?('/mruby-rpg2k/mrblib/weakref.rb') }
+  # Ren'Py's .rpy and Python are data to this world (expr.rb interprets them); its files in mrbgem.rake's load order,
+  # without the nfcast-py engine (native_py.rb)
+  srcs += %w[script atl expr archive rpyc runtime transition screen style controls audio image pylib]
+          .map { |name| "#{ROOT}/mruby-renpy/mrblib/#{name}.rb" } + ["#{ROOT}/mruby-renpy/mrblib_mrbbc/native_py_off.rb"]
 end
 native_dirs = %w[3rd/mruby-stringio 3rd/mruby-marshal mruby-lcf mruby-rpg2k]
 native_srcs = native_dirs.flat_map { |dir| Dir["#{ROOT}/#{dir}/src/**/*.{c,cc,cpp,cxx}"] }
@@ -147,6 +151,11 @@ File.write(init, <<~C)
   void rpg_maker_init_rpg2k_gem(mrb_state *M) {
     MV ret = mrb_nil_value();
     mrb_mruby_rpg2k_gem_init(M);
+    mrb_irep_0(&ret);
+  }
+  void rpg_maker_init_renpy_gem(mrb_state *M) {
+    MV ret = mrb_nil_value();
+    (void)M;
     mrb_irep_0(&ret);
   }
 C

@@ -1,7 +1,7 @@
 # RPG2k closed-world lint
 
-bc2cpp compiles the Ruby in `mruby-rpg2k`, `mruby-lcf` and `mruby-rgss` as a
-closed world. A compiled call can skip dynamic dispatch only when every method
+bc2cpp and mrbbc compile the Ruby in `mruby-rpg2k`, `mruby-lcf`, `mruby-rgss`
+and `mruby-renpy` as a closed world. A compiled call can skip dynamic dispatch only when every method
 it might reach is visible to that analysis, so these constructs are linted:
 
 | Cop | Flags |

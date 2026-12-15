@@ -1,7 +1,7 @@
-# RPGMAKER_MRBBC: the `mruby` target as the RPG2000/2003 closed world on nfcxx's
-# mrbbc runtime (scripts/mrbbc/desktop.rb) instead of mruby's rake build. The
-# sources that include <mruby.h> compile against mruby_compat's headers and the
-# presym table desktop.rb writes.
+# RPGMAKER_MRBBC: the `mruby` target as the RPG2000/2003 and Ren'Py closed world
+# on nfcxx's mrbbc runtime (scripts/mrbbc/desktop.rb) instead of mruby's rake
+# build. The sources that include <mruby.h> compile against mruby_compat's
+# headers and the presym table desktop.rb writes.
 set(MRBBC_DESKTOP_DIR "${CMAKE_CURRENT_BINARY_DIR}/mrbbc")
 set(MRBBC_RUNTIME_DIR
     "${CMAKE_CURRENT_SOURCE_DIR}/3rd/nfcxx/tests/mrbbc/runtime")
@@ -19,6 +19,8 @@ file(
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-lcf/src/*
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rpg2k/mrblib/*.rb
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rpg2k/src/*
+  ${CMAKE_CURRENT_SOURCE_DIR}/mruby-renpy/mrblib/*.rb
+  ${CMAKE_CURRENT_SOURCE_DIR}/mruby-renpy/mrblib_mrbbc/*.rb
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rpgxp/mrblib/*.rb
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rpgxp/mrblib_mrbbc/*.rb
   ${CMAKE_CURRENT_SOURCE_DIR}/scripts/mrbbc/xp_world.cxx
@@ -39,7 +41,8 @@ add_custom_command(
   DEPENDS ${mrbbc_desktop_inputs}
           ${CMAKE_CURRENT_SOURCE_DIR}/scripts/mrbbc/desktop.rb
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
-  COMMENT "Lowering the RPG2000/2003 world with mrbbc and building its runtime"
+  COMMENT
+    "Lowering the RPG2000/2003 and Ren'Py world with mrbbc and building its runtime"
   VERBATIM)
 add_custom_target(mruby_build DEPENDS "${MRBBC_LIBMRUBY}")
 

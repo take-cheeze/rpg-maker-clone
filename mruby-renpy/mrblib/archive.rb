@@ -228,7 +228,7 @@ module Renpy
     # Every opcode consumes at least one byte, so the loop is bounded by the
     # input size.
     def run
-      until @i >= @b.size
+      until @i >= @b.bytesize
         op = byte
         case op
         when 0x80 # PROTO
@@ -446,7 +446,7 @@ module Renpy
     end
 
     def byte
-      raise Error, "pickle: truncated" if @i >= @b.size
+      raise Error, "pickle: truncated" if @i >= @b.bytesize
       v = @b.getbyte(@i)
       @i += 1
       v
@@ -507,15 +507,15 @@ module Renpy
     end
 
     def skip(n)
-      raise Error, "pickle: truncated" if @i + n > @b.size
+      raise Error, "pickle: truncated" if @i + n > @b.bytesize
       @i += n
     end
 
-    # A length-prefixed byte string, as raw bytes: one byte is one character
-    # and every byte survives the trip (text stays UTF-8 bytes).
+    # A length-prefixed byte string, as raw bytes (byteslice: @i counts bytes
+    # whatever the String's encoding; text stays UTF-8 bytes).
     def bytes_as(n)
-      raise Error, "pickle: truncated" if @i + n > @b.size
-      v = @b[@i, n]
+      raise Error, "pickle: truncated" if @i + n > @b.bytesize
+      v = @b.byteslice(@i, n)
       @i += n
       v
     end
