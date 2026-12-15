@@ -97,6 +97,7 @@ constexpr uint32_t kFailFrame = 0x6A6EBAD3;
 constexpr uint32_t kNoRom = 0x6A6EBAD4;
 
 constexpr uint32_t kFailOom = 0x6A6EBAD5;
+constexpr uint32_t kFailExit = 0x6A6EBAD6;
 
 // Halts the core for good once the run is over, so the rest of Renode's time
 // budget passes without emulating a spin.
@@ -491,6 +492,16 @@ void setup(void) {
     wio_diag_printf("[Wio] guard_test: the store did not fault\n");
   }
   probe("setup");
+  // A fatal error ends in exit() (mrbbc's uncaught NoMemoryError), whose _exit
+  // spins: the run is over, so renode_game.bash stops at once.
+  atexit([] {
+    if (g_result != kRunning)
+      return;
+    probe("exit");
+    report_stack();
+    wio_diag_printf("STOP frame=%ld reason=exit\n", g_frame);
+    g_result = kFailExit;
+  });
   wio_game_files_begin();
   const bool from_sd = wio_sd_state() == WIO_SD_GAME;
   probe("sd");
