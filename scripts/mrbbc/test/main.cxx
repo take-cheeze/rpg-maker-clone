@@ -62,40 +62,58 @@ static std::string describe(mrb_state* M, mrb_value err) {
          std::string(RSTRING_PTR(s), (size_t)RSTRING_LEN(s));
 }
 
-static int report_raise(mrb_state* M, mrb_value err, const char* what) {
-  fprintf(stderr, "%s raised %s\n", what, describe(M, err).c_str());
-  return 1;
-}
+static int g_argc;
+static char** g_argv;
+static mrb_state* g_M;
+static int g_status = 1;
 
-int main(int argc, char** argv) {
-  mrb_state* M = mrb_open();
-  mrb_bool failed = false;
-  mrb_value err = mrb_protect_error(M, body, NULL, &failed);
-  if (failed)
-    return report_raise(M, err, "the test program");
+/* the program, inside a run of the runtime: its collector runs only in one
+ * (src/main.cxx's game loop is one too) */
+static void run_program(MV* ret) {
+  mrb_state* M = g_M;
+  /* unprotected: a raise or the report's exit ends the run, which main reports
+   */
+  body(M, NULL);
+  *ret = mrb_nil_value();
 #ifdef GEM_TEST_XP
-  for (int i = 1; i < argc; ++i) {
-    std::ifstream in(argv[i], std::ios::binary);
+  mrb_bool failed = false;
+  mrb_value err;
+  for (int i = 1; i < g_argc; ++i) {
+    std::ifstream in(g_argv[i], std::ios::binary);
     std::stringstream text;
     text << in.rdbuf();
     const std::string src = text.str();
-    section_path = argv[i];
+    section_path = g_argv[i];
     err = mrb_protect_error(M, run_section, (void*)&src, &failed);
     if (failed) {
       /* the file's tests did not run: a failure of its own, which the runner
        * counts as any other */
-      const char* base = strrchr(argv[i], '/');
-      printf("Fail: %s did not load\n - %s\n", base ? base + 1 : argv[i],
+      const char* base = strrchr(g_argv[i], '/');
+      printf("Fail: %s did not load\n - %s\n", base ? base + 1 : g_argv[i],
              describe(M, err).c_str());
       fflush(stdout);
     }
   }
-  return 0; /* the last section reports; the runner reads the results from the
-               output */
+  g_status = 0; /* the last section reports; the runner reads the results from
+                   the output */
 #else
-  (void)argc;
-  (void)argv;
-#endif
   fprintf(stderr, "the test program ended without its report\n");
-  return 1;
+#endif
+}
+
+int main(int argc, char** argv) {
+  g_argc = argc;
+  g_argv = argv;
+  g_M = mrb_open();
+  MrbbcCallError error{};
+  MV ret = mrb_nil_value();
+  const int run = mrbbc_run_status(run_program, &ret, &error);
+  if (run == MRBBC_RUN_EXIT)
+    return mrbbc_run_exit_status();
+  if (run != MRBBC_RUN_OK) {
+    fprintf(stderr, "the test program raised %s: %s\n", error.kind,
+            error.message);
+    return 1;
+  }
+  return g_status;
 }

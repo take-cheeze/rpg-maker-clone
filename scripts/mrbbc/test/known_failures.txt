@@ -7,13 +7,5 @@ mruby-rpgvx	VX Ace RPG:: classes reopen with their real stock superclass
 # Range bounds other than Integer/nil ("A".."Z")
 mruby-rpgxp	RGSSAD v1 round-trips entries (names, binary data, key advances)
 mruby-rpgxp	RGSSAD v3 (.rgss3a) round-trips entries
-# nfcast-rb sends Dir.glob by name instead of to the host's Dir
-mruby-rpgxp	Dir.glob covers the patterns real scripts use for save/protect checks
-# pixel bytes outgrow the bound: a collection from the pixel allocator does not free unreferenced Bitmaps
-mruby-rgss	RGSS::Bitmap pixels nothing holds are collected by their bytes
-# ROM bitmap pin counts
-mruby-rgss	RGSS::Bitmap pins a sourced ROM bitmap while it points into it
 # a native reads no Ruby call stack (mruby's ci) for the logging script's file:line
 mruby-rgss	RGSS::ErrorReport stamps a bridged line with the script's location
-# the conservative collector keeps a dead copy of a mapped String alive from the C stack
-mruby-lcf	FILE_CACHE: lcf_mapped_in_use finds what points into mapped bytes

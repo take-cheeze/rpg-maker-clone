@@ -2720,6 +2720,12 @@ assert "RGSS::Bitmap reads a ROM bitmap in place, as its file would decode" do
   end
 end
 
+# A bitmap that nothing references once this returns.
+def rgss_test_unreferenced_bitmap(path)
+  RGSS::Bitmap.new(path, true)
+  nil
+end
+
 assert "RGSS::Bitmap pins a sourced ROM bitmap while it points into it" do
   next true unless RGSS::Bitmap.respond_to?(:_rom_bitmap_source)
   file = "test-palette-src.png"
@@ -2751,8 +2757,9 @@ assert "RGSS::Bitmap pins a sourced ROM bitmap while it points into it" do
     assert_raise(RuntimeError) { RGSS::Bitmap.new("srcroot/Pics/c.png", true) }
     b.dispose
     assert_equal base + 1, RGSS::Bitmap._rom_bitmap_pins
-    # An unreferenced bitmap's pin goes with the collection the full source asks for.
-    RGSS::Bitmap.new("srcroot/Pics/b.png", true)
+    # An unreferenced bitmap's pin goes with the collection the full source asks for. Made in a method, so that no
+    # register of this block still holds it (a compiled block keeps its temporaries in its frame).
+    rgss_test_unreferenced_bitmap("srcroot/Pics/b.png")
     assert_equal base + 2, RGSS::Bitmap._rom_bitmap_pins
     cc = RGSS::Bitmap.new("srcroot/Pics/c.png", true)
     assert_equal [4, 2], [cc.width, cc.height]
