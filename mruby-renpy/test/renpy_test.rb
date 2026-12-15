@@ -2297,6 +2297,20 @@ assert("Ren'Py setattr(store, name, value) writes a dynamic store variable") do
   assert_equal "demo.ogg", ret
 end
 
+assert("Ren'Py frozenset() and the gettext identity _() value") do
+  st = {}
+  Renpy::Python.run([[0, "def fb():"],
+                     [4, "fs = frozenset(['a', 'b', 'a'])"],
+                     [4, "tr = list(map(_, ['x', 'y']))"],
+                     [4, "return (sorted(fs), tr, _('z'))"]], st)
+  ok, ret = Renpy::PyLib.screen_call(st["fb"], [], st, "fb")
+  assert_true ok
+  fs, tr, z = ret
+  assert_equal ["a", "b"], fs
+  assert_equal ["x", "y"], tr
+  assert_equal "z", z
+end
+
 assert("Ren'Py achievement module: has reports no unlocks and sync is a no-op") do
   st = {}
   Renpy::Python.run([[0, "def ach():"],

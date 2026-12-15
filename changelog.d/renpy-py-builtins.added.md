@@ -1,0 +1,1 @@
+- **Ren'Py**: Python builtins the games use at init — `frozenset()` and the gettext `_` value (e.g. `list(map(_, words))`) — now resolve; `_` is identity in the default language and `frozenset` builds the same set value as `set()`.
