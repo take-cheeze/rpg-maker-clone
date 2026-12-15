@@ -124,46 +124,93 @@ add_subdirectory(${REPO_ROOT}/3rd/uni-algo 3rd/uni-algo EXCLUDE_FROM_ALL)
 include(${REPO_ROOT}/cmake/uni-algo-trim.cmake)
 rpg2k_trim_uni_algo()
 
-# Build libmruby.a for the psp target via mruby's own rake-based build system
-# (build_config.rb's `psp` MRuby::CrossBuild), the same way the root
-# CMakeLists.txt does for the desktop/wasm builds -- factored into
-# cmake/build-mruby.cmake since both drive the same rake invocation with only
-# the target name, gem list and a few extra rake options differing.
-#
-# Unlike the root build, no native `mrbc`-producing host build needs its own
-# CC/CXX override here: build_config.rb's psp block hardcodes psp-gcc/psp-g++
-# directly (conf.cc.command = 'psp-gcc', ...), and the host build alongside it
-# (which still produces mrbc) uses the ambient CC/CXX -- ordinary host
-# compilers, since this CMake project's own C/CXX compiler *is* the psp
-# cross-compiler (set via the pspdev toolchain file), not a host one.
-include(${REPO_ROOT}/cmake/build-mruby.cmake)
-rpg2k_add_mruby(
-  TARGET_NAME
-  psp
-  REPO_ROOT
-  ${REPO_ROOT}
-  PROJECT_BUILD_DIR
-  ${CMAKE_CURRENT_BINARY_DIR}
-  # Mirrors the root CMakeLists.txt's gem list, trimmed to what
-  # build_config.rb's psp cross-build actually pulls in (rpg_maker_gems with
-  # include_mvjs: false -- no mruby-mvjs/quickjs on this target).
-  GEMS
-  mruby-rgss
-  mruby-lcf
-  mruby-rpg2k
-  mruby-rpgxp
-  mruby-rpgvx
-  mruby-wolf
-  # The RPGMAKER_BC2CPP=1-only compiled gems (build_config.rb adds them to the
-  # closed-world psp/wio/maix builds). Listed so an edit to one (its
-  # src/register.cxx, generated from compiled_gems.yml) re-runs rake on a plain
-  # incremental `cmake --build`.
-  mruby-lcf-compiled
-  mruby-rpg2k-compiled
-  mruby-rgss-compiled
-  mruby-core-compiled
-  MRB_OPTS
-  MRUBY_TARGET=psp)
+# RPG2K_PSP_MRBBC: libmruby.a is nfcxx's mrbbc runtime with the RPG2k closed
+# world (scripts/psp/mrbbc_mruby.rb) instead of the mruby VM below. Only RPG2k
+# runs on it: main.cxx reports an XP / VX project as unsupported.
+option(RPG2K_PSP_MRBBC "Link the mrbbc runtime instead of the mruby VM" ON)
+if(RPG2K_PSP_MRBBC)
+  set(MRBBC_PSP_DIR "${CMAKE_CURRENT_BINARY_DIR}/mrbbc")
+  set(MRBBC_RUNTIME_DIR "${REPO_ROOT}/3rd/nfcxx/tests/mrbbc/runtime")
+  set(MRBBC_LIBMRUBY "${MRBBC_PSP_DIR}/libmruby.a")
+  find_program(RUBY_EXECUTABLE ruby REQUIRED)
+  file(
+    GLOB_RECURSE
+    mrbbc_psp_inputs
+    CONFIGURE_DEPENDS
+    ${REPO_ROOT}/mruby-rgss/mrblib/*.rb
+    ${REPO_ROOT}/mruby-rgss/src/*
+    ${REPO_ROOT}/mruby-lcf/mrblib/*.rb
+    ${REPO_ROOT}/mruby-lcf/mrblib_rom/*.rb
+    ${REPO_ROOT}/mruby-lcf/src/*
+    ${REPO_ROOT}/mruby-rpg2k/mrblib/*.rb
+    ${REPO_ROOT}/mruby-rpg2k/mrblib_limited/*.rb
+    ${REPO_ROOT}/mruby-rpg2k/src/*
+    ${REPO_ROOT}/scripts/mrbbc/mrblib/*.rb
+    ${MRBBC_RUNTIME_DIR}/*.c
+    ${MRBBC_RUNTIME_DIR}/*.h
+    ${MRBBC_RUNTIME_DIR}/mruby_compat/*
+    ${REPO_ROOT}/3rd/nfcxx/tools/mrbbc/*)
+  # The presym table is an output too: main.cxx includes it.
+  add_custom_command(
+    OUTPUT "${MRBBC_LIBMRUBY}" "${MRBBC_PSP_DIR}/gen/nfcx_presym.h"
+    COMMAND ${RUBY_EXECUTABLE} ${REPO_ROOT}/scripts/psp/mrbbc_mruby.rb
+            "${MRBBC_PSP_DIR}"
+    DEPENDS ${mrbbc_psp_inputs} ${REPO_ROOT}/scripts/psp/mrbbc_mruby.rb
+    WORKING_DIRECTORY ${REPO_ROOT}
+    COMMENT "Lowering the RPG2k world with mrbbc and building its runtime"
+    VERBATIM)
+  add_custom_target(mruby_build DEPENDS "${MRBBC_LIBMRUBY}")
+  add_library(mruby INTERFACE)
+  target_link_libraries(mruby INTERFACE "${MRBBC_LIBMRUBY}")
+  target_include_directories(
+    mruby INTERFACE "${MRBBC_PSP_DIR}/gen" "${MRBBC_RUNTIME_DIR}/mruby_compat"
+                    "${MRBBC_RUNTIME_DIR}")
+  target_compile_definitions(
+    mruby INTERFACE MRBBC_VALUE=4 MRBBC_GC_CONSERVATIVE=1 MRBBC_COMPAT_INT32=1
+                    RPGMAKER_MRBBC=1)
+  add_dependencies(mruby mruby_build)
+else()
+  # Build libmruby.a for the psp target via mruby's own rake-based build system
+  # (build_config.rb's `psp` MRuby::CrossBuild), the same way the root
+  # CMakeLists.txt does for the desktop/wasm builds -- factored into
+  # cmake/build-mruby.cmake since both drive the same rake invocation with only
+  # the target name, gem list and a few extra rake options differing.
+  #
+  # Unlike the root build, no native `mrbc`-producing host build needs its own
+  # CC/CXX override here: build_config.rb's psp block hardcodes psp-gcc/psp-g++
+  # directly (conf.cc.command = 'psp-gcc', ...), and the host build alongside it
+  # (which still produces mrbc) uses the ambient CC/CXX -- ordinary host
+  # compilers, since this CMake project's own C/CXX compiler *is* the psp
+  # cross-compiler (set via the pspdev toolchain file), not a host one.
+  include(${REPO_ROOT}/cmake/build-mruby.cmake)
+  rpg2k_add_mruby(
+    TARGET_NAME
+    psp
+    REPO_ROOT
+    ${REPO_ROOT}
+    PROJECT_BUILD_DIR
+    ${CMAKE_CURRENT_BINARY_DIR}
+    # Mirrors the root CMakeLists.txt's gem list, trimmed to what
+    # build_config.rb's psp cross-build actually pulls in (rpg_maker_gems with
+    # include_mvjs: false -- no mruby-mvjs/quickjs on this target).
+    GEMS
+    mruby-rgss
+    mruby-lcf
+    mruby-rpg2k
+    mruby-rpgxp
+    mruby-rpgvx
+    mruby-wolf
+    # The RPGMAKER_BC2CPP=1-only compiled gems (build_config.rb adds them to the
+    # closed-world psp/wio/maix builds). Listed so an edit to one (its
+    # src/register.cxx, generated from compiled_gems.yml) re-runs rake on a
+    # plain incremental `cmake --build`.
+    mruby-lcf-compiled
+    mruby-rpg2k-compiled
+    mruby-rgss-compiled
+    mruby-core-compiled
+    MRB_OPTS
+    MRUBY_TARGET=psp)
+endif()
 
 # The bring-up HAL (mruby-rgss/src/psp.cxx) comes from libmruby.a -- the psp
 # cross-build compiles it as part of the mruby-rgss gem, self-guarded on

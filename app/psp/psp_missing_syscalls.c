@@ -8,9 +8,23 @@
 // gate gives those other platforms.
 
 #include <errno.h>
+#include <sys/stat.h>
 
 int chroot(const char *path) {
   (void)path;
+  errno = ENOSYS;
+  return -1;
+}
+
+// The mrbbc runtime's POSIX host layer (nfcxx's mrbrt_posix.c) sets file times
+// with utimensat for File.utime and FileUtils.touch; pspsdk's newlib declares
+// it but has none. The engine sets no file times.
+int utimensat(int dirfd, const char *path, const struct timespec times[2],
+              int flags) {
+  (void)dirfd;
+  (void)path;
+  (void)times;
+  (void)flags;
   errno = ENOSYS;
   return -1;
 }

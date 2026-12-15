@@ -1053,8 +1053,8 @@ jobs:
           cat "$RUNNER_TEMP/bc2cpp-retained-entries.tsv"
           echo "::endgroup::"
 
-  # STATIC_DISPATCH_LISTS for the device builds. The interpreted maix and psp builds leave the core ROM entries the
-  # closed-list proof lists out of their method tables (build_config.rb, bc2cpp_core_mt_exclude), so they need the
+  # STATIC_DISPATCH_LISTS for the device builds. The interpreted maix build leaves the core ROM entries the
+  # closed-list proof lists out of its method tables (build_config.rb, bc2cpp_core_mt_exclude), so it needs the
   # proof's output. It needs the nix `bc2cpp` shell (Ruby with Prism, a host mrbc), which neither device job has, so
   # this job computes the lists and the device jobs download them. Not on a pull request, like the device jobs.
   bc2cpp-lists:
@@ -3043,7 +3043,7 @@ jobs:
   # compiles: no emulator runs here, so `psp-smoke` boots the EBOOT under PPSSPP.
   # Gated on `changes`, so it runs only when app/psp changed or on a manual run.
   psp:
-    needs: [changes, bc2cpp-lists]
+    needs: [changes]
     if: >-
       ${{ github.event_name != 'issue_comment' && github.event_name != 'pull_request' &&
           (github.event_name == 'workflow_dispatch' || needs.changes.outputs.psp == 'true') }}
@@ -3052,10 +3052,8 @@ jobs:
       - run: git config --global submodule.fetchJobs 4
       - uses: actions/checkout@v7
         with:
-          # The psp mruby cross-build reads 3rd/mruby and its gems, 3rd/stb, and
-          # uni-algo for app/psp. It also needs 3rd/quickjs: rake's
-          # host bootstrap builds mruby-mvjs, which includes quickjs.h. The
-          # `single_format_only` gate does not cover it.
+          # The mrbbc build reads 3rd/nfcxx, mruby-stringio and mruby-marshal,
+          # 3rd/stb, and uni-algo for app/psp; not 3rd/mruby.
           submodules: false
           show-progress: false
           persist-credentials: false
@@ -3063,16 +3061,9 @@ jobs:
       - name: Init submodules
         env:
           SKIP_SUBMODULES: >-
-            3rd/gflags 3rd/ng-log
+            3rd/gflags 3rd/ng-log 3rd/mruby 3rd/quickjs
             3rd/effekseer 3rd/inicpp 3rd/optcarrot
         run: ./scripts/checkout-submodules.bash
-
-      - name: Download the static dispatch lists
-        # The cross build leaves the core ROM entries the lists name out of its method tables (build_config.rb).
-        uses: actions/download-artifact@v8
-        with:
-          name: bc2cpp-lists
-          path: build-lists
 
       - name: Copy vendored Unicode mapping tables
         # mruby-lcf and mruby-rgss rake-time generators read $cp932_table and
@@ -3102,9 +3093,9 @@ jobs:
 
       - name: Build EBOOT (pspdev container)
         # The pspdev image has psp-gcc, cmake and psp-cmake, but no Ruby and no
-        # native gcc. rake's host sub-build needs gcc, and the mruby compiler's
-        # lexer and grammar need gperf and bison (the pinned fork commit
-        # regenerates them). git is for psp_fixup_imports.bash.
+        # native gcc. The mrbbc build (scripts/psp/mrbbc_mruby.rb) needs Ruby
+        # >= 3.4 for nfcxx's mrbc_rb and a host g++ for mrbbc_lower. git is for
+        # psp_fixup_imports.bash.
         #
         # The script replaces $PSPDEV/bin/psp-fixup-imports, which `create_pbp_file`
         # runs after linking, with a patched build. The stock tool mis-links some of
@@ -3117,9 +3108,8 @@ jobs:
           docker run --rm -v "$PWD:/src" -w /src \
             -e cp932_table=/src/.native-build-tables/bestfit932.txt \
             -e jis0208_table=/src/.native-build-tables/JIS0208.TXT \
-            -e BC2CPP_STATIC_DISPATCH_LISTS=/src/build-lists/static_dispatch_lists.json \
             pspdev/pspdev:latest sh -euc '
-            apk add --no-cache ruby ruby-rake build-base git gperf bison
+            apk add --no-cache ruby build-base git
             bash scripts/build/psp_fixup_imports.bash
             psp-cmake -S app/psp -B build-psp
             cmake --build build-psp -j"$(nproc)"

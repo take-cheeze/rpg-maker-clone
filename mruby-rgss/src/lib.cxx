@@ -4302,6 +4302,7 @@ static void stretch_pixels_direct(Bitmap& dst,
     --i1;
   if (i0 >= i1)
     return;
+  const mrb_int step_q = sr.width / dr.width, step_r = sr.width % dr.width;
   for (mrb_int j = 0; j < dr.height; ++j) {
     const mrb_int dy_full = dr.y + j;
     if (dy_full < 0 || dy_full >= dst_h)
@@ -4315,11 +4316,20 @@ static void stretch_pixels_direct(Bitmap& dst,
     const SrcRow src(sb, sy);
     uint8_t* d = dst.buffer.data() +
                  (static_cast<size_t>(dy) * dst.width + dr.x + i0) * bpp;
+    // sx = sr.x + i * sr.width / dr.width, stepped: a division per pixel is
+    // a libgcc call where mrb_int is wider than the CPU (the PSP's mrbbc).
+    mrb_int q = i0 * sr.width / dr.width, rem = i0 * sr.width % dr.width;
     for (mrb_int i = i0; i < i1; ++i, d += bpp) {
-      const uint8_t* p = src.at(sr.x + i * sr.width / dr.width);
+      const uint8_t* p = src.at(sr.x + q);
       const int alpha = src.alpha(p) * opacity / 255;
       if (alpha > 0)
         over_px(d, bpp, p, alpha);
+      q += step_q;
+      rem += step_r;
+      if (rem >= dr.width) {
+        ++q;
+        rem -= dr.width;
+      }
     }
   }
 }
