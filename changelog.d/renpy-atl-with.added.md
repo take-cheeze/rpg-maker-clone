@@ -1,0 +1,1 @@
+- **Ren'Py**: an ATL child line with a trailing `with <transition>` (e.g. `"bg.png" with rain_trans`) now swaps the displayable in instead of skipping the whole statement; the transition itself isn't blended yet (instant cut).

@@ -1115,6 +1115,9 @@ assert "Renpy::ATL.parse_line reads the statement subset" do
   assert_equal [:set, [["rotate", 45]]], Renpy::ATL.parse_line("rotate 45")
   assert_nil Renpy::ATL.parse_line("blur 4")
   assert_nil Renpy::ATL.parse_line("linear xpos 1")
+  assert_equal [:child, "vfx/fx-rain-bg1.png"],
+               Renpy::ATL.parse_line('"vfx/fx-rain-bg1.png" with rain_trans')
+  assert_equal [:child, "x.png"], Renpy::ATL.parse_line('"x.png"')
 end
 
 assert "Renpy::ATL.parse_line accepts inline placement keywords" do
