@@ -104,6 +104,10 @@ jobs:
               - 'app/wio/qspi_xip_hot.txt'
               - 'scripts/sl6806/**'
               - 'scripts/wio/build.bash'
+              - 'scripts/wio/mrbbc_mruby.bash'
+              - 'scripts/wio/mrbbc_names.rb'
+              - 'app/wio/mrbbc/**'
+              - 'app/wio/mrbbc_hot.txt'
               - 'scripts/wio/game_rom.rb'
               - 'scripts/wio/rom_graph.bash'
               - 'scripts/gen/walk-game.rb'
@@ -1707,6 +1711,78 @@ jobs:
             build-sl6806/app/payload.bin
             build-sl6806/app/xip.bin
             build-sl6806/app/game.bin
+          if-no-files-found: error
+
+  # The SL6806 firmware on nfcxx's mrbbc engine library (SL6806_MRBBC=1): no 3rd/mruby.
+  sl6806-mrbbc:
+    needs: changes
+    if: >-
+      ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+          (github.event_name == 'pull_request' && needs.changes.outputs.sl6806 == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      RUBY_YJIT_ENABLE: "1"
+    steps:
+      - run: git config --global submodule.fetchJobs 4
+      - uses: actions/checkout@v7
+        with:
+          submodules: false
+          show-progress: false
+          persist-credentials: false
+
+      - name: Init submodules
+        env:
+          SKIP_SUBMODULES: >-
+            3rd/effekseer 3rd/gflags 3rd/ng-log
+            3rd/inicpp 3rd/optcarrot 3rd/mruby
+        run: |
+          ./scripts/checkout-submodules.bash
+          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.x"
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.platformio
+            ~/.cache/pip
+          key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+          restore-keys: pio-${{ runner.os }}-
+      - name: Install PlatformIO
+        run: pip install -q --disable-pip-version-check --upgrade platformio
+
+      - uses: nixbuild/nix-quick-install-action@v36
+      - name: Restore and cache Nix store
+        uses: nix-community/cache-nix-action@v7
+        with:
+          primary-key: nix-bc2cpp-${{ runner.os }}-${{ hashFiles('flake.*') }}
+          restore-prefixes-first-match: nix-bc2cpp-${{ runner.os }}-
+      - name: Set up development environment
+        run: ./scripts/nix/develop-export-env.bash .#bc2cpp
+
+      - name: Build the mrbbc libmruby, the firmware and the walk game's image
+        # As in `sl6806`: the link fails on an undefined reference or a region overflow, game_rom.rb when the image
+        # does not fit.
+        env:
+          SL6806_MRBBC: "1"
+        run: |
+          ruby scripts/gen/walk-game.rb /tmp/sl6806-walk-game
+          scripts/sl6806/build.bash build-sl6806-mrbbc /tmp/sl6806-walk-game
+
+      - name: Upload the SL6806 mrbbc firmware
+        uses: actions/upload-artifact@v7
+        with:
+          name: sl6806-mrbbc-firmware
+          path: |
+            build-sl6806-mrbbc/app/sl6806_game.elf
+            build-sl6806-mrbbc/app/sl6806_game.map
+            build-sl6806-mrbbc/app/payload.bin
+            build-sl6806-mrbbc/app/xip.bin
+            build-sl6806-mrbbc/app/game.bin
           if-no-files-found: error
 
   # Wio Terminal (SAMD51) firmwares, built with PlatformIO. Push to master and

@@ -20,6 +20,9 @@ nix develop .#bc2cpp -c scripts/sl6806/build.bash build-sl6806 GAME_DIR   # libm
 scripts/sl6806/upload.bash build-sl6806/app                               # player in USB bootloader mode
 ```
 
+`SL6806_MRBBC=1` builds the engine library with nfcxx's mrbbc instead (the Wio Terminal's mrbbc world,
+`scripts/wio/mrbbc_mruby.bash`), without the mruby VM; its code takes about 1.9 MB of the flash instead of 1.4 MB.
+
 `upload.bash` writes the code and the game image to the flash (skipped when the flash already holds them; otherwise
 erased, written and read back) and starts the RAM payload that enters it. A flash write sometimes fails part-way and
 leaves the player deaf: power-cycle it into bootloader mode and run `upload.bash` again.
