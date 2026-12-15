@@ -134,12 +134,29 @@ unless ENV.key?('BC2CPP_MRBBC_LOWER')
   tools = File.join(NFCXX, 'tools/mrbbc')
   srcs_lower = %w[mrb_rite mrb_lower mrbbc_lower_main].map { |f| File.join(tools, "#{f}.cpp") }
   if !File.exist?(lower) || Dir[File.join(tools, '*.[ch]pp')].any? { |f| File.mtime(f) > File.mtime(lower) }
-    run!(ENV.fetch('CXX', 'c++'), '-std=c++17', '-O2', "-I#{tools}", '-o', lower, *srcs_lower)
+    # a tool of the build machine, whatever the target's compiler (HOST_CXX names another)
+    run!(ENV.fetch(WASM ? 'HOST_CXX' : 'CXX', 'c++'), '-std=c++17', '-O2', "-I#{tools}", '-o', lower, *srcs_lower)
   end
 end
 # wasm32's ILP32, its 31-bit small integers as the VM's 32-bit mrb_int on the page
 word = WASM ? %w[--value=4 --pointer=4] : %w[--value=8 --pointer=8]
-worlds_to_lower = [[work, closed_srcs, closed_natives, []]]
+# The browser's world is lowered for size, as the Wio build's is: without inline caches, versioned loops and regions, inlined
+# entries, Float and multiply fast paths and direct runtime calls, and with one shared flat dispatch. It is about a quarter
+# of the default's code, at about the same frame time on the page. RPGMAKER_MRBBC_LOWER_FLAGS replaces these flags.
+WASM_LOWER_FLAGS = '--no-ver-loops --no-ver-regions --no-ic --no-enter-inline --no-rt-direct --shared-dispatch ' \
+                   '--flat-dispatch --no-flt-inline --no-mul-inline'
+closed_flags = Shellwords.split(ENV.fetch('RPGMAKER_MRBBC_LOWER_FLAGS', WASM ? WASM_LOWER_FLAGS : ''))
+if closed_flags.any? { |f| f.start_with?('--prune-uncalled') }
+  # the names C code may call by name: the string literals and MRB_SYM names of every source this archive and the app compile
+  csrc = (presym_dirs + [COMPAT, RT]).flat_map { |d| Dir["#{d}/**/*.{c,cc,cpp,cxx,h,hxx}"] }.map { |f| File.read(f) }.join("\n")
+  keep = csrc.scan(/"([A-Za-z_][A-Za-z0-9_]*[?!=]?)"/).flatten
+  { '' => '', '_Q' => '?', '_B' => '!', '_E' => '=' }.each do |suffix, mark|
+    keep += csrc.scan(/MRB_[IOS]?SYM#{suffix}\((\w+)\)/).flatten.map { |n| n + mark }
+  end
+  File.write(File.join(work, 'keep_names.txt'), keep.uniq.sort.join("\n") + "\n")
+  closed_flags << "--keep-names=#{File.join(work, 'keep_names.txt')}"
+end
+worlds_to_lower = [[work, closed_srcs, closed_natives, closed_flags]]
 worlds_to_lower << [xp_work, xp_srcs, xp_natives, ['--module=0,0']] unless WASM
 worlds_to_lower.map do |dir, srcs, natives, mode|
   Thread.new do
@@ -169,8 +186,8 @@ defines += if WASM
            else
              %w[-DMRBBC_VALUE=8 -DMRBBC_GC_CONSERVATIVE=1 -DMRBBC_LIBUV=1]
            end
-# the page's settings (CMakeLists.txt's EMSCRIPTEN branch): SDL's ports, and C++ exceptions across the binary
-defines += %w[-fexceptions -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sSDL2_MIXER_FORMATS=ogg,mid] if WASM
+# the page's settings (CMakeLists.txt's EMSCRIPTEN branch): SDL's ports, and wasm's exceptions and longjmp
+defines += %w[-fwasm-exceptions -sSUPPORT_LONGJMP=wasm -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sSDL2_MIXER_FORMATS=ogg,mid] if WASM
 includes = [gen, COMPAT, RT, File.join(ROOT, 'mruby-rgss/src'), File.join(ROOT, 'mruby-lcf/src'),
             File.join(ROOT, 'mruby-rpg2k/src'), File.join(ROOT, '3rd/mruby-marshal/include'), File.join(ROOT, '3rd/uni-algo/include'),
             File.join(ROOT, '3rd/stb'), File.join(ROOT, 'include')].map { |d| "-I#{d}" }

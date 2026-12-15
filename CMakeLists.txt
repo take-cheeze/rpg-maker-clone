@@ -91,8 +91,16 @@ if(EMSCRIPTEN)
   # mruby is built with MRB_USE_CXX_EXCEPTION and throws real C++ exceptions for
   # its internal control flow, so exception support must be enabled across the
   # whole binary; otherwise the first throw aborts in the catch machinery.
-  add_compile_options("-fexceptions")
-  add_link_options("-fexceptions")
+  if(RPGMAKER_MRBBC)
+    # mrbbc's fibers switch stacks with JSPI, which cannot suspend through the
+    # JS frames Emscripten's JS-based exceptions and longjmp put on the stack:
+    # wasm's own exception handling has none (and smaller code).
+    add_compile_options("-fwasm-exceptions" "-sSUPPORT_LONGJMP=wasm")
+    add_link_options("-fwasm-exceptions" "-sSUPPORT_LONGJMP=wasm")
+  else()
+    add_compile_options("-fexceptions")
+    add_link_options("-fexceptions")
+  endif()
   # Provide a stand-in for the SDL2::SDL2 target the executable links against;
   # the ports above supply the real symbols. SDL2_mixer is linked via
   # ${SDL2_MIXER_LIB}, left empty here as the -sUSE_SDL_MIXER port covers it.
