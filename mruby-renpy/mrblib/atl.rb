@@ -199,6 +199,14 @@ module Renpy
       i = 0
       while i < words.size
         name = words[i]
+        b = TRANSFORMS[name]
+        unless b.nil?
+          # Placement keywords (center/truecenter/...) take no value.
+          pairs.push(["xpos", b[0] / 2.0], ["xanchor", b[1] / 2.0],
+                     ["ypos", b[2] / 2.0], ["yanchor", b[3] / 2.0])
+          i += 1
+          next
+        end
         arg = words[i + 1]
         return nil if arg.nil?
         if name == "crop"
