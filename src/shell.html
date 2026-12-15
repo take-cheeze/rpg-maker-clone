@@ -433,9 +433,21 @@
         if (logLines.length > LOG_TAIL_LINES) logLines.shift();
       }
 
-      function log(text) {
-        logEl.textContent += text + '\n';
+      // The panel takes the lines four times a second and keeps the last 64 KiB:
+      // a game that logs every frame (WOLF's comment commands) had the whole
+      // growing panel laid out again per line, which was most of its frame time.
+      var LOG_PANEL_BYTES = 65536;
+      var logPending = '';
+      function flushLog() {
+        var text = logEl.textContent + logPending;
+        logPending = '';
+        logEl.textContent = text.length > LOG_PANEL_BYTES ? text.slice(-LOG_PANEL_BYTES) : text;
         logEl.scrollTop = logEl.scrollHeight;
+      }
+      function log(text) {
+        if (!logPending) setTimeout(flushLog, 250);
+        logPending += text + '\n';
+        if (logPending.length > LOG_PANEL_BYTES) logPending = logPending.slice(-LOG_PANEL_BYTES);
         String(text).split('\n').forEach(noteLogLine);
       }
 
@@ -878,13 +890,17 @@
             }
           }
         }
-        // RPG Maker MV: the marker is nested (js/rpg_core.js), so the project
-        // root is everything before that path segment.
-        for (var j = 0; j < files.length; j++) {
-          var lname = files[j].name.toLowerCase();
-          var idx = lname.indexOf('js/rpg_core.js');
-          if (idx >= 0 && (idx === 0 || lname.charAt(idx - 1) === '/')) {
-            return files[j].name.slice(0, idx);
+        // RPG Maker MV/MZ, WOLF RPG Editor and Ren'Py: the marker is nested
+        // (js/rpg_core.js, js/rmmz_core.js, data/basicdata/game.dat, a .rpy
+        // under game/), so the project root is everything before it.
+        var nested = [/js\/rpg_core\.js$/, /js\/rmmz_core\.js$/, /data\/basicdata\/game\.dat$/, /game\/[^/]+\.rpy$/];
+        for (var n = 0; n < nested.length; n++) {
+          for (var j = 0; j < files.length; j++) {
+            var lname = files[j].name.toLowerCase();
+            var hit = lname.match(nested[n]);
+            if (hit && (hit.index === 0 || lname.charAt(hit.index - 1) === '/')) {
+              return files[j].name.slice(0, hit.index);
+            }
           }
         }
         return null;
@@ -893,7 +909,7 @@
       async function mountAndStart(files) {
         var prefix = findRootPrefix(files);
         if (prefix === null) {
-          throw new Error('No RPG_RT.ldb, Game.ini, game.rmu2uproject, or js/rpg_core.js in the archive — is this an RPG Maker 2000/2003, XP, U2U, or MV project?');
+          throw new Error('No RPG_RT.ldb, Game.ini, game.rmu2uproject, js/rpg_core.js, js/rmmz_core.js, Data/BasicData/Game.dat or game/*.rpy in the archive — is this an RPG Maker 2000/2003, XP/VX, U2U, MV/MZ, WOLF RPG Editor or Ren\'Py project?');
         }
         var FS = Module.FS;
         FS.mkdirTree('/game');
@@ -916,7 +932,8 @@
         // so Continue/Load sees whatever the last session left behind.
         await restoreSaves();
 
-        var rc = Module.ccall('rpg_start_game', 'number', [], []);
+        // the mrbbc build starts the game as a promising call (src/mrbbc_page.js)
+        var rc = Module.rpgStartGame ? await Module.rpgStartGame() : Module.ccall('rpg_start_game', 'number', [], []);
         if (rc !== 0) {
           throw new Error('The runtime could not start the project (see the runtime log for details).');
         }
@@ -945,7 +962,7 @@
           currentProject = 'the bundled sample';
           copyTree('/game_sample', '/game');
           await restoreSaves();
-          var rc = Module.ccall('rpg_start_game', 'number', [], []);
+          var rc = Module.rpgStartGame ? await Module.rpgStartGame() : Module.ccall('rpg_start_game', 'number', [], []);
           if (rc !== 0) throw new Error('runtime returned ' + rc);
           loaderEl.hidden = true;
           setStatus('');
@@ -1226,6 +1243,28 @@
     -->
     <script src="timidity.js"></script>
 
-    {{{ SCRIPT }}}
+    <!--
+      The runtime script, started by the loader below rather than in place: a
+      browser without WebAssembly JSPI gets the mrbbc page's second build
+      (asyncify/, whose fibers switch with Asyncify) when the page has one.
+    -->
+    <template id="runtime">{{{ SCRIPT }}}</template>
+    <script>
+      (async function () {
+        var tag = document.getElementById('runtime').content.querySelector('script');
+        var src = tag.getAttribute('src');
+        if (src && typeof WebAssembly.Suspending != 'function') {
+          var probe = await fetch('asyncify/' + src, { method: 'HEAD' }).catch(function () { return null; });
+          if (probe && probe.ok) {
+            src = 'asyncify/' + src;
+            Module.locateFile = function (path) { return /^index\./.test(path) ? 'asyncify/' + path : path; };
+          }
+        }
+        var script = document.createElement('script');
+        if (src) script.src = src;
+        else script.textContent = tag.textContent;
+        document.body.appendChild(script);
+      })();
+    </script>
   </body>
 </html>

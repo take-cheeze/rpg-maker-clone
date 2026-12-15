@@ -1615,6 +1615,125 @@ jobs:
             wasm-build/timidity.js
             wasm-build/timidity*.data
 
+  # The browser build on mrbbc (emcmake cmake -DRPGMAKER_MRBBC=ON): the closed world's engines lowered and compiled with
+  # emcc, no mruby VM, with its Asyncify fallback in asyncify/ and the XP / VX script compiler (xp-tools.*). Built and
+  # checked against Cloudflare's per-file limit; the deployed page is still the `wasm` job's.
+  wasm-mrbbc:
+    if: ${{ github.event_name != 'issue_comment' && needs.changes.outputs.code == 'true' }}
+    needs: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+    steps:
+      - run: git config --global submodule.fetchJobs 4
+      - uses: actions/checkout@v7
+        with:
+          submodules: false
+          show-progress: false
+          persist-credentials: false
+
+      - name: Init submodules
+        env:
+          SKIP_SUBMODULES: 3rd/optcarrot 3rd/mruby
+        run: |
+          ./scripts/checkout-submodules.bash
+          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp
+
+      - uses: nixbuild/nix-quick-install-action@v36
+      - name: Restore and cache Nix store
+        uses: nix-community/cache-nix-action@v7
+        with:
+          primary-key: nix-${{ runner.os }}-${{ hashFiles('flake.*') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-
+
+      - run: ./scripts/nix/develop-export-env.bash
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/.emscripten_cache
+          key: ${{ runner.os }}-emcc-${{ hashFiles('flake.*') }}
+          restore-keys: ${{ runner.os }}-emcc-
+
+      # desktop.rb lowers with nfcxx's mrbc_rb, which reads the prism gem from the bundle
+      - name: Build
+        run: |
+          bundle install
+          env EM_CACHE="$HOME/.emscripten_cache" CMAKE_C_COMPILER_LAUNCHER= CMAKE_CXX_COMPILER_LAUNCHER= \
+            bundle exec emcmake cmake -S . -B wasm-mrbbc -GNinja -DRPGMAKER_MRBBC=ON -DWASM_MIDI_PATCHES=OFF
+          env EM_CACHE="$HOME/.emscripten_cache" bundle exec cmake --build wasm-mrbbc
+
+      # The page's second build, for a browser without JSPI: fibers switched with Asyncify, served from asyncify/
+      - name: Build the Asyncify fallback
+        run: |
+          env EM_CACHE="$HOME/.emscripten_cache" CMAKE_C_COMPILER_LAUNCHER= CMAKE_CXX_COMPILER_LAUNCHER= \
+            bundle exec emcmake cmake -S . -B wasm-mrbbc-asyncify -GNinja -DRPGMAKER_MRBBC=ON -DWASM_MIDI_PATCHES=OFF \
+            -DRPGMAKER_MRBBC_FIBERS=asyncify
+          env EM_CACHE="$HOME/.emscripten_cache" bundle exec cmake --build wasm-mrbbc-asyncify
+          mkdir -p wasm-mrbbc/asyncify
+          cp wasm-mrbbc-asyncify/index.js wasm-mrbbc-asyncify/index.wasm wasm-mrbbc/asyncify/
+          if [ -f wasm-mrbbc-asyncify/index.data ]; then cp wasm-mrbbc-asyncify/index.data wasm-mrbbc/asyncify/; fi
+
+      - name: Check no published file exceeds Cloudflare's 25 MiB limit
+        run: |
+          limit=$((25 * 1024 * 1024))
+          status=0
+          for f in wasm-mrbbc/index.html wasm-mrbbc/index.js wasm-mrbbc/index.wasm wasm-mrbbc/index.wasm.map \
+                   wasm-mrbbc/index.data wasm-mrbbc/asyncify/index.js wasm-mrbbc/asyncify/index.wasm \
+                   wasm-mrbbc/asyncify/index.data wasm-mrbbc/xp-tools.js wasm-mrbbc/xp-tools.wasm; do
+            [ -f "$f" ] || continue
+            size="$(stat -c%s "$f")"
+            printf '%-34s %6.1f MiB\n' "${f#wasm-mrbbc/}" "$(echo "$size" | awk '{print $1/1048576}')"
+            if [ "$size" -gt "$limit" ]; then
+              echo "::error::${f#wasm-mrbbc/} is over Cloudflare Pages' 25 MiB per-file limit"
+              status=1
+            fi
+          done
+          exit $status
+
+      # Each engine's game run in headless Chrome (the runner's Google Chrome) through the page's own loader
+      # (scripts/wasm/browser_smoke.mjs): frames run, nothing raised, the engine's line in the log. MZ has no WebGL
+      # context there, so it checks the page says so, as the VM page does. WOLF, Ren'Py and XP run again without JSPI,
+      # on the Asyncify build.
+      - name: Download the games
+        run: |
+          ./scripts/download/nepheshel.bash
+          ./scripts/download/mv-corescript.bash
+          ./scripts/download/mz-corescript.bash
+          ./scripts/download/wolfrpg-sample.bash
+          ./scripts/download/prayforyou.bash
+          ./scripts/download/opengame-xp.bash
+          mkdir -p smoke-zips
+          cp data/Nepheshel206beta.zip data/PrayforYou.zip smoke-zips/
+          for d in data/mv-sample data/mz-sample data/renpy-sample data/wolfrpg-sample-3.724 data/OpenGame.exe/Testbed/XP \
+                   scripts/rpgu2u/fixtures/boot; do
+            (cd "$d" && zip -qr "$GITHUB_WORKSPACE/smoke-zips/$(echo "$d" | tr / _).zip" .)
+          done
+
+      - name: Browser smokes
+        env:
+          CHROME: google-chrome
+        run: |
+          z=smoke-zips
+          smoke() { node --experimental-websocket scripts/wasm/browser_smoke.mjs --page wasm-mrbbc "$@"; }
+          status=0
+          smoke --zip $z/Nepheshel206beta.zip --seconds 90 --keys 40:Enter,50:Enter,60:Enter \
+            --expect '\[RPG2k-MAP\] map=' || status=1
+          smoke --zip $z/data_mv-sample.zip --seconds 40 --expect '\[MV\] scene: Scene_Title' || status=1
+          smoke --zip $z/data_mz-sample.zip --seconds 30 --expect '\[MZ\] RPG Maker MZ support is under construction' \
+            || status=1
+          smoke --zip $z/scripts_rpgu2u_fixtures_boot.zip --seconds 30 --expect '\[U2U-MAP\]' --reject '^\[U2U\]' || status=1
+          for jspi in "" --no-jspi; do
+            smoke $jspi --zip $z/data_wolfrpg-sample-3.724.zip --seconds 60 --expect '\[Wolf-MSG\]' || status=1
+            smoke $jspi --zip $z/data_renpy-sample.zip --seconds 40 --keys 20:Enter,25:Enter,30:Enter \
+              --expect '\[RENPY-DIALOGUE\]' || status=1
+            smoke $jspi --zip $z/PrayforYou.zip --seconds 120 --keys 60:Enter,70:Enter,80:Enter,90:Enter \
+              --expect '\[RPGXP-HOST-SCENE\] Scene_Map' || status=1
+          done
+          smoke --zip $z/data_OpenGame.exe_Testbed_XP.zip --seconds 90 --keys 40:Enter,50:Enter,60:Enter \
+            --expect '\[RPGXP-HOST-SCENE\] Scene_Map' || status=1
+          exit $status
+
   # SL6806 (P20 Player) firmware: the wio libmruby with app/sl6806's display and input, linked by app/sl6806's
   # Makefile, with the walk game's image. Same triggers as `wio`. See app/sl6806/README.md.
   sl6806:

@@ -91,8 +91,17 @@ if(EMSCRIPTEN)
   # mruby is built with MRB_USE_CXX_EXCEPTION and throws real C++ exceptions for
   # its internal control flow, so exception support must be enabled across the
   # whole binary; otherwise the first throw aborts in the catch machinery.
-  add_compile_options("-fexceptions")
-  add_link_options("-fexceptions")
+  if(RPGMAKER_MRBBC AND NOT "${RPGMAKER_MRBBC_FIBERS}" STREQUAL "asyncify")
+    # mrbbc's fibers switch stacks with JSPI, which cannot suspend through the
+    # JS frames Emscripten's JS-based exceptions and longjmp put on the stack:
+    # wasm's own exception handling has none (and smaller code). Asyncify (the
+    # other switch) does not support wasm's, so that build keeps the JS ones.
+    add_compile_options("-fwasm-exceptions" "-sSUPPORT_LONGJMP=wasm")
+    add_link_options("-fwasm-exceptions" "-sSUPPORT_LONGJMP=wasm")
+  else()
+    add_compile_options("-fexceptions")
+    add_link_options("-fexceptions")
+  endif()
   # Provide a stand-in for the SDL2::SDL2 target the executable links against;
   # the ports above supply the real symbols. SDL2_mixer is linked via
   # ${SDL2_MIXER_LIB}, left empty here as the -sUSE_SDL_MIXER port covers it.
@@ -494,7 +503,7 @@ else()
 endif()
 list(APPEND ADDITIONAL_CLEAN_FILES "${MRUBY_BUILD_DIR}")
 
-if(EMSCRIPTEN)
+if(EMSCRIPTEN AND NOT RPGMAKER_MRBBC)
   # Re-archive onigmo's pristine per-file wasm objects (see ONIGMO_A above).
   # Depend on the mruby_build TARGET, not the ${LIBMRUBY_A} file: a file-level
   # DEPENDS makes CMake copy the libmruby.a recipe into onigmo_clean.dir too, so
@@ -633,7 +642,10 @@ if(EMSCRIPTEN)
   # interpreter and game assets fit.
   set_target_properties(${PROJECT_NAME} PROPERTIES SUFFIX ".html" OUTPUT_NAME
                                                                   "index")
-  add_dependencies(${PROJECT_NAME} onigmo_clean)
+  if(NOT RPGMAKER_MRBBC)
+    add_dependencies(${PROJECT_NAME} onigmo_clean)
+    target_link_options(${PROJECT_NAME} PRIVATE "${ONIGMO_A}")
+  endif()
   # Browser-only shim exporting Module._rgss_wasm_key, used by the on-screen
   # keypad in the shell page below to feed RGSS::Input.
   target_sources(${PROJECT_NAME} PRIVATE src/wasm_keypad.cxx)
@@ -651,7 +663,7 @@ if(EMSCRIPTEN)
     # file:line in console stack traces (the printed trace text resolves from
     # the map with no base URL needed), and C++ exception throw sites get real
     # stack traces too.
-    "-gsource-map"
+    "$<$<NOT:$<STREQUAL:${RPGMAKER_MRBBC_FIBERS},asyncify>>:-gsource-map>"
     # Keep the DWARF debug info OUT of index.wasm. RelWithDebInfo compiles with
     # -g, and left embedded that DWARF pushed index.wasm past Cloudflare Pages'
     # 25 MiB per-file deploy limit (the preview-cloudflare step rejected it);
@@ -659,7 +671,7 @@ if(EMSCRIPTEN)
     # a side file (index.debug.wasm, which we do not deploy) instead, so
     # index.wasm carries no DWARF -- it only fed an interactive debugger anyway,
     # not the printed traces above.
-    "-gseparate-dwarf"
+    "$<$<NOT:$<STREQUAL:${RPGMAKER_MRBBC_FIBERS},asyncify>>:-gseparate-dwarf>"
     # Runtime checks for the browser — verbose assertions, heap-access
     # validation and stack-overflow detection — to catch the mruby init
     # corruption early instead of as an opaque trap.
@@ -679,14 +691,15 @@ if(EMSCRIPTEN)
     # unaligned accesses are legal in wasm, and mode 1 rejects them so that a
     # build stays valid through wasm2js as well, which this page never uses. A
     # single "warning: alignment fault" line in a page log is that check, and is
-    # expected rather than a symptom.
-    "-sSAFE_HEAP=2"
+    # expected rather than a symptom. Not under mrbbc: its check of every access
+    # would double a compiled world already the size of the budget.
+    "$<$<NOT:$<BOOL:${RPGMAKER_MRBBC}>>:-sSAFE_HEAP=2>"
     "-sSTACK_OVERFLOW_CHECK=2"
     # The shell page needs FS + ccall for the runtime loader, and its two
     # KEEPALIVE entry points kept in the JS exports past dead-code elimination:
     # rpg_start_game (start a project unzipped into /game at runtime) and
     # rgss_wasm_key (the on-screen keypad's key bridge).
-    "-sEXPORTED_FUNCTIONS=['_main','_rpg_start_game','_rgss_wasm_key','_malloc','_free']"
+    "-sEXPORTED_FUNCTIONS=['_main','_rpg_start_game','_rgss_wasm_key','_malloc','_free'${MRBBC_WASM_EXPORTS}]"
     "-sEXPORTED_RUNTIME_METHODS=['ccall','cwrap','FS']"
     # Pulls in Emscripten's IndexedDB-backed filesystem so src/shell.html can
     # mount FS.filesystems.IDBFS and call FS.syncfs -- persisting save data
@@ -706,8 +719,7 @@ if(EMSCRIPTEN)
     # Custom page (src/shell.html): a canvas with an on-screen keypad plus a
     # loader that fetches/opens a zip or GitHub-hosted RPG2k project and mounts
     # it under /game.
-    "--shell-file=${CMAKE_CURRENT_SOURCE_DIR}/src/shell.html"
-    "${ONIGMO_A}")
+    "--shell-file=${CMAKE_CURRENT_SOURCE_DIR}/src/shell.html")
   # Relink the page when the shell changes (CMake does not track the
   # --shell-file input on its own).
   set_target_properties(
