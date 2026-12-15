@@ -43,11 +43,17 @@
 // malloc. When the arena is exhausted the allocator returns NULL and mruby
 // raises a catchable NoMemoryError rather than the interpreter growing until
 // it collides with the decoded-bitmap heap.
+//
+// RPGMAKER_MRBBC (app/psp/CMakeLists.txt's RPG2K_PSP_MRBBC): libmruby.a is
+// nfcxx's mrbbc runtime with the RPG2k closed world (scripts/psp/
+// mrbbc_mruby.rb) instead of the VM. Its objects come from malloc, so there is
+// no arena; only RPG2k is in the world.
 
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
 
+#include <malloc.h>
 #include <mruby.h>
 #include <mruby/array.h>
 #include <mruby/error.h>
@@ -202,6 +208,7 @@ class StrBuf {
 // further out regardless of size) while permanently spending headroom the
 // newlib/sbrk heap may need. The actual fix is hardening the unwind path
 // itself, not raising this number -- out of scope for a PSP-port change.
+#ifndef RPGMAKER_MRBBC
 constexpr size_t kMrbArenaSize = 12u * 1024u * 1024u;
 alignas(16) uint8_t g_mrb_arena[kMrbArenaSize];
 
@@ -235,20 +242,6 @@ static_assert(sizeof(MrbBlock) <= kMrbAlign,
 MrbBlock* g_mrb_free = nullptr;
 
 void mrb_arena_init();
-
-// Live decoded-Bitmap-buffer byte totals (mruby-rgss/src/lib.cxx's own
-// g_bitmap_bytes_decoded/_blank, behind the Bitmap constructor/destructor/
-// operator= so every live buffer, whatever the current scene, is counted
-// automatically) -- this file's counterpart to mrb_arena_used() below for
-// the "third pool": decoded pixels live in the plain C++ allocator, not the
-// mruby arena, so they need their own instrumentation. Split decoded (real
-// asset pixels -- what mruby-rpg2k's LRUBitmapCache now bounds) from blank
-// (render targets, canvases, snapshots, and a clone's own copy) since the
-// two grow for very different reasons. Declared here, ahead of
-// append_mem_fields below (the only caller), the same as mrb_arena_used()
-// itself just below.
-extern "C" size_t rgss_bitmap_bytes_decoded(void);
-extern "C" size_t rgss_bitmap_bytes_blank(void);
 
 // Live bytes (payload + headers) currently handed out, for the heartbeat.
 size_t mrb_arena_used() {
@@ -353,6 +346,43 @@ void* mrb_arena_realloc(void* p, size_t n) {
   mrb_arena_free(p);
   return nbuf;
 }
+
+template <class Body>
+void ruby_call(mrb_state*, Body body) {
+  body();
+}
+#else
+extern "C" void rpg_maker_init_shared_gems(mrb_state* M);
+extern "C" void rpg_maker_init_rpg2k_gem(mrb_state* M);
+
+// MRBBC_RUN: the mrbbc collector frees only inside mrbbc_run_status and scans
+// the C stack up to where that started, so every call into Ruby runs as one. A
+// raise out of it is left in M->exc, as mruby's mrb_funcall leaves it.
+template <class Body>
+void ruby_call(mrb_state* M, Body body) {
+  static Body* pending;
+  pending = &body;
+  MrbbcCallError error{};
+  mrb_value ret = mrb_nil_value();
+  if (mrbbc_run_status([](mrb_value*) { (*pending)(); }, &ret, &error) !=
+      MRBBC_RUN_OK)
+    M->exc = mrb_obj_ptr(nfcx_error_object(M, &error));
+}
+#endif
+
+// Live decoded-Bitmap-buffer byte totals (mruby-rgss/src/lib.cxx's own
+// g_bitmap_bytes_decoded/_blank, behind the Bitmap constructor/destructor/
+// operator= so every live buffer, whatever the current scene, is counted
+// automatically) -- this file's counterpart to mrb_arena_used() below for
+// the "third pool": decoded pixels live in the plain C++ allocator, not the
+// mruby arena, so they need their own instrumentation. Split decoded (real
+// asset pixels -- what mruby-rpg2k's LRUBitmapCache now bounds) from blank
+// (render targets, canvases, snapshots, and a clone's own copy) since the
+// two grow for very different reasons. Declared here, ahead of
+// append_mem_fields below (the only caller), the same as mrb_arena_used()
+// itself just below.
+extern "C" size_t rgss_bitmap_bytes_decoded(void);
+extern "C" size_t rgss_bitmap_bytes_blank(void);
 
 // Names for the RGSS key ids, indexed by PspKey, for the on-screen echo.
 const char* const kKeyNames[PSP_INPUT_KEY_COUNT] = {
@@ -477,7 +507,11 @@ void psp_write(const char* s, int len) {
 void report_exc(mrb_state* M, const char* where) {
   const mrb_value exc = mrb_obj_value(M->exc);
   M->exc = nullptr;
-  const mrb_value text = mrb_inspect(M, exc);
+  mrb_value text = mrb_nil_value();
+  // a C++ local is not a root of the mrbbc collector (MRBBC_RUN)
+  mrb_gc_register(M, exc);
+  ruby_call(M, [&] { text = mrb_funcall(M, exc, "inspect", 0); });
+  mrb_gc_unregister(M, exc);
   const bool inspect_ok = !M->exc && mrb_string_p(text);
   M->exc = nullptr;
   char buf[256];
@@ -597,8 +631,14 @@ void append_mem_fields(StrBuf& sb, int stack_free, unsigned stack_used_max) {
   sb.sint(stack_free);
   sb.str(" stack_used_max=");
   sb.uint(stack_used_max);
+#ifdef RPGMAKER_MRBBC
+  // newlib's heap in use: the runtime's objects and decoded bitmaps alike
+  sb.str(" heap_used=");
+  sb.uint(static_cast<unsigned>(mallinfo().uordblks));
+#else
   sb.str(" arena_used=");
   sb.uint(static_cast<unsigned>(mrb_arena_used()));
+#endif
   sb.str(" bmp_decoded=");
   sb.uint(static_cast<unsigned>(rgss_bitmap_bytes_decoded()));
   sb.str(" bmp_blank=");
@@ -635,7 +675,8 @@ void append_scene_name(StrBuf& sb,
                        mrb_state* M,
                        const GameInfo* game_info,
                        mrb_value game_obj) {
-  const mrb_value name = game_info->scene_name(M, game_obj);
+  mrb_value name = mrb_nil_value();
+  ruby_call(M, [&] { name = game_info->scene_name(M, game_obj); });
   if (M->exc) {
     M->exc = nullptr;
     sb.str("none");
@@ -660,6 +701,7 @@ void append_scene_name(StrBuf& sb,
 // then calls strlen() on a boxed mruby value, which is the
 // sysclib_strlen(0x11e) crash.
 
+#ifndef RPGMAKER_MRBBC
 // mruby 4.0 has no per-state allocator hook; a program overrides the global
 // mrb_basic_alloc_func to supply its own allocator. Defining it here means the
 // linker never pulls mruby's default (plain realloc) from libmruby.a -- the
@@ -674,6 +716,7 @@ extern "C" void* mrb_basic_alloc_func(void* p, size_t size) {
   }
   return mrb_arena_realloc(p, size);
 }
+#endif
 
 int main(void) {
   // Emitted before any display init so the CI smoke test can tell "the
@@ -723,6 +766,14 @@ int main(void) {
   // (never mrb_close()d) for the rest of the process, the same as every other
   // target's entry point.
   mrb_state* const M = mrb_open();
+#ifdef RPGMAKER_MRBBC
+  // The VM's mrb_open runs every gem's init; here the program does.
+  if (M)
+    ruby_call(M, [M] {
+      rpg_maker_init_shared_gems(M);
+      rpg_maker_init_rpg2k_gem(M);
+    });
+#endif
   {
     char buf[256];
     StrBuf sb(buf, sizeof(buf));
@@ -802,11 +853,21 @@ int main(void) {
     // What the boot leaves in the GC arena is kept by a constant or by the
     // registered game_obj; the arena entries would hold the rest forever.
     const int boot_ai = mrb_gc_arena_save(M);
-    if (game_info) {
+#ifdef RPGMAKER_MRBBC
+    const bool supported =
+        game_info && game_info->make == bc2cpp_entry_RPG2k_new;
+#else
+    const bool supported = true;
+#endif
+    if (game_info && !supported) {
+      game_start_result = "unsupported";
+    } else if (game_info) {
       // No TestPlay/HideTitle words -- this build has no command line to
       // carry them on.
-      const mrb_value args = mrb_ary_new(M);
-      game_obj = game_info->make(M, 1, &args);
+      ruby_call(M, [&] {
+        const mrb_value args = mrb_ary_new(M);
+        game_obj = game_info->make(M, 1, &args);
+      });
       if (M->exc) {
         // Leaves no game running; falls through to the idle HAL loop below,
         // same as "not_found". The display stays sized for the maker whose
@@ -880,7 +941,7 @@ int main(void) {
       // gfx_update) and polls the pad (rgss_psp_poll) -- so neither
       // show_keys() nor psp_input_scan() below is needed
       // while a game is driving its own frame.
-      game_info->main_loop(M, game_obj);
+      ruby_call(M, [&] { game_info->main_loop(M, game_obj); });
       if (M->exc) {
         // MRB_EXC_EXIT_P distinguishes a clean Kernel#exit (RPG_RT's own
         // "Shutdown" title command, via mruby-exit) from an actual crash --
@@ -903,10 +964,12 @@ int main(void) {
     } else {
       show_keys(psp_input_scan());
     }
+#ifndef RPGMAKER_MRBBC
     if (have_game && frame % kMrbArenaGcCheckFrames == 0 &&
         mrb_arena_used() >= kMrbArenaGcHighWater) {
       mrb_full_gc(M);
     }
+#endif
     if (frame % 200 == 0) {
       // sceKernelGetThreadStackFreeSize scans the low (deep)
       // end of the thread's stack for the 0xFF fill pspsdk leaves there at
