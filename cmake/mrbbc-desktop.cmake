@@ -31,6 +31,7 @@ file(
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-wolf/src/*
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rpgxp/mrblib/*.rb
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rpgxp/mrblib_mrbbc/*.rb
+  ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rpgvx/mrblib/*.rb
   ${CMAKE_CURRENT_SOURCE_DIR}/scripts/mrbbc/xp_world.cxx
   ${CMAKE_CURRENT_SOURCE_DIR}/3rd/nfcxx/lib/ast/rb/*
   ${MRBBC_RUNTIME_DIR}/*.c

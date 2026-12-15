@@ -9,6 +9,7 @@
 
 #include "mruby.h"
 #include "mruby/string.h"
+#include "nfcast_rb_mruby.hpp"
 #include "nfcast_rb_world.hpp"
 
 extern "C" {
@@ -64,6 +65,11 @@ mrb_value world_eval(mrb_state* M, mrb_value) {
 }  // namespace
 
 extern "C" void mrb_mruby_rpgxp_engine_adopt(mrb_state* M) {
+  // XP's and VX's gem inits both come here; the engine is one module
+  static bool adopted;
+  if (adopted)
+    return;
+  adopted = true;
   const std::string mrbc = tool("NFCAST_RB_MRBC", "mrbc_rb");
   static nfcast_rb::PipelineCompiler compiler(
       std::getenv("NFCAST_RB_MRBC") ? mrbc : quoted(mrbc),
@@ -77,6 +83,14 @@ extern "C" void mrb_mruby_rpgxp_engine_adopt(mrb_state* M) {
   MV ret;
   if (!world.adopt(engine, &ret, &err)) {
     std::fprintf(stderr, "[RPGXP] engine: %s: %s\n", err.kind.c_str(),
+                 err.message.c_str());
+    mrb_raise(M, mrb_class_get(M, "RuntimeError"),
+              "the XP engine did not load");
+  }
+  // the natives' mrb_funcall of a builtin (mruby-marshal's IO#write) runs it
+  // through the World
+  if (!nfcast_rb::attach_mruby(&world, &err)) {
+    std::fprintf(stderr, "[RPGXP] World prelude: %s: %s\n", err.kind.c_str(),
                  err.message.c_str());
     mrb_raise(M, mrb_class_get(M, "RuntimeError"),
               "the XP engine did not load");
