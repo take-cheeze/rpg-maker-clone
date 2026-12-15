@@ -285,6 +285,12 @@ jobs:
         run: |
           cmake --build build 2>&1 | tee build.log
 
+      - name: build XP
+        run: |
+          bundle install
+          bundle exec cmake -S . -B build-xp -GNinja -DRPGMAKER_MRBBC_XP=ON
+          bundle exec cmake --build build-xp -t rpg_maker_clone
+
       - name: sccache stats
         if: always()
         run: |
@@ -329,6 +335,49 @@ jobs:
             env:
               SERVER_NUM: 122
             run: ./scripts/rpg2k/alloc_regression_check.rb
+
+          # RPG XP: each pass runs its own engine on a reserved display, so the
+          # passes overlap instead of adding up. The editor bed runs script
+          # host, battle and save. Pray for You (released, Game.rgssad only)
+          # runs script host alone. See scripts/rpgxp/boot_check.bash.
+          - name: RPG XP real-game boot smoke test (script host, editor bed)
+            env:
+              ENGINE: ./build-xp/rpg_maker_clone
+              RPGXP_BOOT_PASS: script_host
+            run: |
+              ./scripts/rpgxp/boot_check.bash 112 \
+                data/OpenGame.exe/Testbed/XP
+
+          - name: RPG XP real-game boot smoke test (battle, editor bed)
+            env:
+              ENGINE: ./build-xp/rpg_maker_clone
+              RPGXP_BOOT_PASS: battle
+            run: |
+              ./scripts/rpgxp/boot_check.bash 113 \
+                data/OpenGame.exe/Testbed/XP
+
+          - name: RPG XP real-game boot smoke test (save, editor bed)
+            env:
+              ENGINE: ./build-xp/rpg_maker_clone
+              RPGXP_BOOT_PASS: save
+            run: |
+              ./scripts/rpgxp/boot_check.bash 114 \
+                data/OpenGame.exe/Testbed/XP
+
+          - name: RPG XP real-game boot smoke test (script host, Pray for You)
+            env:
+              ENGINE: ./build-xp/rpg_maker_clone
+              RPGXP_BOOT_PASS: script_host
+            run: |
+              ./scripts/rpgxp/boot_check.bash 115 \
+                data/PrayforYou
+
+          # Packs the same bed with and without a title graphic inside the
+          # encrypted archive, and asserts the engine finds it only when present.
+          - name: RGSSAD packed-asset smoke test
+            env:
+              ENGINE: ./build-xp/rpg_maker_clone
+            run: ./scripts/rgssad/asset_check.bash 120
 
   # Closed-world bc2cpp build of the sealed RPG2000/2003 desktop host: the four
   # *-compiled gems are generated and compiled into a native libmruby.a with C++
