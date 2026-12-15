@@ -67,13 +67,6 @@ fi
 # Onigmo for the Cortex-M4F (configure links its tests with newlib's nosys stubs), by default without its Unicode property
 # tables (onigmo.sh, MRBBC_ONIGMO_NO_UNICODE_PROPERTIES): with them the library alone is past the 512 KiB flash.
 # MRBBC_WIO_UNICODE_PROPERTIES=1 keeps them (for a part with more flash).
-onig_dir=$work/naraku-m4f
-onig_out=$(MRBBC_NARAKU_HOST=arm-none-eabi CFLAGS="-Os $CPU -ffunction-sections -fdata-sections" \
-  "$rt/naraku.sh" "$onig_dir")
-onig_inc=$(printf '%s\n' "$onig_out" | sed -n 1p)
-onig_lib=$(printf '%s\n' "$onig_out" | sed -n 2p)
-cp "$onig_lib" "$out/libonigmo.a"
-
 "$MRBC" -o "$out/$name.rite" "$rb" > /dev/null
 native=
 if [ "$arduino" -eq 1 ]; then
@@ -87,8 +80,22 @@ fi
 ruby "$nfcxx/scripts/pathb-c-emit.rb" "$out/$name.ir" > "$out/$name.c"
 # shellcheck disable=SC2086
 $CC $CFLAGS -DMRBBC_VALUE="$VALUE" -I"$rt" -c -o "$out/$name.o" "$out/$name.c"
+rt_extra_flags=()
+link_extra=()
+if grep -qE '\(string "(Regexp|URI|grapheme_clusters)\\000"\)' "$out/$name.ir"; then
+  onig_dir=$work/naraku-m4f
+  onig_out=$(MRBBC_NARAKU_HOST=arm-none-eabi CFLAGS="-Os $CPU -ffunction-sections -fdata-sections" \
+    "$rt/naraku.sh" "$onig_dir")
+  onig_inc=$(printf '%s\n' "$onig_out" | sed -n 1p)
+  onig_lib=$(printf '%s\n' "$onig_out" | sed -n 2p)
+  cp "$onig_lib" "$out/libonigmo.a"
+  rt_extra_flags+=(-I"$onig_inc")
+  link_extra+=("$out/libonigmo.a")
+else
+  rt_extra_flags+=(-DMRBBC_NO_REGEXP=1)
+fi
 # shellcheck disable=SC2086
-$CC $CFLAGS -DMRBBC_VALUE="$VALUE" -I"$onig_inc" -c -o "$out/mrbrt.o" "$rt/mrbrt.c"
+$CC $CFLAGS -DMRBBC_VALUE="$VALUE" "${rt_extra_flags[@]}" -c -o "$out/mrbrt.o" "$rt/mrbrt.c"
 objs=
 if [ "$arduino" -eq 1 ]; then
   # shellcheck disable=SC2086
@@ -108,5 +115,5 @@ fi
 $CC $CFLAGS -c -o "$out/startup.o" "$here/startup.c"
 # shellcheck disable=SC2086
 $CC $CPU --specs=rdimon.specs -nostartfiles -Wl,--wrap=_sbrk -T "$here/wio.ld" -Wl,--gc-sections -o "$out/$name.elf" "$out/startup.o" \
-  "$out/driver.o" "$out/$name.o" $objs "$out/mrbrt.o" "$out/libonigmo.a" -lm
+  "$out/driver.o" "$out/$name.o" $objs "$out/mrbrt.o" "${link_extra[@]}" -lm
 arm-none-eabi-size "$out/$name.elf"

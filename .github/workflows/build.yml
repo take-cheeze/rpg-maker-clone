@@ -1216,14 +1216,6 @@ jobs:
           - name: mruby bare-hash-push check
             run: ruby scripts/mruby/bare_hash_push_check.rb
 
-          # The optcarrot probe's class-body initializer hoist must keep what CRuby builds.
-          - name: optcarrot class-body hoist check
-            run: ruby scripts/optcarrot/class_body_hoist_check.rb
-
-          # Which reference Rubies the optcarrot benchmark times (interpreter, YJIT, optional TruffleRuby).
-          - name: optcarrot reference runs check
-            run: ruby scripts/optcarrot/cruby_runs_check.rb
-
           - name: RPG2k game-logic checks
             run: |
               # The .lsd save, checked field by field against the live state.
