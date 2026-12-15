@@ -1,0 +1,1 @@
+- **Ren'Py**: the `achievement` builtin module — `achievement.has()` reports no unlocked achievements and `achievement.sync()` is accepted as a no-op for games that query platform achievements.
