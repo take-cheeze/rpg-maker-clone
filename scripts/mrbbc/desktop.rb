@@ -120,6 +120,9 @@ natives_of = lambda do |paths|
 end
 closed_natives = natives_of.call(gem_srcs)
 xp_natives = (natives_of.call(gem_srcs_of.call(xp_native_dirs)) + ['__world_eval']).sort
+# scripts/mrbbc/gem_test.rb lowers the gems' tests against the same natives
+File.write(File.join(work, 'natives.txt'), closed_natives.join("\n"))
+File.write(File.join(xp_work, 'natives.txt'), xp_natives.join("\n"))
 
 # 2. Lower and emit C, the two worlds at once.
 mrbc = ENV.fetch('MRBC', File.join(NFCXX, 'bc2cpp/tools/mrbc_rb/bin/mrbc_rb'))
@@ -296,6 +299,8 @@ run!(ENV.fetch('AR', 'ar'), 'x', onig_lib, chdir: onig)
 lib = File.join(out, 'libmruby.a')
 FileUtils.rm_f(lib)
 run!(ENV.fetch('AR', 'ar'), 'rcs', lib, *objects, *Dir[File.join(onig, '*.o')])
+# the archive's members: scripts/mrbbc/gem_test.rb links them with a gem's tests in place of a world
+File.write(File.join(work, 'objects.txt'), (objects + Dir[File.join(onig, '*.o')]).join("\n"))
 puts lib
 
 # 4. The programs the engine runs on a game's scripts (xp_world.cxx), native so that the host needs no Ruby. Put next

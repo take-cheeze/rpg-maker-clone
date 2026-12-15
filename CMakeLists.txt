@@ -882,10 +882,29 @@ enable_testing()
 # either; the closest equivalent would be an instrumented run under adb/an
 # emulator, not wired up here).
 if(NOT EMSCRIPTEN AND NOT ANDROID)
-  add_test(
-    NAME mruby_test
-    COMMAND env ${MRB_OPTS} rake test
-    WORKING_DIRECTORY "${MRUBY_PREFIX}")
+  if(RPGMAKER_MRBBC)
+    # The gems' unit tests compiled by mrbbc and linked with the desktop's
+    # archive (scripts/mrbbc/gem_test.rb), with the libraries its natives call.
+    set(mrbbc_gem_test_libs --lib $<TARGET_FILE:qjs> --lib
+                            $<TARGET_FILE:uni-algo::uni-algo>)
+    foreach(lib IN LISTS EFFEKSEER_LIBS)
+      list(APPEND mrbbc_gem_test_libs --lib $<TARGET_FILE:${lib}>)
+    endforeach()
+    add_test(
+      NAME mruby_test
+      COMMAND
+        ${RUBY_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/mrbbc/gem_test.rb
+        ${MRBBC_DESKTOP_DIR} ${CMAKE_CURRENT_BINARY_DIR}/mrbbc-gem-test
+        ${mrbbc_gem_test_libs} --xp-tools ${CMAKE_CURRENT_BINARY_DIR}/xp-tools
+      WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    # it lowers and compiles a world per gem
+    set_tests_properties(mruby_test PROPERTIES TIMEOUT 5400)
+  else()
+    add_test(
+      NAME mruby_test
+      COMMAND env ${MRB_OPTS} rake test
+      WORKING_DIRECTORY "${MRUBY_PREFIX}")
+  endif()
 
   # A patch missing from the downloaded set is silent at run time (TiMidity just
   # drops that instrument), so check the config against the files. The script

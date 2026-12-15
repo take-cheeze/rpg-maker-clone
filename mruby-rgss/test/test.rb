@@ -31,21 +31,24 @@ RTP_DIR = "" unless Object.const_defined?(:RTP_DIR)
 #    `__defined_cvar_scope`), not via Ruby's full lexical-cref chain -- this
 #    matches the common cases (instance methods, singleton/class methods)
 #    but not every possible nesting.
+# The helpers are defined at the top level: a closed world (scripts/mrbbc/gem_test.rb) defines no class or method in a
+# block.
+class RgssDefinedTestCVarHost
+  @@rgss_defined_test_cv = 1
+  def self.check
+    defined?(@@rgss_defined_test_cv)
+  end
+end
+def rgss_defined_test_yield_no
+  defined?(yield)
+end
+def rgss_defined_test_yield_yes
+  defined?(yield)
+end
+
 assert "defined? matches real Ruby's answers for each expression shape" do
   @rgss_defined_test_iv = 1
   $rgss_defined_test_gv = 1
-  class RgssDefinedTestCVarHost
-    @@rgss_defined_test_cv = 1
-    def self.check
-      defined?(@@rgss_defined_test_cv)
-    end
-  end
-  def rgss_defined_test_yield_no
-    defined?(yield)
-  end
-  def rgss_defined_test_yield_yes
-    defined?(yield)
-  end
 
   cases = [
     ["nil", defined?(nil), "nil"],
@@ -92,20 +95,20 @@ end
 # scope again -- so it is readable for the whole rescue body, including from
 # a helper the rescue body calls, but does not leak into unrelated code that
 # runs after that frame has returned.
+def rgss_test_dollar_bang_message
+  # Read from a call the rescue body makes, not just the rescue body
+  # itself, to prove $! is visible to callees within the same frame.
+  $!.message
+end
+
+def rgss_test_dollar_bang_rescue
+  raise ArgumentError, "boom"
+rescue => e
+  assert_equal e, $!
+  assert_equal "boom", rgss_test_dollar_bang_message
+end
+
 assert "$! is set for the duration of the frame containing a rescue clause" do
-  def rgss_test_dollar_bang_message
-    # Read from a call the rescue body makes, not just the rescue body
-    # itself, to prove $! is visible to callees within the same frame.
-    $!.message
-  end
-
-  def rgss_test_dollar_bang_rescue
-    raise ArgumentError, "boom"
-  rescue => e
-    assert_equal e, $!
-    assert_equal "boom", rgss_test_dollar_bang_message
-  end
-
   assert_nil $!
   rgss_test_dollar_bang_rescue
   assert_nil $!
@@ -119,13 +122,13 @@ end
 # `mrb_f_raise` (src/kernel.c) had nothing to fall back to, so a bare
 # `raise` always raised a fresh, empty RuntimeError instead -- silently
 # discarding the original exception's class and message.
-assert "a bare raise re-raises the exception $! currently holds" do
-  def rgss_test_bare_raise_rescue
-    raise ArgumentError, "original"
-  rescue
-    raise # no arguments -- re-raise $!, not a fresh RuntimeError
-  end
+def rgss_test_bare_raise_rescue
+  raise ArgumentError, "original"
+rescue
+  raise # no arguments -- re-raise $!, not a fresh RuntimeError
+end
 
+assert "a bare raise re-raises the exception $! currently holds" do
   begin
     rgss_test_bare_raise_rescue
     assert_true false # must not reach here
@@ -141,10 +144,11 @@ end
 # instead of at the top level. Discovered because a real VX Ace game's
 # bundled add-on (docs/rpgvx-rgss-api-gap.md, item 7) relies on exactly this
 # pattern to publish its own top-level API and never finished setting up.
+module RGSSTestColon3Outer
+  ::RGSSTestColon3Target = self
+end
+
 assert "nested `::Const = value` defines the constant at the top level" do
-  module RGSSTestColon3Outer
-    ::RGSSTestColon3Target = self
-  end
   assert_true Object.const_defined?(:RGSSTestColon3Target)
   assert_true RGSSTestColon3Target.equal?(RGSSTestColon3Outer)
   Object.send(:remove_const, :RGSSTestColon3Target)

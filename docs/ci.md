@@ -39,8 +39,10 @@ continue to select their backend through SDL's usual configuration.
 
 `desktop-mrbbc` builds the desktop engine once with `-DRPGMAKER_MRBBC=ON` (nfcxx's mrbbc runtime, no mruby VM) and
 runs every engine's smokes on that binary, with `ENGINE` pointing at it: `scripts/rpg2k/boot_check.bash`, the build
-job's MV/MZ, Ren'Py, RPG XP and RGSSAD smokes, and the U2U and WOLF boot checks; plus mruby-rpgu2u's unit tests compiled
-by mrbbc (`scripts/rpgu2u/mrbbc_unit_check.bash`, which needs QBE).
+job's MV/MZ, Ren'Py, RPG XP and RGSSAD smokes, and the U2U and WOLF boot checks; plus every gem's unit tests
+(`mruby-*/test`), each gem's compiled by mrbbc with its engine's world and linked with the build's archive: CTest's
+`mruby_test` in that build (`scripts/mrbbc/gem_test.rb`). A test the runtime cannot pass yet is listed in
+`scripts/mrbbc/test/known_failures.txt`; the run fails on any other failure and on a listed test that passes.
 The binary picks the engine from the game. RPG Maker XP, VX and VX Ace run an engine compiled ahead of time, and the
 game's own scripts are compiled when the game starts and run in nfcxx's nfcast-rb, by the two programs in `xp-tools/`
 next to the binary (copy that directory along with it); it needs no Ruby. The build needs `bundle exec` (mrbc_rb reads
