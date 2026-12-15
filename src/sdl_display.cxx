@@ -190,6 +190,12 @@ bool make_texture() {
 }  // namespace
 
 RgssOwnDisplay* sdl_display_create(int32_t width, int32_t height, int zoom) {
+#ifdef __EMSCRIPTEN__
+  // An Asyncify build's SDL sleeps after each present to show it; the page
+  // shows it at the end of the frame anyway, and the sleep's unwind cannot
+  // leave a fiber (mrbrt.c's Asyncify switch).
+  SDL_SetHint(SDL_HINT_EMSCRIPTEN_ASYNCIFY, "0");
+#endif
   if (SDL_Init(SDL_INIT_VIDEO) != 0) {
     LOG(ERROR) << "SDL: no video: " << SDL_GetError();
     return nullptr;

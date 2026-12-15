@@ -25,7 +25,7 @@ run = lambda do |*args, **options|
   stdout
 end
 
-onig_inc, onig_lib = run.call('bash', File.join(runtime, 'naraku.sh')).lines.map(&:strip)
+onig_inc, onig_lib = run.call('bash', File.join(runtime, 'onigmo.sh')).lines.map(&:strip)
 uv_flags = Shellwords.split(run.call('pkg-config', '--cflags', '--libs', 'libuv'))
 natives = %w[enabled= enabled? stats reset]
 %w[mruby-lcf/src/lcf.cxx 3rd/mruby-stringio/src/stringio.c].each do |source|

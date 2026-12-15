@@ -1115,6 +1115,9 @@ assert "Renpy::ATL.parse_line reads the statement subset" do
   assert_equal [:set, [["rotate", 45]]], Renpy::ATL.parse_line("rotate 45")
   assert_nil Renpy::ATL.parse_line("blur 4")
   assert_nil Renpy::ATL.parse_line("linear xpos 1")
+  assert_equal [:child, "vfx/fx-rain-bg1.png"],
+               Renpy::ATL.parse_line('"vfx/fx-rain-bg1.png" with rain_trans')
+  assert_equal [:child, "x.png"], Renpy::ATL.parse_line('"x.png"')
 end
 
 assert "Renpy::ATL.parse_line accepts inline placement keywords" do
@@ -2292,6 +2295,20 @@ assert("Ren'Py setattr(store, name, value) writes a dynamic store variable") do
   ok, ret = Renpy::PyLib.screen_call(st["sa"], [], st, "sa")
   assert_true ok
   assert_equal "demo.ogg", ret
+end
+
+assert("Ren'Py frozenset() and the gettext identity _() value") do
+  st = {}
+  Renpy::Python.run([[0, "def fb():"],
+                     [4, "fs = frozenset(['a', 'b', 'a'])"],
+                     [4, "tr = list(map(_, ['x', 'y']))"],
+                     [4, "return (sorted(fs), tr, _('z'))"]], st)
+  ok, ret = Renpy::PyLib.screen_call(st["fb"], [], st, "fb")
+  assert_true ok
+  fs, tr, z = ret
+  assert_equal ["a", "b"], fs
+  assert_equal ["x", "y"], tr
+  assert_equal "z", z
 end
 
 assert("Ren'Py achievement module: has reports no unlocks and sync is a no-op") do

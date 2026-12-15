@@ -83,9 +83,9 @@ $CC $CFLAGS -DMRBBC_VALUE="$VALUE" -I"$rt" -c -o "$out/$name.o" "$out/$name.c"
 rt_extra_flags=()
 link_extra=()
 if grep -qE '\(string "(Regexp|URI|grapheme_clusters)\\000"\)' "$out/$name.ir"; then
-  onig_dir=$work/naraku-m4f
-  onig_out=$(MRBBC_NARAKU_HOST=arm-none-eabi CFLAGS="-Os $CPU -ffunction-sections -fdata-sections" \
-    "$rt/naraku.sh" "$onig_dir")
+  onig_dir=$work/onigmo-m4f
+  onig_out=$(MRBBC_ONIGMO_HOST=arm-none-eabi CFLAGS="-Os $CPU -ffunction-sections -fdata-sections" \
+    LDFLAGS="--specs=nosys.specs" MRBBC_ONIGMO_NO_UNICODE_PROPERTIES=1 "$rt/onigmo.sh" "$onig_dir")
   onig_inc=$(printf '%s\n' "$onig_out" | sed -n 1p)
   onig_lib=$(printf '%s\n' "$onig_out" | sed -n 2p)
   cp "$onig_lib" "$out/libonigmo.a"
