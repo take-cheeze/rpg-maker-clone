@@ -1,0 +1,1 @@
+- **Ren'Py**: `renpy.android`/`ios`/`emscripten`/`windows`/`macintosh`/`linux` host booleans and `renpy.version(tuple)` for game screens that branch on platform and show the engine version.
