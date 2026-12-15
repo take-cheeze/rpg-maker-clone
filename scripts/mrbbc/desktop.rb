@@ -154,7 +154,7 @@ run!({ 'cp932_table' => File.join(ROOT, 'data/unicode-mappings/bestfit932.txt') 
      File.join(ROOT, 'mruby-lcf/cp932_to_unicode.rb'), chdir: gen)
 run!({ 'jis0208_table' => File.join(ROOT, 'data/unicode-mappings/JIS0208.TXT') }, RbConfig.ruby,
      File.join(ROOT, 'mruby-rgss/gen_shinonome_data.rb'), chdir: gen)
-onig_inc, onig_lib = run!('bash', File.join(RT, 'onigmo.sh')).lines.map(&:strip)
+onig_inc, onig_lib = run!('bash', File.join(RT, 'naraku.sh')).lines.map(&:strip)
 defines = %w[-DMRBBC_VALUE=8 -DMRBBC_GC_CONSERVATIVE=1 -DMRBBC_LIBUV=1 -DLCF_ROM_SCHEMA=1 -DRPGMAKER_MRBBC=1 -DRPG2K_SEALED_HOST=1 -DMRUBY_RELEASE_MAJOR=4 -DMRUBY_RELEASE_MINOR=0]
 includes = [gen, COMPAT, RT, File.join(ROOT, 'mruby-rgss/src'), File.join(ROOT, 'mruby-lcf/src'),
             File.join(ROOT, 'mruby-rpg2k/src'), File.join(ROOT, '3rd/mruby-marshal/include'), File.join(ROOT, '3rd/uni-algo/include'),

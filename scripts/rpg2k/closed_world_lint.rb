@@ -19,8 +19,7 @@
 #   # rpg2k-lint:allow Cop/Name -- reason
 # comment; the reason is required.
 
-BC2CPP_TREE = File.expand_path('../../3rd/nfcxx/bc2cpp', __dir__) unless defined?(BC2CPP_TREE)
-require File.join(BC2CPP_TREE, 'tools/bc2cpp/ruby_parse_cache')
+require 'prism'
 require 'set'
 
 ROOT = File.expand_path('../..', __dir__) unless defined?(ROOT)
@@ -228,7 +227,7 @@ ALLOW = /#\s*rpg2k-lint:allow\s+(\S+)\s+--\s+\S/
 
 def lint_file(path, source: nil, root: ROOT, constant_writes: nil)
   rel = path.delete_prefix("#{root}/")
-  result = source ? RubyParseCache.parse(source, path) : RubyParseCache.parse_file(path)
+  result = source ? Prism.parse(source, filepath: path) : Prism.parse_file(path)
   raise "#{rel}: #{result.errors.map(&:message).join('; ')}" unless result.errors.empty?
 
   # An allow comment covers its own line and, when alone on its line, the next.

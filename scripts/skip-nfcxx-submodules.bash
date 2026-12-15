@@ -25,7 +25,7 @@ for name in $(git -C "${nfcxx}" config --file .gitmodules --get-regexp '\.path$'
   path=$(git -C "${nfcxx}" config --file .gitmodules "submodule.${name}.path")
   # bc2cpp/3rd/prism and bc2cpp/3rd/rbs are the RBS and Prism forks the bc2cpp runner builds from, so they stay, and
   # 3rd/mruby-onig-regexp holds the Onigmo tarball the desktop build's mrbbc runtime links.
-  case "${path}" in bc2cpp/3rd/* | 3rd/mruby-onig-regexp) continue ;; esac
+  case "${path}" in bc2cpp/3rd/* | 3rd/mruby-onig-regexp | 3rd/naraku) continue ;; esac
   git -C "${nfcxx}" config --file .gitmodules --remove-section "submodule.${name}"
   if git -C "${nfcxx}" ls-files --error-unmatch "${path}" >/dev/null 2>&1; then
     git -C "${nfcxx}" update-index --force-remove "${path}"

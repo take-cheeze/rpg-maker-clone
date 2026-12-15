@@ -67,15 +67,9 @@ fi
 # Onigmo for the Cortex-M4F (configure links its tests with newlib's nosys stubs), by default without its Unicode property
 # tables (onigmo.sh, MRBBC_ONIGMO_NO_UNICODE_PROPERTIES): with them the library alone is past the 512 KiB flash.
 # MRBBC_WIO_UNICODE_PROPERTIES=1 keeps them (for a part with more flash).
-if [ "${MRBBC_WIO_UNICODE_PROPERTIES:-0}" = 1 ]; then
-  onig_dir=$work/onigmo-m4f-full
-  small=0
-else
-  onig_dir=$work/onigmo-m4f
-  small=1
-fi
-onig_out=$(MRBBC_ONIGMO_HOST=arm-none-eabi CFLAGS="-Os $CPU -ffunction-sections -fdata-sections" \
-  LDFLAGS="--specs=nosys.specs" MRBBC_ONIGMO_NO_UNICODE_PROPERTIES=$small "$rt/onigmo.sh" "$onig_dir")
+onig_dir=$work/naraku-m4f
+onig_out=$(MRBBC_NARAKU_HOST=arm-none-eabi CFLAGS="-Os $CPU -ffunction-sections -fdata-sections" \
+  "$rt/naraku.sh" "$onig_dir")
 onig_inc=$(printf '%s\n' "$onig_out" | sed -n 1p)
 onig_lib=$(printf '%s\n' "$onig_out" | sed -n 2p)
 cp "$onig_lib" "$out/libonigmo.a"

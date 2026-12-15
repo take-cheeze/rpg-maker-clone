@@ -156,10 +156,9 @@ ruby "$nfcxx/scripts/mrbbc-used-builtins.rb" "$work/world.ir" "$rt" > "$work/mrb
 rm -rf "$work/onig_objs"
 mkdir -p "$work/onig_objs"
 if grep -qE '\(string "(Regexp|URI|grapheme_clusters)\\000"\)' "$work/world.ir"; then
-  # Onigmo for Cortex-M4F (without Unicode property tables for flash budget).
-  onig_out=$(MRBBC_ONIGMO_HOST=arm-none-eabi CFLAGS="-Os $CPU -ffunction-sections -fdata-sections" \
-    LDFLAGS="--specs=nosys.specs" MRBBC_ONIGMO_NO_UNICODE_PROPERTIES=1 \
-    "$rt/onigmo.sh" "$work/onigmo")
+  # Naraku for Cortex-M4F.
+  onig_out=$(MRBBC_NARAKU_HOST=arm-none-eabi CFLAGS="-Os $CPU -ffunction-sections -fdata-sections" \
+    "$rt/naraku.sh" "$work/naraku")
   RT_FLAGS+=(-I"$(printf '%s\n' "$onig_out" | sed -n 1p)")
   (cd "$work/onig_objs" && "$AR" x "$(printf '%s\n' "$onig_out" | sed -n 2p)")
 else
