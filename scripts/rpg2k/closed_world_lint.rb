@@ -3,7 +3,7 @@
 # encoding: UTF-8
 #
 # RuboCop-style lint for the Ruby that bc2cpp compiles as a closed world
-# (mruby-rpg2k, mruby-lcf, mruby-rgss, mruby-mvjs mrblib). Each cop flags a construct that
+# (mruby-rpg2k, mruby-lcf, mruby-rgss, mruby-mvjs and mruby-rpgu2u mrblib). Each cop flags a construct that
 # lets a call reach a method the whole-program analysis cannot see, so a
 # devirtualized call site has to keep its dynamic fallback. Parsed with CRuby's
 # bundled Prism, so it needs no gem.
@@ -23,7 +23,7 @@ require File.join(BC2CPP_TREE, 'tools/bc2cpp/ruby_parse_cache')
 require 'set'
 
 ROOT = File.expand_path('../..', __dir__) unless defined?(ROOT)
-GEMS = %w[mruby-rpg2k mruby-lcf mruby-rgss mruby-mvjs].freeze
+GEMS = %w[mruby-rpg2k mruby-lcf mruby-rgss mruby-mvjs mruby-rpgu2u].freeze
 BASELINE = File.join(__dir__, 'closed_world_lint_baseline.txt')
 
 COPS = {

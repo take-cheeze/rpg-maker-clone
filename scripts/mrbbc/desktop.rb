@@ -64,6 +64,8 @@ else
                                 .reject { |path| path.end_with?('/mruby-rpg2k/mrblib/weakref.rb') }
   # RPG Maker MV/MZ: the game's JavaScript runs in QuickJS (mruby-mvjs/src); only the Ruby host joins the world
   srcs += Dir["#{ROOT}/mruby-mvjs/mrblib/*.rb"].sort
+  # RPG Maker U2U shares the world: it draws through mruby-rgss and has no natives. Its mrbgem.rake's rbfiles order.
+  srcs += %w[json data runtime].map { |f| "#{ROOT}/mruby-rpgu2u/mrblib/#{f}.rb" }
 end
 native_dirs = %w[3rd/mruby-stringio 3rd/mruby-marshal mruby-lcf mruby-rpg2k]
 native_dirs << 'mruby-mvjs' unless XP
@@ -173,6 +175,7 @@ File.write(init, <<~C)
     mrb_mruby_mvjs_gem_init(M);
     run_world();
   }
+  void rpg_maker_init_rpgu2u_gem(mrb_state *M) { rpg_maker_init_rpg2k_gem(M); }
 C
 if XP
   File.write(init, File.read(init)
