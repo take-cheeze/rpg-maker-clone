@@ -1,0 +1,1 @@
+- **Wio Terminal:** the display draws in strips of 5 rows instead of 10, which leaves 3.2 KB more RAM for the game.
