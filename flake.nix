@@ -49,7 +49,21 @@
               type = "gem";
             };
           };
-          rubyWithPrism = pkgs.ruby_4_0.withPackages (_: [ prismGem ]);
+          # withPackages hides Ruby's bundled gems; the host checks (scripts/**/*_check.rb) still use OpenStruct.
+          ostructGem = pkgs.buildRubyGem {
+            ruby = pkgs.ruby_4_0;
+            gemName = "ostruct";
+            version = "0.6.3";
+            source = {
+              remotes = [ "https://rubygems.org" ];
+              sha256 = "04nrir9wdpc4izqwqbysxyly8y7hsfr4fsv69rw91lfi9d5fv8lm";
+              type = "gem";
+            };
+          };
+          rubyWithPrism = pkgs.ruby_4_0.withPackages (_: [
+            prismGem
+            ostructGem
+          ]);
         in
         {
           build = pkgs.stdenv.mkDerivation {

@@ -1336,6 +1336,8 @@ jobs:
         env:
           WIO_MRUBY_BUILD_DIR: ${{ github.workspace }}/build-wio/wio
           WIO_UNIALGO_LIB_DIR: ${{ github.workspace }}/build-wio/unialgo
+          # The same firmware flags as scripts/wio/build.bash: the world keeps Floats, so printf must link its float path.
+          PLATFORMIO_BUILD_FLAGS: -Wl,-u,_printf_float -DWIO_MRBBC_STACK_RESERVE=4096
         run: |
           # `pio run` empties its whole build directory when the project checksum (the config with its environment
           # variables) differs from the last run's, so each link has a build directory of its own and its env folder is

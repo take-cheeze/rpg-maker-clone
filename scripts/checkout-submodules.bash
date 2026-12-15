@@ -68,5 +68,5 @@ git submodule update --init --depth 1 "${recursive[@]}" -- "${init[@]}"
 
 # nfcxx's tools build their RBS and Prism gems from bc2cpp/3rd in nfcxx, so a non-recursive checkout still needs them.
 if [ -e 3rd/nfcxx/.git ]; then
-  git -C 3rd/nfcxx submodule update --init --depth 1 -- bc2cpp/3rd/prism bc2cpp/3rd/rbs 3rd/qbe
+  git -C 3rd/nfcxx submodule update --init --depth 1 -- bc2cpp/3rd/prism bc2cpp/3rd/rbs 3rd/qbe 3rd/mruby-onig-regexp
 fi
