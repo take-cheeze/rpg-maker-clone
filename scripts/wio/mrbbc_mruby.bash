@@ -40,7 +40,10 @@ LTO=-flto
 [ "${WIO_LTO:-1}" = 0 ] && LTO=
 # MRBBC_BOARD_DEFS: another Cortex-M4F board's defines in place of the Wio Terminal's (scripts/sl6806/build.bash).
 BOARD_DEFS="${MRBBC_BOARD_DEFS:--DWIO_TERMINAL -DARDUINO=10812 -DARDUINO_ARCH_SAMD -DF_CPU=120000000L -D__SAMD51P19A__ -D__SAMD51__ -D__FPU_PRESENT -DARM_MATH_CM4 -DARDUINO_WIO_TERMINAL}"
-COMMON_FLAGS="$CPU -Os $LTO -fmerge-all-constants -ffunction-sections -fdata-sections -DMRBBC_VALUE=4 -DRPGMAKER_MRBBC=1 -DMRBBC_GC_CONSERVATIVE=1 ${MRBBC_EXTRA_FLAGS:-} -DSTBI_NO_THREAD_LOCALS $BOARD_DEFS"
+# The call-error record's buffers (mrbrt.h MrbbcCallError) are in the stack of every rescue and protect: a class name or a message
+# past these is cut in the record (the exception object keeps it whole). The lowering is told their sum.
+ERR_KIND=${MRBBC_ERROR_KIND_BYTES:-64} ERR_MSG=${MRBBC_ERROR_MESSAGE_BYTES:-128}
+COMMON_FLAGS="$CPU -Os $LTO -DMRBBC_ERROR_KIND_BYTES=$ERR_KIND -DMRBBC_ERROR_MESSAGE_BYTES=$ERR_MSG -fmerge-all-constants -ffunction-sections -fdata-sections -DMRBBC_VALUE=4 -DRPGMAKER_MRBBC=1 -DMRBBC_GC_CONSERVATIVE=1 ${MRBBC_EXTRA_FLAGS:-} -DSTBI_NO_THREAD_LOCALS $BOARD_DEFS"
 
 # 1. The Ruby compiler: nfcxx's mrbc_rb (Ruby >= 3.4 with Prism), or the one MRBC names.
 mrbc="${MRBC:-$nfcxx/bc2cpp/tools/mrbc_rb/bin/mrbc_rb}"
@@ -85,7 +88,7 @@ ruby -e '
 ' "$root/scripts/mrbbc/mrblib/enum.rb" "$enum_rb"
 
 NFCXX="$nfcxx" ruby -e '
-  root, enum_rb, mrbc, lower, work = ARGV
+  root, enum_rb, mrbc, lower, work, err_bytes = ARGV
   require "#{root}/tools/rpg2k_debug_tools_config"
   rpg2k_excl = Rpg2kDebugToolsConfig::DROPPED_RBS.map { |f| "#{root}/#{f}" }
   # The VM shim masks the builtin WeakRef#__getobj__ during lowering.
@@ -126,11 +129,11 @@ NFCXX="$nfcxx" ruby -e '
   # WIO_MRBBC_PRUNE=0 keeps every method body (a measurement baseline)
   prune = ENV["WIO_MRBBC_PRUNE"] == "0" ? [] : ["--prune-uncalled", "--keep-names=#{work}/keep_names.txt"]
   entries = %w[initialize/1 main_loop/0 current_scene_name/0].map { |name| "--entry-point=RPG2k##{name}" }
-  args = entries + ["--value=4", "--pointer=4", "--no-ic", "--no-ver-loops", "--no-ver-regions", "--no-enter-inline", "--no-rt-direct", "--shared-dispatch", "--flat-dispatch", "--no-flt-inline", "--no-mul-inline", "--no-live-roots", "--sym-ids", "--without-gem=mruby-time", "--without-gem=mruby-proc-ext"] + prune + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]
+  args = entries + ["--value=4", "--pointer=4", "--no-ic", "--call-error-bytes=#{err_bytes}", "--no-ver-loops", "--no-ver-regions", "--no-enter-inline", "--no-rt-direct", "--shared-dispatch", "--flat-dispatch", "--no-flt-inline", "--no-mul-inline", "--no-live-roots", "--sym-ids", "--without-gem=mruby-time", "--without-gem=mruby-proc-ext"] + prune + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]
   ir = IO.popen([lower, *args], &:read)
   abort("mrbbc_lower failed") unless $?.success?
   File.write("#{work}/world.ir", ir)
-' "$root" "$enum_rb" "$mrbc" "$lower" "$work"
+' "$root" "$enum_rb" "$mrbc" "$lower" "$work" "$((ERR_KIND + ERR_MSG))"
 
 ruby "$nfcxx/scripts/pathb-c-emit.rb" "$work/world.ir" > "$work/world.c"
 
@@ -260,9 +263,10 @@ cp -r "$compat"/* "$wio_out/include/"
 # An nfcxx that still ships its own table keeps it beside mruby.h, where it wins over -I"$presym" above; stage the same one.
 [ -e "$compat/nfcx_presym.h" ] || cp "$presym/nfcx_presym.h" "$wio_out/include/"
 # The firmware's own sources include these headers without the -D flags above: the staged mrbrt.h pins the value layout and
-# the collector mode the library was built with, or the two halves disagree on MV's size.
+# the collector mode (and the call-error record's size) the library was built with, or the two halves disagree on MV's size.
 {
   printf '#ifndef MRBBC_VALUE\n#define MRBBC_VALUE 4\n#endif\n#ifndef MRBBC_GC_CONSERVATIVE\n#define MRBBC_GC_CONSERVATIVE 1\n#endif\n'
+  printf '#ifndef MRBBC_ERROR_KIND_BYTES\n#define MRBBC_ERROR_KIND_BYTES %d\n#endif\n#ifndef MRBBC_ERROR_MESSAGE_BYTES\n#define MRBBC_ERROR_MESSAGE_BYTES %d\n#endif\n' "$ERR_KIND" "$ERR_MSG"
   cat "$rt/mrbrt.h"
 } > "$wio_out/include/mrbrt.h"
 # Adjust relative includes ("../mrbrt.h" -> "mrbrt.h") in the staged copy.
