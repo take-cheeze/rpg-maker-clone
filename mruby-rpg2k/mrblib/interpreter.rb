@@ -3940,7 +3940,7 @@ module Game
       while i < params.size
         id = params[i]; i += 1
         a = b = c = 0
-        str = ''
+        str = LCF.empty_str
         case id
         when MoveCmd::SWITCH_ON, MoveCmd::SWITCH_OFF
           a = params[i] || 0; i += 1
@@ -3955,7 +3955,7 @@ module Game
           b = params[i] || 0; i += 1
           c = params[i] || 0; i += 1
         end
-        cmds.push Game::MoveCommand.new(id, str, a, b, c)
+        cmds.push(str.empty? && a == 0 && b == 0 && c == 0 ? Game::MoveCommand.bare(id) : Game::MoveCommand.new(id, str, a, b, c))
       end
       cmds
     end

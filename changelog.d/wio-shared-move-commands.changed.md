@@ -1,0 +1,1 @@
+- **Move Event** decoding shares one parameterless move command per id and one empty string, as LCF's own route parser does, so a map with many Move Event commands holds fewer small objects (about 2 KB less on the Wio's maps 1, 166 and 279; maps 255 and 279 drop from out-of-memory to a few KB free).
