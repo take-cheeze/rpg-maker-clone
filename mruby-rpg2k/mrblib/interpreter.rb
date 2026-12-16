@@ -231,6 +231,11 @@ module Game
     # aborts the process with an "invalid event call" error.
     MAX_CALL_DEPTH = 1000
 
+    # LAZY_QUEUES: an interpreter's request queues (move routes, locations, sprite flashes, monster lists, pending messages)
+    # are made by the first push, and a drain of none answers this; most interpreters queue nothing, and each empty Array is
+    # heap on the Wio.
+    NO_REQUESTS = [].freeze
+
     # The wait-request records below are plain classes. Each construction site
     # is a bare `.new` followed by one setter per field, so #initialize takes
     # no arguments: a field some site leaves unset starts nil.
@@ -372,15 +377,15 @@ module Game
       # "@call_frame_event_id" everywhere it is touched) for the full story.
       @call_frame_event_id = nil
       @resolver = nil
-      @move_route_requests = []
-      @location_requests = []
-      @sprite_flash_requests = []
+      @move_route_requests = nil
+      @location_requests = nil
+      @sprite_flash_requests = nil
       # Also reset by #start/#stop; set here too so #resume's unconditional
       # drain (see #resume) is safe even before this interpreter has ever run a
       # command list -- a fresh map's Scene::Map now reaches it the moment an
       # Escape/Teleport field skill queues a warp with no event having started
       # the interpreter yet (see Game::State#pending_teleport).
-      @pending_messages = []
+      @pending_messages = nil
       @erase_requested = false
       @halt_movement_requested = false
       @actor_graphic_changed = false
@@ -390,9 +395,9 @@ module Game
       @vehicle_toggle_requested = false
       @movie_request = nil
       @triggered_by_decision_key = false
-      @revealed_monsters = []
-      @fled_monsters = []
-      @monster_kills = []
+      @revealed_monsters = nil
+      @fled_monsters = nil
+      @monster_kills = nil
       @battle_background = nil
       @input_variable = nil
       @input_digits = 1
@@ -405,7 +410,7 @@ module Game
       # Deterministic RNG for the Control Variables "random" operand (Kernel#rand
       # exists but is unseeded, and these runs are diffed); seeded like the map
       # scene's own RNG.
-      @rng = Game::Rng.new(0x2000)
+      @rng = nil
       # See MAX_STEPS/#reset_frame_steps: this frame's shared step budget,
       # not touched by #start (only genuinely reset once per real frame).
       @frame_steps = 0
@@ -471,6 +476,9 @@ module Game
     def map_info=(info)
       @map_info_ref = info ? WeakRef.new(info) : nil
     end
+
+    # The WeakRef of an owning scene, made once by it and shared by every interpreter it starts (a WeakRef a piece).
+    attr_writer :map_info_ref
     # The id of the map event whose page this interpreter is running, which is
     # what a "this event" (0 / 10005) character reference resolves to. Set by the
     # owning scene alongside #map_info; nil for a common event and for a battle
@@ -542,9 +550,9 @@ module Game
       # A fresh run starts back at depth 0, same reasoning as #event_id's own
       # reset just below.
       @call_frame_event_id = nil
-      @move_route_requests.clear
-      @location_requests.clear
-      @sprite_flash_requests.clear
+      @move_route_requests = nil
+      @location_requests = nil
+      @sprite_flash_requests = nil
       @erase_requested = false
       @halt_movement_requested = false
       @actor_graphic_changed = false
@@ -554,9 +562,9 @@ module Game
       @tiles_changed = false
       @vehicle_toggle_requested = false
       @movie_request = nil
-      @revealed_monsters.clear
-      @fled_monsters.clear
-      @monster_kills.clear
+      @revealed_monsters = nil
+      @fled_monsters = nil
+      @monster_kills = nil
       @battle_background = nil
       # Cleared per run so a reused interpreter (the shared foreground one, or a
       # looping parallel process) never inherits the previous event's trigger;
@@ -571,7 +579,7 @@ module Game
       # "show message" flag set) and shown one after another before the event
       # continues. Drained by #resume, so it survives the reset_waits between
       # messages; abandoned by #stop.
-      @pending_messages.clear
+      @pending_messages = nil
       # A fresh run starts with no claim on the shared face state -- see
       # #do_change_face / #update.
       @face_owner = false
@@ -586,10 +594,10 @@ module Game
     # the target characters.
     def take_move_route_requests
       reqs = @move_route_requests
-      # An empty queue is handed out as is (REUSE_QUEUES): every caller returns on empty.
-      return reqs if reqs.empty?
+      # No queue is the shared empty one (LAZY_QUEUES): every caller returns on empty.
+      return NO_REQUESTS unless reqs
 
-      @move_route_requests = []
+      @move_route_requests = nil
       reqs
     end
 
@@ -600,10 +608,10 @@ module Game
     # the owning scene polls this after #update and moves the characters.
     def take_location_requests
       reqs = @location_requests
-      # An empty queue is handed out as is (REUSE_QUEUES): every caller returns on empty.
-      return reqs if reqs.empty?
+      # No queue is the shared empty one (LAZY_QUEUES): every caller returns on empty.
+      return NO_REQUESTS unless reqs
 
-      @location_requests = []
+      @location_requests = nil
       reqs
     end
 
@@ -702,10 +710,10 @@ module Game
     # reports the flash done.
     def take_sprite_flash_requests
       reqs = @sprite_flash_requests
-      # An empty queue is handed out as is (REUSE_QUEUES): every caller returns on empty.
-      return reqs if reqs.empty?
+      # No queue is the shared empty one (LAZY_QUEUES): every caller returns on empty.
+      return NO_REQUESTS unless reqs
 
-      @sprite_flash_requests = []
+      @sprite_flash_requests = nil
       reqs
     end
 
@@ -1093,7 +1101,7 @@ module Game
       @index = @list.size
       @call_stack = []
       @call_frame_event_id = nil
-      @pending_messages = []
+      @pending_messages = nil
       reset_waits
     end
 
@@ -2335,7 +2343,7 @@ module Game
       lo = cmd.param(5)
       hi = cmd.param(6)
       lo, hi = hi, lo if lo > hi
-      lo + @rng.random(hi - lo + 1)
+      lo + (@rng ||= Game::Rng.new(0x2000)).random(hi - lo + 1)
     end
 
     # Operand type 5: a stat of the actor with id param5. param6 selects the
@@ -2655,7 +2663,7 @@ module Game
             lines.push(skill_learned_message(actor, sk)) if sk
           end
         end
-        @pending_messages.push(lines)
+        (@pending_messages ||= []).push(lines)
       end
     end
 
@@ -2692,8 +2700,9 @@ module Game
     # Enter the next queued level-up message as a :message wait; returns false
     # (and does nothing) when the queue is empty.
     def show_next_pending_message
-      return false if @pending_messages.empty?
-      @message_lines = @pending_messages.shift
+      msgs = @pending_messages
+      return false if msgs.nil? || msgs.empty?
+      @message_lines = msgs.shift
       # Not a user-authored Show Text block, so it never keeps the window open
       # for a following Show Choices / Input Number -- clear any followup left
       # over from an earlier, unrelated message.
@@ -2851,7 +2860,7 @@ module Game
       return base unless var && var > 0 && base > 0
       adj = var * base / 10
       adj = 1 if adj < 1
-      base + @rng.random(adj + 1) - adj / 2
+      base + (@rng ||= Game::Rng.new(0x2000)).random(adj + 1) - adj / 2
     end
 
     # Change Condition: inflict or cure a status condition on the target actors.
@@ -2944,7 +2953,7 @@ module Game
           sk = party.db_skill(sid)
           lines.push(skill_learned_message(a, sk)) if sk
         end
-        @pending_messages.push(lines)
+        (@pending_messages ||= []).push(lines)
       end
       return if check_game_over
       show_next_pending_message
@@ -3077,7 +3086,7 @@ module Game
       v.x = x
       v.y = y
       return unless @state.boarded == type && map_id == @state.map_id
-      @location_requests.push({ op: :set, target: CHAR_PLAYER, x: x, y: y })
+      (@location_requests ||= []).push({ op: :set, target: CHAR_PLAYER, x: x, y: y })
     end
 
     # Change Vehicle Graphic (10650): give a vehicle a new CharSet graphic — the
@@ -3241,7 +3250,7 @@ module Game
       hp = target.max_hp if target.max_hp && hp > target.max_hp
       target.hp = hp
       @battle.apply_knockout_reset(target)
-      @monster_kills.push(cmd.param(0)) if target.dead?
+      (@monster_kills ||= []).push(cmd.param(0)) if target.dead?
     end
 
     # Change Monster MP (13120): the SP counterpart. Same operand layout minus
@@ -3285,7 +3294,7 @@ module Game
     # request so the scene can build the sprite that was never made.
     def do_show_hidden_monster(cmd)
       return unless @battle
-      @revealed_monsters.push(cmd.param(0))
+      (@revealed_monsters ||= []).push(cmd.param(0))
     end
 
     # Force Flee (1006), RPG2003-only: make somebody leave the fight. param0
@@ -3306,10 +3315,10 @@ module Game
       return unless @battle && @state.party.rpg2003?
       case cmd.param(0)
       when 0 then @battle.force_flee_party
-      when 1 then @fled_monsters.concat(@battle.flee_all_enemies)
+      when 1 then (@fled_monsters ||= []).concat(@battle.flee_all_enemies)
       when 2
         index = cmd.param(1)
-        @fled_monsters.push(index) if @battle.flee_enemy(index)
+        (@fled_monsters ||= []).push(index) if @battle.flee_enemy(index)
       end
     end
 
@@ -3856,14 +3865,14 @@ module Game
         y = variables[y]
       end
       dir = (!variable_mode && @state.party.rpg2003? && cmd.param_count > 4) ? teleport_facing(cmd.param(4)) : 0
-      @location_requests.push({ op: :set, target: cmd.param(0), x: x, y: y, dir: dir })
+      (@location_requests ||= []).push({ op: :set, target: cmd.param(0), x: x, y: y, dir: dir })
     end
 
     # Trade Event Locations (Swap Event Locations): exchange the tiles of the two
     # characters named by param0 and param1 (same target ids as Change Event
     # Location). Queued as a `:swap` request the scene applies; non-blocking.
     def do_trade_event_locations(cmd)
-      @location_requests.push({ op: :swap, a: cmd.param(0), b: cmd.param(1) })
+      (@location_requests ||= []).push({ op: :swap, a: cmd.param(0), b: cmd.param(1) })
     end
 
     # Store Terrain ID: write the terrain id of the tile at (x, y) into the
@@ -3918,7 +3927,7 @@ module Game
       # it). An explicit Hash literal is passed as one ordinary positional
       # argument in every Ruby implementation, keyword-parameter destructuring
       # included, so this same shape is unambiguous everywhere.
-      @move_route_requests.push({
+      (@move_route_requests ||= []).push({
         target: cmd.param(0),
         frequency: cmd.param(1),
         repeat: param_on?(cmd, 2),
@@ -4049,7 +4058,7 @@ module Game
       # `push(target: ..., ...)` keyword-style call silently pushes nothing
       # at all against a builtin C-defined method like Array#push on this
       # build's mruby.
-      @sprite_flash_requests.push({
+      (@sprite_flash_requests ||= []).push({
         target: cmd.param(0),
         red: cmd.param(1) * FLASH_CHANNEL_SCALE,
         green: cmd.param(2) * FLASH_CHANNEL_SCALE,

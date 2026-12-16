@@ -16,6 +16,7 @@
 #include <sam.h>
 
 #include <cstdio>
+#include <cstring>
 
 #ifndef WIO_STACK_RESERVE
 #error "WIO_STACK_RESERVE comes from platformio.ini's env:wio build_flags"
@@ -56,6 +57,18 @@ void guard_above(uintptr_t top) {
 extern "C" {
 
 void* __real__sbrk(ptrdiff_t incr);
+char* __real_getenv(const char* name);
+
+// EH_POOL: libstdc++'s static constructor mallocs a 1 KB pool for throwing when
+// malloc has failed (a native raise at the heap's end is a C++ throw); an mrbbc
+// world keeps one object's worth (--wrap=getenv, platformio.ini).
+char* __wrap_getenv(const char* name) {
+#ifdef WIO_MRBBC_STACK_RESERVE
+  if (name && std::strcmp(name, "GLIBCXX_TUNABLES") == 0)
+    return const_cast<char*>("glibcxx.eh_pool.obj_count=1");
+#endif
+  return __real_getenv(name);
+}
 
 void* __wrap__sbrk(ptrdiff_t incr) {
   // An interrupt's malloc between the check and the move would see a stale top.

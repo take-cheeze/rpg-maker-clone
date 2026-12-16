@@ -615,10 +615,10 @@ REWRITES = {
         expect_lines: 15, digest: '0e34e1e72214db9b' },
       { first: '    def do_show_hidden_monster(cmd)',
         last: '    end', # def do_show_hidden_monster's own `end`
-        expect_lines: 4, digest: '819c5c18954a3c05' },
+        expect_lines: 4, digest: 'c2b18ec8148cb96b' },
       { first: '    def do_force_flee(cmd)',
         last: '    end', # def do_force_flee's own `end`
-        expect_lines: 10, digest: '77b1aef0c29bfd12' },
+        expect_lines: 10, digest: 'b7fb342b813ecd10' },
       { first: '    def do_change_battle_bg(cmd)',
         last: '    end', # def do_change_battle_bg's own `end`
         expect_lines: 4, digest: 'dc73c84c82ec6f61' },
@@ -696,16 +696,16 @@ REWRITES = {
 ' }, # do_change_face
       { old: '      when Cmd::SHOW_HIDDEN_MONSTER      then do_show_hidden_monster cmd
 ',
-        new: '      when Cmd::SHOW_HIDDEN_MONSTER      then (!(@battle) ? nil : (@revealed_monsters.push(cmd.param(0))))
+        new: '      when Cmd::SHOW_HIDDEN_MONSTER      then (!(@battle) ? nil : ((@revealed_monsters ||= []).push(cmd.param(0))))
 ' }, # do_show_hidden_monster
       { old: '      when Cmd::FORCE_FLEE               then do_force_flee cmd
 ',
         new: '      when Cmd::FORCE_FLEE               then (!(@battle && @state.party.rpg2003?) ? nil : (case cmd.param(0)
       when 0 then @battle.force_flee_party
-      when 1 then @fled_monsters.concat(@battle.flee_all_enemies)
+      when 1 then (@fled_monsters ||= []).concat(@battle.flee_all_enemies)
       when 2
         index = cmd.param(1)
-        @fled_monsters.push(index) if @battle.flee_enemy(index)
+        (@fled_monsters ||= []).push(index) if @battle.flee_enemy(index)
       end))
 ' }, # do_force_flee
       { old: '      when Cmd::CHANGE_BATTLE_BG         then do_change_battle_bg cmd

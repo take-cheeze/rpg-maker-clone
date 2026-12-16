@@ -9662,16 +9662,16 @@ check "Actor#attribute_ranks: equipped defensive gear grants a flat +1 resistanc
                                      atk: 10, def: 8) }
   st = Game::State.new(Game::Party.new(FakeActorDB.new(players, [1], items)), 1, 0, 0)
   hero = st.party.actor_by_id(1)
-  eq({}, hero.attribute_ranks, 'nothing equipped, no database ranks -- no entries at all')
+  eq([], hero.attribute_ranks, 'nothing equipped, no database ranks -- no entries at all')
 
   hero.equip([10, 0, 0, 0, 0]) # the Flame Sword, weapon slot
-  eq({}, hero.attribute_ranks, "a weapon's own attribute_set grants no defensive resistance")
+  eq([], hero.attribute_ranks, "a weapon's own attribute_set grants no defensive resistance")
 
   hero.equip([0, 0, 11, 0, 0]) # the Flame Armor, armour slot
-  eq({ 1 => 3 }, hero.attribute_ranks, 'base default C(2) + the armour boost = D(3)')
+  eq([nil, 3], hero.attribute_ranks, 'base default C(2) + the armour boost = D(3)')
 
   hero.equip([0, 0, 11, 0, 12]) # armour + accessory, both flagging attribute 1
-  eq({ 1 => 3 }, hero.attribute_ranks, 'two matching pieces OR together, not stack, to +1 total')
+  eq([nil, 3], hero.attribute_ranks, 'two matching pieces OR together, not stack, to +1 total')
 end
 
 check 'battle: equipped defensive gear reduces elemental damage taken, on top of the ' \
@@ -14899,8 +14899,8 @@ check 'Game::Enemy reads its per-attribute defence ranks' do
   db = BattleDB.new({ 5 => ranks_row.new('Golem', 100, 0, 10, 10, 5, 3, 20, 50,
                                           [2, 4, 0]) }, {})
   e = Game::Enemy.new(db, 5)
-  eq({ 1 => 2, 2 => 4, 3 => 0 }, e.attribute_ranks)
-  eq({ 1 => 2, 2 => 4, 3 => 0 }, Game::Battle.from_enemy(e).attr_ranks)
+  eq([nil, 2, 4, 0], e.attribute_ranks)
+  eq([nil, 2, 4, 0], Game::Battle.from_enemy(e).attr_ranks)
 end
 
 check "Game::Enemy#attack_hit_rate: the 'miss' flag (yado.tk's 'frequent miss' " \
@@ -15794,7 +15794,7 @@ check 'a lethal attack also resets stat modifiers and attribute-rank shifts, ' \
   bat.send(:apply_attr_shift, foe, { attr_shift: 1, attr_ids: [1] }) # a resistance-up skill
   ok foe.atk_mod > 0 && foe.def_mod > 0 && foe.spi_mod > 0 && foe.agi_mod > 0,
      'sanity: the buff actually landed on all four stats'
-  eq({ 1 => 3 }, foe.attr_ranks, 'sanity: the attribute shift actually landed')
+  eq([nil, 3], foe.attr_ranks, 'sanity: the attribute shift actually landed')
 
   bat.send(:deal_attack, hero, foe)
   ok foe.dead?, 'the hit was lethal'
@@ -15802,7 +15802,7 @@ check 'a lethal attack also resets stat modifiers and attribute-rank shifts, ' \
   eq 0, foe.def_mod
   eq 0, foe.spi_mod
   eq 0, foe.agi_mod
-  eq({}, foe.attr_ranks, 'the attribute shift was cleared too, not just the raw stat mods')
+  eq([], foe.attr_ranks, 'the attribute shift was cleared too, not just the raw stat mods')
 
   # Revival does not restore any of it either, matching the gauge above
   # (per a reference implementation, not independently confirmed under wine).
@@ -20848,7 +20848,7 @@ check 'Change Monster HP resets stat modifiers, attribute ranks and gauge ' \
   eq 0, foe.def_mod
   eq 0, foe.spi_mod
   eq 0, foe.agi_mod
-  eq({}, foe.attr_ranks, 'the attribute-rank shift was cleared too')
+  eq([], foe.attr_ranks, 'the attribute-rank shift was cleared too')
   eq 0, foe.gauge, 'and the ATB gauge zeroed with it' if foe.respond_to?(:gauge)
 end
 
@@ -22701,7 +22701,7 @@ check "a transformation reseeds attr_base_ranks, so a later shift caps against t
   b.step_action # the hero
   e = b.step_action
   eq true, e[:transform]
-  eq({ 1 => 4 }, foe.attr_base_ranks, "the new form's own rank, not the stale pre-transform one")
+  eq([nil, 4], foe.attr_base_ranks, "the new form's own rank, not the stale pre-transform one")
   # A -1 shift caps against the *new* base (4, window 3..4) -- 4 - 1 = 3.
   # Against the stale pre-transform base (0, window 0..1) it would clamp to 1.
   moved = b.send(:apply_attr_shift, foe, { attr_shift: -1, attr_ids: [1] })

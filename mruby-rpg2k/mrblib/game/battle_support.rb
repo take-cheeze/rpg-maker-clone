@@ -1121,14 +1121,10 @@ module Game
       # Per-attribute defence ranks ({ attribute_id => rank 0..4 }) from the
       # enemy's attribute_ranks byte array, so an elemental attack scales its
       # damage by this monster's resistance. Captured now since `row` isn't kept.
-      @attribute_ranks = {}
-      arr = LCF.field(row, :attribute_ranks)
-      arr.each_with_index { |v, i| @attribute_ranks[i + 1] = v } if arr
+      @attribute_ranks = Game.rank_array(LCF.field(row, :attribute_ranks))
       # Per-state susceptibility ranks ({ state_id => rank 0..4 }) from the
       # enemy's state_ranks byte array, scaling how often a status lands on it.
-      @state_ranks = {}
-      sr = LCF.field(row, :state_ranks)
-      sr.each_with_index { |v, i| @state_ranks[i + 1] = v } if sr
+      @state_ranks = Game.rank_array(LCF.field(row, :state_ranks))
       # The "miss" flag (field 26): a flagged enemy is clumsier and attacks at a
       # 70% base hit rate rather than the usual 90% (a reference implementation's GetHitChance).
       @miss = row && LCF.field?(row, :miss) ? (row[:miss] ? true : false) : false
@@ -1747,8 +1743,8 @@ module Game
 
     def take_revealed_monsters
       ids = @revealed_monsters
-      @revealed_monsters = []
-      ids
+      @revealed_monsters = nil
+      ids || NO_REQUESTS
     end
 
     # Drain the Force Flee (1006) troop-member indices queued since the last
@@ -1761,8 +1757,8 @@ module Game
 
     def take_fled_monsters
       ids = @fled_monsters
-      @fled_monsters = []
-      ids
+      @fled_monsters = nil
+      ids || NO_REQUESTS
     end
 
     # Drain the troop-member indices Change Monster HP (13110) has just killed
@@ -1781,8 +1777,8 @@ module Game
 
     def take_monster_kills
       ids = @monster_kills
-      @monster_kills = []
-      ids
+      @monster_kills = nil
+      ids || NO_REQUESTS
     end
 
     # Drain the Change Battle Background (13210) name queued since the last call,
