@@ -2,7 +2,8 @@
 # frozen_string_literal: true
 
 # scripts/wio/mrbbc_names.rb names an mrbbc world's functions from mrbbc_lower's IR: each form of def (a def table row,
-# def_in_mode with a name or a symbol-table index, a singleton def), a nested class's body, and blocks, nested ones too.
+# def_in_mode with a name or a symbol-table index, a singleton def, a DEF_ROM node's run of rows), a nested class's body
+# (class_in names it in full), and blocks, nested ones too.
 #
 #   ruby scripts/wio/mrbbc_names_check.rb      # pure Ruby
 require 'tmpdir'
@@ -54,6 +55,30 @@ sliced = IR.gsub('mrbbc_defn0', 'mrbbc_defn').gsub('mrbbc_defi0', 'mrbbc_defi')
            .sub('(const long 2) %32 (const int 0)', '(const long 1) (const long 1) %32 (const int 4)')
 slice_names = MrbbcNames.names(sliced.lines)
 check('only the selected row is a singleton method', slice_names == want.reject { |k, _| k == 'mrb_m7' }.merge('mrb_m9' => 'Outer::Inner.b'))
+
+# DEF_ROM: the def table's rows are a node's run (its names pointer is byte 4 * first row), a site's rows follow its offset.
+# module Outer; class Inner < Base; def f; def g; end; end (Inner made by class_in, whose last argument is its full name)
+ROM = <<~'IR'
+  (data "mrbbc_sym1" (const (array 6 (const char))) (string "Outer\000"))
+  (data "mrbbc_sym2" (const (array 6 (const char))) (string "Inner\000"))
+  (data "mrbbc_sym3" (const (array 8 (const char))) (string "Outer::Inner\000"))
+  (data "mrbbc_sym4" (const (array 2 (const char))) (string "x\000"))
+  (data "mrbbc_sym5" (const (array 2 (const char))) (string "f\000"))
+  (data "mrbbc_sym6" (const (array 2 (const char))) (string "g\000"))
+  (data "mrbbc_defi" (const (array 12 (const char))) (string "\007\200\000\000\010\200\000\000\011\200\000\000"))
+  (global "mrbbc_defn" (const (array 3 (ptr char))) 12 4 (static) (init (addr 0 (ptr char) @"mrbbc_sym4" 0) (addr 4 (ptr char) @"mrbbc_sym5" 0) (addr 8 (ptr char) @"mrbbc_sym6" 0)))
+  (global "mrbbc_drom0" (const (array 32 char)) 32 8 (static) (init (scalar 0 int (const int 20)) (addr 12 (ptr char) @"mrbbc_defn" 4) (addr 16 (ptr char) @"mrbbc_defi" 4)))
+  (function "mrb_irep_0" (ret void) (params))
+    (eval (call void &"mrbbc_module" %7 %7 @"mrbbc_sym1" %7))
+    (eval (call void &"mrb_k0" %7 %8 %9))
+  (function "mrb_k0" (ret void) (params))
+    (eval (call void &"mrbbc_class_in" %7 %7 %8 @"mrbbc_sym2" %6 @"mrbbc_sym3"))
+    (eval (call void &"mrb_k1" %7 %8 %9))
+  (function "mrb_k1" (ret void) (params))
+    (eval (call void &"mrbbc_def_rom" %6 @"mrbbc_drom0" %26 (const int 0) (const long 0) (const long 2) (const int 0)))
+IR
+rom = MrbbcNames.names(ROM.lines)
+check('a DEF_ROM run names its rows', rom == { 'mrb_m8' => 'Outer::Inner#f', 'mrb_m9' => 'Outer::Inner#g' }, rom.inspect)
 
 Dir.mktmpdir do |dir|
   File.write("#{dir}/world.ir", IR)

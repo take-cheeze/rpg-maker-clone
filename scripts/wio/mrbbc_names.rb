@@ -26,6 +26,7 @@ module MrbbcNames
     data = {}
     symtab = []
     defn = {}
+    drom = {}
     funcs = {}
     cur = nil
     lines.each do |l|
@@ -36,6 +37,9 @@ module MrbbcNames
         symtab = l.scan(/@"(\w+)"/).flatten
       elsif (m = l.match(/\A\(global "(mrbbc_defn\d*)"/))
         defn[m[1]] = l.scan(/@"(\w+)"/).flatten
+      elsif (m = l.match(/\A\(global "(mrbbc_drom\d+)".*?\(addr 12 \(ptr char\) @"(mrbbc_defn\d*)" (\d+)\)/))
+        # DEF_ROM node: its run of the def tables' rows starts at byte M[3] of the names (one pointer a name).
+        drom[m[1]] = [m[2], m[3].to_i / 4]
       elsif (m = l.match(/\A\(function "(\w+)"/))
         cur = funcs[m[1]] = []
       elsif cur && l.include?('call ')
@@ -58,11 +62,24 @@ module MrbbcNames
         if (m = l.match(/&"mrbbc_(?:class|module)" (?:%\d+ )+@"(\w+)"/))
           made = me == 'Object' ? str.call(m[1]) : "#{me}::#{str.call(m[1])}"
         end
+        if (m = l.match(/&"mrbbc_(?:class|module)_in" (?:%\d+ )+@"\w+" %\d+ @"(\w+)"/))
+          made = str.call(m[1])
+        end
         l.scan(/&"(mrb_k\d+)"/).flatten.each do |k|
           owner[k] ||= made || "#{me}::<sclass>"
           queue << k
         end
-        if (m = l.match(/&"mrbbc_def_table(?:_slice)?" %\d+ @"(mrbbc_defn\d*)" @"(mrbbc_defi\d*)" (?:\(const long (\d+)\) )?\(const long (\d+)\) %\d+ \(const int (\d+)\)/))
+        if (m = l.match(/&"mrbbc_def_rom" %\d+ @"(mrbbc_drom\d+)" %\d+ \(const int (\d+)\) \(const long (\d+)\) \(const long (\d+)\)/))
+          table, first = drom.fetch(m[1])
+          names = defn.fetch(table)
+          info = data.fetch(table.sub('defn', 'defi'))
+          sep = %w[1 4].include?(m[2]) ? '.' : '#'
+          start = first + m[3].to_i
+          (start...start + m[4].to_i).each do |i|
+            w = info.byteslice(4 * i, 2)&.unpack1('v')
+            out["mrb_m#{w & 0x3fff}"] ||= "#{me}#{sep}#{str.call(names.fetch(i))}" if w
+          end
+        elsif (m = l.match(/&"mrbbc_def_table(?:_slice)?" %\d+ @"(mrbbc_defn\d*)" @"(mrbbc_defi\d*)" (?:\(const long (\d+)\) )?\(const long (\d+)\) %\d+ \(const int (\d+)\)/))
           # A slice names only this owner's rows. Older separate tables always start at zero.
           names = defn.fetch(m[1])
           info = data.fetch(m[2])

@@ -14,7 +14,15 @@
 # constant accessors and block bodies widened to `*` -- so it keeps matching when other code changes. A line costs the size of every QSPI
 # function it matches.
 #
-# Usage: ruby scripts/wio/qspi_xip_hot.rb FIRMWARE.elf BUDGET_BYTES TRACE... > app/wio/qspi_xip_hot.txt
+# The mrbbc firmware's compiled Ruby (mrb_mN, mrb_bN) is numbered per build, so --world picks it by Ruby name
+# (scripts/wio/mrbbc_names.rb) into app/wio/mrbbc_hot.txt instead. Other per-build numbered functions (mrb_kN,
+# mrb_irep_N, outlined sequences) are left out: scripts/wio/mrbbc_names.rb pins the outlined ones a pinned function calls.
+#
+# Usage: ruby scripts/wio/qspi_xip_hot.rb [--world WORLD.ir --mrbbc-out FILE] FIRMWARE.elf BUDGET_BYTES TRACE... \
+#          > app/wio/qspi_xip_hot.txt          (FILE: app/wio/mrbbc_hot.txt)
+#        ruby scripts/wio/qspi_xip_hot.rb --stats FIRMWARE.elf TRACE...
+#   --stats prints each trace's instructions, the line misses of its QSPI and internal fetches, and the cycles the
+#   misses cost (QSPI_MISS_CYCLES, INTERNAL_MISS_CYCLES) on top of one cycle an instruction.
 #        ruby scripts/wio/qspi_xip_hot.rb --check FIRMWARE.elf [HOT_LIST]
 #   --check lists the lines that match no function of the ELF (HOT_LIST: app/wio/qspi_xip_hot.txt) and fails when
 #   more than STALE_LIMIT of them do: the list needs new traces.
@@ -25,6 +33,11 @@ QSPI = (0x0400_0000...0x0440_0000)
 SETS = 64
 WAYS = 4
 STALE_LIMIT = 0.25
+# A CMCC line fill from QSPI is a 0x6B read at the 5 MHz SCK of app/wio/src/wio_qspi.c: 8 command, 24 address and 8
+# dummy clocks, then 32 for the 16 bytes, at F_CPU / 5 MHz = 24 CPU cycles each. Internal flash: a few wait states.
+QSPI_MISS_CYCLES = (8 + 24 + 8 + 32) * 24
+INTERNAL_MISS_CYCLES = 8
+PER_BUILD = /\A(?:mrb_(?:k|irep_)\d+|OUTLINED_FUNCTION_\d+|outlined_ir_func_\d+)\z/
 
 def symbols(elf)
   nm = ENV.fetch('NM', File.join(Dir.home, '.platformio/packages/toolchain-gccarmnoneeabi/bin/arm-none-eabi-nm'))
@@ -100,34 +113,42 @@ end
 # scripts/wio/qspi_xip_hot_check.rb loads the definitions above.
 return unless __FILE__ == $PROGRAM_NAME
 
+world = mrbbc_out = nil
+args = ARGV.dup
+while args[0]&.start_with?('--') && args[0] != '--check' && args[0] != '--stats'
+  case args.shift
+  when '--world' then world = args.shift
+  when '--mrbbc-out' then mrbbc_out = args.shift
+  else abort "usage: #{$PROGRAM_NAME} [--world WORLD.ir --mrbbc-out FILE] FIRMWARE.elf BUDGET_BYTES TRACE..."
+  end
+end
+abort '--world and --mrbbc-out go together' if world.nil? != mrbbc_out.nil?
+
 if ARGV[0] == '--check'
   abort "usage: #{$PROGRAM_NAME} --check FIRMWARE.elf [HOT_LIST]" unless ARGV[1]
   check(ARGV[1], ARGV[2] || File.expand_path('../../app/wio/qspi_xip_hot.txt', __dir__))
   exit 0
 end
 
-elf, budget, *traces = ARGV
+stats = args[0] == '--stats' && args.shift
+elf, budget, *traces = stats ? [args.shift, 0, *args] : args
 abort "usage: #{$PROGRAM_NAME} FIRMWARE.elf BUDGET_BYTES TRACE..." if traces.empty?
 budget = Integer(budget)
-# CANDIDATES: what would run from QSPI without this list -- what does, and what qspi_xip_placement.txt's `text` lines
-# send there but the list in the traced build kept internal -- so a trace of a build with a list chooses as one without.
-text = File.foreach(File.expand_path('../../app/wio/qspi_xip_placement.txt', __dir__)).filter_map do |l|
-  where, glob = l.split('#', 2)[0].split
-  glob if where == 'text'
-end
-funcs = symbols(elf).select do |f|
-  f[:size].positive? && (QSPI.cover?(f[:addr]) || text.any? { |g| File.fnmatch(g, f[:name]) })
-end
+# CANDIDATES: the functions in the QSPI window, so FIRMWARE.elf must be a build without the lists (WIO_QSPI_HOT=0, see
+# app/wio/README.md): one with them would hide the functions they keep internal.
+funcs = symbols(elf).select { |f| f[:size].positive? && QSPI.cover?(f[:addr]) }
 funcs.sort_by! { |f| f[:addr] }
 starts = funcs.map { |f| f[:addr] }
 aliases = funcs.group_by { |f| f[:addr] }
 
-# Cache misses per 16-byte line of one trace.
+# Instructions, and the cache misses per 16-byte line, of one trace.
 def misses(path)
   tags = Array.new(SETS) { [] } # most recently used last
   per_line = Hash.new(0)
   last = nil
+  n = 0
   File.foreach(path) do |l|
+    n += 1
     line = l.to_i(16) >> 4
     next if line == last
 
@@ -141,11 +162,53 @@ def misses(path)
     set.push(line)
     per_line[line] += 1
   end
-  per_line
+  [n, per_line]
 end
 
-traces.each do |path|
-  owned = misses(path).filter_map do |line, n|
+# The traces' misses, one process each: [instructions, per-line misses] per path.
+def trace_misses(traces)
+  readers = traces.map do |path|
+    r, w = IO.pipe
+    pid = fork do
+      r.close
+      w.write(Marshal.dump(misses(path)))
+      w.close
+      exit!(0)
+    end
+    w.close
+    [pid, r]
+  end
+  readers.map do |pid, r|
+    data = Marshal.load(r.read)
+    Process.wait(pid)
+    abort 'qspi_xip_hot: a trace reader failed' unless $?.success?
+    data
+  end
+end
+
+counted = trace_misses(traces)
+
+if stats
+  traces.zip(counted).each do |path, (n, per_line)|
+    q = per_line.select { |line, _| QSPI.cover?(line << 4) }.values.sum
+    i = per_line.values.sum - q
+    cycles = n + q * QSPI_MISS_CYCLES + i * INTERNAL_MISS_CYCLES
+    puts format('%-14s %9d instrs  %7d QSPI misses  %6d internal misses  %6.1f Mcycles (QSPI %2.0f%%)',
+                File.basename(path, '.txt'), n, q, i, cycles / 1e6, 100.0 * q * QSPI_MISS_CYCLES / cycles)
+  end
+  exit 0
+end
+
+# The Ruby name of each mrbbc function the world has.
+ruby_names = {}
+if world
+  require_relative 'mrbbc_names'
+  ruby_names = MrbbcNames.names(File.foreach(world))
+end
+numbered = ->(f) { f[:name].match?(PER_BUILD) || (f[:name].match?(/\Amrb_[mb]\d+\z/) && !ruby_names.key?(f[:name])) }
+
+counted.zip(traces).each do |(_, per_line), path|
+  owned = per_line.filter_map do |line, n|
     i = starts.bsearch_index { |a| a > (line << 4) }
     f = funcs[(i || funcs.size) - 1]
     [f, n] if f && (line << 4) < f[:addr] + f[:size]
@@ -156,23 +219,36 @@ traces.each do |path|
   owned.each { |f, n| aliases[f[:addr]].each { |a| a[:weight] += n / total } } unless total.zero?
 end
 
-# One candidate per glob of a function the traces reached, costing every QSPI function the glob matches.
-globs = funcs.select { |f| f[:weight].positive? }.map { |f| stable_glob(f[:name]) }.uniq
-groups = globs.map do |glob|
-  members = funcs.select { |f| File.fnmatch(glob, f[:name]) }
-  { glob: glob, size: members.sum { |f| f[:size] }, weight: members.sum { |f| f[:weight] } }
+# One candidate per glob of a function the traces reached, costing every QSPI function the glob matches; a compiled
+# Ruby function is its own Ruby name's.
+groups = funcs.select { |f| f[:weight].positive? && !numbered.call(f) }.group_by do |f|
+  ruby_names.key?(f[:name]) ? [:ruby, ruby_names[f[:name]]] : [:glob, stable_glob(f[:name])]
+end.map do |(kind, key), fs|
+  members = kind == :ruby ? fs : funcs.select { |f| File.fnmatch(key, f[:name]) }
+  { kind: kind, key: key, size: members.sum { |f| f[:size] }, weight: members.sum { |f| f[:weight] } }
 end
 
 used = 0
 share = 0.0
-puts '# QSPI_XIP: functions kept in internal flash, chosen by scripts/wio/qspi_xip_hot.rb from Renode traces of the'
-puts "# game (#{traces.map { |t| File.basename(t) }.join(', ')}; #{budget}-byte budget)."
-groups.sort_by { |g| -g[:weight] / g[:size] }.each do |g|
+chosen = []
+groups.sort_by { |g| [-g[:weight] / g[:size], g[:key].to_s] }.each do |g|
   next if used + g[:size] > budget
 
   used += g[:size]
   share += g[:weight]
-  puts "internal #{g[:glob]}"
+  chosen << g
+end
+names = traces.map { |t| File.basename(t) }.join(', ')
+puts '# QSPI_XIP: functions kept in internal flash, chosen by scripts/wio/qspi_xip_hot.rb from Renode traces of the'
+puts "# game (#{names}; #{budget}-byte budget, shared with app/wio/mrbbc_hot.txt)."
+chosen.select { |g| g[:kind] == :glob }.each { |g| puts "internal #{g[:key]}" }
+if mrbbc_out
+  ruby = chosen.select { |g| g[:kind] == :ruby }
+  File.write(mrbbc_out, <<~HEAD + ruby.map { |g| g[:key] }.sort.join("\n") + "\n")
+    # The compiled Ruby functions of the Wio mrbbc firmware that stay in internal flash (QSPI_XIP): the most QSPI cache
+    # misses per byte in the Renode traces first. Chosen by scripts/wio/qspi_xip_hot.rb; one Ruby name a line.
+    # #{ruby.size} functions, #{ruby.sum { |g| g[:size] }} bytes.
+  HEAD
 end
 warn format('qspi_xip_hot: %d of %d bytes keep %.0f%% of the traces\' QSPI misses internal', used, budget,
             share * 100 / traces.size)
