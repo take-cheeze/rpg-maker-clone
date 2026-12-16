@@ -2336,6 +2336,16 @@ assert("Ren'Py achievement module: has reports no unlocks and sync is a no-op") 
   assert_equal false, ret
 end
 
+assert("Ren'Py MouseDisplayable is an accepted empty cursor displayable") do
+  st = {}
+  Renpy::Python.run([[0, "def mk_mouse():"],
+                     [4, "return MouseDisplayable('gui/icons/cursor.png', 8, 8)"]], st)
+  ok, ret = Renpy::PyLib.screen_call(st["mk_mouse"], [], st, "mk_mouse")
+  assert_true ok
+  assert_equal :render, ret.kind
+  assert_equal [], ret.data[:blits]
+end
+
 assert "Renpy::PyLib Action, BarValue and Displayable subclasses" do
   st = {}
   Renpy::Python.run([[0, "class Pick(Action):"], [4, "def __init__(self, v):"], [8, "self.v = v"],
