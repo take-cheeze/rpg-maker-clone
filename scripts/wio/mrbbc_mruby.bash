@@ -206,8 +206,15 @@ newlib_inc="$(dirname "$($CC -print-libgcc-file-name)")/../../../../arm-none-eab
   -isystem "$("$WORLD_CC" -print-resource-dir)/include" -isystem "$newlib_inc" \
   -Xclang -fmerge-functions -mllvm -ir-outliner \
   -DMRBBC_VALUE=4 -I"$rt" -c "$work/world.c" -o "$work/world.o"
-ruby "$root/scripts/wio/mrbbc_names.rb" place "$work/world.ir" "$root/app/wio/mrbbc_hot.txt" \
-  "$wio_out/qspi_xip_hot_mrbbc.txt" "$work/world.o" "$OBJDUMP"
+# WIO_QSPI_HOT=0: no hot list (scripts/wio/qspi_xip_hot.rb chooses one from a build without).
+hot_list="$root/app/wio/mrbbc_hot.txt"
+[ "${WIO_QSPI_HOT:-1}" = 0 ] && hot_list=/dev/null
+placed="$(ruby "$root/scripts/wio/mrbbc_names.rb" place "$work/world.ir" "$hot_list" \
+  "$wio_out/qspi_xip_hot_mrbbc.txt" "$work/world.o" "$OBJDUMP")"
+echo "$placed"
+# A list whose names the world no longer has pins nothing (qspi_xip_hot.rb chooses it again).
+read -r found wanted < <(sed -En 's/.*: ([0-9]+) of ([0-9]+) names.*/\1 \2/p' <<<"$placed")
+[ $((found * 4)) -ge $((wanted * 3)) ] || { echo "error: app/wio/mrbbc_hot.txt: only $found of $wanted names are in this world" >&2; exit 1; }
 
 CXX_SRCS=(
   "$root/mruby-lcf/src/lcf.cxx"
