@@ -1,5 +1,5 @@
 # QSPI_XIP: functions kept in internal flash, chosen by scripts/wio/qspi_xip_hot.rb from Renode traces of the
-# game (battle.txt, evbattle3.txt, items.txt, m371.txt, m371early.txt, m372.txt, m526.txt, m545.txt, menu.txt, newgame.txt; 86000-byte budget, shared with app/wio/mrbbc_hot.txt).
+# game (battle.txt, evbattle3.txt, items.txt, m371.txt, m371early.txt, m372.txt, m526.txt, m545.txt, menu.txt, newgame.txt; 64000-byte budget, shared with app/wio/mrbbc_hot.txt).
 internal __ieee754_fmod
 internal _ZL10nfcx_arity*
 internal mrb_type.*
@@ -52,6 +52,3 @@ internal _ZN4rgss3gfx12_GLOBAL__N_113update_layoutE*
 internal _ZN4rgss3gfx12_GLOBAL__N_19draw_treeE*
 internal _ZL10mrb_iv_set*
 internal _ZN4rgss3gfxL9pal565_ofEPKh
-internal _ZL16stbi__parse_zlib*
-internal _ZN4rgss3gfx2px16transformed_areaE*
-internal _ZN4rgss3gfx12_GLOBAL__N_112inv_obj_areaE*

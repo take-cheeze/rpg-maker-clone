@@ -77,6 +77,12 @@ loads = Array.new(phnum) { |i| bytes.unpack('V8', offset: phoff + (i * phentsize
 flash_end = loads.filter_map { |ph| ph[3] + ph[4] if ph[3] >= FLASH_START && ph[3] < FLASH_END }.push(FLASH_START).max
 used = flash_end - FLASH_START
 errors << format('internal flash: %d bytes, over the %d after the bootloader', used, FLASH_END - FLASH_START) if flash_end > FLASH_END
+# Another toolchain or a later master links bigger, so the hot lists (app/wio/qspi_xip_hot.txt) must leave room.
+FLASH_MARGIN = 8192
+if flash_end <= FLASH_END && FLASH_END - flash_end < FLASH_MARGIN
+  errors << format('internal flash: %d bytes free, under the %d margin: lower the budget of scripts/wio/qspi_xip_hot.rb',
+                   FLASH_END - flash_end, FLASH_MARGIN)
+end
 in_qspi = alloc.select { |s| qspi?(s.addr) }
 qspi_end = (in_qspi.map { |s| s.addr + s.size } + [QSPI_START]).max
 rom = sym['__wio_game_rom_base']
