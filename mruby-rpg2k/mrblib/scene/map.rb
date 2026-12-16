@@ -641,7 +641,7 @@ class RPG2k
         @event_conditions = nil
         RGSS::Profiler.section(:"map.transition.build_events") { build_events }
         @interpreter.resolver = build_resolver
-        @interpreter.map_info = self
+        @interpreter.map_info_ref = map_info_ref
         RGSS::Profiler.section(:"map.transition.build_parallels") { build_parallels }
         @message = nil
         @inn_window = nil
@@ -3056,10 +3056,14 @@ class RPG2k
       # only ever gets a look-in when this has nothing for the id (an older
       # save, or one written before cycle #191); there is no equivalent
       # fallback for a map event, since no such cursor ever existed for one.
+      def map_info_ref
+        @map_info_ref ||= WeakRef.new(self)
+      end
+
       def new_parallel(commands, gate_switch, event, common_event_id)
         it = Game::Interpreter.new(@state)
         it.resolver = @interpreter.resolver
-        it.map_info = self
+        it.map_info_ref = map_info_ref
         saved_frames = if common_event_id
                          @state.common_event_exec[common_event_id]
                        elsif event
@@ -9877,7 +9881,7 @@ class RPG2k
         @event_conditions = nil
         RGSS::Profiler.section(:"map.transition.build_events") { build_events }
         @interpreter.resolver = build_resolver
-        @interpreter.map_info = self
+        @interpreter.map_info_ref = map_info_ref
         RGSS::Profiler.section(:"map.transition.build_parallels") { build_parallels }
         # Any step in flight is dropped: the party arrives standing on the
         # destination tile rather than sliding toward one on the map it left.

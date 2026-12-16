@@ -410,7 +410,7 @@ module Game
       # Deterministic RNG for the Control Variables "random" operand (Kernel#rand
       # exists but is unseeded, and these runs are diffed); seeded like the map
       # scene's own RNG.
-      @rng = Game::Rng.new(0x2000)
+      @rng = nil
       # See MAX_STEPS/#reset_frame_steps: this frame's shared step budget,
       # not touched by #start (only genuinely reset once per real frame).
       @frame_steps = 0
@@ -476,6 +476,9 @@ module Game
     def map_info=(info)
       @map_info_ref = info ? WeakRef.new(info) : nil
     end
+
+    # The WeakRef of an owning scene, made once by it and shared by every interpreter it starts (a WeakRef a piece).
+    attr_writer :map_info_ref
     # The id of the map event whose page this interpreter is running, which is
     # what a "this event" (0 / 10005) character reference resolves to. Set by the
     # owning scene alongside #map_info; nil for a common event and for a battle
@@ -2340,7 +2343,7 @@ module Game
       lo = cmd.param(5)
       hi = cmd.param(6)
       lo, hi = hi, lo if lo > hi
-      lo + @rng.random(hi - lo + 1)
+      lo + (@rng ||= Game::Rng.new(0x2000)).random(hi - lo + 1)
     end
 
     # Operand type 5: a stat of the actor with id param5. param6 selects the
@@ -2857,7 +2860,7 @@ module Game
       return base unless var && var > 0 && base > 0
       adj = var * base / 10
       adj = 1 if adj < 1
-      base + @rng.random(adj + 1) - adj / 2
+      base + (@rng ||= Game::Rng.new(0x2000)).random(adj + 1) - adj / 2
     end
 
     # Change Condition: inflict or cure a status condition on the target actors.

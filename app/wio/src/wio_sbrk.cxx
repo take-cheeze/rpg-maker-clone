@@ -59,13 +59,13 @@ extern "C" {
 void* __real__sbrk(ptrdiff_t incr);
 char* __real_getenv(const char* name);
 
-// EH_POOL: libstdc++'s static constructor mallocs a ~1 KB pool for throwing
-// out of memory; an mrbbc world raises through its own jumps, so the pool is
-// off (--wrap=getenv, platformio.ini).
+// EH_POOL: libstdc++'s static constructor mallocs a 1 KB pool for throwing when
+// malloc has failed (a native raise at the heap's end is a C++ throw); an mrbbc
+// world keeps one object's worth (--wrap=getenv, platformio.ini).
 char* __wrap_getenv(const char* name) {
 #ifdef WIO_MRBBC_STACK_RESERVE
   if (name && std::strcmp(name, "GLIBCXX_TUNABLES") == 0)
-    return const_cast<char*>("glibcxx.eh_pool.obj_count=0");
+    return const_cast<char*>("glibcxx.eh_pool.obj_count=1");
 #endif
   return __real_getenv(name);
 }
