@@ -1747,8 +1747,8 @@ module Game
 
     def take_revealed_monsters
       ids = @revealed_monsters
-      @revealed_monsters = []
-      ids
+      @revealed_monsters = nil
+      ids || NO_REQUESTS
     end
 
     # Drain the Force Flee (1006) troop-member indices queued since the last
@@ -1761,8 +1761,8 @@ module Game
 
     def take_fled_monsters
       ids = @fled_monsters
-      @fled_monsters = []
-      ids
+      @fled_monsters = nil
+      ids || NO_REQUESTS
     end
 
     # Drain the troop-member indices Change Monster HP (13110) has just killed
@@ -1781,8 +1781,8 @@ module Game
 
     def take_monster_kills
       ids = @monster_kills
-      @monster_kills = []
-      ids
+      @monster_kills = nil
+      ids || NO_REQUESTS
     end
 
     # Drain the Change Battle Background (13210) name queued since the last call,

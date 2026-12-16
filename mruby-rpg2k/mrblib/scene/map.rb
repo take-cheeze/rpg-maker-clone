@@ -385,14 +385,16 @@ class RPG2k
 
         def initialize(capacity_bytes)
           @capacity_bytes = capacity_bytes
-          @entries = {} # key => value
-          @used = {} # key => stamp of its last #[] or #[]=
+          # Made by the first #[]= (a scene holds seven caches, most of them empty on a small map)
+          @entries = nil # key => value
+          @used = nil # key => stamp of its last #[] or #[]=
           @stamp = 0
           @bytes = 0
         end
 
         def key?(key)
-          @entries.key?(key)
+          e = @entries
+          e ? e.key?(key) : false
         end
 
         # Return a cached value (nil for a poisoned/failed-load entry, same as
@@ -400,14 +402,17 @@ class RPG2k
         # first, exactly as they did against the plain Hash, so a genuine miss
         # is never confused with a cached nil here.
         def [] key
-          return nil unless @entries.key?(key)
+          e = @entries
+          return nil unless e && e.key?(key)
           touch(key)
-          @entries[key]
+          e[key]
         end
 
         def []= key, value
-          @bytes -= bitmap_bytes(@entries[key]) if @entries.key?(key)
-          @entries[key] = value
+          @used ||= {}
+          e = (@entries ||= {})
+          @bytes -= bitmap_bytes(e[key]) if e.key?(key)
+          e[key] = value
           touch(key)
           @bytes += bitmap_bytes(value)
           evict_lru_until_within_budget
@@ -1016,31 +1021,11 @@ class RPG2k
         @player_bmp._defer
         @player_sprite.bitmap = @player_bmp
 
-        # One sprite per vehicle (drawn just under the hero, so a boarded party
-        # sits on top). Hidden unless the vehicle is placed on the current map.
+        # One sprite per vehicle placed on this map (#make_vehicle_sprite), drawn just under the hero, so a boarded party
+        # sits on top. Most maps place none, and a sprite with its CharSet bitmap is a quarter KB of the Wio's heap.
         @vehicle_sprites = {}
         @vehicle_bmps = {}
         @vehicle_last_frame = {}
-        Game::Vehicle::TYPES.each do |type|
-          spr = Sprite.new(@map_viewport)
-          spr.z = 99
-          spr.visible = false
-          bmp = Bitmap.new(Game::CharSet::WIDTH, Game::CharSet::HEIGHT)
-          bmp._defer
-          spr.bitmap = bmp
-          @vehicle_sprites[type] = spr
-          @vehicle_bmps[type] = bmp
-        end
-        # The airship floats above the ground; a shadow sprite on the tile below
-        # it sells the altitude. A squat translucent dark blob approximates it.
-        @airship_shadow = Sprite.new(@map_viewport)
-        @airship_shadow.z = 98 # under the vehicles, over the ground / events
-        @airship_shadow.visible = false
-        shadow = Bitmap.new(TILE, TILE)
-        shadow._defer
-        shadow.fill_rect 3, TILE - 8, TILE - 6, 5, Color.new(0, 0, 0, 96)
-        @airship_shadow.bitmap = shadow
-
         # A screen-sized layer the Show Battle Animation renderer composites the
         # current frame's cells into, over the map (above the hero). A
         # top-level sprite, not a child of @map_viewport: yado.tk documents
@@ -5396,7 +5381,7 @@ class RPG2k
           this_event ? (this_event.flash = flash) : nil
         when MOVE_TARGET_BOAT, MOVE_TARGET_SHIP, MOVE_TARGET_AIRSHIP
           type = Game::Vehicle::TYPES[r[:target] - MOVE_TARGET_BOAT]
-          spr = @vehicle_sprites && @vehicle_sprites[type]
+          spr = @vehicle_sprites && (@vehicle_sprites[type] || make_vehicle_sprite(type))
           return nil unless spr
           spr.flash(Color.new(flash[:red], flash[:green], flash[:blue], flash[:power]), flash[:frames])
           flash[:vehicle] = true
@@ -7936,7 +7921,7 @@ class RPG2k
         @lower_bmp.clear
         @upper_bmp.clear
         @player_bmp.clear
-        Game::Vehicle::TYPES.each { |type| @vehicle_bmps[type].clear }
+        @vehicle_bmps.each_value { |b| b.clear }
         @parallax_bmp.clear if @parallax_bmp
         @picture_bmp.clear if @picture_bmp
         @tile_cells = nil
@@ -9474,7 +9459,7 @@ class RPG2k
       def fire_map_target_flash(target, t)
         return if target.nil?
         if Game::Vehicle::TYPES.include?(target)
-          spr = @vehicle_sprites && @vehicle_sprites[target]
+          spr = @vehicle_sprites && (@vehicle_sprites[target] || make_vehicle_sprite(target))
           if spr
             spr.flash(Color.new((t[:flash_red] || 0) * 8, (t[:flash_green] || 0) * 8,
                                  (t[:flash_blue] || 0) * 8, (t[:flash_power] || 0) * 8),
@@ -11759,17 +11744,46 @@ class RPG2k
       # value).
       AIRSHIP_ALTITUDE = 16
 
+      def make_vehicle_sprite(type)
+        spr = Sprite.new(@map_viewport)
+        spr.z = 99
+        spr.visible = false
+        bmp = Bitmap.new(Game::CharSet::WIDTH, Game::CharSet::HEIGHT)
+        bmp._defer
+        spr.bitmap = bmp
+        @vehicle_sprites[type] = spr
+        @vehicle_bmps[type] = bmp
+        spr
+      end
+
+      # The airship floats above the ground; a shadow sprite on the tile below it sells the altitude: a squat
+      # translucent dark blob, made when the airship is first drawn.
+      def airship_shadow
+        spr = @airship_shadow
+        return spr if spr
+
+        spr = Sprite.new(@map_viewport)
+        spr.z = 98 # under the vehicles, over the ground / events
+        spr.visible = false
+        shadow = Bitmap.new(TILE, TILE)
+        shadow._defer
+        shadow.fill_rect 3, TILE - 8, TILE - 6, 5, Color.new(0, 0, 0, 96)
+        spr.bitmap = shadow
+        @airship_shadow = spr
+      end
+
       def draw_vehicles(cam_x, cam_y, px, py)
         return unless @vehicle_sprites
-        @airship_shadow.visible = false
+        @airship_shadow.visible = false if @airship_shadow
         Game::Vehicle::TYPES.each do |type|
           spr = @vehicle_sprites[type]
           v = @state.vehicle(type)
           charset = (v.placed? && v.map_id == @state.map_id) ? vehicle_charset(v) : nil
           unless charset
-            spr.visible = false
+            spr.visible = false if spr
             next
           end
+          spr ||= make_vehicle_sprite(type)
           ridden = @state.boarded == type
           vpx = ridden ? px : v.x * TILE
           vpy = ridden ? py : v.y * TILE
@@ -11777,9 +11791,10 @@ class RPG2k
           sy = vpy - cam_y - (Game::CharSet::HEIGHT - TILE)
           if type == :airship
             # The shadow marks the ground tile; the airship floats above it.
-            @airship_shadow.x = vpx - cam_x
-            @airship_shadow.y = vpy - cam_y
-            @airship_shadow.visible = true
+            shadow = airship_shadow
+            shadow.x = vpx - cam_x
+            shadow.y = vpy - cam_y
+            shadow.visible = true
             sy -= AIRSHIP_ALTITUDE
           end
           spr.x = sx

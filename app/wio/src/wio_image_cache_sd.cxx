@@ -26,9 +26,10 @@
 #ifndef WIO_QSPI_FLASH_END
 #define WIO_QSPI_FLASH_END 0x04400000u
 #endif
-// Items the cache keeps track of, 12 bytes of heap each.
+// Items the cache keeps track of, 16 bytes of heap each; a full table drops its
+// oldest item, which the pack or the card gives back on the next use.
 #ifndef WIO_IMAGE_CACHE_ITEMS
-#define WIO_IMAGE_CACHE_ITEMS 128
+#define WIO_IMAGE_CACHE_ITEMS 48
 #endif
 // In the card's game folder, next to RPG_RT.ldb.
 #define WIO_IMAGE_PACK "wio_bitmaps.bin"
