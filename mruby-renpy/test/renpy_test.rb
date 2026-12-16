@@ -2336,6 +2336,17 @@ assert("Ren'Py achievement module: has reports no unlocks and sync is a no-op") 
   assert_equal false, ret
 end
 
+assert("Ren'Py Null() is an accepted empty displayable") do
+  st = {}
+  Renpy::Python.run([[0, "def mk_null():"],
+                     [4, "return Null()"]], st)
+  ok, ret = Renpy::PyLib.screen_call(st["mk_null"], [], st, "mk_null")
+  assert_true ok
+  assert_equal :render, ret.kind
+  assert_equal 0, ret.data[:w]
+  assert_equal [], ret.data[:blits]
+end
+
 assert "Renpy::PyLib Action, BarValue and Displayable subclasses" do
   st = {}
   Renpy::Python.run([[0, "class Pick(Action):"], [4, "def __init__(self, v):"], [8, "self.v = v"],

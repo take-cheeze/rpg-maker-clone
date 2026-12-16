@@ -1,0 +1,1 @@
+- **Ren'Py**: the `Null()` empty displayable is now accepted (a zero-size render), so screens and ATL/transition placeholders that use it no longer log an unsupported call.
