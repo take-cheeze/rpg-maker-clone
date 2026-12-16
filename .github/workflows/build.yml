@@ -1633,7 +1633,7 @@ jobs:
       - name: Build maix mrbbc lib + uni-algo
         # The Ruby world on mrbbc and the Unicode tables the firmware links below.
         run: |
-          scripts/maix/mruby_build.bash
+          scripts/maix/mruby_build.bash build-maix-mruby
           scripts/maix/unialgo_build.bash
 
       - name: Build mruby-linking firmware
