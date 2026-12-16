@@ -287,7 +287,7 @@ With input working, both beds get *into* the game — and stop where every RGSS
 game builds its party: `Game_Battler_1` clamps each stat through
 `n = [[Integer(n), 1].max, 999999].min`, and mruby's `Kernel#Integer` lives in
 the **mruby-kernel-ext** core gem, which was not in the build. Added to
-`build_config.rb` and depended on in `mruby-rpgxp/mrbgem.rake` (the dependency
+the build's gem list and depended on in `mruby-rpgxp/mrbgem.rake` (the dependency
 edge orders its initialization, the same reason `mruby-sprintf` is declared
 there), with an availability test so its absence fails in the test binary rather
 than on a player's New Game. The same gem supplies `Float()` / `String()` /
@@ -313,7 +313,7 @@ placed. `Kernel#rand` is the **mruby-random** core gem, which was not in the
 build: this engine's own code uses seeded LCGs instead, because its runs are
 diffed frame by frame against the genuine runtimes, so nothing here had ever
 needed it (`RPG::Weather` scatters its drops with `rand` too — that would have
-been the next report). Added to `build_config.rb` with the dependency edge in
+been the next report). Added to the build's gem list with the dependency edge in
 `mrbgem.rake`.
 
 ### 0h. `#clone` / `#dup` on the value types ✅ (where a game's screen tone stopped it)
@@ -393,7 +393,7 @@ released game's opening then stopped here:
 `Math.sqrt(x_plus * x_plus + y_plus * y_plus).round` — so this is not a
 *Pray for You* peculiarity: every game reaches it the first time an event, a move
 route or a Set Move Route command jumps. mruby keeps `Math` in its own core gem
-(`mrbgems/math.gembox`), which was not in the build; added to `build_config.rb`
+(`mrbgems/math.gembox`), which was not in the build; added to the build's gem list
 with the dependency edge in `mrbgem.rake`, and an availability test in
 `mruby-rpgxp/test/rpgxp_test.rb`.
 
@@ -424,7 +424,7 @@ The battle probe reached phase 4 and the game died there:
 [RGSS] script host:   from Scene_Battle 4:42:in start_phase4
 ```
 
-Not a missing method — an **mruby bug**. `sort_cmp` (`3rd/mruby/src/array.c`)
+Not a missing method — an **mruby bug**. `sort_cmp` (mruby's `src/array.c`)
 uses `-2` as its "the block did not answer with a number" sentinel and assigns
 the block's own answer to the same variable, so a comparator that legitimately
 answers `-2` is indistinguishable from a broken one. Ruby only ever specifies
@@ -600,7 +600,7 @@ offset-based scroll is a possible optimization.
 ### 5. `Kernel#sprintf` / `String#%` ✅ (mruby-sprintf gem)
 
 Scripts use `sprintf` (~9, e.g. `%02d`/`%04d` clocks and ids, `%+d`, `%0*d`).
-The `mruby-sprintf` core gem is now in the build (`build_config.rb`), providing
+The `mruby-sprintf` core gem is now in the build (the build's gem list), providing
 `Kernel#sprintf`/`#format` and `String#%`. Covered by the gem's own tests plus a
 `mruby-rpgxp/test` availability check. `exit` (1 use, from `Interpreter`, which
 calls it to abort on runaway common-event recursion) is now provided by the
@@ -638,7 +638,7 @@ driver ends the game on (see item 3 above / ADR 0023).
 
 Until now the host could only be turned on by the `RGSS_SCRIPT_HOST` environment
 variable, and **this mruby build has no `ENV`** — no `mruby-env` gem is in
-`build_config.rb`, and none is vendored. `ScriptHost.enabled?` therefore returned
+the build's gem list, and none is vendored. `ScriptHost.enabled?` therefore returned
 false in every built engine, on every target, and the host never ran. Only the
 CRuby harnesses, where `ENV` does exist, ever exercised the switch, which is why
 the dead opt-in went unnoticed while the documents kept naming it.

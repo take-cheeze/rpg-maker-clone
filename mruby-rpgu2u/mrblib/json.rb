@@ -1,8 +1,7 @@
 # A minimal JSON reader for the U2U data layer (game.rmu2uproject,
 # data/System.json, data/MapInfos.json, data/P2dMap*.json, tileset
 # settings.json, presets). mruby ships no JSON parser, and this gem must not
-# pull in the regexp engine (excluded from the single-format builds, see
-# build_config.rb) -- so this is a small recursive-descent reader over plain
+# pull in the regexp engine (excluded from the single-format builds) -- so this is a small recursive-descent reader over plain
 # getbyte/byteslice, in the mruby/CRuby common subset like the rest of this
 # gem: the same source runs under CRuby in scripts/rpgu2u/testbed_check.rb.
 #

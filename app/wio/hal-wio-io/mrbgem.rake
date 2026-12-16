@@ -5,7 +5,7 @@ MRuby::Gem::Specification.new('hal-wio-io') do |spec|
 
   # HAL gem depends on the feature gem, mirroring hal-posix-io/hal-win-io --
   # mruby-io's own mrbgem.rake auto-selects a HAL only when it sees no
-  # `hal-*-io` gem already active, and build_config.rb's `if wio` block adds
-  # this one explicitly before rpg_maker_gems pulls mruby-io in.
+  # `hal-*-io` gem already active, so the wio build adds this one explicitly
+  # before mruby-io is pulled in.
   add_dependency 'mruby-io', core: 'mruby-io'
 end

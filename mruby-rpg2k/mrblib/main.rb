@@ -28,7 +28,7 @@ class RPG2k
   # RGSS one is a different widget with a different windowskin layout that a
   # real XP/VX game's own scripts subclass (`Window_Base < Window`). Defining
   # this one under RGSS used to replace that native class for the whole process,
-  # since mruby-rpg2k loads after mruby-rgss -- see the note in build_config.rb.
+  # since mruby-rpg2k loads after mruby-rgss
   # Every use is inside `class RPG2k`, so the bare name still resolves here.
   class Window
     # Windows are drawn above ordinary background sprites (which default to
@@ -680,10 +680,10 @@ class RPG2k
   # (app/psp/main.cxx) uses this to attribute its per-second memory numbers to
   # a scene instead of just a frame count.
   # `.to_s`, not `.name`: `Class#name` lives in the mruby-class-ext gem, which
-  # this project's build_config.rb never pulls in, so it raises NoMethodError
+  # this project's builds never pull in, so it raises NoMethodError
   # here (confirmed by a real psp-smoke-game CI run -- every heartbeat read
   # back "none" despite the scene stack never actually being empty). Core
-  # mruby's `Module#to_s` (3rd/mruby/src/class.c's mrb_mod_to_s) resolves
+  # mruby's `Module#to_s` (src/class.c's mrb_mod_to_s) resolves
   # through the identical mrb_class_path machinery and returns the same
   # qualified name ("RPG2k::Scene::Title") for free.
   # Hosts call it every frame, and a class's path is built from its symbols' names each time (MRB_NO_CLASS_PATH_CACHE
@@ -725,11 +725,8 @@ class RPG2k
   # under plain CRuby and never defines it).
   def initialize args
     # @db first, before any call at all (#native_test_play?, the instance
-    # #db_path, the graphics setup below): nothing can then read it unassigned,
-    # which bc2cpp's INIT_ASSIGNED rule needs to prove `RPG2k#db` an
-    # LCF::Database for the checked `Game::Party.new(@db)` / `Game::Shop.new(db,
-    # ...)` parameters. None of the calls below reads @db, so the order changes
-    # nothing.
+    # #db_path, the graphics setup below): nothing can then read it unassigned.
+    # None of the calls below reads @db, so the order changes nothing.
     @db = LCF::Database.new LCF.source(RPG2k.db_path)
     # Before any call on self too, so #current_scene_name and every other reader sees an Array, never nil.
     @scenes = []
@@ -824,9 +821,6 @@ class RPG2k
     return default_title unless File.exist? path
     File.open(path, 'r') do |f|
       f.each_line do |line|
-        # INDEX_CLOSED (docs/bc2cpp-unregistered-methods.md): `[]` left the
-        # method tables, so only the 1-argument shape still dispatches; a
-        # Range goes through the same mrb_str_aref path as (start, length).
         next unless line.size >= INI_TITLE_KEY.size &&
                     line[0...INI_TITLE_KEY.size] == INI_TITLE_KEY
         value = trim_ini_value line[INI_TITLE_KEY.size..-1]
@@ -848,8 +842,6 @@ class RPG2k
       break unless c == "\r" || c == "\n" || c == ' ' || c == "\t"
       e -= 1
     end
-    # INDEX_CLOSED: see read_ini_title -- e stays non-negative, so the Range
-    # matches the (start, length) form exactly.
     s[0...e]
   end
   private :trim_ini_value

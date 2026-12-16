@@ -917,7 +917,7 @@ extern "C" void rgss_tts_init(int style_id,
                               double volume_scale);
 extern "C" void rgss_tts_shutdown(void);
 
-// Deferred per-maker gem init (build_config.rb's rpg_maker_gem_dispatch):
+// Deferred per-maker gem init:
 // mrb_open() would otherwise define every class and method mruby-rpg2k,
 // mruby-rpgxp, mruby-rpgvx and mruby-mvjs carry on every run, regardless of
 // which single one the detected game directory actually needs. main() opens

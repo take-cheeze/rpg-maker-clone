@@ -74,8 +74,7 @@ module LCF
 
   # SHARED_STR: one frozen String per byte value, and one empty one, stand for every 1-byte or empty chunk and
   # command string (most chunks of an event page are one byte). Frozen, so a caller that mutates one raises instead
-  # of changing them all. Each freeze is of a String literal: bc2cpp's closed world then knows no class object is
-  # frozen (`b.chr.freeze` would turn its constant-definition elision off for the whole world).
+  # of changing them all. Each freeze is of a String literal, never of a class object.
   def self.byte_str b
     return nil if b.nil? # getbyte at the end of the stream: the caller's truncation check raises
 
@@ -629,7 +628,7 @@ module LCF
   end
 
   # A schema node is a Hash or, in a build with the ROM schema (gen_schema_rom.rb), a node's handle, a negative
-  # Integer. These are the only reads of one (scripts/bc2cpp-rpg/lcf_schema_rom_check.rb holds the world to them).
+  # Integer. These are the only reads of one.
   def self.sget s, key
     s.is_a?(Integer) ? LCF.rom_get(s, key) : s[key]
   end
@@ -786,8 +785,8 @@ module LCF
     e = sget(schema, :elements)
     # A ROM node, or a caller's Hash around one (`{ elements: LCF::Schema::SE }`), holds the table as its handle.
     return e if e.is_a?(Hash) || (e.is_a?(Integer) && e < 0)
-    # A bc2cpp build folds each lambda into a byte table (gen_schema_tables.rb): `elements:` is the table's number
-    # and the native LCF.schema_table builds the Hash, so no bytecode runs for it.
+    # A build with SCHEMA_TABLES folds each lambda into a byte table (gen_schema_tables.rb): `elements:` is the table's
+    # number and the native LCF.schema_table builds the Hash.
     return schema[:elements] = LCF.schema_table(e) if e.is_a?(Integer)
     return e unless e.respond_to?(:call)
     schema[:elements] = e.call
@@ -922,7 +921,7 @@ module LCF
     # anything else is already a chunk id. This is the only way to read a
     # field by name: there is no dotted `row.field_name` form (it used to be
     # answered by method_missing, which kept every call whose receiver might
-    # be a record unprovable for bc2cpp's closed-world compile). A name the record's schema does not declare resolves to
+    # be a record opaque to the closed-world lint). A name the record's schema does not declare resolves to
     # a nil chunk id and raises, as the dotted form did.
     def [] idx
       idx = field_id(idx) if idx.is_a? Symbol

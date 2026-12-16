@@ -556,8 +556,7 @@ end
 # Kernel#Integer(), from mruby-kernel-ext. Every RGSS game clamps its battler
 # stats through it — `n = [[Integer(n), 1].max, 999999].min` in Game_Battler_1,
 # which runs the moment a party member is built — so a missing one does not
-# surface until a player presses New Game. The gem is declared in
-# build_config.rb and depended on in mrbgem.rake; this is what makes its absence
+# surface until a player presses New Game. The gem is depended on in mrbgem.rake; this is what makes its absence
 # fail here instead of in a booted game.
 assert "Kernel#Integer is available for the script host" do
   assert_equal 7, Integer(7)

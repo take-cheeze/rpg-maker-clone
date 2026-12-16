@@ -19,7 +19,7 @@
 #      its generated writer, writes the same bytes as `rec[id] = value` (the schema
 #      encoder), a populated save read back through the readers and written out
 #      through the writers reproduces its bytes, and the generated writer file has no
-#      String literal (field names are Symbols, so bc2cpp's static-dispatch proof holds).
+#      String literal (field names are Symbols, so static dispatch holds).
 #
 # Usage: ruby scripts/lcf_save_typed_check.rb   (exits non-zero on failure)
 

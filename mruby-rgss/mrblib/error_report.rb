@@ -34,8 +34,7 @@ module RGSS
 
     # Forwards every write to the real $stderr and records whole lines. The
     # only non-write operation this wrapper needs is `flush`; keeping that
-    # surface finite lets bc2cpp's closed-world analysis reject arbitrary
-    # method_missing forwarding instead of retaining a dispatch at every site.
+    # surface finite avoids a method_missing forward.
     class Tee
       attr_reader :io
 
@@ -154,9 +153,6 @@ module RGSS
     # section rather than an empty fence.
     def self.log_tail(limit = MAX_LINES)
       tail = @lines
-      # INDEX_CLOSED (docs/bc2cpp-unregistered-methods.md): `[]` left the
-      # method tables, so only the 1-argument shape still dispatches; a Range
-      # goes through the same mrb_ary_ref path as the (start, length) form.
       tail = tail[-limit..-1] if limit && tail.size > limit
       tail = tail + [@partial] unless @partial.empty?
       return "" if tail.empty?
@@ -173,8 +169,6 @@ module RGSS
     end
 
     def self.push(line)
-      # INDEX_CLOSED: see log_tail -- the 1-argument Range shape dispatches
-      # where the (start, length) shape no longer does.
       line = line[0...MAX_LINE_CHARS] + "..." if line.size > MAX_LINE_CHARS
       @lines << line
       @lines.shift while @lines.size > MAX_LINES

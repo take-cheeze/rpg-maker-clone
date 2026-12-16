@@ -475,10 +475,6 @@ class RPG2k
         @ui.banner_shown += 1
         @ui.banner_timer = BATTLE_ENCOUNTER_MSG_LINE_FRAMES
         @ui.action_win.dispose if @ui.action_win
-        # INDEX_CLOSED (docs/bc2cpp-unregistered-methods.md): `[]` left the
-        # method tables, so only the 1-argument shape still dispatches;
-        # banner_shown counts up from 1 here, and a Range goes through the
-        # same mrb_ary_aget1_impl path as (start, length).
         @ui.action_win = battle_panel_window(pending[0...@ui.banner_shown], 340)
         true
       end
@@ -3130,8 +3126,7 @@ class RPG2k
       # `result` is always a Symbol: the three call sites pass either a
       # literal `:abort` (#drive_battle_escape here, and Scene::Map's own
       # `@battle.finish_battle(:abort)`) or `@ui.result`, which nothing
-      # but #enter_battle_result ever writes -- and that method's own
-      # `# bc2cpp: (Symbol)` annotation already certifies its argument.
+      # but #enter_battle_result ever writes.
 
       def finish_battle(result)
         # Persist the party's post-battle HP (and any knock-outs) before leaving
@@ -4555,8 +4550,6 @@ class RPG2k
           @ui.banner_pending = lines
           @ui.banner_shown = 1
           @ui.banner_timer = BATTLE_ENCOUNTER_MSG_LINE_FRAMES
-          # INDEX_CLOSED: see the banner driver above -- the 1-argument Range
-          # shape dispatches where (start, length) no longer does.
           lines = lines[0...1]
         else
           @ui.banner_pending = nil

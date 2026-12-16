@@ -402,7 +402,7 @@ version.** CRuby's "declaration mode" `module_function` — call it bare, and
 every subsequent `def` in that scope becomes both a private instance method
 *and* a public singleton method — needs compiler-level "default definee"
 tracking that upstream mruby's own source marks unimplemented
-(`mrb_mod_module_function` in `3rd/mruby/src/class.c`: `if (argc == 0) { /*
+(`mrb_mod_module_function` in mruby's `src/class.c`: `if (argc == 0) { /*
 set MODFUNC SCOPE if implemented */ return mod; }`). The explicit-argument
 form (`module_function :name`, converting an already-defined method) works
 correctly and is what most RGSS scripts use for a single utility method, but
@@ -443,10 +443,10 @@ CRuby spec (no `%V`/`%U`/`%W` week-of-year, no locale forms, no field-width
 modifiers). An unrecognised directive passes through literally.
 
 **Fixed: `Dir.glob` did not exist.** `Dir` is present in this build at all
-only incidentally — `build_config.rb`'s `enable_test` pulls the vendored
+only incidentally — the build's `enable_test` pulls the vendored
 `mruby-dir` gem in as a host-build test dependency, and the same shared
 `libmruby.a` backs the actual game binary too — but `mruby-dir` itself
-(`3rd/mruby/mrbgems/mruby-dir`) never implements `.glob` at any layer: its
+(mruby's `mrbgems/mruby-dir`) never implements `.glob` at any layer: its
 mrblib only supplies `#each`, `#each_child`, `.foreach`, `.open` and
 `.chdir`; its C HAL only wraps opendir/readdir/mkdir/rmdir. `Dir.glob` is not
 an obscure feature real scripts reach for on purpose: the stock RPG Maker VX
@@ -500,7 +500,7 @@ default argument or a nested `raise` (no arguments — CRuby re-raises `$!`)
 needs "whatever is currently being rescued" without it being threaded
 through as an explicit parameter — was simply never written anywhere
 accessible from Ruby. Traced to the VM opcode itself: `OP_EXCEPT` in
-`3rd/mruby/src/vm.c` copied the caught exception into a bytecode *register*
+mruby's `src/vm.c` copied the caught exception into a bytecode *register*
 (a local stack slot) and immediately cleared `mrb->exc` to `NULL`, with no
 call to `mrb_gv_set` or any other globally-visible store. Confirmed with an
 isolated reproduction — even a bare `rescue => e; $! ...` inside the *same*
@@ -546,7 +546,7 @@ origin, is masked behind the identical `NoMethodError: undefined method
 exception triggered it is fixed and the *next* one takes its place. Diagnosing
 each of the fixes above (and the five below) required a temporary,
 never-committed `fprintf` at the `OP_EXCEPT` opcode itself (in the local
-`3rd/mruby` submodule checkout, reverted before every commit) to read the
+mruby submodule checkout, reverted before every commit) to read the
 masked exception directly off the VM — eight separate real bugs found this
 way, one at a time, each hidden behind the identical crash until fixed:
 
@@ -735,13 +735,13 @@ was disproven the same way, by renaming the nested module and watching
 the failure persist identically.)
 
 The real bug is in `gen_colon3_assign`
-(`3rd/mruby/mrbgems/mruby-compiler/core/codegen.c`), the codegen for
+(mruby's `mrbgems/mruby-compiler/core/codegen.c`), the codegen for
 `::Const = value` (`NODE_COLON3` in assignment position): it pushes
 `Object` via `OP_OCLASS` — exactly mirroring `gen_colon2_assign`'s
 handling of the explicit-base form `Foo::Const = value`, which correctly
 finishes with `OP_SETMCNST` (the opcode that reads that pushed value as
 the constant's owner) — but then emits `OP_SETCONST` instead.
-`OP_SETCONST`'s own VM handler (`3rd/mruby/src/vm.c`) never reads that
+`OP_SETCONST`'s own VM handler (mruby's `src/vm.c`) never reads that
 pushed value at all; it always targets
 `MRB_PROC_TARGET_CLASS(ci->proc)`, the current lexically enclosing
 class/module — exactly right for a *bare* `Const = value`, but wrong for
@@ -827,7 +827,7 @@ past where the last one stopped:
 - **Fixed: `Marshal.dump` called a custom `marshal_dump` with a stray
   argument.** A real bug in the vendored `mruby-marshal` gem (its own
   separate submodule, `take-cheeze/mruby-marshal` — not nested in
-  `3rd/mruby`'s own gem tree, so it gets its own patch file the same way):
+  mruby's own gem tree, so it gets its own patch file the same way):
   `Marshal.dump` called a class's `marshal_dump` with one argument (a
   literal `nil`) instead of the zero arguments real Ruby's documented
   protocol defines for it — a leftover copy/paste from the `marshal_load`

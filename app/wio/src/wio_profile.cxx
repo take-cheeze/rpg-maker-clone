@@ -6,7 +6,7 @@
 // every g_stride-th tick from the next frame on, so long frames are sampled
 // evenly instead of only at their start. The handler also scans the stack
 // for return addresses (the words a BL or BLX left there), so a sample names
-// the bc2cpp-compiled Ruby methods above the leaf; stale words in a frame can
+// the compiled Ruby methods above the leaf; stale words in a frame can
 // add a false caller, so read the chain as a hint.
 #include "wio_profile.h"
 

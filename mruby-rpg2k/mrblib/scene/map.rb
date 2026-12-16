@@ -42,19 +42,13 @@ class RPG2k
       # One live map event's full per-frame state: identity/paging fields set
       # once by #build_event, plus render/movement fields updated every real
       # frame (#animate_event/#step_event/#walk_slide_step/...). Used to be a
-      # bare Hash literal, then a Struct; a plain class now.
-      # tools/bc2cpp/bc2cpp.rb sees the attr_accessors and keeps the
-      # Integer/boolean fields as typed struct fields (IVAR_ACCESS), where a
-      # Struct member was a runtime-created native closure it could not see.
+      # plain class.
       #
       # #build_event writes the first 23 fields right after `.new` (the
       # typed defaults below are never read); `flash` (#apply_sprite_flash),
       # `forced_route`/`forced_freq` (#force_event_move_route) and
       # `crossed_hero_this_frame` (#step_event's own touch-trigger edge
-      # tracking) are set only later, so they start nil, as the Struct
-      # member did. An Integer field is only ever given an Integer and a
-      # boolean field only `true`/`false` -- the typed struct field's
-      # attr_writer raises TypeError on anything else.
+      # tracking) are set only later, so they start nil.
       class MapEventState
         attr_reader :char
         attr_accessor :id, :page, :page_number, :trigger, :guarded, :move_type, :route,
@@ -522,9 +516,7 @@ class RPG2k
         # Deterministic RNG (Kernel#rand exists but is unseeded, and these runs
         # are diffed against the genuine runtime), and the foreground event
         # interpreter. Both are built here, before the first block or call on
-        # `self` below, so no method can read either unassigned (bc2cpp's
-        # INIT_ASSIGNED rule: MapWorld/VehicleWorld's checked
-        # Game::Rng and drive_battle's Game::Interpreter rest on it). Neither
+        # `self` below, so no method can read either unassigned. Neither
         # constructor reads anything the steps below set up.
         @rng = Game::Rng.new(0x2000)
         @interpreter = Game::Interpreter.new(@state)
@@ -1948,15 +1940,8 @@ class RPG2k
         # result) -- diagnostics-only (RPG2k#bug_report_text),
         # nothing here reads it back.
         #
-        # Built via a bare `MapEventState.new` plus one setter per field, not
-        # the single `MapEventState.new(id: id, char: ch, ...)` keyword call
-        # this originally shipped as. While MapEventState was a Struct that
-        # was a real, measured tools/bc2cpp/bc2cpp.rb regression: a keyword
-        # call site can only devirtualize into a callee's own compiled
-        # `_impl`, and a Struct's #initialize is native, so the keyword form
-        # dropped this whole per-frame-hot method out of AOT compilation.
-        # MapEventState is a plain class now whose
-        # #initialize takes only the character; the setters below still write
+        # Built via a bare `MapEventState.new` plus one setter per field:
+        # #initialize takes only the character, and the setters below write
         # every other field #build_event owns before this returns.
         event = MapEventState.new(ch)
         event.id = id
@@ -6120,10 +6105,6 @@ class RPG2k
         ch = e.char
         e.move_timer -= 1
         return if e.move_timer > 0
-        # INDEX_CLOSED (docs/bc2cpp-unregistered-methods.md): `[]` left the
-        # method tables, so only helper-shaped sends still dispatch -- an
-        # `||` index compiles to OP_SEND, a local to OP_GETIDX through the
-        # same native path.
         freq = e.forced_freq || ch.move_frequency
         e.move_timer = EVENT_MOVE_DELAY[freq] || 40
         ox = ch.x
@@ -7285,10 +7266,6 @@ class RPG2k
         # each screenshotted highlighted in turn showed the identical blank
         # window). The actual choice list renders merged into the bottom
         # prompt window instead -- see #draw_shop_command_prompt.
-        # INDEX_CLOSED (docs/bc2cpp-unregistered-methods.md): `[]` left the
-        # method tables, so only the 1-argument shape still dispatches; scroll
-        # is a non-negative list offset here, and a Range goes through the
-        # same mrb_ary_aget1_impl path as (start, length).
         visible = shop.screen == :command ? [] : (lines[scroll...(scroll + SHOP_LIST_ROWS)] || [])
         # Docks flush to the screen's left edge, not inset 10px -- the same
         # stale anti-pattern already diagnosed and fixed for the
@@ -10078,11 +10055,7 @@ class RPG2k
           off += line.to_s.length
           if (i + 1) % MSG_LINES_PER_PAGE == 0 && i + 1 < plain.length
             # Bare `.new` plus setters, not a keyword `Game::Message::
-            # PauseMarker.new(at: off, kind: :page)` call -- the same real
-            # tools/bc2cpp/bc2cpp.rb regression fbfe068/a0fa9e5 already
-            # found and fixed for Struct construction (a keyword call can
-            # only devirtualize into a compiled bytecode body, and a Struct's
-            # #initialize was native).
+            # PauseMarker.new(at: off, kind: :page)` call.
             pa = Game::Message::PauseMarker.new
             pa.at = off
             pa.kind = :page
@@ -10464,8 +10437,6 @@ class RPG2k
         lines = msg.seg_lines
         page = msg.page || 0
         start = page * MSG_LINES_PER_PAGE
-        # INDEX_CLOSED: see the shop list above -- start is a non-negative
-        # page offset here.
         slice = lines[start...(start + MSG_LINES_PER_PAGE)] || []
         rel = msg.reveal.revealed - message_line_offset(start)
         rel = 0 if rel < 0
@@ -11578,24 +11549,6 @@ class RPG2k
         return nil unless v.placed? && v.map_id == @state.map_id
         @state.boarded == type ? player_pixel : [v.x * TILE, v.y * TILE]
       end
-      # Split into two statements (round 44, the
-      # wio_strip_bc2cpp_stubs series): the original single
-      # `public :camera_position, :character_screen_position, :char_in_sight?`
-      # named both bc2cpp-registered and non-registered methods together --
-      # strip_wio_bc2cpp_stubs.rb's own companion-statement mechanism (see its
-      # file comment) only ever deletes a `private`/`protected`/`public`
-      # statement whole, and only when EVERY name it lists is being stripped
-      # from the very same invocation, raising rather than guessing at a
-      # mixed stripped/kept argument list. Splitting the original statement
-      # into one all-kept and one all-stripped call is behaviorally identical
-      # (`Module#public` with an explicit name list only ever marks those
-      # names public; calling it twice with disjoint subsets of the same
-      # total name set has the exact same net effect as calling it once with
-      # the union) and turns `#char_in_sight?`'s own companion statement into
-      # the ordinary full-overlap single-name shape this mechanism already
-      # strips cleanly -- no change to strip_wio_bc2cpp_stubs.rb itself
-      # needed, and zero regression risk to any other owner's own already-
-      # shipped companion-statement handling.
       public :camera_position, :character_screen_position
       public :char_in_sight?
 
@@ -11604,16 +11557,6 @@ class RPG2k
       # methods a fight shares (the F9 debug-menu one is in map_debug.rb) with the field map, reached from
       # Scene::Battle with an explicit `@map.` receiver, which -- like any
       # cross-object call -- only reaches a public method.
-      #
-      # Split the same way as #char_in_sight?'s own statement just above
-      # (round 44): calling `public` twice with disjoint subsets of the
-      # same name set has the exact same net effect as calling it once
-      # with the union -- a behaviorally inert refactor for every build,
-      # wio or otherwise. The first call lists exactly this owner's own
-      # methods NOT covered by mruby-rpg2k-compiled's own bc2cpp.rb
-      # registry, the second lists exactly the ones that are -- a mixed list of both
-      # would hit strip_wio_bc2cpp_stubs.rb's own documented
-      # partial-argument-list raise, for the same reason.
       public :play_battle_bgm, :play_victory_bgm, :restore_pre_battle_bgm,
              :backdrop_for_terrain_id, :map_properties, :perform_game_over,
              :build_animation, :anim_target, :fire_animation_flashes, :load_face_bitmap

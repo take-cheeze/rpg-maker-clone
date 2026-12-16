@@ -61,8 +61,8 @@ if ENV["SHINONOME_GLYPH_TEXT_FILE"]
 end
 
 # A second, independent escape hatch (a no-op unless
-# set, same convention as SHINONOME_GLYPH_TEXT_FILE above -- build_config.rb
-# sets it by default for wio specifically, everywhere else it stays opt-in)
+# set, same convention as SHINONOME_GLYPH_TEXT_FILE above -- the wio
+# build sets it by default, everywhere else it stays opt-in)
 # -- rather than
 # *trimming* the GOTHIC (JIS0208 kanji) face's flash cost, moves the whole
 # thing to the SD card: every glyph this pass would otherwise emit as a

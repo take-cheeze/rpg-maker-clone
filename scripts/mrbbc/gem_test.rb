@@ -231,7 +231,7 @@ File.foreach(File.join(__dir__, 'test/known_failures.txt')) do |line|
   gem, name = line.chomp.split("\t", 2)
   known[gem] << name
 end
-# The tests run where mruby's `rake test` ran them, two levels under the repository (3rd/mruby): some read fixtures
+# The tests run where mruby's `rake test` ran them, two levels under the repository: some read fixtures
 # from ../../data. They write their scratch files there too, so it is a directory of the build's.
 cwd = File.join(out, 'run/a/b')
 FileUtils.mkdir_p(cwd)

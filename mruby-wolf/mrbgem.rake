@@ -16,7 +16,7 @@ MRuby::Gem::Specification.new('mruby-wolf') do |spec|
   add_dependency 'mruby-stringio'
   # Kernel#sprintf: every error message that formats a byte value uses it
   # (`sprintf("... 0x%02x ...", ...)`). Not in the default gem set -- declared
-  # here (not just relied on via build_config.rb's shared gem list) so the
+  # here (not just relied on via the game's shared gem list) so the
   # per-gem `rake test` binary has it too; see AGENTS.md's note on this exact
   # trap (mruby-mvjs hit the equivalent one with Array#-).
   add_dependency 'mruby-sprintf'
@@ -30,7 +30,7 @@ MRuby::Gem::Specification.new('mruby-wolf') do |spec|
   add_dependency 'mruby-fiber'
   # save_data.rb's own Wolf::SaveData.write/.read (SaveVariable(222)/
   # LoadVariable(221)) needs Dir.mkdir/.exist? and Marshal.dump/.load; both
-  # are in build_config.rb's own shared gem list already, but declared here
+  # are in the game's shared gem list already, but declared here
   # too for the same reason mruby-sprintf already is above -- so the per-gem
   # `rake test` binary has them.
   add_dependency 'mruby-dir'

@@ -461,7 +461,7 @@ end
 
 # mruby's Array#sort / #sort! use -2 as the "the block did not answer with a
 # number" sentinel *and* assign the block's own answer to the same variable
-# (3rd/mruby/src/array.c, sort_cmp), so a comparator that legitimately answers
+# (mruby's src/array.c, sort_cmp), so a comparator that legitimately answers
 # -2 raised `ArgumentError: comparison failed`. Ruby only specifies the *sign* of
 # a comparator, and RGSS's own scripts return a difference:
 # `Scene_Battle#make_action_orders` sorts the battlers by
@@ -1065,20 +1065,9 @@ assert "RGSS::Sprite#width/#height mirror the bitmap, 0 with none set" do
   assert_equal 24, sprite.height
 end
 
-# RGSS::Sprite#tone/#color/#src_rect (`@ivar ||= Klass.new(...)` memoizing
-# readers, mruby-rgss/mrblib/lib.rb) are the real, concrete call sites
-# tools/bc2cpp/bc2cpp.rb's own NATIVE_CONSTRUCT_TARGETS devirtualizes: under
-# RPGMAKER_BC2CPP=1 (this build, when set) the compiled #tone/#color/
-# #src_rect bodies skip Class#new's own allocate+initialize dispatch and
-# call straight into mruby-rgss/src/lib.cxx's own rgss_tone_new_direct/
-# rgss_color_new_direct/rgss_rect_new_direct, which build a fresh
-# shared_ptr<T>-backed RData (DataType<T>'s own new representation) --
-# without RPGMAKER_BC2CPP the exact same three lines run interpreted,
-# through the ordinary Class#new dispatch. Either way this test asserts
-# the exact same observable behaviour, so it is a real check of both
-# paths at once, not just whichever one happens to be active in a given
-# build. Like the #width/#height test above, these three readers touch no
-# native canvas, so RGSS::Sprite.allocate (no live display) is enough.
+# RGSS::Sprite#tone/#color/#src_rect (`@ivar ||= Klass.new(...)` memoizing readers, mruby-rgss/mrblib/lib.rb). Like
+# the #width/#height test above, these three readers touch no native canvas, so RGSS::Sprite.allocate (no live
+# display) is enough.
 #
 # Real GC pressure, not just "construct and immediately check": many
 # Sprites are allocated, every one of their #tone/#color/#src_rect is

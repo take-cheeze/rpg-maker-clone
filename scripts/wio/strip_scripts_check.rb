@@ -48,7 +48,7 @@ Dir.mktmpdir do |tmp|
   end
 
   # Each deleting pass alone: the other passes only remove code, so a pass's own output holds the most references to
-  # what it deletes. The world is wio's, with every core gem bc2cpp can compile.
+  # what it deletes. The world is wio's, with every core gem the world compiles.
   rpg2k = Dir["#{ROOT}/mruby-rpg2k/mrblib/**/*.rb"]
           .reject { |p| p.end_with?('/map_tts.rb') || Rpg2kDebugToolsConfig::DROPPED_RBS.any? { |r| p.end_with?("/#{r}") } } +
           ["#{ROOT}/mruby-rpg2k/mrblib_limited/map_tts_off.rb", "#{ROOT}/#{Rpg2kDebugToolsConfig::OFF_RB}"]

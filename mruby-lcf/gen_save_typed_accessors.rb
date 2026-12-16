@@ -14,7 +14,7 @@
 # Like gen_schema_blob.rb this only reads schema.rb (the single source of
 # truth, loadable by CRuby) and never edits it. Accessors are emitted as
 # plain, explicit methods rather than define_method, because mrblib/ of this
-# gem is compiled by bc2cpp as a closed world (AGENTS.md).
+# gem is compiled as a closed world (AGENTS.md).
 
 MRBLIB = File.expand_path('mrblib', __dir__)
 OUT = File.join(MRBLIB, 'save_typed_accessors.rb')
@@ -136,7 +136,7 @@ module GenSaveTyped
   # field's schema type and stores it through LCF::Array1D#[]=, which encodes by the
   # schema, so the bytes written are exactly those of `rec[id] = value`. Field names
   # are Symbols (never String literals): a string literal in the generated
-  # code broke bc2cpp's static-dispatch proof.
+  # code would break the closed-world lint.
   def generate_setters
     load_schema
     order, fields = tables
