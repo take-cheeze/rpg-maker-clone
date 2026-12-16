@@ -7,6 +7,7 @@
 /build-maix-mruby
 /build-maix-unialgo
 /wasm-build
+/wasm-build-asyncify
 /emsdk
 # gprof's default output file, written to the current working directory by
 # any -pg-instrumented binary invoked without GMON_OUT_PREFIX -- several
@@ -108,25 +109,10 @@
 # the same rationale as /.native-build-tables above.
 /.claude/
 
-# Mutant copies of tools/bc2cpp that scripts/bc2cpp/numeric_constants_mutation_check.rb builds inside the
-# repository (a copy elsewhere scans an empty closed world); removed when the run ends.
-/.nc_mutant*/
-/.ni_mutant*/
-/.ic_mutant*/
-
-# Closed-world bc2cpp build output (scripts/bc2cpp/closed_build.bash default BUILD_DIR).
-/build-closed-bc2cpp
-# Closed builds into other directories (scripts/bc2cpp/closed_build.bash takes the directory as an argument).
-/build-closed-bc2cpp-*
-
-# Written beside the runner build config by rake on each build.
-host-libs/mruby-bc2cpp-runner/build_config.rb.lock
-
-# The bc2cpp gem trees (mruby-*-compiled, the fiber placeholder) are generated here by
-# tools/bc2cpp/compiled_gem_sources.rb at configure time. Generated, so not tracked.
-/mruby-*-compiled/
-/mruby-fiber-placeholder/
-
 # pio-lock's build snapshot (written by its build hook on every PlatformIO build).
 # Machine-local, not part of the lock.
 /build_snapshot.json
+/build-wio
+/build-sl6806
+/build-maix-mruby
+/build-maix-unialgo

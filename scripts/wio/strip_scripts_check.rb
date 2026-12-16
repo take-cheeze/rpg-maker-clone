@@ -13,7 +13,7 @@ require 'open3'
 require 'rbconfig'
 require 'fileutils'
 require_relative 'world_strip'
-require File.join(WioWorldStrip::ROOT, 'tools/bc2cpp/compiled_gems')
+require_relative '../../tools/rpg2k_debug_tools_config'
 
 ROOT = WioWorldStrip::ROOT
 GEMS = WioWorldStrip::PASSES.values.flat_map { |_, gems, _| gems }.uniq
@@ -49,9 +49,10 @@ Dir.mktmpdir do |tmp|
 
   # Each deleting pass alone: the other passes only remove code, so a pass's own output holds the most references to
   # what it deletes. The world is wio's, with every core gem bc2cpp can compile.
-  world = closed_world_mrblib_srcs(ROOT, core_gems: BC2CPP_CORE_MRBLIB_GEMS + BC2CPP_EXTERNAL_MRBLIB_GEMS,
-                                         tts: RgssTtsConfig.backend_possible?('wio'),
-                                         debug_tools: bc2cpp_debug_tools_kept?('wio'))
+  rpg2k = Dir["#{ROOT}/mruby-rpg2k/mrblib/**/*.rb"]
+          .reject { |p| p.end_with?('/map_tts.rb') || Rpg2kDebugToolsConfig::DROPPED_RBS.any? { |r| p.end_with?("/#{r}") } } +
+          ["#{ROOT}/mruby-rpg2k/mrblib_limited/map_tts_off.rb", "#{ROOT}/#{Rpg2kDebugToolsConfig::OFF_RB}"]
+  world = (rpg2k + Dir["#{ROOT}/mruby-lcf/mrblib/*.rb"] + Dir["#{ROOT}/mruby-rgss/mrblib/*.rb"]).sort
   waived = Set.new
   deleting.each do |pass|
     mapped = WioWorldStrip.map(world, File.join(tmp, "world-#{pass}"), [pass])

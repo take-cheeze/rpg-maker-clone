@@ -1,8 +1,14 @@
-# mrbbc migration
+# mrbbc
 
-The native bridge check compiles Ruby with `bc2cpp --backend=mrbbc`, emits native
-code through QBE and links the unchanged LCF codec, RGSS Profiler and StringIO sources.
-It compiles the complete `mruby-lcf/mrblib/lcf.rb`, including real record/table
+Every engine and every target runs on nfcxx's `mrbbc`: Ruby is compiled to RITE by nfcxx's `mrbc_rb`, lowered to C by
+`mrbbc_lower`, and compiled with the runtime (`3rd/nfcxx/tests/mrbbc/runtime`) and its `mruby_compat` C API, which the
+gems' natives (`mruby-*/src`) are written against. There is no bytecode interpreter in any build. The desktop and the
+browser lower the RPG2000/2003, MV/MZ, U2U, WOLF RPG Editor and Ren'Py world ahead of time (`scripts/mrbbc/desktop.rb`,
+`scripts/mrbbc/world.rb` lists its sources); RPG Maker XP and VX compile a game's own scripts when it starts.
+`scripts/wio/mrbbc_mruby.bash`, `scripts/maix/mruby_build.bash` and `scripts/psp/mrbbc_mruby.rb` build the device
+worlds (RPG2000/2003 only).
+
+The native bridge check compiles the complete `mruby-lcf/mrblib/lcf.rb`, including real record/table
 construction, dense and sparse iteration, CP932 fields and byte-exact serialization.
 Event and move-command checks cover signed parameters, event indexing and command caching.
 The check loads mruby's core `Enumerable` module (excluding `#hash`/`#sort`), the enumerator gem's Enumerable extensions, `StopIteration` class and
@@ -15,14 +21,10 @@ bash 3rd/nfcxx/scripts/setup-qbe.sh
 bundle exec ruby scripts/mrbbc/engine_check.rb
 ```
 
-Initialize `3rd/nfcxx`, `3rd/uni-algo`, `3rd/mruby-stringio`, `3rd/mruby`, and nfcxx's `3rd/qbe` and
+Initialize `3rd/nfcxx`, `3rd/uni-algo`, `3rd/mruby-stringio`, and nfcxx's `3rd/qbe` and
 `3rd/mruby-onig-regexp` submodules first. The check needs a native C11/C++17 compiler
 and make, plus libuv development files and pkg-config. It tests 8-, 4- and 16-byte values under GC stress; `MRBBC_VALUES=8`
 selects one layout. Four-byte values on a 64-bit host do not validate a 32-bit target.
-
-This is the native bridge stage of the migration. Full game lowering, graphics
-bindings and cross-target code generation are not integrated yet; shipped builds
-still use the C++ backend.
 
 The bridge loads mruby’s Enumerator cursor methods for explicitly wrapped
 iterators, including lazy `next`, `peek`, `feed`, and `rewind`. The remaining

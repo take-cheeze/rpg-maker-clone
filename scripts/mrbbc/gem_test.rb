@@ -26,9 +26,7 @@ ROOT = File.expand_path('../..', __dir__)
 NFCXX = File.join(ROOT, '3rd/nfcxx')
 RT = File.join(NFCXX, 'tests/mrbbc/runtime')
 COMPAT = File.join(RT, 'mruby_compat')
-ENV['BC2CPP_WORLD_ROOT'] = ROOT
-require File.join(NFCXX, 'bc2cpp/tools/bc2cpp/world_root')
-require File.join(NFCXX, 'bc2cpp/tools/bc2cpp/compiled_gems')
+require_relative 'world'
 
 args = ARGV.dup
 link_libs = []
@@ -64,7 +62,7 @@ rgss = Dir[File.join(ROOT, 'mruby-rgss/mrblib/*.rb')].sort
 WORLDS = {
   'mruby-lcf' => lcf_mrblib_srcs(ROOT).sort,
   'mruby-rgss' => rgss,
-  'mruby-rpg2k' => closed_world_mrblib_srcs(ROOT, core_gems: nil)
+  'mruby-rpg2k' => closed_world_mrblib_srcs(ROOT)
     .reject { |path| path.end_with?('/mruby-rpg2k/mrblib/weakref.rb') },
   'mruby-mvjs' => rgss + Dir[File.join(ROOT, 'mruby-mvjs/mrblib/*.rb')].sort,
   'mruby-rpgu2u' => rgss + gem_rb('mruby-rpgu2u', *%w[json data runtime]),

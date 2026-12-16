@@ -2,7 +2,7 @@
 // RPG2k/XP/VX/VX Ace scene tree.
 //
 // This slice proves the HAL compiles and runs on the PSP and that libmruby.a
-// (built for the psp target by build_config.rb, linked in via
+// (built for the psp target by scripts/psp/mrbbc_mruby.rb, linked in via
 // app/psp/CMakeLists.txt) actually links and boots on real MIPS/pspdev: it
 // stands up the display (psp_display_create), scans the pad
 // (psp_input_scan), draws a small status screen that echoes the pressed keys,
@@ -10,13 +10,11 @@
 // kGameDir -- constructs the detected maker's game class (RPG2k/RPGXP/RPGVX)
 // and drives its per-frame #main_loop the same way the Emscripten build
 // drives it from rpg_start_game's callback (mruby's gems are already
-// registered the moment mrb_open() returns; nothing extra wires RGSS in,
-// since libmruby.a's gem_init runs every bundled gem -- see
-// build_config.rb's rpg_maker_gems). main() owns the loop and refreshes the
-// status screen once per iteration when no game is running, and the game's own
-// Graphics.update (which draws the frame and polls the pad via rgss_psp_poll,
-// mruby-rgss/src/psp_input_bridge.cxx) once one is -- the same "host owns
-// the loop" shape the Emscripten and Wio builds use. Its per-second
+// registered the moment mrb_open() returns). main() owns the loop and refreshes
+// the status screen once per iteration when no game is running, and the game's
+// own Graphics.update (which draws the frame and polls the pad via
+// rgss_psp_poll, mruby-rgss/src/psp_input_bridge.cxx) once one is -- the same
+// "host owns the loop" shape the Emscripten and Wio builds use. Its per-second
 // heartbeat also reports real free-memory numbers (see the
 // RPG2K_PSP_BRINGUP marker below), measuring the
 // HAL's own footprint on real hardware/an emulator, now against a real
@@ -38,16 +36,9 @@
 // -- a real, known limitation (not full-canvas scaling, which this bring-up
 // does not attempt), not a correctness or memory-safety one.
 //
-// The interpreter's whole live heap is routed through a fixed-size arena of
-// its own (mrb_basic_alloc_func, see below) instead of the unbounded default
-// malloc. When the arena is exhausted the allocator returns NULL and mruby
-// raises a catchable NoMemoryError rather than the interpreter growing until
-// it collides with the decoded-bitmap heap.
-//
-// RPGMAKER_MRBBC (app/psp/CMakeLists.txt's RPG2K_PSP_MRBBC): libmruby.a is
-// nfcxx's mrbbc runtime with the RPG2k closed world (scripts/psp/
-// mrbbc_mruby.rb) instead of the VM. Its objects come from malloc, so there is
-// no arena; only RPG2k is in the world.
+// libmruby.a is nfcxx's mrbbc runtime with the RPG2k closed world
+// (scripts/psp/mrbbc_mruby.rb). Its objects come from malloc, so there is no
+// arena; only RPG2k is in the world.
 
 #include <cstddef>
 #include <cstdio>
@@ -161,197 +152,6 @@ class StrBuf {
   size_t len_ = 0;
 };
 
-// The allocator, decided for this target: mruby gets its own bounded arena
-// instead of running unbounded on plain malloc, which lets the interpreter eat
-// the whole ~24 MB until it collides with the decoded-bitmap heap. A fixed
-// arena bounds it: when the pool is exhausted
-// mrb_basic_alloc_func returns NULL and mruby raises a catchable NoMemoryError
-// (mrb_realloc -> mrb_raise_nomemory) instead of corrupting RAM.
-//
-// This is a first-fit free-list allocator with splitting and coalescing; every
-// block is 16-byte aligned (enough for the 8-byte RVALUE alignment mruby's
-// word boxing needs on 32-bit). The size is validated against a real game
-// (Nepheshel, New Game) under PPSSPP-headless: at 8 MB the arena fills to its
-// last byte during the first map load and the failed-allocation recovery paths
-// (mrb_realloc_simple's full-GC-and-retry, then a NoMemoryError raise that
-// itself has to unwind through cipop's env-unshare allocation) corrupt the VM
-// callinfo chain -- frames pointing into freed memory and even onto the native
-// C stack -- which aborts inside catch_handler_find on the very next raise.
-// At 12 MB the same scenario runs millions of frames with steady-state usage
-// pinned at ~12.0 MB (mruby grows to fill capacity and GCs under pressure;
-// one transient exhaustion per 3 minutes, recovered cleanly by the GC retry),
-// while 16 MB starves the newlib/sbrk heap that decoded bitmaps and the C++
-// exception machinery share (std::bad_alloc during map play). So 12 MB was
-// the measured working size on this ~24 MB target -- with a known sharp edge
-// left open on purpose, this same comment already warned: "a game that
-// genuinely exhausts 12 MB will hit the same corrupting-unwind cliff until
-// the failure paths are hardened." The heartbeat below reports the arena's
-// own occupancy (arena_used) alongside the system figures precisely to catch
-// that day arriving.
-//
-// It arrived under CI: `psp-smoke-game`'s `.psp_ci_new_game` marker
-// drives Nepheshel through a real
-// New Game into map 371, and `ppsspp-headless` segfaults deterministically
-// (byte-identical across three separate runs) once arena_used climbs to
-// 11,887,824 B -- 94.5% of the 12 MB ceiling. Tried spending 512 KiB of the
-// ~764 KiB of untouched OS-level headroom every heartbeat's `free=782336`
-// figure showed (12.5 MB, see PR #1357) to see whether the ceiling was the
-// real problem: it was not. The same run reached one heartbeat further
-// (arena_used 12,976,496 B at frame=400, 99.0% of the *new* 12.5 MB
-// ceiling) and then crashed the same way -- the cliff tracks whatever
-// ceiling is in force almost exactly (94.5% then 99.0%, both right before
-// the crash, on two different sizes), which is about as clean a
-// confirmation as one experiment can give that this is genuine capacity
-// exhaustion hitting the corrupting-unwind cliff above, not an unrelated
-// PPSSPP HLE gap. Reverted to 12 MB: 12.5 MB bought nothing (a bigger map,
-// a real XP/VX project, or just more play time would hit the same wall
-// further out regardless of size) while permanently spending headroom the
-// newlib/sbrk heap may need. The actual fix is hardening the unwind path
-// itself, not raising this number -- out of scope for a PSP-port change.
-#ifndef RPGMAKER_MRBBC
-constexpr size_t kMrbArenaSize = 12u * 1024u * 1024u;
-alignas(16) uint8_t g_mrb_arena[kMrbArenaSize];
-
-// P1c mitigation: mruby's own GC threshold (mrb_obj_alloc's `gc->threshold <
-// gc->live` in 3rd/mruby/src/gc.c) is sized off object-count growth ratios --
-// it has no idea this arena has a hard 12 MB ceiling at all, so it can let
-// reclaimable garbage pile up for a while between automatic collections. That
-// widens exactly the window this file's own comment above already flags as
-// dangerous: the closer a real allocation gets to running out of room, the
-// more likely it is to need mrb_realloc_simple's full-GC-and-retry recovery,
-// and the failure paths on the far side of *that* retry failing are the
-// unhardened corrupting-unwind cliff. Forcing an extra mrb_full_gc() here,
-// well before the arena is actually full, buys back headroom from garbage
-// mruby's own heuristic hasn't gotten around to reclaiming yet, so real
-// allocations are less likely to ever reach that retry path in the first
-// place. It cannot help with genuine live-data growth (a full GC cannot
-// reclaim reachable objects) or with fragmentation (this arena never
-// compacts), only with deferred-but-reclaimable garbage -- a real, if
-// partial, mitigation, not a fix for the underlying unwind-path gap.
-constexpr size_t kMrbArenaGcHighWater = kMrbArenaSize * 85 / 100;
-constexpr uint32_t kMrbArenaGcCheckFrames = 30;
-
-constexpr size_t kMrbAlign = 16;
-struct MrbBlock {
-  size_t size;     // payload bytes, a multiple of kMrbAlign
-  MrbBlock* next;  // next free block in ascending address order (free blocks)
-};
-static_assert(sizeof(MrbBlock) <= kMrbAlign,
-              "block header must fit one alignment unit");
-
-MrbBlock* g_mrb_free = nullptr;
-
-void mrb_arena_init();
-
-// Live bytes (payload + headers) currently handed out, for the heartbeat.
-size_t mrb_arena_used() {
-  mrb_arena_init();
-  size_t free_bytes = 0;
-  for (MrbBlock* b = g_mrb_free; b; b = b->next)
-    free_bytes += kMrbAlign + b->size;
-  return kMrbArenaSize - free_bytes;
-}
-
-size_t mrb_align_up(size_t n) {
-  return (n + kMrbAlign - 1) & ~(kMrbAlign - 1);
-}
-
-// The arena starts as one free block spanning everything after its own header.
-void mrb_arena_init() {
-  if (g_mrb_free)
-    return;
-  MrbBlock* first = reinterpret_cast<MrbBlock*>(g_mrb_arena);
-  first->size = kMrbArenaSize - kMrbAlign;
-  first->next = nullptr;
-  g_mrb_free = first;
-}
-
-void* mrb_arena_alloc(size_t n) {
-  mrb_arena_init();
-  const size_t need = mrb_align_up(n);
-  MrbBlock* prev = nullptr;
-  for (MrbBlock* b = g_mrb_free; b; prev = b, b = b->next) {
-    if (b->size < need)
-      continue;
-    // Split when the leftover can hold another block (header + 16 B payload).
-    if (b->size - need >= 2 * kMrbAlign) {
-      MrbBlock* rest = reinterpret_cast<MrbBlock*>(
-          reinterpret_cast<uint8_t*>(b) + kMrbAlign + need);
-      rest->size = b->size - need - kMrbAlign;
-      rest->next = b->next;
-      b->size = need;
-      if (prev)
-        prev->next = rest;
-      else
-        g_mrb_free = rest;
-    } else {
-      if (prev)
-        prev->next = b->next;
-      else
-        g_mrb_free = b->next;
-    }
-    return reinterpret_cast<uint8_t*>(b) + kMrbAlign;
-  }
-  return nullptr;  // arena exhausted -> mruby raises NoMemoryError
-}
-
-void mrb_arena_free(void* p) {
-  if (!p)
-    return;
-  mrb_arena_init();
-  MrbBlock* b =
-      reinterpret_cast<MrbBlock*>(reinterpret_cast<uint8_t*>(p) - kMrbAlign);
-  // Insert back into the address-ordered free list.
-  MrbBlock* prev = nullptr;
-  MrbBlock* cur = g_mrb_free;
-  while (cur && cur < b) {
-    prev = cur;
-    cur = cur->next;
-  }
-  b->next = cur;
-  if (prev)
-    prev->next = b;
-  else
-    g_mrb_free = b;
-  // Coalesce with the physically-next block when it is free and adjacent.
-  if (cur && reinterpret_cast<uint8_t*>(b) + kMrbAlign + b->size ==
-                 reinterpret_cast<uint8_t*>(cur)) {
-    b->size += kMrbAlign + cur->size;
-    b->next = cur->next;
-  }
-  // Coalesce with the physically-previous block when it is free and adjacent.
-  if (prev && reinterpret_cast<uint8_t*>(prev) + kMrbAlign + prev->size ==
-                  reinterpret_cast<uint8_t*>(b)) {
-    prev->size += kMrbAlign + b->size;
-    prev->next = b->next;
-  }
-}
-
-void* mrb_arena_realloc(void* p, size_t n) {
-  if (n == 0) {
-    mrb_arena_free(p);
-    return nullptr;
-  }
-  if (!p)
-    return mrb_arena_alloc(n);
-  MrbBlock* b =
-      reinterpret_cast<MrbBlock*>(reinterpret_cast<uint8_t*>(p) - kMrbAlign);
-  const size_t need = mrb_align_up(n);
-  if (b->size >= need)
-    return p;  // already fits; no move
-  void* nbuf = mrb_arena_alloc(need);
-  if (!nbuf)
-    return nullptr;
-  std::memcpy(nbuf, p, b->size < n ? b->size : n);
-  mrb_arena_free(p);
-  return nbuf;
-}
-
-template <class Body>
-void ruby_call(mrb_state*, Body body) {
-  body();
-}
-#else
 extern "C" void rpg_maker_init_shared_gems(mrb_state* M);
 extern "C" void rpg_maker_init_rpg2k_gem(mrb_state* M);
 
@@ -368,19 +168,15 @@ void ruby_call(mrb_state* M, Body body) {
       MRBBC_RUN_OK)
     M->exc = mrb_obj_ptr(nfcx_error_object(M, &error));
 }
-#endif
 
 // Live decoded-Bitmap-buffer byte totals (mruby-rgss/src/lib.cxx's own
 // g_bitmap_bytes_decoded/_blank, behind the Bitmap constructor/destructor/
 // operator= so every live buffer, whatever the current scene, is counted
-// automatically) -- this file's counterpart to mrb_arena_used() below for
-// the "third pool": decoded pixels live in the plain C++ allocator, not the
-// mruby arena, so they need their own instrumentation. Split decoded (real
+// automatically). Split decoded (real
 // asset pixels -- what mruby-rpg2k's LRUBitmapCache now bounds) from blank
 // (render targets, canvases, snapshots, and a clone's own copy) since the
 // two grow for very different reasons. Declared here, ahead of
-// append_mem_fields below (the only caller), the same as mrb_arena_used()
-// itself just below.
+// append_mem_fields below (the only caller).
 extern "C" size_t rgss_bitmap_bytes_decoded(void);
 extern "C" size_t rgss_bitmap_bytes_blank(void);
 
@@ -631,14 +427,9 @@ void append_mem_fields(StrBuf& sb, int stack_free, unsigned stack_used_max) {
   sb.sint(stack_free);
   sb.str(" stack_used_max=");
   sb.uint(stack_used_max);
-#ifdef RPGMAKER_MRBBC
   // newlib's heap in use: the runtime's objects and decoded bitmaps alike
   sb.str(" heap_used=");
   sb.uint(static_cast<unsigned>(mallinfo().uordblks));
-#else
-  sb.str(" arena_used=");
-  sb.uint(static_cast<unsigned>(mrb_arena_used()));
-#endif
   sb.str(" bmp_decoded=");
   sb.uint(static_cast<unsigned>(rgss_bitmap_bytes_decoded()));
   sb.str(" bmp_blank=");
@@ -701,23 +492,6 @@ void append_scene_name(StrBuf& sb,
 // then calls strlen() on a boxed mruby value, which is the
 // sysclib_strlen(0x11e) crash.
 
-#ifndef RPGMAKER_MRBBC
-// mruby 4.0 has no per-state allocator hook; a program overrides the global
-// mrb_basic_alloc_func to supply its own allocator. Defining it here means the
-// linker never pulls mruby's default (plain realloc) from libmruby.a -- the
-// same pattern src/main.cxx uses on desktop. On the PSP every mruby allocation
-// (the whole live object graph, strings, the parsed LCF database) comes out of
-// the fixed arena above, so the interpreter's footprint is bounded regardless
-// of what a game does.
-extern "C" void* mrb_basic_alloc_func(void* p, size_t size) {
-  if (size == 0) {
-    mrb_arena_free(p);
-    return nullptr;
-  }
-  return mrb_arena_realloc(p, size);
-}
-#endif
-
 int main(void) {
   // Emitted before any display init so the CI smoke test can tell "the
   // EBOOT booted and its stdout is captured" apart from "it crashed during
@@ -766,14 +540,12 @@ int main(void) {
   // (never mrb_close()d) for the rest of the process, the same as every other
   // target's entry point.
   mrb_state* const M = mrb_open();
-#ifdef RPGMAKER_MRBBC
   // The VM's mrb_open runs every gem's init; here the program does.
   if (M)
     ruby_call(M, [M] {
       rpg_maker_init_shared_gems(M);
       rpg_maker_init_rpg2k_gem(M);
     });
-#endif
   {
     char buf[256];
     StrBuf sb(buf, sizeof(buf));
@@ -853,12 +625,8 @@ int main(void) {
     // What the boot leaves in the GC arena is kept by a constant or by the
     // registered game_obj; the arena entries would hold the rest forever.
     const int boot_ai = mrb_gc_arena_save(M);
-#ifdef RPGMAKER_MRBBC
     const bool supported =
         game_info && game_info->make == bc2cpp_entry_RPG2k_new;
-#else
-    const bool supported = true;
-#endif
     if (game_info && !supported) {
       game_start_result = "unsupported";
     } else if (game_info) {
@@ -964,12 +732,6 @@ int main(void) {
     } else {
       show_keys(psp_input_scan());
     }
-#ifndef RPGMAKER_MRBBC
-    if (have_game && frame % kMrbArenaGcCheckFrames == 0 &&
-        mrb_arena_used() >= kMrbArenaGcHighWater) {
-      mrb_full_gc(M);
-    }
-#endif
     if (frame % 200 == 0) {
       // sceKernelGetThreadStackFreeSize scans the low (deep)
       // end of the thread's stack for the 0xFF fill pspsdk leaves there at

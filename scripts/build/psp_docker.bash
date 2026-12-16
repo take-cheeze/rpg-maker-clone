@@ -12,8 +12,8 @@ set -euo pipefail
 # pspdev installs' build manifests ($PSPDEV/build.txt) are byte-for-byte
 # identical, down to the same pspsdk commit this repo already pins in
 # the pinned fork commit (psp-fixup-imports-jal-relocation-aware, docs/patch-fork-tracking.md). What differs is the
-# host half of the build -- the native compiler that builds `mrbc` and mruby's
-# other host-side tools, glibc/nix here versus musl/Alpine there. So this
+# host half of the build -- the native compiler that builds `mrbbc_lower`, glibc/nix
+# here versus musl/Alpine there. So this
 # script is both the way to reproduce a CI EBOOT locally and the A/B control
 # for that class of bug (app/psp/README.md's bug 7 was exactly one: a pspdev
 # g++ miscompile of std::vector<uint8_t>::assign).
@@ -34,7 +34,7 @@ set -euo pipefail
 #   explicitly to match CI's own path.
 #
 # Needs: docker, curl and python3 on the host. Everything else -- the PSP
-# toolchain, ruby, rake, a native compiler, gperf, bison -- comes from the
+# toolchain, ruby, a native compiler -- comes from the
 # image. Network access is required: apk installs those packages, and
 # scripts/build/psp_fixup_imports.bash fetches pspsdk at its pinned commit.
 
@@ -48,13 +48,13 @@ TABLES_DIR=.native-build-tables
 # run, this script bakes them into a derived image instead (see PREPARED_IMAGE
 # below), and the two silently diverging would mean local builds stop matching
 # CI's.
-APK_PACKAGES="ruby ruby-rake build-base git gperf bison"
+APK_PACKAGES="ruby build-base git"
 
 cd "$REPO_ROOT"
 
 command -v docker >/dev/null || { echo "docker not found on PATH" >&2; exit 1; }
 
-# The submodules are the EBOOT's actual content (mruby, uni-algo); a fresh
+# The submodules are the EBOOT's actual content (nfcxx, uni-algo); a fresh
 # clone leaves them empty and the configure fails on a missing CMakeLists
 # rather than on anything to do with this script.
 if [ ! -f 3rd/uni-algo/CMakeLists.txt ]; then
@@ -68,7 +68,7 @@ if [ "${CLEAN:-0}" = 1 ]; then
 fi
 
 # mruby-lcf/cp932_to_unicode.rb and mruby-rgss/gen_shinonome_data.rb are
-# rake-time generators that read $cp932_table / $jis0208_table. The nix
+# build-time generators that read $cp932_table / $jis0208_table. The nix
 # devshell sets those from fetchurl derivations; a bare container has neither,
 # so copy the vendored copies from data/unicode-mappings/ here and verify them
 # against flake.nix's own sha256 pins -- same approach, and the same two pins,
@@ -157,8 +157,7 @@ DOCKERFILE
 fi
 
 # The container runs as root, so everything it writes into the bind mount --
-# BUILD_DIR, and the generated lex.def / y.tab.c and applied patches inside
-# 3rd/mruby -- lands root-owned in the working tree. Hand them back at the end
+# BUILD_DIR -- lands root-owned in the working tree. Hand it back at the end
 # rather than running as the host user throughout, which would break `apk add`
 # when the image is being prepared.
 echo "== building $BUILD_DIR"
@@ -171,7 +170,7 @@ docker run --rm \
   "$PREPARED_IMAGE" sh -euc '
     psp-cmake -S app/psp -B "$BUILD_DIR"
     cmake --build "$BUILD_DIR" -j"$(nproc)"
-    chown -R "$HOST_UID:$HOST_GID" "$BUILD_DIR" 3rd/mruby
+    chown -R "$HOST_UID:$HOST_GID" "$BUILD_DIR"
   '
 
 echo

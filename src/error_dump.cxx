@@ -17,9 +17,6 @@
 #include <mruby/class.h>
 #include <mruby/string.h>
 #include <mruby/variable.h>
-#ifndef RPGMAKER_MRBBC
-#include <mruby/version.h>
-#endif
 
 #include <gflags/gflags.h>
 
@@ -85,14 +82,9 @@ mrb_value call(mrb_state* M, mrb_value recv, const char* name) {
 // mrb_const_get for a missing constant raises, which is exactly what a report
 // path must not do.
 mrb_value const_or_nil(mrb_state* M, mrb_value owner, const char* name) {
-#ifdef RPGMAKER_MRBBC
   // mruby_compat types a module as a class too (MRB_TT_CLASS)
   if (mrb_type(owner) != MRB_TT_CLASS)
     return mrb_nil_value();
-#else
-  if (!mrb_class_p(owner) && !mrb_module_p(owner))
-    return mrb_nil_value();
-#endif
   const mrb_sym sym = mrb_intern_cstr(M, name);
   if (!mrb_const_defined(M, owner, sym))
     return mrb_nil_value();
@@ -137,11 +129,7 @@ std::string build(mrb_state* M, mrb_value exc, const char* where) {
   r += "- build type: " RPG_BUILD_TYPE "\n";
   r += std::string("- platform: ") + platform_name() + " (" +
        std::to_string(sizeof(void*) * 8) + "-bit)\n";
-#ifdef RPGMAKER_MRBBC
   r += "- runtime: nfcxx mrbbc\n\n";
-#else
-  r += "- mruby: " MRUBY_VERSION "\n\n";
-#endif
 
   r += "## Run\n\n";
   r += std::string("- caught at: ") + (where ? where : "(unspecified)") + "\n";
@@ -154,7 +142,6 @@ std::string build(mrb_state* M, mrb_value exc, const char* where) {
     r += "No Ruby exception was pending; see the log below.\n\n";
   } else {
     const std::string cls = mrb_obj_classname(M, exc);
-#ifdef RPGMAKER_MRBBC
     // mruby_compat calls only the program's methods, not Exception#message:
     // read the message field (as wio_game.cxx does)
     RBasic* mesg = mrb_exc_ptr(exc)->mesg;
@@ -163,28 +150,6 @@ std::string build(mrb_state* M, mrb_value exc, const char* where) {
                                  : std::string();
     append_fenced(r, cls + ": " + text);
     r += "### Backtrace\n\nNot available (the mrbbc runtime keeps none).\n\n";
-#else
-    append_fenced(r, cls + ": " + to_std_string(call(M, exc, "message")));
-
-    // mruby's own printer walks the backtrace from the outermost frame to the
-    // innermost, which is where the exception was actually raised; keep that
-    // order so a report reads like the trace people already know.
-    const mrb_value bt = call(M, exc, "backtrace");
-    if (mrb_array_p(bt) && ary_size(bt) > 0) {
-      std::string trace = "trace (most recent call last):\n";
-      for (mrb_int i = ary_size(bt) - 1; i >= 0; --i)
-        trace += "\t" + to_std_string(ary_items(bt)[i]) + "\n";
-      r += "### Backtrace\n\n";
-      append_fenced(r, trace);
-    } else {
-      // mruby drops every frame whose bytecode carries no debug info, so an
-      // empty backtrace means the failing code was compiled without it rather
-      // than that the exception came from nowhere. Say which, so a report
-      // arriving without a trace is not mistaken for one that lost it.
-      r += "### Backtrace\n\nNot available (the failing code was compiled "
-           "without debug info).\n\n";
-    }
-#endif
   }
 
   const std::string log = runtime_log_tail(M);
@@ -278,7 +243,21 @@ int error_dump_run_probe(mrb_state* M) {
   const std::string message =
       to_std_string(const_or_nil(M, mod, "PROBE_MESSAGE"));
 
-  mrb_funcall(M, mod, "probe!", 0);
+  // The mrbbc collector runs only inside a run, which returns the raise as an
+  // error rather than leaving it in M->exc.
+  static mrb_state* probe_state;
+  static mrb_value probe_module;
+  probe_state = M;
+  probe_module = mod;
+  MrbbcCallError error{};
+  mrb_value ret = mrb_nil_value();
+  if (mrbbc_run_status(
+          [](mrb_value* r) {
+            mrb_funcall(probe_state, probe_module, "probe!", 0);
+            *r = mrb_nil_value();
+          },
+          &ret, &error) != MRBBC_RUN_OK)
+    M->exc = mrb_obj_ptr(nfcx_error_object(M, &error));
   if (M->exc == nullptr) {
     std::fprintf(stderr, "[ErrorDump-PROBE] FAIL the probe did not raise\n");
     return EXIT_FAILURE;
@@ -293,10 +272,8 @@ int error_dump_run_probe(mrb_state* M) {
   const Check checks[] = {
       // The exception itself, class and message both.
       {"the exception", "RuntimeError: " + message},
-      // The backtrace: probe! raises from a second method, so a trace that
-      // survived the report carries both frames.
-      {"the backtrace", "trace (most recent call last):"},
-      {"the raising frame", "probe_raise"},
+      // The runtime keeps no backtrace, and the report says so.
+      {"the backtrace section", "### Backtrace"},
       // The runtime log the tee captured before the raise -- the part of a
       // report that is easiest to lose and hardest to notice missing.
       {"the captured log", log_line},

@@ -49,19 +49,17 @@ android {
 
     defaultConfig {
         applicationId "org.rpg2k.android"
-        // Matches root CMakeLists.txt's ANDROID branch and build_config.rb's
-        // android cross target, both of which read this back out as
-        // ANDROID_NATIVE_API_LEVEL/ANDROID_PLATFORM -- one number to change,
-        // not two, if the floor ever moves. 28 (Android 9.0) is the floor; it
-        // is well above the libc++ std::filesystem floor
-        // (21) src/main.cxx and the RGSS layer need.
+        // Matches root CMakeLists.txt's ANDROID branch, which reads this back
+        // out as ANDROID_NATIVE_API_LEVEL (cmake/mrbbc-desktop.cmake's NDK
+        // compilers). 28 (Android 9.0) is the floor; it is well above the
+        // libc++ std::filesystem floor (21) src/main.cxx and the RGSS layer
+        // need.
         minSdk 28
         targetSdk 34
         versionCode 1
         versionName "0.1"
 
-        // Bring-up scope: one ABI. See build_config.rb's android cross-build
-        // comment for what widening this needs.
+        // Bring-up scope: one ABI (cmake/mrbbc-desktop.cmake: arm64-v8a only).
         ndk {
             abiFilters 'arm64-v8a'
         }
@@ -73,15 +71,10 @@ android {
                 // shared libraries might touch the C++ runtime -- our own
                 // lib${PROJECT_NAME}.so is the only one here that does
                 // (SDL2/SDL2_mixer are pure C), but a single shared libc++
-                // copy across it, mruby's C++ exception unwinding and any
+                // copy across it, C++ exception unwinding and any
                 // future second native library is the safer default over
                 // c++_static's one-copy-per-.so.
                 arguments "-DANDROID_STL=c++_shared"
-                // -PrpgmakerMrbbc=true: the engines on nfcxx's mrbbc runtime
-                // (root CMakeLists.txt's RPGMAKER_MRBBC) instead of the mruby VM
-                if (project.findProperty('rpgmakerMrbbc') == 'true') {
-                    arguments "-DRPGMAKER_MRBBC=ON"
-                }
             }
         }
     }
@@ -119,9 +112,7 @@ android {
     packagingOptions {
         // The mrbbc build's XP tools (libmrbc_rb.so, libmrbbc_lower.so) are
         // programs the engine runs: they must be installed as files.
-        if (project.findProperty('rpgmakerMrbbc') == 'true') {
-            jniLibs.useLegacyPackaging = true
-        }
+        jniLibs.useLegacyPackaging = true
         // SDL2/SDL2_mixer/rpg_maker_clone are all built fresh by this same
         // externalNativeBuild -- nothing else on the classpath should be
         // contributing a second copy of any of these.

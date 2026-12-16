@@ -99,8 +99,7 @@ module WioWorldStrip
     end
   end
 
-  # map, plus the world's signatures without the methods the passes deleted at out_dir/sig (SIG_FILTER). Raises when
-  # the stripped world still references a deleted method (DELETED_REFS, deleted_refs.rb).
+  # map. Raises when the stripped world still references a deleted method (DELETED_REFS, deleted_refs.rb).
   def world(srcs, out_dir, names)
     return srcs if names.empty?
 
@@ -111,19 +110,7 @@ module WioWorldStrip
       raise "#{KILL_ENV}=#{names.join(',')}: the stripped world still references a deleted method; substitute the " \
             "call in scripts/wio/strip_inline_helpers.rb or keep the def:\n  #{refs.join("\n  ")}"
     end
-    filter_sig(File.join(ROOT, 'sig'), sig_dir(out_dir), deleted)
     mapped
-  end
-
-  def sig_dir(out_dir)
-    File.join(out_dir, 'sig')
-  end
-
-  # BC2CPP_SIG_DIRS (rbs_signatures.rb) with the world's sig/ swapped for the filtered copy; `default` is its list
-  # when unset.
-  def sig_dirs(out_dir, current, default)
-    dirs = current ? current.split(File::PATH_SEPARATOR) : default
-    dirs.map { |d| File.expand_path(d) == File.join(ROOT, 'sig') ? sig_dir(out_dir) : d }.join(File::PATH_SEPARATOR)
   end
 
   def write_if_changed(path, text)
@@ -151,45 +138,5 @@ module WioWorldStrip
     end
     paths.each { |path| walk.call(Prism.parse_file(path).value, nil, false) }
     found
-  end
-
-  # SIG_FILTER: a signature of a method a pass deleted names no method of the program, which bc2cpp refuses (TC1003).
-  # Copies the world's sig/ to `out_dir` without the members of `deleted` ([owner, singleton?, name]), with their
-  # annotations and comment, and returns the copy.
-  def filter_sig(sig_dir, out_dir, deleted)
-    require 'rbs'
-    Dir[File.join(sig_dir, '**/*.rbs')].each do |path|
-      text = File.read(path, encoding: 'UTF-8')
-      drop = []
-      _, _, decls = RBS::Parser.parse_signature(RBS::Buffer.new(name: path, content: text))
-      sig_members(decls, nil) do |owner, member|
-        singleton = member.kind == :singleton
-        next unless deleted.include?([owner, singleton, member.name.to_s])
-
-        starts = [member.location.start_line] + member.annotations.map { |a| a.location.start_line }
-        starts << member.comment.location.start_line if member.comment&.location
-        drop.concat((starts.min..member.location.end_line).to_a)
-      end
-      lines = text.lines
-      kept = lines.each_with_index.reject { |_, i| drop.include?(i + 1) }.map(&:first).join
-      write_if_changed(File.join(out_dir, path.delete_prefix("#{sig_dir}/")), kept)
-    end
-    out_dir
-  end
-
-  def sig_members(decls, outer, &block)
-    decls.each do |decl|
-      next unless decl.respond_to?(:members)
-
-      name = decl.name.to_s.delete_prefix('::')
-      owner = outer ? "#{outer}::#{name}" : name
-      decl.members.each do |member|
-        if member.is_a?(RBS::AST::Members::MethodDefinition)
-          yield owner, member
-        elsif member.respond_to?(:members)
-          sig_members([member], owner, &block)
-        end
-      end
-    end
   end
 end

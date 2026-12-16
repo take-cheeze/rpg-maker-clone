@@ -23,20 +23,8 @@ Onigmo was already excluded from the pinned Marshal gem's RPG2k-only closure;
 this change does not newly remove it. StringIO, packing, Math, Fiber and other
 dependencies still used by the runtime or its declared providers remain.
 
-The bc2cpp canonical source set excludes Struct, and the compiled-core gem
-only orders itself after Struct when that gem is actually loaded. Dependency
-closure analysis mirrors this condition, so it cannot silently pull the
-omitted gem back in.
-
 ## Checks
 
-`ruby scripts/bc2cpp-rpg/compiled_gems_config_check.rb` checks the dependency matrix,
-transitive closure, test/runtime declarations and optional compiled-core edge.
 `ruby scripts/wio/dropped_gems_check.rb --rpg2k` rejects runtime calls to omitted
 APIs across the shared Ruby and single-format native sources. The default mode
 also checks Wio's smaller Math API.
-
-`scripts/bc2cpp/host_sweep.bash BUILD_DIR GAME_DIR` verifies at startup that
-Marshal, Struct, Random and the omitted Kernel factories are absent, then tests
-the game scenarios, save/load and every map. It performs the dependency check
-in both plain and unregistered-method verify builds.

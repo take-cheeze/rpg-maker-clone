@@ -21,15 +21,11 @@ RPG2000 test bed) boots to its title screen, renders through mruby-rgss's
 software compositor into an SDL texture, and plays — title menu, opening
 demo choice and map walking — with the touch controls described below.
 
-Three on-device findings shaped the code since the first bring-up commit:
+Two on-device findings shaped the code since the first bring-up commit:
 
 - **`SDL_HINT_FRAMEBUFFER_ACCELERATION=0` killed the only window-framebuffer
   path Android has.** The #449 desktop workaround is now skipped under
   `__ANDROID__` (same reason it is already skipped for macOS/Cocoa).
-- **`Dir` was missing from the cross-built mruby.** mruby 4.0 moved it out of
-  `mruby-io` into its own core gem; the game binary only had it by accident
-  via a test-suite dependency leak that does not exist in cross builds.
-  `build_config.rb` declares `mruby-dir` explicitly now.
 - **Native stderr was invisible.** SDL's Android activity never redirects it
   to logcat, so ng-log output and error reports vanished. `main.cxx` bridges
   fd 2 into logcat under the `RPG2K` tag as its first action.
@@ -107,8 +103,7 @@ into each `mipmap-*` density — not SDL's default asset.
 ## Building
 
 With nix, everything the build needs — the SDK (platform 34, build-tools),
-NDK 27.2.12479018, CMake 3.22.1, a JDK, the Unicode mapping tables and the
-mruby lexer tools — comes from the flake's `android` devShell, the same way
+NDK 27.2.12479018, CMake 3.22.1, a JDK and the Unicode mapping tables — comes from the flake's `android` devShell, the same way
 `psp` carries the PSP toolchain (`packages.android-sdk` in `flake.nix`):
 
 ```sh
@@ -129,9 +124,6 @@ Without nix, the manual recipe:
   [`README.md`](../../README.md#build-natively-without-nix)'s "Build natively
   without Nix" section, or just run under the nix devShell, which supplies
   them automatically.
-- `gperf` and `bison` on `PATH` (regenerate mruby-compiler's lexer/grammar if
-  a patch under `patches/` touches them; normally a no-op since the checked-in
-  generated files are already newer).
 
 ```sh
 export cp932_table=/abs/path/to/bestfit932.txt   # see the root README section above

@@ -42,16 +42,10 @@ LTO=-flto
 BOARD_DEFS="${MRBBC_BOARD_DEFS:--DWIO_TERMINAL -DARDUINO=10812 -DARDUINO_ARCH_SAMD -DF_CPU=120000000L -D__SAMD51P19A__ -D__SAMD51__ -D__FPU_PRESENT -DARM_MATH_CM4 -DARDUINO_WIO_TERMINAL}"
 COMMON_FLAGS="$CPU -Os $LTO -fmerge-all-constants -ffunction-sections -fdata-sections -DMRBBC_VALUE=4 -DRPGMAKER_MRBBC=1 -DMRBBC_GC_CONSERVATIVE=1 -DSTBI_NO_THREAD_LOCALS $BOARD_DEFS"
 
-# 1. Host mrbc (use MRBC, existing build-wio host mrbc, or mrbc_rb on Ruby >= 3.4).
-mrbc="${MRBC:-$build_dir/host/bin/mrbc}"
+# 1. The Ruby compiler: nfcxx's mrbc_rb (Ruby >= 3.4 with Prism), or the one MRBC names.
+mrbc="${MRBC:-$nfcxx/bc2cpp/tools/mrbc_rb/bin/mrbc_rb}"
 if [ ! -x "$mrbc" ]; then
-  mrbc="$root/build-wio-num/host/bin/mrbc"
-fi
-if [ ! -x "$mrbc" ] && ruby -e 'exit(Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("3.4.0") ? 0 : 1)' 2>/dev/null; then
-  mrbc="$nfcxx/bc2cpp/tools/mrbc_rb/bin/mrbc_rb"
-fi
-if [ ! -x "$mrbc" ]; then
-  echo "error: set MRBC=/path/to/mrbc (no host mrbc found)" >&2
+  echo "error: no mrbc at $mrbc (set MRBC=/path/to/mrbc)" >&2
   exit 1
 fi
 

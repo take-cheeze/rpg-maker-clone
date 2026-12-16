@@ -11,11 +11,7 @@
 require 'prism'
 require 'tmpdir'
 ROOT = File.expand_path('../..', __dir__)
-require_relative '../../tools/bc2cpp/compiled_gem_sources'
-CompiledGemSources.write!(ROOT, ROOT)
 require_relative '../../tools/rpg2k_debug_tools_config'
-require_relative '../../tools/bc2cpp_tree'
-require File.join(BC2CPP_TREE, 'tools/bc2cpp/compiled_gems')
 
 $failures = 0
 def check(name, ok, detail = nil)
@@ -41,17 +37,13 @@ OTHER_BUILDS.each { |b| check "#{b} keeps the tools", Cfg.kept?(b, {}) }
 
 def tail_names(srcs) = srcs.map { |s| s.sub(%r{\A.*/(?=mruby-)}, '') }
 
-# What bc2cpp_closed_world_srcs needs of a gem spec.
-Spec = Struct.new(:build)
-Build = Struct.new(:name, :gems)
 def build_world(name, env = {})
-  saved = ENV.to_h.slice(Cfg::KEEP_ENV)
-  ENV.delete(Cfg::KEEP_ENV)
-  env.each { |k, v| ENV[k] = v }
-  bc2cpp_closed_world_srcs(Spec.new(Build.new(name, [])), ROOT)
-ensure
-  ENV.delete(Cfg::KEEP_ENV)
-  saved.each { |k, v| ENV[k] = v }
+  rpg2k = Dir["#{ROOT}/mruby-rpg2k/mrblib/**/*.rb"]
+  unless Cfg.kept?(name, env)
+    rpg2k.reject! { |path| Cfg::DROPPED_RBS.any? { |rel| path.end_with?("/#{rel}") } }
+    rpg2k << File.join(ROOT, Cfg::OFF_RB)
+  end
+  (rpg2k + Dir["#{ROOT}/mruby-lcf/mrblib/*.rb"] + Dir["#{ROOT}/mruby-rgss/mrblib/*.rb"]).sort
 end
 
 wio_paths = build_world('wio')
@@ -68,7 +60,6 @@ check 'closed world has no stand-in', !full.include?(Cfg::OFF_RB)
 check 'the wio world is the closed one less the tools, plus the stand-in',
       wio.sort == (full - Cfg::DROPPED_RBS + [Cfg::OFF_RB]).sort
 check 'WIO_DEBUG_SCENES=1 gives wio the closed world', build_world('wio', Cfg::KEEP_ENV => '1') == full_paths
-check 'prerequisites name the stand-in', tail_names(bc2cpp_closed_world_prerequisites(ROOT)).include?(Cfg::OFF_RB)
 
 check 'nothing in the wio world names the tools', Cfg.references(wio_paths).empty?,
       Cfg.references(wio_paths).first(5).inspect

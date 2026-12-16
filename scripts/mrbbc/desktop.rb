@@ -24,15 +24,15 @@ require 'open3'
 require 'set'
 require 'shellwords'
 
+# the Nix build sandbox has no locale: the Ruby sources are UTF-8, here and in the programs run below
+ENV['LC_ALL'] ||= 'C.UTF-8'
+Encoding.default_external = Encoding::UTF_8
+
 ROOT = File.expand_path('../..', __dir__)
 NFCXX = File.join(ROOT, '3rd/nfcxx')
 RT = File.join(NFCXX, 'tests/mrbbc/runtime')
 COMPAT = File.join(RT, 'mruby_compat')
-ENV['BC2CPP_WORLD_ROOT'] = ROOT
-require File.join(NFCXX, 'bc2cpp/tools/bc2cpp/world_root')
-require File.join(NFCXX, 'bc2cpp/tools/bc2cpp/compiled_gems')
-require File.join(NFCXX, 'bc2cpp/tools/bc2cpp/irep')
-require File.join(NFCXX, 'bc2cpp/tools/bc2cpp/lists_world')
+require_relative 'world'
 
 abort "usage: #{$PROGRAM_NAME} BUILD_DIR" unless ARGV.size == 1
 out = File.expand_path(ARGV[0])
@@ -64,7 +64,7 @@ File.write(enum_rb, File.read(File.join(ROOT, 'scripts/mrbbc/mrblib/enum.rb')).s
 # the closed world. mrbbc has a builtin WeakRef, which its lowering calls by name (__getobj__).
 # mruby-rpg2k/mrblib/weakref.rb, the shim for the builds without one, would make that name a program method and take the
 # call off the builtin path.
-closed_srcs = [enum_rb] + external + closed_world_mrblib_srcs(ROOT, core_gems: nil)
+closed_srcs = [enum_rb] + external + closed_world_mrblib_srcs(ROOT)
                                      .reject { |path| path.end_with?('/mruby-rpg2k/mrblib/weakref.rb') }
 # RPG Maker MV/MZ: the game's JavaScript runs in QuickJS (mruby-mvjs/src); only the Ruby host joins the world
 closed_srcs += Dir["#{ROOT}/mruby-mvjs/mrblib/*.rb"].sort
@@ -95,7 +95,7 @@ native_dirs = xp_native_dirs + %w[mruby-mvjs mruby-wolf]
 # installs a backend), the PSP and M5Stack backends go
 gem_srcs_of = lambda do |dirs|
   dirs.flat_map { |dir| Dir["#{ROOT}/#{dir}/src/**/*.{c,cc,cpp,cxx}"] }
-      .concat(bc2cpp_rgss_native_srcs(ROOT, ListsWorld.name)).sort
+      .concat(closed_world_rgss_native_srcs(ROOT)).sort
       .reject { |p| p.match?(%r{/(psp|psp_input_bridge|m5stack)\.cxx\z}) }
       .map { |p| p.end_with?('/tts_off.cxx') ? p.sub(%r{tts_off\.cxx\z}, 'tts.cxx') : p }
 end
@@ -137,7 +137,8 @@ File.write(File.join(work, 'natives.txt'), closed_natives.join("\n"))
 File.write(File.join(xp_work, 'natives.txt'), xp_natives.join("\n"))
 
 # 2. Lower and emit C, the two worlds at once.
-mrbc = ENV.fetch('MRBC', File.join(NFCXX, 'bc2cpp/tools/mrbc_rb/bin/mrbc_rb'))
+# mrbc_rb run by this Ruby, not its `/usr/bin/env ruby` line: the Nix build sandbox has no /usr/bin/env
+mrbc = ENV.key?('MRBC') ? [ENV['MRBC']] : [RbConfig.ruby, File.join(NFCXX, 'bc2cpp/tools/mrbc_rb/bin/mrbc_rb')]
 lower = ENV.fetch('BC2CPP_MRBBC_LOWER', File.join(work, 'mrbbc_lower'))
 lower_dir = File.join(NFCXX, 'tools/mrbbc')
 srcs_lower = %w[mrb_rite mrb_lower mrbbc_lower_main].map { |f| File.join(lower_dir, "#{f}.cpp") }
@@ -171,7 +172,7 @@ worlds_to_lower.map do |dir, srcs, natives, mode|
   Thread.new do
     # the sources as one program (mrbc compiles several files as their concatenation), with their debug information: the
     # lowering keeps each frame's file and line (--source-positions; caller, and RGSS::ErrorReport's script location)
-    run!(mrbc, '-g', '-o', File.join(dir, 'world.mrb'), *srcs)
+    run!(*mrbc, '-g', '-o', File.join(dir, 'world.mrb'), *srcs)
     ir = run!(lower, *word, '--source-positions', *mode, *natives.map { |n| "--native-method=#{n}" },
               File.join(dir, 'world.mrb'))
     File.write(File.join(dir, 'world.ir'), ir)

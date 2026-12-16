@@ -12,9 +12,6 @@
 #include <SDL2/SDL.h>
 #include <mruby.h>
 #include <mruby/array.h>
-#ifndef RPG2K_SEALED_HOST
-#include <mruby/compile.h>
-#endif
 #include <mruby/error.h>
 #include <mruby/object.h>
 #include <mruby/string.h>
@@ -817,10 +814,8 @@ void main_loop() {
 // keeps the module alive after main() returns, so these globals stay valid
 // until the tab is closed.
 std::shared_ptr<mrb_state> em_mrb;
-#ifdef RPGMAKER_MRBBC
 // rpg_frame's answer: the game exited or raised (main_loop_)
 bool em_frames_stopped = false;
-#endif
 void (*em_set_resolution)(int32_t, int32_t) = nullptr;
 mrb_value em_args;
 #endif
@@ -1086,6 +1081,9 @@ void init_maker_gem(mrb_state* M, GameKind kind) {
     case GameKind::kUnknown:
       break;
   }
+  // The compiled world defines RGSS::ErrorReport when the maker's init runs, so
+  // the tee goes in after it (a second call is a no-op).
+  error_dump_install(M);
 }
 
 // Whether the pending mruby exception is the game ending on purpose rather than
@@ -1285,7 +1283,6 @@ static int rpg_start_game_impl(void) {
   // so control returns cleanly to the JS caller instead of unwinding the stack.
   mrb_gc_register(M, game_obj);
   mrb_gc_arena_restore(M, boot_ai);
-#ifdef RPGMAKER_MRBBC
   // The mrbbc collector runs only inside a run (see main() below), so each
   // frame is one; an error or exit comes out of it rather than in M->exc.
   static mrb_state* frame_state;
@@ -1315,28 +1312,6 @@ static int rpg_start_game_impl(void) {
                  << ")";
     em_frames_stopped = true;
   };
-#else
-  main_loop_ = [M, game_obj]() {
-    // mrb_funcall leaves its result in the GC arena; restored, so the arena
-    // does not grow by a slot per frame.
-    const int ai = mrb_gc_arena_save(M);
-    mrb_funcall(M, game_obj, "main_loop", 0);
-    mrb_gc_arena_restore(M, ai);
-    if (M->exc) {
-      int status = EXIT_SUCCESS;
-      if (pending_exit(M, &status)) {
-        // The player quit (the title screen's Shutdown entry). Drop the pending
-        // SystemExit and stop driving frames; the tab keeps the last frame on
-        // the canvas, since there is no process to end here.
-        M->exc = nullptr;
-        LOG(INFO) << "The game exited (status " << status << ").";
-      } else {
-        error_dump_report(M, "the frame loop");
-      }
-      emscripten_cancel_main_loop();
-    }
-  };
-#endif
   // fps=60 (rather than 0/vsync) makes Emscripten pace calls itself via a
   // non-blocking setTimeout-style schedule instead of requestAnimationFrame.
   // On a >60Hz display, rAF would call main_loop more often than the game
@@ -1348,13 +1323,9 @@ static int rpg_start_game_impl(void) {
   // setTimeout yields back to the browser between calls, which is what keeps
   // the single JS thread free to service the Web Audio callback and avoid
   // audio glitches/delay.
-#ifdef RPGMAKER_MRBBC
   // The page runs the frames (src/mrbbc_page.js): each through a promising
   // export, so a fiber the frame resumes can suspend (mrbrt_jspi.js).
   EM_ASM({ Module['rpgStartFrames'](); });
-#else
-  emscripten_set_main_loop(main_loop, 60, 0);
-#endif
   return 0;
 }
 
@@ -1369,7 +1340,6 @@ extern "C" EMSCRIPTEN_KEEPALIVE int rpg_start_status(void) {
   return em_start_status;
 }
 
-#ifdef RPGMAKER_MRBBC
 // One frame for the page's loop, and whether the game has stopped since. The
 // answers are exports of their own: an Asyncify build's switch unwinds the
 // call that started it, which then returns no value to the page.
@@ -1380,7 +1350,6 @@ extern "C" EMSCRIPTEN_KEEPALIVE void rpg_frame(void) {
 extern "C" EMSCRIPTEN_KEEPALIVE int rpg_frame_stopped(void) {
   return em_frames_stopped ? 1 : 0;
 }
-#endif
 #endif
 
 // The value RGSS_SCRIPT_HOST asks for. The script host is on by default, so the
@@ -1852,12 +1821,8 @@ int main(int argc, char** argv) {
   // Before any game runs, so the first window drawn already has its font.
   init_default_font(launch_dir);
 
-#if defined(__EMSCRIPTEN__) && defined(RPGMAKER_MRBBC)
+#ifdef __EMSCRIPTEN__
   std::shared_ptr<mrb_state> mrb(mrb_open_core(), [](mrb_state*) {});
-#elif defined(__EMSCRIPTEN__)
-  // mruby's own default allocator (emscripten's malloc is 16-byte aligned, as
-  // mruby's word boxing needs).
-  std::shared_ptr<mrb_state> mrb(mrb_open_core(), mrb_close);
 #else
   // mruby's allocator is the global mrb_basic_alloc_func override above. With
   // profiling on, register heap_allocf as the profiler's downstream and have
@@ -1866,12 +1831,8 @@ int main(int argc, char** argv) {
   if (profiling)
     profiler_set_downstream_allocf(heap_allocf);
   g_alloc_through_profiler = profiling;
-#ifdef RPGMAKER_MRBBC
   // the mrbbc runtime's state lives as long as the process: nothing to close
   std::shared_ptr<mrb_state> mrb(mrb_open_core(), [](mrb_state*) {});
-#else
-  std::shared_ptr<mrb_state> mrb(mrb_open_core(), mrb_close);
-#endif
 #endif
   mrb_state* M = mrb.get();
   CHECK_NO_EXC(M);
@@ -2157,18 +2118,22 @@ int main(int argc, char** argv) {
   em_args = args;
   mrb_gc_register(M, em_args);
   if (detect_game_kind(game_dir_path) != GameKind::kUnknown) {
-#ifdef RPGMAKER_MRBBC
     // through the page, as a promising call (src/mrbbc_page.js)
     EM_ASM({ setTimeout(function() { Module['rpgStartGame'](); }); });
-#else
-    rpg_start_game();
-#endif
   } else {
     LOG(INFO) << "No project baked in; waiting for the page to load one "
                  "into /game.";
   }
   return EXIT_SUCCESS;
 #else
+  // The probes' Ruby (RGSS.effect_probe, RGSS::ErrorReport) is part of the
+  // compiled world, which the RPG2000/2003 init runs; no game is needed.
+  if (FLAGS_error_dump_probe || FLAGS_rgss_effect_probe ||
+      FLAGS_rgss_audio_probe) {
+    init_maker_gem(M, GameKind::kRpg2k);
+    CHECK_NO_EXC(M);
+  }
+
   // The crash-report probe is the odd one out: it *wants* an exception, so it
   // cannot go through the "call it and CHECK_NO_EXC" shape below. It raises
   // through the real reporting path and reads the report back itself.
@@ -2199,34 +2164,10 @@ int main(int argc, char** argv) {
   mrb_value game_obj = mrb_nil_value();
   // Record the detected maker for the crash report before the runtime is built
   // (see the same dispatch in rpg_start_game above).
-#ifdef RPG2K_SEALED_HOST
   // Sealed hosts initialize their fixed native program without runtime Ruby
   // compilation.
   CHECK(FLAGS_script.empty())
       << "--script loads arbitrary Ruby; this build is sealed";
-#else
-  if (!FLAGS_script.empty()) {
-    // An arbitrary Ruby file (dev/debug use, e.g. the boot-check scripts'
-    // probes), not a game directory: which maker class(es) it touches, if
-    // any, isn't known up front, so bring up all of them rather than guess.
-    protect_gem_init(M, protect_body_rpg2k);
-    protect_gem_init(M, protect_body_rpgxp);
-    protect_gem_init(M, protect_body_rpgvx);
-    protect_gem_init(M, protect_body_wolf);
-    protect_gem_init(M, protect_body_mvjs);
-    CHECK_NO_EXC(M);
-    std::ifstream ifs(FLAGS_script);
-    CHECK(ifs) << "file open failed: " << FLAGS_script;
-    std::string str((std::istreambuf_iterator<char>(ifs)),
-                    (std::istreambuf_iterator<char>()));
-    mrb_const_set(M, mrb_obj_value(M->object_class), mrb_intern_lit(M, "ARGV"),
-                  args);
-    mrb_gv_set(M, mrb_intern_lit(M, "$0"), mrb_str_new_cstr(M, argv[0]));
-    mrb_load_string(M, str.c_str());
-    CHECK_NO_EXC(M);
-    return EXIT_SUCCESS;
-  }
-#endif
 
   const GameKind kind = detect_game_kind(game_dir_path);
   init_maker_gem(M, kind);
@@ -2317,7 +2258,6 @@ int main(int argc, char** argv) {
     }
   }
 
-#ifdef RPGMAKER_MRBBC
   // The mrbbc collector runs only inside a run, and scans the C stack up to
   // where the run started: outside one the game never frees anything, so its
   // loop is a run of its own. game_obj sits above that, hence the registration.
@@ -2344,9 +2284,6 @@ int main(int argc, char** argv) {
                << ")";
     return EXIT_FAILURE;
   }
-#else
-  mrb_funcall(M, game_obj, "start", 0);
-#endif
   // The game ran to its end or died in it; either way this is the last chance
   // to report, so the exception goes out as a full report rather than as a
   // backtrace plus an ng-log abort. A SystemExit is the exception: the player
