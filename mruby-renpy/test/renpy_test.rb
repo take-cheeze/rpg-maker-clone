@@ -2357,6 +2357,15 @@ assert("Ren'Py Null() is an accepted empty displayable") do
   assert_equal [], ret.data[:blits]
 end
 
+assert("Ren'Py Tile() mask displayable is an accepted empty render") do
+  st = {}
+  Renpy::Python.run([[0, "def mk_tile():"],
+                     [4, "return ImageDissolve(Tile('gui/trans/wipeh.png'), 0.5, 0)"]], st)
+  ok, ret = Renpy::PyLib.screen_call(st["mk_tile"], [], st, "mk_tile")
+  assert_true ok
+  assert_equal :transition, ret.kind
+end
+
 assert "Renpy::PyLib Action, BarValue and Displayable subclasses" do
   st = {}
   Renpy::Python.run([[0, "class Pick(Action):"], [4, "def __init__(self, v):"], [8, "self.v = v"],

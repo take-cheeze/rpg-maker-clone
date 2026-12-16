@@ -73,7 +73,7 @@ module Renpy
                os.path.splitext os.path.exists os.path.isfile os.path.isdir os.path.normpath os.getenv
                Composite Transform renpy.seen_label
                time.time time.monotonic renpy.Render renpy.render renpy.version renpy.list_files renpy.redraw renpy.timeout
-               renpy.restart_interaction renpy.register_statement renpy.IgnoreEvent ui.adjustment Solid MouseDisplayable Null achievement.has achievement.sync].freeze
+               renpy.restart_interaction renpy.register_statement renpy.IgnoreEvent ui.adjustment Solid MouseDisplayable Null Tile achievement.has achievement.sync].freeze
 
     # Version tuple games gate features on; the headless SDK bed is the 8.3 series.
     RENPY_VERSION = [8, 3, 7].freeze
@@ -208,6 +208,10 @@ module Renpy
       when "Null"
         # Empty displayable placeholder; headless render is a zero-size child.
         Expr.want_args(name, args, 0, 2)
+        PyNative.new(:render, { w: 0, h: 0, blits: [], fill: nil, image: nil })
+      when "Tile"
+        # ImageDissolve mask image manipulator; headless renders no tile surface.
+        Expr.want_args(name, args, 1, 4)
         PyNative.new(:render, { w: 0, h: 0, blits: [], fill: nil, image: nil })
       else renpy_call(name, args, kw, store)
       end

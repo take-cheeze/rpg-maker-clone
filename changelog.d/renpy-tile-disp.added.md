@@ -1,0 +1,1 @@
+- **Ren'Py**: the `Tile()` image manipulator used as an `ImageDissolve` mask is accepted as an empty render in the headless backend, so transition definitions that reference it no longer skip (the dissolve falls back to the existing mask-missing path) and the `dotwipe_*` names bind.
