@@ -64,7 +64,7 @@ module Renpy
     RESERVED = %w[and or not in is if else for lambda yield].freeze
     # Builtins a bare name reaches as a value (`key=len`, `isinstance(x, int)`).
     BUILTIN_VALUES = %w[len str bool int float abs min max round range list enumerate sum any all sorted
-                        reversed zip isinstance set frozenset dict tuple map filter hasattr getattr setattr divmod _
+                        reversed zip isinstance set frozenset dict tuple map filter partial hasattr getattr setattr divmod _
                         chr ord hex oct bin repr type issubclass iter next hash pow callable].freeze
     CALL_BUILTINS = (BUILTIN_VALUES + %w[super object.__init__ renpy.random.randint random.randint renpy.random.choice
                                          random.choice renpy.random.random random.random renpy.input
@@ -1176,6 +1176,9 @@ module Renpy
         out = []
         out.push(lists.map { |l| l[out.size] }) while out.size < n
         out
+      when "partial"
+        # functools.partial binds lazily: the callable is checked on invoke.
+        PyPartial.new(args[0], args[1..], kw)
       when "map", "filter"
         want_args(name, args, 2, 2)
         f = args[0]
@@ -3701,6 +3704,17 @@ module Renpy
     end
   end
 
+  # functools.partial: a callable with bound leading args/kwargs.
+  class PyPartial
+    attr_reader :fn, :args, :kwargs
+
+    def initialize(fn, args, kwargs = {})
+      @fn = fn
+      @args = args
+      @kwargs = kwargs
+    end
+  end
+
   # One function call's names: its locals, then the scope it was defined in
   # (the store, Python's globals, or an enclosing call's Scope). Dotted names
   # (persistent.x) and `global` ones write the store.
@@ -3859,7 +3873,8 @@ module Renpy
 
     def self.callable?(v)
       return v.cls.find("__call__")[0] if v.is_a?(PyInstance)
-      v.is_a?(PyFunc) || v.is_a?(PyMethod) || v.is_a?(PyClass) || v.is_a?(PyModule) || (v.is_a?(PyRef) && v.character?)
+      v.is_a?(PyFunc) || v.is_a?(PyMethod) || v.is_a?(PyClass) || v.is_a?(PyModule) ||
+        v.is_a?(PyPartial) || (v.is_a?(PyRef) && v.character?)
     end
 
     # [found, result] of obj's dunder method name called with args; found is
@@ -4020,6 +4035,7 @@ module Renpy
     def self.call_value(f, args, kwargs, store)
       return invoke(f, args, kwargs, store) if f.is_a?(PyFunc)
       return invoke(f.fn, [f.recv] + args, kwargs, store) if f.is_a?(PyMethod)
+      return call_value(f.fn, f.args + args, kwargs, store) if f.is_a?(PyPartial)
       return instantiate(f, args, kwargs, store) if f.is_a?(PyClass)
       return Expr.builtin(f.name, args, store, kwargs) if f.is_a?(PyModule)
       return say_call(f, args, kwargs, store) if f.is_a?(PyRef) && f.character?
