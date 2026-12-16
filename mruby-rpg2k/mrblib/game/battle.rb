@@ -360,7 +360,7 @@ module Game
 
     # A battler's per-attribute defence ranks ({ attribute_id => rank 0..4 }), or
     # {} when the source (a bare fixture) doesn't model them.
-    def self.attr_ranks_of(b); b.respond_to?(:attribute_ranks) ? b.attribute_ranks : {}; end
+    def self.attr_ranks_of(b); b.respond_to?(:attribute_ranks) ? b.attribute_ranks : []; end
 
     # The elemental attribute ids a battler's basic attack carries (its equipped
     # weapon's attribute_set); [] for an enemy or an unarmed / fixture attacker.
@@ -377,7 +377,7 @@ module Game
 
     # A battler's per-state susceptibility ranks ({ state_id => rank 0..4 }), or
     # {} when the source (a bare fixture) doesn't model them.
-    def self.state_ranks_of(b); b.respond_to?(:state_ranks) ? b.state_ranks : {}; end
+    def self.state_ranks_of(b); b.respond_to?(:state_ranks) ? b.state_ranks : []; end
 
     # A battler's basic-attack swing count (`Actor#strike_count`, which
     # folds in the plain `#dual_attack?` case too); 1 for an enemy or a bare
@@ -3618,7 +3618,7 @@ module Game
     # than multiplying) once either side is negative and both are present.
     def apply_attr_multiplier(dmg, attr_ids, target)
       return dmg if attr_ids.nil? || attr_ids.empty?
-      ranks = target.attr_ranks || {}
+      ranks = target.attr_ranks || []
       physical = nil
       magical = nil
       attr_ids.each do |aid|
@@ -4223,8 +4223,8 @@ module Game
       shift = cmd[:attr_shift]
       ids = cmd[:attr_ids]
       return [] unless shift && ids && !ids.empty?
-      target.attr_ranks ||= {}
-      base = target.attr_base_ranks || {}
+      target.attr_ranks ||= []
+      base = target.attr_base_ranks || []
       moved = []
       ids.each do |aid|
         next unless skill_effect_hits?(cmd)
@@ -4378,7 +4378,7 @@ module Game
       Game.set_stat_mod(target, :def, 0)
       Game.set_stat_mod(target, :spi, 0)
       Game.set_stat_mod(target, :agi, 0)
-      target.attr_ranks = {} if target.respond_to?(:attr_ranks=)
+      target.attr_ranks = [] if target.respond_to?(:attr_ranks=)
       target.defending = false if target.respond_to?(:defending=)
       target.charged = false if target.respond_to?(:charged=)
     end

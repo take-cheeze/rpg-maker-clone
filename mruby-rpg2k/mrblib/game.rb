@@ -658,6 +658,23 @@ module Game
 
   end
 
+  # RANK_ARRAY: a rank table by 1-based attribute or state id, as an Array whose slot 0 is unused (a Hash of the same took
+  # a key and a value array and an index apiece, about 600 bytes a table on the Wio, per battler and again for its base
+  # copy). [] for no ranks, as {} was.
+  def self.rank_array(src)
+    ranks = []
+    n = src ? src.size : 0
+    return ranks if n == 0
+
+    ranks.push(nil)
+    i = 0
+    while i < n
+      ranks.push(src[i])
+      i += 1
+    end
+    ranks
+  end
+
   def self.clamp(v, lo, hi)
     return lo if v < lo
     return hi if v > hi
@@ -2555,9 +2572,7 @@ module Game
     # equipped, exactly as that routine computes the default rank before
     # ever consulting equipment.
     def attribute_ranks
-      ranks = {}
-      arr = LCF.field(@db_row, :attribute_ranks)
-      arr.each_with_index { |v, i| ranks[i + 1] = v } if arr
+      ranks = Game.rank_array(LCF.field(@db_row, :attribute_ranks))
       defensive_attribute_ids.each do |aid|
         ranks[aid] = [(ranks[aid] || 2) + 1, 4].min
       end
@@ -2590,16 +2605,12 @@ module Game
       ids.uniq
     end
 
-    # The actor's per-state susceptibility ranks as `{ state_id => rank }`, read
+    # The actor's per-state susceptibility ranks as a Game.rank_array by state id, read
     # from the database row's `state_ranks` byte array (rank 0 = A, most
     # susceptible .. 4 = E, immune). Scales how often a status effect lands on
     # this actor. A fixture row without the field yields {}.
     def state_ranks
-      ranks = {}
-      arr = LCF.field(@db_row, :state_ranks)
-      return ranks unless arr
-      arr.each_with_index { |v, i| ranks[i + 1] = v }
-      ranks
+      Game.rank_array(LCF.field(@db_row, :state_ranks))
     end
 
     # The elemental attribute ids carried by the equipped weapon(s) — the item's
