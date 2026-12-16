@@ -40,7 +40,8 @@
 #     --framehash FILE   FRAMEHASH: the run's "FH <frame> <hash>" lines go to FILE
 #                        (scripts/compare/framehash.rb compares two)
 # RENODE_BIN is the Renode binary (see app/wio/renode/README.md); RENODE_GAME_RAW
-# names a file to keep Renode's own output in (per-step PC and log length).
+# names a file to keep Renode's own output in (per-step PC and log length); RENODE_GAME_EXTRA is Monitor lines that run
+# before the run (a hook: scripts/wio/stack_floor.rb).
 set -euo pipefail
 
 usage() {
@@ -151,6 +152,7 @@ result=$(addr '(anonymous namespace)::g_result')
   fi
   echo "machine WioPrintOnceHook $(addr mrb_raise_nomemory) \"=== NOMEMORY\""
   echo 'logLevel 3'
+  [[ -n "${RENODE_GAME_EXTRA:-}" ]] && printf '%s\n' "$RENODE_GAME_EXTRA"
   echo "include @$work/run.py"
   [[ -n "$qspi_out" ]] &&
     echo "machine WioDump \"$qspi_out\" 0x04000000 0x400000"

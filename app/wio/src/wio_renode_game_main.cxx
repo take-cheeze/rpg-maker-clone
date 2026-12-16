@@ -330,11 +330,12 @@ void probe(const char* phase) {
     g_stack_low = low;
   wio_diag_printf(
       "P %s f=%ld sbrk=%u inuse=%u free=%u sp_gap=%u stack_max=%u "
-      "big_new=%u/%u",
+      "stack_phase=%u big_new=%u/%u",
       phase, g_frame, static_cast<unsigned>(top - &__end__),
       static_cast<unsigned>(mi.uordblks), static_cast<unsigned>(mi.fordblks),
       static_cast<unsigned>(sp - top),
       static_cast<unsigned>(&__StackTop - g_stack_low),
+      static_cast<unsigned>(&__StackTop - low),
       static_cast<unsigned>(g_big_new), g_big_new_n);
 #ifndef NFCX_MRUBY_COMPAT_H
   if (g_mrb && g_census) {
