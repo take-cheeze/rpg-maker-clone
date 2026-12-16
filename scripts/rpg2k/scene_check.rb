@@ -1398,6 +1398,14 @@ MAP_TONED_IVARS = (MAP_LAYER_IVARS - %i[@animation_sprite]).freeze
 ABOVE_MAP_IVARS = %i[@picture_sprite @weather_sprite @flash_sprite
                      @fade_sprite].freeze
 
+# The vehicle sprites and the airship shadow Scene::Map makes when one is first drawn or flashed, made now.
+def force_vehicle_sprites(scene)
+  sprites = scene.instance_variable_get(:@vehicle_sprites)
+  %i[boat ship airship].each { |t| scene.send(:make_vehicle_sprite, t) unless sprites[t] }
+  scene.send(:airship_shadow)
+  sprites
+end
+
 def sprite_z(scene, ivar)
   s = scene.instance_variable_get(ivar)
   s && s.z
@@ -1414,6 +1422,7 @@ check 'the map layers composite in a fixed order, under the overlays' do
     parallax_autoloop_x: false, parallax_sx: 0,
     parallax_autoloop_y: false, parallax_sy: 0
   })
+  force_vehicle_sprites(scene)
   zs = MAP_LAYER_IVARS.map { |i| [i, sprite_z(scene, i)] }
   zs.each { |i, z| ok !z.nil?, "#{i} exists and has a z" }
   ordered = zs.map { |_i, z| z }
@@ -11421,7 +11430,7 @@ end
 # from the full animation/event pipeline the player/event checks above cover.
 check '#fire_map_target_flash/#update_vehicle_flashes pulse a targeted vehicle sprite and decay it' do
   scene = new_scene({})
-  sprites = scene.instance_variable_get(:@vehicle_sprites)
+  sprites = force_vehicle_sprites(scene)
   spr = sprites[:boat]
   bystander = sprites[:ship]
   timing = OpenStruct.new(flash_red: 31, flash_green: 0, flash_blue: 0, flash_power: 20)
@@ -11463,7 +11472,7 @@ check "a map-triggered Show Battle Animation's target-scope flash pulses a targe
   st.vehicle(:boat).map_id = st.map_id
   st.vehicle(:boat).x = 5
   st.vehicle(:boat).y = 7
-  spr = scene.instance_variable_get(:@vehicle_sprites)[:boat]
+  spr = force_vehicle_sprites(scene)[:boat]
   seen = false
   40.times do
     scene.update
@@ -11905,7 +11914,7 @@ check 'a vehicle placed on the current map is drawn; one off-map or absent is no
   scene.update
   sprites = scene.instance_variable_get(:@vehicle_sprites)
   ok sprites[:boat].visible, 'the placed boat is drawn as a sprite'
-  ok !sprites[:ship].visible, 'an unplaced vehicle is not drawn'
+  ok !(sprites[:ship] && sprites[:ship].visible), 'an unplaced vehicle is not drawn'
   # A vehicle on a different map stays hidden.
   ship = st.vehicle(:ship)
   ship.map_id = st.map_id + 1
@@ -11913,7 +11922,7 @@ check 'a vehicle placed on the current map is drawn; one off-map or absent is no
   ship.y = 0
   ship.charset_name = 'Ship'
   scene.update
-  ok !sprites[:ship].visible, 'a vehicle on another map is not drawn'
+  ok !(sprites[:ship] && sprites[:ship].visible), 'a vehicle on another map is not drawn'
 end
 
 check 'the ridden vehicle sprite follows the party, under the hero' do
@@ -12100,7 +12109,7 @@ check 'the tone reaches the map layers and nothing above them' do
     ok !spr.viewport.equal?(vp) && !spr.viewport.equal?(vp2),
        "#{i} must not be tinted -- it draws over the map"
   end
-  scene.instance_variable_get(:@vehicle_sprites).each_value do |spr|
+  force_vehicle_sprites(scene).each_value do |spr|
     ok spr.viewport.equal?(vp), 'a vehicle is tinted with the map it sits on'
   end
 end
