@@ -8,10 +8,7 @@
 // where they would come from. The status screen echoes the pressed keys.
 //
 // Deliberately does NOT define its own mrb_init_mrbgems: libmruby.a already
-// carries the real, generated one build_config.rb's own
-// rpg_maker_gem_dispatch produces -- defining a second one here would be a
-// libmruby.a already carries the real, generated one build_config.rb's own
-// rpg_maker_gem_dispatch produces -- defining a second one here would be a
+// carries the real, generated one -- defining a second one here would be a
 // duplicate-symbol link error. mrb_open_core() + the same
 // rpg_maker_init_shared_gems/rpg_maker_init_rpg2k_gem two-step
 // src/main.cxx's own desktop build uses is what actually runs it, in the

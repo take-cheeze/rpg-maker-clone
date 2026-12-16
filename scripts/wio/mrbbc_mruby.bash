@@ -34,7 +34,7 @@ WORLD_CC="${MRBBC_WORLD_CC:-clang}"
 orig_cc="$(dirname "$(command -v "$WORLD_CC")")/../nix-support/orig-cc"
 [ -z "${MRBBC_WORLD_CC:-}" ] && [ -f "$orig_cc" ] && WORLD_CC="$(cat "$orig_cc")/bin/clang"
 CPU="-mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16"
-# The gcc objects take the C++ firmware's flags (build_config.rb): LTO with the app (app/wio/lto_link.py; WIO_LTO=0 turns
+# The gcc objects take the C++ firmware's flags: LTO with the app (app/wio/lto_link.py; WIO_LTO=0 turns
 # both off), so their archive goes through gcc-ar.
 LTO=-flto
 [ "${WIO_LTO:-1}" = 0 ] && LTO=
@@ -61,7 +61,7 @@ fi
 export cp932_table="${cp932_table:-$root/data/unicode-mappings/bestfit932.txt}"
 export jis0208_table="${jis0208_table:-$root/data/unicode-mappings/JIS0208.TXT}"
 [ -s "$work/gen_lcf/cp932.cc" ] || (cd "$work/gen_lcf" && ruby "$root/mruby-lcf/cp932_to_unicode.rb")
-# The kanji face goes to the card as in the C++ firmware (build_config.rb): 165 KB of flash otherwise.
+# The kanji face goes to the card as in the former C++ firmware: 165 KB of flash otherwise.
 export SHINONOME_GOTHIC_SD_FILE="${SHINONOME_GOTHIC_SD_FILE-gothic.bin}"
 GOTHIC_SD_PATH="${RGSS_SHINONOME_GOTHIC_SD_PATH-/gothic.bin}"
 [ -s "$work/gen_rgss/shinonome.cxx" ] && { [ -z "$SHINONOME_GOTHIC_SD_FILE" ] || [ -s "$work/gen_rgss/$SHINONOME_GOTHIC_SD_FILE" ]; } || (cd "$work/gen_rgss" && ruby "$root/mruby-rgss/gen_shinonome_data.rb")
@@ -98,7 +98,7 @@ NFCXX="$nfcxx" ruby -e '
     Dir.glob("#{root}/mruby-rgss/mrblib/*.rb") +
     rpg2k_files).sort
   files.map! { |f| f == "#{root}/mruby-lcf/mrblib/schema.rb" ? "#{root}/mruby-lcf/mrblib_rom/schema.rb" : f }
-  # the wio-only rewrites the C++ firmware compiles (build_config.rb wio_strip_world; WIO_WORLD_STRIP picks the passes)
+  # the wio-only mrblib rewrites (scripts/wio/world_strip.rb; WIO_WORLD_STRIP picks the passes)
   require "#{root}/scripts/wio/world_strip"
   files = WioWorldStrip.world(files, "#{work}/world_strip", WioWorldStrip.passes)
   src = Dir.glob("#{root}/{mruby-lcf,mruby-rgss,mruby-rpg2k}/src/**/*.{c,cpp,cxx,h,hxx}").map { |f| File.read(f) }.join("\n")
@@ -122,7 +122,7 @@ NFCXX="$nfcxx" ruby -e '
   File.write("#{work}/keep_names.txt", keep.uniq.sort.join("\n") + "\n")
   system(mrbc, "-o", "#{work}/world.mrb", *files) || abort("mrbc failed")
   # EventCommand#parameters is the only parameters reader. Proc reflection would retain every method signature.
-  # mruby-time is not in the C++ firmware either (build_config.rb): Time is a NameError, which the engine rescues.
+  # mruby-time is not in the wio build: Time is a NameError, which the engine rescues.
   # WIO_MRBBC_PRUNE=0 keeps every method body (a measurement baseline)
   prune = ENV["WIO_MRBBC_PRUNE"] == "0" ? [] : ["--prune-uncalled", "--keep-names=#{work}/keep_names.txt"]
   entries = %w[initialize/1 main_loop/0 current_scene_name/0].map { |name| "--entry-point=RPG2k##{name}" }

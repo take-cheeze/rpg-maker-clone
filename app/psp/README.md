@@ -241,7 +241,7 @@ count from ~90 to 1 and eliminates the `Bad memory access` flood
 entirely.
 
 With bug 8 fixed, the EBOOT reached a **ninth bug — fixed, the last
-blocker on this whole trail**: `3rd/mruby/src/gc.c`'s
+blocker on this whole trail**: mruby's `src/gc.c`'s
 `mrb_assert(is_gray(obj))` inside `gc_mark_children` fired for real —
 the first genuine mruby-internal assertion message this whole trail
 reached (`assertion "((obj)->gc_color == 0)" failed`, captured via

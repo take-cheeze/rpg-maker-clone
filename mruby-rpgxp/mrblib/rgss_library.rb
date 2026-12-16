@@ -225,14 +225,13 @@ unless String.method_defined?(:encode)
   end
 end
 
-# `Dir.glob`, which the vendored `mruby-dir` gem (3rd/mruby/mrbgems/mruby-dir)
+# `Dir.glob`, which the vendored `mruby-dir` gem (mruby's mrbgems/mruby-dir)
 # never implements at any layer — its mrblib only supplies #each, #each_child,
 # .foreach, .open and .chdir; its C HAL only opendir/readdir/mkdir/rmdir; no
-# pattern matching anywhere. `Dir` is only present at all here because
-# build_config.rb's `enable_test` pulls it in as a test-suite dependency of the
-# host build, incidentally linking it into the shared game binary too — a real
-# project never opts into it, but several bundled community scripts assume the
-# full `Dir` a real Ruby install has. The stock RPG Maker VX Ace `DataManager`
+# pattern matching anywhere. `Dir` is only present at all here as a
+# test-suite dependency of the host build, incidentally linked into the shared
+# game binary too — a real project never opts into it, but several bundled
+# community scripts assume the full `Dir` a real Ruby install has. The stock RPG Maker VX Ace `DataManager`
 # checks `!Dir.glob('Save0*.rvdata2').empty?` to decide whether to draw
 # "Continue" on the title screen, `Game_System` globs a shared options file the
 # same way, and released games routinely add a `Dir.glob('Game.rgss3a').empty?`

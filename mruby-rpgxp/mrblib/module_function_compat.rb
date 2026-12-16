@@ -5,7 +5,7 @@
 # mode", where every `def` that follows in the same scope becomes both a
 # private instance method and a public singleton method. This mruby version
 # ships the explicit-argument form (`module_function :name`, converting an
-# already-defined method — 3rd/mruby/src/class.c's `mrb_mod_module_function`)
+# already-defined method — mruby's src/class.c's `mrb_mod_module_function`)
 # but the bare form is a documented no-op there: `if (argc == 0) { /* set
 # MODFUNC SCOPE if implemented */ return mod; }`. A module built entirely
 # under a bare declaration — e.g. a bundled error-log utility whose public

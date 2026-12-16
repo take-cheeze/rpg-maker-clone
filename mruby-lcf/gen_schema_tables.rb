@@ -5,13 +5,13 @@
 #
 # Each of the 18 lambdas builds one record type's field table (DATABASE's player, skill, item, ...; MAP_UNIT's map
 # fields) the first time LCF.elements_of reads it. As bytecode they are some 50 KB of ireps, and compiling them to
-# C++ instead would be a size loss (a field is ~265 bytes of code, docs/bc2cpp-vm-entries.md). This generator turns
+# C instead would be a size loss (a field is ~265 bytes of code). This generator turns
 # them into a byte table in .rodata that one native routine (src/schema_tables.hxx) decodes on demand, so the
 # tables stay lazy -- building them all at load raised NoMemoryError on the Wio's 192 KB SRAM -- and no bytecode
 # runs for them.
 #
 # schema.rb stays the single source of truth, plain Ruby that CRuby loads (every scripts/**/*_check.rb does). This
-# script `load`s it under CRuby, calls each lambda once, and writes two files for a bc2cpp build:
+# script `load`s it under CRuby, calls each lambda once, and writes two files for a compiled build:
 #
 #   schema_folded.rb   schema.rb with each lambda replaced by its table number (same lines, so a backtrace still
 #                      names the right line); LCF.elements_of resolves an Integer through LCF.schema_table

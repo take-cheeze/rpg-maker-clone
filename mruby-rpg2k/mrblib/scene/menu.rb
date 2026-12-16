@@ -133,8 +133,8 @@ class RPG2k
         @focus = :command       # :command (command list) or :actors (party-status panel)
         @actor_index = 0
         @pending_key = nil      # which command actor selection is for (:skill/:equip/:status)
-        # The `{ window: }` popup of #show_message. Not `@message`: bc2cpp pools an ivar per class family and name, so
-        # sharing Scene::Map's MessageState slot name would leave every Map read a Hash-or-MessageState union.
+        # The `{ window: }` popup of #show_message. Not `@message`: Scene::Map's MessageState uses that
+        # name, and this one is a Hash.
         @popup = nil
         @skin = make_windowskin
         @background = build_field_background(@skin)
@@ -363,19 +363,13 @@ class RPG2k
       # project's own term content, not something RPG_RT synthesizes, but the
       # *selection* (which whole term string shows for which raw atb_mode
       # value) matches this method exactly in both directions.
-      # `<Array>` narrows the existing `-> Array` return claim above with
-      # bc2cpp's own array-element fact: every entry `#build_commands`
-      # produces is itself a fresh 2-element `[key, label]` array (the
-      # `[key, ...]` literals below, and
-      # `#select_command`'s own `@commands[@index] = [:wait, wait_label]`
-      # SETIDX rewrite of the live Wait row -- both real, both plain array
-      # literals, never anything else). This is what lets
-      # `@commands.each_with_index { |(key, label), i| ... }` devirtualize
-      # its own per-row element access.
+      # Every entry `#build_commands` produces is a 2-element `[key, label]`
+      # array (the `[key, ...]` literals below, and `#select_command`'s own
+      # `@commands[@index] = [:wait, wait_label]` rewrite of the live Wait row).
       def build_commands
         return RPG2K_COMMAND_KEYS.map { |key, term_name| [key, term(term_name)] } unless db.rpg2003?
 
-        # Each term name is read straight out of a frozen table, so bc2cpp's RESPOND_TO_NAMES proof can list it.
+        # Each term name is read straight out of a frozen table.
         rows = (db[:system][:menu_commands] || []).filter_map do |id|
           key, term_name = RPG2K3_COMMAND_IDS[id]
           [key, wait_term_for(key, term_name)] if key

@@ -10,7 +10,7 @@ require 'prism'
 #
 # The entry points live in mruby-rpg2k/mrblib/scene/map_debug.rb; a build without
 # the tools compiles mruby-rpg2k/mrblib_limited/map_debug_off.rb in its place
-# (bc2cpp's closed_world_mrblib_srcs swaps them, as it swaps map_tts.rb).
+# (scripts/mrbbc/world.rb swaps them, as it swaps map_tts.rb).
 module Rpg2kDebugToolsConfig
   # Repo-relative mrblib files a build without the tools leaves out.
   DROPPED_RBS = %w[

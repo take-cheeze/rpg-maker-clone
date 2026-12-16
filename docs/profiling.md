@@ -443,7 +443,7 @@ independent inefficiencies stacked on that walk:
   `getc.getbyte(0)`, riding on `StringIO#getc` (`3rd/mruby-stringio/src/stringio.c`)
   -- which allocates and returns a fresh one-character `String` on *every
   single byte read*. `IO`/`File` already has a proper native `getbyte`
-  (`io_getbyte`, `3rd/mruby/mrbgems/mruby-io/src/io.c`) returning a bare
+  (`io_getbyte`, mruby's `mrbgems/mruby-io/src/io.c`) returning a bare
   Integer with no allocation; `StringIO` -- what every *nested* chunk
   (`Array1D.new`/`Array2D.new` wraps its bytes in one, `s = StringIO.new s
   if s.is_a? String`) is actually read through -- never got the equivalent.

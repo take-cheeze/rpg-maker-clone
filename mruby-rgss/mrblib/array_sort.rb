@@ -1,7 +1,7 @@
 # Array#sort / #sort! with a comparator that answers -2.
 #
 # mruby uses -2 as its "the block did not answer with a number" sentinel *and*
-# assigns the block's own answer to the same variable (3rd/mruby/src/array.c,
+# assigns the block's own answer to the same variable (mruby's src/array.c,
 # sort_cmp):
 #
 #     mrb_value c = mrb_yield_argv(mrb, blk, 2, args);

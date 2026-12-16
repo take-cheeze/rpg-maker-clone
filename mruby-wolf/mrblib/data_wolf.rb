@@ -848,7 +848,7 @@ module Wolf
     # each byte pair is 0..255, always plain-fixnum-safe, so no bitwise
     # operator here ever touches a value outside that range (see rgssad.rb's
     # own "no bignum bitwise operators" note; CRC32's own working value
-    # routinely exceeds mruby's 32-bit `mrb_int`, per build_config.rb).
+    # routinely exceeds mruby's 32-bit `mrb_int`).
     def self.xor32(a, b)
       r = 0
       i = 0

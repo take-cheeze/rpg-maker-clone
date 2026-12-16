@@ -1,36 +1,8 @@
-# Game::Transition.new/Game::Map.new (mruby-rpg2k/mrblib/game.rb) are the
-# real, concrete call sites tools/bc2cpp/bc2cpp.rb's own DIRECT_CONSTRUCT_
-# TARGETS devirtualizes (the "generalized direct-construct"
-# follow-up, generalizing NATIVE_CONSTRUCT_TARGETS' own Rect/Color/Tone
-# mechanism from hand-written native C++ classes to ordinary bc2cpp-COMPILED
-# ones): under RPGMAKER_BC2CPP=1 (this build, when set) the compiled
-# Game::Screen#fade_to / RPG2k#load_map bodies skip Class#new's own
-# allocate+initialize dispatch entirely and call straight into
-# bc2cpp_direct_alloc + Game__Transition_initialize_impl/
-# Game__Map_initialize_impl -- without RPGMAKER_BC2CPP the exact same `.new`
-# calls run interpreted, through the ordinary Class#new dispatch. Neither
-# real call site is exercised directly here (both sit deep inside
-# Game::Screen/RPG2k, which this gem's own test has no cheap way to
-# construct standalone) -- instead, this calls `Game::Transition.new`/
-# `Game::Map.new` directly with the exact same argument shapes those real
-# call sites use, which is the actual mechanism bc2cpp.rb's own
-# `trace_new_target` proves sound: a `SomeClass.new(...)` call site's
-# receiver is always that literal class, so testing the constructor
-# directly exercises the identical code path (interpreted or, when
-# RPGMAKER_BC2CPP is set, devirtualized) real gameplay reaches through
-# those two methods. Either way this test asserts the exact same observable
-# behaviour, so it is a real check of both paths at once, not just whichever
-# one happens to be active in a given build -- the same "test the
-# constructor, not the deeply-nested caller" shape mruby-rgss/test/test.rb's
-# own Sprite#tone/#color/#src_rect test already established for
-# NATIVE_CONSTRUCT_TARGETS.
+# Game::Transition.new/Game::Map.new (mruby-rpg2k/mrblib/game.rb) are called here directly with the argument
+# shapes Game::Screen#fade_to / RPG2k#load_map use, since those sit too deep to construct standalone.
 #
-# Real GC pressure, not just "construct and immediately check": many
-# instances of each class are allocated, then a full GC.start runs, and
-# only *then* are their fields checked -- so a bc2cpp_direct_alloc that got
-# MRB_INSTANCE_TT wrong, or an #initialize_impl that wrote through a stale
-# receiver, would show up as a freed/reused/corrupted object here, not as
-# an already-cached local variable the GC never got a chance to touch.
+# Real GC pressure, not just "construct and immediately check": many instances of each class are allocated, then a
+# full GC.start runs, and only *then* are their fields checked.
 assert "Game::Transition.new survives real GC pressure, independently, field-for-field" do
   n = 200
   transitions = Array.new(n) do |i|
@@ -51,9 +23,7 @@ assert "Game::Transition.new survives real GC pressure, independently, field-for
 
   # Real Ruby `.new` semantics: every transition is a genuinely separate
   # object -- advancing one must never move a sibling's own frame counter,
-  # which a `bc2cpp_direct_alloc` call that accidentally returned the same
-  # RObject twice (rather than a fresh MRB_INSTANCE_TT(c)-typed allocation
-  # per call, see that helper's own comment) would break.
+  # which a `.new` that returned the same object twice would break.
   transitions[0].advance
   transitions[0].advance
   (1...n).each do |i|
@@ -119,9 +89,8 @@ assert "Game::Map.new survives real GC pressure, independently, field-for-field"
 
   # Real Ruby `.new` semantics: every map's own tile layer arrays are
   # genuinely separate objects -- writing a tile on one map must never
-  # move a sibling map's own tile, which a `bc2cpp_direct_alloc` call that
-  # accidentally aliased two instances (rather than a fresh
-  # MRB_INSTANCE_TT(c)-typed allocation per call) would break.
+  # move a sibling map's own tile, which a `.new` that aliased two
+  # instances would break.
   maps[0].set_lower(1, 1, 42)
   (1...n).each do |i|
     assert_equal 0, maps[i].lower(1, 1), "map #{i}'s tile (1,1) must not alias map 0's"
@@ -138,49 +107,9 @@ assert "Game::Map.new survives real GC pressure, independently, field-for-field"
   assert_equal 0, maps[1].lower(1, 1)
 end
 
-# tools/bc2cpp/bc2cpp.rb's own NATIVE_ARG_TARGETS (see that constant's own
-# comment): under RPGMAKER_BC2CPP=1, each method named below compiles with
-# its one/two mandatory fixnum argument(s) taken as a real native `mrb_int`
-# parameter instead of `mrb_value` -- coerced once, either by the entry
-# wrapper's own `mrb_get_args(M, "i"/"ii", ...)` (an ordinary dynamic-
-# dispatch call, ".gain_exp(x)" below) or, for a devirtualized MONO/TYPED
-# direct call elsewhere in the compiled program, by `mrb_as_int` at that
-# call site instead (see compile_send's own comment) -- rather than left as
-# an untyped `mrb_value` the method body only checks with its own
-# fixnum-fastpath ADD/comparison opcodes at runtime.
-#
-# IMPORTANT, discovered while writing this exact test (real command output
-# in this round's own final report): this `mrbtest`/`rake test` binary --
-# the "host" mruby build (CMakeLists.txt's own MRUBY_TARGET_NAME, the SAME
-# config the real desktop `rpg_maker_clone` links against too) -- was
-# confirmed, via `gdb` breakpoints set directly on the compiled entry-
-# wrapper symbols (`Game__Actor_exp_for_level`/`Game__Actor_display_max_hp`,
-# the latter untouched by this round and already shipped several rounds
-# ago), to NEVER actually reach either compiled function during a real
-# `RPGMAKER_BC2CPP=1 rake test` run, even though mruby-rpg2k-compiled's own
-# `register.cxx` genuinely does call `mrb_define_method(M, actor,
-# "exp_for_level", Game__Actor_exp_for_level, ...)` at gem-init time (also
-# confirmed live in `gdb`, function pointer and all) -- every call this
-# test makes still runs mruby-rpg2k's own INTERPRETED body regardless of
-# RPGMAKER_BC2CPP. This is a real, pre-existing characteristic of this gem-
-# test binary specifically (not something this round's own bc2cpp.rb change
-# caused -- `#display_max_hp` was compiled and registered identically many
-# rounds before NATIVE_ARG_TARGETS existed at all, and shows the exact same
-# never-dispatched-to behavior), and it means this test cannot actually
-# observe NATIVE_ARG_TARGETS' own stricter TypeError-at-the-boundary
-# behavior here -- only whatever the INTERPRETED body itself already does
-# for a bad argument, which varies method to method (some raise
-# NoMethodError from a bare `nil.<=`/`nil.>=`, one has no defensive check at
-# all and simply returns a wrong-but-not-crashing value for a nil `type`/
-# `slot`). Real correctness verification for the NATIVE_ARG_TARGETS
-# mechanism itself -- confirming the *generated* entry wrapper's own "i"/"n"
-# format and every devirtualized call site's own `mrb_as_int`/
-# `mrb_obj_to_sym` unboxing -- was instead done by hand against the real,
-# regenerated `rpg2k_compiled_gen.cpp` (see this round's own final report);
-# this test still earns its keep by pinning each method's own real,
-# observable Ruby-level behavior (interpreted or compiled, whichever a
-# future build actually dispatches to) so a real regression in either body
-# is still caught.
+# Each method named below takes one or two mandatory fixnum arguments; this pins its observable Ruby-level behavior
+# for a bad argument, which varies method to method (some raise NoMethodError from a bare `nil.<=`/`nil.>=`, one has
+# no defensive check at all and returns a wrong-but-not-crashing value for a nil `type`/`slot`).
 #
 # A minimal duck-typed stand-in for the one database player row
 # `Game::Actor#initialize` actually reads (mruby-rpg2k/mrblib/game.rb) --

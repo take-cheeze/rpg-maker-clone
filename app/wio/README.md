@@ -1,7 +1,7 @@
 # Wio Terminal firmware
 
 The Wio Terminal (Seeed, ATSAMD51) runs the **closed-world** RPG2k/2003 engine:
-the Ruby is compiled by bc2cpp into C++ and linked into a VM-free libmruby, with
+the Ruby is compiled ahead of time by mrbbc (nfcxx lowers it to C) and linked into a VM-free libmruby, with
 mruby-rgss's display and input HAL under it. There is no interpreted Wio
 build, and no demo firmware.
 
@@ -59,7 +59,6 @@ traces.
 The link then moves single small functions across where that saves more of the 8-byte long-branch veneers between
 the two flashes than it costs (`scripts/wio/veneer_place.rb`; `WIO_VENEER_PLACE=0` turns it off).
 
-`MRUBY_TARGET=wio` without `RPGMAKER_BC2CPP=1` fails in `build_config.rb`.
 `env:wio` plays the game (`app/wio/src/wio_game_main.cxx`, its loop shared with `wio_renode_game` in
 `wio_game.cxx`); `env:wio_boot` only boots the engine and echoes the held buttons on the LCD.
 

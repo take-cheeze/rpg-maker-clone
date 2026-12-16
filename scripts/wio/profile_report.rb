@@ -10,7 +10,7 @@
 # Each sample is the interrupted PC and LR, weighted by the stride it was
 # taken at (the firmware thins long frames out). "inclusive" ranks every
 # function on a sample's chain, with the return addresses the firmware found
-# on the stack: that is where the bc2cpp-compiled Ruby methods show up. "self" ranks the function the PC
+# on the stack: that is where the compiled Ruby methods show up. "self" ranks the function the PC
 # was in; "caller" ranks the function LR points into, which is the caller
 # only when the sample hit a leaf that had not saved LR yet: read it as a
 # hint. --slow MS keeps only frames that took at least MS milliseconds.

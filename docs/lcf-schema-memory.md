@@ -25,11 +25,11 @@ the class and method tables alone at 160+ KB of that 192 KB.
 
 - No PSP SDK, no PlatformIO/Wio toolchain and no Emscripten SDK are available in
   the build environment, so no device number exists.
-- Measured instead: native mruby 4.0 VMs built from the repo's `3rd/mruby`
+- Measured instead: native mruby 4.0 VMs built from the mruby
   submodule, with the gems `mruby-lcf` needs at runtime (array, hash, enum,
   string, numeric ext and bigint), in two configurations:
   - `lcf32`: a true ILP32 build (`-m32`, 32-bit pointers), `MRB_INT32`, and the
-    Wio constrained defines from `build_config.rb` (`MRB_HEAP_PAGE_SIZE=256`,
+    Wio constrained defines (`MRB_HEAP_PAGE_SIZE=256`,
     `KHASH_INITIAL_SIZE=16`, `MRB_NO_IREP_DEBUG`, `MRB_STR_LENGTH_MAX=0`).
     This is the primary number.
   - `host`: the default 64-bit build, for comparison.

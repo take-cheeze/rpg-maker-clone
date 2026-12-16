@@ -231,15 +231,9 @@ module Game
     # aborts the process with an "invalid event call" error.
     MAX_CALL_DEPTH = 1000
 
-    # The wait-request records below used to be bare Hash literals, then
-    # Structs; they are plain classes now. bc2cpp keeps a
-    # plain class's ivars as typed struct fields (IVAR_ACCESS) and can see
-    # its attr_accessors, where a Struct's members were runtime-created
-    # native closures. Each construction site is a bare `.new` followed by
-    # one setter per field, so #initialize takes no arguments: a field that
-    # every construction site sets gets a typed default (an Integer or a
-    # boolean, never read before the site overwrites it), and a field some
-    # site leaves unset starts nil, exactly as the Struct member did.
+    # The wait-request records below are plain classes. Each construction site
+    # is a bare `.new` followed by one setter per field, so #initialize takes
+    # no arguments: a field some site leaves unset starts nil.
 
     # #do_name_input's own request: which actor is being renamed, which
     # character set the entry widget draws from, and the seed name (the
@@ -336,10 +330,8 @@ module Game
       # #key_input_result and Scene::Map#resolve_key_input look a flag up by
       # a key symbol computed from KEY_INPUT_CODES/KEY_INPUT_BUTTONS, so this
       # keeps the Struct's symbol lookup, and its NameError for a symbol
-      # that names no flag. It is not named `[]`: bc2cpp would add this
-      # class to the guard chain of every `[]` call whose receiver it cannot
-      # type (about 1,500 of them), where a name only this class defines
-      # compiles to one guarded direct call.
+      # that names no flag. It is not named `[]`, so a lookup by this class's own name stays
+      # distinguishable from every other `[]` call.
       def accepts?(key)
         case key
         when :decision then @decision
@@ -782,8 +774,7 @@ module Game
         break if @frame_steps >= MAX_STEPS
         cmd = @list.command(@index)
         @index += 1
-        # A hard error naming the bad entry, not a NoMethodError deep inside a `do_*` handler. It is also the
-        # checked fact bc2cpp's RBS_CHECKED_PARAMS proves `execute(LCF::EventCommand)` from.
+        # A hard error naming the bad entry, not a NoMethodError deep inside a `do_*` handler.
         raise TypeError, "event command #{@index - 1} is #{cmd.class}, not LCF::EventCommand" unless cmd.is_a?(LCF::EventCommand)
         execute cmd
         @frame_steps += step_cost(cmd.code)
@@ -2729,19 +2720,8 @@ module Game
     # party-only silently dropped the lot whenever that actor was away. With
     # actors persisting such a miss is permanent: the skill is never
     # learned rather than being re-granted on the next rebuild.
-    # The `<Game::Actor>` half is bc2cpp's own ELEMENT_CLASS_SUPPORT
-    # element claim, and it narrows the long-standing `-> Array` above
-    # without changing it (bc2cpp reads the same token both ways). True on
-    # every path here: `party.actors` is a proven Array<Game::Actor> (see
-    # the `== known-array-element-class hints ==` diagnostic --
-    # `Game::Party#@actors`, derived by bc2cpp's own whole-program sweep
-    # from all five of its real populating sites), `[party.roster[...]].
-    # compact` is a one-element array of a `Game::Actors#[]` result with
-    # the nil miss compacted away, and `[]` is empty. It is what lets
-    # every `stat_targets(cmd).each { |a| ... }` caller below
-    # (#do_change_exp, #do_change_level, #do_change_hp,
-    # #do_simulated_attack, #do_change_equipment,
-    # #do_change_battle_commands) devirtualize its per-actor calls.
+    # Every element is a Game::Actor: `party.actors`, a one-element
+    # `[party.roster[...]].compact`, or `[]`.
     def stat_targets(cmd)
       case cmd.param(0)
       when 0 then party.actors
@@ -3966,15 +3946,10 @@ module Game
           a = params[i] || 0; i += 1
         when MoveCmd::CHANGE_GRAPHIC
           len = params[i] || 0; i += 1
-          # INDEX_CLOSED (docs/bc2cpp-unregistered-methods.md): `[]` left
-          # the method tables, so only the 1-argument shape still dispatches;
-          # len is a data length (never negative in a well-formed route), and
-          # a Range goes through the same mrb_str_aref path as (start, length).
           str = string[soff...(soff + len)] || ''; soff += len
           a = params[i] || 0; i += 1
         when MoveCmd::PLAY_SOUND
           len = params[i] || 0; i += 1
-          # INDEX_CLOSED: see above.
           str = string[soff...(soff + len)] || ''; soff += len
           a = params[i] || 0; i += 1
           b = params[i] || 0; i += 1

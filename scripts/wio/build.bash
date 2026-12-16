@@ -13,7 +13,7 @@
 # The link log is BUILD_DIR/pio-wio.log (scripts/wio/size_report.rb reads it); the ELF is .pio/build/wio/firmware.elf.
 #
 # Needs pio on PATH, a host C++ compiler and clang, and Ruby >= 3.4 with Prism (nfcxx's mrbc_rb; MRBC names another
-# mrbc): the nix `bc2cpp` shell.
+# mrbc): the nix `mrbbc` shell.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -48,8 +48,7 @@ if [ ! -s "$unialgo/libuni-algo.a" ]; then
   "$toolchain/arm-none-eabi-ar" rcs "$unialgo/libuni-algo.a" "$unialgo/data.o"
 fi
 
-# The framework's own headers, so the HAL's wio.o has the ABI the PlatformIO objects have (build_config.rb,
-# RGSS_WIO_ARDUINO_INCLUDES).
+# The framework's own headers, so the HAL's wio.o has the ABI the PlatformIO objects have (RGSS_WIO_ARDUINO_INCLUDES).
 inc=""
 for d in "$framework"/libraries/*/ "$framework"/libraries/*/src/; do inc="$inc${d%/}:"; done
 inc="$inc$pio_home/packages/framework-cmsis-atmel/CMSIS/Device/ATMEL/samd51/include"

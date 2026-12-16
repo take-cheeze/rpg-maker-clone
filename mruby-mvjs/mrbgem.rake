@@ -10,7 +10,7 @@ MRuby::Gem::Specification.new('mruby-mvjs') do |spec|
   # Ruby-side maker logic uses Array#- (MZ.runnable_scripts filters the engine
   # script list); it lives in the core mruby-array-ext gem, not mruby's base
   # Array. Declare the dependency so the gem — and its own test build — always
-  # pull it in, rather than relying on the top-level build_config or hand-rolling
+  # pull it in, rather than relying on the game's gem list or hand-rolling
   # the difference. (mruby core omits several stdlib methods into *-ext gems; the
   # rule is to depend on the providing core gem, see AGENTS.md.)
   add_dependency 'mruby-array-ext'
@@ -47,13 +47,11 @@ MRuby::Gem::Specification.new('mruby-mvjs') do |spec|
   # frontend; EGL surfaceless is its supported replacement.)
   #
   # The script-driven embedded ports (scripts/wio, scripts/maix, the psp
-  # pipeline) and the native bc2cpp `closed` build (scripts/bc2cpp/
-  # closed_build.bash) run this rake only to build mrbc plus their target lib:
+  # pipeline) and the `closed` target run this rake only to build mrbc plus their target lib:
   # no CMake project builds Effekseer under PROJECT_BUILD_DIR for them, and
   # their host sub-build never renders. They are excluded by target, like
   # emscripten, not by whether the machine's compiler happens to see EGL
-  # headers (CI's bc2cpp-build job builds `closed` inside the nix dev shell,
-  # which has them).
+  # headers (the nix dev shell has them).
   have_egl = false
   unless %w[emscripten wio maix psp closed].include?(ENV["MRUBY_TARGET"])
     have_egl =

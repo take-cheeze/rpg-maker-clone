@@ -7,8 +7,8 @@ require 'set'
 require 'rbconfig'
 require_relative 'deleted_refs'
 
-# WIO_WORLD_STRIP: the wio-only mrblib rewrites, applied to the closed world bc2cpp compiles for wio. The VM-free build
-# loads no mrblib, so a rewrite reaches the firmware only through these sources. build_config.rb's wio_strip_world
+# WIO_WORLD_STRIP: the wio-only mrblib rewrites, applied to the closed world the wio build compiles. The VM-free build
+# loads no mrblib, so a rewrite reaches the firmware only through these sources. scripts/wio/mrbbc_mruby.bash
 # wires it in; scripts/wio/strip_scripts_check.rb runs every pass over every engine file.
 #
 # WIO_WORLD_STRIP=0 compiles the world as it is; a comma list (inline,debug) names the passes to run instead of DEFAULT.
@@ -31,7 +31,7 @@ module WioWorldStrip
   DEFAULT = %w[inline profiler debug].freeze
   # The no-Float build (MRB_NO_FLOAT, the default; WIO_NO_FLOAT=0 keeps Float) runs nofloat too: a Float literal left
   # in the closed world reaches the VM as a runtime NotImplementedError (lsd_io.rb's NO_CLOCK_TIMESTAMP stopped boot),
-  # so the no-Float copies of the FLOAT-BEGIN blocks are what bc2cpp must compile.
+  # so the no-Float copies of the FLOAT-BEGIN blocks are what the world must compile.
   NOFLOAT_DEFAULT = %w[nofloat inline profiler debug].freeze
 
   module_function

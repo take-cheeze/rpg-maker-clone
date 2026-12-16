@@ -71,12 +71,9 @@ module Game
   # surfaced by #scan for the scene to act on.
   # `names` may be a Hash or any object responding to `[]`.
   module Message
-    # #scan/#parse's own record shapes -- used to be bare Hash literals, then
-    # Structs; plain classes now, so tools/bc2cpp/bc2cpp.rb
-    # sees each accessor and keeps the Integer/Symbol/boolean fields as
-    # typed struct fields. Every construction site below is a bare `.new`
-    # plus one setter per field (see SCAN_STRUCT_CONSTRUCTION below), so the
-    # typed defaults #initialize writes are never read.
+    # #scan/#parse's own record shapes. Every construction site below is a
+    # bare `.new` plus one setter per field (see SCAN_STRUCT_CONSTRUCTION
+    # below), so the defaults #initialize writes are never read.
     #
     # `Segment` (#parse/#scan's own :segments entries, also #visible_
     # segments' own truncated-copy shape): one coloured text run.
@@ -208,10 +205,6 @@ module Game
               # gating design was ported from a reference implementation and
               # is NOT independently confirmed against genuine RPG_RT under
               # wine.
-              # INDEX_CLOSED (docs/bc2cpp-unregistered-methods.md): `[]`
-              # left the method tables, so only helper-shaped sends still
-              # dispatch -- a `?:` index compiles to OP_SEND, a local to
-              # OP_GETIDX through the same native path.
               got = got_number ? val : -1
               s = (names[got] || '').to_s
               cur << s
@@ -220,15 +213,8 @@ module Game
           when "\\"     then cur << "\\"; count += 1
           when '_'      then cur << ' '; count += 1 # half-width space
           when 'c', 'C' # colour change: close the current run, switch colour
-            # Built via a bare `Segment.new` plus individual setters, not a
-            # single `Segment.new(text: cur, color: color)` keyword call --
-            # the same real tools/bc2cpp/bc2cpp.rb regression fbfe068/
-            # a0fa9e5 already found and fixed: a keyword call site can only
-            # devirtualize into a callee's own compiled bytecode body, and
-            # a Struct's #initialize was native, so a keyword-call
-            # construction silently drops the whole containing method (here,
-            # all of #scan) out of AOT compilation with no visible #error.
-            # See SCAN_STRUCT_CONSTRUCTION below for the rest of this
+            # A bare `Segment.new` plus individual setters, not a keyword
+            # call. See SCAN_STRUCT_CONSTRUCTION below for the rest of this
             # method's own construction sites, all following the same shape.
             unless cur.empty?
               seg = Segment.new
@@ -349,10 +335,6 @@ module Game
             # Bare `.new` plus setters, same SCAN_STRUCT_CONSTRUCTION reason
             # as #scan's own Segment sites above.
             truncated = Segment.new
-            # INDEX_CLOSED (docs/bc2cpp-unregistered-methods.md): `[]` left
-            # the method tables, so only the 1-argument shape still
-            # dispatches; 0 < remaining < t.length here, and a Range goes
-            # through the same mrb_str_aref path as (start, length).
             truncated.text = t[0...remaining]
             truncated.color = seg.color
             out << truncated
@@ -618,9 +600,6 @@ module Game
           remaining -= line.length
           line
         else
-          # INDEX_CLOSED: see visible_segments above -- remaining is still
-          # non-negative here (it only shrinks past a line it covers), and a
-          # Range goes through the same mrb_str_aref path as (start, length).
           shown = line[0...remaining] || ''
           remaining = 0
           shown
@@ -686,8 +665,7 @@ module Game
   end
 
   # A battler's base stat / per-battle modifier for `key` (:atk, :def, :spi or
-  # :agi) -- 0 for a fixture without it. Spelled as literal calls so bc2cpp
-  # sees every reader.
+  # :agi) -- 0 for a fixture without it.
   def self.stat_of(b, key)
     v = case key
         when :atk then b.respond_to?(:atk) ? b.atk : 0
@@ -1300,8 +1278,7 @@ module Game
     end
 
     # .event_tile_rect, kept per id: a tile-graphic event asks every frame it is
-    # drawn. Not frozen: a freeze of a method's result puts bc2cpp's frozen test
-    # back on every ivar store (FRESH_BUILTIN_FREEZE); callers only read it.
+    # drawn. Not frozen; callers only read it.
     def self.event_tile_rect_cached(tile_id)
       (@event_tile_rects ||= {})[tile_id] ||= event_tile_rect(tile_id)
     end
@@ -2512,12 +2489,6 @@ module Game
     # Condition event command all fail to cure a state a worn cursed item
     # is still actively forcing -- only taking the armor off actually
     # clears it.
-    # bc2cpp stopgap: index loops, not block calls, so
-    # #full_heal compiles even before `permanent_states`' own flat_map
-    # callee is wired into register.cxx (capability rounds ship the
-    # compiler; coverage rounds wire later). Semantics identical to the
-    # block forms: same order, same side effects.
-    #
     # Self-called bare at #remove_state/#clear_states/#adjust_equipment_
     # states/#knock_out!/#full_heal (all mruby-rpg2k/mrblib/game.rb) -- the
     # one early-out returns `[]`, the remaining path returns `out.uniq`
@@ -2802,10 +2773,6 @@ module Game
     def strike_count
       weapons = equipped_weapons
       return weapon_attack_multiplier(weapons.first) unless weapons.size >= 2
-      # INDEX_CLOSED (docs/bc2cpp-unregistered-methods.md): `[]` left the
-      # method tables, so only the 1-argument shape still dispatches; weapons
-      # holds at least 2 here, and a Range goes through the same
-      # mrb_ary_aget1_impl path as (start, length).
       weapons[0...2].reduce(0) do |s, it|
         s + (LCF.field?(it, :dual_attack) && it[:dual_attack] ? 2 : 1) * weapon_attack_multiplier(it)
       end
@@ -2858,7 +2825,6 @@ module Game
       return nil unless rpg2003?
       weapons = equipped_weapons
       return nil unless weapons.size >= 2
-      # INDEX_CLOSED: see strike_count -- weapons holds at least 2 here.
       w1, w2 = weapons[0...2]
       w1_hits = (LCF.field?(w1, :dual_attack) && w1[:dual_attack] ? 2 : 1) * weapon_attack_multiplier(w1)
       weapon_roll_data(i < w1_hits ? w1 : w2)
@@ -3281,7 +3247,7 @@ module Game
     end
 
     # Game::States.prune over this actor's states, keeping its permanent ones. The result is checked to be an Array
-    # before it is stored, so bc2cpp proves @states one (the prune result alone does not reach the class pools).
+    # before it is stored.
     def prune_states!
       kept = Game::States.prune(@states, state_table, keep: permanent_states)
       raise TypeError, "pruned states are #{kept.class}, not Array" unless kept.is_a?(Array)
@@ -3325,7 +3291,6 @@ module Game
       @hp = @max_hp
       @mp = @max_mp
       clear_states
-      # bc2cpp stopgap: index loop, see permanent_states.
       ids = permanent_states
       i = 0
       while i < ids.size
@@ -3894,17 +3859,7 @@ module Game
     # in a parallel process can ask every frame, so each bad id is reported once
     # rather than filling the log.
     #
-    # The `-> Game::Actor` half is bc2cpp's own ELEMENT_CLASS_SUPPORT
-    # return-class claim, and it is exactly true under that mechanism's
-    # own definition ("every value that is not nil is exactly this
-    # class"): the three returns below are nil (bad id), `@all[id]` (put
-    # there by this same method), and `Actor.new(@db, id)`, plus a nil
-    # from the rescue. It is what lets the sweep read
-    # `Game::Party#@actors` -- built as `ids.map { |i| @roster[i] }` --
-    # as an Array of Game::Actor. Deliberately annotated here rather than
-    # inferred: `#[]` cannot return a fresh `.new` on every path (the
-    # cache hit and the nil miss are both real), so no inference rule in
-    # bc2cpp.rb could establish this honestly.
+    # Every value it returns that is not nil is a Game::Actor.
     def [](id)
       return nil if id.nil? || id <= 0
       a = @all[id]
@@ -3976,14 +3931,11 @@ module Game
     attr_reader :revision
 
     # `db` is the running `LCF::Database`: new games pass `RPG2k#@db`, and
-    # both save-restore paths pass that same database to `Party.new`. This
-    # lets bc2cpp trace the database-backed calls made through `@db`.
+    # both save-restore paths pass that same database to `Party.new`.
     def initialize(db, ids = nil)
       @db = db
       @roster = Actors.new(db)
       ids ||= db[:system][:party] || []
-      # Built by `<<` into a literal so @actors is provably an Array (bc2cpp's class pools): the result of a
-      # `map` on an untyped receiver has no class the compiler can name.
       @actors = []
       ids.each do |i|
         next if i.nil? || i <= 0
@@ -4359,15 +4311,8 @@ module Game
     # disagrees with the title chunk's cached leader (see the comment
     # there). A no-op if +actor+ is nil or already leading.
     #
-    # bc2cpp's own ELEMENT_CLASS_SUPPORT sweep needs this one: `actor` is
-    # an opaque incoming argument that gets written straight into
-    # `@actors` (both via #push and via the slot-0 assignment below), so
-    # without naming its class the whole `Game::Party#@actors` element
-    # fact poisons to unknown. The only caller in the closed world is
-    # `Game::State.from_lsd`'s own title-chunk leader fixup
-    # (mruby-rpg2k/mrblib/game/lsd_io.rb), which passes
-    # `party.roster.all.find { |a| a.name == nm }` -- an element of
-    # `Game::Actors#all`, i.e. a real Game::Actor.
+    # The only caller is `Game::State.from_lsd`'s own title-chunk leader fixup
+    # (mruby-rpg2k/mrblib/game/lsd_io.rb), which passes a Game::Actor.
     def promote_to_leader(actor)
       return unless actor && @actors.first != actor
       @actors.delete(actor)
@@ -6077,8 +6022,7 @@ module Game
     # game.rb) -- every branch is an Array: `@actors` (Party's own roster,
     # always an Array per #initialize's `.reject.map.compact` chain),
     # `[caster]`, or `[target].compact`, never nil.
-    # Real field-skill callers pass Game::Actor values for caster and target;
-    # bc2cpp still guards each element and keeps Ruby dispatch as fallback.
+    # Real field-skill callers pass Game::Actor values for caster and target.
     def skill_targets(sk, caster, target)
       case sk[:scope]
       when 4 then @actors
@@ -6825,8 +6769,7 @@ module Game
 
     attr_reader :index, :commands
 
-    # The engine reads the cursor and steps through these two names (the closed-build proof that no Enumerator is made,
-    # tools/bc2cpp/core_enumerator_free.rb, cannot tell a route's `index` or `step` from Array#index or Numeric#step).
+    # The engine reads the cursor and steps through these two names.
     def cursor
       @index
     end
@@ -8454,7 +8397,7 @@ module Game
   #   logic
   #   (NOT independently confirmed against genuine RPG_RT under wine)
   #   rather than an approximation: a genuine `Math.sin` wave
-  #   (`mruby-math` is already in this build's gem set, `build_config.rb` —
+  #   (`mruby-math` is already in this build's gem set;
   #   `Scene::Map`'s enemy-levitate flying offset already reaches for
   #   `Math.sin`/`Math::PI` the same way, see `#draw_enemy_sprite`) whose
   #   amplitude is `1 + 2 * power` — not just `2 * power`, so even a nominal

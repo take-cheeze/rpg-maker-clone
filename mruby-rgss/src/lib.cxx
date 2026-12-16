@@ -92,7 +92,7 @@ using rgss::PixelFormat;
 // JPEG is real, reachable code on every *other* target: RGSS::Bitmap::
 // EXTENSIONS (this gem's own mrblib/lib.rb) tries :jpg/:jpeg because the RPG
 // Maker XP RTP genuinely ships .jpg title screens (see the comment on that
-// constant). wio, though, is a single_format_only build (build_config.rb) --
+// constant). wio, though, is a single-format build --
 // it compiles mruby-rpg2k alone, never mruby-rpgxp/mruby-rpgvx/mruby-wolf, so
 // no Ruby path on this target can ever select the XP/VX maker that .jpg
 // candidate exists for. RPG2k::Game#initialize (mruby-rpg2k/mrblib/main.rb)
@@ -1106,7 +1106,7 @@ RClass* g_native_tilemap_class = nullptr;
 // convention for ordinary compiled methods is a separate, much larger
 // follow-up, not attempted here). The generated call site itself now does
 // exactly the same mrb_as_int/mrb_as_float unboxing mrb_get_args' own "i"/
-// "f" format specifiers do internally (3rd/mruby/src/class.c) -- see
+// "f" format specifiers do internally (mruby's src/class.c) -- see
 // compile_send's own comment -- so a devirtualized `Tone.new(x)` still
 // observes identical coercion, and identical TypeError-raising for a bad
 // `x`, to the ordinary #initialize dispatch it replaces; moving those same
@@ -5703,7 +5703,7 @@ mrb_value bmp_text_size(mrb_state* M, mrb_value self) {
 // DISPLAY_IVARS: the RData payload of a display object (Sprite, Viewport,
 // Plane, Tilemap and its strips, Window): its backend node, then a slot for
 // each ivar its mrb_data_type names. mrb_iv_get/mrb_iv_set find those in the
-// payload by name (rdata_ivar_find, 3rd/mruby/src/variable.c), so an object
+// payload by name (rdata_ivar_find, mruby's src/variable.c), so an object
 // that sets no other ivar keeps no iv_tbl. A slot costs every object and a
 // table only the objects that set an ivar without one, so the slots are the
 // ivars nearly every object sets. #dispose clears `node` only: the ivars
@@ -10886,7 +10886,7 @@ static bool log_forwarder_frame(mrb_state* M,
 
 // The script location the innermost non-forwarder Ruby frame is at. Walks the
 // interpreter's call stack the way mruby's own backtrace does (see
-// pack_backtrace in 3rd/mruby/src/backtrace.c): each frame's proc carries the
+// pack_backtrace in mruby's src/backtrace.c): each frame's proc carries the
 // irep it runs, and the irep's debug info maps the frame's program counter to
 // a file and line. Frames with no debug info are skipped rather than reported
 // as unknown, so a build compiled without -g (or a C function in the middle of
