@@ -5745,11 +5745,17 @@ mrb_value obj_disposed(mrb_state* M, mrb_value self) {
   return mrb_bool_value(DATA_PTR(self) == nullptr);
 }
 
+void update_z(mrb_state* M);
+
 mrb_value obj_dispose(mrb_state* M, mrb_value self) {
   if (display_p(self)) {
     if (gfx::Node* n = display_node(self)) {
       gfx::node_delete(n);
       static_cast<DisplayHead*>(DATA_PTR(self))->node = nullptr;
+      // The z-order set drops a disposed object (and the ivars it keeps alive)
+      // on the next Graphics.update that finds it dirty: without this a closed
+      // menu's windows stay held until something else changes a z.
+      update_z(M);
     }
     return mrb_nil_value();
   }

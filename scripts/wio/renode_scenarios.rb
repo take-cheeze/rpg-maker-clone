@@ -32,11 +32,14 @@ SCENARIOS = [
 
 # Virtual seconds per run, an upper bound: renode_game.bash stops once the game has played its frame count (a map's 1800
 # frames take about 210) or the firmware has stopped on an error.
-options = { seconds: 300, only: nil, log: nil, jobs: Etc.sysconf(Etc::SC_NPROCESSORS_ONLN) }
+options = { seconds: 300, only: nil, log: nil, fast_flash: false, jobs: Etc.sysconf(Etc::SC_NPROCESSORS_ONLN) }
 OptionParser.new do |o|
   o.banner = 'usage: renode_scenarios.rb ELF GAME_DIR [--seconds N] [--only NAME] [--log DIR] [--jobs N]'
   o.on('--seconds N', Integer, 'virtual seconds per run (default 300)') { |v| options[:seconds] = v }
   o.on('--only NAME') { |v| options[:only] = v }
+  o.on('--fast-flash', 'QSPI erases and programs take no virtual time: no seed boot, each run starts cold (renode_game.bash)') do
+    options[:fast_flash] = true
+  end
   o.on('--log DIR') { |v| options[:log] = v }
   o.on('--jobs N', Integer, 'scenarios run at once (default: the online CPU count)') { |v| options[:jobs] = v }
 end.parse!
@@ -52,6 +55,7 @@ run = lambda do |name, config, expects, extra|
   args = [script, elf, game, '--board', 'real', '--sd', 'pack', '--config', config, '--seconds', options[:seconds].to_s]
   expects.each { |e| args += ['--expect', e] }
   args += ['--log', File.join(options[:log], "#{name}.log")] if options[:log]
+  args << '--fast-flash' if options[:fast_flash]
   out, status = Open3.capture2e(*(args + extra))
   [status.success?, out]
 end
@@ -62,8 +66,10 @@ end
 tmp = Dir.mktmpdir('wio-scenarios')
 at_exit { FileUtils.rm_rf(tmp) }
 seed = File.join(tmp, 'qspi.bin')
-ok, out = run.call('seed', 'frames=1;new_game=0', ['file cache: copied RPG_RT\\.ldb'], ['--qspi-out', seed])
-abort "seed boot failed:\n#{out.lines.last(5).join}" unless ok && File.file?(seed)
+unless options[:fast_flash]
+  ok, out = run.call('seed', 'frames=1;new_game=0', ['file cache: copied RPG_RT\\.ldb'], ['--qspi-out', seed])
+  abort "seed boot failed:\n#{out.lines.last(5).join}" unless ok && File.file?(seed)
+end
 
 # Each run has its own work directory (renode_game.bash mktemp's it), so the runs share nothing but the CPUs.
 results = {}
@@ -73,7 +79,7 @@ workers = Array.new([options[:jobs], chosen.size].min) do
   Thread.new do
     until queue.empty?
       s = queue.pop(true) rescue break
-      results[s[:name]] = run.call(s[:name], s[:config], s[:expects], ['--qspi-in', seed])
+      results[s[:name]] = run.call(s[:name], s[:config], s[:expects], options[:fast_flash] ? [] : ['--qspi-in', seed])
     end
   end
 end
