@@ -1,0 +1,1 @@
+- **Ren'Py**: the native engine now defines the compile-time host as `RUBY_PLATFORM`, so `renpy.emscripten`/`android`/`ios`/`windows`/`macintosh`/`linux` resolve correctly on wasm and mobile instead of defaulting to the desktop value.

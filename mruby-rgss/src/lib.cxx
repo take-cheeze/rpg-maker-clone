@@ -11558,6 +11558,23 @@ static mrb_value native_sort_bang(mrb_state* M, mrb_value self) {
 
 extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
   g_pixel_mrb = M;
+  // mruby cross builds (wasm/android/...) define no RUBY_PLATFORM; expose the
+  // compile-time host so Ren'Py's renpy.emscripten/android/... booleans
+  // resolve.
+  mrb_define_const(M, M->object_class, "RUBY_PLATFORM",
+                   mrb_str_new_cstr(M,
+#if defined(__EMSCRIPTEN__)
+                                    "emscripten"
+#elif defined(__ANDROID__)
+                                    "android"
+#elif defined(_WIN32)
+                                    "windows"
+#elif defined(__APPLE__)
+                                    "macintosh"
+#else
+                                    "linux"
+#endif
+                                    ));
   g_pixel_gc_base = pixel_bytes_live();
   mrb_method_t sort_bang =
       mrb_method_search(M, M->array_class, MRB_SYM_B(sort));
