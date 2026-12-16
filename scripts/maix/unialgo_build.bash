@@ -6,8 +6,7 @@
 # unit that carries the tables (src/data.cpp -- uni-algo is header-only
 # otherwise) with the exact trim defines cmake/uni-algo-trim.cmake documents
 # (the PUBLIC list plus the data-TU-only NFKC/NFKD define) and the same K210
-# flags as the mruby cross build. Mirrors scripts/wio/bc2cpp_measure.bash's
-# own build_unialgo for arm-none-eabi.
+# flags as the mruby cross build.
 #
 # Usage:
 #   scripts/maix/unialgo_build.bash [OUT_DIR, default ./build-maix-unialgo]

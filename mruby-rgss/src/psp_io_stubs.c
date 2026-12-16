@@ -1,5 +1,5 @@
 // mruby-io's default I/O HAL (hal-posix-io, auto-selected by
-// 3rd/mruby/mrbgems/mruby-io/mrbgem.rake since nothing in build_config.rb
+// mruby's mrbgems/mruby-io/mrbgem.rake since nothing
 // picks one explicitly) calls seven POSIX functions pspdev's newlib declares
 // in its headers (so hal-posix-io compiles) but does not implement (so
 // linking the EBOOT fails with "undefined reference"): dup/dup2/sysconf

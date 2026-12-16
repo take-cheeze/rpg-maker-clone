@@ -2,9 +2,8 @@
 # frozen_string_literal: true
 
 # FRAMEHASH: compares the "FH <frame> <hash>" lines of two runs, which draw the same frames exactly when the lines are
-# equal. A run is a file (a Renode run's scripts/wio/renode_game.bash --framehash FILE, or the stdout of a host run with
-# BC2CPP_HOST_FRAMEHASH=1) or a directory of them (a host sweep's logs), compared by file name. Hashes are of the
-# platform's own framebuffer, so compare a Renode run with a Renode run and a host run with a host run.
+# equal. A run is a file (a Renode run's scripts/wio/renode_game.bash --framehash FILE) or a directory of them, compared by
+# file name. Hashes are of the platform's own framebuffer, so compare a Renode run with a Renode run.
 #
 #   ruby scripts/compare/framehash.rb [--min-distinct N] A B
 #

@@ -1528,15 +1528,14 @@ module Game
       compose_message(battler_name, message_field(id, table, :message_already))
     end
 
-    # Not `field`: LCF.field shares that name and arity, and bc2cpp's RESPOND_TO_NAMES matches forwarders by name.
+    # Not `field`: LCF.field shares that name and arity.
     def self.message_field(id, table, name)
       r = row(id, table)
       v = r && LCF.field?(r, name) ? r[name] : nil
       v.nil? || v.empty? ? nil : v
     end
 
-    # Not `message`: Exception#message makes that name unresolvable for
-    # bc2cpp's lexical-self devirtualization of these bare calls.
+    # Not `message`: it would collide with Exception#message.
     def self.compose_message(battler_name, predicate)
       return nil unless predicate
       "#{battler_name}#{predicate}"
@@ -1693,10 +1692,6 @@ module Game
       def self.skill_failure(terms, skill_row, target_name)
         i = skill_row && LCF.field?(skill_row, :failure_message) ?
               skill_row[:failure_message] : nil
-        # INDEX_CLOSED (docs/bc2cpp-unregistered-methods.md): `[]` left the
-        # method tables, so only helper-shaped sends still dispatch -- an
-        # `||` index compiles to OP_SEND, a local to OP_GETIDX through the
-        # same native path.
         key = i || 0
         f = FAILURE_TERMS[key]
         f && action(terms, target_name, f)

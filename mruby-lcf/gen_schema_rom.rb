@@ -3,11 +3,11 @@
 
 # ROM_SCHEMA: LCF::Schema as constant tables in flash instead of Hashes on the heap.
 #
-# A compiled build (bc2cpp) reads mrblib_rom/schema.rb instead of mrblib/schema.rb: every Hash of the schema is a node
+# A compiled build reads mrblib_rom/schema.rb instead of mrblib/schema.rb: every Hash of the schema is a node
 # of the tables this script writes, and Ruby holds it as its handle, a negative Integer (-1 is node 0). LCF.sget and
 # LCF.skeys (lcf.rb) read a handle through the native LCF.rom_get / LCF.rom_keys (src/schema_rom.hxx), and a Hash
 # with Hash#[] / #keys, so the readers serve both forms. Nothing else may touch a schema value:
-# scripts/bc2cpp-rpg/lcf_schema_rom_check.rb holds the closed world to that.
+# The closed-world lint holds the world to that.
 #
 # schema.rb stays the single source of truth. This script `load`s it under CRuby (lcf.rb first, as every consumer
 # does), calls each `elements:` lambda once, and numbers every Hash object it reaches once, in the order a walk of

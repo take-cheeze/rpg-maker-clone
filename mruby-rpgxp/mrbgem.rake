@@ -17,7 +17,7 @@ MRuby::Gem::Specification.new('mruby-rpgxp') do |spec|
   # runaway common-event recursion; the driver ends the game on it.
   add_dependency 'mruby-exit'
   # Kernel#sprintf / #format and String#% (used by the stock RGSS scripts, and by
-  # the sprintf availability test). It is also enabled in build_config.rb, but
+  # the sprintf availability test). It is also in the game's gem list, but
   # declaring the dependency here forces mruby-sprintf to initialize before this
   # gem: without the edge, gem init order left Kernel#sprintf undefined when the
   # host loaded, so the scripts' "%02d"/"%04d" formatting raised NoMethodError.
@@ -30,7 +30,7 @@ MRuby::Gem::Specification.new('mruby-rpgxp') do |spec|
   # (and RPG::Weather for its drops). Same ordering reason.
   add_dependency 'mruby-random'
   # Numeric#zero?, which a game's own scripts use. Same story as mruby-sprintf
-  # above: it is enabled in build_config.rb, but without the dependency edge to
+  # above: it is in the game's gem list, but without the dependency edge to
   # order its initialization before this gem the method was undefined in the
   # `rake test` binary — `undefined method 'zero?' for Integer`, in CI only, with
   # the full game build working. See the "mruby stdlib methods live in core

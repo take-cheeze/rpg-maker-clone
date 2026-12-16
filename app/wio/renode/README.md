@@ -347,7 +347,7 @@ scripts/wio/renode_play.bash .pio/build/wio/firmware.elf /tmp/card.img --game da
 With `--framehash FILE` the display refreshes on every `Graphics.update` and the run writes one `FH <frame> <hash>`
 line per frame to FILE: the FNV-1a hash of the 320x240 RGB565 picture, kept in a Renode-only window
 (`framehash.repl`). `ruby scripts/compare/framehash.rb A B` fails unless two runs drew the same frames; it also takes
-two directories of host logs printed with `BC2CPP_HOST_FRAMEHASH=1`. Compare Renode with Renode and host with host.
+two directories of such logs. Compare Renode with Renode.
 
 ### Heap snapshots: `--heapwalk DIR`
 

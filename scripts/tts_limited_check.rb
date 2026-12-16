@@ -7,25 +7,17 @@
 # naming it, and the desktop build must keep both, behaving as before.
 #
 #   ruby scripts/tts_limited_check.rb                 # pure Ruby, no submodules
-#   MRBC=path/to/mrbc ruby scripts/tts_limited_check.rb --bc2cpp
 #
 # The default run proves, from the real mrbgem.rake files and sources:
 #   1. tools/rgss_tts_config.rb: only `host` can have a backend.
 #   2. mruby-rgss/mrbgem.rake: tts.cxx is an object of the host build only, the
-#      empty tts_off.cxx of every other; lib.cxx is untouched (its digest is
-#      pinned by bc2cpp).
+#      empty tts_off.cxx of every other; lib.cxx is untouched.
 #   3. mruby-rpg2k/mrbgem.rake: the host build ships scene/map_tts.rb, every
 #      other build mrblib_limited/map_tts_off.rb, and no Ruby a limited build
 #      compiles contains `Tts`.
-#   4. The bc2cpp closed-world source sets (compiled_gems.rb) agree with that
-#      per build.
-#   5. Scene::Map#speak_message: where Tts exists it behaves exactly as the
+#   4. Scene::Map#speak_message: where Tts exists it behaves exactly as the
 #      original method (reference copy below); in a limited build it is a
 #      private no-op that never touches RGSS::Tts, even with one defined.
-#
-# --bc2cpp (nightly, needs a host mrbc, minutes): runs bc2cpp over the wio
-# closed world for mruby-rpg2k-compiled and fails if the generated C++ names
-# Tts or sends `speak_message`'s calls by name.
 
 require 'open3'
 require 'ripper'
@@ -134,7 +126,7 @@ BUILDS.each do |b|
 end
 
 # lib.cxx must stay byte-identical in this respect: it calls rgss_tts_define
-# unconditionally (tools/bc2cpp/native_class_results.rb pins its digest), and
+# unconditionally, and
 # tts_off.cxx's empty definition is what keeps RGSS::Tts unregistered.
 lib_src = File.read(File.join(ROOT, 'mruby-rgss/src/lib.cxx'), encoding: 'UTF-8')
 off_cxx = File.read(File.join(ROOT, RgssTtsConfig::RGSS_TTS_OFF_CXX), encoding: 'UTF-8')
@@ -144,9 +136,7 @@ check 'tts_off.cxx defines rgss_tts_define and registers nothing',
       off_cxx.include?('void rgss_tts_define(mrb_state* M, RClass* rgss)') && off_cxx !~ /mrb_define|define_module|"Tts"/
 check 'tts.cxx is the one that registers RGSS::Tts', tts_cxx.include?('mrb_define_module_under(M, rgss, "Tts")')
 
-# -- 4. the bc2cpp world agrees with each build -------------------------------------
-
-# -- 5. speak_message ---------------------------------------------------------------
+# -- 4. speak_message ---------------------------------------------------------------
 
 map_rb = File.read(File.join(ROOT, 'mruby-rpg2k/mrblib/scene/map.rb'), encoding: 'UTF-8')
 check 'map.rb no longer defines or names RGSS::Tts', !map_rb.match?(/def speak_message|RGSS::Tts/)
@@ -203,17 +193,6 @@ end
 check 'limited speak_message needs no RGSS::Tts at all',
       speak_run(sources: [off_src], with_tts: false, lines: %w[x]) == [[], nil, true]
 check 'desktop speak_message really speaks', speak_run(sources: [tts_src], lines: %w[a b])[0] == ["a\nb"]
-
-# -- --bc2cpp ------------------------------------------------------------------------
-
-if ARGV.include?('--bc2cpp')
-  mrbc = ENV.fetch('MRBC') { abort 'MRBC=path/to/mrbc is required for --bc2cpp' }
-  require File.join(ROOT, '3rd/nfcxx/bc2cpp/tools/bc2cpp/nomethod_reviewed_probe')
-  out, err, status = NomethodReviewedProbe.run('mruby-rpg2k-compiled', ROOT, mrbc)
-  check 'bc2cpp (wio closed world, mruby-rpg2k-compiled) runs', status.success?, err[-500..]
-  check 'bc2cpp output never names Tts', !out.match?(/Tts|tts_(available|speak|stop)/), out.lines.grep(/Tts|tts_/).first(3).join
-  puts "bc2cpp_send(M sites: #{out.scan('bc2cpp_send(M').size}"
-end
 
 puts($failures.zero? ? 'tts limited check: all checks passed' : "tts limited check: #{$failures} FAILED")
 exit($failures.zero? ? 0 : 1)

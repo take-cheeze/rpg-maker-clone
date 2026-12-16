@@ -12,7 +12,7 @@
 #   already falls back to without a clock. That file is not in wio's rbfiles
 #   today; it is rewritten anyway, so it is clock-free if it comes back.
 #   The pattern matches the method body only: a method name mentioned under
-#   scripts/ counts as a dynamic call to bc2cpp_static_dispatch_check.rb.
+#   scripts/ counts as a dynamic call to the closed-world lint.
 #
 # It then refuses any output that still names Time. WIO_WORLD_STRIP's opt-in
 # clock pass (world_strip.rb) runs it after the inline pass, which inlines

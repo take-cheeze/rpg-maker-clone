@@ -1,7 +1,7 @@
 #!/usr/bin/env ruby
 # encoding: UTF-8
-# build_config.rb leaves mruby-kernel-ext and mruby-random out of the wio
-# cross build (docs/adr/0202), and swaps mruby-math for
+# The wio build leaves mruby-kernel-ext and mruby-random out
+# of the cross build (docs/adr/0202), and swaps mruby-math for
 # app/wio/mruby-math-wio, which defines only the Math members listed in
 # MATH_PROVIDED below. All three trims exist only for a
 # game's *own* Ruby (the RGSS script host), and wio ships mruby-rpg2k alone,
@@ -28,8 +28,8 @@
 # wio's mrbgem.rake filters keep, so it errs toward failing.
 #
 # A hit means one of: drop the call (this engine deliberately avoids rand --
-# see build_config.rb's own mruby-random comment), or take the gem back for
-# wio in build_config.rb and re-measure (for Math: add the member to
+# see docs/adr/0202), or take the gem back for
+# wio and re-measure (for Math: add the member to
 # app/wio/mruby-math-wio/src/math.c and MATH_PROVIDED).
 
 require 'ripper'

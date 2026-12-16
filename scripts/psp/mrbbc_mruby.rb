@@ -103,7 +103,7 @@ cxx = ENV.fetch('PSP_CXX', 'psp-g++')
 ar = ENV.fetch('PSP_AR', 'psp-ar')
 pspsdk = run!('psp-config', '--pspsdk-path').strip
 # -G0: pspsdk's libraries use no gp-relative small data (app/psp/CMakeLists.txt). STBI_NO_STDIO: mruby-rgss decodes from
-# memory only (build_config.rb's psp block).
+# memory only.
 flags = %W[-G0 -Os -DPSP_BUILD -DSTBI_NO_STDIO -DMRBBC_VALUE=4 -DMRBBC_GC_CONSERVATIVE=1 -DMRBBC_COMPAT_INT32=1 -DRPGMAKER_MRBBC=1
            -DLCF_ROM_SCHEMA=1 -DRPG2K_SEALED_HOST=1 -DMRUBY_RELEASE_MAJOR=4 -DMRUBY_RELEASE_MINOR=0
            -I#{pspsdk}/include]

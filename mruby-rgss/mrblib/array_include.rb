@@ -1,8 +1,8 @@
 # Array#include? without mruby's own Enumerable#include? block allocation.
 #
 # mruby's Array class has no native #include? of its own -- there is no
-# MRB_SYM(include?) entry in 3rd/mruby/src/array.c or mruby-array-ext -- so it
-# falls through to Enumerable#include? (3rd/mruby/mrblib/enum.rb):
+# MRB_SYM(include?) entry in mruby's src/array.c or mruby-array-ext -- so it
+# falls through to Enumerable#include? (mruby's mrblib/enum.rb):
 #
 #     def include?(obj)
 #       self.each {|*val|

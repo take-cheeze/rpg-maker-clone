@@ -35,8 +35,6 @@
 //                   HardFault_Handler"
 //   framehash=1     an "FH <frame> <hash>" line per frame (FRAMEHASH below):
 //                   renode_game.bash --framehash FILE saves them
-// The constants are the ones scripts/bc2cpp/trace_host.cxx sets, so a run
-// here and a host run of the same config play the same frames.
 //
 // Each phase writes "P <phase> f=<frame> sbrk=<bytes> inuse=<bytes> ...":
 // sbrk is the heap's extent (its high-water mark, newlib never trims below
@@ -416,7 +414,7 @@ mrb_sym input_key(const char* k, size_t n) {
   return 0;
 }
 
-// The BC2CPP_HOST_KEYS taps of trace_host.cxx, from the config's keys=.
+// The key taps of the config's keys=.
 void tap_keys() {
   // It runs every frame: no lookup at all without keys, and by symbol, not by
   // name, with them.

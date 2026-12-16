@@ -1078,8 +1078,8 @@ assert 'MV::Effekseer.smoke_test renders real, visible pixels from a downloaded 
   # instances and reliably produce both draw calls and lit pixels, so it is
   # a better fixture for a test whose job is proving the pipeline renders.
   #
-  # Relative to this test binary's own working directory (3rd/mruby, where
-  # the mruby_test ctest target runs rake from -- see CMakeLists.txt's
+  # Relative to this test binary's own working directory (where the
+  # mruby_test ctest target runs rake from -- see CMakeLists.txt's
   # WORKING_DIRECTORY on that target).
   path = "../../data/labyria/Labyria/effects/Flash.efkefc"
   skip "no such fixture (data/labyria not downloaded)" unless File.exist?(path)

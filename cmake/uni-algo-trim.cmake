@@ -29,10 +29,9 @@
 # The defines have to reach two different build systems, because the library and
 # its callers are compiled separately: this list applies to the CMake `uni-algo`
 # target (PUBLIC, so it covers both `src/data.cpp` -- where the tables live --
-# and every CMake target that links it), while build_config.rb applies the same
-# list to the mruby cross-builds' own C++ flags so the gem sources that include
-# uni-algo's headers agree with the library they link. Keep the two lists in
-# sync.
+# and every CMake target that links it), while the cross-builds apply the same
+# list to their own C++ flags so the gem sources that include uni-algo's headers
+# agree with the library they link. Keep the two lists in sync.
 set(RPG2K_UNI_ALGO_TRIM_DEFINES
     UNI_ALGO_DISABLE_CASE # case mapping + collation, ~300 KB
     UNI_ALGO_DISABLE_PROP # code-point properties, ~35 KB
