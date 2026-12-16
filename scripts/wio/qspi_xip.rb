@@ -62,7 +62,9 @@ module QspiXip
 
   def write_fragments(build)
     rules = patterns(File.join(HERE, 'qspi_xip_placement.txt'))
-    rules += patterns(File.join(HERE, 'qspi_xip_hot.txt')).map { |_, g| ['internal', g] }
+    # WIO_QSPI_HOT=0: no profile-chosen pins, the build scripts/wio/qspi_xip_hot.rb picks them from.
+    hot = ENV['WIO_QSPI_HOT'] != '0'
+    rules += patterns(File.join(HERE, 'qspi_xip_hot.txt')).map { |_, g| ['internal', g] } if hot
     rules += constructor_rows(ENV['WIO_MRUBY_BUILD_DIR']) if ENV['WIO_MRUBY_BUILD_DIR']
     # mrbbc functions and outlined sequences are numbered per build.
     mrbbc_hot = File.join(ENV.fetch('WIO_MRUBY_BUILD_DIR', ''), 'qspi_xip_hot_mrbbc.txt')
