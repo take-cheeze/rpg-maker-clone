@@ -72,6 +72,10 @@
 
 extern "C" unsigned rgss_wio_mrb_state_size(void);
 extern "C" char __end__;
+#ifdef MRBBC_CSLOT_PROFILE  // mrbrt.c's constant slot read counts
+extern "C" unsigned mrbbc_cslot_hit_count(int);
+extern "C" int mrbbc_cslot_count(void);
+#endif
 extern "C" char __StackTop;
 extern "C" void* _sbrk(ptrdiff_t);
 // HEAPWALK (wio_heapwalk.cxx), linked by env:wio_renode_game_heapwalk only.
@@ -600,6 +604,11 @@ void loop(void) {
     halt();
   if (g_frame >= g_frames) {
     probe("end");
+#ifdef MRBBC_CSLOT_PROFILE
+    for (int i = 0; i < mrbbc_cslot_count(); ++i)
+      if (const unsigned n = mrbbc_cslot_hit_count(i))
+        wio_diag_printf("CSLOT %d %u\n", i, n);
+#endif
     mrb_full_gc(g_mrb);
     probe("end_gc");
     wio_image_cache_report();
