@@ -1,0 +1,1 @@
+- **Ren'Py**: `functools.partial`-style callable binding (`partial(func, *args)`) now works for the transform/warper factories the games pre-bind at init; bound arguments prepend at call time and keyword arguments merge.

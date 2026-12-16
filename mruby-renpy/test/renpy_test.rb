@@ -2311,6 +2311,21 @@ assert("Ren'Py frozenset() and the gettext identity _() value") do
   assert_equal "z", z
 end
 
+assert("Ren'Py partial() binds leading callable arguments") do
+  st = {}
+  Renpy::Python.run([[0, "def base(a, b, c):"],
+                     [4, "return a + b + c"],
+                     [0, "def run():"],
+                     [4, "p = partial(base, 2, 3)"],
+                     [4, "q = partial(base, 1, 2, 3)"],
+                     [4, "a = p(10)"],
+                     [4, "b = q()"],
+                     [4, "return [a, b]"]], st)
+  ok, ret = Renpy::PyLib.screen_call(st["run"], [], st, "run")
+  assert_true ok
+  assert_equal [15, 6], ret
+end
+
 assert("Ren'Py achievement module: has reports no unlocks and sync is a no-op") do
   st = {}
   Renpy::Python.run([[0, "def ach():"],
