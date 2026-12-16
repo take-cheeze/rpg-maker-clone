@@ -21,7 +21,9 @@
 #include <mruby/class.h>
 #include <mruby/gc.h>
 #include <mruby/presym.h>
+#ifndef NFCX_MRUBY_COMPAT_H
 #include <mruby/rom_graph.h>
+#endif
 #include <mruby/string.h>
 #include <mruby/variable.h>
 
@@ -141,6 +143,7 @@ extern "C" __attribute__((noinline, used)) void heapwalk_flush(
 
 namespace {
 
+#ifndef NFCX_MRUBY_COMPAT_H  // mrbbc has no VM objects or classes to name
 struct ConstOf {
   mrb_value c;
   mrb_sym sym;
@@ -218,6 +221,8 @@ int class_names(mrb_state* mrb, RBasic* o, void* ud) {
   out += 10 + n;
   return MRB_EACH_OBJ_OK;
 }
+
+#endif
 
 // The header and the live blocks' records of snapshot `slot`; answers where
 // the records end. QSPI_XIP: malloc takes peak snapshots through this, so it
@@ -337,6 +342,7 @@ void wio_heapwalk_probe(const char* phase, long frame) {
   char* out = records;
   // mrb_class_name's strings are left in the GC arena: kept there, those of a
   // boot snapshot would stay live for the whole run.
+#ifndef NFCX_MRUBY_COMPAT_H
   if (g_mrb) {
     const int ai = mrb_gc_arena_save(g_mrb);
     mrb_objspace_each_objects(g_mrb, class_names, &out);
@@ -344,6 +350,7 @@ void wio_heapwalk_probe(const char* phase, long frame) {
     mrb_rom_graph_each(g_mrb, class_names, &out);
     mrb_gc_arena_restore(g_mrb, ai);
   }
+#endif
   snapshot_flush(records, out);
   g_busy = false;
 }

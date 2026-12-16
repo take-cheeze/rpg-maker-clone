@@ -14,6 +14,9 @@
 #     --config 'k=v;..'  the run (see app/wio/src/wio_renode_game_main.cxx)
 #     --expect REGEX     a line the log must have (repeatable)
 #     --seconds N        virtual-time budget (default 120); the run stops early once the firmware is done
+#     --step N           virtual seconds between the run's checks (default 5; the --stop-on and WALL lines' grain)
+#     --stop-on REGEX    also stop once the firmware's log matches REGEX (the run then does not finish: the
+#                        "did not finish" check is skipped, only the --expect lines count)
 #     --font FILE        gothic.bin for kanji (the wio libmruby build's)
 #     --log FILE         keep the log there
 #     --trace FILE       also write Renode's PC trace of half a virtual second
@@ -28,6 +31,8 @@
 #                        (scripts/wio/sd_bitmaps.rb) for the QSPI image cache
 #     --card FILE        with --sd: the card image is FILE, made there when it does not exist, and the run writes
 #                        to it (the game's saves), so the next run with it sees them
+#     --fast-flash       the QSPI flash erases and programs in no virtual time (the game_rom.repl QSPI entry with zero erase and program times): a cold
+#                        boot's image cache copy and each map's first load stop costing seconds; for memory, not timing
 #     --qspi-out FILE    save the 4 MB QSPI flash when the run is over
 #     --qspi-in FILE     start from a saved flash (the same ELF; the --config may differ):
 #                        a reboot, with the image cache as the last run left it
@@ -46,7 +51,7 @@ usage() {
 elf="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 game="$2"
 shift 2
-board=real config='frames=600' seconds=120 font='' log='' trace='' trace_at=25 heapwalk='' sd='' card='' qspi_out='' qspi_in='' rom_graph='' framehash=''
+board=real config='frames=600' seconds=120 step=5 stop_on='' font='' log='' trace='' trace_at=25 heapwalk='' sd='' card='' qspi_out='' qspi_in='' rom_graph='' framehash='' fast_flash=''
 expects=()
 while [[ $# -gt 0 ]]; do
   case $1 in
@@ -54,6 +59,9 @@ while [[ $# -gt 0 ]]; do
     --config) config=$2 ;;
     --expect) expects+=("$2") ;;
     --seconds) seconds=$2 ;;
+    --step) step=$2 ;;
+    --fast-flash) fast_flash=1; shift; continue ;;
+    --stop-on) stop_on=$2 ;;
     --font) font=$2 ;;
     --log) log=$2 ;;
     --trace) trace=$2 ;;
@@ -108,11 +116,16 @@ fi
 ruby "$repo_root/scripts/wio/game_rom.rb" "$work/game.rom" "$rom_game" --config "$config" "${adds[@]}" \
   --limit $((rom_end - rom_base)) >&2
 result=$(addr '(anonymous namespace)::g_result')
-step=5
 {
   echo 'mach create "wio"'
   echo "machine LoadPlatformDescription @$repl"
-  echo "machine LoadPlatformDescription @$repo_root/app/wio/renode/game_rom.repl"
+  if [[ -n "$fast_flash" ]]; then
+    # The QSPI entry is game_rom.repl's last: its constructor's times follow it.
+    { cat "$repo_root/app/wio/renode/game_rom.repl"; printf '    sectorEraseMicros: 0\n    pageProgramMicros: 0\n'; } > "$work/game_rom.repl"
+    echo "machine LoadPlatformDescription @$work/game_rom.repl"
+  else
+    echo "machine LoadPlatformDescription @$repo_root/app/wio/renode/game_rom.repl"
+  fi
   [[ -n "$heapwalk" ]] && echo "machine LoadPlatformDescription @$repo_root/app/wio/renode/heapwalk.repl"
   [[ -n "$rom_graph" ]] && echo "machine LoadPlatformDescription @$repo_root/app/wio/renode/rom_graph.repl"
   [[ -n "$framehash" ]] && echo "machine LoadPlatformDescription @$repo_root/app/wio/renode/framehash.repl"
@@ -153,18 +166,33 @@ step=5
 # The budget in steps, left as soon as the firmware leaves kRunning (0 before setup()): it halts then, and the rest of
 # the budget would cost wall time for nothing.
 cat > "$work/run.py" << EOF
+import re, time
+import System
+stop_on = re.compile(r'''$stop_on''') if r'''$stop_on''' else None
+bus = monitor.Machine.SystemBus
+def log_text():
+    n = bus.ReadDoubleWord(0x06000000)
+    if n == 0 or n > 0xFFF0:
+        return ''
+    return System.Text.Encoding.UTF8.GetString(bus.ReadBytes(0x06000010, n))
 for t in range(0, $seconds, $step):
     if "$trace" and t == $trace_at:
         monitor.Parse('cpu0 CreateExecutionTracing "trace" @$trace PC')
         monitor.Parse('emulation RunFor "00:00:00.5"')
         monitor.Parse('cpu0 DisableExecutionTracing')
-    monitor.Parse('emulation RunFor "00:00:0$step"')
+    monitor.Parse('emulation RunFor "00:00:%02d"' % $step)
+    monitor.Parse('echo "WALL %.2f"' % time.time())
+    monitor.Parse('echo "INSTR"')
+    monitor.Parse('cpu0 ExecutedInstructions')
     monitor.Parse('echo "RESULT"')
     monitor.Parse('sysbus ReadDoubleWord $result')
     monitor.Parse('echo "LOGLEN"')
     monitor.Parse('sysbus ReadDoubleWord 0x06000000')
     monitor.Parse('cpu0 PC')
-    if monitor.Machine.SystemBus.ReadDoubleWord($result) not in (0, 0x6A6E0001):
+    if bus.ReadDoubleWord($result) not in (0, 0x6A6E0001):
+        break
+    if stop_on and stop_on.search(log_text()):
+        monitor.Parse('echo "STOPON"')
         break
 EOF
 
@@ -178,8 +206,10 @@ done
 # An open stdin with no input: a closed one (/dev/null) trips Renode's ConsoleIOSource SemaphoreFullException on long
 # runs, which aborts it before the end-of-run dumps.
 mkfifo "$work/stdin"
-sleep 100000 > "$work/stdin" &
+sleep 100000 > "$work/stdin" 2>/dev/null &
 holder=$!
+# The holder stays out of a caller's pipe (2>/dev/null) and of the machine if this script is killed.
+trap 's=$?; kill "$holder" 2>/dev/null || true; rm -rf "$work"; exit $s' EXIT
 "$renode" --disable-gui --console --plain "${includes[@]}" \
   -e "include @$work/run.resc" -e "quit" < "$work/stdin" > "$work/renode.out" 2>&1 || true
 kill "$holder" 2>/dev/null || true
@@ -201,7 +231,7 @@ cat "$work/log.txt"
 [[ -n "$log" ]] && cp "$work/log.txt" "$log"
 
 ok=1
-grep -qi 'RESULT 0x6a6e00d0' "$work/log.txt" || { echo "renode_game: the run did not finish" >&2; ok=0; }
+[[ -n $stop_on ]] || grep -qi 'RESULT 0x6a6e00d0' "$work/log.txt" || { echo "renode_game: the run did not finish" >&2; ok=0; }
 for e in "${expects[@]}"; do
   grep -Eq "$e" "$work/log.txt" || { echo "renode_game: no line matches /$e/" >&2; ok=0; }
 done

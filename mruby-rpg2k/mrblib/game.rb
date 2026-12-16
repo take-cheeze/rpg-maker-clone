@@ -6716,6 +6716,15 @@ module Game
       @parameter_b = b
       @parameter_c = c
     end
+
+    # SHARED_MOVE (as LCF.bare_move): one command per id stands for every parameterless one of a decoded route; there
+    # are no writers, so sharing changes nothing a reader sees. Ids past the format's are not shared.
+    def self.bare(id)
+      return new(id, LCF.empty_str, 0, 0, 0) unless id.is_a?(Integer) && id >= 0 && id < LCF::BARE_MOVE_IDS
+
+      moves = (@bare ||= [])
+      moves[id] ||= new(id, LCF.empty_str, 0, 0, 0)
+    end
   end
 
   # Runtime execution of a decoded LCF move route (an array of LCF::MoveCommand,
