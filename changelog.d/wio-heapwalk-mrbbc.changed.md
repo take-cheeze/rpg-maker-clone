@@ -1,0 +1,1 @@
+- **Wio heap analysis under mrbbc.** `env:wio_renode_game_heapwalk[_big]` builds again (its class-name walk is VM-only), `MRBBC_EXTRA_FLAGS=-DMRBBC_MALLOC_OBJECTS` gives every object its own block, and `scripts/wio/heapwalk_sites.rb` lists a snapshot's live bytes by allocating Ruby method. The Renode run's census line now carries the collector's live objects by type.

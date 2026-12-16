@@ -349,6 +349,22 @@ void probe(const char* phase) {
         wio_diag_printf(" %d:%u", t, static_cast<unsigned>(c.tt[t]));
   }
 #endif
+#ifdef NFCX_MRUBY_COMPAT_H
+  // The collector's live objects by mruby type (mrbbc_gc_type_counts): what the
+  // heap's pooled chunks hold.
+  {
+    size_t live[13], allocs[13];
+    mrbbc_gc_type_counts(live, allocs);
+    wio_diag_printf(
+        " gcl=int:%u str:%u ary:%u hash:%u obj:%u cls:%u proc:%u data:%u "
+        "flt:%u",
+        static_cast<unsigned>(live[3]), static_cast<unsigned>(live[4]),
+        static_cast<unsigned>(live[5]), static_cast<unsigned>(live[6]),
+        static_cast<unsigned>(live[7]), static_cast<unsigned>(live[8]),
+        static_cast<unsigned>(live[10]), static_cast<unsigned>(live[11]),
+        static_cast<unsigned>(live[12]));
+  }
+#endif
   wio_diag_write("\n", 1);
   report_refusals();
   if (wio_heapwalk_probe)
