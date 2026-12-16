@@ -1,0 +1,1 @@
+- **Ren'Py**: the `MouseDisplayable()` custom-cursor displayable is accepted as an empty render in the headless backend (the cursor image/hotspot isn't drawn), so screens that reference it no longer log an unsupported call.

@@ -73,7 +73,7 @@ module Renpy
                os.path.splitext os.path.exists os.path.isfile os.path.isdir os.path.normpath os.getenv
                Composite Transform renpy.seen_label
                time.time time.monotonic renpy.Render renpy.render renpy.version renpy.list_files renpy.redraw renpy.timeout
-               renpy.restart_interaction renpy.register_statement renpy.IgnoreEvent ui.adjustment Solid Null achievement.has achievement.sync].freeze
+               renpy.restart_interaction renpy.register_statement renpy.IgnoreEvent ui.adjustment Solid MouseDisplayable Null achievement.has achievement.sync].freeze
 
     # Version tuple games gate features on; the headless SDK bed is the 8.3 series.
     RENPY_VERSION = [8, 3, 7].freeze
@@ -201,6 +201,10 @@ module Renpy
         Time.now.to_f
       when "ui" then adjustment(kw)
       when "Solid" then solid(args, kw)
+      when "MouseDisplayable"
+        # Custom cursor overlay; headless has no pointer render, so no child.
+        Expr.want_args(name, args, 1, 3)
+        PyNative.new(:render, { w: 0, h: 0, blits: [], fill: nil, image: nil })
       when "Null"
         # Empty displayable placeholder; headless render is a zero-size child.
         Expr.want_args(name, args, 0, 2)
