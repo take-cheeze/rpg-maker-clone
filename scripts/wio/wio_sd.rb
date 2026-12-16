@@ -22,6 +22,7 @@ FFCONF = {
   '_USE_CHMOD' => '0',
   '_USE_FORWARD' => '0',
   '_USE_LFN' => '2', # the name buffer on the stack, only during a lookup
+  '_MAX_LFN' => '127', # names of RPG2k games are short; the buffer is 2 bytes a unit, on the stack of the deepest call
   '_LFN_UNICODE' => '1',
   '_FS_RPATH' => '0',
   '_VOLUMES' => '1',

@@ -152,7 +152,7 @@ bool exists(const WCHAR* path) {
 // SAVE_FILE: a power cut between the two renames of commit() leaves no <rel>
 // but a <rel>.bak, and then <rel>.tmp is whole (it was closed before the first
 // rename): put the newest whole one back.
-void recover(const char* rel) {
+__attribute__((noinline)) void recover(const char* rel) {
   WCHAR target[64], tmp[64], bak[64];
   if (!save_path(rel, "", target, 64) || !save_path(rel, ".tmp", tmp, 64) ||
       !save_path(rel, ".bak", bak, 64) || !exists(bak))
@@ -246,7 +246,7 @@ WioSdState wio_sd_state() {
 int wio_sd_open(const char* rel) {
   if (wio_sd_state() != WIO_SD_GAME)
     return -ENOENT;
-  WCHAR path[256];
+  WCHAR path[128];  // on the stack of the deepest call (the Bitmap loader's)
   if (!card_path(rel, path, sizeof(path) / sizeof(path[0])))
     return -ENOENT;
   const int h = free_handle(rel);
