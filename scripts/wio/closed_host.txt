@@ -1,0 +1,13 @@
+# The constants app/wio/src/wio_game.cxx sets on Object after the program has loaded and before RPG2k#initialize runs, always (mrbbc_lower
+# --closed-host, see scripts/wio/mrbbc_mruby.bash): read once at the start of RPG2k#initialize, then one global each. A read while the
+# program loads, and the ones set only by an option (LCF_EAGER_DATABASE, RPG2K_EAGER_COMMON_EVENTS, RPG2K_RELEASE_MAP_VIEW), stay lookups.
+GAME_DIR
+NO_RENDER_WAIT
+RPG2K_BATTLE_PLAY
+RPG2K_BATTLE_TROOP
+RPG2K_CONTINUE
+RPG2K_NEW_GAME
+RPG2K_PREVIEW_MAP
+RPG2K_VIEW_TEST
+RTP_DIR
+TEST_PLAY
