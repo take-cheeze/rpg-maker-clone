@@ -4,7 +4,16 @@
 # device_run.rb). Stdlib only: the port is put in raw 8N1 with stty, then read and written as a file.
 # Any read that waits longer than its timeout returns nil, so a silent board never hangs a script.
 class WioSerial
-  def initialize(path = '/dev/ttyACM0', baud: 115_200)
+  # WIO_PORT, else the Wio Terminal's own /dev/serial/by-id entry (another board's CDC port can take ttyACM0 and
+  # move the Wio to ttyACM1), else /dev/ttyACM0.
+  def self.port
+    return ENV['WIO_PORT'] if ENV['WIO_PORT']
+
+    found = Dir['/dev/serial/by-id/usb-Seeed_Seeed_Wio_Terminal*'].first
+    found ? File.realpath(found) : '/dev/ttyACM0'
+  end
+
+  def initialize(path = WioSerial.port, baud: 115_200)
     raise "stty could not set #{path}" unless system('stty', '-F', path, baud.to_s, 'raw', '-echo')
 
     @io = File.open(path, 'r+b')

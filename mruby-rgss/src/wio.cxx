@@ -31,6 +31,15 @@ constexpr uint32_t kRefreshMs = 33;
 
 WioFlushHook g_hook = nullptr;
 
+#ifdef WIO_FRAME_STATS
+// WIO_FRAME_STATS (wio_game_main.cxx): microseconds in the panel push and in
+// the frame pacing's wait, and the pushes' count.
+}  // namespace
+extern "C" uint32_t wio_stat_panel_us, wio_stat_idle_us, wio_stat_pushes;
+uint32_t wio_stat_panel_us, wio_stat_idle_us, wio_stat_pushes;
+namespace {
+#endif
+
 uint32_t tick_cb(void) {
   return static_cast<uint32_t>(millis());
 }
@@ -49,9 +58,15 @@ void delay_cb(uint32_t ms) {
     delay(ms);
     return;
   }
+#ifdef WIO_FRAME_STATS
+  const uint32_t t0 = micros();
+#endif
   const uint32_t start = millis();
   while (millis() - start < ms)
     __WFI();
+#ifdef WIO_FRAME_STATS
+  wio_stat_idle_us += micros() - t0;
+#endif
 }
 
 // PANEL_BYTE_ORDER: the panel reads a pixel high byte first, and on the SAMD51
@@ -65,6 +80,9 @@ void push(int32_t x, int32_t y, int32_t w, int32_t h, const uint16_t* px) {
     g_hook(x, y, w, h, px);
     return;
   }
+#ifdef WIO_FRAME_STATS
+  const uint32_t t0 = micros();
+#endif
   uint16_t* const p = const_cast<uint16_t*>(px);
   for (int32_t i = 0, n = w * h; i < n; ++i)
     p[i] = __builtin_bswap16(p[i]);
@@ -73,9 +91,16 @@ void push(int32_t x, int32_t y, int32_t w, int32_t h, const uint16_t* px) {
   g_tft.pushColors(const_cast<uint16_t*>(px), static_cast<uint32_t>(w) * h,
                    true);
   g_tft.endWrite();
+#ifdef WIO_FRAME_STATS
+  wio_stat_panel_us += micros() - t0;
+  ++wio_stat_pushes;
+#endif
 }
 
 RgssOwnDisplay* g_disp = nullptr;
+
+// Keys held on top of the pins (the unattended-run scenario's taps).
+uint64_t (*g_extra_keys)(void) = nullptr;
 
 RgssOwnDisplay* create_display(int32_t hor_res, int32_t ver_res) {
   RgssOwnConfig c{};
@@ -157,8 +182,12 @@ void wio_input_init(void) {
     pinMode(p.pin, INPUT_PULLUP);
 }
 
+void wio_input_set_extra(uint64_t (*keys)(void)) {
+  g_extra_keys = keys;
+}
+
 uint64_t wio_input_scan(void) {
-  uint64_t mask = 0;
+  uint64_t mask = g_extra_keys ? g_extra_keys() : 0;
   for (const PinMap& p : kPins) {
     if (digitalRead(p.pin) == LOW)  // active low
       mask |= (1ull << p.key);

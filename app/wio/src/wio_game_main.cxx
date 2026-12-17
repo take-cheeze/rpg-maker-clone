@@ -202,7 +202,21 @@ void setup(void) {
   g_fps_start = millis();
 }
 
+#ifdef WIO_FRAME_STATS
+extern "C" uint32_t wio_stat_panel_us, wio_stat_idle_us, wio_stat_pushes,
+    wio_stat_audio_us, wio_stat_sd_us, wio_stat_sd_opens, wio_stat_sd_miss;
+namespace {
+uint32_t g_win_start, g_win_max, g_win_max_frame, g_win_panel, g_win_idle,
+    g_win_push, g_win_audio, g_win_sd_us, g_win_sd_opens, g_win_sd_miss;
+}  // namespace
+#endif
+
 void loop(void) {
+#ifdef WIO_FRAME_STATS
+  const uint32_t frame_t0 = micros();
+  const uint32_t panel0 = wio_stat_panel_us, idle0 = wio_stat_idle_us,
+                 audio0 = wio_stat_audio_us, sd0 = wio_stat_sd_us;
+#endif
   if (!wio_game_frame(g_mrb)) {
     if (wio_game_exited(g_mrb)) {
       g_mrb->exc = nullptr;
@@ -225,4 +239,45 @@ void loop(void) {
                  static_cast<unsigned long>(6000000 / (ms ? ms : 1) % 10));
   }
   wio_profile_drain();
+#ifdef WIO_FRAME_STATS
+  const uint32_t us = micros() - frame_t0;
+  if (us > g_win_max) {
+    g_win_max = us;
+    g_win_max_frame = g_frames;
+  }
+  if (us > 100000)
+    wio_logf(
+        "[Wio] SLOW frame %ld: %lu ms (panel %lu, idle %lu, audio %lu, "
+        "sd %lu)\n",
+        g_frames, static_cast<unsigned long>(us / 1000),
+        static_cast<unsigned long>((wio_stat_panel_us - panel0) / 1000),
+        static_cast<unsigned long>((wio_stat_idle_us - idle0) / 1000),
+        static_cast<unsigned long>((wio_stat_audio_us - audio0) / 1000),
+        static_cast<unsigned long>((wio_stat_sd_us - sd0) / 1000));
+  if (g_frames % 60 == 0) {
+    const uint32_t now = millis();
+    wio_logf(
+        "[Wio] 60f %lu ms: panel %lu idle %lu audio %lu ms, %lu pushes, "
+        "sd %lu ms (%lu opens, %lu missed), slowest %lu ms (frame %lu)\n",
+        static_cast<unsigned long>(now - g_win_start),
+        static_cast<unsigned long>((wio_stat_panel_us - g_win_panel) / 1000),
+        static_cast<unsigned long>((wio_stat_idle_us - g_win_idle) / 1000),
+        static_cast<unsigned long>((wio_stat_audio_us - g_win_audio) / 1000),
+        static_cast<unsigned long>(wio_stat_pushes - g_win_push),
+        static_cast<unsigned long>((wio_stat_sd_us - g_win_sd_us) / 1000),
+        static_cast<unsigned long>(wio_stat_sd_opens - g_win_sd_opens),
+        static_cast<unsigned long>(wio_stat_sd_miss - g_win_sd_miss),
+        static_cast<unsigned long>(g_win_max / 1000),
+        static_cast<unsigned long>(g_win_max_frame));
+    g_win_start = now;
+    g_win_panel = wio_stat_panel_us;
+    g_win_idle = wio_stat_idle_us;
+    g_win_audio = wio_stat_audio_us;
+    g_win_push = wio_stat_pushes;
+    g_win_sd_us = wio_stat_sd_us;
+    g_win_sd_opens = wio_stat_sd_opens;
+    g_win_sd_miss = wio_stat_sd_miss;
+    g_win_max = 0;
+  }
+#endif
 }

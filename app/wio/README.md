@@ -133,7 +133,10 @@ the LCD, to check the buttons.
    `shot N` writes the panel to `/rpg2k/shot_N.bmp` at frame N (16-bit BMP). The card loader's `GET <path>`
    sends the file back over USB (`scripts/wio/sd_get.rb`).
    For an unattended run, put `/rpg2k/wio_scenario.txt` on the card: `mute` (silence the buzzer), `map ID X Y`
-   or `battle TROOP` (start there, no title), `frames N` (stop after N frames with `[Wio] SCENARIO DONE`), `shot N`.
+   or `battle TROOP` (start there, no title), `frames N` (stop after N frames with `[Wio] SCENARIO DONE`), `shot N`,
+   `tap FRAME KEY [EVERY]` (hold UP, DOWN, LEFT, RIGHT, A, B or C for 3 frames from FRAME, again every EVERY frames).
+   `WIO_BUILD_FLAGS=-DWIO_FRAME_STATS` logs `[Wio] 60f` lines: the
+   time in the panel push, the frame-pacing wait, audio calls and card opens per 60 frames, and the slowest frame.
    The file is deleted when the run is done, so the next boot is a normal one.
 4. **First boot.** The LCD lists the boot steps and where the game comes from (`Game: SD card /rpg2k`). The first
    boot copies the database and maps to the QSPI flash as they are read (`[Wio] file cache:` lines; Nepheshel's
