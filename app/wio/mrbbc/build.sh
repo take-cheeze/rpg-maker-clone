@@ -9,7 +9,7 @@
 #   app/wio/mrbbc/build.sh [--arduino] [--elf] PROGRAM.rb OUTDIR
 #
 # OUTDIR gets NAME.c (the program as C), NAME.o (its object: the entry is `void mrb_irep_0(MV *ret)`, run by mrbbc_run),
-# mrbrt.o (the runtime) and libonigmo.a: the files an Arduino sketch or a PlatformIO project links (with -lm). With --elf
+# mrbrt.o (the runtime) and, for a program that uses Regexp, libonigmo.a: the files an Arduino sketch or a PlatformIO project links (with -lm). With --elf
 # it also links NAME.elf, a test image for qemu-system-arm -M mps2-an386 with semihosting (startup.c and wio.ld hold it
 # to the Wio's flash and SRAM; app/wio/mrbbc/qemu.sh runs it), and prints its size.
 # --arduino gives the program the Arduino API (mrbbc_arduino.c: pinMode, digitalWrite, ..., HIGH, LED_BUILTIN, Serial):
@@ -64,15 +64,6 @@ if [ ! -x "$lower" ] || [ -n "$(find "$src" -newer "$lower" -name '*.[ch]pp' | h
   c++ -std=c++17 -O2 -Wall -Wextra -Werror -I"$src" -o "$lower" "$src/mrb_rite.cpp" "$src/mrb_lower.cpp" \
     "$src/mrbbc_lower_main.cpp"
 fi
-# Onigmo for the Cortex-M4F (configure links its tests with newlib's nosys stubs), by default without its Unicode property
-# tables (onigmo.sh, MRBBC_ONIGMO_NO_UNICODE_PROPERTIES): with them the library alone is past the 512 KiB flash.
-# MRBBC_WIO_UNICODE_PROPERTIES=1 keeps them (for a part with more flash).
-onig_dir=$work/naraku-m4f
-onig_out=$(MRBBC_NARAKU_HOST=arm-none-eabi CFLAGS="-Os $CPU -ffunction-sections -fdata-sections" \
-  "$rt/naraku.sh" "$onig_dir")
-onig_inc=$(printf '%s\n' "$onig_out" | sed -n 1p)
-onig_lib=$(printf '%s\n' "$onig_out" | sed -n 2p)
-cp "$onig_lib" "$out/libonigmo.a"
 
 "$MRBC" -o "$out/$name.rite" "$rb" > /dev/null
 native=
@@ -90,6 +81,19 @@ $CC $CFLAGS -DMRBBC_VALUE="$VALUE" -I"$rt" -c -o "$out/$name.o" "$out/$name.c"
 # The firmware's size-only runtime defines (scripts/wio/mrbbc_mruby.bash): newlib's libm, and no per-site caches. Without
 # them the full runtime this build links is past the 512 KiB flash.
 RT_FLAGS="-DMRBBC_CRMATH=0 -DMRBBC_LOOKUP_CACHE=8 -DMRBBC_NO_SYM_CACHE=1 -DMRBBC_NO_GVAR_CACHE=1 -DMRBBC_NO_IVAR_CACHE=1"
+# Naraku for the Cortex-M4F, only for a program that uses Regexp (as scripts/wio/mrbbc_mruby.bash): the library alone is
+# past the 512 KiB flash.
+onig_lib=
+onig_inc=$rt
+if grep -qE '\(string "(Regexp|URI|grapheme_clusters)\\000"\)' "$out/$name.ir"; then
+  onig_out=$(MRBBC_NARAKU_HOST=arm-none-eabi CFLAGS="-Os $CPU -ffunction-sections -fdata-sections" \
+    "$rt/naraku.sh" "$work/naraku-m4f")
+  onig_inc=$(printf '%s\n' "$onig_out" | sed -n 1p)
+  onig_lib=$out/libonigmo.a
+  cp "$(printf '%s\n' "$onig_out" | sed -n 2p)" "$onig_lib"
+else
+  RT_FLAGS="$RT_FLAGS -DMRBBC_NO_REGEXP=1"
+fi
 # shellcheck disable=SC2086
 $CC $CFLAGS $RT_FLAGS -DMRBBC_VALUE="$VALUE" -I"$onig_inc" -c -o "$out/mrbrt.o" "$rt/mrbrt.c"
 objs=
@@ -111,5 +115,5 @@ fi
 $CC $CFLAGS -c -o "$out/startup.o" "$here/startup.c"
 # shellcheck disable=SC2086
 $CC $CPU --specs=rdimon.specs -nostartfiles -Wl,--wrap=_sbrk -T "$here/wio.ld" -Wl,--gc-sections -o "$out/$name.elf" "$out/startup.o" \
-  "$out/driver.o" "$out/$name.o" $objs "$out/mrbrt.o" "$out/libonigmo.a" -lm
+  "$out/driver.o" "$out/$name.o" $objs "$out/mrbrt.o" $onig_lib -lm
 arm-none-eabi-size "$out/$name.elf"
