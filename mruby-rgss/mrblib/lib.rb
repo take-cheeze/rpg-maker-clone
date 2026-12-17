@@ -679,7 +679,7 @@ module RGSS
     # even opened. (A name that resolves to nothing is not skipped and gets no
     # placeholder: RPG_RT puts up a modal "ファイル <name> は開けません" message
     # box and goes no further.)
-    RPG2K_EXTENSIONS = %w[bmp png xyz].freeze
+    RPG2K_EXTENSIONS = ['bmp'.freeze, 'png'.freeze, 'xyz'.freeze].freeze
 
     class << self
       # The candidate extension list the loaders below actually walk. Defaults
@@ -1208,8 +1208,8 @@ module RGSS
     # "" lets a name that already carries its folder (or an absolute path)
     # resolve as given. RPG2000 keeps music under Music/ and effects under
     # Sound/; the Audio/* folders cover RPG Maker XP-style layouts.
-    MUSIC_DIRS = ["", "Music", "Audio/BGM", "Audio/BGS", "Audio/ME"].freeze
-    SOUND_DIRS = ["", "Sound", "Audio/SE"].freeze
+    MUSIC_DIRS = [''.freeze, 'Music'.freeze, 'Audio/BGM'.freeze, 'Audio/BGS'.freeze, 'Audio/ME'.freeze].freeze
+    SOUND_DIRS = [''.freeze, 'Sound'.freeze, 'Audio/SE'.freeze].freeze
     # Tried in order after the name as-is; the data usually omits the extension.
     EXTS = ["", ".ogg", ".wav", ".mid", ".midi", ".mp3", ".flac"].freeze
     # Every spelling of those to actually try: each one, then its upper-case form. RPG Maker games were authored on

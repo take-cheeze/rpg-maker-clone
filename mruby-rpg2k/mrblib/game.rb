@@ -6411,7 +6411,7 @@ module Game
   # convention (2 = down, 4 = left, 6 = right, 8 = up).
   class Character
     # numpad direction -> [dx, dy] step in tiles.
-    DIR_DELTA = { 8 => [0, -1], 2 => [0, 1], 4 => [-1, 0], 6 => [1, 0] }.freeze
+    DIR_DELTA = { 8 => [0, -1].freeze, 2 => [0, 1].freeze, 4 => [-1, 0].freeze, 6 => [1, 0].freeze }.freeze
     # 90-degree clockwise / counter-clockwise rotations and the 180-degree flip.
     # Diagonal directions (as the [horizontal, vertical] pairs #move_diagonal /
     # MoveRoute's own DIAGONAL table use, e.g. [6, 8] for Up-Right) are keyed
@@ -6425,14 +6425,14 @@ module Game
     # cardinal @direction (see #last_move_direction's own citation for why
     # the two can diverge).
     TURN_RIGHT = { 8 => 6, 6 => 2, 2 => 4, 4 => 8,
-                   [6, 8] => [6, 2], [6, 2] => [4, 2],
-                   [4, 2] => [4, 8], [4, 8] => [6, 8] }.freeze
+                   [6, 8].freeze => [6, 2].freeze, [6, 2].freeze => [4, 2].freeze,
+                   [4, 2].freeze => [4, 8].freeze, [4, 8].freeze => [6, 8].freeze }.freeze
     TURN_LEFT  = { 8 => 4, 4 => 2, 2 => 6, 6 => 8,
-                   [6, 8] => [4, 8], [4, 8] => [4, 2],
-                   [4, 2] => [6, 2], [6, 2] => [6, 8] }.freeze
+                   [6, 8].freeze => [4, 8].freeze, [4, 8].freeze => [4, 2].freeze,
+                   [4, 2].freeze => [6, 2].freeze, [6, 2].freeze => [6, 8].freeze }.freeze
     TURN_180   = { 8 => 2, 2 => 8, 4 => 6, 6 => 4,
-                   [6, 8] => [4, 2], [4, 2] => [6, 8],
-                   [6, 2] => [4, 8], [4, 8] => [6, 2] }.freeze
+                   [6, 8].freeze => [4, 2].freeze, [4, 2].freeze => [6, 8].freeze,
+                   [6, 2].freeze => [4, 8].freeze, [4, 8].freeze => [6, 2].freeze }.freeze
     # The four cardinal directions, indexable for random selection.
     CARDINALS = [2, 4, 6, 8].freeze
 
@@ -6805,8 +6805,8 @@ module Game
     # move-command id -> numpad direction, for the four cardinal moves.
     MOVE_DIR = { MOVE_UP => 8, MOVE_RIGHT => 6, MOVE_DOWN => 2, MOVE_LEFT => 4 }.freeze
     # diagonal move-command id -> [horizontal dir, vertical dir].
-    DIAGONAL = { MOVE_UPRIGHT => [6, 8], MOVE_DOWNRIGHT => [6, 2],
-                 MOVE_DOWNLEFT => [4, 2], MOVE_UPLEFT => [4, 8] }.freeze
+    DIAGONAL = { MOVE_UPRIGHT => [6, 8].freeze, MOVE_DOWNRIGHT => [6, 2].freeze,
+                 MOVE_DOWNLEFT => [4, 2].freeze, MOVE_UPLEFT => [4, 8].freeze }.freeze
     # face-command id -> direction to face.
     FACE_DIR = { FACE_UP => 8, FACE_RIGHT => 6, FACE_DOWN => 2, FACE_LEFT => 4 }.freeze
 
@@ -8757,7 +8757,7 @@ module Game
 
     # Pan-operation direction (RPG2000: 0 up, 1 right, 2 down, 3 left) -> unit
     # camera delta. A positive x pans the view right, a positive y pans it down.
-    PAN_DELTA = { 0 => [0, -1], 1 => [1, 0], 2 => [0, 1], 3 => [-1, 0] }.freeze
+    PAN_DELTA = { 0 => [0, -1].freeze, 1 => [1, 0].freeze, 2 => [0, 1].freeze, 3 => [-1, 0].freeze }.freeze
 
     # Pan (scroll) the view `distance` tiles in `direction` at `speed`, adding
     # onto the current pan target — RPG2000's Pan Screen "pan" operation.
