@@ -2456,6 +2456,51 @@ assert("Ren'Py renpy.curry lazily binds in two partial stages") do
   assert_equal 5, ret
 end
 
+assert("Ren'Py unknown direct calls in captured transition arguments defer to placeholders") do
+  st = {}
+  # The KS residual shape with synthetic names: direct unknown calls inside a
+  # known MultipleTransition list must not abort argument evaluation. The
+  # outer call binds a :transition ref whose source keeps each deferred call
+  # as stable, repr-round-trippable text (headless transition.rb degrades it).
+  Renpy::Python.run([[0, "def mk_trans():"],
+                     [4, "return MultipleTransition([False, WipeMove(0.5), True, Wait(0), True])"]], st)
+  ok, tr = Renpy::PyLib.screen_call(st["mk_trans"], [], st, "mk_trans")
+  assert_true ok
+  assert_equal :transition, tr.kind
+  assert_equal "MultipleTransition([False, WipeMove(0.5), True, Wait(0), True])", tr.src
+  assert_true tr.src.include?("WipeMove(0.5)")
+  assert_true tr.src.include?("Wait(0)")
+
+  # A game-specific mask/displayable call as a positional ImageDissolve arg is
+  # the same image-manipulator/mask pattern and also binds instead of skipping.
+  Renpy::Python.run([[0, "def mk_img():"],
+                     [4, "return ImageDissolve(WipeMask('gui/trans/wipe.png'), 0.5, 0)"]], st)
+  ok2, img = Renpy::PyLib.screen_call(st["mk_img"], [], st, "mk_img")
+  assert_true ok2
+  assert_equal :transition, img.kind
+  assert_equal "ImageDissolve(WipeMask('gui/trans/wipe.png'), 0.5, 0)", img.src
+end
+
+assert("Ren'Py unknown direct calls stay strict outside transition argument capture") do
+  # CONTROL (no broad suppression): the same unknown direct call in ordinary
+  # evaluation with no outer transition/displayable capture (defer context
+  # off) still raises the unsupported-call error rather than becoming a
+  # placeholder. Mirrors the unresolved-partial raised-error assertion above.
+  raised = nil
+  begin
+    Renpy::Expr.evaluate(Renpy::Expr.new("WipeMove(0.5)").parse, {})
+  rescue Renpy::ExprError => e
+    raised = e
+  end
+  assert_true !raised.nil?
+  assert_true raised.is_a?(Renpy::UnsupportedCall)
+  assert_equal "call to WipeMove() not supported", raised.message
+
+  # The public expression boundary logs and skips it to nil (the pre-existing
+  # init/define skip), never returning a deferred transition value.
+  assert_nil Renpy::Expr.value("WipeMove(0.5)", {})
+end
+
 assert "Renpy::PyLib Action, BarValue and Displayable subclasses" do
   st = {}
   Renpy::Python.run([[0, "class Pick(Action):"], [4, "def __init__(self, v):"], [8, "self.v = v"],
