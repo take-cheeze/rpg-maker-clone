@@ -4,8 +4,9 @@
 // "frames N", "mute" (silence the buzzer), "shot N" (the panel at frame N as
 // /rpg2k/shot_N.bmp). No file is the normal boot. A map or battle line is the
 // game's preview options (WioGameOptions), as a Renode run's config gives
-// them; the map starts at its centre, X Y aside. The file is deleted when the
-// run is done.
+// them; the map starts at its centre, X Y aside. The file is deleted as soon as
+// it is read: a scenario that stops the game (out of memory) restarts the
+// board from the stop screen, and must not run again on that boot.
 
 #include "wio_scenario.h"
 
@@ -92,6 +93,8 @@ void wio_scenario_load(WioGameOptions& opt) {
       break;
   }
   wio_sd_close(h);
+  const int r = wio_sd_remove(kFile);
+  wio_logf(WIO_TAG " SCENARIO file %s\n", r == 0 ? "deleted" : "NOT deleted");
   text[len] = 0;
   for (char* line = text; *line;) {
     char* end = std::strchr(line, '\n');
@@ -134,7 +137,5 @@ bool wio_scenario_frame(long frames) {
   if (!g_scenario_frames || g_frames < g_scenario_frames)
     return false;
   wio_logf(WIO_TAG " SCENARIO DONE after %ld frames\n", g_frames);
-  const int r = wio_sd_remove(kFile);
-  wio_logf(WIO_TAG " SCENARIO file %s\n", r == 0 ? "deleted" : "NOT deleted");
   return true;
 }
