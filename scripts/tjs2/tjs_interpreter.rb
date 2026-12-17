@@ -7,12 +7,13 @@
 # builtins (no KAGParser/System/Storages).
 #
 # Supported seed: literals, variable read/define/assign, arithmetic/comparison/
-# logical operators, if/else, function declarations + expressions + calls +
+# logical operators, if/else, while and C-style for loops (break/continue with
+# correct return propagation), function declarations + expressions + calls +
 # return, Array/Object literals, member `.` and index `[]`.
 #
 # Parsed-but-not-executed by this seed (raise InterpreterError if reached):
-# while/for loops and break/continue, `new`/classes, postfix update targets in
-# some shapes, and any skipped/unknown/error node. Those are the next
+# `new`/classes/prototypes/property accessors, Dictionary `%[]` execution,
+# for...in/for...of, and any skipped/unknown/error node. Those are later
 # interpreter slices; the parser still models them. This is an interpreter
 # seed, NOT the KiriKiri2/KAG3 runtime.
 
@@ -29,6 +30,13 @@ module TjsInterpreter
       super('return')
     end
   end
+
+  # Loop-control signals raised by `break`/`continue` from `execute`. Only the
+  # nearest enclosing while/for loop rescues them. They are deliberately
+  # separate from ReturnSignal so a `return` inside a loop is NOT swallowed and
+  # keeps unwinding to the enclosing function boundary.
+  class BreakSignal < StandardError; end
+  class ContinueSignal < StandardError; end
 
   # A user-defined TJS function: parameter names, body block node and the
   # lexical closure Scope it was defined in.
@@ -136,18 +144,22 @@ module TjsInterpreter
         evaluate(node[1], scope)
       when :if
         execute_if(node, scope)
+      when :while
+        execute_while(node, scope)
+      when :for
+        execute_for(node, scope)
       when :return
         value = node[1] ? evaluate(node[1], scope) : nil
         raise ReturnSignal.new(value)
       when :function
         define_function(node, scope)
-      when :break, :continue
-        # Loops are not executed by this seed; no loop signal is needed for the
-        # loop-free programs it runs.
-        nil
+      when :break
+        raise BreakSignal
+      when :continue
+        raise ContinueSignal
       else
-        # :while/:for/:new/:skip_stmt/:error_stmt/:unknown_expr/... are parsed
-        # but not executed in this seed. Never guess semantics.
+        # :new/:skip_stmt/:error_stmt/:unknown_expr/... are parsed but not
+        # executed in this seed. Never guess semantics.
         raise InterpreterError, "eval seed cannot execute #{kind.inspect} nodes yet"
       end
     end
@@ -166,6 +178,55 @@ module TjsInterpreter
         execute(node[2], scope) if node[2]
       elsif node[3]
         execute(node[3], scope)
+      end
+    end
+
+    def execute_while(node, scope)
+      # [:while, cond, body, line]
+      cond = node[1]
+      body = node[2]
+      loop do
+        break unless truthy?(evaluate(cond, scope))
+        begin
+          execute(body, scope) if body
+        rescue BreakSignal
+          break
+        rescue ContinueSignal
+          # `continue`: end this iteration; the loop re-checks the condition.
+        end
+      end
+    end
+
+    def execute_for(node, scope)
+      # [:for, init, cond, update, body, line]
+      # init is a :var statement node, a raw expression node, or nil. cond and
+      # update are expressions; a nil cond is an empty condition (always on,
+      # as in `for (;;)`).
+      init = node[1]
+      cond = node[2]
+      update = node[3]
+      body = node[4]
+
+      if init
+        if init[0] == :var
+          execute(init, scope) # var declaration is a statement
+        else
+          evaluate(init, scope) # expression init, e.g. `i = 0`
+        end
+      end
+
+      loop do
+        break if cond && !truthy?(evaluate(cond, scope))
+        begin
+          execute(body, scope) if body
+        rescue BreakSignal
+          break
+        rescue ContinueSignal
+          # `continue` in a for loop jumps to the update expression below.
+        end
+        # Reached on normal body completion and after `continue`; skipped by
+        # `break` and by an unrescued ReturnSignal propagating out.
+        evaluate(update, scope) if update
       end
     end
 
