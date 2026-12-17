@@ -43,7 +43,10 @@ BOARD_DEFS="${MRBBC_BOARD_DEFS:--DWIO_TERMINAL -DARDUINO=10812 -DARDUINO_ARCH_SA
 # The call-error record's buffers (mrbrt.h MrbbcCallError) are in the stack of every rescue and protect: a class name or a message
 # past these is cut in the record (the exception object keeps it whole). The lowering is told their sum.
 ERR_KIND=${MRBBC_ERROR_KIND_BYTES:-64} ERR_MSG=${MRBBC_ERROR_MESSAGE_BYTES:-128}
-COMMON_FLAGS="$CPU -Os $LTO -DMRBBC_ERROR_KIND_BYTES=$ERR_KIND -DMRBBC_ERROR_MESSAGE_BYTES=$ERR_MSG -fmerge-all-constants -ffunction-sections -fdata-sections -DMRBBC_VALUE=4 -DRPGMAKER_MRBBC=1 -DMRBBC_GC_CONSERVATIVE=1 ${MRBBC_EXTRA_FLAGS:-} -DSTBI_NO_THREAD_LOCALS $BOARD_DEFS"
+# The deepest block nesting of the world (4 gives the one it has, 2, room to grow; the lowering refuses a deeper block): every closure
+# and every block record on the stack keeps that many frames.
+MAX_DEPTH=${MRBBC_MAX_DEPTH:-4}
+COMMON_FLAGS="$CPU -Os $LTO -DMRBBC_ERROR_KIND_BYTES=$ERR_KIND -DMRBBC_ERROR_MESSAGE_BYTES=$ERR_MSG -DMRBBC_MAX_DEPTH=$MAX_DEPTH -fmerge-all-constants -ffunction-sections -fdata-sections -DMRBBC_VALUE=4 -DRPGMAKER_MRBBC=1 -DMRBBC_GC_CONSERVATIVE=1 -DMRBBC_BUILTIN_SETJMP=1 ${MRBBC_EXTRA_FLAGS:-} -DSTBI_NO_THREAD_LOCALS $BOARD_DEFS"
 
 # 1. The Ruby compiler: nfcxx's mrbc_rb (Ruby >= 3.4 with Prism), or the one MRBC names.
 mrbc="${MRBC:-$nfcxx/bc2cpp/tools/mrbc_rb/bin/mrbc_rb}"
@@ -88,7 +91,7 @@ ruby -e '
 ' "$root/scripts/mrbbc/mrblib/enum.rb" "$enum_rb"
 
 NFCXX="$nfcxx" ruby -e '
-  root, enum_rb, mrbc, lower, work, err_bytes = ARGV
+  root, enum_rb, mrbc, lower, work, err_bytes, max_depth = ARGV
   require "#{root}/tools/rpg2k_debug_tools_config"
   rpg2k_excl = Rpg2kDebugToolsConfig::DROPPED_RBS.map { |f| "#{root}/#{f}" }
   # The VM shim masks the builtin WeakRef#__getobj__ during lowering.
@@ -113,18 +116,15 @@ NFCXX="$nfcxx" ruby -e '
   natives += src.scan(/MRB_MT_ENTRY\([^,]+,\s*MRB_SYM_E\(([^)]+)\)/).flatten.map { |s| "#{s}=" }
   natives += %w[initialize string read write puts print printf pos pos= rewind seek eof? size length string= close closed? readchar getc readbyte getbyte each_byte lines each_line ungetc <<]
   natives.uniq!
-  # mruby-rgss/src/lib.cxx only wraps Class.new under #ifdef MRB_VM_FREE (not Wio); keeping "new" here disables g_new_safe.
-  natives.delete("new")
-  # --prune-uncalled: only the method names C/C++ code actually calls by name (not nfcx_presym.h or arbitrary C strings).
+  # --prune-uncalled: the names C code may call by name (string literals and MRB_SYM of the gems, the app and the runtime)
   rt = File.join(ENV.fetch("NFCXX"), "tests/mrbbc/runtime")
   csrc = src + Dir.glob("#{root}/app/wio/**/*.{c,cpp,cxx,h,hxx}").map { |f| File.read(f) }.join("\n") +
-    Dir.glob("#{rt}/{*.c,*.h,mruby_compat/*}").select { |f| File.file?(f) }.map { |f| File.read(f) }.join("\n")
-  keep = %w[initialize press release to_s dup class message backtrace to_str]
+    Dir.glob(["#{rt}/{*.c,*.h,mruby_compat/*}", "#{root}/scripts/mrbbc/include/*.h"]).select { |f| File.file?(f) }.map { |f| File.read(f) }.join("\n")
+  keep = csrc.scan(/"([A-Za-z_][A-Za-z0-9_]*[?!=]?)"/).flatten
   keep += csrc.scan(/MRB_[IOS]?SYM\((\w+)\)/).flatten
   keep += csrc.scan(/MRB_[IOS]?SYM_Q\((\w+)\)/).flatten.map { |s| "#{s}?" }
   keep += csrc.scan(/MRB_[IOS]?SYM_B\((\w+)\)/).flatten.map { |s| "#{s}!" }
   keep += csrc.scan(/MRB_[IOS]?SYM_E\((\w+)\)/).flatten.map { |s| "#{s}=" }
-  keep += csrc.scan(/mrb_(?:funcall\w*|respond_to|obj_respond_to|method_defined|intern_cstr|const_get\w*|gv_get)\s*\([^;]*?"([A-Za-z_][A-Za-z0-9_]*[?!=]?)"/).flatten
   File.write("#{work}/keep_names.txt", keep.uniq.sort.join("\n") + "\n")
   system(mrbc, "-o", "#{work}/world.mrb", *files) || abort("mrbc failed")
   # EventCommand#parameters is the only parameters reader. Proc reflection would retain every method signature.
@@ -135,11 +135,11 @@ NFCXX="$nfcxx" ruby -e '
   static_const = ENV["WIO_CLOSED_CONSTS"] == "0" ? [] : ["--closed-consts", "--closed-native=#{root}/scripts/wio/closed_native.txt", "--closed-host=#{root}/scripts/wio/closed_host.txt"]
   prune = ENV["WIO_MRBBC_PRUNE"] == "0" ? [] : ["--prune-uncalled", "--keep-names=#{work}/keep_names.txt"]
   entries = %w[initialize/1 main_loop/0 current_scene_name/0].map { |name| "--entry-point=RPG2k##{name}" }
-  args = entries + ["--value=4", "--pointer=4", "--no-ic", "--call-error-bytes=#{err_bytes}", "--no-ver-loops", "--no-ver-regions", "--no-enter-inline", "--no-rt-direct", "--shared-dispatch", "--flat-dispatch", "--no-flt-inline", "--no-mul-inline", "--no-live-roots", "--sym-ids", "--without-gem=mruby-time", "--without-gem=mruby-proc-ext"] + static_const + ENV.fetch("MRBBC_LOWER_EXTRA", "").split + prune + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]
+  args = entries + ["--value=4", "--pointer=4", "--no-ic", "--call-error-bytes=#{err_bytes}", "--max-depth=#{max_depth}", "--no-ver-loops", "--no-ver-regions", "--no-enter-inline", "--no-rt-direct", "--shared-dispatch", "--flat-dispatch", "--no-flt-inline", "--no-mul-inline", "--no-live-roots", "--sym-ids", "--without-gem=mruby-time", "--without-gem=mruby-proc-ext"] + static_const + ENV.fetch("MRBBC_LOWER_EXTRA", "").split + prune + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]
   ir = IO.popen([lower, *args], &:read)
   abort("mrbbc_lower failed") unless $?.success?
   File.write("#{work}/world.ir", ir)
-' "$root" "$enum_rb" "$mrbc" "$lower" "$work" "$((ERR_KIND + ERR_MSG))"
+' "$root" "$enum_rb" "$mrbc" "$lower" "$work" "$((ERR_KIND + ERR_MSG))" "$MAX_DEPTH"
 
 ruby "$nfcxx/scripts/pathb-c-emit.rb" "$work/world.ir" > "$work/world.c"
 
@@ -158,7 +158,7 @@ RT_FLAGS=(
   # no send IC, ivar cache or SEND_CACHE here: a collection keeps the lookup caches; 4 constants for the reads that stay lookups
   # (the native constants and the A::B of a receiver --closed-consts cannot prove)
   -DMRBBC_STABLE_LOOKUP=1 -DMRBBC_CONST_CACHE=${WIO_CONST_CACHE:-4}
-  -DMRBBC_NO_SYM_CACHE=1 -DMRBBC_NO_GVAR_CACHE=1 -DMRBBC_NO_IVAR_CACHE=1 -DMRBBC_POOL_CHUNK=1024 -DMRBBC_POOL_SMALL=256 -DMRBBC_POOL_GRAN=8
+  -DMRBBC_NO_SYM_CACHE=1 -DMRBBC_NO_GVAR_CACHE=1 -DMRBBC_NO_IVAR_CACHE=1 -DMRBBC_POOL_CHUNK=1024
   -include "$work/mrbbc_used.h"
 )
 ruby "$nfcxx/scripts/mrbbc-used-builtins.rb" "$work/world.ir" "$rt" > "$work/mrbbc_used.h"
