@@ -1,0 +1,450 @@
+# encoding: UTF-8
+#
+# OPTIONAL tiny tree-walk evaluator seed for the TJS2 common-core AST produced
+# by tjs_parser.rb. It executes ONLY the parser's own node arrays through an
+# explicit, closed `case` dispatch -- it never uses Ruby `eval`, `send`,
+# `const_get` or `method_missing` on TJS source/text, and it exposes no krkr
+# builtins (no KAGParser/System/Storages).
+#
+# Supported seed: literals, variable read/define/assign, arithmetic/comparison/
+# logical operators, if/else, function declarations + expressions + calls +
+# return, Array/Object literals, member `.` and index `[]`.
+#
+# Parsed-but-not-executed by this seed (raise InterpreterError if reached):
+# while/for loops and break/continue, `new`/classes, postfix update targets in
+# some shapes, and any skipped/unknown/error node. Those are the next
+# interpreter slices; the parser still models them. This is an interpreter
+# seed, NOT the KiriKiri2/KAG3 runtime.
+
+require_relative 'tjs_parser'
+
+module TjsInterpreter
+  class InterpreterError < StandardError; end
+
+  # Internal signal used to unwind a function body on `return`.
+  class ReturnSignal < StandardError
+    attr_reader :value
+    def initialize(value)
+      @value = value
+      super('return')
+    end
+  end
+
+  # A user-defined TJS function: parameter names, body block node and the
+  # lexical closure Scope it was defined in.
+  class TjsFunction
+    attr_reader :name, :params, :body, :closure
+    def initialize(name, params, body, closure)
+      @name = name
+      @params = params
+      @body = body
+      @closure = closure
+    end
+  end
+
+  # Lexical scope chain. `var` is function-scoped in the modelled subset, so
+  # blocks share the enclosing function/global scope.
+  class Scope
+    def initialize(parent)
+      @vars = {}
+      @parent = parent
+    end
+
+    def define(name, value)
+      @vars[name] = value
+    end
+
+    def has?(name)
+      @vars.key?(name) || (@parent ? @parent.has?(name) : false)
+    end
+
+    def get(name)
+      if @vars.key?(name)
+        @vars[name]
+      elsif @parent
+        @parent.get(name)
+      end
+    end
+
+    def set(name, value)
+      if @vars.key?(name)
+        @vars[name] = value
+      elsif @parent && @parent.has?(name)
+        @parent.set(name, value)
+      else
+        # Assigning an undeclared name behaves like an implicit global in the
+        # common subset; the fixture declares everything with `var`.
+        @vars[name] = value
+      end
+    end
+  end
+
+  # Convenience: run a program node and return the Interpreter (use #lookup to
+  # read top-level variables).
+  def self.run(program_node)
+    Interpreter.new.run(program_node)
+  end
+
+  class Interpreter
+    attr_reader :global
+
+    def initialize
+      @global = Scope.new(nil)
+    end
+
+    def run(program_node)
+      body = program_node.is_a?(Array) && program_node[0] == :program ? program_node[1] : []
+      execute_stmts(body, @global)
+      self
+    end
+
+    # Read a top-level (global) variable after run.
+    def lookup(name)
+      @global.get(name)
+    end
+
+    private
+
+    # JS/TJS-style truthiness: false, nil, 0 and "" are falsy; arrays/objects
+    # and all other values are truthy. (Ruby itself only treats false/nil as
+    # falsy, so 0 and "" need explicit handling.)
+    def truthy?(value)
+      case value
+      when false, nil then false
+      when 0 then false # Numeric#=== also matches 0.0
+      when '' then false
+      else true
+      end
+    end
+
+    # --- statements -----------------------------------------------------------
+
+    def execute_stmts(stmts, scope)
+      (stmts || []).each { |stmt| execute(stmt, scope) }
+    end
+
+    def execute(node, scope)
+      return nil if node.nil?
+
+      kind = node[0]
+      case kind
+      when :block
+        execute_stmts(node[1], scope)
+      when :var
+        execute_var(node, scope)
+      when :expr_stmt
+        evaluate(node[1], scope)
+      when :if
+        execute_if(node, scope)
+      when :return
+        value = node[1] ? evaluate(node[1], scope) : nil
+        raise ReturnSignal.new(value)
+      when :function
+        define_function(node, scope)
+      when :break, :continue
+        # Loops are not executed by this seed; no loop signal is needed for the
+        # loop-free programs it runs.
+        nil
+      else
+        # :while/:for/:new/:skip_stmt/:error_stmt/:unknown_expr/... are parsed
+        # but not executed in this seed. Never guess semantics.
+        raise InterpreterError, "eval seed cannot execute #{kind.inspect} nodes yet"
+      end
+    end
+
+    def execute_var(node, scope)
+      declarators = node[1] || []
+      declarators.each do |name, init_node|
+        value = init_node ? evaluate(init_node, scope) : nil
+        scope.define(name, value) if name
+      end
+    end
+
+    def execute_if(node, scope)
+      # [:if, cond, then_stmt, else_stmt, line]
+      if truthy?(evaluate(node[1], scope))
+        execute(node[2], scope) if node[2]
+      elsif node[3]
+        execute(node[3], scope)
+      end
+    end
+
+    def define_function(node, scope)
+      # [:function, name, params, body_block, line]
+      fn = TjsFunction.new(node[1], node[2] || [], node[3], scope)
+      scope.define(node[1], fn) if node[1]
+      fn
+    end
+
+    # --- expressions ----------------------------------------------------------
+
+    def evaluate(node, scope)
+      return nil if node.nil?
+
+      kind = node[0]
+      case kind
+      when :literal then node[1]
+      when :ref then scope.get(node[1])
+      when :this_expr then scope
+      when :array then evaluate_array(node, scope)
+      when :object then evaluate_object(node, scope)
+      when :function then define_function(node, scope)
+      when :member then evaluate_member(node, scope)
+      when :index then evaluate_index(node, scope)
+      when :call then evaluate_call(node, scope)
+      when :assign then evaluate_assign(node, scope)
+      when :binop then evaluate_binop(node, scope)
+      when :unary then evaluate_unary(node, scope)
+      when :postfix then evaluate_postfix(node, scope)
+      when :new
+        raise InterpreterError, 'eval seed does not support new/classes yet'
+      when :unknown_expr, :skip_stmt, :error_stmt
+        raise InterpreterError, "cannot evaluate recovered/unsupported node #{kind.inspect}"
+      else
+        raise InterpreterError, "eval seed: unknown expression #{kind.inspect}"
+      end
+    end
+
+    def evaluate_array(node, scope)
+      # [:array, elements, line]
+      (node[1] || []).map { |e| e.nil? ? nil : evaluate(e, scope) }
+    end
+
+    def evaluate_object(node, scope)
+      # [:object, [[key, value_node], ...], line]
+      hash = {}
+      (node[1] || []).each do |key, value_node|
+        hash[key] = evaluate(value_node, scope)
+      end
+      hash
+    end
+
+    def evaluate_member(node, scope)
+      # [:member, object_expr, property_name, line]
+      object = evaluate(node[1], scope)
+      prop = node[2]
+      case object
+      when Hash then object[prop]
+      when Array then prop == 'length' ? object.length : nil
+      else nil
+      end
+    end
+
+    def evaluate_index(node, scope)
+      # [:index, object_expr, index_expr, line]
+      object = evaluate(node[1], scope)
+      index = evaluate(node[2], scope)
+      if object.is_a?(Array) && index.is_a?(Float) && index == index.to_i
+        index = index.to_i
+      end
+      case object
+      when Array, Hash then object[index]
+      else nil
+      end
+    end
+
+    def evaluate_call(node, scope)
+      # [:call, callee_expr, arg_exprs, line]
+      callee = evaluate(node[1], scope)
+      args = (node[2] || []).map { |arg| evaluate(arg, scope) }
+
+      unless callee.is_a?(TjsFunction)
+        # This is where krkr builtins (KAGParser/System/Storages) would be
+        # reached; the seed intentionally provides none.
+        raise InterpreterError, "call of non-function / unsupported builtin (#{callee.class})"
+      end
+
+      call_user_function(callee, args)
+    end
+
+    def call_user_function(function, args)
+      fn_scope = Scope.new(function.closure)
+      function.params.each_with_index do |param_name, i|
+        fn_scope.define(param_name, args[i])
+      end
+
+      begin
+        body_stmts = function.body.is_a?(Array) ? function.body[1] : []
+        execute_stmts(body_stmts, fn_scope)
+      rescue ReturnSignal => signal
+        return signal.value
+      end
+      nil
+    end
+
+    def evaluate_assign(node, scope)
+      # [:assign, op, target, rhs_expr, line]
+      op = node[1]
+      target = node[2]
+      rhs = evaluate(node[3], scope)
+
+      value =
+        if op == '='
+          rhs
+        else
+          binary_op = op.end_with?('=') ? op[0...-1] : op
+          current = read_target(target, scope)
+          apply_binop(binary_op, current, rhs)
+        end
+
+      write_target(target, value, scope)
+      value
+    end
+
+    def evaluate_binop(node, scope)
+      # [:binop, op, left_expr, right_expr, line]
+      op = node[1]
+      left = evaluate(node[2], scope)
+
+      # Short-circuit logical operators.
+      case op
+      when '&&'
+        return truthy?(left) ? evaluate(node[3], scope) : left
+      when '||'
+        return truthy?(left) ? left : evaluate(node[3], scope)
+      end
+
+      right = evaluate(node[3], scope)
+      apply_binop(op, left, right)
+    end
+
+    def evaluate_unary(node, scope)
+      # [:unary, op, operand_expr, line]
+      op = node[1]
+      operand = evaluate(node[2], scope)
+
+      case op
+      when '!' then !truthy?(operand)
+      when '-' then -operand
+      when '+' then operand.is_a?(Numeric) ? operand : to_number(operand)
+      when '~' then ~operand
+      when '++', '--'
+        delta = op == '++' ? 1 : -1
+        new_value = operand + delta
+        write_target(node[2], new_value, scope)
+        new_value
+      when 'typeof' then type_name(operand)
+      when 'void' then nil
+      when 'delete' then true
+      else
+        raise InterpreterError, "eval seed: unsupported unary #{op.inspect}"
+      end
+    end
+
+    def evaluate_postfix(node, scope)
+      # [:postfix, op, target_expr, line]  (x++ / x--)
+      op = node[1]
+      target = node[2]
+      current = read_target(target, scope)
+      delta = op == '++' ? 1 : -1
+      write_target(target, current + delta, scope)
+      current # postfix yields the old value
+    end
+
+    # --- assignment targets ----------------------------------------------------
+
+    def read_target(target, scope)
+      case target[0]
+      when :ref then scope.get(target[1])
+      when :member then evaluate_member(target, scope)
+      when :index then evaluate_index(target, scope)
+      else nil
+      end
+    end
+
+    def write_target(target, value, scope)
+      case target[0]
+      when :ref
+        scope.set(target[1], value)
+      when :member
+        object = evaluate(target[1], scope)
+        object[target[2]] = value if object.is_a?(Hash)
+      when :index
+        object = evaluate(target[1], scope)
+        index = evaluate(target[2], scope)
+        object[index] = value if object.is_a?(Array) || object.is_a?(Hash)
+      else
+        raise InterpreterError, "invalid assignment target #{target[0].inspect}"
+      end
+    end
+
+    # --- operators / values ----------------------------------------------------
+
+    def apply_binop(op, left, right)
+      case op
+      when '+'
+        if left.is_a?(String) || right.is_a?(String)
+          to_string(left) + to_string(right)
+        else
+          left + right
+        end
+      when '-' then left - right
+      when '*' then left * right
+      when '/' then js_divide(left, right)
+      when '%' then left % right
+      when '==' then left == right
+      when '!=' then left != right
+      when '===' then left == right
+      when '!==' then left != right
+      when '<' then left < right
+      when '>' then left > right
+      when '<=' then left <= right
+      when '>=' then left >= right
+      when '&' then left & right
+      when '|' then left | right
+      when '^' then left ^ right
+      when '<<' then left << right
+      when '>>' then left >> right
+      when 'in', 'instanceof' then false # object model not in the seed
+      else
+        raise InterpreterError, "eval seed: unsupported operator #{op.inspect}"
+      end
+    end
+
+    # JS/TJS `/` is floating-point division; normalise an integral result back
+    # to an Integer so `10 / 2` reads as 5 while `7 / 2` stays 3.5.
+    def js_divide(left, right)
+      quotient = left.to_f / right.to_f
+      if quotient.finite? && quotient == quotient.to_i
+        quotient.to_i
+      else
+        quotient
+      end
+    end
+
+    def to_number(value)
+      case value
+      when Numeric then value
+      when true then 1
+      when false, nil then 0
+      when String
+        stripped = value.strip
+        stripped.empty? ? 0 : (stripped =~ /\A[+-]?\d+\.\d+/ ? stripped.to_f : stripped.to_i)
+      else 0
+      end
+    end
+
+    def to_string(value)
+      case value
+      when nil then 'null'
+      when true then 'true'
+      when false then 'false'
+      when Array then value.map { |v| to_string(v) }.join(',')
+      when Hash then '[object Object]'
+      else value.to_s
+      end
+    end
+
+    def type_name(value)
+      case value
+      when nil then 'undefined'
+      when true, false then 'boolean'
+      when Numeric then 'number'
+      when String then 'string'
+      when Array, Hash then 'object'
+      when TjsFunction then 'function'
+      else 'object'
+      end
+    end
+  end
+end
