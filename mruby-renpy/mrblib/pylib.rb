@@ -72,7 +72,7 @@ module Renpy
                datetime.datetime.today os.path.join os.path.basename os.path.dirname os.path.split
                os.path.splitext os.path.exists os.path.isfile os.path.isdir os.path.normpath os.getenv
                Composite Transform renpy.seen_label
-               time.time time.monotonic renpy.Render renpy.render renpy.version renpy.list_files renpy.redraw renpy.timeout
+               time.time time.monotonic renpy.Render renpy.render renpy.version renpy.list_files renpy.list_saved_games renpy.redraw renpy.timeout
                renpy.restart_interaction renpy.register_statement renpy.IgnoreEvent ui.adjustment Solid MouseDisplayable Null Tile achievement.has achievement.sync].freeze
 
     # Version tuple games gate features on; the headless SDK bed is the 8.3 series.
@@ -1013,6 +1013,10 @@ module Renpy
       when "renpy.list_files"
         Expr.want_args(name, args, 0, 1)
         list_game_files
+      when "renpy.list_saved_games"
+        # Headless bed has no save slots; the load/save screen shows empty.
+        Expr.want_args(name, args, 0, 2)
+        []
       when "achievement.has"
         Expr.want_args(name, args, 1, 1)
         false

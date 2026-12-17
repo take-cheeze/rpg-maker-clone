@@ -57,7 +57,6 @@
 #include <pspsysmem.h>
 #include <pspthreadman.h>
 
-#include "bc2cpp_entry.hxx"
 #include "psp.hxx"
 
 // Standard pspsdk module metadata for a user-mode EBOOT. THREAD_ATTR_VFPU keeps
@@ -231,18 +230,26 @@ bool is_xp_game(const char* gd) {
 
 // The mruby class to construct and the display resolution to create for
 // it -- see the file-level comment on why this has to be each maker's own
-// native resolution, not the panel's. `make`, `main_loop` and `scene_name` are
-// that class's BC2CPP_ENTRY entries (include/bc2cpp_entry.hxx): RPG2k's call
-// the compiled bodies directly in a bc2cpp build; RPGXP's and RPGVX's are
-// always by name (no build compiles those gems).
+// native resolution, not the panel's. The game object is built and driven by
+// name.
 struct GameInfo {
   const char* class_name;
   int32_t width;
   int32_t height;
-  mrb_value (*make)(mrb_state*, mrb_int, const mrb_value*);
-  mrb_value (*main_loop)(mrb_state*, mrb_value);
-  mrb_value (*scene_name)(mrb_state*, mrb_value);
 };
+
+mrb_value game_new(mrb_state* M,
+                   const GameInfo* g,
+                   mrb_int argc,
+                   const mrb_value* argv) {
+  return mrb_obj_new(M, mrb_class_get(M, g->class_name), argc, argv);
+}
+mrb_value game_main_loop(mrb_state* M, mrb_value self) {
+  return mrb_funcall(M, self, "main_loop", 0);
+}
+mrb_value game_scene_name(mrb_state* M, mrb_value self) {
+  return mrb_funcall(M, self, "current_scene_name", 0);
+}
 
 // RPG Maker 2000/2003's native screen size, matching src/main.cxx's --width/
 // --height defaults. RPGXP_WIDTH/HEIGHT and RPGVX_WIDTH/HEIGHT there are the
@@ -259,24 +266,9 @@ constexpr int32_t kVxHeight = 416;
 // (whose own archives/data files the XP predicate would otherwise also
 // match), then XP. Returns nullptr if none matched -- the idle HAL bring-up.
 const GameInfo* detect_game(void) {
-  static const GameInfo kRpg2k{"RPG2k",
-                               kRpg2kWidth,
-                               kRpg2kHeight,
-                               bc2cpp_entry_RPG2k_new,
-                               bc2cpp_entry_RPG2k_main_loop,
-                               bc2cpp_entry_RPG2k_current_scene_name};
-  static const GameInfo kXp{"RPGXP",
-                            kXpWidth,
-                            kXpHeight,
-                            bc2cpp_entry_RPGXP_new,
-                            bc2cpp_entry_RPGXP_main_loop,
-                            bc2cpp_entry_RPGXP_current_scene_name};
-  static const GameInfo kVx{"RPGVX",
-                            kVxWidth,
-                            kVxHeight,
-                            bc2cpp_entry_RPGVX_new,
-                            bc2cpp_entry_RPGVX_main_loop,
-                            bc2cpp_entry_RPGVX_current_scene_name};
+  static const GameInfo kRpg2k{"RPG2k", kRpg2kWidth, kRpg2kHeight};
+  static const GameInfo kXp{"RPGXP", kXpWidth, kXpHeight};
+  static const GameInfo kVx{"RPGVX", kVxWidth, kVxHeight};
   if (path_exists(kGameDir, "RPG_RT.ldb"))
     return &kRpg2k;
   if (is_rpgvx_game(kGameDir))
@@ -467,7 +459,7 @@ void append_scene_name(StrBuf& sb,
                        const GameInfo* game_info,
                        mrb_value game_obj) {
   mrb_value name = mrb_nil_value();
-  ruby_call(M, [&] { name = game_info->scene_name(M, game_obj); });
+  ruby_call(M, [&] { name = game_scene_name(M, game_obj); });
   if (M->exc) {
     M->exc = nullptr;
     sb.str("none");
@@ -626,7 +618,7 @@ int main(void) {
     // registered game_obj; the arena entries would hold the rest forever.
     const int boot_ai = mrb_gc_arena_save(M);
     const bool supported =
-        game_info && game_info->make == bc2cpp_entry_RPG2k_new;
+        game_info && std::strcmp(game_info->class_name, "RPG2k") == 0;
     if (game_info && !supported) {
       game_start_result = "unsupported";
     } else if (game_info) {
@@ -634,7 +626,7 @@ int main(void) {
       // carry them on.
       ruby_call(M, [&] {
         const mrb_value args = mrb_ary_new(M);
-        game_obj = game_info->make(M, 1, &args);
+        game_obj = game_new(M, game_info, 1, &args);
       });
       if (M->exc) {
         // Leaves no game running; falls through to the idle HAL loop below,
@@ -709,7 +701,7 @@ int main(void) {
       // gfx_update) and polls the pad (rgss_psp_poll) -- so neither
       // show_keys() nor psp_input_scan() below is needed
       // while a game is driving its own frame.
-      ruby_call(M, [&] { game_info->main_loop(M, game_obj); });
+      ruby_call(M, [&] { game_main_loop(M, game_obj); });
       if (M->exc) {
         // MRB_EXC_EXIT_P distinguishes a clean Kernel#exit (RPG_RT's own
         // "Shutdown" title command, via mruby-exit) from an actual crash --

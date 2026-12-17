@@ -26,10 +26,6 @@
 //                   (default WIO_FILE_CACHE_LDB) or the card (FILE_CACHE)
 //   hog=N           hold N bytes of heap from the start (STACK_RESERVE: a
 //                   low-memory run)
-//   rom_graph=1     write the class graph the boot leaves as C
-//   (mrb_rom_graph_dump) and stop: renode_game.bash
-//                   --rom-graph FILE saves it (scripts/wio/rom_graph.bash links
-//                   it back in)
 //   guard_test=1    store into the guard above the heap (STACK_GUARD,
 //                   wio_sbrk.cxx): the run ends in "=== FAULT
 //                   HardFault_Handler"
@@ -53,7 +49,6 @@
 #include <mruby/class.h>
 #include <mruby/gc.h>
 #include <mruby/presym.h>
-#include <mruby/rom_graph.h>
 #include <mruby/string.h>
 #include <mruby/variable.h>
 
@@ -61,7 +56,6 @@
 #include <cstdlib>
 #include <cstring>
 
-#include "rom_graph_ram_classes.h"
 #include "wio.hxx"
 #include "wio_game.h"
 #include "wio_game_rom.h"
@@ -83,12 +77,6 @@ extern "C" void wio_heapwalk_begin(mrb_state*) __attribute__((weak));
 extern "C" void wio_heapwalk_probe(const char*, long) __attribute__((weak));
 extern "C" void wio_heapwalk_frame(long) __attribute__((weak));
 
-// ROM_GRAPH: renode_game.bash --rom-graph hooks this to save [kRomGraphBase,
-// +len).
-extern "C" __attribute__((noinline, used)) void rom_graph_flush(size_t len) {
-  __asm__ volatile("" : : "r"(len) : "memory");
-}
-
 namespace {
 
 // Read by scripts/wio/renode_game.bash.
@@ -105,25 +93,6 @@ constexpr uint32_t kFailExit = 0x6A6EBAD6;
 
 // Halts the core for good once the run is over, so the rest of Renode's time
 // budget passes without emulating a spin.
-// ROM_GRAPH (rom_graph=1): the dump's text goes to a Renode-only window
-// (app/wio/renode/rom_graph.repl), which renode_game.bash --rom-graph saves
-// when rom_graph_flush runs.
-constexpr uintptr_t kRomGraphBase = 0x0C000000;
-constexpr size_t kRomGraphSize = 0x00400000;
-size_t g_rom_graph_len = 0;
-bool g_rom_graph_full = false;
-void rom_graph_line(void*, const char* line) {
-  const size_t n = std::strlen(line);
-  if (g_rom_graph_len + n + 1 > kRomGraphSize) {
-    g_rom_graph_full = true;
-    return;
-  }
-  char* const out = reinterpret_cast<char*>(kRomGraphBase) + g_rom_graph_len;
-  std::memcpy(out, line, n);
-  out[n] = '\n';
-  g_rom_graph_len += n + 1;
-}
-
 [[noreturn]] void halt() {
   __disable_irq();
   SysTick->CTRL = 0;
@@ -586,21 +555,6 @@ void setup(void) {
     return;
   }
   probe("init");
-  // The ROM class graph is the VM's: under mrbbc there are no classes to dump.
-#ifndef NFCX_MRUBY_COMPAT_H
-  if (config_long("rom_graph", 0) != 0) {
-    static const char* const ram_classes[] = {ROM_GRAPH_RAM_CLASSES, nullptr};
-    mrb_rom_graph_dump(g_mrb, rom_graph_line, nullptr, ram_classes);
-    wio_diag_printf(
-        "ROM_GRAPH %u bytes (%s)%s\n", static_cast<unsigned>(g_rom_graph_len),
-        mrb_rom_graph_active(g_mrb) ? "on the graph" : "heap classes",
-        g_rom_graph_full ? " TRUNCATED" : "");
-    rom_graph_flush(g_rom_graph_full ? 0 : g_rom_graph_len);
-    g_result = g_rom_graph_full ? kFailBoot : kDone;
-    return;
-  }
-#endif
-
   if (!wio_game_new(g_mrb, opt, from_sd)) {
     report_exc("RPG2k.new");
     probe("failed");

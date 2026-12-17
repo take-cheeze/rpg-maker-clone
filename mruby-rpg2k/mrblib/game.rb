@@ -6436,9 +6436,39 @@ module Game
     # The four cardinal directions, indexable for random selection.
     CARDINALS = [2, 4, 6, 8].freeze
 
-    attr_accessor :direction, :move_speed, :move_frequency
-    attr_accessor :through, :facing_locked, :animation_stopped, :transparency
-    attr_accessor :layer, :overlap_forbidden
+    attr_accessor :direction
+
+    # The flags and small numbers share @bits: every character pays for each ivar slot, and a map has one per event.
+    F_THROUGH = 1
+    F_FACING_LOCKED = 2
+    F_FIXED_FACING = 4
+    F_ANIMATION_STOPPED = 8
+    F_JUMPED = 16
+    F_OVERLAP_FORBIDDEN = 32
+    TRANSPARENCY_SHIFT = 6 # 3 bits
+    MOVE_SPEED_SHIFT = 9 # 5 bits
+    MOVE_FREQUENCY_SHIFT = 14 # 5 bits
+    LAYER_SHIFT = 19 # 4 bits
+
+    def through; @bits & F_THROUGH != 0; end
+    def facing_locked; @bits & F_FACING_LOCKED != 0; end
+    def fixed_facing; @bits & F_FIXED_FACING != 0; end
+    def animation_stopped; @bits & F_ANIMATION_STOPPED != 0; end
+    def overlap_forbidden; @bits & F_OVERLAP_FORBIDDEN != 0; end
+    def transparency; (@bits >> TRANSPARENCY_SHIFT) & 7; end
+    def move_speed; (@bits >> MOVE_SPEED_SHIFT) & 31; end
+    def move_frequency; (@bits >> MOVE_FREQUENCY_SHIFT) & 31; end
+    def layer; (@bits >> LAYER_SHIFT) & 15; end
+
+    def through=(v); flag(F_THROUGH, v); end
+    def facing_locked=(v); flag(F_FACING_LOCKED, v); end
+    def fixed_facing=(v); flag(F_FIXED_FACING, v); end
+    def animation_stopped=(v); flag(F_ANIMATION_STOPPED, v); end
+    def overlap_forbidden=(v); flag(F_OVERLAP_FORBIDDEN, v); end
+    def transparency=(v); field(TRANSPARENCY_SHIFT, 7, v); end
+    def move_speed=(v); field(MOVE_SPEED_SHIFT, 31, v); end
+    def move_frequency=(v); field(MOVE_FREQUENCY_SHIFT, 31, v); end
+    def layer=(v); field(LAYER_SHIFT, 15, v); end
     # The map event id this character mirrors (Scene::Map#build_event), or
     # Scene::Map::MOVE_TARGET_PLAYER (10001) for the party's own forced
     # Set Move Route mirror (Scene::Map#start_player_route) -- an id-based
@@ -6459,7 +6489,6 @@ module Game
     # under wine: an Animation Type lock cannot be turned off by a
     # Direction Fix OFF sub-command, and unlike #facing_locked it is never
     # itself toggled by a move-route command.
-    attr_accessor :fixed_facing
     attr_reader :graphic_name, :graphic_index, :x, :y
 
     # What a following move-route "Move Forward" sub-command walks in --
@@ -6492,26 +6521,18 @@ module Game
     # restoring where an event stood -- is not a move, so it clears #jumped.
     # Without this a character that had jumped would arc again the next time
     # something snapped it to a tile.
-    def x=(v); @x = v; @jumped = false; end
-    def y=(v); @y = v; @jumped = false; end
+    def x=(v); @x = v; @bits &= ~F_JUMPED; end
+    def y=(v); @y = v; @bits &= ~F_JUMPED; end
 
     def initialize(x = 0, y = 0, direction = 2)
       @x = x
       @y = y
       @direction = direction
       @last_move_direction = direction
-      @move_speed = 3
-      @move_frequency = 3
-      @through = false          # ignore collision while moving
-      @facing_locked = false    # keep facing fixed while moving
-      @fixed_facing = false     # keep facing fixed per the page's Animation Type
-      @animation_stopped = false
-      @transparency = 0         # 0 opaque .. 7 fully transparent
+      # speed 3, frequency 3, layer 1 (priority type: same as normal characters); no flag set, opaque
+      @bits = (3 << MOVE_SPEED_SHIFT) | (3 << MOVE_FREQUENCY_SHIFT) | (1 << LAYER_SHIFT)
       @graphic_name = nil
       @graphic_index = 0
-      @jumped = false
-      @layer = 1                # priority type: same as normal characters
-      @overlap_forbidden = false # LCF page field 35: collide regardless of layer
       @event_id = nil            # set by Scene::Map once it knows what this mirrors
     end
 
@@ -6533,7 +6554,7 @@ module Game
     # a fixed-direction Animation Type in the same route (yado.tk); see
     # #face!.
     def face(dir)
-      @direction = dir unless @facing_locked || @fixed_facing || dir.nil?
+      @direction = dir unless @bits & (F_FACING_LOCKED | F_FIXED_FACING) != 0 || dir.nil?
     end
 
     # Turn to face `dir`, ignoring both the Direction Fix lock and a
@@ -6560,7 +6581,7 @@ module Game
     # ordinary move clears it. A jump that lands where it started still sets it:
     # RPG_RT hops in place, and the flag rather than the distance is what says
     # so.
-    attr_reader :jumped
+    def jumped; @bits & F_JUMPED != 0; end
 
     # Move one tile in `dir`, updating facing (subject to the lock).
     def move(dir)
@@ -6569,7 +6590,7 @@ module Game
       dx, dy = DIR_DELTA[dir] || [0, 0]
       @x += dx
       @y += dy
-      @jumped = false
+      @bits &= ~F_JUMPED
     end
 
     # Land on (x, y) in one hop — the move-route Begin Jump / End Jump pair,
@@ -6599,7 +6620,7 @@ module Game
       face(dir) unless dx == 0 && dy == 0
       @x = x
       @y = y
-      @jumped = true
+      @bits |= F_JUMPED
     end
 
     # The facing a diagonal move settles on: whichever of the diagonal's two
@@ -6647,7 +6668,7 @@ module Game
       _, vy = DIR_DELTA[vertical] || [0, 0]
       @x += hx
       @y += vy
-      @jumped = false
+      @bits &= ~F_JUMPED
     end
 
     # Sibling gap to #jump_face_direction's own diagonal-Array fix
@@ -6707,6 +6728,19 @@ module Game
     # Direction pointing away from (tx, ty): the opposite of #direction_toward.
     def direction_away(tx, ty)
       TURN_180[direction_toward(tx, ty)] || @direction
+    end
+
+    private
+
+    def flag(bit, on)
+      @bits = on ? @bits | bit : @bits & ~bit
+      on
+    end
+
+    # A number of up to +mask+ at +shift+; the editor's values (and the clamps above) fit.
+    def field(shift, mask, v)
+      @bits = (@bits & ~(mask << shift)) | ((v & mask) << shift)
+      v
     end
   end
 
@@ -7558,15 +7592,19 @@ module Game
     # records #load lists are only the ones Scene::Map scans; a called-only
     # common event's record is made by #[] on its first Call Event and kept.
     class Index
-      def initialize(table, records)
+      # +list+ is #load's records, by ascending id.
+      def initialize(table, list)
         @table = table
-        @records = records
+        @list = list
+        @records = nil
       end
 
       # The record of common event +id+, or nil when the table has no such row.
       def [](id)
-        rec = @records[id]
-        return rec if rec || !id.is_a?(Integer) || id < 0
+        return nil unless id.is_a?(Integer) && id >= 0
+
+        rec = loaded(id) || (@records && @records[id])
+        return rec if rec
 
         row = @table.peek(id)
         return nil unless row
@@ -7577,9 +7615,30 @@ module Game
         rec.need_flag = row[:need_flag]
         rec.switch_id = row[:switch_id]
         rec.lazy_in(@table)
-        @records[id] = rec
+        (@records ||= {})[id] = rec
       rescue StandardError => e
         $stderr.puts "[RPG2k] common event #{id} commands unreadable, none run: #{e.message}"
+        nil
+      end
+
+      private
+
+      # The record of #load's list with this id (a binary search: a Hash of them would cost more than they do).
+      def loaded(id)
+        lo = 0
+        hi = @list.size - 1
+        while lo <= hi
+          mid = (lo + hi) >> 1
+          rec = @list[mid]
+          rid = rec.id
+          return rec if rid == id
+
+          if rid < id
+            lo = mid + 1
+          else
+            hi = mid - 1
+          end
+        end
         nil
       end
     end
@@ -7614,7 +7673,6 @@ module Game
         c = ce.peek(id)
         fields.push(id, c[:start_term], c[:need_flag], c[:switch_id])
       end
-      by_id = {}
       i = 0
       while i < fields.size
         rec = CommonEventRecord.new
@@ -7624,11 +7682,10 @@ module Game
         rec.switch_id = fields[i + 3]
         rec.lazy_in(ce)
         list.push(rec)
-        by_id[rec.id] = rec
         i += 4
       end
       @loaded_db = db
-      @index = Index.new(ce, by_id)
+      @index = Index.new(ce, list)
       @loaded = list
     rescue StandardError => e
       $stderr.puts "[RPG2k] common event load failed, none available: #{e.message}"
