@@ -72,6 +72,12 @@ module Renpy
                                          renpy.random.shuffle random.shuffle renpy.random.sample random.sample
                                          renpy.random.uniform random.uniform renpy.random.randrange random.randrange
                                          math.floor math.ceil math.sqrt math.cos]).freeze
+    # Calls that bind a leading callable without invoking it: their first
+    # positional argument is deferred to a lazy PyUnresolved marker when it
+    # cannot resolve (see Expr.bound_callable), so storing one in a transition
+    # list binds instead of skipping the whole definition. renpy.curry joins
+    # this list if/when that path lands.
+    LAZY_BIND_CALLS = %w[partial].freeze
     # Keywords each builtin takes; nil: any (dict).
     BUILTIN_KW = { "round" => %w[ndigits], "sorted" => %w[key reverse], "min" => %w[key default],
                    "max" => %w[key default], "sum" => %w[start], "dict" => nil,
@@ -399,7 +405,10 @@ module Renpy
           r = Python.hooked_call(node, store)
           return r[0] unless r.nil?
         end
-        args, kw = call_args(node[2], node[3], store)
+        # partial()/curry only store their callable; an unresolvable name in
+        # that binding slot must not skip the whole enclosing transition/list.
+        lazy_bind = LAZY_BIND_CALLS.include?(node[1])
+        args, kw = call_args(node[2], node[3], store, lazy_callable: lazy_bind)
         call(node[1], args, store, kw)
       when :yield
         Python.yield_value(node[1].nil? ? nil : evaluate(node[1], store))
@@ -512,11 +521,16 @@ module Renpy
     end
 
     # Positional and keyword argument values, `*seq` and `**dict` spread.
-    def self.call_args(arg_nodes, kw_nodes, store)
+    # lazy_callable: the first positional node is partial()/curry's callable
+    # binding, evaluated through bound_callable so an unresolvable bare name is
+    # stored as a PyUnresolved marker instead of aborting argument evaluation.
+    def self.call_args(arg_nodes, kw_nodes, store, lazy_callable: false)
       args = []
-      arg_nodes.each do |n|
+      arg_nodes.each_with_index do |n, i|
         if n[0] == :star
           args.concat(iter_values(evaluate(n[1], store)))
+        elsif lazy_callable && i == 0
+          args.push(bound_callable(n, store))
         else
           args.push(evaluate(n, store))
         end
@@ -535,6 +549,26 @@ module Renpy
         end
       end
       [args, kw]
+    end
+
+    # Evaluates partial()/curry's bound callable (its first positional arg).
+    # functools.partial stores that value without calling it, so a bare game
+    # name this runtime cannot resolve (a KS transition/factory class) must
+    # not raise here and skip the whole enclosing definition: keep it as a
+    # lazy PyUnresolved marker instead. The marker raises only if the partial
+    # is later invoked (Python.call_value); ordinary name lookups elsewhere
+    # keep their normal NameError.
+    def self.bound_callable(node, store)
+      evaluate(node, store)
+    rescue ExprError => e
+      # why: defer ONLY a failed bare name lookup (NameError), and only when
+      # the callable expression itself is that name. A nested error inside a
+      # larger expression, an UnsupportedCall, or an AttributeError re-raises;
+      # this is a narrow rescue, not method_missing/send/const_get/eval.
+      raise unless node[0] == :name
+      m = e.message.match(/\Aname '(.+)' is not defined\z/)
+      raise if m.nil?
+      PyUnresolved.new(m[1])
     end
 
     # List, set and dict comprehensions and generator expressions (a lazy
@@ -3704,6 +3738,20 @@ module Renpy
     end
   end
 
+  # A callable name partial()/curry bound at definition time that this runtime
+  # could not resolve (a game-specific transition/factory class). It is stored
+  # as the partial's fn so the enclosing definition (a transition list) binds;
+  # Python.call_value raises/logs only if the binding is actually invoked, so a
+  # headless store that never calls it degrades instead of skipping the whole
+  # definition. Carries the original bare name for the log/error message.
+  class PyUnresolved
+    attr_reader :name
+
+    def initialize(name)
+      @name = name
+    end
+  end
+
   # functools.partial: a callable with bound leading args/kwargs.
   class PyPartial
     attr_reader :fn, :args, :kwargs
@@ -4033,6 +4081,17 @@ module Renpy
     end
 
     def self.call_value(f, args, kwargs, store)
+      if f.is_a?(PyUnresolved)
+        # The binding stored a name that could not resolve at definition time.
+        # It only reaches here if the partial/curry is actually invoked; log
+        # with the original NameError and raise rather than silently running.
+        # The headless transition/statement runtime rescues this narrowly and
+        # degrades (dissolve/skip); it does not run these game-specific sound
+        # or ATL transitions, so definition-time binding is the win.
+        msg = "name '#{f.name}' is not defined"
+        $stderr.puts "[RENPY] partial/curry invoked with unresolved callable: #{msg}"
+        raise ExprError, msg
+      end
       return invoke(f, args, kwargs, store) if f.is_a?(PyFunc)
       return invoke(f.fn, [f.recv] + args, kwargs, store) if f.is_a?(PyMethod)
       return call_value(f.fn, f.args + args, kwargs, store) if f.is_a?(PyPartial)
