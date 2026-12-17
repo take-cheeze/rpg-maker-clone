@@ -2336,6 +2336,16 @@ assert("Ren'Py achievement module: has reports no unlocks and sync is a no-op") 
   assert_equal false, ret
 end
 
+assert("Ren'Py list_saved_games returns an empty save list headless") do
+  st = {}
+  Renpy::Python.run([[0, "def saves():"],
+                     [4, "slots = renpy.list_saved_games()"],
+                     [4, "return len(slots)"]], st)
+  ok, ret = Renpy::PyLib.screen_call(st["saves"], [], st, "saves")
+  assert_true ok
+  assert_equal 0, ret
+end
+
 assert("Ren'Py MouseDisplayable is an accepted empty cursor displayable") do
   st = {}
   Renpy::Python.run([[0, "def mk_mouse():"],
