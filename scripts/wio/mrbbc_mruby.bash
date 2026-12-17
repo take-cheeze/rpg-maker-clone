@@ -129,7 +129,7 @@ NFCXX="$nfcxx" ruby -e '
   # WIO_MRBBC_PRUNE=0 keeps every method body (a measurement baseline)
   # --closed-consts: the world is closed and its constants do not change after their definitions run, so a read is an inlined
   # immediate or a global its definition writes, with no lookup; WIO_CLOSED_CONSTS=0 reads them all through the constant cache
-  static_const = ENV["WIO_CLOSED_CONSTS"] == "0" ? [] : ["--closed-consts", "--closed-native=#{root}/scripts/wio/closed_native.txt"]
+  static_const = ENV["WIO_CLOSED_CONSTS"] == "0" ? [] : ["--closed-consts", "--closed-native=#{root}/scripts/wio/closed_native.txt", "--closed-host=#{root}/scripts/wio/closed_host.txt"]
   prune = ENV["WIO_MRBBC_PRUNE"] == "0" ? [] : ["--prune-uncalled", "--keep-names=#{work}/keep_names.txt"]
   entries = %w[initialize/1 main_loop/0 current_scene_name/0].map { |name| "--entry-point=RPG2k##{name}" }
   args = entries + ["--value=4", "--pointer=4", "--no-ic", "--call-error-bytes=#{err_bytes}", "--no-ver-loops", "--no-ver-regions", "--no-enter-inline", "--no-rt-direct", "--shared-dispatch", "--flat-dispatch", "--no-flt-inline", "--no-mul-inline", "--no-live-roots", "--sym-ids", "--without-gem=mruby-time", "--without-gem=mruby-proc-ext"] + static_const + ENV.fetch("MRBBC_LOWER_EXTRA", "").split + prune + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]

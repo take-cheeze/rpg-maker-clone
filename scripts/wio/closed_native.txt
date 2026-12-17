@@ -2,10 +2,16 @@
 # scripts/wio/mrbbc_mruby.bash): each is read once at the start of the program and then is one global. A constant the host may or may
 # not define (GAME_DIR, RTP_DIR, RPG2K_*, LCF_EAGER_*, Time) stays a lookup.
 ArgumentError
+File
 Hash
 Integer
+Object
 RuntimeError
 StandardError
 String
 Symbol
 TypeError
+WeakRef
+Rect RGSS::Rect
+Color RGSS::Color
+Tone RGSS::Tone
