@@ -84,6 +84,7 @@ module RGSS
     def self.failure_reason(_f); 'not loaded'; end
     def clear; end
     def _defer(_on = true); self; end
+    def _pack; self; end
     def fill_rect(*a); (@fill_calls ||= []) << a; end
     attr_reader :fill_calls
     # Recorded so the bush-depth checks can assert *how* a character frame was
@@ -933,7 +934,7 @@ class FakeParent
   # ChipsetEditor's own save-to-disk check.
   def db_path; File.join(@map_dir, 'RPG_RT.ldb'); end
   # Scene::Map#try_open_menu pushes a Scene::Menu; record it instead.
-  def push(scene); @pushed << scene; end
+  def push(scene = nil); @pushed << (scene || yield); end
   # Scene::SaveLoad (and every field submenu) pops itself on cancel / once its
   # save confirmation banner is dismissed; count the calls rather than
   # modelling a real scene stack here.
@@ -15106,7 +15107,7 @@ TitleParent = Struct.new(:db, :map_tree, :hide_title_flag, :any_save_flag) do
   # menu scenes).
   def load_save_state(_slot = 1); nil; end
   def pushed; @pushed ||= []; end
-  def push(scene); pushed << scene; end
+  def push(scene = nil); pushed << (scene || yield); end
   # Kept for parity with the real RPG2k#continue_game the --rpg2k_continue
   # headless flag still calls directly (Scene::Title#update), even though no
   # check here drives that path through a TitleParent.

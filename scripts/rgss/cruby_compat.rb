@@ -1001,6 +1001,10 @@ module RGSS
       on ? clear : self
     end
 
+    def _pack
+      self
+    end
+
     def fill_rect(*args)
       if args.size <= 2
         r, col = args

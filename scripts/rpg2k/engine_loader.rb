@@ -61,3 +61,6 @@ module EngineLoader
     end
   end
 end
+
+# Window's shared draw rects are built at class-body time, so Rect has to exist before main.rb loads.
+Rect = Struct.new(:x, :y, :width, :height) unless defined?(::Rect)
