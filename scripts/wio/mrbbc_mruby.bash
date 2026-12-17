@@ -172,7 +172,7 @@ RT_FLAGS=(
   # Collect before transient title objects fill the pool and crowd out native graphics allocations.
   -DMRBBC_GC_MIN_THRESHOLD=4096 -DMRBBC_GC_GROWTH_PERCENT=6
   -DMRBBC_HOST_IO=1
-  -DMRBBC_SEPARATE_GEMS=1 -DMRBBC_CRMATH=0 -DMRBBC_LOOKUP_CACHE=${WIO_LOOKUP_CACHE:-8}
+  -DMRBBC_SEPARATE_GEMS=1 -DMRBBC_CRMATH=0 -DMRBBC_LOOKUP_CACHE=8
   # no send IC, ivar cache or SEND_CACHE here: a collection keeps the lookup caches; 4 constants for the reads that stay lookups
   # (the native constants and the A::B of a receiver --closed-consts cannot prove)
   -DMRBBC_STABLE_LOOKUP=1 -DMRBBC_CONST_CACHE=${WIO_CONST_CACHE:-4}
