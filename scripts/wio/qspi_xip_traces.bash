@@ -16,7 +16,8 @@ mkdir -p "$out"
   > "$out/seed.log" 2>&1 || { echo "qspi_xip_traces: the seed run failed (see $out/seed.log)" >&2; exit 1; }
 
 # NAME CONFIG TRACE_SECOND: the new game, maps, the menu and its item list, a battle shown and one fought, an event
-# battle, and a map while it is still being entered.
+# battle, a map while it is still being entered, and the first seconds of a map and of a fight (the game's files being
+# found and loaded, the code a steady frame never runs).
 scenes=(
   "newgame frames=20000;new_game=1 30"
   "m371 preview_map=371;frames=20000;new_game=1 30"
@@ -29,6 +30,9 @@ scenes=(
   "battle preview_map=371;battle_troop=1;battle_play=0;frames=20000;new_game=1 30"
   "fight preview_map=371;battle_troop=1;battle_play=1;frames=20000;new_game=1 30"
   "evbattle3 preview_map=3;frames=20000;new_game=1 25"
+  "m371load preview_map=371;frames=20000;new_game=1 5"
+  "fightload5 preview_map=371;battle_troop=1;battle_play=1;frames=20000;new_game=1 5"
+  "fightload10 preview_map=371;battle_troop=1;battle_play=1;frames=20000;new_game=1 10"
 )
 run() { # NAME CONFIG TRACE_SECOND
   "$root/scripts/wio/renode_game.bash" "$elf" "$game" --sd pack --config "$2" --qspi-in "$out/seed.bin" --seconds 45 \

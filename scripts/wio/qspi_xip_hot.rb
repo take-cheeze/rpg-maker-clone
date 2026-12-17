@@ -19,6 +19,9 @@
 #
 # Usage: ruby scripts/wio/qspi_xip_hot.rb [--world WORLD.ir --mrbbc-out FILE] [--map MAP --cold FILE] FIRMWARE.elf \
 #          BUDGET_BYTES TRACE... > app/wio/qspi_xip_hot.txt          (FILE: app/wio/mrbbc_hot.txt)
+#   --world WORLD.ir --trim HOT_LIST MRBBC_LIST (FIRMWARE.elf of a build that has the lists, BUDGET_BYTES 0) rewrites the two
+#   lists without the pins whose functions no trace executes; a line with a `# keep` comment stays (it runs before the
+#   window opens, which the traces do not see).
 #   --map and --cold (the link's map, app/wio/qspi_xip_cold.txt) also list the libmruby functions no trace fetched.
 #        ruby scripts/wio/qspi_xip_hot.rb --stats FIRMWARE.elf TRACE...
 #   --stats prints each trace's instructions, the line misses of its QSPI and internal fetches, and the cycles the
@@ -100,7 +103,7 @@ end
 # scripts/wio/qspi_xip_hot_check.rb loads the definitions above.
 return unless __FILE__ == $PROGRAM_NAME
 
-world = mrbbc_out = map = cold_out = nil
+world = mrbbc_out = map = cold_out = trim = nil
 args = ARGV.dup
 while args[0]&.start_with?('--') && args[0] != '--check' && args[0] != '--stats'
   case args.shift
@@ -108,11 +111,13 @@ while args[0]&.start_with?('--') && args[0] != '--check' && args[0] != '--stats'
   when '--mrbbc-out' then mrbbc_out = args.shift
   when '--map' then map = args.shift
   when '--cold' then cold_out = args.shift
-  else abort "usage: #{$PROGRAM_NAME} [--world WORLD.ir --mrbbc-out FILE] [--map MAP --cold FILE] FIRMWARE.elf BUDGET_BYTES TRACE..."
+  when '--trim' then trim = [args.shift, args.shift]
+  else abort "usage: #{$PROGRAM_NAME} [--world WORLD.ir --mrbbc-out FILE] [--map MAP --cold FILE] [--trim HOT_LIST MRBBC_LIST] FIRMWARE.elf BUDGET_BYTES TRACE..."
   end
 end
-abort '--world and --mrbbc-out go together' if world.nil? != mrbbc_out.nil?
+abort '--world and --mrbbc-out go together' if world.nil? != mrbbc_out.nil? && !trim
 abort '--map and --cold go together' if map.nil? != cold_out.nil?
+abort '--trim needs --world' if trim && world.nil?
 
 if ARGV[0] == '--check'
   abort "usage: #{$PROGRAM_NAME} --check FIRMWARE.elf [HOT_LIST]" unless ARGV[1]
@@ -136,11 +141,14 @@ def misses(path)
   tags = Array.new(SETS) { [] } # most recently used last
   per_line = Hash.new(0)
   fetched = {}
+  executed = {}
   last = nil
   n = 0
   File.foreach(path) do |l|
     n += 1
-    line = l.to_i(16) >> 4
+    pc = l.to_i(16)
+    executed[pc] = true if pc < QSPI.begin
+    line = pc >> 4
     next if line == last
 
     last = line
@@ -154,10 +162,10 @@ def misses(path)
     set.push(line)
     per_line[line] += 1
   end
-  [n, per_line, fetched.keys]
+  [n, per_line, fetched.keys, executed.keys]
 end
 
-# The traces' misses, one process each: [instructions, per-line misses, fetched lines] per path.
+# The traces' misses, one process each: [instructions, per-line misses, fetched lines, executed internal pcs] per path.
 def trace_misses(traces)
   readers = traces.map do |path|
     r, w = IO.pipe
@@ -211,6 +219,34 @@ if cold_out
   warn format('qspi_xip_hot: %d cold functions, %d bytes', cold.size, internal.select { |f| cold.include?(f[:name]) }.sum { |f| f[:size] })
 end
 
+if trim
+  require_relative 'mrbbc_names'
+  ran = counted.flat_map { |c| c[3] }.uniq.sort
+  internal = symbols(elf).select { |f| f[:size].positive? && f[:addr] >= 0x4000 && f[:addr] < QSPI.begin }
+  executed = lambda do |fs|
+    fs.any? { |f| (i = ran.bsearch_index { |pc| pc >= f[:addr] }) && ran[i] < f[:addr] + f[:size] }
+  end
+  names = MrbbcNames.names(File.foreach(world))
+  dropped = Hash.new(0)
+  trim.zip([:glob, :ruby]).each do |path, kind|
+    kept = File.readlines(path).reject do |l|
+      # A Ruby name has a `#` of its own: only a whole-line comment is one there.
+      body, comment = kind == :glob ? l.split('#', 2) : (l.start_with?('#') ? ['', ''] : [l, nil])
+      glob = kind == :glob ? body.split.last : body.strip
+      next false if glob.nil? || glob.empty? || comment.to_s.strip.start_with?('keep') || (kind == :glob && !body.start_with?('internal '))
+
+      members = internal.select { |f| kind == :glob ? File.fnmatch(glob, f[:name]) : names[f[:name]] == glob }
+      drop = !members.empty? && !executed.call(members)
+      dropped[kind] += members.sum { |f| f[:size] } if drop
+      drop
+    end
+    kept.map! { |l| kind == :ruby ? l.sub(/\A# \d+ functions/, "# #{kept.count { |k| !k.start_with?('#') }} functions") : l }
+    File.write(path, kept.join)
+  end
+  warn format('qspi_xip_hot: --trim drops %d bytes of C pins and %d of compiled Ruby no trace executes', dropped[:glob], dropped[:ruby])
+  exit 0
+end
+
 if stats
   traces.zip(counted).each do |path, (n, per_line)|
     q = per_line.select { |line, _| QSPI.cover?(line << 4) }.values.sum
@@ -234,7 +270,7 @@ counted.zip(traces).each do |(_, per_line), path|
   owned = per_line.filter_map do |line, n|
     i = starts.bsearch_index { |a| a > (line << 4) }
     f = funcs[(i || funcs.size) - 1]
-    [f, n] if f && (line << 4) < f[:addr] + f[:size]
+    [f, n] if f && (line << 4) >= f[:addr] && (line << 4) < f[:addr] + f[:size]
   end
   total = owned.sum { |_, n| n }.to_f
   warn "qspi_xip_hot: #{File.basename(path)}: #{total.to_i} line misses in candidate code"
