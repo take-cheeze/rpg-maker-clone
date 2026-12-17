@@ -7533,14 +7533,10 @@ module Game
     # One common event's loaded record -- the same "opaque arbitrarily-keyed
     # container -> named record" conversion Scene::Map's own MapEventState
     # already got (see that class's own comment for the full rationale).
-    # `guarded` is never actually set by #load below (unlike MapEventState's
-    # own same-named field, which #build_event does set from the page) --
-    # it is here only because Scene::Map#start_autostart/#build_parallels
-    # read `c.guarded` off a common event record too (mirroring the map-
-    # event auto-start gate), so it stays nil. #load sets every other field
-    # right after `.new`; `id` is the only one typed up front.
+    # A common event has no `guarded` (Scene::Map reads it off map events only).
+    # #load sets every other field right after `.new`; `id` is the only one typed up front.
     class CommonEventRecord
-      attr_accessor :id, :trigger, :need_flag, :switch_id, :lcf_chunk, :guarded
+      attr_accessor :id, :trigger, :need_flag, :switch_id, :lcf_chunk
 
       def initialize
         @id = 0
@@ -7549,7 +7545,6 @@ module Game
         @switch_id = nil
         @lcf_chunk = nil
         @commands = nil
-        @guarded = nil
         @table = nil
       end
 
