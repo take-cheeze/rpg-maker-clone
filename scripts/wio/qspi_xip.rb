@@ -21,12 +21,15 @@ module QspiXip
   # Objects that go to QSPI whole: the microSD card's FAT driver (app/wio/wio_sd.py builds it there), which runs only
   # while a game file is opened or read, and the QSPI cache (app/wio/src/wio_image_cache*.cxx), which runs when a
   # bitmap or file is fetched; its flash writes are QSPI_WRITE's, which stay internal.
-  # libm's double pow, fmod and argument reduction, and newlib's scanf, fclose, setvbuf, strerror and hex float parsing:
-  # no frame runs them. newlib's float formatting, fflush and stdio's init stay internal: constructors and operator
-  # new's out-of-memory stop print through them.
+  # What no traced frame runs and no frame before the window opens does: libm's pow, fmod, sqrt and argument reduction,
+  # newlib's strtod, scanf, fclose, fseeko, setvbuf and strerror, and the C++
+  # runtime's exception personality and type_info, whose unwind index is in QSPI too. newlib's float formatting
+  # (dtoa, mprec), strtoul, fflush and stdio's init stay internal: constructors and operator new's out-of-memory stop
+  # print through them.
   COLD_OBJECTS = (['*/wio_sd/*.o', '*/src/wio_image_cache*.o', '*/src/wio_msg*.o'] +
-                  %w[e_pow e_fmod e_rem_pio2 k_rem_pio2].map { |m| "*libm.a:libm_a-#{m}.o" } +
-                  %w[nano-svfscanf nano-vfscanf_i fclose gdtoa-gethex setvbuf strerror].map { |m| "*libc_nano.a:libc_a-#{m}.o" }).freeze
+                  %w[e_pow w_pow e_fmod w_fmod e_sqrt e_rem_pio2 k_rem_pio2 ef_rem_pio2 kf_rem_pio2 kf_cos kf_sin].map { |m| "*libm.a:libm_a-#{m}.o" } +
+                  %w[nano-svfscanf nano-vfscanf_i fclose gdtoa-gethex gdtoa-hexnan setvbuf strerror strtod fseeko refill].map { |m| "*libc_nano.a:libc_a-#{m}.o" } +
+                  %w[eh_personality eh_catch class_type_info eh_arm tree].map { |m| "*libstdc++_nano.a:#{m}.o" }).freeze
   HERE = File.expand_path('../../app/wio', __dir__)
   # A pinned function stays internal whatever GCC's guess about it, and so do its string literals, which
   # -fdata-sections names after it. `data` pins read-only data to internal flash the way `internal` pins functions.

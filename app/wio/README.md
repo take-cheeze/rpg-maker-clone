@@ -56,7 +56,8 @@ no traced frame runs to QSPI to make the room, and `qspi_xip_check.rb` demands 8
 them (CI links bigger than a local build, so the lists leave well over that). To redo them, build with `WIO_QSPI_HOT=0`
 (no lists), trace the scenes with `scripts/wio/qspi_xip_traces.bash` and run `scripts/wio/qspi_xip_hot.rb` on the traces
 (its header has the command, `--map` and `--cold` write the cold list); a second run over the traces of a build that has
-the lists adds the functions still missing. `qspi_xip_hot.rb --stats` prices a build's traces. `scripts/wio/build.bash`
+the lists adds the functions still missing, and `--trim` drops the pins no trace executes. `qspi_xip_hot.rb --stats` prices a
+build's traces. `scripts/wio/build.bash`
 fails when over a quarter of either list matches nothing, which means they need new traces.
 The link then moves single small functions across where that saves more of the 8-byte long-branch veneers between
 the two flashes than it costs (`scripts/wio/veneer_place.rb`; `WIO_VENEER_PLACE=0` turns it off).
