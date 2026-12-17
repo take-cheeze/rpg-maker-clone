@@ -36,6 +36,21 @@
 
 #include "rgss_audio.hxx"
 
+#ifdef WIO_FRAME_STATS
+// WIO_FRAME_STATS (wio_game_main.cxx): microseconds inside the play calls.
+extern "C" uint32_t wio_stat_audio_us;
+uint32_t wio_stat_audio_us;
+namespace {
+struct AudioTimer {
+  uint32_t t0 = micros();
+  ~AudioTimer() { wio_stat_audio_us += micros() - t0; }
+};
+}  // namespace
+#define WIO_AUDIO_TIMED() AudioTimer audio_timer_
+#else
+#define WIO_AUDIO_TIMED() ((void)0)
+#endif
+
 namespace {
 
 // The board package defines WIO_BUZZER (variants/wio_terminal/variant.h).
@@ -422,6 +437,7 @@ void wbgm_play(const char* path,
                int pitch,
                int pos_ms,
                int fadein_ms) {
+  WIO_AUDIO_TIMED();
   (void)volume;     // fixed 50% duty: accepted, not applied (documented)
   (void)fadein_ms;  // no amplitude control: starts at once (documented)
   (void)pos_ms;     // mid-track resume into a note list: restart (documented)
@@ -456,6 +472,7 @@ int wbgm_pos(void) {
 }
 
 void wme_play(const char* path, int volume, int pitch, int fadein_ms) {
+  WIO_AUDIO_TIMED();
   (void)volume;
   (void)fadein_ms;
   if (!g_me_active)

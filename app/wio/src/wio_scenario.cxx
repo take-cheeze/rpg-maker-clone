@@ -30,6 +30,29 @@ long g_frames = 0;
 long g_shot_frame = 0;
 
 #ifndef SL6806
+// "tap FRAME KEY [EVERY]": the key is held for kTapFrames frames from FRAME,
+// and again every EVERY frames when that is given.
+constexpr int kMaxTaps = 8;
+constexpr long kTapFrames = 3;
+struct Tap {
+  long frame;
+  long every;
+  uint8_t key;
+};
+Tap g_taps[kMaxTaps];
+int g_ntaps = 0;
+
+int key_of(const char* name) {
+  static const char* const kNames[] = {"UP", "DOWN", "LEFT", "RIGHT",
+                                       "A",  "B",    "C"};
+  for (int i = 0; i < 7; ++i)
+    if (std::strcmp(name, kNames[i]) == 0)
+      return i;  // WIO_INPUT_UP.. WIO_INPUT_C are 0..6
+  return -1;
+}
+#endif
+
+#ifndef SL6806
 // The SL6806 panel cannot be read back (wio_lcd_read there is blank).
 void put_le32(uint8_t* p, uint32_t v) {
   for (int i = 0; i < 4; ++i)
@@ -77,6 +100,20 @@ bool write_shot(long frame) {
 
 static long g_scenario_frames = 0;
 
+#ifndef SL6806
+// The keys the scenario's taps hold now, for the input scan to add.
+static uint64_t scenario_keys(void) {
+  uint64_t mask = 0;
+  for (int i = 0; i < g_ntaps; ++i) {
+    const long since = g_frames - g_taps[i].frame;
+    if (since >= 0 &&
+        (g_taps[i].every ? since % g_taps[i].every : since) < kTapFrames)
+      mask |= 1ull << g_taps[i].key;
+  }
+  return mask;
+}
+#endif
+
 void wio_scenario_load(WioGameOptions& opt) {
   const int h = wio_sd_open(kFile);
   if (h < 0)
@@ -107,6 +144,14 @@ void wio_scenario_load(WioGameOptions& opt) {
       opt.battle_troop = a;
       opt.new_game = true;
       wio_logf(WIO_TAG " SCENARIO battle troop %ld\n", a);
+#ifndef SL6806
+    } else if (char key[8];
+               std::sscanf(line, "tap %ld %7s %ld", &a, key, &b) >= 2 &&
+               key_of(key) >= 0 && g_ntaps < kMaxTaps) {
+      g_taps[g_ntaps++] = {a, b > 0 ? b : 0, static_cast<uint8_t>(key_of(key))};
+      wio_input_set_extra(scenario_keys);
+      wio_logf(WIO_TAG " SCENARIO tap %s at frame %ld every %ld\n", key, a, b);
+#endif
     } else if (std::sscanf(line, "shot %ld", &a) == 1) {
       g_shot_frame = a;
       wio_logf(WIO_TAG " SCENARIO screenshot at frame %ld\n", a);

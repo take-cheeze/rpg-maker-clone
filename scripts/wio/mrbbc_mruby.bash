@@ -52,6 +52,12 @@ LTO=-flto
 [ "${WIO_LTO:-1}" = 0 ] || [ "$target" = xtensa ] && LTO=
 # MRBBC_BOARD_DEFS: another Cortex-M4F board's defines in place of the Wio Terminal's (scripts/sl6806/build.bash).
 BOARD_DEFS="${MRBBC_BOARD_DEFS:--DWIO_TERMINAL -DARDUINO=10812 -DARDUINO_ARCH_SAMD -DF_CPU=120000000L -D__SAMD51P19A__ -D__SAMD51__ -D__FPU_PRESENT -DARM_MATH_CM4 -DARDUINO_WIO_TERMINAL}"
+# WIO_BUILD_FLAGS' -D flags (scripts/wio/build.bash) reach the gem's sources too, as -DWIO_FRAME_STATS needs.
+if [ -z "${MRBBC_BOARD_DEFS:-}" ]; then
+  for flag in ${WIO_BUILD_FLAGS:-}; do
+    case "$flag" in -D*) BOARD_DEFS="$BOARD_DEFS $flag" ;; esac
+  done
+fi
 # The call-error record's buffers (mrbrt.h MrbbcCallError) are in the stack of every rescue and protect: a class name or a message
 # past these is cut in the record (the exception object keeps it whole). The lowering is told their sum.
 ERR_KIND=${MRBBC_ERROR_KIND_BYTES:-64} ERR_MSG=${MRBBC_ERROR_MESSAGE_BYTES:-128}
@@ -166,7 +172,7 @@ RT_FLAGS=(
   # Collect before transient title objects fill the pool and crowd out native graphics allocations.
   -DMRBBC_GC_MIN_THRESHOLD=4096 -DMRBBC_GC_GROWTH_PERCENT=6
   -DMRBBC_HOST_IO=1
-  -DMRBBC_SEPARATE_GEMS=1 -DMRBBC_CRMATH=0 -DMRBBC_LOOKUP_CACHE=8
+  -DMRBBC_SEPARATE_GEMS=1 -DMRBBC_CRMATH=0 -DMRBBC_LOOKUP_CACHE=${WIO_LOOKUP_CACHE:-8}
   # no send IC, ivar cache or SEND_CACHE here: a collection keeps the lookup caches; 4 constants for the reads that stay lookups
   # (the native constants and the A::B of a receiver --closed-consts cannot prove)
   -DMRBBC_STABLE_LOOKUP=1 -DMRBBC_CONST_CACHE=${WIO_CONST_CACHE:-4}

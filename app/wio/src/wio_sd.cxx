@@ -27,6 +27,9 @@ WioSdState wio_sd_state() {
 #include <cstring>
 
 #include "fatfs/ff.h"
+#ifdef WIO_FRAME_STATS
+#include "wio_game.h"
+#endif
 #include "wio_msg.h"
 
 // Seeed_sdcard_hal.cpp: registers the card as a FatFs drive, the drive number
@@ -243,7 +246,30 @@ WioSdState wio_sd_state() {
   return g_begun ? g_state : WIO_SD_NO_CARD;
 }
 
+#ifdef WIO_FRAME_STATS
+// WIO_FRAME_STATS (wio_game_main.cxx): card opens, how many found nothing, and
+// the microseconds they took.
+extern "C" {
+uint32_t wio_stat_sd_us, wio_stat_sd_opens, wio_stat_sd_miss;
+}
+static int sd_open(const char* rel);
 int wio_sd_open(const char* rel) {
+  const uint32_t t0 = micros();
+  const int h = sd_open(rel);
+  const uint32_t us = micros() - t0;
+  wio_stat_sd_us += us;
+  if (us > 20000)
+    wio_logf("[Wio] SD open %s: %d, %lu ms\n", rel, h,
+             static_cast<unsigned long>(us / 1000));
+  ++wio_stat_sd_opens;
+  if (h < 0)
+    ++wio_stat_sd_miss;
+  return h;
+}
+static int sd_open(const char* rel) {
+#else
+int wio_sd_open(const char* rel) {
+#endif
   if (wio_sd_state() != WIO_SD_GAME)
     return -ENOENT;
   WCHAR path[128];  // on the stack of the deepest call (the Bitmap loader's)

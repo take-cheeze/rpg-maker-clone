@@ -17,6 +17,7 @@
 #   scripts/wio/sd_upload.rb GAME_DIR:/rpg2k .pio/build/wio/firmware_qspi.bin:/qspi.bin
 require 'optparse'
 require_relative '../serial/tty_port'
+require_relative 'wio_serial'
 
 CHUNK = 4096 # the loader's receive buffer (sd_upload_main.cxx)
 
@@ -67,7 +68,7 @@ def expand(local, remote)
     dirs.reject { |n| File.symlink?(File.join(local, n)) }.flat_map { |n| expand(File.join(local, n), "#{base}/#{n}") }
 end
 
-port = '/dev/ttyACM0'
+port = WioSerial.port
 baud = 115_200
 parser = OptionParser.new do |o|
   o.banner = 'usage: sd_upload.rb [--port PORT] [--baud BAUD] LOCAL:REMOTE [LOCAL:REMOTE ...]'
