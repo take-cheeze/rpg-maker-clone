@@ -1,0 +1,1 @@
+- Wio: a one-byte integer, boolean or byte field of a database or map row is read in place, so no String is built for it (3 to 6 KB more free heap on event-heavy maps).
