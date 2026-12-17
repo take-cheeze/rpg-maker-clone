@@ -14,7 +14,7 @@ class RPG2k
       # One Parallel Process in @parallels (#new_parallel): its interpreter and command list, the gate switch (nil:
       # none), the map event (nil for a common event) or common event id, and the Wait countdown (nil: not waiting).
       class Parallel
-        attr_reader :interp, :commands, :gate_switch, :common_event_id
+        attr_reader :interp, :gate_switch, :common_event_id, :commands
         attr_accessor :event, :wait_timer
 
         def initialize(interp, commands, gate_switch, event, common_event_id)
@@ -24,6 +24,44 @@ class RPG2k
           @wait_timer = nil
           @event = event
           @common_event_id = common_event_id
+        end
+
+        def live_interp
+          @interp
+        end
+
+        def release_idle; end
+      end
+
+      # A common event's process behind a gate switch: its command list and interpreter are made at its first step
+      # with the gate open (#make_parallel_interp), and dropped when the gate is shut and the process is between laps.
+      class GatedParallel < Parallel
+        def initialize(scene_ref, record, gate_switch)
+          super(nil, nil, gate_switch, nil, record.id)
+          @scene_ref = scene_ref
+          @record = record
+          @started = false
+        end
+
+        def commands
+          @record.commands
+        end
+
+        def interp
+          it = @interp
+          return it if it
+
+          it = @scene_ref.__getobj__.make_parallel_interp(@record.commands, nil, @common_event_id, !@started)
+          @started = true
+          @interp = it
+        end
+
+        # Only a process that keeps nothing a fresh lap would not start with is dropped (Interpreter#restartable?).
+        def release_idle
+          it = @interp
+          return unless it && @wait_timer.nil? && it.restartable?
+
+          @interp = nil
         end
       end
 
@@ -39,22 +77,38 @@ class RPG2k
       TILE_PLANES = 3
       TILE_NONE = -32_768
 
-      # One live map event's full per-frame state: identity/paging fields set
-      # once by #build_event, plus render/movement fields updated every real
-      # frame (#animate_event/#step_event/#walk_slide_step/...). Used to be a
-      # plain class.
+      # One live map event's full per-frame state: identity/paging fields set once by #build_event, plus render/movement
+      # fields updated every real frame (#animate_event/#step_event/#walk_slide_step/...).
       #
-      # #build_event writes the first 23 fields right after `.new` (the
-      # typed defaults below are never read); `flash` (#apply_sprite_flash),
-      # `forced_route`/`forced_freq` (#force_event_move_route) and
-      # `crossed_hero_this_frame` (#step_event's own touch-trigger edge
-      # tracking) are set only later, so they start nil.
+      # The flags and small numbers share @bits, and the fields only some events ever get (a flash, a forced route)
+      # are made on first write: every full event pays for each ivar slot, whether it is set or not.
       class MapEventState
+        # The extra fields: set by #apply_sprite_flash and #force_event_move_route.
+        class Extra
+          attr_accessor :flash, :forced_route, :forced_freq
+
+          def initialize
+            @flash = nil
+            @forced_route = nil
+            @forced_freq = nil
+          end
+        end
+
+        F_GUARDED = 1
+        F_OVERLAP = 2
+        F_TRANSLUCENT = 4
+        F_MOVING = 8
+        F_JUMPING = 16
+        F_COMMANDS_READ = 32
+        F_CROSSED = 64 # #step_event's touch-trigger edge tracking
+        LAYER_SHIFT = 7
+        ANIM_SHIFT = 11
+        PATTERN_SHIFT = 15
+        MOVE_TYPE_SHIFT = 19
+
         attr_reader :char
-        attr_accessor :id, :page, :page_number, :trigger, :guarded, :move_type, :route,
-                      :move_timer, :layer, :overlap_forbidden, :translucent, :anim_type, :base_dir,
-                      :base_pattern, :anim_phase, :anim_count, :moving, :disp_x, :disp_y, :move_count,
-                      :slide_frac, :jumping, :flash, :forced_route, :forced_freq, :crossed_hero_this_frame
+        attr_accessor :id, :page, :page_number, :trigger, :route, :move_timer, :base_dir, :anim_phase, :anim_count,
+                      :disp_x, :disp_y, :move_count, :slide_frac
 
         # The Game::Character is given here, so @char is set before any read
         # (its declaration has no `?`).
@@ -65,39 +119,81 @@ class RPG2k
           @page_number = nil
           @trigger = nil
           @commands = nil
-          @commands_read = false
-          @guarded = false
-          @move_type = 0
+          @bits = 0
           @route = nil
           @move_timer = 0
-          @layer = 0
-          @overlap_forbidden = false
-          @translucent = false
-          @anim_type = 0
           @base_dir = nil
-          @base_pattern = 0
           @anim_phase = 0
           @anim_count = 0
-          @moving = false
           @disp_x = 0
           @disp_y = 0
           @move_count = 0
           @slide_frac = 0
-          @jumping = false
-          @flash = nil
-          @forced_route = nil
-          @forced_freq = nil
-          @crossed_hero_this_frame = nil
+          @extra = nil
+        end
+
+        def guarded; @bits & F_GUARDED != 0; end
+        def overlap_forbidden; @bits & F_OVERLAP != 0; end
+        def translucent; @bits & F_TRANSLUCENT != 0; end
+        def moving; @bits & F_MOVING != 0; end
+        def jumping; @bits & F_JUMPING != 0; end
+        def crossed_hero_this_frame; @bits & F_CROSSED != 0; end
+        def layer; (@bits >> LAYER_SHIFT) & 15; end
+        def anim_type; (@bits >> ANIM_SHIFT) & 15; end
+        def base_pattern; (@bits >> PATTERN_SHIFT) & 15; end
+        def move_type; (@bits >> MOVE_TYPE_SHIFT) & 15; end
+
+        def guarded=(v); flag(F_GUARDED, v); end
+        def overlap_forbidden=(v); flag(F_OVERLAP, v); end
+        def translucent=(v); flag(F_TRANSLUCENT, v); end
+        def moving=(v); flag(F_MOVING, v); end
+        def jumping=(v); flag(F_JUMPING, v); end
+        def crossed_hero_this_frame=(v); flag(F_CROSSED, v); end
+        def layer=(v); field(LAYER_SHIFT, v); end
+        def anim_type=(v); field(ANIM_SHIFT, v); end
+        def base_pattern=(v); field(PATTERN_SHIFT, v); end
+        def move_type=(v); field(MOVE_TYPE_SHIFT, v); end
+
+        def flash; x = @extra; x && x.flash; end
+        def forced_route; x = @extra; x && x.forced_route; end
+        def forced_freq; x = @extra; x && x.forced_freq; end
+
+        def flash=(v)
+          (@extra ||= Extra.new).flash = v unless v.nil? && @extra.nil?
+          v
+        end
+
+        def forced_route=(v)
+          (@extra ||= Extra.new).forced_route = v unless v.nil? && @extra.nil?
+          v
+        end
+
+        def forced_freq=(v)
+          (@extra ||= Extra.new).forced_freq = v unless v.nil? && @extra.nil?
+          v
         end
 
         # LAZY_COMMANDS: the page's command list, decoded on the first read. Most events are never run or asked
         # whether they have one, so their lists stay undecoded; the page record keeps the decode (LCF::Array1D#[]),
         # so every read returns the same list.
         def commands
-          return @commands if @commands_read
+          return @commands if @bits & F_COMMANDS_READ != 0
 
-          @commands_read = true
+          @bits |= F_COMMANDS_READ
           @commands = @page && LCF.field(@page, :event_commands)
+        end
+
+        private
+
+        def flag(bit, on)
+          @bits = on ? @bits | bit : @bits & ~bit
+          on
+        end
+
+        # A 4-bit number at +shift+; the editor's values (layer, animation type, pattern, movement type) are below 16.
+        def field(shift, v)
+          @bits = (@bits & ~(15 << shift)) | ((v & 15) << shift)
+          v
         end
       end
 
@@ -767,6 +863,33 @@ class RPG2k
       def parallel_interpreter_for(id)
         p = @parallels.find { |pp| pp.event && pp.event.id == id }
         p && p.interp
+      end
+
+      # The interpreter of a background process; +resume+ is false for a restart of one that was dropped between laps,
+      # which has no saved position to take up.
+      def make_parallel_interp(commands, event, common_event_id, resume)
+        it = Game::Interpreter.new(@state)
+        it.resolver = @interpreter.resolver
+        it.map_info_ref = map_info_ref
+        saved_frames = if !resume
+                         nil
+                       elsif common_event_id
+                         @state.common_event_exec[common_event_id]
+                       elsif event
+                         @state.map_event_exec[event.id]
+                       end
+        if saved_frames && !saved_frames.empty?
+          it.restore_call_stack(saved_frames)
+        else
+          resume_at = resume && common_event_id && @state.common_event_progress[common_event_id]
+          if resume_at
+            it.start_at(commands, resume_at)
+          else
+            it.start(commands)
+          end
+        end
+        it.event_id = event && event.id
+        it
       end
 
       # Services Scene::Battle calls back into ----------------------------
@@ -1805,7 +1928,7 @@ class RPG2k
             # Keyed by the chunk's own bytes, so a repeated condition is decoded once.
             raw = page.is_a?(LCF::Array1D) ? page.raw_chunk(:condition) : nil
             cond = raw ? shared[raw] : nil
-            cond ||= page[:condition]
+            cond ||= raw ? page.decode_chunk(:condition, raw) : page[:condition]
             if cond.is_a?(LCF::Array1D)
               bytes = raw || cond.to_lcf
               cond = (shared[bytes] ||= cond)
@@ -1884,7 +2007,7 @@ class RPG2k
         ch.event_id = id # #char_passable?/#char_can_land?'s "is this the hero" test
         ch.move_speed = page_move_speed(page)
         ch.move_frequency = page_move_frequency(page)
-        ch.set_graphic(page_charset_name(page), page_charset_index(page))
+        ch.set_graphic(shared_graphic_name(page_charset_name(page)), page_charset_index(page))
         anim_type = page_anim_type(page)
         # A fixed-direction Animation Type (plain/continuous "fixed", or a
         # never-animating fixed graphic) pins the *drawn* facing the same way
@@ -2368,6 +2491,12 @@ class RPG2k
         rec.setbyte(b + C_ANIM, anim_type | (pattern << 4))
         rec.setbyte(b + C_NAME, name_slot)
         true
+      end
+
+      # +name+ as the one String the map holds for it (the compact records' table), so events on one sheet share it.
+      def shared_graphic_name(name)
+        slot = compact_name_slot(name)
+        slot && slot > 0 ? @compact_names[slot - 1] : name
       end
 
       # +name+'s C_NAME byte: its @compact_names index + 1, 0 for nil; nil when the table is full.
@@ -2998,10 +3127,15 @@ class RPG2k
         # @parallels in array order, so the order they are pushed in here is
         # the order they run in.
         @common.each do |c|
-          next unless c.trigger == Game::CommonEvent::PARALLEL && c.commands
-          gate = c.need_flag ? c.switch_id : nil
-          @parallels.push(previous_common[c.id] ||
-                           new_parallel(c.commands, gate, nil, c.id))
+          next unless c.trigger == Game::CommonEvent::PARALLEL
+          prev = previous_common[c.id]
+          if prev
+            @parallels.push prev
+          elsif c.need_flag
+            @parallels.push GatedParallel.new(map_info_ref, c, c.switch_id)
+          elsif c.commands
+            @parallels.push new_parallel(c.commands, nil, nil, c.id)
+          end
         end
         live_map_ids = {}
         @events.each do |e|
@@ -3061,26 +3195,8 @@ class RPG2k
       end
 
       def new_parallel(commands, gate_switch, event, common_event_id)
-        it = Game::Interpreter.new(@state)
-        it.resolver = @interpreter.resolver
-        it.map_info_ref = map_info_ref
-        saved_frames = if common_event_id
-                         @state.common_event_exec[common_event_id]
-                       elsif event
-                         @state.map_event_exec[event.id]
-                       end
-        if saved_frames && !saved_frames.empty?
-          it.restore_call_stack(saved_frames)
-        else
-          resume_at = common_event_id && @state.common_event_progress[common_event_id]
-          if resume_at
-            it.start_at(commands, resume_at)
-          else
-            it.start(commands)
-          end
-        end
-        it.event_id = event && event.id
-        Parallel.new(it, commands, gate_switch, event, common_event_id)
+        Parallel.new(make_parallel_interp(commands, event, common_event_id, true), commands, gate_switch, event,
+                     common_event_id)
       end
 
       # Advance every background parallel process one frame. They loop their
@@ -3127,7 +3243,7 @@ class RPG2k
         size = @parallels.size
         while i < size
           pp = @parallels[i]
-          if pp.interp.equal?(owner)
+          if pp.live_interp.equal?(owner)
             step_parallel(pp)
             return
           end
@@ -3136,7 +3252,12 @@ class RPG2k
       end
 
       def step_parallel(p)
-        return if p.gate_switch && !@state.switches[p.gate_switch]
+        if p.gate_switch && !@state.switches[p.gate_switch]
+          p.release_idle
+          return
+        end
+        return unless p.commands
+
         it = p.interp
         # Ported from a reference implementation's model, NOT independently
         # confirmed against genuine RPG_RT under wine: each Parallel Process

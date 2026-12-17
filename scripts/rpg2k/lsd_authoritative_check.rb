@@ -61,6 +61,7 @@ EngineLoader.load('mruby-rpg2k', 'game/battle_support.rb')
 EngineLoader.load('mruby-rpg2k', 'game/legacy_lsd.rb')
 EngineLoader.load('mruby-rpg2k', 'game/lsd_io.rb')
 EngineLoader.load('mruby-rpg2k', 'interpreter.rb')
+Rect = Struct.new(:x, :y, :width, :height) unless defined?(Rect)
 EngineLoader.load('mruby-rpg2k', 'main.rb')
 
 # -- fixtures (the same fake database scripts/rpg2k/logic_check.rb uses) -------
