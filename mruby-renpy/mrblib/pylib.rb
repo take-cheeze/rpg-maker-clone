@@ -73,7 +73,7 @@ module Renpy
                os.path.splitext os.path.exists os.path.isfile os.path.isdir os.path.normpath os.getenv
                Composite Transform renpy.seen_label
                time.time time.monotonic renpy.Render renpy.render renpy.version renpy.list_files renpy.list_saved_games renpy.redraw renpy.timeout
-               renpy.restart_interaction renpy.register_statement renpy.IgnoreEvent ui.adjustment Solid MouseDisplayable Null Tile achievement.has achievement.sync].freeze
+               renpy.restart_interaction renpy.register_statement renpy.music.register_channel renpy.IgnoreEvent ui.adjustment Solid MouseDisplayable Null Tile achievement.has achievement.sync].freeze
 
     # Version tuple games gate features on; the headless SDK bed is the 8.3 series.
     RENPY_VERSION = [8, 3, 7].freeze
@@ -993,6 +993,28 @@ module Renpy
             $stderr.puts "[RENPY] #{key}: custom next callback unsupported"
           end
           registry[key] = [kw["parse"] || args[1], kw["execute"] || args[3], kw["block"] || args[7]]
+        end
+        nil
+      when "renpy.music.register_channel"
+        # Init-time channel/mixer declaration (KS game/definitions.rpy:22).
+        # Init python runs through Renpy::Python.run with no scene hook, so
+        # the audio bridge's run_audio_call is not on this path. The headless
+        # bed has no mixer device: accept name, mixer, loop and tight (plus
+        # the other optional register_channel kwargs) as a logged no-op and
+        # answer nil. A later play/stop on the name degrades through the
+        # audio bridge (an unknown channel logs "not backed"; mixer_of falls
+        # back to sfx). No channel registry is kept.
+        rc_name = args[0] || kw["name"]
+        rc_mixer = args[1] || kw["mixer"]
+        rc_loop = args.size > 2 ? args[2] : kw["loop"]
+        rc_tight = kw.key?("tight") ? kw["tight"] : args[3]
+        unless rc_name.is_a?(String)
+          $stderr.puts "[RENPY-AUDIO] register_channel: name #{Expr.repr(rc_name)} is not a string; ignored"
+        else
+          rc_bits = []
+          rc_bits.push("loop=#{Expr.truthy?(rc_loop)}") unless rc_loop.nil?
+          rc_bits.push("tight=#{Expr.truthy?(rc_tight)}") unless rc_tight.nil?
+          $stderr.puts "[RENPY-AUDIO] channel #{rc_name} on mixer #{Expr.repr(rc_mixer)} registered (#{rc_bits.join(', ')}); headless: no mixer device opened"
         end
         nil
       when "renpy.IgnoreEvent" then Python.instantiate(ignore_event, args, [], store)

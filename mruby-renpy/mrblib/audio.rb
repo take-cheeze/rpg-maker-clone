@@ -62,9 +62,11 @@ module Renpy
   end
 
   # A `renpy.music.play(...)`-style line as [module, function, argument
-  # text]; nil for any other line.
+  # text]; nil for any other line. register_channel is channel/mixer
+  # configuration, but it rides the same prefix and argument parser as the
+  # playback actions.
   def self.audio_call(text)
-    m = text.to_s.strip.match(/\Arenpy\.(music|sound)\.(play|stop|queue|set_volume)\((.*)\)\z/m)
+    m = text.to_s.strip.match(/\Arenpy\.(music|sound)\.(play|stop|queue|set_volume|register_channel)\((.*)\)\z/m)
     m.nil? ? nil : [m[1], m[2], m[3]]
   end
 
@@ -584,6 +586,10 @@ class RenpyVN
       mod, fn, args = call
       pos, kw = Renpy.transition_args(args)
       val = lambda { |src| src.nil? ? nil : Renpy::Expr.value(src, scope) }
+      if fn == "register_channel"
+        $stderr.puts "[RENPY-AUDIO] renpy.#{mod}.#{fn}(#{args})"
+        return register_audio_channel(pos, kw, val)
+      end
       # channel's place: play/queue(filenames, channel), stop(channel,
       # fadeout), set_volume(volume, delay, channel).
       at = { "play" => 1, "queue" => 1, "stop" => 0, "set_volume" => 2 }[fn]
@@ -614,6 +620,34 @@ class RenpyVN
       else
         set_channel_volume(channel, val.call(pos[0] || kw["volume"]), kw["delay"] || pos[1])
       end
+    end
+
+    # renpy.music.register_channel(name, mixer, loop=None, tight=None, ...):
+    # declares a playback channel. The headless bridge opens no mixer
+    # device, so the name/mixer/loop/tight configuration is parsed and
+    # logged but not honoured; a later play or stop on the name reaches the
+    # same degraded path as any unbacked channel (audio_play/audio_stop log
+    # "channel not backed", and Renpy.mixer_of falls back to sfx). The
+    # bridge keeps no channel/mixer registry, so this answers nil.
+    def register_audio_channel(pos, kw, val)
+      name = val.call(kw["name"] || pos[0])
+      mixer = val.call(kw["mixer"] || pos[1])
+      loop_flag = kw.key?("loop") ? val.call(kw["loop"]) : (pos.size > 2 ? val.call(pos[2]) : nil)
+      tight = nil
+      if kw.key?("tight")
+        tight = Renpy::Expr.truthy?(val.call(kw["tight"]))
+      elsif pos.size > 3
+        tight = Renpy::Expr.truthy?(val.call(pos[3]))
+      end
+      unless name.is_a?(String)
+        $stderr.puts "[RENPY-AUDIO] register_channel: name #{Renpy::Expr.repr(name)} is not a string; ignored"
+        return nil
+      end
+      bits = []
+      bits.push("loop=#{Renpy::Expr.truthy?(loop_flag)}") unless loop_flag.nil?
+      bits.push("tight=#{tight}") unless tight.nil?
+      $stderr.puts "[RENPY-AUDIO] channel #{name} on mixer #{Renpy::Expr.repr(mixer)} registered (#{bits.join(', ')}); headless: no mixer device opened"
+      nil
     end
 
     # The music channel's change applies to the playing track; a delay

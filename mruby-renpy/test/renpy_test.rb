@@ -1741,6 +1741,29 @@ assert "Renpy audio clauses and calls" do
   assert_nil Renpy.audio_call("renpy.pause(1)")
 end
 
+assert "Renpy music.register_channel is an accepted headless no-op" do
+  # KS game/definitions.rpy audio init: init python runs with no scene hook,
+  # so the call must be accepted through the Python subset itself, not skip
+  # the whole audio init. The KS form and an all-positional form both run.
+  st = {}
+  Renpy::Python.run([[0, 'renpy.music.register_channel("ambient", "sfx", True, tight=True)']], st)
+  Renpy::Python.run([[0, 'renpy.music.register_channel("menu", "music", False)']], st)
+  # The textual/hook layer the sibling renpy.music.play/stop/queue calls use
+  # parses the same line as [module, function, arguments].
+  assert_equal ["music", "register_channel", '"ambient", "sfx", True, tight=True'],
+               Renpy.audio_call('renpy.music.register_channel("ambient", "sfx", True, tight=True)')
+  # The accepted-function set whitelists the dotted name.
+  assert_true Renpy::PyLib.call?("renpy.music.register_channel")
+  # The Expr/PyLib dispatch answers nil (an accepted no-op), not UnsupportedCall.
+  assert_nil Renpy::Expr.call("renpy.music.register_channel", ["ambient", "sfx", true], {}, [["tight", true]])
+  assert_nil Renpy::Expr.call("renpy.music.register_channel", ["menu", "music", false], {}, [])
+  # Keyword name/mixer/loop are read as well; extra register_channel kwargs
+  # (file_prefix, buffer_queue, ...) are tolerated by the same path.
+  assert_nil Renpy::Expr.call("renpy.music.register_channel", [], {},
+                             [["name", "sfx_chan"], ["mixer", "sfx"], ["loop", true], ["tight", true],
+                              ["file_prefix", "a_"], ["buffer_queue", true]])
+end
+
 assert "Renpy voice names, mutes, audio lengths and saved music" do
   store = { "config.voice_filename_format" => "voice/{filename}.ogg", "persistent._voice_mute" => ["lucy"] }
   assert_equal "voice/a1.ogg", Renpy.voice_file(store, "a1")
