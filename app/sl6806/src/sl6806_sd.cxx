@@ -503,6 +503,12 @@ int wio_sd_create(const char* rel) {
   return kSaveHandle;
 }
 
+// The FAT driver cannot unlink: the file is replaced by an empty one.
+int wio_sd_remove(const char* rel) {
+  const int h = wio_sd_create(rel);
+  return h < 0 ? h : wio_sd_close(h);
+}
+
 int wio_sd_write(int h, const void* buf, unsigned len) {
   if (h != kSaveHandle || !g_saving)
     return -EBADF;

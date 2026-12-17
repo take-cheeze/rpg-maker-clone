@@ -27,6 +27,7 @@
 #include "wio_game.h"
 #include "wio_game_rom.h"
 #include "wio_profile.h"
+#include "wio_scenario.h"
 #include "wio_sd.h"
 
 extern "C" unsigned rgss_wio_mrb_state_size(void);
@@ -152,6 +153,8 @@ void step_open() {
     return stop("Cannot start", "mrb_open_core failed: out of memory");
   if (g_mrb->exc)
     return stop_on_exc(step);
+  if (g_from_sd)
+    wio_scenario_load(g_opt);
   status(kGrey, "Loading the game");
   g_step = Step::kNew;
 }
@@ -178,6 +181,9 @@ void step_frame() {
     return stop_on_exc("The game stopped");
   }
   wio_profile_drain();
+  if (wio_scenario_frame(g_frames))
+    return stop("Scenario done",
+                "the frame count in wio_scenario.txt was reached");
   char scene[64];
   if (wio_game_scene(g_mrb, scene, sizeof(scene)))
     wio_logf("[SL6806] frame %ld: scene %s, heap %u\n", g_frames, scene,
