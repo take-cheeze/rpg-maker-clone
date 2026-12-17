@@ -21,11 +21,12 @@ module QspiXip
   # Objects that go to QSPI whole: the microSD card's FAT driver (app/wio/wio_sd.py builds it there), which runs only
   # while a game file is opened or read, and the QSPI cache (app/wio/src/wio_image_cache*.cxx), which runs when a
   # bitmap or file is fetched; its flash writes are QSPI_WRITE's, which stay internal.
-  # libm's double pow, fmod and argument reduction, and newlib's scanf: no frame runs them. newlib's float formatting
-  # stays internal: constructors and operator new's out-of-memory stop print through the same formatter.
+  # libm's double pow, fmod and argument reduction, and newlib's scanf, fclose, setvbuf, strerror and hex float parsing:
+  # no frame runs them. newlib's float formatting, fflush and stdio's init stay internal: constructors and operator
+  # new's out-of-memory stop print through them.
   COLD_OBJECTS = (['*/wio_sd/*.o', '*/src/wio_image_cache*.o', '*/src/wio_msg*.o'] +
                   %w[e_pow e_fmod e_rem_pio2 k_rem_pio2].map { |m| "*libm.a:libm_a-#{m}.o" } +
-                  %w[nano-svfscanf nano-vfscanf_i].map { |m| "*libc_nano.a:libc_a-#{m}.o" }).freeze
+                  %w[nano-svfscanf nano-vfscanf_i fclose gdtoa-gethex setvbuf strerror].map { |m| "*libc_nano.a:libc_a-#{m}.o" }).freeze
   HERE = File.expand_path('../../app/wio', __dir__)
   # A pinned function stays internal whatever GCC's guess about it, and so do its string literals, which
   # -fdata-sections names after it. `data` pins read-only data to internal flash the way `internal` pins functions.
@@ -52,20 +53,12 @@ module QspiXip
     end
   end
 
-  # A constructor takes the address of each individually registered row before QSPI opens.
-  # Chunk registration only names its chunk, so the rows inside can stay external.
-  def constructor_rows(dir)
-    Dir.glob(File.join(dir, 'mrbgems', '*-compiled', '*_gen*.cpp')).flat_map do |path|
-      File.read(path).scan(/bc2cpp_proc_spec_register\(&(bc2cpp_proc_spec_\d+_row\d+)\)/).flatten
-    end.uniq.sort.map { |name| ['data', "_ZL#{name.bytesize}#{name}*"] }
-  end
-
   def write_fragments(build)
     rules = patterns(File.join(HERE, 'qspi_xip_placement.txt'))
-    # WIO_QSPI_HOT=0: no profile-chosen pins, the build scripts/wio/qspi_xip_hot.rb picks them from.
+    # WIO_QSPI_HOT=0: no profile-chosen pins or cold functions, the build scripts/wio/qspi_xip_hot.rb picks them from.
     hot = ENV['WIO_QSPI_HOT'] != '0'
     rules += patterns(File.join(HERE, 'qspi_xip_hot.txt')).map { |_, g| ['internal', g] } if hot
-    rules += constructor_rows(ENV['WIO_MRUBY_BUILD_DIR']) if ENV['WIO_MRUBY_BUILD_DIR']
+    rules += patterns(File.join(HERE, 'qspi_xip_cold.txt')) if hot
     # mrbbc functions and outlined sequences are numbered per build.
     mrbbc_hot = File.join(ENV.fetch('WIO_MRUBY_BUILD_DIR', ''), 'qspi_xip_hot_mrbbc.txt')
     rules += patterns(mrbbc_hot) if ENV['WIO_MRUBY_BUILD_DIR'] && File.file?(mrbbc_hot)

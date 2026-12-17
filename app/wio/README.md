@@ -49,14 +49,15 @@ The bootloader cannot write the QSPI flash. To program it:
 
 If the QSPI image is missing, damaged or from another build, the firmware shows why on the LCD and the serial port
 and blinks the user LED instead of starting. `WIO_QSPI_XIP=0 pio run -e wio` links everything into internal flash
-(it does not fit). `app/wio/qspi_xip_placement.txt` chooses what goes to QSPI, and `app/wio/qspi_xip_hot.txt` (C functions, by glob) and
-`app/wio/mrbbc_hot.txt` (compiled Ruby, by Ruby name) keep the code a map or battle frame spends its QSPI cache misses
-in internal flash: the most misses per byte first, until the budget leaves well over the 8 KB of internal flash free
-that `qspi_xip_check.rb` demands (CI links bigger than a local build). To redo
-them, build with `WIO_QSPI_HOT=0` (no hot lists), trace the scenes with `scripts/wio/qspi_xip_traces.bash` and run
-`scripts/wio/qspi_xip_hot.rb` on the traces (its header has the command); `qspi_xip_hot.rb --stats` prices a build's
-traces. `scripts/wio/build.bash` fails when over a quarter of either list matches nothing, which means they need new
-traces.
+(it does not fit). `app/wio/qspi_xip_placement.txt` chooses what goes to QSPI. `app/wio/qspi_xip_hot.txt` (C functions, by
+glob) and `app/wio/mrbbc_hot.txt` (compiled Ruby, by Ruby name) keep the code a map or battle frame spends its QSPI
+cache misses in internal flash, the most misses per byte first; `app/wio/qspi_xip_cold.txt` sends the libmruby functions
+no traced frame runs to QSPI to make the room, and `qspi_xip_check.rb` demands 8 KB of internal flash free after all of
+them (CI links bigger than a local build, so the lists leave well over that). To redo them, build with `WIO_QSPI_HOT=0`
+(no lists), trace the scenes with `scripts/wio/qspi_xip_traces.bash` and run `scripts/wio/qspi_xip_hot.rb` on the traces
+(its header has the command, `--map` and `--cold` write the cold list); a second run over the traces of a build that has
+the lists adds the functions still missing. `qspi_xip_hot.rb --stats` prices a build's traces. `scripts/wio/build.bash`
+fails when over a quarter of either list matches nothing, which means they need new traces.
 The link then moves single small functions across where that saves more of the 8-byte long-branch veneers between
 the two flashes than it costs (`scripts/wio/veneer_place.rb`; `WIO_VENEER_PLACE=0` turns it off).
 
