@@ -1067,8 +1067,21 @@ class RenpyVN
     # priorities are not applied); names either sets are constants.
     def init_store
       # config lists the template's init python appends to.
-      @store = { "config.overlay_screens" => [], "__renpy_statements" => {} }
-      @constants = { "config.overlay_screens" => true }
+      @store = {
+        "config.overlay_screens" => [],
+        "config.statement_callbacks" => [],
+        "config.searchpath" => [],
+        "config.savedir" => "saves",
+        "config.keymap" => {},
+        "__renpy_statements" => {}
+      }
+      @constants = {
+        "config.overlay_screens" => true,
+        "config.statement_callbacks" => true,
+        "config.searchpath" => true,
+        "config.savedir" => true,
+        "config.keymap" => true
+      }
       Renpy::PyRef.store = @store
       Renpy.load_persistent(@project.dir, @store)
       @stmts.each_with_index do |s, i|

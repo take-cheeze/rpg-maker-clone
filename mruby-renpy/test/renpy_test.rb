@@ -2415,3 +2415,19 @@ assert("Renpy set mutations and saves preserve set semantics") do
   assert_equal 3, e.value("t.pop()", st)
   assert_true e.value("isinstance(t, set) and len(s) == 2", st)
 end
+
+assert("Ren'Py config collection/path seeds are real list/dict/string values") do
+  e = Renpy::Expr
+  st = {
+    "config.statement_callbacks" => [],
+    "config.searchpath" => [],
+    "config.keymap" => {},
+    "config.savedir" => "saves"
+  }
+  e.value("config.statement_callbacks.append(1)", st)
+  e.value("config.searchpath.append('game')", st)
+  assert_equal 1, e.value("len(config.statement_callbacks)", st)
+  assert_equal 1, e.value("len(config.searchpath)", st)
+  assert_equal "saves", e.value("config.savedir", st)
+  assert_equal({}, e.value("config.keymap", st))
+end
