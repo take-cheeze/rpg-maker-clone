@@ -703,7 +703,6 @@ class RPG2k
         # the way an ungated auto-start does under Scene::Map#update's per-frame
         # @started_auto clear.
         @auto_once = {}
-        @auto_once_common = {}
         RGSS::Profiler.section(:"map.transition.common_events") { @common = Game::CommonEvent.load(@db) }
         # The adapter that lets move routes / autonomous movement query the map
         # (@rng is built at the top of #initialize).
@@ -836,6 +835,64 @@ class RPG2k
         # plain runtime counter, not part of the save (see
         # Game::State#encounter_total).
         @encounter_idx = 0
+        # What the class sets later, in the order of its layout: a name set out of it spills into the object's list
+        # (IVAR_LAYOUT).
+        @advance_slide_out = nil
+        @disposed = nil
+        @closing_windows = nil
+        @one_blocker = nil
+        @pre_inn_bgm = nil
+        @swept_party_revision = nil
+        @swept_timer_seconds = nil
+        @swept_timer2_seconds = nil
+        @old_compact = nil
+        @old_compact_slots = nil
+        @old_compact_names = nil
+        @tileset_id = nil
+        @bgm_pos_unavailable = nil
+        @bgm_pos = nil
+        @flash_wait = nil
+        @event_save_load = nil
+        @event_menu = nil
+        @inn_choice = nil
+        @flash_bmp = nil
+        @flash_buffer = nil
+        @flash_out_buffer = nil
+        @layers_dirty = nil
+        @parallax_drawn = nil
+        @pictures_sig = nil
+        @layers_visible = nil
+        @anim_src_rect = nil
+        @anim_dst_rect = nil
+        @locked_cam = nil
+        @number_input = nil
+        @timer_src_rect = nil
+        @airship_shadow = nil
+        @pictures_sig_spare = nil
+        @picture_bmp = nil
+        @picture_dst_rect = nil
+        @picture_src_rect = nil
+        @drawn_ox = nil
+        @drawn_oy = nil
+        @drawn_party_y = nil
+        @event_draw_sigs = nil
+        @tiles_uses_abf = nil
+        @tiles_uses_cf = nil
+        @tiles_abf = nil
+        @tiles_cf = nil
+        @tiles_tx = nil
+        @tiles_ty = nil
+        @tiles_map = nil
+        @tiles_revision = nil
+        @tiles_chipset = nil
+        @tiles_chipset_bmp = nil
+        @drawn_compact_revision = nil
+        @compact_view = nil
+        @event_draw_order = nil
+        @event_draw_order_src = nil
+        @event_src_rect = nil
+        @bush_part_rect = nil
+        @void = nil
 
         setup_sprites
         render
@@ -3029,11 +3086,10 @@ class RPG2k
         ce = @common.find do |c|
           c.trigger == Game::CommonEvent::AUTO_START &&
             common_gate_open?(c) && !@started_common[c.id] &&
-            !(c.guarded && @auto_once_common[c.id]) && c.commands
+            c.commands
         end
         return unless ce
         @started_common[ce.id] = true
-        @auto_once_common[ce.id] = true if ce.guarded
         @active_event = nil # a common event has no "this event" map character
         @interpreter.start(ce.commands)
       end
@@ -9945,7 +10001,6 @@ class RPG2k
         @started_auto = {}
         @started_common = {}
         @auto_once = {}
-        @auto_once_common = {}
         @active_event = nil
         @player_route = nil # a forced player route does not survive a teleport
         # ... nor does a Set Move Route "Change Graphic" override on the hero

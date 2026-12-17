@@ -1603,6 +1603,7 @@ module LCF
 
       pos = LCF.ber_next s, 0
       count = LCF.ber_at(s, 0)
+      @data = nil # before @buf, the order of the layout (IVAR_LAYOUT)
       @buf = sparse_index(s, pos, count) || s
       sized = !@buf.is_a?(RowIndex) && presize(count, s.size - pos)
       @data = [] unless sized
