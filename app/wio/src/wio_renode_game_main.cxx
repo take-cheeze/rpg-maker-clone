@@ -338,6 +338,18 @@ void probe(const char* phase) {
         static_cast<unsigned>(live[10]), static_cast<unsigned>(live[11]),
         static_cast<unsigned>(live[12]));
   }
+  // The pool's free cells by size (mrbbc_pool_stats): what malloc cannot use.
+  {
+    size_t ps[12];
+    mrbbc_pool_stats(ps);
+    wio_diag_printf(
+        " pool=chunks:%u free:%u tail:%u big:%u cls:%u/%u/%u/%u/%u/%u",
+        static_cast<unsigned>(ps[0]), static_cast<unsigned>(ps[1]),
+        static_cast<unsigned>(ps[2]), static_cast<unsigned>(ps[3]),
+        static_cast<unsigned>(ps[4]), static_cast<unsigned>(ps[5]),
+        static_cast<unsigned>(ps[6]), static_cast<unsigned>(ps[7]),
+        static_cast<unsigned>(ps[8]), static_cast<unsigned>(ps[9]));
+  }
 #endif
   wio_diag_write("\n", 1);
   report_refusals();
