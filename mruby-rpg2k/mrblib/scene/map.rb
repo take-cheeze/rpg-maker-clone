@@ -9804,7 +9804,7 @@ class RPG2k
         sx = (cid % ANIM_SHEET_COLS) * ANIM_CELL
         sy = (cid / ANIM_SHEET_COLS) * ANIM_CELL
         src_bmp = sheet
-        src_rect = Rect.new(sx, sy, ANIM_CELL, ANIM_CELL)
+        src_rect = (@anim_src_rect ||= Rect.new(0, 0, 0, 0)).set(sx, sy, ANIM_CELL, ANIM_CELL)
         if toned_animation_cell?(cell)
           tr, tg, tb, ty = animation_cell_tone(cell)
           src_bmp = toned_animation_sheet(sheet, tr, tg, tb, ty) || sheet
@@ -9821,7 +9821,8 @@ class RPG2k
         else
           dx, dy, w, h = animation_cell_dest_rect(cell, cx, cy)
           return if w <= 0 || h <= 0
-          @animation_bmp.stretch_blt Rect.new(dx, dy, w, h), src_bmp, src_rect, opacity
+          dst_rect = (@anim_dst_rect ||= Rect.new(0, 0, 0, 0)).set(dx, dy, w, h)
+          @animation_bmp.stretch_blt dst_rect, src_bmp, src_rect, opacity
         end
       end
 
@@ -10669,11 +10670,10 @@ class RPG2k
           # side (native x 10..309 for the 320-wide window, cycle #257) -- so
           # the rect handed over is pulled in by the overhang plus that inset.
           inset = MSG_CURSOR_INSET + Game::WindowCursor::OVERHANG
-          msg.window.cursor_rect =
-            Rect.new(inset, row * MSG_LINE_H,
-                     msg.window.contents.width - inset * 2, MSG_LINE_H)
+          msg.window.cursor_rect.set(inset, row * MSG_LINE_H,
+                                     msg.window.contents.width - inset * 2, MSG_LINE_H)
         else
-          msg.window.cursor_rect = Rect.new(0, 0, 0, 0)
+          msg.window.cursor_rect.set(0, 0, 0, 0)
         end
       end
 
@@ -11848,11 +11848,12 @@ class RPG2k
           end
         bmp.clear
         blink_off = (timer.frames % Game::Timer::FPS) < Game::Timer::FPS / 2
+        timer_src = (@timer_src_rect ||= Rect.new(0, 0, 0, 0))
         cells.each_with_index do |digit, i|
           next if digit.nil? && blink_off # a colon cell, mid-blink-off
           src_x = digit.nil? ? TIMER_COLON_SRC_X : TIMER_DIGIT_SRC_X + TIMER_DIGIT_W * digit
           bmp.blt i * TIMER_DIGIT_W, 0, @windowskin,
-                  Rect.new(src_x, TIMER_DIGIT_SRC_Y, TIMER_DIGIT_W, TIMER_DIGIT_H)
+                  timer_src.set(src_x, TIMER_DIGIT_SRC_Y, TIMER_DIGIT_W, TIMER_DIGIT_H)
         end
       end
 
@@ -12771,7 +12772,7 @@ class RPG2k
         @last_frame = [dir, pat, bush, cid, charset_index]
 
         rx, ry, rw, rh = Game::CharSet.frame_rect(charset_index, @state.direction, pat)
-        src = Rect.new(rx, ry, rw, rh)
+        src = (@event_src_rect ||= Rect.new(0, 0, 0, 0)).set(rx, ry, rw, rh)
         # A Flash Sprite aimed at the hero tones the frame as it is laid down
         # (update_sprite_flashes invalidates @last_frame each frame it runs, so
         # the fading colour is re-applied rather than baked in once).
@@ -12779,7 +12780,7 @@ class RPG2k
         @player_bmp.clear
         if toned
           blt_bushed @player_bmp, 0, 0, toned,
-                     Rect.new(0, 0, Game::CharSet::WIDTH, Game::CharSet::HEIGHT),
+                     src.set(0, 0, Game::CharSet::WIDTH, Game::CharSet::HEIGHT),
                      255, bush
         else
           blt_bushed @player_bmp, 0, 0, charset, src, 255, bush
