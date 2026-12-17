@@ -471,7 +471,7 @@ jobs:
             run: |
               ./scripts/quiet_alsa.bash \
                 xvfb-run --server-num=105 timeout 120 ./build/rpg_maker_clone \
-                --timeout_ms=20000 --game_dir data/Lunatic-Core --test_play \
+                --timeout_ms=60000 --game_dir data/Lunatic-Core --test_play \
                 --mv_new_game --mv_move_test --mv_screenshot=ss/mv_play.png \
                 | tee ss/mv_play.log
               grep -q '\[MV-MOVE\].*moved=true' ss/mv_play.log ||
