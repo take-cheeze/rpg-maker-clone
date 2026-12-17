@@ -72,7 +72,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Check out the compiler and Onigmo
-        run: git submodule update --init --depth 1 3rd/nfcxx 3rd/mruby-onig-regexp
+        run: |
+          git submodule update --init --depth 1 3rd/nfcxx 3rd/mruby-onig-regexp
+          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/naraku
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: '3.4'
