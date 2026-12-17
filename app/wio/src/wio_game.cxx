@@ -30,6 +30,10 @@
 extern "C" void rpg_maker_init_shared_gems(mrb_state* mrb);
 extern "C" void rpg_maker_init_rpg2k_gem(mrb_state* mrb);
 extern "C" bool rgss_oom_gc(void);
+#ifdef NFCX_MRUBY_COMPAT_H
+extern "C" void* mrbbc_pool_native_alloc(size_t n);
+extern "C" int mrbbc_pool_native_free(void* p);
+#endif
 
 #ifdef NFCX_MRUBY_COMPAT_H
 extern "C" void mrbbc_entry_RPG2k_initialize(mrb_value*,
@@ -124,6 +128,12 @@ void* operator new(size_t n) {
   void* p = malloc(n);
   if (!p && rgss_oom_gc()) {
     p = malloc(n);
+#ifdef NFCX_MRUBY_COMPAT_H
+    // The collection left free cells in the pool's chunks, which malloc cannot
+    // use.
+    if (!p)
+      p = mrbbc_pool_native_alloc(n);
+#endif
     ++g_new_gcs;
     // Not in the message table: operator new can run from a static constructor,
     // before the QSPI window opens (qspi_xip_check), so this line's text stays
@@ -141,6 +151,10 @@ void* operator new[](size_t n) {
   return operator new(n);
 }
 void operator delete(void* p) noexcept {
+#ifdef NFCX_MRUBY_COMPAT_H
+  if (p && mrbbc_pool_native_free(p))
+    return;
+#endif
   if (p && wio_game_big_new && malloc_usable_size(p) >= kWioGameBigNew)
     wio_game_big_new(-static_cast<long>(malloc_usable_size(p)));
   free(p);
