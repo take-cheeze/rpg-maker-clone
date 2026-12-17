@@ -1,0 +1,1 @@
+- **Ren'Py**: seed typed headless defaults for `config.statement_callbacks` and `config.searchpath` (lists), `config.keymap` (dict), and `config.savedir` (path string), so init-python appends and config reads resolve real values instead of auto-created module markers; fixes the `config.statement_callbacks.append()` unsupported skip in the KS probe.
