@@ -224,6 +224,53 @@ check.call('eval if false branch grade(10)', r.lookup('q'), 'fail')
 check.call('eval compound += then postfix x++ old value',
            [r.lookup('y'), r.lookup('z')], [15, 16])
 
+# --- loops fixture: while/for/break/continue + return propagation -----------
+# Synthetic, network-free program in fixtures/loops.tjs exercising the loop
+# control-flow execution that used to be a parse-only InterpreterError residual.
+LOOP_FIXTURE = File.expand_path('fixtures/loops.tjs', __dir__)
+
+loop_source =
+  begin
+    File.read(LOOP_FIXTURE, encoding: 'UTF-8')
+  rescue StandardError => e
+    warn "  FAIL cannot read loops fixture: #{e.class}: #{e.message}"
+    exit 1
+  end
+
+begin
+  loop_file_ast = TjsParser.parse_file(LOOP_FIXTURE)
+  loop_ast, loop_diags = TjsParser.parse_with_diagnostics(loop_source)
+  loop_tokens = TjsLexer.tokenize(loop_source)
+  loop_interp = TjsInterpreter.run(loop_ast)
+rescue StandardError => e
+  warn "  FAIL loops fixture parse/eval raised #{e.class}: #{e.message}"
+  warn e.backtrace.first(8).map { |l| "    #{l}" }.join("\n")
+  exit 1
+end
+
+check.call('loops fixture parse_file returns a program', loop_file_ast[0], :program)
+check.call('loops fixture parses with no diagnostics', loop_diags, [])
+check.call('loops fixture token count', loop_tokens.size, 178)
+check.call('loops fixture top-level statement kinds',
+           loop_ast[1].map(&:first),
+           [:var, :for, :var, :var, :while, :var, :for, :function,
+            :var, :var, :var, :while])
+
+# for(var i=0;i<10;i++) sum += i  -> 0+1+...+9 == 45.
+check.call('loop for sum 0..9 == 45', loop_interp.lookup('sum'), 45)
+# while (n < 5) { acc += n; n++; } -> 0+1+2+3+4 == 10.
+check.call('while accumulates n=0..4 (acc)', loop_interp.lookup('acc'), 10)
+# continue skips k==2 (update still runs), break stops at k==7: 0+1+3+4+5+6.
+check.call('for break+continue skips 2 and stops at 7 (bc)',
+           loop_interp.lookup('bc'), 19)
+# return inside a loop must unwind the enclosing function, not be swallowed by
+# the loop's break/continue rescue: findFirst() returns 40.
+check.call('return inside loop unwinds enclosing function (found)',
+           loop_interp.lookup('found'), 40)
+# while + continue skips the evens: 1+3+5+7+9 == 25.
+check.call('while continue skips evens (odds 1+3+5+7+9)',
+           loop_interp.lookup('odds'), 25)
+
 # --- tolerance: unknown lexer chars, recovery, krkr extensions ---------------
 # Unknown character lexes as :unknown rather than raising.
 unk = TjsLexer.tokenize('var x = 1 @ 2;')
@@ -280,6 +327,33 @@ check.call('KAGParser.loadScenario parses as member call',
 after2_var = krkr_ast[1].find { |s| s[0] == :var && s[1][0][0] == 'after2' }
 check.call('statement after krkr block parsed',
            after2_var[1][0][1][1], 42)
+
+# --- residual: new/classes and Dictionary execution stay structured errors --
+# These parse (and Dictionary records a residual diagnostic), but the seed does
+# not execute them: evaluation must raise InterpreterError, not crash with an
+# unrelated exception. Loops/break/continue are no longer in this residual set.
+begin
+  TjsInterpreter.run(TjsParser.parse('var o = new Foo(1);'))
+  check.call('new expression raises InterpreterError', :no_raise, :raised)
+rescue TjsInterpreter::InterpreterError => e
+  check.call('new expression raises InterpreterError',
+             e.message.include?('new'), true)
+rescue StandardError => e
+  check.call("new expression raised #{e.class} (want InterpreterError)",
+             e.class, TjsInterpreter::InterpreterError)
+end
+
+begin
+  TjsInterpreter.run(TjsParser.parse('var d = %[a: 1];'))
+  check.call('dictionary residual raises InterpreterError', :no_raise, :raised)
+rescue TjsInterpreter::InterpreterError => e
+  check.call('dictionary residual raises InterpreterError',
+             e.message.include?('unknown_expr') || e.message.include?('recovered'),
+             true)
+rescue StandardError => e
+  check.call("dictionary residual raised #{e.class} (want InterpreterError)",
+             e.class, TjsInterpreter::InterpreterError)
+end
 
 # --- result ------------------------------------------------------------------
 if errors.empty?
