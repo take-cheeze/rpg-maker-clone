@@ -103,6 +103,7 @@ CHECKS = [
   # The rpg2k_game predicate: the committed maix-hello fixture must not count as a test bed.
   { name: 'coverage-test-bed', command: %w[scripts/coverage/test_bed_check.rb] },
   { name: 'kag-testbed', command: %w[scripts/kag/testbed_check.rb] },
+  { name: 'tyrano-testbed', command: %w[scripts/tyrano/testbed_check.rb] },
 ].freeze
 
 # `needs:` predicates. A downloaded RPG2000/2003 game is the only prerequisite
