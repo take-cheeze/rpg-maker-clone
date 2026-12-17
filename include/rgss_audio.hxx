@@ -143,7 +143,16 @@ struct RgssAudioBackend {
   // Ruby layer answer Audio.midi_available? instead of guessing. May be null,
   // which reads as "unknown" and is reported as unavailable.
   int (*midi_available)(void);
+
+  // RGSS_AUDIO_* bits: what the backend does with the files it is handed, so
+  // the Ruby layer need not look for a file the backend would ignore.
+  unsigned flags;
 };
+
+// Only Standard MIDI files make a sound; any other BGM/ME file plays silence.
+#define RGSS_AUDIO_MIDI_ONLY 1u
+// se_play ignores its path: no file lookup is needed for a sound effect.
+#define RGSS_AUDIO_SE_PATHLESS 2u
 
 // Install (copy) the audio backend, or detach it by passing null. Safe to call
 // before mruby is initialised; the table is stored in a plain global.

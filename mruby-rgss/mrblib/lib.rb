@@ -1206,10 +1206,12 @@ module RGSS
   module Audio
     # Sub-folders searched for each kind of audio, relative to GAME_DIR/RTP_DIR.
     # "" lets a name that already carries its folder (or an absolute path)
-    # resolve as given. RPG2000 keeps music under Music/ and effects under
-    # Sound/; the Audio/* folders cover RPG Maker XP-style layouts.
-    MUSIC_DIRS = [''.freeze, 'Music'.freeze, 'Audio/BGM'.freeze, 'Audio/BGS'.freeze, 'Audio/ME'.freeze].freeze
-    SOUND_DIRS = [''.freeze, 'Sound'.freeze, 'Audio/SE'.freeze].freeze
+    # resolve as given, and comes last: a miss in a game's root folder, which
+    # holds hundreds of files, costs a scan of it on the microSD card.
+    # RPG2000 keeps music under Music/ and effects under Sound/; the Audio/*
+    # folders cover RPG Maker XP-style layouts.
+    MUSIC_DIRS = ['Music'.freeze, 'Audio/BGM'.freeze, 'Audio/BGS'.freeze, 'Audio/ME'.freeze, ''.freeze].freeze
+    SOUND_DIRS = ['Sound'.freeze, 'Audio/SE'.freeze, ''.freeze].freeze
     # Tried in order after the name as-is; the data usually omits the extension.
     EXTS = ["", ".ogg", ".wav", ".mid", ".midi", ".mp3", ".flac"].freeze
     # Every spelling of those to actually try: each one, then its upper-case form. RPG Maker games were authored on
@@ -1221,6 +1223,10 @@ module RGSS
     # where that differs.
     EXT_SPELLINGS = ["", ".ogg", ".OGG", ".wav", ".WAV", ".mid", ".MID", ".midi", ".MIDI", ".mp3", ".MP3",
                      ".flac", ".FLAC"].freeze
+
+    # What a MIDI-only backend (RGSS_AUDIO_MIDI_ONLY) has any use for: every other file plays silence, and each spelling
+    # tried is a failed lookup on the microSD card.
+    MIDI_SPELLINGS = [".mid", ".MID", ".midi", ".MIDI", ""].freeze
 
     # The archive sub-folders each kind of audio lives in, for a packed release.
     # Unlike the disk search these are exact: an archive entry name is whatever
@@ -1357,6 +1363,8 @@ module RGSS
       # `#bgm_pan` already carries for BGM. 50 (centre) keeps the original
       # unpanned behaviour.
       def se_play(filename, volume = 100, pitch = 100, pan = 50)
+        # RGSS_AUDIO_SE_PATHLESS: the backend plays no file, so there is nothing to look for.
+        return _se_play(filename.to_s, volume, pitch, pan) if (_flags & 2) != 0
         path = resolve(filename, SOUND_DIRS)
         return _se_play(path, volume, pitch, pan) if path
         play_packed(:se, filename, volume, pitch, 0, 0, pan)
@@ -1570,9 +1578,10 @@ module RGSS
       # as a *file* (also trying the decomposed NFD form), or nil.
       #
       # File.file?, not File.exist?: EXT_SPELLINGS leads with the empty
-      # extension and MUSIC_DIRS/SOUND_DIRS lead with the empty folder, so the
-      # very first candidate for a track named "title" is the bare
-      # `#{GAME_DIR}/title` -- and a game's asset folders sit right there.
+      # extension and the bare name is also the first candidate of the search
+      # (and of MUSIC_DIRS/SOUND_DIRS' empty folder), so a track named "title"
+      # can meet the bare `#{GAME_DIR}/title` -- and a game's asset folders sit
+      # right there.
       # Nepheshel keeps its title-screen graphics in `Title/` beside its
       # `Music/title.mid`, and on a case-insensitive filesystem (macOS, Windows)
       # that directory answered File.exist? first. The search stopped on it and
@@ -1581,7 +1590,8 @@ module RGSS
       # there in Music/. A directory is never a playable asset, so skip it and
       # keep looking.
       def exist_with_ext(base)
-        EXT_SPELLINGS.each do |ext|
+        spellings = (_flags & 1) != 0 ? MIDI_SPELLINGS : EXT_SPELLINGS
+        spellings.each do |ext|
           cand = "#{base}#{ext}"
           return cand if File.file?(cand)
           nfd = RGSS.to_nfd(cand)
