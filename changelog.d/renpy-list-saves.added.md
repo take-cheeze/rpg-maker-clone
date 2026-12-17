@@ -1,0 +1,1 @@
+- **Ren'Py**: `renpy.list_saved_games()` is accepted in the headless backend and returns an empty save list, so save/load screens and save-slot checks no longer skip on the unsupported call when there are no save files.
