@@ -670,7 +670,14 @@ Dir.mktmpdir do |tmp|
   got = restored.instance_variable_get(:@store)
   flow_errors.push "define'd Character not a value #{got['c'].inspect}" unless got["c"].is_a?(Renpy::PyRef) && got["c"].src == "c"
   got = got.reject { |k, _v| k == "c" }
-  want_store = { "config.overlay_screens" => [], "max" => 3, "cap" => 7, "n" => 3, "tag" => "c", "log" => [7], "bonus" => 10 }
+  want_store = {
+    "config.overlay_screens" => [],
+    "config.statement_callbacks" => [],
+    "config.searchpath" => [],
+    "config.savedir" => "saves",
+    "config.keymap" => {},
+    "max" => 3, "cap" => 7, "n" => 3, "tag" => "c", "log" => [7], "bonus" => 10
+  }
   flow_errors.push "restored store #{got.inspect}" unless got == want_store
   if flow_errors.empty?
     puts "== interpreter flow"
