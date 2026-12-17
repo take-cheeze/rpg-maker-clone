@@ -36,7 +36,6 @@
 #     --qspi-out FILE    save the 4 MB QSPI flash when the run is over
 #     --qspi-in FILE     start from a saved flash (the same ELF; the --config may differ):
 #                        a reboot, with the image cache as the last run left it
-#     --rom-graph FILE   ROM_GRAPH: a rom_graph=1 run's class graph C goes to FILE
 #     --framehash FILE   FRAMEHASH: the run's "FH <frame> <hash>" lines go to FILE
 #                        (scripts/compare/framehash.rb compares two)
 # RENODE_BIN is the Renode binary (see app/wio/renode/README.md); RENODE_GAME_RAW
@@ -52,7 +51,7 @@ usage() {
 elf="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 game="$2"
 shift 2
-board=real config='frames=600' seconds=120 step=5 stop_on='' font='' log='' trace='' trace_at=25 heapwalk='' sd='' card='' qspi_out='' qspi_in='' rom_graph='' framehash='' fast_flash=''
+board=real config='frames=600' seconds=120 step=5 stop_on='' font='' log='' trace='' trace_at=25 heapwalk='' sd='' card='' qspi_out='' qspi_in='' framehash='' fast_flash=''
 expects=()
 while [[ $# -gt 0 ]]; do
   case $1 in
@@ -72,7 +71,6 @@ while [[ $# -gt 0 ]]; do
     --card) card=$(cd "$(dirname "$2")" && pwd)/$(basename "$2") ;;
     --qspi-out) qspi_out=$(cd "$(dirname "$2")" && pwd)/$(basename "$2") ;;
     --qspi-in) qspi_in=$(cd "$(dirname "$2")" && pwd)/$(basename "$2") ;;
-    --rom-graph) rom_graph=$(cd "$(dirname "$2")" && pwd)/$(basename "$2") ;;
     --framehash) framehash=$(cd "$(dirname "$2")" && pwd)/$(basename "$2") ;;
     *) usage ;;
   esac
@@ -128,7 +126,6 @@ result=$(addr '(anonymous namespace)::g_result')
     echo "machine LoadPlatformDescription @$repo_root/app/wio/renode/game_rom.repl"
   fi
   [[ -n "$heapwalk" ]] && echo "machine LoadPlatformDescription @$repo_root/app/wio/renode/heapwalk.repl"
-  [[ -n "$rom_graph" ]] && echo "machine LoadPlatformDescription @$repo_root/app/wio/renode/rom_graph.repl"
   [[ -n "$framehash" ]] && echo "machine LoadPlatformDescription @$repo_root/app/wio/renode/framehash.repl"
   [[ -n "$sd" ]] && echo "machine LoadPlatformDescription @$work/sdcard.repl"
   echo "sysbus LoadELF @$elf"
@@ -145,10 +142,6 @@ result=$(addr '(anonymous namespace)::g_result')
   # heapwalk_flush(slot, out_len, heap, heap_len): the output window and the heap, as snapshot `slot`.
   if [[ -n "$heapwalk" ]]; then
     echo "machine WioHeapwalkHook $(addr heapwalk_flush) \"$heapwalk\" 0x0A000000"
-  fi
-  # rom_graph_flush(len): the graph's C, [0x0C000000, +len).
-  if [[ -n "$rom_graph" ]]; then
-    echo "machine WioDumpHook $(addr rom_graph_flush) \"$rom_graph\" 0x0C000000"
   fi
   echo "machine WioPrintOnceHook $(addr mrb_raise_nomemory) \"=== NOMEMORY\""
   echo 'logLevel 3'

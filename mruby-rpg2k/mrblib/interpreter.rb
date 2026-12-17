@@ -415,9 +415,31 @@ module Game
       # not touched by #start (only genuinely reset once per real frame).
       @frame_steps = 0
       reset_waits
+      # What the class sets later, in the order of its layout: set out of that order, an object spills into an order
+      # list (IVAR_LAYOUT), a block of its own on every interpreter.
+      @system_graphic_changed = false
+      @event_id = nil
+      @map_info_ref = nil
+      @battle_screen_ref = nil
+      @battle_source = nil
+      @choice_indent = nil
+      @inn_price = nil
+      @inn_indent = nil
+      @inn_has_handlers = nil
+      @shop_indent = nil
+      @shop_has_handlers = nil
+      @battle_indent = nil
+      @battle_escape_aborts = nil
+      @battle_has_handlers = nil
+      @last_condition_matched = nil
     end
 
     def running?; @running; end
+
+    # Between laps with nothing a fresh interpreter's #start would not reset: it can be dropped and made again.
+    def restartable?
+      !@running && !@waiting && @rng.nil?
+    end
     def waiting?; @waiting; end
     attr_reader :wait_kind, :message_lines, :choice_labels, :wait_frames,
                 :teleport, :input_digits, :key_input_request, :inn_request,

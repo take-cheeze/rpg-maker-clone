@@ -785,9 +785,6 @@ module LCF
     e = sget(schema, :elements)
     # A ROM node, or a caller's Hash around one (`{ elements: LCF::Schema::SE }`), holds the table as its handle.
     return e if e.is_a?(Hash) || (e.is_a?(Integer) && e < 0)
-    # A build with SCHEMA_TABLES folds each lambda into a byte table (gen_schema_tables.rb): `elements:` is the table's
-    # number and the native LCF.schema_table builds the Hash.
-    return schema[:elements] = LCF.schema_table(e) if e.is_a?(Integer)
     return e unless e.respond_to?(:call)
     schema[:elements] = e.call
   end
@@ -1086,6 +1083,13 @@ module LCF
       d.nil? ? nil : chunk_value_bytes(d)
     end
 
+    # Chunk +idx+ as #[] decodes it, from +bytes+ (its #raw_chunk) and not kept: a caller that keys on the bytes holds
+    # the one copy.
+    def decode_chunk idx, bytes
+      idx = field_id(idx) if idx.is_a? Symbol
+      LCF.to_rb bytes, LCF.sget(LCF.elements_of(@schema), idx)
+    end
+
     # LAZY_CHUNKS: reads every chunk and table row still in the file into
     # memory, so the file can be rewritten under this record.
     def load_lazy
@@ -1210,10 +1214,18 @@ module LCF
 
       len = LCF.ber_at buf, at
       pos = LCF.ber_next buf, at
-      if len > 1 && LCF.sget(elem, :type) == :int
-        raise 'truncated BER integer' if LCF.ber_next(buf, pos) > pos + len
+      if len >= 1
+        # A scalar chunk is mostly one byte; reading it here keeps a String (LCF.byte_str's cache) off the heap.
+        type = LCF.sget(elem, :type)
+        if type == :int
+          raise 'truncated BER integer' if LCF.ber_next(buf, pos) > pos + len
 
-        return LCF.ber_at(buf, pos)
+          return LCF.ber_at(buf, pos)
+        elsif type == :bool && len == 1
+          return buf.getbyte(pos) != 0
+        elsif type == :uint8
+          return buf.getbyte(pos)
+        end
       end
       LCF.to_rb LCF.chunk_str(buf, pos, len), elem
     end
