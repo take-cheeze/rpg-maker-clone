@@ -104,6 +104,7 @@ CHECKS = [
   { name: 'coverage-test-bed', command: %w[scripts/coverage/test_bed_check.rb] },
   { name: 'kag-testbed', command: %w[scripts/kag/testbed_check.rb] },
   { name: 'tyrano-testbed', command: %w[scripts/tyrano/testbed_check.rb] },
+  { name: 'xp3-testbed', command: %w[scripts/xp3/testbed_check.rb] },
 ].freeze
 
 # `needs:` predicates. A downloaded RPG2000/2003 game is the only prerequisite
