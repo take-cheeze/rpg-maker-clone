@@ -3335,31 +3335,37 @@ static const Bitmap& deferred_src_pixels(const DeferredSrc& s, Bitmap& tmp) {
 // Rows per band of the index that lets a window of rows visit only the draws
 // that reach it.
 constexpr int kDeferredBand = 16;
+// A list of at most this many draws keeps no index: scanning them all costs
+// less than the index's allocations.
+constexpr size_t kDeferredIndexMin = 32;
 // A list that still holds this many draws after compaction is materialized.
 constexpr size_t kDeferredMaxOps = 8192;
 
 // The B, G, R, A bytes each row of the 12px glyph cell stores.
 using TextRows = std::array<uint8_t, shinonome::HEIGHT * 4>;
 
-// A shinonome text run (see text_layout): where its mask (the pixels its
-// glyphs set, one bit each over its op's rect, (w + 7) / 8 bytes a row) starts
-// in the list's `masks`, and its cell rows in `text_rows`. The pools keep a run
-// to 8 bytes and no block of its own; blend_text's shadow and glyph runs share
-// one mask (see deferred_text_mask).
+// A shinonome text run: where its UTF-8 bytes start in the list's `masks` (a
+// byte pool), the x its first glyph's cell starts at, and its cell rows in
+// `text_rows`. The glyphs are laid out again when rows are drawn
+// (text_stamp_rows), as a mask of the pixels they set would take several times
+// the string's bytes; blend_text's shadow and glyph runs share one string (see
+// deferred_text_mask).
 struct DeferredText {
-  uint32_t mask;
+  uint32_t str;
   uint16_t rows;
   int16_t top;  // the cell's top row
+  int16_t x;
+  uint16_t len;
 };
 
-static void text_stamp(Bitmap& win,
-                       int y0,
-                       const DeferredOp& o,
-                       const uint8_t* mask,
-                       const uint8_t* rows,
-                       int top,
-                       int a,
-                       int e);
+static void text_stamp_rows(Bitmap& win,
+                            int y0,
+                            const DeferredOp& o,
+                            const DeferredText& t,
+                            const uint8_t* str,
+                            const uint8_t* rows,
+                            int a,
+                            int e);
 
 // A list's draws in blocks of kDeferredChunk rather than one array, so a
 // layer of thousands of draws never needs one large block, nor the old and the
@@ -3389,6 +3395,11 @@ class DeferredOps {
   void swap(DeferredOps& o) {
     chunks_.swap(o.chunks_);
     std::swap(size_, o.size_);
+  }
+  void shrink() {
+    for (std::vector<DeferredOp>& c : chunks_)
+      c.shrink_to_fit();
+    chunks_.shrink_to_fit();
   }
 
  private:
@@ -3592,11 +3603,26 @@ static void grid_rows(Bitmap& win,
   }
 }
 
+constexpr uint16_t kNoLink = 0xFFFF;
+
+struct BandEnds {
+  uint16_t head = kNoLink, tail = kNoLink;
+};
+
+struct BandLink {
+  uint16_t op, next;
+};
+
 struct DeferredList {
   DeferredOps ops;
   std::vector<DeferredSrc> srcs;
-  std::vector<std::vector<uint16_t>> bands;       // op indices, ascending
-  std::vector<std::array<int32_t, 8>> stretches;  // destination, source rects
+  // BAND_INDEX: the ops that reach each band, as links in append order. Held
+  // only by lists past kDeferredIndexMin ops (a shorter one is scanned whole),
+  // and dropped for good when its links outgrow a uint16_t.
+  std::vector<BandEnds> band_ends;
+  std::vector<BandLink> band_links;
+  bool index_off = false;
+  std::vector<std::array<int16_t, 8>> stretches;  // destination, source rects
   std::vector<DeferredText> texts;
   std::vector<uint8_t> masks;
   std::vector<TextRows> text_rows;
@@ -3607,10 +3633,24 @@ struct DeferredList {
   // DIRECT_565: per band, (frame << 1) | whether its draws can go straight to
   // 565. Draws change only between frames, so a verdict holds for its frame.
   mutable std::vector<uint32_t> direct_565;
+
+  // PACK_LIST: gives back the capacity the vectors grew past their sizes.
+  void shrink() {
+    ops.shrink();
+    srcs.shrink_to_fit();
+    band_ends.shrink_to_fit();
+    band_links.shrink_to_fit();
+    stretches.shrink_to_fit();
+    texts.shrink_to_fit();
+    masks.shrink_to_fit();
+    text_rows.shrink_to_fit();
+    grids.shrink_to_fit();
+    direct_565.shrink_to_fit();
+  }
 };
 
-// Where `mask` is in L.masks: the last run's mask when it has the same bytes
-// (the shadow of blend_text and its glyph), else appended.
+// Where the `n` bytes at `mask` are in L.masks: the last run's when it has the
+// same bytes (the shadow of blend_text and its glyph), else appended.
 static uint32_t deferred_text_mask(std::vector<uint8_t>& masks,
                                    const uint8_t* mask,
                                    size_t n,
@@ -3622,11 +3662,6 @@ static uint32_t deferred_text_mask(std::vector<uint8_t>& masks,
   const uint32_t at = static_cast<uint32_t>(masks.size());
   masks.insert(masks.end(), mask, mask + n);
   return at;
-}
-
-// A mask's bytes: its op's rows of (w + 7) / 8.
-static size_t text_mask_bytes(const DeferredOp& o) {
-  return static_cast<size_t>((o.w + 7) / 8) * o.h;
 }
 
 // Drop b's pixels for an empty draw list, when deferring is on and b asked
@@ -3646,12 +3681,79 @@ bool deferred_begin(Bitmap& b) {
   return true;
 }
 
-static void deferred_index(DeferredList& L, uint16_t i, int height) {
+// Visits, in ascending order, the draws of L that reach band `b`: those linked
+// to it, or every draw that does when L keeps no index.
+class BandIter {
+ public:
+  BandIter(const DeferredList& L, int b) : L_(L), b_(b) {
+    indexed_ = !L.band_ends.empty();
+    if (indexed_)
+      k_ = L.band_ends[b].head;
+  }
+  bool next(uint16_t& i) {
+    if (indexed_) {
+      if (k_ == kNoLink)
+        return false;
+      i = L_.band_links[k_].op;
+      k_ = L_.band_links[k_].next;
+      return true;
+    }
+    for (; n_ < L_.ops.size(); ++n_) {
+      const DeferredOp& o = L_.ops[n_];
+      if (o.dy / kDeferredBand <= b_ &&
+          b_ <= (o.dy + o.h - 1) / kDeferredBand) {
+        i = static_cast<uint16_t>(n_++);
+        return true;
+      }
+    }
+    return false;
+  }
+
+ private:
+  const DeferredList& L_;
+  int b_;
+  bool indexed_;
+  uint16_t k_ = kNoLink;
+  size_t n_ = 0;
+};
+
+static bool deferred_link(DeferredList& L, uint16_t i) {
   const DeferredOp& o = L.ops[i];
-  if (L.bands.empty())
-    L.bands.resize((height + kDeferredBand - 1) / kDeferredBand);
-  for (int b = o.dy / kDeferredBand; b <= (o.dy + o.h - 1) / kDeferredBand; ++b)
-    L.bands[b].push_back(i);
+  for (int b = o.dy / kDeferredBand; b <= (o.dy + o.h - 1) / kDeferredBand;
+       ++b) {
+    if (L.band_links.size() >= kNoLink - 1)
+      return false;
+    const uint16_t k = static_cast<uint16_t>(L.band_links.size());
+    L.band_links.push_back({i, kNoLink});
+    BandEnds& e = L.band_ends[b];
+    if (e.tail == kNoLink)
+      e.head = k;
+    else
+      L.band_links[e.tail].next = k;
+    e.tail = k;
+  }
+  return true;
+}
+
+// Index op `i`, just appended (or every op, from a fresh start).
+static void deferred_index(DeferredList& L, uint16_t i, int height) {
+  if (L.index_off)
+    return;
+  bool ok = true;
+  if (L.band_ends.empty()) {
+    if (L.ops.size() <= kDeferredIndexMin)
+      return;
+    L.band_ends.resize((height + kDeferredBand - 1) / kDeferredBand);
+    for (size_t j = 0; ok && j < L.ops.size(); ++j)
+      ok = deferred_link(L, static_cast<uint16_t>(j));
+  } else {
+    ok = deferred_link(L, i);
+  }
+  if (!ok) {
+    L.index_off = true;
+    std::vector<BandEnds>().swap(L.band_ends);
+    std::vector<BandLink>().swap(L.band_links);
+  }
 }
 
 // The list b's draws may be appended to: b's own, or a copy when a snapshot
@@ -3759,21 +3861,28 @@ static void deferred_rows(const DeferredList& L,
                           Bitmap& win) {
   const int y1 = y0 + win.height;
   const int b0 = std::max(0, y0) / kDeferredBand;
-  const int b1 = std::min<int>(static_cast<int>(L.bands.size()) - 1,
-                               (std::min(y1, height) - 1) / kDeferredBand);
-  if (y1 <= 0 || y0 >= height || b0 > b1)
+  const int b1 = (std::min(y1, height) - 1) / kDeferredBand;
+  if (y1 <= 0 || y0 >= height || b0 > b1 || L.ops.empty())
     return;
   RowScratchUse scratch;
-  const std::vector<uint16_t>* order = &L.bands[b0];
-  if (b1 > b0) {
-    std::vector<uint16_t>& merged = scratch.order();
-    for (int b = b0; b <= b1; ++b)
-      merged.insert(merged.end(), L.bands[b].begin(), L.bands[b].end());
-    std::sort(merged.begin(), merged.end());
-    merged.erase(std::unique(merged.begin(), merged.end()), merged.end());
-    order = &merged;
+  // Without an index every draw is visited, in order; the loop skips those
+  // that miss the rows.
+  std::vector<uint16_t>* merged = nullptr;
+  if (!L.band_ends.empty()) {
+    merged = &scratch.order();
+    for (int b = b0; b <= b1; ++b) {
+      uint16_t i;
+      for (BandIter it(L, b); it.next(i);)
+        merged->push_back(i);
+    }
+    if (b1 > b0) {
+      std::sort(merged->begin(), merged->end());
+      merged->erase(std::unique(merged->begin(), merged->end()), merged->end());
+    }
   }
-  for (const uint16_t i : *order) {
+  const size_t n_order = merged ? merged->size() : L.ops.size();
+  for (size_t k = 0; k < n_order; ++k) {
+    const uint16_t i = merged ? (*merged)[k] : static_cast<uint16_t>(k);
     const DeferredOp& o = L.ops[i];
     const int a = std::max<int>(o.dy, y0);
     const int e = std::min<int>(o.dy + o.h, y1);
@@ -3789,8 +3898,8 @@ static void deferred_rows(const DeferredList& L,
     }
     if (o.kind == kDeferredText) {
       const DeferredText& t = L.texts[o.sx];
-      text_stamp(win, y0, o, L.masks.data() + t.mask,
-                 L.text_rows[t.rows].data(), t.top, a, e);
+      text_stamp_rows(win, y0, o, t, L.masks.data() + t.str,
+                      L.text_rows[t.rows].data(), a, e);
       continue;
     }
     if (o.kind == kDeferredGrid) {
@@ -3801,7 +3910,7 @@ static void deferred_rows(const DeferredList& L,
     Bitmap view_tmp{0, 0, kPixelI8, LazyPixels{}};
     const Bitmap& src = deferred_src_pixels(s, view_tmp);
     if (o.kind == kDeferredStretch) {
-      const std::array<int32_t, 8>& r = L.stretches[o.sx];
+      const std::array<int16_t, 8>& r = L.stretches[o.sx];
       stretch_pixels(win, height, y0, src, Rect{r[0], r[1], r[2], r[3]},
                      Rect{r[4], r[5], r[6], r[7]}, o.opacity);
       continue;
@@ -3896,21 +4005,28 @@ static void deferred_cover(DeferredList& L,
                            const DeferredOp& o,
                            bool opaque,
                            int height) {
-  if (L.bands.empty() || o.kind == kDeferredStretch ||
-      o.kind == kDeferredText || o.kind == kDeferredGrid ||
-      (o.kind == kDeferredBlt && o.opacity < 255))
+  if (L.ops.empty() || o.kind == kDeferredStretch || o.kind == kDeferredText ||
+      o.kind == kDeferredGrid || (o.kind == kDeferredBlt && o.opacity < 255))
     return;
+  const auto cover = [&](uint16_t i) {
+    DeferredOp& e = L.ops[i];
+    if (e.kind != kDeferredDead && e.dx >= o.dx && e.dy >= o.dy &&
+        e.dx + e.w <= o.dx + o.w && e.dy + e.h <= o.dy + o.h &&
+        (opaque || (e.kind == kDeferredBlt && blt_hidden(L, e, o)))) {
+      e.kind = kDeferredDead;
+      ++L.dead;
+    }
+  };
+  if (L.band_ends.empty()) {
+    for (size_t i = 0; i < L.ops.size(); ++i)
+      cover(static_cast<uint16_t>(i));
+    return;
+  }
   for (int b = o.dy / kDeferredBand; b <= (o.dy + o.h - 1) / kDeferredBand;
        ++b) {
-    for (const uint16_t i : L.bands[b]) {
-      DeferredOp& e = L.ops[i];
-      if (e.kind != kDeferredDead && e.dx >= o.dx && e.dy >= o.dy &&
-          e.dx + e.w <= o.dx + o.w && e.dy + e.h <= o.dy + o.h &&
-          (opaque || (e.kind == kDeferredBlt && blt_hidden(L, e, o)))) {
-        e.kind = kDeferredDead;
-        ++L.dead;
-      }
-    }
+    uint16_t i;
+    for (BandIter it(L, b); it.next(i);)
+      cover(i);
   }
 }
 
@@ -3921,7 +4037,7 @@ static void deferred_compact(DeferredList& L, int height, bool full = false) {
   DeferredOps live;
   std::vector<int> remap(L.srcs.size(), -1);
   std::vector<DeferredSrc> srcs;
-  std::vector<std::array<int32_t, 8>> stretches;
+  std::vector<std::array<int16_t, 8>> stretches;
   std::vector<DeferredText> texts;
   std::vector<uint8_t> masks;
   uint32_t last_mask = UINT32_MAX;
@@ -3937,11 +4053,10 @@ static void deferred_compact(DeferredList& L, int height, bool full = false) {
     }
     if (e.kind == kDeferredText) {
       DeferredText t = L.texts[e.sx];
-      const size_t n = text_mask_bytes(e);
-      t.mask = deferred_text_mask(masks, L.masks.data() + t.mask, n, last_mask,
-                                  last_n);
-      last_mask = t.mask;
-      last_n = n;
+      t.str = deferred_text_mask(masks, L.masks.data() + t.str, t.len,
+                                 last_mask, last_n);
+      last_mask = t.str;
+      last_n = t.len;
       texts.push_back(t);
       e.sx = static_cast<uint16_t>(texts.size() - 1);
     }
@@ -3968,9 +4083,11 @@ static void deferred_compact(DeferredList& L, int height, bool full = false) {
   L.last_mask_n = last_n;
   L.grids.swap(grids);
   L.dead = 0;
-  L.bands.clear();
-  for (size_t i = 0; i < L.ops.size(); ++i)
-    deferred_index(L, static_cast<uint16_t>(i), height);
+  std::vector<BandEnds>().swap(L.band_ends);
+  std::vector<BandLink>().swap(L.band_links);
+  L.index_off = false;
+  if (!L.ops.empty())
+    deferred_index(L, 0, height);
 }
 
 // Append a recorded draw; a list that stays full afterwards is materialized,
@@ -4127,6 +4244,9 @@ bool deferred_stretch(Bitmap& dst,
       static_cast<int32_t>(dr.width), static_cast<int32_t>(dr.height),
       static_cast<int32_t>(sr.x),     static_cast<int32_t>(sr.y),
       static_cast<int32_t>(sr.width), static_cast<int32_t>(sr.height)};
+  for (const int32_t v : r)
+    if (v < INT16_MIN || v > INT16_MAX)
+      return false;
   DeferredList& L = deferred_edit(dst);
   uint16_t slot;
   if (src->decoded_from_source || src->tone_view()) {
@@ -4143,7 +4263,9 @@ bool deferred_stretch(Bitmap& dst,
     r[5] -= static_cast<int32_t>(iy);
     slot = deferred_source(L, src, ix, iy, iw, ih);
   }
-  L.stretches.push_back(r);
+  std::array<int16_t, 8> r16;
+  std::copy(r.begin(), r.end(), r16.begin());
+  L.stretches.push_back(r16);
   DeferredOp o{static_cast<int16_t>(x0),
                static_cast<int16_t>(y0),
                static_cast<uint16_t>(L.stretches.size() - 1),
@@ -4253,6 +4375,16 @@ mrb_value bmp_defer(mrb_state* M, V self) {
     std::fill(b.buffer.begin(), b.buffer.end(), 0);
   }
   b.dirty = true;
+  return self;
+}
+
+// Bitmap#_pack: a deferred bitmap whose draws are done (a window's skin or
+// contents) gives back the slack its lists grew (PACK_LIST). Later draws grow
+// them again.
+mrb_value bmp_pack(mrb_state* M, V self) {
+  Bitmap& b = bmp_raw(M, self);
+  if (b.deferred && b.deferred.use_count() == 1)
+    b.deferred->shrink();
   return self;
 }
 
@@ -5388,15 +5520,15 @@ struct TextMask {
 };
 
 // The text run `sv`, `tw` pixels wide with its glyph cell's top-left at
-// (x, y), as an op over its part inside `b` and the glyph pixels there; false
-// when none of it is inside.
+// (x, y), as an op over its part inside `b` and, when `mask` is given, the
+// glyph pixels there; false when none of it is inside.
 static bool text_layout(const Bitmap& b,
                         std::string_view sv,
                         mrb_int x,
                         mrb_int y,
                         int tw,
                         DeferredOp& o,
-                        TextMask& mask) {
+                        TextMask* mask) {
   const mrb_int x0 = std::max<mrb_int>(x, 0), y0 = std::max<mrb_int>(y, 0);
   const mrb_int x1 = std::min<mrb_int>(x + tw, b.width);
   const mrb_int y1 =
@@ -5412,13 +5544,15 @@ static bool text_layout(const Bitmap& b,
                  0,
                  255,
                  kDeferredText};
+  if (!mask)
+    return true;
   const size_t stride = (o.w + 7) / 8;
-  mask.assign(stride * o.h);
+  mask->assign(stride * o.h);
   shinonome_pixels(sv, x, y, [&](mrb_int px, mrb_int py) {
     if (px < x0 || py < y0 || px >= x1 || py >= y1)
       return;
     const size_t i = static_cast<size_t>(px - x0);
-    mask.data[static_cast<size_t>(py - y0) * stride + i / 8] |=
+    mask->data[static_cast<size_t>(py - y0) * stride + i / 8] |=
         static_cast<uint8_t>(1u << (i % 8));
   });
   return true;
@@ -5447,6 +5581,57 @@ static void text_stamp(Bitmap& win,
   }
 }
 
+// Store rows [a, e) of a recorded text run into `win`, which holds its rows
+// from y0: the glyphs of `t`'s string laid out from t.x, the pixels text_layout
+// would have set, inside the op's rect.
+static void text_stamp_rows(Bitmap& win,
+                            int y0,
+                            const DeferredOp& o,
+                            const DeferredText& t,
+                            const uint8_t* str,
+                            const uint8_t* rows,
+                            int a,
+                            int e) {
+  const unsigned bpp = pixel_size(win.format);
+  const std::string_view sv(reinterpret_cast<const char*>(str), t.len);
+  for (int py = a; py < e; ++py) {
+    const unsigned gy = static_cast<unsigned>(py - t.top);
+    const uint8_t* c = rows + static_cast<size_t>(gy) * 4;
+    uint8_t* d = win.buffer.data() +
+                 (static_cast<size_t>(py - y0) * win.width + o.dx) * bpp;
+    int x = t.x;
+    const auto row = [&](const auto& g) {
+      for (unsigned j = 0; gy < g.HEIGHT && j < g.WIDTH; ++j) {
+        const unsigned idx = gy * g.WIDTH + j;
+        const int px = x + static_cast<int>(j);
+        if (px >= o.dx && px < o.dx + o.w &&
+            (g.data[idx / 32] & (1 << (idx % 32))))
+          std::memcpy(d + static_cast<size_t>(px - o.dx) * bpp, c, bpp);
+      }
+      x += g.WIDTH;
+    };
+    for (const char32_t ch : sv | una::views::utf8) {
+      if (x >= o.dx + o.w)
+        break;
+      if (const auto* f = find_gothic_char(ch)) {
+        row(*f);
+        continue;
+      }
+      if (const auto* h =
+              find_char(ch, shinonome::LATIN1, shinonome::LATIN1_LEN)) {
+        row(*h);
+        continue;
+      }
+      if (const auto* h =
+              find_char(ch, shinonome::HANKAKU, shinonome::HANKAKU_LEN)) {
+        row(*h);
+        continue;
+      }
+      report_missing_glyph(ch);
+    }
+  }
+}
+
 // Draw (or, into a deferred `b`, record) the text run `sv`, `tw` pixels wide,
 // its glyph cell's top-left at (x, y), each cell row i storing rows[i * 4..].
 static void text_draw(Bitmap& b,
@@ -5456,22 +5641,29 @@ static void text_draw(Bitmap& b,
                       int tw,
                       const TextRows& rows) {
   DeferredOp o;
-  TextMask mask;
-  if (!text_layout(b, sv, x, y, tw, o, mask))
+  if (!text_layout(b, sv, x, y, tw, o, nullptr))
     return;
   if (!b.deferred)
     promote_to_direct(b);
   if (!b.deferred) {
+    TextMask mask;
+    text_layout(b, sv, x, y, tw, o, &mask);
     text_stamp(b, 0, o, mask.data, rows.data(), static_cast<int>(y), o.dy,
                o.dy + o.h);
     return;
   }
+  if (x < INT16_MIN || x > INT16_MAX || sv.size() > UINT16_MAX) {
+    std::fprintf(stderr, "[RGSS] text run out of range, not drawn\n");
+    return;
+  }
   DeferredList& L = deferred_edit(b);
-  DeferredText t{0, 0, static_cast<int16_t>(y)};
-  t.mask = deferred_text_mask(L.masks, mask.data, mask.size, L.last_mask,
-                              L.last_mask_n);
-  L.last_mask = t.mask;
-  L.last_mask_n = mask.size;
+  DeferredText t{0, 0, static_cast<int16_t>(y), static_cast<int16_t>(x),
+                 static_cast<uint16_t>(sv.size())};
+  t.str =
+      deferred_text_mask(L.masks, reinterpret_cast<const uint8_t*>(sv.data()),
+                         sv.size(), L.last_mask, L.last_mask_n);
+  L.last_mask = t.str;
+  L.last_mask_n = sv.size();
   // A list draws in few colours: the last few cell rows are searched first.
   size_t r = L.text_rows.size();
   for (size_t k = r; k > 0 && r - k < 16; --k)
@@ -6482,7 +6674,37 @@ struct SpriteView : gfx::View {
   // Shared with the Ruby Bitmap, so disposing it cannot free pixels a pending
   // draw still reads.
   std::shared_ptr<Bitmap> src;
-  SpriteFx fx;
+  // FX_PACK: a view shows most sprites cropped at most, so the crop and mirror
+  // are kept apart from the colour effects, which `full` holds (all of the
+  // SpriteFx) only for the sprite that has some.
+  int16_t cx = 0, cy = 0, cw = 0, ch = 0;
+  bool mirror = false;
+  std::unique_ptr<SpriteFx> full;
+  void set_fx(const SpriteFx& f) {
+    const auto fits = [](int v) { return v >= INT16_MIN && v <= INT16_MAX; };
+    if (f.colour() || !fits(f.cx) || !fits(f.cy) || !fits(f.cw) ||
+        !fits(f.ch)) {
+      full = std::make_unique<SpriteFx>(f);
+      return;
+    }
+    full.reset();
+    cx = static_cast<int16_t>(f.cx);
+    cy = static_cast<int16_t>(f.cy);
+    cw = static_cast<int16_t>(f.cw);
+    ch = static_cast<int16_t>(f.ch);
+    mirror = f.mirror;
+  }
+  SpriteFx fx() const {
+    if (full)
+      return *full;
+    SpriteFx f;
+    f.cx = cx;
+    f.cy = cy;
+    f.cw = cw;
+    f.ch = ch;
+    f.mirror = mirror;
+    return f;
+  }
 };
 
 // The view owned by a sprite's node (freed with it), created on demand.
@@ -6525,7 +6747,7 @@ DrawHold::~DrawHold() {
 bool view_uniform(const View& view, uint8_t bgra[4]) {
   const SpriteView& v = static_cast<const SpriteView&>(view);
   const Bitmap& b = *v.src;
-  const SpriteFx& f = v.fx;
+  const SpriteFx f = v.fx();
   if (!b.deferred || b.deferred->ops.empty() || f.colour() || f.cx < 0 ||
       f.cy < 0 || f.cx + f.cw > b.width || f.cy + f.ch > b.height)
     return false;
@@ -6568,7 +6790,7 @@ const uint8_t* view_rows(const View& view,
   *row_bytes = stride;
   const SpriteView& v = static_cast<const SpriteView&>(view);
   const Bitmap* sb = v.src.get();
-  SpriteFx f = v.fx;
+  SpriteFx f = v.fx();
   // A deferred bitmap's rows are composed for this chunk only, and read from
   // there as if they were the bitmap.
   RowScratchUse scratch;
@@ -6732,14 +6954,16 @@ static void put565_run(uint16_t* d,
 }
 
 // Whether every draw in band `band` of L can go straight to 565.
-static bool band_direct_565(const DeferredList& L, int band) {
-  if (L.direct_565.size() != L.bands.size())
-    L.direct_565.assign(L.bands.size(), 0);
+static bool band_direct_565(const DeferredList& L, int height, int band) {
+  const size_t nbands = (height + kDeferredBand - 1) / kDeferredBand;
+  if (L.direct_565.size() != nbands)
+    L.direct_565.assign(nbands, 0);
   uint32_t& v = L.direct_565[band];
   if (v >> 1 == (g_pal565_epoch & 0x7FFFFFFF))
     return v & 1;
   bool ok = true;
-  for (const uint16_t i : L.bands[band]) {
+  uint16_t i;
+  for (BandIter it(L, band); it.next(i);) {
     const DeferredOp& o = L.ops[i];
     if (o.kind == kDeferredDead)
       continue;
@@ -6789,27 +7013,25 @@ bool view_put_565(const View& view,
     return false;
   const SpriteView& v = static_cast<const SpriteView&>(view);
   const Bitmap& b = *v.src;
-  const SpriteFx& f = v.fx;
-  if (!b.deferred || f.colour() || f.mirror)
+  if (!b.deferred || v.full || v.mirror)
     return false;
-  const int by = f.cy + y;
-  int bx0 = f.cx + x1;
-  const int bx1 = std::min<int>(f.cx + x2, b.width - 1);
+  const int by = v.cy + y;
+  int bx0 = v.cx + x1;
+  const int bx1 = std::min<int>(v.cx + x2, b.width - 1);
   const DeferredList& L = *b.deferred;
   // A row outside the bitmap, or one no draw reached, is transparent.
-  if (by < 0 || by >= b.height || L.bands.empty() ||
-      by / kDeferredBand >= static_cast<int>(L.bands.size()))
+  if (by < 0 || by >= b.height || L.ops.empty())
     return true;
-  if (!band_direct_565(L, by / kDeferredBand))
+  if (!band_direct_565(L, b.height, by / kDeferredBand))
     return false;
-  const std::vector<uint16_t>& order = L.bands[by / kDeferredBand];
   if (bx0 < 0) {
     d -= bx0;
     bx0 = 0;
   }
   if (bx0 > bx1)
     return true;
-  for (const uint16_t i : order) {
+  uint16_t i;
+  for (BandIter it(L, by / kDeferredBand); it.next(i);) {
     const DeferredOp& o = L.ops[i];
     if (o.kind == kDeferredDead || by < o.dy || by >= o.dy + o.h)
       continue;
@@ -6947,7 +7169,7 @@ void spr_bind_display(mrb_state* M, mrb_value self, gfx::Node* obj) {
     if (SpriteView* v = sprite_view(obj, true)) {
       mrb_iv_set(M, self, MRB_IVSYM(_fx_bitmap), mrb_nil_value());
       v->src = *reinterpret_cast<std::shared_ptr<Bitmap>*>(DATA_PTR(bmp_v));
-      v->fx = f;
+      v->set_fx(f);
       gfx::sprite_show_view(obj, v, src.direct_format, f.cw, f.ch);
       src.dirty = true;
       return;
@@ -11912,6 +12134,7 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
       MRB_MT_ENTRY(bmp_tile_grid, MRB_SYM(tile_grid), MRB_ARGS_REQ(7))        //
       MRB_MT_ENTRY(bmp_copy_blt, MRB_SYM(copy_blt), MRB_ARGS_REQ(4))          //
       MRB_MT_ENTRY(bmp_defer, MRB_SYM(_defer), MRB_ARGS_OPT(1))               //
+      MRB_MT_ENTRY(bmp_pack, MRB_SYM(_pack), MRB_ARGS_NONE())                 //
       MRB_MT_ENTRY(bmp_tone_blt, MRB_SYM(tone_blt), MRB_ARGS_REQ(2))          //
       MRB_MT_ENTRY(bmp_stretch_blt, MRB_SYM(stretch_blt),
                    MRB_ARGS_REQ(3) | MRB_ARGS_OPT(1))                     //
