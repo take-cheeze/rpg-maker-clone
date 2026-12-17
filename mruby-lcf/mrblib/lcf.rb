@@ -1083,6 +1083,13 @@ module LCF
       d.nil? ? nil : chunk_value_bytes(d)
     end
 
+    # Chunk +idx+ as #[] decodes it, from +bytes+ (its #raw_chunk) and not kept: a caller that keys on the bytes holds
+    # the one copy.
+    def decode_chunk idx, bytes
+      idx = field_id(idx) if idx.is_a? Symbol
+      LCF.to_rb bytes, LCF.sget(LCF.elements_of(@schema), idx)
+    end
+
     # LAZY_CHUNKS: reads every chunk and table row still in the file into
     # memory, so the file can be rewritten under this record.
     def load_lazy
