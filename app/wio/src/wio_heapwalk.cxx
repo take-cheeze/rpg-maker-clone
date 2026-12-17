@@ -21,9 +21,6 @@
 #include <mruby/class.h>
 #include <mruby/gc.h>
 #include <mruby/presym.h>
-#ifndef NFCX_MRUBY_COMPAT_H
-#include <mruby/rom_graph.h>
-#endif
 #include <mruby/string.h>
 #include <mruby/variable.h>
 
@@ -346,8 +343,6 @@ void wio_heapwalk_probe(const char* phase, long frame) {
   if (g_mrb) {
     const int ai = mrb_gc_arena_save(g_mrb);
     mrb_objspace_each_objects(g_mrb, class_names, &out);
-    // ROM_GRAPH: the classes a linked graph holds are not on the heap.
-    mrb_rom_graph_each(g_mrb, class_names, &out);
     mrb_gc_arena_restore(g_mrb, ai);
   }
 #endif

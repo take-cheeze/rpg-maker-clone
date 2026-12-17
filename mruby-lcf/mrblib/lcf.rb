@@ -785,9 +785,6 @@ module LCF
     e = sget(schema, :elements)
     # A ROM node, or a caller's Hash around one (`{ elements: LCF::Schema::SE }`), holds the table as its handle.
     return e if e.is_a?(Hash) || (e.is_a?(Integer) && e < 0)
-    # A build with SCHEMA_TABLES folds each lambda into a byte table (gen_schema_tables.rb): `elements:` is the table's
-    # number and the native LCF.schema_table builds the Hash.
-    return schema[:elements] = LCF.schema_table(e) if e.is_a?(Integer)
     return e unless e.respond_to?(:call)
     schema[:elements] = e.call
   end

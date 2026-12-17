@@ -102,14 +102,6 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             });
         }
 
-        // ROM_GRAPH: rom_graph_flush(len) writes [WINDOW, +len) to PATH.
-        public static void WioDumpHook(this Machine machine, ulong address, string path, ulong window)
-        {
-            var bus = machine.SystemBus;
-            Cpu(machine).AddHook(address, (cpu, pc) =>
-                File.WriteAllBytes(path, bus.ReadBytes(window, (int)cpu.GetRegister(0).RawValue)));
-        }
-
         // Writes [ADDRESS, +COUNT) to PATH now (the QSPI flash at the end of a run). COUNT 0: the u32 at LENGTH_AT is
         // the count.
         public static void WioDump(this Machine machine, string path, ulong address, ulong count, ulong lengthAt = 0)

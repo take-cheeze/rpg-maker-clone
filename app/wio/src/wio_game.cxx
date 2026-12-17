@@ -17,9 +17,6 @@
 #include <cstdlib>
 #include <cstring>
 
-// The compiled entries catch C++ exceptions, which the wio build leaves out.
-#define BC2CPP_ENTRY_BY_NAME
-#include "bc2cpp_entry.hxx"
 #include "lcf_file_map.h"
 #include "rgss_rom_bitmaps.h"
 #include "wio.hxx"
@@ -228,8 +225,6 @@ bool new_game(mrb_state* M, const WioGameOptions& opt, bool from_sd) {
   mrb_value block = mrb_nil_value();
   mrbbc_entry_RPG2k_initialize(&ignored, init_args, &block);
   g_game = object->v;
-#else
-  g_game = bc2cpp_entry_RPG2k_new(M, 1, &args);
 #endif
   if (M->exc)
     return false;
@@ -275,8 +270,6 @@ bool wio_game_frame(mrb_state* M) {
           mrbbc_entry_RPG2k_main_loop(ret, &self, &block);
         },
         &result);
-#else
-    in_run(M, [&] { bc2cpp_entry_RPG2k_main_loop(M, g_game); });
 #endif
   }
   mrb_gc_arena_restore(M, ai);
@@ -318,8 +311,6 @@ bool wio_game_scene(mrb_state* M, char* buf, size_t cap) {
         mrbbc_entry_RPG2k_current_scene_name(ret, &self, &block);
       },
       &name);
-#else
-  name = bc2cpp_entry_RPG2k_current_scene_name(M, g_game);
 #endif
   bool changed = false;
   if (M->exc) {
