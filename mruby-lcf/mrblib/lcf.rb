@@ -1210,10 +1210,18 @@ module LCF
 
       len = LCF.ber_at buf, at
       pos = LCF.ber_next buf, at
-      if len > 1 && LCF.sget(elem, :type) == :int
-        raise 'truncated BER integer' if LCF.ber_next(buf, pos) > pos + len
+      if len >= 1
+        # A scalar chunk is mostly one byte; reading it here keeps a String (LCF.byte_str's cache) off the heap.
+        type = LCF.sget(elem, :type)
+        if type == :int
+          raise 'truncated BER integer' if LCF.ber_next(buf, pos) > pos + len
 
-        return LCF.ber_at(buf, pos)
+          return LCF.ber_at(buf, pos)
+        elsif type == :bool && len == 1
+          return buf.getbyte(pos) != 0
+        elsif type == :uint8
+          return buf.getbyte(pos)
+        end
       end
       LCF.to_rb LCF.chunk_str(buf, pos, len), elem
     end
