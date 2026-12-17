@@ -1741,6 +1741,29 @@ assert "Renpy audio clauses and calls" do
   assert_nil Renpy.audio_call("renpy.pause(1)")
 end
 
+assert "Renpy music.register_channel is an accepted headless no-op" do
+  # KS game/definitions.rpy audio init: init python runs with no scene hook,
+  # so the call must be accepted through the Python subset itself, not skip
+  # the whole audio init. The KS form and an all-positional form both run.
+  st = {}
+  Renpy::Python.run([[0, 'renpy.music.register_channel("ambient", "sfx", True, tight=True)']], st)
+  Renpy::Python.run([[0, 'renpy.music.register_channel("menu", "music", False)']], st)
+  # The textual/hook layer the sibling renpy.music.play/stop/queue calls use
+  # parses the same line as [module, function, arguments].
+  assert_equal ["music", "register_channel", '"ambient", "sfx", True, tight=True'],
+               Renpy.audio_call('renpy.music.register_channel("ambient", "sfx", True, tight=True)')
+  # The accepted-function set whitelists the dotted name.
+  assert_true Renpy::PyLib.call?("renpy.music.register_channel")
+  # The Expr/PyLib dispatch answers nil (an accepted no-op), not UnsupportedCall.
+  assert_nil Renpy::Expr.call("renpy.music.register_channel", ["ambient", "sfx", true], {}, [["tight", true]])
+  assert_nil Renpy::Expr.call("renpy.music.register_channel", ["menu", "music", false], {}, [])
+  # Keyword name/mixer/loop are read as well; extra register_channel kwargs
+  # (file_prefix, buffer_queue, ...) are tolerated by the same path.
+  assert_nil Renpy::Expr.call("renpy.music.register_channel", [], {},
+                             [["name", "sfx_chan"], ["mixer", "sfx"], ["loop", true], ["tight", true],
+                              ["file_prefix", "a_"], ["buffer_queue", true]])
+end
+
 assert "Renpy voice names, mutes, audio lengths and saved music" do
   store = { "config.voice_filename_format" => "voice/{filename}.ogg", "persistent._voice_mute" => ["lucy"] }
   assert_equal "voice/a1.ogg", Renpy.voice_file(store, "a1")
@@ -2326,6 +2349,50 @@ assert("Ren'Py partial() binds leading callable arguments") do
   assert_equal [15, 6], ret
 end
 
+assert("Ren'Py partial() stores an unresolved callable lazily instead of skipping") do
+  st = {}
+  Renpy::Python.run([[0, "def mk():"],
+                     [4, "p = partial(SomeUnresolvedCallable, 'x')"],
+                     [4, "return p"]], st)
+  ok, p = Renpy::PyLib.screen_call(st["mk"], [], st, "mk")
+  assert_true ok
+  assert_true p.is_a?(Renpy::PyPartial)
+  assert_true p.fn.is_a?(Renpy::PyUnresolved)
+  assert_equal "SomeUnresolvedCallable", p.fn.name
+  assert_equal ["x"], p.args
+
+  # Stored in a known transition's list argument (the KS shape, with a
+  # synthetic name): the whole MultipleTransition definition binds to a
+  # transition ref rather than skipping on the unresolved callable.
+  Renpy::Python.run([[0, "def mk_trans():"],
+                     [4, "return MultipleTransition([False, partial(SomeUnresolvedCallable, 'x'), True])"]], st)
+  ok, tr = Renpy::PyLib.screen_call(st["mk_trans"], [], st, "mk_trans")
+  assert_true ok
+  assert_equal :transition, tr.kind
+end
+
+assert("Ren'Py an unresolved partial only raises when it is actually invoked") do
+  st = {}
+  Renpy::Python.run([[0, "def mk():"],
+                     [4, "return partial(SomeUnresolvedCallable, 'x')"]], st)
+  ok, p = Renpy::PyLib.screen_call(st["mk"], [], st, "mk")
+  assert_true ok
+  assert_true p.is_a?(Renpy::PyPartial)
+
+  # Invoking the stored callable raises the original NameError (the marker
+  # logs [RENPY] with that message first) rather than silently succeeding;
+  # definition/binding time above never raises. Headless statement/transition
+  # boundaries rescue this narrowly, log and degrade (skip/dissolve).
+  raised = nil
+  begin
+    Renpy::Python.call_value(p, [], [], st)
+  rescue Renpy::ExprError => e
+    raised = e
+  end
+  assert_true !raised.nil?
+  assert_equal "name 'SomeUnresolvedCallable' is not defined", raised.message
+end
+
 assert("Ren'Py achievement module: has reports no unlocks and sync is a no-op") do
   st = {}
   Renpy::Python.run([[0, "def ach():"],
@@ -2374,6 +2441,19 @@ assert("Ren'Py Tile() mask displayable is an accepted empty render") do
   ok, ret = Renpy::PyLib.screen_call(st["mk_tile"], [], st, "mk_tile")
   assert_true ok
   assert_equal :transition, ret.kind
+end
+
+assert("Ren'Py renpy.curry lazily binds in two partial stages") do
+  st = {}
+  Renpy::Python.run([[0, "def add(a, b):"],
+                     [4, "return a + b"],
+                     [0, "def mk_curry():"],
+                     [4, "c = renpy.curry(add)"],
+                     [4, "p = c(2)"],
+                     [4, "return p(3)"]], st)
+  ok, ret = Renpy::PyLib.screen_call(st["mk_curry"], [], st, "mk_curry")
+  assert_true ok
+  assert_equal 5, ret
 end
 
 assert "Renpy::PyLib Action, BarValue and Displayable subclasses" do

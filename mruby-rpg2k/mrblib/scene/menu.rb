@@ -145,6 +145,8 @@ class RPG2k
         # menu closes. An instant cut rather than #show's default fade, since
         # this snap happens the moment the menu opens, not over 35 frames.
         @state.screen.show(Game::Transition::CUT_IN, 0)
+        # The map's garbage goes before the windows are built, which take the heap's top for what they keep.
+        GC.start
         build_windows
       end
 
@@ -299,9 +301,9 @@ class RPG2k
         key, index = @pending_key, @actor_index
         leave_actor_selection
         case key
-        when :skill  then parent.push Scene::SkillMenu.new(parent, @state, index)
-        when :equip  then parent.push Scene::EquipMenu.new(parent, @state, index)
-        when :status then parent.push Scene::StatusMenu.new(parent, @state, index)
+        when :skill  then parent.push { Scene::SkillMenu.new(parent, @state, index) }
+        when :equip  then parent.push { Scene::EquipMenu.new(parent, @state, index) }
+        when :status then parent.push { Scene::StatusMenu.new(parent, @state, index) }
         when :row
           # No sub-scene: it toggles the picked actor's row right on the
           # actor-selection panel and falls straight back to the command
@@ -731,7 +733,7 @@ class RPG2k
             play_system_se(SFX_BUZZER)
           else
             play_system_se(SFX_DECISION)
-            parent.push Scene::ItemMenu.new(parent, @state)
+            parent.push { Scene::ItemMenu.new(parent, @state) }
           end
         when :skill, :equip, :status, :row
           # Row shares the exact same empty-party gate as Skill/Equipment/
@@ -777,7 +779,7 @@ class RPG2k
             play_system_se(SFX_BUZZER)
           else
             play_system_se(SFX_DECISION)
-            parent.push Scene::Order.new(parent, @state)
+            parent.push { Scene::Order.new(parent, @state) }
           end
         when :wait
           # The active-time Wait/active toggle: play the Decision SE, flip
@@ -811,7 +813,7 @@ class RPG2k
           # matching RPG2000's own Term table, which has no slot for it.
           if @state.save_access
             play_system_se(SFX_DECISION)
-            parent.push Scene::SaveLoad.new(parent, @state, :save)
+            parent.push { Scene::SaveLoad.new(parent, @state, :save) }
           else
             play_system_se(SFX_BUZZER)
           end

@@ -74,6 +74,11 @@ class RPG2k
     ARROW_H = 8
     ARROW_BLINK_FRAMES = 20
 
+    # The destination and source of every draw a window makes on its own layers, shared by all windows: a draw reads
+    # them before returning and nothing keeps them.
+    SCRATCH_DST = Rect.new(0, 0, 0, 0)
+    SCRATCH_SRC = Rect.new(0, 0, 0, 0)
+
     def initialize(x = 0, y = 0, width = 0, height = 0)
       @x = x
       @y = y
@@ -169,6 +174,7 @@ class RPG2k
 
     def contents=(bmp)
       @contents = bmp
+      bmp._pack if bmp
       @contents_sprite.visible = !bmp.nil? && fully_open?
       @contents_sprite.bitmap = bmp if bmp
       bmp
@@ -408,6 +414,7 @@ class RPG2k
       @skin_sprite.bitmap = @skin_bmp
       position_arrow
       draw_skin
+      @skin_bmp._pack
       draw_cursor
     end
 
@@ -497,15 +504,11 @@ class RPG2k
     # blt and stretch_blt read their Rect arguments before returning, so one
     # destination and one source Rect per window serve every skin draw.
     def skin_dst(x, y, w, h)
-      r = (@skin_dst ||= Rect.new(0, 0, 0, 0))
-      r.set(x, y, w, h)
-      r
+      SCRATCH_DST.set(x, y, w, h)
     end
 
     def skin_src(x, y, w, h)
-      r = (@skin_src ||= Rect.new(0, 0, 0, 0))
-      r.set(x, y, w, h)
-      r
+      SCRATCH_SRC.set(x, y, w, h)
     end
 
     # Stretch the 32x32 background tile over the [y_off, y_off+h) band; the
@@ -622,8 +625,8 @@ class RPG2k
 
       # Two scratch rects, set before each draw: blt and stretch_blt copy the fields and keep neither, so a redraw
       # allocates nothing.
-      src = (@cursor_src ||= Rect.new(0, 0, 0, 0))
-      dst = (@cursor_dst ||= Rect.new(0, 0, 0, 0))
+      src = SCRATCH_SRC
+      dst = SCRATCH_DST
       bmp = @cursor_bmp
       bmp.blt x, y, sk, src.set(sx, sy, cw_l, ch_top)
       bmp.blt x + w - cw_r, y, sk, src.set(sx + sz - cw_r, sy, cw_r, ch_top)
@@ -860,9 +863,12 @@ class RPG2k
   # screen's own window, with none of the menu's own command list or status
   # panel drawn behind it. Optional (`respond_to?`-gated) since most scenes
   # have nothing of their own to hide from whatever gets pushed on top.
-  def push scene
+  # With a block instead, the scene is built after the suspend: the covered scene's windows have then given back
+  # their layers, which the new one is about to need.
+  def push scene = nil
     @scenes.last.suspend if @scenes.last && @scenes.last.respond_to?(:suspend)
-    @scenes.push scene
+    GC.start
+    @scenes.push(scene || yield)
   end
 
   # Pop the top scene (e.g. closing the menu), disposing it, then #resume the
@@ -873,6 +879,9 @@ class RPG2k
     return if @scenes.size <= 1
     scene = @scenes.pop
     scene.dispose if scene.respond_to?(:dispose)
+    # The popped scene's windows and bitmaps are garbage until collected, and the resumed scene rebuilds its layers
+    # from the heap's top unless they are gone.
+    GC.start
     @scenes.last.resume if @scenes.last.respond_to?(:resume)
     nil
   end
