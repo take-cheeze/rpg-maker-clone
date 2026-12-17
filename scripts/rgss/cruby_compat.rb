@@ -2299,6 +2299,7 @@ module RGSS
       def _se_play_mem(*); nil; end
       def _midi_available; false; end
       def _can_play_mem?; false; end
+      def _flags; 0; end
     end
   end
 
