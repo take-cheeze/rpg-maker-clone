@@ -1,0 +1,1 @@
+The Wio Terminal and SL6806 firmware share one scenario runner (`/rpg2k/wio_scenario.txt`), so the SL6806 player can run a map or battle for N frames unattended too; a finished run deletes the file (the SL6806 empties it), so the next boot is a normal one.

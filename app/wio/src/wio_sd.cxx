@@ -312,6 +312,16 @@ int wio_sd_create(const char* rel) {
   return h;
 }
 
+int wio_sd_remove(const char* rel) {
+  WCHAR path[64];
+  if (wio_sd_state() != WIO_SD_GAME)
+    return -EROFS;
+  if (!save_path(rel, "", path, 64))
+    return -ENAMETOOLONG;
+  const FRESULT r = f_unlink(path);
+  return r == FR_OK ? 0 : r == FR_NO_FILE ? -ENOENT : -EIO;
+}
+
 int wio_sd_write(int h, const void* buf, unsigned len) {
   FIL* f = file_of(h);
   if (!f || h != g_writer)

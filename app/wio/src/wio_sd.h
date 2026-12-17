@@ -36,6 +36,9 @@ int wio_sd_open(const char* rel);
 // one is in place, so a power cut leaves one of them whole (wio_sd_open puts
 // it back). One at a time. A handle, or -errno.
 int wio_sd_create(const char* rel);
+// Deletes the file +rel+ below the game folder; 0, or -errno. (The SL6806 card
+// driver cannot delete: it empties the file, which reads as absent content.)
+int wio_sd_remove(const char* rel);
 // Bytes written, or -EIO.
 int wio_sd_write(int h, const void* buf, unsigned len);
 // 0, or -EIO when a created file could not be put in place (the old one is

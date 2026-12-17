@@ -54,6 +54,9 @@ game comes from the card; without one, from the flash image below. Japanese file
 `/rpg2k/SaveNN.lsd`; a power cut while saving keeps the old save or the new one. Without the pack below, pictures are
 decoded into the heap (about 650 KiB).
 
+`/rpg2k/wio_scenario.txt` runs unattended as on the Wio Terminal (app/wio/README.md): `map`, `battle`, `frames`;
+`shot` is ignored (the panel cannot be read back). The card driver cannot unlink, so a finished run empties the file.
+
 Every 60 frames the log says how long they took and how much of it went to the panel, the keys and the card.
 
 With `/rpg2k/wio_bitmaps.bin` on the card (`scripts/wio/sd_bitmaps.rb GAME_DIR` writes it; 29 MB for Nepheshel), the
