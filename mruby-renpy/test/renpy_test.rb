@@ -2399,6 +2399,19 @@ assert("Ren'Py Tile() mask displayable is an accepted empty render") do
   assert_equal :transition, ret.kind
 end
 
+assert("Ren'Py renpy.curry lazily binds in two partial stages") do
+  st = {}
+  Renpy::Python.run([[0, "def add(a, b):"],
+                     [4, "return a + b"],
+                     [0, "def mk_curry():"],
+                     [4, "c = renpy.curry(add)"],
+                     [4, "p = c(2)"],
+                     [4, "return p(3)"]], st)
+  ok, ret = Renpy::PyLib.screen_call(st["mk_curry"], [], st, "mk_curry")
+  assert_true ok
+  assert_equal 5, ret
+end
+
 assert "Renpy::PyLib Action, BarValue and Displayable subclasses" do
   st = {}
   Renpy::Python.run([[0, "class Pick(Action):"], [4, "def __init__(self, v):"], [8, "self.v = v"],

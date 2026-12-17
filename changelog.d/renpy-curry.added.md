@@ -1,0 +1,1 @@
+- **Ren'Py**: `renpy.curry(fn)` is accepted as a lazy two-stage currying helper, modeled on the SDK's `Partial(Partial, fn)` via a new `PyCurry` wrapper, so KS init like `Ach = renpy.curry(ach)` no longer skips the block; the wrapper stays callable through the existing partial dispatch.

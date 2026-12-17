@@ -3715,6 +3715,17 @@ module Renpy
     end
   end
 
+  # renpy.curry(fn) is Partial(Partial, fn): the first call binds args into
+  # a partial, the second invokes fn. A lazy wrapper so the outer call does
+  # not invoke fn early (the SDK keeps Curry "essentially the same as Partial").
+  class PyCurry
+    attr_reader :fn
+
+    def initialize(fn)
+      @fn = fn
+    end
+  end
+
   # One function call's names: its locals, then the scope it was defined in
   # (the store, Python's globals, or an enclosing call's Scope). Dotted names
   # (persistent.x) and `global` ones write the store.
@@ -3874,7 +3885,7 @@ module Renpy
     def self.callable?(v)
       return v.cls.find("__call__")[0] if v.is_a?(PyInstance)
       v.is_a?(PyFunc) || v.is_a?(PyMethod) || v.is_a?(PyClass) || v.is_a?(PyModule) ||
-        v.is_a?(PyPartial) || (v.is_a?(PyRef) && v.character?)
+        v.is_a?(PyPartial) || v.is_a?(PyCurry) || (v.is_a?(PyRef) && v.character?)
     end
 
     # [found, result] of obj's dunder method name called with args; found is
@@ -4036,6 +4047,7 @@ module Renpy
       return invoke(f, args, kwargs, store) if f.is_a?(PyFunc)
       return invoke(f.fn, [f.recv] + args, kwargs, store) if f.is_a?(PyMethod)
       return call_value(f.fn, f.args + args, kwargs, store) if f.is_a?(PyPartial)
+      return PyPartial.new(f.fn, args, kwargs) if f.is_a?(PyCurry)
       return instantiate(f, args, kwargs, store) if f.is_a?(PyClass)
       return Expr.builtin(f.name, args, store, kwargs) if f.is_a?(PyModule)
       return say_call(f, args, kwargs, store) if f.is_a?(PyRef) && f.character?
