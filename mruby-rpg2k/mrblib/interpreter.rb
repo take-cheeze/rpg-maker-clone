@@ -1287,11 +1287,11 @@ module Game
     # digit's own value plus 10 (N0 -> 10 .. N9 -> 19), Operators are
     # Plus/Minus/Multiply/Divide/Period at 20-24.
     KEY_INPUT_CODES = [
-      [:period, 24], [:divide, 23], [:multiply, 22], [:minus, 21], [:plus, 20],
-      [:n9, 19], [:n8, 18], [:n7, 17], [:n6, 16], [:n5, 15],
-      [:n4, 14], [:n3, 13], [:n2, 12], [:n1, 11], [:n0, 10],
-      [:shift, 7], [:cancel, 6], [:decision, 5],
-      [:up, 4], [:right, 3], [:left, 2], [:down, 1]
+      [:period, 24].freeze, [:divide, 23].freeze, [:multiply, 22].freeze, [:minus, 21].freeze, [:plus, 20].freeze,
+      [:n9, 19].freeze, [:n8, 18].freeze, [:n7, 17].freeze, [:n6, 16].freeze, [:n5, 15].freeze,
+      [:n4, 14].freeze, [:n3, 13].freeze, [:n2, 12].freeze, [:n1, 11].freeze, [:n0, 10].freeze,
+      [:shift, 7].freeze, [:cancel, 6].freeze, [:decision, 5].freeze,
+      [:up, 4].freeze, [:right, 3].freeze, [:left, 2].freeze, [:down, 1].freeze
     ].freeze
 
     # `accepted` (see #do_key_input) only carries whole-group flags for
