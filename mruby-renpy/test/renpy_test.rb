@@ -2326,6 +2326,50 @@ assert("Ren'Py partial() binds leading callable arguments") do
   assert_equal [15, 6], ret
 end
 
+assert("Ren'Py partial() stores an unresolved callable lazily instead of skipping") do
+  st = {}
+  Renpy::Python.run([[0, "def mk():"],
+                     [4, "p = partial(SomeUnresolvedCallable, 'x')"],
+                     [4, "return p"]], st)
+  ok, p = Renpy::PyLib.screen_call(st["mk"], [], st, "mk")
+  assert_true ok
+  assert_true p.is_a?(Renpy::PyPartial)
+  assert_true p.fn.is_a?(Renpy::PyUnresolved)
+  assert_equal "SomeUnresolvedCallable", p.fn.name
+  assert_equal ["x"], p.args
+
+  # Stored in a known transition's list argument (the KS shape, with a
+  # synthetic name): the whole MultipleTransition definition binds to a
+  # transition ref rather than skipping on the unresolved callable.
+  Renpy::Python.run([[0, "def mk_trans():"],
+                     [4, "return MultipleTransition([False, partial(SomeUnresolvedCallable, 'x'), True])"]], st)
+  ok, tr = Renpy::PyLib.screen_call(st["mk_trans"], [], st, "mk_trans")
+  assert_true ok
+  assert_equal :transition, tr.kind
+end
+
+assert("Ren'Py an unresolved partial only raises when it is actually invoked") do
+  st = {}
+  Renpy::Python.run([[0, "def mk():"],
+                     [4, "return partial(SomeUnresolvedCallable, 'x')"]], st)
+  ok, p = Renpy::PyLib.screen_call(st["mk"], [], st, "mk")
+  assert_true ok
+  assert_true p.is_a?(Renpy::PyPartial)
+
+  # Invoking the stored callable raises the original NameError (the marker
+  # logs [RENPY] with that message first) rather than silently succeeding;
+  # definition/binding time above never raises. Headless statement/transition
+  # boundaries rescue this narrowly, log and degrade (skip/dissolve).
+  raised = nil
+  begin
+    Renpy::Python.call_value(p, [], [], st)
+  rescue Renpy::ExprError => e
+    raised = e
+  end
+  assert_true !raised.nil?
+  assert_equal "name 'SomeUnresolvedCallable' is not defined", raised.message
+end
+
 assert("Ren'Py achievement module: has reports no unlocks and sync is a no-op") do
   st = {}
   Renpy::Python.run([[0, "def ach():"],
