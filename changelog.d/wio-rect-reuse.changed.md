@@ -1,0 +1,1 @@
+- **RPG2k**: reuse scratch `Rect` objects across animation cells, timer digits, player charset draws, and message cursor updates in `Scene::Map` to avoid per-frame `Rect` allocations.
