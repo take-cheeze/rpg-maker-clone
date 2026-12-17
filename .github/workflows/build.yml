@@ -57,6 +57,8 @@ jobs:
       wio: ${{ steps.filter.outputs.wio }}
       # On a pull request sl6806 runs only when its firmware or the engine under it changed.
       sl6806: ${{ steps.filter.outputs.sl6806 }}
+      # On a pull request cardputer runs only when its firmware or the engine under it changed.
+      cardputer: ${{ steps.filter.outputs.cardputer }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -113,6 +115,19 @@ jobs:
               - 'include/**'
               - '3rd/nfcxx'
               - '3rd/sl6806'
+              - '.github/workflows/build.yml'
+            cardputer:
+              - 'app/cardputer/**'
+              - 'app/wio/src/**'
+              - 'scripts/cardputer/**'
+              - 'scripts/wio/mrbbc_mruby.bash'
+              - 'scripts/wio/mrbbc_names.rb'
+              - 'app/wio/mrbbc/**'
+              - 'mruby-rpg2k/**'
+              - 'mruby-rgss/**'
+              - 'mruby-lcf/**'
+              - 'include/**'
+              - '3rd/nfcxx'
               - '.github/workflows/build.yml'
 
   # Native desktop build, its test suite, and the in-game smokes.
@@ -1213,6 +1228,72 @@ jobs:
             build-sl6806/app/payload.bin
             build-sl6806/app/xip.bin
             build-sl6806/app/game.bin
+          if-no-files-found: error
+
+  # Cardputer ADV (ESP32-S3) firmware: the wio libmruby on mrbbc for Xtensa, linked with ESP-IDF through PlatformIO.
+  # Builds only; nothing runs it (app/cardputer/README.md).
+  cardputer:
+    needs: changes
+    if: >-
+      ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+          (github.event_name == 'pull_request' && needs.changes.outputs.cardputer == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      RUBY_YJIT_ENABLE: "1"
+    steps:
+      - run: git config --global submodule.fetchJobs 4
+      - uses: actions/checkout@v7
+        with:
+          submodules: false
+          show-progress: false
+          persist-credentials: false
+
+      - name: Init submodules
+        env:
+          SKIP_SUBMODULES: >-
+            3rd/effekseer 3rd/gflags 3rd/ng-log
+            3rd/inicpp
+        run: |
+          ./scripts/checkout-submodules.bash
+          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.x"
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.platformio
+            ~/.cache/pip
+          key: pio-cardputer-${{ runner.os }}-${{ hashFiles('app/cardputer/platformio.ini') }}
+          restore-keys: pio-cardputer-${{ runner.os }}-
+      - name: Install PlatformIO
+        run: pip install -q --disable-pip-version-check --upgrade platformio
+
+      - uses: nixbuild/nix-quick-install-action@v36
+      - name: Restore and cache Nix store
+        uses: nix-community/cache-nix-action@v7
+        with:
+          primary-key: nix-mrbbc-${{ runner.os }}-${{ hashFiles('flake.*') }}
+          restore-prefixes-first-match: nix-mrbbc-${{ runner.os }}-
+      - name: Set up development environment
+        run: ./scripts/nix/develop-export-env.bash .#mrbbc
+
+      - name: Build the libmruby and the firmware
+        run: scripts/cardputer/build.bash build-cardputer
+
+      - name: Upload the Cardputer firmware
+        uses: actions/upload-artifact@v7
+        with:
+          name: cardputer-firmware
+          path: |
+            build-cardputer/pio/cardputer/firmware.bin
+            build-cardputer/pio/cardputer/firmware.elf
+            build-cardputer/pio/cardputer/bootloader.bin
+            build-cardputer/pio/cardputer/partitions.bin
           if-no-files-found: error
 
   # Wio Terminal (SAMD51) firmwares, built with PlatformIO: the world on nfcxx's mrbbc, linked into the game firmware.
