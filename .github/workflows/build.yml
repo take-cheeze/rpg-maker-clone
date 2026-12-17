@@ -106,7 +106,6 @@ jobs:
               - 'app/wio/mrbbc/**'
               - 'app/wio/mrbbc_hot.txt'
               - 'scripts/wio/game_rom.rb'
-              - 'scripts/wio/rom_graph.bash'
               - 'scripts/gen/walk-game.rb'
               - 'mruby-rpg2k/**'
               - 'mruby-rgss/**'

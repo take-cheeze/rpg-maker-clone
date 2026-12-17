@@ -16,8 +16,6 @@ extern "C" void mrbbc_entry_RPG2k_main_loop(mrb_value*, mrb_value*, mrb_value*);
 extern "C" void mrbbc_entry_RPG2k_current_scene_name(mrb_value*,
                                                      mrb_value*,
                                                      mrb_value*);
-#else
-#include "bc2cpp_entry.hxx"
 #endif
 
 // MRBBC_RUN: the mrbbc runtime frees nothing outside mrbbc_run_status, which
@@ -63,8 +61,6 @@ inline mrb_value maix_ruby_new_game(mrb_state* M, mrb_value args) {
   mrb_value block = mrb_nil_value();
   mrbbc_entry_RPG2k_initialize(&ignored, init_args, &block);
   return object->v;
-#else
-  return bc2cpp_entry_RPG2k_new(M, 1, &args);
 #endif
 }
 
@@ -75,8 +71,6 @@ inline void maix_ruby_main_loop(mrb_state* M, mrb_value game) {
   mrb_value ret = mrb_nil_value();
   mrb_value block = mrb_nil_value();
   mrbbc_entry_RPG2k_main_loop(&ret, &game, &block);
-#else
-  bc2cpp_entry_RPG2k_main_loop(M, game);
 #endif
 }
 
@@ -88,7 +82,5 @@ inline mrb_value maix_ruby_scene_name(mrb_state* M, mrb_value game) {
   mrb_value block = mrb_nil_value();
   mrbbc_entry_RPG2k_current_scene_name(&ret, &game, &block);
   return ret;
-#else
-  return bc2cpp_entry_RPG2k_current_scene_name(M, game);
 #endif
 }

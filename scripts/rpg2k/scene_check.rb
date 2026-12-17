@@ -2777,6 +2777,26 @@ check 'parallel common event runs only while its switch gate is on' do
   ok st.variables[3] > 0, 'it should run once the gate switch is on'
 end
 
+check 'a gated parallel common event has no interpreter until its gate opens, and drops it between laps' do
+  ce = OpenStruct.new(start_term: 4, need_flag: true, switch_id: 2,
+                      event: [add_var_cmd(3)])
+  scene = new_scene({}, common: { 1 => ce })
+  st = scene.instance_variable_get(:@state)
+  gated = scene.instance_variable_get(:@parallels).first
+  ok gated.live_interp.nil?, 'no interpreter while the gate has never been on'
+  st.switches[2] = true
+  2.times { scene.update }
+  ok !gated.live_interp.nil?, 'an interpreter once the gate is on'
+  before = st.variables[3]
+  st.switches[2] = false
+  scene.update
+  ok gated.live_interp.nil?, 'dropped when the gate is off between laps'
+  eq before, st.variables[3], 'a shut gate runs nothing'
+  st.switches[2] = true
+  scene.update
+  ok st.variables[3] > before, 'it runs again when the gate reopens'
+end
+
 # yado.tk "Full-site sweep": "Multiple simultaneous parallel processes are not
 # concurrent -- the engine advances one command block at a time, round-robin,
 # ... in definition/event-ID order." Ported from a reference implementation

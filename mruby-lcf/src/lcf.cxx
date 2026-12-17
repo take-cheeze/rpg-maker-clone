@@ -20,9 +20,6 @@
 #ifdef LCF_ROM_SCHEMA
 #include "schema_rom.hxx"
 #endif
-#ifdef LCF_SCHEMA_TABLES
-#include "schema_tables.hxx"
-#endif
 
 namespace {
 
@@ -725,16 +722,6 @@ mrb_value pack_double(mrb_state* M, mrb_value) {
 }
 #endif
 
-#ifdef LCF_SCHEMA_TABLES
-// LCF.schema_table(n): the n-th folded `elements:` table
-// (mruby-lcf/gen_schema_tables.rb), as a new Hash.
-mrb_value schema_table(mrb_state* M, mrb_value) {
-  mrb_int i;
-  mrb_get_args(M, "i", &i);
-  return lcf_schema::table(M, i);
-}
-#endif
-
 // LCF.rom_get(node, key) / LCF.rom_keys(node): Hash#[] / Hash#keys of a ROM
 // schema node (src/schema_rom.hxx). Registered in every build, so the closed
 // world names the same methods with ROM_SCHEMA on or off; a build without the
@@ -1130,23 +1117,20 @@ extern "C" void mrb_mruby_lcf_gem_init(mrb_state* M) {
       MRB_MT_ENTRY(rom_get, MRB_SYM(rom_get), MRB_ARGS_REQ(2))              //
       MRB_MT_ENTRY(rom_keys, MRB_SYM(rom_keys), MRB_ARGS_REQ(1))            //
       MRB_MT_ENTRY(rom_field_id, MRB_SYM(rom_field_id), MRB_ARGS_REQ(2))    //
-#ifdef LCF_SCHEMA_TABLES
-      MRB_MT_ENTRY(schema_table, MRB_SYM(schema_table), MRB_ARGS_REQ(1))  //
-#endif
-      MRB_MT_ENTRY(ber_value, MRB_SYM(ber_value), MRB_ARGS_REQ(1))        //
-      MRB_MT_ENTRY(ber_shift, MRB_SYM(ber_shift), MRB_ARGS_REQ(2))        //
-      MRB_MT_ENTRY(ber_at, MRB_SYM(ber_at), MRB_ARGS_REQ(2))              //
-      MRB_MT_ENTRY(ber_next, MRB_SYM(ber_next), MRB_ARGS_REQ(2))          //
-      MRB_MT_ENTRY(row_end, MRB_SYM(row_end), MRB_ARGS_REQ(2))            //
-      MRB_MT_ENTRY(row_int, MRB_SYM(row_int), MRB_ARGS_REQ(3))            //
-      MRB_MT_ENTRY(chunk_at, MRB_SYM(chunk_at), MRB_ARGS_REQ(2))          //
-      MRB_MT_ENTRY(event_index, MRB_SYM(event_index), MRB_ARGS_REQ(1))    //
-      MRB_MT_ENTRY(event_count, MRB_SYM(event_count), MRB_ARGS_REQ(2))    //
-      MRB_MT_ENTRY(event_code, MRB_SYM(event_code), MRB_ARGS_REQ(3))      //
-      MRB_MT_ENTRY(event_indent, MRB_SYM(event_indent), MRB_ARGS_REQ(3))  //
-      MRB_MT_ENTRY(event_string, MRB_SYM(event_string), MRB_ARGS_REQ(3))  //
-      MRB_MT_ENTRY(event_params, MRB_SYM(event_params), MRB_ARGS_REQ(3))  //
-      MRB_MT_ENTRY(event_param, MRB_SYM(event_param), MRB_ARGS_REQ(4))    //
+      MRB_MT_ENTRY(ber_value, MRB_SYM(ber_value), MRB_ARGS_REQ(1))          //
+      MRB_MT_ENTRY(ber_shift, MRB_SYM(ber_shift), MRB_ARGS_REQ(2))          //
+      MRB_MT_ENTRY(ber_at, MRB_SYM(ber_at), MRB_ARGS_REQ(2))                //
+      MRB_MT_ENTRY(ber_next, MRB_SYM(ber_next), MRB_ARGS_REQ(2))            //
+      MRB_MT_ENTRY(row_end, MRB_SYM(row_end), MRB_ARGS_REQ(2))              //
+      MRB_MT_ENTRY(row_int, MRB_SYM(row_int), MRB_ARGS_REQ(3))              //
+      MRB_MT_ENTRY(chunk_at, MRB_SYM(chunk_at), MRB_ARGS_REQ(2))            //
+      MRB_MT_ENTRY(event_index, MRB_SYM(event_index), MRB_ARGS_REQ(1))      //
+      MRB_MT_ENTRY(event_count, MRB_SYM(event_count), MRB_ARGS_REQ(2))      //
+      MRB_MT_ENTRY(event_code, MRB_SYM(event_code), MRB_ARGS_REQ(3))        //
+      MRB_MT_ENTRY(event_indent, MRB_SYM(event_indent), MRB_ARGS_REQ(3))    //
+      MRB_MT_ENTRY(event_string, MRB_SYM(event_string), MRB_ARGS_REQ(3))    //
+      MRB_MT_ENTRY(event_params, MRB_SYM(event_params), MRB_ARGS_REQ(3))    //
+      MRB_MT_ENTRY(event_param, MRB_SYM(event_param), MRB_ARGS_REQ(4))      //
       MRB_MT_ENTRY(event_param_count, MRB_SYM(event_param_count),
                    MRB_ARGS_REQ(3))                                       //
       MRB_MT_ENTRY(append_ber, MRB_SYM(append_ber), MRB_ARGS_REQ(2))      //
@@ -1175,10 +1159,6 @@ extern "C" void mrb_mruby_lcf_gem_init(mrb_state* M) {
                    MRB_ARGS_REQ(1) | MRB_MT_PRIVATE)  //
       MRB_MT_ENTRY(rom_field_id, MRB_SYM(rom_field_id),
                    MRB_ARGS_REQ(2) | MRB_MT_PRIVATE)  //
-#ifdef LCF_SCHEMA_TABLES
-      MRB_MT_ENTRY(schema_table, MRB_SYM(schema_table),
-                   MRB_ARGS_REQ(1) | MRB_MT_PRIVATE)  //
-#endif
   };
 #undef MRB_MT_CLASS
   MRB_MT_INIT_ROM(M, mod, mod_module_functions_private);
