@@ -57,6 +57,16 @@ bool g_used[kMaxFiles];
 int g_writer = -1;
 char g_writer_rel[48];
 bool g_writer_failed = false;
+// REOPEN: the last file opened for reading as it stood after its open. A lookup
+// in the game's folder scans a directory of hundreds of entries (about 70 ms),
+// and a file is usually opened twice in a row (a Ruby File.file? probe, then
+// the loader). Any write to the card forgets it: a rename moves entries.
+struct Reopen {
+  char rel[48];  // "" = none
+  FIL fil;
+  DWORD clmt[kClmt];
+};
+Reopen g_reopen;
 bool g_begun = false;
 WioSdState g_state = WIO_SD_NO_CARD;
 uint8_t g_drive = 0;
@@ -167,6 +177,7 @@ __attribute__((noinline)) void recover(const char* rel) {
 // SAVE_FILE: moves the closed <rel>.tmp over <rel>, the old <rel> going to
 // <rel>.bak for the moment between the renames.
 FRESULT commit(const char* rel) {
+  g_reopen.rel[0] = '\0';
   WCHAR target[64], tmp[64], bak[64];
   if (!save_path(rel, "", target, 64) || !save_path(rel, ".tmp", tmp, 64) ||
       !save_path(rel, ".bak", bak, 64))
@@ -184,6 +195,14 @@ FRESULT commit(const char* rel) {
   if (had_old && (r = f_unlink(bak)) != FR_OK)
     wio_msg_logf(kWioMsg005, rel, fr_name(r));
   return FR_OK;
+}
+
+// Only a save has a .tmp/.bak to put back: for any other name a miss is just a
+// miss, and the recovery's lookups would triple its cost.
+bool is_save(const char* rel) {
+  const size_t n = std::strlen(rel);
+  return n > 4 && (std::strcmp(rel + n - 4, ".lsd") == 0 ||
+                   std::strcmp(rel + n - 4, ".LSD") == 0);
 }
 
 int free_handle(const char* rel) {
@@ -252,8 +271,17 @@ int wio_sd_open(const char* rel) {
   const int h = free_handle(rel);
   if (h == kMaxFiles)
     return -EMFILE;
+  if (std::strcmp(rel, g_reopen.rel) == 0 && g_reopen.fil.obj.fs == &g_fs &&
+      g_reopen.fil.obj.id == g_fs.id) {
+    g_files[h] = g_reopen.fil;
+    std::memcpy(g_clmt[h], g_reopen.clmt, sizeof(g_clmt[h]));
+    if (g_files[h].cltbl)
+      g_files[h].cltbl = g_clmt[h];
+    g_used[h] = true;
+    return h;
+  }
   FRESULT r = f_open(&g_files[h], path, FA_READ);
-  if (r == FR_NO_FILE && g_writer < 0) {
+  if (r == FR_NO_FILE && g_writer < 0 && is_save(rel)) {
     recover(rel);
     r = f_open(&g_files[h], path, FA_READ);
   }
@@ -275,11 +303,17 @@ int wio_sd_open(const char* rel) {
       return -EIO;
     }
   }
+  if (std::strlen(rel) < sizeof(g_reopen.rel)) {
+    std::strcpy(g_reopen.rel, rel);
+    g_reopen.fil = g_files[h];
+    std::memcpy(g_reopen.clmt, g_clmt[h], sizeof(g_clmt[h]));
+  }
   g_used[h] = true;
   return h;
 }
 
 int wio_sd_create(const char* rel) {
+  g_reopen.rel[0] = '\0';
   if (wio_sd_state() != WIO_SD_GAME)
     return -EROFS;
   if (g_writer >= 0) {
@@ -313,6 +347,7 @@ int wio_sd_create(const char* rel) {
 }
 
 int wio_sd_remove(const char* rel) {
+  g_reopen.rel[0] = '\0';
   WCHAR path[64];
   if (wio_sd_state() != WIO_SD_GAME)
     return -EROFS;

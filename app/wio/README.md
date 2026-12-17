@@ -159,10 +159,12 @@ installed from the boot firmware's `setup()`; with none installed every
 What it renders, and what it does not:
 
 - BGM/ME: Standard MIDI Files from the SD card are parsed (bounded SMF
-  reader, first 256 notes) and played as square-wave melodies. Pitch scales
+  reader, first 256 notes of a BGM, 128 of an ME) and played as square-wave
+  melodies. Only `.mid` names are looked for, in `Music/` first: each failed
+  lookup in a game folder of hundreds of files is a 70 ms directory scan. Pitch scales
   every note (`freq = base * pitch / 100`). Anything else (WAV, MP3, OGG,
   unparseable MIDI) plays silence, never noise.
-- SE: fixed two-tone beeps, pitch-scaled. WAV content is not decoded.
+- SE: fixed two-tone beeps, pitch-scaled. WAV content is not decoded, so no file is looked for.
 - Volume is accepted and ignored (`tone()` is fixed 50% duty, no amplitude
   control -- the same way SDL_mixer ignores pitch). Pan is ignored (mono).
 - ME interrupts the BGM one-shot and the BGM resumes where it left off;
