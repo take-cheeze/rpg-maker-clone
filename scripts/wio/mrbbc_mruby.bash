@@ -127,9 +127,9 @@ NFCXX="$nfcxx" ruby -e '
   # EventCommand#parameters is the only parameters reader. Proc reflection would retain every method signature.
   # mruby-time is not in the wio build: Time is a NameError, which the engine rescues.
   # WIO_MRBBC_PRUNE=0 keeps every method body (a measurement baseline)
-  # STATIC_CONST: the hot constants the program defines are read from a slot their definitions write (scripts/wio/static_const_hot.txt);
-  # WIO_STATIC_CONST=0 reads the cache
-  static_const = ENV["WIO_STATIC_CONST"] == "0" ? [] : ["--static-const"] + (ENV["WIO_STATIC_CONST_ALL"] == "1" ? [] : ["--static-const-only=#{root}/scripts/wio/static_const_hot.txt"])
+  # --closed-consts: the world is closed and its constants do not change after their definitions run, so a read is an inlined
+  # immediate or a global its definition writes, with no lookup; WIO_CLOSED_CONSTS=0 reads them all through the constant cache
+  static_const = ENV["WIO_CLOSED_CONSTS"] == "0" ? [] : ["--closed-consts", "--closed-native=#{root}/scripts/wio/closed_native.txt", "--closed-host=#{root}/scripts/wio/closed_host.txt"]
   prune = ENV["WIO_MRBBC_PRUNE"] == "0" ? [] : ["--prune-uncalled", "--keep-names=#{work}/keep_names.txt"]
   entries = %w[initialize/1 main_loop/0 current_scene_name/0].map { |name| "--entry-point=RPG2k##{name}" }
   args = entries + ["--value=4", "--pointer=4", "--no-ic", "--call-error-bytes=#{err_bytes}", "--no-ver-loops", "--no-ver-regions", "--no-enter-inline", "--no-rt-direct", "--shared-dispatch", "--flat-dispatch", "--no-flt-inline", "--no-mul-inline", "--no-live-roots", "--sym-ids", "--without-gem=mruby-time", "--without-gem=mruby-proc-ext"] + static_const + ENV.fetch("MRBBC_LOWER_EXTRA", "").split + prune + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]
@@ -152,9 +152,9 @@ RT_FLAGS=(
   -DMRBBC_GC_MIN_THRESHOLD=4096 -DMRBBC_GC_GROWTH_PERCENT=6
   -DMRBBC_HOST_IO=1
   -DMRBBC_SEPARATE_GEMS=1 -DMRBBC_CRMATH=0 -DMRBBC_LOOKUP_CACHE=8
-  # no send IC, ivar cache or SEND_CACHE here: a collection keeps the lookup caches; 64 constants for the reads that are not a slot
-  # (static_const_hot.txt: the hot constants the program defines are read from a slot)
-  -DMRBBC_STABLE_LOOKUP=1 -DMRBBC_CONST_CACHE=${WIO_CONST_CACHE:-64}
+  # no send IC, ivar cache or SEND_CACHE here: a collection keeps the lookup caches; 4 constants for the reads that stay lookups
+  # (the native constants and the A::B of a receiver --closed-consts cannot prove)
+  -DMRBBC_STABLE_LOOKUP=1 -DMRBBC_CONST_CACHE=${WIO_CONST_CACHE:-4}
   -DMRBBC_NO_SYM_CACHE=1 -DMRBBC_NO_GVAR_CACHE=1 -DMRBBC_NO_IVAR_CACHE=1 -DMRBBC_POOL_CHUNK=1024 -DMRBBC_POOL_SMALL=256 -DMRBBC_POOL_GRAN=8
   -include "$work/mrbbc_used.h"
 )
