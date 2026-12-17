@@ -10,16 +10,16 @@
 # charged to it. Traces are weighed equally, each scaled to its own total of those misses.
 #
 # STABLE_GLOB: a line names a function by what survives an unrelated rebuild -- its name without its parameter
-# list or LTO clone suffix (.isra.N, .constprop.N, ...), with bc2cpp's hashed namespaces and the numbers it gives
-# constant accessors and block bodies widened to `*` -- so it keeps matching when other code changes. A line costs the size of every QSPI
-# function it matches.
+# list or LTO clone suffix (.isra.N, .constprop.N, ...) -- so it keeps matching when other code changes. A line costs
+# the size of every QSPI function it matches.
 #
 # The mrbbc firmware's compiled Ruby (mrb_mN, mrb_bN) is numbered per build, so --world picks it by Ruby name
 # (scripts/wio/mrbbc_names.rb) into app/wio/mrbbc_hot.txt instead. Other per-build numbered functions (mrb_kN,
 # mrb_irep_N, outlined sequences) are left out: scripts/wio/mrbbc_names.rb pins the outlined ones a pinned function calls.
 #
-# Usage: ruby scripts/wio/qspi_xip_hot.rb [--world WORLD.ir --mrbbc-out FILE] FIRMWARE.elf BUDGET_BYTES TRACE... \
-#          > app/wio/qspi_xip_hot.txt          (FILE: app/wio/mrbbc_hot.txt)
+# Usage: ruby scripts/wio/qspi_xip_hot.rb [--world WORLD.ir --mrbbc-out FILE] [--map MAP --cold FILE] FIRMWARE.elf \
+#          BUDGET_BYTES TRACE... > app/wio/qspi_xip_hot.txt          (FILE: app/wio/mrbbc_hot.txt)
+#   --map and --cold (the link's map, app/wio/qspi_xip_cold.txt) also list the libmruby functions no trace fetched.
 #        ruby scripts/wio/qspi_xip_hot.rb --stats FIRMWARE.elf TRACE...
 #   --stats prints each trace's instructions, the line misses of its QSPI and internal fetches, and the cycles the
 #   misses cost (QSPI_MISS_CYCLES, INTERNAL_MISS_CYCLES) on top of one cycle an instruction.
@@ -28,6 +28,7 @@
 #   more than STALE_LIMIT of them do: the list needs new traces.
 #   NM (default PlatformIO's arm-none-eabi-nm) lists the ELF's symbols.
 require 'open3'
+require 'set'
 
 QSPI = (0x0400_0000...0x0440_0000)
 SETS = 64
@@ -60,20 +61,6 @@ def source_name(s, i)
   ident&.size == n ? [ident, m.end(0) + n] : nil
 end
 
-# An identifier as STABLE_GLOB matches it: nil for a hashed namespace.
-def widen(ident)
-  return nil if ident.match?(/\Abc2cpp_(?:cs|rt)_\h+\z/)
-
-  ident.sub(/\A(bc2cpp_(?:cconst|mcnst|rt|const_scope)_)\d+\z/, '\1*').gsub(/(_(?:block_fallback|inline)_)\d+/, '\1*')
-end
-
-def mangled(ident)
-  return '*' unless ident
-  return "*#{ident}" if ident.include?('*')
-
-  "#{ident.size}#{ident}"
-end
-
 # See STABLE_GLOB.
 def stable_glob(name)
   base = name.sub(/\.(?:isra|constprop|part|lto_priv|cold)\.\d+.*\z/, '')
@@ -81,18 +68,18 @@ def stable_glob(name)
     ident, = source_name(base, m.end(0))
     return name unless ident
 
-    return "_Z#{m[1]}#{mangled(widen(ident))}*".squeeze('*')
+    return "_Z#{m[1]}#{ident.size}#{ident}*"
   end
   if base.start_with?('_ZN')
     i = 3
     parts = []
     while (r = source_name(base, i))
-      parts << widen(r[0])
+      parts << r[0]
       i = r[1]
     end
     return name if parts.empty? || base[i] != 'E'
 
-    return "_ZN#{parts.map { |p| mangled(p) }.join}E*".squeeze('*')
+    return "_ZN#{parts.map { |p| "#{p.size}#{p}" }.join}E*"
   end
   # A C name is stable; its clones keep a suffix.
   base == name ? name : "#{base}.*"
@@ -113,16 +100,19 @@ end
 # scripts/wio/qspi_xip_hot_check.rb loads the definitions above.
 return unless __FILE__ == $PROGRAM_NAME
 
-world = mrbbc_out = nil
+world = mrbbc_out = map = cold_out = nil
 args = ARGV.dup
 while args[0]&.start_with?('--') && args[0] != '--check' && args[0] != '--stats'
   case args.shift
   when '--world' then world = args.shift
   when '--mrbbc-out' then mrbbc_out = args.shift
-  else abort "usage: #{$PROGRAM_NAME} [--world WORLD.ir --mrbbc-out FILE] FIRMWARE.elf BUDGET_BYTES TRACE..."
+  when '--map' then map = args.shift
+  when '--cold' then cold_out = args.shift
+  else abort "usage: #{$PROGRAM_NAME} [--world WORLD.ir --mrbbc-out FILE] [--map MAP --cold FILE] FIRMWARE.elf BUDGET_BYTES TRACE..."
   end
 end
 abort '--world and --mrbbc-out go together' if world.nil? != mrbbc_out.nil?
+abort '--map and --cold go together' if map.nil? != cold_out.nil?
 
 if ARGV[0] == '--check'
   abort "usage: #{$PROGRAM_NAME} --check FIRMWARE.elf [HOT_LIST]" unless ARGV[1]
@@ -145,6 +135,7 @@ aliases = funcs.group_by { |f| f[:addr] }
 def misses(path)
   tags = Array.new(SETS) { [] } # most recently used last
   per_line = Hash.new(0)
+  fetched = {}
   last = nil
   n = 0
   File.foreach(path) do |l|
@@ -153,6 +144,7 @@ def misses(path)
     next if line == last
 
     last = line
+    fetched[line] = true
     set = tags[line % SETS]
     if (i = set.index(line))
       set.push(set.delete_at(i))
@@ -162,10 +154,10 @@ def misses(path)
     set.push(line)
     per_line[line] += 1
   end
-  [n, per_line]
+  [n, per_line, fetched.keys]
 end
 
-# The traces' misses, one process each: [instructions, per-line misses] per path.
+# The traces' misses, one process each: [instructions, per-line misses, fetched lines] per path.
 def trace_misses(traces)
   readers = traces.map do |path|
     r, w = IO.pipe
@@ -187,6 +179,37 @@ def trace_misses(traces)
 end
 
 counted = trace_misses(traces)
+
+# COLD: libmruby's functions that stay internal and that no trace fetched, from the map's input sections. The traces are
+# only the scenes' frames, so qspi_xip_check.rb still has the last word on what runs before the window opens.
+if cold_out
+  fetched = {}
+  counted.each { |_, _, lines| lines.each { |l| fetched[l] = true } }
+  internal = symbols(elf).select { |f| f[:size].positive? && f[:addr] < QSPI.begin && f[:addr] >= 0x4000 }
+  untouched = internal.reject { |f| (f[:addr] >> 4..(f[:addr] + f[:size] - 1) >> 4).any? { |l| fetched[l] } }
+  names = untouched.map { |f| f[:name] }.to_set
+  # A section's name is on its own line when it is long, and its file on the next.
+  placeable = Set.new
+  pending = nil
+  File.foreach(map) do |l|
+    if (m = l.match(/\A (\.text\.\S+)(?:\s+0x\h+\s+0x\h+\s+(\S+))?\s*\z/))
+      pending = m[2] ? nil : m[1]
+      placeable << m[1].delete_prefix('.text.') if m[2]&.match?(/ltrans|libmruby\.a/)
+    elsif pending && (m = l.match(/\A\s+0x\h+\s+0x\h+\s+(\S+)/))
+      placeable << pending.delete_prefix('.text.') if m[1].match?(/ltrans|libmruby\.a/)
+      pending = nil
+    else
+      pending = nil
+    end
+  end
+  cold = (names & placeable).reject { |n| n.match?(PER_BUILD) || n.match?(/\Amrb_[mbk]\d+/) }.sort
+  File.write(cold_out, <<~HEAD + cold.map { |n| "text #{n}\n" }.join)
+    # libmruby functions that stay in internal flash by default (qspi_xip_placement.txt) and that no Renode trace of the
+    # game fetched: QSPI_XIP runs them from the QSPI flash. Chosen by scripts/wio/qspi_xip_hot.rb --cold; `internal`
+    # lines of the placement files win, and qspi_xip_check.rb fails a build where one of these runs before the window opens.
+  HEAD
+  warn format('qspi_xip_hot: %d cold functions, %d bytes', cold.size, internal.select { |f| cold.include?(f[:name]) }.sum { |f| f[:size] })
+end
 
 if stats
   traces.zip(counted).each do |path, (n, per_line)|
