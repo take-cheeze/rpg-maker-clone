@@ -210,6 +210,12 @@
           - "include/m5stack.hxx"
           - "scripts/m5stack/qemu_*.bash"
 
+"platform:cardputer":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "app/cardputer/**"
+          - "scripts/cardputer/**"
+
 # --- component -------------------------------------------------------------
 
 "component:graphics":

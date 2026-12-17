@@ -25,19 +25,31 @@ wio_out="$build_dir/wio"
 work="$build_dir/mrbbc"
 mkdir -p "$wio_out/lib" "$wio_out/include" "$work/gen_lcf" "$work/gen_rgss"
 
-CC="${CC_ARM:-arm-none-eabi-gcc}"
-CXX="${CXX_ARM:-arm-none-eabi-g++}"
-AR="${AR_ARM:-arm-none-eabi-gcc-ar}"
-OBJDUMP="${OBJDUMP_ARM:-arm-none-eabi-objdump}"
+# MRBBC_TARGET=xtensa: the ESP32-S3 (scripts/cardputer/build.bash); gcc builds the world too, as clang has no Xtensa.
+target="${MRBBC_TARGET:-arm}"
+if [ "$target" = xtensa ]; then
+  CC="${CC_XTENSA:-xtensa-esp32s3-elf-gcc}"
+  CXX="${CXX_XTENSA:-xtensa-esp32s3-elf-g++}"
+  AR="${AR_XTENSA:-xtensa-esp32s3-elf-ar}"
+  OBJDUMP="${OBJDUMP_XTENSA:-xtensa-esp32s3-elf-objdump}"
+  onigmo_host=xtensa-esp32s3-elf
+else
+  CC="${CC_ARM:-arm-none-eabi-gcc}"
+  CXX="${CXX_ARM:-arm-none-eabi-g++}"
+  AR="${AR_ARM:-arm-none-eabi-gcc-ar}"
+  OBJDUMP="${OBJDUMP_ARM:-arm-none-eabi-objdump}"
+  onigmo_host=arm-none-eabi
+fi
 WORLD_CC="${MRBBC_WORLD_CC:-clang}"
 # A nix-wrapped clang adds host hardening flags the ARM target rejects; use the compiler it wraps.
 orig_cc="$(dirname "$(command -v "$WORLD_CC")")/../nix-support/orig-cc"
 [ -z "${MRBBC_WORLD_CC:-}" ] && [ -f "$orig_cc" ] && WORLD_CC="$(cat "$orig_cc")/bin/clang"
 CPU="-mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16"
+[ "$target" = xtensa ] && CPU="-mlongcalls"
 # The gcc objects take the C++ firmware's flags: LTO with the app (app/wio/lto_link.py; WIO_LTO=0 turns
 # both off), so their archive goes through gcc-ar.
 LTO=-flto
-[ "${WIO_LTO:-1}" = 0 ] && LTO=
+[ "${WIO_LTO:-1}" = 0 ] || [ "$target" = xtensa ] && LTO=
 # MRBBC_BOARD_DEFS: another Cortex-M4F board's defines in place of the Wio Terminal's (scripts/sl6806/build.bash).
 BOARD_DEFS="${MRBBC_BOARD_DEFS:--DWIO_TERMINAL -DARDUINO=10812 -DARDUINO_ARCH_SAMD -DF_CPU=120000000L -D__SAMD51P19A__ -D__SAMD51__ -D__FPU_PRESENT -DARM_MATH_CM4 -DARDUINO_WIO_TERMINAL}"
 # The call-error record's buffers (mrbrt.h MrbbcCallError) are in the stack of every rescue and protect: a class name or a message
@@ -166,7 +178,7 @@ rm -rf "$work/onig_objs"
 mkdir -p "$work/onig_objs"
 if grep -qE '\(string "(Regexp|URI|grapheme_clusters)\\000"\)' "$work/world.ir"; then
   # Onigmo for Cortex-M4F (without Unicode property tables for flash budget).
-  onig_out=$(MRBBC_ONIGMO_HOST=arm-none-eabi CFLAGS="-Os $CPU -ffunction-sections -fdata-sections" \
+  onig_out=$(MRBBC_ONIGMO_HOST="$onigmo_host" CFLAGS="-Os $CPU -ffunction-sections -fdata-sections" \
     LDFLAGS="--specs=nosys.specs" MRBBC_ONIGMO_NO_UNICODE_PROPERTIES=1 \
     "$rt/onigmo.sh" "$work/onigmo")
   RT_FLAGS+=(-I"$(printf '%s\n' "$onig_out" | sed -n 1p)")
@@ -211,6 +223,10 @@ $CC $COMMON_FLAGS -std=c99 -I"$rt" -c "$root/app/wio/mrbbc/files.c" -o "$work/fi
 $CC $COMMON_FLAGS -std=c99 -I"$rt" -c "$rt/mrbrt_host_default.c" -o "$work/host_default.o"
 $CXX $COMMON_FLAGS -std=gnu++17 -I"$compat" -I"$presym" -c "$compat/mruby_c.cpp" -o "$work/mruby_c.o"
 $CC $COMMON_FLAGS -std=c99 -I"$compat" -I"$presym" -c "$work/mrbbc_wio_init.c" -o "$work/mrbbc_wio_init.o"
+if [ "$target" = xtensa ]; then
+  $CC $COMMON_FLAGS -std=c99 -I"$rt" -c "$work/world.c" -o "$work/world.o"
+  : > "$wio_out/qspi_xip_hot_mrbbc.txt"
+else
 # Clang's IR and machine outliners share the repeated call sequences in the Ruby world.
 # -nostdinc keeps the host's headers out; clang's own and newlib's are the target's.
 newlib_inc="$(dirname "$($CC -print-libgcc-file-name)")/../../../../arm-none-eabi/include"
@@ -227,6 +243,7 @@ echo "$placed"
 # A list whose names the world no longer has pins nothing (qspi_xip_hot.rb chooses it again).
 read -r found wanted < <(sed -En 's/.*: ([0-9]+) of ([0-9]+) names.*/\1 \2/p' <<<"$placed")
 [ $((found * 4)) -ge $((wanted * 3)) ] || { echo "error: app/wio/mrbbc_hot.txt: only $found of $wanted names are in this world" >&2; exit 1; }
+fi
 
 CXX_SRCS=(
   "$root/mruby-lcf/src/lcf.cxx"
