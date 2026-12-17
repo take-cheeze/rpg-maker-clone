@@ -1,0 +1,26 @@
+// TJS2 common-core sample (synthetic; dialect-neutral ECMAScript-like subset).
+// Used by scripts/tjs2/testbed_check.rb. Not a real KiriKiri/KAG game script.
+
+/* A block comment spanning
+   multiple lines; the lexer skips it. */
+
+var title = 'sample';
+var max = 3;
+
+function add(a, b) {
+  return a + b;
+}
+
+function classify(score) {
+  if (score >= 60) {
+    return "pass";
+  } else {
+    return "fail";
+  }
+}
+
+var total = add(40, 2);
+var scores = [10, 20, 30];
+var first = scores[0];
+var info = { name: "hero", level: total, passed: classify(total) };
+var result = total + first + scores.length;
