@@ -151,9 +151,9 @@ cxx_srcs.each { |src| add.call(cxx, '-std=gnu++17', src, ['-w', *(hot.include?(s
 rt_flags = ["-I#{RT}", '-DMRBBC_HOST_IO=1', '-DMRBBC_LIBUV=1', '-DMRBBC_ENC_MRUBY=1', '-DMRBBC_ENV_WRITABLE=1']
 onig_objs = []
 if ir.match?(/\(string "(Regexp|URI|grapheme_clusters)\\000"\)/)
-  onig_dir = File.join(work, 'naraku')
-  onig_inc, onig_lib = run!({ 'MRBBC_NARAKU_HOST' => 'mipsel-unknown-linux', 'CC' => cc, 'AR' => ar,
-                              'CFLAGS' => '-G0 -Os' }, 'bash', File.join(RT, 'naraku.sh'), onig_dir).lines.map(&:strip)
+  onig_dir = File.join(work, 'onigmo')
+  onig_inc, onig_lib = run!({ 'MRBBC_ONIGMO_HOST' => 'mipsel-unknown-linux', 'CC' => cc, 'AR' => ar,
+                              'CFLAGS' => '-G0 -Os' }, 'bash', File.join(RT, 'onigmo.sh'), onig_dir).lines.map(&:strip)
   rt_flags << "-I#{onig_inc}"
   onig_x = File.join(work, 'onig')
   FileUtils.rm_rf(onig_x)

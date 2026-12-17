@@ -186,8 +186,8 @@ run!({ 'cp932_table' => File.join(ROOT, 'data/unicode-mappings/bestfit932.txt') 
      File.join(ROOT, 'mruby-lcf/cp932_to_unicode.rb'), chdir: gen)
 run!({ 'jis0208_table' => File.join(ROOT, 'data/unicode-mappings/JIS0208.TXT') }, RbConfig.ruby,
      File.join(ROOT, 'mruby-rgss/gen_shinonome_data.rb'), chdir: gen)
-onig_env = WASM ? { 'MRBBC_NARAKU_HOST' => 'wasm32-unknown-emscripten', 'CFLAGS' => '-O2' } : {}
-onig_inc, onig_lib = run!(onig_env, 'bash', File.join(RT, 'naraku.sh'), *(WASM ? [File.join(work, 'naraku')] : [])).lines.map(&:strip)
+onig_env = WASM ? { 'MRBBC_ONIGMO_HOST' => 'wasm32-unknown-linux', 'CFLAGS' => '-O2', 'RANLIB' => 'emranlib' } : {}
+onig_inc, onig_lib = run!(onig_env, 'bash', File.join(RT, 'onigmo.sh'), *(WASM ? [File.join(work, 'onigmo')] : [])).lines.map(&:strip)
 # MRBBC_ENC_MRUBY and MRBBC_ENV_WRITABLE: mruby's strings (no encoding errors, no transcoding) and ENV, as the VM's;
 # MRBBC_SOURCE_POSITIONS: the frame records the worlds' --source-positions lowering fills (every unit agrees on their size)
 defines = %w[-DMRBBC_ENC_MRUBY=1 -DMRBBC_ENV_WRITABLE=1 -DMRBBC_SOURCE_POSITIONS=1 -DLCF_ROM_SCHEMA=1 -DRPGMAKER_MRBBC=1
