@@ -1,0 +1,1 @@
+- **Wio**: exclude `nfcx_presym.h` and arbitrary C string literals from `--keep-names`, and drop `"new"` from `--native-method` (since `Class.new` is only wrapped under `MRB_VM_FREE`), shrinking `keep_names.txt` from 2,362 to 265 names and generated `world.c` by 651 KB.

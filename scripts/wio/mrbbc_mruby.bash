@@ -113,15 +113,18 @@ NFCXX="$nfcxx" ruby -e '
   natives += src.scan(/MRB_MT_ENTRY\([^,]+,\s*MRB_SYM_E\(([^)]+)\)/).flatten.map { |s| "#{s}=" }
   natives += %w[initialize string read write puts print printf pos pos= rewind seek eof? size length string= close closed? readchar getc readbyte getbyte each_byte lines each_line ungetc <<]
   natives.uniq!
-  # --prune-uncalled: the names C code may call by name (string literals and MRB_SYM of the gems, the app and the runtime)
+  # mruby-rgss/src/lib.cxx only wraps Class.new under #ifdef MRB_VM_FREE (not Wio); keeping "new" here disables g_new_safe.
+  natives.delete("new")
+  # --prune-uncalled: only the method names C/C++ code actually calls by name (not nfcx_presym.h or arbitrary C strings).
   rt = File.join(ENV.fetch("NFCXX"), "tests/mrbbc/runtime")
   csrc = src + Dir.glob("#{root}/app/wio/**/*.{c,cpp,cxx,h,hxx}").map { |f| File.read(f) }.join("\n") +
-    Dir.glob(["#{rt}/{*.c,*.h,mruby_compat/*}", "#{root}/scripts/mrbbc/include/*.h"]).select { |f| File.file?(f) }.map { |f| File.read(f) }.join("\n")
-  keep = csrc.scan(/"([A-Za-z_][A-Za-z0-9_]*[?!=]?)"/).flatten
+    Dir.glob("#{rt}/{*.c,*.h,mruby_compat/*}").select { |f| File.file?(f) }.map { |f| File.read(f) }.join("\n")
+  keep = %w[initialize press release to_s dup class message backtrace to_str]
   keep += csrc.scan(/MRB_[IOS]?SYM\((\w+)\)/).flatten
   keep += csrc.scan(/MRB_[IOS]?SYM_Q\((\w+)\)/).flatten.map { |s| "#{s}?" }
   keep += csrc.scan(/MRB_[IOS]?SYM_B\((\w+)\)/).flatten.map { |s| "#{s}!" }
   keep += csrc.scan(/MRB_[IOS]?SYM_E\((\w+)\)/).flatten.map { |s| "#{s}=" }
+  keep += csrc.scan(/mrb_(?:funcall\w*|respond_to|obj_respond_to|method_defined|intern_cstr|const_get\w*|gv_get)\s*\([^;]*?"([A-Za-z_][A-Za-z0-9_]*[?!=]?)"/).flatten
   File.write("#{work}/keep_names.txt", keep.uniq.sort.join("\n") + "\n")
   system(mrbc, "-o", "#{work}/world.mrb", *files) || abort("mrbc failed")
   # EventCommand#parameters is the only parameters reader. Proc reflection would retain every method signature.
