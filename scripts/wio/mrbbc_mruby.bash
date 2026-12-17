@@ -43,7 +43,7 @@ BOARD_DEFS="${MRBBC_BOARD_DEFS:--DWIO_TERMINAL -DARDUINO=10812 -DARDUINO_ARCH_SA
 # The call-error record's buffers (mrbrt.h MrbbcCallError) are in the stack of every rescue and protect: a class name or a message
 # past these is cut in the record (the exception object keeps it whole). The lowering is told their sum.
 ERR_KIND=${MRBBC_ERROR_KIND_BYTES:-64} ERR_MSG=${MRBBC_ERROR_MESSAGE_BYTES:-128}
-COMMON_FLAGS="$CPU -Os $LTO -DMRBBC_ERROR_KIND_BYTES=$ERR_KIND -DMRBBC_ERROR_MESSAGE_BYTES=$ERR_MSG -fmerge-all-constants -ffunction-sections -fdata-sections -DMRBBC_VALUE=4 -DRPGMAKER_MRBBC=1 -DMRBBC_GC_CONSERVATIVE=1 ${MRBBC_EXTRA_FLAGS:-} -DSTBI_NO_THREAD_LOCALS $BOARD_DEFS"
+COMMON_FLAGS="$CPU -Os $LTO -DMRBBC_ERROR_KIND_BYTES=$ERR_KIND -DMRBBC_ERROR_MESSAGE_BYTES=$ERR_MSG -fmerge-all-constants -ffunction-sections -fdata-sections -DMRBBC_VALUE=4 -DMRBBC_GC_SPLIT=1 -DRPGMAKER_MRBBC=1 -DMRBBC_GC_CONSERVATIVE=1 ${MRBBC_EXTRA_FLAGS:-} -DSTBI_NO_THREAD_LOCALS $BOARD_DEFS"
 
 # 1. The Ruby compiler: nfcxx's mrbc_rb (Ruby >= 3.4 with Prism), or the one MRBC names.
 mrbc="${MRBC:-$nfcxx/bc2cpp/tools/mrbc_rb/bin/mrbc_rb}"
@@ -135,7 +135,7 @@ NFCXX="$nfcxx" ruby -e '
   static_const = ENV["WIO_CLOSED_CONSTS"] == "0" ? [] : ["--closed-consts", "--closed-native=#{root}/scripts/wio/closed_native.txt", "--closed-host=#{root}/scripts/wio/closed_host.txt"]
   prune = ENV["WIO_MRBBC_PRUNE"] == "0" ? [] : ["--prune-uncalled", "--keep-names=#{work}/keep_names.txt"]
   entries = %w[initialize/1 main_loop/0 current_scene_name/0].map { |name| "--entry-point=RPG2k##{name}" }
-  args = entries + ["--value=4", "--pointer=4", "--no-ic", "--call-error-bytes=#{err_bytes}", "--no-ver-loops", "--no-ver-regions", "--no-enter-inline", "--no-rt-direct", "--shared-dispatch", "--flat-dispatch", "--no-flt-inline", "--no-mul-inline", "--no-live-roots", "--sym-ids", "--without-gem=mruby-time", "--without-gem=mruby-proc-ext"] + static_const + ENV.fetch("MRBBC_LOWER_EXTRA", "").split + prune + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]
+  args = entries + ["--value=4", "--pointer=4", "--no-ic", "--gc-split", "--call-error-bytes=#{err_bytes}", "--no-ver-loops", "--no-ver-regions", "--no-enter-inline", "--no-rt-direct", "--shared-dispatch", "--flat-dispatch", "--no-flt-inline", "--no-mul-inline", "--no-live-roots", "--sym-ids", "--without-gem=mruby-time", "--without-gem=mruby-proc-ext"] + static_const + ENV.fetch("MRBBC_LOWER_EXTRA", "").split + prune + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]
   ir = IO.popen([lower, *args], &:read)
   abort("mrbbc_lower failed") unless $?.success?
   File.write("#{work}/world.ir", ir)
@@ -165,10 +165,9 @@ ruby "$nfcxx/scripts/mrbbc-used-builtins.rb" "$work/world.ir" "$rt" > "$work/mrb
 rm -rf "$work/onig_objs"
 mkdir -p "$work/onig_objs"
 if grep -qE '\(string "(Regexp|URI|grapheme_clusters)\\000"\)' "$work/world.ir"; then
-  # Onigmo for Cortex-M4F (without Unicode property tables for flash budget).
-  onig_out=$(MRBBC_ONIGMO_HOST=arm-none-eabi CFLAGS="-Os $CPU -ffunction-sections -fdata-sections" \
-    LDFLAGS="--specs=nosys.specs" MRBBC_ONIGMO_NO_UNICODE_PROPERTIES=1 \
-    "$rt/onigmo.sh" "$work/onigmo")
+  # Naraku for Cortex-M4F.
+  onig_out=$(MRBBC_NARAKU_HOST=arm-none-eabi CFLAGS="-Os $CPU -ffunction-sections -fdata-sections" \
+    "$rt/naraku.sh" "$work/naraku")
   RT_FLAGS+=(-I"$(printf '%s\n' "$onig_out" | sed -n 1p)")
   (cd "$work/onig_objs" && "$AR" x "$(printf '%s\n' "$onig_out" | sed -n 2p)")
 else
@@ -217,7 +216,7 @@ newlib_inc="$(dirname "$($CC -print-libgcc-file-name)")/../../../../arm-none-eab
 "$WORLD_CC" --target=thumbv7em-none-eabihf $CPU -Oz -ffunction-sections -fdata-sections -nostdinc \
   -isystem "$("$WORLD_CC" -print-resource-dir)/include" -isystem "$newlib_inc" \
   -Xclang -fmerge-functions -mllvm -ir-outliner \
-  -DMRBBC_VALUE=4 -I"$rt" -c "$work/world.c" -o "$work/world.o"
+  -DMRBBC_VALUE=4 -DMRBBC_GC_SPLIT=1 -I"$rt" -c "$work/world.c" -o "$work/world.o"
 # WIO_QSPI_HOT=0: no hot list (scripts/wio/qspi_xip_hot.rb chooses one from a build without).
 hot_list="$root/app/wio/mrbbc_hot.txt"
 [ "${WIO_QSPI_HOT:-1}" = 0 ] && hot_list=/dev/null

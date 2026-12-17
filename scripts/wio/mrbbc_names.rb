@@ -39,7 +39,10 @@ module MrbbcNames
         defn[m[1]] = l.scan(/@"(\w+)"/).flatten
       elsif (m = l.match(/\A\(global "(mrbbc_drom\d+)".*?\(addr 12 \(ptr char\) @"(mrbbc_defn\d*)" (\d+)\)/))
         # DEF_ROM node: its run of the def tables' rows starts at byte M[3] of the names (one pointer a name).
-        drom[m[1]] = [m[2], m[3].to_i / 4]
+        drom[m[1]] = [:defn, m[2], m[3].to_i / 4]
+      elsif (m = l.match(/\A\(global "(mrbbc_drom\d+)".*?\(addr 16 \(ptr char\) @"(mrbbc_defi\d*)" (\d+)\)/))
+        # DEF_ROM node with --sym-ids (def_idx): 6-byte rows in mrbbc_defi (2-byte method id+flags, min, max, 2-byte symtab index).
+        drom[m[1]] = [:defi, m[2], m[3].to_i / 6]
       elsif (m = l.match(/\A\(function "(\w+)"/))
         cur = funcs[m[1]] = []
       elsif cur && l.include?('call ')
@@ -70,14 +73,26 @@ module MrbbcNames
           queue << k
         end
         if (m = l.match(/&"mrbbc_def_rom" %\d+ @"(mrbbc_drom\d+)" %\d+ \(const int (\d+)\) \(const long (\d+)\) \(const long (\d+)\)/))
-          table, first = drom.fetch(m[1])
-          names = defn.fetch(table)
-          info = data.fetch(table.sub('defn', 'defi'))
+          kind, table, first = drom.fetch(m[1])
           sep = %w[1 4].include?(m[2]) ? '.' : '#'
           start = first + m[3].to_i
-          (start...start + m[4].to_i).each do |i|
-            w = info.byteslice(4 * i, 2)&.unpack1('v')
-            out["mrb_m#{w & 0x3fff}"] ||= "#{me}#{sep}#{str.call(names.fetch(i))}" if w
+          if kind == :defi
+            info = data.fetch(table)
+            (start...start + m[4].to_i).each do |i|
+              row = info.byteslice(6 * i, 6)
+              next unless row
+
+              w = row.byteslice(0, 2).unpack1('v')
+              sym_i = row.byteslice(4, 2).unpack1('v')
+              out["mrb_m#{w & 0x3fff}"] ||= "#{me}#{sep}#{str.call(symtab[sym_i])}"
+            end
+          else
+            names = defn.fetch(table)
+            info = data.fetch(table.sub('defn', 'defi'))
+            (start...start + m[4].to_i).each do |i|
+              w = info.byteslice(4 * i, 2)&.unpack1('v')
+              out["mrb_m#{w & 0x3fff}"] ||= "#{me}#{sep}#{str.call(names.fetch(i))}" if w
+            end
           end
         elsif (m = l.match(/&"mrbbc_def_table(?:_slice)?" %\d+ @"(mrbbc_defn\d*)" @"(mrbbc_defi\d*)" (?:\(const long (\d+)\) )?\(const long (\d+)\) %\d+ \(const int (\d+)\)/))
           # A slice names only this owner's rows. Older separate tables always start at zero.

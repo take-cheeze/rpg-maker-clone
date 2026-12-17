@@ -44,9 +44,9 @@ File.binwrite(c, run!(env, RbConfig.ruby, File.join(NFCXX, 'bc2cpp/tools/bc2cpp/
                       '--mrbbc-pointer=4', '--mrbbc-emit=c',
                       *MrbcRbNative::NATIVE_METHODS.map { |m| "--mrbbc-native=#{m}" }, *sources))
 
-onig_inc, onig_lib = run!({ 'MRBBC_ONIGMO_HOST' => 'wasm32-unknown-linux', 'CC' => emcc, 'AR' => 'emar',
-                            'RANLIB' => 'emranlib', 'CFLAGS' => '-O2' },
-                          'bash', File.join(RT, 'onigmo.sh'), File.join(work, 'onigmo')).lines.map(&:strip)
+onig_inc, onig_lib = run!({ 'MRBBC_NARAKU_HOST' => 'wasm32-unknown-emscripten', 'CC' => emcc, 'AR' => 'emar',
+                            'CFLAGS' => '-O2' },
+                          'bash', File.join(RT, 'naraku.sh'), File.join(work, 'naraku')).lines.map(&:strip)
 cflags = %w[-std=gnu99 -O2 -w -DMRBBC_VALUE=8 -DMRBBC_HOST_IO=1 -DMRBBC_RETURN_STATUS=1]
 prism = MrbcRbNative.gem_root
 prism_flags = ['-std=c99', '-O2', '-w', "-I#{File.join(prism, 'include')}"]

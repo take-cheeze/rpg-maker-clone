@@ -11,7 +11,7 @@ for tool in pkg-config xvfb-run xdotool; do
   command -v "$tool" >/dev/null || { echo "missing $tool (apt: xvfb x11-utils xdotool libsdl2-dev libsdl2-mixer-dev)"; exit 1; }
 done
 pkg-config --exists sdl2 SDL2_mixer || { echo "missing SDL2 / SDL2_mixer development files"; exit 1; }
-onig_out=$("$rt/onigmo.sh") || exit 1
+onig_out=$("$rt/naraku.sh") || exit 1
 onig_inc=$(printf '%s\n' "$onig_out" | sed -n 1p)
 onig_lib=$(printf '%s\n' "$onig_out" | sed -n 2p)
 work=$(mktemp -d "${TMPDIR:-/tmp}/sdl-backends.XXXXXX")

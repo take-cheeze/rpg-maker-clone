@@ -1,0 +1,1 @@
+- **Wio**: bump `3rd/nfcxx` to `a1ede1f3c`, wire `--gc-split` (`-DMRBBC_GC_SPLIT=1`) to shrink per-frame GC records from 10 to 5 words (20 bytes of C stack saved per Ruby call frame), update `scripts/wio/mrbbc_names.rb` for `--sym-ids` `mrbbc_drom` tables, and switch `onigmo.sh` callers to `naraku.sh`.
