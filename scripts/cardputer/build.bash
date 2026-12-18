@@ -5,6 +5,7 @@
 #
 # Usage: scripts/cardputer/build.bash [BUILD_DIR, default ./build-cardputer]
 #   CARDPUTER_STEPS="lib app"  which halves to run (default both)
+#   CARDPUTER_ENV=cardputer_term512  the TERM512 case's screen instead of the built-in one
 # Needs pio on PATH (it installs the Xtensa toolchain and ESP-IDF) and the nix `mrbbc` shell's Ruby and host compilers.
 set -euo pipefail
 
@@ -44,5 +45,5 @@ fi
 if [[ " $steps " == *" app "* ]]; then
   cd "$root/app/cardputer"
   CARDPUTER_MRUBY_BUILD_DIR="$build_dir/wio" CARDPUTER_UNIALGO_LIB_DIR="$build_dir/unialgo" \
-    PLATFORMIO_BUILD_DIR="$build_dir/pio" pio run -e cardputer
+    PLATFORMIO_BUILD_DIR="$build_dir/pio" pio run -e "${CARDPUTER_ENV:-cardputer}"
 fi
