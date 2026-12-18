@@ -69,7 +69,7 @@ if [ "$arduino" -eq 1 ]; then
   done
 fi
 # shellcheck disable=SC2086
-"$lower" --value="$VALUE" --pointer=4 --no-symtab $native "$out/$name.rite" > "$out/$name.ir"
+"$lower" --value="$VALUE" --pointer=4 --sym-names $native "$out/$name.rite" > "$out/$name.ir"
 ruby "$nfcxx/scripts/pathb-c-emit.rb" "$out/$name.ir" > "$out/$name.c"
 # shellcheck disable=SC2086
 $CC $CFLAGS -DMRBBC_VALUE="$VALUE" -I"$rt" -c -o "$out/$name.o" "$out/$name.c"
