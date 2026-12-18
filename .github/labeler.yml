@@ -209,6 +209,8 @@
           - "mruby-rgss/src/m5stack.cxx"
           - "include/m5stack.hxx"
           - "scripts/m5stack/qemu_*.bash"
+          - "app/m5core/**"
+          - "scripts/m5core/**"
 
 "platform:cardputer":
   - changed-files:

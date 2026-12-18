@@ -25,14 +25,14 @@ wio_out="$build_dir/wio"
 work="$build_dir/mrbbc"
 mkdir -p "$wio_out/lib" "$wio_out/include" "$work/gen_lcf" "$work/gen_rgss"
 
-# MRBBC_TARGET=xtensa: the ESP32-S3 (scripts/cardputer/build.bash); gcc builds the world too, as clang has no Xtensa.
+# MRBBC_TARGET=xtensa: an ESP32 (XTENSA_CHIP, default esp32s3; scripts/cardputer/build.bash); gcc builds the world too, as clang has no Xtensa.
 target="${MRBBC_TARGET:-arm}"
 if [ "$target" = xtensa ]; then
-  CC="${CC_XTENSA:-xtensa-esp32s3-elf-gcc}"
-  CXX="${CXX_XTENSA:-xtensa-esp32s3-elf-g++}"
-  AR="${AR_XTENSA:-xtensa-esp32s3-elf-ar}"
-  OBJDUMP="${OBJDUMP_XTENSA:-xtensa-esp32s3-elf-objdump}"
-  onigmo_host=xtensa-esp32s3-elf
+  CC="${CC_XTENSA:-xtensa-${XTENSA_CHIP:-esp32s3}-elf-gcc}"
+  CXX="${CXX_XTENSA:-xtensa-${XTENSA_CHIP:-esp32s3}-elf-g++}"
+  AR="${AR_XTENSA:-xtensa-${XTENSA_CHIP:-esp32s3}-elf-ar}"
+  OBJDUMP="${OBJDUMP_XTENSA:-xtensa-${XTENSA_CHIP:-esp32s3}-elf-objdump}"
+  onigmo_host="xtensa-${XTENSA_CHIP:-esp32s3}-elf"
 else
   # nano7: the iPod nano 7G's Cortex-A8 (scripts/nano7/engine_build.bash).
   CC="${CC_ARM:-arm-none-eabi-gcc}"
