@@ -78,7 +78,7 @@ class RPG2k
 
       def dispose
         @background.dispose if @background
-        @window.dispose if @window
+        drop_window(@window)
       end
 
       def update

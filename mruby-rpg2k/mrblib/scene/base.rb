@@ -163,6 +163,36 @@ class RPG2k
         bmp
       end
 
+      # Window#dispose leaves the contents to the GC, which falls behind on the Wio's heap when redraws replace windows,
+      # so they go with the window. Only for a window that owns its contents.
+      def drop_window(win)
+        return unless win
+        contents = win.contents
+        win.dispose
+        contents.dispose if contents
+      end
+
+      # A cleared contents bitmap of w x h for `win`: its own while the size holds, else a new one (the old is disposed).
+      def redraw_contents(win, w, h)
+        c = win.contents
+        if c && c.width == w && c.height == h
+          c.clear
+          return c
+        end
+        c.dispose if c
+        contents_bitmap(w, h)
+      end
+
+      # `win` while it has this rect, else a new window in its place.
+      def window_at(win, x, y, w, h, z, skin)
+        return win if win && win.x == x && win.y == y && win.width == w && win.height == h
+        drop_window(win)
+        win = Window.new(x, y, w, h)
+        win.z = z
+        win.windowskin = skin
+        win
+      end
+
       # Draw `text` the way RPG_RT draws every piece of window text: a shadow
       # glyph one pixel down and right filled from the System image's shadow
       # block, then the glyph itself filled from colour `idx`'s 16x16 swatch, so

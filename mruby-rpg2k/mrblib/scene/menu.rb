@@ -152,12 +152,12 @@ class RPG2k
 
       def dispose
         close_message
-        @confirm_help.dispose if @confirm_help
-        @confirm_command.dispose if @confirm_command
+        drop_window(@confirm_help)
+        drop_window(@confirm_command)
         @background.dispose if @background
-        @command.dispose if @command
-        @status.dispose if @status
-        @gold.dispose if @gold
+        drop_window(@command)
+        drop_window(@status)
+        drop_window(@gold)
       end
 
       # Hide this menu's own command list and status panel while a child
@@ -462,7 +462,7 @@ class RPG2k
       # to be one flat-white `draw_text` run left-aligned at x 0.
       def draw_gold_window
         inner_w = GOLD_WINDOW_W - Window::BORDER * 2
-        c = contents_bitmap(inner_w, LINE_H)
+        c = redraw_contents(@gold, inner_w, LINE_H)
         unit = term(:gold)
         unit_w = c.text_size(unit).width
         draw_system_text c, 0, 0, inner_w - unit_w, LINE_H,
@@ -942,8 +942,8 @@ class RPG2k
       end
 
       def close_end_game_confirm
-        @confirm_help.dispose if @confirm_help
-        @confirm_command.dispose if @confirm_command
+        drop_window(@confirm_help)
+        drop_window(@confirm_command)
         @confirm_help = nil
         @confirm_command = nil
         @focus = :command
@@ -970,7 +970,7 @@ class RPG2k
 
       def close_message
         return unless @popup
-        @popup[:window].dispose
+        drop_window(@popup[:window])
         @popup = nil
       end
     end

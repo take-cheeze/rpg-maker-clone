@@ -143,11 +143,11 @@ class RPG2k
       end
 
       def dispose
-        @desc_window.dispose if @desc_window
-        @status_window.dispose if @status_window
-        @skill_window.dispose if @skill_window
-        @target_window.dispose if @target_window
-        @teleport_window.dispose if @teleport_window
+        drop_window(@desc_window)
+        drop_window(@status_window)
+        drop_window(@skill_window)
+        drop_window(@target_window)
+        drop_window(@teleport_window)
         @up_arrow.dispose if @up_arrow
         @down_arrow.dispose if @down_arrow
       end
@@ -445,10 +445,8 @@ class RPG2k
         @pending_skill = nil
         @target_lock = nil
         @mode = :skills
-        if @target_window
-          @target_window.dispose
-          @target_window = nil
-        end
+        drop_window(@target_window)
+        @target_window = nil
         @skills = nil
         @skill_index = skills.size - 1 if @skill_index >= skills.size
         @skill_index = 0 if @skill_index < 0
@@ -580,18 +578,12 @@ class RPG2k
       # full-width :skills banner and grid exactly, which #leave_teleport_
       # target's own rebuild (mirroring #enter_teleport_target) now matches.
       def enter_teleport_target
-        if @desc_window
-          @desc_window.dispose
-          @desc_window = nil
-        end
-        if @status_window
-          @status_window.dispose
-          @status_window = nil
-        end
-        if @skill_window
-          @skill_window.dispose
-          @skill_window = nil
-        end
+        drop_window(@desc_window)
+        @desc_window = @desc_contents = nil
+        drop_window(@status_window)
+        @status_window = nil
+        drop_window(@skill_window)
+        @skill_window = @skill_contents = nil
         refresh_arrows
         build_teleport_window
       end
@@ -599,10 +591,8 @@ class RPG2k
       def leave_teleport_target
         @pending_skill = nil
         @mode = :skills
-        if @teleport_window
-          @teleport_window.dispose
-          @teleport_window = nil
-        end
+        drop_window(@teleport_window)
+        @teleport_window = nil
         build_desc_window
         build_status_window
         build_skill_window
@@ -645,13 +635,10 @@ class RPG2k
       # #142) since that mode disposes `@desc_window` outright rather than
       # refreshing its text.
       def build_desc_window
-        @desc_window.dispose if @desc_window
         w = left_panel_w
         inner_w = w - Window::BORDER * 2
-        @desc_window = Window.new(0, 0, w, DESC_H)
-        @desc_window.z = 400
-        @desc_window.windowskin = @skin
-        @desc_contents = contents_bitmap(inner_w, LINE_H)
+        @desc_window = window_at(@desc_window, 0, 0, w, DESC_H, 400, @skin)
+        @desc_contents = redraw_contents(@desc_window, inner_w, LINE_H)
         @desc_window.contents = @desc_contents
         refresh_desc
       end
@@ -687,14 +674,14 @@ class RPG2k
       # documented up top. This screen used to fold a "name   MP cur/max"
       # header into the grid box instead, with no level, condition or HP.
       def build_status_window
-        @status_window.dispose if @status_window
-        @status_window = nil
-        return unless @mode == :skills
+        unless @mode == :skills
+          drop_window(@status_window)
+          @status_window = nil
+          return
+        end
         inner_w = SCREEN_W - Window::BORDER * 2
-        @status_window = Window.new(0, DESC_H, SCREEN_W, STATUS_H)
-        @status_window.z = 400
-        @status_window.windowskin = @skin
-        c = contents_bitmap(inner_w, LINE_H)
+        @status_window = window_at(@status_window, 0, DESC_H, SCREEN_W, STATUS_H, 400, @skin)
+        c = redraw_contents(@status_window, inner_w, LINE_H)
         a = caster
         draw_system_text c, 0, 0, STATUS_LEVEL_X, LINE_H, a.name.to_s, @skin
         draw_system_text c, STATUS_LEVEL_X, 0, STATUS_LEVEL_VALUE_X - STATUS_LEVEL_X, LINE_H,
@@ -730,16 +717,13 @@ class RPG2k
       # The skill grid box in :skills mode; a single-row "MP cost" box in its
       # place once :target mode is entered -- see #build_mp_cost_window.
       def build_skill_window
-        @skill_window.dispose if @skill_window
         if @mode == :target
           build_mp_cost_window
           return
         end
         inner_w = SCREEN_W - Window::BORDER * 2
-        @skill_window = Window.new(0, LIST_Y, SCREEN_W, LIST_H)
-        @skill_window.z = 400
-        @skill_window.windowskin = @skin
-        @skill_contents = contents_bitmap(inner_w, VISIBLE_ROWS * LINE_H)
+        @skill_window = window_at(@skill_window, 0, LIST_Y, SCREEN_W, LIST_H, 400, @skin)
+        @skill_contents = redraw_contents(@skill_window, inner_w, VISIBLE_ROWS * LINE_H)
         @skill_contents.font.color = Color.new(255, 255, 255, 255)
         @skill_window.contents = @skill_contents
         # #refresh_skill_cursor clamps @top_row for the current cursor row
@@ -825,10 +809,10 @@ class RPG2k
       def build_mp_cost_window
         w = left_panel_w
         inner_w = w - Window::BORDER * 2
-        @skill_window = Window.new(0, DESC_H, w, DESC_H)
-        @skill_window.z = 400
-        @skill_window.windowskin = @skin
-        c = contents_bitmap(inner_w, LINE_H)
+        @skill_window = window_at(@skill_window, 0, DESC_H, w, DESC_H, 400, @skin)
+        c = redraw_contents(@skill_window, inner_w, LINE_H)
+        # The grid's contents went with its window (#draw_skill_rows).
+        @skill_contents = nil
         c.draw_text 0, 0, inner_w, LINE_H, term(:mp_cost)
         sk = @pending_skill ? @state.party.db_skill(@pending_skill) : nil
         cost = sk ? @state.party.skill_cost(sk, caster) : 0
@@ -928,13 +912,10 @@ class RPG2k
       TARGET_FACE_SIZE = 48
 
       def build_target_window
-        @target_window.dispose if @target_window
         party = @state.party.actors
         inner_w = TARGET_W - Window::BORDER * 2
-        @target_window = Window.new(SCREEN_W - TARGET_W, 0, TARGET_W, SCREEN_H)
-        @target_window.z = 450
-        @target_window.windowskin = @skin
-        c = contents_bitmap(inner_w, SCREEN_H - Window::BORDER * 2)
+        @target_window = window_at(@target_window, SCREEN_W - TARGET_W, 0, TARGET_W, SCREEN_H, 450, @skin)
+        c = redraw_contents(@target_window, inner_w, SCREEN_H - Window::BORDER * 2)
         # Row text formats measured on this screen's own genuine RPG_RT.exe
         # frame under wine (cycle #241, the leader at Lv 5 with 56/60 HP and
         # 5/60 MP): the name at contents 56 in colour 0; the LV term at 56 in
@@ -1038,16 +1019,13 @@ class RPG2k
       end
 
       def build_teleport_window
-        @teleport_window.dispose if @teleport_window
         rows = teleport_targets
         inner_w = SCREEN_W - Window::BORDER * 2
         grid_rows = [(rows.size + COLUMN_MAX - 1) / COLUMN_MAX, 1].max
         h = grid_rows * LINE_H
-        @teleport_window = Window.new(0, SCREEN_H - h - Window::BORDER * 2,
-                                      SCREEN_W, h + Window::BORDER * 2)
-        @teleport_window.z = 450
-        @teleport_window.windowskin = @skin
-        c = contents_bitmap(inner_w, h)
+        @teleport_window = window_at(@teleport_window, 0, SCREEN_H - h - Window::BORDER * 2,
+                                     SCREEN_W, h + Window::BORDER * 2, 450, @skin)
+        c = redraw_contents(@teleport_window, inner_w, h)
         if rows.empty?
           c.draw_text 0, 0, inner_w, LINE_H, "No destinations"
         else

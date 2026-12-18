@@ -238,7 +238,7 @@ class RPG2k
 
       def dispose
         @background.dispose if @background
-        @header_window.dispose if @header_window
+        drop_window(@header_window)
         @slot_windows.each(&:dispose)
         @boxes.each(&:dispose)
         @up_arrow.dispose if @up_arrow
