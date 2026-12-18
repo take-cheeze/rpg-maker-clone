@@ -1,0 +1,1 @@
+- **Wio Terminal:** `memset`, `memcpy` and `memmove` move 32-bit words instead of newlib-nano's one byte at a time.
