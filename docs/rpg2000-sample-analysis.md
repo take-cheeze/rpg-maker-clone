@@ -255,6 +255,17 @@ Booted headlessly with `--test_play --rpg2k_new_game` (lands on map 26) and
 `--rpg2k_preview_map` for maps 1, 5, 12, 26 and 40, with no errors or missing
 assets. Battles, save/load and the opening cutscene are not exercised.
 
+### Other freegame-mugen RPG Maker 2000 games
+
+Booted headlessly with `--test_play --rpg2k_new_game`; every game reaches the
+map. Event commands are all handled (0 gaps) in each.
+
+| Game | Maps | Commands | Notes |
+| --- | --- | --- | --- |
+| オレたちのパークタウン | 397 | 166055 | |
+| ガロゥズストライフ体験版 | 52 | 147496 | |
+| Deazon Eternal Dungeon | 5 | 73600 | start Y is 0, so `RPG_RT.lmt` omits it |
+
 ## Cross-cutting findings
 
 1. **Comments and blank lines dominate raw counts** (45 % of Sample3's commands,
