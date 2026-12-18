@@ -11,6 +11,7 @@ idf_component_register(
   ${card_src}/cardputer_hal.cxx
   ${card_src}/cardputer_lcd.cxx
   m5core_keys.cxx
+  m5core_speaker.cxx
   ${card_src}/cardputer_sd.cxx
   ${card_src}/cardputer_sys.cxx
   ${card_src}/cardputer_upload.cxx

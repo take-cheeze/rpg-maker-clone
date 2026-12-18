@@ -1,0 +1,1 @@
+- **M5Stack Core**: MIDI music plays on the built-in speaker, one note at a time; sound effects are a beep.
