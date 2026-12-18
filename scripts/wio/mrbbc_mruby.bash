@@ -34,6 +34,7 @@ if [ "$target" = xtensa ]; then
   OBJDUMP="${OBJDUMP_XTENSA:-xtensa-esp32s3-elf-objdump}"
   onigmo_host=xtensa-esp32s3-elf
 else
+  # nano7: the iPod nano 7G's Cortex-A8 (scripts/nano7/engine_build.bash).
   CC="${CC_ARM:-arm-none-eabi-gcc}"
   CXX="${CXX_ARM:-arm-none-eabi-g++}"
   AR="${AR_ARM:-arm-none-eabi-gcc-ar}"
@@ -46,10 +47,12 @@ orig_cc="$(dirname "$(command -v "$WORLD_CC")")/../nix-support/orig-cc"
 [ -z "${MRBBC_WORLD_CC:-}" ] && [ -f "$orig_cc" ] && WORLD_CC="$(cat "$orig_cc")/bin/clang"
 CPU="-mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16"
 [ "$target" = xtensa ] && CPU="-mlongcalls"
+# Its app loader rebases 32-bit words only, so no address may come from a movw/movt pair.
+[ "$target" = nano7 ] && CPU="-mcpu=cortex-a8 -mthumb -mfloat-abi=soft -mword-relocations -fno-pic"
 # The gcc objects take the C++ firmware's flags: LTO with the app (app/wio/lto_link.py; WIO_LTO=0 turns
 # both off), so their archive goes through gcc-ar.
 LTO=-flto
-[ "${WIO_LTO:-1}" = 0 ] || [ "$target" = xtensa ] && LTO=
+[ "${WIO_LTO:-1}" = 0 ] || [ "$target" != arm ] && LTO=
 # MRBBC_BOARD_DEFS: another Cortex-M4F board's defines in place of the Wio Terminal's (scripts/sl6806/build.bash).
 BOARD_DEFS="${MRBBC_BOARD_DEFS:--DWIO_TERMINAL -DARDUINO=10812 -DARDUINO_ARCH_SAMD -DF_CPU=120000000L -D__SAMD51P19A__ -D__SAMD51__ -D__FPU_PRESENT -DARM_MATH_CM4 -DARDUINO_WIO_TERMINAL}"
 # WIO_BUILD_FLAGS' -D flags (scripts/wio/build.bash) reach the gem's sources too, as -DWIO_FRAME_STATS needs.
@@ -88,6 +91,8 @@ export jis0208_table="${jis0208_table:-$root/data/unicode-mappings/JIS0208.TXT}"
 # The kanji face goes to the card as in the former C++ firmware: 165 KB of flash otherwise.
 export SHINONOME_GOTHIC_SD_FILE="${SHINONOME_GOTHIC_SD_FILE-gothic.bin}"
 GOTHIC_SD_PATH="${RGSS_SHINONOME_GOTHIC_SD_PATH-/gothic.bin}"
+# The nano 7 app has no card to load the kanji face from: it stays in the image.
+[ "$target" = nano7 ] && unset SHINONOME_GOTHIC_SD_FILE && SHINONOME_GOTHIC_SD_FILE= GOTHIC_SD_PATH=
 [ -s "$work/gen_rgss/shinonome.cxx" ] && { [ -z "$SHINONOME_GOTHIC_SD_FILE" ] || [ -s "$work/gen_rgss/$SHINONOME_GOTHIC_SD_FILE" ]; } || (cd "$work/gen_rgss" && ruby "$root/mruby-rgss/gen_shinonome_data.rb")
 
 # ROM_SCHEMA: LCF::Schema as constant tables in flash, as in the C++ firmware (mruby-lcf/mrbgem.rake), not Hashes on
@@ -235,6 +240,8 @@ $CC $COMMON_FLAGS -std=c99 -I"$compat" -I"$presym" -c "$work/mrbbc_wio_init.c" -
 if [ "$target" = xtensa ]; then
   $CC $COMMON_FLAGS -std=c99 -I"$rt" -c "$work/world.c" -o "$work/world.o"
   : > "$wio_out/qspi_xip_hot_mrbbc.txt"
+elif [ "$target" = nano7 ]; then
+  $CC $COMMON_FLAGS -std=c99 -I"$rt" -c "$work/world.c" -o "$work/world.o"
 else
 # Clang's IR and machine outliners share the repeated call sequences in the Ruby world.
 # -nostdinc keeps the host's headers out; clang's own and newlib's are the target's.
@@ -278,6 +285,9 @@ if [ -n "$arduino_inc" ]; then
     "$root/mruby-rgss/src/wio_input_bridge.cxx"
   )
 fi
+
+# Portable over include/wio.hxx: the nano 7 has no Arduino core but needs the bridge.
+[ "$target" = nano7 ] && CXX_SRCS+=("$root/mruby-rgss/src/wio_input_bridge.cxx")
 
 OBJS=("$work/mrbrt.o" "$work/files.o" "$work/host_default.o" "$work/mruby_c.o" "$work/mrbbc_wio_init.o" "$work/world.o")
 for f in "${CXX_SRCS[@]}"; do
