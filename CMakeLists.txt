@@ -863,7 +863,7 @@ if(NOT EMSCRIPTEN AND NOT ANDROID)
   # loop against the plain per-pixel one, over random inputs.
   add_executable(
     stretch_blt_test
-    ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rgss/test/stretch_blt_test.cxx)
+    ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rgss/host_test/stretch_blt_test.cxx)
   target_include_directories(stretch_blt_test
                              PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rgss/src)
   add_test(NAME stretch_blt COMMAND stretch_blt_test)

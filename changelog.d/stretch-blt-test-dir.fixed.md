@@ -1,0 +1,1 @@
+- Fixed the `mruby_test` link failure caused by the `stretch_blt` host test sitting among the gem's test sources.
