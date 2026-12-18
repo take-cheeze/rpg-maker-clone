@@ -901,7 +901,8 @@ class RPG2k
     scene = @scenes.pop
     scene.dispose if scene.respond_to?(:dispose)
     # The popped scene's windows and bitmaps are garbage until collected, and the resumed scene rebuilds its layers
-    # from the heap's top unless they are gone.
+    # from the heap's top unless they are gone. This local would keep the scene itself through the collection.
+    scene = nil
     GC.start
     @scenes.last.resume if @scenes.last.respond_to?(:resume)
     nil
