@@ -7,15 +7,19 @@
 # builtins (no KAGParser/System/Storages).
 #
 # Supported seed: literals, variable read/define/assign, arithmetic/comparison/
-# logical operators, if/else, while and C-style for loops (break/continue with
-# correct return propagation), function declarations + expressions + calls +
-# return, Array/Object literals, member `.` and index `[]`.
+# logical operators (including ternary `?:`, nullish coalescing `??`, optional
+# chaining `?.` and exponentiation `**`), if/else, while and C-style for loops
+# (break/continue with correct return propagation), function declarations +
+# expressions + calls + return, Array/Object literals, TJS2 ordered Dictionary
+# `%[k,v,...]` literals with member/index read+write, and member `.` / index
+# `[]` access.
 #
 # Parsed-but-not-executed by this seed (raise InterpreterError if reached):
-# `new`/classes/prototypes/property accessors, Dictionary `%[]` execution,
-# for...in/for...of, and any skipped/unknown/error node. Those are later
-# interpreter slices; the parser still models them. This is an interpreter
-# seed, NOT the KiriKiri2/KAG3 runtime.
+# `new`/classes/prototypes/property accessor definitions, Dictionary methods
+# and krkr builtins (KAGParser/System/Storages/Math), for...in/for...of, full
+# loose-JS coercion edge cases, KAG3<->TJS embedding, bytecode, and any
+# skipped/unknown/error node. Those are later interpreter slices; the parser
+# still models them. This is an interpreter seed, NOT the KiriKiri2/KAG3 runtime.
 
 require_relative 'tjs_parser'
 
@@ -249,12 +253,15 @@ module TjsInterpreter
       when :this_expr then scope
       when :array then evaluate_array(node, scope)
       when :object then evaluate_object(node, scope)
+      when :dictionary then evaluate_dictionary(node, scope)
       when :function then define_function(node, scope)
       when :member then evaluate_member(node, scope)
       when :index then evaluate_index(node, scope)
+      when :opt_chain then evaluate_opt_chain(node, scope)
       when :call then evaluate_call(node, scope)
       when :assign then evaluate_assign(node, scope)
       when :binop then evaluate_binop(node, scope)
+      when :ternary then evaluate_ternary(node, scope)
       when :unary then evaluate_unary(node, scope)
       when :postfix then evaluate_postfix(node, scope)
       when :new
@@ -280,10 +287,27 @@ module TjsInterpreter
       hash
     end
 
+    def evaluate_dictionary(node, scope)
+      # [:dictionary, [[key_expr, value_expr], ...], line]
+      # TJS2 ordered Dictionary: keys are arbitrary evaluated expressions
+      # (unlike the literal string keys of an Object literal). Ruby Hash keeps
+      # insertion order and is shared with the member/index read+write path, so
+      # d["k"]/d.k reads and d["k"]=v / d.k=v writes work unchanged.
+      hash = {}
+      (node[1] || []).each do |key_node, value_node|
+        key = evaluate(key_node, scope)
+        value = evaluate(value_node, scope)
+        hash[key] = value
+      end
+      hash
+    end
+
     def evaluate_member(node, scope)
       # [:member, object_expr, property_name, line]
-      object = evaluate(node[1], scope)
-      prop = node[2]
+      access_member_value(evaluate(node[1], scope), node[2])
+    end
+
+    def access_member_value(object, prop)
       case object
       when Hash then object[prop]
       when Array then prop == 'length' ? object.length : nil
@@ -295,6 +319,10 @@ module TjsInterpreter
       # [:index, object_expr, index_expr, line]
       object = evaluate(node[1], scope)
       index = evaluate(node[2], scope)
+      access_index_value(object, index)
+    end
+
+    def access_index_value(object, index)
       if object.is_a?(Array) && index.is_a?(Float) && index == index.to_i
         index = index.to_i
       end
@@ -304,18 +332,58 @@ module TjsInterpreter
       end
     end
 
+    def evaluate_opt_chain(node, scope)
+      # [:opt_chain, receiver_expr, steps, line]
+      # steps: [:member, prop, optional], [:index, index_expr, optional],
+      #        [:call, arg_exprs, optional]. An optional step whose current
+      #        receiver is null/undefined short-circuits the rest of the chain
+      #        to undefined without evaluating remaining index/call arguments.
+      value = evaluate(node[1], scope)
+      (node[2] || []).each do |step|
+        optional = step[2]
+        if optional && value.nil?
+          return nil
+        end
+
+        case step[0]
+        when :member
+          value = access_member_value(value, step[1])
+        when :index
+          index = evaluate(step[1], scope)
+          value = access_index_value(value, index)
+        when :call
+          args = (step[1] || []).map { |arg| evaluate(arg, scope) }
+          value = invoke_call_value(value, args)
+        end
+      end
+      value
+    end
+
     def evaluate_call(node, scope)
       # [:call, callee_expr, arg_exprs, line]
       callee = evaluate(node[1], scope)
       args = (node[2] || []).map { |arg| evaluate(arg, scope) }
+      invoke_call_value(callee, args)
+    end
 
+    def invoke_call_value(callee, args)
       unless callee.is_a?(TjsFunction)
         # This is where krkr builtins (KAGParser/System/Storages) would be
-        # reached; the seed intentionally provides none.
+        # reached; the seed intentionally provides none. An optional-chain
+        # null receiver short-circuits before reaching this raise.
         raise InterpreterError, "call of non-function / unsupported builtin (#{callee.class})"
       end
 
       call_user_function(callee, args)
+    end
+
+    def evaluate_ternary(node, scope)
+      # [:ternary, cond_expr, then_expr, else_expr, line]
+      if truthy?(evaluate(node[1], scope))
+        evaluate(node[2], scope)
+      else
+        evaluate(node[3], scope)
+      end
     end
 
     def call_user_function(function, args)
@@ -363,6 +431,10 @@ module TjsInterpreter
         return truthy?(left) ? evaluate(node[3], scope) : left
       when '||'
         return truthy?(left) ? left : evaluate(node[3], scope)
+      when '??'
+        # Nullish coalescing: only null/undefined (both modelled as nil)
+        # short-circuit to the right. Unlike ||, 0, "" and false are kept.
+        return left.nil? ? evaluate(node[3], scope) : left
       end
 
       right = evaluate(node[3], scope)
@@ -441,6 +513,7 @@ module TjsInterpreter
         end
       when '-' then left - right
       when '*' then left * right
+      when '**' then left ** right
       when '/' then js_divide(left, right)
       when '%' then left % right
       when '==' then left == right
