@@ -402,7 +402,7 @@ void pixel_alloc(size_t n, F&& alloc) {
                      static_cast<unsigned>(n));
         // M->nomem_err is mruby's preallocated instance but a class in the
         // mrbbc compat layer, so raise by name.
-        mrb_raise(M, mrb_class_get(M, "NoMemoryError"),
+        mrb_raise(M, mrb_exc_get_id(M, MRB_ERROR_SYM(NoMemoryError)),
                   "failed to allocate memory for bitmap pixels");
       }
     }
