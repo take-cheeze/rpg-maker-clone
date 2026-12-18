@@ -11,6 +11,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "sdkconfig.h"
 #include "wio_game.h"
 
 extern "C" {
@@ -41,7 +42,11 @@ void tone(uint8_t, unsigned int, unsigned long) {}
 // Flash-mapped data (DROM) is read-only; the SRAM above it is not.
 mrb_bool mrb_ro_data_p(const char* p) {
   const uintptr_t a = reinterpret_cast<uintptr_t>(p);
+#ifdef CONFIG_IDF_TARGET_ESP32
+  return a >= 0x3F400000u && a < 0x3F800000u;
+#else
   return a >= 0x3C000000u && a < 0x3E000000u;
+#endif
 }
 
 }  // extern "C"

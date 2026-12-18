@@ -100,8 +100,10 @@ bool cardputer_lcd_begin() {
   g_xoff = ext ? 0 : 40;
   g_yoff = ext ? 0 : 53;
 
-  const uint64_t outs =
-      (1ULL << g_dc) | (1ULL << rst) | (ext ? 0 : (1ULL << kLcdBacklight));
+  const int backlight = ext ? kExtBacklight : kLcdBacklight;
+  uint64_t outs = (1ULL << g_dc) | (1ULL << rst);
+  if (backlight >= 0)
+    outs |= 1ULL << backlight;
   gpio_config_t io;
   memset(&io, 0, sizeof(io));
   io.pin_bit_mask = outs;
@@ -148,8 +150,9 @@ bool cardputer_lcd_begin() {
   } else {
     for (const Cmd& c : kSt7789)
       command(c);
-    gpio_set_level(static_cast<gpio_num_t>(kLcdBacklight), 1);
   }
+  if (backlight >= 0)
+    gpio_set_level(static_cast<gpio_num_t>(backlight), 1);
   return true;
 }
 

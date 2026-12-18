@@ -53,7 +53,9 @@ void engine_task(void*) {
   wio_input_init();
   if (!wio_display_begin(320, 240))
     stop("Cannot start", "the panel did not come up");
-  status(kGrey, "rpg2k on Cardputer");
+  char banner[48];
+  snprintf(banner, sizeof(banner), "rpg2k on %s", kBoardName);
+  status(kGrey, banner);
   if (rgss_wio_mrb_state_size() != sizeof(mrb_state))
     stop("Cannot start",
          "mrb_state differs between libmruby and the firmware: rebuild both");
