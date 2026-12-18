@@ -1,0 +1,1 @@
+- Regular expressions are now matched by the Naraku engine instead of Onigmo, following nfcxx.

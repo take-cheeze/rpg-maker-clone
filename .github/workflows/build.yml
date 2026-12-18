@@ -946,7 +946,7 @@ jobs:
       - name: Init submodules
         run: |
           ./scripts/checkout-submodules.bash
-          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp
+          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/naraku
 
       - uses: nixbuild/nix-quick-install-action@v36
       - name: Restore and cache Nix store
@@ -1188,7 +1188,7 @@ jobs:
             3rd/inicpp
         run: |
           ./scripts/checkout-submodules.bash
-          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp
+          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/naraku
 
       - uses: actions/setup-python@v7
         with:
@@ -1258,7 +1258,7 @@ jobs:
             3rd/inicpp
         run: |
           ./scripts/checkout-submodules.bash
-          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp
+          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/naraku
 
       - uses: actions/setup-python@v7
         with:
@@ -1639,7 +1639,7 @@ jobs:
       - name: Init submodules
         run: |
           ./scripts/checkout-submodules.bash
-          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/mruby-onig-regexp 3rd/qbe
+          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/naraku 3rd/qbe
 
       - run: ./scripts/nix/develop-export-env.bash
 

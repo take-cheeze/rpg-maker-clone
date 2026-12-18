@@ -45,9 +45,8 @@ file(
   ${CMAKE_CURRENT_SOURCE_DIR}/3rd/nfcxx/tools/mrbbc/*)
 # Android: the archive and the XP tools are built with the NDK's compilers (the
 # lowerer that runs here with the build machine's), the I/O on POSIX calls (no
-# libuv there) and Onigmo cross-configured. The tools are packaged as native
-# libraries, the only files an app gets installed executable
-# (RpgMakerCloneActivity sets their paths).
+# libuv there). The tools are packaged as native libraries, the only files an
+# app gets installed executable (RpgMakerCloneActivity sets their paths).
 set(MRBBC_XP_TOOLS "${CMAKE_CURRENT_BINARY_DIR}/xp-tools")
 set(MRBBC_CROSS_ENV "")
 set(MRBBC_PACKAGE_TOOLS "")
@@ -76,9 +75,6 @@ if(ANDROID)
       "${mrbbc_lib_dir}/libmrbbc_lower.so")
   # -g0: the world's C with the toolchain's -g takes over 15 GB to compile
   set(mrbbc_target "--target=${CMAKE_C_COMPILER_TARGET} -fPIC")
-  # configure's --host: the triple without the vendor and the API level
-  string(REGEX REPLACE "-none|[0-9]+$" "" mrbbc_onigmo_host
-                       "${CMAKE_C_COMPILER_TARGET}")
   set(MRBBC_CROSS_ENV
       "CC=${CMAKE_C_COMPILER} ${mrbbc_target} ${CMAKE_C_FLAGS} -g0"
       "CXX=${CMAKE_CXX_COMPILER} ${mrbbc_target} ${CMAKE_CXX_FLAGS} -g0"
@@ -87,11 +83,7 @@ if(ANDROID)
       "OBJCOPY=${CMAKE_OBJCOPY}"
       "RPGMAKER_MRBBC_HOST_IO=posix"
       "XP_TOOLS_QBE_TARGET=arm64"
-      "XP_TOOLS_LDFLAGS=-static-libstdc++"
-      "MRBBC_ONIGMO_HOST=${mrbbc_onigmo_host}"
-      "MRBBC_ONIGMO_DIR=${MRBBC_DESKTOP_DIR}/onigmo"
-      "MRBBC_ONIGMO_TAR=${CMAKE_CURRENT_SOURCE_DIR}/3rd/mruby-onig-regexp/onigmo-6.2.0.tar.gz"
-  )
+      "XP_TOOLS_LDFLAGS=-static-libstdc++")
 elseif(EMSCRIPTEN)
   # The fibers' switch: JSPI (the page's own), or Asyncify for the page's second
   # build, which a browser without JSPI loads (src/shell.html).

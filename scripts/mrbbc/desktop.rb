@@ -173,7 +173,8 @@ worlds_to_lower.map do |dir, srcs, natives, mode|
     # the sources as one program (mrbc compiles several files as their concatenation), with their debug information: the
     # lowering keeps each frame's file and line (--source-positions; caller, and RGSS::ErrorReport's script location)
     run!(*mrbc, '-g', '-o', File.join(dir, 'world.mrb'), *srcs)
-    ir = run!(lower, *word, '--source-positions', *mode, *natives.map { |n| "--native-method=#{n}" },
+    # --sym-names: the natives intern names from C (mrb_iv_get, mrb_funcall), so every symbol keeps its string
+    ir = run!(lower, *word, '--source-positions', '--sym-names', *mode, *natives.map { |n| "--native-method=#{n}" },
               File.join(dir, 'world.mrb'))
     File.write(File.join(dir, 'world.ir'), ir)
     File.write(File.join(dir, 'world.c'),
@@ -186,8 +187,14 @@ run!({ 'cp932_table' => File.join(ROOT, 'data/unicode-mappings/bestfit932.txt') 
      File.join(ROOT, 'mruby-lcf/cp932_to_unicode.rb'), chdir: gen)
 run!({ 'jis0208_table' => File.join(ROOT, 'data/unicode-mappings/JIS0208.TXT') }, RbConfig.ruby,
      File.join(ROOT, 'mruby-rgss/gen_shinonome_data.rb'), chdir: gen)
-onig_env = WASM ? { 'MRBBC_ONIGMO_HOST' => 'wasm32-unknown-linux', 'CFLAGS' => '-O2', 'RANLIB' => 'emranlib' } : {}
-onig_inc, onig_lib = run!(onig_env, 'bash', File.join(RT, 'onigmo.sh'), *(WASM ? [File.join(work, 'onigmo')] : [])).lines.map(&:strip)
+# one archive for the runtime and the XP tools' mrbc_rb (nfcxx's native/build.rb reads MRBBC_NARAKU_DIR)
+ENV['MRBBC_NARAKU_DIR'] = File.join(work, 'naraku')
+naraku_env = { 'CC' => Shellwords.join(CC), 'AR' => Shellwords.join(tool('AR', 'ar')) }
+# Naraku longjmps: the browser's C uses the same exception and longjmp scheme as the runtime (below)
+if WASM
+  naraku_env['CFLAGS'] = ENV['RPGMAKER_MRBBC_FIBERS'] == 'asyncify' ? '-fexceptions' : '-fwasm-exceptions -sSUPPORT_LONGJMP=wasm'
+end
+naraku_inc, naraku_lib = run!(naraku_env, 'bash', File.join(RT, 'naraku.sh')).lines.map(&:strip)
 # MRBBC_ENC_MRUBY and MRBBC_ENV_WRITABLE: mruby's strings (no encoding errors, no transcoding) and ENV, as the VM's;
 # MRBBC_SOURCE_POSITIONS: the frame records the worlds' --source-positions lowering fills (every unit agrees on their size)
 defines = %w[-DMRBBC_ENC_MRUBY=1 -DMRBBC_ENV_WRITABLE=1 -DMRBBC_SOURCE_POSITIONS=1 -DLCF_ROM_SCHEMA=1 -DRPGMAKER_MRBBC=1
@@ -281,7 +288,8 @@ cxx_srcs = gem_srcs.reject { |p| p.end_with?('.c') } +
 c_srcs = gem_srcs.select { |p| p.end_with?('.c') } + [init]
 nfcast = File.join(NFCXX, 'lib/ast/rb')
 xp_c = File.read(File.join(xp_work, 'world.c'))
-count = ->(kind) { xp_c.scan(/^void mrb_#{kind}(\d+)\(/).flatten.map(&:to_i).max.to_i + 1 }
+# a lowered function returns void, or int (a status)
+count = ->(kind) { xp_c.scan(/^(?:void|int) mrb_#{kind}(\d+)\(/).flatten.map(&:to_i).max.to_i + 1 }
 includes += ["-I#{nfcast}"]
 # the glue and the World; their settings are the runtime's
 # (the browser's are typed, so more of them: fewer, each about 200 bytes of the page; nfcast_rb.cpp's static build)
@@ -308,7 +316,7 @@ if WASM
   cxx_srcs << table
   # The XP world's functions made local (the C the desktop's objcopy makes them local in its object): only its entries
   # meet the closed world's at the link
-  File.write(File.join(xp_work, 'world.c'), xp_c.gsub(/^void (mrb_[mkb]\d)/, 'static void \\1'))
+  File.write(File.join(xp_work, 'world.c'), xp_c.gsub(/^(void|int) (mrb_[mkb]\d)/, 'static \\1 \\2'))
 end
 jobs = []
 objects = []
@@ -329,7 +337,7 @@ end
 # target without libuv: Android) and in the browser (Emscripten's file system)
 posix_io = WASM || ENV['RPGMAKER_MRBBC_HOST_IO'] == 'posix'
 uv_cflags = posix_io ? [] : Shellwords.split(run!('pkg-config', '--cflags', 'libuv'))
-[['mrbrt.c', ["-I#{onig_inc}", *uv_cflags]], [posix_io ? 'mrbrt_posix.c' : 'mrbrt_uv.c', uv_cflags]].each do |name, extra|
+[['mrbrt.c', ["-I#{naraku_inc}", *uv_cflags]], [posix_io ? 'mrbrt_posix.c' : 'mrbrt_uv.c', uv_cflags]].each do |name, extra|
   obj = File.join(work, "#{name}.o")
   objects << obj
   jobs << [*CC, '-std=gnu99', opt, '-w', *defines, "-I#{RT}", *extra, '-c', File.join(RT, name), '-o', obj]
@@ -381,16 +389,14 @@ world_objects.each do |prefix, obj|
   objects << local
 end
 
-# Onigmo's objects join the archive, so the link needs only it.
-onig = File.join(work, 'onig')
-FileUtils.rm_rf(onig)
-FileUtils.mkdir_p(onig)
-run!(*tool('AR', 'ar'), 'x', onig_lib, chdir: onig)
+# Naraku's objects join the archive, so the link needs only it. Its members repeat base names across directories, which
+# `ar x` would overwrite: the objects are taken from its build tree.
+rx_objects = Dir[File.join(work, 'naraku/naraku/build/static/**/*.o')].sort
 lib = File.join(out, 'libmruby.a')
 FileUtils.rm_f(lib)
-run!(*tool('AR', 'ar'), 'rcs', lib, *objects, *Dir[File.join(onig, '*.o')])
+run!(*tool('AR', 'ar'), 'rcs', lib, *objects, *rx_objects)
 # the archive's members: scripts/mrbbc/gem_test.rb links them with a gem's tests in place of a world
-File.write(File.join(work, 'objects.txt'), (objects + Dir[File.join(onig, '*.o')]).join("\n"))
+File.write(File.join(work, 'objects.txt'), (objects + rx_objects).join("\n"))
 puts lib
 if WASM
   # the browser's script compiler (scripts/mrbbc/xp_tools.rb), next to the page

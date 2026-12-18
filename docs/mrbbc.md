@@ -22,7 +22,7 @@ bundle exec ruby scripts/mrbbc/engine_check.rb
 ```
 
 Initialize `3rd/nfcxx`, `3rd/uni-algo`, `3rd/mruby-stringio`, and nfcxx's `3rd/qbe` and
-`3rd/mruby-onig-regexp` submodules first. The check needs a native C11/C++17 compiler
+`3rd/naraku` submodules first. The check needs a native C11/C++17 compiler
 and make, plus libuv development files and pkg-config. It tests 8-, 4- and 16-byte values under GC stress; `MRBBC_VALUES=8`
 selects one layout. Four-byte values on a 64-bit host do not validate a 32-bit target.
 
@@ -51,11 +51,11 @@ window/input and VOICEVOX TTS backends for real; it needs SDL2, SDL2_mixer, Xvfb
 ## Arduino sketches on the Wio
 
 `app/wio/mrbbc/build.sh [--arduino] [--elf] PROGRAM.rb OUTDIR` lowers a Ruby program with nfcxx's mrbbc for the Wio
-Terminal's Cortex-M4F (value 4 by default, `MRBBC_VALUE`) and leaves `NAME.o`, `mrbrt.o` and `libonigmo.a` in OUTDIR.
+Terminal's Cortex-M4F (value 4 by default, `MRBBC_VALUE`) and leaves `NAME.o`, `mrbrt.o` and `libnaraku.a` in OUTDIR.
 `--arduino` adds the Arduino binding, `mrbbc_arduino.o`: `pinMode`, `digitalWrite`, `digitalRead`, `analogRead`,
 `analogWrite`, `delay`, `millis`, `micros`, the pin constants and `Serial` (the Ruby API is described at the top of
-`app/wio/mrbbc/mrbbc_arduino.c`). Onigmo is built without its Unicode property tables, so `\p{...}` beyond the POSIX
-classes does not parse. Link `NAME.o`, `mrbbc_arduino.o`, `mrbrt.o`, `libonigmo.a` and `-lm` with a sketch; every object
+`app/wio/mrbbc/mrbbc_arduino.c`). The Regexp engine (Naraku) is linked only when the program names `Regexp`, `URI` or
+`grapheme_clusters`, and such a program does not fit the Wio's 512 KiB flash. Link `NAME.o`, `mrbbc_arduino.o`, `mrbrt.o`, `libnaraku.a` and `-lm` with a sketch; every object
 needs the same `MRBBC_VALUE`. The sketch defines the five `mrbbc_arduino_serial_*` shims of `mrbbc_arduino.h` (weak
 no-op defaults leave Serial silent):
 

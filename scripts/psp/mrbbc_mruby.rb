@@ -88,7 +88,8 @@ File.write(natives_txt, natives.join("\n") + "\n")
 # add 2 MB of code and 1.4 MB of BSS for a fifth off a map frame.
 size = %w[--no-ic --no-ver-loops --no-ver-regions --no-enter-inline --no-rt-direct --shared-dispatch --flat-dispatch
           --no-flt-inline --no-mul-inline]
-ir = run!(lower, '--value=4', '--pointer=4', *size, "--native-methods=#{natives_txt}", File.join(work, 'world.mrb'))
+# --sym-names: see scripts/mrbbc/desktop.rb
+ir = run!(lower, '--value=4', '--pointer=4', '--sym-names', *size, "--native-methods=#{natives_txt}", File.join(work, 'world.mrb'))
 File.write(File.join(work, 'world.ir'), ir)
 File.write(File.join(work, 'world.c'), run!(RbConfig.ruby, File.join(NFCXX, 'scripts/pathb-c-emit.rb'),
                                             File.join(work, 'world.ir')))
@@ -146,20 +147,17 @@ cxx_srcs = gem_srcs.reject { |p| p.end_with?('.c') } +
 hot = %w[gfx_own.cxx lib.cxx psp.cxx].map { |f| File.join(ROOT, 'mruby-rgss/src', f) }
 cxx_srcs.each { |src| add.call(cxx, '-std=gnu++17', src, ['-w', *(hot.include?(src) ? ['-O2'] : []), *includes]) }
 (gem_srcs.select { |p| p.end_with?('.c') } + [init]).each { |src| add.call(cc, '-std=gnu11', src, ['-w', *includes]) }
-# The runtime's file system is newlib's POSIX layer (pspsdk's libcglue); Regexp is Onigmo's only if the world names it.
+# The runtime's file system is newlib's POSIX layer (pspsdk's libcglue); Regexp is Naraku's only if the world names it.
 # mruby's strings and ENV, as the VM build's (scripts/mrbbc/desktop.rb).
 rt_flags = ["-I#{RT}", '-DMRBBC_HOST_IO=1', '-DMRBBC_LIBUV=1', '-DMRBBC_ENC_MRUBY=1', '-DMRBBC_ENV_WRITABLE=1']
-onig_objs = []
+rx_objs = []
 if ir.match?(/\(string "(Regexp|URI|grapheme_clusters)\\000"\)/)
-  onig_dir = File.join(work, 'onigmo')
-  onig_inc, onig_lib = run!({ 'MRBBC_ONIGMO_HOST' => 'mipsel-unknown-linux', 'CC' => cc, 'AR' => ar,
-                              'CFLAGS' => '-G0 -Os' }, 'bash', File.join(RT, 'onigmo.sh'), onig_dir).lines.map(&:strip)
-  rt_flags << "-I#{onig_inc}"
-  onig_x = File.join(work, 'onig')
-  FileUtils.rm_rf(onig_x)
-  FileUtils.mkdir_p(onig_x)
-  run!(ar, 'x', onig_lib, chdir: onig_x)
-  onig_objs = Dir[File.join(onig_x, '*.o')]
+  # -fno-pic: naraku's Makefile asks for -fPIC, which the PSP's static link has no use for
+  rx_inc, _rx_lib = run!({ 'CC' => cc, 'AR' => ar, 'CFLAGS' => '-G0 -Os -fno-pic' },
+                            'bash', File.join(RT, 'naraku.sh'), File.join(work, 'naraku')).lines.map(&:strip)
+  rt_flags << "-I#{rx_inc}"
+  # its members repeat base names, which `ar x` would overwrite: the objects come from its build tree
+  rx_objs = Dir[File.join(work, 'naraku/naraku/build/static/**/*.o')]
 else
   rt_flags << '-DMRBBC_NO_REGEXP=1'
 end
@@ -185,5 +183,5 @@ abort "compile failures (#{failures.size}):\n#{failures.join("\n")}" unless fail
 
 lib = File.join(out, 'libmruby.a')
 FileUtils.rm_f(lib)
-run!(ar, 'rcs', lib, *objects, *onig_objs)
+run!(ar, 'rcs', lib, *objects, *rx_objs)
 puts lib

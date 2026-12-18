@@ -44,9 +44,8 @@ File.binwrite(c, run!(env, RbConfig.ruby, File.join(NFCXX, 'bc2cpp/tools/bc2cpp/
                       '--mrbbc-pointer=4', '--mrbbc-emit=c',
                       *MrbcRbNative::NATIVE_METHODS.map { |m| "--mrbbc-native=#{m}" }, *sources))
 
-onig_inc, onig_lib = run!({ 'MRBBC_ONIGMO_HOST' => 'wasm32-unknown-linux', 'CC' => emcc, 'AR' => 'emar',
-                            'RANLIB' => 'emranlib', 'CFLAGS' => '-O2' },
-                          'bash', File.join(RT, 'onigmo.sh'), File.join(work, 'onigmo')).lines.map(&:strip)
+naraku_inc, naraku_lib = run!({ 'CC' => emcc, 'AR' => 'emar' },
+                              'bash', File.join(RT, 'naraku.sh'), File.join(work, 'naraku')).lines.map(&:strip)
 cflags = %w[-std=gnu99 -O2 -w -DMRBBC_VALUE=8 -DMRBBC_HOST_IO=1 -DMRBBC_RETURN_STATUS=1]
 prism = MrbcRbNative.gem_root
 prism_flags = ['-std=c99', '-O2', '-w', "-I#{File.join(prism, 'include')}"]
@@ -56,7 +55,7 @@ objects = []
 jobs = []
 obj = ->(src) { File.join(work, "#{objects.size}_#{File.basename(src)}.o").tap { |o| objects << o } }
 jobs << [emcc, *cflags, "-I#{RT}", '-c', c, '-o', obj.call(c)]
-%w[mrbrt.c mrbrt_posix.c].each { |f| jobs << [emcc, *cflags, "-I#{onig_inc}", "-I#{RT}", '-c', File.join(RT, f), '-o', obj.call(f)] }
+%w[mrbrt.c mrbrt_posix.c].each { |f| jobs << [emcc, *cflags, "-I#{naraku_inc}", "-I#{RT}", '-c', File.join(RT, f), '-o', obj.call(f)] }
 MrbcRbNative.prism_c_sources.each { |src| jobs << [emcc, *prism_flags, '-c', src, '-o', obj.call(src)] }
 jobs << [emcc, *cflags, *prism_flags.drop(1), "-I#{RT}", "-I#{here}", '-c', File.join(here, 'prism_native.c'), '-o',
          obj.call('prism_native.c')]
@@ -86,5 +85,5 @@ run!({}, emxx, '-O2', '-sMODULARIZE=1', '-sEXPORT_NAME=createXpTools', '-sINVOKE
      '-sALLOW_MEMORY_GROWTH=1', '-sSTACK_SIZE=8MB', '-sFORCE_FILESYSTEM=1', '-sENVIRONMENT=web,worker,node',
      '-sEXPORTED_FUNCTIONS=_mrbc_rb_main,_xp_lower_main,_malloc,_free',
      '-sEXPORTED_RUNTIME_METHODS=FS,stringToUTF8OnStack,stackSave,stackRestore,stackAlloc',
-     "--pre-js=#{File.join(ROOT, 'src/xp_tools_pre.js')}", "--post-js=#{File.join(ROOT, 'src/xp_tools_post.js')}", *objects, onig_lib, '-lm', '-o', js)
+     "--pre-js=#{File.join(ROOT, 'src/xp_tools_pre.js')}", "--post-js=#{File.join(ROOT, 'src/xp_tools_post.js')}", *objects, naraku_lib, '-lm', '-o', js)
 puts js
