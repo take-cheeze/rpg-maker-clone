@@ -1495,6 +1495,9 @@ jobs:
           scripts/wio/renode_play.bash .pio/build/wio/firmware.elf /tmp/wio-play.img --game /tmp/wio-play-game \
             --seconds 60 --step 'Scene::Title>down' --step '600 frames in>' \
             --expect '\[Wio\] Game: SD card /rpg2k' --expect '\[Wio\] frame 0: RPG2k::Scene::Title'
+          # Shutdown on the title ends the game; it is not an error.
+          scripts/wio/renode_play.bash .pio/build/wio/firmware.elf /tmp/wio-play.img \
+            --seconds 60 --step 'Scene::Title>down down press' --stops 'The game has ended'
 
       - name: ILI9341 display peripheral regression test
         env:
