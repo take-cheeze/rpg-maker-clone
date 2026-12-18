@@ -24,7 +24,8 @@ scripts/cardputer/sd_upload.py /dev/ttyUSB0 format    # FAT32
 scripts/cardputer/sd_upload.py /dev/ttyUSB0 put GAME_DIR build-m5core/mrbbc/gen_rgss/gothic.bin
 ```
 
-Music is the `.mid` files played one note at a time on the speaker, and every sound effect is the same beep.
+Music is the `.mid` files played one note at a time on the speaker. Sound effects are the WAV files in `Sound/` (PCM, 8 or
+16-bit), three at once; WAV music is silent.
 
 A FACES Gamepad Face gives the D-pad, A (confirm), B (cancel), Select and Start. The front buttons are cancel, down,
 confirm.

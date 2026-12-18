@@ -151,7 +151,8 @@ struct RgssAudioBackend {
 
 // Only Standard MIDI files make a sound; any other BGM/ME file plays silence.
 #define RGSS_AUDIO_MIDI_ONLY 1u
-// se_play ignores its path: no file lookup is needed for a sound effect.
+// se_play takes the name as the game wrote it, or ignores it: no file lookup is
+// needed for a sound effect.
 #define RGSS_AUDIO_SE_PATHLESS 2u
 
 // Install (copy) the audio backend, or detach it by passing null. Safe to call

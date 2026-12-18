@@ -21,7 +21,7 @@
 extern "C" unsigned rgss_wio_mrb_state_size(void);
 const char* wio_game_files_begin();
 #ifdef M5CORE
-extern "C" void wio_audio_install(void);
+#include "m5core_audio.h"
 #endif
 
 namespace {
@@ -66,7 +66,7 @@ void engine_task(void*) {
          "mrb_state differs between libmruby and the firmware: rebuild both");
   cardputer_upload_poll();
 #ifdef M5CORE
-  wio_audio_install();
+  m5core_audio_install();
 #endif
   status(kWhite, wio_game_files_begin());
   if (!wio_game_rom_present())

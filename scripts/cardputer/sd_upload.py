@@ -4,7 +4,7 @@
   sd_upload.py PORT info            what is on the card
   sd_upload.py PORT format          FAT32, erasing everything
   sd_upload.py PORT put GAME_DIR [EXTRA_FILE...]
-                                    into /rpg2k; sounds, movies and Windows binaries are left out,
+                                    into /rpg2k; movies and Windows binaries are left out,
                                     files already there are skipped
 """
 
@@ -17,7 +17,7 @@ import serial
 
 CHUNK = 4096
 FAST = 921600
-SKIP_DIRS = {"sound", "movie"}  # the firmware decodes neither
+SKIP_DIRS = {"movie"}
 SKIP_SUFFIXES = {".exe", ".dll"}
 
 

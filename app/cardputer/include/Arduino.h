@@ -15,7 +15,7 @@ void delay(uint32_t ms);
 void delayMicroseconds(uint32_t us);
 static inline void yield(void) {}
 
-// wio_audio.cxx's square wave: m5core_speaker.cxx drives it, the Cardputer's
+// wio_audio.cxx's square wave: m5core_audio.cxx mixes it, the Cardputer's
 // I2S codec cannot.
 #ifdef __cplusplus
 void tone(uint8_t pin, unsigned int frequency, unsigned long duration = 0);

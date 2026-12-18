@@ -11,7 +11,7 @@ idf_component_register(
   ${card_src}/cardputer_hal.cxx
   ${card_src}/cardputer_lcd.cxx
   m5core_keys.cxx
-  m5core_speaker.cxx
+  m5core_audio.cxx
   ${card_src}/cardputer_sd.cxx
   ${card_src}/cardputer_sys.cxx
   ${card_src}/cardputer_upload.cxx
@@ -29,6 +29,7 @@ idf_component_register(
   ${mruby_dir}/include
   REQUIRES
   driver
+  esp_driver_dac
   esp_timer
   fatfs
   sdmmc
