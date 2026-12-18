@@ -1,7 +1,8 @@
 // STRETCH_FAST: the pixel loop of Bitmap#stretch_blt onto a bitmap that holds
 // direct pixels, free of mruby so scripts and CTest can run it on the host
-// (mruby-rgss/test/stretch_blt_test.cxx compares it with the plain per-pixel
-// loop). It draws what bmp_read, bmp_put and blend_over draw, per pixel.
+// (mruby-rgss/host_test/stretch_blt_test.cxx compares it with the plain
+// per-pixel loop). It draws what bmp_read, bmp_put and blend_over draw, per
+// pixel.
 #pragma once
 
 #include <algorithm>
