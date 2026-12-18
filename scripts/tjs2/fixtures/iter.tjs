@@ -1,0 +1,49 @@
+// for...in enumeration over an ordered Dictionary/Object (and over Array
+// indices, JS semantics), exercised by the host-CRuby TJS2 tree-walk eval
+// seed. Synthetic, network-free.
+
+var d = %[ "a", 1, "b", 2, "c", 3 ];
+
+var keys = [];
+var vals = [];
+for (var k in d) {
+  keys[keys.length] = k;
+  vals[vals.length] = d[k];
+}
+
+// for...in over an Array yields indices.
+var arr = [10, 20, 30];
+var idxs = [];
+for (var i in arr) {
+  idxs[idxs.length] = i;
+}
+
+// break / continue inside for...in.
+var acc = 0;
+for (var k in d) {
+  if (k == "b") { continue; }
+  if (k == "c") { break; }
+  acc += d[k];
+}
+
+// return inside for...in unwinds the enclosing function.
+function findSecond(d) {
+  for (var k in d) {
+    if (d[k] == 2) { return k; }
+  }
+  return null;
+}
+var found = findSecond(d);
+
+// empty object: body never runs.
+var empty = %[];
+var ek = [];
+var emptyRan = false;
+for (var k in empty) { emptyRan = true; ek[ek.length] = k; }
+
+// membership operator `in`.
+var hasA = "a" in d;
+var hasZ = "z" in d;
+var idxIn = 1 in arr;
+var oob = 5 in arr;
+var notInNull = "x" in null;

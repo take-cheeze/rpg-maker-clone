@@ -9,15 +9,16 @@
 # Supported seed: literals, variable read/define/assign, arithmetic/comparison/
 # logical operators (including ternary `?:`, nullish coalescing `??`, optional
 # chaining `?.` and exponentiation `**`), if/else, while and C-style for loops
-# (break/continue with correct return propagation), function declarations +
+# (break/continue with correct return propagation), for...in enumeration over
+# ordered Dictionary/Object (and Array indices), function declarations +
 # expressions + calls + return, Array/Object literals, TJS2 ordered Dictionary
 # `%[k,v,...]` literals with member/index read+write, and member `.` / index
 # `[]` access.
 #
 # Parsed-but-not-executed by this seed (raise InterpreterError if reached):
 # `new`/classes/prototypes/property accessor definitions, Dictionary methods
-# and krkr builtins (KAGParser/System/Storages/Math), for...in/for...of, full
-# loose-JS coercion edge cases, KAG3<->TJS embedding, bytecode, and any
+# and krkr builtins (KAGParser/System/Storages/Math), for...of, full loose-JS
+# coercion edge cases, KAG3<->TJS embedding, bytecode, and any
 # skipped/unknown/error node. Those are later interpreter slices; the parser
 # still models them. This is an interpreter seed, NOT the KiriKiri2/KAG3 runtime.
 
@@ -152,6 +153,8 @@ module TjsInterpreter
         execute_while(node, scope)
       when :for
         execute_for(node, scope)
+      when :for_in
+        execute_for_in(node, scope)
       when :return
         value = node[1] ? evaluate(node[1], scope) : nil
         raise ReturnSignal.new(value)
@@ -231,6 +234,42 @@ module TjsInterpreter
         # Reached on normal body completion and after `continue`; skipped by
         # `break` and by an unrescued ReturnSignal propagating out.
         evaluate(update, scope) if update
+      end
+    end
+
+    def execute_for_in(node, scope)
+      # [:for_in, var_name, has_var, iterable, body, line]
+      var_name = node[1]
+      has_var = node[2]
+      iterable = node[3]
+      body = node[4]
+
+      obj = evaluate(iterable, scope)
+
+      # Hoist the loop variable like `var` (function-scoped) so it survives an
+      # empty iteration and matches the existing `var` semantics.
+      scope.define(var_name, nil) unless scope.has?(var_name)
+
+      keys =
+        case obj
+        when Hash then obj.keys
+        when Array then (0...obj.length).to_a
+        else nil
+        end
+
+      if keys.nil?
+        raise InterpreterError, "for...in requires an object/array receiver"
+      end
+
+      keys.each do |key|
+        scope.set(var_name, key)
+        begin
+          execute(body, scope) if body
+        rescue BreakSignal
+          break
+        rescue ContinueSignal
+          # `continue`: advance to the next enumerated key.
+        end
       end
     end
 
@@ -529,7 +568,13 @@ module TjsInterpreter
       when '^' then left ^ right
       when '<<' then left << right
       when '>>' then left >> right
-      when 'in', 'instanceof' then false # object model not in the seed
+      when 'in'
+        case right
+        when Hash then right.key?(left)
+        when Array then left.is_a?(Integer) && left >= 0 && left < right.length
+        else false
+        end
+      when 'instanceof' then false # object model not in the seed
       else
         raise InterpreterError, "eval seed: unsupported operator #{op.inspect}"
       end
