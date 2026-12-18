@@ -995,6 +995,21 @@ class RPG2k
         @parallax_img.dispose if @parallax_img
       end
 
+      # Every scene pushed over the map covers the whole screen, so a small-RAM host drops the map's view for it
+      # (RELEASE_MAP_VIEW); #render stays off until #resume, or this frame's own pass would record it again.
+      def suspend
+        return unless release_map_view?
+        release_map_view
+        @covered = true
+      end
+
+      # Composed here: the frame that closes the screen runs no #update, and would show the dropped layers.
+      def resume
+        return unless @covered
+        @covered = false
+        render
+      end
+
       def update
         # RPG2003's Order screen (party reorder) is driven entirely by
         # Scene::Order, with no interpreter command of its own to carry the
@@ -8089,9 +8104,9 @@ class RPG2k
 
       # RELEASE_MAP_VIEW (RPG2K_RELEASE_MAP_VIEW, which a small-RAM host such as the
       # Wio sets): the map's layers and pictures are hidden for the battle's whole
-      # run (#render), so what they recorded is dropped before the battle builds its
-      # screen, and every cache that would skip a redraw is reset: the first map
-      # frame after the battle composes them again from the game state.
+      # run (#render) and under a pushed scene (#suspend), so what they recorded is
+      # dropped before the screen over them is built, and every cache that would skip a
+      # redraw is reset: the next map frame composes them again from the game state.
       def release_map_view?
         RPG2K_RELEASE_MAP_VIEW ? true : false
       rescue NameError
@@ -11759,6 +11774,7 @@ class RPG2k
       public :rebuild_chipset
 
       def render
+        return if @covered
         px, py = player_pixel
         cam_x, cam_y = camera_position(px, py)
 

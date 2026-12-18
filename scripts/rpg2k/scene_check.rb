@@ -1267,6 +1267,17 @@ check 'Scene::Map builds and ticks with no events without raising' do
   ok true
 end
 
+check 'Scene::Map drops its view under a pushed scene and redraws it on resume' do
+  scene = new_scene({})
+  def scene.release_map_view? = true
+  scene.update
+  scene.suspend
+  scene.update
+  eq false, scene.instance_variable_get(:@tiles_built), 'nothing is composed while covered'
+  scene.resume
+  ok scene.instance_variable_get(:@tiles_built), 'composed again before the next update'
+end
+
 check 'a custom-route event walks right and is blocked by the map edge' do
   ev = event(1, 1, page(x_move_type: Game::MoveType::CUSTOM,
                         route: move_route([R::MOVE_RIGHT])))
