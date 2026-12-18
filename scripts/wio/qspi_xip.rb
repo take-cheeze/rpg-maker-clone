@@ -30,6 +30,9 @@ module QspiXip
                   %w[e_pow w_pow e_fmod w_fmod e_sqrt e_rem_pio2 k_rem_pio2 ef_rem_pio2 kf_rem_pio2 kf_cos kf_sin].map { |m| "*libm.a:libm_a-#{m}.o" } +
                   %w[nano-svfscanf nano-vfscanf_i fclose gdtoa-gethex gdtoa-hexnan setvbuf strerror strtod fseeko refill].map { |m| "*libc_nano.a:libc_a-#{m}.o" } +
                   %w[eh_personality eh_catch class_type_info eh_arm tree].map { |m| "*libstdc++_nano.a:#{m}.o" }).freeze
+  # wio_game.cxx is not in the LTO unit, so the placement file's globs miss its copy of mruby_compat's presym table and
+  # names (18 KB). It runs only once the window is open (qspi_xip_check.rb).
+  COLD_RODATA = ['*/src/wio_game.cxx.o(.rodata.str1.1 .rodata.nfcx_presym_names)'].freeze
   HERE = File.expand_path('../../app/wio', __dir__)
   # A pinned function stays internal whatever GCC's guess about it, and so do its string literals, which
   # -fdata-sections names after it. `data` pins read-only data to internal flash the way `internal` pins functions.
@@ -71,6 +74,7 @@ module QspiXip
         FILES[w].map { |f| "#{f}(#{FORMS[w].map { |p| format(p, g) }.join(' ')})" }
       end
       lines += COLD_OBJECTS.map { |o| "#{o}(.#{where} .#{where}.*)" } unless where == 'internal'
+      lines += COLD_RODATA if where == 'rodata'
       File.write(File.join(build, "qspi_xip_#{where}.ld"), "#{lines.join("\n")}\n")
     end
   end
