@@ -10,8 +10,8 @@ esptool.py -c esp32 -b 921600 write_flash --flash_mode dio --flash_size 16MB --f
   0x10000 build-m5core/pio/m5core/firmware.bin
 ```
 
-The game is the folder's contents in `/rpg2k` on a FAT32 card. About 260 KB of heap is free before the game loads, and
-the database and maps are read into it, so only a small game can be expected to fit.
+The game is the folder's contents in `/rpg2k` on a FAT32 card, plus `gothic.bin` (the kanji face, from
+`build-m5core/mrbbc/gen_rgss/`) for a Japanese game. The database and maps are copied to flash and read from there.
 
 A FACES Gamepad Face gives the D-pad, A (confirm), B (cancel), Select and Start. The front buttons are cancel, down,
 confirm.

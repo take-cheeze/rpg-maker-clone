@@ -27,7 +27,8 @@ idf_component_register(
   esp_timer
   fatfs
   sdmmc
-  vfs)
+  vfs
+  esp_partition)
 
 target_link_directories(${COMPONENT_LIB} PUBLIC ${mruby_dir}/lib ${unialgo_dir})
 target_link_libraries(${COMPONENT_LIB} PUBLIC -Wl,--start-group mruby uni-algo

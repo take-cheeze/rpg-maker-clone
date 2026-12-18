@@ -41,6 +41,8 @@ if [[ " $steps " == *" lib "* ]]; then
       "$root/3rd/uni-algo/src/data.cpp" -o "$unialgo/data.o"
     "${cc}ar" rcs "$unialgo/libuni-algo.a" "$unialgo/data.o"
   fi
+  # The kanji face is read from the card's game folder, which the engine sees as /rom.
+  RGSS_SHINONOME_GOTHIC_SD_PATH=/rom/gothic.bin \
   MRBBC_TARGET=xtensa XTENSA_CHIP="$chip" \
     MRBBC_BOARD_DEFS="-DWIO_TERMINAL -DRGSS_WIO_EXTERNAL_HAL ${CARDPUTER_BOARD_DEF:--DCARDPUTER=1} -DF_CPU=240000000UL" \
     "$root/scripts/wio/mrbbc_mruby.bash" "$build_dir" "$root/app/cardputer/include"

@@ -20,6 +20,8 @@ constexpr int kExtCs = 14;
 constexpr int kExtDc = 27;
 constexpr int kExtRst = 33;
 constexpr int kExtBacklight = 32;
+// The panel is an ILI9342C, landscape as made: no row/column exchange.
+constexpr uint8_t kExtMadctl = 0x08;  // BGR
 constexpr int kI2cSda = 21;
 constexpr int kI2cScl = 22;
 constexpr LcdKind kScreen = LcdKind::kIli9341External;
@@ -53,6 +55,8 @@ constexpr int kI2cScl = 9;
 constexpr int kKeyInt = 11;
 constexpr uint8_t kTca8418Addr = 0x34;
 constexpr int kExtBacklight = -1;  // TERM512 powers its own
+// ILI9341, 240x320 glass: MV|BGR is the landscape the TERM512 case holds it in.
+constexpr uint8_t kExtMadctl = 0x28;
 
 #ifdef CARDPUTER_TERM512
 constexpr LcdKind kScreen = LcdKind::kIli9341External;
