@@ -461,6 +461,18 @@ module Renpy
       act = screen_action_of(node, scope)
       box = ScreenBox.new(w, h, [ScreenItem.new(:imagebutton, 0, 0, w, h, idle, act, scope, node.props, hover)])
     when :add
+      # An unresolvable DIRECT displayable/screen-class constructor here (the
+      # KS LanguageInformation-style screen block/dict call; synthetic
+      # UnknownWidget in tests) is an intentional recovered skip: not fatal and
+      # not a force-rendered placeholder. displayable_of returns nil for a name
+      # the store/SDK does not define, and the image-name path's Expr.value
+      # boundary logs "[RENPY] expr: ... call to X() not supported" and yields
+      # nil, so the name.nil? return below lays out an empty box and the screen
+      # keeps laying out. Screen python/$ dict statements recover the same way
+      # at Python.run's per-statement "[RENPY-PY] skipped: ...} (call to X() not
+      # supported)" boundary. Strict outside these screen/statement boundaries:
+      # Expr.evaluate(defer:false) still raises UnsupportedCall (Expr.call's
+      # final raise) and method/value dispatch (recv.foo()) is never deferred.
       cdd = PyLib.displayable_of(node.arg, scope)
       if cdd.nil?
         name = screen_add_name(node.arg, scope)
