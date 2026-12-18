@@ -1,7 +1,7 @@
 # M5Stack Core game firmware (spike)
 
 The [Cardputer firmware](../cardputer/README.md) on an M5Stack Core with 16 MB of flash (ESP32, ILI9341, microSD; a
-Gray has no PSRAM, a Fire's is used when found). **It boots; no game has run on it.**
+Gray has no PSRAM, a Fire's is used when found). **A game reaches its title screen; play is untried.**
 
 ```sh
 nix develop .#mrbbc -c scripts/m5core/build.bash build-m5core
@@ -12,6 +12,14 @@ esptool.py -c esp32 -b 921600 write_flash --flash_mode dio --flash_size 16MB --f
 
 The game is the folder's contents in `/rpg2k` on a FAT32 card, plus `gothic.bin` (the kanji face, from
 `build-m5core/mrbbc/gen_rgss/`) for a Japanese game. The database and maps are copied to flash and read from there.
+
+The card can be written in place over USB (needs pyserial; `format` erases the whole card):
+
+```sh
+scripts/cardputer/sd_upload.py /dev/ttyUSB0 info      # what is on the card
+scripts/cardputer/sd_upload.py /dev/ttyUSB0 format    # FAT32
+scripts/cardputer/sd_upload.py /dev/ttyUSB0 put GAME_DIR build-m5core/mrbbc/gen_rgss/gothic.bin
+```
 
 A FACES Gamepad Face gives the D-pad, A (confirm), B (cancel), Select and Start. The front buttons are cancel, down,
 confirm.

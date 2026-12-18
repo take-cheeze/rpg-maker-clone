@@ -12,6 +12,7 @@ idf_component_register(
   cardputer_keys.cxx
   cardputer_sd.cxx
   cardputer_sys.cxx
+  cardputer_upload.cxx
   ${wio_src}/wio_game.cxx
   ${wio_src}/wio_msg.cxx
   INCLUDE_DIRS
@@ -26,7 +27,8 @@ idf_component_register(
   fatfs
   sdmmc
   vfs
-  esp_partition)
+  esp_partition
+  esp_rom)
 
 target_link_directories(${COMPONENT_LIB} PUBLIC ${mruby_dir}/lib ${unialgo_dir})
 target_link_libraries(${COMPONENT_LIB} PUBLIC -Wl,--start-group mruby uni-algo

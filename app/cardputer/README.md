@@ -35,6 +35,9 @@ are UTF-8 on a CP932 volume). The engine sees it as `/rom`; a Japanese game also
 `build-cardputer/mrbbc/gen_rgss/`) there. Saves go to the same folder. The log (`[Cardputer]`, with
 the heap at every scene change) is on the USB serial/JTAG port.
 
+`scripts/cardputer/sd_upload.py` writes the card over that port instead of a card reader (see the
+[M5Stack Core's](../m5core/README.md); untested on the Cardputer).
+
 ## Limits
 
 | | |
