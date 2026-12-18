@@ -1,0 +1,1 @@
+- Wio Terminal (and other mrbbc targets): map frames spend about half as long looking methods up; the runtime keeps each call site's last lookup, and more self calls are bound at build time.

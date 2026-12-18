@@ -177,7 +177,9 @@ RT_FLAGS=(
   # Collect before transient title objects fill the pool and crowd out native graphics allocations.
   -DMRBBC_GC_MIN_THRESHOLD=4096 -DMRBBC_GC_GROWTH_PERCENT=6
   -DMRBBC_HOST_IO=1
-  -DMRBBC_SEPARATE_GEMS=1 -DMRBBC_CRMATH=0 -DMRBBC_LOOKUP_CACHE=${WIO_LOOKUP_CACHE:-128}
+  -DMRBBC_SEPARATE_GEMS=1 -DMRBBC_CRMATH=0 -DMRBBC_LOOKUP_CACHE=${WIO_LOOKUP_CACHE:-64}
+  # the shared send sites' answers by (site name, receiver class): a lookup's cost without it is most of a map frame's
+  -DMRBBC_FAST_SEND=${WIO_FAST_SEND:-256}
   # names below RAM are flash strings, so the method cache keeps every answer for them, a miss too (a send of a native
   # method to a class)
   -DMRBBC_ROM_NAMES_BELOW=0x20000000u
