@@ -15,6 +15,6 @@ Put `build-nano7/app/rpg2k.hbapp` on the iPod as `/Apps/Executables/RPG2k.hbapp`
 Hold the iPod with the Home button on the left. The green button is OK, the red one is cancel; touching the game
 moves in that direction, and its centre is OK.
 
-Limits: no sound. Memory is tight: the app uses about 2.6 MB and the game up to 3.5 MB of the rest.
+Limits: no sound. Memory is tight: the app uses about 2.6 MB and the game about 3 MB of the rest.
 
 `make -C app/nano7/engine ... sim` links the app for `qemu-arm` (`sim/sim.c`), to run it without the device.

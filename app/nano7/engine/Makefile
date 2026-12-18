@@ -28,7 +28,8 @@ APP_CXXFLAGS := $(COMMON) -std=gnu++17 -fno-exceptions -fno-rtti -fno-threadsafe
 
 SDK_SRCS := hb_surface_input.c hb_touch_mb.c hb_touch.c hb_fs.c hb_heap.c hb_time.c \
             hb_font.c hb_shared.c
-OBJS := $(BUILD)/nano7_main.o $(BUILD)/nano7_libc.o $(BUILD)/wio_game.o $(BUILD)/wio_msg.o \
+OBJS := $(BUILD)/nano7_main.o $(BUILD)/nano7_libc.o $(BUILD)/nano7_malloc.o \
+        $(BUILD)/wio_game.o $(BUILD)/wio_msg.o \
         $(SDK_SRCS:%.c=$(BUILD)/sdk/%.o)
 
 libpath = $(shell $(CC) $(LIBARCH) -print-file-name=$(1))
@@ -47,6 +48,9 @@ $(BUILD)/sdk/%.o: $(SDK)/%.c
 $(BUILD)/%.o: %.c nano7_engine.h
 	@mkdir -p $(@D)
 	$(CC) $(APP_CFLAGS) -c $< -o $@
+
+# Without -fno-builtin, calloc's malloc+memset becomes a call to calloc.
+$(BUILD)/nano7_malloc.o: APP_CFLAGS += -fno-builtin
 
 $(BUILD)/%.o: %.cxx nano7_engine.h
 	@mkdir -p $(@D)

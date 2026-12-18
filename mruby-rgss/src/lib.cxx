@@ -384,16 +384,21 @@ static void draw_headroom(mrb_state* M) {
   g_headroom_gc_live = M->gc.live;
 }
 
+// The collection `n` more bytes of pixels are due, without allocating them.
+static void pixel_gc_pace(mrb_state* M, size_t n) {
+  const size_t live = pixel_bytes_live();
+  // Something freed pixels since: what is left is the new base.
+  if (live < g_pixel_gc_base)
+    g_pixel_gc_base = live;
+  if (live + n > g_pixel_gc_base + std::max(kPixelGcGrowth, g_pixel_gc_base))
+    pixel_gc(M);
+}
+
 template <class F>
 void pixel_alloc(size_t n, F&& alloc) {
   mrb_state* const M = g_pixel_gc_hold ? nullptr : g_pixel_mrb;
   if (M && n > 0) {
-    const size_t live = pixel_bytes_live();
-    // Something freed pixels since: what is left is the new base.
-    if (live < g_pixel_gc_base)
-      g_pixel_gc_base = live;
-    if (live + n > g_pixel_gc_base + std::max(kPixelGcGrowth, g_pixel_gc_base))
-      pixel_gc(M);
+    pixel_gc_pace(M, n);
     if (!pixel_fits(n)) {
       pixel_gc(M);
       if (!pixel_fits(n)) {
@@ -1783,9 +1788,13 @@ static bool bmp_decode_into(mrb_state* M,
     // that starts "XYZ1", so this is the decoder that would have run.
     if (load_png_indexed(data, size, trans, ix) ||
         load_xyz_indexed(data, size, label, trans, ix)) {
-      Bitmap& bmp = DataType<Bitmap>::alloc_obj(M, self, ix.w, ix.h, kPixelI8,
+      // 0x0, then the decoded buffer: a sized one would be a second copy.
+      if (!g_pixel_gc_hold)
+        pixel_gc_pace(M, ix.idx.size());
+      Bitmap& bmp = DataType<Bitmap>::alloc_obj(M, self, 0, 0, kPixelI8,
                                                 /* decoded = */ true);
-      bmp.counter() -= bmp.bytes();
+      bmp.width = ix.w;
+      bmp.height = ix.h;
       bmp.buffer.swap(ix.idx);
       bmp.palette.swap(ix.pal);
       bmp.direct_format = ix.direct_bpp == 4 ? kPixelARGB8888 : kPixelRGB888;
