@@ -32,14 +32,12 @@ if [ "$target" = xtensa ]; then
   CXX="${CXX_XTENSA:-xtensa-esp32s3-elf-g++}"
   AR="${AR_XTENSA:-xtensa-esp32s3-elf-ar}"
   OBJDUMP="${OBJDUMP_XTENSA:-xtensa-esp32s3-elf-objdump}"
-  onigmo_host=xtensa-esp32s3-elf
 else
   # nano7: the iPod nano 7G's Cortex-A8 (scripts/nano7/engine_build.bash).
   CC="${CC_ARM:-arm-none-eabi-gcc}"
   CXX="${CXX_ARM:-arm-none-eabi-g++}"
   AR="${AR_ARM:-arm-none-eabi-gcc-ar}"
   OBJDUMP="${OBJDUMP_ARM:-arm-none-eabi-objdump}"
-  onigmo_host=arm-none-eabi
 fi
 WORLD_CC="${MRBBC_WORLD_CC:-clang}"
 # A nix-wrapped clang adds host hardening flags the ARM target rejects; use the compiler it wraps.
@@ -168,7 +166,7 @@ ruby "$nfcxx/scripts/pathb-c-emit.rb" "$work/world.ir" > "$work/world.c"
 
 # 5b. The runtime this world needs: no gem parts (mruby-time is out above; mruby-complex, -random and -enum-lazy are not in
 # the C++ firmware either, and their stand-ins raise NotImplementedError), newlib's libm instead of CORE-MATH's correctly
-# rounded one, only the builtin codes the world passes (mrbbc-used-builtins.rb), and Onigmo only when the world names
+# rounded one, only the builtin codes the world passes (mrbbc-used-builtins.rb), and Naraku only when the world names
 # Regexp, URI or grapheme_clusters, whose UTF-8 path needs it (otherwise a String pattern matches as a literal and those
 # raise NotImplementedError).
 RT_FLAGS=(
@@ -188,15 +186,18 @@ RT_FLAGS=(
   -include "$work/mrbbc_used.h"
 )
 ruby "$nfcxx/scripts/mrbbc-used-builtins.rb" "$work/world.ir" "$rt" > "$work/mrbbc_used.h"
-rm -rf "$work/onig_objs"
-mkdir -p "$work/onig_objs"
+rm -rf "$work/rx_objs"
+mkdir -p "$work/rx_objs"
 if grep -qE '\(string "(Regexp|URI|grapheme_clusters)\\000"\)' "$work/world.ir"; then
-  # Onigmo for Cortex-M4F (without Unicode property tables for flash budget).
-  onig_out=$(MRBBC_ONIGMO_HOST="$onigmo_host" CFLAGS="-Os $CPU -ffunction-sections -fdata-sections" \
-    LDFLAGS="--specs=nosys.specs" MRBBC_ONIGMO_NO_UNICODE_PROPERTIES=1 \
-    "$rt/onigmo.sh" "$work/onigmo")
-  RT_FLAGS+=(-I"$(printf '%s\n' "$onig_out" | sed -n 1p)")
-  (cd "$work/onig_objs" && "$AR" x "$(printf '%s\n' "$onig_out" | sed -n 2p)")
+  # Naraku for the target. -fno-pic: its Makefile asks for -fPIC, which a static firmware has no use for.
+  rx_out=$(CC="$CC" AR="$AR" CFLAGS="-Os $CPU -ffunction-sections -fdata-sections -fno-pic" \
+    "$rt/naraku.sh" "$work/naraku")
+  RT_FLAGS+=(-I"$(printf '%s\n' "$rx_out" | sed -n 1p)")
+  # its members repeat base names, which `ar x` would overwrite: the objects come from its build tree
+  find "$work/naraku/naraku/build/static" -name '*.o' -print | while read -r o; do
+    rel=${o#"$work/naraku/naraku/build/static/"}
+    cp "$o" "$work/rx_objs/rx_${rel//\//_}"
+  done
 else
   RT_FLAGS+=(-DMRBBC_NO_REGEXP=1)
 fi
@@ -296,7 +297,7 @@ for f in "${CXX_SRCS[@]}"; do
   OBJS+=("$obj")
 done
 
-for o in "$work"/onig_objs/*.o; do
+for o in "$work"/rx_objs/*.o; do
   [ -e "$o" ] && OBJS+=("$o")
 done
 

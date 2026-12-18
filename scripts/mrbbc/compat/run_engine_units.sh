@@ -6,9 +6,9 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 rpg=$(cd "$here/../../.." && pwd)
 rt=${NFCXX_DIR:-$rpg/3rd/nfcxx}/tests/mrbbc/runtime
-onig_out=$("$rt/onigmo.sh") || exit 1
-onig_inc=$(printf '%s\n' "$onig_out" | sed -n 1p)
-onig_lib=$(printf '%s\n' "$onig_out" | sed -n 2p)
+naraku_out=$("$rt/naraku.sh") || exit 1
+naraku_inc=$(printf '%s\n' "$naraku_out" | sed -n 1p)
+naraku_lib=$(printf '%s\n' "$naraku_out" | sed -n 2p)
 work=${TMPDIR:-/tmp}/engine-units.$$
 mkdir -p "$work"
 trap 'rm -rf "$work"' EXIT
@@ -20,18 +20,18 @@ gen=$work/gen; mkdir -p "$gen"
 "$cxx" -std=c++17 -c -w $inc "$rpg/mruby-rgss/src/profiler.cxx" -o "$work/profiler.o"
 "$cxx" -std=c++17 -c -w $inc -I"$gen" "$rpg/mruby-lcf/src/lcf.cxx" -o "$work/lcf.o"
 "$cxx" -std=c++17 -c -w -I"$gen" "$gen/cp932.cc" -o "$work/cp932.o"
-cc -std=c99 -w -DMRBBC_VALUE=8 -DMRBBC_GC_CONSERVATIVE=1 -I"$onig_inc" -c "$rt/mrbrt.c" -o "$work/mrbrt.o"
+cc -std=c99 -w -DMRBBC_VALUE=8 -DMRBBC_GC_CONSERVATIVE=1 -I"$naraku_inc" -c "$rt/mrbrt.c" -o "$work/mrbrt.o"
 "$cxx" -std=c++17 -w $inc -c "$here/engine_profiler_driver.cpp" -o "$work/prof_driver.o"
 "$cxx" -std=c++17 -w $inc -c "$here/engine_lcf_driver.cpp" -o "$work/lcf_driver.o"
-"$cxx" "$work/prof_driver.o" "$work/profiler.o" "$work/mrbrt.o" "$onig_lib" -lm -o "$work/profiler_check"
-"$cxx" "$work/lcf_driver.o" "$work/lcf.o" "$work/cp932.o" "$work/mrbrt.o" "$onig_lib" -lm -o "$work/lcf_check"
+"$cxx" "$work/prof_driver.o" "$work/profiler.o" "$work/mrbrt.o" "$naraku_lib" -lm -o "$work/profiler_check"
+"$cxx" "$work/lcf_driver.o" "$work/lcf.o" "$work/cp932.o" "$work/mrbrt.o" "$naraku_lib" -lm -o "$work/lcf_check"
 "$work/profiler_check"
 "$work/lcf_check"
 ruby "$rpg/mruby-lcf/gen_schema_rom.rb" "$rpg/mruby-lcf/mrblib/schema.rb" "$rpg/mruby-lcf/mrblib/lcf.rb" --cc "$gen/schema_rom.cc"
 "$cxx" -std=c++17 -c -w $inc -I"$gen" -DLCF_ROM_SCHEMA "$rpg/mruby-lcf/src/lcf.cxx" -o "$work/lcf_rom.o"
 "$cxx" -std=c++17 -c -w $inc "$gen/schema_rom.cc" -o "$work/schema_rom.o"
 "$cxx" -std=c++17 -w $inc -c "$here/engine_rom_schema_driver.cpp" -o "$work/rom_driver.o"
-"$cxx" "$work/rom_driver.o" "$work/lcf_rom.o" "$work/schema_rom.o" "$work/cp932.o" "$work/mrbrt.o" "$onig_lib" -lm -o "$work/rom_check"
+"$cxx" "$work/rom_driver.o" "$work/lcf_rom.o" "$work/schema_rom.o" "$work/cp932.o" "$work/mrbrt.o" "$naraku_lib" -lm -o "$work/rom_check"
 # a small threshold: the collector runs while the Strings and Arrays of the tables are being built and kept
 MRBBC_GC_THRESHOLD=2048 "$work/rom_check" > "$work/rom.txt"
 ruby "$here/rom_schema_dump.rb" > "$work/schema.txt"

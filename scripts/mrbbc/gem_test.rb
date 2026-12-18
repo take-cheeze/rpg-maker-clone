@@ -177,7 +177,7 @@ build = lambda do |gem|
             test_natives.flat_map { |p| File.read(p).scan(native_name).flatten }
   # the files as one program, with their positions (as desktop.rb's world)
   run!(mrbc, '-g', '-o', File.join(dir, 'test.mrb'), *srcs)
-  ir = run!(lower, '--value=8', '--pointer=8', '--source-positions', *natives.uniq.map { |n| "--native-method=#{n}" },
+  ir = run!(lower, '--value=8', '--pointer=8', '--source-positions', '--sym-names', *natives.uniq.map { |n| "--native-method=#{n}" },
             File.join(dir, 'test.mrb'))
   File.write(File.join(dir, 'test.ir'), ir)
   world_c = File.join(dir, 'world.c')
