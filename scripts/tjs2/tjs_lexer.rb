@@ -35,12 +35,14 @@ module TjsLexer
 
   # Longest-first operator/punctuation table. The lexer tries lengths 3, 2 then
   # 1, so `===` wins over `==` + `=`. This is the classic ECMAScript/TJS2
-  # common operator set; newer spellings (`?.`, `??`, `**`, `=>`, `>>>=`) are
-  # not special-cased and simply lex as shorter operators / unknown chars,
-  # which the parser recovers from without crashing.
+  # common operator set including the nullish/optional-chaining/exponentiation
+  # spellings `??`, `?.` and `**`; a few newer spellings (`=>`, `>>>=`) are not
+  # special-cased and lex as shorter operators / unknown chars, which the
+  # parser recovers from without crashing.
   OPS = %w[
     === !==
-    == != <= >= && || ++ -- += -= *= /= %= &= |= ^= << >>
+    == != <= >= && || ?? ++ -- += -= *= /= %= &= |= ^= << >>
+    ** ?.
     + - * / % = < > ! & | ^ ~ ? : ( ) { } [ ] ; , .
   ].freeze
 

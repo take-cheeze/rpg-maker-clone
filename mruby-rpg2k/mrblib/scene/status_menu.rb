@@ -216,8 +216,7 @@ class RPG2k
       end
 
       def new_contents(win)
-        c = contents_bitmap(win.width - Window::BORDER * 2, win.height - Window::BORDER * 2)
-        c
+        win.redraw_contents(win.width - Window::BORDER * 2, win.height - Window::BORDER * 2)
       end
 
       # Redraw all five windows for the currently selected actor.

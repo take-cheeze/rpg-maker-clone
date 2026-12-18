@@ -227,7 +227,7 @@ module RPG2k3
       # yet (the flag is normally set by the *previous* action's step_action).
       def start_gauge_action(b)
         if @ui.cmd_win
-          @ui.cmd_win.dispose
+          @ui.cmd_win.dispose if @ui.cmd_win
           @ui.cmd_win = nil
         end
         @ui.battle.begin_gauge_turn(b)

@@ -1,7 +1,7 @@
 /* The newlib system layer for the nano app: heap, files and the log.
  *
  * - The heap is one hb_os_alloc block (the resident's aux block, so it is freed
- *   when the app is unloaded) handed out through _sbrk to newlib's malloc.
+ *   when the app is unloaded) handed out through _sbrk to the app's malloc (nano7_malloc.c).
  * - The SDK can only read or write a whole file, so a file is read into memory
  *   on open and a written file goes to disk on close.
  * - stdout/stderr go to a log written to LOG_PATH. */

@@ -1,0 +1,1 @@
+- A palette image no longer takes twice its pixel memory while it loads.

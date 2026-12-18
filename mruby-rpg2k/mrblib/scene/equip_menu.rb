@@ -457,12 +457,9 @@ class RPG2k
       # Remove entry and for an empty slot, both re-confirmed on genuine
       # frames in cycle #250.
       def build_desc_window
-        @desc_window.dispose if @desc_window
         inner_w = SCREEN_W - Window::BORDER * 2
-        @desc_window = Window.new(0, 0, SCREEN_W, DESC_H)
-        @desc_window.z = 400
-        @desc_window.windowskin = @skin
-        @desc_contents = contents_bitmap(inner_w, LINE_H)
+        @desc_window = window_at(@desc_window, 0, 0, SCREEN_W, DESC_H, 400, @skin)
+        @desc_contents = @desc_window.redraw_contents(inner_w, LINE_H)
         @desc_window.contents = @desc_contents
         refresh_desc
       end
@@ -482,13 +479,10 @@ class RPG2k
       # battle stats one row apart -- see LAYOUT for the window rect and the
       # STAT_* constants for the columns inside it.
       def build_stats_window
-        @stats_window.dispose if @stats_window
         inner_w = STATS_W - Window::BORDER * 2
         h = LINE_H * (1 + STAT_DEFS.size)
-        @stats_window = Window.new(0, PANEL_Y, STATS_W, PANEL_H)
-        @stats_window.z = 400
-        @stats_window.windowskin = @skin
-        c = contents_bitmap(inner_w, h)
+        @stats_window = window_at(@stats_window, 0, PANEL_Y, STATS_W, PANEL_H, 400, @skin)
+        c = @stats_window.redraw_contents(inner_w, h)
         a = actor
         draw_system_text c, 0, 0, inner_w, LINE_H, a.name.to_s, @skin, TEXT_COLOR
         draw_stat_row(c, a)
@@ -601,13 +595,10 @@ class RPG2k
       # leader wearing only a weapon showed 盾/鎧/守護石/装飾品 with blank
       # name columns, not the "-" placeholder this class used to draw.
       def build_slot_window
-        @slot_window.dispose if @slot_window
         inner_w = SLOT_W - Window::BORDER * 2
         h = @slots.size * LINE_H
-        @slot_window = Window.new(STATS_W, PANEL_Y, SLOT_W, PANEL_H)
-        @slot_window.z = 400
-        @slot_window.windowskin = @skin
-        c = contents_bitmap(inner_w, h)
+        @slot_window = window_at(@slot_window, STATS_W, PANEL_Y, SLOT_W, PANEL_H, 400, @skin)
+        c = @slot_window.redraw_contents(inner_w, h)
         eq = actor.equipment
         @slots.each_with_index do |label, i|
           y = i * LINE_H
@@ -718,14 +709,11 @@ class RPG2k
       # constants), measured with a fourteen-weapon bag in cycle #250 --
       # previously left open here.
       def build_cand_window
-        @cand_window.dispose if @cand_window
         rows = candidates
         inner_w = SCREEN_W - Window::BORDER * 2
         h = VISIBLE_ROWS * LINE_H
-        @cand_window = Window.new(0, CAND_Y, SCREEN_W, CAND_H)
-        @cand_window.z = 450
-        @cand_window.windowskin = @skin
-        c = contents_bitmap(inner_w, h)
+        @cand_window = window_at(@cand_window, 0, CAND_Y, SCREEN_W, CAND_H, 450, @skin)
+        c = @cand_window.redraw_contents(inner_w, h)
         col_w = cand_col_w
         first = @cand_top * COLUMN_MAX
         last = first + VISIBLE_ROWS * COLUMN_MAX - 1

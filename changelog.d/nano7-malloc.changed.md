@@ -1,0 +1,1 @@
+- iPod nano 7th generation app: the game needs about 450 KB less heap.

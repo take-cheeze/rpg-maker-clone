@@ -859,6 +859,15 @@ if(NOT EMSCRIPTEN AND NOT ANDROID)
                                 ${CMAKE_CURRENT_SOURCE_DIR}/3rd/stb)
   add_test(NAME indexed_decode COMMAND indexed_decode_test)
 
+  # STRETCH_FAST (mruby-rgss/src/stretch_blt.hxx): Bitmap#stretch_blt's pixel
+  # loop against the plain per-pixel one, over random inputs.
+  add_executable(
+    stretch_blt_test
+    ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rgss/test/stretch_blt_test.cxx)
+  target_include_directories(stretch_blt_test
+                             PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rgss/src)
+  add_test(NAME stretch_blt COMMAND stretch_blt_test)
+
   # GFX_DIFF (mruby-rgss/gfx_diff/gfx_diff.cxx): the own compositor
   # (mruby-rgss/src/gfx_own.cxx) plays seeded edit scripts against the gfx seam,
   # and every frame it draws must be the one LVGL 9.5 drew for the same script,

@@ -7194,7 +7194,7 @@ class RPG2k
 
       def close_inn_window
         return unless @inn_window
-        @inn_window[:window].dispose
+        @inn_window[:window].dispose if @inn_window[:window]
         @inn_window[:gold].dispose if @inn_window[:gold]
         @inn_window = nil
       end
@@ -7456,23 +7456,23 @@ class RPG2k
         inner_h = (rows > 1 ? rows : 1) * SHOP_LINE_H
         min_h = shop_list_min_inner_h
         inner_h = min_h if inner_h < min_h
-        shop.window.dispose if shop.window
         # Top-anchored right below the description bar (#draw_shop_desc), not
         # bottom-anchored above a 6px screen margin -- confirmed against
         # genuine RPG_RT.exe under wine (cycle #144): the shopkeeper's own
         # prompt (formerly this window's own merged first row, now
         # #draw_shop_prompt's separate bottom bar) never appeared inside this
         # window at all.
-        win = skinned_window(0, SHOP_DESC_H, win_w, inner_h + Window::BORDER * 2, 300)
-        c = contents_bitmap(inner_w, inner_h)
+        win = window_at(shop.window, 0, SHOP_DESC_H, win_w, inner_h + Window::BORDER * 2, 300, @windowskin)
+        c = win.redraw_contents(inner_w, inner_h)
         visible.each_with_index do |(label, _), i|
           c.draw_text 0, i * SHOP_LINE_H, inner_w, SHOP_LINE_H, label
         end
         win.contents = c
-        unless visible.empty?
-          cursor_row = index - scroll
-          win.cursor_rect = Rect.new(0, cursor_row * SHOP_LINE_H, inner_w, SHOP_LINE_H)
-        end
+        win.cursor_rect = if visible.empty?
+                            Rect.new(0, 0, 0, 0)
+                          else
+                            Rect.new(0, (index - scroll) * SHOP_LINE_H, inner_w, SHOP_LINE_H)
+                          end
         shop.window = win
         draw_shop_gold
         draw_shop_status(lines)
@@ -7532,7 +7532,7 @@ class RPG2k
           shop.desc = win
         end
         inner_w = SCREEN_W - Window::BORDER * 2
-        c = contents_bitmap(inner_w, SHOP_LINE_H)
+        c = win.redraw_contents(inner_w, SHOP_LINE_H)
         c.draw_text 0, 0, inner_w, SHOP_LINE_H, id ? shop.model.description(id) : ''
         win.contents = c
       end
@@ -7562,7 +7562,7 @@ class RPG2k
           shop.prompt = win
         end
         inner_w = MSG_WIN_W - Window::BORDER * 2
-        c = contents_bitmap(inner_w, SHOP_LINE_H)
+        c = win.redraw_contents(inner_w, SHOP_LINE_H)
         c.draw_text 0, 0, inner_w, SHOP_LINE_H, text
         win.contents = c
       end
@@ -7598,7 +7598,7 @@ class RPG2k
           shop.prompt = win
         end
         inner_w = MSG_WIN_W - Window::BORDER * 2
-        c = contents_bitmap(inner_w, text_lines.length * MSG_LINE_H)
+        c = win.redraw_contents(inner_w, text_lines.length * MSG_LINE_H)
         text_lines.each_with_index do |line, i|
           c.draw_text 0, i * MSG_LINE_H, inner_w, MSG_LINE_H, line
         end
@@ -7622,7 +7622,7 @@ class RPG2k
         shop.gold.visible = visible
         return unless visible
         gw = SHOP_STATUS_W
-        c = contents_bitmap(gw - Window::BORDER * 2, SHOP_LINE_H)
+        c = shop.gold.redraw_contents(gw - Window::BORDER * 2, SHOP_LINE_H)
         c.draw_text 0, 0, c.width, SHOP_LINE_H,
                     "#{@state.party.gold}#{shop_gold_term}"
         shop.gold.contents = c
@@ -7683,7 +7683,7 @@ class RPG2k
           shop.status = win
         end
         inner_w = SHOP_STATUS_W - Window::BORDER * 2
-        c = contents_bitmap(inner_w, SHOP_LINE_H * 2)
+        c = win.redraw_contents(inner_w, SHOP_LINE_H * 2)
         c.draw_text 0, 0, inner_w, SHOP_LINE_H, term(:possessed_items)
         c.draw_text 0, SHOP_LINE_H, inner_w, SHOP_LINE_H, term(:equipped_items)
         c.draw_text 0, 0, inner_w, SHOP_LINE_H, @state.party.item_count(id).to_s, 2
@@ -8939,22 +8939,15 @@ class RPG2k
           picture.dispose if picture
         end
         if @name_ui[:kana]
-          dispose_name_window(@name_ui[:face_win])
-          dispose_name_window(@name_ui[:name_win])
-          dispose_name_window(@name_ui[:grid_win])
+          @name_ui[:face_win].dispose if @name_ui[:face_win]
+          @name_ui[:name_win].dispose if @name_ui[:name_win]
+          @name_ui[:grid_win].dispose if @name_ui[:grid_win]
         else
-          dispose_name_window(@name_ui[:win])
+          @name_ui[:win].dispose if @name_ui[:win]
         end
         @name_ui = nil
       end
 
-      # Window#dispose leaves the contents bitmap to its owner.
-      def dispose_name_window(win)
-        return unless win
-        contents = win.contents
-        win.dispose
-        contents.dispose if contents
-      end
 
       # Display frames each animation frame is held; the fallback length (frames)
       # when the database has no data for the requested animation; and the flash
@@ -11038,7 +11031,7 @@ class RPG2k
             @closing_windows << gold
           end
         else
-          win.dispose
+          win.dispose if win
           gold.dispose if gold
         end
         @message = nil

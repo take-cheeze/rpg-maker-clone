@@ -1,0 +1,58 @@
+// TJS2 common-expression fixture (synthetic; dialect-neutral ECMAScript-like
+// subset). Exercises the expression completeness slice: ordered Dictionary
+// `%[k, v, ...]` literals with index/member read+write, ternary `?:`, nullish
+// coalescing `??`, optional chaining `?.` and exponentiation `**`. Used by
+// scripts/tjs2/testbed_check.rb. Not a real KiriKiri/KAG game script and has
+// no krkr builtins.
+
+// --- Dictionary: TJS2 ordered %[key, value, ...] literal --------------------
+// Keys are expressions (here string literals); a trailing comma is tolerated.
+var d = %["name", "kiri", "level", 5,];
+var getName = d["name"];
+var getLevel = d.level;
+d["level"] = 7;       // index write to an existing key (order unchanged)
+d["newKey"] = 9;      // index write adding a new key (appended)
+d.added = "yep";      // member write adding a new key (appended)
+var afterLevel = d.level;
+var afterNew = d["newKey"];
+var afterAdded = d.added;
+var orderReadout = [d["name"], d["level"], d["newKey"], d["added"]];
+var emptyDict = %[];
+
+// --- ternary ?: --------------------------------------------------------------
+var tYes = true ? "yes" : "no";
+var tNo = false ? "yes" : "no";
+var tCmp = 1 > 0 ? 10 : 20;
+function pickMax(a, b) { return a > b ? a : b; }
+var tMax = pickMax(3, 9);
+
+// --- nullish coalescing ?? (only null/undefined short-circuit) ---------------
+var nilV = null;
+var undefV = undefined;
+var nNull = nilV ?? "fb";
+var nUndef = undefV ?? "fb2";
+var nZero = 0 ?? "fb";
+var nEmpty = "" ?? "fb";
+var nFalse = false ?? "fb";
+// Contrast with ||, which treats 0/"" /false as falsy.
+var orZero = 0 || "orFb";
+var orNull = null || "orNull";
+
+// --- optional chaining ?. (null/undefined receiver short-circuits) -----------
+var maybe = null;
+var oMember = maybe?.foo;
+var oIndex = maybe?.[0];
+var nullFn = null;
+var oCall = nullFn?.();
+var present = { x: 5 };
+var oPresent = present?.x;
+function hi() { return "hi"; }
+var oRealCall = hi?.();
+var nums = [10, 20];
+var oArr = nums?.[1];
+
+// --- exponentiation ** -------------------------------------------------------
+var e1 = 2 ** 3;
+var e2 = 3 ** 2;
+var e3 = 2 ** 3 + 1;
+var e4 = 4 * 2 ** 2;

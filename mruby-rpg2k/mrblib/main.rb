@@ -85,6 +85,7 @@ class RPG2k
       @width = width
       @height = height
       @contents = nil
+      @owns_contents = true
       @windowskin = nil
       @cursor_rect = Rect.new(0, 0, 0, 0)
       @cursor_frame = 0
@@ -129,6 +130,9 @@ class RPG2k
 
     attr_reader :x, :y, :width, :height, :contents, :windowskin, :cursor_rect
     attr_reader :active, :visible, :pause
+
+    # False when the contents bitmap is shared with another owner, which then disposes it (Scene::SaveLoad's slot boxes).
+    attr_writer :owns_contents
 
     def x=(v)
       @x = v
@@ -304,8 +308,26 @@ class RPG2k
       draw_arrow_visibility
     end
 
+    # The contents bitmap goes with the window (see #owns_contents=): left to the GC, it can outlive many redraws on the
+    # Wio's heap. #contents= leaves a replaced bitmap alone, which may move to another window.
     def dispose
       dispose_layers unless @asleep
+      @contents.dispose if @contents && @owns_contents
+    end
+
+    # A cleared contents bitmap of w x h to draw into: the current one while the size holds, else a new one, which
+    # replaces it (the old is disposed).
+    def redraw_contents(w, h)
+      old = @contents
+      if old && old.width == w && old.height == h
+        old.clear
+        return old
+      end
+      bmp = Bitmap.new(w, h)
+      bmp._defer
+      self.contents = bmp
+      old.dispose if old && @owns_contents
+      bmp
     end
 
     private
@@ -342,8 +364,7 @@ class RPG2k
       @contents_sprite.dispose
       @arrow_sprite.dispose if @arrow_sprite
       @viewport.dispose
-      # The layers' own bitmaps, which hold the windowskin they draw from; the
-      # contents are the caller's.
+      # The layers' own bitmaps, which hold the windowskin they draw from; the contents stay for #wake.
       @skin_bmp.dispose
       @cursor_bmp.dispose if @cursor_bmp
       @arrow_bmp.dispose if @arrow_bmp
