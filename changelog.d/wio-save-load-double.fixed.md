@@ -1,0 +1,1 @@
+- Wio Terminal and iPod nano 7G: loading a save that leaves a default screen tint or picture value out no longer fails.

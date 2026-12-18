@@ -90,11 +90,12 @@ inline mrb_value ext_value(mrb_state* M, unsigned i) {
       v = mrb_str_new(M, lcf_rom_pool + e.a, e.b);
       break;
     case 2:
-#ifndef MRB_NO_FLOAT
+#if !defined(MRB_NO_FLOAT) && !defined(LCF_FIXED_DOUBLE)
       v = mrb_float_value(M, lcf_rom_doubles[e.a]);
 #else
       // Every Float in the schema is a :double default, which the no-Float
-      // codec holds in 1/1024 units (LCF.double_default).
+      // codec holds in 1/1024 units (LCF.double_default). LCF_FIXED_DOUBLE:
+      // that codec's Ruby on a runtime that has Float.
       v = mrb_fixnum_value(lcf_rom_doubles_fixed[e.a]);
 #endif
       break;
