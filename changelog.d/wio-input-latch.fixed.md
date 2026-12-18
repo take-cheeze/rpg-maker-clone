@@ -1,0 +1,1 @@
+- **Wio Terminal: short button taps are no longer lost.** The buttons were read once a frame (about 120 ms on a map); they are now sampled every millisecond with a 5 ms debounce.

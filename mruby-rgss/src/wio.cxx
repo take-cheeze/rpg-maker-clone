@@ -5,6 +5,7 @@
 #if defined(WIO_TERMINAL) && !defined(RGSS_WIO_EXTERNAL_HAL)
 
 #include "wio.hxx"
+#include "wio_input_latch.hxx"
 
 #include <Arduino.h>
 #include <TFT_eSPI.h>  // from Seeed_Arduino_LCD (a TFT_eSPI fork)
@@ -138,7 +139,29 @@ const PinMap kPins[] = {
     {WIO_KEY_B, WIO_INPUT_B},      {WIO_KEY_C, WIO_INPUT_A},
 };
 
+WioInputLatch g_latch;
+// The pins are sampled once wio_input_init has set them up.
+volatile bool g_sampling = false;
+
+uint32_t read_pins() {
+  uint32_t mask = 0;
+  for (const PinMap& p : kPins) {
+    if (digitalRead(p.pin) == LOW)  // active low
+      mask |= (1u << p.key);
+  }
+  return mask;
+}
+
 }  // namespace
+
+// Called by the core's SysTick_Handler every millisecond; 0 lets it go on to
+// count millis(). The name matches no QSPI pattern (qspi_xip_placement.txt), so
+// the interrupt stays in internal flash.
+extern "C" __attribute__((used)) int sysTickHook(void) {
+  if (g_sampling)
+    g_latch.sample(read_pins());
+  return 0;
+}
 
 bool wio_display_begin(int32_t hor_res, int32_t ver_res) {
   g_tft.begin();
@@ -180,6 +203,7 @@ void wio_lcd_read(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t* out) {
 void wio_input_init(void) {
   for (const PinMap& p : kPins)
     pinMode(p.pin, INPUT_PULLUP);
+  g_sampling = true;
 }
 
 void wio_input_set_extra(uint64_t (*keys)(void)) {
@@ -187,12 +211,17 @@ void wio_input_set_extra(uint64_t (*keys)(void)) {
 }
 
 uint64_t wio_input_scan(void) {
-  uint64_t mask = g_extra_keys ? g_extra_keys() : 0;
-  for (const PinMap& p : kPins) {
-    if (digitalRead(p.pin) == LOW)  // active low
-      mask |= (1ull << p.key);
-  }
-  return mask;
+  return read_pins() | (g_extra_keys ? g_extra_keys() : 0);
+}
+
+void wio_input_take(uint64_t* held, uint64_t* pressed) {
+  uint32_t h = 0, p = 0;
+  const uint32_t primask = __get_PRIMASK();
+  __disable_irq();
+  g_latch.take(&h, &p);
+  __set_PRIMASK(primask);
+  *held = h | (g_extra_keys ? g_extra_keys() : 0);
+  *pressed = p;
 }
 
 #ifdef MRB_USE_CUSTOM_RO_DATA_P
