@@ -62,13 +62,13 @@ const Cmd kSt7789[] = {
     {0x29, 0, {}, 20},     // DISPON
 };
 
-// ILI9341, 240x320 glass: MY|MV|BGR is the landscape the TERM512 case holds it
-// in (AREA512's rotation 1 with offset_rotation 2).
+// ILI9341, 240x320 glass: MV|BGR is the landscape the TERM512 case holds it in,
+// unmirrored.
 const Cmd kIli9341[] = {
     {0x01, 0, {}, 150},    // SWRESET
     {0x11, 0, {}, 120},    // SLPOUT
     {0x3A, 1, {0x55}, 0},  // COLMOD: RGB565
-    {0x36, 1, {0xA8}, 0},  // MADCTL: MY | MV | BGR
+    {0x36, 1, {0x28}, 0},  // MADCTL: MV | BGR
     {0x13, 0, {}, 10},     // NORON
     {0x29, 0, {}, 20},     // DISPON
 };
