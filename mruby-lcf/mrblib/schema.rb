@@ -999,9 +999,9 @@ module LCF
         name: :initial,
         type: :Array1D,
         elements: {
-          1 => { name: :initial_map_id, type: :int },
-          2 => { name: :initial_x, type: :int },
-          3 => { name: :initial_y, type: :int },
+          1 => { name: :initial_map_id, type: :int, default: 0 },
+          2 => { name: :initial_x, type: :int, default: 0 },
+          3 => { name: :initial_y, type: :int, default: 0 },
 
           11 => { name: :boat_map_id, type: :int },
           12 => { name: :boat_x, type: :int },
