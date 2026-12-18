@@ -1,0 +1,1 @@
+- Wio Terminal: heap objects carry a 4-byte header instead of 8, leaving more free RAM on every map and menu.
