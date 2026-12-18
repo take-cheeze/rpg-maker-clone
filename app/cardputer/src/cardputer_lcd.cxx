@@ -62,13 +62,13 @@ const Cmd kSt7789[] = {
     {0x29, 0, {}, 20},     // DISPON
 };
 
-// ILI9341, 240x320 glass: MX|MV|BGR is TFT_eSPI's rotation 1, the landscape the
-// TERM512 case holds it in.
+// ILI9341, 240x320 glass: MV|BGR is the landscape the TERM512 case holds it in,
+// unmirrored.
 const Cmd kIli9341[] = {
     {0x01, 0, {}, 150},    // SWRESET
     {0x11, 0, {}, 120},    // SLPOUT
     {0x3A, 1, {0x55}, 0},  // COLMOD: RGB565
-    {0x36, 1, {0x68}, 0},  // MADCTL: MX | MV | BGR
+    {0x36, 1, {0x28}, 0},  // MADCTL: MV | BGR
     {0x13, 0, {}, 10},     // NORON
     {0x29, 0, {}, 20},     // DISPON
 };
@@ -109,6 +109,10 @@ bool cardputer_lcd_begin() {
   gpio_config(&io);
 
   if (ext) {
+    // The card shares the bus and is not selected until it mounts: a floating
+    // CS would let it take the panel's bytes.
+    gpio_set_direction(static_cast<gpio_num_t>(kSdCs), GPIO_MODE_OUTPUT);
+    gpio_set_level(static_cast<gpio_num_t>(kSdCs), 1);
     if (!cardputer_spi2_begin())
       return false;
   } else {
@@ -125,7 +129,8 @@ bool cardputer_lcd_begin() {
   }
   spi_device_interface_config_t dev;
   memset(&dev, 0, sizeof(dev));
-  dev.clock_speed_hz = 40 * 1000 * 1000;
+  // AREA512 writes the ILI9341 at 20 MHz over the expansion header.
+  dev.clock_speed_hz = (ext ? 20 : 40) * 1000 * 1000;
   dev.mode = 0;
   dev.spics_io_num = cs;
   dev.queue_size = 1;

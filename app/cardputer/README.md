@@ -6,9 +6,8 @@ keyboard, microSD), the board [AREA512](https://github.com/engneer-hamachan/area
 Terminal's engine library (`MRUBY_TARGET=wio`, `RGSS_WIO_EXTERNAL_HAL=1`) built by mrbbc for Xtensa, with this
 directory's display, keyboard and card under it, as `app/sl6806` does for its player.
 
-**It builds and links; it has never run.** Neither the board nor an emulator has booted it: the display offsets and
-init, the keyboard map, the card mount and the `/rom` forwarding are written from AREA512's sources and the datasheets.
-No audio (`tone()` is a stub: the speaker is an ES8311 on I2S).
+**No game has run on it yet.** With a TERM512 case the board boots and draws its status screen; the built-in panel,
+the card, the keys and the game itself are untried. No audio (`tone()` is a stub: the speaker is an ES8311 on I2S).
 
 ## Building and flashing
 
@@ -17,7 +16,7 @@ nix develop .#mrbbc -c scripts/cardputer/build.bash build-cardputer     # libmru
 # build-cardputer/pio/cardputer/{bootloader,partitions,firmware}.bin
 ```
 
-`pio run -e cardputer_term512` (from `app/cardputer`, after the library step) is the same firmware for TERM512's screen.
+`CARDPUTER_ENV=cardputer_term512` builds the same firmware for TERM512's screen, into `pio/cardputer_term512`.
 
 The partition table is AREA512's, so the firmware goes over its 6 MB factory slot; **this removes AREA512 until it is
 flashed again** (its release `firmware/Area512Adv.bin` is a merged image at 0x0):
