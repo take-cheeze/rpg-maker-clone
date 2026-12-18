@@ -397,10 +397,13 @@ void pixel_alloc(size_t n, F&& alloc) {
       pixel_gc(M);
       if (!pixel_fits(n)) {
         std::fprintf(stderr,
-                     "[RGSS] no memory for %zu bytes of bitmap pixels after a "
+                     "[RGSS] no memory for %u bytes of bitmap pixels after a "
                      "full GC\n",
-                     n);
-        mrb_exc_raise(M, mrb_obj_value(M->nomem_err));
+                     static_cast<unsigned>(n));
+        // M->nomem_err is mruby's preallocated instance but a class in the
+        // mrbbc compat layer, so raise by name.
+        mrb_raise(M, mrb_exc_get_id(M, MRB_ERROR_SYM(NoMemoryError)),
+                  "failed to allocate memory for bitmap pixels");
       }
     }
   }
