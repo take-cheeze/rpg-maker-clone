@@ -24,6 +24,9 @@ arm-none-eabi-g++ -std=gnu++17 -O2 -c \
 rm -f "$build_dir/unialgo/libuni-algo.a"
 arm-none-eabi-ar rcs "$build_dir/unialgo/libuni-algo.a" "$build_dir/unialgo/data.o"
 
+# The Wio's passes without "debug": the app has a log file to keep error messages in.
+export WIO_WORLD_STRIP="${WIO_WORLD_STRIP:-nofloat,inline,profiler}"
+
 # SHINONOME_GOTHIC_SD_FILE unset in the generator keeps the kanji face in the image.
 MRBBC_TARGET=nano7 \
   MRBBC_BOARD_DEFS="-DWIO_TERMINAL -DRGSS_WIO_EXTERNAL_HAL -DNANO7_BUILD" \

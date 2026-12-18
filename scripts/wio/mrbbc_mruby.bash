@@ -224,6 +224,9 @@ EOF
 # 7. Compile runtime, world, and gem C/C++ objects.
 INC=(-I"$compat" -I"$presym" -I"$root/include" -I"$unialgo_dir/include" -I"$stb_dir" -I"$work/gen_lcf" -I"$work/gen_rgss" -I"$root/mruby-lcf/src" -I"$root/mruby-rgss/src" -I"$root/mruby-rpg2k/src" -I"$root/app/wio")
 INC+=(-DLCF_ROM_SCHEMA)
+# The world's :double codec and the ROM schema's defaults must agree (schema_rom.hxx).
+nofloat="$(ruby -e 'require ARGV[0]; print WioWorldStrip.passes.include?("nofloat")' "$root/scripts/wio/world_strip")"
+[ "$nofloat" = true ] && INC+=(-DLCF_FIXED_DOUBLE)
 [ -n "$SHINONOME_GOTHIC_SD_FILE" ] && [ -n "$GOTHIC_SD_PATH" ] && INC+=("-DRGSS_SHINONOME_GOTHIC_SD_PATH=\"$GOTHIC_SD_PATH\"")
 if [ -n "$arduino_inc" ]; then
   IFS=':' read -ra extra <<< "$arduino_inc"
