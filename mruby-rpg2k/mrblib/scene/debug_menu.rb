@@ -106,9 +106,9 @@ class RPG2k
       def dispose
         close_editor
         @background.dispose if @background
-        drop_window(@window)
-        drop_window(@left_window)
-        drop_window(@right_window)
+        @window.dispose if @window
+        @left_window.dispose if @left_window
+        @right_window.dispose if @right_window
       end
 
       def update
@@ -579,7 +579,7 @@ class RPG2k
 
       def close_editor
         return unless @editor
-        drop_window(@editor_window)
+        @editor_window.dispose if @editor_window
         @editor_window = nil
         @editor_contents = nil
         @editor = nil

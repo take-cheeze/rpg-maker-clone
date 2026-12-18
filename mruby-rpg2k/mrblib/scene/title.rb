@@ -233,11 +233,9 @@ class RPG2k
         return if @view_released
         @view_released = true
         picture = @title.bitmap
-        contents = @window.contents
         @title.dispose
         @window.dispose
         picture.dispose if picture
-        contents.dispose if contents
         @skin.dispose if @skin
       end
 

@@ -127,10 +127,10 @@ class RPG2k
       end
 
       def dispose
-        drop_window(@desc_window)
-        drop_window(@item_window)
-        drop_window(@target_window)
-        drop_window(@teleport_window)
+        @desc_window.dispose if @desc_window
+        @item_window.dispose if @item_window
+        @target_window.dispose if @target_window
+        @teleport_window.dispose if @teleport_window
         @up_arrow.dispose if @up_arrow
         @down_arrow.dispose if @down_arrow
       end
@@ -607,9 +607,9 @@ class RPG2k
       # `:items` banner and grid exactly, which #leave_teleport_target's own
       # rebuild (mirroring #enter_teleport_target) now matches.
       def enter_teleport_target
-        drop_window(@desc_window)
+        @desc_window.dispose if @desc_window
         @desc_window = @desc_contents = nil
-        drop_window(@item_window)
+        @item_window.dispose if @item_window
         @item_window = nil
         build_teleport_window
       end
@@ -617,7 +617,7 @@ class RPG2k
       def leave_teleport_target
         @pending_item = nil
         @mode = :items
-        drop_window(@teleport_window)
+        @teleport_window.dispose if @teleport_window
         @teleport_window = nil
         build_desc_window
         build_item_window
@@ -651,7 +651,7 @@ class RPG2k
         h = grid_rows * LINE_H
         @teleport_window = window_at(@teleport_window, 0, SCREEN_H - h - Window::BORDER * 2,
                                      SCREEN_W, h + Window::BORDER * 2, 450, @skin)
-        c = redraw_contents(@teleport_window, inner_w, h)
+        c = @teleport_window.redraw_contents(inner_w, h)
         if rows.empty?
           c.draw_text 0, 0, inner_w, LINE_H, "No destinations"
         else
@@ -759,7 +759,7 @@ class RPG2k
         @pending_item = nil
         @target_lock = nil
         @mode = :items
-        drop_window(@target_window)
+        @target_window.dispose if @target_window
         @target_window = nil
         invalidate_items
         @item_index = items.size - 1 if @item_index >= items.size
@@ -802,7 +802,7 @@ class RPG2k
         w = left_panel_w
         inner_w = w - Window::BORDER * 2
         @desc_window = window_at(@desc_window, 0, 0, w, DESC_H, 400, @skin)
-        @desc_contents = redraw_contents(@desc_window, inner_w, LINE_H)
+        @desc_contents = @desc_window.redraw_contents(inner_w, LINE_H)
         @desc_window.contents = @desc_contents
         refresh_desc
       end
@@ -856,7 +856,7 @@ class RPG2k
         inner_w = SCREEN_W - Window::BORDER * 2
         h = VISIBLE_ROWS * LINE_H
         @item_window = window_at(@item_window, 0, DESC_H, SCREEN_W, LIST_H, 400, @skin)
-        c = redraw_contents(@item_window, inner_w, h)
+        c = @item_window.redraw_contents(inner_w, h)
         col_w = item_col_w
         first = @item_top * COLUMN_MAX
         last = first + VISIBLE_ROWS * COLUMN_MAX - 1
@@ -940,7 +940,7 @@ class RPG2k
         w = left_panel_w
         inner_w = w - Window::BORDER * 2
         @item_window = window_at(@item_window, 0, DESC_H, w, DESC_H, 400, @skin)
-        c = redraw_contents(@item_window, inner_w, LINE_H)
+        c = @item_window.redraw_contents(inner_w, LINE_H)
         c.draw_text 0, 0, inner_w, LINE_H, term(:possessed_items)
         count = @pending_item ? @state.party.item_count(@pending_item) : 0
         c.draw_text 0, 0, inner_w, LINE_H, count.to_s, 2
@@ -1071,7 +1071,7 @@ class RPG2k
         party = @state.party.actors
         inner_w = TARGET_W - Window::BORDER * 2
         @target_window = window_at(@target_window, SCREEN_W - TARGET_W, 0, TARGET_W, SCREEN_H, 450, @skin)
-        c = redraw_contents(@target_window, inner_w, SCREEN_H - Window::BORDER * 2)
+        c = @target_window.redraw_contents(inner_w, SCREEN_H - Window::BORDER * 2)
         party.each_with_index do |a, i|
           y = i * TARGET_ROW_PITCH
           draw_target_face c, a, y

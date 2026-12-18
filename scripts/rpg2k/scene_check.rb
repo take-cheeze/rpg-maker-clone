@@ -29807,6 +29807,31 @@ def assert_contents_disposed(snapshot, what)
   snapshot.each_with_index { |(_w, c), i| ok c.disposed?, "#{what}: contents #{i} disposed" }
 end
 
+check 'RPG2k::Window disposes its contents with itself, a replaced size\'s too, and leaves shared ones' do
+  win = RPG2k::Window.new(0, 0, 64, 64)
+  first = win.redraw_contents(48, 14)
+  ok win.contents.equal?(first), 'redraw_contents assigns the bitmap'
+  ok win.redraw_contents(48, 14).equal?(first), 'the same size is redrawn in place'
+  second = win.redraw_contents(48, 28)
+  ok first.disposed?, 'the replaced bitmap is disposed'
+  win.dispose
+  ok second.disposed?, 'disposed with the window'
+
+  win = RPG2k::Window.new(0, 0, 64, 64)
+  asleep = win.redraw_contents(48, 14)
+  win.hibernate
+  ok !asleep.disposed?, 'hibernating keeps the contents for #wake'
+  win.dispose
+  ok asleep.disposed?, 'disposed with a hibernated window'
+
+  win = RPG2k::Window.new(0, 0, 64, 64)
+  win.owns_contents = false
+  shared = RGSS::Bitmap.new(48, 14)
+  win.contents = shared
+  win.dispose
+  ok !shared.disposed?, 'a shared bitmap is left to its owner'
+end
+
 check 'Open Shop scene: cursor and quantity moves redraw the windows in place, and leaving disposes their contents' do
   scene, _st = shop_quantity_scene(5000)
   shop = scene.instance_variable_get(:@shop)

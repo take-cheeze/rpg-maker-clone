@@ -122,7 +122,7 @@ class RPG2k
       end
 
       def dispose
-        windows.each { |w| drop_window(w) }
+        windows.each { |w| w.dispose }
       end
 
       def update
@@ -216,7 +216,7 @@ class RPG2k
       end
 
       def new_contents(win)
-        redraw_contents(win, win.width - Window::BORDER * 2, win.height - Window::BORDER * 2)
+        win.redraw_contents(win.width - Window::BORDER * 2, win.height - Window::BORDER * 2)
       end
 
       # Redraw all five windows for the currently selected actor.

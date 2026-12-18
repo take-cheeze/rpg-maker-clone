@@ -238,7 +238,7 @@ class RPG2k
 
       def dispose
         @background.dispose if @background
-        drop_window(@header_window)
+        @header_window.dispose if @header_window
         @slot_windows.each(&:dispose)
         @boxes.each(&:dispose)
         @up_arrow.dispose if @up_arrow
@@ -490,6 +490,7 @@ class RPG2k
           w = Window.new(0, SLOT_TOP + i * SLOT_BOX_H, SCREEN_W, SLOT_BOX_H)
           w.z = 400
           w.windowskin = @skin
+          w.owns_contents = false # the boxes move between windows and are disposed by this scene
           @slot_windows << w
         end
         refresh_slot_windows

@@ -171,10 +171,10 @@ class RPG2k
       end
 
       def dispose
-        drop_window(@desc_window)
-        drop_window(@stats_window)
-        drop_window(@slot_window)
-        drop_window(@cand_window)
+        @desc_window.dispose if @desc_window
+        @stats_window.dispose if @stats_window
+        @slot_window.dispose if @slot_window
+        @cand_window.dispose if @cand_window
         @up_arrow.dispose if @up_arrow
         @down_arrow.dispose if @down_arrow
       end
@@ -459,7 +459,7 @@ class RPG2k
       def build_desc_window
         inner_w = SCREEN_W - Window::BORDER * 2
         @desc_window = window_at(@desc_window, 0, 0, SCREEN_W, DESC_H, 400, @skin)
-        @desc_contents = redraw_contents(@desc_window, inner_w, LINE_H)
+        @desc_contents = @desc_window.redraw_contents(inner_w, LINE_H)
         @desc_window.contents = @desc_contents
         refresh_desc
       end
@@ -482,7 +482,7 @@ class RPG2k
         inner_w = STATS_W - Window::BORDER * 2
         h = LINE_H * (1 + STAT_DEFS.size)
         @stats_window = window_at(@stats_window, 0, PANEL_Y, STATS_W, PANEL_H, 400, @skin)
-        c = redraw_contents(@stats_window, inner_w, h)
+        c = @stats_window.redraw_contents(inner_w, h)
         a = actor
         draw_system_text c, 0, 0, inner_w, LINE_H, a.name.to_s, @skin, TEXT_COLOR
         draw_stat_row(c, a)
@@ -598,7 +598,7 @@ class RPG2k
         inner_w = SLOT_W - Window::BORDER * 2
         h = @slots.size * LINE_H
         @slot_window = window_at(@slot_window, STATS_W, PANEL_Y, SLOT_W, PANEL_H, 400, @skin)
-        c = redraw_contents(@slot_window, inner_w, h)
+        c = @slot_window.redraw_contents(inner_w, h)
         eq = actor.equipment
         @slots.each_with_index do |label, i|
           y = i * LINE_H
@@ -713,7 +713,7 @@ class RPG2k
         inner_w = SCREEN_W - Window::BORDER * 2
         h = VISIBLE_ROWS * LINE_H
         @cand_window = window_at(@cand_window, 0, CAND_Y, SCREEN_W, CAND_H, 450, @skin)
-        c = redraw_contents(@cand_window, inner_w, h)
+        c = @cand_window.redraw_contents(inner_w, h)
         col_w = cand_col_w
         first = @cand_top * COLUMN_MAX
         last = first + VISIBLE_ROWS * COLUMN_MAX - 1

@@ -971,7 +971,7 @@ class RPG2k
       def dispose
         @disposed = true
         close_message(animate: false)
-        (@closing_windows || []).each { |w| drop_window(w) }
+        (@closing_windows || []).each(&:dispose)
         @closing_windows = nil
         close_inn_window
         close_shop
@@ -7194,8 +7194,8 @@ class RPG2k
 
       def close_inn_window
         return unless @inn_window
-        drop_window(@inn_window[:window])
-        drop_window(@inn_window[:gold])
+        @inn_window[:window].dispose if @inn_window[:window]
+        @inn_window[:gold].dispose if @inn_window[:gold]
         @inn_window = nil
       end
 
@@ -7463,7 +7463,7 @@ class RPG2k
         # #draw_shop_prompt's separate bottom bar) never appeared inside this
         # window at all.
         win = window_at(shop.window, 0, SHOP_DESC_H, win_w, inner_h + Window::BORDER * 2, 300, @windowskin)
-        c = redraw_contents(win, inner_w, inner_h)
+        c = win.redraw_contents(inner_w, inner_h)
         visible.each_with_index do |(label, _), i|
           c.draw_text 0, i * SHOP_LINE_H, inner_w, SHOP_LINE_H, label
         end
@@ -7532,7 +7532,7 @@ class RPG2k
           shop.desc = win
         end
         inner_w = SCREEN_W - Window::BORDER * 2
-        c = redraw_contents(win, inner_w, SHOP_LINE_H)
+        c = win.redraw_contents(inner_w, SHOP_LINE_H)
         c.draw_text 0, 0, inner_w, SHOP_LINE_H, id ? shop.model.description(id) : ''
         win.contents = c
       end
@@ -7552,7 +7552,7 @@ class RPG2k
         return draw_shop_command_prompt if shop.screen == :command
         text = shop_header
         if text.nil?
-          drop_window(shop.prompt)
+          shop.prompt.dispose if shop.prompt
           shop.prompt = nil
           return
         end
@@ -7562,7 +7562,7 @@ class RPG2k
           shop.prompt = win
         end
         inner_w = MSG_WIN_W - Window::BORDER * 2
-        c = redraw_contents(win, inner_w, SHOP_LINE_H)
+        c = win.redraw_contents(inner_w, SHOP_LINE_H)
         c.draw_text 0, 0, inner_w, SHOP_LINE_H, text
         win.contents = c
       end
@@ -7598,7 +7598,7 @@ class RPG2k
           shop.prompt = win
         end
         inner_w = MSG_WIN_W - Window::BORDER * 2
-        c = redraw_contents(win, inner_w, text_lines.length * MSG_LINE_H)
+        c = win.redraw_contents(inner_w, text_lines.length * MSG_LINE_H)
         text_lines.each_with_index do |line, i|
           c.draw_text 0, i * MSG_LINE_H, inner_w, MSG_LINE_H, line
         end
@@ -7622,7 +7622,7 @@ class RPG2k
         shop.gold.visible = visible
         return unless visible
         gw = SHOP_STATUS_W
-        c = redraw_contents(shop.gold, gw - Window::BORDER * 2, SHOP_LINE_H)
+        c = shop.gold.redraw_contents(gw - Window::BORDER * 2, SHOP_LINE_H)
         c.draw_text 0, 0, c.width, SHOP_LINE_H,
                     "#{@state.party.gold}#{shop_gold_term}"
         shop.gold.contents = c
@@ -7665,7 +7665,7 @@ class RPG2k
         shop = @shop
         id = shop_status_item_id(lines)
         if id.nil?
-          drop_window(shop.status)
+          shop.status.dispose if shop.status
           shop.status = nil
           return
         end
@@ -7683,7 +7683,7 @@ class RPG2k
           shop.status = win
         end
         inner_w = SHOP_STATUS_W - Window::BORDER * 2
-        c = redraw_contents(win, inner_w, SHOP_LINE_H * 2)
+        c = win.redraw_contents(inner_w, SHOP_LINE_H * 2)
         c.draw_text 0, 0, inner_w, SHOP_LINE_H, term(:possessed_items)
         c.draw_text 0, SHOP_LINE_H, inner_w, SHOP_LINE_H, term(:equipped_items)
         c.draw_text 0, 0, inner_w, SHOP_LINE_H, @state.party.item_count(id).to_s, 2
@@ -7802,7 +7802,7 @@ class RPG2k
         id = shop_status_item_id(lines)
         visible = id && shop.model.equip?(id)
         unless visible
-          drop_window(shop.party)
+          shop.party.dispose if shop.party
           shop.party = nil
           return
         end
@@ -8041,12 +8041,12 @@ class RPG2k
       def close_shop
         shop = @shop
         return unless shop
-        drop_window(shop.window)
-        drop_window(shop.gold)
-        drop_window(shop.status)
-        drop_window(shop.party)
-        drop_window(shop.desc)
-        drop_window(shop.prompt)
+        shop.window.dispose if shop.window
+        shop.gold.dispose if shop.gold
+        shop.status.dispose if shop.status
+        shop.party.dispose if shop.party
+        shop.desc.dispose if shop.desc
+        shop.prompt.dispose if shop.prompt
         @shop = nil
       end
 
@@ -8939,11 +8939,11 @@ class RPG2k
           picture.dispose if picture
         end
         if @name_ui[:kana]
-          drop_window(@name_ui[:face_win])
-          drop_window(@name_ui[:name_win])
-          drop_window(@name_ui[:grid_win])
+          @name_ui[:face_win].dispose if @name_ui[:face_win]
+          @name_ui[:name_win].dispose if @name_ui[:name_win]
+          @name_ui[:grid_win].dispose if @name_ui[:grid_win]
         else
-          drop_window(@name_ui[:win])
+          @name_ui[:win].dispose if @name_ui[:win]
         end
         @name_ui = nil
       end
@@ -11031,8 +11031,8 @@ class RPG2k
             @closing_windows << gold
           end
         else
-          drop_window(win)
-          drop_window(gold)
+          win.dispose if win
+          gold.dispose if gold
         end
         @message = nil
       end
@@ -11047,7 +11047,7 @@ class RPG2k
         @closing_windows.reject! do |w|
           w.update
           unless w.closing?
-            drop_window(w)
+            w.dispose
             true
           end
         end
@@ -11165,7 +11165,7 @@ class RPG2k
 
       def close_number_input
         return unless @number_input
-        drop_window(@number_input[:window])
+        @number_input[:window].dispose if @number_input[:window]
         @number_input = nil
       end
 
