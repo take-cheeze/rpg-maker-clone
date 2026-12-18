@@ -262,9 +262,6 @@ REWRITES = {
       { first: '      def try_open_menu',
         last: '      end', # def try_open_menu's own `end`
         expect_lines: 6, digest: 'f49bd247e5bbee45' },
-      { first: '      def close_name_input',
-        last: '      end', # def close_name_input's own `end`
-        expect_lines: 12, digest: 'a3b5e75b8efaa27e' },
       { first: '      def drive_wait_key_enter',
         last: '      end', # def drive_wait_key_enter's own `end`
         expect_lines: 4, digest: '9a6440c50b582e17' },
@@ -494,16 +491,6 @@ REWRITES = {
 ',
         new: '            (unless (event_busy?) || !(@state.menu_access) || !(Input.trigger?(Input::B)); parent.push Scene::Menu.new(parent, @state); end)
 ' }, # try_open_menu
-      { old: '        close_name_input
-',
-        new: '        (unless !(@name_ui); @name_ui[:background].dispose if @name_ui[:background]; if @name_ui[:kana]
-          @name_ui[:face_win].dispose if @name_ui[:face_win]
-          @name_ui[:name_win].dispose if @name_ui[:name_win]
-          @name_ui[:grid_win].dispose if @name_ui[:grid_win]
-        else
-          @name_ui[:win].dispose if @name_ui[:win]
-        end; @name_ui = nil; end)
-' }, # close_name_input
       { old: '            drive_wait_key_enter
 ',
         new: '            (unless (message_window_open?); @interpreter.resume if Input.trigger?(Input::C); end)

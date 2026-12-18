@@ -82,7 +82,7 @@ module RGSS
     # The real Bitmap.try_load is #initialize's search without its LoadError; every load here succeeds.
     def self.try_load(f, s = nil); new(f, s); end
     def self.failure_reason(_f); 'not loaded'; end
-    def clear; end
+    def clear; @draw_calls = @blend_calls = nil; end
     def _defer(_on = true); self; end
     def _pack; self; end
     def fill_rect(*a); (@fill_calls ||= []) << a; end
@@ -162,7 +162,8 @@ module RGSS
     # a nonempty log here is only ever this decode's own hue.
     def hue_change(h); (@hue_calls ||= []) << h; end
     attr_reader :hue_calls
-    def dispose; end
+    def dispose; @disposed = true; end
+    def disposed?; !!@disposed; end
   end
 
   # RGSS::Table, int16 cells as the native one keeps them. Counts its writes,
@@ -9420,6 +9421,44 @@ check 'Enter Hero Name: hiragana/katakana grid opens on the requested page, seed
   field_text = window_texts(ui[:name_win])
   eq %w[H e r o _ _], field_text,
      'the name-so-far field shows the seeded characters, underscored past them'
+end
+
+# Rebuilding the windows per cursor move ran the Wio out of memory: a disposed window leaves its contents to the GC.
+check 'Enter Hero Name: the widget keeps its windows and contents while the cursor moves and names are typed, ' \
+      'and disposes the contents on close' do
+  ic = Game::Interpreter::Cmd
+  [0, 2].each do |charset|
+    auto = page(trigger: 3)
+    auto.event_commands = [ECmd.new(ic::NAME_INPUT, [1, charset, 0], indent: 0)]
+    scene = new_scene({ 1 => event(2, 2, auto) })
+    st = scene.instance_variable_get(:@state)
+    st.instance_variable_set(:@party, NameStubParty.new)
+    6.times do
+      scene.update
+      break if scene.instance_variable_get(:@name_ui)
+    end
+    ui = scene.instance_variable_get(:@name_ui)
+    ok ui, "the widget opened (charset #{charset})"
+    keys = charset == 2 ? [:win] : [:face_win, :name_win, :grid_win]
+    wins = keys.map { |k| ui[k] }
+    contents = wins.map(&:contents)
+    background = ui[:background].bitmap
+
+    moves = [RGSS::Input::RIGHT, RGSS::Input::DOWN, RGSS::Input::LEFT, RGSS::Input::UP]
+    (moves * 3 + [RGSS::Input::C, RGSS::Input::C, RGSS::Input::B]).each do |key|
+      RGSS::Input.triggered = [key]
+      scene.update
+      RGSS::Input.triggered = []
+    end
+    keys.each_with_index do |k, i|
+      ok ui[k].equal?(wins[i]), "#{k} is not rebuilt"
+      ok ui[k].contents.equal?(contents[i]), "#{k} keeps its contents bitmap"
+    end
+
+    scene.send(:close_name_input)
+    contents.each { |c| ok c.disposed?, 'contents disposed with the widget' }
+    ok background.disposed?, 'backdrop bitmap disposed with the widget'
+  end
 end
 
 # Genuine RPG_RT.exe has no legitimate charset past 0 (hiragana) and 1

@@ -8546,21 +8546,21 @@ class RPG2k
         rows = (name_cells.length + NAME_COLS - 1) / NAME_COLS
         if Input.trigger?(Input::RIGHT) || Input.repeat?(Input::RIGHT)
           ui[:sel] = row * NAME_COLS + (col + 1) % name_row_len(row)
-          draw_name_input
+          place_name_cursor
           play_system_se(SFX_CURSOR)
         elsif Input.trigger?(Input::LEFT) || Input.repeat?(Input::LEFT)
           ui[:sel] = row * NAME_COLS + (col - 1) % name_row_len(row)
-          draw_name_input
+          place_name_cursor
           play_system_se(SFX_CURSOR)
         elsif Input.trigger?(Input::DOWN) || Input.repeat?(Input::DOWN)
           new_row = (row + 1) % rows
           ui[:sel] = new_row * NAME_COLS + col % name_row_len(new_row)
-          draw_name_input
+          place_name_cursor
           play_system_se(SFX_CURSOR)
         elsif Input.trigger?(Input::UP) || Input.repeat?(Input::UP)
           new_row = (row - 1) % rows
           ui[:sel] = new_row * NAME_COLS + col % name_row_len(new_row)
-          draw_name_input
+          place_name_cursor
           play_system_se(SFX_CURSOR)
         elsif Input.trigger?(Input::C)
           play_system_se(SFX_DECISION)
@@ -8621,7 +8621,7 @@ class RPG2k
       # in the game's own mruby (see Scene::Base#utf8_chars).
       def backspace_name_input
         @name_ui[:name] = utf8_chars(@name_ui[:name])[0...-1].join
-        @name_ui[:kana] ? draw_kana_name_input : draw_name_input
+        @name_ui[:kana] ? draw_kana_name_field(@name_ui) : draw_name_input
       end
 
       # A blank confirm does not close the widget: it resets the field back
@@ -8651,7 +8651,7 @@ class RPG2k
         if ui[:name].empty?
           actor = roster_actor(ui[:actor_id])
           ui[:name] = actor ? actor.name.to_s : ''
-          ui[:kana] ? draw_kana_name_input : draw_name_input
+          ui[:kana] ? draw_kana_name_field(ui) : draw_name_input
           return
         end
         name = ui[:name]
@@ -8660,17 +8660,22 @@ class RPG2k
         interp.resume_name_input(name)
       end
 
+      # The window and its contents are built once per open widget and redrawn in place (see DRAW_KANA_ONCE below).
       def draw_name_input
         ui = @name_ui
-        ui[:win].dispose if ui[:win]
         rows = (name_cells.length + NAME_COLS - 1) / NAME_COLS
         inner_w = NAME_COLS * NAME_CELL_W
         inner_h = (rows + 1) * NAME_CELL_H # +1 row for the name-so-far
-        win = skinned_window((SCREEN_W - inner_w - Window::BORDER * 2) / 2,
-                             30,
-                             inner_w + Window::BORDER * 2,
-                             inner_h + Window::BORDER * 2, 400)
-        c = contents_bitmap(inner_w, inner_h)
+        unless ui[:win]
+          win = skinned_window((SCREEN_W - inner_w - Window::BORDER * 2) / 2,
+                               30,
+                               inner_w + Window::BORDER * 2,
+                               inner_h + Window::BORDER * 2, 400)
+          win.contents = contents_bitmap(inner_w, inner_h)
+          ui[:win] = win
+        end
+        c = ui[:win].contents
+        c.clear
         c.draw_text 0, 0, inner_w, NAME_CELL_H, "Name: #{ui[:name]}"
         name_cells.each_with_index do |cell, i|
           cx = (i % NAME_COLS) * NAME_CELL_W
@@ -8678,12 +8683,14 @@ class RPG2k
           label = cell == 'BS' ? '<' : cell
           c.draw_text cx, cy, NAME_CELL_W, NAME_CELL_H, label
         end
-        win.contents = c
-        sel = ui[:sel]
-        win.cursor_rect = Rect.new((sel % NAME_COLS) * NAME_CELL_W,
-                                   NAME_CELL_H + (sel / NAME_COLS) * NAME_CELL_H,
-                                   NAME_CELL_W, NAME_CELL_H)
-        ui[:win] = win
+        place_name_cursor
+      end
+
+      def place_name_cursor
+        sel = @name_ui[:sel]
+        @name_ui[:win].cursor_rect = Rect.new((sel % NAME_COLS) * NAME_CELL_W,
+                                              NAME_CELL_H + (sel / NAME_COLS) * NAME_CELL_H,
+                                              NAME_CELL_W, NAME_CELL_H)
       end
 
       # -- Kana grid driving --------------------------------------------
@@ -8748,21 +8755,21 @@ class RPG2k
         col = ui[:sel] % NAME_KANA_COLS
         if Input.trigger?(Input::RIGHT) || Input.repeat?(Input::RIGHT)
           ui[:sel] = row * NAME_KANA_COLS + kana_step_col(rows, row, col, 1)
-          draw_kana_name_input
+          place_kana_cursor
           play_system_se(SFX_CURSOR)
         elsif Input.trigger?(Input::LEFT) || Input.repeat?(Input::LEFT)
           ui[:sel] = row * NAME_KANA_COLS + kana_step_col(rows, row, col, -1)
-          draw_kana_name_input
+          place_kana_cursor
           play_system_se(SFX_CURSOR)
         elsif Input.trigger?(Input::DOWN) || Input.repeat?(Input::DOWN)
           new_row = (row + 1) % rows.length
           ui[:sel] = new_row * NAME_KANA_COLS + kana_snap_col(rows, new_row, col)
-          draw_kana_name_input
+          place_kana_cursor
           play_system_se(SFX_CURSOR)
         elsif Input.trigger?(Input::UP) || Input.repeat?(Input::UP)
           new_row = (row - 1) % rows.length
           ui[:sel] = new_row * NAME_KANA_COLS + kana_snap_col(rows, new_row, col)
-          draw_kana_name_input
+          place_kana_cursor
           play_system_se(SFX_CURSOR)
         elsif Input.trigger?(Input::C)
           play_system_se(SFX_DECISION)
@@ -8795,7 +8802,7 @@ class RPG2k
         when :confirm then commit_name_input
         when :toggle
           ui[:page] = ui[:page] == :hiragana ? :katakana : :hiragana
-          draw_kana_name_input
+          draw_kana_grid(ui)
         else
           # Codepoints, not String#length: that counts bytes in the game's own
           # mruby (see Scene::Base#utf8_chars).
@@ -8805,7 +8812,8 @@ class RPG2k
           else
             play_system_se(SFX_BUZZER)
           end
-          draw_kana_name_input
+          draw_kana_name_field(ui)
+          place_kana_cursor
         end
       end
 
@@ -8832,20 +8840,18 @@ class RPG2k
         [x, row * NAME_KANA_CELL_H, w, NAME_KANA_CELL_H]
       end
 
-      # (Re)draw all three windows of the kana widget: the actor's face, the
+      # Build all three windows of the kana widget: the actor's face, the
       # name-so-far field (seeded characters, a cursor box on the next slot,
       # underscores past that) and the gojuuon grid itself. Every string goes
       # through #draw_system_text, so the glyphs carry the windowskin's own
       # colour gradient and shadow like the rest of RPG_RT's window text --
       # the genuine screen draws them that way, not in flat white.
+      #
+      # DRAW_KANA_ONCE: the windows and their contents are built once and then redrawn in place only where something
+      # changed. Rebuilding them per cursor move outran the GC on the Wio's heap: the old contents bitmaps (not freed
+      # by Window#dispose) piled up until allocation failed.
       def draw_kana_name_input
         ui = @name_ui
-        if ui[:face_win]
-          ui[:face_win].dispose
-          ui[:name_win].dispose
-          ui[:grid_win].dispose
-        end
-
         actor = roster_actor(ui[:actor_id])
         face_name = actor && actor.respond_to?(:face_name) ? actor.face_name : nil
         face_index = actor && actor.respond_to?(:face_index) ? (actor.face_index || 0) : 0
@@ -8872,10 +8878,16 @@ class RPG2k
       # limit (a seed the database allowed) shows its first NAME_KANA_MAX
       # characters and parks the cursor past the last slot.
       def draw_kana_name_field(ui)
-        win = skinned_window(NAME_FIELD_X, NAME_FIELD_Y, NAME_FIELD_W, NAME_FIELD_H, 400)
         inner_w = NAME_FIELD_W - Window::BORDER * 2
         inner_h = NAME_FIELD_H - Window::BORDER * 2
-        c = contents_bitmap(inner_w, inner_h)
+        win = ui[:name_win]
+        unless win
+          win = skinned_window(NAME_FIELD_X, NAME_FIELD_Y, NAME_FIELD_W, NAME_FIELD_H, 400)
+          win.contents = contents_bitmap(inner_w, inner_h)
+          ui[:name_win] = win
+        end
+        c = win.contents
+        c.clear
         # One codepoint per slot -- `name[i]` would be a lone byte in the
         # game's own mruby (see Scene::Base#utf8_chars).
         chars = utf8_chars(ui[:name])
@@ -8883,19 +8895,21 @@ class RPG2k
           draw_system_text c, NAME_FIELD_ORIGIN + i * NAME_FIELD_SLOT_W, 0,
                            NAME_FIELD_SLOT_W, inner_h, chars[i] || '_', @windowskin
         end
-        win.contents = c
         slot = chars.length
         slot = NAME_KANA_MAX if slot > NAME_KANA_MAX
         win.cursor_rect = Rect.new(NAME_FIELD_ORIGIN + slot * NAME_FIELD_SLOT_W, 0,
                                    NAME_FIELD_CURSOR_W, inner_h)
-        ui[:name_win] = win
       end
 
       def draw_kana_grid(ui)
-        win = skinned_window(NAME_GRID_X, NAME_GRID_Y, NAME_GRID_W, NAME_GRID_H, 400)
-        inner_w = NAME_GRID_W - Window::BORDER * 2
-        inner_h = NAME_GRID_H - Window::BORDER * 2
-        c = contents_bitmap(inner_w, inner_h)
+        win = ui[:grid_win]
+        unless win
+          win = skinned_window(NAME_GRID_X, NAME_GRID_Y, NAME_GRID_W, NAME_GRID_H, 400)
+          win.contents = contents_bitmap(NAME_GRID_W - Window::BORDER * 2, NAME_GRID_H - Window::BORDER * 2)
+          ui[:grid_win] = win
+        end
+        c = win.contents
+        c.clear
         # Read before the loop: the blocks never see `ui`, so the record type's scan can follow it here.
         page = ui[:page]
         rows = name_kana_rows(page)
@@ -8906,23 +8920,40 @@ class RPG2k
             draw_system_text c, x, y, w, h, kana_cell_label(cell, page), @windowskin
           end
         end
-        win.contents = c
+        place_kana_cursor
+      end
+
+      def place_kana_cursor
+        ui = @name_ui
+        rows = name_kana_rows(ui[:page])
         sel_row = ui[:sel] / NAME_KANA_COLS
         sel_col = ui[:sel] % NAME_KANA_COLS
-        win.cursor_rect = Rect.new(*kana_cell_rect(rows, sel_row, sel_col))
-        ui[:grid_win] = win
+        ui[:grid_win].cursor_rect = Rect.new(*kana_cell_rect(rows, sel_row, sel_col))
       end
       def close_name_input
         return unless @name_ui
-        @name_ui[:background].dispose if @name_ui[:background]
+        background = @name_ui[:background]
+        if background
+          picture = background.bitmap
+          background.dispose
+          picture.dispose if picture
+        end
         if @name_ui[:kana]
-          @name_ui[:face_win].dispose if @name_ui[:face_win]
-          @name_ui[:name_win].dispose if @name_ui[:name_win]
-          @name_ui[:grid_win].dispose if @name_ui[:grid_win]
+          dispose_name_window(@name_ui[:face_win])
+          dispose_name_window(@name_ui[:name_win])
+          dispose_name_window(@name_ui[:grid_win])
         else
-          @name_ui[:win].dispose if @name_ui[:win]
+          dispose_name_window(@name_ui[:win])
         end
         @name_ui = nil
+      end
+
+      # Window#dispose leaves the contents bitmap to its owner.
+      def dispose_name_window(win)
+        return unless win
+        contents = win.contents
+        win.dispose
+        contents.dispose if contents
       end
 
       # Display frames each animation frame is held; the fallback length (frames)
