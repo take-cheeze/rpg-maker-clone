@@ -14,6 +14,7 @@ module MrbbcNames
   OUTLINED = /\A(?:OUTLINED_FUNCTION_|outlined_ir_func_)\d+\z/
   # The generated functions routed to QSPI by app/wio/qspi_xip_placement.txt.
   QSPI_FUNCTION = /\Amrb_(?:m|b|k|irep_)/
+  ROW = 6 # bytes of a row of mrbbc_defi
 
   module_function
 
@@ -25,7 +26,6 @@ module MrbbcNames
   def names(lines)
     data = {}
     symtab = []
-    defn = {}
     drom = {}
     funcs = {}
     cur = nil
@@ -35,11 +35,8 @@ module MrbbcNames
         data[m[1]] = unescape(m[2]).b if m
       elsif l.start_with?('(global "mrbbc_symtab"')
         symtab = l.scan(/@"(\w+)"/).flatten
-      elsif (m = l.match(/\A\(global "(mrbbc_defn\d*)"/))
-        defn[m[1]] = l.scan(/@"(\w+)"/).flatten
-      elsif (m = l.match(/\A\(global "(mrbbc_drom\d+)".*?\(addr 12 \(ptr char\) @"(mrbbc_defn\d*)" (\d+)\)/))
-        # DEF_ROM node: its run of the def tables' rows starts at byte M[3] of the names (one pointer a name).
-        drom[m[1]] = [m[2], m[3].to_i / 4]
+      elsif (m = l.match(/\A\(global "(mrbbc_drom\d+)".*?@"mrbbc_defi" (\d+)\)/))
+        drom[m[1]] = m[2].to_i / ROW # DEF_ROM node: the row its run of the def table starts at
       elsif (m = l.match(/\A\(function "(\w+)"/))
         cur = funcs[m[1]] = []
       elsif cur && l.include?('call ')
@@ -70,25 +67,12 @@ module MrbbcNames
           queue << k
         end
         if (m = l.match(/&"mrbbc_def_rom" %\d+ @"(mrbbc_drom\d+)" %\d+ \(const int (\d+)\) \(const long (\d+)\) \(const long (\d+)\)/))
-          table, first = drom.fetch(m[1])
-          names = defn.fetch(table)
-          info = data.fetch(table.sub('defn', 'defi'))
           sep = %w[1 4].include?(m[2]) ? '.' : '#'
-          start = first + m[3].to_i
+          start = drom.fetch(m[1]) + m[3].to_i
           (start...start + m[4].to_i).each do |i|
-            w = info.byteslice(4 * i, 2)&.unpack1('v')
-            out["mrb_m#{w & 0x3fff}"] ||= "#{me}#{sep}#{str.call(names.fetch(i))}" if w
-          end
-        elsif (m = l.match(/&"mrbbc_def_table(?:_slice)?" %\d+ @"(mrbbc_defn\d*)" @"(mrbbc_defi\d*)" (?:\(const long (\d+)\) )?\(const long (\d+)\) %\d+ \(const int (\d+)\)/))
-          # A slice names only this owner's rows. Older separate tables always start at zero.
-          names = defn.fetch(m[1])
-          info = data.fetch(m[2])
-          sep = %w[1 4].include?(m[5]) ? '.' : '#'
-          start = m[3].to_i
-          (start...start + m[4].to_i).each do |i|
-            dn = names.fetch(i)
-            w = info.byteslice(4 * i, 2)&.unpack1('v')
-            out["mrb_m#{w & 0x3fff}"] ||= "#{me}#{sep}#{str.call(dn)}" if w
+            # a row: the method number, the parameter info, the name's index in the symbol table
+            w, _, sym = data.fetch('mrbbc_defi').byteslice(ROW * i, ROW)&.unpack('v3')
+            out["mrb_m#{w & 0x3fff}"] ||= "#{me}#{sep}#{str.call(symtab.fetch(sym))}" if w
           end
         elsif (m = l.match(/&"mrbbc_def_in_mode_i" %\d+ \(const int (\d+)\) \(const int (\d+)\)/))
           out["mrb_m#{m[2]}"] ||= "#{me}##{str.call(symtab[m[1].to_i])}"

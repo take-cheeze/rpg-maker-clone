@@ -24,9 +24,9 @@ IR = <<~'IR'
   (data "mrbbc_sym5" (const (array 2 (const char))) (string "c\000"))
   (data "mrbbc_sym6" (const (array 2 (const char))) (string "d\000"))
   (data "mrbbc_sym7" (const (array 2 (const char))) (string "e\000"))
-  (data "mrbbc_defi0" (const (array 9 (const char))) (string "\007\000\000\000\011\200\001\001\000"))
-  (global "mrbbc_defn0" (const (array 2 (ptr char))) 8 4 (static) (init (addr 0 (ptr char) @"mrbbc_sym3" 0) (addr 4 (ptr char) @"mrbbc_sym4" 0)))
-  (global "mrbbc_symtab" (const (array 2 (ptr char))) 8 4 (static) (init (addr 0 (ptr char) @"mrbbc_sym4" 0) (addr 4 (ptr char) @"mrbbc_sym5" 0)))
+  (data "mrbbc_defi" (const (array 18 (const char))) (string "\007\000\000\000\000\000\011\200\001\001\001\000\010\000\000\000\000\000"))
+  (global "mrbbc_symtab" (const (array 3 (ptr char))) 12 4 (static) (init (addr 0 (ptr char) @"mrbbc_sym3" 0) (addr 4 (ptr char) @"mrbbc_sym4" 0) (addr 8 (ptr char) @"mrbbc_sym5" 0)))
+  (global "mrbbc_drom0" (const (array 32 char)) 32 8 (static) (init (scalar 0 int (const int 20)) (addr 16 (ptr char) @"mrbbc_defi" 0)))
   (function "mrb_irep_0" (ret void) (params))
     (eval (call void &"mrbbc_module" %7 %7 @"mrbbc_sym1" %7))
     (eval (call void &"mrb_k0" %7 %8 %9))
@@ -35,8 +35,8 @@ IR = <<~'IR'
     (eval (call void &"mrb_k1" %7 %8 %9))
     (eval (call void &"mrbbc_def_in_mode" %6 @"mrbbc_sym7" (const int 12) (const long 0) (const long 0) (const int 2) %3))
   (function "mrb_k1" (ret void) (params))
-    (eval (call void &"mrbbc_def_table" %6 @"mrbbc_defn0" @"mrbbc_defi0" (const long 2) %32 (const int 0)))
-    (eval (call void &"mrbbc_def_in_mode_i" %6 (const int 1) (const int 10) (const long 0) (const long 0) (const int 2) %36))
+    (eval (call void &"mrbbc_def_rom" %6 @"mrbbc_drom0" %32 (const int 0) (const long 0) (const long 2) (const int 0)))
+    (eval (call void &"mrbbc_def_in_mode_i" %6 (const int 2) (const int 10) (const long 0) (const long 0) (const int 2) %36))
     (eval (call void &"mrbbc_def_singleton" %7 @"mrbbc_sym6" (const int 11) (const long 1) (const long 1) (const int 2)))
   (function "mrb_m12" (ret void) (params))
     (eval (call void &"mrbbc_block" %12 %24 (const long 3) %6 %23 %23))
@@ -50,13 +50,11 @@ want = { 'mrb_m7' => 'Outer::Inner#a', 'mrb_m9' => 'Outer::Inner#b', 'mrb_m10' =
 want.each { |fn, name| check("#{fn} is #{name}", got[fn] == name, got[fn].inspect) }
 check('no other function is named', got.keys.sort == want.keys.sort, got.keys.sort.inspect)
 
-sliced = IR.gsub('mrbbc_defn0', 'mrbbc_defn').gsub('mrbbc_defi0', 'mrbbc_defi')
-           .sub('mrbbc_def_table"', 'mrbbc_def_table_slice"')
-           .sub('(const long 2) %32 (const int 0)', '(const long 1) (const long 1) %32 (const int 4)')
+sliced = IR.sub('(const int 0) (const long 0) (const long 2)', '(const int 4) (const long 1) (const long 1)')
 slice_names = MrbbcNames.names(sliced.lines)
 check('only the selected row is a singleton method', slice_names == want.reject { |k, _| k == 'mrb_m7' }.merge('mrb_m9' => 'Outer::Inner.b'))
 
-# DEF_ROM: the def table's rows are a node's run (its names pointer is byte 4 * first row), a site's rows follow its offset.
+# A node's run starts at byte 6 * first row of mrbbc_defi; a site's rows follow its offset.
 # module Outer; class Inner < Base; def f; def g; end; end (Inner made by class_in, whose last argument is its full name)
 ROM = <<~'IR'
   (data "mrbbc_sym1" (const (array 6 (const char))) (string "Outer\000"))
@@ -65,9 +63,9 @@ ROM = <<~'IR'
   (data "mrbbc_sym4" (const (array 2 (const char))) (string "x\000"))
   (data "mrbbc_sym5" (const (array 2 (const char))) (string "f\000"))
   (data "mrbbc_sym6" (const (array 2 (const char))) (string "g\000"))
-  (data "mrbbc_defi" (const (array 12 (const char))) (string "\007\200\000\000\010\200\000\000\011\200\000\000"))
-  (global "mrbbc_defn" (const (array 3 (ptr char))) 12 4 (static) (init (addr 0 (ptr char) @"mrbbc_sym4" 0) (addr 4 (ptr char) @"mrbbc_sym5" 0) (addr 8 (ptr char) @"mrbbc_sym6" 0)))
-  (global "mrbbc_drom0" (const (array 32 char)) 32 8 (static) (init (scalar 0 int (const int 20)) (addr 12 (ptr char) @"mrbbc_defn" 4) (addr 16 (ptr char) @"mrbbc_defi" 4)))
+  (data "mrbbc_defi" (const (array 18 (const char))) (string "\007\200\000\000\000\000\010\200\000\000\001\000\011\200\000\000\002\000"))
+  (global "mrbbc_symtab" (const (array 3 (ptr char))) 12 4 (static) (init (addr 0 (ptr char) @"mrbbc_sym4" 0) (addr 4 (ptr char) @"mrbbc_sym5" 0) (addr 8 (ptr char) @"mrbbc_sym6" 0)))
+  (global "mrbbc_drom0" (const (array 32 char)) 32 8 (static) (init (scalar 0 int (const int 20)) (addr 16 (ptr char) @"mrbbc_defi" 6)))
   (function "mrb_irep_0" (ret void) (params))
     (eval (call void &"mrbbc_module" %7 %7 @"mrbbc_sym1" %7))
     (eval (call void &"mrb_k0" %7 %8 %9))
