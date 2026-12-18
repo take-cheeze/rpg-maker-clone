@@ -1,0 +1,1 @@
+- iPod nano 7th generation app: the log file keeps the engine's error messages.

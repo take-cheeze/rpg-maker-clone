@@ -6,9 +6,8 @@ keyboard, microSD), the board [AREA512](https://github.com/engneer-hamachan/area
 Terminal's engine library (`MRUBY_TARGET=wio`, `RGSS_WIO_EXTERNAL_HAL=1`) built by mrbbc for Xtensa, with this
 directory's display, keyboard and card under it, as `app/sl6806` does for its player.
 
-**It builds and links; it has never run.** Neither the board nor an emulator has booted it: the display offsets and
-init, the keyboard map, the card mount and the `/rom` forwarding are written from AREA512's sources and the datasheets.
-No audio (`tone()` is a stub: the speaker is an ES8311 on I2S).
+**No game has run on it yet.** With a TERM512 case the board boots and draws its status screen; the built-in panel,
+the card, the keys and the game itself are untried. No audio (`tone()` is a stub: the speaker is an ES8311 on I2S).
 
 ## Building and flashing
 
@@ -17,9 +16,9 @@ nix develop .#mrbbc -c scripts/cardputer/build.bash build-cardputer     # libmru
 # build-cardputer/pio/cardputer/{bootloader,partitions,firmware}.bin
 ```
 
-`pio run -e cardputer_term512` (from `app/cardputer`, after the library step) is the same firmware for TERM512's screen.
+`CARDPUTER_ENV=cardputer_term512` builds the same firmware for TERM512's screen, into `pio/cardputer_term512`.
 
-The partition table is AREA512's, so the firmware goes over its 6 MB factory slot; **this removes AREA512 until it is
+The partition table follows AREA512's, so the firmware goes over its 6 MB factory slot; **this removes AREA512 until it is
 flashed again** (its release `firmware/Area512Adv.bin` is a merged image at 0x0):
 
 ```sh
@@ -32,7 +31,8 @@ AREA512's own app installer (which copies a plain app image from the card into i
 AREA512 in place) does not fit: the image is 3.3 MB.
 
 The game is the folder's contents in `/rpg2k` on a FAT32 card (`/rpg2k/RPG_RT.ldb`, `/rpg2k/Title/...`; file names
-are UTF-8 on a CP932 volume). The engine sees it as `/rom`. Saves go to the same folder. The log (`[Cardputer]`, with
+are UTF-8 on a CP932 volume). The engine sees it as `/rom`; a Japanese game also needs `gothic.bin` (from
+`build-cardputer/mrbbc/gen_rgss/`) there. Saves go to the same folder. The log (`[Cardputer]`, with
 the heap at every scene change) is on the USB serial/JTAG port.
 
 ## Limits
@@ -42,7 +42,7 @@ the heap at every scene change) is on the USB serial/JTAG port.
 | Flash | 3.3 MB of the 6 MB factory slot (engine code and tables 3.6 MB in `libmruby.a`, XIP) |
 | Static RAM | 43 KB data+bss, 58 KB IRAM code |
 | Heap | what ESP-IDF leaves of the 512 KB, minus the engine task's 48 KB stack, the 10 KB game strip and the card's buffers; not measured, read it from the first log line |
-| Pictures | decoded into the heap: the Wio's QSPI pack and file cache have no counterpart (the 2 MB past `ota_0` could hold one) |
+| Pictures | decoded into the heap: the database and maps are mapped from a 2 MB flash cache; images have no cache |
 
 ## Screens
 

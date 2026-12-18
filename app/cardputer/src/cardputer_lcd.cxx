@@ -62,15 +62,13 @@ const Cmd kSt7789[] = {
     {0x29, 0, {}, 20},     // DISPON
 };
 
-// ILI9341, 240x320 glass: MX|MV|BGR is TFT_eSPI's rotation 1, the landscape the
-// TERM512 case holds it in.
 const Cmd kIli9341[] = {
-    {0x01, 0, {}, 150},    // SWRESET
-    {0x11, 0, {}, 120},    // SLPOUT
-    {0x3A, 1, {0x55}, 0},  // COLMOD: RGB565
-    {0x36, 1, {0x68}, 0},  // MADCTL: MX | MV | BGR
-    {0x13, 0, {}, 10},     // NORON
-    {0x29, 0, {}, 20},     // DISPON
+    {0x01, 0, {}, 150},          // SWRESET
+    {0x11, 0, {}, 120},          // SLPOUT
+    {0x3A, 1, {0x55}, 0},        // COLMOD: RGB565
+    {0x36, 1, {kExtMadctl}, 0},  // MADCTL (cardputer_hw.h)
+    {0x13, 0, {}, 10},           // NORON
+    {0x29, 0, {}, 20},           // DISPON
 };
 
 }  // namespace
@@ -100,8 +98,10 @@ bool cardputer_lcd_begin() {
   g_xoff = ext ? 0 : 40;
   g_yoff = ext ? 0 : 53;
 
-  const uint64_t outs =
-      (1ULL << g_dc) | (1ULL << rst) | (ext ? 0 : (1ULL << kLcdBacklight));
+  const int backlight = ext ? kExtBacklight : kLcdBacklight;
+  uint64_t outs = (1ULL << g_dc) | (1ULL << rst);
+  if (backlight >= 0)
+    outs |= 1ULL << backlight;
   gpio_config_t io;
   memset(&io, 0, sizeof(io));
   io.pin_bit_mask = outs;
@@ -109,6 +109,10 @@ bool cardputer_lcd_begin() {
   gpio_config(&io);
 
   if (ext) {
+    // The card shares the bus and is not selected until it mounts: a floating
+    // CS would let it take the panel's bytes.
+    gpio_set_direction(static_cast<gpio_num_t>(kSdCs), GPIO_MODE_OUTPUT);
+    gpio_set_level(static_cast<gpio_num_t>(kSdCs), 1);
     if (!cardputer_spi2_begin())
       return false;
   } else {
@@ -125,7 +129,8 @@ bool cardputer_lcd_begin() {
   }
   spi_device_interface_config_t dev;
   memset(&dev, 0, sizeof(dev));
-  dev.clock_speed_hz = 40 * 1000 * 1000;
+  // AREA512 writes the ILI9341 at 20 MHz over the expansion header.
+  dev.clock_speed_hz = (ext ? 20 : 40) * 1000 * 1000;
   dev.mode = 0;
   dev.spics_io_num = cs;
   dev.queue_size = 1;
@@ -143,8 +148,9 @@ bool cardputer_lcd_begin() {
   } else {
     for (const Cmd& c : kSt7789)
       command(c);
-    gpio_set_level(static_cast<gpio_num_t>(kLcdBacklight), 1);
   }
+  if (backlight >= 0)
+    gpio_set_level(static_cast<gpio_num_t>(backlight), 1);
   return true;
 }
 

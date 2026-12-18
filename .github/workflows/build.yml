@@ -118,6 +118,8 @@ jobs:
               - '.github/workflows/build.yml'
             cardputer:
               - 'app/cardputer/**'
+              - 'app/m5core/**'
+              - 'scripts/m5core/**'
               - 'app/wio/src/**'
               - 'scripts/cardputer/**'
               - 'scripts/wio/mrbbc_mruby.bash'
@@ -1295,6 +1297,10 @@ jobs:
             build-cardputer/pio/cardputer/bootloader.bin
             build-cardputer/pio/cardputer/partitions.bin
           if-no-files-found: error
+
+      # The same sources on the M5Stack Core's ESP32 (app/m5core); builds only.
+      - name: Build the M5Stack Core firmware
+        run: scripts/m5core/build.bash build-m5core
 
   # Wio Terminal (SAMD51) firmwares, built with PlatformIO: the world on nfcxx's mrbbc, linked into the game firmware.
   # Push to master, manual dispatch, and pull requests that touch app/wio (docs/ci.md).
