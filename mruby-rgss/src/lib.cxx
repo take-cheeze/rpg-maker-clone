@@ -6267,7 +6267,10 @@ mrb_value gfx_update(mrb_state* M, mrb_value self) {
     if (!g_paced || overrun) {
       if (overrun)
         profiler_note_frame_drop();
-      g_next_frame = now;
+      // An overrun frame is already a period late: rebasing one period back
+      // leaves nothing to sleep, where rebasing on `now` slept a whole period
+      // after every slow frame.
+      g_next_frame = overrun ? now - period : now;
       g_paced = true;
     }
     g_next_frame += period;
