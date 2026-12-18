@@ -474,8 +474,7 @@ class RPG2k
         return true if @ui.banner_timer > 0
         @ui.banner_shown += 1
         @ui.banner_timer = BATTLE_ENCOUNTER_MSG_LINE_FRAMES
-        @ui.action_win.dispose if @ui.action_win
-        @ui.action_win = battle_panel_window(pending[0...@ui.banner_shown], 340)
+        @ui.action_win = battle_panel_window(pending[0...@ui.banner_shown], 340, @ui.action_win)
         true
       end
 
@@ -2629,7 +2628,7 @@ class RPG2k
       # attack per BATTLE_ANIM_FRAMES until the round's queue empties.
       def start_round_animation
         if @ui.cmd_win
-          @ui.cmd_win.dispose
+          @ui.cmd_win.dispose if @ui.cmd_win
           @ui.cmd_win = nil
         end
         @ui.battle.begin_round
@@ -2977,7 +2976,7 @@ class RPG2k
 
       def close_battle_event_window
         return if @disposed || !@ui.event_win
-        @ui.event_win.dispose
+        @ui.event_win.dispose if @ui.event_win
         @ui.event_win = nil
       end
 
@@ -3752,8 +3751,7 @@ class RPG2k
       # cannot be built (no System2 graphic, or a failed load) rather than
       # leaving the panel blank.
       def refresh_battle_status
-        @ui.status_win.dispose if @ui.status_win
-        win = battle_status_gauge_window(@ui.allies) if gauge_battle_layout?
+        win = battle_status_gauge_window(@ui.allies, @ui.status_win) if gauge_battle_layout?
         @ui.status_win = win || begin
           rows = @ui.allies.map { |a| battle_status_row(a) }
           # No row highlighted while the options window is open -- nobody is
@@ -3763,7 +3761,7 @@ class RPG2k
           # options window's own, and the acting actor's row cursor appears
           # in the status panel the moment 戦う is accepted.
           idx = @ui.phase == :battle_options ? nil : @ui.allies.index(current_actor)
-          battle_status_window(rows, idx)
+          battle_status_window(rows, idx, @ui.status_win)
         end
       end
 
@@ -3832,16 +3830,16 @@ class RPG2k
       # when the database names no System2 graphic, or names one that fails to
       # load -- there is no sensible placeholder gauge sprite sheet the way
       # there's a placeholder colour block for a missing battler graphic.
-      def battle_status_gauge_window(allies)
+      def battle_status_gauge_window(allies, old = nil)
         system2 = battle_system2_bitmap
         return nil unless system2
         inner_w = BATTLE_STATUS_W
         inner_h = BATTLE_PANEL_H
-        win = Window.new(battle_status_x - Window::BORDER, BATTLE_PANEL_Y - Window::BORDER,
-                         BATTLE_STATUS_W + Window::BORDER * 2, BATTLE_PANEL_H + Window::BORDER * 2)
+        win = window_at(old, battle_status_x - Window::BORDER, BATTLE_PANEL_Y - Window::BORDER,
+                        BATTLE_STATUS_W + Window::BORDER * 2, BATTLE_PANEL_H + Window::BORDER * 2, 300, nil)
         win.z = 300
-        win.transparent = true
-        c = contents_bitmap(inner_w, inner_h)
+        win.transparent = true unless win.equal?(old)
+        c = win.redraw_contents(inner_w, inner_h)
         allies.each_with_index { |ally, i| draw_battle_gauge_card(c, system2, ally, i) }
         win.contents = c
         win
@@ -4027,14 +4025,11 @@ class RPG2k
       def draw_battle_command
         actor = current_actor
         return unless actor
-        @ui.cmd_win.dispose if @ui.cmd_win
         labels = battle_commands
         cmd_x, cmd_y = battle_cmd_window_rect
-        win = Window.new(cmd_x, cmd_y, BATTLE_CMD_W, BATTLE_PANEL_H)
-        win.z = 320
-        win.windowskin = windowskin
+        win = window_at(@ui.cmd_win, cmd_x, cmd_y, BATTLE_CMD_W, BATTLE_PANEL_H, 320, windowskin)
         inner_w = BATTLE_CMD_W - Window::BORDER * 2
-        c = contents_bitmap(inner_w, BATTLE_PANEL_H - Window::BORDER * 2)
+        c = win.redraw_contents(inner_w, BATTLE_PANEL_H - Window::BORDER * 2)
         labels.each_with_index do |label, i|
           c.draw_text 0, i * BATTLE_LINE_H, inner_w, BATTLE_LINE_H, label
         end
@@ -4059,13 +4054,10 @@ class RPG2k
       # x=4..71 -- a `Rect.new(0, row * 16, 60, 16)`, the full contents
       # width, wrapping from 逃げる back to 戦う on a fourth Down.
       def draw_battle_options
-        @ui.cmd_win.dispose if @ui.cmd_win
         labels = battle_option_rows.map { |r| r[:label] }
-        win = Window.new(0, BATTLE_PANEL_Y, BATTLE_CMD_W, BATTLE_PANEL_H)
-        win.z = 320
-        win.windowskin = windowskin
+        win = window_at(@ui.cmd_win, 0, BATTLE_PANEL_Y, BATTLE_CMD_W, BATTLE_PANEL_H, 320, windowskin)
         inner_w = BATTLE_CMD_W - Window::BORDER * 2
-        c = contents_bitmap(inner_w, BATTLE_PANEL_H - Window::BORDER * 2)
+        c = win.redraw_contents(inner_w, BATTLE_PANEL_H - Window::BORDER * 2)
         labels.each_with_index do |label, i|
           c.draw_text 0, i * BATTLE_LINE_H, inner_w, BATTLE_LINE_H, label
         end
@@ -4103,12 +4095,11 @@ class RPG2k
       # redraws it (at a lower z) rather than relying on it still being up.
       def draw_battle_target
         foes = living_foes
-        @ui.target_win.dispose if @ui.target_win
         draw_battle_skill if pending_kind == :skill
         draw_battle_item if pending_kind == :item
         @ui.target_win =
           battle_list_window(0, BATTLE_TARGET_W, foes.map(&:name),
-                             @ui.target_i, 330)
+                             @ui.target_i, 330, win: @ui.target_win)
       end
 
       # Closing the target cursor also takes down the Skill / Item list
@@ -4121,7 +4112,7 @@ class RPG2k
         close_battle_item
         close_battle_list_desc
         return unless @ui.target_win
-        @ui.target_win.dispose
+        @ui.target_win.dispose if @ui.target_win
         @ui.target_win = nil
       end
 
@@ -4186,7 +4177,7 @@ class RPG2k
       # Scene::Base#sticky_list_top for the measurement behind "sticky", and
       # #refresh_battle_list_arrows for the arrows.
       def battle_list_window(x, w, labels, sel, z, column_max: 1, idxs: nil, desc: nil,
-                             scroll_key: nil)
+                             scroll_key: nil, win: nil)
         # All five measured off genuine RPG_RT captures this cycle (see the
         # comment above): the 16px gutter between two 144px cells on a 160px
         # pitch, the figure column's own 24px (a 6px separator cell at cell
@@ -4223,10 +4214,9 @@ class RPG2k
         when :item_top then @ui.item_top = scroll
         end
         refresh_battle_list_arrows(scroll, row_count, rows) if scroll_key
-        win = Window.new(x, BATTLE_PANEL_Y, w, BATTLE_PANEL_H)
+        win = window_at(win, x, BATTLE_PANEL_Y, w, BATTLE_PANEL_H, z, windowskin)
         win.z = z
-        win.windowskin = windowskin
-        c = contents_bitmap(inner_w, BATTLE_PANEL_H - Window::BORDER * 2)
+        c = win.redraw_contents(inner_w, BATTLE_PANEL_H - Window::BORDER * 2)
         labels.each_with_index do |label, i|
           row = i / column_max
           next if row < scroll || row >= scroll + rows
@@ -4247,17 +4237,16 @@ class RPG2k
           end
         end
         win.contents = c
-        unless labels.empty?
-          sel_col = sel % column_max
-          win.cursor_rect = Rect.new(sel_col * col_pitch, (sel_row - scroll) * BATTLE_LINE_H,
+        win.cursor_rect = if labels.empty?
+                            Rect.new(0, 0, 0, 0)
+                          else
+                            Rect.new((sel % column_max) * col_pitch, (sel_row - scroll) * BATTLE_LINE_H,
                                      col_w, BATTLE_LINE_H)
-        end
+                          end
         if desc
-          @ui.desc_win.dispose if @ui.desc_win
-          dwin = Window.new(0, 0, SCREEN_W, desc_h)
+          dwin = window_at(@ui.desc_win, 0, 0, SCREEN_W, desc_h, z, windowskin)
           dwin.z = z
-          dwin.windowskin = windowskin
-          dc = contents_bitmap(SCREEN_W - Window::BORDER * 2, desc_h - Window::BORDER * 2)
+          dc = dwin.redraw_contents(SCREEN_W - Window::BORDER * 2, desc_h - Window::BORDER * 2)
           draw_system_text(dc, 0, 0, dc.width, BATTLE_LINE_H, desc.to_s, windowskin, 0)
           dwin.contents = dc
           @ui.desc_win = dwin
@@ -4270,7 +4259,7 @@ class RPG2k
       # method so the banner never outlives the list it belongs to.
       def close_battle_list_desc
         return if @disposed || !@ui.desc_win
-        @ui.desc_win.dispose
+        @ui.desc_win.dispose if @ui.desc_win
         @ui.desc_win = nil
       end
 
@@ -4364,7 +4353,6 @@ class RPG2k
       # wine in cycle #249 on a 26-skill leader, and all three previously
       # left open here.
       def draw_battle_skill
-        @ui.skill_win.dispose if @ui.skill_win
         labels = @ui.skills.map do |sid, cost|
           sk = @state.party.db_skill(sid)
           [sk ? sk[:name] : "Skill #{sid}", '-', cost.to_s]
@@ -4375,7 +4363,7 @@ class RPG2k
         end
         @ui.skill_win = battle_list_window(0, SCREEN_W, labels, @ui.skill_i, 325,
                                              column_max: BATTLE_LIST_COLUMN_MAX, idxs: idxs,
-                                             scroll_key: :skill_top,
+                                             scroll_key: :skill_top, win: @ui.skill_win,
                                              desc: battle_list_description(
                                                @ui.skills[@ui.skill_i], true
                                              ))
@@ -4394,7 +4382,7 @@ class RPG2k
         close_battle_list_desc
         close_battle_list_arrows
         return unless @ui.skill_win
-        @ui.skill_win.dispose
+        @ui.skill_win.dispose if @ui.skill_win
         @ui.skill_win = nil
       end
 
@@ -4413,7 +4401,6 @@ class RPG2k
       # both sampled (99,166,247) against the usable rows' (189,223,255) --
       # and Decision on one only buzzes (`#drive_battle_item`).
       def draw_battle_item
-        @ui.item_win.dispose if @ui.item_win
         labels = @ui.items.map do |id, count|
           it = @state.party.db_item(id)
           [it ? it[:name] : "Item #{id}", ':', count.to_s]
@@ -4421,7 +4408,7 @@ class RPG2k
         idxs = @ui.items.map { |id, _count| @state.party.battle_usable?(id) ? 0 : 3 }
         @ui.item_win = battle_list_window(0, SCREEN_W, labels, @ui.item_i, 325,
                                             column_max: BATTLE_LIST_COLUMN_MAX, idxs: idxs,
-                                            scroll_key: :item_top,
+                                            scroll_key: :item_top, win: @ui.item_win,
                                             desc: battle_list_description(
                                               @ui.items[@ui.item_i], false
                                             ))
@@ -4448,7 +4435,7 @@ class RPG2k
         close_battle_list_desc
         close_battle_list_arrows
         return unless @ui.item_win
-        @ui.item_win.dispose
+        @ui.item_win.dispose if @ui.item_win
         @ui.item_win = nil
       end
 
@@ -4480,14 +4467,13 @@ class RPG2k
       # (chunk 109's party list blackens RPG_RT on Continue). Cycle #136's
       # multi-actor Down/Up findings stand unchanged.
       def draw_battle_ally_target
-        @ui.ally_win.dispose if @ui.ally_win
         draw_battle_skill if pending_kind == :skill
         draw_battle_item if pending_kind == :item
         allies = @ui.allies
         target = battle_ally_targets[@ui.ally_i]
         idx = allies.index(target) || 0
-        win = (gauge_battle_layout? && battle_status_gauge_window(allies)) ||
-              battle_status_window(allies.map { |a| battle_status_row(a) }, idx)
+        win = (gauge_battle_layout? && battle_status_gauge_window(allies, @ui.ally_win)) ||
+              battle_status_window(allies.map { |a| battle_status_row(a) }, idx, @ui.ally_win)
         win.z = 335
         win.cursor_rect = Rect.new(0, idx * BATTLE_LINE_H,
                                    BATTLE_STATUS_W - Window::BORDER * 2, BATTLE_LINE_H)
@@ -4503,7 +4489,7 @@ class RPG2k
         close_battle_item
         close_battle_list_desc
         return unless @ui.ally_win
-        @ui.ally_win.dispose
+        @ui.ally_win.dispose if @ui.ally_win
         @ui.ally_win = nil
       end
 
@@ -4554,8 +4540,7 @@ class RPG2k
         else
           @ui.banner_pending = nil
         end
-        @ui.action_win.dispose if @ui.action_win
-        @ui.action_win = battle_panel_window(lines, 340)
+        @ui.action_win = battle_panel_window(lines, 340, @ui.action_win)
       end
 
       # The system SFX a landed action plays, alongside its banner. Each check
@@ -4686,7 +4671,7 @@ class RPG2k
       def close_battle_action
         @ui.banner_pending = nil
         return unless @ui.action_win
-        @ui.action_win.dispose
+        @ui.action_win.dispose if @ui.action_win
         @ui.action_win = nil
       end
 
@@ -4740,12 +4725,10 @@ class RPG2k
       # *map* message window shows identically (168 there too, against
       # RPG_RT's 171), i.e. a font-metric difference in draw_text, not
       # something for this panel to compensate for on its own.
-      def battle_panel_window(lines, z)
+      def battle_panel_window(lines, z, old = nil)
         inner_w = SCREEN_W - Window::BORDER * 2
-        win = Window.new(0, BATTLE_PANEL_Y, SCREEN_W, BATTLE_PANEL_H)
-        win.z = z
-        win.windowskin = windowskin
-        c = contents_bitmap(inner_w, BATTLE_PANEL_H - Window::BORDER * 2)
+        win = window_at(old, 0, BATTLE_PANEL_Y, SCREEN_W, BATTLE_PANEL_H, z, windowskin)
+        c = win.redraw_contents(inner_w, BATTLE_PANEL_H - Window::BORDER * 2)
         lines.each_with_index do |line, i|
           c.draw_text 0, i * BATTLE_LINE_H, inner_w, BATTLE_LINE_H, line
         end
@@ -4878,12 +4861,11 @@ class RPG2k
         end
       end
 
-      def battle_status_window(rows, cursor_idx = nil)
+      def battle_status_window(rows, cursor_idx = nil, old = nil)
         inner_w = BATTLE_STATUS_W - Window::BORDER * 2
-        win = Window.new(battle_status_x, BATTLE_PANEL_Y, BATTLE_STATUS_W, BATTLE_PANEL_H)
+        win = window_at(old, battle_status_x, BATTLE_PANEL_Y, BATTLE_STATUS_W, BATTLE_PANEL_H, 300, windowskin)
         win.z = 300
-        win.windowskin = windowskin
-        c = contents_bitmap(inner_w, BATTLE_PANEL_H - Window::BORDER * 2)
+        c = win.redraw_contents(inner_w, BATTLE_PANEL_H - Window::BORDER * 2)
         rows.each_with_index do |segments, i|
           segments.each_with_index do |(text, x, color, cur, max, can_knockout), j|
             next_x = j + 1 < segments.size ? segments[j + 1][1] : inner_w
@@ -4899,9 +4881,11 @@ class RPG2k
           end
         end
         win.contents = c
-        if cursor_idx
-          win.cursor_rect = Rect.new(0, cursor_idx * BATTLE_LINE_H, inner_w, BATTLE_LINE_H)
-        end
+        win.cursor_rect = if cursor_idx
+                            Rect.new(0, cursor_idx * BATTLE_LINE_H, inner_w, BATTLE_LINE_H)
+                          else
+                            Rect.new(0, 0, 0, 0)
+                          end
         win
       end
 
