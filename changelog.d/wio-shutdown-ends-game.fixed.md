@@ -1,0 +1,1 @@
+- Wio Terminal and SL6806: Shutdown on the title shows "The game has ended" again, not "The game stopped: StandardError: exit".

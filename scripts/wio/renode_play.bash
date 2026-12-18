@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Plays the real Wio game firmware (env:wio, app/wio/src/wio_game_main.cxx) under Renode with a game on a microSD card
 # image, pressing its buttons: each --step waits for a text in the serial log, then taps keys. Prints the serial log
-# and fails unless every step ran, every --expect regex matched and the firmware did not stop on its error screen.
+# and fails unless every step ran, every --expect regex matched and the firmware did not stop on its error screen
+# (with --stops, unless it stopped on that one).
 #
 # Usage:
 #   scripts/wio/renode_play.bash ELF CARD [options]
@@ -13,6 +14,7 @@
 #                        up down left right press (the 5-way switch) and a b c (the top buttons WIO_KEY_A/B/C);
 #                        none a tap of no key, to wait (repeatable, in order)
 #     --expect REGEX     a line the serial log must have (repeatable)
+#     --stops TITLE      the run must end on the stop screen titled TITLE; the last step's keys may still be held then
 #     --seconds N        virtual-time budget (default 120)
 #     --qspi-in FILE     start from a saved 4 MB QSPI flash (a reboot with the image and file caches kept)
 #     --qspi-out FILE    save the QSPI flash when the run is over
@@ -32,7 +34,7 @@ abs() { echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; }
 elf=$(abs "$1")
 card=$(abs "$2")
 shift 2
-game='' pack=pack seconds=120 qspi_in='' qspi_out='' log='' png=''
+game='' pack=pack seconds=120 qspi_in='' qspi_out='' log='' png='' stops=''
 steps=() expects=()
 while [[ $# -gt 0 ]]; do
   case $1 in
@@ -40,6 +42,7 @@ while [[ $# -gt 0 ]]; do
     --nopack) pack=nopack; shift; continue ;;
     --step) steps+=("$2") ;;
     --expect) expects+=("$2") ;;
+    --stops) stops=$2 ;;
     --seconds) seconds=$2 ;;
     --qspi-in) qspi_in=$(abs "$2") ;;
     --qspi-out) qspi_out=$(abs "$2") ;;
@@ -122,8 +125,13 @@ cat "$work/serial.log"
 [[ -n "$log" ]] && cp "$work/serial.log" "$log"
 [[ -n "${RENODE_PLAY_RAW:-}" ]] && cp "$work/renode.out" "$RENODE_PLAY_RAW"
 ok=1
-if grep -aq '\[Wio\] STOPPED' "$work/serial.log"; then echo "renode_play: the firmware stopped" >&2; ok=0; fi
-if [[ ! -f $work/done ]] || ! grep -q "step ${#steps[@]} of" "$work/done"; then
+if [[ -n $stops ]]; then
+  grep -aqF "[Wio] STOPPED: $stops: " "$work/serial.log" || { echo "renode_play: no stop screen \"$stops\"" >&2; ok=0; }
+elif grep -aq '\[Wio\] STOPPED' "$work/serial.log"; then
+  echo "renode_play: the firmware stopped" >&2
+  ok=0
+fi
+if [[ -z $stops ]] && { [[ ! -f $work/done ]] || ! grep -q "step ${#steps[@]} of" "$work/done"; }; then
   echo "renode_play: steps left over ($(cat "$work/done" 2>/dev/null || echo "budget spent"))" >&2
   ok=0
 fi
