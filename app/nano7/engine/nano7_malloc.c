@@ -17,6 +17,9 @@ extern void *_sbrk(ptrdiff_t incr);
 #define PREV_USED ((size_t)1)
 #define SMALL 64 /* lists of one size each, for blocks under SMALL * ALIGN */
 #define BINS (SMALL + 4 * 24)
+#ifndef HEAP_STEP
+#define HEAP_STEP 4096 /* the break moves in steps of this, or exactly when a step does not fit */
+#endif
 
 typedef struct block {
     size_t head; /* size | PREV_USED */
@@ -25,7 +28,7 @@ typedef struct block {
 
 static block_t *s_bins[BINS];
 static uint32_t s_map[(BINS + 31) / 32];
-static char *s_top, *s_end;
+static char *s_start, *s_top, *s_end;
 
 static size_t size_of(const block_t *b) { return b->head & ~PREV_USED; }
 static block_t *at(void *p, size_t off) { return (block_t *)((char *)p + off); }
@@ -125,12 +128,12 @@ static int reserve(size_t size)
         size_t pad = (ALIGN - WORD - (uintptr_t)start) & (ALIGN - 1);
         if (_sbrk((ptrdiff_t)pad) == (void *)-1)
             return 0;
-        s_top = s_end = start + pad;
+        s_start = s_top = s_end = start + pad;
     }
     size_t have = (size_t)(s_end - s_top);
     if (size <= have)
         return 1;
-    size_t more = size - have, rounded = (more + 4095) & ~(size_t)4095;
+    size_t more = size - have, rounded = (more + HEAP_STEP - 1) & ~(size_t)(HEAP_STEP - 1);
     if (_sbrk((ptrdiff_t)rounded) == (void *)-1) {
         if (_sbrk((ptrdiff_t)more) == (void *)-1)
             return 0;
@@ -240,6 +243,8 @@ void *calloc(size_t count, size_t each)
         return NULL;
     }
     void *p = malloc(n);
+    /* GCC folds malloc+memset into a calloc call, which is this function. */
+    __asm__ volatile("" : : "r"(p) : "memory");
     if (p)
         memset(p, 0, n);
     return p;
