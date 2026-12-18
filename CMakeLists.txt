@@ -842,6 +842,13 @@ if(NOT EMSCRIPTEN AND NOT ANDROID)
                                  ${CMAKE_CURRENT_SOURCE_DIR}/include)
   add_test(NAME wio_image_cache COMMAND wio_image_cache_test)
 
+  # The Wio Terminal's button latch (include/wio_input_latch.hxx).
+  add_executable(wio_input_latch_test
+                 ${CMAKE_CURRENT_SOURCE_DIR}/app/wio/test/input_latch_test.cxx)
+  target_include_directories(wio_input_latch_test
+                             PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  add_test(NAME wio_input_latch COMMAND wio_input_latch_test)
+
   # The palette-image decoders (include/rgss_indexed_decode.hxx) that both the
   # runtime and the ROM bitmap packer run: exact indices, one large block.
   add_executable(

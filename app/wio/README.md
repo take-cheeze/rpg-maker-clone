@@ -112,6 +112,8 @@ broken file (the next read of that slot puts the right one back). The board has 
 | top button `WIO_KEY_B` (middle) | B | cancel, open the menu |
 | top button `WIO_KEY_C` (left) | A | (RGSS `Input::A`: no RPG2000 command reads it) |
 
+The buttons are sampled every millisecond, so a tap shorter than a frame still reaches the game.
+
 `env:wio_boot` (`app/wio/src/wio_rgss_boot_main.cxx`) boots the engine without a game and echoes the keys held on
 the LCD, to check the buttons.
 

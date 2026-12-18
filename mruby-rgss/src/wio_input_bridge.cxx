@@ -7,6 +7,9 @@
 // level, so no hold-timer emulation is needed -- presses and releases map
 // straight across, as in the SDL path.
 //
+// A tap shorter than a frame still arrives (WIO_INPUT_LATCH,
+// include/wio_input_latch.hxx).
+//
 // rgss_wio_poll is called once per frame from Graphics.update (gfx_update in
 // lib.cxx), next to rgss_sdl_poll / rgss_terminal_poll. Compiled only for the
 // Wio firmware (WIO_TERMINAL); an empty file otherwise.
@@ -14,6 +17,7 @@
 #ifdef WIO_TERMINAL
 
 #include "wio.hxx"
+#include "wio_input_latch.hxx"
 
 #include <mruby.h>
 #include <mruby/class.h>
@@ -46,16 +50,16 @@ extern "C" unsigned rgss_wio_mrb_state_size(void) {
 }
 
 extern "C" void rgss_wio_poll(mrb_state* M) {
-  const uint64_t cur = wio_input_scan();
-  const uint64_t changed = cur ^ g_prev;
-  if (changed) {
-    for (int key = 0; key < WIO_INPUT_KEY_COUNT; ++key) {
-      const uint64_t bit = 1ull << key;
-      if (changed & bit)
-        send_key(M, key, (cur & bit) != 0);
-    }
-    g_prev = cur;
-  }
+  uint64_t held = 0, pressed = 0;
+  wio_input_take(&held, &pressed);
+  g_prev = wio_input_apply(g_prev, held, pressed, [M](int key, bool press) {
+    send_key(M, key, press);
+  });
+}
+
+__attribute__((weak)) void wio_input_take(uint64_t* held, uint64_t* pressed) {
+  *held = wio_input_scan();
+  *pressed = 0;
 }
 
 #endif  // WIO_TERMINAL
