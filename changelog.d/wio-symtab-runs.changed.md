@@ -1,0 +1,1 @@
+- **Wio Terminal**: the compiled runtime's symbol table needs no sorted index, which takes 13 KB off the flash.
