@@ -25,6 +25,7 @@
 #   [:break, line] / [:continue, line]
 #   [:function, name_or_nil, params, body_block, line]
 #   [:literal, value, line]                  # Integer/Float/String/true/false/nil
+#   [:regex, pattern, flags, line]             # regex literal /.../flags (parsed; residual at eval)
 #   [:ref, name, line]
 #   [:this_expr, line]
 #   [:array, [expr, ...], line]
@@ -601,6 +602,9 @@ module TjsParser
       when :number
         advance
         [:literal, t[1], line]
+      when :regex
+        advance
+        [:regex, t[1], t[2], line]
       when :string
         advance
         [:literal, t[1], line]

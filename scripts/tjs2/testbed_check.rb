@@ -552,6 +552,21 @@ rescue StandardError => e
   check.call("address-of raised #{e.class}", false, true)
 end
 
+# --- regex literal (parsed; residual at eval) -------------------------------
+rx_src = '"abcdef".replace(/cd/, "ab");'
+rx_ast, rx_diags = TjsParser.parse_with_diagnostics(rx_src)
+check.call('regex literal parses with no diagnostics', rx_diags, [])
+check.call('regex literal tokenizes as :regex',
+           TjsLexer.tokenize(rx_src).any? { |t| t[0] == :regex && t[1] == 'cd' }, true)
+begin
+  TjsInterpreter.run(rx_ast)
+  check.call('regex literal raises InterpreterError', false, true)
+rescue TjsInterpreter::InterpreterError
+  check.call('regex literal raises InterpreterError', true, true)
+rescue StandardError => e
+  check.call("regex literal raised #{e.class}", false, true)
+end
+
 # --- empty arguments / parameters (void) ------------------------------------
 ea_src = 'function ea(a, b) { return a === void && b == 5; } var ea_r = !ea(, 5);'
 ea_ast, ea_diags = TjsParser.parse_with_diagnostics(ea_src)

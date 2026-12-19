@@ -325,6 +325,7 @@ module TjsInterpreter
       kind = node[0]
       case kind
       when :literal then node[1]
+      when :regex then raise InterpreterError, 'eval seed does not support regex literals yet'
       when :ref then scope.get(node[1])
       when :this_expr then scope
       when :array then evaluate_array(node, scope)
