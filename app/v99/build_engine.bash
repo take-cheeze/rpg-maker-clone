@@ -79,7 +79,7 @@ flags=(-mcpu=ck803 -Os -ffunction-sections -fdata-sections)
 # newlib links a second formatter for the integer-only printfs (assert uses one); the full one serves both
 "${tool}g++" "${flags[@]}" -nostartfiles -T "$app/v99_engine.ld" -Wl,--gc-sections \
   -Wl,--defsym=_vfiprintf_r=_vfprintf_r -Wl,--defsym=_svfiprintf_r=_svfprintf_r \
-  -Wl,--wrap=write -Wl,--wrap=_Z10v99_millisv -Wl,--wrap=_Z9v99_delaym -Wl,-Map="$out/engine.map" \
+  -Wl,--wrap=write -Wl,--wrap=malloc -Wl,--wrap=free -Wl,--wrap=realloc -Wl,--wrap=calloc -Wl,--wrap=_Z10v99_millisv -Wl,--wrap=_Z9v99_delaym -Wl,-Map="$out/engine.map" \
   "$out/start.o" -Wl,--start-group "$out/wio/lib/libmruby.a" "$out/unialgo.o" -Wl,--end-group -u v99_engine_main \
   -lm -o "$out/engine.elf"
 "${tool}objcopy" -O binary "$out/engine.elf" "$out/engine.bin"
