@@ -39,6 +39,11 @@
 #include <Arduino.h>
 #include <SPI.h>
 #include <Sipeed_ST7789.h>
+#include <string.h>
+#ifdef MAIX_FLUSH_ON_CORE1
+#include <bsp.h>
+#include <sleep.h>
+#endif
 
 // lcd_set_direction (the driver's C core, lcd.h, extern "C" itself) to
 // override the direction begin() installs -- see maix_display_create.
@@ -99,7 +104,7 @@ void delay_cb(uint32_t ms) {
   delay(ms);
 }
 
-void flush(int32_t x, int32_t y, int32_t w, int32_t h, const uint16_t* px) {
+void push(int32_t x, int32_t y, int32_t w, int32_t h, const uint16_t* px) {
   const uint16_t* src = px;
   if (((uint32_t)(w * h) & 1u) != 0u) {
     // Odd pixel count: the pair-wise copy below can't cover the tail --
@@ -141,6 +146,49 @@ void flush(int32_t x, int32_t y, int32_t w, int32_t h, const uint16_t* px) {
   lcd_set_direction(MAIX_DIRECTION);
   tft_write_command(INVERSION_DISPALY_ON);
 }
+
+#ifdef MAIX_FLUSH_ON_CORE1
+// FLUSH_CORE1: core 0 copies the finished frame and goes on with the game;
+// core 1, which runs nothing else, sends the copy to the panel. Only core 1
+// touches the panel while g_pending is set.
+static uint16_t s_frame[320 * 240];
+int32_t g_area[4];
+volatile bool g_pending = false;
+
+int push_core1(void*) {
+  for (;;) {
+    while (!g_pending)
+      usleep(200);
+    __sync_synchronize();
+    push(g_area[0], g_area[1], g_area[2], g_area[3], s_frame);
+    __sync_synchronize();
+    g_pending = false;
+  }
+  return 0;
+}
+
+void panel_wait() {
+  while (g_pending)
+    usleep(100);
+  __sync_synchronize();
+}
+
+void flush(int32_t x, int32_t y, int32_t w, int32_t h, const uint16_t* px) {
+  panel_wait();
+  memcpy(s_frame, px, static_cast<size_t>(w) * h * sizeof(uint16_t));
+  g_area[0] = x;
+  g_area[1] = y;
+  g_area[2] = w;
+  g_area[3] = h;
+  __sync_synchronize();
+  g_pending = true;
+}
+#else
+void panel_wait() {}
+void flush(int32_t x, int32_t y, int32_t w, int32_t h, const uint16_t* px) {
+  push(x, y, w, h, px);
+}
+#endif
 
 // Fills the whole physical panel with one RGB565 color, already in wire
 // byte order (MAIX_SWAP_16'd, matching what flush sends for real
@@ -202,6 +250,7 @@ void maix_panel_blit(int32_t x,
                      int32_t w,
                      int32_t h,
                      const uint16_t* pixels) {
+  panel_wait();
   const int32_t count = w * h;
   constexpr int32_t kMaxCount =
       static_cast<int32_t>(sizeof(s_flush_band) / sizeof(s_flush_band[0]));
@@ -270,6 +319,9 @@ RgssOwnDisplay* maix_display_create(int32_t hor_res, int32_t ver_res) {
   cfg.width = hor_res;
   cfg.height = ver_res;
   cfg.strip = frame;
+#ifdef MAIX_FLUSH_ON_CORE1
+  register_core1(push_core1, nullptr);
+#endif
   cfg.strip_px = px_count;
   cfg.flush = flush;
   cfg.tick_ms = tick_cb;

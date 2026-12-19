@@ -153,7 +153,8 @@ cc_c() {
   $CC $COMMON -std=gnu99 "$@" -c "$src_c" -o "$obj"
   OBJS+=("$obj")
 }
-cc_c "$rt/mrbrt.c" "${RT_FLAGS[@]}"
+# The runtime is every frame's hot path: -O2 over COMMON's -Os, as the PSP build.
+cc_c "$rt/mrbrt.c" "${RT_FLAGS[@]}" -O2
 # The host layer: newlib's calls (app/wio/mrbbc/files.c), which maix_embed.cxx and maix_sd_syscalls.cxx serve, over the
 # runtime's weak defaults. One object, so the archive member a reference pulls in has the newlib ones.
 $CC $COMMON -std=gnu99 -I"$rt" -c "$rt/mrbrt_host_default.c" -o "$work/host_default.o"

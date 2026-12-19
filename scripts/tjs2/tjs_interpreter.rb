@@ -194,6 +194,10 @@ module TjsInterpreter
         execute_for(node, scope)
       when :switch
         execute_switch(node, scope)
+      when :try
+        execute_try(node, scope)
+      when :throw
+        execute_throw(node, scope)
       when :for_in
         execute_for_in(node, scope)
       when :for_of
@@ -330,6 +334,31 @@ module TjsInterpreter
         end
         i += 1
       end
+    end
+
+    def execute_try(node, scope)
+      # [:try, try_body, catch_param, catch_body, finally_body, line]
+      try_body = node[1]
+      catch_param = node[2]
+      catch_body = node[3]
+      finally_body = node[4]
+      thrown = nil
+      begin
+        execute(try_body, scope) if try_body
+      rescue StandardError => e
+        thrown = e
+        if catch_body
+          scope.define(catch_param, e.message) if catch_param
+          execute(catch_body, scope)
+        end
+      end
+      execute(finally_body, scope) if finally_body
+    end
+
+    def execute_throw(node, scope)
+      # [:throw, expr_or_nil, line]
+      value = node[1] ? evaluate(node[1], scope) : nil
+      raise StandardError, value.to_s
     end
 
     def execute_for_in(node, scope)
