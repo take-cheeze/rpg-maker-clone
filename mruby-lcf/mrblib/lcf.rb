@@ -1083,6 +1083,11 @@ module LCF
       d.nil? ? nil : chunk_value_bytes(d)
     end
 
+    # The record's own bytes while nothing has written it, nil after: Array1D.new over them reads the same record.
+    def lazy_bytes
+      @data ? nil : @buf
+    end
+
     # Chunk +idx+ as #[] decodes it, from +bytes+ (its #raw_chunk) and not kept: a caller that keys on the bytes holds
     # the one copy.
     def decode_chunk idx, bytes

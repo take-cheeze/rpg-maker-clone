@@ -10590,7 +10590,7 @@ module Game
       @common_event_exec = {}
       @map_event_exec = {}
       @map_event_positions = EventPositions.new
-      @map_event_route_index = {}
+      @map_event_route_index = EventPositions.new
       @tile_substitutions = [{}, {}]
       @system_bgm = {}
       @system_sfx = {}
