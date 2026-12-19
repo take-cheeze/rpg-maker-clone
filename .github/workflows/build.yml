@@ -720,7 +720,9 @@ jobs:
 
       # Shallow, and only the gems the checks read.
       - name: Init submodules
-        run: git submodule update --init --depth 1 3rd/mruby-stringio 3rd/mruby-marshal 3rd/mruby-onig-regexp 3rd/nfcxx
+        run: |
+          git submodule update --init --depth 1 3rd/mruby-stringio 3rd/mruby-marshal 3rd/mruby-onig-regexp 3rd/nfcxx \
+            3rd/fatfs
 
       - uses: nixbuild/nix-quick-install-action@v36
       - name: Restore and cache Nix store
@@ -856,6 +858,8 @@ jobs:
               ruby scripts/wio/mrbbc_names_check.rb
               # The board uploaders' serial framing, against fake boards on a pty.
               ruby scripts/serial/upload_protocol_check.rb
+              # The Maix Amigo's SD file layer (FatFs, long UTF-8 names) on a RAM disk.
+              ruby scripts/maix/fatfs_check.rb
 
       # Runs the host-side checks (the CHECKS list in scripts/coverage/report.rb)
       # under CRuby's Coverage stdlib. Report-only: no floor is enforced.
