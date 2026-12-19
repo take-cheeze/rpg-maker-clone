@@ -37,7 +37,7 @@ constexpr size_t kBlock = 256;
 // DAC samples per mixed one: the noise of 8 bits spreads above hearing.
 constexpr int kOver = 4;
 // Gain before the limiter, Q8: the DAC has 8 bits, so use them.
-constexpr int32_t kGain = 2 << 8;
+constexpr int32_t kGain = 3 << 7;  // 1.5
 constexpr size_t kRead = 1024;
 // A music file's size limit; the whole of it sits in the heap while it plays.
 constexpr size_t kMaxSong = 128 * 1024;
