@@ -22,7 +22,10 @@ struct lcf_rom_ext_entry {
 extern const unsigned lcf_rom_node_count;
 extern const unsigned lcf_rom_ext_count;
 extern const uint16_t lcf_rom_node_first[];
-extern const uint16_t lcf_rom_pairs[];
+extern const uint8_t lcf_rom_node_shape[];
+extern const uint16_t lcf_rom_shape_first[];
+extern const uint16_t lcf_rom_keys[];
+extern const uint16_t lcf_rom_values[];
 extern const lcf_rom_ext_entry lcf_rom_ext[];
 extern const uint16_t lcf_rom_words[];
 extern const double lcf_rom_doubles[];
@@ -130,6 +133,19 @@ inline mrb_value word_value(mrb_state* M, uint16_t w) {
   }
 }
 
+// A node's pairs: its shape's key words and its own value words, in parallel.
+struct Pairs {
+  const uint16_t* keys;
+  const uint16_t* values;
+  unsigned n;
+};
+inline Pairs pairs_of(unsigned node) {
+  const unsigned s = lcf_rom_node_shape[node];
+  const unsigned first = lcf_rom_shape_first[s];
+  return {lcf_rom_keys + first, lcf_rom_values + lcf_rom_node_first[node],
+          static_cast<unsigned>(lcf_rom_shape_first[s + 1]) - first};
+}
+
 // The key word Hash#[] would match, or 0 (no pair has it) for a key no schema
 // Hash holds: only Symbols and Integers 0 .. 0x7fff are keys, and eql? never
 // matches another class.
@@ -151,9 +167,10 @@ inline mrb_value get(mrb_state* M, mrb_value h, mrb_value key) {
   if (k == 0) {
     return mrb_nil_value();
   }
-  for (unsigned p = lcf_rom_node_first[n]; p < lcf_rom_node_first[n + 1]; ++p) {
-    if (lcf_rom_pairs[2 * p] == k) {
-      return word_value(M, lcf_rom_pairs[2 * p + 1]);
+  const Pairs pairs = pairs_of(n);
+  for (unsigned p = 0; p < pairs.n; ++p) {
+    if (pairs.keys[p] == k) {
+      return word_value(M, pairs.values[p]);
     }
   }
   return mrb_nil_value();
@@ -188,17 +205,17 @@ inline mrb_value field_id(mrb_state* M, mrb_value t, mrb_sym name) {
   if (want == 0 || name_key == 0) {
     return found;
   }
-  for (unsigned p = lcf_rom_node_first[n]; p < lcf_rom_node_first[n + 1]; ++p) {
-    const uint16_t k = lcf_rom_pairs[2 * p];
-    const uint16_t v = lcf_rom_pairs[2 * p + 1];
+  const Pairs fields = pairs_of(n);
+  for (unsigned p = 0; p < fields.n; ++p) {
+    const uint16_t k = fields.keys[p];
+    const uint16_t v = fields.values[p];
     if (!(k & 0x8000) || (v & 0xf000) != 0x8000) {
       continue;  // a field is an Integer key whose value is a node (tag 0)
     }
-    const unsigned f = v & 0xfff;
-    for (unsigned q = lcf_rom_node_first[f]; q < lcf_rom_node_first[f + 1];
-         ++q) {
-      if (lcf_rom_pairs[2 * q] == name_key) {
-        if (lcf_rom_pairs[2 * q + 1] == want) {
+    const Pairs field = pairs_of(v & 0xfff);
+    for (unsigned q = 0; q < field.n; ++q) {
+      if (field.keys[q] == name_key) {
+        if (field.values[q] == want) {
           found = mrb_fixnum_value(k & 0x7fff);
         }
         break;
@@ -214,11 +231,10 @@ inline mrb_value field_id(mrb_state* M, mrb_value t, mrb_sym name) {
 // Hash#keys of node `h`: a new Array, in insertion (source) order.
 inline mrb_value keys(mrb_state* M, mrb_value h) {
   const unsigned n = node_of(M, h);
-  const unsigned first = lcf_rom_node_first[n];
-  const unsigned last = lcf_rom_node_first[n + 1];
-  mrb_value out = mrb_ary_new_capa(M, static_cast<mrb_int>(last - first));
-  for (unsigned p = first; p < last; ++p) {
-    const uint16_t k = lcf_rom_pairs[2 * p];
+  const Pairs pairs = pairs_of(n);
+  mrb_value out = mrb_ary_new_capa(M, static_cast<mrb_int>(pairs.n));
+  for (unsigned p = 0; p < pairs.n; ++p) {
+    const uint16_t k = pairs.keys[p];
     mrb_ary_push(M, out,
                  k & 0x8000 ? mrb_fixnum_value(k & 0x7fff)
                             : mrb_symbol_value(LCF_ROM_WORD_SYM(k)));
