@@ -1167,12 +1167,14 @@ __attribute__((cold)) mrb_value read_at(mrb_state* M, mrb_value) {
   }
   if (!fp || std::strcmp(path, g_external.path) != 0 ||
       std::fseek(fp, at, SEEK_SET))
-    mrb_raisef(M, mrb_class_get(M, "RuntimeError"), "cannot read %s", path);
+    mrb_raisef(M, mrb_exc_get_id(M, MRB_ERROR_SYM(RuntimeError)),
+               "cannot read %s", path);
   // the mrbbc runtime's mrb_str_new takes no null pointer
   std::string buf(static_cast<size_t>(n), '\0');
   const size_t got = std::fread(buf.data(), 1, buf.size(), fp);
   if (std::ferror(fp))
-    mrb_raisef(M, mrb_class_get(M, "RuntimeError"), "cannot read %s", path);
+    mrb_raisef(M, mrb_exc_get_id(M, MRB_ERROR_SYM(RuntimeError)),
+               "cannot read %s", path);
   return mrb_str_new(M, buf.data(), static_cast<mrb_int>(got));
 }
 
