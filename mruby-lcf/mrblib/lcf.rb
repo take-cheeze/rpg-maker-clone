@@ -1045,6 +1045,14 @@ module LCF
       d && LCF.unpack_int16(d, LCF.int16_signed?(LCF.sget(LCF.elements_of(@schema), idx)))
     end
 
+    # BYTES_AT: the chunk's bytes as the file holds them (nil when absent), where #[] of an :int8_array or
+    # :int16_array makes an Array, a word a value.
+    def bytes_at name
+      idx = field_id(name)
+      data = @data
+      chunk_value_bytes(data ? data[idx] : buf_bytes(idx))
+    end
+
     # INT16_AT: #int16_values's count, and its value +i+ read in place (a negative +i+ counts from the end), or nil
     # past either end or for an absent chunk. An actor's parameter curve is several hundred values, which #int16_values
     # unpacks into an Array a word each to read six.

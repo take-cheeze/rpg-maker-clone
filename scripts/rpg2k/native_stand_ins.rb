@@ -61,3 +61,15 @@ class Hash
 
   def id_limit = empty? ? 0 : keys.max + 1
 end
+
+require 'ostruct'
+
+# LCF::Array1D#bytes_at for the chipset rows the checks fake with Structs: their tables are Arrays.
+module FixtureRowBytes
+  def bytes_at(name)
+    values = self[name]
+    values && (name == :terrain_data ? values.flat_map { |v| [v & 0xff, (v >> 8) & 0xff] } : values).pack('C*')
+  end
+end
+Struct.include(FixtureRowBytes)
+OpenStruct.include(FixtureRowBytes)

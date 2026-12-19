@@ -1,0 +1,1 @@
+- Wio: a map's chipset keeps its passability and terrain tables as bytes, not Arrays (about 3 KB more free heap).
