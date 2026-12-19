@@ -131,9 +131,9 @@ void boot_game(RgssOwnDisplay* disp) {
 }  // namespace
 
 void setup(void) {
-  // At the framework's 400 MHz this board stops at random, both cores at once;
-  // the cause is not known.
-  sysctl_cpu_set_freq(300000000UL);
+  // At 300 MHz and the framework's 400 MHz this board stops at random, both
+  // cores at once; the cause is not known.
+  sysctl_cpu_set_freq(200000000UL);
   Serial.begin(115200);
   Serial.println("maix-game: setup");
 

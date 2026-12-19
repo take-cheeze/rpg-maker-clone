@@ -1,1 +1,1 @@
-- **Maix Amigo**: the random freeze is gone (300 MHz), and a game loads from the SD card in seconds.
+- **Maix Amigo**: the random freeze is gone (200 MHz), and a game loads from the SD card in seconds.
