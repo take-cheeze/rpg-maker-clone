@@ -62,10 +62,12 @@ module TjsInterpreter
   # Dictionary methods (count, assign, clear, remove) dispatched on Hash
   # receivers. `callable` is a Proc taking (args, scope) or just (args).
   class NativeFunction
-    attr_reader :name, :callable
-    def initialize(name, callable)
+    attr_reader :name, :callable, :method_name, :bound_receiver
+    def initialize(name, callable, method_name = nil, bound_receiver = nil)
       @name = name
       @callable = callable
+      @method_name = method_name
+      @bound_receiver = bound_receiver
     end
   end
 
@@ -142,8 +144,9 @@ module TjsInterpreter
       # Dictionary -- a small set of static helpers. Dictionary.assign is the
       # one used by the KRKRZ corpus (assigns keys from a source Hash).
       dictionary = {}
-      dictionary['assign'] = NativeFunction.new('Dictionary.assign',
-        lambda { |args, _scope| raise InterpreterError, 'eval seed does not support Dictionary.assign yet' })
+      %w[count clear remove assign].each do |m|
+        dictionary[m] = NativeFunction.new("Dictionary.#{m}", nil, m, nil)
+      end
       scope.define('Dictionary', dictionary)
     end
 
@@ -624,7 +627,7 @@ module TjsInterpreter
       end
       if obj.is_a?(Hash) && DICTIONARY_METHODS.include?(prop)
         # Bind the method to the receiver so d.count() works.
-        NativeFunction.new(prop, lambda { |args, _s| call_dictionary_method(obj, prop, args) })
+        NativeFunction.new(prop, lambda { |args, _s| call_dictionary_method(obj, prop, args) }, prop, obj)
       else
         access_member_value(obj, prop)
       end
@@ -708,7 +711,23 @@ module TjsInterpreter
       when TjsFunction
         call_user_function(callee, args)
       when NativeFunction
-        callee.callable.call(args, @global)
+        if callee.method_name
+          recv = callee.bound_receiver
+          margs = args
+          if recv.nil?
+            # unbound: first arg is the receiver
+            if args.empty? || !args[0].is_a?(Hash)
+              raise InterpreterError, "Dictionary method needs a receiver"
+            end
+            recv = args[0]
+            margs = args[1..-1] || []
+          end
+          call_dictionary_method(recv, callee.method_name, margs)
+        elsif callee.callable
+          callee.callable.call(args, @global)
+        else
+          raise InterpreterError, "call of non-function / unsupported builtin (#{callee.class})"
+        end
       else
         # This is where krkr builtins (KAGParser/System/Storages) would be
         # reached; the seed intentionally provides none. An optional-chain
@@ -926,8 +945,32 @@ module TjsInterpreter
         when Array then left.is_a?(Integer) && left >= 0 && left < right.length
         else false
         end
-      when 'incontextof' then raise InterpreterError, 'eval seed does not support incontextof yet'
-      when 'instanceof' then false # object model not in the seed
+      when 'incontextof'
+        # Bind a function to a receiver object.
+        if left.is_a?(NativeFunction) && left.method_name
+          NativeFunction.new(left.name, nil, left.method_name, right)
+        elsif left.is_a?(NativeFunction) && left.callable
+          # Wrap callable with bound receiver (for non-Dictionary natives)
+          bound_recv = right
+          orig_callable = left.callable
+          NativeFunction.new(left.name, lambda { |args, sc| orig_callable.call(args, sc) })
+        else
+          left
+        end
+      when 'instanceof'
+        type_name = right.is_a?(String) ? right : nil
+        case type_name
+        when 'void', 'null', 'undefined' then left.nil?
+        when 'Boolean' then left == true || left == false
+        when 'Number', 'Integer', 'Real', 'String', 'Octet' then false
+        when 'Array' then left.is_a?(Array)
+        when 'Dictionary' then left.is_a?(Hash) && !left.key?('__class__')
+        when 'Object' then left.is_a?(Hash) || left.is_a?(Array) || left.is_a?(TjsFunction) || left.is_a?(NativeFunction)
+        when 'Function' then left.is_a?(TjsFunction) || left.is_a?(NativeFunction)
+        else
+          # class name or unknown type
+          left.is_a?(Hash) && left.key?('__class__') && left['__class__'] == type_name
+        end
       else
         raise InterpreterError, "eval seed: unsupported operator #{op.inspect}"
       end
