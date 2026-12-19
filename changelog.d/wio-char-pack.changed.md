@@ -1,0 +1,1 @@
+- **Wio Terminal**: large maps use less heap (8 bytes per event character).
