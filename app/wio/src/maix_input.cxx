@@ -3,9 +3,10 @@
 // each change (lib.cxx's input_poll calls rgss_maix_poll under MAIX_BUILD).
 //
 // The pad (GD32F150 at 0x4A) and the touch controller (FT6X36 at 0x38) are on
-// I2C1. They are read through the controller's registers: Arduino's Wire fails
-// reads from the pad and leaves the bus stuck until a power cycle, and the
-// SDK's i2c_recv_data waits forever for a device that says nothing.
+// I2C1, with the audio codec (maix_audio.cxx, core 0 only). They are read
+// through the controller's registers: Arduino's Wire fails reads from the pad
+// and leaves the bus stuck until a power cycle, and the SDK's i2c_recv_data
+// waits forever for a device that says nothing.
 
 #include "maix.hxx"
 #include "maix_gamepad_layout.h"
@@ -95,6 +96,24 @@ bool i2c_read(Device* d, const uint8_t* reg, uint8_t* out, int n) {
   return true;
 }
 
+// Writes `n` bytes as one transaction.
+bool i2c_write(Device* d, const uint8_t* bytes, int n) {
+  i2c_target(d->addr);
+  volatile i2c_t* a = i2c[I2C_DEVICE_1];
+  (void)a->clr_tx_abrt;
+  for (int i = 0; i < n; ++i)
+    a->data_cmd = I2C_DATA_CMD_DATA(bytes[i]);
+  const uint32_t t0 = millis();
+  while (!(a->status & I2C_STATUS_TFE) || (a->status & I2C_STATUS_ACTIVITY)) {
+    if (a->tx_abrt_source != 0 || millis() - t0 > kReadMs)
+      break;
+  }
+  if (a->tx_abrt_source == 0 && millis() - t0 <= kReadMs)
+    return true;
+  g_i2c_ready = false;
+  return false;
+}
+
 // The pad: a byte of buttons and a byte that is 252 unless X or Y is held.
 uint32_t pad_keys() {
   uint8_t b[2];
@@ -179,6 +198,18 @@ uint32_t side_keys() {
 }
 
 }  // namespace
+
+// The codec is set up once, so a failure is retried by nothing: no back-off.
+bool maix_i2c_write_reg(uint8_t addr, uint8_t reg, uint8_t value) {
+  Device d = {addr, "codec", 0, 0};
+  const uint8_t bytes[2] = {reg, value};
+  return i2c_write(&d, bytes, 2);
+}
+
+bool maix_i2c_read_reg(uint8_t addr, uint8_t reg, uint8_t* value) {
+  Device d = {addr, "codec", 0, 0};
+  return i2c_read(&d, &reg, value, 1);
+}
 
 void maix_input_init(void) {
   fpioa_set_function(kSclPin, FUNC_I2C1_SCLK);
