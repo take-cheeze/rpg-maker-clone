@@ -22,6 +22,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "midi_synth.h"
 #include "rgss_audio.hxx"
@@ -55,7 +56,15 @@ struct Sound {
 
 // What the engine task asks of the mixer.
 struct Command {
-  enum Kind { kSound, kPlay, kJingle, kStop, kStopJingle, kVolume } kind;
+  enum Kind {
+    kSound,
+    kPlay,
+    kJingle,
+    kStop,
+    kStopJingle,
+    kVolume,
+    kPause
+  } kind;
   Sound sound;
   SynthSong* song;
   int volume, tempo, fade_ms;
@@ -72,6 +81,8 @@ struct Voice {
 
 dac_continuous_handle_t g_dac;
 QueueHandle_t g_queue;
+TaskHandle_t g_task;
+SemaphoreHandle_t g_paused;
 std::atomic<uint32_t> g_tone_step{0};  // phase per output sample, 32-bit turn
 Voice g_voices[kVoices];
 // Null without a sound bank: then the music is wio_audio.cxx's square wave.
@@ -155,6 +166,12 @@ void apply(const Command& c) {
       break;
     case Command::kVolume:
       g_synth->volume(c.volume);
+      break;
+    case Command::kPause:
+      dac_continuous_disable(g_dac);
+      xSemaphoreGive(g_paused);
+      ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+      dac_continuous_enable(g_dac);
       break;
   }
 }
@@ -429,10 +446,11 @@ void noTone(uint8_t) {
 
 void m5core_audio_install() {
   g_queue = xQueueCreate(8, sizeof(Command));
+  g_paused = xSemaphoreCreateBinary();
   synth_begin();
   // Above the engine and on the other core, so a slow frame does not starve it.
   if (!g_queue || !dac_begin() ||
-      xTaskCreatePinnedToCore(mix_task, "audio", 6144, nullptr, 6, nullptr,
+      xTaskCreatePinnedToCore(mix_task, "audio", 6144, nullptr, 6, &g_task,
                               0) != pdPASS) {
     ESP_LOGE(kTag, "audio: no sound, the mixer did not start");
     return;
@@ -451,4 +469,17 @@ void m5core_audio_install() {
     backend.me_fade = me_fade;
   }
   rgss_audio_install_backend(&backend);
+}
+
+void m5core_audio_pause() {
+  if (!g_task)
+    return;
+  send(Command::kPause);
+  if (xSemaphoreTake(g_paused, pdMS_TO_TICKS(1000)) != pdTRUE)
+    ESP_LOGE(kTag, "audio: the mixer did not pause");
+}
+
+void m5core_audio_resume() {
+  if (g_task)
+    xTaskNotifyGive(g_task);
 }

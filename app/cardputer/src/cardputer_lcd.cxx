@@ -211,3 +211,13 @@ void cardputer_lcd_wait() {
     ESP_LOGE(kTag, "lcd: %s", esp_err_to_name(err));
   g_in_flight = false;
 }
+
+void cardputer_lcd_sleep(bool on) {
+  if (on) {
+    command({0x28, 0, {}, 0});  // DISPOFF
+    command({0x10, 0, {}, 5});  // SLPIN
+  } else {
+    command({0x11, 0, {}, 120});  // SLPOUT
+    command({0x29, 0, {}, 0});    // DISPON
+  }
+}

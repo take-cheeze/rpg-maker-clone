@@ -36,3 +36,7 @@ Sound effects are the WAV files in `Sound/` (PCM, 8 or 16-bit), three at once; W
 
 A FACES Gamepad Face gives the D-pad, A (confirm), B (cancel), Select and Start. The front buttons are cancel, down,
 confirm.
+
+Hold Start (or both outer front buttons) to suspend: screen and sound off until a front button is pressed. Hold Select
+for three seconds to power off; unsaved progress is lost, and the red button (or the left front button on USB power)
+starts it again.

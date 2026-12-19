@@ -16,3 +16,5 @@ void cardputer_lcd_write(const uint16_t* swapped, size_t count);
 // is the panel's until the next call here or cardputer_lcd_wait().
 void cardputer_lcd_queue(const uint16_t* swapped, size_t count);
 void cardputer_lcd_wait();
+// The panel's sleep mode; its picture is kept. The backlight is the caller's.
+void cardputer_lcd_sleep(bool on);
