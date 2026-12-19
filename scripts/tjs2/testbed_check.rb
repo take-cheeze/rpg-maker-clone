@@ -605,6 +605,23 @@ rescue StandardError => e
   check.call("Scripts.execStorage raised #{e.class}", false, true)
 end
 
+# --- do-while and switch -----------------------------------------------------
+dw_src = 'var dw_x = 0; do { dw_x++; } while (dw_x < 3);'
+dw_ast, dw_diags = TjsParser.parse_with_diagnostics(dw_src)
+check.call('do-while parses with no diagnostics', dw_diags, [])
+dw_interp = TjsInterpreter.run(dw_ast)
+check.call('do-while runs body then checks condition', dw_interp.lookup('dw_x'), 3)
+
+sw_src = 'var sw_r = ""; var sw_v = 2; switch (sw_v) { case 1: sw_r += "a"; case 2: sw_r += "b"; case 3: sw_r += "c"; break; default: sw_r += "d"; }'
+sw_ast, sw_diags = TjsParser.parse_with_diagnostics(sw_src)
+check.call('switch parses with no diagnostics', sw_diags, [])
+sw_interp = TjsInterpreter.run(sw_ast)
+check.call('switch fall-through collects bc', sw_interp.lookup('sw_r'), "bc")
+
+sw2_src = 'var sw2_r = ""; var sw2_v = 99; switch (sw2_v) { case 1: sw2_r = "a"; break; default: sw2_r = "d"; }'
+sw2_interp = TjsInterpreter.run(TjsParser.parse(sw2_src))
+check.call('switch default branch', sw2_interp.lookup('sw2_r'), "d")
+
 # --- result ------------------------------------------------------------------
 if errors.empty?
   puts "ok: TJS2 lexer/parser + tiny eval (#{tokens.size} fixture tokens, " \
