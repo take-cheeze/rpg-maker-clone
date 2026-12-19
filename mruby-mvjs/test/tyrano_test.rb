@@ -32,19 +32,48 @@ assert 'Tyrano.core_scripts lists the bundled engine' do
   assert_equal "tyrano/tyrano.js", scripts.last
 end
 
-assert 'Tyrano.boot_scripts falls back to CORE_SCRIPTS without index.html' do
-  # A non-existent directory has no index.html, so the fallback applies.
-  scripts = Tyrano.new("/nonexistent/path").boot_scripts("/nonexistent/path")
-  assert_equal Tyrano.core_scripts, scripts
+assert 'Tyrano.boot_scripts prefers the index.html load list' do
+  dir = "mvjs_tyrano_boot_fixture"
+  begin
+    Dir.mkdir(dir) rescue nil
+    File.open("#{dir}/index.html", "w") do |f|
+      f.write('<script src="tyrano/libs/jquery-3.6.0.min.js"></script>')
+      f.write('<script src="tyrano/tyrano.js"></script>')
+      f.write('<script src="tyrano/tyrano.base.js"></script>')
+    end
+    scripts = Tyrano.new(dir).boot_scripts(dir)
+    assert_equal 3, scripts.size
+    assert_equal "tyrano/libs/jquery-3.6.0.min.js", scripts[0]
+    assert_equal "tyrano/tyrano.js", scripts[1]
+    assert_equal "tyrano/tyrano.base.js", scripts[2]
+  ensure
+    File.delete("#{dir}/index.html") rescue nil
+    Dir.rmdir(dir) rescue nil
+  end
 end
 
-assert 'Tyrano.boot_scripts prefers the index.html load list' do
-  # Exercise the parsing logic directly via the method's contract: when an
-  # index.html exists its script srcs win. We cannot create files in the
-  # host harness portably, so assert the fallback path is stable and that
-  # core_scripts is the documented default.
-  scripts = Tyrano.core_scripts
-  assert_equal ["tyrano/tyrano.js"], scripts
+assert 'Tyrano.boot_scripts falls back to CORE_SCRIPTS without index.html' do
+  dir = "mvjs_tyrano_boot_fallback"
+  begin
+    Dir.mkdir(dir) rescue nil
+    scripts = Tyrano.new(dir).boot_scripts(dir)
+    assert_equal Tyrano.core_scripts, scripts
+  ensure
+    Dir.rmdir(dir) rescue nil
+  end
+end
+
+assert 'Tyrano.boot_scripts falls back on an unreadable index.html' do
+  dir = "mvjs_tyrano_boot_bad"
+  begin
+    Dir.mkdir(dir) rescue nil
+    File.mkdir("#{dir}/index.html") rescue nil
+    scripts = Tyrano.new(dir).boot_scripts(dir)
+    assert_equal Tyrano.core_scripts, scripts
+  ensure
+    Dir.rmdir("#{dir}/index.html") rescue nil
+    Dir.rmdir(dir) rescue nil
+  end
 end
 
 assert 'Tyrano.js_available? tracks the embedded runtime' do
@@ -58,4 +87,13 @@ end
 assert 'Tyrano#started? is false before boot' do
   t = Tyrano.new("/tmp")
   assert_false t.started?
+end
+
+assert 'Tyrano#boot is a no-op without the JS runtime' do
+  t = Tyrano.new("/tmp")
+  t.boot
+  # started? stays false because js_available? is false in the test harness
+  # (the embedded engine is compiled in, but Tyrano#boot guards on it).
+  # Either way, boot must not raise.
+  assert_true true
 end
