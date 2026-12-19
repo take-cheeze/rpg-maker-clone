@@ -574,6 +574,37 @@ check.call('empty arg parses with no diagnostics', ea_diags, [])
 ea_interp = TjsInterpreter.run(ea_ast)
 check.call('empty arg evaluates to void (not failed)', ea_interp.lookup('ea_r'), false)
 
+# --- krkr builtins (Debug, Scripts, Dictionary methods) ----------------------
+bi_src = <<~TJS
+  var bi_d = %["a", 1, "b", 2];
+  var bi_c = bi_d.count();
+  bi_d.remove("a");
+  var bi_hasA = "a" in bi_d;
+  var bi_d2 = %["c", 3];
+  bi_d.assign(bi_d2);
+  var bi_hasC = "c" in bi_d;
+  var bi_cval = bi_d["c"];
+  bi_d.clear();
+  var bi_empty = bi_d.count();
+TJS
+bi_ast, bi_diags = TjsParser.parse_with_diagnostics(bi_src)
+check.call('builtins parse with no diagnostics', bi_diags, [])
+bi_interp = TjsInterpreter.run(bi_ast)
+check.call('Dictionary count', bi_interp.lookup('bi_c'), 2)
+check.call('Dictionary remove', bi_interp.lookup('bi_hasA'), false)
+check.call('Dictionary assign', bi_interp.lookup('bi_hasC'), true)
+check.call('Dictionary assign value', bi_interp.lookup('bi_cval'), 3)
+check.call('Dictionary clear', bi_interp.lookup('bi_empty'), 0)
+
+begin
+  TjsInterpreter.run(TjsParser.parse('Scripts.execStorage("x.tjs");'))
+  check.call('Scripts.execStorage raises', false, true)
+rescue TjsInterpreter::InterpreterError
+  check.call('Scripts.execStorage raises', true, true)
+rescue StandardError => e
+  check.call("Scripts.execStorage raised #{e.class}", false, true)
+end
+
 # --- result ------------------------------------------------------------------
 if errors.empty?
   puts "ok: TJS2 lexer/parser + tiny eval (#{tokens.size} fixture tokens, " \
