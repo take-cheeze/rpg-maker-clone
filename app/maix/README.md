@@ -112,34 +112,17 @@ is confirmed against real hardware -- see the color-fix paragraph under
 
 ## Input (PlatformIO side)
 
-`app/wio/src/maix_input.cxx`: a minimal FT6X36 capacitive-touch reader
-(I2C1 via `Wire1`, five registers, no vendor library -- Maixduino ships
-none for this chip) scanned into a bitmask, plus `rgss_maix_poll`, which
-diffs it against the previous frame into `RGSS::Input.press`/`release`
-(the SDL bridge's shape). `lib.cxx` calls the poll from `input_poll` under
-`MAIX_BUILD`, so the real game loop drains it for free; firmwares without
-one call it directly. With no panel attached (Renode included) every read
-is zero -- exactly the idle state, never a hang (the I2C status/FIFO Tags
-in `boot.resc` are what guarantee that).
+`app/wio/src/maix_input.cxx` reads three sources into one bitmask and forwards changes to `RGSS::Input`:
 
-A raw touch has no direction on its own, so `app/wio/src/maix_gamepad.cxx`
-draws a virtual D-pad plus Confirm (C) and Cancel (B) buttons (grep finds
-no `Input::A` reference anywhere in mruby-rpg2k's scenes, so that is all
-the screen space is spent on) as outlines in the panel's margins, beside
-whatever the current RPG2k scene rendered, and `maix_input.cxx` hit-tests
-raw touch against the identical geometry
-(`app/wio/src/maix_gamepad_layout.h`) to pick a key. Outline-only, no
-fill, on purpose -- a translucent fill over the D-pad's own footprint was
-enough to drop `maix-smoke`'s title-screen color check below its own
-threshold, confirmed by actually measuring it under Renode. The raw
-touch -> screen-space transform is derived from the display's own MADCTL
-rotation bits, not independently confirmed against a real touch on real
-hardware (see that function's own comment); `rgss_maix_poll` prints
-`maix-gamepad: touch raw=(x,y) -> KEY` on every press specifically so that
-can be checked without a camera on the device.
+| Source | Game |
+|---|---|
+| The case's gamepad (I2C1, 0x4A): D-pad, A, B or X, Y | move, confirm, cancel, the A button |
+| The three keys on the top edge (IO23, IO16, IO20) | up, confirm, down |
+| The touch panel (FT6X36, 0x38): the pad `maix_gamepad.cxx` draws in the margins | move, confirm, cancel |
 
-The three keys on the case's top edge are up (IO23), confirm (IO16) and down (IO20). `maix_game_sd` also builds with
-`MAIX_LCD_PLAIN_565`, for a panel that shows wrong colours without it.
+Select and Start are unused. A device that does not answer is logged once and asked again every second.
+
+`maix_game_sd` also builds with `MAIX_LCD_PLAIN_565`, for a panel that shows wrong colours without it.
 
 ## SD layer (opt-in)
 
@@ -293,29 +276,7 @@ port lives here under `app/maix/`.
   driven on real hardware; whether the other 240 rows are addressable, and
   whether that is the whole physical panel or needs a rotation, is
   unresolved.
-- **Gamepad touch calibration**: the virtual D-pad/Confirm/Cancel overlay's
-  raw-touch-to-screen-space transform (see "Input" above) is derived from
-  the display's rotation bits, not confirmed against a real finger on
-  real hardware -- unlike the display's own direction/color fixes, this
-  one still needs that pass before it can be trusted.
 - **LCD controller check**: Amigo shipped as TFT and IPS panel revisions
   (two different schematics, `Maix_Amigo_2960`/`Maix_Amigo_2970`); the
   color/orientation fixes above were verified against one physical unit,
   not both revisions.
-- **Physical Gamepad module (case D-pad/A/B/X/Y/Select/Start)**: this is
-  Sipeed's separate I2C Gamepad module (GD32F150G, address `0x4A` on the
-  same I2C1 bus as touch --
-  en.wiki.sipeed.com/hardware/en/modules/Gamepad.html has the protocol),
-  confirmed physically attached to at least one test unit, and
-  `maix_input.cxx`'s `gamepad_scan` implements it -- but it is not wired
-  into `maix_input_scan`. On real hardware the module never once acked a
-  read, and polling it (at any rate tried, even a single one-off read)
-  dragged touch's own I2C1 transactions into the same multi-hundred-ms
-  slowdown, with no working button to show for it.
-  `app/maix/patch_wire_i2c_timeout.py` patches `framework-maixduino`'s
-  `Wire.cpp` (its I2C wait loops had no timeout at all -- an address that
-  can't cleanly NACK spun forever, confirmed to wedge the board solid,
-  sometimes badly enough that even a full CPU reset couldn't clear it,
-  only cutting power to the board could) so this can no longer hang, but
-  that alone didn't make the module usable. See `maix_input.cxx`'s own
-  comment for the full trail before touching this again.
