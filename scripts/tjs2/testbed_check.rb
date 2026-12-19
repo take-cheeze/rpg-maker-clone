@@ -517,6 +517,41 @@ rescue StandardError => e
   check.call("for-of on null raised #{e.class}", false, true)
 end
 
+# --- colon-separated Dictionary literal + void/property/&/* residuals ---------
+colon_src = '%[ "a": 1, "b": 2 ]'
+colon_ast, colon_diags = TjsParser.parse_with_diagnostics(colon_src)
+check.call('colon dict parses with no diagnostics', colon_diags, [])
+check.call('colon dict evaluates to ordered Hash',
+           TjsInterpreter.run(TjsParser.parse(colon_src + '; var __d = ' + colon_src)).lookup('__d'),
+           { 'a' => 1, 'b' => 2 })
+
+void_src = 'var vv = void;'
+void_ast, void_diags = TjsParser.parse_with_diagnostics(void_src)
+check.call('void standalone parses with no diagnostics', void_diags, [])
+vv_interp = TjsInterpreter.run(void_ast)
+check.call('void standalone evaluates to nil', vv_interp.lookup('vv'), nil)
+
+prop_src = 'property foo { getter { return 1; } }'
+prop_ast, prop_diags = TjsParser.parse_with_diagnostics(prop_src)
+check.call('property records a residual diagnostic',
+           prop_diags.any? { |lvl, _, _| lvl == :residual }, true)
+check.call('property parses to a skip_stmt node',
+           prop_ast[1].any? { |n| n[0] == :skip_stmt }, true)
+
+# & and * parse as unary nodes but raise a structured InterpreterError at eval.
+amp_src = 'var __r = &x;'
+amp_ast = TjsParser.parse(amp_src)
+check.call('address-of parses to a unary node',
+           amp_ast[1][0][1][0][1][0], :unary)
+begin
+  TjsInterpreter.run(amp_ast)
+  check.call('address-of raises InterpreterError', false, true)
+rescue TjsInterpreter::InterpreterError
+  check.call('address-of raises InterpreterError', true, true)
+rescue StandardError => e
+  check.call("address-of raised #{e.class}", false, true)
+end
+
 # --- result ------------------------------------------------------------------
 if errors.empty?
   puts "ok: TJS2 lexer/parser + tiny eval (#{tokens.size} fixture tokens, " \

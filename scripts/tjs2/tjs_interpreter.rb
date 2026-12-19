@@ -535,6 +535,7 @@ module TjsInterpreter
       when 'typeof' then type_name(operand)
       when 'void' then nil
       when 'delete' then true
+      when '&', '*' then raise InterpreterError, 'eval seed does not support reference/dereference operators yet'
       else
         raise InterpreterError, "eval seed: unsupported unary #{op.inspect}"
       end
@@ -611,6 +612,7 @@ module TjsInterpreter
         when Array then left.is_a?(Integer) && left >= 0 && left < right.length
         else false
         end
+      when 'incontextof' then raise InterpreterError, 'eval seed does not support incontextof yet'
       when 'instanceof' then false # object model not in the seed
       else
         raise InterpreterError, "eval seed: unsupported operator #{op.inspect}"

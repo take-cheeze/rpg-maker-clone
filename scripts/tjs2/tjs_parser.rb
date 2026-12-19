@@ -91,7 +91,7 @@ module TjsParser
       '|' => 4, '^' => 5, '&' => 6,
       '==' => 7, '!=' => 7, '===' => 7, '!==' => 7,
       '<' => 8, '>' => 8, '<=' => 8, '>=' => 8,
-      'in' => 8, 'instanceof' => 8,
+      'in' => 8, 'instanceof' => 8, 'incontextof' => 7,
       '<<' => 9, '>>' => 9,
       '+' => 10, '-' => 10,
       '*' => 11, '/' => 11, '%' => 11,
@@ -99,16 +99,16 @@ module TjsParser
     }.freeze
 
     ASSIGN_OPS = %w[= += -= *= /= %= &= |= ^=].freeze
-    UNARY_OPS = %w[! - + ~ ++ --].freeze
+    UNARY_OPS = %w[! - + ~ ++ -- & *].freeze
     UNARY_KEYWORDS = %w[typeof void delete].freeze
-    BINARY_KEYWORDS = %w[in instanceof].freeze
+    BINARY_KEYWORDS = %w[in instanceof incontextof].freeze
 
     # Statement-start keywords that are valid TJS2/JS but beyond the modelled
     # common core. They are skipped generically (balanced block / to the next
     # statement boundary) and recorded as residual rather than mis-parsed.
     UNSUPPORTED_STMT = %w[
       switch try throw class const let do catch finally with debugger
-      enum export import extends
+      enum export import extends property
     ].freeze
 
     def initialize(tokens)
@@ -445,11 +445,31 @@ module TjsParser
         return [:unary, op, operand, line]
       end
       if t[0] == :keyword && UNARY_KEYWORDS.include?(t[1])
-        op = t[1]
-        line = t[2]
-        advance
-        operand = parse_unary
-        return [:unary, op, operand, line]
+        # `void` may be used as a standalone literal (undefined) in TJS2 test
+        # code; only treat it as a unary operator when an operand follows.
+        if t[1] == 'void'
+          nxt = peek_ahead(1)
+          # `void` is a unary operator only when an expression follows;
+          # otherwise it is a standalone literal (undefined) in TJS2 test code.
+          can_start_expr = (nxt[0] == :ident || nxt[0] == :number || nxt[0] == :string ||
+                            nxt[0] == :keyword || nxt[0] == :unknown ||
+                            (nxt[0] == :op && ['(', '[', '{', '%', '!', '-', '+', '~', '++', '--', '&', '*'].include?(nxt[1])))
+          if !can_start_expr
+            # fall through to parse_postfix -> parse_primary (literal nil)
+          else
+            op = t[1]
+            line = t[2]
+            advance
+            operand = parse_unary
+            return [:unary, op, operand, line]
+          end
+        else
+          op = t[1]
+          line = t[2]
+          advance
+          operand = parse_unary
+          return [:unary, op, operand, line]
+        end
       end
       parse_postfix
     end
@@ -599,7 +619,7 @@ module TjsParser
       case t[1]
       when 'true' then advance; [:literal, true, line]
       when 'false' then advance; [:literal, false, line]
-      when 'null', 'undefined' then advance; [:literal, nil, line]
+      when 'null', 'undefined', 'void' then advance; [:literal, nil, line]
       when 'this' then advance; [:this_expr, line]
       when 'function' then parse_function
       when 'new' then parse_new
@@ -669,7 +689,11 @@ module TjsParser
         key_node = parse_expression
         value_node = nil
 
-        if at_op?(',')
+        if at_op?(':')
+          # TJS2 colon form: `%[key: value, ...]` (object-like).
+          advance # consume :
+          value_node = parse_expression
+        elsif at_op?(',')
           # TJS2 alternating form: the comma directly after the key separates
           # it from the value (`%[k, v, ...]`).
           advance # consume key/value comma
