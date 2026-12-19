@@ -47,7 +47,6 @@ namespace {
 mrb_value g_game = mrb_nil_value();
 char g_scene[64];
 unsigned long g_new_gcs = 0;
-
 // RUBY_ENTRY: a raise in a gem's init is a C++ throw (MRB_USE_CXX_EXCEPTION)
 // with no handler on the Arduino side; each step runs as an mrb_protect_error
 // body, and build_src_flags gives this file the unwind tables to reach it.
@@ -81,7 +80,8 @@ void set_const(mrb_state* M, mrb_sym name, mrb_value v) {
 #ifdef NFCX_MRUBY_COMPAT_H
 void run_entry(mrb_state* M, void (*entry)(mrb_value*), mrb_value* result) {
   MrbbcCallError error;
-  if (mrbbc_run_status(entry, result, &error) != MRBBC_RUN_OK)
+  const int status = mrbbc_run_status(entry, result, &error);
+  if (status != MRBBC_RUN_OK)
     M->exc = mrb_obj_ptr(nfcx_error_object(M, &error));
 }
 #endif

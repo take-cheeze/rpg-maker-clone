@@ -101,18 +101,23 @@ ruby -e '
 ' "$root" "$nfcxx" "$mrbc" "$lower" "$work"
 ruby "$nfcxx/scripts/pathb-c-emit.rb" "$work/world.ir" > "$work/world.c"
 
-# 4. The runtime this world needs: only the builtins it calls (mrbbc-used-builtins.rb), newlib's libm, and Onigmo only
+# 4. The runtime this world needs: only the builtins it calls (mrbbc-used-builtins.rb), newlib's libm, and Naraku only
 # when the world names Regexp, URI or grapheme_clusters (as scripts/wio/mrbbc_mruby.bash).
 ruby "$nfcxx/scripts/mrbbc-used-builtins.rb" "$work/world.ir" "$rt" > "$work/mrbbc_used.h"
 # mruby's strings and ENV, as the desktop's (scripts/mrbbc/desktop.rb)
 RT_FLAGS=(-DMRBBC_ENC_MRUBY=1 -DMRBBC_ENV_WRITABLE=1 -DMRBBC_HOST_IO=1 -DMRBBC_SEPARATE_GEMS=1 -DMRBBC_CRMATH=0 -include "$work/mrbbc_used.h")
-rm -rf "$work/onig_objs"
-mkdir -p "$work/onig_objs"
+rm -rf "$work/rx_objs"
+mkdir -p "$work/rx_objs"
 if grep -qE '\(string "(Regexp|URI|grapheme_clusters)\\000"\)' "$work/world.ir"; then
-  onig_out=$(MRBBC_ONIGMO_HOST=riscv64-unknown-elf CFLAGS="-Os $CPU -ffunction-sections -fdata-sections" \
-    MRBBC_ONIGMO_NO_UNICODE_PROPERTIES=1 "$rt/onigmo.sh" "$work/onigmo")
-  RT_FLAGS+=(-I"$(printf '%s\n' "$onig_out" | sed -n 1p)")
-  (cd "$work/onig_objs" && "$AR" x "$(printf '%s\n' "$onig_out" | sed -n 2p)")
+  # Naraku for the target. -fno-pic: its Makefile asks for -fPIC, which a static firmware has no use for.
+  rx_out=$(CC="$CC" AR="$AR" CFLAGS="-Os $CPU -ffunction-sections -fdata-sections -fno-pic" \
+    "$rt/naraku.sh" "$work/naraku")
+  RT_FLAGS+=(-I"$(printf '%s\n' "$rx_out" | sed -n 1p)")
+  # its members repeat base names, which `ar x` would overwrite: the objects come from its build tree
+  find "$work/naraku/naraku/build/static" -name '*.o' -print | while read -r o; do
+    rel=${o#"$work/naraku/naraku/build/static/"}
+    cp "$o" "$work/rx_objs/rx_${rel//\//_}"
+  done
 else
   RT_FLAGS+=(-DMRBBC_NO_REGEXP=1)
 fi
@@ -148,7 +153,8 @@ cc_c() {
   $CC $COMMON -std=gnu99 "$@" -c "$src_c" -o "$obj"
   OBJS+=("$obj")
 }
-cc_c "$rt/mrbrt.c" "${RT_FLAGS[@]}"
+# The runtime is every frame's hot path: -O2 over COMMON's -Os, as the PSP build.
+cc_c "$rt/mrbrt.c" "${RT_FLAGS[@]}" -O2
 # The host layer: newlib's calls (app/wio/mrbbc/files.c), which maix_embed.cxx and maix_sd_syscalls.cxx serve, over the
 # runtime's weak defaults. One object, so the archive member a reference pulls in has the newlib ones.
 $CC $COMMON -std=gnu99 -I"$rt" -c "$rt/mrbrt_host_default.c" -o "$work/host_default.o"
@@ -180,7 +186,7 @@ for f in "${CXX_SRCS[@]}"; do
   $CXX $CXXFLAGS "${INC[@]}" -c "$f" -o "$obj"
   OBJS+=("$obj")
 done
-for o in "$work"/onig_objs/*.o; do
+for o in "$work"/rx_objs/*.o; do
   [ -e "$o" ] && OBJS+=("$o")
 done
 rm -f "$out/lib/libmruby.a"

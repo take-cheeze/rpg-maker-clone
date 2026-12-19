@@ -27,6 +27,7 @@
 #include "wio_game.h"
 #include "wio_game_rom.h"
 #include "wio_profile.h"
+#include "wio_scenario.h"
 #include "wio_sd.h"
 
 extern "C" unsigned rgss_wio_mrb_state_size(void);
@@ -42,6 +43,7 @@ constexpr int32_t kLineH = 10;
 constexpr uint16_t kWhite = 0xFFFF;
 constexpr uint16_t kRed = 0xF800;
 constexpr uint16_t kGrey = 0x8410;
+constexpr uint16_t kYellow = 0xFFE0;
 
 mrb_state* g_mrb = nullptr;
 int32_t g_status_y = 30;
@@ -89,7 +91,12 @@ int32_t draw_wrapped(int32_t y, uint16_t colour, const char* text) {
   return y;
 }
 
-// The panel and the log say why the game stopped; the steps stop running.
+// Set by stop(): a key restarts the board; armed once every key is released.
+bool g_restartable = false;
+bool g_armed = false;
+
+// The panel and the log say why the game stopped; the steps stop running until
+// a key is pressed (stop_poll), which restarts the board.
 void stop(const char* title, const char* detail) {
   wio_display_set_flush_hook(nullptr);
   for (int32_t y = 0; y < 240; y += 8)
@@ -99,11 +106,31 @@ void stop(const char* title, const char* detail) {
   char heap[64];
   std::snprintf(heap, sizeof(heap), "heap: %u bytes in use", heap_in_use());
   draw_wrapped(y + kLineH, kGrey, heap);
+  wio_display_text(kMidX, 220, kYellow, kW, "Press any key to restart");
+  g_restartable = true;
+  g_armed = wio_input_scan() == 0;
   const struct mallinfo mi = mallinfo();
   wio_logf("[SL6806] STOPPED: %s: %s (heap %u in use, %u free)\n", title,
            detail, static_cast<unsigned>(mi.uordblks),
            static_cast<unsigned>(mi.fordblks));
   g_step = Step::kStopped;
+}
+
+// A key press after the release of the one held at the stop restarts the
+// board through the core's reset, as a power cycle would (the boot ROM then
+// loads the flash firmware, or waits for a download in DEV).
+void stop_poll() {
+  if (!g_restartable)
+    return;  // a DEV "release" stops the steps for an upload, not for a key
+  const bool held = wio_input_scan() != 0;
+  if (g_armed && held) {
+    wio_logf("[SL6806] RESTART\n");
+    delay(50);
+    SCB->AIRCR = 0x05FA0004u;  // VECTKEY | SYSRESETREQ
+    for (;;)
+      millis();
+  }
+  g_armed = g_armed || !held;
 }
 
 void stop_on_exc(const char* title) {
@@ -152,6 +179,8 @@ void step_open() {
     return stop("Cannot start", "mrb_open_core failed: out of memory");
   if (g_mrb->exc)
     return stop_on_exc(step);
+  if (g_from_sd)
+    wio_scenario_load(g_opt);
   status(kGrey, "Loading the game");
   g_step = Step::kNew;
 }
@@ -178,6 +207,9 @@ void step_frame() {
     return stop_on_exc("The game stopped");
   }
   wio_profile_drain();
+  if (wio_scenario_frame(g_frames))
+    return stop("Scenario done",
+                "the frame count in wio_scenario.txt was reached");
   char scene[64];
   if (wio_game_scene(g_mrb, scene, sizeof(scene)))
     wio_logf("[SL6806] frame %ld: scene %s, heap %u\n", g_frames, scene,
@@ -214,7 +246,7 @@ void step() {
     case Step::kFrame:
       return step_frame();
     case Step::kStopped:
-      return;
+      return stop_poll();
   }
 }
 
@@ -291,8 +323,12 @@ void wio_game_out_of_memory(size_t bytes) {
   std::snprintf(detail, sizeof(detail), "operator new: no room for %u bytes",
                 static_cast<unsigned>(bytes));
   stop("Out of memory", detail);
-  for (;;)
-    millis();
+  // The USB port keeps being served, so a new build can be uploaded.
+  for (;;) {
+    yield();
+    read_commands();
+    stop_poll();
+  }
 }
 
 extern "C" uintptr_t sl6806_stack_floor(void) {

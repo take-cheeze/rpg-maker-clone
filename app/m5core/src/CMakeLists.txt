@@ -1,0 +1,48 @@
+# The engine library and uni-algo are built outside
+# (scripts/cardputer/build.bash).
+set(card_src ${CMAKE_CURRENT_LIST_DIR}/../../cardputer/src)
+set(wio_src ${CMAKE_CURRENT_LIST_DIR}/../../wio/src)
+set(mruby_dir $ENV{CARDPUTER_MRUBY_BUILD_DIR})
+set(unialgo_dir $ENV{CARDPUTER_UNIALGO_LIB_DIR})
+
+idf_component_register(
+  SRCS
+  ${card_src}/cardputer_main.cxx
+  ${card_src}/cardputer_hal.cxx
+  ${card_src}/cardputer_lcd.cxx
+  m5core_keys.cxx
+  m5core_audio.cxx
+  m5core_power.cxx
+  midi_synth.cxx
+  ${card_src}/cardputer_sd.cxx
+  ${card_src}/cardputer_sys.cxx
+  ${card_src}/cardputer_upload.cxx
+  ${card_src}/cardputer_cache.cxx
+  ${card_src}/picture_pack.cxx
+  ${wio_src}/wio_game.cxx
+  ${wio_src}/wio_image_cache.cxx
+  ${wio_src}/wio_msg.cxx
+  INCLUDE_DIRS
+  ../../cardputer/include
+  ${card_src}
+  ${wio_src}
+  ../../wio
+  ../../../include
+  ${mruby_dir}/include
+  REQUIRES
+  driver
+  esp_driver_dac
+  esp_timer
+  fatfs
+  sdmmc
+  vfs
+  esp_partition
+  esp_rom)
+
+target_link_directories(${COMPONENT_LIB} PUBLIC ${mruby_dir}/lib ${unialgo_dir})
+target_link_libraries(${COMPONENT_LIB} PUBLIC -Wl,--start-group mruby uni-algo
+                                              -Wl,--end-group)
+target_compile_options(${COMPONENT_LIB} PRIVATE -fno-rtti
+                                                -fno-threadsafe-statics)
+# The synth runs for every note of every sample.
+set_source_files_properties(midi_synth.cxx PROPERTIES COMPILE_OPTIONS -O2)

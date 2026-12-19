@@ -25,6 +25,7 @@
 #include "rgss_number.hxx"
 #include "rgss_rom_bitmaps.h"
 #include "shinonome.hxx"
+#include "stretch_blt.hxx"
 
 #include <algorithm>
 #include <array>
@@ -383,25 +384,32 @@ static void draw_headroom(mrb_state* M) {
   g_headroom_gc_live = M->gc.live;
 }
 
+// The collection `n` more bytes of pixels are due, without allocating them.
+static void pixel_gc_pace(mrb_state* M, size_t n) {
+  const size_t live = pixel_bytes_live();
+  // Something freed pixels since: what is left is the new base.
+  if (live < g_pixel_gc_base)
+    g_pixel_gc_base = live;
+  if (live + n > g_pixel_gc_base + std::max(kPixelGcGrowth, g_pixel_gc_base))
+    pixel_gc(M);
+}
+
 template <class F>
 void pixel_alloc(size_t n, F&& alloc) {
   mrb_state* const M = g_pixel_gc_hold ? nullptr : g_pixel_mrb;
   if (M && n > 0) {
-    const size_t live = pixel_bytes_live();
-    // Something freed pixels since: what is left is the new base.
-    if (live < g_pixel_gc_base)
-      g_pixel_gc_base = live;
-    if (live + n > g_pixel_gc_base + std::max(kPixelGcGrowth, g_pixel_gc_base))
-      pixel_gc(M);
+    pixel_gc_pace(M, n);
     if (!pixel_fits(n)) {
       pixel_gc(M);
       if (!pixel_fits(n)) {
-        // by name: the mrbbc runtime never sets M->nomem_err
-        char msg[64];
-        std::snprintf(msg, sizeof(msg), "no memory for %u bytes of pixels",
-                      static_cast<unsigned>(n));
-        std::fprintf(stderr, "[RGSS] %s after a full GC\n", msg);
-        mrb_raise(M, mrb_class_get(M, "NoMemoryError"), msg);
+        std::fprintf(stderr,
+                     "[RGSS] no memory for %u bytes of bitmap pixels after a "
+                     "full GC\n",
+                     static_cast<unsigned>(n));
+        // M->nomem_err is mruby's preallocated instance but a class in the
+        // mrbbc compat layer, so raise by name.
+        mrb_raise(M, mrb_exc_get_id(M, MRB_ERROR_SYM(NoMemoryError)),
+                  "failed to allocate memory for bitmap pixels");
       }
     }
   }
@@ -1780,12 +1788,13 @@ static bool bmp_decode_into(mrb_state* M,
     // that starts "XYZ1", so this is the decoder that would have run.
     if (load_png_indexed(data, size, trans, ix) ||
         load_xyz_indexed(data, size, label, trans, ix)) {
-      // LazyPixels: the decoder's block becomes the buffer, so none is made
-      // here to be thrown away (a second image-sized block at once).
-      Bitmap& bmp = DataType<Bitmap>::alloc_obj(M, self, ix.w, ix.h, kPixelI8,
-                                                LazyPixels{});
-      bmp.lazy = false;
-      bmp.decoded_from_source = true;
+      // 0x0, then the decoded buffer: a sized one would be a second copy.
+      if (!g_pixel_gc_hold)
+        pixel_gc_pace(M, ix.idx.size());
+      Bitmap& bmp = DataType<Bitmap>::alloc_obj(M, self, 0, 0, kPixelI8,
+                                                /* decoded = */ true);
+      bmp.width = ix.w;
+      bmp.height = ix.h;
       bmp.buffer.swap(ix.idx);
       bmp.palette.swap(ix.pal);
       bmp.direct_format = ix.direct_bpp == 4 ? kPixelARGB8888 : kPixelRGB888;
@@ -2894,31 +2903,7 @@ mrb_value bmp_set_pixel(mrb_state* M, V self) {
 // `y`. The per-pixel body of the old blt_pixels loop, kept verbatim so the
 // fast path below cannot drift from it. Callers pass an already-clipped rect,
 // so no bounds checks -- every pixel lands inside both bitmaps.
-// PIXEL_OVER: one source pixel (B, G, R, A bytes, A = 255 for a 3-byte
-// format) drawn at `alpha` onto the destination's bytes: bmp_put at full
-// alpha, blend_over below it, without their per-pixel checks and doubles.
-// The destination holds direct pixels (`bpp` 3 or 4).
-static inline void over_px(uint8_t* d,
-                           unsigned bpp,
-                           const uint8_t* s,
-                           int alpha) {
-  if (alpha >= 255) {
-    d[0] = s[0];
-    d[1] = s[1];
-    d[2] = s[2];
-    if (bpp >= 4)
-      d[3] = 255;
-    return;
-  }
-  const int dw = (bpp >= 4 ? d[3] : 255) * (255 - alpha) / 255;
-  const int out_a = alpha + dw;
-  if (out_a <= 0)
-    return;
-  for (int c = 0; c < 3; ++c)
-    d[c] = static_cast<uint8_t>((s[c] * alpha + d[c] * dw) / out_a);
-  if (bpp >= 4)
-    d[3] = static_cast<uint8_t>(out_a);
-}
+using rgss::stretch::over_px;
 
 // A source row's pixels as over_px reads them: an indexed row through its
 // palette, a direct one in place.
@@ -4414,8 +4399,8 @@ mrb_value bmp_stretch_blt(mrb_state* M, V self) {
                               mrb_int_value(M, opacity), mrb_get_argc(M) == 4);
 }
 
-// STRETCH_FAST: stretch_pixels onto a bitmap that already holds direct
-// pixels: bmp_read, bmp_put and blend_over's arithmetic on the bytes.
+// stretch_pixels onto a bitmap that already holds direct pixels
+// (stretch_blt.hxx).
 static void stretch_pixels_direct(Bitmap& dst,
                                   mrb_int dst_h,
                                   mrb_int y_off,
@@ -4423,51 +4408,17 @@ static void stretch_pixels_direct(Bitmap& dst,
                                   const Rect& dr,
                                   const Rect& sr,
                                   int opacity) {
-  const unsigned bpp = pixel_size(dst.format);
-  // The columns that land in dst and read inside the source: sx only grows
-  // with i, so they are one run.
-  mrb_int i0 = std::max<mrb_int>(0, -dr.x);
-  mrb_int i1 = std::min<mrb_int>(dr.width, dst.width - dr.x);
-  auto in_src = [&](mrb_int i) {
-    const mrb_int sx = sr.x + i * sr.width / dr.width;
-    return sx >= 0 && sx < sb.width;
-  };
-  while (i0 < i1 && !in_src(i0))
-    ++i0;
-  while (i1 > i0 && !in_src(i1 - 1))
-    --i1;
-  if (i0 >= i1)
-    return;
-  const mrb_int step_q = sr.width / dr.width, step_r = sr.width % dr.width;
-  for (mrb_int j = 0; j < dr.height; ++j) {
-    const mrb_int dy_full = dr.y + j;
-    if (dy_full < 0 || dy_full >= dst_h)
-      continue;
-    const mrb_int dy = dy_full - y_off;
-    if (dy < 0 || dy >= dst.height)
-      continue;
-    const mrb_int sy = sr.y + j * sr.height / dr.height;
-    if (sy < 0 || sy >= sb.height)
-      continue;
-    const SrcRow src(sb, sy);
-    uint8_t* d = dst.buffer.data() +
-                 (static_cast<size_t>(dy) * dst.width + dr.x + i0) * bpp;
-    // sx = sr.x + i * sr.width / dr.width, stepped: a division per pixel is
-    // a libgcc call where mrb_int is wider than the CPU (the PSP's mrbbc).
-    mrb_int q = i0 * sr.width / dr.width, rem = i0 * sr.width % dr.width;
-    for (mrb_int i = i0; i < i1; ++i, d += bpp) {
-      const uint8_t* p = src.at(sr.x + q);
-      const int alpha = src.alpha(p) * opacity / 255;
-      if (alpha > 0)
-        over_px(d, bpp, p, alpha);
-      q += step_q;
-      rem += step_r;
-      if (rem >= dr.width) {
-        ++q;
-        rem -= dr.width;
-      }
-    }
-  }
+  const bool indexed = sb.indexed();
+  const rgss::stretch::Source src{
+      indexed ? sb.px() : sb.buffer.data(), indexed ? sb.pal() : nullptr,
+      sb.width, sb.height, indexed ? 1u : pixel_size(sb.format)};
+  const rgss::stretch::Target out{dst.buffer.data(), dst.width, dst.height,
+                                  pixel_size(dst.format)};
+  // In range: stretch_pixels checked (rgss::stretch::fits).
+  const auto n = [](mrb_int v) { return static_cast<int32_t>(v); };
+  rgss::stretch::stretch_direct(out, n(dst_h), n(y_off), src, n(dr.x), n(dr.y),
+                                n(dr.width), n(dr.height), n(sr.x), n(sr.y),
+                                n(sr.width), n(sr.height), opacity);
 }
 
 // #stretch_blt's pixel work for the rows of `dr` that land on rows
@@ -4483,7 +4434,9 @@ static void stretch_pixels(Bitmap& dst,
   // STRETCH_FAST: a deferred picture replays this on every Graphics.update,
   // and per pixel bmp_put's checks and its double arithmetic (soft-float on
   // the Wio) cost more than the copy. Same pixels as the loop below.
-  if (!dst.deferred && !dst.lazy && !dst.indexed()) {
+  if (!dst.deferred && !dst.lazy && !dst.indexed() &&
+      rgss::stretch::fits({dst_h, y_off, dr.x, dr.y, dr.width, dr.height, sr.x,
+                           sr.y, sr.width, sr.height})) {
     stretch_pixels_direct(dst, dst_h, y_off, sb, dr, sr, opacity);
     return;
   }
@@ -6271,7 +6224,10 @@ mrb_value gfx_update(mrb_state* M, mrb_value self) {
     if (!g_paced || overrun) {
       if (overrun)
         profiler_note_frame_drop();
-      g_next_frame = now;
+      // An overrun frame is already a period late: rebasing one period back
+      // leaves nothing to sleep, where rebasing on `now` slept a whole period
+      // after every slow frame.
+      g_next_frame = overrun ? now - period : now;
       g_paced = true;
     }
     g_next_frame += period;

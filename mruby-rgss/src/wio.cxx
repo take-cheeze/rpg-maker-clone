@@ -5,6 +5,7 @@
 #if defined(WIO_TERMINAL) && !defined(RGSS_WIO_EXTERNAL_HAL)
 
 #include "wio.hxx"
+#include "wio_input_latch.hxx"
 
 #include <Arduino.h>
 #include <TFT_eSPI.h>  // from Seeed_Arduino_LCD (a TFT_eSPI fork)
@@ -31,6 +32,15 @@ constexpr uint32_t kRefreshMs = 33;
 
 WioFlushHook g_hook = nullptr;
 
+#ifdef WIO_FRAME_STATS
+// WIO_FRAME_STATS (wio_game_main.cxx): microseconds in the panel push and in
+// the frame pacing's wait, and the pushes' count.
+}  // namespace
+extern "C" uint32_t wio_stat_panel_us, wio_stat_idle_us, wio_stat_pushes;
+uint32_t wio_stat_panel_us, wio_stat_idle_us, wio_stat_pushes;
+namespace {
+#endif
+
 uint32_t tick_cb(void) {
   return static_cast<uint32_t>(millis());
 }
@@ -49,9 +59,15 @@ void delay_cb(uint32_t ms) {
     delay(ms);
     return;
   }
+#ifdef WIO_FRAME_STATS
+  const uint32_t t0 = micros();
+#endif
   const uint32_t start = millis();
   while (millis() - start < ms)
     __WFI();
+#ifdef WIO_FRAME_STATS
+  wio_stat_idle_us += micros() - t0;
+#endif
 }
 
 // PANEL_BYTE_ORDER: the panel reads a pixel high byte first, and on the SAMD51
@@ -65,6 +81,9 @@ void push(int32_t x, int32_t y, int32_t w, int32_t h, const uint16_t* px) {
     g_hook(x, y, w, h, px);
     return;
   }
+#ifdef WIO_FRAME_STATS
+  const uint32_t t0 = micros();
+#endif
   uint16_t* const p = const_cast<uint16_t*>(px);
   for (int32_t i = 0, n = w * h; i < n; ++i)
     p[i] = __builtin_bswap16(p[i]);
@@ -73,9 +92,16 @@ void push(int32_t x, int32_t y, int32_t w, int32_t h, const uint16_t* px) {
   g_tft.pushColors(const_cast<uint16_t*>(px), static_cast<uint32_t>(w) * h,
                    true);
   g_tft.endWrite();
+#ifdef WIO_FRAME_STATS
+  wio_stat_panel_us += micros() - t0;
+  ++wio_stat_pushes;
+#endif
 }
 
 RgssOwnDisplay* g_disp = nullptr;
+
+// Keys held on top of the pins (the unattended-run scenario's taps).
+uint64_t (*g_extra_keys)(void) = nullptr;
 
 RgssOwnDisplay* create_display(int32_t hor_res, int32_t ver_res) {
   RgssOwnConfig c{};
@@ -113,7 +139,29 @@ const PinMap kPins[] = {
     {WIO_KEY_B, WIO_INPUT_B},      {WIO_KEY_C, WIO_INPUT_A},
 };
 
+WioInputLatch g_latch;
+// The pins are sampled once wio_input_init has set them up.
+volatile bool g_sampling = false;
+
+uint32_t read_pins() {
+  uint32_t mask = 0;
+  for (const PinMap& p : kPins) {
+    if (digitalRead(p.pin) == LOW)  // active low
+      mask |= (1u << p.key);
+  }
+  return mask;
+}
+
 }  // namespace
+
+// Called by the core's SysTick_Handler every millisecond; 0 lets it go on to
+// count millis(). The name matches no QSPI pattern (qspi_xip_placement.txt), so
+// the interrupt stays in internal flash.
+extern "C" __attribute__((used)) int sysTickHook(void) {
+  if (g_sampling)
+    g_latch.sample(read_pins());
+  return 0;
+}
 
 bool wio_display_begin(int32_t hor_res, int32_t ver_res) {
   g_tft.begin();
@@ -155,15 +203,25 @@ void wio_lcd_read(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t* out) {
 void wio_input_init(void) {
   for (const PinMap& p : kPins)
     pinMode(p.pin, INPUT_PULLUP);
+  g_sampling = true;
+}
+
+void wio_input_set_extra(uint64_t (*keys)(void)) {
+  g_extra_keys = keys;
 }
 
 uint64_t wio_input_scan(void) {
-  uint64_t mask = 0;
-  for (const PinMap& p : kPins) {
-    if (digitalRead(p.pin) == LOW)  // active low
-      mask |= (1ull << p.key);
-  }
-  return mask;
+  return read_pins() | (g_extra_keys ? g_extra_keys() : 0);
+}
+
+void wio_input_take(uint64_t* held, uint64_t* pressed) {
+  uint32_t h = 0, p = 0;
+  const uint32_t primask = __get_PRIMASK();
+  __disable_irq();
+  g_latch.take(&h, &p);
+  __set_PRIMASK(primask);
+  *held = h | (g_extra_keys ? g_extra_keys() : 0);
+  *pressed = p;
 }
 
 #ifdef MRB_USE_CUSTOM_RO_DATA_P

@@ -1938,6 +1938,65 @@ assert "RGSS::Audio finds an upper-case extension on disk" do
   end
 end
 
+assert "RGSS::Audio looks for no file when the backend ignores a sound effect's path" do
+  # RGSS_AUDIO_SE_PATHLESS: each name looked up is a failed open on the Wio's card.
+  class << RGSS::Audio
+    alias _se_play_orig5 _se_play
+    alias _flags_orig5 _flags
+    def _flags = 2
+    def _se_play(p, v, pi, pa = 50)
+      $audio_se_capture = [p, v, pi, pa]
+      nil
+    end
+  end
+  begin
+    $audio_se_capture = nil
+    RGSS::Audio.se_play("test-no-such-se", 90, 110, 30)
+    assert_equal ["test-no-such-se", 90, 110, 30], $audio_se_capture
+  ensure
+    class << RGSS::Audio
+      alias _se_play _se_play_orig5
+      alias _flags _flags_orig5
+    end
+  end
+end
+
+assert "RGSS::Audio looks only for MIDI when the backend plays nothing else" do
+  # RGSS_AUDIO_MIDI_ONLY: any other spelling would only be a failed lookup.
+  wav = "test-midi-only.wav"
+  mid = "test-midi-only.mid"
+  File.open(wav, "wb") { |io| io.write("RIFFtestWAVEfixture") }
+  File.open(mid, "wb") { |io| io.write("MThd-fixture") }
+  class << RGSS::Audio
+    alias _bgm_play_orig5 _bgm_play
+    alias _flags_orig6 _flags
+    def _flags = 1
+    def _bgm_play(p, v, pi, pos = 0, fadein = 0)
+      $audio_bgm_capture = p
+      nil
+    end
+  end
+  begin
+    RGSS::Audio.instance_variable_set(:@resolved, nil)
+    $audio_bgm_capture = nil
+    RGSS::Audio.bgm_play("test-midi-only")
+    assert_equal mid, $audio_bgm_capture
+    File.delete(mid)
+    RGSS::Audio.instance_variable_set(:@resolved, nil)
+    $audio_bgm_capture = nil
+    RGSS::Audio.bgm_play("test-midi-only")
+    assert_nil $audio_bgm_capture, "the .wav is not looked for"
+  ensure
+    class << RGSS::Audio
+      alias _bgm_play _bgm_play_orig5
+      alias _flags _flags_orig6
+    end
+    RGSS::Audio.instance_variable_set(:@resolved, nil)
+    File.delete(wav) if File.exist?(wav)
+    File.delete(mid) if File.exist?(mid)
+  end
+end
+
 assert "RGSS::Audio skips a directory that shadows a track name" do
   # EXT_SPELLINGS leads with the empty extension and MUSIC_DIRS/SOUND_DIRS with
   # the empty folder, so the first candidate for a track called "X" is the bare

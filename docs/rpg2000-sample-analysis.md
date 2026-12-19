@@ -237,6 +237,35 @@ Sample3's common events are effectively a **switch/variable state machine**
 interpreter already implements. Once comments and blank lines are set aside, the
 runtime can execute virtually all of it.
 
+### 盗人講座 — a dialogue-driven town adventure (2025 re-release)
+
+The 2001 contest game (Extra08), re-released by its author as `nusutto2025`
+(v1.0, 12.3 MB; ships its own graphics and music, no RTP). The download is an
+installer around a `.lzh` whose file names are Windows-31J; extract it and
+convert the names to UTF-8 before pointing `--game_dir` at it.
+
+Database: 4 actors, 3 skills, 74 items, 4 enemies, 5 troops, 4 chipsets,
+10 animations, 248 switches, 50 variables; 52 maps, 588 events, 1312 pages.
+
+All **21887** event commands are handled (90.1 % implemented, 9.9 %
+no-op-by-design; **0** gaps). Text dominates: `ShowMessage` (+cont.) is 45 %,
+then `ChangeFaceGraphic`, `MoveEvent`, `ControlVars`, `PlayBGM` and `Wait`.
+
+Booted headlessly with `--test_play --rpg2k_new_game` (lands on map 26) and
+`--rpg2k_preview_map` for maps 1, 5, 12, 26 and 40, with no errors or missing
+assets. Battles, save/load and the opening cutscene are not exercised.
+
+### Other freegame-mugen RPG Maker 2000 games
+
+Booted headlessly with `--test_play --rpg2k_new_game`; every game reaches the
+map. Event commands are all handled (0 gaps) in each.
+
+| Game | Maps | Commands | Notes |
+| --- | --- | --- | --- |
+| オレたちのパークタウン | 397 | 166055 | |
+| ガロゥズストライフ体験版 | 52 | 147496 | |
+| Deazon Eternal Dungeon | 5 | 73600 | start Y is 0, so `RPG_RT.lmt` omits it |
+
 ## Cross-cutting findings
 
 1. **Comments and blank lines dominate raw counts** (45 % of Sample3's commands,

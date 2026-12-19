@@ -82,7 +82,7 @@ module RGSS
     # The real Bitmap.try_load is #initialize's search without its LoadError; every load here succeeds.
     def self.try_load(f, s = nil); new(f, s); end
     def self.failure_reason(_f); 'not loaded'; end
-    def clear; end
+    def clear; @draw_calls = @blend_calls = nil; end
     def _defer(_on = true); self; end
     def _pack; self; end
     def fill_rect(*a); (@fill_calls ||= []) << a; end
@@ -162,7 +162,8 @@ module RGSS
     # a nonempty log here is only ever this decode's own hue.
     def hue_change(h); (@hue_calls ||= []) << h; end
     attr_reader :hue_calls
-    def dispose; end
+    def dispose; @disposed = true; end
+    def disposed?; !!@disposed; end
   end
 
   # RGSS::Table, int16 cells as the native one keeps them. Counts its writes,
@@ -1264,6 +1265,17 @@ check 'Scene::Map builds and ticks with no events without raising' do
   scene = new_scene({})
   30.times { scene.update }
   ok true
+end
+
+check 'Scene::Map drops its view under a pushed scene and redraws it on resume' do
+  scene = new_scene({})
+  def scene.release_map_view? = true
+  scene.update
+  scene.suspend
+  scene.update
+  eq false, scene.instance_variable_get(:@tiles_built), 'nothing is composed while covered'
+  scene.resume
+  ok scene.instance_variable_get(:@tiles_built), 'composed again before the next update'
 end
 
 check 'a custom-route event walks right and is blocked by the map edge' do
@@ -9420,6 +9432,44 @@ check 'Enter Hero Name: hiragana/katakana grid opens on the requested page, seed
   field_text = window_texts(ui[:name_win])
   eq %w[H e r o _ _], field_text,
      'the name-so-far field shows the seeded characters, underscored past them'
+end
+
+# Rebuilding the windows per cursor move ran the Wio out of memory: a disposed window leaves its contents to the GC.
+check 'Enter Hero Name: the widget keeps its windows and contents while the cursor moves and names are typed, ' \
+      'and disposes the contents on close' do
+  ic = Game::Interpreter::Cmd
+  [0, 2].each do |charset|
+    auto = page(trigger: 3)
+    auto.event_commands = [ECmd.new(ic::NAME_INPUT, [1, charset, 0], indent: 0)]
+    scene = new_scene({ 1 => event(2, 2, auto) })
+    st = scene.instance_variable_get(:@state)
+    st.instance_variable_set(:@party, NameStubParty.new)
+    6.times do
+      scene.update
+      break if scene.instance_variable_get(:@name_ui)
+    end
+    ui = scene.instance_variable_get(:@name_ui)
+    ok ui, "the widget opened (charset #{charset})"
+    keys = charset == 2 ? [:win] : [:face_win, :name_win, :grid_win]
+    wins = keys.map { |k| ui[k] }
+    contents = wins.map(&:contents)
+    background = ui[:background].bitmap
+
+    moves = [RGSS::Input::RIGHT, RGSS::Input::DOWN, RGSS::Input::LEFT, RGSS::Input::UP]
+    (moves * 3 + [RGSS::Input::C, RGSS::Input::C, RGSS::Input::B]).each do |key|
+      RGSS::Input.triggered = [key]
+      scene.update
+      RGSS::Input.triggered = []
+    end
+    keys.each_with_index do |k, i|
+      ok ui[k].equal?(wins[i]), "#{k} is not rebuilt"
+      ok ui[k].contents.equal?(contents[i]), "#{k} keeps its contents bitmap"
+    end
+
+    scene.send(:close_name_input)
+    contents.each { |c| ok c.disposed?, 'contents disposed with the widget' }
+    ok background.disposed?, 'backdrop bitmap disposed with the widget'
+  end
 end
 
 # Genuine RPG_RT.exe has no legitimate charset past 0 (hiragana) and 1
@@ -29750,6 +29800,173 @@ check 'events with equal custom routes share one command list' do
 end
 
 # -- summary ------------------------------------------------------------------
+
+# REDRAW_IN_PLACE: Window#dispose leaves the contents to the GC, so a scene that rebuilt windows per cursor move ran the
+# Wio out of memory. These hold a scene to redrawing its windows, and to disposing the contents with them.
+def window_snapshot(windows)
+  windows.map { |w| [w, w.contents] }
+end
+
+def assert_redrawn_in_place(before, after, what)
+  before.zip(after).each_with_index do |((win, c), (win2, c2)), i|
+    ok win.equal?(win2), "#{what}: window #{i} is not rebuilt"
+    ok c.equal?(c2), "#{what}: window #{i} keeps its contents bitmap"
+  end
+end
+
+def assert_contents_disposed(snapshot, what)
+  snapshot.each_with_index { |(_w, c), i| ok c.disposed?, "#{what}: contents #{i} disposed" }
+end
+
+check 'RPG2k::Window disposes its contents with itself, a replaced size\'s too, and leaves shared ones' do
+  win = RPG2k::Window.new(0, 0, 64, 64)
+  first = win.redraw_contents(48, 14)
+  ok win.contents.equal?(first), 'redraw_contents assigns the bitmap'
+  ok win.redraw_contents(48, 14).equal?(first), 'the same size is redrawn in place'
+  second = win.redraw_contents(48, 28)
+  ok first.disposed?, 'the replaced bitmap is disposed'
+  win.dispose
+  ok second.disposed?, 'disposed with the window'
+
+  win = RPG2k::Window.new(0, 0, 64, 64)
+  asleep = win.redraw_contents(48, 14)
+  win.hibernate
+  ok !asleep.disposed?, 'hibernating keeps the contents for #wake'
+  win.dispose
+  ok asleep.disposed?, 'disposed with a hibernated window'
+
+  win = RPG2k::Window.new(0, 0, 64, 64)
+  win.owns_contents = false
+  shared = RGSS::Bitmap.new(48, 14)
+  win.contents = shared
+  win.dispose
+  ok !shared.disposed?, 'a shared bitmap is left to its owner'
+end
+
+check 'Open Shop scene: cursor and quantity moves redraw the windows in place, and leaving disposes their contents' do
+  scene, _st = shop_quantity_scene(5000)
+  shop = scene.instance_variable_get(:@shop)
+  wins = -> { [shop.window, shop.desc, shop.prompt, shop.gold, shop.status].compact }
+  press(scene, RGSS::Input::B) # back to the buy list
+  before = window_snapshot(wins.call)
+  3.times { press(scene, RGSS::Input::DOWN) }
+  assert_redrawn_in_place(before, window_snapshot(wins.call), 'buy list cursor')
+  press(scene, RGSS::Input::C) # the counter
+  before = window_snapshot(wins.call)
+  press(scene, RGSS::Input::RIGHT)
+  press(scene, RGSS::Input::UP)
+  assert_redrawn_in_place(before, window_snapshot(wins.call), 'quantity counter')
+  press(scene, RGSS::Input::B)
+  last = window_snapshot(wins.call)
+  press(scene, RGSS::Input::B) # leave the shop
+  assert_contents_disposed(last, 'leaving the shop')
+end
+
+check 'Scene::ItemMenu: scrolling redraws its windows in place, and dispose frees their contents' do
+  scene = menu_scene(RPG2k::Scene::ItemMenu, many_item_wrap_state)
+  wins = -> { [scene.instance_variable_get(:@desc_window), scene.instance_variable_get(:@item_window)] }
+  before = window_snapshot(wins.call)
+  20.times { press_item(scene, RGSS::Input::DOWN) }
+  ok scene.instance_variable_get(:@item_top) > 0, 'the list scrolled'
+  assert_redrawn_in_place(before, window_snapshot(wins.call), 'item list')
+  list = window_snapshot(wins.call)
+  scene.send(:prompt_item_target, 1)
+  assert_contents_disposed([list[1]], 'the list window replaced by the held-count box')
+  target = window_snapshot([scene.instance_variable_get(:@target_window)] + wins.call)
+  scene.dispose
+  assert_contents_disposed(target, 'leaving the screen')
+end
+
+check 'Scene::SkillMenu: the target screen and back disposes the replaced windows\' contents' do
+  scene = menu_scene(RPG2k::Scene::SkillMenu, wrap_menu_state)
+  list = window_snapshot([scene.instance_variable_get(:@skill_window)])
+  scene.send(:enter_target_confirm, nil)
+  assert_contents_disposed(list, 'the grid replaced by the MP cost box')
+  target = window_snapshot([scene.instance_variable_get(:@target_window)])
+  scene.send(:leave_target)
+  assert_contents_disposed(target, 'the target panel')
+  wins = -> { %i[@desc_window @status_window @skill_window].map { |n| scene.instance_variable_get(n) } }
+  before = window_snapshot(wins.call)
+  press_item(scene, RGSS::Input::RIGHT)
+  assert_redrawn_in_place(before, window_snapshot(wins.call), 'skill cursor')
+  last = window_snapshot(wins.call)
+  scene.dispose
+  assert_contents_disposed(last, 'leaving the screen')
+end
+
+check 'Scene::EquipMenu: moving through slots and candidates redraws the windows in place' do
+  scene = menu_scene(RPG2k::Scene::EquipMenu, wrap_menu_state)
+  wins = lambda do
+    %i[@desc_window @stats_window @slot_window @cand_window].map { |n| scene.instance_variable_get(n) }
+  end
+  before = window_snapshot(wins.call)
+  press_item(scene, RGSS::Input::DOWN) # slot cursor
+  press_item(scene, RGSS::Input::C)    # into the candidates
+  press_item(scene, RGSS::Input::RIGHT)
+  press_item(scene, RGSS::Input::LEFT)
+  press_item(scene, RGSS::Input::B)
+  assert_redrawn_in_place(before, window_snapshot(wins.call), 'equip')
+  last = window_snapshot(wins.call)
+  scene.dispose
+  assert_contents_disposed(last, 'leaving the screen')
+end
+
+check 'Scene::Menu: resume redraws the gold window in place, and dispose frees every window\'s contents' do
+  scene = menu_scene(RPG2k::Scene::Menu, menu_state)
+  wins = -> { %i[@command @status @gold].map { |n| scene.instance_variable_get(n) } }
+  before = window_snapshot(wins.call)
+  scene.suspend
+  scene.resume
+  assert_redrawn_in_place(before, window_snapshot(wins.call), 'menu resume')
+  last = window_snapshot(wins.call)
+  scene.dispose
+  assert_contents_disposed(last, 'leaving the menu')
+end
+
+check 'Scene::StatusMenu: switching actors redraws the windows in place, and dispose frees their contents' do
+  scene = menu_scene(RPG2k::Scene::StatusMenu, wrap_menu_state)
+  before = window_snapshot(scene.send(:windows))
+  press_item(scene, RGSS::Input::RIGHT)
+  assert_redrawn_in_place(before, window_snapshot(scene.send(:windows)), 'actor switch')
+  last = window_snapshot(scene.send(:windows))
+  scene.dispose
+  assert_contents_disposed(last, 'leaving the screen')
+end
+
+check 'Scene::Order: picking redraws the two columns in place, and dispose frees the contents' do
+  scene = menu_scene(RPG2k::Scene::Order, Game::State.new(OrderStubParty.new, 1, 0, 0))
+  wins = -> { %i[@left_window @right_window @confirm_window].map { |n| scene.instance_variable_get(n) } }
+  before = window_snapshot(wins.call)
+  press_item(scene, RGSS::Input::C)
+  press_item(scene, RGSS::Input::B)
+  assert_redrawn_in_place(before, window_snapshot(wins.call), 'order')
+  last = window_snapshot(wins.call)
+  scene.dispose
+  assert_contents_disposed(last, 'leaving the screen')
+end
+
+check 'Enemy Encounter scene: moving through the command and item lists redraws the windows in place' do
+  ic = Game::Interpreter::Cmd
+  auto = page(trigger: 3)
+  auto.event_commands = battle_event_commands(ic)
+  scene = new_scene({ 1 => event(2, 2, auto) })
+  st = scene.instance_variable_get(:@state)
+  st.instance_variable_set(:@party, BattleNineItemParty.new)
+  ui = battle_to_command(scene)
+  before = window_snapshot([ui.cmd_win, ui.status_win])
+  press_key(scene, RGSS::Input::DOWN)
+  press_key(scene, RGSS::Input::UP)
+  assert_redrawn_in_place(before, window_snapshot([ui.cmd_win, ui.status_win]), 'battle command cursor')
+  3.times { press_key(scene, RGSS::Input::DOWN) } # Item
+  press_key(scene, RGSS::Input::C)
+  eq :item, ui.phase
+  before = window_snapshot([ui.item_win, ui.desc_win])
+  5.times { press_key(scene, RGSS::Input::DOWN) } # past the last visible row, so the list scrolls
+  assert_redrawn_in_place(before, window_snapshot([ui.item_win, ui.desc_win]), 'battle item list')
+  last = window_snapshot([ui.item_win, ui.desc_win])
+  press_key(scene, RGSS::Input::B)
+  assert_contents_disposed(last, 'closing the item list')
+end
 
 if $failures.zero?
   puts "rpg2k scene check: #{$checks} checks passed"

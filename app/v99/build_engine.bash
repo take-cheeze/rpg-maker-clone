@@ -49,8 +49,7 @@ v99_cc() { # COMPILER ARGS...
   "$cc" $CPU -c "${obj%.o}.merged.s" -o "$obj"
 }
 CC="v99_cc $CC"''')
-sub(r'MRBBC_ONIGMO_HOST=arm-none-eabi', 'MRBBC_ONIGMO_HOST=csky-elf')
-sub(r'^# Clang\'s IR and machine outliners.*?(?=^CXX_SRCS=\()',
+sub(r'^if \[ "\$target" = xtensa \]; then\n  \$CC \$COMMON_FLAGS -std=c99 -I"\$rt" -c "\$work/world\.c".*?^fi\n(?=\nCXX_SRCS=\()',
     'python3 -I "$root/app/v99/v99_engine_align.py" "$work/world.c"\n'
     '$CC $COMMON_FLAGS -std=c99 -I"$rt" -c "$work/world.c" -o "$work/world.o"\n')
 # more heap than the Wio: collect less often

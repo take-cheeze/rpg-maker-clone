@@ -11,9 +11,9 @@ for tool in pkg-config xvfb-run xdotool; do
   command -v "$tool" >/dev/null || { echo "missing $tool (apt: xvfb x11-utils xdotool libsdl2-dev libsdl2-mixer-dev)"; exit 1; }
 done
 pkg-config --exists sdl2 SDL2_mixer || { echo "missing SDL2 / SDL2_mixer development files"; exit 1; }
-onig_out=$("$rt/onigmo.sh") || exit 1
-onig_inc=$(printf '%s\n' "$onig_out" | sed -n 1p)
-onig_lib=$(printf '%s\n' "$onig_out" | sed -n 2p)
+naraku_out=$("$rt/naraku.sh") || exit 1
+naraku_inc=$(printf '%s\n' "$naraku_out" | sed -n 1p)
+naraku_lib=$(printf '%s\n' "$naraku_out" | sed -n 2p)
 work=$(mktemp -d "${TMPDIR:-/tmp}/sdl-backends.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 # ng-log is not packaged here; the backends only use LOG(severity) << ..., which this stands in for.
@@ -27,7 +27,7 @@ obj "$rpg/mruby-rgss/src/audio.cxx" audio
 obj "$rpg/src/sdl_audio.cxx" sdl_audio
 obj "$rpg/mruby-rgss/src/profiler.cxx" profiler
 obj "$rpg/mruby-rgss/src/log_bridge.cxx" log_bridge
-cc -std=c99 -w -DMRBBC_VALUE=8 -DMRBBC_GC_CONSERVATIVE=1 -I"$onig_inc" -c "$rt/mrbrt.c" -o "$work/mrbrt.o"
+cc -std=c99 -w -DMRBBC_VALUE=8 -DMRBBC_GC_CONSERVATIVE=1 -I"$naraku_inc" -c "$rt/mrbrt.c" -o "$work/mrbrt.o"
 obj "$rpg/src/sdl_input.cxx" sdl_input
 obj "$rpg/mruby-rgss/src/input_bridge.cxx" input_bridge
 obj "$rpg/src/window_title.cxx" sdl_window_title
@@ -35,9 +35,9 @@ obj "$rpg/mruby-rgss/src/window_title.cxx" gem_window_title
 obj "$here/audio_driver.cpp" audio_driver
 obj "$here/window_input_driver.cpp" window_driver
 "$cxx" "$work/audio_driver.o" "$work/audio.o" "$work/sdl_audio.o" "$work/profiler.o" "$work/log_bridge.o" \
-  "$work/mrbrt.o" $onig_lib $libs -o "$work/audio_backend"
+  "$work/mrbrt.o" $naraku_lib $libs -o "$work/audio_backend"
 "$cxx" "$work/window_driver.o" "$work/sdl_input.o" "$work/input_bridge.o" "$work/sdl_window_title.o" \
-  "$work/gem_window_title.o" "$work/log_bridge.o" "$work/mrbrt.o" $onig_lib $libs -o "$work/window_backend"
+  "$work/gem_window_title.o" "$work/log_bridge.o" "$work/mrbrt.o" $naraku_lib $libs -o "$work/window_backend"
 # A test tone for the audio stage: 0.5 s, 440 Hz, stereo 16-bit.
 python3 - "$work/tone.wav" <<'PY'
 import math, struct, sys, wave
@@ -54,7 +54,7 @@ if [ -f "$rpg/assets/voicevox/core/lib/libvoicevox_core.so" ]; then
   "$cxx" $cflags -DRGSS_VOICEVOX_SOURCE_DIR="\"$rpg/assets/voicevox\"" -c "$rpg/src/voicevox_tts.cxx" -o "$work/voicevox_tts.o"
   "$cxx" $cflags -c "$here/tts_driver.cpp" -o "$work/tts_driver.o"
   "$cxx" "$work/tts_driver.o" "$work/tts.o" "$work/voicevox_tts.o" "$work/audio.o" "$work/sdl_audio.o" "$work/profiler.o" \
-    "$work/log_bridge.o" "$work/mrbrt.o" $onig_lib $libs -o "$work/tts_backend"
+    "$work/log_bridge.o" "$work/mrbrt.o" $naraku_lib $libs -o "$work/tts_backend"
   echo "== TTS (VOICEVOX CORE, Zundamon style 3)"
   SDL_AUDIODRIVER=dummy xvfb-run -a "$work/tts_backend"
 else

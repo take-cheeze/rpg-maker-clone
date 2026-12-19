@@ -190,6 +190,11 @@ module Renpy
       elsif v.is_a?(PyRef)
         # A transition's text nests in another's (MultipleTransition([...])).
         v.character? ? "<Character #{v.args.nil? ? v.src : repr(v.args["name"])}>" : v.src
+      elsif v.is_a?(PyUnresolved)
+        # A deferred direct call captured in transition arguments repr's as
+        # its stable source-ish text (WipeMove(0.5)); a bare lazy binding has
+        # no call text and keeps the marker's own repr.
+        v.call_text.nil? ? v.to_s : v.call_text
       else
         v.to_s
       end
@@ -379,25 +384,30 @@ module Renpy
       out + "'"
     end
 
-    def self.evaluate(node, store)
+    # defer: an outer known transition/displayable capture is evaluating its
+    # argument subtree, so an unresolvable direct call there is stored as a
+    # logged placeholder instead of aborting the outer call. It is a local
+    # context (mirrors lazy_callable), never a global rescue: top-level and
+    # ordinary evaluation start with defer false and stay strict.
+    def self.evaluate(node, store, defer: false)
       case node[0]
       when :lit
         node[1]
       when :name
         lookup(node[1], store)
       when :list
-        node[1].map { |n| evaluate(n, store) }
+        node[1].map { |n| evaluate(n, store, defer: defer) }
       when :dict
         h = {}
-        node[1].each { |k, v| h[key(evaluate(k, store))] = evaluate(v, store) }
+        node[1].each { |k, v| h[key(evaluate(k, store, defer: defer))] = evaluate(v, store, defer: defer) }
         h
       when :index
-        index(evaluate(node[1], store), evaluate(node[2], store))
+        index(evaluate(node[1], store, defer: defer), evaluate(node[2], store, defer: defer))
       when :slice
-        lo = node[2].nil? ? nil : evaluate(node[2], store)
-        hi = node[3].nil? ? nil : evaluate(node[3], store)
-        step = node[4].nil? ? nil : evaluate(node[4], store)
-        slice(evaluate(node[1], store), lo, hi, step)
+        lo = node[2].nil? ? nil : evaluate(node[2], store, defer: defer)
+        hi = node[3].nil? ? nil : evaluate(node[3], store, defer: defer)
+        step = node[4].nil? ? nil : evaluate(node[4], store, defer: defer)
+        slice(evaluate(node[1], store, defer: defer), lo, hi, step)
       when :fstr
         fstring(node[1], store)
       when :call
@@ -405,57 +415,87 @@ module Renpy
           r = Python.hooked_call(node, store)
           return r[0] unless r.nil?
         end
+        name = node[1]
         # partial()/curry only store their callable; an unresolvable name in
         # that binding slot must not skip the whole enclosing transition/list.
-        lazy_bind = LAZY_BIND_CALLS.include?(node[1])
-        args, kw = call_args(node[2], node[3], store, lazy_callable: lazy_bind)
-        call(node[1], args, store, kw)
+        lazy_bind = LAZY_BIND_CALLS.include?(name)
+        # A known transition/displayable capture (MultipleTransition,
+        # ImageDissolve, ...) is a headless degrade boundary: `capture` opens
+        # the deferral context for this call's argument subtree, while
+        # `defer` is the context inherited from an outer capture.
+        capture = PyRef::TRANSITION_CALLS.include?(name)
+        arg_defer = defer || capture
+        args, kw = call_args(node[2], node[3], store,
+                             lazy_callable: lazy_bind, defer_calls: arg_defer)
+        begin
+          call(name, args, store, kw)
+        rescue UnsupportedCall => e
+          # Strict outside a captured transition/displayable argument subtree:
+          # re-raise and let the statement skip exactly as before. Only an
+          # outer capture's inherited context defers, and only the unknown
+          # callable dispatch (UnsupportedCall), not argument Type/value errors.
+          raise unless defer
+          # Log the recovered error (visible, [RENPY]-tagged) and keep the
+          # call's source-ish text as a lazy unresolved placeholder. Its repr
+          # round-trips through the outer PyRef.transition_call so the outer
+          # transition binds and headless transition.rb degrades it; the
+          # marker raises the original NameError only if actually invoked.
+          parts = args.map { |a| repr(a) }
+          kw.each { |k, v| parts.push("#{k}=#{repr(v)}") }
+          text = "#{name}(#{parts.join(', ')})"
+          $stderr.puts "[RENPY] deferred unknown call in transition arguments: #{e.message}: #{text}"
+          PyUnresolved.new(name, text)
+        end
       when :yield
-        Python.yield_value(node[1].nil? ? nil : evaluate(node[1], store))
+        Python.yield_value(node[1].nil? ? nil : evaluate(node[1], store, defer: defer))
       when :yield_from
-        Python.yield_from(evaluate(node[1], store))
+        Python.yield_from(evaluate(node[1], store, defer: defer))
       when :mcall
-        recv = evaluate(node[1], store)
-        args, kw = call_args(node[3], node[4], store)
+        recv = evaluate(node[1], store, defer: defer)
+        args, kw = call_args(node[3], node[4], store, defer_calls: defer)
         call_method(recv, node[2], args, kw, store, node[2])
       when :callv
-        f = evaluate(node[1], store)
-        args, kw = call_args(node[2], node[3], store)
+        f = evaluate(node[1], store, defer: defer)
+        args, kw = call_args(node[2], node[3], store, defer_calls: defer)
         Python.call_value(f, args, kw, store)
       when :attr
-        Python.getattr(evaluate(node[1], store), node[2])
+        Python.getattr(evaluate(node[1], store, defer: defer), node[2])
       when :ifexp
-        truthy?(evaluate(node[1], store)) ? evaluate(node[2], store) : evaluate(node[3], store)
+        if truthy?(evaluate(node[1], store, defer: defer))
+          evaluate(node[2], store, defer: defer)
+        else
+          evaluate(node[3], store, defer: defer)
+        end
       when :lambda
         Python.make_lambda(node, store)
       when :comp
         comprehension(node, store)
       when :set
-        uniq(node[1].map { |n| evaluate(n, store) })
+        uniq(node[1].map { |n| evaluate(n, store, defer: defer) })
       when :not
-        !truthy?(evaluate(node[1], store))
+        !truthy?(evaluate(node[1], store, defer: defer))
       when :and
-        a = evaluate(node[1], store)
-        truthy?(a) ? evaluate(node[2], store) : a
+        a = evaluate(node[1], store, defer: defer)
+        truthy?(a) ? evaluate(node[2], store, defer: defer) : a
       when :or
-        a = evaluate(node[1], store)
-        truthy?(a) ? a : evaluate(node[2], store)
+        a = evaluate(node[1], store, defer: defer)
+        truthy?(a) ? a : evaluate(node[2], store, defer: defer)
       when :neg
-        v = evaluate(node[1], store)
+        v = evaluate(node[1], store, defer: defer)
         found, r = Python.dunder(v, "__neg__", [])
         found ? r : -num(v)
       when :pos
-        num(evaluate(node[1], store))
+        num(evaluate(node[1], store, defer: defer))
       when :bin
-        binop(node[1], evaluate(node[2], store), evaluate(node[3], store))
+        binop(node[1], evaluate(node[2], store, defer: defer), evaluate(node[3], store, defer: defer))
       when :cmp
         # Chained, as Python: a < b < c is a < b and b < c, b evaluated once.
         ops = node[1]
         rands = node[2]
-        left = evaluate(rands[0], store)
+        left = evaluate(rands[0], store, defer: defer)
         i = 0
         while i < ops.size
-          right = evaluate(rands[i + 1], store)
+          right = evaluate(rands[i + 1], store, defer: defer)
           return false unless compare(ops[i], left, right)
           left = right
           i += 1
@@ -524,20 +564,23 @@ module Renpy
     # lazy_callable: the first positional node is partial()/curry's callable
     # binding, evaluated through bound_callable so an unresolvable bare name is
     # stored as a PyUnresolved marker instead of aborting argument evaluation.
-    def self.call_args(arg_nodes, kw_nodes, store, lazy_callable: false)
+    # defer_calls: this call is a known transition/displayable capture (or sits
+    # in one's argument subtree), so direct unknown calls in these arguments
+    # evaluate to logged placeholders rather than raising (see Expr.evaluate).
+    def self.call_args(arg_nodes, kw_nodes, store, lazy_callable: false, defer_calls: false)
       args = []
       arg_nodes.each_with_index do |n, i|
         if n[0] == :star
-          args.concat(iter_values(evaluate(n[1], store)))
+          args.concat(iter_values(evaluate(n[1], store, defer: defer_calls)))
         elsif lazy_callable && i == 0
           args.push(bound_callable(n, store))
         else
-          args.push(evaluate(n, store))
+          args.push(evaluate(n, store, defer: defer_calls))
         end
       end
       kw = []
       kw_nodes.each do |k, n|
-        v = evaluate(n, store)
+        v = evaluate(n, store, defer: defer_calls)
         unless k.nil?
           kw.push([k, v])
           next
@@ -3744,11 +3787,18 @@ module Renpy
   # Python.call_value raises/logs only if the binding is actually invoked, so a
   # headless store that never calls it degrades instead of skipping the whole
   # definition. Carries the original bare name for the log/error message.
+  #
+  # The same marker also stands for an entire unresolvable DIRECT call
+  # (WipeMove(0.5), Wait(0)) captured while evaluating a known transition/
+  # displayable argument list: call_text then holds the source-ish text
+  # Expr.repr writes so the outer PyRef.transition_call binds and the headless
+  # transition runtime degrades it. call_text is nil for a bare lazy binding.
   class PyUnresolved
-    attr_reader :name
+    attr_reader :name, :call_text
 
-    def initialize(name)
+    def initialize(name, call_text = nil)
       @name = name
+      @call_text = call_text
     end
   end
 

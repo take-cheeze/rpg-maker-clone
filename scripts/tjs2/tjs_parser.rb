@@ -5,7 +5,7 @@
 # language. It consumes the tokens from tjs_lexer.rb.
 #
 # Conservative scope -- it models the widely-documented common subset only:
-#   blocks `{ ... }`, `var`, `if/else`, `while`, C-style `for`, `return`,
+#   blocks `{ ... }`, `var`, `if/else`, `while`, C-style `for`, `for...in`, `for...of`, `return`,
 #   function declarations and expressions, expression statements;
 #   expressions: number/string/boolean/null literals, identifiers, member
 #   `.` and index `[]`, call `()`, `new`, binary/unary/assignment operators,
@@ -18,20 +18,30 @@
 #   [:expr_stmt, expr, line]
 #   [:if, cond, then_stmt, else_stmt_or_nil, line]
 #   [:while, cond, body, line]
+#   [:do_while, body, cond, line]
+#   [:switch, expr, cases, line]   # cases: [:case, value, stmts, line] / [:default, stmts, line]
+#   [:try, try_body, catch_param, catch_body, finally_body, line]
+#   [:throw, expr_or_nil, line]
 #   [:for, init, cond, update, body, line]   # init is a :var node or expr/nil
+#   [:for_in, var_name, has_var, iterable, body, line]
+#   [:for_of, var_name, has_var, iterable, body, line]
 #   [:return, expr_or_nil, line]
 #   [:break, line] / [:continue, line]
 #   [:function, name_or_nil, params, body_block, line]
 #   [:literal, value, line]                  # Integer/Float/String/true/false/nil
+#   [:regex, pattern, flags, line]             # regex literal /.../flags (parsed; residual at eval)
 #   [:ref, name, line]
 #   [:this_expr, line]
 #   [:array, [expr, ...], line]
 #   [:object, [[key, value_expr], ...], line]
+#   [:dictionary, [[key_expr, value_expr], ...], line]  # TJS2 %[k,v,...] ordered map
 #   [:member, object_expr, property_name, line]
 #   [:index, object_expr, index_expr, line]
 #   [:call, callee_expr, [arg_expr, ...], line]
+#   [:opt_chain, receiver_expr, [step, ...], line]  # a?.b / a?.[i] / a?.()
 #   [:new, callee_expr, [arg_expr, ...], line]
 #   [:binop, op, left, right, line]
+#   [:ternary, cond_expr, then_expr, else_expr, line]  # cond ? a : b
 #   [:unary, op, operand, line]
 #   [:postfix, op, operand, line]           # x++ / x--
 #   [:assign, op, target, value_expr, line]  # =, +=, -=, ...
@@ -77,30 +87,33 @@ module TjsParser
     attr_reader :diagnostics
 
     # Binary operator precedence (higher binds tighter). Assignment and the
-    # ternary are handled outside the precedence table. All these operators
-    # are left-associative in the modelled subset.
+    # ternary are handled outside the precedence table. Almost all modelled
+    # operators are left-associative; exponentiation `**` is the exception and
+    # is right-associative (`2 ** 3 ** 2` parses as `2 ** (3 ** 2)`) as in
+    # JS/TJS2.
     PREC = {
-      '||' => 2, '&&' => 3,
+      '||' => 2, '??' => 2, '&&' => 3,
       '|' => 4, '^' => 5, '&' => 6,
       '==' => 7, '!=' => 7, '===' => 7, '!==' => 7,
       '<' => 8, '>' => 8, '<=' => 8, '>=' => 8,
-      'in' => 8, 'instanceof' => 8,
+      'in' => 8, 'instanceof' => 8, 'incontextof' => 7,
       '<<' => 9, '>>' => 9,
       '+' => 10, '-' => 10,
-      '*' => 11, '/' => 11, '%' => 11
+      '*' => 11, '/' => 11, '%' => 11,
+      '**' => 12
     }.freeze
 
     ASSIGN_OPS = %w[= += -= *= /= %= &= |= ^=].freeze
-    UNARY_OPS = %w[! - + ~ ++ --].freeze
+    UNARY_OPS = %w[! - + ~ ++ -- & *].freeze
     UNARY_KEYWORDS = %w[typeof void delete].freeze
-    BINARY_KEYWORDS = %w[in instanceof].freeze
+    BINARY_KEYWORDS = %w[in instanceof incontextof].freeze
 
     # Statement-start keywords that are valid TJS2/JS but beyond the modelled
     # common core. They are skipped generically (balanced block / to the next
     # statement boundary) and recorded as residual rather than mis-parsed.
     UNSUPPORTED_STMT = %w[
-      switch try throw class const let do catch finally with debugger
-      enum export import extends
+      class const let with debugger
+      enum export import extends property
     ].freeze
 
     def initialize(tokens)
@@ -143,7 +156,11 @@ module TjsParser
       when 'var' then parse_var
       when 'if' then parse_if
       when 'while' then parse_while
+      when 'do' then parse_do
       when 'for' then parse_for
+      when 'switch' then parse_switch
+      when 'try' then parse_try
+      when 'throw' then parse_throw
       when 'return' then parse_return
       when 'function' then parse_function
       when 'break' then advance; [:break, line]
@@ -235,8 +252,110 @@ module TjsParser
       [:while, cond, body, line]
     end
 
-    # C-style `for (init; cond; update) body`. `for...in`/`for...of` are not
-    # modelled precisely; recovery leaves them un-crashed (residual).
+    def parse_do
+      line = peek[2]
+      advance # consume do
+      body = parse_statement
+      if at_kw?('while')
+        advance # consume while
+      else
+        @diagnostics << [:error, "expected 'while' after do body", line]
+      end
+      cond = parse_paren_expression
+      advance if at_op?(';')
+      [:do_while, body, cond, line]
+    end
+
+    def parse_switch
+      line = peek[2]
+      advance # consume switch
+      expr = parse_paren_expression
+      cases = []
+      unless at_op?('{')
+        @diagnostics << [:error, "expected '{' after switch expression", line]
+        return [:switch, expr, cases, line]
+      end
+      advance # consume {
+      until eof? || at_op?('}')
+        t = peek
+        if t[0] == :keyword && t[1] == 'case'
+          advance # consume case
+          val = parse_expression
+          if at_op?(':')
+            advance
+          else
+            @diagnostics << [:error, "expected ':' after case value", t[2]]
+          end
+          stmts = []
+          until eof? || at_op?('}') || (peek[0] == :keyword && (peek[1] == 'case' || peek[1] == 'default'))
+            st = parse_statement
+            stmts << st unless st.nil?
+          end
+          cases << [:case, val, stmts, t[2]]
+        elsif t[0] == :keyword && t[1] == 'default'
+          advance # consume default
+          if at_op?(':')
+            advance
+          else
+            @diagnostics << [:error, "expected ':' after default", t[2]]
+          end
+          stmts = []
+          until eof? || at_op?('}') || (peek[0] == :keyword && peek[1] == 'case')
+            st = parse_statement
+            stmts << st unless st.nil?
+          end
+          cases << [:default, stmts, t[2]]
+        else
+          @diagnostics << [:error, "unexpected token in switch: #{t[0]} #{t[1].inspect}", t[2]]
+          advance
+        end
+      end
+      advance if at_op?('}')
+      [:switch, expr, cases, line]
+    end
+
+    def parse_try
+      line = peek[2]
+      advance # consume try
+      try_body = parse_statement
+      catch_param = nil
+      catch_body = nil
+      if at_kw?('catch')
+        advance # consume catch
+        if at_op?('(')
+          advance
+          nt = peek
+          if nt[0] == :ident || nt[0] == :keyword
+            catch_param = nt[1]
+            advance
+          end
+          advance if at_op?(')')
+        end
+        catch_body = parse_statement
+      end
+      finally_body = nil
+      if at_kw?('finally')
+        advance # consume finally
+        finally_body = parse_statement
+      end
+      [:try, try_body, catch_param, catch_body, finally_body, line]
+    end
+
+    def parse_throw
+      line = peek[2]
+      advance # consume throw
+      expr = nil
+      unless at_op?(';') || at_op?('}') || eof?
+        expr = parse_expression
+      end
+      advance if at_op?(';')
+      [:throw, expr, line]
+    end
+
+    # C-style `for (init; cond; update) body`, plus the modelled
+    # `for (var x in iterable) body` / `for (x in iterable) body`
+    # enumeration form. `for...of` is not modelled and is recorded as a residual
+    # skip_stmt instead of being silently mis-parsed.
     def parse_for
       line = peek[2]
       advance # consume for
@@ -246,6 +365,40 @@ module TjsParser
         return [:for, nil, nil, nil, parse_statement, line]
       end
       advance # consume (
+
+      # Detect for-in / for-of before attempting C-style init parsing.
+      has_var = at_kw?('var')
+      ident_offset = has_var ? 1 : 0
+      t_ident = peek_ahead(ident_offset)
+      t_next = peek_ahead(ident_offset + 1)
+
+      if (t_ident[0] == :ident || t_ident[0] == :keyword) &&
+         t_next[0] == :keyword && t_next[1] == 'in'
+        # for-in (supported): `for (var x in iterable) body` or
+        # `for (x in iterable) body`.
+        advance if has_var # consume var
+        var_name = peek[1]
+        advance # consume the loop variable name
+        advance if at_kw?('in') # consume in
+        iterable = parse_expression
+        advance if at_op?(')')
+        body = parse_statement
+        return [:for_in, var_name, has_var, iterable, body, line]
+      end
+
+      if (t_ident[0] == :ident || t_ident[0] == :keyword) &&
+         t_next[0] == :keyword && t_next[1] == 'of'
+        # for-of (supported): `for (var x of iterable) body` or
+        # `for (x of iterable) body`. Iterates Array elements (and Hash values).
+        advance if has_var # consume var
+        var_name = peek[1]
+        advance # consume the loop variable name
+        advance if at_kw?('of') # consume of
+        iterable = parse_expression
+        advance if at_op?(')')
+        body = parse_statement
+        return [:for_of, var_name, has_var, iterable, body, line]
+      end
 
       # init
       init = nil
@@ -304,13 +457,24 @@ module TjsParser
       if at_op?('(')
         advance
         until eof? || at_op?(')')
-          pt = peek
-          if pt[0] == :ident || pt[0] == :keyword
-            params << pt[1]
-            advance
+          if at_op?(',') || at_op?(')')
+            # Empty parameter (void) in TJS2 test code.
+            params << [nil, nil]
           else
-            @diagnostics << [:error, "expected parameter name but found #{pt[0]}", pt[2]]
-            advance unless at_op?(')') || eof?
+            pt = peek
+            if pt[0] == :ident || pt[0] == :keyword
+              param_name = pt[1]
+              advance
+              default_node = nil
+              if at_op?('=')
+                advance
+                default_node = parse_expression
+              end
+              params << [param_name, default_node]
+            else
+              @diagnostics << [:error, "expected parameter name but found #{pt[0]}", pt[2]]
+              advance unless at_op?(')') || eof?
+            end
           end
 
           if at_op?(',')
@@ -350,7 +514,27 @@ module TjsParser
         rhs = parse_assignment # right-associative: a = b = 1
         return [:assign, op, left, rhs, left[2]]
       end
-      left
+      parse_ternary_tail(left)
+    end
+
+    # `cond ? then_expr : else_expr`. The condition/branches reuse the
+    # assignment expression parser so ternaries are right-associative and
+    # branch bodies may contain assignments (`a ? b = 1 : c`). Returns the
+    # `cond` node unchanged when no `?` follows.
+    def parse_ternary_tail(cond)
+      return cond unless at_op?('?')
+
+      line = peek[2]
+      advance # consume ?
+      then_expr = parse_assignment
+
+      unless at_op?(':')
+        @diagnostics << [:error, "expected ':' in ternary expression but found #{peek[0]} #{peek[1].inspect}", peek[2]]
+      end
+      advance if at_op?(':')
+      else_expr = parse_assignment
+
+      [:ternary, cond, then_expr, else_expr, line]
     end
 
     def parse_binary(min_prec)
@@ -361,7 +545,11 @@ module TjsParser
         break if prec.nil? || prec < min_prec
 
         advance # consume operator
-        right = parse_binary(prec + 1) # all modelled binary ops are left-assoc
+        # Exponentiation is right-associative: the right operand may keep the
+        # same precedence (`2 ** 3 ** 2` -> `2 ** (3 ** 2)`). All other
+        # modelled binary operators are left-associative (prec + 1).
+        next_min = (text == '**') ? prec : prec + 1
+        right = parse_binary(next_min)
         left = [:binop, text, left, right, left[2]]
       end
       left
@@ -377,11 +565,31 @@ module TjsParser
         return [:unary, op, operand, line]
       end
       if t[0] == :keyword && UNARY_KEYWORDS.include?(t[1])
-        op = t[1]
-        line = t[2]
-        advance
-        operand = parse_unary
-        return [:unary, op, operand, line]
+        # `void` may be used as a standalone literal (undefined) in TJS2 test
+        # code; only treat it as a unary operator when an operand follows.
+        if t[1] == 'void'
+          nxt = peek_ahead(1)
+          # `void` is a unary operator only when an expression follows;
+          # otherwise it is a standalone literal (undefined) in TJS2 test code.
+          can_start_expr = (nxt[0] == :ident || nxt[0] == :number || nxt[0] == :string ||
+                            nxt[0] == :keyword || nxt[0] == :unknown ||
+                            (nxt[0] == :op && ['(', '[', '{', '%', '!', '-', '+', '~', '++', '--', '&', '*'].include?(nxt[1])))
+          if !can_start_expr
+            # fall through to parse_postfix -> parse_primary (literal nil)
+          else
+            op = t[1]
+            line = t[2]
+            advance
+            operand = parse_unary
+            return [:unary, op, operand, line]
+          end
+        else
+          op = t[1]
+          line = t[2]
+          advance
+          operand = parse_unary
+          return [:unary, op, operand, line]
+        end
       end
       parse_postfix
     end
@@ -390,7 +598,11 @@ module TjsParser
       expr = parse_primary
       loop do
         t = peek
-        if t[0] == :op && t[1] == '.'
+        if t[0] == :op && t[1] == '?.'
+          # Optional chain: `a?.b`, `a?.[i]`, `a?.()` and continuations. The
+          # helper consumes the rest of the postfix chain itself.
+          return parse_optional_chain(expr)
+        elsif t[0] == :op && t[1] == '.'
           line = t[2]
           advance # consume .
           nt = peek
@@ -424,11 +636,66 @@ module TjsParser
       expr
     end
 
+    # Parse an optional-chaining tail beginning at the current `?.` token,
+    # with `receiver` being the expression before it. Consumes the whole
+    # following postfix chain (`.prop`, `?.prop`, `[i]`, `?.[i]`, `(args)`,
+    # `?.(args)`, including mixed continuations like `a?.b.c`). Emits
+    # [:opt_chain, receiver, steps, line] where each step is
+    # [:member, prop, optional], [:index, index_expr, optional] or
+    # [:call, arg_exprs, optional]. The evaluator short-circuits the remaining
+    # steps to undefined when an optional step's receiver is null/undefined.
+    def parse_optional_chain(receiver)
+      line = peek[2]
+      steps = []
+
+      loop do
+        t = peek
+        optional = false
+
+        if t[0] == :op && t[1] == '?.'
+          optional = true
+          advance # consume ?.
+        elsif t[0] == :op && t[1] == '.'
+          advance # consume . (normal continuation within an optional chain)
+        elsif t[0] == :op && (t[1] == '[' || t[1] == '(')
+          # Bare computed/call continuation after a member step: a?.b[0],
+          # a?.b(). The `[`/`(` itself is consumed by the step parser below.
+        else
+          break
+        end
+
+        nt = peek
+        if nt[0] == :ident || nt[0] == :keyword
+          prop = nt[1]
+          advance
+          steps << [:member, prop, optional]
+        elsif at_op?('[')
+          advance # consume [
+          idx = parse_expression
+          advance if at_op?(']')
+          steps << [:index, idx, optional]
+        elsif at_op?('(')
+          args = parse_arg_list
+          steps << [:call, args, optional]
+        else
+          @diagnostics << [:error, "expected property name, '[' or '(' after optional chain", line]
+          break
+        end
+      end
+
+      [:opt_chain, receiver, steps, line]
+    end
+
     def parse_arg_list
       advance # consume (
       args = []
       until eof? || at_op?(')')
-        args << parse_expression
+        if at_op?(',') || at_op?(')')
+          # Empty argument (void) in TJS2 test code.
+          args << [:literal, nil, peek[2]]
+        else
+          args << parse_expression
+        end
         if at_op?(',')
           advance
         elsif at_op?(')') || eof?
@@ -449,6 +716,9 @@ module TjsParser
       when :number
         advance
         [:literal, t[1], line]
+      when :regex
+        advance
+        [:regex, t[1], t[2], line]
       when :string
         advance
         [:literal, t[1], line]
@@ -477,7 +747,7 @@ module TjsParser
       case t[1]
       when 'true' then advance; [:literal, true, line]
       when 'false' then advance; [:literal, false, line]
-      when 'null', 'undefined' then advance; [:literal, nil, line]
+      when 'null', 'undefined', 'void' then advance; [:literal, nil, line]
       when 'this' then advance; [:this_expr, line]
       when 'function' then parse_function
       when 'new' then parse_new
@@ -518,20 +788,79 @@ module TjsParser
       end
     end
 
-    # `%` is modulo in infix position, but TJS2 also uses `%[...]` for Dictionary
-    # literals. In prefix position followed by `[`, skip the whole balanced
-    # bracket generically and record it as residual (never evaluated).
+    # `%` is modulo in infix position, but TJS2 also uses `%[...]` for ordered
+    # Dictionary literals. In prefix position followed by `[`, parse the
+    # dictionary; a lone `%` in prefix position is a recovered error (modulo is
+    # binary).
     def parse_percent_prefix(line)
       if peek_ahead(1)[0] == :op && peek_ahead(1)[1] == '['
-        advance # consume %
-        skip_balanced_pair('[', ']')
-        @diagnostics << [:residual, 'TJS2 dictionary literal %[...] skipped (not evaluated)', line]
-        [:unknown_expr, 'tjs-dictionary', line]
+        parse_dictionary_literal(line)
       else
         advance # consume lone %
         @diagnostics << [:error, "unexpected '%' in prefix position (modulo is binary; dictionary is %[...])", line]
         [:unknown_expr, 'unexpected %', line]
       end
+    end
+
+    # TJS2 ordered Dictionary literal `%[key1, value1, key2, value2, ...]`: a
+    # flat alternating list of key/value expressions (a trailing comma is
+    # tolerated; `%[]` is an empty Dictionary). Unlike the JS-style Object
+    # literal `{ key: value }`, keys are arbitrary expressions (commonly string
+    # literals). The evaluator builds an ordered map (Ruby Hash). The current
+    # token is `%` and the next token is `[`.
+    def parse_dictionary_literal(line)
+      advance # consume %
+      advance # consume [
+
+      pairs = []
+      until eof? || at_op?(']')
+        key_node = parse_expression
+        value_node = nil
+
+        if at_op?(':') || at_op?('=>')
+          # TJS2 colon/arrow form: `%[key: value, ...]` or `%[key => value, ...]`.
+          advance # consume : or =>
+          value_node = parse_expression
+        elsif at_op?(',')
+          # TJS2 alternating form: the comma directly after the key separates
+          # it from the value (`%[k, v, ...]`).
+          advance # consume key/value comma
+          if at_op?(']') || eof?
+            # `%[k,]`: a trailing comma right after a key with no value. The
+            # pair is incomplete; record an undefined value instead of
+            # mis-pairing the next element.
+            value_node = [:literal, nil, line]
+          else
+            value_node = parse_expression
+          end
+        else
+          @diagnostics << [:error, "expected ',' after dictionary key but found #{peek[0]} #{peek[1].inspect}", peek[2]]
+          if at_op?(']') || eof?
+            value_node = nil
+          else
+            # Tolerant recovery for an unexpected separator (e.g. a JS-style
+            # `key: value` colon): skip it and still try to parse a value.
+            advance
+            value_node = parse_expression
+          end
+        end
+
+        pairs << [key_node, value_node]
+
+        # Pair separator / trailing comma, or end of the dictionary.
+        if at_op?(',')
+          advance # consume comma between pairs or a trailing comma
+          break if at_op?(']') || eof?
+        elsif at_op?(']') || eof?
+          break
+        else
+          @diagnostics << [:error, "expected ',' or ']' in dictionary literal but found #{peek[0]} #{peek[1].inspect}", peek[2]]
+          advance unless eof?
+        end
+      end
+
+      advance if at_op?(']')
+      [:dictionary, pairs, line]
     end
 
     def parse_new
@@ -665,43 +994,6 @@ module TjsParser
         end
         advance
       end
-    end
-
-    # Consume from an opening bracket `open` (current token) through its
-    # matching `close`, tracking nested mixed brackets. Tolerant of mismatched
-    # or unclosed input (runs to EOF without raising).
-    def skip_balanced_pair(open, close)
-      return unless at_op?(open)
-
-      stack = [close]
-      advance # consume open
-      until eof?
-        t = peek
-        if t[0] == :op
-          txt = t[1]
-          if txt == '[' || txt == '(' || txt == '{'
-            stack.push(closer_for(txt))
-            advance
-          elsif txt == ']' || txt == ')' || txt == '}'
-            if stack.last == txt
-              stack.pop
-              advance
-              return if stack.empty?
-            else
-              stack.pop if stack.length > 1
-              advance
-            end
-          else
-            advance
-          end
-        else
-          advance
-        end
-      end
-    end
-
-    def closer_for(open)
-      { '[' => ']', '(' => ')', '{' => '}' }.fetch(open, open)
     end
 
     # --- small helpers --------------------------------------------------------

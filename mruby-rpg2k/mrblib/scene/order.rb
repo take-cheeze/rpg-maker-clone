@@ -258,7 +258,7 @@ class RPG2k
 
       def refresh_left_window
         inner_w = COLUMN_W - Window::BORDER * 2
-        c = contents_bitmap(inner_w, @names.size * LINE_H)
+        c = @left_window.redraw_contents(inner_w, @names.size * LINE_H)
         @names.each_with_index do |name, i|
           next if @picked.include?(i)
           draw_system_text c, 0, i * LINE_H, inner_w, LINE_H, name, @skin
@@ -268,7 +268,7 @@ class RPG2k
 
       def refresh_right_window
         inner_w = COLUMN_W - Window::BORDER * 2
-        c = contents_bitmap(inner_w, @names.size * LINE_H)
+        c = @right_window.redraw_contents(inner_w, @names.size * LINE_H)
         @picked.each_with_index do |orig, i|
           next unless orig
           draw_system_text c, 0, i * LINE_H, inner_w, LINE_H, @names[orig], @skin

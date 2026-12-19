@@ -204,6 +204,12 @@ mrb_value se_stop(mrb_state* M, mrb_value self) {
   return mrb_nil_value();
 }
 
+// RGSS_AUDIO_* of the installed backend; 0 when none is installed, so the
+// full file search runs.
+mrb_value audio_flags(mrb_state* M, mrb_value self) {
+  return mrb_fixnum_value(g_backend.bgm_play ? g_backend.flags : 0);
+}
+
 // True only when the backend resolved a MIDI patch set, so a .mid BGM/ME will
 // actually be audible. False with no backend installed (tests, no-audio builds)
 // and false when the backend found no TiMidity configuration.
@@ -381,6 +387,10 @@ mrb_value me_stop_direct(mrb_state* M, mrb_value self) {
   return me_stop(M, self);
 }
 
+mrb_value audio_flags_direct(mrb_state* M, mrb_value self) {
+  return audio_flags(M, self);
+}
+
 mrb_value midi_available_direct(mrb_state* M, mrb_value self) {
   return midi_available(M, self);
 }
@@ -424,6 +434,7 @@ void rgss_audio_define(mrb_state* M, RClass* rgss) {
       MRB_MT_ENTRY(midi_available, MRB_SYM(_midi_available),
                    MRB_ARGS_NONE())                                          //
       MRB_MT_ENTRY(can_play_mem, MRB_SYM_Q(_can_play_mem), MRB_ARGS_NONE())  //
+      MRB_MT_ENTRY(audio_flags, MRB_SYM(_flags), MRB_ARGS_NONE())            //
   };
 #undef MRB_MT_CLASS
   MRB_MT_INIT_ROM(M, mrb_singleton_class_ptr(M, mrb_obj_value(audio)),
@@ -473,6 +484,8 @@ void rgss_audio_define(mrb_state* M, RClass* rgss) {
       MRB_MT_ENTRY(midi_available, MRB_SYM(_midi_available),
                    MRB_ARGS_NONE() | MRB_MT_PRIVATE)  //
       MRB_MT_ENTRY(can_play_mem, MRB_SYM_Q(_can_play_mem),
+                   MRB_ARGS_NONE() | MRB_MT_PRIVATE)  //
+      MRB_MT_ENTRY(audio_flags, MRB_SYM(_flags),
                    MRB_ARGS_NONE() | MRB_MT_PRIVATE)  //
   };
 #undef MRB_MT_CLASS

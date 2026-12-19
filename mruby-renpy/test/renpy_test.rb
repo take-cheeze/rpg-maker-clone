@@ -2456,6 +2456,137 @@ assert("Ren'Py renpy.curry lazily binds in two partial stages") do
   assert_equal 5, ret
 end
 
+assert("Ren'Py unknown direct calls in captured transition arguments defer to placeholders") do
+  st = {}
+  # The KS residual shape with synthetic names: direct unknown calls inside a
+  # known MultipleTransition list must not abort argument evaluation. The
+  # outer call binds a :transition ref whose source keeps each deferred call
+  # as stable, repr-round-trippable text (headless transition.rb degrades it).
+  Renpy::Python.run([[0, "def mk_trans():"],
+                     [4, "return MultipleTransition([False, WipeMove(0.5), True, Wait(0), True])"]], st)
+  ok, tr = Renpy::PyLib.screen_call(st["mk_trans"], [], st, "mk_trans")
+  assert_true ok
+  assert_equal :transition, tr.kind
+  assert_equal "MultipleTransition([False, WipeMove(0.5), True, Wait(0), True])", tr.src
+  assert_true tr.src.include?("WipeMove(0.5)")
+  assert_true tr.src.include?("Wait(0)")
+
+  # A game-specific mask/displayable call as a positional ImageDissolve arg is
+  # the same image-manipulator/mask pattern and also binds instead of skipping.
+  Renpy::Python.run([[0, "def mk_img():"],
+                     [4, "return ImageDissolve(WipeMask('gui/trans/wipe.png'), 0.5, 0)"]], st)
+  ok2, img = Renpy::PyLib.screen_call(st["mk_img"], [], st, "mk_img")
+  assert_true ok2
+  assert_equal :transition, img.kind
+  assert_equal "ImageDissolve(WipeMask('gui/trans/wipe.png'), 0.5, 0)", img.src
+end
+
+assert("Ren'Py unknown direct calls stay strict outside transition argument capture") do
+  # CONTROL (no broad suppression): the same unknown direct call in ordinary
+  # evaluation with no outer transition/displayable capture (defer context
+  # off) still raises the unsupported-call error rather than becoming a
+  # placeholder. Mirrors the unresolved-partial raised-error assertion above.
+  raised = nil
+  begin
+    Renpy::Expr.evaluate(Renpy::Expr.new("WipeMove(0.5)").parse, {})
+  rescue Renpy::ExprError => e
+    raised = e
+  end
+  assert_true !raised.nil?
+  assert_true raised.is_a?(Renpy::UnsupportedCall)
+  assert_equal "call to WipeMove() not supported", raised.message
+
+  # The public expression boundary logs and skips it to nil (the pre-existing
+  # init/define skip), never returning a deferred transition value.
+  assert_nil Renpy::Expr.value("WipeMove(0.5)", {})
+end
+
+# Captures $stderr for one block, always restoring it before assertions unwind.
+def capture_stderr
+  old = $stderr
+  io = StringIO.new
+  $stderr = io
+  begin
+    yield
+  ensure
+    $stderr = old
+  end
+  io.string
+end
+
+assert("Ren'Py unknown direct screen-class/displayable calls are recovered skips, not fatal") do
+  # KS residual (synthetic unknown names only; no KS whitelist/class): a DIRECT
+  # bare constructor call inside a screen-language block/dict. The runtime
+  # already recovers it at the screen/statement boundary -- it does not abort
+  # layout and is not force-rendered as a placeholder -- so these lock the
+  # actual behavior before any placeholder threading is considered.
+
+  # `add UnknownWidget("x")`: displayable_of resolves no class and the image-name
+  # Expr.value boundary logs + yields nil, so the unknown child is an empty box
+  # while the following text still lays out.
+  err1 = capture_stderr do
+    src = "screen s():\n    add UnknownWidget(\"x\")\n    text \"after\"\n"
+    items, _ctx = element_items(src, {})
+    assert_equal [[:text, "after"]], items.map { |it| [it.kind, it.text] }
+  end
+  assert_true err1.include?("[RENPY] expr:"), err1
+  assert_true err1.include?("call to UnknownWidget() not supported"), err1
+
+  # The exact KS dict/block residual: a python-block dict ending in `}` is the
+  # "[RENPY-PY] skipped: ...} (call to LanguageInformation() not supported)"
+  # recovered statement; the screen keeps laying out its text.
+  err2 = capture_stderr do
+    src = "screen s():\n    python:\n" \
+          "        d = {\"de\": LanguageInformation(\"Deutsch\",\"de\",\"Anna\",True)}\n" \
+          "    text \"after\"\n"
+    items, _ctx = element_items(src, {})
+    assert_equal [[:text, "after"]], items.map { |it| [it.kind, it.text] }
+  end
+  assert_true err2.include?("[RENPY-PY] skipped:"), err2
+  assert_true err2.include?("(call to LanguageInformation() not supported)"), err2
+  assert_true err2.include?("LanguageInformation(\"Deutsch\",\"de\",\"Anna\",True)"), err2
+end
+
+assert("Ren'Py screen unknown-call hardening stays strict outside capture; method calls not deferred") do
+  # CONTROL (2): the same unknown direct screen-class call in ordinary
+  # evaluation with no screen/displayable/transition defer context still raises
+  # the unsupported-call error at Expr.evaluate -- Expr.call's final raise is
+  # untouched and there is no broad suppression. The public Expr.value boundary
+  # skips it to nil, and an ordinary non-captured function call returns nil at
+  # the return/Expr.value boundary (screen_call ok with a nil value), never a
+  # deferred PyUnresolved/render placeholder.
+  raised = nil
+  begin
+    Renpy::Expr.evaluate(Renpy::Expr.new("UnknownWidget(\"x\")").parse, {})
+  rescue Renpy::UnsupportedCall => e
+    raised = e
+  end
+  assert_true !raised.nil?
+  assert_equal "call to UnknownWidget() not supported", raised.message
+  assert_nil Renpy::Expr.value("UnknownWidget(\"x\")", {})
+
+  st = {}
+  Renpy::Python.run([[0, "def f():"], [4, "return UnknownWidget(\"x\")"]], st)
+  ok, ret = Renpy::PyLib.screen_call(st["f"], [], st, "f")
+  assert_true ok
+  assert_nil ret
+
+  # (3) Method/value dispatch is NOT deferred: even with the defer context
+  # inherited (defer: true), recv.foo() raises instead of becoming a placeholder.
+  # The narrow direct-call rescue covers UnsupportedCall only; an AttributeError
+  # from method dispatch propagates rather than being broadly rescued.
+  rst = { "r" => Renpy::PyNative.new(:render, { w: 0, h: 0, blits: [], fill: nil, image: nil }) }
+  mraised = nil
+  begin
+    Renpy::Expr.evaluate(Renpy::Expr.new("r.bogus_method(1)").parse, rst, defer: true)
+  rescue Renpy::ExprError => e
+    mraised = e
+  end
+  assert_true !mraised.nil?
+  assert_true mraised.message.include?("AttributeError"), mraised.message
+  assert_true mraised.message.include?("bogus_method"), mraised.message
+end
+
 assert "Renpy::PyLib Action, BarValue and Displayable subclasses" do
   st = {}
   Renpy::Python.run([[0, "class Pick(Action):"], [4, "def __init__(self, v):"], [8, "self.v = v"],

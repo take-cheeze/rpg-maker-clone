@@ -490,6 +490,7 @@ class RPG2k
           w = Window.new(0, SLOT_TOP + i * SLOT_BOX_H, SCREEN_W, SLOT_BOX_H)
           w.z = 400
           w.windowskin = @skin
+          w.owns_contents = false # the boxes move between windows and are disposed by this scene
           @slot_windows << w
         end
         refresh_slot_windows

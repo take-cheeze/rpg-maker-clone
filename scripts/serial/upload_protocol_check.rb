@@ -118,22 +118,27 @@ module UploadProtocolCheck
       loop do
         case b.line
         when 'PING' then b.send("PONG SD_OK\n")
-        when /\APUT (\S+) (\d+)\z/
-          path = ::Regexp.last_match(1)
-          left = Integer(::Regexp.last_match(2))
+        when /\ASTAT (.+)\z/
+          got = files[::Regexp.last_match(1).dup.force_encoding(Encoding::UTF_8)]
+          b.send(got ? "SIZE #{got.bytesize}\n" : "NONE\n")
+        when /\APUT2 (.+) (\d+)\z/
+          path = ::Regexp.last_match(1).dup.force_encoding(Encoding::UTF_8)
+          size = Integer(::Regexp.last_match(2))
           b.send("OK\n")
           got = +''.b
-          while left.positive?
-            n = [2048, left].min
-            hex = b.take(n * 2)
-            raise "not lowercase hex: #{hex[0, 16].inspect}" unless hex.match?(/\A[0-9a-f]*\z/)
+          while got.bytesize < size
+            n = [2048, size - got.bytesize].min
+            n.times do
+              byte = b.take(1).getbyte(0)
+              raise 'a zero byte on the wire' if byte.zero?
 
-            got << [hex].pack('H*')
-            left -= n
-            b.send("CHUNK_OK\n") if left.positive?
+              byte = b.take(1).getbyte(0) - 1 if byte == 1
+              got << byte.chr
+            end
+            b.send("CHUNK_OK\n") if got.bytesize < size
           end
           files[path] = got
-          b.send("DONE #{got.bytesize}\n")
+          b.send("DONE #{size} #{Zlib.crc32(got).to_s(16)}\n")
         else b.send("ERR unknown command\n")
         end
       end
@@ -227,12 +232,19 @@ module UploadProtocolCheck
     [["#{dir}/game:/rpg2k/", "#{dir}/qspi.bin:/qspi.bin"], expect]
   end
 
-  def maix_files(dir)
-    sizes = { 'RPG_RT.ldb' => 5000, 'RPG_RT.lmt' => 2048, 'one.bin' => 1, 'two.bin' => 2049 }
-    sizes.each_with_index.map do |(name, size), i|
-      File.binwrite(File.join(dir, name), pattern(size, i))
-      ["#{dir}/#{name}:/sd/maixgame/#{name}", "/sd/maixgame/#{name}", File.binread(File.join(dir, name))]
+  # A game folder with long Japanese names and excluded parts; returns the script's arguments and the card it expects.
+  def maix_tree(dir)
+    sizes = { 'RPG_RT.ldb' => 5000, 'RPG_RT.lmt' => 2048, 'one.bin' => 1, 'two words.bin' => 2049,
+              'System/システム.png' => 4096, 'Title/Nepheshel_logo.png' => 300, 'Music/戦闘.mid' => 10,
+              'Player.exe' => 10 }
+    sizes.each_with_index do |(rel, size), i|
+      path = File.join(dir, 'maixgame', rel)
+      FileUtils.mkdir_p(File.dirname(path))
+      File.binwrite(path, i == 2 ? "\0".b : pattern(size, i))
     end
+    kept = sizes.keys - ['Music/戦闘.mid', 'Player.exe']
+    want = kept.to_h { |rel| ["/sd/game/#{rel}", File.binread(File.join(dir, 'maixgame', rel))] }
+    [['--exclude', 'music', '--exclude', '*.exe', "#{dir}/maixgame:/sd/game"], want]
   end
 
   # An app build dir plus a flash image holding an older build: sectors 1 and 3..4 differ.
@@ -268,11 +280,15 @@ module UploadProtocolCheck
       expect(card.keys == order, "wio upload order #{card.keys.inspect}")
 
       card = {}
-      specs = maix_files(dir)
-      status, out, = run([ruby, "#{ROOT}/scripts/maix/sd_upload.rb", '--port', '%PORT%', *specs.map(&:first)],
-                         maix_device(card))
+      args, want = maix_tree(dir)
+      maix = [ruby, "#{ROOT}/scripts/maix/sd_upload.rb", '--port', '%PORT%']
+      status, out, = run(maix + args, maix_device(card))
       expect(status.success?, "maix sd_upload failed:\n#{out}")
-      expect(card == specs.to_h { |_, remote, data| [remote, data] }, 'maix card contents')
+      expect(card == want, "maix card holds #{card.keys.inspect}, want #{want.keys.inspect}")
+      card['/sd/game/one.bin'] = ''.b
+      status, out, board = run(maix + ['--skip-existing', *args], maix_device(card))
+      expect(status.success? && card == want && board.received.scan('PUT2 ').size == 1,
+             "maix sd_upload --skip-existing:\n#{out}")
 
       flash, region = sl6806_app(dir)
       status, out, = run([ruby, "#{ROOT}/scripts/sl6806/serial_upload.rb", dir, '--log', '2.5'],

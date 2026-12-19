@@ -24,7 +24,7 @@ CORE_C   := wiring_time.c wiring_digital.c wiring_extra.c hal_gpio.c sl6806_cons
             sl6806_usbcdc.c sl6806_sd.c sl6806_fat.c startup_payload.c gfx/Framebuffer.c gfx/font5x7.c gfx/LcdBus.c
 CORE_CXX := main.cpp Print.cpp Stream.cpp WString.cpp HardwareSerial.cpp gfx/Display.cpp
 APP_SRC  := src/sl6806_game_main.cxx src/sl6806_hal.cxx src/sl6806_sd.cxx src/sl6806_syscalls.cxx src/sl6806_update.cxx src/sl6806_profile.cxx src/sl6806_flash.cxx \
-            src/sl6806_image_cache.cxx ../wio/src/wio_image_cache.cxx src/sl6806_touch.c src/sl6806_xip_open.c \
+            src/sl6806_image_cache.cxx ../wio/src/wio_image_cache.cxx ../wio/src/wio_scenario.cxx src/sl6806_touch.c src/sl6806_xip_open.c \
             ../wio/src/wio_game.cxx ../wio/src/wio_game_rom.cxx ../wio/src/wio_msg.cxx
 
 ARCH     := -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard

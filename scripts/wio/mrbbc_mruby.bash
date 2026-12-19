@@ -25,21 +25,41 @@ wio_out="$build_dir/wio"
 work="$build_dir/mrbbc"
 mkdir -p "$wio_out/lib" "$wio_out/include" "$work/gen_lcf" "$work/gen_rgss"
 
-CC="${CC_ARM:-arm-none-eabi-gcc}"
-CXX="${CXX_ARM:-arm-none-eabi-g++}"
-AR="${AR_ARM:-arm-none-eabi-gcc-ar}"
-OBJDUMP="${OBJDUMP_ARM:-arm-none-eabi-objdump}"
+# MRBBC_TARGET=xtensa: an ESP32 (XTENSA_CHIP, default esp32s3; scripts/cardputer/build.bash); gcc builds the world too, as clang has no Xtensa.
+target="${MRBBC_TARGET:-arm}"
+if [ "$target" = xtensa ]; then
+  CC="${CC_XTENSA:-xtensa-${XTENSA_CHIP:-esp32s3}-elf-gcc}"
+  CXX="${CXX_XTENSA:-xtensa-${XTENSA_CHIP:-esp32s3}-elf-g++}"
+  AR="${AR_XTENSA:-xtensa-${XTENSA_CHIP:-esp32s3}-elf-ar}"
+  OBJDUMP="${OBJDUMP_XTENSA:-xtensa-${XTENSA_CHIP:-esp32s3}-elf-objdump}"
+else
+  # nano7: the iPod nano 7G's Cortex-A8 (scripts/nano7/engine_build.bash).
+  CC="${CC_ARM:-arm-none-eabi-gcc}"
+  CXX="${CXX_ARM:-arm-none-eabi-g++}"
+  AR="${AR_ARM:-arm-none-eabi-gcc-ar}"
+  OBJDUMP="${OBJDUMP_ARM:-arm-none-eabi-objdump}"
+fi
 WORLD_CC="${MRBBC_WORLD_CC:-clang}"
 # A nix-wrapped clang adds host hardening flags the ARM target rejects; use the compiler it wraps.
 orig_cc="$(dirname "$(command -v "$WORLD_CC")")/../nix-support/orig-cc"
 [ -z "${MRBBC_WORLD_CC:-}" ] && [ -f "$orig_cc" ] && WORLD_CC="$(cat "$orig_cc")/bin/clang"
 CPU="-mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16"
+[ "$target" = xtensa ] && CPU="-mlongcalls"
+# Its app loader rebases 32-bit words only, so no address may come from a movw/movt pair.
+[ "$target" = nano7 ] && CPU="-mcpu=cortex-a8 -mthumb -mfloat-abi=soft -mword-relocations -fno-pic"
 # The gcc objects take the C++ firmware's flags: LTO with the app (app/wio/lto_link.py; WIO_LTO=0 turns
 # both off), so their archive goes through gcc-ar.
 LTO=-flto
-[ "${WIO_LTO:-1}" = 0 ] && LTO=
+[ "${WIO_LTO:-1}" = 0 ] || [ "$target" != arm ] && LTO=
+# WIO_F_CPU: the CPU clock in Hz (app/wio/cpu_clock.py gives the PlatformIO objects the same one).
 # MRBBC_BOARD_DEFS: another Cortex-M4F board's defines in place of the Wio Terminal's (scripts/sl6806/build.bash).
-BOARD_DEFS="${MRBBC_BOARD_DEFS:--DWIO_TERMINAL -DARDUINO=10812 -DARDUINO_ARCH_SAMD -DF_CPU=120000000L -D__SAMD51P19A__ -D__SAMD51__ -D__FPU_PRESENT -DARM_MATH_CM4 -DARDUINO_WIO_TERMINAL}"
+BOARD_DEFS="${MRBBC_BOARD_DEFS:--DWIO_TERMINAL -DARDUINO=10812 -DARDUINO_ARCH_SAMD -DF_CPU=${WIO_F_CPU:-180000000}L -D__SAMD51P19A__ -D__SAMD51__ -D__FPU_PRESENT -DARM_MATH_CM4 -DARDUINO_WIO_TERMINAL}"
+# WIO_BUILD_FLAGS' -D flags (scripts/wio/build.bash) reach the gem's sources too, as -DWIO_FRAME_STATS needs.
+if [ -z "${MRBBC_BOARD_DEFS:-}" ]; then
+  for flag in ${WIO_BUILD_FLAGS:-}; do
+    case "$flag" in -D*) BOARD_DEFS="$BOARD_DEFS $flag" ;; esac
+  done
+fi
 # The call-error record's buffers (mrbrt.h MrbbcCallError) are in the stack of every rescue and protect: a class name or a message
 # past these is cut in the record (the exception object keeps it whole). The lowering is told their sum.
 ERR_KIND=${MRBBC_ERROR_KIND_BYTES:-64} ERR_MSG=${MRBBC_ERROR_MESSAGE_BYTES:-128}
@@ -70,6 +90,8 @@ export jis0208_table="${jis0208_table:-$root/data/unicode-mappings/JIS0208.TXT}"
 # The kanji face goes to the card as in the former C++ firmware: 165 KB of flash otherwise.
 export SHINONOME_GOTHIC_SD_FILE="${SHINONOME_GOTHIC_SD_FILE-gothic.bin}"
 GOTHIC_SD_PATH="${RGSS_SHINONOME_GOTHIC_SD_PATH-/gothic.bin}"
+# The nano 7 app has no card to load the kanji face from: it stays in the image.
+[ "$target" = nano7 ] && unset SHINONOME_GOTHIC_SD_FILE && SHINONOME_GOTHIC_SD_FILE= GOTHIC_SD_PATH=
 [ -s "$work/gen_rgss/shinonome.cxx" ] && { [ -z "$SHINONOME_GOTHIC_SD_FILE" ] || [ -s "$work/gen_rgss/$SHINONOME_GOTHIC_SD_FILE" ]; } || (cd "$work/gen_rgss" && ruby "$root/mruby-rgss/gen_shinonome_data.rb")
 
 # ROM_SCHEMA: LCF::Schema as constant tables in flash, as in the C++ firmware (mruby-lcf/mrbgem.rake), not Hashes on
@@ -90,8 +112,12 @@ ruby -e '
   File.write(ARGV[1], src)
 ' "$root/scripts/mrbbc/mrblib/enum.rb" "$enum_rb"
 
+# A guarded direct call costs flash at every site: the Wio takes them only in the functions its traces find hot.
+guard_list=
+[ "$target" = arm ] && [ -z "${MRBBC_BOARD_DEFS:-}" ] && guard_list="$root/app/wio/mrbbc_hot.txt"
+
 NFCXX="$nfcxx" ruby -e '
-  root, enum_rb, mrbc, lower, work, err_bytes, max_depth = ARGV
+  root, enum_rb, mrbc, lower, work, err_bytes, max_depth, guard_list = ARGV
   require "#{root}/tools/rpg2k_debug_tools_config"
   rpg2k_excl = Rpg2kDebugToolsConfig::DROPPED_RBS.map { |f| "#{root}/#{f}" }
   # The VM shim masks the builtin WeakRef#__getobj__ during lowering.
@@ -135,17 +161,17 @@ NFCXX="$nfcxx" ruby -e '
   static_const = ENV["WIO_CLOSED_CONSTS"] == "0" ? [] : ["--closed-consts", "--closed-native=#{root}/scripts/wio/closed_native.txt", "--closed-host=#{root}/scripts/wio/closed_host.txt"]
   prune = ENV["WIO_MRBBC_PRUNE"] == "0" ? [] : ["--prune-uncalled", "--keep-names=#{work}/keep_names.txt"]
   entries = %w[initialize/1 main_loop/0 current_scene_name/0].map { |name| "--entry-point=RPG2k##{name}" }
-  args = entries + ["--value=4", "--pointer=4", "--no-ic", "--call-error-bytes=#{err_bytes}", "--max-depth=#{max_depth}", "--no-ver-loops", "--no-ver-regions", "--no-enter-inline", "--no-rt-direct", "--shared-dispatch", "--flat-dispatch", "--no-flt-inline", "--no-mul-inline", "--no-live-roots", "--sym-ids", "--without-gem=mruby-time", "--without-gem=mruby-proc-ext"] + static_const + ENV.fetch("MRBBC_LOWER_EXTRA", "").split + prune + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]
+  args = entries + ["--value=4", "--pointer=4", "--no-ic", "--call-error-bytes=#{err_bytes}", "--max-depth=#{max_depth}", "--no-ver-loops", "--no-ver-regions", "--no-enter-inline", "--no-rt-direct", "--shared-dispatch", "--flat-dispatch", "--no-flt-inline", "--no-mul-inline", "--no-live-roots", "--sym-ids", "--ivar-slot-hints", "--without-gem=mruby-time", "--without-gem=mruby-proc-ext"] + static_const + (guard_list.to_s.empty? ? [] : ["--recv-guards-in=#{guard_list}"]) + ENV.fetch("MRBBC_LOWER_EXTRA", "").split + prune + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]
   ir = IO.popen([lower, *args], &:read)
   abort("mrbbc_lower failed") unless $?.success?
   File.write("#{work}/world.ir", ir)
-' "$root" "$enum_rb" "$mrbc" "$lower" "$work" "$((ERR_KIND + ERR_MSG))" "$MAX_DEPTH"
+' "$root" "$enum_rb" "$mrbc" "$lower" "$work" "$((ERR_KIND + ERR_MSG))" "$MAX_DEPTH" "$guard_list"
 
 ruby "$nfcxx/scripts/pathb-c-emit.rb" "$work/world.ir" > "$work/world.c"
 
 # 5b. The runtime this world needs: no gem parts (mruby-time is out above; mruby-complex, -random and -enum-lazy are not in
 # the C++ firmware either, and their stand-ins raise NotImplementedError), newlib's libm instead of CORE-MATH's correctly
-# rounded one, only the builtin codes the world passes (mrbbc-used-builtins.rb), and Onigmo only when the world names
+# rounded one, only the builtin codes the world passes (mrbbc-used-builtins.rb), and Naraku only when the world names
 # Regexp, URI or grapheme_clusters, whose UTF-8 path needs it (otherwise a String pattern matches as a literal and those
 # raise NotImplementedError).
 RT_FLAGS=(
@@ -154,23 +180,29 @@ RT_FLAGS=(
   # Collect before transient title objects fill the pool and crowd out native graphics allocations.
   -DMRBBC_GC_MIN_THRESHOLD=4096 -DMRBBC_GC_GROWTH_PERCENT=6
   -DMRBBC_HOST_IO=1
-  -DMRBBC_SEPARATE_GEMS=1 -DMRBBC_CRMATH=0 -DMRBBC_LOOKUP_CACHE=8
+  -DMRBBC_SEPARATE_GEMS=1 -DMRBBC_CRMATH=0 -DMRBBC_LOOKUP_CACHE=${WIO_LOOKUP_CACHE:-128}
+  # names below RAM are flash strings, so the method cache keeps every answer for them, a miss too (a send of a native
+  # method to a class)
+  -DMRBBC_ROM_NAMES_BELOW=0x20000000u
   # no send IC, ivar cache or SEND_CACHE here: a collection keeps the lookup caches; 4 constants for the reads that stay lookups
   # (the native constants and the A::B of a receiver --closed-consts cannot prove)
   -DMRBBC_STABLE_LOOKUP=1 -DMRBBC_CONST_CACHE=${WIO_CONST_CACHE:-4}
-  -DMRBBC_NO_SYM_CACHE=1 -DMRBBC_NO_GVAR_CACHE=1 -DMRBBC_NO_IVAR_CACHE=1 -DMRBBC_POOL_CHUNK=1024
+  -DMRBBC_NO_SYM_CACHE=1 -DMRBBC_NO_GVAR_CACHE=1 -DMRBBC_NO_IVAR_CACHE=1 -DMRBBC_POOL_CHUNK=1024 -DMRBBC_POOL_SMALL=256 -DMRBBC_POOL_GRAN=8 -DMRBBC_NO_ESC_POOL=1 -DMRBBC_NARROW_HDR=1
   -include "$work/mrbbc_used.h"
 )
 ruby "$nfcxx/scripts/mrbbc-used-builtins.rb" "$work/world.ir" "$rt" > "$work/mrbbc_used.h"
-rm -rf "$work/onig_objs"
-mkdir -p "$work/onig_objs"
+rm -rf "$work/rx_objs"
+mkdir -p "$work/rx_objs"
 if grep -qE '\(string "(Regexp|URI|grapheme_clusters)\\000"\)' "$work/world.ir"; then
-  # Onigmo for Cortex-M4F (without Unicode property tables for flash budget).
-  onig_out=$(MRBBC_ONIGMO_HOST=arm-none-eabi CFLAGS="-Os $CPU -ffunction-sections -fdata-sections" \
-    LDFLAGS="--specs=nosys.specs" MRBBC_ONIGMO_NO_UNICODE_PROPERTIES=1 \
-    "$rt/onigmo.sh" "$work/onigmo")
-  RT_FLAGS+=(-I"$(printf '%s\n' "$onig_out" | sed -n 1p)")
-  (cd "$work/onig_objs" && "$AR" x "$(printf '%s\n' "$onig_out" | sed -n 2p)")
+  # Naraku for the target. -fno-pic: its Makefile asks for -fPIC, which a static firmware has no use for.
+  rx_out=$(CC="$CC" AR="$AR" CFLAGS="-Os $CPU -ffunction-sections -fdata-sections -fno-pic" \
+    "$rt/naraku.sh" "$work/naraku")
+  RT_FLAGS+=(-I"$(printf '%s\n' "$rx_out" | sed -n 1p)")
+  # its members repeat base names, which `ar x` would overwrite: the objects come from its build tree
+  find "$work/naraku/naraku/build/static" -name '*.o' -print | while read -r o; do
+    rel=${o#"$work/naraku/naraku/build/static/"}
+    cp "$o" "$work/rx_objs/rx_${rel//\//_}"
+  done
 else
   RT_FLAGS+=(-DMRBBC_NO_REGEXP=1)
 fi
@@ -198,6 +230,9 @@ EOF
 # 7. Compile runtime, world, and gem C/C++ objects.
 INC=(-I"$compat" -I"$presym" -I"$root/include" -I"$unialgo_dir/include" -I"$stb_dir" -I"$work/gen_lcf" -I"$work/gen_rgss" -I"$root/mruby-lcf/src" -I"$root/mruby-rgss/src" -I"$root/mruby-rpg2k/src" -I"$root/app/wio")
 INC+=(-DLCF_ROM_SCHEMA)
+# The world's :double codec and the ROM schema's defaults must agree (schema_rom.hxx).
+nofloat="$(ruby -e 'require ARGV[0]; print WioWorldStrip.passes.include?("nofloat")' "$root/scripts/wio/world_strip")"
+[ "$nofloat" = true ] && INC+=(-DLCF_FIXED_DOUBLE)
 [ -n "$SHINONOME_GOTHIC_SD_FILE" ] && [ -n "$GOTHIC_SD_PATH" ] && INC+=("-DRGSS_SHINONOME_GOTHIC_SD_PATH=\"$GOTHIC_SD_PATH\"")
 if [ -n "$arduino_inc" ]; then
   IFS=':' read -ra extra <<< "$arduino_inc"
@@ -211,6 +246,12 @@ $CC $COMMON_FLAGS -std=c99 -I"$rt" -c "$root/app/wio/mrbbc/files.c" -o "$work/fi
 $CC $COMMON_FLAGS -std=c99 -I"$rt" -c "$rt/mrbrt_host_default.c" -o "$work/host_default.o"
 $CXX $COMMON_FLAGS -std=gnu++17 -I"$compat" -I"$presym" -c "$compat/mruby_c.cpp" -o "$work/mruby_c.o"
 $CC $COMMON_FLAGS -std=c99 -I"$compat" -I"$presym" -c "$work/mrbbc_wio_init.c" -o "$work/mrbbc_wio_init.o"
+if [ "$target" = xtensa ]; then
+  $CC $COMMON_FLAGS -std=c99 -I"$rt" -c "$work/world.c" -o "$work/world.o"
+  : > "$wio_out/qspi_xip_hot_mrbbc.txt"
+elif [ "$target" = nano7 ]; then
+  $CC $COMMON_FLAGS -std=c99 -I"$rt" -c "$work/world.c" -o "$work/world.o"
+else
 # Clang's IR and machine outliners share the repeated call sequences in the Ruby world.
 # -nostdinc keeps the host's headers out; clang's own and newlib's are the target's.
 newlib_inc="$(dirname "$($CC -print-libgcc-file-name)")/../../../../arm-none-eabi/include"
@@ -227,6 +268,7 @@ echo "$placed"
 # A list whose names the world no longer has pins nothing (qspi_xip_hot.rb chooses it again).
 read -r found wanted < <(sed -En 's/.*: ([0-9]+) of ([0-9]+) names.*/\1 \2/p' <<<"$placed")
 [ $((found * 4)) -ge $((wanted * 3)) ] || { echo "error: app/wio/mrbbc_hot.txt: only $found of $wanted names are in this world" >&2; exit 1; }
+fi
 
 CXX_SRCS=(
   "$root/mruby-lcf/src/lcf.cxx"
@@ -253,6 +295,9 @@ if [ -n "$arduino_inc" ]; then
   )
 fi
 
+# Portable over include/wio.hxx: the nano 7 has no Arduino core but needs the bridge.
+[ "$target" = nano7 ] && CXX_SRCS+=("$root/mruby-rgss/src/wio_input_bridge.cxx")
+
 OBJS=("$work/mrbrt.o" "$work/files.o" "$work/host_default.o" "$work/mruby_c.o" "$work/mrbbc_wio_init.o" "$work/world.o")
 for f in "${CXX_SRCS[@]}"; do
   obj="$work/$(basename "${f%.*}").o"
@@ -260,7 +305,7 @@ for f in "${CXX_SRCS[@]}"; do
   OBJS+=("$obj")
 done
 
-for o in "$work"/onig_objs/*.o; do
+for o in "$work"/rx_objs/*.o; do
   [ -e "$o" ] && OBJS+=("$o")
 done
 

@@ -262,9 +262,6 @@ REWRITES = {
       { first: '      def try_open_menu',
         last: '      end', # def try_open_menu's own `end`
         expect_lines: 6, digest: 'f49bd247e5bbee45' },
-      { first: '      def close_name_input',
-        last: '      end', # def close_name_input's own `end`
-        expect_lines: 12, digest: 'a3b5e75b8efaa27e' },
       { first: '      def drive_wait_key_enter',
         last: '      end', # def drive_wait_key_enter's own `end`
         expect_lines: 4, digest: '9a6440c50b582e17' },
@@ -494,16 +491,6 @@ REWRITES = {
 ',
         new: '            (unless (event_busy?) || !(@state.menu_access) || !(Input.trigger?(Input::B)); parent.push Scene::Menu.new(parent, @state); end)
 ' }, # try_open_menu
-      { old: '        close_name_input
-',
-        new: '        (unless !(@name_ui); @name_ui[:background].dispose if @name_ui[:background]; if @name_ui[:kana]
-          @name_ui[:face_win].dispose if @name_ui[:face_win]
-          @name_ui[:name_win].dispose if @name_ui[:name_win]
-          @name_ui[:grid_win].dispose if @name_ui[:grid_win]
-        else
-          @name_ui[:win].dispose if @name_ui[:win]
-        end; @name_ui = nil; end)
-' }, # close_name_input
       { old: '            drive_wait_key_enter
 ',
         new: '            (unless (message_window_open?); @interpreter.resume if Input.trigger?(Input::C); end)
@@ -811,7 +798,7 @@ REWRITES = {
         expect_lines: 3, digest: 'debc7ea905c6321e' },
       { first: '      def build_possessed_window',
         last: '      end', # def build_possessed_window's own `end`
-        expect_lines: 12, digest: 'efeaf592cda81f6d' },
+        expect_lines: 10, digest: 'f0a46f5d3ff76046' },
     ],
     substitutions: [
       { old: '        invalidate_items',
@@ -826,7 +813,7 @@ REWRITES = {
 ' }, # leader_target_index
       { old: '          build_possessed_window
 ',
-        new: '          (w = left_panel_w; inner_w = w - Window::BORDER * 2; @item_window = Window.new(0, DESC_H, w, DESC_H); @item_window.z = 400; @item_window.windowskin = @skin; c = contents_bitmap(inner_w, LINE_H); c.draw_text 0, 0, inner_w, LINE_H, term(:possessed_items); count = @pending_item ? @state.party.item_count(@pending_item) : 0; c.draw_text 0, 0, inner_w, LINE_H, count.to_s, 2; @item_window.contents = c)
+        new: '          (w = left_panel_w; inner_w = w - Window::BORDER * 2; @item_window = window_at(@item_window, 0, DESC_H, w, DESC_H, 400, @skin); c = @item_window.redraw_contents(inner_w, LINE_H); c.draw_text 0, 0, inner_w, LINE_H, term(:possessed_items); count = @pending_item ? @state.party.item_count(@pending_item) : 0; c.draw_text 0, 0, inner_w, LINE_H, count.to_s, 2; @item_window.contents = c)
 ' }, # build_possessed_window
     ],
   },
@@ -1044,10 +1031,10 @@ REWRITES = {
         expect_lines: 23, digest: 'bd5f7e912a646dd4' },
       { first: '      def leave_target',
         last: '      end', # def leave_target's own `end`
-        expect_lines: 25, digest: '0479fa75a0e45813' },
+        expect_lines: 23, digest: '93d2eec3ccfa6315' },
       { first: '      def build_mp_cost_window',
         last: '      end', # def build_mp_cost_window's own `end`
-        expect_lines: 13, digest: 'da460171bbe1f7be' },
+        expect_lines: 13, digest: '7e3ef39b93d942cf' },
       { first: '      def total_rows',
         last: '      end', # def total_rows's own `end`
         expect_lines: 3, digest: 'b799f905211fa542' },
@@ -1079,14 +1066,11 @@ REWRITES = {
 ' }, # update_skills
       { old: '          leave_target
 ',
-        new: '          (@pending_skill = nil; @target_lock = nil; @mode = :skills; if @target_window
-          @target_window.dispose
-          @target_window = nil
-        end; @skills = nil; @skill_index = skills.size - 1 if @skill_index >= skills.size; @skill_index = 0 if @skill_index < 0; build_status_window; build_skill_window; build_desc_window; refresh_arrows)
+        new: '          (@pending_skill = nil; @target_lock = nil; @mode = :skills; @target_window.dispose if @target_window; @target_window = nil; @skills = nil; @skill_index = skills.size - 1 if @skill_index >= skills.size; @skill_index = 0 if @skill_index < 0; build_status_window; build_skill_window; build_desc_window; refresh_arrows)
 ' }, # leave_target
       { old: '          build_mp_cost_window
 ',
-        new: '          (w = left_panel_w; inner_w = w - Window::BORDER * 2; @skill_window = Window.new(0, DESC_H, w, DESC_H); @skill_window.z = 400; @skill_window.windowskin = @skin; c = contents_bitmap(inner_w, LINE_H); c.draw_text 0, 0, inner_w, LINE_H, term(:mp_cost); sk = @pending_skill ? @state.party.db_skill(@pending_skill) : nil; cost = sk ? @state.party.skill_cost(sk, caster) : 0; c.draw_text 0, 0, inner_w, LINE_H, cost.to_s, 2; @skill_window.contents = c)
+        new: '          (w = left_panel_w; inner_w = w - Window::BORDER * 2; @skill_window = window_at(@skill_window, 0, DESC_H, w, DESC_H, 400, @skin); c = @skill_window.redraw_contents(inner_w, LINE_H); @skill_contents = nil; c.draw_text 0, 0, inner_w, LINE_H, term(:mp_cost); sk = @pending_skill ? @state.party.db_skill(@pending_skill) : nil; cost = sk ? @state.party.skill_cost(sk, caster) : 0; c.draw_text 0, 0, inner_w, LINE_H, cost.to_s, 2; @skill_window.contents = c)
 ' }, # build_mp_cost_window
       { old: '        @down_arrow.visible = !!(showing && @top_row + VISIBLE_ROWS < total_rows)
 ',

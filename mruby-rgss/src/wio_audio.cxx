@@ -36,6 +36,21 @@
 
 #include "rgss_audio.hxx"
 
+#ifdef WIO_FRAME_STATS
+// WIO_FRAME_STATS (wio_game_main.cxx): microseconds inside the play calls.
+extern "C" uint32_t wio_stat_audio_us;
+uint32_t wio_stat_audio_us;
+namespace {
+struct AudioTimer {
+  uint32_t t0 = micros();
+  ~AudioTimer() { wio_stat_audio_us += micros() - t0; }
+};
+}  // namespace
+#define WIO_AUDIO_TIMED() AudioTimer audio_timer_
+#else
+#define WIO_AUDIO_TIMED() ((void)0)
+#endif
+
 namespace {
 
 // The board package defines WIO_BUZZER (variants/wio_terminal/variant.h).
@@ -43,56 +58,45 @@ namespace {
 #define WIO_BUZZER (12u)
 #endif
 
-// Bounded melody storage: 256 notes fit the largest map BGM phrases with
-// room to spare and cost 256 * 8 = 2 KB of .bss. Longer tracks play their
-// first 256 notes, then loop.
-constexpr int kMaxNotes = 256;
+// Bounded melody storage, 8 bytes a note: a BGM keeps its first 256 notes
+// (2 KB of .bss) and a one-shot ME its first 128, and a longer track plays
+// those, then loops.
+constexpr int kMaxBgmNotes = 256;
+constexpr int kMaxMeNotes = 128;
 
 struct Note {
   uint32_t start_ms;  // offset into the loop
-  uint32_t dur_ms;    // sounded length (0 = rest)
-  uint16_t freq_hz;   // 0 = rest
+  uint16_t dur_ms;    // sounded length, at most 65 s
+  uint8_t pitch;      // MIDI note number
 };
 
-// Equal temperament from MIDI note number, A4 = 440 Hz. Computed once into
-// RAM at first use; a 12-entry semitone table keeps libm out of it.
+// Equal temperament from a MIDI note number, A4 = 440 Hz: the semitone ratios
+// of one octave from flash, scaled by powers of two, so no libm and no table
+// in RAM.
 float midi_freq(int note) {
-  // 2^((note-69)/12), via a 12-entry semitone table to avoid powf per note.
-  static float table[128];
-  static bool ready = false;
-  if (!ready) {
-    for (int n = 0; n < 128; ++n) {
-      float semis = static_cast<float>(n - 69);
-      float oct = 0.0f;
-      while (semis >= 12.0f) {
-        semis -= 12.0f;
-        oct += 1.0f;
-      }
-      while (semis < 0.0f) {
-        semis += 12.0f;
-        oct -= 1.0f;
-      }
-      static const float kSemi[12] = {
-          1.0f,      1.059463f, 1.122462f, 1.189207f, 1.259921f, 1.334840f,
-          1.414214f, 1.498307f, 1.587401f, 1.681793f, 1.781797f, 1.887749f};
-      float f = 440.0f * kSemi[static_cast<int>(semis)];
-      while (oct > 0.0f) {
-        f *= 2.0f;
-        oct -= 1.0f;
-      }
-      while (oct < 0.0f) {
-        f *= 0.5f;
-        oct += 1.0f;
-      }
-      table[n] = f;
-    }
-    ready = true;
-  }
+  static const float kSemi[12] = {1.0f,      1.059463f, 1.122462f, 1.189207f,
+                                  1.259921f, 1.334840f, 1.414214f, 1.498307f,
+                                  1.587401f, 1.681793f, 1.781797f, 1.887749f};
   if (note < 0)
     note = 0;
   if (note > 127)
     note = 127;
-  return table[note];
+  int semis = note - 69;
+  int oct = 0;
+  while (semis >= 12) {
+    semis -= 12;
+    ++oct;
+  }
+  while (semis < 0) {
+    semis += 12;
+    --oct;
+  }
+  float f = 440.0f * kSemi[semis];
+  for (; oct > 0; --oct)
+    f *= 2.0f;
+  for (; oct < 0; ++oct)
+    f *= 0.5f;
+  return f;
 }
 
 // --- Minimal SMF reader ----------------------------------------------------
@@ -143,6 +147,7 @@ bool smf_parse_track(FILE* f,
                      long chunk_end,
                      uint32_t* tempo_us_qn,
                      Note* notes,
+                     int cap,
                      int* count,
                      uint32_t* loop_ms) {
   SmfCursor c{f, chunk_end, -1};
@@ -154,7 +159,9 @@ bool smf_parse_track(FILE* f,
   for (int i = 0; i < 128; ++i)
     on_tick[i] = -1;
   uint32_t tick_us = *tempo_us_qn;  // filled by caller from header default
-  while (*count < kMaxNotes) {
+  // A closed note holds its start and length in ticks (the length clamped to
+  // 16 bits) until smf_load_stream converts them to milliseconds.
+  while (*count < cap) {
     uint32_t delta;
     if (!smf_read_vlq(&c, &delta))
       break;  // end of chunk: normal exit
@@ -214,11 +221,12 @@ bool smf_parse_track(FILE* f,
       if (d0 >= 0 && d0 < 128 && on_tick[d0] >= 0) {
         // close the note: convert ticks to ms with the division below
         notes[*count].start_ms = static_cast<uint32_t>(on_tick[d0]);
-        notes[*count].dur_ms = tick - static_cast<uint32_t>(on_tick[d0]);
-        notes[*count].freq_hz = static_cast<uint16_t>(d0);
+        const uint32_t len = tick - static_cast<uint32_t>(on_tick[d0]);
+        notes[*count].dur_ms = len > 0xffff ? 0xffff : len;
+        notes[*count].pitch = static_cast<uint8_t>(d0);
         (*count)++;
         on_tick[d0] = -1;
-        if (*count >= kMaxNotes)
+        if (*count >= cap)
           break;
       }
     }
@@ -230,7 +238,11 @@ bool smf_parse_track(FILE* f,
 
 // division and tempo convert queued (start_tick, dur_ticks) to ms. Stored in
 // start_ms/dur_ms fields temporarily as ticks; rewritten here.
-bool smf_load_stream(FILE* f, Note* notes, int* count, uint32_t* loop_ms) {
+bool smf_load_stream(FILE* f,
+                     Note* notes,
+                     int cap,
+                     int* count,
+                     uint32_t* loop_ms) {
   *count = 0;
   *loop_ms = 0;
   char magic[4];
@@ -248,7 +260,7 @@ bool smf_load_stream(FILE* f, Note* notes, int* count, uint32_t* loop_ms) {
       (static_cast<uint16_t>(hdr[6]) << 8) | static_cast<uint16_t>(hdr[7]);
   uint32_t tempo_us_qn = 500000;
   bool ok = false;
-  for (uint16_t t = 0; t < ntracks && *count < kMaxNotes; ++t) {
+  for (uint16_t t = 0; t < ntracks && *count < cap; ++t) {
     if (fread(magic, 1, 4, f) != 4)
       break;
     uint8_t lenb[4];
@@ -265,7 +277,7 @@ bool smf_load_stream(FILE* f, Note* notes, int* count, uint32_t* loop_ms) {
       continue;
     }
     uint32_t track_ticks = 0;
-    if (!smf_parse_track(f, chunk_end, &tempo_us_qn, notes, count,
+    if (!smf_parse_track(f, chunk_end, &tempo_us_qn, notes, cap, count,
                          &track_ticks)) {
       return false;
     }
@@ -286,9 +298,8 @@ bool smf_load_stream(FILE* f, Note* notes, int* count, uint32_t* loop_ms) {
     uint64_t d = static_cast<uint64_t>(notes[i].dur_ms);
     notes[i].start_ms =
         static_cast<uint32_t>((s * tempo_us_qn) / (division * 1000u));
-    uint32_t ms = static_cast<uint32_t>((d * tempo_us_qn) / (division * 1000u));
-    notes[i].dur_ms = ms == 0 ? 1 : ms;  // sub-ms notes still blip
-    // stash the MIDI pitch in freq_hz for now; scaled to Hz at play time
+    const uint64_t ms = (d * tempo_us_qn) / (division * 1000u);
+    notes[i].dur_ms = ms == 0 ? 1 : ms > 0xffff ? 0xffff : ms;  // sub-ms: blip
   }
   uint64_t total = static_cast<uint64_t>(*loop_ms);
   *loop_ms = static_cast<uint32_t>((total * tempo_us_qn) / (division * 1000u));
@@ -300,11 +311,15 @@ bool smf_load_stream(FILE* f, Note* notes, int* count, uint32_t* loop_ms) {
 // Path-opening wrapper: the backend entry points hand over resolved paths,
 // so the file is opened here and closed on every exit (the stream version
 // above never owns it).
-bool smf_load(const char* path, Note* notes, int* count, uint32_t* loop_ms) {
+bool smf_load(const char* path,
+              Note* notes,
+              int cap,
+              int* count,
+              uint32_t* loop_ms) {
   FILE* f = fopen(path, "rb");
   if (!f)
     return false;
-  bool ok = smf_load_stream(f, notes, count, loop_ms);
+  bool ok = smf_load_stream(f, notes, cap, count, loop_ms);
   fclose(f);
   return ok;
 }
@@ -315,7 +330,8 @@ bool smf_load(const char* path, Note* notes, int* count, uint32_t* loop_ms) {
 // found it (same contract as the SDL backend).
 
 struct Voice {
-  Note notes[kMaxNotes];
+  Note* notes;
+  int cap;
   int count = 0;
   uint32_t loop_ms = 0;  // 0 = nothing loaded (silence)
   uint32_t started = 0;  // millis() at loop start
@@ -324,8 +340,10 @@ struct Voice {
   bool active = false;
 };
 
-Voice g_bgm;
-Voice g_me;
+Note g_bgm_notes[kMaxBgmNotes];
+Note g_me_notes[kMaxMeNotes];
+Voice g_bgm = {g_bgm_notes, kMaxBgmNotes};
+Voice g_me = {g_me_notes, kMaxMeNotes};
 bool g_me_active = false;
 uint32_t g_resume_ms = 0;  // bgm_pos captured when the ME started
 uint32_t g_me_end_at = 0;  // millis() when the one-shot ME finishes
@@ -341,7 +359,7 @@ void voice_start(Voice* v, const char* path, int pitch) {
   v->active = false;
   v->index = 0;
   v->pitch = pitch <= 0 ? 100 : pitch;
-  if (!path || !smf_load(path, v->notes, &v->count, &v->loop_ms)) {
+  if (!path || !smf_load(path, v->notes, v->cap, &v->count, &v->loop_ms)) {
     v->count = 0;
     v->loop_ms = 0;
     return;  // unparseable: silence, never noise
@@ -405,7 +423,7 @@ void voice_tick(Voice* v) {
   uint32_t want = 0;
   if (sounding) {
     float f =
-        midi_freq(sounding->freq_hz) * (static_cast<float>(v->pitch) / 100.0f);
+        midi_freq(sounding->pitch) * (static_cast<float>(v->pitch) / 100.0f);
     if (f < 30.0f)
       f = 30.0f;
     if (f > 12000.0f)
@@ -422,6 +440,7 @@ void wbgm_play(const char* path,
                int pitch,
                int pos_ms,
                int fadein_ms) {
+  WIO_AUDIO_TIMED();
   (void)volume;     // fixed 50% duty: accepted, not applied (documented)
   (void)fadein_ms;  // no amplitude control: starts at once (documented)
   (void)pos_ms;     // mid-track resume into a note list: restart (documented)
@@ -456,6 +475,7 @@ int wbgm_pos(void) {
 }
 
 void wme_play(const char* path, int volume, int pitch, int fadein_ms) {
+  WIO_AUDIO_TIMED();
   (void)volume;
   (void)fadein_ms;
   if (!g_me_active)
@@ -533,11 +553,17 @@ int wmidi_available(void) {
 }
 
 const RgssAudioBackend kBuzzerBackend = {
-    wbgm_play,       wbgm_volume, wbgm_pan, wbgm_stop, wbgm_fade, wbgm_pos,
-    nullptr,         nullptr,     nullptr,  nullptr,  // no BGS on a beeper
-    wme_play,        wme_stop,    wme_fade, wse_play,  wse_stop,  wupdate,
-    nullptr,         nullptr,     nullptr,  nullptr,  // loose files only
-    wmidi_available,
+    wbgm_play,       wbgm_volume,
+    wbgm_pan,        wbgm_stop,
+    wbgm_fade,       wbgm_pos,
+    nullptr,         nullptr,
+    nullptr,         nullptr,  // no BGS on a beeper
+    wme_play,        wme_stop,
+    wme_fade,        wse_play,
+    wse_stop,        wupdate,
+    nullptr,         nullptr,
+    nullptr,         nullptr,  // loose files only
+    wmidi_available, RGSS_AUDIO_MIDI_ONLY | RGSS_AUDIO_SE_PATHLESS,
 };
 
 }  // namespace

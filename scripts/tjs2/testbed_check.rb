@@ -22,7 +22,9 @@ require_relative 'tjs_interpreter'
 FIXTURE = File.expand_path('fixtures/sample.tjs', __dir__)
 
 errors = []
+assertion_count = 0
 check = lambda do |label, got, want|
+  assertion_count += 1
   if got != want
     errors << label
     warn "  FAIL #{label}"
@@ -120,10 +122,10 @@ functions = body.select { |n| n[0] == :function }
 check.call('function count', functions.size, 2)
 
 add_fn = functions.find { |n| n[1] == 'add' }
-check.call('add function params/line', [add_fn[2], add_fn[4]], [%w[a b], 10])
+check.call('add function params/line', [add_fn[2], add_fn[4]], [[['a', nil], ['b', nil]], 10])
 
 classify_fn = functions.find { |n| n[1] == 'classify' }
-check.call('classify function params/line', [classify_fn[2], classify_fn[4]], [['score'], 14])
+check.call('classify function params/line', [classify_fn[2], classify_fn[4]], [[['score', nil]], 14])
 
 # if/else inside classify: if (score >= 60) { return "pass"; } else { ... }
 classify_body = classify_fn[3][1]
@@ -224,6 +226,124 @@ check.call('eval if false branch grade(10)', r.lookup('q'), 'fail')
 check.call('eval compound += then postfix x++ old value',
            [r.lookup('y'), r.lookup('z')], [15, 16])
 
+# --- loops fixture: while/for/break/continue + return propagation -----------
+# Synthetic, network-free program in fixtures/loops.tjs exercising the loop
+# control-flow execution that used to be a parse-only InterpreterError residual.
+LOOP_FIXTURE = File.expand_path('fixtures/loops.tjs', __dir__)
+
+loop_source =
+  begin
+    File.read(LOOP_FIXTURE, encoding: 'UTF-8')
+  rescue StandardError => e
+    warn "  FAIL cannot read loops fixture: #{e.class}: #{e.message}"
+    exit 1
+  end
+
+begin
+  loop_file_ast = TjsParser.parse_file(LOOP_FIXTURE)
+  loop_ast, loop_diags = TjsParser.parse_with_diagnostics(loop_source)
+  loop_tokens = TjsLexer.tokenize(loop_source)
+  loop_interp = TjsInterpreter.run(loop_ast)
+rescue StandardError => e
+  warn "  FAIL loops fixture parse/eval raised #{e.class}: #{e.message}"
+  warn e.backtrace.first(8).map { |l| "    #{l}" }.join("\n")
+  exit 1
+end
+
+check.call('loops fixture parse_file returns a program', loop_file_ast[0], :program)
+check.call('loops fixture parses with no diagnostics', loop_diags, [])
+check.call('loops fixture token count', loop_tokens.size, 178)
+check.call('loops fixture top-level statement kinds',
+           loop_ast[1].map(&:first),
+           [:var, :for, :var, :var, :while, :var, :for, :function,
+            :var, :var, :var, :while])
+
+# for(var i=0;i<10;i++) sum += i  -> 0+1+...+9 == 45.
+check.call('loop for sum 0..9 == 45', loop_interp.lookup('sum'), 45)
+# while (n < 5) { acc += n; n++; } -> 0+1+2+3+4 == 10.
+check.call('while accumulates n=0..4 (acc)', loop_interp.lookup('acc'), 10)
+# continue skips k==2 (update still runs), break stops at k==7: 0+1+3+4+5+6.
+check.call('for break+continue skips 2 and stops at 7 (bc)',
+           loop_interp.lookup('bc'), 19)
+# return inside a loop must unwind the enclosing function, not be swallowed by
+# the loop's break/continue rescue: findFirst() returns 40.
+check.call('return inside loop unwinds enclosing function (found)',
+           loop_interp.lookup('found'), 40)
+# while + continue skips the evens: 1+3+5+7+9 == 25.
+check.call('while continue skips evens (odds 1+3+5+7+9)',
+           loop_interp.lookup('odds'), 25)
+
+# --- expressions fixture: Dictionary %[], ?:, ??, ?., ** ---------------------
+# Synthetic, network-free program in fixtures/expr.tjs exercising the common
+# expression slice that used to be parse-only / an InterpreterError residual.
+EXPR_FIXTURE = File.expand_path('fixtures/expr.tjs', __dir__)
+
+expr_source =
+  begin
+    File.read(EXPR_FIXTURE, encoding: 'UTF-8')
+  rescue StandardError => e
+    warn "  FAIL cannot read expr fixture: #{e.class}: #{e.message}"
+    exit 1
+  end
+
+begin
+  expr_file_ast = TjsParser.parse_file(EXPR_FIXTURE)
+  expr_ast, expr_diags = TjsParser.parse_with_diagnostics(expr_source)
+  expr_tokens = TjsLexer.tokenize(expr_source)
+  expr_interp = TjsInterpreter.run(expr_ast)
+rescue StandardError => e
+  warn "  FAIL expr fixture parse/eval raised #{e.class}: #{e.message}"
+  warn e.backtrace.first(8).map { |l| "    #{l}" }.join("\n")
+  exit 1
+end
+
+check.call('expr fixture parse_file returns a program', expr_file_ast[0], :program)
+check.call('expr fixture parses with no diagnostics', expr_diags, [])
+check.call('expr fixture lexes to tokens', expr_tokens.size > 0, true)
+
+# Dictionary construction + index/member read/write + insertion order.
+check.call('expr dict index get d["name"]', expr_interp.lookup('getName'), 'kiri')
+check.call('expr dict member get d.level', expr_interp.lookup('getLevel'), 5)
+check.call('expr dict index set updates level', expr_interp.lookup('afterLevel'), 7)
+check.call('expr dict index set adds newKey', expr_interp.lookup('afterNew'), 9)
+check.call('expr dict member set adds added', expr_interp.lookup('afterAdded'), 'yep')
+check.call('expr dict ordered readout',
+           expr_interp.lookup('orderReadout'), ['kiri', 7, 9, 'yep'])
+expr_d = expr_interp.lookup('d')
+check.call('expr dict evaluates to a Hash', expr_d.is_a?(Hash), true)
+check.call('expr dict preserves insertion keys',
+           expr_d.keys, ['name', 'level', 'newKey', 'added'])
+check.call('expr empty dictionary %[] is {}', expr_interp.lookup('emptyDict'), {})
+
+# Ternary ?:.
+check.call('expr ternary true branch', expr_interp.lookup('tYes'), 'yes')
+check.call('expr ternary false branch', expr_interp.lookup('tNo'), 'no')
+check.call('expr ternary comparison condition', expr_interp.lookup('tCmp'), 10)
+check.call('expr ternary inside function', expr_interp.lookup('tMax'), 9)
+
+# Nullish coalescing ?? (only null/undefined) vs logical OR ||.
+check.call('expr ?? null falls back', expr_interp.lookup('nNull'), 'fb')
+check.call('expr ?? undefined falls back', expr_interp.lookup('nUndef'), 'fb2')
+check.call('expr ?? keeps 0 (not nullish)', expr_interp.lookup('nZero'), 0)
+check.call('expr ?? keeps empty string', expr_interp.lookup('nEmpty'), '')
+check.call('expr ?? keeps false', expr_interp.lookup('nFalse'), false)
+check.call('expr || treats 0 as falsy', expr_interp.lookup('orZero'), 'orFb')
+check.call('expr || null falls back', expr_interp.lookup('orNull'), 'orNull')
+
+# Optional chaining ?. short-circuits null/undefined receivers to undefined.
+check.call('expr ?. member on null is undefined', expr_interp.lookup('oMember'), nil)
+check.call('expr ?. index on null is undefined', expr_interp.lookup('oIndex'), nil)
+check.call('expr ?. call on null is undefined (no raise)', expr_interp.lookup('oCall'), nil)
+check.call('expr ?. member on present receiver', expr_interp.lookup('oPresent'), 5)
+check.call('expr ?. call on a real function', expr_interp.lookup('oRealCall'), 'hi')
+check.call('expr ?. computed index on array', expr_interp.lookup('oArr'), 20)
+
+# Exponentiation ** (right-associative, tighter than * / +).
+check.call('expr ** 2 ** 3', expr_interp.lookup('e1'), 8)
+check.call('expr ** 3 ** 2', expr_interp.lookup('e2'), 9)
+check.call('expr ** binds tighter than +', expr_interp.lookup('e3'), 9)
+check.call('expr ** binds tighter than *', expr_interp.lookup('e4'), 16)
+
 # --- tolerance: unknown lexer chars, recovery, krkr extensions ---------------
 # Unknown character lexes as :unknown rather than raising.
 unk = TjsLexer.tokenize('var x = 1 @ 2;')
@@ -251,25 +371,30 @@ if after_var
   check.call('statement after recovery parsed', after_init[1], 9)
 end
 
-# TJS2 Dictionary literal %[...] is skipped generically (residual) and a krkr
-# builtin call (KAGParser.loadScenario) is ordinary member/call syntax: parsed,
-# not evaluated. Surrounding statements all survive.
+# TJS2 ordered Dictionary literal %[k, v, ...] now parses (and evaluates; see
+# the expr fixture below), while a krkr builtin call (KAGParser.loadScenario) is
+# ordinary member/call syntax: parsed here, and only a structured
+# InterpreterError if actually evaluated (the seed provides no krkr builtins).
+# Surrounding statements all survive.
 krkr_src = <<~TJS
   var before = 1;
-  var d = %[a: 1, b: 2];
+  var d = %["a", 1, "b", 2];
   KAGParser.loadScenario("x.ks");
   var after2 = 42;
 TJS
 krkr_ast, krkr_diags = TjsParser.parse_with_diagnostics(krkr_src)
 check.call('krkr snippet parses without raising', krkr_ast[0], :program)
-check.call('dictionary records residual diagnostic',
-           krkr_diags.any? { |lvl, msg, _| lvl == :residual && msg.include?('dictionary') }, true)
+check.call('dictionary + krkr snippet parses with no diagnostics', krkr_diags, [])
 check.call('krkr snippet statement kinds',
            krkr_ast[1].map(&:first), [:var, :var, :expr_stmt, :var])
 
 d_var = krkr_ast[1].find { |s| s[0] == :var && s[1][0][0] == 'd' }
-check.call('dictionary init is an unknown_expr skip',
-           d_var[1][0][1][0..1], [:unknown_expr, 'tjs-dictionary'])
+d_init = d_var[1][0][1]
+check.call('dictionary init is a :dictionary node', d_init[0], :dictionary)
+check.call('dictionary pair count', d_init[1].size, 2)
+check.call('dictionary pair key/value AST',
+           d_init[1].map { |k, v| [k[0], k[1], v[0], v[1]] },
+           [[:literal, 'a', :literal, 1], [:literal, 'b', :literal, 2]])
 
 call_stmt = krkr_ast[1].find { |s| s[0] == :expr_stmt && s[1][0] == :call }
 check.call('KAGParser.loadScenario parses as member call',
@@ -281,12 +406,227 @@ after2_var = krkr_ast[1].find { |s| s[0] == :var && s[1][0][0] == 'after2' }
 check.call('statement after krkr block parsed',
            after2_var[1][0][1][1], 42)
 
+# --- residual: new/classes stay a structured InterpreterError ----------------
+# `new`/classes/prototypes/property accessor definitions, for-in/of and krkr
+# builtins are parsed but not executed: evaluation must raise the narrow
+# InterpreterError, not crash with an unrelated exception. Dictionary %[] and
+# the common expression operators are now implemented (see fixtures/expr.tjs).
+begin
+  TjsInterpreter.run(TjsParser.parse('var o = new Foo(1);'))
+  check.call('new expression raises InterpreterError', :no_raise, :raised)
+rescue TjsInterpreter::InterpreterError => e
+  check.call('new expression raises InterpreterError',
+             e.message.include?('new'), true)
+rescue StandardError => e
+  check.call("new expression raised #{e.class} (want InterpreterError)",
+             e.class, TjsInterpreter::InterpreterError)
+end
+
+# Dictionary %[] is implemented: a small inline construction + read/write
+# evaluates to an ordered Hash rather than raising. Comprehensive coverage is
+# in fixtures/expr.tjs and the expr section above.
+dict_src = <<~TJS
+  var d = %["k", 7, "n", 2];
+  var a = d["k"];
+  var b = d.k;
+  d["k"] = 8;
+  d.extra = "x";
+TJS
+dict_run = TjsInterpreter.run(TjsParser.parse(dict_src))
+check.call('inline dictionary index get', dict_run.lookup('a'), 7)
+check.call('inline dictionary member get', dict_run.lookup('b'), 7)
+check.call('inline dictionary index set', dict_run.lookup('d')['k'], 8)
+check.call('inline dictionary member set adds key', dict_run.lookup('d')['extra'], 'x')
+check.call('inline dictionary preserves order',
+           dict_run.lookup('d').keys, ['k', 'n', 'extra'])
+
+# --- iteration/enumeration fixture: for...in over ordered Dictionary/Object ---
+# Synthetic, network-free program in fixtures/iter.tjs exercising for...in
+# enumeration over ordered Dictionary/Object (and Array indices), break/continue,
+# return propagation, empty-object iteration, and the `in` membership operator.
+ITER_FIXTURE = File.expand_path('fixtures/iter.tjs', __dir__)
+
+iter_source =
+  begin
+    File.read(ITER_FIXTURE, encoding: 'UTF-8')
+  rescue StandardError => e
+    warn "  FAIL cannot read iter fixture: #{e.class}: #{e.message}"
+    exit 1
+  end
+
+begin
+  iter_file_ast = TjsParser.parse_file(ITER_FIXTURE)
+  iter_ast, iter_diags = TjsParser.parse_with_diagnostics(iter_source)
+  iter_tokens = TjsLexer.tokenize(iter_source)
+  iter_interp = TjsInterpreter.run(iter_ast)
+rescue StandardError => e
+  warn "  FAIL iter fixture parse/eval raised #{e.class}: #{e.message}"
+  warn e.backtrace.first(8).map { |l| "    #{l}" }.join("\n")
+  exit 1
+end
+
+check.call('iter fixture parse_file returns a program', iter_file_ast[0], :program)
+check.call('iter fixture parses with no diagnostics', iter_diags, [])
+check.call('iter fixture lexes to tokens', iter_tokens.size > 0, true)
+check.call('iter fixture top-level statement kinds',
+           iter_ast[1].map(&:first),
+           [:var, :var, :var, :for_in, :var, :var, :for_in, :var, :for_of,
+            :var, :for_in, :function, :var, :var, :var, :var, :for_in, :var,
+            :var, :var, :var, :var])
+
+check.call('iter for-in keys order', iter_interp.lookup('keys'), ['a', 'b', 'c'])
+check.call('iter for-in values order', iter_interp.lookup('vals'), [1, 2, 3])
+check.call('iter for-in over Array yields indices', iter_interp.lookup('idxs'), [0, 1, 2])
+check.call('iter for-of over Array yields values', iter_interp.lookup('ofVals'), [10, 20, 30])
+check.call('iter for-in break+continue acc', iter_interp.lookup('acc'), 1)
+check.call('iter for-in return unwinds function', iter_interp.lookup('found'), 'b')
+check.call('iter for-in empty object ran', iter_interp.lookup('emptyRan'), false)
+check.call('iter for-in empty object keys', iter_interp.lookup('ek'), [])
+check.call('iter `in` membership on Dictionary', iter_interp.lookup('hasA'), true)
+check.call('iter `in` non-membership on Dictionary', iter_interp.lookup('hasZ'), false)
+check.call('iter `in` index in Array', iter_interp.lookup('idxIn'), true)
+check.call('iter `in` out-of-range index', iter_interp.lookup('oob'), false)
+check.call('iter `in` on null is false', iter_interp.lookup('notInNull'), false)
+
+# for-in on a null receiver raises a structured InterpreterError (not a crash).
+begin
+  null_in_ast = TjsParser.parse('for (var k in null) { var x = 1; }')
+  TjsInterpreter.run(null_in_ast)
+  check.call('for-in on null raises InterpreterError', false, true)
+rescue TjsInterpreter::InterpreterError
+  check.call('for-in on null raises InterpreterError', true, true)
+rescue StandardError => e
+  check.call("for-in on null raised #{e.class}", false, true)
+end
+
+# for...of is now modelled: parses to a for_of node with no diagnostics (no run).
+of_src = 'for (var v of arr) { var x = v; }'
+of_ast, of_diags = TjsParser.parse_with_diagnostics(of_src)
+check.call('for...of parses with no diagnostics', of_diags, [])
+check.call('for...of parses to a for_of node',
+           of_ast[1].any? { |n| n[0] == :for_of }, true)
+
+# for-of on a null receiver raises a structured InterpreterError (not a crash).
+begin
+  null_of_ast = TjsParser.parse('for (var v of null) { var x = 1; }')
+  TjsInterpreter.run(null_of_ast)
+  check.call('for-of on null raises InterpreterError', false, true)
+rescue TjsInterpreter::InterpreterError
+  check.call('for-of on null raises InterpreterError', true, true)
+rescue StandardError => e
+  check.call("for-of on null raised #{e.class}", false, true)
+end
+
+# --- colon-separated Dictionary literal + void/property/&/* residuals ---------
+colon_src = '%[ "a": 1, "b": 2 ]'
+colon_ast, colon_diags = TjsParser.parse_with_diagnostics(colon_src)
+check.call('colon dict parses with no diagnostics', colon_diags, [])
+check.call('colon dict evaluates to ordered Hash',
+           TjsInterpreter.run(TjsParser.parse(colon_src + '; var __d = ' + colon_src)).lookup('__d'),
+           { 'a' => 1, 'b' => 2 })
+
+void_src = 'var vv = void;'
+void_ast, void_diags = TjsParser.parse_with_diagnostics(void_src)
+check.call('void standalone parses with no diagnostics', void_diags, [])
+vv_interp = TjsInterpreter.run(void_ast)
+check.call('void standalone evaluates to nil', vv_interp.lookup('vv'), nil)
+
+prop_src = 'property foo { getter { return 1; } }'
+prop_ast, prop_diags = TjsParser.parse_with_diagnostics(prop_src)
+check.call('property records a residual diagnostic',
+           prop_diags.any? { |lvl, _, _| lvl == :residual }, true)
+check.call('property parses to a skip_stmt node',
+           prop_ast[1].any? { |n| n[0] == :skip_stmt }, true)
+
+# & and * parse as unary nodes but raise a structured InterpreterError at eval.
+amp_src = 'var __r = &x;'
+amp_ast = TjsParser.parse(amp_src)
+check.call('address-of parses to a unary node',
+           amp_ast[1][0][1][0][1][0], :unary)
+begin
+  amp_interp = TjsInterpreter.run(amp_ast)
+  check.call('address-of evaluates without raising', true, true)
+rescue StandardError => e
+  check.call("address-of raised #{e.class}", false, true)
+end
+
+# --- regex literal (parsed; residual at eval) -------------------------------
+rx_src = '"abcdef".replace(/cd/, "ab");'
+rx_ast, rx_diags = TjsParser.parse_with_diagnostics(rx_src)
+check.call('regex literal parses with no diagnostics', rx_diags, [])
+check.call('regex literal tokenizes as :regex',
+           TjsLexer.tokenize(rx_src).any? { |t| t[0] == :regex && t[1] == 'cd' }, true)
+begin
+  TjsInterpreter.run(rx_ast)
+  check.call('regex literal raises InterpreterError', false, true)
+rescue TjsInterpreter::InterpreterError
+  check.call('regex literal raises InterpreterError', true, true)
+rescue StandardError => e
+  check.call("regex literal raised #{e.class}", false, true)
+end
+
+# --- empty arguments / parameters (void) ------------------------------------
+ea_src = 'function ea(a, b) { return a === void && b == 5; } var ea_r = !ea(, 5);'
+ea_ast, ea_diags = TjsParser.parse_with_diagnostics(ea_src)
+check.call('empty arg parses with no diagnostics', ea_diags, [])
+ea_interp = TjsInterpreter.run(ea_ast)
+check.call('empty arg evaluates to void (not failed)', ea_interp.lookup('ea_r'), false)
+
+# --- krkr builtins (Debug, Scripts, Dictionary methods) ----------------------
+bi_src = <<~TJS
+  var bi_d = %["a", 1, "b", 2];
+  var bi_c = bi_d.count();
+  bi_d.remove("a");
+  var bi_hasA = "a" in bi_d;
+  var bi_d2 = %["c", 3];
+  bi_d.assign(bi_d2);
+  var bi_hasC = "c" in bi_d;
+  var bi_cval = bi_d["c"];
+  bi_d.clear();
+  var bi_empty = bi_d.count();
+TJS
+bi_ast, bi_diags = TjsParser.parse_with_diagnostics(bi_src)
+check.call('builtins parse with no diagnostics', bi_diags, [])
+bi_interp = TjsInterpreter.run(bi_ast)
+check.call('Dictionary count', bi_interp.lookup('bi_c'), 2)
+check.call('Dictionary remove', bi_interp.lookup('bi_hasA'), false)
+check.call('Dictionary assign', bi_interp.lookup('bi_hasC'), true)
+check.call('Dictionary assign value', bi_interp.lookup('bi_cval'), 3)
+check.call('Dictionary clear', bi_interp.lookup('bi_empty'), 0)
+
+begin
+  TjsInterpreter.run(TjsParser.parse('Scripts.execStorage("x.tjs");'))
+  check.call('Scripts.execStorage raises', false, true)
+rescue TjsInterpreter::InterpreterError
+  check.call('Scripts.execStorage raises', true, true)
+rescue StandardError => e
+  check.call("Scripts.execStorage raised #{e.class}", false, true)
+end
+
+# --- do-while and switch -----------------------------------------------------
+dw_src = 'var dw_x = 0; do { dw_x++; } while (dw_x < 3);'
+dw_ast, dw_diags = TjsParser.parse_with_diagnostics(dw_src)
+check.call('do-while parses with no diagnostics', dw_diags, [])
+dw_interp = TjsInterpreter.run(dw_ast)
+check.call('do-while runs body then checks condition', dw_interp.lookup('dw_x'), 3)
+
+sw_src = 'var sw_r = ""; var sw_v = 2; switch (sw_v) { case 1: sw_r += "a"; case 2: sw_r += "b"; case 3: sw_r += "c"; break; default: sw_r += "d"; }'
+sw_ast, sw_diags = TjsParser.parse_with_diagnostics(sw_src)
+check.call('switch parses with no diagnostics', sw_diags, [])
+sw_interp = TjsInterpreter.run(sw_ast)
+check.call('switch fall-through collects bc', sw_interp.lookup('sw_r'), "bc")
+
+sw2_src = 'var sw2_r = ""; var sw2_v = 99; switch (sw2_v) { case 1: sw2_r = "a"; break; default: sw2_r = "d"; }'
+sw2_interp = TjsInterpreter.run(TjsParser.parse(sw2_src))
+check.call('switch default branch', sw2_interp.lookup('sw2_r'), "d")
+
 # --- result ------------------------------------------------------------------
 if errors.empty?
   puts "ok: TJS2 lexer/parser + tiny eval (#{tokens.size} fixture tokens, " \
-       "#{body.size} stmts; comments, strings/numbers, AST, eval, recovery/tolerance)"
+       "#{body.size} stmts, #{assertion_count} assertions; comments, " \
+       "strings/numbers, AST, eval, loops, dictionary/operators, recovery)"
   exit 0
 else
-  warn "#{errors.size} TJS2 check(s) failed"
+  warn "#{errors.size} TJS2 check(s) failed (#{assertion_count} assertions run)"
   exit 1
 end

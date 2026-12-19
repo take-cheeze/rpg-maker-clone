@@ -1,0 +1,1 @@
+- **Wio Terminal**: Arduino sketches built with `app/wio/mrbbc/build.sh` keep their symbol table again.

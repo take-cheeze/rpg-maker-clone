@@ -58,7 +58,8 @@ cd "$(dirname "$0")/../.."
 SERVER_NUM="${1:-120}"
 GAME="${2:-data/OpenGame.exe/Testbed/XP}"
 ENGINE="${ENGINE:-./build/rpg_maker_clone}"
-TIMEOUT_MS="${RGSSAD_TIMEOUT_MS:-20000}"
+# the script sections are compiled before the first frame, which a loaded runner is slow at (as boot_check.bash)
+TIMEOUT_MS="${RGSSAD_TIMEOUT_MS:-45000}"
 
 if [ ! -x "${ENGINE}" ] ; then
     echo "error: ${ENGINE} not built; run cmake --build build first" >&2

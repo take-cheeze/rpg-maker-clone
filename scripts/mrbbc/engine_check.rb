@@ -25,7 +25,7 @@ run = lambda do |*args, **options|
   stdout
 end
 
-onig_inc, onig_lib = run.call('bash', File.join(runtime, 'onigmo.sh')).lines.map(&:strip)
+naraku_inc, naraku_lib = run.call('bash', File.join(runtime, 'naraku.sh')).lines.map(&:strip)
 uv_flags = Shellwords.split(run.call('pkg-config', '--cflags', '--libs', 'libuv'))
 natives = %w[enabled= enabled? stats reset]
 %w[mruby-lcf/src/lcf.cxx 3rd/mruby-stringio/src/stringio.c].each do |source|
@@ -104,11 +104,11 @@ Dir.mktmpdir('mrbbc-engine') do |dir|
     objects << stream
     %w[mrbrt.c mrbrt_uv.c].each do |source|
       object = File.join(dir, "#{source}.o")
-      run.call(ENV.fetch('CC', 'cc'), '-std=c99', '-O1', *flags, *uv_flags, "-I#{onig_inc}", '-c', File.join(runtime, source), '-o', object)
+      run.call(ENV.fetch('CC', 'cc'), '-std=c99', '-O1', *flags, *uv_flags, "-I#{naraku_inc}", '-c', File.join(runtime, source), '-o', object)
       objects << object
     end
     binary = File.join(dir, 'engine')
-    run.call(ENV.fetch('CXX', 'c++'), File.join(dir, 'engine.s'), *objects, onig_lib, *uv_flags, '-lm', '-o', binary)
+    run.call(ENV.fetch('CXX', 'c++'), File.join(dir, 'engine.s'), *objects, naraku_lib, *uv_flags, '-lm', '-o', binary)
     fixture = File.join(dir, 'mapped.lcf')
     File.write(fixture, 'mapped LCF bytes')
     output = run.call({ 'MRBBC_GC_THRESHOLD' => '1' }, binary, fixture)

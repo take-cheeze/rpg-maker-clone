@@ -8,7 +8,8 @@
 #   ruby scripts/wio/wio_flash.rb FIRMWARE.uf2
 require 'fiddle'
 
-PORT = '/dev/ttyACM0'
+require_relative 'wio_serial'
+
 TIOCMBIS = 0x5416
 TIOCMBIC = 0x5417
 TIOCM_DTR = 2
@@ -30,10 +31,11 @@ def find_drive
 end
 
 def touch_1200
-  abort 'no serial port to touch' unless File.exist?(PORT)
-  abort "stty could not set 1200 bps on #{PORT}" unless system('stty', '-F', PORT, '1200', 'raw', '-echo')
+  port = WioSerial.port
+  abort 'no serial port to touch' unless File.exist?(port)
+  abort "stty could not set 1200 bps on #{port}" unless system('stty', '-F', port, '1200', 'raw', '-echo')
 
-  fd = IO.sysopen(PORT, File::RDWR | File::NOCTTY)
+  fd = IO.sysopen(port, File::RDWR | File::NOCTTY)
   libc = Fiddle.dlopen(nil)
   ioctl = Fiddle::Function.new(libc['ioctl'], [Fiddle::TYPE_INT, Fiddle::TYPE_LONG, Fiddle::TYPE_VOIDP],
                                Fiddle::TYPE_INT)
@@ -72,6 +74,6 @@ File.open(drive, 'r+b') do |f|
   f.write(File.binread(uf2))
   f.fsync
 end
-abort 'board did not come back' unless wait_for(45) { lsusb_has?('2886:802d') && File.exist?(PORT) }
+abort 'board did not come back' unless wait_for(45) { lsusb_has?('2886:802d') && File.exist?(WioSerial.port) }
 sleep 1
 puts "flashed #{File.basename(uf2)}"

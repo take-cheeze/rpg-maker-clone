@@ -7,14 +7,21 @@
 # builtins (no KAGParser/System/Storages).
 #
 # Supported seed: literals, variable read/define/assign, arithmetic/comparison/
-# logical operators, if/else, function declarations + expressions + calls +
-# return, Array/Object literals, member `.` and index `[]`.
+# logical operators (including ternary `?:`, nullish coalescing `??`, optional
+# chaining `?.` and exponentiation `**`), if/else, while and C-style for loops
+# (break/continue with correct return propagation), for...in enumeration over
+# ordered Dictionary/Object (and Array indices), for...of enumeration over
+# Array elements (and Hash values), function declarations +
+# expressions + calls + return, Array/Object literals, TJS2 ordered Dictionary
+# `%[k,v,...]` literals with member/index read+write, and member `.` / index
+# `[]` access.
 #
 # Parsed-but-not-executed by this seed (raise InterpreterError if reached):
-# while/for loops and break/continue, `new`/classes, postfix update targets in
-# some shapes, and any skipped/unknown/error node. Those are the next
-# interpreter slices; the parser still models them. This is an interpreter
-# seed, NOT the KiriKiri2/KAG3 runtime.
+# `new`/classes/prototypes/property accessor definitions, Dictionary methods
+# and krkr builtins (KAGParser/System/Storages/Math), full loose-JS
+# coercion edge cases, KAG3<->TJS embedding, bytecode, and any
+# skipped/unknown/error node. Those are later interpreter slices; the parser
+# still models them. This is an interpreter seed, NOT the KiriKiri2/KAG3 runtime.
 
 require_relative 'tjs_parser'
 
@@ -30,6 +37,13 @@ module TjsInterpreter
     end
   end
 
+  # Loop-control signals raised by `break`/`continue` from `execute`. Only the
+  # nearest enclosing while/for loop rescues them. They are deliberately
+  # separate from ReturnSignal so a `return` inside a loop is NOT swallowed and
+  # keeps unwinding to the enclosing function boundary.
+  class BreakSignal < StandardError; end
+  class ContinueSignal < StandardError; end
+
   # A user-defined TJS function: parameter names, body block node and the
   # lexical closure Scope it was defined in.
   class TjsFunction
@@ -39,6 +53,18 @@ module TjsInterpreter
       @params = params
       @body = body
       @closure = closure
+    end
+  end
+
+  # A native (Ruby-implemented) callable exposed to TJS2 code. Used for the
+  # small set of krkr builtins the seed provides (Debug.message) and for
+  # Dictionary methods (count, assign, clear, remove) dispatched on Hash
+  # receivers. `callable` is a Proc taking (args, scope) or just (args).
+  class NativeFunction
+    attr_reader :name, :callable
+    def initialize(name, callable)
+      @name = name
+      @callable = callable
     end
   end
 
@@ -90,6 +116,30 @@ module TjsInterpreter
 
     def initialize
       @global = Scope.new(nil)
+      seed_builtins(@global)
+    end
+
+    def seed_builtins(scope)
+      # Debug.message(...) -- log to stderr, mirroring krkr's Debug.message.
+      debug = {}
+      debug['message'] = NativeFunction.new('Debug.message',
+        lambda { |args, _scope| $stderr.puts args.map { |a| a.nil? ? 'void' : a.to_s }.join(' '); nil })
+      scope.define('Debug', debug)
+
+      # Scripts -- execStorage/dump are krkr builtins not implemented in the seed.
+      scripts = {}
+      scripts['execStorage'] = NativeFunction.new('Scripts.execStorage',
+        lambda { |args, _scope| raise InterpreterError, 'eval seed does not support Scripts.execStorage yet' })
+      scripts['dump'] = NativeFunction.new('Scripts.dump',
+        lambda { |args, _scope| raise InterpreterError, 'eval seed does not support Scripts.dump yet' })
+      scope.define('Scripts', scripts)
+
+      # Dictionary -- a small set of static helpers. Dictionary.assign is the
+      # one used by the KRKRZ corpus (assigns keys from a source Hash).
+      dictionary = {}
+      dictionary['assign'] = NativeFunction.new('Dictionary.assign',
+        lambda { |args, _scope| raise InterpreterError, 'eval seed does not support Dictionary.assign yet' })
+      scope.define('Dictionary', dictionary)
     end
 
     def run(program_node)
@@ -136,18 +186,34 @@ module TjsInterpreter
         evaluate(node[1], scope)
       when :if
         execute_if(node, scope)
+      when :while
+        execute_while(node, scope)
+      when :do_while
+        execute_do_while(node, scope)
+      when :for
+        execute_for(node, scope)
+      when :switch
+        execute_switch(node, scope)
+      when :try
+        execute_try(node, scope)
+      when :throw
+        execute_throw(node, scope)
+      when :for_in
+        execute_for_in(node, scope)
+      when :for_of
+        execute_for_of(node, scope)
       when :return
         value = node[1] ? evaluate(node[1], scope) : nil
         raise ReturnSignal.new(value)
       when :function
         define_function(node, scope)
-      when :break, :continue
-        # Loops are not executed by this seed; no loop signal is needed for the
-        # loop-free programs it runs.
-        nil
+      when :break
+        raise BreakSignal
+      when :continue
+        raise ContinueSignal
       else
-        # :while/:for/:new/:skip_stmt/:error_stmt/:unknown_expr/... are parsed
-        # but not executed in this seed. Never guess semantics.
+        # :new/:skip_stmt/:error_stmt/:unknown_expr/... are parsed but not
+        # executed in this seed. Never guess semantics.
         raise InterpreterError, "eval seed cannot execute #{kind.inspect} nodes yet"
       end
     end
@@ -169,6 +235,202 @@ module TjsInterpreter
       end
     end
 
+    def execute_while(node, scope)
+      # [:while, cond, body, line]
+      cond = node[1]
+      body = node[2]
+      loop do
+        break unless truthy?(evaluate(cond, scope))
+        begin
+          execute(body, scope) if body
+        rescue BreakSignal
+          break
+        rescue ContinueSignal
+          # `continue`: end this iteration; the loop re-checks the condition.
+        end
+      end
+    end
+
+    def execute_for(node, scope)
+      # [:for, init, cond, update, body, line]
+      # init is a :var statement node, a raw expression node, or nil. cond and
+      # update are expressions; a nil cond is an empty condition (always on,
+      # as in `for (;;)`).
+      init = node[1]
+      cond = node[2]
+      update = node[3]
+      body = node[4]
+
+      if init
+        if init[0] == :var
+          execute(init, scope) # var declaration is a statement
+        else
+          evaluate(init, scope) # expression init, e.g. `i = 0`
+        end
+      end
+
+      loop do
+        break if cond && !truthy?(evaluate(cond, scope))
+        begin
+          execute(body, scope) if body
+        rescue BreakSignal
+          break
+        rescue ContinueSignal
+          # `continue` in a for loop jumps to the update expression below.
+        end
+        # Reached on normal body completion and after `continue`; skipped by
+        # `break` and by an unrescued ReturnSignal propagating out.
+        evaluate(update, scope) if update
+      end
+    end
+
+    def execute_do_while(node, scope)
+      # [:do_while, body, cond, line]
+      body = node[1]
+      cond = node[2]
+      loop do
+        begin
+          execute(body, scope) if body
+        rescue BreakSignal
+          break
+        rescue ContinueSignal
+        end
+        break unless truthy?(evaluate(cond, scope))
+      end
+    end
+
+    def execute_switch(node, scope)
+      # [:switch, expr, cases, line]
+      expr = evaluate(node[1], scope)
+      cases = node[2] || []
+      start_idx = nil
+      cases.each_with_index do |c, i|
+        next unless c && c[0] == :case
+        if expr == evaluate(c[1], scope)
+          start_idx = i
+          break
+        end
+      end
+      if start_idx.nil?
+        cases.each_with_index do |c, i|
+          if c && c[0] == :default
+            start_idx = i
+            break
+          end
+        end
+      end
+      return if start_idx.nil?
+
+      i = start_idx
+      while i < cases.size
+        c = cases[i]
+        stmts = (c[0] == :case ? c[2] : c[1]) || []
+        begin
+          execute_stmts(stmts, scope)
+        rescue BreakSignal
+          break
+        rescue ContinueSignal
+          break
+        end
+        i += 1
+      end
+    end
+
+    def execute_try(node, scope)
+      # [:try, try_body, catch_param, catch_body, finally_body, line]
+      try_body = node[1]
+      catch_param = node[2]
+      catch_body = node[3]
+      finally_body = node[4]
+      thrown = nil
+      begin
+        execute(try_body, scope) if try_body
+      rescue StandardError => e
+        thrown = e
+        if catch_body
+          scope.define(catch_param, e.message) if catch_param
+          execute(catch_body, scope)
+        end
+      end
+      execute(finally_body, scope) if finally_body
+    end
+
+    def execute_throw(node, scope)
+      # [:throw, expr_or_nil, line]
+      value = node[1] ? evaluate(node[1], scope) : nil
+      raise StandardError, value.to_s
+    end
+
+    def execute_for_in(node, scope)
+      # [:for_in, var_name, has_var, iterable, body, line]
+      var_name = node[1]
+      has_var = node[2]
+      iterable = node[3]
+      body = node[4]
+
+      obj = evaluate(iterable, scope)
+
+      # Hoist the loop variable like `var` (function-scoped) so it survives an
+      # empty iteration and matches the existing `var` semantics.
+      scope.define(var_name, nil) unless scope.has?(var_name)
+
+      keys =
+        case obj
+        when Hash then obj.keys
+        when Array then (0...obj.length).to_a
+        else nil
+        end
+
+      if keys.nil?
+        raise InterpreterError, "for...in requires an object/array receiver"
+      end
+
+      keys.each do |key|
+        scope.set(var_name, key)
+        begin
+          execute(body, scope) if body
+        rescue BreakSignal
+          break
+        rescue ContinueSignal
+          # `continue`: advance to the next enumerated key.
+        end
+      end
+    end
+
+    def execute_for_of(node, scope)
+      # [:for_of, var_name, has_var, iterable, body, line]
+      var_name = node[1]
+      has_var = node[2]
+      iterable = node[3]
+      body = node[4]
+
+      obj = evaluate(iterable, scope)
+
+      scope.define(var_name, nil) unless scope.has?(var_name)
+
+      values =
+        case obj
+        when Array then obj
+        when Hash then obj.values
+        else nil
+        end
+
+      if values.nil?
+        raise InterpreterError, "for...of requires an iterable (Array) receiver"
+      end
+
+      values.each do |value|
+        scope.set(var_name, value)
+        begin
+          execute(body, scope) if body
+        rescue BreakSignal
+          break
+        rescue ContinueSignal
+          # `continue`: advance to the next value.
+        end
+      end
+    end
+
     def define_function(node, scope)
       # [:function, name, params, body_block, line]
       fn = TjsFunction.new(node[1], node[2] || [], node[3], scope)
@@ -184,16 +446,20 @@ module TjsInterpreter
       kind = node[0]
       case kind
       when :literal then node[1]
+      when :regex then raise InterpreterError, 'eval seed does not support regex literals yet'
       when :ref then scope.get(node[1])
       when :this_expr then scope
       when :array then evaluate_array(node, scope)
       when :object then evaluate_object(node, scope)
+      when :dictionary then evaluate_dictionary(node, scope)
       when :function then define_function(node, scope)
       when :member then evaluate_member(node, scope)
       when :index then evaluate_index(node, scope)
+      when :opt_chain then evaluate_opt_chain(node, scope)
       when :call then evaluate_call(node, scope)
       when :assign then evaluate_assign(node, scope)
       when :binop then evaluate_binop(node, scope)
+      when :ternary then evaluate_ternary(node, scope)
       when :unary then evaluate_unary(node, scope)
       when :postfix then evaluate_postfix(node, scope)
       when :new
@@ -219,10 +485,36 @@ module TjsInterpreter
       hash
     end
 
+    def evaluate_dictionary(node, scope)
+      # [:dictionary, [[key_expr, value_expr], ...], line]
+      # TJS2 ordered Dictionary: keys are arbitrary evaluated expressions
+      # (unlike the literal string keys of an Object literal). Ruby Hash keeps
+      # insertion order and is shared with the member/index read+write path, so
+      # d["k"]/d.k reads and d["k"]=v / d.k=v writes work unchanged.
+      hash = {}
+      (node[1] || []).each do |key_node, value_node|
+        key = evaluate(key_node, scope)
+        value = evaluate(value_node, scope)
+        hash[key] = value
+      end
+      hash
+    end
+
+    DICTIONARY_METHODS = %w[count clear remove assign].freeze
+
     def evaluate_member(node, scope)
       # [:member, object_expr, property_name, line]
-      object = evaluate(node[1], scope)
+      obj = evaluate(node[1], scope)
       prop = node[2]
+      if obj.is_a?(Hash) && DICTIONARY_METHODS.include?(prop)
+        # Bind the method to the receiver so d.count() works.
+        NativeFunction.new(prop, lambda { |args, _s| call_dictionary_method(obj, prop, args) })
+      else
+        access_member_value(obj, prop)
+      end
+    end
+
+    def access_member_value(object, prop)
       case object
       when Hash then object[prop]
       when Array then prop == 'length' ? object.length : nil
@@ -234,6 +526,10 @@ module TjsInterpreter
       # [:index, object_expr, index_expr, line]
       object = evaluate(node[1], scope)
       index = evaluate(node[2], scope)
+      access_index_value(object, index)
+    end
+
+    def access_index_value(object, index)
       if object.is_a?(Array) && index.is_a?(Float) && index == index.to_i
         index = index.to_i
       end
@@ -243,24 +539,95 @@ module TjsInterpreter
       end
     end
 
+    def call_dictionary_method(obj, method, args)
+      case method
+      when 'count' then obj.size
+      when 'clear' then obj.clear; nil
+      when 'remove' then obj.delete(args[0]); nil
+      when 'assign'
+        src = args[0]
+        src.each { |k, v| obj[k] = v } if src.is_a?(Hash)
+        nil
+      else
+        raise InterpreterError, "unknown Dictionary method #{method.inspect}"
+      end
+    end
+
+    def evaluate_opt_chain(node, scope)
+      # [:opt_chain, receiver_expr, steps, line]
+      # steps: [:member, prop, optional], [:index, index_expr, optional],
+      #        [:call, arg_exprs, optional]. An optional step whose current
+      #        receiver is null/undefined short-circuits the rest of the chain
+      #        to undefined without evaluating remaining index/call arguments.
+      value = evaluate(node[1], scope)
+      (node[2] || []).each do |step|
+        optional = step[2]
+        if optional && value.nil?
+          return nil
+        end
+
+        case step[0]
+        when :member
+          value = access_member_value(value, step[1])
+        when :index
+          index = evaluate(step[1], scope)
+          value = access_index_value(value, index)
+        when :call
+          args = (step[1] || []).map { |arg| evaluate(arg, scope) }
+          value = invoke_call_value(value, args)
+        end
+      end
+      value
+    end
+
     def evaluate_call(node, scope)
       # [:call, callee_expr, arg_exprs, line]
       callee = evaluate(node[1], scope)
       args = (node[2] || []).map { |arg| evaluate(arg, scope) }
+      invoke_call_value(callee, args)
+    end
 
-      unless callee.is_a?(TjsFunction)
+    def invoke_call_value(callee, args)
+      case callee
+      when TjsFunction
+        call_user_function(callee, args)
+      when NativeFunction
+        callee.callable.call(args, @global)
+      else
         # This is where krkr builtins (KAGParser/System/Storages) would be
-        # reached; the seed intentionally provides none.
+        # reached; the seed intentionally provides none. An optional-chain
+        # null receiver short-circuits before reaching this raise.
         raise InterpreterError, "call of non-function / unsupported builtin (#{callee.class})"
       end
+    end
 
-      call_user_function(callee, args)
+    def evaluate_ternary(node, scope)
+      # [:ternary, cond_expr, then_expr, else_expr, line]
+      if truthy?(evaluate(node[1], scope))
+        evaluate(node[2], scope)
+      else
+        evaluate(node[3], scope)
+      end
     end
 
     def call_user_function(function, args)
       fn_scope = Scope.new(function.closure)
-      function.params.each_with_index do |param_name, i|
-        fn_scope.define(param_name, args[i])
+      function.params.each_with_index do |param, i|
+        param_name = param.is_a?(Array) ? param[0] : param
+        default_node = param.is_a?(Array) ? param[1] : nil
+        next if param_name.nil?
+        if i < args.size && !args[i].nil?
+          value = args[i]
+        elsif i < args.size && args[i].nil? && default_node
+          value = evaluate(default_node, fn_scope)
+        elsif i < args.size
+          value = args[i]
+        elsif default_node
+          value = evaluate(default_node, fn_scope)
+        else
+          value = nil
+        end
+        fn_scope.define(param_name, value)
       end
 
       begin
@@ -302,6 +669,10 @@ module TjsInterpreter
         return truthy?(left) ? evaluate(node[3], scope) : left
       when '||'
         return truthy?(left) ? left : evaluate(node[3], scope)
+      when '??'
+        # Nullish coalescing: only null/undefined (both modelled as nil)
+        # short-circuit to the right. Unlike ||, 0, "" and false are kept.
+        return left.nil? ? evaluate(node[3], scope) : left
       end
 
       right = evaluate(node[3], scope)
@@ -326,6 +697,21 @@ module TjsInterpreter
       when 'typeof' then type_name(operand)
       when 'void' then nil
       when 'delete' then true
+      when '&'
+        # &var: take a reference to a variable (scope + name).
+        if node[2] && node[2][0] == :ref
+          { :scope => scope, :name => node[2][1] }
+        else
+          raise InterpreterError, 'eval seed: & requires a variable'
+        end
+      when '*'
+        # *ref: dereference.
+        ref = evaluate(node[2], scope)
+        if ref.is_a?(Hash) && ref[:scope] && ref[:name]
+          ref[:scope].get(ref[:name])
+        else
+          raise InterpreterError, 'eval seed: * requires a reference'
+        end
       else
         raise InterpreterError, "eval seed: unsupported unary #{op.inspect}"
       end
@@ -348,6 +734,14 @@ module TjsInterpreter
       when :ref then scope.get(target[1])
       when :member then evaluate_member(target, scope)
       when :index then evaluate_index(target, scope)
+      when :unary
+        if target[1] == '*'
+          ref = evaluate(target[2], scope)
+          if ref.is_a?(Hash) && ref[:scope] && ref[:name]
+            return ref[:scope].get(ref[:name])
+          end
+        end
+        nil
       else nil
       end
     end
@@ -363,6 +757,13 @@ module TjsInterpreter
         object = evaluate(target[1], scope)
         index = evaluate(target[2], scope)
         object[index] = value if object.is_a?(Array) || object.is_a?(Hash)
+      when :unary
+        if target[1] == '*'
+          ref = evaluate(target[2], scope)
+          if ref.is_a?(Hash) && ref[:scope] && ref[:name]
+            ref[:scope].set(ref[:name], value)
+          end
+        end
       else
         raise InterpreterError, "invalid assignment target #{target[0].inspect}"
       end
@@ -380,6 +781,7 @@ module TjsInterpreter
         end
       when '-' then left - right
       when '*' then left * right
+      when '**' then left ** right
       when '/' then js_divide(left, right)
       when '%' then left % right
       when '==' then left == right
@@ -395,7 +797,14 @@ module TjsInterpreter
       when '^' then left ^ right
       when '<<' then left << right
       when '>>' then left >> right
-      when 'in', 'instanceof' then false # object model not in the seed
+      when 'in'
+        case right
+        when Hash then right.key?(left)
+        when Array then left.is_a?(Integer) && left >= 0 && left < right.length
+        else false
+        end
+      when 'incontextof' then raise InterpreterError, 'eval seed does not support incontextof yet'
+      when 'instanceof' then false # object model not in the seed
       else
         raise InterpreterError, "eval seed: unsupported operator #{op.inspect}"
       end

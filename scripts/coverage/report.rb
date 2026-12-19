@@ -95,6 +95,8 @@ CHECKS = [
   { name: 'maix-boot-marker', command: %w[scripts/maix/boot_marker_check.rb] },
   # The serial uploaders' framing, against fake boards on a pty: no mrblib lines, listed to mirror `ruby-checks`.
   { name: 'serial-upload-protocol', command: %w[scripts/serial/upload_protocol_check.rb] },
+  # The Maix Amigo's SD file layer (C++) on a RAM disk: no mrblib lines, listed to mirror `ruby-checks`.
+  { name: 'maix-fatfs', command: %w[scripts/maix/fatfs_check.rb] },
   { name: 'native-presym-names', command: %w[scripts/native/presym_names_check.rb] },
   { name: 'mrbbc-presym-table', command: %w[scripts/mrbbc/presym_check.rb] },
   # The mruby-rgss mrbtest suite (mruby-rgss/test/test.rb) run under CRuby
@@ -106,6 +108,7 @@ CHECKS = [
   { name: 'kag-testbed', command: %w[scripts/kag/testbed_check.rb] },
   { name: 'tjs2-testbed', command: %w[scripts/tjs2/testbed_check.rb] },
   { name: 'tyrano-testbed', command: %w[scripts/tyrano/testbed_check.rb] },
+  { name: 'xp3-testbed', command: %w[scripts/xp3/testbed_check.rb] },
 ].freeze
 
 # `needs:` predicates. A downloaded RPG2000/2003 game is the only prerequisite

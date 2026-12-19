@@ -85,9 +85,10 @@ class RPG2k
       class MapEventState
         # The extra fields: set by #apply_sprite_flash and #force_event_move_route.
         class Extra
-          attr_accessor :flash, :forced_route, :forced_freq
+          attr_accessor :flash, :forced_route, :forced_freq, :commands
 
           def initialize
+            @commands = nil
             @flash = nil
             @forced_route = nil
             @forced_freq = nil
@@ -106,31 +107,53 @@ class RPG2k
         PATTERN_SHIFT = 15
         MOVE_TYPE_SHIFT = 19
 
-        attr_reader :char
-        attr_accessor :id, :page, :page_number, :trigger, :route, :move_timer, :base_dir, :anim_phase, :anim_count,
-                      :disp_x, :disp_y, :move_count, :slide_frac
+        TRIGGER_SHIFT = 23
+        SLIDE_SHIFT = 26
+        PHASE_SHIFT = 28
 
+        attr_reader :char
+        attr_writer :page
+        attr_accessor :page_number, :route
+
+        # EVENT_PACK: a map full of events keeps one of these each, and every ivar is a word, so the small numbers share
+        # Integers. The id is the Character's event id. @tick: move_count (6 bits), anim_count (8), base_dir (4), then
+        # move_timer, on top as it dips to -1. @disp: the slide's origin tile, 15 bits each, biased to stay positive.
+        #
         # The Game::Character is given here, so @char is set before any read
         # (its declaration has no `?`).
         def initialize(char)
-          @id = 0
           @char = char
           @page = nil
           @page_number = nil
-          @trigger = nil
-          @commands = nil
           @bits = 0
+          @tick = 0
+          @disp = 0
           @route = nil
-          @move_timer = 0
-          @base_dir = nil
-          @anim_phase = 0
-          @anim_count = 0
-          @disp_x = 0
-          @disp_y = 0
-          @move_count = 0
-          @slide_frac = 0
           @extra = nil
         end
+
+        def id; @char.event_id; end
+        def id=(v); @char.event_id = v; end
+
+        def trigger; (@bits >> TRIGGER_SHIFT) & 7; end
+        def trigger=(v); field(TRIGGER_SHIFT, 7, v); end
+        def slide_frac; (@bits >> SLIDE_SHIFT) & 3; end
+        def slide_frac=(v); field(SLIDE_SHIFT, 3, v); end
+        def anim_phase; (@bits >> PHASE_SHIFT) & 3; end
+        def anim_phase=(v); field(PHASE_SHIFT, 3, v); end
+
+        def move_count; @tick & 63; end
+        def move_count=(v); @tick = (@tick & ~63) | (v & 63); end
+        def anim_count; (@tick >> 6) & 255; end
+        def anim_count=(v); @tick = (@tick & ~(255 << 6)) | ((v & 255) << 6); end
+        def base_dir; (@tick >> 14) & 15; end
+        def base_dir=(v); @tick = (@tick & ~(15 << 14)) | ((v & 15) << 14); end
+        def move_timer; @tick >> 18; end
+        def move_timer=(v); @tick = (@tick & 0x3FFFF) | (v << 18); end
+
+        def disp_x; (@disp & 0x7FFF) - 0x4000; end
+        def disp_y; (@disp >> 15) - 0x4000; end
+        def set_disp(x, y); @disp = (x + 0x4000) | ((y + 0x4000) << 15); end
 
         def guarded; @bits & F_GUARDED != 0; end
         def overlap_forbidden; @bits & F_OVERLAP != 0; end
@@ -149,10 +172,10 @@ class RPG2k
         def moving=(v); flag(F_MOVING, v); end
         def jumping=(v); flag(F_JUMPING, v); end
         def crossed_hero_this_frame=(v); flag(F_CROSSED, v); end
-        def layer=(v); field(LAYER_SHIFT, v); end
-        def anim_type=(v); field(ANIM_SHIFT, v); end
-        def base_pattern=(v); field(PATTERN_SHIFT, v); end
-        def move_type=(v); field(MOVE_TYPE_SHIFT, v); end
+        def layer=(v); field(LAYER_SHIFT, 15, v); end
+        def anim_type=(v); field(ANIM_SHIFT, 15, v); end
+        def base_pattern=(v); field(PATTERN_SHIFT, 15, v); end
+        def move_type=(v); field(MOVE_TYPE_SHIFT, 15, v); end
 
         def flash; x = @extra; x && x.flash; end
         def forced_route; x = @extra; x && x.forced_route; end
@@ -173,14 +196,25 @@ class RPG2k
           v
         end
 
+        # PAGE_BYTES: a built event keeps its page as the record's bytes, not the record (a parallel page excepted,
+        # see #page_record_to_keep): a record per event is heap a map full of events has no room for. Each read makes
+        # a new record, so pages are compared by #page_number.
+        def page
+          p = @page
+          p.is_a?(String) ? LCF::Array1D.new(p, { elements: LCF::Schema::MAP_EVENT_PAGE }) : p
+        end
+
         # LAZY_COMMANDS: the page's command list, decoded on the first read. Most events are never run or asked
-        # whether they have one, so their lists stay undecoded; the page record keeps the decode (LCF::Array1D#[]),
-        # so every read returns the same list.
+        # whether they have one, so their lists stay undecoded; the event keeps the decode, so every read returns the
+        # same list.
         def commands
-          return @commands if @bits & F_COMMANDS_READ != 0
+          x = @extra
+          return x && x.commands if @bits & F_COMMANDS_READ != 0
 
           @bits |= F_COMMANDS_READ
-          @commands = @page && LCF.field(@page, :event_commands)
+          list = @page && LCF.field(page, :event_commands)
+          (@extra ||= Extra.new).commands = list if list
+          list
         end
 
         private
@@ -190,9 +224,9 @@ class RPG2k
           on
         end
 
-        # A 4-bit number at +shift+; the editor's values (layer, animation type, pattern, movement type) are below 16.
-        def field(shift, v)
-          @bits = (@bits & ~(15 << shift)) | ((v & 15) << shift)
+        # A number of +mask+ at +shift+; the editor's values (layer, animation type, pattern, movement type, trigger) fit.
+        def field(shift, mask, v)
+          @bits = (@bits & ~(mask << shift)) | ((v & mask) << shift)
           v
         end
       end
@@ -735,7 +769,6 @@ class RPG2k
         # the way an ungated auto-start does under Scene::Map#update's per-frame
         # @started_auto clear.
         @auto_once = {}
-        @auto_once_common = {}
         RGSS::Profiler.section(:"map.transition.common_events") { @common = Game::CommonEvent.load(@db) }
         # The adapter that lets move routes / autonomous movement query the map
         # (@rng is built at the top of #initialize).
@@ -868,6 +901,64 @@ class RPG2k
         # plain runtime counter, not part of the save (see
         # Game::State#encounter_total).
         @encounter_idx = 0
+        # What the class sets later, in the order of its layout: a name set out of it spills into the object's list
+        # (IVAR_LAYOUT).
+        @advance_slide_out = nil
+        @disposed = nil
+        @closing_windows = nil
+        @one_blocker = nil
+        @pre_inn_bgm = nil
+        @swept_party_revision = nil
+        @swept_timer_seconds = nil
+        @swept_timer2_seconds = nil
+        @old_compact = nil
+        @old_compact_slots = nil
+        @old_compact_names = nil
+        @tileset_id = nil
+        @bgm_pos_unavailable = nil
+        @bgm_pos = nil
+        @flash_wait = nil
+        @event_save_load = nil
+        @event_menu = nil
+        @inn_choice = nil
+        @flash_bmp = nil
+        @flash_buffer = nil
+        @flash_out_buffer = nil
+        @layers_dirty = nil
+        @parallax_drawn = nil
+        @pictures_sig = nil
+        @layers_visible = nil
+        @anim_src_rect = nil
+        @anim_dst_rect = nil
+        @locked_cam = nil
+        @number_input = nil
+        @timer_src_rect = nil
+        @airship_shadow = nil
+        @pictures_sig_spare = nil
+        @picture_bmp = nil
+        @picture_dst_rect = nil
+        @picture_src_rect = nil
+        @drawn_ox = nil
+        @drawn_oy = nil
+        @drawn_party_y = nil
+        @event_draw_sigs = nil
+        @tiles_uses_abf = nil
+        @tiles_uses_cf = nil
+        @tiles_abf = nil
+        @tiles_cf = nil
+        @tiles_tx = nil
+        @tiles_ty = nil
+        @tiles_map = nil
+        @tiles_revision = nil
+        @tiles_chipset = nil
+        @tiles_chipset_bmp = nil
+        @drawn_compact_revision = nil
+        @compact_view = nil
+        @event_draw_order = nil
+        @event_draw_order_src = nil
+        @event_src_rect = nil
+        @bush_part_rect = nil
+        @void = nil
 
         setup_sprites
         render
@@ -968,6 +1059,21 @@ class RPG2k
         # Held by no sprite (see #setup_sprites), so nothing else frees these.
         @chipset_bmp.dispose if @chipset_bmp
         @parallax_img.dispose if @parallax_img
+      end
+
+      # Every scene pushed over the map covers the whole screen, so a small-RAM host drops the map's view for it
+      # (RELEASE_MAP_VIEW); #render stays off until #resume, or this frame's own pass would record it again.
+      def suspend
+        return unless release_map_view?
+        release_map_view
+        @covered = true
+      end
+
+      # Composed here: the frame that closes the screen runs no #update, and would show the dropped layers.
+      def resume
+        return unless @covered
+        @covered = false
+        render
       end
 
       def update
@@ -1792,7 +1898,7 @@ class RPG2k
       # Build the runtime event list for the current map: the active page of
       # each event (per switch/variable/party conditions) becomes a movable
       # Game::Character, tagged with its trigger, command list and how it moves
-      # (autonomous move type, or a custom Game::MoveRoute). @event_tiles caches
+      # (autonomous move type, or a custom Game::MoveRoute). @event_tiles_by_pos caches
       # the tiles events occupy, for collision and markers.
       # `restore_route_index:` gates whether a fresh page-CUSTOM route's cursor
       # consults Game::State#map_event_route_index at all (see #build_event) --
@@ -1807,8 +1913,7 @@ class RPG2k
       # whatever this same event id's route was doing before the rebuild.
       def build_events(restore_route_index: true, placed: nil)
         @events = []
-        @event_tiles = {}
-        @event_tiles_by_pos = {}
+        reset_event_tiles
         reset_compact_events
         evs = @map.unit[:events]
         return unless evs
@@ -1817,15 +1922,15 @@ class RPG2k
           # A rebuild: the conditions are already read, so only the rows of events that land on a page are
           # (EVENT_TABLE: in id order, as they were first read).
           id = 0
-          while id < table.size
-            list = table[id]
+          while id < table.bytesize / 2
+            list = condition_list_of(id)
             rebuild_live_event(evs, id, list, restore_route_index, placed) if list && !@erased_events[id]
             id += 1
           end
         else
           # One table of the map's ids (EVENT_TABLE), so no array grows by doubling as the ids are read.
           ids = evs.id_limit
-          table = @event_conditions = Array.new(ids)
+          table = @event_conditions = "\0" * (ids * 2)
           reset_page_conditions
           @event_last_position.reserve(ids)
           @state.map_event_positions.reserve(ids)
@@ -1835,7 +1940,8 @@ class RPG2k
             # page (never touched again from here -- only #record_map_event_positions
             # keeps it current once the event actually goes live).
             @event_last_position[id] ||= Game::State.pack_position(ev[:x], ev[:y], nil)
-            list = table[id] = page_conditions(ev)
+            list = page_conditions(ev)
+            set_cu16(table, id * 2, list + 1)
             next if @erased_events[id] # an Erase Event lasts the whole visit
             conds = @condition_lists[list]
             page_number = select_page_number(conds)
@@ -1854,10 +1960,7 @@ class RPG2k
       # #build_events' rebuild for event +id+, whose pages are condition list +list+.
       def rebuild_live_event(evs, id, list, restore_route_index, placed)
         page_number = select_page_number(@condition_lists[list])
-        unless page_number
-          forget_event_page(id)
-          return
-        end
+        return unless page_number
 
         # The row is read only when something needs it: an unchanged compact record does not.
         ev = nil
@@ -1878,12 +1981,10 @@ class RPG2k
         placed.delete(id) if old
         return if placed && old.nil? && copy_compact_record(id, page_number)
 
-        page = kept_event_page(id, page_number)
+        page = old.page if old && old.page_number == page_number
+        page ||= kept_event_page(id, page_number)
         page ||= peeked || (ev ||= @map.unit[:events].peek(id))[:pages].peek(page_number)
-        if compact_event(id, ev, page, page_number, old, !placed.nil?)
-          forget_event_page(id)
-          return
-        end
+        return if compact_event(id, ev, page, page_number, old, !placed.nil?)
 
         e = build_event(id, ev, keep_event_page(id, page_number, page), page_number,
                         restore_route_index: restore_route_index)
@@ -1895,10 +1996,10 @@ class RPG2k
         @events.push(e)
       end
 
-      # PAGE_CACHE: the record of page +page_number+ of event +id+, kept while the event is built on that page. Events
-      # and pages are otherwise only peeked (LCF::Array2D#each_peek), and a page reads back as the same object while
-      # the event stays on it, which #carry_event_state and #build_parallels test. Only the page the event was last
-      # built on is kept, so the pages of events that keep switching do not pile up for the rest of the visit.
+      # PAGE_CACHE: page +page_number+ of event +id+. A built event holds its own record, and a rebuild that stays on the
+      # page passes it on (#build_live_event), which #carry_event_state and #build_parallels test by identity. Only a
+      # parallel page is also kept here: its interpreter outlives the event's absence, and takes the event back by the
+      # identity of the page's command list.
       def event_page(id, page_number)
         kept_event_page(id, page_number) ||
           keep_event_page(id, page_number, @map.unit[:events].peek(id)[:pages].peek(page_number))
@@ -1906,42 +2007,37 @@ class RPG2k
 
       # The page #keep_event_page kept for event +id+ if it is page +page_number+, else nil.
       def kept_event_page(id, page_number)
-        numbers = @event_page_numbers
-        numbers && numbers[id] == page_number ? @event_pages[id] : nil
+        @event_page_numbers[id] == page_number ? @event_pages[id] : nil
       end
 
-      # Keep +page+, a peek of page +page_number+ of event +id+, as #event_page's record unless that page is kept
-      # already; a page kept for another number is dropped.
+      # Keep +page+, page +page_number+ of event +id+, if it is a parallel page; the event is built on it, so a page
+      # kept for another number is dropped. Returns +page+.
       def keep_event_page(id, page_number, page)
-        kept = kept_event_page(id, page_number)
-        return kept if kept
-
-        (@event_page_numbers ||= {})[id] = page_number
-        (@event_pages ||= {})[id] = page
-      end
-
-      # Drop event +id+'s kept page once it is no full event (compact, or on no page): only a page an event is built on
-      # is compared by identity, so its next build may peek the page again -- except a parallel page, whose interpreter
-      # #build_parallels carries over an absence and takes back by the identity of the page's command list.
-      def forget_event_page(id)
-        pages = @event_pages
-        page = pages && pages[id]
-        return unless page
-        return if page_trigger(page) == TRIGGER_PARALLEL
-
-        pages.delete(id)
-        @event_page_numbers.delete(id)
+        if page_trigger(page) == TRIGGER_PARALLEL
+          @event_page_numbers[id] = page_number
+          @event_pages[id] = page
+        else
+          @event_page_numbers.delete(id)
+          @event_pages.delete(id)
+        end
+        page
       end
 
       # PAGE_CONDITIONS: an event's pages as [page id, condition, ...], kept per visit in @condition_lists, so
-      # choosing a page (#select_page_number) reads no event row; @event_conditions[id] is its list's index
-      # (EVENT_TABLE: an Array by event id, walked with while loops, so a sweep makes no snapshot of it). Equal
+      # choosing a page (#select_page_number) reads no event row; @event_conditions holds each list's index + 1
+      # (EVENT_TABLE: two bytes per event id, 0 for no event, walked with while loops). Equal
       # conditions share one record and equal lists one list: a map repeats the same few, and both are only read.
       def reset_page_conditions
         @shared_conditions = {}
         @condition_lists = []
         @condition_list_index = {}
         @condition_ids = []
+      end
+
+      # Event +id+'s @condition_lists index (EVENT_TABLE), or nil.
+      def condition_list_of(id)
+        v = cu16(@event_conditions, id * 2)
+        v == 0 ? nil : v - 1
       end
 
       # The @condition_lists index of +ev+'s page list. The pages it read stay in @peeked_pages, in list order,
@@ -2033,6 +2129,14 @@ class RPG2k
         build_event_at(id, page, page_number, x, y, dir, restore_route_index)
       end
 
+      # What a MapEventState keeps of +page+ (PAGE_BYTES). A parallel page stays a record: #build_parallels tests the
+      # identity of its command list.
+      def page_record_to_keep(page)
+        return page unless page.is_a?(LCF::Array1D) && page_trigger(page) != TRIGGER_PARALLEL
+
+        page.lazy_bytes || page
+      end
+
       # #build_event's MapEventState for event +id+ on +page+, standing on (+x+, +y+) facing +dir+.
       def build_event_at(id, page, page_number, x, y, dir, restore_route_index)
         ch = Game::Character.new(x, y, dir)
@@ -2085,7 +2189,7 @@ class RPG2k
         # every other field #build_event owns before this returns.
         event = MapEventState.new(ch)
         event.id = id
-        event.page = page
+        event.page = page_record_to_keep(page)
         event.page_number = page_number
         event.trigger = page_trigger(page)
         event.guarded = page_guarded(page)
@@ -2107,8 +2211,7 @@ class RPG2k
         event.anim_phase = 0
         event.anim_count = 0
         event.moving = false
-        event.disp_x = x
-        event.disp_y = y
+        event.set_disp(x, y)
         event.move_count = TILE
         event.slide_frac = 0
         event.jumping = false
@@ -2151,7 +2254,12 @@ class RPG2k
             pos = Game::State.pack_position(ch.x, ch.y, ch.direction)
             @state.map_event_positions[id] = pos
           end
-          @state.map_event_route_index[id] = e.route.cursor if e.route
+          if e.route
+            cursors = @state.map_event_route_index
+            conditions = @event_conditions
+            cursors.reserve(conditions.bytesize / 2) if conditions && cursors.is_a?(Game::EventPositions)
+            cursors[id] = e.route.cursor
+          end
           # Also keeps @event_last_position current for #event_id_at's hidden-
           # event fallback -- see #build_events' seeding comment.
           @event_last_position[id] = pos
@@ -2248,10 +2356,15 @@ class RPG2k
         EventResolver.new(common, map_events)
       end
 
+      # Empty the occupied-tile tables (TILE_BLOCKERS, TILE_PICK).
+      def reset_event_tiles
+        @event_tiles_by_pos = {}
+        @tiles_without_pick = {}
+      end
+
       # Recompute the occupied-tile set from the events' current positions.
       def rebuild_event_tiles
-        @event_tiles = {}
-        @event_tiles_by_pos = {}
+        reset_event_tiles
         # In id order across @events and the compact records, so each tile's last writer is the one it always was.
         evs = @events
         n = evs.size
@@ -2265,7 +2378,7 @@ class RPG2k
             b = coff(s)
             x = cu16(c, b + C_X)
             y = cu16(c, b + C_Y)
-            @event_tiles.delete(tile_key(x, y))
+            drop_tile_pick(tile_key(x, y))
             compact_set_winner(x, y, s)
             cid = next_compact_id(cid + 1)
           else
@@ -2287,32 +2400,28 @@ class RPG2k
         nil
       end
 
-      # TILE_KEY: tile (x, y)'s key in @event_tiles and @event_tiles_by_pos: an Integer, so an entry allocates no
-      # [x, y] key. A map is at most 500 tiles a side, so two tiles never share a key.
+      # TILE_KEY: tile (x, y)'s key in @event_tiles_by_pos: an Integer, so an entry allocates no [x, y] key. A map is
+      # at most 500 tiles a side, so two tiles never share a key.
       def tile_key(x, y)
         y * 0x10000 + x
       end
 
-      # Record event `e` as occupying (x, y) in both occupied-tile caches:
-      # `@event_tiles`, which keeps a single event per tile (last write wins,
-      # i.e. highest id -- see #event_id_at) for the "pick one event here"
-      # queries (#event_at, action/touch triggers, encounter suppression), and
-      # `@event_tiles_by_pos`, which keeps *every* live event on the tile for
-      # #blockers_at. Two events legitimately share a tile in RPG2000 whenever
-      # their priority types differ (a below-characters decal under a
-      # same-as-characters NPC, say) -- collision has to see all of them, or a
-      # blocking event can go unnoticed just because another one sharing its
-      # tile was indexed after it.
+      # Record event `e` as occupying (x, y), as its tile's pick (#tile_pick). Two events legitimately share a tile in
+      # RPG2000 whenever their priority types differ (a below-characters decal under a same-as-characters NPC, say) --
+      # collision has to see all of them (#blockers_at).
       def index_event_tile(e, x, y)
         compact_set_winner(x, y, nil) unless @compact_live == 0
         k = tile_key(x, y)
-        @event_tiles[k] = e
         add_tile_blocker(k, e)
+        @tiles_without_pick.delete(k)
         e
       end
 
       # TILE_BLOCKERS: an @event_tiles_by_pos value is the one event on its tile, or an Array once a second one joins,
       # so a tile with one event holds no Array (#blockers_at reads both).
+      # TILE_PICK: the one event on a tile that "which event is here" queries answer with (last write wins, i.e. highest
+      # id -- see #event_id_at) is the last of that value, unless the tile is in @tiles_without_pick (the pick left, or
+      # a compact record holds it).
       def add_tile_blocker(k, e)
         cur = @event_tiles_by_pos[k]
         if cur.nil?
@@ -2324,31 +2433,56 @@ class RPG2k
         end
       end
 
-      # Undo #index_event_tile for event `e` at (x, y): drops it from the
-      # single-event cache only if it is still the one recorded there (a
-      # same-tile companion may have since taken over that slot), and always
-      # drops it from the multi-event list, pruning the list entirely once
-      # empty so #blockers_at's `@event_tiles_by_pos` miss stays a
-      # plain nil rather than accumulating empty arrays.
+      # +e+ joins tile +k+ without becoming its pick.
+      def add_unpicked_blocker(k, e)
+        cur = @event_tiles_by_pos[k]
+        if cur.nil?
+          @event_tiles_by_pos[k] = e
+          @tiles_without_pick[k] = true
+        elsif cur.is_a?(Array)
+          cur.unshift(e)
+        else
+          @event_tiles_by_pos[k] = [e, cur]
+        end
+      end
+
+      def drop_tile_pick(k)
+        @tiles_without_pick[k] = true if @event_tiles_by_pos[k]
+      end
+
+      def tile_pick(k)
+        v = @event_tiles_by_pos[k]
+        return nil unless v
+        return nil if @tiles_without_pick[k]
+        v.is_a?(Array) ? v[-1] : v
+      end
+
+      # Undo #index_event_tile for event `e` at (x, y): the tile loses its pick only if it is `e` (a same-tile
+      # companion may have since taken over), and an emptied tile is dropped so #blockers_at's miss stays a plain nil.
       def deindex_event_tile(e, x, y)
         k = tile_key(x, y)
-        @event_tiles.delete(k) if @event_tiles[k].equal?(e)
         list = @event_tiles_by_pos[k]
         return unless list
         unless list.is_a?(Array)
-          @event_tiles_by_pos.delete(k) if list.equal?(e)
+          if list.equal?(e)
+            @event_tiles_by_pos.delete(k)
+            @tiles_without_pick.delete(k)
+          end
           return
         end
+        picked = tile_pick(k).equal?(e)
         list.delete_if { |o| o.equal?(e) }
+        @tiles_without_pick[k] = true if picked
         if list.empty?
           @event_tiles_by_pos.delete(k)
+          @tiles_without_pick.delete(k)
         elsif list.size == 1
           @event_tiles_by_pos[k] = list[0]
         end
       end
 
       # Every live event occupying (x, y), for collision -- unlike
-      # `@event_tiles` (a single, last-write-wins event meant for
+      # #tile_pick (a single, last-write-wins event meant for
       # "which one event is here" queries), this answers "is *anything* here
       # that would block", so two events sharing a tile on different priority
       # types both get a say instead of one silently shadowing the other.
@@ -2383,7 +2517,7 @@ class RPG2k
       CF_LAYER = 3
       CF_OVERLAP = 4
       CF_TRANSLUCENT = 8
-      CF_WINNER = 16  # this record is @event_tiles' one event on its tile (see #index_event_tile)
+      CF_WINNER = 16  # this record is its tile's pick (TILE_PICK)
       CF_GONE = 32    # expanded: the MapEventState in @events stands for it now
       # COMPACT_CHUNKS: @compact is an Array of chunks of CCHUNK records, one String each, and @compact_n counts the
       # records: record s is at byte (s & CCHUNK_MASK) * CREC of chunk s >> CCHUNK_SHIFT (#crec, #coff). A big map's
@@ -2657,7 +2791,7 @@ class RPG2k
         cu16(c, b + C_Y) == y && cu16(c, b + C_X) == x ? lo : nil
       end
 
-      # The record that is @event_tiles' one event on (x, y) (CF_WINNER), or nil.
+      # The record that is the pick of (x, y) (CF_WINNER), or nil.
       def compact_winner_at(x, y)
         return nil if @compact_live == 0
         s = compact_first_at(x, y)
@@ -2758,8 +2892,12 @@ class RPG2k
         i += 1 while i < evs.size && evs[i].id < id
         evs.insert(i, e)
         k = tile_key(x, y)
-        @event_tiles[k] = e if f & CF_WINNER != 0
-        add_tile_blocker(k, e)
+        if f & CF_WINNER != 0
+          add_tile_blocker(k, e)
+          @tiles_without_pick.delete(k)
+        else
+          add_unpicked_blocker(k, e)
+        end
         e
       end
 
@@ -3061,11 +3199,10 @@ class RPG2k
         ce = @common.find do |c|
           c.trigger == Game::CommonEvent::AUTO_START &&
             common_gate_open?(c) && !@started_common[c.id] &&
-            !(c.guarded && @auto_once_common[c.id]) && c.commands
+            c.commands
         end
         return unless ce
         @started_common[ce.id] = true
-        @auto_once_common[ce.id] = true if ce.guarded
         @active_event = nil # a common event has no "this event" map character
         @interpreter.start(ce.commands)
       end
@@ -3189,11 +3326,11 @@ class RPG2k
         # appearance condition goes false *mid-run* keeps executing in the
         # background rather than being aborted -- it just has nothing left to
         # draw or collide with. #build_events already drops such an event from
-        # @events/@event_tiles entirely (no page satisfied its conditions), so
+        # @events/@event_tiles_by_pos entirely (no page satisfied its conditions), so
         # without this it would silently vanish from @parallels too, on the
         # very next in-place page-reselection sweep this same event's own
         # write triggers. Carried forward under its stale event/character
-        # reference -- unreachable from @events/@event_tiles, so harmless --
+        # reference -- unreachable from @events/@event_tiles_by_pos, so harmless --
         # for as long as it keeps running; only while `preserve_map_events` is
         # set (an in-place, same-map reselection), matching every other
         # bystander-preservation rule in this method. If its conditions later
@@ -3789,7 +3926,7 @@ class RPG2k
 
       # The event currently standing on tile (x, y), or nil.
       def event_at(x, y)
-        e = @event_tiles[tile_key(x, y)]
+        e = tile_pick(tile_key(x, y))
         return e if e
         s = compact_winner_at(x, y)
         s ? expand_compact(s) : nil
@@ -3797,7 +3934,7 @@ class RPG2k
 
       # #event_at's event's trigger, without expanding a compact one; nil for none.
       def event_trigger_at(x, y)
-        e = @event_tiles[tile_key(x, y)]
+        e = tile_pick(tile_key(x, y))
         return e.trigger if e
         s = compact_winner_at(x, y)
         s ? crec(@compact, s).getbyte(coff(s) + C_TRIGGER) : nil
@@ -4069,7 +4206,7 @@ class RPG2k
       # ground underneath at all — yado.tk: an airship can never land on a
       # tile a map event occupies, regardless of terrain. Flying itself
       # ignores events entirely (#vehicle_passable?'s airship branch never
-      # reads @event_tiles, so the airship can cruise directly over a
+      # reads the tile tables, so the airship can cruise directly over a
       # below-characters event a walking hero would just as happily overlap),
       # so this is the one place events reach it at all. Ported from a
       # reference implementation, NOT independently confirmed against
@@ -4894,14 +5031,12 @@ class RPG2k
       def start_event_slide(e, ox, oy)
         jumped = e.char.jumped
         if jumped || (e.char.x - ox).abs + (e.char.y - oy).abs == 1
-          e.disp_x = ox
-          e.disp_y = oy
+          e.set_disp(ox, oy)
           e.move_count = 0
           e.slide_frac = 0
           e.jumping = jumped
         else
-          e.disp_x = e.char.x
-          e.disp_y = e.char.y
+          e.set_disp(e.char.x, e.char.y)
           e.move_count = TILE
           e.slide_frac = 0
           e.jumping = false
@@ -5078,9 +5213,9 @@ class RPG2k
         table = @event_conditions
         changed = false
         id = 0
-        n = table ? table.size : 0
+        n = table ? table.bytesize / 2 : 0
         while id < n && !changed
-          list = table[id]
+          list = condition_list_of(id)
           if list && !@erased_events[id]
             changed = event_page_changed?(id, list, party_moved, timer_moved, sw_dirty, var_dirty)
           end
@@ -5227,11 +5362,12 @@ class RPG2k
         ec.facing_locked = oc.facing_locked
         ec.animation_stopped = oc.animation_stopped
         ec.transparency = oc.transparency
-        ec.set_graphic(oc.graphic_name, oc.graphic_index) if old.page.equal?(e.page)
+        same_page = old.page_number == e.page_number
+        ec.set_graphic(oc.graphic_name, oc.graphic_index) if same_page
         return unless e.move_type == Game::MoveType::CUSTOM &&
                       old.move_type == Game::MoveType::CUSTOM
 
-        e.route = old.route if Game::MoveRoute.same_route?(page_move_route(old.page), page_move_route(e.page))
+        e.route = old.route if same_page || Game::MoveRoute.same_route?(page_move_route(old.page), page_move_route(e.page))
       end
 
       # -- Halt All Movement --------------------------------------------------
@@ -6455,7 +6591,7 @@ class RPG2k
       # to the highest of them.
       def event_id_at(x, y)
         best = 0
-        ev = @event_tiles[tile_key(x, y)]
+        ev = tile_pick(tile_key(x, y))
         if ev
           best = ev.id
         elsif (s = compact_winner_at(x, y))
@@ -7170,7 +7306,7 @@ class RPG2k
 
       def close_inn_window
         return unless @inn_window
-        @inn_window[:window].dispose
+        @inn_window[:window].dispose if @inn_window[:window]
         @inn_window[:gold].dispose if @inn_window[:gold]
         @inn_window = nil
       end
@@ -7432,23 +7568,23 @@ class RPG2k
         inner_h = (rows > 1 ? rows : 1) * SHOP_LINE_H
         min_h = shop_list_min_inner_h
         inner_h = min_h if inner_h < min_h
-        shop.window.dispose if shop.window
         # Top-anchored right below the description bar (#draw_shop_desc), not
         # bottom-anchored above a 6px screen margin -- confirmed against
         # genuine RPG_RT.exe under wine (cycle #144): the shopkeeper's own
         # prompt (formerly this window's own merged first row, now
         # #draw_shop_prompt's separate bottom bar) never appeared inside this
         # window at all.
-        win = skinned_window(0, SHOP_DESC_H, win_w, inner_h + Window::BORDER * 2, 300)
-        c = contents_bitmap(inner_w, inner_h)
+        win = window_at(shop.window, 0, SHOP_DESC_H, win_w, inner_h + Window::BORDER * 2, 300, @windowskin)
+        c = win.redraw_contents(inner_w, inner_h)
         visible.each_with_index do |(label, _), i|
           c.draw_text 0, i * SHOP_LINE_H, inner_w, SHOP_LINE_H, label
         end
         win.contents = c
-        unless visible.empty?
-          cursor_row = index - scroll
-          win.cursor_rect = Rect.new(0, cursor_row * SHOP_LINE_H, inner_w, SHOP_LINE_H)
-        end
+        win.cursor_rect = if visible.empty?
+                            Rect.new(0, 0, 0, 0)
+                          else
+                            Rect.new(0, (index - scroll) * SHOP_LINE_H, inner_w, SHOP_LINE_H)
+                          end
         shop.window = win
         draw_shop_gold
         draw_shop_status(lines)
@@ -7508,7 +7644,7 @@ class RPG2k
           shop.desc = win
         end
         inner_w = SCREEN_W - Window::BORDER * 2
-        c = contents_bitmap(inner_w, SHOP_LINE_H)
+        c = win.redraw_contents(inner_w, SHOP_LINE_H)
         c.draw_text 0, 0, inner_w, SHOP_LINE_H, id ? shop.model.description(id) : ''
         win.contents = c
       end
@@ -7538,7 +7674,7 @@ class RPG2k
           shop.prompt = win
         end
         inner_w = MSG_WIN_W - Window::BORDER * 2
-        c = contents_bitmap(inner_w, SHOP_LINE_H)
+        c = win.redraw_contents(inner_w, SHOP_LINE_H)
         c.draw_text 0, 0, inner_w, SHOP_LINE_H, text
         win.contents = c
       end
@@ -7574,7 +7710,7 @@ class RPG2k
           shop.prompt = win
         end
         inner_w = MSG_WIN_W - Window::BORDER * 2
-        c = contents_bitmap(inner_w, text_lines.length * MSG_LINE_H)
+        c = win.redraw_contents(inner_w, text_lines.length * MSG_LINE_H)
         text_lines.each_with_index do |line, i|
           c.draw_text 0, i * MSG_LINE_H, inner_w, MSG_LINE_H, line
         end
@@ -7598,7 +7734,7 @@ class RPG2k
         shop.gold.visible = visible
         return unless visible
         gw = SHOP_STATUS_W
-        c = contents_bitmap(gw - Window::BORDER * 2, SHOP_LINE_H)
+        c = shop.gold.redraw_contents(gw - Window::BORDER * 2, SHOP_LINE_H)
         c.draw_text 0, 0, c.width, SHOP_LINE_H,
                     "#{@state.party.gold}#{shop_gold_term}"
         shop.gold.contents = c
@@ -7659,7 +7795,7 @@ class RPG2k
           shop.status = win
         end
         inner_w = SHOP_STATUS_W - Window::BORDER * 2
-        c = contents_bitmap(inner_w, SHOP_LINE_H * 2)
+        c = win.redraw_contents(inner_w, SHOP_LINE_H * 2)
         c.draw_text 0, 0, inner_w, SHOP_LINE_H, term(:possessed_items)
         c.draw_text 0, SHOP_LINE_H, inner_w, SHOP_LINE_H, term(:equipped_items)
         c.draw_text 0, 0, inner_w, SHOP_LINE_H, @state.party.item_count(id).to_s, 2
@@ -8065,9 +8201,9 @@ class RPG2k
 
       # RELEASE_MAP_VIEW (RPG2K_RELEASE_MAP_VIEW, which a small-RAM host such as the
       # Wio sets): the map's layers and pictures are hidden for the battle's whole
-      # run (#render), so what they recorded is dropped before the battle builds its
-      # screen, and every cache that would skip a redraw is reset: the first map
-      # frame after the battle composes them again from the game state.
+      # run (#render) and under a pushed scene (#suspend), so what they recorded is
+      # dropped before the screen over them is built, and every cache that would skip a
+      # redraw is reset: the next map frame composes them again from the game state.
       def release_map_view?
         RPG2K_RELEASE_MAP_VIEW ? true : false
       rescue NameError
@@ -8522,21 +8658,21 @@ class RPG2k
         rows = (name_cells.length + NAME_COLS - 1) / NAME_COLS
         if Input.trigger?(Input::RIGHT) || Input.repeat?(Input::RIGHT)
           ui[:sel] = row * NAME_COLS + (col + 1) % name_row_len(row)
-          draw_name_input
+          place_name_cursor
           play_system_se(SFX_CURSOR)
         elsif Input.trigger?(Input::LEFT) || Input.repeat?(Input::LEFT)
           ui[:sel] = row * NAME_COLS + (col - 1) % name_row_len(row)
-          draw_name_input
+          place_name_cursor
           play_system_se(SFX_CURSOR)
         elsif Input.trigger?(Input::DOWN) || Input.repeat?(Input::DOWN)
           new_row = (row + 1) % rows
           ui[:sel] = new_row * NAME_COLS + col % name_row_len(new_row)
-          draw_name_input
+          place_name_cursor
           play_system_se(SFX_CURSOR)
         elsif Input.trigger?(Input::UP) || Input.repeat?(Input::UP)
           new_row = (row - 1) % rows
           ui[:sel] = new_row * NAME_COLS + col % name_row_len(new_row)
-          draw_name_input
+          place_name_cursor
           play_system_se(SFX_CURSOR)
         elsif Input.trigger?(Input::C)
           play_system_se(SFX_DECISION)
@@ -8597,7 +8733,7 @@ class RPG2k
       # in the game's own mruby (see Scene::Base#utf8_chars).
       def backspace_name_input
         @name_ui[:name] = utf8_chars(@name_ui[:name])[0...-1].join
-        @name_ui[:kana] ? draw_kana_name_input : draw_name_input
+        @name_ui[:kana] ? draw_kana_name_field(@name_ui) : draw_name_input
       end
 
       # A blank confirm does not close the widget: it resets the field back
@@ -8627,7 +8763,7 @@ class RPG2k
         if ui[:name].empty?
           actor = roster_actor(ui[:actor_id])
           ui[:name] = actor ? actor.name.to_s : ''
-          ui[:kana] ? draw_kana_name_input : draw_name_input
+          ui[:kana] ? draw_kana_name_field(ui) : draw_name_input
           return
         end
         name = ui[:name]
@@ -8636,17 +8772,22 @@ class RPG2k
         interp.resume_name_input(name)
       end
 
+      # The window and its contents are built once per open widget and redrawn in place (see DRAW_KANA_ONCE below).
       def draw_name_input
         ui = @name_ui
-        ui[:win].dispose if ui[:win]
         rows = (name_cells.length + NAME_COLS - 1) / NAME_COLS
         inner_w = NAME_COLS * NAME_CELL_W
         inner_h = (rows + 1) * NAME_CELL_H # +1 row for the name-so-far
-        win = skinned_window((SCREEN_W - inner_w - Window::BORDER * 2) / 2,
-                             30,
-                             inner_w + Window::BORDER * 2,
-                             inner_h + Window::BORDER * 2, 400)
-        c = contents_bitmap(inner_w, inner_h)
+        unless ui[:win]
+          win = skinned_window((SCREEN_W - inner_w - Window::BORDER * 2) / 2,
+                               30,
+                               inner_w + Window::BORDER * 2,
+                               inner_h + Window::BORDER * 2, 400)
+          win.contents = contents_bitmap(inner_w, inner_h)
+          ui[:win] = win
+        end
+        c = ui[:win].contents
+        c.clear
         c.draw_text 0, 0, inner_w, NAME_CELL_H, "Name: #{ui[:name]}"
         name_cells.each_with_index do |cell, i|
           cx = (i % NAME_COLS) * NAME_CELL_W
@@ -8654,12 +8795,14 @@ class RPG2k
           label = cell == 'BS' ? '<' : cell
           c.draw_text cx, cy, NAME_CELL_W, NAME_CELL_H, label
         end
-        win.contents = c
-        sel = ui[:sel]
-        win.cursor_rect = Rect.new((sel % NAME_COLS) * NAME_CELL_W,
-                                   NAME_CELL_H + (sel / NAME_COLS) * NAME_CELL_H,
-                                   NAME_CELL_W, NAME_CELL_H)
-        ui[:win] = win
+        place_name_cursor
+      end
+
+      def place_name_cursor
+        sel = @name_ui[:sel]
+        @name_ui[:win].cursor_rect = Rect.new((sel % NAME_COLS) * NAME_CELL_W,
+                                              NAME_CELL_H + (sel / NAME_COLS) * NAME_CELL_H,
+                                              NAME_CELL_W, NAME_CELL_H)
       end
 
       # -- Kana grid driving --------------------------------------------
@@ -8724,21 +8867,21 @@ class RPG2k
         col = ui[:sel] % NAME_KANA_COLS
         if Input.trigger?(Input::RIGHT) || Input.repeat?(Input::RIGHT)
           ui[:sel] = row * NAME_KANA_COLS + kana_step_col(rows, row, col, 1)
-          draw_kana_name_input
+          place_kana_cursor
           play_system_se(SFX_CURSOR)
         elsif Input.trigger?(Input::LEFT) || Input.repeat?(Input::LEFT)
           ui[:sel] = row * NAME_KANA_COLS + kana_step_col(rows, row, col, -1)
-          draw_kana_name_input
+          place_kana_cursor
           play_system_se(SFX_CURSOR)
         elsif Input.trigger?(Input::DOWN) || Input.repeat?(Input::DOWN)
           new_row = (row + 1) % rows.length
           ui[:sel] = new_row * NAME_KANA_COLS + kana_snap_col(rows, new_row, col)
-          draw_kana_name_input
+          place_kana_cursor
           play_system_se(SFX_CURSOR)
         elsif Input.trigger?(Input::UP) || Input.repeat?(Input::UP)
           new_row = (row - 1) % rows.length
           ui[:sel] = new_row * NAME_KANA_COLS + kana_snap_col(rows, new_row, col)
-          draw_kana_name_input
+          place_kana_cursor
           play_system_se(SFX_CURSOR)
         elsif Input.trigger?(Input::C)
           play_system_se(SFX_DECISION)
@@ -8771,7 +8914,7 @@ class RPG2k
         when :confirm then commit_name_input
         when :toggle
           ui[:page] = ui[:page] == :hiragana ? :katakana : :hiragana
-          draw_kana_name_input
+          draw_kana_grid(ui)
         else
           # Codepoints, not String#length: that counts bytes in the game's own
           # mruby (see Scene::Base#utf8_chars).
@@ -8781,7 +8924,8 @@ class RPG2k
           else
             play_system_se(SFX_BUZZER)
           end
-          draw_kana_name_input
+          draw_kana_name_field(ui)
+          place_kana_cursor
         end
       end
 
@@ -8808,20 +8952,18 @@ class RPG2k
         [x, row * NAME_KANA_CELL_H, w, NAME_KANA_CELL_H]
       end
 
-      # (Re)draw all three windows of the kana widget: the actor's face, the
+      # Build all three windows of the kana widget: the actor's face, the
       # name-so-far field (seeded characters, a cursor box on the next slot,
       # underscores past that) and the gojuuon grid itself. Every string goes
       # through #draw_system_text, so the glyphs carry the windowskin's own
       # colour gradient and shadow like the rest of RPG_RT's window text --
       # the genuine screen draws them that way, not in flat white.
+      #
+      # DRAW_KANA_ONCE: the windows and their contents are built once and then redrawn in place only where something
+      # changed. Rebuilding them per cursor move outran the GC on the Wio's heap: the old contents bitmaps (not freed
+      # by Window#dispose) piled up until allocation failed.
       def draw_kana_name_input
         ui = @name_ui
-        if ui[:face_win]
-          ui[:face_win].dispose
-          ui[:name_win].dispose
-          ui[:grid_win].dispose
-        end
-
         actor = roster_actor(ui[:actor_id])
         face_name = actor && actor.respond_to?(:face_name) ? actor.face_name : nil
         face_index = actor && actor.respond_to?(:face_index) ? (actor.face_index || 0) : 0
@@ -8848,10 +8990,16 @@ class RPG2k
       # limit (a seed the database allowed) shows its first NAME_KANA_MAX
       # characters and parks the cursor past the last slot.
       def draw_kana_name_field(ui)
-        win = skinned_window(NAME_FIELD_X, NAME_FIELD_Y, NAME_FIELD_W, NAME_FIELD_H, 400)
         inner_w = NAME_FIELD_W - Window::BORDER * 2
         inner_h = NAME_FIELD_H - Window::BORDER * 2
-        c = contents_bitmap(inner_w, inner_h)
+        win = ui[:name_win]
+        unless win
+          win = skinned_window(NAME_FIELD_X, NAME_FIELD_Y, NAME_FIELD_W, NAME_FIELD_H, 400)
+          win.contents = contents_bitmap(inner_w, inner_h)
+          ui[:name_win] = win
+        end
+        c = win.contents
+        c.clear
         # One codepoint per slot -- `name[i]` would be a lone byte in the
         # game's own mruby (see Scene::Base#utf8_chars).
         chars = utf8_chars(ui[:name])
@@ -8859,19 +9007,21 @@ class RPG2k
           draw_system_text c, NAME_FIELD_ORIGIN + i * NAME_FIELD_SLOT_W, 0,
                            NAME_FIELD_SLOT_W, inner_h, chars[i] || '_', @windowskin
         end
-        win.contents = c
         slot = chars.length
         slot = NAME_KANA_MAX if slot > NAME_KANA_MAX
         win.cursor_rect = Rect.new(NAME_FIELD_ORIGIN + slot * NAME_FIELD_SLOT_W, 0,
                                    NAME_FIELD_CURSOR_W, inner_h)
-        ui[:name_win] = win
       end
 
       def draw_kana_grid(ui)
-        win = skinned_window(NAME_GRID_X, NAME_GRID_Y, NAME_GRID_W, NAME_GRID_H, 400)
-        inner_w = NAME_GRID_W - Window::BORDER * 2
-        inner_h = NAME_GRID_H - Window::BORDER * 2
-        c = contents_bitmap(inner_w, inner_h)
+        win = ui[:grid_win]
+        unless win
+          win = skinned_window(NAME_GRID_X, NAME_GRID_Y, NAME_GRID_W, NAME_GRID_H, 400)
+          win.contents = contents_bitmap(NAME_GRID_W - Window::BORDER * 2, NAME_GRID_H - Window::BORDER * 2)
+          ui[:grid_win] = win
+        end
+        c = win.contents
+        c.clear
         # Read before the loop: the blocks never see `ui`, so the record type's scan can follow it here.
         page = ui[:page]
         rows = name_kana_rows(page)
@@ -8882,15 +9032,24 @@ class RPG2k
             draw_system_text c, x, y, w, h, kana_cell_label(cell, page), @windowskin
           end
         end
-        win.contents = c
+        place_kana_cursor
+      end
+
+      def place_kana_cursor
+        ui = @name_ui
+        rows = name_kana_rows(ui[:page])
         sel_row = ui[:sel] / NAME_KANA_COLS
         sel_col = ui[:sel] % NAME_KANA_COLS
-        win.cursor_rect = Rect.new(*kana_cell_rect(rows, sel_row, sel_col))
-        ui[:grid_win] = win
+        ui[:grid_win].cursor_rect = Rect.new(*kana_cell_rect(rows, sel_row, sel_col))
       end
       def close_name_input
         return unless @name_ui
-        @name_ui[:background].dispose if @name_ui[:background]
+        background = @name_ui[:background]
+        if background
+          picture = background.bitmap
+          background.dispose
+          picture.dispose if picture
+        end
         if @name_ui[:kana]
           @name_ui[:face_win].dispose if @name_ui[:face_win]
           @name_ui[:name_win].dispose if @name_ui[:name_win]
@@ -8900,6 +9059,7 @@ class RPG2k
         end
         @name_ui = nil
       end
+
 
       # Display frames each animation frame is held; the fallback length (frames)
       # when the database has no data for the requested animation; and the flash
@@ -9981,7 +10141,6 @@ class RPG2k
         @started_auto = {}
         @started_common = {}
         @auto_once = {}
-        @auto_once_common = {}
         @active_event = nil
         @player_route = nil # a forced player route does not survive a teleport
         # ... nor does a Set Move Route "Change Graphic" override on the hero
@@ -10026,7 +10185,7 @@ class RPG2k
         # though #new_parallel now knows how to resume one -- this reset is
         # what keeps that true.
         @state.map_event_positions = Game::EventPositions.new
-        @state.map_event_route_index = {}
+        @state.map_event_route_index = Game::EventPositions.new
         @state.map_event_exec = {}
         # Tiles #warn_stale_terrain has already reported are per-visit too, same
         # reasoning as the tables above -- a stale reference on the map being
@@ -10988,7 +11147,7 @@ class RPG2k
             @closing_windows << gold
           end
         else
-          win.dispose
+          win.dispose if win
           gold.dispose if gold
         end
         @message = nil
@@ -11716,6 +11875,7 @@ class RPG2k
       public :rebuild_chipset
 
       def render
+        return if @covered
         px, py = player_pixel
         cam_x, cam_y = camera_position(px, py)
 
@@ -12331,7 +12491,7 @@ class RPG2k
 
       # Number of scalar fields #store_event_draw_sig writes per event -- see
       # its comment for what each one is.
-      EVENT_DRAW_SIG_FIELDS = 5
+      EVENT_DRAW_SIG_FIELDS = 3
 
       # Writes event `e`'s current draw signature into the flat `buf` at
       # `base..base + EVENT_DRAW_SIG_FIELDS - 1`, covering exactly what
@@ -12344,47 +12504,34 @@ class RPG2k
       # from the last completed composition. Scalars written into a reused
       # buffer, rather than an array-of-tuples rebuilt every call, so a frame
       # with nothing to redraw costs no per-event allocation to find that out.
-      # DRAW_SIG_PACK: the small fields share two Integers (#draw_sig_cell, #draw_sig_lift); one out of their range is
-      # stored as nil and always reads as changed, so a pack can never hide a change.
+      # DRAW_SIG_PACK: the small fields share one Integer and the pixel position another; a field out of its range makes it nil, which always reads as changed, so a pack can never hide
+      # a change.
       def store_event_draw_sig(e, buf, base)
         ch = e.char
         dir = Game::EventGraphic.frame_dir(e.anim_type, ch.direction, e.anim_phase)
         col = Game::EventGraphic.frame_col(e.anim_type, e.base_pattern,
                                            e.anim_phase, e.moving)
-        epx = event_pixel_x(e)
-        epy = event_pixel_y(e)
-        upper = event_target_buffer(e).equal?(@upper_bmp)
-        cell = draw_sig_cell(ch.graphic_index, dir, col, e.translucent, upper)
-        lift = draw_sig_lift(event_jump_offset(e), event_bush_depth(e))
+        index = ch.graphic_index
+        jump = event_jump_offset(e)
+        bush = event_bush_depth(e)
+        x = event_pixel_x(e)
+        y = event_pixel_y(e)
+        # CharSet index (8 bits), direction and column (4 each), blend, buffer, jump arc (5) and bush depth (6); a
+        # value past its bits, or negative, shifts to something other than 0.
+        state = nil
+        if (index >> 8) | (dir >> 4) | (col >> 4) | (jump >> 5) | (bush >> 6) == 0
+          state = index | (dir << 8) | (col << 12) | (e.translucent ? 1 << 16 : 0) |
+                  (event_target_buffer(e).equal?(@upper_bmp) ? 1 << 17 : 0) | (jump << 18) | (bush << 23)
+        end
+        pos = (x | y) >> 15 == 0 ? x | (y << 15) : nil
 
-        changed = cell.nil? || lift.nil? || buf[base] != ch.graphic_name ||
-                  buf[base + 1] != cell || buf[base + 2] != epx ||
-                  buf[base + 3] != epy || buf[base + 4] != lift
+        changed = state.nil? || pos.nil? || buf[base] != ch.graphic_name ||
+                  buf[base + 1] != state || buf[base + 2] != pos
 
         buf[base] = ch.graphic_name
-        buf[base + 1] = cell
-        buf[base + 2] = epx
-        buf[base + 3] = epy
-        buf[base + 4] = lift
+        buf[base + 1] = state
+        buf[base + 2] = pos
         changed
-      end
-
-      # The CharSet cell and blend of a draw signature as one Integer, or nil when a field is out of its 8 bits.
-      def draw_sig_cell(index, dir, col, translucent, upper)
-        return nil unless draw_sig_byte?(index) && draw_sig_byte?(dir) && draw_sig_byte?(col)
-
-        index | (dir << 8) | (col << 16) | (translucent ? 1 << 24 : 0) | (upper ? 1 << 25 : 0)
-      end
-
-      # The jump arc and bush depth of a draw signature as one Integer, or nil when one is out of its 8 bits.
-      def draw_sig_lift(jump, bush)
-        return nil unless draw_sig_byte?(jump) && draw_sig_byte?(bush)
-
-        jump | (bush << 8)
-      end
-
-      def draw_sig_byte?(v)
-        v.is_a?(Integer) && v >= 0 && v < 256
       end
 
       # Refreshes @event_draw_sigs to the current frame's actual values,

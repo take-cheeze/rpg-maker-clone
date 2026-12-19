@@ -96,3 +96,12 @@ void wio_input_init(void);
 // Read the current button state as a bitmask of (1ull << WioKey). A set bit
 // means the key is currently held.
 uint64_t wio_input_scan(void);
+
+// The input poll's view: the keys held, and those pressed since the last call
+// even if released by now (WIO_INPUT_LATCH). wio_input_bridge.cxx has a weak
+// one, for a HAL that does not latch.
+void wio_input_take(uint64_t* held, uint64_t* pressed);
+
+// Keys the scan reports held on top of the pins' (the scenario's taps,
+// app/wio/src/wio_scenario.cxx); nullptr for none. wio.cxx only.
+void wio_input_set_extra(uint64_t (*keys)(void));

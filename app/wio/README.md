@@ -56,7 +56,8 @@ no traced frame runs to QSPI to make the room, and `qspi_xip_check.rb` demands 8
 them (CI links bigger than a local build, so the lists leave well over that). To redo them, build with `WIO_QSPI_HOT=0`
 (no lists), trace the scenes with `scripts/wio/qspi_xip_traces.bash` and run `scripts/wio/qspi_xip_hot.rb` on the traces
 (its header has the command, `--map` and `--cold` write the cold list); a second run over the traces of a build that has
-the lists adds the functions still missing. `qspi_xip_hot.rb --stats` prices a build's traces. `scripts/wio/build.bash`
+the lists adds the functions still missing, and `--trim` drops the pins no trace executes. `qspi_xip_hot.rb --stats` prices a
+build's traces. `scripts/wio/build.bash`
 fails when over a quarter of either list matches nothing, which means they need new traces.
 The link then moves single small functions across where that saves more of the 8-byte long-branch veneers between
 the two flashes than it costs (`scripts/wio/veneer_place.rb`; `WIO_VENEER_PLACE=0` turns it off).
@@ -111,6 +112,8 @@ broken file (the next read of that slot puts the right one back). The board has 
 | top button `WIO_KEY_B` (middle) | B | cancel, open the menu |
 | top button `WIO_KEY_C` (left) | A | (RGSS `Input::A`: no RPG2000 command reads it) |
 
+The buttons are sampled every millisecond, so a tap shorter than a frame still reaches the game.
+
 `env:wio_boot` (`app/wio/src/wio_rgss_boot_main.cxx`) boots the engine without a game and echoes the keys held on
 the LCD, to check the buttons.
 
@@ -132,7 +135,13 @@ the LCD, to check the buttons.
    `shot N` writes the panel to `/rpg2k/shot_N.bmp` at frame N (16-bit BMP). The card loader's `GET <path>`
    sends the file back over USB (`scripts/wio/sd_get.rb`).
    For an unattended run, put `/rpg2k/wio_scenario.txt` on the card: `mute` (silence the buzzer), `map ID X Y`
-   or `battle TROOP` (start there, no title), `frames N` (stop after N frames with `[Wio] SCENARIO DONE`), `shot N`.
+   or `battle TROOP` (start there, no title), `frames N` (stop after N frames with `[Wio] SCENARIO DONE`), `shot N`,
+   `tap FRAME KEY [EVERY]` (hold UP, DOWN, LEFT, RIGHT, A, B or C for 3 frames from FRAME, again every EVERY frames).
+   `WIO_BUILD_FLAGS=-DWIO_FRAME_STATS` logs `[Wio] 60f` lines: the
+   time in the panel push, the frame-pacing wait, audio calls and card opens per 60 frames, and the slowest frame.
+   The file is deleted when the run is done, so the next boot is a normal one.
+   The CPU is overclocked to 180 MHz; if the board hangs or crashes, build with
+   `WIO_F_CPU=120000000 scripts/wio/build.bash`, the chip's rating.
 4. **First boot.** The LCD lists the boot steps and where the game comes from (`Game: SD card /rpg2k`). The first
    boot copies the database and maps to the QSPI flash as they are read (`[Wio] file cache:` lines; Nepheshel's
    1.3 MB database takes a few minutes); later boots skip that. A missing card or game, a bad QSPI image or running
@@ -158,10 +167,12 @@ installed from the boot firmware's `setup()`; with none installed every
 What it renders, and what it does not:
 
 - BGM/ME: Standard MIDI Files from the SD card are parsed (bounded SMF
-  reader, first 256 notes) and played as square-wave melodies. Pitch scales
+  reader, first 256 notes of a BGM, 128 of an ME) and played as square-wave
+  melodies. Only `.mid` names are looked for, in `Music/` first: each failed
+  lookup in a game folder of hundreds of files is a 70 ms directory scan. Pitch scales
   every note (`freq = base * pitch / 100`). Anything else (WAV, MP3, OGG,
   unparseable MIDI) plays silence, never noise.
-- SE: fixed two-tone beeps, pitch-scaled. WAV content is not decoded.
+- SE: fixed two-tone beeps, pitch-scaled. WAV content is not decoded, so no file is looked for.
 - Volume is accepted and ignored (`tone()` is fixed 50% duty, no amplitude
   control -- the same way SDL_mixer ignores pitch). Pan is ignored (mono).
 - ME interrupts the BGM one-shot and the BGM resumes where it left off;

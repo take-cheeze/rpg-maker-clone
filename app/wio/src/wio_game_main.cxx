@@ -28,11 +28,10 @@
 #include "wio_profile.h"
 #include "wio_qspi_xip.h"
 #include "wio_sbrk.h"
+#include "wio_scenario.h"
 #include "wio_sd.h"
 
 extern "C" unsigned rgss_wio_mrb_state_size(void);
-
-void apply_scenario(WioGameOptions& opt);
 
 namespace {
 
@@ -193,7 +192,7 @@ void setup(void) {
     stop_on_exc(step);
 
   if (from_sd)
-    apply_scenario(opt);
+    wio_scenario_load(opt);
   status(kGrey, "Loading the game");
   if (from_sd)
     status(kGrey, "(the first boot copies it to flash: a few minutes)");
@@ -203,106 +202,21 @@ void setup(void) {
   g_fps_start = millis();
 }
 
-// SCENARIO: /rpg2k/wio_scenario.txt, read off the card at boot, starts a map
-// or a battle without the title screen and stops after a frame count, so a
-// device run needs no button presses. Lines: "map ID X Y", "battle TROOP",
-// "frames N", "mute" (silence the buzzer). No file is the normal boot. A map or
-// battle line is the game's preview options (WioGameOptions), as a Renode run's
-// config gives them; the map starts at its centre, X Y aside.
-long g_scenario_frames = 0;
-
-// SCREENSHOT: the panel as it is when a "shot N" scenario line's frame ends,
-// saved as /rpg2k/shot_N.bmp (a 16-bit BMP, top row first).
-long g_shot_frame = 0;
-
-void put_le32(uint8_t* p, uint32_t v) {
-  for (int i = 0; i < 4; ++i)
-    p[i] = static_cast<uint8_t>(v >> (8 * i));
-}
-
-bool write_shot(long frame) {
-  char rel[40];
-  std::snprintf(rel, sizeof(rel), "shot_%ld.bmp", frame);
-  const int h = wio_sd_create(rel);
-  if (h < 0) {
-    wio_logf("[Wio] SCREENSHOT: cannot create %s (%d)\n", rel, h);
-    return false;
-  }
-  const uint32_t w = 320, ht = 240;
-  const uint32_t data = w * ht * 2;
-  uint8_t head[66] = {'B', 'M'};
-  put_le32(head + 2, 66 + data);
-  put_le32(head + 10, 66);
-  put_le32(head + 14, 40);
-  put_le32(head + 18, w);
-  put_le32(head + 22, static_cast<uint32_t>(-static_cast<int32_t>(ht)));
-  head[26] = 1;
-  head[28] = 16;
-  put_le32(head + 30, 3);  // BI_BITFIELDS
-  put_le32(head + 34, data);
-  put_le32(head + 54, 0xF800);
-  put_le32(head + 58, 0x07E0);
-  put_le32(head + 62, 0x001F);
-  bool ok = wio_sd_write(h, head, sizeof(head)) == sizeof(head);
-  // A single row fits on the reserved stack and uses no RAM between shots.
-  uint16_t row[w];
-  for (int32_t y = 0; ok && y < static_cast<int32_t>(ht); ++y) {
-    wio_lcd_read(0, y, w, 1, row);
-    ok = wio_sd_write(h, row, sizeof(row)) == static_cast<int>(sizeof(row));
-  }
-  wio_sd_close(h);
-  wio_logf("[Wio] SCREENSHOT %s %s\n", rel, ok ? "saved" : "FAILED");
-  return ok;
-}
-
-void apply_scenario(WioGameOptions& opt) {
-  const int h = wio_sd_open("wio_scenario.txt");
-  if (h < 0)
-    return;
-  static char text[512];
-  size_t len = 0;
-  for (;;) {
-    const int n = wio_sd_read(h, text + len, sizeof(text) - 1 - len);
-    if (n <= 0)
-      break;
-    len += static_cast<size_t>(n);
-    if (len >= sizeof(text) - 1)
-      break;
-  }
-  wio_sd_close(h);
-  text[len] = 0;
-  for (char* line = text; *line;) {
-    char* end = std::strchr(line, '\n');
-    if (end)
-      *end = 0;
-    long a = 0, b = 0, c = 0;
-    if (std::sscanf(line, "map %ld %ld %ld", &a, &b, &c) == 3) {
-      opt.preview_map = a;
-      opt.new_game = true;
-      wio_logf("[Wio] SCENARIO map %ld (its centre, not %ld,%ld)\n", a, b, c);
-    } else if (std::sscanf(line, "battle %ld", &a) == 1) {
-      opt.battle_troop = a;
-      opt.new_game = true;
-      wio_logf("[Wio] SCENARIO battle troop %ld\n", a);
-    } else if (std::sscanf(line, "shot %ld", &a) == 1) {
-      g_shot_frame = a;
-      wio_logf("[Wio] SCENARIO screenshot at frame %ld\n", a);
-    } else if (std::strcmp(line, "mute") == 0) {
-      wio_audio_mute(1);
-      wio_logf("[Wio] SCENARIO mute: the buzzer is silent\n");
-    } else if (std::sscanf(line, "frames %ld", &a) == 1) {
-      g_scenario_frames = a;
-      wio_logf("[Wio] SCENARIO run %ld frames\n", a);
-    } else if (*line) {
-      wio_logf("[Wio] SCENARIO: ignored line: %s\n", line);
-    }
-    if (!end)
-      break;
-    line = end + 1;
-  }
-}
+#ifdef WIO_FRAME_STATS
+extern "C" uint32_t wio_stat_panel_us, wio_stat_idle_us, wio_stat_pushes,
+    wio_stat_audio_us, wio_stat_sd_us, wio_stat_sd_opens, wio_stat_sd_miss;
+namespace {
+uint32_t g_win_start, g_win_max, g_win_max_frame, g_win_panel, g_win_idle,
+    g_win_push, g_win_audio, g_win_sd_us, g_win_sd_opens, g_win_sd_miss;
+}  // namespace
+#endif
 
 void loop(void) {
+#ifdef WIO_FRAME_STATS
+  const uint32_t frame_t0 = micros();
+  const uint32_t panel0 = wio_stat_panel_us, idle0 = wio_stat_idle_us,
+                 audio0 = wio_stat_audio_us, sd0 = wio_stat_sd_us;
+#endif
   if (!wio_game_frame(g_mrb)) {
     if (wio_game_exited(g_mrb)) {
       g_mrb->exc = nullptr;
@@ -314,12 +228,8 @@ void loop(void) {
   if (wio_game_scene(g_mrb, scene, sizeof(scene)))
     wio_msg_logf(kWioMsg030, g_frames, scene, heap_in_use());
   // FRAME_RATE: a line every 600 frames, ten seconds at full speed.
-  if (g_shot_frame && g_frames == g_shot_frame)
-    write_shot(g_frames);
-  if (g_scenario_frames && g_frames >= g_scenario_frames) {
-    wio_logf("[Wio] SCENARIO DONE after %ld frames\n", g_frames);
+  if (wio_scenario_frame(g_frames))
     stop("Scenario done", "the frame count in wio_scenario.txt was reached");
-  }
   if (++g_frames % 600 == 0) {
     const uint32_t now = millis();
     const uint32_t ms = now - g_fps_start;
@@ -329,4 +239,45 @@ void loop(void) {
                  static_cast<unsigned long>(6000000 / (ms ? ms : 1) % 10));
   }
   wio_profile_drain();
+#ifdef WIO_FRAME_STATS
+  const uint32_t us = micros() - frame_t0;
+  if (us > g_win_max) {
+    g_win_max = us;
+    g_win_max_frame = g_frames;
+  }
+  if (us > 100000)
+    wio_logf(
+        "[Wio] SLOW frame %ld: %lu ms (panel %lu, idle %lu, audio %lu, "
+        "sd %lu)\n",
+        g_frames, static_cast<unsigned long>(us / 1000),
+        static_cast<unsigned long>((wio_stat_panel_us - panel0) / 1000),
+        static_cast<unsigned long>((wio_stat_idle_us - idle0) / 1000),
+        static_cast<unsigned long>((wio_stat_audio_us - audio0) / 1000),
+        static_cast<unsigned long>((wio_stat_sd_us - sd0) / 1000));
+  if (g_frames % 60 == 0) {
+    const uint32_t now = millis();
+    wio_logf(
+        "[Wio] 60f %lu ms: panel %lu idle %lu audio %lu ms, %lu pushes, "
+        "sd %lu ms (%lu opens, %lu missed), slowest %lu ms (frame %lu)\n",
+        static_cast<unsigned long>(now - g_win_start),
+        static_cast<unsigned long>((wio_stat_panel_us - g_win_panel) / 1000),
+        static_cast<unsigned long>((wio_stat_idle_us - g_win_idle) / 1000),
+        static_cast<unsigned long>((wio_stat_audio_us - g_win_audio) / 1000),
+        static_cast<unsigned long>(wio_stat_pushes - g_win_push),
+        static_cast<unsigned long>((wio_stat_sd_us - g_win_sd_us) / 1000),
+        static_cast<unsigned long>(wio_stat_sd_opens - g_win_sd_opens),
+        static_cast<unsigned long>(wio_stat_sd_miss - g_win_sd_miss),
+        static_cast<unsigned long>(g_win_max / 1000),
+        static_cast<unsigned long>(g_win_max_frame));
+    g_win_start = now;
+    g_win_panel = wio_stat_panel_us;
+    g_win_idle = wio_stat_idle_us;
+    g_win_audio = wio_stat_audio_us;
+    g_win_push = wio_stat_pushes;
+    g_win_sd_us = wio_stat_sd_us;
+    g_win_sd_opens = wio_stat_sd_opens;
+    g_win_sd_miss = wio_stat_sd_miss;
+    g_win_max = 0;
+  }
+#endif
 }

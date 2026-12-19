@@ -7,7 +7,7 @@
 require 'optparse'
 require_relative 'wio_serial'
 
-port = '/dev/ttyACM0'
+port = WioSerial.port
 OptionParser.new do |o|
   o.banner = 'usage: sd_get.rb [--port PATH] REMOTE LOCAL'
   o.on('--port PATH') { |p| port = p }

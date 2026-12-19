@@ -82,47 +82,9 @@ probing, so the band count is not arbitrary.
 
 ## Status: SD-card game boot -- works
 
-`pio run -e maix_game_sd` is the same firmware as `maix_game`, but reads
-its data from the microSD card (`GAME_DIR=/sd/maixgame`, pushed with
-`scripts/maix/sd_upload.rb`) instead of the flash-embedded copy, over the
-SD layer described below. Confirmed on real hardware booting a real
-commercial RPG2k title (not just the tiny synthetic `data/maix-hello`)
-all the way to its title screen.
-
-This took a while to actually pin down: on real hardware it used to hang
-solid, silently, always at a specific point that depended on how much
-game data there was -- the tiny synthetic test game never triggered it
-at all, which is why this went unnoticed for a long time. The bug is in
-`framework-maixduino`'s `libraries/SD/src/File.cpp`:
-`File::read(void* buf, uint32_t nbyte)` loops `while (bytesToRead)`,
-calling the real (bounded, EOF-safe) `SdFile::read()` underneath and
-only breaking on that call's own `0xffff` error sentinel -- not on a
-legitimate `0`-byte return at genuine end of file, which isn't an error.
-`app/wio/src/maix_sd_syscalls.cxx`'s `_read()` used to call exactly this
-overload with the interpreter's own read length; a real game's fixed
-4096-byte read loop (the standard C "read until 0" idiom) reads cleanly
-right up to the file's last chunk and then spins forever re-requesting
-data the file can never again supply. `_read()` now calls
-`File::read(void*, uint16_t)` instead -- the sibling overload that talks
-to `SdFile::read()` directly, which does clamp to the file's own size and
-returns a true, POSIX-correct short count (down to 0) exactly once,
-letting the caller's loop terminate normally.
-
-Two hypotheses this investigation ruled out with real measurements
-before finding the actual bug, both worth remembering given how long a
-fixed-point silent hang can look like something else entirely:
-- **Not memory exhaustion.** Free heap does drop steadily while reading
-  a real game's larger database, and extending usable RAM by 2MB (see
-  `app/maix/patch_kendryte_ram_size.py`) was tried first -- it didn't
-  change where the hang happened at all.
-- **Not GC-collectible garbage, and not a raw SPI/SD driver hang either.**
-  Every wait loop in `Sd2Card.cpp`/`Maix_SPI.cpp` was instrumented
-  directly; none of them were ever actually spinning. The block reads
-  themselves were always completing instantly -- the loop calling them
-  was the thing that never stopped.
-
-Not a Renode target either way (no SD controller modeled), so CI only
-compile-proves it.
+`pio run -e maix_game_sd` is the same firmware as `maix_game`, but reads its data from the microSD card instead of the
+flash-embedded copy: `/sd/game` if it holds an `RPG_RT.ldb`, else `/sd/maixgame` (pushed with
+`scripts/maix/sd_upload.rb`). Renode models no SD controller, so CI only compile-proves it.
 
 ## Display HAL (PlatformIO side)
 
@@ -150,73 +112,45 @@ is confirmed against real hardware -- see the color-fix paragraph under
 
 ## Input (PlatformIO side)
 
-`app/wio/src/maix_input.cxx`: a minimal FT6X36 capacitive-touch reader
-(I2C1 via `Wire1`, five registers, no vendor library -- Maixduino ships
-none for this chip) scanned into a bitmask, plus `rgss_maix_poll`, which
-diffs it against the previous frame into `RGSS::Input.press`/`release`
-(the SDL bridge's shape). `lib.cxx` calls the poll from `input_poll` under
-`MAIX_BUILD`, so the real game loop drains it for free; firmwares without
-one call it directly. With no panel attached (Renode included) every read
-is zero -- exactly the idle state, never a hang (the I2C status/FIFO Tags
-in `boot.resc` are what guarantee that).
+`app/wio/src/maix_input.cxx` reads three sources into one bitmask and forwards changes to `RGSS::Input`:
 
-A raw touch has no direction on its own, so `app/wio/src/maix_gamepad.cxx`
-draws a virtual D-pad plus Confirm (C) and Cancel (B) buttons (grep finds
-no `Input::A` reference anywhere in mruby-rpg2k's scenes, so that is all
-the screen space is spent on) as outlines in the panel's margins, beside
-whatever the current RPG2k scene rendered, and `maix_input.cxx` hit-tests
-raw touch against the identical geometry
-(`app/wio/src/maix_gamepad_layout.h`) to pick a key. Outline-only, no
-fill, on purpose -- a translucent fill over the D-pad's own footprint was
-enough to drop `maix-smoke`'s title-screen color check below its own
-threshold, confirmed by actually measuring it under Renode. The raw
-touch -> screen-space transform is derived from the display's own MADCTL
-rotation bits, not independently confirmed against a real touch on real
-hardware (see that function's own comment); `rgss_maix_poll` prints
-`maix-gamepad: touch raw=(x,y) -> KEY` on every press specifically so that
-can be checked without a camera on the device.
+| Source | Game |
+|---|---|
+| The case's gamepad (I2C1, 0x4A): D-pad, A, B or X, Y | move, confirm, cancel, the A button |
+| The three keys on the top edge (IO23, IO16, IO20) | up, confirm, down |
+| The touch panel (FT6X36, 0x38): the pad `maix_gamepad.cxx` draws in the margins | move, confirm, cancel |
+
+Select and Start are unused. A device that does not answer is logged once and asked again every second.
+
+`maix_game_sd` also builds with `MAIX_LCD_PLAIN_565`, for a panel that shows wrong colours without it.
+
+`maix_game_sd` runs the K210 at 200 MHz: at the framework's 400 MHz the board stops at random.
 
 ## SD layer (opt-in)
 
-`app/wio/src/maix_sd_syscalls.cxx` routes newlib `_open`/`_read`/`_write`/
-`_lseek`/`_fstat`/`_unlink` (plus stdout/stderr to Serial) to Maixduino's
-SD library over SPI1's TF slot (SCK 11 / MISO 6 / MOSI 10, chip-select
-26), with the same `/sd/<game>` `GAME_DIR` convention Wio uses. SPI1, not
-SPI0, confirmed against the official schematic (every TF-slot net is
-literally named `SPI1_*` on the real PCB) -- an earlier revision used
-SPI0 with the right pins but the wrong peripheral, which meant fighting
-the LCD (also SPI0, see "Display HAL" above) over the one sysctl mux bit
-that picks whether SPI0's data lines answer to the SPI controller or the
-DVP camera interface. SPI1 has no such sharing, so the LCD and the SD
-card are now genuinely independent buses. Compiled only with
-`MAIX_WITH_SD` (CI builds it once that way as a compile proof, via
-`PLATFORMIO_BUILD_FLAGS`); call `maix_sd_init()` from `setup()` before
-opening anything. Runtime proof needs a physical card -- Renode models no SD controller;
-see "Status: SD-card game boot" above for how it fares on real hardware.
+`app/wio/src/maix_sd_syscalls.cxx` routes newlib `_open`/`_read`/`_write`/`_lseek`/`_fstat`/`_stat`/`_unlink` (plus
+stdout/stderr to Serial) to FatFs (`3rd/fatfs`, configured by `app/maix/fatfs/ffconf.h`) on the TF slot: SPI1,
+SCK 11 / MISO 6 / MOSI 10, chip-select 26, at 4 MHz. Paths are `/sd/<game>/...`. File names may be long and Japanese
+(UTF-8) and match ignoring case. The card must be FAT16 or FAT32 (no exFAT), written files carry a fixed date (the
+board has no clock), and at most 8 files are open at once. Compiled only with `MAIX_WITH_SD`; call `maix_sd_init()`
+from `setup()` before opening anything. `ruby scripts/maix/fatfs_check.rb` runs the layer on the host against a RAM
+disk.
 
 ## Pushing files without a card reader
 
-`pio run -e maix_sd_upload` builds a throwaway loader that writes files to
-the microSD card over the same USB serial used for flashing -- for a dev
-machine that cannot pull the card out and mount it directly. Same
-PING/PUT protocol as the Wio loader, driven by
-`scripts/maix/sd_upload.rb`:
+`pio run -e maix_sd_upload` builds a throwaway loader that writes files to the microSD card over the same USB serial
+used for flashing, driven by `scripts/maix/sd_upload.rb`. A directory is sent whole; each file is CRC-checked, and
+`--skip-existing` resumes a broken transfer (it compares sizes only):
 
 ```sh
 pio run -e maix_sd_upload -t upload --upload-port /dev/ttyUSB1
-scripts/maix/sd_upload.rb \
-  /tmp/maixhello/RPG_RT.ldb:/sd/maixgame/RPG_RT.ldb \
-  /tmp/maixhello/Title/maix.png:/sd/maixgame/Title/maix.png
-pio run -e maix_game -t upload --upload-port /dev/ttyUSB1  # reflash real fw
+scripts/maix/sd_upload.rb --exclude Music --exclude Sound --exclude '*.exe' --exclude '*.dll' \
+  path/to/game:/sd/game
+pio run -e maix_game_sd -t upload --upload-port /dev/ttyUSB1  # reflash real fw
 ```
 
-Remote paths must stay 8.3 -- the bundled sdfat has no long-filename
-support, so a remote like `/sd/maixhello/...` (9 chars) can never be
-created; that is why the example uses `/sd/maixgame/`.
-
-Port notes, confirmed against real hardware: the Amigo exposes two UARTs
-and only the second (`/dev/ttyUSB1` here) answers kflash; the console lives
-on that same port.
+Port notes, confirmed against real hardware: the Amigo exposes two UARTs and only the second (`/dev/ttyUSB1` here)
+answers kflash; the console lives on that same port.
 
 ## The mruby cross-build (PSP-style)
 
@@ -344,29 +278,7 @@ port lives here under `app/maix/`.
   driven on real hardware; whether the other 240 rows are addressable, and
   whether that is the whole physical panel or needs a rotation, is
   unresolved.
-- **Gamepad touch calibration**: the virtual D-pad/Confirm/Cancel overlay's
-  raw-touch-to-screen-space transform (see "Input" above) is derived from
-  the display's rotation bits, not confirmed against a real finger on
-  real hardware -- unlike the display's own direction/color fixes, this
-  one still needs that pass before it can be trusted.
 - **LCD controller check**: Amigo shipped as TFT and IPS panel revisions
   (two different schematics, `Maix_Amigo_2960`/`Maix_Amigo_2970`); the
   color/orientation fixes above were verified against one physical unit,
   not both revisions.
-- **Physical Gamepad module (case D-pad/A/B/X/Y/Select/Start)**: this is
-  Sipeed's separate I2C Gamepad module (GD32F150G, address `0x4A` on the
-  same I2C1 bus as touch --
-  en.wiki.sipeed.com/hardware/en/modules/Gamepad.html has the protocol),
-  confirmed physically attached to at least one test unit, and
-  `maix_input.cxx`'s `gamepad_scan` implements it -- but it is not wired
-  into `maix_input_scan`. On real hardware the module never once acked a
-  read, and polling it (at any rate tried, even a single one-off read)
-  dragged touch's own I2C1 transactions into the same multi-hundred-ms
-  slowdown, with no working button to show for it.
-  `app/maix/patch_wire_i2c_timeout.py` patches `framework-maixduino`'s
-  `Wire.cpp` (its I2C wait loops had no timeout at all -- an address that
-  can't cleanly NACK spun forever, confirmed to wedge the board solid,
-  sometimes badly enough that even a full CPU reset couldn't clear it,
-  only cutting power to the board could) so this can no longer hang, but
-  that alone didn't make the module usable. See `maix_input.cxx`'s own
-  comment for the full trail before touching this again.

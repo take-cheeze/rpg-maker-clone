@@ -842,6 +842,13 @@ if(NOT EMSCRIPTEN AND NOT ANDROID)
                                  ${CMAKE_CURRENT_SOURCE_DIR}/include)
   add_test(NAME wio_image_cache COMMAND wio_image_cache_test)
 
+  # The Wio Terminal's button latch (include/wio_input_latch.hxx).
+  add_executable(wio_input_latch_test
+                 ${CMAKE_CURRENT_SOURCE_DIR}/app/wio/test/input_latch_test.cxx)
+  target_include_directories(wio_input_latch_test
+                             PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  add_test(NAME wio_input_latch COMMAND wio_input_latch_test)
+
   # The palette-image decoders (include/rgss_indexed_decode.hxx) that both the
   # runtime and the ROM bitmap packer run: exact indices, one large block.
   add_executable(
@@ -851,6 +858,15 @@ if(NOT EMSCRIPTEN AND NOT ANDROID)
     indexed_decode_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include
                                 ${CMAKE_CURRENT_SOURCE_DIR}/3rd/stb)
   add_test(NAME indexed_decode COMMAND indexed_decode_test)
+
+  # STRETCH_FAST (mruby-rgss/src/stretch_blt.hxx): Bitmap#stretch_blt's pixel
+  # loop against the plain per-pixel one, over random inputs.
+  add_executable(
+    stretch_blt_test
+    ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rgss/host_test/stretch_blt_test.cxx)
+  target_include_directories(stretch_blt_test
+                             PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rgss/src)
+  add_test(NAME stretch_blt COMMAND stretch_blt_test)
 
   # GFX_DIFF (mruby-rgss/gfx_diff/gfx_diff.cxx): the own compositor
   # (mruby-rgss/src/gfx_own.cxx) plays seeded edit scripts against the gfx seam,

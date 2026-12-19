@@ -462,7 +462,7 @@ class RPG2k
       # to be one flat-white `draw_text` run left-aligned at x 0.
       def draw_gold_window
         inner_w = GOLD_WINDOW_W - Window::BORDER * 2
-        c = contents_bitmap(inner_w, LINE_H)
+        c = @gold.redraw_contents(inner_w, LINE_H)
         unit = term(:gold)
         unit_w = c.text_size(unit).width
         draw_system_text c, 0, 0, inner_w - unit_w, LINE_H,
@@ -970,7 +970,7 @@ class RPG2k
 
       def close_message
         return unless @popup
-        @popup[:window].dispose
+        @popup[:window].dispose if @popup[:window]
         @popup = nil
       end
     end

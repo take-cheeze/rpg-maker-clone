@@ -1308,7 +1308,7 @@ module Game
       saved_events = map_events && map_events[:events]
       if saved_events
         positions = EventPositions.new(saved_events.id_limit)
-        route_index = {}
+        route_index = EventPositions.new
         exec_snapshots = {}
         saved_events.each do |id, mv|
           if mv[:x] && mv[:y]

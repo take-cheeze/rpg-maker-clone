@@ -163,6 +163,16 @@ class RPG2k
         bmp
       end
 
+      # `win` while it has this rect, else a new window in its place.
+      def window_at(win, x, y, w, h, z, skin)
+        return win if win && win.x == x && win.y == y && win.width == w && win.height == h
+        win.dispose if win
+        win = Window.new(x, y, w, h)
+        win.z = z
+        win.windowskin = skin
+        win
+      end
+
       # Draw `text` the way RPG_RT draws every piece of window text: a shadow
       # glyph one pixel down and right filled from the System image's shadow
       # block, then the glyph itself filled from colour `idx`'s 16x16 swatch, so

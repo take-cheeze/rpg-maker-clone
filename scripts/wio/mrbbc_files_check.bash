@@ -37,7 +37,7 @@ rescue Errno::ENOENT
 end
 RUBY
 "$nfcxx/bc2cpp/tools/mrbc_rb/bin/mrbc_rb" -o files.mrb files.rb
-"${BC2CPP_MRBBC_LOWER:-$nfcxx/build/mrbbc/mrbbc_lower}" --value=8 --no-ic files.mrb > files.ir
+"${BC2CPP_MRBBC_LOWER:-$nfcxx/build/mrbbc/mrbbc_lower}" --value=8 --no-ic --sym-names files.mrb > files.ir
 ruby "$nfcxx/scripts/pathb-c-emit.rb" files.ir > world.c
 "${CC:-cc}" -std=gnu99 -Os -I"$rt" -DMRBBC_VALUE=8 -DMRBBC_HOST_IO=1 -DMRBBC_NO_REGEXP=1 -DMRBBC_CRMATH=0 \
   world.c "$rt/driver.c" "$rt/mrbrt.c" "$root/app/wio/mrbbc/files.c" "$rt/mrbrt_host_default.c" -lm -o files

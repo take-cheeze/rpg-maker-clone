@@ -13,7 +13,7 @@ Every engine runs on nfcxx's `mrbbc` runtime ([mrbbc.md](mrbbc.md)); no job buil
 | `mruby-test` | every gem's unit tests (`mruby-*/test`) compiled by mrbbc with its engine's world (`scripts/mrbbc/gem_test.rb`, CTest's `mruby_test`) |
 | `ruby-checks` | the CRuby-hosted checks over `mruby-*/mrblib` and the repository's scripts, and the Ruby coverage report |
 | `wasm` | the browser page: the JSPI build, the Asyncify fallback (`asyncify/`) and the XP / VX script compiler (`xp-tools.*`), the 25 MiB per-file check, and each engine's game in headless Chrome. Its artifact is what `deploy-pages` and `preview-cloudflare` publish |
-| `wio`, `sl6806`, `maix`, `psp`, `android` | the device builds (below), with `maix-smoke`, `psp-smoke`, `psp-smoke-game`, `android-smoke`, `nano7-qemu` and `m5stack*` running them in emulators |
+| `wio`, `sl6806`, `cardputer`, `maix`, `psp`, `android` | the device builds (below), with `maix-smoke`, `psp-smoke`, `psp-smoke-game`, `android-smoke`, `nano7-qemu` and `m5stack*` running them in emulators |
 | `flake` | `nix build '.?submodules=1#build'` |
 
 ## Native cache restore scheduling
@@ -70,6 +70,9 @@ runs of the game under Renode are `continue-on-error` until they have run green 
 `sl6806` runs on the same triggers as `wio`, on a pull request that touches `app/sl6806/`, its scripts, `3rd/sl6806`
 or the engine. It builds the wio libmruby with the SL6806's HAL (`scripts/sl6806/build.bash`), links the firmware and
 packs `scripts/gen/walk-game.rb`'s game, and uploads `payload.bin`, `xip.bin` and `game.bin` (`app/sl6806/README.md`).
+
+`cardputer` builds the wio libmruby for Xtensa and links the Cardputer ADV firmware with ESP-IDF
+(`scripts/cardputer/build.bash`, `app/cardputer/README.md`); it only builds, nothing runs the firmware.
 
 `nano7-qemu` keeps its filter: on a pull request it runs only when its own files changed.
 

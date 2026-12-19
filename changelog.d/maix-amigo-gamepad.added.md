@@ -1,0 +1,1 @@
+- **Maix Amigo**: the case's gamepad and the touch pad work.

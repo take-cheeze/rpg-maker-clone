@@ -1,0 +1,1 @@
+- Cardputer ADV in a TERM512 case: the external screen shows the right way up, and the status lines are readable instead of boxes.
