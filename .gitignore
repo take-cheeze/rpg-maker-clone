@@ -5,6 +5,7 @@
 /build-psp-docker
 /build-maix-mruby
 /build-maix-unialgo
+/build-maix-sound
 /wasm-build
 /wasm-build-asyncify
 /emsdk
@@ -115,3 +116,4 @@
 /build-sl6806
 /build-maix-mruby
 /build-maix-unialgo
+/build-maix-sound

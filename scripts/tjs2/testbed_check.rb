@@ -407,19 +407,16 @@ check.call('statement after krkr block parsed',
            after2_var[1][0][1][1], 42)
 
 # --- residual: new/classes stay a structured InterpreterError ----------------
-# `new`/classes/prototypes/property accessor definitions, for-in/of and krkr
+# `new`/classes are now implemented (see below); `new` on an unknown class
+# returns nil without raising. Classes/prototypes/property accessors, krkr
 # builtins are parsed but not executed: evaluation must raise the narrow
 # InterpreterError, not crash with an unrelated exception. Dictionary %[] and
 # the common expression operators are now implemented (see fixtures/expr.tjs).
 begin
-  TjsInterpreter.run(TjsParser.parse('var o = new Foo(1);'))
-  check.call('new expression raises InterpreterError', :no_raise, :raised)
-rescue TjsInterpreter::InterpreterError => e
-  check.call('new expression raises InterpreterError',
-             e.message.include?('new'), true)
+  unknown_new_interp = TjsInterpreter.run(TjsParser.parse('var o = new UnknownCls(1);'))
+  check.call('new on unknown class returns nil', unknown_new_interp.lookup('o'), nil)
 rescue StandardError => e
-  check.call("new expression raised #{e.class} (want InterpreterError)",
-             e.class, TjsInterpreter::InterpreterError)
+  check.call("new on unknown class raised #{e.class}", false, true)
 end
 
 # Dictionary %[] is implemented: a small inline construction + read/write
@@ -533,10 +530,9 @@ check.call('void standalone evaluates to nil', vv_interp.lookup('vv'), nil)
 
 prop_src = 'property foo { getter { return 1; } }'
 prop_ast, prop_diags = TjsParser.parse_with_diagnostics(prop_src)
-check.call('property records a residual diagnostic',
-           prop_diags.any? { |lvl, _, _| lvl == :residual }, true)
-check.call('property parses to a skip_stmt node',
-           prop_ast[1].any? { |n| n[0] == :skip_stmt }, true)
+check.call('property parses with no diagnostics', prop_diags, [])
+check.call('property parses to a property node',
+           prop_ast[1].any? { |n| n[0] == :property }, true)
 
 # & and * parse as unary nodes but raise a structured InterpreterError at eval.
 amp_src = 'var __r = &x;'

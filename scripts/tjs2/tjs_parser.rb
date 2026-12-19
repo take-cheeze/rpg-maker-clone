@@ -20,8 +20,11 @@
 #   [:while, cond, body, line]
 #   [:do_while, body, cond, line]
 #   [:switch, expr, cases, line]   # cases: [:case, value, stmts, line] / [:default, stmts, line]
+#   [:class, name, base_or_nil, body, line]
+#   [:property, name, getter, setter, line]
 #   [:try, try_body, catch_param, catch_body, finally_body, line]
 #   [:throw, expr_or_nil, line]
+#   [:invalidate, expr, line]
 #   [:for, init, cond, update, body, line]   # init is a :var node or expr/nil
 #   [:for_in, var_name, has_var, iterable, body, line]
 #   [:for_of, var_name, has_var, iterable, body, line]
@@ -112,8 +115,8 @@ module TjsParser
     # common core. They are skipped generically (balanced block / to the next
     # statement boundary) and recorded as residual rather than mis-parsed.
     UNSUPPORTED_STMT = %w[
-      class const let with debugger
-      enum export import extends property
+      const let with debugger
+      enum export import extends
     ].freeze
 
     def initialize(tokens)
@@ -157,6 +160,8 @@ module TjsParser
       when 'if' then parse_if
       when 'while' then parse_while
       when 'do' then parse_do
+      when 'class' then parse_class
+      when 'property' then parse_property
       when 'for' then parse_for
       when 'switch' then parse_switch
       when 'try' then parse_try
@@ -164,6 +169,7 @@ module TjsParser
       when 'return' then parse_return
       when 'function' then parse_function
       when 'break' then advance; [:break, line]
+      when 'invalidate' then parse_invalidate
       when 'continue' then advance; [:continue, line]
       when *UNSUPPORTED_STMT
         skip_unsupported_statement(t[1])
@@ -314,6 +320,81 @@ module TjsParser
       [:switch, expr, cases, line]
     end
 
+    def parse_class
+      line = peek[2]
+      advance # consume class
+      name = nil
+      nt = peek
+      if nt[0] == :ident || nt[0] == :keyword
+        name = nt[1]
+        advance
+      end
+      base = nil
+      if at_kw?('extends')
+        advance
+        bt = peek
+        if bt[0] == :ident || bt[0] == :keyword
+          base = bt[1]
+          advance
+        end
+      end
+      body = nil
+      if at_op?('{')
+        body = parse_block
+      else
+        @diagnostics << [:error, "expected '{' after class name", line]
+      end
+      [:class, name, base, body, line]
+    end
+
+    def parse_property
+      line = peek[2]
+      advance # consume property
+      name = nil
+      nt = peek
+      if nt[0] == :ident || nt[0] == :keyword
+        name = nt[1]
+        advance
+      end
+      getter_node = nil
+      setter_node = nil
+      if at_op?('{')
+        advance # consume {
+        until eof? || at_op?('}')
+          t = peek
+          if (t[0] == :ident || t[0] == :keyword) && t[1] == 'getter'
+            advance # consume getter
+            if at_op?('(')
+              advance
+              advance if at_op?(')')
+            end
+            getter_node = parse_block
+          elsif (t[0] == :ident || t[0] == :keyword) && t[1] == 'setter'
+            advance # consume setter
+            params = []
+            if at_op?('(')
+              advance
+              pt = peek
+              if pt[0] == :ident || pt[0] == :keyword
+                params << pt[1]
+                advance
+              end
+              advance if at_op?(')')
+            end
+            body = parse_block
+            setter_node = [:function, nil, params, body, t[2]]
+          else
+            @diagnostics << [:error, "expected getter or setter in property", (t[2] rescue line)]
+            advance
+          end
+        end
+        advance if at_op?('}')
+      else
+        @diagnostics << [:error, "expected '{' after property name", line]
+      end
+      [:property, name, getter_node, setter_node, line]
+    end
+
     def parse_try
       line = peek[2]
       advance # consume try
@@ -443,6 +524,14 @@ module TjsParser
 
     # Function declaration (statement) or expression. The `function` keyword is
     # the current token in both cases; name may be nil for anonymous exprs.
+    def parse_invalidate
+      line = peek[2]
+      advance # consume invalidate
+      expr = parse_expression
+      advance if at_op?(';')
+      [:invalidate, expr, line]
+    end
+
     def parse_function
       line = peek[2]
       advance # consume function
@@ -749,6 +838,7 @@ module TjsParser
       when 'false' then advance; [:literal, false, line]
       when 'null', 'undefined', 'void' then advance; [:literal, nil, line]
       when 'this' then advance; [:this_expr, line]
+      when 'super' then advance; [:super_expr, line]
       when 'function' then parse_function
       when 'new' then parse_new
       else

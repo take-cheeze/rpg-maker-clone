@@ -1,0 +1,1 @@
+- TyranoScript: the adapter now finds the JavaScript engine (`MV::JS`), so `Tyrano.js_available?` is true when it is built in.

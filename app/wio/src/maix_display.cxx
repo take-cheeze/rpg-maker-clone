@@ -155,10 +155,16 @@ static uint16_t s_frame[320 * 240];
 int32_t g_area[4];
 volatile bool g_pending = false;
 
+// maix_audio.cxx's, in the firmwares that link it.
+extern "C" __attribute__((weak)) void maix_audio_core1_poll(void);
+
 int push_core1(void*) {
   for (;;) {
-    while (!g_pending)
+    while (!g_pending) {
+      if (maix_audio_core1_poll)
+        maix_audio_core1_poll();
       usleep(200);
+    }
     __sync_synchronize();
     push(g_area[0], g_area[1], g_area[2], g_area[3], s_frame);
     __sync_synchronize();
