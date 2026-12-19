@@ -29,7 +29,10 @@ text rpg_maker_init_*
 text unlikely.*
 
 # The tables a map or battle frame reads most (Renode data-read traces): the LCF schema walks and the cp932 row index.
-data lcf_rom_pairs
+data lcf_rom_keys
+data lcf_rom_values
+data lcf_rom_shape_first
+data lcf_rom_node_shape
 data lcf_rom_node_first
 data cp932_rows
 

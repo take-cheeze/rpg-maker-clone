@@ -22,6 +22,16 @@ module MrbbcNames
     s.gsub(/\\(\d{3}|.)/) { |m| m[1..].match?(/\A\d{3}\z/) ? m[1..].to_i(8).chr : m[1..] }
   end
 
+  # The names of a symbol table that is a blob and an offset per index (nfcxx's mrb_lower.cpp pack_names).
+  def blob_names(data, split, high)
+    blob = data.fetch('mrbbc_symblob')
+    # (the data item's own trailing NUL follows the last offset)
+    data.fetch('mrbbc_symoffs').byteslice(0...-1).unpack('v*').each_with_index.map do |off, k|
+      off += 0x10000 if k >= split && off < high
+      blob.byteslice(off, blob.index("\0", off) - off)
+    end
+  end
+
   # { 'mrb_m12' => 'Foo#bar', 'mrb_b3' => 'Foo#bar/b0', ... } for the IR's lines
   def names(lines)
     data = {}
@@ -34,7 +44,9 @@ module MrbbcNames
         m = l.match(/\A\(data "(\w+)" .*?\(string "((?:[^"\\]|\\.)*)"\)\)/)
         data[m[1]] = unescape(m[2]).b if m
       elsif l.start_with?('(global "mrbbc_symtab"')
-        symtab = l.scan(/@"(\w+)"/).flatten
+        symtab = l.scan(/@"(\w+)"/).flatten.map { |key| data[key]&.delete("\0") }
+      elsif (m = l.match(/&"mrbbc_symtab_init_blob" .*\(const long \d+\) \(const long (\d+)\) \(const long (\d+)\)\)/))
+        symtab = blob_names(data, m[1].to_i, m[2].to_i)
       elsif (m = l.match(/\A\(global "(mrbbc_drom\d+)".*?@"mrbbc_defi" (\d+)\)/))
         drom[m[1]] = m[2].to_i / ROW # DEF_ROM node: the row its run of the def table starts at
       elsif (m = l.match(/\A\(function "(\w+)"/))
@@ -72,10 +84,10 @@ module MrbbcNames
           (start...start + m[4].to_i).each do |i|
             # a row: the method number, the parameter info, the name's index in the symbol table
             w, _, sym = data.fetch('mrbbc_defi').byteslice(ROW * i, ROW)&.unpack('v3')
-            out["mrb_m#{w & 0x3fff}"] ||= "#{me}#{sep}#{str.call(symtab.fetch(sym))}" if w
+            out["mrb_m#{w & 0x3fff}"] ||= "#{me}#{sep}#{symtab.fetch(sym)}" if w
           end
         elsif (m = l.match(/&"mrbbc_def_in_mode_i" %\d+ \(const int (\d+)\) \(const int (\d+)\)/))
-          out["mrb_m#{m[2]}"] ||= "#{me}##{str.call(symtab[m[1].to_i])}"
+          out["mrb_m#{m[2]}"] ||= "#{me}##{symtab[m[1].to_i]}"
         elsif (m = l.match(/&"mrbbc_def_in_mode" %\d+ @"(\w+)" \(const int (\d+)\)/))
           out["mrb_m#{m[2]}"] ||= "#{me}##{str.call(m[1])}"
         elsif (m = l.match(/&"mrbbc_def_singleton(?:_mode)?" %\d+ @"(\w+)" \(const int (\d+)\)/))
