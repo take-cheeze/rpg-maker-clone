@@ -52,7 +52,7 @@ constexpr int kVoices = 4;
 constexpr size_t kMaxSong = 256 * 1024;
 constexpr uint32_t kMaxSound = 1024 * 1024;
 // Where scripts/maix/sound_bank.bash puts the bank, and the flash's size.
-constexpr uint32_t kBankAt = 0xA00000;
+constexpr uint32_t kBankAt = 0x600000;
 constexpr uint32_t kFlashSize = 0x1000000;
 constexpr int32_t kToneLevel = 6000;
 constexpr uint32_t kToneHz = 1000;

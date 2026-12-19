@@ -87,7 +87,12 @@ bool apply(const Op& op) {
   uint8_t value = 0;
   if (op.keep && !maix_i2c_read_reg(kAddr, op.reg, &value))
     return false;
-  return maix_i2c_write_reg(kAddr, op.reg, (value & op.keep) | op.set);
+  for (int tries = 0; tries < 3; ++tries) {
+    if (maix_i2c_write_reg(kAddr, op.reg, (value & op.keep) | op.set))
+      return true;
+    delay(2);
+  }
+  return false;
 }
 
 template <size_t N>
