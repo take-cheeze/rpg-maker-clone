@@ -14,7 +14,7 @@ module MrbbcNames
   OUTLINED = /\A(?:OUTLINED_FUNCTION_|outlined_ir_func_)\d+\z/
   # The generated functions routed to QSPI by app/wio/qspi_xip_placement.txt.
   QSPI_FUNCTION = /\Amrb_(?:m|b|k|irep_)/
-  ROW = 6 # bytes of a row of mrbbc_defi
+  ROW = 3 # bytes of a row of mrbbc_defi: the name's symbol index and a flags/arity index
 
   module_function
 
@@ -30,6 +30,12 @@ module MrbbcNames
       off += 0x10000 if k >= split && off < high
       blob.byteslice(off, blob.index("\0", off) - off)
     end
+  end
+
+  # The method number of row i of mrbbc_defi, from mrbbc_defs: (first row, its number) of each run of consecutive numbers.
+  def row_method(data, i)
+    first, id = data.fetch('mrbbc_defs').byteslice(0...-1).unpack('v*').each_slice(2).take_while { |row, _| row <= i }.last
+    id + i - first
   end
 
   # { 'mrb_m12' => 'Foo#bar', 'mrb_b3' => 'Foo#bar/b0', ... } for the IR's lines
@@ -82,9 +88,8 @@ module MrbbcNames
           sep = %w[1 4].include?(m[2]) ? '.' : '#'
           start = drom.fetch(m[1]) + m[3].to_i
           (start...start + m[4].to_i).each do |i|
-            # a row: the method number, the parameter info, the name's index in the symbol table
-            w, _, sym = data.fetch('mrbbc_defi').byteslice(ROW * i, ROW)&.unpack('v3')
-            out["mrb_m#{w & 0x3fff}"] ||= "#{me}#{sep}#{symtab.fetch(sym)}" if w
+            sym, = data.fetch('mrbbc_defi').byteslice(ROW * i, ROW)&.unpack('v')
+            out["mrb_m#{row_method(data, i)}"] ||= "#{me}#{sep}#{symtab.fetch(sym)}" if sym
           end
         elsif (m = l.match(/&"mrbbc_def_in_mode_i" %\d+ \(const int (\d+)\) \(const int (\d+)\)/))
           out["mrb_m#{m[2]}"] ||= "#{me}##{symtab[m[1].to_i]}"

@@ -24,7 +24,8 @@ IR = <<~'IR'
   (data "mrbbc_sym5" (const (array 2 (const char))) (string "c\000"))
   (data "mrbbc_sym6" (const (array 2 (const char))) (string "d\000"))
   (data "mrbbc_sym7" (const (array 2 (const char))) (string "e\000"))
-  (data "mrbbc_defi" (const (array 18 (const char))) (string "\007\000\000\000\000\000\011\200\001\001\001\000\010\000\000\000\000\000"))
+  (data "mrbbc_defi" (const (array 9 (const char))) (string "\000\000\000\001\000\001\000\000\000"))
+  (data "mrbbc_defs" (const (array 13 (const char))) (string "\000\000\007\000\001\000\011\000\002\000\010\000\000"))
   (global "mrbbc_symtab" (const (array 3 (ptr char))) 12 4 (static) (init (addr 0 (ptr char) @"mrbbc_sym3" 0) (addr 4 (ptr char) @"mrbbc_sym4" 0) (addr 8 (ptr char) @"mrbbc_sym5" 0)))
   (global "mrbbc_drom0" (const (array 32 char)) 32 8 (static) (init (scalar 0 int (const int 20)) (addr 16 (ptr char) @"mrbbc_defi" 0)))
   (function "mrb_irep_0" (ret void) (params))
@@ -64,7 +65,7 @@ sliced = IR.sub('(const int 0) (const long 0) (const long 2)', '(const int 4) (c
 slice_names = MrbbcNames.names(sliced.lines)
 check('only the selected row is a singleton method', slice_names == want.reject { |k, _| k == 'mrb_m7' }.merge('mrb_m9' => 'Outer::Inner.b'))
 
-# A node's run starts at byte 6 * first row of mrbbc_defi; a site's rows follow its offset.
+# A node's run starts at byte 3 * first row of mrbbc_defi; a site's rows follow its offset.
 # module Outer; class Inner < Base; def f; def g; end; end (Inner made by class_in, whose last argument is its full name)
 ROM = <<~'IR'
   (data "mrbbc_sym1" (const (array 6 (const char))) (string "Outer\000"))
@@ -73,9 +74,10 @@ ROM = <<~'IR'
   (data "mrbbc_sym4" (const (array 2 (const char))) (string "x\000"))
   (data "mrbbc_sym5" (const (array 2 (const char))) (string "f\000"))
   (data "mrbbc_sym6" (const (array 2 (const char))) (string "g\000"))
-  (data "mrbbc_defi" (const (array 18 (const char))) (string "\007\200\000\000\000\000\010\200\000\000\001\000\011\200\000\000\002\000"))
+  (data "mrbbc_defi" (const (array 9 (const char))) (string "\000\000\000\001\000\000\002\000\000"))
+  (data "mrbbc_defs" (const (array 5 (const char))) (string "\000\000\007\000\000"))
   (global "mrbbc_symtab" (const (array 3 (ptr char))) 12 4 (static) (init (addr 0 (ptr char) @"mrbbc_sym4" 0) (addr 4 (ptr char) @"mrbbc_sym5" 0) (addr 8 (ptr char) @"mrbbc_sym6" 0)))
-  (global "mrbbc_drom0" (const (array 32 char)) 32 8 (static) (init (scalar 0 int (const int 20)) (addr 16 (ptr char) @"mrbbc_defi" 6)))
+  (global "mrbbc_drom0" (const (array 32 char)) 32 8 (static) (init (scalar 0 int (const int 20)) (addr 16 (ptr char) @"mrbbc_defi" 3)))
   (function "mrb_irep_0" (ret void) (params))
     (eval (call void &"mrbbc_module" %7 %7 @"mrbbc_sym1" %7))
     (eval (call void &"mrb_k0" %7 %8 %9))
