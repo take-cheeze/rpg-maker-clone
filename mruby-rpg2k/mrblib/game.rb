@@ -6422,7 +6422,7 @@ module Game
     # command that follows a diagonal move inside a jump block; #turn_right/
     # #turn_left/#turn_around look one up too, for the identical
     # non-jump case, rotating #last_move_direction rather than the always-
-    # cardinal @direction (see #last_move_direction's own citation for why
+    # cardinal direction (see #last_move_direction's own citation for why
     # the two can diverge).
     TURN_RIGHT = { 8 => 6, 6 => 2, 2 => 4, 4 => 8,
                    [6, 8].freeze => [6, 2].freeze, [6, 2].freeze => [4, 2].freeze,
@@ -6436,8 +6436,6 @@ module Game
     # The four cardinal directions, indexable for random selection.
     CARDINALS = [2, 4, 6, 8].freeze
 
-    attr_accessor :direction
-
     # The flags and small numbers share @bits: every character pays for each ivar slot, and a map has one per event.
     F_THROUGH = 1
     F_FACING_LOCKED = 2
@@ -6449,6 +6447,8 @@ module Game
     MOVE_SPEED_SHIFT = 9 # 5 bits
     MOVE_FREQUENCY_SHIFT = 14 # 5 bits
     LAYER_SHIFT = 19 # 4 bits
+    DIRECTION_SHIFT = 23 # 4 bits
+    GRAPHIC_SHIFT = 27 # 3 bits: a CharSet's eight characters
 
     def through; @bits & F_THROUGH != 0; end
     def facing_locked; @bits & F_FACING_LOCKED != 0; end
@@ -6459,6 +6459,8 @@ module Game
     def move_speed; (@bits >> MOVE_SPEED_SHIFT) & 31; end
     def move_frequency; (@bits >> MOVE_FREQUENCY_SHIFT) & 31; end
     def layer; (@bits >> LAYER_SHIFT) & 15; end
+    def direction; (@bits >> DIRECTION_SHIFT) & 15; end
+    def graphic_index; (@bits >> GRAPHIC_SHIFT) & 7; end
 
     def through=(v); flag(F_THROUGH, v); end
     def facing_locked=(v); flag(F_FACING_LOCKED, v); end
@@ -6469,6 +6471,7 @@ module Game
     def move_speed=(v); field(MOVE_SPEED_SHIFT, 31, v); end
     def move_frequency=(v); field(MOVE_FREQUENCY_SHIFT, 31, v); end
     def layer=(v); field(LAYER_SHIFT, 15, v); end
+    def direction=(v); field(DIRECTION_SHIFT, 15, v); end
     # The map event id this character mirrors (Scene::Map#build_event), or
     # Scene::Map::MOVE_TARGET_PLAYER (10001) for the party's own forced
     # Set Move Route mirror (Scene::Map#start_player_route) -- an id-based
@@ -6489,7 +6492,7 @@ module Game
     # under wine: an Animation Type lock cannot be turned off by a
     # Direction Fix OFF sub-command, and unlike #facing_locked it is never
     # itself toggled by a move-route command.
-    attr_reader :graphic_name, :graphic_index, :x, :y
+    attr_reader :graphic_name, :x, :y
 
     # What a following move-route "Move Forward" sub-command walks in --
     # NOT simply "the direction actually walked/jumped by the last
@@ -6527,18 +6530,17 @@ module Game
     def initialize(x = 0, y = 0, direction = 2)
       @x = x
       @y = y
-      @direction = direction
       @last_move_direction = direction
       # speed 3, frequency 3, layer 1 (priority type: same as normal characters); no flag set, opaque
       @bits = (3 << MOVE_SPEED_SHIFT) | (3 << MOVE_FREQUENCY_SHIFT) | (1 << LAYER_SHIFT)
+      self.direction = direction
       @graphic_name = nil
-      @graphic_index = 0
       @event_id = nil            # set by Scene::Map once it knows what this mirrors
     end
 
     def set_graphic(name, index)
       @graphic_name = name
-      @graphic_index = index
+      field(GRAPHIC_SHIFT, 7, index)
     end
 
     # Tile [x, y] one step from (px, py) in numpad direction `dir`.
@@ -6554,13 +6556,13 @@ module Game
     # a fixed-direction Animation Type in the same route (yado.tk); see
     # #face!.
     def face(dir)
-      @direction = dir unless @bits & (F_FACING_LOCKED | F_FIXED_FACING) != 0 || dir.nil?
+      self.direction = dir unless @bits & (F_FACING_LOCKED | F_FIXED_FACING) != 0 || dir.nil?
     end
 
     # Turn to face `dir`, ignoring both the Direction Fix lock and a
     # fixed-direction Animation Type. The move-route "Face Up/Right/Down/
     # Left/Random/Hero/Away from Hero" sub-commands use this (Turn Right/
-    # Left/180/Random already bypassed both locks by writing @direction
+    # Left/180/Random already bypassed both locks by writing direction
     # directly) -- neither lock suppresses anything but the facing change
     # that would otherwise happen from an ordinary move; an explicit facing
     # command issued later in the same route always wins, and (per a
@@ -6571,7 +6573,7 @@ module Game
     # an explicit Face command even though it never turns while it walks.
     def face!(dir)
       return if dir.nil?
-      @direction = dir
+      self.direction = dir
       @last_move_direction = dir
     end
 
@@ -6643,7 +6645,7 @@ module Game
     # whole mechanism is NOT independently confirmed against genuine RPG_RT
     # under wine.
     def diagonal_facing(horizontal, vertical)
-      [8, 2].include?(@direction) ? vertical : horizontal
+      [8, 2].include?(direction) ? vertical : horizontal
     end
 
     # Move one tile diagonally, combining a horizontal and a vertical direction.
@@ -6676,7 +6678,7 @@ module Game
     # the identical bug. `#last_move_direction` is what a following Move
     # Forward reads (see its own citation above) and can hold a diagonal
     # `[horizontal, vertical]` pair after #move_diagonal, but these three
-    # methods used to just copy the newly-turned *cardinal* `@direction`
+    # methods used to just copy the newly-turned *cardinal* `direction`
     # into it -- discarding any diagonal pair outright, rather than rotating
     # it, whenever a Turn Right/Left/180 (or Turn Random, which calls
     # #turn_right/#turn_left directly) followed a diagonal move-route
@@ -6684,22 +6686,22 @@ module Game
     # diagonal-pair keys `#jump_face_direction` needed for the identical
     # rotation inside a jump block, so the fix is the same one-line idiom:
     # look `@last_move_direction` itself up in the table (a plain cardinal
-    # or a diagonal pair alike) instead of re-deriving it from `@direction`.
-    # `@direction` (the visible, always-cardinal facing -- see
+    # or a diagonal pair alike) instead of re-deriving it from `direction`.
+    # `direction` (the visible, always-cardinal facing -- see
     # #last_move_direction's own citation) is untouched by this fix and
     # keeps rotating exactly as it already did.
     def turn_right
-      @direction = TURN_RIGHT[@direction] || @direction
+      self.direction = TURN_RIGHT[direction] || direction
       @last_move_direction = TURN_RIGHT[@last_move_direction] || @last_move_direction
     end
 
     def turn_left
-      @direction = TURN_LEFT[@direction] || @direction
+      self.direction = TURN_LEFT[direction] || direction
       @last_move_direction = TURN_LEFT[@last_move_direction] || @last_move_direction
     end
 
     def turn_around
-      @direction = TURN_180[@direction] || @direction
+      self.direction = TURN_180[direction] || direction
       @last_move_direction = TURN_180[@last_move_direction] || @last_move_direction
     end
 
@@ -6727,7 +6729,7 @@ module Game
 
     # Direction pointing away from (tx, ty): the opposite of #direction_toward.
     def direction_away(tx, ty)
-      TURN_180[direction_toward(tx, ty)] || @direction
+      TURN_180[direction_toward(tx, ty)] || direction
     end
 
     private
@@ -7547,41 +7549,48 @@ module Game
     # A common event has no `guarded` (Scene::Map reads it off map events only).
     # #load sets every other field right after `.new`; `id` is the only one typed up front.
     class CommonEventRecord
-      attr_accessor :id, :trigger, :need_flag, :switch_id, :lcf_chunk
+      # RECORD_PACK: a map keeps one of these per auto-start and parallel common event, so it has four ivars.
+      # @gate is switch_id, or its complement (~) while need_flag is off. @data is the command list, or the common
+      # event table it is read from on the first #commands.
+      attr_accessor :id, :trigger
 
       def initialize
         @id = 0
         @trigger = nil
-        @need_flag = nil
-        @switch_id = nil
-        @lcf_chunk = nil
-        @commands = nil
-        @table = nil
+        @gate = -1
+        @data = nil
       end
 
-      # LAZY_COMMON_EVENTS: a record #load built over +table+ (the database's
-      # common event table) keeps no row; #commands reads its row then.
+      def need_flag; @gate >= 0; end
+      def switch_id; @gate >= 0 ? @gate : ~@gate; end
+
+      def gate(need_flag, switch_id)
+        id = switch_id || 0
+        @gate = need_flag ? id : ~id
+      end
+
+      # LAZY_COMMON_EVENTS: +table+ is the database's common event table; #commands reads this event's row then.
       def lazy_in(table)
-        @table = table
+        @data = table
       end
 
       # The command list, decoded on the first call and kept. A row that does
       # not decode is logged and has none, as a table that does not load has
       # no common events.
       def commands
-        table = @table
-        return @commands unless table
-        @table = nil
-        row = table.peek(@id)
-        @commands = row ? row[:event] : nil
+        d = @data
+        return d if d.nil? || d.is_a?(Array) || d.is_a?(LCF::EventList)
+
+        @data = nil
+        row = d.peek(@id)
+        @data = row ? row[:event] : nil
       rescue StandardError => e
         $stderr.puts "[RPG2k] common event #{@id} commands unreadable, none run: #{e.message}"
-        @commands = nil
+        @data = nil
       end
 
       def commands=(list)
-        @table = nil
-        @commands = list
+        @data = list
       end
     end
 
@@ -7618,8 +7627,7 @@ module Game
         rec = CommonEventRecord.new
         rec.id = id
         rec.trigger = row[:start_term]
-        rec.need_flag = row[:need_flag]
-        rec.switch_id = row[:switch_id]
+        rec.gate(row[:need_flag], row[:switch_id])
         rec.lazy_in(@table)
         (@records ||= {})[id] = rec
       rescue StandardError => e
@@ -7684,8 +7692,7 @@ module Game
         rec = CommonEventRecord.new
         rec.id = fields[i]
         rec.trigger = fields[i + 1]
-        rec.need_flag = fields[i + 2]
-        rec.switch_id = fields[i + 3]
+        rec.gate(fields[i + 2], fields[i + 3])
         rec.lazy_in(ce)
         list.push(rec)
         i += 4
@@ -7699,9 +7706,8 @@ module Game
     end
 
     # #load before LAZY_COMMON_EVENTS. `:commands` is decoded here only for
-    # AUTO_START/PARALLEL common events; a CALLED-only one keeps its row in
-    # `lcf_chunk`, which EventResolver#common_event_commands decodes on the
-    # first Call Event that resolves it.
+    # AUTO_START/PARALLEL common events; a CALLED-only one reads its row on
+    # the first Call Event that resolves it.
     def self.eager_load(db)
       list = []
       ce = db[:common_event]
@@ -7712,10 +7718,8 @@ module Game
         rec = CommonEventRecord.new
         rec.id = id
         rec.trigger = trigger
-        rec.need_flag = c[:need_flag]
-        rec.switch_id = c[:switch_id]
-        rec.lcf_chunk = c
-        rec.commands = eager ? c[:event] : nil
+        rec.gate(c[:need_flag], c[:switch_id])
+        eager ? rec.commands = c[:event] : rec.lazy_in(ce)
         list.push(rec)
       end
       list
