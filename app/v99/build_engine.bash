@@ -28,7 +28,16 @@ sub(r'^CPU="[^"]*"$', 'CPU="-mcpu=ck803"')
 sub(r'MRBBC_ONIGMO_HOST=arm-none-eabi', 'MRBBC_ONIGMO_HOST=csky-elf')
 sub(r'^# Clang\'s IR and machine outliners.*?(?=^CXX_SRCS=\()',
     'python3 -I "$root/app/v99/v99_engine_align.py" "$work/world.c"\n'
-    '$CC $COMMON_FLAGS -std=c99 -I"$rt" -c "$work/world.c" -o "$work/world.o"\n')
+    # the code merger of nfcxx's QBE fork cuts about a fifth of the world's code
+    'outline="${CSKY_OUTLINE:-$nfcxx/3rd/qbe/tools/csky-outline.py}"\n'
+    'if [ -f "$outline" ]; then\n'
+    '  $CC $COMMON_FLAGS -std=c99 -I"$rt" -S "$work/world.c" -o "$work/world.s"\n'
+    '  python3 -I "$outline" --as "${CC%gcc}as -mcpu=ck803" "$work/world.s" "$work/world.merged.s"\n'
+    '  $CC $COMMON_FLAGS -c "$work/world.merged.s" -o "$work/world.o"\n'
+    'else\n'
+    '  echo "v99: no code merger at $outline; building the larger engine (set CSKY_OUTLINE)" >&2\n'
+    '  $CC $COMMON_FLAGS -std=c99 -I"$rt" -c "$work/world.c" -o "$work/world.o"\n'
+    'fi\n')
 # more heap than the Wio: collect less often
 sub(r'-DMRBBC_GC_MIN_THRESHOLD=4096 -DMRBBC_GC_GROWTH_PERCENT=6',
     '-DMRBBC_GC_MIN_THRESHOLD=65536 -DMRBBC_GC_GROWTH_PERCENT=25')
