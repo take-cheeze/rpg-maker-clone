@@ -47,11 +47,6 @@ namespace {
 mrb_value g_game = mrb_nil_value();
 char g_scene[64];
 unsigned long g_new_gcs = 0;
-// MRBBC_EXIT: the last entry ended in Kernel#exit. Only the run's status says
-// so: the runtime has no SystemExit class, and the exception object made for an
-// exit is a StandardError.
-bool g_exited = false;
-
 // RUBY_ENTRY: a raise in a gem's init is a C++ throw (MRB_USE_CXX_EXCEPTION)
 // with no handler on the Arduino side; each step runs as an mrb_protect_error
 // body, and build_src_flags gives this file the unwind tables to reach it.
@@ -88,7 +83,6 @@ void run_entry(mrb_state* M, void (*entry)(mrb_value*), mrb_value* result) {
   const int status = mrbbc_run_status(entry, result, &error);
   if (status != MRBBC_RUN_OK)
     M->exc = mrb_obj_ptr(nfcx_error_object(M, &error));
-  g_exited = status == MRBBC_RUN_EXIT;
 }
 #endif
 
@@ -297,11 +291,7 @@ bool wio_game_frame(mrb_state* M) {
 }
 
 bool wio_game_exited(mrb_state* M) {
-#ifdef NFCX_MRUBY_COMPAT_H
-  return M->exc && g_exited;
-#else
   return M->exc && MRB_EXC_EXIT_P(M->exc);
-#endif
 }
 
 void wio_game_describe_exc(mrb_state* M, char* buf, size_t cap) {
