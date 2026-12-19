@@ -3,6 +3,10 @@
 	.align	2
 	.global	v99_entry
 v99_entry:
+	br	1f
+	.align	2
+	.long	0x41393956		/* "V99A": v99_boot.cxx checks it at offset 4 */
+1:
 	/* that function can run on a second task: only the first one gets the stack */
 	lrw	r2, v99_owner
 	ld.w	r3, (r2, 0)
