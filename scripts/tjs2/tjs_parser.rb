@@ -21,6 +21,7 @@
 #   [:do_while, body, cond, line]
 #   [:switch, expr, cases, line]   # cases: [:case, value, stmts, line] / [:default, stmts, line]
 #   [:class, name, base_or_nil, body, line]
+#   [:property, name, getter, setter, line]
 #   [:try, try_body, catch_param, catch_body, finally_body, line]
 #   [:throw, expr_or_nil, line]
 #   [:for, init, cond, update, body, line]   # init is a :var node or expr/nil
@@ -114,7 +115,7 @@ module TjsParser
     # statement boundary) and recorded as residual rather than mis-parsed.
     UNSUPPORTED_STMT = %w[
       const let with debugger
-      enum export import extends property
+      enum export import extends
     ].freeze
 
     def initialize(tokens)
@@ -159,6 +160,7 @@ module TjsParser
       when 'while' then parse_while
       when 'do' then parse_do
       when 'class' then parse_class
+      when 'property' then parse_property
       when 'for' then parse_for
       when 'switch' then parse_switch
       when 'try' then parse_try
@@ -341,6 +343,54 @@ module TjsParser
         @diagnostics << [:error, "expected '{' after class name", line]
       end
       [:class, name, base, body, line]
+    end
+
+    def parse_property
+      line = peek[2]
+      advance # consume property
+      name = nil
+      nt = peek
+      if nt[0] == :ident || nt[0] == :keyword
+        name = nt[1]
+        advance
+      end
+      getter_node = nil
+      setter_node = nil
+      if at_op?('{')
+        advance # consume {
+        until eof? || at_op?('}')
+          t = peek
+          if (t[0] == :ident || t[0] == :keyword) && t[1] == 'getter'
+            advance # consume getter
+            if at_op?('(')
+              advance
+              advance if at_op?(')')
+            end
+            getter_node = parse_block
+          elsif (t[0] == :ident || t[0] == :keyword) && t[1] == 'setter'
+            advance # consume setter
+            params = []
+            if at_op?('(')
+              advance
+              pt = peek
+              if pt[0] == :ident || pt[0] == :keyword
+                params << pt[1]
+                advance
+              end
+              advance if at_op?(')')
+            end
+            body = parse_block
+            setter_node = [:function, nil, params, body, t[2]]
+          else
+            @diagnostics << [:error, "expected getter or setter in property", (t[2] rescue line)]
+            advance
+          end
+        end
+        advance if at_op?('}')
+      else
+        @diagnostics << [:error, "expected '{' after property name", line]
+      end
+      [:property, name, getter_node, setter_node, line]
     end
 
     def parse_try
@@ -778,6 +828,7 @@ module TjsParser
       when 'false' then advance; [:literal, false, line]
       when 'null', 'undefined', 'void' then advance; [:literal, nil, line]
       when 'this' then advance; [:this_expr, line]
+      when 'super' then advance; [:super_expr, line]
       when 'function' then parse_function
       when 'new' then parse_new
       else

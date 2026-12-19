@@ -204,6 +204,9 @@ module TjsInterpreter
         execute_switch(node, scope)
       when :class
         execute_class(node, scope)
+      when :property
+        # Top-level property without a class context: skip as residual.
+        nil
       when :try
         execute_try(node, scope)
       when :throw
@@ -245,6 +248,12 @@ module TjsInterpreter
               fname = decl.is_a?(Array) ? decl[0] : decl
               cls[:fields] << fname if fname
             end
+          elsif st[0] == :property
+            prop_name = st[1]
+            getter = st[2]
+            setter = st[3]
+            cls[:getters][prop_name] = getter if getter
+            cls[:setters][prop_name] = setter if setter
           end
         end
       end
@@ -530,6 +539,7 @@ module TjsInterpreter
       when :regex then raise InterpreterError, 'eval seed does not support regex literals yet'
       when :ref then scope.get(node[1])
       when :this_expr then scope.this_obj
+      when :super_expr then scope.this_obj
       when :array then evaluate_array(node, scope)
       when :object then evaluate_object(node, scope)
       when :dictionary then evaluate_dictionary(node, scope)
@@ -585,12 +595,18 @@ module TjsInterpreter
 
     def evaluate_member(node, scope)
       # [:member, object_expr, property_name, line]
+      is_super = node[1].is_a?(Array) && node[1][0] == :super_expr
       obj = evaluate(node[1], scope)
       prop = node[2]
       # Instance method/field lookup.
       if obj.is_a?(Hash) && obj.key?('__class__')
         cls = self.classes[obj['__class__']]
         if cls
+          # super: look up in parent class
+          if is_super && cls[:base]
+            parent_cls = self.classes[cls[:base]]
+            cls = parent_cls if parent_cls
+          end
           # method?
           if cls[:methods].key?(prop)
             method_node = cls[:methods][prop]
@@ -622,6 +638,19 @@ module TjsInterpreter
           # field?
           if (cls[:fields] || []).include?(prop)
             return obj.key?(prop) ? obj[prop] : nil
+          end
+          # property getter?
+          if (cls[:getters] || {}).key?(prop)
+            getter = cls[:getters][prop]
+            fn_scope = Scope.new(nil)
+            fn_scope.this_obj = obj
+            fn_scope.define('this', obj)
+            begin
+              execute(getter.is_a?(Array) ? getter : [getter], fn_scope)
+            rescue ReturnSignal => sig
+              return sig.value
+            end
+            return nil
           end
         end
       end
@@ -889,9 +918,39 @@ module TjsInterpreter
         object = evaluate(target[1], scope)
         if object.is_a?(Hash) && object.key?('__class__')
           cls = self.classes[object['__class__']]
-          if cls && (cls[:fields] || []).include?(target[2])
-            object[target[2]] = value
-            return
+          if cls
+            # property setter?
+            if (cls[:setters] || {}).key?(target[2])
+              setter = cls[:setters][target[2]]
+              fn_scope = Scope.new(nil)
+              fn_scope.this_obj = object
+              fn_scope.define('this', object)
+              params = []
+              if setter.is_a?(Array) && setter[0] == :function
+                (setter[2] || []).each do |pp|
+                  if pp.is_a?(Array)
+                    params << pp[0]
+                  elsif pp.is_a?(String)
+                    params << pp
+                  end
+                end
+              end
+              params.each_with_index do |pname, i|
+                next if pname.nil? || pname.to_s.empty?
+                fn_scope.define(pname, i == 0 ? value : nil)
+              end
+              setter_body = setter.is_a?(Array) && setter[0] == :function ? setter[3] : setter
+              begin
+                execute(setter_body.is_a?(Array) ? setter_body : [setter_body], fn_scope) if setter_body
+              rescue ReturnSignal => sig
+              end
+              return
+            end
+            # field?
+            if (cls[:fields] || []).include?(target[2])
+              object[target[2]] = value
+              return
+            end
           end
         end
         object[target[2]] = value if object.is_a?(Hash)
