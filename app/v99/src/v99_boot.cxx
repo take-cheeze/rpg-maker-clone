@@ -9,7 +9,9 @@
 
 namespace {
 
-const char kApp[] = "/v99/app.bin";
+const char* const kApps[] = {"/v99/engine.bin", "/v99/audio.bin",
+                             "/v99/usb.bin", "/v99/wifi.bin", "/v99/app.bin"};
+constexpr int kAppCount = sizeof(kApps) / sizeof(kApps[0]);
 uint8_t* const kLoadAt = reinterpret_cast<uint8_t*>(0x38040000);  // v99_app.ld
 constexpr uint32_t kMax = 0x38400000 - 0x38040000;
 constexpr uint32_t kMagic = 0x41393956;  // v99_start.S
@@ -38,15 +40,55 @@ void flush_cache() {
   __asm__ volatile("sync" ::: "memory");
 }
 
-}  // namespace
-
-extern "C" void v99_main() {
+void clear() {
   static const uint16_t kBlack[320] = {};
   for (int y = 0; y < 240; ++y)
     v99_lcd_copy(0, y, 320, 1, kBlack);
-  line(0, 0xffff, "LOADING /V99/APP.BIN");
+}
+
+// The program on the card the user picks: D-pad and A.
+const char* choose() {
+  const char* found[kAppCount];
+  int count = 0;
+  for (const char* app : kApps) {
+    const int fd = open(app, O_RDONLY);
+    if (fd < 0)
+      continue;
+    close(fd);
+    found[count++] = app;
+  }
+  if (!count)
+    fail("NOTHING IN /V99 ON THE CARD");
+  clear();
+  line(0, 0xffff, "UP/DOWN THEN A");
+  // Buttons still held from starting the game do not count.
+  uint64_t before = wio_input_scan();
+  for (int at = 0;;) {
+    for (int i = 0; i < count; ++i)
+      wio_display_text(160, 72 + i * 16, i == at ? 0x07e0 : 0x8410, 0,
+                       found[i]);
+    v99_lcd_present();
+    v99_delay(30);
+    const uint64_t now = wio_input_scan(), pressed = now & ~before;
+    before = now;
+    if (pressed & (1ull << WIO_INPUT_UP))
+      at = (at + count - 1) % count;
+    if (pressed & (1ull << WIO_INPUT_DOWN))
+      at = (at + 1) % count;
+    if (pressed & (1ull << WIO_INPUT_C))
+      return found[at];
+  }
+}
+
+}  // namespace
+
+extern "C" void v99_main() {
+  clear();
+  const char* app = choose();
+  clear();
+  line(0, 0xffff, app);
   const uint32_t start = v99_millis();
-  const int fd = open(kApp, O_RDONLY);
+  const int fd = open(app, O_RDONLY);
   struct stat st;
   if (fd < 0 || fstat(fd, &st))
     fail("NOT ON THE CARD");
@@ -71,7 +113,7 @@ extern "C" void v99_main() {
   line(2, 0x07ff, "TICKS");
   wio_display_text(240, 72, 0x07ff, 0, text);
   v99_lcd_present();
-  v99_delay(2000);
+  v99_delay(1000);
   flush_cache();
   reinterpret_cast<void (*)()>(kLoadAt)();
   fail("PROGRAM RETURNED");
