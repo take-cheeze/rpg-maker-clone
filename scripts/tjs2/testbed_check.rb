@@ -530,10 +530,9 @@ check.call('void standalone evaluates to nil', vv_interp.lookup('vv'), nil)
 
 prop_src = 'property foo { getter { return 1; } }'
 prop_ast, prop_diags = TjsParser.parse_with_diagnostics(prop_src)
-check.call('property records a residual diagnostic',
-           prop_diags.any? { |lvl, _, _| lvl == :residual }, true)
-check.call('property parses to a skip_stmt node',
-           prop_ast[1].any? { |n| n[0] == :skip_stmt }, true)
+check.call('property parses with no diagnostics', prop_diags, [])
+check.call('property parses to a property node',
+           prop_ast[1].any? { |n| n[0] == :property }, true)
 
 # & and * parse as unary nodes but raise a structured InterpreterError at eval.
 amp_src = 'var __r = &x;'

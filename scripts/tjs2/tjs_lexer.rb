@@ -28,7 +28,7 @@ module TjsLexer
   # (const/let/class/...) are recognised so they do not look like identifiers,
   # even though the common-core parser only models a subset of statements.
   KEYWORDS = %w[
-    var if else while do for in of return function new break continue property
+    var if else while do for in of return function new break continue property super
     switch case default throw try catch finally typeof instanceof delete
     void this true false null undefined const let class extends incontextof
   ].freeze
