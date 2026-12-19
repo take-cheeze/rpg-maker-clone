@@ -100,6 +100,17 @@ bool patch_in_place() {
   return !close(fd) && ok;
 }
 
+// The same file open twice used to reset the device.
+bool two_at_once() {
+  const int a = open(kStock, O_RDONLY), b = open(kStock, O_RDONLY);
+  if (a < 0 || b < 0)
+    return false;
+  bool ok = read(a, g_data, 600) == 600 && read(b, g_back, 600) == 600 &&
+            !std::memcmp(g_data, g_back, 600);
+  ok = !close(b) && ok && read(a, g_data, 600) == 600;
+  return !close(a) && ok;
+}
+
 }  // namespace
 
 extern "C" void v99_main() {
@@ -119,6 +130,8 @@ extern "C" void v99_main() {
   result(write_then_read(kBig));
   step("PATCH IN PLACE");
   result(patch_in_place());
+  step("TWO OPEN AT ONCE");
+  result(two_at_once());
   step("DONE");
   for (uint32_t n = 0;; ++n) {
     wio_display_text(260, 8 + g_line * 14, n & 1 ? 0x07e0 : 0x0400, 0, "ALIVE");

@@ -1,6 +1,7 @@
 # MIRO / Lechong V99 (game power bank)
 
-Board layer only: screen, buttons, clock and card files. The engine does not boot here yet.
+Screen, buttons, clock, card files, sound output, and the RPG2000/2003 engine, which boots a small test game. Game sound is
+not connected, and saving is untested.
 
 ```sh
 CSKY_PREFIX=/path/to/bin/csky-elf- app/v99/build.bash
@@ -17,6 +18,11 @@ Back up the card first. Copy the result over `YogaGameData/gamecode/code_CHESS.b
 backup to get the game back.
 
 Sound goes through the stock game's driver: 8 kHz, mono, signed 16-bit (`v99_audio_test.bin` as `audio.bin`).
+
+The engine is `app/v99/build_engine.bash BUILD_DIR` (in `nix develop .#mrbbc`); put `engine.bin` in `/v99` and the game
+folder's contents in `/rpg2k` on the card. About 1.4 MB is left for game data. Errors go to `/v99/engine.log`.
+
+Never hold two firmware files open: closing them resets the device (`v99_files.cxx` opens one per transfer).
 
 | V99 | RGSS key |
 |---|---|
