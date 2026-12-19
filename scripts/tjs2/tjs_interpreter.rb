@@ -17,8 +17,9 @@
 # `[]` access.
 #
 # Parsed-but-not-executed by this seed (raise InterpreterError if reached):
-# `new`/classes/prototypes/property accessor definitions, Dictionary methods
-# and krkr builtins (KAGParser/System/Storages/Math), full loose-JS
+# classes (beyond basic class/new/this/method/field), prototypes, property
+# accessor definitions, Dictionary methods and krkr builtins
+# (KAGParser/System/Storages/Math), full loose-JS
 # coercion edge cases, KAG3<->TJS embedding, bytecode, and any
 # skipped/unknown/error node. Those are later interpreter slices; the parser
 # still models them. This is an interpreter seed, NOT the KiriKiri2/KAG3 runtime.
@@ -71,9 +72,11 @@ module TjsInterpreter
   # Lexical scope chain. `var` is function-scoped in the modelled subset, so
   # blocks share the enclosing function/global scope.
   class Scope
+    attr_accessor :this_obj
     def initialize(parent)
       @vars = {}
       @parent = parent
+      @this_obj = nil
     end
 
     def define(name, value)
@@ -113,9 +116,11 @@ module TjsInterpreter
 
   class Interpreter
     attr_reader :global
+    attr_reader :classes
 
     def initialize
       @global = Scope.new(nil)
+      @classes = {}
       seed_builtins(@global)
     end
 
@@ -194,6 +199,8 @@ module TjsInterpreter
         execute_for(node, scope)
       when :switch
         execute_switch(node, scope)
+      when :class
+        execute_class(node, scope)
       when :try
         execute_try(node, scope)
       when :throw
@@ -216,6 +223,29 @@ module TjsInterpreter
         # executed in this seed. Never guess semantics.
         raise InterpreterError, "eval seed cannot execute #{kind.inspect} nodes yet"
       end
+    end
+
+    def execute_class(node, scope)
+      # [:class, name, base_or_nil, body, line]
+      name = node[1]
+      base = node[2]
+      body = node[3]
+      cls = { :name => name, :base => base, :methods => {}, :fields => [], :getters => {}, :setters => {} }
+      if body && body.is_a?(Array) && body[0] == :block
+        (body[1] || []).each do |st|
+          next unless st.is_a?(Array)
+          if st[0] == :function
+            cls[:methods][st[1]] = st
+            cls[:methods]['constructor'] = st if st[1] == name
+          elsif st[0] == :var
+            (st[1] || []).each do |decl|
+              fname = decl.is_a?(Array) ? decl[0] : decl
+              cls[:fields] << fname if fname
+            end
+          end
+        end
+      end
+      self.classes[name] = cls
     end
 
     def execute_var(node, scope)
@@ -440,6 +470,54 @@ module TjsInterpreter
 
     # --- expressions ----------------------------------------------------------
 
+    def evaluate_new(node, scope)
+      # [:new, callee, line] where callee may be [:call, [:ref, name, line], args..., line]
+      callee = node[1]
+      args_container = node[2]
+      class_name = nil
+      args_nodes = []
+      if callee && callee.is_a?(Array) && callee[0] == :ref
+        class_name = callee[1]
+      end
+      if args_container.is_a?(Array)
+        if args_container[0] == :block
+          args_nodes = args_container[1] || []
+        elsif args_container.all? { |a| a.is_a?(Array) }
+          args_nodes = args_container
+        end
+      end
+      cls = self.classes[class_name]
+      return nil unless cls
+      instance = { '__class__' => class_name }
+      (cls[:fields] || []).each { |f| instance[f] = nil unless instance.key?(f) }
+      ctor = cls[:methods][class_name] || cls[:methods]['constructor']
+      if ctor
+        args = args_nodes.map { |an| evaluate(an, scope) }
+        fn_scope = Scope.new(nil)
+        fn_scope.this_obj = instance
+        params = []
+        (ctor[2] || []).each do |pp|
+          if pp.is_a?(Array)
+            params << pp[0]
+          elsif pp.is_a?(String)
+            params << pp
+          end
+        end
+        params.each_with_index do |pname, i|
+          next if pname.nil? || pname.to_s.empty?
+          fn_scope.define(pname, i < args.size ? args[i] : nil)
+        end
+        fn_scope.define('this', instance)
+        body = ctor[3]
+        begin
+          execute(body.is_a?(Array) ? body : [body], fn_scope) if body
+        rescue ReturnSignal => sig
+        rescue StandardError => e
+        end
+      end
+      instance
+    end
+
     def evaluate(node, scope)
       return nil if node.nil?
 
@@ -448,7 +526,7 @@ module TjsInterpreter
       when :literal then node[1]
       when :regex then raise InterpreterError, 'eval seed does not support regex literals yet'
       when :ref then scope.get(node[1])
-      when :this_expr then scope
+      when :this_expr then scope.this_obj
       when :array then evaluate_array(node, scope)
       when :object then evaluate_object(node, scope)
       when :dictionary then evaluate_dictionary(node, scope)
@@ -463,7 +541,7 @@ module TjsInterpreter
       when :unary then evaluate_unary(node, scope)
       when :postfix then evaluate_postfix(node, scope)
       when :new
-        raise InterpreterError, 'eval seed does not support new/classes yet'
+        evaluate_new(node, scope)
       when :unknown_expr, :skip_stmt, :error_stmt
         raise InterpreterError, "cannot evaluate recovered/unsupported node #{kind.inspect}"
       else
@@ -506,6 +584,44 @@ module TjsInterpreter
       # [:member, object_expr, property_name, line]
       obj = evaluate(node[1], scope)
       prop = node[2]
+      # Instance method/field lookup.
+      if obj.is_a?(Hash) && obj.key?('__class__')
+        cls = self.classes[obj['__class__']]
+        if cls
+          # method?
+          if cls[:methods].key?(prop)
+            method_node = cls[:methods][prop]
+            return NativeFunction.new(prop, lambda { |args, _s|
+              fn_scope = Scope.new(nil)
+              fn_scope.this_obj = obj
+              params = []
+              (method_node[2] || []).each do |pp|
+                if pp.is_a?(Array)
+                  params << pp[0]
+                elsif pp.is_a?(String)
+                  params << pp
+                end
+              end
+              params.each_with_index do |pname, i|
+                next if pname.nil? || pname.to_s.empty?
+                fn_scope.define(pname, i < args.size ? args[i] : nil)
+              end
+              fn_scope.define('this', obj)
+              body = method_node[3]
+              begin
+                execute(body.is_a?(Array) ? body : [body], fn_scope) if body
+              rescue ReturnSignal => sig
+                return sig.value
+              end
+              nil
+            })
+          end
+          # field?
+          if (cls[:fields] || []).include?(prop)
+            return obj.key?(prop) ? obj[prop] : nil
+          end
+        end
+      end
       if obj.is_a?(Hash) && DICTIONARY_METHODS.include?(prop)
         # Bind the method to the receiver so d.count() works.
         NativeFunction.new(prop, lambda { |args, _s| call_dictionary_method(obj, prop, args) })
@@ -752,6 +868,13 @@ module TjsInterpreter
         scope.set(target[1], value)
       when :member
         object = evaluate(target[1], scope)
+        if object.is_a?(Hash) && object.key?('__class__')
+          cls = self.classes[object['__class__']]
+          if cls && (cls[:fields] || []).include?(target[2])
+            object[target[2]] = value
+            return
+          end
+        end
         object[target[2]] = value if object.is_a?(Hash)
       when :index
         object = evaluate(target[1], scope)

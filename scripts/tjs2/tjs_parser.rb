@@ -20,6 +20,7 @@
 #   [:while, cond, body, line]
 #   [:do_while, body, cond, line]
 #   [:switch, expr, cases, line]   # cases: [:case, value, stmts, line] / [:default, stmts, line]
+#   [:class, name, base_or_nil, body, line]
 #   [:try, try_body, catch_param, catch_body, finally_body, line]
 #   [:throw, expr_or_nil, line]
 #   [:for, init, cond, update, body, line]   # init is a :var node or expr/nil
@@ -112,7 +113,7 @@ module TjsParser
     # common core. They are skipped generically (balanced block / to the next
     # statement boundary) and recorded as residual rather than mis-parsed.
     UNSUPPORTED_STMT = %w[
-      class const let with debugger
+      const let with debugger
       enum export import extends property
     ].freeze
 
@@ -157,6 +158,7 @@ module TjsParser
       when 'if' then parse_if
       when 'while' then parse_while
       when 'do' then parse_do
+      when 'class' then parse_class
       when 'for' then parse_for
       when 'switch' then parse_switch
       when 'try' then parse_try
@@ -312,6 +314,33 @@ module TjsParser
       end
       advance if at_op?('}')
       [:switch, expr, cases, line]
+    end
+
+    def parse_class
+      line = peek[2]
+      advance # consume class
+      name = nil
+      nt = peek
+      if nt[0] == :ident || nt[0] == :keyword
+        name = nt[1]
+        advance
+      end
+      base = nil
+      if at_kw?('extends')
+        advance
+        bt = peek
+        if bt[0] == :ident || bt[0] == :keyword
+          base = bt[1]
+          advance
+        end
+      end
+      body = nil
+      if at_op?('{')
+        body = parse_block
+      else
+        @diagnostics << [:error, "expected '{' after class name", line]
+      end
+      [:class, name, base, body, line]
     end
 
     def parse_try
