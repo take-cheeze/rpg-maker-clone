@@ -124,7 +124,7 @@ Select and Start are unused. A device that does not answer is logged once and as
 
 `maix_game_sd` also builds with `MAIX_LCD_PLAIN_565`, for a panel that shows wrong colours without it.
 
-`maix_game_sd` runs the K210 at 200 MHz: at the framework's 400 MHz the board stops at random.
+`maix_game_sd` runs the K210 at 300 MHz: at the framework's 400 MHz the board stops at random.
 
 ## SD layer (opt-in)
 
