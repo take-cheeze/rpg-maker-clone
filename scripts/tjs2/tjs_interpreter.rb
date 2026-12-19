@@ -697,7 +697,21 @@ module TjsInterpreter
       when 'typeof' then type_name(operand)
       when 'void' then nil
       when 'delete' then true
-      when '&', '*' then raise InterpreterError, 'eval seed does not support reference/dereference operators yet'
+      when '&'
+        # &var: take a reference to a variable (scope + name).
+        if node[2] && node[2][0] == :ref
+          { :scope => scope, :name => node[2][1] }
+        else
+          raise InterpreterError, 'eval seed: & requires a variable'
+        end
+      when '*'
+        # *ref: dereference.
+        ref = evaluate(node[2], scope)
+        if ref.is_a?(Hash) && ref[:scope] && ref[:name]
+          ref[:scope].get(ref[:name])
+        else
+          raise InterpreterError, 'eval seed: * requires a reference'
+        end
       else
         raise InterpreterError, "eval seed: unsupported unary #{op.inspect}"
       end
@@ -720,6 +734,14 @@ module TjsInterpreter
       when :ref then scope.get(target[1])
       when :member then evaluate_member(target, scope)
       when :index then evaluate_index(target, scope)
+      when :unary
+        if target[1] == '*'
+          ref = evaluate(target[2], scope)
+          if ref.is_a?(Hash) && ref[:scope] && ref[:name]
+            return ref[:scope].get(ref[:name])
+          end
+        end
+        nil
       else nil
       end
     end
@@ -735,6 +757,13 @@ module TjsInterpreter
         object = evaluate(target[1], scope)
         index = evaluate(target[2], scope)
         object[index] = value if object.is_a?(Array) || object.is_a?(Hash)
+      when :unary
+        if target[1] == '*'
+          ref = evaluate(target[2], scope)
+          if ref.is_a?(Hash) && ref[:scope] && ref[:name]
+            ref[:scope].set(ref[:name], value)
+          end
+        end
       else
         raise InterpreterError, "invalid assignment target #{target[0].inspect}"
       end
