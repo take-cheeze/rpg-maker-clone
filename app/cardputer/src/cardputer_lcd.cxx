@@ -12,13 +12,15 @@
 namespace {
 
 constexpr const char* kTag = "[Cardputer]";
-constexpr int kMaxChunk = 4000;  // bytes per DMA transfer
+constexpr int kMaxChunk = 320 * 16 * 2;  // one strip of the screen
 
 spi_device_handle_t g_dev;
 int g_dc = kLcdDc;
 int g_xoff = 0;
 int g_yoff = 0;
 bool g_spi2_up = false;
+spi_transaction_t g_queued;
+bool g_in_flight = false;
 
 struct Cmd {
   uint8_t cmd;
@@ -35,6 +37,7 @@ void dc_cb(spi_transaction_t* t) {
 void send(bool data, const void* buf, size_t len) {
   if (len == 0)
     return;
+  cardputer_lcd_wait();
   spi_transaction_t t;
   memset(&t, 0, sizeof(t));
   t.length = len * 8;
@@ -129,10 +132,11 @@ bool cardputer_lcd_begin() {
   }
   spi_device_interface_config_t dev;
   memset(&dev, 0, sizeof(dev));
-  // AREA512 writes the ILI9341 at 20 MHz over the expansion header.
-  dev.clock_speed_hz = (ext ? 20 : 40) * 1000 * 1000;
+  dev.clock_speed_hz = (ext ? kExtMhz : 40) * 1000 * 1000;
   dev.mode = 0;
   dev.spics_io_num = cs;
+  // Nothing is read back, so the pins' round trip does not limit the clock.
+  dev.flags = SPI_DEVICE_NO_DUMMY;
   dev.queue_size = 1;
   dev.pre_cb = dc_cb;
   if (spi_bus_add_device(ext ? SPI2_HOST : SPI3_HOST, &dev, &g_dev) != ESP_OK)
@@ -182,4 +186,28 @@ void cardputer_lcd_write(const uint16_t* swapped, size_t count) {
     p += n;
     bytes -= n;
   }
+}
+
+void cardputer_lcd_queue(const uint16_t* swapped, size_t count) {
+  cardputer_lcd_wait();
+  memset(&g_queued, 0, sizeof(g_queued));
+  g_queued.length = count * 16;
+  g_queued.tx_buffer = swapped;
+  g_queued.user = reinterpret_cast<void*>(static_cast<uintptr_t>(true));
+  const esp_err_t err = spi_device_queue_trans(g_dev, &g_queued, portMAX_DELAY);
+  if (err == ESP_OK)
+    g_in_flight = true;
+  else
+    ESP_LOGE(kTag, "lcd: %s", esp_err_to_name(err));
+}
+
+void cardputer_lcd_wait() {
+  if (!g_in_flight)
+    return;
+  spi_transaction_t* done = nullptr;
+  const esp_err_t err =
+      spi_device_get_trans_result(g_dev, &done, portMAX_DELAY);
+  if (err != ESP_OK)
+    ESP_LOGE(kTag, "lcd: %s", esp_err_to_name(err));
+  g_in_flight = false;
 }

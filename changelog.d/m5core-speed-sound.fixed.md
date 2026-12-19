@@ -1,0 +1,1 @@
+- **M5Stack Core**: faster drawing (four-line flash, 40 MHz screen) and less noisy sound.

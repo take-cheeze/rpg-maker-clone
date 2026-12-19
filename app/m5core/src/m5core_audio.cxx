@@ -34,6 +34,10 @@ constexpr const char* kTag = "[Cardputer]";
 constexpr uint32_t kRate = 22050;
 constexpr int kVoices = 3;
 constexpr size_t kBlock = 256;
+// DAC samples per mixed one: the noise of 8 bits spreads above hearing.
+constexpr int kOver = 4;
+// Gain before the limiter, Q8: the DAC has 8 bits, so use them.
+constexpr int32_t kGain = 2 << 8;
 constexpr size_t kRead = 1024;
 // A music file's size limit; the whole of it sits in the heap while it plays.
 constexpr size_t kMaxSong = 128 * 1024;
@@ -156,13 +160,14 @@ void apply(const Command& c) {
 }
 
 void mix_task(void*) {
-  static uint8_t out[kBlock];
+  static uint8_t out[kBlock * kOver];
   uint32_t phase = 0;
   // The DAC rests at 0 and climbs to the middle only while something sounds:
   // a jump between the two is an audible pop.
   int bias = 0;
   static int32_t music[kBlock];
-  int error = 0;  // what the last sample lost to 8 bits, carried into the next
+  int32_t error = 0;  // what the last sample lost to 8 bits, carried on
+  int32_t gain = kGain, last = 0;
   int64_t busy_us = 0, blocks = 0;
   for (;;) {
     Command c;
@@ -180,25 +185,36 @@ void mix_task(void*) {
     const uint32_t tone_step = g_tone_step.load();
     for (size_t i = 0; i < kBlock; ++i) {
       bool live = tone_step != 0 || playing;
-      int mix = 0;
+      int32_t mix = music[i] / 2;  // 16-bit scale, as the others
       if (tone_step) {
         phase += tone_step;
-        mix = phase & 0x80000000u ? kToneLevel : -kToneLevel;
+        mix += phase & 0x80000000u ? kToneLevel * 256 : -kToneLevel * 256;
       }
       for (Voice& v : g_voices)
         if (v.busy) {
           live = true;
-          mix += next(&v) >> 9;  // half scale
+          mix += next(&v) >> 1;  // half scale
         }
-      const int fine = music[i] / 2 + error;
-      mix += fine >> 8;
-      error = fine & 0xFF;
+      // Limiter: a peak turns the gain down at once, and it creeps back up.
+      const int32_t peak = mix < 0 ? -mix : mix;
+      if (static_cast<int64_t>(peak) * gain > 32000 << 8)
+        gain = (32000 << 8) / peak;
+      else if (gain < kGain)
+        ++gain;
+      const int32_t level =
+          static_cast<int32_t>((static_cast<int64_t>(mix) * gain) >> 8);
       if (live && bias < 128)
         ++bias;
       else if (!live && bias > 0)
         --bias;
-      const int value = bias + mix;
-      out[i] = value < 0 ? 0 : value > 255 ? 255 : value;
+      for (int k = 1; k <= kOver; ++k) {
+        const int32_t fine =
+            (bias << 8) + last + (level - last) * k / kOver + error;
+        const int32_t value = fine >> 8;
+        error = fine & 0xFF;
+        out[i * kOver + k - 1] = value < 0 ? 0 : value > 255 ? 255 : value;
+      }
+      last = level;
     }
     if (playing) {
       busy_us += esp_timer_get_time() - began;
@@ -387,9 +403,9 @@ void se_stop() {
 bool dac_begin() {
   dac_continuous_config_t config = {};
   config.chan_mask = DAC_CHANNEL_MASK_CH0;  // GPIO25
-  config.desc_num = 4;
-  config.buf_size = 1024;  // two DMA bytes a sample: 93 ms buffered in all
-  config.freq_hz = kRate;
+  config.desc_num = 6;
+  config.buf_size = 2048;  // two DMA bytes a sample: 70 ms buffered in all
+  config.freq_hz = kRate * kOver;
   config.clk_src = DAC_DIGI_CLK_SRC_DEFAULT;
   config.chan_mode = DAC_CHANNEL_MODE_SIMUL;
   esp_err_t err = dac_continuous_new_channels(&config, &g_dac);
