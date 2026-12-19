@@ -20,6 +20,8 @@
 #   [:while, cond, body, line]
 #   [:do_while, body, cond, line]
 #   [:switch, expr, cases, line]   # cases: [:case, value, stmts, line] / [:default, stmts, line]
+#   [:try, try_body, catch_param, catch_body, finally_body, line]
+#   [:throw, expr_or_nil, line]
 #   [:for, init, cond, update, body, line]   # init is a :var node or expr/nil
 #   [:for_in, var_name, has_var, iterable, body, line]
 #   [:for_of, var_name, has_var, iterable, body, line]
@@ -110,7 +112,7 @@ module TjsParser
     # common core. They are skipped generically (balanced block / to the next
     # statement boundary) and recorded as residual rather than mis-parsed.
     UNSUPPORTED_STMT = %w[
-      try throw class const let catch finally with debugger
+      class const let with debugger
       enum export import extends property
     ].freeze
 
@@ -157,6 +159,8 @@ module TjsParser
       when 'do' then parse_do
       when 'for' then parse_for
       when 'switch' then parse_switch
+      when 'try' then parse_try
+      when 'throw' then parse_throw
       when 'return' then parse_return
       when 'function' then parse_function
       when 'break' then advance; [:break, line]
@@ -308,6 +312,44 @@ module TjsParser
       end
       advance if at_op?('}')
       [:switch, expr, cases, line]
+    end
+
+    def parse_try
+      line = peek[2]
+      advance # consume try
+      try_body = parse_statement
+      catch_param = nil
+      catch_body = nil
+      if at_kw?('catch')
+        advance # consume catch
+        if at_op?('(')
+          advance
+          nt = peek
+          if nt[0] == :ident || nt[0] == :keyword
+            catch_param = nt[1]
+            advance
+          end
+          advance if at_op?(')')
+        end
+        catch_body = parse_statement
+      end
+      finally_body = nil
+      if at_kw?('finally')
+        advance # consume finally
+        finally_body = parse_statement
+      end
+      [:try, try_body, catch_param, catch_body, finally_body, line]
+    end
+
+    def parse_throw
+      line = peek[2]
+      advance # consume throw
+      expr = nil
+      unless at_op?(';') || at_op?('}') || eof?
+        expr = parse_expression
+      end
+      advance if at_op?(';')
+      [:throw, expr, line]
     end
 
     # C-style `for (init; cond; update) body`, plus the modelled

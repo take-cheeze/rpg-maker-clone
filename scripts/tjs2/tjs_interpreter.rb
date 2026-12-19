@@ -194,6 +194,10 @@ module TjsInterpreter
         execute_for(node, scope)
       when :switch
         execute_switch(node, scope)
+      when :try
+        execute_try(node, scope)
+      when :throw
+        execute_throw(node, scope)
       when :for_in
         execute_for_in(node, scope)
       when :for_of
@@ -330,6 +334,31 @@ module TjsInterpreter
         end
         i += 1
       end
+    end
+
+    def execute_try(node, scope)
+      # [:try, try_body, catch_param, catch_body, finally_body, line]
+      try_body = node[1]
+      catch_param = node[2]
+      catch_body = node[3]
+      finally_body = node[4]
+      thrown = nil
+      begin
+        execute(try_body, scope) if try_body
+      rescue StandardError => e
+        thrown = e
+        if catch_body
+          scope.define(catch_param, e.message) if catch_param
+          execute(catch_body, scope)
+        end
+      end
+      execute(finally_body, scope) if finally_body
+    end
+
+    def execute_throw(node, scope)
+      # [:throw, expr_or_nil, line]
+      value = node[1] ? evaluate(node[1], scope) : nil
+      raise StandardError, value.to_s
     end
 
     def execute_for_in(node, scope)
@@ -668,7 +697,21 @@ module TjsInterpreter
       when 'typeof' then type_name(operand)
       when 'void' then nil
       when 'delete' then true
-      when '&', '*' then raise InterpreterError, 'eval seed does not support reference/dereference operators yet'
+      when '&'
+        # &var: take a reference to a variable (scope + name).
+        if node[2] && node[2][0] == :ref
+          { :scope => scope, :name => node[2][1] }
+        else
+          raise InterpreterError, 'eval seed: & requires a variable'
+        end
+      when '*'
+        # *ref: dereference.
+        ref = evaluate(node[2], scope)
+        if ref.is_a?(Hash) && ref[:scope] && ref[:name]
+          ref[:scope].get(ref[:name])
+        else
+          raise InterpreterError, 'eval seed: * requires a reference'
+        end
       else
         raise InterpreterError, "eval seed: unsupported unary #{op.inspect}"
       end
@@ -691,6 +734,14 @@ module TjsInterpreter
       when :ref then scope.get(target[1])
       when :member then evaluate_member(target, scope)
       when :index then evaluate_index(target, scope)
+      when :unary
+        if target[1] == '*'
+          ref = evaluate(target[2], scope)
+          if ref.is_a?(Hash) && ref[:scope] && ref[:name]
+            return ref[:scope].get(ref[:name])
+          end
+        end
+        nil
       else nil
       end
     end
@@ -706,6 +757,13 @@ module TjsInterpreter
         object = evaluate(target[1], scope)
         index = evaluate(target[2], scope)
         object[index] = value if object.is_a?(Array) || object.is_a?(Hash)
+      when :unary
+        if target[1] == '*'
+          ref = evaluate(target[2], scope)
+          if ref.is_a?(Hash) && ref[:scope] && ref[:name]
+            ref[:scope].set(ref[:name], value)
+          end
+        end
       else
         raise InterpreterError, "invalid assignment target #{target[0].inspect}"
       end

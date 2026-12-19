@@ -61,7 +61,7 @@ class Tyrano
   # True once the quickjs-ng engine is compiled into this build. Tyrano reuses
   # the same embedded runtime as MV/MZ.
   def self.js_available?
-    defined?(JS) ? true : false
+    MV.js_available?
   end
 
   # True once the host globals, IO, event loop and Canvas2D bridge are wired
@@ -85,12 +85,12 @@ class Tyrano
     @booted = true
     return unless self.class.js_available?
 
-    JS.base_dir = @game_dir
+    MV::JS.base_dir = @game_dir
     boot_scripts(@game_dir).each do |script|
       path = "#{@game_dir}/#{script}"
       next unless File.exist?(path)
       begin
-        JS.eval_file(path)
+        MV::JS.eval_file(path)
       rescue StandardError => e
         $stderr.puts "[Tyrano] error loading #{script}: #{e.message}"
       end
@@ -98,7 +98,7 @@ class Tyrano
     # M3: install Tyrano host shims (DOM, localStorage, fetch, audio, canvas).
     # M4: fire tyrano.js init (window.onload or tyrano's own bootstrap).
     begin
-      JS.eval("if (typeof window.onload === 'function') { window.onload(); }")
+      MV::JS.eval("if (typeof window.onload === 'function') { window.onload(); }")
     rescue StandardError => e
       $stderr.puts "[Tyrano] error in window.onload: #{e.message}"
     end
