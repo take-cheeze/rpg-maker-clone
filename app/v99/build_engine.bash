@@ -24,20 +24,35 @@ def sub(pattern, repl, count=1):
         sys.exit(f"{source}: {pattern!r} matched {n} times")
 
 sub(r'^root="\$\(cd .*?$', f'root="{root}"')
-sub(r'^CPU="[^"]*"$', 'CPU="-mcpu=ck803"')
+# The code merger of nfcxx's QBE fork cuts about a fifth of the world's code and a tenth of the runtime's: those two are
+# compiled to assembly, their repeated instruction runs merged, and then assembled.
+sub(r'^CPU="[^"]*"$', r'''CPU="-mcpu=ck803"
+v99_cc() { # COMPILER ARGS...
+  local cc="$1" obj="" prev="" a args=()
+  shift
+  for a; do
+    [ "$prev" = -o ] && obj="$a"
+    prev="$a"
+  done
+  case "$obj" in */world.o | */mrbrt.o) ;; *) "$cc" "$@"; return ;; esac
+  local outline="${CSKY_OUTLINE:-$nfcxx/3rd/qbe/tools/csky-outline.py}"
+  if [ ! -f "$outline" ]; then
+    echo "v99: no code merger at $outline; building a larger engine (set CSKY_OUTLINE)" >&2
+    "$cc" "$@"
+    return
+  fi
+  for a; do
+    case "$a" in -c) args+=(-S) ;; "$obj") args+=("${obj%.o}.s") ;; *) args+=("$a") ;; esac
+  done
+  "$cc" "${args[@]}"
+  python3 -I "$outline" --as "${cc%gcc}as -mcpu=ck803" "${obj%.o}.s" "${obj%.o}.merged.s"
+  "$cc" $CPU -c "${obj%.o}.merged.s" -o "$obj"
+}
+CC="v99_cc $CC"''')
 sub(r'MRBBC_ONIGMO_HOST=arm-none-eabi', 'MRBBC_ONIGMO_HOST=csky-elf')
 sub(r'^# Clang\'s IR and machine outliners.*?(?=^CXX_SRCS=\()',
     'python3 -I "$root/app/v99/v99_engine_align.py" "$work/world.c"\n'
-    # the code merger of nfcxx's QBE fork cuts about a fifth of the world's code
-    'outline="${CSKY_OUTLINE:-$nfcxx/3rd/qbe/tools/csky-outline.py}"\n'
-    'if [ -f "$outline" ]; then\n'
-    '  $CC $COMMON_FLAGS -std=c99 -I"$rt" -S "$work/world.c" -o "$work/world.s"\n'
-    '  python3 -I "$outline" --as "${CC%gcc}as -mcpu=ck803" "$work/world.s" "$work/world.merged.s"\n'
-    '  $CC $COMMON_FLAGS -c "$work/world.merged.s" -o "$work/world.o"\n'
-    'else\n'
-    '  echo "v99: no code merger at $outline; building the larger engine (set CSKY_OUTLINE)" >&2\n'
-    '  $CC $COMMON_FLAGS -std=c99 -I"$rt" -c "$work/world.c" -o "$work/world.o"\n'
-    'fi\n')
+    '$CC $COMMON_FLAGS -std=c99 -I"$rt" -c "$work/world.c" -o "$work/world.o"\n')
 # more heap than the Wio: collect less often
 sub(r'-DMRBBC_GC_MIN_THRESHOLD=4096 -DMRBBC_GC_GROWTH_PERCENT=6',
     '-DMRBBC_GC_MIN_THRESHOLD=65536 -DMRBBC_GC_GROWTH_PERCENT=25')
