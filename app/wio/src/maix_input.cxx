@@ -25,7 +25,8 @@ namespace {
 
 constexpr int kSdaPin = 27;
 constexpr int kSclPin = 24;
-constexpr uint32_t kI2cHz = 400000;
+// The pad manages 400 kHz; 100 kHz is less upset by the speaker's amplifier.
+constexpr uint32_t kI2cHz = 100000;
 constexpr uint32_t kReadMs = 5;
 constexpr uint8_t kPadAddr = 0x4A;
 constexpr uint8_t kTouchAddr = 0x38;
@@ -43,6 +44,33 @@ Device g_pad = {kPadAddr, "gamepad", 0, 0};
 Device g_touch = {kTouchAddr, "touch", 0, 0};
 
 bool g_i2c_ready = false;
+
+// A device that lost a clock mid-byte holds SDA low and blocks everyone until
+// it is clocked out: nine pulses and a STOP by hand, the pins back as GPIOs.
+void i2c_recover() {
+  pinMode(kSdaPin, INPUT_PULLUP);
+  pinMode(kSclPin, INPUT_PULLUP);
+  delayMicroseconds(10);
+  if (digitalRead(kSdaPin) == LOW || digitalRead(kSclPin) == LOW) {
+    Serial.printf("maix-input: I2C stuck (SDA %d, SCL %d), recovering\n",
+                  digitalRead(kSdaPin), digitalRead(kSclPin));
+  }
+  for (int i = 0; i < 9; ++i) {
+    pinMode(kSclPin, OUTPUT);
+    digitalWrite(kSclPin, LOW);
+    delayMicroseconds(5);
+    pinMode(kSclPin, INPUT_PULLUP);
+    delayMicroseconds(5);
+  }
+  pinMode(kSdaPin, OUTPUT);
+  digitalWrite(kSdaPin, LOW);
+  delayMicroseconds(5);
+  pinMode(kSdaPin, INPUT_PULLUP);
+  delayMicroseconds(5);
+  fpioa_set_function(kSclPin, FUNC_I2C1_SCLK);
+  fpioa_set_function(kSdaPin, FUNC_I2C1_SDA);
+  g_i2c_ready = false;
+}
 
 // Points the controller at `addr`, which needs it idle and disabled.
 void i2c_target(uint8_t addr) {
@@ -88,7 +116,7 @@ bool i2c_read(Device* d, const uint8_t* reg, uint8_t* out, int n) {
       if (d->failures < 3)
         ++d->failures;
       d->retry_at = millis() + 1000;
-      g_i2c_ready = false;  // start the controller over
+      i2c_recover();
       return false;
     }
   }
@@ -110,7 +138,7 @@ bool i2c_write(Device* d, const uint8_t* bytes, int n) {
   }
   if (a->tx_abrt_source == 0 && millis() - t0 <= kReadMs)
     return true;
-  g_i2c_ready = false;
+  i2c_recover();
   return false;
 }
 
@@ -212,8 +240,7 @@ bool maix_i2c_read_reg(uint8_t addr, uint8_t reg, uint8_t* value) {
 }
 
 void maix_input_init(void) {
-  fpioa_set_function(kSclPin, FUNC_I2C1_SCLK);
-  fpioa_set_function(kSdaPin, FUNC_I2C1_SDA);
+  i2c_recover();  // a reset does not reset the devices
   for (const SideKey& k : kSideKeys)
     pinMode(k.pin, INPUT_PULLUP);
 }
