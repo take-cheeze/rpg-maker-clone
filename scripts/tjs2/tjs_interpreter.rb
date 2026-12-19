@@ -465,6 +465,7 @@ module TjsInterpreter
     def call_user_function(function, args)
       fn_scope = Scope.new(function.closure)
       function.params.each_with_index do |param_name, i|
+        next if param_name.nil?
         fn_scope.define(param_name, args[i])
       end
 
