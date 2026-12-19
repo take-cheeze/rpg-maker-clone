@@ -107,7 +107,8 @@ class RPG2k
         MOVE_TYPE_SHIFT = 19
 
         attr_reader :char
-        attr_accessor :id, :page, :page_number, :trigger, :route, :move_timer, :base_dir, :anim_phase, :anim_count,
+        attr_writer :page
+        attr_accessor :id, :page_number, :trigger, :route, :move_timer, :base_dir, :anim_phase, :anim_count,
                       :disp_x, :disp_y, :move_count, :slide_frac
 
         # The Game::Character is given here, so @char is set before any read
@@ -173,14 +174,22 @@ class RPG2k
           v
         end
 
+        # PAGE_BYTES: a built event keeps its page as the record's bytes, not the record (a parallel page excepted,
+        # see #page_record_to_keep): a record per event is heap a map full of events has no room for. Each read makes
+        # a new record, so pages are compared by #page_number.
+        def page
+          p = @page
+          p.is_a?(String) ? LCF::Array1D.new(p, { elements: LCF::Schema::MAP_EVENT_PAGE }) : p
+        end
+
         # LAZY_COMMANDS: the page's command list, decoded on the first read. Most events are never run or asked
-        # whether they have one, so their lists stay undecoded; the page record keeps the decode (LCF::Array1D#[]),
-        # so every read returns the same list.
+        # whether they have one, so their lists stay undecoded; the event keeps the decode, so every read returns the
+        # same list.
         def commands
           return @commands if @bits & F_COMMANDS_READ != 0
 
           @bits |= F_COMMANDS_READ
-          @commands = @page && LCF.field(@page, :event_commands)
+          @commands = @page && LCF.field(page, :event_commands)
         end
 
         private
@@ -1832,7 +1841,7 @@ class RPG2k
       # Build the runtime event list for the current map: the active page of
       # each event (per switch/variable/party conditions) becomes a movable
       # Game::Character, tagged with its trigger, command list and how it moves
-      # (autonomous move type, or a custom Game::MoveRoute). @event_tiles caches
+      # (autonomous move type, or a custom Game::MoveRoute). @event_tiles_by_pos caches
       # the tiles events occupy, for collision and markers.
       # `restore_route_index:` gates whether a fresh page-CUSTOM route's cursor
       # consults Game::State#map_event_route_index at all (see #build_event) --
@@ -1847,8 +1856,7 @@ class RPG2k
       # whatever this same event id's route was doing before the rebuild.
       def build_events(restore_route_index: true, placed: nil)
         @events = []
-        @event_tiles = {}
-        @event_tiles_by_pos = {}
+        reset_event_tiles
         reset_compact_events
         evs = @map.unit[:events]
         return unless evs
@@ -1857,15 +1865,15 @@ class RPG2k
           # A rebuild: the conditions are already read, so only the rows of events that land on a page are
           # (EVENT_TABLE: in id order, as they were first read).
           id = 0
-          while id < table.size
-            list = table[id]
+          while id < table.bytesize / 2
+            list = condition_list_of(id)
             rebuild_live_event(evs, id, list, restore_route_index, placed) if list && !@erased_events[id]
             id += 1
           end
         else
           # One table of the map's ids (EVENT_TABLE), so no array grows by doubling as the ids are read.
           ids = evs.id_limit
-          table = @event_conditions = Array.new(ids)
+          table = @event_conditions = "\0" * (ids * 2)
           reset_page_conditions
           @event_last_position.reserve(ids)
           @state.map_event_positions.reserve(ids)
@@ -1875,7 +1883,8 @@ class RPG2k
             # page (never touched again from here -- only #record_map_event_positions
             # keeps it current once the event actually goes live).
             @event_last_position[id] ||= Game::State.pack_position(ev[:x], ev[:y], nil)
-            list = table[id] = page_conditions(ev)
+            list = page_conditions(ev)
+            set_cu16(table, id * 2, list + 1)
             next if @erased_events[id] # an Erase Event lasts the whole visit
             conds = @condition_lists[list]
             page_number = select_page_number(conds)
@@ -1894,10 +1903,7 @@ class RPG2k
       # #build_events' rebuild for event +id+, whose pages are condition list +list+.
       def rebuild_live_event(evs, id, list, restore_route_index, placed)
         page_number = select_page_number(@condition_lists[list])
-        unless page_number
-          forget_event_page(id)
-          return
-        end
+        return unless page_number
 
         # The row is read only when something needs it: an unchanged compact record does not.
         ev = nil
@@ -1918,12 +1924,10 @@ class RPG2k
         placed.delete(id) if old
         return if placed && old.nil? && copy_compact_record(id, page_number)
 
-        page = kept_event_page(id, page_number)
+        page = old.page if old && old.page_number == page_number
+        page ||= kept_event_page(id, page_number)
         page ||= peeked || (ev ||= @map.unit[:events].peek(id))[:pages].peek(page_number)
-        if compact_event(id, ev, page, page_number, old, !placed.nil?)
-          forget_event_page(id)
-          return
-        end
+        return if compact_event(id, ev, page, page_number, old, !placed.nil?)
 
         e = build_event(id, ev, keep_event_page(id, page_number, page), page_number,
                         restore_route_index: restore_route_index)
@@ -1935,10 +1939,10 @@ class RPG2k
         @events.push(e)
       end
 
-      # PAGE_CACHE: the record of page +page_number+ of event +id+, kept while the event is built on that page. Events
-      # and pages are otherwise only peeked (LCF::Array2D#each_peek), and a page reads back as the same object while
-      # the event stays on it, which #carry_event_state and #build_parallels test. Only the page the event was last
-      # built on is kept, so the pages of events that keep switching do not pile up for the rest of the visit.
+      # PAGE_CACHE: page +page_number+ of event +id+. A built event holds its own record, and a rebuild that stays on the
+      # page passes it on (#build_live_event), which #carry_event_state and #build_parallels test by identity. Only a
+      # parallel page is also kept here: its interpreter outlives the event's absence, and takes the event back by the
+      # identity of the page's command list.
       def event_page(id, page_number)
         kept_event_page(id, page_number) ||
           keep_event_page(id, page_number, @map.unit[:events].peek(id)[:pages].peek(page_number))
@@ -1946,42 +1950,37 @@ class RPG2k
 
       # The page #keep_event_page kept for event +id+ if it is page +page_number+, else nil.
       def kept_event_page(id, page_number)
-        numbers = @event_page_numbers
-        numbers && numbers[id] == page_number ? @event_pages[id] : nil
+        @event_page_numbers[id] == page_number ? @event_pages[id] : nil
       end
 
-      # Keep +page+, a peek of page +page_number+ of event +id+, as #event_page's record unless that page is kept
-      # already; a page kept for another number is dropped.
+      # Keep +page+, page +page_number+ of event +id+, if it is a parallel page; the event is built on it, so a page
+      # kept for another number is dropped. Returns +page+.
       def keep_event_page(id, page_number, page)
-        kept = kept_event_page(id, page_number)
-        return kept if kept
-
-        (@event_page_numbers ||= {})[id] = page_number
-        (@event_pages ||= {})[id] = page
-      end
-
-      # Drop event +id+'s kept page once it is no full event (compact, or on no page): only a page an event is built on
-      # is compared by identity, so its next build may peek the page again -- except a parallel page, whose interpreter
-      # #build_parallels carries over an absence and takes back by the identity of the page's command list.
-      def forget_event_page(id)
-        pages = @event_pages
-        page = pages && pages[id]
-        return unless page
-        return if page_trigger(page) == TRIGGER_PARALLEL
-
-        pages.delete(id)
-        @event_page_numbers.delete(id)
+        if page_trigger(page) == TRIGGER_PARALLEL
+          @event_page_numbers[id] = page_number
+          @event_pages[id] = page
+        else
+          @event_page_numbers.delete(id)
+          @event_pages.delete(id)
+        end
+        page
       end
 
       # PAGE_CONDITIONS: an event's pages as [page id, condition, ...], kept per visit in @condition_lists, so
-      # choosing a page (#select_page_number) reads no event row; @event_conditions[id] is its list's index
-      # (EVENT_TABLE: an Array by event id, walked with while loops, so a sweep makes no snapshot of it). Equal
+      # choosing a page (#select_page_number) reads no event row; @event_conditions holds each list's index + 1
+      # (EVENT_TABLE: two bytes per event id, 0 for no event, walked with while loops). Equal
       # conditions share one record and equal lists one list: a map repeats the same few, and both are only read.
       def reset_page_conditions
         @shared_conditions = {}
         @condition_lists = []
         @condition_list_index = {}
         @condition_ids = []
+      end
+
+      # Event +id+'s @condition_lists index (EVENT_TABLE), or nil.
+      def condition_list_of(id)
+        v = cu16(@event_conditions, id * 2)
+        v == 0 ? nil : v - 1
       end
 
       # The @condition_lists index of +ev+'s page list. The pages it read stay in @peeked_pages, in list order,
@@ -2073,6 +2072,14 @@ class RPG2k
         build_event_at(id, page, page_number, x, y, dir, restore_route_index)
       end
 
+      # What a MapEventState keeps of +page+ (PAGE_BYTES). A parallel page stays a record: #build_parallels tests the
+      # identity of its command list.
+      def page_record_to_keep(page)
+        return page unless page.is_a?(LCF::Array1D) && page_trigger(page) != TRIGGER_PARALLEL
+
+        page.lazy_bytes || page
+      end
+
       # #build_event's MapEventState for event +id+ on +page+, standing on (+x+, +y+) facing +dir+.
       def build_event_at(id, page, page_number, x, y, dir, restore_route_index)
         ch = Game::Character.new(x, y, dir)
@@ -2125,7 +2132,7 @@ class RPG2k
         # every other field #build_event owns before this returns.
         event = MapEventState.new(ch)
         event.id = id
-        event.page = page
+        event.page = page_record_to_keep(page)
         event.page_number = page_number
         event.trigger = page_trigger(page)
         event.guarded = page_guarded(page)
@@ -2191,7 +2198,12 @@ class RPG2k
             pos = Game::State.pack_position(ch.x, ch.y, ch.direction)
             @state.map_event_positions[id] = pos
           end
-          @state.map_event_route_index[id] = e.route.cursor if e.route
+          if e.route
+            cursors = @state.map_event_route_index
+            conditions = @event_conditions
+            cursors.reserve(conditions.bytesize / 2) if conditions && cursors.is_a?(Game::EventPositions)
+            cursors[id] = e.route.cursor
+          end
           # Also keeps @event_last_position current for #event_id_at's hidden-
           # event fallback -- see #build_events' seeding comment.
           @event_last_position[id] = pos
@@ -2288,10 +2300,15 @@ class RPG2k
         EventResolver.new(common, map_events)
       end
 
+      # Empty the occupied-tile tables (TILE_BLOCKERS, TILE_PICK).
+      def reset_event_tiles
+        @event_tiles_by_pos = {}
+        @tiles_without_pick = {}
+      end
+
       # Recompute the occupied-tile set from the events' current positions.
       def rebuild_event_tiles
-        @event_tiles = {}
-        @event_tiles_by_pos = {}
+        reset_event_tiles
         # In id order across @events and the compact records, so each tile's last writer is the one it always was.
         evs = @events
         n = evs.size
@@ -2305,7 +2322,7 @@ class RPG2k
             b = coff(s)
             x = cu16(c, b + C_X)
             y = cu16(c, b + C_Y)
-            @event_tiles.delete(tile_key(x, y))
+            drop_tile_pick(tile_key(x, y))
             compact_set_winner(x, y, s)
             cid = next_compact_id(cid + 1)
           else
@@ -2327,32 +2344,28 @@ class RPG2k
         nil
       end
 
-      # TILE_KEY: tile (x, y)'s key in @event_tiles and @event_tiles_by_pos: an Integer, so an entry allocates no
-      # [x, y] key. A map is at most 500 tiles a side, so two tiles never share a key.
+      # TILE_KEY: tile (x, y)'s key in @event_tiles_by_pos: an Integer, so an entry allocates no [x, y] key. A map is
+      # at most 500 tiles a side, so two tiles never share a key.
       def tile_key(x, y)
         y * 0x10000 + x
       end
 
-      # Record event `e` as occupying (x, y) in both occupied-tile caches:
-      # `@event_tiles`, which keeps a single event per tile (last write wins,
-      # i.e. highest id -- see #event_id_at) for the "pick one event here"
-      # queries (#event_at, action/touch triggers, encounter suppression), and
-      # `@event_tiles_by_pos`, which keeps *every* live event on the tile for
-      # #blockers_at. Two events legitimately share a tile in RPG2000 whenever
-      # their priority types differ (a below-characters decal under a
-      # same-as-characters NPC, say) -- collision has to see all of them, or a
-      # blocking event can go unnoticed just because another one sharing its
-      # tile was indexed after it.
+      # Record event `e` as occupying (x, y), as its tile's pick (#tile_pick). Two events legitimately share a tile in
+      # RPG2000 whenever their priority types differ (a below-characters decal under a same-as-characters NPC, say) --
+      # collision has to see all of them (#blockers_at).
       def index_event_tile(e, x, y)
         compact_set_winner(x, y, nil) unless @compact_live == 0
         k = tile_key(x, y)
-        @event_tiles[k] = e
         add_tile_blocker(k, e)
+        @tiles_without_pick.delete(k)
         e
       end
 
       # TILE_BLOCKERS: an @event_tiles_by_pos value is the one event on its tile, or an Array once a second one joins,
       # so a tile with one event holds no Array (#blockers_at reads both).
+      # TILE_PICK: the one event on a tile that "which event is here" queries answer with (last write wins, i.e. highest
+      # id -- see #event_id_at) is the last of that value, unless the tile is in @tiles_without_pick (the pick left, or
+      # a compact record holds it).
       def add_tile_blocker(k, e)
         cur = @event_tiles_by_pos[k]
         if cur.nil?
@@ -2364,31 +2377,56 @@ class RPG2k
         end
       end
 
-      # Undo #index_event_tile for event `e` at (x, y): drops it from the
-      # single-event cache only if it is still the one recorded there (a
-      # same-tile companion may have since taken over that slot), and always
-      # drops it from the multi-event list, pruning the list entirely once
-      # empty so #blockers_at's `@event_tiles_by_pos` miss stays a
-      # plain nil rather than accumulating empty arrays.
+      # +e+ joins tile +k+ without becoming its pick.
+      def add_unpicked_blocker(k, e)
+        cur = @event_tiles_by_pos[k]
+        if cur.nil?
+          @event_tiles_by_pos[k] = e
+          @tiles_without_pick[k] = true
+        elsif cur.is_a?(Array)
+          cur.unshift(e)
+        else
+          @event_tiles_by_pos[k] = [e, cur]
+        end
+      end
+
+      def drop_tile_pick(k)
+        @tiles_without_pick[k] = true if @event_tiles_by_pos[k]
+      end
+
+      def tile_pick(k)
+        v = @event_tiles_by_pos[k]
+        return nil unless v
+        return nil if @tiles_without_pick[k]
+        v.is_a?(Array) ? v[-1] : v
+      end
+
+      # Undo #index_event_tile for event `e` at (x, y): the tile loses its pick only if it is `e` (a same-tile
+      # companion may have since taken over), and an emptied tile is dropped so #blockers_at's miss stays a plain nil.
       def deindex_event_tile(e, x, y)
         k = tile_key(x, y)
-        @event_tiles.delete(k) if @event_tiles[k].equal?(e)
         list = @event_tiles_by_pos[k]
         return unless list
         unless list.is_a?(Array)
-          @event_tiles_by_pos.delete(k) if list.equal?(e)
+          if list.equal?(e)
+            @event_tiles_by_pos.delete(k)
+            @tiles_without_pick.delete(k)
+          end
           return
         end
+        picked = tile_pick(k).equal?(e)
         list.delete_if { |o| o.equal?(e) }
+        @tiles_without_pick[k] = true if picked
         if list.empty?
           @event_tiles_by_pos.delete(k)
+          @tiles_without_pick.delete(k)
         elsif list.size == 1
           @event_tiles_by_pos[k] = list[0]
         end
       end
 
       # Every live event occupying (x, y), for collision -- unlike
-      # `@event_tiles` (a single, last-write-wins event meant for
+      # #tile_pick (a single, last-write-wins event meant for
       # "which one event is here" queries), this answers "is *anything* here
       # that would block", so two events sharing a tile on different priority
       # types both get a say instead of one silently shadowing the other.
@@ -2423,7 +2461,7 @@ class RPG2k
       CF_LAYER = 3
       CF_OVERLAP = 4
       CF_TRANSLUCENT = 8
-      CF_WINNER = 16  # this record is @event_tiles' one event on its tile (see #index_event_tile)
+      CF_WINNER = 16  # this record is its tile's pick (TILE_PICK)
       CF_GONE = 32    # expanded: the MapEventState in @events stands for it now
       # COMPACT_CHUNKS: @compact is an Array of chunks of CCHUNK records, one String each, and @compact_n counts the
       # records: record s is at byte (s & CCHUNK_MASK) * CREC of chunk s >> CCHUNK_SHIFT (#crec, #coff). A big map's
@@ -2697,7 +2735,7 @@ class RPG2k
         cu16(c, b + C_Y) == y && cu16(c, b + C_X) == x ? lo : nil
       end
 
-      # The record that is @event_tiles' one event on (x, y) (CF_WINNER), or nil.
+      # The record that is the pick of (x, y) (CF_WINNER), or nil.
       def compact_winner_at(x, y)
         return nil if @compact_live == 0
         s = compact_first_at(x, y)
@@ -2798,8 +2836,12 @@ class RPG2k
         i += 1 while i < evs.size && evs[i].id < id
         evs.insert(i, e)
         k = tile_key(x, y)
-        @event_tiles[k] = e if f & CF_WINNER != 0
-        add_tile_blocker(k, e)
+        if f & CF_WINNER != 0
+          add_tile_blocker(k, e)
+          @tiles_without_pick.delete(k)
+        else
+          add_unpicked_blocker(k, e)
+        end
         e
       end
 
@@ -3228,11 +3270,11 @@ class RPG2k
         # appearance condition goes false *mid-run* keeps executing in the
         # background rather than being aborted -- it just has nothing left to
         # draw or collide with. #build_events already drops such an event from
-        # @events/@event_tiles entirely (no page satisfied its conditions), so
+        # @events/@event_tiles_by_pos entirely (no page satisfied its conditions), so
         # without this it would silently vanish from @parallels too, on the
         # very next in-place page-reselection sweep this same event's own
         # write triggers. Carried forward under its stale event/character
-        # reference -- unreachable from @events/@event_tiles, so harmless --
+        # reference -- unreachable from @events/@event_tiles_by_pos, so harmless --
         # for as long as it keeps running; only while `preserve_map_events` is
         # set (an in-place, same-map reselection), matching every other
         # bystander-preservation rule in this method. If its conditions later
@@ -3828,7 +3870,7 @@ class RPG2k
 
       # The event currently standing on tile (x, y), or nil.
       def event_at(x, y)
-        e = @event_tiles[tile_key(x, y)]
+        e = tile_pick(tile_key(x, y))
         return e if e
         s = compact_winner_at(x, y)
         s ? expand_compact(s) : nil
@@ -3836,7 +3878,7 @@ class RPG2k
 
       # #event_at's event's trigger, without expanding a compact one; nil for none.
       def event_trigger_at(x, y)
-        e = @event_tiles[tile_key(x, y)]
+        e = tile_pick(tile_key(x, y))
         return e.trigger if e
         s = compact_winner_at(x, y)
         s ? crec(@compact, s).getbyte(coff(s) + C_TRIGGER) : nil
@@ -4108,7 +4150,7 @@ class RPG2k
       # ground underneath at all — yado.tk: an airship can never land on a
       # tile a map event occupies, regardless of terrain. Flying itself
       # ignores events entirely (#vehicle_passable?'s airship branch never
-      # reads @event_tiles, so the airship can cruise directly over a
+      # reads the tile tables, so the airship can cruise directly over a
       # below-characters event a walking hero would just as happily overlap),
       # so this is the one place events reach it at all. Ported from a
       # reference implementation, NOT independently confirmed against
@@ -5117,9 +5159,9 @@ class RPG2k
         table = @event_conditions
         changed = false
         id = 0
-        n = table ? table.size : 0
+        n = table ? table.bytesize / 2 : 0
         while id < n && !changed
-          list = table[id]
+          list = condition_list_of(id)
           if list && !@erased_events[id]
             changed = event_page_changed?(id, list, party_moved, timer_moved, sw_dirty, var_dirty)
           end
@@ -5266,11 +5308,12 @@ class RPG2k
         ec.facing_locked = oc.facing_locked
         ec.animation_stopped = oc.animation_stopped
         ec.transparency = oc.transparency
-        ec.set_graphic(oc.graphic_name, oc.graphic_index) if old.page.equal?(e.page)
+        same_page = old.page_number == e.page_number
+        ec.set_graphic(oc.graphic_name, oc.graphic_index) if same_page
         return unless e.move_type == Game::MoveType::CUSTOM &&
                       old.move_type == Game::MoveType::CUSTOM
 
-        e.route = old.route if Game::MoveRoute.same_route?(page_move_route(old.page), page_move_route(e.page))
+        e.route = old.route if same_page || Game::MoveRoute.same_route?(page_move_route(old.page), page_move_route(e.page))
       end
 
       # -- Halt All Movement --------------------------------------------------
@@ -6494,7 +6537,7 @@ class RPG2k
       # to the highest of them.
       def event_id_at(x, y)
         best = 0
-        ev = @event_tiles[tile_key(x, y)]
+        ev = tile_pick(tile_key(x, y))
         if ev
           best = ev.id
         elsif (s = compact_winner_at(x, y))
@@ -10084,7 +10127,7 @@ class RPG2k
         # though #new_parallel now knows how to resume one -- this reset is
         # what keeps that true.
         @state.map_event_positions = Game::EventPositions.new
-        @state.map_event_route_index = {}
+        @state.map_event_route_index = Game::EventPositions.new
         @state.map_event_exec = {}
         # Tiles #warn_stale_terrain has already reported are per-visit too, same
         # reasoning as the tables above -- a stale reference on the map being

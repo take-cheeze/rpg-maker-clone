@@ -366,6 +366,7 @@ def live_fields(st)
     message_config: message_config_fields(st.message_config),
     weather: st.weather.to_h,
     map_event_positions: event_positions_h(st.map_event_positions),
+    map_event_route_index: event_positions_h(st.map_event_route_index),
     screen: ivars_of(st.screen, :pan_x, :pan_y, :pan_tx, :pan_ty, :pan_step, :pan_locked),
     pictures: st.instance_variable_get(:@pictures).each_with_object({}) { |(id, p), out| out[id] = p.to_h },
     vehicles: { boat: vehicle_fields(st.vehicle(:boat)), ship: vehicle_fields(st.vehicle(:ship)),
