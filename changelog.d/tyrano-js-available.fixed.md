@@ -1,0 +1,1 @@
+- TyranoScript: `Tyrano.js_available?` reports the JavaScript engine in compiled builds too.

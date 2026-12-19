@@ -61,7 +61,7 @@ class Tyrano
   # True once the quickjs-ng engine is compiled into this build. Tyrano reuses
   # the same embedded runtime as MV/MZ.
   def self.js_available?
-    defined?(JS) ? true : false
+    const_defined?(:JS)
   end
 
   # True once the host globals, IO, event loop and Canvas2D bridge are wired
