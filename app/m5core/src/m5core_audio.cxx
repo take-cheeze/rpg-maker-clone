@@ -8,17 +8,22 @@
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <atomic>
+#include <new>
 
 #include "Arduino.h"
 #include "cardputer_sd.h"
 #include "driver/dac_continuous.h"
 #include "esp_log.h"
+#include "esp_partition.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
+#include "midi_synth.h"
 #include "rgss_audio.hxx"
 
 extern "C" const RgssAudioBackend* wio_audio_backend(void);
@@ -30,6 +35,8 @@ constexpr uint32_t kRate = 22050;
 constexpr int kVoices = 3;
 constexpr size_t kBlock = 256;
 constexpr size_t kRead = 1024;
+// A music file's size limit; the whole of it sits in the heap while it plays.
+constexpr size_t kMaxSong = 128 * 1024;
 // DAC steps either side of the middle. The speaker is loud: music stays low.
 constexpr int kToneLevel = 12;
 
@@ -40,6 +47,14 @@ struct Sound {
   uint8_t frame;  // bytes
   uint8_t bits;
   int volume;  // 0..100
+};
+
+// What the engine task asks of the mixer.
+struct Command {
+  enum Kind { kSound, kPlay, kJingle, kStop, kStopJingle, kVolume } kind;
+  Sound sound;
+  SynthSong* song;
+  int volume, tempo, fade_ms;
 };
 
 struct Voice {
@@ -55,6 +70,10 @@ dac_continuous_handle_t g_dac;
 QueueHandle_t g_queue;
 std::atomic<uint32_t> g_tone_step{0};  // phase per output sample, 32-bit turn
 Voice g_voices[kVoices];
+// Null without a sound bank: then the music is wio_audio.cxx's square wave.
+SynthBank* g_bank;
+Synth* g_synth;
+std::atomic<uint32_t> g_music_ms{0};
 
 void release(Voice* v) {
   close(v->sound.fd);
@@ -113,19 +132,54 @@ int next(Voice* v) {
   return sample * s.volume / 100;
 }
 
+void apply(const Command& c) {
+  switch (c.kind) {
+    case Command::kSound:
+      start(c.sound);
+      break;
+    case Command::kPlay:
+      g_synth->play(c.song, c.volume, c.tempo, c.fade_ms);
+      break;
+    case Command::kJingle:
+      g_synth->jingle(c.song, c.volume, c.tempo, c.fade_ms);
+      break;
+    case Command::kStop:
+      g_synth->stop(c.fade_ms);
+      break;
+    case Command::kStopJingle:
+      g_synth->stop_jingle(c.fade_ms);
+      break;
+    case Command::kVolume:
+      g_synth->volume(c.volume);
+      break;
+  }
+}
+
 void mix_task(void*) {
   static uint8_t out[kBlock];
   uint32_t phase = 0;
   // The DAC rests at 0 and climbs to the middle only while something sounds:
   // a jump between the two is an audible pop.
   int bias = 0;
+  static int32_t music[kBlock];
+  int error = 0;  // what the last sample lost to 8 bits, carried into the next
+  int64_t busy_us = 0, blocks = 0;
   for (;;) {
-    Sound s;
-    while (xQueueReceive(g_queue, &s, 0) == pdTRUE)
-      start(s);
+    Command c;
+    while (xQueueReceive(g_queue, &c, 0) == pdTRUE)
+      apply(c);
+    const int64_t began = esp_timer_get_time();
+    memset(music, 0, sizeof(music));
+    const bool playing = g_synth && g_synth->sounding();
+    if (g_synth) {
+      g_synth->render(music, kBlock);
+      g_music_ms.store(g_synth->position_ms());
+      while (SynthSong* done = g_synth->take_finished())
+        synth_song_free(done);
+    }
     const uint32_t tone_step = g_tone_step.load();
     for (size_t i = 0; i < kBlock; ++i) {
-      bool live = tone_step != 0;
+      bool live = tone_step != 0 || playing;
       int mix = 0;
       if (tone_step) {
         phase += tone_step;
@@ -136,12 +190,24 @@ void mix_task(void*) {
           live = true;
           mix += next(&v) >> 9;  // half scale
         }
+      const int fine = music[i] / 2 + error;
+      mix += fine >> 8;
+      error = fine & 0xFF;
       if (live && bias < 128)
         ++bias;
       else if (!live && bias > 0)
         --bias;
       const int value = bias + mix;
       out[i] = value < 0 ? 0 : value > 255 ? 255 : value;
+    }
+    if (playing) {
+      busy_us += esp_timer_get_time() - began;
+      // Every 30 s of music: the share of real time the synth takes.
+      if (++blocks == 30 * kRate / kBlock) {
+        ESP_LOGI(kTag, "audio: mixer load %d%%",
+                 static_cast<int>(busy_us * kRate / (blocks * kBlock * 10000)));
+        busy_us = blocks = 0;
+      }
     }
     const esp_err_t err =
         dac_continuous_write(g_dac, out, sizeof(out), nullptr, -1);
@@ -193,12 +259,99 @@ bool wav_open(int fd, int pitch, Sound* s) {
   return false;
 }
 
-void send(const Sound& s) {
-  if (xQueueSend(g_queue, &s, pdMS_TO_TICKS(100)) == pdTRUE)
+void send(const Command& c) {
+  if (xQueueSend(g_queue, &c, pdMS_TO_TICKS(100)) == pdTRUE)
     return;
   ESP_LOGE(kTag, "audio: the mixer is not taking sounds");
-  if (s.fd >= 0)
-    close(s.fd);
+  if (c.kind == Command::kSound && c.sound.fd >= 0)
+    close(c.sound.fd);
+  synth_song_free(c.song);
+}
+
+void send(const Sound& s) {
+  send(Command{Command::kSound, s, nullptr, 0, 0, 0});
+}
+
+void send(Command::Kind kind,
+          SynthSong* song = nullptr,
+          int volume = 0,
+          int tempo = 100,
+          int fade_ms = 0) {
+  send(Command{kind, Sound{}, song, volume, tempo, fade_ms});
+}
+
+// The engine task reads the file, so the mixer never waits on the card. `path`
+// is the engine's (/rom); null when it is not a MIDI file the synth takes.
+SynthSong* load_song(const char* path) {
+  struct stat st;
+  const int fd = path ? open(path, O_RDONLY) : -1;
+  if (fd < 0 || fstat(fd, &st) != 0 || st.st_size <= 0 ||
+      static_cast<size_t>(st.st_size) > kMaxSong) {
+    ESP_LOGW(kTag, "audio: cannot play %s", path ? path : "(no file)");
+    if (fd >= 0)
+      close(fd);
+    return nullptr;
+  }
+  const size_t size = st.st_size;
+  uint8_t* data = static_cast<uint8_t*>(malloc(size));
+  size_t got = 0;
+  while (data && got < size) {
+    const ssize_t n = read(fd, data + got, size - got);
+    if (n <= 0)
+      break;
+    got += n;
+  }
+  close(fd);
+  SynthSong* song = nullptr;
+  if (got == size)
+    song = synth_song_load(g_bank, data, size);
+  else
+    free(data);
+  if (!song)
+    ESP_LOGW(kTag, "audio: %s did not load", path);
+  return song;
+}
+
+// A file that does not load silences the music, as a missing one should.
+void bgm_play(const char* path, int volume, int pitch, int, int fadein_ms) {
+  send(Command::kPlay, load_song(path), volume, pitch, fadein_ms);
+}
+void bgm_volume(int volume) {
+  send(Command::kVolume, nullptr, volume);
+}
+void bgm_stop() {
+  send(Command::kStop);
+}
+void bgm_fade(int ms) {
+  send(Command::kStop, nullptr, 0, 100, ms);
+}
+int bgm_pos() {
+  return static_cast<int>(g_music_ms.load());
+}
+void me_play(const char* path, int volume, int pitch, int fadein_ms) {
+  send(Command::kJingle, load_song(path), volume, pitch, fadein_ms);
+}
+void me_stop() {
+  send(Command::kStopJingle);
+}
+void me_fade(int ms) {
+  send(Command::kStopJingle, nullptr, 0, 100, ms);
+}
+
+bool bank_read(void* ctx, uint32_t off, void* dst, size_t n) {
+  return esp_partition_read(static_cast<const esp_partition_t*>(ctx), off, dst,
+                            n) == ESP_OK;
+}
+
+void synth_begin() {
+  const esp_partition_t* part = esp_partition_find_first(
+      ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "bank");
+  g_bank = part ? synth_bank_open(bank_read, const_cast<esp_partition_t*>(part))
+                : nullptr;
+  if (g_bank)
+    g_synth = new (std::nothrow) Synth(g_bank);
+  if (!g_synth)
+    ESP_LOGW(kTag, "audio: no sound bank flashed, the music is a buzzer");
 }
 
 // `name` is the game's own (RGSS_AUDIO_SE_PATHLESS), so one open finds the file
@@ -259,10 +412,11 @@ void noTone(uint8_t) {
 }
 
 void m5core_audio_install() {
-  g_queue = xQueueCreate(4, sizeof(Sound));
+  g_queue = xQueueCreate(8, sizeof(Command));
+  synth_begin();
   // Above the engine and on the other core, so a slow frame does not starve it.
   if (!g_queue || !dac_begin() ||
-      xTaskCreatePinnedToCore(mix_task, "audio", 3072, nullptr, 6, nullptr,
+      xTaskCreatePinnedToCore(mix_task, "audio", 6144, nullptr, 6, nullptr,
                               0) != pdPASS) {
     ESP_LOGE(kTag, "audio: no sound, the mixer did not start");
     return;
@@ -270,5 +424,15 @@ void m5core_audio_install() {
   RgssAudioBackend backend = *wio_audio_backend();
   backend.se_play = se_play;
   backend.se_stop = se_stop;
+  if (g_synth) {
+    backend.bgm_play = bgm_play;
+    backend.bgm_volume = bgm_volume;
+    backend.bgm_stop = bgm_stop;
+    backend.bgm_fade = bgm_fade;
+    backend.bgm_pos = bgm_pos;
+    backend.me_play = me_play;
+    backend.me_stop = me_stop;
+    backend.me_fade = me_fade;
+  }
   rgss_audio_install_backend(&backend);
 }

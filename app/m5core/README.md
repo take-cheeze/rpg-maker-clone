@@ -24,8 +24,15 @@ scripts/cardputer/sd_upload.py /dev/ttyUSB0 format    # FAT32
 scripts/cardputer/sd_upload.py /dev/ttyUSB0 put GAME_DIR build-m5core/mrbbc/gen_rgss/gothic.bin
 ```
 
-Music is the `.mid` files played one note at a time on the speaker. Sound effects are the WAV files in `Sound/` (PCM, 8 or
-16-bit), three at once; WAV music is silent.
+Music is the `.mid` files, played with the instruments of a General MIDI SoundFont. Build with `SOUNDFONT=my.sf2`
+(default: `/usr/share/sounds/sf2/TimGM6mb.sf2`) and flash the bank it writes, once; it has to be under 9 MB. Without one
+the music is a one-note buzzer.
+
+```sh
+esptool.py -c esp32 -b 921600 write_flash 0x700000 build-m5core/sound_bank.bin
+```
+
+Sound effects are the WAV files in `Sound/` (PCM, 8 or 16-bit), three at once; WAV music is silent.
 
 A FACES Gamepad Face gives the D-pad, A (confirm), B (cancel), Select and Start. The front buttons are cancel, down,
 confirm.
