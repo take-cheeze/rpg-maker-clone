@@ -47,6 +47,11 @@ sub(r'^OBJS=\("\$work/mrbrt\.o"', 'CXX_SRCS+=("$root/mruby-rgss/src/wio_input_br
 open(dest, "w").write(s)
 PY
 
+# Measured for size on this CPU (about 64 KB): no scheduling after register allocation, which keeps repeated
+# sequences alike for the merger, and fewer register saves around calls.
+size_flags="-fno-schedule-insns2 -fno-caller-saves -fno-cse-follow-jumps"
+
+MRBBC_EXTRA_FLAGS="$size_flags ${MRBBC_EXTRA_FLAGS:-}" \
 CC_ARM="${tool}gcc" CXX_ARM="${tool}g++" AR_ARM="${tool}gcc-ar" OBJDUMP_ARM="${tool}objdump" WIO_LTO=0 \
   MRBBC_BOARD_DEFS="-DWIO_TERMINAL -DF_CPU=240000000L" WIO_WORLD_STRIP="${WIO_WORLD_STRIP:-nofloat,inline,profiler}" \
   RGSS_SHINONOME_GOTHIC_SD_PATH="${RGSS_SHINONOME_GOTHIC_SD_PATH-/v99/gothic.bin}" \
