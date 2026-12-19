@@ -196,12 +196,12 @@ class RPG2k
           v
         end
 
-        # PAGE_BYTES: a built event keeps its page as the record's bytes, not the record (a parallel page excepted,
-        # see #page_record_to_keep): a record per event is heap a map full of events has no room for. Each read makes
-        # a new record, so pages are compared by #page_number.
+        # PAGE_TABLE: a built event keeps the map's event table in place of its page's record (a parallel page excepted,
+        # see #page_record_to_keep): a record or its bytes per event is heap a map full of events has no room for. Each
+        # read makes a new record, so pages are compared by #page_number.
         def page
           p = @page
-          p.is_a?(String) ? LCF::Array1D.new(p, { elements: LCF::Schema::MAP_EVENT_PAGE }) : p
+          p.is_a?(LCF::Array2D) ? p.peek(id)[:pages].peek(@page_number) : p
         end
 
         # LAZY_COMMANDS: the page's command list, decoded on the first read. Most events are never run or asked
@@ -2097,12 +2097,14 @@ class RPG2k
         build_event_at(id, page, page_number, x, y, dir, restore_route_index)
       end
 
-      # What a MapEventState keeps of +page+ (PAGE_BYTES). A parallel page stays a record: #build_parallels tests the
-      # identity of its command list.
+      # What a MapEventState keeps of +page+ (PAGE_TABLE): the table it came from, or the record itself when it is a
+      # parallel page (#build_parallels tests the identity of its command list) or one something wrote, which the table
+      # no longer reads back.
       def page_record_to_keep(page)
         return page unless page.is_a?(LCF::Array1D) && page_trigger(page) != TRIGGER_PARALLEL
 
-        page.lazy_bytes || page
+        events = @map.unit[:events]
+        events.is_a?(LCF::Array2D) && page.lazy_bytes ? events : page
       end
 
       # #build_event's MapEventState for event +id+ on +page+, standing on (+x+, +y+) facing +dir+.
