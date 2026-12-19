@@ -8,6 +8,7 @@
 #include <mruby.h>
 
 #include "cardputer_hw.h"
+#include "cardputer_sd.h"
 #include "cardputer_upload.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -19,6 +20,10 @@
 
 extern "C" unsigned rgss_wio_mrb_state_size(void);
 const char* wio_game_files_begin();
+#ifdef M5CORE
+#include "m5core_audio.h"
+#include "m5core_power.h"
+#endif
 
 namespace {
 
@@ -40,6 +45,9 @@ void status(uint16_t colour, const char* text) {
 
 [[noreturn]] void stop(const char* title, const char* detail) {
   wio_display_set_flush_hook(nullptr);
+#ifdef M5CORE
+  m5core_audio_pause();  // the music would play on
+#endif
   wio_display_text(160, 100, kRed, 320, title);
   wio_logf("[Cardputer] STOPPED: %s: %s (heap %u free, largest %u)\n", title,
            detail,
@@ -52,6 +60,9 @@ void status(uint16_t colour, const char* text) {
 
 void engine_task(void*) {
   wio_input_init();
+#ifdef M5CORE
+  m5core_power_begin();
+#endif
   if (!wio_display_begin(320, 240))
     stop("Cannot start", "the panel did not come up");
   char banner[48];
@@ -61,10 +72,14 @@ void engine_task(void*) {
     stop("Cannot start",
          "mrb_state differs between libmruby and the firmware: rebuild both");
   cardputer_upload_poll();
+#ifdef M5CORE
+  m5core_audio_install();
+#endif
   status(kWhite, wio_game_files_begin());
   if (!wio_game_rom_present())
     stop("No game",
          "put the game folder's contents in /rpg2k on a FAT32 microSD card");
+  cardputer_pack_update();
 
   WioGameOptions opt;
   const char* step = "";
@@ -96,6 +111,9 @@ void engine_task(void*) {
           "[Cardputer] frame %ld: scene %s, heap %u free\n", frames, scene,
           static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)));
     ++frames;
+#ifdef M5CORE
+    m5core_power_poll();
+#endif
     vTaskDelay(1);  // the idle task and the USB console get their share
   }
 }

@@ -150,6 +150,11 @@ void put(size_t size, const char* rel) {
     return;
   }
   make_parents(full);
+  // The card has no clock to date the change with: convert the pictures again.
+  if (strncmp(rel, "rpg2k/Sound/", 12) != 0 &&
+      strncmp(rel, "rpg2k/Music/", 12) != 0 &&
+      strcmp(rel, "rpg2k/wio_bitmaps.bin") != 0)
+    unlink(CARD_GAME_DIR "/wio_bitmaps.bin");
   const int fd = open(full, O_WRONLY | O_CREAT | O_TRUNC, 0666);
   if (fd < 0) {
     reply("error open: %s", strerror(errno));

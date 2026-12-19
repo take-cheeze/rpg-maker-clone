@@ -34,10 +34,12 @@ void delayMicroseconds(uint32_t us) {
   }
 }
 
+#ifndef M5CORE
 // RGSS::Audio has no output yet: the speaker is an ES8311 on I2S, not a pin a
 // square wave can drive.
 void noTone(uint8_t) {}
 void tone(uint8_t, unsigned int, unsigned long) {}
+#endif
 
 // Flash-mapped data (DROM) is read-only; the SRAM above it is not.
 mrb_bool mrb_ro_data_p(const char* p) {

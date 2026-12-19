@@ -45,7 +45,7 @@ the heap at every scene change) is on the USB serial/JTAG port.
 | Flash | 3.3 MB of the 6 MB factory slot (engine code and tables 3.6 MB in `libmruby.a`, XIP) |
 | Static RAM | 43 KB data+bss, 58 KB IRAM code |
 | Heap | what ESP-IDF leaves of the 512 KB, minus the engine task's 48 KB stack, the 10 KB game strip and the card's buffers; not measured, read it from the first log line |
-| Pictures | decoded into the heap: the database and maps are mapped from a 2 MB flash cache; images have no cache |
+| Pictures | converted on the board into `wio_bitmaps.bin` on the card, drawn from the 2 MB flash cache that also holds the database and maps |
 
 ## Screens
 
