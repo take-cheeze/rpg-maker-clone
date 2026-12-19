@@ -124,7 +124,22 @@ Select and Start are unused. A device that does not answer is logged once and as
 
 `maix_game_sd` also builds with `MAIX_LCD_PLAIN_565`, for a panel that shows wrong colours without it.
 
-`maix_game_sd` runs the K210 at 200 MHz: at the framework's 400 MHz the board stops at random.
+`maix_game_sd` runs the K210 at 200 MHz: at 300 MHz and the framework's 400 MHz the board stops at random.
+
+## Sound
+
+`maix_game_sd` plays the game's sound effects (`Sound/*.wav`, 8 or 16-bit PCM, up to 1 MB, four at once) and its MIDI
+music (`Music/*.mid`, up to 256 KB) on the speaker. Other formats are silent. The music needs a sound bank in flash,
+written once (flashing the firmware leaves it alone); without it only the effects play:
+
+```sh
+scripts/maix/sound_bank.bash   # build-maix-sound/sound_bank.kfpkg, from TimGM6mb
+python ~/.platformio/packages/tool-kflash-kendryte210/kflash.py -p /dev/ttyUSB1 -b 1500000 -B goE \
+  build-maix-sound/sound_bank.kfpkg
+```
+
+`-DMAIX_AUDIO_VOLUME=n` sets the codec volume (0..96 dB, default 80). For bring-up, `-DMAIX_AUDIO_STAGE=1` only
+beeps (a second on, a second off), `2` adds the effects.
 
 ## SD layer (opt-in)
 
@@ -140,11 +155,11 @@ disk.
 
 `pio run -e maix_sd_upload` builds a throwaway loader that writes files to the microSD card over the same USB serial
 used for flashing, driven by `scripts/maix/sd_upload.rb`. A directory is sent whole; each file is CRC-checked, and
-`--skip-existing` resumes a broken transfer (it compares sizes only):
+`--skip-existing` resumes a broken transfer (it compares sizes only). For sound, leave `Music` and `Sound` in:
 
 ```sh
 pio run -e maix_sd_upload -t upload --upload-port /dev/ttyUSB1
-scripts/maix/sd_upload.rb --exclude Music --exclude Sound --exclude '*.exe' --exclude '*.dll' \
+scripts/maix/sd_upload.rb --exclude '*.exe' --exclude '*.dll' \
   path/to/game:/sd/game
 pio run -e maix_game_sd -t upload --upload-port /dev/ttyUSB1  # reflash real fw
 ```
