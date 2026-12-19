@@ -56,6 +56,18 @@ module TjsInterpreter
     end
   end
 
+  # A native (Ruby-implemented) callable exposed to TJS2 code. Used for the
+  # small set of krkr builtins the seed provides (Debug.message) and for
+  # Dictionary methods (count, assign, clear, remove) dispatched on Hash
+  # receivers. `callable` is a Proc taking (args, scope) or just (args).
+  class NativeFunction
+    attr_reader :name, :callable
+    def initialize(name, callable)
+      @name = name
+      @callable = callable
+    end
+  end
+
   # Lexical scope chain. `var` is function-scoped in the modelled subset, so
   # blocks share the enclosing function/global scope.
   class Scope
@@ -104,6 +116,30 @@ module TjsInterpreter
 
     def initialize
       @global = Scope.new(nil)
+      seed_builtins(@global)
+    end
+
+    def seed_builtins(scope)
+      # Debug.message(...) -- log to stderr, mirroring krkr's Debug.message.
+      debug = {}
+      debug['message'] = NativeFunction.new('Debug.message',
+        lambda { |args, _scope| $stderr.puts args.map { |a| a.nil? ? 'void' : a.to_s }.join(' '); nil })
+      scope.define('Debug', debug)
+
+      # Scripts -- execStorage/dump are krkr builtins not implemented in the seed.
+      scripts = {}
+      scripts['execStorage'] = NativeFunction.new('Scripts.execStorage',
+        lambda { |args, _scope| raise InterpreterError, 'eval seed does not support Scripts.execStorage yet' })
+      scripts['dump'] = NativeFunction.new('Scripts.dump',
+        lambda { |args, _scope| raise InterpreterError, 'eval seed does not support Scripts.dump yet' })
+      scope.define('Scripts', scripts)
+
+      # Dictionary -- a small set of static helpers. Dictionary.assign is the
+      # one used by the KRKRZ corpus (assigns keys from a source Hash).
+      dictionary = {}
+      dictionary['assign'] = NativeFunction.new('Dictionary.assign',
+        lambda { |args, _scope| raise InterpreterError, 'eval seed does not support Dictionary.assign yet' })
+      scope.define('Dictionary', dictionary)
     end
 
     def run(program_node)
@@ -379,9 +415,18 @@ module TjsInterpreter
       hash
     end
 
+    DICTIONARY_METHODS = %w[count clear remove assign].freeze
+
     def evaluate_member(node, scope)
       # [:member, object_expr, property_name, line]
-      access_member_value(evaluate(node[1], scope), node[2])
+      obj = evaluate(node[1], scope)
+      prop = node[2]
+      if obj.is_a?(Hash) && DICTIONARY_METHODS.include?(prop)
+        # Bind the method to the receiver so d.count() works.
+        NativeFunction.new(prop, lambda { |args, _s| call_dictionary_method(obj, prop, args) })
+      else
+        access_member_value(obj, prop)
+      end
     end
 
     def access_member_value(object, prop)
@@ -406,6 +451,20 @@ module TjsInterpreter
       case object
       when Array, Hash then object[index]
       else nil
+      end
+    end
+
+    def call_dictionary_method(obj, method, args)
+      case method
+      when 'count' then obj.size
+      when 'clear' then obj.clear; nil
+      when 'remove' then obj.delete(args[0]); nil
+      when 'assign'
+        src = args[0]
+        src.each { |k, v| obj[k] = v } if src.is_a?(Hash)
+        nil
+      else
+        raise InterpreterError, "unknown Dictionary method #{method.inspect}"
       end
     end
 
@@ -444,14 +503,17 @@ module TjsInterpreter
     end
 
     def invoke_call_value(callee, args)
-      unless callee.is_a?(TjsFunction)
+      case callee
+      when TjsFunction
+        call_user_function(callee, args)
+      when NativeFunction
+        callee.callable.call(args, @global)
+      else
         # This is where krkr builtins (KAGParser/System/Storages) would be
         # reached; the seed intentionally provides none. An optional-chain
         # null receiver short-circuits before reaching this raise.
         raise InterpreterError, "call of non-function / unsupported builtin (#{callee.class})"
       end
-
-      call_user_function(callee, args)
     end
 
     def evaluate_ternary(node, scope)
