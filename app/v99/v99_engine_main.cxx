@@ -47,6 +47,8 @@ extern int __real_write(int, const void*, size_t);
 uint32_t __real__Z10v99_millisv();
 void __real__Z9v99_delaym(uint32_t);
 void* __dso_handle = nullptr;
+size_t v99_engine_heap_used();
+size_t v99_engine_heap_free();
 }
 
 namespace {
@@ -153,22 +155,34 @@ const void* map_lcf(const char* path, size_t* len) {
   if (m == mapped + 2)
     return nullptr;
   if (!m->data) {
-    const int fd = open(path, O_RDONLY);
-    struct stat st;
-    if (fd < 0)
-      return nullptr;
-    void* data = !fstat(fd, &st) ? std::malloc(static_cast<size_t>(st.st_size))
-                                 : nullptr;
-    const bool ok =
-        data && read(fd, data, static_cast<size_t>(st.st_size)) == st.st_size;
-    close(fd);
-    if (!ok) {
-      std::free(data);
+    void* data = nullptr;
+    size_t size = 0;
+    if (!strcasecmp(path + n - 4, ".ldb")) {
+      // EXTERNAL_CHUNKS: the troops and battle animations, most of a large
+      // database, stay on the card until a row is used.
+      static const int kTables[] = {15, 19};
+      data = const_cast<void*>(lcf_map_without(path, kTables, 2, &size));
+    } else {
+      const int fd = open(path, O_RDONLY);
+      struct stat st;
+      if (fd < 0)
+        return nullptr;
+      size = !fstat(fd, &st) ? static_cast<size_t>(st.st_size) : 0;
+      data = size ? std::malloc(size) : nullptr;
+      const bool ok = data && read(fd, data, size) == st.st_size;
+      close(fd);
+      if (!ok) {
+        std::free(data);
+        data = nullptr;
+      }
+    }
+    if (!data) {
+      logf("[V99] %s not mapped, read instead", path);
       return nullptr;
     }
     std::strcpy(m->path, path);
     m->data = data;
-    m->len = static_cast<size_t>(st.st_size);
+    m->len = size;
     logf("[V99] %s mapped, %u bytes", path, static_cast<unsigned>(m->len));
   }
   *len = m->len;
@@ -176,7 +190,8 @@ const void* map_lcf(const char* path, size_t* len) {
 }
 
 void step(const char* name) {
-  logf("[V99] %s (heap %u)", name, static_cast<unsigned>(mallinfo().uordblks));
+  logf("[V99] %s (heap %u)", name,
+       static_cast<unsigned>(v99_engine_heap_used()));
   say(kWhite, name);
   log_save();
   __real__Z9v99_delaym(10);  // lets the firmware's other tasks run
@@ -210,10 +225,9 @@ void say_wrapped(uint16_t color, const char* text, size_t n) {
     say(kRed, title);
     say_wrapped(kWhite, detail, std::strlen(detail));
     char mem[64];
-    std::snprintf(
-        mem, sizeof(mem), "HEAP %u IN USE %u FREE",
-        static_cast<unsigned>(mallinfo().uordblks),
-        static_cast<unsigned>(__heap_end - static_cast<char*>(sbrk(0))));
+    std::snprintf(mem, sizeof(mem), "HEAP %u IN USE %u FREE",
+                  static_cast<unsigned>(v99_engine_heap_used()),
+                  static_cast<unsigned>(v99_engine_heap_free()));
     say(kYellow, mem);
     // the end of the log, from a line start
     size_t at = g_log_len > 38 * 8 ? g_log_len - 38 * 8 : 0;
@@ -352,6 +366,7 @@ void new_game() {
   set_const(M, MRB_SYM(RPG2K_BATTLE_PLAY), mrb_false_value());
   set_const(M, mrb_intern_lit(M, "RPG2K_VIEW_TEST"), mrb_str_new_cstr(M, ""));
   set_const(M, mrb_intern_lit(M, "RPG2K_RELEASE_MAP_VIEW"), mrb_true_value());
+  set_const(M, mrb_intern_lit(M, "RPG2K_SMALL_IMAGE_CACHE"), mrb_true_value());
 
   mrb_value args = mrb_ary_new(M);
   RObject* object = mrb_obj_alloc(M, MRB_TT_OBJECT, mrb_class_get(M, "RPG2k"));
@@ -408,7 +423,6 @@ void wait_release() {
   __register_frame_info(__eh_frame_start, eh_object);
   for (auto* f = __init_array_start; f < __init_array_end; ++f)
     (*f)();
-  std::set_terminate([] { stop("TERMINATE", "uncaught C++ exception"); });
   std::setvbuf(stderr, nullptr, _IONBF, 0);
   std::setvbuf(stdout, nullptr, _IOLBF, 256);
   g_log_file = true;
@@ -453,7 +467,7 @@ void wait_release() {
   step("FIRST FRAME");
   wait_release();
   logf("[V99] heap %u before the first frame",
-       static_cast<unsigned>(mallinfo().uordblks));
+       static_cast<unsigned>(v99_engine_heap_used()));
   log_save();
   uint32_t frames = 0, saved = v99_millis();
   for (;;) {
@@ -465,7 +479,7 @@ void wait_release() {
     if (frames == 1 || frames == 120) {
       logf("[V99] frame %u at %u ms, heap %u", static_cast<unsigned>(frames),
            static_cast<unsigned>(v99_millis()),
-           static_cast<unsigned>(mallinfo().uordblks));
+           static_cast<unsigned>(v99_engine_heap_used()));
     }
     if (v99_engine_unaligned_pc) {
       logf("[V99] unaligned access at %08x, allowed from here",
@@ -512,6 +526,14 @@ extern "C" void __wrap__Z9v99_delaym(uint32_t ms) {
   __real__Z9v99_delaym(ms);
 }
 
+// libstdc++'s default terminate handler, replaced: its own pulls in the C++
+// name demangler (~40 KB).
+namespace __gnu_cxx {
+void __verbose_terminate_handler() {
+  stop("TERMINATE", "uncaught C++ exception");
+}
+}  // namespace __gnu_cxx
+
 // -- allocation: as the Wio's operator new (app/wio/src/wio_game.cxx) --
 
 void* operator new(size_t n) {
@@ -552,15 +574,168 @@ void operator delete[](void* p, size_t) noexcept {
 
 extern "C" {
 
+// BIG_BLOCKS: requests of kBig and more come from a first-fit region growing
+// down from the top of the heap, so the small allocations below cannot split
+// the space an image needs. Linked with --wrap=malloc,free,realloc,calloc;
+// without it the region stays empty.
+struct alignas(16) Big {
+  size_t size, used;  // size includes the header
+};
+static constexpr size_t kBig = 16 * 1024;
+static char* heap_top = __end__;
+static char* big_low = __heap_end;
+
 void* sbrk(ptrdiff_t incr) {
-  static char* top = __end__;
-  if (incr > __heap_end - top || incr < __end__ - top) {
+  if (incr > big_low - heap_top || incr < __end__ - heap_top) {
     errno = ENOMEM;
     return reinterpret_cast<void*>(-1);
   }
-  char* const was = top;
-  top += incr;
+  char* const was = heap_top;
+  heap_top += incr;
   return was;
+}
+
+extern void* __real_malloc(size_t n);
+extern void __real_free(void* p);
+extern void* __real_realloc(void* p, size_t n);
+
+static Big* big_of(void* p) {
+  return static_cast<Big*>(p) - 1;
+}
+static bool is_big(const void* p) {
+  return static_cast<const char*>(p) >= big_low &&
+         static_cast<const char*>(p) < __heap_end;
+}
+static size_t big_need(size_t n) {
+  return (n + sizeof(Big) + 15) & ~size_t(15);
+}
+// Cuts the used block down to `need`, leaving the rest free when it could hold
+// another big block.
+static void big_split(Big* b, size_t need) {
+  if (b->size - need < kBig)
+    return;
+  Big* rest = reinterpret_cast<Big*>(reinterpret_cast<char*>(b) + need);
+  rest->size = b->size - need;
+  rest->used = 0;
+  b->size = need;
+}
+
+static void* big_alloc(size_t n) {
+  if (n > static_cast<size_t>(__heap_end - heap_top))
+    return nullptr;
+  const size_t need = big_need(n);
+  for (char* at = big_low; at < __heap_end;) {
+    Big* b = reinterpret_cast<Big*>(at);
+    if (!b->used && b->size >= need) {
+      big_split(b, need);
+      b->used = 1;
+      return b + 1;
+    }
+    at += b->size;
+  }
+  if (need > static_cast<size_t>(big_low - heap_top))
+    return nullptr;  // the caller reports it: pixel_alloc, operator new
+  big_low -= need;
+  Big* b = reinterpret_cast<Big*>(big_low);
+  b->size = need;
+  b->used = 1;
+  return b + 1;
+}
+
+// Joins free neighbours and hands a free lowest block back to the gap.
+static void big_coalesce() {
+  for (char* at = big_low; at < __heap_end;) {
+    Big* b = reinterpret_cast<Big*>(at);
+    char* const next = at + b->size;
+    if (!b->used && next < __heap_end && !reinterpret_cast<Big*>(next)->used) {
+      b->size += reinterpret_cast<Big*>(next)->size;
+      continue;
+    }
+    at = next;
+  }
+  if (big_low < __heap_end && !reinterpret_cast<Big*>(big_low)->used)
+    big_low += reinterpret_cast<Big*>(big_low)->size;
+}
+
+static size_t big_used() {
+  size_t used = 0;
+  for (char* at = big_low; at < __heap_end;
+       at += reinterpret_cast<Big*>(at)->size)
+    if (reinterpret_cast<Big*>(at)->used)
+      used += reinterpret_cast<Big*>(at)->size;
+  return used;
+}
+
+size_t v99_engine_heap_used() {
+  return mallinfo().uordblks + big_used();
+}
+size_t v99_engine_heap_free() {
+  return mallinfo().fordblks + (big_low - heap_top) +
+         (__heap_end - big_low - big_used());
+}
+
+void* __wrap_malloc(size_t n) {
+  return n < kBig ? __real_malloc(n) : big_alloc(n);
+}
+
+void __wrap_free(void* p) {
+  if (!p || !is_big(p)) {
+    __real_free(p);
+    return;
+  }
+  big_of(p)->used = 0;
+  big_coalesce();
+}
+
+// A big block grows in place where it can (into a free block above, or the gap
+// below), so a growing inflate buffer does not need the old and the new one at
+// once.
+void* __wrap_realloc(void* p, size_t n) {
+  if (!p)
+    return __wrap_malloc(n);
+  const bool big = is_big(p);
+  if (!big && n < kBig)
+    return __real_realloc(p, n);
+  const size_t old =
+      big ? big_of(p)->size - sizeof(Big) : malloc_usable_size(p);
+  if (big && n >= kBig && n <= static_cast<size_t>(__heap_end - __end__)) {
+    Big* b = big_of(p);
+    const size_t need = big_need(n);
+    char* const next = reinterpret_cast<char*>(b) + b->size;
+    if (need > b->size && next < __heap_end) {
+      Big* after = reinterpret_cast<Big*>(next);
+      if (!after->used && b->size + after->size >= need)
+        b->size += after->size;
+    }
+    if (need <= b->size) {
+      big_split(b, need);
+      big_coalesce();
+      return p;
+    }
+    const size_t more = need - b->size;
+    if (reinterpret_cast<char*>(b) == big_low &&
+        more <= static_cast<size_t>(big_low - heap_top)) {
+      big_low -= more;
+      std::memmove(big_low, b, sizeof(Big) + old);
+      reinterpret_cast<Big*>(big_low)->size = need;
+      return big_low + sizeof(Big);
+    }
+  }
+  void* q = __wrap_malloc(n);
+  if (q) {
+    std::memcpy(q, p, n < old ? n : old);
+    __wrap_free(p);
+  }
+  return q;
+}
+
+void* __wrap_calloc(size_t n, size_t each) {
+  if (each && n > static_cast<size_t>(-1) / each)
+    return nullptr;
+  void* p = __wrap_malloc(n * each);
+  if (p)
+    std::memset(p, 0, n * each);
+  return p;
 }
 
 // 0..2 are not files: stdout and stderr go to the log.

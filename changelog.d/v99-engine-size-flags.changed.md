@@ -1,0 +1,1 @@
+- The V99 engine binary is 64 KB smaller, built with compiler options chosen for code size.

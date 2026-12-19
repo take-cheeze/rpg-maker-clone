@@ -20,7 +20,8 @@ backup to get the game back.
 Sound goes through the stock game's driver: 8 kHz, mono, signed 16-bit (`v99_audio_test.bin` as `audio.bin`).
 
 The engine is `app/v99/build_engine.bash BUILD_DIR` (in `nix develop .#mrbbc`); put `engine.bin` in `/v99` and the game
-folder's contents in `/rpg2k` on the card. About 1.4 MB is left for game data. Errors go to `/v99/engine.log`.
+folder's contents in `/rpg2k` on the card. The compiled Ruby is shrunk by `tools/csky-outline.py`
+of nfcxx's QBE fork; until the pinned nfcxx has it, point `CSKY_OUTLINE` at a copy. About 1.4 MB is left for game data. Errors go to `/v99/engine.log`.
 
 Never hold two firmware files open: closing them resets the device (`v99_files.cxx` opens one per transfer).
 

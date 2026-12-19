@@ -841,6 +841,69 @@ module LCF
   # must be module functions -- otherwise calling the default raises
   # NoMethodError for module LCF.
 
+  # PAGED_FILE: a file of the platform's read a page at a time through LCF.read_at (EXTERNAL_CHUNKS), with what a lazy
+  # Array1D / Array2D asks of a stream. A row is read many bytes at a time, so a long read gets a String of its own
+  # rather than a slice that would keep the page alive; a read into a buffer is one that is thrown away (a skip).
+  class PagedFile
+    PAGE = 4096
+
+    def initialize path, size
+      @path = path
+      @size = size
+      @pos = 0
+      @at = 0
+      @page = ''
+    end
+
+    attr_reader :pos, :size
+
+    def seek pos
+      @pos = pos
+    end
+
+    def eof?
+      @pos >= @size
+    end
+
+    def getbyte
+      return nil if @pos >= @size
+
+      off = @pos - @at
+      off = fill if off < 0 || off >= @page.bytesize
+      @pos += 1
+      @page.getbyte(off)
+    end
+
+    def read n, buf = nil
+      off = @pos - @at
+      if off < 0 || off + n > @page.bytesize
+        return read_direct(n) if n > PAGE
+
+        off = fill
+      end
+      return read_direct(n) if !buf && n >= 128
+
+      s = @page.byteslice(off, n)
+      @pos += s.bytesize
+      s
+    end
+
+    private
+
+    def read_direct n
+      s = LCF.read_at(@path, @pos, n)
+      @pos += s.bytesize
+      s
+    end
+
+    # The page from the current position; the position's offset in it.
+    def fill
+      @at = @pos
+      @page = LCF.read_at(@path, @at, PAGE)
+      0
+    end
+  end
+
   class Array1D
     # An empty, writable record over +elements+ (a schema constant), to fill through #[]= and #to_lcf.
     def self.blank_record elements
@@ -896,6 +959,11 @@ module LCF
     end
 
     attr_reader :schema
+
+    # EXTERNAL_CHUNKS: table chunk +idx+ is the one whose length is at offset +at+ of +io+; #[] answers it.
+    def bind_table idx, io, at
+      keep_decoded idx, Array2D.new(io, LCF.sget(LCF.elements_of(@schema), idx), at)
+    end
 
     # Decode a chunk to its Ruby value. Nested tables are decoded once and kept:
     # a :Array1D / :Array2D chunk re-parses its *whole* table on every read, and

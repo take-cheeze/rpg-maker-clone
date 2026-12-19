@@ -1,0 +1,1 @@
+- The V99 engine binary is 41 KB smaller: the C++ name demangler is no longer linked.

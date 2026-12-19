@@ -522,6 +522,13 @@ class RPG2k
           @bytes = 0
         end
 
+        def clear
+          @entries = nil
+          @used = nil
+          @stamp = 0
+          @bytes = 0
+        end
+
         def key?(key)
           e = @entries
           e ? e.key?(key) : false
@@ -645,6 +652,28 @@ class RPG2k
         scaled > floor ? scaled : floor
       end
 
+      # A host whose heap cannot hold two maps' images sets RPG2K_SMALL_IMAGE_CACHE: a teleport then drops the old map's
+      # cached images and chipset before loading the new one's (#release_image_caches).
+      def small_image_cache?
+        RPG2K_SMALL_IMAGE_CACHE ? true : false
+      rescue NameError
+        false
+      end
+
+      def release_image_caches
+        @charset_cache.clear
+        @picture_cache.clear
+        @backdrop_cache.clear
+        @monster_cache.clear
+        @animation_cache.clear
+        @animation_tone_cache = {}
+        @picture_tone_cache = {}
+        @battlecharset_cache.clear
+        @system2_cache.clear
+        @chipset_bmp.dispose if @chipset_bmp
+        @chipset_bmp = nil
+      end
+
       def initialize parent, state, apply_access: true
         super parent
         @state = state
@@ -677,7 +706,10 @@ class RPG2k
         # byte budget, and anything evicted is simply reloaded (and re-cached)
         # the next time its name comes up.
         RGSS::Profiler.section(:"map.transition.lru_caches") do
-          @charset_cache = LRUBitmapCache.new(constrained_scale(CHARSET_CACHE_BYTES))
+          # A small-image-cache host drops this at each teleport instead: an evicted sheet an event still shows
+          # would be decoded again for the next event naming it, a second copy of the same pixels.
+          @charset_cache =
+            LRUBitmapCache.new(small_image_cache? ? 0x3fff_0000 : constrained_scale(CHARSET_CACHE_BYTES))
                                  # CharSet/<name> -- event graphics and the
                                  # party leader's own graphic share this, since
                                  # both load the same files.
@@ -10045,7 +10077,11 @@ class RPG2k
         # The destination's chipset is copied into the image cache here, while
         # the transfer's fade still holds the screen black, rather than on the
         # first frame that draws the map (a 1-2 s stall, see prefetch_chipset).
-        RGSS::Profiler.section(:"map.transition.prefetch") { prefetch_chipset(@map) }
+        if small_image_cache?
+          release_image_caches
+        else
+          RGSS::Profiler.section(:"map.transition.prefetch") { prefetch_chipset(@map) }
+        end
         apply_map_access
         RGSS::Profiler.section(:"map.transition.bgm") { play_map_bgm }
         @state.x = x

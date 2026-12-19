@@ -150,6 +150,29 @@ module LCF
 
     def mapped_bytes(io) LCF.map_io(io) end
 
+    # EXTERNAL_CHUNKS (include/lcf_file_map.h): the tables the platform left out of the bytes it mapped are read from
+    # the file a row at a time, as LAZY_CHUNKS reads them.
+    def read_bytes s
+      super
+      ext = LCF.external_chunks(s)
+      return unless ext
+
+      @external = true
+      io = LCF::PagedFile.new(ext[0], ext[1])
+      i = 2
+      while i < ext.size
+        @root.bind_table(ext[i], io, ext[i + 1])
+        i += 2
+      end
+    end
+
+    # The bytes it was built from lack those tables, so writing them would drop them.
+    def to_lcf
+      raise 'a database with tables left in its file cannot be written' if @external
+
+      super
+    end
+
     # RPG Maker 2003 databases carry a Classes (職業) section, chunk 30, that
     # RPG2000 never writes. Its presence is the file-level signal that a project
     # was authored in 2003, independent of the compile-time LCF::MODE default.

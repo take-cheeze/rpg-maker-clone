@@ -24,9 +24,32 @@ def sub(pattern, repl, count=1):
         sys.exit(f"{source}: {pattern!r} matched {n} times")
 
 sub(r'^root="\$\(cd .*?$', f'root="{root}"')
-sub(r'^CPU="[^"]*"$', 'CPU="-mcpu=ck803"')
-sub(r'MRBBC_ONIGMO_HOST=arm-none-eabi', 'MRBBC_ONIGMO_HOST=csky-elf')
-sub(r'^# Clang\'s IR and machine outliners.*?(?=^CXX_SRCS=\()',
+# The code merger of nfcxx's QBE fork cuts about a fifth of the world's code and a tenth of the runtime's: those two are
+# compiled to assembly, their repeated instruction runs merged, and then assembled.
+sub(r'^CPU="[^"]*"$', r'''CPU="-mcpu=ck803"
+v99_cc() { # COMPILER ARGS...
+  local cc="$1" obj="" prev="" a args=()
+  shift
+  for a; do
+    [ "$prev" = -o ] && obj="$a"
+    prev="$a"
+  done
+  case "$obj" in */world.o | */mrbrt.o) ;; *) "$cc" "$@"; return ;; esac
+  local outline="${CSKY_OUTLINE:-$nfcxx/3rd/qbe/tools/csky-outline.py}"
+  if [ ! -f "$outline" ]; then
+    echo "v99: no code merger at $outline; building a larger engine (set CSKY_OUTLINE)" >&2
+    "$cc" "$@"
+    return
+  fi
+  for a; do
+    case "$a" in -c) args+=(-S) ;; "$obj") args+=("${obj%.o}.s") ;; *) args+=("$a") ;; esac
+  done
+  "$cc" "${args[@]}"
+  python3 -I "$outline" --as "${cc%gcc}as -mcpu=ck803" "${obj%.o}.s" "${obj%.o}.merged.s"
+  "$cc" $CPU -c "${obj%.o}.merged.s" -o "$obj"
+}
+CC="v99_cc $CC"''')
+sub(r'^if \[ "\$target" = xtensa \]; then\n  \$CC \$COMMON_FLAGS -std=c99 -I"\$rt" -c "\$work/world\.c".*?^fi\n(?=\nCXX_SRCS=\()',
     'python3 -I "$root/app/v99/v99_engine_align.py" "$work/world.c"\n'
     '$CC $COMMON_FLAGS -std=c99 -I"$rt" -c "$work/world.c" -o "$work/world.o"\n')
 # more heap than the Wio: collect less often
@@ -38,6 +61,11 @@ sub(r'^OBJS=\("\$work/mrbrt\.o"', 'CXX_SRCS+=("$root/mruby-rgss/src/wio_input_br
 open(dest, "w").write(s)
 PY
 
+# Measured for size on this CPU (about 64 KB): no scheduling after register allocation, which keeps repeated
+# sequences alike for the merger, and fewer register saves around calls.
+size_flags="-fno-schedule-insns2 -fno-caller-saves -fno-cse-follow-jumps"
+
+MRBBC_EXTRA_FLAGS="$size_flags ${MRBBC_EXTRA_FLAGS:-}" \
 CC_ARM="${tool}gcc" CXX_ARM="${tool}g++" AR_ARM="${tool}gcc-ar" OBJDUMP_ARM="${tool}objdump" WIO_LTO=0 \
   MRBBC_BOARD_DEFS="-DWIO_TERMINAL -DF_CPU=240000000L" WIO_WORLD_STRIP="${WIO_WORLD_STRIP:-nofloat,inline,profiler}" \
   RGSS_SHINONOME_GOTHIC_SD_PATH="${RGSS_SHINONOME_GOTHIC_SD_PATH-/v99/gothic.bin}" \
@@ -47,8 +75,10 @@ flags=(-mcpu=ck803 -Os -ffunction-sections -fdata-sections)
 "${tool}g++" "${flags[@]}" -std=gnu++17 -I"$root/3rd/uni-algo/include" -c "$root/3rd/uni-algo/src/data.cpp" \
   -o "$out/unialgo.o"
 "${tool}gcc" "${flags[@]}" -c "$app/v99_engine_start.S" -o "$out/start.o"
+# newlib links a second formatter for the integer-only printfs (assert uses one); the full one serves both
 "${tool}g++" "${flags[@]}" -nostartfiles -T "$app/v99_engine.ld" -Wl,--gc-sections \
-  -Wl,--wrap=write -Wl,--wrap=_Z10v99_millisv -Wl,--wrap=_Z9v99_delaym -Wl,-Map="$out/engine.map" \
+  -Wl,--defsym=_vfiprintf_r=_vfprintf_r -Wl,--defsym=_svfiprintf_r=_svfprintf_r \
+  -Wl,--wrap=write -Wl,--wrap=malloc -Wl,--wrap=free -Wl,--wrap=realloc -Wl,--wrap=calloc -Wl,--wrap=_Z10v99_millisv -Wl,--wrap=_Z9v99_delaym -Wl,-Map="$out/engine.map" \
   "$out/start.o" -Wl,--start-group "$out/wio/lib/libmruby.a" "$out/unialgo.o" -Wl,--end-group -u v99_engine_main \
   -lm -o "$out/engine.elf"
 "${tool}objcopy" -O binary "$out/engine.elf" "$out/engine.bin"
