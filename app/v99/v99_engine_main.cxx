@@ -423,7 +423,6 @@ void wait_release() {
   __register_frame_info(__eh_frame_start, eh_object);
   for (auto* f = __init_array_start; f < __init_array_end; ++f)
     (*f)();
-  std::set_terminate([] { stop("TERMINATE", "uncaught C++ exception"); });
   std::setvbuf(stderr, nullptr, _IONBF, 0);
   std::setvbuf(stdout, nullptr, _IOLBF, 256);
   g_log_file = true;
@@ -526,6 +525,14 @@ extern "C" void __wrap__Z9v99_delaym(uint32_t ms) {
   g_fake_ms += ms;
   __real__Z9v99_delaym(ms);
 }
+
+// libstdc++'s default terminate handler, replaced: its own pulls in the C++
+// name demangler (~40 KB).
+namespace __gnu_cxx {
+void __verbose_terminate_handler() {
+  stop("TERMINATE", "uncaught C++ exception");
+}
+}  // namespace __gnu_cxx
 
 // -- allocation: as the Wio's operator new (app/wio/src/wio_game.cxx) --
 
