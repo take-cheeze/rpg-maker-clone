@@ -6422,7 +6422,7 @@ module Game
     # command that follows a diagonal move inside a jump block; #turn_right/
     # #turn_left/#turn_around look one up too, for the identical
     # non-jump case, rotating #last_move_direction rather than the always-
-    # cardinal @direction (see #last_move_direction's own citation for why
+    # cardinal direction (see #last_move_direction's own citation for why
     # the two can diverge).
     TURN_RIGHT = { 8 => 6, 6 => 2, 2 => 4, 4 => 8,
                    [6, 8].freeze => [6, 2].freeze, [6, 2].freeze => [4, 2].freeze,
@@ -6436,8 +6436,6 @@ module Game
     # The four cardinal directions, indexable for random selection.
     CARDINALS = [2, 4, 6, 8].freeze
 
-    attr_accessor :direction
-
     # The flags and small numbers share @bits: every character pays for each ivar slot, and a map has one per event.
     F_THROUGH = 1
     F_FACING_LOCKED = 2
@@ -6449,6 +6447,8 @@ module Game
     MOVE_SPEED_SHIFT = 9 # 5 bits
     MOVE_FREQUENCY_SHIFT = 14 # 5 bits
     LAYER_SHIFT = 19 # 4 bits
+    DIRECTION_SHIFT = 23 # 4 bits
+    GRAPHIC_SHIFT = 27 # 3 bits: a CharSet's eight characters
 
     def through; @bits & F_THROUGH != 0; end
     def facing_locked; @bits & F_FACING_LOCKED != 0; end
@@ -6459,6 +6459,8 @@ module Game
     def move_speed; (@bits >> MOVE_SPEED_SHIFT) & 31; end
     def move_frequency; (@bits >> MOVE_FREQUENCY_SHIFT) & 31; end
     def layer; (@bits >> LAYER_SHIFT) & 15; end
+    def direction; (@bits >> DIRECTION_SHIFT) & 15; end
+    def graphic_index; (@bits >> GRAPHIC_SHIFT) & 7; end
 
     def through=(v); flag(F_THROUGH, v); end
     def facing_locked=(v); flag(F_FACING_LOCKED, v); end
@@ -6469,6 +6471,7 @@ module Game
     def move_speed=(v); field(MOVE_SPEED_SHIFT, 31, v); end
     def move_frequency=(v); field(MOVE_FREQUENCY_SHIFT, 31, v); end
     def layer=(v); field(LAYER_SHIFT, 15, v); end
+    def direction=(v); field(DIRECTION_SHIFT, 15, v); end
     # The map event id this character mirrors (Scene::Map#build_event), or
     # Scene::Map::MOVE_TARGET_PLAYER (10001) for the party's own forced
     # Set Move Route mirror (Scene::Map#start_player_route) -- an id-based
@@ -6489,7 +6492,7 @@ module Game
     # under wine: an Animation Type lock cannot be turned off by a
     # Direction Fix OFF sub-command, and unlike #facing_locked it is never
     # itself toggled by a move-route command.
-    attr_reader :graphic_name, :graphic_index, :x, :y
+    attr_reader :graphic_name, :x, :y
 
     # What a following move-route "Move Forward" sub-command walks in --
     # NOT simply "the direction actually walked/jumped by the last
@@ -6527,18 +6530,17 @@ module Game
     def initialize(x = 0, y = 0, direction = 2)
       @x = x
       @y = y
-      @direction = direction
       @last_move_direction = direction
       # speed 3, frequency 3, layer 1 (priority type: same as normal characters); no flag set, opaque
       @bits = (3 << MOVE_SPEED_SHIFT) | (3 << MOVE_FREQUENCY_SHIFT) | (1 << LAYER_SHIFT)
+      self.direction = direction
       @graphic_name = nil
-      @graphic_index = 0
       @event_id = nil            # set by Scene::Map once it knows what this mirrors
     end
 
     def set_graphic(name, index)
       @graphic_name = name
-      @graphic_index = index
+      field(GRAPHIC_SHIFT, 7, index)
     end
 
     # Tile [x, y] one step from (px, py) in numpad direction `dir`.
@@ -6554,13 +6556,13 @@ module Game
     # a fixed-direction Animation Type in the same route (yado.tk); see
     # #face!.
     def face(dir)
-      @direction = dir unless @bits & (F_FACING_LOCKED | F_FIXED_FACING) != 0 || dir.nil?
+      self.direction = dir unless @bits & (F_FACING_LOCKED | F_FIXED_FACING) != 0 || dir.nil?
     end
 
     # Turn to face `dir`, ignoring both the Direction Fix lock and a
     # fixed-direction Animation Type. The move-route "Face Up/Right/Down/
     # Left/Random/Hero/Away from Hero" sub-commands use this (Turn Right/
-    # Left/180/Random already bypassed both locks by writing @direction
+    # Left/180/Random already bypassed both locks by writing direction
     # directly) -- neither lock suppresses anything but the facing change
     # that would otherwise happen from an ordinary move; an explicit facing
     # command issued later in the same route always wins, and (per a
@@ -6571,7 +6573,7 @@ module Game
     # an explicit Face command even though it never turns while it walks.
     def face!(dir)
       return if dir.nil?
-      @direction = dir
+      self.direction = dir
       @last_move_direction = dir
     end
 
@@ -6643,7 +6645,7 @@ module Game
     # whole mechanism is NOT independently confirmed against genuine RPG_RT
     # under wine.
     def diagonal_facing(horizontal, vertical)
-      [8, 2].include?(@direction) ? vertical : horizontal
+      [8, 2].include?(direction) ? vertical : horizontal
     end
 
     # Move one tile diagonally, combining a horizontal and a vertical direction.
@@ -6676,7 +6678,7 @@ module Game
     # the identical bug. `#last_move_direction` is what a following Move
     # Forward reads (see its own citation above) and can hold a diagonal
     # `[horizontal, vertical]` pair after #move_diagonal, but these three
-    # methods used to just copy the newly-turned *cardinal* `@direction`
+    # methods used to just copy the newly-turned *cardinal* `direction`
     # into it -- discarding any diagonal pair outright, rather than rotating
     # it, whenever a Turn Right/Left/180 (or Turn Random, which calls
     # #turn_right/#turn_left directly) followed a diagonal move-route
@@ -6684,22 +6686,22 @@ module Game
     # diagonal-pair keys `#jump_face_direction` needed for the identical
     # rotation inside a jump block, so the fix is the same one-line idiom:
     # look `@last_move_direction` itself up in the table (a plain cardinal
-    # or a diagonal pair alike) instead of re-deriving it from `@direction`.
-    # `@direction` (the visible, always-cardinal facing -- see
+    # or a diagonal pair alike) instead of re-deriving it from `direction`.
+    # `direction` (the visible, always-cardinal facing -- see
     # #last_move_direction's own citation) is untouched by this fix and
     # keeps rotating exactly as it already did.
     def turn_right
-      @direction = TURN_RIGHT[@direction] || @direction
+      self.direction = TURN_RIGHT[direction] || direction
       @last_move_direction = TURN_RIGHT[@last_move_direction] || @last_move_direction
     end
 
     def turn_left
-      @direction = TURN_LEFT[@direction] || @direction
+      self.direction = TURN_LEFT[direction] || direction
       @last_move_direction = TURN_LEFT[@last_move_direction] || @last_move_direction
     end
 
     def turn_around
-      @direction = TURN_180[@direction] || @direction
+      self.direction = TURN_180[direction] || direction
       @last_move_direction = TURN_180[@last_move_direction] || @last_move_direction
     end
 
@@ -6727,7 +6729,7 @@ module Game
 
     # Direction pointing away from (tx, ty): the opposite of #direction_toward.
     def direction_away(tx, ty)
-      TURN_180[direction_toward(tx, ty)] || @direction
+      TURN_180[direction_toward(tx, ty)] || direction
     end
 
     private
