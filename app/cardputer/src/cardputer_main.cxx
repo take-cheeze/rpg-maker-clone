@@ -8,6 +8,7 @@
 #include <mruby.h>
 
 #include "cardputer_hw.h"
+#include "cardputer_upload.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -59,6 +60,7 @@ void engine_task(void*) {
   if (rgss_wio_mrb_state_size() != sizeof(mrb_state))
     stop("Cannot start",
          "mrb_state differs between libmruby and the firmware: rebuild both");
+  cardputer_upload_poll();
   status(kWhite, wio_game_files_begin());
   if (!wio_game_rom_present())
     stop("No game",
