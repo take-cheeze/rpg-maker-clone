@@ -1,0 +1,1 @@
+- **Wio**: the ROM database schema shares key and value lists between its tables (about 4 KB less flash).
