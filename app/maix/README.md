@@ -176,6 +176,9 @@ hardware (see that function's own comment); `rgss_maix_poll` prints
 `maix-gamepad: touch raw=(x,y) -> KEY` on every press specifically so that
 can be checked without a camera on the device.
 
+The three keys on the case's top edge are up (IO23), confirm (IO16) and down (IO20). `maix_game_sd` also builds with
+`MAIX_LCD_PLAIN_565`, for a panel that shows wrong colours without it.
+
 ## SD layer (opt-in)
 
 `app/wio/src/maix_sd_syscalls.cxx` routes newlib `_open`/`_read`/`_write`/

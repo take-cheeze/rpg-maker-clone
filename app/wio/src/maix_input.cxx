@@ -161,8 +161,32 @@ void send_key(mrb_state* M, int key, bool press) {
 // g_prev alone would otherwise stay all-zero and never signal a change).
 bool g_was_touching = false;
 
+// The three keys on the case's edge, left to right, to ground when pressed. A
+// key counts only once it has read released: Renode's unmodelled pins read low.
+struct SideKey {
+  uint8_t pin;
+  int key;
+};
+constexpr SideKey kSideKeys[] = {{23, MAIX_INPUT_UP},
+                                 {16, MAIX_INPUT_C},
+                                 {20, MAIX_INPUT_DOWN}};
+uint32_t g_released = 0;
+
+uint32_t side_keys() {
+  uint32_t bits = 0;
+  for (const SideKey& k : kSideKeys) {
+    if (digitalRead(k.pin) == HIGH)
+      g_released |= 1u << k.key;
+    else
+      bits |= g_released & (1u << k.key);
+  }
+  return bits;
+}
+
 void maix_input_init(void) {
   Wire1.begin();
+  for (const SideKey& k : kSideKeys)
+    pinMode(k.pin, INPUT_PULLUP);
 }
 
 // Physical Gamepad module (case D-pad/A/B/X/Y/Select/Start): confirmed
@@ -246,7 +270,7 @@ uint32_t maix_input_scan(void) {
 
   (void)gamepad_scan;  // see the file header comment -- deliberately unused
 
-  return key_bit;
+  return key_bit | side_keys();
 }
 
 extern "C" void rgss_maix_poll(mrb_state* M) {

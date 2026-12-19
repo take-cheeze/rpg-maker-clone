@@ -51,6 +51,17 @@
 #define MAIX_SWAP_16(x) \
   ((uint16_t)(((uint16_t)(x) >> 8 & 0xff) | ((uint16_t)(x) << 8)))
 
+// MAIX_LCD_PLAIN_565: an Amigo panel that reads the two bytes of a pixel the
+// other way round, so it takes pixels unswapped and needs MADCTL's colour
+// order bit for red to stay red. maix-smoke's decoder expects the swapped form.
+#ifdef MAIX_LCD_PLAIN_565
+#define MAIX_WIRE(x) ((uint16_t)(x))
+#define MAIX_DIRECTION static_cast<lcd_dir_t>(DIR_YX_RLUD | 0x08)
+#else
+#define MAIX_WIRE(x) MAIX_SWAP_16(x)
+#define MAIX_DIRECTION DIR_YX_RLUD
+#endif
+
 // Flush in four quarter-frame bands, each a single area-setup plus one
 // data DMA mirroring the hardware probe's band shape that lands uniformly
 // on real silicon: single medium writes land, while one giant 38400-word
@@ -117,8 +128,8 @@ void flush(int32_t x, int32_t y, int32_t w, int32_t h, const uint16_t* px) {
     // no allocation at all.
     for (int32_t i = 0; i < w * rows; i += 2) {
       const uint32_t s = (uint32_t)(y0 * w) + (uint32_t)i;
-      s_flush_band[i] = MAIX_SWAP_16(src[s + 1]);
-      s_flush_band[i + 1] = MAIX_SWAP_16(src[s]);
+      s_flush_band[i] = MAIX_WIRE(src[s + 1]);
+      s_flush_band[i + 1] = MAIX_WIRE(src[s]);
     }
     lcd_set_area((uint16_t)(x + kOffsetX), (uint16_t)(y + y0 + kOffsetY),
                  (uint16_t)(x + w - 1 + kOffsetX),
@@ -127,7 +138,7 @@ void flush(int32_t x, int32_t y, int32_t w, int32_t h, const uint16_t* px) {
                    (uint32_t)(w * rows) / 2);
     usleep(5000);
   }
-  lcd_set_direction(DIR_YX_RLUD);
+  lcd_set_direction(MAIX_DIRECTION);
   tft_write_command(INVERSION_DISPALY_ON);
 }
 
@@ -198,8 +209,8 @@ void maix_panel_blit(int32_t x,
     return;
   const int32_t pairs = count / 2;
   for (int32_t i = 0; i < pairs; ++i) {
-    s_flush_band[2 * i] = MAIX_SWAP_16(pixels[2 * i + 1]);
-    s_flush_band[2 * i + 1] = MAIX_SWAP_16(pixels[2 * i]);
+    s_flush_band[2 * i] = MAIX_WIRE(pixels[2 * i + 1]);
+    s_flush_band[2 * i + 1] = MAIX_WIRE(pixels[2 * i]);
   }
   if (pairs == 0)
     return;
@@ -240,7 +251,7 @@ RgssOwnDisplay* maix_display_create(int32_t hor_res, int32_t ver_res) {
   // (and the game's own teal background) toward black. An earlier revision
   // had this backwards (OFF), from a probe that only ever checked a few
   // colors, none of them a midtone.
-  lcd_set_direction(DIR_YX_RLUD);
+  lcd_set_direction(MAIX_DIRECTION);
   tft_write_command(INVERSION_DISPALY_ON);
   clear_panel();
   const size_t px_count =
