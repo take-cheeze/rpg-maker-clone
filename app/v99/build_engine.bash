@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Builds /v99/engine.bin: app/v99/build_engine.bash [BUILD_DIR]. Needs a csky-elf toolchain (CSKY_PREFIX) and Ruby >= 3.4
+# for nfcxx's mrbc_rb (nix develop .#mrbbc). The engine is the Wio's mrbbc world (scripts/wio/mrbbc_mruby.bash) compiled
+# for CK803, without the debug pass of world_strip.rb, so recovered errors still reach the log.
+set -euo pipefail
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+out="${1:-$root/build-v99/engine}"
+tool="${CSKY_PREFIX:-csky-elf-}"
+app="$root/app/v99"
+mkdir -p "$out"
+out="$(cd "$out" && pwd)"
+
+# The Wio script with the CPU swapped, clang's Thumb build of the world replaced by the target gcc's, and this board's
+# sources added. Each replacement must match, so a change there stops the build here.
+python3 -I - "$root/scripts/wio/mrbbc_mruby.bash" "$out/mrbbc_v99.bash" "$root" <<'PY'
+import re, sys
+source, dest, root = sys.argv[1:]
+s = open(source).read()
+
+def sub(pattern, repl, count=1):
+    global s
+    s, n = re.subn(pattern, lambda m: repl, s, count=count, flags=re.M | re.S)
+    if n != count:
+        sys.exit(f"{source}: {pattern!r} matched {n} times")
+
+sub(r'^root="\$\(cd .*?$', f'root="{root}"')
+sub(r'^CPU="[^"]*"$', 'CPU="-mcpu=ck803"')
+sub(r'MRBBC_ONIGMO_HOST=arm-none-eabi', 'MRBBC_ONIGMO_HOST=csky-elf')
+sub(r'^# Clang\'s IR and machine outliners.*?(?=^CXX_SRCS=\()',
+    'python3 -I "$root/app/v99/v99_engine_align.py" "$work/world.c"\n'
+    '$CC $COMMON_FLAGS -std=c99 -I"$rt" -c "$work/world.c" -o "$work/world.o"\n')
+# more heap than the Wio: collect less often
+sub(r'-DMRBBC_GC_MIN_THRESHOLD=4096 -DMRBBC_GC_GROWTH_PERCENT=6',
+    '-DMRBBC_GC_MIN_THRESHOLD=65536 -DMRBBC_GC_GROWTH_PERCENT=25')
+sub(r'^OBJS=\("\$work/mrbrt\.o"', 'CXX_SRCS+=("$root/mruby-rgss/src/wio_input_bridge.cxx")\nfor f in v99_hal v99_lcd '
+    'v99_files; do CXX_SRCS+=("$root/app/v99/src/$f.cxx"); done\nCXX_SRCS+=("$root/app/v99/v99_engine_main.cxx")\n'
+    'INC+=(-I"$root/app/v99/src")\nOBJS=("$work/mrbrt.o"')
+open(dest, "w").write(s)
+PY
+
+CC_ARM="${tool}gcc" CXX_ARM="${tool}g++" AR_ARM="${tool}gcc-ar" OBJDUMP_ARM="${tool}objdump" WIO_LTO=0 \
+  MRBBC_BOARD_DEFS="-DWIO_TERMINAL -DF_CPU=240000000L" WIO_WORLD_STRIP="${WIO_WORLD_STRIP:-nofloat,inline,profiler}" \
+  RGSS_SHINONOME_GOTHIC_SD_PATH="${RGSS_SHINONOME_GOTHIC_SD_PATH-/v99/gothic.bin}" \
+  bash "$out/mrbbc_v99.bash" "$out"
+
+flags=(-mcpu=ck803 -Os -ffunction-sections -fdata-sections)
+"${tool}g++" "${flags[@]}" -std=gnu++17 -I"$root/3rd/uni-algo/include" -c "$root/3rd/uni-algo/src/data.cpp" \
+  -o "$out/unialgo.o"
+"${tool}gcc" "${flags[@]}" -c "$app/v99_engine_start.S" -o "$out/start.o"
+"${tool}g++" "${flags[@]}" -nostartfiles -T "$app/v99_engine.ld" -Wl,--gc-sections \
+  -Wl,--wrap=write -Wl,--wrap=_Z10v99_millisv -Wl,--wrap=_Z9v99_delaym -Wl,-Map="$out/engine.map" \
+  "$out/start.o" -Wl,--start-group "$out/wio/lib/libmruby.a" "$out/unialgo.o" -Wl,--end-group -u v99_engine_main \
+  -lm -o "$out/engine.elf"
+"${tool}objcopy" -O binary "$out/engine.elf" "$out/engine.bin"
+"${tool}size" "$out/engine.elf"
+echo "built $out/engine.bin ($(stat -c %s "$out/engine.bin") bytes); copy it to /v99/engine.bin on the card"

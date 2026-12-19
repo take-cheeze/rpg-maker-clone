@@ -1,0 +1,1 @@
+- **M5Stack Core**: suspend (hold Start) and power off (hold Select).

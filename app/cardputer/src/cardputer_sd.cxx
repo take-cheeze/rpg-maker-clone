@@ -19,18 +19,16 @@
 #include "cardputer_sd.h"
 #include "driver/sdspi_host.h"
 #include "esp_log.h"
-#include "esp_partition.h"
 #include "esp_vfs.h"
 #include "esp_vfs_fat.h"
 #include "sdmmc_cmd.h"
 #include "wio_game.h"
 #include "wio_game_rom.h"
-#include "wio_image_cache.h"
 
 namespace {
 
 constexpr const char* kTag = "[Cardputer]";
-constexpr const char* kCardGameDir = "/sdcard/rpg2k";
+constexpr const char* kCardGameDir = CARD_GAME_DIR;
 constexpr int kMaxFiles = 8;
 
 bool g_mounted = false;
@@ -159,82 +157,6 @@ bool mount_card(bool format) {
     return false;
   }
   return true;
-}
-
-// Mapped files stay mapped for the run (wio_game_rom.h), so the partition only
-// fills up. A boot asks for them in the same order, so a flash write is skipped
-// where the last run left the same bytes.
-struct Cached {
-  char path[64];
-  const void* data;
-  size_t len;
-};
-constexpr int kMaxCached = 64;
-constexpr size_t kSector = 4096;
-Cached g_cached[kMaxCached];
-int g_cached_n = 0;
-size_t g_cache_used = 0;
-
-bool fill_cache(const esp_partition_t* part, int fd, size_t at, size_t len) {
-  static uint8_t file[kSector], flash[kSector];
-  for (size_t done = 0; done < len; done += kSector) {
-    const size_t n = len - done < kSector ? len - done : kSector;
-    if (read(fd, file, n) != static_cast<ssize_t>(n))
-      return false;
-    if (esp_partition_read(part, at + done, flash, n) == ESP_OK &&
-        memcmp(file, flash, n) == 0)
-      continue;
-    if (esp_partition_erase_range(part, at + done, kSector) != ESP_OK ||
-        esp_partition_write(part, at + done, file, n) != ESP_OK)
-      return false;
-  }
-  return true;
-}
-
-const void* cache_file(const char* path, size_t* len) {
-  for (int i = 0; i < g_cached_n; ++i)
-    if (strcmp(g_cached[i].path, path) == 0) {
-      *len = g_cached[i].len;
-      return g_cached[i].data;
-    }
-  static const esp_partition_t* part = esp_partition_find_first(
-      ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "cache");
-  char full[256];
-  struct stat st;
-  if (!part || g_cached_n == kMaxCached ||
-      strlen(path) >= sizeof(g_cached[0].path) ||
-      strncmp(path, WIO_GAME_ROOT "/", sizeof(WIO_GAME_ROOT)) != 0 ||
-      !real_path(path + sizeof(WIO_GAME_ROOT) - 1, full, sizeof(full)) ||
-      stat(full, &st) != 0 || st.st_size <= 0)
-    return nullptr;
-  const size_t size = static_cast<size_t>(st.st_size);
-  if (g_cache_used + size > part->size) {
-    ESP_LOGW(kTag, "file cache full: %s stays on the card", path);
-    return nullptr;
-  }
-  const int fd = open(full, O_RDONLY);
-  if (fd < 0)
-    return nullptr;
-  const bool ok = fill_cache(part, fd, g_cache_used, size);
-  close(fd);
-  const void* data = nullptr;
-  esp_partition_mmap_handle_t handle;
-  const esp_err_t err =
-      ok ? esp_partition_mmap(part, g_cache_used, size, ESP_PARTITION_MMAP_DATA,
-                              &data, &handle)
-         : ESP_FAIL;
-  if (err != ESP_OK) {
-    ESP_LOGE(kTag, "file cache: %s: %s", path, esp_err_to_name(err));
-    return nullptr;
-  }
-  Cached& c = g_cached[g_cached_n++];
-  strcpy(c.path, path);
-  c.data = data;
-  c.len = size;
-  g_cache_used += (size + kSector - 1) / kSector * kSector;
-  ESP_LOGI(kTag, "cached %s (%u bytes)", path, static_cast<unsigned>(size));
-  *len = size;
-  return data;
 }
 
 // The first four GPT entries: size, name and the filesystem each begins with.
@@ -372,14 +294,7 @@ const void* wio_game_file_map(const char*, size_t*) {
 }
 
 const void* wio_game_lcf_map(const char* path, size_t* len) {
-  return cache_file(path, len);
+  return wio_file_cache_map(path, len);
 }
 
 // No QSPI pack: pictures decode into the heap.
-bool wio_image_cache_begin(const char*, mrb_state*) {
-  return false;
-}
-
-void wio_file_cache_ldb(bool) {}
-
-void wio_image_cache_report() {}

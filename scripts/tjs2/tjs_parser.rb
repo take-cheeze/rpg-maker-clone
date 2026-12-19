@@ -5,7 +5,7 @@
 # language. It consumes the tokens from tjs_lexer.rb.
 #
 # Conservative scope -- it models the widely-documented common subset only:
-#   blocks `{ ... }`, `var`, `if/else`, `while`, C-style `for`, `for...in`, `return`,
+#   blocks `{ ... }`, `var`, `if/else`, `while`, C-style `for`, `for...in`, `for...of`, `return`,
 #   function declarations and expressions, expression statements;
 #   expressions: number/string/boolean/null literals, identifiers, member
 #   `.` and index `[]`, call `()`, `new`, binary/unary/assignment operators,
@@ -20,6 +20,7 @@
 #   [:while, cond, body, line]
 #   [:for, init, cond, update, body, line]   # init is a :var node or expr/nil
 #   [:for_in, var_name, has_var, iterable, body, line]
+#   [:for_of, var_name, has_var, iterable, body, line]
 #   [:return, expr_or_nil, line]
 #   [:break, line] / [:continue, line]
 #   [:function, name_or_nil, params, body_block, line]
@@ -278,12 +279,16 @@ module TjsParser
 
       if (t_ident[0] == :ident || t_ident[0] == :keyword) &&
          t_next[0] == :keyword && t_next[1] == 'of'
-        # for-of (residual): not modelled; skip the header and record it.
-        @diagnostics << [:residual, "unsupported statement 'for...of' skipped generically", line]
-        advance until eof? || at_op?(')')
+        # for-of (supported): `for (var x of iterable) body` or
+        # `for (x of iterable) body`. Iterates Array elements (and Hash values).
+        advance if has_var # consume var
+        var_name = peek[1]
+        advance # consume the loop variable name
+        advance if at_kw?('of') # consume of
+        iterable = parse_expression
         advance if at_op?(')')
         body = parse_statement
-        return [:skip_stmt, 'for...of', line]
+        return [:for_of, var_name, has_var, iterable, body, line]
       end
 
       # init

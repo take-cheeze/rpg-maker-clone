@@ -29,8 +29,10 @@ int16_t g_col_dst[kGameW + 1];
 int16_t g_row_dst[kGameH + 1];
 
 uint16_t g_buf[kGameW * kBufRows];
-// The panel's byte order, one strip of the output.
-uint16_t g_out[kScreenW * kBufRows];
+// The panel's byte order: two strips of the output, one filled while the other
+// is sent.
+alignas(4) uint16_t g_out[2][kScreenW * kBufRows];
+int g_next = 0;
 
 WioFlushHook g_hook = nullptr;
 RgssOwnDisplay* g_disp = nullptr;
@@ -64,22 +66,24 @@ void push(int32_t x, int32_t y, int32_t w, int32_t h, const uint16_t* px) {
     if (g_row_dst[y + r + 1] == g_row_dst[y + r])
       continue;
     const uint16_t* src = px + r * w;
-    uint16_t* dst = g_out + orow * ow;
+    uint16_t* dst = g_out[g_next] + orow * ow;
     for (int32_t c = 0; c < w; ++c)
       if (g_col_dst[x + c + 1] != g_col_dst[x + c])
         dst[g_col_dst[x + c] - x0] = swap16(src[c]);
     ++orow;
   }
-  cardputer_lcd_window(x0, y0, ow, oh);
-  cardputer_lcd_write(g_out, static_cast<size_t>(ow) * oh);
+  cardputer_lcd_window(x0, y0, ow, oh);  // waits for the strip before
+  cardputer_lcd_queue(g_out[g_next], static_cast<size_t>(ow) * oh);
+  g_next ^= 1;
 }
 
 void fill_black() {
+  cardputer_lcd_wait();
   memset(g_out, 0, sizeof(g_out));
   for (int32_t y = 0; y < kScreenH; y += kBufRows) {
     const int32_t h = kScreenH - y < kBufRows ? kScreenH - y : kBufRows;
     cardputer_lcd_window(0, y, kScreenW, h);
-    cardputer_lcd_write(g_out, static_cast<size_t>(kScreenW) * h);
+    cardputer_lcd_write(g_out[0], static_cast<size_t>(kScreenW) * h);
   }
 }
 
@@ -143,9 +147,11 @@ void wio_display_text(int32_t x,
   if (left + w > kScreenW)
     left = kScreenW - w;
   const int32_t top = y * kScreenH / kGameH;
-  if (top + kH > kScreenH || w * kH > static_cast<int32_t>(sizeof(g_out) / 2))
+  if (top + kH > kScreenH ||
+      w * kH > static_cast<int32_t>(sizeof(g_out[0]) / 2))
     return;
-  memset(g_out, 0, static_cast<size_t>(w) * kH * 2);
+  cardputer_lcd_wait();
+  memset(g_out[0], 0, static_cast<size_t>(w) * kH * 2);
   const int32_t tx = (w - tw) / 2;
   for (int32_t i = 0; i < n; ++i) {
     const char* const* rows = tiny_font::glyph(text[i]);
@@ -156,11 +162,11 @@ void wio_display_text(int32_t x,
         const bool lit = rows ? rows[gy][gx] == '#'
                               : (gx == 0 || gx == 4 || gy == 0 || gy == 6);
         if (lit)
-          g_out[gy * w + tx + i * tiny_font::kCellW + gx] = swap16(rgb565);
+          g_out[0][gy * w + tx + i * tiny_font::kCellW + gx] = swap16(rgb565);
       }
   }
   cardputer_lcd_window(left, top, w, kH);
-  cardputer_lcd_write(g_out, static_cast<size_t>(w) * kH);
+  cardputer_lcd_write(g_out[0], static_cast<size_t>(w) * kH);
 }
 
 void wio_lcd_read(int32_t, int32_t, int32_t w, int32_t h, uint16_t* out) {

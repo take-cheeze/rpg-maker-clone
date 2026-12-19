@@ -11,10 +11,16 @@ idf_component_register(
   ${card_src}/cardputer_hal.cxx
   ${card_src}/cardputer_lcd.cxx
   m5core_keys.cxx
+  m5core_audio.cxx
+  m5core_power.cxx
+  midi_synth.cxx
   ${card_src}/cardputer_sd.cxx
   ${card_src}/cardputer_sys.cxx
   ${card_src}/cardputer_upload.cxx
+  ${card_src}/cardputer_cache.cxx
+  ${card_src}/picture_pack.cxx
   ${wio_src}/wio_game.cxx
+  ${wio_src}/wio_image_cache.cxx
   ${wio_src}/wio_msg.cxx
   INCLUDE_DIRS
   ../../cardputer/include
@@ -25,6 +31,7 @@ idf_component_register(
   ${mruby_dir}/include
   REQUIRES
   driver
+  esp_driver_dac
   esp_timer
   fatfs
   sdmmc
@@ -37,3 +44,5 @@ target_link_libraries(${COMPONENT_LIB} PUBLIC -Wl,--start-group mruby uni-algo
                                               -Wl,--end-group)
 target_compile_options(${COMPONENT_LIB} PRIVATE -fno-rtti
                                                 -fno-threadsafe-statics)
+# The synth runs for every note of every sample.
+set_source_files_properties(midi_synth.cxx PROPERTIES COMPILE_OPTIONS -O2)

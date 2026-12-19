@@ -10,14 +10,15 @@
 # logical operators (including ternary `?:`, nullish coalescing `??`, optional
 # chaining `?.` and exponentiation `**`), if/else, while and C-style for loops
 # (break/continue with correct return propagation), for...in enumeration over
-# ordered Dictionary/Object (and Array indices), function declarations +
+# ordered Dictionary/Object (and Array indices), for...of enumeration over
+# Array elements (and Hash values), function declarations +
 # expressions + calls + return, Array/Object literals, TJS2 ordered Dictionary
 # `%[k,v,...]` literals with member/index read+write, and member `.` / index
 # `[]` access.
 #
 # Parsed-but-not-executed by this seed (raise InterpreterError if reached):
 # `new`/classes/prototypes/property accessor definitions, Dictionary methods
-# and krkr builtins (KAGParser/System/Storages/Math), for...of, full loose-JS
+# and krkr builtins (KAGParser/System/Storages/Math), full loose-JS
 # coercion edge cases, KAG3<->TJS embedding, bytecode, and any
 # skipped/unknown/error node. Those are later interpreter slices; the parser
 # still models them. This is an interpreter seed, NOT the KiriKiri2/KAG3 runtime.
@@ -155,6 +156,8 @@ module TjsInterpreter
         execute_for(node, scope)
       when :for_in
         execute_for_in(node, scope)
+      when :for_of
+        execute_for_of(node, scope)
       when :return
         value = node[1] ? evaluate(node[1], scope) : nil
         raise ReturnSignal.new(value)
@@ -269,6 +272,40 @@ module TjsInterpreter
           break
         rescue ContinueSignal
           # `continue`: advance to the next enumerated key.
+        end
+      end
+    end
+
+    def execute_for_of(node, scope)
+      # [:for_of, var_name, has_var, iterable, body, line]
+      var_name = node[1]
+      has_var = node[2]
+      iterable = node[3]
+      body = node[4]
+
+      obj = evaluate(iterable, scope)
+
+      scope.define(var_name, nil) unless scope.has?(var_name)
+
+      values =
+        case obj
+        when Array then obj
+        when Hash then obj.values
+        else nil
+        end
+
+      if values.nil?
+        raise InterpreterError, "for...of requires an iterable (Array) receiver"
+      end
+
+      values.each do |value|
+        scope.set(var_name, value)
+        begin
+          execute(body, scope) if body
+        rescue BreakSignal
+          break
+        rescue ContinueSignal
+          # `continue`: advance to the next value.
         end
       end
     end

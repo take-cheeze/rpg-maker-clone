@@ -1,0 +1,1 @@
+- **M5Stack Core**: MIDI music plays with sampled instruments from a General MIDI SoundFont.

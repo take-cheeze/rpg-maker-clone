@@ -9,6 +9,7 @@
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
 #include "esp_log.h"
+#include "m5core_power.h"
 #include "wio.hxx"
 
 namespace {
@@ -18,6 +19,7 @@ constexpr gpio_num_t kButtons[3] = {GPIO_NUM_39, GPIO_NUM_38, GPIO_NUM_37};
 constexpr uint8_t kFacesAddr = 0x08;
 constexpr int kTimeoutMs = 20;
 
+i2c_master_bus_handle_t g_bus;
 i2c_master_dev_handle_t g_dev;
 bool g_faces = false;
 
@@ -43,8 +45,7 @@ bool cardputer_keys_begin() {
   bc.clk_source = I2C_CLK_SRC_DEFAULT;
   bc.glitch_ignore_cnt = 7;
   bc.flags.enable_internal_pullup = true;
-  i2c_master_bus_handle_t bus;
-  if (i2c_new_master_bus(&bc, &bus) != ESP_OK) {
+  if (i2c_new_master_bus(&bc, &g_bus) != ESP_OK) {
     ESP_LOGE(kTag, "i2c did not start");
     return true;
   }
@@ -53,10 +54,14 @@ bool cardputer_keys_begin() {
   dc.dev_addr_length = I2C_ADDR_BIT_LEN_7;
   dc.device_address = kFacesAddr;
   dc.scl_speed_hz = 100000;
-  g_faces = i2c_master_probe(bus, kFacesAddr, kTimeoutMs) == ESP_OK &&
-            i2c_master_bus_add_device(bus, &dc, &g_dev) == ESP_OK;
+  g_faces = i2c_master_probe(g_bus, kFacesAddr, kTimeoutMs) == ESP_OK &&
+            i2c_master_bus_add_device(g_bus, &dc, &g_dev) == ESP_OK;
   ESP_LOGI(kTag, "Gamepad Face: %s", g_faces ? "found" : "none");
   return true;
+}
+
+i2c_master_bus_handle_t m5core_i2c_bus() {
+  return g_bus;
 }
 
 bool cardputer_keys_present() {
