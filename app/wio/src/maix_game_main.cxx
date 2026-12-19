@@ -19,6 +19,8 @@
 // Lives under app/wio/src/ only because platformio.ini sets a single,
 // project-wide `src_dir` (see maix_amigo_main.cxx's own comment for why).
 
+#include <cstdio>
+
 #include <Arduino.h>
 #include <bsp.h>
 #include <sleep.h>
@@ -108,11 +110,18 @@ void boot_game(RgssOwnDisplay* disp) {
   rgss_set_display(g_mrb, disp);
 #ifdef MAIX_WITH_SD
   // Game data lives on the card under /sd/<game> (pushed with
-  // scripts/maix/sd_upload.rb); the SD layer strips the /sd prefix, so the
-  // card holds /maixgame/... (8.3-safe). Without the flag, embedded data.
+  // scripts/maix/sd_upload.rb): /sd/game where it holds a database, else
+  // /sd/maixgame. Without the flag, embedded data.
+  const char* game_dir = "/sd/maixgame";
+  if (std::FILE* f = std::fopen("/sd/game/RPG_RT.ldb", "rb")) {
+    std::fclose(f);
+    game_dir = "/sd/game";
+  }
+  Serial.print("maix-game: GAME_DIR ");
+  Serial.println(game_dir);
   mrb_const_set(g_mrb, mrb_obj_value(g_mrb->object_class),
                 mrb_intern_lit(g_mrb, "GAME_DIR"),
-                mrb_str_new_cstr(g_mrb, "/sd/maixgame"));
+                mrb_str_new_cstr(g_mrb, game_dir));
 #else
   mrb_const_set(g_mrb, mrb_obj_value(g_mrb->object_class),
                 mrb_intern_lit(g_mrb, "GAME_DIR"),
@@ -122,27 +131,6 @@ void boot_game(RgssOwnDisplay* disp) {
                 mrb_intern_lit(g_mrb, "RTP_DIR"), mrb_str_new_cstr(g_mrb, ""));
 
   mrb_value args = mrb_ary_new(g_mrb);
-  // KNOWN ISSUE (env:maix_game_sd only, real hardware): this hangs, dead,
-  // reading the SD card. Isolated with a raw fopen/fread bypassing mruby
-  // entirely: fopen("/sd/maixgame/RPG_RT.ldb") succeeds (the directory-area
-  // reads that resolve it all work, including a fresh re-upload -- ruled
-  // out stale/corrupt data), but the first fread() on the file's own data
-  // cluster never returns, even 15+s later, on a correctly-detected 32 GB
-  // SDHC card. The hang is below Sd2Card::waitStartBlock's own
-  // millis()-based timeout, so most likely inside the K210 SPI HAL's
-  // untimed FIFO busy-wait (sipeed_spi_transfer_data_standard,
-  // framework-maixduino's Maix_SPI.cpp).
-  //
-  // Originally found on SPI0 (see maix_tf_sd.h's own history) with a
-  // hand-rolled DVP-mux dance shared with the LCD; moving the TF card to
-  // SPI1 (the peripheral the official schematic actually specifies, no
-  // sharing with anything) reproduces the identical hang, confirmed on
-  // hardware -- so SPI0/DVP contention was a real correctness bug worth
-  // fixing on its own, but not the cause of this one. Also confirmed
-  // clock-speed-independent (400 kHz reproduces it too). Needs a
-  // scope/logic analyzer on the SPI1 lines, or a different SD card to rule
-  // out a media-specific fault -- env:maix_game (flash-embedded data) is
-  // unaffected and boots to the title screen.
   Serial.println("maix-game: RPG2k.new...");
   g_game = maix_ruby_new_game(g_mrb, args);
 }
