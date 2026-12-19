@@ -50,6 +50,16 @@ want = { 'mrb_m7' => 'Outer::Inner#a', 'mrb_m9' => 'Outer::Inner#b', 'mrb_m10' =
 want.each { |fn, name| check("#{fn} is #{name}", got[fn] == name, got[fn].inspect) }
 check('no other function is named', got.keys.sort == want.keys.sort, got.keys.sort.inspect)
 
+# The symbol table as a blob: "a", "b" and "c" at their offsets in it.
+table = <<~'TABLE'
+  (data "mrbbc_symblob" (const (array 7 (const char))) (string "c\000a\000b\000\000"))
+  (data "mrbbc_symoffs" (const (array 7 (const char))) (string "\002\000\004\000\000\000\000"))
+  (function "mrb_init" (ret void) (params))
+    (eval (call void &"mrbbc_symtab_init_blob" @"mrbbc_symblob" @"mrbbc_symoffs" (const long 3) (const long 3) (const long 0)))
+TABLE
+blob = MrbbcNames.names((table + IR.sub(/^\(global "mrbbc_symtab".*\n/, '')).lines)
+check('a blob symbol table names the same functions', blob == got, blob.inspect)
+
 sliced = IR.sub('(const int 0) (const long 0) (const long 2)', '(const int 4) (const long 1) (const long 1)')
 slice_names = MrbbcNames.names(sliced.lines)
 check('only the selected row is a singleton method', slice_names == want.reject { |k, _| k == 'mrb_m7' }.merge('mrb_m9' => 'Outer::Inner.b'))

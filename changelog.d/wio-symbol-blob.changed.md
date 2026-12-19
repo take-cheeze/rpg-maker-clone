@@ -1,0 +1,1 @@
+- Wio Terminal: about 11 KB smaller firmware: the symbol names are stored as one block with 2-byte offsets instead of a pointer each.
