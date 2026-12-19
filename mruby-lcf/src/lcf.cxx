@@ -1029,10 +1029,164 @@ __attribute__((cold)) int in_use_object(mrb_state*, RBasic* obj, void* data) {
 // MAPPED_LCF (include/lcf_file_map.h).
 lcf_file_map_fn g_file_map = nullptr;
 
+// EXTERNAL_CHUNKS (include/lcf_file_map.h): what lcf_map_without left out.
+constexpr size_t kMaxExternal = 4;
+struct External {
+  const void* bytes;  // what was mapped instead
+  char path[128];
+  long size;
+  size_t n;
+  struct {
+    int id;
+    long at;  // of the chunk's length
+  } chunk[kMaxExternal];
+  std::FILE* fp;  // unbuffered, for LCF.read_at
+};
+External g_external;
+
+// A BER integer from `fp`, or -1 at the end of the file or past 31 bits.
+long file_ber(std::FILE* fp) {
+  long v = 0;
+  for (;;) {
+    const int c = std::fgetc(fp);
+    if (c == EOF || v > (0x7fffffffL >> 7))
+      return -1;
+    v = (v << 7) | (c & 0x7f);
+    if (!(c & 0x80))
+      return v;
+  }
+}
+
+// The spans of `fp` to keep: [from, to) pairs between the chunks of `ids`.
+__attribute__((cold)) bool keep_spans(std::FILE* fp,
+                                      const int* ids,
+                                      size_t n,
+                                      External& e,
+                                      long* spans) {
+  const long header = file_ber(fp);
+  if (header < 0 || std::fseek(fp, header, SEEK_CUR))
+    return false;
+  long from = 0;
+  e.n = 0;
+  for (;;) {
+    const long start = std::ftell(fp);
+    if (start >= e.size)
+      break;
+    const long id = file_ber(fp);
+    if (id <= 0)
+      return false;
+    const long at = std::ftell(fp);
+    const long len = file_ber(fp);
+    if (len < 0 || len > e.size - std::ftell(fp) ||
+        std::fseek(fp, len, SEEK_CUR))
+      return false;
+    for (size_t i = 0; i < n; ++i)
+      if (ids[i] == id && e.n < kMaxExternal) {
+        e.chunk[e.n].id = static_cast<int>(id);
+        e.chunk[e.n].at = at;
+        spans[2 * e.n] = from;
+        spans[2 * e.n + 1] = start;
+        from = std::ftell(fp);
+        ++e.n;
+        break;
+      }
+  }
+  spans[2 * e.n] = from;
+  spans[2 * e.n + 1] = e.size;
+  return true;
+}
+
+__attribute__((cold)) const void* map_without(const char* path,
+                                              const int* ids,
+                                              size_t n,
+                                              size_t* len) {
+  External e = {};
+  if (std::strlen(path) >= sizeof(e.path))
+    return nullptr;
+  std::strcpy(e.path, path);
+  std::FILE* fp = std::fopen(path, "rb");
+  if (!fp)
+    return nullptr;
+  long spans[2 * (kMaxExternal + 1)];
+  bool ok = !std::fseek(fp, 0, SEEK_END) && (e.size = std::ftell(fp)) > 0 &&
+            !std::fseek(fp, 0, SEEK_SET) && keep_spans(fp, ids, n, e, spans);
+  size_t kept = 0;
+  for (size_t i = 0; ok && i <= e.n; ++i)
+    kept += static_cast<size_t>(spans[2 * i + 1] - spans[2 * i]);
+  char* const p = ok ? static_cast<char*>(std::malloc(kept)) : nullptr;
+  ok = p != nullptr;
+  for (size_t i = 0, to = 0; ok && i <= e.n; ++i) {
+    const size_t part = static_cast<size_t>(spans[2 * i + 1] - spans[2 * i]);
+    ok = !std::fseek(fp, spans[2 * i], SEEK_SET) &&
+         std::fread(p + to, 1, part, fp) == part;
+    to += part;
+  }
+  std::fclose(fp);
+  if (!ok) {
+    std::free(p);
+    return nullptr;
+  }
+  e.bytes = p;
+  if (g_external.fp)
+    std::fclose(g_external.fp);
+  g_external = e;
+  *len = kept;
+  return p;
+}
+
+// LCF.external_chunks(s): [path, file size, id, offset, ...] for the chunks
+// lcf_map_without left out of the bytes `s` is over, or nil.
+__attribute__((cold)) mrb_value external_chunks(mrb_state* M, mrb_value) {
+  mrb_value s;
+  mrb_get_args(M, "S", &s);
+  if (!g_external.n || RSTRING_PTR(s) != g_external.bytes)
+    return mrb_nil_value();
+  mrb_value a = mrb_ary_new(M);
+  mrb_ary_push(M, a, mrb_str_new_cstr(M, g_external.path));
+  mrb_ary_push(M, a, mrb_fixnum_value(g_external.size));
+  for (size_t i = 0; i < g_external.n; ++i) {
+    mrb_ary_push(M, a, mrb_fixnum_value(g_external.chunk[i].id));
+    mrb_ary_push(M, a, mrb_fixnum_value(g_external.chunk[i].at));
+  }
+  return a;
+}
+
+// LCF.read_at(path, at, n): up to n bytes of the file at `path` from `at`.
+__attribute__((cold)) mrb_value read_at(mrb_state* M, mrb_value) {
+  const char* path;
+  mrb_int at, n;
+  mrb_get_args(M, "zii", &path, &at, &n);
+  if (at < 0 || n < 0)
+    mrb_raise(M, mrb_exc_get_id(M, MRB_ERROR_SYM(ArgumentError)),
+              "LCF.read_at: negative offset or size");
+  std::FILE*& fp = g_external.fp;
+  if (!fp && std::strcmp(path, g_external.path) == 0) {
+    fp = std::fopen(path, "rb");
+    if (fp)
+      std::setvbuf(fp, nullptr, _IONBF, 0);
+  }
+  if (!fp || std::strcmp(path, g_external.path) != 0 ||
+      std::fseek(fp, at, SEEK_SET))
+    mrb_raisef(M, mrb_class_get(M, "RuntimeError"), "cannot read %s", path);
+  // the mrbbc runtime's mrb_str_new takes no null pointer
+  std::string buf(static_cast<size_t>(n), '\0');
+  const size_t got = std::fread(buf.data(), 1, buf.size(), fp);
+  if (std::ferror(fp))
+    mrb_raisef(M, mrb_class_get(M, "RuntimeError"), "cannot read %s", path);
+  return mrb_str_new(M, buf.data(), static_cast<mrb_int>(got));
+}
+
 // LCF_MAP_FILES=1 in the environment, with no platform map installed: every
 // file is mapped from a copy read once and never freed, which is what a
 // platform's flash gives, so a host run takes the in-place path.
 __attribute__((cold)) const void* snapshot_map(const char* path, size_t* len) {
+  // LCF_EXTERNAL_CHUNKS=1 too: a database without its troops and animations.
+  const size_t n = std::strlen(path);
+  if (std::getenv("LCF_EXTERNAL_CHUNKS") && n >= 4 &&
+      std::strcmp(path + n - 4, ".ldb") == 0) {
+    static const int kTables[] = {15, 19};
+    return map_without(path, kTables, 2, len);
+  }
   std::FILE* fp = std::fopen(path, "rb");
   if (!fp)
     return nullptr;
@@ -1067,6 +1221,13 @@ __attribute__((cold)) mrb_value mapped_file(mrb_state* M, mrb_value) {
 }
 
 }  // namespace
+
+extern "C" __attribute__((cold)) const void* lcf_map_without(const char* path,
+                                                             const int* ids,
+                                                             size_t n,
+                                                             size_t* len) {
+  return map_without(path, ids, n, len);
+}
 
 extern "C" void lcf_set_file_map(lcf_file_map_fn map) {
   g_file_map = map;
@@ -1139,6 +1300,9 @@ extern "C" void mrb_mruby_lcf_gem_init(mrb_state* M) {
       MRB_MT_ENTRY(pack_int8, MRB_SYM(pack_int8), MRB_ARGS_REQ(1))        //
       MRB_MT_ENTRY(pack_int32, MRB_SYM(pack_int32), MRB_ARGS_REQ(1))      //
       MRB_MT_ENTRY(mapped_file, MRB_SYM(mapped_file), MRB_ARGS_REQ(1))    //
+      MRB_MT_ENTRY(external_chunks, MRB_SYM(external_chunks),
+                   MRB_ARGS_REQ(1))                             //
+      MRB_MT_ENTRY(read_at, MRB_SYM(read_at), MRB_ARGS_REQ(3))  //
 #ifndef MRB_NO_FLOAT
       MRB_MT_ENTRY(unpack_double, MRB_SYM(unpack_double), MRB_ARGS_REQ(1))  //
       MRB_MT_ENTRY(pack_double, MRB_SYM(pack_double), MRB_ARGS_REQ(1))      //

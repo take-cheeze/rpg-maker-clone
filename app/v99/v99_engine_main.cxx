@@ -153,22 +153,34 @@ const void* map_lcf(const char* path, size_t* len) {
   if (m == mapped + 2)
     return nullptr;
   if (!m->data) {
-    const int fd = open(path, O_RDONLY);
-    struct stat st;
-    if (fd < 0)
-      return nullptr;
-    void* data = !fstat(fd, &st) ? std::malloc(static_cast<size_t>(st.st_size))
-                                 : nullptr;
-    const bool ok =
-        data && read(fd, data, static_cast<size_t>(st.st_size)) == st.st_size;
-    close(fd);
-    if (!ok) {
-      std::free(data);
+    void* data = nullptr;
+    size_t size = 0;
+    if (!strcasecmp(path + n - 4, ".ldb")) {
+      // EXTERNAL_CHUNKS: the troops and battle animations, most of a large
+      // database, stay on the card until a row is used.
+      static const int kTables[] = {15, 19};
+      data = const_cast<void*>(lcf_map_without(path, kTables, 2, &size));
+    } else {
+      const int fd = open(path, O_RDONLY);
+      struct stat st;
+      if (fd < 0)
+        return nullptr;
+      size = !fstat(fd, &st) ? static_cast<size_t>(st.st_size) : 0;
+      data = size ? std::malloc(size) : nullptr;
+      const bool ok = data && read(fd, data, size) == st.st_size;
+      close(fd);
+      if (!ok) {
+        std::free(data);
+        data = nullptr;
+      }
+    }
+    if (!data) {
+      logf("[V99] %s not mapped, read instead", path);
       return nullptr;
     }
     std::strcpy(m->path, path);
     m->data = data;
-    m->len = static_cast<size_t>(st.st_size);
+    m->len = size;
     logf("[V99] %s mapped, %u bytes", path, static_cast<unsigned>(m->len));
   }
   *len = m->len;

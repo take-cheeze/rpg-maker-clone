@@ -17,6 +17,17 @@ extern "C" {
 typedef const void* (*lcf_file_map_fn)(const char* path, size_t* len);
 void lcf_set_file_map(lcf_file_map_fn map);
 
+// EXTERNAL_CHUNKS: for a platform too small for a whole database: the bytes of
+// the LCF file at `path` without its top-level chunks `ids`, or null (the file
+// cannot be read or parsed, or there is no memory). LCF::Database reads the
+// left-out tables from the file, a row at a time, as they are used; such a
+// database cannot be written back. The result is never freed, and one file at
+// a time is kept.
+const void* lcf_map_without(const char* path,
+                            const int* ids,
+                            size_t n,
+                            size_t* len);
+
 // FILE_CACHE: a platform that reuses mapped bytes asks first whether anything
 // still points into them: used[i] for each of the n ranges the VM still holds
 // a String, an LCF::ShortArray or a symbol name in, after a full GC.
