@@ -222,6 +222,8 @@ module TjsInterpreter
         define_function(node, scope)
       when :break
         raise BreakSignal
+      when :invalidate
+        execute_invalidate(node, scope)
       when :continue
         raise ContinueSignal
       else
@@ -258,6 +260,29 @@ module TjsInterpreter
         end
       end
       self.classes[name] = cls
+    end
+
+    def execute_invalidate(node, scope)
+      # [:invalidate, expr, line]
+      obj = evaluate(node[1], scope)
+      return unless obj.is_a?(Hash) && obj.key?('__class__')
+      cls = self.classes[obj['__class__']]
+      return unless cls
+      # Call finalize if it exists
+      if cls[:methods].key?('finalize')
+        method_node = cls[:methods]['finalize']
+        fn_scope = Scope.new(@global)
+        fn_scope.this_obj = obj
+        fn_scope.define('this', obj)
+        body = method_node[3]
+        begin
+          execute(body.is_a?(Array) ? body : [body], fn_scope) if body
+        rescue ReturnSignal => sig
+        rescue StandardError => e
+        end
+      end
+      # Remove from class registry? In real TJS2, invalidate destroys the object.
+      # For the seed, we just call finalize. The object remains in scope.
     end
 
     def execute_var(node, scope)
@@ -505,7 +530,7 @@ module TjsInterpreter
       ctor = cls[:methods][class_name] || cls[:methods]['constructor']
       if ctor
         args = args_nodes.map { |an| evaluate(an, scope) }
-        fn_scope = Scope.new(nil)
+        fn_scope = Scope.new(@global)
         fn_scope.this_obj = instance
         params = []
         (ctor[2] || []).each do |pp|
@@ -611,7 +636,7 @@ module TjsInterpreter
           if cls[:methods].key?(prop)
             method_node = cls[:methods][prop]
             return NativeFunction.new(prop, lambda { |args, _s|
-              fn_scope = Scope.new(nil)
+              fn_scope = Scope.new(@global)
               fn_scope.this_obj = obj
               params = []
               (method_node[2] || []).each do |pp|
@@ -642,7 +667,7 @@ module TjsInterpreter
           # property getter?
           if (cls[:getters] || {}).key?(prop)
             getter = cls[:getters][prop]
-            fn_scope = Scope.new(nil)
+            fn_scope = Scope.new(@global)
             fn_scope.this_obj = obj
             fn_scope.define('this', obj)
             begin
@@ -922,7 +947,7 @@ module TjsInterpreter
             # property setter?
             if (cls[:setters] || {}).key?(target[2])
               setter = cls[:setters][target[2]]
-              fn_scope = Scope.new(nil)
+              fn_scope = Scope.new(@global)
               fn_scope.this_obj = object
               fn_scope.define('this', object)
               params = []
