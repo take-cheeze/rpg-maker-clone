@@ -1,0 +1,1 @@
+- **Wio**: the method definition table takes 3 bytes a method instead of 6 (about 11 KB less flash).
