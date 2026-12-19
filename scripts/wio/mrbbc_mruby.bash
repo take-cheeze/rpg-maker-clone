@@ -53,7 +53,7 @@ LTO=-flto
 [ "${WIO_LTO:-1}" = 0 ] || [ "$target" != arm ] && LTO=
 # WIO_F_CPU: the CPU clock in Hz (app/wio/cpu_clock.py gives the PlatformIO objects the same one).
 # MRBBC_BOARD_DEFS: another Cortex-M4F board's defines in place of the Wio Terminal's (scripts/sl6806/build.bash).
-BOARD_DEFS="${MRBBC_BOARD_DEFS:--DWIO_TERMINAL -DARDUINO=10812 -DARDUINO_ARCH_SAMD -DF_CPU=${WIO_F_CPU:-120000000}L -D__SAMD51P19A__ -D__SAMD51__ -D__FPU_PRESENT -DARM_MATH_CM4 -DARDUINO_WIO_TERMINAL}"
+BOARD_DEFS="${MRBBC_BOARD_DEFS:--DWIO_TERMINAL -DARDUINO=10812 -DARDUINO_ARCH_SAMD -DF_CPU=${WIO_F_CPU:-180000000}L -D__SAMD51P19A__ -D__SAMD51__ -D__FPU_PRESENT -DARM_MATH_CM4 -DARDUINO_WIO_TERMINAL}"
 # WIO_BUILD_FLAGS' -D flags (scripts/wio/build.bash) reach the gem's sources too, as -DWIO_FRAME_STATS needs.
 if [ -z "${MRBBC_BOARD_DEFS:-}" ]; then
   for flag in ${WIO_BUILD_FLAGS:-}; do

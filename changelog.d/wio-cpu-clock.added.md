@@ -1,2 +1,2 @@
-- Wio Terminal builds take `WIO_F_CPU` (Hz, default 120000000) to try an overclock such as 180000000, which the
-  chip is not rated for.
+- Wio Terminal: the CPU is overclocked to 180 MHz by default, above the chip's 120 MHz rating. If a board
+  hangs or crashes, build with `WIO_F_CPU=120000000`.

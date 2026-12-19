@@ -140,8 +140,8 @@ the LCD, to check the buttons.
    `WIO_BUILD_FLAGS=-DWIO_FRAME_STATS` logs `[Wio] 60f` lines: the
    time in the panel push, the frame-pacing wait, audio calls and card opens per 60 frames, and the slowest frame.
    The file is deleted when the run is done, so the next boot is a normal one.
-   `WIO_F_CPU=180000000 scripts/wio/build.bash` overclocks the CPU (default 120000000, the chip's rating; an
-   overclocked board may hang).
+   The CPU is overclocked to 180 MHz; if the board hangs or crashes, build with
+   `WIO_F_CPU=120000000 scripts/wio/build.bash`, the chip's rating.
 4. **First boot.** The LCD lists the boot steps and where the game comes from (`Game: SD card /rpg2k`). The first
    boot copies the database and maps to the QSPI flash as they are read (`[Wio] file cache:` lines; Nepheshel's
    1.3 MB database takes a few minutes); later boots skip that. A missing card or game, a bad QSPI image or running
