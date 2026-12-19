@@ -52,6 +52,11 @@ module LCF
     ENV['LCF_MAP_FILES'] ? ::File.binread(path).freeze : nil
   end
 
+  # EXTERNAL_CHUNKS: no harness platform leaves chunks out of the bytes it maps.
+  def self.external_chunks(_s) = nil
+
+  def self.read_at(path, at, n) = ::File.binread(path, n, at) || ''.b
+
   def self.row_end(s, pos)
     size = s.bytesize
     while pos < size

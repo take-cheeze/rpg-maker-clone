@@ -59,6 +59,7 @@ SOURCE_GLOBS = ['mruby-*/mrblib/**/*.rb'].freeze
 CHECKS = [
   { name: 'lcf-testbed',        command: %w[scripts/lcf/testbed_check.rb] },
   { name: 'lcf-bracket-access', command: %w[scripts/lcf/bracket_access_check.rb] },
+  { name: 'lcf-external-chunks', command: %w[scripts/lcf/external_chunks_check.rb] },
   { name: 'rpg2k-command-soak', command: %w[scripts/rpg2k/command_soak.rb],
     needs: :rpg2k_game },
   { name: 'rpgxp-testbed',      command: %w[scripts/rpgxp/testbed_check.rb] },

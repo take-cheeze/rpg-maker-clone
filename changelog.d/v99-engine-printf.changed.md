@@ -1,0 +1,1 @@
+- The V99 engine binary is 7 KB smaller: the integer-only printf formatters are no longer linked.

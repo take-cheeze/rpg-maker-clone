@@ -1,0 +1,1 @@
+-   Loading an indexed image no longer allocates its pixels twice, which halves the memory an image needs while it loads.
