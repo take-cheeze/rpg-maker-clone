@@ -16,6 +16,8 @@ them.
 Back up the card first. Copy the result over `YogaGameData/gamecode/code_CHESS.bin.dfxz` and start Chess; restore the
 backup to get the game back.
 
+Sound goes through the stock game's driver: 8 kHz, mono, signed 16-bit (`v99_audio_test.bin` as `audio.bin`).
+
 | V99 | RGSS key |
 |---|---|
 | D-pad | Up / Down / Left / Right |
