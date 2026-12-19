@@ -18,6 +18,12 @@ for (var i in arr) {
   idxs[idxs.length] = i;
 }
 
+// for...of enumeration over an Array (element values).
+var ofVals = [];
+for (var v of arr) {
+  ofVals[ofVals.length] = v;
+}
+
 // break / continue inside for...in.
 var acc = 0;
 for (var k in d) {
