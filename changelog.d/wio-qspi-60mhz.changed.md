@@ -1,0 +1,1 @@
+- Wio Terminal: the external flash is clocked at 60 MHz instead of 40 MHz, for faster map play.
