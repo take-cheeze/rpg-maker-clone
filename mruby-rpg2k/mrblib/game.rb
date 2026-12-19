@@ -7547,41 +7547,48 @@ module Game
     # A common event has no `guarded` (Scene::Map reads it off map events only).
     # #load sets every other field right after `.new`; `id` is the only one typed up front.
     class CommonEventRecord
-      attr_accessor :id, :trigger, :need_flag, :switch_id, :lcf_chunk
+      # RECORD_PACK: a map keeps one of these per auto-start and parallel common event, so it has four ivars.
+      # @gate is switch_id, or its complement (~) while need_flag is off. @data is the command list, or the common
+      # event table it is read from on the first #commands.
+      attr_accessor :id, :trigger
 
       def initialize
         @id = 0
         @trigger = nil
-        @need_flag = nil
-        @switch_id = nil
-        @lcf_chunk = nil
-        @commands = nil
-        @table = nil
+        @gate = -1
+        @data = nil
       end
 
-      # LAZY_COMMON_EVENTS: a record #load built over +table+ (the database's
-      # common event table) keeps no row; #commands reads its row then.
+      def need_flag; @gate >= 0; end
+      def switch_id; @gate >= 0 ? @gate : ~@gate; end
+
+      def gate(need_flag, switch_id)
+        id = switch_id || 0
+        @gate = need_flag ? id : ~id
+      end
+
+      # LAZY_COMMON_EVENTS: +table+ is the database's common event table; #commands reads this event's row then.
       def lazy_in(table)
-        @table = table
+        @data = table
       end
 
       # The command list, decoded on the first call and kept. A row that does
       # not decode is logged and has none, as a table that does not load has
       # no common events.
       def commands
-        table = @table
-        return @commands unless table
-        @table = nil
-        row = table.peek(@id)
-        @commands = row ? row[:event] : nil
+        d = @data
+        return d if d.nil? || d.is_a?(Array) || d.is_a?(LCF::EventList)
+
+        @data = nil
+        row = d.peek(@id)
+        @data = row ? row[:event] : nil
       rescue StandardError => e
         $stderr.puts "[RPG2k] common event #{@id} commands unreadable, none run: #{e.message}"
-        @commands = nil
+        @data = nil
       end
 
       def commands=(list)
-        @table = nil
-        @commands = list
+        @data = list
       end
     end
 
@@ -7618,8 +7625,7 @@ module Game
         rec = CommonEventRecord.new
         rec.id = id
         rec.trigger = row[:start_term]
-        rec.need_flag = row[:need_flag]
-        rec.switch_id = row[:switch_id]
+        rec.gate(row[:need_flag], row[:switch_id])
         rec.lazy_in(@table)
         (@records ||= {})[id] = rec
       rescue StandardError => e
@@ -7684,8 +7690,7 @@ module Game
         rec = CommonEventRecord.new
         rec.id = fields[i]
         rec.trigger = fields[i + 1]
-        rec.need_flag = fields[i + 2]
-        rec.switch_id = fields[i + 3]
+        rec.gate(fields[i + 2], fields[i + 3])
         rec.lazy_in(ce)
         list.push(rec)
         i += 4
@@ -7699,9 +7704,8 @@ module Game
     end
 
     # #load before LAZY_COMMON_EVENTS. `:commands` is decoded here only for
-    # AUTO_START/PARALLEL common events; a CALLED-only one keeps its row in
-    # `lcf_chunk`, which EventResolver#common_event_commands decodes on the
-    # first Call Event that resolves it.
+    # AUTO_START/PARALLEL common events; a CALLED-only one reads its row on
+    # the first Call Event that resolves it.
     def self.eager_load(db)
       list = []
       ce = db[:common_event]
@@ -7712,10 +7716,8 @@ module Game
         rec = CommonEventRecord.new
         rec.id = id
         rec.trigger = trigger
-        rec.need_flag = c[:need_flag]
-        rec.switch_id = c[:switch_id]
-        rec.lcf_chunk = c
-        rec.commands = eager ? c[:event] : nil
+        rec.gate(c[:need_flag], c[:switch_id])
+        eager ? rec.commands = c[:event] : rec.lazy_in(ce)
         list.push(rec)
       end
       list

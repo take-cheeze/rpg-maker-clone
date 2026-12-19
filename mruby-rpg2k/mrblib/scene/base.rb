@@ -630,13 +630,10 @@ class RPG2k
       end
 
       # `@common[id]` is a Game::CommonEvent.load record, whose #commands
-      # decodes its list on first use (LAZY_COMMON_EVENTS). With
-      # RPG2K_EAGER_COMMON_EVENTS a CALLED-only one has none yet and keeps
-      # its row in `lcf_chunk`, decoded and kept here on first resolution.
+      # decodes its list on first use (LAZY_COMMON_EVENTS).
       def common_event_commands(id)
         entry = @common[id]
-        return nil unless entry
-        entry.commands ||= entry.lcf_chunk && entry.lcf_chunk[:event]
+        entry && entry.commands
       end
 
       def map_event_commands(id, page_index)
