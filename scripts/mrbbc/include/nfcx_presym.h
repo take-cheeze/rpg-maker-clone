@@ -1171,7 +1171,16 @@ enum {
 /* mruby's bound of the presym ids (a table packing an id in a few bits checks against it) */
 #define MRB_PRESYM_MAX NFCX_PRESYM_COUNT
 
-/* one table for all the C++ units (an inline variable), not a copy in each */
+/* one table for all the C++ units (an inline variable), not a copy in each; with NFCX_PRESYM_EXTERN the program's
+ * lowered world defines it (pathb-c-emit.rb --presym), over the names of its own symbol table */
+#ifdef NFCX_PRESYM_EXTERN
+#ifdef __cplusplus
+extern "C"
+#else
+extern
+#endif
+const char *const nfcx_presym_names[NFCX_PRESYM_COUNT + 1];
+#else
 #ifdef __cplusplus
 inline const char *const nfcx_presym_names[NFCX_PRESYM_COUNT + 1] = {
 #else
@@ -2341,6 +2350,7 @@ static const char *const nfcx_presym_names[NFCX_PRESYM_COUNT + 1] = {
   "zoom", /* MRB_SYM__zoom */
   "zsize", /* MRB_SYM__zsize */
 };
+#endif
 
 #define MRB_SYM(n) MRB_SYM__##n
 #define MRB_SYM_B(n) MRB_SYM_B__##n

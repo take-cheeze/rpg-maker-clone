@@ -66,7 +66,7 @@ ERR_KIND=${MRBBC_ERROR_KIND_BYTES:-64} ERR_MSG=${MRBBC_ERROR_MESSAGE_BYTES:-128}
 # The deepest block nesting of the world (4 gives the one it has, 2, room to grow; the lowering refuses a deeper block): every closure
 # and every block record on the stack keeps that many frames.
 MAX_DEPTH=${MRBBC_MAX_DEPTH:-4}
-COMMON_FLAGS="$CPU -Os $LTO -DMRBBC_ERROR_KIND_BYTES=$ERR_KIND -DMRBBC_ERROR_MESSAGE_BYTES=$ERR_MSG -DMRBBC_MAX_DEPTH=$MAX_DEPTH -fmerge-all-constants -ffunction-sections -fdata-sections -DMRBBC_VALUE=4 -DRPGMAKER_MRBBC=1 -DMRBBC_GC_CONSERVATIVE=1 -DMRBBC_BUILTIN_SETJMP=1 ${MRBBC_EXTRA_FLAGS:-} -DSTBI_NO_THREAD_LOCALS $BOARD_DEFS"
+COMMON_FLAGS="$CPU -Os $LTO -DMRBBC_ERROR_KIND_BYTES=$ERR_KIND -DMRBBC_ERROR_MESSAGE_BYTES=$ERR_MSG -DMRBBC_MAX_DEPTH=$MAX_DEPTH -fmerge-all-constants -ffunction-sections -fdata-sections -DMRBBC_VALUE=4 -DRPGMAKER_MRBBC=1 -DNFCX_PRESYM_EXTERN=1 -DMRBBC_GC_CONSERVATIVE=1 -DMRBBC_BUILTIN_SETJMP=1 ${MRBBC_EXTRA_FLAGS:-} -DSTBI_NO_THREAD_LOCALS $BOARD_DEFS"
 
 # 1. The Ruby compiler: nfcxx's mrbc_rb (Ruby >= 3.4 with Prism), or the one MRBC names.
 mrbc="${MRBC:-$nfcxx/bc2cpp/tools/mrbc_rb/bin/mrbc_rb}"
@@ -167,7 +167,8 @@ NFCXX="$nfcxx" ruby -e '
   File.write("#{work}/world.ir", ir)
 ' "$root" "$enum_rb" "$mrbc" "$lower" "$work" "$((ERR_KIND + ERR_MSG))" "$MAX_DEPTH" "$guard_list"
 
-ruby "$nfcxx/scripts/pathb-c-emit.rb" "$work/world.ir" > "$work/world.c"
+# --presym: the world defines the presym table over its own symbol names (NFCX_PRESYM_EXTERN).
+ruby "$nfcxx/scripts/pathb-c-emit.rb" --presym="$presym/nfcx_presym.h" "$work/world.ir" > "$work/world.c"
 
 # 5b. The runtime this world needs: no gem parts (mruby-time is out above; mruby-complex, -random and -enum-lazy are not in
 # the C++ firmware either, and their stand-ins raise NotImplementedError), newlib's libm instead of CORE-MATH's correctly
@@ -315,7 +316,7 @@ rm -f "$wio_out/lib/libmruby.a"
 # 8. Populate include/ with mruby_compat headers + mrbrt.h (needed by mruby_types.h).
 cp -r "$compat"/* "$wio_out/include/"
 # An nfcxx that still ships its own table keeps it beside mruby.h, where it wins over -I"$presym" above; stage the same one.
-[ -e "$compat/nfcx_presym.h" ] || cp "$presym/nfcx_presym.h" "$wio_out/include/"
+[ -e "$compat/nfcx_presym.h" ] || { echo '#define NFCX_PRESYM_EXTERN 1'; cat "$presym/nfcx_presym.h"; } > "$wio_out/include/nfcx_presym.h"
 # The firmware's own sources include these headers without the -D flags above: the staged mrbrt.h pins the value layout and
 # the collector mode (and the call-error record's size) the library was built with, or the two halves disagree on MV's size.
 {
