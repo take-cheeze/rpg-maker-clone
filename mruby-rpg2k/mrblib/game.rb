@@ -6830,11 +6830,6 @@ module Game
       @state >> INDEX_SHIFT
     end
 
-    # Public: mrbbc refuses a private `self.index =`.
-    def index=(i)
-      @state = (@state & (REPEAT | SKIPPABLE | DONE)) | (i << INDEX_SHIFT)
-    end
-
     # The engine reads the cursor and steps through these two names.
     def cursor
       index
@@ -6926,6 +6921,10 @@ module Game
     end
 
     private
+
+    def index=(i)
+      @state = (@state & (REPEAT | SKIPPABLE | DONE)) | (i << INDEX_SHIFT)
+    end
 
     def advance_cursor
       @state += 1 << INDEX_SHIFT
