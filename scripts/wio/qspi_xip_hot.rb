@@ -37,9 +37,9 @@ QSPI = (0x0400_0000...0x0440_0000)
 SETS = 64
 WAYS = 4
 STALE_LIMIT = 0.25
-# A CMCC line fill from QSPI is a 0x6B read at the 5 MHz SCK of app/wio/src/wio_qspi.c: 8 command, 24 address and 8
-# dummy clocks, then 32 for the 16 bytes, at F_CPU / 5 MHz = 24 CPU cycles each. Internal flash: a few wait states.
-QSPI_MISS_CYCLES = (8 + 24 + 8 + 32) * 24
+# A CMCC line fill from QSPI is a 0x6B read at the 60 MHz SCK of app/wio/src/wio_qspi.c: 8 command, 24 address and 8
+# dummy clocks, then 32 for the 16 bytes, at F_CPU / 60 MHz = 2 CPU cycles each. Internal flash: a few wait states.
+QSPI_MISS_CYCLES = (8 + 24 + 8 + 32) * 2
 INTERNAL_MISS_CYCLES = 8
 PER_BUILD = /\A(?:mrb_(?:k|irep_)\d+|OUTLINED_FUNCTION_\d+|outlined_ir_func_\d+)\z/
 

@@ -28,8 +28,8 @@ typedef struct {
   uint8_t build_id[WIO_QSPI_BUILD_ID_SIZE];
 } wio_qspi_header;
 
-// Clocks, pins and the controller in serial-memory mode at the variant's QSPI
-// clock (at most VARIANT_QSPI_BAUD_DEFAULT).
+// Clocks, pins and the controller in serial-memory mode, with the flash clocked
+// at most at WIO_QSPI_HZ.
 void wio_qspi_begin(void);
 // One flash command in instruction mode. `addr` < 0 sends none; `buf`/`len` are
 // the data phase (`write`: to flash).

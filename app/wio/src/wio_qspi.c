@@ -15,8 +15,10 @@
 #define SR1_BUSY 0x01
 #define SR2_QE 0x02
 
-#ifndef VARIANT_QSPI_BAUD_DEFAULT
-#define VARIANT_QSPI_BAUD_DEFAULT 5000000
+// The SAMD51's QSPI rating with a 120 MHz CPU (datasheet table 54-58). The
+// board definition's VARIANT_QSPI_BAUD_DEFAULT asks 50 MHz, which gives 40.
+#ifndef WIO_QSPI_HZ
+#define WIO_QSPI_HZ 60000000
 #endif
 
 // Peripheral function H (PIO_COM in variant.cpp) on one QSPI pin.
@@ -90,9 +92,8 @@ void wio_qspi_begin(void) {
 
   QSPI->CTRLA.reg = QSPI_CTRLA_SWRST;
   // SCK = CLK_QSPI_AHB (the CPU clock) / (BAUD + 1), rounded down to the
-  // variant's rate.
-  const uint32_t div = (F_CPU + VARIANT_QSPI_BAUD_DEFAULT - 1) /
-                       VARIANT_QSPI_BAUD_DEFAULT;
+  // requested rate.
+  const uint32_t div = (F_CPU + WIO_QSPI_HZ - 1) / WIO_QSPI_HZ;
   QSPI->BAUD.reg = QSPI_BAUD_BAUD(div ? div - 1 : 0);
   QSPI->CTRLB.reg = QSPI_CTRLB_MODE_MEMORY | QSPI_CTRLB_DATALEN_8BITS |
                     QSPI_CTRLB_CSMODE_LASTXFER;
