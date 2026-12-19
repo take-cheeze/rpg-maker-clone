@@ -85,9 +85,10 @@ class RPG2k
       class MapEventState
         # The extra fields: set by #apply_sprite_flash and #force_event_move_route.
         class Extra
-          attr_accessor :flash, :forced_route, :forced_freq
+          attr_accessor :flash, :forced_route, :forced_freq, :commands
 
           def initialize
+            @commands = nil
             @flash = nil
             @forced_route = nil
             @forced_freq = nil
@@ -106,32 +107,53 @@ class RPG2k
         PATTERN_SHIFT = 15
         MOVE_TYPE_SHIFT = 19
 
+        TRIGGER_SHIFT = 23
+        SLIDE_SHIFT = 26
+        PHASE_SHIFT = 28
+
         attr_reader :char
         attr_writer :page
-        attr_accessor :id, :page_number, :trigger, :route, :move_timer, :base_dir, :anim_phase, :anim_count,
-                      :disp_x, :disp_y, :move_count, :slide_frac
+        attr_accessor :page_number, :route
 
+        # EVENT_PACK: a map full of events keeps one of these each, and every ivar is a word, so the small numbers share
+        # Integers. The id is the Character's event id. @tick: move_count (6 bits), anim_count (8), base_dir (4), then
+        # move_timer, on top as it dips to -1. @disp: the slide's origin tile, 15 bits each, biased to stay positive.
+        #
         # The Game::Character is given here, so @char is set before any read
         # (its declaration has no `?`).
         def initialize(char)
-          @id = 0
           @char = char
           @page = nil
           @page_number = nil
-          @trigger = nil
-          @commands = nil
           @bits = 0
+          @tick = 0
+          @disp = 0
           @route = nil
-          @move_timer = 0
-          @base_dir = nil
-          @anim_phase = 0
-          @anim_count = 0
-          @disp_x = 0
-          @disp_y = 0
-          @move_count = 0
-          @slide_frac = 0
           @extra = nil
         end
+
+        def id; @char.event_id; end
+        def id=(v); @char.event_id = v; end
+
+        def trigger; (@bits >> TRIGGER_SHIFT) & 7; end
+        def trigger=(v); field(TRIGGER_SHIFT, 7, v); end
+        def slide_frac; (@bits >> SLIDE_SHIFT) & 3; end
+        def slide_frac=(v); field(SLIDE_SHIFT, 3, v); end
+        def anim_phase; (@bits >> PHASE_SHIFT) & 3; end
+        def anim_phase=(v); field(PHASE_SHIFT, 3, v); end
+
+        def move_count; @tick & 63; end
+        def move_count=(v); @tick = (@tick & ~63) | (v & 63); end
+        def anim_count; (@tick >> 6) & 255; end
+        def anim_count=(v); @tick = (@tick & ~(255 << 6)) | ((v & 255) << 6); end
+        def base_dir; (@tick >> 14) & 15; end
+        def base_dir=(v); @tick = (@tick & ~(15 << 14)) | ((v & 15) << 14); end
+        def move_timer; @tick >> 18; end
+        def move_timer=(v); @tick = (@tick & 0x3FFFF) | (v << 18); end
+
+        def disp_x; (@disp & 0x7FFF) - 0x4000; end
+        def disp_y; (@disp >> 15) - 0x4000; end
+        def set_disp(x, y); @disp = (x + 0x4000) | ((y + 0x4000) << 15); end
 
         def guarded; @bits & F_GUARDED != 0; end
         def overlap_forbidden; @bits & F_OVERLAP != 0; end
@@ -150,10 +172,10 @@ class RPG2k
         def moving=(v); flag(F_MOVING, v); end
         def jumping=(v); flag(F_JUMPING, v); end
         def crossed_hero_this_frame=(v); flag(F_CROSSED, v); end
-        def layer=(v); field(LAYER_SHIFT, v); end
-        def anim_type=(v); field(ANIM_SHIFT, v); end
-        def base_pattern=(v); field(PATTERN_SHIFT, v); end
-        def move_type=(v); field(MOVE_TYPE_SHIFT, v); end
+        def layer=(v); field(LAYER_SHIFT, 15, v); end
+        def anim_type=(v); field(ANIM_SHIFT, 15, v); end
+        def base_pattern=(v); field(PATTERN_SHIFT, 15, v); end
+        def move_type=(v); field(MOVE_TYPE_SHIFT, 15, v); end
 
         def flash; x = @extra; x && x.flash; end
         def forced_route; x = @extra; x && x.forced_route; end
@@ -186,10 +208,13 @@ class RPG2k
         # whether they have one, so their lists stay undecoded; the event keeps the decode, so every read returns the
         # same list.
         def commands
-          return @commands if @bits & F_COMMANDS_READ != 0
+          x = @extra
+          return x && x.commands if @bits & F_COMMANDS_READ != 0
 
           @bits |= F_COMMANDS_READ
-          @commands = @page && LCF.field(page, :event_commands)
+          list = @page && LCF.field(page, :event_commands)
+          (@extra ||= Extra.new).commands = list if list
+          list
         end
 
         private
@@ -199,9 +224,9 @@ class RPG2k
           on
         end
 
-        # A 4-bit number at +shift+; the editor's values (layer, animation type, pattern, movement type) are below 16.
-        def field(shift, v)
-          @bits = (@bits & ~(15 << shift)) | ((v & 15) << shift)
+        # A number of +mask+ at +shift+; the editor's values (layer, animation type, pattern, movement type, trigger) fit.
+        def field(shift, mask, v)
+          @bits = (@bits & ~(mask << shift)) | ((v & mask) << shift)
           v
         end
       end
@@ -2154,8 +2179,7 @@ class RPG2k
         event.anim_phase = 0
         event.anim_count = 0
         event.moving = false
-        event.disp_x = x
-        event.disp_y = y
+        event.set_disp(x, y)
         event.move_count = TILE
         event.slide_frac = 0
         event.jumping = false
@@ -4975,14 +4999,12 @@ class RPG2k
       def start_event_slide(e, ox, oy)
         jumped = e.char.jumped
         if jumped || (e.char.x - ox).abs + (e.char.y - oy).abs == 1
-          e.disp_x = ox
-          e.disp_y = oy
+          e.set_disp(ox, oy)
           e.move_count = 0
           e.slide_frac = 0
           e.jumping = jumped
         else
-          e.disp_x = e.char.x
-          e.disp_y = e.char.y
+          e.set_disp(e.char.x, e.char.y)
           e.move_count = TILE
           e.slide_frac = 0
           e.jumping = false
@@ -12433,7 +12455,7 @@ class RPG2k
 
       # Number of scalar fields #store_event_draw_sig writes per event -- see
       # its comment for what each one is.
-      EVENT_DRAW_SIG_FIELDS = 5
+      EVENT_DRAW_SIG_FIELDS = 3
 
       # Writes event `e`'s current draw signature into the flat `buf` at
       # `base..base + EVENT_DRAW_SIG_FIELDS - 1`, covering exactly what
@@ -12446,47 +12468,34 @@ class RPG2k
       # from the last completed composition. Scalars written into a reused
       # buffer, rather than an array-of-tuples rebuilt every call, so a frame
       # with nothing to redraw costs no per-event allocation to find that out.
-      # DRAW_SIG_PACK: the small fields share two Integers (#draw_sig_cell, #draw_sig_lift); one out of their range is
-      # stored as nil and always reads as changed, so a pack can never hide a change.
+      # DRAW_SIG_PACK: the small fields share one Integer and the pixel position another; a field out of its range makes it nil, which always reads as changed, so a pack can never hide
+      # a change.
       def store_event_draw_sig(e, buf, base)
         ch = e.char
         dir = Game::EventGraphic.frame_dir(e.anim_type, ch.direction, e.anim_phase)
         col = Game::EventGraphic.frame_col(e.anim_type, e.base_pattern,
                                            e.anim_phase, e.moving)
-        epx = event_pixel_x(e)
-        epy = event_pixel_y(e)
-        upper = event_target_buffer(e).equal?(@upper_bmp)
-        cell = draw_sig_cell(ch.graphic_index, dir, col, e.translucent, upper)
-        lift = draw_sig_lift(event_jump_offset(e), event_bush_depth(e))
+        index = ch.graphic_index
+        jump = event_jump_offset(e)
+        bush = event_bush_depth(e)
+        x = event_pixel_x(e)
+        y = event_pixel_y(e)
+        # CharSet index (8 bits), direction and column (4 each), blend, buffer, jump arc (5) and bush depth (6); a
+        # value past its bits, or negative, shifts to something other than 0.
+        state = nil
+        if (index >> 8) | (dir >> 4) | (col >> 4) | (jump >> 5) | (bush >> 6) == 0
+          state = index | (dir << 8) | (col << 12) | (e.translucent ? 1 << 16 : 0) |
+                  (event_target_buffer(e).equal?(@upper_bmp) ? 1 << 17 : 0) | (jump << 18) | (bush << 23)
+        end
+        pos = (x | y) >> 15 == 0 ? x | (y << 15) : nil
 
-        changed = cell.nil? || lift.nil? || buf[base] != ch.graphic_name ||
-                  buf[base + 1] != cell || buf[base + 2] != epx ||
-                  buf[base + 3] != epy || buf[base + 4] != lift
+        changed = state.nil? || pos.nil? || buf[base] != ch.graphic_name ||
+                  buf[base + 1] != state || buf[base + 2] != pos
 
         buf[base] = ch.graphic_name
-        buf[base + 1] = cell
-        buf[base + 2] = epx
-        buf[base + 3] = epy
-        buf[base + 4] = lift
+        buf[base + 1] = state
+        buf[base + 2] = pos
         changed
-      end
-
-      # The CharSet cell and blend of a draw signature as one Integer, or nil when a field is out of its 8 bits.
-      def draw_sig_cell(index, dir, col, translucent, upper)
-        return nil unless draw_sig_byte?(index) && draw_sig_byte?(dir) && draw_sig_byte?(col)
-
-        index | (dir << 8) | (col << 16) | (translucent ? 1 << 24 : 0) | (upper ? 1 << 25 : 0)
-      end
-
-      # The jump arc and bush depth of a draw signature as one Integer, or nil when one is out of its 8 bits.
-      def draw_sig_lift(jump, bush)
-        return nil unless draw_sig_byte?(jump) && draw_sig_byte?(bush)
-
-        jump | (bush << 8)
-      end
-
-      def draw_sig_byte?(v)
-        v.is_a?(Integer) && v >= 0 && v < 256
       end
 
       # Refreshes @event_draw_sigs to the current frame's actual values,
