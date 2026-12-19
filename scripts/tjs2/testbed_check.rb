@@ -440,6 +440,72 @@ check.call('inline dictionary member set adds key', dict_run.lookup('d')['extra'
 check.call('inline dictionary preserves order',
            dict_run.lookup('d').keys, ['k', 'n', 'extra'])
 
+# --- iteration/enumeration fixture: for...in over ordered Dictionary/Object ---
+# Synthetic, network-free program in fixtures/iter.tjs exercising for...in
+# enumeration over ordered Dictionary/Object (and Array indices), break/continue,
+# return propagation, empty-object iteration, and the `in` membership operator.
+ITER_FIXTURE = File.expand_path('fixtures/iter.tjs', __dir__)
+
+iter_source =
+  begin
+    File.read(ITER_FIXTURE, encoding: 'UTF-8')
+  rescue StandardError => e
+    warn "  FAIL cannot read iter fixture: #{e.class}: #{e.message}"
+    exit 1
+  end
+
+begin
+  iter_file_ast = TjsParser.parse_file(ITER_FIXTURE)
+  iter_ast, iter_diags = TjsParser.parse_with_diagnostics(iter_source)
+  iter_tokens = TjsLexer.tokenize(iter_source)
+  iter_interp = TjsInterpreter.run(iter_ast)
+rescue StandardError => e
+  warn "  FAIL iter fixture parse/eval raised #{e.class}: #{e.message}"
+  warn e.backtrace.first(8).map { |l| "    #{l}" }.join("\n")
+  exit 1
+end
+
+check.call('iter fixture parse_file returns a program', iter_file_ast[0], :program)
+check.call('iter fixture parses with no diagnostics', iter_diags, [])
+check.call('iter fixture lexes to tokens', iter_tokens.size > 0, true)
+check.call('iter fixture top-level statement kinds',
+           iter_ast[1].map(&:first),
+           [:var, :var, :var, :for_in, :var, :var, :for_in, :var, :for_in,
+            :function, :var, :var, :var, :var, :for_in, :var, :var, :var,
+            :var, :var])
+
+check.call('iter for-in keys order', iter_interp.lookup('keys'), ['a', 'b', 'c'])
+check.call('iter for-in values order', iter_interp.lookup('vals'), [1, 2, 3])
+check.call('iter for-in over Array yields indices', iter_interp.lookup('idxs'), [0, 1, 2])
+check.call('iter for-in break+continue acc', iter_interp.lookup('acc'), 1)
+check.call('iter for-in return unwinds function', iter_interp.lookup('found'), 'b')
+check.call('iter for-in empty object ran', iter_interp.lookup('emptyRan'), false)
+check.call('iter for-in empty object keys', iter_interp.lookup('ek'), [])
+check.call('iter `in` membership on Dictionary', iter_interp.lookup('hasA'), true)
+check.call('iter `in` non-membership on Dictionary', iter_interp.lookup('hasZ'), false)
+check.call('iter `in` index in Array', iter_interp.lookup('idxIn'), true)
+check.call('iter `in` out-of-range index', iter_interp.lookup('oob'), false)
+check.call('iter `in` on null is false', iter_interp.lookup('notInNull'), false)
+
+# for-in on a null receiver raises a structured InterpreterError (not a crash).
+begin
+  null_in_ast = TjsParser.parse('for (var k in null) { var x = 1; }')
+  TjsInterpreter.run(null_in_ast)
+  check.call('for-in on null raises InterpreterError', false, true)
+rescue TjsInterpreter::InterpreterError
+  check.call('for-in on null raises InterpreterError', true, true)
+rescue StandardError => e
+  check.call("for-in on null raised #{e.class}", false, true)
+end
+
+# for...of is not modelled: parser records a residual and a skip_stmt (no run).
+of_src = 'for (var v of arr) { var x = v; }'
+of_ast, of_diags = TjsParser.parse_with_diagnostics(of_src)
+check.call('for...of records a residual diagnostic',
+           of_diags.any? { |lvl, msg, _| lvl == :residual && msg.include?('for...of') }, true)
+check.call('for...of parses to a skip_stmt node',
+           of_ast[1].any? { |n| n[0] == :skip_stmt && n[1] == 'for...of' }, true)
+
 # --- result ------------------------------------------------------------------
 if errors.empty?
   puts "ok: TJS2 lexer/parser + tiny eval (#{tokens.size} fixture tokens, " \

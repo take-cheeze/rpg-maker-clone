@@ -5,7 +5,7 @@
 # language. It consumes the tokens from tjs_lexer.rb.
 #
 # Conservative scope -- it models the widely-documented common subset only:
-#   blocks `{ ... }`, `var`, `if/else`, `while`, C-style `for`, `return`,
+#   blocks `{ ... }`, `var`, `if/else`, `while`, C-style `for`, `for...in`, `return`,
 #   function declarations and expressions, expression statements;
 #   expressions: number/string/boolean/null literals, identifiers, member
 #   `.` and index `[]`, call `()`, `new`, binary/unary/assignment operators,
@@ -19,6 +19,7 @@
 #   [:if, cond, then_stmt, else_stmt_or_nil, line]
 #   [:while, cond, body, line]
 #   [:for, init, cond, update, body, line]   # init is a :var node or expr/nil
+#   [:for_in, var_name, has_var, iterable, body, line]
 #   [:return, expr_or_nil, line]
 #   [:break, line] / [:continue, line]
 #   [:function, name_or_nil, params, body_block, line]
@@ -241,8 +242,10 @@ module TjsParser
       [:while, cond, body, line]
     end
 
-    # C-style `for (init; cond; update) body`. `for...in`/`for...of` are not
-    # modelled precisely; recovery leaves them un-crashed (residual).
+    # C-style `for (init; cond; update) body`, plus the modelled
+    # `for (var x in iterable) body` / `for (x in iterable) body`
+    # enumeration form. `for...of` is not modelled and is recorded as a residual
+    # skip_stmt instead of being silently mis-parsed.
     def parse_for
       line = peek[2]
       advance # consume for
@@ -252,6 +255,36 @@ module TjsParser
         return [:for, nil, nil, nil, parse_statement, line]
       end
       advance # consume (
+
+      # Detect for-in / for-of before attempting C-style init parsing.
+      has_var = at_kw?('var')
+      ident_offset = has_var ? 1 : 0
+      t_ident = peek_ahead(ident_offset)
+      t_next = peek_ahead(ident_offset + 1)
+
+      if (t_ident[0] == :ident || t_ident[0] == :keyword) &&
+         t_next[0] == :keyword && t_next[1] == 'in'
+        # for-in (supported): `for (var x in iterable) body` or
+        # `for (x in iterable) body`.
+        advance if has_var # consume var
+        var_name = peek[1]
+        advance # consume the loop variable name
+        advance if at_kw?('in') # consume in
+        iterable = parse_expression
+        advance if at_op?(')')
+        body = parse_statement
+        return [:for_in, var_name, has_var, iterable, body, line]
+      end
+
+      if (t_ident[0] == :ident || t_ident[0] == :keyword) &&
+         t_next[0] == :keyword && t_next[1] == 'of'
+        # for-of (residual): not modelled; skip the header and record it.
+        @diagnostics << [:residual, "unsupported statement 'for...of' skipped generically", line]
+        advance until eof? || at_op?(')')
+        advance if at_op?(')')
+        body = parse_statement
+        return [:skip_stmt, 'for...of', line]
+      end
 
       # init
       init = nil
