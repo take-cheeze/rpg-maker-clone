@@ -12,8 +12,11 @@
 #include <mruby/string.h>
 #include <mruby/variable.h>
 
+#include "lcf_file_map.h"
+
 #include <fcntl.h>
 #include <malloc.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <unistd.h>
@@ -129,6 +132,47 @@ void say(uint16_t color, const char* text) {
   wio_display_text(160, 8 + g_row, color, 0, text);
   g_row += 12;
   v99_lcd_present();
+}
+
+// MAPPED_LCF (include/lcf_file_map.h): the database and map tree are loaded
+// once and parsed where they lie, as the Wio does from flash, so their strings
+// are not copied again. Maps are not mapped: nothing would ever free them.
+const void* map_lcf(const char* path, size_t* len) {
+  static struct {
+    char path[64];
+    void* data;
+    size_t len;
+  } mapped[2];
+  const size_t n = std::strlen(path);
+  if (n < 4 || n >= sizeof(mapped[0].path) ||
+      (strcasecmp(path + n - 4, ".ldb") && strcasecmp(path + n - 4, ".lmt")))
+    return nullptr;
+  auto* m = mapped;
+  while (m != mapped + 2 && m->data && std::strcmp(m->path, path))
+    ++m;
+  if (m == mapped + 2)
+    return nullptr;
+  if (!m->data) {
+    const int fd = open(path, O_RDONLY);
+    struct stat st;
+    if (fd < 0)
+      return nullptr;
+    void* data = !fstat(fd, &st) ? std::malloc(static_cast<size_t>(st.st_size))
+                                 : nullptr;
+    const bool ok =
+        data && read(fd, data, static_cast<size_t>(st.st_size)) == st.st_size;
+    close(fd);
+    if (!ok) {
+      std::free(data);
+      return nullptr;
+    }
+    std::strcpy(m->path, path);
+    m->data = data;
+    m->len = static_cast<size_t>(st.st_size);
+    logf("[V99] %s mapped, %u bytes", path, static_cast<unsigned>(m->len));
+  }
+  *len = m->len;
+  return m->data;
 }
 
 void step(const char* name) {
@@ -388,6 +432,8 @@ void wait_release() {
   if (!wio_display_begin(320, 240))
     stop("CANNOT START", "no display");
   wio_input_init();
+
+  lcf_set_file_map(map_lcf);
 
   step("ENGINE: mrb_open");
   g_mrb = mrb_open_core();
