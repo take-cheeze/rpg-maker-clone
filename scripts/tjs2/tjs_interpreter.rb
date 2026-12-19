@@ -188,8 +188,12 @@ module TjsInterpreter
         execute_if(node, scope)
       when :while
         execute_while(node, scope)
+      when :do_while
+        execute_do_while(node, scope)
       when :for
         execute_for(node, scope)
+      when :switch
+        execute_switch(node, scope)
       when :for_in
         execute_for_in(node, scope)
       when :for_of
@@ -273,6 +277,58 @@ module TjsInterpreter
         # Reached on normal body completion and after `continue`; skipped by
         # `break` and by an unrescued ReturnSignal propagating out.
         evaluate(update, scope) if update
+      end
+    end
+
+    def execute_do_while(node, scope)
+      # [:do_while, body, cond, line]
+      body = node[1]
+      cond = node[2]
+      loop do
+        begin
+          execute(body, scope) if body
+        rescue BreakSignal
+          break
+        rescue ContinueSignal
+        end
+        break unless truthy?(evaluate(cond, scope))
+      end
+    end
+
+    def execute_switch(node, scope)
+      # [:switch, expr, cases, line]
+      expr = evaluate(node[1], scope)
+      cases = node[2] || []
+      start_idx = nil
+      cases.each_with_index do |c, i|
+        next unless c && c[0] == :case
+        if expr == evaluate(c[1], scope)
+          start_idx = i
+          break
+        end
+      end
+      if start_idx.nil?
+        cases.each_with_index do |c, i|
+          if c && c[0] == :default
+            start_idx = i
+            break
+          end
+        end
+      end
+      return if start_idx.nil?
+
+      i = start_idx
+      while i < cases.size
+        c = cases[i]
+        stmts = (c[0] == :case ? c[2] : c[1]) || []
+        begin
+          execute_stmts(stmts, scope)
+        rescue BreakSignal
+          break
+        rescue ContinueSignal
+          break
+        end
+        i += 1
       end
     end
 

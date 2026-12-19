@@ -18,6 +18,8 @@
 #   [:expr_stmt, expr, line]
 #   [:if, cond, then_stmt, else_stmt_or_nil, line]
 #   [:while, cond, body, line]
+#   [:do_while, body, cond, line]
+#   [:switch, expr, cases, line]   # cases: [:case, value, stmts, line] / [:default, stmts, line]
 #   [:for, init, cond, update, body, line]   # init is a :var node or expr/nil
 #   [:for_in, var_name, has_var, iterable, body, line]
 #   [:for_of, var_name, has_var, iterable, body, line]
@@ -108,7 +110,7 @@ module TjsParser
     # common core. They are skipped generically (balanced block / to the next
     # statement boundary) and recorded as residual rather than mis-parsed.
     UNSUPPORTED_STMT = %w[
-      switch try throw class const let do catch finally with debugger
+      try throw class const let catch finally with debugger
       enum export import extends property
     ].freeze
 
@@ -152,7 +154,9 @@ module TjsParser
       when 'var' then parse_var
       when 'if' then parse_if
       when 'while' then parse_while
+      when 'do' then parse_do
       when 'for' then parse_for
+      when 'switch' then parse_switch
       when 'return' then parse_return
       when 'function' then parse_function
       when 'break' then advance; [:break, line]
@@ -242,6 +246,68 @@ module TjsParser
       cond = parse_paren_expression
       body = parse_statement
       [:while, cond, body, line]
+    end
+
+    def parse_do
+      line = peek[2]
+      advance # consume do
+      body = parse_statement
+      if at_kw?('while')
+        advance # consume while
+      else
+        @diagnostics << [:error, "expected 'while' after do body", line]
+      end
+      cond = parse_paren_expression
+      advance if at_op?(';')
+      [:do_while, body, cond, line]
+    end
+
+    def parse_switch
+      line = peek[2]
+      advance # consume switch
+      expr = parse_paren_expression
+      cases = []
+      unless at_op?('{')
+        @diagnostics << [:error, "expected '{' after switch expression", line]
+        return [:switch, expr, cases, line]
+      end
+      advance # consume {
+      until eof? || at_op?('}')
+        t = peek
+        if t[0] == :keyword && t[1] == 'case'
+          advance # consume case
+          val = parse_expression
+          if at_op?(':')
+            advance
+          else
+            @diagnostics << [:error, "expected ':' after case value", t[2]]
+          end
+          stmts = []
+          until eof? || at_op?('}') || (peek[0] == :keyword && (peek[1] == 'case' || peek[1] == 'default'))
+            st = parse_statement
+            stmts << st unless st.nil?
+          end
+          cases << [:case, val, stmts, t[2]]
+        elsif t[0] == :keyword && t[1] == 'default'
+          advance # consume default
+          if at_op?(':')
+            advance
+          else
+            @diagnostics << [:error, "expected ':' after default", t[2]]
+          end
+          stmts = []
+          until eof? || at_op?('}') || (peek[0] == :keyword && peek[1] == 'case')
+            st = parse_statement
+            stmts << st unless st.nil?
+          end
+          cases << [:default, stmts, t[2]]
+        else
+          @diagnostics << [:error, "unexpected token in switch: #{t[0]} #{t[1].inspect}", t[2]]
+          advance
+        end
+      end
+      advance if at_op?('}')
+      [:switch, expr, cases, line]
     end
 
     # C-style `for (init; cond; update) body`, plus the modelled
