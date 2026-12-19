@@ -24,6 +24,7 @@
 #   [:property, name, getter, setter, line]
 #   [:try, try_body, catch_param, catch_body, finally_body, line]
 #   [:throw, expr_or_nil, line]
+#   [:invalidate, expr, line]
 #   [:for, init, cond, update, body, line]   # init is a :var node or expr/nil
 #   [:for_in, var_name, has_var, iterable, body, line]
 #   [:for_of, var_name, has_var, iterable, body, line]
@@ -168,6 +169,7 @@ module TjsParser
       when 'return' then parse_return
       when 'function' then parse_function
       when 'break' then advance; [:break, line]
+      when 'invalidate' then parse_invalidate
       when 'continue' then advance; [:continue, line]
       when *UNSUPPORTED_STMT
         skip_unsupported_statement(t[1])
@@ -522,6 +524,14 @@ module TjsParser
 
     # Function declaration (statement) or expression. The `function` keyword is
     # the current token in both cases; name may be nil for anonymous exprs.
+    def parse_invalidate
+      line = peek[2]
+      advance # consume invalidate
+      expr = parse_expression
+      advance if at_op?(';')
+      [:invalidate, expr, line]
+    end
+
     def parse_function
       line = peek[2]
       advance # consume function
