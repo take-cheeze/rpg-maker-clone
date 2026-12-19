@@ -1,0 +1,1 @@
+-   Running out of memory for bitmap pixels on the mrbbc engine now stops with an error instead of crashing on a null pointer.

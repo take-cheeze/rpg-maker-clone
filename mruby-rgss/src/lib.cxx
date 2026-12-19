@@ -396,11 +396,12 @@ void pixel_alloc(size_t n, F&& alloc) {
     if (!pixel_fits(n)) {
       pixel_gc(M);
       if (!pixel_fits(n)) {
-        std::fprintf(stderr,
-                     "[RGSS] no memory for %zu bytes of bitmap pixels after a "
-                     "full GC\n",
-                     n);
-        mrb_exc_raise(M, mrb_obj_value(M->nomem_err));
+        // by name: the mrbbc runtime never sets M->nomem_err
+        char msg[64];
+        std::snprintf(msg, sizeof(msg), "no memory for %u bytes of pixels",
+                      static_cast<unsigned>(n));
+        std::fprintf(stderr, "[RGSS] %s after a full GC\n", msg);
+        mrb_raise(M, mrb_class_get(M, "NoMemoryError"), msg);
       }
     }
   }
