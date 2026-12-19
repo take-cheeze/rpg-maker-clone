@@ -22,8 +22,7 @@
 #include <cstdio>
 
 #include <Arduino.h>
-#include <bsp.h>
-#include <sleep.h>
+#include <sysctl.h>
 
 #include <mruby.h>
 #include <mruby/array.h>
@@ -46,12 +45,6 @@ mrb_state* g_mrb = nullptr;
 mrb_value g_game = mrb_nil_value();
 bool g_failed = false;
 int g_frame = 0;
-
-int park_core1(void*) {
-  for (;;)
-    sleep(1000);
-  return 0;
-}
 
 void report_scene(void) {
   maix_ruby_run(g_mrb, [] {
@@ -138,10 +131,10 @@ void boot_game(RgssOwnDisplay* disp) {
 }  // namespace
 
 void setup(void) {
+  // At the framework's 400 MHz this board stops at random, both cores at once.
+  sysctl_cpu_set_freq(200000000UL);
   Serial.begin(115200);
   Serial.println("maix-game: setup");
-  // With core 1 left as the framework leaves it, the board froze at random.
-  register_core1(park_core1, nullptr);
 
 #ifdef MAIX_WITH_SD
   // Mounted ahead of maix_display_create: the SD card (SPI1) and
