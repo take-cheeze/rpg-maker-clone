@@ -552,6 +552,13 @@ rescue StandardError => e
   check.call("address-of raised #{e.class}", false, true)
 end
 
+# --- empty arguments / parameters (void) ------------------------------------
+ea_src = 'function ea(a, b) { return a === void && b == 5; } var ea_r = !ea(, 5);'
+ea_ast, ea_diags = TjsParser.parse_with_diagnostics(ea_src)
+check.call('empty arg parses with no diagnostics', ea_diags, [])
+ea_interp = TjsInterpreter.run(ea_ast)
+check.call('empty arg evaluates to void (not failed)', ea_interp.lookup('ea_r'), false)
+
 # --- result ------------------------------------------------------------------
 if errors.empty?
   puts "ok: TJS2 lexer/parser + tiny eval (#{tokens.size} fixture tokens, " \

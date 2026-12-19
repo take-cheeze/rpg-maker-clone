@@ -348,13 +348,18 @@ module TjsParser
       if at_op?('(')
         advance
         until eof? || at_op?(')')
-          pt = peek
-          if pt[0] == :ident || pt[0] == :keyword
-            params << pt[1]
-            advance
+          if at_op?(',') || at_op?(')')
+            # Empty parameter (void) in TJS2 test code.
+            params << nil
           else
-            @diagnostics << [:error, "expected parameter name but found #{pt[0]}", pt[2]]
-            advance unless at_op?(')') || eof?
+            pt = peek
+            if pt[0] == :ident || pt[0] == :keyword
+              params << pt[1]
+              advance
+            else
+              @diagnostics << [:error, "expected parameter name but found #{pt[0]}", pt[2]]
+              advance unless at_op?(')') || eof?
+            end
           end
 
           if at_op?(',')
@@ -570,7 +575,12 @@ module TjsParser
       advance # consume (
       args = []
       until eof? || at_op?(')')
-        args << parse_expression
+        if at_op?(',') || at_op?(')')
+          # Empty argument (void) in TJS2 test code.
+          args << [:literal, nil, peek[2]]
+        else
+          args << parse_expression
+        end
         if at_op?(',')
           advance
         elsif at_op?(')') || eof?
