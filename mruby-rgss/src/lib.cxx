@@ -1780,9 +1780,12 @@ static bool bmp_decode_into(mrb_state* M,
     // that starts "XYZ1", so this is the decoder that would have run.
     if (load_png_indexed(data, size, trans, ix) ||
         load_xyz_indexed(data, size, label, trans, ix)) {
+      // LazyPixels: the decoder's block becomes the buffer, so none is made
+      // here to be thrown away (a second image-sized block at once).
       Bitmap& bmp = DataType<Bitmap>::alloc_obj(M, self, ix.w, ix.h, kPixelI8,
-                                                /* decoded = */ true);
-      bmp.counter() -= bmp.bytes();
+                                                LazyPixels{});
+      bmp.lazy = false;
+      bmp.decoded_from_source = true;
       bmp.buffer.swap(ix.idx);
       bmp.palette.swap(ix.pal);
       bmp.direct_format = ix.direct_bpp == 4 ? kPixelARGB8888 : kPixelRGB888;
