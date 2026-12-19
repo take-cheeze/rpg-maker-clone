@@ -470,13 +470,14 @@ check.call('iter fixture parses with no diagnostics', iter_diags, [])
 check.call('iter fixture lexes to tokens', iter_tokens.size > 0, true)
 check.call('iter fixture top-level statement kinds',
            iter_ast[1].map(&:first),
-           [:var, :var, :var, :for_in, :var, :var, :for_in, :var, :for_in,
-            :function, :var, :var, :var, :var, :for_in, :var, :var, :var,
-            :var, :var])
+           [:var, :var, :var, :for_in, :var, :var, :for_in, :var, :for_of,
+            :var, :for_in, :function, :var, :var, :var, :var, :for_in, :var,
+            :var, :var, :var, :var])
 
 check.call('iter for-in keys order', iter_interp.lookup('keys'), ['a', 'b', 'c'])
 check.call('iter for-in values order', iter_interp.lookup('vals'), [1, 2, 3])
 check.call('iter for-in over Array yields indices', iter_interp.lookup('idxs'), [0, 1, 2])
+check.call('iter for-of over Array yields values', iter_interp.lookup('ofVals'), [10, 20, 30])
 check.call('iter for-in break+continue acc', iter_interp.lookup('acc'), 1)
 check.call('iter for-in return unwinds function', iter_interp.lookup('found'), 'b')
 check.call('iter for-in empty object ran', iter_interp.lookup('emptyRan'), false)
@@ -498,13 +499,23 @@ rescue StandardError => e
   check.call("for-in on null raised #{e.class}", false, true)
 end
 
-# for...of is not modelled: parser records a residual and a skip_stmt (no run).
+# for...of is now modelled: parses to a for_of node with no diagnostics (no run).
 of_src = 'for (var v of arr) { var x = v; }'
 of_ast, of_diags = TjsParser.parse_with_diagnostics(of_src)
-check.call('for...of records a residual diagnostic',
-           of_diags.any? { |lvl, msg, _| lvl == :residual && msg.include?('for...of') }, true)
-check.call('for...of parses to a skip_stmt node',
-           of_ast[1].any? { |n| n[0] == :skip_stmt && n[1] == 'for...of' }, true)
+check.call('for...of parses with no diagnostics', of_diags, [])
+check.call('for...of parses to a for_of node',
+           of_ast[1].any? { |n| n[0] == :for_of }, true)
+
+# for-of on a null receiver raises a structured InterpreterError (not a crash).
+begin
+  null_of_ast = TjsParser.parse('for (var v of null) { var x = 1; }')
+  TjsInterpreter.run(null_of_ast)
+  check.call('for-of on null raises InterpreterError', false, true)
+rescue TjsInterpreter::InterpreterError
+  check.call('for-of on null raises InterpreterError', true, true)
+rescue StandardError => e
+  check.call("for-of on null raised #{e.class}", false, true)
+end
 
 # --- result ------------------------------------------------------------------
 if errors.empty?
