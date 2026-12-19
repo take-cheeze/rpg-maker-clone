@@ -162,6 +162,22 @@ else()
   target_link_libraries(
     mruby INTERFACE "-Wl,--whole-archive,${MRBBC_LIBMRUBY},--no-whole-archive"
                     ${CMAKE_DL_LIBS})
+  # The archive calls into these libraries but is linked after them; GNU ld
+  # takes archives left to right, so name them again behind it (mold needs no
+  # help). The -Wl, spelling keeps CMake from dropping them as duplicates.
+  set(MRBBC_RESCAN_LIBS "-Wl,$<TARGET_FILE:uni-algo::uni-algo>"
+                        "-Wl,$<TARGET_FILE:qjs>")
+  foreach(lib IN LISTS EFFEKSEER_LIBS)
+    list(APPEND MRBBC_RESCAN_LIBS "-Wl,$<TARGET_FILE:${lib}>")
+  endforeach()
+  # The GL libraries Effekseer needs follow it too (as-needed drops them
+  # earlier); pkg-config targets are left alone, the nix build links with mold.
+  foreach(lib IN LISTS GL_LIBS)
+    if(NOT TARGET ${lib})
+      list(APPEND MRBBC_RESCAN_LIBS "-Wl,${lib}")
+    endif()
+  endforeach()
+  target_link_libraries(mruby INTERFACE ${MRBBC_RESCAN_LIBS})
   target_compile_definitions(
     mruby INTERFACE MRBBC_VALUE=8 MRBBC_GC_CONSERVATIVE=1 RPGMAKER_MRBBC=1
                     MRBBC_SOURCE_POSITIONS=1)
