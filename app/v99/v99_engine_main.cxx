@@ -364,6 +364,7 @@ void new_game() {
   set_const(M, MRB_SYM(RPG2K_BATTLE_PLAY), mrb_false_value());
   set_const(M, mrb_intern_lit(M, "RPG2K_VIEW_TEST"), mrb_str_new_cstr(M, ""));
   set_const(M, mrb_intern_lit(M, "RPG2K_RELEASE_MAP_VIEW"), mrb_true_value());
+  set_const(M, mrb_intern_lit(M, "RPG2K_SMALL_IMAGE_CACHE"), mrb_true_value());
 
   mrb_value args = mrb_ary_new(M);
   RObject* object = mrb_obj_alloc(M, MRB_TT_OBJECT, mrb_class_get(M, "RPG2k"));
