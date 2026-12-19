@@ -1,0 +1,1 @@
+- **Maix Amigo**: faster: the screen is sent from the second core, and the runtime is compiled for speed.
