@@ -142,8 +142,9 @@ int _read(int fd, char* buf, int len) {
   // it; every real caller here (mruby-lcf's read loops) request far
   // less, and a short read here is exactly as valid a POSIX read()
   // result as a short read at EOF -- the caller already has to handle it.
+  // SdFile::read returns the count as int16_t: more would read back negative.
   const uint16_t want =
-      len > 0xFFFF ? uint16_t{0xFFFF} : static_cast<uint16_t>(len);
+      len > 0x7FFF ? uint16_t{0x7FFF} : static_cast<uint16_t>(len);
   return g_files[slot].read(buf, want);
 }
 
@@ -180,6 +181,12 @@ int _lseek(int fd, int offset, int whence) {
 }
 
 int _fstat(int fd, struct stat* st) {
+  // The serial console: IO objects for stdin/out/err ask at boot.
+  if (fd >= 0 && fd < kFdBase) {
+    std::memset(st, 0, sizeof(*st));
+    st->st_mode = S_IFCHR;
+    return 0;
+  }
   const int slot = fd - kFdBase;
   if (slot < 0 || slot >= kMaxFiles || !g_used[slot]) {
     errno = EBADF;

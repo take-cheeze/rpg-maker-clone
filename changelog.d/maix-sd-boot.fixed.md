@@ -1,0 +1,1 @@
+- **Maix Amigo**: a game on the SD card boots again: large reads and the console's file status work.
