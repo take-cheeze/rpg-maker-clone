@@ -1,0 +1,1 @@
+- **Wio**: the mruby compat layer's symbol-name table now points into the lowered world's symbol names instead of storing them again (about 10 KB less flash).
