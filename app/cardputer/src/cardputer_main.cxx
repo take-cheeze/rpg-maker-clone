@@ -8,6 +8,7 @@
 #include <mruby.h>
 
 #include "cardputer_hw.h"
+#include "cardputer_sd.h"
 #include "cardputer_upload.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -71,6 +72,7 @@ void engine_task(void*) {
   if (!wio_game_rom_present())
     stop("No game",
          "put the game folder's contents in /rpg2k on a FAT32 microSD card");
+  cardputer_pack_update();
 
   WioGameOptions opt;
   const char* step = "";

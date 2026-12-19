@@ -13,7 +13,10 @@ idf_component_register(
   cardputer_sd.cxx
   cardputer_sys.cxx
   cardputer_upload.cxx
+  cardputer_cache.cxx
+  picture_pack.cxx
   ${wio_src}/wio_game.cxx
+  ${wio_src}/wio_image_cache.cxx
   ${wio_src}/wio_msg.cxx
   INCLUDE_DIRS
   ../include

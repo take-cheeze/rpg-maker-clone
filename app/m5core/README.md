@@ -11,7 +11,10 @@ esptool.py -c esp32 -b 921600 write_flash --flash_mode dio --flash_size 16MB --f
 ```
 
 The game is the folder's contents in `/rpg2k` on a FAT32 card, plus `gothic.bin` (the kanji face, from
-`build-m5core/mrbbc/gen_rgss/`) for a Japanese game. The database and maps are copied to flash and read from there.
+`build-m5core/mrbbc/gen_rgss/`) for a Japanese game.
+
+The first boot after the pictures, database or maps change converts the pictures on the board into
+`/rpg2k/wio_bitmaps.bin`, so the card needs room for it. The database, maps and pictures are copied to flash as they are used and read from there.
 
 The card can be written in place over USB (needs pyserial; `format` erases the whole card):
 
