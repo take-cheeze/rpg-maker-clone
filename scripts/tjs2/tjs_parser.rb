@@ -351,12 +351,18 @@ module TjsParser
         until eof? || at_op?(')')
           if at_op?(',') || at_op?(')')
             # Empty parameter (void) in TJS2 test code.
-            params << nil
+            params << [nil, nil]
           else
             pt = peek
             if pt[0] == :ident || pt[0] == :keyword
-              params << pt[1]
+              param_name = pt[1]
               advance
+              default_node = nil
+              if at_op?('=')
+                advance
+                default_node = parse_expression
+              end
+              params << [param_name, default_node]
             else
               @diagnostics << [:error, "expected parameter name but found #{pt[0]}", pt[2]]
               advance unless at_op?(')') || eof?
@@ -703,9 +709,9 @@ module TjsParser
         key_node = parse_expression
         value_node = nil
 
-        if at_op?(':')
-          # TJS2 colon form: `%[key: value, ...]` (object-like).
-          advance # consume :
+        if at_op?(':') || at_op?('=>')
+          # TJS2 colon/arrow form: `%[key: value, ...]` or `%[key => value, ...]`.
+          advance # consume : or =>
           value_node = parse_expression
         elsif at_op?(',')
           # TJS2 alternating form: the comma directly after the key separates

@@ -122,10 +122,10 @@ functions = body.select { |n| n[0] == :function }
 check.call('function count', functions.size, 2)
 
 add_fn = functions.find { |n| n[1] == 'add' }
-check.call('add function params/line', [add_fn[2], add_fn[4]], [%w[a b], 10])
+check.call('add function params/line', [add_fn[2], add_fn[4]], [[['a', nil], ['b', nil]], 10])
 
 classify_fn = functions.find { |n| n[1] == 'classify' }
-check.call('classify function params/line', [classify_fn[2], classify_fn[4]], [['score'], 14])
+check.call('classify function params/line', [classify_fn[2], classify_fn[4]], [[['score', nil]], 14])
 
 # if/else inside classify: if (score >= 60) { return "pass"; } else { ... }
 classify_body = classify_fn[3][1]

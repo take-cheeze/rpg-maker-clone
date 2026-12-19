@@ -465,9 +465,22 @@ module TjsInterpreter
 
     def call_user_function(function, args)
       fn_scope = Scope.new(function.closure)
-      function.params.each_with_index do |param_name, i|
+      function.params.each_with_index do |param, i|
+        param_name = param.is_a?(Array) ? param[0] : param
+        default_node = param.is_a?(Array) ? param[1] : nil
         next if param_name.nil?
-        fn_scope.define(param_name, args[i])
+        if i < args.size && !args[i].nil?
+          value = args[i]
+        elsif i < args.size && args[i].nil? && default_node
+          value = evaluate(default_node, fn_scope)
+        elsif i < args.size
+          value = args[i]
+        elsif default_node
+          value = evaluate(default_node, fn_scope)
+        else
+          value = nil
+        end
+        fn_scope.define(param_name, value)
       end
 
       begin
