@@ -112,6 +112,7 @@ void boot_game(RgssOwnDisplay* disp) {
   }
   Serial.print("maix-game: GAME_DIR ");
   Serial.println(game_dir);
+  maix_audio_install(game_dir);
   mrb_const_set(g_mrb, mrb_obj_value(g_mrb->object_class),
                 mrb_intern_lit(g_mrb, "GAME_DIR"),
                 mrb_str_new_cstr(g_mrb, game_dir));
@@ -131,7 +132,8 @@ void boot_game(RgssOwnDisplay* disp) {
 }  // namespace
 
 void setup(void) {
-  // At the framework's 400 MHz this board stops at random, both cores at once.
+  // At 300 MHz and the framework's 400 MHz this board stops at random, both
+  // cores at once; the cause is not known.
   sysctl_cpu_set_freq(200000000UL);
   Serial.begin(115200);
   Serial.println("maix-game: setup");

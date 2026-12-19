@@ -15,6 +15,7 @@
 #include <new>
 
 #include "Arduino.h"
+#include "audio_files.h"
 #include "cardputer_sd.h"
 #include "driver/dac_continuous.h"
 #include "esp_log.h"
@@ -251,47 +252,6 @@ void mix_task(void*) {
   }
 }
 
-uint32_t le(const uint8_t* p, int n) {
-  uint32_t v = 0;
-  while (n--)
-    v = v << 8 | p[n];
-  return v;
-}
-
-// Leaves fd at the samples. PCM, 8 or 16 bits.
-bool wav_open(int fd, int pitch, Sound* s) {
-  uint8_t h[16];
-  if (read(fd, h, 12) != 12 || memcmp(h, "RIFF", 4) || memcmp(h + 8, "WAVE", 4))
-    return false;
-  uint32_t rate = 0;
-  while (read(fd, h, 8) == 8) {
-    const uint32_t size = le(h + 4, 4);
-    if (!memcmp(h, "data", 4)) {
-      s->left = size;
-      if (!rate)
-        return false;
-      s->step = static_cast<uint64_t>(rate) * (pitch > 0 ? pitch : 100) *
-                65536 / (100 * kRate);
-      return true;
-    }
-    uint32_t skip = size + (size & 1);
-    if (!memcmp(h, "fmt ", 4)) {
-      if (size < 16 || read(fd, h, 16) != 16 || le(h, 2) != 1)
-        return false;
-      rate = le(h + 4, 4);
-      s->frame = le(h + 12, 2);
-      s->bits = le(h + 14, 2);
-      if ((s->bits != 8 && s->bits != 16) || s->frame < s->bits / 8 ||
-          s->frame > 4)
-        return false;
-      skip -= 16;
-    }
-    if (lseek(fd, skip, SEEK_CUR) < 0)
-      return false;
-  }
-  return false;
-}
-
 void send(const Command& c) {
   if (xQueueSend(g_queue, &c, pdMS_TO_TICKS(100)) == pdTRUE)
     return;
@@ -316,32 +276,9 @@ void send(Command::Kind kind,
 // The engine task reads the file, so the mixer never waits on the card. `path`
 // is the engine's (/rom); null when it is not a MIDI file the synth takes.
 SynthSong* load_song(const char* path) {
-  struct stat st;
-  const int fd = path ? open(path, O_RDONLY) : -1;
-  if (fd < 0 || fstat(fd, &st) != 0 || st.st_size <= 0 ||
-      static_cast<size_t>(st.st_size) > kMaxSong) {
-    ESP_LOGW(kTag, "audio: cannot play %s", path ? path : "(no file)");
-    if (fd >= 0)
-      close(fd);
-    return nullptr;
-  }
-  const size_t size = st.st_size;
-  uint8_t* data = static_cast<uint8_t*>(malloc(size));
-  size_t got = 0;
-  while (data && got < size) {
-    const ssize_t n = read(fd, data + got, size - got);
-    if (n <= 0)
-      break;
-    got += n;
-  }
-  close(fd);
-  SynthSong* song = nullptr;
-  if (got == size)
-    song = synth_song_load(g_bank, data, size);
-  else
-    free(data);
+  SynthSong* song = synth_song_read(g_bank, path, kMaxSong);
   if (!song)
-    ESP_LOGW(kTag, "audio: %s did not load", path);
+    ESP_LOGW(kTag, "audio: cannot play %s", path ? path : "(no file)");
   return song;
 }
 
@@ -403,7 +340,7 @@ void se_play(const char* name, int volume, int pitch, int) {
     return;
   }
   s.volume = volume < 0 ? 0 : volume > 100 ? 100 : volume;
-  if (!wav_open(s.fd, pitch, &s)) {
+  if (!wav_open(s.fd, pitch, kRate, &s)) {
     ESP_LOGW(kTag, "audio: %s: not 8 or 16-bit PCM", path);
     close(s.fd);
     return;

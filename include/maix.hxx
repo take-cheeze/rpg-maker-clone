@@ -75,6 +75,18 @@ void maix_input_init(void);
 // means the key is currently held.
 uint32_t maix_input_scan(void);
 
+// One register of a device on the input bus (I2C1), after maix_input_init and
+// from core 0 only. False when the device does not answer.
+bool maix_i2c_write_reg(uint8_t addr, uint8_t reg, uint8_t value);
+bool maix_i2c_read_reg(uint8_t addr, uint8_t reg, uint8_t* value);
+
+#ifdef MAIX_WITH_SD
+// Installs RGSS::Audio for the speaker (maix_audio.cxx): the game's WAV sound
+// effects and, with a sound bank in flash, its MIDI music. After
+// maix_input_init; `game_dir` holds the game's Sound folder.
+void maix_audio_install(const char* game_dir);
+#endif
+
 // Draws the virtual D-pad + Confirm/Cancel buttons in the panel's margins
 // (maix_gamepad.cxx), outside RPG2k's own 320x240 canvas entirely -- see
 // maix_gamepad_layout.h for exactly where. Call once from setup(), after
