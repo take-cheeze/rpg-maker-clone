@@ -30,7 +30,7 @@ module TjsLexer
   KEYWORDS = %w[
     var if else while do for in of return function new break continue property
     switch case default throw try catch finally typeof instanceof delete
-    void this true false null undefined const let class extends
+    void this true false null undefined const let class extends incontextof
   ].freeze
 
   # Longest-first operator/punctuation table. The lexer tries lengths 3, 2 then

@@ -6815,27 +6815,34 @@ module Game
       raise TypeError, "move route commands are #{list.class}, not Array" unless list.is_a?(Array)
 
       @commands = list
-      @repeat = repeat ? true : false
-      @skippable = skippable ? true : false
-      @index = 0
-      @done = @commands.empty?
+      @state = (repeat ? REPEAT : 0) | (skippable ? SKIPPABLE : 0) | (list.empty? ? DONE : 0)
     end
 
-    attr_reader :index, :commands
+    attr_reader :commands
+
+    # A map has a route per moving event, so the cursor and the flags share one Integer.
+    REPEAT = 1
+    SKIPPABLE = 2
+    DONE = 4
+    INDEX_SHIFT = 3
+
+    def index
+      @state >> INDEX_SHIFT
+    end
 
     # The engine reads the cursor and steps through these two names.
     def cursor
-      @index
+      index
     end
 
     def advance(character, world)
       step(character, world)
     end
 
-    def done?; @done; end
+    def done?; @state & DONE != 0; end
     def empty?; @commands.empty?; end
-    def repeat?; @repeat; end
-    def skippable?; @skippable; end
+    def repeat?; @state & REPEAT != 0; end
+    def skippable?; @state & SKIPPABLE != 0; end
 
     # Resume this route's cursor at a saved index (Scene::Map#build_event
     # restoring a Save/Continue taken mid-route -- see Game::State
@@ -6854,10 +6861,10 @@ module Game
     def resume_at(i)
       return if @commands.empty?
       if i >= @commands.size
-        @index = @commands.size
-        @done = true
+        self.index = @commands.size
+        @state |= DONE
       else
-        @index = [i, 0].max
+        self.index = [i, 0].max
       end
     end
 
@@ -6907,21 +6914,25 @@ module Game
     # retries it (it still turns to face the obstacle) and returns :blocked; a
     # skippable route advances past a blocked move instead.
     def step(character, world)
-      return :done if @done
-      status, advance = execute(@commands[@index], character, world)
+      return :done if done?
+      status, advance = execute(@commands[index], character, world)
       advance_cursor if advance
       status
     end
 
     private
 
+    def index=(i)
+      @state = (@state & (REPEAT | SKIPPABLE | DONE)) | (i << INDEX_SHIFT)
+    end
+
     def advance_cursor
-      @index += 1
-      return if @index < @commands.size
-      if @repeat
-        @index = 0
+      @state += 1 << INDEX_SHIFT
+      return if index < @commands.size
+      if repeat?
+        self.index = 0
       else
-        @done = true
+        @state |= DONE
       end
     end
 
@@ -7120,7 +7131,7 @@ module Game
         character.face(dir) # an obstructed move still turns to face it --
         nx, ny = Character.step_tile(character.x, character.y, dir)
         status = world.hero_position == [nx, ny] ? :touched_hero : :blocked
-        if @skippable
+        if skippable?
           # ...unless the route can skip past the block, in which case this
           # reverts the turn entirely before advancing to the next command --
           # ported from a reference implementation's own move-route update
@@ -7155,7 +7166,7 @@ module Game
       dx = 0
       dy = 0
       dir = character.direction
-      i = @index + 1
+      i = index + 1
       while i < @commands.size
         id = @commands[i].command_id
         if id >= MOVE_UP && id <= MOVE_FORWARD
@@ -7174,7 +7185,7 @@ module Game
       end
       # No End Jump before the route ran out: the jump is abandoned and the rest
       # of the route goes with it, which is how RPG_RT unwinds the scan.
-      @index = @commands.size - 1
+      self.index = @commands.size - 1
       [:effect, true]
     end
 
@@ -7184,10 +7195,10 @@ module Game
       ty = character.y + dy
       if character.through || world.can_land?(character, tx, ty)
         character.jump(tx, ty)
-        @index = end_index
+        self.index = end_index
         [:moved, true]
-      elsif @skippable
-        @index = end_index
+      elsif skippable?
+        self.index = end_index
         [:blocked, true]
       else
         [:blocked, false] # retried from the Begin Jump next step
@@ -7293,7 +7304,7 @@ module Game
       if passable
         character.move_diagonal(horizontal, vertical)
         [:moved, true]
-      elsif @skippable
+      elsif skippable?
         # Same skippable-block reversion #do_move applies -- a diagonal that
         # can't move leaves no visible turn behind on a skippable route.
         character.direction = prev_dir

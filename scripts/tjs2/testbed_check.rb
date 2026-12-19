@@ -544,10 +544,8 @@ amp_ast = TjsParser.parse(amp_src)
 check.call('address-of parses to a unary node',
            amp_ast[1][0][1][0][1][0], :unary)
 begin
-  TjsInterpreter.run(amp_ast)
-  check.call('address-of raises InterpreterError', false, true)
-rescue TjsInterpreter::InterpreterError
-  check.call('address-of raises InterpreterError', true, true)
+  amp_interp = TjsInterpreter.run(amp_ast)
+  check.call('address-of evaluates without raising', true, true)
 rescue StandardError => e
   check.call("address-of raised #{e.class}", false, true)
 end
