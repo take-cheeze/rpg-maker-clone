@@ -122,10 +122,10 @@ functions = body.select { |n| n[0] == :function }
 check.call('function count', functions.size, 2)
 
 add_fn = functions.find { |n| n[1] == 'add' }
-check.call('add function params/line', [add_fn[2], add_fn[4]], [%w[a b], 10])
+check.call('add function params/line', [add_fn[2], add_fn[4]], [[['a', nil], ['b', nil]], 10])
 
 classify_fn = functions.find { |n| n[1] == 'classify' }
-check.call('classify function params/line', [classify_fn[2], classify_fn[4]], [['score'], 14])
+check.call('classify function params/line', [classify_fn[2], classify_fn[4]], [[['score', nil]], 14])
 
 # if/else inside classify: if (score >= 60) { return "pass"; } else { ... }
 classify_body = classify_fn[3][1]
@@ -550,6 +550,21 @@ rescue TjsInterpreter::InterpreterError
   check.call('address-of raises InterpreterError', true, true)
 rescue StandardError => e
   check.call("address-of raised #{e.class}", false, true)
+end
+
+# --- regex literal (parsed; residual at eval) -------------------------------
+rx_src = '"abcdef".replace(/cd/, "ab");'
+rx_ast, rx_diags = TjsParser.parse_with_diagnostics(rx_src)
+check.call('regex literal parses with no diagnostics', rx_diags, [])
+check.call('regex literal tokenizes as :regex',
+           TjsLexer.tokenize(rx_src).any? { |t| t[0] == :regex && t[1] == 'cd' }, true)
+begin
+  TjsInterpreter.run(rx_ast)
+  check.call('regex literal raises InterpreterError', false, true)
+rescue TjsInterpreter::InterpreterError
+  check.call('regex literal raises InterpreterError', true, true)
+rescue StandardError => e
+  check.call("regex literal raised #{e.class}", false, true)
 end
 
 # --- empty arguments / parameters (void) ------------------------------------

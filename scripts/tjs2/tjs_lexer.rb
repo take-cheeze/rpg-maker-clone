@@ -41,7 +41,7 @@ module TjsLexer
   # parser recovers from without crashing.
   OPS = %w[
     === !==
-    == != <= >= && || ?? ++ -- += -= *= /= %= &= |= ^= << >>
+    == != <= >= && || ?? ++ -- += -= *= /= %= &= |= ^= << >> =>
     ** ?.
     + - * / % = < > ! & | ^ ~ ? : ( ) { } [ ] ; , .
   ].freeze
@@ -65,6 +65,9 @@ module TjsLexer
     end
 
     def run
+      @last_kind = nil
+      @last_value = nil
+      @last_size = 0
       until eof?
         c = cur
         if c == "\n"
@@ -75,6 +78,8 @@ module TjsLexer
           @pos += 1
         elsif c == '/' && (peek(1) == '/' || peek(1) == '*')
           scan_comment
+        elsif c == '/' && regex_context? && regex_closing_on_line?
+          scan_regex
         elsif c == '"' || c == "'"
           scan_string(c)
         elsif c =~ /[A-Za-z_$]/
@@ -84,11 +89,90 @@ module TjsLexer
         else
           scan_operator_or_unknown
         end
+        if @tokens.size > @last_size
+          @last_kind = @tokens.last[0]
+          @last_value = @tokens.last[1]
+          @last_size = @tokens.size
+        end
       end
       @tokens
     end
 
     private
+
+    def regex_context?
+      return true if @last_kind.nil?
+      case @last_kind
+      when :number, :string, :regex, :ident then false
+      when :keyword
+        !%w[true false null undefined this].include?(@last_value)
+      when :op
+        ![')', ']', '}', '++', '--'].include?(@last_value)
+      else
+        true
+      end
+    end
+
+    def regex_closing_on_line?
+      i = @pos + 1
+      in_class = false
+      while i < @n
+        ch = @src[i]
+        break if ch == "\n"
+        if ch == "\\"
+          i += 2
+          next
+        end
+        if ch == '['
+          in_class = true
+        elsif ch == ']'
+          in_class = false
+        elsif ch == '/' && !in_class
+          return true
+        end
+        i += 1
+      end
+      false
+    end
+
+    def scan_regex
+      line = @line
+      @pos += 1 # consume opening /
+      buf = +''
+      in_class = false
+      until eof?
+        ch = cur
+        break if ch == "\n"
+        if ch == "\\"
+          buf << ch
+          @pos += 1
+          buf << cur unless eof?
+          @pos += 1 unless eof?
+          next
+        elsif ch == '['
+          in_class = true
+          buf << ch
+          @pos += 1
+        elsif ch == ']'
+          in_class = false
+          buf << ch
+          @pos += 1
+        elsif ch == '/' && !in_class
+          @pos += 1 # consume closing /
+          break
+        else
+          buf << ch
+          @pos += 1
+        end
+      end
+      flags = +''
+      while !eof? && cur =~ /[a-zA-Z]/
+        flags << cur
+        @pos += 1
+      end
+      @tokens << [:regex, buf, flags, line]
+    end
+
 
     def eof?
       @pos >= @n
