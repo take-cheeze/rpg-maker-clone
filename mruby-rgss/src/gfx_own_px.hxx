@@ -29,6 +29,7 @@
 #pragma once
 
 #include "gfx.hxx"
+#include "word_px.hxx"
 
 #include <algorithm>
 #include <cstdint>
@@ -194,14 +195,12 @@ inline void row_to_565(uint16_t* d,
     if (f == kPixelARGB8888) {
       if (opa >= kOpaMax) {
         for (int32_t i = 0; i < n; ++i, s += 4) {
-          uint32_t p;
-          std::memcpy(&p, s, 4);
+          const uint32_t p = load32(s);
           d[i] = over_565(p, d[i], p >> 24);
         }
       } else {
         for (int32_t i = 0; i < n; ++i, s += 4) {
-          uint32_t p;
-          std::memcpy(&p, s, 4);
+          const uint32_t p = load32(s);
           d[i] = over_565(p, d[i], mix2(static_cast<uint8_t>(p >> 24), opa));
         }
       }

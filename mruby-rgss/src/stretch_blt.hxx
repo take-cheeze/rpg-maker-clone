@@ -11,6 +11,8 @@
 #include <cstring>
 #include <initializer_list>
 
+#include "word_px.hxx"
+
 namespace rgss {
 namespace stretch {
 
@@ -45,8 +47,7 @@ __attribute__((always_inline)) inline void over_px(uint8_t* d,
 __attribute__((always_inline)) inline void blend_word(uint8_t* d,
                                                       uint32_t p,
                                                       uint32_t alpha) {
-  uint32_t under;
-  std::memcpy(&under, d, 4);
+  uint32_t under = load32(d);
   const uint32_t da = under >> 24;
   if (da == 0) {
     // Nothing beneath: the weights reduce to the source colour at `alpha`.
@@ -63,11 +64,11 @@ __attribute__((always_inline)) inline void blend_word(uint8_t* d,
     under = rb | (g << 8) | 0xFF000000;
   } else {
     uint8_t s[4];
-    std::memcpy(s, &p, 4);
+    store32(s, p);
     over_px(d, 4, s, static_cast<int>(alpha));
     return;
   }
-  std::memcpy(d, &under, 4);
+  store32(d, under);
 }
 
 // A bitmap's pixels: `px` rows of `width` pixels of `bpp` bytes. A source with
@@ -107,7 +108,7 @@ __attribute__((always_inline)) inline void load_px(const uint8_t* row,
                                                    uint32_t& alpha,
                                                    uint32_t& all) {
   const size_t at = Indexed ? row[col] : static_cast<size_t>(col);
-  std::memcpy(&p, words + at * 4, 4);
+  p = load32(words + at * 4);
   alpha = p >> 24;
   // Most alphas are 0 or 255, which need no division.
   if (opacity < 255 && alpha != 0)
@@ -139,7 +140,7 @@ __attribute__((always_inline)) inline bool row_4(uint8_t* d,
       load_px<Indexed>(row, words, q, opacity, p, alpha, all);
     if (alpha == 255) {
       const uint32_t out = p | 0xFF000000;
-      std::memcpy(d, &out, 4);
+      store32(d, out);
     } else if (alpha != 0) {
       blend_word(d, p, alpha);
     }
