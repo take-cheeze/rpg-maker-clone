@@ -1,0 +1,1 @@
+- Wio: reading a cached event command no longer calls a method for its empty index (parallel events ran about 5% more instructions).
