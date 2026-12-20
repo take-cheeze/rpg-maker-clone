@@ -1,0 +1,9 @@
+# The TyranoScript engine (tyrano/) and its default system config are fetched
+# by scripts/download/tyrano-corescript.bash from ShikemokuMK/tyranoscript
+# (whose licence forbids redistributing the engine itself), not committed. Only
+# our authored project files (index.html, data/scenario/*.ks) live in git.
+/tyrano/
+/data/system/Config.tjs
+/data/system/KeyConfig.js
+# Save files written at runtime (localStorage backing) are not committed.
+/save/

@@ -107,6 +107,8 @@ CHECKS = [
   { name: 'coverage-test-bed', command: %w[scripts/coverage/test_bed_check.rb] },
   { name: 'kag-testbed', command: %w[scripts/kag/testbed_check.rb] },
   { name: 'tyrano-testbed', command: %w[scripts/tyrano/testbed_check.rb] },
+  # The committed TyranoScript sample bed: layout + .ks parse with the null host.
+  { name: 'tyrano-sample', command: %w[scripts/tyrano/testbed_check.rb data/tyrano-sample] },
   { name: 'xp3-testbed', command: %w[scripts/xp3/testbed_check.rb] },
 ].freeze
 
