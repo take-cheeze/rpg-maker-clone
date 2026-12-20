@@ -140,10 +140,13 @@ module LCF
 
   def self.event_count(bytes, starts) = starts.bytesize / (bytes.bytesize <= 0xffff ? 2 : 4)
 
-  def self.event_field(bytes, starts, i, field)
-    raise IndexError, "event command #{i} outside the list" unless i >= 0 && i < event_count(bytes, starts)
+  def self.event_offset(bytes, starts, i) = starts.unpack(bytes.bytesize <= 0xffff ? 'v*' : 'V*')[i]
 
-    pos = starts.unpack(bytes.bytesize <= 0xffff ? 'v*' : 'V*')[i]
+  def self.event_field(bytes, starts, i, field)
+    by_offset = starts.empty? && i >= 0 && i < bytes.bytesize
+    raise IndexError, "event command #{i} outside the list" unless by_offset || (i >= 0 && i < event_count(bytes, starts))
+
+    pos = by_offset ? i : starts.unpack(bytes.bytesize <= 0xffff ? 'v*' : 'V*')[i]
     field.times do |f|
       v, pos = ber_read(bytes, pos)
       pos += v if f == 2 && v.positive?
