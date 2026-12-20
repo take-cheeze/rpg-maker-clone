@@ -89,11 +89,21 @@ assert 'Tyrano#started? is false before boot' do
   assert_false t.started?
 end
 
-assert 'Tyrano#boot is a no-op without the JS runtime' do
+assert 'Tyrano#boot marks the game started without raising' do
+  dir = "mvjs_tyrano_boot_run"
+  begin
+    Dir.mkdir(dir) rescue nil
+    t = Tyrano.new(dir)
+    assert_false t.started?
+    t.boot
+    assert_true t.started?
+  ensure
+    Dir.rmdir(dir) rescue nil
+  end
+end
+
+assert 'Tyrano#start reports the pending runtime without raising' do
   t = Tyrano.new("/tmp")
-  t.boot
-  # started? stays false because js_available? is false in the test harness
-  # (the embedded engine is compiled in, but Tyrano#boot guards on it).
-  # Either way, boot must not raise.
-  assert_true true
+  assert_nothing_raised { t.start }
+  assert_false t.started?
 end

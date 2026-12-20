@@ -951,7 +951,8 @@ enum class GameKind {
   kRpgXp,
   kWolf,
   kRpgU2u,
-  kRenpy
+  kRenpy,
+  kTyrano
 };
 
 // Keep discovery in sync with Renpy::Project.each_script. Archives alone
@@ -980,6 +981,13 @@ bool is_renpy_game(const fs::path& game_dir) {
   return false;
 }
 
+// TyranoScript project markers, mirroring Tyrano::REQUIRED_MARKERS in
+// mruby-mvjs/mrblib/tyrano.rb.
+bool is_tyrano_game(const fs::path& game_dir) {
+  return fs::exists(game_dir / "tyrano" / "tyrano.js") &&
+         fs::exists(game_dir / "index.html");
+}
+
 GameKind detect_game_kind(const fs::path& game_dir) {
   if (fs::exists(game_dir / "RPG_RT.ldb"))
     return GameKind::kRpg2k;
@@ -989,6 +997,8 @@ GameKind detect_game_kind(const fs::path& game_dir) {
   if (fs::exists(game_dir / "js" / "rpg_core.js") &&
       fs::exists(game_dir / "data" / "System.json"))
     return GameKind::kMv;
+  if (is_tyrano_game(game_dir))
+    return GameKind::kTyrano;
   if (is_rpgvx_game(game_dir))
     return GameKind::kRpgVx;
   if (fs::exists(game_dir / "Game.ini"))
@@ -1073,6 +1083,7 @@ void init_maker_gem(mrb_state* M, GameKind kind) {
       break;
     case GameKind::kMv:
     case GameKind::kMz:
+    case GameKind::kTyrano:
       protect_gem_init(M, protect_body_mvjs);
       break;
     case GameKind::kRenpy:
@@ -1204,6 +1215,15 @@ static int rpg_start_game_impl(void) {
       error_dump_set_context("project", "RPG Maker MV (js/rpg_core.js)");
       game_obj = mrb_obj_new(M, mrb_class_get(M, "MV"), 1, &em_args);
       break;
+    case GameKind::kTyrano: {
+      // TyranoScript: a JavaScript visual novel (tyrano/tyrano.js +
+      // index.html). Shares MV's embedded QuickJS host; the host shims and
+      // frame pump are still pending (M3/M4), see mruby-mvjs/mrblib/tyrano.rb.
+      error_dump_set_context("project", "TyranoScript (tyrano/tyrano.js)");
+      const mrb_value dir = mrb_str_new_cstr(M, game_dir_path.string().c_str());
+      game_obj = mrb_obj_new(M, mrb_class_get(M, "Tyrano"), 1, &dir);
+      break;
+    }
     case GameKind::kWolf:
       // WOLF RPG Editor: unlike XP/VX above, its screen size is a per-project
       // Game.dat setting rather than a fixed constant, so it cannot be sized
@@ -1269,8 +1289,8 @@ static int rpg_start_game_impl(void) {
              "(js/rpg_core.js + data/System.json), RPG Maker MZ "
              "(js/rmmz_core.js + data/System.json), WOLF RPG Editor "
              "(Data/BasicData/Game.dat), RPG Maker U2U "
-             "(game.rmu2uproject) or Ren'Py (game/*.rpy) project found "
-             "under /game";
+             "(game.rmu2uproject), Ren'Py (game/*.rpy) or TyranoScript "
+             "(tyrano/tyrano.js + index.html) project found under /game";
       return 1;
   }
   if (M->exc) {
@@ -2192,6 +2212,15 @@ int main(int argc, char** argv) {
       error_dump_set_context("project", "RPG Maker MV (js/rpg_core.js)");
       game_obj = mrb_obj_new(M, mrb_class_get(M, "MV"), 1, &args);
       break;
+    case GameKind::kTyrano: {
+      // TyranoScript: a JavaScript visual novel (tyrano/tyrano.js +
+      // index.html). Shares MV's embedded QuickJS host; the host shims and
+      // frame pump are still pending (M3/M4), see mruby-mvjs/mrblib/tyrano.rb.
+      error_dump_set_context("project", "TyranoScript (tyrano/tyrano.js)");
+      const mrb_value dir = mrb_str_new_cstr(M, game_dir_path.string().c_str());
+      game_obj = mrb_obj_new(M, mrb_class_get(M, "Tyrano"), 1, &dir);
+      break;
+    }
     case GameKind::kRpgVx:
       // RPG Maker VX / VX Ace: a Marshal database like XP's under a different
       // extension (Data/*.rvdata[2]) and schema. Checked before the XP branch,
