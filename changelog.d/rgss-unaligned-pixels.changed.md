@@ -1,0 +1,1 @@
+- Faster pixel copies on strict-alignment CPUs: the software compositor and stretch blit no longer call `memcpy` per pixel.

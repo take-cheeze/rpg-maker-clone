@@ -38,6 +38,18 @@ namespace rgss {
 namespace gfx {
 namespace px {
 
+// Four bytes as one word. A strict-alignment CPU (the V99's CK803) cannot take
+// a byte pointer for a word one, so std::memcpy is a library call there; the
+// pixel buffers are aligned in practice, and then this is one load or store.
+__attribute__((always_inline)) inline uint32_t load32(const uint8_t* p) {
+  uint32_t v;
+  if ((reinterpret_cast<uintptr_t>(p) & 3) == 0)
+    std::memcpy(&v, __builtin_assume_aligned(p, 4), 4);
+  else
+    std::memcpy(&v, p, 4);
+  return v;
+}
+
 // LV_OPA_MIN / LV_OPA_MAX: at most MIN draws nothing, at least MAX covers.
 constexpr uint8_t kOpaMin = 2;
 constexpr uint8_t kOpaMax = 253;
@@ -194,14 +206,12 @@ inline void row_to_565(uint16_t* d,
     if (f == kPixelARGB8888) {
       if (opa >= kOpaMax) {
         for (int32_t i = 0; i < n; ++i, s += 4) {
-          uint32_t p;
-          std::memcpy(&p, s, 4);
+          const uint32_t p = load32(s);
           d[i] = over_565(p, d[i], p >> 24);
         }
       } else {
         for (int32_t i = 0; i < n; ++i, s += 4) {
-          uint32_t p;
-          std::memcpy(&p, s, 4);
+          const uint32_t p = load32(s);
           d[i] = over_565(p, d[i], mix2(static_cast<uint8_t>(p >> 24), opa));
         }
       }
