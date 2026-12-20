@@ -89,6 +89,17 @@ module TjsInterpreter
       @vars.key?(name) || (@parent ? @parent.has?(name) : false)
     end
 
+    def delete(name)
+      if @vars.key?(name)
+        @vars.delete(name)
+        true
+      elsif @parent
+        @parent.delete(name)
+      else
+        true
+      end
+    end
+
     def get(name)
       if @vars.key?(name)
         @vars[name]
@@ -885,7 +896,7 @@ module TjsInterpreter
         new_value
       when 'typeof' then type_name(operand)
       when 'void' then nil
-      when 'delete' then true
+      when 'delete' then evaluate_delete(node[2], scope)
       when '&'
         # &var: take a reference to a variable (scope + name).
         if node[2] && node[2][0] == :ref
@@ -903,6 +914,35 @@ module TjsInterpreter
         end
       else
         raise InterpreterError, "eval seed: unsupported unary #{op.inspect}"
+      end
+    end
+
+    def evaluate_delete(target, scope)
+      case target[0]
+      when :index
+        object = evaluate(target[1], scope)
+        index = evaluate(target[2], scope)
+        if object.is_a?(Array) && index.is_a?(Float) && index == index.to_i
+          index = index.to_i
+        end
+        case object
+        when Hash then !!object.delete(index) { nil } || true
+        when Array then object.delete_at(index) if index.is_a?(Integer); true
+        else true
+        end
+      when :member
+        object = evaluate(target[1], scope)
+        if object.is_a?(Hash)
+          object.delete(target[2]) { nil }
+        end
+        true
+      when :ref
+        # TJS2 delete on a local/global name: remove binding from scope if present.
+        name = target[1]
+        scope.delete(name)
+        true
+      else
+        true
       end
     end
 

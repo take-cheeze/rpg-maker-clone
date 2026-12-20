@@ -616,6 +616,27 @@ sw2_src = 'var sw2_r = ""; var sw2_v = 99; switch (sw2_v) { case 1: sw2_r = "a";
 sw2_interp = TjsInterpreter.run(TjsParser.parse(sw2_src))
 check.call('switch default branch', sw2_interp.lookup('sw2_r'), "d")
 
+# --- delete ------------------------------------------------------------------
+del_src = <<~'TJS'
+var dobj = %["a", 1, "b", 2, "c", 3];
+delete dobj["b"];
+var del_dummy = 0;
+
+var del_arr = [10, 20, 30];
+delete del_arr[1];
+var del_arr_len_dummy = 0;
+var del_arr1 = del_arr[1];
+TJS
+del_ast, del_diags = TjsParser.parse_with_diagnostics(del_src)
+check.call('delete parses with no diagnostics', del_diags, [])
+del_interp = TjsInterpreter.run(del_ast)
+check.call('delete dict removes key (count)', del_interp.lookup('dobj').size, 2)
+# verify remaining keys via index access / count; a and c remain
+check.call('delete dict keeps other key a', del_interp.lookup('dobj')['a'], 1)
+check.call('delete dict removed b', del_interp.lookup('dobj').key?('b'), false)
+check.call('delete array removes slot (count)', del_interp.lookup('del_arr').length, 2)
+check.call('delete array shifts elements', del_interp.lookup('del_arr1'), 30)
+
 # --- result ------------------------------------------------------------------
 if errors.empty?
   puts "ok: TJS2 lexer/parser + tiny eval (#{tokens.size} fixture tokens, " \

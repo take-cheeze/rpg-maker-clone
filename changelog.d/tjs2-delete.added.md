@@ -1,0 +1,1 @@
+- TJS2: support `delete` on dictionary keys, array indices, and object members.
