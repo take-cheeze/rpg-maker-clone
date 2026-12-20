@@ -312,12 +312,15 @@ inline bool direct_args(mrb_state* M, const char* spec, const mrb_value** a) {
   return true;
 }
 
-// The start offset of command i (IndexError outside the list).
+// The start offset of command i (IndexError outside the list). With an empty
+// index, i is that offset already (LCF::EventCommand's COMMAND_AT).
 mrb_int event_start(mrb_state* M,
                     mrb_int bytes_len,
                     mrb_value index,
                     mrb_int i) {
   const mrb_int width = event_index_width(bytes_len);
+  if (RSTRING_LEN(index) == 0 && i >= 0 && i < bytes_len)
+    return i;
   if (i < 0 || i >= event_count_of(bytes_len, index))
     mrb_raisef(M, mrb_exc_get_id(M, MRB_ERROR_SYM(IndexError)),
                "event command %i outside the list", i);
@@ -461,6 +464,14 @@ mrb_value event_count(mrb_state* M, mrb_value) {
     mrb_get_args(M, "SS", &bytes, &index);
   }
   return lcf_direct_event_count(M, bytes, index);
+}
+
+// LCF.event_offset(bytes, index, i): where command i starts (COMMAND_AT).
+mrb_value event_offset(mrb_state* M, mrb_value) {
+  mrb_value bytes, index;
+  mrb_int i;
+  mrb_get_args(M, "SSi", &bytes, &index, &i);
+  return mrb_int_value(M, event_start(M, RSTRING_LEN(bytes), index, i));
 }
 
 mrb_value event_code(mrb_state* M, mrb_value) {
@@ -1289,6 +1300,7 @@ extern "C" void mrb_mruby_lcf_gem_init(mrb_state* M) {
       MRB_MT_ENTRY(chunk_at, MRB_SYM(chunk_at), MRB_ARGS_REQ(2))            //
       MRB_MT_ENTRY(event_index, MRB_SYM(event_index), MRB_ARGS_REQ(1))      //
       MRB_MT_ENTRY(event_count, MRB_SYM(event_count), MRB_ARGS_REQ(2))      //
+      MRB_MT_ENTRY(event_offset, MRB_SYM(event_offset), MRB_ARGS_REQ(3))    //
       MRB_MT_ENTRY(event_code, MRB_SYM(event_code), MRB_ARGS_REQ(3))        //
       MRB_MT_ENTRY(event_indent, MRB_SYM(event_indent), MRB_ARGS_REQ(3))    //
       MRB_MT_ENTRY(event_string, MRB_SYM(event_string), MRB_ARGS_REQ(3))    //

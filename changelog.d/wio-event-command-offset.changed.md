@@ -1,0 +1,1 @@
+- Wio: a cached event command is two instance variables, not three (about 1 KB more free heap on large maps).
