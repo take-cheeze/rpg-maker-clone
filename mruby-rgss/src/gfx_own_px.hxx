@@ -29,6 +29,7 @@
 #pragma once
 
 #include "gfx.hxx"
+#include "word_px.hxx"
 
 #include <algorithm>
 #include <cstdint>
@@ -37,18 +38,6 @@
 namespace rgss {
 namespace gfx {
 namespace px {
-
-// Four bytes as one word. A strict-alignment CPU (the V99's CK803) cannot take
-// a byte pointer for a word one, so std::memcpy is a library call there; the
-// pixel buffers are aligned in practice, and then this is one load or store.
-__attribute__((always_inline)) inline uint32_t load32(const uint8_t* p) {
-  uint32_t v;
-  if ((reinterpret_cast<uintptr_t>(p) & 3) == 0)
-    std::memcpy(&v, __builtin_assume_aligned(p, 4), 4);
-  else
-    std::memcpy(&v, p, 4);
-  return v;
-}
 
 // LV_OPA_MIN / LV_OPA_MAX: at most MIN draws nothing, at least MAX covers.
 constexpr uint8_t kOpaMin = 2;

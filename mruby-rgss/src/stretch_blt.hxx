@@ -11,26 +11,10 @@
 #include <cstring>
 #include <initializer_list>
 
+#include "word_px.hxx"
+
 namespace rgss {
 namespace stretch {
-
-// Four bytes as one word. A strict-alignment CPU (the V99's CK803) cannot take
-// a byte pointer for a word one, so std::memcpy is a library call there; the
-// pixel buffers are aligned in practice, and then this is one load or store.
-__attribute__((always_inline)) inline uint32_t load32(const uint8_t* p) {
-  uint32_t v;
-  if ((reinterpret_cast<uintptr_t>(p) & 3) == 0)
-    std::memcpy(&v, __builtin_assume_aligned(p, 4), 4);
-  else
-    std::memcpy(&v, p, 4);
-  return v;
-}
-__attribute__((always_inline)) inline void store32(uint8_t* p, uint32_t v) {
-  if ((reinterpret_cast<uintptr_t>(p) & 3) == 0)
-    std::memcpy(__builtin_assume_aligned(p, 4), &v, 4);
-  else
-    std::memcpy(p, &v, 4);
-}
 
 // PIXEL_OVER: one source pixel (B, G, R, A bytes, A = 255 for a 3-byte
 // format) drawn at `alpha` onto the destination's bytes: bmp_put at full
