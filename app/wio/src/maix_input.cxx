@@ -95,7 +95,9 @@ bool i2c_read(Device* d, const uint8_t* reg, uint8_t* out, int n) {
   i2c_target(d->addr);
   volatile i2c_t* a = i2c[I2C_DEVICE_1];
   (void)a->clr_tx_abrt;
-  while (a->rxflr)
+  // At most the FIFO's 8: a controller (or Renode's stand-in) that keeps
+  // reporting data must not hang the frame.
+  for (int i = 0; i < 8 && a->rxflr; ++i)
     (void)a->data_cmd;
   if (reg)
     a->data_cmd = I2C_DATA_CMD_DATA(*reg);
