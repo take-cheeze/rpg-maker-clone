@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<!--
+  TyranoScript v6 test-bed (data/tyrano-sample).
+
+  This page is hand-authored and mirrors the SDK's own index.html script order.
+  The engine itself (tyrano/**) and its default system config are NOT committed:
+  scripts/download/tyrano-corescript.bash fetches them into this directory.
+  See README.md.
+-->
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <title>TyranoScript Testbed</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
+
+    <link href="./tyrano/tyrano.css" rel="stylesheet" />
+
+    <!-- jQuery + vendored libraries (from the fetched SDK) -->
+    <script src="./tyrano/libs/jquery-3.6.0.min.js"></script>
+    <script src="./tyrano/libs/jquery-migrate-1.4.1.js"></script>
+    <script src="./tyrano/libs/jquery-ui/jquery-ui.min.js"></script>
+    <script src="./tyrano/libs/jquery.a3d.js"></script>
+    <script src="./tyrano/libs/jsrender.min.js"></script>
+    <script src="./tyrano/libs/alertify/alertify.min.js"></script>
+    <script src="./tyrano/libs/remodal/remodal.js"></script>
+    <script src="./tyrano/libs/html2canvas.js"></script>
+
+    <!-- Key config (fetched SDK default; the engine falls back when absent) -->
+    <script src="./data/system/KeyConfig.js"></script>
+
+    <!-- engine core -->
+    <script src="./tyrano/lang.js"></script>
+    <script src="./tyrano/libs.js"></script>
+    <script src="./tyrano/tyrano.js"></script>
+    <script src="./tyrano/tyrano.base.js"></script>
+
+    <!-- KAG scenario tags -->
+    <script src="./tyrano/plugins/kag/kag.js"></script>
+    <script src="./tyrano/plugins/kag/kag.event.js"></script>
+    <script src="./tyrano/plugins/kag/kag.key_mouse.js"></script>
+    <script src="./tyrano/plugins/kag/kag.layer.js"></script>
+    <script src="./tyrano/plugins/kag/kag.menu.js"></script>
+    <script src="./tyrano/plugins/kag/kag.parser.js"></script>
+    <script src="./tyrano/plugins/kag/kag.rider.js"></script>
+    <script src="./tyrano/plugins/kag/kag.studio_v6.js"></script>
+    <script src="./tyrano/plugins/kag/kag.tag_audio.js"></script>
+    <script src="./tyrano/plugins/kag/kag.tag_camera.js"></script>
+    <script src="./tyrano/plugins/kag/kag.tag_ext.js"></script>
+    <script src="./tyrano/plugins/kag/kag.tag_system.js"></script>
+    <script src="./tyrano/plugins/kag/kag.tag_vchat.js"></script>
+    <script src="./tyrano/plugins/kag/kag.tag_ar.js"></script>
+    <script src="./tyrano/plugins/kag/kag.tag_three.js"></script>
+    <script src="./tyrano/plugins/kag/kag.tag.js"></script>
+
+    <!-- remaining vendored libraries -->
+    <script src="./tyrano/libs/textillate/assets/jquery.lettering.js"></script>
+    <script src="./tyrano/libs/textillate/jquery.textillate.js"></script>
+    <script src="./tyrano/libs/jquery.touchSwipe.min.js"></script>
+    <script src="./tyrano/libs/howler.js"></script>
+    <script src="./tyrano/libs/jsQR.js"></script>
+    <script src="./tyrano/libs/anime.min.js"></script>
+    <script src="./tyrano/libs/lz-string.min.js"></script>
+  </head>
+  <body>
+    <div id="tyrano_base" class="tyrano_base" style="overflow: hidden"></div>
+    <div id="vchat_base" class="vchat_base" style="overflow: hidden"></div>
+    <div class="remodal-bg"></div>
+  </body>
+</html>
