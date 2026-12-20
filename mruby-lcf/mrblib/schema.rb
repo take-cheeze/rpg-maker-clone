@@ -515,7 +515,7 @@ module LCF
           elements: -> { {
             1 => { name: :name, type: :string, default: '' },
             2 => { name: :chipset_name, type: :string, default: '' },
-            3 => { name: :terrain_data, type: :int16_array },        # 地形ID (short[162])
+            3 => { name: :terrain_data, type: :int16_packed },       # 地形ID (short[162])
             4 => { name: :passable_data_lower, type: :int8_array },  # 下層通行 (byte[162])
             5 => { name: :passable_data_upper, type: :int8_array },  # 上層通行 (byte[144])
             11 => { name: :animation_type, type: :int, default: 0 }, # 水アニメパターン

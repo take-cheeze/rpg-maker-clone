@@ -68,7 +68,7 @@ require 'ostruct'
 module FixtureRowBytes
   def bytes_at(name)
     values = self[name]
-    values && (name == :terrain_data ? values.flat_map { |v| [v & 0xff, (v >> 8) & 0xff] } : values).pack('C*')
+    values && values.pack('C*')
   end
 end
 Struct.include(FixtureRowBytes)

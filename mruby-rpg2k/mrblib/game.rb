@@ -819,7 +819,7 @@ module Game
       # The upper layer's own passage table, which is where the counter flag
       # lives (the lower table has no room for it).
       @passable_upper = c && c.bytes_at(:passable_data_upper)
-      @terrain = c && c.bytes_at(:terrain_data)
+      @terrain = c ? c[:terrain_data] : nil
       # Water-animation parameters (chipset chunks 11/12): the animation "type"
       # (0 = 3-frame back-and-forth, 1 = 3-frame cycle) and speed flag (0 slow,
       # non-zero fast). Consumed by ChipsetLayout when picking the animation
@@ -935,11 +935,10 @@ module Game
     # An id the chip index cannot reach reads the **first** lower tile's terrain,
     # as RPG_RT does for out-of-bounds coordinates.
     def terrain(tile_id)
-      return 1 if @terrain.nil? || @terrain.bytesize < 2
+      return 1 if @terrain.nil? || @terrain.size == 0
       idx = ChipSet.lower_index(tile_id)
-      idx = 0 if idx.nil? || idx < 0 || idx >= @terrain.bytesize / 2
-      id = @terrain.getbyte(2 * idx) | (@terrain.getbyte(2 * idx + 1) << 8)
-      id >= 0x8000 ? id - 0x10000 : id
+      idx = 0 if idx.nil? || idx < 0 || idx >= @terrain.size
+      @terrain[idx] || 1
     end
   end
 

@@ -978,7 +978,7 @@ def check_terrain(dir)
   total_cs = 0
   db[DB_CHIPSET]&.each do |id, c|
     total_cs += 1
-    bare << id if c[:terrain_data].nil? || c[:terrain_data].empty?
+    bare << id if c[:terrain_data].nil? || c[:terrain_data].size == 0
   end
   puts format('   chipsets: %d of %d store no terrain table at all',
               bare.size, total_cs)
