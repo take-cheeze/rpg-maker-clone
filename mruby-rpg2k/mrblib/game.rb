@@ -812,12 +812,13 @@ module Game
       end
       @name = c ? c[:name] : ''
       @graphic = c ? c[:chipset_name] : ''
-      @passable_lower = c ? c[:passable_data_lower] : nil
+      # PACKED_TABLE: the per-tile tables stay the database's bytes (an Array of one is a word a tile).
+      @passable_lower = c && c.bytes_at(:passable_data_lower)
       # The lower table is written only here, so this flag cannot go stale; landable? tests it per tile.
       @lower_table_absent = @passable_lower.nil?
       # The upper layer's own passage table, which is where the counter flag
       # lives (the lower table has no room for it).
-      @passable_upper = c ? c[:passable_data_upper] : nil
+      @passable_upper = c && c.bytes_at(:passable_data_upper)
       @terrain = c ? c[:terrain_data] : nil
       # Water-animation parameters (chipset chunks 11/12): the animation "type"
       # (0 = 3-frame back-and-forth, 1 = 3-frame cycle) and speed flag (0 slow,
@@ -834,8 +835,8 @@ module Game
     def upper_flags(upper_tile_id)
       return nil if @passable_upper.nil? || upper_tile_id.nil? || upper_tile_id == 0
       idx = upper_tile_id - ChipsetLayout::BLOCK_F
-      return nil if idx < 0 || idx >= @passable_upper.size
-      @passable_upper[idx]
+      return nil if idx < 0 || idx >= @passable_upper.bytesize
+      @passable_upper.getbyte(idx)
     end
     private :upper_flags
 
@@ -862,9 +863,8 @@ module Game
     def passable?(tile_id, dir)
       return true if @lower_table_absent
       idx = ChipSet.lower_index(tile_id)
-      return true if idx.nil? || idx < 0 || idx >= @passable_lower.size
-      flags = @passable_lower[idx]
-      return true if flags.nil?
+      return true if idx.nil? || idx < 0 || idx >= @passable_lower.bytesize
+      flags = @passable_lower.getbyte(idx)
       (flags & (DIR_BIT[dir] || 0)) != 0
     end
 
@@ -876,9 +876,8 @@ module Game
     def landable?(tile_id)
       return true if @lower_table_absent
       idx = ChipSet.lower_index(tile_id)
-      return true if idx.nil? || idx < 0 || idx >= @passable_lower.size
-      flags = @passable_lower[idx]
-      return true if flags.nil?
+      return true if idx.nil? || idx < 0 || idx >= @passable_lower.bytesize
+      flags = @passable_lower.getbyte(idx)
       (flags & ALL_DIRS) != 0
     end
 
@@ -936,7 +935,7 @@ module Game
     # An id the chip index cannot reach reads the **first** lower tile's terrain,
     # as RPG_RT does for out-of-bounds coordinates.
     def terrain(tile_id)
-      return 1 if @terrain.nil? || @terrain.empty?
+      return 1 if @terrain.nil? || @terrain.size == 0
       idx = ChipSet.lower_index(tile_id)
       idx = 0 if idx.nil? || idx < 0 || idx >= @terrain.size
       @terrain[idx] || 1
