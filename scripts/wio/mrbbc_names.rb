@@ -32,8 +32,12 @@ module MrbbcNames
     end
   end
 
-  # The method number of row i of mrbbc_defi, from mrbbc_defs: (first row, its number) of each run of consecutive numbers.
+  # The method number of row i of mrbbc_defi. With --def-rows3 it comes from mrbbc_defs: (first row, its number) of each
+  # run of consecutive numbers. Without it (a non-indexed table, as --strip-symtab emits) each 4-byte row's first word
+  # holds the number in its low 14 bits.
   def row_method(data, i)
+    return data.fetch('mrbbc_defi').byteslice(4 * i, 4).unpack1('v') & 0x3fff unless data.key?('mrbbc_defs')
+
     first, id = data.fetch('mrbbc_defs').byteslice(0...-1).unpack('v*').each_slice(2).take_while { |row, _| row <= i }.last
     id + i - first
   end
@@ -42,6 +46,7 @@ module MrbbcNames
   def names(lines)
     data = {}
     symtab = []
+    defn = [] # a non-indexed def table's names, in row order (mrbbc_defn)
     drom = {}
     funcs = {}
     cur = nil
@@ -51,10 +56,12 @@ module MrbbcNames
         data[m[1]] = unescape(m[2]).b if m
       elsif l.start_with?('(global "mrbbc_symtab"')
         symtab = l.scan(/@"(\w+)"/).flatten.map { |key| data[key]&.delete("\0") }
+      elsif l.start_with?('(global "mrbbc_defn"')
+        defn = l.scan(/@"(\w+)"/).flatten.map { |key| data[key]&.delete("\0") }
       elsif (m = l.match(/&"mrbbc_symtab_init_blob" .*\(const long \d+\) \(const long (\d+)\) \(const long (\d+)\)\)/))
         symtab = blob_names(data, m[1].to_i, m[2].to_i)
       elsif (m = l.match(/\A\(global "(mrbbc_drom\d+)".*?@"mrbbc_defi" (\d+)\)/))
-        drom[m[1]] = m[2].to_i / ROW # DEF_ROM node: the row its run of the def table starts at
+        drom[m[1]] = m[2].to_i # DEF_ROM node: the byte offset of its run in mrbbc_defi
       elsif (m = l.match(/\A\(function "(\w+)"/))
         cur = funcs[m[1]] = []
       elsif cur && l.include?('call ')
@@ -86,10 +93,15 @@ module MrbbcNames
         end
         if (m = l.match(/&"mrbbc_def_rom" %\d+ @"(mrbbc_drom\d+)" %\d+ \(const int (\d+)\) \(const long (\d+)\) \(const long (\d+)\)/))
           sep = %w[1 4].include?(m[2]) ? '.' : '#'
-          start = drom.fetch(m[1]) + m[3].to_i
+          start = drom.fetch(m[1]) / (data.key?('mrbbc_defs') ? ROW : 4) + m[3].to_i
           (start...start + m[4].to_i).each do |i|
-            sym, = data.fetch('mrbbc_defi').byteslice(ROW * i, ROW)&.unpack('v')
-            out["mrb_m#{row_method(data, i)}"] ||= "#{me}#{sep}#{symtab.fetch(sym)}" if sym
+            name = if data.key?('mrbbc_defs')
+                     sym, = data.fetch('mrbbc_defi').byteslice(ROW * i, ROW)&.unpack('v')
+                     symtab[sym]
+                   else
+                     defn[i]
+                   end
+            out["mrb_m#{row_method(data, i)}"] ||= "#{me}#{sep}#{name}" if name
           end
         elsif (m = l.match(/&"mrbbc_def_in_mode_i" %\d+ \(const int (\d+)\) \(const int (\d+)\)/))
           out["mrb_m#{m[2]}"] ||= "#{me}##{symtab[m[1].to_i]}"
