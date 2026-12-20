@@ -1,0 +1,1 @@
+- Dropped the host-CRuby `scripts/tjs2` seed and the KAG→TJS2 bridge; TJS2 moves to the nfcxx (nfcast-tjs) front-end.

@@ -106,7 +106,6 @@ CHECKS = [
   # The rpg2k_game predicate: the committed maix-hello fixture must not count as a test bed.
   { name: 'coverage-test-bed', command: %w[scripts/coverage/test_bed_check.rb] },
   { name: 'kag-testbed', command: %w[scripts/kag/testbed_check.rb] },
-  { name: 'tjs2-testbed', command: %w[scripts/tjs2/testbed_check.rb] },
   { name: 'tyrano-testbed', command: %w[scripts/tyrano/testbed_check.rb] },
   { name: 'xp3-testbed', command: %w[scripts/xp3/testbed_check.rb] },
 ].freeze
