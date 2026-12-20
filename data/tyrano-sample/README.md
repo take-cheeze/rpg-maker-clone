@@ -9,8 +9,9 @@ host path (`mruby-mvjs`'s `Tyrano` class and the Tyrano browser/wasm probe in
 Only our authored project files live in git:
 
 - `index.html` — the page shell, with the SDK's script load order
-  (`tyrano/libs/jquery-3.6.0.min.js`, `tyrano/tyrano.js`,
-  `tyrano/plugins/kag/*.js`, ...).
+  (`tyrano/tyrano.js`, `tyrano/plugins/kag/*.js`, ...). `$`/`jQuery` and the
+  DOM come from Tyrano's limited host shim (`mruby-mvjs/mrblib/tyrano.rb`), not
+  the fetched jQuery.
 - `data/scenario/first.ks` — a minimal KAG scenario.
 
 The **engine is not committed**. `scripts/download/tyrano-corescript.bash`

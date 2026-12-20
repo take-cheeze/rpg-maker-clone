@@ -97,6 +97,7 @@ assert 'Tyrano#boot marks the game started without raising' do
     assert_false t.started?
     t.boot
     assert_true t.started?
+    assert_equal true, MV::JS.eval("typeof $ === 'function'") if Tyrano.js_available?
   ensure
     Dir.rmdir(dir) rescue nil
   end
@@ -106,4 +107,24 @@ assert 'Tyrano#start reports the pending runtime without raising' do
   t = Tyrano.new("/tmp")
   assert_nothing_raised { t.start }
   assert_false t.started?
+end
+
+assert 'Tyrano::JQUERY_SHIM_JS installs a limited jQuery' do
+  assert_kind_of String, Tyrano::JQUERY_SHIM_JS
+  if Tyrano.js_available?
+    MV::JS.eval(Tyrano::JQUERY_SHIM_JS)
+    assert_equal true, MV::JS.eval("typeof $ === 'function' && $ === jQuery")
+    MV::JS.eval("var __tq = $(\"<div id='tq_root' class='tq'>hi <span>there</span></div>\"); $('body').append(__tq);")
+    assert_equal 1, MV::JS.eval("$('#tq_root').length")
+    assert_equal "there", MV::JS.eval("$('#tq_root').find('span').text()")
+    assert_equal "hi there", MV::JS.eval("$('#tq_root').text()")
+    assert_equal "clicked", MV::JS.eval(
+      "var __tq_clicked = ''; $('#tq_root').on('click', function () { __tq_clicked = 'clicked'; }); " \
+      "$('#tq_root').trigger('click'); __tq_clicked"
+    )
+    assert_equal true, MV::JS.eval(
+      "var __tq_ext = $.extend(true, { a: { b: 1 } }, { a: { c: 2 } }); " \
+      "__tq_ext.a.b === 1 && __tq_ext.a.c === 2"
+    )
+  end
 end
