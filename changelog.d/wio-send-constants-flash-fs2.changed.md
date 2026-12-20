@@ -1,0 +1,1 @@
+- Wio Terminal firmware is 19 KB smaller (internal plus QSPI flash).
