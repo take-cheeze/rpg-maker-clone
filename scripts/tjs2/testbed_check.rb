@@ -616,6 +616,29 @@ sw2_src = 'var sw2_r = ""; var sw2_v = 99; switch (sw2_v) { case 1: sw2_r = "a";
 sw2_interp = TjsInterpreter.run(TjsParser.parse(sw2_src))
 check.call('switch default branch', sw2_interp.lookup('sw2_r'), "d")
 
+# --- instanceof inheritance + incontextof function -------------------------
+inst_src = <<~'TJS'
+class BaseI { function BaseI() { } }
+class DerivedI extends BaseI { function DerivedI() { super.BaseI(); } }
+var di = new DerivedI();
+var inst_d = di instanceof "DerivedI";
+var inst_b = di instanceof "BaseI";
+var inst_o = di instanceof "Object";
+var inst_n = di instanceof "Number";
+function fctx() { return this.v; }
+var octx = %["v", 7];
+var gctx = fctx incontextof octx;
+var rctx = gctx();
+TJS
+inst_ast, inst_diags = TjsParser.parse_with_diagnostics(inst_src)
+check.call('instanceof/incontextof parses with no diagnostics', inst_diags, [])
+inst_interp = TjsInterpreter.run(inst_ast)
+check.call('instanceof derived', inst_interp.lookup('inst_d'), true)
+check.call('instanceof base', inst_interp.lookup('inst_b'), true)
+check.call('instanceof Object', inst_interp.lookup('inst_o'), true)
+check.call('instanceof Number false', inst_interp.lookup('inst_n'), false)
+check.call('incontextof binds function this', inst_interp.lookup('rctx'), 7)
+
 # --- result ------------------------------------------------------------------
 if errors.empty?
   puts "ok: TJS2 lexer/parser + tiny eval (#{tokens.size} fixture tokens, " \

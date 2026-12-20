@@ -1,0 +1,1 @@
+- TJS2: `instanceof` walks the class inheritance chain; `incontextof` binds user-defined functions to a receiver.

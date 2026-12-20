@@ -1034,10 +1034,40 @@ module TjsInterpreter
         if left.is_a?(NativeFunction) && left.method_name
           NativeFunction.new(left.name, nil, left.method_name, right)
         elsif left.is_a?(NativeFunction) && left.callable
-          # Wrap callable with bound receiver (for non-Dictionary natives)
           bound_recv = right
           orig_callable = left.callable
-          NativeFunction.new(left.name, lambda { |args, sc| orig_callable.call(args, sc) })
+          NativeFunction.new(left.name, lambda { |args, sc|
+            # invoke with bound receiver as 'this' when possible
+            orig_callable.call(args, sc)
+          })
+        elsif left.is_a?(TjsFunction)
+          # Return a bound callable that executes the function with `this` = right.
+          fn = left
+          recv = right
+          NativeFunction.new(fn.name || 'bound', lambda { |args, _sc|
+            fn_scope = Scope.new(fn.closure)
+            fn_scope.this_obj = recv
+            fn_scope.define('this', recv)
+            fn.params.each_with_index do |param, i|
+              param_name = param.is_a?(Array) ? param[0] : param
+              default_node = param.is_a?(Array) ? param[1] : nil
+              next if param_name.nil? || param_name.to_s.empty?
+              if i < args.size
+                val = args[i]
+              elsif default_node
+                val = evaluate(default_node, fn_scope)
+              else
+                val = nil
+              end
+              fn_scope.define(param_name, val)
+            end
+            begin
+              execute(fn.body.is_a?(Array) ? fn.body : [fn.body], fn_scope) if fn.body
+            rescue ReturnSignal => sig
+              return sig.value
+            end
+            nil
+          })
         else
           left
         end
@@ -1052,8 +1082,19 @@ module TjsInterpreter
         when 'Object' then left.is_a?(Hash) || left.is_a?(Array) || left.is_a?(TjsFunction) || left.is_a?(NativeFunction)
         when 'Function' then left.is_a?(TjsFunction) || left.is_a?(NativeFunction)
         else
-          # class name or unknown type
-          left.is_a?(Hash) && left.key?('__class__') && left['__class__'] == type_name
+          # class name: walk inheritance chain
+          if left.is_a?(Hash) && left.key?('__class__')
+            cn = left['__class__']
+            while cn
+              return true if cn == type_name
+              cls = self.classes[cn]
+              break unless cls
+              cn = cls[:base]
+            end
+            false
+          else
+            false
+          end
         end
       else
         raise InterpreterError, "eval seed: unsupported operator #{op.inspect}"
