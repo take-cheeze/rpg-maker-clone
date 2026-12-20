@@ -173,24 +173,26 @@ module LCF
 
     # COMMAND_AT: a command keeps its offset, not the list's index String and its number there, as one variable less is
     # 8 bytes off each cached command. An empty index tells the accessors (event_start, src/lcf.cxx) that the number is
-    # the offset.
+    # the offset. The empty index is a constant: LCF.empty_str would be a call on every read.
+    NO_INDEX = ''.freeze
+
     def initialize(bytes, starts, index)
       @bytes = bytes
       @at = LCF.event_offset(bytes, starts, index)
     end
 
-    def code; LCF.event_code(@bytes, LCF.empty_str, @at) end
+    def code; LCF.event_code(@bytes, NO_INDEX, @at) end
 
-    def indent; LCF.event_indent(@bytes, LCF.empty_str, @at) end
+    def indent; LCF.event_indent(@bytes, NO_INDEX, @at) end
 
-    def string; LCF.pool_str(LCF.event_string(@bytes, LCF.empty_str, @at) || LCF.empty_str) end
+    def string; LCF.pool_str(LCF.event_string(@bytes, NO_INDEX, @at) || LCF.empty_str) end
 
-    def parameters; LCF.event_params(@bytes, LCF.empty_str, @at) end
+    def parameters; LCF.event_params(@bytes, NO_INDEX, @at) end
 
     # Parameter +i+, 0 past the end of the list: RPG2000 reads a missing parameter as 0.
-    def param(i); LCF.event_param(@bytes, LCF.empty_str, @at, i) end
+    def param(i); LCF.event_param(@bytes, NO_INDEX, @at, i) end
 
-    def param_count; LCF.event_param_count(@bytes, LCF.empty_str, @at) end
+    def param_count; LCF.event_param_count(@bytes, NO_INDEX, @at) end
   end
 
   # EVENT_LIST: an event command list as its LCF bytes and the native index of
