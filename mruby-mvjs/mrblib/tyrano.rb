@@ -77,6 +77,19 @@ class Tyrano
     @booted = false
   end
 
+  # Native entry point (mirrors MV#start / MZ#start). Until the Tyrano host
+  # shims and pump land (M3/M4) this reports the pending state instead of
+  # failing hard.
+  def start
+    unless self.class.runtime_available?
+      warn_runtime_pending
+      return
+    end
+    boot
+    loop { main_loop }
+  rescue RGSS::Timeout
+  end
+
   # Boot the game: set the asset base dir, load the engine scripts, install the
   # host shims, and fire the page's onload (which starts tyrano.js). M2
   # skeleton: the seams are marked; the actual shim installation lands in M3.
@@ -107,10 +120,29 @@ class Tyrano
   # Drive one frame. Tyrano runs its own loop via requestAnimationFrame in a
   # browser; under the embedded host the pump is driven from Ruby (M4).
   def main_loop
-    # M4: pump the JS event loop / tyrano's frame tick.
+    unless self.class.runtime_available?
+      warn_runtime_pending
+      return
+    end
+    boot unless @booted
+    @clock = (@clock || 0.0) + 1000.0 / 60.0
+    MV::JS.pump(@clock)
+  rescue StandardError => e
+    $stderr.puts "[Tyrano] frame error: #{e.message}"
   end
 
   def started?
     @booted == true
+  end
+
+  private
+
+  # Report the pending runtime once. Emscripten drives main_loop every frame, so
+  # without the guard this would print on each one.
+  def warn_runtime_pending
+    return if @warned_runtime_pending
+    @warned_runtime_pending = true
+    $stderr.puts "[Tyrano] TyranoScript support is under construction: the " \
+                 "Tyrano host shims and frame pump are not wired yet (M3/M4)."
   end
 end
