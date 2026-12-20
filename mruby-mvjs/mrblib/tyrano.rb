@@ -30,6 +30,1269 @@ class Tyrano
   # data/scenario/, parsed by the shared KAG lexer (scripts/kag/kag_scenario.rb).
   CORE_SCRIPTS = ["tyrano/tyrano.js"].freeze
 
+  # Limited jQuery-compatible DOM layer installed before the engine scripts.
+  # Tyrano is a jQuery/DOM application; the fetched jQuery 3.6 cannot boot on
+  # the host's stub DOM (its load-time feature detection needs nodeType,
+  # createDocumentFragment and cloneNode/lastChild), so this provides the
+  # subset Tyrano's core calls: a small DOM tree with HTML parsing and simple
+  # selectors, the $.fn methods, events, $.ajax/getScript backed by the host's
+  # local-file XHR, and $.extend/trim/each. It also loads index.html's
+  # head/body into the DOM, since the host does not parse the page.
+  JQUERY_SHIM_JS = <<~'JS'
+// Limited jQuery-compatible layer for TyranoScript on the mruby-mvjs host.
+// Replaces the fetched jQuery 3.6: jQuery's load-time feature detection needs a
+// real browser DOM (nodeType/createDocumentFragment/cloneNode/lastChild), while
+// Tyrano's core only uses a bounded DOM/event/ajax surface.
+(function (g) {
+  var doc = g.document;
+
+  // ---- mini DOM -----------------------------------------------------------
+  var VOID = { img:1, input:1, br:1, hr:1, meta:1, link:1, source:1, embed:1,
+               area:1, base:1, col:1, param:1, track:1, wbr:1 };
+
+  function camel(name) {
+    return String(name).replace(/-([a-z])/g, function (_, c) { return c.toUpperCase(); });
+  }
+
+  function upgradeNode(el, tag) {
+    if (el.__jq) return el;
+    el.__jq = true;
+    el.nodeType = el.nodeType || 1;
+    el.nodeName = el.nodeName || String(tag).toUpperCase();
+    el.tagName = el.tagName || String(tag).toUpperCase();
+    el.ownerDocument = doc;
+    el.parentNode = el.parentNode || null;
+    el.childNodes = el.childNodes || [];
+    el._attrs = el._attrs || {};
+    el._listeners = el._listeners || {};
+    if (!el.style) el.style = {};
+    if (!el.style.setProperty) {
+      var addStyleApi = function (style, name, fn) {
+        try { Object.defineProperty(style, name, { value: fn, configurable: true, enumerable: false }); } catch (e) { style[name] = fn; }
+      };
+      addStyleApi(el.style, 'setProperty', function (k, v) { this[camel(k)] = v; });
+      addStyleApi(el.style, 'removeProperty', function (k) { var old = this[camel(k)]; delete this[camel(k)]; return old || ''; });
+      addStyleApi(el.style, 'getPropertyValue', function (k) { return this[camel(k)] === undefined ? '' : this[camel(k)]; });
+    }
+    if (!el.sheet) el.sheet = { cssRules: [], insertRule: function (r) { this.cssRules.push(r); return this.cssRules.length; }, deleteRule: function () {} };
+    if (!el.classList) {
+      el.classList = {
+        add: function () { for (var i=0;i<arguments.length;i++) addClass(el, arguments[i]); },
+        remove: function () { for (var i=0;i<arguments.length;i++) removeClass(el, arguments[i]); },
+        toggle: function (c, force) {
+          var has = hasClass(el, c);
+          var want = force === undefined ? !has : !!force;
+          if (want) addClass(el, c); else removeClass(el, c);
+          return want;
+        },
+        contains: function (c) { return hasClass(el, c); }
+      };
+    }
+    installNodeMethods(el);
+    return el;
+  }
+
+  function elemChildren(el) {
+    var out = [];
+    for (var i = 0; i < el.childNodes.length; i++)
+      if (el.childNodes[i].nodeType === 1) out.push(el.childNodes[i]);
+    return out;
+  }
+
+  function addChild(parent, node) {
+    if (node.parentNode) removeChild(node.parentNode, node);
+    node.parentNode = parent;
+    parent.childNodes.push(node);
+    syncChildren(parent);
+    return node;
+  }
+
+  function syncChildren(el) {
+    el.children = elemChildren(el);
+    el.firstChild = el.childNodes[0] || null;
+    el.lastChild = el.childNodes[el.childNodes.length - 1] || null;
+    for (var i = 0; i < el.childNodes.length; i++) {
+      el.childNodes[i].previousSibling = i > 0 ? el.childNodes[i - 1] : null;
+      el.childNodes[i].nextSibling = i + 1 < el.childNodes.length ? el.childNodes[i + 1] : null;
+    }
+  }
+
+  function removeChild(parent, node) {
+    var i = parent.childNodes.indexOf(node);
+    if (i >= 0) parent.childNodes.splice(i, 1);
+    node.parentNode = null;
+    syncChildren(parent);
+    return node;
+  }
+
+  function installNodeMethods(el) {
+    el.appendChild = function (c) { return addChild(this, c); };
+    el.insertBefore = function (c, ref) {
+      if (c.parentNode) removeChild(c.parentNode, c);
+      var i = ref ? this.childNodes.indexOf(ref) : -1;
+      if (i < 0) { this.childNodes.push(c); }
+      else { this.childNodes.splice(i, 0, c); }
+      c.parentNode = this;
+      syncChildren(this);
+      return c;
+    };
+    el.removeChild = function (c) { return removeChild(this, c); };
+    el.replaceChild = function (n, o) {
+      var i = this.childNodes.indexOf(o);
+      if (i >= 0) { this.childNodes[i] = n; n.parentNode = this; o.parentNode = null; }
+      syncChildren(this);
+      return o;
+    };
+    el.setAttribute = function (k, v) {
+      this._attrs[String(k).toLowerCase()] = String(v);
+      if (String(k).toLowerCase() === 'style') parseStyle(this, v);
+    };
+    el.getAttribute = function (k) {
+      var key = String(k).toLowerCase();
+      return Object.prototype.hasOwnProperty.call(this._attrs, key) ? this._attrs[key] : null;
+    };
+    el.removeAttribute = function (k) { delete this._attrs[String(k).toLowerCase()]; };
+    el.hasAttribute = function (k) { return Object.prototype.hasOwnProperty.call(this._attrs, String(k).toLowerCase()); };
+    el.addEventListener = function (t, fn) {
+      if (!this._listeners[t]) this._listeners[t] = [];
+      this._listeners[t].push(fn);
+    };
+    el.removeEventListener = function (t, fn) {
+      var a = this._listeners[t] || [];
+      var i = a.indexOf(fn);
+      if (i >= 0) a.splice(i, 1);
+    };
+    el.dispatchEvent = function (ev) { return jqTrigger(this, ev && ev.type || '', ev); };
+    el.cloneNode = function (deep) {
+      var c = upgradeNode(makeElement(String(this.tagName || '').toLowerCase()), String(this.tagName || '').toLowerCase());
+      if (this.nodeType !== 1) { c.nodeType = this.nodeType; c.nodeValue = this.nodeValue; c.textContent = this.textContent; return c; }
+      c._attrs = cloneObj(this._attrs);
+      c.style = cloneObj(this.style);
+      if (this.className !== undefined) c.className = this.className;
+      c.id = this.id || '';
+      if (deep) for (var i = 0; i < this.childNodes.length; i++) addChild(c, this.childNodes[i].cloneNode(true));
+      return c;
+    };
+    el.getElementsByTagName = function (t) {
+      var out = [];
+      var lower = String(t).toLowerCase();
+      walk(this, function (n) {
+        if (n.nodeType === 1 && (lower === '*' || String(n.tagName).toLowerCase() === lower)) out.push(n);
+      });
+      return out;
+    };
+    el.getElementsByClassName = function (c) {
+      var out = [];
+      walk(this, function (n) { if (n.nodeType === 1 && hasClass(n, c)) out.push(n); });
+      return out;
+    };
+    el.querySelectorAll = function (s) { return query(this, s); };
+    el.querySelector = function (s) { return query(this, s)[0] || null; };
+    el.focus = function () {};
+    el.blur = function () {};
+    el.click = function () { return jqTrigger(this, 'click'); };
+    el.getBoundingClientRect = el.getBoundingClientRect || function () {
+      return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
+    };
+    el.remove = function () { if (this.parentNode) removeChild(this.parentNode, this); };
+    Object.defineProperty(el, 'className', {
+      configurable: true,
+      get: function () { return this._attrs['class'] || ''; },
+      set: function (v) { this._attrs['class'] = String(v); }
+    });
+    Object.defineProperty(el, 'id', {
+      configurable: true,
+      get: function () { return this._attrs['id'] || ''; },
+      set: function (v) { this._attrs['id'] = String(v); }
+    });
+    Object.defineProperty(el, 'textContent', {
+      configurable: true,
+      get: function () {
+        if (this.nodeType === 3 || this.nodeType === 8) return this.nodeValue || '';
+        var s = '';
+        for (var i = 0; i < this.childNodes.length; i++) s += this.childNodes[i].textContent;
+        return s;
+      },
+      set: function (v) {
+        this.childNodes = [];
+        var t = makeText(String(v));
+        addChild(this, t);
+      }
+    });
+    Object.defineProperty(el, 'innerText', {
+      configurable: true,
+      get: function () { return this.textContent; },
+      set: function (v) { this.textContent = v; }
+    });
+    Object.defineProperty(el, 'innerHTML', {
+      configurable: true,
+      get: function () { return serializeChildren(this); },
+      set: function (v) {
+        this.childNodes = [];
+        parseHTMLInto(this, String(v));
+        syncChildren(this);
+      }
+    });
+    Object.defineProperty(el, 'outerHTML', {
+      configurable: true,
+      get: function () {
+        if (this.nodeType === 3) return escapeText(this.nodeValue || '');
+        return '<' + String(this.tagName || '').toLowerCase() + attrsToString(this) + '>' +
+          serializeChildren(this) + '</' + String(this.tagName || '').toLowerCase() + '>';
+      },
+      set: function (v) {
+        if (!this.parentNode) return;
+        var holder = makeElement('div');
+        holder.innerHTML = String(v);
+        var frag = holder.childNodes.slice();
+        for (var i = 0; i < frag.length; i++) this.parentNode.insertBefore(frag[i], this);
+        removeChild(this.parentNode, this);
+      }
+    });
+    syncChildren(el);
+    return el;
+  }
+
+  function makeText(t) {
+    var n = { nodeType: 3, nodeName: '#text', nodeValue: String(t), textContent: String(t), parentNode: null, childNodes: [] };
+    return n;
+  }
+  function makeComment(t) {
+    var n = { nodeType: 8, nodeName: '#comment', nodeValue: String(t), textContent: '', parentNode: null, childNodes: [] };
+    return n;
+  }
+  function makeFragment() {
+    var n = { nodeType: 11, nodeName: '#fragment', parentNode: null, childNodes: [] };
+    return n;
+  }
+  function makeElement(tag) {
+    var el = { nodeType: 1, nodeName: String(tag).toUpperCase(), tagName: String(tag).toUpperCase(),
+               parentNode: null, childNodes: [], style: {}, _attrs: {}, _listeners: {}, _data: {} };
+    return upgradeNode(el, tag);
+  }
+
+  function cloneObj(o) {
+    var r = {};
+    for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) r[k] = o[k];
+    return r;
+  }
+  function escapeText(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+  function attrsToString(el) {
+    var s = '';
+    for (var k in el._attrs) if (Object.prototype.hasOwnProperty.call(el._attrs, k)) {
+      s += ' ' + k + '="' + String(el._attrs[k]).replace(/"/g, '&quot;') + '"';
+    }
+    return s;
+  }
+  function serializeChildren(el) {
+    var s = '';
+    for (var i = 0; i < el.childNodes.length; i++) {
+      var c = el.childNodes[i];
+      if (c.nodeType === 3) s += escapeText(c.nodeValue || '');
+      else if (c.nodeType === 8) s += '<!--' + (c.nodeValue || '') + '-->';
+      else s += c.outerHTML;
+    }
+    return s;
+  }
+  function parseStyle(el, cssText) {
+    var parts = String(cssText).split(';');
+    for (var i = 0; i < parts.length; i++) {
+      var idx = parts[i].indexOf(':');
+      if (idx < 0) continue;
+      var k = parts[i].slice(0, idx).trim();
+      var v = parts[i].slice(idx + 1).trim();
+      if (k) el.style[camel(k)] = v;
+    }
+  }
+  function decodeEntities(s) {
+    return s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+            .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&#x27;/g, "'")
+            .replace(/&nbsp;/g, ' ');
+  }
+  function parseHTMLInto(root, html) {
+    var i = 0, n = html.length;
+    var stack = [root];
+    while (i < n) {
+      if (html.charAt(i) === '<') {
+        if (html.substr(i, 4) === '<!--') {
+          var ce = html.indexOf('-->', i + 4);
+          if (ce < 0) ce = n;
+          addChild(stack[stack.length - 1], makeComment(html.slice(i + 4, ce)));
+          i = ce + 3;
+          continue;
+        }
+        if (html.charAt(i + 1) === '!' || html.charAt(i + 1) === '?') {
+          var de = html.indexOf('>', i);
+          i = de < 0 ? n : de + 1;
+          continue;
+        }
+        if (html.charAt(i + 1) === '/') {
+          var le = html.indexOf('>', i);
+          var name = html.slice(i + 2, le).trim().toLowerCase();
+          i = le < 0 ? n : le + 1;
+          for (var s = stack.length - 1; s > 0; s--) {
+            if (String(stack[s].tagName || '').toLowerCase() === name) { stack.length = s; break; }
+          }
+          continue;
+        }
+        // opening tag
+        var gt = i + 1, quote = null;
+        while (gt < n) {
+          var ch = html.charAt(gt);
+          if (quote) { if (ch === quote) quote = null; }
+          else if (ch === '"' || ch === "'") quote = ch;
+          else if (ch === '>') break;
+          gt++;
+        }
+        var raw = html.slice(i + 1, gt);
+        i = gt + 1;
+        var selfClose = /\/\s*$/.test(raw);
+        if (selfClose) raw = raw.replace(/\/\s*$/, '');
+        var m = raw.match(/^\s*([A-Za-z0-9:_-]+)/);
+        if (!m) continue;
+        var tag = m[1].toLowerCase();
+        var rest = raw.slice(m[0].length);
+        var el = makeElement(tag);
+        var attrRe = /([^\s=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g;
+        var am;
+        while ((am = attrRe.exec(rest))) {
+          var an = am[1].toLowerCase();
+          var av = am[2] !== undefined ? am[2] : am[3] !== undefined ? am[3] : am[4] !== undefined ? am[4] : '';
+          av = decodeEntities(av);
+          if (an === 'style') parseStyle(el, av);
+          else el._attrs[an] = av;
+        }
+        addChild(stack[stack.length - 1], el);
+        if (!selfClose && !VOID[tag]) stack.push(el);
+      } else {
+        var lt = html.indexOf('<', i);
+        if (lt < 0) lt = n;
+        var text = decodeEntities(html.slice(i, lt));
+        if (text) addChild(stack[stack.length - 1], makeText(text));
+        i = lt;
+      }
+    }
+  }
+  function walk(root, fn, includeSelf) {
+    if (includeSelf) fn(root);
+    for (var i = 0; i < (root.childNodes || []).length; i++) {
+      var c = root.childNodes[i];
+      if (c.nodeType === 1) {
+        fn(c);
+        walk(c, fn);
+      }
+    }
+  }
+
+  // ---- selectors ----------------------------------------------------------
+  function hasClass(el, c) {
+    return (' ' + (el._attrs ? el._attrs['class'] || '' : '') + ' ').indexOf(' ' + c + ' ') >= 0;
+  }
+  function addClass(el, c) {
+    if (!c || hasClass(el, c)) return;
+    el._attrs['class'] = ((el._attrs['class'] || '') + ' ' + c).trim();
+  }
+  function removeClass(el, c) {
+    var out = (el._attrs['class'] || '').split(/\s+/).filter(function (x) { return x && x !== c; }).join(' ');
+    el._attrs['class'] = out;
+  }
+  function isHiddenEl(el) {
+    var d = el.style && el.style.display;
+    return d === 'none';
+  }
+  function matchesCompound(el, comp, root) {
+    if (!el || el.nodeType !== 1) return false;
+    var pseudo = null;
+    var pm = comp.match(/:([a-z-]+)(?:\(([^)]*)\))?$/i);
+    if (pm) { pseudo = [pm[1], pm[2]]; comp = comp.slice(0, pm.index); }
+    var rest = comp;
+    var tagM = rest.match(/^([A-Za-z0-9_-]+|\*)/);
+    if (tagM) {
+      if (tagM[1] !== '*' && String(el.tagName).toLowerCase() !== tagM[1].toLowerCase()) return false;
+      rest = rest.slice(tagM[0].length);
+    }
+    var re = /#([A-Za-z0-9_-]+)|\.([A-Za-z0-9_-]+)|\[([A-Za-z0-9_-]+)(?:([*^$~]?=)("(?:[^"]*)"|'(?:[^']*)'|[^\]]*))?\]/g;
+    var m;
+    while ((m = re.exec(rest))) {
+      if (m[1]) { if ((el._attrs['id'] || '') !== m[1]) return false; }
+      else if (m[2]) { if (!hasClass(el, m[2])) return false; }
+      else if (m[3]) {
+        var an = m[3].toLowerCase();
+        if (!Object.prototype.hasOwnProperty.call(el._attrs, an)) return false;
+        if (m[4] !== undefined) {
+          var op = m[4];
+          var want = String(m[5]).replace(/^["']|["']$/g, '');
+          var have = String(el._attrs[an]);
+          if (op === '=') { if (have !== want) return false; }
+          else if (op === '*=') { if (have.indexOf(want) < 0) return false; }
+          else if (op === '^=') { if (have.indexOf(want) !== 0) return false; }
+          else if (op === '$=') { if (have.length < want.length || have.slice(have.length - want.length) !== want) return false; }
+          else if (op === '~=') { if ((' ' + have + ' ').indexOf(' ' + want + ' ') < 0) return false; }
+        }
+      }
+    }
+    if (pseudo) {
+      var p = pseudo[0].toLowerCase();
+      if (p === 'focus') return el === root.__focus || (root.activeElement === el);
+      if (p === 'visible') return !isHiddenEl(el);
+      if (p === 'hidden') return isHiddenEl(el);
+      if (p === 'checked') return !!el.checked;
+      if (p === 'disabled') return !!el.disabled;
+      if (p === 'selected') return !!el.selected;
+      if (p === 'first' || p === 'last' || p === 'eq') return true;
+    }
+    return true;
+  }
+  function matchComplex(el, selector, root) {
+    // Resolve a single group (no commas): tokens separated by space or '>'
+    var tokens = selector.trim().split(/\s+/);
+    var idx = tokens.length - 1;
+    var cur = el;
+    if (!matchesCompound(cur, tokens[idx], root)) return false;
+    var wantChild = false;
+    for (var t = idx - 1; t >= 0; t--) {
+      if (tokens[t] === '>') { wantChild = true; continue; }
+      if (wantChild) {
+        cur = cur.parentNode;
+        wantChild = false;
+        if (!cur || !matchesCompound(cur, tokens[t], root)) return false;
+      } else {
+        var p = cur.parentNode;
+        var found = false;
+        while (p && p.nodeType === 1) {
+          if (matchesCompound(p, tokens[t], root)) { cur = p; found = true; break; }
+          p = p.parentNode;
+        }
+        if (!found) return false;
+      }
+    }
+    return true;
+  }
+  function query(root, selector) {
+    var groups = String(selector).split(',');
+    var out = [];
+    for (var gi = 0; gi < groups.length; gi++) {
+      var sel = groups[gi].trim();
+      if (!sel) continue;
+      var pos = null;
+      var pm = sel.match(/:(first|last|eq)\((?:(-?\d+)\))?$/);
+      if (pm) { pos = [pm[1], pm[2]]; sel = sel.slice(0, pm.index); }
+      if (sel === ':focus') {
+        var active = root.activeElement || g.document.activeElement;
+        if (active) out.push(active);
+        continue;
+      }
+      var cand = [];
+      walk(root, function (n) {
+        if (matchComplex(n, sel, root)) cand.push(n);
+      });
+      if (pos) {
+        if (pos[0] === 'first') cand = cand.slice(0, 1);
+        else if (pos[0] === 'last') cand = cand.slice(-1);
+        else if (pos[0] === 'eq') {
+          var i = parseInt(pos[1] || '0', 10);
+          if (i < 0) i = cand.length + i;
+          cand = (i >= 0 && i < cand.length) ? [cand[i]] : [];
+        }
+      }
+      for (var k = 0; k < cand.length; k++) if (out.indexOf(cand[k]) < 0) out.push(cand[k]);
+    }
+    return out;
+  }
+
+  // ---- events -------------------------------------------------------------
+  function eventObj(type, data, target) {
+    var ev = {
+      type: type, target: target, currentTarget: target, data: data,
+      _stopped: false,
+      preventDefault: function () { this.defaultPrevented = true; },
+      stopPropagation: function () { this._stopped = true; },
+      stopImmediatePropagation: function () { this._stopped = true; this._imm = true; },
+      isDefaultPrevented: function () { return !!this.defaultPrevented; }
+    };
+    return ev;
+  }
+  function jqTrigger(node, type, data) {
+    var ev = eventObj(type, data, node);
+    var cur = node;
+    while (cur) {
+      var handlers = (cur._jqEvents || {})[type] || [];
+      var copy = handlers.slice();
+      for (var i = 0; i < copy.length; i++) {
+        if (copy[i].selector) {
+          var sel = copy[i].selector;
+          var t = node;
+          while (t && t !== cur.parentNode) {
+            if (t.nodeType === 1 && matchComplex(t, sel, cur)) {
+              copy[i].fn.call(t, ev);
+              break;
+            }
+            t = t.parentNode;
+          }
+        } else {
+          copy[i].fn.call(cur, ev);
+        }
+        if (ev._imm) break;
+      }
+      if (ev._stopped) break;
+      cur = cur.parentNode;
+    }
+    return true;
+  }
+  function jqOn(nodes, types, selector, data, fn) {
+    if (typeof selector === 'function') { fn = selector; selector = null; data = null; }
+    else if (typeof data === 'function') { fn = data; data = null; }
+    if (typeof types !== 'string') return nodes;
+    var parts = types.split(/\s+/);
+    for (var i = 0; i < nodes.length; i++) {
+      var n = nodes[i];
+      if (!n._jqEvents) n._jqEvents = {};
+      for (var p = 0; p < parts.length; p++) {
+        if (!parts[p]) continue;
+        var arr = n._jqEvents[parts[p]] || (n._jqEvents[parts[p]] = []);
+        for (var f = 0; f < (fn ? 1 : 0); f++) {
+          arr.push({ selector: selector || null, fn: fn, data: data });
+        }
+      }
+    }
+    return nodes;
+  }
+  function jqOff(nodes, types, selector, fn) {
+    if (typeof selector === 'function') { fn = selector; selector = null; }
+    for (var i = 0; i < nodes.length; i++) {
+      var n = nodes[i];
+      if (!n._jqEvents) continue;
+      var tps = types ? types.split(/\s+/) : Object.keys(n._jqEvents);
+      for (var t = 0; t < tps.length; t++) {
+        var type = tps[t];
+        if (!n._jqEvents[type]) continue;
+        if (!selector && !fn) { delete n._jqEvents[type]; continue; }
+        n._jqEvents[type] = n._jqEvents[type].filter(function (h) {
+          if (selector && h.selector !== selector) return true;
+          if (fn && h.fn !== fn) return true;
+          return false;
+        });
+      }
+    }
+    return nodes;
+  }
+
+  // ---- jQuery collection --------------------------------------------------
+  function JQ(nodes) {
+    this.length = 0;
+    if (nodes) {
+      if (nodes.length !== undefined && typeof nodes !== 'string' && nodes.nodeType === undefined) {
+        for (var i = 0; i < nodes.length; i++) this[this.length++] = nodes[i];
+      } else {
+        this[this.length++] = nodes;
+      }
+    }
+  }
+  function jq(nodes) { return new JQ(nodes); }
+  function $(selector, context) {
+    if (selector === undefined || selector === null) return new JQ([]);
+    if (typeof selector === 'function') {
+      g.setTimeout(function () { selector.call(doc); }, 0);
+      return new JQ([]);
+    }
+    if (selector instanceof JQ) return selector;
+    if (typeof selector === 'string') {
+      var s = selector.trim();
+      if (/^<([a-z]|!--)/i.test(s)) {
+        var holder = makeElement('div');
+        holder.innerHTML = s;
+        return new JQ(holder.childNodes.filter(function (n) { return n.nodeType === 1 || n.nodeType === 3; }));
+      }
+      var root = context ? (context.nodeType ? context : (context instanceof JQ ? context[0] : doc)) : doc;
+      if (root && root.nodeType === 1) return new JQ(query(root, s));
+      if (root && root.nodeType === 9) return new JQ(query(doc.documentElement || doc.body || doc, s));
+      return new JQ(query(doc.documentElement || doc.body || doc, s));
+    }
+    if (selector.nodeType || selector === g || selector === doc) return new JQ([selector]);
+    if (selector.length !== undefined) return new JQ(selector);
+    return new JQ([selector]);
+  }
+  $.fn = JQ.prototype;
+  $.fn.jquery = '3.6.0';
+
+  function toNodes(arg) {
+    if (arg === undefined) return [];
+    if (arg instanceof JQ) { var a = []; for (var i = 0; i < arg.length; i++) a.push(arg[i]); return a; }
+    if (arg.nodeType || arg === g || arg === doc) return [arg];
+    if (typeof arg === 'string') return toNodes($(arg));
+    if (arg.length !== undefined) { var b = []; for (var j = 0; j < arg.length; j++) b.push(arg[j]); return b; }
+    return [arg];
+  }
+
+  $.fn.each = function (fn) {
+    for (var i = 0; i < this.length; i++) if (fn.call(this[i], i, this[i]) === false) break;
+    return this;
+  };
+  $.fn.get = function (i) { return i === undefined ? Array.prototype.slice.call(this) : this[i]; };
+  $.fn.toArray = function () { return Array.prototype.slice.call(this); };
+  $.fn.eq = function (i) { i = +i < 0 ? this.length + +i : +i; return new JQ(i >= 0 && i < this.length ? [this[i]] : []); };
+  $.fn.first = function () { return this.eq(0); };
+  $.fn.last = function () { return this.eq(-1); };
+  $.fn.end = function () { return this.prevObject || new JQ([]); };
+  $.fn.pushStack = function (nodes) { var j = new JQ(nodes); j.prevObject = this; return j; };
+  $.fn.find = function (sel) {
+    var out = [];
+    this.each(function () {
+      var r = query(this, sel);
+      for (var i = 0; i < r.length; i++) if (out.indexOf(r[i]) < 0) out.push(r[i]);
+    });
+    return new JQ(out);
+  };
+  $.fn.children = function (sel) {
+    var out = [];
+    this.each(function () {
+      for (var i = 0; i < this.childNodes.length; i++) {
+        var c = this.childNodes[i];
+        if (c.nodeType !== 1) continue;
+        if (sel && !matchComplex(c, sel, this)) continue;
+        if (out.indexOf(c) < 0) out.push(c);
+      }
+    });
+    return new JQ(out);
+  };
+  $.fn.parent = function (sel) {
+    var out = [];
+    this.each(function () {
+      var p = this.parentNode;
+      if (p && p.nodeType === 1 && (!sel || matchComplex(p, sel, p)) && out.indexOf(p) < 0) out.push(p);
+    });
+    return new JQ(out);
+  };
+  $.fn.siblings = function (sel) {
+    var out = [];
+    this.each(function () {
+      var p = this.parentNode;
+      if (!p) return;
+      for (var i = 0; i < p.childNodes.length; i++) {
+        var c = p.childNodes[i];
+        if (c === this || c.nodeType !== 1) continue;
+        if (sel && !matchComplex(c, sel, p)) continue;
+        if (out.indexOf(c) < 0) out.push(c);
+      }
+    });
+    return new JQ(out);
+  };
+  $.fn.closest = function (sel) {
+    var out = [];
+    this.each(function () {
+      var cur = this;
+      while (cur && cur.nodeType === 1) {
+        if (matchComplex(cur, sel, cur)) { if (out.indexOf(cur) < 0) out.push(cur); break; }
+        cur = cur.parentNode;
+      }
+    });
+    return new JQ(out);
+  };
+  $.fn.next = function () { var out = []; this.each(function () { var n = this.nextSibling; while (n && n.nodeType !== 1) n = n.nextSibling; if (n) out.push(n); }); return new JQ(out); };
+  $.fn.prev = function () { var out = []; this.each(function () { var n = this.previousSibling; while (n && n.nodeType !== 1) n = n.previousSibling; if (n) out.push(n); }); return new JQ(out); };
+  $.fn.index = function (el) {
+    if (el === undefined) {
+      var p = this[0] && this[0].parentNode;
+      return p ? elemChildren(p).indexOf(this[0]) : -1;
+    }
+    var target = (el instanceof JQ) ? el[0] : el;
+    for (var i = 0; i < this.length; i++) if (this[i] === target) return i;
+    return -1;
+  };
+  $.fn.filter = function (sel) {
+    var out = [];
+    this.each(function () {
+      var ok;
+      if (typeof sel === 'function') ok = sel.call(this, 0, this);
+      else if (sel instanceof JQ) ok = toNodes(sel).indexOf(this) >= 0;
+      else ok = matchComplex(this, sel, doc);
+      if (ok) out.push(this);
+    });
+    return new JQ(out);
+  };
+  $.fn.is = function (sel) {
+    for (var i = 0; i < this.length; i++) {
+      if (typeof sel === 'function') { if (sel.call(this[i], 0, this[i])) return true; }
+      else if (matchComplex(this[i], sel, doc)) return true;
+    }
+    return false;
+  };
+  $.fn.add = function (sel) {
+    var out = toNodes(this).slice();
+    var more = toNodes(sel);
+    for (var i = 0; i < more.length; i++) if (out.indexOf(more[i]) < 0) out.push(more[i]);
+    return new JQ(out);
+  };
+  $.fn.map = function (fn) {
+    var out = [];
+    this.each(function (i) {
+      var r = fn.call(this, i, this);
+      if (r !== null && r !== undefined) {
+        if (r.length !== undefined && typeof r !== 'string') { for (var k = 0; k < r.length; k++) out.push(r[k]); }
+        else out.push(r);
+      }
+    });
+    return new JQ(out);
+  };
+  $.fn.not = function (sel) {
+    var out = [];
+    this.each(function () {
+      if (!matchComplex(this, sel, doc)) out.push(this);
+    });
+    return new JQ(out);
+  };
+
+  // ---- DOM manipulation ---------------------------------------------------
+  function htmlToNodes(html) {
+    return toNodes($(html));
+  }
+  $.fn.append = function () {
+    for (var a = 0; a < arguments.length; a++) {
+      var content = typeof arguments[a] === 'string' ? htmlToNodes(arguments[a]) : toNodes(arguments[a]);
+      for (var i = 0; i < this.length; i++) {
+        for (var j = 0; j < content.length; j++) addChild(this[i], content[j]);
+      }
+    }
+    return this;
+  };
+  $.fn.appendTo = function (target) {
+    var t = $(target);
+    t.append(this);
+    return this;
+  };
+  $.fn.prepend = function () {
+    for (var a = 0; a < arguments.length; a++) {
+      var content = typeof arguments[a] === 'string' ? htmlToNodes(arguments[a]) : toNodes(arguments[a]);
+      for (var i = 0; i < this.length; i++) {
+        for (var j = content.length - 1; j >= 0; j--) this[i].insertBefore(content[j], this[i].childNodes[0] || null);
+      }
+    }
+    return this;
+  };
+  $.fn.before = function (content) {
+    var nodes = typeof content === 'string' ? htmlToNodes(content) : toNodes(content);
+    this.each(function () {
+      if (!this.parentNode) return;
+      for (var i = 0; i < nodes.length; i++) this.parentNode.insertBefore(nodes[i], this);
+    });
+    return this;
+  };
+  $.fn.after = function (content) {
+    var nodes = typeof content === 'string' ? htmlToNodes(content) : toNodes(content);
+    this.each(function () {
+      if (!this.parentNode) return;
+      var next = this.nextSibling;
+      for (var i = 0; i < nodes.length; i++) this.parentNode.insertBefore(nodes[i], next);
+    });
+    return this;
+  };
+  $.fn.insertBefore = function (target) {
+    var t = $(target)[0];
+    this.each(function () { if (t && t.parentNode) t.parentNode.insertBefore(this, t); });
+    return this;
+  };
+  $.fn.insertAfter = function (target) {
+    var t = $(target)[0];
+    this.each(function () { if (t && t.parentNode) t.parentNode.insertBefore(this, t.nextSibling); });
+    return this;
+  };
+  $.fn.remove = function () {
+    this.each(function () { if (this.parentNode) removeChild(this.parentNode, this); });
+    return this;
+  };
+  $.fn.detach = $.fn.remove;
+  $.fn.empty = function () {
+    this.each(function () { this.childNodes = []; syncChildren(this); });
+    return this;
+  };
+  $.fn.clone = function () {
+    var out = [];
+    this.each(function () { out.push(this.cloneNode ? this.cloneNode(true) : this); });
+    return new JQ(out);
+  };
+  $.fn.wrap = function (html) {
+    var wrapper = $(html)[0];
+    this.each(function () {
+      if (!this.parentNode || !wrapper) return;
+      var w = wrapper.cloneNode(true);
+      this.parentNode.insertBefore(w, this);
+      addChild(w, this);
+    });
+    return this;
+  };
+
+  $.fn.html = function (v) {
+    if (v === undefined) return this[0] ? (this[0].innerHTML || '') : undefined;
+    this.each(function () { this.innerHTML = v; });
+    return this;
+  };
+  $.fn.text = function (v) {
+    if (v === undefined) return this.length ? this.map(function () { return this.textContent || ''; }).get().join('') : '';
+    this.each(function () { this.textContent = String(v); });
+    return this;
+  };
+  $.fn.val = function (v) {
+    if (v === undefined) return this[0] ? (this[0].value !== undefined ? this[0].value : (this[0].getAttribute('value') || '')) : '';
+    this.each(function () { this.value = v; this._attrs.value = String(v); });
+    return this;
+  };
+
+  $.fn.attr = function (name, v) {
+    if (typeof name === 'object') {
+      for (var k in name) if (Object.prototype.hasOwnProperty.call(name, k)) this.attr(k, name[k]);
+      return this;
+    }
+    if (v === undefined) {
+      if (!this[0] || !this[0].getAttribute) return undefined;
+      var r = this[0].getAttribute(name);
+      return r === null ? undefined : r;
+    }
+    this.each(function () { if (this.setAttribute) this.setAttribute(name, v); });
+    return this;
+  };
+  $.fn.removeAttr = function (name) {
+    this.each(function () { if (this.removeAttribute) this.removeAttribute(name); });
+    return this;
+  };
+  $.fn.prop = function (name, v) {
+    if (v === undefined) return this[0] ? this[0][name] : undefined;
+    this.each(function () { this[name] = v; });
+    return this;
+  };
+  $.fn.data = function (key, v) {
+    var el = this[0];
+    if (!el) return undefined;
+    if (!el._data) el._data = {};
+    if (key === undefined) return el._data;
+    if (v === undefined) return el._data[key];
+    this.each(function () { if (!this._data) this._data = {}; this._data[key] = v; });
+    return this;
+  };
+  $.fn.removeData = function (key) { this.each(function () { if (this._data) delete this._data[key]; }); return this; };
+
+  $.fn.css = function (name, v) {
+    if (typeof name === 'object') {
+      for (var k in name) if (Object.prototype.hasOwnProperty.call(name, k)) this.css(k, name[k]);
+      return this;
+    }
+    if (v === undefined) {
+      if (!this[0]) return undefined;
+      var st = this[0].style || {};
+      if (name === 'width' || name === 'height') {
+        var val = st[camel(name)];
+        if (val !== undefined && val !== '') return val;
+        return this[0][name] !== undefined ? this[0][name] : 0;
+      }
+      var got = st[camel(name)];
+      if (got === undefined) got = st[name];
+      return got === undefined ? '' : got;
+    }
+    var cname = camel(name);
+    this.each(function () {
+      if (!this.style) this.style = {};
+      this.style[cname] = v;
+      try { this.style.setProperty && this.style.setProperty(name, v); } catch (e) {}
+    });
+    return this;
+  };
+  $.fn.addClass = function (cls) {
+    var list = String(cls).split(/\s+/).filter(Boolean);
+    this.each(function () { for (var i = 0; i < list.length; i++) addClass(this, list[i]); });
+    return this;
+  };
+  $.fn.removeClass = function (cls) {
+    var list = cls === undefined ? null : String(cls).split(/\s+/).filter(Boolean);
+    this.each(function () {
+      if (!list) { this._attrs['class'] = ''; return; }
+      for (var i = 0; i < list.length; i++) removeClass(this, list[i]);
+    });
+    return this;
+  };
+  $.fn.hasClass = function (cls) { return this[0] ? hasClass(this[0], cls) : false; };
+  $.fn.toggleClass = function (cls, force) {
+    this.each(function () {
+      var has = hasClass(this, cls);
+      var want = force === undefined ? !has : !!force;
+      if (want) addClass(this, cls); else removeClass(this, cls);
+    });
+    return this;
+  };
+
+  $.fn.show = function () {
+    this.each(function () {
+      if (!this.style) this.style = {};
+      var prev = this._display;
+      if (this.style.display === 'none') this.style.display = prev || 'block';
+    });
+    return this;
+  };
+  $.fn.hide = function () {
+    this.each(function () {
+      if (!this.style) this.style = {};
+      if (this.style.display !== 'none') this._display = this.style.display;
+      this.style.display = 'none';
+    });
+    return this;
+  };
+  $.fn.toggle = function (state) {
+    if (state === undefined) {
+      this.each(function () { var hidden = this.style && this.style.display === 'none'; if (hidden) $(this).show(); else $(this).hide(); });
+    } else if (state) this.show(); else this.hide();
+    return this;
+  };
+  $.fn.width = function (v) {
+    if (v === undefined) {
+      if (!this[0]) return 0;
+      var el = this[0];
+      if (el.style && el.style.width) return parseFloat(el.style.width) || 0;
+      return el.width !== undefined ? el.width : 0;
+    }
+    this.css('width', typeof v === 'number' ? v + 'px' : v);
+    return this;
+  };
+  $.fn.height = function (v) {
+    if (v === undefined) {
+      if (!this[0]) return 0;
+      var el = this[0];
+      if (el.style && el.style.height) return parseFloat(el.style.height) || 0;
+      return el.height !== undefined ? el.height : 0;
+    }
+    this.css('height', typeof v === 'number' ? v + 'px' : v);
+    return this;
+  };
+  $.fn.offset = function () {
+    if (!this[0]) return null;
+    var st = this[0].style || {};
+    return { top: parseFloat(st.top) || 0, left: parseFloat(st.left) || 0 };
+  };
+  $.fn.position = $.fn.offset;
+  $.fn.scrollTop = function (v) {
+    if (v === undefined) return this[0] ? (this[0].scrollTop || 0) : 0;
+    this.each(function () { this.scrollTop = v; });
+    return this;
+  };
+
+  // ---- events -------------------------------------------------------------
+  $.fn.on = function (types, selector, data, fn) {
+    if (data === undefined && fn === undefined && typeof selector === 'function') { fn = selector; selector = null; }
+    else if (typeof data === 'function') { fn = data; data = null; }
+    return jqOn(toNodes(this), types, selector || null, data, fn);
+  };
+  $.fn.off = function (types, selector, fn) { jqOff(toNodes(this), types, selector, fn); return this; };
+  $.fn.bind = function (type, fn) { return this.on(type, fn); };
+  $.fn.unbind = function (type, fn) { return this.off(type, fn); };
+  $.fn.one = function (type, fn) {
+    var self = this;
+    var wrapper = function (ev) { self.off(type, wrapper); return fn.call(this, ev); };
+    return this.on(type, wrapper);
+  };
+  $.fn.trigger = function (type, data) {
+    this.each(function () { jqTrigger(this, type, data); });
+    return this;
+  };
+  $.fn.triggerHandler = function (type, data) {
+    if (this[0]) jqTrigger(this[0], type, data);
+    return this;
+  };
+  $.fn.hover = function (over, out) {
+    this.each(function () {
+      $(this).on('mouseenter', over);
+      if (out) $(this).on('mouseleave', out);
+    });
+    return this;
+  };
+  $.fn.focus = function (fn) {
+    if (fn) return this.on('focus', fn);
+    this.each(function () { doc.activeElement = this; });
+    return this.trigger('focus');
+  };
+  $.fn.blur = function (fn) {
+    if (fn) return this.on('blur', fn);
+    this.each(function () { if (doc.activeElement === this) doc.activeElement = doc.body; });
+    return this.trigger('blur');
+  };
+  ['click', 'keydown', 'keyup', 'keypress', 'mousedown', 'mouseup', 'mousemove',
+   'mouseenter', 'mouseleave', 'change', 'input', 'submit', 'select', 'load',
+   'resize', 'scroll', 'contextmenu'].forEach(function (ev) {
+    $.fn[ev] = function (arg) {
+      if (typeof arg === 'function') return this.on(ev, arg);
+      return this.trigger(ev, arg);
+    };
+  });
+  $.fn.ready = function (fn) {
+    if (typeof fn === 'function') g.setTimeout(function () { fn.call(doc, $); }, 0);
+    return this;
+  };
+
+  // ---- effects (immediate) ------------------------------------------------
+  $.fn.stop = function () { return this; };
+  $.fn.finish = function () { return this; };
+  $.fn.delay = function () { return this; };
+  $.fn.animate = function (props, duration, easing, cb) {
+    if (typeof duration === 'function') { cb = duration; duration = undefined; }
+    else if (typeof easing === 'function') { cb = easing; easing = undefined; }
+    var self = this;
+    this.css(props);
+    if (typeof cb === 'function') g.setTimeout(function () { cb.call(self); }, 0);
+    return this;
+  };
+  $.fn.fadeIn = function (duration, cb) {
+    if (typeof duration === 'function') cb = duration;
+    this.show();
+    if (typeof cb === 'function') g.setTimeout(cb, 0);
+    return this;
+  };
+  $.fn.fadeOut = function (duration, cb) {
+    if (typeof duration === 'function') cb = duration;
+    this.hide();
+    if (typeof cb === 'function') g.setTimeout(cb, 0);
+    return this;
+  };
+  $.fn.fadeToggle = function (duration, cb) {
+    this.each(function () { var h = this.style && this.style.display === 'none'; if (h) $(this).fadeIn(duration, cb); else $(this).fadeOut(duration, cb); });
+    return this;
+  };
+  $.fn.slideUp = $.fn.fadeOut;
+  $.fn.slideDown = $.fn.fadeIn;
+
+  // ---- static jQuery API --------------------------------------------------
+  $.extend = function () {
+    var args = arguments;
+    var deep = false, i = 1, target = args[0];
+    if (typeof args[0] === 'boolean') { deep = args[0]; target = args[1]; i = 2; }
+    if (!target || (typeof target !== 'object' && typeof target !== 'function')) target = {};
+    if (args.length === i && args[0] === undefined) target = {};
+    for (; i < args.length; i++) {
+      var src = args[i];
+      if (src === null || src === undefined) continue;
+      for (var k in src) {
+        if (!Object.prototype.hasOwnProperty.call(src, k)) continue;
+        var v = src[k];
+        if (k === '__proto__') continue;
+        if (deep && v && (isPlainObj(v) || Array.isArray(v))) {
+          var base = target[k];
+          base = Array.isArray(v) ? (Array.isArray(base) ? base : []) : (base && isPlainObj(base) ? base : {});
+          target[k] = $.extend(deep, base, v);
+        } else if (v !== undefined) {
+          target[k] = v;
+        }
+      }
+    }
+    return target;
+  };
+  function isPlainObj(o) {
+    if (!o || Object.prototype.toString.call(o) !== '[object Object]') return false;
+    var p = Object.getPrototypeOf(o);
+    if (p === null) return true;
+    return p === Object.prototype;
+  }
+  $.extend($, {
+    noop: function () {},
+    now: function () { return Date.now ? Date.now() : new Date().getTime(); },
+    trim: function (s) { return s == null ? '' : String(s).replace(/^[\s\uFEFF\xA0]+|[\s\uFEFF\xA0]+$/g, ''); },
+    each: function (obj, fn) {
+      if (obj == null) return obj;
+      if (obj.length !== undefined && typeof obj !== 'string' && typeof obj !== 'function') {
+        for (var i = 0; i < obj.length; i++) if (fn.call(obj[i], i, obj[i]) === false) break;
+      } else {
+        for (var k in obj) if (Object.prototype.hasOwnProperty.call(obj, k)) if (fn.call(obj[k], k, obj[k]) === false) break;
+      }
+      return obj;
+    },
+    map: function (arr, fn) {
+      var out = [];
+      if (arr == null) return out;
+      for (var i = 0; i < arr.length; i++) {
+        var r = fn(arr[i], i);
+        if (r != null) out.push(r);
+      }
+      return out;
+    },
+    grep: function (arr, fn, inv) {
+      var out = [];
+      for (var i = 0; i < arr.length; i++) if (!!fn(arr[i], i) !== !!inv) out.push(arr[i]);
+      return out;
+    },
+    inArray: function (el, arr, from) {
+      for (var i = from || 0; i < arr.length; i++) if (arr[i] === el) return i;
+      return -1;
+    },
+    isArray: Array.isArray,
+    isFunction: function (x) { return typeof x === 'function'; },
+    isPlainObject: isPlainObj,
+    isNumeric: function (x) { var t = typeof x; return (t === 'number' || t === 'string') && !isNaN(x - parseFloat(x)); },
+    isWindow: function (x) { return x != null && x === x.window; },
+    isEmptyObject: function (x) { for (var k in x) return false; return true; },
+    parseJSON: function (s) { return typeof s === 'string' ? JSON.parse(s) : s; },
+    type: function (o) { return o === null ? 'null' : o === undefined ? 'undefined' : Object.prototype.toString.call(o).slice(8, -1).toLowerCase(); },
+    proxy: function (fn, ctx) {
+      if (typeof ctx === 'string') { var tmp = fn[ctx]; ctx = fn; fn = tmp; }
+      return function () { return fn.apply(ctx, arguments); };
+    },
+    makeArray: function (x) { return x == null ? [] : (x.length !== undefined && typeof x !== 'string' ? Array.prototype.slice.call(x) : [x]); },
+    merge: function (a, b) { for (var i = 0; i < b.length; i++) a.push(b[i]); return a; },
+    contains: function (a, b) { while (b) { if (b === a) return true; b = b.parentNode; } return false; },
+    unique: function (a) { var out = []; for (var i = 0; i < a.length; i++) if (out.indexOf(a[i]) < 0) out.push(a[i]); return out; },
+    globalEval: function (code) { (0, eval)(code); },
+    parseHTML: function (s) { return toNodes($(String(s))); }
+  });
+  $.easing = {
+    swing: function (x, t, b, c, d) { return 0.5 - Math.cos(t / d * Math.PI) / 2; },
+    def: 'swing'
+  };
+  $.event = { special: {} };
+
+  // ---- ajax / script loading (host XHR is a synchronous local-file reader) --
+  function doAjax(opts) {
+    var xhr = new g.XMLHttpRequest();
+    var url = opts.url || '';
+    var method = (opts.type || opts.method || 'GET').toUpperCase();
+    xhr.open(method, url, true);
+    if (opts.dataType === 'json') xhr.responseType = '';
+    if (opts.dataType === 'script') xhr.responseType = '';
+    var status = 'success', data = null, err = null;
+    try {
+      xhr.send();
+      if (xhr.status >= 200 && xhr.status < 300) {
+        data = xhr.responseText;
+        if (opts.dataType === 'json') {
+          try { data = JSON.parse(data); } catch (e) { status = 'parsererror'; err = e; }
+        }
+      } else {
+        status = 'error';
+      }
+    } catch (e) {
+      status = 'error'; err = e;
+    }
+    if (status !== 'success') {
+      if (typeof opts.error === 'function') opts.error(xhr, status, err);
+    } else {
+      if (typeof opts.success === 'function') opts.success(data, status, xhr);
+    }
+    if (typeof opts.complete === 'function') opts.complete(xhr, status);
+    return {
+      done: function (fn) { if (status === 'success') fn(data, status, xhr); return this; },
+      fail: function (fn) { if (status !== 'success') fn(xhr, status, err); return this; },
+      always: function (fn) { fn(xhr, status, err); return this; },
+      then: function (ok, bad) { return status === 'success' ? ok(data) : bad(xhr, status, err); }
+    };
+  }
+  $.ajax = function (opts) {
+    var o = typeof opts === 'string' ? { url: opts } : $.extend(true, {}, opts);
+    if (o.url && (o.url.charAt(0) !== '/' && !/^\w+:/.test(o.url))) {
+      // game-relative path: leave as-is (host XHR roots it at base_dir)
+    }
+    return doAjax(o);
+  };
+  $.get = function (url, data, fn, dataType) {
+    if (typeof data === 'function') { dataType = fn; fn = data; data = undefined; }
+    return $.ajax({ url: url, type: 'GET', data: data, dataType: dataType, success: fn });
+  };
+  $.post = function (url, data, fn, dataType) {
+    if (typeof data === 'function') { dataType = fn; fn = data; data = undefined; }
+    return $.ajax({ url: url, type: 'POST', data: data, dataType: dataType, success: fn });
+  };
+  $.getJSON = function (url, data, fn) {
+    if (typeof data === 'function') { fn = data; data = undefined; }
+    return $.ajax({ url: url, dataType: 'json', data: data, success: fn });
+  };
+  $.getScript = function (url, fn) {
+    return $.ajax({
+      url: url,
+      dataType: 'script',
+      success: function (code) {
+        try { (0, eval)(String(code)); if (typeof fn === 'function') fn(); }
+        catch (e) { if (typeof fn === 'function') fn(); }
+      },
+      error: function () { if (typeof fn === 'function') fn(); }
+    });
+  };
+  $.holdReady = function () {};
+  $.ready = function (fn) { return $(doc).ready(fn); };
+
+  // ---- install into the host document ------------------------------------
+  var origCreateElement = doc.createElement ? doc.createElement.bind(doc) : null;
+  doc.createElement = function (tag) {
+    tag = String(tag).toLowerCase();
+    if (tag === 'canvas' && origCreateElement) {
+      var c = origCreateElement('canvas');
+      upgradeNode(c, tag);
+      return c;
+    }
+    return makeElement(tag);
+  };
+  doc.createDocumentFragment = function () { return makeFragment(); };
+  doc.createTextNode = function (t) { var n = makeText(t); return n; };
+  doc.createComment = function (t) { return makeComment(t); };
+  doc.nodeType = 9;
+  doc.nodeName = '#document';
+  doc.ownerDocument = null;
+  doc.defaultView = g;
+  doc.activeElement = doc.activeElement || null;
+  if (doc.documentElement) upgradeNode(doc.documentElement, 'html');
+  if (doc.head) upgradeNode(doc.head, 'head');
+  if (doc.body) upgradeNode(doc.body, 'body');
+  doc.documentElement = doc.documentElement || makeElement('html');
+  if (doc.head && doc.head.parentNode !== doc.documentElement) addChild(doc.documentElement, doc.head);
+  if (doc.body && doc.body.parentNode !== doc.documentElement) addChild(doc.documentElement, doc.body);
+  doc.getElementById = function (id) {
+    var found = null;
+    walk(doc.documentElement || doc.body || doc, function (n) {
+      if (!found && n._attrs && n._attrs.id === id) found = n;
+    });
+    return found || (doc.body && doc.body._attrs && doc.body._attrs.id === id ? doc.body : null);
+  };
+  doc.getElementsByTagName = function (tag) {
+    var out = [];
+    var lower = String(tag).toLowerCase();
+    walk(doc.documentElement || doc.body || doc, function (n) {
+      if (n.nodeType === 1 && (lower === '*' || String(n.tagName).toLowerCase() === lower)) out.push(n);
+    }, true);
+    return out;
+  };
+  doc.getElementsByClassName = function (cls) {
+    var out = [];
+    walk(doc.documentElement || doc.body || doc, function (n) {
+      if (n.nodeType === 1 && hasClass(n, cls)) out.push(n);
+    });
+    return out;
+  };
+  doc.querySelectorAll = function (s) { return query(doc.documentElement || doc.body || doc, s); };
+  doc.querySelector = function (s) { return doc.querySelectorAll(s)[0] || null; };
+
+  // Browser globals Tyrano's helpers read (screen, location.pathname).
+  if (!g.screen) g.screen = { width: 960, height: 640, availWidth: 960, availHeight: 640, orientation: { angle: 0, type: 'landscape-primary' } };
+  if (g.location) {
+    if (g.location.pathname === undefined) g.location.pathname = '/index.html';
+    if (g.location.origin === undefined) g.location.origin = 'app://';
+  }
+  if (!g.scrollTo) g.scrollTo = function () {};
+
+  // The host does not parse the page; load index.html's head/body into the DOM
+  // so engine lookups (the tyrano.css <link>, #tyrano_base) find them.
+  try {
+    var hasPage = g.__mv_existsSync ? g.__mv_existsSync("index.html") : true;
+    var pageHtml = (g.__mv_readFileSync && hasPage) ? g.__mv_readFileSync("index.html") : null;
+    if (pageHtml) {
+      var headMatch = String(pageHtml).match(/<head[^>]*>([\s\S]*?)<\/head>/i);
+      var bodyMatch = String(pageHtml).match(/<body[^>]*>([\s\S]*?)<\/body>/i);
+      if (headMatch) doc.head.innerHTML = headMatch[1];
+      if (bodyMatch) doc.body.innerHTML = bodyMatch[1];
+    }
+  } catch (e) {
+    if (g.console && g.console.error) g.console.error("[Tyrano] index.html load failed: " + e);
+  }
+  if (typeof g.CSSImportRule !== 'function') g.CSSImportRule = function CSSImportRule() {};
+  if (typeof g.CSSStyleRule !== 'function') g.CSSStyleRule = function CSSStyleRule() {};
+  if (typeof g.CSSStyleSheet !== 'function') g.CSSStyleSheet = function CSSStyleSheet() {};
+
+  g.jQuery = $;
+  g.$ = $;
+})(globalThis);
+  JS
+
   # Recognise a TyranoScript project layout from the list of paths it contains
   # (relative, as produced by a directory walk). Pure Ruby, no JS runtime.
   def self.satisfied?(paths)
@@ -99,6 +1362,7 @@ class Tyrano
     return unless self.class.js_available?
 
     MV::JS.base_dir = @game_dir
+    MV::JS.eval(JQUERY_SHIM_JS)
     boot_scripts(@game_dir).each do |script|
       path = "#{@game_dir}/#{script}"
       next unless File.exist?(path)
