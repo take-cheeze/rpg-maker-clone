@@ -1141,6 +1141,15 @@ class Tyrano
   };
   $.fn.slideUp = $.fn.fadeOut;
   $.fn.slideDown = $.fn.fadeIn;
+  // jQuery UI's effect() is what [quake]/[shake] call; with no CSS engine the
+  // visual shake is a no-op, but the completion callback still runs after the
+  // duration so a waiting tag can advance.
+  $.fn.effect = function (name, options, duration, cb) {
+    if (typeof duration === 'function') { cb = duration; duration = 0; }
+    var a = parseAnimationArgs(duration, cb);
+    animationComplete(this[0], a.duration, a.complete);
+    return this;
+  };
 
   // ---- static jQuery API --------------------------------------------------
   $.extend = function () {
