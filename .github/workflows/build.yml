@@ -1056,11 +1056,12 @@ jobs:
         run: |
           env EM_CACHE="$HOME/.emscripten_cache" CMAKE_C_COMPILER_LAUNCHER= CMAKE_CXX_COMPILER_LAUNCHER= \
             bundle exec emcmake cmake -S . -B wasm-build-asyncify -GNinja \
+            -DCMAKE_BUILD_TYPE=MinSizeRel \
             -DWASM_SAMPLE_DIR=data/mv-sample \
             -DWASM_MIDI_PATCHES=OFF \
             -DWASM_DEFAULT_FONT=ON \
             -DRPGMAKER_MRBBC_FIBERS=asyncify
-          env EM_CACHE="$HOME/.emscripten_cache" bundle exec cmake --build wasm-build-asyncify
+          env EM_CACHE="$HOME/.emscripten_cache" RPGMAKER_MRBBC_WORLD_OPT=-Oz bundle exec cmake --build wasm-build-asyncify
           mkdir -p wasm-build/asyncify
           cp wasm-build-asyncify/index.js wasm-build-asyncify/index.wasm wasm-build/asyncify/
           if [ -f wasm-build-asyncify/index.data ]; then cp wasm-build-asyncify/index.data wasm-build/asyncify/; fi

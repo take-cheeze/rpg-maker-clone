@@ -151,10 +151,10 @@ end
 # wasm32's ILP32, its 31-bit small integers as the VM's 32-bit mrb_int on the page
 word = WASM ? %w[--value=4 --pointer=4] : %w[--value=8 --pointer=8]
 # The browser's world is lowered for size, as the Wio build's is: without inline caches, versioned loops and regions, inlined
-# entries, Float and multiply fast paths and direct runtime calls, and with one shared flat dispatch. It is about a quarter
-# of the default's code, at about the same frame time on the page. RPGMAKER_MRBBC_LOWER_FLAGS replaces these flags.
+# entries, Float and multiply fast paths, direct runtime calls and receiver guards, and with one shared flat dispatch. It is
+# about a quarter of the default's code, at about the same frame time on the page. RPGMAKER_MRBBC_LOWER_FLAGS replaces these flags.
 WASM_LOWER_FLAGS = '--no-ver-loops --no-ver-regions --no-ic --no-enter-inline --no-rt-direct --shared-dispatch ' \
-                   '--flat-dispatch --no-flt-inline --no-mul-inline'
+                   '--flat-dispatch --no-flt-inline --no-mul-inline --no-recv-guards'
 closed_flags = Shellwords.split(ENV.fetch('RPGMAKER_MRBBC_LOWER_FLAGS', WASM ? WASM_LOWER_FLAGS : ''))
 if closed_flags.any? { |f| f.start_with?('--prune-uncalled') }
   # the names C code may call by name: the string literals and MRB_SYM names of every source this archive and the app compile

@@ -18,12 +18,11 @@ unialgo_dir="${UNIALGO_DIR:-$root/3rd/uni-algo}"
 stb_dir="${STB_DIR:-$root/3rd/stb}"
 rt="$nfcxx/tests/mrbbc/runtime"
 compat="$rt/mruby_compat"
-# the program's presym table (scripts/mrbbc/gen_presym.rb); every unit that includes mruby_compat must see this one
-presym="$root/scripts/mrbbc/include"
-
 wio_out="$build_dir/wio"
 work="$build_dir/mrbbc"
-mkdir -p "$wio_out/lib" "$wio_out/include" "$work/gen_lcf" "$work/gen_rgss"
+presym="$work/presym"
+mkdir -p "$wio_out/lib" "$wio_out/include" "$work/gen_lcf" "$work/gen_rgss" "$presym"
+NFCXX_DIR="$nfcxx" ruby "$root/scripts/mrbbc/gen_presym.rb" "$presym/nfcx_presym.h"
 
 # MRBBC_TARGET=xtensa: an ESP32 (XTENSA_CHIP, default esp32s3; scripts/cardputer/build.bash); gcc builds the world too, as clang has no Xtensa.
 target="${MRBBC_TARGET:-arm}"
@@ -109,6 +108,10 @@ enum_rb="$work/enum.rb"
 ruby -e '
   src = File.read(ARGV[0])
   src.sub!(/\n  def hash\n.*?\n  end\n/m, "\n")
+  # No Wio caller uses inject/reduce(:sym); dropping the sole __send__ removes mrbbc_find_dyn and mrbbc_static_names.
+  unless src.sub!("result.__send__(sym, val)", "raise(NotImplementedError, \"inject(sym) not in Wio world\")")
+    abort("enum.rb: inject __send__ not found")
+  end
   File.write(ARGV[1], src)
 ' "$root/scripts/mrbbc/mrblib/enum.rb" "$enum_rb"
 
@@ -144,12 +147,15 @@ NFCXX="$nfcxx" ruby -e '
   natives += src.scan(/MRB_MT_ENTRY\([^,]+,\s*MRB_SYM_E\(([^)]+)\)/).flatten.map { |s| "#{s}=" }
   natives += %w[initialize string read write puts print printf pos pos= rewind seek eof? size length string= close closed? readchar getc readbyte getbyte each_byte lines each_line ungetc <<]
   natives.uniq!
+  # mruby-rgss/src/lib.cxx only wraps Class.new under #ifdef MRB_VM_FREE (not Wio); keeping "new" here disables g_new_safe.
+  natives.delete("new")
   # --prune-uncalled: the names C code may call by name (string literals and MRB_SYM of the gems, the app and the runtime)
   rt = File.join(ENV.fetch("NFCXX"), "tests/mrbbc/runtime")
   csrc = src + Dir.glob("#{root}/app/wio/**/*.{c,cpp,cxx,h,hxx}").map { |f| File.read(f) }.join("\n") +
     Dir.glob(["#{rt}/{*.c,*.h,mruby_compat/*}", "#{root}/scripts/mrbbc/include/*.h"]).select { |f| File.file?(f) }.map { |f| File.read(f) }.join("\n")
   keep = csrc.scan(/"([A-Za-z_][A-Za-z0-9_]*[?!=]?)"/).flatten
   keep += csrc.scan(/MRB_[IOS]?SYM\((\w+)\)/).flatten
+  keep += csrc.scan(/MRB_IVSYM\((\w+)\)/).flatten.map { |s| "@#{s}" }
   keep += csrc.scan(/MRB_[IOS]?SYM_Q\((\w+)\)/).flatten.map { |s| "#{s}?" }
   keep += csrc.scan(/MRB_[IOS]?SYM_B\((\w+)\)/).flatten.map { |s| "#{s}!" }
   keep += csrc.scan(/MRB_[IOS]?SYM_E\((\w+)\)/).flatten.map { |s| "#{s}=" }
@@ -161,9 +167,10 @@ NFCXX="$nfcxx" ruby -e '
   # --closed-consts: the world is closed and its constants do not change after their definitions run, so a read is an inlined
   # immediate or a global its definition writes, with no lookup; WIO_CLOSED_CONSTS=0 reads them all through the constant cache
   static_const = ENV["WIO_CLOSED_CONSTS"] == "0" ? [] : ["--closed-consts", "--closed-native=#{root}/scripts/wio/closed_native.txt", "--closed-host=#{root}/scripts/wio/closed_host.txt"]
+  # --strip-symtab (in place of --sym-ids): names are indexed into mrbbc_symtab without a name string per symbol
   prune = ENV["WIO_MRBBC_PRUNE"] == "0" ? [] : ["--prune-uncalled", "--keep-names=#{work}/keep_names.txt"]
   entries = %w[initialize/1 main_loop/0 current_scene_name/0].map { |name| "--entry-point=RPG2k##{name}" }
-  args = entries + ["--value=4", "--pointer=4", "--no-ic", "--call-error-bytes=#{err_bytes}", "--max-depth=#{max_depth}", "--no-ver-loops", "--no-ver-regions", "--no-enter-inline", "--no-rt-direct", "--shared-dispatch", "--flat-dispatch", "--no-flt-inline", "--no-mul-inline", "--no-live-roots", "--sym-ids", "--def-rows3", "--ivar-slot-hints", "--without-gem=mruby-time", "--without-gem=mruby-proc-ext"] + static_const + (guard_list.to_s.empty? ? [] : ["--recv-guards-in=#{guard_list}"]) + acc_hints.to_s.split + ENV.fetch("MRBBC_LOWER_EXTRA", "").split + prune + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]
+  args = entries + ["--value=4", "--pointer=4", "--no-ic", "--call-error-bytes=#{err_bytes}", "--max-depth=#{max_depth}", "--no-ver-loops", "--no-ver-regions", "--no-enter-inline", "--no-rt-direct", "--shared-dispatch", "--flat-dispatch", "--no-flt-inline", "--no-mul-inline", "--no-live-roots", "--strip-symtab", "--def-rows3", "--ivar-slot-hints", "--without-gem=mruby-time", "--without-gem=mruby-proc-ext", "--static-mixins", "--no-recv-guards", "--no-inline-calls"] + static_const + acc_hints.to_s.split + ENV.fetch("MRBBC_LOWER_EXTRA", "").split + prune + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]
   ir = IO.popen([lower, *args], &:read)
   abort("mrbbc_lower failed") unless $?.success?
   File.write("#{work}/world.ir", ir)
@@ -260,6 +267,7 @@ else
 # Clang's IR and machine outliners share the repeated call sequences in the Ruby world.
 # -nostdinc keeps the host's headers out; clang's own and newlib's are the target's.
 newlib_inc="$(dirname "$($CC -print-libgcc-file-name)")/../../../../arm-none-eabi/include"
+[ -d "$newlib_inc" ] || newlib_inc=/usr/include/newlib
 "$WORLD_CC" --target=thumbv7em-none-eabihf $CPU -Oz -ffunction-sections -fdata-sections -nostdinc \
   -isystem "$("$WORLD_CC" -print-resource-dir)/include" -isystem "$newlib_inc" \
   -Xclang -fmerge-functions -mllvm -ir-outliner \
