@@ -3033,6 +3033,10 @@ module Game
         end
         rank
       else
+        # A reversed ally-scope skill *inflicts* its listed states
+        # instead of curing them (see #battle_skill_command's polarity),
+        # so a Death entry here would fell the target, not revive it.
+        return 0 if LCF.field?(sk, :reverse_state_effect) && sk[:reverse_state_effect]
         ids = LCF.field(sk, :state_effects)
         return 0 unless ids && ids[0] && ids[0] != 0
         (LCF.field?(sk, :power) ? (sk[:power] || 0) : 0) + 1000

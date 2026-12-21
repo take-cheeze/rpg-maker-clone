@@ -16026,6 +16026,24 @@ check 'battle_skills lists the caster\'s battle-usable skills with SP cost' do
   eq :all_ally,  st.party.battle_skill_target(st.party.db_skill(12))
 end
 
+check 'battle_skills lists skills in the actor\'s stored order, not id order' do
+  # Mirrors field_skills (cycle #241, wine-measured): both menus enumerate
+  # the same #skills array, so a save carrying a non-ascending list reads
+  # the same in battle as on the field screen. `skills=` preserves the
+  # order given (only #learn_skill re-sorts), exactly as a load does.
+  skills = {
+    1 => fake_skill(name: 'First', scope: 3, sp_cost: 1, hp: true),
+    2 => fake_skill(name: 'Second', scope: 3, sp_cost: 2, hp: true),
+    3 => fake_skill(name: 'Third', scope: 3, sp_cost: 3, hp: true)
+  }
+  st = skill_party(skills)
+  hero = st.party.actor_by_id(1)
+  hero.skills = [3, 1, 2]
+  caster = Game::Battle.from_actor(hero)
+  eq [[3, 3], [1, 1], [2, 2]], st.party.battle_skills(hero, caster),
+     'stored order 3, 1, 2 kept, costs still figured per skill'
+end
+
 check 'battle_skill_command yields attack damage, ally heal and self recovery' do
   skills = {
     7 => fake_skill(name: 'Fire', scope: 0, sp_cost: 6, power: 20, mrate: 40, hp: true),
@@ -22124,13 +22142,13 @@ class FakeAiSkill
   attr_accessor :name, :type, :scope, :sp_type, :sp_cost, :sp_percent, :power,
                 :physical_rate, :magical_rate, :hit, :variance, :state_effects,
                 :attribute_effects, :affect_hp, :affect_sp, :occasion_battle,
-                :switch_id
+                :switch_id, :reverse_state_effect
 
   def initialize(h = {})
     @name = 'Spell'; @type = 0; @scope = 0; @sp_type = 0; @sp_cost = 0
     @power = 0; @physical_rate = 0; @magical_rate = 0; @hit = 100
     @variance = 0; @affect_hp = true; @affect_sp = false
-    @occasion_battle = true
+    @occasion_battle = true; @reverse_state_effect = false
     h.each { |k, v| send("#{k}=", v) }
   end
 end
@@ -22613,6 +22631,31 @@ check 'battle: a Forced-AI actor revives a downed ally instead of attacking' do
   eq 1, b.command[:skill_id]
   eq 'Downed', b.command[:target].name, 'the downed ally was targeted, not the still-full caster itself'
   ok b.command[:hp] > 0, 'a positive (recovery) amount, not a negative (attack) one'
+end
+
+check 'battle: a Forced-AI actor does not rank a reversed Death skill as a revive' do
+  # The dead-target branch of #auto_battle_heal_rank keys on
+  # state_effects[0] alone; with reverse_state_effect set that entry
+  # inflicts Death instead of curing it (battle_skill_command's
+  # polarity), so ranking it as a revive would queue a skill that
+  # #apply_command filters out on the corpse. The attack fallback wins.
+  curse = FakeAiSkill.new(name: 'Curse', scope: 3, power: 5000, sp_cost: 6,
+                          affect_hp: true, state_effects: [true],
+                          reverse_state_effect: true)
+  skills = { 1 => curse }
+  st = force_ai_state(skills)
+  hero = st.party.actor_by_id(1)
+  hero.learn_skill(1)
+  ai = FakeAiEnv.new(skills, st)
+  downed = combatant('Downed', 0, 0, 4, 100)
+  downed.hp = 0
+  foe = combatant('Foe', 0, 0, 5, 100)
+  bat = Game::Battle.new([Game::Battle.from_actor(hero), downed], [foe], Game::Rng.new(1),
+                         nil, false, false, false, false, nil, ai)
+  b = bat.allies.first
+  bat.choose_auto_battle_command(b)
+  ok b.command.nil?, 'no Skill queued -- the reversed skill is not a revive'
+  eq foe, b.action, 'the attack fallback is chosen instead'
 end
 
 check 'battle: a Forced-AI actor\'s all-ally revive volley includes a downed ally' do

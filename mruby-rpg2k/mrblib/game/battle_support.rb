@@ -289,11 +289,20 @@ module Game
     # caster, 3 a single ally, 4 all allies.
     BATTLE_SKILL_SCOPES = [0, 1, 2, 3, 4].freeze
 
-    # `actor`'s known skills usable in battle, as `[skill_id, cost]` pairs in
-    # ascending id order: those flagged `occasion_battle` that either behave as an
-    # ordinary skill with a scope the battle menu can aim, or are a **switch**
-    # skill (no target — Nepheshel's 突撃準備 / 呪文詠唱 charge-ups are these).
-    # `caster` is the battle snapshot the SP cost is figured from.
+    # `actor`'s known skills usable in battle, as `[skill_id, cost]` pairs
+    # in the actor's own `#skills` order: those flagged `occasion_battle`
+    # that either behave as an ordinary skill with a scope the battle menu
+    # can aim, or are a **switch** skill (no target — Nepheshel's
+    # 突撃準備 / 呪文詠唱 charge-ups are these). `caster` is the battle
+    # snapshot the SP cost is figured from.
+    #
+    # No re-sort, mirroring `#field_skills` (cycle #241): the field Skill
+    # screen was measured under wine listing a deliberately non-ascending
+    # stored list in exactly that order, and the battle list enumerates the
+    # same `#skills` array through the same list-widget shape, so it keeps
+    # what it is given rather than sorting by id. (`#learn_skill` still
+    # sorts on learn, so only a save carrying a non-ascending list — one
+    # written by hand or by the editor — can show a difference.)
     #
     # No bare self-call in this class (`RPG2k::Scene::Battle#open_battle_
     # skill` reads it through a receiver, `@state.party.battle_skills
@@ -302,7 +311,7 @@ module Game
     # otherwise (both Array-producing), never nil.
     def battle_skills(actor, caster)
       return [] unless actor && caster
-      actor.skills.sort.select { |sid| battle_skill?(db_skill(sid)) }
+      actor.skills.select { |sid| battle_skill?(db_skill(sid)) }
            .map { |sid| [sid, skill_cost(db_skill(sid), caster)] }
     end
 
