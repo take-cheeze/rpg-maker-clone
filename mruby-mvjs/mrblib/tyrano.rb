@@ -1376,7 +1376,8 @@ class Tyrano
       var ch = body.charAt(i);
       if (quote) {
         buf += ch;
-        if (ch === quote && body.charAt(i - 1) !== '\\') quote = null;
+        // 92 = backslash: a literal "\\" would be decoded by the dash heredoc.
+        if (ch === quote && body.charCodeAt(i - 1) !== 92) quote = null;
         continue;
       }
       if (ch === '"' || ch === "'") { quote = ch; buf += ch; continue; }
