@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <cstdio>
+#include <cstring>
 
 // As in the SDK headers: a reference bound through two globals during static
 // initialisation.
@@ -25,6 +26,62 @@ __declspec(dllexport) bool onStartup(char* name) {
   printf("fixture: stack balanced=%d result=%u\n", before == after, a);
   MessageBoxA(nullptr, "hello", "fixture", MB_OK);
   return true;
+}
+
+__declspec(dllexport) void onNewGame() {
+  // Unprotect and patch RPG_RT's code, as SDK-era plugins do.
+  DWORD old;
+  VirtualProtect(reinterpret_cast<void*>(0x4A2328), 8, PAGE_EXECUTE_READWRITE,
+                 &old);
+  const unsigned patch[] = {0x90909090, 0x90C30048};
+  memcpy(reinterpret_cast<void*>(0x4A2328), patch, sizeof(patch));
+}
+
+// The SDK's RPG::ParsedCommentData, and the DArray of RPG::System::variables.
+struct Parameter {
+  int type;
+  double number;
+  char text[200];
+};
+struct Comment {
+  char command[200];
+  int count;
+  Parameter parameters[100];
+};
+struct Array {
+  int size;
+  int* items;
+};
+
+// `@len ID, "text"`: stores the length of a Delphi string made from the text.
+__declspec(dllexport) bool onComment(const char*,
+                                     const Comment* parsed,
+                                     void*,
+                                     void*,
+                                     int,
+                                     int,
+                                     int,
+                                     int*) {
+  Array& variables =
+      *reinterpret_cast<Array*>(static_cast<char*>(fake_system) + 0x24);
+  const int id = static_cast<int>(parsed->parameters[0].number);
+  const char* text = parsed->parameters[1].text;
+  int a, d, c;
+  if (id > variables.size) {
+    asm volatile("call *%%esi"
+                 : "=a"(a), "=d"(d)
+                 : "S"(0x4027AC), "a"(&variables.items), "d"(id * 4)
+                 : "ecx", "cc", "memory");
+    variables.size = id;
+  }
+  char* str = nullptr;
+  asm volatile("call *%%esi"
+               : "=a"(a), "=d"(d), "=c"(c)
+               : "S"(0x4045DC), "a"(&str), "d"(text),
+                 "c"(static_cast<int>(strlen(text)))
+               : "cc", "memory");
+  variables.items[id - 1] = str ? reinterpret_cast<int*>(str)[-1] : -1;
+  return false;
 }
 
 __declspec(dllexport) void onInitFinished() {

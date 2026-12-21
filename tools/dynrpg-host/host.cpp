@@ -1,9 +1,12 @@
-// Loads one DynRPG plugin DLL outside RPG_RT.exe and runs onStartup /
-// onInitFinished, reporting every access to RPG_RT it makes. Standalone 32-bit
-// Windows program (MinGW, run natively or under Wine); not part of the engine.
+// Loads one DynRPG plugin DLL outside RPG_RT.exe and runs its startup and
+// requested callbacks, and reports every access to RPG_RT it makes. Standalone
+// 32-bit Windows program (MinGW, run natively or under Wine); not part of the
+// engine.
 #include <windows.h>
 
+#include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 // Reserves RPG_RT's range as the first section of this image, which the loader
@@ -19,6 +22,10 @@ namespace {
 const DWORD CODE_BEGIN = 0x401000, CODE_END = 0x4CD000, GLOBALS_END = 0x4D0000;
 const int LINK_VERSION = 3;
 
+// RPG::System's `DArray<bool, 1> switches` and `DArray<int, 1> variables`, each
+// {int size; T *items}.
+const DWORD SYSTEM_GLOBAL = 0x4CDC7C, SWITCHES_AT = 0x1C, VARIABLES_AT = 0x24;
+
 // `pop`: bytes of stack arguments the Delphi callee removes; a stub that gets
 // this wrong corrupts the caller.
 struct Stub {
@@ -32,6 +39,8 @@ const Stub STUBS[] = {
     {0x404540, 0, "LStrAsg"},
     {0x4045DC, 0, "LStrFromPCharLen"},
     {0x4228CC, 0, "TFont::SetName"},
+    {0x4280F8, 0, ""},
+    {0x428140, 0, ""},
     {0x45CDF4, 0, "ExecuteBattlerAction (DynRPG)"},
     {0x466D3C, 0, "TAuroraSheet_Constructor"},
     {0x466DB4, 0, "TAuroraSheet_Destructor"},
@@ -46,6 +55,7 @@ const Stub STUBS[] = {
     {0x4684C0, 8, ""},
     {0x4688B0, 4, ""},
     {0x471FBC, 0, "CallHarmonyStopSound"},
+    {0x475740, 0, "GetFromList"},
     {0x47A0D0, 0, ""},
     {0x4892AC, 12, "DrawText"},
     {0x48B408, 0, "CallHarmonyPlayMusic"},
@@ -86,6 +96,112 @@ const DWORD BOOL_GLOBALS[] = {0x4CDCB8, 0x4CDD50, 0x4CDF90};
 
 const DWORD BLOCK = 0x10000;
 
+// A Delphi AnsiString pointer addresses its characters, with the length at -4
+// and the reference count at -8.
+void release_string(char** slot) {
+  if (char* str = *slot) {
+    int* head = reinterpret_cast<int*>(str) - 2;
+    if (head[0] > 0 && --head[0] == 0)
+      HeapFree(GetProcessHeap(), 0, head);
+    *slot = nullptr;
+  }
+}
+
+void assign_string(char** slot, char* str) {
+  if (str && reinterpret_cast<int*>(str)[-2] > 0)
+    ++reinterpret_cast<int*>(str)[-2];
+  release_string(slot);
+  *slot = str;
+}
+
+void new_string(char** slot, const char* chars, int length) {
+  char* str = nullptr;
+  if (length > 0) {
+    int* head = static_cast<int*>(
+        HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 9 + length));
+    head[0] = 1;
+    head[1] = length;
+    str = reinterpret_cast<char*>(head + 2);
+    memcpy(str, chars, length);
+  }
+  release_string(slot);
+  *slot = str;
+}
+
+void reallocate(void** slot, int bytes) {
+  HANDLE heap = GetProcessHeap();
+  if (bytes <= 0) {
+    if (*slot)
+      HeapFree(heap, 0, *slot);
+    *slot = nullptr;
+  } else {
+    *slot = *slot ? HeapReAlloc(heap, HEAP_ZERO_MEMORY, *slot, bytes)
+                  : HeapAlloc(heap, HEAP_ZERO_MEMORY, bytes);
+  }
+}
+
+// The RPG_RT routines that do real work; the rest only return 0.
+bool implemented(DWORD address, const CONTEXT* ctx) {
+  char** slot = reinterpret_cast<char**>(ctx->Eax);
+  char* source = reinterpret_cast<char*>(ctx->Edx);
+  switch (address) {
+    case 0x4027AC:
+      reallocate(reinterpret_cast<void**>(ctx->Eax), ctx->Edx);
+      return true;
+    case 0x4044EC:
+      release_string(slot);
+      return true;
+    case 0x404540:
+      assign_string(slot, source);
+      return true;
+    case 0x4045DC:
+      new_string(slot, source, ctx->Ecx);
+      return true;
+    default:
+      return false;
+  }
+}
+
+// Plugins patch RPG_RT's code. Each access is let through for one instruction
+// (trap flag), then the page is closed again. A patch is never executed here,
+// so it is only recorded.
+struct Range {
+  DWORD begin, end;
+  bool wrote;
+};
+Range patches[256];
+unsigned patch_count = 0, patches_dropped = 0;
+DWORD open_pages[4];
+unsigned open_count = 0;
+
+void record_patch(DWORD at, bool wrote) {
+  for (unsigned i = 0; i < patch_count; ++i) {
+    Range& r = patches[i];
+    if (r.wrote != wrote || at + 4 < r.begin || at > r.end + 4)
+      continue;
+    if (at < r.begin)
+      r.begin = at;
+    if (at + 1 > r.end)
+      r.end = at + 1;
+    return;
+  }
+  if (patch_count == sizeof(patches) / sizeof(patches[0]))
+    ++patches_dropped;
+  else
+    patches[patch_count++] = {at, at + 1, wrote};
+}
+
+// Only where each run of accesses starts is known, not its width.
+void report_patches() {
+  for (unsigned i = 0; i < patch_count; ++i)
+    printf("patch: %s code at %06lX..%06lX\n",
+           patches[i].wrote ? "wrote" : "read", patches[i].begin,
+           patches[i].end - 1);
+  if (patches_dropped)
+    printf("patch: %u more accesses not listed\n", patches_dropped);
+  patch_count = patches_dropped = 0;
+}
+
 unsigned stubbed = 0, faults = 0;
 void* recovery[5];
 bool recovering = false;
@@ -97,6 +213,14 @@ __attribute__((noreturn)) void abandon() {
 LONG CALLBACK on_exception(EXCEPTION_POINTERS* info) {
   const EXCEPTION_RECORD* rec = info->ExceptionRecord;
   CONTEXT* ctx = info->ContextRecord;
+  if (rec->ExceptionCode == EXCEPTION_SINGLE_STEP && open_count) {
+    DWORD old;
+    while (open_count)
+      VirtualProtect(reinterpret_cast<void*>(open_pages[--open_count]), 1,
+                     PAGE_NOACCESS, &old);
+    ctx->EFlags &= ~0x100u;
+    return EXCEPTION_CONTINUE_EXECUTION;
+  }
   if (rec->ExceptionCode != EXCEPTION_ACCESS_VIOLATION)
     return EXCEPTION_CONTINUE_SEARCH;
   const DWORD target = rec->ExceptionInformation[1], at = ctx->Eip;
@@ -107,14 +231,27 @@ LONG CALLBACK on_exception(EXCEPTION_POINTERS* info) {
       if (s.address != at)
         continue;
       const DWORD* stack = reinterpret_cast<const DWORD*>(ctx->Esp);
-      printf("stub: %06lX %s (eax=%08lX edx=%08lX ecx=%08lX)\n", at, s.name,
-             ctx->Eax, ctx->Edx, ctx->Ecx);
+      if (!implemented(at, ctx)) {
+        printf("stub: %06lX %s (eax=%08lX edx=%08lX ecx=%08lX)\n", at, s.name,
+               ctx->Eax, ctx->Edx, ctx->Ecx);
+        ++stubbed;
+      }
       ctx->Eip = stack[0];
       ctx->Esp += 4 + s.pop;
       ctx->Eax = ctx->Edx = 0;
-      ++stubbed;
       return EXCEPTION_CONTINUE_EXECUTION;
     }
+  }
+
+  if (at != target && target >= CODE_BEGIN && target < CODE_END &&
+      open_count < 4) {
+    DWORD old;
+    record_patch(target, rec->ExceptionInformation[0] == 1);
+    open_pages[open_count] = target & ~0xFFFu;
+    VirtualProtect(reinterpret_cast<void*>(open_pages[open_count++]), 1,
+                   PAGE_READWRITE, &old);
+    ctx->EFlags |= 0x100;
+    return EXCEPTION_CONTINUE_EXECUTION;
   }
 
   ++faults;
@@ -135,11 +272,13 @@ bool guarded(const char* name, F call) {
   printf("call: %s\n", name);
   if (__builtin_setjmp(recovery)) {
     printf("abandoned: %s\n", name);
+    report_patches();
     return false;
   }
   recovering = true;
   call();
   recovering = false;
+  report_patches();
   return true;
 }
 
@@ -181,6 +320,166 @@ int WINAPI message_box(HWND, const char* text, const char* title, UINT) {
   return IDYES;
 }
 
+// A plugin unprotecting code before patching it must not open the range for
+// good.
+BOOL WINAPI virtual_protect(void* address,
+                            SIZE_T size,
+                            DWORD protect,
+                            DWORD* old) {
+  const DWORD at = reinterpret_cast<DWORD>(address);
+  if (at < CODE_BEGIN || at >= CODE_END)
+    return VirtualProtect(address, size, protect, old);
+  if (old)
+    *old = PAGE_EXECUTE_READ;
+  return TRUE;
+}
+
+BYTE* game_system() {
+  return **reinterpret_cast<BYTE***>(SYSTEM_GLOBAL);
+}
+template <class T>
+T& field(DWORD offset) {
+  return *reinterpret_cast<T*>(game_system() + offset);
+}
+
+int variable(int id) {
+  if (id < 1 || id > field<int>(VARIABLES_AT))
+    return 0;
+  return field<int*>(VARIABLES_AT + 4)[id - 1];
+}
+
+void set_variable(int id, int value) {
+  if (id < 1 || id > 1000000)
+    return;
+  int*& items = field<int*>(VARIABLES_AT + 4);
+  if (id > field<int>(VARIABLES_AT)) {
+    reallocate(reinterpret_cast<void**>(&items), id * sizeof(int));
+    field<int>(VARIABLES_AT) = id;
+  }
+  items[id - 1] = value;
+}
+
+void print_state() {
+  for (int i = 0; i < field<int>(SWITCHES_AT); ++i)
+    if (field<bool*>(SWITCHES_AT + 4)[i])
+      printf("switch %d = on\n", i + 1);
+  for (int id = 1; id <= field<int>(VARIABLES_AT); ++id)
+    if (variable(id))
+      printf("variable %d = %d\n", id, variable(id));
+}
+
+// The SDK's RPG::ParsedCommentData.
+struct Parameter {
+  int type;
+  double number;
+  char text[200];
+};
+struct Comment {
+  char command[200];
+  int count;
+  Parameter parameters[100];
+};
+static_assert(sizeof(Parameter) == 216 && sizeof(Comment) == 21808,
+              "layout differs from the SDK's");
+enum { PARAM_NUMBER, PARAM_STRING, PARAM_TOKEN };
+
+bool space(char c) {
+  return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+// `@name p1, p2`: DynRPG's event-comment rules, as in mruby-rpg2k's
+// Game::DynRPG.parse (without actor names).
+void parse_comment(const char* text, Comment& out) {
+  memset(&out, 0, sizeof(out));
+  if (*text != '@')
+    return;
+  const char* p = text + 1;
+  for (unsigned n = 0; *p && !space(*p); ++p)
+    if (n + 1 < sizeof(out.command))
+      out.command[n++] = tolower(*p);
+  while (space(*p))
+    ++p;
+  while (*p && out.count < 100) {
+    Parameter& param = out.parameters[out.count++];
+    while (space(*p))
+      ++p;
+    unsigned n = 0;
+    if (*p == '"') {
+      param.type = PARAM_STRING;
+      for (++p; *p; ++p) {
+        if (*p == '"' && *++p != '"')
+          break;
+        if (n + 1 < sizeof(param.text))
+          param.text[n++] = *p;
+      }
+      while (*p && *p != ',')
+        ++p;
+    } else {
+      for (; *p && *p != ','; ++p)
+        if (!space(*p) && n + 1 < sizeof(param.text))
+          param.text[n++] = tolower(*p);
+      char* end;
+      param.number = strtod(param.text, &end);
+      unsigned v = 0;
+      while (param.text[v] == 'v')
+        ++v;
+      if (n && !*end) {
+        param.type = PARAM_NUMBER;
+      } else if (v && isdigit(param.text[v])) {
+        int id = atoi(param.text + v);
+        while (v--)
+          id = variable(id);
+        param.type = PARAM_NUMBER;
+        param.number = id;
+      } else {
+        param.type = PARAM_TOKEN;
+      }
+    }
+    if (*p == ',')
+      ++p;
+  }
+}
+
+typedef bool (
+    *OnComment)(const char*, const Comment*, void*, void*, int, int, int, int*);
+
+// Runs the actions after the plugin path, in order; false on a bad one.
+bool run_actions(HMODULE plugin, int argc, char** argv) {
+  static Comment parsed;
+  static BYTE script_line[24], script_data[BLOCK];
+  for (int i = 2; i < argc; ++i) {
+    int id, value;
+    if (!strcmp(argv[i], "--new-game")) {
+      if (auto new_game =
+              reinterpret_cast<void (*)()>(GetProcAddress(plugin, "onNewGame")))
+        guarded("onNewGame", [&] { new_game(); });
+      else
+        puts("new game: the plugin has no onNewGame");
+    } else if (!strcmp(argv[i], "--set") && i + 1 < argc &&
+               sscanf(argv[i + 1], "%d=%d", &id, &value) == 2) {
+      set_variable(id, value);
+      ++i;
+    } else if (!strcmp(argv[i], "--comment") && i + 1 < argc) {
+      const char* text = argv[++i];
+      parse_comment(text, parsed);
+      printf("comment: %s\n", text);
+      if (auto comment = reinterpret_cast<OnComment>(
+              GetProcAddress(plugin, "onComment"))) {
+        int next = -1;
+        guarded("onComment", [&] {
+          comment(text, &parsed, script_line, script_data, 1, 1, 0, &next);
+        });
+      } else {
+        puts("comment: the plugin has no onComment");
+      }
+    } else {
+      fprintf(stderr, "dynrpg-host: bad argument %s\n", argv[i]);
+      return false;
+    }
+  }
+  return true;
+}
+
 void hook_import(HMODULE module, const char* function, void* replacement) {
   BYTE* base = reinterpret_cast<BYTE*>(module);
   auto* nt = reinterpret_cast<IMAGE_NT_HEADERS*>(
@@ -218,8 +517,11 @@ void hook_import(HMODULE module, const char* function, void* replacement) {
 // 3 ran but faulted.
 int main(int argc, char** argv) {
   setvbuf(stdout, nullptr, _IONBF, 0);
-  if (argc != 2) {
-    fputs("usage: dynrpg-host <plugin.dll>\n", stderr);
+  if (argc < 2) {
+    fputs(
+        "usage: dynrpg-host <plugin.dll> [--set ID=VALUE | --new-game | "
+        "--comment TEXT]...\n",
+        stderr);
     return 1;
   }
   if (!map_rpg_rt()) {
@@ -251,6 +553,9 @@ int main(int argc, char** argv) {
   }
   hook_import(plugin, "MessageBoxA", reinterpret_cast<void*>(&message_box));
 
+  hook_import(plugin, "VirtualProtect",
+              reinterpret_cast<void*>(&virtual_protect));
+
   char* name = strrchr(path, '\\');
   name = name ? name + 1 : path;
   if (char* dot = strrchr(name, '.'))
@@ -264,6 +569,12 @@ int main(int argc, char** argv) {
     if (auto init = reinterpret_cast<void (*)()>(
             GetProcAddress(plugin, "onInitFinished")))
       guarded("onInitFinished", [&] { init(); });
+
+  if (!refused) {
+    if (!run_actions(plugin, argc, argv))
+      ExitProcess(1);
+    print_state();
+  }
 
   printf("done: %u stubbed call(s), %u fault(s)%s\n", stubbed, faults,
          refused ? ", plugin refused to start" : "");
