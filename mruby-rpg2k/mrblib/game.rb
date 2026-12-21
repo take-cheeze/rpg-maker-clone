@@ -9331,8 +9331,14 @@ module Game
     # listed side by side, confirming a price-0 item the party holds does
     # appear in the Sell list on genuine RPG_RT.exe, exactly as this method
     # already assumed.
+    #
+    # Bag order, not an id sort -- the same rule `#field_items`/
+    # `#battle_items` keep (cycle #252): the display never re-sorts what
+    # the save stores, and `#gain_item`'s own insertion (cycle #258) is
+    # the only place a new id's slot is decided. This was the last bag
+    # enumeration still sorting.
     def sellable_items
-      @party.items.keys.sort
+      @party.items.keys
     end
 
     # The RPG2000 per-item stack cap: a party holds at most 99 of anything.

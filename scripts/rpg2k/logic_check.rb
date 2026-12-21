@@ -13064,13 +13064,15 @@ end
 # clean run (event 4's action-key trigger only fires approached from one
 # particular side; a cross-map save move can silently relocate same-numbered
 # events via chunk 111's own stale per-event position snapshot).
-check 'Shop sellable_items lists every held item, id order -- a price-0 ' \
+check 'Shop sellable_items lists every held item in bag order -- a price-0 ' \
       '(key) item stays listed even though it cannot actually be sold' do
   st, shop = shop_setup(0, { 3 => 100, 5 => 40, 8 => 0 })
-  st.party.gain_item(8, 1) # price 0 -- listed, but #sellable?/#max_sell refuse it
-  st.party.gain_item(5, 2)
-  st.party.gain_item(3, 1)
-  eq [3, 5, 8], shop.sellable_items
+  # Seeded in stored order directly (as #field_items' own check does):
+  # gaining in this order would re-sort via #insert_item_in_bag, so only
+  # a seeded bag can tell a display sort from bag order. 8 is price 0 --
+  # listed, but #sellable?/#max_sell refuse it.
+  stored_bag(st, [[8, 1], [5, 2], [3, 1]])
+  eq [8, 5, 3], shop.sellable_items, 'the order the save stores, not 3/5/8'
   ok !shop.sellable?(8), 'still not actually sellable'
   eq 0, shop.max_sell(8), 'and the quantity counter refuses to open for it'
 end
