@@ -148,3 +148,33 @@ assert 'Tyrano::JQUERY_SHIM_JS installs a limited jQuery' do
     )
   end
 end
+
+assert 'Tyrano.parse_audio_op parses the Howl bridge op lines' do
+  assert_equal [:bgm_play, "data/bgm/music.ogg", 50.0, 100.0, 0, 200],
+               Tyrano.parse_audio_op("bgm_play\tdata/bgm/music.ogg\t50\t100\t0\t200")
+  assert_equal [:se_play, "data/sound/beep.mp3", 80.0, 100.0],
+               Tyrano.parse_audio_op("se_play\tdata/sound/beep.mp3\t80\t100")
+  assert_equal [:bgm_fade, 300], Tyrano.parse_audio_op("bgm_fade\t300")
+  assert_equal [:bgm_volume, 70.0], Tyrano.parse_audio_op("bgm_volume\t70")
+  assert_equal [:bgm_stop], Tyrano.parse_audio_op("bgm_stop")
+  assert_equal [:se_stop], Tyrano.parse_audio_op("se_stop")
+  assert_nil Tyrano.parse_audio_op("unknown\tx")
+end
+
+assert 'Tyrano::AUDIO_BRIDGE_JS queues Howler ops for RGSS::Audio' do
+  assert_kind_of String, Tyrano::AUDIO_BRIDGE_JS
+  if Tyrano.js_available?
+    MV::JS.eval(Tyrano::AUDIO_BRIDGE_JS)
+    assert_equal "function", MV::JS.eval("typeof __tyrano_drainAudio")
+    MV::JS.eval("var __ta = new Howl({ src: './data/bgm/probe.ogg', volume: 0.5 }); " \
+                "__ta.once('load', function () { __ta.play(); }); __ta.load();")
+    MV::JS.pump(1_000_000.0)
+    assert_equal "bgm_play\tdata/bgm/probe.ogg\t50\t100\t0\t0",
+                 MV::JS.eval("__tyrano_drainAudio()")
+    MV::JS.eval("var __ts = new Howl({ src: './data/sound/probe.ogg', volume: 1 }); " \
+                "__ts.once('load', function () { __ts.play(); }); __ts.load();")
+    MV::JS.pump(2_000_000.0)
+    assert_equal "se_play\tdata/sound/probe.ogg\t100\t100",
+                 MV::JS.eval("__tyrano_drainAudio()")
+  end
+end
