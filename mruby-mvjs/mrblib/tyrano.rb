@@ -1354,12 +1354,22 @@ class Tyrano
     js_available?
   end
 
+  # JS for one synthetic DOM mouse event (Tyrano's key_mouse plugin binds
+  # mousedown/mousemove/mouseup on `document` and reads pageX/pageY/button).
+  # Split out so the mapping is unit-testable without a live engine.
+  def self.mouse_event_js(type, x, y, button = 0)
+    "$(document).trigger({type:'#{type}',button:#{button},pageX:#{x.to_i}," \
+      "pageY:#{y.to_i},clientX:#{x.to_i},clientY:#{y.to_i}});"
+  end
+
   attr_reader :game_dir
 
   def initialize(game_dir)
     @game_dir = game_dir
     @booted = false
     @held_keys = []
+    @mouse_pos = nil
+    @mouse_down = false
   end
 
   # Native entry point (mirrors MV#start / MZ#start): boot the engine, then
@@ -1415,6 +1425,7 @@ class Tyrano
     # Under Emscripten main_loop is called without #start; boot lazily once.
     boot unless @booted
     sync_input
+    sync_mouse
     pump_frame
     log_boot_state
     # M3/M4: present the engine's DOM/canvas frame on-screen here.
@@ -1489,6 +1500,35 @@ class Tyrano
 
   def js_string(s)
     s.to_s.gsub(/['\\]/) { |c| "\\#{c}" }
+  end
+
+  # Bridge RGSS::Input's pointer into Tyrano's DOM mouse events. A fresh left
+  # press sends mousedown on `document` and clicks the event layer (the
+  # engine's click-to-advance / tap path, the same one its virtual mouse
+  # clicks); a release sends mouseup; pointer moves send mousemove carrying
+  # pageX/pageY, which the engine tracks for its own mouse state.
+  def sync_mouse
+    x = RGSS::Input.mouse_x.to_i
+    y = RGSS::Input.mouse_y.to_i
+    down = RGSS::Input.mouse_pressed? ? true : false
+    js = ""
+    if @mouse_pos != [x, y]
+      @mouse_pos = [x, y]
+      js << self.class.mouse_event_js("mousemove", x, y)
+    end
+    if down != @mouse_down
+      @mouse_down = down
+      if down
+        js << self.class.mouse_event_js("mousedown", x, y)
+        js << "$('.layer_event_click').trigger('click');"
+      else
+        js << self.class.mouse_event_js("mouseup", x, y)
+      end
+    end
+    return if js.empty?
+    MV::JS.eval(js)
+  rescue StandardError => e
+    $stderr.puts "[Tyrano] mouse sync error: #{e.message}"
   end
 
   # Log the first scenario the engine has loaded, as a boot heartbeat (the

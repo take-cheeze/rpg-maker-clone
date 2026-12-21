@@ -168,3 +168,12 @@ assert 'Tyrano shim ajax ignores cache-buster query strings' do
     end
   end
 end
+
+assert 'Tyrano.mouse_event_js builds the synthetic DOM mouse event' do
+  assert_equal "$(document).trigger({type:'mousedown',button:0,pageX:12,pageY:34," \
+               "clientX:12,clientY:34});",
+               Tyrano.mouse_event_js("mousedown", 12.7, 34.2)
+  assert_equal "$(document).trigger({type:'mouseup',button:2,pageX:0,pageY:0," \
+               "clientX:0,clientY:0});",
+               Tyrano.mouse_event_js("mouseup", 0, 0, 2)
+end
