@@ -1680,6 +1680,16 @@ class Tyrano
     }
     this._seek = 0;
     this._emit('play');
+    // The host has no decoder/duration (RGSS::Audio plays the file itself), so
+    // non-loop sounds report completion on the next pump tick; otherwise the
+    // engine's once("end") wait tags ([wse]/[wbgm]/voice) never advance. A
+    // stop()/unload() before the tick clears _playing and suppresses the event.
+    if (!this._loop) {
+      var self = this;
+      g.setTimeout(function () {
+        if (self._playing) { self._playing = false; self._emit('end'); }
+      }, 0);
+    }
     return this;
   };
   Howl.prototype.stop = function () {
