@@ -242,3 +242,16 @@ assert 'Tyrano shim fadeIn options object calls complete after its duration' do
     assert_equal "block", MV::JS.eval("__f.css('display')")
   end
 end
+
+assert 'Tyrano shim synthesizes animationend for animated elements' do
+  if Tyrano.js_available?
+    MV::JS.eval(Tyrano::JQUERY_SHIM_JS)
+    MV::JS.eval(
+      "var __ae = 0; var __a = $('<div/>'); " \
+      "__a.css('animation-duration', '100ms').addClass('animated fadeIn').one('animationend', " \
+      "function () { __ae = 1; });"
+    )
+    MV::JS.pump(8_000_000.0)
+    assert_equal 1, MV::JS.eval("__ae")
+  end
+end
