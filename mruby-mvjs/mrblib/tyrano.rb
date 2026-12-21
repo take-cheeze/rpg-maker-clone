@@ -144,8 +144,10 @@ class Tyrano
       return o;
     };
     el.setAttribute = function (k, v) {
-      this._attrs[String(k).toLowerCase()] = String(v);
-      if (String(k).toLowerCase() === 'style') parseStyle(this, v);
+      var key = String(k).toLowerCase();
+      this._attrs[key] = String(v);
+      if (key === 'style') parseStyle(this, v);
+      if (key === 'src' && String(this.tagName).toUpperCase() === 'IMG') loadElementImage(this, String(v));
     };
     el.getAttribute = function (k) {
       var key = String(k).toLowerCase();
@@ -195,6 +197,14 @@ class Tyrano
       return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
     };
     el.remove = function () { if (this.parentNode) removeChild(this.parentNode, this); };
+    Object.defineProperty(el, 'src', {
+      configurable: true,
+      get: function () { return this._attrs['src'] || ''; },
+      set: function (v) {
+        this._attrs['src'] = String(v);
+        if (String(this.tagName).toUpperCase() === 'IMG') loadElementImage(this, String(v));
+      }
+    });
     Object.defineProperty(el, 'className', {
       configurable: true,
       get: function () { return this._attrs['class'] || ''; },
@@ -296,6 +306,34 @@ class Tyrano
     }
     return s;
   }
+  // <img> src assignment: decode through the host's image loader (the same
+  // __mv_imageLoad bitmap path the host Image uses) and fire jQuery's "load"
+  // on the next animation frame. A missing/undecodable file resolves as a 1x1
+  // transparent bitmap, matching the host Image, so preload waits don't stall.
+  function loadElementImage(el, src) {
+    var gen = (el._imgGen || 0) + 1;
+    el._imgGen = gen;
+    var h = 0;
+    if (src && g.__mv_imageLoad) {
+      try { h = g.__mv_imageLoad(src); } catch (e) { h = 0; }
+    }
+    var fire = function () {
+      if (el._imgGen !== gen) return;
+      if (!h && g.__mv_canvasCreate) {
+        try { h = g.__mv_canvasCreate(1, 1); } catch (e) {}
+      }
+      el.__h = h;
+      el.width = g.__mv_canvasWidth ? g.__mv_canvasWidth(h) : 0;
+      el.height = g.__mv_canvasHeight ? g.__mv_canvasHeight(h) : 0;
+      el.naturalWidth = el.width;
+      el.naturalHeight = el.height;
+      el.complete = true;
+      jqTrigger(el, 'load');
+    };
+    if (typeof g.requestAnimationFrame === 'function') g.requestAnimationFrame(fire);
+    else g.setTimeout(fire, 0);
+  }
+
   function parseStyle(el, cssText) {
     var parts = String(cssText).split(';');
     for (var i = 0; i < parts.length; i++) {
@@ -365,6 +403,7 @@ class Tyrano
           else el._attrs[an] = av;
         }
         addChild(stack[stack.length - 1], el);
+        if (tag === 'img' && el._attrs['src']) loadElementImage(el, el._attrs['src']);
         if (!selfClose && !VOID[tag]) stack.push(el);
       } else {
         var lt = html.indexOf('<', i);
@@ -982,7 +1021,8 @@ class Tyrano
   $.fn.on = function (types, selector, data, fn) {
     if (data === undefined && fn === undefined && typeof selector === 'function') { fn = selector; selector = null; }
     else if (typeof data === 'function') { fn = data; data = null; }
-    return jqOn(toNodes(this), types, selector || null, data, fn);
+    jqOn(toNodes(this), types, selector || null, data, fn);
+    return this;
   };
   $.fn.off = function (types, selector, fn) { jqOff(toNodes(this), types, selector, fn); return this; };
   $.fn.bind = function (type, fn) { return this.on(type, fn); };
@@ -1038,32 +1078,65 @@ class Tyrano
     return this;
   };
 
-  // ---- effects (immediate) ------------------------------------------------
+  // ---- effects ------------------------------------------------------------
+  // The host has no CSS engine, so animations apply their end state at once
+  // and fire the completion callback after the requested duration on the
+  // host's timer queue (pumped by MV::JS.pump); jQuery's options-object form
+  // (fadeIn({duration, complete})) and fadeTo are what Tyrano uses.
+  function animationComplete(el, duration, cb) {
+    if (typeof cb !== 'function') return;
+    var ms = (typeof duration === 'number' && duration > 0) ? duration : 0;
+    g.setTimeout(function () { cb.call(el); }, ms);
+  }
+  function parseAnimationArgs(arg, cb) {
+    var out = { duration: 0, complete: cb };
+    if (arg && typeof arg === 'object') {
+      if (typeof arg.duration === 'number') out.duration = arg.duration;
+      if (typeof arg.complete === 'function') out.complete = arg.complete;
+    } else if (typeof arg === 'function') {
+      out.complete = arg;
+    } else if (typeof arg === 'number') {
+      out.duration = arg;
+    }
+    return out;
+  }
   $.fn.stop = function () { return this; };
   $.fn.finish = function () { return this; };
   $.fn.delay = function () { return this; };
   $.fn.animate = function (props, duration, easing, cb) {
-    if (typeof duration === 'function') { cb = duration; duration = undefined; }
-    else if (typeof easing === 'function') { cb = easing; easing = undefined; }
-    var self = this;
+    var a;
+    if (typeof duration === 'function') {
+      a = { duration: 0, complete: duration };
+    } else if (typeof easing === 'function') {
+      a = parseAnimationArgs(duration, easing);
+    } else {
+      a = parseAnimationArgs(duration, cb);
+      if (duration && typeof duration === 'object') a.duration = 0;
+    }
     this.css(props);
-    if (typeof cb === 'function') g.setTimeout(function () { cb.call(self); }, 0);
+    animationComplete(this[0], a.duration, a.complete);
     return this;
   };
-  $.fn.fadeIn = function (duration, cb) {
-    if (typeof duration === 'function') cb = duration;
+  $.fn.fadeIn = function (arg, cb) {
+    var a = parseAnimationArgs(arg, cb);
     this.show();
-    if (typeof cb === 'function') g.setTimeout(cb, 0);
+    animationComplete(this[0], a.duration, a.complete);
     return this;
   };
-  $.fn.fadeOut = function (duration, cb) {
-    if (typeof duration === 'function') cb = duration;
+  $.fn.fadeOut = function (arg, cb) {
+    var a = parseAnimationArgs(arg, cb);
     this.hide();
-    if (typeof cb === 'function') g.setTimeout(cb, 0);
+    animationComplete(this[0], a.duration, a.complete);
     return this;
   };
-  $.fn.fadeToggle = function (duration, cb) {
-    this.each(function () { var h = this.style && this.style.display === 'none'; if (h) $(this).fadeIn(duration, cb); else $(this).fadeOut(duration, cb); });
+  $.fn.fadeToggle = function (arg, cb) {
+    this.each(function () { var h = this.style && this.style.display === 'none'; if (h) $(this).fadeIn(arg, cb); else $(this).fadeOut(arg, cb); });
+    return this;
+  };
+  $.fn.fadeTo = function (duration, opacity, easing, cb) {
+    if (typeof easing === 'function') { cb = easing; easing = undefined; }
+    this.css('opacity', opacity);
+    animationComplete(this[0], duration, cb);
     return this;
   };
   $.fn.slideUp = $.fn.fadeOut;

@@ -207,3 +207,38 @@ assert 'Tyrano.mouse_event_js builds the synthetic DOM mouse event' do
                "clientX:0,clientY:0});",
                Tyrano.mouse_event_js("mouseup", 0, 0, 2)
 end
+
+assert 'Tyrano shim .on returns the jQuery object for chaining' do
+  if Tyrano.js_available?
+    MV::JS.eval(Tyrano::JQUERY_SHIM_JS)
+    assert_equal true, MV::JS.eval(
+      "var __ch = $('<div/>'); __ch.on('click', function () {}).attr('data-x', '1') === __ch"
+    )
+  end
+end
+
+assert 'Tyrano shim img src load fires a jQuery load event' do
+  if Tyrano.js_available?
+    MV::JS.eval(Tyrano::JQUERY_SHIM_JS)
+    assert_equal "queued", MV::JS.eval(
+      "var __il = ''; var __im = $('<img />').on('load', function () { __il = 'loaded'; }); " \
+      "__im.attr('src', 'missing_tyrano_probe.png'); 'queued'"
+    )
+    MV::JS.pump(5_000_000.0)
+    assert_equal "loaded", MV::JS.eval("__il")
+    assert_equal true, MV::JS.eval("__im[0].complete")
+  end
+end
+
+assert 'Tyrano shim fadeIn options object calls complete after its duration' do
+  if Tyrano.js_available?
+    MV::JS.eval(Tyrano::JQUERY_SHIM_JS)
+    MV::JS.eval(
+      "var __fi = 0; var __f = $('<div style=\"display:none\"></div>'); " \
+      "__f.fadeIn({ duration: 100, complete: function () { __fi = 1; } });"
+    )
+    MV::JS.pump(6_000_000.0)
+    assert_equal 1, MV::JS.eval("__fi")
+    assert_equal "block", MV::JS.eval("__f.css('display')")
+  end
+end
