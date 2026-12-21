@@ -1359,29 +1359,45 @@ class RPG2k
 
       def living_allies; @ui.allies.reject { |a| a.dead? }; end
 
-      # Allies selectable as a manually-chosen Battle Item target right now.
-      # Unlike a skill target (still `#living_allies` below -- a reference
-      # implementation's own dead-target handling for skills is a materially
-      # larger state machine this fix does not touch), an item target is
-      # drawn from the *whole* roster, dead members included: a reference
-      # implementation puts the status window into an "all" choice mode for
-      # a single-target medicine or
-      # an ally-scope skill, and validating that mode is an
-      # unconditional pass -- nothing
-      # there excludes a KO'd party member. This picker used to start from
-      # `#living_allies` instead, so a 蘇生専用 (`ko_only`) revive item could
-      # never even be aimed at the ally it was meant to revive. Then narrowed
-      # by the pending item's own 使用可能キャラ (`actor_set`) restriction
-      # when there is one -- the same per-recipient gate `Game::Party#
-      # use_medicine` already applies in the field menu (`Game::Party#
-      # item_usable_by?`), which this picker had never consulted at all, so a
-      # party member the item cannot affect used to be offered as a choice
-      # anyway rather than not appearing in the first place. `@state.party`
-      # not answering `item_usable_by?` (a battle test's stub party, which
-      # never models equipment restrictions) degrades to "unrestricted", the
-      # same default the real method itself falls back to for an item with no
-      # actor_set at all.
+      # Whether an ally-scope skill `sk` cures Death (state 1) -- the one
+      # skill kind `Game::Battle#command_targets_dead_ok?` lets land on a
+      # KO'd target. Mirrors `Game::Party#battle_skill_command`'s own
+      # polarity for a non-enemy scope: `state_effects[0]` (id 1) cures
+      # unless `reverse_state_effect` flips it to an inflict. Only called
+      # for the `:ally` / `:all_ally` scopes, which reach the ally picker.
+      def skill_cures_death?(sk)
+        return false unless sk
+        return false if LCF.field?(sk, :reverse_state_effect) && sk[:reverse_state_effect]
+        set = LCF.field(sk, :state_effects)
+        !!(set && set[0] && set[0] != 0)
+      end
+
+      # Allies selectable as a manually-chosen Battle Item / Skill target
+      # right now. An item target is drawn from the *whole* roster, dead
+      # members included: a reference implementation puts the status
+      # window into an "all" choice mode for a single-target medicine or
+      # an ally-scope skill, and validating that mode is an unconditional
+      # pass -- nothing there excludes a KO'd party member. This picker
+      # used to start from `#living_allies` instead, so a 蘇生専用
+      # (`ko_only`) revive item could never even be aimed at the ally it
+      # was meant to revive. A skill target likewise offers the whole
+      # roster when the pending skill cures Death (see
+      # `#skill_cures_death?`) and only the living otherwise, matching
+      # `#command_targets_dead_ok?`'s own gate at resolution time -- a
+      # plain heal aimed at a corpse would fizzle there anyway, so it
+      # never appears here. Then narrowed, for items, by the pending
+      # item's own 使用可能キャラ (`actor_set`) restriction when there is
+      # one -- the same per-recipient gate `Game::Party#use_medicine`
+      # already applies in the field menu (`Game::Party#item_usable_by?`),
+      # which this picker had never consulted at all, so a party member
+      # the item cannot affect used to be offered as a choice anyway
+      # rather than not appearing in the first place. `@state.party` not
+      # answering `item_usable_by?` (a battle test's stub party, which
+      # never models equipment restrictions) degrades to "unrestricted",
+      # the same default the real method itself falls back to for an item
+      # with no actor_set at all.
       def battle_ally_targets
+        return @ui.allies if pending_kind == :skill && skill_cures_death?(@ui.pending[:sk])
         return living_allies unless pending_kind == :item
         allies = @ui.allies
         return allies unless @state.party.respond_to?(:item_usable_by?)
@@ -2160,7 +2176,9 @@ class RPG2k
         when :all_enemy
           apply_pending_skill_all(living_foes)
         when :all_ally
-          apply_pending_skill_all(living_allies)
+          # A Death-curing volley includes KO'd allies; #apply_command_all
+          # filters a non-curing one back to the living at resolution.
+          apply_pending_skill_all(skill_cures_death?(sk) ? @ui.allies : living_allies)
         else # :ally
           @ui.ally_i = 0
           @ui.phase = :ally_target
@@ -2212,7 +2230,9 @@ class RPG2k
       end
 
       # Commit the pending all-target skill on every `targets` combatant (all
-      # living enemies for an attack skill, all living allies for a heal): build
+      # living enemies for an attack skill, all living allies for a heal --
+      # plus KO'd allies when the skill cures Death, see the callers' own
+      # `#skill_cures_death?` gate): build
       # one per-target effect from the model (attack damage varies with each
       # target's defence) and queue them as a single volley. The shared SP cost /
       # infliction ride along once. `item_id`: see #apply_pending_skill's
@@ -2345,7 +2365,8 @@ class RPG2k
             when :all_enemy
               apply_pending_skill_all(living_foes)
             when :all_ally
-              apply_pending_skill_all(living_allies)
+              # Same Death-curing rule as #confirm_battle_skill's :all_ally.
+              apply_pending_skill_all(skill_cures_death?(sk) ? @ui.allies : living_allies)
             else # :ally
               @ui.ally_i = 0
               @ui.phase = :ally_target
