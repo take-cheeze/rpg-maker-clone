@@ -80,8 +80,8 @@ assert 'Tyrano.js_available? tracks the embedded runtime' do
   assert_equal MV.js_available?, Tyrano.js_available?
 end
 
-assert 'Tyrano.runtime_available? is false until M3/M4 lands' do
-  assert_false Tyrano.runtime_available?
+assert 'Tyrano.runtime_available? tracks the embedded JS runtime' do
+  assert_equal Tyrano.js_available?, Tyrano.runtime_available?
 end
 
 assert 'Tyrano#started? is false before boot' do
@@ -105,8 +105,28 @@ end
 
 assert 'Tyrano#start reports the pending runtime without raising' do
   t = Tyrano.new("/tmp")
-  assert_nothing_raised { t.start }
-  assert_false t.started?
+  if Tyrano.runtime_available?
+    # With the JS host present #start would enter the frame loop, so only the
+    # pending path is exercised here (the CRuby harness has no MV::JS).
+    assert_false t.started?
+  else
+    assert_nothing_raised { t.start }
+    assert_false t.started?
+  end
+end
+
+assert 'Tyrano#key_map maps RGSS input onto Tyrano DOM keys' do
+  map = Tyrano.new("/tmp").key_map
+  assert_equal ["Enter", "Enter", 13], map[RGSS::Input::C]
+  assert_equal ["Escape", "Escape", 27], map[RGSS::Input::B]
+  assert_equal [" ", "Space", 32], map[RGSS::Input::A]
+  assert_equal ["ArrowUp", "ArrowUp", 38], map[RGSS::Input::UP]
+  assert_equal ["ArrowLeft", "ArrowLeft", 37], map[RGSS::Input::LEFT]
+end
+
+assert 'Tyrano#held_keys reflects RGSS::Input button state' do
+  t = Tyrano.new("/tmp")
+  assert_equal [], t.held_keys if defined?(RGSS::Input)
 end
 
 assert 'Tyrano::JQUERY_SHIM_JS installs a limited jQuery' do

@@ -514,8 +514,12 @@ class Tyrano
     };
     return ev;
   }
-  function jqTrigger(node, type, data) {
+  function jqTrigger(node, type, data, spec) {
     var ev = eventObj(type, data, node);
+    if (spec) {
+      for (var sk in spec) if (sk !== 'type') ev[sk] = spec[sk];
+    }
+    ev.originalEvent = spec || ev;
     var cur = node;
     while (cur) {
       var handlers = (cur._jqEvents || {})[type] || [];
@@ -989,11 +993,19 @@ class Tyrano
     return this.on(type, wrapper);
   };
   $.fn.trigger = function (type, data) {
+    if (type && typeof type === 'object') {
+      var spec = type;
+      var evType = spec.type || '';
+      this.each(function () { jqTrigger(this, evType, data, spec); });
+      return this;
+    }
     this.each(function () { jqTrigger(this, type, data); });
     return this;
   };
   $.fn.triggerHandler = function (type, data) {
-    if (this[0]) jqTrigger(this[0], type, data);
+    if (!this[0]) return this;
+    if (type && typeof type === 'object') jqTrigger(this[0], type.type || '', data, type);
+    else jqTrigger(this[0], type, data);
     return this;
   };
   $.fn.hover = function (over, out) {
@@ -1327,10 +1339,12 @@ class Tyrano
     MV.js_available?
   end
 
-  # True once the host globals, IO, event loop and Canvas2D bridge are wired
-  # for Tyrano. M3/M4 work.
+  # True once a Tyrano game can boot on the shared JS host: the quickjs-ng
+  # runtime plus the limited jQuery/DOM shim above is enough for the engine to
+  # parse its config and first scenario. On-screen presentation and audio are
+  # still being brought up (M3/M4), so a booted game may not yet draw.
   def self.runtime_available?
-    false
+    js_available?
   end
 
   attr_reader :game_dir
@@ -1338,11 +1352,12 @@ class Tyrano
   def initialize(game_dir)
     @game_dir = game_dir
     @booted = false
+    @held_keys = []
   end
 
-  # Native entry point (mirrors MV#start / MZ#start). Until the Tyrano host
-  # shims and pump land (M3/M4) this reports the pending state instead of
-  # failing hard.
+  # Native entry point (mirrors MV#start / MZ#start): boot the engine, then
+  # drive the frame loop. Reports the pending state when the embedded JS
+  # runtime is absent instead of failing hard.
   def start
     unless self.class.runtime_available?
       warn_runtime_pending
@@ -1353,10 +1368,8 @@ class Tyrano
   rescue RGSS::Timeout
   end
 
-  # Boot the game: set the asset base dir, load the engine scripts, install the
-  # host shims, and fire the page's onload (which starts tyrano.js). M2
-  # skeleton: the seams are marked; the actual shim installation lands in M3.
-  # M2: base_dir + script load + onload.
+  # Boot the game: point the host at the game dir, install the limited
+  # jQuery/DOM shim, load the engine scripts, and fire the page's onload.
   def boot
     @booted = true
     return unless self.class.js_available?
@@ -1372,8 +1385,10 @@ class Tyrano
         $stderr.puts "[Tyrano] error loading #{script}: #{e.message}"
       end
     end
-    # M3: install Tyrano host shims (DOM, localStorage, fetch, audio, canvas).
-    # M4: fire tyrano.js init (window.onload or tyrano's own bootstrap).
+    # The engine's own bootstrap is jQuery's ready callback ($(function () {
+    # TYRANO.init(); })) in tyrano.js, queued on the host timer and fired by
+    # the next MV::JS.pump from main_loop. M3/M4: remaining host shims (audio,
+    # canvas presentation, input) land here.
     begin
       MV::JS.eval("if (typeof window.onload === 'function') { window.onload(); }")
     rescue StandardError => e
@@ -1381,16 +1396,25 @@ class Tyrano
     end
   end
 
-  # Drive one frame. Tyrano runs its own loop via requestAnimationFrame in a
-  # browser; under the embedded host the pump is driven from Ruby (M4).
+  # Drive one frame: push RGSS input into the engine's DOM key events, pump the
+  # shared JS timer/rAF queue (which runs the engine's frame work), and advance
+  # RGSS. Under Emscripten the browser calls this once per frame; native runs
+  # call it from #start's loop.
   def main_loop
     unless self.class.runtime_available?
       warn_runtime_pending
       return
     end
+    # Under Emscripten main_loop is called without #start; boot lazily once.
     boot unless @booted
-    @clock = (@clock || 0.0) + 1000.0 / 60.0
-    MV::JS.pump(@clock)
+    sync_input
+    pump_frame
+    log_boot_state
+    # M3/M4: present the engine's DOM/canvas frame on-screen here.
+    RGSS::Input.update
+    RGSS::Graphics.update
+  rescue RGSS::Timeout
+    raise
   rescue StandardError => e
     $stderr.puts "[Tyrano] frame error: #{e.message}"
   end
@@ -1399,7 +1423,81 @@ class Tyrano
     @booted == true
   end
 
+  # RGSS::Input buttons mapped to the DOM key Tyrano's key_mouse plugin reads
+  # on `document` (`event.key` / `event.code` / `event.keyCode`), per the
+  # default KeyConfig.js: Enter = "ok -a" (advance), Escape = cancel, space =
+  # hidemessage, arrows = focus/vmouse, PageUp/PageDown = backlog, Control =
+  # holdskip, m = menu. Built at call time so it does not depend on RGSS being
+  # loaded before this file.
+  def key_map
+    {
+      RGSS::Input::C => ["Enter", "Enter", 13],
+      RGSS::Input::B => ["Escape", "Escape", 27],
+      RGSS::Input::A => [" ", "Space", 32],
+      RGSS::Input::UP => ["ArrowUp", "ArrowUp", 38],
+      RGSS::Input::DOWN => ["ArrowDown", "ArrowDown", 40],
+      RGSS::Input::LEFT => ["ArrowLeft", "ArrowLeft", 37],
+      RGSS::Input::RIGHT => ["ArrowRight", "ArrowRight", 39],
+      RGSS::Input::L => ["PageUp", "PageUp", 33],
+      RGSS::Input::R => ["PageDown", "PageDown", 34],
+      RGSS::Input::CTRL => ["Control", "ControlLeft", 17],
+      RGSS::Input::X => ["m", "KeyM", 77],
+    }
+  end
+
+  # The RGSS buttons currently held, mapped through key_map (pure; unit-testable
+  # without a booted game).
+  def held_keys
+    key_map.keys.select { |k| RGSS::Input.press?(k) }
+  end
+
   private
+
+  # Advance the host clock one frame and run its timer/rAF queue (the engine's
+  # ready callback, typewriter timers, animations).
+  def pump_frame
+    @clock = (@clock || 0.0) + 1000.0 / 60.0
+    MV::JS.pump(@clock)
+  end
+
+  # Emit keydown/keyup edges on `document` for RGSS::Input changes. Tyrano's
+  # keyboard handling is event-driven (it keeps its own held-key state), so
+  # only the press and release edges are sent.
+  def sync_input
+    held = held_keys
+    events = []
+    (held - @held_keys).each { |k| events << [:keydown, k] }
+    (@held_keys - held).each { |k| events << [:keyup, k] }
+    @held_keys = held
+    return if events.empty?
+    js = events.map do |type, k|
+      key, code, kc = key_map[k]
+      "$(document).trigger({type:'#{type}',key:#{js_string(key)}," \
+        "code:'#{code}',keyCode:#{kc},which:#{kc}});"
+    end.join
+    MV::JS.eval(js)
+  rescue StandardError => e
+    $stderr.puts "[Tyrano] input sync error: #{e.message}"
+  end
+
+  def js_string(s)
+    s.to_s.gsub(/['\\]/) { |c| "\\#{c}" }
+  end
+
+  # Log the first scenario the engine has loaded, as a boot heartbeat (the
+  # engine's async config/scenario reads settle a frame or more after #boot).
+  def log_boot_state
+    return if @boot_logged
+    scenario = MV::JS.eval(
+      "(typeof TYRANO !== 'undefined' && TYRANO.kag && TYRANO.kag.stat) ? " \
+      "TYRANO.kag.stat.current_scenario : null"
+    )
+    return if scenario.nil? || scenario == ""
+    @boot_logged = true
+    $stderr.puts "[Tyrano] scenario: #{scenario}"
+  rescue StandardError
+    nil
+  end
 
   # Report the pending runtime once. Emscripten drives main_loop every frame, so
   # without the guard this would print on each one.
@@ -1407,6 +1505,7 @@ class Tyrano
     return if @warned_runtime_pending
     @warned_runtime_pending = true
     $stderr.puts "[Tyrano] TyranoScript support is under construction: the " \
-                 "Tyrano host shims and frame pump are not wired yet (M3/M4)."
+                 "embedded JavaScript runtime (quickjs-ng) is not built into " \
+                 "this binary yet."
   end
 end
