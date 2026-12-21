@@ -1157,9 +1157,16 @@ class Tyrano
   $.event = { special: {} };
 
   // ---- ajax / script loading (host XHR is a synchronous local-file reader) --
+  // The host XHR reads local files; drop any cache-buster query/fragment
+  // (Tyrano appends "?<timestamp>" to [loadjs] and loadTextSync URLs).
+  function localUrl(url) {
+    var s = String(url || '');
+    var i = s.search(/[?#]/);
+    return i < 0 ? s : s.slice(0, i);
+  }
   function doAjax(opts) {
     var xhr = new g.XMLHttpRequest();
-    var url = opts.url || '';
+    var url = localUrl(opts.url);
     var method = (opts.type || opts.method || 'GET').toUpperCase();
     xhr.open(method, url, true);
     if (opts.dataType === 'json') xhr.responseType = '';

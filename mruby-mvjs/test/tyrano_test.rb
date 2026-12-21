@@ -80,6 +80,26 @@ assert 'Tyrano.js_available? tracks the embedded runtime' do
   assert_equal MV.js_available?, Tyrano.js_available?
 end
 
+assert 'Tyrano shim ajax ignores cache-buster query strings' do
+  if Tyrano.js_available?
+    MV::JS.eval(Tyrano::JQUERY_SHIM_JS)
+    dir = "mvjs_tyrano_ajax_fixture"
+    begin
+      Dir.mkdir(dir) rescue nil
+      File.open("#{dir}/qtest.txt", "w") { |f| f.write("hello") }
+      MV::JS.base_dir = dir
+      assert_equal "hello", MV::JS.eval(
+        "var __ar = ''; $.ajax({ url: 'qtest.txt?12345', dataType: 'text', " \
+        "success: function (d) { __ar = d; } }); __ar"
+      )
+    ensure
+      MV::JS.base_dir = ""
+      File.delete("#{dir}/qtest.txt") rescue nil
+      Dir.rmdir(dir) rescue nil
+    end
+  end
+end
+
 assert 'Tyrano.runtime_available? tracks the embedded JS runtime' do
   assert_equal Tyrano.js_available?, Tyrano.runtime_available?
 end
