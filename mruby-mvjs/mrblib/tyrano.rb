@@ -1562,6 +1562,15 @@ class Tyrano
   }
   if (!g.scrollTo) g.scrollTo = function () {};
 
+  // Headless dialog/device globals: some Tyrano error/load paths call the
+  // browser alert/confirm/prompt, and [vibrate] calls navigator.vibrate. The
+  // embedded host has no modal UI/haptics, so log and return non-blocking
+  // defaults instead of aborting the frame with a ReferenceError.
+  if (typeof g.alert !== 'function') g.alert = function (msg) { if (g.console) console.log('[alert] ' + msg); };
+  if (typeof g.confirm !== 'function') g.confirm = function () { return false; };
+  if (typeof g.prompt !== 'function') g.prompt = function () { return null; };
+  if (g.navigator && typeof g.navigator.vibrate !== 'function') g.navigator.vibrate = function () { return false; };
+
   // The host does not parse the page; load index.html's head/body into the DOM
   // so engine lookups (the tyrano.css <link>, #tyrano_base) find them.
   try {
