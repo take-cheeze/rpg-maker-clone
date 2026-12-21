@@ -176,7 +176,11 @@ class Tyrano
       c.style = cloneObj(this.style);
       if (this.className !== undefined) c.className = this.className;
       c.id = this.id || '';
-      if (deep) for (var i = 0; i < this.childNodes.length; i++) addChild(c, this.childNodes[i].cloneNode(true));
+      if (deep) for (var i = 0; i < this.childNodes.length; i++) {
+        var ch = this.childNodes[i];
+        if (ch && typeof ch.cloneNode === 'function') addChild(c, ch.cloneNode(true));
+        else addChild(c, makeText(ch && ch.nodeValue != null ? ch.nodeValue : (ch ? ch.textContent : '')));
+      }
       return c;
     };
     el.getElementsByTagName = function (t) {
