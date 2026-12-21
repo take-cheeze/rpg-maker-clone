@@ -256,6 +256,24 @@ assert 'Tyrano shim fadeIn options object calls complete after its duration' do
   end
 end
 
+assert 'Tyrano shim parses stylesheets and cascades computed style' do
+  if Tyrano.js_available?
+    MV::JS.eval(Tyrano::JQUERY_SHIM_JS)
+    MV::JS.eval(
+      "__tyranoAddCSS(\"/* c */ @keyframes spin { 0% { opacity: 0; } 100% { opacity: 1; } } " \
+      ".ta { color: red; font-size: 10px; } #tb { color: blue; } .tc p { margin: 3px; } " \
+      ".ta { color: orange !important; }\");"
+    )
+    MV::JS.eval("var __cd = $(\"<div id='tb' class='ta'><div class='tc'><p>x</p></div></div>\"); $('body').append(__cd);")
+    assert_equal 4, MV::JS.eval("__tyranoRuleCount()")
+    assert_equal "orange", MV::JS.eval("getComputedStyle(__cd[0]).getPropertyValue('color')")
+    assert_equal "10px", MV::JS.eval("getComputedStyle(__cd[0]).getPropertyValue('font-size')")
+    assert_equal "3px", MV::JS.eval("getComputedStyle(__cd.find('p')[0]).getPropertyValue('margin')")
+    MV::JS.eval("__cd.css('color', 'green');")
+    assert_equal "orange", MV::JS.eval("getComputedStyle(__cd[0]).getPropertyValue('color')")
+  end
+end
+
 assert 'Tyrano shim effect calls complete after its duration' do
   if Tyrano.js_available?
     MV::JS.eval(Tyrano::JQUERY_SHIM_JS)
