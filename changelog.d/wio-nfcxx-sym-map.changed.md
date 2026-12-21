@@ -1,0 +1,1 @@
+Wio mrbbc build bumps `3rd/nfcxx` to `714b0a00b` (enabling compact 3-byte def rows under `--strip-symtab` and omitting unused `mrbbc_static_names`) and passes `--sym-map` so `mrbbc_names.rb` resolves method names offline without embedding symbol strings. Cuts Wio internal flash by ~3.9 KiB and QSPI by ~52.9 KiB vs baseline.
