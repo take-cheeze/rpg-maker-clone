@@ -242,3 +242,15 @@ assert 'Tyrano shim fadeIn options object calls complete after its duration' do
     assert_equal "block", MV::JS.eval("__f.css('display')")
   end
 end
+
+assert 'Tyrano shim effect calls complete after its duration' do
+  if Tyrano.js_available?
+    MV::JS.eval(Tyrano::JQUERY_SHIM_JS)
+    MV::JS.eval(
+      "var __ei = 0; var __e = $('<div/>'); " \
+      "__e.effect('shake', { times: 5 }, 100, function () { __ei = 1; });"
+    )
+    MV::JS.pump(7_000_000.0)
+    assert_equal 1, MV::JS.eval("__ei")
+  end
+end
