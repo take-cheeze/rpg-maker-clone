@@ -57,3 +57,31 @@ v99_engine_fault:
 	lrw	r0, v99_engine_crashed
 	mtcr	r0, cr<4, 0>
 	rte
+
+/* PROFILE BUILD ONLY: count the PC the tick interrupted, in 128-byte buckets, then run the firmware's handler. */
+	.text
+	.align	2
+	.global	v99_prof_tick
+v99_prof_tick:
+	subi	r14, r14, 8
+	st.w	r0, (r14, 0)
+	st.w	r1, (r14, 4)
+	mfcr	r0, cr<4, 0>		/* EPC */
+	movih	r1, 0x3800
+	subu	r0, r1
+	movih	r1, 0x28		/* 2.5 MB of PSRAM */
+	cmphs	r0, r1
+	bf	1f
+	movi	r0, 0			/* elsewhere: bucket 0 */
+	br	2f
+1:	lsri	r0, r0, 8
+2:	lsli	r0, r0, 2
+	lrw	r1, v99_prof_buckets
+	addu	r0, r1
+	ld.w	r1, (r0, 0)
+	addi	r1, 1
+	st.w	r1, (r0, 0)
+	ld.w	r0, (r14, 0)
+	ld.w	r1, (r14, 4)
+	addi	r14, r14, 8
+	jmpi	0x38011354
