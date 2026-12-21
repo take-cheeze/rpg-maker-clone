@@ -1312,6 +1312,172 @@ class Tyrano
 })(globalThis);
   JS
 
+  # Minimal Howl/Howler bridge installed after the engine scripts load. The
+  # host has no audio device or decoder, so instead of howler.js's Web Audio
+  # playback it queues plain ops ("bgm_play\t<path>\t<vol>\t<pitch>\t<pos_ms>\t<fadein_ms>",
+  # "se_play\t<path>\t<vol>\t<pitch>", "bgm_stop", ...) that #pump_audio drains
+  # into RGSS::Audio, mirroring MV's AUDIO_BRIDGE_JS.
+  AUDIO_BRIDGE_JS = <<~'JS'
+// Minimal Howl/Howler bridge for TyranoScript on the mruby-mvjs host.
+// The host has no audio device/decoder, so instead of howler.js's Web Audio
+// playback this queues plain ops for Ruby's pump_audio to dispatch to
+// RGSS::Audio. Replaces the fetched howler.js globals after script load.
+(function (g) {
+  var q = g.__tyrano_audioQueue = [];
+  g.__tyrano_drainAudio = function () { var s = q.join('\n'); q.length = 0; return s; };
+
+  function normSrc(src) {
+    if (Object.prototype.toString.call(src) === '[object Array]') src = src[0] || '';
+    return String(src == null ? '' : src).replace(/^\.\//, '');
+  }
+  // Howler volumes are 0..1; RGSS::Audio takes 0..100.
+  function pct(v) {
+    v = Number(v);
+    if (!(v >= 0)) v = 0;
+    if (v > 1) v = 1;
+    return Math.round(v * 100);
+  }
+  // Tyrano stores BGM under data/bgm and sound effects/voices under data/sound.
+  function kindOf(id) { return /^data\/bgm\//.test(id) ? 'bgm' : 'se'; }
+
+  function Howl(opts) {
+    opts = opts || {};
+    this._src = Object.prototype.toString.call(opts.src) === '[object Array]'
+      ? (opts.src[0] || '') : String(opts.src == null ? '' : opts.src);
+    this._id = normSrc(this._src);
+    this._loop = !!opts.loop;
+    this._volume = opts.volume === undefined ? 1 : Number(opts.volume);
+    this._html5 = !!opts.html5;
+    this._seek = 0;
+    this._events = {};
+    this._state = 'loading';
+    this._loading = false;
+    this._playing = false;
+    // analyseAudioForLipSync reaches into howl._sounds[0]._node.connect(...).
+    this._sounds = [{ _node: { connect: function () {}, disconnect: function () {} } }];
+    Howler._howls.push(this);
+    if (opts.preload !== false) this.load();
+  }
+  Howl.prototype.on = function (name, fn) {
+    (this._events[name] || (this._events[name] = [])).push({ fn: fn, once: false });
+    return this;
+  };
+  Howl.prototype.once = function (name, fn) {
+    (this._events[name] || (this._events[name] = [])).push({ fn: fn, once: true });
+    return this;
+  };
+  Howl.prototype.off = function (name, fn) {
+    if (!name) { this._events = {}; return this; }
+    if (!fn) { delete this._events[name]; return this; }
+    this._events[name] = (this._events[name] || []).filter(function (h) { return h.fn !== fn; });
+    return this;
+  };
+  Howl.prototype._emit = function (name, a, b) {
+    var list = (this._events[name] || []).slice();
+    this._events[name] = (this._events[name] || []).filter(function (h) { return !h.once; });
+    for (var i = 0; i < list.length; i++) {
+      try { list[i].fn.call(this, a, b); }
+      catch (e) { if (g.console && g.console.error) g.console.error(e); }
+    }
+  };
+  Howl.prototype.load = function () {
+    if (this._loading || this._state === 'loaded') return this;
+    this._loading = true;
+    var self = this;
+    g.setTimeout(function () {
+      self._loading = false;
+      if (self._state === 'unload') return;
+      self._state = 'loaded';
+      self._emit('load');
+    }, 0);
+    return this;
+  };
+  Howl.prototype.state = function () { return this._state; };
+  Howl.prototype.playing = function () { return this._playing; };
+  Howl.prototype.play = function (sprite) {
+    var kind = kindOf(this._id);
+    this._playing = true;
+    if (kind === 'bgm') {
+      q.push('bgm_play\t' + this._id + '\t' + pct(this._volume) + '\t100\t' +
+             Math.round((this._seek || 0) * 1000) + '\t0');
+    } else {
+      q.push('se_play\t' + this._id + '\t' + pct(this._volume) + '\t100');
+    }
+    this._seek = 0;
+    this._emit('play');
+    return this;
+  };
+  Howl.prototype.stop = function () {
+    if (kindOf(this._id) === 'bgm') q.push('bgm_stop'); else q.push('se_stop');
+    this._playing = false;
+    return this;
+  };
+  Howl.prototype.pause = function () {
+    this.stop();
+    return this;
+  };
+  Howl.prototype.unload = function () {
+    if (this._playing) this.stop();
+    this._state = 'unload';
+    var i = Howler._howls.indexOf(this);
+    if (i >= 0) Howler._howls.splice(i, 1);
+    return this;
+  };
+  Howl.prototype.volume = function (v) {
+    if (v === undefined) return this._volume;
+    this._volume = Number(v) || 0;
+    if (this._playing && kindOf(this._id) === 'bgm') q.push('bgm_volume\t' + pct(this._volume));
+    return this;
+  };
+  Howl.prototype.fade = function (from, to, ms) {
+    this._volume = to;
+    ms = Number(ms) || 0;
+    var self = this;
+    if (kindOf(this._id) === 'bgm') {
+      if (to <= 0) {
+        q.push('bgm_fade\t' + ms);
+      } else {
+        // Fade-in: RGSS::Audio.bgm_play's fadein restarts the track from 0.
+        q.push('bgm_play\t' + this._id + '\t' + pct(to) + '\t100\t0\t' + ms);
+      }
+    }
+    g.setTimeout(function () { self._emit('fade'); }, ms);
+    return this;
+  };
+  Howl.prototype.seek = function (pos) {
+    if (pos === undefined) return this._seek;
+    this._seek = Number(pos) || 0;
+    return this;
+  };
+  Howl.prototype.rate = function () { return 1; };
+
+  var Howler = {
+    _howls: [],
+    ctx: {
+      state: 'running',
+      destination: {},
+      currentTime: 0,
+      sampleRate: 44100,
+      resume: function () { return Promise.resolve(); },
+      createAnalyser: function () {
+        return {
+          fftSize: 32, frequencyBinCount: 16,
+          connect: function () {}, disconnect: function () {},
+          getByteTimeDomainData: function (arr) { for (var i = 0; i < arr.length; i++) arr[i] = 128; }
+        };
+      }
+    },
+    volume: function () { return 1; },
+    stop: function () {},
+    mute: function () {},
+    unload: function () {}
+  };
+
+  g.Howl = Howl;
+  g.Howler = Howler;
+})(globalThis);
+  JS
+
   # Recognise a TyranoScript project layout from the list of paths it contains
   # (relative, as produced by a directory walk). Pure Ruby, no JS runtime.
   def self.satisfied?(paths)
@@ -1352,6 +1518,32 @@ class Tyrano
   # still being brought up (M3/M4), so a booted game may not yet draw.
   def self.runtime_available?
     js_available?
+  end
+
+  # Parse one op line from __tyrano_drainAudio (see AUDIO_BRIDGE_JS) into a
+  # call tuple for .apply_audio_op. Paths are game-relative ("data/bgm/...").
+  def self.parse_audio_op(line)
+    p = line.split("\t")
+    case p[0]
+    when "bgm_play" then [:bgm_play, p[1], p[2].to_f, p[3].to_f, (p[4] || 0).to_i, (p[5] || 0).to_i]
+    when "bgm_volume" then [:bgm_volume, p[1].to_f]
+    when "bgm_fade" then [:bgm_fade, p[1].to_i]
+    when "bgm_stop" then [:bgm_stop]
+    when "se_play" then [:se_play, p[1], p[2].to_f, p[3].to_f]
+    when "se_stop" then [:se_stop]
+    end
+  end
+
+  # Dispatch a parsed op (see .parse_audio_op) to RGSS::Audio.
+  def self.apply_audio_op(call)
+    case call[0]
+    when :bgm_play then RGSS::Audio.bgm_play(call[1], call[2], call[3], call[4], call[5])
+    when :bgm_volume then RGSS::Audio.bgm_volume(call[1])
+    when :bgm_fade then RGSS::Audio.bgm_fade(call[1])
+    when :bgm_stop then RGSS::Audio.bgm_stop
+    when :se_play then RGSS::Audio.se_play(call[1], call[2], call[3])
+    when :se_stop then RGSS::Audio.se_stop
+    end
   end
 
   # JS for one synthetic DOM mouse event (Tyrano's key_mouse plugin binds
@@ -1402,10 +1594,13 @@ class Tyrano
         $stderr.puts "[Tyrano] error loading #{script}: #{e.message}"
       end
     end
+    # Route the engine's Howler calls to RGSS::Audio (installed after howler.js
+    # defined its globals; the bridge replaces them).
+    MV::JS.eval(AUDIO_BRIDGE_JS)
+
     # The engine's own bootstrap is jQuery's ready callback ($(function () {
     # TYRANO.init(); })) in tyrano.js, queued on the host timer and fired by
-    # the next MV::JS.pump from main_loop. M3/M4: remaining host shims (audio,
-    # canvas presentation, input) land here.
+    # the next MV::JS.pump from main_loop. M3/M4: canvas presentation lands here.
     begin
       MV::JS.eval("if (typeof window.onload === 'function') { window.onload(); }")
     rescue StandardError => e
@@ -1427,6 +1622,7 @@ class Tyrano
     sync_input
     sync_mouse
     pump_frame
+    pump_audio
     log_boot_state
     # M3/M4: present the engine's DOM/canvas frame on-screen here.
     RGSS::Input.update
@@ -1476,6 +1672,21 @@ class Tyrano
   def pump_frame
     @clock = (@clock || 0.0) + 1000.0 / 60.0
     MV::JS.pump(@clock)
+  end
+
+  # Drain the audio ops the Howl bridge queued into RGSS::Audio.
+  def pump_audio
+    data = MV::JS.eval(
+      "(typeof __tyrano_drainAudio === 'function') ? __tyrano_drainAudio() : ''"
+    )
+    return unless data.is_a?(String) && !data.empty?
+    data.split("\n").each do |line|
+      next if line.empty?
+      call = self.class.parse_audio_op(line)
+      self.class.apply_audio_op(call) if call
+    end
+  rescue StandardError => e
+    $stderr.puts "[Tyrano] audio error: #{e.message}"
   end
 
   # Emit keydown/keyup edges on `document` for RGSS::Input changes. Tyrano's
