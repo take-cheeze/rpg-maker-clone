@@ -1,0 +1,1 @@
+Wio mrbbc build now uses the default `recv_guards` and `inline_calls` settings (dropping `--no-recv-guards --no-inline-calls`), raising `direct_static_sends` from 3,404 to 7,453 with zero extra RAM (FLASH 465,996 B / 91.75%, QSPI 1,379,180 B / 87.69%).
