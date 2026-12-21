@@ -100,6 +100,19 @@ assert 'Tyrano shim ajax ignores cache-buster query strings' do
   end
 end
 
+assert 'Tyrano shim synthesizes animationend for animated elements' do
+  if Tyrano.js_available?
+    MV::JS.eval(Tyrano::JQUERY_SHIM_JS)
+    MV::JS.eval(
+      "var __ae = 0; var __a = $('<div/>'); " \
+      "__a.css('animation-duration', '100ms').addClass('animated fadeIn').one('animationend', " \
+      "function () { __ae = 1; });"
+    )
+    MV::JS.pump(8_000_000.0)
+    assert_equal 1, MV::JS.eval("__ae")
+  end
+end
+
 assert 'Tyrano.runtime_available? tracks the embedded JS runtime' do
   assert_equal Tyrano.js_available?, Tyrano.runtime_available?
 end
@@ -258,5 +271,17 @@ assert 'Tyrano shim parses stylesheets and cascades computed style' do
     assert_equal "3px", MV::JS.eval("getComputedStyle(__cd.find('p')[0]).getPropertyValue('margin')")
     MV::JS.eval("__cd.css('color', 'green');")
     assert_equal "orange", MV::JS.eval("getComputedStyle(__cd[0]).getPropertyValue('color')")
+  end
+end
+
+assert 'Tyrano shim effect calls complete after its duration' do
+  if Tyrano.js_available?
+    MV::JS.eval(Tyrano::JQUERY_SHIM_JS)
+    MV::JS.eval(
+      "var __ei = 0; var __e = $('<div/>'); " \
+      "__e.effect('shake', { times: 5 }, 100, function () { __ei = 1; });"
+    )
+    MV::JS.pump(7_000_000.0)
+    assert_equal 1, MV::JS.eval("__ei")
   end
 end

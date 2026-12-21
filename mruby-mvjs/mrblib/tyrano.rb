@@ -70,7 +70,11 @@ class Tyrano
       var addStyleApi = function (style, name, fn) {
         try { Object.defineProperty(style, name, { value: fn, configurable: true, enumerable: false }); } catch (e) { style[name] = fn; }
       };
-      addStyleApi(el.style, 'setProperty', function (k, v) { this[camel(k)] = v; });
+      addStyleApi(el.style, '_el', el);
+      addStyleApi(el.style, 'setProperty', function (k, v) {
+        this[camel(k)] = v;
+        if (/animation(-duration)?$/i.test(String(k))) scheduleAnimationEnd(this._el);
+      });
       addStyleApi(el.style, 'removeProperty', function (k) { var old = this[camel(k)]; delete this[camel(k)]; return old || ''; });
       addStyleApi(el.style, 'getPropertyValue', function (k) { return this[camel(k)] === undefined ? '' : this[camel(k)]; });
     }
@@ -942,12 +946,17 @@ class Tyrano
       if (!this.style) this.style = {};
       this.style[cname] = v;
       try { this.style.setProperty && this.style.setProperty(name, v); } catch (e) {}
+      if (cname === 'animation' || cname === 'animationDuration') scheduleAnimationEnd(this);
     });
     return this;
   };
   $.fn.addClass = function (cls) {
     var list = String(cls).split(/\s+/).filter(Boolean);
-    this.each(function () { for (var i = 0; i < list.length; i++) addClass(this, list[i]); });
+    var animated = list.indexOf('animated') >= 0 || list.indexOf('animchar') >= 0;
+    this.each(function () {
+      for (var i = 0; i < list.length; i++) addClass(this, list[i]);
+      if (animated) scheduleAnimationEnd(this);
+    });
     return this;
   };
   $.fn.removeClass = function (cls) {
@@ -1093,6 +1102,33 @@ class Tyrano
     var ms = (typeof duration === 'number' && duration > 0) ? duration : 0;
     g.setTimeout(function () { cb.call(el); }, ms);
   }
+  // CSS animations do not run on this host (no CSS engine), and CSS events
+  // such as animationend never fire on their own. Tyrano's transitions and
+  // text effects wait on animationend, so synthesize it after the element's
+  // animation-duration when an animated class or animation style is applied.
+  function animationDurationMs(el) {
+    var st = el && el.style;
+    if (!st) return 0;
+    var d = st.animationDuration;
+    if (!d && typeof st.animation === 'string') {
+      var m = String(st.animation).match(/([\d.]+)(ms|s)\b/);
+      if (m) d = m[1] + m[2];
+    }
+    if (!d) return 0;
+    var mm = String(d).trim().match(/^([\d.]+)(ms|s)?$/);
+    if (!mm) return 0;
+    return parseFloat(mm[1]) * (mm[2] === 's' ? 1000 : 1);
+  }
+  function scheduleAnimationEnd(el) {
+    if (!el || el.nodeType !== 1) return;
+    var gen = (el._animGen || 0) + 1;
+    el._animGen = gen;
+    var ms = animationDurationMs(el);
+    g.setTimeout(function () {
+      if (el._animGen !== gen) return;
+      jqTrigger(el, 'animationend');
+    }, ms > 0 ? ms : 10);
+  }
   function parseAnimationArgs(arg, cb) {
     var out = { duration: 0, complete: cb };
     if (arg && typeof arg === 'object') {
@@ -1146,6 +1182,15 @@ class Tyrano
   };
   $.fn.slideUp = $.fn.fadeOut;
   $.fn.slideDown = $.fn.fadeIn;
+  // jQuery UI's effect() is what [quake]/[shake] call; with no CSS engine the
+  // visual shake is a no-op, but the completion callback still runs after the
+  // duration so a waiting tag can advance.
+  $.fn.effect = function (name, options, duration, cb) {
+    if (typeof duration === 'function') { cb = duration; duration = 0; }
+    var a = parseAnimationArgs(duration, cb);
+    animationComplete(this[0], a.duration, a.complete);
+    return this;
+  };
 
   // ---- static jQuery API --------------------------------------------------
   $.extend = function () {

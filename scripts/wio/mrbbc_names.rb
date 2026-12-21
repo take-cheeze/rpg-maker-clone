@@ -43,9 +43,16 @@ module MrbbcNames
   end
 
   # { 'mrb_m12' => 'Foo#bar', 'mrb_b3' => 'Foo#bar/b0', ... } for the IR's lines
-  def names(lines)
+  # sym_map: optional path to mrbbc_lower --sym-map output ("<index>\t<name>") for --strip-symtab builds.
+  def names(lines, sym_map = nil)
     data = {}
     symtab = []
+    if sym_map && File.file?(sym_map)
+      File.foreach(sym_map) do |l|
+        idx, name = l.chomp.split("\t", 2)
+        symtab[idx.to_i] = name if name
+      end
+    end
     defn = [] # a non-indexed def table's names, in row order (mrbbc_defn)
     drom = {}
     funcs = {}
@@ -173,7 +180,8 @@ end
 if $PROGRAM_NAME == __FILE__
   abort 'usage: mrbbc_names.rb place WORLD.ir HOT_LIST OUT [WORLD.o OBJDUMP]' unless [4, 6].include?(ARGV.size) && ARGV[0] == 'place'
   _, ir, hot, out, object, objdump = ARGV
-  fn = MrbbcNames.names(File.foreach(ir)).invert
+  sym_map = ENV['MRBBC_SYM_MAP']
+  fn = MrbbcNames.names(File.foreach(ir), sym_map).invert
   want = MrbbcNames.hot_list(hot)
   found = want.filter_map { |n| fn[n] }
   rules = found.map { |f| "internal #{f}\n" }
