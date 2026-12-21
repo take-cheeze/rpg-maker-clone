@@ -170,7 +170,7 @@ NFCXX="$nfcxx" ruby -e '
   # --strip-symtab (in place of --sym-ids): names are indexed into mrbbc_symtab without a name string per symbol
   prune = ENV["WIO_MRBBC_PRUNE"] == "0" ? [] : ["--prune-uncalled", "--keep-names=#{work}/keep_names.txt"]
   entries = %w[initialize/1 main_loop/0 current_scene_name/0].map { |name| "--entry-point=RPG2k##{name}" }
-  args = entries + ["--value=4", "--pointer=4", "--no-ic", "--call-error-bytes=#{err_bytes}", "--max-depth=#{max_depth}", "--no-ver-loops", "--no-ver-regions", "--no-enter-inline", "--no-rt-direct", "--shared-dispatch", "--flat-dispatch", "--no-flt-inline", "--no-mul-inline", "--no-live-roots", "--strip-symtab", "--def-rows3", "--sym-map=#{work}/sym_map.txt", "--ivar-slot-hints", "--without-gem=mruby-time", "--without-gem=mruby-proc-ext", "--static-mixins", "--no-recv-guards", "--no-inline-calls"] + static_const + acc_hints.to_s.split + ENV.fetch("MRBBC_LOWER_EXTRA", "").split + prune + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]
+  args = entries + ["--value=4", "--pointer=4", "--no-ic", "--call-error-bytes=#{err_bytes}", "--max-depth=#{max_depth}", "--no-ver-loops", "--no-ver-regions", "--no-enter-inline", "--no-rt-direct", "--shared-dispatch", "--flat-dispatch", "--no-flt-inline", "--no-mul-inline", "--no-live-roots", "--strip-symtab", "--def-rows3", "--sym-map=#{work}/sym_map.txt", "--ivar-slot-hints", "--without-gem=mruby-time", "--without-gem=mruby-proc-ext", "--static-mixins"] + static_const + acc_hints.to_s.split + ENV.fetch("MRBBC_LOWER_EXTRA", "").split + prune + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]
   ir = IO.popen([lower, *args], &:read)
   abort("mrbbc_lower failed") unless $?.success?
   File.write("#{work}/world.ir", ir)

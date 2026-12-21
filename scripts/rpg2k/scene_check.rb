@@ -14380,6 +14380,70 @@ check "Enemy Encounter scene: a downed ally is offered as a Battle Item target, 
      'the queued Item command targets the downed ally, not just the living one'
 end
 
+# A downed second actor, with skill 1 an ally-scope skill that cures Death
+# (state_effects[0], id 1) -- or, with `cures_death: false`, a plain heal
+# that does not. The skill's own resolution gate is Game::Battle#
+# command_targets_dead_ok?; this stub only has to make the picker offer
+# (or not offer) the corpse, the same shape the item check above pins.
+class BattleReviveSkillParty < BattleMagicParty
+  def initialize(cures_death: true)
+    super()
+    @hero2 = BattleStubActor.new(atk: 10, agi: 5, mp: 5, hp: 150, id: 2)
+    @hero2.hp = 0
+    @actors = [@hero, @hero2]
+    @cures_death = cures_death
+  end
+
+  def db_skill(id)
+    id == 1 ? OpenStruct.new(name: 'Revive', scope: 3, state_effects: @cures_death ? [1] : [],
+                             reverse_state_effect: false) : nil
+  end
+
+  def battle_skill_command(_sk, _caster, _target, free: false)
+    { cost: free ? 0 : 3, hp: 20, mp: 0, cured: @cures_death ? [1] : [], chance: 100 }
+  end
+end
+
+check 'Enemy Encounter scene: a Death-curing skill offers a downed ally as its target' do
+  ic = Game::Interpreter::Cmd
+  auto = page(trigger: 3)
+  auto.event_commands = battle_event_commands(ic)
+  scene = new_scene({ 1 => event(2, 2, auto) })
+  st = scene.instance_variable_get(:@state)
+  st.instance_variable_set(:@party, BattleReviveSkillParty.new)
+  ui = battle_to_command(scene)
+  press_key(scene, RGSS::Input::DOWN) # Attack -> Skill
+  press_key(scene, RGSS::Input::C)    # open the skill list
+  press_key(scene, RGSS::Input::C)    # choose Revive -> ally target
+  eq :ally_target, ui.phase
+  targets = scene.instance_variable_get(:@battle).send(:battle_ally_targets)
+  eq 2, targets.length, 'the downed ally is still offered, not excluded from the picker'
+  ok targets.any?(&:dead?), 'one of the offered targets is the downed ally'
+  press_key(scene, RGSS::Input::DOWN)
+  eq 1, ui.ally_i, 'the cursor can reach the downed ally'
+  press_key(scene, RGSS::Input::C) # confirm on the downed ally
+  eq :animate, ui.phase
+  eq ui.allies[1], ui.allies[0].command[:target],
+     'the queued Skill command targets the downed ally, not just the living one'
+end
+
+check 'Enemy Encounter scene: a plain heal skill still excludes a downed ally' do
+  ic = Game::Interpreter::Cmd
+  auto = page(trigger: 3)
+  auto.event_commands = battle_event_commands(ic)
+  scene = new_scene({ 1 => event(2, 2, auto) })
+  st = scene.instance_variable_get(:@state)
+  st.instance_variable_set(:@party, BattleReviveSkillParty.new(cures_death: false))
+  ui = battle_to_command(scene)
+  press_key(scene, RGSS::Input::DOWN) # Attack -> Skill
+  press_key(scene, RGSS::Input::C)    # open the skill list
+  press_key(scene, RGSS::Input::C)    # choose the heal -> ally target
+  eq :ally_target, ui.phase
+  targets = scene.instance_variable_get(:@battle).send(:battle_ally_targets)
+  eq 1, targets.length, 'a heal that cannot cure Death offers only the living'
+  ok targets.none?(&:dead?), 'the downed ally is not a heal target'
+end
+
 check 'Enemy Encounter scene: draws a battler sprite per enemy, hidden on death' do
   ic = Game::Interpreter::Cmd
   auto = page(trigger: 3)

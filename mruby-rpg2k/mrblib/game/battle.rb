@@ -3156,7 +3156,11 @@ module Game
       when 1 # all enemies
         queue_auto_battle_group_skill(b, sk, sid, @enemies.reject(&:out_of_play?))
       when 4 # all allies
-        queue_auto_battle_group_skill(b, sk, sid, @allies.reject { |a| a.dead? })
+        # Whole roster, KO'd included: #apply_command_all filters a
+        # non-Death-curing volley back to the living at resolution, and
+        # #auto_battle_heal_rank already scores a KO'd ally for a
+        # Death-curing skill, so pre-filtering here only hid revives.
+        queue_auto_battle_group_skill(b, sk, sid, @allies)
       when 0 # single enemy
         best = auto_battle_best_target(@enemies) { |t| auto_battle_damage_rank(b, sk, t) }
         best ? queue_single_auto_battle_skill(b, sk, sid, best) : command_skip(b)
