@@ -149,6 +149,12 @@ NFCXX="$nfcxx" ruby -e '
   natives.uniq!
   # mruby-rgss/src/lib.cxx only wraps Class.new under #ifdef MRB_VM_FREE (not Wio); keeping "new" here disables g_new_safe.
   natives.delete("new")
+  owners = src.scan(/mrb_define_(?:class|module)(?:_under)?\s*\([^)]*?"([A-Z][A-Za-z0-9_]*)"/).flatten
+  owners += src.scan(/mrb_(?:class|module)_get(?:_under)?\s*\([^)]*?"([A-Z][A-Za-z0-9_]*)"/).flatten
+  owners += src.scan(/mrb_const_get\s*\([^)]*?"([A-Z][A-Za-z0-9_]*)"/).flatten
+  owners += %w[File IO StringIO]
+  File.write("#{work}/native_owners.txt", owners.uniq.sort.join("\n") + "\n")
+  native_owners_flag = ENV["WIO_NATIVE_OWNERS"] == "0" ? [] : ["--native-owners=#{work}/native_owners.txt"]
   # --prune-uncalled: the names C code may call by name (string literals and MRB_SYM of the gems, the app and the runtime)
   rt = File.join(ENV.fetch("NFCXX"), "tests/mrbbc/runtime")
   csrc = src + Dir.glob("#{root}/app/wio/**/*.{c,cpp,cxx,h,hxx}").map { |f| File.read(f) }.join("\n") +
@@ -170,7 +176,7 @@ NFCXX="$nfcxx" ruby -e '
   # --strip-symtab (in place of --sym-ids): names are indexed into mrbbc_symtab without a name string per symbol
   prune = ENV["WIO_MRBBC_PRUNE"] == "0" ? [] : ["--prune-uncalled", "--keep-names=#{work}/keep_names.txt"]
   entries = %w[initialize/1 main_loop/0 current_scene_name/0].map { |name| "--entry-point=RPG2k##{name}" }
-  args = entries + ["--value=4", "--pointer=4", "--no-ic", "--call-error-bytes=#{err_bytes}", "--max-depth=#{max_depth}", "--no-ver-loops", "--no-ver-regions", "--no-enter-inline", "--no-rt-direct", "--shared-dispatch", "--flat-dispatch", "--no-flt-inline", "--no-mul-inline", "--no-live-roots", "--strip-symtab", "--def-rows3", "--sym-map=#{work}/sym_map.txt", "--ivar-slot-hints", "--without-gem=mruby-time", "--without-gem=mruby-proc-ext", "--static-mixins"] + static_const + acc_hints.to_s.split + ENV.fetch("MRBBC_LOWER_EXTRA", "").split + prune + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]
+  args = entries + ["--value=4", "--pointer=4", "--no-ic", "--call-error-bytes=#{err_bytes}", "--max-depth=#{max_depth}", "--no-ver-loops", "--no-ver-regions", "--no-enter-inline", "--no-rt-direct", "--shared-dispatch", "--flat-dispatch", "--no-flt-inline", "--no-mul-inline", "--no-live-roots", "--strip-symtab", "--def-rows3", "--sym-map=#{work}/sym_map.txt", "--ivar-slot-hints", "--without-gem=mruby-time", "--without-gem=mruby-proc-ext", "--static-mixins"] + static_const + acc_hints.to_s.split + ENV.fetch("MRBBC_LOWER_EXTRA", "").split + prune + native_owners_flag + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]
   ir = IO.popen([lower, *args], &:read)
   abort("mrbbc_lower failed") unless $?.success?
   File.write("#{work}/world.ir", ir)
@@ -202,6 +208,7 @@ RT_FLAGS=(
   -DMRBBC_NO_SYM_CACHE=1 -DMRBBC_NO_GVAR_CACHE=1 -DMRBBC_NO_IVAR_CACHE=1 -DMRBBC_POOL_CHUNK=1024 -DMRBBC_POOL_SMALL=256 -DMRBBC_POOL_GRAN=8 -DMRBBC_NO_ESC_POOL=1 -DMRBBC_NARROW_HDR=1
   -include "$work/mrbbc_used.h"
 )
+[ -n "${MRBBC_RT_EXTRA:-}" ] && read -r -a _rt_extra <<< "$MRBBC_RT_EXTRA" && RT_FLAGS+=("${_rt_extra[@]}")
 ruby "$nfcxx/scripts/mrbbc-used-builtins.rb" "$work/world.ir" "$rt" > "$work/mrbbc_used.h"
 rm -rf "$work/rx_objs"
 mkdir -p "$work/rx_objs"

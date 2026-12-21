@@ -1376,9 +1376,7 @@ class Tyrano
       var ch = body.charAt(i);
       if (quote) {
         buf += ch;
-        // Compare by char code: a `'\\'` literal in this heredoc is
-        // decoded to a lone backslash by mrbbc's emitter, leaving the
-        // string unterminated (QuickJS: "unexpected end of string").
+        // 92 = backslash: a literal "\\" would be decoded by the dash heredoc.
         if (ch === quote && body.charCodeAt(i - 1) !== 92) quote = null;
         continue;
       }
