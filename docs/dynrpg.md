@@ -6,5 +6,7 @@ cannot run in this runtime, so only the plugin-facing protocol is supported: a C
 
 - Parameters follow DynRPG's event-comment rules: numbers (integers; a fraction is dropped), `"strings"` (`""` is a
   quote), tokens, `V12` / `VV12` variable references and `N3` / `NV3` actor names.
+- `Game::DynRPG.add_plugin(obj)` adds a plugin object; `on_new_game(state)` and `on_frame(state)` (DynRPG's
+  `onNewGame` / `onFrame`) are called if it defines them.
 - An `@command` with no handler is logged once and skipped.
-- Not supported: the C++ callbacks (`onFrame`, `onDrawScreen`, `onEventCommand`, ...) and the `RPG::*` game objects.
+- Not supported: the C++ callbacks (`onDrawScreen`, `onEventCommand`, ...) and the `RPG::*` game objects.

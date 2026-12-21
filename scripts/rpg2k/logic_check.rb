@@ -24231,6 +24231,20 @@ check 'DynRPG plain and unregistered comments are ignored, the latter logged onc
   eq 1, out.scan('no plugin registered for @nothere').size
 end
 
+check 'DynRPG plugin objects get on_new_game / on_frame and may skip callbacks' do
+  Game::DynRPG.clear
+  log = []
+  full = Object.new
+  full.define_singleton_method(:on_new_game) { |st| log << [:new, st] }
+  full.define_singleton_method(:on_frame) { |st| log << [:frame, st] }
+  Game::DynRPG.add_plugin(full)
+  Game::DynRPG.add_plugin(Object.new)
+  Game::DynRPG.new_game(:s)
+  Game::DynRPG.frame(:s)
+  eq [[:new, :s], [:frame, :s]], log
+  Game::DynRPG.clear
+end
+
 # -- summary ------------------------------------------------------------------
 
 if $failures.zero?

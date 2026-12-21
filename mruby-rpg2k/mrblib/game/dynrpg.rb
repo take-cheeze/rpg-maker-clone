@@ -26,8 +26,23 @@ module Game
 
     @handlers = {}
     @warned = {}
+    @plugins = []
 
     class << self
+      # Adds a plugin object. It may define `on_new_game(state)` and `on_frame(state)` (DynRPG's onNewGame and
+      # onFrame, run once per map-scene update); callbacks it lacks are skipped.
+      def add_plugin(plugin)
+        @plugins << plugin
+      end
+
+      def new_game(state)
+        @plugins.each { |p| p.on_new_game(state) if p.respond_to?(:on_new_game) }
+      end
+
+      def frame(state)
+        @plugins.each { |p| p.on_frame(state) if p.respond_to?(:on_frame) }
+      end
+
       # Registers +block+ for `@name`; it gets `(params, interpreter)` and may call any Interpreter reader.
       def register(name, &block)
         @handlers[name.to_s.downcase] = block
@@ -41,6 +56,7 @@ module Game
       def clear
         @handlers = {}
         @warned = {}
+        @plugins = []
       end
 
       # Runs the comment +text+ (lines joined by "\n"). Returns true when a plugin handled it; a plain comment, or

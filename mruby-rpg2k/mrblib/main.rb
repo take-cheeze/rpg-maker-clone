@@ -1005,6 +1005,7 @@ class RPG2k
       state.seed_vehicle_positions map_tree
     end
     state.map = map
+    Game::DynRPG.new_game(state)
     # The title scene itself goes only once the map is built, so a data problem
     # puts its view back (#restore_top_view) instead of leaving a blank screen.
     scene = Scene::Map.new(self, state)

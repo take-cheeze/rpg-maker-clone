@@ -31,6 +31,7 @@ load File.join(lib, 'game.rb')
 require_relative 'native_stand_ins'
 load File.join(lib, 'game', 'battle.rb')
 load File.join(lib, 'game', 'battle_support.rb') # Game::Map#sync_layers_to_unit lives here
+load File.join(lib, 'game', 'dynrpg.rb')
 
 # -- tiny test framework (same shape as scene_check.rb) -----------------------
 
