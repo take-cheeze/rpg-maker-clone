@@ -38,7 +38,7 @@ class Tyrano
   # selectors, the $.fn methods, events, $.ajax/getScript backed by the host's
   # local-file XHR, and $.extend/trim/each. It also loads index.html's
   # head/body into the DOM, since the host does not parse the page.
-  JQUERY_SHIM_JS = <<~'JS'
+  JQUERY_SHIM_JS = <<-'JS'
 // Limited jQuery-compatible layer for TyranoScript on the mruby-mvjs host.
 // Replaces the fetched jQuery 3.6: jQuery's load-time feature detection needs a
 // real browser DOM (nodeType/createDocumentFragment/cloneNode/lastChild), while
@@ -1592,7 +1592,7 @@ class Tyrano
   # playback it queues plain ops ("bgm_play\t<path>\t<vol>\t<pitch>\t<pos_ms>\t<fadein_ms>",
   # "se_play\t<path>\t<vol>\t<pitch>", "bgm_stop", ...) that #pump_audio drains
   # into RGSS::Audio, mirroring MV's AUDIO_BRIDGE_JS.
-  AUDIO_BRIDGE_JS = <<~'JS'
+  AUDIO_BRIDGE_JS = <<-'JS'
 // Minimal Howl/Howler bridge for TyranoScript on the mruby-mvjs host.
 // The host has no audio device/decoder, so instead of howler.js's Web Audio
 // playback this queues plain ops for Ruby's pump_audio to dispatch to
