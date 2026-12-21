@@ -22613,6 +22613,34 @@ check 'battle: a Forced-AI actor revives a downed ally instead of attacking' do
   ok b.command[:hp] > 0, 'a positive (recovery) amount, not a negative (attack) one'
 end
 
+check 'battle: a Forced-AI actor\'s all-ally revive volley includes a downed ally' do
+  # Scope 4's queue used to reject dead allies before queuing, so a
+  # party-wide Death-curing skill could never stand anyone up even though
+  # #apply_command_all already filters a non-curing volley back to the
+  # living at resolution and #auto_battle_heal_rank scores a downed ally
+  # for exactly this skill shape.
+  revive = FakeAiSkill.new(name: 'Full Revive', scope: 4, power: 5000, sp_cost: 6,
+                           affect_hp: true, state_effects: [true])
+  skills = { 1 => revive }
+  st = force_ai_state(skills)
+  hero = st.party.actor_by_id(1)
+  hero.learn_skill(1)
+  ai = FakeAiEnv.new(skills, st)
+  downed = combatant('Downed', 0, 0, 4, 100)
+  downed.hp = 0
+  foe = combatant('Foe', 0, 0, 5, 100)
+  bat = Game::Battle.new([Game::Battle.from_actor(hero), downed], [foe], Game::Rng.new(1),
+                         nil, false, false, false, false, nil, ai)
+  b = bat.allies.first
+  bat.choose_auto_battle_command(b)
+  eq :skill, b.command[:kind]
+  eq 1, b.command[:skill_id]
+  ok b.command[:all], 'the volley is queued as an all-target command'
+  eq %w[Hero Downed], b.command[:targets].map { |t| t[:target].name },
+     'the downed ally is in the volley, not pre-filtered out'
+  ok (b.command[:cured] || []).include?(Game::States::DEATH_ID), 'and it cures Death'
+end
+
 check 'battle: a non-Forced-AI actor is completely unaffected by #choose_auto_battle_command wiring' do
   # force_ai defaults false when the row (or a fixture) never sets it at all
   # -- #skip_restricted_actors over in Scene::Map never even calls
