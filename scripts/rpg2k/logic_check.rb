@@ -15284,6 +15284,26 @@ check 'battle: an all-party antidote cures the status from each afflicted ally' 
   ok a2.state?(4), 'a2 keeps its other status'
 end
 
+check 'battle: an all-party ko_only item cures only the downed targets, per-target' do
+  # A 蘇生専用 all-party item cures Death only on members who actually fell
+  # (Game::Party#battle_item_command returns cured: [] for a still-standing
+  # target). The volley must carry that per-target cure list, not one
+  # shared list taken from the first target -- with a living ally first,
+  # a shared list was [] and the KO'd member was never revived at all.
+  healer = combatant('Healer', 0, 0, 20, 100)        # acts first
+  a1 = combatant('A1', 0, 0, 5, 100); a1.states = [3]
+  a2 = combatant('A2', 0, 0, 5, 100); a2.hp = 0; a2.states = [1]
+  b = Game::Battle.new([healer, a1, a2], [combatant('Foe', 0, 0, 1, 1)], Game::Rng.new(1))
+  b.command_item_all(healer,
+                     [{ target: a1, hp: 0, cured: [] },
+                      { target: a2, hp: 25, cured: [Game::States::DEATH_ID] }],
+                     item_id: 7, name: 'Revive All')
+  b.run_round
+  ok !a2.dead?, 'the downed ally is revived'
+  eq 25, a2.hp, 'revival layers the item heal on the 1 HP cure floor'
+  ok a1.state?(3), 'the living ally keeps its status -- ko_only touches only the downed'
+end
+
 check 'Party#item_all_allies? flags a whole-party item (scope 1)' do
   st = item_party({ 5 => fake_item(type: 6, scope: 1, rhp: 20),
                     6 => fake_item(type: 6, scope: 0, rhp: 20) })

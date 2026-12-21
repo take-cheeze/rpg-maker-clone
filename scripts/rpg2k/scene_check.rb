@@ -13456,6 +13456,63 @@ check 'Enemy Encounter scene: a special item invoking an enemy-scope skill ' \
   ok entry[:item_id] == BattleSkillItemParty::BOMB_ID, "the log entry carries the item's id"
 end
 
+# A party whose second member is already KO'd, carrying a scope-1
+# 蘇生専用 (ko_only) revive item -- Game::Party#battle_item_command's
+# per-target math is covered by rpg2k_logic_check; this stub only has to
+# hand the scene the same per-target shape (nothing at all for a standing
+# target, HP + Death cure for a downed one), so the check below stays about
+# the RGSS wiring: does #apply_pending_item_all keep each target's own
+# cure list, instead of taking one shared list from the first (living)
+# target and queueing the whole volley with no cures at all?
+class BattleKoOnlyReviveParty < BattleMagicParty
+  REVIVE_ID = 9
+
+  def initialize
+    super
+    @actors = [@hero, BattleStubActor.new(id: 2, name: 'Fallen', hp: 0, states: [1])]
+    @items[REVIVE_ID] = 1
+  end
+
+  def db_item(id)
+    return OpenStruct.new(name: 'Revive All', type: Game::Party::ITEM_MEDICINE,
+                          scope: 1, ko_only: true) if id == REVIVE_ID
+
+    super
+  end
+
+  def battle_item_command(_it, target)
+    return { hp: 0, mp: 0, cured: [] } unless target.dead?
+
+    { hp: 25, mp: 0, cured: [Game::States::DEATH_ID] }
+  end
+end
+
+check 'Enemy Encounter scene: an all-party ko_only revive queues its Death ' \
+      'cure on the downed ally, not a shared list from the living first ally' do
+  ic = Game::Interpreter::Cmd
+  auto = page(trigger: 3)
+  auto.event_commands = battle_event_commands(ic)
+  scene = new_scene({ 1 => event(2, 2, auto) })
+  st = scene.instance_variable_get(:@state)
+  st.instance_variable_set(:@party, BattleKoOnlyReviveParty.new)
+  ui = battle_to_command(scene)
+
+  press_key(scene, RGSS::Input::DOWN) # Attack -> Skill
+  press_key(scene, RGSS::Input::DOWN) # Skill -> Defend
+  press_key(scene, RGSS::Input::DOWN) # Defend -> Item
+  press_key(scene, RGSS::Input::C)    # open the item list
+  eq :item, ui.phase
+  press_key(scene, RGSS::Input::RIGHT) # Potion (id 5) -> Revive All (id 9)
+  press_key(scene, RGSS::Input::C)     # scope 1: no target prompt, round animates
+  eq :animate, ui.phase, 'the all-party item queued straight through'
+
+  cmd = ui.battle.allies.first.command
+  eq 2, cmd[:targets].length, 'the volley covers the whole roster'
+  eq [], cmd[:targets].first[:cured], 'the standing Hero gets no cure from a ko_only item'
+  eq [Game::States::DEATH_ID], cmd[:targets].last[:cured],
+     'the downed ally carries the Death cure -- not the living first target\'s empty list'
+end
+
 # A party whose Hero knows no battle skill at all, so Skill's own list opens
 # empty -- Buzzer here mirrors real RPG_RT's own Buzzer on a Skill/Item
 # confirm that finds nothing usable (this engine instead never opens an empty

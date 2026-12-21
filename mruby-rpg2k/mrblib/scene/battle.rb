@@ -2520,14 +2520,18 @@ class RPG2k
       # from the model, queued as a single volley that consumes one item.
       def apply_pending_item_all(targets)
         pending = @ui.pending
+        # Each target keeps its own cure list: a ko_only item cures only
+        # the downed members (standing ones get cured: []), so taking one
+        # shared list from targets.first -- a living ally in the usual
+        # roster order -- queued the whole volley with no cures and the
+        # downed members were never revived.
         effects = targets.map do |t|
           c = @state.party.battle_item_command(pending[:it], t)
-          { target: t, hp: c[:hp], mp: c[:mp] }
+          { target: t, hp: c[:hp], mp: c[:mp], cured: c[:cured] || [] }
         end
-        cured = @state.party.battle_item_command(pending[:it], targets.first)[:cured]
         @ui.battle.command_item_all(current_actor, effects,
                                              item_id: pending[:item_id],
-                                             name: pending[:it][:name], cured: cured)
+                                             name: pending[:it][:name])
         @ui.pending = nil
         @ui.phase = :command
         advance_actor
