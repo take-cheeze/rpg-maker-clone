@@ -65,6 +65,7 @@ load File.join(lib, 'game.rb')
 require_relative 'native_stand_ins'
 load File.join(lib, 'game', 'battle.rb') # Game::Battle now lives in its own file
 load File.join(lib, 'game', 'battle_support.rb') # battle-only helpers dropped from game.rb/interpreter.rb
+load File.join(lib, 'game', 'dynrpg.rb')
 load File.join(lib, 'game', 'legacy_lsd.rb')
 load File.join(lib, 'game', 'lsd_io.rb') # Game::State#to_lsd/.from_lsd, split out for wio
 # The game's WeakRef shim: the interpreter holds its map and battle screen as WeakRefs.
@@ -24194,6 +24195,40 @@ check 'a dangling chipset id reports and degrades to a blank/passable chipset' d
   bare_db = Struct.new(:name).new('bare fixture, no chipset table at all')
   ok capture_stderr { Game::ChipSet.new(bare_db, 99) }.empty?,
      'a bare fixture with no chipset table at all is not a dangling reference'
+end
+
+check 'DynRPG @command comments reach a registered plugin handler with parsed parameters' do
+  Game::DynRPG.clear
+  st = new_state
+  st.variables[55] = 7
+  st.variables[66] = 55
+  seen = nil
+  Game::DynRPG.register('FooBar') { |params, _it| seen = params }
+  it = Game::Interpreter.new(st)
+  it.start([
+    FakeCmd.new(IC::COMMENT, [], string: '@FooBar 123, "a, ""b""",'),
+    FakeCmd.new(IC::COMMENT_2, [], string: ' V55, VV66, Some Token, -5.5e+1'),
+    FakeCmd.new(IC::CONTROL_SWITCHES, [0, 5, 5, 0]),
+  ])
+  it.update
+  ok seen, 'handler ran'
+  D = Game::DynRPG
+  eq [D::NUMBER, D::STRING, D::NUMBER, D::NUMBER, D::TOKEN, D::NUMBER], seen.map(&:type)
+  eq [123, 'a, "b"', 7, 7, 'sometoken', -55], seen.map(&:value)
+  eq true, st.switches[5], 'the command after the comment still runs'
+end
+
+check 'DynRPG plain and unregistered comments are ignored, the latter logged once' do
+  Game::DynRPG.clear
+  st = new_state
+  it = Game::Interpreter.new(st)
+  out = capture_stderr do
+    it.start([FakeCmd.new(IC::COMMENT, [], string: 'just a note'),
+              FakeCmd.new(IC::COMMENT, [], string: '@nothere 1'),
+              FakeCmd.new(IC::COMMENT, [], string: '@nothere 2')])
+    it.update
+  end
+  eq 1, out.scan('no plugin registered for @nothere').size
 end
 
 # -- summary ------------------------------------------------------------------

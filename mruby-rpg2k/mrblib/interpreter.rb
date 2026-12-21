@@ -1373,6 +1373,7 @@ module Game
     def switches;  @state.switches;  end
     def variables; @state.variables; end
     def party;     @state.party;     end
+    public :switches, :variables, :party # DynRPG plugin handlers read game state through these
 
     def execute(cmd)
       code = cmd.code
@@ -1489,7 +1490,8 @@ module Game
       when Cmd::SHOW_BATTLE_ANIM_B       then do_show_battle_animation_b cmd
       when Cmd::CONDITIONAL_B            then do_conditional_battle cmd
       when Cmd::TERMINATE_BATTLE then do_terminate_battle cmd
-      # The block ends, labels, comments and Loop markers, blank editor lines (codes 0 / 10) and RPG2003-only
+      when Cmd::COMMENT          then do_comment cmd
+      # The block ends, labels, comments' continuation lines and Loop markers, blank editor lines (codes 0 / 10) and RPG2003-only
       # commands do nothing.
       else nil
       end
@@ -1658,6 +1660,18 @@ module Game
         end
         j += 1
       end
+    end
+
+    # Comment: a `@command ...` comment calls a DynRPG-style plugin handler (Game::DynRPG); any other comment does
+    # nothing. The continuation lines (COMMENT_2) are consumed with it so a handler sees the whole text.
+    def do_comment(cmd)
+      lines = [cmd.string || '']
+      while @index < @list.size && @list.code_at(@index) == Cmd::COMMENT_2
+        lines.push(@list.command(@index).string || '')
+        @index += 1
+      end
+      text = lines.join("\n")
+      Game::DynRPG.dispatch(text, self) if text.start_with?('@')
     end
 
     # -- message / choices ----------------------------------------------------
