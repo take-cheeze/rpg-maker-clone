@@ -53,6 +53,31 @@ struct Array {
   int* items;
 };
 
+// `@hero ID`: asks RPG_RT for that hero and the first party member, then plays
+// the database's cursor sound.
+static void hero(int id) {
+  void* catalog = **reinterpret_cast<void***>(0x4CDD54);
+  char* entry = nullptr;
+  char* member = nullptr;
+  int d;
+  asm volatile("call *%%esi"
+               : "=a"(entry), "=d"(d)
+               : "S"(0x475740), "a"(catalog), "d"(id)
+               : "ecx", "cc", "memory");
+  asm volatile("call *%%esi"
+               : "=a"(member), "=d"(d)
+               : "S"(0x4A6014), "a"(0), "d"(0)
+               : "ecx", "cc", "memory");
+  printf("fixture: hero %s party %d\n", *reinterpret_cast<char**>(entry + 8),
+         *reinterpret_cast<int*>(member + 4));
+  void* sound = (**reinterpret_cast<void****>(0x4CDC0C))[0x50 / 4];
+  int a;
+  asm volatile("call *%%esi"
+               : "=a"(a), "=d"(d)
+               : "S"(0x48B538), "a"(fake_system), "d"(sound)
+               : "ecx", "cc", "memory");
+}
+
 // `@len ID, "text"`: stores the length of a Delphi string made from the text.
 __declspec(dllexport) bool onComment(const char*,
                                      const Comment* parsed,
@@ -62,6 +87,10 @@ __declspec(dllexport) bool onComment(const char*,
                                      int,
                                      int,
                                      int*) {
+  if (!strcmp(parsed->command, "hero")) {
+    hero(static_cast<int>(parsed->parameters[0].number));
+    return false;
+  }
   Array& variables =
       *reinterpret_cast<Array*>(static_cast<char*>(fake_system) + 0x24);
   const int id = static_cast<int>(parsed->parameters[0].number);

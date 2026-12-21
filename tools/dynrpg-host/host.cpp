@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 
 // Reserves RPG_RT's range as the first section of this image, which the loader
 // maps before any stack or heap can take it. The link puts .rpgrt at 0x401000
@@ -25,6 +26,36 @@ const int LINK_VERSION = 3;
 // RPG::System's `DArray<bool, 1> switches` and `DArray<int, 1> variables`, each
 // {int size; T *items}.
 const DWORD SYSTEM_GLOBAL = 0x4CDC7C, SWITCHES_AT = 0x1C, VARIABLES_AT = 0x24;
+
+// The database and party. Offsets are the SDK's offsetof values.
+const DWORD DB_SYSTEM_GLOBAL = 0x4CDC0C, DB_ACTORS_GLOBAL = 0x4CDD54,
+            ACTORS_GLOBAL = 0x4CDDC8;
+const DWORD SYSTEM_SOUNDS_AT = 0x80, DB_SOUNDS_AT = 0x50;
+const DWORD DB_ACTOR_SIZE = 1340, DB_ACTOR_NAME_AT = 0x8;
+const DWORD ACTOR_SIZE = 336, ACTOR_ID_AT = 0x4, ACTOR_NAME_AT = 0xD8;
+const char* const SOUND_NAMES[] = {
+    "cursor",       "decision", "cancel",       "buzzer",
+    "battle_start", "flee",     "enemy_attack", "enemy_damage",
+    "hero_damage",  "evasion",  "enemy_death",  "item"};
+const int SOUND_COUNT = 12, MAX_ACTORS = 5000, MAX_PARTY = 4;
+
+struct Sound {
+  DWORD vtable;
+  char* filename;
+  int volume, speed, pan;
+};
+// RPG::DList, and the catalog that points at it.
+struct List {
+  void* vtable;
+  void** items;
+  int count;
+};
+struct Catalog {
+  void* vtable;
+  void* item_vtable;
+  List* list;
+};
+void* party[MAX_PARTY];
 
 // `pop`: bytes of stack arguments the Delphi callee removes; a stub that gets
 // this wrong corrupts the caller.
@@ -140,8 +171,28 @@ void reallocate(void** slot, int bytes) {
   }
 }
 
+// NamedCatalogPtr globals lead to A, whose first word is the catalog.
+Catalog* catalog_at(DWORD global) {
+  return **reinterpret_cast<Catalog***>(global);
+}
+
+void* from_list(const Catalog* catalog, int id) {
+  if ((catalog != catalog_at(DB_ACTORS_GLOBAL) &&
+       catalog != catalog_at(ACTORS_GLOBAL)) ||
+      id < 1 || id > catalog->list->count)
+    return nullptr;
+  return catalog->list->items[id - 1];
+}
+
+void play_sound(const Sound* sound) {
+  if (sound)
+    printf("sound: play %s volume %d speed %d pan %d\n",
+           sound->filename ? sound->filename : "", sound->volume, sound->speed,
+           sound->pan);
+}
+
 // The RPG_RT routines that do real work; the rest only return 0.
-bool implemented(DWORD address, const CONTEXT* ctx) {
+bool implemented(DWORD address, CONTEXT* ctx, DWORD& result) {
   char** slot = reinterpret_cast<char**>(ctx->Eax);
   char* source = reinterpret_cast<char*>(ctx->Edx);
   switch (address) {
@@ -156,6 +207,20 @@ bool implemented(DWORD address, const CONTEXT* ctx) {
       return true;
     case 0x4045DC:
       new_string(slot, source, ctx->Ecx);
+      return true;
+    case 0x471FBC:
+      puts("sound: stop");
+      return true;
+    case 0x475740:
+      result = reinterpret_cast<DWORD>(
+          from_list(reinterpret_cast<const Catalog*>(ctx->Eax), ctx->Edx));
+      return true;
+    case 0x48B538:
+      play_sound(reinterpret_cast<const Sound*>(ctx->Edx));
+      return true;
+    case 0x4A6014:
+      result =
+          ctx->Edx < MAX_PARTY ? reinterpret_cast<DWORD>(party[ctx->Edx]) : 0;
       return true;
     default:
       return false;
@@ -231,14 +296,16 @@ LONG CALLBACK on_exception(EXCEPTION_POINTERS* info) {
       if (s.address != at)
         continue;
       const DWORD* stack = reinterpret_cast<const DWORD*>(ctx->Esp);
-      if (!implemented(at, ctx)) {
+      DWORD result = 0;
+      if (!implemented(at, ctx, result)) {
         printf("stub: %06lX %s (eax=%08lX edx=%08lX ecx=%08lX)\n", at, s.name,
                ctx->Eax, ctx->Edx, ctx->Ecx);
         ++stubbed;
       }
       ctx->Eip = stack[0];
       ctx->Esp += 4 + s.pop;
-      ctx->Eax = ctx->Edx = 0;
+      ctx->Eax = result;
+      ctx->Edx = 0;
       return EXCEPTION_CONTINUE_EXECUTION;
     }
   }
@@ -368,6 +435,77 @@ void print_state() {
       printf("variable %d = %d\n", id, variable(id));
 }
 
+void set_string(void* at, const char* text) {
+  new_string(static_cast<char**>(at), text, strlen(text));
+}
+
+// system-> and dbSystem->...SE. The system's own are empty, so the SDK's
+// accessors fall back to the database's, named after their slot.
+bool build_sounds() {
+  BYTE* db = **reinterpret_cast<BYTE***>(DB_SYSTEM_GLOBAL);
+  for (int i = 0; i < 2 * SOUND_COUNT; ++i) {
+    const bool database = i >= SOUND_COUNT;
+    Sound* sound = static_cast<Sound*>(block());
+    if (!sound)
+      return false;
+    *sound = {0x475E14, nullptr, 100, 100, 50};
+    if (database)
+      set_string(&sound->filename, SOUND_NAMES[i - SOUND_COUNT]);
+    reinterpret_cast<Sound**>(
+        database ? db + DB_SOUNDS_AT
+                 : game_system() + SYSTEM_SOUNDS_AT)[i % SOUND_COUNT] = sound;
+  }
+  return true;
+}
+
+bool build_catalogs() {
+  for (DWORD global : {DB_ACTORS_GLOBAL, ACTORS_GLOBAL}) {
+    Catalog* catalog = catalog_at(global);
+    catalog->list = static_cast<List*>(block());
+    if (!catalog->list ||
+        !(catalog->list->items = static_cast<void**>(block())))
+      return false;
+  }
+  return true;
+}
+
+bool set_sound(const char* slot, const char* file) {
+  BYTE* db = **reinterpret_cast<BYTE***>(DB_SYSTEM_GLOBAL);
+  for (int i = 0; i < SOUND_COUNT; ++i) {
+    if (strcmp(slot, SOUND_NAMES[i]))
+      continue;
+    set_string(&reinterpret_cast<Sound**>(db + DB_SOUNDS_AT)[i]->filename,
+               file);
+    return true;
+  }
+  return false;
+}
+
+// Adds a database hero and its in-game actor, who joins the party if there is
+// room.
+bool set_actor(int id, const char* name) {
+  if (id < 1 || id > MAX_ACTORS)
+    return false;
+  List* database = catalog_at(DB_ACTORS_GLOBAL)->list;
+  List* actors = catalog_at(ACTORS_GLOBAL)->list;
+  BYTE* entry = static_cast<BYTE*>(calloc(1, DB_ACTOR_SIZE));
+  BYTE* actor = static_cast<BYTE*>(calloc(1, ACTOR_SIZE));
+  *reinterpret_cast<int*>(actor + ACTOR_ID_AT) = id;
+  set_string(entry + DB_ACTOR_NAME_AT, name);
+  set_string(actor + ACTOR_NAME_AT, name);
+  database->items[id - 1] = entry;
+  actors->items[id - 1] = actor;
+  if (id > database->count)
+    database->count = actors->count = id;
+  for (void*& member : party) {
+    if (member)
+      continue;
+    member = actor;
+    break;
+  }
+  return true;
+}
+
 // The SDK's RPG::ParsedCommentData.
 struct Parameter {
   int type;
@@ -459,6 +597,19 @@ bool run_actions(HMODULE plugin, int argc, char** argv) {
                sscanf(argv[i + 1], "%d=%d", &id, &value) == 2) {
       set_variable(id, value);
       ++i;
+    } else if (!strcmp(argv[i], "--actor") && i + 1 < argc &&
+               strchr(argv[i + 1], '=') &&
+               set_actor(atoi(argv[i + 1]), strchr(argv[i + 1], '=') + 1)) {
+      ++i;
+    } else if (!strcmp(argv[i], "--sound") && i + 1 < argc &&
+               strchr(argv[i + 1], '=')) {
+      char* slot = argv[++i];
+      char* file = strchr(slot, '=');
+      *file++ = 0;
+      if (!set_sound(slot, file)) {
+        fprintf(stderr, "dynrpg-host: no system sound %s\n", slot);
+        return false;
+      }
     } else if (!strcmp(argv[i], "--comment") && i + 1 < argc) {
       const char* text = argv[++i];
       parse_comment(text, parsed);
@@ -519,12 +670,12 @@ int main(int argc, char** argv) {
   setvbuf(stdout, nullptr, _IONBF, 0);
   if (argc < 2) {
     fputs(
-        "usage: dynrpg-host <plugin.dll> [--set ID=VALUE | --new-game | "
-        "--comment TEXT]...\n",
+        "usage: dynrpg-host <plugin.dll> [--set ID=VALUE | --actor ID=NAME | "
+        "--sound SLOT=FILE | --new-game | --comment TEXT]...\n",
         stderr);
     return 1;
   }
-  if (!map_rpg_rt()) {
+  if (!map_rpg_rt() || !build_sounds() || !build_catalogs()) {
     fprintf(stderr,
             "dynrpg-host: cannot map RPG_RT's address range (error %lu)\n",
             GetLastError());

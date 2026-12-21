@@ -14,7 +14,8 @@ flags=(-std=c++17 -O1 -Wall -Wextra -Wno-cast-function-type -static)
 status=0
 # A minimal environment: Wine can crash on variables inherited from a development shell.
 log=$(cd "$out" && env -i HOME="$HOME" PATH="$PATH" WINEDEBUG=-all ${WINE-wine} ./dynrpg-host.exe fixture.dll \
-  --new-game --set 2=3 --comment '@len v2, "four"' | tr -d '\r') || status=$?
+  --new-game --set 2=3 --comment '@len v2, "four"' \
+  --actor 2=Alex --sound cursor=Blip --comment '@hero 2' | tr -d '\r') || status=$?
 printf '%s\n' "$log"
 expect() { grep -qF -- "$1" <<<"$log" || { echo "FAIL: missing '$1'" >&2; exit 1; }; }
 expect 'fixture: onStartup fixture system=1 testPlay=0'
@@ -26,6 +27,8 @@ expect 'abandoned: onInitFinished'
 expect 'patch: wrote code at 4A2328..'
 expect 'variable 2 = 3'
 expect 'variable 3 = 4'
+expect 'fixture: hero Alex party 2'
+expect 'sound: play Blip volume 100 speed 100 pan 50'
 expect 'done: 1 stubbed call(s), 1 fault(s)'
 [ "$status" = 3 ] || { echo "FAIL: exit status $status, expected 3" >&2; exit 1; }
 echo 'dynrpg-host test: PASS'
