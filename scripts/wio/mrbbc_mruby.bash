@@ -108,6 +108,10 @@ enum_rb="$work/enum.rb"
 ruby -e '
   src = File.read(ARGV[0])
   src.sub!(/\n  def hash\n.*?\n  end\n/m, "\n")
+  # No Wio caller uses inject/reduce(:sym); dropping the sole __send__ removes mrbbc_find_dyn and mrbbc_static_names.
+  unless src.sub!("result.__send__(sym, val)", "raise NotImplementedError, \"inject(sym) not in Wio world\"")
+    abort("enum.rb: inject __send__ not found")
+  end
   File.write(ARGV[1], src)
 ' "$root/scripts/mrbbc/mrblib/enum.rb" "$enum_rb"
 
