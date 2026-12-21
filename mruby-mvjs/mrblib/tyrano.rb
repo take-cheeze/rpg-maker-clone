@@ -74,7 +74,7 @@ class Tyrano
       addStyleApi(el.style, 'removeProperty', function (k) { var old = this[camel(k)]; delete this[camel(k)]; return old || ''; });
       addStyleApi(el.style, 'getPropertyValue', function (k) { return this[camel(k)] === undefined ? '' : this[camel(k)]; });
     }
-    if (!el.sheet) el.sheet = { cssRules: [], insertRule: function (r) { this.cssRules.push(r); return this.cssRules.length; }, deleteRule: function () {} };
+    if (!el.sheet) el.sheet = { cssRules: [], insertRule: function (r) { this.cssRules.push(r); try { if (g.__tyranoAddCSS) g.__tyranoAddCSS(r); } catch (e) {} return this.cssRules.length; }, deleteRule: function () {} };
     if (!el.classList) {
       el.classList = {
         add: function () { for (var i=0;i<arguments.length;i++) addClass(el, arguments[i]); },
@@ -929,7 +929,12 @@ class Tyrano
         return this[0][name] !== undefined ? this[0][name] : 0;
       }
       var got = st[camel(name)];
-      if (got === undefined) got = st[name];
+      if (got === undefined || got === '') {
+        var cs = computedStyle(this[0]);
+        var ck = camel(name);
+        if (cs[ck] !== undefined && cs[ck] !== '') got = cs[ck];
+        else if (cs[name] !== undefined && cs[name] !== '') got = cs[name];
+      }
       return got === undefined ? '' : got;
     }
     var cname = camel(name);
@@ -1304,6 +1309,156 @@ class Tyrano
   $.holdReady = function () {};
   $.ready = function (fn) { return $(doc).ready(fn); };
 
+  // ---- Tyrano-scoped CSS: parse, cascade, computed style -----------------
+  // The host has no browser CSS engine; Tyrano's own stylesheets are simple
+  // (class/id/tag/descendant selectors, no media queries in tyrano.css), so
+  // parse them into matched rules and compute a cascaded style map the shim's
+  // .css() getter and getComputedStyle can read.
+  var cssRules = [];
+  var cssOrder = 0;
+  // Selectors with pseudo-elements/interaction/structural pseudos the mini
+  // matcher does not implement: skip those whole selector groups rather than
+  // matching them unconditionally (e.g. :hover rules must not always apply).
+  var CSS_UNSUPPORTED_PSEUDO = /::|:hover|:active|:focus|:before|:after|:not\(|:nth-|:first-child|:last-child|:first-of-type|:last-of-type|:only-child|:empty|:target|:lang\(|:root/i;
+
+  function cssStripComments(text) {
+    return String(text || '').replace(/\/\*[\s\S]*?\*\//g, '');
+  }
+  function cssSplitDecls(body) {
+    var out = [];
+    var depth = 0, quote = null, buf = '';
+    for (var i = 0; i < body.length; i++) {
+      var ch = body.charAt(i);
+      if (quote) {
+        buf += ch;
+        if (ch === quote && body.charAt(i - 1) !== '\\') quote = null;
+        continue;
+      }
+      if (ch === '"' || ch === "'") { quote = ch; buf += ch; continue; }
+      if (ch === '(' || ch === '[') depth++;
+      if (ch === ')' || ch === ']') depth--;
+      if (ch === ';' && depth === 0) { out.push(buf); buf = ''; continue; }
+      buf += ch;
+    }
+    if (buf.trim()) out.push(buf);
+    return out;
+  }
+  function parseCSS(text) {
+    text = cssStripComments(text);
+    // statement at-rules have no block (@import/@charset/@namespace)
+    text = text.replace(/@(import|charset|namespace)\b[^;]*;/gi, '');
+    var i = 0, n = text.length;
+    while (i < n) {
+      var brace = text.indexOf('{', i);
+      if (brace < 0) break;
+      var prelude = text.slice(i, brace).trim();
+      var depth = 1, j = brace + 1;
+      while (j < n && depth > 0) {
+        var ch = text.charAt(j);
+        if (ch === '{') depth++;
+        else if (ch === '}') depth--;
+        j++;
+      }
+      var body = text.slice(brace + 1, j - 1);
+      i = j;
+      if (!prelude) continue;
+      if (prelude.charAt(0) === '@') {
+        // @media/@supports wrap normal rules; other block at-rules
+        // (@keyframes/@font-face/@page) are skipped.
+        if (/^@(media|supports)\b/i.test(prelude)) parseCSS(body);
+        continue;
+      }
+      var selectors = prelude.split(',').map(function (s) { return s.replace(/\s+/g, ' ').trim(); }).filter(Boolean);
+      var decls = [];
+      cssSplitDecls(body).forEach(function (d) {
+        var ci = d.indexOf(':');
+        if (ci < 0) return;
+        var prop = d.slice(0, ci).trim();
+        var val = d.slice(ci + 1).trim();
+        if (!prop || !val) return;
+        var important = /!important\s*$/i.test(val);
+        val = val.replace(/\s*!important\s*$/i, '').trim();
+        decls.push({ prop: prop, value: val, important: important });
+      });
+      if (selectors.length && decls.length) {
+        cssRules.push({ selectors: selectors, decls: decls, order: cssOrder++ });
+      }
+    }
+  }
+  function selectorSpecificity(sel) {
+    var ids = (sel.match(/#[\w-]+/g) || []).length;
+    var classes = (sel.match(/\.[\w-]+/g) || []).length +
+                  (sel.match(/\[[^\]]+\]/g) || []).length +
+                  (sel.match(/:[a-z-]+(\([^)]*\))?/gi) || []).length;
+    var stripped = sel.replace(/#[\w-]+|\.[\w-]+|\[[^\]]+\]|:[a-z-]+(\([^)]*\))?/gi, ' ');
+    var tags = (stripped.match(/(^|[\s>+~])[a-z][\w-]*/gi) || []).length;
+    return [ids, classes, tags];
+  }
+  function specCmp(a, b) {
+    for (var i = 0; i < 3; i++) { if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1; }
+    return 0;
+  }
+  function computedStyle(el) {
+    if (!el || el.nodeType !== 1) return {};
+    var matched = [];
+    for (var r = 0; r < cssRules.length; r++) {
+      var rule = cssRules[r];
+      for (var s = 0; s < rule.selectors.length; s++) {
+        var sel = rule.selectors[s];
+        if (CSS_UNSUPPORTED_PSEUDO.test(sel)) continue;
+        var ok = false;
+        try { ok = matchComplex(el, sel, doc); } catch (e) { ok = false; }
+        if (ok) { matched.push({ rule: rule, spec: selectorSpecificity(sel) }); break; }
+      }
+    }
+    matched.sort(function (a, b) {
+      var c = specCmp(a.spec, b.spec);
+      return c !== 0 ? c : (a.rule.order - b.rule.order);
+    });
+    var normal = {}, important = {};
+    matched.forEach(function (m) {
+      m.rule.decls.forEach(function (d) {
+        (d.important ? important : normal)[d.prop] = d.value;
+      });
+    });
+    var out = {};
+    function put(map) { for (var k in map) out[camel(k)] = map[k]; }
+    put(normal);
+    // inline style (el.style is the inline declaration map)
+    if (el.style) for (var ik in el.style) {
+      if (ik === 'setProperty' || ik === 'removeProperty' || ik === 'getPropertyValue' || ik === '_el' || ik === 'cssText') continue;
+      if (typeof el.style[ik] === 'function') continue;
+      out[ik] = el.style[ik];
+    }
+    put(important); // author !important stylesheet beats inline normal
+    return out;
+  }
+  function loadDocumentStylesheets() {
+    try {
+      var links = doc.querySelectorAll ? doc.querySelectorAll('link[href]') : [];
+      for (var i = 0; i < links.length; i++) {
+        var href = links[i].getAttribute && links[i].getAttribute('href');
+        if (!href || !/\.css(\?|$)/i.test(href)) continue;
+        var txt = g.__mv_readFileSync ? g.__mv_readFileSync(href) : null;
+        if (txt) parseCSS(txt);
+      }
+      var styles = doc.querySelectorAll ? doc.querySelectorAll('style') : [];
+      for (var j = 0; j < styles.length; j++) {
+        var st = styles[j];
+        if (st.textContent) parseCSS(st.textContent);
+        if (st.sheet && st.sheet.cssRules) st.sheet.cssRules.forEach(function (r) { parseCSS(r); });
+      }
+    } catch (e) {
+      if (g.console && g.console.error) g.console.error('[Tyrano] stylesheet load failed: ' + e);
+    }
+  }
+  g.getComputedStyle = function (el) {
+    var cs = computedStyle(el);
+    return { getPropertyValue: function (n) { return cs[camel(n)] || cs[n] || ''; }, _map: cs };
+  };
+  g.__tyranoAddCSS = function (text) { parseCSS(text); };
+  g.__tyranoRuleCount = function () { return cssRules.length; };
+
   // ---- install into the host document ------------------------------------
   var origCreateElement = doc.createElement ? doc.createElement.bind(doc) : null;
   doc.createElement = function (tag) {
@@ -1379,6 +1534,8 @@ class Tyrano
   if (typeof g.CSSImportRule !== 'function') g.CSSImportRule = function CSSImportRule() {};
   if (typeof g.CSSStyleRule !== 'function') g.CSSStyleRule = function CSSStyleRule() {};
   if (typeof g.CSSStyleSheet !== 'function') g.CSSStyleSheet = function CSSStyleSheet() {};
+
+  loadDocumentStylesheets();
 
   g.jQuery = $;
   g.$ = $;
