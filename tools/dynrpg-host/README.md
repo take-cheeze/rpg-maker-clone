@@ -39,9 +39,10 @@ Exit status: 0 ran cleanly, 1 could not load, 2 the plugin refused to start, 3 a
 ([docs/dynrpg.md](../../docs/dynrpg.md); the protocol is described in `serve.hpp`).
 
 Checked against a running RPG_RT. On 1.09: the database catalogs and terms, system sounds and music, and the hero's
-map, speed and charset. On 1.08 with the DynRPG 0.14a release: comment text and parsing, switches, variables, actor
-ID, name, degree, flags and conditions, and the monster list. The comment parser follows the 0.20 source, which reads
-`-3` as a number and `N2` as a name where 0.14a does not. Nothing has been tried on 0.20 binaries or real Windows.
+map, speed and charset. On 1.08 with DynRPG 0.20: comment text and parsing, switches, variables, actor ID, name,
+degree, flags and conditions, the monster list and the `SaveNN.dyn` a save writes. One difference is deliberate: 0.20
+hands a plugin an empty string for `N2`, where this host gives the hero's name. Loading a save, and anything on real
+Windows, has not been checked.
 
 Limits:
 

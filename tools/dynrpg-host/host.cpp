@@ -886,6 +886,8 @@ double val(const char* s) {
   const char* digits = s + (*s == '-');
   if (!isdigit((unsigned char)*digits) && *digits != '.')
     return 0;
+  if (*digits == '0' && (digits[1] == 'x' || digits[1] == 'X'))
+    return 0;
   return strtod(s, nullptr);
 }
 
