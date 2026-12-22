@@ -36,6 +36,26 @@ assert 'MV host XMLHttpRequest reports status 404 for a missing file' do
   assert_equal 404, status
 end
 
+assert 'MV host module loader resolves dynamic import() from base_dir' do
+  dir = "mvjs_mod_fixture"
+  begin
+    Dir.mkdir(dir) rescue nil
+    File.open("#{dir}/mod.mjs", "w") { |f| f.write("export const value = 42;\nexport function add(a,b){ return a+b; }\n") }
+    MV::JS.base_dir = dir
+    MV::JS.eval("globalThis.__mv_mod_out = null; globalThis.__mv_mod_err = null;")
+    MV::JS.eval("import('./mod.mjs').then(function(m){ globalThis.__mv_mod_out = m.add(m.value, 8); }).catch(function(e){ globalThis.__mv_mod_err = String(e); });")
+    # drain the module promise job queue
+    MV::JS.pump(0)
+    MV::JS.pump(0)
+    assert_nil MV::JS.eval("globalThis.__mv_mod_err")
+    assert_equal 50, MV::JS.eval("globalThis.__mv_mod_out")
+  ensure
+    MV::JS.base_dir = ""
+    File.delete("#{dir}/mod.mjs") rescue nil
+    Dir.rmdir(dir) rescue nil
+  end
+end
+
 assert 'MV::JS.base_dir roots game-relative asset paths' do
   path = "mvjs_base_probe.json"
   File.open(path, "w") { |f| f.write('{"v":7}') }
