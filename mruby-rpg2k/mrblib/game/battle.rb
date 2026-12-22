@@ -2107,7 +2107,7 @@ module Game
           existing.member = true
           # A mid-battle Change Equipment event command (#equip_item_from_bag)
           # writes straight to the persistent Actor, but this Combatant's own
-          # atk/def/spi/agi are otherwise a one-shot snapshot taken once at
+          # gear-derived fields are otherwise a one-shot snapshot taken once at
           # #from_actor, battle start -- refreshed here from the live actor
           # every time this already-recurring resync runs (every round via
           # #refill_queue, every action via #step_action) so gear changed
@@ -2120,10 +2120,28 @@ module Game
           # alone: they are this Combatant's own live battle state (current
           # HP, current MP), not a re-derivable stat, and overwriting them
           # here would erase mid-fight damage the moment this resync next runs.
+          # Same for the battle-mutable fields (states, stat mods, attr_ranks
+          # -- attribute shifts live there -- defending/charged/gauge/row);
+          # everything else #from_actor derives from the actor is refreshed
+          # through the same helpers it uses.
           existing.atk = a.atk
           existing.def = a.def
           existing.spi = a.int
           existing.agi = a.agi
+          existing.max_hp = a.max_hp
+          existing.max_mp = a.max_mp
+          existing.hit_rate = self.class.hit_rate_of(a)
+          existing.crit_chance = self.class.crit_chance_of(a)
+          existing.prevents_crit = self.class.prevents_crit_of(a)
+          existing.atk_attrs = self.class.atk_attrs_of(a)
+          existing.atk_states = self.class.atk_states_of(a)
+          existing.strikes = self.class.strike_count_of(a)
+          existing.ignores_evasion = self.class.flag_of(a, :ignores_evasion?)
+          existing.attack_all = self.class.flag_of(a, :attack_all?)
+          existing.preemptive = self.class.flag_of(a, :preemptive?)
+          existing.strong_defence = self.class.flag_of(a, :strong_defence?)
+          existing.half_sp_cost = self.class.flag_of(a, :half_sp_cost?)
+          existing.evasion_up = self.class.flag_of(a, :physical_evasion_up?)
         else
           @allies.push(self.class.from_actor(a))
         end

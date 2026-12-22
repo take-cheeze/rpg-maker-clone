@@ -16794,6 +16794,30 @@ check 'battle: a mid-battle Change Equipment resyncs the fighting ' \
   eq 60, fighting_hero.atk, "the fight's own Combatant now matches the actor's new gear"
 end
 
+check 'battle: a mid-battle Change Equipment resyncs hit_rate too' do
+  # The same resync refreshed atk/def/spi/agi but left the other gear-derived
+  # snapshot fields -- hit_rate, crit, weapon attributes/states and the
+  # weapon flags -- pinned to battle start, even though the resync's own
+  # stated purpose is the fight's damage/hit-rate math.
+  items = { 7 => fake_item(atk: 50, hit: 50, type: 1) }
+  db = FakeActorDB.new(
+    { 1 => FakePlayerRow.new('Hero', '', 0, 5, max_hp: 100, max_mp: 30, atk: 10, def: 8, agi: 20) },
+    [1], items)
+  party = Game::Party.new(db)
+  hero = party.leader
+  bat = Game::Battle.new(party.actors.map { |a| Game::Battle.from_actor(a) }, [watcher],
+                         Game::Rng.new(1), nil, false, false, false, false, nil, nil,
+                         party: party)
+  fighting_hero = bat.ally_by_actor_id(1)
+  eq 90, fighting_hero.hit_rate, 'sanity: unarmed default hit rate at battle start'
+  hero.equip_item(7)
+  eq 50, hero.attack_hit_rate, "sanity: the actor's hit rate already reflects the weapon"
+  eq 90, fighting_hero.hit_rate, 'not yet resynced onto the fighting Combatant'
+  bat.begin_round # #refill_queue re-syncs @allies from the live party
+  eq 50, fighting_hero.hit_rate, "the fight's own hit-rate math matches the new weapon"
+  eq 100, fighting_hero.hp, 'current HP is still battle state, not resynced'
+end
+
 # -- Ability-value change (schema fields 33-36: affect_attack/defense/spirit/
 # agility) -- a skill's own per-battle ATK/DEF/SPI/AGI modifier, distinct from
 # both attribute-defence rank shifting (above) and a *state*'s halve/double
