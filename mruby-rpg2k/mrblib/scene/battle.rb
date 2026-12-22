@@ -1397,6 +1397,19 @@ class RPG2k
       # the same default the real method itself falls back to for an item
       # with no actor_set at all.
       def battle_ally_targets
+        # A skill-invoking item's :ally picker uses the same Death-cure
+        # dead gate as a Skill cast, then the item's own actor_set filter:
+        # the whole-roster rule below exists for medicines (a 蘇生専用
+        # item must be aimable at the downed ally), but a heal skill cast
+        # through an item fizzles on a corpse exactly like a Skill cast
+        # does, so it is not offered one.
+        if pending_kind == :item && @ui.pending && @ui.pending[:sk]
+          allies = skill_cures_death?(@ui.pending[:sk]) ? @ui.allies : living_allies
+          return allies unless @state.party.respond_to?(:item_usable_by?)
+          it = @ui.pending[:it]
+          return allies unless it
+          return allies.select { |a| a.actor.nil? || @state.party.item_usable_by?(it, a.actor.id) }
+        end
         return @ui.allies if pending_kind == :skill && skill_cures_death?(@ui.pending[:sk])
         return living_allies unless pending_kind == :item
         allies = @ui.allies
@@ -3570,12 +3583,18 @@ class RPG2k
           name = it ? it[:name] : "item #{iid}"
           lines << "#{name}#{term(:item_received)}"
         end
-        @state.party.actors.each do |a|
-          # A KO'd party member earns nothing from the victory -- a reference
-          # implementation's own EXP-granting loop iterates only the active
-          # battlers, not the raw roster, excluding anyone hidden, dead, or
-          # not in the party.
-          next if a.respond_to?(:dead?) && a.dead?
+        # Iterate the fight's own Combatants, not the raw roster: battle HP
+        # lives on the Combatant until #finish_battle's #apply_to_party
+        # writes it back (after this result screen), so testing the Actor's
+        # own #dead? here still reads the pre-battle HP and an ally felled
+        # mid-fight collected the EXP. A KO'd party member earns nothing
+        # from the victory -- a reference implementation's own
+        # EXP-granting loop iterates only the active battlers, not the raw
+        # roster, excluding anyone hidden, dead, or not in the party.
+        @ui.battle.allies.each do |c|
+          next if c.dead? || c.hidden || !c.member?
+          a = c.actor
+          next unless a && a.respond_to?(:gain_exp)
           before_level = a.respond_to?(:level) ? a.level : nil
           before_skills = a.respond_to?(:skills) ? a.skills.dup : []
           a.gain_exp(exp)

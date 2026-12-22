@@ -7893,6 +7893,32 @@ check "Enemy Encounter scene: a KO'd party member earns no EXP from the victory"
   eq 0, fallen.exp, "a KO'd party member earns nothing from the victory"
 end
 
+check "Enemy Encounter scene: an ally KO'd during the fight earns no EXP from the victory" do
+  # battle_result_lines used to test `Actor#dead?` (the live roster row),
+  # but battle HP lives on the Combatant until #finish_battle's
+  # #apply_to_party writes it back -- after the result screen -- so an
+  # ally felled mid-fight still read as alive and collected the troop EXP.
+  ic = Game::Interpreter::Cmd
+  auto = page(trigger: 3)
+  auto.event_commands = battle_event_commands(ic)
+  scene = new_scene({ 1 => event(2, 2, auto) })
+  st = scene.instance_variable_get(:@state)
+  alive = BattleStubActor.new(id: 1)
+  fallen = BattleStubActor.new(id: 2)
+  st.instance_variable_set(:@party, BattleStubParty.new(actors: [alive, fallen]))
+  200.times do # wait for the battle to open at the command menu
+    ui = battle_ui(scene)
+    RGSS::Input.triggered = [RGSS::Input::C] if ui && ui.phase == :battle_options
+    scene.update
+    RGSS::Input.triggered = []
+    break if battle_ui(scene) && battle_ui(scene).phase == :command
+  end
+  battle_ui(scene).battle.allies[1].hp = 0 # KO'd during the fight
+  battle_attack_to_end(scene) # the survivor's Attacks drive it to victory
+  eq 10, alive.exp, 'the surviving actor still gains the troop EXP (2 Slimes x 5)'
+  eq 0, fallen.exp, "an ally KO'd mid-fight earns nothing from the victory"
+end
+
 # `Game::Battle` already tracks the fight's own round count live (`@rounds`,
 # `#turn`), but nothing captured it before `#close_battle` discarded the
 # `Battle` object once the fight ended -- see docs/TODO.md's "turns passed in
@@ -13512,6 +13538,71 @@ check 'Enemy Encounter scene: an all-party ko_only revive queues its Death ' \
   eq [], cmd[:targets].first[:cured], 'the standing Hero gets no cure from a ko_only item'
   eq [Game::States::DEATH_ID], cmd[:targets].last[:cured],
      'the downed ally carries the Death cure -- not the living first target\'s empty list'
+end
+
+# A party with a KO'd second member, carrying two ally-scope special items:
+# a plain heal (no Death cure) and a Death-curing revive. #battle_ally_
+# targets' whole-roster rule for items exists for medicines (a 蘇生専用
+# item must be aimable at the downed ally), but a skill-invoking item's
+# :ally picker should use the same Death-cure gate a Skill cast does --
+# offering a corpse to a heal skill only fizzles at resolution.
+class BattleSkillItemAllyParty < BattleMagicParty
+  HEAL_ID = 8
+  REVIVE_ID = 9
+
+  def initialize
+    super
+    @actors = [@hero, BattleStubActor.new(id: 2, name: 'Fallen', hp: 0, states: [1])]
+    @items[HEAL_ID] = 1
+    @items[REVIVE_ID] = 1
+  end
+
+  def db_item(id)
+    return OpenStruct.new(name: 'Heal Tonic', type: Game::Party::ITEM_SPECIAL, skill_id: 3) if id == HEAL_ID
+    return OpenStruct.new(name: 'Revive Tonic', type: Game::Party::ITEM_SPECIAL, skill_id: 4) if id == REVIVE_ID
+
+    super
+  end
+
+  def skill_invoking_item?(it)
+    it.respond_to?(:type) && it.type == Game::Party::ITEM_SPECIAL
+  end
+
+  def db_skill(id)
+    return OpenStruct.new(name: 'Heal', scope: 3) if id == 3
+    return OpenStruct.new(name: 'Revive', scope: 3, state_effects: [true]) if id == 4
+
+    super
+  end
+end
+
+check 'Enemy Encounter scene: an ally-scope skill-invoking item offers only ' \
+      'living allies unless its skill cures Death' do
+  ic = Game::Interpreter::Cmd
+  auto = page(trigger: 3)
+  auto.event_commands = battle_event_commands(ic)
+  scene = new_scene({ 1 => event(2, 2, auto) })
+  st = scene.instance_variable_get(:@state)
+  st.instance_variable_set(:@party, BattleSkillItemAllyParty.new)
+  ui = battle_to_command(scene)
+
+  press_key(scene, RGSS::Input::DOWN) # Attack -> Skill
+  press_key(scene, RGSS::Input::DOWN) # Skill -> Defend
+  press_key(scene, RGSS::Input::DOWN) # Defend -> Item
+  press_key(scene, RGSS::Input::C)    # open the item list
+  press_key(scene, RGSS::Input::RIGHT) # Potion (id 5) -> Heal Tonic (id 8)
+  press_key(scene, RGSS::Input::C)    # choose it -> ally target
+  eq :ally_target, ui.phase
+  battle = scene.instance_variable_get(:@battle)
+  eq ['Hero'], battle.send(:battle_ally_targets).map(&:name),
+     'a heal skill via item does not offer the KO\'d ally -- it would fizzle'
+
+  press_key(scene, RGSS::Input::B)    # back to the item list
+  eq :item, ui.phase
+  press_key(scene, RGSS::Input::RIGHT) # Heal Tonic -> Revive Tonic (id 9)
+  press_key(scene, RGSS::Input::C)    # choose it -> ally target
+  eq %w[Hero Fallen], battle.send(:battle_ally_targets).map(&:name),
+     'a Death-curing skill via item offers the whole roster'
 end
 
 # A party whose Hero knows no battle skill at all, so Skill's own list opens

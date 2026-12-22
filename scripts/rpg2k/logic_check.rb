@@ -14061,6 +14061,25 @@ check 'battle damage variance spreads a basic attack within its range' do
   ok d >= 16 && d <= 24, "in 16..24 (got #{d})"
 end
 
+check 'step_action bumps each acting battler\'s per-battler turn counter' do
+  # The scene path (#begin_round/#step_action) never called
+  # #next_battle_turn -- only the non-scene #step and the gauge
+  # #begin_gauge_turn did -- so turn_enemy/turn_actor page conditions and
+  # enemy actions gated on a battler's own turn count never fired in a
+  # real round-driven fight.
+  hero = combatant('Hero', 40, 0, 20, 100)
+  slime = combatant('Slime', 0, 0, 5, 1000)
+  bat = Game::Battle.new([hero], [slime], Game::Rng.new(1))
+  bat.begin_round
+  bat.step_action
+  eq 1, hero.turns_taken, 'the acting hero counts one turn'
+  bat.step_action
+  eq 1, slime.turns_taken, 'the acting foe counts one turn'
+  bat.begin_round
+  bat.step_action
+  eq 2, hero.turns_taken, 'and the counter accumulates round over round'
+end
+
 check 'battle damage variance is seed-deterministic' do
   eq variance_hit(1), variance_hit(1), 'same seed -> same damage'
 end
@@ -15338,6 +15357,34 @@ check 'battle: an all-party ko_only item cures only the downed targets, per-targ
   ok a1.state?(3), 'the living ally keeps its status -- ko_only touches only the downed'
 end
 
+check 'battle: a Death-curing skill revives an ally KO\'d by a basic attack' do
+  # A KO by damage never went through Actor#knock_out! -- Battle's own
+  # knockout reset cleared stat mods/attr ranks but never added the Death
+  # state (id 1), so #apply_skill_hit's cure step gated on `target.state?`
+  # found nothing to cure and the revive fizzled on a real fight, even
+  # though every hand-built fixture set `states = [1]` by hand.
+  skills = { 7 => fake_skill(name: 'Revive', scope: 3, sp_cost: 0, power: 20,
+                             mrate: 40, hp: true, state_effects: [1]) }
+  st = skill_party(skills)
+  healer = Game::Battle.from_actor(st.party.actor_by_id(1)) # spi 12 -> effect 32
+  victim = combatant('Victim', 0, 0, 1, 100)                # max 100, dropped to 10 below
+  victim.hp = 10
+  foe = combatant('Foe', 200, 0, 30, 1000)                  # agi 30: acts first
+  bat = Game::Battle.new([healer, victim], [foe], Game::Rng.new(1))
+  bat.begin_round
+  foe.queued_target = victim
+  bat.step_action                                          # foe's basic attack KOs the victim
+  ok victim.dead?, 'the basic attack KOs the victim'
+  ok victim.state?(Game::States::DEATH_ID), 'a basic-attack KO carries the Death state'
+  c = st.party.battle_skill_command(st.party.db_skill(7), healer, victim)
+  bat.command_skill(healer, victim, name: 'Revive', cost: c[:cost], hp: c[:hp],
+                    mp: c[:mp], cured: c[:cured], inflict: c[:inflict],
+                    chance: c[:chance], variance: c[:variance])
+  bat.step_action                                          # healer's turn revives it
+  ok !victim.dead?, 'the Death-curing skill revives it'
+  eq 32, victim.hp, 'revival layers the heal on the 1 HP cure floor'
+end
+
 check 'Party#item_all_allies? flags a whole-party item (scope 1)' do
   st = item_party({ 5 => fake_item(type: 6, scope: 1, rhp: 20),
                     6 => fake_item(type: 6, scope: 0, rhp: 20) })
@@ -15543,6 +15590,33 @@ check 'a combo\'d all-target skill repeats the whole volley, SP spent once' do
   entries = strike_entries(bat, caster)
   eq 4, entries.size, 'two targets times the 2x combo = four hits'
   eq 24, caster.mp, 'but the SP is spent once (30 - 6)'
+end
+
+check 'a combo\'d all-target skill stops hitting a target felled by an earlier repeat' do
+  # #apply_command's single-target repeat breaks once the target falls; the
+  # all-target volley computed its live list once up front, so a 2x combo
+  # kept swinging at a foe the first repeat had already killed.
+  skills = { 9 => fake_skill(name: 'Gale', scope: 1, sp_cost: 6, power: 10,
+                             mrate: 0, hp: true, type: 0) }
+  st = combo_party(skills)
+  hero = st.party.actor_by_id(1)
+  hero.learn_skill(9)
+  hero.set_battle_combo(2, 2) # the Skill command (2) combo
+  caster = Game::Battle.from_actor(hero)
+  caster.last_battle_action = 2
+  caster.mp = 30
+  fragile = combatant('Fragile', 0, 0, 5, 10)        # one 10-damage hit fells it
+  tanky = combatant('Tanky', 0, 0, 5, 100_000)
+  bat = Game::Battle.new([caster], [fragile, tanky], Game::Rng.new(1))
+  c = st.party.battle_skill_command(st.party.db_skill(9), caster, fragile)
+  bat.command_skill_all(caster,
+                        [fragile, tanky].map { |t| { target: t, hp: c[:hp], mp: c[:mp] } },
+                        name: 'Gale', cost: c[:cost], inflict: c[:inflict],
+                        chance: c[:chance], variance: c[:variance])
+  entries = strike_entries(bat, caster)
+  eq 3, entries.size, 'the felled foe takes one hit, the tanky foe both repeats'
+  eq 1, entries.count { |e| e[:target] == 'Fragile' }, 'no second hit on the corpse'
+  eq 2, entries.count { |e| e[:target] == 'Tanky' }, 'the survivor takes the full combo'
 end
 
 check 'battle_skill_command carries the skill elemental attributes on its heal branch too, ' \
