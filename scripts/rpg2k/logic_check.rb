@@ -14948,6 +14948,24 @@ check "battle: on RPG2000, a weapon's reverse_state_effect has no effect -- it s
   ok foe.state?(3)
 end
 
+check 'a basic Attack pays the weapon SP cost on the battler, not the live actor' do
+  # #pay_weapon_sp_cost deducted from Actor#change_mp, but battle MP lives
+  # on the Combatant snapshot and #apply_to_party writes it back over the
+  # actor -- so the cost vanished at battle end (and never showed in the
+  # in-battle menu either). Skill costs already deduct from the snapshot.
+  items = { 7 => fake_item(type: 1, atk: 10, sp_cost: 5) }
+  st = skill_party({}, items)
+  a = st.party.actor_by_id(1) # max_mp 30, full
+  a.equip([7, 0, 0, 0, 0])
+  hero = Game::Battle.from_actor(a)
+  foe = combatant('Foe', 0, 0, 5, 999)
+  bat = Game::Battle.new([hero], [foe], Game::Rng.new(1))
+  bat.send(:strike, hero)
+  eq 25, hero.mp, 'the weapon SP cost lands on the battler snapshot'
+  bat.apply_to_party
+  eq 25, a.mp, 'and survives the write-back to the actor'
+end
+
 check 'Game::Enemy reads its per-attribute defence ranks' do
   ranks_row = Struct.new(:name, :max_hp, :max_sp, :attack, :defense, :spirit,
                          :agility, :exp, :gold, :attribute_ranks)
@@ -19630,7 +19648,10 @@ check 'battle: a basic Attack spends its weapon\'s own SP cost, once per action'
   bat = Game::Battle.new([Game::Battle.from_actor(hero)], [foe], Game::Rng.new(1))
   bat.command_attack(bat.allies[0], foe)
   bat.send(:strike, bat.allies[0])
-  eq 44, hero.mp, 'a single plain weapon: its own sp_cost, once'
+  eq 44, bat.allies[0].mp, 'a single plain weapon: its own sp_cost, once'
+  eq 50, hero.mp, 'the live actor is untouched mid-battle -- the snapshot holds battle MP'
+  bat.apply_to_party
+  eq 44, hero.mp, 'and the cost lands on the actor at battle end'
 
   # Halved (rounding up) by MP消費半分 gear, same as a skill's own #skill_cost.
   hero.equip([8, 0, 0, 0, 0])
@@ -19639,7 +19660,7 @@ check 'battle: a basic Attack spends its weapon\'s own SP cost, once per action'
   bat2 = Game::Battle.new([Game::Battle.from_actor(hero)], [foe2], Game::Rng.new(1))
   bat2.command_attack(bat2.allies[0], foe2)
   bat2.send(:strike, bat2.allies[0])
-  eq 47, hero.mp, 'half_sp_cost rounds (5+1)/2 = 3 SP up, not down'
+  eq 47, bat2.allies[0].mp, 'half_sp_cost rounds (5+1)/2 = 3 SP up, not down'
 
   # A two-weapon actor still swings twice, but only pays the primary slot's
   # own cost once -- vStart runs before any swing, not once per hit.
@@ -19651,7 +19672,7 @@ check 'battle: a basic Attack spends its weapon\'s own SP cost, once per action'
   bat3.command_attack(bat3.allies[0], foe3)
   entries = bat3.send(:strike, bat3.allies[0])
   eq 2, entries.size, 'both swings still land'
-  eq 47, hero.mp, 'the primary weapon\'s own sp_cost is spent exactly once, not per swing'
+  eq 47, bat3.allies[0].mp, 'the primary weapon\'s own sp_cost is spent exactly once, not per swing'
 
   # An item naming no sp_cost costs nothing, same as being unarmed.
   hero.equip([10, 0, 0, 0, 0])
@@ -19660,7 +19681,7 @@ check 'battle: a basic Attack spends its weapon\'s own SP cost, once per action'
   bat4 = Game::Battle.new([Game::Battle.from_actor(hero)], [foe4], Game::Rng.new(1))
   bat4.command_attack(bat4.allies[0], foe4)
   bat4.send(:strike, bat4.allies[0])
-  eq 50, hero.mp, 'no sp_cost named on the weapon -> no SP spent'
+  eq 50, bat4.allies[0].mp, 'no sp_cost named on the weapon -> no SP spent'
 
   # An enemy's own basic Attack never spends SP at all (Game_Battler's own
   # CalculateWeaponSpCost defaults to 0; Game_Enemy never overrides it).

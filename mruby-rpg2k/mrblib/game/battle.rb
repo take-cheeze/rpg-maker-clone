@@ -2335,10 +2335,15 @@ module Game
     # that reference implementation's own weapon-sp-cost calculation
     # defaults to 0 for an enemy) or a bare fixture Combatant with no
     # `#actor` link
-    # at all.
+    # at all. Deducted from the battler snapshot, like a skill's cost in
+    # #apply_command: battle MP lives on the snapshot and #apply_to_party
+    # writes it back over the actor, so deducting from the live actor
+    # here would silently lose the cost at battle end.
     def pay_weapon_sp_cost(b)
       actor = b.respond_to?(:actor) ? b.actor : nil
-      actor.change_mp(-actor.weapon_sp_cost) if actor && actor.respond_to?(:weapon_sp_cost)
+      return unless actor && actor.respond_to?(:weapon_sp_cost) && b.mp
+      cost = actor.weapon_sp_cost
+      b.mp = [b.mp - cost, 0].max if cost > 0
     end
 
     # -- RPG2003 battle combo (Enable Combo / 1007) -----------------------------
