@@ -1223,7 +1223,9 @@ module Game
     # rate.
     def advance_gauges(ticks = 1)
       return unless @battle_type == 2
-      visible = all_combatants.reject { |c| c.hidden }
+      # In play only: a dead / hidden / not-a-member battler neither
+      # contributes to the sum nor charges (the loop below skips it too).
+      visible = all_combatants.reject(&:out_of_play?)
       return if visible.empty?
       sum_agi = visible.reduce(0) { |s, c| s + effective_agi(c) } * 100
       all_combatants.each do |c|
