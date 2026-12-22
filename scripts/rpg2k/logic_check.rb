@@ -15592,6 +15592,33 @@ check 'a combo\'d all-target skill repeats the whole volley, SP spent once' do
   eq 24, caster.mp, 'but the SP is spent once (30 - 6)'
 end
 
+check 'a combo\'d all-target skill stops hitting a target felled by an earlier repeat' do
+  # #apply_command's single-target repeat breaks once the target falls; the
+  # all-target volley computed its live list once up front, so a 2x combo
+  # kept swinging at a foe the first repeat had already killed.
+  skills = { 9 => fake_skill(name: 'Gale', scope: 1, sp_cost: 6, power: 10,
+                             mrate: 0, hp: true, type: 0) }
+  st = combo_party(skills)
+  hero = st.party.actor_by_id(1)
+  hero.learn_skill(9)
+  hero.set_battle_combo(2, 2) # the Skill command (2) combo
+  caster = Game::Battle.from_actor(hero)
+  caster.last_battle_action = 2
+  caster.mp = 30
+  fragile = combatant('Fragile', 0, 0, 5, 10)        # one 10-damage hit fells it
+  tanky = combatant('Tanky', 0, 0, 5, 100_000)
+  bat = Game::Battle.new([caster], [fragile, tanky], Game::Rng.new(1))
+  c = st.party.battle_skill_command(st.party.db_skill(9), caster, fragile)
+  bat.command_skill_all(caster,
+                        [fragile, tanky].map { |t| { target: t, hp: c[:hp], mp: c[:mp] } },
+                        name: 'Gale', cost: c[:cost], inflict: c[:inflict],
+                        chance: c[:chance], variance: c[:variance])
+  entries = strike_entries(bat, caster)
+  eq 3, entries.size, 'the felled foe takes one hit, the tanky foe both repeats'
+  eq 1, entries.count { |e| e[:target] == 'Fragile' }, 'no second hit on the corpse'
+  eq 2, entries.count { |e| e[:target] == 'Tanky' }, 'the survivor takes the full combo'
+end
+
 check 'battle_skill_command carries the skill elemental attributes on its heal branch too, ' \
      'and a target that partly resists them heals for less than the raw base' do
   # No heal-vs-damage branch gates the elemental-attribute multiplier -- so a

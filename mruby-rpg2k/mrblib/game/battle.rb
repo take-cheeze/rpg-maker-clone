@@ -3846,6 +3846,10 @@ module Game
       entries = []
       combo.times do
         live.each do |t|
+          # A repeat stops hitting a target an earlier repeat felled, the
+          # per-target mirror of #apply_command's `break if target.dead?`
+          # -- `live` was computed before the first repeat ran.
+          next if t[:target].dead? && !command_targets_dead_ok?(cmd)
           # A target's own `cured` (when the caller carried one -- an
           # all-party ko_only item's standing targets cure nothing while its
           # downed ones cure Death, see Scene::Battle#apply_pending_item_all)
