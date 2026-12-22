@@ -14,8 +14,9 @@ ported plugin, a Comment of the form
 
 ## Running a DLL plugin (experimental, Linux and macOS)
 
-[`tools/dynrpg-host`](../tools/dynrpg-host/README.md) runs the DLL under Wine, and the engine talks to it. Nothing
-runs unless you set both variables yourself:
+[`tools/dynrpg-host`](../tools/dynrpg-host/README.md) runs the DLL under Wine, or
+[`tools/dynrpg-emu`](../tools/dynrpg-emu/README.md) in an x86 emulator, and the engine talks to it. Nothing runs
+unless you set both variables yourself (for the emulator, `DYNRPG_HOST=/path/to/dynrpg-emu`):
 
 ```bash
 DYNRPG_HOST="wine /path/to/dynrpg-host.exe" DYNRPG_PLUGINS=/path/a.dll:/path/b.dll <the game command>

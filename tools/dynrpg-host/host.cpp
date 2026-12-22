@@ -10,6 +10,7 @@
 #include <cstring>
 #include <initializer_list>
 #include <string>
+#include <utility>
 #include <vector>
 
 // Reserves RPG_RT's range as the first section of this image, which the loader
@@ -17,66 +18,11 @@
 // and .text at CODE_END of an image based at 0x400000 (see test.bash).
 asm(".section .rpgrt,\"bw\"\n\t.space 0xCF000\n\t.text");
 
+#include "comment.hpp"
+#include "layout.hpp"
+#include "protocol.hpp"
+
 namespace {
-
-// RPG_RT 1.08 layout as the DynRPG SDK addresses it. Code (and its in-code
-// constants) is left inaccessible so every use traps; the pointer globals are
-// real memory.
-const DWORD CODE_BEGIN = 0x401000, CODE_END = 0x4CD000, GLOBALS_END = 0x4D0000;
-const int LINK_VERSION = 3;
-
-// RPG::System's `DArray<bool, 1> switches` and `DArray<int, 1> variables`, each
-// {int size; T *items}.
-const DWORD SYSTEM_GLOBAL = 0x4CDC7C, SWITCHES_AT = 0x1C, VARIABLES_AT = 0x24;
-
-// The database and party. Offsets are the SDK's offsetof values.
-const DWORD DB_SYSTEM_GLOBAL = 0x4CDC0C, DB_ACTORS_GLOBAL = 0x4CDD54,
-            ACTORS_GLOBAL = 0x4CDDC8;
-const DWORD SYSTEM_SOUNDS_AT = 0x80, DB_SOUNDS_AT = 0x50;
-const DWORD DB_ACTOR_SIZE = 1340, DB_ACTOR_NAME_AT = 0x8;
-const DWORD ACTOR_SIZE = 336, ACTOR_ID_AT = 0x4, ACTOR_NAME_AT = 0xD8;
-const char* const SOUND_NAMES[] = {
-    "cursor",       "decision", "cancel",       "buzzer",
-    "battle_start", "flee",     "enemy_attack", "enemy_damage",
-    "hero_damage",  "evasion",  "enemy_death",  "item"};
-const int SOUND_COUNT = 12, MAX_ACTORS = 5000, MAX_PARTY = 4;
-
-// Music objects are pointer arrays in this order, ahead of the sounds.
-const DWORD SYSTEM_MUSIC_AT = 0x60, DB_MUSIC_AT = 0x30;
-const char* const MUSIC_NAMES[] = {"title", "battle", "victory", "inn",
-                                   "skiff", "ship",   "airship", "gameover"};
-const int MUSIC_COUNT = 8;
-
-const DWORD HERO_GLOBAL = 0x4CDE54, HERO_MAP_AT = 0x10, HERO_SPEED_AT = 0x38,
-            HERO_CHARSET_AT = 0x6C;
-// DArray<short, 1>, at the same offset in actors and monsters (Battler).
-const DWORD BATTLER_CONDITIONS_AT = 0x34, BATTLER_ID_AT = 0x4;
-const DWORD ACTOR_DEGREE_AT = 0xDC, ACTOR_FLAGS_AT = 0x126;
-const DWORD MONSTERS_GLOBAL = 0x4CDE64, MONSTER_SIZE = 232,
-            MONSTER_DATABASE_ID_AT = 0xD8;
-const int MAX_MONSTERS = 8;
-
-// An array of Delphi strings, read as global -> A -> B, B[id].
-const DWORD VOCABULARY_GLOBAL = 0x4CDCB4;
-// Catalogs whose records the host fills: name, then for some a second field.
-// Those beyond the SDK headers come from the released plugins' code.
-struct Kind {
-  const char* name;
-  DWORD global;
-  DWORD extra_at;  // 0: none
-  bool extra_number;
-};
-const DWORD RECORD_SIZE = 256, RECORD_NAME_AT = 0x8;
-const Kind KINDS[] = {
-    {"item", 0x4CDB14, 0xC, false},    {"skill", 0x4CDBC4, 0xC, false},
-    {"condition", 0x4CDE84, 0, false}, {"attribute", 0x4CDE44, 0, false},
-    {"terrain", 0x4CDD80, 0, false},   {"monster", 0x4CDE0C, 0x38, true},
-};
-
-// The SDK's RPG::EventScriptLine and the lists behind RPG::EventScriptData.
-const DWORD LINE_SIZE = 24, LINE_COMMAND_AT = 0x4, LINE_TEXT_AT = 0xC,
-            SCRIPT_LINES_AT = 0x14;
-const int SHOW_MESSAGE = 10110, ADD_MESSAGE_LINE = 20110, MESSAGE_LINES = 4;
 
 struct Music {
   DWORD vtable;
@@ -99,76 +45,8 @@ struct Catalog {
   void* item_vtable;
   List* list;
 };
+
 void* party[MAX_PARTY];
-
-// `pop`: bytes of stack arguments the Delphi callee removes; a stub that gets
-// this wrong corrupts the caller.
-struct Stub {
-  DWORD address;
-  int pop;
-  const char* name;
-};
-const Stub STUBS[] = {
-    {0x4027AC, 0, "DArray reallocate"},
-    {0x4044EC, 0, "LStrClr"},
-    {0x404540, 0, "LStrAsg"},
-    {0x4045DC, 0, "LStrFromPCharLen"},
-    {0x4228CC, 0, "TFont::SetName"},
-    {0x4280F8, 0, ""},
-    {0x428140, 0, ""},
-    {0x45CDF4, 0, "ExecuteBattlerAction (DynRPG)"},
-    {0x466D3C, 0, "TAuroraSheet_Constructor"},
-    {0x466DB4, 0, "TAuroraSheet_Destructor"},
-    {0x466DEC, 0, "CreateImage"},
-    {0x466E70, 0, "FreeImage"},
-    {0x467384, 0, "FlushPalette"},
-    {0x467ABC, 0, ""},
-    {0x4680CC, 0, "GetBoardBitmapWidth"},
-    {0x4680D8, 0, "GetBoardBitmapHeight"},
-    {0x4683AC, 0, "GetCanvas"},
-    {0x4683B8, 0, "GetAuroraBoardPixelLineAddress"},
-    {0x4684C0, 8, ""},
-    {0x4688B0, 4, ""},
-    {0x471FBC, 0, "CallHarmonyStopSound"},
-    {0x475740, 0, "GetFromList"},
-    {0x47A0D0, 0, ""},
-    {0x4892AC, 12, "DrawText"},
-    {0x48B408, 0, "CallHarmonyPlayMusic"},
-    {0x48B4E0, 0, "CallHarmonyFadeOutMusic"},
-    {0x48B538, 0, "CallHarmonyPlaySound"},
-    {0x48CD40, 0, ""},
-    {0x497244, 0, ""},
-    {0x4974F4, 0, ""},
-    {0x499800, 0, ""},
-    {0x49A04C, 0, "ExecuteBattlerAction"},
-    {0x4A6014, 0, "GetPartyMember"},
-    {0x4AB8B4, 0, ""},
-    {0x4BF550, 0, ""},
-    {0x4BF5E4, 0, "ShowDamage"},
-    {0x4BFB28, 0, "GetATK"},
-    {0x4BFBF4, 0, "GetDEF"},
-    {0x4BFCC0, 0, "GetINT"},
-    {0x4BFD5C, 0, "GetAGI"},
-    {0x4C1964, 48, ""},
-    {0x4C1AD8, 40, ""},
-    {0x4C1C20, 0, ""},
-    {0x4C1E6C, 0, ""},
-    {0x4C43EC, 12, ""},
-    {0x4C445C, 0, ""},
-    {0x4C46E8, 0, ""},
-    {0x4C47C4, 0, ""},
-};
-
-const DWORD OBJECT_GLOBALS[] = {
-    0x4CDAEC, 0x4CDB14, 0x4CDB24, 0x4CDB74, 0x4CDB94, 0x4CDBC4,
-    0x4CDBF4, 0x4CDC0C, 0x4CDC1C, 0x4CDC60, 0x4CDC7C, 0x4CDD14,
-    0x4CDD38, 0x4CDD4C, 0x4CDD54, 0x4CDD60, 0x4CDD74, 0x4CDDC8,
-    0x4CDE4C, 0x4CDE54, 0x4CDE64, 0x4CDE84, 0x4CDF3C, 0x4CDFCC,
-    0x4CE008, 0x4CE048, 0x4CDCB4, 0x4CDD80, 0x4CDE0C, 0x4CDE44,
-};
-// isBattleTest, isTestPlay, showTitle: one level of indirection fewer, and they
-// must read false.
-const DWORD BOOL_GLOBALS[] = {0x4CDCB8, 0x4CDD50, 0x4CDF90};
 
 const DWORD BLOCK = 0x10000;
 
@@ -865,32 +743,9 @@ bool data_option(const char* option,
 }
 
 // The SDK's RPG::ParsedCommentData.
-struct Parameter {
-  int type;
-  double number;
-  char text[200];
-};
-struct Comment {
-  char command[200];
-  int count;
-  Parameter parameters[100];
-};
-static_assert(sizeof(Parameter) == 216 && sizeof(Comment) == 21808,
-              "layout differs from the SDK's");
-enum { PARAM_NUMBER, PARAM_STRING, PARAM_TOKEN };
 
 // `@name p1, p2`: DynRPG's event-comment rules, as in mruby-rpg2k's
 // Game::DynRPG.parse (without actor names).
-// FreeBASIC's Val(): the leading decimal number, 0 if there is none.
-double val(const char* s) {
-  const char* digits = s + (*s == '-');
-  if (!isdigit((unsigned char)*digits) && *digits != '.')
-    return 0;
-  if (*digits == '0' && (digits[1] == 'x' || digits[1] == 'X'))
-    return 0;
-  return strtod(s, nullptr);
-}
-
 // The database's name stands in until the actor is renamed (SDK getName()).
 const char* actor_name(int id) {
   const List* actors = catalog_at(ACTORS_GLOBAL)->list;
@@ -903,86 +758,6 @@ const char* actor_name(int id) {
     name = *reinterpret_cast<char**>(
         static_cast<BYTE*>(database->items[id - 1]) + DB_ACTOR_NAME_AT);
   return name ? name : "";
-}
-
-// DynRPG 0.20's ParseComment (loader/dynloader.bas): bytewise, ASCII-only
-// lowercasing, spaces and line breaks ignored outside the command.
-void parse_comment(const char* text, Comment& out) {
-  memset(&out, 0, sizeof(out));
-  if (*text != '@')
-    return;
-  auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? char(c + 32) : c; };
-  auto blank = [](char c) { return c == ' ' || c == '\r' || c == '\n'; };
-  const char* p = text + 1;
-  for (unsigned n = 0; *p && *p != ' '; ++p)
-    if (n + 1 < sizeof(out.command))
-      out.command[n++] = lower(*p);
-  if (!*p)
-    return;
-  int derefs = 0;
-  bool hero = false;
-  while (out.count < 100 && *++p) {
-    if (blank(*p))
-      continue;
-    if (*p == 'v' || *p == 'V') {
-      ++derefs;
-      continue;
-    }
-    if ((*p == 'n' || *p == 'N') && !derefs && !hero) {
-      hero = true;
-      continue;
-    }
-    Parameter& param = out.parameters[out.count++];
-    const size_t room = sizeof(param.text) - 1;
-    size_t n = 0;
-    if (isdigit((unsigned char)*p) || *p == '.' || *p == '-') {
-      std::string digits;
-      for (; *p && *p != ','; ++p)
-        if (!blank(*p))
-          digits.push_back(*p);
-      double number = val(digits.c_str());
-      for (; derefs; --derefs)
-        number = variable(static_cast<int>(number));
-      if (hero) {
-        param.type = PARAM_STRING;
-        strncpy(param.text, actor_name(static_cast<int>(number)), room);
-      } else {
-        param.type = PARAM_NUMBER;
-        param.number = number;
-      }
-      hero = false;
-    } else if (*p == '"') {
-      param.type = PARAM_STRING;
-      for (++p; *p; ++p) {
-        if (*p == '\r' || *p == '\n')
-          continue;
-        if (*p == '"' && p[1] != '"') {
-          while (*p && *p != ',')
-            ++p;
-          break;
-        }
-        if (*p == '"')
-          ++p;
-        if (n < room)
-          param.text[n++] = *p;
-      }
-      derefs = 0;
-      hero = false;
-    } else {
-      param.type = PARAM_TOKEN;
-      if (hero)
-        param.text[n++] = 'n';
-      for (int i = 0; i < derefs && n < room; ++i)
-        param.text[n++] = 'v';
-      for (; *p && *p != ','; ++p)
-        if (!blank(*p) && n < room)
-          param.text[n++] = lower(*p);
-      derefs = 0;
-      hero = false;
-    }
-    if (!*p)
-      break;
-  }
 }
 
 typedef bool (
@@ -1019,7 +794,7 @@ bool run_actions(HMODULE plugin, int argc, char** argv) {
       }
     } else if (!strcmp(argv[i], "--comment") && i + 1 < argc) {
       const char* text = argv[++i];
-      parse_comment(text, parsed);
+      parse_comment(text, parsed, variable, actor_name);
       printf("comment: %s\n", text);
       if (auto comment = reinterpret_cast<OnComment>(
               GetProcAddress(plugin, "onComment"))) {
