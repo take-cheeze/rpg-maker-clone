@@ -6,7 +6,8 @@ order, after which the message lines, non-zero conditions, hero options and posi
 are printed:
 
 - `--set ID=VALUE` sets a variable, `--switch ID=1` a switch.
-- `--actor ID=NAME` adds a database hero and its actor; the first four join the party.
+- `--actor ID=NAME` adds a database hero and its actor (whose own name is `"\x01"`, "as in the database", as in
+  RPG_RT); the first four join the party.
 - `--sound SLOT=FILE` names a database system sound (`cursor`, `decision`, `cancel`, `buzzer`, ...). Sounds the plugin
   plays are printed.
 - `--monster SLOT=ID` puts database monster `ID` in battle slot 1-8.
@@ -37,8 +38,13 @@ Exit status: 0 ran cleanly, 1 could not load, 2 the plugin refused to start, 3 a
 `--serve <plugin.dll>...` instead keeps several plugins loaded and answers the engine on stdin/stdout
 ([docs/dynrpg.md](../../docs/dynrpg.md); the protocol is described in `serve.hpp`).
 
+Checked against the memory of a running RPG_RT 1.09: the database catalogs and terms, system sounds and music, actor
+ID, name and degree, switches, variables, and the hero's map, speed and charset. Condition, flag and monster-instance
+layouts come from the SDK headers only. Nothing has been compared on 1.08 or real Windows.
+
 Limits:
 
+- Only party members have actors; RPG_RT has one for every database hero.
 - Database records, actors and monsters hold only what the options above set; levels, HP, equipment, stats and the
   inventory are zero. RPG_RT's other objects (map, screen, battle, ...) are zeroed memory, and its other functions
   return 0. A callback that depends on them faults or reads zeros.
