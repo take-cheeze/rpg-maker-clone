@@ -179,11 +179,11 @@ NFCXX="$nfcxx" ruby -e '
   # --closed-consts: the world is closed and its constants do not change after their definitions run, so a read is an inlined
   # immediate or a global its definition writes, with no lookup; WIO_CLOSED_CONSTS=0 reads them all through the constant cache
   static_const = ENV["WIO_CLOSED_CONSTS"] == "0" ? [] : ["--closed-consts", "--closed-native=#{root}/scripts/wio/closed_native.txt", "--closed-host=#{root}/scripts/wio/closed_host.txt"]
-  # --strip-symtab (in place of --sym-ids): names are indexed into mrbbc_symtab without a name string per symbol
+  # --no-sym-names: names are indexed into mrbbc_symtab; only symbols that need C strings keep one (and --def-rows3 stays active)
   prune = ENV["WIO_MRBBC_PRUNE"] == "0" ? [] : ["--prune-uncalled", "--keep-names=#{work}/keep_names.txt"]
   entries = %w[initialize/1 main_loop/0 current_scene_name/0].map { |name| "--entry-point=RPG2k##{name}" }
   rc_flags = ENV["WIO_RC"] == "1" ? ["--rc-heap-counts"] : []
-  args = entries + ["--value=4", "--pointer=4", "--no-ic", "--call-error-bytes=#{err_bytes}", "--max-depth=#{max_depth}", "--no-ver-loops", "--no-ver-regions", "--no-enter-inline", "--no-rt-direct", "--shared-dispatch", "--flat-dispatch", "--no-flt-inline", "--no-mul-inline", "--no-live-roots", "--strip-symtab", "--def-rows3", "--sym-map=#{work}/sym_map.txt", "--ivar-slot-hints", "--without-gem=mruby-time", "--without-gem=mruby-proc-ext", "--static-mixins"] + static_const + rc_flags + acc_hints.to_s.split + ENV.fetch("MRBBC_LOWER_EXTRA", "").split + prune + native_owners_flag + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]
+  args = entries + ["--value=4", "--pointer=4", "--no-ic", "--call-error-bytes=#{err_bytes}", "--max-depth=#{max_depth}", "--no-ver-loops", "--no-ver-regions", "--no-enter-inline", "--no-rt-direct", "--shared-dispatch", "--flat-dispatch", "--no-flt-inline", "--no-mul-inline", "--no-live-roots", "--no-sym-names", "--def-rows3", "--sym-map=#{work}/sym_map.txt", "--ivar-slot-hints", "--without-gem=mruby-time", "--without-gem=mruby-proc-ext", "--static-mixins"] + static_const + rc_flags + acc_hints.to_s.split + ENV.fetch("MRBBC_LOWER_EXTRA", "").split + prune + native_owners_flag + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]
   ir = IO.popen([lower, *args], &:read)
   abort("mrbbc_lower failed") unless $?.success?
   File.write("#{work}/world.ir", ir)

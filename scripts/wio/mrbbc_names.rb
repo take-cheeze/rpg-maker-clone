@@ -61,11 +61,11 @@ module MrbbcNames
       if l.start_with?('(data "')
         m = l.match(/\A\(data "(\w+)" .*?\(string "((?:[^"\\]|\\.)*)"\)\)/)
         data[m[1]] = unescape(m[2]).b if m
-      elsif l.start_with?('(global "mrbbc_symtab"')
+      elsif symtab.empty? && l.start_with?('(global "mrbbc_symtab"')
         symtab = l.scan(/@"(\w+)"/).flatten.map { |key| data[key]&.delete("\0") }
       elsif l.start_with?('(global "mrbbc_defn"')
         defn = l.scan(/@"(\w+)"/).flatten.map { |key| data[key]&.delete("\0") }
-      elsif (m = l.match(/&"mrbbc_symtab_init_blob" .*\(const long \d+\) \(const long (\d+)\) \(const long (\d+)\)\)/))
+      elsif symtab.empty? && (m = l.match(/&"mrbbc_symtab_init_blob" .*\(const long \d+\) \(const long (\d+)\) \(const long (\d+)\)\)/))
         symtab = blob_names(data, m[1].to_i, m[2].to_i)
       elsif (m = l.match(/\A\(global "(mrbbc_drom\d+)".*?@"mrbbc_defi" (\d+)\)/))
         drom[m[1]] = m[2].to_i # DEF_ROM node: the byte offset of its run in mrbbc_defi
