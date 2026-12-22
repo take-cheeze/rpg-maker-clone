@@ -1,0 +1,1 @@
+- **Tyrano (mvjs/QuickJS)**: install a QuickJS module loader so `[loadjs type="module"]` (dynamic `import()`) can load local game scripts, stripping cache-buster query strings and resolving paths through the MV base dir.
