@@ -119,10 +119,7 @@ mrb_value int32_value(mrb_state* M, uint32_t v) {
 
 // LCF.ber_value(d): the BER integer at the start of the String d, its low 32
 // bits read as signed (RPG_RT writes -1 as 8f ff ff ff 7f).
-mrb_value ber_value(mrb_state* M, mrb_value) {
-  const uint8_t* p;
-  mrb_int l;
-  mrb_get_args(M, "s", &p, &l);
+mrb_value ber_value_of(mrb_state* M, const uint8_t* p, mrb_int l) {
   uint32_t ret = 0;
   for (mrb_int i = 0;; ++i) {
     if (i >= l)
@@ -132,6 +129,13 @@ mrb_value ber_value(mrb_state* M, mrb_value) {
       break;
   }
   return int32_value(M, ret);
+}
+
+mrb_value ber_value(mrb_state* M, mrb_value) {
+  const uint8_t* p;
+  mrb_int l;
+  mrb_get_args(M, "s", &p, &l);
+  return ber_value_of(M, p, l);
 }
 
 // CURSOR: a BER integer read at byte +pos+ of a String, so a record in memory
@@ -150,6 +154,59 @@ uint32_t ber_read(mrb_state* M, const uint8_t* p, mrb_int l, mrb_int& pos) {
     if ((b & 0x80) == 0)
       return ret;
   }
+}
+
+mrb_value row_end_of(mrb_state* M, const uint8_t* p, mrb_int l, mrb_int pos) {
+  while (pos < l) {
+    const mrb_int idx = static_cast<int32_t>(ber_read(M, p, l, pos));
+    if (idx == 0)
+      break;
+    const mrb_int len = static_cast<int32_t>(ber_read(M, p, l, pos));
+    if (len < 0 || len > l - pos)
+      mrb_raisef(M, mrb_exc_get_id(M, MRB_ERROR_SYM(RuntimeError)),
+                 "truncated chunk %i: %i bytes declared", idx, len);
+    pos += len;
+  }
+  return mrb_int_value(M, pos);
+}
+
+mrb_value row_int_of(mrb_state* M,
+                     const uint8_t* p,
+                     mrb_int l,
+                     mrb_int pos,
+                     mrb_int want) {
+  mrb_int found = -1, found_end = 0;
+  while (pos < l) {
+    const mrb_int idx = static_cast<int32_t>(ber_read(M, p, l, pos));
+    if (idx == 0)
+      break;
+    const mrb_int len = static_cast<int32_t>(ber_read(M, p, l, pos));
+    if (len < 0 || len > l - pos)
+      mrb_raisef(M, mrb_exc_get_id(M, MRB_ERROR_SYM(RuntimeError)),
+                 "truncated chunk %i: %i bytes declared", idx, len);
+    if (idx == want) {
+      found = pos;
+      found_end = pos + len;
+    }
+    pos += len;
+  }
+  if (found < 0)
+    return mrb_nil_value();
+  return int32_value(M, ber_read(M, p, found_end, found));
+}
+
+mrb_value append_ber_of(mrb_state* M, mrb_value out, mrb_int n) {
+  const uint32_t v = static_cast<uint32_t>(n);
+  char buf[5];
+  int len = 1;
+  while (len < 5 && (v >> (7 * len)) != 0)
+    ++len;
+  for (int i = 0; i < len; ++i) {
+    const uint32_t group = (v >> (7 * (len - 1 - i))) & 0x7f;
+    buf[i] = static_cast<char>(i + 1 < len ? group | 0x80 : group);
+  }
+  mrb_str_cat(M, out, buf, len);
+  return out;
 }
 
 // LCF.ber_at(s, pos): the BER integer at byte pos of s, as read_ber reads it.
@@ -176,17 +233,7 @@ mrb_value row_end(mrb_state* M, mrb_value) {
   const uint8_t* p;
   mrb_int l, pos;
   mrb_get_args(M, "si", &p, &l, &pos);
-  while (pos < l) {
-    const mrb_int idx = static_cast<int32_t>(ber_read(M, p, l, pos));
-    if (idx == 0)
-      break;
-    const mrb_int len = static_cast<int32_t>(ber_read(M, p, l, pos));
-    if (len < 0 || len > l - pos)
-      mrb_raisef(M, mrb_exc_get_id(M, MRB_ERROR_SYM(RuntimeError)),
-                 "truncated chunk %i: %i bytes declared", idx, len);
-    pos += len;
-  }
-  return mrb_int_value(M, pos);
+  return row_end_of(M, p, l, pos);
 }
 
 // LCF.row_int(s, pos, want): the :int chunk want of the table row whose
@@ -196,24 +243,7 @@ mrb_value row_int(mrb_state* M, mrb_value) {
   const uint8_t* p;
   mrb_int l, pos, want;
   mrb_get_args(M, "sii", &p, &l, &pos, &want);
-  mrb_int found = -1, found_end = 0;
-  while (pos < l) {
-    const mrb_int idx = static_cast<int32_t>(ber_read(M, p, l, pos));
-    if (idx == 0)
-      break;
-    const mrb_int len = static_cast<int32_t>(ber_read(M, p, l, pos));
-    if (len < 0 || len > l - pos)
-      mrb_raisef(M, mrb_exc_get_id(M, MRB_ERROR_SYM(RuntimeError)),
-                 "truncated chunk %i: %i bytes declared", idx, len);
-    if (idx == want) {
-      found = pos;
-      found_end = pos + len;
-    }
-    pos += len;
-  }
-  if (found < 0)
-    return mrb_nil_value();
-  return int32_value(M, ber_read(M, p, found_end, found));
+  return row_int_of(M, p, l, pos, want);
 }
 
 // LAZY_RECORD: LCF.chunk_at(s, idx), the offset of the length of chunk idx in
@@ -383,6 +413,46 @@ mrb_value ber_field_of(mrb_state* M,
 // calls them directly from proven call sites (NATIVE_SINGLETON_DIRECT in
 // 3rd/nfcxx/bc2cpp/tools/bc2cpp/codegen_native_singleton.rb); the registered
 // functions below check the arguments and call the same bodies.
+mrb_value lcf_direct_ber_value(mrb_state* M, mrb_value s) {
+  const ByteView b = view_of(s);
+  return ber_value_of(M, b.p, b.l);
+}
+
+mrb_value lcf_direct_ber_at(mrb_state* M, mrb_value s, mrb_value posv) {
+  const ByteView b = view_of(s);
+  mrb_int pos = mrb_fixnum(posv);
+  return int32_value(M, ber_read(M, b.p, b.l, pos));
+}
+
+mrb_value lcf_direct_ber_next(mrb_state* M, mrb_value s, mrb_value posv) {
+  const ByteView b = view_of(s);
+  mrb_int pos = mrb_fixnum(posv);
+  ber_read(M, b.p, b.l, pos);
+  return mrb_int_value(M, pos);
+}
+
+mrb_value lcf_direct_ber_shift(mrb_state* M, mrb_value retv, mrb_value bv) {
+  return int32_value(M, (static_cast<uint32_t>(mrb_fixnum(retv)) << 7) |
+                            (static_cast<uint32_t>(mrb_fixnum(bv)) & 0x7f));
+}
+
+mrb_value lcf_direct_append_ber(mrb_state* M, mrb_value out, mrb_value n) {
+  return append_ber_of(M, out, mrb_fixnum(n));
+}
+
+mrb_value lcf_direct_row_end(mrb_state* M, mrb_value s, mrb_value posv) {
+  const ByteView b = view_of(s);
+  return row_end_of(M, b.p, b.l, mrb_fixnum(posv));
+}
+
+mrb_value lcf_direct_row_int(mrb_state* M,
+                             mrb_value s,
+                             mrb_value posv,
+                             mrb_value wantv) {
+  const ByteView b = view_of(s);
+  return row_int_of(M, b.p, b.l, mrb_fixnum(posv), mrb_fixnum(wantv));
+}
+
 mrb_value lcf_direct_event_count(mrb_state* M,
                                  mrb_value bytes,
                                  mrb_value index) {
@@ -646,17 +716,7 @@ mrb_value append_ber(mrb_state* M, mrb_value) {
   mrb_value out;
   mrb_int n;
   mrb_get_args(M, "Si", &out, &n);
-  const uint32_t v = static_cast<uint32_t>(n);
-  char buf[5];
-  int len = 1;
-  while (len < 5 && (v >> (7 * len)) != 0)
-    ++len;
-  for (int i = 0; i < len; ++i) {
-    const uint32_t group = (v >> (7 * (len - 1 - i))) & 0x7f;
-    buf[i] = static_cast<char>(i + 1 < len ? group | 0x80 : group);
-  }
-  mrb_str_cat(M, out, buf, len);
-  return out;
+  return append_ber_of(M, out, n);
 }
 
 // LCF.unpack_int32(d): the little-endian signed 32-bit integers of d; a
