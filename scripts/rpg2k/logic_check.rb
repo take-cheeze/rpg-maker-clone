@@ -14038,6 +14038,25 @@ check 'battle damage variance spreads a basic attack within its range' do
   ok d >= 16 && d <= 24, "in 16..24 (got #{d})"
 end
 
+check 'step_action bumps each acting battler\'s per-battler turn counter' do
+  # The scene path (#begin_round/#step_action) never called
+  # #next_battle_turn -- only the non-scene #step and the gauge
+  # #begin_gauge_turn did -- so turn_enemy/turn_actor page conditions and
+  # enemy actions gated on a battler's own turn count never fired in a
+  # real round-driven fight.
+  hero = combatant('Hero', 40, 0, 20, 100)
+  slime = combatant('Slime', 0, 0, 5, 1000)
+  bat = Game::Battle.new([hero], [slime], Game::Rng.new(1))
+  bat.begin_round
+  bat.step_action
+  eq 1, hero.turns_taken, 'the acting hero counts one turn'
+  bat.step_action
+  eq 1, slime.turns_taken, 'the acting foe counts one turn'
+  bat.begin_round
+  bat.step_action
+  eq 2, hero.turns_taken, 'and the counter accumulates round over round'
+end
+
 check 'battle damage variance is seed-deterministic' do
   eq variance_hit(1), variance_hit(1), 'same seed -> same damage'
 end

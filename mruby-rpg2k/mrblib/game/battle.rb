@@ -1722,6 +1722,11 @@ module Game
         @acting = b
         sync_allies_from_party if @party
         next if b.dead? || !b.member?
+        # The battler's own turn starts here, whether or not it ends up able
+        # to act -- the same #next_battle_turn bump #step and
+        # #begin_gauge_turn make, so turn_enemy/turn_actor page conditions
+        # and turn-gated enemy actions tick in a round-driven fight too.
+        b.next_battle_turn
         # Afflicted states act at the start of the battler's turn: slip damage
         # (which cannot itself knock it out -- see apply_turn_states) and, if it
         # cannot act (asleep / paralysed), its turn is skipped.
