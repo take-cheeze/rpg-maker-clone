@@ -24,10 +24,13 @@ cd build/dynrpg-host && env -i HOME="$HOME" PATH="$PATH" wine ./dynrpg-host.exe 
 
 Exit status: 0 ran cleanly, 1 could not load, 2 the plugin refused to start, 3 a callback faulted.
 
+`--serve <plugin.dll>...` instead keeps several plugins loaded and answers the engine on stdin/stdout
+([docs/dynrpg.md](../../docs/dynrpg.md); the protocol is described in `serve.hpp`).
+
 Limits:
 
 - Actors have only an ID and a name. RPG_RT's other objects (items, monsters, map, screen, ...) are zeroed memory,
   and its other functions return 0. A callback that depends on them faults and is abandoned.
 - A fault during the DLL's own load (static initialisation) still ends the process.
-- No frame, drawing, battle, save or load callbacks run, and nothing is connected to the engine.
+- No frame, drawing, battle, save or load callbacks run, and only `--serve` is connected to the engine.
 - Loading a plugin runs its native code with your permissions. Only load DLLs you trust.

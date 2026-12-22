@@ -9,6 +9,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
+#include <string>
+#include <vector>
 
 // Reserves RPG_RT's range as the first section of this image, which the loader
 // maps before any stack or heap can take it. The link puts .rpgrt at 0x401000
@@ -662,13 +664,50 @@ void hook_import(HMODULE module, const char* function, void* replacement) {
   }
 }
 
+// Loads a DynRPG plugin and hooks its imports; `name` is what onStartup gets.
+bool load_plugin(const char* file, HMODULE& plugin, std::string& name) {
+  // LoadLibrary searches the working directory for a bare name; pass a full
+  // path instead.
+  char path[MAX_PATH];
+  if (!GetFullPathNameA(file, MAX_PATH, path, nullptr))
+    return false;
+  plugin = LoadLibraryA(path);
+  if (!plugin) {
+    fprintf(stderr, "dynrpg-host: cannot load %s (error %lu)\n", path,
+            GetLastError());
+    return false;
+  }
+  const int* version =
+      reinterpret_cast<const int*>(GetProcAddress(plugin, "linkVersion"));
+  if (!version || *version > LINK_VERSION) {
+    fprintf(stderr,
+            "dynrpg-host: %s is not a DynRPG plugin with link version <= %d\n",
+            path, LINK_VERSION);
+    return false;
+  }
+  hook_import(plugin, "MessageBoxA", reinterpret_cast<void*>(&message_box));
+
+  hook_import(plugin, "VirtualProtect",
+              reinterpret_cast<void*>(&virtual_protect));
+
+  char* base = strrchr(path, '\\');
+  base = base ? base + 1 : path;
+  if (char* dot = strrchr(base, '.'))
+    *dot = 0;
+  name = base;
+  return true;
+}
+
+#include "serve.hpp"
+
 }  // namespace
 
 // Exit status: 0 ran cleanly, 1 could not load, 2 the plugin refused to start,
 // 3 ran but faulted.
 int main(int argc, char** argv) {
   setvbuf(stdout, nullptr, _IONBF, 0);
-  if (argc < 2) {
+  const bool serving = argc > 1 && !strcmp(argv[1], "--serve");
+  if (argc < (serving ? 3 : 2)) {
     fputs(
         "usage: dynrpg-host <plugin.dll> [--set ID=VALUE | --actor ID=NAME | "
         "--sound SLOT=FILE | --new-game | --comment TEXT]...\n",
@@ -682,40 +721,18 @@ int main(int argc, char** argv) {
     return 1;
   }
   AddVectoredExceptionHandler(1, on_exception);
+  if (serving)
+    ExitProcess(serve(argc - 2, argv + 2));
 
-  // LoadLibrary searches the working directory for a bare name; pass a full
-  // path instead.
-  char path[MAX_PATH];
-  if (!GetFullPathNameA(argv[1], MAX_PATH, path, nullptr))
+  HMODULE plugin;
+  std::string name;
+  if (!load_plugin(argv[1], plugin, name))
     return 1;
-  HMODULE plugin = LoadLibraryA(path);
-  if (!plugin) {
-    fprintf(stderr, "dynrpg-host: cannot load %s (error %lu)\n", path,
-            GetLastError());
-    return 1;
-  }
-  const int* version =
-      reinterpret_cast<const int*>(GetProcAddress(plugin, "linkVersion"));
-  if (!version || *version > LINK_VERSION) {
-    fprintf(stderr,
-            "dynrpg-host: %s is not a DynRPG plugin with link version <= %d\n",
-            path, LINK_VERSION);
-    return 1;
-  }
-  hook_import(plugin, "MessageBoxA", reinterpret_cast<void*>(&message_box));
-
-  hook_import(plugin, "VirtualProtect",
-              reinterpret_cast<void*>(&virtual_protect));
-
-  char* name = strrchr(path, '\\');
-  name = name ? name + 1 : path;
-  if (char* dot = strrchr(name, '.'))
-    *dot = 0;
 
   bool refused = false;
   if (auto startup = reinterpret_cast<bool (*)(char*)>(
           GetProcAddress(plugin, "onStartup")))
-    guarded("onStartup", [&] { refused = !startup(name); });
+    guarded("onStartup", [&] { refused = !startup(&name[0]); });
   if (!refused)
     if (auto init = reinterpret_cast<void (*)()>(
             GetProcAddress(plugin, "onInitFinished")))

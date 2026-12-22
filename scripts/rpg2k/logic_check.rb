@@ -24293,7 +24293,7 @@ check 'DynRPG plain and unregistered comments are ignored, the latter logged onc
               FakeCmd.new(IC::COMMENT, [], string: '@nothere 2')])
     it.update
   end
-  eq 1, out.scan('no plugin registered for @nothere').size
+  eq 1, out.scan('no plugin claimed @nothere').size
 end
 
 check 'DynRPG plugin objects get on_new_game / on_frame and may skip callbacks' do
@@ -24308,6 +24308,29 @@ check 'DynRPG plugin objects get on_new_game / on_frame and may skip callbacks' 
   Game::DynRPG.frame(:s)
   eq [[:new, :s], [:frame, :s]], log
   Game::DynRPG.clear
+end
+
+check 'DynRPG bridge sends changed state with a comment and applies the plugin host reply' do
+  Game::DynRPG.clear
+  sent = []
+  replies = ["V 2 7\nS 3 1\nH 1\n", "H 0\n"]
+  fake = Object.new
+  fake.define_singleton_method(:plugin_host_request) { |req| sent << req; replies.shift }
+  Game::DynRPG::Bridge.transport = fake
+  Game::DynRPG::Bridge.reset
+  st = new_state
+  st.variables[1] = 5
+  st.party.define_singleton_method(:actors) { [] }
+  it = Game::Interpreter.new(st)
+  ok Game::DynRPG.dispatch("@x \"a\\b\"\nc", it), 'handled by the host'
+  eq "V 1 5\nP\n", sent[0][0, 8]
+  ok sent[0].include?("C 0 @x \"a\\\\b\"\\nc\n.\n"), sent[0]
+  eq 7, st.variables[2]
+  eq true, st.switches[3]
+  out = capture_stderr { ok !Game::DynRPG.dispatch('@y', it) }
+  ok out.include?('@y'), out
+  eq "C 0 @y\n.\n", sent[1], 'nothing changed, so only the comment is sent'
+  Game::DynRPG::Bridge.transport = nil
 end
 
 # -- summary ------------------------------------------------------------------

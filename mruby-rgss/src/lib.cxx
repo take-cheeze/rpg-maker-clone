@@ -20,6 +20,7 @@
 #include "default_font.hxx"
 #include "gfx.hxx"
 #include "mrb_array_access.hxx"
+#include "plugin_host.hxx"
 #include "profiler.hxx"
 #include "rgss_construct.hxx"
 #include "rgss_number.hxx"
@@ -12338,6 +12339,7 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
 
   rgss_audio_define(M, m);
   rgss_tts_define(M, m);
+  rgss_plugin_host::define(M, m);
 
   define_rect(M, m);
 }

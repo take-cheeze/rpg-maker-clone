@@ -9,6 +9,105 @@ module Game
     STRING = 1
     TOKEN  = 2
 
+    # Plugins that run outside the engine (RGSS.plugin_host_request -> tools/dynrpg-host). The host keeps its own
+    # copy of the variables, switches and party, so each request carries what changed since the last one.
+    module Bridge
+      @transport = nil
+      @variables = {}
+      @switches = {}
+      @party = ''
+
+      class << self
+        # Replaces RGSS as the object answering `plugin_host_request`, for tests.
+        attr_writer :transport
+
+        # Forgets what the host was told, so the next request sends everything.
+        def reset
+          @variables = {}
+          @switches = {}
+          @party = ''
+        end
+
+        def new_game(state)
+          reset
+          return false unless available?
+
+          request("R\n", "N\n", state.variables, state.switches, state.party)
+        end
+
+        # True when a plugin in the host handled the comment.
+        def comment(text, interp)
+          return false unless available?
+
+          escaped = +''
+          text.each_char do |c|
+            escaped << (c == '\\' ? '\\\\' : c == "\n" ? '\\n' : c == "\t" ? '\\t' : c)
+          end
+          request('', "C #{interp.event_id || 0} #{escaped}\n", interp.variables, interp.switches, interp.party)
+        end
+
+        private
+
+        def transport
+          @transport || RGSS
+        end
+
+        def available?
+          transport.respond_to?(:plugin_host_request)
+        end
+
+        def request(prefix, action, variables, switches, party)
+          body = changes(variables, switches, party)
+          reply = transport.plugin_host_request("#{prefix}#{body}#{action}.\n")
+          # nil: no host, or it just failed; what it was told is lost either way.
+          unless reply
+            reset
+            return false
+          end
+
+          apply(reply, variables, switches)
+        end
+
+        def changes(variables, switches, party)
+          out = +''
+          now = variables.to_h
+          now.each { |id, v| out << "V #{id} #{v}\n" if @variables[id] != v }
+          @variables.each_key { |id| out << "V #{id} 0\n" unless now.key?(id) }
+          @variables = now.dup
+          on = switches.to_h
+          on.each { |id, v| out << "S #{id} #{v ? 1 : 0}\n" if @switches[id] != v }
+          @switches.each_key { |id| out << "S #{id} 0\n" unless on.key?(id) }
+          @switches = on.dup
+          heroes = +"P\n"
+          party.actors.each { |a| heroes << "A #{a.id} #{a.name}\n" }
+          if heroes != @party
+            @party = heroes
+            out << heroes
+          end
+          out
+        end
+
+        def apply(reply, variables, switches)
+          handled = false
+          reply.split("\n").each do |line|
+            kind, a, b = line.split(' ')
+            id = a.to_i
+            case kind
+            when 'V'
+              variables[id] = b.to_i
+              @variables[id] = variables[id]
+            when 'S'
+              switches[id] = b == '1'
+              @switches[id] = switches[id]
+            when 'H'
+              handled = a == '1'
+            end
+          end
+          handled
+        end
+      end
+    end
+
     # One parsed parameter: +type+ is NUMBER (an Integer; a fraction or exponent is dropped), STRING or TOKEN
     # (downcased, spaces removed). `V12` / `VV12` read a variable (NUMBER), `N3` / `NV3` an actor name (STRING).
     class Param
@@ -36,6 +135,7 @@ module Game
       end
 
       def new_game(state)
+        Game::DynRPG::Bridge.new_game(state)
         @plugins.each { |p| p.on_new_game(state) if p.respond_to?(:on_new_game) }
       end
 
@@ -68,9 +168,11 @@ module Game
         name, params = parse(text, interp)
         handler = @handlers[name]
         unless handler
+          return true if Game::DynRPG::Bridge.comment(text, interp)
+
           unless @warned[name]
             @warned[name] = true
-            $stderr.puts "[RPG2k] DynRPG: no plugin registered for @#{name}"
+            $stderr.puts "[RPG2k] DynRPG: no plugin claimed @#{name}"
           end
           return false
         end
