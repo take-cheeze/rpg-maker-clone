@@ -22359,6 +22359,18 @@ check "an enemy's action pattern never fires a Teleport/Escape-type skill, " \
   eq 'Alarm', e4[:source], 'a Switch-type skill with occasion_battle on still fires'
 end
 
+check "an enemy's Switch-type skill carries its switch_id onto the log entry" do
+  # #skill_command_hash (the enemy/auto-battle wrap) threaded every effect
+  # field but dropped switch_id, so #apply_skill_hit's entry named the
+  # skill while carrying switch_id: nil -- the scene flips switches off
+  # the log entry, so an enemy's switch skill never flipped anything.
+  ai = skill_ai(1 => FakeAiSkill.new(name: 'Alarm', type: Game::Party::SKILL_SWITCH,
+                                     occasion_battle: true, switch_id: 4))
+  foe = combatant_mp('Slime', 40, 0, 5, 500, 100)
+  e = enemy_entry([enemy_action(kind: 1, skill_id: 1)], ai, foe: foe)
+  eq 4, e[:switch_id], 'the switch id rides the log entry for the scene to flip'
+end
+
 check "an enemy's attack skill inflicts its states — enemy-cast infliction" do
   # state_effects marks state 2; scope 0 makes it an attack skill, whose states
   # roll against the skill's accuracy (100 here, so it always lands).

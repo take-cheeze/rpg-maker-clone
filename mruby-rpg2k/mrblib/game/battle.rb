@@ -2799,7 +2799,11 @@ module Game
         cured: cmd[:cured] || [],
         attr_shift: cmd[:attr_shift], attr_ids: cmd[:attr_ids] || [],
         stat_mod_keys: cmd[:stat_mod_keys] || [], stat_effect: cmd[:stat_effect] || 0,
-        physical_rate: cmd[:physical_rate] || 0 }
+        physical_rate: cmd[:physical_rate] || 0,
+        # A Switch-type skill's switch (see #battle_skill_command's early
+        # return) -- dropped here before, so an enemy's switch skill named
+        # itself on the log but carried no switch_id for the scene to flip.
+        switch_id: cmd[:switch_id] }
     end
 
     def skill_name_of(sk)
