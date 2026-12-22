@@ -574,9 +574,11 @@ void v99_prof_report_call(uint32_t f) {
 }
 }  // namespace
 
+extern "C" void v99_rgss_audio_install();
 extern "C" void v99_engine_main() {
   hook_faults();
   prof_start();
+  v99_rgss_audio_install();
   run();
 }
 

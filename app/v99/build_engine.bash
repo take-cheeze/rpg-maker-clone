@@ -56,7 +56,7 @@ sub(r'^if \[ "\$target" = xtensa \]; then\n  \$CC \$COMMON_FLAGS -std=c99 -I"\$r
 sub(r'-DMRBBC_GC_MIN_THRESHOLD=4096 -DMRBBC_GC_GROWTH_PERCENT=6',
     '-DMRBBC_GC_MIN_THRESHOLD=65536 -DMRBBC_GC_GROWTH_PERCENT=25')
 sub(r'^OBJS=\("\$work/mrbrt\.o"', 'CXX_SRCS+=("$root/mruby-rgss/src/wio_input_bridge.cxx")\nfor f in v99_hal v99_lcd '
-    'v99_files; do CXX_SRCS+=("$root/app/v99/src/$f.cxx"); done\nCXX_SRCS+=("$root/app/v99/v99_engine_main.cxx")\n'
+    'v99_files v99_audio v99_rgss_audio; do CXX_SRCS+=("$root/app/v99/src/$f.cxx"); done\nCXX_SRCS+=("$root/app/v99/v99_engine_main.cxx")\n'
     'INC+=(-I"$root/app/v99/src")\nOBJS=("$work/mrbrt.o"')
 open(dest, "w").write(s)
 PY
