@@ -19594,6 +19594,24 @@ def geared_party(items, strong_defence = false)
   Game::State.new(Game::Party.new(db), 1, 0, 0)
 end
 
+check 'attribute flag arrays decoded as 0/1 integers (real LCF data) only match set flags' do
+  # The flag-array readers (`skill_attributes`, `weapon_attributes`,
+  # `weapon_roll_data`) read 0/1 byte arrays from the database, where 0 is
+  # truthy in Ruby -- a bare `if on` matches every attribute, not just the
+  # flagged ones. The boolean fixtures above mask it; integer flags do not.
+  skills = { 7 => fake_skill(name: 'Ice', scope: 0, power: 20, mrate: 40,
+                             attribute_effects: [0, 1, 0]) } # element 2 only
+  st = skill_party(skills)
+  eq [2], st.party.skill_attributes(st.party.db_skill(7))
+
+  items = { 10 => fake_item(type: 1, name: 'Frost Blade', attribute_set: [0, 1, 0]) }
+  gst = geared_party(items)
+  hero = gst.party.leader
+  hero.equip([10, 0, 0, 0, 0])
+  eq [2], hero.weapon_attributes, 'only the flagged attribute, not all three'
+  eq [2], hero.weapon_roll_data(gst.party.db_item(10))[:atk_attrs]
+end
+
 check 'battle: a solo 二刀流 weapon does not swing twice' do
   # Confirmed under genuine RPG_RT via wine (2026-09-05, see
   # Actor#strike_count's own citation): a lone equipped dual_attack weapon

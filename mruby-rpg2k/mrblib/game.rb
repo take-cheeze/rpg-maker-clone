@@ -2633,7 +2633,7 @@ module Game
         next unless it && LCF.field?(it, :type) && it[:type] == 1 # weapon slot only
         set = LCF.field(it, :attribute_set)
         next unless set
-        set.each_with_index { |on, i| ids << (i + 1) if on }
+        set.each_with_index { |on, i| ids << (i + 1) if on && on != 0 }
       end
       ids.uniq
     end
@@ -2862,7 +2862,7 @@ module Game
       hit = h.nil? ? 90 : h
       attrs = []
       set = LCF.field(it, :attribute_set)
-      set.each_with_index { |on, i| attrs << (i + 1) if on } if set
+      set.each_with_index { |on, i| attrs << (i + 1) if on && on != 0 } if set
       inflict = {}
       heal = {}
       sset = LCF.field(it, :state_set)
