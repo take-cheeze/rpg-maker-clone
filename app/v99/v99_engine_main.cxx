@@ -506,7 +506,9 @@ uint32_t __real__Z16v99_lcd_presentv();
 void __real__Z16v99_lcd_presentv_();
 static uint32_t prof_present_ms;
 uint32_t prof_sleep_ms;
-void v99_prof_sleep_add(uint32_t ms) { prof_sleep_ms += ms; }
+void v99_prof_sleep_add(uint32_t ms) {
+  prof_sleep_ms += ms;
+}
 static uint32_t prof_read_ms, prof_reads, prof_read_bytes, prof_opens;
 void __wrap__Z15v99_lcd_presentv();
 void __real__Z15v99_lcd_presentv();
@@ -532,7 +534,8 @@ int __wrap_open(const char* path, int flags, ...) {
 }
 
 static void prof_start() {
-  *reinterpret_cast<volatile uint32_t*>(0x38000000 + 57 * 4) = reinterpret_cast<uint32_t>(&v99_prof_tick);
+  *reinterpret_cast<volatile uint32_t*>(0x38000000 + 57 * 4) =
+      reinterpret_cast<uint32_t>(&v99_prof_tick);
   *reinterpret_cast<volatile uint32_t*>(0xe000f004) = 0x5;
   __asm__ volatile("sync" ::: "memory");
 }
@@ -542,25 +545,34 @@ static void prof_report(uint32_t frames) {
   const uint32_t now = __real__Z10v99_millisv();
   if (now - last_ms < 10000)
     return;
-  logf("[V99] perf: %u frames in %u ms, sleep %u present %u read %u ms (%u reads, %u bytes, %u opens)",
-       static_cast<unsigned>(frames - last_frames), static_cast<unsigned>(now - last_ms),
-       static_cast<unsigned>(prof_sleep_ms), static_cast<unsigned>(prof_present_ms),
-       static_cast<unsigned>(prof_read_ms), static_cast<unsigned>(prof_reads),
-       static_cast<unsigned>(prof_read_bytes), static_cast<unsigned>(prof_opens));
+  logf(
+      "[V99] perf: %u frames in %u ms, sleep %u present %u read %u ms (%u "
+      "reads, %u bytes, %u opens)",
+      static_cast<unsigned>(frames - last_frames),
+      static_cast<unsigned>(now - last_ms),
+      static_cast<unsigned>(prof_sleep_ms),
+      static_cast<unsigned>(prof_present_ms),
+      static_cast<unsigned>(prof_read_ms), static_cast<unsigned>(prof_reads),
+      static_cast<unsigned>(prof_read_bytes),
+      static_cast<unsigned>(prof_opens));
   log_save();
-  const int fd = __real_open("/v99/profile.bin", O_WRONLY | O_CREAT | O_TRUNC, 0666);
+  const int fd =
+      __real_open("/v99/profile.bin", O_WRONLY | O_CREAT | O_TRUNC, 0666);
   if (fd >= 0) {
     write(fd, v99_prof_buckets, sizeof(v99_prof_buckets));
     close(fd);
   }
-  prof_sleep_ms = prof_present_ms = prof_read_ms = prof_reads = prof_read_bytes = prof_opens = 0;
+  prof_sleep_ms = prof_present_ms = prof_read_ms = prof_reads =
+      prof_read_bytes = prof_opens = 0;
   last_frames = frames;
   last_ms = __real__Z10v99_millisv();
 }
 
 namespace {
-void v99_prof_report_call(uint32_t f) { prof_report(f); }
+void v99_prof_report_call(uint32_t f) {
+  prof_report(f);
 }
+}  // namespace
 
 extern "C" void v99_engine_main() {
   hook_faults();
@@ -591,7 +603,11 @@ extern "C" uint32_t __wrap__Z10v99_millisv() {
 extern "C" void v99_prof_sleep_add(uint32_t ms);
 extern "C" void __wrap__Z9v99_delaym(uint32_t ms) {
   g_fake_ms += ms;
-  { const uint32_t t = __real__Z10v99_millisv(); __real__Z9v99_delaym(ms); v99_prof_sleep_add(__real__Z10v99_millisv() - t); }
+  {
+    const uint32_t t = __real__Z10v99_millisv();
+    __real__Z9v99_delaym(ms);
+    v99_prof_sleep_add(__real__Z10v99_millisv() - t);
+  }
 }
 
 // libstdc++'s default terminate handler, replaced: its own pulls in the C++
