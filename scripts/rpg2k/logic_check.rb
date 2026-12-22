@@ -14948,6 +14948,24 @@ check "battle: on RPG2000, a weapon's reverse_state_effect has no effect -- it s
   ok foe.state?(3)
 end
 
+check 'a basic Attack pays the weapon SP cost on the battler, not the live actor' do
+  # #pay_weapon_sp_cost deducted from Actor#change_mp, but battle MP lives
+  # on the Combatant snapshot and #apply_to_party writes it back over the
+  # actor -- so the cost vanished at battle end (and never showed in the
+  # in-battle menu either). Skill costs already deduct from the snapshot.
+  items = { 7 => fake_item(type: 1, atk: 10, sp_cost: 5) }
+  st = skill_party({}, items)
+  a = st.party.actor_by_id(1) # max_mp 30, full
+  a.equip([7, 0, 0, 0, 0])
+  hero = Game::Battle.from_actor(a)
+  foe = combatant('Foe', 0, 0, 5, 999)
+  bat = Game::Battle.new([hero], [foe], Game::Rng.new(1))
+  bat.send(:strike, hero)
+  eq 25, hero.mp, 'the weapon SP cost lands on the battler snapshot'
+  bat.apply_to_party
+  eq 25, a.mp, 'and survives the write-back to the actor'
+end
+
 check 'Game::Enemy reads its per-attribute defence ranks' do
   ranks_row = Struct.new(:name, :max_hp, :max_sp, :attack, :defense, :spirit,
                          :agility, :exp, :gold, :attribute_ranks)
@@ -15617,6 +15635,28 @@ check 'a combo\'d all-target skill stops hitting a target felled by an earlier r
   eq 3, entries.size, 'the felled foe takes one hit, the tanky foe both repeats'
   eq 1, entries.count { |e| e[:target] == 'Fragile' }, 'no second hit on the corpse'
   eq 2, entries.count { |e| e[:target] == 'Tanky' }, 'the survivor takes the full combo'
+end
+
+check 'a Switch-type all-target skill carries its switch_id onto the log entry' do
+  # #command_skill threads switch_id (the single-target path) but
+  # #command_skill_all had no such parameter at all, so a scope-1/4 switch
+  # skill cast through the volley path named itself on the log while
+  # carrying no switch_id for the scene to flip.
+  skills = { 9 => fake_skill(name: 'Alarm All', type: Game::Party::SKILL_SWITCH,
+                             scope: 1, switch_id: 4) }
+  st = combo_party(skills)
+  hero = st.party.actor_by_id(1)
+  hero.learn_skill(9)
+  caster = Game::Battle.from_actor(hero)
+  caster.last_battle_action = 2
+  foes = [combatant('FoeA', 0, 0, 5, 1000), combatant('FoeB', 0, 0, 5, 1000)]
+  bat = Game::Battle.new([caster], foes, Game::Rng.new(1))
+  meta = st.party.battle_skill_command(st.party.db_skill(9), caster, foes.first)
+  eq 4, meta[:switch_id], 'the model names the switch for the volley'
+  bat.command_skill_all(caster, foes.map { |t| { target: t, hp: 0, mp: 0 } },
+                        name: 'Alarm All', cost: meta[:cost], switch_id: meta[:switch_id])
+  entries = strike_entries(bat, caster)
+  ok entries.any? { |e| e[:switch_id] == 4 }, 'the volley entry carries the switch id'
 end
 
 check 'battle_skill_command carries the skill elemental attributes on its heal branch too, ' \
@@ -16774,6 +16814,30 @@ check 'battle: a mid-battle Change Equipment resyncs the fighting ' \
 
   bat.begin_round # round 2: #refill_queue re-syncs @allies from the live party
   eq 60, fighting_hero.atk, "the fight's own Combatant now matches the actor's new gear"
+end
+
+check 'battle: a mid-battle Change Equipment resyncs hit_rate too' do
+  # The same resync refreshed atk/def/spi/agi but left the other gear-derived
+  # snapshot fields -- hit_rate, crit, weapon attributes/states and the
+  # weapon flags -- pinned to battle start, even though the resync's own
+  # stated purpose is the fight's damage/hit-rate math.
+  items = { 7 => fake_item(atk: 50, hit: 50, type: 1) }
+  db = FakeActorDB.new(
+    { 1 => FakePlayerRow.new('Hero', '', 0, 5, max_hp: 100, max_mp: 30, atk: 10, def: 8, agi: 20) },
+    [1], items)
+  party = Game::Party.new(db)
+  hero = party.leader
+  bat = Game::Battle.new(party.actors.map { |a| Game::Battle.from_actor(a) }, [watcher],
+                         Game::Rng.new(1), nil, false, false, false, false, nil, nil,
+                         party: party)
+  fighting_hero = bat.ally_by_actor_id(1)
+  eq 90, fighting_hero.hit_rate, 'sanity: unarmed default hit rate at battle start'
+  hero.equip_item(7)
+  eq 50, hero.attack_hit_rate, "sanity: the actor's hit rate already reflects the weapon"
+  eq 90, fighting_hero.hit_rate, 'not yet resynced onto the fighting Combatant'
+  bat.begin_round # #refill_queue re-syncs @allies from the live party
+  eq 50, fighting_hero.hit_rate, "the fight's own hit-rate math matches the new weapon"
+  eq 100, fighting_hero.hp, 'current HP is still battle state, not resynced'
 end
 
 # -- Ability-value change (schema fields 33-36: affect_attack/defense/spirit/
@@ -19630,7 +19694,10 @@ check 'battle: a basic Attack spends its weapon\'s own SP cost, once per action'
   bat = Game::Battle.new([Game::Battle.from_actor(hero)], [foe], Game::Rng.new(1))
   bat.command_attack(bat.allies[0], foe)
   bat.send(:strike, bat.allies[0])
-  eq 44, hero.mp, 'a single plain weapon: its own sp_cost, once'
+  eq 44, bat.allies[0].mp, 'a single plain weapon: its own sp_cost, once'
+  eq 50, hero.mp, 'the live actor is untouched mid-battle -- the snapshot holds battle MP'
+  bat.apply_to_party
+  eq 44, hero.mp, 'and the cost lands on the actor at battle end'
 
   # Halved (rounding up) by MP消費半分 gear, same as a skill's own #skill_cost.
   hero.equip([8, 0, 0, 0, 0])
@@ -19639,7 +19706,7 @@ check 'battle: a basic Attack spends its weapon\'s own SP cost, once per action'
   bat2 = Game::Battle.new([Game::Battle.from_actor(hero)], [foe2], Game::Rng.new(1))
   bat2.command_attack(bat2.allies[0], foe2)
   bat2.send(:strike, bat2.allies[0])
-  eq 47, hero.mp, 'half_sp_cost rounds (5+1)/2 = 3 SP up, not down'
+  eq 47, bat2.allies[0].mp, 'half_sp_cost rounds (5+1)/2 = 3 SP up, not down'
 
   # A two-weapon actor still swings twice, but only pays the primary slot's
   # own cost once -- vStart runs before any swing, not once per hit.
@@ -19651,7 +19718,7 @@ check 'battle: a basic Attack spends its weapon\'s own SP cost, once per action'
   bat3.command_attack(bat3.allies[0], foe3)
   entries = bat3.send(:strike, bat3.allies[0])
   eq 2, entries.size, 'both swings still land'
-  eq 47, hero.mp, 'the primary weapon\'s own sp_cost is spent exactly once, not per swing'
+  eq 47, bat3.allies[0].mp, 'the primary weapon\'s own sp_cost is spent exactly once, not per swing'
 
   # An item naming no sp_cost costs nothing, same as being unarmed.
   hero.equip([10, 0, 0, 0, 0])
@@ -19660,7 +19727,7 @@ check 'battle: a basic Attack spends its weapon\'s own SP cost, once per action'
   bat4 = Game::Battle.new([Game::Battle.from_actor(hero)], [foe4], Game::Rng.new(1))
   bat4.command_attack(bat4.allies[0], foe4)
   bat4.send(:strike, bat4.allies[0])
-  eq 50, hero.mp, 'no sp_cost named on the weapon -> no SP spent'
+  eq 50, bat4.allies[0].mp, 'no sp_cost named on the weapon -> no SP spent'
 
   # An enemy's own basic Attack never spends SP at all (Game_Battler's own
   # CalculateWeaponSpCost defaults to 0; Game_Enemy never overrides it).
@@ -22357,6 +22424,18 @@ check "an enemy's action pattern never fires a Teleport/Escape-type skill, " \
   foe4 = combatant_mp('Slime', 40, 0, 5, 500, 100)
   e4 = enemy_entry([enemy_action(kind: 1, skill_id: 1)], on_switch, foe: foe4)
   eq 'Alarm', e4[:source], 'a Switch-type skill with occasion_battle on still fires'
+end
+
+check "an enemy's Switch-type skill carries its switch_id onto the log entry" do
+  # #skill_command_hash (the enemy/auto-battle wrap) threaded every effect
+  # field but dropped switch_id, so #apply_skill_hit's entry named the
+  # skill while carrying switch_id: nil -- the scene flips switches off
+  # the log entry, so an enemy's switch skill never flipped anything.
+  ai = skill_ai(1 => FakeAiSkill.new(name: 'Alarm', type: Game::Party::SKILL_SWITCH,
+                                     occasion_battle: true, switch_id: 4))
+  foe = combatant_mp('Slime', 40, 0, 5, 500, 100)
+  e = enemy_entry([enemy_action(kind: 1, skill_id: 1)], ai, foe: foe)
+  eq 4, e[:switch_id], 'the switch id rides the log entry for the scene to flip'
 end
 
 check "an enemy's attack skill inflicts its states — enemy-cast infliction" do

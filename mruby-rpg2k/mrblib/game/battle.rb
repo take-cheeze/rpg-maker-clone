@@ -1635,7 +1635,7 @@ module Game
                           variance: 0, attributes: nil, skill_id: nil,
                           absorb: false, attr_shift: nil, attr_ids: nil,
                           stat_mod_keys: nil, stat_effect: 0, cured: nil, attack: nil,
-                          physical_rate: 0, item_id: nil)
+                          physical_rate: 0, item_id: nil, switch_id: nil)
       ally.command = { kind: :skill, all: true, targets: targets, name: name,
                        skill_id: skill_id, item_id: item_id, absorb: absorb, attack: attack, cost: cost,
                        inflict: inflict || [], chance: chance,
@@ -1645,7 +1645,11 @@ module Game
                        cured: cured || [],
                        # See #command_skill's identical field for what this
                        # feeds and why it has to ride along here too.
-                       physical_rate: physical_rate || 0 }
+                       physical_rate: physical_rate || 0,
+                       # A Switch-type skill's switch, the same ride-along
+                       # #command_skill's own field is -- the volley path
+                       # dropped it, so a scope-1/4 switch skill never flipped.
+                       switch_id: switch_id }
       ally.action = nil; ally.defending = false
     end
 
@@ -2107,7 +2111,7 @@ module Game
           existing.member = true
           # A mid-battle Change Equipment event command (#equip_item_from_bag)
           # writes straight to the persistent Actor, but this Combatant's own
-          # atk/def/spi/agi are otherwise a one-shot snapshot taken once at
+          # gear-derived fields are otherwise a one-shot snapshot taken once at
           # #from_actor, battle start -- refreshed here from the live actor
           # every time this already-recurring resync runs (every round via
           # #refill_queue, every action via #step_action) so gear changed
@@ -2120,10 +2124,28 @@ module Game
           # alone: they are this Combatant's own live battle state (current
           # HP, current MP), not a re-derivable stat, and overwriting them
           # here would erase mid-fight damage the moment this resync next runs.
+          # Same for the battle-mutable fields (states, stat mods, attr_ranks
+          # -- attribute shifts live there -- defending/charged/gauge/row);
+          # everything else #from_actor derives from the actor is refreshed
+          # through the same helpers it uses.
           existing.atk = a.atk
           existing.def = a.def
           existing.spi = a.int
           existing.agi = a.agi
+          existing.max_hp = a.max_hp
+          existing.max_mp = a.max_mp
+          existing.hit_rate = self.class.hit_rate_of(a)
+          existing.crit_chance = self.class.crit_chance_of(a)
+          existing.prevents_crit = self.class.prevents_crit_of(a)
+          existing.atk_attrs = self.class.atk_attrs_of(a)
+          existing.atk_states = self.class.atk_states_of(a)
+          existing.strikes = self.class.strike_count_of(a)
+          existing.ignores_evasion = self.class.flag_of(a, :ignores_evasion?)
+          existing.attack_all = self.class.flag_of(a, :attack_all?)
+          existing.preemptive = self.class.flag_of(a, :preemptive?)
+          existing.strong_defence = self.class.flag_of(a, :strong_defence?)
+          existing.half_sp_cost = self.class.flag_of(a, :half_sp_cost?)
+          existing.evasion_up = self.class.flag_of(a, :physical_evasion_up?)
         else
           @allies.push(self.class.from_actor(a))
         end
@@ -2335,10 +2357,15 @@ module Game
     # that reference implementation's own weapon-sp-cost calculation
     # defaults to 0 for an enemy) or a bare fixture Combatant with no
     # `#actor` link
-    # at all.
+    # at all. Deducted from the battler snapshot, like a skill's cost in
+    # #apply_command: battle MP lives on the snapshot and #apply_to_party
+    # writes it back over the actor, so deducting from the live actor
+    # here would silently lose the cost at battle end.
     def pay_weapon_sp_cost(b)
       actor = b.respond_to?(:actor) ? b.actor : nil
-      actor.change_mp(-actor.weapon_sp_cost) if actor && actor.respond_to?(:weapon_sp_cost)
+      return unless actor && actor.respond_to?(:weapon_sp_cost) && b.mp
+      cost = actor.weapon_sp_cost
+      b.mp = [b.mp - cost, 0].max if cost > 0
     end
 
     # -- RPG2003 battle combo (Enable Combo / 1007) -----------------------------
@@ -2799,7 +2826,11 @@ module Game
         cured: cmd[:cured] || [],
         attr_shift: cmd[:attr_shift], attr_ids: cmd[:attr_ids] || [],
         stat_mod_keys: cmd[:stat_mod_keys] || [], stat_effect: cmd[:stat_effect] || 0,
-        physical_rate: cmd[:physical_rate] || 0 }
+        physical_rate: cmd[:physical_rate] || 0,
+        # A Switch-type skill's switch (see #battle_skill_command's early
+        # return) -- dropped here before, so an enemy's switch skill named
+        # itself on the log but carried no switch_id for the scene to flip.
+        switch_id: cmd[:switch_id] }
     end
 
     def skill_name_of(sk)
@@ -3229,7 +3260,8 @@ module Game
                         variance: meta[:variance] || 0, attributes: meta[:attributes],
                         attr_shift: meta[:attr_shift], attr_ids: meta[:attr_ids],
                         stat_mod_keys: meta[:stat_mod_keys], stat_effect: meta[:stat_effect] || 0,
-                        cured: meta[:cured], physical_rate: meta[:physical_rate] || 0)
+                        cured: meta[:cured], physical_rate: meta[:physical_rate] || 0,
+                        switch_id: meta[:switch_id])
     end
 
     # An `attack_all` weapon does not change auto-battle targeting either
