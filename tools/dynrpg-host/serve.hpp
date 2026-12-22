@@ -36,12 +36,15 @@ bool read_line(std::string& line) {
   return c != EOF;
 }
 
+// Undoes the engine's `%XX`. The text is in the game's code page, so no byte
+// but '%' is special.
 std::string unescape(const char* p) {
   std::string out;
   for (; *p; ++p) {
-    if (*p == '\\' && p[1]) {
-      ++p;
-      out.push_back(*p == 'n' ? '\n' : *p == 't' ? '\t' : *p);
+    unsigned code;
+    if (*p == '%' && sscanf(p + 1, "%2x", &code) == 1) {
+      out.push_back(static_cast<char>(code));
+      p += 2;
     } else {
       out.push_back(*p);
     }

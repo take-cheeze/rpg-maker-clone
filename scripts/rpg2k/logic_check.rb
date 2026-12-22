@@ -24322,9 +24322,9 @@ check 'DynRPG bridge sends changed state with a comment and applies the plugin h
   st.variables[1] = 5
   st.party.define_singleton_method(:actors) { [] }
   it = Game::Interpreter.new(st)
-  ok Game::DynRPG.dispatch("@x \"a\\b\"\nc", it), 'handled by the host'
+  ok Game::DynRPG.dispatch("@x \"a%b\"\nc", it), 'handled by the host'
   eq "V 1 5\nP\n", sent[0][0, 8]
-  ok sent[0].include?("C 0 @x \"a\\\\b\"\\nc\n.\n"), sent[0]
+  ok sent[0].include?("C 0 @x \"a%25b\"%0Ac\n.\n"), sent[0]
   eq 7, st.variables[2]
   eq true, st.switches[3]
   out = capture_stderr { ok !Game::DynRPG.dispatch('@y', it) }

@@ -39,10 +39,13 @@ module Game
         def comment(text, interp)
           return false unless available?
 
+          # Line breaks as %XX, which (unlike a backslash) is never the second byte of a cp932 character.
           escaped = +''
           text.each_char do |c|
-            escaped << (c == '\\' ? '\\\\' : c == "\n" ? '\\n' : c == "\t" ? '\\t' : c)
+            escaped << (c == '%' ? '%25' : c == "\n" ? '%0A' : c == "\r" ? '%0D' : c)
           end
+          # Plugins expect the game's code page, as RPG_RT holds its strings.
+          escaped = LCF.utf8_to_cp932(escaped)
           request('', "C #{interp.event_id || 0} #{escaped}\n", interp.variables, interp.switches, interp.party)
         end
 
@@ -79,7 +82,7 @@ module Game
           @switches.each_key { |id| out << "S #{id} 0\n" unless on.key?(id) }
           @switches = on.dup
           heroes = +"P\n"
-          party.actors.each { |a| heroes << "A #{a.id} #{a.name}\n" }
+          party.actors.each { |a| heroes << "A #{a.id} #{LCF.utf8_to_cp932(a.name.to_s)}\n" }
           if heroes != @party
             @party = heroes
             out << heroes
