@@ -76,6 +76,8 @@ closed_srcs += %w[wolf data_wolf data vars save_data interpreter runtime].map { 
 # without the nfcast-py engine (native_py.rb)
 closed_srcs += %w[script atl expr archive rpyc runtime transition screen style controls audio image pylib]
                .map { |name| "#{ROOT}/mruby-renpy/mrblib/#{name}.rb" } + ["#{ROOT}/mruby-renpy/mrblib_mrbbc/native_py_off.rb"]
+# RPG Tsukuru Dante98 / Dante98 II: OpenDT's engines are native; this is their frame loop
+closed_srcs << "#{ROOT}/mruby-dante98/mrblib/dante98.rb"
 # the XP module: rgss_library.rb without the fill-ins for mruby (Errno, Module, Time, String, Dir): the runtime has its
 # own, and these reopen classes it does not let a program reopen
 library = File.join(xp_work, 'rgss_library.rb')
@@ -90,7 +92,7 @@ xp_srcs = [enum_rb] + external + Dir["#{ROOT}/mruby-rgss/mrblib/*.rb"].sort +
 # each world's lowering is given the natives of the gems its engines start (the XP engine starts none of MV/MZ's or
 # WOLF's)
 xp_native_dirs = %w[3rd/mruby-stringio 3rd/mruby-marshal mruby-lcf mruby-rpg2k]
-native_dirs = xp_native_dirs + %w[mruby-mvjs mruby-wolf]
+native_dirs = xp_native_dirs + %w[mruby-mvjs mruby-wolf mruby-dante98]
 # the desktop's own: the terminal displays stay (src/main.cxx offers them), the TTS is the real one (src/voicevox_tts.cxx
 # installs a backend), the PSP and M5Stack backends go
 gem_srcs_of = lambda do |dirs|
@@ -218,6 +220,7 @@ includes = [gen, COMPAT, RT, File.join(ROOT, 'mruby-rgss/src'), File.join(ROOT, 
             File.join(ROOT, 'mruby-rpg2k/src'), File.join(ROOT, '3rd/mruby-marshal/include'), File.join(ROOT, '3rd/uni-algo/include'),
             File.join(ROOT, '3rd/stb'), File.join(ROOT, 'include')].map { |d| "-I#{d}" }
 includes << "-I#{File.join(ROOT, '3rd/quickjs')}"
+includes << "-I#{File.join(ROOT, '3rd/opendt/src')}"
 # RPGMAKER_MVJS_EFFEKSEER=1: CMake built Effekseer (EFFEKSEER_LIBS), so mvefk.cxx compiles the renderer against it
 # (as mruby-mvjs/mrbgem.rake's GLES3 branch)
 if ENV['RPGMAKER_MVJS_EFFEKSEER'] == '1'
@@ -245,6 +248,7 @@ File.write(init, <<~C)
   }
   void mrb_mruby_mvjs_gem_init(mrb_state *M);
   void mrb_mruby_wolf_gem_init(mrb_state *M);
+  void mrb_mruby_dante98_gem_init(mrb_state *M);
   /* the engine family this process runs: 1 the closed world, 2 the XP engine. The two number their methods alike, so
      only one may run (scripts/mrbbc/xp_world.cxx's mrbbc_user_call). */
   static int family;
@@ -272,6 +276,10 @@ File.write(init, <<~C)
   void rpg_maker_init_rpgu2u_gem(mrb_state *M) { rpg_maker_init_rpg2k_gem(M); }
   void rpg_maker_init_wolf_gem(mrb_state *M) {
     mrb_mruby_wolf_gem_init(M);
+    run_world(M);
+  }
+  void rpg_maker_init_dante98_gem(mrb_state *M) {
+    mrb_mruby_dante98_gem_init(M);
     run_world(M);
   }
   void rpg_maker_init_renpy_gem(mrb_state *M) {

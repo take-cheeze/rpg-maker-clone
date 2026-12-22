@@ -418,6 +418,7 @@ endif()
 set(RPG2K_SEALED_HOST
     ON
     CACHE BOOL "" FORCE)
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/opendt.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/mrbbc-desktop.cmake)
 
 set(RPG_SOURCES
@@ -454,6 +455,7 @@ target_link_libraries(
   gflags
   uni-algo::uni-algo
   qjs
+  opendt
   ${CMAKE_DL_LIBS}
   ${EFFEKSEER_LIBS}
   ${GL_LIBS})
@@ -467,14 +469,6 @@ if(ANDROID)
 endif()
 target_include_directories(${PROJECT_NAME}
                            PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/3rd/inicpp)
-# The Dante98 engines block until the game ends, which a browser page cannot do,
-# and have no touch controls for a phone.
-if(NOT EMSCRIPTEN AND NOT ANDROID)
-  include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/opendt.cmake)
-  target_sources(${PROJECT_NAME} PRIVATE src/dante98.cxx)
-  target_compile_definitions(${PROJECT_NAME} PRIVATE RPG_HAVE_DANTE98)
-  target_link_libraries(${PROJECT_NAME} opendt)
-endif()
 
 # Stamp the build into the binary so a crash report says which build produced it
 # (src/error_dump.cxx). Read at configure time, not build time: a report that
@@ -777,14 +771,15 @@ enable_testing()
 if(NOT EMSCRIPTEN AND NOT ANDROID)
   # The gems' unit tests compiled by mrbbc and linked with the desktop's archive
   # (scripts/mrbbc/gem_test.rb), with the libraries its natives call.
-  set(mrbbc_gem_test_libs --lib $<TARGET_FILE:qjs> --lib
-                          $<TARGET_FILE:uni-algo::uni-algo>)
+  set(mrbbc_gem_test_libs
+      --lib $<TARGET_FILE:qjs> --lib $<TARGET_FILE:uni-algo::uni-algo> --lib
+      $<TARGET_FILE:opendt>)
   foreach(lib IN LISTS EFFEKSEER_LIBS)
     list(APPEND mrbbc_gem_test_libs --lib $<TARGET_FILE:${lib}>)
   endforeach()
   # what mruby_test needs built, without the app (CI's mruby-test job)
   add_custom_target(mrbbc_gem_test_deps)
-  add_dependencies(mrbbc_gem_test_deps mruby_build qjs uni-algo
+  add_dependencies(mrbbc_gem_test_deps mruby_build qjs uni-algo opendt
                    ${EFFEKSEER_LIBS})
   add_test(
     NAME mruby_test
@@ -875,6 +870,16 @@ if(NOT EMSCRIPTEN AND NOT ANDROID)
   target_include_directories(stretch_blt_test
                              PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rgss/src)
   add_test(NAME stretch_blt COMMAND stretch_blt_test)
+
+  # The Dante98 engines' frame written as RGB565 (mruby-dante98/src/compose.hxx)
+  # against OpenDT's own RGB24 one.
+  add_executable(
+    dante98_compose_test
+    ${CMAKE_CURRENT_SOURCE_DIR}/mruby-dante98/host_test/compose_test.cxx)
+  target_include_directories(
+    dante98_compose_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/mruby-dante98/src)
+  target_link_libraries(dante98_compose_test opendt)
+  add_test(NAME dante98_compose COMMAND dante98_compose_test)
 
   # GFX_DIFF (mruby-rgss/gfx_diff/gfx_diff.cxx): the own compositor
   # (mruby-rgss/src/gfx_own.cxx) plays seeded edit scripts against the gfx seam,

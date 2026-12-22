@@ -15,9 +15,14 @@
 #ifndef RGSS_AUDIO_HXX
 #define RGSS_AUDIO_HXX
 
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+// Generates music for RgssAudioBackend's `stream`.
+typedef void (*RgssAudioFill)(void* user, int16_t* stereo, int frames);
 
 // Playback back-end. Paths are already resolved to real files on disk by the
 // Ruby layer (see mruby-rgss/mrblib/lib.rb); volume is 0..100 and pitch is a
@@ -147,6 +152,11 @@ struct RgssAudioBackend {
   // RGSS_AUDIO_* bits: what the backend does with the files it is handed, so
   // the Ruby layer need not look for a file the backend would ignore.
   unsigned flags;
+
+  // Plays what `fill` generates in place of the BGM, until called with a null
+  // `fill`: interleaved stereo at 44.1 kHz, `frames` pairs a call. `fill` runs
+  // on the audio thread. May be null.
+  void (*stream)(RgssAudioFill fill, void* user);
 };
 
 // Only Standard MIDI files make a sound; any other BGM/ME file plays silence.
@@ -158,6 +168,9 @@ struct RgssAudioBackend {
 // Install (copy) the audio backend, or detach it by passing null. Safe to call
 // before mruby is initialised; the table is stored in a plain global.
 void rgss_audio_install_backend(const struct RgssAudioBackend* backend);
+
+// The backend's `stream`; 0 when there is none to play it.
+int rgss_audio_stream(RgssAudioFill fill, void* user);
 
 #ifdef __cplusplus
 }

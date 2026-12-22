@@ -1,5 +1,5 @@
 # OpenDT (github.com/MaxSignal/OpenDT, MIT): the RPG Tsukuru Dante98 and Dante98
-# II engines src/dante98.cxx runs. Its engine sources only: its own
+# II engines mruby-dante98 runs. Its engine sources only: its own
 # CMakeLists.txt defines targets as generic as `core` and looks for its own SDL.
 set(OPENDT_DIR ${CMAKE_CURRENT_SOURCE_DIR}/3rd/opendt)
 file(

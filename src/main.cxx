@@ -21,9 +21,7 @@
 #include <ng-log/logging.h>
 #include <inicpp.hpp>
 
-#ifdef RPG_HAVE_DANTE98
-#include "dante98.hxx"
-#endif
+#include "app/games.h"
 #include "default_font.hxx"
 #include "error_dump.hxx"
 #include "iterm.hxx"
@@ -943,6 +941,7 @@ extern "C" void rpg_maker_init_wolf_gem(mrb_state* M);
 extern "C" void rpg_maker_init_rpgu2u_gem(mrb_state* M);
 extern "C" void rpg_maker_init_mvjs_gem(mrb_state* M);
 extern "C" void rpg_maker_init_renpy_gem(mrb_state* M);
+extern "C" void rpg_maker_init_dante98_gem(mrb_state* M);
 
 // Which RPG Maker generation a game directory holds, decided by the same
 // markers the game-class dispatch in main() and (on Emscripten)
@@ -960,7 +959,8 @@ enum class GameKind {
   kWolf,
   kRpgU2u,
   kRenpy,
-  kTyrano
+  kTyrano,
+  kDante98
 };
 
 // Keep discovery in sync with Renpy::Project.each_script. Archives alone
@@ -1017,6 +1017,8 @@ GameKind detect_game_kind(const fs::path& game_dir) {
     return GameKind::kRpgU2u;
   if (is_renpy_game(game_dir))
     return GameKind::kRenpy;
+  if (app::detectGame(game_dir.string()) != core::EngineKind::None)
+    return GameKind::kDante98;
   return GameKind::kUnknown;
 }
 
@@ -1052,6 +1054,11 @@ mrb_value protect_body_mvjs(mrb_state* M, void*) {
 }
 mrb_value protect_body_renpy(mrb_state* M, void*) {
   rpg_maker_init_renpy_gem(M);
+  return mrb_nil_value();
+}
+
+mrb_value protect_body_dante98(mrb_state* M, void*) {
+  rpg_maker_init_dante98_gem(M);
   return mrb_nil_value();
 }
 
@@ -1096,6 +1103,9 @@ void init_maker_gem(mrb_state* M, GameKind kind) {
       break;
     case GameKind::kRenpy:
       protect_gem_init(M, protect_body_renpy);
+      break;
+    case GameKind::kDante98:
+      protect_gem_init(M, protect_body_dante98);
       break;
     case GameKind::kUnknown:
       break;
@@ -1290,6 +1300,12 @@ static int rpg_start_game_impl(void) {
         }
       }
       break;
+    case GameKind::kDante98:
+      error_dump_set_context("project", "RPG Tsukuru Dante98 / Dante98 II");
+      if (em_set_resolution)
+        em_set_resolution(core::kScreenW, core::kScreenH);
+      game_obj = mrb_obj_new(M, mrb_class_get(M, "Dante98"), 1, &em_args);
+      break;
     case GameKind::kUnknown:
       LOG(ERROR)
           << "No RPG2k (RPG_RT.ldb), RPG XP (Game.ini), RPG Maker VX / VX "
@@ -1297,8 +1313,9 @@ static int rpg_start_game_impl(void) {
              "(js/rpg_core.js + data/System.json), RPG Maker MZ "
              "(js/rmmz_core.js + data/System.json), WOLF RPG Editor "
              "(Data/BasicData/Game.dat), RPG Maker U2U "
-             "(game.rmu2uproject), Ren'Py (game/*.rpy) or TyranoScript "
-             "(tyrano/tyrano.js + index.html) project found under /game";
+             "(game.rmu2uproject), Ren'Py (game/*.rpy), TyranoScript "
+             "(tyrano/tyrano.js + index.html) or RPG Tsukuru Dante98 "
+             "(PLAYER.DAT) project found under /game";
       return 1;
   }
   if (M->exc) {
@@ -1648,32 +1665,15 @@ int main(int argc, char** argv) {
         FLAGS_height = RPGVX_HEIGHT;
       }
     }
-  }
-
-#ifdef RPG_HAVE_DANTE98
-  // These games use none of the mruby runtime the rest of main() sets up.
-  if (detect_game_kind(FLAGS_game_dir) == GameKind::kUnknown &&
-      dante98_is_game(FLAGS_game_dir)) {
-    if (FLAGS_sixel || FLAGS_iterm) {
-      LOG(ERROR) << "Dante98 games have no terminal backend; run without "
-                    "--sixel / --iterm";
-      return EXIT_FAILURE;
+    // The PC-98's screen, whatever the flags say: the engine fills it.
+    if (detect_game_kind(FLAGS_game_dir) == GameKind::kDante98) {
+      if (!size_flags_default)
+        LOG(WARNING) << "Dante98 games run at " << core::kScreenW << "x"
+                     << core::kScreenH << "; --width/--height ignored";
+      FLAGS_width = core::kScreenW;
+      FLAGS_height = core::kScreenH;
     }
-    Dante98Options options;
-    options.game_dir = FLAGS_game_dir;
-    if (!size_flags_default) {
-      options.window_width = static_cast<int>(FLAGS_width);
-      options.window_height = static_cast<int>(FLAGS_height);
-    }
-    options.timeout_ms = FLAGS_timeout_ms;
-    options.test_play = is_test_mode;
-    options.no_wait = FLAGS_no_render_wait;
-    options.screenshot = FLAGS_dante98_screenshot;
-    const int status = dante98_run(options);
-    gflags::ShutDownCommandLineFlags();
-    return status;
   }
-#endif
 
   // Where the engine was launched from, captured before the chdir below: the
   // font search's relative fallback is resolved against it (init_default_font).
@@ -2056,6 +2056,9 @@ int main(int argc, char** argv) {
   mrb_const_set(M, mrb_obj_value(M->object_class),
                 mrb_intern_lit(M, "MV_SCREENSHOT"),
                 mrb_str_new_cstr(M, FLAGS_mv_screenshot.c_str()));
+  mrb_const_set(M, mrb_obj_value(M->object_class),
+                mrb_intern_lit(M, "DANTE98_SCREENSHOT"),
+                mrb_str_new_cstr(M, FLAGS_dante98_screenshot.c_str()));
   // --renpy_start: RenpyVN#initialize skips the title menu into `start`
   // when set, so a headless run reaches the first dialogue. See the flag's
   // own definition above.
@@ -2288,6 +2291,10 @@ int main(int argc, char** argv) {
       // construction the way the Wolf/U2U branches are. See mruby-renpy.
       error_dump_set_context("project", "Ren'Py (game/*.rpy)");
       game_obj = mrb_obj_new(M, mrb_class_get(M, "RenpyVN"), 1, &args);
+      break;
+    case GameKind::kDante98:
+      error_dump_set_context("project", "RPG Tsukuru Dante98 / Dante98 II");
+      game_obj = mrb_obj_new(M, mrb_class_get(M, "Dante98"), 1, &args);
       break;
     case GameKind::kUnknown:
       CHECK(false) << "Unknown game directory: " << game_dir_path;

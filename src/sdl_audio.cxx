@@ -661,12 +661,29 @@ void update(void) {
   }
 }
 
+RgssAudioFill g_stream_fill = nullptr;
+
+void stream_hook(void* user, Uint8* out, int len) {
+  g_stream_fill(user, reinterpret_cast<int16_t*>(out), len / 4);
+}
+
+// The device is opened as signed 16-bit stereo at 44.1 kHz (rgss_audio_init).
+void stream(RgssAudioFill fill, void* user) {
+  Mix_HookMusic(nullptr, nullptr);
+  g_stream_fill = fill;
+  if (fill)
+    Mix_HookMusic(stream_hook, user);
+}
+
 const RgssAudioBackend kBackend = {
-    bgm_play,       bgm_volume,   bgm_pan,      bgm_stop,    bgm_fade,
-    bgm_pos,        bgs_play,     bgs_stop,     bgs_fade,    bgs_pos,
-    me_play,        me_stop,      me_fade,      se_play,     se_stop,
-    update,         bgm_play_mem, bgs_play_mem, me_play_mem, se_play_mem,
-    midi_available,
+    bgm_play,    bgm_volume,   bgm_pan,
+    bgm_stop,    bgm_fade,     bgm_pos,
+    bgs_play,    bgs_stop,     bgs_fade,
+    bgs_pos,     me_play,      me_stop,
+    me_fade,     se_play,      se_stop,
+    update,      bgm_play_mem, bgs_play_mem,
+    me_play_mem, se_play_mem,  midi_available,
+    0,           stream,
 };
 
 }  // namespace
@@ -739,6 +756,7 @@ extern "C" void rgss_audio_shutdown(void) {
   if (!g_opened)
     return;
   rgss_audio_install_backend(nullptr);
+  Mix_HookMusic(nullptr, nullptr);
   Mix_HaltChannel(-1);
   // Frees the stream and, with it, the buffer an archived BGM streams from --
   // which must not be released before Mix_FreeMusic has run.

@@ -98,6 +98,10 @@ void flush(int32_t x, int32_t y, int32_t w, int32_t h, const uint16_t* px) {
                 static_cast<size_t>(w) * sizeof(uint16_t));
 }
 
+uint16_t* framebuffer() {
+  return g_frame.data();
+}
+
 // The frame into the texture, the texture over the window.
 void present() {
   if (!g_renderer || !g_texture)
@@ -235,6 +239,7 @@ RgssOwnDisplay* sdl_display_create(int32_t width, int32_t height, int zoom) {
   cfg.strip_px = g_strip.size();
   cfg.flush = flush;
   cfg.frame_done = frame_drawn;
+  cfg.framebuffer = framebuffer;
   cfg.pump = pump;
   cfg.tick_ms = tick_ms;
   cfg.delay_ms = delay_ms;

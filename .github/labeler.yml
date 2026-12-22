@@ -123,8 +123,7 @@
 "engine:dante98":
   - changed-files:
       - any-glob-to-any-file:
-          - "src/dante98.cxx"
-          - "include/dante98.hxx"
+          - "mruby-dante98/**"
           - "cmake/opendt.cmake"
           - "3rd/opendt"
           - "scripts/dante98/**"

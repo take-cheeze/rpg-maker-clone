@@ -1123,6 +1123,10 @@ jobs:
           ./scripts/download/opengame-xp.bash
           mkdir -p smoke-zips
           cp data/Nepheshel206beta.zip data/PrayforYou.zip smoke-zips/
+          for g in d1 d2; do
+            ruby scripts/gen/dante98-sample.rb $g "$RUNNER_TEMP/dante98-$g"
+            (cd "$RUNNER_TEMP/dante98-$g" && zip -qr "$GITHUB_WORKSPACE/smoke-zips/dante98-$g.zip" .)
+          done
           for d in data/mv-sample data/mz-sample data/renpy-sample data/wolfrpg-sample-3.724 data/OpenGame.exe/Testbed/XP \
                    scripts/rpgu2u/fixtures/boot; do
             (cd "$d" && zip -qr "$GITHUB_WORKSPACE/smoke-zips/$(echo "$d" | tr / _).zip" .)
@@ -1142,6 +1146,9 @@ jobs:
             || status=1
           smoke --zip $z/scripts_rpgu2u_fixtures_boot.zip --seconds 30 --expect '\[U2U-MAP\]' --reject '^\[U2U\]' || status=1
           for jspi in "" --no-jspi; do
+            for g in d1 d2; do
+              smoke $jspi --zip $z/dante98-$g.zip --seconds 25 --keys 15:Enter,18:Enter --expect '\[DANTE98\] Dante98' || status=1
+            done
             smoke $jspi --zip $z/data_wolfrpg-sample-3.724.zip --seconds 60 --expect '\[Wolf-MSG\]' || status=1
             smoke $jspi --zip $z/data_renpy-sample.zip --seconds 40 --keys 20:Enter,25:Enter,30:Enter \
               --expect '\[RENPY-DIALOGUE\]' || status=1

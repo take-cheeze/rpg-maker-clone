@@ -568,6 +568,8 @@
         /^save\d+\.lsd$/i,
         /^save\d+\.rxdata$/i,
         /^save\d+\.rvdata2?$/i,
+        /^savedata\.\d+$/i, // Dante98
+        /^save\d+\.dat$/i, // Dante98 II
       ];
       // RPG Maker MV/MZ funnels its whole localStorage-backed save store
       // through this one fixed path (mruby-mvjs/src/mvjs.cxx).
@@ -903,13 +905,25 @@
             }
           }
         }
+        // RPG Tsukuru Dante98 II (dat_rpg/player.dat) and Dante98 (player.dat
+        // beside mapchip.dat and palet.dat).
+        var names = files.map(function (f) { return f.name.toLowerCase(); });
+        for (var k = 0; k < names.length; k++) {
+          var player = names[k].match(/(^|\/)(dat_rpg\/)?player\.dat$/);
+          if (!player) continue;
+          var root = names[k].slice(0, player.index + player[1].length);
+          if (player[2] ||
+              (names.indexOf(root + 'mapchip.dat') >= 0 && names.indexOf(root + 'palet.dat') >= 0)) {
+            return files[k].name.slice(0, root.length);
+          }
+        }
         return null;
       }
 
       async function mountAndStart(files) {
         var prefix = findRootPrefix(files);
         if (prefix === null) {
-          throw new Error('No RPG_RT.ldb, Game.ini, game.rmu2uproject, js/rpg_core.js, js/rmmz_core.js, Data/BasicData/Game.dat or game/*.rpy in the archive — is this an RPG Maker 2000/2003, XP/VX, U2U, MV/MZ, WOLF RPG Editor or Ren\'Py project?');
+          throw new Error('No RPG_RT.ldb, Game.ini, game.rmu2uproject, js/rpg_core.js, js/rmmz_core.js, Data/BasicData/Game.dat, game/*.rpy or PLAYER.DAT in the archive — is this an RPG Maker 2000/2003, XP/VX, U2U, MV/MZ, WOLF RPG Editor, Ren\'Py or RPG Tsukuru Dante98 project?');
         }
         var FS = Module.FS;
         FS.mkdirTree('/game');
