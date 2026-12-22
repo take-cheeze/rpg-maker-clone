@@ -145,7 +145,7 @@ if(EMSCRIPTEN)
     # the link from the full optimization): Asyncify's instrumentation would
     # otherwise take it past Cloudflare's 25 MiB a file.
     target_link_options(mruby INTERFACE "-sASYNCIFY"
-                        "-sASYNCIFY_STACK_SIZE=1048576" "-Os" "-g0")
+                        "-sASYNCIFY_STACK_SIZE=1048576" "-Oz" "-g0")
   else()
     target_link_options(
       mruby INTERFACE "--js-library=${MRBBC_RUNTIME_DIR}/mrbrt_jspi.js"

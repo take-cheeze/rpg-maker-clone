@@ -337,8 +337,10 @@ if WASM
 end
 jobs = []
 objects = []
-# the browser's code is sized for a download, the world's most of all (RPGMAKER_MRBBC_WORLD_OPT overrides its level)
-opt = WASM ? '-O2' : '-O1'
+# the natives and the runtime, which every call of the world goes through; for size under Asyncify, whose instrumentation
+# adds about half again and must stay below Cloudflare's 25 MiB a file
+opt = WASM && ENV['RPGMAKER_MRBBC_FIBERS'] == 'asyncify' ? '-Os' : '-O2'
+# the browser's world is sized for a download (RPGMAKER_MRBBC_WORLD_OPT overrides its level)
 world_opt = ENV.fetch('RPGMAKER_MRBBC_WORLD_OPT', WASM ? '-Os' : '-O1')
 cxx_srcs.uniq.each_with_index do |src, i|
   obj = File.join(work, "#{i}_#{File.basename(src)}.o")
