@@ -406,6 +406,7 @@ void wait_release() {
     __real__Z9v99_delaym(10);
 }
 
+void v99_prof_report_call(uint32_t);
 [[noreturn]] void run() {
   clear_screen();
   say(kWhite, "RPG2K ON V99");
@@ -476,6 +477,7 @@ void wait_release() {
       stop("THE GAME HAS ENDED", "Shutdown was chosen.");
     check_exc("THE GAME STOPPED");
     ++frames;
+    v99_prof_report_call(frames);
     if (frames == 1 || frames == 120) {
       logf("[V99] frame %u at %u ms, heap %u", static_cast<unsigned>(frames),
            static_cast<unsigned>(v99_millis()),
@@ -496,8 +498,85 @@ void wait_release() {
 
 }  // namespace
 
+// -- PROFILE BUILD ONLY --
+extern "C" {
+void v99_prof_tick();
+uint32_t v99_prof_buckets[10240];
+uint32_t __real__Z16v99_lcd_presentv();
+void __real__Z16v99_lcd_presentv_();
+static uint32_t prof_present_ms;
+uint32_t prof_sleep_ms;
+void v99_prof_sleep_add(uint32_t ms) {
+  prof_sleep_ms += ms;
+}
+static uint32_t prof_read_ms, prof_reads, prof_read_bytes, prof_opens;
+void __wrap__Z15v99_lcd_presentv();
+void __real__Z15v99_lcd_presentv();
+void __wrap__Z15v99_lcd_presentv() {
+  const uint32_t t = __real__Z10v99_millisv();
+  __real__Z15v99_lcd_presentv();
+  prof_present_ms += __real__Z10v99_millisv() - t;
+}
+ssize_t __real_read(int fd, void* buf, size_t n);
+ssize_t __wrap_read(int fd, void* buf, size_t n) {
+  const uint32_t t = __real__Z10v99_millisv();
+  const ssize_t got = __real_read(fd, buf, n);
+  prof_read_ms += __real__Z10v99_millisv() - t;
+  ++prof_reads;
+  prof_read_bytes += got > 0 ? static_cast<uint32_t>(got) : 0;
+  return got;
+}
+int __real_open(const char* path, int flags, ...);
+int __wrap_open(const char* path, int flags, ...) {
+  ++prof_opens;
+  return __real_open(path, flags, 0666);
+}
+}
+
+static void prof_start() {
+  *reinterpret_cast<volatile uint32_t*>(0x38000000 + 57 * 4) =
+      reinterpret_cast<uint32_t>(&v99_prof_tick);
+  *reinterpret_cast<volatile uint32_t*>(0xe000f004) = 0x5;
+  __asm__ volatile("sync" ::: "memory");
+}
+
+static void prof_report(uint32_t frames) {
+  static uint32_t last_ms, last_frames;
+  const uint32_t now = __real__Z10v99_millisv();
+  if (now - last_ms < 10000)
+    return;
+  logf(
+      "[V99] perf: %u frames in %u ms, sleep %u present %u read %u ms (%u "
+      "reads, %u bytes, %u opens)",
+      static_cast<unsigned>(frames - last_frames),
+      static_cast<unsigned>(now - last_ms),
+      static_cast<unsigned>(prof_sleep_ms),
+      static_cast<unsigned>(prof_present_ms),
+      static_cast<unsigned>(prof_read_ms), static_cast<unsigned>(prof_reads),
+      static_cast<unsigned>(prof_read_bytes),
+      static_cast<unsigned>(prof_opens));
+  log_save();
+  const int fd =
+      __real_open("/v99/profile.bin", O_WRONLY | O_CREAT | O_TRUNC, 0666);
+  if (fd >= 0) {
+    write(fd, v99_prof_buckets, sizeof(v99_prof_buckets));
+    close(fd);
+  }
+  prof_sleep_ms = prof_present_ms = prof_read_ms = prof_reads =
+      prof_read_bytes = prof_opens = 0;
+  last_frames = frames;
+  last_ms = __real__Z10v99_millisv();
+}
+
+namespace {
+void v99_prof_report_call(uint32_t f) {
+  prof_report(f);
+}
+}  // namespace
+
 extern "C" void v99_engine_main() {
   hook_faults();
+  prof_start();
   run();
 }
 
@@ -521,9 +600,14 @@ extern "C" uint32_t __wrap__Z10v99_millisv() {
   return static_cast<uint32_t>(static_cast<uint64_t>(t) * 500 /
                                g_ticks_per_500);
 }
+extern "C" void v99_prof_sleep_add(uint32_t ms);
 extern "C" void __wrap__Z9v99_delaym(uint32_t ms) {
   g_fake_ms += ms;
-  __real__Z9v99_delaym(ms);
+  {
+    const uint32_t t = __real__Z10v99_millisv();
+    __real__Z9v99_delaym(ms);
+    v99_prof_sleep_add(__real__Z10v99_millisv() - t);
+  }
 }
 
 // libstdc++'s default terminate handler, replaced: its own pulls in the C++
