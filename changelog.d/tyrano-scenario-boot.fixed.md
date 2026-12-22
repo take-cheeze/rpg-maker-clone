@@ -1,0 +1,1 @@
+- **Tyrano (mvjs)**: after boot, pump the JS host until the engine has loaded its initial scenario so startup reaches actual scenario execution instead of returning before `first.ks` is loaded.

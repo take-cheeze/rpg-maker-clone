@@ -2182,13 +2182,15 @@ class Tyrano
     MV::JS.eval(PRESENT_BRIDGE_JS)
 
     # The engine's own bootstrap is jQuery's ready callback ($(function () {
-    # TYRANO.init(); })) in tyrano.js, queued on the host timer and fired by
-    # the next MV::JS.pump from main_loop.
+    # TYRANO.init(); })) in tyrano.js, queued on the host timer. Fire onload,
+    # then pump until the first scenario is loaded so start proceeds from an
+    # actual loaded scenario rather than a half-booted engine.
     begin
       MV::JS.eval("if (typeof window.onload === 'function') { window.onload(); }")
     rescue StandardError => e
       $stderr.puts "[Tyrano] error in window.onload: #{e.message}"
     end
+    wait_for_scenario_load
   end
 
   # Drive one frame: push RGSS input into the engine's DOM key events, pump the
@@ -2315,6 +2317,22 @@ class Tyrano
     MV::JS.present(@screen_bitmap, @screen_handle)
   rescue StandardError => e
     $stderr.puts "[Tyrano] present error: #{e.message}"
+  end
+
+  # Pump frames until the engine has loaded its initial scenario, or a short
+  # bound is reached. This gives the jQuery-ready bootstrap and the first
+  # scenario XHR a chance to complete before the caller drives main_loop.
+  def wait_for_scenario_load(frames = 120)
+    return unless self.class.js_available?
+    frames.times do
+      pump_frame
+      scenario = MV::JS.eval("(typeof TYRANO!=='undefined'&&TYRANO.kag&&TYRANO.kag.stat)?TYRANO.kag.stat.current_scenario:null")
+      return scenario if scenario.is_a?(String) && !scenario.empty?
+    end
+    nil
+  rescue StandardError => e
+    $stderr.puts "[Tyrano] boot wait error: #{e.message}"
+    nil
   end
 
   # Emit keydown/keyup edges on `document` for RGSS::Input changes. Tyrano's
