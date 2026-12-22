@@ -469,8 +469,8 @@ bool convert(Inflater* z, const std::string& path, FILE* out, Picture* p) {
   ok = ok && p->w > 0 && p->h > 0 && p->w <= 4096 && p->h <= 4096;
   if (ok) {
     z->in = Input{f, png, idat, {}, 0, 0, false};
-    z->rows = Rows{out,     int(p->w), int(p->h), depth,
-                   colours, png,       rgb,       png ? 0u : 768u};
+    z->rows = Rows{out, int(p->w),       int(p->h), depth, colours, png,
+                   rgb, png ? 0u : 768u, {},        {},    {}};
     z->rows.begin();
     z->bits = 0;
     z->nbits = 0;

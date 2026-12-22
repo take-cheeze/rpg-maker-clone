@@ -31,6 +31,12 @@ if [ "$target" = xtensa ]; then
   CXX="${CXX_XTENSA:-xtensa-${XTENSA_CHIP:-esp32s3}-elf-g++}"
   AR="${AR_XTENSA:-xtensa-${XTENSA_CHIP:-esp32s3}-elf-ar}"
   OBJDUMP="${OBJDUMP_XTENSA:-xtensa-${XTENSA_CHIP:-esp32s3}-elf-objdump}"
+elif [ "$target" = riscv ]; then
+  # MRBBC_TARGET=riscv: an ESP32-C5 (RISC-V; scripts/cardputer/build.bash), with ESP-IDF's riscv32 gcc.
+  CC="${CC_RISCV:-riscv32-esp-elf-gcc}"
+  CXX="${CXX_RISCV:-riscv32-esp-elf-g++}"
+  AR="${AR_RISCV:-riscv32-esp-elf-ar}"
+  OBJDUMP="${OBJDUMP_RISCV:-riscv32-esp-elf-objdump}"
 else
   # nano7: the iPod nano 7G's Cortex-A8 (scripts/nano7/engine_build.bash).
   CC="${CC_ARM:-arm-none-eabi-gcc}"
@@ -44,6 +50,10 @@ orig_cc="$(dirname "$(command -v "$WORLD_CC")")/../nix-support/orig-cc"
 [ -z "${MRBBC_WORLD_CC:-}" ] && [ -f "$orig_cc" ] && WORLD_CC="$(cat "$orig_cc")/bin/clang"
 CPU="-mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16"
 [ "$target" = xtensa ] && CPU="-mlongcalls"
+# The ESP32-C5's ISA (ESP-IDF's rv32imac multilib, as IDF builds its own code).
+# Its libc is picolibc, as ESP-IDF's (the specs its build passes): the headers the objects see and the library the firmware
+# links must be the same, or the ctype table `_ctype_` is missing at link time.
+[ "$target" = riscv ] && CPU="-march=rv32imac_zicsr_zifencei -mabi=ilp32 -specs=picolibc.specs"
 # Its app loader rebases 32-bit words only, so no address may come from a movw/movt pair.
 [ "$target" = nano7 ] && CPU="-mcpu=cortex-a8 -mthumb -mfloat-abi=soft -mword-relocations -fno-pic"
 # The gcc objects take the C++ firmware's flags: LTO with the app (app/wio/lto_link.py; WIO_LTO=0 turns
@@ -276,7 +286,7 @@ $CC $COMMON_FLAGS -std=c99 -I"$rt" -c "$root/app/wio/mrbbc/files.c" -o "$work/fi
 $CC $COMMON_FLAGS -std=c99 -I"$rt" -c "$rt/mrbrt_host_default.c" -o "$work/host_default.o"
 $CXX $COMMON_FLAGS -std=gnu++17 -I"$compat" -I"$presym" -c "$compat/mruby_c.cpp" -o "$work/mruby_c.o"
 $CC $COMMON_FLAGS -std=c99 -I"$compat" -I"$presym" -c "$work/mrbbc_wio_init.c" -o "$work/mrbbc_wio_init.o"
-if [ "$target" = xtensa ]; then
+if [ "$target" = xtensa ] || [ "$target" = riscv ]; then
   $CC $COMMON_FLAGS -std=c99 -I"$rt" -c "$work/world.c" -o "$work/world.o"
   : > "$wio_out/qspi_xip_hot_mrbbc.txt"
 elif [ "$target" = nano7 ]; then

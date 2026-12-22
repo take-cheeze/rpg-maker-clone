@@ -17,7 +17,12 @@
 #include "Arduino.h"
 #include "audio_files.h"
 #include "cardputer_sd.h"
+#ifdef C5_TOUCH_LCD28
+#include "c5_board.h"
+#include "driver/i2s_std.h"
+#else
 #include "driver/dac_continuous.h"
+#endif
 #include "esp_log.h"
 #include "esp_partition.h"
 #include "esp_timer.h"
@@ -80,7 +85,11 @@ struct Voice {
   bool busy;
 };
 
+#ifdef C5_TOUCH_LCD28
+i2s_chan_handle_t g_i2s;
+#else
 dac_continuous_handle_t g_dac;
+#endif
 QueueHandle_t g_queue;
 TaskHandle_t g_task;
 SemaphoreHandle_t g_paused;
@@ -169,23 +178,38 @@ void apply(const Command& c) {
       g_synth->volume(c.volume);
       break;
     case Command::kPause:
+#ifdef C5_TOUCH_LCD28
+      c5_board_set_amp(false);
+      i2s_channel_disable(g_i2s);
+#else
       dac_continuous_disable(g_dac);
+#endif
       xSemaphoreGive(g_paused);
       ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+#ifdef C5_TOUCH_LCD28
+      i2s_channel_enable(g_i2s);
+      c5_board_set_amp(true);
+#else
       dac_continuous_enable(g_dac);
+#endif
       break;
   }
 }
 
 void mix_task(void*) {
-  static uint8_t out[kBlock * kOver];
   uint32_t phase = 0;
+#ifdef C5_TOUCH_LCD28
+  static int16_t out[kBlock];
+#else
+  static uint8_t out[kBlock * kOver];
   // The DAC rests at 0 and climbs to the middle only while something sounds:
   // a jump between the two is an audible pop.
   int bias = 0;
-  static int32_t music[kBlock];
   int32_t error = 0;  // what the last sample lost to 8 bits, carried on
-  int32_t gain = kGain, last = 0;
+  int32_t last = 0;
+#endif
+  static int32_t music[kBlock];
+  int32_t gain = kGain;
   int64_t busy_us = 0, blocks = 0;
   for (;;) {
     Command c;
@@ -202,7 +226,9 @@ void mix_task(void*) {
     }
     const uint32_t tone_step = g_tone_step.load();
     for (size_t i = 0; i < kBlock; ++i) {
+#ifndef C5_TOUCH_LCD28
       bool live = tone_step != 0 || playing;
+#endif
       int32_t mix = music[i] / 2;  // 16-bit scale, as the others
       if (tone_step) {
         phase += tone_step;
@@ -210,7 +236,9 @@ void mix_task(void*) {
       }
       for (Voice& v : g_voices)
         if (v.busy) {
+#ifndef C5_TOUCH_LCD28
           live = true;
+#endif
           mix += next(&v) >> 1;  // half scale
         }
       // Limiter: a peak turns the gain down at once, and it creeps back up.
@@ -221,6 +249,9 @@ void mix_task(void*) {
         ++gain;
       const int32_t level =
           static_cast<int32_t>((static_cast<int64_t>(mix) * gain) >> 8);
+#ifdef C5_TOUCH_LCD28
+      out[i] = level > 32767 ? 32767 : level < -32768 ? -32768 : level;
+#else
       if (live && bias < 128)
         ++bias;
       else if (!live && bias > 0)
@@ -233,6 +264,7 @@ void mix_task(void*) {
         out[i * kOver + k - 1] = value < 0 ? 0 : value > 255 ? 255 : value;
       }
       last = level;
+#endif
     }
     if (playing) {
       busy_us += esp_timer_get_time() - began;
@@ -243,8 +275,13 @@ void mix_task(void*) {
         busy_us = blocks = 0;
       }
     }
+#ifdef C5_TOUCH_LCD28
+    const esp_err_t err =
+        i2s_channel_write(g_i2s, out, sizeof(out), nullptr, portMAX_DELAY);
+#else
     const esp_err_t err =
         dac_continuous_write(g_dac, out, sizeof(out), nullptr, -1);
+#endif
     if (err != ESP_OK) {
       ESP_LOGE(kTag, "audio: dac: %s", esp_err_to_name(err));
       vTaskDelay(pdMS_TO_TICKS(1000));
@@ -354,6 +391,38 @@ void se_stop() {
   send(s);
 }
 
+#ifdef C5_TOUCH_LCD28
+// The ES8311 on I2S, mono 16-bit; the codec takes its clock from BCLK.
+bool dac_begin() {
+  i2s_chan_config_t chan =
+      I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+  chan.auto_clear = true;  // silence, not the last block again, on an underrun
+  i2s_std_config_t std = {
+      .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(kRate),
+      .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT,
+                                                      I2S_SLOT_MODE_MONO),
+      .gpio_cfg = {.mclk = I2S_GPIO_UNUSED,
+                   .bclk = GPIO_NUM_24,
+                   .ws = GPIO_NUM_25,
+                   .dout = GPIO_NUM_26,
+                   .din = I2S_GPIO_UNUSED,
+                   .invert_flags = {}},
+  };
+  esp_err_t err = i2s_new_channel(&chan, &g_i2s, nullptr);
+  if (err == ESP_OK)
+    err = i2s_channel_init_std_mode(g_i2s, &std);
+  if (err == ESP_OK)
+    err = i2s_channel_enable(g_i2s);
+  if (err != ESP_OK) {
+    ESP_LOGE(kTag, "audio: i2s: %s", esp_err_to_name(err));
+    return false;
+  }
+  if (!c5_board_codec_begin())
+    return false;
+  c5_board_set_amp(true);
+  return true;
+}
+#else
 bool dac_begin() {
   dac_continuous_config_t config = {};
   config.chan_mask = DAC_CHANNEL_MASK_CH0;  // GPIO25
@@ -369,6 +438,7 @@ bool dac_begin() {
     ESP_LOGE(kTag, "audio: dac: %s", esp_err_to_name(err));
   return err == ESP_OK;
 }
+#endif
 
 }  // namespace
 

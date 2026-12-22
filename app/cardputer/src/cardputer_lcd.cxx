@@ -8,8 +8,20 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#ifdef C5_TOUCH_LCD28
+#include "c5_board.h"
+#endif
 
 namespace {
+
+// The panel of the built-in screen has a bus of its own. The C5 has one SPI
+// host to spare (the shared bus), and its panel is on that bus, so the host is
+// never used there.
+#ifdef C5_TOUCH_LCD28
+constexpr spi_host_device_t kInternalHost = SPI2_HOST;
+#else
+constexpr spi_host_device_t kInternalHost = SPI3_HOST;
+#endif
 
 constexpr const char* kTag = "[Cardputer]";
 constexpr int kMaxChunk = 320 * 16 * 2;  // one strip of the screen
@@ -74,6 +86,29 @@ const Cmd kIli9341[] = {
     {0x29, 0, {}, 20},           // DISPON
 };
 
+// The C5's ST7789 240x320 on the shared bus: the same window and pixels,
+// landscape by kExtMadctl.
+const Cmd kSt7789Ext[] = {
+    {0x01, 0, {}, 150},          // SWRESET
+    {0x11, 0, {}, 120},          // SLPOUT
+    {0x3A, 1, {0x55}, 0},        // COLMOD: RGB565
+    {0x36, 1, {kExtMadctl}, 0},  // MADCTL (cardputer_hw.h)
+    {0x21, 0, {}, 0},            // INVON: the panel is wired inverted
+    {0x13, 0, {}, 10},           // NORON
+    {0x29, 0, {}, 20},           // DISPON
+};
+
+// The reset line: a GPIO, or the C5's IO expander (c5_board.h).
+void set_reset(int rst, bool high) {
+#ifdef C5_TOUCH_LCD28
+  if (rst < 0) {
+    c5_board_set_lcd_reset(high);
+    return;
+  }
+#endif
+  gpio_set_level(static_cast<gpio_num_t>(rst), high ? 1 : 0);
+}
+
 }  // namespace
 
 bool cardputer_spi2_begin() {
@@ -94,7 +129,13 @@ bool cardputer_spi2_begin() {
 }
 
 bool cardputer_lcd_begin() {
-  const bool ext = kScreen == LcdKind::kIli9341External;
+  const bool ext = kScreen != LcdKind::kSt7789Internal;
+  // The C5's reset and backlight are IO expander pins: no GPIO is configured
+  // for them.
+#ifdef C5_TOUCH_LCD28
+  if (!c5_board_begin())
+    return false;
+#endif
   const int rst = ext ? kExtRst : kLcdRst;
   const int cs = ext ? kExtCs : kLcdCs;
   g_dc = ext ? kExtDc : kLcdDc;
@@ -102,9 +143,12 @@ bool cardputer_lcd_begin() {
   g_yoff = ext ? 0 : 53;
 
   const int backlight = ext ? kExtBacklight : kLcdBacklight;
-  uint64_t outs = (1ULL << g_dc) | (1ULL << rst);
+  // A pin of -1 (none) is masked out here; the shift is never negative.
+  uint64_t outs = 1ULL << g_dc;
+  if (rst >= 0)
+    outs |= 1ULL << (rst & 63);
   if (backlight >= 0)
-    outs |= 1ULL << backlight;
+    outs |= 1ULL << (backlight & 63);
   gpio_config_t io;
   memset(&io, 0, sizeof(io));
   io.pin_bit_mask = outs;
@@ -127,7 +171,7 @@ bool cardputer_lcd_begin() {
     bus.quadwp_io_num = -1;
     bus.quadhd_io_num = -1;
     bus.max_transfer_sz = kMaxChunk;
-    if (spi_bus_initialize(SPI3_HOST, &bus, SPI_DMA_CH_AUTO) != ESP_OK)
+    if (spi_bus_initialize(kInternalHost, &bus, SPI_DMA_CH_AUTO) != ESP_OK)
       return false;
   }
   spi_device_interface_config_t dev;
@@ -139,14 +183,18 @@ bool cardputer_lcd_begin() {
   dev.flags = SPI_DEVICE_NO_DUMMY;
   dev.queue_size = 1;
   dev.pre_cb = dc_cb;
-  if (spi_bus_add_device(ext ? SPI2_HOST : SPI3_HOST, &dev, &g_dev) != ESP_OK)
+  if (spi_bus_add_device(ext ? SPI2_HOST : kInternalHost, &dev, &g_dev) !=
+      ESP_OK)
     return false;
 
-  gpio_set_level(static_cast<gpio_num_t>(rst), 0);
+  set_reset(rst, false);
   vTaskDelay(pdMS_TO_TICKS(20));
-  gpio_set_level(static_cast<gpio_num_t>(rst), 1);
+  set_reset(rst, true);
   vTaskDelay(pdMS_TO_TICKS(120));
-  if (ext) {
+  if (kScreen == LcdKind::kSt7789Shared) {
+    for (const Cmd& c : kSt7789Ext)
+      command(c);
+  } else if (ext) {
     for (const Cmd& c : kIli9341)
       command(c);
   } else {
@@ -155,6 +203,9 @@ bool cardputer_lcd_begin() {
   }
   if (backlight >= 0)
     gpio_set_level(static_cast<gpio_num_t>(backlight), 1);
+#ifdef C5_TOUCH_LCD28
+  c5_board_set_backlight(100);
+#endif
   return true;
 }
 

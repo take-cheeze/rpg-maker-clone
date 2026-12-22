@@ -6,6 +6,9 @@
 
 #include <mruby.h>
 
+#ifdef C5_TOUCH_LCD28
+#include "c5_board.h"
+#endif
 #include "cardputer_hw.h"
 #include "cardputer_keys.h"
 #include "cardputer_lcd.h"
@@ -72,6 +75,9 @@ void push(int32_t x, int32_t y, int32_t w, int32_t h, const uint16_t* px) {
         dst[g_col_dst[x + c] - x0] = swap16(src[c]);
     ++orow;
   }
+#ifdef C5_TOUCH_LCD28
+  c5_keys_overlay(x0, y0, ow, oh, g_out[g_next]);  // the panel is the view 1:1
+#endif
   cardputer_lcd_window(x0, y0, ow, oh);  // waits for the strip before
   cardputer_lcd_queue(g_out[g_next], static_cast<size_t>(ow) * oh);
   g_next ^= 1;
