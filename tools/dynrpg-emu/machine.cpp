@@ -185,6 +185,20 @@ void Machine::read(uint32_t at, void* out, size_t size) {
   }
 }
 
+bool Machine::holds(uint32_t at, const void* data, size_t size) const {
+  const uint8_t* expected = static_cast<const uint8_t*>(data);
+  while (size) {
+    const uint8_t* from = at_physical(at);
+    const size_t n = std::min<size_t>(size, PAGE - at % PAGE);
+    if (!from || memcmp(from, expected, n))
+      return false;
+    expected += n;
+    at += n;
+    size -= n;
+  }
+  return true;
+}
+
 void Machine::write(uint32_t at, const void* data, size_t size) {
   const uint8_t* from = static_cast<const uint8_t*>(data);
   while (size) {

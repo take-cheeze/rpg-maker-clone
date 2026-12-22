@@ -435,9 +435,10 @@ void Game::on_party(const char* list) {
 
 // Writes only: the CPU does not tell of reads.
 void Game::report_patches() {
-  const std::string now = m.bytes(CODE_BEGIN, code_.size());
-  if (now == code_)
+  // After every callback, so the usual case must not copy the range.
+  if (m.holds(CODE_BEGIN, code_.data(), code_.size()))
     return;
+  const std::string now = m.bytes(CODE_BEGIN, code_.size());
   for (size_t i = 0; i < now.size(); ++i) {
     if (now[i] == code_[i])
       continue;

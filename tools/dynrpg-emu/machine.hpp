@@ -57,6 +57,8 @@ class Machine {
 
   // Memory. Every access throws GuestError outside what is mapped.
   void read(uint32_t at, void* out, size_t size);
+  // Whether guest memory there equals `data`, without copying it out.
+  bool holds(uint32_t at, const void* data, size_t size) const;
   void write(uint32_t at, const void* data, size_t size);
   uint32_t r32(uint32_t at);
   uint16_t r16(uint32_t at);
