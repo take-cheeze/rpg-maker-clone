@@ -312,6 +312,14 @@ inline bool direct_args(mrb_state* M, const char* spec, const mrb_value** a) {
   return true;
 }
 
+// Entry i of the index at e, whose entries are width bytes.
+inline mrb_int event_index_entry(const uint8_t* e, mrb_int width, mrb_int i) {
+  uint32_t at = 0;
+  for (mrb_int k = width - 1; k >= 0; --k)
+    at = (at << 8) | e[i * width + k];
+  return static_cast<mrb_int>(at);
+}
+
 // The start offset of command i (IndexError outside the list). With an empty
 // index, i is that offset already (LCF::EventCommand's COMMAND_AT).
 mrb_int event_start(mrb_state* M,
@@ -324,12 +332,8 @@ mrb_int event_start(mrb_state* M,
   if (i < 0 || i >= event_count_of(bytes_len, index))
     mrb_raisef(M, mrb_exc_get_id(M, MRB_ERROR_SYM(IndexError)),
                "event command %i outside the list", i);
-  const uint8_t* e =
-      reinterpret_cast<const uint8_t*>(RSTRING_PTR(index)) + i * width;
-  uint32_t at = 0;
-  for (mrb_int k = width - 1; k >= 0; --k)
-    at = (at << 8) | e[k];
-  return static_cast<mrb_int>(at);
+  return event_index_entry(reinterpret_cast<const uint8_t*>(RSTRING_PTR(index)),
+                           width, i);
 }
 
 // The position of field +field+ (0 code, 1 indent, 2 string length, 3
@@ -452,7 +456,48 @@ mrb_value lcf_direct_event_param(mrb_state* M,
   return int32_value(M, ber_read(M, p, l, pos));
 }
 
+// The first command from i on at that indent with one of the codes (an Array
+// of Integers), or the number of commands.
+mrb_value lcf_direct_event_seek(mrb_state* M,
+                                mrb_value bytes,
+                                mrb_value index,
+                                mrb_value iv,
+                                mrb_value indentv,
+                                mrb_value codes) {
+  const uint8_t* p = reinterpret_cast<const uint8_t*>(RSTRING_PTR(bytes));
+  const mrb_int l = RSTRING_LEN(bytes);
+  const uint8_t* e = reinterpret_cast<const uint8_t*>(RSTRING_PTR(index));
+  const mrb_int width = event_index_width(l);
+  const mrb_int count = event_count_of(l, index);
+  const mrb_int indent = mrb_fixnum(indentv);
+  mrb_int i = mrb_fixnum(iv);
+  if (i >= count)
+    return iv;
+  event_start(M, l, index, i);  // (IndexError for a negative i)
+  for (; i < count; ++i) {
+    mrb_int at = event_index_entry(e, width, i);
+    const mrb_int code = static_cast<int32_t>(ber_read(M, p, l, at));
+    if (static_cast<int32_t>(ber_read(M, p, l, at)) == indent) {
+      for (mrb_int k = 0; k < RARRAY_LEN(codes); ++k) {
+        const mrb_value c = mrb_ary_entry(codes, k);
+        if (mrb_fixnum_p(c) && mrb_fixnum(c) == code)
+          return mrb_int_value(M, i);
+      }
+    }
+  }
+  return mrb_int_value(M, count);
+}
+
 namespace {
+
+// LCF.event_seek(bytes, index, i, indent, codes)
+mrb_value event_seek(mrb_state* M, mrb_value) {
+  mrb_value bytes, index, codes;
+  mrb_int i, indent;
+  mrb_get_args(M, "SSiiA", &bytes, &index, &i, &indent, &codes);
+  return lcf_direct_event_seek(M, bytes, index, mrb_fixnum_value(i),
+                               mrb_fixnum_value(indent), codes);
+}
 
 mrb_value event_count(mrb_state* M, mrb_value) {
   mrb_value bytes, index;
@@ -1303,6 +1348,7 @@ extern "C" void mrb_mruby_lcf_gem_init(mrb_state* M) {
       MRB_MT_ENTRY(event_offset, MRB_SYM(event_offset), MRB_ARGS_REQ(3))    //
       MRB_MT_ENTRY(event_code, MRB_SYM(event_code), MRB_ARGS_REQ(3))        //
       MRB_MT_ENTRY(event_indent, MRB_SYM(event_indent), MRB_ARGS_REQ(3))    //
+      MRB_MT_ENTRY(event_seek, MRB_SYM(event_seek), MRB_ARGS_REQ(5))        //
       MRB_MT_ENTRY(event_string, MRB_SYM(event_string), MRB_ARGS_REQ(3))    //
       MRB_MT_ENTRY(event_params, MRB_SYM(event_params), MRB_ARGS_REQ(3))    //
       MRB_MT_ENTRY(event_param, MRB_SYM(event_param), MRB_ARGS_REQ(4))      //

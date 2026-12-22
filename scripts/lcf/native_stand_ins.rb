@@ -158,6 +158,12 @@ module LCF
 
   def self.event_indent(bytes, starts, i) = ber_at(bytes, event_field(bytes, starts, i, 1))
 
+  def self.event_seek(bytes, starts, i, indent, codes)
+    count = event_count(bytes, starts)
+    i += 1 while i < count && !(event_indent(bytes, starts, i) == indent && codes.include?(event_code(bytes, starts, i)))
+    i
+  end
+
   def self.event_string(bytes, starts, i)
     slen, pos = ber_read(bytes, event_field(bytes, starts, i, 2))
     return nil unless slen.positive?

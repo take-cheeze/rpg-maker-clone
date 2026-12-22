@@ -48,10 +48,12 @@ def tool(name, default) = Shellwords.split(ENV.fetch(name, default))
 CC = tool('CC', 'cc')
 CXX = tool('CXX', 'c++')
 
-def run!(*cmd, **opts)
+# notes: the stderr lines a successful run still shows
+def run!(*cmd, notes: nil, **opts)
   stdout, stderr, status = Open3.capture3(*cmd, **opts)
   abort "#{cmd.first(3).join(' ')} failed (#{status.exitstatus}):\n#{stderr}#{stdout}" unless status.success?
 
+  warn stderr.lines.grep(notes).join if notes&.match?(stderr)
   stdout
 end
 
@@ -130,8 +132,10 @@ natives_of = lambda do |paths|
   end
   (natives.to_a - %w[new]).sort
 end
-closed_natives = natives_of.call(gem_srcs)
-xp_natives = (natives_of.call(gem_srcs_of.call(xp_native_dirs)) + ['__world_eval']).sort
+# a header may define natives too (mruby-rgss/src/plugin_host.hxx); a name the lowering is not told of is refused
+native_headers = ->(dirs) { (dirs + %w[mruby-rgss]).flat_map { |dir| Dir["#{ROOT}/#{dir}/src/*.{h,hpp,hxx}"] }.sort }
+closed_natives = natives_of.call(gem_srcs + native_headers.call(native_dirs))
+xp_natives = (natives_of.call(gem_srcs_of.call(xp_native_dirs) + native_headers.call(xp_native_dirs)) + ['__world_eval']).sort
 # scripts/mrbbc/gem_test.rb lowers the gems' tests against the same natives
 File.write(File.join(work, 'natives.txt'), closed_natives.join("\n"))
 File.write(File.join(xp_work, 'natives.txt'), xp_natives.join("\n"))
@@ -166,6 +170,17 @@ if closed_flags.any? { |f| f.start_with?('--prune-uncalled') }
   File.write(File.join(work, 'keep_names.txt'), keep.uniq.sort.join("\n") + "\n")
   closed_flags << "--keep-names=#{File.join(work, 'keep_names.txt')}"
 end
+# LCF's event accessors, called from the closed world without a native's frame (lcf_modfn.cxx defines the entries, declared in
+# the header the world's C includes)
+modfn_h = File.read(File.join(ROOT, 'scripts/mrbbc/include/nfcx_modfn_shims.h'))
+modfn = modfn_h.scan(/^int nfcx_modfn_(lcf_(\w+))\(MV\* ret,\s+([^)]*)\);/)
+               .map { |symbol, method, params| "LCF #{method} #{symbol} #{params.split(',').size}" }
+raise 'nfcx_modfn_shims.h has a declaration not of the form read here' unless modfn.size == modfn_h.scan(/^int /).size
+File.write(File.join(work, 'module_natives.txt'), modfn.join("\n") + "\n")
+closed_flags << "--module-natives=#{File.join(work, 'module_natives.txt')}"
+# A whole-program optimization the lowering turned off, with the call that did it: one new call in any engine's Ruby slows
+# them all, and nothing else shows it. (The XP world is a module, which has none of them.)
+LOWER_NOTES = /: off \(|direct_static_sends: 0 sends/
 worlds_to_lower = [[work, closed_srcs, closed_natives, closed_flags]]
 worlds_to_lower << [xp_work, xp_srcs, xp_natives, ['--module=0,0']]
 worlds_to_lower.map do |dir, srcs, natives, mode|
@@ -175,7 +190,7 @@ worlds_to_lower.map do |dir, srcs, natives, mode|
     run!(*mrbc, '-g', '-o', File.join(dir, 'world.mrb'), *srcs)
     # --sym-names: the natives intern names from C (mrb_iv_get, mrb_funcall), so every symbol keeps its string
     ir = run!(lower, *word, '--source-positions', '--sym-names', *mode, *natives.map { |n| "--native-method=#{n}" },
-              File.join(dir, 'world.mrb'))
+              File.join(dir, 'world.mrb'), notes: (LOWER_NOTES if dir == work))
     File.write(File.join(dir, 'world.ir'), ir)
     File.write(File.join(dir, 'world.c'),
                run!(RbConfig.ruby, File.join(NFCXX, 'scripts/pathb-c-emit.rb'), File.join(dir, 'world.ir')))
@@ -295,7 +310,7 @@ includes += ["-I#{nfcast}"]
 # (the browser's are typed, so more of them: fewer, each about 200 bytes of the page; nfcast_rb.cpp's static build)
 defines += ["-DNFCAST_RB_TRAMPOLINES=#{WASM ? 2048 : 8192}", "-DNFCAST_RB_ROOT=#{NFCXX.inspect}", "-DXP_METHODS=#{count.call('m')}",
             "-DXP_BLOCKS=#{count.call('b')}"]
-cxx_srcs += [File.join(ROOT, 'scripts/mrbbc/xp_world.cxx'), File.join(nfcast, 'nfcast_rb.cpp')]
+cxx_srcs += [File.join(ROOT, 'scripts/mrbbc/xp_world.cxx'), File.join(ROOT, 'scripts/mrbbc/lcf_modfn.cxx'), File.join(nfcast, 'nfcast_rb.cpp')]
 if WASM
   # the browser has no dlsym, and calls a pointer only with its callee's signature: the interpreter calls the runtime
   # through a table of it (nfcast_rb_static.hpp), written from mrbrt.h

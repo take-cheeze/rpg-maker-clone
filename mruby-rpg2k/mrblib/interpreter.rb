@@ -1602,10 +1602,7 @@ module Game
     # Move @index to the first command at `indent` whose code is in `codes`.
 
     def skip_to(codes, indent)
-      while @index < @list.size
-        break if @list.indent_at(@index) == indent && codes.include?(@list.code_at(@index))
-        @index += 1
-      end
+      @index = @list.seek(@index, indent, codes)
     end
 
     # Step past the command @index currently points at (a matched marker).

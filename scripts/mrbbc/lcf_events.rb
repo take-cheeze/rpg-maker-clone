@@ -3,6 +3,7 @@ event_bytes = "\x65\x02\x02\x82\xa0\x04\x88\x80\x80\x80\x00\x8f\xff\xff\xff\x7f\
 events = LCF::EventList.new(event_bytes)
 raise 'LCF event list size' unless events.size == 3 && !events.empty?
 raise 'LCF event indexed fields' unless events.code_at(0) == 101 && events.indent_at(0) == 2
+raise 'LCF event seek' unless events.seek(0, 1, [201, 202]) == 2 && events.seek(1, 2, [101]) == 3 && events.seek(3, 1, [202]) == 3
 first = events[0]
 raise 'LCF event field reflection' unless first.respond_to?(:string) && first.respond_to?(:parameters)
 raise 'StringIO field reflection' unless StringIO.new('').respond_to?(:string)

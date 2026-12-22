@@ -38,6 +38,8 @@ file(
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rpgxp/mrblib_mrbbc/*.rb
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rpgvx/mrblib/*.rb
   ${CMAKE_CURRENT_SOURCE_DIR}/scripts/mrbbc/xp_world.cxx
+  ${CMAKE_CURRENT_SOURCE_DIR}/scripts/mrbbc/lcf_modfn.cxx
+  ${CMAKE_CURRENT_SOURCE_DIR}/scripts/mrbbc/include/nfcx_modfn_shims.h
   ${CMAKE_CURRENT_SOURCE_DIR}/3rd/nfcxx/lib/ast/rb/*
   ${MRBBC_RUNTIME_DIR}/*.c
   ${MRBBC_RUNTIME_DIR}/*.h
