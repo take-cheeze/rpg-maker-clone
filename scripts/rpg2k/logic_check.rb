@@ -9417,6 +9417,29 @@ check 'a use_skill equipment item invoking a pure stat-buff skill (no HP/SP/stat
   ok st.party.battle_usable?(9), 'and from the battle Item menu'
 end
 
+check 'a use_skill equipment item invoking an Escape or Teleport skill is ' \
+      'not battle-usable, like a Special item invoking one' do
+  # #battle_usable?'s use_skill branch deferred to #use_skill_item_usable?,
+  # whose in-battle test is just `sk && true` -- any skill type passed,
+  # including Escape/Teleport, which #battle_skill? (the Special-item
+  # gate) explicitly excludes and which #drive_battle_item's own comment
+  # claimed were already excluded. Such an item would dispatch by scope
+  # and cast as an ordinary no-effect skill instead of being greyed out.
+  skills = { 8 => fake_skill(name: 'Escape', type: Game::Party::SKILL_ESCAPE, scope: 2),
+             9 => fake_skill(name: 'Warp', type: Game::Party::SKILL_TELEPORT, scope: 2),
+             10 => fake_skill(name: 'Slash', type: 0, scope: 0, hp: true, power: 20) }
+  items = { 11 => fake_item(type: 1, skill_id: 8, use_skill: true, name: 'Escape Charm'),
+            12 => fake_item(type: 1, skill_id: 9, use_skill: true, name: 'Warp Charm'),
+            13 => fake_item(type: 1, skill_id: 10, use_skill: true, name: 'Kama') }
+  st = skill_party(skills, items)
+  st.party.gain_item(11, 1)
+  st.party.gain_item(12, 1)
+  st.party.gain_item(13, 1)
+  ok !st.party.battle_usable?(11), 'an Escape skill is never battle-usable'
+  ok !st.party.battle_usable?(12), 'a Teleport skill is never battle-usable'
+  ok st.party.battle_usable?(13), 'an ordinary attack skill still is'
+end
+
 check 'a field heal skill restores HP by the RPG2000 formula and spends SP' do
   # effect = power 20 + physical_rate 0 * atk/20 + magical_rate 40 * spirit 12 /40
   #        = 20 + 0 + 12 = 32
