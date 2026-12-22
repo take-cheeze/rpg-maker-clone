@@ -1689,12 +1689,25 @@ class Tyrano
     if (s === 'white') return [255,255,255,1];
     return null;
   }
+  function styleOf(el) {
+    try { if (g.getComputedStyle) return g.getComputedStyle(el); } catch (e) {}
+    return (el && el.style) || {};
+  }
   function isHidden(el) {
     if (!el || !el.style) return false;
     var st = el.style;
     if (st.display === 'none' || st.visibility === 'hidden') return true;
     var op = st.opacity;
     if (op !== undefined && op !== '' && parseFloat(op) === 0) return true;
+    try {
+      if (g.getComputedStyle) {
+        var cs = g.getComputedStyle(el);
+        if (cs) {
+          if (cs.display === 'none' || cs.visibility === 'hidden') return true;
+          if (cs.opacity !== undefined && cs.opacity !== '' && parseFloat(cs.opacity) === 0) return true;
+        }
+      }
+    } catch (e) {}
     return false;
   }
   function rectOf(el) {
@@ -1754,10 +1767,11 @@ class Tyrano
     text = parts.join('');
     if (!text) return y;
     var st = (el.style) || {};
-    var px = fontPx(st);
+    var cs = styleOf(el);
+    var px = fontPx(st.fontSize ? st : cs);
     ctx.save();
     ctx.globalAlpha = alpha;
-    ctx.fillStyle = st.color || 'white';
+    ctx.fillStyle = st.color || cs.color || 'white';
     ctx.font = px + 'px sans-serif';
     ctx.textBaseline = 'top';
     var maxW = w > 0 ? w : 900;
@@ -1781,19 +1795,43 @@ class Tyrano
     ctx.restore();
     return cy;
   }
+  function urlFromBg(v) {
+    if (!v || typeof v !== 'string') return null;
+    var m = v.match(/url\((['"]?)(.*?)\1\)/);
+    return m ? m[2] : null;
+  }
   function paintElement(ctx, el, ox, oy, alpha) {
     if (!el || el.nodeType !== 1) return;
     if (isHidden(el)) return;
     var st = el.style || {};
+    var cs = styleOf(el);
     var r = rectOf(el);
     var x = ox + r.x;
     var y = oy + r.y;
-    var a = alpha * ((st.opacity !== undefined && st.opacity !== '') ? Math.max(0, Math.min(1, parseFloat(st.opacity))) : 1);
+    var opa = (st.opacity !== undefined && st.opacity !== '') ? st.opacity : (cs.opacity !== undefined ? cs.opacity : '');
+    var a = alpha * ((opa !== undefined && opa !== '') ? Math.max(0, Math.min(1, parseFloat(opa))) : 1);
     if (a <= 0) return;
     var tag = String(el.tagName || '').toLowerCase();
-    // background
-    var bg = colorOf(st.backgroundColor || st['background-color']);
+    // background color
+    var bg = colorOf(st.backgroundColor || st['background-color'] || cs.backgroundColor);
     if (bg && bg[3] > 0 && r.w > 0 && r.h > 0) drawRect(ctx, x, y, r.w, r.h, bg, a);
+    // background image (best-effort: draw as a stretched image when loadable)
+    var bgimg = urlFromBg(st.backgroundImage || st['background-image'] || cs.backgroundImage);
+    if (bgimg && r.w > 0 && r.h > 0) {
+      if (!el.__mvBg || el.__mvBgSrc !== bgimg) {
+        el.__mvBgSrc = bgimg;
+        el.__mvBg = { __h: 0, width: 0, height: 0 };
+        if (g.__mv_imageLoad) {
+          try {
+            var bh = g.__mv_imageLoad(bgimg);
+            el.__mvBg.__h = bh;
+            el.__mvBg.width = g.__mv_canvasWidth ? g.__mv_canvasWidth(bh) : 0;
+            el.__mvBg.height = g.__mv_canvasHeight ? g.__mv_canvasHeight(bh) : 0;
+          } catch (e) {}
+        }
+      }
+      if (el.__mvBg && el.__mvBg.__h) drawImageEl(ctx, el.__mvBg, x, y, r.w, r.h, a);
+    }
     if (tag === 'img') {
       drawImageEl(ctx, el, x, y, r.w, r.h, a);
       return;
@@ -1808,11 +1846,11 @@ class Tyrano
     for (var i = 0; i < kids.length; i++) {
       var k = kids[i];
       if (k.nodeType === 3 && String(k.nodeValue || '').trim() !== '') { hasText = true; break; }
-      if (k.nodeType === 1) { var kt = String(k.tagName||'').toLowerCase(); if (kt === 'p' || kt === 'span' || kt === 'b' || kt === 'i') { hasText = true; break; } }
+      if (k.nodeType === 1) { var kt = String(k.tagName||'').toLowerCase(); if (kt === 'p' || kt === 'span' || kt === 'b' || kt === 'i' || kt === 'font') { hasText = true; break; } }
     }
     if (hasText) {
-      var padL = num(st.paddingLeft || st['padding-left'], 0);
-      var padT = num(st.paddingTop || st['padding-top'], 0);
+      var padL = num(st.paddingLeft || st['padding-left'] || cs.paddingLeft, 0);
+      var padT = num(st.paddingTop || st['padding-top'] || cs.paddingTop, 0);
       drawTextNode(ctx, el, x + padL, y + padT, (r.w > 0 ? r.w - padL : 0), a);
     }
     // recurse children
