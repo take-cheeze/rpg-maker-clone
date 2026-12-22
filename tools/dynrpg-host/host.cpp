@@ -652,10 +652,16 @@ bool set_sound(const char* slot, const char* file) {
 
 // Adds a database hero and its in-game actor, who joins the party if there is
 // room.
+BYTE* actor_record(DWORD global, int id) {
+  const List* list = catalog_at(global)->list;
+  return id >= 1 && id <= list->count ? static_cast<BYTE*>(list->items[id - 1])
+                                      : nullptr;
+}
+
 // `name` is the database name. The live name and degree hold "\x01", "as in the
 // database", until the actor is renamed; plugins read them through the SDK's
 // getName().
-bool set_actor(int id, const char* name, const char* renamed = nullptr) {
+bool define_actor(int id, const char* name) {
   if (id < 1 || id > MAX_ACTORS)
     return false;
   List* database = catalog_at(DB_ACTORS_GLOBAL)->list;
@@ -664,19 +670,42 @@ bool set_actor(int id, const char* name, const char* renamed = nullptr) {
   BYTE* actor = static_cast<BYTE*>(calloc(1, ACTOR_SIZE));
   *reinterpret_cast<int*>(actor + ACTOR_ID_AT) = id;
   set_string(entry + DB_ACTOR_NAME_AT, name);
-  const bool changed = renamed && strcmp(renamed, name);
-  set_string(actor + ACTOR_NAME_AT, changed ? renamed : "\x01");
+  set_string(actor + ACTOR_NAME_AT, "\x01");
   set_string(actor + ACTOR_DEGREE_AT, "\x01");
   database->items[id - 1] = entry;
   actors->items[id - 1] = actor;
   if (id > database->count)
     database->count = actors->count = id;
+  return true;
+}
+
+void set_actor_name(int id, const char* name) {
+  BYTE* actor = actor_record(ACTORS_GLOBAL, id);
+  if (!actor)
+    return;
+  const char* database = *reinterpret_cast<char**>(
+      actor_record(DB_ACTORS_GLOBAL, id) + DB_ACTOR_NAME_AT);
+  const bool changed = strcmp(name, database ? database : "");
+  set_string(actor + ACTOR_NAME_AT, changed ? name : "\x01");
+}
+
+void join_party(int id) {
+  BYTE* actor = actor_record(ACTORS_GLOBAL, id);
+  if (!actor)
+    return;
   for (void*& member : party) {
     if (member)
       continue;
     member = actor;
     break;
   }
+}
+
+// `--actor`: a hero in the database who is also in the party.
+bool set_actor(int id, const char* name) {
+  if (!define_actor(id, name))
+    return false;
+  join_party(id);
   return true;
 }
 
@@ -850,60 +879,107 @@ static_assert(sizeof(Parameter) == 216 && sizeof(Comment) == 21808,
               "layout differs from the SDK's");
 enum { PARAM_NUMBER, PARAM_STRING, PARAM_TOKEN };
 
-bool space(char c) {
-  return c == ' ' || c == '\t' || c == '\r' || c == '\n';
-}
-
 // `@name p1, p2`: DynRPG's event-comment rules, as in mruby-rpg2k's
 // Game::DynRPG.parse (without actor names).
+// FreeBASIC's Val(): the leading decimal number, 0 if there is none.
+double val(const char* s) {
+  const char* digits = s + (*s == '-');
+  if (!isdigit((unsigned char)*digits) && *digits != '.')
+    return 0;
+  return strtod(s, nullptr);
+}
+
+// The database's name stands in until the actor is renamed (SDK getName()).
+const char* actor_name(int id) {
+  const List* actors = catalog_at(ACTORS_GLOBAL)->list;
+  const List* database = catalog_at(DB_ACTORS_GLOBAL)->list;
+  if (id < 1 || id > actors->count || !actors->items[id - 1])
+    return "";
+  const char* name = *reinterpret_cast<char**>(
+      static_cast<BYTE*>(actors->items[id - 1]) + ACTOR_NAME_AT);
+  if (name && !strcmp(name, "\x01"))
+    name = *reinterpret_cast<char**>(
+        static_cast<BYTE*>(database->items[id - 1]) + DB_ACTOR_NAME_AT);
+  return name ? name : "";
+}
+
+// DynRPG 0.20's ParseComment (loader/dynloader.bas): bytewise, ASCII-only
+// lowercasing, spaces and line breaks ignored outside the command.
 void parse_comment(const char* text, Comment& out) {
   memset(&out, 0, sizeof(out));
   if (*text != '@')
     return;
+  auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? char(c + 32) : c; };
+  auto blank = [](char c) { return c == ' ' || c == '\r' || c == '\n'; };
   const char* p = text + 1;
-  for (unsigned n = 0; *p && !space(*p); ++p)
+  for (unsigned n = 0; *p && *p != ' '; ++p)
     if (n + 1 < sizeof(out.command))
-      out.command[n++] = tolower(*p);
-  while (space(*p))
-    ++p;
-  while (*p && out.count < 100) {
+      out.command[n++] = lower(*p);
+  if (!*p)
+    return;
+  int derefs = 0;
+  bool hero = false;
+  while (out.count < 100 && *++p) {
+    if (blank(*p))
+      continue;
+    if (*p == 'v' || *p == 'V') {
+      ++derefs;
+      continue;
+    }
+    if ((*p == 'n' || *p == 'N') && !derefs && !hero) {
+      hero = true;
+      continue;
+    }
     Parameter& param = out.parameters[out.count++];
-    while (space(*p))
-      ++p;
-    unsigned n = 0;
-    if (*p == '"') {
+    const size_t room = sizeof(param.text) - 1;
+    size_t n = 0;
+    if (isdigit((unsigned char)*p) || *p == '.' || *p == '-') {
+      std::string digits;
+      for (; *p && *p != ','; ++p)
+        if (!blank(*p))
+          digits.push_back(*p);
+      double number = val(digits.c_str());
+      for (; derefs; --derefs)
+        number = variable(static_cast<int>(number));
+      if (hero) {
+        param.type = PARAM_STRING;
+        strncpy(param.text, actor_name(static_cast<int>(number)), room);
+      } else {
+        param.type = PARAM_NUMBER;
+        param.number = number;
+      }
+      hero = false;
+    } else if (*p == '"') {
       param.type = PARAM_STRING;
       for (++p; *p; ++p) {
-        if (*p == '"' && *++p != '"')
+        if (*p == '\r' || *p == '\n')
+          continue;
+        if (*p == '"' && p[1] != '"') {
+          while (*p && *p != ',')
+            ++p;
           break;
-        if (n + 1 < sizeof(param.text))
+        }
+        if (*p == '"')
+          ++p;
+        if (n < room)
           param.text[n++] = *p;
       }
-      while (*p && *p != ',')
-        ++p;
+      derefs = 0;
+      hero = false;
     } else {
+      param.type = PARAM_TOKEN;
+      if (hero)
+        param.text[n++] = 'n';
+      for (int i = 0; i < derefs && n < room; ++i)
+        param.text[n++] = 'v';
       for (; *p && *p != ','; ++p)
-        if (!space(*p) && n + 1 < sizeof(param.text))
-          param.text[n++] = tolower(*p);
-      char* end;
-      param.number = strtod(param.text, &end);
-      unsigned v = 0;
-      while (param.text[v] == 'v')
-        ++v;
-      if (n && !*end) {
-        param.type = PARAM_NUMBER;
-      } else if (v && isdigit(param.text[v])) {
-        int id = atoi(param.text + v);
-        while (v--)
-          id = variable(id);
-        param.type = PARAM_NUMBER;
-        param.number = id;
-      } else {
-        param.type = PARAM_TOKEN;
-      }
+        if (!blank(*p) && n < room)
+          param.text[n++] = lower(*p);
+      derefs = 0;
+      hero = false;
     }
-    if (*p == ',')
-      ++p;
+    if (!*p)
+      break;
   }
 }
 

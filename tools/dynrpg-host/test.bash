@@ -43,4 +43,15 @@ expect 'switch 4 = on'
 expect 'message 2: there'
 expect 'done: 1 stubbed call(s), 1 fault(s)'
 [ "$status" = 3 ] || { echo "FAIL: exit status $status, expected 3" >&2; exit 1; }
+
+# The engine's side of --serve: heroes outside the party, a rename, and CR LF between a comment's lines.
+log=$(cd "$out" && printf '%s\n' R 'D 1 Alex' 'D 2 Brian' 'A 2 Zed' 'K 2 3' 'P 2' 'C 0 @len 5, n1' 'C 0 @len 6, n2' \
+  'C 0 @lines two%0Athree%0Afour' . 'W 3' . 'O 3' . 'O 4' . |
+  env -i HOME="$HOME" PATH="$PATH" WINEDEBUG=-all ${WINE-wine} ./dynrpg-host.exe --serve fixture.dll | tr -d '\r')
+printf '%s\n' "$log"
+expect $'\x01V 5 4'
+expect $'\x01V 6 3'
+expect 'fixture: 2 CR LF'
+expect "fixture: load 3 'kept'"
+expect "fixture: load 4 ''"
 echo 'dynrpg-host test: PASS'

@@ -1674,7 +1674,6 @@ module Game
     # sprite (the Change Sprite Association transparency flag).
     attr_accessor :name, :title, :transparent
     # The database's name, which Change Hero Name leaves alone.
-    attr_reader :database_name
     attr_reader :max_hp, :max_mp, :atk, :def, :int, :agi
     # The unclamped shadow total #change_param accumulates deltas onto (see
     # #change_param and #restore_base) -- exposed so the save can carry it.
@@ -1778,7 +1777,6 @@ module Game
       raise "No such actor: #{id}" if a.nil?
 
       @name = a[:name]
-      @database_name = @name
       @title = LCF.field?(a, :title) ? (a[:title] || '') : ''
       @charset_name = a[:charset_name]
       @charset_index = a[:charset_index]
@@ -3917,6 +3915,13 @@ module Game
     def all; @all.keys.sort.map { |i| @all[i] }; end
 
     def each(&blk); all.each(&blk); end
+
+    # [id, name] for every hero in the database, met or not (for DynRPG).
+    def database_names
+      names = []
+      @db[:player].each { |id, a| names << [id, a[:name]] if id > 0 }
+      names
+    end
   end
 
   # The active party: an ordered subset of the `Actors` roster. On a new game it

@@ -1303,6 +1303,7 @@ class RPG2k
   def save_game state, slot = 1
     state.save_count += 1 # RPG2000 counts each save; written into the .lsd
     state.to_lsd(state.save_count, nil, slot, @db, @map_tree).save_to(lsd_path(slot))
+    Game::DynRPG.save(state, slot)
     true
   rescue StandardError => e
     $stderr.puts "[RPG2k] Failed to save: #{e.message}"
@@ -1342,6 +1343,7 @@ class RPG2k
       RGSS.warn_stub "Continue (no save data found)"
       return
     end
+    Game::DynRPG.load(state, slot)
     release_views
     state.map = RGSS::Profiler.section(:"map.transition.load") { load_map state.map_id }
     # Reapply the Tile Substitution table the save carried for this map --
