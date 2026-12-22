@@ -4448,7 +4448,14 @@ module Game
       Game.set_stat_mod(target, :def, 0)
       Game.set_stat_mod(target, :spi, 0)
       Game.set_stat_mod(target, :agi, 0)
-      target.attr_ranks = [] if target.respond_to?(:attr_ranks=)
+      # Clear only the shift, not the base: restore the spawn-time ranks
+      # (#attr_base_ranks), so a non-default base rank survives the KO
+      # instead of falling back to rank 2 (C) in #apply_attr_multiplier.
+      # A bare fixture with no base snapshot keeps the old empty reset.
+      if target.respond_to?(:attr_ranks=)
+        target.attr_ranks = target.respond_to?(:attr_base_ranks) && target.attr_base_ranks ?
+                            target.attr_base_ranks.dup : []
+      end
       target.defending = false if target.respond_to?(:defending=)
       target.charged = false if target.respond_to?(:charged=)
       # A knockout is a real infliction of the Death state, exactly as
