@@ -13065,13 +13065,15 @@ end
 # clean run (event 4's action-key trigger only fires approached from one
 # particular side; a cross-map save move can silently relocate same-numbered
 # events via chunk 111's own stale per-event position snapshot).
-check 'Shop sellable_items lists every held item, id order -- a price-0 ' \
+check 'Shop sellable_items lists every held item in bag order -- a price-0 ' \
       '(key) item stays listed even though it cannot actually be sold' do
   st, shop = shop_setup(0, { 3 => 100, 5 => 40, 8 => 0 })
-  st.party.gain_item(8, 1) # price 0 -- listed, but #sellable?/#max_sell refuse it
-  st.party.gain_item(5, 2)
-  st.party.gain_item(3, 1)
-  eq [3, 5, 8], shop.sellable_items
+  # Seeded in stored order directly (as #field_items' own check does):
+  # gaining in this order would re-sort via #insert_item_in_bag, so only
+  # a seeded bag can tell a display sort from bag order. 8 is price 0 --
+  # listed, but #sellable?/#max_sell refuse it.
+  stored_bag(st, [[8, 1], [5, 2], [3, 1]])
+  eq [8, 5, 3], shop.sellable_items, 'the order the save stores, not 3/5/8'
   ok !shop.sellable?(8), 'still not actually sellable'
   eq 0, shop.max_sell(8), 'and the quantity counter refuses to open for it'
 end
@@ -15283,6 +15285,26 @@ check 'battle: an all-party antidote cures the status from each afflicted ally' 
   ok a2.state?(4), 'a2 keeps its other status'
 end
 
+check 'battle: an all-party ko_only item cures only the downed targets, per-target' do
+  # A 蘇生専用 all-party item cures Death only on members who actually fell
+  # (Game::Party#battle_item_command returns cured: [] for a still-standing
+  # target). The volley must carry that per-target cure list, not one
+  # shared list taken from the first target -- with a living ally first,
+  # a shared list was [] and the KO'd member was never revived at all.
+  healer = combatant('Healer', 0, 0, 20, 100)        # acts first
+  a1 = combatant('A1', 0, 0, 5, 100); a1.states = [3]
+  a2 = combatant('A2', 0, 0, 5, 100); a2.hp = 0; a2.states = [1]
+  b = Game::Battle.new([healer, a1, a2], [combatant('Foe', 0, 0, 1, 1)], Game::Rng.new(1))
+  b.command_item_all(healer,
+                     [{ target: a1, hp: 0, cured: [] },
+                      { target: a2, hp: 25, cured: [Game::States::DEATH_ID] }],
+                     item_id: 7, name: 'Revive All')
+  b.run_round
+  ok !a2.dead?, 'the downed ally is revived'
+  eq 25, a2.hp, 'revival layers the item heal on the 1 HP cure floor'
+  ok a1.state?(3), 'the living ally keeps its status -- ko_only touches only the downed'
+end
+
 check 'Party#item_all_allies? flags a whole-party item (scope 1)' do
   st = item_party({ 5 => fake_item(type: 6, scope: 1, rhp: 20),
                     6 => fake_item(type: 6, scope: 0, rhp: 20) })
@@ -16023,6 +16045,24 @@ check 'battle_skills lists the caster\'s battle-usable skills with SP cost' do
   eq :self,      st.party.battle_skill_target(st.party.db_skill(9))
   eq :all_enemy, st.party.battle_skill_target(st.party.db_skill(11))
   eq :all_ally,  st.party.battle_skill_target(st.party.db_skill(12))
+end
+
+check 'battle_skills lists skills in the actor\'s stored order, not id order' do
+  # Mirrors field_skills (cycle #241, wine-measured): both menus enumerate
+  # the same #skills array, so a save carrying a non-ascending list reads
+  # the same in battle as on the field screen. `skills=` preserves the
+  # order given (only #learn_skill re-sorts), exactly as a load does.
+  skills = {
+    1 => fake_skill(name: 'First', scope: 3, sp_cost: 1, hp: true),
+    2 => fake_skill(name: 'Second', scope: 3, sp_cost: 2, hp: true),
+    3 => fake_skill(name: 'Third', scope: 3, sp_cost: 3, hp: true)
+  }
+  st = skill_party(skills)
+  hero = st.party.actor_by_id(1)
+  hero.skills = [3, 1, 2]
+  caster = Game::Battle.from_actor(hero)
+  eq [[3, 3], [1, 1], [2, 2]], st.party.battle_skills(hero, caster),
+     'stored order 3, 1, 2 kept, costs still figured per skill'
 end
 
 check 'battle_skill_command yields attack damage, ally heal and self recovery' do
@@ -22123,13 +22163,13 @@ class FakeAiSkill
   attr_accessor :name, :type, :scope, :sp_type, :sp_cost, :sp_percent, :power,
                 :physical_rate, :magical_rate, :hit, :variance, :state_effects,
                 :attribute_effects, :affect_hp, :affect_sp, :occasion_battle,
-                :switch_id
+                :switch_id, :reverse_state_effect
 
   def initialize(h = {})
     @name = 'Spell'; @type = 0; @scope = 0; @sp_type = 0; @sp_cost = 0
     @power = 0; @physical_rate = 0; @magical_rate = 0; @hit = 100
     @variance = 0; @affect_hp = true; @affect_sp = false
-    @occasion_battle = true
+    @occasion_battle = true; @reverse_state_effect = false
     h.each { |k, v| send("#{k}=", v) }
   end
 end
@@ -22612,6 +22652,31 @@ check 'battle: a Forced-AI actor revives a downed ally instead of attacking' do
   eq 1, b.command[:skill_id]
   eq 'Downed', b.command[:target].name, 'the downed ally was targeted, not the still-full caster itself'
   ok b.command[:hp] > 0, 'a positive (recovery) amount, not a negative (attack) one'
+end
+
+check 'battle: a Forced-AI actor does not rank a reversed Death skill as a revive' do
+  # The dead-target branch of #auto_battle_heal_rank keys on
+  # state_effects[0] alone; with reverse_state_effect set that entry
+  # inflicts Death instead of curing it (battle_skill_command's
+  # polarity), so ranking it as a revive would queue a skill that
+  # #apply_command filters out on the corpse. The attack fallback wins.
+  curse = FakeAiSkill.new(name: 'Curse', scope: 3, power: 5000, sp_cost: 6,
+                          affect_hp: true, state_effects: [true],
+                          reverse_state_effect: true)
+  skills = { 1 => curse }
+  st = force_ai_state(skills)
+  hero = st.party.actor_by_id(1)
+  hero.learn_skill(1)
+  ai = FakeAiEnv.new(skills, st)
+  downed = combatant('Downed', 0, 0, 4, 100)
+  downed.hp = 0
+  foe = combatant('Foe', 0, 0, 5, 100)
+  bat = Game::Battle.new([Game::Battle.from_actor(hero), downed], [foe], Game::Rng.new(1),
+                         nil, false, false, false, false, nil, ai)
+  b = bat.allies.first
+  bat.choose_auto_battle_command(b)
+  ok b.command.nil?, 'no Skill queued -- the reversed skill is not a revive'
+  eq foe, b.action, 'the attack fallback is chosen instead'
 end
 
 check 'battle: a Forced-AI actor\'s all-ally revive volley includes a downed ally' do

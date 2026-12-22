@@ -2013,7 +2013,8 @@ module Game
     # the Change Skills event command alike, re-sorts the actor's skill
     # list into ascending id order immediately, so it is never in "learn
     # order". This matters beyond display (`#field_skills`/`#battle_skills`
-    # already `.sort` before listing, so the menus never looked wrong):
+    # both list the array as given, so a non-ascending list only ever
+    # reaches them from a save written that way):
     # `#choose_auto_battle_command` iterates the actor's own raw `#skills`
     # unsorted, and `#auto_battle_skill_rank` draws one `@rng.random(100)`
     # jitter roll per candidate skill -- so learning a low-id skill after a
@@ -9331,8 +9332,14 @@ module Game
     # listed side by side, confirming a price-0 item the party holds does
     # appear in the Sell list on genuine RPG_RT.exe, exactly as this method
     # already assumed.
+    #
+    # Bag order, not an id sort -- the same rule `#field_items`/
+    # `#battle_items` keep (cycle #252): the display never re-sorts what
+    # the save stores, and `#gain_item`'s own insertion (cycle #258) is
+    # the only place a new id's slot is decided. This was the last bag
+    # enumeration still sorting.
     def sellable_items
-      @party.items.keys.sort
+      @party.items.keys
     end
 
     # The RPG2000 per-item stack cap: a party holds at most 99 of anything.

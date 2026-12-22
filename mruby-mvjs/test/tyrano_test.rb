@@ -201,12 +201,15 @@ assert 'Tyrano::AUDIO_BRIDGE_JS queues Howler ops for RGSS::Audio' do
     assert_equal "function", MV::JS.eval("typeof __tyrano_drainAudio")
     MV::JS.eval("var __ta = new Howl({ src: './data/bgm/probe.ogg', volume: 0.5 }); " \
                 "__ta.once('load', function () { __ta.play(); }); __ta.load();")
-    MV::JS.pump(1_000_000.0)
+    # Pump values in this file run monotonically (the animationend test
+    # above already pumped 8_000_000.0): a smaller `now` would rewind the
+    # host clock and strand the load timer scheduled against it.
+    MV::JS.pump(9_000_000.0)
     assert_equal "bgm_play\tdata/bgm/probe.ogg\t50\t100\t0\t0",
                  MV::JS.eval("__tyrano_drainAudio()")
     MV::JS.eval("var __ts = new Howl({ src: './data/sound/probe.ogg', volume: 1 }); " \
                 "__ts.once('load', function () { __ts.play(); }); __ts.load();")
-    MV::JS.pump(2_000_000.0)
+    MV::JS.pump(10_000_000.0)
     assert_equal "se_play\tdata/sound/probe.ogg\t100\t100",
                  MV::JS.eval("__tyrano_drainAudio()")
   end
@@ -237,7 +240,7 @@ assert 'Tyrano shim img src load fires a jQuery load event' do
       "var __il = ''; var __im = $('<img />').on('load', function () { __il = 'loaded'; }); " \
       "__im.attr('src', 'missing_tyrano_probe.png'); 'queued'"
     )
-    MV::JS.pump(5_000_000.0)
+    MV::JS.pump(11_000_000.0)
     assert_equal "loaded", MV::JS.eval("__il")
     assert_equal true, MV::JS.eval("__im[0].complete")
   end
@@ -250,7 +253,7 @@ assert 'Tyrano shim fadeIn options object calls complete after its duration' do
       "var __fi = 0; var __f = $('<div style=\"display:none\"></div>'); " \
       "__f.fadeIn({ duration: 100, complete: function () { __fi = 1; } });"
     )
-    MV::JS.pump(6_000_000.0)
+    MV::JS.pump(12_000_000.0)
     assert_equal 1, MV::JS.eval("__fi")
     assert_equal "block", MV::JS.eval("__f.css('display')")
   end
@@ -281,7 +284,7 @@ assert 'Tyrano shim effect calls complete after its duration' do
       "var __ei = 0; var __e = $('<div/>'); " \
       "__e.effect('shake', { times: 5 }, 100, function () { __ei = 1; });"
     )
-    MV::JS.pump(7_000_000.0)
+    MV::JS.pump(13_000_000.0)
     assert_equal 1, MV::JS.eval("__ei")
   end
 end

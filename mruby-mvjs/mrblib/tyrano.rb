@@ -176,7 +176,11 @@ class Tyrano
       c.style = cloneObj(this.style);
       if (this.className !== undefined) c.className = this.className;
       c.id = this.id || '';
-      if (deep) for (var i = 0; i < this.childNodes.length; i++) addChild(c, this.childNodes[i].cloneNode(true));
+      if (deep) for (var i = 0; i < this.childNodes.length; i++) {
+        var ch = this.childNodes[i];
+        if (ch && typeof ch.cloneNode === 'function') addChild(c, ch.cloneNode(true));
+        else addChild(c, makeText(ch && ch.nodeValue != null ? ch.nodeValue : (ch ? ch.textContent : '')));
+      }
       return c;
     };
     el.getElementsByTagName = function (t) {
@@ -1376,7 +1380,8 @@ class Tyrano
       var ch = body.charAt(i);
       if (quote) {
         buf += ch;
-        if (ch === quote && body.charAt(i - 1) !== '\\') quote = null;
+        // 92 = backslash: a literal "\\" would be decoded by the dash heredoc.
+        if (ch === quote && body.charCodeAt(i - 1) !== 92) quote = null;
         continue;
       }
       if (ch === '"' || ch === "'") { quote = ch; buf += ch; continue; }
@@ -1562,6 +1567,15 @@ class Tyrano
   }
   if (!g.scrollTo) g.scrollTo = function () {};
 
+  // Headless dialog/device globals: some Tyrano error/load paths call the
+  // browser alert/confirm/prompt, and [vibrate] calls navigator.vibrate. The
+  // embedded host has no modal UI/haptics, so log and return non-blocking
+  // defaults instead of aborting the frame with a ReferenceError.
+  if (typeof g.alert !== 'function') g.alert = function (msg) { if (g.console) console.log('[alert] ' + msg); };
+  if (typeof g.confirm !== 'function') g.confirm = function () { return false; };
+  if (typeof g.prompt !== 'function') g.prompt = function () { return null; };
+  if (g.navigator && typeof g.navigator.vibrate !== 'function') g.navigator.vibrate = function () { return false; };
+
   // The host does not parse the page; load index.html's head/body into the DOM
   // so engine lookups (the tyrano.css <link>, #tyrano_base) find them.
   try {
@@ -1680,6 +1694,16 @@ class Tyrano
     }
     this._seek = 0;
     this._emit('play');
+    // The host has no decoder/duration (RGSS::Audio plays the file itself), so
+    // non-loop sounds report completion on the next pump tick; otherwise the
+    // engine's once("end") wait tags ([wse]/[wbgm]/voice) never advance. A
+    // stop()/unload() before the tick clears _playing and suppresses the event.
+    if (!this._loop) {
+      var self = this;
+      g.setTimeout(function () {
+        if (self._playing) { self._playing = false; self._emit('end'); }
+      }, 0);
+    }
     return this;
   };
   Howl.prototype.stop = function () {

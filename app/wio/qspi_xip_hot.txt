@@ -106,9 +106,7 @@ internal ld_clust.*
 internal move_window
 internal mrb_fixnum.*
 internal mrb_fixnum_value.*
-internal mrb_m1294_r
 internal mrb_m2657_r # keep: a constructor row, runs before the window opens
-internal mrb_m2658_r # keep: a constructor row, runs before the window opens
 internal mrb_nil_p.*
 internal mrb_symbol_value.*
 internal mrb_test.*
@@ -118,7 +116,6 @@ internal mrbbc_find_init
 internal mrbbc_host_send
 internal mrbbc_mret_ask
 internal mrbbc_new_kind
-internal mrbbc_setconst_i
 internal mrbbc_shared_init
 internal mrbbc_str_split
 internal mrbbc_strcat

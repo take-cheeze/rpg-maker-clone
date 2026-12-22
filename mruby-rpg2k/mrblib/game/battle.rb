@@ -1659,9 +1659,11 @@ module Game
     end
 
     # Queue an all-ally Item for `ally` (an item scope 1, the whole party):
-    # `targets` is a list of per-member `{ target:, hp:, mp: }` recoveries. The
-    # shared `cured` states apply to each. One item is consumed for the volley
-    # (only the first produced entry carries `item_id`, so the scene's per-entry
+    # `targets` is a list of per-member `{ target:, hp:, mp: }` recoveries,
+    # each optionally carrying its own `cured` list (see #apply_command_all);
+    # without one, the shared `cured` states apply to each. One item is
+    # consumed for the whole volley (only the first produced entry carries
+    # `item_id`, so the scene's per-entry
     # bag deduction fires once).
     def command_item_all(ally, targets, item_id:, name:, cured: nil)
       ally.command = { kind: :item, all: true, item_id: item_id, targets: targets,
@@ -3033,6 +3035,10 @@ module Game
         end
         rank
       else
+        # A reversed ally-scope skill *inflicts* its listed states
+        # instead of curing them (see #battle_skill_command's polarity),
+        # so a Death entry here would fell the target, not revive it.
+        return 0 if LCF.field?(sk, :reverse_state_effect) && sk[:reverse_state_effect]
         ids = LCF.field(sk, :state_effects)
         return 0 unless ids && ids[0] && ids[0] != 0
         (LCF.field?(sk, :power) ? (sk[:power] || 0) : 0) + 1000
@@ -3828,7 +3834,17 @@ module Game
       entries = []
       combo.times do
         live.each do |t|
-          entries << apply_skill_hit(b, t[:target], t[:hp] || 0, t[:mp] || 0, cmd)
+          # A target's own `cured` (when the caller carried one -- an
+          # all-party ko_only item's standing targets cure nothing while its
+          # downed ones cure Death, see Scene::Battle#apply_pending_item_all)
+          # replaces the volley's shared list for this hit only; callers
+          # that pass no per-target list keep the shared `cmd[:cured]`.
+          hit_cmd = cmd
+          if t[:cured]
+            hit_cmd = cmd.dup
+            hit_cmd[:cured] = t[:cured]
+          end
+          entries << apply_skill_hit(b, t[:target], t[:hp] || 0, t[:mp] || 0, hit_cmd)
         end
       end
       # An all-ally item is consumed once for the whole volley: keep item_id on
