@@ -69,6 +69,7 @@ Machine::Machine() : used_pages_(DIRECTORY / PAGE + 1), next_(HEAP) {
   if (!physical_)
     throw GuestError("out of memory");
   pages_.resize(1 << 20);
+  written_.resize(PHYSICAL_SIZE / PAGE);
   checking_ = getenv("DYNRPG_AOT_CHECK") != nullptr;
   CPU_CB* callbacks = nullptr;
   cpu_ = cpui386_new(PENTIUM, reinterpret_cast<char*>(physical_), PHYSICAL_SIZE,
@@ -185,6 +186,20 @@ void Machine::read(uint32_t at, void* out, size_t size) {
   }
 }
 
+bool Machine::take_written(uint32_t at) {
+  const uint32_t page = pages_[at / PAGE];
+  if (!page)
+    return false;
+  const uint32_t* directory =
+      reinterpret_cast<uint32_t*>(physical_ + DIRECTORY);
+  uint32_t& entry = reinterpret_cast<uint32_t*>(
+      physical_ + (directory[at >> 22] & ~0xFFFu))[at >> 12 & 0x3FF];
+  const bool written = written_[page] || (entry & 0x40);
+  written_[page] = 0;
+  entry &= ~0x40u;
+  return written;
+}
+
 bool Machine::holds(uint32_t at, const void* data, size_t size) const {
   const uint8_t* expected = static_cast<const uint8_t*>(data);
   while (size) {
@@ -210,6 +225,7 @@ void Machine::write(uint32_t at, const void* data, size_t size) {
     }
     const size_t n = std::min<size_t>(size, PAGE - at % PAGE);
     memcpy(to, from, n);
+    written_[pages_[at / PAGE]] = 1;
     from += n;
     at += n;
     size -= n;
@@ -313,21 +329,14 @@ uint32_t Machine::dup(const std::string& text) {
 }
 
 uint32_t Machine::reg(Register which) const {
-  CPUI386_State state;
-  cpui386_get_state(cpu_, &state);
-  return which == EIP ? state.ip : state.gpr[which];
+  return which == EIP ? aot_fault_ip(cpu_) : aot_registers(cpu_)[which];
 }
 
 void Machine::set(Register which, uint32_t value) {
-  if (which != EIP) {
+  if (which == EIP)
+    aot_set_ip(cpu_, value);
+  else
     cpui386_set_gpr(cpu_, which, value);
-    return;
-  }
-  CPUI386_State state;
-  cpui386_get_state(cpu_, &state);
-  state.ip = value;
-  cpui386_set_state(cpu_, &state);
-  cpui386_load_seg(cpu_, 4, FS_SELECTOR);  // set_state flattens segments
 }
 
 void Machine::stop(const std::string& why) {
@@ -389,27 +398,33 @@ bool Machine::step() {
   aot.r = aot_registers(cpu_);
   aot.physical = physical_;
   aot.pages = pages_.data();
+  aot.written = written_.data();
+  // Kept here from block to block; the core has them only between runs.
+  aot.eflags = aot_flags(cpu_);
+  bool ran_out = false;
   // A bound, so that a loop of blocks still looks at the clock.
   for (int i = 0; i < SLICE; ++i) {
     const auto found = compiled_.find(at);
     if (found == compiled_.end())
       break;
     aot.delta = found->second.delta;
-    aot.eflags = aot_flags(cpu_);
     if (checking_) {
+      aot_set_flags(cpu_, aot.eflags);
       check(at, found->second.run, aot);
       at = aot_ip(cpu_);
+      aot.eflags = aot_flags(cpu_);
     } else {
       at = found->second.run(&aot);
-      aot_set_flags(cpu_, aot.eflags);
-      aot_set_ip(cpu_, at);
     }
     translated_ += aot.count;
     if (!aot.count)
       break;  // it could not even start: the interpreter's turn
-    if (i == SLICE - 1)
-      return true;
+    ran_out = i == SLICE - 1;
   }
+  aot_set_flags(cpu_, aot.eflags);
+  aot_set_ip(cpu_, at);
+  if (ran_out)
+    return true;
   ++interpreted_;
   return cpui386_exec(cpu_, 1);
 }

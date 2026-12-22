@@ -25,7 +25,7 @@ if [ $# -gt 0 ]; then
   tables=("$generated"/*.c)
 fi
 printf '%s\n' "${tables[@]}" |
-  xargs -P "$(nproc)" -I{} sh -c '"${CC:-gcc}" -O1 -I"$2" -c -o "${1%.c}.o" "$1"' sh {} "$src"
+  xargs -P "$(nproc)" -I{} sh -c '"${CC:-gcc}" -O1 -finline-small-functions -I"$2" -c -o "${1%.c}.o" "$1"' sh {} "$src"
 objects=()
 for table in "${tables[@]}"; do objects+=("${table%.c}.o"); done
 

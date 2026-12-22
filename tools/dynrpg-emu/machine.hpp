@@ -57,6 +57,8 @@ class Machine {
 
   // Memory. Every access throws GuestError outside what is mapped.
   void read(uint32_t at, void* out, size_t size);
+  // Whether the page at `at` was stored to since the last call for it.
+  bool take_written(uint32_t at);
   // Whether guest memory there equals `data`, without copying it out.
   bool holds(uint32_t at, const void* data, size_t size) const;
   void write(uint32_t at, const void* data, size_t size);
@@ -117,8 +119,11 @@ class Machine {
 
   CPUI386* cpu_ = nullptr;
   uint8_t* physical_ = nullptr;
-  uint32_t used_pages_;          // physical pages handed out
-  std::vector<uint32_t> pages_;  // guest page -> physical page, 0 if unmapped
+  uint32_t used_pages_;  // physical pages handed out
+  std::vector<uint32_t> pages_;
+  // Stores by the host and translated code, by physical page; the core's are
+  // in the page tables' dirty bits.
+  std::vector<uint8_t> written_;  // guest page -> physical page, 0 if unmapped
   struct Compiled {
     uint32_t (*run)(Aot*);
     uint32_t delta;

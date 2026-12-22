@@ -22,6 +22,7 @@ typedef struct {
   uint32_t delta;        /* how far the DLL was moved */
   uint32_t count;        /* instructions the block completed */
   uint32_t undefined;    /* flags it left undefined */
+  uint8_t* written;      /* set for each physical page stored to */
   AotWrite* log;         /* null unless checking */
   uint32_t logged;
 } Aot;
@@ -47,6 +48,8 @@ uint32_t aot_flags(struct CPUI386* cpu);
 void aot_set_flags(struct CPUI386* cpu, uint32_t flags);
 uint32_t aot_ip(struct CPUI386* cpu);
 void aot_set_ip(struct CPUI386* cpu, uint32_t ip);
+/* Where the instruction that raised starts. */
+uint32_t aot_fault_ip(struct CPUI386* cpu);
 
 /* Null for what a block leaves to the interpreter: unmapped, or split across
  * pages. */
@@ -74,6 +77,7 @@ static inline void aot_store(Aot* a,
     w->size = size;
   }
   memcpy(at, &value, size);
+  a->written[(size_t)(at - a->physical) >> 12] = 1;
 }
 
 /* Flags are kept apart so that the compiler drops the ones nobody reads. */

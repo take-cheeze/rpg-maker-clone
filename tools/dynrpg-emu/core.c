@@ -26,3 +26,7 @@ uint32_t aot_ip(CPUI386* cpu) {
 void aot_set_ip(CPUI386* cpu, uint32_t ip) {
   cpu->ip = cpu->next_ip = ip;
 }
+
+uint32_t aot_fault_ip(CPUI386* cpu) {
+  return cpu->ip;
+}
