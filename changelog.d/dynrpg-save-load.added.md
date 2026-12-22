@@ -1,0 +1,1 @@
+- DynRPG DLL plugins now get save and load callbacks, their hero conditions, every database hero's name, and comment lines joined by CR+LF as in RPG_RT.

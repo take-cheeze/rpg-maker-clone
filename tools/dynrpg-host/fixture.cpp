@@ -127,7 +127,7 @@ static void objects(const char* next_line, const char* data) {
 }
 
 // `@len ID, "text"`: stores the length of a Delphi string made from the text.
-__declspec(dllexport) bool onComment(const char*,
+__declspec(dllexport) bool onComment(const char* raw,
                                      const Comment* parsed,
                                      void* next_line,
                                      void* data,
@@ -142,6 +142,13 @@ __declspec(dllexport) bool onComment(const char*,
   if (!strcmp(parsed->command, "objects")) {
     objects(static_cast<const char*>(next_line),
             static_cast<const char*>(data));
+    return false;
+  }
+  if (!strcmp(parsed->command, "lines")) {
+    int breaks = 0;
+    for (const char* p = strstr(raw, "\r\n"); p; p = strstr(p + 1, "\r\n"))
+      ++breaks;
+    printf("fixture: %d CR LF\n", breaks);
     return false;
   }
   Array& variables =
@@ -164,6 +171,15 @@ __declspec(dllexport) bool onComment(const char*,
                : "cc", "memory");
   variables.items[id - 1] = str ? reinterpret_cast<int*>(str)[-1] : -1;
   return false;
+}
+
+__declspec(dllexport) void onSaveGame(int, void (*save)(char*, int)) {
+  static char kept[] = "kept";
+  save(kept, 4);
+}
+
+__declspec(dllexport) void onLoadGame(int id, char* data, int length) {
+  printf("fixture: load %d '%.*s'\n", id, length, data);
 }
 
 __declspec(dllexport) void onInitFinished() {

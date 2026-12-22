@@ -16,6 +16,7 @@ module Game
       @variables = {}
       @switches = {}
       @party = ''
+      @heroes_sent = false
 
       class << self
         # Replaces RGSS as the object answering `plugin_host_request`, for tests.
@@ -26,6 +27,7 @@ module Game
           @variables = {}
           @switches = {}
           @party = ''
+          @heroes_sent = false
         end
 
         def new_game(state)
@@ -33,6 +35,19 @@ module Game
           return false unless available?
 
           request("R\n", "N\n", state.variables, state.switches, state.party)
+        end
+
+        def save(state, slot)
+          return false unless available?
+
+          request('', "W #{slot}\n", state.variables, state.switches, state.party)
+        end
+
+        def load(state, slot)
+          reset
+          return false unless available?
+
+          request("R\n", "O #{slot}\n", state.variables, state.switches, state.party)
         end
 
         # True when a plugin in the host handled the comment.
@@ -81,11 +96,16 @@ module Game
           on.each { |id, v| out << "S #{id} #{v ? 1 : 0}\n" if @switches[id] != v }
           @switches.each_key { |id| out << "S #{id} 0\n" unless on.key?(id) }
           @switches = on.dup
-          heroes = +"P\n"
-          party.actors.each do |a|
-            heroes << "D #{a.id} #{LCF.utf8_to_cp932(a.database_name.to_s)}\n"
-            heroes << "A #{a.id} #{LCF.utf8_to_cp932(a.name.to_s)}\n"
+          unless @heroes_sent
+            party.roster.database_names.each { |id, name| out << "D #{id} #{LCF.utf8_to_cp932(name.to_s)}\n" }
+            @heroes_sent = true
           end
+          heroes = +''
+          party.roster.all.each do |a|
+            heroes << "A #{a.id} #{LCF.utf8_to_cp932(a.name.to_s)}\n"
+            heroes << "K #{a.id} #{a.states.join(' ')}\n"
+          end
+          heroes << "P #{party.actors.map { |a| a.id }.join(' ')}\n"
           if heroes != @party
             @party = heroes
             out << heroes
@@ -148,6 +168,15 @@ module Game
       def new_game(state)
         Game::DynRPG::Bridge.new_game(state)
         @new_game_hooks.each { |h| h.call(state) }
+      end
+
+      # DynRPG's onSaveGame / onLoadGame, for native plugins only.
+      def save(state, slot)
+        Game::DynRPG::Bridge.save(state, slot)
+      end
+
+      def load(state, slot)
+        Game::DynRPG::Bridge.load(state, slot)
       end
 
       def frame(state)

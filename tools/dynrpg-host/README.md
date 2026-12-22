@@ -38,16 +38,19 @@ Exit status: 0 ran cleanly, 1 could not load, 2 the plugin refused to start, 3 a
 `--serve <plugin.dll>...` instead keeps several plugins loaded and answers the engine on stdin/stdout
 ([docs/dynrpg.md](../../docs/dynrpg.md); the protocol is described in `serve.hpp`).
 
-Checked against the memory of a running RPG_RT 1.09: the database catalogs and terms, system sounds and music, actor
-ID, name and degree, switches, variables, and the hero's map, speed and charset. Condition, flag and monster-instance
-layouts come from the SDK headers only. Nothing has been compared on 1.08 or real Windows.
+Checked against a running RPG_RT. On 1.09: the database catalogs and terms, system sounds and music, and the hero's
+map, speed and charset. On 1.08 with DynRPG 0.20: comment text and parsing, switches, variables, actor ID, name,
+degree, flags and conditions, the monster list and the `SaveNN.dyn` a save writes. One difference is deliberate: 0.20
+hands a plugin an empty string for `N2`, where this host gives the hero's name. Loading a save, and anything on real
+Windows, has not been checked.
 
 Limits:
 
-- Only party members have actors; RPG_RT has one for every database hero.
+- Heroes get names and conditions only; RPG_RT's actors also hold levels, equipment and stats.
 - Database records, actors and monsters hold only what the options above set; levels, HP, equipment, stats and the
   inventory are zero. RPG_RT's other objects (map, screen, battle, ...) are zeroed memory, and its other functions
   return 0. A callback that depends on them faults or reads zeros.
 - A fault during the DLL's own load (static initialisation) still ends the process.
-- No frame, drawing, battle, save or load callbacks run, and only `--serve` is connected to the engine.
+- No frame, drawing or battle callbacks run. Save and load callbacks run under `--serve` only, keeping plugin data
+  in `SaveNN.dyn` in the working directory.
 - Loading a plugin runs its native code with your permissions. Only load DLLs you trust.
