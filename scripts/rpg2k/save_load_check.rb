@@ -59,6 +59,7 @@ load File.join(ROOT, 'mruby-rpg2k', 'mrblib', 'game.rb')
 require_relative 'native_stand_ins'
 load File.join(ROOT, 'mruby-rpg2k', 'mrblib', 'game', 'battle.rb') # Game::Battle now lives in its own file
 load File.join(ROOT, 'mruby-rpg2k', 'mrblib', 'game', 'battle_support.rb') # battle-only helpers dropped from game.rb/interpreter.rb
+load File.join(ROOT, 'mruby-rpg2k', 'mrblib', 'game', 'dynrpg.rb')
 load File.join(ROOT, 'mruby-rpg2k', 'mrblib', 'game', 'legacy_lsd.rb')
 load File.join(ROOT, 'mruby-rpg2k', 'mrblib', 'game', 'lsd_io.rb') # Game::State#to_lsd/.from_lsd, split out for wio
 

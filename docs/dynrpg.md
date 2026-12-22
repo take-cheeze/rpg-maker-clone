@@ -1,0 +1,26 @@
+# DynRPG plugins (RPG Maker 2003)
+
+[DynRPG](https://github.com/CherryDT/DynRPG) patches `RPG_RT.exe` to load native x86 DLL plugins. The runtime
+cannot load those itself. A plugin is either ported to Ruby or, on desktop, run in a separate host (below). For a
+ported plugin, a Comment of the form
+`@command p1, p2, ...` calls a Ruby handler registered with `Game::DynRPG.register('command') { |params, interp| }`.
+
+- Parameters follow DynRPG's event-comment rules: numbers (integers; a fraction is dropped), `"strings"` (`""` is a
+  quote), tokens, `V12` / `VV12` variable references and `N3` / `NV3` actor names.
+- `Game::DynRPG.on_new_game { |state| }` and `on_frame { |state| }` register blocks for DynRPG's `onNewGame` and
+  `onFrame`.
+- An `@command` that nothing claims is logged once and skipped.
+- Not supported: the C++ callbacks (`onDrawScreen`, `onEventCommand`, ...) and the `RPG::*` game objects.
+
+## Running a DLL plugin (experimental, Linux and macOS)
+
+[`tools/dynrpg-host`](../tools/dynrpg-host/README.md) runs the DLL under Wine, and the engine talks to it. Nothing
+runs unless you set both variables yourself:
+
+```bash
+DYNRPG_HOST="wine /path/to/dynrpg-host.exe" DYNRPG_PLUGINS=/path/a.dll:/path/b.dll <the game command>
+```
+
+`DYNRPG_DIR` is the host's working directory, where plugins look for `DynRPG.ini`. Variables, switches, the party's
+IDs and names, new game and `@commands` are exchanged, text as CP932 (Japanese); nothing a plugin draws appears. A DLL is native code with your
+permissions, so only name ones you trust.

@@ -1,0 +1,173 @@
+// Test plugin for host.cpp, written without the DynRPG SDK: it touches RPG_RT
+// the way an SDK plugin does.
+#include <windows.h>
+
+#include <cstdio>
+#include <cstring>
+
+// As in the SDK headers: a reference bound through two globals during static
+// initialisation.
+static void*& fake_system = (**reinterpret_cast<void***>(0x4CDC7C));
+static bool& fake_test_play = (**reinterpret_cast<bool**>(0x4CDD50));
+
+extern "C" {
+__declspec(dllexport) int linkVersion = 3;
+
+__declspec(dllexport) bool onStartup(char* name) {
+  printf("fixture: onStartup %s system=%d testPlay=%d\n", name,
+         fake_system != nullptr, fake_test_play);
+  // Delphi register call with two stack arguments the callee pops; a wrong pop
+  // count shows up as a changed ESP.
+  unsigned before, after, a, d, c;
+  asm volatile("movl %%esp, %0; pushl $1; pushl $2; call *%%esi; movl %%esp, %1"
+               : "=&D"(before), "=&b"(after), "=a"(a), "=d"(d), "=c"(c)
+               : "S"(0x4684C0)
+               : "cc", "memory");
+  printf("fixture: stack balanced=%d result=%u\n", before == after, a);
+  MessageBoxA(nullptr, "hello", "fixture", MB_OK);
+  return true;
+}
+
+__declspec(dllexport) void onNewGame() {
+  // Unprotect and patch RPG_RT's code, as SDK-era plugins do.
+  DWORD old;
+  VirtualProtect(reinterpret_cast<void*>(0x4A2328), 8, PAGE_EXECUTE_READWRITE,
+                 &old);
+  const unsigned patch[] = {0x90909090, 0x90C30048};
+  memcpy(reinterpret_cast<void*>(0x4A2328), patch, sizeof(patch));
+}
+
+// The SDK's RPG::ParsedCommentData, and the DArray of RPG::System::variables.
+struct Parameter {
+  int type;
+  double number;
+  char text[200];
+};
+struct Comment {
+  char command[200];
+  int count;
+  Parameter parameters[100];
+};
+struct Array {
+  int size;
+  int* items;
+};
+
+// `@hero ID`: asks RPG_RT for that hero and the first party member, then plays
+// the database's cursor sound.
+static void hero(int id) {
+  void* catalog = **reinterpret_cast<void***>(0x4CDD54);
+  char* entry = nullptr;
+  char* member = nullptr;
+  int d;
+  asm volatile("call *%%esi"
+               : "=a"(entry), "=d"(d)
+               : "S"(0x475740), "a"(catalog), "d"(id)
+               : "ecx", "cc", "memory");
+  asm volatile("call *%%esi"
+               : "=a"(member), "=d"(d)
+               : "S"(0x4A6014), "a"(0), "d"(0)
+               : "ecx", "cc", "memory");
+  printf("fixture: hero %s party %d\n", *reinterpret_cast<char**>(entry + 8),
+         *reinterpret_cast<int*>(member + 4));
+  void* sound = (**reinterpret_cast<void****>(0x4CDC0C))[0x50 / 4];
+  int a;
+  asm volatile("call *%%esi"
+               : "=a"(a), "=d"(d)
+               : "S"(0x48B538), "a"(fake_system), "d"(sound)
+               : "ecx", "cc", "memory");
+}
+
+static char* record(unsigned global, int id) {
+  void* catalog = **reinterpret_cast<void***>(global);
+  char* entry = nullptr;
+  int d;
+  asm volatile("call *%%esi"
+               : "=a"(entry), "=d"(d)
+               : "S"(0x475740), "a"(catalog), "d"(id)
+               : "ecx", "cc", "memory");
+  return entry;
+}
+
+// `@objects`: reads what the host's data options set up, then plays the
+// database's battle music and rewrites the next script line.
+static void objects(const char* next_line, const char* data) {
+  const char* item = record(0x4CDB14, 2);
+  printf("fixture: item %s|%s\n", *reinterpret_cast<char* const*>(item + 8),
+         *reinterpret_cast<char* const*>(item + 12));
+  // Battler::conditions, a DArray<short, 1>; monsters is indexed from 0.
+  const char* actor = record(0x4CDDC8, 1);
+  const char* monsters =
+      static_cast<const char*>(**reinterpret_cast<void***>(0x4CDE64));
+  const char* list = *reinterpret_cast<const char* const*>(monsters + 8);
+  const char* monster = **reinterpret_cast<const char* const* const*>(list + 4);
+  printf("fixture: condition actor %d monster %d\n",
+         (*reinterpret_cast<short* const*>(actor + 0x38))[2],
+         (*reinterpret_cast<short* const*>(monster + 0x38))[2]);
+  const char* hero = **reinterpret_cast<char***>(0x4CDE54);
+  printf("fixture: hero map %d term %s\n",
+         *reinterpret_cast<const int*>(hero + 0x10),
+         (**reinterpret_cast<char****>(0x4CDCB4))[1]);
+  // The lines behind RPG::EventScriptData; index 2 is the message's second.
+  const char* lines = *reinterpret_cast<const char* const*>(data + 0x14);
+  const char* entries = *reinterpret_cast<const char* const*>(lines + 4);
+  const char* second =
+      (*reinterpret_cast<const char* const* const*>(entries + 4))[2];
+  printf("fixture: line %d %s, %d %s\n",
+         *reinterpret_cast<const int*>(next_line + 4),
+         *reinterpret_cast<char* const*>(next_line + 12),
+         *reinterpret_cast<const int*>(second + 4),
+         *reinterpret_cast<char* const*>(second + 12));
+  void* music = (**reinterpret_cast<void****>(0x4CDC0C))[0x34 / 4];
+  int a, d, c;
+  asm volatile("call *%%esi"
+               : "=a"(a), "=d"(d), "=c"(c)
+               : "S"(0x48B408), "a"(fake_system), "d"(music), "c"(0)
+               : "cc", "memory");
+}
+
+// `@len ID, "text"`: stores the length of a Delphi string made from the text.
+__declspec(dllexport) bool onComment(const char*,
+                                     const Comment* parsed,
+                                     void* next_line,
+                                     void* data,
+                                     int,
+                                     int,
+                                     int,
+                                     int*) {
+  if (!strcmp(parsed->command, "hero")) {
+    hero(static_cast<int>(parsed->parameters[0].number));
+    return false;
+  }
+  if (!strcmp(parsed->command, "objects")) {
+    objects(static_cast<const char*>(next_line),
+            static_cast<const char*>(data));
+    return false;
+  }
+  Array& variables =
+      *reinterpret_cast<Array*>(static_cast<char*>(fake_system) + 0x24);
+  const int id = static_cast<int>(parsed->parameters[0].number);
+  const char* text = parsed->parameters[1].text;
+  int a, d, c;
+  if (id > variables.size) {
+    asm volatile("call *%%esi"
+                 : "=a"(a), "=d"(d)
+                 : "S"(0x4027AC), "a"(&variables.items), "d"(id * 4)
+                 : "ecx", "cc", "memory");
+    variables.size = id;
+  }
+  char* str = nullptr;
+  asm volatile("call *%%esi"
+               : "=a"(a), "=d"(d), "=c"(c)
+               : "S"(0x4045DC), "a"(&str), "d"(text),
+                 "c"(static_cast<int>(strlen(text)))
+               : "cc", "memory");
+  variables.items[id - 1] = str ? reinterpret_cast<int*>(str)[-1] : -1;
+  return false;
+}
+
+__declspec(dllexport) void onInitFinished() {
+  int* volatile missing = nullptr;
+  printf("fixture: read %d\n", *missing);
+}
+}

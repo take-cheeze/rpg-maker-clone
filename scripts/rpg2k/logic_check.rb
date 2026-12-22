@@ -65,6 +65,7 @@ load File.join(lib, 'game.rb')
 require_relative 'native_stand_ins'
 load File.join(lib, 'game', 'battle.rb') # Game::Battle now lives in its own file
 load File.join(lib, 'game', 'battle_support.rb') # battle-only helpers dropped from game.rb/interpreter.rb
+load File.join(lib, 'game', 'dynrpg.rb')
 load File.join(lib, 'game', 'legacy_lsd.rb')
 load File.join(lib, 'game', 'lsd_io.rb') # Game::State#to_lsd/.from_lsd, split out for wio
 # The game's WeakRef shim: the interpreter holds its map and battle screen as WeakRefs.
@@ -24290,6 +24291,77 @@ check 'a dangling chipset id reports and degrades to a blank/passable chipset' d
   bare_db = Struct.new(:name).new('bare fixture, no chipset table at all')
   ok capture_stderr { Game::ChipSet.new(bare_db, 99) }.empty?,
      'a bare fixture with no chipset table at all is not a dangling reference'
+end
+
+check 'DynRPG @command comments reach a registered plugin handler with parsed parameters' do
+  Game::DynRPG.clear
+  st = new_state
+  st.variables[55] = 7
+  st.variables[66] = 55
+  seen = nil
+  Game::DynRPG.register('FooBar') { |params, _it| seen = params }
+  it = Game::Interpreter.new(st)
+  it.start([
+    FakeCmd.new(IC::COMMENT, [], string: '@FooBar 123, "a, ""b""",'),
+    FakeCmd.new(IC::COMMENT_2, [], string: ' V55, VV66, Some Token, -5.5e+1'),
+    FakeCmd.new(IC::CONTROL_SWITCHES, [0, 5, 5, 0]),
+  ])
+  it.update
+  ok seen, 'handler ran'
+  D = Game::DynRPG
+  eq [D::NUMBER, D::STRING, D::NUMBER, D::NUMBER, D::TOKEN, D::NUMBER], seen.map(&:type)
+  eq [123, 'a, "b"', 7, 7, 'sometoken', -55], seen.map(&:value)
+  eq true, st.switches[5], 'the command after the comment still runs'
+end
+
+check 'DynRPG plain and unregistered comments are ignored, the latter logged once' do
+  Game::DynRPG.clear
+  st = new_state
+  it = Game::Interpreter.new(st)
+  out = capture_stderr do
+    it.start([FakeCmd.new(IC::COMMENT, [], string: 'just a note'),
+              FakeCmd.new(IC::COMMENT, [], string: '@nothere 1'),
+              FakeCmd.new(IC::COMMENT, [], string: '@nothere 2')])
+    it.update
+  end
+  eq 1, out.scan('no plugin claimed @nothere').size
+end
+
+check 'DynRPG on_new_game / on_frame blocks run with the state until cleared' do
+  Game::DynRPG.clear
+  log = []
+  Game::DynRPG.on_new_game { |st| log << [:new, st] }
+  Game::DynRPG.on_frame { |st| log << [:frame, st] }
+  Game::DynRPG.new_game(:s)
+  Game::DynRPG.frame(:s)
+  Game::DynRPG.clear
+  Game::DynRPG.frame(:s)
+  eq [[:new, :s], [:frame, :s]], log
+  Game::DynRPG.clear
+end
+
+check 'DynRPG bridge sends changed state with a comment and applies the plugin host reply' do
+  Game::DynRPG.clear
+  sent = []
+  replies = ["V 2 7\nS 3 1\nH 1\n", "H 0\n"]
+  fake = Object.new
+  fake.define_singleton_method(:plugin_host_request) { |req| sent << req; replies.shift }
+  Game::DynRPG::Bridge.transport = fake
+  Game::DynRPG::Bridge.reset
+  st = new_state
+  st.variables[1] = 5
+  hero = Struct.new(:id, :database_name, :name).new(1, 'Alex', 'Renamed')
+  st.party.define_singleton_method(:actors) { [hero] }
+  it = Game::Interpreter.new(st)
+  ok Game::DynRPG.dispatch("@x \"a%b\"\nc", it), 'handled by the host'
+  ok sent[0].start_with?("V 1 5\nP\nD 1 Alex\nA 1 Renamed\n"), sent[0]
+  ok sent[0].include?("C 0 @x \"a%25b\"%0Ac\n.\n"), sent[0]
+  eq 7, st.variables[2]
+  eq true, st.switches[3]
+  out = capture_stderr { ok !Game::DynRPG.dispatch('@y', it) }
+  ok out.include?('@y'), out
+  eq "C 0 @y\n.\n", sent[1], 'nothing changed, so only the comment is sent'
+  Game::DynRPG::Bridge.transport = nil
 end
 
 # -- summary ------------------------------------------------------------------

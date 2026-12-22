@@ -1077,6 +1077,7 @@ class RPG2k
       end
 
       def update
+        Game::DynRPG.frame(@state)
         # RPG2003's Order screen (party reorder) is driven entirely by
         # Scene::Order, with no interpreter command of its own to carry the
         # leader-graphic-refresh flag #apply_graphic_change already polls for
