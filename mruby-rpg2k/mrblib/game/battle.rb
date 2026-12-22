@@ -1333,6 +1333,10 @@ module Game
     def begin_gauge_turn(b)
       @pending = []
       @acting = b
+      # #step_action skips its own bump for a queue primed here -- this one
+      # is the turn's single bump, taken at priming so it counts even if
+      # the turn resolves to a no-op before #step_action runs.
+      @gauge_primed = true
       b.next_battle_turn
       b.queued_no_act = do_nothing_restricted?(b)
       reset_gauge(b)
@@ -1691,6 +1695,7 @@ module Game
     # step sequence run to completion). Counts towards the MAX_ROUNDS cap.
     def begin_round
       @pending = []
+      @gauge_primed = false
       refill_queue
     end
 
@@ -1723,10 +1728,12 @@ module Game
         sync_allies_from_party if @party
         next if b.dead? || !b.member?
         # The battler's own turn starts here, whether or not it ends up able
-        # to act -- the same #next_battle_turn bump #step and
-        # #begin_gauge_turn make, so turn_enemy/turn_actor page conditions
-        # and turn-gated enemy actions tick in a round-driven fight too.
-        b.next_battle_turn
+        # to act -- the same #next_battle_turn bump #step makes, so
+        # turn_enemy/turn_actor page conditions and turn-gated enemy actions
+        # tick in a round-driven fight too. A queue primed by
+        # #begin_gauge_turn already took its bump at priming, so skip it
+        # here or the gauge turn would count twice.
+        b.next_battle_turn unless @gauge_primed
         # Afflicted states act at the start of the battler's turn: slip damage
         # (which cannot itself knock it out -- see apply_turn_states) and, if it
         # cannot act (asleep / paralysed), its turn is skipped.
