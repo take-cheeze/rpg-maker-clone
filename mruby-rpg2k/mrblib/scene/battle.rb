@@ -3583,12 +3583,18 @@ class RPG2k
           name = it ? it[:name] : "item #{iid}"
           lines << "#{name}#{term(:item_received)}"
         end
-        @state.party.actors.each do |a|
-          # A KO'd party member earns nothing from the victory -- a reference
-          # implementation's own EXP-granting loop iterates only the active
-          # battlers, not the raw roster, excluding anyone hidden, dead, or
-          # not in the party.
-          next if a.respond_to?(:dead?) && a.dead?
+        # Iterate the fight's own Combatants, not the raw roster: battle HP
+        # lives on the Combatant until #finish_battle's #apply_to_party
+        # writes it back (after this result screen), so testing the Actor's
+        # own #dead? here still reads the pre-battle HP and an ally felled
+        # mid-fight collected the EXP. A KO'd party member earns nothing
+        # from the victory -- a reference implementation's own
+        # EXP-granting loop iterates only the active battlers, not the raw
+        # roster, excluding anyone hidden, dead, or not in the party.
+        @ui.battle.allies.each do |c|
+          next if c.dead? || c.hidden || !c.member?
+          a = c.actor
+          next unless a && a.respond_to?(:gain_exp)
           before_level = a.respond_to?(:level) ? a.level : nil
           before_skills = a.respond_to?(:skills) ? a.skills.dup : []
           a.gain_exp(exp)

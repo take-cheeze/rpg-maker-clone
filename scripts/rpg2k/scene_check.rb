@@ -7893,6 +7893,32 @@ check "Enemy Encounter scene: a KO'd party member earns no EXP from the victory"
   eq 0, fallen.exp, "a KO'd party member earns nothing from the victory"
 end
 
+check "Enemy Encounter scene: an ally KO'd during the fight earns no EXP from the victory" do
+  # battle_result_lines used to test `Actor#dead?` (the live roster row),
+  # but battle HP lives on the Combatant until #finish_battle's
+  # #apply_to_party writes it back -- after the result screen -- so an
+  # ally felled mid-fight still read as alive and collected the troop EXP.
+  ic = Game::Interpreter::Cmd
+  auto = page(trigger: 3)
+  auto.event_commands = battle_event_commands(ic)
+  scene = new_scene({ 1 => event(2, 2, auto) })
+  st = scene.instance_variable_get(:@state)
+  alive = BattleStubActor.new(id: 1)
+  fallen = BattleStubActor.new(id: 2)
+  st.instance_variable_set(:@party, BattleStubParty.new(actors: [alive, fallen]))
+  200.times do # wait for the battle to open at the command menu
+    ui = battle_ui(scene)
+    RGSS::Input.triggered = [RGSS::Input::C] if ui && ui.phase == :battle_options
+    scene.update
+    RGSS::Input.triggered = []
+    break if battle_ui(scene) && battle_ui(scene).phase == :command
+  end
+  battle_ui(scene).battle.allies[1].hp = 0 # KO'd during the fight
+  battle_attack_to_end(scene) # the survivor's Attacks drive it to victory
+  eq 10, alive.exp, 'the surviving actor still gains the troop EXP (2 Slimes x 5)'
+  eq 0, fallen.exp, "an ally KO'd mid-fight earns nothing from the victory"
+end
+
 # `Game::Battle` already tracks the fight's own round count live (`@rounds`,
 # `#turn`), but nothing captured it before `#close_battle` discarded the
 # `Battle` object once the fight ended -- see docs/TODO.md's "turns passed in
