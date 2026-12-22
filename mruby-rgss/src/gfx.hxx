@@ -98,6 +98,8 @@ void node_raise(Node* n);
 void node_reparent(Node* n, Node* parent);
 // The node's pixels changed: draw it again.
 void node_invalidate(Node* n);
+// Only rows [y1, y2] of the node's picture changed.
+void node_invalidate_rows(Node* n, int32_t y1, int32_t y2);
 void node_set_pos(Node* n, int32_t x, int32_t y);
 void node_set_x(Node* n, int32_t x);
 void node_set_y(Node* n, int32_t y);
