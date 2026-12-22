@@ -17752,6 +17752,27 @@ check 'battle_item_command revives a downed target, HP and cure both landing' do
      st.party.battle_item_command(st.party.db_item(4), target))
 end
 
+check 'battle_item_command does nothing for an actor an actor_set ' \
+      'restriction excludes, even under an all-party scope' do
+  # The field-menu path (#use_medicine) skips a restricted member of an
+  # all-party cast; the battle path had no equivalent, so a scope-1 item
+  # healed (and cured) every ally regardless of 使用可能キャラ. An
+  # all-party volley builds each target's effect through this method, so
+  # the gate belongs here -- a snapshot with no live actor behind it has
+  # no id to restrict and passes, the same degradation #battle_ally_
+  # targets uses.
+  items = { 5 => fake_item(type: 6, scope: 1, rhp: 20, actor_set: [true, false]) }
+  st = item_party(items)
+  allowed = Game::Battle.from_actor(st.party.actor_by_id(1))
+  restricted = Game::Battle.from_actor(st.party.actor_by_id(2))
+  eq({ hp: 20, mp: 0, cured: [] },
+     st.party.battle_item_command(st.party.db_item(5), allowed))
+  eq({ hp: 0, mp: 0, cured: [] },
+     st.party.battle_item_command(st.party.db_item(5), restricted))
+  eq 20, st.party.battle_item_command(st.party.db_item(5), combatant_mp('T', 0, 0, 5, 100, 30))[:hp],
+     'a bare snapshot with no live actor is unrestricted'
+end
+
 check 'a battle item cures the target status; states carry out via apply_to_party' do
   # An antidote (a medicine curing state 3) used in battle on a poisoned ally.
   items = { 5 => fake_item(type: 6, state_set: [0, 0, 1]) }

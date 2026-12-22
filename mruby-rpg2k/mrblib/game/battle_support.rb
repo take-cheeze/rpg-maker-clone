@@ -776,11 +776,11 @@ module Game
 
     # The HP / SP a medicine restores to a battle `target` (Combatant snapshot)
     # plus the status conditions it cures, as `{ hp:, mp:, cured: [ids] }` — the
-    # same recovery and (antidote / herb) cure the field menu applies. Pure
-    # arithmetic: an actor_set (使用可能キャラ) restriction is a question of
-    # which target may be *offered* at all, not of what this formula computes
-    # once one legitimately is — see `Scene::Map#battle_ally_targets`, which is
-    # where that gate actually lives for a battle-cast item.
+    # same recovery and (antidote / herb) cure the field menu applies. An
+    # actor_set (使用可能キャラ) restriction zeroes a target here too, not
+    # only in the picker: an all-party cast offers no choice, so the skip
+    # #use_medicine applies per target has to happen in this formula
+    # (see #battle_item_usable_on?).
     #
     # A 蘇生専用 (`ko_only`) item on a target who is not down does nothing at
     # all, not even the state cure -- ported from a reference implementation,
@@ -791,8 +791,25 @@ module Game
     # menu path (`ko_only_blocked?`); the battle path had never checked it,
     # so a revive item cast on a still-standing ally quietly worked as a free
     # full heal instead of doing nothing.
+    # Whether `it` may affect `target` under its 使用可能キャラ (`actor_set`) /
+    # RPG2003 使用可能クラス (`class_set`) restriction
+    # (#item_usable_by?). A snapshot with no live actor behind it (a bare
+    # fixture combatant) has no id to restrict and passes -- the same
+    # degradation #battle_ally_targets uses for a stub party.
+    def battle_item_usable_on?(it, target)
+      return true unless target.respond_to?(:actor)
+      actor = target.actor
+      return true if actor.nil?
+      item_usable_by?(it, actor.id)
+    end
+
     def battle_item_command(it, target)
       return { hp: 0, mp: 0, cured: [] } if ko_only_blocked?(it, target)
+      # A restricted member gets nothing, cure included -- the all-party
+      # volley builds each target's effect here, so this is where the
+      # field menu's #use_medicine per-target skip has to land in battle
+      # (the single-target picker already filters on #battle_ally_targets).
+      return { hp: 0, mp: 0, cured: [] } unless battle_item_usable_on?(it, target)
       hp, mp = item_recovery(it, target)
       { hp: hp, mp: mp, cured: item_cured_states(it) }
     end
