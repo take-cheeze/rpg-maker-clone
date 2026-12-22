@@ -2273,7 +2273,8 @@ class RPG2k
                                               stat_mod_keys: meta[:stat_mod_keys],
                                               stat_effect: meta[:stat_effect] || 0,
                                               cured: meta[:cured],
-                                              physical_rate: meta[:physical_rate] || 0)
+                                              physical_rate: meta[:physical_rate] || 0,
+                                              switch_id: meta[:switch_id])
         @ui.pending = nil
         @ui.phase = :command
         advance_actor

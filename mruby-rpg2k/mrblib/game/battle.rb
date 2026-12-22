@@ -1635,7 +1635,7 @@ module Game
                           variance: 0, attributes: nil, skill_id: nil,
                           absorb: false, attr_shift: nil, attr_ids: nil,
                           stat_mod_keys: nil, stat_effect: 0, cured: nil, attack: nil,
-                          physical_rate: 0, item_id: nil)
+                          physical_rate: 0, item_id: nil, switch_id: nil)
       ally.command = { kind: :skill, all: true, targets: targets, name: name,
                        skill_id: skill_id, item_id: item_id, absorb: absorb, attack: attack, cost: cost,
                        inflict: inflict || [], chance: chance,
@@ -1645,7 +1645,11 @@ module Game
                        cured: cured || [],
                        # See #command_skill's identical field for what this
                        # feeds and why it has to ride along here too.
-                       physical_rate: physical_rate || 0 }
+                       physical_rate: physical_rate || 0,
+                       # A Switch-type skill's switch, the same ride-along
+                       # #command_skill's own field is -- the volley path
+                       # dropped it, so a scope-1/4 switch skill never flipped.
+                       switch_id: switch_id }
       ally.action = nil; ally.defending = false
     end
 
@@ -3256,7 +3260,8 @@ module Game
                         variance: meta[:variance] || 0, attributes: meta[:attributes],
                         attr_shift: meta[:attr_shift], attr_ids: meta[:attr_ids],
                         stat_mod_keys: meta[:stat_mod_keys], stat_effect: meta[:stat_effect] || 0,
-                        cured: meta[:cured], physical_rate: meta[:physical_rate] || 0)
+                        cured: meta[:cured], physical_rate: meta[:physical_rate] || 0,
+                        switch_id: meta[:switch_id])
     end
 
     # An `attack_all` weapon does not change auto-battle targeting either

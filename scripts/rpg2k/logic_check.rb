@@ -15637,6 +15637,28 @@ check 'a combo\'d all-target skill stops hitting a target felled by an earlier r
   eq 2, entries.count { |e| e[:target] == 'Tanky' }, 'the survivor takes the full combo'
 end
 
+check 'a Switch-type all-target skill carries its switch_id onto the log entry' do
+  # #command_skill threads switch_id (the single-target path) but
+  # #command_skill_all had no such parameter at all, so a scope-1/4 switch
+  # skill cast through the volley path named itself on the log while
+  # carrying no switch_id for the scene to flip.
+  skills = { 9 => fake_skill(name: 'Alarm All', type: Game::Party::SKILL_SWITCH,
+                             scope: 1, switch_id: 4) }
+  st = combo_party(skills)
+  hero = st.party.actor_by_id(1)
+  hero.learn_skill(9)
+  caster = Game::Battle.from_actor(hero)
+  caster.last_battle_action = 2
+  foes = [combatant('FoeA', 0, 0, 5, 1000), combatant('FoeB', 0, 0, 5, 1000)]
+  bat = Game::Battle.new([caster], foes, Game::Rng.new(1))
+  meta = st.party.battle_skill_command(st.party.db_skill(9), caster, foes.first)
+  eq 4, meta[:switch_id], 'the model names the switch for the volley'
+  bat.command_skill_all(caster, foes.map { |t| { target: t, hp: 0, mp: 0 } },
+                        name: 'Alarm All', cost: meta[:cost], switch_id: meta[:switch_id])
+  entries = strike_entries(bat, caster)
+  ok entries.any? { |e| e[:switch_id] == 4 }, 'the volley entry carries the switch id'
+end
+
 check 'battle_skill_command carries the skill elemental attributes on its heal branch too, ' \
      'and a target that partly resists them heals for less than the raw base' do
   # No heal-vs-damage branch gates the elemental-attribute multiplier -- so a
