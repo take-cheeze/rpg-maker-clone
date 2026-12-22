@@ -7,7 +7,10 @@
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <vector>
+
+#include "aot.h"
 
 // Anything the guest did that ends the current callback.
 struct GuestError : std::runtime_error {
@@ -104,11 +107,23 @@ class Machine {
   // Runs from `address` until it returns to the sentinel.
   void run(uint32_t address);
   std::string describe_fault();
+  // Runs translated blocks from the current address for as long as there are
+  // any, then one instruction on the interpreter; false if that one raised.
+  bool step();
+  // Runs one block on both and complains where they differ.
+  void check(uint32_t at, uint32_t (*block)(Aot*), Aot& aot);
 
   CPUI386* cpu_ = nullptr;
   uint8_t* physical_ = nullptr;
   uint32_t used_pages_;          // physical pages handed out
   std::vector<uint32_t> pages_;  // guest page -> physical page, 0 if unmapped
+  struct Compiled {
+    uint32_t (*run)(Aot*);
+    uint32_t delta;
+  };
+  std::unordered_map<uint32_t, Compiled> compiled_;  // by guest address
+  uint64_t translated_ = 0, interpreted_ = 0;        // instructions
+  bool checking_ = false;
   std::vector<Trap> traps_;
   std::vector<Range*> ranges_;
   std::map<uint32_t, uint32_t> used_;                // block -> size asked for

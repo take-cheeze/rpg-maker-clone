@@ -9,7 +9,17 @@ It needs gcc and g++; the test also needs the i686 MinGW compiler for its plugin
 tools/dynrpg-emu/test.bash build/dynrpg-emu
 ```
 
-It also builds as WebAssembly (needs Emscripten), checked under Node only; the engine cannot call it in a browser yet:
+A plugin's code can be translated to C ahead of time and built in, which needs ruby and objdump. What is not
+translated, floating point included, still runs on the interpreter, as do DLLs the build was not given:
+
+```bash
+tools/dynrpg-emu/build.bash build/dynrpg-emu path/to/plugin.dll
+```
+
+`DYNRPG_AOT_STATS=1` prints how much ran translated; `DYNRPG_AOT_CHECK=1` runs every translated block on the
+interpreter too and stops where they differ.
+
+It also builds as WebAssembly (needs Emscripten), without translated code, checked under Node only; the engine cannot call it in a browser yet:
 
 ```bash
 tools/dynrpg-emu/wasm.bash build/dynrpg-emu

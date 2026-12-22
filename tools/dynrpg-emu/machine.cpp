@@ -22,7 +22,7 @@ const uint32_t REAL_RETURN = REAL_VALUE - 16;  // fld qword [REAL_VALUE]; ret
 const uint32_t MAX_IMAGE = 0x4000000;
 // A runaway callback is abandoned after this long.
 const std::chrono::seconds CALL_TIMEOUT(10);
-const int SLICE = 10000;  // instructions between looks at the clock
+const int SLICE = 10000;  // instructions or blocks between looks at the clock
 
 // Guest addresses are sparse, so they are paged onto this much host memory.
 const uint32_t PHYSICAL_SIZE = 0x10000000;
@@ -69,6 +69,7 @@ Machine::Machine() : used_pages_(DIRECTORY / PAGE + 1), next_(HEAP) {
   if (!physical_)
     throw GuestError("out of memory");
   pages_.resize(1 << 20);
+  checking_ = getenv("DYNRPG_AOT_CHECK") != nullptr;
   CPU_CB* callbacks = nullptr;
   cpu_ = cpui386_new(PENTIUM, reinterpret_cast<char*>(physical_), PHYSICAL_SIZE,
                      &callbacks);
@@ -126,6 +127,11 @@ Machine::Machine() : used_pages_(DIRECTORY / PAGE + 1), next_(HEAP) {
 }
 
 Machine::~Machine() {
+  if (getenv("DYNRPG_AOT_STATS"))
+    fprintf(stderr, "dynrpg-emu: %llu instructions translated, %llu %s\n",
+            static_cast<unsigned long long>(translated_),
+            static_cast<unsigned long long>(interpreted_),
+            compiled_.empty() ? "slices interpreted" : "interpreted");
   cpui386_delete(cpu_);
   ::free(physical_);
   for (Range* range : ranges_)
@@ -363,11 +369,86 @@ std::string Machine::describe_fault() {
   return text;
 }
 
+bool Machine::step() {
+  uint32_t at = aot_ip(cpu_);
+  Aot aot = {};
+  aot.r = aot_registers(cpu_);
+  aot.physical = physical_;
+  aot.pages = pages_.data();
+  // A bound, so that a loop of blocks still looks at the clock.
+  for (int i = 0; i < SLICE; ++i) {
+    const auto found = compiled_.find(at);
+    if (found == compiled_.end())
+      break;
+    aot.delta = found->second.delta;
+    aot.eflags = aot_flags(cpu_);
+    if (checking_) {
+      check(at, found->second.run, aot);
+      at = aot_ip(cpu_);
+    } else {
+      at = found->second.run(&aot);
+      aot_set_flags(cpu_, aot.eflags);
+      aot_set_ip(cpu_, at);
+    }
+    translated_ += aot.count;
+    if (!aot.count)
+      break;  // it could not even start: the interpreter's turn
+    if (i == SLICE - 1)
+      return true;
+  }
+  ++interpreted_;
+  return cpui386_exec(cpu_, 1);
+}
+
+void Machine::check(uint32_t at, uint32_t (*block)(Aot*), Aot& aot) {
+  AotWrite log[256];
+  uint32_t registers[8], expected[8], written[256];
+  memcpy(registers, aot.r, sizeof(registers));
+  const uint32_t flags = aot.eflags;
+  aot.log = log;
+  aot.logged = 0;
+  const uint32_t next = block(&aot);
+  memcpy(expected, aot.r, sizeof(expected));
+  for (uint32_t i = 0; i < aot.logged; ++i)
+    written[i] = aot_load(log[i].at, log[i].size);
+  // Undo, newest first, and let the interpreter do the same instructions.
+  for (uint32_t i = aot.logged; i-- > 0;)
+    memcpy(log[i].at, &log[i].old, log[i].size);
+  memcpy(aot.r, registers, sizeof(registers));
+  aot_set_flags(cpu_, flags);
+  aot_set_ip(cpu_, at);
+  bool ran = true;
+  for (uint32_t i = 0; i + 1 < aot.count && ran; ++i)
+    ran = cpui386_exec(cpu_, 1);
+  // The core takes a compare and the branch after it as one step.
+  if (ran && aot_ip(cpu_) != next)
+    ran = cpui386_exec(cpu_, 1);
+  const uint32_t compared = 0x8C5u | 0x10u;
+  bool same = ran && aot_ip(cpu_) == next &&
+              !memcmp(aot.r, expected, sizeof(expected)) &&
+              !((aot_flags(cpu_) ^ aot.eflags) & compared & ~aot.undefined);
+  for (uint32_t i = 0; i < aot.logged; ++i)
+    same = same && aot_load(log[i].at, log[i].size) == written[i];
+  if (!same) {
+    fprintf(stderr,
+            "dynrpg-emu: translation differs in the block at %08X (next "
+            "%08X/%08X, flags %08X/%08X)\n",
+            at, aot_ip(cpu_), next, aot_flags(cpu_), aot.eflags);
+    for (int i = 0; i < 8; ++i)
+      fprintf(stderr, "  r%d %08X/%08X\n", i, aot.r[i], expected[i]);
+    abort();
+  }
+  aot.log = nullptr;
+}
+
 void Machine::run(uint32_t address) {
   set(EIP, address);
   const auto deadline = std::chrono::steady_clock::now() + CALL_TIMEOUT;
   while (error_.empty()) {
-    if (cpui386_exec(cpu_, SLICE)) {
+    const bool went_on = compiled_.empty()
+                             ? (++interpreted_, cpui386_exec(cpu_, SLICE))
+                             : step();
+    if (went_on) {
       if (std::chrono::steady_clock::now() > deadline)
         stop("did not return in time");
       continue;
@@ -461,6 +542,14 @@ Module Machine::load(
   if (base < 0x40000000 || base > 0x6F000000 || (base & 0xFFF) || taken(base))
     for (base = 0x50000000; taken(base);)
       base += 0x100000;
+  uint64_t hash = 0xcbf29ce484222325;
+  for (unsigned char byte : data)
+    hash = (hash ^ byte) * 0x100000001b3;
+  for (uint32_t i = 0; i < aot_module_count; ++i)
+    if (aot_modules[i].hash == hash)
+      for (uint32_t j = 0; j < aot_modules[i].count; ++j)
+        compiled_[base + aot_modules[i].blocks[j].rva] = {
+            aot_modules[i].blocks[j].run, base - preferred};
   Module module;
   module.base = base;
   module.entry = base + u32(optional + 16);

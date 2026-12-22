@@ -12,9 +12,10 @@ mkdir -p "$out/wasm"
 
 # OPT2 is off for wasm in the core, which then dumps the CPU on every trap.
 defines+=(-DI386_OPT2)
-for c in i386 fpu; do
-  emcc -O2 -w "${defines[@]}" -c -o "$out/wasm/$c.o" "$core/$c.c"
-done
+emcc -O2 -w "${defines[@]}" -c -o "$out/wasm/fpu.o" "$core/fpu.c"
+emcc -O2 -w "${defines[@]}" -I"$core" -c -o "$out/wasm/core.o" "$src/core.c"
+# No translated blocks: wasm runs everything on the interpreter.
+emcc -O2 -c -o "$out/wasm/aot.o" "$src/aot_none.c"
 
 shim=()
 # Ubuntu's 3.1.6 paired with its newer clang links a main(argc, argv) out.
@@ -29,7 +30,7 @@ fi
 
 em++ -std=c++17 -O2 -fexceptions -I"$core" -o "$out/wasm/dynrpg-emu.js" \
   "$src/host.cpp" "$src/machine.cpp" "$src/runtime.cpp" "${shim[@]}" \
-  "$out/wasm/i386.o" "$out/wasm/fpu.o" \
+  "$out/wasm/core.o" "$out/wasm/fpu.o" "$out/wasm/aot.o" \
   -sNODERAWFS=1 -sINITIAL_MEMORY=402653184 -sEXIT_RUNTIME=1
 
 requests=$(printf '%s\n' R 'D 1 Alex' 'D 2 Brian' 'A 2 Zed' 'K 2 3' 'P 2' 'C 0 @len 5, n1' \
