@@ -489,6 +489,23 @@ assert "LCF::EventList checks the whole list when it is built" do
   assert_equal 0, list[0].param(0)
 end
 
+assert "LCF::EventList#seek finds the next command of a code at an indent" do
+  # (a string and parameters before it, a nested one of the same code, and a code past one BER byte)
+  blob = lcf_command(12010, 0, "x", [1, 2]) + lcf_command(10110, 1, "Hi", [300]) + lcf_command(22010, 1, "", []) +
+         lcf_command(22010, 0, "", [7]) + lcf_command(22011, 0, "", [])
+  list = LCF::EventList.new(blob)
+  codes = [22010, 22011]
+  assert_equal 3, list.seek(0, 0, codes)
+  assert_equal 3, list.seek(3, 0, codes)
+  assert_equal 4, list.seek(4, 0, codes)
+  assert_equal 4, list.seek(0, 0, [22011])
+  assert_equal 2, list.seek(0, 1, codes)
+  assert_equal 5, list.seek(0, 2, codes)
+  assert_equal 5, list.seek(5, 0, codes)
+  assert_equal 9, list.seek(9, 0, codes)
+  assert_raise(IndexError) { list.seek(-1, 0, codes) }
+end
+
 assert "LCF::EventList indexes a list past 64 KB with 4-byte offsets" do
   cmd = lcf_ber(10110) + lcf_ber(1) + lcf_ber(40) + ("x" * 40) + lcf_ber(2) + lcf_ber(7) + lcf_ber(300)
   n = 0x10000 / cmd.bytesize + 10
@@ -496,6 +513,7 @@ assert "LCF::EventList indexes a list past 64 KB with 4-byte offsets" do
   assert_equal n, list.size
   assert_equal [7, 300], list[n - 1].parameters
   assert_equal 1, list.indent_at(n - 1)
+  assert_equal n - 1, list.seek(n - 1, 1, [10110])
   assert_equal "x" * 40, list[n - 2].string
 end
 

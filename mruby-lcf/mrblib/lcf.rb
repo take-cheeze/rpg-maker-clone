@@ -255,6 +255,10 @@ module LCF
 
     def indent_at i; LCF.event_indent(@bytes, @starts, i) end
 
+    # The first command from +i+ on at +indent+ whose code is in +codes+, or
+    # #size (+i+ itself past the end).
+    def seek i, indent, codes; LCF.event_seek(@bytes, @starts, i, indent, codes) end
+
     # The fields of command +i+ (0...size), as EventCommand reads them.
     def string_at i; LCF.pool_str(LCF.event_string(@bytes, @starts, i) || LCF.empty_str) end
 
