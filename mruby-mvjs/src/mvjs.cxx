@@ -654,11 +654,66 @@ void install_host_globals(JSContext* ctx) {
 JSRuntime* g_rt = nullptr;
 JSContext* g_ctx = nullptr;
 
+static std::string normalize_path(const std::string& path) {
+  std::vector<std::string> parts;
+  const bool abs = !path.empty() && path[0] == '/';
+  std::string cur;
+  for (size_t i = 0; i <= path.size(); ++i) {
+    const char c = (i == path.size()) ? '/' : path[i];
+    if (c == '/') {
+      if (cur.empty() || cur == ".") {
+        // skip
+      } else if (cur == "..") {
+        if (!parts.empty() && parts.back() != "..")
+          parts.pop_back();
+        else if (!abs)
+          parts.push_back(cur);
+      } else {
+        parts.push_back(cur);
+      }
+      cur.clear();
+    } else {
+      cur += c;
+    }
+  }
+  std::string out = abs ? "/" : "";
+  for (size_t i = 0; i < parts.size(); ++i) {
+    if (i)
+      out += "/";
+    out += parts[i];
+  }
+  return out.empty() ? path : out;
+}
+
+static JSModuleDef* mv_module_loader(JSContext* ctx,
+                                     const char* module_name,
+                                     void* /*opaque*/) {
+  std::string name = module_name ? module_name : "";
+  const size_t q = name.find_first_of("?#");
+  if (q != std::string::npos)
+    name.resize(q);
+  const std::string resolved = normalize_path(mv_resolve_path(name));
+  std::string src;
+  if (!read_file(resolved.c_str(), src)) {
+    JS_ThrowReferenceError(ctx, "could not load module filename '%s'",
+                           module_name ? module_name : "");
+    return nullptr;
+  }
+  JSValue func_val = JS_Eval(ctx, src.data(), src.size(), module_name,
+                             JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+  if (JS_IsException(func_val))
+    return nullptr;
+  auto* m = static_cast<JSModuleDef*>(JS_VALUE_GET_PTR(func_val));
+  JS_FreeValue(ctx, func_val);
+  return m;
+}
+
 JSContext* host() {
   if (!g_ctx) {
     g_rt = JS_NewRuntime();
     if (!g_rt)
       return nullptr;
+    JS_SetModuleLoaderFunc(g_rt, nullptr, mv_module_loader, nullptr);
     g_ctx = JS_NewContext(g_rt);
     if (!g_ctx) {
       JS_FreeRuntime(g_rt);
