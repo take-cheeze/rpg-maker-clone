@@ -1606,6 +1606,194 @@ class Tyrano
   # playback it queues plain ops ("bgm_play\t<path>\t<vol>\t<pitch>\t<pos_ms>\t<fadein_ms>",
   # "se_play\t<path>\t<vol>\t<pitch>", "bgm_stop", ...) that #pump_audio drains
   # into RGSS::Audio, mirroring MV's AUDIO_BRIDGE_JS.
+  # Minimal DOM-to-canvas compositor for on-screen presentation. Tyrano
+  # renders by mutating DOM/CSS (layers, images, message window, text). The host
+  # has no browser compositor, so this walks the visible DOM and paints a
+  # best-effort frame into a native canvas buffer that Ruby copies onto the
+  # RGSS bitmap via MV::JS.present. It handles the common VN surface: positioned
+  # elements with background color/opacity, <img> elements, and text nodes.
+  PRESENT_BRIDGE_JS = <<-'JS'
+(function (g) {
+  function num(v, d) { var n = parseFloat(v); return isFinite(n) ? n : d; }
+  function colorOf(s) {
+    if (!s || typeof s !== 'string') return null;
+    var m = s.trim().match(/^rgba?\(([^)]+)\)$/);
+    if (m) {
+      var p = m[1].split(',');
+      var r = Math.max(0, Math.min(255, parseInt(p[0], 10) || 0));
+      var gg = Math.max(0, Math.min(255, parseInt(p[1], 10) || 0));
+      var b = Math.max(0, Math.min(255, parseInt(p[2], 10) || 0));
+      var a = p.length > 3 ? Math.max(0, Math.min(1, parseFloat(p[3]))) : 1;
+      return [r, gg, b, a];
+    }
+    var h = s.trim().match(/^#([0-9a-fA-F]{3,8})$/);
+    if (h) {
+      var v = h[1];
+      if (v.length === 3) return [parseInt(v[0]+v[0],16), parseInt(v[1]+v[1],16), parseInt(v[2]+v[2],16), 1];
+      if (v.length >= 6) return [parseInt(v.slice(0,2),16), parseInt(v.slice(2,4),16), parseInt(v.slice(4,6),16), v.length===8 ? parseInt(v.slice(6,8),16)/255 : 1];
+    }
+    if (s === 'transparent') return [0,0,0,0];
+    if (s === 'black') return [0,0,0,1];
+    if (s === 'white') return [255,255,255,1];
+    return null;
+  }
+  function isHidden(el) {
+    if (!el || !el.style) return false;
+    var st = el.style;
+    if (st.display === 'none' || st.visibility === 'hidden') return true;
+    var op = st.opacity;
+    if (op !== undefined && op !== '' && parseFloat(op) === 0) return true;
+    return false;
+  }
+  function rectOf(el) {
+    var st = (el && el.style) || {};
+    var w = num(st.width, 0); var h = num(st.height, 0);
+    if ((!w || !h) && el && el.getBoundingClientRect) {
+      var r = el.getBoundingClientRect();
+      if (!w) w = num(r.width, 0);
+      if (!h) h = num(r.height, 0);
+    }
+    if (!w && el && el.width) w = num(el.width, 0);
+    if (!h && el && el.height) h = num(el.height, 0);
+    return { x: num(st.left, 0), y: num(st.top, 0), w: w, h: h };
+  }
+  function fontPx(st) {
+    var fs = st && (st.fontSize || st['font-size']);
+    var n = parseFloat(fs);
+    return isFinite(n) && n > 0 ? n : 24;
+  }
+  function drawRect(ctx, x, y, w, h, col, alpha) {
+    if (!col || w <= 0 || h <= 0) return;
+    var a = col[3] * alpha;
+    if (a <= 0) return;
+    ctx.save();
+    ctx.globalAlpha = a;
+    ctx.fillStyle = 'rgb(' + col[0] + ',' + col[1] + ',' + col[2] + ')';
+    ctx.fillRect(x, y, w, h);
+    ctx.restore();
+  }
+  function drawImageEl(ctx, el, x, y, w, h, alpha) {
+    if (!el || !el.__h || !g.__mv_canvasWidth) return;
+    var iw = g.__mv_canvasWidth(el.__h) || 0;
+    var ih = g.__mv_canvasHeight ? g.__mv_canvasHeight(el.__h) : 0;
+    if (iw <= 0 || ih <= 0) return;
+    var dw = w > 0 ? w : iw;
+    var dh = h > 0 ? h : ih;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    try { ctx.drawImage(el, 0, 0, iw, ih, x, y, dw, dh); } catch (e) {}
+    ctx.restore();
+  }
+  function drawTextNode(ctx, el, x, y, w, alpha) {
+    var text = '';
+    if (!el) return y;
+    // Gather direct text/span content.
+    var parts = [];
+    function collect(n) {
+      if (!n) return;
+      if (n.nodeType === 3) { parts.push(n.nodeValue || ''); return; }
+      if (n.nodeType !== 1) return;
+      var tag = String(n.tagName || '').toLowerCase();
+      if (tag === 'br') { parts.push('\n'); return; }
+      var kids = n.childNodes || [];
+      for (var i = 0; i < kids.length; i++) collect(kids[i]);
+    }
+    collect(el);
+    text = parts.join('');
+    if (!text) return y;
+    var st = (el.style) || {};
+    var px = fontPx(st);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = st.color || 'white';
+    ctx.font = px + 'px sans-serif';
+    ctx.textBaseline = 'top';
+    var maxW = w > 0 ? w : 900;
+    var lineH = Math.max(px + 4, px * 1.4);
+    var lines = text.split('\n');
+    var cy = y;
+    for (var li = 0; li < lines.length; li++) {
+      var line = lines[li];
+      if (line === '') { cy += lineH; continue; }
+      // simple wrap by character measurement
+      var cur = '';
+      for (var ci = 0; ci < line.length; ci++) {
+        var ch = line.charAt(ci);
+        var test = cur + ch;
+        var mw = (ctx.measureText(test).width || (test.length * px * 0.6));
+        if (cur && mw > maxW) { ctx.fillText(cur, x, cy); cy += lineH; cur = ch; }
+        else cur = test;
+      }
+      if (cur) { ctx.fillText(cur, x, cy); cy += lineH; }
+    }
+    ctx.restore();
+    return cy;
+  }
+  function paintElement(ctx, el, ox, oy, alpha) {
+    if (!el || el.nodeType !== 1) return;
+    if (isHidden(el)) return;
+    var st = el.style || {};
+    var r = rectOf(el);
+    var x = ox + r.x;
+    var y = oy + r.y;
+    var a = alpha * ((st.opacity !== undefined && st.opacity !== '') ? Math.max(0, Math.min(1, parseFloat(st.opacity))) : 1);
+    if (a <= 0) return;
+    var tag = String(el.tagName || '').toLowerCase();
+    // background
+    var bg = colorOf(st.backgroundColor || st['background-color']);
+    if (bg && bg[3] > 0 && r.w > 0 && r.h > 0) drawRect(ctx, x, y, r.w, r.h, bg, a);
+    if (tag === 'img') {
+      drawImageEl(ctx, el, x, y, r.w, r.h, a);
+      return;
+    }
+    if (tag === 'canvas') {
+      if (el.__h && g.__mv_canvasWidth) drawImageEl(ctx, el, x, y, r.w, r.h, a);
+      return;
+    }
+    // text-bearing containers (message_inner / p / span)
+    var hasText = false;
+    var kids = el.childNodes || [];
+    for (var i = 0; i < kids.length; i++) {
+      var k = kids[i];
+      if (k.nodeType === 3 && String(k.nodeValue || '').trim() !== '') { hasText = true; break; }
+      if (k.nodeType === 1) { var kt = String(k.tagName||'').toLowerCase(); if (kt === 'p' || kt === 'span' || kt === 'b' || kt === 'i') { hasText = true; break; } }
+    }
+    if (hasText) {
+      var padL = num(st.paddingLeft || st['padding-left'], 0);
+      var padT = num(st.paddingTop || st['padding-top'], 0);
+      drawTextNode(ctx, el, x + padL, y + padT, (r.w > 0 ? r.w - padL : 0), a);
+    }
+    // recurse children
+    for (var j = 0; j < kids.length; j++) paintElement(ctx, kids[j], x, y, a);
+  }
+
+  var screen = null;
+  g.__tyranoScreenCreate = function (w, h) {
+    screen = document.createElement('canvas');
+    screen.width = w; screen.height = h;
+    // ensure backing buffer sized
+    if (screen.__h && g.__mv_canvasResize) g.__mv_canvasResize(screen.__h, w, h);
+    return screen.__h || 0;
+  };
+  g.__tyranoPaintFrame = function () {
+    if (!screen) return false;
+    var ctx = screen.getContext('2d');
+    if (!ctx) return false;
+    var w = screen.width || 960;
+    var h = screen.height || 640;
+    ctx.save();
+    ctx.setTransform(1,0,0,1,0,0);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = 'black';
+    ctx.fillRect(0,0,w,h);
+    ctx.restore();
+    var root = document.getElementById('tyrano_base') || document.body || document.documentElement;
+    if (root) paintElement(ctx, root, 0, 0, 1);
+    return true;
+  };
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+  JS
+
   AUDIO_BRIDGE_JS = <<-'JS'
 // Minimal Howl/Howler bridge for TyranoScript on the mruby-mvjs host.
 // The host has no audio device/decoder, so instead of howler.js's Web Audio
@@ -1861,6 +2049,9 @@ class Tyrano
     @held_keys = []
     @mouse_pos = nil
     @mouse_down = false
+    @screen_bitmap = nil
+    @screen_sprite = nil
+    @screen_handle = 0
   end
 
   # Native entry point (mirrors MV#start / MZ#start): boot the engine, then
@@ -1884,6 +2075,8 @@ class Tyrano
 
     MV::JS.base_dir = @game_dir
     MV::JS.eval(JQUERY_SHIM_JS)
+    MV::JS.eval(PRESENT_BRIDGE_JS)
+    create_screen
     boot_scripts(@game_dir).each do |script|
       path = "#{@game_dir}/#{script}"
       next unless File.exist?(path)
@@ -1896,10 +2089,11 @@ class Tyrano
     # Route the engine's Howler calls to RGSS::Audio (installed after howler.js
     # defined its globals; the bridge replaces them).
     MV::JS.eval(AUDIO_BRIDGE_JS)
+    MV::JS.eval(PRESENT_BRIDGE_JS)
 
     # The engine's own bootstrap is jQuery's ready callback ($(function () {
     # TYRANO.init(); })) in tyrano.js, queued on the host timer and fired by
-    # the next MV::JS.pump from main_loop. M3/M4: canvas presentation lands here.
+    # the next MV::JS.pump from main_loop.
     begin
       MV::JS.eval("if (typeof window.onload === 'function') { window.onload(); }")
     rescue StandardError => e
@@ -1923,7 +2117,7 @@ class Tyrano
     pump_frame
     pump_audio
     log_boot_state
-    # M3/M4: present the engine's DOM/canvas frame on-screen here.
+    present_frame
     RGSS::Input.update
     RGSS::Graphics.update
   rescue RGSS::Timeout
@@ -1986,6 +2180,26 @@ class Tyrano
     end
   rescue StandardError => e
     $stderr.puts "[Tyrano] audio error: #{e.message}"
+  end
+
+  def create_screen
+    return unless self.class.js_available?
+    @screen_bitmap = RGSS::Bitmap.new(self.class::WIDTH, self.class::HEIGHT)
+    @screen_sprite = RGSS::Sprite.new
+    @screen_sprite.bitmap = @screen_bitmap
+    @screen_sprite.z = 0
+    h = MV::JS.eval("(typeof __tyranoScreenCreate === 'function') ? __tyranoScreenCreate(#{self.class::WIDTH}, #{self.class::HEIGHT}) : 0")
+    @screen_handle = h.to_i
+  rescue StandardError => e
+    $stderr.puts "[Tyrano] screen create error: #{e.message}"
+  end
+
+  def present_frame
+    return unless @screen_bitmap && @screen_handle && @screen_handle > 0
+    MV::JS.eval("(typeof __tyranoPaintFrame === 'function') ? __tyranoPaintFrame() : null")
+    MV::JS.present(@screen_bitmap, @screen_handle)
+  rescue StandardError => e
+    $stderr.puts "[Tyrano] present error: #{e.message}"
   end
 
   # Emit keydown/keyup edges on `document` for RGSS::Input changes. Tyrano's
