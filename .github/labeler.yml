@@ -127,6 +127,8 @@
           - "include/dante98.hxx"
           - "cmake/opendt.cmake"
           - "3rd/opendt"
+          - "scripts/dante98/**"
+          - "scripts/gen/dante98-sample.rb"
 
 # --- platform --------------------------------------------------------------
 # platform:linux has no rules: the SDL sources it would match are the shared
