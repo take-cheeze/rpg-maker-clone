@@ -2404,6 +2404,11 @@ class Tyrano
       "var targets=(document.elementsFromPoint?document.elementsFromPoint(x,y):[]);" +
       "var hit=null; for(var i=0;i<targets.length;i++){var t=targets[i]; if(!t) continue;" +
       "if(t.className && String(t.className).indexOf('event-setting-element')>=0){hit=t; break;} }" +
+      "if(!hit){ var all=document.querySelectorAll?document.querySelectorAll('.event-setting-element'):[];" +
+      "for(var j=0;j<all.length;j++){var a=all[j]; if(!a) continue; var r=a.getBoundingClientRect?a.getBoundingClientRect():{width:0,height:0};" +
+      "if(r && r.width>0 && r.height>0 && x>=r.left && x<=r.right && y>=r.top && y<=r.bottom){ hit=a; break; }" +
+      "if(!hit && a.offsetWidth===0 && a.offsetHeight===0 && a.getClientRects && a.getClientRects().length===0){ /* no layout info */ } }" +
+      "if(!hit && all.length===1){ hit=all[0]; } }" +
       "if(hit){ $(hit).trigger(ev); return; }" +
       "var lec=document.querySelector('.layer_event_click'); if(lec){ $(lec).trigger('click'); } else { $(document).trigger(ev); } })();"
   end
