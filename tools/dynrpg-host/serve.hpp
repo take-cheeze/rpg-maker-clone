@@ -3,10 +3,12 @@
 // namespace.
 //
 // Request lines, ended by ".": `R` (zero all variables and switches), `V id
-// value`, `S id 0|1`, `P` (empty the party), `A id name`, `N` (new game), `C
-// eventId text` (a comment, with `\n`, `\t` and `\\` escaped). Reply lines
-// start with '\x01' so plugin output cannot be mistaken for them: `V`, `S` for
-// what the plugins changed, `H 1` if one handled the comment, then a lone ".".
+// value`, `S id 0|1`, `P` (empty the party), `D id name` then `A id name` (a
+// party member's database name and current name), `N` (new game), `C eventId
+// text` (a comment, with `%`, CR and LF as `%XX`). Names and text are in the
+// game's code page. Reply lines start with '\x01' so plugin output cannot be
+// mistaken for them: `V`, `S` for what the plugins changed, `H 1` if one handled
+// the comment, then a lone ".".
 
 std::vector<int> snapshot_variables() {
   std::vector<int> values(field<int>(VARIABLES_AT));
@@ -110,7 +112,8 @@ int serve(int count, char** files) {
   std::vector<int> variables = snapshot_variables();
   std::vector<bool> switches = snapshot_switches();
   int handled = -1;
-  bool dirty = false;  // whether `variables`/`switches` must be retaken
+  std::string database_name;  // from the `D` line ahead of an `A`
+  bool dirty = false;         // whether `variables`/`switches` must be retaken
   while (read_line(line)) {
     int id, value, at = 0;
     if (line == ".") {
@@ -142,8 +145,10 @@ int serve(int count, char** files) {
     } else if (line == "P") {
       for (void*& member : party)
         member = nullptr;
+    } else if (sscanf(line.c_str(), "D %d %n", &id, &at) == 1 && at) {
+      database_name = line.substr(at);
     } else if (sscanf(line.c_str(), "A %d %n", &id, &at) == 1 && at) {
-      set_actor(id, line.c_str() + at);
+      set_actor(id, database_name.c_str(), line.c_str() + at);
     } else if (line == "N" ||
                (sscanf(line.c_str(), "C %d %n", &id, &at) == 1 && at)) {
       // What the engine sent is its own state, not a change to report back.

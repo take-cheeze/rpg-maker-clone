@@ -82,7 +82,10 @@ module Game
           @switches.each_key { |id| out << "S #{id} 0\n" unless on.key?(id) }
           @switches = on.dup
           heroes = +"P\n"
-          party.actors.each { |a| heroes << "A #{a.id} #{LCF.utf8_to_cp932(a.name.to_s)}\n" }
+          party.actors.each do |a|
+            heroes << "D #{a.id} #{LCF.utf8_to_cp932(a.database_name.to_s)}\n"
+            heroes << "A #{a.id} #{LCF.utf8_to_cp932(a.name.to_s)}\n"
+          end
           if heroes != @party
             @party = heroes
             out << heroes

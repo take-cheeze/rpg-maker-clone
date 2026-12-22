@@ -652,7 +652,10 @@ bool set_sound(const char* slot, const char* file) {
 
 // Adds a database hero and its in-game actor, who joins the party if there is
 // room.
-bool set_actor(int id, const char* name) {
+// `name` is the database name. The live name and degree hold "\x01", "as in the
+// database", until the actor is renamed; plugins read them through the SDK's
+// getName().
+bool set_actor(int id, const char* name, const char* renamed = nullptr) {
   if (id < 1 || id > MAX_ACTORS)
     return false;
   List* database = catalog_at(DB_ACTORS_GLOBAL)->list;
@@ -661,7 +664,9 @@ bool set_actor(int id, const char* name) {
   BYTE* actor = static_cast<BYTE*>(calloc(1, ACTOR_SIZE));
   *reinterpret_cast<int*>(actor + ACTOR_ID_AT) = id;
   set_string(entry + DB_ACTOR_NAME_AT, name);
-  set_string(actor + ACTOR_NAME_AT, name);
+  const bool changed = renamed && strcmp(renamed, name);
+  set_string(actor + ACTOR_NAME_AT, changed ? renamed : "\x01");
+  set_string(actor + ACTOR_DEGREE_AT, "\x01");
   database->items[id - 1] = entry;
   actors->items[id - 1] = actor;
   if (id > database->count)
