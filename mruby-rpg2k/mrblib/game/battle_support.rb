@@ -734,7 +734,14 @@ module Game
         return false
       end
       return false unless item_count(id) > 0
-      return use_skill_item_usable?(it, true) if it[:use_skill]
+      # A use_skill item is gated on its invoked skill being battle-usable
+      # (#battle_skill?), exactly like a Special item -- NOT on
+      # #use_skill_item_usable?'s loose in-battle test (`sk && true`), which
+      # would let an Escape/Teleport skill through and have the battle
+      # menu cast it as an ordinary no-effect skill by scope. #battle_skill?
+      # still imposes no HP/SP/state-effect requirement, so a pure stat-buff
+      # skill stays usable (see the War Horn check).
+      return battle_skill?(db_skill(it[:skill_id])) if it[:use_skill]
       case it[:type]
       when ITEM_MEDICINE then !item_field_only?(it)
       when ITEM_SWITCH then item_battle_occasion?(it)

@@ -1,0 +1,1 @@
+- **Tyrano (mvjs)**: the limited jQuery/DOM shim reports style-backed element geometry (`getBoundingClientRect`, `offsetWidth/Height`, `clientWidth/Height`, `offsetLeft/Top`, and jQuery `width/height/offset/inner*/outer*`), so engine code reading layout metrics no longer sees all-zero sizes.

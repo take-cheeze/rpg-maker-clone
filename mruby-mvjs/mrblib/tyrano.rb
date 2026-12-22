@@ -201,9 +201,39 @@ class Tyrano
     el.focus = function () {};
     el.blur = function () {};
     el.click = function () { return jqTrigger(this, 'click'); };
-    el.getBoundingClientRect = el.getBoundingClientRect || function () {
-      return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
+    function _mvPx(v) {
+      if (v === undefined || v === null || v === '') return 0;
+      var n = parseFloat(String(v).replace('px', ''));
+      return isFinite(n) ? n : 0;
+    }
+    function _mvSize(self, prop, cssProp) {
+      if (self.style && self.style[cssProp] && self.style[cssProp] !== 'auto') return _mvPx(self.style[cssProp]);
+      if (prop === 'width' && typeof self.width === 'number') return self.width || 0;
+      if (prop === 'height' && typeof self.height === 'number') return self.height || 0;
+      return 0;
+    }
+    el.getBoundingClientRect = function () {
+      var st = this.style || {};
+      var left = _mvPx(st.left);
+      var top = _mvPx(st.top);
+      var width = _mvSize(this, 'width', 'width');
+      var height = _mvSize(this, 'height', 'height');
+      var right = (st.right !== undefined && st.right !== '' && st.right !== 'auto' && (!st.left || st.left === 'auto'))
+        ? (0 - _mvPx(st.right) - width) : (left + width);
+      var bottom = (st.bottom !== undefined && st.bottom !== '' && st.bottom !== 'auto' && (!st.top || st.top === 'auto'))
+        ? (0 - _mvPx(st.bottom) - height) : (top + height);
+      return { left: left, top: top, right: left + width, bottom: top + height, width: width, height: height };
     };
+    try {
+      Object.defineProperty(el, 'offsetWidth', { configurable: true, get: function () { return _mvSize(this, 'width', 'width'); } });
+      Object.defineProperty(el, 'offsetHeight', { configurable: true, get: function () { return _mvSize(this, 'height', 'height'); } });
+      Object.defineProperty(el, 'clientWidth', { configurable: true, get: function () { return _mvSize(this, 'width', 'width'); } });
+      Object.defineProperty(el, 'clientHeight', { configurable: true, get: function () { return _mvSize(this, 'height', 'height'); } });
+      Object.defineProperty(el, 'scrollWidth', { configurable: true, get: function () { return _mvSize(this, 'width', 'width'); } });
+      Object.defineProperty(el, 'scrollHeight', { configurable: true, get: function () { return _mvSize(this, 'height', 'height'); } });
+      Object.defineProperty(el, 'offsetLeft', { configurable: true, get: function () { return _mvPx((this.style || {}).left); } });
+      Object.defineProperty(el, 'offsetTop', { configurable: true, get: function () { return _mvPx((this.style || {}).top); } });
+    } catch (e) {}
     el.remove = function () { if (this.parentNode) removeChild(this.parentNode, this); };
     Object.defineProperty(el, 'src', {
       configurable: true,
@@ -1007,6 +1037,8 @@ class Tyrano
     if (v === undefined) {
       if (!this[0]) return 0;
       var el = this[0];
+      var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+      if (r && r.width) return r.width;
       if (el.style && el.style.width) return parseFloat(el.style.width) || 0;
       return el.width !== undefined ? el.width : 0;
     }
@@ -1017,21 +1049,41 @@ class Tyrano
     if (v === undefined) {
       if (!this[0]) return 0;
       var el = this[0];
+      var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+      if (r && r.height) return r.height;
       if (el.style && el.style.height) return parseFloat(el.style.height) || 0;
       return el.height !== undefined ? el.height : 0;
     }
     this.css('height', typeof v === 'number' ? v + 'px' : v);
     return this;
   };
+  $.fn.innerWidth = function () { var el = this[0]; return el ? (el.clientWidth || $(el).width()) : 0; };
+  $.fn.innerHeight = function () { var el = this[0]; return el ? (el.clientHeight || $(el).height()) : 0; };
+  $.fn.outerWidth = function () { var el = this[0]; return el ? (el.offsetWidth || $(el).width()) : 0; };
+  $.fn.outerHeight = function () { var el = this[0]; return el ? (el.offsetHeight || $(el).height()) : 0; };
   $.fn.offset = function () {
+    if (!this[0]) return null;
+    var el = this[0];
+    if (el.getBoundingClientRect) {
+      var r = el.getBoundingClientRect();
+      return { top: r.top, left: r.left };
+    }
+    var st = el.style || {};
+    return { top: parseFloat(st.top) || 0, left: parseFloat(st.left) || 0 };
+  };
+  $.fn.position = function () {
     if (!this[0]) return null;
     var st = this[0].style || {};
     return { top: parseFloat(st.top) || 0, left: parseFloat(st.left) || 0 };
   };
-  $.fn.position = $.fn.offset;
   $.fn.scrollTop = function (v) {
     if (v === undefined) return this[0] ? (this[0].scrollTop || 0) : 0;
     this.each(function () { this.scrollTop = v; });
+    return this;
+  };
+  $.fn.scrollLeft = function (v) {
+    if (v === undefined) return this[0] ? (this[0].scrollLeft || 0) : 0;
+    this.each(function () { this.scrollLeft = v; });
     return this;
   };
 

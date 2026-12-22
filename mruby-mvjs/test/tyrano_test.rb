@@ -259,6 +259,25 @@ assert 'Tyrano shim fadeIn options object calls complete after its duration' do
   end
 end
 
+assert 'Tyrano shim reports style-backed layout metrics' do
+  if Tyrano.js_available?
+    MV::JS.eval(Tyrano::JQUERY_SHIM_JS)
+    MV::JS.eval(
+      "var __lm = document.createElement('div');"       "__lm.style.left='10px'; __lm.style.top='20px';"       "__lm.style.width='100px'; __lm.style.height='50px';"       "document.body.appendChild(__lm);"
+    )
+    assert_equal 100, MV::JS.eval("__lm.getBoundingClientRect().width")
+    assert_equal 50, MV::JS.eval("__lm.getBoundingClientRect().height")
+    assert_equal 10, MV::JS.eval("__lm.getBoundingClientRect().left")
+    assert_equal 20, MV::JS.eval("__lm.getBoundingClientRect().top")
+    assert_equal 100, MV::JS.eval("__lm.offsetWidth")
+    assert_equal 50, MV::JS.eval("__lm.offsetHeight")
+    assert_equal 100, MV::JS.eval("$(__lm).width()")
+    assert_equal 50, MV::JS.eval("$(__lm).height()")
+    assert_equal 10, MV::JS.eval("$(__lm).offset().left")
+    assert_equal 20, MV::JS.eval("$(__lm).offset().top")
+  end
+end
+
 assert 'Tyrano shim parses stylesheets and cascades computed style' do
   if Tyrano.js_available?
     MV::JS.eval(Tyrano::JQUERY_SHIM_JS)
