@@ -8,17 +8,6 @@
 // start with '\x01' so plugin output cannot be mistaken for them: `V`, `S` for
 // what the plugins changed, `H 1` if one handled the comment, then a lone ".".
 
-void set_switch(int id, bool value) {
-  if (id < 1 || id > 1000000)
-    return;
-  bool*& items = field<bool*>(SWITCHES_AT + 4);
-  if (id > field<int>(SWITCHES_AT)) {
-    reallocate(reinterpret_cast<void**>(&items), id);
-    field<int>(SWITCHES_AT) = id;
-  }
-  items[id - 1] = value;
-}
-
 std::vector<int> snapshot_variables() {
   std::vector<int> values(field<int>(VARIABLES_AT));
   for (size_t i = 0; i < values.size(); ++i)

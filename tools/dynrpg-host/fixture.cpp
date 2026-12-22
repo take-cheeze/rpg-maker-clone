@@ -78,17 +78,70 @@ static void hero(int id) {
                : "ecx", "cc", "memory");
 }
 
+static char* record(unsigned global, int id) {
+  void* catalog = **reinterpret_cast<void***>(global);
+  char* entry = nullptr;
+  int d;
+  asm volatile("call *%%esi"
+               : "=a"(entry), "=d"(d)
+               : "S"(0x475740), "a"(catalog), "d"(id)
+               : "ecx", "cc", "memory");
+  return entry;
+}
+
+// `@objects`: reads what the host's data options set up, then plays the
+// database's battle music and rewrites the next script line.
+static void objects(const char* next_line, const char* data) {
+  const char* item = record(0x4CDB14, 2);
+  printf("fixture: item %s|%s\n", *reinterpret_cast<char* const*>(item + 8),
+         *reinterpret_cast<char* const*>(item + 12));
+  // Battler::conditions, a DArray<short, 1>; monsters is indexed from 0.
+  const char* actor = record(0x4CDDC8, 1);
+  const char* monsters =
+      static_cast<const char*>(**reinterpret_cast<void***>(0x4CDE64));
+  const char* list = *reinterpret_cast<const char* const*>(monsters + 8);
+  const char* monster = **reinterpret_cast<const char* const* const*>(list + 4);
+  printf("fixture: condition actor %d monster %d\n",
+         (*reinterpret_cast<short* const*>(actor + 0x38))[2],
+         (*reinterpret_cast<short* const*>(monster + 0x38))[2]);
+  const char* hero = **reinterpret_cast<char***>(0x4CDE54);
+  printf("fixture: hero map %d term %s\n",
+         *reinterpret_cast<const int*>(hero + 0x10),
+         (**reinterpret_cast<char****>(0x4CDCB4))[1]);
+  // The lines behind RPG::EventScriptData; index 2 is the message's second.
+  const char* lines = *reinterpret_cast<const char* const*>(data + 0x14);
+  const char* entries = *reinterpret_cast<const char* const*>(lines + 4);
+  const char* second =
+      (*reinterpret_cast<const char* const* const*>(entries + 4))[2];
+  printf("fixture: line %d %s, %d %s\n",
+         *reinterpret_cast<const int*>(next_line + 4),
+         *reinterpret_cast<char* const*>(next_line + 12),
+         *reinterpret_cast<const int*>(second + 4),
+         *reinterpret_cast<char* const*>(second + 12));
+  void* music = (**reinterpret_cast<void****>(0x4CDC0C))[0x34 / 4];
+  int a, d, c;
+  asm volatile("call *%%esi"
+               : "=a"(a), "=d"(d), "=c"(c)
+               : "S"(0x48B408), "a"(fake_system), "d"(music), "c"(0)
+               : "cc", "memory");
+}
+
 // `@len ID, "text"`: stores the length of a Delphi string made from the text.
 __declspec(dllexport) bool onComment(const char*,
                                      const Comment* parsed,
-                                     void*,
-                                     void*,
+                                     void* next_line,
+                                     void* data,
                                      int,
                                      int,
                                      int,
                                      int*) {
   if (!strcmp(parsed->command, "hero")) {
     hero(static_cast<int>(parsed->parameters[0].number));
+    return false;
+  }
+  if (!strcmp(parsed->command, "objects")) {
+    objects(static_cast<const char*>(next_line),
+            static_cast<const char*>(data));
     return false;
   }
   Array& variables =

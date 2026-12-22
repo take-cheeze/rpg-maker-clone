@@ -2,16 +2,26 @@
 
 An experiment, separate from the engine: loads a [DynRPG](https://github.com/CherryDT/DynRPG) plugin DLL without
 `RPG_RT.exe`, runs `onStartup` and `onInitFinished`, and reports each access to RPG_RT. Further arguments run in
-order, after which the non-zero variables and switches are printed:
+order, after which the message lines, non-zero conditions, hero options and positions, variables and switches
+are printed:
 
-- `--set ID=VALUE` sets a variable.
+- `--set ID=VALUE` sets a variable, `--switch ID=1` a switch.
 - `--actor ID=NAME` adds a database hero and its actor; the first four join the party.
 - `--sound SLOT=FILE` names a database system sound (`cursor`, `decision`, `cancel`, `buzzer`, ...). Sounds the plugin
   plays are printed.
+- `--monster SLOT=ID` puts database monster `ID` in battle slot 1-8.
+- `--condition actor:ID=CONDITION` or `monster:SLOT=CONDITION` inflicts a condition.
+- `--db KIND:ID=NAME` names a database record; `KIND` is `item`, `skill` (both take `NAME|DESCRIPTION`),
+  `monster` (`NAME|ITEMID`), `condition`, `attribute`, `terrain`, `term` (vocabulary) or `degree` (of an actor already
+  added).
+- `--hero map=N`, `speed=N` or `charset=NAME` sets the hero.
+- `--music SLOT=FILE` names a database system music (`title`, `battle`, `victory`, `inn`, `skiff`, `ship`,
+  `airship`, `gameover`). Music the plugin plays is printed.
+- `--message TEXT`, up to four times, adds a line to the message following the comments after it.
 - `--new-game` calls `onNewGame`.
 - `--comment '@name p1, p2'` calls `onComment` with the parsed comment.
 
-Variables, switches and Delphi strings work. A plugin's patches to RPG_RT's code are reported and otherwise have no
+Variables, switches and Delphi strings work. A plugin's debug console stays on the host's output. A plugin's patches to RPG_RT's code are reported and otherwise have no
 effect.
 
 ```bash
@@ -29,8 +39,9 @@ Exit status: 0 ran cleanly, 1 could not load, 2 the plugin refused to start, 3 a
 
 Limits:
 
-- Actors have only an ID and a name. RPG_RT's other objects (items, monsters, map, screen, ...) are zeroed memory,
-  and its other functions return 0. A callback that depends on them faults and is abandoned.
+- Database records, actors and monsters hold only what the options above set; levels, HP, equipment, stats and the
+  inventory are zero. RPG_RT's other objects (map, screen, battle, ...) are zeroed memory, and its other functions
+  return 0. A callback that depends on them faults or reads zeros.
 - A fault during the DLL's own load (static initialisation) still ends the process.
 - No frame, drawing, battle, save or load callbacks run, and only `--serve` is connected to the engine.
 - Loading a plugin runs its native code with your permissions. Only load DLLs you trust.

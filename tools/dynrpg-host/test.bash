@@ -15,7 +15,10 @@ status=0
 # A minimal environment: Wine can crash on variables inherited from a development shell.
 log=$(cd "$out" && env -i HOME="$HOME" PATH="$PATH" WINEDEBUG=-all ${WINE-wine} ./dynrpg-host.exe fixture.dll \
   --new-game --set 2=3 --comment '@len v2, "four"' \
-  --actor 2=Alex --sound cursor=Blip --comment '@hero 2' | tr -d '\r') || status=$?
+  --actor 2=Alex --sound cursor=Blip --comment '@hero 2' \
+  --actor 1=Brian --monster 1=7 --condition actor:1=3 --condition monster:1=3 --switch 4=1 \
+  --db 'item:2=Potion|Heals' --db term:1=Gold --hero map=9 --music battle=Fight \
+  --message hi --message there --comment '@objects' | tr -d '\r') || status=$?
 printf '%s\n' "$log"
 expect() { grep -qF -- "$1" <<<"$log" || { echo "FAIL: missing '$1'" >&2; exit 1; }; }
 expect 'fixture: onStartup fixture system=1 testPlay=0'
@@ -29,6 +32,15 @@ expect 'variable 2 = 3'
 expect 'variable 3 = 4'
 expect 'fixture: hero Alex party 2'
 expect 'sound: play Blip volume 100 speed 100 pan 50'
+expect 'fixture: item Potion|Heals'
+expect 'fixture: condition actor 1 monster 1'
+expect 'fixture: hero map 9 term Gold'
+expect 'fixture: line 10110 hi, 20110 there'
+expect 'music: play Fight fade 0 volume 100 speed 100 pan 50'
+expect 'actor 1 condition 3 = 1'
+expect 'monster 1 condition 3 = 1'
+expect 'switch 4 = on'
+expect 'message 2: there'
 expect 'done: 1 stubbed call(s), 1 fault(s)'
 [ "$status" = 3 ] || { echo "FAIL: exit status $status, expected 3" >&2; exit 1; }
 echo 'dynrpg-host test: PASS'
