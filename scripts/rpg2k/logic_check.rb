@@ -866,6 +866,16 @@ check 'change-graphic and play-sound route commands apply' do
   eq [['bell', 90, 100, 50]], w.sounds
 end
 
+check 'a tile graphic keeps its whole index, apart from the fields packed beside it' do
+  c = Game::Character.new(0, 0)
+  c.move_speed = 5
+  c.move_frequency = 8
+  c.layer = 2
+  c.direction = 8
+  c.set_graphic(nil, 143)
+  eq [143, 5, 8, 2, 8], [c.graphic_index, c.move_speed, c.move_frequency, c.layer, c.direction]
+end
+
 check 'speed/frequency/through/transparency flags clamp at their bounds' do
   c = Game::Character.new(0, 0)
   # 5 is the internal scale's own max (real RPG_RT Move Speed 6, its own

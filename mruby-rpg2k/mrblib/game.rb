@@ -6444,11 +6444,11 @@ module Game
     F_JUMPED = 16
     F_OVERLAP_FORBIDDEN = 32
     TRANSPARENCY_SHIFT = 6 # 3 bits
-    MOVE_SPEED_SHIFT = 9 # 5 bits
-    MOVE_FREQUENCY_SHIFT = 14 # 5 bits
-    LAYER_SHIFT = 19 # 4 bits
-    DIRECTION_SHIFT = 23 # 4 bits
-    GRAPHIC_SHIFT = 27 # 3 bits: a CharSet's eight characters
+    MOVE_SPEED_SHIFT = 9 # 3 bits
+    MOVE_FREQUENCY_SHIFT = 12 # 4 bits
+    LAYER_SHIFT = 16 # 2 bits
+    DIRECTION_SHIFT = 18 # 4 bits
+    GRAPHIC_SHIFT = 22 # 8 bits: a CharSet slot, or an upper chip 0..143 for a tile graphic; ends at bit 29, a fixnum
 
     def through; @bits & F_THROUGH != 0; end
     def facing_locked; @bits & F_FACING_LOCKED != 0; end
@@ -6456,11 +6456,11 @@ module Game
     def animation_stopped; @bits & F_ANIMATION_STOPPED != 0; end
     def overlap_forbidden; @bits & F_OVERLAP_FORBIDDEN != 0; end
     def transparency; (@bits >> TRANSPARENCY_SHIFT) & 7; end
-    def move_speed; (@bits >> MOVE_SPEED_SHIFT) & 31; end
-    def move_frequency; (@bits >> MOVE_FREQUENCY_SHIFT) & 31; end
-    def layer; (@bits >> LAYER_SHIFT) & 15; end
+    def move_speed; (@bits >> MOVE_SPEED_SHIFT) & 7; end
+    def move_frequency; (@bits >> MOVE_FREQUENCY_SHIFT) & 15; end
+    def layer; (@bits >> LAYER_SHIFT) & 3; end
     def direction; (@bits >> DIRECTION_SHIFT) & 15; end
-    def graphic_index; (@bits >> GRAPHIC_SHIFT) & 7; end
+    def graphic_index; (@bits >> GRAPHIC_SHIFT) & 255; end
 
     def through=(v); flag(F_THROUGH, v); end
     def facing_locked=(v); flag(F_FACING_LOCKED, v); end
@@ -6468,9 +6468,9 @@ module Game
     def animation_stopped=(v); flag(F_ANIMATION_STOPPED, v); end
     def overlap_forbidden=(v); flag(F_OVERLAP_FORBIDDEN, v); end
     def transparency=(v); field(TRANSPARENCY_SHIFT, 7, v); end
-    def move_speed=(v); field(MOVE_SPEED_SHIFT, 31, v); end
-    def move_frequency=(v); field(MOVE_FREQUENCY_SHIFT, 31, v); end
-    def layer=(v); field(LAYER_SHIFT, 15, v); end
+    def move_speed=(v); field(MOVE_SPEED_SHIFT, 7, v); end
+    def move_frequency=(v); field(MOVE_FREQUENCY_SHIFT, 15, v); end
+    def layer=(v); field(LAYER_SHIFT, 3, v); end
     def direction=(v); field(DIRECTION_SHIFT, 15, v); end
     # The map event id this character mirrors (Scene::Map#build_event), or
     # Scene::Map::MOVE_TARGET_PLAYER (10001) for the party's own forced
@@ -6540,7 +6540,7 @@ module Game
 
     def set_graphic(name, index)
       @graphic_name = name
-      field(GRAPHIC_SHIFT, 7, index)
+      field(GRAPHIC_SHIFT, 255, index)
     end
 
     # Tile [x, y] one step from (px, py) in numpad direction `dir`.
