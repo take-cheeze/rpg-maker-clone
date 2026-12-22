@@ -65,7 +65,13 @@ ERR_KIND=${MRBBC_ERROR_KIND_BYTES:-64} ERR_MSG=${MRBBC_ERROR_MESSAGE_BYTES:-128}
 # The deepest block nesting of the world (4 gives the one it has, 2, room to grow; the lowering refuses a deeper block): every closure
 # and every block record on the stack keeps that many frames.
 MAX_DEPTH=${MRBBC_MAX_DEPTH:-4}
-COMMON_FLAGS="$CPU -Os $LTO -DMRBBC_ERROR_KIND_BYTES=$ERR_KIND -DMRBBC_ERROR_MESSAGE_BYTES=$ERR_MSG -DMRBBC_MAX_DEPTH=$MAX_DEPTH -fmerge-all-constants -ffunction-sections -fdata-sections -DMRBBC_VALUE=4 -DRPGMAKER_MRBBC=1 -DNFCX_PRESYM_EXTERN=1 -DMRBBC_GC_CONSERVATIVE=1 -DMRBBC_BUILTIN_SETJMP=1 ${MRBBC_EXTRA_FLAGS:-} -DSTBI_NO_THREAD_LOCALS $BOARD_DEFS"
+# WIO_RC=1 selects reference counting without tracing GC (precise roots).
+if [ "${WIO_RC:-0}" = 1 ]; then
+  GC_CONSERVATIVE=0
+else
+  GC_CONSERVATIVE=1
+fi
+COMMON_FLAGS="$CPU -Os $LTO -DMRBBC_ERROR_KIND_BYTES=$ERR_KIND -DMRBBC_ERROR_MESSAGE_BYTES=$ERR_MSG -DMRBBC_MAX_DEPTH=$MAX_DEPTH -fmerge-all-constants -ffunction-sections -fdata-sections -DMRBBC_VALUE=4 -DRPGMAKER_MRBBC=1 -DNFCX_PRESYM_EXTERN=1 -DMRBBC_GC_CONSERVATIVE=$GC_CONSERVATIVE -DMRBBC_BUILTIN_SETJMP=1 ${MRBBC_EXTRA_FLAGS:-} -DSTBI_NO_THREAD_LOCALS $BOARD_DEFS"
 
 # 1. The Ruby compiler: nfcxx's mrbc_rb (Ruby >= 3.4 with Prism), or the one MRBC names.
 mrbc="${MRBC:-$nfcxx/bc2cpp/tools/mrbc_rb/bin/mrbc_rb}"
@@ -176,7 +182,8 @@ NFCXX="$nfcxx" ruby -e '
   # --strip-symtab (in place of --sym-ids): names are indexed into mrbbc_symtab without a name string per symbol
   prune = ENV["WIO_MRBBC_PRUNE"] == "0" ? [] : ["--prune-uncalled", "--keep-names=#{work}/keep_names.txt"]
   entries = %w[initialize/1 main_loop/0 current_scene_name/0].map { |name| "--entry-point=RPG2k##{name}" }
-  args = entries + ["--value=4", "--pointer=4", "--no-ic", "--call-error-bytes=#{err_bytes}", "--max-depth=#{max_depth}", "--no-ver-loops", "--no-ver-regions", "--no-enter-inline", "--no-rt-direct", "--shared-dispatch", "--flat-dispatch", "--no-flt-inline", "--no-mul-inline", "--no-live-roots", "--strip-symtab", "--def-rows3", "--sym-map=#{work}/sym_map.txt", "--ivar-slot-hints", "--without-gem=mruby-time", "--without-gem=mruby-proc-ext", "--static-mixins"] + static_const + acc_hints.to_s.split + ENV.fetch("MRBBC_LOWER_EXTRA", "").split + prune + native_owners_flag + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]
+  rc_flags = ENV["WIO_RC"] == "1" ? ["--rc-heap-counts"] : []
+  args = entries + ["--value=4", "--pointer=4", "--no-ic", "--call-error-bytes=#{err_bytes}", "--max-depth=#{max_depth}", "--no-ver-loops", "--no-ver-regions", "--no-enter-inline", "--no-rt-direct", "--shared-dispatch", "--flat-dispatch", "--no-flt-inline", "--no-mul-inline", "--no-live-roots", "--strip-symtab", "--def-rows3", "--sym-map=#{work}/sym_map.txt", "--ivar-slot-hints", "--without-gem=mruby-time", "--without-gem=mruby-proc-ext", "--static-mixins"] + static_const + rc_flags + acc_hints.to_s.split + ENV.fetch("MRBBC_LOWER_EXTRA", "").split + prune + native_owners_flag + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]
   ir = IO.popen([lower, *args], &:read)
   abort("mrbbc_lower failed") unless $?.success?
   File.write("#{work}/world.ir", ir)
@@ -193,8 +200,6 @@ ruby "$nfcxx/scripts/pathb-c-emit.rb" --presym="$presym/nfcx_presym.h" --pack-ca
 RT_FLAGS=(
   # mruby's strings and ENV, as the VM build's (scripts/mrbbc/desktop.rb)
   -DMRBBC_ENC_MRUBY=1 -DMRBBC_ENV_WRITABLE=1
-  # Collect before transient title objects fill the pool and crowd out native graphics allocations.
-  -DMRBBC_GC_MIN_THRESHOLD=4096 -DMRBBC_GC_GROWTH_PERCENT=6
   -DMRBBC_HOST_IO=1
   # the lowering's --def-rows3: the world is one module
   -DMRBBC_DEF_ROWS3=1
@@ -209,6 +214,12 @@ RT_FLAGS=(
   -include "$work/mrbbc_used.h"
 )
 [ -n "${MRBBC_RT_EXTRA:-}" ] && read -r -a _rt_extra <<< "$MRBBC_RT_EXTRA" && RT_FLAGS+=("${_rt_extra[@]}")
+if [ "${WIO_RC:-0}" = 1 ]; then
+  RT_FLAGS+=(-DMRBBC_RC=1 -DMRBBC_RC_DEFERRED=1 -DMRBBC_RC_CYCLES=1)
+else
+  # Collect before transient title objects fill the pool and crowd out native graphics allocations.
+  RT_FLAGS+=(-DMRBBC_GC_MIN_THRESHOLD=4096 -DMRBBC_GC_GROWTH_PERCENT=6)
+fi
 ruby "$nfcxx/scripts/mrbbc-used-builtins.rb" "$work/world.ir" "$rt" > "$work/mrbbc_used.h"
 rm -rf "$work/rx_objs"
 mkdir -p "$work/rx_objs"
@@ -339,7 +350,8 @@ cp -r "$compat"/* "$wio_out/include/"
 # The firmware's own sources include these headers without the -D flags above: the staged mrbrt.h pins the value layout and
 # the collector mode (and the call-error record's size) the library was built with, or the two halves disagree on MV's size.
 {
-  printf '#ifndef MRBBC_VALUE\n#define MRBBC_VALUE 4\n#endif\n#ifndef MRBBC_GC_CONSERVATIVE\n#define MRBBC_GC_CONSERVATIVE 1\n#endif\n'
+  printf '#ifndef MRBBC_VALUE\n#define MRBBC_VALUE 4\n#endif\n#ifndef MRBBC_GC_CONSERVATIVE\n#define MRBBC_GC_CONSERVATIVE %d\n#endif\n' "$GC_CONSERVATIVE"
+  [ "${WIO_RC:-0}" = 1 ] && printf '#ifndef MRBBC_RC\n#define MRBBC_RC 1\n#endif\n#ifndef MRBBC_RC_DEFERRED\n#define MRBBC_RC_DEFERRED 1\n#endif\n#ifndef MRBBC_RC_CYCLES\n#define MRBBC_RC_CYCLES 1\n#endif\n'
   printf '#ifndef MRBBC_ERROR_KIND_BYTES\n#define MRBBC_ERROR_KIND_BYTES %d\n#endif\n#ifndef MRBBC_ERROR_MESSAGE_BYTES\n#define MRBBC_ERROR_MESSAGE_BYTES %d\n#endif\n' "$ERR_KIND" "$ERR_MSG"
   cat "$rt/mrbrt.h"
 } > "$wio_out/include/mrbrt.h"
