@@ -15403,6 +15403,23 @@ check 'battle: a Death-curing skill revives an ally KO\'d by a basic attack' do
   eq 32, victim.hp, 'revival layers the heal on the 1 HP cure floor'
 end
 
+check 'a knockout clears attribute-defence shifts but keeps the base ranks' do
+  # apply_knockout_reset's own doc: KO clears the *shift* a skill applied
+  # (attribute_shift.clear() in the ported reference), not the row's base
+  # ranks. Wiping attr_ranks to [] made apply_attr_multiplier fall back to
+  # rank 2 (C) for every attribute, silently changing a rank-A (or any
+  # non-default) battler's resistance until its next shift.
+  foe = combatant('Foe', 10, 0, 5, 10)
+  foe.attr_base_ranks = [nil, 0] # attribute 1 at rank A (100%)
+  foe.attr_ranks = [nil, 1]      # ...shifted down one by a skill
+  foe.hp = 0 # knocked out
+  bat = Game::Battle.new([combatant('Hero', 100, 0, 20, 100)], [foe], Game::Rng.new(1))
+  bat.send(:apply_knockout_reset, foe)
+  eq [nil, 0], foe.attr_ranks, 'the base rank survives the knockout reset'
+  eq 300, bat.send(:apply_attr_multiplier, 100, [1], foe),
+     'attribute 1 still scales at rank A (300%) after the KO'
+end
+
 check 'Party#item_all_allies? flags a whole-party item (scope 1)' do
   st = item_party({ 5 => fake_item(type: 6, scope: 1, rhp: 20),
                     6 => fake_item(type: 6, scope: 0, rhp: 20) })
@@ -15968,11 +15985,12 @@ check 'a lethal attack also resets stat modifiers and attribute-rank shifts, ' \
 
   bat.send(:deal_attack, hero, foe)
   ok foe.dead?, 'the hit was lethal'
+  eq({ 1 => 2 }, foe.attr_ranks,
+     'the shift was cleared back to the base rank, not wiped to []')
   eq 0, foe.atk_mod
   eq 0, foe.def_mod
   eq 0, foe.spi_mod
   eq 0, foe.agi_mod
-  eq([], foe.attr_ranks, 'the attribute shift was cleared too, not just the raw stat mods')
 
   # Revival does not restore any of it either, matching the gauge above
   # (per a reference implementation, not independently confirmed under wine).
@@ -19574,6 +19592,24 @@ def geared_party(items, strong_defence = false)
   row.strong_defence = strong_defence
   db = FakeActorDB.new({ 1 => row }, [1], items)
   Game::State.new(Game::Party.new(db), 1, 0, 0)
+end
+
+check 'attribute flag arrays decoded as 0/1 integers (real LCF data) only match set flags' do
+  # The flag-array readers (`skill_attributes`, `weapon_attributes`,
+  # `weapon_roll_data`) read 0/1 byte arrays from the database, where 0 is
+  # truthy in Ruby -- a bare `if on` matches every attribute, not just the
+  # flagged ones. The boolean fixtures above mask it; integer flags do not.
+  skills = { 7 => fake_skill(name: 'Ice', scope: 0, power: 20, mrate: 40,
+                             attribute_effects: [0, 1, 0]) } # element 2 only
+  st = skill_party(skills)
+  eq [2], st.party.skill_attributes(st.party.db_skill(7))
+
+  items = { 10 => fake_item(type: 1, name: 'Frost Blade', attribute_set: [0, 1, 0]) }
+  gst = geared_party(items)
+  hero = gst.party.leader
+  hero.equip([10, 0, 0, 0, 0])
+  eq [2], hero.weapon_attributes, 'only the flagged attribute, not all three'
+  eq [2], hero.weapon_roll_data(gst.party.db_item(10))[:atk_attrs]
 end
 
 check 'battle: a solo 二刀流 weapon does not swing twice' do

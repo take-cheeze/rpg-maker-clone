@@ -172,6 +172,20 @@ check 'a dead battler does not charge or become ready' do
   eq false, dead.gauge_full?
 end
 
+check 'a dead battler does not contribute its AGI to the gauge sum' do
+  # The sum is over battlers in play only: with the dead AGI-50 battler
+  # excluded, the living AGI-10 battler is the whole field --
+  # 300000 / (1000 / 11) = 3333/frame. Counting the corpse's AGI (6000)
+  # would slow it to 300000 / (6000 / 11) = 550/frame.
+  dead = combatant('Dead', 1, 1, 50, 1)
+  dead.hp = 0
+  live = combatant('Live', 1, 1, 10, 1)
+  bat2 = Game::Battle.new([dead], [live], Game::Rng.new(1))
+  bat2.battle_type = 2
+  bat2.advance_gauges(1)
+  eq 3333, live.gauge, 'the living battler charges as if the dead one were gone'
+end
+
 check 'a do-nothing-restricted ally never charges (ported from a reference ' \
       'implementation\'s can-act gate, NOT independently confirmed against ' \
       'genuine RPG_RT under wine)' do

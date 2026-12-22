@@ -483,7 +483,9 @@ module Game
       set = LCF.field(sk, :attribute_effects)
       return [] unless set
       ids = []
-      set.each_with_index { |on, i| ids << (i + 1) if on }
+      # 0/1 bytes from the database: 0 is truthy in Ruby, so the flag must
+      # be tested for nonzero, like #skill_state_ids' own guard.
+      set.each_with_index { |on, i| ids << (i + 1) if on && on != 0 }
       ids
     end
 
