@@ -1,0 +1,1 @@
+- **Tyrano (mvjs)**: mouse clicks now hit-test `elementsFromPoint` to trigger clicked `.event-setting-element` targets (links/buttons) before falling back to the event-click layer, so pointer input can activate choice/button elements.

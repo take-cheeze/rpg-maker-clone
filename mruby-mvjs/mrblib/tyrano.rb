@@ -1561,6 +1561,33 @@ class Tyrano
   g.__tyranoAddCSS = function (text) { parseCSS(text); };
   g.__tyranoRuleCount = function () { return cssRules.length; };
 
+  // ---- hit testing --------------------------------------------------------
+  function _mvVisible(el) {
+    if (!el || el.nodeType !== 1) return false;
+    var st = el.style || {};
+    if (st.display === 'none' || st.visibility === 'hidden') return false;
+    if (st.opacity !== undefined && st.opacity !== '' && parseFloat(st.opacity) === 0) return false;
+    return true;
+  }
+  function _mvRect(el) {
+    if (el && el.getBoundingClientRect) return el.getBoundingClientRect();
+    return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
+  }
+  function _mvPointInRect(x, y, r) {
+    return r && r.width > 0 && r.height > 0 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+  }
+  function _mvElementsFromPoint(root, x, y, out) {
+    var kids = (root && root.childNodes) || [];
+    for (var i = 0; i < kids.length; i++) {
+      var c = kids[i];
+      if (!c || c.nodeType !== 1 || !_mvVisible(c)) continue;
+      var r = _mvRect(c);
+      var inside = _mvPointInRect(x, y, r);
+      if (inside) out.push(c);
+      _mvElementsFromPoint(c, x, y, out);
+    }
+  }
+
   // ---- install into the host document ------------------------------------
   var origCreateElement = doc.createElement ? doc.createElement.bind(doc) : null;
   doc.createElement = function (tag) {
@@ -1586,6 +1613,19 @@ class Tyrano
   doc.documentElement = doc.documentElement || makeElement('html');
   if (doc.head && doc.head.parentNode !== doc.documentElement) addChild(doc.documentElement, doc.head);
   if (doc.body && doc.body.parentNode !== doc.documentElement) addChild(doc.documentElement, doc.body);
+  doc.elementsFromPoint = function (x, y) {
+    x = Number(x) || 0; y = Number(y) || 0;
+    var root = doc.body || doc.documentElement || doc;
+    var out = [];
+    _mvElementsFromPoint(root, x, y, out);
+    out.reverse();
+    if (out.indexOf(root) < 0) out.push(root);
+    return out;
+  };
+  doc.elementFromPoint = function (x, y) {
+    var list = doc.elementsFromPoint(x, y);
+    return list.length ? list[0] : (doc.body || doc.documentElement || null);
+  };
   doc.getElementById = function (id) {
     var found = null;
     walk(doc.documentElement || doc.body || doc, function (n) {
@@ -2359,6 +2399,15 @@ class Tyrano
     s.to_s.gsub(/['\\]/) { |c| "\\#{c}" }
   end
 
+  def click_js(x, y)
+    "(function(){var x=#{x.to_i},y=#{y.to_i};var ev={type:'click',button:0,pageX:x,pageY:y,clientX:x,clientY:y};" +
+      "var targets=(document.elementsFromPoint?document.elementsFromPoint(x,y):[]);" +
+      "var hit=null; for(var i=0;i<targets.length;i++){var t=targets[i]; if(!t) continue;" +
+      "if(t.className && String(t.className).indexOf('event-setting-element')>=0){hit=t; break;} }" +
+      "if(hit){ $(hit).trigger(ev); return; }" +
+      "var lec=document.querySelector('.layer_event_click'); if(lec){ $(lec).trigger('click'); } else { $(document).trigger(ev); } })();"
+  end
+
   # Bridge RGSS::Input's pointer into Tyrano's DOM mouse events. A fresh left
   # press sends mousedown on `document` and clicks the event layer (the
   # engine's click-to-advance / tap path, the same one its virtual mouse
@@ -2377,7 +2426,7 @@ class Tyrano
       @mouse_down = down
       if down
         js << self.class.mouse_event_js("mousedown", x, y)
-        js << "$('.layer_event_click').trigger('click');"
+        js << click_js(x, y)
       else
         js << self.class.mouse_event_js("mouseup", x, y)
       end
