@@ -2272,20 +2272,45 @@ class Tyrano
     $stderr.puts "[Tyrano] audio error: #{e.message}"
   end
 
+  def screen_size
+    w = self.class::WIDTH
+    h = self.class::HEIGHT
+    return [w, h] unless self.class.js_available?
+    begin
+      sw = MV::JS.eval("(function(){try{var c=TYRANO&&TYRANO.kag&&TYRANO.kag.config; return c?parseInt(c.scWidth,10):0;}catch(e){return 0;}})()")
+      sh = MV::JS.eval("(function(){try{var c=TYRANO&&TYRANO.kag&&TYRANO.kag.config; return c?parseInt(c.scHeight,10):0;}catch(e){return 0;}})()")
+      sw = sw.to_i
+      sh = sh.to_i
+      w = sw if sw > 0
+      h = sh if sh > 0
+    rescue StandardError
+    end
+    [w, h]
+  end
+
   def create_screen
     return unless self.class.js_available?
-    @screen_bitmap = RGSS::Bitmap.new(self.class::WIDTH, self.class::HEIGHT)
+    w, h = screen_size
+    @screen_w = w
+    @screen_h = h
+    @screen_bitmap = RGSS::Bitmap.new(w, h)
     @screen_sprite = RGSS::Sprite.new
     @screen_sprite.bitmap = @screen_bitmap
     @screen_sprite.z = 0
-    h = MV::JS.eval("(typeof __tyranoScreenCreate === 'function') ? __tyranoScreenCreate(#{self.class::WIDTH}, #{self.class::HEIGHT}) : 0")
-    @screen_handle = h.to_i
+    handle = MV::JS.eval("(typeof __tyranoScreenCreate === 'function') ? __tyranoScreenCreate(#{w}, #{h}) : 0")
+    @screen_handle = handle.to_i
   rescue StandardError => e
     $stderr.puts "[Tyrano] screen create error: #{e.message}"
   end
 
   def present_frame
     return unless @screen_bitmap && @screen_handle && @screen_handle > 0
+    # Recreate screen if the engine reports a different configured size after boot.
+    w, h = screen_size
+    if (w != @screen_w || h != @screen_h) && w > 0 && h > 0
+      create_screen
+      return unless @screen_bitmap && @screen_handle && @screen_handle > 0
+    end
     MV::JS.eval("(typeof __tyranoPaintFrame === 'function') ? __tyranoPaintFrame() : null")
     MV::JS.present(@screen_bitmap, @screen_handle)
   rescue StandardError => e
