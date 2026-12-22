@@ -172,7 +172,9 @@ if closed_flags.any? { |f| f.start_with?('--prune-uncalled') }
 end
 # LCF's event accessors, called from the closed world without a native's frame (lcf_modfn.cxx defines the entries, declared in
 # the header the world's C includes)
-modfn_h = File.read(File.join(ROOT, 'scripts/mrbbc/include/nfcx_modfn_shims.h'))
+# (copied, as that directory's nfcx_presym.h is not this build's)
+FileUtils.cp(File.join(ROOT, 'scripts/mrbbc/include/nfcx_modfn_shims.h'), gen)
+modfn_h = File.read(File.join(gen, 'nfcx_modfn_shims.h'))
 modfn = modfn_h.scan(/^int nfcx_modfn_(lcf_(\w+))\(MV\* ret,\s+([^)]*)\);/)
                .map { |symbol, method, params| "LCF #{method} #{symbol} #{params.split(',').size}" }
 raise 'nfcx_modfn_shims.h has a declaration not of the form read here' unless modfn.size == modfn_h.scan(/^int /).size
@@ -365,7 +367,7 @@ worlds = { 'closed' => work, 'xp' => xp_work }
 world_objects = worlds.map do |prefix, dir|
   obj = File.join(dir, 'world.c.o')
   renames = ENTRIES.map { |n| "-D#{n}=#{prefix}_#{n.delete_prefix('mrbbc_').delete_prefix('mrb_')}" }
-  jobs << [*CC, '-std=gnu99', world_opt, '-w', *defines, "-I#{RT}", *renames, '-c', File.join(dir, 'world.c'),
+  jobs << [*CC, '-std=gnu99', world_opt, '-w', *defines, "-I#{RT}", "-I#{gen}", *renames, '-c', File.join(dir, 'world.c'),
            '-o', obj]
   [prefix, obj]
 end
