@@ -1,0 +1,1 @@
+- DynRPG DLL plugins can run without Wine: `tools/dynrpg-emu` runs them in an x86 emulator and stands in for `dynrpg-host`.
