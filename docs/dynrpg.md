@@ -7,8 +7,8 @@ ported plugin, a Comment of the form
 
 - Parameters follow DynRPG's event-comment rules: numbers (integers; a fraction is dropped), `"strings"` (`""` is a
   quote), tokens, `V12` / `VV12` variable references and `N3` / `NV3` actor names.
-- `Game::DynRPG.add_plugin(obj)` adds a plugin object; `on_new_game(state)` and `on_frame(state)` (DynRPG's
-  `onNewGame` / `onFrame`) are called if it defines them.
+- `Game::DynRPG.on_new_game { |state| }` and `on_frame { |state| }` register blocks for DynRPG's `onNewGame` and
+  `onFrame`.
 - An `@command` that nothing claims is logged once and skipped.
 - Not supported: the C++ callbacks (`onDrawScreen`, `onEventCommand`, ...) and the `RPG::*` game objects.
 

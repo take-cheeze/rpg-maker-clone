@@ -128,22 +128,27 @@ module Game
 
     @handlers = {}
     @warned = {}
-    @plugins = []
+    @new_game_hooks = []
+    @frame_hooks = []
 
     class << self
-      # Adds a plugin object. It may define `on_new_game(state)` and `on_frame(state)` (DynRPG's onNewGame and
-      # onFrame, run once per map-scene update); callbacks it lacks are skipped.
-      def add_plugin(plugin)
-        @plugins << plugin
+      # DynRPG's onNewGame and onFrame (the latter once per map-scene update); the block gets the state. Blocks,
+      # not methods on a plugin object: a pruned build refuses a send of a name no class defines.
+      def on_new_game(&block)
+        @new_game_hooks << block
+      end
+
+      def on_frame(&block)
+        @frame_hooks << block
       end
 
       def new_game(state)
         Game::DynRPG::Bridge.new_game(state)
-        @plugins.each { |p| p.on_new_game(state) if p.respond_to?(:on_new_game) }
+        @new_game_hooks.each { |h| h.call(state) }
       end
 
       def frame(state)
-        @plugins.each { |p| p.on_frame(state) if p.respond_to?(:on_frame) }
+        @frame_hooks.each { |h| h.call(state) }
       end
 
       # Registers +block+ for `@name`; it gets `(params, interpreter)` and may call any Interpreter reader.
@@ -159,7 +164,8 @@ module Game
       def clear
         @handlers = {}
         @warned = {}
-        @plugins = []
+        @new_game_hooks = []
+        @frame_hooks = []
       end
 
       # Runs the comment +text+ (lines joined by "\n"). Returns true when a plugin handled it; a plain comment, or
