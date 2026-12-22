@@ -41,3 +41,6 @@
 	path = 3rd/fatfs
 	url = https://github.com/abbrev/fatfs.git
 	shallow = true
+[submodule "3rd/tiny386"]
+	path = 3rd/tiny386
+	url = https://github.com/hchunhui/tiny386.git

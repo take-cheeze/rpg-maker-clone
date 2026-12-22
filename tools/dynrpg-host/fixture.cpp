@@ -126,6 +126,13 @@ static void objects(const char* next_line, const char* data) {
                : "cc", "memory");
 }
 
+// `@root N`: floating point, which an emulator can get wrong or skip.
+static void root(double value) {
+  double result;
+  asm volatile("fsqrt" : "=t"(result) : "0"(value));
+  printf("fixture: root %d\n", static_cast<int>(result * 1000));
+}
+
 // `@len ID, "text"`: stores the length of a Delphi string made from the text.
 __declspec(dllexport) bool onComment(const char* raw,
                                      const Comment* parsed,
@@ -135,6 +142,10 @@ __declspec(dllexport) bool onComment(const char* raw,
                                      int,
                                      int,
                                      int*) {
+  if (!strcmp(parsed->command, "root")) {
+    root(parsed->parameters[0].number);
+    return false;
+  }
   if (!strcmp(parsed->command, "hero")) {
     hero(static_cast<int>(parsed->parameters[0].number));
     return false;

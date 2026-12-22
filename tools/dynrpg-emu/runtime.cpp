@@ -3,7 +3,6 @@
 #include <dirent.h>
 #include <fnmatch.h>
 #include <sys/stat.h>
-#include <unicorn/x86.h>
 
 #include <algorithm>
 #include <cctype>
@@ -402,7 +401,7 @@ uint32_t Runtime::emit(uint32_t handle, const std::string& text) {
 
 void Runtime::add_stdio() {
   Machine& m = machine_;
-  const uint32_t esp = UC_X86_REG_ESP;
+  const Register esp = ESP;
   add_c("printf", [this, &m, esp](Frame& f) {
     const uint32_t out = iob_ + FILE_SIZE;
     return emit(out, format(f.arg(0), m.reg(esp) + 8));

@@ -1,7 +1,5 @@
 // dynrpg-host's `--serve` mode without Windows: the plugin DLLs run in an x86
 // emulator, against the same stand-in for the parts of RPG_RT 1.08 they touch.
-#include <unicorn/x86.h>
-
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -87,13 +85,8 @@ class Game {
   uint32_t party_[MAX_PARTY] = {};
   uint32_t parsed_ = 0, script_line_ = 0, script_data_ = 0, next_line_ = 0;
   uint32_t keep_ = 0;
-  // Code the running callback read or patched.
-  struct Access {
-    uint32_t begin, end;
-    bool wrote;
-  };
-  std::vector<Access> patches_;
-  void record_patch(uint32_t at, uint32_t size, bool wrote);
+  // The code range as it was, to tell what a callback patched.
+  std::string code_;
   void report_patches();
   std::string kept_;  // what onSaveGame handed over
 };
@@ -117,6 +110,8 @@ Game::Game() {
 void Game::build_rpg_rt() {
   // The code is only ever trapped; the pointer globals after it are data.
   m.map(CODE_BEGIN - 0x1000, GLOBALS_END - CODE_BEGIN + 0x1000);
+  code_.assign(CODE_END - CODE_BEGIN, '\xFF');  // invalid instructions
+  m.write(CODE_BEGIN, code_.data(), code_.size());
   for (const Stub& s : STUBS) {
     Trap trap;
     trap.name = s.name;
@@ -126,17 +121,12 @@ void Game::build_rpg_rt() {
       const uint32_t result = implemented(s.address, f, done);
       if (!done)
         printf("stub: %06X %s (eax=%08X edx=%08X ecx=%08X)\n", s.address,
-               s.name, f.reg(UC_X86_REG_EAX), f.reg(UC_X86_REG_EDX),
-               f.reg(UC_X86_REG_ECX));
-      m.set(UC_X86_REG_EDX, 0);
+               s.name, f.reg(EAX), f.reg(EDX), f.reg(ECX));
+      m.set(EDX, 0);
       return result;
     };
     stubs_.emplace_back(s.address, std::move(trap));
   }
-  m.watch(CODE_BEGIN, CODE_END - 1,
-          [this](uint32_t at, uint32_t size, bool wrote) {
-            record_patch(at, size, wrote);
-          });
   m.trap_range(CODE_BEGIN, CODE_END - 1,
                [this](uint32_t at) { return rpg_rt(at); });
 
@@ -208,7 +198,7 @@ const Trap* Game::rpg_rt(uint32_t address) {
 
 // The RPG_RT routines that do real work; the rest only return 0.
 uint32_t Game::implemented(uint32_t address, Frame& f, bool& done) {
-  const uint32_t eax = f.reg(UC_X86_REG_EAX), edx = f.reg(UC_X86_REG_EDX);
+  const uint32_t eax = f.reg(EAX), edx = f.reg(EDX);
   done = true;
   switch (address) {
     case 0x4027AC: {  // DArray reallocate
@@ -228,7 +218,7 @@ uint32_t Game::implemented(uint32_t address, Frame& f, bool& done) {
       assign_string(eax, edx);
       return 0;
     case 0x4045DC: {
-      const int length = int(f.reg(UC_X86_REG_ECX));
+      const int length = int(f.reg(ECX));
       new_string(eax, length > 0 ? m.bytes(edx, length) : "");
       return 0;
     }
@@ -443,22 +433,28 @@ void Game::on_party(const char* list) {
   }
 }
 
-void Game::record_patch(uint32_t at, uint32_t size, bool wrote) {
-  for (Access& a : patches_)
-    if (a.wrote == wrote && at + 4 >= a.begin && at <= a.end + 4) {
-      a.begin = std::min(a.begin, at);
-      a.end = std::max(a.end, at + size);
-      return;
-    }
-  if (patches_.size() < 256)
-    patches_.push_back({at, at + size, wrote});
-}
-
+// Writes only: the CPU does not tell of reads.
 void Game::report_patches() {
-  for (const Access& a : patches_)
-    printf("patch: %s code at %06X..%06X\n", a.wrote ? "wrote" : "read",
-           a.begin, a.end - 1);
-  patches_.clear();
+  const std::string now = m.bytes(CODE_BEGIN, code_.size());
+  if (now == code_)
+    return;
+  for (size_t i = 0; i < now.size(); ++i) {
+    if (now[i] == code_[i])
+      continue;
+    size_t last = i;
+    for (size_t j = i + 1; j < now.size() && j <= last + 4; ++j)
+      if (now[j] != code_[j])
+        last = j;
+    printf("patch: wrote code at %06X..%06X\n", uint32_t(CODE_BEGIN + i),
+           uint32_t(CODE_BEGIN + last));
+    i = last;
+  }
+  code_ = now;
+  // A patch is never run, but must not stop a routine from being trapped.
+  for (const auto& stub : stubs_) {
+    m.w16(stub.first, 0xFFFF);
+    code_.replace(stub.first - CODE_BEGIN, 2, 2, '\xFF');
+  }
 }
 
 // Runs one plugin callback; false if it faulted and was abandoned.

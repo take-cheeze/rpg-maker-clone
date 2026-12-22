@@ -1,12 +1,18 @@
 # dynrpg-emu
 
 [`dynrpg-host --serve`](../dynrpg-host/README.md) without Wine: a native program that runs
-[DynRPG](https://github.com/CherryDT/DynRPG) plugin DLLs in the [Unicorn](https://www.unicorn-engine.org/) x86
-emulator and speaks the same protocol, so the engine uses it unchanged ([docs/dynrpg.md](../../docs/dynrpg.md)).
-It needs g++ and libunicorn; the test also needs the i686 MinGW compiler for its plugin.
+[DynRPG](https://github.com/CherryDT/DynRPG) plugin DLLs on the [tiny386](https://github.com/hchunhui/tiny386)
+x86 interpreter (BSD-3-Clause, `3rd/tiny386`) and speaks the same protocol, so the engine uses it unchanged ([docs/dynrpg.md](../../docs/dynrpg.md)).
+It needs gcc and g++; the test also needs the i686 MinGW compiler for its plugin.
 
 ```bash
 tools/dynrpg-emu/test.bash build/dynrpg-emu
+```
+
+It also builds as WebAssembly (needs Emscripten), checked under Node only; the engine cannot call it in a browser yet:
+
+```bash
+tools/dynrpg-emu/wasm.bash build/dynrpg-emu
 ```
 
 The plugin's code runs only inside the emulator. It reaches the host through the imports in `runtime.cpp`: files
@@ -16,6 +22,9 @@ narrows what a DLL can do but is not an audited sandbox; still load only DLLs yo
 Limits, beyond those of `dynrpg-host`:
 
 - Only the `--serve` mode.
+- Of a plugin's patches to RPG_RT's code, reads and writes of the bytes already there go unreported.
+- The interpreter's floating point is incomplete (double precision, no exceptions), and it was not written for
+  hostile code: an instruction it cannot handle may end the whole host.
 - An import that `runtime.cpp` lacks abandons the callback that calls it, and is named in the output. A plugin
   needing another DLL (such as `libcurl.dll`) does not load.
 - No window or keyboard: keys read as up.

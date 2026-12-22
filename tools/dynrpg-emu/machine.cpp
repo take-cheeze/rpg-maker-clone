@@ -1,9 +1,14 @@
 #include "machine.hpp"
 
-#include <unicorn/x86.h>
-
+#include <algorithm>
+#include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+
+extern "C" {
+#include "i386.h"
+}
 
 namespace {
 
@@ -16,11 +21,32 @@ const uint32_t REAL_VALUE = TRAPS + TRAPS_SIZE - 16;  // a double
 const uint32_t REAL_RETURN = REAL_VALUE - 16;  // fld qword [REAL_VALUE]; ret
 const uint32_t MAX_IMAGE = 0x4000000;
 // A runaway callback is abandoned after this long.
-const uint64_t CALL_TIMEOUT_US = 10 * 1000 * 1000;
+const std::chrono::seconds CALL_TIMEOUT(10);
+const int SLICE = 10000;  // instructions between looks at the clock
 
-void check(uc_err error, const char* what) {
-  if (error != UC_ERR_OK)
-    throw GuestError(std::string(what) + ": " + uc_strerror(error));
+// Guest addresses are sparse, so they are paged onto this much host memory.
+const uint32_t PHYSICAL_SIZE = 0x10000000;
+const uint32_t PAGE = 0x1000, DIRECTORY = PAGE;  // physical address of the PD
+const int PENTIUM = 6;
+const uint32_t CR0_PE = 1, CR0_MP = 2, CR0_NE = 0x20, CR0_PG = 0x80000000;
+const int EX_UD = 6, EX_PF = 14;
+const uint16_t FS_SELECTOR = 8, FLAT_SELECTOR = 16;
+
+// Port I/O leads nowhere.
+u8 no_read8(void*, int) {
+  return 0xFF;
+}
+u16 no_read16(void*, int) {
+  return 0xFFFF;
+}
+u32 no_read32(void*, int) {
+  return 0xFFFFFFFF;
+}
+void no_write8(void*, int, u8) {}
+void no_write16(void*, int, u16) {}
+void no_write32(void*, int, u32) {}
+int no_string(void*, int, uint8_t*, int, int) {
+  return 0;
 }
 
 uint32_t round_up(uint32_t value, uint32_t to) {
@@ -30,19 +56,39 @@ uint32_t round_up(uint32_t value, uint32_t to) {
 }  // namespace
 
 uint32_t Frame::arg(int index) const {
-  return machine.r32(machine.reg(UC_X86_REG_ESP) + 4 + 4 * index);
+  return machine.r32(machine.reg(ESP) + 4 + 4 * index);
 }
 
-uint32_t Frame::reg(int uc_register) const {
-  return machine.reg(uc_register);
+uint32_t Frame::reg(Register which) const {
+  return machine.reg(which);
 }
 
-Machine::Machine() : next_(HEAP) {
-  check(uc_open(UC_ARCH_X86, UC_MODE_32, &uc_), "cannot start the emulator");
+Machine::Machine() : used_pages_(DIRECTORY / PAGE + 1), next_(HEAP) {
+  // The core reads up to a word past an address it has checked.
+  physical_ = static_cast<uint8_t*>(calloc(1, PHYSICAL_SIZE + PAGE));
+  if (!physical_)
+    throw GuestError("out of memory");
+  pages_.resize(1 << 20);
+  CPU_CB* callbacks = nullptr;
+  cpu_ = cpui386_new(PENTIUM, reinterpret_cast<char*>(physical_), PHYSICAL_SIZE,
+                     &callbacks);
+  cpui386_enable_fpu(cpu_);
+  callbacks->io_read8 = no_read8;
+  callbacks->io_read16 = no_read16;
+  callbacks->io_read32 = no_read32;
+  callbacks->io_write8 = no_write8;
+  callbacks->io_write16 = no_write16;
+  callbacks->io_write32 = no_write32;
+  callbacks->io_read_string = no_string;
+  callbacks->io_write_string = no_string;
+
   map(HEAP, HEAP_SIZE);
   map(STACK, STACK_SIZE);
   map(TEB, 0x1000);
   map(TRAPS, TRAPS_SIZE);
+  // 0xFF 0xFF is an invalid instruction, so running any of this range stops.
+  const std::string invalid(TRAPS_SIZE, '\xFF');
+  write(TRAPS, invalid.data(), invalid.size());
 
   const uint8_t fld_ret[] = {0xDD, 0x05, 0, 0, 0, 0, 0xC3};
   write(REAL_RETURN, fld_ret, sizeof(fld_ret));
@@ -57,18 +103,22 @@ Machine::Machine() : next_(HEAP) {
   };
   const uint64_t table[] = {0, entry(TEB, 0xFFF, 0x4), entry(0, 0xFFFFF, 0xC)};
   write(TEB + 0x800, table, sizeof(table));
-  uc_x86_mmr gdtr = {0, TEB + 0x800, sizeof(table) - 1, 0};
-  check(uc_reg_write(uc_, UC_X86_REG_GDTR, &gdtr), "cannot set the GDT");
-  for (int segment : {UC_X86_REG_SS, UC_X86_REG_DS, UC_X86_REG_ES})
-    set(segment, 16);
-  set(UC_X86_REG_FS, 8);
+
+  CPUI386_State state = {};
+  for (u32& selector : state.seg)
+    selector = FLAT_SELECTOR;
+  state.seg[1] = 0;  // cs, whose low bits are the privilege level
+  state.flags = 2;
+  state.gdt_base = TEB + 0x800;
+  state.gdt_limit = sizeof(table) - 1;
+  state.cr0 = CR0_PE | CR0_MP | CR0_NE | CR0_PG;
+  state.cr3 = DIRECTORY;
+  cpui386_set_state(cpu_, &state);
+  if (!cpui386_load_seg(cpu_, 4, FS_SELECTOR))
+    throw GuestError("cannot set fs");
   w32(TEB, 0xFFFFFFFF);  // empty SEH chain
   w32(TEB + 0x18, TEB);
 
-  uc_hook hook;
-  check(uc_hook_add(uc_, &hook, UC_HOOK_MEM_INVALID,
-                    reinterpret_cast<void*>(&on_invalid), this, 1, 0),
-        "cannot hook");
   trap_range(TRAPS + 16, REAL_RETURN - 1, [this](uint32_t at) {
     const uint32_t index = (at - TRAPS) / 16 - 1;
     return at % 16 == 0 && index < traps_.size() ? &traps_[index] : nullptr;
@@ -76,28 +126,73 @@ Machine::Machine() : next_(HEAP) {
 }
 
 Machine::~Machine() {
-  uc_close(uc_);
+  cpui386_delete(cpu_);
+  ::free(physical_);
   for (Range* range : ranges_)
     delete range;
 }
 
+// The host keeps its own copy of the mapping: the guest can change the CPU's.
 void Machine::map(uint32_t at, uint32_t size) {
-  check(uc_mem_map(uc_, at, round_up(size, 0x1000), UC_PROT_ALL), "cannot map");
+  if (at % PAGE || size > PHYSICAL_SIZE)
+    throw GuestError("cannot map");
+  auto entry = [this](uint32_t physical) {
+    return reinterpret_cast<uint32_t*>(physical_ + physical);
+  };
+  auto page = [this] {
+    if (used_pages_ >= PHYSICAL_SIZE / PAGE)
+      throw GuestError("emulated memory exhausted");
+    return used_pages_++ * PAGE;
+  };
+  for (uint32_t done = 0; done < round_up(size, PAGE); done += PAGE) {
+    const uint32_t address = at + done;
+    uint32_t& physical = pages_[address / PAGE];
+    if (physical)
+      throw GuestError("cannot map: already in use");
+    uint32_t& directory = entry(DIRECTORY)[address >> 22];
+    if (!directory)
+      directory = page() | 7;  // present, writable, user
+    physical = page() / PAGE;
+    entry(directory & ~0xFFFu)[address >> 12 & 0x3FF] = physical * PAGE | 7;
+  }
+}
+
+uint8_t* Machine::at_physical(uint32_t address) const {
+  const uint32_t page = pages_[address / PAGE];
+  return page ? physical_ + page * PAGE + address % PAGE : nullptr;
 }
 
 void Machine::read(uint32_t at, void* out, size_t size) {
-  if (size && uc_mem_read(uc_, at, out, size) != UC_ERR_OK) {
-    char text[48];
-    snprintf(text, sizeof(text), "read of %08X", at);
-    throw GuestError(text);
+  uint8_t* to = static_cast<uint8_t*>(out);
+  while (size) {
+    const uint8_t* from = at_physical(at);
+    if (!from) {
+      char text[48];
+      snprintf(text, sizeof(text), "read of %08X", at);
+      throw GuestError(text);
+    }
+    const size_t n = std::min<size_t>(size, PAGE - at % PAGE);
+    memcpy(to, from, n);
+    to += n;
+    at += n;
+    size -= n;
   }
 }
 
 void Machine::write(uint32_t at, const void* data, size_t size) {
-  if (size && uc_mem_write(uc_, at, data, size) != UC_ERR_OK) {
-    char text[48];
-    snprintf(text, sizeof(text), "write of %08X", at);
-    throw GuestError(text);
+  const uint8_t* from = static_cast<const uint8_t*>(data);
+  while (size) {
+    uint8_t* to = at_physical(at);
+    if (!to) {
+      char text[48];
+      snprintf(text, sizeof(text), "write of %08X", at);
+      throw GuestError(text);
+    }
+    const size_t n = std::min<size_t>(size, PAGE - at % PAGE);
+    memcpy(to, from, n);
+    from += n;
+    at += n;
+    size -= n;
   }
 }
 
@@ -197,20 +292,27 @@ uint32_t Machine::dup(const std::string& text) {
   return at;
 }
 
-uint32_t Machine::reg(int uc_register) const {
-  uint32_t value = 0;
-  uc_reg_read(uc_, uc_register, &value);
-  return value;
+uint32_t Machine::reg(Register which) const {
+  CPUI386_State state;
+  cpui386_get_state(cpu_, &state);
+  return which == EIP ? state.ip : state.gpr[which];
 }
 
-void Machine::set(int uc_register, uint32_t value) {
-  check(uc_reg_write(uc_, uc_register, &value), "cannot set a register");
+void Machine::set(Register which, uint32_t value) {
+  if (which != EIP) {
+    cpui386_set_gpr(cpu_, which, value);
+    return;
+  }
+  CPUI386_State state;
+  cpui386_get_state(cpu_, &state);
+  state.ip = value;
+  cpui386_set_state(cpu_, &state);
+  cpui386_load_seg(cpu_, 4, FS_SELECTOR);  // set_state flattens segments
 }
 
 void Machine::stop(const std::string& why) {
   if (error_.empty())
     error_ = why;
-  uc_emu_stop(uc_);
 }
 
 uint32_t Machine::trap(Trap trap) {
@@ -224,86 +326,73 @@ uint32_t Machine::trap(Trap trap) {
 void Machine::trap_range(uint32_t begin,
                          uint32_t end,
                          std::function<const Trap*(uint32_t)> find) {
-  Range* range = new Range{begin, end, std::move(find)};
-  ranges_.push_back(range);
-  uc_hook hook;
-  check(uc_hook_add(uc_, &hook, UC_HOOK_CODE, reinterpret_cast<void*>(&on_code),
-                    this, begin, end),
-        "cannot hook");
-}
-
-void Machine::watch(uint32_t begin,
-                    uint32_t end,
-                    std::function<void(uint32_t, uint32_t, bool)> seen) {
-  seen_ = std::move(seen);
-  uc_hook hook;
-  check(uc_hook_add(uc_, &hook, UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE,
-                    reinterpret_cast<void*>(&on_access), this, begin, end),
-        "cannot hook");
-}
-
-void Machine::on_access(uc_engine*,
-                        uc_mem_type type,
-                        uint64_t address,
-                        int size,
-                        int64_t,
-                        void* self) {
-  static_cast<Machine*>(self)->seen_(static_cast<uint32_t>(address), size,
-                                     type == UC_MEM_WRITE);
-}
-
-bool Machine::on_invalid(uc_engine*,
-                         uc_mem_type type,
-                         uint64_t address,
-                         int,
-                         int64_t,
-                         void* self) {
-  Machine& machine = *static_cast<Machine*>(self);
-  const char* kind = type == UC_MEM_WRITE_UNMAPPED   ? "write"
-                     : type == UC_MEM_FETCH_UNMAPPED ? "call"
-                                                     : "read";
-  char text[48];
-  snprintf(text, sizeof(text), "%s of %08X from %08X", kind,
-           static_cast<uint32_t>(address), machine.reg(UC_X86_REG_EIP));
-  machine.stop(text);
-  return false;
-}
-
-void Machine::on_code(uc_engine*, uint64_t address, uint32_t, void* self) {
-  Machine& machine = *static_cast<Machine*>(self);
-  const uint32_t at = static_cast<uint32_t>(address);
-  // Nothing may unwind through Unicorn.
-  try {
-    for (const Range* range : machine.ranges_) {
-      if (at < range->begin || at > range->end)
-        continue;
-      if (const Trap* trap = range->find(at)) {
-        machine.enter(*trap);
-      } else {
-        char text[48];
-        snprintf(text, sizeof(text), "call of %08X", at);
-        machine.stop(text);
-      }
-      return;
-    }
-  } catch (const std::exception& e) {
-    machine.stop(e.what());
-  }
+  ranges_.push_back(new Range{begin, end, std::move(find)});
 }
 
 void Machine::enter(const Trap& trap) {
   Frame frame{*this};
-  const uint32_t esp = reg(UC_X86_REG_ESP);
+  const uint32_t esp = reg(ESP);
   if (trap.real) {
     const double value = trap.real(frame);
     write(REAL_VALUE, &value, sizeof(value));
-    set(UC_X86_REG_EIP, REAL_RETURN);
+    set(EIP, REAL_RETURN);
     return;
   }
   const uint32_t result = trap.call(frame);
-  set(UC_X86_REG_EIP, r32(esp));
-  set(UC_X86_REG_ESP, esp + 4 + trap.pop);
-  set(UC_X86_REG_EAX, result);
+  set(EIP, r32(esp));
+  set(ESP, esp + 4 + trap.pop);
+  set(EAX, result);
+}
+
+std::string Machine::describe_fault() {
+  CPUI386_State state;
+  cpui386_get_state(cpu_, &state);
+  const int number = cpui386_get_excno(cpu_);
+  char text[64];
+  if (number == EX_PF) {
+    const char* kind = state.cr2 == state.ip          ? "call"
+                       : cpui386_get_excerr(cpu_) & 2 ? "write"
+                                                      : "read";
+    snprintf(text, sizeof(text), "%s of %08X from %08X", kind, state.cr2,
+             state.ip);
+  } else if (number == EX_UD) {
+    snprintf(text, sizeof(text), "invalid instruction at %08X", state.ip);
+  } else {
+    snprintf(text, sizeof(text), "CPU exception %d at %08X", number, state.ip);
+  }
+  return text;
+}
+
+void Machine::run(uint32_t address) {
+  set(EIP, address);
+  const auto deadline = std::chrono::steady_clock::now() + CALL_TIMEOUT;
+  while (error_.empty()) {
+    if (cpui386_exec(cpu_, SLICE)) {
+      if (std::chrono::steady_clock::now() > deadline)
+        stop("did not return in time");
+      continue;
+    }
+    // An exception: either a trap, the return, or the plugin's own fault.
+    const uint32_t at = reg(EIP);
+    const bool invalid = cpui386_get_excno(cpu_) == EX_UD;
+    if (invalid && at == TRAPS)
+      return;
+    const Range* in = nullptr;
+    for (const Range* range : ranges_)
+      if (at >= range->begin && at <= range->end)
+        in = range;
+    if (!invalid || !in) {
+      stop(describe_fault());
+    } else if (const Trap* trap = in->find(at)) {
+      enter(*trap);
+      if (std::chrono::steady_clock::now() > deadline)
+        stop("did not return in time");
+    } else {
+      char text[48];
+      snprintf(text, sizeof(text), "call of %08X", at);
+      stop(text);
+    }
+  }
 }
 
 uint32_t Machine::call(uint32_t address, const std::vector<uint32_t>& args) {
@@ -311,21 +400,13 @@ uint32_t Machine::call(uint32_t address, const std::vector<uint32_t>& args) {
   w32(esp, TRAPS);
   for (size_t i = 0; i < args.size(); ++i)
     w32(esp + 4 + 4 * i, args[i]);
-  set(UC_X86_REG_ESP, esp);
-  set(UC_X86_REG_EBP, 0);
+  set(ESP, esp);
+  set(EBP, 0);
   error_.clear();
-  const uc_err result = uc_emu_start(uc_, address, TRAPS, CALL_TIMEOUT_US, 0);
+  run(address);
   if (!error_.empty())
     throw GuestError(error_);
-  const uint32_t at = reg(UC_X86_REG_EIP);
-  char text[96];
-  if (result != UC_ERR_OK) {
-    snprintf(text, sizeof(text), "%s at %08X", uc_strerror(result), at);
-    throw GuestError(text);
-  }
-  if (at != TRAPS)
-    throw GuestError("did not return in time");
-  return reg(UC_X86_REG_EAX);
+  return reg(EAX);
 }
 
 Module Machine::load(

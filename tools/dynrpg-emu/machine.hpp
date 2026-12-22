@@ -1,8 +1,7 @@
 // A 32-bit x86 process just large enough for a DynRPG plugin: memory, a heap, a
-// PE loader, and traps where guest code calls out to the host.
+// PE loader, and traps where guest code calls out to the host. The CPU is
+// tiny386 (3rd/tiny386).
 #pragma once
-#include <unicorn/unicorn.h>
-
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -25,12 +24,16 @@ struct Module {
 };
 
 class Machine;
+struct CPUI386;
+
+// Numbered as the CPU numbers them.
+enum Register { EAX, ECX, EDX, EBX, ESP, EBP, ESI, EDI, EIP };
 
 // What a trap sees: the arguments on the guest stack and the registers.
 struct Frame {
   Machine& machine;
   uint32_t arg(int index) const;
-  uint32_t reg(int uc_register) const;
+  uint32_t reg(Register which) const;
 };
 
 struct Trap {
@@ -71,16 +74,11 @@ class Machine {
 
   // A guest function pointer that runs `trap`.
   uint32_t trap(Trap trap);
-  // Calls to these addresses run the given trap; anything else executed in the
-  // range is reported through `unknown`.
+  // Maps the range so that running anywhere in it asks `find` for a trap;
+  // without one it is a bad call.
   void trap_range(uint32_t begin,
                   uint32_t end,
                   std::function<const Trap*(uint32_t)> find);
-
-  // Tells `seen` of the guest's own reads and writes in a range.
-  void watch(uint32_t begin,
-             uint32_t end,
-             std::function<void(uint32_t at, uint32_t size, bool wrote)> seen);
 
   // Loads a PE32 DLL, moving it if its preferred range is taken. `resolve`
   // returns the address an import slot gets.
@@ -91,8 +89,8 @@ class Machine {
   // Runs a cdecl or stdcall guest function to its return; throws GuestError.
   uint32_t call(uint32_t address, const std::vector<uint32_t>& args);
 
-  uint32_t reg(int uc_register) const;
-  void set(int uc_register, uint32_t value);
+  uint32_t reg(Register which) const;
+  void set(Register which, uint32_t value);
   void stop(const std::string& why);  // from a trap: abandons the callback
 
  private:
@@ -100,28 +98,22 @@ class Machine {
     uint32_t begin, end;
     std::function<const Trap*(uint32_t)> find;
   };
-  static void on_access(uc_engine*,
-                        uc_mem_type type,
-                        uint64_t address,
-                        int size,
-                        int64_t value,
-                        void* self);
-  static bool on_invalid(uc_engine*,
-                         uc_mem_type type,
-                         uint64_t address,
-                         int size,
-                         int64_t value,
-                         void* self);
-  static void on_code(uc_engine*, uint64_t address, uint32_t size, void* self);
   void enter(const Trap& trap);
+  // The host pointer for a mapped guest address, or null.
+  uint8_t* at_physical(uint32_t address) const;
+  // Runs from `address` until it returns to the sentinel.
+  void run(uint32_t address);
+  std::string describe_fault();
 
-  uc_engine* uc_ = nullptr;
+  CPUI386* cpu_ = nullptr;
+  uint8_t* physical_ = nullptr;
+  uint32_t used_pages_;          // physical pages handed out
+  std::vector<uint32_t> pages_;  // guest page -> physical page, 0 if unmapped
   std::vector<Trap> traps_;
   std::vector<Range*> ranges_;
   std::map<uint32_t, uint32_t> used_;                // block -> size asked for
   std::map<uint32_t, std::vector<uint32_t>> freed_;  // rounded size -> blocks
   std::vector<std::pair<uint32_t, uint32_t>> images_;
   uint32_t next_;
-  std::function<void(uint32_t, uint32_t, bool)> seen_;
   std::string error_;
 };
