@@ -664,9 +664,9 @@
         };
       }
 
-      // Guards mirrorSave against re-persisting the very files restoreSaves
-      // just wrote into /game -- FS.writeFile closes the file same as any
-      // other write, so it fires the trackingDelegate hook below too.
+      // True from the start of mounting a project until restoreSaves is done:
+      // those writes fire the trackingDelegate hook like the game's own, and
+      // mirroring a save the archive ships would replace the player's.
       var restoring = false;
 
       // Guards against mirrorSave re-triggering itself: FS.readFile('/game/'
@@ -686,14 +686,13 @@
       // starts. Only two shapes exist (see isSavePath): root-level save files,
       // and MV/MZ's single nested save/websave.json.
       async function restoreSaves() {
-        var ok = await persistReady;
-        if (!ok) return;
-        var FS = Module.FS;
-        var dir = persistDir();
-        var entries;
-        try { entries = FS.readdir(dir); } catch (e) { return; } // nothing saved yet
-        restoring = true;
         try {
+          var ok = await persistReady;
+          if (!ok) return;
+          var FS = Module.FS;
+          var dir = persistDir();
+          var entries;
+          try { entries = FS.readdir(dir); } catch (e) { return; } // nothing saved yet
           var restored = 0;
           entries.forEach(function (name) {
             if (name === '.' || name === '..') return;
@@ -926,6 +925,7 @@
           throw new Error('No RPG_RT.ldb, Game.ini, game.rmu2uproject, js/rpg_core.js, js/rmmz_core.js, Data/BasicData/Game.dat, game/*.rpy or PLAYER.DAT in the archive — is this an RPG Maker 2000/2003, XP/VX, U2U, MV/MZ, WOLF RPG Editor, Ren\'Py or RPG Tsukuru Dante98 project?');
         }
         var FS = Module.FS;
+        restoring = true;
         FS.mkdirTree('/game');
         var written = 0;
         var lower = prefix.toLowerCase();
@@ -974,6 +974,7 @@
         try {
           setStatus('Starting the bundled sample…');
           currentProject = 'the bundled sample';
+          restoring = true;
           copyTree('/game_sample', '/game');
           await restoreSaves();
           var rc = Module.rpgStartGame ? await Module.rpgStartGame() : Module.ccall('rpg_start_game', 'number', [], []);
