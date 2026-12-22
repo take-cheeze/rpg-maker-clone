@@ -32,6 +32,9 @@ file(
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rpgu2u/mrblib/*.rb
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-wolf/mrblib/*.rb
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-wolf/src/*
+  ${CMAKE_CURRENT_SOURCE_DIR}/mruby-dante98/mrblib/*.rb
+  ${CMAKE_CURRENT_SOURCE_DIR}/mruby-dante98/src/*
+  ${CMAKE_CURRENT_SOURCE_DIR}/3rd/opendt/src/*.h
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-renpy/mrblib/*.rb
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-renpy/mrblib_mrbbc/*.rb
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rpgxp/mrblib/*.rb
@@ -168,7 +171,7 @@ else()
   # takes archives left to right, so name them again behind it (mold needs no
   # help). The -Wl, spelling keeps CMake from dropping them as duplicates.
   set(MRBBC_RESCAN_LIBS "-Wl,$<TARGET_FILE:uni-algo::uni-algo>"
-                        "-Wl,$<TARGET_FILE:qjs>")
+                        "-Wl,$<TARGET_FILE:qjs>" "-Wl,$<TARGET_FILE:opendt>")
   foreach(lib IN LISTS EFFEKSEER_LIBS)
     list(APPEND MRBBC_RESCAN_LIBS "-Wl,$<TARGET_FILE:${lib}>")
   endforeach()

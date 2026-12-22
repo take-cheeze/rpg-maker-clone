@@ -320,6 +320,13 @@ extern "C" void rgss_audio_install_backend(const RgssAudioBackend* backend) {
     g_backend = RgssAudioBackend{};
 }
 
+extern "C" int rgss_audio_stream(RgssAudioFill fill, void* user) {
+  if (!g_backend.stream)
+    return 0;
+  g_backend.stream(fill, user);
+  return 1;
+}
+
 // Drive the backend's per-frame work. Called from Graphics.update (lib.cxx) so
 // deferred behaviour (BGM resuming after a music effect) advances even if no
 // Ruby code touches Audio this frame.

@@ -44,3 +44,6 @@
 [submodule "3rd/tiny386"]
 	path = 3rd/tiny386
 	url = https://github.com/hchunhui/tiny386.git
+[submodule "3rd/opendt"]
+	path = 3rd/opendt
+	url = https://github.com/MaxSignal/OpenDT.git

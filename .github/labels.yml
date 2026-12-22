@@ -53,6 +53,9 @@
 - name: "engine:renpy"
   color: "6f42c1"
   description: "Ren'Py visual-novel games (.rpy script, dialogue runtime)"
+- name: "engine:dante98"
+  color: "6f42c1"
+  description: "RPG Tsukuru Dante98 / Dante98 II games (PC-9801, OpenDT)"
 
 # --- platform --------------------------------------------------------------
 # The build target the problem is specific to. Leave all of these off when the

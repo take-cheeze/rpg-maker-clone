@@ -985,6 +985,19 @@ void draw_now(Display& d) {
   std::memset(d.joined, 0, sizeof d.joined);
 }
 
+bool can_framebuffer(Display* d) {
+  return d && d->cfg.framebuffer;
+}
+
+uint16_t* framebuffer(Display* d) {
+  return can_framebuffer(d) ? d->cfg.framebuffer() : nullptr;
+}
+
+void framebuffer_done(Display* d) {
+  if (d->cfg.frame_done)
+    d->cfg.frame_done();
+}
+
 void frame_draw() {
   Display* d = g_disp;
   if (!d)
