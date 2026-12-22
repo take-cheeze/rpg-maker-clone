@@ -6,8 +6,7 @@ The [Cardputer firmware](../cardputer/README.md) on the Waveshare
 drawn 320x240 in landscape.
 
 **Runs with the 2026-12-19 engine** (`e11caa052`): the game plays with touch and music. With the current nfcxx pin the
-firmware builds but
-has not been run.
+firmware builds but has not been run.
 
 Sound is the game's WAV effects and MIDI music, as on the [M5Stack Core](../m5core/README.md), through the ES8311 to the
 speaker connector. The music needs the sound bank the build writes (`SOUNDFONT=my.sf2` to pick another), flashed once
