@@ -106,7 +106,6 @@ internal ld_clust.*
 internal move_window
 internal mrb_fixnum.*
 internal mrb_fixnum_value.*
-internal mrb_m2657_r # keep: a constructor row, runs before the window opens
 internal mrb_nil_p.*
 internal mrb_symbol_value.*
 internal mrb_test.*
