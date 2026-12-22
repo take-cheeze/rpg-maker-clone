@@ -467,6 +467,14 @@ if(ANDROID)
 endif()
 target_include_directories(${PROJECT_NAME}
                            PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/3rd/inicpp)
+# The Dante98 engines block until the game ends, which a browser page cannot do,
+# and have no touch controls for a phone.
+if(NOT EMSCRIPTEN AND NOT ANDROID)
+  include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/opendt.cmake)
+  target_sources(${PROJECT_NAME} PRIVATE src/dante98.cxx)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE RPG_HAVE_DANTE98)
+  target_link_libraries(${PROJECT_NAME} opendt)
+endif()
 
 # Stamp the build into the binary so a crash report says which build produced it
 # (src/error_dump.cxx). Read at configure time, not build time: a report that

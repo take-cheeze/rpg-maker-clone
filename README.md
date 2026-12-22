@@ -1078,6 +1078,19 @@
   Other layers are logged.
   `Movie` is logged, not drawn.
 
+### RPG Tsukuru Dante98 / Dante98 II (PC-9801)
+
+- A **Dante98** (`PLAYER.DAT`, `MAPCHIP.DAT` and `PALET.DAT`) or **Dante98 II**
+  (`DAT_RPG/PLAYER.DAT` and a `DAT_MAP` folder) game folder is recognised and
+  handed to [OpenDT](https://github.com/MaxSignal/OpenDT)'s engines
+  (`3rd/opendt`, MIT), at the PC-98's 640x400 and with its FM music. It reads
+  the unpacked game folder, not a disk image, and saves into that folder
+- Keys: arrows or numpad move, Z / Enter / Space confirm, X / Esc cancel,
+  Q / Shift hurry messages, Tab fast-forwards. `--test_play` skips Dante98's
+  opening and enables Dante98 II's debug menu
+- Desktop window only: not in the browser, on Android or with `--sixel` /
+  `--iterm`
+
 ### Window title
 - The window is named after the game that is running, so the desktop (and the
   browser tab, in the WebAssembly build) says which project is loaded. Each

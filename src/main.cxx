@@ -21,6 +21,9 @@
 #include <ng-log/logging.h>
 #include <inicpp.hpp>
 
+#ifdef RPG_HAVE_DANTE98
+#include "dante98.hxx"
+#endif
 #include "default_font.hxx"
 #include "error_dump.hxx"
 #include "iterm.hxx"
@@ -64,6 +67,11 @@ DEFINE_string(
     "",
     "For RPG Maker MV: write a PNG of the rendered frame to this path "
     "after boot, then keep running (used to capture output in CI)");
+DEFINE_string(
+    dante98_screenshot,
+    "",
+    "For RPG Tsukuru Dante98 / Dante98 II: write a PNG of the last frame to "
+    "this path when the run ends (used to capture output in CI)");
 DEFINE_bool(
     no_render_wait,
     false,
@@ -1450,6 +1458,7 @@ static void disable_non_test_play_flags() {
   reset_bool(FLAGS_mv_save_test, "mv_save_test");
   reset_bool(FLAGS_mv_audio_test, "mv_audio_test");
   reset_string(FLAGS_mv_screenshot, "mv_screenshot");
+  reset_string(FLAGS_dante98_screenshot, "dante98_screenshot");
   reset_bool(FLAGS_no_render_wait, "no_render_wait");
   reset_bool(FLAGS_mz_new_game, "mz_new_game");
   reset_bool(FLAGS_mz_move_test, "mz_move_test");
@@ -1640,6 +1649,31 @@ int main(int argc, char** argv) {
       }
     }
   }
+
+#ifdef RPG_HAVE_DANTE98
+  // These games use none of the mruby runtime the rest of main() sets up.
+  if (detect_game_kind(FLAGS_game_dir) == GameKind::kUnknown &&
+      dante98_is_game(FLAGS_game_dir)) {
+    if (FLAGS_sixel || FLAGS_iterm) {
+      LOG(ERROR) << "Dante98 games have no terminal backend; run without "
+                    "--sixel / --iterm";
+      return EXIT_FAILURE;
+    }
+    Dante98Options options;
+    options.game_dir = FLAGS_game_dir;
+    if (!size_flags_default) {
+      options.window_width = static_cast<int>(FLAGS_width);
+      options.window_height = static_cast<int>(FLAGS_height);
+    }
+    options.timeout_ms = FLAGS_timeout_ms;
+    options.test_play = is_test_mode;
+    options.no_wait = FLAGS_no_render_wait;
+    options.screenshot = FLAGS_dante98_screenshot;
+    const int status = dante98_run(options);
+    gflags::ShutDownCommandLineFlags();
+    return status;
+  }
+#endif
 
   // Where the engine was launched from, captured before the chdir below: the
   // font search's relative fallback is resolved against it (init_default_font).

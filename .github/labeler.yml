@@ -120,6 +120,14 @@
           - "scripts/renpy/**"
           - "data/renpy-sample/**"
 
+"engine:dante98":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src/dante98.cxx"
+          - "include/dante98.hxx"
+          - "cmake/opendt.cmake"
+          - "3rd/opendt"
+
 # --- platform --------------------------------------------------------------
 # platform:linux has no rules: the SDL sources it would match are the shared
 # desktop path, so it is added by hand when a problem is Linux specific.
