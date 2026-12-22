@@ -15357,6 +15357,34 @@ check 'battle: an all-party ko_only item cures only the downed targets, per-targ
   ok a1.state?(3), 'the living ally keeps its status -- ko_only touches only the downed'
 end
 
+check 'battle: a Death-curing skill revives an ally KO\'d by a basic attack' do
+  # A KO by damage never went through Actor#knock_out! -- Battle's own
+  # knockout reset cleared stat mods/attr ranks but never added the Death
+  # state (id 1), so #apply_skill_hit's cure step gated on `target.state?`
+  # found nothing to cure and the revive fizzled on a real fight, even
+  # though every hand-built fixture set `states = [1]` by hand.
+  skills = { 7 => fake_skill(name: 'Revive', scope: 3, sp_cost: 0, power: 20,
+                             mrate: 40, hp: true, state_effects: [1]) }
+  st = skill_party(skills)
+  healer = Game::Battle.from_actor(st.party.actor_by_id(1)) # spi 12 -> effect 32
+  victim = combatant('Victim', 0, 0, 1, 100)                # max 100, dropped to 10 below
+  victim.hp = 10
+  foe = combatant('Foe', 200, 0, 30, 1000)                  # agi 30: acts first
+  bat = Game::Battle.new([healer, victim], [foe], Game::Rng.new(1))
+  bat.begin_round
+  foe.queued_target = victim
+  bat.step_action                                          # foe's basic attack KOs the victim
+  ok victim.dead?, 'the basic attack KOs the victim'
+  ok victim.state?(Game::States::DEATH_ID), 'a basic-attack KO carries the Death state'
+  c = st.party.battle_skill_command(st.party.db_skill(7), healer, victim)
+  bat.command_skill(healer, victim, name: 'Revive', cost: c[:cost], hp: c[:hp],
+                    mp: c[:mp], cured: c[:cured], inflict: c[:inflict],
+                    chance: c[:chance], variance: c[:variance])
+  bat.step_action                                          # healer's turn revives it
+  ok !victim.dead?, 'the Death-curing skill revives it'
+  eq 32, victim.hp, 'revival layers the heal on the 1 HP cure floor'
+end
+
 check 'Party#item_all_allies? flags a whole-party item (scope 1)' do
   st = item_party({ 5 => fake_item(type: 6, scope: 1, rhp: 20),
                     6 => fake_item(type: 6, scope: 0, rhp: 20) })

@@ -4413,6 +4413,14 @@ module Game
       target.attr_ranks = [] if target.respond_to?(:attr_ranks=)
       target.defending = false if target.respond_to?(:defending=)
       target.charged = false if target.respond_to?(:charged=)
+      # A knockout is a real infliction of the Death state, exactly as
+      # Actor#knock_out! adds it field-side. Without it here, #apply_
+      # skill_hit's cure step -- gated on `target.state?` -- found nothing
+      # to cure on a damage KO and every Death-curing revive fizzled.
+      unless target.state?(Game::States::DEATH_ID)
+        target.states = Game::States.prune((target.states || []) + [Game::States::DEATH_ID],
+                                           @states, keep: combatant_permanent_states(target))
+      end
     end
 
     # `target`'s live RPG2003 cursed-armor-forced states (`Actor
