@@ -34,7 +34,7 @@ void delayMicroseconds(uint32_t us) {
   }
 }
 
-#ifndef M5CORE
+#if !defined(M5CORE) && !defined(C5_TOUCH_LCD28)
 // RGSS::Audio has no output yet: the speaker is an ES8311 on I2S, not a pin a
 // square wave can drive.
 void noTone(uint8_t) {}

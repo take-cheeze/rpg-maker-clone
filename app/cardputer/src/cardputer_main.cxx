@@ -21,8 +21,10 @@
 extern "C" unsigned rgss_wio_mrb_state_size(void);
 const char* wio_game_files_begin();
 #ifdef M5CORE
-#include "m5core_audio.h"
 #include "m5core_power.h"
+#endif
+#if defined(M5CORE) || defined(C5_TOUCH_LCD28)
+#include "m5core_audio.h"
 #endif
 
 namespace {
@@ -45,7 +47,7 @@ void status(uint16_t colour, const char* text) {
 
 [[noreturn]] void stop(const char* title, const char* detail) {
   wio_display_set_flush_hook(nullptr);
-#ifdef M5CORE
+#if defined(M5CORE) || defined(C5_TOUCH_LCD28)
   m5core_audio_pause();  // the music would play on
 #endif
   wio_display_text(160, 100, kRed, 320, title);
@@ -72,7 +74,7 @@ void engine_task(void*) {
     stop("Cannot start",
          "mrb_state differs between libmruby and the firmware: rebuild both");
   cardputer_upload_poll();
-#ifdef M5CORE
+#if defined(M5CORE) || defined(C5_TOUCH_LCD28)
   m5core_audio_install();
 #endif
   status(kWhite, wio_game_files_begin());
@@ -123,6 +125,7 @@ void engine_task(void*) {
 extern "C" void app_main(void) {
   ESP_LOGI(kTag, "boot: %u bytes of internal heap free",
            static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)));
+  // The second core where there is one; the ESP32-C5 has only core 0.
   xTaskCreatePinnedToCore(engine_task, "rpg2k", kEngineStackBytes, nullptr, 5,
-                          nullptr, 1);
+                          nullptr, portNUM_PROCESSORS - 1);
 }
