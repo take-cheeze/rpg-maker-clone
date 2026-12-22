@@ -654,6 +654,37 @@ void install_host_globals(JSContext* ctx) {
 JSRuntime* g_rt = nullptr;
 JSContext* g_ctx = nullptr;
 
+static std::string normalize_path(const std::string& path) {
+  std::vector<std::string> parts;
+  const bool abs = !path.empty() && path[0] == '/';
+  std::string cur;
+  for (size_t i = 0; i <= path.size(); ++i) {
+    const char c = (i == path.size()) ? '/' : path[i];
+    if (c == '/') {
+      if (cur.empty() || cur == ".") {
+        // skip
+      } else if (cur == "..") {
+        if (!parts.empty() && parts.back() != "..")
+          parts.pop_back();
+        else if (!abs)
+          parts.push_back(cur);
+      } else {
+        parts.push_back(cur);
+      }
+      cur.clear();
+    } else {
+      cur += c;
+    }
+  }
+  std::string out = abs ? "/" : "";
+  for (size_t i = 0; i < parts.size(); ++i) {
+    if (i)
+      out += "/";
+    out += parts[i];
+  }
+  return out.empty() ? path : out;
+}
+
 static JSModuleDef* mv_module_loader(JSContext* ctx,
                                      const char* module_name,
                                      void* /*opaque*/) {
@@ -661,7 +692,7 @@ static JSModuleDef* mv_module_loader(JSContext* ctx,
   const size_t q = name.find_first_of("?#");
   if (q != std::string::npos)
     name.resize(q);
-  const std::string resolved = mv_resolve_path(name);
+  const std::string resolved = normalize_path(mv_resolve_path(name));
   std::string src;
   if (!read_file(resolved.c_str(), src)) {
     JS_ThrowReferenceError(ctx, "could not load module filename '%s'",
