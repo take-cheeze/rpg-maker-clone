@@ -10,7 +10,7 @@ set -eu -o pipefail
 
 cd "$(dirname "$0")/../.."
 
-SERVER_NUM="${1:-127}"
+SERVER_NUM="${1:-128}"
 ENGINE="$(realpath "${ENGINE:-./build/rpg_maker_clone}")"
 
 work="$(mktemp -d)"
