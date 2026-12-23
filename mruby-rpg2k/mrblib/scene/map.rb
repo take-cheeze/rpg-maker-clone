@@ -155,6 +155,18 @@ class RPG2k
         def disp_y; (@disp >> 15) - 0x4000; end
         def set_disp(x, y); @disp = (x + 0x4000) | ((y + 0x4000) << 15); end
 
+        # At rest with a new page's timers, and nothing a flash or a forced route left (Scene::Map#reuse_event).
+        def restart(dir, move_timer, move_count)
+          @bits &= ~(F_MOVING | F_JUMPING | F_CROSSED | (3 << SLIDE_SHIFT) | (3 << PHASE_SHIFT))
+          @tick = move_count | (dir << 14) | (move_timer << 18)
+          x = @extra
+          return unless x
+
+          x.flash = nil
+          x.forced_route = nil
+          x.forced_freq = nil
+        end
+
         def guarded; @bits & F_GUARDED != 0; end
         def overlap_forbidden; @bits & F_OVERLAP != 0; end
         def translucent; @bits & F_TRANSLUCENT != 0; end
@@ -1938,15 +1950,21 @@ class RPG2k
           # A rebuild: the conditions are already read, so only the rows of events that land on a page are
           # (EVENT_TABLE: in id order, as they were first read).
           id = 0
+          pages = [] # the page each condition list selects, picked once per list: nothing it reads moves meanwhile
           while id < table.bytesize / 2
             list = condition_list_of(id)
-            rebuild_live_event(evs, id, list, restore_route_index, placed) if list && !@erased_events[id]
+            if list && !@erased_events[id]
+              page_number = pages[list]
+              page_number = pages[list] = select_page_number(@condition_lists[list]) || 0 if page_number.nil?
+              rebuild_live_event(evs, id, page_number, restore_route_index, placed) if page_number != 0
+            end
             id += 1
           end
         else
           # One table of the map's ids (EVENT_TABLE), so no array grows by doubling as the ids are read.
           ids = evs.id_limit
           table = @event_conditions = "\0" * (ids * 2)
+          @event_paces = "\0" * ids
           reset_page_conditions
           @event_last_position.reserve(ids)
           @state.map_event_positions.reserve(ids)
@@ -1973,11 +1991,8 @@ class RPG2k
         rebuild_event_tiles
       end
 
-      # #build_events' rebuild for event +id+, whose pages are condition list +list+.
-      def rebuild_live_event(evs, id, list, restore_route_index, placed)
-        page_number = select_page_number(@condition_lists[list])
-        return unless page_number
-
+      # #build_events' rebuild for event +id+, now on page +page_number+.
+      def rebuild_live_event(evs, id, page_number, restore_route_index, placed)
         # The row is read only when something needs it: an unchanged compact record does not.
         ev = nil
         unless @event_last_position[id]
@@ -1996,6 +2011,7 @@ class RPG2k
         # generation of MapEventStates, not two.
         placed.delete(id) if old
         return if placed && old.nil? && copy_compact_record(id, page_number)
+        return @events.push(old) if old && old.page_number == page_number && reuse_event(old)
 
         page = old.page if old && old.page_number == page_number
         page ||= kept_event_page(id, page_number)
@@ -2010,6 +2026,32 @@ class RPG2k
           carry_compact_state(s, e)
         end
         @events.push(e)
+      end
+
+      # REUSED_EVENT: put +e+, which stays on its page through a rebuild, in the state #build_event and
+      # #carry_event_state would give a new MapEventState, without reading the page. False, with +e+ untouched, when
+      # it may become a compact record (#compact_event decides) or its saved position or pace is not known.
+      # What both leave alone: the page's own fields, the graphic, the route, the command list and the flags carried over.
+      def reuse_event(e)
+        type = e.anim_type
+        may_compact = e.move_type == Game::MoveType::STATIONARY && compact_trigger?(e.trigger)
+        return false if may_compact && !Game::EventGraphic.continuous?(type)
+        id = e.id
+        pace = @event_paces && @event_paces.getbyte(id)
+        return false if pace.nil? || pace == 0
+        saved = @state.map_event_positions[id]
+        dir = saved && Game::State.position_dir(saved)
+        return false unless dir
+        ch = e.char
+        ch.restart(dir, pace & 7, (pace >> 3) & 15)
+        e.restart(dir, EVENT_MOVE_DELAY[ch.move_frequency] || 40, TILE)
+        e.set_disp(Game::State.position_x(saved), Game::State.position_y(saved))
+        true
+      end
+
+      # The triggers a compact record may have (COMPACT_EVENTS).
+      def compact_trigger?(trigger)
+        trigger == TRIGGER_ACTION || trigger == TRIGGER_PLAYER_TOUCH || trigger == TRIGGER_EVENT_TOUCH
       end
 
       # PAGE_CACHE: page +page_number+ of event +id+. A built event holds its own record, and a rebuild that stays on the
@@ -2162,6 +2204,9 @@ class RPG2k
         ch.event_id = id # #char_passable?/#char_can_land?'s "is this the hero" test
         ch.move_speed = page_move_speed(page)
         ch.move_frequency = page_move_frequency(page)
+        # The page's own pace, which a route may change: speed | frequency << 3, and a bit that says it is known.
+        paces = @event_paces
+        paces.setbyte(id, ch.move_speed | (ch.move_frequency << 3) | 0x80) if paces && id < paces.bytesize
         ch.set_graphic(shared_graphic_name(page_charset_name(page)), page_charset_index(page))
         anim_type = page_anim_type(page)
         # A fixed-direction Animation Type (plain/continuous "fixed", or a
@@ -2621,8 +2666,7 @@ class RPG2k
       def compact_event(id, ev, page, page_number, old, carry)
         return false unless page_move_type(page) == Game::MoveType::STATIONARY
         trigger = page_trigger(page)
-        return false unless trigger == TRIGGER_ACTION || trigger == TRIGGER_PLAYER_TOUCH ||
-                            trigger == TRIGGER_EVENT_TOUCH
+        return false unless compact_trigger?(trigger)
         anim_type = page_anim_type(page)
         return false if Game::EventGraphic.continuous?(anim_type)
         name = page_charset_name(page)
