@@ -12784,3 +12784,14 @@ WIO_UNAVAILABLE_ROW(rgss_row_bitmap_hue_change)
 #undef WIO_UNAVAILABLE_ROW
 #endif
 #undef OWNER_ROW
+
+#ifdef NFCX_MRUBY_COMPAT_H
+// Direct frame-free entries for --untyped-natives
+// (scripts/wio/untyped_natives.txt).
+extern "C" {
+void nfcx_shim_rgss_sprite_bitmap_set(MV* ret, MV* self, MV* bmp) {
+  nfcx_direct_native(
+      ret, [&] { return rgss::sprite_bitmap_set_direct(nfcx_M, *self, *bmp); });
+}
+}
+#endif

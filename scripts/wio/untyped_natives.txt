@@ -1,0 +1,1 @@
+RGSS::Sprite	bitmap=	rgss_sprite_bitmap_set	1	public	-

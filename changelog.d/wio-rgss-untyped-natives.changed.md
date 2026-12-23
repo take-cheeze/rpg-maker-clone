@@ -1,0 +1,1 @@
+- Enable `--untyped-natives` on Wio for `RGSS::Sprite#bitmap=` via `nfcx_shim_rgss_sprite_bitmap_set` (`31` direct call sites emitted: `direct_static_sends`: `10,051 → 10,068`, `nb4`: `2,979 → 2,966`).
