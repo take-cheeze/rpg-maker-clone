@@ -259,6 +259,24 @@ class Tyrano
           var c = kids[i];
           if (c === self) break;
           if (!c) continue;
+          var tag = c.tagName ? String(c.tagName).toUpperCase() : '';
+          var brs = 0;
+          if (tag === 'BR') {
+            brs = 1;
+          } else if (c.querySelectorAll) {
+            try { brs = c.querySelectorAll('br').length; } catch (e3) { brs = 0; }
+          }
+          if (brs > 0) {
+            x = 0;
+            baseTop += lh * brs;
+            var ctBr = '';
+            try { ctBr = String(c.textContent || ''); } catch (e4) { ctBr = ''; }
+            if (ctBr) {
+              var cfsBr = (c.style && _mvPx(c.style.fontSize)) || fs;
+              x += ctBr.length * cfsBr * 0.6;
+            }
+            continue;
+          }
           var ct = '';
           try { ct = String(c.textContent || ''); } catch (e2) { ct = ''; }
           if (!ct) continue;
