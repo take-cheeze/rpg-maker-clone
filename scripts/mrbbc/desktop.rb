@@ -398,7 +398,7 @@ jobs = []
 objects = []
 # the natives and the runtime, which every call of the world goes through; for size under Asyncify, whose instrumentation
 # adds about half again and must stay below Cloudflare's 25 MiB a file
-opt = WASM && ENV['RPGMAKER_MRBBC_FIBERS'] == 'asyncify' ? '-Os' : '-O2'
+opt = WASM && ENV['RPGMAKER_MRBBC_FIBERS'] == 'asyncify' ? '-Oz' : '-O2'
 # the browser's world is sized for a download (RPGMAKER_MRBBC_WORLD_OPT overrides its level)
 world_opt = ENV.fetch('RPGMAKER_MRBBC_WORLD_OPT', WASM ? '-Os' : '-O1')
 cxx_srcs.uniq.each_with_index do |src, i|
