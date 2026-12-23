@@ -212,12 +212,77 @@ class Tyrano
       if (prop === 'height' && typeof self.height === 'number') return self.height || 0;
       return 0;
     }
+    function _mvBaseRect(el) {
+      // Walk up ancestors to find a positioned/sized box without recursing
+      // into text-rect estimation.
+      var cur = el;
+      var left = 0;
+      var top = 0;
+      while (cur && cur.nodeType === 1) {
+        var st = cur.style || {};
+        var w = _mvSize(cur, 'width', 'width');
+        var h = _mvSize(cur, 'height', 'height');
+        if (w > 0 || h > 0) {
+          left += _mvPx(st.left);
+          top += _mvPx(st.top);
+          return { left: left, top: top, width: w, height: h };
+        }
+        left += _mvPx(st.left);
+        top += _mvPx(st.top);
+        cur = cur.parentNode;
+      }
+      return { left: left, top: top, width: 0, height: 0 };
+    }
+    function _mvTextRect(self) {
+      var st = self.style || {};
+      var txt = '';
+      try { txt = String(self.textContent || ''); } catch (e) { txt = ''; }
+      if (!txt) return null;
+      var fs = _mvPx(st.fontSize);
+      if (!fs) fs = 16;
+      var lh = _mvPx(st.lineHeight);
+      if (!lh) lh = fs * 1.2;
+      // Estimate horizontal position by walking preceding siblings in the
+      // same parent and accumulating their rendered text widths. This gives
+      // distinct rects to inline choice links ([link]... [link]) that have no
+      // explicit layout in the mini-DOM.
+      var parent = self.parentNode;
+      var baseLeft = 0;
+      var baseTop = 0;
+      var x = 0;
+      if (parent && parent.nodeType === 1) {
+        var br = _mvBaseRect(parent);
+        baseLeft = br.left;
+        baseTop = br.top;
+        var kids = parent.childNodes || [];
+        for (var i = 0; i < kids.length; i++) {
+          var c = kids[i];
+          if (c === self) break;
+          if (!c) continue;
+          var ct = '';
+          try { ct = String(c.textContent || ''); } catch (e2) { ct = ''; }
+          if (!ct) continue;
+          var cfs = (c.style && _mvPx(c.style.fontSize)) || fs;
+          x += ct.length * cfs * 0.6;
+        }
+      }
+      var width = Math.max(1, txt.length * fs * 0.6);
+      var height = Math.max(1, lh);
+      return { left: baseLeft + x, top: baseTop, right: baseLeft + x + width, bottom: baseTop + height, width: width, height: height };
+    }
     el.getBoundingClientRect = function () {
       var st = this.style || {};
       var left = _mvPx(st.left);
       var top = _mvPx(st.top);
       var width = _mvSize(this, 'width', 'width');
       var height = _mvSize(this, 'height', 'height');
+      if (width <= 0 && height <= 0) {
+        var cls = (this._attrs && this._attrs['class']) || '';
+        if (cls.indexOf('event-setting-element') >= 0) {
+          var est = _mvTextRect(this);
+          if (est) return est;
+        }
+      }
       var right = (st.right !== undefined && st.right !== '' && st.right !== 'auto' && (!st.left || st.left === 'auto'))
         ? (0 - _mvPx(st.right) - width) : (left + width);
       var bottom = (st.bottom !== undefined && st.bottom !== '' && st.bottom !== 'auto' && (!st.top || st.top === 'auto'))
