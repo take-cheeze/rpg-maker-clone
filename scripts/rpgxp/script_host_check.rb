@@ -171,6 +171,7 @@ mrblib = File.expand_path("../../mruby-rpgxp/mrblib", __dir__)
 load File.join(mrblib, "rgss_data.rb")
 load File.join(mrblib, "rgssad.rb")
 load File.join(mrblib, "rgss_library.rb")
+load File.join(mrblib, "win32api_host.rb")
 load File.join(mrblib, "script_host.rb")
 
 # The remaining native classes the stock scripts subclass or instantiate at load

@@ -521,6 +521,21 @@ assert "Win32API loads a Ruby extension through the host (LoadSo's load_so)" do
   Win32API::Host.transport = nil
 end
 
+assert "a DLL is lent a Bitmap through object_id, and what it drew comes back" do
+  # The host's replies to: the probe for a host, the pixels, the DLL call, the fetch.
+  fake = Win32APIFakeExtHost.new(["U\n", "R i1000\n", "R 0\n", "R sff00ff80\n"])
+  Win32API::Host.transport = fake
+  bitmap = Bitmap.new(1, 1)
+  assert_equal 500, bitmap.object_id
+  assert_true fake.sent[1].start_with?("W ")
+  assert_true fake.sent[1].end_with?(" 1 1 00000000\n")
+  Win32API.new("Draw.dll", "Fill", "l", "l").call(500)
+  assert_true fake.sent[3].start_with?("F ")
+  color = bitmap.get_pixel(0, 0)
+  assert_equal [255, 0, 255, 128], [color.red.to_i, color.green.to_i, color.blue.to_i, color.alpha.to_i]
+  Win32API::Host.transport = nil
+end
+
 # String#encode: this mruby build has no real transcoding tables, but a
 # Japanese project's scripts routinely call it at a boundary this engine
 # never observes (e.g. the same screenshot utility encodes a window title

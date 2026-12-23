@@ -71,6 +71,9 @@ struct Host {
     memcpy(copy, bytes.data(), bytes.size());
     return reinterpret_cast<uint32_t>(copy);
   }
+  void poke(uint32_t at, const std::string& bytes) {
+    memcpy(reinterpret_cast<void*>(at), bytes.data(), bytes.size());
+  }
   bool get(uint32_t at, size_t size, std::string& out) {
     out.assign(reinterpret_cast<const char*>(at), size);
     return true;

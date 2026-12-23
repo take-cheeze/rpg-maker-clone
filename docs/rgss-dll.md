@@ -22,7 +22,12 @@ RGSS_DLL_HOST="wine /path/to/rgss-dll-host.exe" RGSS_DLLS=/path/a.dll:/path/b.dl
 `user32`, `kernel32` and the rest stay stubs. A DLL is native code with your permissions, so only name ones you trust.
 
 - Integers and strings are passed. A string is a buffer the function may fill, as bytes, with no conversion.
-- A pointer packed inside a string (`[buffer].pack('p')`) and a callback do not reach the DLL.
+- A DLL that draws on a bitmap is handed `bitmap.object_id` and reads RGSS's own memory behind it
+  (`tktk_bitmap.dll`, `TRGSSX.dll`). The host gives it the pixels laid out as RGSS1 keeps them, and what it drew
+  comes back when the call returns. Every such call copies the whole bitmap both ways. `TRGSSX.dll` needs GDI+, so
+  the Wine host and a display.
+- A pointer packed inside a string (`[buffer].pack('p')`) and a callback do not reach the DLL. `pack('l!')` is
+  8 bytes here and 4 in RGSS, so a structure packed with it is not what the DLL expects.
 - The DLL is in another process: it has no game window, and `RGSS10xE.dll`'s exports are not there.
 - A call that takes over 30 seconds stops the host; calls then return 0.
 

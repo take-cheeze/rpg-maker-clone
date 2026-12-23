@@ -39,6 +39,21 @@ __declspec(dllexport) int Negate(int a) {
   return -a;
 }
 
+// A Bitmap by its `object_id`, found the way tktk_bitmap.dll finds one: twice
+// the id is the object, whose data leads to the rows. Inverts the top-left
+// pixel's colour and returns the width, or -1 if that is no Bitmap.
+__declspec(dllexport) int __stdcall InvertCorner(unsigned id) {
+  unsigned* object = reinterpret_cast<unsigned*>(id * 2);
+  if (object[0] != 0x222)
+    return -1;
+  unsigned* info = reinterpret_cast<unsigned**>(object[4])[2];
+  BITMAPINFOHEADER* header = reinterpret_cast<BITMAPINFOHEADER*>(info[2]);
+  unsigned char* top = reinterpret_cast<unsigned char*>(info[3]);
+  for (int i = 0; i < 3; ++i)
+    top[i] = 255 - top[i];
+  return header->biWidth;
+}
+
 __declspec(dllexport) int __stdcall Crash() {
   return *reinterpret_cast<volatile int*>(0);
 }

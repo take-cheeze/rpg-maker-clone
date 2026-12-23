@@ -87,6 +87,8 @@ File.write(library, File.read("#{ROOT}/mruby-rpgxp/mrblib/rgss_library.rb")
                         .sub(/^class SystemCallError < StandardError.*?(?=^class Win32API)/m, ''))
 xp_files = %w[lib rgss_data rgss_library script_host rgssad].map { |f| "#{ROOT}/mruby-rpgxp/mrblib/#{f}.rb" }
 xp_files[2] = library
+# the DLL host's side of Win32API: only where a host can be started (mruby-rgss/src/plugin_host.hxx)
+xp_files << "#{ROOT}/mruby-rpgxp/mrblib/win32api_host.rb" unless WASM
 # VX / VX Ace (mruby-rpgvx) run on the same engine: its sources in its gem's load order
 vx_files = %w[lib rgss2_data rgss2_runtime rgss_data].map { |f| "#{ROOT}/mruby-rpgvx/mrblib/#{f}.rb" }
 xp_srcs = [enum_rb] + external + Dir["#{ROOT}/mruby-rgss/mrblib/*.rb"].sort +

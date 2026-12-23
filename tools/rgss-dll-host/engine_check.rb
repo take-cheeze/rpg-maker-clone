@@ -31,9 +31,33 @@ module RGSS
 end
 EXTENSION = ENV['RUBY18'] ? 'ext_fixture18.so' : 'ext_fixture.so'
 RGSS.start(dir, ARGV)
-library = File.read(File.expand_path('../../mruby-rpgxp/mrblib/rgss_library.rb', __dir__))
-eval("#{library[library.index('class Win32API')...library.index("\nmodule RPG\n", library.index('class Win32API'))]}".sub('end unless Object.const_defined?(:Win32API)', 'end'),
+# Win32API as rgss_library.rb defines it, then the host's side of it.
+mrblib = File.expand_path('../../mruby-rpgxp/mrblib', __dir__)
+library = File.read(File.join(mrblib, 'rgss_library.rb'))
+eval("#{library[library.index('class Win32API')...library.index('end unless Object.const_defined?(:Win32API)')]}end",
      TOPLEVEL_BINDING, 'rgss_library.rb')
+# The engine's Bitmap, as far as lending one to a DLL goes.
+module RGSS
+  class Bitmap
+    attr_reader :width, :height
+    attr_accessor :rgba
+
+    def initialize(width, height, rgba)
+      @width = width
+      @height = height
+      @rgba = rgba
+    end
+
+    def disposed? = false
+  end
+
+  def self.bitmap_rgba(bitmap) = bitmap.rgba
+
+  def self.bitmap_set_rgba(bitmap, rgba)
+    bitmap.rgba = rgba
+  end
+end
+load File.join(mrblib, 'win32api_host.rb')
 
 $failed = 0
 def check(what, got, want)
@@ -46,6 +70,11 @@ end
 # A plain DLL function.
 buffer = +"hello\0"
 check 'a buffer call', [Win32API.new('System/Fixture.dll', 'Upcase', 'pl', 'l').call(buffer, 5), buffer], [5, "HELLO\0"]
+
+# A DLL that draws on a Bitmap it finds through object_id: 2x2, the top-left pixel is red.
+bitmap = RGSS::Bitmap.new(2, 2, [255, 0, 0, 255, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].pack('C*'))
+check 'a Bitmap by object_id', Win32API.new('fixture', 'InvertCorner', 'l', 'l').call(bitmap.object_id), 2
+check 'what the DLL drew', bitmap.rgba.unpack('C*'), [0, 255, 255, 255, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
 
 # LoadSo: its script calls Init_LoadSo in msvcrt-ruby191.dll, then load_so.
 Win32API.new('msvcrt-ruby191', 'Init_LoadSo', 'ii', 'i').call(method(:method).object_id * 2, Object.object_id * 2)

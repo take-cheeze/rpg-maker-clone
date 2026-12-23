@@ -2923,6 +2923,45 @@ mrb_value bmp_set_pixel(mrb_state* M, V self) {
 }
 #endif  // !defined(WIO_TERMINAL)
 
+#ifdef RGSS_PLUGIN_HOST
+// RGSS.bitmap_rgba(bitmap) -> the pixels as R, G, B, A bytes, top row first,
+// for a DLL in the plugin host that draws on the bitmap (Win32API::Bitmaps).
+mrb_value bmp_rgba(mrb_state* M, V) {
+  V bitmap;
+  mrb_get_args(M, "o", &bitmap);
+  Bitmap& b = bmp_self(M, bitmap);
+  std::string out(static_cast<size_t>(b.width) * b.height * 4, '\0');
+  uint8_t* p = reinterpret_cast<uint8_t*>(&out[0]);
+  for (mrb_int y = 0; y < b.height; ++y)
+    for (mrb_int x = 0; x < b.width; ++x, p += 4) {
+      int r = 0, g = 0, bl = 0, a = 0;
+      bmp_read(b, x, y, r, g, bl, a);
+      p[0] = static_cast<uint8_t>(r);
+      p[1] = static_cast<uint8_t>(g);
+      p[2] = static_cast<uint8_t>(bl);
+      p[3] = static_cast<uint8_t>(a);
+    }
+  return mrb_str_new(M, out.data(), out.size());
+}
+
+// RGSS.bitmap_set_rgba(bitmap, bytes): the reverse; false if the size differs.
+mrb_value bmp_set_rgba(mrb_state* M, V) {
+  V bitmap;
+  const char* bytes;
+  mrb_int size;
+  mrb_get_args(M, "os", &bitmap, &bytes, &size);
+  Bitmap& b = bmp_self(M, bitmap);
+  if (static_cast<size_t>(size) != static_cast<size_t>(b.width) * b.height * 4)
+    return mrb_false_value();
+  const uint8_t* p = reinterpret_cast<const uint8_t*>(bytes);
+  for (mrb_int y = 0; y < b.height; ++y)
+    for (mrb_int x = 0; x < b.width; ++x, p += 4)
+      bmp_put(b, x, y, p[0], p[1], p[2], p[3]);
+  b.dirty = true;
+  return mrb_true_value();
+}
+#endif  // RGSS_PLUGIN_HOST
+
 // Composite one source row onto one destination row: `w` pixels from source
 // row `sy` starting at column `sx`, written from destination column `x` on row
 // `y`. The per-pixel body of the old blt_pixels loop, kept verbatim so the
@@ -12703,6 +12742,11 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
   rgss_audio_define(M, m);
   rgss_tts_define(M, m);
   rgss_plugin_host::define(M, m);
+#ifdef RGSS_PLUGIN_HOST
+  mrb_define_module_function(M, m, "bitmap_rgba", bmp_rgba, MRB_ARGS_REQ(1));
+  mrb_define_module_function(M, m, "bitmap_set_rgba", bmp_set_rgba,
+                             MRB_ARGS_REQ(2));
+#endif
 
   define_rect(M, m);
 }

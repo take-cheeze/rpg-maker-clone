@@ -131,6 +131,9 @@ struct Host : Peer {
     m.write(at, bytes.data(), bytes.size());
     return at;
   }
+  void poke(uint32_t at, const std::string& bytes) {
+    m.write(at, bytes.data(), bytes.size());
+  }
   bool get(uint32_t at, size_t size, std::string& out) {
     return guarded([&] { out = m.bytes(at, size); });
   }
