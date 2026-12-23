@@ -35,20 +35,30 @@ module FileTest
   def self.directory?(path) = File.directory?(path)
 end
 
-# A script's eval (event script commands, move routes): World runs the source with
-# the caller as self. The caller's local variables are not visible to it.
+# A script's eval (event script commands, move routes): World runs the source with the caller as self. The compiler
+# hands the caller's local variables over as a Hash in place of a binding (mrbc_rb --eval-locals), and the source reads
+# them: `eval("actor.armor#{i}_id")`. What the source assigns to one does not reach the caller.
 module Kernel
-  def eval(source, _binding = nil, file = '(eval)', _line = 1)
+  def eval(source, locals = nil, file = '(eval)', _line = 1)
+    saved_locals = $__xp_eval_locals
+    prelude = +''
+    if locals.is_a?(Hash) && !locals.empty?
+      $__xp_eval_locals = locals
+      prelude << "__xp_locals = $__xp_eval_locals\n"
+      locals.each_key { |name| prelude << "#{name} = __xp_locals[:#{name}]\n" }
+    end
     # the top level's eval (self the main object, $__xp_main: scripts/mrbbc/xp_world.cxx) is a section of its own, so that
     # its class and module definitions stay top-level ones
-    return RPGXP.__world_eval(source, file) if equal?($__xp_main)
+    return RPGXP.__world_eval(prelude + source, file) if equal?($__xp_main)
 
     saved = $__xp_eval_self
     $__xp_eval_self = self
     begin
-      RPGXP.__world_eval("$__xp_eval_self.instance_eval do\n#{source}\nend\n", file)
+      RPGXP.__world_eval("$__xp_eval_self.instance_eval do\n#{prelude}#{source}\nend\n", file)
     ensure
       $__xp_eval_self = saved
     end
+  ensure
+    $__xp_eval_locals = saved_locals
   end
 end

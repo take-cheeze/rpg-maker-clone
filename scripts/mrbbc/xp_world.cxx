@@ -163,8 +163,9 @@ extern "C" void mrb_mruby_rpgxp_engine_adopt(mrb_state* M) {
   static BrowserCompiler compiler;
 #else
   const std::string mrbc = tool("NFCAST_RB_MRBC", "mrbc_rb");
+  // --eval-locals: eval's source sees the caller's locals (world_eval.rb)
   static nfcast_rb::PipelineCompiler compiler(
-      std::getenv("NFCAST_RB_MRBC") ? mrbc : quoted(mrbc),
+      (std::getenv("NFCAST_RB_MRBC") ? mrbc : quoted(mrbc)) + " --eval-locals",
       tool("NFCAST_RB_LOWER", "mrbbc_lower"));
 #endif
   static nfcast_rb::World world(&compiler);
