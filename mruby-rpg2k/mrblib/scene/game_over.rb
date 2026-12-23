@@ -104,8 +104,6 @@ class RPG2k
         @picture.dispose if @picture
       end
 
-      private
-
       # The database's game-over picture, or nil when the game names none (or the
       # file is missing) — the screen then shows plain black, which is better
       # than refusing to reach it at all.
@@ -198,6 +196,10 @@ class RPG2k
         return [nil, 100, 100, 0, 50] unless bgm
         [bgm[:file], (bgm[:volume] || 100), (bgm[:pitch] || 100), (bgm[:fade_in] || 0), (bgm[:balance] || 50)]
       end
+      private :gameover_bitmap
+      private :play_gameover_bgm
+      private :gameover_bgm_override
+      private :database_gameover_bgm
     end
 
   end

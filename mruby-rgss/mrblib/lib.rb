@@ -1391,8 +1391,6 @@ module RGSS
         nil
       end
 
-      private
-
       # Play +filename+ out of the game's encrypted archive, if one is
       # registered (see RGSS.asset_archive). A released game packs its whole
       # Audio/ tree in there with nothing loose, so this is the only route to
@@ -1598,6 +1596,14 @@ module RGSS
         end
         nil
       end
+      private :play_packed
+      private :find_encrypted_loose
+      private :try_encrypted_ext
+      private :decrypt_mv_asset
+      private :find_packed
+      private :resolve
+      private :search_for
+      private :exist_with_ext
     end
   end
 
@@ -1777,8 +1783,6 @@ module RGSS
         nil
       end
 
-      private
-
       # The full-screen black sprite #brightness= fades in and out of view,
       # created once and kept alive at BRIGHTNESS_Z (opacity 0, i.e.
       # invisible, whenever brightness is 255) rather than allocated fresh on
@@ -1801,6 +1805,7 @@ module RGSS
         @brightness_sprite.opacity = 0
         @brightness_sprite
       end
+      private :brightness_sprite
     end
   end
 

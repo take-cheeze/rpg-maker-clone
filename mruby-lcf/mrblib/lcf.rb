@@ -896,8 +896,6 @@ module LCF
       s
     end
 
-    private
-
     def read_direct n
       s = LCF.read_at(@path, @pos, n)
       @pos += s.bytesize
@@ -910,6 +908,8 @@ module LCF
       @page = LCF.read_at(@path, @at, PAGE)
       0
     end
+    private :read_direct
+    private :fill
   end
 
   class Array1D
@@ -1193,8 +1193,6 @@ module LCF
       @io = nil
     end
 
-    private
-
     # CURSOR: the chunks of a record in memory, read through a position in +s+ (LCF.ber_at), with the same checks as
     # #initialize's stream loop. Into +table+ (or only checked, for nil) as slices that share s's buffer.
     def read_chunks s, table
@@ -1359,6 +1357,17 @@ module LCF
       end
       ids[sym]
     end
+    private :read_chunks
+    private :materialize
+    private :decoded
+    private :keep_decoded
+    private :drop_decoded
+    private :buf_table
+    private :buf_bytes
+    private :buf_value
+    private :chunk_value_bytes
+    private :chunk_bytes
+    private :field_id
   end
 
   class Array2D
@@ -1678,8 +1687,6 @@ module LCF
       end
       @io = nil
     end
-
-    private
 
     # CURSOR: the rows of a table in memory, read through a position in +s+ (LCF.ber_at), with LCF.row_end checking
     # each row's chunks as #read_row_slice does. LAZY_RECORD: a row is kept as its offset in s (@buf), and #row_bytes
@@ -2018,5 +2025,25 @@ module LCF
       end
       out
     end
+    private :read_rows
+    private :index_rows
+    private :index_rows_to
+    private :sparse_index
+    private :sparse_file_index
+    private :peek_step
+    private :sparse_peek_step
+    private :sparse_int_step
+    private :int_step
+    private :sparse_row
+    private :sparse_record
+    private :expand
+    private :presize
+    private :trim_presized
+    private :read_row_slice
+    private :row_record
+    private :row_span
+    private :row_bytes
+    private :same_schema?
+    private :read_row_bytes
   end
 end
