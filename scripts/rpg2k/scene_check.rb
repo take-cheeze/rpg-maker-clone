@@ -8652,6 +8652,35 @@ check 'Enemy Encounter scene: a first-strike encounter always escapes on the ' \
   eq :escape, ui.result, 'and it succeeded -- the ambush round guarantees it'
 end
 
+check 'Enemy Encounter scene: a failed Escape forfeits the round and raises the next chance' do
+  # The failure branch of #try_battle_escape: banner, every ally skipped
+  # (#command_skip), the round animates with only the enemies acting, and
+  # Game::Battle#escape_chance has taken its +10 retry bump. The model-side
+  # +10 / still-running half is pinned in rpg2k_logic_check.rb; this pins
+  # the scene wiring of the forfeit itself.
+  ic = Game::Interpreter::Cmd
+  auto = page(trigger: 3)
+  auto.event_commands = battle_event_commands(ic, escape_mode: 2) # allowed, not first-strike
+  scene = new_scene({ 1 => event(2, 2, auto) })
+  st = scene.instance_variable_get(:@state)
+  # Both Slimes are agi 5 (fake_db); a far slower hero floors the roll at 0.
+  st.instance_variable_set(:@party, BattleStubParty.new(BattleStubActor.new(agi: 1, hp: 500)))
+  ui = battle_until_phase(scene, :battle_options)
+  ok ui, 'the options window opened'
+  2.times { RGSS::Input.triggered = [RGSS::Input::DOWN]; scene.update } # Fight -> Auto Battle -> Escape
+  RGSS::Input.triggered = []
+  eq 2, ui.opt, 'the cursor landed on Escape'
+  RGSS::Input.triggered = [RGSS::Input::C] # attempt Escape: the 0% roll fails
+  scene.update
+  RGSS::Input.triggered = []
+  eq :animate, ui.phase, 'a failed escape goes straight into the round, not the result'
+  eq true, ui.allies[0].skip, 'the failed attempt forfeits the ally\'s turn'
+  eq 10, ui.battle.escape_chance, 'and the next attempt is 10 points likelier'
+  8.times { scene.update }
+  eq false, ui.battle.log.any? { |e| e[:attacker] == 'Hero' },
+     'the skipped hero never attacked that round'
+end
+
 check 'Enemy Encounter scene: selecting Auto Battle queues the AI pick for every ' \
       'commandable living ally and starts the round without further input' do
   ic = Game::Interpreter::Cmd
@@ -14036,6 +14065,30 @@ check "Enemy Encounter scene: a reordered Defense command still commits at once,
   press_key(scene, RGSS::Input::C)    # Defense commits at once, no sub-menu, despite sitting at cmd 1
   eq :animate, ui.phase,
      "cmd 1's own action (:defend) drove this, not the fixed four's cmd-2-is-Defend rule"
+end
+
+check 'Enemy Encounter scene: an Escape-type row in a customized list is dropped, ' \
+      'not offered as a menu row' do
+  # The first actor's own Cancel already reaches the Escape options window
+  # (see #custom_battle_commands), so an Escape entry in a customized list
+  # is skipped like a Row/empty slot; the remaining rows still drive.
+  ic = Game::Interpreter::Cmd
+  auto = page(trigger: 3)
+  auto.event_commands = battle_event_commands(ic)
+  scene = new_scene({ 1 => event(2, 2, auto) })
+  st = scene.instance_variable_get(:@state)
+  actor = BattleStubActor.new(
+    battle_commands: [10, 11, 0, -1, -1, -1, -1],
+    battle_command_table: {
+      10 => BattleCommandDef.new('Flee', Game::Actor::BATTLE_COMMAND_ESCAPE),
+      11 => BattleCommandDef.new('Strike', Game::Actor::BATTLE_COMMAND_ATTACK)
+    })
+  st.instance_variable_set(:@party, BattleCustomCommandParty.new(actor))
+  ui = battle_to_command(scene)
+  eq %w[Strike], ui.cmd_win.contents.draw_calls.map { |c| c[4] },
+     'the Escape row is dropped, leaving just the Attack row'
+  press_key(scene, RGSS::Input::C) # the only row is the Attack command
+  eq :target, ui.phase, 'the surviving row still opens enemy target selection'
 end
 
 check 'selecting a battle command records its command id on the acting Combatant, ' \

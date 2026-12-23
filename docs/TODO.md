@@ -27162,6 +27162,7 @@ not yet verified:
   and `battle_item_command` still returns the raw recovery for a downed
   non-revive target for the same reason.
 - ✅ **Default-battle Skill menu swept (2026-12-23)** — listing (`battle_skills` keeps stored order, gates Escape/Teleport out and switch skills on `occasion_battle`, figures cost from the battle snapshot), scope dispatch, SP payment (paid from the menu, free via a skill-invoking item), sealed-skill removal at open, and switch-skill flipping on land were all already coherent; the sweep only pins the switch-skill self-cast and sealed-removal scene paths and makes `battle_skills` report a dangling learned skill id the way `field_skills` already did. No behaviour change beyond that reporting.
+- ✅ **Default-battle command menu swept (2026-12-23)** — Attack/Defend/Escape/Auto-Battle dispatch, restricted-actor skipping, custom RPG2003 battle-command lists (including SUBSKILL opening the Skill list and Special/Row forfeiting the turn), and escape-chance math were all already coherent; the sweep only pins the failed-escape forfeit (round animates, allies skip, +10 chance) and the Escape-type row being dropped from a customized list, and corrects the `BATTLE_COMMAND_SUBSKILL` comment to match the implemented behaviour. No behaviour change.
 - ✅ **Battle pages are checked far more often than once per turn** — the
   yado.tk phrasing above ("right after hero action is decided but before the
   turn resolves") undersold it, and so did this runtime: a reference

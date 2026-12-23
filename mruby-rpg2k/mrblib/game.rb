@@ -3496,7 +3496,7 @@ module Game
     # (an empty slot) never do, and are never looked up here.
     BATTLE_COMMAND_ATTACK   = 0
     BATTLE_COMMAND_SKILL    = 1
-    BATTLE_COMMAND_SUBSKILL = 2 # a single named skill, used as its own shortcut command
+    BATTLE_COMMAND_SUBSKILL = 2 # like SKILL: opens the Skill list (the row carries no skill/category to filter by)
     BATTLE_COMMAND_DEFENSE  = 3
     BATTLE_COMMAND_ITEM     = 4
     BATTLE_COMMAND_ESCAPE   = 5
