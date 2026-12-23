@@ -2048,6 +2048,7 @@ class RPG2k
         @condition_lists = []
         @condition_list_index = {}
         @condition_ids = []
+        @condition_readers = nil
       end
 
       # Event +id+'s @condition_lists index (EVENT_TABLE), or nil.
@@ -2272,15 +2273,19 @@ class RPG2k
             pos = Game::State.pack_position(ch.x, ch.y, ch.direction)
             @state.map_event_positions[id] = pos
           end
+          # (an entry that already reads the same is left alone: a store rewrites the table's bytes)
           if e.route
             cursors = @state.map_event_route_index
-            conditions = @event_conditions
-            cursors.reserve(conditions.bytesize / 2) if conditions && cursors.is_a?(Game::EventPositions)
-            cursors[id] = e.route.cursor
+            cursor = e.route.cursor
+            unless cursors[id] == cursor
+              conditions = @event_conditions
+              cursors.reserve(conditions.bytesize / 2) if conditions && cursors.is_a?(Game::EventPositions)
+              cursors[id] = cursor
+            end
           end
           # Also keeps @event_last_position current for #event_id_at's hidden-
           # event fallback -- see #build_events' seeding comment.
-          @event_last_position[id] = pos
+          @event_last_position[id] = pos unless @event_last_position[id] == pos
           i += 1
         end
         record_compact_positions unless @compact_recorded
@@ -5227,17 +5232,25 @@ class RPG2k
            !party_moved && !timer_moved
           return false
         end
-        # EVENT_TABLE: a while loop over the id-indexed table, so a sweep allocates nothing.
         table = @event_conditions
         changed = false
-        id = 0
-        n = table ? table.bytesize / 2 : 0
-        while id < n && !changed
-          list = condition_list_of(id)
-          if list && !@erased_events[id]
-            changed = event_page_changed?(id, list, party_moved, timer_moved, sw_dirty, var_dirty)
+        if party_moved || sw_dirty.nil? || var_dirty.nil?
+          # EVENT_TABLE: a while loop over the id-indexed table, so a sweep allocates nothing.
+          id = 0
+          n = table ? table.bytesize / 2 : 0
+          while id < n && !changed
+            list = condition_list_of(id)
+            if list && !@erased_events[id]
+              changed = event_page_changed?(id, list, party_moved, timer_moved, sw_dirty, var_dirty)
+            end
+            id += 1
           end
-          id += 1
+        elsif table
+          # CONDITION_READERS: only the events that read an id that moved (the same ones #event_page_changed?
+          # would let through), so a counter ticking every frame does not walk the map.
+          readers = condition_readers
+          changed = readers_changed?(readers[0], sw_dirty) || readers_changed?(readers[1], var_dirty) ||
+                    (timer_moved && reader_list_changed?(readers[2]))
         end
         sw.clear_dirty
         va.clear_dirty
@@ -5263,6 +5276,64 @@ class RPG2k
                ids_touch?(ids[:variables], var_dirty)
           return false
         end
+        event_page_differs?(id, list)
+      end
+
+      # CONDITION_READERS: [{switch id => [event id..]}, {variable id => [event id..]}, [event ids reading a
+      # timer]] from #page_condition_ids, built once per visit (the table and the lists are fixed for it).
+      def condition_readers
+        @condition_readers ||= begin
+          sw = {}
+          var = {}
+          timer = []
+          id = 0
+          n = @event_conditions.bytesize / 2
+          while id < n
+            list = condition_list_of(id)
+            if list
+              ids = page_condition_ids(list)
+              add_condition_readers(sw, ids[:switches], id)
+              add_condition_readers(var, ids[:variables], id)
+              timer << id if ids[:timer]
+            end
+            id += 1
+          end
+          [sw, var, timer]
+        end
+      end
+
+      def add_condition_readers(readers, ids, id)
+        return unless ids
+        i = 0
+        while i < ids.size
+          list = (readers[ids[i]] ||= [])
+          list << id unless list.last == id
+          i += 1
+        end
+      end
+
+      # Whether an event reading one of the +dirty+ ids now selects another page.
+      def readers_changed?(readers, dirty)
+        return false if dirty.empty? || readers.empty?
+        dirty.each_key do |k|
+          list = readers[k]
+          return true if list && reader_list_changed?(list)
+        end
+        false
+      end
+
+      def reader_list_changed?(ids)
+        i = 0
+        while i < ids.size
+          id = ids[i]
+          return true if !@erased_events[id] && event_page_differs?(id, condition_list_of(id))
+          i += 1
+        end
+        false
+      end
+
+      # Whether event +id+, whose pages are condition list +list+, now selects a page it is not running.
+      def event_page_differs?(id, list)
         page_number = select_page_number(@condition_lists[list])
         # #event_page keeps one record per page number this visit, so the number stands for the page.
         evs = @events
@@ -12484,6 +12555,9 @@ class RPG2k
                           @drawn_ox == ox && @drawn_oy == oy &&
                           @drawn_party_y == @state.y
         return if events_checked && !events_dirty?
+        scrolled = @drawn_cam_x && (@drawn_cam_x != cam_x || @drawn_cam_y != cam_y)
+        @drawn_cam_x = cam_x
+        @drawn_cam_y = cam_y
         @layers_dirty = false
         @drawn_ox = ox
         @drawn_oy = oy
@@ -12505,7 +12579,13 @@ class RPG2k
         # has to be able to trust the skip. When #events_dirty? already ran
         # above, its signatures already describe this exact frame -- redoing
         # it here would just be recomputing values that haven't changed since.
-        store_event_draw_sigs unless events_checked
+        # (a scrolling view composes every frame whatever they say: they are dropped, and the frame it comes to
+        # rest composes once more and stores them, #events_dirty?)
+        if scrolled
+          @event_draw_sigs = nil
+        elsif !events_checked
+          store_event_draw_sigs
+        end
       end
 
       # Number of scalar fields #store_event_draw_sig writes per event -- see
@@ -12753,9 +12833,10 @@ class RPG2k
         i = 0
         size = ordered.size
         # The compact records are already in (y, x, id) order: merge them in.
+        # COMPACT_ROWS: only the records of the rows #compact_in_view? can pass; the others draw nothing.
         recs = @compact
-        n = @compact_n
-        s = 0
+        s = compact_row_bound(cam_y - TILE + 1)
+        n = compact_row_bound(cam_y + ROWS * TILE + TILE)
         while i < size || s < n
           if s < n && recs[s >> CCHUNK_SHIFT].getbyte((s & CCHUNK_MASK) * CREC + C_FLAGS) & CF_GONE != 0
             s += 1
@@ -12769,6 +12850,22 @@ class RPG2k
         end
         @drawn_compact_revision = @compact_revision
         ordered
+      end
+
+      # The first record whose tile's top is at pixel +py+ or below: the records are sorted by y (a record keeps
+      # its place when it is expanded), so a bisection.
+      def compact_row_bound(py)
+        lo = 0
+        hi = @compact_n
+        while lo < hi
+          mid = (lo + hi) >> 1
+          if cu16(crec(@compact, mid), coff(mid) + C_Y) * TILE < py
+            lo = mid + 1
+          else
+            hi = mid
+          end
+        end
+        lo
       end
 
       # Whether record +slot+ sorts before +e+ in #event_draw_order.
