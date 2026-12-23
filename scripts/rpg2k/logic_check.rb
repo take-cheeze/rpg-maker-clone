@@ -14887,6 +14887,24 @@ end
    eq 90, c[:chance]                            # returns before the AGI term
  end
 
+check 'a physical skill with no target (the enemy_skill_ready? probe) uses the flat hit rate' do
+  # #enemy_skill_ready? asks for the command before any target is picked
+  # (cost and usability only) -- #skill_to_hit must not raise or apply the
+  # agility term against nobody, so the probe reads the flat rate.
+  skills = { 7 => fake_skill(name: 'Punch', scope: 0, hit: 90, failure_message: 3) }
+  st = skill_party(skills)
+  hero = Game::Battle.from_actor(st.party.actor_by_id(1))
+  c = st.party.battle_skill_command(st.party.db_skill(7), hero, nil)
+  eq 90, c[:chance], 'no target: flat rate, no agility term'
+  eq 0, c[:hp], 'and no defence term either'
+end
+
+check 'skill_variance defaults to 4 when the skill row carries no variance field' do
+  st = skill_party({ 7 => OpenStruct.new(name: 'Bare', type: 0, scope: 0, power: 20) })
+  eq 4, st.party.skill_variance(st.party.db_skill(7)),
+     'a row omitting variance (a bare fixture) reads the editor default'
+end
+
 
 check 'Actor weapon/attribute readers feed the combatant snapshot' do
   items = { 7 => fake_item(type: 1, atk: 10, attribute_set: [true, false, true]) }
