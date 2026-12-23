@@ -6152,6 +6152,37 @@ check 'Set Move Route targeting a currently-hidden map event freezes Proceed Wit
      'the freeze does not clear once the event later appears -- the request was dropped, not queued'
 end
 
+check 'the page sweep visits only the events reading an id that moved (CONDITION_READERS)' do
+  sw = page(trigger: 0)
+  sw.condition = OpenStruct.new(flags: Game::EventPage::SWITCH_A, switch_a_id: 5)
+  var = page(trigger: 0)
+  var.condition = OpenStruct.new(flags: Game::EventPage::VARIABLE, variable_id: 7, variable_value: 3)
+  scene = new_scene({ 1 => event(0, 1, page), 2 => event(0, 2, sw), 3 => event(0, 3, var), 4 => event(0, 4, sw) },
+                    player: [5, 5])
+  st = scene.instance_variable_get(:@state)
+  scene.send(:refresh_event_pages)
+  readers = scene.send(:condition_readers)
+  eq({ 5 => [2, 4] }, readers[0], 'the events reading each switch')
+  eq({ 7 => [3] }, readers[1], 'the events reading each variable')
+  eq [], readers[2], 'no event reads a timer'
+
+  st.switches[9] = true
+  st.variables[2] = 1
+  ok !scene.send(:pages_changed?), 'an id no page reads flips nothing'
+  st.variables[7] = 2
+  ok !scene.send(:pages_changed?), 'a read variable below its threshold flips nothing'
+  ok event_hashes(scene)[3].nil?, 'the variable event is hidden so far'
+  st.variables[7] = 3
+  scene.send(:refresh_event_pages)
+  ok !event_hashes(scene)[3].nil?, 'the variable reaching its threshold brings its event up'
+
+  erased = scene.instance_variable_get(:@erased_events)
+  erased[2] = true
+  erased[4] = true
+  st.switches[5] = true
+  ok !scene.send(:pages_changed?), 'an erased event is not re-selected'
+end
+
 check 'Set Move Route targeting a genuinely nonexistent event id does not freeze' do
   ic = Game::Interpreter::Cmd
   auto = page(trigger: 3)
