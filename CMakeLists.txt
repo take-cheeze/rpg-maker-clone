@@ -596,7 +596,8 @@ if(EMSCRIPTEN)
     "-sEXCEPTION_STACK_TRACES=1"
     "-sASSERTIONS=2"
     # 2 checks every move of the stack pointer, 0.4 MiB of the Asyncify build,
-    # which must stay below Cloudflare's 25 MiB a file; 1 is a cookie at the end.
+    # which must stay below Cloudflare's 25 MiB a file; 1 is a cookie at the
+    # end.
     "-sSTACK_OVERFLOW_CHECK=$<IF:$<STREQUAL:${RPGMAKER_MRBBC_FIBERS},asyncify>,1,2>"
     # The shell page needs FS + ccall for the runtime loader, and its two
     # KEEPALIVE entry points kept in the JS exports past dead-code elimination:
