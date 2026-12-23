@@ -138,6 +138,33 @@ end
 native_headers = ->(dirs) { (dirs + %w[mruby-rgss]).flat_map { |dir| Dir["#{ROOT}/#{dir}/src/*.{h,hpp,hxx}"] }.sort }
 closed_natives = natives_of.call(gem_srcs + native_headers.call(native_dirs))
 xp_natives = (natives_of.call(gem_srcs_of.call(xp_native_dirs) + native_headers.call(xp_native_dirs)) + ['__world_eval']).sort
+# NATIVE_OWNERS: every class or module the closed world's C sources could define a method on, so that the lowering binds a
+# name a native has too (`size`, `x`) on the classes that are not here (mrbbc_lower --native-owners). C code reaches a class
+# by a name or by a field of the state, so the list is every capitalized name the sources spell as a string or a symbol,
+# and the core classes whose field they read: more than the owners, which only costs bindings. A class reached with no
+# name (the class of a value) is not seen: no source defines a method on one.
+CORE_CLASS_FIELDS = {
+  'object_class' => 'Object', 'class_class' => 'Class', 'module_class' => 'Module', 'string_class' => 'String',
+  'array_class' => 'Array', 'hash_class' => 'Hash', 'integer_class' => 'Integer', 'float_class' => 'Float',
+  'symbol_class' => 'Symbol', 'proc_class' => 'Proc', 'range_class' => 'Range', 'nil_class' => 'NilClass',
+  'true_class' => 'TrueClass', 'false_class' => 'FalseClass', 'kernel_module' => 'Kernel',
+  'eException_class' => 'Exception', 'eStandardError_class' => 'StandardError'
+}.freeze
+native_owners_of = lambda do |paths|
+  owners = Set.new(%w[File IO StringIO])
+  paths.each do |path|
+    src = File.read(path)
+    src.scan(/"((?:[A-Z][A-Za-z0-9_]*)(?:::[A-Z][A-Za-z0-9_]*)*)"/) { |m| owners.merge(m.first.split('::')) }
+    src.scan(/MRB_SYM\(\s*([A-Z][A-Za-z0-9_]*)\s*\)/) { |m| owners << m.first }
+    CORE_CLASS_FIELDS.each { |field, name| owners << name if src.match?(/->\s*#{field}\b/) }
+  end
+  owners.to_a.sort
+end
+# (the app's own sources set constants and call into the world too)
+closed_owner_srcs = gem_srcs + native_headers.call(native_dirs) + Dir["#{ROOT}/src/*.{cxx,h,hxx}"].sort +
+                    Dir["#{COMPAT}/*.{h,cpp}"].sort
+File.write(File.join(work, 'native_owners.txt'), native_owners_of.call(closed_owner_srcs).join("\n") + "\n")
+closed_flags_owners = "--native-owners=#{File.join(work, 'native_owners.txt')}"
 # scripts/mrbbc/gem_test.rb lowers the gems' tests against the same natives
 File.write(File.join(work, 'natives.txt'), closed_natives.join("\n"))
 File.write(File.join(xp_work, 'natives.txt'), xp_natives.join("\n"))
@@ -182,6 +209,7 @@ modfn = modfn_h.scan(/^int nfcx_modfn_(lcf_(\w+))\(MV\* ret,\s+([^)]*)\);/)
 raise 'nfcx_modfn_shims.h has a declaration not of the form read here' unless modfn.size == modfn_h.scan(/^int /).size
 File.write(File.join(work, 'module_natives.txt'), modfn.join("\n") + "\n")
 closed_flags << "--module-natives=#{File.join(work, 'module_natives.txt')}"
+closed_flags << closed_flags_owners unless ENV['RPGMAKER_MRBBC_NATIVE_OWNERS'] == '0'
 # A whole-program optimization the lowering turned off, with the call that did it: one new call in any engine's Ruby slows
 # them all, and nothing else shows it. (The XP world is a module, which has none of them.)
 LOWER_NOTES = /: off \(|direct_static_sends: 0 sends/
