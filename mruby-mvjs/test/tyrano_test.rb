@@ -308,6 +308,18 @@ assert 'Tyrano shim effect calls complete after its duration' do
   end
 end
 
+assert 'Tyrano shim mouseenter does not bubble to ancestors' do
+  if Tyrano.js_available?
+    MV::JS.eval(Tyrano::JQUERY_SHIM_JS)
+    MV::JS.eval("var __hb = 0; var __hp = $('<div/>'); var __hc = $('<div/>'); __hp.append(__hc); $('body').append(__hp);")
+    MV::JS.eval("__hp.on('mouseenter', function(){ __hb++; }); __hc.trigger('mouseenter');")
+    assert_equal 0, MV::JS.eval("__hb")
+    MV::JS.eval("var __cb = 0; __hp.on('click', function(){ __cb++; }); __hc.trigger('click');")
+    assert_equal 1, MV::JS.eval("__cb")
+    MV::JS.eval("__hp.remove();")
+  end
+end
+
 assert 'Tyrano shim estimates rects for unlayouted event-setting links' do
   if Tyrano.js_available?
     MV::JS.eval(Tyrano::JQUERY_SHIM_JS)

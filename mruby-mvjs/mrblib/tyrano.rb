@@ -698,6 +698,9 @@ class Tyrano
       for (var sk in spec) if (sk !== 'type') ev[sk] = spec[sk];
     }
     ev.originalEvent = spec || ev;
+    var bubbles = true;
+    if (ev.bubbles === false) bubbles = false;
+    if (type === 'mouseenter' || type === 'mouseleave' || type === 'focus' || type === 'blur' || type === 'load' || type === 'unload') bubbles = false;
     var cur = node;
     while (cur) {
       var handlers = (cur._jqEvents || {})[type] || [];
@@ -718,7 +721,7 @@ class Tyrano
         }
         if (ev._imm) break;
       }
-      if (ev._stopped) break;
+      if (ev._stopped || !bubbles) break;
       cur = cur.parentNode;
     }
     return true;
