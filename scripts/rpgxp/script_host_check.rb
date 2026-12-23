@@ -630,7 +630,25 @@ games = discover_games(File.expand_path("../../data", __dir__)) if games.empty?
 
 # The project-independent checks run first, so they still guard the rules when
 # no test bed has been downloaded.
-errors = check_enabled_default + check_run_defines_top_level + check_rgss_library +
+# Ruby 1.8 source a later compiler refuses, as ScriptHost.eval_section rewrites it for a second try.
+def check_ruby18_source
+  source = "    super (0, 0, 160, 64)\n  unless $DEBUG\u3000# test play\n  alias old_name name unless $@\n"
+  want = "    super(0, 0, 160, 64)\n  unless $DEBUG__wide # test play\n  alias old_name name unless $__rgss_backtrace\n"
+  got = RPGXP::ScriptHost.ruby18_source(source)
+  if got != want
+    warn "  FAIL ruby18_source: #{got.inspect}"
+    return 1
+  end
+  untouched = "super(1)\nx = $DEBUG ? 1 : 2\n"
+  if RPGXP::ScriptHost.ruby18_source(untouched) != untouched
+    warn "  FAIL ruby18_source changed source that needs nothing"
+    return 1
+  end
+  puts "  ScriptHost.ruby18_source rewrites `super (`, a global before a full-width space, and $@"
+  0
+end
+
+errors = check_enabled_default + check_run_defines_top_level + check_rgss_library + check_ruby18_source +
          check_scene_reporting
 
 if games.empty?

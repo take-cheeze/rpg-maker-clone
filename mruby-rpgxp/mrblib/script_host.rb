@@ -99,6 +99,28 @@ class RPGXP
     # the project ships none, which the caller reports.
     # Evaluating "Main" blocks here until the game's own loop exits, exactly as
     # RGSS does.
+    # RGSS1 and RGSS2 are Ruby 1.8. What it accepted and this runtime's compiler refuses is rewritten, only for a
+    # section that failed to compile, so nothing that already runs changes meaning:
+    # - `super (a, b)` was a call with two arguments;
+    # - a full-width space was a letter, so `$DEBUG　` names another global (nil), not `$DEBUG` and a space;
+    # - `$@`, as in the `alias new old unless $@` idiom, is nil outside a rescue.
+    def self.ruby18_source(source)
+      source.gsub(/\bsuper[ \t]+\(/, 'super(')
+            .gsub(/\$\w+\u3000/) { |name| "#{name.sub("\u3000", '')}__wide " }
+            .gsub('$@', '$__rgss_backtrace')
+    end
+
+    def self.eval_section(source, name)
+      rgss_eval_section(source, name)
+    rescue StandardError, ScriptError => e
+      legacy = ruby18_source(source)
+      refused = e.is_a?(SyntaxError) || e.message.include?('SyntaxError') || e.message.include?('is not lowered yet')
+      raise e if legacy == source || !refused
+
+      $stderr.puts "[RGSS] script host: section #{name.inspect} is Ruby 1.8 source; running it rewritten"
+      rgss_eval_section(legacy, name)
+    end
+
     def self.run(db)
       sections = db.scripts
       if sections.empty?
@@ -125,7 +147,7 @@ class RPGXP
         # uninitialized constant RPG::Sprite" says nothing about *where* to look
         # without it. Re-raised, so the run ends on it.
         begin
-          rgss_eval_section(source, name)
+          eval_section(source, name)
         rescue StandardError, ScriptError => e
           # A timeout is how a *headless* run ends, not how it fails: the driver
           # treats it as a clean end (RPGXP#drive_script_host). Reporting it as
