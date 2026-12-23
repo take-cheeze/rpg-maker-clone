@@ -1241,7 +1241,6 @@ class RPG2k
   # a step at the slowest walking speed, so a tile that did not change means
   # the way is blocked.
   WALK_TEST_CHECK = 32
-  WALK_TEST_DIRS = [RGSS::Input::RIGHT, RGSS::Input::DOWN, RGSS::Input::LEFT, RGSS::Input::UP].freeze
 
   # --rpg2k_walk_test=N: the frames to walk the map for, 0 when unset or
   # where no host sets the constant.
@@ -1266,6 +1265,8 @@ class RPG2k
     scene = @scenes.last
     return unless scene.is_a?(Scene::Map)
 
+    # (not a constant: a host harness loads this file without RGSS::Input)
+    dirs = (@walk_dirs ||= [RGSS::Input::RIGHT, RGSS::Input::DOWN, RGSS::Input::LEFT, RGSS::Input::UP])
     @walk_frame ||= 0
     @walk_dir ||= 0
     @walk_steps ||= 0
@@ -1280,7 +1281,7 @@ class RPG2k
     @walk_scrolled += 1 if @walk_cam && cam != @walk_cam
     @walk_cam = cam
 
-    held = WALK_TEST_DIRS[@walk_dir]
+    held = dirs[@walk_dir]
     RGSS::Input.release(RGSS::Input::C)
     if scene.message_window_open? || scene.active_battle
       RGSS::Input.release(held)
@@ -1292,8 +1293,8 @@ class RPG2k
         if at == @walk_at
           RGSS::Input.release(held)
           @walk_held = nil
-          @walk_dir = (@walk_dir + 1) % WALK_TEST_DIRS.size
-          held = WALK_TEST_DIRS[@walk_dir]
+          @walk_dir = (@walk_dir + 1) % dirs.size
+          held = dirs[@walk_dir]
         else
           @walk_steps += (at[1] - @walk_at[1]).abs + (at[2] - @walk_at[2]).abs if at[0] == @walk_at[0]
           @walk_at = at
