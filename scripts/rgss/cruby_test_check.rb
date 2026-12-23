@@ -45,9 +45,19 @@ SKIP_ON_CASE_INSENSITIVE = {
     "needs a case-sensitive filesystem"
 }.freeze
 
+# Tests of the native code itself, which the stand-in has no counterpart of.
+NATIVE_ONLY = {
+  "RGSS::Bitmap#_changed_rows names the bands whose draws changed" =>
+    "the stand-in keeps pixels, not the draws the native sweep compares"
+}.freeze
+
 # --- mrbtest's assert API, as test/test.rb uses it ---------------------------
 
 def assert(message)
+  if NATIVE_ONLY.key?(message)
+    puts "SKIP - #{message} (#{NATIVE_ONLY[message]})"
+    return
+  end
   if SKIP_ON_CASE_INSENSITIVE.key?(message) && !CASE_SENSITIVE
     puts "SKIP - #{message} (#{SKIP_ON_CASE_INSENSITIVE[message]})"
     return

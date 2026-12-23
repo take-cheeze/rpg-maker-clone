@@ -2338,6 +2338,48 @@ assert "RGSS::Bitmap reads a palette PNG's colours and tRNS" do
   end
 end
 
+# BAND_SIG (mruby-rgss/src/lib.cxx): Graphics.update redraws the rows of a
+# deferred bitmap whose draws changed, not those drawn again as they were.
+assert "RGSS::Bitmap#_changed_rows names the bands whose draws changed" do
+  path = "test-palette-rows.png"
+  File.open(path, "wb") { |io| io.write(PAL_PNG_4X2) }
+  begin
+    pal = RGSS::Bitmap.new(path, true)
+    src = RGSS::Bitmap.new(4, 2)
+    src._defer
+    src.fill_rect(0, 0, 4, 2, RGSS::Color.new(1, 2, 3, 255))
+    b = RGSS::Bitmap.new(8, 40)
+    b._defer
+    draw = lambda do |red|
+      b.clear
+      b.fill_rect(0, 0, 8, 4, RGSS::Color.new(9, 9, 9, 255))
+      b.blt(0, 4, pal, RGSS::Rect.new(0, 0, 4, 2))
+      b.blt(0, 18, src, RGSS::Rect.new(0, 0, 4, 2))
+      b.fill_rect(2, 34, 3, 3, RGSS::Color.new(red, 0, 0, 255))
+    end
+    draw.call(10)
+    assert_equal [0, 40], b._changed_rows, "the first look"
+    draw.call(10)
+    assert_equal [0, 0], b._changed_rows, "drawn again as it was"
+    draw.call(11)
+    assert_equal [32, 40], b._changed_rows, "one band's fill"
+    # A deferred source is read as the draws it had when it was drawn from.
+    src.clear
+    src.fill_rect(0, 0, 4, 2, RGSS::Color.new(4, 5, 6, 255))
+    assert_equal [0, 0], b._changed_rows, "the source's later draws"
+    draw.call(11)
+    assert_equal [16, 32], b._changed_rows, "drawn from the changed source"
+    b.fill_rect(0, 14, 1, 4, RGSS::Color.new(0, 0, 0, 255))
+    assert_equal [0, 32], b._changed_rows, "a draw across two bands"
+    # A bitmap with pixels of its own has no draws to compare.
+    b._defer(false)
+    assert_equal [0, 40], b._changed_rows
+    assert_equal [0, 40], b._changed_rows
+  ensure
+    File.delete(path) if File.exist?(path)
+  end
+end
+
 # Bitmap#_defer keeps the draws instead of pixels (DEFERRED_BITMAP,
 # mruby-rgss/src/lib.cxx): what they compose to must be what the same draws
 # made at once give, including after their sources change.
