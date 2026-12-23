@@ -329,3 +329,22 @@ assert 'Tyrano shim estimates rects for unlayouted event-setting links' do
     MV::JS.eval("__host.remove();")
   end
 end
+
+assert 'Tyrano shim link rect estimate accounts for nested br line breaks' do
+  if Tyrano.js_available?
+    MV::JS.eval(Tyrano::JQUERY_SHIM_JS)
+    MV::JS.eval("var __host2 = $('<div/>').css({position:'absolute',left:'10px',top:'20px',width:'400px',height:'120px'});")
+    MV::JS.eval("var __p2 = $('<p/>'); __host2.append(__p2); $('body').append(__host2);")
+    MV::JS.eval("var __a2 = $('<span class=\"event-setting-element\">AAA</span>').css({fontSize:'20px',lineHeight:'24px'});")
+    MV::JS.eval("var __mid = $('<span/>'); __mid.append($('<br/>'));")
+    MV::JS.eval("var __b2 = $('<span class=\"event-setting-element\">BBB</span>').css({fontSize:'20px',lineHeight:'24px'});")
+    MV::JS.eval("__p2.append(__a2); __p2.append(__mid); __p2.append(__b2);")
+    ay = MV::JS.eval("__a2[0].getBoundingClientRect().top")
+    by = MV::JS.eval("__b2[0].getBoundingClientRect().top")
+    bx = MV::JS.eval("__b2[0].getBoundingClientRect().left")
+    ax = MV::JS.eval("__a2[0].getBoundingClientRect().left")
+    assert_true by.to_f > ay.to_f
+    assert_true (bx.to_f - ax.to_f).abs < 1.0
+    MV::JS.eval("__host2.remove();")
+  end
+end
