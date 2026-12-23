@@ -347,18 +347,54 @@ end
 # answers 0, `Win32API#call`'s own return type: whatever Windows-only feature
 # it drove (screenshot saving, a custom window border, ...) silently does
 # nothing, same as a project shipping no RTP art.
+#
+# A game's own DLL is answered instead (docs/rgss-dll.md): by a Ruby block
+# given to `Win32API.register`, or by the DLL itself in an external host
+# (win32api_host.rb).
 class Win32API
+  @handlers = {}
+
+  class << self
+    # A Ruby stand-in for one function of a DLL: the block gets the call's arguments and returns its result.
+    def register(dllname, funcname, &block)
+      @handlers["#{key(dllname)}.#{funcname}"] = block
+    end
+
+    def handler(dllname, funcname)
+      @handlers["#{key(dllname)}.#{funcname}"]
+    end
+
+    # "System\\Input.DLL" -> "input"
+    def key(dllname)
+      name = dllname.to_s.tr('\\', '/').split('/').last.to_s.downcase
+      name.end_with?('.dll') ? name[0...-4] : name
+    end
+  end
+
+  UNSERVED = :unserved
+
   def initialize(dllname, funcname, import = nil, export = nil)
     @dllname = dllname
     @funcname = funcname
+    @export = export.to_s.downcase
   end
 
   def call(*args)
+    handler = Win32API.handler(@dllname, @funcname)
+    return handler.call(*args) if handler
+
+    # win32api_host.rb, which only desktop builds carry.
+    value = respond_to?(:hosted_call, true) ? hosted_call(args) : UNSERVED
+    return value unless value == UNSERVED
+
     RGSS.warn_stub("Win32API #{@dllname}.#{@funcname}")
     0
   end
-end unless Object.const_defined?(:Win32API)
 
+  def Call(*args)
+    call(*args)
+  end
+end unless Object.const_defined?(:Win32API)
 module RPG
   # The bitmap cache. Every graphic a game loads goes through here — the scripts
   # call `RPG::Cache.character(name, hue)`, `.tile(tileset, id, hue)`,

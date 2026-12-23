@@ -656,6 +656,7 @@ void Runtime::add_kernel() {
                            "LeaveCriticalSection", "DeleteCriticalSection"})
     add(name, 1, zero);
   add("TryEnterCriticalSection", 1, yes);
+  add("SetCriticalSectionSpinCount", 2, [](Frame&) { return 0u; });
 
   auto step = [&m](uint32_t at, uint32_t by) {
     const uint32_t value = m.r32(at) + by;

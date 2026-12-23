@@ -1,8 +1,10 @@
 // RGSS.plugin_host_request(text) -> reply or nil: one request/reply exchange
-// with an external DynRPG plugin host (tools/dynrpg-host --serve). It runs
-// native code, so it starts only when the user names both the host command
-// (DYNRPG_HOST) and the plugin files (DYNRPG_PLUGINS, ':'-separated) in the
-// environment -- never from game data.
+// with an external DynRPG plugin host (tools/dynrpg-host --serve).
+// RGSS.dll_host_request(text) is the same for the DLLs of Win32API
+// (tools/rgss-dll-host). A host runs native code, so it starts only when the
+// user names both its command (DYNRPG_HOST, RGSS_DLL_HOST) and the files
+// (DYNRPG_PLUGINS, RGSS_DLLS, ':'-separated) in the environment -- never from
+// game data.
 #pragma once
 
 #include <mruby.h>
@@ -26,20 +28,33 @@ namespace rgss_plugin_host {
 #ifdef RGSS_PLUGIN_HOST
 
 struct Host {
+  // Environment variables: the command, the files, the working directory.
+  const char *command, *files, *dir;
+  const char* label;
+  Host(const char* command,
+       const char* files,
+       const char* dir,
+       const char* label)
+      : command(command), files(files), dir(dir), label(label) {}
   pid_t pid = -1;
   int in = -1, out = -1;
   bool failed = false;
   std::string pending;
 };
 
-inline Host& host() {
-  static Host h;
+inline Host& dynrpg() {
+  static Host h{"DYNRPG_HOST", "DYNRPG_PLUGINS", "DYNRPG_DIR",
+                "[RPG2k] DynRPG"};
   return h;
 }
 
-inline void stop(const char* why) {
-  Host& h = host();
-  std::fprintf(stderr, "[RPG2k] DynRPG host stopped: %s\n", why);
+inline Host& dll() {
+  static Host h{"RGSS_DLL_HOST", "RGSS_DLLS", "RGSS_DLL_DIR", "[RGSS] DLL"};
+  return h;
+}
+
+inline void stop(Host& h, const char* why) {
+  std::fprintf(stderr, "%s host stopped: %s\n", h.label, why);
   close(h.in);
   close(h.out);
   if (h.pid > 0) {
@@ -50,20 +65,21 @@ inline void stop(const char* why) {
   h.failed = true;
 }
 
-inline bool start() {
-  Host& h = host();
+inline bool start(Host& h) {
   if (h.pid > 0)
     return true;
-  const char* command = std::getenv("DYNRPG_HOST");
-  const char* plugins = std::getenv("DYNRPG_PLUGINS");
+  const char* command = std::getenv(h.command);
+  const char* plugins = std::getenv(h.files);
   if (h.failed || !command || !*command || !plugins || !*plugins)
     return false;
 
-  // The shell word-splits DYNRPG_HOST ("wine /path/dynrpg-host.exe"); plugin
+  // The shell word-splits the command ("wine /path/dynrpg-host.exe"); plugin
   // paths stay whole arguments.
-  std::vector<std::string> args = {
-      "/bin/sh", "-c",
-      "cd \"${DYNRPG_DIR:-.}\" && exec $DYNRPG_HOST --serve \"$@\"", "sh"};
+  std::vector<std::string> args = {"/bin/sh", "-c",
+                                   std::string("cd \"${") + h.dir +
+                                       ":-.}\" && exec $" + h.command +
+                                       " --serve \"$@\"",
+                                   "sh"};
   const std::string list = plugins;
   for (size_t begin = 0; begin <= list.size();) {
     size_t end = list.find(':', begin);
@@ -105,7 +121,7 @@ inline bool start() {
   h.out = from_child[0];
   h.pending.clear();
   if (h.pid < 0) {
-    stop("fork failed");
+    stop(h, "fork failed");
     return false;
   }
   return true;
@@ -113,12 +129,14 @@ inline bool start() {
 
 // Protocol lines start with '\x01' and end at "\x01."; anything else is a
 // plugin's own output, passed to the log.
-inline bool exchange(const char* data, size_t size, std::string& reply) {
-  Host& h = host();
+inline bool exchange(Host& h,
+                     const char* data,
+                     size_t size,
+                     std::string& reply) {
   while (size) {
     const ssize_t n = write(h.in, data, size);
     if (n <= 0)
-      return stop("cannot write to it"), false;
+      return stop(h, "cannot write to it"), false;
     data += n;
     size -= n;
   }
@@ -134,37 +152,52 @@ inline bool exchange(const char* data, size_t size, std::string& reply) {
       if (!line.empty() && line[0] == '\x01')
         reply.append(line, 1, std::string::npos).push_back('\n');
       else if (!line.empty())
-        std::fprintf(stderr, "[RPG2k] DynRPG: %s\n", line.c_str());
+        std::fprintf(stderr, "%s: %s\n", h.label, line.c_str());
     }
     pollfd fd = {h.out, POLLIN, 0};
     // Wine's first start can take many seconds; a stuck plugin must still not
     // freeze the game for good.
     if (poll(&fd, 1, 30000) <= 0)
-      return stop("no reply in 30 seconds"), false;
+      return stop(h, "no reply in 30 seconds"), false;
     char buffer[4096];
     const ssize_t n = read(h.out, buffer, sizeof(buffer));
     if (n <= 0)
-      return stop("it exited"), false;
+      return stop(h, "it exited"), false;
     h.pending.append(buffer, n);
   }
 }
 
-#endif  // RGSS_PLUGIN_HOST
-
-inline mrb_value request(mrb_state* M, mrb_value) {
+inline mrb_value request_of(mrb_state* M, Host& h) {
   const char* text;
   mrb_int size;
   mrb_get_args(M, "s", &text, &size);
-#ifdef RGSS_PLUGIN_HOST
   std::string reply;
-  if (start() && exchange(text, size, reply))
+  if (start(h) && exchange(h, text, size, reply))
     return mrb_str_new(M, reply.data(), reply.size());
-#endif
   return mrb_nil_value();
 }
 
+inline mrb_value request(mrb_state* M, mrb_value) {
+  return request_of(M, dynrpg());
+}
+
+inline mrb_value dll_request(mrb_state* M, mrb_value) {
+  return request_of(M, dll());
+}
+#else
+inline mrb_value request(mrb_state*, mrb_value) {
+  return mrb_nil_value();
+}
+
+inline mrb_value dll_request(mrb_state*, mrb_value) {
+  return mrb_nil_value();
+}
+#endif
+
 inline void define(mrb_state* M, RClass* rgss) {
   mrb_define_module_function(M, rgss, "plugin_host_request", request,
+                             MRB_ARGS_REQ(1));
+  mrb_define_module_function(M, rgss, "dll_host_request", dll_request,
                              MRB_ARGS_REQ(1));
 }
 

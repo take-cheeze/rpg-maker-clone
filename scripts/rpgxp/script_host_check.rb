@@ -149,6 +149,8 @@ module RGSS
     @frame_count = 0
   end
 
+  def self.warn_stub(*); end
+
   module Audio
     class << self; attr_reader :played; end
     @played = []
@@ -169,6 +171,7 @@ mrblib = File.expand_path("../../mruby-rpgxp/mrblib", __dir__)
 load File.join(mrblib, "rgss_data.rb")
 load File.join(mrblib, "rgssad.rb")
 load File.join(mrblib, "rgss_library.rb")
+load File.join(mrblib, "win32api_host.rb")
 load File.join(mrblib, "script_host.rb")
 
 # The remaining native classes the stock scripts subclass or instantiate at load
@@ -348,6 +351,47 @@ def check_rgss_library
     warn "  FAIL #{msg}"
     1
   end
+
+  # Win32API: a registered block or the DLL host answers a game's own DLL; anything else stays a stub answering 0.
+  sent = []
+  replies = ["B 0 4142\nR 2\n", "R p6869\n", "R n\n", "R 4294967295\n", "E fault\n", "U\n", nil]
+  fake = Object.new
+  fake.define_singleton_method(:dll_host_request) { |text| sent << text; replies.shift }
+  Win32API::Host.transport = fake
+  buffer = +"ab"
+  errors += check.call(Win32API.new("System/My.DLL", "Up", "pl", "l").call(buffer, -1) == 2 && buffer == "AB" &&
+                       sent[0] == "X System/My.DLL Up l p6162 i4294967295\n",
+                       "Win32API sends a call to the DLL host and takes the buffer back (#{sent[0].inspect}, #{buffer})")
+  name = Win32API.new("my", "Name", "", "p")
+  errors += check.call(name.call == "hi" && name.Call.nil?, "Win32API returns a 'p' export as a String, null as nil")
+  errors += check.call(Win32API.new("my", "Neg", "", "l").call == -1, "Win32API's integer result is signed")
+  errors += check.call(Win32API.new("my", "Crash", "", "l").call == 0, "a faulted call answers 0")
+  unserved = Win32API.new("user32", "GetAsyncKeyState", "i", "i")
+  errors += check.call(unserved.call(1) == 0 && unserved.call(1) == 0 && sent.size == 6,
+                       "a function no host has is asked for once (#{sent.size} requests)")
+  errors += check.call(Win32API.new("my", "Gone", "", "l").call == 0, "a host that is not there leaves the stub")
+  Win32API.register("My.dll", "Add") { |a, b| a + b }
+  errors += check.call(Win32API.new("System\\MY", "Add", "ll", "l").call(2, 3) == 5 && sent.size == 7,
+                       "Win32API.register answers in Ruby, without the host")
+  # A Ruby extension: the host asks for a module and a method while it loads, then runs the method's C function.
+  sent.clear
+  replies.replace(["Q module n #{'ExtProbe'.unpack1('H*')}\n", "Q def o1 m #{'twice'.unpack1('H*')} 4660 1\n", "R t\n",
+                   "R i42\n", "B 0 s4142\nT o2\n"])
+  Win32API.new("msvcrt-ruby191", "Init_LoadSo", "ii", "i").call(0, 0)
+  loaded = load_so("./ext_probe.so", "Init_ext_probe")
+  errors += check.call(loaded == true && sent[1] == "= o1:m:0\n" && sent[2] == "= n\n",
+                       "load_so answers the host's questions (#{sent.inspect})")
+  errors += check.call(ExtProbe.twice(21) == 42 && sent[3] == "M 4660 1 o1:m:0 n i21\n",
+                       "an extension's method runs in the host (#{sent[3].inspect})")
+  shout = +"ab"
+  raised = begin
+    ExtProbe.twice(shout, ArgumentError.new("from the extension"))
+  rescue ArgumentError => e
+    e.message
+  end
+  errors += check.call(raised == "from the extension" && shout == "AB" && sent[4] == "M 4660 1 o1:m:0 n s6162 o2:o:3\n",
+                       "a changed argument and the extension's exception come back (#{raised.inspect}, #{shout})")
+  Win32API::Host.transport = nil
 
   viewport = RGSS::Viewport.new(RGSS::Rect.new(0, 0, 640, 480))
   sprite = RPG::Sprite.new(viewport)

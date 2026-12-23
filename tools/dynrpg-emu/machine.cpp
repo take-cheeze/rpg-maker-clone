@@ -472,13 +472,19 @@ void Machine::check(uint32_t at, uint32_t (*block)(Aot*), Aot& aot) {
 
 void Machine::run(uint32_t address) {
   set(EIP, address);
-  const auto deadline = std::chrono::steady_clock::now() + CALL_TIMEOUT;
+  const auto begin = std::chrono::steady_clock::now();
+  const auto waited = waited_;
+  // Time a trap spent waiting for the host's peer is not the guest's.
+  auto late = [&] {
+    return std::chrono::steady_clock::now() - begin - (waited_ - waited) >
+           CALL_TIMEOUT;
+  };
   while (error_.empty()) {
     const bool went_on = compiled_.empty()
                              ? (++interpreted_, cpui386_exec(cpu_, SLICE))
                              : step();
     if (went_on) {
-      if (std::chrono::steady_clock::now() > deadline)
+      if (late())
         stop("did not return in time");
       continue;
     }
@@ -495,7 +501,7 @@ void Machine::run(uint32_t address) {
       stop(describe_fault());
     } else if (const Trap* trap = in->find(at)) {
       enter(*trap);
-      if (std::chrono::steady_clock::now() > deadline)
+      if (late())
         stop("did not return in time");
     } else {
       char text[48];
@@ -506,7 +512,27 @@ void Machine::run(uint32_t address) {
 }
 
 uint32_t Machine::call(uint32_t address, const std::vector<uint32_t>& args) {
-  const uint32_t esp = STACK + STACK_SIZE - 0x1000 - 4 * (args.size() + 1);
+  // A call from inside a trap runs below the frame that trapped and hands the
+  // registers back, so that trap returns as if nothing ran.
+  struct Saved {
+    Machine& m;
+    uint32_t registers[EIP + 1];
+    explicit Saved(Machine& m) : m(m) {
+      for (int i = 0; i <= EIP; ++i)
+        registers[i] = m.reg(Register(i));
+      ++m.depth_;
+    }
+    ~Saved() {
+      if (--m.depth_)
+        for (int i = 0; i <= EIP; ++i)
+          m.set(Register(i), registers[i]);
+    }
+  } saved(*this);
+  const uint32_t top = depth_ > 1 ? (saved.registers[ESP] & ~15u) - 0x100
+                                  : STACK + STACK_SIZE - 0x1000;
+  const uint32_t esp = top - 4 * (args.size() + 1);
+  if (esp < STACK + 0x1000)
+    throw GuestError("stack overflow");
   w32(esp, TRAPS);
   for (size_t i = 0; i < args.size(); ++i)
     w32(esp + 4 + 4 * i, args[i]);
@@ -514,8 +540,11 @@ uint32_t Machine::call(uint32_t address, const std::vector<uint32_t>& args) {
   set(EBP, 0);
   error_.clear();
   run(address);
-  if (!error_.empty())
-    throw GuestError(error_);
+  if (!error_.empty()) {
+    const std::string error = error_;
+    error_.clear();
+    throw GuestError(error);
+  }
   return reg(EAX);
 }
 

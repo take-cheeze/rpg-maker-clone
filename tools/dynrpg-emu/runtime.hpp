@@ -18,6 +18,9 @@ class Runtime {
   // calls them.
   uint32_t resolve(const std::string& dll, const std::string& name);
 
+  // printf's `format` with its arguments at guest address `args`.
+  std::string format(uint32_t format_at, uint32_t args);
+
   // `path` if a plugin may open it, else "".
   static std::string sandbox(std::string path);
 
@@ -42,8 +45,6 @@ class Runtime {
   void add_kernel();
   void add_user();
 
-  // printf's `format` with its arguments at guest address `args`.
-  std::string format(uint32_t format_at, uint32_t args);
   FILE* file(uint32_t handle);  // null for one that is not open
   uint32_t emit(uint32_t handle, const std::string& text);
   // section -> key -> value of an INI file, keys as written.

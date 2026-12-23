@@ -461,6 +461,81 @@ assert "Win32API binds without raising and #call degrades to a warning" do
   assert_equal 0, api.call("class", "title")
 end
 
+class Win32APIFakeHost
+  attr_reader :sent
+
+  def initialize
+    @sent = []
+  end
+
+  def dll_host_request(text)
+    @sent << text
+    "B 0 4142\nR 4294967295\n"
+  end
+end
+
+assert "Win32API calls a game's DLL through the host, or a registered block" do
+  fake = Win32APIFakeHost.new
+  Win32API::Host.transport = fake
+  buffer = +"ab"
+  assert_equal(-1, Win32API.new("System/My.DLL", "Up", "pl", "l").call(buffer, -2))
+  assert_equal "AB", buffer
+  assert_equal "X System/My.DLL Up l p6162 i4294967294\n", fake.sent[0]
+  Win32API::Host.transport = nil
+  Win32API.register("My.dll", "Add") { |a, b| a + b }
+  assert_equal 5, Win32API.new("System\\MY", "Add", "ll", "l").call(2, 3)
+end
+
+# The host's side of loading a Ruby extension, replayed: it asks for a module and a method, then runs the method.
+class Win32APIFakeExtHost
+  attr_reader :sent
+
+  def initialize(replies)
+    @sent = []
+    @replies = replies
+  end
+
+  def dll_host_request(text)
+    @sent << text
+    @replies.shift
+  end
+end
+
+assert "Win32API loads a Ruby extension through the host (LoadSo's load_so)" do
+  name = "ExtProbe".unpack('H*')[0]
+  twice = "twice".unpack('H*')[0]
+  fake = Win32APIFakeExtHost.new(["Q module n #{name}\n", "Q def o1 m #{twice} 4660 1\n", "R t\n", "R i42\n",
+                                  "B 0 s4142\nT o2\n"])
+  Win32API::Host.transport = fake
+  Win32API.new("msvcrt-ruby191", "Init_LoadSo", "ii", "i").call(0, 0)
+  assert_true load_so("./ext_probe.so", "Init_ext_probe")
+  assert_equal "= o1:m:0\n", fake.sent[1]
+  assert_equal "= n\n", fake.sent[2]
+  assert_equal 42, ExtProbe.twice(21)
+  assert_equal "M 4660 1 o1:m:0 n i21\n", fake.sent[3]
+  # A changed argument comes back, and the extension raises the exception it was handed (object 2).
+  text = +"ab"
+  assert_raise(ArgumentError) { ExtProbe.twice(text, ArgumentError.new("from the extension")) }
+  assert_equal "AB", text
+  assert_equal "M 4660 1 o1:m:0 n s6162 o2:o:3\n", fake.sent[4]
+  Win32API::Host.transport = nil
+end
+
+assert "a DLL is lent a Bitmap through object_id, and what it drew comes back" do
+  # The host's replies to: the probe for a host, the pixels, the DLL call, the fetch.
+  fake = Win32APIFakeExtHost.new(["U\n", "R i1000\n", "R 0\n", "R sff00ff80\n"])
+  Win32API::Host.transport = fake
+  bitmap = Bitmap.new(1, 1)
+  assert_equal 500, bitmap.object_id
+  assert_true fake.sent[1].start_with?("W ")
+  assert_true fake.sent[1].end_with?(" 1 1 00000000\n")
+  Win32API.new("Draw.dll", "Fill", "l", "l").call(500)
+  assert_true fake.sent[3].start_with?("F ")
+  color = bitmap.get_pixel(0, 0)
+  assert_equal [255, 0, 255, 128], [color.red.to_i, color.green.to_i, color.blue.to_i, color.alpha.to_i]
+  Win32API::Host.transport = nil
+end
+
 # String#encode: this mruby build has no real transcoding tables, but a
 # Japanese project's scripts routinely call it at a boundary this engine
 # never observes (e.g. the same screenshot utility encodes a window title

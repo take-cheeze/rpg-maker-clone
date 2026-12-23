@@ -1,0 +1,55 @@
+# DLL plugins (RPG Maker XP, VX and VX Ace)
+
+A game calls its Windows DLLs through `Win32API.new(dll, function, import, export).call(...)`. The runtime cannot
+load those itself, so by default every call logs once and returns 0. A function is answered either by Ruby or, on
+desktop, by the DLL in a separate host (below).
+
+`Win32API.register('Input.dll', 'GetState') { |key| ... }` makes the block the function: it gets the call's
+arguments and returns its result. The DLL name is matched without its directory, case and `.dll`. This works on
+every platform.
+
+## Running a DLL (experimental, Linux and macOS)
+
+[`tools/rgss-dll-host`](../tools/rgss-dll-host/README.md) runs the DLLs under Wine, or in an x86 emulator, and the
+engine sends it each call. Nothing runs unless you set both variables yourself (for the emulator,
+`RGSS_DLL_HOST=/path/to/rgss-dll-emu`):
+
+```bash
+RGSS_DLL_HOST="wine /path/to/rgss-dll-host.exe" RGSS_DLLS=/path/a.dll:/path/b.dll <the game command>
+```
+
+`RGSS_DLL_DIR` is the host's working directory, where a DLL looks for its files. Only the DLLs named are called;
+`user32`, `kernel32` and the rest stay stubs. A DLL is native code with your permissions, so only name ones you trust.
+
+- Integers and strings are passed. A string is a buffer the function may fill, as bytes, with no conversion.
+- A DLL that draws on a bitmap is handed `bitmap.object_id` and reads RGSS's own memory behind it
+  (`tktk_bitmap.dll`, `TRGSSX.dll`). The host gives it the pixels laid out as RGSS1 keeps them, and what it drew
+  comes back when the call returns. Every such call copies the whole bitmap both ways. `TRGSSX.dll` needs GDI+, so
+  the Wine host and a display.
+- A pointer packed inside a string (`[buffer].pack('p')`) and a callback do not reach the DLL. `pack('l!')` is
+  8 bytes here and 4 in RGSS, so a structure packed with it is not what the DLL expects.
+- The DLL is in another process: it has no game window, and `RGSS10xE.dll`'s exports are not there.
+- A call that takes over 30 seconds stops the host; calls then return 0.
+
+## Ruby extensions (emulator only)
+
+Some games load DLLs that use Ruby's C API. `rgss-dll-emu` runs them, with the files named in `RGSS_DLLS`, for
+Ruby 1.9 (VX Ace's RGSS3) and for Ruby 1.8 (XP's RGSS1, VX's RGSS2). One host runs extensions of one Ruby only.
+
+- `load_so "path/name.so", "Init_name"` runs an extension's Init function. [LoadSo](https://github.com/wanabe/LoadSo)
+  works as shipped: the game's `load_so.rb` calls `Init_LoadSo` in `msvcrt-ruby191.dll`, then `require_so "name"`.
+  Name the `.so` files; Ruby's own DLL (`msvcrt-ruby191.dll`, `msvcrt-ruby18.dll`) is not loaded, the emulator takes
+  its place. No loader script is known for XP: there a script calls `load_so` itself.
+- DLLs that get `object_id * 2` for objects and call Ruby at fixed offsets inside the RGSS DLL, such as
+  [RGSS-Ext](https://github.com/ken1882/RGSS-Ext). The script's `GetModuleHandle("RGSS301")` gets an address
+  where the emulator answers; `ObjectSpace._id2ref` reads results back. The offsets are known for one build of
+  `RGSS301.dll` (19 of them). For any other DLL, XP's included, give them yourself:
+  `RGSS_DLL_OFFSETS=341F0=rb_obj_ivar_get,89CC0=rb_ary_entry,...` (hex offset, then the function there).
+
+The extension's classes, methods, allocators, constants, calls, blocks and exceptions work, over about 240 functions
+of the API (`tools/rgss-dll-host/ruby_api.hpp`); one it lacks ends the call that needs it, and is named in the log.
+
+- Strings, arrays and floats are copied to the extension. What a method changes in a String or Array argument comes
+  back when it returns; one it keeps and changes later does not.
+- Objects the extension has seen, and its own data, are never freed.
+- An extension that needs Windows itself (Direct3D, a window, as DXRuby and ExtRgss do) does not run.
