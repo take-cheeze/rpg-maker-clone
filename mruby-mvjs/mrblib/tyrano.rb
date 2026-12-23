@@ -2464,6 +2464,19 @@ class Tyrano
     s.to_s.gsub(/['\\]/) { |c| "\\#{c}" }
   end
 
+  def hover_js(x, y)
+    "(function(){var x=#{x.to_i},y=#{y.to_i};" +
+      "var targets=(document.elementsFromPoint?document.elementsFromPoint(x,y):[]);" +
+      "var t=null; for(var i=0;i<targets.length;i++){var el=targets[i]; if(!el) continue;" +
+      "if(el.className && String(el.className).indexOf('event-setting-element')>=0){t=el; break;} }" +
+      "if(!t) t=(document.elementFromPoint?document.elementFromPoint(x,y):null);" +
+      "var g=globalThis;var prev=g.__mvHoverEl||null;if(t===prev) return;" +
+      "function ev(type,el,rel){return {type:type,pageX:x,pageY:y,clientX:x,clientY:y,target:el,relatedTarget:rel};}" +
+      "if(prev){try{$(prev).trigger(ev('mouseleave',prev,t));}catch(_e){}}" +
+      "g.__mvHoverEl=t;" +
+      "if(t){try{$(t).trigger(ev('mouseenter',t,prev));}catch(_e){}} })();"
+  end
+
   def click_js(x, y)
     "(function(){var x=#{x.to_i},y=#{y.to_i};var ev={type:'click',button:0,pageX:x,pageY:y,clientX:x,clientY:y};" +
       "var targets=(document.elementsFromPoint?document.elementsFromPoint(x,y):[]);" +
@@ -2491,6 +2504,7 @@ class Tyrano
     if @mouse_pos != [x, y]
       @mouse_pos = [x, y]
       js << self.class.mouse_event_js("mousemove", x, y)
+      js << hover_js(x, y)
     end
     if down != @mouse_down
       @mouse_down = down
