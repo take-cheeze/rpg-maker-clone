@@ -30,7 +30,7 @@ module RGSS
 end
 RGSS.start(dir, ARGV)
 library = File.read(File.expand_path('../../mruby-rpgxp/mrblib/rgss_library.rb', __dir__))
-eval("#{library[library.index('class Win32API')...library.index('end unless Object.const_defined?(:Win32API)')]}end",
+eval("#{library[library.index('class Win32API')...library.index("\nmodule RPG\n", library.index('class Win32API'))]}".sub('end unless Object.const_defined?(:Win32API)', 'end'),
      TOPLEVEL_BINDING, 'rgss_library.rb')
 
 $failed = 0

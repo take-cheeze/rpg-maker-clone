@@ -434,6 +434,7 @@ class Win32API
     @ids = {}
     @allocators = {}
     @addresses = false
+    @adopted = nil
 
     class << self
       # Sends a request and answers the host's questions until its reply comes; nil without a host.
@@ -495,42 +496,28 @@ class Win32API
 
       # An instance from the extension's allocator for `klass`, or a plain one.
       def allocate(klass)
-        owner = klass.ancestors.find { |a| @allocators.key?(a) }
-        owner ? invoke(@allocators[owner], 0, klass, nil, []) : klass.allocate
+        function = allocator_of(klass)
+        function ? invoke(function, 0, klass, nil, []) : klass.allocate
       end
-
-      # LoadSo's entry point: `load_so`, and addresses for `object_id`.
-      def install_load_so
-        Kernel.module_eval do
-          def load_so(file, init)
-            Win32API::Ext.load(file, init)
-          end
-        end
-        use_addresses
-      end
-
-      private
 
       # Scripts hand a DLL `object_id * 2` and read results back with ObjectSpace._id2ref.
       def use_addresses
         return if @addresses
 
         @addresses = true
-        Object.class_eval do
-          def object_id
-            case self
-            when Integer, Symbol, nil, true, false then __id__
-            else (Win32API::Ext.address(self) || __id__ * 2) >> 1
-            end
-          end
-        end
         space = Object.const_defined?(:ObjectSpace) ? ObjectSpace : Object.const_set(:ObjectSpace, Module.new)
-        space.singleton_class.class_eval do
-          def _id2ref(id)
-            Win32API::Ext.at(id << 1)
+        space.define_singleton_method(:_id2ref) { |id| Win32API::Ext.at(id << 1) }
+        Object.define_method(:object_id) do
+          case self
+          when Integer, Symbol, nil, true, false then __id__
+          else (Win32API::Ext.address(self) || __id__ * 2) >> 1
           end
         end
+      rescue NotImplementedError, NoMethodError => e
+        $stderr.puts "[RGSS] objects have no addresses to give a DLL here: #{e.message}"
       end
+
+      private
 
       def finish(reply, args)
         raise "[RGSS] the DLL host is gone" unless reply
@@ -552,13 +539,32 @@ class Win32API
         value
       end
 
+      def allocator_of(klass)
+        return nil if @allocators.empty?
+
+        owner = klass.ancestors.find { |a| @allocators.key?(a) }
+        owner && @allocators[owner]
+      end
+
       def id_of(object)
         key = object.__id__
         id = @ids[key]
-        unless id
-          id = @ids[key] = @objects.size + 1
-          @objects[id] = object
+        return id if id
+
+        # An object `new` made of a class with an allocator: the allocator now makes its data, and the host's
+        # `alloc` question gets this object instead of a new one.
+        function = object.is_a?(Module) ? nil : allocator_of(object.class)
+        if function
+          @adopted = object
+          invoke(function, 0, object.class, nil, [])
+          return @ids[key] if @ids[key]
         end
+        number(object)
+      end
+
+      def number(object)
+        id = @ids[object.__id__] = @objects.size + 1
+        @objects[id] = object
         id
       end
 
@@ -633,15 +639,12 @@ class Win32API
         when 'allocf'
           klass = decode(words, at)
           @allocators[klass] = words[at[0]].to_i
-          klass.singleton_class.class_eval do
-            def new(*args, &block)
-              object = Win32API::Ext.allocate(self)
-              object.__send__(:initialize, *args, &block)
-              object
-            end
-          end
           nil
-        when 'alloc' then decode(words, at).allocate
+        when 'alloc'
+          object = @adopted || decode(words, at).allocate
+          @adopted = nil
+          number(object)
+          object
         when 'path'
           name_at(words, 1).split('::').inject(Object) { |scope, name| scope && scope.const_defined?(name) ? scope.const_get(name) : nil }
         when 'eval' then eval(name_at(words, 1))
@@ -651,26 +654,13 @@ class Win32API
 
       def define(owner, kind, name, function, argc)
         body = proc { |*args, &block| Win32API::Ext.invoke(function, argc, self, block, args) }
-        case kind
-        when 'i' then owner.class_eval { define_method(name, &body) }
-        when 'p'
-          owner.class_eval do
-            define_method(name, &body)
-            private name
-          end
-        when 's' then owner.singleton_class.class_eval { define_method(name, &body) }
-        when 'm'
-          owner.singleton_class.class_eval { define_method(name, &body) }
-          owner.class_eval do
-            define_method(name, &body)
-            private name
-          end
-        when 'g'
-          Kernel.module_eval do
-            define_method(name, &body)
-            private name
-          end
-        end
+        # Explicit receivers: the runtime's define_method takes its class from the receiver, not from a block's self.
+        owner.define_singleton_method(name, &body) if kind == 's' || kind == 'm'
+        target = kind == 'g' ? Kernel : owner
+        return nil if kind == 's'
+
+        target.define_method(name, &body)
+        target.__send__(:private, name.to_sym) unless kind == 'i'
         nil
       end
     end
@@ -694,7 +684,7 @@ class Win32API
     return handler.call(*args) if handler
 
     if @special == :load_so
-      Ext.install_load_so
+      Ext.use_addresses
       return 0
     elsif @special == :module && args[0].is_a?(String) && Win32API.key(args[0].delete("\0")).start_with?('rgss')
       base = Ext.rgss_base
@@ -715,6 +705,13 @@ class Win32API
     call(*args)
   end
 end unless Object.const_defined?(:Win32API)
+
+module Kernel
+  # LoadSo's loader of a Ruby extension, which a game's load_so.rb calls from `require_so`.
+  def load_so(file, init)
+    Win32API::Ext.load(file, init)
+  end
+end
 
 module RPG
   # The bitmap cache. Every graphic a game loads goes through here — the scripts
