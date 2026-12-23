@@ -11,7 +11,9 @@
 // else chromium). Node 22 or later (fetch and WebSocket).
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { createReadStream, existsSync, statSync, writeFileSync } from 'node:fs';
+import { createServer as createTcpServer } from 'node:net';
+import { createReadStream, existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, extname, join, resolve } from 'node:path';
 
 const args = process.argv.slice(2);
@@ -51,17 +53,28 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 
 const chrome = process.env.CHROME ||
   ['google-chrome', 'chromium', 'chromium-browser'].find((c) => spawnSync('which', [c]).status === 0) || 'google-chrome';
-const debugPort = 9300 + Math.floor(Math.random() * 600);
+// A port the system has free and a profile directory of this run's own, so that smokes can run side by side.
+const debugPort = await new Promise((r) => {
+  const probe = createTcpServer();
+  probe.listen(0, '127.0.0.1', () => { const { port } = probe.address(); probe.close(() => r(port)); });
+});
+const profile = mkdtempSync(join(tmpdir(), 'browser-smoke-'));
 const browser = spawn(chrome, ['--headless=new', `--remote-debugging-port=${debugPort}`, '--use-angle=swiftshader',
                                '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required',
-                               '--no-first-run', '--no-default-browser-check', `--user-data-dir=/tmp/browser-smoke-${debugPort}`,
+                               '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`,
                                'about:blank'], { stdio: 'ignore' });
 browser.on('error', (e) => { console.log(`browser-smoke: FAIL: cannot start ${chrome}: ${e.message}`); process.exit(1); });
 const failures = [];
+// the profile goes once the browser has (it writes there until it exits), or after 5 s
 const finish = (code) => {
-  browser.kill();
+  const leave = () => {
+    try { rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {}
+    process.exit(code);
+  };
   server.close();
-  process.exit(code);
+  browser.once('exit', leave);
+  setTimeout(leave, 5000);
+  browser.kill();
 };
 setTimeout(() => { console.log('browser-smoke: FAIL: the run did not finish'); finish(1); }, (opt.seconds + 120) * 1000);
 

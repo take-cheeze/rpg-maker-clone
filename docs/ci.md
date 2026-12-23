@@ -12,9 +12,9 @@ Every engine runs on nfcxx's `mrbbc` runtime ([mrbbc.md](mrbbc.md)); no job buil
 | `build` | the desktop binary (`cmake -S . -B build` under `bundle exec`: mrbc_rb reads the bundle's prism), CTest without the gem tests, and every engine's smokes on that binary: RPG2000/2003 (boot, battle, allocation regression), RPG XP (script host, battle, save; two games), RGSSAD packed assets, MV and MZ (every `--mv_*` and `MZ_MODE` pass), Ren'Py (boot, choice, refusal, rpyc, continue), U2U and WOLF RPG Editor; pre-commit |
 | `mruby-test` | every gem's unit tests (`mruby-*/test`) compiled by mrbbc with its engine's world (`scripts/mrbbc/gem_test.rb`, CTest's `mruby_test`) |
 | `ruby-checks` | the CRuby-hosted checks over `mruby-*/mrblib` and the repository's scripts, and the Ruby coverage report |
-| `wasm` | the browser page: the JSPI build, the Asyncify fallback (`asyncify/`) and the XP / VX script compiler (`xp-tools.*`), the 25 MiB per-file check, and each engine's game in headless Chrome. Its artifact is what `deploy-pages` and `preview-cloudflare` publish |
+| `wasm` | the browser page: the JSPI build, the Asyncify fallback (`asyncify/`) and the XP / VX script compiler (`xp-tools.*`), the 25 MiB per-file check, and each engine's game in headless Chrome (three chains of smokes at once). A pull request skips the Asyncify build and its smokes. Its artifact is what `deploy-pages` and `preview-cloudflare` publish |
 | `wio`, `sl6806`, `cardputer`, `maix`, `psp`, `android` | the device builds (below), with `maix-smoke`, `psp-smoke`, `psp-smoke-game`, `android-smoke`, `nano7-qemu` and `m5stack*` running them in emulators |
-| `flake` | `nix build '.?submodules=1#build'` |
+| `flake` | `nix build '.?submodules=1#build'`; on a pull request only when the `flake` filter matches (below) |
 
 ## Native cache restore scheduling
 
@@ -62,6 +62,13 @@ request rarely touches a device, so a device regression shows up in the merge qu
 To check a branch earlier, use `workflow_dispatch` on it. The smoke jobs need their build job, so
 they are skipped with it. `wasm` still runs on every pull request.
 
+On a pull request `wasm` builds the JSPI page only. The Asyncify fallback (about a third of the job) and the smokes
+without JSPI run where the page is published (a push to `master`, a `/preview`), in the merge queue and on a manual
+dispatch, so a change that breaks only the fallback shows up there; a failed `wasm` on `master` publishes nothing.
+
+`flake` builds what `build` builds, in Nix's sandbox. On a pull request it runs only when the `flake` filter
+matches; every other run keeps it.
+
 `wio` runs on a push to `master`, on `workflow_dispatch` and on a pull request that touches `app/wio/`, not in the
 merge queue. It builds the libmruby on mrbbc, links the `wio` firmware (the link fails if internal flash or the QSPI
 window overflows), the SD uploader and the Renode firmwares (`app/wio/README.md`), and plays them under Renode. The
@@ -78,6 +85,7 @@ packs `scripts/gen/walk-game.rb`'s game, and uploads `payload.bin`, `xip.bin` an
 
 | Filter | Files that count as related |
 | --- | --- |
+| `flake` | `flake.nix`, `flake.lock`, `CMakeLists.txt`, `cmake/**`, `.gitmodules`, the submodule pins (`3rd/*`), `Gemfile*`, `scripts/nix/**`, `scripts/mrbbc/**`, the submodule checkout and skip scripts, the workflow |
 | `nano7` | `app/nano7/**`, `app/shared/**`, `scripts/nano7/**`, `scripts/export_nano7_map*.rb`, `scripts/stage_nano7_walk_app.bash`, `scripts/download/nepheshel.bash`, the workflow |
 
 The PSP runs RPG2000/2003 only: an XP or VX project reports `RPG2K_PSP_GAME_START RPGXP unsupported`.

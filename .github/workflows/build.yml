@@ -59,6 +59,8 @@ jobs:
       sl6806: ${{ steps.filter.outputs.sl6806 }}
       # On a pull request cardputer runs only when its firmware or the engine under it changed.
       cardputer: ${{ steps.filter.outputs.cardputer }}
+      # On a pull request flake runs only when what its Nix build reads beyond `build`'s changed.
+      flake: ${{ steps.filter.outputs.flake }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -130,6 +132,21 @@ jobs:
               - 'mruby-lcf/**'
               - 'include/**'
               - '3rd/nfcxx'
+              - '.github/workflows/build.yml'
+            flake:
+              - 'flake.nix'
+              - 'flake.lock'
+              - 'CMakeLists.txt'
+              - 'cmake/**'
+              - '.gitmodules'
+              - '3rd/*'
+              - 'Gemfile'
+              - 'Gemfile.lock'
+              - 'scripts/nix/**'
+              - 'scripts/mrbbc/**'
+              - 'scripts/checkout-submodules.bash'
+              - 'scripts/skip-quickjs-test262.bash'
+              - 'scripts/skip-nfcxx-submodules.bash'
               - '.github/workflows/build.yml'
 
   # Native desktop build, its test suite, and the in-game smokes.
@@ -1064,7 +1081,10 @@ jobs:
 
       # The page's second build, for a browser without JSPI: fibers switched with Asyncify, served from asyncify/. The
       # MIDI patch set is the page's own (timidity*.data), so only the first build packages it.
+      # A pull request does not build it (about 14 minutes, a third of this job): its artifact is not published. Every
+      # run that publishes builds it (a push to master, a `/preview`), and so do the merge queue and a manual dispatch.
       - name: Build the Asyncify fallback
+        if: ${{ github.event_name != 'pull_request' }}
         run: |
           env EM_CACHE="$HOME/.emscripten_cache" CMAKE_C_COMPILER_LAUNCHER= CMAKE_CXX_COMPILER_LAUNCHER= \
             bundle exec emcmake cmake -S . -B wasm-build-asyncify -GNinja \
@@ -1119,8 +1139,8 @@ jobs:
 
       # Each engine's game run in headless Chrome (the runner's Google Chrome) through the page's own loader
       # (scripts/wasm/browser_smoke.mjs): frames run, nothing raised, the engine's line in the log. MZ has no WebGL
-      # context there, so it checks the page says so. WOLF, Ren'Py and XP run again without JSPI,
-      # on the Asyncify build.
+      # context there, so it checks the page says so. Dante98, WOLF, Ren'Py and XP run again without JSPI,
+      # on the Asyncify build (scripts/wasm/fiber_smokes.bash runs them either way).
       - name: Download the games
         run: |
           ./scripts/download/nepheshel.bash
@@ -1140,32 +1160,42 @@ jobs:
             (cd "$d" && zip -qr "$GITHUB_WORKSPACE/smoke-zips/$(echo "$d" | tr / _).zip" .)
           done
 
-      - name: Browser smokes
-        env:
-          CHROME: google-chrome
-        run: |
-          z=smoke-zips
-          smoke() { node --experimental-websocket scripts/wasm/browser_smoke.mjs --page wasm-build "$@"; }
-          status=0
-          smoke --zip $z/Nepheshel206beta.zip --seconds 90 --keys 40:Enter,50:Enter,60:Enter \
-            --expect '\[RPG2k-MAP\] map=' || status=1
-          smoke --zip $z/data_mv-sample.zip --seconds 40 --expect '\[MV\] scene: Scene_Title' || status=1
-          smoke --zip $z/data_mz-sample.zip --seconds 30 --expect '\[MZ\] RPG Maker MZ support is under construction' \
-            || status=1
-          smoke --zip $z/scripts_rpgu2u_fixtures_boot.zip --seconds 30 --expect '\[U2U-MAP\]' --reject '^\[U2U\]' || status=1
-          for jspi in "" --no-jspi; do
-            for g in d1 d2; do
-              smoke $jspi --zip $z/dante98-$g.zip --seconds 25 --keys 15:Enter,18:Enter --expect '\[DANTE98\] Dante98' || status=1
-            done
-            smoke $jspi --zip $z/data_wolfrpg-sample-3.724.zip --seconds 60 --expect '\[Wolf-MSG\]' || status=1
-            smoke $jspi --zip $z/data_renpy-sample.zip --seconds 40 --keys 20:Enter,25:Enter,30:Enter \
-              --expect '\[RENPY-DIALOGUE\]' || status=1
-            smoke $jspi --zip $z/PrayforYou.zip --seconds 120 --keys 60:Enter,70:Enter,80:Enter,90:Enter \
-              --expect '\[RPGXP-HOST-SCENE\] Scene_Map' || status=1
-          done
-          smoke --zip $z/data_OpenGame.exe_Testbed_XP.zip --seconds 90 --keys 40:Enter,50:Enter,60:Enter \
-            --expect '\[RPGXP-HOST-SCENE\] Scene_Map' || status=1
-          exit $status
+      # Three chains at once, each about 4.5 minutes of waiting on its games: a smoke is a fixed number of seconds per
+      # game, and a game takes a few milliseconds of a 16 ms frame. Each run has its own server port and browser profile.
+      - parallel:
+          - name: Browser smokes (RPG2000, MV, MZ, U2U, XP test bed)
+            env:
+              CHROME: google-chrome
+            run: |
+              z=smoke-zips
+              smoke() { node --experimental-websocket scripts/wasm/browser_smoke.mjs --page wasm-build "$@"; }
+              status=0
+              smoke --zip $z/Nepheshel206beta.zip --seconds 90 --keys 40:Enter,50:Enter,60:Enter \
+                --expect '\[RPG2k-MAP\] map=' || status=1
+              smoke --zip $z/data_mv-sample.zip --seconds 40 --expect '\[MV\] scene: Scene_Title' || status=1
+              smoke --zip $z/data_mz-sample.zip --seconds 30 --expect '\[MZ\] RPG Maker MZ support is under construction' \
+                || status=1
+              smoke --zip $z/scripts_rpgu2u_fixtures_boot.zip --seconds 30 --expect '\[U2U-MAP\]' --reject '^\[U2U\]' || status=1
+              smoke --zip $z/data_OpenGame.exe_Testbed_XP.zip --seconds 90 --keys 40:Enter,50:Enter,60:Enter \
+                --expect '\[RPGXP-HOST-SCENE\] Scene_Map' || status=1
+              exit $status
+
+          - name: Browser smokes (Dante98, WOLF, Ren'Py, XP)
+            env:
+              CHROME: google-chrome
+            run: ./scripts/wasm/fiber_smokes.bash
+
+          # The same games without JSPI, on the Asyncify build: only where that build ran (not on a pull request).
+          - name: Browser smokes without JSPI (Dante98, WOLF, Ren'Py, XP)
+            env:
+              CHROME: google-chrome
+              EVENT_NAME: ${{ github.event_name }}
+            run: |
+              if [ "$EVENT_NAME" = pull_request ]; then
+                echo "No Asyncify build on a pull request: nothing to run."
+                exit 0
+              fi
+              ./scripts/wasm/fiber_smokes.bash --no-jspi
 
       # index.wasm.map enables source-mapped wasm stack traces. The timidity
       # files carry the MIDI patch set, and dropping them would publish a page
@@ -2589,9 +2619,13 @@ jobs:
   # nested submodules on disk.
   flake:
     # A docs-only change cannot change the flake's build (`code` covers flake.nix and flake.lock), so it skips the
-    # full cold engine build the way psp and android do.
+    # full cold engine build the way psp and android do. The build compiles what `build` compiles, in Nix's sandbox:
+    # a pull request runs it only when the flake, the CMake files, a submodule pin, the bundle or the build's own
+    # scripts changed (the `flake` filter). Other runs keep it, so anything else shows up in the merge queue or on master.
     needs: changes
-    if: ${{ github.event_name != 'issue_comment' && needs.changes.outputs.code == 'true' }}
+    if: >-
+      ${{ github.event_name != 'issue_comment' && needs.changes.outputs.code == 'true' &&
+          (github.event_name != 'pull_request' || needs.changes.outputs.flake == 'true') }}
     runs-on: ubuntu-latest
 
     steps:
