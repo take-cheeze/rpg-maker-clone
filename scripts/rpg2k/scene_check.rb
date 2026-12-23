@@ -7919,6 +7919,53 @@ check "Enemy Encounter scene: an ally KO'd during the fight earns no EXP from th
   eq 0, fallen.exp, "an ally KO'd mid-fight earns nothing from the victory"
 end
 
+check 'Enemy Encounter scene: every surviving ally gets the full troop EXP, not a split' do
+  # #battle_result_lines grants each active Combatant the whole troop total
+  # (`a.gain_exp(exp)`, no division by party size) -- the KO'd checks above
+  # only ever leave one survivor, which cannot tell a full grant from a
+  # split. Two living actors both read the full 10 (2 Slimes x 5).
+  ic = Game::Interpreter::Cmd
+  auto = page(trigger: 3)
+  auto.event_commands = battle_event_commands(ic)
+  scene = new_scene({ 1 => event(2, 2, auto) })
+  st = scene.instance_variable_get(:@state)
+  alive = BattleStubActor.new(id: 1)
+  survivor = BattleStubActor.new(id: 2)
+  st.instance_variable_set(:@party, BattleStubParty.new(actors: [alive, survivor]))
+  scene.update
+  battle_attack_to_end(scene)
+  eq 10, alive.exp, 'the first survivor gets the full troop EXP'
+  eq 10, survivor.exp, 'and so does the second -- no split by party size'
+  eq 20, st.party.gold, 'gold, by contrast, is granted to the party once'
+end
+
+check 'Enemy Encounter scene: a successful Escape grants no EXP or gold, but tallies the escape' do
+  # #battle_result_lines returns the escape term alone for :escape, before
+  # any reward code runs; #finish_battle still tallies battle_count and
+  # escape_count (the defeat counterpart is pinned above).
+  ic = Game::Interpreter::Cmd
+  auto = page(trigger: 3)
+  auto.event_commands = battle_event_commands(ic, escape_mode: 2, first_strike: true)
+  scene = new_scene({ 1 => event(2, 2, auto) })
+  st = scene.instance_variable_get(:@state)
+  st.instance_variable_set(:@party, BattleStubParty.new(BattleStubActor.new(agi: 1)))
+  ui = battle_until_phase(scene, :battle_options)
+  2.times { RGSS::Input.triggered = [RGSS::Input::DOWN]; scene.update } # Fight -> Auto Battle -> Escape
+  RGSS::Input.triggered = []
+  RGSS::Input.triggered = [RGSS::Input::C] # first-strike Escape always succeeds
+  scene.update
+  RGSS::Input.triggered = []
+  eq :result, ui.phase
+  eq :escape, ui.result
+  RGSS::Input.triggered = [RGSS::Input::C] # dismiss the result -> finish_battle
+  scene.update
+  RGSS::Input.triggered = []
+  eq 0, st.party.gold, 'no gold on an escape'
+  eq 0, st.party.actors.first.exp, 'no EXP on an escape'
+  eq 1, st.battle_count, 'the fight still counts as a battle entered'
+  eq 1, st.escape_count, 'and as an escape'
+end
+
 # `Game::Battle` already tracks the fight's own round count live (`@rounds`,
 # `#turn`), but nothing captured it before `#close_battle` discarded the
 # `Battle` object once the fight ended -- see docs/TODO.md's "turns passed in
