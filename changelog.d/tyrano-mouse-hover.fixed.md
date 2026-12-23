@@ -1,0 +1,1 @@
+- **Tyrano (mvjs)**: emit `mouseenter`/`mouseleave` edges on pointer moves so Tyrano hover handlers (e.g. glink/button hover effects) receive enter/leave events.
