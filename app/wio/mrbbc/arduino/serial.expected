@@ -34,7 +34,7 @@ loop 1
 [Serial "\r\n"]
 [Serial.flush]
 rescued: wrong argument type Float (expected Integer or String)
-rescued: wrong number of arguments (given 2, expected 0)
+rescued: wrong number of arguments (given 2, expected 0..1)
 Kernel#print still prints
 loop 1 exited with status 5 (SystemExit: exit)
 loop 2
@@ -72,7 +72,7 @@ loop 2
 [Serial "\r\n"]
 [Serial.flush]
 rescued: wrong argument type Float (expected Integer or String)
-rescued: wrong number of arguments (given 2, expected 0)
+rescued: wrong number of arguments (given 2, expected 0..1)
 Kernel#print still prints
 ensure 0
 ensure 1
@@ -113,7 +113,7 @@ loop 3
 [Serial "\r\n"]
 [Serial.flush]
 rescued: wrong argument type Float (expected Integer or String)
-rescued: wrong number of arguments (given 2, expected 0)
+rescued: wrong number of arguments (given 2, expected 0..1)
 Kernel#print still prints
 loop 3 returned [3, 0, -1]
 halt
