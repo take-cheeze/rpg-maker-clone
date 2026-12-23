@@ -7153,6 +7153,16 @@ static void put565_run(uint16_t* d,
                  b - a + 1, pc);
 }
 
+// The systems with memory to spare for CHIP_565; a board keeps CHIP_MEMO.
+#ifdef RGSS_CHIP_565
+#elif defined(__unix__) || defined(__APPLE__) || defined(_WIN32) || \
+    defined(__EMSCRIPTEN__) || defined(PSP_BUILD)
+#define RGSS_CHIP_565 1
+#else
+#define RGSS_CHIP_565 0
+#endif
+
+#if !RGSS_CHIP_565
 // CHIP_MEMO: chip_quads for the ids a map shows, which every row drawn asks
 // again, and whether each square's pixels are all opaque or all transparent
 // (a blank upper chip is most of a map's upper layer). An entry is the id and
@@ -7204,6 +7214,200 @@ static const ChipMemo& chip_memo(int id,
   }
   return m;
 }
+
+// Row `y` of the chip whose left column is `cx`, onto the 565 row `d`.
+static inline void put565_chip(uint16_t* d,
+                               int bx0,
+                               int bx1,
+                               int cx,
+                               int y,
+                               int id,
+                               const DeferredGrid& g,
+                               const Bitmap& cs,
+                               const Pal565& pc) {
+  const ChipMemo& m = chip_memo(id, g.abf, g.cf, cs, pc);
+  for (int j = 0; j < m.k; ++j) {
+    const ChipQuad& q = m.q[j];
+    if (y < q.dy || y >= q.dy + q.size || m.fill[j] == kChipClear)
+      continue;
+    if (m.fill[j] == kChipMixed) {
+      put565_run(d, bx0, bx1, cx + q.dx, q.size, cs, q.sx, q.sy + (y - q.dy),
+                 pc);
+      continue;
+    }
+    // every pixel of the square is in the chipset and opaque
+    const int a = std::max(cx + q.dx, bx0);
+    const int e = std::min(cx + q.dx + q.size - 1, bx1);
+    const uint8_t* sp =
+        cs.px() + q.sx + static_cast<size_t>(q.sy + (y - q.dy)) * cs.width;
+    const int x0 = cx + q.dx;
+    for (int x = a; x <= e; ++x)
+      d[x - bx0] = pc.c[sp[x - x0]];
+  }
+}
+#else
+// CHIP_565: the chips a map shows, kept as the RGB565 pixels every row drawn
+// needs again (a scrolling map draws them all each frame). `opaque` has a bit
+// per column of each row. An entry is the id and the frame it reads
+// (chip_frame); the cache is one chipset's under one palette, 70 KB.
+struct Chip565 {
+  int32_t key;
+  bool any;  // whether any pixel is opaque
+  uint16_t opaque[kChip];
+  uint16_t px[kChip * kChip];
+};
+constexpr unsigned kChip565Max = 128;
+// Entries are only added until the cache is full, then all dropped at once, so
+// a pointer to one is good while `drops` stays the same.
+struct Chip565Cache {
+  uint64_t of = 0;
+  uint32_t drops = 0;
+  unsigned used = 0;
+  uint8_t index[kChip565Max * 2];  // open addressing; kNone: free
+  std::vector<Chip565> chips;
+  static constexpr uint8_t kNone = 0xFF;
+  void drop() {
+    ++drops;
+    used = 0;
+    std::memset(index, kNone, sizeof index);
+  }
+};
+static Chip565Cache g_chip565;
+
+static __attribute__((noinline)) void chip565_fill(Chip565& m,
+                                                   int id,
+                                                   const DeferredGrid& g,
+                                                   const Bitmap& cs,
+                                                   const Pal565& pc) {
+  m.any = false;
+  std::memset(m.opaque, 0, sizeof m.opaque);
+  ChipQuad qs[4];
+  const int k = chip_quads(id, g.abf, g.cf, qs);
+  for (int j = 0; j < k; ++j) {
+    const ChipQuad& q = qs[j];
+    for (int y = 0; y < q.size; ++y) {
+      const int sy = q.sy + y;
+      if (sy < 0 || sy >= cs.height)
+        continue;
+      const uint8_t* s = cs.px() + static_cast<size_t>(sy) * cs.width;
+      for (int x = 0; x < q.size; ++x) {
+        const int sx = q.sx + x;
+        if (sx < 0 || sx >= cs.width)
+          continue;
+        const uint8_t c = s[sx];
+        if (!(pc.opaque[c >> 5] & (1u << (c & 31))))
+          continue;
+        m.any = true;
+        m.opaque[q.dy + y] |= static_cast<uint16_t>(1u << (q.dx + x));
+        m.px[(q.dy + y) * kChip + q.dx + x] = pc.c[c];
+      }
+    }
+  }
+}
+
+static inline const Chip565& chip565(int id,
+                                     const DeferredGrid& g,
+                                     const Bitmap& cs,
+                                     const Pal565& pc) {
+  Chip565Cache& c = g_chip565;
+  const uint64_t of = static_cast<uint64_t>(cs.dirty.gen) << 32 | pc.hash;
+  if (c.of != of || c.chips.empty()) {
+    c.of = of;
+    c.chips.resize(kChip565Max);
+    c.drop();
+  }
+  constexpr unsigned kMask = kChip565Max * 2 - 1;
+  const int32_t key =
+      id << 16 | static_cast<uint16_t>(chip_frame(id, g.abf, g.cf));
+  const unsigned first = (static_cast<unsigned>(key) * 0x9E3779B1u) >> 24;
+  unsigned at = first & kMask;
+  for (; c.index[at] != Chip565Cache::kNone; at = (at + 1) & kMask)
+    if (c.chips[c.index[at]].key == key)
+      return c.chips[c.index[at]];
+  if (c.used == kChip565Max) {
+    c.drop();
+    at = first & kMask;
+  }
+  c.index[at] = static_cast<uint8_t>(c.used);
+  Chip565& m = c.chips[c.used++];
+  m.key = key;
+  chip565_fill(m, id, g, cs, pc);
+  return m;
+}
+
+// Row `y` of chip `m`, whose left column is `cx`, onto the 565 row `d`.
+static inline void put565_chip(uint16_t* d,
+                               int bx0,
+                               int bx1,
+                               int cx,
+                               int y,
+                               const Chip565& m) {
+  unsigned bits = m.opaque[y];
+  const uint16_t* s = m.px + y * kChip;
+  if (bits == 0xFFFF && cx >= bx0 && cx + kChip - 1 <= bx1) {
+    std::memcpy(d + (cx - bx0), s, kChip * sizeof *s);
+    return;
+  }
+  if (bits == 0 || cx + kChip <= bx0 || cx > bx1)
+    return;
+  if (cx < bx0)
+    bits &= 0xFFFFu << (bx0 - cx);
+  if (cx + kChip - 1 > bx1)
+    bits &= 0xFFFFu >> (cx + kChip - 1 - bx1);
+  for (; bits; bits &= bits - 1) {
+    const int x = __builtin_ctz(bits);
+    d[cx + x - bx0] = s[x];
+  }
+}
+
+// CHIP_ROW: the chips of one row of a grid that have a pixel to draw, in draw
+// order, looked up once for the 16 screen rows they cover. Good for the frame
+// it was made in (a draw list changes only between frames) while the cache
+// keeps its entries. `ok` is false when the cache cannot hold the whole row.
+struct ChipRow {
+  struct At {
+    int32_t cx;
+    const Chip565* chip;
+  };
+  const DeferredGrid* grid = nullptr;
+  int ry = 0;
+  uint32_t epoch = 0, drops = 0;
+  bool ok = false;
+  std::vector<At> at;
+};
+static const ChipRow& chip_row(const DeferredGrid& g,
+                               int ry,
+                               const Bitmap& cs,
+                               const Pal565& pc) {
+  static ChipRow row;
+  if (row.grid == &g && row.ry == ry && row.epoch == g_pal565_epoch &&
+      row.drops == g_chip565.drops)
+    return row;
+  row.grid = &g;
+  row.ry = ry;
+  row.epoch = g_pal565_epoch;
+  const size_t n = static_cast<size_t>(g.cols) * g.rows;
+  row.ok = static_cast<unsigned>(g.cols * g.planes) <= kChip565Max;
+  // A drop on the way (a new chipset, a full cache) leaves room for the row.
+  for (int pass = 0; row.ok && pass < 2; ++pass) {
+    row.drops = g_chip565.drops;
+    row.at.clear();
+    for (int rx = 0; rx < g.cols; ++rx)
+      for (int p = 0; p < g.planes; ++p) {
+        const int id = g.ids[p * n + ry * g.cols + rx];
+        if (id < 0)
+          continue;
+        const Chip565& m = chip565(id, g, cs, pc);
+        if (m.any)
+          row.at.push_back({rx * kChip - g.ox, &m});
+      }
+    if (row.drops == g_chip565.drops)
+      break;
+  }
+  row.drops = g_chip565.drops;
+  return row;
+}
+#endif
 
 // Row `by` of a full-opacity stretch (rects `r`: destination, source; all
 // sizes positive) of an indexed bitmap, onto the 565 row as put565_run: the
@@ -7362,6 +7566,16 @@ bool view_put_565(const View& view,
       const int ry1 = std::min(g.rows - 1, (by + g.oy) / kChip);
       for (int ry = ry0; ry <= ry1; ++ry) {
         const int cy = ry * kChip - g.oy;
+        if (by < cy || by >= cy + kChip)
+          continue;
+#if RGSS_CHIP_565
+        const ChipRow& row = chip_row(g, ry, cs, pc);
+        if (row.ok) {
+          for (const ChipRow::At& c : row.at)
+            put565_chip(d, bx0, bx1, c.cx, by - cy, *c.chip);
+          continue;
+        }
+#endif
         for (int rx = 0; rx < g.cols; ++rx) {
           const int cx = rx * kChip - g.ox;
           if (cx + kChip <= bx0 || cx > bx1)
@@ -7370,27 +7584,11 @@ bool view_put_565(const View& view,
             const int id = g.ids[p * n + ry * g.cols + rx];
             if (id < 0)
               continue;
-            const ChipMemo& m = chip_memo(id, g.abf, g.cf, cs, pc);
-            for (int j = 0; j < m.k; ++j) {
-              const ChipQuad& q = m.q[j];
-              const int qy = cy + q.dy;
-              if (by < qy || by >= qy + q.size || m.fill[j] == kChipClear)
-                continue;
-              if (m.fill[j] == kChipMixed) {
-                put565_run(d, bx0, bx1, cx + q.dx, q.size, cs, q.sx,
-                           q.sy + (by - qy), pc);
-                continue;
-              }
-              // every pixel of the square is in the chipset and opaque
-              const int a = std::max(cx + q.dx, bx0);
-              const int e = std::min(cx + q.dx + q.size - 1, bx1);
-              const uint8_t* sp =
-                  cs.px() + q.sx +
-                  static_cast<size_t>(q.sy + (by - qy)) * cs.width;
-              const int x0 = cx + q.dx;
-              for (int x = a; x <= e; ++x)
-                d[x - bx0] = pc.c[sp[x - x0]];
-            }
+#if RGSS_CHIP_565
+            put565_chip(d, bx0, bx1, cx, by - cy, chip565(id, g, cs, pc));
+#else
+            put565_chip(d, bx0, bx1, cx, by - cy, id, g, cs, pc);
+#endif
           }
         }
       }
