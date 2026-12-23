@@ -752,7 +752,7 @@ module Game
       end
     end
 
-    # Every held item as `[id, count]` pairs in ascending id order, for the
+    # Every held item as `[id, count]` pairs, in stored bag order, for the
     # battle item list -- mirrors #field_items exactly (see its own doc
     # comment for the full citation): confirmed against genuine RPG_RT.exe,
     # not just a reference implementation's "same list-widget class" claim

@@ -13483,6 +13483,118 @@ check 'Enemy Encounter scene: a special item invoking an enemy-scope skill ' \
   ok entry[:item_id] == BattleSkillItemParty::BOMB_ID, "the log entry carries the item's id"
 end
 
+# Special items invoking self / all-enemy / all-ally skills -- the three
+# scopes the enemy-scope bomb check above does not cover. Dispatch is by
+# the invoked skill's scope, exactly as for an ordinary Skill cast, and
+# the item (not SP) pays: each queued command carries the item_id and a
+# free cost. Game::Party's own scope/cost logic is covered in
+# rpg2k_logic_check; these pin the scene wiring only.
+class BattleSkillItemScopesParty < BattleMagicParty
+  SELF_ID = 8
+  ALL_ENEMY_ID = 9
+  ALL_ALLY_ID = 10
+
+  def initialize
+    super(hurt: true)
+    @items[SELF_ID] = 1
+    @items[ALL_ENEMY_ID] = 1
+    @items[ALL_ALLY_ID] = 1
+  end
+
+  def db_item(id)
+    case id
+    when SELF_ID then OpenStruct.new(name: 'Focus Tonic', type: Game::Party::ITEM_SPECIAL, skill_id: 3)
+    when ALL_ENEMY_ID then OpenStruct.new(name: 'Fire Scroll', type: Game::Party::ITEM_SPECIAL, skill_id: 4)
+    when ALL_ALLY_ID then OpenStruct.new(name: 'Heal Scroll', type: Game::Party::ITEM_SPECIAL, skill_id: 5)
+    end || super
+  end
+
+  def skill_invoking_item?(it)
+    it.respond_to?(:type) && it.type == Game::Party::ITEM_SPECIAL
+  end
+
+  # The base stub only splits scope 0 from everything else; this party's
+  # skills need the real Party's full scope switch.
+  def battle_skill_target(sk)
+    { 0 => :enemy, 1 => :all_enemy, 2 => :self, 4 => :all_ally }[sk.scope] || :ally
+  end
+
+  def db_skill(id)
+    case id
+    when 3 then OpenStruct.new(name: 'Focus', scope: 2)
+    when 4 then OpenStruct.new(name: 'Fire All', scope: 1)
+    when 5 then OpenStruct.new(name: 'Heal All', scope: 4)
+    end || super
+  end
+
+  def battle_skill_command(sk, _caster, _target, free: false)
+    return { cost: free ? 0 : 5, hp: -25, mp: 0, attack: true } if sk.name == 'Fire All'
+
+    { cost: free ? 0 : 5, hp: 20, mp: 0 }
+  end
+end
+
+# Open the Item list on a BattleSkillItemScopesParty battle and walk the
+# two-column grid Right to `index` (Potion 5 is row 0 col 0, then the
+# three special items in id order).
+def open_scoped_item(scene, index)
+  ui = battle_to_command(scene)
+  press_key(scene, RGSS::Input::DOWN)
+  press_key(scene, RGSS::Input::DOWN)
+  press_key(scene, RGSS::Input::DOWN)
+  press_key(scene, RGSS::Input::C)
+  index.times { press_key(scene, RGSS::Input::RIGHT) }
+  [ui, index]
+end
+
+check 'Enemy Encounter scene: a self-scope skill item casts on the caster, free' do
+  ic = Game::Interpreter::Cmd
+  auto = page(trigger: 3)
+  auto.event_commands = battle_event_commands(ic)
+  scene = new_scene({ 1 => event(2, 2, auto) })
+  st = scene.instance_variable_get(:@state)
+  st.instance_variable_set(:@party, BattleSkillItemScopesParty.new)
+  ui, = open_scoped_item(scene, 1)
+  press_key(scene, RGSS::Input::C)
+  eq :animate, ui.phase, 'a self-scope item skill needs no target prompt'
+  cmd = ui.battle.allies.first.command
+  eq BattleSkillItemScopesParty::SELF_ID, cmd[:item_id], 'the item pays, not SP'
+  eq 0, cmd[:cost], 'free: the item took the place of the SP cost'
+  eq ui.allies.first, cmd[:target], 'cast on the acting actor itself'
+end
+
+check 'Enemy Encounter scene: an all-enemy skill item queues a volley on every foe' do
+  ic = Game::Interpreter::Cmd
+  auto = page(trigger: 3)
+  auto.event_commands = battle_event_commands(ic)
+  scene = new_scene({ 1 => event(2, 2, auto) })
+  st = scene.instance_variable_get(:@state)
+  st.instance_variable_set(:@party, BattleSkillItemScopesParty.new)
+  ui, = open_scoped_item(scene, 2)
+  press_key(scene, RGSS::Input::C)
+  eq :animate, ui.phase, 'an all-enemy item skill needs no target prompt'
+  cmd = ui.battle.allies.first.command
+  ok cmd[:all], 'queued as a volley'
+  eq 2, cmd[:targets].length, 'every foe (troop 1 has two slimes)'
+  eq BattleSkillItemScopesParty::ALL_ENEMY_ID, cmd[:item_id]
+end
+
+check 'Enemy Encounter scene: an all-ally skill item queues a volley on the roster' do
+  ic = Game::Interpreter::Cmd
+  auto = page(trigger: 3)
+  auto.event_commands = battle_event_commands(ic)
+  scene = new_scene({ 1 => event(2, 2, auto) })
+  st = scene.instance_variable_get(:@state)
+  st.instance_variable_set(:@party, BattleSkillItemScopesParty.new)
+  ui, = open_scoped_item(scene, 3)
+  press_key(scene, RGSS::Input::C)
+  eq :animate, ui.phase, 'an all-ally item skill needs no target prompt'
+  cmd = ui.battle.allies.first.command
+  ok cmd[:all], 'queued as a volley'
+  eq 1, cmd[:targets].length, 'the solo roster'
+  eq BattleSkillItemScopesParty::ALL_ALLY_ID, cmd[:item_id]
+end
+
 # A party whose second member is already KO'd, carrying a scope-1
 # 蘇生専用 (ko_only) revive item -- Game::Party#battle_item_command's
 # per-target math is covered by rpg2k_logic_check; this stub only has to
