@@ -26,8 +26,10 @@ RGSS_DLL_HOST="wine /path/to/rgss-dll-host.exe" RGSS_DLLS=/path/a.dll:/path/b.dl
   (`tktk_bitmap.dll`, `TRGSSX.dll`). The host gives it the pixels laid out as RGSS1 keeps them, and what it drew
   comes back when the call returns. Every such call copies the whole bitmap both ways. `TRGSSX.dll` needs GDI+, so
   the Wine host and a display.
-- A pointer packed inside a string (`[buffer].pack('p')`) and a callback do not reach the DLL. `pack('l!')` is
-  8 bytes here and 4 in RGSS, so a structure packed with it is not what the DLL expects.
+- Text such a DLL draws comes from Wine's fonts. A game that asks for a font without its script's characters (Arial
+  for Japanese text) shows boxes unless the prefix links one that has them:
+  `wine reg add 'HKLM\Software\Microsoft\Windows NT\CurrentVersion\FontLink\SystemLink' /v Arial /t REG_MULTI_SZ /d 'file.ttc,Font Name'`.
+- A pointer packed inside a string (`[buffer].pack('p')`) and a callback do not reach the DLL.
 - The DLL is in another process: it has no game window, and `RGSS10xE.dll`'s exports are not there.
 - A call that takes over 30 seconds stops the host; calls then return 0.
 
