@@ -27,6 +27,13 @@ module RPG
   # pitch. Used all over System/Map for the auto-play and system sounds.
   class AudioFile
     attr_accessor :name, :volume, :pitch
+
+    # Scripts build their own: `RPG::AudioFile.new("018-Teleport01", 80)`.
+    def initialize(name = "", volume = 100, pitch = 100)
+      @name = name
+      @volume = volume
+      @pitch = pitch
+    end
   end
 
   # RGSS3 (VX Ace) introduces a BaseItem -> UsableItem/EquipItem superclass
