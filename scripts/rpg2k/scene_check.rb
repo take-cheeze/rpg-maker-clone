@@ -19120,6 +19120,33 @@ check 'a plain attack with nothing resolved plays no animation' do
   eq nil, scene.instance_variable_get(:@map_animation)
 end
 
+check 'a landed damaging hit reacts: enemy flash, ally shake, absorbed/zero hits do neither' do
+  # #react_to_landed_hit is the hit feedback independent of any Battle
+  # Animation: an enemy target flashes near-white, an ally target shakes
+  # the screen (RPG2000's front view has no ally sprite), and an absorbed
+  # drain or a 0-damage hit reacts to nothing.
+  scene, ui = battle_at_command
+  battle = scene.instance_variable_get(:@battle)
+  spr = ui.enemy_sprites[0]
+  battle.send(:react_to_landed_hit, { damage: 7, target_ally: false, target_index: 0 })
+  ok spr.flash_color, 'a damaging hit on an enemy flashes its sprite'
+  eq RPG2k::Scene::Map::ANIM_FLASH_FRAMES, spr.flash_calls.last[1]
+  st = scene.instance_variable_get(:@state)
+  ok !st.screen.shaking?, 'an enemy hit never shakes the screen'
+
+  RPG2k::Scene::Map::ANIM_FLASH_FRAMES.times { battle.send(:update_enemy_flashes) }
+  eq nil, spr.flash_color, 'the enemy flash faded out'
+  battle.send(:react_to_landed_hit, { damage: 7, target_ally: true, target_index: nil })
+  ok st.screen.shaking?, 'a damaging hit on an ally shakes the screen'
+  eq nil, spr.flash_color, 'and touches no enemy sprite'
+  RPG2k::Scene::Map::ANIM_SHAKE_FRAMES.times { st.screen.update }
+
+  battle.send(:react_to_landed_hit, { damage: 7, absorbed_hp: 7, target_ally: false, target_index: 0 })
+  ok spr.flash_calls.size == 1, 'an absorbed (drain) hit flashes nothing new'
+  battle.send(:react_to_landed_hit, { damage: 0, target_ally: true, target_index: nil })
+  ok !st.screen.shaking?, 'a 0-damage hit shakes nothing'
+end
+
 check 'the battle animation draws in screen pixels, not map ones' do
   scene, = battle_at_command
   scene.instance_variable_get(:@battle).send(:start_battle_animation,
