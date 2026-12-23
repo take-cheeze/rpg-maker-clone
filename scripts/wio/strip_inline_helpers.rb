@@ -309,6 +309,9 @@ REWRITES = {
       { old: '        return false if Game::EventGraphic.continuous?(anim_type)',
         new: '        return false if anim_type == Game::EventGraphic::CONTINUOUS || ' \
              'anim_type == Game::EventGraphic::FIXED_CONTINUOUS || anim_type == Game::EventGraphic::SPIN' },
+      { old: '        return false if may_compact && !Game::EventGraphic.continuous?(type)',
+        new: '        return false if may_compact && type != Game::EventGraphic::CONTINUOUS && ' \
+             'type != Game::EventGraphic::FIXED_CONTINUOUS && type != Game::EventGraphic::SPIN' },
       { old: '        return unless sliding || Game::EventGraphic.continuous?(type)',
         new: '        return unless sliding || type == Game::EventGraphic::CONTINUOUS || ' \
              'type == Game::EventGraphic::FIXED_CONTINUOUS || type == Game::EventGraphic::SPIN' },
