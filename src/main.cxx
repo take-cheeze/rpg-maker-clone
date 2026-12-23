@@ -150,6 +150,16 @@ DEFINE_bool(
     "--rpg2k_battle_troop=N to also be set (unlike --rpg2k_battle_troop, this "
     "does not imply a default troop -- there is no fight to play out without "
     "one). False disables it (default)");
+DEFINE_int32(
+    rpg2k_walk_test,
+    0,
+    "For RPG Maker 2000/2003: once the map is up, walk it for this many "
+    "frames -- hold a direction, turn to the next one whenever the hero's "
+    "tile stops changing, and tap confirm through any message or fight on "
+    "the way -- then log the tiles stepped and the frames the camera moved "
+    "in as [RPG2k-WALK]. Scrolls the map headlessly, the way a player does, "
+    "for a profile or a frame comparison of the drawing. Combine with "
+    "--rpg2k_new_game or --rpg2k_preview_map. 0 disables it (default)");
 DEFINE_string(
     rpg2k_view_test,
     "",
@@ -1464,6 +1474,7 @@ static void disable_non_test_play_flags() {
   reset_bool(FLAGS_rpg2k_battle_play, "rpg2k_battle_play");
   reset_bool(FLAGS_rpg2k_release_map_view, "rpg2k_release_map_view");
   reset_string(FLAGS_rpg2k_view_test, "rpg2k_view_test");
+  reset_int(FLAGS_rpg2k_walk_test, "rpg2k_walk_test");
   reset_bool(FLAGS_rgss_host_new_game, "rgss_host_new_game");
   reset_bool(FLAGS_rgss_host_move_test, "rgss_host_move_test");
   reset_bool(FLAGS_rgss_host_menu_test, "rgss_host_menu_test");
@@ -2000,6 +2011,9 @@ int main(int argc, char** argv) {
   mrb_const_set(M, mrb_obj_value(M->object_class),
                 mrb_intern_lit(M, "RPG2K_VIEW_TEST"),
                 mrb_str_new_cstr(M, FLAGS_rpg2k_view_test.c_str()));
+  mrb_const_set(M, mrb_obj_value(M->object_class),
+                mrb_intern_lit(M, "RPG2K_WALK_TEST"),
+                mrb_fixnum_value(FLAGS_rpg2k_walk_test));
   if (FLAGS_rpg2k_release_map_view)
     mrb_const_set(M, mrb_obj_value(M->object_class),
                   mrb_intern_lit(M, "RPG2K_RELEASE_MAP_VIEW"),

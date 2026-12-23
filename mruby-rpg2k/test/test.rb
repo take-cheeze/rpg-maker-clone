@@ -492,3 +492,30 @@ assert 'Bitmap#tile_grid draws from an indexed ChipSet as from a direct-colour o
     File.delete(path) if File.exist?(path)
   end
 end
+
+# A map that shows more CharSet sheets than the cache's budget holds asked for
+# each of them every frame: the cache evicted one to store the next and decoded
+# it again a moment later, six PNGs a frame on a Nepheshel town.
+assert 'RPG2k::Scene::Map::LRUBitmapCache grows to the working set it is asked for' do
+  cache = RPG2k::Scene::Map::LRUBitmapCache.new(8 * 8 * 4 * 2)
+  sheet = lambda { RGSS::Bitmap.new(8, 8) }
+  loads = 0
+  frame = lambda do
+    %w[a b c d].each do |name|
+      next if cache.key?(name) && cache[name]
+      loads += 1
+      cache[name] = sheet.call
+    end
+  end
+  frame.call
+  assert_equal 4, loads, 'each sheet is loaded once'
+  frame.call
+  first = loads
+  frame.call
+  assert_equal first, loads, 'none is loaded again once the budget has grown to them'
+  assert_true %w[a b c d].all? { |name| cache.key?(name) }
+  # A sheet used once and not asked for again still gives way.
+  cold = RPG2k::Scene::Map::LRUBitmapCache.new(8 * 8 * 4 * 2)
+  %w[a b c d e f].each { |name| cold[name] = sheet.call }
+  assert_equal %w[e f], %w[a b c d e f].select { |name| cold.key?(name) }
+end

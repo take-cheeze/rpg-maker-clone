@@ -520,6 +520,7 @@ class RPG2k
           @used = nil # key => stamp of its last #[] or #[]=
           @stamp = 0
           @bytes = 0
+          @evicted = nil # key => true, the last keys evicted (see #[]=)
         end
 
         def clear
@@ -527,6 +528,7 @@ class RPG2k
           @used = nil
           @stamp = 0
           @bytes = 0
+          @evicted = nil
         end
 
         def key?(key)
@@ -545,9 +547,17 @@ class RPG2k
           e[key]
         end
 
+        # A key that was evicted and is stored again is in the working set of
+        # the scene filling the cache -- a map that shows more sheets than the
+        # budget holds would otherwise decode each of them again every frame --
+        # so the budget grows to hold it.
+        EVICTED_KEPT = 16
+
         def []= key, value
           @used ||= {}
           e = (@entries ||= {})
+          ev = @evicted
+          @capacity_bytes += bitmap_bytes(value) if ev && ev.delete(key)
           @bytes -= bitmap_bytes(e[key]) if e.key?(key)
           e[key] = value
           touch(key)
@@ -585,6 +595,9 @@ class RPG2k
             end
             @used.delete(oldest_key)
             @bytes -= bitmap_bytes(@entries.delete(oldest_key))
+            ev = (@evicted ||= {})
+            ev.clear if ev.size >= EVICTED_KEPT
+            ev[oldest_key] = true
           end
         end
 
@@ -11799,6 +11812,7 @@ class RPG2k
         # of void during the shake/pan, which is fine.
         [base_x + ox - screen.shake_offset, base_y + oy]
       end
+      public :camera_position
 
       # Where a character sits on screen, for the Control Variables "character"
       # operand's screen-coordinate selectors. `ref` is the operand's reference:
@@ -12744,7 +12758,7 @@ class RPG2k
           if s < n && recs[s >> CCHUNK_SHIFT].getbyte((s & CCHUNK_MASK) * CREC + C_FLAGS) & CF_GONE != 0
             s += 1
           elsif s < n && (i >= size || compact_drawn_before?(s, ordered[i]))
-            draw_event compact_view(s), cam_x, cam_y
+            draw_event compact_view(s), cam_x, cam_y if compact_in_view?(s, cam_x, cam_y)
             s += 1
           else
             draw_event ordered[i], cam_x, cam_y
@@ -12833,6 +12847,20 @@ class RPG2k
         a.id > b.id
       end
 
+      # Whether a compact event's graphic can reach the layer bitmaps: its tile
+      # (it never moves) against the view, by the reach of a CharSet frame,
+      # which stands 4 pixels to each side of the tile and 16 above it. A big
+      # map's events are nearly all off the screen, and each costs its view,
+      # its frame and its bush depth otherwise.
+      def compact_in_view?(slot, cam_x, cam_y)
+        c = crec(@compact, slot)
+        b = coff(slot)
+        x = cu16(c, b + C_X) * TILE - cam_x
+        return false if x <= -TILE - 4 || x >= COLS * TILE + 4
+        y = cu16(c, b + C_Y) * TILE - cam_y
+        y > -TILE && y < ROWS * TILE + TILE
+      end
+
       def draw_event(e, cam_x, cam_y)
         bmp = event_target_buffer(e)
         return unless bmp
@@ -12858,6 +12886,11 @@ class RPG2k
 
       # Blit an event's CharSet frame (24x32), feet-on-tile like the player.
       def draw_event_charset(e, bmp, cam_x, cam_y, opacity)
+        dx = event_pixel_x(e) - cam_x - (Game::CharSet::WIDTH - TILE) / 2
+        dy = event_pixel_y(e) - cam_y - (Game::CharSet::HEIGHT - TILE) - event_jump_offset(e)
+        # (a frame the layer bitmap would clip whole: no sheet is loaded for it)
+        return if dx >= COLS * TILE || dx + Game::CharSet::WIDTH <= 0 ||
+                  dy >= ROWS * TILE || dy + Game::CharSet::HEIGHT <= 0
         charset = event_charset(e.char.graphic_name)
         return unless charset
         dir, col = Game::EventGraphic.frame(e.anim_type, e.base_dir,
@@ -12865,9 +12898,6 @@ class RPG2k
                                             e.char.direction, e.anim_phase,
                                             e.moving)
         sx, sy, sw, sh = Game::CharSet.frame_rect(e.char.graphic_index, dir, col)
-        epx, epy = event_pixel(e)
-        dx = epx - cam_x - (Game::CharSet::WIDTH - TILE) / 2
-        dy = epy - cam_y - (Game::CharSet::HEIGHT - TILE) - event_jump_offset(e)
         # The blts copy a Rect's fields, so one is reused per draw site.
         src = (@event_src_rect ||= Rect.new(0, 0, 0, 0)).set(sx, sy, sw, sh)
         bush = event_bush_depth(e)
@@ -12902,9 +12932,9 @@ class RPG2k
       def draw_event_tile(e, bmp, cam_x, cam_y, opacity)
         return unless @chipset_bmp
         sx, sy, sw, sh = Game::ChipsetLayout.event_tile_rect_cached(e.char.graphic_index)
-        epx, epy = event_pixel(e)
-        dx = epx - cam_x
-        dy = epy - cam_y - event_jump_offset(e)
+        dx = event_pixel_x(e) - cam_x
+        dy = event_pixel_y(e) - cam_y - event_jump_offset(e)
+        return if dx >= COLS * TILE || dx + sw <= 0 || dy >= ROWS * TILE || dy + sh <= 0
         # A tile-graphic event wades like any other: RPG_RT sinks the sprite, not
         # a particular kind of graphic. The depth is scaled off this frame's own
         # height, which is one tile rather than the 32px charset frame.
@@ -13020,10 +13050,21 @@ class RPG2k
 
       # The terrain `bush_depth` under a tile (0 where the map, the chipset or
       # the database has no terrain to ask).
+      #
+      # Kept per terrain id once its database row has been read: every event on
+      # the map asks each frame the camera moves, and the row is a database
+      # lookup each time. A terrain with no row is not kept, so
+      # #terrain_row_at goes on reporting it per tile.
       def bush_depth_at(x, y)
+        cs = @chipset
+        return 0 if cs.nil?
+        tid = cs.terrain(@map.lower(x, y))
+        known = (@bush_depths ||= {})
+        depth = known[tid]
+        return depth if depth
         row = terrain_row_at(x, y)
-        return 0 unless row && LCF.field?(row, :bush_depth)
-        row[:bush_depth] || 0
+        return 0 unless row
+        known[tid] = LCF.field?(row, :bush_depth) ? (row[:bush_depth] || 0) : 0
       end
 
       # Deterministic, memoised colour for a tile id so distinct tiles read as
