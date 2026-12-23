@@ -236,7 +236,25 @@ end
 includes = [gen, COMPAT, RT, File.join(ROOT, 'mruby-rgss/src'), File.join(ROOT, 'mruby-lcf/src'),
             File.join(ROOT, 'mruby-rpg2k/src'), File.join(ROOT, '3rd/mruby-marshal/include'), File.join(ROOT, '3rd/uni-algo/include'),
             File.join(ROOT, '3rd/stb'), File.join(ROOT, 'include')].map { |d| "-I#{d}" }
-includes << "-I#{File.join(ROOT, '3rd/quickjs')}"
+# MV / MZ's JavaScript engine (mruby-mvjs): QuickJS, or with RPGMAKER_MVJS_ENGINE=nfcast nfcxx's nfcast-js, which
+# mruby-mvjs/src/nfcast/quickjs.h gives QuickJS's API so that the host sources are the same. Its sources join the archive.
+mvjs_engine = ENV.fetch('RPGMAKER_MVJS_ENGINE', 'quickjs')
+abort "RPGMAKER_MVJS_ENGINE=#{mvjs_engine}: quickjs or nfcast" unless %w[quickjs nfcast].include?(mvjs_engine)
+nfcast_js = ENV.fetch('RPGMAKER_NFCAST_JS_DIR', File.join(NFCXX, 'lib/ast/js'))
+if mvjs_engine == 'nfcast'
+  unless File.exist?(File.join(nfcast_js, 'nfcast_js.hpp'))
+    abort "RPGMAKER_MVJS_ENGINE=nfcast: no nfcast-js at #{nfcast_js} (3rd/nfcxx predates it; RPGMAKER_NFCAST_JS_DIR names another)"
+  end
+  includes += ["-I#{File.join(ROOT, 'mruby-mvjs/src/nfcast')}", "-I#{nfcast_js}"]
+  # \p{...} in regular expressions takes naraku's Unicode tables, when nfcxx's naraku submodule is checked out
+  naraku = File.expand_path('../../../3rd/naraku', nfcast_js)
+  if File.exist?(File.join(naraku, 'src/encoding/charset/generated/char_prop_range_unicode.h'))
+    defines << '-DNFCAST_JS_NARAKU'
+    includes << "-I#{naraku}"
+  end
+else
+  includes << "-I#{File.join(ROOT, '3rd/quickjs')}"
+end
 includes << "-I#{File.join(ROOT, '3rd/opendt/src')}"
 # RPGMAKER_MVJS_EFFEKSEER=1: CMake built Effekseer (EFFEKSEER_LIBS), so mvefk.cxx compiles the renderer against it
 # (as mruby-mvjs/mrbgem.rake's GLES3 branch)
@@ -321,6 +339,7 @@ includes += ["-I#{nfcast}"]
 defines += ["-DNFCAST_RB_TRAMPOLINES=#{WASM ? 2048 : 8192}", "-DNFCAST_RB_ROOT=#{NFCXX.inspect}", "-DXP_METHODS=#{count.call('m')}",
             "-DXP_BLOCKS=#{count.call('b')}"]
 cxx_srcs += [File.join(ROOT, 'scripts/mrbbc/xp_world.cxx'), File.join(ROOT, 'scripts/mrbbc/lcf_modfn.cxx'), File.join(nfcast, 'nfcast_rb.cpp')]
+cxx_srcs += Dir[File.join(nfcast_js, '*.cpp')].sort if mvjs_engine == 'nfcast'
 if WASM
   # the browser has no dlsym, and calls a pointer only with its callee's signature: the interpreter calls the runtime
   # through a table of it (nfcast_rb_static.hpp), written from mrbrt.h
