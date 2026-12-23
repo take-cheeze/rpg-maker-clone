@@ -4603,7 +4603,8 @@ module Game
 
     # Whether item `id` can be used from the field (main-menu) item screen: a
     # medicine or switch item the party holds whose "usable in field" occasion is
-    # set (a battle-only medicine is hidden here, mirroring #battle_usable?), or a
+    # set (a battle-only medicine is listed but disabled here, mirroring
+    # #battle_usable?), or a
     # skill book / seed (always field-only, no occasion to gate on).
     #
     # A **special** item defers to the skill it invokes, as RPG_RT does
@@ -4721,7 +4722,7 @@ module Game
       db_item(id)[:switch_id]
     end
 
-    # Every held item as `[id, count]` pairs in ascending id order, for the
+    # Every held item as `[id, count]` pairs, in stored bag order, for the
     # item menu's list -- list membership and usability are two different
     # questions: a weapon, shield, armor, helmet or accessory sitting in the
     # bag is listed (and drawn disabled) exactly like a usable medicine, not
