@@ -2505,7 +2505,6 @@ class Tyrano
       "var targets=(document.elementsFromPoint?document.elementsFromPoint(x,y):[]);" +
       "var t=null; for(var i=0;i<targets.length;i++){var el=targets[i]; if(!el) continue;" +
       "if(el.className && String(el.className).indexOf('event-setting-element')>=0){t=el; break;} }" +
-      "if(!t) t=(document.elementFromPoint?document.elementFromPoint(x,y):null);" +
       "var g=globalThis;var prev=g.__mvHoverEl||null;if(t===prev) return;" +
       "function ev(type,el,rel){return {type:type,pageX:x,pageY:y,clientX:x,clientY:y,target:el,relatedTarget:rel};}" +
       "if(prev){try{$(prev).trigger(ev('mouseleave',prev,t));}catch(_e){}}" +
