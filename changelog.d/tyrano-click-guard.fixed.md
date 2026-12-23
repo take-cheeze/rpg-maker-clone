@@ -1,0 +1,1 @@
+- **Tyrano (mvjs)**: do not activate a sole `.event-setting-element` when a click lands outside its measurable/estimated rect; only fall back to it when it truly has no layout information.

@@ -233,6 +233,24 @@ class Tyrano
       }
       return { left: left, top: top, width: 0, height: 0 };
     }
+    function _mvCharWidth(ch, fs) {
+      if (!ch) return 0;
+      var c = ch.charCodeAt(0);
+      // Rough wide/fullwidth heuristic (CJK, kana, hangul, fullwidth forms).
+      if ((c >= 0x2E80 && c <= 0x9FFF) || (c >= 0xAC00 && c <= 0xD7AF) ||
+          (c >= 0xF900 && c <= 0xFAFF) || (c >= 0xFE10 && c <= 0xFE6F) ||
+          (c >= 0xFF01 && c <= 0xFF60) || (c >= 0xFFE0 && c <= 0xFFE6) ||
+          (c >= 0x3000 && c <= 0x303F) || (c >= 0x3040 && c <= 0x30FF)) {
+        return fs;
+      }
+      return fs * 0.6;
+    }
+    function _mvTextWidth(txt, fs) {
+      var w = 0;
+      var s = String(txt || '');
+      for (var i = 0; i < s.length; i++) w += _mvCharWidth(s.charAt(i), fs);
+      return w;
+    }
     function _mvTextRect(self) {
       var st = self.style || {};
       var txt = '';
@@ -259,14 +277,32 @@ class Tyrano
           var c = kids[i];
           if (c === self) break;
           if (!c) continue;
+          var tag = c.tagName ? String(c.tagName).toUpperCase() : '';
+          var brs = 0;
+          if (tag === 'BR') {
+            brs = 1;
+          } else if (c.querySelectorAll) {
+            try { brs = c.querySelectorAll('br').length; } catch (e3) { brs = 0; }
+          }
+          if (brs > 0) {
+            x = 0;
+            baseTop += lh * brs;
+            var ctBr = '';
+            try { ctBr = String(c.textContent || ''); } catch (e4) { ctBr = ''; }
+            if (ctBr) {
+              var cfsBr = (c.style && _mvPx(c.style.fontSize)) || fs;
+              x += ctBr.length * cfsBr * 0.6;
+            }
+            continue;
+          }
           var ct = '';
           try { ct = String(c.textContent || ''); } catch (e2) { ct = ''; }
           if (!ct) continue;
           var cfs = (c.style && _mvPx(c.style.fontSize)) || fs;
-          x += ct.length * cfs * 0.6;
+          x += _mvTextWidth(ct, cfs);
         }
       }
-      var width = Math.max(1, txt.length * fs * 0.6);
+      var width = Math.max(1, _mvTextWidth(txt, fs));
       var height = Math.max(1, lh);
       return { left: baseLeft + x, top: baseTop, right: baseLeft + x + width, bottom: baseTop + height, width: width, height: height };
     }
@@ -2464,16 +2500,31 @@ class Tyrano
     s.to_s.gsub(/['\\]/) { |c| "\\#{c}" }
   end
 
+  def hover_js(x, y)
+    "(function(){var x=#{x.to_i},y=#{y.to_i};" +
+      "var targets=(document.elementsFromPoint?document.elementsFromPoint(x,y):[]);" +
+      "var t=null; for(var i=0;i<targets.length;i++){var el=targets[i]; if(!el) continue;" +
+      "if(el.className && String(el.className).indexOf('event-setting-element')>=0){t=el; break;} }" +
+      "if(!t) t=(document.elementFromPoint?document.elementFromPoint(x,y):null);" +
+      "var g=globalThis;var prev=g.__mvHoverEl||null;if(t===prev) return;" +
+      "function ev(type,el,rel){return {type:type,pageX:x,pageY:y,clientX:x,clientY:y,target:el,relatedTarget:rel};}" +
+      "if(prev){try{$(prev).trigger(ev('mouseleave',prev,t));}catch(_e){}}" +
+      "g.__mvHoverEl=t;" +
+      "if(t){try{$(t).trigger(ev('mouseenter',t,prev));}catch(_e){}} })();"
+  end
+
   def click_js(x, y)
     "(function(){var x=#{x.to_i},y=#{y.to_i};var ev={type:'click',button:0,pageX:x,pageY:y,clientX:x,clientY:y};" +
       "var targets=(document.elementsFromPoint?document.elementsFromPoint(x,y):[]);" +
       "var hit=null; for(var i=0;i<targets.length;i++){var t=targets[i]; if(!t) continue;" +
       "if(t.className && String(t.className).indexOf('event-setting-element')>=0){hit=t; break;} }" +
       "if(!hit){ var all=document.querySelectorAll?document.querySelectorAll('.event-setting-element'):[];" +
+      "var unlayouted=[];" +
       "for(var j=0;j<all.length;j++){var a=all[j]; if(!a) continue; var r=a.getBoundingClientRect?a.getBoundingClientRect():{width:0,height:0};" +
       "if(r && r.width>0 && r.height>0 && x>=r.left && x<=r.right && y>=r.top && y<=r.bottom){ hit=a; break; }" +
-      "if(!hit && a.offsetWidth===0 && a.offsetHeight===0 && a.getClientRects && a.getClientRects().length===0){ /* no layout info */ } }" +
-      "if(!hit && all.length===1){ hit=all[0]; } }" +
+      "var noLayout=(a.offsetWidth===0 && a.offsetHeight===0 && !(r && r.width>0 && r.height>0));" +
+      "if(noLayout){ unlayouted.push(a); } }" +
+      "if(!hit && unlayouted.length===1 && all.length===1){ hit=unlayouted[0]; } }" +
       "if(hit){ $(hit).trigger(ev); return; }" +
       "var lec=document.querySelector('.layer_event_click'); if(lec){ $(lec).trigger('click'); } else { $(document).trigger(ev); } })();"
   end
@@ -2491,6 +2542,7 @@ class Tyrano
     if @mouse_pos != [x, y]
       @mouse_pos = [x, y]
       js << self.class.mouse_event_js("mousemove", x, y)
+      js << hover_js(x, y)
     end
     if down != @mouse_down
       @mouse_down = down

@@ -1,0 +1,1 @@
+- **Tyrano (mvjs)**: account for `<br>` line breaks when estimating unlayouted `[link]` hit-test rects, including breaks nested in preceding siblings.
