@@ -235,7 +235,9 @@ else
   # Collect before transient title objects fill the pool and crowd out native graphics allocations.
   RT_FLAGS+=(-DMRBBC_GC_MIN_THRESHOLD=4096 -DMRBBC_GC_GROWTH_PERCENT=6)
 fi
-ruby "$nfcxx/scripts/mrbbc-used-builtins.rb" "$work/world.ir" "$rt" > "$work/mrbbc_used.h"
+# --literal-respond-to: the world makes no Symbol at run time, so the core method lists are cut to its own names; respond_to? of a
+# core value by any other name raises NotImplementedError.
+ruby "$nfcxx/scripts/mrbbc-used-builtins.rb" --literal-respond-to "$work/world.ir" "$rt" > "$work/mrbbc_used.h"
 rm -rf "$work/rx_objs"
 mkdir -p "$work/rx_objs"
 if grep -qE '\(string "(Regexp|URI|grapheme_clusters)\\000"\)' "$work/world.ir"; then
