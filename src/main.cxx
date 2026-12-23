@@ -70,6 +70,13 @@ DEFINE_string(
     "",
     "For RPG Tsukuru Dante98 / Dante98 II: write a PNG of the last frame to "
     "this path when the run ends (used to capture output in CI)");
+DEFINE_string(
+    dante98_keys,
+    "",
+    "For RPG Tsukuru Dante98 / Dante98 II: play these keys instead of the real "
+    "ones, fast-forwarded, then quit. Space-separated steps, in the game's "
+    "frames: `60` waits, `z` presses, `r*24` holds. Keys: u d l r, z confirm, "
+    "x cancel (used to play a game through in CI)");
 DEFINE_bool(
     no_render_wait,
     false,
@@ -1476,6 +1483,7 @@ static void disable_non_test_play_flags() {
   reset_bool(FLAGS_mv_audio_test, "mv_audio_test");
   reset_string(FLAGS_mv_screenshot, "mv_screenshot");
   reset_string(FLAGS_dante98_screenshot, "dante98_screenshot");
+  reset_string(FLAGS_dante98_keys, "dante98_keys");
   reset_bool(FLAGS_no_render_wait, "no_render_wait");
   reset_bool(FLAGS_mz_new_game, "mz_new_game");
   reset_bool(FLAGS_mz_move_test, "mz_move_test");
@@ -2059,6 +2067,9 @@ int main(int argc, char** argv) {
   mrb_const_set(M, mrb_obj_value(M->object_class),
                 mrb_intern_lit(M, "DANTE98_SCREENSHOT"),
                 mrb_str_new_cstr(M, FLAGS_dante98_screenshot.c_str()));
+  mrb_const_set(M, mrb_obj_value(M->object_class),
+                mrb_intern_lit(M, "DANTE98_KEYS"),
+                mrb_str_new_cstr(M, FLAGS_dante98_keys.c_str()));
   // --renpy_start: RenpyVN#initialize skips the title menu into `start`
   // when set, so a headless run reaches the first dialogue. See the flag's
   // own definition above.

@@ -21,6 +21,11 @@ class Dante98
     [RGSS::Input::R]
   ].freeze
 
+  # --dante98_keys' name of each of KEYS, and the frames a bare one is held and
+  # then let go.
+  KEY_NAMES = "udlrzxqcpn"
+  KEY_PRESS = 4
+
   def self.vsync
     Fiber.yield
   end
@@ -32,6 +37,7 @@ class Dante98
     $stderr.puts "[DANTE98] #{name}"
     @engine = Fiber.new { Dante98._dt_run }
     @owed = 0
+    @script = DANTE98_KEYS.empty? ? nil : parse_script(DANTE98_KEYS)
   end
 
   def start
@@ -48,21 +54,47 @@ class Dante98
     return if @owed < FRAME_RATE
 
     @owed -= FRAME_RATE
-    frames = RGSS::Input.press?(RGSS::Input::X) ? FAST_FORWARD : 1
-    keys = held_keys
+    frames = @script || RGSS::Input.press?(RGSS::Input::X) ? FAST_FORWARD : 1
+    keys = @script ? 0 : held_keys
     while frames > 0
       frames -= 1
+      keys = @script.shift if @script
+      quit unless keys
       Dante98._dt_input(keys, frames == 0)
       @engine.resume
-      next if @engine.alive?
-
       # The game's own Quit.
-      screenshot
-      exit
+      quit unless @engine.alive?
     end
   end
 
   private
+
+  def quit
+    screenshot
+    exit
+  end
+
+  # The keys held in each frame of a --dante98_keys script.
+  def parse_script(text)
+    frames = []
+    text.split.each do |step|
+      names, count = step.split("*")
+      if names.to_i > 0
+        names.to_i.times { frames << 0 }
+        next
+      end
+      bits = 0
+      names.each_char do |name|
+        i = KEY_NAMES.index(name)
+        raise ArgumentError, "--dante98_keys: #{step}" unless i
+
+        bits |= 1 << i
+      end
+      (count ? count.to_i : KEY_PRESS).times { frames << bits }
+      KEY_PRESS.times { frames << 0 }
+    end
+    frames
+  end
 
   def held_keys
     bits = 0

@@ -514,6 +514,10 @@ jobs:
           - name: Dante98 boot smoke test
             run: ./scripts/dante98/boot_check.bash 127
 
+          # The same games played through: shop, inn, battle, vehicles, save, load.
+          - name: Dante98 play smoke test
+            run: ./scripts/dante98/play_check.bash 128
+
           # RPG Maker MZ play smoke on the committed data/mz-sample project, via
           # the native surfaceless-EGL renderer. Asserts the boot reaches a real
           # scene, New Game reaches the start map, and the player moves.
