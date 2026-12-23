@@ -21,7 +21,7 @@ Module['compile'] = (source, filename, methodBase, blockBase, externNames, posit
   FS.writeFile('/m.names', externNames.join('\n') + '\n');
   out.length = 0;
   err.length = 0;
-  if (run('_mrbc_rb_main', ['mrbc_rb', ...(positions ? ['-g'] : []), '-o', '/m.rite', '/m.rb']) !== 0) {
+  if (run('_mrbc_rb_main', ['mrbc_rb', '--eval-locals', ...(positions ? ['-g'] : []), '-o', '/m.rite', '/m.rb']) !== 0) {
     const msg = err.concat(out).join('\n').split('/m.rb').join(filename) || 'mrbc failed';
     return { error: msg, syntax: /parse error|syntax error/.test(msg) };
   }

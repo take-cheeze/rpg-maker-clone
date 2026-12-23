@@ -246,7 +246,9 @@ end
 naraku_inc, naraku_lib = run!(naraku_env, 'bash', File.join(RT, 'naraku.sh')).lines.map(&:strip)
 # MRBBC_ENC_MRUBY and MRBBC_ENV_WRITABLE: mruby's strings (no encoding errors, no transcoding) and ENV, as the VM's;
 # MRBBC_SOURCE_POSITIONS: the frame records the worlds' --source-positions lowering fills (every unit agrees on their size)
+# MRBBC_PACK_LONG=4: pack's `l!` is 32-bit Windows' long, as the games' scripts pack structures for their DLLs
 defines = %w[-DMRBBC_ENC_MRUBY=1 -DMRBBC_ENV_WRITABLE=1 -DMRBBC_SOURCE_POSITIONS=1 -DLCF_ROM_SCHEMA=1 -DRPGMAKER_MRBBC=1
+             -DMRBBC_PACK_LONG=4
              -DRPG2K_SEALED_HOST=1 -DMRUBY_RELEASE_MAJOR=4 -DMRUBY_RELEASE_MINOR=0]
 # wasm keeps a C function's locals off the stack a conservative scan reads, so the browser's collector has the precise roots
 # (the lowered frames, and the arena for the natives' objects: mruby_compat's nfcx_ruby_enter)
