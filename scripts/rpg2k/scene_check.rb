@@ -13404,6 +13404,72 @@ check 'Enemy Encounter scene: an item-triggered heal bypasses the weapon-Attribu
   eq :animate, ui.phase, 'the item cast went through with the weapon requirement still unmet'
 end
 
+# A party whose lone Hero knows only a self-scope switch skill: confirming
+# it from the Skill menu casts immediately (no target prompt) and the round
+# flips its switch for the SP paid.
+class BattleSwitchSkillParty < BattleMagicParty
+  def initialize
+    super
+    @hero = BattleStubActor.new(atk: 40, agi: 20, mp: 10, skills: [2])
+    @actors = [@hero]
+  end
+  def battle_skills(actor, _caster); actor.skills.include?(2) ? [[2, 6]] : []; end
+  def db_skill(id); id == 2 ? OpenStruct.new(name: 'Summon', scope: 2, type: 3) : nil; end
+  def battle_skill_target(sk); sk.scope == 2 ? :self : super; end
+  def battle_skill_command(_sk, _caster, _target, free: false)
+    { cost: free ? 0 : 6, switch_id: 42 }
+  end
+end
+
+check 'Enemy Encounter scene: a self-scope switch skill casts on the caster, ' \
+      'spends its SP and flips its switch' do
+  ic = Game::Interpreter::Cmd
+  auto = page(trigger: 3)
+  auto.event_commands = battle_event_commands(ic)
+  scene = new_scene({ 1 => event(2, 2, auto) })
+  st = scene.instance_variable_get(:@state)
+  st.instance_variable_set(:@party, BattleSwitchSkillParty.new)
+  ui = battle_to_command(scene)
+  press_key(scene, RGSS::Input::DOWN) # Attack -> Skill
+  press_key(scene, RGSS::Input::C)    # open the skill list
+  eq :skill, ui.phase
+  press_key(scene, RGSS::Input::C)    # cast Summon: self-scope, no prompt
+  eq :animate, ui.phase, 'a self-scope skill goes straight to the round'
+  6.times { scene.update }
+  eq true, st.switches[42], 'the switch flipped when the cast landed'
+  eq 4, ui.allies[0].mp, 'and the 6 SP were spent (10 -> 4)'
+end
+
+# A party whose Hero carries Silence (state 5) and knows a magical skill:
+# the battle Skill menu takes a sealed skill off the list entirely, so the
+# menu opens empty and buzzes instead of listing a row that would refuse.
+class BattleSealedSkillParty < BattleMagicParty
+  def initialize
+    super
+    @hero = BattleStubActor.new(atk: 40, agi: 20, mp: 10, skills: [1], states: [5])
+    @actors = [@hero]
+  end
+  def db_skill(id); id == 1 ? OpenStruct.new(name: 'Fire', scope: 0, magical_rate: 10) : nil; end
+end
+
+check 'Enemy Encounter scene: a skill sealed by a status is taken off the ' \
+      'battle Skill list, so opening the list buzzes and stays on commands' do
+  ic = Game::Interpreter::Cmd
+  auto = page(trigger: 3)
+  auto.event_commands = battle_event_commands(ic)
+  scene = new_scene({ 1 => event(2, 2, auto) })
+  scene.db.situation[5].restrict_magic = true
+  scene.db.situation[5].restrict_magic_level = 1
+  st = scene.instance_variable_get(:@state)
+  st.instance_variable_set(:@party, BattleSealedSkillParty.new)
+  ui = battle_to_command(scene)
+  press_key(scene, RGSS::Input::DOWN) # Attack -> Skill
+  RGSS::Audio.reset_se
+  press_key(scene, RGSS::Input::C)    # open the skill list: empty, all sealed
+  eq :command, ui.phase, 'no castable skill: the player stays on the command menu'
+  eq 'Buzzer1', RGSS::Audio.se_calls.last[0]
+end
+
 # A party whose bag also holds a type-9 special item invoking an enemy-scope
 # attack skill (Nepheshel's own thrown-bomb line, per docs/TODO.md) --
 # Game::Party's own decision logic (#skill_invoking_item?/

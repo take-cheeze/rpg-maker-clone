@@ -9556,6 +9556,18 @@ check 'field_skills reports a dangling learned skill id and excludes it from the
                    'matching database row'), out
 end
 
+check 'battle_skills reports a dangling learned skill id and excludes it from the menu' do
+  skills = { 7 => fake_skill(scope: 3, sp_cost: 5, power: 10, hp: true) }
+  st = skill_party(skills)
+  hero = st.party.actor_by_id(1)
+  hero.learn_skill(7)
+  hero.learn_skill(99)                          # 99 no longer exists in the database
+  caster = Game::Battle.from_actor(hero)
+  out = capture_stderr { eq [[7, 5]], st.party.battle_skills(hero, caster) }
+  ok out.include?("[RPG2k] Skill menu: caster's learned skill #99 has no " \
+                   'matching database row, excluding from battle menu'), out
+end
+
 # A property/attribute row exposing just the weapon (0) / magic (1) `type`
 # flag the equip-gating check reads (field 2 of the real `property` row).
 AttrTypeRow = Struct.new(:type)
