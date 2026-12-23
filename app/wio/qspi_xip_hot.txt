@@ -18,13 +18,11 @@ internal _ZL10mrb_malloc*
 internal _ZL10nfcx_arity*
 internal _ZL11mrb_integer*
 internal _ZL12mrb_fixnum_p*
-internal _ZL12mrb_get_args*
 internal _ZL13mrb_const_get*
 internal _ZL13mrb_data_init*
 internal _ZL13mrb_obj_value*
 internal _ZL14mrb_bool_value*
 internal _ZL14mrb_yield_argv*
-internal _ZL14nfcx_data_slot*
 internal _ZL16mrb_data_get_ptr*
 internal _ZL16native_sort_bang*
 internal _ZL16nfcx_data_box_of*
@@ -107,7 +105,6 @@ internal move_window
 internal mrb_fixnum.*
 internal mrb_fixnum_value.*
 internal mrb_nil_p.*
-internal mrb_symbol_value.*
 internal mrb_test.*
 internal mrb_type.*
 internal mrbbc_alloc

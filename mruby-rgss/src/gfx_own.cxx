@@ -145,6 +145,9 @@ struct Node {
   bool layout_inv : 1;
   // FAST_LIST: changed since the last draw, and what the node covered then.
   bool touched : 1;
+  // PART_ROWS: rows [part_y1, part_y2] of the picture changed, nothing else.
+  bool part : 1;
+  int16_t part_y1 = 0, part_y2 = 0;
   Area16 drawn;
   Node()
       : has_x(false),
@@ -153,7 +156,8 @@ struct Node {
         has_h(false),
         hidden(false),
         layout_inv(true),
-        touched(true) {}
+        touched(true),
+        part(false) {}
 };
 
 struct Display {
@@ -945,7 +949,15 @@ void walk(Node* n, const Area& clip, bool dirty, bool& sensitive) {
       vis.y2 != last.y2) {
     add_fast(n->drawn);
     add_fast(vis);
+  } else if (n->part) {
+    const Area img = image_area(n);
+    Area rows;
+    if (intersect(
+            rows, vis,
+            Area{img.x1, img.y1 + n->part_y1, img.x2, img.y1 + n->part_y2}))
+      add_fast(rows);
   }
+  n->part = false;
   n->drawn = vis;
 }
 
@@ -983,6 +995,19 @@ void draw_now(Display& d) {
   d.ndirty = 0;
   d.nfast = 0;
   std::memset(d.joined, 0, sizeof d.joined);
+}
+
+bool can_framebuffer(Display* d) {
+  return d && d->cfg.framebuffer;
+}
+
+uint16_t* framebuffer(Display* d) {
+  return can_framebuffer(d) ? d->cfg.framebuffer() : nullptr;
+}
+
+void framebuffer_done(Display* d) {
+  if (d->cfg.frame_done)
+    d->cfg.frame_done();
 }
 
 void frame_draw() {
@@ -1159,6 +1184,27 @@ void node_reparent(Node* n, Node* parent) {
 void node_invalidate(Node* n) {
   n->touched = true;
   inv_obj(n);
+}
+
+void node_invalidate_rows(Node* n, int32_t y1, int32_t y2) {
+  y1 = std::max<int32_t>(y1, 0);
+  y2 = std::min<int32_t>(y2, n->ih - 1);
+  if (y1 > y2)
+    return;
+  // A transformed picture's rows are not the screen's.
+  if (!is_image(n) || transformed(n) || n->touched) {
+    node_invalidate(n);
+    return;
+  }
+  if (n->part) {
+    y1 = std::min<int32_t>(y1, n->part_y1);
+    y2 = std::max<int32_t>(y2, n->part_y2);
+  }
+  n->part = true;
+  n->part_y1 = static_cast<int16_t>(y1);
+  n->part_y2 = static_cast<int16_t>(y2);
+  const Area img = image_area(n);
+  inv_obj_area(n, Area{img.x1, img.y1 + y1, img.x2, img.y1 + y2});
 }
 
 // lv_obj_set_x / _set_y: a value differing from the style's, or the first.

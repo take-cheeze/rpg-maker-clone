@@ -1,0 +1,1 @@
+- Enable `--module-natives` on Wio using the shared `nfcx_modfn_shims.h` and `lcf_modfn.cxx`, and add direct frame-free entries for `LCF.ber_value`, `ber_at`, `ber_next`, `ber_shift`, `append_ber`, `row_end`, and `row_int` (`direct_static_sends`: `10,005 → 10,051`, +46 frame-free LCF calls; FLASH +1,624 B, RAM +0 B, QSPI +664 B).

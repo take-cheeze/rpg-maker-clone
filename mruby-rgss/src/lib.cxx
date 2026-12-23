@@ -452,6 +452,25 @@ struct ToneView {
 // spr_bind_display call it, so only bmp_raw users see the empty buffer.
 struct LazyPixels {};
 
+// Bitmap::dirty. Setting it also stamps the pixels with a number no other
+// content has, so a draw recorded from a bitmap can tell its source by the
+// stamp (see BAND_SIG).
+struct DirtyStamp {
+  bool on = true;
+  uint32_t gen = next();
+  DirtyStamp& operator=(bool v) {
+    on = v;
+    if (v)
+      gen = next();
+    return *this;
+  }
+  operator bool() const { return on; }
+  static uint32_t next() {
+    static uint32_t n = 0;
+    return ++n;
+  }
+};
+
 struct Bitmap {
   static constexpr const char* kTypeName = "Bitmap";
   int32_t width, height;
@@ -487,7 +506,12 @@ struct Bitmap {
   // Set whenever `buffer` is mutated so Graphics.update can invalidate the
   // sprites showing this bitmap and have them redrawn. Starts true so the
   // initial contents are painted on the first frame after assignment.
-  bool dirty = true;
+  DirtyStamp dirty;
+  // BAND_SIG: what each band of a deferred bitmap held when Graphics.update
+  // last looked, and the rows [chg_y0, chg_y1) that differed then.
+  std::vector<uint64_t> band_sig;
+  int32_t chg_y0 = 0, chg_y1 = 0;
+  bool chg_known = false;
   // Which of g_bitmap_bytes_decoded/_blank this instance's buffer counts
   // against -- fixed at construction (see the constructor's own `decoded`
   // parameter) and never changed afterward, including across a
@@ -3531,6 +3555,11 @@ static int chip_quads(int id, int abf, int cf, ChipQuad* q) {
 
 // A Bitmap#tile_grid draw: its chipset, the planes it draws (cols * rows tile
 // ids each, in draw order), and the scroll and animation they are drawn at.
+// The frame of the chipset's animation that chip_quads reads for `id`.
+static int chip_frame(int id, int abf, int cf) {
+  return id < 0 || id >= 4000 ? 0 : id >= 3000 ? cf : abf;
+}
+
 struct DeferredGrid {
   std::shared_ptr<Bitmap> chipset;
   std::vector<int16_t> ids;
@@ -3706,6 +3735,148 @@ class BandIter {
   uint16_t k_ = kNoLink;
   size_t n_ = 0;
 };
+
+// BAND_SIG: a hash of everything the rows of one band are drawn from, so a
+// bitmap redrawn with what it already held (a window cleared and filled in
+// again each frame) invalidates nothing, and one changed line only its bands.
+// Sound because a recorded source never changes: a loaded asset or a private
+// copy (its stamp), a snapshot of a list (its draws), a tone view (its
+// palette).
+struct SigHash {
+  uint64_t h = 0x9E3779B97F4A7C15ull;
+  void add(uint64_t v) {
+    h = (h ^ v) * 0xFF51AFD7ED558CCDull;
+    h ^= h >> 32;
+  }
+  void bytes(const void* p, size_t n) {
+    const uint8_t* b = static_cast<const uint8_t*>(p);
+    add(n);
+    for (; n >= 8; b += 8, n -= 8) {
+      uint64_t v;
+      std::memcpy(&v, b, 8);
+      add(v);
+    }
+    uint64_t v = 0;
+    std::memcpy(&v, b, n);
+    add(v);
+  }
+};
+
+static void deferred_op_sig(SigHash& h,
+                            const DeferredList& L,
+                            const DeferredOp& o,
+                            int band);
+
+static uint64_t deferred_src_sig(const DeferredSrc& s) {
+  SigHash h;
+  if (s.view)
+    h.bytes(s.view->pal.data(), s.view->pal.size());
+  if (!s.list) {
+    h.add(s.bmp->dirty.gen);
+  } else {
+    // (the bitmap itself may have been drawn into since: only its size is read)
+    h.add(static_cast<uint64_t>(static_cast<uint32_t>(s.bmp->width)) |
+          static_cast<uint64_t>(static_cast<uint32_t>(s.bmp->height)) << 32);
+    const DeferredList& L = *s.list;
+    for (size_t i = 0; i < L.ops.size(); ++i)
+      if (L.ops[i].kind != kDeferredDead)
+        deferred_op_sig(h, L, L.ops[i], -1);
+  }
+  return h.h;
+}
+
+// Adds what draw `o` of L puts in band `band` (every band it reaches when
+// -1): the draw as recorded, and what it reads.
+static void deferred_op_sig(SigHash& h,
+                            const DeferredList& L,
+                            const DeferredOp& o,
+                            int band) {
+  h.add(static_cast<uint64_t>(static_cast<uint16_t>(o.dx)) |
+        static_cast<uint64_t>(static_cast<uint16_t>(o.dy)) << 16 |
+        static_cast<uint64_t>(o.sx) << 32 | static_cast<uint64_t>(o.sy) << 48);
+  h.add(static_cast<uint64_t>(o.w) | static_cast<uint64_t>(o.h) << 16 |
+        static_cast<uint64_t>(o.src) << 32 |
+        static_cast<uint64_t>(o.opacity) << 48 |
+        static_cast<uint64_t>(o.kind) << 56);
+  switch (o.kind) {
+    case kDeferredFill:
+      return;
+    case kDeferredText: {
+      const DeferredText& t = L.texts[o.sx];
+      h.add(static_cast<uint64_t>(static_cast<uint16_t>(t.top)) |
+            static_cast<uint64_t>(static_cast<uint16_t>(t.x)) << 16);
+      h.bytes(L.masks.data() + t.str, t.len);
+      h.bytes(L.text_rows[t.rows].data(), sizeof(TextRows));
+      return;
+    }
+    case kDeferredGrid: {
+      const DeferredGrid& g = *L.grids[o.sx];
+      h.add(g.chipset ? g.chipset->dirty.gen : 0);
+      h.add(static_cast<uint64_t>(static_cast<uint32_t>(g.ox)) |
+            static_cast<uint64_t>(static_cast<uint32_t>(g.oy)) << 32);
+      h.add(static_cast<uint64_t>(static_cast<uint32_t>(g.cols)) |
+            static_cast<uint64_t>(static_cast<uint32_t>(g.planes)) << 32);
+      // the chip rows the band's rows fall in, as grid_rows bounds them
+      const int a = band < 0 ? o.dy : band * kDeferredBand;
+      const int e = band < 0 ? o.dy + o.h : a + kDeferredBand;
+      const int ry0 = std::max(0, (a + g.oy) / kChip);
+      const int ry1 = std::min(g.rows - 1, (e - 1 + g.oy) / kChip);
+      const size_t n = static_cast<size_t>(g.cols) * g.rows;
+      for (int p = 0; p < g.planes; ++p)
+        for (int ry = ry0; ry <= ry1; ++ry)
+          for (int rx = 0; rx < g.cols; ++rx) {
+            // CHIP_ANIM: only the animated ids read a frame (chip_quads)
+            const int id = g.ids[p * n + ry * g.cols + rx];
+            const int frame = chip_frame(id, g.abf, g.cf);
+            h.add(static_cast<uint64_t>(static_cast<uint32_t>(id)) |
+                  static_cast<uint64_t>(static_cast<uint32_t>(frame)) << 32);
+          }
+      return;
+    }
+    case kDeferredStretch:
+      h.bytes(L.stretches[o.sx].data(), sizeof(L.stretches[o.sx]));
+      break;
+    default:
+      break;
+  }
+  h.add(deferred_src_sig(L.srcs[o.src]));
+}
+
+void sprite_invalidate_rows(gfx::Node* obj, const Bitmap& b);
+
+// Sets b's chg_y0 and chg_y1 to the rows whose bands differ from the last
+// call's, all of them for a bitmap with pixels of its own.
+static void bitmap_changed_rows(Bitmap& b) {
+  b.chg_known = true;
+  b.chg_y0 = 0;
+  b.chg_y1 = b.height;
+  if (!b.deferred) {
+    std::vector<uint64_t>().swap(b.band_sig);
+    return;
+  }
+  const DeferredList& L = *b.deferred;
+  const size_t nbands = (b.height + kDeferredBand - 1) / kDeferredBand;
+  const bool had = b.band_sig.size() == nbands;
+  if (!had)
+    b.band_sig.assign(nbands, 0);
+  int lo = static_cast<int>(nbands), hi = -1;
+  for (size_t band = 0; band < nbands; ++band) {
+    SigHash h;
+    uint16_t i;
+    for (BandIter it(L, static_cast<int>(band)); it.next(i);)
+      if (L.ops[i].kind != kDeferredDead)
+        deferred_op_sig(h, L, L.ops[i], static_cast<int>(band));
+    if (had && b.band_sig[band] == h.h)
+      continue;
+    b.band_sig[band] = h.h;
+    lo = std::min(lo, static_cast<int>(band));
+    hi = static_cast<int>(band);
+  }
+  if (!had)
+    return;
+  b.chg_y0 = hi < 0 ? 0 : lo * kDeferredBand;
+  b.chg_y1 = hi < 0 ? 0 : std::min<int>(b.height, (hi + 1) * kDeferredBand);
+}
 
 static bool deferred_link(DeferredList& L, uint16_t i) {
   const DeferredOp& o = L.ops[i];
@@ -4366,6 +4537,18 @@ mrb_value bmp_defer(mrb_state* M, V self) {
   }
   b.dirty = true;
   return self;
+}
+
+// Bitmap#_changed_rows: [y0, y1), the rows Graphics.update would redraw now
+// (BAND_SIG); it takes the look, as that sweep does. For tests.
+mrb_value bmp_changed_rows(mrb_state* M, V self) {
+  Bitmap& b = bmp_raw(M, self);
+  bitmap_changed_rows(b);
+  b.chg_known = false;
+  mrb_value out = mrb_ary_new_capa(M, 2);
+  mrb_ary_push(M, out, mrb_int_value(M, b.chg_y0));
+  mrb_ary_push(M, out, mrb_int_value(M, b.chg_y1));
+  return out;
 }
 
 // Bitmap#_pack: a deferred bitmap whose draws are done (a window's skin or
@@ -5542,6 +5725,47 @@ static void text_stamp(Bitmap& win,
 // Store rows [a, e) of a recorded text run into `win`, which holds its rows
 // from y0: the glyphs of `t`'s string laid out from t.x, the pixels text_layout
 // would have set, inside the op's rect.
+// Calls put(px) for each column the run sets in row `gy` of its glyph cell,
+// within the draw's columns.
+template <class F>
+static void text_row_each(const DeferredOp& o,
+                          const DeferredText& t,
+                          const uint8_t* str,
+                          unsigned gy,
+                          F&& put) {
+  const std::string_view sv(reinterpret_cast<const char*>(str), t.len);
+  int x = t.x;
+  const auto row = [&](const auto& g) {
+    for (unsigned j = 0; gy < g.HEIGHT && j < g.WIDTH; ++j) {
+      const unsigned idx = gy * g.WIDTH + j;
+      const int px = x + static_cast<int>(j);
+      if (px >= o.dx && px < o.dx + o.w &&
+          (g.data[idx / 32] & (1 << (idx % 32))))
+        put(px);
+    }
+    x += g.WIDTH;
+  };
+  for (const char32_t ch : sv | una::views::utf8) {
+    if (x >= o.dx + o.w)
+      break;
+    if (const auto* f = find_gothic_char(ch)) {
+      row(*f);
+      continue;
+    }
+    if (const auto* h =
+            find_char(ch, shinonome::LATIN1, shinonome::LATIN1_LEN)) {
+      row(*h);
+      continue;
+    }
+    if (const auto* h =
+            find_char(ch, shinonome::HANKAKU, shinonome::HANKAKU_LEN)) {
+      row(*h);
+      continue;
+    }
+    report_missing_glyph(ch);
+  }
+}
+
 static void text_stamp_rows(Bitmap& win,
                             int y0,
                             const DeferredOp& o,
@@ -5551,42 +5775,14 @@ static void text_stamp_rows(Bitmap& win,
                             int a,
                             int e) {
   const unsigned bpp = pixel_size(win.format);
-  const std::string_view sv(reinterpret_cast<const char*>(str), t.len);
   for (int py = a; py < e; ++py) {
     const unsigned gy = static_cast<unsigned>(py - t.top);
     const uint8_t* c = rows + static_cast<size_t>(gy) * 4;
     uint8_t* d = win.buffer.data() +
                  (static_cast<size_t>(py - y0) * win.width + o.dx) * bpp;
-    int x = t.x;
-    const auto row = [&](const auto& g) {
-      for (unsigned j = 0; gy < g.HEIGHT && j < g.WIDTH; ++j) {
-        const unsigned idx = gy * g.WIDTH + j;
-        const int px = x + static_cast<int>(j);
-        if (px >= o.dx && px < o.dx + o.w &&
-            (g.data[idx / 32] & (1 << (idx % 32))))
-          std::memcpy(d + static_cast<size_t>(px - o.dx) * bpp, c, bpp);
-      }
-      x += g.WIDTH;
-    };
-    for (const char32_t ch : sv | una::views::utf8) {
-      if (x >= o.dx + o.w)
-        break;
-      if (const auto* f = find_gothic_char(ch)) {
-        row(*f);
-        continue;
-      }
-      if (const auto* h =
-              find_char(ch, shinonome::LATIN1, shinonome::LATIN1_LEN)) {
-        row(*h);
-        continue;
-      }
-      if (const auto* h =
-              find_char(ch, shinonome::HANKAKU, shinonome::HANKAKU_LEN)) {
-        row(*h);
-        continue;
-      }
-      report_missing_glyph(ch);
-    }
+    text_row_each(o, t, str, gy, [&](int px) {
+      std::memcpy(d + static_cast<size_t>(px - o.dx) * bpp, c, bpp);
+    });
   }
 }
 
@@ -6147,8 +6343,11 @@ mrb_value gfx_update(mrb_state* M, mrb_value self) {
         // direct-DATA_PTR style at this call site.
         Bitmap* b =
             reinterpret_cast<std::shared_ptr<Bitmap>*>(DATA_PTR(bmpv))->get();
-        if (b->dirty)
-          gfx::node_invalidate(obj);
+        if (b->dirty) {
+          if (!b->chg_known)
+            bitmap_changed_rows(*b);
+          sprite_invalidate_rows(obj, *b);
+        }
       }
       // Second pass: clear the flags now that every referencing sprite is
       // marked.
@@ -6159,9 +6358,10 @@ mrb_value gfx_update(mrb_state* M, mrb_value self) {
         const mrb_value bmpv = mrb_iv_get(M, v, bitmap_sym);
         if (mrb_nil_p(bmpv) || !DATA_PTR(bmpv))
           continue;
-        reinterpret_cast<std::shared_ptr<Bitmap>*>(DATA_PTR(bmpv))
-            ->get()
-            ->dirty = false;
+        Bitmap* b =
+            reinterpret_cast<std::shared_ptr<Bitmap>*>(DATA_PTR(bmpv))->get();
+        b->dirty = false;
+        b->chg_known = false;
       }
     }
 
@@ -6914,6 +7114,100 @@ static void put565_run(uint16_t* d,
                  b - a + 1, pc);
 }
 
+// CHIP_MEMO: chip_quads for the ids a map shows, which every row drawn asks
+// again, and whether each square's pixels are all opaque or all transparent
+// (a blank upper chip is most of a map's upper layer). An entry is the id and
+// the frame it reads (chip_frame); the memo is one chipset's under one
+// palette.
+enum : uint8_t { kChipMixed, kChipOpaque, kChipClear };
+struct ChipMemo {
+  int32_t id = -1;
+  int16_t frame = 0, k = 0;
+  ChipQuad q[4];
+  uint8_t fill[4];
+};
+static const ChipMemo& chip_memo(int id,
+                                 int abf,
+                                 int cf,
+                                 const Bitmap& cs,
+                                 const Pal565& pc) {
+  static ChipMemo memo[64];
+  static uint64_t memo_of = 0;
+  const uint64_t of = static_cast<uint64_t>(cs.dirty.gen) << 32 | pc.hash;
+  if (memo_of != of) {
+    memo_of = of;
+    for (ChipMemo& m : memo)
+      m.id = -1;
+  }
+  const int frame = chip_frame(id, abf, cf);
+  ChipMemo& m = memo[(static_cast<unsigned>(id) * 31u + frame) & 63u];
+  if (m.id == id && m.frame == frame)
+    return m;
+  m.id = id;
+  m.frame = static_cast<int16_t>(frame);
+  m.k = static_cast<int16_t>(chip_quads(id, abf, cf, m.q));
+  for (int j = 0; j < m.k; ++j) {
+    const ChipQuad& q = m.q[j];
+    m.fill[j] = kChipMixed;
+    if (q.sx < 0 || q.sy < 0 || q.sx + q.size > cs.width ||
+        q.sy + q.size > cs.height)
+      continue;
+    int opaque = 0;
+    for (int y = 0; y < q.size; ++y) {
+      const uint8_t* s =
+          cs.px() + static_cast<size_t>(q.sy + y) * cs.width + q.sx;
+      for (int x = 0; x < q.size; ++x)
+        opaque += (pc.opaque[s[x] >> 5] >> (s[x] & 31)) & 1;
+    }
+    m.fill[j] = opaque == q.size * q.size ? kChipOpaque
+                : opaque == 0             ? kChipClear
+                                          : kChipMixed;
+  }
+  return m;
+}
+
+// Row `by` of a full-opacity stretch (rects `r`: destination, source; all
+// sizes positive) of an indexed bitmap, onto the 565 row as put565_run: the
+// pixels stretch_pixels' loop gives.
+static void put565_stretch(uint16_t* d,
+                           int bx0,
+                           int bx1,
+                           int by,
+                           const Bitmap& src,
+                           const std::array<int16_t, 8>& r,
+                           const Pal565& pc) {
+  const int dw = r[2], dh = r[3], sw = r[6], sh = r[7];
+  const int j = by - r[1];
+  if (j < 0 || j >= dh)
+    return;
+  const int sy = r[5] + j * sh / dh;
+  if (sy < 0 || sy >= src.height)
+    return;
+  const int a = std::max<int>(r[0], bx0);
+  const int e = std::min<int>(r[0] + dw - 1, bx1);
+  if (a > e)
+    return;
+  const uint8_t* s = src.px() + static_cast<size_t>(sy) * src.width;
+  // sx = r[4] + i * sw / dw for column r[0] + i, kept as quotient and
+  // remainder
+  int q = (a - r[0]) * sw / dw, rem = (a - r[0]) * sw % dw;
+  const int qs = sw / dw, rs = sw % dw;
+  for (int x = a; x <= e; ++x) {
+    const int sx = r[4] + q;
+    if (sx >= 0 && sx < src.width) {
+      const uint8_t k = s[sx];
+      if (pc.opaque[k >> 5] & (1u << (k & 31)))
+        d[x - bx0] = pc.c[k];
+    }
+    q += qs;
+    rem += rs;
+    if (rem >= dw) {
+      rem -= dw;
+      ++q;
+    }
+  }
+}
+
 // Whether every draw in band `band` of L can go straight to 565.
 static bool band_direct_565(const DeferredList& L, int height, int band) {
   const size_t nbands = (height + kDeferredBand - 1) / kDeferredBand;
@@ -6941,7 +7235,22 @@ static bool band_direct_565(const DeferredList& L, int height, int band) {
         break;
       continue;
     }
-    if (o.kind != kDeferredBlt || o.opacity < 255 || L.srcs[o.src].list) {
+    if (o.kind == kDeferredText) {
+      // A glyph pixel replaces what is beneath, so only an opaque one can go
+      // onto the screen's row.
+      const TextRows& rows = L.text_rows[L.texts[o.sx].rows];
+      for (size_t r = 3; ok && r < rows.size(); r += 4)
+        ok = rows[r] == 255;
+      if (!ok)
+        break;
+      continue;
+    }
+    if (o.kind == kDeferredStretch) {
+      const std::array<int16_t, 8>& r = L.stretches[o.sx];
+      ok = r[2] > 0 && r[3] > 0 && r[6] > 0 && r[7] > 0;
+    }
+    if (!ok || (o.kind != kDeferredBlt && o.kind != kDeferredStretch) ||
+        o.opacity < 255 || L.srcs[o.src].list) {
       ok = false;
       break;
     }
@@ -7012,7 +7321,6 @@ bool view_put_565(const View& view,
       const size_t n = static_cast<size_t>(g.cols) * g.rows;
       const int ry0 = std::max(0, (by + g.oy) / kChip);
       const int ry1 = std::min(g.rows - 1, (by + g.oy) / kChip);
-      ChipQuad q[4];
       for (int ry = ry0; ry <= ry1; ++ry) {
         const int cy = ry * kChip - g.oy;
         for (int rx = 0; rx < g.cols; ++rx) {
@@ -7020,22 +7328,55 @@ bool view_put_565(const View& view,
           if (cx + kChip <= bx0 || cx > bx1)
             continue;
           for (int p = 0; p < g.planes; ++p) {
-            const int k =
-                chip_quads(g.ids[p * n + ry * g.cols + rx], g.abf, g.cf, q);
-            for (int j = 0; j < k; ++j) {
-              const int qy = cy + q[j].dy;
-              if (by < qy || by >= qy + q[j].size)
+            const int id = g.ids[p * n + ry * g.cols + rx];
+            if (id < 0)
+              continue;
+            const ChipMemo& m = chip_memo(id, g.abf, g.cf, cs, pc);
+            for (int j = 0; j < m.k; ++j) {
+              const ChipQuad& q = m.q[j];
+              const int qy = cy + q.dy;
+              if (by < qy || by >= qy + q.size || m.fill[j] == kChipClear)
                 continue;
-              put565_run(d, bx0, bx1, cx + q[j].dx, q[j].size, cs, q[j].sx,
-                         q[j].sy + (by - qy), pc);
+              if (m.fill[j] == kChipMixed) {
+                put565_run(d, bx0, bx1, cx + q.dx, q.size, cs, q.sx,
+                           q.sy + (by - qy), pc);
+                continue;
+              }
+              // every pixel of the square is in the chipset and opaque
+              const int a = std::max(cx + q.dx, bx0);
+              const int e = std::min(cx + q.dx + q.size - 1, bx1);
+              const uint8_t* sp =
+                  cs.px() + q.sx +
+                  static_cast<size_t>(q.sy + (by - qy)) * cs.width;
+              const int x0 = cx + q.dx;
+              for (int x = a; x <= e; ++x)
+                d[x - bx0] = pc.c[sp[x - x0]];
             }
           }
         }
       }
       continue;
     }
+    if (o.kind == kDeferredText) {
+      const DeferredText& t = L.texts[o.sx];
+      const uint8_t* c =
+          L.text_rows[t.rows].data() + static_cast<size_t>(by - t.top) * 4;
+      const uint16_t c565 = static_cast<uint16_t>(
+          ((c[2] & 0xF8) << 8) | ((c[1] & 0xFC) << 3) | (c[0] >> 3));
+      text_row_each(o, t, L.masks.data() + t.str,
+                    static_cast<unsigned>(by - t.top), [&](int px) {
+                      if (px >= bx0 && px <= bx1)
+                        d[px - bx0] = c565;
+                    });
+      continue;
+    }
     Bitmap tmp{0, 0, kPixelI8, LazyPixels{}};
     const Bitmap& src = deferred_src_pixels(L.srcs[o.src], tmp);
+    if (o.kind == kDeferredStretch) {
+      put565_stretch(d, bx0, bx1, by, src, L.stretches[o.sx],
+                     *pal565_of(src.pal()));
+      continue;
+    }
     put565_run(d, bx0, bx1, o.dx, o.w, src, o.sx, o.sy + (by - o.dy),
                *pal565_of(src.pal()));
   }
@@ -7047,6 +7388,26 @@ void view_destroy(View* v) {
 }
 
 }  // namespace gfx
+}  // namespace rgss
+
+namespace {
+// Invalidates what `obj` shows of b's changed rows (bitmap_changed_rows): the
+// rows alone when it draws b through a plain view, whose row y is b's row
+// cy + y.
+void sprite_invalidate_rows(gfx::Node* obj, const Bitmap& b) {
+  if (b.chg_y0 >= b.chg_y1)
+    return;
+  const SpriteView* v = static_cast<const SpriteView*>(gfx::sprite_view(obj));
+  if (b.chg_y1 - b.chg_y0 >= b.height || !v || v->src.get() != &b || v->full) {
+    gfx::node_invalidate(obj);
+    return;
+  }
+  gfx::node_invalidate_rows(obj, b.chg_y0 - v->cy, b.chg_y1 - 1 - v->cy);
+}
+}  // namespace
+
+namespace rgss {
+namespace gfx {}  // namespace gfx
 }  // namespace rgss
 
 namespace {
@@ -12095,8 +12456,10 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
       MRB_MT_ENTRY(bmp_tile_grid, MRB_SYM(tile_grid), MRB_ARGS_REQ(7))        //
       MRB_MT_ENTRY(bmp_copy_blt, MRB_SYM(copy_blt), MRB_ARGS_REQ(4))          //
       MRB_MT_ENTRY(bmp_defer, MRB_SYM(_defer), MRB_ARGS_OPT(1))               //
-      MRB_MT_ENTRY(bmp_pack, MRB_SYM(_pack), MRB_ARGS_NONE())                 //
-      MRB_MT_ENTRY(bmp_tone_blt, MRB_SYM(tone_blt), MRB_ARGS_REQ(2))          //
+      MRB_MT_ENTRY(bmp_changed_rows, MRB_SYM(_changed_rows),
+                   MRB_ARGS_NONE())                                   //
+      MRB_MT_ENTRY(bmp_pack, MRB_SYM(_pack), MRB_ARGS_NONE())         //
+      MRB_MT_ENTRY(bmp_tone_blt, MRB_SYM(tone_blt), MRB_ARGS_REQ(2))  //
       MRB_MT_ENTRY(bmp_stretch_blt, MRB_SYM(stretch_blt),
                    MRB_ARGS_REQ(3) | MRB_ARGS_OPT(1))                     //
       MRB_MT_ENTRY(bmp_mosaic_blt, MRB_SYM(mosaic_blt), MRB_ARGS_REQ(2))  //
@@ -12421,3 +12784,119 @@ WIO_UNAVAILABLE_ROW(rgss_row_bitmap_hue_change)
 #undef WIO_UNAVAILABLE_ROW
 #endif
 #undef OWNER_ROW
+
+#ifdef NFCX_MRUBY_COMPAT_H
+// Direct frame-free entries for --untyped-natives
+// (scripts/wio/untyped_natives.txt).
+extern "C" {
+void nfcx_shim_rgss_sprite_bitmap_set(MV* ret, MV* self, MV* bmp) {
+  nfcx_direct_native(
+      ret, [&] { return rgss::sprite_bitmap_set_direct(nfcx_M, *self, *bmp); });
+}
+
+void nfcx_shim_rgss_bitmap_text_size(MV* ret, MV* self, MV* str) {
+  nfcx_direct_native(ret, [&] {
+    mrb_value s =
+        mrb_string_p(*str) ? *str : mrb_ensure_string_type(nfcx_M, *str);
+    return rgss::bmp_text_size_direct(nfcx_M, *self, RSTRING_PTR(s),
+                                      RSTRING_LEN(s));
+  });
+}
+
+void nfcx_shim_rgss_bitmap_fill_rect_5(MV* ret,
+                                       MV* self,
+                                       MV* x,
+                                       MV* y,
+                                       MV* w,
+                                       MV* h,
+                                       MV* col) {
+  nfcx_direct_native(ret, [&] {
+    return rgss::bitmap_fill_rect_direct(nfcx_M, *self, *x, *y, *w, *h, *col);
+  });
+}
+
+void nfcx_shim_rgss_bitmap_blt_4(MV* ret,
+                                 MV* self,
+                                 MV* x,
+                                 MV* y,
+                                 MV* src,
+                                 MV* srect) {
+  nfcx_direct_native(ret, [&] {
+    return rgss::bitmap_blt_direct(nfcx_M, *self, *x, *y, *src, *srect,
+                                   mrb_int_value(nfcx_M, 255), false);
+  });
+}
+
+void nfcx_shim_rgss_bitmap_blt_5(MV* ret,
+                                 MV* self,
+                                 MV* x,
+                                 MV* y,
+                                 MV* src,
+                                 MV* srect,
+                                 MV* opacity) {
+  nfcx_direct_native(ret, [&] {
+    return rgss::bitmap_blt_direct(nfcx_M, *self, *x, *y, *src, *srect,
+                                   *opacity, true);
+  });
+}
+
+void nfcx_shim_rgss_bitmap_draw_text_5(MV* ret,
+                                       MV* self,
+                                       MV* x,
+                                       MV* y,
+                                       MV* w,
+                                       MV* h,
+                                       MV* text) {
+  nfcx_direct_native(ret, [&] {
+    return bmp_draw_text_body(nfcx_M, *self, mrb_as_int(nfcx_M, *x),
+                              mrb_as_int(nfcx_M, *y), mrb_as_int(nfcx_M, *w),
+                              mrb_as_int(nfcx_M, *h), *text, 0);
+  });
+}
+
+void nfcx_shim_rgss_bitmap_draw_text_6(MV* ret,
+                                       MV* self,
+                                       MV* x,
+                                       MV* y,
+                                       MV* w,
+                                       MV* h,
+                                       MV* text,
+                                       MV* align) {
+  nfcx_direct_native(ret, [&] {
+    return bmp_draw_text_body(nfcx_M, *self, mrb_as_int(nfcx_M, *x),
+                              mrb_as_int(nfcx_M, *y), mrb_as_int(nfcx_M, *w),
+                              mrb_as_int(nfcx_M, *h), *text,
+                              mrb_as_int(nfcx_M, *align));
+  });
+}
+
+void nfcx_shim_rgss_bitmap_stretch_blt_3(MV* ret,
+                                         MV* self,
+                                         MV* drect,
+                                         MV* src,
+                                         MV* srect) {
+  nfcx_direct_native(ret, [&] {
+    void* src_p = mrb_data_get_ptr(nfcx_M, *src, &DataType<Bitmap>::data_type);
+    if (!src_p)
+      mrb_raise(nfcx_M, E_TYPE_ERROR, "expected RGSS::Bitmap");
+    return bmp_stretch_blt_body(nfcx_M, *self, *drect, src_p, *srect,
+                                mrb_int_value(nfcx_M, 255), false);
+  });
+}
+
+void nfcx_shim_rgss_bitmap_stretch_blt_4(MV* ret,
+                                         MV* self,
+                                         MV* drect,
+                                         MV* src,
+                                         MV* srect,
+                                         MV* opacity) {
+  nfcx_direct_native(ret, [&] {
+    void* src_p = mrb_data_get_ptr(nfcx_M, *src, &DataType<Bitmap>::data_type);
+    if (!src_p)
+      mrb_raise(nfcx_M, E_TYPE_ERROR, "expected RGSS::Bitmap");
+    return bmp_stretch_blt_body(nfcx_M, *self, *drect, src_p, *srect, *opacity,
+                                true);
+  });
+}
+}
+#endif

@@ -454,6 +454,18 @@ void flush(int32_t x, int32_t y, int32_t w, int32_t h, const uint16_t* px) {
         px + static_cast<size_t>(r) * w, static_cast<size_t>(w) * 2);
 }
 
+// At the compositor's refresh period: a terminal cannot take every frame, and
+// encoding one holds up the game.
+constexpr uint32_t kRefreshMs = 33;
+uint16_t* framebuffer() {
+  static uint32_t last = 0;
+  const uint32_t now = now_ms();
+  if (now - last < kRefreshMs)
+    return nullptr;
+  last = now;
+  return reinterpret_cast<uint16_t*>(g_fb.data());
+}
+
 void frame_done() {
   if (!g_encode)
     return;
@@ -882,9 +894,10 @@ RgssOwnDisplay* terminal_display_create(int32_t hor_res,
   cfg.strip_px = g_strip.size();
   cfg.flush = flush;
   cfg.frame_done = frame_done;
+  cfg.framebuffer = framebuffer;
   cfg.tick_ms = now_ms;
   cfg.delay_ms = delay_ms;
-  cfg.refresh_period_ms = 33;
+  cfg.refresh_period_ms = kRefreshMs;
   cfg.full_refresh = true;
   RgssOwnDisplay* disp = rgss_own_display_create(&cfg);
   if (!disp)

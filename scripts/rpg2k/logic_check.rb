@@ -9556,6 +9556,18 @@ check 'field_skills reports a dangling learned skill id and excludes it from the
                    'matching database row'), out
 end
 
+check 'battle_skills reports a dangling learned skill id and excludes it from the menu' do
+  skills = { 7 => fake_skill(scope: 3, sp_cost: 5, power: 10, hp: true) }
+  st = skill_party(skills)
+  hero = st.party.actor_by_id(1)
+  hero.learn_skill(7)
+  hero.learn_skill(99)                          # 99 no longer exists in the database
+  caster = Game::Battle.from_actor(hero)
+  out = capture_stderr { eq [[7, 5]], st.party.battle_skills(hero, caster) }
+  ok out.include?("[RPG2k] Skill menu: caster's learned skill #99 has no " \
+                   'matching database row, excluding from battle menu'), out
+end
+
 # A property/attribute row exposing just the weapon (0) / magic (1) `type`
 # flag the equip-gating check reads (field 2 of the real `property` row).
 AttrTypeRow = Struct.new(:type)
@@ -24582,6 +24594,44 @@ check 'DynRPG bridge sends changed state with a comment and applies the plugin h
   Game::DynRPG.save(st, 2)
   eq "W 2\n.\n", sent[3]
   Game::DynRPG::Bridge.transport = nil
+end
+
+# The battle Item list keeps the bag's stored order exactly like the
+# field list (cycle #252's wine measurement), and lists every held id:
+# a field-only medicine and a weapon are disabled rows, not omissions.
+check 'battle_items lists every held item in the bag\'s own order' do
+  items = { 5 => fake_item(type: 6, rhp: 50),   # medicine
+            7 => fake_item(type: 1, atk: 10),   # weapon -- not battle-usable
+            9 => fake_item(type: 6, rsp: 10) }  # medicine
+  st = stored_bag(item_party(items), [[9, 2], [5, 1], [7, 1]])
+  eq [[9, 2], [5, 1], [7, 1]], st.party.battle_items,
+     'the order the save stores, not 5/7/9'
+  ok !st.party.battle_usable?(7), 'still not usable -- only listing changed'
+end
+
+# Enablement, swept by type: only a medicine (unless field-only), a
+# battle-occasion switch item, a Special item whose skill is battle-usable
+# and a use_skill equipment item (covered by its own checks) ever read as
+# battle-usable. Key items, skill books and seeds are field-only by nature,
+# and plain equipment is never usable without the use_skill flag.
+check 'battle_usable? by item type: only medicines and occasion-gated kinds' do
+  items = { 1 => fake_item(type: 0),               # key item
+            2 => fake_item(type: 7),               # skill book
+            3 => fake_item(type: 8),               # seed
+            4 => fake_item(type: 1),               # weapon
+            5 => fake_item(type: 2),               # shield
+            6 => fake_item(type: 3),               # armor
+            7 => fake_item(type: 4),               # helmet
+            8 => fake_item(type: 5),               # accessory
+            9 => fake_item(type: 6, rhp: 50),      # medicine
+            10 => fake_item(type: 6, field_only: true) }
+  st = item_party(items)
+  items.each_key { |id| st.party.gain_item(id, 1) }
+  (1..8).each do |id|
+    ok !st.party.battle_usable?(id), "type #{items[id][:type]} is not battle-usable"
+  end
+  ok st.party.battle_usable?(9), 'an ordinary medicine is battle-usable'
+  ok !st.party.battle_usable?(10), 'a field-only medicine is not'
 end
 
 # -- summary ------------------------------------------------------------------

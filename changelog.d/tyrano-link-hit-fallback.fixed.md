@@ -1,0 +1,1 @@
+- **Tyrano (mvjs)**: when a click misses hit-tested layout rects, fall back to the sole `.event-setting-element` so unlayouted `[link]` targets can still be activated.

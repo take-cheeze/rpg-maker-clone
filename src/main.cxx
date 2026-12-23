@@ -21,6 +21,7 @@
 #include <ng-log/logging.h>
 #include <inicpp.hpp>
 
+#include "app/games.h"
 #include "default_font.hxx"
 #include "error_dump.hxx"
 #include "iterm.hxx"
@@ -64,6 +65,18 @@ DEFINE_string(
     "",
     "For RPG Maker MV: write a PNG of the rendered frame to this path "
     "after boot, then keep running (used to capture output in CI)");
+DEFINE_string(
+    dante98_screenshot,
+    "",
+    "For RPG Tsukuru Dante98 / Dante98 II: write a PNG of the last frame to "
+    "this path when the run ends (used to capture output in CI)");
+DEFINE_string(
+    dante98_keys,
+    "",
+    "For RPG Tsukuru Dante98 / Dante98 II: play these keys instead of the real "
+    "ones, fast-forwarded, then quit. Space-separated steps, in the game's "
+    "frames: `60` waits, `z` presses, `r*24` holds. Keys: u d l r, z confirm, "
+    "x cancel (used to play a game through in CI)");
 DEFINE_bool(
     no_render_wait,
     false,
@@ -137,6 +150,16 @@ DEFINE_bool(
     "--rpg2k_battle_troop=N to also be set (unlike --rpg2k_battle_troop, this "
     "does not imply a default troop -- there is no fight to play out without "
     "one). False disables it (default)");
+DEFINE_int32(
+    rpg2k_walk_test,
+    0,
+    "For RPG Maker 2000/2003: once the map is up, walk it for this many "
+    "frames -- hold a direction, turn to the next one whenever the hero's "
+    "tile stops changing, and tap confirm through any message or fight on "
+    "the way -- then log the tiles stepped and the frames the camera moved "
+    "in as [RPG2k-WALK]. Scrolls the map headlessly, the way a player does, "
+    "for a profile or a frame comparison of the drawing. Combine with "
+    "--rpg2k_new_game or --rpg2k_preview_map. 0 disables it (default)");
 DEFINE_string(
     rpg2k_view_test,
     "",
@@ -935,6 +958,7 @@ extern "C" void rpg_maker_init_wolf_gem(mrb_state* M);
 extern "C" void rpg_maker_init_rpgu2u_gem(mrb_state* M);
 extern "C" void rpg_maker_init_mvjs_gem(mrb_state* M);
 extern "C" void rpg_maker_init_renpy_gem(mrb_state* M);
+extern "C" void rpg_maker_init_dante98_gem(mrb_state* M);
 
 // Which RPG Maker generation a game directory holds, decided by the same
 // markers the game-class dispatch in main() and (on Emscripten)
@@ -952,7 +976,8 @@ enum class GameKind {
   kWolf,
   kRpgU2u,
   kRenpy,
-  kTyrano
+  kTyrano,
+  kDante98
 };
 
 // Keep discovery in sync with Renpy::Project.each_script. Archives alone
@@ -1009,6 +1034,8 @@ GameKind detect_game_kind(const fs::path& game_dir) {
     return GameKind::kRpgU2u;
   if (is_renpy_game(game_dir))
     return GameKind::kRenpy;
+  if (app::detectGame(game_dir.string()) != core::EngineKind::None)
+    return GameKind::kDante98;
   return GameKind::kUnknown;
 }
 
@@ -1044,6 +1071,11 @@ mrb_value protect_body_mvjs(mrb_state* M, void*) {
 }
 mrb_value protect_body_renpy(mrb_state* M, void*) {
   rpg_maker_init_renpy_gem(M);
+  return mrb_nil_value();
+}
+
+mrb_value protect_body_dante98(mrb_state* M, void*) {
+  rpg_maker_init_dante98_gem(M);
   return mrb_nil_value();
 }
 
@@ -1088,6 +1120,9 @@ void init_maker_gem(mrb_state* M, GameKind kind) {
       break;
     case GameKind::kRenpy:
       protect_gem_init(M, protect_body_renpy);
+      break;
+    case GameKind::kDante98:
+      protect_gem_init(M, protect_body_dante98);
       break;
     case GameKind::kUnknown:
       break;
@@ -1282,6 +1317,12 @@ static int rpg_start_game_impl(void) {
         }
       }
       break;
+    case GameKind::kDante98:
+      error_dump_set_context("project", "RPG Tsukuru Dante98 / Dante98 II");
+      if (em_set_resolution)
+        em_set_resolution(core::kScreenW, core::kScreenH);
+      game_obj = mrb_obj_new(M, mrb_class_get(M, "Dante98"), 1, &em_args);
+      break;
     case GameKind::kUnknown:
       LOG(ERROR)
           << "No RPG2k (RPG_RT.ldb), RPG XP (Game.ini), RPG Maker VX / VX "
@@ -1289,8 +1330,9 @@ static int rpg_start_game_impl(void) {
              "(js/rpg_core.js + data/System.json), RPG Maker MZ "
              "(js/rmmz_core.js + data/System.json), WOLF RPG Editor "
              "(Data/BasicData/Game.dat), RPG Maker U2U "
-             "(game.rmu2uproject), Ren'Py (game/*.rpy) or TyranoScript "
-             "(tyrano/tyrano.js + index.html) project found under /game";
+             "(game.rmu2uproject), Ren'Py (game/*.rpy), TyranoScript "
+             "(tyrano/tyrano.js + index.html) or RPG Tsukuru Dante98 "
+             "(PLAYER.DAT) project found under /game";
       return 1;
   }
   if (M->exc) {
@@ -1432,6 +1474,7 @@ static void disable_non_test_play_flags() {
   reset_bool(FLAGS_rpg2k_battle_play, "rpg2k_battle_play");
   reset_bool(FLAGS_rpg2k_release_map_view, "rpg2k_release_map_view");
   reset_string(FLAGS_rpg2k_view_test, "rpg2k_view_test");
+  reset_int(FLAGS_rpg2k_walk_test, "rpg2k_walk_test");
   reset_bool(FLAGS_rgss_host_new_game, "rgss_host_new_game");
   reset_bool(FLAGS_rgss_host_move_test, "rgss_host_move_test");
   reset_bool(FLAGS_rgss_host_menu_test, "rgss_host_menu_test");
@@ -1450,6 +1493,8 @@ static void disable_non_test_play_flags() {
   reset_bool(FLAGS_mv_save_test, "mv_save_test");
   reset_bool(FLAGS_mv_audio_test, "mv_audio_test");
   reset_string(FLAGS_mv_screenshot, "mv_screenshot");
+  reset_string(FLAGS_dante98_screenshot, "dante98_screenshot");
+  reset_string(FLAGS_dante98_keys, "dante98_keys");
   reset_bool(FLAGS_no_render_wait, "no_render_wait");
   reset_bool(FLAGS_mz_new_game, "mz_new_game");
   reset_bool(FLAGS_mz_move_test, "mz_move_test");
@@ -1638,6 +1683,14 @@ int main(int argc, char** argv) {
         FLAGS_width = RPGVX_WIDTH;
         FLAGS_height = RPGVX_HEIGHT;
       }
+    }
+    // The PC-98's screen, whatever the flags say: the engine fills it.
+    if (detect_game_kind(FLAGS_game_dir) == GameKind::kDante98) {
+      if (!size_flags_default)
+        LOG(WARNING) << "Dante98 games run at " << core::kScreenW << "x"
+                     << core::kScreenH << "; --width/--height ignored";
+      FLAGS_width = core::kScreenW;
+      FLAGS_height = core::kScreenH;
     }
   }
 
@@ -1958,6 +2011,9 @@ int main(int argc, char** argv) {
   mrb_const_set(M, mrb_obj_value(M->object_class),
                 mrb_intern_lit(M, "RPG2K_VIEW_TEST"),
                 mrb_str_new_cstr(M, FLAGS_rpg2k_view_test.c_str()));
+  mrb_const_set(M, mrb_obj_value(M->object_class),
+                mrb_intern_lit(M, "RPG2K_WALK_TEST"),
+                mrb_fixnum_value(FLAGS_rpg2k_walk_test));
   if (FLAGS_rpg2k_release_map_view)
     mrb_const_set(M, mrb_obj_value(M->object_class),
                   mrb_intern_lit(M, "RPG2K_RELEASE_MAP_VIEW"),
@@ -2022,6 +2078,12 @@ int main(int argc, char** argv) {
   mrb_const_set(M, mrb_obj_value(M->object_class),
                 mrb_intern_lit(M, "MV_SCREENSHOT"),
                 mrb_str_new_cstr(M, FLAGS_mv_screenshot.c_str()));
+  mrb_const_set(M, mrb_obj_value(M->object_class),
+                mrb_intern_lit(M, "DANTE98_SCREENSHOT"),
+                mrb_str_new_cstr(M, FLAGS_dante98_screenshot.c_str()));
+  mrb_const_set(M, mrb_obj_value(M->object_class),
+                mrb_intern_lit(M, "DANTE98_KEYS"),
+                mrb_str_new_cstr(M, FLAGS_dante98_keys.c_str()));
   // --renpy_start: RenpyVN#initialize skips the title menu into `start`
   // when set, so a headless run reaches the first dialogue. See the flag's
   // own definition above.
@@ -2254,6 +2316,10 @@ int main(int argc, char** argv) {
       // construction the way the Wolf/U2U branches are. See mruby-renpy.
       error_dump_set_context("project", "Ren'Py (game/*.rpy)");
       game_obj = mrb_obj_new(M, mrb_class_get(M, "RenpyVN"), 1, &args);
+      break;
+    case GameKind::kDante98:
+      error_dump_set_context("project", "RPG Tsukuru Dante98 / Dante98 II");
+      game_obj = mrb_obj_new(M, mrb_class_get(M, "Dante98"), 1, &args);
       break;
     case GameKind::kUnknown:
       CHECK(false) << "Unknown game directory: " << game_dir_path;

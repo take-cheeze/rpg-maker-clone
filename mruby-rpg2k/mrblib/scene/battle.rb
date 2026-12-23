@@ -2361,10 +2361,10 @@ class RPG2k
           # skill chosen from the Skill menu (a reference implementation's
           # own skill-assignment routine dispatches an item-backed skill
           # through the identical scope switch, not independently
-          # confirmed against genuine RPG_RT under wine). `#battle_usable?` already excluded
-          # this item from the list entirely unless its skill is battle-usable
-          # in the first place (never Escape/Teleport, see #battle_skill?), so
-          # every skill reached here is one #battle_skill_target can resolve.
+          # confirmed against genuine RPG_RT under wine). The Decision
+          # guard above already buzzed on any item `#battle_usable?` refuses,
+          # so every skill reached here is one #battle_skill? accepted
+          # (never Escape/Teleport) and #battle_skill_target can resolve.
           sk = @state.party.skill_invoking_item?(it) ? @state.party.db_skill(it[:skill_id]) : nil
           if sk
             @ui.pending[:sk] = sk

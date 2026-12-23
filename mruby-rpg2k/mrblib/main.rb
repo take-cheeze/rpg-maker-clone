@@ -1237,6 +1237,85 @@ class RPG2k
     $stderr.puts "[RPG2k] battle play error: #{e.message}"
   end
 
+  # Frames between the walk probe's looks at the hero's tile: long enough for
+  # a step at the slowest walking speed, so a tile that did not change means
+  # the way is blocked.
+  WALK_TEST_CHECK = 32
+
+  # --rpg2k_walk_test=N: the frames to walk the map for, 0 when unset or
+  # where no host sets the constant.
+  def walk_test_frames
+    RPG2K_WALK_TEST
+  rescue NameError
+    0
+  end
+
+  # --rpg2k_walk_test=N (test play): once the map is up, hold a direction
+  # for N frames, turning to the next one whenever the hero's tile stops
+  # changing, and tap confirm through any message or fight on the way, so a
+  # headless run scrolls the map the way a player does. Reports once as
+  # [RPG2k-WALK]: the tiles stepped and the frames the camera moved in.
+  def maybe_walk_test
+    return if @walk_done
+    @walk_frames ||= walk_test_frames
+    if @walk_frames <= 0
+      @walk_done = true
+      return
+    end
+    scene = @scenes.last
+    return unless scene.is_a?(Scene::Map)
+
+    # (not a constant: a host harness loads this file without RGSS::Input)
+    dirs = (@walk_dirs ||= [RGSS::Input::RIGHT, RGSS::Input::DOWN, RGSS::Input::LEFT, RGSS::Input::UP])
+    @walk_frame ||= 0
+    @walk_dir ||= 0
+    @walk_steps ||= 0
+    @walk_scrolled ||= 0
+    state = scene.state
+    if @walk_frame.zero?
+      @walk_at = [state.map_id, state.x, state.y]
+      $stderr.puts "[RPG2k] walk test: #{@walk_frames} frames from map=#{state.map_id} x=#{state.x} y=#{state.y}"
+    end
+    @walk_frame += 1
+    cam = scene.camera_position
+    @walk_scrolled += 1 if @walk_cam && cam != @walk_cam
+    @walk_cam = cam
+
+    held = dirs[@walk_dir]
+    RGSS::Input.release(RGSS::Input::C)
+    if scene.message_window_open? || scene.active_battle
+      RGSS::Input.release(held)
+      @walk_held = nil
+      RGSS::Input.press(RGSS::Input::C) if (@walk_frame % BATTLE_PLAY_TAP_PERIOD).zero?
+    else
+      if (@walk_frame % WALK_TEST_CHECK).zero?
+        at = [state.map_id, state.x, state.y]
+        if at == @walk_at
+          RGSS::Input.release(held)
+          @walk_held = nil
+          @walk_dir = (@walk_dir + 1) % dirs.size
+          held = dirs[@walk_dir]
+        else
+          @walk_steps += (at[1] - @walk_at[1]).abs + (at[2] - @walk_at[2]).abs if at[0] == @walk_at[0]
+          @walk_at = at
+        end
+      end
+      # (a press sets the key's trigger again: once a hold)
+      RGSS::Input.press(held) unless @walk_held == held
+      @walk_held = held
+    end
+
+    return if @walk_frame < @walk_frames
+
+    @walk_done = true
+    RGSS::Input.release(held)
+    $stderr.puts "[RPG2k-WALK] frames=#{@walk_frame} steps=#{@walk_steps} scrolled=#{@walk_scrolled} " \
+                 "map=#{state.map_id} x=#{state.x} y=#{state.y}"
+  rescue StandardError => e
+    @walk_done = true
+    $stderr.puts "[RPG2k] walk test error: #{e.message}"
+  end
+
   # --rpg2k_preview_map: the map id to preview, or nil when unset (0, the
   # default -- see src/main.cxx; map ids start at 1). Guarded the same way as
   # #native_test_play?: an undefined RPG2K_PREVIEW_MAP (the CRuby-only host
@@ -1510,6 +1589,7 @@ class RPG2k
         # press has to land before this same frame's #update, not the next
         # one's).
         maybe_battle_play_test
+        maybe_walk_test
         @scenes.last.update
       end
       RGSS::Profiler.section(:"input.update") { Input.update }

@@ -90,6 +90,7 @@
                 sccache
                 unar
                 wget
+                xdotool
                 xvfb
                 xvfb-run
               ]

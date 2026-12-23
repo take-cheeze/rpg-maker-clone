@@ -193,7 +193,12 @@ NFCXX="$nfcxx" ruby -e '
   prune = ENV["WIO_MRBBC_PRUNE"] == "0" ? [] : ["--prune-uncalled", "--keep-names=#{work}/keep_names.txt"]
   entries = %w[initialize/1 main_loop/0 current_scene_name/0].map { |name| "--entry-point=RPG2k##{name}" }
   rc_flags = ENV["WIO_RC"] == "1" ? ["--rc-heap-counts"] : []
-  args = entries + ["--value=4", "--pointer=4", "--no-ic", "--call-error-bytes=#{err_bytes}", "--max-depth=#{max_depth}", "--no-ver-loops", "--no-ver-regions", "--no-enter-inline", "--no-rt-direct", "--shared-dispatch", "--flat-dispatch", "--no-flt-inline", "--no-mul-inline", "--no-live-roots", "--no-sym-names", "--def-rows3", "--sym-map=#{work}/sym_map.txt", "--ivar-slot-hints", "--without-gem=mruby-time", "--without-gem=mruby-proc-ext", "--static-mixins"] + static_const + rc_flags + acc_hints.to_s.split + ENV.fetch("MRBBC_LOWER_EXTRA", "").split + prune + native_owners_flag + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]
+  modfn_h = File.read("#{root}/scripts/mrbbc/include/nfcx_modfn_shims.h")
+  modfn = modfn_h.scan(/^int nfcx_modfn_(lcf_(\w+))\(MV\* ret,\s+([^)]*)\);/)
+                 .map { |symbol, method, params| "LCF #{method} #{symbol} #{params.split(",").size}" }
+  raise "nfcx_modfn_shims.h has a declaration not of the form read here" unless modfn.size == modfn_h.scan(/^int /).size
+  File.write("#{work}/module_natives.txt", modfn.join("\n") + "\n")
+  args = entries + ["--value=4", "--pointer=4", "--no-ic", "--call-error-bytes=#{err_bytes}", "--max-depth=#{max_depth}", "--no-ver-loops", "--no-ver-regions", "--no-enter-inline", "--no-rt-direct", "--shared-dispatch", "--flat-dispatch", "--no-flt-inline", "--no-mul-inline", "--no-live-roots", "--no-sym-names", "--def-rows3", "--sym-map=#{work}/sym_map.txt", "--ivar-slot-hints", "--without-gem=mruby-time", "--without-gem=mruby-proc-ext", "--static-mixins", "--module-natives=#{work}/module_natives.txt", "--untyped-natives=#{root}/scripts/wio/untyped_natives.txt"] + static_const + rc_flags + acc_hints.to_s.split + ENV.fetch("MRBBC_LOWER_EXTRA", "").split + prune + native_owners_flag + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]
   ir = IO.popen([lower, *args], &:read)
   abort("mrbbc_lower failed") unless $?.success?
   File.write("#{work}/world.ir", ir)
@@ -268,7 +273,7 @@ void rpg_maker_init_rpg2k_gem(mrb_state *M) {
 EOF
 
 # 7. Compile runtime, world, and gem C/C++ objects.
-INC=(-I"$compat" -I"$presym" -I"$root/include" -I"$unialgo_dir/include" -I"$stb_dir" -I"$work/gen_lcf" -I"$work/gen_rgss" -I"$root/mruby-lcf/src" -I"$root/mruby-rgss/src" -I"$root/mruby-rpg2k/src" -I"$root/app/wio")
+INC=(-I"$compat" -I"$rt" -I"$presym" -I"$root/include" -I"$root/scripts/mrbbc/include" -I"$unialgo_dir/include" -I"$stb_dir" -I"$work/gen_lcf" -I"$work/gen_rgss" -I"$root/mruby-lcf/src" -I"$root/mruby-rgss/src" -I"$root/mruby-rpg2k/src" -I"$root/app/wio")
 INC+=(-DLCF_ROM_SCHEMA)
 # The world's :double codec and the ROM schema's defaults must agree (schema_rom.hxx).
 nofloat="$(ruby -e 'require ARGV[0]; print WioWorldStrip.passes.include?("nofloat")' "$root/scripts/wio/world_strip")"
@@ -287,10 +292,10 @@ $CC $COMMON_FLAGS -std=c99 -I"$rt" -c "$rt/mrbrt_host_default.c" -o "$work/host_
 $CXX $COMMON_FLAGS -std=gnu++17 -I"$compat" -I"$presym" -c "$compat/mruby_c.cpp" -o "$work/mruby_c.o"
 $CC $COMMON_FLAGS -std=c99 -I"$compat" -I"$presym" -c "$work/mrbbc_wio_init.c" -o "$work/mrbbc_wio_init.o"
 if [ "$target" = xtensa ] || [ "$target" = riscv ]; then
-  $CC $COMMON_FLAGS -std=c99 -I"$rt" -c "$work/world.c" -o "$work/world.o"
+  $CC $COMMON_FLAGS -std=c99 -I"$rt" -I"$root/scripts/mrbbc/include" -c "$work/world.c" -o "$work/world.o"
   : > "$wio_out/qspi_xip_hot_mrbbc.txt"
 elif [ "$target" = nano7 ]; then
-  $CC $COMMON_FLAGS -std=c99 -I"$rt" -c "$work/world.c" -o "$work/world.o"
+  $CC $COMMON_FLAGS -std=c99 -I"$rt" -I"$root/scripts/mrbbc/include" -c "$work/world.c" -o "$work/world.o"
 else
 # Clang's IR and machine outliners share the repeated call sequences in the Ruby world.
 # -nostdinc keeps the host's headers out; clang's own and newlib's are the target's.
@@ -299,7 +304,7 @@ newlib_inc="$(dirname "$($CC -print-libgcc-file-name)")/../../../../arm-none-eab
 "$WORLD_CC" --target=thumbv7em-none-eabihf $CPU -Oz -ffunction-sections -fdata-sections -nostdinc \
   -isystem "$("$WORLD_CC" -print-resource-dir)/include" -isystem "$newlib_inc" \
   -Xclang -fmerge-functions -mllvm -ir-outliner \
-  -DMRBBC_VALUE=4 -I"$rt" -c "$work/world.c" -o "$work/world.o"
+  -DMRBBC_VALUE=4 -I"$rt" -I"$root/scripts/mrbbc/include" -c "$work/world.c" -o "$work/world.o"
 # WIO_QSPI_HOT=0: no hot list (scripts/wio/qspi_xip_hot.rb chooses one from a build without).
 hot_list="$root/app/wio/mrbbc_hot.txt"
 [ "${WIO_QSPI_HOT:-1}" = 0 ] && hot_list=/dev/null
@@ -313,6 +318,7 @@ fi
 
 CXX_SRCS=(
   "$root/mruby-lcf/src/lcf.cxx"
+  "$root/scripts/mrbbc/lcf_modfn.cxx"
   "$work/gen_lcf/cp932.cc"
   "$work/gen_lcf/schema_rom.cc"
   "$root/mruby-rpg2k/src/rgss_ext.cxx"

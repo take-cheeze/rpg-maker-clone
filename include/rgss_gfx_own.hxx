@@ -36,6 +36,11 @@ struct RgssOwnConfig {
   // Any change redraws the whole screen, one strip of it at a time, for a port
   // that only sends whole frames.
   bool full_refresh;
+  // Optional. The port's own picture of the whole screen (RGB565, `width` a
+  // row), for an engine that draws every pixel itself instead of through the
+  // compositor (gfx::framebuffer); null when no frame is wanted now.
+  // frame_done shows what was written.
+  uint16_t* (*framebuffer)(void);
 };
 
 // The one display (a second call answers the first). The config is copied.

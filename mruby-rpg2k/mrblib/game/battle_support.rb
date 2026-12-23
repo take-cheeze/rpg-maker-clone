@@ -311,8 +311,15 @@ module Game
     # otherwise (both Array-producing), never nil.
     def battle_skills(actor, caster)
       return [] unless actor && caster
-      actor.skills.select { |sid| battle_skill?(db_skill(sid)) }
-           .map { |sid| [sid, skill_cost(db_skill(sid), caster)] }
+      actor.skills.select do |sid|
+        sk = db_skill(sid)
+        if sk.nil?
+          $stderr.puts "[RPG2k] Skill menu: caster's learned skill ##{sid} " \
+                       'has no matching database row, excluding from battle menu'
+          next false
+        end
+        battle_skill?(sk)
+      end.map { |sid| [sid, skill_cost(db_skill(sid), caster)] }
     end
 
     # Whether skill row `sk` belongs in the battle menu. Mirrors #field_skill?:
@@ -752,7 +759,7 @@ module Game
       end
     end
 
-    # Every held item as `[id, count]` pairs in ascending id order, for the
+    # Every held item as `[id, count]` pairs, in stored bag order, for the
     # battle item list -- mirrors #field_items exactly (see its own doc
     # comment for the full citation): confirmed against genuine RPG_RT.exe,
     # not just a reference implementation's "same list-widget class" claim

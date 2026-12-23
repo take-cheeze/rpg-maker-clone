@@ -56,6 +56,12 @@ void display_size(Display* d, int32_t& w, int32_t& h);
 void frame_draw();
 uint32_t tick_ms();
 void delay_ms(uint32_t ms);
+// The port's RGB565 picture of the screen, for an engine that writes whole
+// frames into it with no nodes of its own; null when the port wants no frame
+// now. framebuffer_done shows what was written. Only where can_framebuffer.
+bool can_framebuffer(Display* d);
+uint16_t* framebuffer(Display* d);
+void framebuffer_done(Display* d);
 
 // The screen as drawn, ARGB8888 rows `stride` bytes apart.
 struct Snapshot {
@@ -98,6 +104,8 @@ void node_raise(Node* n);
 void node_reparent(Node* n, Node* parent);
 // The node's pixels changed: draw it again.
 void node_invalidate(Node* n);
+// Only rows [y1, y2] of the node's picture changed.
+void node_invalidate_rows(Node* n, int32_t y1, int32_t y2);
 void node_set_pos(Node* n, int32_t x, int32_t y);
 void node_set_x(Node* n, int32_t x);
 void node_set_y(Node* n, int32_t y);

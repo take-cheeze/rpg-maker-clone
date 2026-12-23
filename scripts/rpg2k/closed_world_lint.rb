@@ -23,7 +23,8 @@ require 'prism'
 require 'set'
 
 ROOT = File.expand_path('../..', __dir__) unless defined?(ROOT)
-GEMS = %w[mruby-rpg2k mruby-lcf mruby-rgss mruby-mvjs mruby-rpgu2u mruby-wolf mruby-renpy].freeze
+GEMS = %w[mruby-rpg2k mruby-lcf mruby-rgss mruby-mvjs mruby-rpgu2u mruby-wolf mruby-renpy
+          mruby-dante98].freeze
 BASELINE = File.join(__dir__, 'closed_world_lint_baseline.txt')
 
 COPS = {

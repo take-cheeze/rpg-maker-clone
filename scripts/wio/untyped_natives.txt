@@ -1,0 +1,9 @@
+RGSS::Sprite	bitmap=	rgss_sprite_bitmap_set	1	public	-
+RGSS::Bitmap	text_size	rgss_bitmap_text_size	1	public	-
+RGSS::Bitmap	fill_rect	rgss_bitmap_fill_rect_5	5	public	-
+RGSS::Bitmap	blt	rgss_bitmap_blt_4	4	public	-
+RGSS::Bitmap	blt	rgss_bitmap_blt_5	5	public	-
+RGSS::Bitmap	draw_text	rgss_bitmap_draw_text_5	5	public	-
+RGSS::Bitmap	draw_text	rgss_bitmap_draw_text_6	6	public	-
+RGSS::Bitmap	stretch_blt	rgss_bitmap_stretch_blt_3	3	public	-
+RGSS::Bitmap	stretch_blt	rgss_bitmap_stretch_blt_4	4	public	-

@@ -27142,6 +27142,26 @@ not yet verified:
   (`expected 1, got 0`) before the fix.
 
 **Battle system (default)**
+- ✅ **Default-battle Item menu swept end to end (2026-12-23).** The
+  cycle-#246 follow-up's open item (d) — `Game::Party#battle_items` /
+  `#battle_skills` sorting by id and `#battle_items` dropping equipment —
+  is closed by later fixes, not by this sweep: both lists keep stored order
+  (cycle #252 / `battle-skills-stored-order`), `#battle_items` lists every
+  held id with `#battle_usable?` as enablement only, and the battle-menu
+  half of the list-vs-usable fix landed the same day as the field half.
+  What this sweep added is coverage for the dispatch shapes that had none:
+  `battle_items` in stored order, `battle_usable?` swept by item type
+  (key items, skill books, seeds and plain equipment are field-only /
+  never battle-usable), and scene checks that self / all-enemy / all-ally
+  skill-invoking items queue through the same scope switch as ordinary
+  Skills, free of SP. Stale comments claiming `#battle_items` sorted or
+  filtered, and that the ally picker excluded dead allies, are corrected.
+  Deliberately unchanged: an item action still consumes a use when it
+  lands even if it achieved nothing on a full or downed target (the
+  `apply_skill_hit` was-dead guards, not the picker, decide the effect),
+  and `battle_item_command` still returns the raw recovery for a downed
+  non-revive target for the same reason.
+- ✅ **Default-battle Skill menu swept (2026-12-23)** — listing (`battle_skills` keeps stored order, gates Escape/Teleport out and switch skills on `occasion_battle`, figures cost from the battle snapshot), scope dispatch, SP payment (paid from the menu, free via a skill-invoking item), sealed-skill removal at open, and switch-skill flipping on land were all already coherent; the sweep only pins the switch-skill self-cast and sealed-removal scene paths and makes `battle_skills` report a dangling learned skill id the way `field_skills` already did. No behaviour change beyond that reporting.
 - ✅ **Battle pages are checked far more often than once per turn** — the
   yado.tk phrasing above ("right after hero action is decided but before the
   turn resolves") undersold it, and so did this runtime: a reference
