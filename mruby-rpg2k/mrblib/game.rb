@@ -6557,6 +6557,14 @@ module Game
       field(GRAPHIC_SHIFT, 255, index)
     end
 
+    # What a rebuild on the same page resets (Scene::Map#reuse_event): the page's pace, and the last move, forgotten.
+    def restart(dir, speed, frequency)
+      @last_move_direction = dir
+      @bits &= ~F_JUMPED
+      self.move_speed = speed
+      self.move_frequency = frequency
+    end
+
     # Tile [x, y] one step from (px, py) in numpad direction `dir`.
     def self.step_tile(px, py, dir)
       dx, dy = DIR_DELTA[dir] || [0, 0]
