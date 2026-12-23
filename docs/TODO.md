@@ -27162,6 +27162,7 @@ not yet verified:
   and `battle_item_command` still returns the raw recovery for a downed
   non-revive target for the same reason.
 - ✅ **Default-battle Skill menu swept (2026-12-23)** — listing (`battle_skills` keeps stored order, gates Escape/Teleport out and switch skills on `occasion_battle`, figures cost from the battle snapshot), scope dispatch, SP payment (paid from the menu, free via a skill-invoking item), sealed-skill removal at open, and switch-skill flipping on land were all already coherent; the sweep only pins the switch-skill self-cast and sealed-removal scene paths and makes `battle_skills` report a dangling learned skill id the way `field_skills` already did. No behaviour change beyond that reporting.
+- ✅ **Enemy action patterns (default battle) swept (2026-12-23)** — rating-weighted selection, the eight action conditions, skill readiness (usable/affordability/sealed), transformations and post-action switches were all already coherent and pinned at the model level; the sweep only adds the two untested condition types (SP-range and fatigue-range) and a scene pin proving a pattern decoded off the enemy row reaches the round through `Scene::Battle`'s `EnemyAi`. No behaviour change.
 - ✅ **Battle pages are checked far more often than once per turn** — the
   yado.tk phrasing above ("right after hero action is decided but before the
   turn resolves") undersold it, and so did this runtime: a reference

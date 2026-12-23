@@ -14038,6 +14038,31 @@ check "Enemy Encounter scene: a reordered Defense command still commits at once,
      "cmd 1's own action (:defend) drove this, not the fixed four's cmd-2-is-Defend rule"
 end
 
+check 'Enemy Encounter scene: a troop member whose pattern is only Defend ' \
+      'defends in the round, wired through the EnemyAi' do
+  # The action-pattern dispatch itself is pinned at the model level
+  # (rpg2k_logic_check.rb, #choose_enemy_action/#enemy_basic_action); this
+  # pins the scene half -- Scene::Battle handing its real db/state to
+  # Game::EnemyAi so a pattern decoded off the enemy row reaches the round.
+  ic = Game::Interpreter::Cmd
+  auto = page(trigger: 3)
+  auto.event_commands = battle_event_commands(ic)
+  scene = new_scene({ 1 => event(2, 2, auto) })
+  scene.db.enemy[2].actions = {
+    1 => OpenStruct.new(kind: 0, basic: 2, condition_type: 0, rating: 50)
+  }
+  st = scene.instance_variable_get(:@state)
+  st.instance_variable_set(:@party, BattleStubParty.new(BattleStubActor.new(agi: 20)))
+  ui = battle_to_command(scene)
+  press_key(scene, RGSS::Input::C) # Attack -> target
+  press_key(scene, RGSS::Input::C) # hit the first Slime
+  eq :animate, ui.phase
+  300.times { break unless ui.phase == :animate; scene.update; ui = battle_ui(scene) }
+  ok ui.battle.log.any? { |e| e[:defend] }, 'both Slimes defended from their pattern'
+  eq false, ui.battle.log.any? { |e| e[:attacker] == 'Slime' && e[:damage] },
+     'and neither attacked'
+end
+
 check 'selecting a battle command records its command id on the acting Combatant, ' \
       'the way a reference implementation sets SetLastBattleAction (ported from that source, ' \
       'NOT independently confirmed against genuine RPG_RT under wine)' do
