@@ -28,21 +28,23 @@ RGSS_DLL_HOST="wine /path/to/rgss-dll-host.exe" RGSS_DLLS=/path/a.dll:/path/b.dl
 
 ## Ruby extensions (emulator only)
 
-Some VX Ace games load DLLs that use Ruby's C API. Two ways of doing that work in `rgss-dll-emu`, with the files
-named in `RGSS_DLLS`:
+Some games load DLLs that use Ruby's C API. `rgss-dll-emu` runs them, with the files named in `RGSS_DLLS`, for
+Ruby 1.9 (VX Ace's RGSS3) and for Ruby 1.8 (XP's RGSS1, VX's RGSS2). One host runs extensions of one Ruby only.
 
-- [LoadSo](https://github.com/wanabe/LoadSo): the game's `load_so.rb` calls `Init_LoadSo` in `msvcrt-ruby191.dll`
-  and then `require_so "name"`. Name the `.so` files; `msvcrt-ruby191.dll` itself is not loaded, the emulator takes
-  its place.
-- DLLs that get `object_id * 2` for objects and call Ruby at fixed offsets inside `RGSS301.dll`, such as
+- `load_so "path/name.so", "Init_name"` runs an extension's Init function. [LoadSo](https://github.com/wanabe/LoadSo)
+  works as shipped: the game's `load_so.rb` calls `Init_LoadSo` in `msvcrt-ruby191.dll`, then `require_so "name"`.
+  Name the `.so` files; Ruby's own DLL (`msvcrt-ruby191.dll`, `msvcrt-ruby18.dll`) is not loaded, the emulator takes
+  its place. No loader script is known for XP: there a script calls `load_so` itself.
+- DLLs that get `object_id * 2` for objects and call Ruby at fixed offsets inside the RGSS DLL, such as
   [RGSS-Ext](https://github.com/ken1882/RGSS-Ext). The script's `GetModuleHandle("RGSS301")` gets an address
-  where the emulator answers; `ObjectSpace._id2ref` reads results back.
+  where the emulator answers; `ObjectSpace._id2ref` reads results back. The offsets are known for one build of
+  `RGSS301.dll` (19 of them). For any other DLL, XP's included, give them yourself:
+  `RGSS_DLL_OFFSETS=341F0=rb_obj_ivar_get,89CC0=rb_ary_entry,...` (hex offset, then the function there).
 
-The extension's classes, methods, allocators, constants, calls, blocks and exceptions work, over about 230 functions
+The extension's classes, methods, allocators, constants, calls, blocks and exceptions work, over about 240 functions
 of the API (`tools/rgss-dll-host/ruby_api.hpp`); one it lacks ends the call that needs it, and is named in the log.
 
 - Strings, arrays and floats are copied to the extension. What a method changes in a String or Array argument comes
   back when it returns; one it keeps and changes later does not.
 - Objects the extension has seen, and its own data, are never freed.
-- Inside `RGSS301.dll`, only the 19 offsets those projects use are known, of one build of it.
 - An extension that needs Windows itself (Direct3D, a window, as DXRuby and ExtRgss do) does not run.

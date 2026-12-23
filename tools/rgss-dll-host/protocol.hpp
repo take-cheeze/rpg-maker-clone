@@ -18,14 +18,18 @@
 // - `L file init` (hex) runs an extension's Init function.
 // - `M function argc self block arg...` runs a method's C function; `B index
 //   value` reports a changed String or Array argument, `T exception` a raise.
+// - `K block value` yields a value to a C block the host asked a Proc for.
 // - `A value` replies `R i<address>` of the value's mirror, `I address` the
-//   value, `H` the address standing in for RGSS301.dll.
+//   value, `H name` (hex) the address standing in for that RGSS DLL.
+// Extensions for Ruby 1.8 (RGSS1, RGSS2) get its object layout instead of
+// 1.9's; an imported "msvcrt-ruby18" or the DLL named to `H` tells which.
 // While it answers, the host may ask the engine: `Q call receiver name block
 // arg...`, `Q class outer name super`, `Q module outer name`, `Q def class
 // kind name function argc` (kind `i`, `p` private, `s` singleton, `m` module
-// function, `g` global), `Q allocf class function`, `Q alloc class`, `Q path
-// name`, `Q eval code`, each ended by a lone "." like a reply. The engine
-// answers `= value` or `! exception`, and may send requests of its own first.
+// function, `g` global), `Q allocf class function`, `Q alloc class`, `Q proc
+// block`, `Q path name`, `Q eval code`, each ended by a lone "." like a reply.
+// The engine answers `= value` or `! exception`, and may send requests of its
+// own first.
 #pragma once
 #include <cstdint>
 #include <cstdio>

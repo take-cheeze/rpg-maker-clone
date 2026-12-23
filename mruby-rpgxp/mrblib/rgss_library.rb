@@ -463,6 +463,10 @@ class Win32API
         finish(request(line), args)
       end
 
+      def yield_to(block, value)
+        finish(request("K #{block} #{encode(value)}"), [])
+      end
+
       # Kernel#load_so of LoadSo: runs an extension's Init function.
       def load(file, init)
         reply = request("L #{file.to_s.unpack('H*')[0]} #{init.to_s.unpack('H*')[0]}")
@@ -471,9 +475,9 @@ class Win32API
         finish(reply, [])
       end
 
-      # What a script takes for RGSS301.dll's module handle; nil without a host.
-      def rgss_base
-        reply = request('H')
+      # What a script takes for the module handle of the RGSS DLL `name`; nil without a host.
+      def rgss_base(name)
+        reply = request("H #{name.unpack('H*')[0]}")
         return nil unless reply && reply.start_with?('R')
 
         use_addresses
@@ -640,6 +644,10 @@ class Win32API
           klass = decode(words, at)
           @allocators[klass] = words[at[0]].to_i
           nil
+        when 'proc'
+          block = words[1]
+          # A block written in C: it gets what was yielded.
+          proc { |*args| Win32API::Ext.yield_to(block, args.size > 1 ? args : args[0]) }
         when 'alloc'
           object = @adopted || decode(words, at).allocate
           @adopted = nil
@@ -687,7 +695,7 @@ class Win32API
       Ext.use_addresses
       return 0
     elsif @special == :module && args[0].is_a?(String) && Win32API.key(args[0].delete("\0")).start_with?('rgss')
-      base = Ext.rgss_base
+      base = Ext.rgss_base(args[0].delete("\0"))
       return base if base
     end
     if @hosted

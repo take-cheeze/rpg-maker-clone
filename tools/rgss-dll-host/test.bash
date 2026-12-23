@@ -37,6 +37,13 @@ cc=${MINGW_CC:-i686-w64-mingw32-gcc}
 "$cc" -O1 -Wall -shared -static -s -o "$out/ext_fixture.so" "$src/ext_fixture.c" "$out/libmsvcrt-ruby191.a"
 "$cxx" -std=c++17 -O1 -Wall -shared -static -s -o "$out/rgss_fixture.dll" "$src/rgss_fixture.cpp"
 ruby "$src/engine_check.rb" "$out" "$out/rgss-dll-emu"
+# The same for Ruby 1.8 (RGSS1): the 1.8 object layout, and offsets given for an RGSS DLL that has no table.
+sed 's/ruby191/ruby18/' "$out/ruby.def" >"$out/ruby18.def"
+echo ruby_errinfo DATA >>"$out/ruby18.def"
+"${MINGW_DLLTOOL:-i686-w64-mingw32-dlltool}" -d "$out/ruby18.def" -l "$out/libmsvcrt-ruby18.a"
+"$cc" -O1 -Wall -DRUBY18 -shared -static -s -o "$out/ext_fixture18.so" "$src/ext_fixture.c" "$out/libmsvcrt-ruby18.a"
+RUBY18=1 RGSS_DLL_OFFSETS=341F0=rb_obj_ivar_get,34230=rb_obj_ivar_set,89CC0=rb_ary_entry,365B0=rb_str_new2 \
+  ruby "$src/engine_check.rb" "$out" "$out/rgss-dll-emu"
 
 if [ -n "${RGSS_DLL_TEST_WINE-}" ]; then
   "$cxx" -std=c++17 -O1 -Wall -Wextra -static -o "$out/rgss-dll-host.exe" "$src/host.cpp"

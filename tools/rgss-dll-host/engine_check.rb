@@ -3,6 +3,7 @@
 
 # The engine's Win32API (mruby-rpgxp/mrblib/rgss_library.rb) against a running host, under CRuby: what a game's
 # scripts do to load Ruby extensions. Usage: engine_check.rb DIR HOST... (run in DIR with `--serve` and the fixtures).
+# RUBY18=1 checks the Ruby 1.8 build of the extension and an RGSS1 DLL name.
 require 'open3'
 
 dir = ARGV.shift
@@ -10,7 +11,7 @@ module RGSS
   def self.warn_stub(name) = warn("stub #{name}")
 
   def self.start(dir, command)
-    @in, @out, = Open3.popen2(*command, '--serve', 'fixture.dll', 'ext_fixture.so', 'rgss_fixture.dll', chdir: dir)
+    @in, @out, = Open3.popen2(*command, '--serve', 'fixture.dll', EXTENSION, 'rgss_fixture.dll', chdir: dir)
   end
 
   def self.dll_host_request(text)
@@ -28,6 +29,7 @@ module RGSS
     nil
   end
 end
+EXTENSION = ENV['RUBY18'] ? 'ext_fixture18.so' : 'ext_fixture.so'
 RGSS.start(dir, ARGV)
 library = File.read(File.expand_path('../../mruby-rpgxp/mrblib/rgss_library.rb', __dir__))
 eval("#{library[library.index('class Win32API')...library.index("\nmodule RPG\n", library.index('class Win32API'))]}".sub('end unless Object.const_defined?(:Win32API)', 'end'),
@@ -47,7 +49,7 @@ check 'a buffer call', [Win32API.new('System/Fixture.dll', 'Upcase', 'pl', 'l').
 
 # LoadSo: its script calls Init_LoadSo in msvcrt-ruby191.dll, then load_so.
 Win32API.new('msvcrt-ruby191', 'Init_LoadSo', 'ii', 'i').call(method(:method).object_id * 2, Object.object_id * 2)
-check 'load_so', load_so('./Data/ext/ext_fixture.so', 'Init_ext_fixture'), true
+check 'load_so', load_so("./Data/ext/#{EXTENSION}", 'Init_ext_fixture'), true
 check 'a constant', ExtFixture::VERSION, '1.0'
 check 'a String read in place', ExtFixture.reverse('abc'), 'cba'
 text = +'shout'
@@ -58,6 +60,7 @@ check 'an Array and Floats', [ExtFixture.sum(list), list], [7.5, [1, 2.5, 4, 3]]
 check 'rb_funcall into the engine', ExtFixture.join(:a, 12), 'a-12'
 check 'a call back to an object', ExtFixture.name_of(String), 'String'
 check 'rb_protect', ExtFixture.name_of(nil).include?('name'), true
+check 'a C block (rb_iterate)', ExtFixture.scaled([1, 2, 3]), 60
 counter = Counter.new(10, 2)
 check 'a data object', [counter.add(5), counter.total, counter.class], [20, 20, Counter]
 check 'rb_scan_args defaults', Counter.new.add(3), 3
@@ -91,7 +94,7 @@ Point = Struct.new(:name) do
 
   def initialize(x) = @x = x
 end
-handle = Win32API.new('kernel32', 'GetModuleHandle', 'p', 'l').call("RGSS301\0")
+handle = Win32API.new('kernel32', 'GetModuleHandle', 'p', 'l').call(ENV['RUBY18'] ? "RGSS102E\0" : "RGSS301\0")
 Win32API.new('rgss_fixture', 'Initialize', 'l', 'v').call(handle)
 points = [Point.new(3), Point.new(4), Point.new(5)]
 check 'objects by address', Win32API.new('rgss_fixture', 'SumX', 'll', 'l').call(points.size, points.object_id << 1), 12

@@ -26,9 +26,11 @@ struct Host : Peer {
       Module module = m.load(
           file, [this](const std::string& dll, const std::string& symbol) {
             // An extension imports Ruby from msvcrt-ruby191.dll or the like.
-            if (dll_key(dll).find("ruby") != std::string::npos)
+            if (dll_key(dll).find("ruby") != std::string::npos) {
+              ruby.choose(dll);
               if (const uint32_t at = ruby.resolve(symbol))
                 return at;
+            }
             return runtime.resolve(dll, symbol);
           });
       if (module.entry != module.base)
@@ -88,6 +90,12 @@ struct Host : Peer {
               "B %s\n",
               change.c_str());
         printf("\n\x01R %s\n", token.c_str());
+      } else if (words[0] == "K" && words.size() >= 3) {
+        size_t at = 2;
+        const VALUE yielded = ruby.decode(words, at);
+        const VALUE result =
+            ruby.run_block(strtoul(words[1].c_str(), nullptr, 10), yielded);
+        printf("\n\x01R %s\n", ruby.encode(result).c_str());
       } else if (words[0] == "A" && words.size() >= 2) {
         size_t at = 1;
         printf("\n\x01R i%u\n", unsigned(ruby.decode(words, at)));
@@ -97,6 +105,8 @@ struct Host : Peer {
           return false;
         printf("\n\x01R %s\n", ruby.encode(v).c_str());
       } else if (words[0] == "H") {
+        if (words.size() > 1)
+          ruby.choose(from_hex(words[1]));
         printf("\n\x01R i%u\n", unsigned(Ruby::RGSS_BASE));
       } else {
         return false;

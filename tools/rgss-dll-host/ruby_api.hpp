@@ -1,4 +1,5 @@
-// Ruby 1.9's C API for extension DLLs running in rgss-dll-emu. The interpreter
+// Ruby's C API (1.9's, or 1.8's for RGSS1 and RGSS2) for extension DLLs
+// running in rgss-dll-emu. The interpreter
 // is the engine, in another process: objects are mirrored in guest memory with
 // MRI's 32-bit layout, because an extension's macros (RSTRING_PTR, FIX2INT,
 // DATA_PTR, ...) read them directly, and everything else is asked of the engine
@@ -10,6 +11,7 @@
 #pragma once
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <map>
@@ -46,6 +48,30 @@ class Ruby {
     map_rgss();
   }
 
+  // Ruby 1.8's object layout, for RGSS1 and RGSS2, in place of 1.9's. Every
+  // DLL in one host has to agree, since they share the objects.
+  void use_ruby18(bool on) {
+    if (on == ruby18_)
+      return;
+    if (mirrored_ || chosen_)
+      throw GuestError("Ruby 1.8 and 1.9 DLLs cannot share a host");
+    ruby18_ = on;
+    T_NIL = 1, T_OBJECT = 2, T_CLASS = 3, T_MODULE = 5, T_FLOAT = 6;
+    T_STRING = 7, T_ARRAY = 9, T_FIXNUM = 10, T_HASH = 11, T_BIGNUM = 13;
+    T_TRUE = 0x20, T_FALSE = 0x21, T_DATA = 0x22, T_SYMBOL = 0x24;
+    T_MASK = 0x3f;
+  }
+  // Called with what names the Ruby in use: "msvcrt-ruby18", "RGSS102E", ...
+  void choose(const std::string& name) {
+    const std::string key = dll_key(name);
+    const bool rgss = key.compare(0, 4, "rgss") == 0;
+    if (!rgss && key.find("ruby") == std::string::npos)
+      return;
+    use_ruby18(rgss ? key[4] == '1' || key[4] == '2'
+                    : key.find("ruby18") != std::string::npos);
+    chosen_ = true;
+  }
+
   // The address for an import of the Ruby DLL, or 0 if it is not Ruby's.
   uint32_t resolve(const std::string& name) {
     auto known = resolved_.find(name);
@@ -55,6 +81,9 @@ class Ruby {
     auto it = api_.find(name);
     if (it != api_.end()) {
       at = m.trap(it->second);
+    } else if (name == "ruby_errinfo") {
+      at = errinfo_cell_ = m.alloc(4);
+      m.w32(at, errinfo_);
     } else if (name.size() > 4 && name.compare(0, 3, "rb_") == 0 &&
                strchr("cme", name[3]) && name[4] >= 'A' && name[4] <= 'Z') {
       at = m.alloc(4);  // a class variable such as rb_cObject, bound on load
@@ -114,6 +143,13 @@ class Ruby {
     return result;
   }
 
+  // Runs the C block `index` (see block_of) with what was yielded to it.
+  VALUE run_block(size_t index, VALUE yielded) {
+    if (index >= c_blocks_.size())
+      throw GuestError("no such block");
+    return m.call(c_blocks_[index].first, {yielded, c_blocks_[index].second});
+  }
+
   // ---- values on the wire (protocol.hpp) ----
 
   std::string encode(VALUE v) {
@@ -135,19 +171,17 @@ class Ruby {
     auto id = ids_.find(v);
     if (id != ids_.end())
       return "o" + std::to_string(id->second);
-    switch (type_of(v)) {
-      case T_STRING:
-        return "s" + to_hex(string_of(v));
-      case T_FLOAT: {
-        return "d" + to_hex(m.bytes(v + 8, 8));
-      }
-      case T_ARRAY: {
-        const std::vector<VALUE> items = items_of(v);
-        std::string out = "a" + std::to_string(items.size());
-        for (VALUE item : items)
-          out += " " + encode(item);
-        return out;
-      }
+    const int type = type_of(v);
+    if (type == T_STRING)
+      return "s" + to_hex(string_of(v));
+    if (type == T_FLOAT)
+      return "d" + to_hex(m.bytes(v + 8, 8));
+    if (type == T_ARRAY) {
+      const std::vector<VALUE> items = items_of(v);
+      std::string out = "a" + std::to_string(items.size());
+      for (VALUE item : items)
+        out += " " + encode(item);
+      return out;
     }
     throw GuestError("a VALUE that is no object");
   }
@@ -203,9 +237,12 @@ class Ruby {
   }
 
   static std::vector<std::string> split(const std::string& line) {
+    return split_on(line, ' ');
+  }
+  static std::vector<std::string> split_on(const std::string& line, char by) {
     std::vector<std::string> words;
     for (size_t begin = 0; begin < line.size();) {
-      size_t end = line.find(' ', begin);
+      size_t end = line.find(by, begin);
       if (end == std::string::npos)
         end = line.size();
       if (end > begin)
@@ -223,25 +260,22 @@ class Ruby {
   }
 
  private:
-  enum {
-    T_OBJECT = 1,
-    T_CLASS = 2,
-    T_MODULE = 3,
-    T_FLOAT = 4,
-    T_STRING = 5,
-    T_ARRAY = 7,
-    T_HASH = 8,
-    T_BIGNUM = 10,
-    T_DATA = 12,
-    T_NIL = 17,
-    T_TRUE = 18,
-    T_FALSE = 19,
-    T_SYMBOL = 20,
-    T_FIXNUM = 21,
-    T_MASK = 0x1f,
-  };
+  // Type tags and flags of the Ruby the extensions were built for: 1.9's
+  // (RGSS3) unless use_ruby18() said otherwise.
+  int T_OBJECT = 1, T_CLASS = 2, T_MODULE = 3, T_FLOAT = 4, T_STRING = 5;
+  int T_ARRAY = 7, T_HASH = 8, T_BIGNUM = 10, T_DATA = 12, T_NIL = 17;
+  int T_TRUE = 18, T_FALSE = 19, T_SYMBOL = 20, T_FIXNUM = 21;
+  uint32_t T_MASK = 0x1f;
+  // 1.9 keeps short strings and arrays inside the object; 1.8 never does.
+  bool ruby18_ = false, mirrored_ = false;
   static constexpr uint32_t SYMBOL_FLAG = 0x0e;
   static constexpr uint32_t STRING_NOEMBED = 1 << 13, ARRAY_EMBED = 1 << 13;
+  bool separate_string(uint32_t flags) const {
+    return ruby18_ || (flags & STRING_NOEMBED);
+  }
+  bool embedded_array(uint32_t flags) const {
+    return !ruby18_ && (flags & ARRAY_EMBED);
+  }
   static constexpr uint32_t FIRST_ID = 1000;
 
   // ---- mirrors ----
@@ -268,6 +302,7 @@ class Ruby {
 
   VALUE basic(uint32_t size, uint32_t flags, VALUE klass) {
     const VALUE v = m.alloc(size < 24 ? 24 : size);
+    mirrored_ = true;
     m.w32(v, flags);
     m.w32(v + 4, klass);
     return v;
@@ -281,7 +316,8 @@ class Ruby {
 
   // RString, always with a separate buffer: {flags, klass, len, ptr, capa}.
   VALUE new_string(const std::string& bytes) {
-    const VALUE v = basic(24, T_STRING | STRING_NOEMBED, core_class("String"));
+    const VALUE v = basic(24, T_STRING | (ruby18_ ? 0 : STRING_NOEMBED),
+                          core_class("String"));
     const uint32_t capa = bytes.size() < 15 ? 15 : bytes.size();
     const uint32_t buffer = m.alloc(capa + 1);
     m.write(buffer, bytes.data(), bytes.size());
@@ -295,14 +331,15 @@ class Ruby {
     if (type_of(v) != T_STRING)
       raise("TypeError", "not a String");
     const uint32_t flags = m.r32(v);
-    if (flags & STRING_NOEMBED)
+    if (separate_string(flags))
       return m.bytes(m.r32(v + 12), m.r32(v + 8) & 0xffffff);
     return m.bytes(v + 8, (flags >> 14) & 31);
   }
   void set_string(VALUE v, const std::string& bytes) {
-    if (bytes.size() > m.r32(v + 16) || !(m.r32(v) & STRING_NOEMBED)) {
+    if (bytes.size() > m.r32(v + 16) || !separate_string(m.r32(v))) {
       const uint32_t capa = bytes.size() * 2 + 15;
-      m.w32(v, (m.r32(v) & ~(31u << 14)) | STRING_NOEMBED);
+      if (!ruby18_)
+        m.w32(v, (m.r32(v) & ~(31u << 14)) | STRING_NOEMBED);
       m.w32(v + 12, m.alloc(capa + 1));
       m.w32(v + 16, capa);
     }
@@ -321,7 +358,7 @@ class Ruby {
     if (type_of(v) != T_ARRAY)
       raise("TypeError", "not an Array");
     const uint32_t flags = m.r32(v);
-    const bool embedded = flags & ARRAY_EMBED;
+    const bool embedded = embedded_array(flags);
     const uint32_t count =
         embedded ? (flags >> 15) & 3 : m.r32(v + 8) & 0xfffff;
     const uint32_t at = embedded ? v + 8 : m.r32(v + 16);
@@ -331,10 +368,11 @@ class Ruby {
     return items;
   }
   void set_items(VALUE v, const std::vector<VALUE>& items) {
-    const bool embedded = m.r32(v) & ARRAY_EMBED;
+    const bool embedded = embedded_array(m.r32(v));
     if (embedded || !m.r32(v + 16) || items.size() > m.r32(v + 12)) {
       const uint32_t capa = items.size() * 2 + 4;
-      m.w32(v, m.r32(v) & ~(ARRAY_EMBED | (3u << 15)));
+      if (!ruby18_)
+        m.w32(v, m.r32(v) & ~(ARRAY_EMBED | (3u << 15)));
       m.w32(v + 12, capa);
       m.w32(v + 16, m.alloc(4 * capa));
     }
@@ -673,7 +711,7 @@ class Ruby {
           m.w32(f.arg(1), 0);
         return value;
       } catch (const RubyRaise& e) {
-        errinfo_ = decode(e.value);
+        set_errinfo(decode(e.value));
         if (f.arg(1))
           m.w32(f.arg(1), TAG_RAISE);
         return VALUE(Qnil);
@@ -700,6 +738,29 @@ class Ruby {
     });
     api("rb_proc_call", [this](Frame& f) {
       return call(f.arg(0), "call", items_of(f.arg(1)));
+    });
+
+    api("rb_proc_new",
+        [this](Frame& f) { return block_of(f.arg(0), f.arg(1)); });
+    // rb_iterate(it, data1, block, data2): `it` runs with `block` as its block.
+    api("rb_iterate", [this](Frame& f) {
+      const uint32_t it = f.arg(0);
+      const VALUE data = f.arg(1), block = block_of(f.arg(2), f.arg(3));
+      return with_block(block, [&] { return m.call(it, {data}); });
+    });
+    api("rb_each", [this](Frame& f) {
+      return call(f.arg(0), "each", {},
+                  blocks_.empty() ? VALUE(Qnil) : blocks_.back());
+    });
+    api("rb_block_call", [this](Frame& f) {
+      return call(f.arg(0), name_of(f.arg(1)), argv(f.arg(2), f.arg(3)),
+                  block_of(f.arg(4), f.arg(5)));
+    });
+    api("rb_str2cstr", [this](Frame& f) {
+      const VALUE str = to_str(f.arg(0));
+      if (f.arg(1))
+        m.w32(f.arg(1), m.r32(str + 8));
+      return m.r32(str + 12);
     });
 
     // Objects.
@@ -1106,7 +1167,7 @@ class Ruby {
     });
     api("rb_errinfo", [this](Frame&) { return errinfo_; });
     api("rb_set_errinfo", [this](Frame& f) {
-      errinfo_ = f.arg(0);
+      set_errinfo(f.arg(0));
       return Qnil;
     });
     api("rb_protect", [this](Frame& f) {
@@ -1116,7 +1177,7 @@ class Ruby {
           m.w32(f.arg(2), 0);
         return value;
       } catch (const RubyRaise& e) {
-        errinfo_ = decode(e.value);
+        set_errinfo(decode(e.value));
         if (f.arg(2))
           m.w32(f.arg(2), TAG_RAISE);
         return VALUE(Qnil);
@@ -1128,7 +1189,7 @@ class Ruby {
       try {
         return m.call(f.arg(0), {f.arg(1)});
       } catch (const RubyRaise& e) {
-        errinfo_ = decode(e.value);
+        set_errinfo(decode(e.value));
         return f.arg(2) ? m.call(f.arg(2), {f.arg(3), errinfo_}) : VALUE(Qnil);
       }
     });
@@ -1144,6 +1205,28 @@ class Ruby {
       m.call(f.arg(2), {f.arg(3)});
       return value;
     });
+  }
+
+  void set_errinfo(VALUE v) {
+    errinfo_ = v;
+    if (errinfo_cell_)
+      m.w32(errinfo_cell_, v);
+  }
+  // A Proc of the engine's that runs function(yielded, data). `data` is the
+  // extension's own, often a pointer, so it stays here.
+  VALUE block_of(uint32_t function, uint32_t data) {
+    c_blocks_.emplace_back(function, data);
+    return ask("proc " + std::to_string(c_blocks_.size() - 1));
+  }
+  // Runs `body` with `block` as the block of the C code it calls.
+  template <class F>
+  VALUE with_block(VALUE block, F body) {
+    struct Block {
+      std::vector<VALUE>& blocks;
+      ~Block() { blocks.pop_back(); }
+    } pushed{blocks_};
+    blocks_.push_back(block);
+    return body();
   }
 
   VALUE to_str(VALUE v) {
@@ -1182,9 +1265,25 @@ class Ruby {
         {0x89CC0, "rb_ary_entry"},
     };
     m.map(RGSS_BASE, RGSS_SIZE);
-    for (const auto& entry : offsets) {
-      m.w16(RGSS_BASE + entry.first, 0xFFFF);  // an invalid instruction
-      rgss_[RGSS_BASE + entry.first] = api_.at(entry.second);
+    auto place = [this](uint32_t offset, const std::string& name) {
+      auto it = api_.find(name);
+      if (offset >= RGSS_SIZE - 2 || it == api_.end()) {
+        fprintf(stderr, "rgss-dll-emu: RGSS_DLL_OFFSETS: no %s at %X\n",
+                name.c_str(), unsigned(offset));
+        return;
+      }
+      m.w16(RGSS_BASE + offset, 0xFFFF);  // an invalid instruction
+      rgss_[RGSS_BASE + offset] = it->second;
+    };
+    // Another build of the DLL: "341F0=rb_obj_ivar_get,34230=..." replaces
+    // the table.
+    if (const char* given = getenv("RGSS_DLL_OFFSETS")) {
+      for (const std::string& entry : split_on(given, ','))
+        if (const size_t equals = entry.find('='); equals != std::string::npos)
+          place(strtoul(entry.c_str(), nullptr, 16), entry.substr(equals + 1));
+    } else {
+      for (const auto& entry : offsets)
+        place(entry.first, entry.second);
     }
     m.trap_range(RGSS_BASE, RGSS_BASE + RGSS_SIZE - 1,
                  [this](uint32_t at) -> const Trap* {
@@ -1210,6 +1309,9 @@ class Ruby {
   std::map<std::string, uint32_t> symbols_;
   std::vector<std::string> names_;
   std::vector<VALUE> blocks_;  // the block of each method being run
+  std::vector<std::pair<uint32_t, uint32_t>> c_blocks_;
   VALUE errinfo_ = Qnil;
+  bool chosen_ = false;
+  uint32_t errinfo_cell_ = 0;  // 1.8's ruby_errinfo variable
   uint32_t encoding_ = 0;
 };
