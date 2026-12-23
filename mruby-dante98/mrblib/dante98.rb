@@ -21,6 +21,9 @@ class Dante98
     [RGSS::Input::R]
   ].freeze
 
+  # Engine frames per update of a --dante98_keys script: nobody watches one.
+  SCRIPT_SPEED = 32
+
   # --dante98_keys' name of each of KEYS, and the frames a bare one is held and
   # then let go.
   KEY_NAMES = "udlrzxqcpn"
@@ -54,7 +57,7 @@ class Dante98
     return if @owed < FRAME_RATE
 
     @owed -= FRAME_RATE
-    frames = @script || RGSS::Input.press?(RGSS::Input::X) ? FAST_FORWARD : 1
+    frames = @script ? SCRIPT_SPEED : RGSS::Input.press?(RGSS::Input::X) ? FAST_FORWARD : 1
     keys = @script ? 0 : held_keys
     while frames > 0
       frames -= 1
