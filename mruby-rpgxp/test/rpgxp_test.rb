@@ -536,6 +536,39 @@ assert "a DLL is lent a Bitmap through object_id, and what it drew comes back" d
   Win32API::Host.transport = nil
 end
 
+# KGC's equipment scripts: the evaluated source names locals of the method, and of the block, that calls eval.
+class EvalLocalsProbe
+  def initialize
+    @base = 100
+  end
+
+  def sum(actor, list = [1, 2])
+    total = 0
+    list.each { |i| total += eval("actor[#{i}] + i + @base") }
+    total
+  end
+
+  def assign
+    n = 1
+    eval("n = 5")
+    n
+  end
+end
+
+assert "eval reads the caller's local variables, and self" do
+  probe = EvalLocalsProbe.new
+  assert_equal 100 + 10 + 1 + 100 + 20 + 2, probe.sum([0, 10, 20])
+  # Another call with other values: the source compiled for the first one must not keep them.
+  assert_equal 100 + 7 + 1, probe.sum([0, 7], [1])
+  # Reads only, unlike CRuby.
+  assert_equal 1, probe.assign
+end
+
+assert "pack's l! is 4 bytes, as under RGSS" do
+  assert_equal 12, [1, 2, 3].pack("l!3").size
+  assert_equal [1, -2], [1, -2].pack("l!2").unpack("l!2")
+end
+
 # String#encode: this mruby build has no real transcoding tables, but a
 # Japanese project's scripts routinely call it at a boundary this engine
 # never observes (e.g. the same screenshot utility encodes a window title
