@@ -6183,6 +6183,54 @@ check 'the page sweep visits only the events reading an id that moved (CONDITION
   ok !scene.send(:pages_changed?), 'an erased event is not re-selected'
 end
 
+check 'a rebuild gives an event that stays on its page the state a new build would (REUSED_EVENT)' do
+  # The same scene twice, the event left mid-everything; one rebuild may reuse it, the other (no known pace) builds it.
+  snapshots = [true, false].map do |reuse|
+    walker = page(trigger: 0)
+    walker.move_type = Game::MoveType::RANDOM
+    flip = page(trigger: 0)
+    flip.condition = OpenStruct.new(flags: Game::EventPage::SWITCH_A, switch_a_id: 5)
+    scene = new_scene({ 1 => event(2, 3, walker), 2 => event(0, 2, flip) }, player: [8, 8])
+    e = event_hashes(scene)[1]
+    ch = e.char
+    ch.direction = 6
+    scene.send(:record_map_event_positions)
+    ch.x = 3
+    ch.face!(4)
+    ch.move_speed = 5
+    ch.move_frequency = 8
+    ch.through = true
+    ch.facing_locked = true
+    ch.transparency = 3
+    ch.set_graphic('Other', 2)
+    e.move_count = 5
+    e.anim_count = 9
+    e.anim_phase = 2
+    e.slide_frac = 1
+    e.move_timer = 77
+    e.moving = true
+    e.jumping = true
+    e.crossed_hero_this_frame = true
+    e.set_disp(2, 3)
+    e.flash = [1, 2]
+    e.forced_route = Object.new
+    e.forced_freq = 4
+    scene.instance_variable_set(:@event_paces, nil) unless reuse
+    scene.instance_variable_get(:@state).switches[5] = true
+    scene.send(:refresh_event_pages)
+    ok !event_hashes(scene)[2].nil?, 'the other event flipped, so the map was rebuilt'
+    now = event_hashes(scene)[1]
+    eq reuse, now.equal?(e), 'the event is reused only with a known pace'
+    fields = %i[id page_number trigger guarded move_type layer overlap_forbidden translucent anim_type base_dir
+                base_pattern anim_phase anim_count moving move_count slide_frac jumping move_timer disp_x disp_y flash
+                forced_route forced_freq crossed_hero_this_frame route commands].map { |f| [f, now.send(f)] }
+    fields + %i[x y direction last_move_direction through facing_locked fixed_facing animation_stopped jumped
+                overlap_forbidden transparency move_speed move_frequency layer graphic_name graphic_index
+                event_id].map { |f| [f, now.char.send(f)] }
+  end
+  eq snapshots[1], snapshots[0], 'field by field'
+end
+
 check 'Set Move Route targeting a genuinely nonexistent event id does not freeze' do
   ic = Game::Interpreter::Cmd
   auto = page(trigger: 3)
