@@ -12793,5 +12793,110 @@ void nfcx_shim_rgss_sprite_bitmap_set(MV* ret, MV* self, MV* bmp) {
   nfcx_direct_native(
       ret, [&] { return rgss::sprite_bitmap_set_direct(nfcx_M, *self, *bmp); });
 }
+
+void nfcx_shim_rgss_bitmap_text_size(MV* ret, MV* self, MV* str) {
+  nfcx_direct_native(ret, [&] {
+    mrb_value s =
+        mrb_string_p(*str) ? *str : mrb_ensure_string_type(nfcx_M, *str);
+    return rgss::bmp_text_size_direct(nfcx_M, *self, RSTRING_PTR(s),
+                                      RSTRING_LEN(s));
+  });
+}
+
+void nfcx_shim_rgss_bitmap_fill_rect_5(MV* ret,
+                                       MV* self,
+                                       MV* x,
+                                       MV* y,
+                                       MV* w,
+                                       MV* h,
+                                       MV* col) {
+  nfcx_direct_native(ret, [&] {
+    return rgss::bitmap_fill_rect_direct(nfcx_M, *self, *x, *y, *w, *h, *col);
+  });
+}
+
+void nfcx_shim_rgss_bitmap_blt_4(MV* ret,
+                                 MV* self,
+                                 MV* x,
+                                 MV* y,
+                                 MV* src,
+                                 MV* srect) {
+  nfcx_direct_native(ret, [&] {
+    return rgss::bitmap_blt_direct(nfcx_M, *self, *x, *y, *src, *srect,
+                                   mrb_int_value(nfcx_M, 255), false);
+  });
+}
+
+void nfcx_shim_rgss_bitmap_blt_5(MV* ret,
+                                 MV* self,
+                                 MV* x,
+                                 MV* y,
+                                 MV* src,
+                                 MV* srect,
+                                 MV* opacity) {
+  nfcx_direct_native(ret, [&] {
+    return rgss::bitmap_blt_direct(nfcx_M, *self, *x, *y, *src, *srect,
+                                   *opacity, true);
+  });
+}
+
+void nfcx_shim_rgss_bitmap_draw_text_5(MV* ret,
+                                       MV* self,
+                                       MV* x,
+                                       MV* y,
+                                       MV* w,
+                                       MV* h,
+                                       MV* text) {
+  nfcx_direct_native(ret, [&] {
+    return bmp_draw_text_body(nfcx_M, *self, mrb_as_int(nfcx_M, *x),
+                              mrb_as_int(nfcx_M, *y), mrb_as_int(nfcx_M, *w),
+                              mrb_as_int(nfcx_M, *h), *text, 0);
+  });
+}
+
+void nfcx_shim_rgss_bitmap_draw_text_6(MV* ret,
+                                       MV* self,
+                                       MV* x,
+                                       MV* y,
+                                       MV* w,
+                                       MV* h,
+                                       MV* text,
+                                       MV* align) {
+  nfcx_direct_native(ret, [&] {
+    return bmp_draw_text_body(nfcx_M, *self, mrb_as_int(nfcx_M, *x),
+                              mrb_as_int(nfcx_M, *y), mrb_as_int(nfcx_M, *w),
+                              mrb_as_int(nfcx_M, *h), *text,
+                              mrb_as_int(nfcx_M, *align));
+  });
+}
+
+void nfcx_shim_rgss_bitmap_stretch_blt_3(MV* ret,
+                                         MV* self,
+                                         MV* drect,
+                                         MV* src,
+                                         MV* srect) {
+  nfcx_direct_native(ret, [&] {
+    void* src_p = mrb_data_get_ptr(nfcx_M, *src, &DataType<Bitmap>::data_type);
+    if (!src_p)
+      mrb_raise(nfcx_M, E_TYPE_ERROR, "expected RGSS::Bitmap");
+    return bmp_stretch_blt_body(nfcx_M, *self, *drect, src_p, *srect,
+                                mrb_int_value(nfcx_M, 255), false);
+  });
+}
+
+void nfcx_shim_rgss_bitmap_stretch_blt_4(MV* ret,
+                                         MV* self,
+                                         MV* drect,
+                                         MV* src,
+                                         MV* srect,
+                                         MV* opacity) {
+  nfcx_direct_native(ret, [&] {
+    void* src_p = mrb_data_get_ptr(nfcx_M, *src, &DataType<Bitmap>::data_type);
+    if (!src_p)
+      mrb_raise(nfcx_M, E_TYPE_ERROR, "expected RGSS::Bitmap");
+    return bmp_stretch_blt_body(nfcx_M, *self, *drect, src_p, *srect, *opacity,
+                                true);
+  });
+}
 }
 #endif

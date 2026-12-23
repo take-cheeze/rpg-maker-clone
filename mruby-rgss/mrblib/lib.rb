@@ -797,8 +797,6 @@ module RGSS
       @font = f
     end
 
-    private
-
     # Decode `f` out of the game's encrypted archive, if one is registered (see
     # RGSS.asset_archive). Entry names are project-relative with the extension
     # spelled out, so the same candidate list the loose-file search uses applies
@@ -823,6 +821,7 @@ module RGSS
       $stderr.puts "[RGSS] archive read failed for #{f}: #{e.message}"
       nil
     end
+    private :init_from_archive
   end
 
   # RGSS Font. Bitmap#draw_text rasterises with the game's TrueType font (found
