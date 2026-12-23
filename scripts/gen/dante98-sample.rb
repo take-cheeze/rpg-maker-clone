@@ -184,11 +184,17 @@ def d2_files
   }
 end
 
-kind, dir = ARGV
-files = { 'd1' => method(:d1_files), 'd2' => method(:d2_files) }[kind]
-abort "usage: #{$PROGRAM_NAME} d1|d2 DIR" unless files && dir
-files.call.each do |name, data|
-  path = File.join(dir, name)
-  FileUtils.mkdir_p File.dirname(path)
-  File.binwrite path, data
+def write_files(files, dir)
+  files.each do |name, data|
+    path = File.join(dir, name)
+    FileUtils.mkdir_p File.dirname(path)
+    File.binwrite path, data
+  end
+end
+
+if $PROGRAM_NAME == __FILE__
+  kind, dir = ARGV
+  files = { 'd1' => method(:d1_files), 'd2' => method(:d2_files) }[kind]
+  abort "usage: #{$PROGRAM_NAME} d1|d2 DIR" unless files && dir
+  write_files files.call, dir
 end
