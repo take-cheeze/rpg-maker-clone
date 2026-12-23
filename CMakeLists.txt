@@ -271,6 +271,31 @@ set(BUILD_TESTING OFF)
 add_subdirectory(3rd/quickjs EXCLUDE_FROM_ALL)
 set(BUILD_TESTING ${old_build_testing})
 
+# The engine mruby-mvjs runs MV / MZ's JavaScript on. `nfcast` is nfcxx's
+# nfcast-js behind QuickJS's API (mruby-mvjs/src/nfcast/quickjs.h): its sources
+# are compiled into the mrbbc archive (scripts/mrbbc/desktop.rb), so no library
+# is linked for it. docs/mvjs-engine.md.
+set(RPGMAKER_MVJS_ENGINE
+    "quickjs"
+    CACHE STRING "JavaScript engine of the MV / MZ host: quickjs or nfcast")
+set_property(CACHE RPGMAKER_MVJS_ENGINE PROPERTY STRINGS quickjs nfcast)
+set(RPGMAKER_NFCAST_JS_DIR
+    "${CMAKE_CURRENT_SOURCE_DIR}/3rd/nfcxx/lib/ast/js"
+    CACHE PATH "nfcast-js's sources, for RPGMAKER_MVJS_ENGINE=nfcast")
+if(RPGMAKER_MVJS_ENGINE STREQUAL "quickjs")
+  set(MVJS_ENGINE_LIBS qjs)
+elseif(RPGMAKER_MVJS_ENGINE STREQUAL "nfcast")
+  set(MVJS_ENGINE_LIBS "")
+  if(NOT EXISTS "${RPGMAKER_NFCAST_JS_DIR}/nfcast_js.hpp")
+    message(
+      FATAL_ERROR
+        "RPGMAKER_MVJS_ENGINE=nfcast: no nfcast-js at ${RPGMAKER_NFCAST_JS_DIR}"
+    )
+  endif()
+else()
+  message(FATAL_ERROR "RPGMAKER_MVJS_ENGINE: quickjs or nfcast")
+endif()
+
 # EGL (surfaceless) + GLES2 back the RPG Maker MZ WebGL renderer A surfaceless
 # EGL context renders through llvmpipe into an FBO with no GPU or display,
 # matching the software renderer. This is optional: where the libraries are
@@ -453,7 +478,7 @@ target_link_libraries(
   ${SDL2_MIXER_LIB}
   gflags
   uni-algo::uni-algo
-  qjs
+  ${MVJS_ENGINE_LIBS}
   ${CMAKE_DL_LIBS}
   ${EFFEKSEER_LIBS}
   ${GL_LIBS})
@@ -769,14 +794,16 @@ enable_testing()
 if(NOT EMSCRIPTEN AND NOT ANDROID)
   # The gems' unit tests compiled by mrbbc and linked with the desktop's archive
   # (scripts/mrbbc/gem_test.rb), with the libraries its natives call.
-  set(mrbbc_gem_test_libs --lib $<TARGET_FILE:qjs> --lib
-                          $<TARGET_FILE:uni-algo::uni-algo>)
+  set(mrbbc_gem_test_libs --lib $<TARGET_FILE:uni-algo::uni-algo>)
+  foreach(lib IN LISTS MVJS_ENGINE_LIBS)
+    list(PREPEND mrbbc_gem_test_libs --lib $<TARGET_FILE:${lib}>)
+  endforeach()
   foreach(lib IN LISTS EFFEKSEER_LIBS)
     list(APPEND mrbbc_gem_test_libs --lib $<TARGET_FILE:${lib}>)
   endforeach()
   # what mruby_test needs built, without the app (CI's mruby-test job)
   add_custom_target(mrbbc_gem_test_deps)
-  add_dependencies(mrbbc_gem_test_deps mruby_build qjs uni-algo
+  add_dependencies(mrbbc_gem_test_deps mruby_build ${MVJS_ENGINE_LIBS} uni-algo
                    ${EFFEKSEER_LIBS})
   add_test(
     NAME mruby_test
@@ -829,6 +856,23 @@ if(NOT EMSCRIPTEN AND NOT ANDROID)
   target_include_directories(
     walk_core_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/app/shared/rpg2k_walk)
   add_test(NAME walk_core COMMAND walk_core_test)
+
+  # QuickJS's API over nfcast-js (mruby-mvjs/src/nfcast/quickjs.h), as the MV /
+  # MZ host calls it: needs only nfcast-js, so it runs whichever engine the
+  # build uses, once the nfcxx checkout has it.
+  if(EXISTS "${RPGMAKER_NFCAST_JS_DIR}/nfcast_js.hpp")
+    file(GLOB nfcast_js_sources ${RPGMAKER_NFCAST_JS_DIR}/*.cpp)
+    add_executable(
+      nfcast_quickjs_test
+      ${CMAKE_CURRENT_SOURCE_DIR}/mruby-mvjs/nfcast_test/quickjs_test.cxx
+      ${nfcast_js_sources})
+    target_include_directories(
+      nfcast_quickjs_test
+      PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/mruby-mvjs/src/nfcast
+              ${RPGMAKER_NFCAST_JS_DIR})
+    set_target_properties(nfcast_quickjs_test PROPERTIES CXX_STANDARD 17)
+    add_test(NAME nfcast_quickjs COMMAND nfcast_quickjs_test)
+  endif()
 
   # The Wio Terminal's QSPI image cache core (app/wio/src/wio_image_cache.cxx,
   # IMAGE_CACHE): plain C++ over a flash and a card-file interface, run here
