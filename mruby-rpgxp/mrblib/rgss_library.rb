@@ -347,15 +347,108 @@ end
 # answers 0, `Win32API#call`'s own return type: whatever Windows-only feature
 # it drove (screenshot saving, a custom window border, ...) silently does
 # nothing, same as a project shipping no RTP art.
+#
+# A game's own DLL is answered instead (docs/rgss-dll.md): by a Ruby block
+# given to `Win32API.register`, or by the DLL itself in an external host.
 class Win32API
+  @handlers = {}
+
+  class << self
+    # A Ruby stand-in for one function of a DLL: the block gets the call's arguments and returns its result.
+    def register(dllname, funcname, &block)
+      @handlers["#{key(dllname)}.#{funcname}"] = block
+    end
+
+    def handler(dllname, funcname)
+      @handlers["#{key(dllname)}.#{funcname}"]
+    end
+
+    # "System\\Input.DLL" -> "input"
+    def key(dllname)
+      name = dllname.to_s.tr('\\', '/').split('/').last.to_s.downcase
+      name.end_with?('.dll') ? name[0...-4] : name
+    end
+  end
+
+  # The DLLs that run outside the engine (RGSS.dll_host_request -> tools/rgss-dll-host).
+  module Host
+    @transport = nil
+    UNSERVED = :unserved
+
+    class << self
+      # Replaces RGSS as the object answering `dll_host_request`, for tests.
+      attr_writer :transport
+
+      # The call's result; UNSERVED when no host has the function.
+      def call(dllname, funcname, export, args)
+        transport = @transport || RGSS
+        return UNSERVED unless transport.respond_to?(:dll_host_request)
+
+        line = +"X #{escape(dllname)} #{escape(funcname)} #{export}"
+        args.each do |arg|
+          # A String is a buffer the function may write to; anything else is the 32-bit value itself.
+          line << (arg.is_a?(String) ? " p#{arg.unpack('H*')[0]}" : " i#{arg.to_i & 0xffff_ffff}")
+        end
+        reply = transport.dll_host_request("#{line}\n.\n")
+        reply ? result(reply, dllname, funcname, export, args) : UNSERVED
+      end
+
+      private
+
+      def escape(text)
+        out = +''
+        text.to_s.each_byte { |b| out << (b > 0x20 && b < 0x7f && b != 0x25 ? b.chr : format('%%%02X', b)) }
+        out
+      end
+
+      def result(reply, dllname, funcname, export, args)
+        value = 0
+        reply.each_line do |line|
+          line = line.chomp
+          case line[0]
+          when 'U' then return UNSERVED
+          when 'B'
+            index, hex = line[2..-1].split(' ')
+            buffer = args[index.to_i]
+            buffer.replace([hex.to_s].pack('H*')) if buffer.is_a?(String) && !buffer.frozen?
+          when 'R' then value = line[2..-1]
+          when 'E' then $stderr.puts "[RGSS] Win32API #{dllname}.#{funcname} failed: #{line[2..-1]}"
+          end
+        end
+        return 0 if value == 0 || export == 'v'
+        return value == 'n' ? nil : [value[1..-1]].pack('H*') if export == 'p'
+
+        value = value.to_i
+        value >= 0x8000_0000 ? value - 0x1_0000_0000 : value
+      end
+    end
+  end
+
   def initialize(dllname, funcname, import = nil, export = nil)
     @dllname = dllname
     @funcname = funcname
+    export = export.to_s.downcase
+    @export = export.start_with?('p') ? 'p' : export.start_with?('v') ? 'v' : 'l'
+    @hosted = true
   end
 
   def call(*args)
+    handler = Win32API.handler(@dllname, @funcname)
+    return handler.call(*args) if handler
+
+    if @hosted
+      value = Host.call(@dllname, @funcname, @export, args)
+      return value unless value == Host::UNSERVED
+
+      # Not asked again: scripts poll functions like GetAsyncKeyState every frame.
+      @hosted = false
+    end
     RGSS.warn_stub("Win32API #{@dllname}.#{@funcname}")
     0
+  end
+
+  def Call(*args)
+    call(*args)
   end
 end unless Object.const_defined?(:Win32API)
 

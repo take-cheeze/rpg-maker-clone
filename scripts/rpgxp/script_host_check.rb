@@ -149,6 +149,8 @@ module RGSS
     @frame_count = 0
   end
 
+  def self.warn_stub(*); end
+
   module Audio
     class << self; attr_reader :played; end
     @played = []
@@ -348,6 +350,29 @@ def check_rgss_library
     warn "  FAIL #{msg}"
     1
   end
+
+  # Win32API: a registered block or the DLL host answers a game's own DLL; anything else stays a stub answering 0.
+  sent = []
+  replies = ["B 0 4142\nR 2\n", "R p6869\n", "R n\n", "R 4294967295\n", "E fault\n", "U\n", nil]
+  fake = Object.new
+  fake.define_singleton_method(:dll_host_request) { |text| sent << text; replies.shift }
+  Win32API::Host.transport = fake
+  buffer = +"ab"
+  errors += check.call(Win32API.new("System/My.DLL", "Up", "pl", "l").call(buffer, -1) == 2 && buffer == "AB" &&
+                       sent[0] == "X System/My.DLL Up l p6162 i4294967295\n.\n",
+                       "Win32API sends a call to the DLL host and takes the buffer back (#{sent[0].inspect}, #{buffer})")
+  name = Win32API.new("my", "Name", "", "p")
+  errors += check.call(name.call == "hi" && name.Call.nil?, "Win32API returns a 'p' export as a String, null as nil")
+  errors += check.call(Win32API.new("my", "Neg", "", "l").call == -1, "Win32API's integer result is signed")
+  errors += check.call(Win32API.new("my", "Crash", "", "l").call == 0, "a faulted call answers 0")
+  unserved = Win32API.new("user32", "GetAsyncKeyState", "i", "i")
+  errors += check.call(unserved.call(1) == 0 && unserved.call(1) == 0 && sent.size == 6,
+                       "a function no host has is asked for once (#{sent.size} requests)")
+  errors += check.call(Win32API.new("my", "Gone", "", "l").call == 0, "a host that is not there leaves the stub")
+  Win32API.register("My.dll", "Add") { |a, b| a + b }
+  errors += check.call(Win32API.new("System\\MY", "Add", "ll", "l").call(2, 3) == 5 && sent.size == 7,
+                       "Win32API.register answers in Ruby, without the host")
+  Win32API::Host.transport = nil
 
   viewport = RGSS::Viewport.new(RGSS::Rect.new(0, 0, 640, 480))
   sprite = RPG::Sprite.new(viewport)

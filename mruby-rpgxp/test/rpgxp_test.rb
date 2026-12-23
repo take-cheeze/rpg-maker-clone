@@ -461,6 +461,31 @@ assert "Win32API binds without raising and #call degrades to a warning" do
   assert_equal 0, api.call("class", "title")
 end
 
+class Win32APIFakeHost
+  attr_reader :sent
+
+  def initialize
+    @sent = []
+  end
+
+  def dll_host_request(text)
+    @sent << text
+    "B 0 4142\nR 4294967295\n"
+  end
+end
+
+assert "Win32API calls a game's DLL through the host, or a registered block" do
+  fake = Win32APIFakeHost.new
+  Win32API::Host.transport = fake
+  buffer = +"ab"
+  assert_equal(-1, Win32API.new("System/My.DLL", "Up", "pl", "l").call(buffer, -2))
+  assert_equal "AB", buffer
+  assert_equal "X System/My.DLL Up l p6162 i4294967294\n.\n", fake.sent[0]
+  Win32API::Host.transport = nil
+  Win32API.register("My.dll", "Add") { |a, b| a + b }
+  assert_equal 5, Win32API.new("System\\MY", "Add", "ll", "l").call(2, 3)
+end
+
 # String#encode: this mruby build has no real transcoding tables, but a
 # Japanese project's scripts routinely call it at a boundary this engine
 # never observes (e.g. the same screenshot utility encodes a window title
