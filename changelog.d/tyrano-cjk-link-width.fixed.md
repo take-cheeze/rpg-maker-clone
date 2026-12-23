@@ -1,0 +1,1 @@
+- **Tyrano (mvjs)**: use a wide-character width heuristic when estimating unlayouted `[link]` hit-test rects so CJK choices get correct hit bounds.

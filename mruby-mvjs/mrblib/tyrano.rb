@@ -233,6 +233,24 @@ class Tyrano
       }
       return { left: left, top: top, width: 0, height: 0 };
     }
+    function _mvCharWidth(ch, fs) {
+      if (!ch) return 0;
+      var c = ch.charCodeAt(0);
+      // Rough wide/fullwidth heuristic (CJK, kana, hangul, fullwidth forms).
+      if ((c >= 0x2E80 && c <= 0x9FFF) || (c >= 0xAC00 && c <= 0xD7AF) ||
+          (c >= 0xF900 && c <= 0xFAFF) || (c >= 0xFE10 && c <= 0xFE6F) ||
+          (c >= 0xFF01 && c <= 0xFF60) || (c >= 0xFFE0 && c <= 0xFFE6) ||
+          (c >= 0x3000 && c <= 0x303F) || (c >= 0x3040 && c <= 0x30FF)) {
+        return fs;
+      }
+      return fs * 0.6;
+    }
+    function _mvTextWidth(txt, fs) {
+      var w = 0;
+      var s = String(txt || '');
+      for (var i = 0; i < s.length; i++) w += _mvCharWidth(s.charAt(i), fs);
+      return w;
+    }
     function _mvTextRect(self) {
       var st = self.style || {};
       var txt = '';
@@ -263,10 +281,10 @@ class Tyrano
           try { ct = String(c.textContent || ''); } catch (e2) { ct = ''; }
           if (!ct) continue;
           var cfs = (c.style && _mvPx(c.style.fontSize)) || fs;
-          x += ct.length * cfs * 0.6;
+          x += _mvTextWidth(ct, cfs);
         }
       }
-      var width = Math.max(1, txt.length * fs * 0.6);
+      var width = Math.max(1, _mvTextWidth(txt, fs));
       var height = Math.max(1, lh);
       return { left: baseLeft + x, top: baseTop, right: baseLeft + x + width, bottom: baseTop + height, width: width, height: height };
     }
