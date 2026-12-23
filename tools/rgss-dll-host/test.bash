@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds rgss-dll-emu and the fixture DLL and checks the calls the engine makes. With RGSS_DLL_TEST_WINE=1 also builds
+# Builds rgss-dll-emu and the fixture DLLs and checks the calls the engine makes (needs ruby). With RGSS_DLL_TEST_WINE=1 also builds
 # rgss-dll-host.exe and checks it under Wine. Needs gcc, g++, the 3rd/tiny386 submodule and g++-mingw-w64-i686.
 # Usage: tools/rgss-dll-host/test.bash [build-dir]
 set -euo pipefail
@@ -13,10 +13,10 @@ EMU_MAIN=$src/emu.cpp EMU_NAME=rgss-dll-emu "$src/../dynrpg-emu/build.bash" "$ou
 "$cxx" -std=c++17 -O1 -Wall -shared -static -s -Wl,--kill-at -o "$out/fixture.dll" "$src/fixture.cpp"
 
 # "hello" and a 3-byte buffer as hex; 4294967289 is -7.
-requests=$(printf '%s\n' 'X fixture Add l i2 i40' . 'X System/Fixture.DLL Upcase l p68656c6c6f00 i5' . \
-  'X fixture Count p' . 'X fixture Count p' . 'X fixture Length l p616263' . 'X fixture Length l i0' . \
-  'X fixture Negate l i7' . 'X fixture Crash l' . 'X fixture Add l i1 i1' . 'X fixture Missing l' . \
-  'X user32 MessageBoxA l i0' .)
+requests=$(printf '%s\n' 'X fixture Add l i2 i40' 'X System/Fixture.DLL Upcase l p68656c6c6f00 i5' \
+  'X fixture Count p' 'X fixture Count p' 'X fixture Length l p616263' 'X fixture Length l i0' \
+  'X fixture Negate l i7' 'X fixture Crash l' 'X fixture Add l i1 i1' 'X fixture Missing l' \
+  'X user32 MessageBoxA l i0')
 check() {
   local log=$1
   printf '%s\n' "$log"
@@ -29,6 +29,14 @@ check() {
   grep -aqF 'fixture: negate 7' <<<"$log" || { echo 'FAIL: the DLL output is missing' >&2; exit 1; }
 }
 check "$(cd "$out" && ./rgss-dll-emu --serve fixture.dll <<<"$requests")"
+
+# Ruby extensions: the engine's own Win32API, under CRuby, against the emulator.
+cc=${MINGW_CC:-i686-w64-mingw32-gcc}
+{ echo 'LIBRARY msvcrt-ruby191.dll'; echo EXPORTS; grep -o 'rb_[a-zA-Z0-9_]*\|ruby_x[a-z]*' "$src/ext_fixture.c" | sort -u; } >"$out/ruby.def"
+"${MINGW_DLLTOOL:-i686-w64-mingw32-dlltool}" -d "$out/ruby.def" -l "$out/libmsvcrt-ruby191.a"
+"$cc" -O1 -Wall -shared -static -s -o "$out/ext_fixture.so" "$src/ext_fixture.c" "$out/libmsvcrt-ruby191.a"
+"$cxx" -std=c++17 -O1 -Wall -shared -static -s -o "$out/rgss_fixture.dll" "$src/rgss_fixture.cpp"
+ruby "$src/engine_check.rb" "$out" "$out/rgss-dll-emu"
 
 if [ -n "${RGSS_DLL_TEST_WINE-}" ]; then
   "$cxx" -std=c++17 -O1 -Wall -Wextra -static -o "$out/rgss-dll-host.exe" "$src/host.cpp"

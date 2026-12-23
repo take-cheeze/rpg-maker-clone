@@ -64,6 +64,8 @@ struct Host {
     return reinterpret_cast<uint32_t>(
         GetProcAddress(it->second, function.c_str()));
   }
+  // Ruby extensions run only in rgss-dll-emu.
+  bool other(const std::string&) { return false; }
   uint32_t put(const std::string& bytes) {
     char* copy = static_cast<char*>(malloc(bytes.size()));
     memcpy(copy, bytes.data(), bytes.size());

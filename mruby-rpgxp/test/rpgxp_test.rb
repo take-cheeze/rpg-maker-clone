@@ -480,10 +480,45 @@ assert "Win32API calls a game's DLL through the host, or a registered block" do
   buffer = +"ab"
   assert_equal(-1, Win32API.new("System/My.DLL", "Up", "pl", "l").call(buffer, -2))
   assert_equal "AB", buffer
-  assert_equal "X System/My.DLL Up l p6162 i4294967294\n.\n", fake.sent[0]
+  assert_equal "X System/My.DLL Up l p6162 i4294967294\n", fake.sent[0]
   Win32API::Host.transport = nil
   Win32API.register("My.dll", "Add") { |a, b| a + b }
   assert_equal 5, Win32API.new("System\\MY", "Add", "ll", "l").call(2, 3)
+end
+
+# The host's side of loading a Ruby extension, replayed: it asks for a module and a method, then runs the method.
+class Win32APIFakeExtHost
+  attr_reader :sent
+
+  def initialize(replies)
+    @sent = []
+    @replies = replies
+  end
+
+  def dll_host_request(text)
+    @sent << text
+    @replies.shift
+  end
+end
+
+assert "Win32API loads a Ruby extension through the host (LoadSo's load_so)" do
+  name = "ExtProbe".unpack('H*')[0]
+  twice = "twice".unpack('H*')[0]
+  fake = Win32APIFakeExtHost.new(["Q module n #{name}\n", "Q def o1 m #{twice} 4660 1\n", "R t\n", "R i42\n",
+                                  "B 0 s4142\nT o2\n"])
+  Win32API::Host.transport = fake
+  Win32API.new("msvcrt-ruby191", "Init_LoadSo", "ii", "i").call(0, 0)
+  assert_true load_so("./ext_probe.so", "Init_ext_probe")
+  assert_equal "= o1:m:0\n", fake.sent[1]
+  assert_equal "= n\n", fake.sent[2]
+  assert_equal 42, ExtProbe.twice(21)
+  assert_equal "M 4660 1 o1:m:0 n i21\n", fake.sent[3]
+  # A changed argument comes back, and the extension raises the exception it was handed (object 2).
+  text = +"ab"
+  assert_raise(ArgumentError) { ExtProbe.twice(text, ArgumentError.new("from the extension")) }
+  assert_equal "AB", text
+  assert_equal "M 4660 1 o1:m:0 n s6162 o2:o:3\n", fake.sent[4]
+  Win32API::Host.transport = nil
 end
 
 # String#encode: this mruby build has no real transcoding tables, but a

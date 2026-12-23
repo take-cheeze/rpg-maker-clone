@@ -11,8 +11,11 @@ answers on stdin/stdout (the protocol is described in `protocol.hpp`). There are
   floating point). DLLs given to the build are translated ahead of time:
   `EMU_MAIN=tools/rgss-dll-host/emu.cpp EMU_NAME=rgss-dll-emu tools/dynrpg-emu/build.bash build/rgss-dll-emu [a.dll...]`
 
+`rgss-dll-emu` also runs Ruby extensions, standing in for Ruby 1.9's DLL (`ruby_api.hpp`): the engine is the
+interpreter, and the extension sees mirrors of its objects laid out as MRI lays them out.
+
 ```bash
-tools/rgss-dll-host/test.bash build/rgss-dll-host                        # the emulator
+tools/rgss-dll-host/test.bash build/rgss-dll-host                        # the emulator; needs ruby
 RGSS_DLL_TEST_WINE=1 tools/rgss-dll-host/test.bash build/rgss-dll-host   # and Wine
 ```
 

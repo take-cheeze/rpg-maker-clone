@@ -1,14 +1,31 @@
-// The `--serve` protocol of rgss-dll-host and rgss-dll-emu: the engine's
-// Win32API#call, one DLL function call per request.
+// The `--serve` protocol of rgss-dll-host and rgss-dll-emu, one line each way
+// per step. The engine's side is Win32API in mruby-rpgxp's rgss_library.rb.
 //
-// Request: `X dll function export arg...`, then a lone ".". `dll` and
-// `function` carry `%XX` for bytes that are not graphic ASCII; `export` is `l`
-// (integer), `p` (C string) or `v`. An argument is `i<unsigned decimal>` or
-// `p<hex>`, a buffer the function gets a pointer to, followed by a NUL.
-// Reply lines start with '\x01' so a DLL's own output cannot be mistaken for
-// them: `B index hex` for each buffer the call changed, then `R value`
-// (`p<hex>` for a string, `n` for a null one), or `U` if the DLL or function is
-// not loaded here, or `E reason` if the call faulted; then a lone ".".
+// `X dll function export arg...` calls a DLL function. `dll` and `function`
+// carry `%XX` for bytes that are not graphic ASCII; `export` is `l` (integer),
+// `p` (C string) or `v`. An argument is `i<unsigned decimal>` or `p<hex>`, a
+// buffer the function gets a pointer to, followed by a NUL. Reply lines start
+// with '\x01' so a DLL's own output cannot be mistaken for them: `B index hex`
+// for each buffer the call changed, then `R value` (`p<hex>` for a string, `n`
+// for a null one), or `U` if the DLL or function is not loaded here, or `E
+// reason` if the call faulted; then a lone ".".
+//
+// rgss-dll-emu also runs Ruby extensions (ruby_api.hpp). Ruby values are
+// `n`, `t`, `f`, `i<decimal>`, `d<hex of a double>`, `s<hex>`, `y<hex>` (a
+// Symbol), `a<count>` followed by that many values, and `o<id>` for any other
+// object, which the engine numbers; the engine adds `:<kind>:<class id>`
+// (kind `o`, `c` class, `m` module, `h` Hash).
+// - `L file init` (hex) runs an extension's Init function.
+// - `M function argc self block arg...` runs a method's C function; `B index
+//   value` reports a changed String or Array argument, `T exception` a raise.
+// - `A value` replies `R i<address>` of the value's mirror, `I address` the
+//   value, `H` the address standing in for RGSS301.dll.
+// While it answers, the host may ask the engine: `Q call receiver name block
+// arg...`, `Q class outer name super`, `Q module outer name`, `Q def class
+// kind name function argc` (kind `i`, `p` private, `s` singleton, `m` module
+// function, `g` global), `Q allocf class function`, `Q alloc class`, `Q path
+// name`, `Q eval code`, each ended by a lone "." like a reply. The engine
+// answers `= value` or `! exception`, and may send requests of its own first.
 #pragma once
 #include <cstdint>
 #include <cstdio>
@@ -127,13 +144,21 @@ void answer_call(Host& host, const std::string& line) {
         "R n\n");
 }
 
+// `host.other(line)` answers what is not an `X`; false if it cannot.
+template <class Host>
+void answer(Host& host, const std::string& line) {
+  if (line.empty() || line == ".")
+    return;
+  if (line.compare(0, 2, "X ") == 0)
+    answer_call(host, line);
+  else if (!host.other(line))
+    printf("\n\x01U\n");
+  printf("\n\x01.\n");
+}
+
 template <class Host>
 void answer_calls(Host& host) {
   std::string line;
-  while (read_line(line)) {
-    if (line == ".")
-      printf("\n\x01.\n");
-    else if (line.compare(0, 2, "X ") == 0)
-      answer_call(host, line);
-  }
+  while (read_line(line))
+    answer(host, line);
 }

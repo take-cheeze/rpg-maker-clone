@@ -359,7 +359,7 @@ def check_rgss_library
   Win32API::Host.transport = fake
   buffer = +"ab"
   errors += check.call(Win32API.new("System/My.DLL", "Up", "pl", "l").call(buffer, -1) == 2 && buffer == "AB" &&
-                       sent[0] == "X System/My.DLL Up l p6162 i4294967295\n.\n",
+                       sent[0] == "X System/My.DLL Up l p6162 i4294967295\n",
                        "Win32API sends a call to the DLL host and takes the buffer back (#{sent[0].inspect}, #{buffer})")
   name = Win32API.new("my", "Name", "", "p")
   errors += check.call(name.call == "hi" && name.Call.nil?, "Win32API returns a 'p' export as a String, null as nil")
@@ -372,6 +372,24 @@ def check_rgss_library
   Win32API.register("My.dll", "Add") { |a, b| a + b }
   errors += check.call(Win32API.new("System\\MY", "Add", "ll", "l").call(2, 3) == 5 && sent.size == 7,
                        "Win32API.register answers in Ruby, without the host")
+  # A Ruby extension: the host asks for a module and a method while it loads, then runs the method's C function.
+  sent.clear
+  replies.replace(["Q module n #{'ExtProbe'.unpack1('H*')}\n", "Q def o1 m #{'twice'.unpack1('H*')} 4660 1\n", "R t\n",
+                   "R i42\n", "B 0 s4142\nT o2\n"])
+  Win32API.new("msvcrt-ruby191", "Init_LoadSo", "ii", "i").call(0, 0)
+  loaded = load_so("./ext_probe.so", "Init_ext_probe")
+  errors += check.call(loaded == true && sent[1] == "= o1:m:0\n" && sent[2] == "= n\n",
+                       "load_so answers the host's questions (#{sent.inspect})")
+  errors += check.call(ExtProbe.twice(21) == 42 && sent[3] == "M 4660 1 o1:m:0 n i21\n",
+                       "an extension's method runs in the host (#{sent[3].inspect})")
+  shout = +"ab"
+  raised = begin
+    ExtProbe.twice(shout, ArgumentError.new("from the extension"))
+  rescue ArgumentError => e
+    e.message
+  end
+  errors += check.call(raised == "from the extension" && shout == "AB" && sent[4] == "M 4660 1 o1:m:0 n s6162 o2:o:3\n",
+                       "a changed argument and the extension's exception come back (#{raised.inspect}, #{shout})")
   Win32API::Host.transport = nil
 
   viewport = RGSS::Viewport.new(RGSS::Rect.new(0, 0, 640, 480))

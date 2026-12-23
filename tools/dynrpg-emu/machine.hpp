@@ -2,6 +2,7 @@
 // PE loader, and traps where guest code calls out to the host. The CPU is
 // tiny386 (3rd/tiny386).
 #pragma once
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -99,6 +100,8 @@ class Machine {
   uint32_t reg(Register which) const;
   void set(Register which, uint32_t value);
   void stop(const std::string& why);  // from a trap: abandons the callback
+  // From a trap: time that does not count towards the callback's limit.
+  void waited(std::chrono::steady_clock::duration time) { waited_ += time; }
 
  private:
   struct Range {
@@ -138,4 +141,6 @@ class Machine {
   std::vector<std::pair<uint32_t, uint32_t>> images_;
   uint32_t next_;
   std::string error_;
+  int depth_ = 0;  // nested call()s
+  std::chrono::steady_clock::duration waited_{};
 };
