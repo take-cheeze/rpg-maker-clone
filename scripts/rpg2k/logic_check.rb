@@ -22309,6 +22309,34 @@ check 'an HP-range action only fires inside its window' do
   eq true, enemy_entry([act], nil, foe: hurt)[:defend], 'below 50% it fires'
 end
 
+check 'an SP-range action only fires inside its window' do
+  # Mirror of the HP-range check, through the same within_percent? helper:
+  # only valid below 50% SP; with no other valid action the enemy falls
+  # back to a plain attack, so the guard appearing is the signal.
+  act = enemy_action(kind: 0, basic: 2, condition_type: 5,
+                     condition_param1: 0, condition_param2: 50)
+  full = combatant_mp('Slime', 40, 0, 5, 500, 100)
+  ok enemy_entry([act], nil, foe: full)[:defend].nil?, 'at full SP it does not fire'
+  drained = combatant_mp('Slime', 40, 0, 5, 500, 100)
+  drained.mp = 10                                # 10% of 100
+  eq true, enemy_entry([act], nil, foe: drained)[:defend], 'below 50% SP it fires'
+end
+
+check 'a fatigue-range action reads the party fatigue' do
+  # COND_FATIGUE ranges over Game::Battle#fatigue (HP two thirds, SP one
+  # third): a full party reads 0, a downed party 67, so the same guard
+  # fires only once the party is tired enough.
+  act = enemy_action(kind: 0, basic: 2, condition_type: 7,
+                     condition_param1: 50, condition_param2: 100)
+  ok enemy_entry([act])[:defend].nil?, 'a fresh party (fatigue 0) does not fire it'
+  tired = combatant_mp('Hero', 40, 0, 20, 500, 10)
+  tired.hp = 1                                   # fatigue 65 (near-down HP, full SP)
+  b = ai_battle([act], nil, hero: tired)
+  b.begin_round
+  b.step_action                                 # drain the hero's turn first
+  eq true, b.step_action[:defend], 'a tired party (fatigue 65) fires it'
+end
+
 check 'a switch-gated action reads the live switch through the AI env' do
   st = new_state
   ai = Game::EnemyAi.new(nil, st)
