@@ -4169,12 +4169,10 @@ module Game
         # is unconditionally true (`Item::IsTargetValid` ignores the
         # target's state entirely), so a status-curing item (an Antidote,
         # say) used on a downed ally could still reach here without
-        # reviving it. Currently unreachable in practice:
-        # `Scene::Battle#battle_ally_targets` excludes every dead ally from
-        # item/skill targeting in battle at all (a separate,
-        # already-documented deferred gap) -- fixed here anyway as defense
-        # in depth in this shared method itself, not only at the outer
-        # target-selection layer.
+        # reviving it. Live, not defense in depth alone: the ally picker
+        # offers the whole roster for plain medicines and for
+        # Death-curing skills, so a non-revive item can be aimed at a
+        # downed ally and reach this branch without reviving it.
         cures_death = (cmd[:cured] || []).include?(Game::States::DEATH_ID)
         target.hp = [target.hp + hp, target.max_hp].min if hp > 0 && !was_dead && skill_effect_hits?(cmd)
         target.mp = [before_mp + mp, target.max_mp].min if mp > 0 && target.max_mp && skill_effect_hits?(cmd) && (!was_dead || cures_death)
