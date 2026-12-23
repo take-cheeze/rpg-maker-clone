@@ -21020,6 +21020,36 @@ check 'the fatigue page condition tests the window' do
   eq true, BP.active?(cond, st.switches, st.variables, b)
 end
 
+check 'advance_gauges charges faster battlers sooner, and only in gauge battles' do
+  # sum_agi = (20 + 5) * 100 = 2500, so the hero gains 300000 / (2500 / 21)
+  # = 2521 per frame and the foe 300000 / (2500 / 6) = 721 -- the shared
+  # sum decides each share, so the faster battler fills first.
+  hero = combatant('Hero', 40, 0, 20, 500)
+  foe = combatant('Slime', 40, 0, 5, 500)
+  turn_based = Game::Battle.new([hero], [foe], Game::Rng.new(1))
+  turn_based.advance_gauges(10)
+  eq 0, hero.gauge, 'a turn-based battle never charges'
+  bat = Game::Battle.new([hero], [foe], Game::Rng.new(1), battle_type: 2)
+  200.times { bat.advance_gauges }
+  eq Game::Battle::GAUGE_MAX, hero.gauge, 'the faster hero fills and clamps'
+  ok foe.gauge < Game::Battle::GAUGE_MAX, 'the slower foe is still charging'
+  eq hero, bat.pop_ready, 'the ready hero is popped first'
+  eq 0, hero.gauge, 'popping resets its gauge'
+  eq nil, bat.pop_ready, 'nobody else is ready yet'
+end
+
+check 'begin_gauge_turn primes a single-battler queue and bumps its turn counter' do
+  hero = combatant('Hero', 40, 0, 20, 500)
+  bat = Game::Battle.new([hero], [combatant('Slime', 40, 0, 5, 500)],
+                         Game::Rng.new(1), battle_type: 2)
+  hero.gauge = Game::Battle::GAUGE_MAX
+  bat.begin_gauge_turn(hero)
+  eq 0, hero.gauge, 'the gauge is spent by the turn'
+  eq 1, hero.turns_taken, 'and its per-battler turn counter ticked once'
+  eq [hero], bat.instance_variable_get(:@queue), 'the queue holds only the acting battler'
+  eq 0, bat.turn, 'a gauge battle has no rounds -- the global turn stays 0'
+end
+
 check 'BattlePage.select_all returns every matching page in order' do
   b = battle_with
   st = new_state
