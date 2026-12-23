@@ -307,3 +307,25 @@ assert 'Tyrano shim effect calls complete after its duration' do
     assert_equal 1, MV::JS.eval("__ei")
   end
 end
+
+assert 'Tyrano shim estimates rects for unlayouted event-setting links' do
+  if Tyrano.js_available?
+    MV::JS.eval(Tyrano::JQUERY_SHIM_JS)
+    MV::JS.eval("var __host = $('<div/>').css({position:'absolute',left:'10px',top:'20px',width:'400px',height:'100px'});")
+    MV::JS.eval("var __p = $('<p/>'); __host.append(__p); $('body').append(__host);")
+    MV::JS.eval("var __a = $('<span class=\"event-setting-element\">AAA</span>').css({fontSize:'20px',lineHeight:'24px'});")
+    MV::JS.eval("var __b = $('<span class=\"event-setting-element\">BBB</span>').css({fontSize:'20px',lineHeight:'24px'});")
+    MV::JS.eval("__p.append(__a); __p.append(__b);")
+    ax = MV::JS.eval("__a[0].getBoundingClientRect().left")
+    bx = MV::JS.eval("__b[0].getBoundingClientRect().left")
+    aw = MV::JS.eval("__a[0].getBoundingClientRect().width")
+    by = MV::JS.eval("__b[0].getBoundingClientRect().top")
+    assert_true ax.to_f >= 10.0
+    assert_true bx.to_f > ax.to_f
+    assert_true aw.to_f > 0
+    assert_true by.to_f >= 20.0
+    hit = MV::JS.eval("(function(){var r=__b[0].getBoundingClientRect();var x=r.left+2;var y=r.top+2;var hits=document.elementsFromPoint(x,y);for(var i=0;i<hits.length;i++){if(hits[i]===__b[0]) return 'b'; if(hits[i]===__a[0]) return 'a';} return 'none';})()")
+    assert_equal 'b', hit
+    MV::JS.eval("__host.remove();")
+  end
+end

@@ -1,0 +1,1 @@
+- **Tyrano (mvjs)**: estimate bounding rects for unlayouted `.event-setting-element` text links from inline text flow so point hit-testing can target individual `[link]` choices.
