@@ -1082,8 +1082,6 @@ module Game
     def transform?; @kind == KIND_TRANSFORM; end
     def basic?;     @kind == KIND_BASIC; end
 
-    private
-
     def int_of(row, name, dflt)
       return dflt unless LCF.field?(row, name)
       v = row[name]
@@ -1093,6 +1091,8 @@ module Game
     def bool_of(row, name)
       LCF.field?(row, name) && row[name] ? true : false
     end
+    private :int_of
+    private :bool_of
   end
 
   # A single enemy instantiated from the database (chunk 14) for a battle: its
@@ -1345,8 +1345,6 @@ module Game
       end
     end
 
-    private
-
     # Members that actually took part and fell -- see the comment on
     # #total_exp/#total_gold/#drops above for why `hidden` is the right (and
     # only available) proxy for "dead" at this call site.
@@ -1384,6 +1382,9 @@ module Game
         non_hidden -= 1
       end
     end
+    private :live_members
+    private :build_member
+    private :apply_appear_randomly
   end
 
   # A turn-stepped auto-battle that decides an Enemy Encounter by the combatants'

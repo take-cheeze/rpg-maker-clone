@@ -1,0 +1,1 @@
+- Replace 14 collision-free bare `private` blocks across `mruby-lcf`, `mruby-rgss`, and `mruby-rpg2k` with explicit one-symbol-per-line `private :sym` calls so those classes leave `sh.visibility_scopes` (`direct_static_sends`: `10,228 → 10,254`, `nb4`: `2,942 → 2,916`, FLASH +960 B, RAM +0 B, QSPI +3,656 B).

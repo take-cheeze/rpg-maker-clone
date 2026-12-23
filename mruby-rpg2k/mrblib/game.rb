@@ -3733,8 +3733,6 @@ module Game
       anim == 0 ? 1 : anim
     end
 
-    private
-
     # The battle-command list the actor's current class (or, class-less, its
     # database row) defines. An edition / fixture row without the field yields
     # the RPG2003 default of Row alone. Only ever called once an actual
@@ -3840,6 +3838,12 @@ module Game
       return nil unless LCF.field?(@db, :job) && @db[:job]
       @db[:job][id]
     end
+    private :class_battle_commands
+    private :calc_exp
+    private :db_exp_param
+    private :curve_row
+    private :set_class_id
+    private :class_row_for
   end
 
   # Every actor the game has instantiated, keyed by database id — RPG_RT's
@@ -6321,7 +6325,6 @@ module Game
     def set_lower(x, y, tile_id); set_tile(@lower, x, y, tile_id); end
     def set_upper(x, y, tile_id); set_tile(@upper, x, y, tile_id); end
 
-    private
     # `y` filled in alongside the `x` an earlier round already certified:
     # both only ever arrive as one coordinate *pair*, from the very same
     # call site -- `#set_lower`/`#set_upper` forward their own `(x, y)`
@@ -6358,6 +6361,8 @@ module Game
       table = @substitutions[index]
       table.empty? ? id : (table[id] || id)
     end
+    private :set_tile
+    private :tile
   end
 
   # A tiny deterministic pseudo-random generator. `Kernel#rand` does exist in
@@ -7644,8 +7649,6 @@ module Game
         nil
       end
 
-      private
-
       # The record of #load's list with this id (a binary search: a Hash of them would cost more than they do).
       def loaded(id)
         lo = 0
@@ -7664,6 +7667,7 @@ module Game
         end
         nil
       end
+      private :loaded
     end
 
     # Load the auto-start and parallel common events from the database into
@@ -8128,9 +8132,9 @@ module Game
       block_rects(0, block_count_through(@frame))
     end
 
+    # Pixel rects for block indices `[from, to)` in reveal order.
     private
 
-    # Pixel rects for block indices `[from, to)` in reveal order.
     def block_rects(from, to)
       cols = block_grid_cols
       block_order[from...to].map do |i|

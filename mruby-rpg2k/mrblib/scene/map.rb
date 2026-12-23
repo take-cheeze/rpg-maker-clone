@@ -566,8 +566,6 @@ class RPG2k
           value
         end
 
-        private
-
         # width * height * 4: the ARGB8888 size, so an upper bound -- a
         # palette image is held at one byte per pixel until something draws
         # into it (mruby-rgss/src/lib.cxx, promote_to_direct), and only then
@@ -612,6 +610,10 @@ class RPG2k
           @stamp = 0
           keys.each { |k| @used[k] = (@stamp += 1) }
         end
+        private :bitmap_bytes
+        private :evict_lru_until_within_budget
+        private :touch
+        private :renumber_stamps
       end
 
       # Per-category caps for the named-graphic caches below (see #initialize),

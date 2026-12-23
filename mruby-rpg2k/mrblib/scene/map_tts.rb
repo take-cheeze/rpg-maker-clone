@@ -8,8 +8,6 @@
 class RPG2k
   module Scene
     class Map < Base
-      private
-
       # Read a page's plain, fully-expanded text aloud (variables and actor
       # names already substituted, colour/pacing control codes already
       # stripped -- see `plain` in #open_message/#append_choice_lines) as the
@@ -25,6 +23,7 @@ class RPG2k
         text = plain_lines.join("\n")
         RGSS::Tts.speak(text) unless text.strip.empty?
       end
+      private :speak_message
     end
   end
 end

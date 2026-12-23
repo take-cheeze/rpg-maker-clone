@@ -257,8 +257,6 @@ module Game
         [name, params]
       end
 
-      private
-
       def blank?(c)
         c == ' ' || c == "\t" || c == "\n" || c == "\r"
       end
@@ -314,6 +312,11 @@ module Game
         v = e > 0 ? v * (10**e) : v / (10**-e)
         neg ? -v : v
       end
+      private :blank?
+      private :make_param
+      private :reference
+      private :numeric?
+      private :to_int
     end
   end
 end
