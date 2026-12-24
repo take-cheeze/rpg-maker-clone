@@ -6975,6 +6975,7 @@ class RPG2k
       end
 
       def maniac_tileset; @map ? @map.chipset_id : 0 end
+      public :maniac_save, :maniac_load, :maniac_save_info, :maniac_tileset
 
       # A picture's image, or nil: the whole sheet, without its tone unless +toned+.
       def maniac_picture_source(pic, toned)

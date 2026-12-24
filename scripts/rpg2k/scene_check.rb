@@ -30906,6 +30906,11 @@ check 'Enemy Encounter scene: moving through the command and item lists redraws 
   assert_contents_disposed(last, 'closing the item list')
 end
 
+check 'what the Maniac Patch asks of the map is public, or its commands do nothing' do
+  hidden = RPG2k::Scene::Map.private_instance_methods(false).select { |m| m.to_s.start_with?('maniac_') }
+  eq [], hidden
+end
+
 if $failures.zero?
   puts "rpg2k scene check: #{$checks} checks passed"
   exit 0
