@@ -191,6 +191,7 @@ struct Requests {
                : reinterpret_cast<DWORD>(actor_record(ACTORS_GLOBAL, id));
   }
   void on_screen(const char* hex) { drawing.show(hex); }
+  void on_screen_rows(const char* rows) { drawing.show_rows(rows); }
   bool wants_screen() const { return drawing.used(); }
   std::vector<std::string> drawn() { return drawing.drawn(); }
   bool wants_frames() const {

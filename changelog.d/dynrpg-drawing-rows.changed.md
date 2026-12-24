@@ -1,0 +1,1 @@
+- **DynRPG plugins that draw** cost less per frame: the engine sends them only the rows of the screen that changed.

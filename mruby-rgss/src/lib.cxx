@@ -3313,23 +3313,54 @@ mrb_value bmp_set_rgba(mrb_state* M, V) {
   return mrb_true_value();
 }
 
-// RGSS.bitmap_hex565(bitmap) -> its pixels, top row first, as RPG_RT's 16-bit
-// screen holds them (5 bits red, 6 green, 5 blue), 4 hex digits each: what a
-// DynRPG plugin draws over (tools/dynrpg-host/drawing.hpp).
-mrb_value bmp_hex565(mrb_state* M, V) {
-  V bitmap;
-  mrb_get_args(M, "o", &bitmap);
-  Bitmap& b = bmp_self(M, bitmap);
-  std::string out(static_cast<size_t>(b.width) * b.height * 4, '\0');
-  char* p = &out[0];
-  for (mrb_int y = 0; y < b.height; ++y)
-    for (mrb_int x = 0; x < b.width; ++x) {
-      int r = 0, g = 0, bl = 0, a = 0;
-      bmp_read(b, x, y, r, g, bl, a);
-      const unsigned v = (r & 0xF8) << 8 | (g & 0xFC) << 3 | bl >> 3;
+gfx::Display* get_display(mrb_state* M);
+
+// RGSS.screen_hex565(whole) -> the rendered screen for a DynRPG plugin to draw
+// over (tools/dynrpg-host/drawing.hpp), as RPG_RT's 16-bit screen holds it (5
+// bits red, 6 green, 5 blue), 4 hex digits a pixel: "I <pixels>", top row
+// first, or without `whole` "U <row> <pixels> ..." with the rows that changed
+// since the last one. nil where the screen cannot be captured.
+mrb_value rgss_screen_hex565(mrb_state* M, V) {
+  static std::vector<uint16_t> sent;
+  bool whole;
+  mrb_get_args(M, "b", &whole);
+  gfx::Snapshot snap;
+  if (!gfx::can_snapshot())
+    return mrb_nil_value();
+  {
+    PixelGcHold hold;
+    if (gfx::snapshot_take(get_display(M), snap) != gfx::SnapResult::kOk)
+      return mrb_nil_value();
+  }
+  const size_t w = snap.w, h = snap.h;
+  if (sent.size() != w * h) {
+    sent.assign(w * h, 0);
+    whole = true;
+  }
+  std::string out = whole ? "I " : "U";
+  out.reserve(whole ? w * h * 4 + 2 : 4096);
+  std::vector<uint16_t> row(w);
+  for (size_t y = 0; y < h; ++y) {
+    const uint8_t* from = snap.data + y * snap.stride;
+    for (size_t x = 0; x < w; ++x, from += 4)
+      row[x] = (from[2] & 0xF8) << 8 | (from[1] & 0xFC) << 3 | from[0] >> 3;
+    uint16_t* const was = &sent[y * w];
+    if (!whole) {
+      if (!std::memcmp(was, row.data(), w * 2))
+        continue;
+      out += ' ';
+      out += std::to_string(y);
+      out += ' ';
+    }
+    std::memcpy(was, row.data(), w * 2);
+    const size_t at = out.size();
+    out.resize(at + w * 4);
+    char* p = &out[at];
+    for (const uint16_t v : row)
       for (int shift = 12; shift >= 0; shift -= 4)
         *p++ = "0123456789abcdef"[v >> shift & 15];
-    }
+  }
+  gfx::snapshot_release(snap);
   return mrb_str_new(M, out.data(), out.size());
 }
 
@@ -13853,7 +13884,7 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
 #endif
 #ifdef RGSS_PLUGIN_HOST
   mrb_define_module_function(M, m, "bitmap_rgba", bmp_rgba, MRB_ARGS_REQ(1));
-  mrb_define_module_function(M, m, "bitmap_hex565", bmp_hex565,
+  mrb_define_module_function(M, m, "screen_hex565", rgss_screen_hex565,
                              MRB_ARGS_REQ(1));
   mrb_define_module_function(M, m, "bitmap_put_hex565", bmp_put_hex565,
                              MRB_ARGS_REQ(4));

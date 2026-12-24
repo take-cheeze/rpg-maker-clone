@@ -18,17 +18,13 @@ module Game
       @shown = []
 
       class << self
-        # The screen without the overlay, or nil where it cannot be read.
-        def capture
-          return nil unless RGSS.respond_to?(:bitmap_hex565)
+        # The host's `I` line with the screen without the overlay, or, once it has one, a `U` line with the rows that
+        # changed. Nil where the screen cannot be read.
+        def capture(whole)
+          return nil unless RGSS.respond_to?(:screen_hex565)
 
           @sprite.visible = false if @sprite
-          screen = RGSS::Graphics.snap_to_bitmap
-          return nil unless screen
-
-          hex = RGSS.bitmap_hex565(screen)
-          screen.dispose
-          hex
+          RGSS.screen_hex565(whole)
         end
 
         # `runs` of pixels as "y x hex".
@@ -67,6 +63,7 @@ module Game
       @heroes_sent = false
       @frames = false
       @screen = false
+      @screen_sent = false
       @state = nil
       @warned_flags = false
       @revisions = nil
@@ -115,6 +112,7 @@ module Game
           @heroes_sent = false
           @frames = false
           @screen = false
+          @screen_sent = false
           @revisions = nil
           @wants = ''
           @monsters = {}
@@ -230,9 +228,10 @@ module Game
           state = @state
           return Overlay.hide unless scene && (state || scene == TITLE)
 
-          screen = @screen ? Overlay.capture : nil
+          screen = @screen ? Overlay.capture(!@screen_sent) : nil
+          @screen_sent = true if screen
           @drawn = []
-          action = "#{"I #{screen}\n" if screen}T #{scene}\n"
+          action = "#{"#{screen}\n" if screen}T #{scene}\n"
           if state
             request('', action, state.variables, state.switches, state.party)
           else

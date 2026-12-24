@@ -182,7 +182,8 @@ void answer_event_line(Game& game, const std::string& request) {
 // HERO_FIELDS, then max HP, max MP, attack, defense, intelligence and agility
 // in all), `P id...` (the party in order), `N` (new game), `W slot` (the game
 // was saved), `O slot` (a save was loaded), `I hex` (the screen for the next
-// frame, see Drawing::show), `T scene` (a frame), `C eventId
+// frame, see Drawing::show), `U y hex...` (the same screen as the last but for
+// these rows), `T scene` (a frame), `C eventId
 // text` (a comment, with `%`, CR and LF as `%XX`), `Q` (the title screen), `Y
 // 0|1 name` (the System or System2 graphic), `J key...` (the keys held down, as
 // Windows numbers them), `M slot number...` (a monster, see on_monster; none
@@ -286,6 +287,8 @@ void answer_requests(Game& game) {
       }
     } else if (line[0] == 'I' && line[1] == ' ') {
       game.on_screen(line.c_str() + 2);
+    } else if (line[0] == 'U' && (line[1] == ' ' || !line[1])) {
+      game.on_screen_rows(line.c_str() + 1);
     } else if (line == "R") {
       game.on_clear();
       variables = game.variables();

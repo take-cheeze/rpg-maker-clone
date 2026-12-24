@@ -261,25 +261,33 @@ class Drawing {
 
   // The game's screen for the next frame, top row first, 4 hex digits a pixel.
   void show(const char* hex) {
-    shown_.resize(SCREEN_WIDTH * SCREEN_HEIGHT);
-    for (uint16_t& pixel : shown_) {
-      pixel = 0;
-      for (int i = 0; i < 4 && *hex; ++i, ++hex)
-        pixel =
-            pixel << 4 | (*hex <= '9' ? *hex - '0' : (*hex | 32) - 'a' + 10);
+    sent_.resize(SCREEN_WIDTH * SCREEN_HEIGHT);
+    read_pixels(hex, sent_.data(), sent_.size());
+    put_screen();
+  }
+
+  // The same as the last one but for these rows, as "y hex" one after another.
+  void show_rows(const char* rows) {
+    sent_.resize(SCREEN_WIDTH * SCREEN_HEIGHT);
+    while (*rows) {
+      char* hex;
+      const unsigned long y = strtoul(rows, &hex, 10);
+      if (hex == rows || y >= unsigned(SCREEN_HEIGHT))
+        break;
+      rows = read_pixels(hex + (*hex == ' '), &sent_[y * SCREEN_WIDTH],
+                         SCREEN_WIDTH);
     }
-    for (int y = 0; y < SCREEN_HEIGHT; ++y)
-      m.write(row(y), &shown_[size_t(y) * SCREEN_WIDTH], 2 * SCREEN_WIDTH);
+    put_screen();
   }
 
   // The runs of pixels drawn since show(), as "y x hex" lines; none without it.
   std::vector<std::string> drawn() {
     std::vector<std::string> lines;
-    if (shown_.empty())
+    if (!shown_)
       return lines;
     uint16_t now[SCREEN_WIDTH];
     for (int y = 0; y < SCREEN_HEIGHT; ++y) {
-      const uint16_t* was = &shown_[size_t(y) * SCREEN_WIDTH];
+      const uint16_t* was = &sent_[size_t(y) * SCREEN_WIDTH];
       m.read(row(y), now, sizeof(now));
       if (!memcmp(now, was, sizeof(now)))
         continue;
@@ -295,7 +303,7 @@ class Drawing {
         lines.push_back(line);
       }
     }
-    shown_.clear();
+    shown_ = false;
     return lines;
   }
 
@@ -544,6 +552,26 @@ class Drawing {
 
   Memory& m;
   uint32_t canvas_ = 0, pixels_ = 0, graphic_ = 0;
+  // Up to `count` pixels; returns where their digits end.
+  static const char* read_pixels(const char* hex,
+                                 uint16_t* pixels,
+                                 size_t count) {
+    for (; count; --count, ++pixels) {
+      *pixels = 0;
+      for (int i = 0; i < 4 && *hex > ' '; ++i, ++hex)
+        *pixels =
+            *pixels << 4 | (*hex <= '9' ? *hex - '0' : (*hex | 32) - 'a' + 10);
+    }
+    return hex;
+  }
+
+  void put_screen() {
+    for (int y = 0; y < SCREEN_HEIGHT; ++y)
+      m.write(row(y), &sent_[size_t(y) * SCREEN_WIDTH], 2 * SCREEN_WIDTH);
+    shown_ = true;
+  }
+
   bool used_ = false;
-  std::vector<uint16_t> shown_;
+  std::vector<uint16_t> sent_;  // the game's screen, without the plugins' part
+  bool shown_ = false;          // it is this frame's
 };
