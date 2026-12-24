@@ -8815,8 +8815,9 @@ mrb_value spr_update(mrb_state* M, mrb_value self) {
   return self;
 }
 
-// RGSS Sprite#blend_type= (0 normal, 1 add, 2 subtract) maps onto the sprite
-// node's blend mode, which the backend uses when drawing it over the scene.
+// RGSS Sprite#blend_type= (0 normal, 1 add, 2 subtract, and this engine's own 8
+// multiply and 9 overlay) maps onto the sprite node's blend mode, which the
+// backend uses when drawing it over the scene.
 mrb_value spr_set_blend_type_native_body(mrb_state* M,
                                          mrb_value self,
                                          mrb_int t) {
@@ -8825,6 +8826,10 @@ mrb_value spr_set_blend_type_native_body(mrb_state* M,
     mode = gfx::Blend::kAdd;
   else if (t == 2)
     mode = gfx::Blend::kSubtract;
+  else if (t == 8)
+    mode = gfx::Blend::kMultiply;
+  else if (t == 9)
+    mode = gfx::Blend::kOverlay;
   gfx::Node* obj = obj_require(M, self);
   gfx::sprite_set_blend(obj, mode);
   mrb_iv_set(M, self, MRB_IVSYM(blend_type), mrb_fixnum_value(t));
