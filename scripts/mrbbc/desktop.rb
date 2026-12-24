@@ -170,24 +170,6 @@ closed_owner_srcs = gem_srcs + native_headers.call(native_dirs) + Dir["#{ROOT}/s
                     Dir["#{COMPAT}/*.{h,cpp}"].sort
 File.write(File.join(work, 'native_owners.txt'), native_owners_of.call(closed_owner_srcs).join("\n") + "\n")
 closed_flags_owners = "--native-owners=#{File.join(work, 'native_owners.txt')}"
-# TYPE_FLOW: every name the C sources spell, as a string or a symbol, may be a call of a method with arguments the lowering does
-# not see, and every `@name` a store (mrbbc_lower --native-names).
-native_names_of = lambda do |paths|
-  src = paths.map { |path| File.read(path) }.join("\n")
-  names = src.scan(/"(@?[A-Za-z_][A-Za-z0-9_]*[?!=]?)"/).flatten
-  { '' => '', '_Q' => '?', '_B' => '!', '_E' => '=' }.each do |suffix, mark|
-    names += src.scan(/MRB_SYM#{suffix}\(\s*(\w+)\s*\)/).flatten.map { |n| n + mark }
-  end
-  names += src.scan(/MRB_IVSYM\(\s*(\w+)\s*\)/).flatten.map { |n| "@#{n}" }
-  names.uniq.sort
-end
-File.write(File.join(work, 'native_names.txt'), native_names_of.call(closed_owner_srcs).join("\n") + "\n")
-# The engine whose objects only its own Ruby makes and changes (no native, no Marshal.load, not the XP world), and the closed
-# world's other engines, which never hold one. A new engine that does hold one must not be in the second list.
-TYPE_FLOW_IN = %w[RPG2k RPG2k3 Game LCF].freeze
-TYPE_FLOW_APART = %w[Dante98 MV MZ Tyrano Renpy RenpyVN RPGU2U U2u Wolf WolfRPG].freeze
-type_flow_flags = ["--native-names=#{File.join(work, 'native_names.txt')}"] +
-                  TYPE_FLOW_IN.map { |m| "--type-flow-in=#{m}" } + TYPE_FLOW_APART.map { |m| "--type-flow-apart=#{m}" }
 # scripts/mrbbc/gem_test.rb lowers the gems' tests against the same natives
 File.write(File.join(work, 'natives.txt'), closed_natives.join("\n"))
 File.write(File.join(xp_work, 'natives.txt'), xp_natives.join("\n"))
@@ -232,7 +214,7 @@ modfn = modfn_h.scan(/^int nfcx_modfn_(lcf_(\w+))\(MV\* ret,\s+([^)]*)\);/)
 raise 'nfcx_modfn_shims.h has a declaration not of the form read here' unless modfn.size == modfn_h.scan(/^int /).size
 File.write(File.join(work, 'module_natives.txt'), modfn.join("\n") + "\n")
 closed_flags << "--module-natives=#{File.join(work, 'module_natives.txt')}"
-closed_flags.push(closed_flags_owners, *type_flow_flags) unless ENV['RPGMAKER_MRBBC_NATIVE_OWNERS'] == '0'
+closed_flags << closed_flags_owners unless ENV['RPGMAKER_MRBBC_NATIVE_OWNERS'] == '0'
 # No native here has a name like `size` or `<<` on Array, String or Hash, so those need no lookup; the runtime refuses a native
 # that breaks this. (Not in the browser's world, which is lowered for size.)
 closed_flags << '--no-core-natives' unless WASM
