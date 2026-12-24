@@ -163,6 +163,7 @@ if(EMSCRIPTEN)
     )
   endif()
   target_link_options(mruby INTERFACE
+                      "--pre-js=${CMAKE_CURRENT_SOURCE_DIR}/src/dll_host_page.js"
                       "--pre-js=${CMAKE_CURRENT_SOURCE_DIR}/src/mrbbc_page.js")
 else()
   # nfcast-rb finds the runtime's functions with dlsym: the archive is linked

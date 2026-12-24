@@ -21,6 +21,7 @@ const loadXpTools = async () => {
 };
 Module['rpgStartGame'] = async () => {
   if (xpGame()) await loadXpTools();
+  if (xpGame() || FS.analyzePath('/game/RPG_RT.ldb').exists) await Module['loadDllHost']();
   await rpgCall('rpg_start_game')();
   return wasmExports['rpg_start_status']();
 };

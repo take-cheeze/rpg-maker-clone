@@ -25,7 +25,11 @@ const std::chrono::seconds CALL_TIMEOUT(10);
 const int SLICE = 10000;  // instructions or blocks between looks at the clock
 
 // Guest addresses are sparse, so they are paged onto this much host memory.
+#ifdef PLUGIN_HOST_PAGE
+const uint32_t PHYSICAL_SIZE = 0x8000000;
+#else
 const uint32_t PHYSICAL_SIZE = 0x10000000;
+#endif
 const uint32_t PAGE = 0x1000, DIRECTORY = PAGE;  // physical address of the PD
 const int PENTIUM = 6;
 const uint32_t CR0_PE = 1, CR0_MP = 2, CR0_NE = 0x20, CR0_PG = 0x80000000;

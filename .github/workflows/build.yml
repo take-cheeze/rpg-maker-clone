@@ -1124,7 +1124,7 @@ jobs:
           for f in wasm-build/index.html wasm-build/index.js wasm-build/index.wasm wasm-build/index.wasm.map \
                    wasm-build/index.data wasm-build/timidity.js wasm-build/timidity*.data \
                    wasm-build/asyncify/index.js wasm-build/asyncify/index.wasm wasm-build/asyncify/index.data \
-                   wasm-build/xp-tools.js wasm-build/xp-tools.wasm; do
+                   wasm-build/xp-tools.js wasm-build/xp-tools.wasm wasm-build/dll-host.js wasm-build/dll-host.wasm; do
             [ -f "$f" ] || continue
             size="$(stat -c%s "$f")"
             printf '%-34s %6.1f MiB\n' "${f#wasm-build/}" "$(echo "$size" | awk '{print $1/1048576}')"
@@ -1207,7 +1207,7 @@ jobs:
       # index.wasm.map enables source-mapped wasm stack traces. The timidity
       # files carry the MIDI patch set, and dropping them would publish a page
       # whose BGM is silent. asyncify/ is the page's fallback for a browser without JSPI, and xp-tools.* compiles an
-      # XP / VX game's scripts in the page.
+      # XP / VX game's scripts in the page. dll-host.* runs a game's Windows DLLs.
       - uses: actions/upload-artifact@v7
         with:
           name: wasm
@@ -1222,6 +1222,8 @@ jobs:
             wasm-build/asyncify/
             wasm-build/xp-tools.js
             wasm-build/xp-tools.wasm
+            wasm-build/dll-host.js
+            wasm-build/dll-host.wasm
           if-no-files-found: error
   # SL6806 (P20 Player) firmware: the Wio's world on nfcxx's mrbbc with app/sl6806's display and input, linked by
   # app/sl6806's Makefile, with the walk game's image. See app/sl6806/README.md.

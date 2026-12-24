@@ -3,8 +3,8 @@
 The `wasm` job in [`.github/workflows/build.yml`](../.github/workflows/build.yml)
 cross-compiles the runtime to WebAssembly on mrbbc and uploads the page
 (`index.html` + `index.js` + `index.wasm`, plus the `index.wasm.map` source
-map, the Asyncify fallback in `asyncify/` for a browser without JSPI, and the XP / VX script compiler
-`xp-tools.*`) as the `wasm` build artifact. Two downstream jobs publish that artifact:
+map, the Asyncify fallback in `asyncify/` for a browser without JSPI, the XP / VX script compiler
+`xp-tools.*`, and the emulator for games' DLLs `dll-host.*`) as the `wasm` build artifact. Two downstream jobs publish that artifact:
 
 | Job | Trigger | Destination | URL |
 | --- | --- | --- | --- |
