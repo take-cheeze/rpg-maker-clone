@@ -24917,6 +24917,58 @@ check 'battle_usable? by item type: only medicines and occasion-gated kinds' do
   ok !st.party.battle_usable?(10), 'a field-only medicine is not'
 end
 
+# The remaining #battle_usable? gates the type sweep above does not reach:
+# holding none of an item, a battle-occasion switch item (the positive half
+# of the switch-flag check above), and a special / use_skill item whose
+# skill_id names no skill row at all -- #battle_skill? degrades nil to
+# unusable, so neither can slip through as an inert medicine cast.
+check 'battle_usable? needs a held copy, a battle-occasion switch, and a real invoked skill' do
+  items = { 4 => fake_item(type: 10, switch_id: 3, occ_battle: true),  # battle switch
+            5 => fake_item(type: 6, rhp: 50),                            # medicine, never gained
+            6 => fake_item(type: 9, skill_id: 99),                       # special, dangling skill
+            7 => fake_item(type: 1, skill_id: 99, use_skill: true) }     # use_skill gear, dangling skill
+  st = item_party(items)
+  st.party.gain_item(4, 1)
+  st.party.gain_item(6, 1)
+  st.party.gain_item(7, 1)
+  ok st.party.battle_usable?(4), 'a battle-occasion switch item is battle-usable'
+  ok !st.party.battle_usable?(5), 'a medicine the party does not hold is not'
+  ok !st.party.battle_usable?(6), 'a special item with no skill row is not'
+  ok !st.party.battle_usable?(7), 'a use_skill item with no skill row is not'
+end
+
+# The effect-dispatch half of the use_skill split (see #use_skill_item_usable?
+# for why the usability gate above is type-unrestricted while this is not):
+# only a type-9 special item, or equipment (types 1-5) flagged use_skill,
+# invokes a skill. A medicine or switch item carrying the flag still reads
+# as its own type, and nil is never skill-invoking.
+check 'skill_invoking_item? only for special items and flagged equipment' do
+  st = item_party({})
+  ok st.party.skill_invoking_item?(fake_item(type: 9)), 'a special item always invokes'
+  (1..5).each do |t|
+    ok !st.party.skill_invoking_item?(fake_item(type: t)), "plain type #{t} equipment does not"
+    ok st.party.skill_invoking_item?(fake_item(type: t, use_skill: true)), "type #{t} with use_skill does"
+  end
+  ok !st.party.skill_invoking_item?(fake_item(type: 6, use_skill: true)), 'a medicine with use_skill does not'
+  ok !st.party.skill_invoking_item?(fake_item(type: 10, use_skill: true)), 'a switch item with use_skill does not'
+  ok !st.party.skill_invoking_item?(nil), 'nil is not skill-invoking'
+end
+
+# Deliberately unchanged since the first default-battle Item sweep: a plain
+# (non-ko_only) medicine aimed at a downed ally still reports its raw
+# recovery and cure here -- the was-dead guards in #apply_skill_hit decide
+# what actually lands, not this formula, and the picker offers the whole
+# roster for medicines. Only ko_only (pinned above) and actor_set
+# restrictions zero the result.
+check 'battle_item_command returns the raw recovery for a non-ko_only item on a downed target' do
+  items = { 5 => fake_item(type: 6, rhp: 20, rsp: 10, state_set: [1]) }
+  st = item_party(items)
+  target = combatant_mp('T', 0, 0, 5, 100, 30)
+  target.hp = 0
+  eq({ hp: 20, mp: 10, cured: [1] },
+     st.party.battle_item_command(st.party.db_item(5), target))
+end
+
 # -- summary ------------------------------------------------------------------
 
 if $failures.zero?

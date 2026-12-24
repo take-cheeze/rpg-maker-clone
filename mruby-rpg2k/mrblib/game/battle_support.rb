@@ -727,9 +727,10 @@ module Game
       it && (it[:type] == ITEM_SPECIAL || (it[:use_skill] && (1..5).cover?(it[:type])))
     end
 
-    # Whether item `id` can be used in battle: a medicine flagged occasion_battle
-    # the party actually holds, or a **special** item whose skill is battle-usable
-    # (the same deferral #field_usable? makes). Nepheshel's whole thrown-bomb line
+    # Whether item `id` can be used in battle: a medicine not flagged
+    # field-only (`occasion_field1`) that the party actually holds, a switch
+    # item flagged `occasion_battle`, or a **special** item whose skill is
+    # battle-usable (the same deferral #field_usable? makes). Nepheshel's whole thrown-bomb line
     # — 火炎玉, 爆裂玉, 氷結玉, 雷撃玉 and the rest — is special items, so this is
     # what puts them in the battle item list at all.
     #

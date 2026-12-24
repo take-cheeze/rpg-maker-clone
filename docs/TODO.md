@@ -27142,6 +27142,18 @@ not yet verified:
   (`expected 1, got 0`) before the fix.
 
 **Battle system (default)**
+- ✅ **Default-battle Item menu re-swept (2026-12-25).** The follow-up
+  closes the gaps the first sweep left: `#battle_usable?`'s held-copy
+  gate, the battle-occasion switch item's positive case, and special /
+  `use_skill` items whose `skill_id` names no skill row; model pins for
+  `#skill_invoking_item?` by type (only type 9, or types 1-5 flagged
+  `use_skill`); the raw recovery `#battle_item_command` reports for a
+  non-`ko_only` item on a downed target (pinned as deliberately
+  unchanged, the was-dead guards deciding what lands); and scene pins
+  for the empty-bag Buzzer and a `use_skill` weapon routing through
+  enemy target selection. No behaviour change; the stale comment
+  claiming medicines are gated on `occasion_battle` (they are gated on
+  `occasion_field1`) is corrected.
 - ✅ **Default-battle Item menu swept end to end (2026-12-23).** The
   cycle-#246 follow-up's open item (d) — `Game::Party#battle_items` /
   `#battle_skills` sorting by id and `#battle_items` dropping equipment —

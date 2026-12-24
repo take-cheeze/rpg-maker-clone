@@ -14122,6 +14122,63 @@ check 'Enemy Encounter scene: an all-ally skill item queues a volley on the rost
   eq BattleSkillItemScopesParty::ALL_ALLY_ID, cmd[:item_id]
 end
 
+# A use_skill-flagged weapon (type 1) invoking an enemy-scope attack
+# skill -- the equipment half of #skill_invoking_item?, where the bomb
+# checks above cover only type-9 special items. Same wiring as the bomb:
+# enemy target selection, real skill damage, free of SP. Consumption is
+# not asserted here: this stub's consume_item_use spends a copy, while a
+# real use_skill weapon is never consumed (see the logic check on it).
+class BattleUseSkillItemParty < BattleSkillItemParty
+  RUNE_ID = 6
+
+  def initialize(hurt: false)
+    super
+    @items[RUNE_ID] = 1
+  end
+
+  def db_item(id)
+    return OpenStruct.new(name: 'Rune Sword', type: Game::Actor::ITEM_WEAPON, use_skill: true, skill_id: 2) if id == RUNE_ID
+
+    super
+  end
+
+  def skill_invoking_item?(it)
+    return true if it.respond_to?(:type) && (1..5).cover?(it.type) && it.use_skill
+
+    super
+  end
+end
+
+check 'Enemy Encounter scene: a use_skill weapon routes to enemy target ' \
+      'selection and deals real damage, free of SP' do
+  ic = Game::Interpreter::Cmd
+  auto = page(trigger: 3)
+  auto.event_commands = battle_event_commands(ic)
+  scene = new_scene({ 1 => event(2, 2, auto) })
+  st = scene.instance_variable_get(:@state)
+  st.instance_variable_set(:@party, BattleUseSkillItemParty.new)
+  ui = battle_to_command(scene)
+
+  press_key(scene, RGSS::Input::DOWN) # Attack -> Skill
+  press_key(scene, RGSS::Input::DOWN) # Skill -> Defend
+  press_key(scene, RGSS::Input::DOWN) # Defend -> Item
+  press_key(scene, RGSS::Input::C)    # open the item list
+  eq :item, ui.phase
+  # Potion (id 5, row 0 col 0) -> Rune Sword (id 6, row 0 col 1)
+  press_key(scene, RGSS::Input::RIGHT)
+  press_key(scene, RGSS::Input::C)    # choose the Rune Sword
+  eq :target, ui.phase, 'a use_skill weapon prompts for an enemy, not an ally'
+
+  foe_hp = ui.foes.first.hp
+  press_key(scene, RGSS::Input::C)    # confirm the first foe -> round animates
+  eq :animate, ui.phase
+  scene.update                        # the Hero's action lands
+  eq 25, foe_hp - ui.foes.first.hp, 'the skill\'s real damage landed'
+  eq 10, ui.allies.first.mp, 'the caster\'s own MP is untouched -- the item paid, not the caster'
+  ok ui.battle.log.first[:item_id] == BattleUseSkillItemParty::RUNE_ID,
+     "the log entry carries the weapon's id"
+end
+
 # A party whose second member is already KO'd, carrying a scope-1
 # 蘇生専用 (ko_only) revive item -- Game::Party#battle_item_command's
 # per-target math is covered by rpg2k_logic_check; this stub only has to
@@ -14267,6 +14324,35 @@ check 'Enemy Encounter scene: opening Skill with nothing to cast plays Buzzer, '
   RGSS::Audio.reset_se
   press_key(scene, RGSS::Input::C)
   eq :command, ui.phase, 'no skill list opens'
+  eq 'Buzzer1', RGSS::Audio.se_calls.last[0], 'Buzzer plays instead of Decision'
+end
+
+# A party holding nothing at all: Item's own empty-list Buzzer, the
+# parallel of the empty Skill list pinned just above (#open_battle_item
+# buzzes instead of opening a list with no rows).
+class BattleNoItemParty < BattleMagicParty
+  def initialize(hurt: false)
+    super
+    @items = {}
+  end
+end
+
+check 'Enemy Encounter scene: opening Item with an empty bag plays Buzzer, ' \
+      'not Decision, and never opens the list' do
+  ic = Game::Interpreter::Cmd
+  auto = page(trigger: 3)
+  auto.event_commands = battle_event_commands(ic)
+  scene = new_scene({ 1 => event(2, 2, auto) })
+  st = scene.instance_variable_get(:@state)
+  st.instance_variable_set(:@party, BattleNoItemParty.new)
+  ui = battle_to_command(scene)
+
+  press_key(scene, RGSS::Input::DOWN)   # Attack -> Skill
+  press_key(scene, RGSS::Input::DOWN)   # Skill -> Defend
+  press_key(scene, RGSS::Input::DOWN)   # Defend -> Item
+  RGSS::Audio.reset_se
+  press_key(scene, RGSS::Input::C)
+  eq :command, ui.phase, 'no item list opens'
   eq 'Buzzer1', RGSS::Audio.se_calls.last[0], 'Buzzer plays instead of Decision'
 end
 
