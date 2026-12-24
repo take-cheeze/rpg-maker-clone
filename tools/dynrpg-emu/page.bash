@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the browser's DLL host, dll-host.js and dll-host.wasm (docs/dynrpg.md, docs/rgss-dll.md). Needs emcc and 3rd/tiny386.
+# Builds the browser's DLL host, dll-host.js and dll-host.wasm (docs/dynrpg.md, docs/rgss-dll.md). Needs emcc, ruby and 3rd/tiny386.
 # Given plugin DLLs, their code is translated and built in, as in build.bash.
 # Usage: tools/dynrpg-emu/page.bash <out-dir> [plugin.dll...]
 set -euo pipefail
@@ -11,10 +11,11 @@ out=$(cd "$1" && pwd)
 shift
 work=$out/dll-host-work
 mkdir -p "$work"
+ruby "$src/../dynrpg-host/font.rb" "$work/font.hpp"
 
 # OPT2 is off for wasm in the core, which then dumps the CPU on every trap.
 core_flags=(-O2 -w -DI386_ENABLE_FPU -DI386_ENABLE_MMX -DI386_ENABLE_SSE -DI386_ENABLE_SSE2 -DI386_OPT2 "-I$core")
-flags=(-std=c++17 -O2 -fexceptions -DPLUGIN_HOST_PAGE "-I$core")
+flags=(-std=c++17 -O2 -fexceptions -DPLUGIN_HOST_PAGE "-I$core" "-I$work")
 jobs=()
 compile() { "$@" & jobs+=($!); }
 compile emcc "${core_flags[@]}" -c -o "$work/fpu.o" "$src/x87.c"

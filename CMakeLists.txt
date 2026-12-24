@@ -747,6 +747,7 @@ if(EMSCRIPTEN)
       CONFIGURE_DEPENDS
       ${CMAKE_CURRENT_SOURCE_DIR}/tools/dynrpg-emu/*
       ${CMAKE_CURRENT_SOURCE_DIR}/tools/dynrpg-host/*.hpp
+      ${CMAKE_CURRENT_SOURCE_DIR}/tools/dynrpg-host/font.rb
       ${CMAKE_CURRENT_SOURCE_DIR}/tools/rgss-dll-host/*.?pp)
     add_custom_command(
       OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/dll-host.js

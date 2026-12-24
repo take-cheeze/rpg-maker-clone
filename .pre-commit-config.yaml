@@ -12,7 +12,8 @@ repos:
     # the pinned fork commit (mruby-stringio-native-getbyte), whose own context line 8 is
     # exactly this.
     - id: trailing-whitespace
-      exclude: "patches/.*\\.patch$"
+      # The DynRPG host's requests and answers end some lines with a space, before a text that is empty.
+      exclude: "patches/.*\\.patch$|^tools/dynrpg-host/hooks_(requests|answers)\\.txt$"
     - id: end-of-file-fixer
     - id: check-yaml
     - id: check-added-large-files

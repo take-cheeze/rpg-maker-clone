@@ -4,6 +4,7 @@
 #pragma once
 #include <cstdio>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -20,6 +21,20 @@ class Runtime {
 
   // printf's `format` with its arguments at guest address `args`.
   std::string format(uint32_t format_at, uint32_t args);
+
+  // The keys held down from now on, as Windows numbers them, and whether a
+  // plugin imports a function that tells of them.
+  void hold_keys(const std::vector<int>& keys) {
+    keys_.clear();
+    keys_.insert(keys.begin(), keys.end());
+  }
+  bool reads_keys() const {
+    for (const char* name :
+         {"GetKeyState", "GetAsyncKeyState", "GetKeyboardState"})
+      if (resolved_.count(name))
+        return true;
+    return false;
+  }
 
   // What LoadLibrary and GetModuleHandle give for a DLL's name (null: for the
   // program itself), and GetProcAddress for such a handle; 0 by default.
@@ -75,6 +90,7 @@ class Runtime {
   std::map<std::string, uint32_t> atoms_;
   std::map<uint32_t, std::vector<Found>> finds_;
   std::vector<uint32_t> tls_;
+  std::set<int> keys_;
   uint32_t token_ = 0, random_ = 1, tm_ = 0, unwind_ = 0, next_descriptor_ = 3;
   uint32_t iob_ = 0, errno_ = 0, last_error_ = 0, handle_ = 0x100;
 };

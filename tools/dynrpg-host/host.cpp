@@ -22,6 +22,7 @@ asm(".section .rpgrt,\"bw\"\n\t.space 0xCF000\n\t.text");
 #include "drawing.hpp"
 #include "layout.hpp"
 #include "protocol.hpp"
+#include "text.hpp"
 
 namespace {
 
@@ -68,6 +69,41 @@ struct Local {
   }
 } local;
 Drawing<Local> drawing(local);
+
+struct Loaded {
+  HMODULE module;
+  std::string name;
+};
+
+// The callbacks of every plugin (Hooks).
+struct Callbacks {
+  std::vector<Loaded> plugins;
+  std::vector<std::pair<HMODULE, std::string>> faulted;
+  FARPROC find(const Loaded& plugin, const char* name) const {
+    for (const auto& entry : faulted)
+      if (entry.first == plugin.module && entry.second == name)
+        return nullptr;
+    return GetProcAddress(plugin.module, name);
+  }
+  bool has(const char* name) const {
+    for (const Loaded& p : plugins)
+      if (find(p, name))
+        return true;
+    return false;
+  }
+  bool ask(const char* name, const std::vector<uint32_t>& arguments) {
+    return call(name, arguments, true);
+  }
+  void tell(const char* name, const std::vector<uint32_t>& arguments) {
+    call(name, arguments, false);
+  }
+
+ private:
+  // Until one returns false, which is the answer then. One that faults is not
+  // called again: some would every frame.
+  bool call(const char* name, std::vector<uint32_t> arguments, bool asking);
+} callbacks;
+Hooks<Local, Callbacks> battlers(local, callbacks);
 DWORD hero_methods[HERO_METHOD_COUNT];
 bool in_frame = false;
 
@@ -175,6 +211,12 @@ bool implemented(DWORD address, CONTEXT* ctx, DWORD& result) {
   if (hero_answer(address, reinterpret_cast<BYTE*>(ctx->Eax),
                   reinterpret_cast<char**>(ctx->Edx), result))
     return true;
+  uint32_t total = 0;
+  if (hero_total(address) >= 0 &&
+      battlers.monster_total(ctx->Eax, hero_total(address), total)) {
+    result = total;
+    return true;
+  }
   switch (address) {
     case 0x4027AC:
       reallocate(reinterpret_cast<void**>(ctx->Eax), ctx->Edx);
@@ -347,6 +389,32 @@ bool guarded(const char* name, F call, bool quiet = false) {
   return true;
 }
 
+bool Callbacks::call(const char* name,
+                     std::vector<uint32_t> arguments,
+                     bool asking) {
+  arguments.resize(6);  // the most a callback takes; more do no harm
+  in_frame = true;
+  bool go_on = true;
+  for (const Loaded& p : plugins) {
+    auto callback =
+        reinterpret_cast<uint32_t (*)(uint32_t, uint32_t, uint32_t, uint32_t,
+                                      uint32_t, uint32_t)>(find(p, name));
+    if (!callback || !go_on)
+      continue;
+    uint32_t result = 1;
+    const uint32_t* a = arguments.data();
+    if (!guarded(
+            name,
+            [&] { result = callback(a[0], a[1], a[2], a[3], a[4], a[5]); },
+            true))
+      faulted.emplace_back(p.module, name);
+    else if (asking && !(result & 0xFF))
+      go_on = false;
+  }
+  in_frame = false;
+  return go_on;
+}
+
 void* block() {
   return VirtualAlloc(nullptr, BLOCK, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
 }
@@ -358,8 +426,11 @@ bool map_rpg_rt() {
   // Elsewhere than 0x400000 the range is not ours: the image must be linked as
   // described at .rpgrt.
   if (here.AllocationBase != GetModuleHandleA(nullptr) ||
-      reinterpret_cast<DWORD>(here.AllocationBase) != 0x400000 ||
-      !VirtualProtect(reinterpret_cast<void*>(CODE_BEGIN),
+      reinterpret_cast<DWORD>(here.AllocationBase) != 0x400000)
+    return false;
+  for (int i = 0; i < HERO_METHOD_COUNT; ++i)
+    reinterpret_cast<DWORD*>(MONSTER_METHODS)[i] = hero_method(i);
+  if (!VirtualProtect(reinterpret_cast<void*>(CODE_BEGIN),
                       CODE_END - CODE_BEGIN, PAGE_NOACCESS, &old))
     return false;
   // Object globals: global -> A, A's first word -> zeroed B. That satisfies
@@ -372,6 +443,8 @@ bool map_rpg_rt() {
   }
   drawing.build(
       reinterpret_cast<DWORD>(**reinterpret_cast<void***>(SCREEN_GLOBAL)));
+  *reinterpret_cast<DWORD*>(**reinterpret_cast<BYTE***>(SYSTEM_GLOBAL) +
+                            SYSTEM_GRAPHIC_AT) = drawing.build_system();
   for (DWORD address : BOOL_GLOBALS) {
     void* a = block();
     if (!a)
@@ -617,6 +690,7 @@ bool define_actor(int id, const char* name) {
   set_string(actor + ACTOR_DEGREE_AT, "\x01");
   database->items[id - 1] = entry;
   actors->items[id - 1] = actor;
+  battlers.give_action(reinterpret_cast<DWORD>(actor));
   if (id > database->count)
     database->count = actors->count = id;
   return true;

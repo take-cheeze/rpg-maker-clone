@@ -832,8 +832,12 @@ void Runtime::add_user() {
     return 6u;  // IDYES
   });
   auto zero = [](Frame&) { return 0u; };
-  add("GetKeyState", 1, zero);
-  add("GetAsyncKeyState", 1, zero);
+  // The state's high bit is set for a key held down; the low one, for one
+  // pressed since the last call, is not kept.
+  for (const char* name : {"GetKeyState", "GetAsyncKeyState"})
+    add(name, 1, [this](Frame& f) {
+      return keys_.count(int(f.arg(0))) ? 0xFFFF8000u : 0u;
+    });
   add("GetAncestor", 2, zero);
   add("GetDesktopWindow", 0, zero);
   add("GetWindowLongA", 2, zero);
@@ -853,9 +857,12 @@ void Runtime::add_user() {
   add("xinput1_3.dll#3", 2, unplugged);
   add("xinput1_3.dll#4", 3, unplugged);
   add("xinput1_3.dll#5", 1, zero);
-  add("GetKeyboardState", 1, [&m](Frame& f) {
-    const std::string none(256, 0);
-    m.write(f.arg(0), none.data(), none.size());
+  add("GetKeyboardState", 1, [this, &m](Frame& f) {
+    std::string all(256, 0);
+    for (int key : keys_)
+      if (key >= 0 && key < 256)
+        all[key] = char(0x80);
+    m.write(f.arg(0), all.data(), all.size());
     return 1u;
   });
 }

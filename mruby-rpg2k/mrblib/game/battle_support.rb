@@ -1078,6 +1078,19 @@ module Game
       @rating           = int_of(row, :rating, 50)
     end
 
+    # One no pattern lists, for a turn a DynRPG plugin changed.
+    def self.of(kind, basic, skill_id, enemy_id)
+      new(nil).become(kind, basic, skill_id, enemy_id)
+    end
+
+    def become(kind, basic, skill_id, enemy_id)
+      @kind = kind
+      @basic = basic
+      @skill_id = skill_id
+      @enemy_id = enemy_id
+      self
+    end
+
     def skill?;     @kind == KIND_SKILL; end
     def transform?; @kind == KIND_TRANSFORM; end
     def basic?;     @kind == KIND_BASIC; end
