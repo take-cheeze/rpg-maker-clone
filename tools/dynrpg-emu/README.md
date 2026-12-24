@@ -10,7 +10,7 @@ tools/dynrpg-emu/test.bash build/dynrpg-emu
 ```
 
 A plugin's code can be translated to C ahead of time and built in, which needs ruby and objdump. It covers the common
-integer instructions and most of x87; the rest (MMX, SSE, string instructions) still runs on the interpreter, as do
+integer instructions, most of x87 and string instructions; the rest (MMX, SSE) still runs on the interpreter, as do
 DLLs the build was not given:
 
 ```bash

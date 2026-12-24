@@ -7,6 +7,7 @@
 #
 # Usage: translate.rb <out-dir> <plugin.dll>... (writes aot*.c into out-dir)
 
+require 'etc'
 require 'open3'
 require 'set'
 
@@ -113,7 +114,7 @@ COMPARISONS = {
   'l' => '%<sx>s < %<sy>s', 'ge' => '%<sx>s >= %<sy>s', 'le' => '%<sx>s <= %<sy>s', 'g' => '%<sx>s > %<sy>s'
 }.freeze
 # What leaves the flags as they are.
-KEEPS_FLAGS = %w[nop endbr32 mov movzx movsx lea push pop leave not xchg cdq cwde fwait].freeze
+KEEPS_FLAGS = %w[cld nop endbr32 mov movzx movsx lea push pop leave not xchg cdq cwde fwait].freeze
 # The flags each condition reads.
 CONDITION_FLAGS = { 'o' => 0x800, 'b' => 1, 'ae' => 1, 'e' => 0x40, 'be' => 0x41, 'a' => 0x41, 's' => 0x80, 'p' => 4,
                     'l' => 0x880, 'ge' => 0x880, 'le' => 0x8c0, 'g' => 0x8c0 }.freeze
@@ -121,6 +122,18 @@ ALL_FLAGS = 0x8d5
 CF = 0x1
 AF = 0x10
 OF = 0x800
+
+# String instructions by their opcode, and how each treats the flags: a compare
+# of nothing leaves them.
+STRING_OPCODES = { 0xa4 => 'movs', 0xa6 => 'cmps', 0xaa => 'stos', 0xac => 'lods', 0xae => 'scas' }.freeze
+STRING_EFFECTS = { 'movs' => [0, 0], 'stos' => [0, 0], 'lods' => [0, 0], 'cmps' => [0, 0], 'scas' => [0, 0] }.freeze
+
+# The name of a string instruction whose only prefixes are rep, repne and the
+# operand size, or nil.
+def string_name(insn)
+  opcode = insn.bytes.last
+  STRING_OPCODES[opcode & ~1] if (insn.bytes[0..-2] - [0xf2, 0xf3, 0x66]).empty?
+end
 
 # Which flags may still be read from an address on, whoever goes on there: the
 # interpreter takes over anywhere, but never misses what is written before it is
@@ -149,6 +162,7 @@ class Liveness
   # [read, overwritten], or nil for what it does not know.
   def effect(insn)
     m = insn.mnemonic
+    return STRING_EFFECTS[string_name(insn)] if string_name(insn)
     return x87_effect(insn) if (0xd8..0xdf).cover?(insn.bytes[0])
 
     case m
@@ -171,7 +185,7 @@ class Liveness
 
   def x87_effect(insn)
     op = insn.bytes[0]
-    modrm = insn.bytes[1]
+    modrm = insn.bytes[1] or return # cut off at the section's end
     return [0, 0] if modrm < 0xc0
 
     group = modrm >> 3 & 7
@@ -442,6 +456,43 @@ class Block
     write.call(temporary("#{function}(&f, #{read}, #{n}, #{d.bits}, #{live})"))
   end
 
+  # movs, stos, lods, scas and cmps, repeated or not.
+  def string(name, bytes)
+    size = bytes.last.even? ? 1 : bytes.include?(0x66) ? 2 : 4
+    repeated = !(bytes & [0xf2, 0xf3]).empty?
+    raise Unsupported, name if name == 'lods' && repeated
+
+    count = repeated ? 'r1' : '1u'
+    case name
+    when 'movs', 'stos'
+      source = name == 'movs' ? 'r6' : 'r0'
+      emit "if (!aot_#{name}(a, r7, #{source}, #{count}, #{size})) #{give_up}"
+    when 'lods'
+      emit "if (!aot_stringable(a, r6, #{size})) #{give_up}"
+      access(Operand.new(:reg, size * 8, 0))[1].call(temporary("aot_load(#{pointer('r6', size * 8)}, #{size})"))
+    else
+      return scan(name, size, count, repeated && bytes.include?(0xf3) ? 1 : 0, repeated)
+    end
+    emit "r7 += #{count} * #{size}u;" unless name == 'lods'
+    emit "r6 += #{count} * #{size}u;" unless name == 'stos'
+    emit 'r1 = 0;' if repeated
+  end
+
+  def scan(name, size, count, equal, repeated)
+    left, x, y = %w[l x y].map { |v| "#{v}#{@temporaries}" }
+    @temporaries += 1
+    compare = name == 'cmps' ? 1 : 0
+    first, = access(Operand.new(:reg, size * 8, 0))
+    emit "uint32_t #{left} = #{count}, #{x} = #{compare == 1 ? '0' : first}, #{y} = 0;"
+    emit "if (!aot_scan(a, #{compare}, r6, r7, &#{left}, #{size}, #{equal}, &#{x}, &#{y})) #{give_up}"
+    subtract = "aot_sub(&f, #{x}, #{y}, 0, #{size * 8}, #{live});"
+    emit repeated ? "if (r1) #{subtract}" : subtract
+    @undefined = 0 unless repeated
+    emit "r7 += (#{count} - #{left}) * #{size}u;"
+    emit "r6 += (#{count} - #{left}) * #{size}u;" if compare == 1
+    emit "r1 = #{left};" if repeated
+  end
+
   def condition(name)
     return CONDITIONS[name] unless @compared && COMPARISONS[name]
 
@@ -480,7 +531,12 @@ class Block
     m = insn.mnemonic
     o = insn.operands
     following = insn.address + insn.length
+    if (name = string_name(insn))
+      string(name, insn.bytes)
+      return false
+    end
     case m
+    when 'cld' then emit 'a->eflags &= ~0x400u;'
     when 'nop', 'endbr32', 'fwait' then nil
     when 'mov'
       d, s = pair(o)
@@ -543,13 +599,10 @@ class Block
       @undefined = 0xd4 # sf, zf, af, pf
       access(d)[1].call(temporary("aot_imul(&f, #{x}, #{y}, #{d.bits}, #{live})"))
     when 'xchg'
-      d, s = pair(o)
-      raise Unsupported, m unless d.kind == :reg && s.kind == :reg
-
-      x = temporary(access(d)[0])
-      y = temporary(access(s)[0])
-      access(d)[1].call(y)
-      access(s)[1].call(x)
+      both = pair(o).map { |x| access(x, store: true) }
+      x, y = both.map { |read, _| temporary(read) }
+      both[0][1].call(y)
+      both[1][1].call(x)
     when 'cdq' then emit 'r2 = (uint32_t)((int32_t)r0 >> 31);'
     when 'cwde' then emit 'r0 = (uint32_t)(int32_t)(int16_t)r0;'
     when 'call'
@@ -960,11 +1013,42 @@ def write_module(directory, path, index)
   [table, format('  {0x%xull, blocks%d, %du},', pe.hash_value, index, blocks.size)]
 end
 
+# `items.map` with a process for each, as many at once as there are processors.
+def in_processes(items)
+  queue = Queue.new
+  items.each_with_index { |item, i| queue << [item, i] }
+  results = []
+  [Etc.nprocessors, items.size].min.times.map do
+    Thread.new do
+      loop do
+        item, i = begin
+          queue.pop(true)
+        rescue ThreadError
+          break
+        end
+        reader, writer = IO.pipe(binmode: true)
+        child = fork do
+          reader.close
+          writer.write(Marshal.dump(yield(item)))
+          writer.close
+          exit!(0)
+        end
+        writer.close
+        result = reader.read
+        Process.wait(child)
+        abort "translate.rb: #{item[0]} failed" unless $?.success?
+        results[i] = Marshal.load(result)
+      end
+    end
+  end.each(&:join)
+  results
+end
+
 if $PROGRAM_NAME == __FILE__
   abort 'usage: translate.rb <out-dir> <plugin.dll>...' if ARGV.size < 2
 
   directory, *paths = ARGV
-  parts = paths.each_with_index.map { |path, index| write_module(directory, path, index) }
+  parts = in_processes(paths.each_with_index.to_a) { |path, index| write_module(directory, path, index) }
   File.write(File.join(directory, 'aot_table.c'), <<~C)
     /* Generated by translate.rb. */
     #include "aot.h"

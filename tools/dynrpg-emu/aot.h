@@ -372,6 +372,141 @@ static inline uint64_t aot_imul_wide(AotF* f,
 }
 
 /* False for what raises, which is left to the interpreter. */
+/* A string instruction, its count given for a `rep` and 1 without; what it
+ * moves its registers by is in the block. Returns 0, having done nothing, when
+ * a page it reaches is the interpreter's, when it goes downwards, or when the
+ * log is too short for it. Units have to stay in one page.
+ * `fill` and `move` come after the check of all the pages they touch. */
+static inline int aot_pages(const uintptr_t* table,
+                            uint32_t address,
+                            uint32_t bytes) {
+  if (!bytes)
+    return 1;
+  if (bytes > 0x1000000 || address + bytes - 1 < address)
+    return 0;
+  for (uint32_t page = address >> 12; page <= (address + bytes - 1) >> 12;
+       ++page)
+    if (table[page] == AOT_NONE)
+      return 0;
+  return 1;
+}
+
+static inline int aot_stringable(const Aot* a,
+                                 const uint32_t address,
+                                 uint32_t size) {
+  return !(a->eflags & 0x400) && address % size == 0;
+}
+
+static inline void aot_stored(Aot* a,
+                              uint8_t* at,
+                              uint32_t bytes,
+                              uint32_t size) {
+  if (__builtin_expect(a->log != 0, 0))
+    for (uint32_t i = 0; i < bytes; i += size)
+      aot_log(a, at + i, size);
+  a->written[(size_t)(at - a->physical) >> 12] = 1;
+}
+
+/* From `at` to its page's end, or all of `bytes`. */
+static inline uint32_t aot_chunk(uint32_t at, uint32_t bytes) {
+  const uint32_t rest = 0x1000 - (at & 0xFFF);
+  return bytes < rest ? bytes : rest;
+}
+
+#define AOT_LONGEST_LOGGED 48
+
+static inline int aot_stos(Aot* a,
+                           uint32_t to,
+                           uint32_t value,
+                           uint32_t count,
+                           uint32_t size) {
+  if (count > 0x1000000 || !aot_stringable(a, to, size) ||
+      (a->log && count > AOT_LONGEST_LOGGED) ||
+      !aot_pages(a->stores, to, count * size))
+    return 0;
+  for (uint32_t left = count * size; left;) {
+    const uint32_t bytes = aot_chunk(to, left);
+    uint8_t* const p = (uint8_t*)(a->stores[to >> 12] + to);
+    aot_stored(a, p, bytes, size);
+    if (size == 1)
+      memset(p, (int)(value & 0xFF), bytes);
+    else
+      for (uint32_t i = 0; i < bytes; i += size)
+        memcpy(p + i, &value, size);
+    to += bytes;
+    left -= bytes;
+  }
+  return 1;
+}
+
+static inline int aot_movs(Aot* a,
+                           uint32_t to,
+                           uint32_t from,
+                           uint32_t count,
+                           uint32_t size) {
+  if (count > 0x1000000 || !aot_stringable(a, to, size) || from % size ||
+      (a->log && count > AOT_LONGEST_LOGGED) ||
+      !aot_pages(a->stores, to, count * size) ||
+      !aot_pages(a->loads, from, count * size))
+    return 0;
+  for (uint32_t left = count * size; left;) {
+    const uint32_t bytes = aot_chunk(from, aot_chunk(to, left));
+    uint8_t* const p = (uint8_t*)(a->stores[to >> 12] + to);
+    const uint8_t* const q = (const uint8_t*)(a->loads[from >> 12] + from);
+    aot_stored(a, p, bytes, size);
+    /* Copying onto what is still to be read repeats it. */
+    if (p > q && p < q + bytes)
+      for (uint32_t i = 0; i < bytes; i += size)
+        memcpy(p + i, q + i, size);
+    else
+      memmove(p, q, bytes);
+    to += bytes;
+    from += bytes;
+    left -= bytes;
+  }
+  return 1;
+}
+
+/* scas compares `value`, cmps what is at `from` (`compare`). Goes on while the
+ * two are equal (`equal` 1) or differ (0). `count` becomes what is left, `x`
+ * and `y` the last two compared; those are untouched when count is 0. */
+static inline int aot_scan(const Aot* a,
+                           int compare,
+                           uint32_t from,
+                           uint32_t to,
+                           uint32_t* count,
+                           uint32_t size,
+                           int equal,
+                           uint32_t* x,
+                           uint32_t* y) {
+  if (!aot_stringable(a, to, size) || (compare && from % size))
+    return 0;
+  for (uint32_t left = *count; left;) {
+    uint8_t *p, *q = 0;
+    if (!aot_at(a->loads, &p, to, size) ||
+        (compare && !aot_at(a->loads, &q, from, size)))
+      return 0;
+    uint32_t units = (0x1000 - (to & 0xFFF)) / size;
+    if (compare && units > (0x1000 - (from & 0xFFF)) / size)
+      units = (0x1000 - (from & 0xFFF)) / size;
+    if (units > left)
+      units = left;
+    for (uint32_t i = 0; i < units; ++i) {
+      if (compare)
+        *x = aot_load(q + i * size, size);
+      *y = aot_load(p + i * size, size);
+      --left;
+      if ((*x == *y) != equal || !left) {
+        *count = left;
+        return 1;
+      }
+    }
+    to += units * size;
+    from += units * size;
+  }
+  return 1;
+}
+
 static inline int aot_div(uint64_t x,
                           uint32_t y,
                           int bits,
