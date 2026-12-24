@@ -153,6 +153,11 @@ module RGSS
 
   def self.warn_stub(*); end
 
+  PACK = Array.instance_method(:pack)
+  UNPACK = String.instance_method(:unpack)
+  def self.builtin_pack(items, format) = PACK.bind_call(items, format)
+  def self.builtin_unpack(bytes, format) = UNPACK.bind_call(bytes, format)
+
   module Audio
     class << self; attr_reader :played; end
     @played = []

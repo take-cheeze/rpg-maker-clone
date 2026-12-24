@@ -125,6 +125,165 @@ class Win32API
     end
   end
 
+  # Strings by address: what Array#pack's 'p' gives and String#unpack's 'p' reads. A host keeps a copy of each at a real
+  # address (tools/rgss-dll-host/protocol.hpp); without one the addresses only lead back to the strings here.
+  module Pointers
+    class Entry
+      attr_reader :address, :string, :hosted
+      attr_accessor :sent
+
+      def initialize(address, string, sent, hosted)
+        @address = address
+        @string = string
+        @sent = sent
+        @hosted = hosted
+      end
+    end
+
+    # Past this many the oldest are forgotten; a script that packs afresh each frame would fill the memory.
+    KEPT = 256
+    MADE_UP = 0x0A00_0000
+    # The directives that take one item however large their count, and those that take none.
+    ONE = 'aAZbBhHuMmwP'
+    NONE = 'xX@'
+    @entries = []
+    @next = MADE_UP
+
+    class << self
+      def address(string)
+        return 0 if string.nil?
+        return string if string.is_a?(Integer)
+
+        entry = @entries.find { |e| e.string.equal?(string) }
+        if entry
+          return entry.address if entry.sent.bytesize == string.bytesize
+
+          forget(entry)
+        end
+        forget(@entries.first) if @entries.size >= KEPT
+        sent = string.b
+        address = shared("P 0 #{sent.unpack('H*')[0]}")
+        entry = Entry.new(address || @next, string, sent, !address.nil?)
+        unless address
+          @next += (sent.bytesize + 16) & ~15
+        end
+        @entries << entry
+        entry.address
+      end
+
+      # Before a call: what the script wrote into its strings since. One it made longer or shorter keeps the room it had.
+      def send_changes
+        @entries.each do |entry|
+          now = entry.string.b
+          next if now == entry.sent
+
+          size = entry.sent.bytesize
+          now = now.byteslice(0, size)
+          now += "\0".b * (size - now.bytesize)
+          next if now == entry.sent
+
+          entry.sent = now
+          shared("P #{entry.address} #{now.unpack('H*')[0]}") if entry.hosted
+        end
+      end
+
+      # After it: what the DLL wrote.
+      def changed(address, bytes)
+        entry = @entries.find { |e| e.address == address }
+        return unless entry
+
+        entry.sent = bytes
+        entry.string.replace(bytes) unless entry.string.frozen?
+      end
+
+      # `size` bytes at `address`, or up to the NUL without a size; nil where nothing is known to be.
+      def read(address, size = nil)
+        return nil if address == 0
+
+        entry = holder(address)
+        if entry
+          bytes = entry.string.b
+          bytes = bytes.byteslice(address - entry.address, bytes.bytesize)
+          return size ? bytes.byteslice(0, size) : bytes.split("\0", 2)[0].to_s
+        end
+        reply = hosted? ? Host.exchange("G #{address}#{" #{size}" if size}") : nil
+        reply && reply.start_with?('R s') ? [reply[3..-1].chomp].pack('H*') : nil
+      end
+
+      def write(address, bytes)
+        entry = holder(address)
+        return unless entry && !entry.string.frozen?
+
+        at = address - entry.address
+        old = entry.string.b
+        bytes = bytes.byteslice(0, old.bytesize - at)
+        entry.string.replace(old.byteslice(0, at) + bytes + old.byteslice(at + bytes.bytesize, old.bytesize).to_s)
+      end
+
+      # RtlMoveMemory: each end is a String or an address.
+      def move(to, from, size)
+        bytes = from.is_a?(String) ? from.b.byteslice(0, size) : read(from, size)
+        return 0 unless bytes
+
+        to.is_a?(String) ? Windows.put(to, bytes) : write(to, bytes)
+        0
+      end
+
+      # A pack format with its 'p's as integers, and the items with addresses for their strings.
+      def pack(items, format)
+        items = items.dup
+        at = 0
+        plain = format.gsub(/([@a-zA-Z])([_!<>]*)(\*|\d+)?/) do
+          text = Regexp.last_match(0)
+          kind = Regexp.last_match(1)
+          count = Regexp.last_match(3)
+          if kind == 'p' || kind == 'P'
+            many = kind == 'P' || count.nil? ? 1 : count == '*' ? items.size - at : count.to_i
+            many.times { |i| items[at + i] = address(items[at + i]) }
+            at += many
+            "V#{many}"
+          else
+            at += if NONE.include?(kind) then 0
+                  elsif count.nil? || ONE.include?(kind) then 1
+                  else count == '*' ? items.size - at : count.to_i
+                  end
+            text
+          end
+        end
+        [items, plain]
+      end
+
+      # String#unpack of addresses alone: 'p', 'p3', 'p*', or 'P8' for eight bytes at one address.
+      def unpack(bytes, format)
+        kind = format[0]
+        count = format[1..-1]
+        return bytes.unpack('V').map { |a| read(a, count.empty? ? 1 : count.to_i) } if kind == 'P'
+
+        bytes.unpack("V#{count}").map { |a| a && read(a) }
+      end
+
+      private
+
+      def hosted?
+        Win32API.const_defined?(:Host) && Host.available?
+      end
+
+      def shared(line)
+        reply = hosted? ? Host.exchange(line) : nil
+        reply && reply.start_with?('R i') ? reply[3..-1].to_i : nil
+      end
+
+      def forget(entry)
+        @entries.delete_if { |e| e.equal?(entry) }
+        shared("P #{entry.address}") if entry.hosted
+      end
+
+      def holder(address)
+        @entries.find { |e| address >= e.address && address < e.address + e.sent.bytesize }
+      end
+    end
+  end
+
   # GetPrivateProfileString and its kin. Text stays in the file's own bytes, as in Windows' "A" functions.
   module Ini
     class << self
@@ -251,6 +410,7 @@ class Win32API
   %w[FindWindow FindWindowA FindWindowEx FindWindowExA GetActiveWindow GetForegroundWindow GetFocus].each do |name|
     fallback('user32', name) { |*| Windows::HWND }
   end
+  %w[RtlMoveMemory RtlCopyMemory].each { |name| fallback('kernel32', name) { |*args| Pointers.move(*args) } }
   fallback('user32', 'ShowCursor') { |show| Windows.show_cursor(show) }
   fallback('winmm', 'timeGetTime') { |*| Windows.milliseconds }
   fallback('kernel32', 'GetTickCount') { |*| Windows.milliseconds }
@@ -266,5 +426,26 @@ class Win32API
   %w[GetPrivateProfileInt GetPrivateProfileIntA].each { |name| fallback('kernel32', name) { |*args| Ini.integer(*args) } }
   %w[WritePrivateProfileString WritePrivateProfileStringA].each do |name|
     fallback('kernel32', name) { |*args| Ini.write(*args) }
+  end
+end
+
+# Pointers in packed structures, for Win32API: [buffer].pack('p') is the address of the buffer. RGSS.builtin_pack and RGSS.builtin_unpack
+# are the built-in methods.
+class Array
+  def pack(format)
+    return RGSS.builtin_pack(self, format) unless format.include?('p') || format.include?('P')
+
+    items, format = Win32API::Pointers.pack(self, format)
+    RGSS.builtin_pack(items, format)
+  end
+end
+
+class String
+  def unpack(format)
+    if format.start_with?('p', 'P')
+      Win32API::Pointers.unpack(self, format)
+    else
+      RGSS.builtin_unpack(self, format)
+    end
   end
 end
