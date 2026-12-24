@@ -2527,8 +2527,8 @@ class Tyrano
       "var noLayout=(a.offsetWidth===0 && a.offsetHeight===0 && !(r && r.width>0 && r.height>0));" +
       "if(noLayout){ unlayouted.push(a); } }" +
       "if(!hit && unlayouted.length===1 && all.length===1){ hit=unlayouted[0]; } }" +
-      "if(hit){ $(hit).trigger(ev); return; }" +
-      "var lec=document.querySelector('.layer_event_click'); if(lec){ $(lec).trigger('click'); } else { $(document).trigger(ev); } })();"
+      "if(hit){ $(hit).trigger(ev); $(document).trigger(ev); return; }" +
+      "var lec=document.querySelector('.layer_event_click'); if(lec){ $(lec).trigger('click'); $(document).trigger(ev); } else { $(document).trigger(ev); } })();"
   end
 
   # Bridge RGSS::Input's pointer into Tyrano's DOM mouse events. A fresh left
