@@ -150,6 +150,7 @@ load File.join(ROOT, 'mruby-rpg2k/mrblib/game', 'battle.rb') # Game::Battle now 
 load File.join(ROOT, 'mruby-rpg2k/mrblib/game', 'battle_support.rb') # battle-only helpers dropped from game.rb/interpreter.rb
 load File.join(ROOT, 'mruby-rpg2k/mrblib/game', 'legacy_lsd.rb')
 load File.join(ROOT, 'mruby-rpg2k/mrblib/game', 'lsd_io.rb') # Game::State#to_lsd/.from_lsd, split out for wio
+load File.join(ROOT, 'mruby-rpg2k/mrblib/game', 'maniac.rb') # which lsd_io.rb asks for a patched save
 load File.join(ROOT, 'scripts/rgss/cruby_compat.rb')
 
 # The devices that run this export, and the buffers each one can afford.
