@@ -1,0 +1,1 @@
+- **Faster RPG Maker 2000/2003 file loading**: a table of a map, database or save file is read in one piece and its rows found in memory, not byte by byte from the file.

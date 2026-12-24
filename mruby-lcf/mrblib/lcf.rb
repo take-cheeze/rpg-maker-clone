@@ -1747,16 +1747,40 @@ module LCF
       @data = [] unless sized
       return if @buf.is_a?(RowIndex)
 
+      store_offsets s, pos, count, 0
+      trim_presized count if sized
+    end
+
+    # Stores the offsets of the +count+ rows from +pos+ in +s+, which starts at +base+ of what they are offsets in; the
+    # position after them.
+    def store_offsets s, pos, count, base
       k = 0
       while k < count
         idx = LCF.ber_at s, pos
         pos = LCF.ber_next s, pos
         raise "row id #{idx} out of range" if idx < 0 || idx > MAX_CHUNK_ID
 
-        @data[idx] = pos
+        @data[idx] = base + pos
         pos = LCF.row_end s, pos
         k += 1
       end
+      pos
+    end
+
+    # HELD_ROWS: #index_rows_to over a File, whose bytes are in memory already: the table is read as one String for the
+    # native row walk, and dropped.
+    def index_held_rows io, stop
+      base = io.pos
+      s = io.read(stop - base) || ''
+      count = LCF.ber_at s, 0
+      pos = LCF.ber_next s, 0
+      index = sparse_index(s, pos, count, io, base)
+      if index
+        @buf = index
+        return
+      end
+      sized = presize count, s.bytesize - pos
+      io.seek(base + store_offsets(s, pos, count, base))
       trim_presized count if sized
     end
 
@@ -1774,6 +1798,8 @@ module LCF
 
     # The rows of a table that starts at +io+'s position and ends by +stop+.
     def index_rows_to io, stop
+      return index_held_rows(io, stop) if io.is_a?(::File)
+
       start = io.pos
       scratch = String.new
       count = LCF.read_ber(io)
@@ -1807,8 +1833,9 @@ module LCF
     end
 
     # SPARSE_ROWS: the RowIndex of the +count+ rows from +pos+ in +s+, or nil when their ids do not ascend or there are
-    # too few to gain from one (the full table then reads them again, with its checks).
-    def sparse_index s, pos, count
+    # too few to gain from one (the full table then reads them again, with its checks). With +io+, s is its bytes from
+    # +base+: the index is over io, which is left after the table.
+    def sparse_index s, pos, count, io = nil, base = 0
       step = RowIndex::STEP
       return nil if count <= 2 * step || count > (s.size - pos) / 2
 
@@ -1821,13 +1848,14 @@ module LCF
 
         if i % step == 0
           marks[2 * (i / step)] = id
-          marks[2 * (i / step) + 1] = pos
+          marks[2 * (i / step) + 1] = base + pos
         end
         last = id
         pos = LCF.row_end(s, LCF.ber_next(s, pos))
         i += 1
       end
-      RowIndex.new(s, marks, count, last)
+      io.seek(base + pos) if io
+      RowIndex.new(io || s, marks, count, last)
     end
 
     # SPARSE_ROWS: #sparse_index over the file +io+, read as #index_rows_to reads it; +io+ is left after the table
@@ -2070,6 +2098,8 @@ module LCF
     private :read_rows
     private :index_rows
     private :index_rows_to
+    private :index_held_rows
+    private :store_offsets
     private :sparse_index
     private :sparse_file_index
     private :peek_step
