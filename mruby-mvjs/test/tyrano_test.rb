@@ -213,12 +213,12 @@ assert 'Tyrano page cascades its style sheets' do
   css = ".t { color: red; font-size: 10px; margin: 1px 2px } #i { color: blue } .t p { margin: 3px } .t { color: orange !important }"
   tyrano_page("<div id=i class=t style='color: green'><p>x</p></div>", "s.css" => "@import url('./in.css');", "in.css" => css) do
     MV::JS.eval("document.head.innerHTML = \"<link rel='stylesheet' href='s.css'>\";")
-    assert_equal "orange", MV::JS.eval("getComputedStyle(document.querySelector('#i')).color")
-    assert_equal "orange", MV::JS.eval("getComputedStyle(document.querySelector('p')).color")
+    assert_equal "rgb(255, 165, 0)", MV::JS.eval("getComputedStyle(document.querySelector('#i')).color")
+    assert_equal "rgb(255, 165, 0)", MV::JS.eval("getComputedStyle(document.querySelector('p')).color")
     assert_equal "10px", MV::JS.eval("getComputedStyle(document.querySelector('p')).getPropertyValue('font-size')")
     assert_equal "3px", MV::JS.eval("getComputedStyle(document.querySelector('p')).marginLeft")
     MV::JS.eval("document.querySelector('#i').classList.remove('t');")
-    assert_equal "green", MV::JS.eval("getComputedStyle(document.querySelector('p')).color")
+    assert_equal "rgb(0, 128, 0)", MV::JS.eval("getComputedStyle(document.querySelector('p')).color")
   end
 end
 
