@@ -201,6 +201,12 @@ extern "C" void rgss_psp_poll(mrb_state* M);
 extern "C" void rgss_maix_poll(mrb_state* M);
 #endif
 
+namespace rgss {
+namespace gfx {
+struct Frame565;
+}  // namespace gfx
+}  // namespace rgss
+
 namespace {
 // RGSS.default_font_path -> the bundled default UI font, or nil when none is
 // installed (it is downloaded, not committed -- see assets/fonts/README.md).
@@ -1294,6 +1300,29 @@ mrb_value table_resize(mrb_state* M, V self) {
   t.ysize = ny;
   t.zsize = nz;
   t.data = std::move(nd);
+  return self;
+}
+
+// Table#_shift(dx, dy): every layer's cell (x, y) takes the value of (x + dx,
+// y + dy); a cell with no such neighbour keeps its own. For a grid that follows
+// a scrolling view.
+mrb_value table_shift(mrb_state* M, V self) {
+  mrb_int dx, dy;
+  mrb_get_args(M, "ii", &dx, &dy);
+  Table& t = DataType<Table>::get(M, self);
+  const mrb_int w = t.xsize, h = t.ysize;
+  if (dx <= -w || dx >= w || dy <= -h || dy >= h)
+    return self;
+  const mrb_int x0 = std::max<mrb_int>(0, -dx), n = w - (dx < 0 ? -dx : dx);
+  for (mrb_int z = 0; z < t.zsize; ++z) {
+    int16_t* d = t.data.data() + static_cast<size_t>(z) * w * h;
+    // rows in the order that reads each before it is written over
+    for (mrb_int i = 0; i < h - (dy < 0 ? -dy : dy); ++i) {
+      const mrb_int y = dy >= 0 ? i : h - 1 - i;
+      std::memmove(d + y * w + x0, d + (y + dy) * w + x0 + dx,
+                   static_cast<size_t>(n) * sizeof *d);
+    }
+  }
   return self;
 }
 
@@ -2923,6 +2952,17 @@ mrb_value bmp_set_pixel(mrb_state* M, V self) {
 }
 #endif  // !defined(WIO_TERMINAL)
 
+// RGSS._sleep(seconds): blocks the whole program. The XP engine's Kernel#sleep
+// (mruby-rpgxp/mrblib_mrbbc/thread.rb) ends here for the main program, since
+// the runtime's own cannot be reached once a program defines the name.
+mrb_value rgss_sleep(mrb_state* M, V) {
+  mrb_float seconds;
+  mrb_get_args(M, "f", &seconds);
+  if (seconds > 0)
+    gfx::delay_ms(static_cast<uint32_t>(seconds * 1000));
+  return mrb_nil_value();
+}
+
 #ifdef RGSS_PLUGIN_HOST
 // RGSS.bitmap_rgba(bitmap) -> the pixels as R, G, B, A bytes, top row first,
 // for a DLL in the plugin host that draws on the bitmap (Win32API::Bitmaps).
@@ -3691,6 +3731,10 @@ struct DeferredList {
   // DIRECT_565: per band, (frame << 1) | whether its draws can go straight to
   // 565. Draws change only between frames, so a verdict holds for its frame.
   mutable std::vector<uint32_t> direct_565;
+  // FRAME_565: per draw, the picture blt_frame found for it, under the frame
+  // and the state of that cache they were looked up in.
+  mutable std::vector<const rgss::gfx::Frame565*> frames;
+  mutable uint32_t frames_epoch = 0, frames_drops = 0;
 
   // PACK_LIST: gives back the capacity the vectors grew past their sizes.
   void shrink() {
@@ -3704,6 +3748,7 @@ struct DeferredList {
     text_rows.shrink_to_fit();
     grids.shrink_to_fit();
     direct_565.shrink_to_fit();
+    frames.shrink_to_fit();
   }
 };
 
@@ -7072,9 +7117,19 @@ struct Pal565 {
   uint32_t opaque[8];
   uint16_t c[256];
 };
-// Two palettes (560 bytes each of .bss): a map scene draws its chipset and the
-// charsets it shows, and a miss re-derives 256 colours.
-constexpr unsigned kPal565Slots = 2;
+// The systems with memory to spare for CHIP_565 and FRAME_565; a board keeps
+// CHIP_MEMO.
+#ifdef RGSS_CHIP_565
+#elif defined(__unix__) || defined(__APPLE__) || defined(_WIN32) || \
+    defined(__EMSCRIPTEN__) || defined(PSP_BUILD)
+#define RGSS_CHIP_565 1
+#else
+#define RGSS_CHIP_565 0
+#endif
+
+// 560 bytes of .bss each: a map scene draws its chipset and the charsets it
+// shows, and a miss re-derives 256 colours.
+constexpr unsigned kPal565Slots = RGSS_CHIP_565 ? 16 : 2;
 static Pal565 g_pal565[kPal565Slots];
 static unsigned g_pal565_next = 0;
 
@@ -7152,15 +7207,6 @@ static void put565_run(uint16_t* d,
                  src.px() + static_cast<size_t>(sy) * src.width + sx + (a - x),
                  b - a + 1, pc);
 }
-
-// The systems with memory to spare for CHIP_565; a board keeps CHIP_MEMO.
-#ifdef RGSS_CHIP_565
-#elif defined(__unix__) || defined(__APPLE__) || defined(_WIN32) || \
-    defined(__EMSCRIPTEN__) || defined(PSP_BUILD)
-#define RGSS_CHIP_565 1
-#else
-#define RGSS_CHIP_565 0
-#endif
 
 #if !RGSS_CHIP_565
 // CHIP_MEMO: chip_quads for the ids a map shows, which every row drawn asks
@@ -7409,6 +7455,143 @@ static const ChipRow& chip_row(const DeferredGrid& g,
 }
 #endif
 
+#if RGSS_CHIP_565
+// FRAME_565: small pictures (a charset frame) that draws copy again and again,
+// kept as RGB565 rows: `c` the colours, 0 where nothing is drawn, and `m` all
+// ones there. Keyed by the source's stamp and palette and the rectangle, and
+// like Chip565Cache only added to until all are dropped at once.
+struct Frame565 {
+  static constexpr int kMaxPixels = 1024;
+  uint64_t of = 0;
+  uint16_t sx = 0, sy = 0, w = 0, h = 0;
+  uint16_t c[kMaxPixels], m[kMaxPixels];
+};
+struct Frame565Cache {
+  static constexpr unsigned kMax = 64;
+  static constexpr uint8_t kNone = 0xFF;
+  uint32_t drops = 1, last_drop = 0;
+  unsigned used = 0;
+  uint8_t index[kMax * 2];  // open addressing
+  std::unique_ptr<Frame565> frames[kMax];
+  // A picture is kept from its second look: one drawn from a bitmap that
+  // changes every frame never gets one.
+  uint32_t seen[256] = {};
+  Frame565Cache() { std::memset(index, kNone, sizeof index); }
+};
+static Frame565Cache g_frame565;
+
+static __attribute__((noinline)) const Frame565* frame565(const Bitmap& src,
+                                                          const DeferredOp& o,
+                                                          const Pal565& pc) {
+  Frame565Cache& k = g_frame565;
+  const uint64_t of = static_cast<uint64_t>(src.dirty.gen) << 32 | pc.hash;
+  SigHash sig;
+  sig.add(of);
+  sig.add(static_cast<uint64_t>(o.sx) | static_cast<uint64_t>(o.sy) << 16 |
+          static_cast<uint64_t>(o.w) << 32 | static_cast<uint64_t>(o.h) << 48);
+  constexpr unsigned kMask = Frame565Cache::kMax * 2 - 1;
+  const uint32_t hash = static_cast<uint32_t>(sig.h);
+  unsigned at = hash & kMask;
+  for (; k.index[at] != Frame565Cache::kNone; at = (at + 1) & kMask) {
+    const Frame565& f = *k.frames[k.index[at]];
+    if (f.of == of && f.sx == o.sx && f.sy == o.sy && f.w == o.w && f.h == o.h)
+      return &f;
+  }
+  uint32_t& seen = k.seen[(hash >> 8) & 255];
+  if (seen != hash) {
+    seen = hash;
+    return nullptr;
+  }
+  if (k.used == Frame565Cache::kMax) {
+    // more pictures than fit in one frame: the rest are drawn without
+    if (k.last_drop == g_pal565_epoch)
+      return nullptr;
+    k.last_drop = g_pal565_epoch;
+    ++k.drops;
+    k.used = 0;
+    std::memset(k.index, Frame565Cache::kNone, sizeof k.index);
+    at = hash & kMask;
+  }
+  std::unique_ptr<Frame565>& slot = k.frames[k.used];
+  if (!slot)
+    slot = std::make_unique<Frame565>();
+  k.index[at] = static_cast<uint8_t>(k.used++);
+  Frame565& f = *slot;
+  f.of = of;
+  f.sx = o.sx;
+  f.sy = o.sy;
+  f.w = o.w;
+  f.h = o.h;
+  const size_t n = static_cast<size_t>(f.w) * f.h;
+  std::fill_n(f.c, n, uint16_t{0});
+  std::fill_n(f.m, n, uint16_t{0});
+  for (int y = 0; y < f.h && f.sy + y < src.height; ++y) {
+    const uint8_t* s = src.px() + static_cast<size_t>(f.sy + y) * src.width;
+    for (int x = 0; x < f.w && f.sx + x < src.width; ++x) {
+      const uint8_t i = s[f.sx + x];
+      if (!(pc.opaque[i >> 5] & (1u << (i & 31))))
+        continue;
+      f.c[y * f.w + x] = pc.c[i];
+      f.m[y * f.w + x] = 0xFFFF;
+    }
+  }
+  return &f;
+}
+
+// The kept picture of L's draw `i` (a full-opacity blt), or null.
+static inline const Frame565* blt_frame(const DeferredList& L,
+                                        size_t i,
+                                        const DeferredOp& o) {
+  static const Frame565 none{};
+  if (static_cast<uint32_t>(o.w) * o.h > Frame565::kMaxPixels)
+    return nullptr;
+  if (L.frames_epoch != g_pal565_epoch || L.frames_drops != g_frame565.drops ||
+      L.frames.size() != L.ops.size()) {
+    L.frames_epoch = g_pal565_epoch;
+    L.frames_drops = g_frame565.drops;
+    L.frames.assign(L.ops.size(), nullptr);
+  }
+  const Frame565* f = L.frames[i];
+  if (!f) {
+    const DeferredSrc& s = L.srcs[o.src];
+    f = s.view ? nullptr : frame565(*s.bmp, o, *pal565_of(s.bmp->pal()));
+    // (a drop leaves the list's other pictures to be looked up again)
+    if (L.frames_drops != g_frame565.drops)
+      return f;
+    L.frames[i] = f ? f : &none;
+  }
+  return f == &none ? nullptr : f;
+}
+
+// Row `by` of draw `o`, whose picture is `f`, onto the 565 row as put565_run.
+static inline void put565_frame(uint16_t* d,
+                                int bx0,
+                                int bx1,
+                                int by,
+                                const DeferredOp& o,
+                                const Frame565& f) {
+  const int a = std::max<int>(o.dx, bx0);
+  const int e = std::min<int>(o.dx + o.w - 1, bx1);
+  int n = e - a + 1;
+  if (n <= 0)
+    return;
+  d += a - bx0;
+  const size_t at = static_cast<size_t>(by - o.dy) * f.w + (a - o.dx);
+  const uint16_t *c = f.c + at, *m = f.m + at;
+  // four pixels a word: each 16-bit lane is on its own
+  for (; n >= 4; n -= 4, d += 4, c += 4, m += 4) {
+    uint64_t dw, cw, mw;
+    std::memcpy(&mw, m, 8);
+    std::memcpy(&cw, c, 8);
+    std::memcpy(&dw, d, 8);
+    dw = (dw & ~mw) | cw;
+    std::memcpy(d, &dw, 8);
+  }
+  for (; n > 0; --n, ++d, ++c, ++m)
+    *d = static_cast<uint16_t>((*d & ~*m) | *c);
+}
+#endif
+
 // Row `by` of a full-opacity stretch (rects `r`: destination, source; all
 // sizes positive) of an indexed bitmap, onto the 565 row as put565_run: the
 // pixels stretch_pixels' loop gives.
@@ -7607,6 +7790,14 @@ bool view_put_565(const View& view,
                     });
       continue;
     }
+#if RGSS_CHIP_565
+    if (o.kind == kDeferredBlt) {
+      if (const Frame565* f = blt_frame(L, i, o)) {
+        put565_frame(d, bx0, bx1, by, o, *f);
+        continue;
+      }
+    }
+#endif
     Bitmap tmp{0, 0, kPixelI8, LazyPixels{}};
     const Bitmap& src = deferred_src_pixels(L.srcs[o.src], tmp);
     if (o.kind == kDeferredStretch) {
@@ -9605,12 +9796,12 @@ Bitmap& window_ensure_canvas(mrb_state* M,
   return c;
 }
 
-// (Re)allocate the window's *structural* composite -- background, frame and
-// contents, i.e. everything window_refresh draws except the blinking cursor
-// and the pause arrow -- to w x h when the size changes. Held in
+// (Re)allocate the window's *structural* composite -- background and frame,
+// i.e. what window_refresh draws below the blinking cursor, the contents and
+// the pause arrow -- to w x h when the size changes. Held in
 // @_win_structural so the GC keeps it alive across frames: a window with an
 // active cursor redraws that furniture every frame (window_update), but the
-// background/frame/contents underneath it only actually change when their
+// background and frame underneath it only actually change when their
 // own inputs do (window_structural_dirty), so this buffer lets window_refresh
 // cache that work instead of recompositing the whole skin every frame just to
 // blink a cursor.
@@ -9636,17 +9827,14 @@ mrb_value window_ensure_structural(mrb_state* M,
   return sv;
 }
 
-// Whether the window's structural composite (background + frame + contents)
-// needs to be rebuilt this frame: any of its inputs changed since the last
-// check, or the contents bitmap was drawn into (Bitmap#draw_text, #blt, ...
-// all set Bitmap.dirty). The key is a flat string of every input rather than
-// several ivars so one string compare covers the lot; @_win_struct_key is
-// GC-owned like @_tone_key already is for window_sync_tone.
+// Whether the window's structural composite (background + frame) needs to be
+// rebuilt this frame: any of its inputs changed since the last check. The key
+// is a flat string of every input rather than several ivars so one string
+// compare covers the lot; @_win_struct_key is GC-owned like @_tone_key already
+// is for window_sync_tone.
 //
-// Reading contents.dirty here *consumes* it: once observed, the pending
-// change is folded into the freshly rebuilt composite, so nothing else needs
-// to reset the flag (nothing else reads a Window's @contents.dirty -- see
-// window_refresh's header comment).
+// This also clears contents.dirty: the contents are drawn at every refresh, and
+// nothing else reads the flag of a Window's bitmap.
 static bool window_structural_dirty(mrb_state* M,
                                     mrb_value self,
                                     mrb_int w,
@@ -9659,23 +9847,16 @@ static bool window_structural_dirty(mrb_state* M,
   const mrb_value tv = mrb_iv_get(M, self, MRB_IVSYM(tone));
   const uint64_t tone_key = (mrb_test(tv) && DATA_PTR(tv))
                                 ? vp_tone_key(DataType<Tone>::get(M, tv))
-                                : 0.0;
+                                : 0;
   const mrb_value cont = mrb_iv_get(M, self, MRB_IVSYM(contents));
-  const mrb_int cop = clamp_opacity(M, self, "@contents_opacity");
-  const mrb_int ox = mrb_as_int(M, mrb_iv_get(M, self, MRB_IVSYM(ox)));
-  const mrb_int oy = mrb_as_int(M, mrb_iv_get(M, self, MRB_IVSYM(oy)));
-  Bitmap* cont_bmp = (mrb_test(cont) && DATA_PTR(cont))
-                         ? &DataType<Bitmap>::get(M, cont)
-                         : nullptr;
-  const bool content_dirty = cont_bmp && cont_bmp->dirty;
+  if (mrb_test(cont) && DATA_PTR(cont))
+    DataType<Bitmap>::get(M, cont).dirty = false;
 
   char buf[256];
-  std::snprintf(buf, sizeof(buf),
-                "%p|%lld|%lld|%lld|%lld|%d|%.6f|%p|%lld|%lld|%lld",
+  std::snprintf(buf, sizeof(buf), "%p|%lld|%lld|%lld|%lld|%d|%llu",
                 mrb_test(skin) ? DATA_PTR(skin) : nullptr, (long long)w,
                 (long long)h, (long long)op, (long long)back, stretch ? 1 : 0,
-                tone_key, static_cast<void*>(cont_bmp), (long long)cop,
-                (long long)ox, (long long)oy);
+                (unsigned long long)tone_key);
 
   const mrb_value prev = mrb_iv_get(M, self, MRB_IVSYM(_win_struct_key));
   const bool key_changed =
@@ -9683,9 +9864,7 @@ static bool window_structural_dirty(mrb_state* M,
   if (key_changed) {
     mrb_iv_set(M, self, MRB_IVSYM(_win_struct_key), mrb_str_new_cstr(M, buf));
   }
-  if (content_dirty)
-    cont_bmp->dirty = false;
-  return key_changed || content_dirty;
+  return key_changed;
 }
 
 // An integer ivar, or `dflt` when it was never assigned. The RGSS2/RGSS3-only
@@ -9747,22 +9926,21 @@ static mrb_int clamp_opacity(mrb_state* M, mrb_value self, const char* iv) {
 }
 
 // Repaint the window canvas: draw the windowskin background + 9-slice frame
-// (if a windowskin is set) and the contents bitmap (inset by WINDOW_PADDING,
-// scrolled by ox/oy) into a cached *structural* composite, then copy that
-// composite onto the visible canvas and draw the blinking cursor / pause
-// arrow on top. The compositing reuses the tested
-// Bitmap#clear/#stretch_blt/#blt methods via mrb_funcall; only the RMXP
-// windowskin source rects are new here (the 128x128 background at (0,0) and
-// the 64x64 frame at (128,0) with 16px corners).
+// (if a windowskin is set) into a cached *structural* composite, copy that onto
+// the visible canvas, and draw the blinking cursor, the contents bitmap (inset
+// by WINDOW_PADDING, scrolled by ox/oy) and the pause arrow on top. The
+// compositing reuses the tested Bitmap#clear/#stretch_blt/#blt methods via
+// mrb_funcall; only the RMXP windowskin source rects are new here (the 128x128
+// background at (0,0) and the 64x64 frame at (128,0) with 16px corners).
 //
 // window_update calls this every frame a window has an active cursor or is
 // paused, so the blink alone used to force a full skin+contents recomposite
 // (background tile, 9-slice frame, contents blit -- up to a dozen Bitmap#blt
 // calls) every single frame. window_structural_dirty gates that work behind
-// whether the background/frame/contents inputs actually changed; the common
+// whether the background and frame inputs actually changed; the common
 // case -- an open menu with nothing but a blinking cursor -- now redraws just
-// the cursor (and the cached composite's one-shot copy onto the canvas) per
-// frame instead.
+// the cursor and the contents (and the cached composite's one-shot copy onto
+// the canvas) per frame instead.
 void window_refresh(mrb_state* M, mrb_value self) {
   gfx::Node* obj = display_node(self);
   if (!obj)
@@ -9877,27 +10055,10 @@ void window_refresh(mrb_state* M, mrb_value self) {
       // is.
       window_apply_tone(M, self, DataType<Bitmap>::get(M, structural));
     }
-
-    // Contents is furniture RGSS hides while a window is opening or closing
-    // (only the frame animates), same as the cursor and pause arrow below.
-    if (openness == 255) {
-      const mrb_value cont = mrb_iv_get(M, self, MRB_IVSYM(contents));
-      if (mrb_test(cont) && DATA_PTR(cont)) {
-        const mrb_int cop = clamp_opacity(M, self, "@contents_opacity");
-        const mrb_int ox = mrb_as_int(M, mrb_iv_get(M, self, MRB_IVSYM(ox)));
-        const mrb_int oy = mrb_as_int(M, mrb_iv_get(M, self, MRB_IVSYM(oy)));
-        // Blit the scrolled contents into the content area, inset by
-        // WINDOW_PADDING.
-        const mrb_value c[] = {mrb_fixnum_value(b), mrb_fixnum_value(b), cont,
-                               make_rect(M, ox, oy, w - 2 * b, h - 2 * b),
-                               mrb_fixnum_value(cop)};
-        mrb_funcall_argv(M, structural, blt, 5, c);
-      }
-    }
   }
 
   // Copy the (possibly cached) structural composite onto the visible canvas
-  // -- one full-size blit standing in for the whole background+frame+contents
+  // -- one full-size blit standing in for the whole background+frame
   // recomposite above whenever it was skipped this frame.
   mrb_funcall_argv(M, canvas, MRB_SYM(clear), 0, nullptr);
   const mrb_value full[] = {mrb_fixnum_value(0), mrb_fixnum_value(0),
@@ -9905,8 +10066,8 @@ void window_refresh(mrb_state* M, mrb_value self) {
                             mrb_fixnum_value(255)};
   mrb_funcall_argv(M, canvas, blt, 5, full);
 
-  // Everything below is window *furniture* -- cursor, pause arrow -- which
-  // RGSS hides entirely while a window is opening or closing.
+  // Everything below -- cursor, contents, pause arrow -- RGSS hides entirely
+  // while a window is opening or closing.
   if (openness < 255) {
     mrb_gc_arena_restore(M, arena);
     gfx::node_invalidate(obj);
@@ -9973,6 +10134,18 @@ void window_refresh(mrb_state* M, mrb_value self) {
         mrb_funcall_argv(M, canvas, sblt, 4, cur);
       }
     }
+  }
+  // The scrolled contents, inset by WINDOW_PADDING. They go over the cursor, as
+  // in RGSS: under it, an opaque cursor skin hides the selected entry's text.
+  const mrb_value cont = mrb_iv_get(M, self, MRB_IVSYM(contents));
+  if (mrb_test(cont) && DATA_PTR(cont)) {
+    const mrb_int cop = clamp_opacity(M, self, "@contents_opacity");
+    const mrb_int ox = mrb_as_int(M, mrb_iv_get(M, self, MRB_IVSYM(ox)));
+    const mrb_int oy = mrb_as_int(M, mrb_iv_get(M, self, MRB_IVSYM(oy)));
+    const mrb_value c[] = {mrb_fixnum_value(b), mrb_fixnum_value(b), cont,
+                           make_rect(M, ox, oy, w - 2 * b, h - 2 * b),
+                           mrb_fixnum_value(cop)};
+    mrb_funcall_argv(M, canvas, blt, 5, c);
   }
   // Pause arrow: one of four 16x16 frames at (160,64) cycled by @_anim, drawn
   // centred on the bottom edge when the window is paused.
@@ -10060,10 +10233,17 @@ mrb_value window_set_oy(mrb_state* M, mrb_value self) {
   return window_set_oy_native_body(M, self, v);
 }
 
+// RGSS keeps a window's opacities within 0..255, and scripts wait for the ends:
+// the stock message window adds 24 a frame until contents_opacity == 255.
+static mrb_int clamp_byte(mrb_int v) {
+  return v < 0 ? 0 : v > 255 ? 255 : v;
+}
+
 mrb_value window_set_contents_opacity_native_body(mrb_state* M,
                                                   mrb_value self,
                                                   mrb_int v) {
-  mrb_iv_set(M, self, MRB_IVSYM(contents_opacity), mrb_fixnum_value(v));
+  mrb_iv_set(M, self, MRB_IVSYM(contents_opacity),
+             mrb_fixnum_value(clamp_byte(v)));
   window_refresh(M, self);
   return self;
 }
@@ -10083,7 +10263,7 @@ mrb_value window_set_skin(mrb_state* M, mrb_value self) {
 mrb_value window_set_opacity_native_body(mrb_state* M,
                                          mrb_value self,
                                          mrb_int v) {
-  mrb_iv_set(M, self, MRB_IVSYM(opacity), mrb_fixnum_value(v));
+  mrb_iv_set(M, self, MRB_IVSYM(opacity), mrb_fixnum_value(clamp_byte(v)));
   window_refresh(M, self);
   return self;
 }
@@ -10097,7 +10277,7 @@ mrb_value window_set_opacity(mrb_state* M, mrb_value self) {
 mrb_value window_set_back_opacity_native_body(mrb_state* M,
                                               mrb_value self,
                                               mrb_int v) {
-  mrb_iv_set(M, self, MRB_IVSYM(back_opacity), mrb_fixnum_value(v));
+  mrb_iv_set(M, self, MRB_IVSYM(back_opacity), mrb_fixnum_value(clamp_byte(v)));
   window_refresh(M, self);
   return self;
 }
@@ -12868,6 +13048,7 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
                    MRB_ARGS_REQ(2) | MRB_ARGS_OPT(2))  //
       MRB_MT_ENTRY(table_resize, MRB_SYM(resize),
                    MRB_ARGS_REQ(1) | MRB_ARGS_OPT(2))                         //
+      MRB_MT_ENTRY(table_shift, MRB_SYM(_shift), MRB_ARGS_REQ(2))             //
       MRB_MT_ENTRY(table_xsize_native_body, MRB_SYM(xsize), MRB_ARGS_NONE())  //
       MRB_MT_ENTRY(table_ysize_native_body, MRB_SYM(ysize), MRB_ARGS_NONE())  //
       MRB_MT_ENTRY(table_zsize_native_body, MRB_SYM(zsize), MRB_ARGS_NONE())  //
@@ -12940,6 +13121,7 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
   rgss_audio_define(M, m);
   rgss_tts_define(M, m);
   rgss_plugin_host::define(M, m);
+  mrb_define_module_function(M, m, "_sleep", rgss_sleep, MRB_ARGS_REQ(1));
 #ifdef RGSS_PLUGIN_HOST
   mrb_define_module_function(M, m, "bitmap_rgba", bmp_rgba, MRB_ARGS_REQ(1));
   mrb_define_module_function(M, m, "bitmap_set_rgba", bmp_set_rgba,

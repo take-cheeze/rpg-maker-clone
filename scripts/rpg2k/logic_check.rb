@@ -8947,6 +8947,26 @@ check 'an RPG2003 subskill category behaves as an ordinary skill' do
   eq [[1, 1], [2, 1], [3, 1]], st.party.battle_skills(hero, caster)
 end
 
+check 'can_cast? refuses a nil caster, an unknown skill, and a skill not learned' do
+  skills = { 7 => fake_skill(scope: 3, sp_cost: 5, power: 10, hp: true) }
+  st = skill_party(skills)
+  hero = st.party.actor_by_id(1)
+  ok !st.party.can_cast?(nil, 7), 'no caster: falsy, no raise'
+  eq false, st.party.can_cast?(hero, 99), 'no such skill'
+  eq false, st.party.can_cast?(hero, 7), 'not learned yet'
+  hero.learn_skill(7)
+  eq true, st.party.can_cast?(hero, 7), 'learned, affordable, unsealed'
+end
+
+check 'cast_switch_skill spends nothing when the caster cannot afford it' do
+  skills = { 4 => fake_skill(name: 'Summon', type: 3, sp_cost: 99, switch_id: 17) }
+  st = skill_party(skills)
+  hero = st.party.actor_by_id(1)               # max SP 30
+  hero.learn_skill(4)
+  eq nil, st.party.cast_switch_skill(hero, 4), 'unaffordable: no switch returned'
+  eq 30, hero.mp, 'and no SP is spent'
+end
+
 check 'a switch skill is cast for its switch, and only where its flags allow' do
   skills = {
     4 => fake_skill(name: 'Summon', type: 3, sp_cost: 6, switch_id: 17),
