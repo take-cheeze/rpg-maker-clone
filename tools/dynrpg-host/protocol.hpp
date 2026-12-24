@@ -10,13 +10,20 @@
 
 #include "layout.hpp"
 
+// In blocks: a screen makes a line of 300 KB, 60 times a second.
 inline bool read_line(std::string& line) {
+  static char buffer[65536];
   line.clear();
-  int c;
-  while ((c = getchar()) != EOF && c != '\n')
-    if (c != '\r')
-      line.push_back(c);
-  return c != EOF;
+  while (fgets(buffer, sizeof(buffer), stdin)) {
+    line += buffer;
+    if (line.back() != '\n')
+      continue;
+    line.pop_back();
+    while (!line.empty() && line.back() == '\r')
+      line.pop_back();
+    return true;
+  }
+  return false;
 }
 
 // Undoes the engine's `%XX`. The text is in the game's code page, so no byte
@@ -181,8 +188,11 @@ void answer_requests(Game& game) {
         told_screen = true;
         printf("\n\x01G\n");
       }
+      // In one write: stdout is unbuffered, which is slow a piece at a time.
+      std::string pixels;
       for (const std::string& run : game.drawn())
-        printf("\n\x01I %s\n", run.c_str());
+        pixels += "\n\x01I " + run + "\n";
+      fwrite(pixels.data(), 1, pixels.size(), stdout);
       if (handled >= 0)
         printf("\n\x01H %d\n", handled);
       printf("\n\x01.\n");
