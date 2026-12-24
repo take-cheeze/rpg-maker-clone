@@ -3,7 +3,7 @@
 # Unlike the LCF makers (RPG Maker 2000/2003) and the RGSS makers (XP/VX), an
 # MV game is a *JavaScript* application: its logic lives in `js/*.js` and runs
 # on PIXI.js, and its database is `data/*.json`. Rather than reimplement that
-# logic in mruby, we embed a real JavaScript engine (quickjs-ng) and run the
+# logic in mruby, we embed a real JavaScript engine (nfcast-js) and run the
 # game's own scripts unmodified, providing the browser/host environment they
 # expect.
 #
@@ -11,7 +11,7 @@
 # MV project and the order its scripts load, and it drives the boot handshake
 # and per-frame pump. It deliberately does **not** parse or model game data in
 # Ruby — the game's own JavaScript loads and interprets the JSON. The heavy
-# lifting (the quickjs-ng host, the host-global shims and the Canvas2D -> Bitmap
+# lifting (the nfcast-js host, the host-global shims and the Canvas2D -> Bitmap
 # bridge) lands in the gem's C++ side in later milestones; the seams where it
 # plugs in are marked `# M2/M3/M4:` below.
 class MV
@@ -434,7 +434,7 @@ class MV
     end
 
     # True once the embedded JavaScript engine (`MV::JS`) is compiled into the
-    # binary — i.e. the gem's C++ side (quickjs-ng, milestone M2) is present.
+    # binary — i.e. the gem's C++ side (nfcast-js, milestone M2) is present.
     # This proves JavaScript can be evaluated; it does not by itself mean a
     # whole game can boot (that needs the host globals + rendering of M3/M4).
     def js_available?
@@ -1134,7 +1134,7 @@ class MV
     return if @warned_runtime_pending
     @warned_runtime_pending = true
     $stderr.puts "[MV] RPG Maker MV support is under construction: the embedded " \
-                 "JavaScript runtime (quickjs-ng) is not built into this binary " \
+                 "JavaScript runtime (nfcast-js) is not built into this binary " \
                  "yet. See docs/adr/0004-javascript-maker-mv-quickjs.md."
   end
 end

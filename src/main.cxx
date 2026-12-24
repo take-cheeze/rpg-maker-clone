@@ -1268,7 +1268,7 @@ static int rpg_start_game_impl(void) {
       break;
     case GameKind::kTyrano: {
       // TyranoScript: a JavaScript visual novel (tyrano/tyrano.js +
-      // index.html). Shares MV's embedded QuickJS host, see
+      // index.html). Shares MV's embedded JavaScript host, see
       // mruby-mvjs/mrblib/tyrano.rb.
       error_dump_set_context("project", "TyranoScript (tyrano/tyrano.js)");
       const mrb_value dir = mrb_str_new_cstr(M, game_dir_path.string().c_str());
@@ -2260,7 +2260,7 @@ int main(int argc, char** argv) {
       break;
     case GameKind::kTyrano: {
       // TyranoScript: a JavaScript visual novel (tyrano/tyrano.js +
-      // index.html). Shares MV's embedded QuickJS host, see
+      // index.html). Shares MV's embedded JavaScript host, see
       // mruby-mvjs/mrblib/tyrano.rb.
       error_dump_set_context("project", "TyranoScript (tyrano/tyrano.js)");
       const mrb_value dir = mrb_str_new_cstr(M, game_dir_path.string().c_str());

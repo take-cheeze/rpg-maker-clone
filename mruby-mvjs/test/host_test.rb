@@ -1,7 +1,7 @@
 # Tests for the MV JavaScript host environment (milestone M3): the persistent
 # context, the browser-global aliases, console, and the synchronous
 # XMLHttpRequest backed by the native file reader. These run in the full test
-# binary where the gem's C++ (quickjs-ng) is compiled in.
+# binary where the gem's C++ (nfcast-js) is compiled in.
 
 assert 'MV host aliases window/self/global to the global object' do
   assert_equal true, MV::JS.eval("window === globalThis")

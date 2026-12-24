@@ -322,14 +322,14 @@ assert 'the host clock takes delays as text and stops an interval from inside it
 end
 
 assert 'Tyrano page keeps the size an em gave when it is inherited' do
-  skip "QuickJS not built" unless Tyrano.js_available?
+  skip "JavaScript engine not built" unless Tyrano.js_available?
   tyrano_page("<style>.m { font-size: 1.5em }</style><div class='m'><p id='p'><b id='b'>a</b></p></div>") do
     assert_equal "24px 24px", MV::JS.eval("['p','b'].map(function(i){return getComputedStyle(document.getElementById(i)).fontSize}).join(' ')")
   end
 end
 
 assert 'Tyrano page reads styles as a browser spells them' do
-  skip "QuickJS not built" unless Tyrano.js_available?
+  skip "JavaScript engine not built" unless Tyrano.js_available?
   tyrano_page("<div id='d' style='color:orange;margin-left:2em;font-size:10px;width:50%'></div>") do
     MV::JS.eval("var s = getComputedStyle(document.getElementById('d'));")
     assert_equal "rgb(255, 165, 0)", MV::JS.eval("s.color")
@@ -339,7 +339,7 @@ assert 'Tyrano page reads styles as a browser spells them' do
 end
 
 assert 'Tyrano page puts letters of all sizes on one baseline' do
-  skip "QuickJS not built" unless Tyrano.js_available?
+  skip "JavaScript engine not built" unless Tyrano.js_available?
   tyrano_page("<div id='d' style='font-size:10px;line-height:20px'>a<span id='big' style='font-size:40px;line-height:40px'>b</span>" \
               "<img id='i' style='width:10px;height:10px'></div>") do
     # The big letter reaches 34 px over the baseline and the image stands on it.
@@ -349,7 +349,7 @@ assert 'Tyrano page puts letters of all sizes on one baseline' do
 end
 
 assert 'Tyrano page floats boxes and lets lines go around them' do
-  skip "QuickJS not built" unless Tyrano.js_available?
+  skip "JavaScript engine not built" unless Tyrano.js_available?
   tyrano_page("<div id='f' style='float:right;width:60px;height:30px'></div><div id='t'><span id='s'></span>a</div>" \
               "<div id='c' style='clear:both;height:5px'></div>") do
     assert_equal "140 0 60 30", tyrano_box("#f")
@@ -358,7 +358,7 @@ assert 'Tyrano page floats boxes and lets lines go around them' do
 end
 
 assert 'Tyrano page lays out tables' do
-  skip "QuickJS not built" unless Tyrano.js_available?
+  skip "JavaScript engine not built" unless Tyrano.js_available?
   tyrano_page("<ul style='display:table;width:100px;margin:0;padding:0;border-spacing:0 10px'>" \
               "<li style='display:table-row;height:20px'><span id='a' style='display:table-cell;width:30px'></span><span id='b' style='display:table-cell'></span></li>" \
               "<li style='display:table-row;height:20px'><span id='c' style='display:table-cell'></span></li></ul>") do
@@ -369,7 +369,7 @@ assert 'Tyrano page lays out tables' do
 end
 
 assert 'Tyrano page centres the blocks of align=center, not those of text-align' do
-  skip "QuickJS not built" unless Tyrano.js_available?
+  skip "JavaScript engine not built" unless Tyrano.js_available?
   box = "style='width:100px;height:10px'"
   tyrano_page("<div align='center'><div id='a' #{box}></div></div><div style='text-align:center'><div id='b' #{box}></div></div>") do
     assert_equal "50 0 100 10", tyrano_box("#a")
@@ -378,7 +378,7 @@ assert 'Tyrano page centres the blocks of align=center, not those of text-align'
 end
 
 assert 'Tyrano page does not cut a positioned box by the boxes it leaves' do
-  skip "QuickJS not built" unless Tyrano.js_available?
+  skip "JavaScript engine not built" unless Tyrano.js_available?
   tyrano_page("<div style='overflow:hidden;height:0'><div style='position:absolute;width:20px;height:20px;background:red'></div></div>") do
     MV::JS.eval("__tyranoScreenCreate(200, 100); __tyranoPaintFrame();")
     assert_equal "255,0,0", MV::JS.eval("Array.prototype.slice.call(__tyranoLayout.screen().getContext('2d').getImageData(5, 5, 1, 1).data, 0, 3).join()")
@@ -386,7 +386,7 @@ assert 'Tyrano page does not cut a positioned box by the boxes it leaves' do
 end
 
 assert 'Tyrano page keeps to the declarations Chromium knows' do
-  skip "QuickJS not built" unless Tyrano.js_available?
+  skip "JavaScript engine not built" unless Tyrano.js_available?
   css = ".g { background: -webkit-gradient(linear, left top, left bottom, from(#ff0000), to(#0000ff)); background: -moz-linear-gradient(top, #00ff00, #00ff00) }"
   tyrano_page("<style>#{css}</style><div class='g' style='width:20px;height:100px'></div>") do
     MV::JS.eval("__tyranoScreenCreate(200, 100); __tyranoPaintFrame();")

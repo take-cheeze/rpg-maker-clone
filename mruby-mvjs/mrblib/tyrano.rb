@@ -222,7 +222,7 @@ class Tyrano
     self.class.core_scripts
   end
 
-  # True once the quickjs-ng engine is compiled into this build. Tyrano reuses
+  # True once the nfcast-js engine is compiled into this build. Tyrano reuses
   # the same embedded runtime as MV/MZ.
   def self.js_available?
     MV.js_available?
@@ -500,7 +500,7 @@ class Tyrano
     return if @warned_runtime_pending
     @warned_runtime_pending = true
     $stderr.puts "[Tyrano] TyranoScript support is under construction: the " \
-                 "embedded JavaScript runtime (quickjs-ng) is not built into " \
+                 "embedded JavaScript runtime (nfcast-js) is not built into " \
                  "this binary yet."
   end
 end

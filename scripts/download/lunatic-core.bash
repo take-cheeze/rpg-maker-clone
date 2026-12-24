@@ -8,7 +8,7 @@ set -eux -o pipefail
 # Fetch a small, complete RPG Maker MV project to use as a test bed for the
 # JavaScript-maker (MV) support. KinoAR/Lunatic-Core ships the full MV
 # corescript (js/rpg_*.js + js/libs/pixi.js), a data/*.json database and img/
-# assets, so it boots our embedded JS host (quickjs-ng) to Scene_Title.
+# assets, so it boots our embedded JS host (nfcast-js) to Scene_Title.
 #
 # It is downloaded here (into the git-ignored data/ dir), never vendored, so the
 # MV engine and game assets are not redistributed by this repository — the same

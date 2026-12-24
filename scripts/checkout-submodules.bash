@@ -40,14 +40,13 @@ done
 echo "initializing: ${init[*]}"
 # RECURSIVE=1 also initialises each submodule's own submodules (e.g. the
 # external/ libraries of a vendored dependency). Nix's `?submodules=1` walk reads those too, so the
-# flake job sets it. quickjs-ng's test262 entry is `update = none`, so this
-# still leaves it out.
+# flake job sets it.
 recursive=()
 if [ "${RECURSIVE:-}" = 1 ]; then
   recursive=(--recursive)
   # 3rd/nfcxx is here for the mrbbc runtime and its lowering tools; its own submodules (the EDG front end, ~200 MB, QBE, cproc)
   # are its compiler's. They are marked `update = none` in that checkout before the recursive pass, so it leaves them
-  # out the way it leaves out quickjs's test262 (scripts/skip-nfcxx-submodules.bash drops the entries for Nix).
+  # out (scripts/skip-nfcxx-submodules.bash drops the entries for Nix).
   for path in "${init[@]}"; do
     if [ "${path}" = 3rd/nfcxx ]; then
       git submodule update --init --depth 1 -- 3rd/nfcxx

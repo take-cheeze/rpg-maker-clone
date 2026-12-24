@@ -130,9 +130,9 @@ elseif(ANDROID)
   # configure a plain set() here would lose to that option() call once
   # FetchContent_MakeAvailable(SDL2_mixer) below runs, and the *global* default
   # this variable controls (every add_library() below that doesn't say
-  # STATIC/SHARED, including gflags/ng-log/qjs/uni-algo further down) would stay
-  # ON instead of going back OFF afterwards -- confirmed the hard way: a first
-  # pass at this left every one of those shared too, nine .so files in the APK
+  # STATIC/SHARED, including gflags/ng-log/uni-algo further down) would stay ON
+  # instead of going back OFF afterwards -- confirmed the hard way: a first pass
+  # at this left every one of those shared too, nine .so files in the APK
   # instead of the two this comment documents.
   set(BUILD_SHARED_LIBS
       ON
@@ -191,9 +191,9 @@ elseif(ANDROID)
     EXCLUDE_FROM_ALL)
   FetchContent_MakeAvailable(SDL2_mixer)
   set(SDL2_MIXER_LIB SDL2_mixer::SDL2_mixer)
-  # Back to static for everything below (gflags, ng-log, qjs, uni-algo) --
-  # matching the desktop build, which links all of those into the single
-  # executable rather than shipping each as its own shared object.
+  # Back to static for everything below (gflags, ng-log, uni-algo) -- matching
+  # the desktop build, which links all of those into the single executable
+  # rather than shipping each as its own shared object.
   set(BUILD_SHARED_LIBS
       OFF
       CACHE BOOL "" FORCE)
@@ -213,11 +213,11 @@ endif()
 
 # Seed the toolchain probe results before any subproject can probe for them. The
 # wasm configure is otherwise ~110s, almost all of it nested try_compile
-# projects run by ng-log/gflags/quickjs under emcc; the file supplies the
-# answers a real Emscripten configure produced, and gates itself on the
-# Emscripten version so a toolchain bump falls back to probing rather than
-# reusing values that no longer apply. Must stay above the add_subdirectory
-# calls below -- a check_* macro only skips when its result is already cached.
+# projects run by ng-log/gflags under emcc; the file supplies the answers a real
+# Emscripten configure produced, and gates itself on the Emscripten version so a
+# toolchain bump falls back to probing rather than reusing values that no longer
+# apply. Must stay above the add_subdirectory calls below -- a check_* macro
+# only skips when its result is already cached.
 #
 # -DEMSCRIPTEN_PROBE_CACHE=OFF runs the probes for real instead, which is how
 # scripts/check_emscripten_probe_cache.bash gets a second opinion to diff the
@@ -255,45 +255,15 @@ add_subdirectory(3rd/uni-algo EXCLUDE_FROM_ALL)
 include(cmake/uni-algo-trim.cmake)
 rpg2k_trim_uni_algo()
 
-# quickjs-ng: the JavaScript engine of the MV / MZ host with
-# -DRPGMAKER_MVJS_ENGINE=quickjs. Only the `qjs` static library is needed —
-# linking it also carries quickjs's own include directory and its libm/pthreads
-# dependencies transitively. Its CLI, examples, install rules and tests are
-# turned off so add_subdirectory only builds the library.
-set(QJS_ENABLE_INSTALL
-    OFF
-    CACHE BOOL "" FORCE)
-set(QJS_BUILD_EXAMPLES
-    OFF
-    CACHE BOOL "" FORCE)
-set(old_build_testing ${BUILD_TESTING})
-set(BUILD_TESTING OFF)
-add_subdirectory(3rd/quickjs EXCLUDE_FROM_ALL)
-set(BUILD_TESTING ${old_build_testing})
-
-# The engine mruby-mvjs runs MV / MZ's JavaScript on. The default, `nfcast`, is
-# nfcxx's nfcast-js behind QuickJS's API (mruby-mvjs/src/nfcast/quickjs.h): its
-# sources are compiled into the mrbbc archive (scripts/mrbbc/desktop.rb), so no
-# library is linked for it. docs/mvjs-engine.md.
-set(RPGMAKER_MVJS_ENGINE
-    "nfcast"
-    CACHE STRING "JavaScript engine of the MV / MZ host: nfcast or quickjs")
-set_property(CACHE RPGMAKER_MVJS_ENGINE PROPERTY STRINGS nfcast quickjs)
+# The JavaScript engine of the MV / MZ host is nfcxx's nfcast-js behind
+# QuickJS's API (mruby-mvjs/src/nfcast/quickjs.h): its sources are compiled into
+# the mrbbc archive (scripts/mrbbc/desktop.rb), so no library is linked for it.
+# docs/mvjs-engine.md.
 set(RPGMAKER_NFCAST_JS_DIR
     "${CMAKE_CURRENT_SOURCE_DIR}/3rd/nfcxx/lib/ast/js"
-    CACHE PATH "nfcast-js's sources, for RPGMAKER_MVJS_ENGINE=nfcast")
-if(RPGMAKER_MVJS_ENGINE STREQUAL "quickjs")
-  set(MVJS_ENGINE_LIBS qjs)
-elseif(RPGMAKER_MVJS_ENGINE STREQUAL "nfcast")
-  set(MVJS_ENGINE_LIBS "")
-  if(NOT EXISTS "${RPGMAKER_NFCAST_JS_DIR}/nfcast_js.hpp")
-    message(
-      FATAL_ERROR
-        "RPGMAKER_MVJS_ENGINE=nfcast: no nfcast-js at ${RPGMAKER_NFCAST_JS_DIR}"
-    )
-  endif()
-else()
-  message(FATAL_ERROR "RPGMAKER_MVJS_ENGINE: nfcast or quickjs")
+    CACHE PATH "nfcast-js's sources")
+if(NOT EXISTS "${RPGMAKER_NFCAST_JS_DIR}/nfcast_js.hpp")
+  message(FATAL_ERROR "no nfcast-js at ${RPGMAKER_NFCAST_JS_DIR}")
 endif()
 
 # EGL (surfaceless) + GLES2 back the RPG Maker MZ WebGL renderer A surfaceless
@@ -479,7 +449,6 @@ target_link_libraries(
   ${SDL2_MIXER_LIB}
   gflags
   uni-algo::uni-algo
-  ${MVJS_ENGINE_LIBS}
   opendt
   ${CMAKE_DL_LIBS}
   ${EFFEKSEER_LIBS}
@@ -825,16 +794,13 @@ if(NOT EMSCRIPTEN AND NOT ANDROID)
   # (scripts/mrbbc/gem_test.rb), with the libraries its natives call.
   set(mrbbc_gem_test_libs --lib $<TARGET_FILE:uni-algo::uni-algo> --lib
                           $<TARGET_FILE:opendt>)
-  foreach(lib IN LISTS MVJS_ENGINE_LIBS)
-    list(PREPEND mrbbc_gem_test_libs --lib $<TARGET_FILE:${lib}>)
-  endforeach()
   foreach(lib IN LISTS EFFEKSEER_LIBS)
     list(APPEND mrbbc_gem_test_libs --lib $<TARGET_FILE:${lib}>)
   endforeach()
   # what mruby_test needs built, without the app (CI's mruby-test job)
   add_custom_target(mrbbc_gem_test_deps)
-  add_dependencies(mrbbc_gem_test_deps mruby_build ${MVJS_ENGINE_LIBS} uni-algo
-                   opendt ${EFFEKSEER_LIBS})
+  add_dependencies(mrbbc_gem_test_deps mruby_build uni-algo opendt
+                   ${EFFEKSEER_LIBS})
   add_test(
     NAME mruby_test
     COMMAND
@@ -888,21 +854,18 @@ if(NOT EMSCRIPTEN AND NOT ANDROID)
   add_test(NAME walk_core COMMAND walk_core_test)
 
   # QuickJS's API over nfcast-js (mruby-mvjs/src/nfcast/quickjs.h), as the MV /
-  # MZ host calls it: needs only nfcast-js, so it runs whichever engine the
-  # build uses, once the nfcxx checkout has it.
-  if(EXISTS "${RPGMAKER_NFCAST_JS_DIR}/nfcast_js.hpp")
-    file(GLOB nfcast_js_sources ${RPGMAKER_NFCAST_JS_DIR}/*.cpp)
-    add_executable(
-      nfcast_quickjs_test
-      ${CMAKE_CURRENT_SOURCE_DIR}/mruby-mvjs/nfcast_test/quickjs_test.cxx
-      ${nfcast_js_sources})
-    target_include_directories(
-      nfcast_quickjs_test
-      PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/mruby-mvjs/src/nfcast
-              ${RPGMAKER_NFCAST_JS_DIR})
-    set_target_properties(nfcast_quickjs_test PROPERTIES CXX_STANDARD 17)
-    add_test(NAME nfcast_quickjs COMMAND nfcast_quickjs_test)
-  endif()
+  # MZ host calls it.
+  file(GLOB nfcast_js_sources ${RPGMAKER_NFCAST_JS_DIR}/*.cpp)
+  add_executable(
+    nfcast_quickjs_test
+    ${CMAKE_CURRENT_SOURCE_DIR}/mruby-mvjs/nfcast_test/quickjs_test.cxx
+    ${nfcast_js_sources})
+  target_include_directories(
+    nfcast_quickjs_test
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/mruby-mvjs/src/nfcast
+            ${RPGMAKER_NFCAST_JS_DIR})
+  set_target_properties(nfcast_quickjs_test PROPERTIES CXX_STANDARD 17)
+  add_test(NAME nfcast_quickjs COMMAND nfcast_quickjs_test)
 
   # The Wio Terminal's QSPI image cache core (app/wio/src/wio_image_cache.cxx,
   # IMAGE_CACHE): plain C++ over a flash and a card-file interface, run here

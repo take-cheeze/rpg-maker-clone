@@ -7,8 +7,7 @@ set -eu -o pipefail
 #
 # A recursive checkout already leaves them out (scripts/checkout-submodules.bash marks them `update = none`). Nix does
 # not: `nix build '.?submodules=1#build'` (the `flake` CI job) walks every nested `.gitmodules` entry and fails on a
-# missing directory. As scripts/skip-quickjs-test262.bash does for quickjs's test262, the `.gitmodules` sections and
-# the gitlinks are dropped instead. That only dirties the nfcxx checkout, and nothing in this build reads them.
+# missing directory. The `.gitmodules` sections and the gitlinks are dropped instead. That only dirties the nfcxx checkout, and nothing in this build reads them.
 #
 # Idempotent, so jobs can run it after any checkout.
 
