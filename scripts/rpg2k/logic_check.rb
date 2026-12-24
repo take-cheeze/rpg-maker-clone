@@ -15266,6 +15266,18 @@ check 'Battle#to_hit uses the base hit rate adjusted by the agility ratio' do
   eq 95, b.to_hit(atk, tgt), '100 - 10*(10+0)/(2*10) = 95'
 end
 
+check 'Battle#to_hit: a base of 80 caps at 90 however fast the attacker is' do
+  # デフォ戦botまとめ: 80% base never reaches 90%+; 90% base never reaches 95%+
+  # (the agility term can only ever halve the miss probability).
+  b = Game::Battle.new([combatant('H', 0, 0, 100, 10)],
+                       [combatant('E', 0, 0, 1, 10)], Game::Rng.new(1))
+  atk = b.allies.first
+  atk.hit_rate = 80
+  eq 90, b.to_hit(atk, b.enemies.first), '100 - 20*(100+1)/(2*100) = 89.9 -> 89/90 band, never 90+'
+  atk.hit_rate = 90
+  eq 95, b.to_hit(atk, b.enemies.first), 'the 90% base caps at 95 the same way'
+end
+
 check 'Battle#to_hit clamps to 0..100 and a 100% base never misses' do
   b = Game::Battle.new([combatant('H', 0, 0, 10, 10)],
                        [combatant('E', 0, 0, 999, 10)], Game::Rng.new(1))
@@ -18550,6 +18562,23 @@ end
 # party, would not end the fight on its own by that logic: the player can always keep
 # attacking a restricted-but-alive enemy, so this assumes RPG_RT keeps the battle
 # running until the enemies are actually reduced to 0 HP or hidden/removed.
+check 'battle: a party of only unrecoverable do-nothing allies is a wipe' do
+  # デフォ戦botまとめ: wipe is not "everyone KO'd" but "everyone in a
+  # non-self-healing, action-blocking state" -- a fully-Stoned party
+  # (do-nothing, 0% auto-release) ends the fight with nobody at 0 HP.
+  states = { 8 => FakeStateDef.new(1, 0, 0, 0, 0, 0, 0) }
+  a = combatant('A', 40, 0, 20, 100); a.states = [8]
+  b = combatant('B', 40, 0, 20, 100); b.states = [8]
+  bat = Game::Battle.new([a, b], [combatant('Slime', 0, 0, 5, 100)],
+                         Game::Rng.new(1), states)
+  ok bat.finished?, 'nobody can act or recover -- the fight is over'
+  states2 = { 8 => FakeStateDef.new(1, 0, 0, 0, 0, 0, 50) }
+  c = combatant('C', 40, 0, 20, 100); c.states = [8]
+  bat2 = Game::Battle.new([c], [combatant('Slime', 0, 0, 5, 100)],
+                          Game::Rng.new(1), states2)
+  ok !bat2.finished?, 'but a 50% auto-release keeps the party in the fight'
+end
+
 check 'battle: a fully-Stoned enemy troop, still at full HP, does not end the fight' do
   states = { 8 => FakeStateDef.new(1, 0, 0, 0, 0, 0, 0) } # do-nothing, 0% auto-release
   hero = combatant('Hero', 40, 0, 20, 100)
