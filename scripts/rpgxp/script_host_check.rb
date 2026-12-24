@@ -177,6 +177,7 @@ load File.join(mrblib, "win32api_host.rb")
 load File.join(mrblib, "trgssx.rb")
 load File.join(mrblib, "tktk_bitmap.rb")
 load File.join(mrblib, "user32.rb")
+load File.join(mrblib, "gdi32_region.rb")
 load File.join(mrblib, "script_host.rb")
 
 # The remaining native classes the stock scripts subclass or instantiate at load
@@ -365,7 +366,43 @@ def check_trgssx(check)
   errors += check.call(size.unpack("l!2") == [30, 20], "TRGSSX's text size is the bitmap's (#{size.unpack('l!2')})")
   errors += check.call(draw.call([12_345, 1, 1].pack("l!3"), 0, 0, 1, 1, "x", nil, 22, colors, 0, 0) == -1,
                        "text on a bitmap nobody asked the id of is refused")
-  errors + check_tktk_bitmap(check, bitmap)
+  errors + check_tktk_bitmap(check, bitmap) + check_trgssx_drawing(check, bitmap, info)
+end
+
+# The rest of TRGSSX.dll, and the gdi32 regions it clips to; host_test/trgssx_draw_test.cxx has the pixels.
+def check_trgssx_drawing(check, bitmap, info)
+  drawn = []
+  %i[bitmap_copy bitmap_skew bitmap_draw_polygon bitmap_fill_polygon].each do |name|
+    RGSS.define_singleton_method(name) { |*args| drawn << args }
+  end
+  dll = ->(library, name, *args) { Win32API.new(library, name, args.map { |arg| arg.is_a?(String) ? "p" : "l" }, "l").call(*args) }
+  answers = [dll.call("TRGSSX", "BlendBlt", info, 1, 2, 3, 4, info, 5, 6, 3), dll.call("TRGSSX", "RopBlt", info, 1, 2, 3, 4, info, 5, 6, 3),
+             dll.call("TRGSSX", "RopBlt", info, 1, 2, 3, 4, info, 5, 6, 0x660046), dll.call("TRGSSX", "BlendBlt", info, 1, 2, 0, 4, info, 5, 6, 3)]
+  errors = check.call(answers == [0, 258, 0, 1] && drawn == [3, 0x660046].map { |op| [bitmap, 1, 2, 3, 4, bitmap, 5, 6, op, nil] },
+                      "TRGSSX blends and does raster operations (#{answers}, #{drawn.inspect})")
+  region = ->(name, *args) { dll.call("gdi32", name, *args) }
+  square = region.call("CreateRectRgn", 0, 0, 4, 3)
+  region.call("CombineRgn", square, square, region.call("CreatePolygonRgn", [1, 0, 3, 0, 3, 2, 1, 2].pack("l*"), 4, 1), 4)
+  drawn.clear
+  dll.call("TRGSSX", "ClipBlt", info, 0, 0, 9, 9, info, 0, 0, square)
+  rows = drawn[0][9].unpack("l*").each_slice(3).to_a
+  errors += check.call(rows == [[0, 0, 1], [0, 3, 4], [1, 0, 1], [1, 3, 4], [2, 0, 4]], "ClipBlt stays in a combined region (#{rows})")
+  oval = region.call("CreateEllipticRgn", 2, 1, 10, 9)
+  rows = Win32API::Region.rows(oval).unpack("l*").each_slice(3).to_a
+  errors += check.call(rows == [[1, 4, 7], [2, 3, 8], [3, 2, 9], [4, 2, 9], [5, 2, 9], [6, 3, 8], [7, 4, 7]], "an ellipse is gdi32's (#{rows})")
+  errors += check.call([region.call("DeleteObject", oval), region.call("DeleteObject", oval)] == [1, 0], "DeleteObject frees a region once")
+  drawn.clear
+  dll.call("TRGSSX", "SetSmoothingMode", 4)
+  dll.call("TRGSSX", "DrawSpoke", info, 8, 8, 6, 5, -1, 1)
+  dll.call("TRGSSX", "SetSmoothingMode", 0)
+  dll.call("TRGSSX", "FillRegularPolygon", info, 8, 8, 12, 6, -1, -2, 1)
+  spoke, hexagon = drawn.map { |args| args[1].unpack("l*").each_slice(2).to_a }
+  errors += check.call(spoke == [[8, 8], [8, 2], [13, 7], [11, 12], [5, 12], [3, 7]] && drawn[0][2..] == [-1, 1, true, true] &&
+                       hexagon == [[8, -4], [18, 2], [18, 14], [8, 20], [-2, 14], [-2, 3]] &&
+                       drawn[1][2..] == [-1, -2, true, false, [8, 8, 12].pack("l3")], "corners are where the DLL has them (#{drawn.inspect})")
+  drawn.clear
+  dll.call("TRGSSX", "FillPolygon", info, [1, 2, 3, 4, 5, 6].pack("l!*"), 3, 7, 8, 0)
+  errors + check.call(drawn == [[bitmap, [1, 2, 3, 4, 5, 6].pack("l*"), 7, 8, false, false, nil]], "a script's points reach FillPolygon")
 end
 
 # tktk_bitmap.dll's drawing without a host, called the way its script does; the pixels are render_probe's to check.

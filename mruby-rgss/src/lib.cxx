@@ -27,6 +27,9 @@
 #include "rgss_rom_bitmaps.h"
 #include "shinonome.hxx"
 #include "stretch_blt.hxx"
+#if !defined(WIO_TERMINAL)
+#include "trgssx_draw.hxx"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -3108,6 +3111,156 @@ mrb_value bmp_tktk_invert(mrb_state* M, V) {
   }
   b.dirty = true;
   return mrb_nil_value();
+}
+
+// A Bitmap as trgssx_draw.hxx draws on it.
+struct TrgssxCanvas {
+  Bitmap& b;
+  int width, height;
+  TrgssxCanvas(mrb_state* M, V v)
+      : b(DataType<Bitmap>::get(M, v)), width(b.width), height(b.height) {}
+  void get(int x, int y, int* c) const {
+    bmp_read(b, x, y, c[0], c[1], c[2], c[3]);
+  }
+  void put(int x, int y, const int* c) {
+    bmp_put(b, x, y, c[0], c[1], c[2], c[3]);
+  }
+};
+
+// The `[x, y, ...].pack('l*')` a script or the engine made, as numbers.
+static std::vector<int32_t> packed_ints(const char* bytes, mrb_int size) {
+  std::vector<int32_t> out(static_cast<size_t>(size) / 4);
+  if (!out.empty())
+    std::memcpy(out.data(), bytes, out.size() * 4);
+  return out;
+}
+
+static std::vector<int32_t> packed_ints(V string) {
+  return mrb_string_p(string)
+             ? packed_ints(RSTRING_PTR(string), RSTRING_LEN(string))
+             : std::vector<int32_t>();
+}
+
+static std::vector<trgssx::Point> packed_points(const char* bytes,
+                                                mrb_int size) {
+  const std::vector<int32_t> at = packed_ints(bytes, size);
+  std::vector<trgssx::Point> out;
+  for (size_t i = 0; i + 1 < at.size(); i += 2)
+    out.push_back({static_cast<double>(at[i]), static_cast<double>(at[i + 1])});
+  return out;
+}
+
+// RGSS.bitmap_copy(dest, x, y, w, h, src, sx, sy, op, spans): TRGSSX.dll's
+// BlendBlt, RopBlt and ClipBlt; false for an `op` it does not have. `spans` is
+// nil, or packed rows of y, left, right to stay within.
+mrb_value bmp_trgssx_copy(mrb_state* M, V) {
+  V dest, source, spans;
+  mrb_int x, y, w, h, sx, sy, op;
+  mrb_get_args(M, "oiiiioiiio", &dest, &x, &y, &w, &h, &source, &sx, &sy, &op,
+               &spans);
+  if (op != static_cast<int>(op) || !trgssx::known_op(static_cast<int>(op)))
+    return mrb_false_value();
+  TrgssxCanvas canvas(M, dest);
+  const TrgssxCanvas from(M, source);
+  const std::vector<int32_t> rows = packed_ints(spans);
+  static const int32_t none = 0;
+  trgssx::copy(canvas, x, y, w, h, from, sx, sy, static_cast<int>(op),
+               mrb_nil_p(spans) ? nullptr
+               : rows.empty()   ? &none
+                                : rows.data(),
+               rows.size() / 3);
+  canvas.b.dirty = true;
+  return mrb_true_value();
+}
+
+// RGSS.bitmap_skew(dest, x, y, src, sx, sy, w, h, slope, opacity, nearest):
+// TRGSSX.dll's SkewBltR.
+mrb_value bmp_trgssx_skew(mrb_state* M, V) {
+  V dest, source;
+  mrb_int x, y, sx, sy, w, h, slope, opacity;
+  mrb_bool nearest;
+  mrb_get_args(M, "oiioiiiiiib", &dest, &x, &y, &source, &sx, &sy, &w, &h,
+               &slope, &opacity, &nearest);
+  TrgssxCanvas canvas(M, dest);
+  const TrgssxCanvas from(M, source);
+  trgssx::skew(canvas, x, y, from, sx, sy, w, h, slope, opacity, nearest);
+  canvas.b.dirty = true;
+  return mrb_nil_value();
+}
+
+// RGSS.bitmap_fill_polygon(dest, points, inner, outer, round, smooth, circle):
+// TRGSSX.dll's FillPolygon, and FillRegularPolygon when `circle` holds its
+// packed middle and radius. Colours are 0xAARRGGBB.
+mrb_value bmp_trgssx_fill(mrb_state* M, V) {
+  V dest, circle;
+  const char* points;
+  mrb_int size, inner, outer;
+  mrb_bool round, smooth;
+  mrb_get_args(M, "osiibbo", &dest, &points, &size, &inner, &outer, &round,
+               &smooth, &circle);
+  TrgssxCanvas canvas(M, dest);
+  trgssx::Circle known{};
+  const std::vector<int32_t> at = packed_ints(circle);
+  const bool regular = at.size() >= 3;
+  if (regular) {
+    known = {{static_cast<double>(at[0]), static_cast<double>(at[1])},
+             static_cast<double>(at[2])};
+  }
+  trgssx::fill(canvas, packed_points(points, size),
+               static_cast<uint32_t>(inner), static_cast<uint32_t>(outer),
+               round, smooth, regular ? &known : nullptr);
+  canvas.b.dirty = true;
+  return mrb_nil_value();
+}
+
+// RGSS.bitmap_draw_polygon(dest, points, color, width, spoke, smooth):
+// TRGSSX.dll's DrawPolygon and DrawRegularPolygon, or DrawSpoke, whose first
+// point is the hub.
+mrb_value bmp_trgssx_stroke(mrb_state* M, V) {
+  V dest;
+  const char* points;
+  mrb_int size, color, width;
+  mrb_bool spoke, smooth;
+  mrb_get_args(M, "osiibb", &dest, &points, &size, &color, &width, &spoke,
+               &smooth);
+  TrgssxCanvas canvas(M, dest);
+  trgssx::stroke(canvas, packed_points(points, size),
+                 static_cast<uint32_t>(color), width, spoke, smooth);
+  canvas.b.dirty = true;
+  return mrb_nil_value();
+}
+
+// RGSS.bitmap_bmp(bitmap): a 24-bit BMP file of it, without its alpha, for
+// TRGSSX.dll's SaveToBitmapA and TCap.dll's CaptureA.
+mrb_value bmp_file_bytes(mrb_state* M, V) {
+  V bitmap;
+  mrb_get_args(M, "o", &bitmap);
+  const TrgssxCanvas from(M, bitmap);
+  const size_t stride = (static_cast<size_t>(from.width) * 3 + 3) / 4 * 4;
+  std::string out(54 + stride * from.height, '\0');
+  const auto number = [&](size_t at, size_t v, int bytes) {
+    for (int i = 0; i < bytes; ++i)
+      out[at + i] = static_cast<char>(v >> (8 * i) & 255);
+  };
+  out[0] = 'B';
+  out[1] = 'M';
+  number(2, out.size(), 4);
+  number(10, 54, 4);
+  number(14, 40, 4);
+  number(18, from.width, 4);
+  number(22, from.height, 4);
+  number(26, 1, 2);
+  number(28, 24, 2);
+  for (int y = 0; y < from.height; ++y) {
+    char* row = &out[54 + stride * (from.height - 1 - y)];
+    for (int x = 0; x < from.width; ++x) {
+      int c[4];
+      from.get(x, y, c);
+      for (int i = 0; i < 3; ++i)
+        row[x * 3 + i] = static_cast<char>(c[2 - i]);
+    }
+  }
+  return mrb_str_new(M, out.data(), out.size());
 }
 #endif  // !defined(WIO_TERMINAL)
 
@@ -13643,6 +13796,16 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
   mrb_define_module_function(M, m, "bitmap_blend", bmp_tktk_blend,
                              MRB_ARGS_REQ(10));
   mrb_define_module_function(M, m, "bitmap_invert", bmp_tktk_invert,
+                             MRB_ARGS_REQ(1));
+  mrb_define_module_function(M, m, "bitmap_copy", bmp_trgssx_copy,
+                             MRB_ARGS_REQ(10));
+  mrb_define_module_function(M, m, "bitmap_skew", bmp_trgssx_skew,
+                             MRB_ARGS_REQ(11));
+  mrb_define_module_function(M, m, "bitmap_fill_polygon", bmp_trgssx_fill,
+                             MRB_ARGS_REQ(7));
+  mrb_define_module_function(M, m, "bitmap_draw_polygon", bmp_trgssx_stroke,
+                             MRB_ARGS_REQ(6));
+  mrb_define_module_function(M, m, "bitmap_bmp", bmp_file_bytes,
                              MRB_ARGS_REQ(1));
 #endif
 #ifdef RGSS_PLUGIN_HOST

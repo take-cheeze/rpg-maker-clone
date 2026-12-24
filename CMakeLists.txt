@@ -918,6 +918,15 @@ if(NOT EMSCRIPTEN AND NOT ANDROID)
                              PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rgss/src)
   add_test(NAME stretch_blt COMMAND stretch_blt_test)
 
+  # The stand-in for TRGSSX.dll's drawing (mruby-rgss/src/trgssx_draw.hxx)
+  # against pixels recorded from the DLL.
+  add_executable(
+    trgssx_draw_test
+    ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rgss/host_test/trgssx_draw_test.cxx)
+  target_include_directories(trgssx_draw_test
+                             PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rgss/src)
+  add_test(NAME trgssx_draw COMMAND trgssx_draw_test)
+
   # The Dante98 engines' frame written as RGB565 (mruby-dante98/src/compose.hxx)
   # against OpenDT's own RGB24 one.
   add_executable(
