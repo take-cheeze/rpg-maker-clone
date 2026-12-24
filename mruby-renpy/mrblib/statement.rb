@@ -368,7 +368,12 @@ class RenpyVN
       base = @stmts.size
       label = "creator-defined statement #{base}"
       sc = Renpy::Script.parse(lines.map { |l| "#{l[1]}\n" }.join, label, cds)
-      raise Renpy::ExprError, "expected statement: #{sc.unknowns[0][2]}" unless sc.unknowns.empty?
+      # A line that is no statement ends the parse; a statement read in part
+      # (a say's arguments) runs, as in the game's own script.
+      if sc.stmts.all? { |s| s.kind == :unknown } && !sc.unknowns.empty?
+        raise Renpy::ExprError, "expected statement: #{sc.unknowns[0][2]}"
+      end
+      sc.unknowns.each { |_, ln, text| $stderr.puts "[RENPY] line #{lines[0][0] + ln - 1}: not read: #{text}" }
       # Which game line each line of the text is (a string may span several).
       numbers = []
       lines.each { |ln, text| text.split("\n", -1).size.times { numbers.push(ln) } }

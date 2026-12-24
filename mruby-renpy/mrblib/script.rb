@@ -293,7 +293,9 @@ module Renpy
         else
           buf += "\n" + line
         end
-        depth, in_str = scan_line(line, depth, in_str)
+        depth, in_str, cut = scan_line(line, depth, in_str)
+        # A comment inside brackets would swallow the lines joined after it.
+        buf = buf[0, buf.size - line.size + cut].rstrip unless cut.nil?
         if buf.end_with?("\\") && in_str.nil?
           buf = buf[0...-1]
           next
@@ -307,7 +309,9 @@ module Renpy
       out
     end
 
+    # [depth, open quote, where a comment inside brackets starts or nil]
     def scan_line(line, depth, in_str)
+      cut = nil
       esc = false
       i = 0
       while i < line.size
@@ -326,12 +330,13 @@ module Renpy
           depth += 1
         elsif c == ")" || c == "]" || c == "}"
           depth -= 1 if depth > 0
-        elsif c == "#" && depth == 0
+        elsif c == "#"
+          cut = i if depth > 0
           break
         end
         i += 1
       end
-      [depth, in_str]
+      [depth, in_str, cut]
     end
 
     def strip_comment(line)
@@ -368,7 +373,23 @@ module Renpy
       line = idm[1] unless idm.nil?
       m = line.match(/\A(?:([A-Za-z_]\w*|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s+)?("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*\z/m)
       return [m[1], unquote(m[2]), nil] unless m.nil?
-      Renpy.say_attributes(line)
+      Renpy.say_attributes(line) || say_arguments(line)
+    end
+
+    # `who "text" (a=1) with t`: the say, its arguments fourth in the attrs.
+    def say_arguments(line)
+      at = 0
+      while (q = line.index(/["']\s*\(/, at))
+        from = line.index("(", q + 1)
+        to = Renpy.bracket_end(line, from)
+        say = to.nil? ? nil : split_say(line[0...from] + line[to..])
+        unless say.nil?
+          attrs = say[2] || [[], [], nil]
+          return [say[0], say[1], attrs + [line[(from + 1)...(to - 1)].strip]]
+        end
+        at = q + 1
+      end
+      nil
     end
 
     def unquote(s)

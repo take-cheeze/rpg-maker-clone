@@ -177,6 +177,9 @@ module Renpy
         add(:say, indent, str(n["what"]), str(n["who"]), n)
         @stmts.last.attrs = Renpy.say_attrs_of(list(n["attributes"]).map { |a| str(a) },
                                                list(n["temporary_attributes"]).map { |a| str(a) }, str(n["with_"]))
+        unless n["arguments"].nil?
+          @stmts.last.attrs = (@stmts.last.attrs || [[], [], nil]) + [args_text(n["arguments"]).to_s]
+        end
       when "Menu"
         emit_menu(n, indent)
       when "Jump"

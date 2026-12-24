@@ -71,7 +71,7 @@ module Renpy
                datetime.date datetime.datetime datetime.timedelta datetime.date.today datetime.datetime.now
                datetime.datetime.today os.path.join os.path.basename os.path.dirname os.path.split
                os.path.splitext os.path.exists os.path.isfile os.path.isdir os.path.normpath os.getenv
-               Composite Transform renpy.python.py_eval renpy.seen_label
+               Composite Transform renpy.error renpy.python.py_eval renpy.seen_label
                time.time time.monotonic renpy.Render renpy.render renpy.version renpy.list_files renpy.list_saved_games renpy.redraw renpy.timeout
                renpy.restart_interaction renpy.register_statement renpy.music.register_channel renpy.curry renpy.IgnoreEvent ui.adjustment Solid MouseDisplayable Null Tile achievement.has achievement.sync].freeze
 
@@ -989,6 +989,8 @@ module Renpy
       when "renpy.render"
         Expr.want_args(name, args, 3, 5)
         render(args[0], args[1], args[2], args.size > 3 ? args[3] : 0.0, store)
+      when "renpy.error"
+        raise ExprError, args[0].to_s
       when "renpy.python.py_eval"
         Expr.want_args(name, args, 1, 2)
         Expr.evaluate(Expr.new(args[0].strip).parse, store)

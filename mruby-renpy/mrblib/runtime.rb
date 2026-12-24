@@ -1638,13 +1638,14 @@ class RenpyVN
         case s.kind
         when :say
           text = Renpy.interpolate(s.text, @store)
+          waits = true
           if s.who == "extend"
             extend_say(text)
           else
-            say_with(s, text)
+            waits = say_with(s, text)
           end
           @pc = next_pc(@pc)
-          return
+          return if waits
         when :menu
           rows, after = collect_choices(@pc)
           if rows.empty?

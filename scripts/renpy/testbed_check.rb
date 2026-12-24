@@ -2823,6 +2823,7 @@ Dir.mktmpdir do |tmp|
                 "and again"
         tell 2d (1 + 1, b="x:y") f("a:b").c: rest
         setup done
+        "shown" (interact=False)
         "end [setup]"
         return
   RPY
@@ -2835,7 +2836,7 @@ Dir.mktmpdir do |tmp|
   end
   said = log.lines.grep(/\[RENPY-DIALOGUE\]/).map { |l| l.chomp.sub("[RENPY-DIALOGUE] ", "") }
   want = ["one 2", "one 1", "nested", "after pick", "last", "again", "and again", "again", "and again", "again", "and again", "times over",
-          '2d 2 x:y f("a:b").c : rest', "end ['done']"]
+          '2d 2 x:y f("a:b").c : rest', "shown", "end ['done']"]
   unless said == want && log.include?("expected 'on' (line 5)")
     warn "FAIL creator-defined statement blocks #{said.inspect}\n#{log}"
     exit 1

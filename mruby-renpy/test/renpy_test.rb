@@ -2110,6 +2110,24 @@ assert "Renpy statement lexer consumes tokens and leaves unmatched input intact"
   assert_true Renpy::Expr.value("l.eol()", store)
 end
 
+assert "Renpy::Script reads a say's arguments and comments inside brackets" do
+  sc = Renpy::Script.parse(<<RPY)
+label a:
+    e "one (1)" (bounce=True, kind=("x", 2))
+    e happy "two" (interact=False) with dissolve
+    "three" (a=1)
+$ v = f(1, # it's one, a=
+    # b=2,
+    c=3)
+RPY
+  says = sc.stmts.select { |s| s.kind == :say }
+  assert_equal ["one (1)", "two", "three"], says.map(&:text)
+  assert_equal [[], [], nil, 'bounce=True, kind=("x", 2)'], says[0].attrs
+  assert_equal [["happy"], [], "dissolve", "interact=False"], says[1].attrs
+  assert_nil says[2].who
+  assert_equal "f(1,\n    c=3)", sc.stmts.last.who.to_s
+end
+
 assert "Renpy statement lexer reads blocks, expressions and arguments" do
   block = [[2, 4, "one:"], [3, 8, "'in one'"], [4, 4, "two"]]
   l = Renpy::Lexer.for_statement(1, "a.b[1] + f('x:y') 7.5 (3, k=4): end", block, nil)
