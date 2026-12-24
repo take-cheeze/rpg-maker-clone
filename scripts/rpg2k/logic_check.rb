@@ -23659,6 +23659,22 @@ end
 # 「リトのＨＰが 30 回復した！」 — name, の, the pool's own 用語 name, が, the
 # amount, the term. Both pool names come from the table too, which is why
 # Nepheshel's read ＨＰ / ＭＰ full-width and mtf's read HP / MP.
+check 'a parameter change names the stat and speaks by the sign of the delta' do
+  t = Struct.new(:parameter_increase, :parameter_decrease, :attack).new('上がった！', '下がった！', '攻撃力')
+  eq 'リトの攻撃力が 10 上がった！', BT.parameter_change(t, 'リト', 10, :attack)
+  eq 'リトの攻撃力が 10 下がった！', BT.parameter_change(t, 'リト', -10, :attack)
+  eq nil, BT.parameter_change(t, 'リト', 0, :attack), 'a zero delta speaks nothing'
+  eq nil, BT.parameter_change(t, 'リト', nil, :attack)
+end
+
+check 'an attribute shift names the attribute and speaks by direction only' do
+  t = Struct.new(:resistance_increase, :resistance_decrease).new('上がった！', '下がった！')
+  eq 'リトは炎 上がった！', BT.attribute_shift(t, 'リト', true, '炎')
+  eq 'リトは炎 下がった！', BT.attribute_shift(t, 'リト', false, '炎')
+  eq nil, BT.attribute_shift(t, 'リト', true, ''), 'no attribute, no line'
+  eq nil, BT.attribute_shift(t, 'リト', true, nil)
+end
+
 check 'a recovery names the pool from the table, not from a literal' do
   t = Struct.new(:hp_recovery, :hp, :mp).new('回復した！', 'ＨＰ', 'ＭＰ')
   eq 'リトのＨＰが 30 回復した！', BT.recovered(t, 'リト', 30, :hp)
