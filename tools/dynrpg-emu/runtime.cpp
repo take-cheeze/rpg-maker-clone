@@ -39,6 +39,8 @@ std::string Runtime::sandbox(std::string path) {
   for (char& c : path)
     if (c == '\\')
       c = '/';
+  if (lower(path.substr(0, 8)) == "c:/game/")
+    path.erase(0, 8);
   while (path.compare(0, 2, "./") == 0)
     path.erase(0, 2);
   if (path.empty())
@@ -90,6 +92,10 @@ Runtime::Runtime(Machine& machine) : machine_(machine) {
   add_stdio();
   add_kernel();
   add_user();
+  add_text();
+  add_time();
+  add_files();
+  add_answers();
 }
 
 Runtime::~Runtime() {
@@ -135,6 +141,8 @@ uint32_t Runtime::resolve(const std::string& dll, const std::string& name) {
     at = machine_.alloc(sizeof(code));
     machine_.write(at, code, sizeof(code));
   }
+  if (!at)
+    at = data(name);
   if (at)
     return at;
   Trap trap;
@@ -435,8 +443,8 @@ void Runtime::add_stdio() {
   });
   add_c("_write", [this, &m](Frame& f) {
     const std::string text = m.bytes(f.arg(1), f.arg(2));
-    if (f.arg(0) == 1 || f.arg(0) == 2)
-      emit(iob_ + FILE_SIZE, text);
+    if (FILE* out = descriptor(f.arg(0)))
+      return uint32_t(fwrite(text.data(), 1, text.size(), out));
     return uint32_t(text.size());
   });
   add_c("fopen", [this, &m](Frame& f) {
@@ -447,6 +455,7 @@ void Runtime::add_stdio() {
       return 0u;
     const uint32_t handle = m.alloc(FILE_SIZE);
     files_[handle] = opened;
+    this->opened(handle);
     return handle;
   });
   // A plugin's debug console would take stdout, and the report with it.
@@ -468,12 +477,17 @@ void Runtime::add_stdio() {
     std::string data(size * count, 0);
     const size_t n = fread(&data[0], 1, data.size(), in);
     m.write(f.arg(0), data.data(), n);
+    note_end(f.arg(3));
     return uint32_t(n / size);
   });
-  add_c("getc", [this](Frame& f) {
+  auto get = [this](Frame& f) {
     FILE* in = file(f.arg(0));
-    return uint32_t(in ? fgetc(in) : EOF);
-  });
+    const int c = in ? fgetc(in) : EOF;
+    note_end(f.arg(0));
+    return uint32_t(c);
+  };
+  add_c("getc", get);
+  add_c("fgetc", get);
   add_c("ungetc", [this](Frame& f) {
     FILE* in = file(f.arg(1));
     return uint32_t(in ? ungetc(int(f.arg(0)), in) : EOF);
