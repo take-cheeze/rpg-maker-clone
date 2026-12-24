@@ -24778,18 +24778,29 @@ check 'DynRPG bridge sends changed state with a comment and applies the plugin h
   sent = []
   replies = ["V 2 7\nS 3 1\nH 1\n", "H 0\n"]
   fake = Object.new
-  fake.define_singleton_method(:plugin_host_request) { |req| sent << req; replies.shift }
+  fake.define_singleton_method(:plugin_host_request) do |req|
+    next '' if req == ".\n"
+    sent << req
+    replies.shift
+  end
   Game::DynRPG::Bridge.transport = fake
   Game::DynRPG::Bridge.reset
-  st = new_state
+  players = { 1 => FakePlayerRow.new('Alex', '', 0, 5, max_hp: 100, max_mp: 30, atk: 10, def: 8),
+              2 => FakePlayerRow.new('Brian', '', 0, 3, max_hp: 50, max_mp: 20, atk: 6, def: 5) }
+  st = Game::State.new(Game::Party.new(FakeActorDB.new(players, [1])), 1, 0, 0)
   st.variables[1] = 5
-  hero = Struct.new(:id, :name, :states).new(1, 'Renamed', [3])
-  st.party.define_singleton_method(:actors) { [hero] }
-  roster = Struct.new(:database_names, :all).new([[1, 'Alex'], [2, 'Brian']], [hero])
-  st.party.define_singleton_method(:roster) { roster }
+  hero = st.party.actors[0]
+  hero.name = 'Renamed'
+  hero.add_state(3)
+  hero.change_param(2, 4)
+  hero.hp = 60
   it = Game::Interpreter.new(st)
   ok Game::DynRPG.dispatch("@x \"a%b\"\nc", it), 'handled by the host'
-  ok sent[0].start_with?("V 1 5\nD 1 Alex\nD 2 Brian\nA 1 Renamed\nK 1 3\nP 1\n"), sent[0]
+  ok sent[0].start_with?("V 1 5\nD 1 Alex\nD 2 Brian\n" \
+                         "K 2 \nL 2 3 #{st.party.roster.unmet[0].exp} 50 20 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 50 20 6 5 1 1\n" \
+                         "A 1 Renamed\nK 1 3\n" \
+                         "L 1 5 #{hero.exp} 60 30 0 0 4 0 0 0 0 0 0 0 0 0 0 0 0 100 30 14 8 1 1\nP 1\n"), sent[0]
+  ok !st.party.roster.existing(2), 'a hero the game has not met is described, not enrolled'
   ok sent[0].include?("C 0 @x \"a%25b\"%0Ac\n.\n"), sent[0]
   eq 7, st.variables[2]
   eq true, st.switches[3]
@@ -24802,7 +24813,34 @@ check 'DynRPG bridge sends changed state with a comment and applies the plugin h
   eq 9, st.variables[4]
   Game::DynRPG.save(st, 2)
   eq "W 2\n.\n", sent[3]
+
+  Game::DynRPG::Bridge.frame(0)
+  eq 4, sent.size, 'no plugin asked for frames'
+  replies.push("F\n", "K 1 4 5\nL 1 2 130\nL 1 4 50\nL 1 6 1\nL 1 11 7\nL 2 0 6\nV 4 1\n", '', '')
+  Game::DynRPG.load(st, 2)
+  Game::DynRPG::Bridge.frame(0)
+  eq "T 0\n.\n", sent[5]
+  eq [4, 5], hero.states
+  eq [130, 150, 11], [hero.hp, hero.max_hp, hero.atk], 'HP is set after its limit'
+  eq [0, 7, 0, 0, 0], hero.equipment
+  eq 6, st.party.roster[2].level
+  Game::DynRPG::Bridge.frame(0)
+  ok sent[6].include?("L 1 5 #{hero.exp} 130 30 50 0 1 0 0 0 0 7 0"), sent[6]
+  Game::DynRPG::Bridge.frame(0)
+  eq "T 0\n.\n", sent[7], 'and nothing more once told'
+
+  overlay = Game::DynRPG::Overlay
+  shown = []
+  overlay.define_singleton_method(:capture) { 'ffff' }
+  overlay.define_singleton_method(:show) { |runs| shown << runs }
+  replies.push("G\n", "I 3 10 f800f800\nI 4 1 0000\n")
+  2.times { Game::DynRPG::Bridge.frame(2) }
+  eq ["T 2\n.\n", "I ffff\nT 2\n.\n"], sent[8, 2], 'the screen goes along once a plugin wants it'
+  eq [[], ['3 10 f800f800', '4 1 0000']], shown
+  Game::DynRPG::Bridge.frame(nil)
+  eq 10, sent.size, 'no frames outside a running game'
   Game::DynRPG::Bridge.transport = nil
+  Game::DynRPG::Bridge.reset
 end
 
 # The battle Item list keeps the bag's stored order exactly like the

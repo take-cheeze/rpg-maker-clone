@@ -3925,6 +3925,13 @@ module Game
 
     def each(&blk); all.each(&blk); end
 
+    # Every hero in the database not met yet, as the game starts them, without enrolling them (for DynRPG).
+    def unmet
+      heroes = []
+      @db[:player].each { |id, _| heroes << Actor.new(@db, id) if id > 0 && !@all[id] }
+      heroes
+    end
+
     # [id, name] for every hero in the database, met or not (for DynRPG).
     def database_names
       names = []

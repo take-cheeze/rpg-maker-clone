@@ -83,6 +83,9 @@ class RPG2k
       LEFT_W = 96
       SW_TOP = 32
 
+      # Its number for RPG2k#dynrpg_scene.
+      def dynrpg_scene_id = 8
+
       def initialize(parent, state)
         super parent
         @state = state
