@@ -510,9 +510,11 @@ module RGSS
       self
     end
 
-    # Decode a file, retrying the NFD form like bmp_init_file.
+    # Decode a file, retrying its name in any case and in NFD form like
+    # bmp_init_file.
     def _init_file(path, trans = false)
-      return nil unless File.file?(path) && File.size(path).positive?
+      path = path_ignoring_case(path) unless File.file?(path)
+      return nil unless path && File.size(path).positive?
       data = File.binread(path)
       return self if bmp_decode_into(data, path, trans)
       nfd = RGSS.to_nfd(path)
@@ -521,6 +523,18 @@ module RGSS
       end
       nil
     end
+
+    # The spelling on disk of a path whose case differs from it, or nil.
+    def path_ignoring_case(path)
+      folder = File.dirname(path)
+      unless File.directory?(folder)
+        folder = path_ignoring_case(folder) if folder != path
+        return nil unless folder && File.directory?(folder)
+      end
+      name = Dir.children(folder).find { |n| n.casecmp?(File.basename(path)) }
+      name && File.join(folder, name)
+    end
+    private :path_ignoring_case
 
     def _init_memory(bytes, trans = false)
       return nil if bytes.nil? || bytes.bytesize <= 0

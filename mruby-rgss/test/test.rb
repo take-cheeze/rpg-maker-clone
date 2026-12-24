@@ -1375,9 +1375,10 @@ end
 
 # RPG Maker XP measures its messages in MS PGothic, whose kana and brackets are
 # narrower than its kanji; a game that asks for MS Gothic wants them equal.
+# Only the native text code measures real outlines, not CRuby's stand-in for it.
 assert "RGSS._pgothic_widths gives the fallback font MS PGothic's widths" do
   path = RGSS.default_font_path
-  if path
+  if path && RGSS.respond_to?(:_pgothic_widths)
     saved = RGSS::Font.default_path
     begin
       RGSS::Font.default_path = path
