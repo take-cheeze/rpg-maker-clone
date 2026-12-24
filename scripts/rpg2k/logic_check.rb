@@ -23181,6 +23181,21 @@ check 'a transformation re-points the monster at another database enemy' do
   eq 90, foe.atk, 'with its stats'
   eq 900, foe.max_hp
 end
+check 'a transformation adopts the new form action pattern' do
+  new_row = FakeAction.new(kind: 0, basic: 2) # Defend only
+  row = Struct.new(:name, :max_hp, :max_sp, :attack, :defense, :spirit,
+                   :agility, :exp, :gold, :actions).new('Dragon', 900, 50, 90,
+                                                         40, 30, 25, 0, 0,
+                                                         [[1, new_row]])
+  db = Struct.new(:enemy).new({ 1 => row })
+  ai = Game::EnemyAi.new(db, new_state)
+  foe = combatant('Slime', 40, 0, 5, 500)
+  e = enemy_entry([enemy_action(kind: 2, enemy_id: 1)], ai, foe: foe)
+  eq true, e[:transform]
+  eq [2], foe.actions.map(&:basic), 'the new form acts on its own pattern, not the old one'
+  eq 1, foe.enemy_id
+end
+
 
 check 'a transformation into an unknown enemy degrades to an attack' do
   ai = Game::EnemyAi.new(nil, new_state)
