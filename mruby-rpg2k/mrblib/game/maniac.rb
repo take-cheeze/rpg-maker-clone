@@ -6,6 +6,7 @@ module Game
     EXE_MARK = "M\0a\0n\0i\0a\0c\0s\0".freeze
     FIRST_CODE = 3001
     LAST_CODE = 3033
+    BYTES_PER_KANA = 'あ'.length # 3 where strings count bytes, as in the engine
 
     @active = false
     @warned = {}
@@ -33,6 +34,34 @@ module Game
 
         @warned[what] = true
         $stderr.puts "[RPG2k] Maniac Patch: #{what} is not supported"
+      end
+
+      # The characters of a text. The engine's strings count bytes, CRuby's count characters
+      # (Scene::Base::UTF8_AWARE_STRINGS), so every place and length in a text goes through these arrays.
+      def chars(text)
+        return text.chars if BYTES_PER_KANA == 1
+
+        out = []
+        i = 0
+        while i < text.bytesize
+          b = text.getbyte(i)
+          n = b < 0x80 ? 1 : b < 0xE0 ? 2 : b < 0xF0 ? 3 : 4
+          out << text.byteslice(i, n)
+          i += n
+        end
+        out
+      end
+
+      # Where the characters +part+ begin in +chars+, from +at+ on, or nil.
+      def find(chars, part, at)
+        while at + part.size <= chars.size
+          i = 0
+          i += 1 while i < part.size && chars[at + i] == part[i]
+          return at if i == part.size
+
+          at += 1
+        end
+        nil
       end
 
       # `\t[n]` (a string variable) in a message, before its other codes are read. Codes in its text work too.
@@ -727,7 +756,8 @@ module Game
       if digits > 0 && cmd.param(19) > 0
         number = variables[cmd.param(19)].to_s
         number = "0#{number}" while number.length < digits
-        name = name[0, name.length > digits ? name.length - digits : 0] + number
+        name = Game::Maniac.chars(name)
+        name = name[0, name.size > digits ? name.size - digits : 0].join + number
       end
       changes[1] = maniac_picture_position(cmd, changes)
       changes[4] = cmd.param(4) & 1
@@ -1017,14 +1047,14 @@ module Game
     # another in its string, each as long as its parameter says.
     class ManiacTexts
       def initialize(text)
-        @text = text
+        @text = Game::Maniac.chars(text)
         @at = 0
       end
 
       def take(length)
-        part = @text[@at, length] || ''
+        part = @text[@at, length] || []
         @at += length
-        part
+        part.join
       end
     end
 
@@ -1082,26 +1112,26 @@ module Game
       when 4 then maniac_description(maniac_arg(cmd, 0), maniac_arg(cmd, 1), maniac_arg(cmd, 2) == 1)
       when 6 then maniac_text_arg(cmd, 0, texts) + maniac_text_arg(cmd, 1, texts) + maniac_text_arg(cmd, 2, texts)
       when 7
-        base = maniac_text_arg(cmd, 0, texts)
-        at = maniac_index(maniac_arg(cmd, 1), base.length)
-        base[0, at] + maniac_text_arg(cmd, 2, texts) + (base[at, base.length] || '')
+        base = Game::Maniac.chars(maniac_text_arg(cmd, 0, texts))
+        at = maniac_index(maniac_arg(cmd, 1), base.size)
+        base[0, at].join + maniac_text_arg(cmd, 2, texts) + base[at, base.size].join
       when 8
         base = maniac_text_arg(cmd, 0, texts)
         search = maniac_text_arg(cmd, 1, texts)
         with = maniac_text_arg(cmd, 2, texts)
         search.empty? ? base : maniac_split(base, search).join(with)
       when 9
-        base = maniac_text_arg(cmd, 0, texts)
-        at = maniac_index(maniac_arg(cmd, 1), base.length)
+        base = Game::Maniac.chars(maniac_text_arg(cmd, 0, texts))
+        at = maniac_index(maniac_arg(cmd, 1), base.size)
         length = maniac_arg(cmd, 2)
-        length > 0 ? base[at, length] || '' : ''
+        length > 0 ? base[at, length].join : ''
       when 10 then maniac_join(cmd, texts)
       when 12 then maniac_read_file(maniac_text_arg(cmd, 0, texts), maniac_arg(cmd, 1))
       when 13
-        base = maniac_text_arg(cmd, 0, texts)
-        at = maniac_index(maniac_arg(cmd, 1), base.length)
+        base = Game::Maniac.chars(maniac_text_arg(cmd, 0, texts))
+        at = maniac_index(maniac_arg(cmd, 1), base.size)
         length = maniac_arg(cmd, 2)
-        length > 0 ? base[0, at] + (base[at + length, base.length] || '') : base
+        length > 0 ? base[0, at].join + (base[at + length, base.size] || []).join : base.join
       else
         Game::Maniac.warn_once("text function #{function}")
         nil
@@ -1112,7 +1142,7 @@ module Game
     def maniac_pad(text, width)
       left = width < 0
       width = -width if left
-      fill = width - text.length
+      fill = width - Game::Maniac.chars(text).size
       return text if fill <= 0
 
       left ? text + ' ' * fill : ' ' * fill + text
@@ -1125,13 +1155,15 @@ module Game
     end
 
     def maniac_split(text, by)
+      text = Game::Maniac.chars(text)
+      by = Game::Maniac.chars(by)
       parts = []
       from = 0
-      while (at = text.index(by, from))
-        parts << text[from, at - from]
-        from = at + by.length
+      while (at = Game::Maniac.find(text, by, from))
+        parts << text[from, at - from].join
+        from = at + by.size
       end
-      parts << (text[from, text.length] || '')
+      parts << text[from, text.size].join
     end
 
     def maniac_join(cmd, texts)
@@ -1211,22 +1243,25 @@ module Game
       when 2
         v = maniac_flag?(cmd, 1) ? text.to_i(16) : text.to_i
         variables[cmd.param(4)] = Game.var_op(0, 0, v) if cmd.param(4) > 0
-      when 3 then variables[cmd.param(4)] = text.length if cmd.param(4) > 0
+      when 3 then variables[cmd.param(4)] = Game::Maniac.chars(text).size if cmd.param(4) > 0
       when 4
-        at = text.index(maniac_text_arg(cmd, 0, texts), maniac_index(maniac_arg(cmd, 2), text.length))
+        text = Game::Maniac.chars(text)
+        at = Game::Maniac.find(text, Game::Maniac.chars(maniac_text_arg(cmd, 0, texts)),
+                               maniac_index(maniac_arg(cmd, 2), text.size))
         variables[cmd.param(5)] = at || -1 if cmd.param(5) > 0
       when 5
         by = maniac_text_arg(cmd, 0, texts)
-        parts = by.empty? ? text.split('') : maniac_split(text, by)
+        parts = by.empty? ? Game::Maniac.chars(text) : maniac_split(text, by)
         parts.each_with_index { |part, i| @state.strings[cmd.param(5) + i] = part } if cmd.param(5) > 0
         variables[cmd.param(6)] = parts.size if cmd.param(6) > 0
       when 7 then maniac_write_file(maniac_text_arg(cmd, 0, texts), maniac_arg(cmd, 1), text)
       when 8
-        at = text.index("\n")
-        line = at ? text[0, at] : text
-        line = line[0, line.length - 1] if line.end_with?("\r")
-        @state.strings[id] = at ? text[at + 1, text.length] || '' : ''
-        @state.strings[cmd.param(4)] = line
+        text = Game::Maniac.chars(text)
+        at = text.index("\n") || text.size
+        line = text[0, at]
+        line.pop if line.last == "\r"
+        @state.strings[id] = (text[at + 1, text.size] || []).join
+        @state.strings[cmd.param(4)] = line.join
       else Game::Maniac.warn_once("text operation #{op}")
       end
     end

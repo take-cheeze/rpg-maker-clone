@@ -269,7 +269,7 @@ assert 'Game.var_op: Control Variables results past 32 bits clamp exactly, on ei
   assert_equal 7, Game.var_op(4, 7, 0)
   assert_equal 0, Game.var_op(5, 7, 0)
   assert_equal 5, Game.var_op(0, 1, 5)
-  assert_equal 1, Game.var_op(9, 1, 5)
+  assert_equal 1, Game.var_op(11, 1, 5)
   assert_equal 2_147_483_647, Game.var_op(4, -2_147_483_647 - 1, -1)
 end
 
@@ -542,6 +542,9 @@ assert 'Maniac Patch: loops, expressions, text and arrays' do
   assert_equal %w[000255 FF], [state.strings[1], state.strings[2]]
   run.call([3020, [0, 3, 0, 0, 3], 0, 'あ,い'], [3020, [0, 3, 0, 5, 1, 10, 4], 0, ','])
   assert_equal ['あ', 'い', 2], [state.strings[10], state.strings[11], state.variables[4]]
+  # places and lengths count characters
+  run.call([3020, [0, 3, 0, 3, 4]], [3020, [0, 3, 0, 4, 2, 5, 0], 0, 'い'], [3020, [0x10, 4, 0, 0x900, 3, 1, 1]])
+  assert_equal [3, 2, ','], [state.variables[4], state.variables[5], state.strings[4]]
   [3, 1, 2].each_with_index { |v, i| state.variables[20 + i] = v }
   run.call([3013, [2, 0, 20, 3]], [3013, [17, 0, 20, 3, 30]])
   assert_equal [1, 2, 3], (20..22).map { |i| state.variables[i] }
