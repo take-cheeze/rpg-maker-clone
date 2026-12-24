@@ -25186,7 +25186,9 @@ check 'Maniac Patch: string pictures, facts about pictures, and their numbers' d
   text = "\x01Hi\\v[7]\nyou\x02aG\x01"
   maniac_run(st, [3007, [1 << 24, 4, 10, 20, 100, 0, 100, 100, 100, 100, 0, 0, 1, 0x4100, 4 << 16, 0, 0, 1, 0, 0, 12, 1]
                        .tap { |p| p[0] = 1 << 24 }, 0, text], map: map)
-  eq ["Hi\\v[7]\nyou", 'skin', 1, true, false, 4], map.spec.to_a.values_at(0, 1, 5, 6, 7, 4)
+  spec = map.spec
+  eq ["Hi\\v[7]\nyou", 'skin', 1, true, false, 4],
+     [spec.text, spec.skin, spec.back, spec.frame, spec.shadow, spec.leading]
   pic = st.pictures[4]
   eq [30, 30, 1], [pic.x, pic.y, pic.blend], 'by its top left'
   maniac_run(st, [3008, [0, 1, 1, 4, 31, 32, 33, 34]], map: map)

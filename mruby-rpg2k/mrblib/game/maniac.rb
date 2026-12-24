@@ -1442,7 +1442,21 @@ module Game
     end
 
     # A string picture's text and box, as command 3007 gives them.
-    StringPicture = Struct.new(:text, :skin, :width, :height, :leading, :back, :frame, :shadow, :padding)
+    class StringPicture
+      attr_reader :text, :skin, :width, :height, :leading, :back, :frame, :shadow, :padding
+
+      def initialize(text, skin, width, height, leading, back, frame, shadow, padding)
+        @text = text
+        @skin = skin
+        @width = width
+        @height = height
+        @leading = leading
+        @back = back
+        @frame = frame
+        @shadow = shadow
+        @padding = padding
+      end
+    end
 
     class << self
       # Whether the patch's own sprites show the pictures, so the map must not.
