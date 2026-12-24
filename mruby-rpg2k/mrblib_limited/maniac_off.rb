@@ -12,6 +12,14 @@ module Game
       def code?(_code); false end
 
       def expand_strings(text, _state); text end
+
+      def draw_pictures(_scene, _pics, _cam_x, _cam_y, _shake); false end
+
+      def hide_pictures; end
+
+      def dispose_pictures; end
+
+      def lasting_pictures(_pics); {} end
     end
 
     class Strings

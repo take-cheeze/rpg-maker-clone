@@ -520,6 +520,36 @@ assert 'RPG2k::Scene::Map::LRUBitmapCache grows to the working set it is asked f
   assert_equal %w[e f], %w[a b c d e f].select { |name| cold.key?(name) }
 end
 
+assert 'Maniac Patch: a string picture is drawn, read back and edited' do
+  scene = Object.new
+  def scene.maniac_message_runs(line); [[line, 0]] end
+  def scene.maniac_draw_text(bmp, x, y, w, h, text, _skin, _color); bmp.draw_text(x, y, w, h, text) end
+  def scene.maniac_picture_source(pic, _toned); pic.image end
+  def scene.maniac_new_image_key; 'k' end
+  skin = RGSS::Bitmap.new(160, 80)
+  skin.fill_rect(0, 0, 32, 32, RGSS::Color.new(10, 20, 30, 255))
+  skin.fill_rect(32, 0, 32, 32, RGSS::Color.new(200, 0, 0, 255))
+  spec = Game::Maniac::StringPicture.new("ab\nabcd", '', 0, 0, 4, 1, true, true, true)
+  image = Game::Maniac.draw_string_picture(scene, spec, skin)
+  assert_equal 48, image.height
+  assert_true image.width > 30
+  assert_equal [200, 10], [image.get_pixel(0, 0).red.to_i, image.get_pixel(image.width - 10, 12).red.to_i]
+
+  state = Object.new
+  def state.pictures; @pictures ||= {} end
+  def state.variables; @variables ||= Game::Variables.new end
+  state.variables.widen
+  pic = state.pictures[1] = Game::Maniac::LookPicture.new(1)
+  pic.image = image
+  it = Game::Interpreter.new(state)
+  it.map_info = scene
+  state.variables[5] = 0x7F010203
+  it.maniac_edit_picture(LCF::EventCommand.build(3025, 0, '', [0, 1, 2, 3, 1, 1, 5, 1]))
+  assert_equal 200, image.get_pixel(2, 3).red.to_i, 'the first image is left alone'
+  it.maniac_picture_info(LCF::EventCommand.build(3008, 0, '', [0, 3, 0, 1, 2, 3, 1, 1, 9]))
+  assert_equal -0xFEFDFD, state.variables[9]
+end
+
 # The Maniac Patch on the engine's own runtime; scripts/rpg2k/logic_check.rb has the full set.
 assert 'Maniac Patch: loops, expressions, text and arrays' do
   state = Game::State.new(Struct.new(:actors, :roster).new([], {}), 1, 0, 0)

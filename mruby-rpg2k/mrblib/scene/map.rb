@@ -1142,6 +1142,7 @@ class RPG2k
          @weather_sprite].each do |s|
           s.dispose if s
         end
+        Game::Maniac.dispose_pictures
         (@vehicle_sprites || {}).each_value { |s| s.dispose if s }
         (@timer_sprites || []).each { |s| s.dispose if s }
         @airship_shadow.dispose if @airship_shadow
@@ -6975,6 +6976,37 @@ class RPG2k
 
       def maniac_tileset; @map ? @map.chipset_id : 0 end
 
+      # A picture's image, or nil: the whole sheet, without its tone unless +toned+.
+      def maniac_picture_source(pic, toned)
+        look = pic.is_a?(Game::Maniac::LookPicture) ? pic : nil
+        src = look&.image || picture_src(pic.name, pic.use_transparent_color)
+        return src if src.nil? || !toned || !toned?(pic)
+
+        toned_picture_src(pic, src, look&.image_key || pic.name) || src
+      end
+
+      # Names an image that is no file's among the toned copies.
+      def maniac_new_image_key
+        @maniac_images = (@maniac_images || 0) + 1
+        "\0image #{@maniac_images}"
+      end
+
+      def maniac_string_image(spec)
+        skin = spec.skin.empty? ? @windowskin : Bitmap.try_load("System/#{spec.skin}")
+        Game::Maniac.draw_string_picture(self, spec, skin)
+      end
+
+      # A line's text codes read: [text, colour] for each run.
+      def maniac_message_runs(line)
+        names = ->(id) { actor_name(id) }
+        Game::Message.scan(Game::Maniac.expand_strings(line, @state), @state.variables, names).segments
+                     .map { |seg| [seg.text, seg.color] }
+      end
+
+      def maniac_draw_text(bmp, x, y, w, h, text, skin, color)
+        draw_system_text(bmp, x, y, w, h, text, skin, color)
+      end
+
       # Position of the map event with the given id (its tile x/y and facing), for
       # the Control Variables "character" operand and the Conditional Branch
       # "Character Direction is" test, or nil when the id names no event at all.
@@ -12286,9 +12318,11 @@ class RPG2k
         # -- and immediately redraws -- the instant the battle UI is gone.
         if @battle
           @picture_sprite.visible = false
+          Game::Maniac.hide_pictures
         else
-          @picture_sprite.visible = true
-          RGSS::Profiler.section(:"map.pictures") { draw_pictures cam_x, cam_y }
+          own = !Game::Maniac.draw_pictures(self, @state.pictures, cam_x, cam_y, @state.screen.shake_offset)
+          @picture_sprite.visible = own
+          RGSS::Profiler.section(:"map.pictures") { draw_pictures cam_x, cam_y } if own
         end
         RGSS::Profiler.section(:"map.overlay") { update_screen_overlay }
         draw_timer
@@ -12659,8 +12693,8 @@ class RPG2k
       # into the shared picture bitmap, which is mutated in place. It is not the
       # per-frame `Sprite#bitmap=` swap that the map-layer tint attempt found
       # does not reach the display (see the screen-effects note in docs/TODO.md).
-      def toned_picture_src(pic, src)
-        key = [pic.name, pic.use_transparent_color,
+      def toned_picture_src(pic, src, name = pic.name)
+        key = [name, pic.use_transparent_color,
                pic.red, pic.green, pic.blue, pic.saturation]
         cached = @picture_tone_cache[key]
         return cached if cached
