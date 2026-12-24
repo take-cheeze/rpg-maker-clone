@@ -6231,6 +6231,125 @@ check 'a rebuild gives an event that stays on its page the state a new build wou
   eq snapshots[1], snapshots[0], 'field by field'
 end
 
+# A map's event table as the file holds it: { id => [x, y, [page fields, ...]] }, each page a Hash of its fields with
+# :condition and :route Hashes of theirs.
+def lcf_events(rows)
+  schema = LCF::Schema
+  record = lambda do |elements, fields|
+    r = LCF::Array1D.blank_record(elements)
+    fields.each { |k, v| r[k] = v }
+    r
+  end
+  table = LCF::Array2D.blank_table(schema::MAP_EVENT)
+  rows.each do |id, (x, y, pages)|
+    list = LCF::Array2D.blank_table(schema::MAP_EVENT_PAGE)
+    pages.each_with_index do |fields, i|
+      fields = fields.dup
+      cond = fields.delete(:condition)
+      route = fields.delete(:route)
+      fields[:condition] = record.call(schema::MAP_EVENT_PAGE_CONDITION, cond) if cond
+      fields[:move_route] = record.call(schema::MOVE_ROUTE, route) if route
+      list[i + 1] = record.call(schema::MAP_EVENT_PAGE, fields)
+    end
+    table[id] = record.call(schema::MAP_EVENT, x: x, y: y, pages: list)
+  end
+  LCF::Array2D.new(table.to_lcf, { elements: schema::MAP_EVENT })
+end
+
+check 'a live event is recorded again when it moves, turns or steps its route, and only then (RECORDED)' do
+  custom = page(trigger: 0)
+  custom.move_type = Game::MoveType::RANDOM
+  scene = new_scene({ 1 => event(2, 3, custom) }, player: [8, 8])
+  st = scene.instance_variable_get(:@state)
+  last = scene.instance_variable_get(:@event_last_position)
+  e = event_hashes(scene)[1]
+  route = Object.new
+  class << route; attr_accessor :cursor; end
+  record = lambda do
+    scene.send(:record_map_event_positions)
+    pos = st.map_event_positions[1]
+    eq pos, last[1], 'both tables hold the position'
+    [Game::State.position_x(pos), Game::State.position_y(pos), Game::State.position_dir(pos),
+     st.map_event_route_index[1]]
+  end
+  dir = e.char.direction
+  eq [2, 3, dir, nil], record.call, 'where it was built'
+  e.char.x = 4
+  eq [4, 3, dir, nil], record.call, 'moved across'
+  e.char.y = 1
+  eq [4, 1, dir, nil], record.call, 'moved down'
+  e.char.direction = 8
+  eq [4, 1, 8, nil], record.call, 'turned'
+  e.route = route
+  [0, 1, 254, 255, 256, 3].each do |c|
+    route.cursor = c
+    eq [4, 1, 8, c], record.call, "route at #{c}"
+  end
+  st.map_event_positions[1] = Game::State.pack_position(0, 0, 2)
+  scene.send(:record_map_event_positions)
+  eq 0, Game::State.position_x(st.map_event_positions[1]), 'an event that did not change is not written again'
+end
+
+check 'an event flipping back to a page is built from what was kept of it as from its record (FLIP_PAGES)' do
+  on = { flags: Game::EventPage::SWITCH_A, switch_a_id: 5 }
+  moves = ->(*ids) { ids.map { |id| LCF::MoveCommand.new(id, '', 0, 0, 0) } }
+  route = { commands: moves.call(R::MOVE_RIGHT, R::MOVE_LEFT), repeat: true, skippable: true }
+  other = { commands: moves.call(R::MOVE_UP), repeat: true, skippable: false }
+  custom = Game::MoveType::CUSTOM
+  rows = {
+    # still pages (compact records), differing in every field a build reads
+    1 => [1, 1, [{ charset_name: 'a', charset_index: 3, direction: 1, trigger: 0 },
+                 { condition: on, charset_name: 'b', charset_index: 5, direction: 3, pattern: 2, trigger: 1, layer: 2,
+                   translucent: true, overlap_forbidden: true, animation_type: 4 }]],
+    # walking pages: the same route on both, then another
+    2 => [2, 2, [{ charset_name: 'a', move_type: custom, move_speed: 5, move_frequency: 6, route: route },
+                 { condition: on, charset_name: 'b', move_type: custom, move_speed: 2, move_frequency: 8,
+                   animation_type: 1, route: route }]],
+    3 => [3, 3, [{ charset_name: 'a', move_type: custom, route: route },
+                 { condition: on, charset_name: 'a', move_type: custom, route: other }]],
+    # still, then random; and a parallel page, which is never kept
+    4 => [4, 4, [{ charset_name: 'a' }, { condition: on, charset_name: 'c', move_type: Game::MoveType::RANDOM }]],
+    5 => [5, 5, [{ charset_name: 'a', trigger: 4 }, { condition: on, charset_name: 'b', trigger: 0 }]],
+    # reads as event 2 does, elsewhere
+    6 => [1, 4, [{ charset_name: 'a', move_type: custom, move_speed: 5, move_frequency: 6, route: route },
+                 { condition: on, charset_name: 'b', move_type: custom, move_speed: 2, move_frequency: 8,
+                   animation_type: 1, route: route }]]
+  }
+  runs = [true, false].map do |keep|
+    scene = new_scene(lcf_events(rows), player: [9, 9])
+    st = scene.instance_variable_get(:@state)
+    full = {}
+    RPG2k::Scene::Map::FLIP_PAGES.times { |i| full[-1 - i] = true }
+    seen = [true, false, true, false].map do |v|
+      # (a full table keeps nothing more: every page is read from its record)
+      scene.instance_variable_set(:@flip_pages, full) unless keep
+      st.switches[5] = v
+      scene.send(:refresh_event_pages)
+      scene.send(:record_map_event_positions)
+      records = scene.instance_variable_get(:@compact).map(&:bytes)
+      live = scene.instance_variable_get(:@events).map do |e|
+        r = e.route
+        %i[id page_number trigger guarded move_type layer overlap_forbidden translucent anim_type base_dir base_pattern
+           move_timer].map { |f| e.send(f) } +
+          %i[x y direction fixed_facing overlap_forbidden move_speed move_frequency layer graphic_name
+             graphic_index].map { |f| e.char.send(f) } +
+          [r && [r.cursor, r.repeat?, r.skippable?, r.commands.map(&:command_id)]]
+      end
+      [records, scene.instance_variable_get(:@compact_names).dup, live]
+    end
+    if keep
+      kept = scene.instance_variable_get(:@flip_pages)
+      ok kept.key?((1 << 8) | 1) && kept.key?((2 << 8) | 2), 'the pages flipped to are kept'
+      ok !kept.key?((5 << 8) | 1), 'a parallel page is not'
+      ok kept[(2 << 8) | 2].equal?(kept[(6 << 8) | 2]), 'pages that read the same share what was kept'
+      ok !kept[(2 << 8) | 2].equal?(kept[(3 << 8) | 2]), 'pages that differ in the route alone do not'
+    end
+    seen
+  end
+  runs[0].each_with_index { |r, i| eq runs[1][i], r, "after flip #{i + 1}" }
+  ok runs[0][0] != runs[0][1], 'the two pages do differ'
+end
+
 check 'Set Move Route targeting a genuinely nonexistent event id does not freeze' do
   ic = Game::Interpreter::Cmd
   auto = page(trigger: 3)

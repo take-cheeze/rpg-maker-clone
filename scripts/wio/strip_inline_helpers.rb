@@ -309,6 +309,8 @@ REWRITES = {
       { old: '        return false if Game::EventGraphic.continuous?(anim_type)',
         new: '        return false if anim_type == Game::EventGraphic::CONTINUOUS || ' \
              'anim_type == Game::EventGraphic::FIXED_CONTINUOUS || anim_type == Game::EventGraphic::SPIN' },
+      # (a board has no memory to keep decoded pages in)
+      { old: '      FLIP_PAGES = 4096 # pages kept, at most', new: '      FLIP_PAGES = 0' },
       { old: '        return false if may_compact && !Game::EventGraphic.continuous?(type)',
         new: '        return false if may_compact && type != Game::EventGraphic::CONTINUOUS && ' \
              'type != Game::EventGraphic::FIXED_CONTINUOUS && type != Game::EventGraphic::SPIN' },

@@ -114,6 +114,8 @@ class RPG2k
         attr_reader :char
         attr_writer :page
         attr_accessor :page_number, :route
+        # Scene::Map#recorded_mark as last recorded, or nil.
+        attr_accessor :recorded
 
         # EVENT_PACK: a map full of events keeps one of these each, and every ivar is a word, so the small numbers share
         # Integers. The id is the Character's event id. @tick: move_count (6 bits), anim_count (8), base_dir (4), then
@@ -130,6 +132,7 @@ class RPG2k
           @disp = 0
           @route = nil
           @extra = nil
+          @recorded = nil
         end
 
         def id; @char.event_id; end
@@ -533,7 +536,11 @@ class RPG2k
           @stamp = 0
           @bytes = 0
           @evicted = nil # key => true, the last keys evicted (see #[]=)
+          @version = 0
         end
+
+        # Changes whenever an entry may have: what was read under the same version is still the entry.
+        attr_reader :version
 
         def clear
           @entries = nil
@@ -541,6 +548,7 @@ class RPG2k
           @stamp = 0
           @bytes = 0
           @evicted = nil
+          @version += 1
         end
 
         def key?(key)
@@ -569,6 +577,7 @@ class RPG2k
           @used ||= {}
           e = (@entries ||= {})
           ev = @evicted
+          @version += 1
           @capacity_bytes += bitmap_bytes(value) if ev && ev.delete(key)
           @bytes -= bitmap_bytes(e[key]) if e.key?(key)
           e[key] = value
@@ -1830,6 +1839,37 @@ class RPG2k
       # genuine RPG_RT left alone.
       def event_charset(name)
         return nil if name.nil? || name.empty?
+        # EVENT_SHEETS: the sheets of the names drawn since the cache last changed. The events on a sheet share one
+        # name object (#shared_graphic_name), so this finds it without hashing the name.
+        cache = @charset_cache
+        names = @sheet_names
+        if names.nil? || !@sheet_cache.equal?(cache) || @sheet_version != cache.version
+          names = @sheet_names = []
+          @sheets = []
+        end
+        i = 0
+        n = names.size
+        while i < n
+          return @sheets[i] if names[i].equal?(name)
+          i += 1
+        end
+        sheet = load_event_charset(name)
+        # (a load may have evicted another sheet)
+        if n != 0 && @sheet_version != cache.version
+          names.clear
+          @sheets.clear
+        end
+        @sheet_cache = cache
+        @sheet_version = cache.version
+        if names.size < EVENT_SHEETS
+          names.push(name)
+          @sheets.push(sheet)
+        end
+        sheet
+      end
+      EVENT_SHEETS = 32
+
+      def load_event_charset(name)
         cached_bitmap(@charset_cache, name) do
           path = "CharSet/#{name}"
           bmp = Bitmap.try_load(path, true)
@@ -2013,9 +2053,11 @@ class RPG2k
         return if placed && old.nil? && copy_compact_record(id, page_number)
         return @events.push(old) if old && old.page_number == page_number && reuse_event(old)
 
-        page = old.page if old && old.page_number == page_number
+        page = flip_page(id, page_number) if placed
+        page ||= old.page if old && old.page_number == page_number
         page ||= kept_event_page(id, page_number)
         page ||= peeked || (ev ||= @map.unit[:events].peek(id))[:pages].peek(page_number)
+        page = keep_flip_page(id, page_number, page) if placed
         return if compact_event(id, ev, page, page_number, old, !placed.nil?)
 
         e = build_event(id, ev, keep_event_page(id, page_number, page), page_number,
@@ -2091,6 +2133,8 @@ class RPG2k
         @condition_list_index = {}
         @condition_ids = []
         @condition_readers = nil
+        @flip_pages = nil
+        @flip_facts = nil
       end
 
       # Event +id+'s @condition_lists index (EVENT_TABLE), or nil.
@@ -2188,10 +2232,61 @@ class RPG2k
         build_event_at(id, page, page_number, x, y, dir, restore_route_index)
       end
 
+      # FLIP_PAGES: what a build reads of an event's page, kept from the first rebuild that puts the event on it: a map
+      # that animates by flipping pages lands on the same few again and again, and each field is a scan of the
+      # record's bytes. The page_* readers answer it like the record. Never a parallel page (a fresh record restarts its
+      # process, #event_page) nor a page something wrote, so the event's table stands for the page. Pages that read the
+      # same share one PageFacts: such a map repeats a handful of them over hundreds of events.
+      class PageFacts
+        attr_accessor :trigger, :direction, :move_type, :move_speed, :move_frequency, :charset_name, :charset_index,
+                      :layer, :overlap_forbidden, :pattern, :anim_type, :translucent, :guarded
+        # Equal for pages that read the same; +route+ is the move route's place in the pool.
+        def key(route)
+          "#{trigger} #{direction} #{move_type} #{move_speed} #{move_frequency} #{charset_index} #{layer} #{pattern} " \
+            "#{anim_type} #{overlap_forbidden} #{translucent} #{guarded} #{route} #{charset_name.nil?} #{charset_name}"
+        end
+
+        # The move_route record of a CUSTOM page, one object for equal routes (#pooled_route); nil for another page.
+        attr_accessor :move_route
+      end
+      FLIP_PAGES = 4096 # pages kept, at most
+
+      def flip_page(id, page_number)
+        kept = @flip_pages
+        kept && kept[(id << 8) | page_number]
+      end
+
+      # +page+, page +page_number+ of event +id+, as its PageFacts when it may be kept.
+      def keep_flip_page(id, page_number, page)
+        return page if page.is_a?(PageFacts) || page_number > 255
+        kept = (@flip_pages ||= {})
+        return page if kept.size >= FLIP_PAGES || page.equal?(page_record_to_keep(page))
+
+        f = PageFacts.new
+        f.trigger = page_trigger(page)
+        f.direction = page_direction(page)
+        f.move_type = page_move_type(page)
+        f.move_speed = page_move_speed(page)
+        f.move_frequency = page_move_frequency(page)
+        f.charset_name = page_charset_name(page)
+        f.charset_index = page_charset_index(page)
+        f.layer = page_layer(page)
+        f.overlap_forbidden = page_overlap_forbidden(page)
+        f.pattern = page_pattern(page)
+        f.anim_type = page_anim_type(page)
+        f.translucent = page_translucent(page)
+        f.guarded = page_guarded(page)
+        f.move_route = f.move_type == Game::MoveType::CUSTOM ? pooled_route(page_move_route(page)) : nil
+        shared = (@flip_facts ||= {})
+        key = f.key(f.move_route ? @route_pool.index { |r| r.equal?(f.move_route) } : nil)
+        kept[(id << 8) | page_number] = (shared[key] ||= f)
+      end
+
       # What a MapEventState keeps of +page+ (PAGE_TABLE): the table it came from, or the record itself when it is a
       # parallel page (#build_parallels tests the identity of its command list) or one something wrote, which the table
       # no longer reads back.
       def page_record_to_keep(page)
+        return @map.unit[:events] if page.is_a?(PageFacts)
         return page unless page.is_a?(LCF::Array1D) && page_trigger(page) != TRIGGER_PARALLEL
 
         events = @map.unit[:events]
@@ -2302,7 +2397,13 @@ class RPG2k
         size = @events.size
         while i < size
           e = @events[i]
+          i += 1
           ch = e.char
+          # RECORDED: nothing else writes a live event's entries (#set_char_location's own write is for a target that
+          # has none), so they still hold what this event last put there.
+          now = recorded_mark(ch, e.route)
+          next if now && now == e.recorded
+          e.recorded = now
           id = e.id
           # A stationary event's entry reads the same every frame -- keep the
           # one already in @state.map_event_positions (PACKED_POSITION: an
@@ -2331,9 +2432,18 @@ class RPG2k
           # Also keeps @event_last_position current for #event_id_at's hidden-
           # event fallback -- see #build_events' seeding comment.
           @event_last_position[id] = pos unless @event_last_position[id] == pos
-          i += 1
         end
         record_compact_positions unless @compact_recorded
+      end
+
+      # What #record_map_event_positions stores for a live event in one small Integer: its packed position (22 bits)
+      # and its route's cursor + 1 (8 bits), 0 for no route. nil when either does not fit.
+      def recorded_mark(ch, route)
+        pos = Game::State.pack_position(ch.x, ch.y, ch.direction)
+        return nil unless pos.is_a?(Integer)
+        return pos unless route
+        cursor = route.cursor
+        cursor.is_a?(Integer) && cursor >= 0 && cursor < 255 ? pos | ((cursor + 1) << 22) : nil
       end
 
       # #record_map_event_positions for the compact records, which never move: once per build.
@@ -2992,17 +3102,20 @@ class RPG2k
 
       # An event page's fields, each with its default where the page does not declare it (LCF.field).
       def page_trigger(page)
+        return page.trigger if page.is_a?(PageFacts)
         LCF.field(page, :trigger, 0)
       end
 
       # The page's stored facing (0..3: up/right/down/left), default down (2).
       # Converted to the runtime numpad convention by build_event.
       def page_direction(page)
+        return page.direction if page.is_a?(PageFacts)
         d = LCF.field(page, :direction)
         d.is_a?(Integer) && d >= 0 && d <= 3 ? d : 2
       end
 
       def page_move_type(page)
+        return page.move_type if page.is_a?(PageFacts)
         LCF.field(page, :move_type) || 0
       end
 
@@ -3014,10 +3127,12 @@ class RPG2k
       # RPG_RT -- e.g. the default "Normal" (3) walked at the player's own
       # default rate (real 4) instead of the correct half-speed.
       def page_move_speed(page)
+        return page.move_speed if page.is_a?(PageFacts)
         (LCF.field(page, :move_speed) || 3) - 1
       end
 
       def page_move_frequency(page)
+        return page.move_frequency if page.is_a?(PageFacts)
         LCF.field(page, :move_frequency) || 3
       end
 
@@ -3029,6 +3144,12 @@ class RPG2k
       # changes. @route_pool is the visit's distinct route records.
       def custom_route(page)
         src = page_move_route(page)
+        src = pooled_route(src) unless page.is_a?(PageFacts)
+        src && Game::MoveRoute.from_page(src)
+      end
+
+      # The pool's record of the same route as +src+, which joins it when there is none.
+      def pooled_route(src)
         return nil if src.nil?
 
         pool = @route_pool
@@ -3036,17 +3157,15 @@ class RPG2k
         n = pool.size
         while i < n
           seen = pool[i]
-          if Game::MoveRoute.same_route?(seen, src)
-            src = seen
-            break
-          end
+          return seen if Game::MoveRoute.same_route?(seen, src)
           i += 1
         end
-        pool.push(src) if i == n
-        Game::MoveRoute.from_page(src)
+        pool.push(src)
+        src
       end
 
       def page_move_route(page)
+        return page.move_route if page.is_a?(PageFacts)
         return LCF.field(page, :move_route) unless page.is_a?(LCF::Array1D)
 
         raw = page.raw_chunk(:move_route)
@@ -3054,31 +3173,38 @@ class RPG2k
       end
 
       def page_charset_name(page)
+        return page.charset_name if page.is_a?(PageFacts)
         LCF.field(page, :charset_name)
       end
 
       def page_charset_index(page)
+        return page.charset_index if page.is_a?(PageFacts)
         LCF.field(page, :charset_index) || 0
       end
 
       def page_layer(page)
+        return page.layer if page.is_a?(PageFacts)
         LCF.field(page, :layer) || 0
       end
 
       def page_overlap_forbidden(page)
+        return page.overlap_forbidden if page.is_a?(PageFacts)
         LCF.field(page, :overlap_forbidden) ? true : false
       end
 
       def page_pattern(page)
+        return page.pattern if page.is_a?(PageFacts)
         p = LCF.field(page, :pattern)
         p.is_a?(Integer) && p >= 0 && p <= 2 ? p : 1
       end
 
       def page_anim_type(page)
+        return page.anim_type if page.is_a?(PageFacts)
         LCF.field(page, :animation_type) || 0
       end
 
       def page_translucent(page)
+        return page.translucent if page.is_a?(PageFacts)
         LCF.field(page, :translucent) ? true : false
       end
 
@@ -3091,6 +3217,7 @@ class RPG2k
       # bare read because an LCF record answers an unknown field by raising, and
       # this is read once per event per page rebuild.
       def page_guarded(page)
+        return page.guarded if page.is_a?(PageFacts)
         page.respond_to?(:guarded) && page.guarded ? true : false
       end
 
@@ -5500,7 +5627,15 @@ class RPG2k
         return unless e.move_type == Game::MoveType::CUSTOM &&
                       old.move_type == Game::MoveType::CUSTOM
 
-        e.route = old.route if same_page || Game::MoveRoute.same_route?(page_move_route(old.page), page_move_route(e.page))
+        e.route = old.route if same_page || same_page_route?(old, e)
+      end
+
+      # Whether the CUSTOM pages of +old+ and +e+, the same event before and after a rebuild, hold equal routes.
+      def same_page_route?(old, e)
+        a = flip_page(old.id, old.page_number)
+        b = flip_page(e.id, e.page_number)
+        return a.move_route.equal?(b.move_route) if a && b
+        Game::MoveRoute.same_route?(page_move_route(a || old.page), page_move_route(b || e.page))
       end
 
       # -- Halt All Movement --------------------------------------------------
@@ -12881,16 +13016,22 @@ class RPG2k
         recs = @compact
         s = compact_row_bound(cam_y - TILE + 1)
         n = compact_row_bound(cam_y + ROWS * TILE + TILE)
-        while i < size || s < n
-          if s < n && recs[s >> CCHUNK_SHIFT].getbyte((s & CCHUNK_MASK) * CREC + C_FLAGS) & CF_GONE != 0
-            s += 1
-          elsif s < n && (i >= size || compact_drawn_before?(s, ordered[i]))
-            draw_event compact_view(s), cam_x, cam_y if compact_in_view?(s, cam_x, cam_y)
-            s += 1
-          else
-            draw_event ordered[i], cam_x, cam_y
-            i += 1
+        while s < n
+          if recs[s >> CCHUNK_SHIFT].getbyte((s & CCHUNK_MASK) * CREC + C_FLAGS) & CF_GONE == 0
+            # (a record out of view draws nothing, wherever it sorts)
+            if compact_in_view?(s, cam_x, cam_y)
+              while i < size && !compact_drawn_before?(s, ordered[i])
+                draw_event ordered[i], cam_x, cam_y
+                i += 1
+              end
+              draw_compact s, cam_x, cam_y
+            end
           end
+          s += 1
+        end
+        while i < size
+          draw_event ordered[i], cam_x, cam_y
+          i += 1
         end
         @drawn_compact_revision = @compact_revision
         ordered
@@ -12923,6 +13064,36 @@ class RPG2k
         ex = e.char.x
         return x < ex unless x == ex
         cu16(c, b) < e.id
+      end
+
+      # #draw_event for record +slot+: at rest, not animating and never flashed, so what #draw_event_charset would
+      # work out is in the record. A tile graphic goes through #compact_view.
+      def draw_compact(slot, cam_x, cam_y)
+        c = crec(@compact, slot)
+        b = coff(slot)
+        name_slot = c.getbyte(b + C_NAME)
+        name = name_slot == 0 ? nil : @compact_names[name_slot - 1]
+        return draw_event(compact_view(slot), cam_x, cam_y) if name.nil? || name.empty?
+
+        tx = cu16(c, b + C_X)
+        ty = cu16(c, b + C_Y)
+        dx = tx * TILE - cam_x - (Game::CharSet::WIDTH - TILE) / 2
+        dy = ty * TILE - cam_y - (Game::CharSet::HEIGHT - TILE)
+        return if dx >= COLS * TILE || dx + Game::CharSet::WIDTH <= 0 ||
+                  dy >= ROWS * TILE || dy + Game::CharSet::HEIGHT <= 0
+        flags = c.getbyte(b + C_FLAGS)
+        layer = flags & CF_LAYER
+        # (#event_target_buffer)
+        bmp = layer == 2 || (layer == 1 && ty >= @state.y) ? @upper_bmp : @lower_bmp
+        return unless bmp
+        charset = event_charset(name)
+        return unless charset
+        index = cu16(c, b + C_INDEX) & 255 # (as Game::Character keeps it)
+        src = (@event_src_rect ||= Rect.new(0, 0, 0, 0))
+        src.set(Game::CharSet.frame_x(index, c.getbyte(b + C_ANIM) >> 4),
+                Game::CharSet.frame_y(index, c.getbyte(b + C_DIR) & 15), Game::CharSet::WIDTH, Game::CharSet::HEIGHT)
+        bush = layer == 1 ? Game::CharSet.bush_pixels(bush_depth_at(tx, ty)) : 0
+        blt_bushed bmp, dx, dy, charset, src, flags & CF_TRANSLUCENT != 0 ? 128 : 255, bush
       end
 
       # A scratch MapEventState showing record +slot+ as #build_event_at would build it, for #draw_event only: it is
@@ -13153,10 +13324,9 @@ class RPG2k
       # whole frame (terrain bush_depth 3, 全身半透明) is one blit at the sunken
       # opacity rather than a split.
       def blt_bushed(bmp, dx, dy, src_bmp, src, opacity, bush)
+        return bmp.blt(dx, dy, src_bmp, src, opacity) if bush <= 0
         sunk = Game::CharSet.bush_opacity(opacity)
-        if bush <= 0
-          bmp.blt dx, dy, src_bmp, src, opacity
-        elsif bush >= src.height
+        if bush >= src.height
           bmp.blt dx, dy, src_bmp, src, sunk
         else
           top = src.height - bush

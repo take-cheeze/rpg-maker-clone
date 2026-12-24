@@ -27,11 +27,16 @@ module Game
 
     # Source rectangle [x, y, w, h] of one frame for character `index` (0..7).
     def self.frame_rect(index, dir, pattern)
-      col = index % 4
-      row = index / 4
-      bx = col * (WIDTH * 3)
-      by = row * (HEIGHT * 4)
-      [bx + pattern * WIDTH, by + (DIR_ROW[dir] || 2) * HEIGHT, WIDTH, HEIGHT]
+      [frame_x(index, pattern), frame_y(index, dir), WIDTH, HEIGHT]
+    end
+
+    # The corner of #frame_rect.
+    def self.frame_x(index, pattern)
+      (index % 4) * (WIDTH * 3) + pattern * WIDTH
+    end
+
+    def self.frame_y(index, dir)
+      (index / 4) * (HEIGHT * 4) + (DIR_ROW[dir] || 2) * HEIGHT
     end
 
     # How many pixel rows at the **bottom** of a character frame a tile of the
