@@ -23176,6 +23176,18 @@ check 'battle: a Forced-AI actor\'s all-ally revive volley includes a downed all
   ok (b.command[:cured] || []).include?(Game::States::DEATH_ID), 'and it cures Death'
 end
 
+check 'battle: auto-battle with no living enemy queues a skip, not an attack' do
+  st = force_ai_state({})
+  hero = st.party.actor_by_id(1)
+  bat = Game::Battle.new([Game::Battle.from_actor(hero)],
+                         [combatant('Foe', 0, 0, 5, 100)], Game::Rng.new(1),
+                         nil, false, false, false, false, nil, FakeAiEnv.new({}, st))
+  foe = bat.enemies.first
+  foe.hp = 0 # every enemy down: no target ranks above zero
+  bat.choose_auto_battle_command(bat.allies.first)
+  ok bat.allies.first.skip, 'a forfeited turn (skip flag), not a swing at a corpse'
+end
+
 check 'battle: a non-Forced-AI actor is completely unaffected by #choose_auto_battle_command wiring' do
   # force_ai defaults false when the row (or a fixture) never sets it at all
   # -- #skip_restricted_actors over in Scene::Map never even calls
