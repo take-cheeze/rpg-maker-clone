@@ -86,4 +86,13 @@ line $'\x01V 1 4'
 line $'\x01F'
 expect "fixture: load 3 'kept'"
 expect "fixture: load 4 ''"
+
+# What dynrpg-emu's own C runtime is compared with.
+"${CC_I686:-i686-w64-mingw32-gcc}" -std=gnu99 -O1 -fno-builtin -Wall -shared -static-libgcc -s \
+  -o "$out/runtime_fixture.dll" "$here/../dynrpg-emu/runtime_fixture.c"
+rm -f "$out"/runtime.{txt,ini}
+[ ! -d "$out/runtime.dir" ] || rmdir "$out/runtime.dir"
+(cd "$out" && env -i HOME="$HOME" PATH="$PATH" WINEDEBUG=-all ${WINE-wine} ./dynrpg-host.exe \
+  --serve runtime_fixture.dll </dev/null) | tr -d '\r' | diff "$here/../dynrpg-emu/runtime_fixture.txt" - ||
+  { echo 'FAIL: the runtime answers differently' >&2; exit 1; }
 echo 'dynrpg-host test: PASS'

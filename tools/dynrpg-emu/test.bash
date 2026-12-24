@@ -13,8 +13,11 @@ out=$(cd "$out" && pwd)
 "${MINGW_CXX:-i686-w64-mingw32-g++}" -std=c++17 -O1 -Wall -shared -static -s \
   -o "$out/fixture.dll" "$src/../dynrpg-host/fixture.cpp"
 
-# The same plugin, translated ahead of time.
-"$src/build.bash" "$out/translated" "$out/fixture.dll"
+"${MINGW_CC:-i686-w64-mingw32-gcc}" -std=gnu99 -O1 -fno-builtin -Wall -shared -static-libgcc -s \
+  -o "$out/runtime_fixture.dll" "$src/runtime_fixture.c"
+
+# The same plugins, translated ahead of time.
+"$src/build.bash" "$out/translated" "$out/fixture.dll" "$out/runtime_fixture.dll"
 
 # test.bmp: 2x2, red and colour 0 above green and blue; colour 0 is see-through.
 image() {
@@ -76,4 +79,12 @@ expect "fixture: load 4 ''"
 rm -f "$out"/Save??.dyn
 translated=$(cd "$out" && DYNRPG_AOT_CHECK=1 translated/dynrpg-emu --serve fixture.dll <<<"$requests")
 [ "$translated" = "$log" ] || { echo 'FAIL: translated code answers differently' >&2; exit 1; }
+
+# The runtime's functions must answer what Wine's do (tools/dynrpg-host/test.bash).
+for emu in ./dynrpg-emu translated/dynrpg-emu; do
+  rm -f "$out"/runtime.{txt,ini}
+  [ ! -d "$out/runtime.dir" ] || rmdir "$out/runtime.dir"
+  (cd "$out" && DYNRPG_AOT_CHECK=1 "$emu" --serve runtime_fixture.dll </dev/null) |
+    diff "$src/runtime_fixture.txt" - || { echo "FAIL: $emu answers differently" >&2; exit 1; }
+done
 echo 'dynrpg-emu test: PASS'
