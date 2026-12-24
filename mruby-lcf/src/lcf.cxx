@@ -273,6 +273,29 @@ mrb_value chunk_at(mrb_state* M, mrb_value) {
   return mrb_int_value(M, found);
 }
 
+// LCF.record_without(s, a, b, c): the bytes of record s up to its terminator
+// but for chunks a, b and c, which tells records that differ in nothing else.
+mrb_value record_without(mrb_state* M, mrb_value) {
+  const uint8_t* p;
+  mrb_int l, a, b, c;
+  mrb_get_args(M, "siii", &p, &l, &a, &b, &c);
+  std::string out;
+  mrb_int pos = 0;
+  while (pos < l) {
+    const mrb_int from = pos;
+    const mrb_int idx = static_cast<int32_t>(ber_read(M, p, l, pos));
+    if (idx == 0)
+      break;
+    const mrb_int len = static_cast<int32_t>(ber_read(M, p, l, pos));
+    if (len < 0 || len > l - pos)
+      return mrb_nil_value();
+    pos += len;
+    if (idx != a && idx != b && idx != c)
+      out.append(reinterpret_cast<const char*>(p) + from, pos - from);
+  }
+  return mrb_str_new(M, out.data(), out.size());
+}
+
 // EVENT_LIST: an :event_packed command list (LCF::EventList) is its LCF bytes
 // plus an index String of each command's start offset, little-endian, 2 bytes
 // an entry when every offset fits in 16 bits and 4 otherwise. A command is
@@ -1401,27 +1424,28 @@ extern "C" void mrb_mruby_lcf_gem_init(mrb_state* M) {
   RClass* mod = mrb_define_module(M, "LCF");
 #define MRB_MT_CLASS LCF_singleton
   static const mrb_mt_entry mod_module_functions[] = {
-      MRB_MT_ENTRY(cp932_to_utf8, MRB_SYM(cp932_to_utf8), MRB_ARGS_REQ(1))  //
-      MRB_MT_ENTRY(utf8_to_cp932, MRB_SYM(utf8_to_cp932), MRB_ARGS_REQ(1))  //
-      MRB_MT_ENTRY(rom_get, MRB_SYM(rom_get), MRB_ARGS_REQ(2))              //
-      MRB_MT_ENTRY(rom_keys, MRB_SYM(rom_keys), MRB_ARGS_REQ(1))            //
-      MRB_MT_ENTRY(rom_field_id, MRB_SYM(rom_field_id), MRB_ARGS_REQ(2))    //
-      MRB_MT_ENTRY(ber_value, MRB_SYM(ber_value), MRB_ARGS_REQ(1))          //
-      MRB_MT_ENTRY(ber_shift, MRB_SYM(ber_shift), MRB_ARGS_REQ(2))          //
-      MRB_MT_ENTRY(ber_at, MRB_SYM(ber_at), MRB_ARGS_REQ(2))                //
-      MRB_MT_ENTRY(ber_next, MRB_SYM(ber_next), MRB_ARGS_REQ(2))            //
-      MRB_MT_ENTRY(row_end, MRB_SYM(row_end), MRB_ARGS_REQ(2))              //
-      MRB_MT_ENTRY(row_int, MRB_SYM(row_int), MRB_ARGS_REQ(3))              //
-      MRB_MT_ENTRY(chunk_at, MRB_SYM(chunk_at), MRB_ARGS_REQ(2))            //
-      MRB_MT_ENTRY(event_index, MRB_SYM(event_index), MRB_ARGS_REQ(1))      //
-      MRB_MT_ENTRY(event_count, MRB_SYM(event_count), MRB_ARGS_REQ(2))      //
-      MRB_MT_ENTRY(event_offset, MRB_SYM(event_offset), MRB_ARGS_REQ(3))    //
-      MRB_MT_ENTRY(event_code, MRB_SYM(event_code), MRB_ARGS_REQ(3))        //
-      MRB_MT_ENTRY(event_indent, MRB_SYM(event_indent), MRB_ARGS_REQ(3))    //
-      MRB_MT_ENTRY(event_seek, MRB_SYM(event_seek), MRB_ARGS_REQ(5))        //
-      MRB_MT_ENTRY(event_string, MRB_SYM(event_string), MRB_ARGS_REQ(3))    //
-      MRB_MT_ENTRY(event_params, MRB_SYM(event_params), MRB_ARGS_REQ(3))    //
-      MRB_MT_ENTRY(event_param, MRB_SYM(event_param), MRB_ARGS_REQ(4))      //
+      MRB_MT_ENTRY(cp932_to_utf8, MRB_SYM(cp932_to_utf8), MRB_ARGS_REQ(1))    //
+      MRB_MT_ENTRY(utf8_to_cp932, MRB_SYM(utf8_to_cp932), MRB_ARGS_REQ(1))    //
+      MRB_MT_ENTRY(rom_get, MRB_SYM(rom_get), MRB_ARGS_REQ(2))                //
+      MRB_MT_ENTRY(rom_keys, MRB_SYM(rom_keys), MRB_ARGS_REQ(1))              //
+      MRB_MT_ENTRY(rom_field_id, MRB_SYM(rom_field_id), MRB_ARGS_REQ(2))      //
+      MRB_MT_ENTRY(ber_value, MRB_SYM(ber_value), MRB_ARGS_REQ(1))            //
+      MRB_MT_ENTRY(ber_shift, MRB_SYM(ber_shift), MRB_ARGS_REQ(2))            //
+      MRB_MT_ENTRY(ber_at, MRB_SYM(ber_at), MRB_ARGS_REQ(2))                  //
+      MRB_MT_ENTRY(ber_next, MRB_SYM(ber_next), MRB_ARGS_REQ(2))              //
+      MRB_MT_ENTRY(row_end, MRB_SYM(row_end), MRB_ARGS_REQ(2))                //
+      MRB_MT_ENTRY(row_int, MRB_SYM(row_int), MRB_ARGS_REQ(3))                //
+      MRB_MT_ENTRY(chunk_at, MRB_SYM(chunk_at), MRB_ARGS_REQ(2))              //
+      MRB_MT_ENTRY(record_without, MRB_SYM(record_without), MRB_ARGS_REQ(4))  //
+      MRB_MT_ENTRY(event_index, MRB_SYM(event_index), MRB_ARGS_REQ(1))        //
+      MRB_MT_ENTRY(event_count, MRB_SYM(event_count), MRB_ARGS_REQ(2))        //
+      MRB_MT_ENTRY(event_offset, MRB_SYM(event_offset), MRB_ARGS_REQ(3))      //
+      MRB_MT_ENTRY(event_code, MRB_SYM(event_code), MRB_ARGS_REQ(3))          //
+      MRB_MT_ENTRY(event_indent, MRB_SYM(event_indent), MRB_ARGS_REQ(3))      //
+      MRB_MT_ENTRY(event_seek, MRB_SYM(event_seek), MRB_ARGS_REQ(5))          //
+      MRB_MT_ENTRY(event_string, MRB_SYM(event_string), MRB_ARGS_REQ(3))      //
+      MRB_MT_ENTRY(event_params, MRB_SYM(event_params), MRB_ARGS_REQ(3))      //
+      MRB_MT_ENTRY(event_param, MRB_SYM(event_param), MRB_ARGS_REQ(4))        //
       MRB_MT_ENTRY(event_param_count, MRB_SYM(event_param_count),
                    MRB_ARGS_REQ(3))                                       //
       MRB_MT_ENTRY(append_ber, MRB_SYM(append_ber), MRB_ARGS_REQ(2))      //
