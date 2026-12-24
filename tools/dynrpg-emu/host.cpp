@@ -680,17 +680,19 @@ bool Game::on_comment(const std::string& text, int event_id) {
 
 }  // namespace
 
-// Exit status: 0 ran until stdin ended, 1 could not start.
+// Exit status: 0 ran until stdin ended, 1 could not start. --serve-found is for
+// files nobody named one by one: one that does not load is left out.
 int main(int argc, char** argv) {
   setvbuf(stdout, nullptr, _IONBF, 0);
-  if (argc < 3 || strcmp(argv[1], "--serve")) {
+  const bool found = argc > 1 && !strcmp(argv[1], "--serve-found");
+  if (argc < 3 || (!found && strcmp(argv[1], "--serve"))) {
     fputs("usage: dynrpg-emu --serve <plugin.dll>...\n", stderr);
     return 1;
   }
   try {
     Game game;
     for (int i = 2; i < argc; ++i)
-      if (!game.load(argv[i]))
+      if (!game.load(argv[i]) && !found)
         return 1;
     game.start();
     answer_requests(game);

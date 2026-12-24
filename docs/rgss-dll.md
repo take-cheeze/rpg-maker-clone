@@ -1,8 +1,8 @@
 # DLL plugins (RPG Maker XP, VX and VX Ace)
 
 A game calls its Windows DLLs through `Win32API.new(dll, function, import, export).call(...)`. The runtime cannot
-load those itself, so by default every call logs once and returns 0. A function is answered either by Ruby or, on
-desktop, by the DLL in a separate host (below).
+load those itself, so by default every call logs once and returns 0. A function is answered either by Ruby or
+by the DLL in a separate host (below).
 
 `Win32API.register('Input.dll', 'GetState') { |key| ... }` makes the block the function: it gets the call's
 arguments and returns its result. The DLL name is matched without its directory, case and `.dll`. This works on
@@ -53,6 +53,13 @@ RGSS_DLL_HOST="wine /path/to/rgss-dll-host.exe" RGSS_DLLS=/path/a.dll:/path/b.dl
 - A pointer packed inside a string (`[buffer].pack('p')`) and a callback do not reach the DLL.
 - The DLL is in another process: it has no game window, and `RGSS10xE.dll`'s exports are not there.
 - A call that takes over 30 seconds stops the host; calls then return 0.
+
+### In the browser
+
+The web page runs the `.dll` and `.so` files a game ships by itself, in the emulator (`dll-host.js`, 1.2 MB, fetched
+only for such a game). Each loads when the game first calls it, sees the game's files and nothing else, and has the
+emulator's limits. `TRGSSX.dll`, `TCap.dll` and `tktk_bitmap.dll` stay the engine's own versions, and `RGSS*.dll` is
+never loaded. A page built without `3rd/tiny386` runs none.
 
 ## Ruby extensions (emulator only)
 

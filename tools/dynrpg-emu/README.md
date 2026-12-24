@@ -19,11 +19,17 @@ tools/dynrpg-emu/build.bash build/dynrpg-emu path/to/plugin.dll
 `DYNRPG_AOT_STATS=1` prints how much ran translated; `DYNRPG_AOT_CHECK=1` runs every translated block on the
 interpreter too and stops where they differ.
 
-It also builds as WebAssembly (needs Emscripten), without translated code, checked under Node only; the engine cannot call it in a browser yet:
+For the browser page, `page.bash` (needs Emscripten) builds it and `rgss-dll-emu` as one WebAssembly module, `dll-host.js`,
+without translated code. The page's build runs it when `3rd/tiny386` is there. To check that it answers like the native
+hosts, after both hosts' `test.bash`:
 
 ```bash
-tools/dynrpg-emu/wasm.bash build/dynrpg-emu
+tools/dynrpg-emu/page.bash build/page
+tools/dynrpg-emu/page_test.bash build/page/dll-host.js build/dynrpg-emu build/rgss-dll-emu
 ```
+
+The module needs the engine's next request in the middle of its own code, and the engine needs the reply at once.
+Asyncify saves the module's stack when it waits and goes on from there when the request comes (`page.cpp`).
 
 The plugin's code runs only inside the emulator. It reaches the host through the imports in `runtime.cpp`: files
 under the working directory, no processes, no network. A callback running over 10 seconds is abandoned. This
