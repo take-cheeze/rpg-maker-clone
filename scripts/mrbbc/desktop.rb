@@ -215,6 +215,9 @@ raise 'nfcx_modfn_shims.h has a declaration not of the form read here' unless mo
 File.write(File.join(work, 'module_natives.txt'), modfn.join("\n") + "\n")
 closed_flags << "--module-natives=#{File.join(work, 'module_natives.txt')}"
 closed_flags << closed_flags_owners unless ENV['RPGMAKER_MRBBC_NATIVE_OWNERS'] == '0'
+# No native here has a name like `size` or `<<` on Array, String or Hash, so those need no lookup; the runtime refuses a native
+# that breaks this. (Not in the browser's world, which is lowered for size.)
+closed_flags << '--no-core-natives' unless WASM
 # A whole-program optimization the lowering turned off, with the call that did it: one new call in any engine's Ruby slows
 # them all, and nothing else shows it. (The XP world is a module, which has none of them.)
 LOWER_NOTES = /: off \(|direct_static_sends: 0 sends/

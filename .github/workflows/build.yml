@@ -1095,7 +1095,10 @@ jobs:
             -DRPGMAKER_MRBBC_FIBERS=asyncify
           env EM_CACHE="$HOME/.emscripten_cache" RPGMAKER_MRBBC_WORLD_OPT=-Oz bundle exec cmake --build wasm-build-asyncify
           mkdir -p wasm-build/asyncify
-          cp wasm-build-asyncify/index.js wasm-build-asyncify/index.wasm wasm-build/asyncify/
+          cp wasm-build-asyncify/index.js wasm-build/asyncify/
+          # index.wasm is over the 25 MiB limit below; the page puts its two halves together (src/shell.html).
+          split --number=2 --numeric-suffixes --suffix-length=1 --additional-suffix=.wasm \
+            wasm-build-asyncify/index.wasm wasm-build/asyncify/index.
           if [ -f wasm-build-asyncify/index.data ]; then cp wasm-build-asyncify/index.data wasm-build/asyncify/; fi
 
       # Without the patch set the page does not fail, it goes silent: nearly all
@@ -1123,7 +1126,7 @@ jobs:
           status=0
           for f in wasm-build/index.html wasm-build/index.js wasm-build/index.wasm wasm-build/index.wasm.map \
                    wasm-build/index.data wasm-build/timidity.js wasm-build/timidity*.data \
-                   wasm-build/asyncify/index.js wasm-build/asyncify/index.wasm wasm-build/asyncify/index.data \
+                   wasm-build/asyncify/index.js wasm-build/asyncify/index.?.wasm wasm-build/asyncify/index.data \
                    wasm-build/xp-tools.js wasm-build/xp-tools.wasm wasm-build/dll-host.js wasm-build/dll-host.wasm; do
             [ -f "$f" ] || continue
             size="$(stat -c%s "$f")"
