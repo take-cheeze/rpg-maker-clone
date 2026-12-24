@@ -23,7 +23,7 @@ DYNRPG_HOST="wine /path/to/dynrpg-host.exe" DYNRPG_PLUGINS=/path/a.dll:/path/b.d
 ```
 
 `DYNRPG_DIR` is the host's working directory, where plugins look for `DynRPG.ini`. Exchanged are variables, switches,
-new game, save, load, `@commands`, `onFrame` while the map runs, and the heroes: name, conditions, level, experience,
+new game, save, load, `@commands`, `onFrame`, what a plugin draws on the screen in it, and the heroes: name, conditions, level, experience,
 HP, MP, stats and equipment. Text is CP932 (Japanese). What a plugin changes of these takes effect, except a hero's
-name and the two weapons, equipment lock, AI and guard flags. Nothing a plugin draws appears. Plugin data is saved as `SaveNN.dyn` in `DYNRPG_DIR`. A DLL is native code with your
+name and the two weapons, equipment lock, AI and guard flags. Plugin data is saved as `SaveNN.dyn` in `DYNRPG_DIR`. A DLL is native code with your
 permissions, so only name ones you trust.

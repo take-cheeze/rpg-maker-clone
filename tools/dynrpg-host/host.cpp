@@ -19,6 +19,7 @@
 asm(".section .rpgrt,\"bw\"\n\t.space 0xCF000\n\t.text");
 
 #include "comment.hpp"
+#include "drawing.hpp"
 #include "layout.hpp"
 #include "protocol.hpp"
 
@@ -49,6 +50,24 @@ struct Catalog {
 void* party[MAX_PARTY];
 
 HeroTotals totals;
+
+// The plugin's memory is this process's.
+struct Local {
+  void read(DWORD at, void* out, size_t size) {
+    memcpy(out, reinterpret_cast<const void*>(at), size);
+  }
+  void write(DWORD at, const void* data, size_t size) {
+    memcpy(reinterpret_cast<void*>(at), data, size);
+  }
+  DWORD alloc(DWORD size) {
+    return reinterpret_cast<DWORD>(
+        HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size));
+  }
+  void free(DWORD at) {
+    HeapFree(GetProcessHeap(), 0, reinterpret_cast<void*>(at));
+  }
+} local;
+Drawing<Local> drawing(local);
 DWORD hero_methods[HERO_METHOD_COUNT];
 bool in_frame = false;
 
@@ -189,8 +208,14 @@ bool implemented(DWORD address, CONTEXT* ctx, DWORD& result) {
       result =
           ctx->Edx < MAX_PARTY ? reinterpret_cast<DWORD>(party[ctx->Edx]) : 0;
       return true;
-    default:
-      return false;
+    default: {
+      uint32_t answer = 0;
+      const bool done =
+          drawing.call(address, ctx->Eax, ctx->Edx, ctx->Ecx,
+                       reinterpret_cast<const uint32_t*>(ctx->Esp) + 1, answer);
+      result = answer;
+      return done;
+    }
   }
 }
 
@@ -345,6 +370,8 @@ bool map_rpg_rt() {
       return false;
     *reinterpret_cast<void**>(address) = a;
   }
+  drawing.build(
+      reinterpret_cast<DWORD>(**reinterpret_cast<void***>(SCREEN_GLOBAL)));
   for (DWORD address : BOOL_GLOBALS) {
     void* a = block();
     if (!a)

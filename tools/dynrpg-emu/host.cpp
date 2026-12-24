@@ -7,6 +7,7 @@
 #include <set>
 
 #include "../dynrpg-host/comment.hpp"
+#include "../dynrpg-host/drawing.hpp"
 #include "../dynrpg-host/layout.hpp"
 #include "../dynrpg-host/protocol.hpp"
 #include "machine.hpp"
@@ -49,6 +50,9 @@ class Game {
   void on_load(int slot);
   void on_frame(int scene);
   bool wants_frames();
+  void on_screen(const char* hex) { drawing_.show(hex); }
+  bool wants_screen() const { return drawing_.used(); }
+  std::vector<std::string> drawn() { return drawing_.drawn(); }
   bool on_comment(const std::string& text, int event_id);
 
  private:
@@ -86,6 +90,7 @@ class Game {
 
   Machine m;
   Runtime runtime{m};
+  Drawing<Machine> drawing_{m};
   std::vector<Plugin> plugins_;
   std::vector<std::pair<uint32_t, Trap>> stubs_;
   std::set<uint32_t> named_catalogs_;
@@ -157,6 +162,7 @@ void Game::build_rpg_rt() {
   for (int i = 0; i < HERO_METHOD_COUNT; ++i)
     m.w32(hero_methods_ + 4 * i, hero_method(i));
 
+  drawing_.build(object(SCREEN_GLOBAL));
   build_media();
   for (const Kind& kind : KINDS) {
     build_list(kind.global);
@@ -269,9 +275,13 @@ uint32_t Game::implemented(uint32_t address, Frame& f, bool& done) {
       return 0;
     case 0x4A6014:
       return edx < MAX_PARTY ? party_[edx] : 0;
-    default:
-      done = false;
-      return 0;
+    default: {
+      uint32_t stack[2] = {}, result = 0;
+      for (int i = 0; i < drawing_.stack_arguments(address); ++i)
+        stack[i] = f.arg(i);
+      done = drawing_.call(address, eax, edx, f.reg(ECX), stack, result);
+      return result;
+    }
   }
 }
 

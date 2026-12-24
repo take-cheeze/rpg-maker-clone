@@ -91,6 +91,8 @@ inline int hero_total(uint32_t address) {
 
 // RPG::System's current scene (a byte) and count of frames.
 const uint32_t SYSTEM_SCENE_AT = 0x4, SYSTEM_FRAMES_AT = 0x8;
+
+const uint32_t SCREEN_GLOBAL = 0x4CDB24;
 const uint32_t MONSTERS_GLOBAL = 0x4CDE64, MONSTER_SIZE = 232,
                MONSTER_DATABASE_ID_AT = 0xD8;
 const int MAX_MONSTERS = 8;

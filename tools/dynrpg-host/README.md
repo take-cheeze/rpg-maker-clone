@@ -52,7 +52,9 @@ Limits:
   inventory is zero. RPG_RT's other objects (map, screen, battle, ...) are zeroed memory, and its other functions
   return 0. A callback that depends on them faults or reads zeros.
 - A fault during the DLL's own load (static initialisation) still ends the process.
-- `onFrame` runs under `--serve` only, as the map's scene; a plugin whose `onFrame` faults gets no more frames. No
-  drawing or battle callbacks run. Save and load callbacks run under `--serve` only, keeping plugin data
+- `onFrame` runs under `--serve` only; a plugin whose `onFrame` faults gets no more frames. It can draw: images load
+  (indexed PNG, BMP and XYZ) and go on the canvas with their transparency, plain or stretched, and pixels can be set
+  directly. `Image::drawText`, the images' colour controls and the canvas's brightness have no effect, and the shop
+  and hero naming screens count as the map. No other drawing callback and no battle callback runs. Save and load callbacks run under `--serve` only, keeping plugin data
   in `SaveNN.dyn` in the working directory.
 - Loading a plugin runs its native code with your permissions. Only load DLLs you trust.

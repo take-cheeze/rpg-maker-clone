@@ -24799,20 +24799,31 @@ check 'DynRPG bridge sends changed state with a comment and applies the plugin h
   Game::DynRPG.save(st, 2)
   eq "W 2\n.\n", sent[3]
 
-  Game::DynRPG.frame(st)
+  Game::DynRPG::Bridge.frame(0)
   eq 4, sent.size, 'no plugin asked for frames'
   replies.push("F\n", "K 1 4 5\nL 1 2 130\nL 1 4 50\nL 1 6 1\nL 1 11 7\nL 2 0 6\nV 4 1\n", '', '')
   Game::DynRPG.load(st, 2)
-  Game::DynRPG.frame(st)
+  Game::DynRPG::Bridge.frame(0)
   eq "T 0\n.\n", sent[5]
   eq [4, 5], hero.states
   eq [130, 150, 11], [hero.hp, hero.max_hp, hero.atk], 'HP is set after its limit'
   eq [0, 7, 0, 0, 0], hero.equipment
   eq 6, st.party.roster[2].level
-  Game::DynRPG.frame(st)
+  Game::DynRPG::Bridge.frame(0)
   ok sent[6].include?("L 1 5 #{hero.exp} 130 30 50 0 1 0 0 0 0 7 0"), sent[6]
-  Game::DynRPG.frame(st)
+  Game::DynRPG::Bridge.frame(0)
   eq "T 0\n.\n", sent[7], 'and nothing more once told'
+
+  overlay = Game::DynRPG::Overlay
+  shown = []
+  overlay.define_singleton_method(:capture) { 'ffff' }
+  overlay.define_singleton_method(:show) { |runs| shown << runs }
+  replies.push("G\n", "I 3 10 f800f800\nI 4 1 0000\n")
+  2.times { Game::DynRPG::Bridge.frame(2) }
+  eq ["T 2\n.\n", "I ffff\nT 2\n.\n"], sent[8, 2], 'the screen goes along once a plugin wants it'
+  eq [[], ['3 10 f800f800', '4 1 0000']], shown
+  Game::DynRPG::Bridge.frame(nil)
+  eq 10, sent.size, 'no frames outside a running game'
   Game::DynRPG::Bridge.transport = nil
   Game::DynRPG::Bridge.reset
 end

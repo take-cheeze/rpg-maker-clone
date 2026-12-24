@@ -16,13 +16,15 @@ __declspec(dllexport) int linkVersion = 3;
 __declspec(dllexport) bool onStartup(char* name) {
   printf("fixture: onStartup %s system=%d testPlay=%d\n", name,
          fake_system != nullptr, fake_test_play);
-  // Delphi register call with two stack arguments the callee pops; a wrong pop
-  // count shows up as a changed ESP.
+  // Delphi register call with three stack arguments the callee pops; a wrong
+  // pop count shows up as a changed ESP.
   unsigned before, after, a, d, c;
-  asm volatile("movl %%esp, %0; pushl $1; pushl $2; call *%%esi; movl %%esp, %1"
-               : "=&D"(before), "=&b"(after), "=a"(a), "=d"(d), "=c"(c)
-               : "S"(0x4684C0)
-               : "cc", "memory");
+  asm volatile(
+      "movl %%esp, %0; pushl $1; pushl $2; pushl $3; call *%%esi; movl %%esp, "
+      "%1"
+      : "=&D"(before), "=&b"(after), "=a"(a), "=d"(d), "=c"(c)
+      : "S"(0x4892AC)
+      : "cc", "memory");
   printf("fixture: stack balanced=%d result=%u\n", before == after, a);
   MessageBoxA(nullptr, "hello", "fixture", MB_OK);
   return true;
@@ -220,10 +222,59 @@ __declspec(dllexport) bool onComment(const char* raw,
   return false;
 }
 
+// On the menu's scene (1): loads test.bmp, draws it half visible at 2,1 and
+// twice as wide at 10,3, then sets the pixel at 5,239 itself.
+static void draw() {
+  char* canvas = *reinterpret_cast<char**>(
+      static_cast<char*>(**reinterpret_cast<void***>(0x4CDB24)) + 0x40);
+  char* image;
+  int a, d, c;
+  asm volatile("call *%%esi"
+               : "=a"(image), "=d"(d)
+               : "S"(0x466D3C), "a"(0), "d"(1)
+               : "ecx", "cc", "memory");
+  char* file = nullptr;
+  asm volatile("call *%%esi"
+               : "=a"(a), "=d"(d), "=c"(c)
+               : "S"(0x4045DC), "a"(&file), "d"("test.bmp"), "c"(8)
+               : "cc", "memory");
+  asm volatile("call *%%esi"
+               : "=a"(a), "=d"(d), "=c"(c)
+               : "S"(0x467ABC), "a"(image), "d"(file), "c"(1)
+               : "cc", "memory");
+  printf("fixture: image %dx%d\n", *reinterpret_cast<int*>(image + 0x608),
+         *reinterpret_cast<int*>(image + 0x60C));
+  *reinterpret_cast<int*>(image + 0x614) = 128;
+  RECT from = {0, 0, 2, 2}, to = {10, 3, 14, 5};
+  asm volatile("pushl %7; pushl %8; call *%%esi"
+               : "=a"(a), "=d"(d), "=c"(c)
+               : "S"(0x4684C0), "a"(canvas), "d"(2), "c"(1), "m"(image),
+                 "D"(&from)
+               : "cc", "memory");
+  *reinterpret_cast<int*>(image + 0x614) = 255;
+  asm volatile("pushl %7; call *%%esi"
+               : "=a"(a), "=d"(d), "=c"(c)
+               : "S"(0x4688B0), "a"(canvas), "d"(&to), "c"(image), "D"(&from)
+               : "cc", "memory");
+  char* top;
+  asm volatile("call *%%esi"
+               : "=a"(top), "=d"(d)
+               : "S"(0x4683B8), "a"(canvas), "d"(0)
+               : "ecx", "cc", "memory");
+  const int step = *reinterpret_cast<int*>(canvas + 8);
+  *reinterpret_cast<short*>(top + 239 * step + 5 * 2) = 0x1234;
+  asm volatile("call *%%esi"
+               : "=a"(a), "=d"(d)
+               : "S"(0x466DB4), "a"(image), "d"(1)
+               : "ecx", "cc", "memory");
+}
+
 // Counts frames in variable 1, if there is one; faults on the title screen (6).
 __declspec(dllexport) void onFrame(int scene) {
   const char* system = static_cast<const char*>(fake_system);
   const Array& variables = *reinterpret_cast<const Array*>(system + 0x24);
+  if (scene == 1)
+    draw();
   if (scene == 6)
     printf("fixture: %d\n", *reinterpret_cast<int* volatile*>(4)[0]);
   if (variables.size && system[4] == scene)

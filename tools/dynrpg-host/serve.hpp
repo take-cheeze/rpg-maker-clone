@@ -194,6 +194,9 @@ struct Requests {
   }
   void on_party(const char* list) { set_party(list); }
   void on_frame(int scene) { run_frame(plugins, scene); }
+  void on_screen(const char* hex) { drawing.show(hex); }
+  bool wants_screen() const { return drawing.used(); }
+  std::vector<std::string> drawn() { return drawing.drawn(); }
   bool wants_frames() const {
     for (const Loaded& p : plugins)
       if (frame_callback(p))

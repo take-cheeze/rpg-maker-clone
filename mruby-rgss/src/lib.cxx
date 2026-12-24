@@ -3154,6 +3154,49 @@ mrb_value bmp_set_rgba(mrb_state* M, V) {
   b.dirty = true;
   return mrb_true_value();
 }
+
+// RGSS.bitmap_hex565(bitmap) -> its pixels, top row first, as RPG_RT's 16-bit
+// screen holds them (5 bits red, 6 green, 5 blue), 4 hex digits each: what a
+// DynRPG plugin draws over (tools/dynrpg-host/drawing.hpp).
+mrb_value bmp_hex565(mrb_state* M, V) {
+  V bitmap;
+  mrb_get_args(M, "o", &bitmap);
+  Bitmap& b = bmp_self(M, bitmap);
+  std::string out(static_cast<size_t>(b.width) * b.height * 4, '\0');
+  char* p = &out[0];
+  for (mrb_int y = 0; y < b.height; ++y)
+    for (mrb_int x = 0; x < b.width; ++x) {
+      int r = 0, g = 0, bl = 0, a = 0;
+      bmp_read(b, x, y, r, g, bl, a);
+      const unsigned v = (r & 0xF8) << 8 | (g & 0xFC) << 3 | bl >> 3;
+      for (int shift = 12; shift >= 0; shift -= 4)
+        *p++ = "0123456789abcdef"[v >> shift & 15];
+    }
+  return mrb_str_new(M, out.data(), out.size());
+}
+
+// RGSS.bitmap_put_hex565(bitmap, x, y, hex): opaque pixels from x, y
+// rightwards.
+mrb_value bmp_put_hex565(mrb_state* M, V) {
+  V bitmap;
+  mrb_int x, y, size;
+  const char* hex;
+  mrb_get_args(M, "oiis", &bitmap, &x, &y, &hex, &size);
+  Bitmap& b = bmp_self(M, bitmap);
+  if (x < 0 || y < 0 || y >= b.height)
+    return mrb_nil_value();
+  for (mrb_int i = 0; i + 4 <= size && x < b.width; i += 4, ++x) {
+    unsigned v = 0;
+    for (int digit = 0; digit < 4; ++digit) {
+      const char c = hex[i + digit];
+      v = v << 4 | ((c <= '9' ? c - '0' : c - 'a' + 10) & 15);
+    }
+    const int r = v >> 11, g = v >> 5 & 63, bl = v & 31;
+    bmp_put(b, x, y, r << 3 | r >> 2, g << 2 | g >> 4, bl << 3 | bl >> 2, 255);
+  }
+  b.dirty = true;
+  return mrb_nil_value();
+}
 #endif  // RGSS_PLUGIN_HOST
 
 // Composite one source row onto one destination row: `w` pixels from source
@@ -13618,6 +13661,10 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
 #endif
 #ifdef RGSS_PLUGIN_HOST
   mrb_define_module_function(M, m, "bitmap_rgba", bmp_rgba, MRB_ARGS_REQ(1));
+  mrb_define_module_function(M, m, "bitmap_hex565", bmp_hex565,
+                             MRB_ARGS_REQ(1));
+  mrb_define_module_function(M, m, "bitmap_put_hex565", bmp_put_hex565,
+                             MRB_ARGS_REQ(4));
   mrb_define_module_function(M, m, "bitmap_set_rgba", bmp_set_rgba,
                              MRB_ARGS_REQ(2));
 #endif

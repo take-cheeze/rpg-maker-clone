@@ -9,6 +9,54 @@ module Game
     STRING = 1
     TOKEN  = 2
 
+    # What the plugins draw, on top of everything: the engine's screen goes to them and the pixels they changed come
+    # back, both in RPG_RT's 16-bit colours.
+    module Overlay
+      Z = 10_000
+
+      @sprite = nil
+      @shown = []
+
+      class << self
+        # The screen without the overlay, or nil where it cannot be read.
+        def capture
+          return nil unless RGSS.respond_to?(:bitmap_hex565)
+
+          @sprite.visible = false if @sprite
+          screen = RGSS::Graphics.snap_to_bitmap
+          return nil unless screen
+
+          hex = RGSS.bitmap_hex565(screen)
+          screen.dispose
+          hex
+        end
+
+        # `runs` of pixels as "y x hex".
+        def show(runs)
+          return hide if runs.empty?
+
+          unless @sprite
+            @sprite = RGSS::Sprite.new
+            @sprite.z = Z
+            @sprite.bitmap = RGSS::Bitmap.new(RGSS::Graphics.width, RGSS::Graphics.height)
+          end
+          @sprite.visible = true
+          return if runs == @shown
+
+          @shown = runs
+          @sprite.bitmap.clear
+          runs.each do |run|
+            y, x, hex = run.split(' ')
+            RGSS.bitmap_put_hex565(@sprite.bitmap, x.to_i, y.to_i, hex)
+          end
+        end
+
+        def hide
+          @sprite.visible = false if @sprite
+        end
+      end
+    end
+
     # Plugins that run outside the engine (RGSS.plugin_host_request -> tools/dynrpg-host). The host keeps its own
     # copy of the variables, switches and party, so each request carries what changed since the last one.
     module Bridge
@@ -18,8 +66,11 @@ module Game
       @party = ''
       @heroes_sent = false
       @frames = false
+      @screen = false
+      @state = nil
       @warned_flags = false
       @revisions = nil
+      @drawn = []
 
       # The numbers of an `L` line (tools/dynrpg-host/layout.hpp): these, six differences from the stats the level,
       # class and equipment give, five equipped items, four flags, then the six stats in all.
@@ -42,11 +93,14 @@ module Game
           @party = ''
           @heroes_sent = false
           @frames = false
+          @screen = false
           @revisions = nil
+          Overlay.hide
         end
 
         def new_game(state)
           reset
+          @state = state
           return false unless available?
 
           request("R\n", "N\n", state.variables, state.switches, state.party)
@@ -60,14 +114,24 @@ module Game
 
         def load(state, slot)
           reset
+          @state = state
           return false unless available?
 
           request("R\n", "O #{slot}\n", state.variables, state.switches, state.party)
         end
 
         # DynRPG's onFrame, if a plugin has one: a new game or a loaded one asks.
-        def frame(state)
-          request('', "T 0\n", state.variables, state.switches, state.party) if @frames
+        # +scene+ is RPG_RT's number for the one on screen, nil for none of a running game.
+        def frame(scene)
+          return unless @frames
+
+          state = @state
+          return Overlay.hide unless scene && state
+
+          screen = @screen ? Overlay.capture : nil
+          @drawn = []
+          request('', "#{"I #{screen}\n" if screen}T #{scene}\n", state.variables, state.switches, state.party)
+          Overlay.show(@drawn)
         end
 
         # True when a plugin in the host handled the comment.
@@ -197,6 +261,10 @@ module Game
               apply_states(actor, line.split(' ').drop(2).map { |s| s.to_i }) if actor
             when 'L'
               (heroes[id] ||= {})[b.to_i] = line.split(' ')[3].to_i
+            when 'I'
+              @drawn << line[2, line.size]
+            when 'G'
+              @screen = true
             when 'F'
               @frames = true
             when 'H'
@@ -257,8 +325,8 @@ module Game
         Game::DynRPG::Bridge.load(state, slot)
       end
 
+      # For handlers in Ruby; Bridge.frame serves the DLLs.
       def frame(state)
-        Game::DynRPG::Bridge.frame(state)
         @frame_hooks.each { |h| h.call(state) }
       end
 

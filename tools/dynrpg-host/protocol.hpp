@@ -125,12 +125,14 @@ inline std::vector<int> read_numbers(const char* p) {
 // name), `K id condition...` (its conditions), `L id number...` (its numbers:
 // HERO_FIELDS, then max HP, max MP, attack, defense, intelligence and agility
 // in all), `P id...` (the party in order), `N` (new game), `W slot` (the game
-// was saved), `O slot` (a save was loaded), `T scene` (a frame), `C eventId
+// was saved), `O slot` (a save was loaded), `I hex` (the screen for the next
+// frame, see Drawing::show), `T scene` (a frame), `C eventId
 // text` (a comment, with `%`, CR and LF as `%XX`). Names and text are in the
 // game's code page. Reply lines start with '\x01' so plugin output cannot be
 // mistaken for them: `V`, `S`, `K` and `L id field value` for what the plugins
 // changed, `H 1` if one handled the comment, `F` after `N` or `O` if one wants
-// `T`, then a lone ".".
+// `T`, `G` if one uses the screen and wants `I`, `I y x hex` for the pixels
+// drawn on it, then a lone ".".
 template <class Game>
 void answer_requests(Game& game) {
   std::string line;
@@ -138,7 +140,7 @@ void answer_requests(Game& game) {
   std::vector<bool> switches = game.switches();
   std::map<int, std::vector<int>> heroes, conditions;  // as the engine has them
   int handled = -1;
-  bool started = false;
+  bool started = false, told_screen = false;
   bool dirty = false;  // whether `variables`/`switches` must be retaken
   while (read_line(line)) {
     int id, value, at = 0;
@@ -172,7 +174,15 @@ void answer_requests(Game& game) {
         printf(
             "\n\x01"
             "F\n");  // apart, or it is \x1F
+      if (started)
+        told_screen = false;
       started = false;
+      if (!told_screen && game.wants_screen()) {
+        told_screen = true;
+        printf("\n\x01G\n");
+      }
+      for (const std::string& run : game.drawn())
+        printf("\n\x01I %s\n", run.c_str());
       if (handled >= 0)
         printf("\n\x01H %d\n", handled);
       printf("\n\x01.\n");
@@ -187,6 +197,8 @@ void answer_requests(Game& game) {
     } else if (sscanf(line.c_str(), "S %d %d", &id, &value) == 2) {
       game.on_switch(id, value != 0);
       dirty = true;
+    } else if (line[0] == 'I' && line[1] == ' ') {
+      game.on_screen(line.c_str() + 2);
     } else if (line == "R") {
       game.on_clear();
       dirty = true;
