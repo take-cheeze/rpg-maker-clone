@@ -20,6 +20,7 @@ struct Host : Peer {
   Runtime runtime{m};
   Ruby ruby{m, runtime, *this};
   std::map<std::string, Module> modules;
+  std::map<std::string, std::string> found;  // files to load once called
 
   bool load(const char* file) {
     try {
@@ -43,6 +44,16 @@ struct Host : Peer {
     }
   }
 
+  std::map<std::string, Module>::iterator module(const std::string& dll) {
+    auto it = found.find(dll);
+    if (it != found.end()) {
+      const std::string file = it->second;
+      found.erase(it);
+      load(file.c_str());
+    }
+    return modules.find(dll);
+  }
+
   // Peer: the engine may send requests of its own before it answers.
   std::string ask(const std::string& line) override {
     printf("\n\x01Q %s\n\x01.\n", line.c_str());
@@ -64,7 +75,7 @@ struct Host : Peer {
     const std::vector<std::string> words = Ruby::split(line);
     try {
       if (words[0] == "L" && words.size() == 3) {
-        auto it = modules.find(dll_key(from_hex(words[1])));
+        auto it = module(dll_key(from_hex(words[1])));
         const uint32_t init =
             it == modules.end() ? 0 : it->second.find(from_hex(words[2]));
         if (!init)
@@ -123,7 +134,7 @@ struct Host : Peer {
   }
 
   uint32_t find(const std::string& dll, const std::string& function) {
-    auto it = modules.find(dll);
+    auto it = module(dll);
     return it == modules.end() ? 0 : it->second.find(function);
   }
   uint32_t put(const std::string& bytes) {
@@ -169,17 +180,21 @@ struct Host : Peer {
 
 }  // namespace
 
-// Exit status: 0 ran until stdin ended, 1 could not start.
+// Exit status: 0 ran until stdin ended, 1 could not start. --serve-found is for
+// files nobody named one by one: each loads when the game first calls it.
 int main(int argc, char** argv) {
   setvbuf(stdout, nullptr, _IONBF, 0);
-  if (argc < 3 || strcmp(argv[1], "--serve")) {
+  const bool found = argc > 1 && !strcmp(argv[1], "--serve-found");
+  if (argc < 3 || (!found && strcmp(argv[1], "--serve"))) {
     fputs("usage: rgss-dll-emu --serve <plugin.dll>...\n", stderr);
     return 1;
   }
   try {
     Host host;
     for (int i = 2; i < argc; ++i)
-      if (!host.load(argv[i]))
+      if (found)
+        host.found[dll_key(argv[i])] = argv[i];
+      else if (!host.load(argv[i]))
         return 1;
     answer_calls(host);
   } catch (const std::exception& e) {

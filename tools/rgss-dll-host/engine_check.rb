@@ -49,6 +49,8 @@ module RGSS
     end
 
     def disposed? = false
+    def draw_text(*) = nil
+    def text_size(*) = nil
   end
 
   def self.bitmap_rgba(bitmap) = bitmap.rgba
@@ -58,6 +60,7 @@ module RGSS
   end
 end
 load File.join(mrblib, 'win32api_host.rb')
+load File.join(mrblib, 'trgssx.rb') # Bitmap#object_id
 
 $failed = 0
 def check(what, got, want)

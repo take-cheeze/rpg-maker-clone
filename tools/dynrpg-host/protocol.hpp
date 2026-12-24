@@ -10,6 +10,9 @@
 
 #include "layout.hpp"
 
+#ifdef PLUGIN_HOST_PAGE
+bool read_line(std::string& line);  // tools/dynrpg-emu/page.cpp
+#else
 // In blocks: a screen makes a line of 300 KB, 60 times a second.
 inline bool read_line(std::string& line) {
   static char buffer[65536];
@@ -25,6 +28,7 @@ inline bool read_line(std::string& line) {
   }
   return false;
 }
+#endif
 
 // Undoes the engine's `%XX`. The text is in the game's code page, so no byte
 // but '%' is special.

@@ -15995,6 +15995,26 @@ check 'Battle#apply_to_party revives a previously-downed actor that survives' do
   eq false, ally.state?(Game::Actor::DEATH_STATE)  # revived, death state cleared
 end
 
+check 'Battle#apply_to_party clamps a combatant MP above the actor max on write-back' do
+  st = party_state
+  hero = st.party.actor_by_id(1)   # max_mp 30
+  hc = Game::Battle.from_actor(hero)
+  hc.mp = 999                       # a snapshot over the live cap
+  bat = Game::Battle.new([hc], [combatant('Foe', 0, 0, 1, 1)], Game::Rng.new(1))
+  bat.apply_to_party
+  eq 30, hero.mp, 'clamped to max_mp, not written raw'
+end
+
+check 'Battle#apply_to_party leaves a nil combatant MP alone' do
+  st = party_state
+  hero = st.party.actor_by_id(1)
+  hc = Game::Battle.from_actor(hero)
+  hc.instance_variable_set(:@mp, nil)
+  bat = Game::Battle.new([hc], [combatant('Foe', 0, 0, 1, 1)], Game::Rng.new(1))
+  bat.apply_to_party
+  eq 30, hero.mp, 'a snapshot with no MP figure does not clobber the actor'
+end
+
 check 'Battle#apply_to_party ignores combatants with no source actor' do
   # A bare snapshot (from_enemy / test combatant) must not raise on write-back.
   bat = Game::Battle.new([combatant('Ghost', 10, 0, 5, 0)],
