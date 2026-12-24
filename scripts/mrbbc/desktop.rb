@@ -221,6 +221,9 @@ closed_flags << '--no-core-natives' unless WASM
 # A whole-program optimization the lowering turned off, with the call that did it: one new call in any engine's Ruby slows
 # them all, and nothing else shows it. (The XP world is a module, which has none of them.)
 LOWER_NOTES = /: off \(|direct_static_sends: 0 sends/
+# As one C file of 270 MB the closed world takes the compiler over 20 minutes and 10 GB: it is written and compiled in
+# pieces. (The browser's stays whole: it is lowered for size, and half as large.)
+split_world = !WASM
 worlds_to_lower = [[work, closed_srcs, closed_natives, closed_flags]]
 worlds_to_lower << [xp_work, xp_srcs, xp_natives, ['--module=0,0']]
 worlds_to_lower.map do |dir, srcs, natives, mode|
@@ -232,6 +235,8 @@ worlds_to_lower.map do |dir, srcs, natives, mode|
     ir = run!(lower, *word, '--source-positions', '--sym-names', *mode, *natives.map { |n| "--native-method=#{n}" },
               File.join(dir, 'world.mrb'), notes: (LOWER_NOTES if dir == work))
     File.write(File.join(dir, 'world.ir'), ir)
+    next if split_world && dir == work
+
     File.write(File.join(dir, 'world.c'),
                run!(RbConfig.ruby, File.join(NFCXX, 'scripts/pathb-c-emit.rb'), File.join(dir, 'world.ir')))
   end
@@ -431,11 +436,18 @@ end
 # worlds' numbered functions do not meet at the link.
 ENTRIES = %w[mrbbc_user_call mrbbc_user_call_kw mrbbc_user_yield mrb_irep_0].freeze
 worlds = { 'closed' => work, 'xp' => xp_work }
+pieces = File.join(work, 'world-c')
 world_objects = worlds.map do |prefix, dir|
   obj = File.join(dir, 'world.c.o')
   renames = ENTRIES.map { |n| "-D#{n}=#{prefix}_#{n.delete_prefix('mrbbc_').delete_prefix('mrb_')}" }
-  jobs << [*CC, '-std=gnu99', world_opt, '-w', *defines, "-I#{RT}", "-I#{gen}", *renames, '-c', File.join(dir, 'world.c'),
-           '-o', obj]
+  compile = [*CC, '-std=gnu99', world_opt, '-w', *defines, "-I#{RT}", "-I#{gen}", *renames]
+  jobs << if split_world && dir == work
+            FileUtils.rm_rf(pieces)
+            [RbConfig.ruby, File.join(NFCXX, 'scripts/pathb-c-split.rb'), "--cc=#{Shellwords.join(compile)}",
+             File.join(dir, 'world.ir'), pieces]
+          else
+            [*compile, '-c', File.join(dir, 'world.c'), '-o', obj]
+          end
   [prefix, obj]
 end
 # nfcast-rb's World, its runtime entries renamed for xp_world.cxx to call
@@ -463,6 +475,10 @@ workers = Array.new([Etc.nprocessors, 8].min) do
 end
 workers.each(&:join)
 abort "compile failures (#{failures.size}):\n#{failures.join("\n")}" unless failures.empty?
+if split_world
+  run!(*CC, '-r', '-nostdlib', '-o', File.join(work, 'world.c.o'), "@#{File.join(pieces, 'objects.txt')}")
+  FileUtils.rm_rf(pieces)
+end
 world_objects.each do |prefix, obj|
   # the browser's XP world is local by its C (above)
   next objects << obj if WASM
