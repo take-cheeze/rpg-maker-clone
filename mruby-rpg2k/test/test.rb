@@ -269,7 +269,7 @@ assert 'Game.var_op: Control Variables results past 32 bits clamp exactly, on ei
   assert_equal 7, Game.var_op(4, 7, 0)
   assert_equal 0, Game.var_op(5, 7, 0)
   assert_equal 5, Game.var_op(0, 1, 5)
-  assert_equal 1, Game.var_op(9, 1, 5)
+  assert_equal 1, Game.var_op(11, 1, 5)
   assert_equal 2_147_483_647, Game.var_op(4, -2_147_483_647 - 1, -1)
 end
 
@@ -518,4 +518,36 @@ assert 'RPG2k::Scene::Map::LRUBitmapCache grows to the working set it is asked f
   cold = RPG2k::Scene::Map::LRUBitmapCache.new(8 * 8 * 4 * 2)
   %w[a b c d e f].each { |name| cold[name] = sheet.call }
   assert_equal %w[e f], %w[a b c d e f].select { |name| cold.key?(name) }
+end
+
+# The Maniac Patch on the engine's own runtime; scripts/rpg2k/logic_check.rb has the full set.
+assert 'Maniac Patch: loops, expressions, text and arrays' do
+  state = Game::State.new(Struct.new(:actors, :roster).new([], {}), 1, 0, 0)
+  run = lambda do |*cmds|
+    Game::Maniac.active = true
+    state.variables.widen
+    it = Game::Interpreter.new(state)
+    it.start(cmds.map { |code, params, indent, text| LCF::EventCommand.build(code, indent || 0, text || '', params) })
+    it.update
+    Game::Maniac.active = false
+  end
+  run.call([12210, [1, 0, 3, 0, 5]], [10220, [0, 1, 0, 1, 0, 700_000_000], 1], [22210, []])
+  assert_equal [2_100_000_000, 2], [state.variables[1], state.variables[5]]
+  # 2 + 3 * 4 as prefix bytes: 30 01 02 32 01 03 01 04
+  run.call([10220, [0, 1, 0, 0, 21, 2, 0x32020130, 0x04010301]])
+  assert_equal 14, state.variables[1]
+  run.call([10220, [0, 1, 0, 0, 13, 30, 100]])
+  assert_equal 50, state.variables[1]
+  run.call([3020, [0, 1, 0, 0x100, 255, 6]], [3020, [0, 2, 0, 0x10100, 255, 0]])
+  assert_equal %w[000255 FF], [state.strings[1], state.strings[2]]
+  run.call([3020, [0, 3, 0, 0, 3], 0, 'あ,い'], [3020, [0, 3, 0, 5, 1, 10, 4], 0, ','])
+  assert_equal ['あ', 'い', 2], [state.strings[10], state.strings[11], state.variables[4]]
+  # places and lengths count characters
+  run.call([3020, [0, 3, 0, 3, 4]], [3020, [0, 3, 0, 4, 2, 5, 0], 0, 'い'], [3020, [0x10, 4, 0, 0x900, 3, 1, 1]])
+  assert_equal [3, 2, ','], [state.variables[4], state.variables[5], state.strings[4]]
+  [3, 1, 2].each_with_index { |v, i| state.variables[20 + i] = v }
+  run.call([3013, [2, 0, 20, 3]], [3013, [17, 0, 20, 3, 30]])
+  assert_equal [1, 2, 3], (20..22).map { |i| state.variables[i] }
+  texts = { 1 => 'a', 5 => 'あ', 300 => 'end' }
+  assert_equal texts, LCF.to_rb(LCF.encode(texts, :sparse_strings), type: :sparse_strings)
 end

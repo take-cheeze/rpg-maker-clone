@@ -3831,7 +3831,7 @@ class RPG2k
 
       def drive_parallel_wait(p, it)
         if it.wait_kind == :wait
-          p.wait_timer = frames_from_tenths(it.wait_frames) if p.wait_timer.nil?
+          p.wait_timer = it.wait_exact || frames_from_tenths(it.wait_frames) if p.wait_timer.nil?
           if p.wait_timer <= 0
             p.wait_timer = nil
             it.resume
@@ -4192,6 +4192,8 @@ class RPG2k
           # genuine RPG_RT under wine: its Open Load Menu handling has no
           # foreground gate either.
           perform_event_load(it) if @message.nil?
+        elsif it.wait_kind == :maniac_load
+          # RPG2k#main_loop loads the game after this frame.
         else
           # :message, :choice and :number are all handled above now.
           it.resume
@@ -6950,6 +6952,29 @@ class RPG2k
         best
       end
       public :event_id_at
+
+      # What the Maniac Patch's commands ask of the map (Game::Interpreter#maniac_save and its neighbours).
+      def maniac_save(slot); parent.save_game(@state, slot) end
+
+      # True when that save exists: the game goes on from it after this frame.
+      def maniac_load(slot); parent.load_after_frame(slot) end
+
+      # Date, time, and the leader's level and HP, or nil with no such save.
+      def maniac_save_info(slot)
+        path = parent.lsd_path(slot)
+        return nil unless path && File.exist?(path)
+
+        state = parent.load_save_state(slot)
+        return [8_991_230, 0, 0, 0] unless state
+
+        leader = state.party.leader
+        at = File::Stat.new(path).mtime
+        [at.year % 100 * 10_000 + at.month * 100 + at.day, at.hour * 10_000 + at.min * 100 + at.sec,
+         leader ? leader.level : 0, leader ? leader.hp : 0]
+      end
+
+      def maniac_tileset; @map ? @map.chipset_id : 0 end
+      public :maniac_save, :maniac_load, :maniac_save_info, :maniac_tileset
 
       # Position of the map event with the given id (its tile x/y and facing), for
       # the Control Variables "character" operand and the Conditional Branch
@@ -10361,7 +10386,7 @@ class RPG2k
       end
 
       def drive_wait
-        @wait_timer = frames_from_tenths(@interpreter.wait_frames) if @wait_timer.nil?
+        @wait_timer = @interpreter.wait_exact || frames_from_tenths(@interpreter.wait_frames) if @wait_timer.nil?
         if @wait_timer <= 0
           @wait_timer = nil
           @interpreter.resume
@@ -10740,7 +10765,7 @@ class RPG2k
         # Parse each line into colour runs; the plain text (segments joined)
         # drives the reveal counter so it counts visible characters only.
         scans = raw.map do |l|
-          Game::Message.scan(l.to_s, @state.variables, names)
+          Game::Message.scan(Game::Maniac.expand_strings(l.to_s, @state), @state.variables, names)
         end
         seg_lines = scans.map { |s| s.segments }
         plain = seg_lines.map { |segs| segs.map { |s| s.text }.join }
@@ -10876,7 +10901,7 @@ class RPG2k
         # merged window reads as one continuous colour stream (yado.tk).
         color = msg.trailing_color || 0
         scans = raw.map do |l|
-          s = Game::Message.scan(l.to_s, @state.variables, names, color)
+          s = Game::Message.scan(Game::Maniac.expand_strings(l.to_s, @state), @state.variables, names, color)
           color = s.end_color
           s
         end

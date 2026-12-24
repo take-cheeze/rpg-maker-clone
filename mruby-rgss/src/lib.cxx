@@ -3275,6 +3275,29 @@ mrb_value rgss_sleep(mrb_state* M, V) {
   return mrb_nil_value();
 }
 
+#ifdef RPGMAKER_MRBBC
+// RGSS.builtin_pack(array, format) and RGSS.builtin_unpack(string, format): the
+// runtime's own, for the script methods that add pointers to them (user32.rb).
+// An alias of a built-in cannot be called there.
+// The runtime's header declares them without C linkage; these take MVs too.
+extern "C" void mrbbc_pack(void* out, const void* items, const void* format);
+extern "C" void mrbbc_unpack(void* out, const void* bytes, const void* format);
+
+mrb_value rgss_pack(mrb_state* M, V) {
+  V items, format, out;
+  mrb_get_args(M, "oo", &items, &format);
+  mrbbc_pack(static_cast<void*>(&out), &items, &format);
+  return out;
+}
+
+mrb_value rgss_unpack(mrb_state* M, V) {
+  V bytes, format, out;
+  mrb_get_args(M, "oo", &bytes, &format);
+  mrbbc_unpack(static_cast<void*>(&out), &bytes, &format);
+  return out;
+}
+#endif
+
 #ifdef RGSS_PLUGIN_HOST
 // RGSS.bitmap_rgba(bitmap) -> the pixels as R, G, B, A bytes, top row first,
 // for a DLL in the plugin host that draws on the bitmap (Win32API::Bitmaps).
@@ -13881,6 +13904,11 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
                              MRB_ARGS_REQ(6));
   mrb_define_module_function(M, m, "bitmap_bmp", bmp_file_bytes,
                              MRB_ARGS_REQ(1));
+#endif
+#ifdef RPGMAKER_MRBBC
+  mrb_define_module_function(M, m, "builtin_pack", rgss_pack, MRB_ARGS_REQ(2));
+  mrb_define_module_function(M, m, "builtin_unpack", rgss_unpack,
+                             MRB_ARGS_REQ(2));
 #endif
 #ifdef RGSS_PLUGIN_HOST
   mrb_define_module_function(M, m, "bitmap_rgba", bmp_rgba, MRB_ARGS_REQ(1));

@@ -1,0 +1,1 @@
+- **WASM page**: recognise TyranoScript project zips (`tyrano/tyrano.js` + `index.html`) in the browser loader so they mount and start instead of being rejected as unknown projects.

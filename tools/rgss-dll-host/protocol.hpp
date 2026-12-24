@@ -6,9 +6,19 @@
 // `p` (C string) or `v`. An argument is `i<unsigned decimal>` or `p<hex>`, a
 // buffer the function gets a pointer to, followed by a NUL. Reply lines start
 // with '\x01' so a DLL's own output cannot be mistaken for them: `B index hex`
-// for each buffer the call changed, then `R value` (`p<hex>` for a string, `n`
+// for each buffer the call changed, `P address hex` for each shared string it
+// changed, then `R value` (`p<hex>` for a string, `n`
 // for a null one), or `U` if the DLL or function is not loaded here, or `E
 // reason` if the call faulted; then a lone ".".
+//
+// `P 0 hex` shares a string: `R i<address>` is where the DLLs find it, for a
+// script that packs the address into another string or an integer. `P address
+// hex` writes it again, `P address` forgets it. `G address size` replies `R
+// s<hex>` with what stands at any address, up to its NUL without a size, or `R
+// n` if that is no memory.
+//
+// Of Windows' own functions a script reaches those that work on addresses
+// (WINDOWS_FUNCTIONS): what it moves, loads and calls is the DLLs' memory.
 //
 // DLLs that draw on a Bitmap take its `object_id` and read RGSS's own memory
 // behind it. `W id width height hex` (RGBA, top row first) gives the host the
@@ -75,6 +85,63 @@ inline std::string from_hex(const std::string& hex) {
   return out;
 }
 
+const char* const WINDOWS_FUNCTIONS[][2] = {
+    {"kernel32", "RtlMoveMemory"},  {"kernel32", "RtlCopyMemory"},
+    {"kernel32", "RtlZeroMemory"},  {"kernel32", "RtlFillMemory"},
+    {"kernel32", "LoadLibraryA"},   {"kernel32", "GetModuleHandleA"},
+    {"kernel32", "GetProcAddress"}, {"kernel32", "FreeLibrary"},
+    {"user32", "CallWindowProcA"},
+};
+
+// The name Windows has for the script's, or null for one it does not reach.
+inline const char* windows_function(const std::string& dll,
+                                    const std::string& name) {
+  for (const auto& f : WINDOWS_FUNCTIONS)
+    if (dll == f[0] && (name == f[1] || name + "A" == f[1]))
+      return f[1];
+  return nullptr;
+}
+
+// Strings a script has shared: their address => what the engine has of them.
+inline std::map<uint32_t, std::string>& shared_strings() {
+  static std::map<uint32_t, std::string> strings;
+  return strings;
+}
+
+template <class Host>
+bool answer_shared(Host& host, const std::string& line) {
+  char* end;
+  uint32_t at = uint32_t(strtoul(line.c_str() + 2, &end, 10));
+  if (line.compare(0, 2, "G ") == 0) {
+    std::string out;
+    const bool ok = *end ? host.get(at, strtoul(end, nullptr, 10), out)
+                         : host.cstr(at, out);
+    if (ok)
+      printf("\n\x01R s%s\n", to_hex(out).c_str());
+    else
+      printf("\n\x01R n\n");
+    return true;
+  }
+  if (line.compare(0, 2, "P ") != 0)
+    return false;
+  auto& strings = shared_strings();
+  if (!*end) {
+    if (strings.erase(at))
+      host.drop(at);
+  } else {
+    const std::string bytes = from_hex(end + 1);
+    if (!at)
+      at = host.put(bytes + '\0');
+    else if (strings.count(at) && strings[at].size() == bytes.size())
+      host.poke(at, bytes);
+    else
+      return false;
+    strings[at] = bytes;
+  }
+  printf("\n\x01R i%u\n", unsigned(at));
+  return true;
+}
+
 // `Host` supplies: find(dll, function) -> address or 0; put(bytes) -> the
 // address of a copy the DLL can write to; get(address, size, out),
 // cstr(address, out) and call(address, args, result, error), false when memory
@@ -130,6 +197,16 @@ void answer_call(Host& host, const std::string& line) {
           "B %u %s\n",
           unsigned(b.index), to_hex(now).c_str());
     host.drop(b.at);
+  }
+  for (auto& s : shared_strings()) {
+    std::string now;
+    if (!ok || !host.get(s.first, s.second.size(), now) || now == s.second)
+      continue;
+    printf(
+        "\n\x01"
+        "P %u %s\n",
+        unsigned(s.first), to_hex(now).c_str());
+    s.second = now;
   }
   if (ok && words[2] == "p" && result && !host.cstr(result, text)) {
     ok = false;
@@ -252,7 +329,8 @@ void answer(Host& host, const std::string& line) {
     return;
   if (line.compare(0, 2, "X ") == 0)
     answer_call(host, line);
-  else if (!answer_bitmap(host, line) && !host.other(line))
+  else if (!answer_shared(host, line) && !answer_bitmap(host, line) &&
+           !host.other(line))
     printf("\n\x01U\n");
   printf("\n\x01.\n");
 }

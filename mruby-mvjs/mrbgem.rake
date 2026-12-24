@@ -1,7 +1,7 @@
 MRuby::Gem::Specification.new('mruby-mvjs') do |spec|
   spec.license = 'MIT'
   spec.author = 'take-cheeze'
-  spec.summary = 'RPG Maker MV support via an embedded JavaScript (quickjs-ng) runtime'
+  spec.summary = 'RPG Maker MV support via an embedded JavaScript runtime'
 
   # The game's own JavaScript draws and takes input through the shared engine
   # layer, and reads its data/asset files through mruby-io.
@@ -18,14 +18,10 @@ MRuby::Gem::Specification.new('mruby-mvjs') do |spec|
   # those: it lives in mruby-numeric-ext, not mruby's base Integer.
   add_dependency 'mruby-numeric-ext'
 
-  # The embedded JavaScript engine (quickjs-ng, vendored at 3rd/quickjs). The
-  # header is needed to compile src/mvjs.cxx in every build (native and wasm);
-  # the static `qjs` library — built by the top-level CMake, which also links it
-  # into the main executable — is linked into the mruby test binary here, along
-  # with the C libraries quickjs depends on (libm and pthreads).
-  # RPGMAKER_MVJS_ENGINE=nfcast (docs/mvjs-engine.md): nfcast-js behind the same API, compiled into the mrbbc archive
-  # by scripts/mrbbc/desktop.rb, so there is no library to link.
-  mvjs_nfcast = ENV["RPGMAKER_MVJS_ENGINE"] == "nfcast"
+  # The embedded JavaScript engine (docs/mvjs-engine.md): nfcast-js behind QuickJS's API, compiled into the mrbbc
+  # archive by scripts/mrbbc/desktop.rb, so there is no library to link. With RPGMAKER_MVJS_ENGINE=quickjs it is
+  # quickjs-ng: the static `qjs` library, which the top-level CMake builds and also links into the main executable.
+  mvjs_nfcast = ENV.fetch("RPGMAKER_MVJS_ENGINE", "nfcast") == "nfcast"
   if mvjs_nfcast
     cxx.include_paths << "#{dir}/src/nfcast"
     cxx.include_paths << ENV.fetch("RPGMAKER_NFCAST_JS_DIR", "#{dir}/../3rd/nfcxx/lib/ast/js")

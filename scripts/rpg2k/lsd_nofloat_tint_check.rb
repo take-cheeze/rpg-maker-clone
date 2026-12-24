@@ -43,7 +43,7 @@ require_relative '../lcf/native_stand_ins'
 end
 EngineLoader.load('mruby-rpg2k', 'game.rb')
 require_relative 'native_stand_ins'
-%w[game/battle.rb game/battle_support.rb game/legacy_lsd.rb game/lsd_io.rb interpreter.rb].each do |f|
+%w[game/battle.rb game/battle_support.rb game/legacy_lsd.rb game/lsd_io.rb game/maniac.rb interpreter.rb].each do |f|
   EngineLoader.load('mruby-rpg2k', f)
 end
 

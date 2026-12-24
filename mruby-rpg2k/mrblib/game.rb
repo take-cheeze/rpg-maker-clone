@@ -1586,6 +1586,12 @@ module Game
       v
     end
 
+    # The Maniac Patch's range, all of 32 bits.
+    def widen
+      @max = 2_147_483_647
+      @min = -2_147_483_647 - 1
+    end
+
     def to_h; @data; end
     def replace(h)
       @data = h || {}
@@ -10612,6 +10618,8 @@ module Game
       # database, since #replace (the Game::State.from_lsd restore path) never
       # touches a Variables object's bound, only its stored values.
       @variables = Variables.new(party.respond_to?(:rpg2003?) && party.rpg2003?)
+      @strings = Game::Maniac::Strings.new
+      @variables.widen if Game::Maniac.active?
       @timers = [Timer.new, Timer.new]
       @message_config = MessageConfig.new
       @menu_access = true
@@ -10732,6 +10740,16 @@ module Game
     # player took, or one a forced move route made it take. A teleport is not a
     # step: the party arrives without walking, so RPG_RT does not count it and
     # neither does this.
+    # The Maniac Patch's text variables.
+    attr_reader :strings
+
+    # A patch command turned up in a game whose RPG_RT.exe did not tell.
+    def start_maniac
+      Game::Maniac.active = true
+      @variables.widen
+      true
+    end
+
     def walk_step; @steps += 1; end
 
     # Show (or replace) picture `id` with the given Picture options hash. An id

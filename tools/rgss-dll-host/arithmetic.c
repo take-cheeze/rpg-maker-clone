@@ -80,6 +80,55 @@ static void divide(uint32_t x, uint32_t y) {
   }
 }
 
+/* String instructions: repeated and not, each size, odd addresses, over a
+ * page's end, onto themselves, and compares that end early, late or never. */
+static uint8_t text[3 * 4096];
+
+#define STRING(insn, to, from, count, value)                                   \
+  {                                                                            \
+    uint32_t a = (value), c = (count), d = (uint32_t)(to),                     \
+             s = (uint32_t)(from), flags;                                      \
+    __asm__ volatile("cld\n\tcmpl %%eax, %%ecx\n\t" insn "\n\tpushf\n\tpop %4" \
+                     : "+a"(a), "+c"(c), "+D"(d), "+S"(s), "=&d"(flags)        \
+                     :                                                         \
+                     : "cc", "memory");                                        \
+    add(a), add(c), add(d - (uint32_t)text), add(s - (uint32_t)text);          \
+    add(flags & 0x8D5);                                                        \
+  }
+
+static void strings(uint32_t offset, uint32_t count) {
+  uint8_t* const page = text + 4096 - ((uint32_t)text & 4095) + 4096;
+  uint8_t *const to = page - offset, *const from = page - 2048 + offset % 3;
+  for (uint32_t i = 0; i < sizeof(text); ++i)
+    text[i] = (uint8_t)(i * 7 >> 3);
+#define SIZES_OF(insn, value)                      \
+  STRING(insn "b", to, from, count, value);        \
+  STRING(insn "w", to, from, count, value);        \
+  STRING(insn "l", to, from, count, value);        \
+  STRING("rep " insn "b", to, from, count, value); \
+  STRING("rep " insn "w", to, from, count, value); \
+  STRING("rep " insn "l", to, from, count, value)
+  SIZES_OF("movs", 1);
+  SIZES_OF("cmps", 2); /* equal to the end, as just copied */
+  SIZES_OF("stos", 0x81828384);
+  SIZES_OF("scas", 0x81828384);
+  STRING("rep movsb", to + 1, to, count, 0); /* repeats the first */
+  STRING("rep movsl", to + 4, to, count, 0);
+  STRING("rep movsb", to, to + 1, count, 0);
+  STRING("lodsb", to, from, count, 0x11223344);
+  STRING("lodsw", to, from, count, 0x11223344);
+  STRING("lodsl", to, from, count, 0x11223344);
+  to[count / 2] = 0;
+  STRING("repne scasb", to, from, count, 0);
+  STRING("repne scasb", to, from, 0xFFFFFFFF, 0);
+  STRING("repne cmpsb", to, from, count, 0);
+  STRING("repe cmpsb", to, to + 1, count, 0);
+  STRING("xchgl %%eax, (%%edi)", to, from, count, 0x55667788);
+  STRING("xchgb %%ah, (%%edi)", to, from, count, 0x55667788);
+  for (uint32_t i = 0; i < sizeof(text); ++i)
+    add(text[i]);
+}
+
 /* Every condition after a comparison, in each size, and after an addition. */
 static void compare(uint32_t x, uint32_t y) {
 #define CONDITION(name, op, type)                 \
@@ -301,6 +350,11 @@ __declspec(dllexport) uint32_t __stdcall Arithmetic(int which) {
     functions(i / 10.0);
   if (which == 3)
     copy_integers();
+  for (uint32_t i = 0; i < 9 && which == 4; ++i)
+    for (uint32_t count = 0; count < 40; count += 13)
+      strings(i, count);
+  if (which == 4)
+    strings(4000, 1024);
   return sum;
 }
 

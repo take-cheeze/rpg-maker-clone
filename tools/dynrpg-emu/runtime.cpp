@@ -604,14 +604,40 @@ void Runtime::add_kernel() {
     return uint32_t(out.size());
   });
 
-  add("GetModuleHandleA", 1, [](Frame&) { return 0u; });  // no helper DLLs
+  const auto handle = [this, &m](Frame& f) {
+    const std::string name = f.arg(0) ? m.cstr(f.arg(0)) : "";
+    return module_handle ? module_handle(f.arg(0) ? name.c_str() : nullptr)
+                         : 0u;
+  };
+  add("GetModuleHandleA", 1, handle);
   add("GetSystemDirectoryA", 2, [reply](Frame& f) {
     return reply(f.arg(0), f.arg(1), "C:\\windows\\system32");
   });
   add("GetModuleHandleW", 1, [](Frame&) { return 0u; });
   add("FreeLibrary", 1, [](Frame&) { return 1u; });
-  add("LoadLibraryA", 1, [](Frame&) { return 0u; });
-  add("GetProcAddress", 2, [](Frame&) { return 0u; });
+  add("LoadLibraryA", 1, handle);
+  add("GetProcAddress", 2, [this, &m](Frame& f) {
+    // An ordinal takes the place of the name's address.
+    return proc_address && f.arg(1) > 0xFFFF
+               ? proc_address(f.arg(0), m.cstr(f.arg(1)))
+               : 0u;
+  });
+  const auto move = [&m](Frame& f) {
+    const std::string bytes = m.bytes(f.arg(1), f.arg(2));
+    m.write(f.arg(0), bytes.data(), bytes.size());
+    return f.arg(0);
+  };
+  add("RtlMoveMemory", 3, move);
+  add("RtlCopyMemory", 3, move);
+  const auto fill = [&m](uint32_t at, uint32_t size, char byte) {
+    const std::string bytes(m.bytes(at, size).size(), byte);
+    m.write(at, bytes.data(), bytes.size());
+    return at;
+  };
+  add("RtlZeroMemory", 2,
+      [fill](Frame& f) { return fill(f.arg(0), f.arg(1), 0); });
+  add("RtlFillMemory", 3,
+      [fill](Frame& f) { return fill(f.arg(0), f.arg(1), char(f.arg(2))); });
   add("VirtualProtect", 4, [&m](Frame& f) {
     if (f.arg(3))
       m.w32(f.arg(3), 0x20);  // PAGE_EXECUTE_READ; all memory is writable
