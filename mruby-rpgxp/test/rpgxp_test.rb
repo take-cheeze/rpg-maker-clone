@@ -806,3 +806,68 @@ assert "RPG::EventCommand.new takes the real code/indent/parameters constructor"
   assert_equal 0, defaulted.indent
   assert_equal [], defaulted.parameters
 end
+
+# Ruby 1.8's threads, which the runtime does not have (mrblib_mrbbc/thread.rb).
+if Object.const_defined?(:Thread) && Thread.respond_to?(:run_all)
+  assert "a script's thread runs beside the main program" do
+    log = []
+    thread = Thread.start(3) do |count|
+      count.times do |i|
+        log << i
+        sleep(0.001)
+      end
+      :done
+    end
+    assert_equal [], log
+    Thread.run_all
+    assert_equal [0], log
+    assert_true thread.alive?
+    assert_equal :done, thread.value
+    assert_equal [0, 1, 2], log
+    assert_false thread.alive?
+  end
+
+  assert "threads wait for each other, can be killed, and hand over their errors" do
+    first = Thread.new { Thread.pass; 2 }
+    second = Thread.new { first.value + 1 }
+    assert_equal 3, second.value
+
+    endless = Thread.new { loop { sleep(0.001) } }
+    Thread.run_all
+    endless.kill
+    assert_false endless.alive?
+    assert_equal [Thread.main], Thread.list
+
+    failing = Thread.new { raise ArgumentError, "broken" }
+    assert_raise(ArgumentError) { failing.join }
+  end
+
+  assert "threads get their turns while the main program sleeps" do
+    ticks = 0
+    thread = Thread.new { loop { ticks += 1; sleep(0.001) } }
+    sleep(0.03)
+    thread.kill
+    assert_true ticks > 1
+  end
+
+  # A method of that name anywhere would take a script's own `exit` away.
+  assert "threads leave exit to the runtime" do
+    assert_false Thread.instance_methods.include?(:exit)
+  end
+end
+
+# A save is a run of dumps in one file. 0x8281E3 dumps as the bytes of "あ",
+# which IO#getc hands over as one character.
+assert "Marshal.load reads one object after another from a file" do
+  objects = [0x8281E3, "あ" * 40, [1, nil, 0x8281E3], { 2 => 3 }]
+  path = "rpgxp_marshal_io_test.bin"
+  begin
+    File.open(path, "wb") { |f| objects.each { |o| Marshal.dump(o, f) } }
+    File.open(path, "rb") do |f|
+      assert_equal objects, objects.map { Marshal.load(f) }
+      assert_equal File.size(path), f.pos
+    end
+  ensure
+    File.delete(path) if File.exist?(path)
+  end
+end

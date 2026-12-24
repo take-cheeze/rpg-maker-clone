@@ -455,6 +455,36 @@ module RGSS
         end
       end
     end
+
+    # The cursor goes under the contents: over them, an opaque cursor skin hid
+    # the text of the selected entry. Red contents on the cursor's left half.
+    skin.fill_rect(128, 64, 32, 32, Color.new(0, 0, 255, 255))
+    win.windowskin = skin
+    win.contents = Bitmap.new(w - 2 * b, h - 2 * b)
+    win.contents.fill_rect(0, 0, 32, 32, Color.new(255, 0, 0, 255))
+    win.cursor_rect = Rect.new(0, 0, 64, 32)
+    win.update
+    Graphics.update
+    text = frame_mean(b + 4, b + 4, 24, 24)
+    cursor = frame_mean(b + 36, b + 4, 24, 24)
+    $stderr.puts "[RGSS-PROBE] window cursor under text=#{text.inspect} " \
+                 "beside it=#{cursor.inspect}"
+    unless text[0] > 200 && text[2] < 50 && cursor[2] > 100
+      $stderr.puts '[RGSS-PROBE] FAIL the cursor is not drawn under the contents'
+      ok = false
+    end
+
+    # The stock message window adds 24 to contents_opacity a frame and waits
+    # for exactly 255; unclamped it went from 240 to 264 and waited forever.
+    win.contents_opacity = 264
+    win.opacity = -24
+    win.back_opacity = 264
+    limits = [win.contents_opacity, win.opacity, win.back_opacity]
+    unless limits == [255, 0, 255]
+      $stderr.puts "[RGSS-PROBE] FAIL window opacities #{limits.inspect}, " \
+                   'expected [255, 0, 255]'
+      ok = false
+    end
     win.dispose
     skin.dispose
     ok
