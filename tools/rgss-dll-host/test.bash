@@ -7,6 +7,7 @@ set -euo pipefail
 src=$(cd "$(dirname "$0")" && pwd)
 out=${1:-$(mktemp -d)}
 mkdir -p "$out"
+out=$(cd "$out" && pwd)
 cxx=${MINGW_CXX:-i686-w64-mingw32-g++}
 
 EMU_MAIN=$src/emu.cpp EMU_NAME=rgss-dll-emu "$src/../dynrpg-emu/build.bash" "$out"

@@ -7,6 +7,7 @@ set -euo pipefail
 src=$(cd "$(dirname "$0")" && pwd)
 out=${1:-$(mktemp -d)}
 mkdir -p "$out"
+out=$(cd "$out" && pwd)
 
 "$src/build.bash" "$out"
 "${MINGW_CXX:-i686-w64-mingw32-g++}" -std=c++17 -O1 -Wall -shared -static -s \

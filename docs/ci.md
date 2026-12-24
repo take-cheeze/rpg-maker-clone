@@ -11,6 +11,7 @@ Every engine runs on nfcxx's `mrbbc` runtime ([mrbbc.md](mrbbc.md)); no job buil
 | --- | --- |
 | `build` | the desktop binary (`cmake -S . -B build` under `bundle exec`: mrbc_rb reads the bundle's prism), CTest without the gem tests, and every engine's smokes on that binary: RPG2000/2003 (boot, battle, allocation regression), RPG XP (script host, battle, save; two games), RGSSAD packed assets, MV and MZ (every `--mv_*` and `MZ_MODE` pass), Ren'Py (boot, choice, refusal, rpyc, continue), U2U and WOLF RPG Editor; pre-commit |
 | `mruby-test` | every gem's unit tests (`mruby-*/test`) compiled by mrbbc with its engine's world (`scripts/mrbbc/gem_test.rb`, CTest's `mruby_test`) |
+| `dll-hosts` | the emulator for games' Windows DLLs, interpreted and translated ahead of time (`tools/dynrpg-emu/test.bash`, `tools/rgss-dll-host/test.bash`) |
 | `ruby-checks` | the CRuby-hosted checks over `mruby-*/mrblib` and the repository's scripts, and the Ruby coverage report |
 | `wasm` | the browser page: the JSPI build, the Asyncify fallback (`asyncify/`) and the XP / VX script compiler (`xp-tools.*`), the 25 MiB per-file check, and each engine's game in headless Chrome (three chains of smokes at once). A pull request skips the Asyncify build and its smokes. Its artifact is what `deploy-pages` and `preview-cloudflare` publish |
 | `wio`, `sl6806`, `cardputer`, `maix`, `psp`, `android` | the device builds (below), with `maix-smoke`, `psp-smoke`, `psp-smoke-game`, `android-smoke`, `nano7-qemu` and `m5stack*` running them in emulators |
