@@ -1303,6 +1303,29 @@ mrb_value table_resize(mrb_state* M, V self) {
   return self;
 }
 
+// Table#_shift(dx, dy): every layer's cell (x, y) takes the value of (x + dx,
+// y + dy); a cell with no such neighbour keeps its own. For a grid that follows
+// a scrolling view.
+mrb_value table_shift(mrb_state* M, V self) {
+  mrb_int dx, dy;
+  mrb_get_args(M, "ii", &dx, &dy);
+  Table& t = DataType<Table>::get(M, self);
+  const mrb_int w = t.xsize, h = t.ysize;
+  if (dx <= -w || dx >= w || dy <= -h || dy >= h)
+    return self;
+  const mrb_int x0 = std::max<mrb_int>(0, -dx), n = w - (dx < 0 ? -dx : dx);
+  for (mrb_int z = 0; z < t.zsize; ++z) {
+    int16_t* d = t.data.data() + static_cast<size_t>(z) * w * h;
+    // rows in the order that reads each before it is written over
+    for (mrb_int i = 0; i < h - (dy < 0 ? -dy : dy); ++i) {
+      const mrb_int y = dy >= 0 ? i : h - 1 - i;
+      std::memmove(d + y * w + x0, d + (y + dy) * w + x0 + dx,
+                   static_cast<size_t>(n) * sizeof *d);
+    }
+  }
+  return self;
+}
+
 mrb_value table_dump(mrb_state* M, V self) {
   Table& t = DataType<Table>::get(M, self);
   std::string s;
@@ -13025,6 +13048,7 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
                    MRB_ARGS_REQ(2) | MRB_ARGS_OPT(2))  //
       MRB_MT_ENTRY(table_resize, MRB_SYM(resize),
                    MRB_ARGS_REQ(1) | MRB_ARGS_OPT(2))                         //
+      MRB_MT_ENTRY(table_shift, MRB_SYM(_shift), MRB_ARGS_REQ(2))             //
       MRB_MT_ENTRY(table_xsize_native_body, MRB_SYM(xsize), MRB_ARGS_NONE())  //
       MRB_MT_ENTRY(table_ysize_native_body, MRB_SYM(ysize), MRB_ARGS_NONE())  //
       MRB_MT_ENTRY(table_zsize_native_body, MRB_SYM(zsize), MRB_ARGS_NONE())  //
