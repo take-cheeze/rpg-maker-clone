@@ -18,6 +18,8 @@
 #include <cstring>
 #include <vector>
 
+extern "C" void rgss_sdl_input_zoom(int zoom);  // src/sdl_input.cxx
+
 namespace {
 
 SDL_Window* g_window = nullptr;
@@ -266,7 +268,17 @@ void sdl_display_set_resolution(int32_t width, int32_t height) {
   make_texture();
   rgss_own_set_size(g_display, width, height, g_strip.data(), g_strip.size());
 #ifndef __ANDROID__
+  // Only a small screen is doubled (src/main.cxx): one that grew is not.
+  if (width >= 640 && g_zoom != 1) {
+    g_zoom = 1;
+    rgss_sdl_input_zoom(1);
+  }
   SDL_SetWindowSize(g_window, width * g_zoom, height * g_zoom);
+#ifndef __EMSCRIPTEN__
+  // It grows from its corner, which can put the far side off the screen.
+  SDL_SetWindowPosition(g_window, SDL_WINDOWPOS_CENTERED,
+                        SDL_WINDOWPOS_CENTERED);
+#endif
 #endif
 }
 

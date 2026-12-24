@@ -519,18 +519,21 @@ const char* kHostPreamble = R"MVJS(
       return typeof Date !== 'undefined' && Date.now ? Date.now() : clock;
     },
   };
-  g.setTimeout = function (cb, ms) {
-    var id = nextId++;
-    timers.push({ id: id, cb: cb, due: clock + (ms || 0), interval: 0 });
-    return id;
-  };
-  g.setInterval = function (cb, ms) {
-    var id = nextId++;
-    timers.push({ id: id, cb: cb, due: clock + (ms || 0), interval: ms || 0 });
-    return id;
-  };
+  // A delay may be text ("500"), as in a browser; an interval is at least 1 ms.
+  function start(cb, ms, args, repeats) {
+    var t = { id: nextId++, cb: cb, args: Array.prototype.slice.call(args, 2),
+              interval: repeats ? Math.max(1, +ms || 0) : 0, live: true };
+    t.due = clock + (repeats ? t.interval : +ms || 0);
+    timers.push(t);
+    return t.id;
+  }
+  g.setTimeout = function (cb, ms) { return start(cb, ms, arguments, false); };
+  g.setInterval = function (cb, ms) { return start(cb, ms, arguments, true); };
+  var running = [];
   g.clearTimeout = function (id) {
     timers = timers.filter(function (t) { return t.id !== id; });
+    // One that is due in this very frame, perhaps the caller itself.
+    running.forEach(function (t) { if (t.id === id) t.live = false; });
   };
   g.clearInterval = g.clearTimeout;
   g.requestAnimationFrame = function (cb) {
@@ -552,11 +555,18 @@ const char* kHostPreamble = R"MVJS(
       else keep.push(timers[i]);
     }
     timers = keep;
+    due.sort(function (a, b) { return a.due - b.due || a.id - b.id; });
+    running = due;
     for (var i = 0; i < due.length; i++) {
       var t = due[i];
-      try { t.cb(); } catch (e) { if (g.console) console.error(e); }
-      if (t.interval > 0) { t.due = clock + t.interval; timers.push(t); }
+      if (!t.live) continue;
+      try {
+        if (typeof t.cb === 'function') t.cb.apply(g, t.args);
+        else (0, eval)(String(t.cb));
+      } catch (e) { if (g.console) console.error(e); }
+      if (t.interval > 0 && t.live) { t.due = clock + t.interval; timers.push(t); }
     }
+    running = [];
     var frame = raf;
     raf = [];
     for (var i = 0; i < frame.length; i++) {
