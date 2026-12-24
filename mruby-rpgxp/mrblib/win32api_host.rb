@@ -379,14 +379,6 @@ class Win32API
   end
 end
 
-
-# A DLL that draws on a bitmap is handed its `object_id` (Win32API::Bitmaps).
-class RGSS::Bitmap
-  def object_id
-    Win32API::Bitmaps.object_id_of(self) || __id__
-  end
-end
-
 module Kernel
   # LoadSo's loader of a Ruby extension, which a game's load_so.rb calls from `require_so`.
   def load_so(file, init)

@@ -2923,6 +2923,17 @@ mrb_value bmp_set_pixel(mrb_state* M, V self) {
 }
 #endif  // !defined(WIO_TERMINAL)
 
+// RGSS._sleep(seconds): blocks the whole program. The XP engine's Kernel#sleep
+// (mruby-rpgxp/mrblib_mrbbc/thread.rb) ends here for the main program, since
+// the runtime's own cannot be reached once a program defines the name.
+mrb_value rgss_sleep(mrb_state* M, V) {
+  mrb_float seconds;
+  mrb_get_args(M, "f", &seconds);
+  if (seconds > 0)
+    gfx::delay_ms(static_cast<uint32_t>(seconds * 1000));
+  return mrb_nil_value();
+}
+
 #ifdef RGSS_PLUGIN_HOST
 // RGSS.bitmap_rgba(bitmap) -> the pixels as R, G, B, A bytes, top row first,
 // for a DLL in the plugin host that draws on the bitmap (Win32API::Bitmaps).
@@ -9605,12 +9616,12 @@ Bitmap& window_ensure_canvas(mrb_state* M,
   return c;
 }
 
-// (Re)allocate the window's *structural* composite -- background, frame and
-// contents, i.e. everything window_refresh draws except the blinking cursor
-// and the pause arrow -- to w x h when the size changes. Held in
+// (Re)allocate the window's *structural* composite -- background and frame,
+// i.e. what window_refresh draws below the blinking cursor, the contents and
+// the pause arrow -- to w x h when the size changes. Held in
 // @_win_structural so the GC keeps it alive across frames: a window with an
 // active cursor redraws that furniture every frame (window_update), but the
-// background/frame/contents underneath it only actually change when their
+// background and frame underneath it only actually change when their
 // own inputs do (window_structural_dirty), so this buffer lets window_refresh
 // cache that work instead of recompositing the whole skin every frame just to
 // blink a cursor.
@@ -9636,17 +9647,14 @@ mrb_value window_ensure_structural(mrb_state* M,
   return sv;
 }
 
-// Whether the window's structural composite (background + frame + contents)
-// needs to be rebuilt this frame: any of its inputs changed since the last
-// check, or the contents bitmap was drawn into (Bitmap#draw_text, #blt, ...
-// all set Bitmap.dirty). The key is a flat string of every input rather than
-// several ivars so one string compare covers the lot; @_win_struct_key is
-// GC-owned like @_tone_key already is for window_sync_tone.
+// Whether the window's structural composite (background + frame) needs to be
+// rebuilt this frame: any of its inputs changed since the last check. The key
+// is a flat string of every input rather than several ivars so one string
+// compare covers the lot; @_win_struct_key is GC-owned like @_tone_key already
+// is for window_sync_tone.
 //
-// Reading contents.dirty here *consumes* it: once observed, the pending
-// change is folded into the freshly rebuilt composite, so nothing else needs
-// to reset the flag (nothing else reads a Window's @contents.dirty -- see
-// window_refresh's header comment).
+// This also clears contents.dirty: the contents are drawn at every refresh, and
+// nothing else reads the flag of a Window's bitmap.
 static bool window_structural_dirty(mrb_state* M,
                                     mrb_value self,
                                     mrb_int w,
@@ -9659,23 +9667,16 @@ static bool window_structural_dirty(mrb_state* M,
   const mrb_value tv = mrb_iv_get(M, self, MRB_IVSYM(tone));
   const uint64_t tone_key = (mrb_test(tv) && DATA_PTR(tv))
                                 ? vp_tone_key(DataType<Tone>::get(M, tv))
-                                : 0.0;
+                                : 0;
   const mrb_value cont = mrb_iv_get(M, self, MRB_IVSYM(contents));
-  const mrb_int cop = clamp_opacity(M, self, "@contents_opacity");
-  const mrb_int ox = mrb_as_int(M, mrb_iv_get(M, self, MRB_IVSYM(ox)));
-  const mrb_int oy = mrb_as_int(M, mrb_iv_get(M, self, MRB_IVSYM(oy)));
-  Bitmap* cont_bmp = (mrb_test(cont) && DATA_PTR(cont))
-                         ? &DataType<Bitmap>::get(M, cont)
-                         : nullptr;
-  const bool content_dirty = cont_bmp && cont_bmp->dirty;
+  if (mrb_test(cont) && DATA_PTR(cont))
+    DataType<Bitmap>::get(M, cont).dirty = false;
 
   char buf[256];
-  std::snprintf(buf, sizeof(buf),
-                "%p|%lld|%lld|%lld|%lld|%d|%.6f|%p|%lld|%lld|%lld",
+  std::snprintf(buf, sizeof(buf), "%p|%lld|%lld|%lld|%lld|%d|%llu",
                 mrb_test(skin) ? DATA_PTR(skin) : nullptr, (long long)w,
                 (long long)h, (long long)op, (long long)back, stretch ? 1 : 0,
-                tone_key, static_cast<void*>(cont_bmp), (long long)cop,
-                (long long)ox, (long long)oy);
+                (unsigned long long)tone_key);
 
   const mrb_value prev = mrb_iv_get(M, self, MRB_IVSYM(_win_struct_key));
   const bool key_changed =
@@ -9683,9 +9684,7 @@ static bool window_structural_dirty(mrb_state* M,
   if (key_changed) {
     mrb_iv_set(M, self, MRB_IVSYM(_win_struct_key), mrb_str_new_cstr(M, buf));
   }
-  if (content_dirty)
-    cont_bmp->dirty = false;
-  return key_changed || content_dirty;
+  return key_changed;
 }
 
 // An integer ivar, or `dflt` when it was never assigned. The RGSS2/RGSS3-only
@@ -9747,22 +9746,21 @@ static mrb_int clamp_opacity(mrb_state* M, mrb_value self, const char* iv) {
 }
 
 // Repaint the window canvas: draw the windowskin background + 9-slice frame
-// (if a windowskin is set) and the contents bitmap (inset by WINDOW_PADDING,
-// scrolled by ox/oy) into a cached *structural* composite, then copy that
-// composite onto the visible canvas and draw the blinking cursor / pause
-// arrow on top. The compositing reuses the tested
-// Bitmap#clear/#stretch_blt/#blt methods via mrb_funcall; only the RMXP
-// windowskin source rects are new here (the 128x128 background at (0,0) and
-// the 64x64 frame at (128,0) with 16px corners).
+// (if a windowskin is set) into a cached *structural* composite, copy that onto
+// the visible canvas, and draw the blinking cursor, the contents bitmap (inset
+// by WINDOW_PADDING, scrolled by ox/oy) and the pause arrow on top. The
+// compositing reuses the tested Bitmap#clear/#stretch_blt/#blt methods via
+// mrb_funcall; only the RMXP windowskin source rects are new here (the 128x128
+// background at (0,0) and the 64x64 frame at (128,0) with 16px corners).
 //
 // window_update calls this every frame a window has an active cursor or is
 // paused, so the blink alone used to force a full skin+contents recomposite
 // (background tile, 9-slice frame, contents blit -- up to a dozen Bitmap#blt
 // calls) every single frame. window_structural_dirty gates that work behind
-// whether the background/frame/contents inputs actually changed; the common
+// whether the background and frame inputs actually changed; the common
 // case -- an open menu with nothing but a blinking cursor -- now redraws just
-// the cursor (and the cached composite's one-shot copy onto the canvas) per
-// frame instead.
+// the cursor and the contents (and the cached composite's one-shot copy onto
+// the canvas) per frame instead.
 void window_refresh(mrb_state* M, mrb_value self) {
   gfx::Node* obj = display_node(self);
   if (!obj)
@@ -9877,27 +9875,10 @@ void window_refresh(mrb_state* M, mrb_value self) {
       // is.
       window_apply_tone(M, self, DataType<Bitmap>::get(M, structural));
     }
-
-    // Contents is furniture RGSS hides while a window is opening or closing
-    // (only the frame animates), same as the cursor and pause arrow below.
-    if (openness == 255) {
-      const mrb_value cont = mrb_iv_get(M, self, MRB_IVSYM(contents));
-      if (mrb_test(cont) && DATA_PTR(cont)) {
-        const mrb_int cop = clamp_opacity(M, self, "@contents_opacity");
-        const mrb_int ox = mrb_as_int(M, mrb_iv_get(M, self, MRB_IVSYM(ox)));
-        const mrb_int oy = mrb_as_int(M, mrb_iv_get(M, self, MRB_IVSYM(oy)));
-        // Blit the scrolled contents into the content area, inset by
-        // WINDOW_PADDING.
-        const mrb_value c[] = {mrb_fixnum_value(b), mrb_fixnum_value(b), cont,
-                               make_rect(M, ox, oy, w - 2 * b, h - 2 * b),
-                               mrb_fixnum_value(cop)};
-        mrb_funcall_argv(M, structural, blt, 5, c);
-      }
-    }
   }
 
   // Copy the (possibly cached) structural composite onto the visible canvas
-  // -- one full-size blit standing in for the whole background+frame+contents
+  // -- one full-size blit standing in for the whole background+frame
   // recomposite above whenever it was skipped this frame.
   mrb_funcall_argv(M, canvas, MRB_SYM(clear), 0, nullptr);
   const mrb_value full[] = {mrb_fixnum_value(0), mrb_fixnum_value(0),
@@ -9905,8 +9886,8 @@ void window_refresh(mrb_state* M, mrb_value self) {
                             mrb_fixnum_value(255)};
   mrb_funcall_argv(M, canvas, blt, 5, full);
 
-  // Everything below is window *furniture* -- cursor, pause arrow -- which
-  // RGSS hides entirely while a window is opening or closing.
+  // Everything below -- cursor, contents, pause arrow -- RGSS hides entirely
+  // while a window is opening or closing.
   if (openness < 255) {
     mrb_gc_arena_restore(M, arena);
     gfx::node_invalidate(obj);
@@ -9973,6 +9954,18 @@ void window_refresh(mrb_state* M, mrb_value self) {
         mrb_funcall_argv(M, canvas, sblt, 4, cur);
       }
     }
+  }
+  // The scrolled contents, inset by WINDOW_PADDING. They go over the cursor, as
+  // in RGSS: under it, an opaque cursor skin hides the selected entry's text.
+  const mrb_value cont = mrb_iv_get(M, self, MRB_IVSYM(contents));
+  if (mrb_test(cont) && DATA_PTR(cont)) {
+    const mrb_int cop = clamp_opacity(M, self, "@contents_opacity");
+    const mrb_int ox = mrb_as_int(M, mrb_iv_get(M, self, MRB_IVSYM(ox)));
+    const mrb_int oy = mrb_as_int(M, mrb_iv_get(M, self, MRB_IVSYM(oy)));
+    const mrb_value c[] = {mrb_fixnum_value(b), mrb_fixnum_value(b), cont,
+                           make_rect(M, ox, oy, w - 2 * b, h - 2 * b),
+                           mrb_fixnum_value(cop)};
+    mrb_funcall_argv(M, canvas, blt, 5, c);
   }
   // Pause arrow: one of four 16x16 frames at (160,64) cycled by @_anim, drawn
   // centred on the bottom edge when the window is paused.
@@ -10060,10 +10053,17 @@ mrb_value window_set_oy(mrb_state* M, mrb_value self) {
   return window_set_oy_native_body(M, self, v);
 }
 
+// RGSS keeps a window's opacities within 0..255, and scripts wait for the ends:
+// the stock message window adds 24 a frame until contents_opacity == 255.
+static mrb_int clamp_byte(mrb_int v) {
+  return v < 0 ? 0 : v > 255 ? 255 : v;
+}
+
 mrb_value window_set_contents_opacity_native_body(mrb_state* M,
                                                   mrb_value self,
                                                   mrb_int v) {
-  mrb_iv_set(M, self, MRB_IVSYM(contents_opacity), mrb_fixnum_value(v));
+  mrb_iv_set(M, self, MRB_IVSYM(contents_opacity),
+             mrb_fixnum_value(clamp_byte(v)));
   window_refresh(M, self);
   return self;
 }
@@ -10083,7 +10083,7 @@ mrb_value window_set_skin(mrb_state* M, mrb_value self) {
 mrb_value window_set_opacity_native_body(mrb_state* M,
                                          mrb_value self,
                                          mrb_int v) {
-  mrb_iv_set(M, self, MRB_IVSYM(opacity), mrb_fixnum_value(v));
+  mrb_iv_set(M, self, MRB_IVSYM(opacity), mrb_fixnum_value(clamp_byte(v)));
   window_refresh(M, self);
   return self;
 }
@@ -10097,7 +10097,7 @@ mrb_value window_set_opacity(mrb_state* M, mrb_value self) {
 mrb_value window_set_back_opacity_native_body(mrb_state* M,
                                               mrb_value self,
                                               mrb_int v) {
-  mrb_iv_set(M, self, MRB_IVSYM(back_opacity), mrb_fixnum_value(v));
+  mrb_iv_set(M, self, MRB_IVSYM(back_opacity), mrb_fixnum_value(clamp_byte(v)));
   window_refresh(M, self);
   return self;
 }
@@ -12940,6 +12940,7 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
   rgss_audio_define(M, m);
   rgss_tts_define(M, m);
   rgss_plugin_host::define(M, m);
+  mrb_define_module_function(M, m, "_sleep", rgss_sleep, MRB_ARGS_REQ(1));
 #ifdef RGSS_PLUGIN_HOST
   mrb_define_module_function(M, m, "bitmap_rgba", bmp_rgba, MRB_ARGS_REQ(1));
   mrb_define_module_function(M, m, "bitmap_set_rgba", bmp_set_rgba,

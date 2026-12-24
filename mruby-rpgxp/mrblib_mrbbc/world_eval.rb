@@ -13,7 +13,11 @@ module RGSS
       alias_method :_update_native, :update
 
       def update
+        # A script's thread that draws a frame of its own (thread.rb) gives up its turn; the main program draws.
+        return Thread.pass unless Thread.current.equal?(Thread.main)
+
         _update_native
+        Thread.run_all
         return unless ::RPGXP::ScriptHost.driving?
 
         ::RPGXP::ScriptHost.watch_frame
