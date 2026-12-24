@@ -22,7 +22,8 @@ unless you set both variables yourself (for the emulator, `DYNRPG_HOST=/path/to/
 DYNRPG_HOST="wine /path/to/dynrpg-host.exe" DYNRPG_PLUGINS=/path/a.dll:/path/b.dll <the game command>
 ```
 
-`DYNRPG_DIR` is the host's working directory, where plugins look for `DynRPG.ini`. Variables, switches, the party's
-heroes' names and conditions, new game, save, load and `@commands` are exchanged, text as CP932 (Japanese); nothing a
-plugin draws appears. Plugin data is saved as `SaveNN.dyn` in `DYNRPG_DIR`. A DLL is native code with your
+`DYNRPG_DIR` is the host's working directory, where plugins look for `DynRPG.ini`. Exchanged are variables, switches,
+new game, save, load, `@commands`, `onFrame` while the map runs, and the heroes: name, conditions, level, experience,
+HP, MP, stats and equipment. Text is CP932 (Japanese). What a plugin changes of these takes effect, except a hero's
+name and the two weapons, equipment lock, AI and guard flags. Nothing a plugin draws appears. Plugin data is saved as `SaveNN.dyn` in `DYNRPG_DIR`. A DLL is native code with your
 permissions, so only name ones you trust.

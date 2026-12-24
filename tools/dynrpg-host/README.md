@@ -36,7 +36,7 @@ cd build/dynrpg-host && env -i HOME="$HOME" PATH="$PATH" wine ./dynrpg-host.exe 
 Exit status: 0 ran cleanly, 1 could not load, 2 the plugin refused to start, 3 a callback faulted.
 
 `--serve <plugin.dll>...` instead keeps several plugins loaded and answers the engine on stdin/stdout
-([docs/dynrpg.md](../../docs/dynrpg.md); the protocol is described in `serve.hpp`).
+([docs/dynrpg.md](../../docs/dynrpg.md); the protocol is described in `protocol.hpp`).
 
 Checked against a running RPG_RT. On 1.09: the database catalogs and terms, system sounds and music, and the hero's
 map, speed and charset. On 1.08 with DynRPG 0.20: comment text and parsing, switches, variables, actor ID, name,
@@ -46,11 +46,13 @@ Windows, has not been checked.
 
 Limits:
 
-- Heroes get names and conditions only; RPG_RT's actors also hold levels, equipment and stats.
-- Database records, actors and monsters hold only what the options above set; levels, HP, equipment, stats and the
-  inventory are zero. RPG_RT's other objects (map, screen, battle, ...) are zeroed memory, and its other functions
+- Under `--serve` heroes have their level, experience, HP, MP, stats, equipment, flags, name and conditions; their
+  graphics, battle commands and state in battle are zero.
+- Database records and monsters, and actors set by the options above, hold only what those options set; the
+  inventory is zero. RPG_RT's other objects (map, screen, battle, ...) are zeroed memory, and its other functions
   return 0. A callback that depends on them faults or reads zeros.
 - A fault during the DLL's own load (static initialisation) still ends the process.
-- No frame, drawing or battle callbacks run. Save and load callbacks run under `--serve` only, keeping plugin data
+- `onFrame` runs under `--serve` only, as the map's scene; a plugin whose `onFrame` faults gets no more frames. No
+  drawing or battle callbacks run. Save and load callbacks run under `--serve` only, keeping plugin data
   in `SaveNN.dyn` in the working directory.
 - Loading a plugin runs its native code with your permissions. Only load DLLs you trust.

@@ -37,6 +37,60 @@ const uint32_t HERO_GLOBAL = 0x4CDE54, HERO_MAP_AT = 0x10, HERO_SPEED_AT = 0x38,
 // DArray<short, 1>, at the same offset in actors and monsters (Battler).
 const uint32_t BATTLER_CONDITIONS_AT = 0x34, BATTLER_ID_AT = 0x4;
 const uint32_t ACTOR_DEGREE_AT = 0xDC, ACTOR_FLAGS_AT = 0x126;
+
+// An actor's numbers, in the order of the protocol's `L` line. The differences
+// are what the game added to the stats its level, class and equipment give.
+struct HeroField {
+  uint32_t at;
+  int width;
+};
+const HeroField HERO_FIELDS[] = {
+    {0xF4, 4},   // level
+    {0xF8, 4},   // experience
+    {0x14, 4},   // HP
+    {0x18, 4},   // MP
+    {0xFC, 4},   // difference: max HP
+    {0x100, 4},  // max MP
+    {0x104, 4},  // attack
+    {0x108, 4},  // defense
+    {0x10C, 4},  // intelligence
+    {0x110, 4},  // agility
+    {0x11C, 2},  // weapon
+    {0x11E, 2},  // shield
+    {0x120, 2},  // armor
+    {0x122, 2},  // helmet
+    {0x124, 2},  // accessory
+    {0x126, 1},  // two weapons
+    {0x127, 1},  // equipment locked
+    {0x128, 1},  // fights by itself
+    {0x129, 1},  // strong defense
+};
+const int HERO_FIELD_COUNT = 19, HERO_DIFF_FIELD = 4, HERO_TOTAL_COUNT = 6;
+
+// Actors have virtual methods. The table's entries are addresses made up at the
+// end of RPG_RT's code, trapped like its real ones.
+const uint32_t HERO_METHOD = 0x4CCF80, HERO_GET_NAME = 0x4CCF84,
+               HERO_GET_MAX_HP = 0x4CCF88, HERO_GET_MAX_MP = 0x4CCF8C;
+const int HERO_METHOD_COUNT = 32;
+inline uint32_t hero_method(int slot) {
+  return slot == 9    ? HERO_GET_NAME
+         : slot == 10 ? HERO_GET_MAX_HP
+         : slot == 11 ? HERO_GET_MAX_MP
+                      : HERO_METHOD;
+}
+
+// Which of the six stats the routine at `address` answers, or -1.
+inline int hero_total(uint32_t address) {
+  const uint32_t routines[HERO_TOTAL_COUNT] = {
+      HERO_GET_MAX_HP, HERO_GET_MAX_MP, 0x4BFB28, 0x4BFBF4, 0x4BFCC0, 0x4BFD5C};
+  for (int i = 0; i < HERO_TOTAL_COUNT; ++i)
+    if (routines[i] == address)
+      return i;
+  return -1;
+}
+
+// RPG::System's current scene (a byte) and count of frames.
+const uint32_t SYSTEM_SCENE_AT = 0x4, SYSTEM_FRAMES_AT = 0x8;
 const uint32_t MONSTERS_GLOBAL = 0x4CDE64, MONSTER_SIZE = 232,
                MONSTER_DATABASE_ID_AT = 0xD8;
 const int MAX_MONSTERS = 8;
@@ -119,6 +173,10 @@ const Stub STUBS[] = {
     {0x4C445C, 0, ""},
     {0x4C46E8, 0, ""},
     {0x4C47C4, 0, ""},
+    {HERO_METHOD, 0, "a virtual method of an actor"},
+    {HERO_GET_NAME, 0, "Actor::GetName"},
+    {HERO_GET_MAX_HP, 0, "Actor::GetMaxHP"},
+    {HERO_GET_MAX_MP, 0, "Actor::GetMaxMP"},
 };
 
 const uint32_t OBJECT_GLOBALS[] = {

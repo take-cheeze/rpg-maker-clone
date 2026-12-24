@@ -126,6 +126,38 @@ static void objects(const char* next_line, const char* data) {
                : "cc", "memory");
 }
 
+// `@stats ID`: the SDK's getName(), getMaxHp() and getAttack(), then hurts the
+// hero, adds to its attack, takes its shield and cures or inflicts condition 5.
+static void stats(int id) {
+  char* actor = record(0x4CDDC8, id);
+  void** methods = *reinterpret_cast<void***>(actor);
+  char* name = nullptr;
+  int a, d, most, attack;
+  asm volatile("call *%%esi"
+               : "=a"(a), "=d"(d)
+               : "S"(methods[9]), "a"(actor), "d"(&name)
+               : "ecx", "cc", "memory");
+  asm volatile("call *%%esi"
+               : "=a"(most)
+               : "S"(methods[10]), "a"(actor)
+               : "edx", "ecx", "cc", "memory");
+  int& hp = *reinterpret_cast<int*>(actor + 0x14);
+  int& more_attack = *reinterpret_cast<int*>(actor + 0x104);
+  short& shield = *reinterpret_cast<short*>(actor + 0x11E);
+  printf("fixture: stats %s level %d hp %d/%d shield %d\n", name,
+         *reinterpret_cast<int*>(actor + 0xF4), hp, most, shield);
+  hp -= 10;
+  more_attack += 7;
+  shield = 0;
+  short* conditions = *reinterpret_cast<short**>(actor + 0x38);
+  conditions[4] = !conditions[4];
+  asm volatile("call *%%esi"
+               : "=a"(attack)
+               : "S"(0x4BFB28), "a"(actor)
+               : "edx", "ecx", "cc", "memory");
+  printf("fixture: attack %d\n", attack);
+}
+
 // `@root N`: floating point, which an emulator can get wrong or skip.
 static void root(double value) {
   double result;
@@ -148,6 +180,10 @@ __declspec(dllexport) bool onComment(const char* raw,
   }
   if (!strcmp(parsed->command, "hero")) {
     hero(static_cast<int>(parsed->parameters[0].number));
+    return false;
+  }
+  if (!strcmp(parsed->command, "stats")) {
+    stats(static_cast<int>(parsed->parameters[0].number));
     return false;
   }
   if (!strcmp(parsed->command, "objects")) {
@@ -182,6 +218,16 @@ __declspec(dllexport) bool onComment(const char* raw,
                : "cc", "memory");
   variables.items[id - 1] = str ? reinterpret_cast<int*>(str)[-1] : -1;
   return false;
+}
+
+// Counts frames in variable 1, if there is one; faults on the title screen (6).
+__declspec(dllexport) void onFrame(int scene) {
+  const char* system = static_cast<const char*>(fake_system);
+  const Array& variables = *reinterpret_cast<const Array*>(system + 0x24);
+  if (scene == 6)
+    printf("fixture: %d\n", *reinterpret_cast<int* volatile*>(4)[0]);
+  if (variables.size && system[4] == scene)
+    variables.items[0] = *reinterpret_cast<const int*>(system + 8);
 }
 
 __declspec(dllexport) void onSaveGame(int, void (*save)(char*, int)) {

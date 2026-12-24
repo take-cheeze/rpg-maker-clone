@@ -17,6 +17,19 @@ module Game
       @switches = {}
       @party = ''
       @heroes_sent = false
+      @frames = false
+      @warned_flags = false
+      @revisions = nil
+
+      # The numbers of an `L` line (tools/dynrpg-host/layout.hpp): these, six differences from the stats the level,
+      # class and equipment give, five equipped items, four flags, then the six stats in all.
+      LEVEL = 0
+      EXP = 1
+      HP = 2
+      MP = 3
+      DIFFERENCES = 4
+      EQUIPMENT = 10
+      FLAGS = 15
 
       class << self
         # Replaces RGSS as the object answering `plugin_host_request`, for tests.
@@ -28,6 +41,8 @@ module Game
           @switches = {}
           @party = ''
           @heroes_sent = false
+          @frames = false
+          @revisions = nil
         end
 
         def new_game(state)
@@ -48,6 +63,11 @@ module Game
           return false unless available?
 
           request("R\n", "O #{slot}\n", state.variables, state.switches, state.party)
+        end
+
+        # DynRPG's onFrame, if a plugin has one: a new game or a loaded one asks.
+        def frame(state)
+          request('', "T 0\n", state.variables, state.switches, state.party) if @frames
         end
 
         # True when a plugin in the host handled the comment.
@@ -75,6 +95,9 @@ module Game
         end
 
         def request(prefix, action, variables, switches, party)
+          # Without a host, no hero is worth building.
+          return false unless @heroes_sent || transport.plugin_host_request(".\n")
+
           body = changes(variables, switches, party)
           reply = transport.plugin_host_request("#{prefix}#{body}#{action}.\n")
           # nil: no host, or it just failed; what it was told is lost either way.
@@ -83,27 +106,32 @@ module Game
             return false
           end
 
-          apply(reply, variables, switches)
+          apply(reply, variables, switches, party)
         end
 
         def changes(variables, switches, party)
           out = +''
-          now = variables.to_h
-          now.each { |id, v| out << "V #{id} #{v}\n" if @variables[id] != v }
-          @variables.each_key { |id| out << "V #{id} 0\n" unless now.key?(id) }
-          @variables = now.dup
-          on = switches.to_h
-          on.each { |id, v| out << "S #{id} #{v ? 1 : 0}\n" if @switches[id] != v }
-          @switches.each_key { |id| out << "S #{id} 0\n" unless on.key?(id) }
-          @switches = on.dup
+          revisions = [variables.revision, switches.revision]
+          if revisions != @revisions
+            @revisions = revisions
+            now = variables.to_h
+            now.each { |id, v| out << "V #{id} #{v}\n" if @variables[id] != v }
+            @variables.each_key { |id| out << "V #{id} 0\n" unless now.key?(id) }
+            @variables = now.dup
+            on = switches.to_h
+            on.each { |id, v| out << "S #{id} #{v ? 1 : 0}\n" if @switches[id] != v }
+            @switches.each_key { |id| out << "S #{id} 0\n" unless on.key?(id) }
+            @switches = on.dup
+          end
           unless @heroes_sent
             party.roster.database_names.each { |id, name| out << "D #{id} #{LCF.utf8_to_cp932(name.to_s)}\n" }
+            party.roster.unmet.each { |a| out << "K #{a.id} #{a.states.join(' ')}\n" << numbers(a) }
             @heroes_sent = true
           end
           heroes = +''
           party.roster.all.each do |a|
             heroes << "A #{a.id} #{LCF.utf8_to_cp932(a.name.to_s)}\n"
-            heroes << "K #{a.id} #{a.states.join(' ')}\n"
+            heroes << "K #{a.id} #{a.states.join(' ')}\n" << numbers(a)
           end
           heroes << "P #{party.actors.map { |a| a.id }.join(' ')}\n"
           if heroes != @party
@@ -113,8 +141,47 @@ module Game
           out
         end
 
-        def apply(reply, variables, switches)
+        def differences(actor)
+          curve = actor.base_stats(actor.level)
+          Array.new(curve.size) { |i| actor.base_raw[i] - curve[i] }
+        end
+
+        def numbers(actor)
+          flags = [actor.double_hand?, actor.equipment_fixed?, actor.force_ai?, actor.strong_defence?]
+          all = [actor.level, actor.exp, actor.hp, actor.mp] + differences(actor) + actor.equipment +
+                flags.map { |f| f ? 1 : 0 } +
+                [actor.max_hp, actor.max_mp, actor.atk, actor.def, actor.int, actor.agi]
+          "L #{actor.id} #{all.join(' ')}\n"
+        end
+
+        def apply_states(actor, states)
+          (actor.states - states).each { |id| actor.remove_state(id) }
+          states.each { |id| actor.add_state(id) }
+        end
+
+        # What the plugins set, HP and MP last: the rest moves their limits. Written as RPG_RT's memory would be, so
+        # new experience brings no level and a new item leaves the bag alone.
+        def apply_numbers(actor, changed)
+          actor.set_level(Game.clamp(changed[LEVEL], 1, actor.max_level)) if changed[LEVEL]
+          actor.exp = Game.clamp(changed[EXP], 0, actor.exp_max) if changed[EXP]
+          had = differences(actor)
+          had.size.times do |i|
+            to = changed[DIFFERENCES + i]
+            actor.change_param(i, to - had[i]) if to
+          end
+          worn = Array.new(actor.equipment.size) { |i| changed[EQUIPMENT + i] || actor.equipment[i] }
+          actor.equip(worn) if worn != actor.equipment
+          actor.hp = Game.clamp(changed[HP], 0, actor.max_hp) if changed[HP]
+          actor.mp = Game.clamp(changed[MP], 0, actor.max_mp) if changed[MP]
+          return if @warned_flags || !changed.keys.any? { |i| i >= FLAGS }
+
+          @warned_flags = true
+          $stderr.puts '[RPG2k] DynRPG: a plugin changed a hero\'s two weapons, equipment lock, AI or guard; ignored'
+        end
+
+        def apply(reply, variables, switches, party)
           handled = false
+          heroes = {}
           reply.split("\n").each do |line|
             kind, a, b = line.split(' ')
             id = a.to_i
@@ -125,9 +192,20 @@ module Game
             when 'S'
               switches[id] = b == '1'
               @switches[id] = switches[id]
+            when 'K'
+              actor = party.roster[id]
+              apply_states(actor, line.split(' ').drop(2).map { |s| s.to_i }) if actor
+            when 'L'
+              (heroes[id] ||= {})[b.to_i] = line.split(' ')[3].to_i
+            when 'F'
+              @frames = true
             when 'H'
               handled = a == '1'
             end
+          end
+          heroes.each do |id, changed|
+            actor = party.roster[id]
+            apply_numbers(actor, changed) if actor
           end
           handled
         end
@@ -180,6 +258,7 @@ module Game
       end
 
       def frame(state)
+        Game::DynRPG::Bridge.frame(state)
         @frame_hooks.each { |h| h.call(state) }
       end
 

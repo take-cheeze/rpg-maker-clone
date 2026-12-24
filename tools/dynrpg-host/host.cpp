@@ -48,6 +48,10 @@ struct Catalog {
 
 void* party[MAX_PARTY];
 
+HeroTotals totals;
+DWORD hero_methods[HERO_METHOD_COUNT];
+bool in_frame = false;
+
 const DWORD BLOCK = 0x10000;
 
 // A Delphi AnsiString pointer addresses its characters, with the length at -4
@@ -123,10 +127,35 @@ void play_music(const Music* music) {
            music->speed, music->pan);
 }
 
+BYTE* actor_record(DWORD global, int id);
+const char* actor_name(int id);
+
+// What an actor's own routines answer; false if `actor` is not one.
+bool hero_answer(DWORD address, BYTE* actor, char** name, DWORD& result) {
+  const int total = hero_total(address);
+  if (total < 0 && address != HERO_GET_NAME)
+    return false;
+  const int id = *reinterpret_cast<int*>(actor + ACTOR_ID_AT);
+  if (actor_record(ACTORS_GLOBAL, id) != actor)
+    return false;
+  if (total >= 0) {
+    result = totals.get(id, total,
+                        *reinterpret_cast<int*>(
+                            actor + HERO_FIELDS[HERO_DIFF_FIELD + total].at));
+  } else {
+    const char* text = actor_name(id);
+    new_string(name, text, strlen(text));
+  }
+  return true;
+}
+
 // The RPG_RT routines that do real work; the rest only return 0.
 bool implemented(DWORD address, CONTEXT* ctx, DWORD& result) {
   char** slot = reinterpret_cast<char**>(ctx->Eax);
   char* source = reinterpret_cast<char*>(ctx->Edx);
+  if (hero_answer(address, reinterpret_cast<BYTE*>(ctx->Eax),
+                  reinterpret_cast<char**>(ctx->Edx), result))
+    return true;
   switch (address) {
     case 0x4027AC:
       reallocate(reinterpret_cast<void**>(ctx->Eax), ctx->Edx);
@@ -236,8 +265,13 @@ LONG CALLBACK on_exception(EXCEPTION_POINTERS* info) {
       const DWORD* stack = reinterpret_cast<const DWORD*>(ctx->Esp);
       DWORD result = 0;
       if (!implemented(at, ctx, result)) {
-        printf("stub: %06lX %s (eax=%08lX edx=%08lX ecx=%08lX)\n", at, s.name,
-               ctx->Eax, ctx->Edx, ctx->Ecx);
+        // A frame repeats its calls 60 times a second.
+        static bool told[sizeof(STUBS) / sizeof(STUBS[0])];
+        bool& known = told[&s - STUBS];
+        if (!in_frame || !known)
+          printf("stub: %06lX %s (eax=%08lX edx=%08lX ecx=%08lX)\n", at, s.name,
+                 ctx->Eax, ctx->Edx, ctx->Ecx);
+        known = known || in_frame;
         ++stubbed;
       }
       ctx->Eip = stack[0];
@@ -273,8 +307,9 @@ LONG CALLBACK on_exception(EXCEPTION_POINTERS* info) {
 
 // Runs one plugin callback; false if it faulted and was abandoned.
 template <class F>
-bool guarded(const char* name, F call) {
-  printf("call: %s\n", name);
+bool guarded(const char* name, F call, bool quiet = false) {
+  if (!quiet)
+    printf("call: %s\n", name);
   if (__builtin_setjmp(recovery)) {
     printf("abandoned: %s\n", name);
     report_patches();
@@ -546,6 +581,9 @@ bool define_actor(int id, const char* name) {
   List* actors = catalog_at(ACTORS_GLOBAL)->list;
   BYTE* entry = static_cast<BYTE*>(calloc(1, DB_ACTOR_SIZE));
   BYTE* actor = static_cast<BYTE*>(calloc(1, ACTOR_SIZE));
+  for (int i = 0; i < HERO_METHOD_COUNT; ++i)
+    hero_methods[i] = hero_method(i);
+  *reinterpret_cast<DWORD**>(actor) = hero_methods;
   *reinterpret_cast<int*>(actor + ACTOR_ID_AT) = id;
   set_string(entry + DB_ACTOR_NAME_AT, name);
   set_string(actor + ACTOR_NAME_AT, "\x01");
