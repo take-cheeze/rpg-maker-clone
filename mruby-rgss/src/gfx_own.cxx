@@ -619,8 +619,15 @@ void draw_plain(const Node* n,
   Display& d = *g_disp;
   uint8_t c[4];
   if (solid_color(n, c)) {
-    // One row of the colour, blended into every row of `r`.
     const int32_t cols = r.w();
+    if (!t.argb && t.layer == Blend::kNormal) {
+      const uint32_t mix = opa >= kOpaMax ? c[3] : px::mix2(c[3], opa);
+      for (int32_t y = r.y1; y <= r.y2; ++y)
+        px::fill_over_565(reinterpret_cast<uint16_t*>(t.at(r.x1, y)), cols,
+                          load32(c), mix);
+      return;
+    }
+    // One row of the colour, blended into every row of `r`.
     C32* row = reinterpret_cast<C32*>(d.view_rows);
     for (int32_t i = 0; i < cols; ++i)
       std::memcpy(row + i, c, 4);
