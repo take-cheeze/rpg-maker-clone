@@ -1670,7 +1670,7 @@ module Game
                                              maniac_value(size, cmd.param(19)), leading, (box >> 8) & 15,
                                              box & 0x1000 == 0, box & 0x4000 == 0, box & 0x10000 == 0)
       info = map_info
-      return unless info.respond_to?(:maniac_string_image)
+      return unless info.respond_to?(:maniac_skin)
 
       place = maniac_nibble(modes, 1)
       zoom = maniac_value(maniac_nibble(modes, 2), cmd.param(4))
@@ -1680,7 +1680,9 @@ module Game
                                                                    red: cmd.param(6), green: cmd.param(7),
                                                                    blue: cmd.param(8), saturation: cmd.param(9),
                                                                    fixed_to_map: box & 255 != 0)
-      pic.image = info.maniac_string_image(spec)
+      skin = info.maniac_skin(spec.skin)
+      pic.image = Game::Maniac.draw_string_picture(info, spec, skin)
+      skin&.dispose unless spec.skin.empty?
       pic.image_key = info.maniac_new_image_key
       pic.zoom_y = maniac_value((modes >> 29) & 7, cmd.param(23)) if modes & (1 << 28) != 0
       look = cmd.param(12)

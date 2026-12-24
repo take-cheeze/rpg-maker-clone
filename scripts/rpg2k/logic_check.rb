@@ -25138,9 +25138,8 @@ end
 # A map whose pictures are all 40 by 20.
 class ManiacMap
   Image = Struct.new(:width, :height)
-  attr_reader :spec
   def maniac_picture_source(_pic, _toned); Image.new(40, 20) end
-  def maniac_string_image(spec); @spec = spec; Image.new(16, 12) end
+  def maniac_skin(_name); nil end
   def maniac_new_image_key; 'own' end
   def camera_position(*); [100, 50] end
 end
@@ -25184,9 +25183,19 @@ check 'Maniac Patch: string pictures, facts about pictures, and their numbers' d
   st.strings[39] = 'skin'
   st.variables[7] = 12
   text = "\x01Hi\\v[7]\nyou\x02aG\x01"
-  maniac_run(st, [3007, [1 << 24, 4, 10, 20, 100, 0, 100, 100, 100, 100, 0, 0, 1, 0x4100, 4 << 16, 0, 0, 1, 0, 0, 12, 1]
-                       .tap { |p| p[0] = 1 << 24 }, 0, text], map: map)
-  spec = map.spec
+  drawn = []
+  real = Game::Maniac.method(:draw_string_picture)
+  Game::Maniac.define_singleton_method(:draw_string_picture) do |_map, spec, _skin|
+    drawn << spec
+    ManiacMap::Image.new(16, 12)
+  end
+  begin
+    maniac_run(st, [3007, [1 << 24, 4, 10, 20, 100, 0, 100, 100, 100, 100, 0, 0, 1, 0x4100, 4 << 16, 0, 0, 1, 0, 0, 12, 1]
+                         .tap { |p| p[0] = 1 << 24 }, 0, text], map: map)
+  ensure
+    Game::Maniac.define_singleton_method(:draw_string_picture, real)
+  end
+  spec = drawn.first
   eq ["Hi\\v[7]\nyou", 'skin', 1, true, false, 4],
      [spec.text, spec.skin, spec.back, spec.frame, spec.shadow, spec.leading]
   pic = st.pictures[4]

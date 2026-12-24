@@ -9024,6 +9024,11 @@ module Game
     attr_reader :name, :fixed_to_map, :use_transparent_color
     attr_accessor :id # the Maniac Patch renumbers pictures
 
+    # A bitmap in place of the file's, and its name among the toned copies: the Maniac Patch's pictures may have one.
+    def image; nil end
+
+    def image_key; nil end
+
     # The position given to the most recent Show Picture call for this id --
     # `.lsd` chunk 103's own field 2/3, identified behaviorally by cycle #155
     # (see SAVE_PICTURE's own comment for the experiment): unlike `#x`/`#y`

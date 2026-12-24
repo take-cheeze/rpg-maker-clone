@@ -6979,11 +6979,10 @@ class RPG2k
 
       # A picture's image, or nil: the whole sheet, without its tone unless +toned+.
       def maniac_picture_source(pic, toned)
-        look = pic.is_a?(Game::Maniac::LookPicture) ? pic : nil
-        src = look&.image || picture_src(pic.name, pic.use_transparent_color)
+        src = pic.image || picture_src(pic.name, pic.use_transparent_color)
         return src if src.nil? || !toned || !toned?(pic)
 
-        toned_picture_src(pic, src, look&.image_key || pic.name) || src
+        toned_picture_src(pic, src, pic.image_key || pic.name) || src
       end
 
       # Names an image that is no file's among the toned copies.
@@ -6992,13 +6991,9 @@ class RPG2k
         "\0image #{@maniac_images}"
       end
 
-      def maniac_string_image(spec)
-        return Game::Maniac.draw_string_picture(self, spec, @windowskin) if spec.skin.empty?
-
-        skin = Bitmap.try_load("System/#{spec.skin}", true)
-        image = Game::Maniac.draw_string_picture(self, spec, skin)
-        skin&.dispose
-        image
+      # The System image that draws text and boxes: the game's own, or the one named, for the caller to dispose.
+      def maniac_skin(name)
+        name.empty? ? @windowskin : Bitmap.try_load("System/#{name}", true)
       end
 
       # A line's text codes read: [text, colour] for each run.
@@ -7011,7 +7006,7 @@ class RPG2k
       def maniac_draw_text(bmp, x, y, w, h, text, skin, color)
         draw_system_text(bmp, x, y, w, h, text, skin, color)
       end
-      public :maniac_picture_source, :maniac_new_image_key, :maniac_string_image, :maniac_message_runs,
+      public :maniac_picture_source, :maniac_new_image_key, :maniac_skin, :maniac_message_runs,
              :maniac_draw_text
 
       # Position of the map event with the given id (its tile x/y and facing), for
