@@ -38,7 +38,10 @@ with real glyphs rather than blanks.
 
 - **RPG Maker XP / VX / VX Ace** — `RGSS::Font.default_path` is pointed here at
   boot (`mruby-rpgxp`, `mruby-rpgvx`). A font found under the project's own
-  `Fonts/` still wins; this is only reached when the project ships none.
+  `Fonts/` still wins; this is only reached when the project ships none. For XP
+  the engine gives its kana, full-width letters and punctuation MS PGothic's
+  widths, because games break their message lines to fit that font. The widths
+  are those of the public domain Mona font, which was made to match them.
 - **RPG Maker MV / MZ** — `mruby-mvjs` falls back to it when the project's
   `fonts/` directory holds no usable font — no `.ttf`/`.otf`, and none of the
   `.woff` files MZ projects normally ship.

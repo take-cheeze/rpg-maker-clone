@@ -5294,7 +5294,29 @@ struct TtfFont {
   std::vector<uint8_t> data;
   stbtt_fontinfo info{};
   bool ok = false;
+  // Stands in for MS PGothic: narrow kana and signs (pgothic_sixteenths).
+  bool pgothic = false;
 };
+
+// RGSS._pgothic_widths(on): the fallback font stands in for MS PGothic, which
+// RPG Maker XP games draw with and measured their messages in.
+static bool g_pgothic_widths = false;
+
+mrb_value rgss_pgothic_widths(mrb_state* M, V) {
+  mrb_bool on;
+  mrb_get_args(M, "b", &on);
+  g_pgothic_widths = on;
+  return mrb_nil_value();
+}
+
+// Whether a family name asks for a face whose kana are all one em wide.
+static bool fixed_width_family(const std::string& name) {
+  for (const char* fixed : {"MS Gothic", "MS Mincho", "ＭＳ ゴシック",
+                            "ＭＳ 明朝", "ＭＳゴシック", "ＭＳ明朝"})
+    if (name == fixed)
+      return true;
+  return false;
+}
 
 // Lowercased, alphanumeric-only copy of a font name, so a family such as
 // "VL Gothic" leniently matches a file like "VL-Gothic-Regular.ttf".
@@ -5426,7 +5448,8 @@ std::string font_default_path(mrb_state* M) {
 std::shared_ptr<TtfFont> ttf_for_name(mrb_state* M, const std::string& name) {
   static std::map<std::string, std::shared_ptr<TtfFont>> cache;
   const std::string fallback = font_default_path(M);
-  const std::string key = name + '\n' + fallback;
+  const bool pgothic = g_pgothic_widths && !fixed_width_family(name);
+  const std::string key = name + '\n' + fallback + (pgothic ? "\nP" : "");
   const auto it = cache.find(key);
   if (it != cache.end())
     return it->second;
@@ -5436,6 +5459,7 @@ std::shared_ptr<TtfFont> ttf_for_name(mrb_state* M, const std::string& name) {
     path = fallback;
   std::shared_ptr<TtfFont> f =
       path.empty() ? std::make_shared<TtfFont>() : load_ttf(path);
+  f->pgothic = pgothic && path == fallback;
   cache[key] = f;
   return f;
 }
@@ -5514,6 +5538,67 @@ FontAttr read_font(mrb_state* M, V self) {
 }
 
 #if !defined(WIO_TERMINAL)
+// The advance of `c` in MS PGothic in sixteenths of an em, or 0 where the
+// stand-in font keeps its own (Latin, and kanji, which are one em in both). The
+// widths are those of the Mona font, which was made to match MS PGothic's.
+static int pgothic_sixteenths(char32_t c) {
+  static const char kana[] =  // U+3000..U+30FF
+      "bbbggggg8888888888gg88gggggggggggggggggggggggggg"
+      "gggggggggggggggggcfdfabcedfggee9dfgdececcfgggfff"
+      "feedffeeceefggggggfffgggggggggegggdegegcedcegeeg"
+      "ggefggggggg88cbggceadcfcedfdfffdfffdeggeeeffgdec"
+      "fffcefefabffdfbgggceedeeffffffebgcedgdfacdcgeecf"
+      "ggdefccgggg8fccg";
+  static const char forms[] =  // U+FF00..U+FF9F
+      "gggggggg88ggbgbgbbbbbbbbbb88gggggbdccbacc4acbfcd"
+      "bdccacbgaaa8g88g89a9a959a44a4faaaa695a8c8888g8gg"
+      "g7777798888888888a9aaa9a9a9b9aa99a9a7aa9a8a89aaa"
+      "7b8aba898b999944";
+  const char digit = c >= 0x3000 && c <= 0x30ff   ? kana[c - 0x3000]
+                     : c >= 0xff00 && c <= 0xff9f ? forms[c - 0xff00]
+                     : c >= 0x2018 && c <= 0x201d ? '8'
+                                                  : '0';
+  return digit <= '9' ? digit - '0' : digit - 'a' + 10;
+}
+
+// How one character is drawn at `px` em size.
+struct GlyphPlace {
+  double advance;
+  float scale_x;  // the outline's horizontal scale
+  double shift;   // from the pen to the outline's origin
+};
+
+static GlyphPlace glyph_place(const TtfFont& f,
+                              char32_t c,
+                              float scale,
+                              double px) {
+  int adv = 0, lsb = 0;
+  stbtt_GetCodepointHMetrics(&f.info, static_cast<int>(c), &adv, &lsb);
+  GlyphPlace p{scale * adv, scale, 0};
+  const int sixteenths = f.pgothic ? pgothic_sixteenths(c) : 0;
+  if (sixteenths == 0)
+    return p;
+  const double full = p.advance;
+  p.advance = px * sixteenths / 16;
+  int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+  if (!stbtt_GetCodepointBox(&f.info, static_cast<int>(c), &x0, &y0, &x1,
+                             &y1) ||
+      x1 <= x0)
+    return p;
+  // A shape that fits keeps its width, others are squeezed; the space beside it
+  // is shared out as before, so an opening bracket stays at the right.
+  double ink = scale * (x1 - x0);
+  const double left =
+      full > ink ? std::clamp(scale * x0 / (full - ink), 0.0, 1.0) : 0.5;
+  const double room = p.advance * 15 / 16;
+  if (ink > room) {
+    p.scale_x = static_cast<float>(scale * room / ink);
+    ink = room;
+  }
+  p.shift = left * (p.advance - ink) - p.scale_x * x0;
+  return p;
+}
+
 // Advance width and line height of `s` at `px` em size, in whole pixels.
 void measure_text_ttf(TtfFont& f,
                       std::string_view s,
@@ -5527,12 +5612,10 @@ void measure_text_ttf(TtfFont& f,
   double w = 0;
   int prev = 0;
   for (const char32_t c : s | una::views::utf8) {
-    int adv = 0, lsb = 0;
-    stbtt_GetCodepointHMetrics(&f.info, static_cast<int>(c), &adv, &lsb);
     if (prev)
       w += scale *
            stbtt_GetCodepointKernAdvance(&f.info, prev, static_cast<int>(c));
-    w += scale * adv;
+    w += glyph_place(f, c, scale, px).advance;
     prev = static_cast<int>(c);
   }
   width = static_cast<int>(::lround(w));
@@ -5697,12 +5780,13 @@ void draw_text_ttf(Bitmap& bmp,
     if (prev)
       penX += scale *
               stbtt_GetCodepointKernAdvance(&f.info, prev, static_cast<int>(c));
+    const GlyphPlace place = glyph_place(f, c, scale, fa.size);
     int gw = 0, gh = 0, gx = 0, gy = 0;
     uint8_t* g = stbtt_GetCodepointBitmap(
-        &f.info, scale, scale, static_cast<int>(c), &gw, &gh, &gx, &gy);
+        &f.info, place.scale_x, scale, static_cast<int>(c), &gw, &gh, &gx, &gy);
     if (g) {
       const int by = static_cast<int>(::lround(baseY));
-      const int ox = static_cast<int>(::lround(penX)) + gx;
+      const int ox = static_cast<int>(::lround(penX + place.shift)) + gx;
       const int oy = by + gy;
       if (fa.shadow)
         blit_glyph_cov(bmp, g, gw, gh, ox + 1, oy + 1, by, fa.out_color[0],
@@ -5719,9 +5803,7 @@ void draw_text_ttf(Bitmap& bmp,
                        fa.color[2], fa.color[3], 0, slant);
       stbtt_FreeBitmap(g, nullptr);
     }
-    int adv = 0, lsb = 0;
-    stbtt_GetCodepointHMetrics(&f.info, static_cast<int>(c), &adv, &lsb);
-    penX += scale * adv;
+    penX += place.advance;
     prev = static_cast<int>(c);
   }
   bmp.dirty = true;
@@ -5768,12 +5850,13 @@ void draw_text_tex_ttf(Bitmap& bmp,
     if (prev)
       penX += scale *
               stbtt_GetCodepointKernAdvance(&f.info, prev, static_cast<int>(c));
+    const GlyphPlace place = glyph_place(f, c, scale, fa.size);
     int gw = 0, gh = 0, gx = 0, gy = 0;
     uint8_t* g = stbtt_GetCodepointBitmap(
-        &f.info, scale, scale, static_cast<int>(c), &gw, &gh, &gx, &gy);
+        &f.info, place.scale_x, scale, static_cast<int>(c), &gw, &gh, &gx, &gy);
     if (g) {
       const int by = static_cast<int>(::lround(baseY));
-      const int ox = static_cast<int>(::lround(penX)) + gx;
+      const int ox = static_cast<int>(::lround(penX + place.shift)) + gx;
       const int oy = by + gy;
       if (fa.shadow)
         blit_glyph_cov(bmp, g, gw, gh, ox + 1, oy + 1, by, fa.out_color[0],
@@ -5790,9 +5873,7 @@ void draw_text_tex_ttf(Bitmap& bmp,
                        sh, top, tline_h);
       stbtt_FreeBitmap(g, nullptr);
     }
-    int adv = 0, lsb = 0;
-    stbtt_GetCodepointHMetrics(&f.info, static_cast<int>(c), &adv, &lsb);
-    penX += scale * adv;
+    penX += place.advance;
     prev = static_cast<int>(c);
   }
   bmp.dirty = true;
@@ -13524,6 +13605,8 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
   mrb_define_module_function(M, m, "_ignore_sprite_origin",
                              rgss_ignore_sprite_origin, MRB_ARGS_NONE());
 #if !defined(WIO_TERMINAL)
+  mrb_define_module_function(M, m, "_pgothic_widths", rgss_pgothic_widths,
+                             MRB_ARGS_REQ(1));
   mrb_define_module_function(M, m, "_split_window_layers",
                              rgss_split_window_layers, MRB_ARGS_REQ(1));
 #endif

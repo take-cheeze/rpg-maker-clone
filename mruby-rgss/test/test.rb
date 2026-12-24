@@ -1373,6 +1373,35 @@ assert "RGSS::Font.default_path drives text_size when set" do
   end
 end
 
+# RPG Maker XP measures its messages in MS PGothic, whose kana and brackets are
+# narrower than its kanji; a game that asks for MS Gothic wants them equal.
+assert "RGSS._pgothic_widths gives the fallback font MS PGothic's widths" do
+  path = RGSS.default_font_path
+  if path
+    saved = RGSS::Font.default_path
+    begin
+      RGSS::Font.default_path = path
+      b = RGSS::Bitmap.new(64, 64)
+      b.font.size = 32
+      wide = %w[い う 「 国 国い].map { |c| b.text_size(c).width }
+      RGSS._pgothic_widths(true)
+      narrow = %w[い う 「 国 国い].map { |c| b.text_size(c).width }
+      assert_equal [32, 32, 32, 32, 64], wide
+      assert_equal [30, 22, 16, 32, 62], narrow
+      # The bracket stays whole: it is moved left, not cut off at its new width.
+      b.font.outline = false
+      b.draw_text(0, 0, 16, 64, "「")
+      ink = (0...64).select { |x| (0...64).any? { |y| b.get_pixel(x, y).alpha > 0 } }
+      assert_true !ink.empty? && ink.last < 17, "bracket drawn at #{ink.inspect}"
+      b.font.name = "ＭＳ ゴシック"
+      assert_equal 32, b.text_size("い").width
+    ensure
+      RGSS._pgothic_widths(false)
+      RGSS::Font.default_path = saved
+    end
+  end
+end
+
 assert "RGSS::Bitmap#draw_text honours every Font attribute without error" do
   b = RGSS::Bitmap.new(80, 24)
   b.font.bold = true
