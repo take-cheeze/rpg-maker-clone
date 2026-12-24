@@ -10088,6 +10088,31 @@ check 'equip_candidates / equip_from_bag respect an actor_set restriction' do
   eq false, st.party.equip_from_bag(ally, 7), 'and cannot force-equip it either'
 end
 
+check 'equip_slot_for maps equipment types 1-5 to slots 0-4, everything else to nil' do
+  items = { 1 => fake_item(type: 1), 2 => fake_item(type: 2), 3 => fake_item(type: 3),
+            4 => fake_item(type: 4), 5 => fake_item(type: 5), 6 => fake_item(type: 6),
+            9 => fake_item(type: 9) }
+  st = equip_party(items)
+  eq [0, 1, 2, 3, 4], [1, 2, 3, 4, 5].map { |id| st.party.equip_slot_for(id) }
+  eq nil, st.party.equip_slot_for(6), 'a medicine is not equipment'
+  eq nil, st.party.equip_slot_for(9), 'a special item is not equipment'
+  eq nil, st.party.equip_slot_for(99), 'an unknown id is not equipment'
+end
+
+check 'a two-handed weapon displaces a shield and vice versa' do
+  items = { 20 => fake_item(type: 2), 21 => fake_item(type: 1, two_handed: 1) }
+  db = FakeActorDB.new({ 1 => FakePlayerRow.new('Hero', '', 0, 5, max_hp: 100) },
+                       [1], items, rpg2003: true)
+  a = Game::Party.new(db).leader
+  a.equip_item(20)                            # shield
+  eq 20, a.equipment[1]
+  eq 20, a.equip_item(21), 'equipping the two-handed weapon returns the displaced shield'
+  eq 21, a.equipment[0]
+  eq 0, a.equipment[1], 'and empties the shield slot'
+  eq 21, a.equip_item(20), 'equipping a shield over the two-handed weapon displaces it'
+  eq 0, a.equipment[0], 'and empties the weapon slot'
+end
+
 # RPG_RT's item-possession test counts an equipped copy even though equipping
 # removes it from the bag (yado.tk 011_siyou/): #has_item? -> true although
 # #item_count reads 0. The numeric possession-count operand stays bag-only.
@@ -15241,6 +15266,18 @@ check 'Battle#to_hit uses the base hit rate adjusted by the agility ratio' do
   eq 95, b.to_hit(atk, tgt), '100 - 10*(10+0)/(2*10) = 95'
 end
 
+check 'Battle#to_hit: a base of 80 caps at 90 however fast the attacker is' do
+  # デフォ戦botまとめ: 80% base never reaches 90%+; 90% base never reaches 95%+
+  # (the agility term can only ever halve the miss probability).
+  b = Game::Battle.new([combatant('H', 0, 0, 100, 10)],
+                       [combatant('E', 0, 0, 1, 10)], Game::Rng.new(1))
+  atk = b.allies.first
+  atk.hit_rate = 80
+  eq 90, b.to_hit(atk, b.enemies.first), '100 - 20*(100+1)/(2*100) = 89.9 -> 89/90 band, never 90+'
+  atk.hit_rate = 90
+  eq 95, b.to_hit(atk, b.enemies.first), 'the 90% base caps at 95 the same way'
+end
+
 check 'Battle#to_hit clamps to 0..100 and a 100% base never misses' do
   b = Game::Battle.new([combatant('H', 0, 0, 10, 10)],
                        [combatant('E', 0, 0, 999, 10)], Game::Rng.new(1))
@@ -18525,6 +18562,23 @@ end
 # party, would not end the fight on its own by that logic: the player can always keep
 # attacking a restricted-but-alive enemy, so this assumes RPG_RT keeps the battle
 # running until the enemies are actually reduced to 0 HP or hidden/removed.
+check 'battle: a party of only unrecoverable do-nothing allies is a wipe' do
+  # デフォ戦botまとめ: wipe is not "everyone KO'd" but "everyone in a
+  # non-self-healing, action-blocking state" -- a fully-Stoned party
+  # (do-nothing, 0% auto-release) ends the fight with nobody at 0 HP.
+  states = { 8 => FakeStateDef.new(1, 0, 0, 0, 0, 0, 0) }
+  a = combatant('A', 40, 0, 20, 100); a.states = [8]
+  b = combatant('B', 40, 0, 20, 100); b.states = [8]
+  bat = Game::Battle.new([a, b], [combatant('Slime', 0, 0, 5, 100)],
+                         Game::Rng.new(1), states)
+  ok bat.finished?, 'nobody can act or recover -- the fight is over'
+  states2 = { 8 => FakeStateDef.new(1, 0, 0, 0, 0, 0, 50) }
+  c = combatant('C', 40, 0, 20, 100); c.states = [8]
+  bat2 = Game::Battle.new([c], [combatant('Slime', 0, 0, 5, 100)],
+                          Game::Rng.new(1), states2)
+  ok !bat2.finished?, 'but a 50% auto-release keeps the party in the fight'
+end
+
 check 'battle: a fully-Stoned enemy troop, still at full HP, does not end the fight' do
   states = { 8 => FakeStateDef.new(1, 0, 0, 0, 0, 0, 0) } # do-nothing, 0% auto-release
   hero = combatant('Hero', 40, 0, 20, 100)

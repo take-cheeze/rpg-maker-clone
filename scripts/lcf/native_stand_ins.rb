@@ -112,6 +112,25 @@ module LCF
     found
   end
 
+  # LCF.record_without: record +s+ up to its terminator but for chunks +a+, +b+ and +c+; nil when it is cut short.
+  def self.record_without(s, a, b, c)
+    size = s.bytesize
+    pos = 0
+    out = String.new(encoding: Encoding::BINARY)
+    while pos < size
+      from = pos
+      idx, pos = ber_read(s, pos)
+      break if idx.zero?
+
+      len, pos = ber_read(s, pos)
+      return nil if len.negative? || len > size - pos
+
+      pos += len
+      out << s.byteslice(from, pos - from).b unless [a, b, c].include?(idx)
+    end
+    out
+  end
+
   # EVENT_LIST (src/lcf.cxx): an :event_packed list's offset index, and the fields of one command.
   def self.event_index(bytes)
     width = bytes.bytesize <= 0xffff ? 2 : 4

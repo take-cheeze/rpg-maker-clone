@@ -6328,12 +6328,25 @@ check 'an event is found changed exactly when its draw signature is (RAW_SIG)' d
   end
   scene = new_scene(events, player: [3, 2], bush_depth: 2)
   evs = scene.instance_variable_get(:@events)
+  # a view that part of the events' tiles are to the left of or above
+  cam_x = 44
+  cam_y = 40
+  scene.instance_variable_set(:@drawn_cam_x, cam_x)
+  scene.instance_variable_set(:@drawn_cam_y, cam_y)
   scene.send(:store_event_draw_sigs)
   fields = RPG2k::Scene::Map::EVENT_DRAW_SIG_FIELDS
+  unseen = 0
   signature = lambda do
     buf = Array.new(evs.size * fields)
     evs.each_with_index { |e, i| scene.send(:store_event_draw_sig, e, buf, i * fields) }
-    buf.each_slice(fields).map { |f| f.first(3) }
+    evs.each_with_index.map do |e, i|
+      dx = scene.send(:event_pixel_x, e) - cam_x - 4
+      dy = scene.send(:event_pixel_y, e) - cam_y - 16 - scene.send(:event_jump_offset, e)
+      seen = dx + 24 > 0 && dy + 32 > 0
+      unseen += 1 unless seen
+      # (one that draws nothing is the same whatever it would show)
+      seen ? buf[i * fields, 3] : :unseen
+    end
   end
   scene.instance_variable_set(:@drawn_compact_revision, scene.instance_variable_get(:@compact_revision))
   before = signature.call
@@ -6364,6 +6377,7 @@ check 'an event is found changed exactly when its draw signature is (RAW_SIG)' d
     before = after
   end
   ok dirtied > 100 && dirtied < 500, "both answers were asked for (#{dirtied})"
+  ok unseen > 600 && unseen < 3000, "of events in view and out of it (#{unseen})"
 end
 
 check 'the live events that can be seen are drawn in (y, x, id) order, and no visible one is left out' do
@@ -6482,7 +6496,10 @@ check 'an event flipping back to a page is built from what was kept of it as fro
     # reads as event 2 does, elsewhere
     6 => [1, 4, [{ charset_name: 'a', move_type: custom, move_speed: 5, move_frequency: 6, route: route },
                  { condition: on, charset_name: 'b', move_type: custom, move_speed: 2, move_frequency: 8,
-                   animation_type: 1, route: route }]]
+                   animation_type: 1, route: route }]],
+    7 => [4, 1, [{ charset_name: 'a', move_type: custom, move_speed: 5, move_frequency: 6, route: route },
+                 { condition: on.merge(variable_id: 3), charset_name: 'b', move_type: custom, move_speed: 2,
+                   move_frequency: 8, animation_type: 1, route: route }]]
   }
   runs = [true, false].map do |keep|
     scene = new_scene(lcf_events(rows), player: [9, 9])
@@ -6511,6 +6528,7 @@ check 'an event flipping back to a page is built from what was kept of it as fro
       ok kept.key?((1 << 8) | 1) && kept.key?((2 << 8) | 2), 'the pages flipped to are kept'
       ok !kept.key?((5 << 8) | 1), 'a parallel page is not'
       ok kept[(2 << 8) | 2].equal?(kept[(6 << 8) | 2]), 'pages that read the same share what was kept'
+      ok kept[(2 << 8) | 2].equal?(kept[(7 << 8) | 2]), 'so do pages that differ in their conditions alone'
       ok !kept[(2 << 8) | 2].equal?(kept[(3 << 8) | 2]), 'pages that differ in the route alone do not'
     end
     seen
