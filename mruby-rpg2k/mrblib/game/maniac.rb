@@ -306,8 +306,6 @@ module Game
       end
     end
 
-    attr_reader :wait_exact
-
     # The command to run in the stock way, or nil once it is done.
     def maniac_command(cmd)
       code = cmd.code

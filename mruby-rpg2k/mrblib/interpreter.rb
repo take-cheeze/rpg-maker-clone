@@ -441,6 +441,7 @@ module Game
       !@running && !@waiting && @rng.nil?
     end
     def waiting?; @waiting; end
+    attr_reader :wait_exact # frames, or nil: @wait_frames then counts as usual
     attr_reader :wait_kind, :message_lines, :choice_labels, :wait_frames,
                 :teleport, :input_digits, :key_input_request, :inn_request,
                 :shop_request, :battle_request, :name_input_request,
