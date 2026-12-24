@@ -307,6 +307,24 @@ assert "RGSS::Table 1D" do
   assert_nil t[-1]
 end
 
+assert "RGSS::Table#_shift moves every layer, and leaves what nothing moves into" do
+  w, h = 5, 4
+  [[1, 0], [-1, 0], [0, 1], [0, -1], [2, 1], [-3, -2], [2, -3], [0, 0], [5, 0], [0, -4], [9, 9]].each do |dx, dy|
+    t = RGSS::Table.new(w, h, 2)
+    2.times { |z| h.times { |y| w.times { |x| t[x, y, z] = z * 100 + y * 10 + x } } }
+    assert_true t._shift(dx, dy).equal?(t)
+    2.times do |z|
+      h.times do |y|
+        w.times do |x|
+          fx, fy = x + dx, y + dy
+          fx, fy = x, y unless fx >= 0 && fx < w && fy >= 0 && fy < h
+          assert_equal z * 100 + fy * 10 + fx, t[x, y, z], "(#{x}, #{y}, #{z}) by (#{dx}, #{dy})"
+        end
+      end
+    end
+  end
+end
+
 assert "RGSS::Table 3D and resize" do
   t = RGSS::Table.new(2, 3, 4)
   assert_equal 3, t.dim

@@ -389,6 +389,15 @@ module RGSS
       v
     end
 
+    def _shift(dx, dy)
+      old = @data.dup
+      0.upto(@data.size - 1) do |i|
+        from = index(i % @xsize + dx, i / @xsize % @ysize + dy, i / (@xsize * @ysize))
+        @data[i] = old[from] if from
+      end
+      self
+    end
+
     def resize(*args)
       @dim = args.size
       args.concat(Array.new(3 - args.size, 1))

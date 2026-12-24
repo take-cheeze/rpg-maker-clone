@@ -182,6 +182,18 @@ module RGSS
       @data[x + y * @xsize + z * @xsize * @ysize] = v
     end
     def clear_writes; @writes = 0; end
+    def _shift(dx, dy)
+      old = @data.dup
+      @zsize.times do |z|
+        @ysize.times do |y|
+          @xsize.times do |x|
+            next unless (x + dx).between?(0, @xsize - 1) && (y + dy).between?(0, @ysize - 1)
+            @data[x + y * @xsize + z * @xsize * @ysize] = old[x + dx + (y + dy) * @xsize + z * @xsize * @ysize]
+          end
+        end
+      end
+      self
+    end
   end
 
   # A readable colour (the real Color stub above swallows its args); get_pixel
@@ -6229,6 +6241,82 @@ check 'a rebuild gives an event that stays on its page the state a new build wou
                 event_id].map { |f| [f, now.char.send(f)] }
   end
   eq snapshots[1], snapshots[0], 'field by field'
+end
+
+check 'the tile cells after a scroll are the ones a full read gives, animated tiles counted' do
+  rng = Random.new(3)
+  w = 60
+  h = 50
+  layout = Game::ChipsetLayout
+  # water, animated, terrain, plain and (past every block) no tile at all
+  lowers = [0, 1000, 2046, layout::BLOCK_C, layout::BLOCK_C + 50, 4000, layout::BLOCK_E, layout::BLOCK_E + 7, 9_999]
+  uppers = [layout::BLOCK_F, layout::BLOCK_F, layout::BLOCK_F + 3, layout::BLOCK_F + 9, 0]
+  scene = new_scene({}, player: [0, 0])
+  map = Game::Map.new(1, OpenStruct.new(width: w, height: h, chipset_id: 1, events: {},
+                                        lower_layer: Array.new(w * h) { lowers[rng.rand(lowers.size)] },
+                                        upper_layer: Array.new(w * h) { uppers[rng.rand(uppers.size)] }))
+  scene.instance_variable_set(:@map, map)
+  table = lambda do
+    t = scene.instance_variable_get(:@tile_cells)
+    cells = (0...t.zsize).flat_map { |z| (0...t.ysize).flat_map { |y| (0...t.xsize).map { |x| t[x, y, z] } } }
+    [cells, scene.instance_variable_get(:@tiles_uses_abf), scene.instance_variable_get(:@tiles_uses_cf),
+     scene.instance_variable_get(:@tiles_tx), scene.instance_variable_get(:@tiles_ty)]
+  end
+  x = 10
+  y = 10
+  scene.send(:fill_tile_cells, x, y)
+  scrolled = 0
+  300.times do |n|
+    # (a view past the map's edges holds no tiles there)
+    x = (x + rng.rand(rng.rand(4) == 0 ? 25 : 3) * [1, -1][rng.rand(2)]).clamp(-6, w)
+    y = (y + rng.rand(rng.rand(4) == 0 ? 20 : 3) * [1, -1][rng.rand(2)]).clamp(-6, h)
+    if scene.send(:scroll_tile_cells, x, y)
+      scrolled += 1
+      got = table.call
+      scene.send(:fill_tile_cells, x, y)
+      eq table.call, got, "move #{n} to (#{x}, #{y})"
+    else
+      scene.send(:fill_tile_cells, x, y)
+    end
+  end
+  ok scrolled > 200, "most moves are scrolls (#{scrolled})"
+  map.substitute_tile(0, lowers[0], lowers[1])
+  ok !scene.send(:scroll_tile_cells, x + 1, y), 'not over tiles that changed'
+end
+
+check "an event's step and animation tests answer as the rules they stand for" do
+  rng = Random.new(9)
+  pg = page(trigger: 0)
+  pg.move_type = Game::MoveType::RANDOM
+  scene = new_scene({ 1 => event(2, 2, pg) }, player: [5, 4])
+  e = event_hashes(scene)[1]
+  graphic = Game::EventGraphic
+  2000.times do |n|
+    e.move_count = rng.rand(3) == 0 ? 16 : rng.rand(16)
+    e.set_disp(2 + rng.rand(2), 2 + rng.rand(2))
+    e.jumping = rng.rand(4) == 0
+    e.moving = rng.rand(2) == 0
+    e.anim_type = rng.rand(6)
+    e.anim_count = rng.rand(200)
+    e.base_dir = 6
+    timer = rng.rand(5) - 1
+    e.move_timer = timer
+    e.crossed_hero_this_frame = rng.rand(2) == 0
+    busy = rng.rand(4) == 0
+    sliding = scene.send(:event_sliding?, e)
+    due = e.step_due?(busy)
+    held = busy || sliding
+    eq !held && timer - 1 <= 0, due, "step #{n}: due"
+    eq held ? timer : timer - 1, e.move_timer, "step #{n}: the wait"
+    ok !e.crossed_hero_this_frame, "step #{n}: the crossing is forgotten"
+
+    before = [e.move_count, e.anim_count, e.base_dir, e.move_timer, e.jumping, e.anim_type]
+    moving = e.moving
+    idle = e.animation_idle?
+    eq e.move_count >= 16 && !graphic.continuous?(e.anim_type), idle, "step #{n}: idle"
+    eq idle ? false : moving, e.moving, "step #{n}: moving"
+    eq before, [e.move_count, e.anim_count, e.base_dir, e.move_timer, e.jumping, e.anim_type], "step #{n}: no more"
+  end
 end
 
 check 'an event is found changed exactly when its draw signature is (RAW_SIG)' do
