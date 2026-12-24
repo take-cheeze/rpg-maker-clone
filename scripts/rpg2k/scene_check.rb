@@ -6231,6 +6231,87 @@ check 'a rebuild gives an event that stays on its page the state a new build wou
   eq snapshots[1], snapshots[0], 'field by field'
 end
 
+check 'an event is found changed exactly when its draw signature is (RAW_SIG)' do
+  rng = Random.new(11)
+  events = (1..6).to_h do |id|
+    pg = page(trigger: 0)
+    pg.move_type = Game::MoveType::RANDOM
+    [id, event(id % 6, id % 5, pg)]
+  end
+  scene = new_scene(events, player: [3, 2], bush_depth: 2)
+  evs = scene.instance_variable_get(:@events)
+  scene.send(:store_event_draw_sigs)
+  fields = RPG2k::Scene::Map::EVENT_DRAW_SIG_FIELDS
+  signature = lambda do
+    buf = Array.new(evs.size * fields)
+    evs.each_with_index { |e, i| scene.send(:store_event_draw_sig, e, buf, i * fields) }
+    buf.each_slice(fields).map { |f| f.first(3) }
+  end
+  scene.instance_variable_set(:@drawn_compact_revision, scene.instance_variable_get(:@compact_revision))
+  before = signature.call
+  dirtied = 0
+  600.times do |n|
+    e = evs[rng.rand(evs.size)]
+    ch = e.char
+    case rng.rand(14)
+    when 0 then ch.x = rng.rand(6)
+    when 1 then ch.y = rng.rand(5)
+    when 2 then ch.direction = [2, 4, 6, 8][rng.rand(4)]
+    when 3 then ch.set_graphic(%w[a b][rng.rand(2)], rng.rand(8))
+    when 4 then e.move_count = rng.rand(17)
+    when 5 then e.set_disp(rng.rand(6), rng.rand(5))
+    when 6 then e.jumping = rng.rand(2) == 0
+    when 7 then e.moving = rng.rand(2) == 0
+    when 8 then e.anim_phase = rng.rand(4)
+    when 9 then e.anim_type = rng.rand(6)
+    when 10 then e.translucent = rng.rand(2) == 0
+    when 11 then e.layer = rng.rand(3)
+    when 12 then e.move_timer = rng.rand(90)
+    when 13 then e.crossed_hero_this_frame = rng.rand(2) == 0
+    end
+    after = signature.call
+    changed = before != after
+    dirtied += 1 if changed
+    eq changed, scene.send(:events_dirty?), "step #{n}"
+    before = after
+  end
+  ok dirtied > 100 && dirtied < 500, "both answers were asked for (#{dirtied})"
+end
+
+check 'the live events that can be seen are drawn in (y, x, id) order, and no visible one is left out' do
+  rng = Random.new(5)
+  events = (1..40).to_h do |id|
+    pg = page(trigger: 0)
+    pg.move_type = Game::MoveType::RANDOM
+    [id, event(0, 0, pg)]
+  end
+  scene = new_scene(events, player: [0, 0])
+  evs = scene.instance_variable_get(:@events)
+  w = RPG2k::Scene::Map::COLS * 16
+  h = RPG2k::Scene::Map::ROWS * 16
+  50.times do |n|
+    evs.each do |e|
+      e.char.x = rng.rand(60)
+      e.char.y = rng.rand(45)
+      e.set_disp(e.char.x + rng.rand(3) - 1, e.char.y)
+      e.move_count = rng.rand(3) == 0 ? rng.rand(16) : 16
+    end
+    cam_x = rng.rand(500)
+    cam_y = rng.rand(400)
+    scene.send(:collect_live_draws, cam_x, cam_y)
+    got = scene.instance_variable_get(:@live_draws).map(&:id)
+    eq got.sort_by { |id| e = evs[id - 1]; [e.char.y, e.char.x, id] }, got, "round #{n}: in order"
+    seen = evs.select do |e|
+      dx = scene.send(:event_pixel_x, e) - cam_x - 4
+      dy = scene.send(:event_pixel_y, e) - cam_y - 16
+      dx < w && dx + 24 > 0 && dy < h && dy + 32 > 0
+    end
+    eq [], seen.map(&:id) - got, "round #{n}: every visible event"
+    rest = got.select { |id| evs[id - 1].move_count >= 16 }
+    eq [], rest - seen.map(&:id), "round #{n}: no event at rest that cannot be seen"
+  end
+end
+
 # A map's event table as the file holds it: { id => [x, y, [page fields, ...]] }, each page a Hash of its fields with
 # :condition and :route Hashes of theirs.
 def lcf_events(rows)

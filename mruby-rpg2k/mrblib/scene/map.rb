@@ -219,6 +219,25 @@ class RPG2k
           p.is_a?(LCF::Array2D) ? p.peek(id)[:pages].peek(@page_number) : p
         end
 
+        # The state #store_event_draw_sig works from but for the graphic's name, as five numbers of +buf+ from +at+
+        # (RAW_SIG): the drawn bits, the slide, and the character.
+        DRAWN_BITS = ~(F_COMMANDS_READ | F_CROSSED | F_GUARDED)
+
+        def store_drawn(buf, at)
+          ch = @char
+          buf[at] = @bits & DRAWN_BITS
+          buf[at + 1] = @tick & 63
+          buf[at + 2] = @disp
+          buf[at + 3] = ch.bits
+          buf[at + 4] = ch.y * 0x10000 + ch.x
+        end
+
+        def drawn_as?(buf, at)
+          ch = @char
+          buf[at] == @bits & DRAWN_BITS && buf[at + 3] == ch.bits && buf[at + 1] == @tick & 63 &&
+            buf[at + 2] == @disp && buf[at + 4] == ch.y * 0x10000 + ch.x
+        end
+
         # LAZY_COMMANDS: the page's command list, decoded on the first read. Most events are never run or asked
         # whether they have one, so their lists stay undecoded; the event keeps the decode, so every read returns the
         # same list.
@@ -990,8 +1009,6 @@ class RPG2k
         @tiles_chipset_bmp = nil
         @drawn_compact_revision = nil
         @compact_view = nil
-        @event_draw_order = nil
-        @event_draw_order_src = nil
         @event_src_rect = nil
         @bush_part_rect = nil
         @void = nil
@@ -12769,7 +12786,10 @@ class RPG2k
 
       # Number of scalar fields #store_event_draw_sig writes per event -- see
       # its comment for what each one is.
-      EVENT_DRAW_SIG_FIELDS = 3
+      EVENT_DRAW_SIG_FIELDS = 8
+      # RAW_SIG: the fields after the signature's own hold the event's state they were worked out from
+      # (MapEventState#store_drawn).
+      RAW_SIG = 3
 
       # Writes event `e`'s current draw signature into the flat `buf` at
       # `base..base + EVENT_DRAW_SIG_FIELDS - 1`, covering exactly what
@@ -12809,6 +12829,7 @@ class RPG2k
         buf[base] = ch.graphic_name
         buf[base + 1] = state
         buf[base + 2] = pos
+        e.store_drawn(buf, base + RAW_SIG)
         changed
       end
 
@@ -12820,8 +12841,11 @@ class RPG2k
         unless @event_draw_sigs && @event_draw_sigs.size == needed
           @event_draw_sigs = Array.new(needed)
         end
-        @events.each_with_index do |e, i|
-          store_event_draw_sig(e, @event_draw_sigs, i * EVENT_DRAW_SIG_FIELDS)
+        evs = @events
+        i = 0
+        while i < evs.size
+          store_event_draw_sig(evs[i], @event_draw_sigs, i * EVENT_DRAW_SIG_FIELDS)
+          i += 1
         end
       end
 
@@ -12845,9 +12869,21 @@ class RPG2k
           return true
         end
         dirty = false
-        @events.each_with_index do |e, i|
-          base = i * EVENT_DRAW_SIG_FIELDS
-          dirty = true if store_event_draw_sig(e, @event_draw_sigs, base)
+        sigs = @event_draw_sigs
+        evs = @events
+        i = 0
+        base = 0
+        while i < evs.size
+          e = evs[i]
+          # An event in the state its signature was worked out from still has it: what else a signature reads (the
+          # party's row, the tiles and their terrain) recomposes the layers before this is asked. A nil part always
+          # reads as changed.
+          unless sigs[base].equal?(e.char.graphic_name) && e.drawn_as?(sigs, base + RAW_SIG) &&
+                 sigs[base + 1] && sigs[base + 2]
+            dirty = true if store_event_draw_sig(e, sigs, base)
+          end
+          base += EVENT_DRAW_SIG_FIELDS
+          i += 1
         end
         dirty
       end
@@ -13008,33 +13044,85 @@ class RPG2k
       # A translucent page is blitted at half opacity. Events with no graphic
       # (empty CharSet name and no tile substitution) draw nothing.
       def draw_events(cam_x, cam_y)
-        ordered = event_draw_order
+        collect_live_draws cam_x, cam_y
+        live = @live_draws
+        keys = @live_draw_keys
         i = 0
-        size = ordered.size
+        size = live.size
         # The compact records are already in (y, x, id) order: merge them in.
-        # COMPACT_ROWS: only the records of the rows #compact_in_view? can pass; the others draw nothing.
+        # COMPACT_ROWS: only the records of the rows a CharSet frame can be seen from; the others draw nothing.
         recs = @compact
         s = compact_row_bound(cam_y - TILE + 1)
         n = compact_row_bound(cam_y + ROWS * TILE + TILE)
+        # A frame stands DRAW_SIDE pixels to each side of its tile.
+        left = cam_x - TILE - DRAW_SIDE
+        right = cam_x + COLS * TILE + DRAW_SIDE
         while s < n
-          if recs[s >> CCHUNK_SHIFT].getbyte((s & CCHUNK_MASK) * CREC + C_FLAGS) & CF_GONE == 0
-            # (a record out of view draws nothing, wherever it sorts)
-            if compact_in_view?(s, cam_x, cam_y)
-              while i < size && !compact_drawn_before?(s, ordered[i])
-                draw_event ordered[i], cam_x, cam_y
+          c = recs[s >> CCHUNK_SHIFT]
+          b = (s & CCHUNK_MASK) * CREC
+          x = c.getbyte(b + C_X) | (c.getbyte(b + C_X + 1) << 8)
+          px = x * TILE
+          if px > left && px < right && (flags = c.getbyte(b + C_FLAGS)) & CF_GONE == 0
+            y = c.getbyte(b + C_Y) | (c.getbyte(b + C_Y + 1) << 8)
+            if i < size
+              key = y * 0x10000 + x
+              while i < size && (keys[i] < key || (keys[i] == key && live[i].id < cu16(c, b)))
+                draw_event live[i], cam_x, cam_y
                 i += 1
               end
-              draw_compact s, cam_x, cam_y
             end
+            draw_compact s, c, b, flags, x, y, cam_x, cam_y
           end
           s += 1
         end
         while i < size
-          draw_event ordered[i], cam_x, cam_y
+          draw_event live[i], cam_x, cam_y
           i += 1
         end
+        live.clear # (it must not keep an event of a map that is gone)
         @drawn_compact_revision = @compact_revision
-        ordered
+      end
+      DRAW_SIDE = 4
+
+      # Fills @live_draws with the live events that may be seen, in the order they are drawn: by (y, x, id), y and x as
+      # one number each in @live_draw_keys. An event at rest is tested by its tile, by the reach of a CharSet frame
+      # (DRAW_SIDE to each side and TILE above); one that slides or jumps is left to #draw_event_charset's own test.
+      def collect_live_draws(cam_x, cam_y)
+        live = (@live_draws ||= [])
+        keys = (@live_draw_keys ||= [])
+        live.clear
+        keys.clear
+        left = cam_x - TILE - DRAW_SIDE
+        right = cam_x + COLS * TILE + DRAW_SIDE
+        top = cam_y - TILE
+        bottom = cam_y + ROWS * TILE + TILE
+        evs = @events
+        n = evs.size
+        i = 0
+        while i < n
+          e = evs[i]
+          i += 1
+          ch = e.char
+          x = ch.x
+          y = ch.y
+          if e.move_count >= TILE
+            px = x * TILE
+            next if px <= left || px >= right
+            py = y * TILE
+            next if py <= top || py >= bottom
+          end
+          key = y * 0x10000 + x
+          j = live.size
+          live.push(e)
+          keys.push(key)
+          while j > 0 && (keys[j - 1] > key || (keys[j - 1] == key && live[j - 1].id > e.id))
+            keys[j] = keys[j - 1]
+            live[j] = live[j - 1]
+            j -= 1
+          end
+          keys[j] = key
+          live[j] = e
+        end
       end
 
       # The first record whose tile's top is at pixel +py+ or below: the records are sorted by y (a record keeps
@@ -13053,47 +13141,43 @@ class RPG2k
         lo
       end
 
-      # Whether record +slot+ sorts before +e+ in #event_draw_order.
-      def compact_drawn_before?(slot, e)
-        c = crec(@compact, slot)
-        b = coff(slot)
-        y = cu16(c, b + C_Y)
-        ey = e.char.y
-        return y < ey unless y == ey
-        x = cu16(c, b + C_X)
-        ex = e.char.x
-        return x < ex unless x == ex
-        cu16(c, b) < e.id
-      end
-
-      # #draw_event for record +slot+: at rest, not animating and never flashed, so what #draw_event_charset would
-      # work out is in the record. A tile graphic goes through #compact_view.
-      def draw_compact(slot, cam_x, cam_y)
-        c = crec(@compact, slot)
-        b = coff(slot)
+      # #draw_event for record +slot+, at +b+ of chunk +c+ on tile (+tx+, +ty+): at rest, not animating and never
+      # flashed, so what #draw_event_charset would work out is in the record. A tile graphic goes through
+      # #compact_view.
+      def draw_compact(slot, c, b, flags, tx, ty, cam_x, cam_y)
         name_slot = c.getbyte(b + C_NAME)
         name = name_slot == 0 ? nil : @compact_names[name_slot - 1]
         return draw_event(compact_view(slot), cam_x, cam_y) if name.nil? || name.empty?
 
-        tx = cu16(c, b + C_X)
-        ty = cu16(c, b + C_Y)
         dx = tx * TILE - cam_x - (Game::CharSet::WIDTH - TILE) / 2
         dy = ty * TILE - cam_y - (Game::CharSet::HEIGHT - TILE)
         return if dx >= COLS * TILE || dx + Game::CharSet::WIDTH <= 0 ||
                   dy >= ROWS * TILE || dy + Game::CharSet::HEIGHT <= 0
-        flags = c.getbyte(b + C_FLAGS)
         layer = flags & CF_LAYER
         # (#event_target_buffer)
         bmp = layer == 2 || (layer == 1 && ty >= @state.y) ? @upper_bmp : @lower_bmp
         return unless bmp
         charset = event_charset(name)
         return unless charset
-        index = cu16(c, b + C_INDEX) & 255 # (as Game::Character keeps it)
-        src = (@event_src_rect ||= Rect.new(0, 0, 0, 0))
-        src.set(Game::CharSet.frame_x(index, c.getbyte(b + C_ANIM) >> 4),
-                Game::CharSet.frame_y(index, c.getbyte(b + C_DIR) & 15), Game::CharSet::WIDTH, Game::CharSet::HEIGHT)
+        # The frame's rect, set again only when the frame is another: neighbours often show the same one.
+        index = c.getbyte(b + C_INDEX) # (its low byte, as Game::Character keeps it)
+        pattern = c.getbyte(b + C_ANIM) >> 4
+        dir = c.getbyte(b + C_DIR) & 15
+        frame = index | (pattern << 8) | (dir << 12)
+        src = @compact_src_rect
+        unless src && @compact_src_frame == frame
+          src = (@compact_src_rect ||= Rect.new(0, 0, 0, 0))
+          src.set(Game::CharSet.frame_x(index, pattern), Game::CharSet.frame_y(index, dir),
+                  Game::CharSet::WIDTH, Game::CharSet::HEIGHT)
+          @compact_src_frame = frame
+        end
+        opacity = flags & CF_TRANSLUCENT != 0 ? 128 : 255
         bush = layer == 1 ? Game::CharSet.bush_pixels(bush_depth_at(tx, ty)) : 0
-        blt_bushed bmp, dx, dy, charset, src, flags & CF_TRANSLUCENT != 0 ? 128 : 255, bush
+        if bush <= 0
+          bmp.blt dx, dy, charset, src, opacity
+        else
+          blt_bushed bmp, dx, dy, charset, src, opacity, bush
+        end
       end
 
       # A scratch MapEventState showing record +slot+ as #build_event_at would build it, for #draw_event only: it is
@@ -13122,57 +13206,6 @@ class RPG2k
         name_slot = c.getbyte(b + C_NAME)
         ch.set_graphic(name_slot == 0 ? nil : @compact_names[name_slot - 1], cu16(c, b + C_INDEX))
         v
-      end
-
-      # @events sorted by (y, x, id), kept from the last frame and re-sorted by
-      # a stable insertion sort, which is linear while events do not pass each
-      # other: sort_by built two Arrays per event per frame. @events is only
-      # replaced or shrunk (#erase_event), so its identity and size say when
-      # the kept order is stale.
-      def event_draw_order
-        order = @event_draw_order
-        unless order && @event_draw_order_src.equal?(@events) && order.size == @events.size
-          order = @event_draw_order = @events.dup
-          @event_draw_order_src = @events
-        end
-        i = 1
-        size = order.size
-        while i < size
-          e = order[i]
-          j = i - 1
-          while j >= 0 && event_drawn_after?(order[j], e)
-            order[j + 1] = order[j]
-            j -= 1
-          end
-          order[j + 1] = e
-          i += 1
-        end
-        order
-      end
-
-      # Whether +a+ sorts after +b+ in #event_draw_order.
-      def event_drawn_after?(a, b)
-        ay = a.char.y
-        by = b.char.y
-        return ay > by unless ay == by
-        ax = a.char.x
-        bx = b.char.x
-        return ax > bx unless ax == bx
-        a.id > b.id
-      end
-
-      # Whether a compact event's graphic can reach the layer bitmaps: its tile
-      # (it never moves) against the view, by the reach of a CharSet frame,
-      # which stands 4 pixels to each side of the tile and 16 above it. A big
-      # map's events are nearly all off the screen, and each costs its view,
-      # its frame and its bush depth otherwise.
-      def compact_in_view?(slot, cam_x, cam_y)
-        c = crec(@compact, slot)
-        b = coff(slot)
-        x = cu16(c, b + C_X) * TILE - cam_x
-        return false if x <= -TILE - 4 || x >= COLS * TILE + 4
-        y = cu16(c, b + C_Y) * TILE - cam_y
-        y > -TILE && y < ROWS * TILE + TILE
       end
 
       def draw_event(e, cam_x, cam_y)

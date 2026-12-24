@@ -6469,6 +6469,9 @@ module Game
     DIRECTION_SHIFT = 18 # 4 bits
     GRAPHIC_SHIFT = 22 # 8 bits: a CharSet slot, or an upper chip 0..143 for a tile graphic; ends at bit 29, a fixnum
 
+    # All of the flags and small numbers, for telling whether any changed.
+    attr_reader :bits
+
     def through; @bits & F_THROUGH != 0; end
     def facing_locked; @bits & F_FACING_LOCKED != 0; end
     def fixed_facing; @bits & F_FIXED_FACING != 0; end
