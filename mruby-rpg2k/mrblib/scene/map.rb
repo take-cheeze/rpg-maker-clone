@@ -6974,6 +6974,7 @@ class RPG2k
       end
 
       def maniac_tileset; @map ? @map.chipset_id : 0 end
+      public :maniac_save, :maniac_load, :maniac_save_info, :maniac_tileset
 
       # Position of the map event with the given id (its tile x/y and facing), for
       # the Control Variables "character" operand and the Conditional Branch
