@@ -2527,8 +2527,8 @@ class Tyrano
       "var noLayout=(a.offsetWidth===0 && a.offsetHeight===0 && !(r && r.width>0 && r.height>0));" +
       "if(noLayout){ unlayouted.push(a); } }" +
       "if(!hit && unlayouted.length===1 && all.length===1){ hit=unlayouted[0]; } }" +
-      "if(hit){ $(hit).trigger(ev); return; }" +
-      "var lec=document.querySelector('.layer_event_click'); if(lec){ $(lec).trigger('click'); } else { $(document).trigger(ev); } })();"
+      "if(hit){ $(hit).trigger(ev); $(document).trigger(ev); return; }" +
+      "var lec=document.querySelector('.layer_event_click'); if(lec){ $(lec).trigger('click'); $(document).trigger(ev); } else { $(document).trigger(ev); } })();"
   end
 
   # Bridge RGSS::Input's pointer into Tyrano's DOM mouse events. A fresh left
@@ -2554,7 +2554,7 @@ class Tyrano
               "var t=null; for(var i=0;i<targets.length;i++){var el=targets[i]; if(!el) continue;" \
               "if(el.className && String(el.className).indexOf('event-setting-element')>=0){t=el; break;} }" \
               "var ev={type:'mousedown',button:0,pageX:x,pageY:y,clientX:x,clientY:y};" \
-              "if(t){ $(t).trigger(ev); } else { $(document).trigger(ev); } })();"
+              "if(t){ $(t).trigger(ev); } $(document).trigger(ev); })();"
         js << click_js(x, y)
       else
         js << "(function(){var x=#{x.to_i},y=#{y.to_i};" \
@@ -2562,7 +2562,7 @@ class Tyrano
               "var t=null; for(var i=0;i<targets.length;i++){var el=targets[i]; if(!el) continue;" \
               "if(el.className && String(el.className).indexOf('event-setting-element')>=0){t=el; break;} }" \
               "var ev={type:'mouseup',button:0,pageX:x,pageY:y,clientX:x,clientY:y};" \
-              "if(t){ $(t).trigger(ev); } else { $(document).trigger(ev); } })();"
+              "if(t){ $(t).trigger(ev); } $(document).trigger(ev); })();"
       end
     end
     return if js.empty?

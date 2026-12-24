@@ -1,0 +1,1 @@
+- **Tyrano (mvjs)**: also dispatch `mousedown`/`mouseup` to `document` when a pointer press/release hits an `.event-setting-element`, since shim events do not bubble to `document`.
