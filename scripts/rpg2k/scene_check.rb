@@ -19800,6 +19800,16 @@ check 'battle_status_row carries the HP/MP current-value figure\'s own colour, '
   eq 0, battle.send(:value_font_color, *full_mp[3..5]), 'MP never reads knockout-grey even at 0'
 end
 
+check 'value_font_color: exactly a quarter is critical, one above is not; a nil max is ordinary' do
+  scene, = battle_at_command(nil)
+  battle = scene.instance_variable_get(:@battle)
+  eq 4, battle.send(:value_font_color, 25, 100, true), 'at exactly max/4: critical'
+  eq 0, battle.send(:value_font_color, 26, 100, true), 'one above max/4: ordinary'
+  eq 5, battle.send(:value_font_color, 0, nil, true), '0 with can_knockout greys before any max check'
+  eq 0, battle.send(:value_font_color, 1, nil, true), 'a nil max never reads critical'
+  eq 0, battle.send(:value_font_color, 1, 0, true), 'a 0 max never reads critical'
+end
+
 check 'the status panel swaps sides with whichever 76px window is showing beside it' do
   battle_mod = RPG2k::Scene::Battle
   # During the top-level Battle/Auto Battle/Escape choice, ported from
