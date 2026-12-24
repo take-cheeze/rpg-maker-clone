@@ -151,6 +151,11 @@ extern "C" int rgss_mouse_x(void);
 extern "C" int rgss_mouse_y(void);
 extern "C" int rgss_mouse_pressed(void);
 
+// Defined in input_bridge.cxx (same gem). Windows virtual keys and the mouse
+// pointer, for the games that call user32.dll.
+extern "C" int rgss_vkey(int vk, bool take);
+extern "C" void rgss_cursor_show(bool shown);
+
 // Defined in audio.cxx (same gem).  Registers the native RGSS::Audio methods
 // and drives the audio backend's per-frame work (a no-op when no backend is
 // installed).
@@ -12297,6 +12302,27 @@ static mrb_value mouse_pressed_m(mrb_state* M, mrb_value) {
   return mrb_bool_value(rgss_mouse_pressed() != 0);
 }
 
+#if !defined(WIO_TERMINAL)
+// RGSS._vkey(vk, take): a Windows virtual key's bits, 1 held, 2 hit since last
+// taken, 4 toggled; nil while no keyboard has sent any key.
+static mrb_value vkey_m(mrb_state* M, mrb_value) {
+  mrb_int vk;
+  mrb_bool take;
+  mrb_get_args(M, "ib", &vk, &take);
+  const int bits =
+      vk < 0 || vk > 255 ? 0 : rgss_vkey(static_cast<int>(vk), take);
+  return bits < 0 ? mrb_nil_value() : mrb_fixnum_value(bits);
+}
+
+// RGSS._show_cursor(shown): the mouse pointer over the window.
+static mrb_value show_cursor_m(mrb_state* M, mrb_value) {
+  mrb_bool shown;
+  mrb_get_args(M, "b", &shown);
+  rgss_cursor_show(shown);
+  return mrb_nil_value();
+}
+#endif
+
 // Where a bridged log line was written: the Ruby file and line, or file =
 // nullptr when the call stack cannot say.
 struct ScriptLocation {
@@ -13606,6 +13632,9 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
                              rgss_ignore_sprite_origin, MRB_ARGS_NONE());
 #if !defined(WIO_TERMINAL)
   mrb_define_module_function(M, m, "_pgothic_widths", rgss_pgothic_widths,
+                             MRB_ARGS_REQ(1));
+  mrb_define_module_function(M, m, "_vkey", vkey_m, MRB_ARGS_REQ(2));
+  mrb_define_module_function(M, m, "_show_cursor", show_cursor_m,
                              MRB_ARGS_REQ(1));
   mrb_define_module_function(M, m, "_split_window_layers",
                              rgss_split_window_layers, MRB_ARGS_REQ(1));

@@ -467,8 +467,50 @@ end
 # tries to use the feature, and even then it degrades to a warning + 0 rather
 # than ending the whole script host over an optional Windows integration.
 assert "Win32API binds without raising and #call degrades to a warning" do
-  api = Win32API.new("user32", "FindWindow", "pp", "l")
-  assert_equal 0, api.call("class", "title")
+  api = Win32API.new("gdi32", "BitBlt", "iiiiiiiii", "l")
+  assert_equal 0, api.call(0, 0, 0, 1, 1, 0, 0, 0, 0)
+end
+
+assert "Win32API answers user32's keys, mouse and window itself" do
+  key = Win32API.new("user32.dll", "GetAsyncKeyState", "i", "i")
+  assert_equal 0, key.call(0x47)
+  RGSS::Input._push(RGSS::Input::C, true)
+  RGSS::Input.update
+  assert_equal(-32_767, key.call(0x0D))
+  RGSS::Input._push(RGSS::Input::C, false)
+  RGSS::Input.update
+  assert_equal 0, key.call(0x0D)
+  state = "\0" * 256
+  assert_equal 1, Win32API.new("user32", "GetKeyboardState", "p", "i").call(state)
+  assert_equal 256, state.bytesize
+  point = "\xFF" * 8
+  window = Win32API.new("user32", "FindWindowA", "pp", "l").call("RGSS Player", 0)
+  assert_equal 1, Win32API.new("user32", "GetCursorPos", "p", "i").call(point)
+  assert_true Win32API.new("user32", "ScreenToClient", "lp", "i").call(window, point) != 0
+  assert_equal [0, 0], point.unpack("l2")
+  assert_equal [-1, 0], [0, 1].map { |show| Win32API.new("user32", "ShowCursor", "i", "i").call(show) }
+  assert_true Win32API.new("kernel32", "GetTickCount", "", "l").call > 0
+end
+
+assert "Win32API reads and writes INI files and converts text" do
+  file = "./win32-ini-test.ini"
+  begin
+    write = Win32API.new("kernel32", "WritePrivateProfileStringA", "pppp", "l")
+    assert_equal 1, write.call("Game", "Title", "\x83\x51", file)
+    assert_equal 1, write.call("Game", "Count", "7", file)
+    title = "\0" * 16
+    read = Win32API.new("kernel32", "GetPrivateProfileStringA", "ppppip", "l")
+    assert_equal 2, read.call("game", "title", "", title, 16, ".\\WIN32-INI-TEST.INI")
+    assert_equal 7, Win32API.new("kernel32", "GetPrivateProfileInt", "ppip", "l").call("Game", "Count", 0, file)
+    wide = "\0" * 8
+    # The Shift_JIS title as UTF-8, by the two calls that scripts make for it.
+    assert_equal 2, Win32API.new("kernel32", "MultiByteToWideChar", "ilpipi", "i").call(0, 0, title, -1, wide, 4)
+    text = "\0" * 8
+    assert_equal 4, Win32API.new("kernel32", "WideCharToMultiByte", "ilpipipp", "i").call(65_001, 0, wide, -1, text, 8, 0, 0)
+    assert_equal "ゲ".bytes, text.bytes[0, 3]
+  ensure
+    File.delete(file) if File.exist?(file)
+  end
 end
 
 class Win32APIFakeHost

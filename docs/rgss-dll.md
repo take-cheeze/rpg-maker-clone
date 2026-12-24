@@ -8,6 +8,17 @@ desktop, by the DLL in a separate host (below).
 arguments and returns its result. The DLL name is matched without its directory, case and `.dll`. This works on
 every platform.
 
+Some Windows functions are built in (`mruby-rpgxp/mrblib/user32.rb`), as is part of two DLLs that many games ship (see
+`TRGSSX.dll` below). A registered block replaces them, as does a host that has the function.
+
+- Keyboard and mouse: `GetAsyncKeyState`, `GetKeyState`, `GetKeyboardState`, `GetCursorPos`, `ScreenToClient`,
+  `ClientToScreen`, `ShowCursor`. Keys are those of a US keyboard. Without a keyboard, an RGSS button stands for its
+  key (C for Enter, B for Escape). The pointer is in game pixels: the window's top left is the screen's.
+- Windows: `FindWindow`, `FindWindowEx`, `GetActiveWindow`, `GetForegroundWindow` and `GetFocus` give one made-up
+  window, always in front; `GetClientRect` and `GetWindowRect` give the game's size.
+- INI files: `GetPrivateProfileString`, `GetPrivateProfileInt`, `WritePrivateProfileString`, in the file's own bytes.
+- `MultiByteToWideChar` and `WideCharToMultiByte` for Shift_JIS and UTF-8, `GetTickCount` and `timeGetTime`.
+
 ## Running a DLL (experimental, Linux and macOS)
 
 [`tools/rgss-dll-host`](../tools/rgss-dll-host/README.md) runs the DLLs under Wine, or in an x86 emulator, and the
@@ -19,7 +30,7 @@ RGSS_DLL_HOST="wine /path/to/rgss-dll-host.exe" RGSS_DLLS=/path/a.dll:/path/b.dl
 ```
 
 `RGSS_DLL_DIR` is the host's working directory, where a DLL looks for its files. Only the DLLs named are called;
-`user32`, `kernel32` and the rest stay stubs. A DLL is native code with your permissions, so only name ones you trust.
+`user32`, `kernel32` and the rest stay as above. A DLL is native code with your permissions, so only name ones you trust.
 
 - Integers and strings are passed. A string is a buffer the function may fill, as bytes, with no conversion.
 - A DLL that draws on a bitmap is handed `bitmap.object_id` and reads RGSS's own memory behind it
