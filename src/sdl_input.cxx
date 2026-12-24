@@ -15,6 +15,8 @@
 // Buffer sinks implemented in mruby-rgss/src/input_bridge.cxx.
 extern "C" void rgss_sdl_input_push(int key, bool press);
 extern "C" void rgss_sdl_mouse_push(int x, int y, bool pressed);
+extern "C" void rgss_sdl_vkey_push(int vk, bool down);
+extern "C" bool rgss_cursor_shown(void);
 extern "C" void rgss_sdl_text_host(void);
 extern "C" void rgss_sdl_text_push(const char* utf8);
 extern "C" void rgss_sdl_wheel_push(int dy);
@@ -213,6 +215,71 @@ int map_key(SDL_Keycode k) {
   }
 }
 
+// The Windows virtual-key code of an SDL keysym on a US keyboard, or 0.
+int windows_vkey(SDL_Keycode k) {
+  if (k >= SDLK_a && k <= SDLK_z)
+    return 'A' + (k - SDLK_a);
+  if (k >= SDLK_0 && k <= SDLK_9)
+    return '0' + (k - SDLK_0);
+  if (k >= SDLK_F1 && k <= SDLK_F12)
+    return 0x70 + (k - SDLK_F1);
+  if (k >= SDLK_KP_1 && k <= SDLK_KP_9)
+    return 0x61 + (k - SDLK_KP_1);
+  static const struct {
+    SDL_Keycode key;
+    int vk;
+  } others[] = {
+      {SDLK_BACKSPACE, 0x08},    {SDLK_TAB, 0x09},
+      {SDLK_RETURN, 0x0D},       {SDLK_KP_ENTER, 0x0D},
+      {SDLK_PAUSE, 0x13},        {SDLK_CAPSLOCK, 0x14},
+      {SDLK_ESCAPE, 0x1B},       {SDLK_SPACE, 0x20},
+      {SDLK_PAGEUP, 0x21},       {SDLK_PAGEDOWN, 0x22},
+      {SDLK_END, 0x23},          {SDLK_HOME, 0x24},
+      {SDLK_LEFT, 0x25},         {SDLK_UP, 0x26},
+      {SDLK_RIGHT, 0x27},        {SDLK_DOWN, 0x28},
+      {SDLK_PRINTSCREEN, 0x2C},  {SDLK_INSERT, 0x2D},
+      {SDLK_DELETE, 0x2E},       {SDLK_LGUI, 0x5B},
+      {SDLK_RGUI, 0x5C},         {SDLK_APPLICATION, 0x5D},
+      {SDLK_KP_0, 0x60},         {SDLK_KP_MULTIPLY, 0x6A},
+      {SDLK_KP_PLUS, 0x6B},      {SDLK_KP_MINUS, 0x6D},
+      {SDLK_KP_PERIOD, 0x6E},    {SDLK_KP_DIVIDE, 0x6F},
+      {SDLK_NUMLOCKCLEAR, 0x90}, {SDLK_SCROLLLOCK, 0x91},
+      {SDLK_LSHIFT, 0xA0},       {SDLK_RSHIFT, 0xA1},
+      {SDLK_LCTRL, 0xA2},        {SDLK_RCTRL, 0xA3},
+      {SDLK_LALT, 0xA4},         {SDLK_RALT, 0xA5},
+      {SDLK_SEMICOLON, 0xBA},    {SDLK_EQUALS, 0xBB},
+      {SDLK_COMMA, 0xBC},        {SDLK_MINUS, 0xBD},
+      {SDLK_PERIOD, 0xBE},       {SDLK_SLASH, 0xBF},
+      {SDLK_BACKQUOTE, 0xC0},    {SDLK_LEFTBRACKET, 0xDB},
+      {SDLK_BACKSLASH, 0xDC},    {SDLK_RIGHTBRACKET, 0xDD},
+      {SDLK_QUOTE, 0xDE},
+  };
+  for (const auto& other : others)
+    if (other.key == k)
+      return other.vk;
+  return 0;
+}
+
+int windows_mouse_vkey(Uint8 button) {
+  switch (button) {
+    case SDL_BUTTON_LEFT:
+      return 0x01;
+    case SDL_BUTTON_RIGHT:
+      return 0x02;
+    case SDL_BUTTON_MIDDLE:
+      return 0x04;
+    case SDL_BUTTON_X1:
+      return 0x05;
+    case SDL_BUTTON_X2:
+      return 0x06;
+    default:
+      return 0;
+  }
+}
+
+// Window pixels in a game pixel (src/sdl_display.cxx's zoom).
+int mouse_zoom = 1;
+
 // Virtual gamepad: SDL touch events mapped to RGSS keys by window zone, so a
 // phone or tablet plays without attached hardware. The left 40% of the window
 // is a *floating* D-pad -- the direction set is read from each drag's offset
@@ -345,15 +412,15 @@ int SDLCALL event_watch(void* /*user*/, SDL_Event* event) {
         return 0;
       }
 #endif
+      rgss_sdl_vkey_push(windows_vkey(event->key.keysym.sym), true);
       key = map_key(event->key.keysym.sym);
       press = true;
       break;
     case SDL_KEYUP:
+      rgss_sdl_vkey_push(windows_vkey(event->key.keysym.sym), false);
       key = map_key(event->key.keysym.sym);
       press = false;
       break;
-    // Pointer -> RGSS mouse state (MV's TouchInput reads it). Coordinates are
-    // window pixels; the SDL backend renders MV 1:1, so they are canvas pixels.
     case SDL_FINGERDOWN:
       vpad_down(event->tfinger);
       return 0;
@@ -363,14 +430,20 @@ int SDLCALL event_watch(void* /*user*/, SDL_Event* event) {
     case SDL_FINGERUP:
       vpad_up(event->tfinger);
       return 0;
+    // Pointer -> RGSS mouse state, in game pixels.
     case SDL_MOUSEMOTION:
-      rgss_sdl_mouse_push(event->motion.x, event->motion.y,
+      SDL_ShowCursor(rgss_cursor_shown() ? SDL_ENABLE : SDL_DISABLE);
+      rgss_sdl_mouse_push(event->motion.x / mouse_zoom,
+                          event->motion.y / mouse_zoom,
                           (event->motion.state & SDL_BUTTON_LMASK) != 0);
       return 0;
     case SDL_MOUSEBUTTONDOWN:
     case SDL_MOUSEBUTTONUP:
+      rgss_sdl_vkey_push(windows_mouse_vkey(event->button.button),
+                         event->type == SDL_MOUSEBUTTONDOWN);
       if (event->button.button == SDL_BUTTON_LEFT)
-        rgss_sdl_mouse_push(event->button.x, event->button.y,
+        rgss_sdl_mouse_push(event->button.x / mouse_zoom,
+                            event->button.y / mouse_zoom,
                             event->type == SDL_MOUSEBUTTONDOWN);
       return 0;
     case SDL_TEXTINPUT:
@@ -390,6 +463,10 @@ int SDLCALL event_watch(void* /*user*/, SDL_Event* event) {
 }
 
 }  // namespace
+
+extern "C" void rgss_sdl_input_zoom(int zoom) {
+  mouse_zoom = zoom > 0 ? zoom : 1;
+}
 
 // Install the SDL keyboard watch. Call once, after the SDL window (and thus
 // SDL) has been initialised.

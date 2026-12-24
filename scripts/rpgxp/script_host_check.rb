@@ -32,6 +32,7 @@
 # With no arguments it scans ./data for directories with Data/Scripts.rxdata.
 # Exits non-zero if any invariant is violated.
 
+require "tmpdir"
 require "zlib"
 require "tmpdir"
 
@@ -175,6 +176,7 @@ load File.join(mrblib, "rgss_library.rb")
 load File.join(mrblib, "win32api_host.rb")
 load File.join(mrblib, "trgssx.rb")
 load File.join(mrblib, "tktk_bitmap.rb")
+load File.join(mrblib, "user32.rb")
 load File.join(mrblib, "script_host.rb")
 
 # The remaining native classes the stock scripts subclass or instantiate at load
@@ -378,6 +380,75 @@ def check_tktk_bitmap(check, bitmap)
   check.call(calls == [[light], [bitmap, 1, 2, light, 0, 0, 8, 8, 3, 255]], "tktk_bitmap draws (#{calls.inspect})")
 end
 
+# The keyboard and mouse of user32.dll, over the keys the SDL backend reports.
+def check_user32(check)
+  keys = { 0x47 => 7, 0x41 => 4 }
+  shown = nil
+  RGSS.define_singleton_method(:_vkey) do |vkey, take|
+    bits = keys.fetch(vkey, 0)
+    keys[vkey] = bits & ~2 if take
+    bits
+  end
+  RGSS.define_singleton_method(:_show_cursor) { |on| shown = on }
+  async = Win32API.new("user32", "GetAsyncKeyState", "i", "i")
+  answers = [async.call(0x47), async.call(0x47), async.call(0x41), Win32API.new("user32", "GetKeyState", "i", "i").call(0x47)]
+  errors = check.call(answers == [-32_767, -32_768, 0, -127], "user32 answers for held, hit and toggled keys (#{answers})")
+  state = "\0" * 256
+  Win32API.new("user32", "GetKeyboardState", "p", "i").call(state)
+  errors += check.call(state.bytesize == 256 && state.getbyte(0x47) == 0x81 && state.getbyte(0x41) == 1,
+                       "GetKeyboardState fills all 256 keys")
+  cursor = Win32API.new("user32", "ShowCursor", "i", "i")
+  errors += check.call([cursor.call(0), shown, cursor.call(1), shown] == [-1, false, 0, true],
+                       "ShowCursor counts, and hides the pointer below zero")
+  # No keyboard: the RGSS buttons stand for their keys.
+  RGSS.define_singleton_method(:_vkey) { |*| nil }
+  buttons = Module.new do
+    def self.press?(key) = key == :C
+    def self.trigger?(key) = key == :C
+  end
+  RGSS.const_set(:Input, buttons)
+  answers = [async.call(0x0D), async.call(0x1B), async.call(0x47)]
+  RGSS.send(:remove_const, :Input)
+  errors + check.call(answers == [-32_767, 0, 0], "a touch pad's C is the Enter key (#{answers})")
+end
+
+# kernel32.dll's INI functions on a real file, and its text conversion.
+def check_kernel32(check)
+  errors = 0
+  Dir.mktmpdir do |dir|
+    File.binwrite("#{dir}/Game.ini", "[Game]\r\nLibrary=RGSS104J.dll\r\n; Title=no\r\nTitle = \"My game\"\r\n\r\n[Keys]\r\nA=12x\r\n")
+    read = lambda do |section, key, size = 32|
+      buffer = "\xFF".b * 32
+      length = Win32API.new("kernel32", "GetPrivateProfileStringA", "ppppip", "i")
+                       .call(section, key, "none", buffer, size, "#{dir}\\GAME.INI")
+      [length, buffer.byteslice(0, length), buffer.getbyte(length), buffer.bytesize]
+    end
+    got = [read.call("game", "TITLE"), read.call("Game", "x"), read.call("Game", "Title", 4), read.call(0, 0), read.call("Game", nil)]
+    errors += check.call(got == [[7, "My game", 0, 32], [4, "none", 0, 32], [3, "My ", 0, 32], [10, "Game\0Keys\0", 0, 32],
+                                 [14, "Library\0Title\0", 0, 32]], "GetPrivateProfileString reads an INI file (#{got})")
+    int = Win32API.new("kernel32", "GetPrivateProfileInt", "ppip", "i")
+    got = [int.call("Keys", "A", 5, "#{dir}/Game.ini"), int.call("Keys", "B", 5, "#{dir}/Game.ini"), int.call("Keys", "B", 5, "#{dir}/none.ini")]
+    errors += check.call(got == [12, 5, 5], "GetPrivateProfileInt reads a number, or the default (#{got})")
+    write = Win32API.new("kernel32", "WritePrivateProfileString", "pppp", "i")
+    [["Game", "Title", "New"], %w[Game Full 1], ["Game", "Library", nil], ["Keys", nil, nil], %w[Window X 3]].each do |args|
+      write.call(*args, "#{dir}/game.ini")
+    end
+    text = File.binread("#{dir}/Game.ini")
+    errors += check.call(text == "[Game]\r\n; Title=no\r\nTitle=New\r\nFull=1\r\n\r\n[Window]\r\nX=3\r\n",
+                         "WritePrivateProfileString changes, adds and removes (#{text.inspect})")
+  end
+  wide = "\0" * 16
+  to = Win32API.new("kernel32", "MultiByteToWideChar", "ilpipi", "i")
+  from = Win32API.new("kernel32", "WideCharToMultiByte", "ilpipipp", "i")
+  size = to.call(65_001, 0, "aあ😀", -1, 0, 0)
+  to.call(65_001, 0, "aあ😀", -1, wide, 8)
+  back = "\0" * 16
+  length = from.call(65_001, 0, wide, -1, back, 16, nil, nil)
+  errors + check.call(size == 5 && wide.unpack("v5") == [0x61, 0x3042, 0xD83D, 0xDE00, 0] && length == 9 &&
+                      back.byteslice(0, 8) == "aあ😀".b && to.call(65_001, 0, "abc", -1, wide, 2) == 0,
+                      "text goes to UTF-16 and back (#{size}, #{wide.unpack('v8')}, #{length})")
+end
+
 # Project-independent: the RGSS standard library the player supplies
 # (mruby-rpgxp/mrblib/rgss_library.rb). Driven against the fake native classes at
 # the top of this file, so the *behaviour* a game's own engine depends on —
@@ -404,7 +475,7 @@ def check_rgss_library
   errors += check.call(name.call == "hi" && name.Call.nil?, "Win32API returns a 'p' export as a String, null as nil")
   errors += check.call(Win32API.new("my", "Neg", "", "l").call == -1, "Win32API's integer result is signed")
   errors += check.call(Win32API.new("my", "Crash", "", "l").call == 0, "a faulted call answers 0")
-  unserved = Win32API.new("user32", "GetAsyncKeyState", "i", "i")
+  unserved = Win32API.new("user32", "GetScrollPos", "i", "i")
   errors += check.call(unserved.call(1) == 0 && unserved.call(1) == 0 && sent.size == 6,
                        "a function no host has is asked for once (#{sent.size} requests)")
   errors += check.call(Win32API.new("my", "Gone", "", "l").call == 0, "a host that is not there leaves the stub")
@@ -431,6 +502,8 @@ def check_rgss_library
                        "a changed argument and the extension's exception come back (#{raised.inspect}, #{shout})")
   Win32API::Host.transport = nil
   errors += check_trgssx(check)
+  errors += check_user32(check)
+  errors += check_kernel32(check)
 
   viewport = RGSS::Viewport.new(RGSS::Rect.new(0, 0, 640, 480))
   sprite = RPG::Sprite.new(viewport)

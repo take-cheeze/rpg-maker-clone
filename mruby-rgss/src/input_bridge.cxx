@@ -42,11 +42,10 @@ extern "C" void rgss_sdl_input_push(int key, bool press) {
 }
 
 // --- mouse ------------------------------------------------------------------
-// The latest pointer position (in game/window pixels — the SDL window backend
-// renders the game 1:1 at MV's resolution, which is the only maker that reads
-// the mouse) and left-button state. Written by the SDL event watch, read on the
-// interpreter thread. Only current state is kept — consumers (e.g. MV's
-// TouchInput) derive their own trigger/press timing — so no queue is needed.
+// The latest pointer position (in game pixels) and left-button state. Written
+// by the SDL event watch, read on the interpreter thread. Only current state is
+// kept — consumers (e.g. MV's TouchInput) derive their own trigger/press timing
+// — so no queue is needed.
 namespace {
 int g_mouse_x = 0;
 int g_mouse_y = 0;
@@ -68,6 +67,68 @@ extern "C" int rgss_mouse_y(void) {
 }
 extern "C" int rgss_mouse_pressed(void) {
   return g_mouse_pressed ? 1 : 0;
+}
+
+// --- Windows virtual keys ---------------------------------------------------
+// Every key and mouse button by its Windows virtual-key code, for the games
+// whose scripts ask Windows for keys RGSS::Input does not name
+// (mruby-rpgxp/mrblib/user32.rb).
+namespace {
+constexpr int kVkeyHeld = 1;
+constexpr int kVkeyHit = 2;  // pressed since it was last taken
+constexpr int kVkeyToggled = 4;
+constexpr int kVkShift = 0x10;
+constexpr int kVkLeftShift = 0xA0;  // left/right pairs of Shift, Ctrl and Alt
+constexpr int kVkRightAlt = 0xA5;
+constexpr int kVkLastButton = 6;
+unsigned char g_vkeys[256] = {};
+bool g_vkeys_seen = false;
+bool g_cursor_shown = true;
+
+void vkey_set(int vk, bool down) {
+  unsigned char& key = g_vkeys[vk];
+  if (!down)
+    key &= ~kVkeyHeld;
+  else if (!(key & kVkeyHeld))
+    key = (key ^ kVkeyToggled) | kVkeyHeld | kVkeyHit;
+}
+}  // namespace
+
+// Called from the executable's SDL event watch, auto-repeat excluded.
+extern "C" void rgss_sdl_vkey_push(int vk, bool down) {
+  if (vk <= 0 || vk > 255)
+    return;
+  if (vk > kVkLastButton)
+    g_vkeys_seen = true;
+  vkey_set(vk, down);
+  if (vk >= kVkLeftShift && vk <= kVkRightAlt) {
+    const int pair = (vk - kVkLeftShift) & ~1;
+    vkey_set(kVkShift + pair / 2,
+             (g_vkeys[kVkLeftShift + pair] | g_vkeys[kVkLeftShift + pair + 1]) &
+                 kVkeyHeld);
+  }
+}
+
+// The key's bits above; `take` forgets that it was hit. -1 for a key while no
+// keyboard has sent any: the caller then has RGSS::Input alone to go by.
+extern "C" int rgss_vkey(int vk, bool take) {
+  if (vk <= 0 || vk > 255)
+    return 0;
+  if (vk > kVkLastButton && !g_vkeys_seen)
+    return -1;
+  const int bits = g_vkeys[vk];
+  if (take)
+    g_vkeys[vk] &= ~kVkeyHit;
+  return bits;
+}
+
+// The mouse pointer's visibility, which the SDL event watch applies.
+extern "C" void rgss_cursor_show(bool shown) {
+  g_cursor_shown = shown;
+}
+
+extern "C" bool rgss_cursor_shown(void) {
+  return g_cursor_shown;
 }
 
 // --- typed text and wheel ---------------------------------------------------
