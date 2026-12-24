@@ -46,6 +46,12 @@ MRuby::Gem::Specification.new('mruby-rpg2k') do |spec|
     spec.rbfiles << "#{dir}/mrblib_limited/map_tts_off.rb"
   end
 
+  # The Maniac Patch, for which wio has no flash to spare.
+  if build.name == 'wio'
+    spec.rbfiles -= ["#{dir}/mrblib/game/maniac.rb"]
+    spec.rbfiles << "#{dir}/mrblib_limited/maniac_off.rb"
+  end
+
   # RPG_RT's own F9 debug menu (Switch/Variable browser, the chipset
   # passability editor, the whole-map viewer) and the matching
   # --rpg2k_map_editor/--rpg2k_chipset_editor CLI dev tools are gated behind

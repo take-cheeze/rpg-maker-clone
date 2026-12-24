@@ -234,7 +234,7 @@ REWRITES = {
         expect_lines: 15, digest: '9c963eb49c92e9e7' },
       { first: '      def drive_wait',
         last: '      end', # def drive_wait's own `end`
-        expect_lines: 9, digest: 'bafc122e97611cf2' },
+        expect_lines: 9, digest: 'eb52ae46cab930f6' },
       { first: '      def party_leader',
         last: '      end', # def party_leader's own `end`
         expect_lines: 4, digest: 'bbbd0119410c2397' },
@@ -449,7 +449,7 @@ REWRITES = {
 ' }, # drive_shop_list
       { old: '            drive_wait
 ',
-        new: '            (@wait_timer = frames_from_tenths(@interpreter.wait_frames) if @wait_timer.nil?; if @wait_timer <= 0
+        new: '            (@wait_timer = @interpreter.wait_exact || frames_from_tenths(@interpreter.wait_frames) if @wait_timer.nil?; if @wait_timer <= 0
           @wait_timer = nil
           @interpreter.resume
         else
