@@ -353,6 +353,7 @@ end
 # (win32api_host.rb).
 class Win32API
   @handlers = {}
+  @fallbacks = {}
 
   class << self
     # A Ruby stand-in for one function of a DLL: the block gets the call's arguments and returns its result.
@@ -362,6 +363,15 @@ class Win32API
 
     def handler(dllname, funcname)
       @handlers["#{key(dllname)}.#{funcname}"]
+    end
+
+    # The engine's own stand-in, for when neither the game nor a host answers.
+    def fallback(dllname, funcname, &block)
+      @fallbacks["#{key(dllname)}.#{funcname}"] = block
+    end
+
+    def built_in(dllname, funcname)
+      @fallbacks["#{key(dllname)}.#{funcname}"]
     end
 
     # "System\\Input.DLL" -> "input"
@@ -386,6 +396,9 @@ class Win32API
     # win32api_host.rb, which only desktop builds carry.
     value = respond_to?(:hosted_call, true) ? hosted_call(args) : UNSERVED
     return value unless value == UNSERVED
+
+    built_in = Win32API.built_in(@dllname, @funcname)
+    return built_in.call(*args) if built_in
 
     RGSS.warn_stub("Win32API #{@dllname}.#{@funcname}")
     0
@@ -1008,7 +1021,8 @@ module RPG
     # left the screen is thrown back to a random spot above it.
     def update
       return if @type == 0
-      1.upto(@max) do |i|
+      # A Float in RGSS's own scripts: Game_Screen's weather_max is (power + 1) * 4.0.
+      1.upto(@max.to_i) do |i|
         sprite = @sprites[i]
         break if sprite.nil?
         case @type

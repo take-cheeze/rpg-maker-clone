@@ -78,7 +78,7 @@ class RPG2k
       TILE_NONE = -32_768
 
       # One live map event's full per-frame state: identity/paging fields set once by #build_event, plus render/movement
-      # fields updated every real frame (#animate_event/#step_event/#walk_slide_step/...).
+      # fields updated every real frame (#animate_event/#act_event/#walk_slide_step/...).
       #
       # The flags and small numbers share @bits, and the fields only some events ever get (a flash, a forced route)
       # are made on first write: every full event pays for each ivar slot, whether it is set or not.
@@ -101,7 +101,7 @@ class RPG2k
         F_MOVING = 8
         F_JUMPING = 16
         F_COMMANDS_READ = 32
-        F_CROSSED = 64 # #step_event's touch-trigger edge tracking
+        F_CROSSED = 64 # #act_event's touch-trigger edge tracking
         LAYER_SHIFT = 7
         ANIM_SHIFT = 11
         PATTERN_SHIFT = 15
@@ -217,6 +217,50 @@ class RPG2k
         def page
           p = @page
           p.is_a?(LCF::Array2D) ? p.peek(id)[:pages].peek(@page_number) : p
+        end
+
+        # The first tests of Scene::Map#step_events, for an event that is not +busy+-held: at rest, and its wait (counted
+        # down here) over. An earlier frame's crossing is forgotten whatever the answer (see #act_event).
+        def step_due?(busy)
+          @bits &= ~F_CROSSED
+          return false if busy
+          tick = @tick
+          if tick & 63 < TILE
+            ch = @char
+            return false if @bits & F_JUMPING != 0 || disp_x != ch.x || disp_y != ch.y
+          end
+          @tick = tick - (1 << 18)
+          @tick >> 18 <= 0
+        end
+
+        # Whether #animate_event has nothing to do but say so: at rest, on an animation type that only plays while the
+        # event slides.
+        CONTINUOUS_TYPES = (1 << Game::EventGraphic::CONTINUOUS) | (1 << Game::EventGraphic::FIXED_CONTINUOUS) |
+                           (1 << Game::EventGraphic::SPIN)
+
+        def animation_idle?
+          return false if @tick & 63 < TILE || (CONTINUOUS_TYPES >> ((@bits >> ANIM_SHIFT) & 15)) & 1 != 0
+          @bits &= ~F_MOVING
+          true
+        end
+
+        # The state #store_event_draw_sig works from but for the graphic's name, as five numbers of +buf+ from +at+
+        # (RAW_SIG): the drawn bits, the slide, and the character.
+        DRAWN_BITS = ~(F_COMMANDS_READ | F_CROSSED | F_GUARDED)
+
+        def store_drawn(buf, at)
+          ch = @char
+          buf[at] = @bits & DRAWN_BITS
+          buf[at + 1] = @tick & 63
+          buf[at + 2] = @disp
+          buf[at + 3] = ch.bits
+          buf[at + 4] = ch.y * 0x10000 + ch.x
+        end
+
+        def drawn_as?(buf, at)
+          ch = @char
+          buf[at] == @bits & DRAWN_BITS && buf[at + 3] == ch.bits && buf[at + 1] == @tick & 63 &&
+            buf[at + 2] == @disp && buf[at + 4] == ch.y * 0x10000 + ch.x
         end
 
         # LAZY_COMMANDS: the page's command list, decoded on the first read. Most events are never run or asked
@@ -806,6 +850,7 @@ class RPG2k
         # @started_auto clear.
         @auto_once = {}
         RGSS::Profiler.section(:"map.transition.common_events") { @common = Game::CommonEvent.load(@db) }
+        @auto_common_idle = nil # the switches' revision no auto-start common event could start under
         # The adapter that lets move routes / autonomous movement query the map
         # (@rng is built at the top of #initialize).
         RGSS::Profiler.section(:"map.transition.world") do
@@ -978,8 +1023,8 @@ class RPG2k
         @drawn_oy = nil
         @drawn_party_y = nil
         @event_draw_sigs = nil
-        @tiles_uses_abf = nil
-        @tiles_uses_cf = nil
+        @tiles_uses_abf = 0
+        @tiles_uses_cf = 0
         @tiles_abf = nil
         @tiles_cf = nil
         @tiles_tx = nil
@@ -990,8 +1035,6 @@ class RPG2k
         @tiles_chipset_bmp = nil
         @drawn_compact_revision = nil
         @compact_view = nil
-        @event_draw_order = nil
-        @event_draw_order_src = nil
         @event_src_rect = nil
         @bush_part_rect = nil
         @void = nil
@@ -2436,11 +2479,13 @@ class RPG2k
         record_compact_positions unless @compact_recorded
       end
 
-      # What #record_map_event_positions stores for a live event in one small Integer: its packed position (22 bits)
-      # and its route's cursor + 1 (8 bits), 0 for no route. nil when either does not fit.
+      # What #record_map_event_positions stores for a live event in one small Integer: its tile and facing (22 bits)
+      # and its route's cursor + 1 (8 bits), 0 for no route. nil when one of them does not fit.
       def recorded_mark(ch, route)
-        pos = Game::State.pack_position(ch.x, ch.y, ch.direction)
-        return nil unless pos.is_a?(Integer)
+        x = ch.x
+        y = ch.y
+        return nil if x < 0 || x > 511 || y < 0 || y > 511
+        pos = x | (y << 9) | (ch.direction << 18)
         return pos unless route
         cursor = route.cursor
         cursor.is_a?(Integer) && cursor >= 0 && cursor < 255 ? pos | ((cursor + 1) << 22) : nil
@@ -3375,10 +3420,16 @@ class RPG2k
       # frame) but is still skipped within a frame so distinct auto-starts
       # cascade. Parallel processes are driven separately by #step_parallels.
       def start_autostart
-        ev = @events.find do |e|
-          e.trigger == TRIGGER_AUTO_START && e.commands &&
-            !@started_auto[e.id] &&
-            !(e.guarded && @auto_once[e.id])
+        ev = nil
+        evs = @events
+        i = 0
+        while i < evs.size
+          e = evs[i]
+          i += 1
+          next unless e.trigger == TRIGGER_AUTO_START && e.commands && !@started_auto[e.id] &&
+                      !(e.guarded && @auto_once[e.id])
+          ev = e
+          break
         end
         if ev
           @started_auto[ev.id] = true
@@ -3389,13 +3440,19 @@ class RPG2k
           return
         end
 
+        # With none started yet this frame, only a switch can change that none may start.
+        switches = @state.switches.revision
+        return if @auto_common_idle == switches
         # The list is the last test: reading it decodes it (LAZY_COMMON_EVENTS).
         ce = @common.find do |c|
           c.trigger == Game::CommonEvent::AUTO_START &&
             common_gate_open?(c) && !@started_common[c.id] &&
             c.commands
         end
-        return unless ce
+        unless ce
+          @auto_common_idle = switches if @started_common.empty?
+          return
+        end
         @started_common[ce.id] = true
         @active_event = nil # a common event has no "this event" map character
         @interpreter.start(ce.commands)
@@ -4955,15 +5012,23 @@ class RPG2k
       def step_events(allow_trigger = true)
         # A plain while loop instead of #each avoids allocating a Proc+env for
         # the block on every single frame. Safe without a defensive #dup
-        # (unlike #step_parallels' own loop): #step_event only sets up the
+        # (unlike #step_parallels' own loop): #act_event only sets up the
         # interpreter via #start_event, it never drives it, so no command --
         # Erase Event included -- can run synchronously here to shrink
         # @events mid-loop.
+        #
+        # An event fired this frame holds the rest -- except when this is the "keep moving during the message" pass,
+        # which is *always* called while busy (that is the point). Only an event that acts can make the scene busy.
         i = 0
-        size = @events.size
+        evs = @events
+        size = evs.size
+        busy = allow_trigger && event_busy? ? true : false
         while i < size
-          step_event(@events[i], allow_trigger)
+          e = evs[i]
           i += 1
+          next unless e.step_due?(busy)
+          act_event(e, allow_trigger)
+          busy = event_busy? ? true : false if allow_trigger
         end
       end
 
@@ -4996,38 +5061,22 @@ class RPG2k
         status
       end
 
-      def step_event(e, allow_trigger = true)
-        # Cleared unconditionally, before any early return, so a crossing
-        # recognised on some earlier frame (see #move_autonomous /
-        # #player_intended_target) never lingers into a later frame where
-        # this event does not even attempt a move -- #step_movement must
-        # only ever see this true for a refusal decided *this* frame.
-        e.crossed_hero_this_frame = false
-        # An event fired earlier this frame; hold the rest -- except when this
-        # is the "keep moving during the message" pass, which is *always*
-        # called while busy (that is the point) and must not immediately bail.
-        return if allow_trigger && event_busy?
-        # Still gliding to the tile the *previous* decision picked -- hold off
-        # on a new one. Real RPG_RT only resumes counting its own stop_count
-        # (this port's move_timer, inverted) once `IsStopping()` -- i.e. once
-        # UpdateMovement has landed the character on its destination tile --
-        # so the Move Frequency wait runs entirely *after* a step finishes,
-        # never overlapping it (`Game_Character::Update`: `if (IsStopping())
-        # { ... UpdateNextMovementAction ... }`, and `UpdateMovement` calls
-        # `SetStopCount(0)` every frame a character is mid-step). Without this
-        # gate, a high Move Frequency (paced by #EVENT_MOVE_DELAY, as low as 1
-        # frame at frequency 8) fires a fresh move decision long before a slow
-        # Move Speed's own multi-frame glide (#walk_slide_step) finishes,
-        # snapping the event's logical tile forward every single frame --
-        # visibly far faster than its Move Speed says it should travel, on
-        # any event whose frequency-to-speed ratio makes that possible. The
-        # player's own step input already refuses a new step the same way
-        # (`return nil if @moving`, `#step_movement`) -- events had no
-        # equivalent.
-        return if event_sliding?(e)
+      # The rest of a step for an event MapEventState#step_due? let through. That test clears the crossing flag before
+      # anything else, so a crossing recognised on some earlier frame (see #move_autonomous / #player_intended_target)
+      # never lingers into a later frame where the event does not even attempt a move -- #step_movement must only ever
+      # see it true for a refusal decided *this* frame.
+      #
+      # It also holds an event still gliding to the tile the *previous* decision picked. Real RPG_RT only resumes
+      # counting its own stop_count (this port's move_timer, inverted) once `IsStopping()` -- i.e. once UpdateMovement
+      # has landed the character on its destination tile -- so the Move Frequency wait runs entirely *after* a step
+      # finishes, never overlapping it (`Game_Character::Update`: `if (IsStopping()) { ... UpdateNextMovementAction
+      # ... }`, and `UpdateMovement` calls `SetStopCount(0)` every frame a character is mid-step). Without this gate, a
+      # high Move Frequency (paced by #EVENT_MOVE_DELAY, as low as 1 frame at frequency 8) fires a fresh move decision
+      # long before a slow Move Speed's own multi-frame glide (#walk_slide_step) finishes, snapping the event's logical
+      # tile forward every single frame -- visibly far faster than its Move Speed says it should travel. The player's
+      # own step input already refuses a new step the same way (`return nil if @moving`, `#step_movement`).
+      def act_event(e, allow_trigger)
         ch = e.char
-        e.move_timer -= 1
-        return if e.move_timer > 0
         forced = e.forced_route
         # A forced route (from a Move Event) is paced by its own frequency when
         # one was given, otherwise by the page's; it overrides page movement.
@@ -5097,10 +5146,12 @@ class RPG2k
         # #animate_event only advances an event's own slide/animation
         # counters, it never touches @events itself.
         i = 0
-        size = @events.size
+        evs = @events
+        size = evs.size
         while i < size
-          animate_event(@events[i])
+          e = evs[i]
           i += 1
+          animate_event(e) unless e.animation_idle?
         end
       end
 
@@ -6456,7 +6507,7 @@ class RPG2k
           # Frequency Up/Down sub-command inside that
           # route must not go on pacing the vehicle once control reverts,
           # only for the duration of the route that issued it -- the same
-          # rule #step_event already applies to a Move Event's own forced
+          # rule #act_event already applies to a Move Event's own forced
           # route.
           orig = @vehicle_orig_freq.delete(type)
           ch.move_frequency = orig if orig
@@ -6645,7 +6696,7 @@ class RPG2k
         forced_movement_done?
       end
 
-      # Pace and advance one event's forced route, mirroring step_event's forced
+      # Pace and advance one event's forced route, mirroring #act_event's forced
       # branch (used only while waiting on Proceed With Movement).
       def step_forced_event(e)
         ch = e.char
@@ -12769,7 +12820,10 @@ class RPG2k
 
       # Number of scalar fields #store_event_draw_sig writes per event -- see
       # its comment for what each one is.
-      EVENT_DRAW_SIG_FIELDS = 3
+      EVENT_DRAW_SIG_FIELDS = 8
+      # RAW_SIG: the fields after the signature's own hold the event's state they were worked out from
+      # (MapEventState#store_drawn).
+      RAW_SIG = 3
 
       # Writes event `e`'s current draw signature into the flat `buf` at
       # `base..base + EVENT_DRAW_SIG_FIELDS - 1`, covering exactly what
@@ -12809,6 +12863,7 @@ class RPG2k
         buf[base] = ch.graphic_name
         buf[base + 1] = state
         buf[base + 2] = pos
+        e.store_drawn(buf, base + RAW_SIG)
         changed
       end
 
@@ -12820,8 +12875,11 @@ class RPG2k
         unless @event_draw_sigs && @event_draw_sigs.size == needed
           @event_draw_sigs = Array.new(needed)
         end
-        @events.each_with_index do |e, i|
-          store_event_draw_sig(e, @event_draw_sigs, i * EVENT_DRAW_SIG_FIELDS)
+        evs = @events
+        i = 0
+        while i < evs.size
+          store_event_draw_sig(evs[i], @event_draw_sigs, i * EVENT_DRAW_SIG_FIELDS)
+          i += 1
         end
       end
 
@@ -12845,9 +12903,21 @@ class RPG2k
           return true
         end
         dirty = false
-        @events.each_with_index do |e, i|
-          base = i * EVENT_DRAW_SIG_FIELDS
-          dirty = true if store_event_draw_sig(e, @event_draw_sigs, base)
+        sigs = @event_draw_sigs
+        evs = @events
+        i = 0
+        base = 0
+        while i < evs.size
+          e = evs[i]
+          # An event in the state its signature was worked out from still has it: what else a signature reads (the
+          # party's row, the tiles and their terrain) recomposes the layers before this is asked. A nil part always
+          # reads as changed.
+          unless sigs[base].equal?(e.char.graphic_name) && e.drawn_as?(sigs, base + RAW_SIG) &&
+                 sigs[base + 1] && sigs[base + 2]
+            dirty = true if store_event_draw_sig(e, sigs, base)
+          end
+          base += EVENT_DRAW_SIG_FIELDS
+          i += 1
         end
         dirty
       end
@@ -12870,8 +12940,8 @@ class RPG2k
       # steps ten times a second.
       def tile_cache_valid?(first_tx, first_ty, abf, cf)
         tile_cells_valid?(first_tx, first_ty) &&
-          (!@tiles_uses_abf || @tiles_abf == abf) &&
-          (!@tiles_uses_cf || @tiles_cf == cf)
+          (@tiles_uses_abf == 0 || @tiles_abf == abf) &&
+          (@tiles_uses_cf == 0 || @tiles_cf == cf)
       end
 
       def tile_cells_valid?(first_tx, first_ty)
@@ -12889,18 +12959,21 @@ class RPG2k
         @tiles_built = false
       end
 
-      # Record whether this tile ties the grid to one of the animation inputs.
-      def note_anim_input(id)
+      # Count cell value +id+ in (+by+ 1) or out (-1) of the cells that move with one of the animation inputs, which
+      # is what #tile_cache_valid? consults rather than assuming every map animates.
+      def note_anim_input(id, by)
         case Game::ChipsetLayout.anim_input(id)
-        when :abf then @tiles_uses_abf = true
-        when :cf  then @tiles_uses_cf = true
+        when :abf then @tiles_uses_abf += by
+        when :cf  then @tiles_uses_cf += by
         end
       end
 
       # Take the animation the next compose draws at, refilling the cells
       # first when what they hold changed.
       def rebuild_tile_cache(first_tx, first_ty, abf, cf)
-        fill_tile_cells(first_tx, first_ty) unless tile_cells_valid?(first_tx, first_ty)
+        unless tile_cells_valid?(first_tx, first_ty) || scroll_tile_cells(first_tx, first_ty)
+          fill_tile_cells(first_tx, first_ty)
+        end
         @tiles_abf = abf
         @tiles_cf = cf
       end
@@ -12915,22 +12988,78 @@ class RPG2k
       # Read the visible tiles of the map into @tile_cells, on whole-tile
       # boundaries (the scroll remainder is applied when they are drawn).
       def fill_tile_cells(first_tx, first_ty)
-        # Whether anything held moves with the animation columns/frames, which
-        # is what #tile_cache_valid? consults rather than assuming every map
-        # animates.
-        @tiles_uses_abf = false
-        @tiles_uses_cf = false
-        cells = (@tile_cells ||= RGSS::Table.new(COLS, ROWS, TILE_PLANES))
-        ry = 0
-        while ry < ROWS
-          rx = 0
-          while rx < COLS
+        @tiles_uses_abf = 0
+        @tiles_uses_cf = 0
+        @tile_cells ||= RGSS::Table.new(COLS, ROWS, TILE_PLANES)
+        fill_cell_block(0, COLS, 0, ROWS, first_tx, first_ty)
+        @tiles_built = true
+        @tiles_tx = first_tx
+        @tiles_ty = first_ty
+        @tiles_map = @map
+        @tiles_revision = @map.revision
+        @tiles_chipset = @chipset
+        @tiles_chipset_bmp = @chipset_bmp
+      end
+
+      # Move the cells to a view starting at tile (+first_tx+, +first_ty+) and read only the rows and columns that
+      # came into it. False, with nothing changed, when more than the view's place differs from what the cells hold.
+      def scroll_tile_cells(first_tx, first_ty)
+        return false unless @tiles_built && tile_cells_valid?(@tiles_tx, @tiles_ty)
+        dx = first_tx - @tiles_tx
+        dy = first_ty - @tiles_ty
+        # (past half the view a refill reads about as much)
+        return false if dx.abs > COLS / 2 || dy.abs > ROWS / 2
+
+        # The rows that leave, then the columns that leave the rows that stay.
+        drop_cell_block(0, COLS, dy > 0 ? 0 : ROWS + dy, dy > 0 ? dy : ROWS)
+        stay0 = dy > 0 ? dy : 0
+        stay1 = dy > 0 ? ROWS : ROWS + dy
+        drop_cell_block(dx > 0 ? 0 : COLS + dx, dx > 0 ? dx : COLS, stay0, stay1)
+        @tile_cells._shift(dx, dy)
+        # The same two blocks, on the other side.
+        fill_cell_block(0, COLS, dy > 0 ? ROWS - dy : 0, dy > 0 ? ROWS : -dy, first_tx, first_ty)
+        kept0 = dy > 0 ? 0 : -dy
+        kept1 = dy > 0 ? ROWS - dy : ROWS
+        fill_cell_block(dx > 0 ? COLS - dx : 0, dx > 0 ? COLS : -dx, kept0, kept1, first_tx, first_ty)
+        @tiles_tx = first_tx
+        @tiles_ty = first_ty
+        true
+      end
+
+      # Take columns +x0+...+x1+ of rows +y0+...+y1+ out of the animated cells' counts.
+      def drop_cell_block(x0, x1, y0, y1)
+        # (counts already at 0 have nothing to give back)
+        return if @tiles_uses_abf == 0 && @tiles_uses_cf == 0
+        cells = @tile_cells
+        ry = y0
+        while ry < y1
+          rx = x0
+          while rx < x1
+            p = 0
+            while p < TILE_PLANES
+              id = cells[rx, ry, p]
+              note_anim_input id, -1 if id != TILE_NONE
+              p += 1
+            end
+            rx += 1
+          end
+          ry += 1
+        end
+      end
+
+      # Read columns +x0+...+x1+ of rows +y0+...+y1+ of the view starting at tile (+first_tx+, +first_ty+).
+      def fill_cell_block(x0, x1, y0, y1, first_tx, first_ty)
+        cells = @tile_cells
+        ry = y0
+        while ry < y1
+          ty = first_ty + ry
+          rx = x0
+          while rx < x1
             tx = first_tx + rx
-            ty = first_ty + ry
-            lower = @map.lower(tx, ty)
+            lower = tile_cell_id(@map.lower(tx, ty))
             upper = @map.upper(tx, ty)
-            note_anim_input lower
-            cells[rx, ry, 0] = tile_cell_id(lower)
+            note_anim_input lower, 1 if lower != TILE_NONE
+            cells[rx, ry, 0] = lower
             # Nothing to draw for the two "no upper tile here" ids -- the
             # reserved blank chip the upper layer is almost entirely made of,
             # and a raw 0. Only the upper layer may skip them: on the lower
@@ -12939,7 +13068,6 @@ class RPG2k
               cells[rx, ry, 1] = TILE_NONE
               cells[rx, ry, 2] = TILE_NONE
             else
-              note_anim_input upper
               # Only a starred ("above hero") upper tile belongs in the buffer
               # that composites over the player/events -- see
               # Game::ChipSet#elevated? and its ABOVE_BIT comment. An unstarred
@@ -12950,21 +13078,15 @@ class RPG2k
               # masking them outright.
               # The colour-block fallback draws no cells (#draw_tile_colors).
               above = @chipset_bmp ? @chipset.elevated?(upper) : false
-              cells[rx, ry, 1] = above ? TILE_NONE : tile_cell_id(upper)
-              cells[rx, ry, 2] = above ? tile_cell_id(upper) : TILE_NONE
+              upper = tile_cell_id(upper)
+              note_anim_input upper, 1 if upper != TILE_NONE
+              cells[rx, ry, 1] = above ? TILE_NONE : upper
+              cells[rx, ry, 2] = above ? upper : TILE_NONE
             end
             rx += 1
           end
           ry += 1
         end
-
-        @tiles_built = true
-        @tiles_tx = first_tx
-        @tiles_ty = first_ty
-        @tiles_map = @map
-        @tiles_revision = @map.revision
-        @tiles_chipset = @chipset
-        @tiles_chipset_bmp = @chipset_bmp
       end
 
       # Fallback with no chipset image: solid colour blocks keyed by tile id,
@@ -13008,33 +13130,85 @@ class RPG2k
       # A translucent page is blitted at half opacity. Events with no graphic
       # (empty CharSet name and no tile substitution) draw nothing.
       def draw_events(cam_x, cam_y)
-        ordered = event_draw_order
+        collect_live_draws cam_x, cam_y
+        live = @live_draws
+        keys = @live_draw_keys
         i = 0
-        size = ordered.size
+        size = live.size
         # The compact records are already in (y, x, id) order: merge them in.
-        # COMPACT_ROWS: only the records of the rows #compact_in_view? can pass; the others draw nothing.
+        # COMPACT_ROWS: only the records of the rows a CharSet frame can be seen from; the others draw nothing.
         recs = @compact
         s = compact_row_bound(cam_y - TILE + 1)
         n = compact_row_bound(cam_y + ROWS * TILE + TILE)
+        # A frame stands DRAW_SIDE pixels to each side of its tile.
+        left = cam_x - TILE - DRAW_SIDE
+        right = cam_x + COLS * TILE + DRAW_SIDE
         while s < n
-          if recs[s >> CCHUNK_SHIFT].getbyte((s & CCHUNK_MASK) * CREC + C_FLAGS) & CF_GONE == 0
-            # (a record out of view draws nothing, wherever it sorts)
-            if compact_in_view?(s, cam_x, cam_y)
-              while i < size && !compact_drawn_before?(s, ordered[i])
-                draw_event ordered[i], cam_x, cam_y
+          c = recs[s >> CCHUNK_SHIFT]
+          b = (s & CCHUNK_MASK) * CREC
+          x = c.getbyte(b + C_X) | (c.getbyte(b + C_X + 1) << 8)
+          px = x * TILE
+          if px > left && px < right && (flags = c.getbyte(b + C_FLAGS)) & CF_GONE == 0
+            y = c.getbyte(b + C_Y) | (c.getbyte(b + C_Y + 1) << 8)
+            if i < size
+              key = y * 0x10000 + x
+              while i < size && (keys[i] < key || (keys[i] == key && live[i].id < cu16(c, b)))
+                draw_event live[i], cam_x, cam_y
                 i += 1
               end
-              draw_compact s, cam_x, cam_y
             end
+            draw_compact s, c, b, flags, x, y, cam_x, cam_y
           end
           s += 1
         end
         while i < size
-          draw_event ordered[i], cam_x, cam_y
+          draw_event live[i], cam_x, cam_y
           i += 1
         end
+        live.clear # (it must not keep an event of a map that is gone)
         @drawn_compact_revision = @compact_revision
-        ordered
+      end
+      DRAW_SIDE = 4
+
+      # Fills @live_draws with the live events that may be seen, in the order they are drawn: by (y, x, id), y and x as
+      # one number each in @live_draw_keys. An event at rest is tested by its tile, by the reach of a CharSet frame
+      # (DRAW_SIDE to each side and TILE above); one that slides or jumps is left to #draw_event_charset's own test.
+      def collect_live_draws(cam_x, cam_y)
+        live = (@live_draws ||= [])
+        keys = (@live_draw_keys ||= [])
+        live.clear
+        keys.clear
+        left = cam_x - TILE - DRAW_SIDE
+        right = cam_x + COLS * TILE + DRAW_SIDE
+        top = cam_y - TILE
+        bottom = cam_y + ROWS * TILE + TILE
+        evs = @events
+        n = evs.size
+        i = 0
+        while i < n
+          e = evs[i]
+          i += 1
+          ch = e.char
+          x = ch.x
+          y = ch.y
+          if e.move_count >= TILE
+            px = x * TILE
+            next if px <= left || px >= right
+            py = y * TILE
+            next if py <= top || py >= bottom
+          end
+          key = y * 0x10000 + x
+          j = live.size
+          live.push(e)
+          keys.push(key)
+          while j > 0 && (keys[j - 1] > key || (keys[j - 1] == key && live[j - 1].id > e.id))
+            keys[j] = keys[j - 1]
+            live[j] = live[j - 1]
+            j -= 1
+          end
+          keys[j] = key
+          live[j] = e
+        end
       end
 
       # The first record whose tile's top is at pixel +py+ or below: the records are sorted by y (a record keeps
@@ -13053,47 +13227,43 @@ class RPG2k
         lo
       end
 
-      # Whether record +slot+ sorts before +e+ in #event_draw_order.
-      def compact_drawn_before?(slot, e)
-        c = crec(@compact, slot)
-        b = coff(slot)
-        y = cu16(c, b + C_Y)
-        ey = e.char.y
-        return y < ey unless y == ey
-        x = cu16(c, b + C_X)
-        ex = e.char.x
-        return x < ex unless x == ex
-        cu16(c, b) < e.id
-      end
-
-      # #draw_event for record +slot+: at rest, not animating and never flashed, so what #draw_event_charset would
-      # work out is in the record. A tile graphic goes through #compact_view.
-      def draw_compact(slot, cam_x, cam_y)
-        c = crec(@compact, slot)
-        b = coff(slot)
+      # #draw_event for record +slot+, at +b+ of chunk +c+ on tile (+tx+, +ty+): at rest, not animating and never
+      # flashed, so what #draw_event_charset would work out is in the record. A tile graphic goes through
+      # #compact_view.
+      def draw_compact(slot, c, b, flags, tx, ty, cam_x, cam_y)
         name_slot = c.getbyte(b + C_NAME)
         name = name_slot == 0 ? nil : @compact_names[name_slot - 1]
         return draw_event(compact_view(slot), cam_x, cam_y) if name.nil? || name.empty?
 
-        tx = cu16(c, b + C_X)
-        ty = cu16(c, b + C_Y)
         dx = tx * TILE - cam_x - (Game::CharSet::WIDTH - TILE) / 2
         dy = ty * TILE - cam_y - (Game::CharSet::HEIGHT - TILE)
         return if dx >= COLS * TILE || dx + Game::CharSet::WIDTH <= 0 ||
                   dy >= ROWS * TILE || dy + Game::CharSet::HEIGHT <= 0
-        flags = c.getbyte(b + C_FLAGS)
         layer = flags & CF_LAYER
         # (#event_target_buffer)
         bmp = layer == 2 || (layer == 1 && ty >= @state.y) ? @upper_bmp : @lower_bmp
         return unless bmp
         charset = event_charset(name)
         return unless charset
-        index = cu16(c, b + C_INDEX) & 255 # (as Game::Character keeps it)
-        src = (@event_src_rect ||= Rect.new(0, 0, 0, 0))
-        src.set(Game::CharSet.frame_x(index, c.getbyte(b + C_ANIM) >> 4),
-                Game::CharSet.frame_y(index, c.getbyte(b + C_DIR) & 15), Game::CharSet::WIDTH, Game::CharSet::HEIGHT)
+        # The frame's rect, set again only when the frame is another: neighbours often show the same one.
+        index = c.getbyte(b + C_INDEX) # (its low byte, as Game::Character keeps it)
+        pattern = c.getbyte(b + C_ANIM) >> 4
+        dir = c.getbyte(b + C_DIR) & 15
+        frame = index | (pattern << 8) | (dir << 12)
+        src = @compact_src_rect
+        unless src && @compact_src_frame == frame
+          src = (@compact_src_rect ||= Rect.new(0, 0, 0, 0))
+          src.set(Game::CharSet.frame_x(index, pattern), Game::CharSet.frame_y(index, dir),
+                  Game::CharSet::WIDTH, Game::CharSet::HEIGHT)
+          @compact_src_frame = frame
+        end
+        opacity = flags & CF_TRANSLUCENT != 0 ? 128 : 255
         bush = layer == 1 ? Game::CharSet.bush_pixels(bush_depth_at(tx, ty)) : 0
-        blt_bushed bmp, dx, dy, charset, src, flags & CF_TRANSLUCENT != 0 ? 128 : 255, bush
+        if bush <= 0
+          bmp.blt dx, dy, charset, src, opacity
+        else
+          blt_bushed bmp, dx, dy, charset, src, opacity, bush
+        end
       end
 
       # A scratch MapEventState showing record +slot+ as #build_event_at would build it, for #draw_event only: it is
@@ -13122,57 +13292,6 @@ class RPG2k
         name_slot = c.getbyte(b + C_NAME)
         ch.set_graphic(name_slot == 0 ? nil : @compact_names[name_slot - 1], cu16(c, b + C_INDEX))
         v
-      end
-
-      # @events sorted by (y, x, id), kept from the last frame and re-sorted by
-      # a stable insertion sort, which is linear while events do not pass each
-      # other: sort_by built two Arrays per event per frame. @events is only
-      # replaced or shrunk (#erase_event), so its identity and size say when
-      # the kept order is stale.
-      def event_draw_order
-        order = @event_draw_order
-        unless order && @event_draw_order_src.equal?(@events) && order.size == @events.size
-          order = @event_draw_order = @events.dup
-          @event_draw_order_src = @events
-        end
-        i = 1
-        size = order.size
-        while i < size
-          e = order[i]
-          j = i - 1
-          while j >= 0 && event_drawn_after?(order[j], e)
-            order[j + 1] = order[j]
-            j -= 1
-          end
-          order[j + 1] = e
-          i += 1
-        end
-        order
-      end
-
-      # Whether +a+ sorts after +b+ in #event_draw_order.
-      def event_drawn_after?(a, b)
-        ay = a.char.y
-        by = b.char.y
-        return ay > by unless ay == by
-        ax = a.char.x
-        bx = b.char.x
-        return ax > bx unless ax == bx
-        a.id > b.id
-      end
-
-      # Whether a compact event's graphic can reach the layer bitmaps: its tile
-      # (it never moves) against the view, by the reach of a CharSet frame,
-      # which stands 4 pixels to each side of the tile and 16 above it. A big
-      # map's events are nearly all off the screen, and each costs its view,
-      # its frame and its bush depth otherwise.
-      def compact_in_view?(slot, cam_x, cam_y)
-        c = crec(@compact, slot)
-        b = coff(slot)
-        x = cu16(c, b + C_X) * TILE - cam_x
-        return false if x <= -TILE - 4 || x >= COLS * TILE + 4
-        y = cu16(c, b + C_Y) * TILE - cam_y
-        y > -TILE && y < ROWS * TILE + TILE
       end
 
       def draw_event(e, cam_x, cam_y)

@@ -182,6 +182,18 @@ module RGSS
       @data[x + y * @xsize + z * @xsize * @ysize] = v
     end
     def clear_writes; @writes = 0; end
+    def _shift(dx, dy)
+      old = @data.dup
+      @zsize.times do |z|
+        @ysize.times do |y|
+          @xsize.times do |x|
+            next unless (x + dx).between?(0, @xsize - 1) && (y + dy).between?(0, @ysize - 1)
+            @data[x + y * @xsize + z * @xsize * @ysize] = old[x + dx + (y + dy) * @xsize + z * @xsize * @ysize]
+          end
+        end
+      end
+      self
+    end
   end
 
   # A readable colour (the real Color stub above swallows its args); get_pixel
@@ -6229,6 +6241,163 @@ check 'a rebuild gives an event that stays on its page the state a new build wou
                 event_id].map { |f| [f, now.char.send(f)] }
   end
   eq snapshots[1], snapshots[0], 'field by field'
+end
+
+check 'the tile cells after a scroll are the ones a full read gives, animated tiles counted' do
+  rng = Random.new(3)
+  w = 60
+  h = 50
+  layout = Game::ChipsetLayout
+  # water, animated, terrain, plain and (past every block) no tile at all
+  lowers = [0, 1000, 2046, layout::BLOCK_C, layout::BLOCK_C + 50, 4000, layout::BLOCK_E, layout::BLOCK_E + 7, 9_999]
+  uppers = [layout::BLOCK_F, layout::BLOCK_F, layout::BLOCK_F + 3, layout::BLOCK_F + 9, 0]
+  scene = new_scene({}, player: [0, 0])
+  map = Game::Map.new(1, OpenStruct.new(width: w, height: h, chipset_id: 1, events: {},
+                                        lower_layer: Array.new(w * h) { lowers[rng.rand(lowers.size)] },
+                                        upper_layer: Array.new(w * h) { uppers[rng.rand(uppers.size)] }))
+  scene.instance_variable_set(:@map, map)
+  table = lambda do
+    t = scene.instance_variable_get(:@tile_cells)
+    cells = (0...t.zsize).flat_map { |z| (0...t.ysize).flat_map { |y| (0...t.xsize).map { |x| t[x, y, z] } } }
+    [cells, scene.instance_variable_get(:@tiles_uses_abf), scene.instance_variable_get(:@tiles_uses_cf),
+     scene.instance_variable_get(:@tiles_tx), scene.instance_variable_get(:@tiles_ty)]
+  end
+  x = 10
+  y = 10
+  scene.send(:fill_tile_cells, x, y)
+  scrolled = 0
+  300.times do |n|
+    # (a view past the map's edges holds no tiles there)
+    x = (x + rng.rand(rng.rand(4) == 0 ? 25 : 3) * [1, -1][rng.rand(2)]).clamp(-6, w)
+    y = (y + rng.rand(rng.rand(4) == 0 ? 20 : 3) * [1, -1][rng.rand(2)]).clamp(-6, h)
+    if scene.send(:scroll_tile_cells, x, y)
+      scrolled += 1
+      got = table.call
+      scene.send(:fill_tile_cells, x, y)
+      eq table.call, got, "move #{n} to (#{x}, #{y})"
+    else
+      scene.send(:fill_tile_cells, x, y)
+    end
+  end
+  ok scrolled > 200, "most moves are scrolls (#{scrolled})"
+  map.substitute_tile(0, lowers[0], lowers[1])
+  ok !scene.send(:scroll_tile_cells, x + 1, y), 'not over tiles that changed'
+end
+
+check "an event's step and animation tests answer as the rules they stand for" do
+  rng = Random.new(9)
+  pg = page(trigger: 0)
+  pg.move_type = Game::MoveType::RANDOM
+  scene = new_scene({ 1 => event(2, 2, pg) }, player: [5, 4])
+  e = event_hashes(scene)[1]
+  graphic = Game::EventGraphic
+  2000.times do |n|
+    e.move_count = rng.rand(3) == 0 ? 16 : rng.rand(16)
+    e.set_disp(2 + rng.rand(2), 2 + rng.rand(2))
+    e.jumping = rng.rand(4) == 0
+    e.moving = rng.rand(2) == 0
+    e.anim_type = rng.rand(6)
+    e.anim_count = rng.rand(200)
+    e.base_dir = 6
+    timer = rng.rand(5) - 1
+    e.move_timer = timer
+    e.crossed_hero_this_frame = rng.rand(2) == 0
+    busy = rng.rand(4) == 0
+    sliding = scene.send(:event_sliding?, e)
+    due = e.step_due?(busy)
+    held = busy || sliding
+    eq !held && timer - 1 <= 0, due, "step #{n}: due"
+    eq held ? timer : timer - 1, e.move_timer, "step #{n}: the wait"
+    ok !e.crossed_hero_this_frame, "step #{n}: the crossing is forgotten"
+
+    before = [e.move_count, e.anim_count, e.base_dir, e.move_timer, e.jumping, e.anim_type]
+    moving = e.moving
+    idle = e.animation_idle?
+    eq e.move_count >= 16 && !graphic.continuous?(e.anim_type), idle, "step #{n}: idle"
+    eq idle ? false : moving, e.moving, "step #{n}: moving"
+    eq before, [e.move_count, e.anim_count, e.base_dir, e.move_timer, e.jumping, e.anim_type], "step #{n}: no more"
+  end
+end
+
+check 'an event is found changed exactly when its draw signature is (RAW_SIG)' do
+  rng = Random.new(11)
+  events = (1..6).to_h do |id|
+    pg = page(trigger: 0)
+    pg.move_type = Game::MoveType::RANDOM
+    [id, event(id % 6, id % 5, pg)]
+  end
+  scene = new_scene(events, player: [3, 2], bush_depth: 2)
+  evs = scene.instance_variable_get(:@events)
+  scene.send(:store_event_draw_sigs)
+  fields = RPG2k::Scene::Map::EVENT_DRAW_SIG_FIELDS
+  signature = lambda do
+    buf = Array.new(evs.size * fields)
+    evs.each_with_index { |e, i| scene.send(:store_event_draw_sig, e, buf, i * fields) }
+    buf.each_slice(fields).map { |f| f.first(3) }
+  end
+  scene.instance_variable_set(:@drawn_compact_revision, scene.instance_variable_get(:@compact_revision))
+  before = signature.call
+  dirtied = 0
+  600.times do |n|
+    e = evs[rng.rand(evs.size)]
+    ch = e.char
+    case rng.rand(14)
+    when 0 then ch.x = rng.rand(6)
+    when 1 then ch.y = rng.rand(5)
+    when 2 then ch.direction = [2, 4, 6, 8][rng.rand(4)]
+    when 3 then ch.set_graphic(%w[a b][rng.rand(2)], rng.rand(8))
+    when 4 then e.move_count = rng.rand(17)
+    when 5 then e.set_disp(rng.rand(6), rng.rand(5))
+    when 6 then e.jumping = rng.rand(2) == 0
+    when 7 then e.moving = rng.rand(2) == 0
+    when 8 then e.anim_phase = rng.rand(4)
+    when 9 then e.anim_type = rng.rand(6)
+    when 10 then e.translucent = rng.rand(2) == 0
+    when 11 then e.layer = rng.rand(3)
+    when 12 then e.move_timer = rng.rand(90)
+    when 13 then e.crossed_hero_this_frame = rng.rand(2) == 0
+    end
+    after = signature.call
+    changed = before != after
+    dirtied += 1 if changed
+    eq changed, scene.send(:events_dirty?), "step #{n}"
+    before = after
+  end
+  ok dirtied > 100 && dirtied < 500, "both answers were asked for (#{dirtied})"
+end
+
+check 'the live events that can be seen are drawn in (y, x, id) order, and no visible one is left out' do
+  rng = Random.new(5)
+  events = (1..40).to_h do |id|
+    pg = page(trigger: 0)
+    pg.move_type = Game::MoveType::RANDOM
+    [id, event(0, 0, pg)]
+  end
+  scene = new_scene(events, player: [0, 0])
+  evs = scene.instance_variable_get(:@events)
+  w = RPG2k::Scene::Map::COLS * 16
+  h = RPG2k::Scene::Map::ROWS * 16
+  50.times do |n|
+    evs.each do |e|
+      e.char.x = rng.rand(60)
+      e.char.y = rng.rand(45)
+      e.set_disp(e.char.x + rng.rand(3) - 1, e.char.y)
+      e.move_count = rng.rand(3) == 0 ? rng.rand(16) : 16
+    end
+    cam_x = rng.rand(500)
+    cam_y = rng.rand(400)
+    scene.send(:collect_live_draws, cam_x, cam_y)
+    got = scene.instance_variable_get(:@live_draws).map(&:id)
+    eq got.sort_by { |id| e = evs[id - 1]; [e.char.y, e.char.x, id] }, got, "round #{n}: in order"
+    seen = evs.select do |e|
+      dx = scene.send(:event_pixel_x, e) - cam_x - 4
+      dy = scene.send(:event_pixel_y, e) - cam_y - 16
+      dx < w && dx + 24 > 0 && dy < h && dy + 32 > 0
+    end
+    eq [], seen.map(&:id) - got, "round #{n}: every visible event"
+    rest = got.select { |id| evs[id - 1].move_count >= 16 }
+    eq [], rest - seen.map(&:id), "round #{n}: no event at rest that cannot be seen"
+  end
 end
 
 # A map's event table as the file holds it: { id => [x, y, [page fields, ...]] }, each page a Hash of its fields with

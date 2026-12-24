@@ -100,6 +100,7 @@ module RGSS
       @disposed = false
     end
     def font; @font ||= Font.new; end
+    def text_size(text); Rect.new(0, 0, text.size * 10, 20); end
     def draw_text(*args); @texts << args; end
     def fill_rect(*); end
     def blt(*); end
@@ -172,6 +173,7 @@ load File.join(mrblib, "rgss_data.rb")
 load File.join(mrblib, "rgssad.rb")
 load File.join(mrblib, "rgss_library.rb")
 load File.join(mrblib, "win32api_host.rb")
+load File.join(mrblib, "trgssx.rb")
 load File.join(mrblib, "script_host.rb")
 
 # The remaining native classes the stock scripts subclass or instantiate at load
@@ -340,6 +342,29 @@ def check_run_defines_top_level
   0
 end
 
+# TRGSSX.dll's text without a host (mruby-rpgxp/mrblib/trgssx.rb), called the way KGC's script calls the DLL.
+def check_trgssx(check)
+  errors = 0
+  bitmap = RGSS::Bitmap.new(64, 32)
+  font = Struct.new(:color).new(RGSS::Color.new(1, 2, 3))
+  drawn = []
+  bitmap.define_singleton_method(:font) { font }
+  bitmap.define_singleton_method(:_draw_text) { |*args| drawn << [font.color.red, *args] }
+  info = [bitmap.object_id, 64, 32].pack("l!3")
+  draw = Win32API.new("TRGSSX", "DrawTextFastA", "pllllpplpll", "l")
+  colors = [0xFFC8_0000, 0, 0xFF00_0000, 0].pack("l!4")
+  result = draw.call(info, 4, 5, 60, 20, "hi", nil, 22, colors, 1, 0x20)
+  errors += check.call(result == 0 && drawn.size == 5 && drawn[0] == [0, 4, 4, 60, 20, "hi", 1] &&
+                       drawn[4] == [200, 4, 5, 60, 20, "hi", 1] && font.color.red == 1,
+                       "TRGSSX's framed text is drawn around, then over (#{result}, #{drawn.inspect})")
+  size = [0, 0].pack("l!2")
+  Win32API.new("TRGSSX", "GetTextSizeA", "pppllp", "l").call(info, "abc", nil, 22, 0, size)
+  errors += check.call(size.unpack("l!2") == [30, 20], "TRGSSX's text size is the bitmap's (#{size.unpack('l!2')})")
+  errors += check.call(draw.call([12_345, 1, 1].pack("l!3"), 0, 0, 1, 1, "x", nil, 22, colors, 0, 0) == -1,
+                       "text on a bitmap nobody asked the id of is refused")
+  errors
+end
+
 # Project-independent: the RGSS standard library the player supplies
 # (mruby-rpgxp/mrblib/rgss_library.rb). Driven against the fake native classes at
 # the top of this file, so the *behaviour* a game's own engine depends on —
@@ -392,6 +417,7 @@ def check_rgss_library
   errors += check.call(raised == "from the extension" && shout == "AB" && sent[4] == "M 4660 1 o1:m:0 n s6162 o2:o:3\n",
                        "a changed argument and the extension's exception come back (#{raised.inspect}, #{shout})")
   Win32API::Host.transport = nil
+  errors += check_trgssx(check)
 
   viewport = RGSS::Viewport.new(RGSS::Rect.new(0, 0, 640, 480))
   sprite = RPG::Sprite.new(viewport)

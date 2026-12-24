@@ -182,6 +182,33 @@ __attribute__((always_inline)) inline uint16_t over_565(uint32_t p,
   return mix_word_565(p, c2, mix);
 }
 
+// `n` RGB565 pixels under one source pixel at `mix`, as over_565 gives each:
+// every channel's sum is below 2^16, so eight pixels go at a time.
+inline void fill_over_565(uint16_t* d, int32_t n, uint32_t p, uint32_t mix) {
+  if (mix == 0)
+    return;
+  if (mix == 255) {
+    std::fill_n(d, n, to565(p));
+    return;
+  }
+  typedef uint16_t V8 __attribute__((vector_size(16)));
+  const uint16_t inv = static_cast<uint16_t>(255 - mix);
+  const uint16_t r = static_cast<uint16_t>(((p >> 19) & 0x1F) * mix);
+  const uint16_t g = static_cast<uint16_t>(((p >> 10) & 0x3F) * mix);
+  const uint16_t b = static_cast<uint16_t>(((p >> 3) & 0x1F) * mix);
+  for (; n >= 8; n -= 8, d += 8) {
+    V8 v;
+    std::memcpy(&v, d, sizeof v);
+    const V8 vr = ((v >> 11) * inv + r) >> 8;
+    const V8 vg = (((v >> 5) & 0x3F) * inv + g) >> 8;
+    const V8 vb = ((v & 0x1F) * inv + b) >> 8;
+    v = (vr << 11) | (vg << 5) | vb;
+    std::memcpy(d, &v, sizeof v);
+  }
+  for (; n > 0; --n, ++d)
+    *d = mix_word_565(p, *d, mix);
+}
+
 // One row of `n` pixels of `f` (RGB888 or ARGB8888) at `opa` over RGB565 or
 // ARGB8888 pixels: lv_draw_sw_blend_image_to_rgb565 / _to_argb8888 with no
 // mask.
