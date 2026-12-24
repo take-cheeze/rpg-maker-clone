@@ -1,6 +1,7 @@
 /* What translated code (translate.rb) and the host share. */
 #ifndef DYNRPG_AOT_H
 #define DYNRPG_AOT_H
+#include <math.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -14,22 +15,43 @@ typedef struct {
   uint32_t old, size;
 } AotWrite;
 
+/* The x87 registers as translated code works on them, by physical number. */
+typedef struct {
+  double st[8];
+  uint32_t top, sw, cw;
+  uint32_t written; /* a bit for each register that was set */
+  uint32_t big;     /* a register may hold an integer a double cannot */
+} AotFpu;
+
+struct FPU;
+
 typedef struct {
   uint32_t* r; /* the CPU's eight registers */
   uint32_t eflags;
-  uint8_t* physical;     /* guest memory */
-  const uint32_t* pages; /* guest page -> physical page, 0 if unmapped */
-  uint32_t delta;        /* how far the DLL was moved */
-  uint32_t count;        /* instructions the block completed */
-  uint32_t undefined;    /* flags it left undefined */
-  uint8_t* written;      /* set for each physical page stored to */
-  AotWrite* log;         /* null unless checking */
+  uint8_t* physical; /* guest memory */
+  /* Per guest page, what to add to an address in it for where that is here.
+   * AOT_NONE leaves the access to the interpreter: unmapped, or a store to
+   * translated code. */
+  const uintptr_t* loads;
+  const uintptr_t* stores;
+  uint32_t delta;     /* how far the DLL was moved */
+  uint32_t count;     /* instructions the run completed */
+  int32_t budget;     /* blocks it may still go on to; 1 stops after one */
+  uint32_t undefined; /* flags it left undefined */
+  uint8_t* written;   /* set for each physical page stored to */
+  AotWrite* log;      /* null unless checking */
   uint32_t logged;
+  struct FPU* core_fpu;
+  uint32_t fpu_loaded; /* `fpu` is what counts, not core_fpu */
+  AotFpu fpu;
 } Aot;
 
+#define AOT_NONE 1
+
 typedef struct {
-  uint32_t rva;
-  uint32_t (*run)(Aot*); /* returns where to go on */
+  uint32_t rva, size;
+  uint32_t (*run)(Aot*, uint32_t entry); /* returns where to go on */
+  uint32_t entry;                        /* which of run's blocks this is */
 } AotBlock;
 
 typedef struct {
@@ -50,15 +72,15 @@ uint32_t aot_ip(struct CPUI386* cpu);
 void aot_set_ip(struct CPUI386* cpu, uint32_t ip);
 /* Where the instruction that raised starts. */
 uint32_t aot_fault_ip(struct CPUI386* cpu);
+struct FPU* aot_core_fpu(struct CPUI386* cpu);
 
-/* Null for what a block leaves to the interpreter: unmapped, or split across
- * pages. */
-static inline uint8_t* aot_at(Aot* a, uint32_t address, uint32_t size) {
-  const uint32_t page = a->pages[address >> 12];
-  if (!page || (address & 0xFFF) + size > 0x1000)
-    return 0;
-  return a->physical + (size_t)page * 0x1000 + (address & 0xFFF);
-}
+/* Between the core's x87 registers and translated code's. */
+void aot_fpu_load(struct FPU* from, AotFpu* to);
+void aot_fpu_store(struct FPU* to, const AotFpu* from);
+/* The core's whole x87 state, for going back to it. */
+#define AOT_FPU_STATE 1024
+void aot_fpu_save(const struct FPU* fpu, void* state);
+void aot_fpu_restore(struct FPU* fpu, const void* state);
 
 static inline uint32_t aot_load(const uint8_t* at, uint32_t size) {
   uint32_t value = 0;
@@ -66,57 +88,157 @@ static inline uint32_t aot_load(const uint8_t* at, uint32_t size) {
   return value;
 }
 
-static inline void aot_store(Aot* a,
-                             uint8_t* at,
-                             uint32_t value,
-                             uint32_t size) {
-  if (a->log) {
-    AotWrite* w = &a->log[a->logged++];
-    w->at = at;
-    w->old = aot_load(at, size);
-    w->size = size;
+/* Out of the way: only checking logs. */
+void aot_log(Aot* a, uint8_t* at, uint32_t size);
+
+/* What a function of translated code (one or more blocks) starts and ends
+ * with. Everything it works on is in locals, which the compiler can keep in
+ * registers; nothing else reads the CPU's state meanwhile. */
+#define AOT_ENTER                                                        \
+  uint32_t r0 = a->r[0], r1 = a->r[1], r2 = a->r[2], r3 = a->r[3],       \
+           r4 = a->r[4], r5 = a->r[5], r6 = a->r[6], r7 = a->r[7];       \
+  AotF f = aot_unpack(a->eflags);                                        \
+  uint8_t* const physical = a->physical;                                 \
+  uint8_t* const written = a->written;                                   \
+  const uintptr_t* const loads = a->loads;                               \
+  const uintptr_t* const stores = a->stores;                             \
+  const uint32_t delta = a->delta;                                       \
+  const int logging = a->log != 0;                                       \
+  int32_t budget = a->budget;                                            \
+  uint32_t ip, n = 0, u = 0, at = 0;                                     \
+  (void)physical, (void)written, (void)loads, (void)stores, (void)delta, \
+      (void)logging;
+
+#define AOT_LEAVE                                         \
+  a->r[0] = r0, a->r[1] = r1, a->r[2] = r2, a->r[3] = r3; \
+  a->r[4] = r4, a->r[5] = r5, a->r[6] = r6, a->r[7] = r7; \
+  a->eflags = aot_pack(a->eflags, f);                     \
+  a->budget = budget;                                     \
+  a->count = n;                                           \
+  a->undefined = u;                                       \
+  return ip;
+
+/* The same for x87: x0..x7 are the registers counted from `base`, and `depth`
+ * is where the top is among them. The translator knows every block's depth, so
+ * that a stack slot is a plain variable. */
+#define AOT_X87_ENTER(offset)                                            \
+  if (!a->fpu_loaded) {                                                  \
+    aot_fpu_load(a->core_fpu, &a->fpu);                                  \
+    a->fpu_loaded = 1;                                                   \
+  }                                                                      \
+  const uint32_t base = a->fpu.top - (offset);                           \
+  double x0 = a->fpu.st[base & 7], x1 = a->fpu.st[(base + 1) & 7],       \
+         x2 = a->fpu.st[(base + 2) & 7], x3 = a->fpu.st[(base + 3) & 7], \
+         x4 = a->fpu.st[(base + 4) & 7], x5 = a->fpu.st[(base + 5) & 7], \
+         x6 = a->fpu.st[(base + 6) & 7], x7 = a->fpu.st[(base + 7) & 7]; \
+  uint32_t sw = a->fpu.sw, cw = a->fpu.cw, depth = 0, w = 0;             \
+  const uint32_t big = a->fpu.big;                                       \
+  (void)big;
+
+#define AOT_X87_LEAVE                                                 \
+  a->fpu.st[base & 7] = x0, a->fpu.st[(base + 1) & 7] = x1;           \
+  a->fpu.st[(base + 2) & 7] = x2, a->fpu.st[(base + 3) & 7] = x3;     \
+  a->fpu.st[(base + 4) & 7] = x4, a->fpu.st[(base + 5) & 7] = x5;     \
+  a->fpu.st[(base + 6) & 7] = x6, a->fpu.st[(base + 7) & 7] = x7;     \
+  a->fpu.written |= (w << (base & 7) | w >> (8 - (base & 7))) & 0xFF; \
+  a->fpu.top = (base + depth) & 7, a->fpu.sw = sw, a->fpu.cw = cw;
+
+/* Where a function can stop: nearly every access can, so an exit is only the
+ * number of one of these. */
+typedef struct {
+  uint32_t target;
+  uint16_t undefined;
+  uint8_t count, depth;
+} AotExit;
+
+#define EXIT(number) \
+  {                  \
+    at = number;     \
+    goto away;       \
   }
-  memcpy(at, &value, size);
-  a->written[(size_t)(at - a->physical) >> 12] = 1;
+
+/* Finds an address here; 0 for what a block leaves to the interpreter, which
+ * includes accesses split across pages. */
+#define LOAD_AT(p, address, size) aot_at(loads, &p, address, size)
+#define STORE_AT(p, address, size) aot_at(stores, &p, address, size)
+static inline int aot_at(const uintptr_t* table,
+                         uint8_t** p,
+                         uint32_t address,
+                         uint32_t size) {
+  const uintptr_t offset = table[address >> 12];
+  if (offset == AOT_NONE || (address & 0xFFF) > 0x1000 - size)
+    return 0;
+  *p = (uint8_t*)(offset + address);
+  return 1;
 }
 
-/* Flags are kept apart so that the compiler drops the ones nobody reads. */
+#define STORING(at, size)           \
+  if (__builtin_expect(logging, 0)) \
+    aot_log(a, at, size);           \
+  written[(size_t)((at) - physical) >> 12] = 1
+
+#define STORE(at, value, size)     \
+  do {                             \
+    const uint32_t stored = value; \
+    STORING(at, size);             \
+    memcpy(at, &stored, size);     \
+  } while (0)
+
+/* The functions that set flags take `live`, those anything may still read: the
+ * interpreter can take over at nearly every instruction, so the compiler cannot
+ * tell. The others are left as they were.
+ *
+ * Flags as what they are worked out from, so that one nobody reads costs
+ * nothing: zf is zr == 0, sf and of are the top bits of sr and ov, pf is the
+ * parity of pr's low byte and af is bit 4 of ax. Only cf is itself. */
 typedef struct {
-  uint32_t cf, pf, af, zf, sf, of;
+  uint32_t cf, pr, ax, zr, sr, ov;
 } AotF;
 
+#define AOT_PF (!__builtin_parity(f.pr & 0xFF))
+#define AOT_ZF (f.zr == 0)
+#define AOT_SF (f.sr >> 31)
+#define AOT_OF (f.ov >> 31)
+
 static inline AotF aot_unpack(uint32_t e) {
-  AotF f = {e & 1, e >> 2 & 1, e >> 4 & 1, e >> 6 & 1, e >> 7 & 1, e >> 11 & 1};
+  AotF f = {e & 1, ~e >> 2 & 1, e, ~e & 0x40, e << 24, e << 20};
   return f;
 }
 
 static inline uint32_t aot_pack(uint32_t e, AotF f) {
-  return (e & ~0x8D5u) | f.cf | f.pf << 2 | f.af << 4 | f.zf << 6 | f.sf << 7 |
-         f.of << 11;
+  return (e & ~0x8D5u) | f.cf | (uint32_t)AOT_PF << 2 | (f.ax & 0x10) |
+         (uint32_t)AOT_ZF << 6 | AOT_SF << 7 | AOT_OF << 11;
 }
 
 static inline uint32_t aot_mask(int bits) {
   return 0xFFFFFFFFu >> (32 - bits);
 }
 
-static inline void aot_result(AotF* f, uint32_t r, int bits) {
-  f->zf = r == 0;
-  f->sf = r >> (bits - 1) & 1;
-  f->pf = !__builtin_parity(r & 0xFF);
+static inline void aot_result(AotF* f, uint32_t r, int bits, uint32_t live) {
+  if (live & 0x40)
+    f->zr = r;
+  if (live & 4)
+    f->pr = r;
+  if (live & 0x80)
+    f->sr = r << (32 - bits);
 }
 
 static inline uint32_t aot_add(AotF* f,
                                uint32_t x,
                                uint32_t y,
                                uint32_t carry,
-                               int bits) {
+                               int bits,
+                               uint32_t live) {
   const uint32_t mask = aot_mask(bits);
   const uint64_t wide = (uint64_t)(x & mask) + (y & mask) + carry;
   const uint32_t r = (uint32_t)wide & mask;
-  f->cf = (uint32_t)(wide >> bits) & 1;
-  f->af = (x ^ y ^ r) >> 4 & 1;
-  f->of = (~(x ^ y) & (x ^ r)) >> (bits - 1) & 1;
-  aot_result(f, r, bits);
+  if (live & 1)
+    f->cf = (uint32_t)(wide >> bits) & 1;
+  if (live & 0x10)
+    f->ax = x ^ y ^ r;
+  if (live & 0x800)
+    f->ov = (~(x ^ y) & (x ^ r)) << (32 - bits);
+  aot_result(f, r, bits, live);
   return r;
 }
 
@@ -124,67 +246,214 @@ static inline uint32_t aot_sub(AotF* f,
                                uint32_t x,
                                uint32_t y,
                                uint32_t borrow,
-                               int bits) {
+                               int bits,
+                               uint32_t live) {
   const uint32_t mask = aot_mask(bits);
-  const uint64_t wide = (uint64_t)(x & mask) - (y & mask) - borrow;
-  const uint32_t r = (uint32_t)wide & mask;
-  f->cf = (uint32_t)(wide >> 63);
-  f->af = (x ^ y ^ r) >> 4 & 1;
-  f->of = ((x ^ y) & (x ^ r)) >> (bits - 1) & 1;
-  aot_result(f, r, bits);
+  const uint32_t r = (x - y - borrow) & mask;
+  if (live & 1)
+    f->cf = (uint64_t)(x & mask) < (uint64_t)(y & mask) + borrow;
+  if (live & 0x10)
+    f->ax = x ^ y ^ r;
+  if (live & 0x800)
+    f->ov = ((x ^ y) & (x ^ r)) << (32 - bits);
+  aot_result(f, r, bits, live);
   return r;
 }
 
-static inline uint32_t aot_logic(AotF* f, uint32_t r, int bits) {
+static inline uint32_t aot_logic(AotF* f, uint32_t r, int bits, uint32_t live) {
   r &= aot_mask(bits);
-  f->cf = f->of = f->af = 0;
-  aot_result(f, r, bits);
+  if (live & 1)
+    f->cf = 0;
+  if (live & 0x800)
+    f->ov = 0;
+  if (live & 0x10)
+    f->ax = 0;
+  aot_result(f, r, bits, live);
   return r;
 }
 
-static inline uint32_t aot_shl(AotF* f, uint32_t x, uint32_t n, int bits) {
+static inline uint32_t aot_shl(AotF* f,
+                               uint32_t x,
+                               uint32_t n,
+                               int bits,
+                               uint32_t live) {
   x &= aot_mask(bits);
   n &= 31;
   if (!n)
     return x;
   const uint32_t r = (x << n) & aot_mask(bits);
-  f->cf = n <= (uint32_t)bits ? x >> (bits - n) & 1 : 0;
-  f->of = (r >> (bits - 1) ^ f->cf) & 1;
-  aot_result(f, r, bits);
+  if (live & 1)
+    f->cf = n <= (uint32_t)bits ? x >> (bits - n) & 1 : 0;
+  if (live & 0x800)
+    f->ov = (r >> (bits - 1) ^ (n <= (uint32_t)bits ? x >> (bits - n) & 1 : 0))
+            << 31;
+  aot_result(f, r, bits, live);
   return r;
 }
 
-static inline uint32_t aot_shr(AotF* f, uint32_t x, uint32_t n, int bits) {
+static inline uint32_t aot_shr(AotF* f,
+                               uint32_t x,
+                               uint32_t n,
+                               int bits,
+                               uint32_t live) {
   x &= aot_mask(bits);
   n &= 31;
   if (!n)
     return x;
   const uint32_t r = x >> n;
-  f->cf = x >> (n - 1) & 1;
-  f->of = x >> (bits - 1) & 1;
-  aot_result(f, r, bits);
+  if (live & 1)
+    f->cf = x >> (n - 1) & 1;
+  if (live & 0x800)
+    f->ov = x << (32 - bits);
+  aot_result(f, r, bits, live);
   return r;
 }
 
-static inline uint32_t aot_sar(AotF* f, uint32_t x, uint32_t n, int bits) {
+static inline uint32_t aot_sar(AotF* f,
+                               uint32_t x,
+                               uint32_t n,
+                               int bits,
+                               uint32_t live) {
   const int32_t s = (int32_t)(x << (32 - bits)) >> (32 - bits);
   n &= 31;
   if (!n)
     return x & aot_mask(bits);
   const uint32_t r = (uint32_t)(s >> n) & aot_mask(bits);
-  f->cf = (uint32_t)(s >> (n - 1)) & 1;
-  f->of = 0;
-  aot_result(f, r, bits);
+  if (live & 1)
+    f->cf = (uint32_t)(s >> (n - 1)) & 1;
+  if (live & 0x800)
+    f->ov = 0;
+  aot_result(f, r, bits, live);
   return r;
 }
 
-static inline uint32_t aot_imul(AotF* f, uint32_t x, uint32_t y, int bits) {
+static inline uint32_t aot_imul(AotF* f,
+                                uint32_t x,
+                                uint32_t y,
+                                int bits,
+                                uint32_t live) {
   const int64_t a = (int32_t)(x << (32 - bits)) >> (32 - bits);
   const int64_t b = (int32_t)(y << (32 - bits)) >> (32 - bits);
   const uint32_t r = (uint32_t)(a * b) & aot_mask(bits);
-  f->cf = f->of = a * b != (int32_t)(r << (32 - bits)) >> (32 - bits);
-  aot_result(f, r, bits);
+  const uint32_t over = a * b != (int32_t)(r << (32 - bits)) >> (32 - bits);
+  if (live & 1)
+    f->cf = over;
+  if (live & 0x800)
+    f->ov = over << 31;
+  aot_result(f, r, bits, live);
   return r;
+}
+
+/* One-operand mul and imul: the double-width product. */
+static inline uint64_t aot_mul(AotF* f,
+                               uint32_t x,
+                               uint32_t y,
+                               int bits,
+                               uint32_t live) {
+  const uint64_t r = (uint64_t)(x & aot_mask(bits)) * (y & aot_mask(bits));
+  const uint32_t over = r >> bits != 0;
+  if (live & 1)
+    f->cf = over;
+  if (live & 0x800)
+    f->ov = over << 31;
+  aot_result(f, (uint32_t)r & aot_mask(bits), bits, live);
+  return r;
+}
+
+static inline uint64_t aot_imul_wide(AotF* f,
+                                     uint32_t x,
+                                     uint32_t y,
+                                     int bits,
+                                     uint32_t live) {
+  const int64_t a = (int32_t)(x << (32 - bits)) >> (32 - bits);
+  const int64_t b = (int32_t)(y << (32 - bits)) >> (32 - bits);
+  aot_imul(f, x, y, bits, live);
+  return (uint64_t)(a * b);
+}
+
+/* False for what raises, which is left to the interpreter. */
+static inline int aot_div(uint64_t x,
+                          uint32_t y,
+                          int bits,
+                          uint32_t* quotient,
+                          uint32_t* rest) {
+  y &= aot_mask(bits);
+  if (!y || x >> bits >= y)
+    return 0;
+  *quotient = (uint32_t)(x / y);
+  *rest = (uint32_t)(x % y);
+  return 1;
+}
+
+static inline int aot_idiv(uint64_t x,
+                           uint32_t y,
+                           int bits,
+                           uint32_t* quotient,
+                           uint32_t* rest) {
+  const int64_t a = (int64_t)(x << (64 - 2 * bits)) >> (64 - 2 * bits);
+  const int64_t b = (int32_t)(y << (32 - bits)) >> (32 - bits);
+  if (!b || a == INT64_MIN)
+    return 0;
+  const int64_t q = a / b;
+  if (q != (int32_t)((uint32_t)q << (32 - bits)) >> (32 - bits))
+    return 0;
+  *quotient = (uint32_t)q;
+  *rest = (uint32_t)(a % b);
+  return 1;
+}
+
+/* x87, to the bit what 3rd/tiny386/fpu.c does. */
+static inline double aot_f32(const uint8_t* at) {
+  float value;
+  memcpy(&value, at, 4);
+  return value;
+}
+
+static inline double aot_f64(const uint8_t* at) {
+  double value;
+  memcpy(&value, at, 8);
+  return value;
+}
+
+static inline int64_t aot_i64(const uint8_t* at) {
+  int64_t value;
+  memcpy(&value, at, 8);
+  return value;
+}
+
+/* The integers below this are the same in a double. */
+#define AOT_EXACT 9007199254740992.0
+
+static inline double aot_round(double x, uint32_t cw) {
+  switch (cw >> 10 & 3) {
+    case 0:
+      return nearbyint(x);
+    case 1:
+      return floor(x);
+    case 2:
+      return ceil(x);
+    default:
+      return trunc(x);
+  }
+}
+
+static inline uint32_t aot_int(double x, int bits) {
+  const double limit = bits == 16 ? 32768.0 : 2147483648.0;
+  return x < limit && x >= -limit ? (uint32_t)(int32_t)x : 1u << (bits - 1);
+}
+
+static inline uint32_t aot_fcom(uint32_t sw, double x, double y) {
+  return (sw & ~0x4500u) | (x > y    ? 0
+                            : x < y  ? 0x100u
+                            : x == y ? 0x4000u
+                                     : 0x4500u);
+}
+
+static inline void aot_fcomi(AotF* f, double x, double y) {
+  const int unordered = isunordered(x, y);
+  f->cf = unordered | (x < y);
+  f->zr = !(unordered | (x == y));
+  f->pr = !unordered;
 }
 
 #ifdef __cplusplus

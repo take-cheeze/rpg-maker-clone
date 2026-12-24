@@ -30,3 +30,14 @@ void aot_set_ip(CPUI386* cpu, uint32_t ip) {
 uint32_t aot_fault_ip(CPUI386* cpu) {
   return cpu->ip;
 }
+
+struct FPU* aot_core_fpu(CPUI386* cpu) {
+  return cpu->fpu;
+}
+
+void aot_log(Aot* a, uint8_t* at, uint32_t size) {
+  AotWrite* w = &a->log[a->logged++];
+  w->at = at;
+  w->old = aot_load(at, size);
+  w->size = size;
+}
