@@ -1373,6 +1373,36 @@ assert "RGSS::Font.default_path drives text_size when set" do
   end
 end
 
+# RPG Maker XP measures its messages in MS PGothic, whose kana and brackets are
+# narrower than its kanji; a game that asks for MS Gothic wants them equal.
+# Only the native text code measures real outlines, not CRuby's stand-in for it.
+assert "RGSS._pgothic_widths gives the fallback font MS PGothic's widths" do
+  path = RGSS.default_font_path
+  if path && RGSS.respond_to?(:_pgothic_widths)
+    saved = RGSS::Font.default_path
+    begin
+      RGSS::Font.default_path = path
+      b = RGSS::Bitmap.new(64, 64)
+      b.font.size = 32
+      wide = %w[い う 「 国 国い].map { |c| b.text_size(c).width }
+      RGSS._pgothic_widths(true)
+      narrow = %w[い う 「 国 国い].map { |c| b.text_size(c).width }
+      assert_equal [32, 32, 32, 32, 64], wide
+      assert_equal [30, 22, 16, 32, 62], narrow
+      # The bracket stays whole: it is moved left, not cut off at its new width.
+      b.font.outline = false
+      b.draw_text(0, 0, 16, 64, "「")
+      ink = (0...64).select { |x| (0...64).any? { |y| b.get_pixel(x, y).alpha > 0 } }
+      assert_true !ink.empty? && ink.last < 17, "bracket drawn at #{ink.inspect}"
+      b.font.name = "ＭＳ ゴシック"
+      assert_equal 32, b.text_size("い").width
+    ensure
+      RGSS._pgothic_widths(false)
+      RGSS::Font.default_path = saved
+    end
+  end
+end
+
 assert "RGSS::Bitmap#draw_text honours every Font attribute without error" do
   b = RGSS::Bitmap.new(80, 24)
   b.font.bold = true
@@ -1408,6 +1438,23 @@ assert "RGSS::Bitmap#text_size measures ASCII text" do
   assert_true r.width > 0, "text_size width should be positive"
   assert_true r.height > 0, "text_size height should be positive"
   assert_equal 0, b.text_size("").width
+end
+
+# As on Windows, where the games are made. A file system that ignores case
+# itself (macOS) passes too.
+assert "RGSS::Bitmap finds a file whatever the case of its name" do
+  bytes = "\x58\x59\x5a\x31\x03\x00\x02\x00\x78\x9c\xe3\x12\x91\xfb\xcf\xc0" \
+          "\xc0\x00\xc2\xa3\x60\x14\x8c\x3c\xc0\xc8\xc4\xc4\xc8\x00\x00\xb4" \
+          "\x8b\x02\x41"
+  path = "test-File-Case.XYZ"
+  File.open(path, "wb") { |io| io.write(bytes) }
+  begin
+    assert_equal 3, RGSS::Bitmap.new("test-file-case.xyz").width
+    assert_equal 3, RGSS::Bitmap.new("./Test-File-case.xyz").width
+    assert_raise(RGSS::Bitmap::LoadError) { RGSS::Bitmap.new("test-file-cases.xyz") }
+  ensure
+    File.delete(path) if File.exist?(path)
+  end
 end
 
 assert "RGSS::Bitmap loads RPG Maker XYZ images" do

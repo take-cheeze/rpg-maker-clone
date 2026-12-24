@@ -300,8 +300,16 @@ void refresh_ext(Node* n) {
     px::transformed_area(w, h, xform_of(n), x1, y1, x2, y2);
     s = std::max(s, -x1);
     s = std::max(s, -y1);
+    // x2 and y2 are the last pixels drawn. LVGL compares them with the size,
+    // and so loses the last column and row of a picture zoomed about its
+    // corner; gfx_diff builds with that, as its golden frames are LVGL's.
+#ifdef RGSS_GFX_LVGL_EDGE
     s = std::max(s, x2 - w);
     s = std::max(s, y2 - h);
+#else
+    s = std::max(s, x2 - (w - 1));
+    s = std::max(s, y2 - (h - 1));
+#endif
   }
   const int32_t old = n->ext;
   n->ext = static_cast<int16_t>(s);

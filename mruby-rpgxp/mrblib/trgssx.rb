@@ -20,8 +20,9 @@ class Win32API
         id
       end
 
-      def bitmap(info)
-        id = info.unpack('l!3')[0]
+      def bitmap(info) = find(info.unpack('l!3')[0])
+
+      def find(id)
         found = @seen.reverse.find { |entry| entry[0] == id || [entry[0]].pack('l!').unpack('l!')[0] == id }
         found && !found[1].disposed? ? found[1] : nil
       end

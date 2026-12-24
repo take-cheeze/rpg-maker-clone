@@ -19,8 +19,8 @@ module WioRgssProbes
   # `def self.X` methods of `module RGSS`. Each is called only by the others
   # or by src/main.cxx.
   NAMES = %w[
-    frame_mean effect_probe transition_shape_probe window_probe
-    windowskin_rect_probe tilemap_above_layer_probe probe_wav audio_probe
+    frame_mean effect_probe transition_shape_probe window_probe window_layers_probe
+    windowskin_rect_probe tktk_blend_probe tilemap_above_layer_probe probe_wav audio_probe
     wait_for_bgm_pos
   ].freeze
 

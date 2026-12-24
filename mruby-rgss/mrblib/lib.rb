@@ -270,11 +270,79 @@ module RGSS
     cell.dispose
     strip.dispose
 
+    # A sprite's (ox, oy) lies at (x, y), and zoom acts about it: a 10x10
+    # square with its origin at its centre, doubled, covers 20..40 both ways.
+    square = Bitmap.new(10, 10)
+    square.fill_rect(0, 0, 10, 10, Color.new(255, 0, 0, 255))
+    turned = Sprite.new(viewport)
+    turned.z = 20
+    turned.bitmap = square
+    turned.x = 30
+    turned.y = 30
+    turned.zoom_x = 2
+    turned.zoom_y = 2
+    Graphics.update
+    corner = [frame_mean(32, 32, 16, 16)[1], frame_mean(22, 22, 6, 6)[1]]
+    # Its last column and row are drawn too.
+    edge = [frame_mean(49, 32, 1, 16)[1], frame_mean(32, 49, 16, 1)[1]]
+    turned.ox = 5
+    turned.oy = 5
+    Graphics.update
+    middle = [frame_mean(22, 22, 16, 16)[1], frame_mean(42, 42, 6, 6)[1]]
+    $stderr.puts "[RGSS-PROBE] origin corner=#{corner.inspect} " \
+                 "middle=#{middle.inspect} edge=#{edge.inspect}"
+    if edge[0] > 20 || edge[1] > 20
+      $stderr.puts '[RGSS-PROBE] FAIL a zoomed sprite loses its last column or row'
+      ok = false
+    end
+    unless corner[0] < 20 && corner[1] > 60 && middle[0] < 20 && middle[1] > 60
+      $stderr.puts '[RGSS-PROBE] FAIL a zoomed sprite is not placed by its ' \
+                   'origin (ox, oy)'
+      ok = false
+    end
+    turned.dispose
+    square.dispose
+
+    # A src_rect or colour changed in place shows without Sprite#update; an
+    # empty src_rect shows nothing, and another bitmap is shown whole.
+    pair = Bitmap.new(40, 20)
+    pair.fill_rect(0, 0, 20, 20, Color.new(255, 0, 0, 255))
+    pair.fill_rect(20, 0, 20, 20, Color.new(0, 255, 0, 255))
+    part = Sprite.new
+    part.z = 9000
+    part.bitmap = pair
+    whole = part.src_rect.width
+    Graphics.update
+    seen = []
+    part.src_rect.set(20, 0, 20, 20)
+    Graphics.update
+    seen << frame_mean(2, 2, 16, 16)
+    part.color.set(0, 0, 255, 255)
+    Graphics.update
+    seen << frame_mean(2, 2, 16, 16)
+    part.color.set(0, 0, 0, 0)
+    part.src_rect.width = 0
+    Graphics.update
+    seen << frame_mean(2, 2, 16, 16)
+    part.bitmap = pair.dup
+    Graphics.update
+    seen << frame_mean(2, 2, 16, 16)
+    $stderr.puts "[RGSS-PROBE] in-place whole=#{whole} #{seen.inspect}"
+    unless whole == 40 && seen[0][1] > 200 && seen[0][0] < 50 && seen[1][2] > 200 &&
+           seen[2][1] < 200 && seen[3][0] > 200 && seen[3][1] < 50
+      $stderr.puts '[RGSS-PROBE] FAIL a src_rect or colour changed in place'
+      ok = false
+    end
+    part.dispose
+    pair.dispose
+
     sprite.dispose
     bitmap.dispose
     viewport.dispose
     ok = false unless window_probe
+    ok = false unless window_layers_probe
     ok = false unless windowskin_rect_probe
+    ok = false unless tktk_blend_probe
     ok = false unless tilemap_above_layer_probe
     $stderr.puts "[RGSS-PROBE] #{ok ? "ok" : "failed"}"
     ok
@@ -326,6 +394,48 @@ module RGSS
   #
   # So: build one on an empty screen with a solid-blue background tile in its
   # skin, and require that it is alive and that it covers the area it should.
+  # In RPG Maker XP a sprite at a window's z lies over its background and under
+  # its contents.
+  def self.window_layers_probe
+    skin = Bitmap.new(192, 128)
+    skin.fill_rect(0, 0, 192, 128, Color.new(0, 0, 255, 255))
+    text = Bitmap.new(32, 32)
+    text.fill_rect(0, 0, 32, 32, Color.new(255, 0, 0, 255))
+    between = Sprite.new
+    between.bitmap = Bitmap.new(96, 96)
+    between.bitmap.fill_rect(0, 0, 96, 96, Color.new(0, 255, 0, 255))
+    ok = true
+    [true, false].each do |split|
+      _split_window_layers(split)
+      win = Window.new(0, 0, 96, 96)
+      win.z = 100
+      between.z = split ? 101 : 100
+      win.windowskin = skin
+      win.contents = text
+      Graphics.update
+      over = [frame_mean(20, 20, 16, 16), frame_mean(60, 60, 16, 16)]
+      win.x = 200
+      win.visible = false
+      win.visible = true
+      Graphics.update
+      moved = frame_mean(220, 20, 16, 16)
+      win.dispose
+      Graphics.update
+      gone = frame_mean(220, 20, 16, 16)
+      $stderr.puts "[RGSS-PROBE] window layers split=#{split} " \
+                   "over=#{over.inspect} moved=#{moved.inspect} gone=#{gone.inspect}"
+      # One layer: the window was made after the sprite, so it covers it.
+      behind = split ? 1 : 2
+      unless over[0][0] > 200 && over[1][behind] > 200 && moved[0] > 200 && gone[0] < 50
+        $stderr.puts "[RGSS-PROBE] FAIL window layers (split=#{split})"
+        ok = false
+      end
+    end
+    between.bitmap.dispose
+    between.dispose
+    ok
+  end
+
   def self.window_probe
     skin = Bitmap.new(192, 128)
     # The windowskin layout the native drawing reads: background tile at
@@ -487,6 +597,39 @@ module RGSS
     end
     win.dispose
     skin.dispose
+    ok
+  end
+
+  # The stand-ins for tktk_bitmap.dll against what the DLL itself answered: one
+  # target and source pixel, both semi-transparent, through each blend type.
+  def self.tktk_blend_probe
+    want = [[235, 16, 80, 212], [253, 69, 116, 200], [0, 63, 0, 200],
+            [1, 0, 7, 255], [8, 51, 39, 255], [0, 0, 0, 255],
+            [197, 53, 83, 255], [3, 0, 14, 255]]
+    source = Bitmap.new(1, 1)
+    source.set_pixel(0, 0, Color.new(250, 3, 77, 200))
+    ok = true
+    want.each_with_index do |exp, type|
+      target = Bitmap.new(1, 1)
+      target.set_pixel(0, 0, Color.new(10, 220, 130, 60))
+      RGSS.bitmap_blend(target, 0, 0, source, 0, 0, 1, 1, type, 255)
+      c = target.get_pixel(0, 0)
+      got = [c.red, c.green, c.blue, c.alpha].map { |v| v.to_i }
+      unless got.zip(exp).all? { |a, b| (a - b).abs <= 1 }
+        $stderr.puts "[RGSS-PROBE] FAIL blend type #{type} gave " \
+                     "#{got.inspect}, expected #{exp.inspect}"
+        ok = false
+      end
+      target.dispose
+    end
+    RGSS.bitmap_invert(source)
+    c = source.get_pixel(0, 0)
+    got = [c.red, c.green, c.blue, c.alpha].map { |v| v.to_i }
+    unless got == [5, 252, 178, 200]
+      $stderr.puts "[RGSS-PROBE] FAIL inverting gave #{got.inspect}"
+      ok = false
+    end
+    source.dispose
     ok
   end
 
@@ -1004,13 +1147,10 @@ module RGSS
     # scratch copy the canvas points at, and `update` re-composites so per-frame
     # `src_rect.set` shows and an active flash decays). `bush_depth=` and `flash`
     # are native methods, so they must NOT be redefined by an `attr_writer` here —
-    # that would shadow them. Only `ox`/`oy` (read by the native tone/flash pass
-    # but not otherwise wired) stay Ruby-side. The readers below fall back to
+    # that would shadow them. The readers below fall back to
     # RGSS's defaults because the native #initialize does not set these ivars (and
     # cannot be wrapped from here without replacing it). `nil?` checks — not `||` —
     # where 0/false is a meaningful value (opacity 0 = transparent).
-    attr_writer :ox, :oy
-
     def opacity
       @opacity.nil? ? 255 : @opacity
     end
@@ -1055,8 +1195,9 @@ module RGSS
       @color ||= Color.new(0, 0, 0, 0)
     end
 
+    # The whole bitmap until a script narrows it (`bitmap=` resets it).
     def src_rect
-      @src_rect ||= Rect.new(0, 0, 0, 0)
+      @src_rect ||= @bitmap.nil? || @bitmap.disposed? ? Rect.new(0, 0, 0, 0) : @bitmap.rect
     end
   end
 

@@ -50,6 +50,8 @@ class WolfRPG
   DEFAULT_TILE = 32
 
   def initialize(_args)
+    # Sprites here are placed by their top left corner and scaled about their centre.
+    RGSS._ignore_sprite_origin
     @dir = GAME_DIR
     @project = Wolf::Project.new(@dir)
     @title = @project.game.title

@@ -102,6 +102,16 @@ assert "RGSSAD carries real Marshal data through the archive" do
   assert_equal 7, loaded.start_map_id
 end
 
+# A game made on Windows asks for "acb_ai01.png" and packs "acb_ai01.PNG".
+assert "RGSSAD finds an entry whatever the case of its name" do
+  files = [["Graphics\\ACB\\ai.PNG", "upper"], ["Graphics\\ACB\\b.png", "small"], ["Graphics\\ACB\\B.png", "big"]]
+  a = RPGXP::RGSSAD.new(RPGXP::RGSSAD.pack_v1(files))
+  assert_equal "upper", a.read("Graphics/acb/ai.png")
+  assert_true a.include?("graphics/ACB/AI.png")
+  assert_equal "big", a.read("Graphics/ACB/B.png")
+  assert_nil a.read("Graphics/ACB/c.png")
+end
+
 assert "RGSSAD::START_KEY/MASK/DEFAULT_V3_SEED hold the exact 32bit constants" do
   # These replaced bare 0xDEADCAFE/0x100000000/0xCAFECAFE hex literals (see
   # this class's own comment) -- prove the computed values are still

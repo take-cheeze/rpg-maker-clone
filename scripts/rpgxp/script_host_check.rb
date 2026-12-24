@@ -174,6 +174,7 @@ load File.join(mrblib, "rgssad.rb")
 load File.join(mrblib, "rgss_library.rb")
 load File.join(mrblib, "win32api_host.rb")
 load File.join(mrblib, "trgssx.rb")
+load File.join(mrblib, "tktk_bitmap.rb")
 load File.join(mrblib, "script_host.rb")
 
 # The remaining native classes the stock scripts subclass or instantiate at load
@@ -362,7 +363,19 @@ def check_trgssx(check)
   errors += check.call(size.unpack("l!2") == [30, 20], "TRGSSX's text size is the bitmap's (#{size.unpack('l!2')})")
   errors += check.call(draw.call([12_345, 1, 1].pack("l!3"), 0, 0, 1, 1, "x", nil, 22, colors, 0, 0) == -1,
                        "text on a bitmap nobody asked the id of is refused")
-  errors
+  errors + check_tktk_bitmap(check, bitmap)
+end
+
+# tktk_bitmap.dll's drawing without a host, called the way its script does; the pixels are render_probe's to check.
+def check_tktk_bitmap(check, bitmap)
+  calls = []
+  RGSS.define_singleton_method(:bitmap_invert) { |*args| calls << args }
+  RGSS.define_singleton_method(:bitmap_blend) { |*args| calls << args }
+  light = RGSS::Bitmap.new(8, 8)
+  Win32API.new("tktk_bitmap", "InvertColor", "n", "i").call(light.object_id)
+  Win32API.new("tktk_bitmap", "BlendBlt", "n i i n i i i i i i", "i")
+          .call(bitmap.object_id, 1, 2, light.object_id, 0, 0, 8, 8, 3, 255)
+  check.call(calls == [[light], [bitmap, 1, 2, light, 0, 0, 8, 8, 3, 255]], "tktk_bitmap draws (#{calls.inspect})")
 end
 
 # Project-independent: the RGSS standard library the player supplies
