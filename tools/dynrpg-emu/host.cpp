@@ -59,6 +59,7 @@ class Game {
   bool wants_frames() { return has("onFrame") || has("onDrawScreen"); }
   std::string wants_requests();
   void on_screen(const char* hex) { drawing_.show(hex); }
+  void on_screen_rows(const char* rows) { drawing_.show_rows(rows); }
   bool wants_screen() const { return drawing_.used(); }
   std::vector<std::string> drawn() { return drawing_.drawn(); }
   bool on_comment(const std::string& text, int event_id);

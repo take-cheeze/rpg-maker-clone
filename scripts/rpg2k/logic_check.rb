@@ -24851,7 +24851,7 @@ check 'DynRPG bridge sends changed state with a comment and applies the plugin h
 
   overlay = Game::DynRPG::Overlay
   shown = []
-  overlay.define_singleton_method(:capture) { 'ffff' }
+  overlay.define_singleton_method(:capture) { |whole| whole ? 'I ffff' : 'U 3 ffff' }
   overlay.define_singleton_method(:show) { |runs| shown << runs }
   replies.push("G\n", "I 3 10 f800f800\nI 4 1 0000\n")
   2.times { Game::DynRPG::Bridge.frame(2) }
@@ -24859,6 +24859,8 @@ check 'DynRPG bridge sends changed state with a comment and applies the plugin h
   eq [[], ['3 10 f800f800', '4 1 0000']], shown
   Game::DynRPG::Bridge.frame(nil)
   eq 10, sent.size, 'no frames outside a running game'
+  Game::DynRPG::Bridge.frame(2)
+  eq "U 3 ffff\nT 2\n.\n", sent[10], 'then only the rows that changed'
   Game::DynRPG::Bridge.transport = nil
   Game::DynRPG::Bridge.reset
 end
