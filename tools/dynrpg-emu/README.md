@@ -9,8 +9,9 @@ It needs gcc and g++; the test also needs the i686 MinGW compiler for its plugin
 tools/dynrpg-emu/test.bash build/dynrpg-emu
 ```
 
-A plugin's code can be translated to C ahead of time and built in, which needs ruby and objdump. What is not
-translated, floating point included, still runs on the interpreter, as do DLLs the build was not given:
+A plugin's code can be translated to C ahead of time and built in, which needs ruby and objdump. It covers the common
+integer instructions and most of x87; the rest (MMX, SSE, string instructions) still runs on the interpreter, as do
+DLLs the build was not given:
 
 ```bash
 tools/dynrpg-emu/build.bash build/dynrpg-emu path/to/plugin.dll
@@ -19,8 +20,13 @@ tools/dynrpg-emu/build.bash build/dynrpg-emu path/to/plugin.dll
 `DYNRPG_AOT_STATS=1` prints how much ran translated; `DYNRPG_AOT_CHECK=1` runs every translated block on the
 interpreter too and stops where they differ.
 
-For the browser page, `page.bash` (needs Emscripten) builds it and `rgss-dll-emu` as one WebAssembly module, `dll-host.js`,
-without translated code. The page's build runs it when `3rd/tiny386` is there. To check that it answers like the native
+Loops over pixels and x87 arithmetic ran 29 to 50 times as fast translated as interpreted in WebAssembly (Node, a DLL
+made for measuring). Blocks that jump to each other become one C function (`Region` in `translate.rb`), so a loop
+keeps the CPU's registers in local variables. The time a plugin spends in imports, or the engine in moving its
+picture, stays.
+
+For the browser page, `page.bash` (needs Emscripten) builds it and `rgss-dll-emu` as one WebAssembly module, `dll-host.js`.
+It too takes DLLs to translate; the page's build gives it none and runs it when `3rd/tiny386` is there. To check that it answers like the native
 hosts, after both hosts' `test.bash`:
 
 ```bash

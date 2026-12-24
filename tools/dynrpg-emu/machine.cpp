@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -23,6 +24,7 @@ const uint32_t MAX_IMAGE = 0x4000000;
 // A runaway callback is abandoned after this long.
 const std::chrono::seconds CALL_TIMEOUT(10);
 const int SLICE = 10000;  // instructions or blocks between looks at the clock
+const int BLOCKS = 1000000;  // the same for translated ones
 
 // Guest addresses are sparse, so they are paged onto this much host memory.
 #ifdef PLUGIN_HOST_PAGE
@@ -405,42 +407,57 @@ bool Machine::step() {
   aot.written = written_.data();
   // Kept here from block to block; the core has them only between runs.
   aot.eflags = aot_flags(cpu_);
-  bool ran_out = false;
+  aot.core_fpu = aot_core_fpu(cpu_);
   // A bound, so that a loop of blocks still looks at the clock.
-  for (int i = 0; i < SLICE; ++i) {
+  aot.budget = BLOCKS;
+  while (aot.budget-- > 0) {
     const auto found = compiled_.find(at);
     if (found == compiled_.end())
       break;
     aot.delta = found->second.delta;
     if (checking_) {
       aot_set_flags(cpu_, aot.eflags);
-      check(at, found->second.run, aot);
+      check(at, found->second, aot);
       at = aot_ip(cpu_);
       aot.eflags = aot_flags(cpu_);
     } else {
-      at = found->second.run(&aot);
+      at = found->second.run(&aot, found->second.entry);
     }
     translated_ += aot.count;
     if (!aot.count)
       break;  // it could not even start: the interpreter's turn
-    ran_out = i == SLICE - 1;
   }
+  if (aot.fpu_loaded)
+    aot_fpu_store(aot.core_fpu, &aot.fpu);
   aot_set_flags(cpu_, aot.eflags);
   aot_set_ip(cpu_, at);
-  if (ran_out)
+  if (aot.budget < 0)
     return true;
   ++interpreted_;
   return cpui386_exec(cpu_, 1);
 }
 
-void Machine::check(uint32_t at, uint32_t (*block)(Aot*), Aot& aot) {
+void Machine::check(uint32_t at, const Compiled& block, Aot& aot) {
   AotWrite log[256];
   uint32_t registers[8], expected[8], written[256];
   memcpy(registers, aot.r, sizeof(registers));
   const uint32_t flags = aot.eflags;
   aot.log = log;
   aot.logged = 0;
-  const uint32_t next = block(&aot);
+  const int32_t budget = aot.budget;
+  aot.budget = 1;  // no further than this block
+  uint8_t fpu[AOT_FPU_STATE];
+  aot_fpu_save(aot.core_fpu, fpu);
+  const uint32_t next = block.run(&aot, block.entry);
+  aot.budget = budget;
+  const bool x87 = aot.fpu_loaded;
+  AotFpu expected_fpu, fpu_after;
+  if (x87) {
+    aot_fpu_store(aot.core_fpu, &aot.fpu);
+    aot_fpu_load(aot.core_fpu, &expected_fpu);
+    aot_fpu_restore(aot.core_fpu, fpu);
+    aot.fpu_loaded = 0;
+  }
   memcpy(expected, aot.r, sizeof(expected));
   for (uint32_t i = 0; i < aot.logged; ++i)
     written[i] = aot_load(log[i].at, log[i].size);
@@ -462,6 +479,15 @@ void Machine::check(uint32_t at, uint32_t (*block)(Aot*), Aot& aot) {
               !((aot_flags(cpu_) ^ aot.eflags) & compared & ~aot.undefined);
   for (uint32_t i = 0; i < aot.logged; ++i)
     same = same && aot_load(log[i].at, log[i].size) == written[i];
+  if (x87) {
+    aot_fpu_load(aot.core_fpu, &fpu_after);
+    same = same && fpu_after.top == expected_fpu.top &&
+           fpu_after.sw == expected_fpu.sw && fpu_after.cw == expected_fpu.cw;
+    for (int i = 0; i < 8; ++i)
+      same = same &&
+             (!memcmp(&fpu_after.st[i], &expected_fpu.st[i], 8) ||
+              (std::isnan(fpu_after.st[i]) && std::isnan(expected_fpu.st[i])));
+  }
   if (!same) {
     fprintf(stderr,
             "dynrpg-emu: translation differs in the block at %08X (next "
@@ -611,7 +637,8 @@ Module Machine::load(
     if (aot_modules[i].hash == hash)
       for (uint32_t j = 0; j < aot_modules[i].count; ++j)
         compiled_[base + aot_modules[i].blocks[j].rva] = {
-            aot_modules[i].blocks[j].run, base - preferred};
+            aot_modules[i].blocks[j].run, aot_modules[i].blocks[j].entry,
+            base - preferred};
   Module module;
   module.base = base;
   module.entry = base + u32(optional + 16);

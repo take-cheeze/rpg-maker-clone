@@ -30,6 +30,17 @@ check() {
 }
 check "$(cd "$out" && ./rgss-dll-emu --serve fixture.dll <<<"$requests")"
 
+# Every kind of translated arithmetic answers as the interpreter does, and in check mode agrees with it block by block.
+"${MINGW_CC:-i686-w64-mingw32-gcc}" -O1 -Wall -ffloat-store -shared -static -s -Wl,--kill-at -o "$out/arithmetic.dll" "$src/arithmetic.c"
+EMU_MAIN=$src/emu.cpp EMU_NAME=rgss-dll-emu "$src/../dynrpg-emu/build.bash" "$out/translated" "$out/arithmetic.dll"
+sums=$(printf 'X arithmetic Arithmetic l i%s\n' 0 1 2 3; printf 'X arithmetic Divide l i%s\n' '-7 i2' '1 i0' '7 i-2')
+interpreted=$(cd "$out" && ./rgss-dll-emu --serve arithmetic.dll <<<"$sums")
+[ "$(grep -c $'^\x01R ' <<<"$interpreted")" = 6 ] || { printf 'FAIL: arithmetic\n%s\n' "$interpreted" >&2; exit 1; }
+for checking in '' 1; do
+  translated=$(cd "$out" && env ${checking:+DYNRPG_AOT_CHECK=1} translated/rgss-dll-emu --serve arithmetic.dll <<<"$sums")
+  [ "$translated" = "$interpreted" ] || { echo 'FAIL: translated arithmetic answers differently' >&2; exit 1; }
+done
+
 # Ruby extensions: the engine's own Win32API, under CRuby, against the emulator.
 cc=${MINGW_CC:-i686-w64-mingw32-gcc}
 { echo 'LIBRARY msvcrt-ruby191.dll'; echo EXPORTS; grep -o 'rb_[a-zA-Z0-9_]*\|ruby_x[a-z]*' "$src/ext_fixture.c" | sort -u; } >"$out/ruby.def"
