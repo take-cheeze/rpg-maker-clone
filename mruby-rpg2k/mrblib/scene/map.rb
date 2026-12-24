@@ -6993,8 +6993,12 @@ class RPG2k
       end
 
       def maniac_string_image(spec)
-        skin = spec.skin.empty? ? @windowskin : Bitmap.try_load("System/#{spec.skin}")
-        Game::Maniac.draw_string_picture(self, spec, skin)
+        return Game::Maniac.draw_string_picture(self, spec, @windowskin) if spec.skin.empty?
+
+        skin = Bitmap.try_load("System/#{spec.skin}", true)
+        image = Game::Maniac.draw_string_picture(self, spec, skin)
+        skin&.dispose
+        image
       end
 
       # A line's text codes read: [text, colour] for each run.
