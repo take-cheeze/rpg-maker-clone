@@ -1,3 +1,4 @@
+#include <math.h>  // ::round: the Maix toolchain's <cmath> has no std::round
 #include <mruby.h>
 #include <mruby/class.h>
 #include <mruby/string.h>
@@ -154,7 +155,7 @@ mrb_value maniac_math(mrb_state* M, mrb_value) {
     v = 0;
   // sin 30 is a hair under 0.5: what is a whole number but for that counts as
   // it
-  const double near = std::round(v);
+  const double near = ::round(v);
   if (std::fabs(v - near) < 1e-6)
     v = near;
   if (v >= INT32_MAX)
