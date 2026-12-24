@@ -7007,6 +7007,8 @@ class RPG2k
       def maniac_draw_text(bmp, x, y, w, h, text, skin, color)
         draw_system_text(bmp, x, y, w, h, text, skin, color)
       end
+      public :maniac_picture_source, :maniac_new_image_key, :maniac_string_image, :maniac_message_runs,
+             :maniac_draw_text
 
       # Position of the map event with the given id (its tile x/y and facing), for
       # the Control Variables "character" operand and the Conditional Branch
