@@ -471,6 +471,34 @@ assert "Win32API binds without raising and #call degrades to a warning" do
   assert_equal 0, api.call(0, 0, 0, 1, 1, 0, 0, 0, 0)
 end
 
+assert "Win32API draws TRGSSX's shapes and saves bitmaps itself" do
+  canvas = RGSS::Bitmap.new(20, 16)
+  info = -> { [canvas.object_id, 20, 16].pack("l!3") }
+  dll = ->(name, *args) { Win32API.new("TRGSSX", name, args.map { |arg| arg.is_a?(String) ? "p" : "l" }, "l").call(*args) }
+  pixel = lambda do |x, y|
+    color = canvas.get_pixel(x, y)
+    [color.red, color.green, color.blue, color.alpha].map { |part| part.to_i }
+  end
+  square = [2, 2, 13, 2, 13, 13, 2, 13].pack("l!*")
+  assert_equal 0, dll.call("FillPolygon", info.call, square, 4, 0xFFFFFFFF, 0xFF000000, 0)
+  assert_equal [[0, 0, 0, 0], [46, 46, 46, 255], [232, 232, 232, 255]], [pixel.call(13, 5), pixel.call(5, 2), pixel.call(7, 6)]
+  assert_equal 0, dll.call("DrawPolygon", info.call, square, 4, -65_536, 1)
+  assert_equal [255, 0, 0, 255], pixel.call(13, 5)
+  assert_equal 0, dll.call("RopBlt", info.call, 15, 0, 2, 2, info.call, 13, 5, 0x330008)
+  assert_equal [0, 255, 255, 255], pixel.call(15, 0)
+  region = Win32API.new("gdi32", "CreateRectRgn", "llll", "l").call(1, 0, 2, 1)
+  assert_equal 0, dll.call("ClipBlt", info.call, 17, 0, 3, 1, info.call, 12, 5, region)
+  assert_equal [[0, 0, 0, 0], [255, 0, 0, 255], [0, 0, 0, 0]], [17, 18, 19].map { |x| pixel.call(x, 0) }
+  assert_equal 0, dll.call("SkewBltR", info.call, 0, 14, info.call, 13, 5, 1, 1, 0, 255)
+  assert_equal [255, 0, 0, 255], pixel.call(0, 14)
+  file = "trgssx_test_#{canvas.object_id}.bmp"
+  assert_equal 0, dll.call("SaveToBitmapA", file, info.call)
+  bytes = File.open(file, "rb") { |io| io.read }
+  File.delete(file)
+  assert_equal ["BM", 54 + 60 * 16, 20, 16, 24], bytes.unpack("a2Vx12VVx2v")
+  assert_equal [0, 0, 255], bytes.byteslice(54 + 60 * 10 + 39, 3).unpack("C*")
+end
+
 assert "Win32API answers user32's keys, mouse and window itself" do
   key = Win32API.new("user32.dll", "GetAsyncKeyState", "i", "i")
   assert_equal 0, key.call(0x47)
