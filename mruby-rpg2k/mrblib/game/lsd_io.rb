@@ -274,6 +274,7 @@ module Game
       vr.each { |id, v| variables[id - 1] = v }
       sys[33] = vr_max
       sys[34] = variables
+      sys[36] = @strings.to_h unless @strings.to_h.empty?
       # Message-window configuration (field 41 transparency is 0/1, 43 is the
       # inverse of our "pinned" flag: prevent-overlap true == not position_fixed,
       # 53 face side is 0 left / 1 right). Fields 41-44 are each written only
@@ -1099,6 +1100,7 @@ module Game
       variables = {}
       (sys[:variables] || []).each_with_index { |v, i| variables[i + 1] = v unless v == 0 }
       state.variables.replace(variables)
+      state.strings.replace(sys[:maniac_strings])
       # Message-window configuration (inverse of the mapping #to_lsd writes).
       mc = state.message_config
       mc.transparent = (sys[:message_transparent] || 0) != 0

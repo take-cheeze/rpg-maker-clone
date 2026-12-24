@@ -752,6 +752,8 @@ class RPG2k
     # #db_path, the graphics setup below): nothing can then read it unassigned.
     # None of the calls below reads @db, so the order changes nothing.
     @db = LCF::Database.new LCF.source(RPG2k.db_path)
+    Game::Maniac.active = Game.rpg2003_database?(@db) && Game::Maniac.patched_game?(GAME_DIR)
+    $stderr.puts '[RPG2k] a game for the Maniac Patch' if Game::Maniac.active?
     # Before any call on self too, so #current_scene_name and every other reader sees an Array, never nil.
     @scenes = []
 
@@ -1402,6 +1404,14 @@ class RPG2k
   # row's Continue/overwrite target actually holds). Errors are logged and swallowed
   # rather than raised: a slot a caller merely wants to *preview* should degrade to
   # "empty" rather than crash the file-select screen over one unreadable file.
+  # Continue save +slot+ once the scene has finished its frame; false when there is no such save.
+  def load_after_frame(slot)
+    return false unless File.exist?(lsd_path(slot))
+
+    @load_after_frame = slot
+    true
+  end
+
   def load_save_state slot = 1
     return nil unless File.exist?(lsd_path(slot))
     save = File.open(lsd_path(slot), "rb") { |f| LCF::SaveData.new(f) }
@@ -1603,6 +1613,11 @@ class RPG2k
         maybe_battle_play_test
         maybe_walk_test
         @scenes.last.update
+        if @load_after_frame
+          slot = @load_after_frame
+          @load_after_frame = nil
+          continue_game(slot)
+        end
         Game::DynRPG::Bridge.frame(dynrpg_scene(@scenes.last))
       end
       RGSS::Profiler.section(:"input.update") { Input.update }

@@ -28,6 +28,7 @@ class Win32API
 
       # The call's result; UNSERVED when no host has the function.
       def call(dllname, funcname, export, args)
+        Pointers.send_changes
         line = +"X #{escape(dllname)} #{escape(funcname)} #{export}"
         args.each do |arg|
           # A String is a buffer the function may write to; anything else is the 32-bit value itself.
@@ -56,6 +57,9 @@ class Win32API
             index, hex = line[2..-1].split(' ')
             buffer = args[index.to_i]
             buffer.replace([hex.to_s].pack('H*')) if buffer.is_a?(String) && !buffer.frozen?
+          when 'P'
+            address, hex = line[2..-1].split(' ')
+            Pointers.changed(address.to_i, [hex.to_s].pack('H*'))
           when 'R' then value = line[2..-1]
           when 'E' then $stderr.puts "[RGSS] Win32API #{dllname}.#{funcname} failed: #{line[2..-1]}"
           end

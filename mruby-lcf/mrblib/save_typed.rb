@@ -32,6 +32,7 @@ module LCF
       when :Array1D then v.is_a?(LCF::Array1D)
       when :Array2D then v.is_a?(LCF::Array2D)
       when :int16_array then v.is_a?(Array) || v.is_a?(Hash)
+      when :sparse_strings then v.is_a?(Hash)
       when :int8_array, :int32_array, :bool_array, :event, :move_commands
         v.is_a?(Array)
       else false
