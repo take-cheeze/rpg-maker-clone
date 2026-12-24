@@ -2180,6 +2180,8 @@ module LCF
       32 => { name: :switches, type: :bool_array },
       33 => { name: :variable_size, type: :int, default: 0 },
       34 => { name: :variables, type: :int32_array },
+      # The Maniac Patch's text variables.
+      36 => { name: :maniac_strings, type: :sparse_strings },
       # 0 = normal, 1 = transparent. Confirmed against a genuine RPG_RT.exe
       # save under wine (cycle #153): fields 41-44, all set together by
       # Change Message Options (10120), are each written only when they

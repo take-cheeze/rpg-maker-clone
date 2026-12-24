@@ -148,6 +148,7 @@ NFCXX="$nfcxx" ruby -e '
   rpg2k_files = Dir.glob("#{root}/mruby-rpg2k/mrblib/**/*.rb").sort - rpg2k_excl
   rpg2k_files << "#{root}/#{Rpg2kDebugToolsConfig::OFF_RB}"
   rpg2k_files.map! { |f| File.basename(f) == "map_tts.rb" ? "#{root}/mruby-rpg2k/mrblib_limited/map_tts_off.rb" : f }
+  rpg2k_files.map! { |f| f.end_with?("/game/maniac.rb") ? "#{root}/mruby-rpg2k/mrblib_limited/maniac_off.rb" : f }
   Rpg2kDebugToolsConfig.verify_world!(rpg2k_files)
   files = [enum_rb] + (Dir.glob("#{root}/mruby-lcf/mrblib/*.rb") +
     Dir.glob("#{root}/mruby-rgss/mrblib/*.rb") +

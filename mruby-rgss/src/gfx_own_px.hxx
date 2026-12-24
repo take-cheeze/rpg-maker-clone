@@ -120,6 +120,15 @@ inline C32 mix32_32(C32 fg, C32 bg) {
   return res;
 }
 
+// One 8-bit channel of the two blends RGSS does not have (the Maniac Patch's
+// pictures): `d` lies below `s`.
+inline uint8_t blend_channel(Blend mode, int32_t d, int32_t s) {
+  if (mode == Blend::kMultiply || d < 128)
+    return static_cast<uint8_t>(
+        (d * s * (mode == Blend::kMultiply ? 1 : 2) + 127) / 255);
+  return static_cast<uint8_t>(255 - (2 * (255 - d) * (255 - s) + 127) / 255);
+}
+
 // The add / subtract of lv_draw_sw_blend_to_rgb565.c's rgb888 and argb8888
 // image blends: the source's top bits onto the RGB565 channels.
 inline uint16_t blend16(Blend mode, uint16_t d, const uint8_t* s) {
@@ -129,6 +138,11 @@ inline uint16_t blend16(Blend mode, uint16_t d, const uint8_t* s) {
     return static_cast<uint16_t>((std::min<int32_t>(dr + sr, 31) << 11) +
                                  (std::min<int32_t>(dg + sg, 63) << 5) +
                                  std::min<int32_t>(db + sb, 31));
+  if (mode != Blend::kSubtract)
+    return static_cast<uint16_t>(
+        ((blend_channel(mode, (dr << 3) | (dr >> 2), s[2]) >> 3) << 11) |
+        ((blend_channel(mode, (dg << 2) | (dg >> 4), s[1]) >> 2) << 5) |
+        (blend_channel(mode, (db << 3) | (db >> 2), s[0]) >> 3));
   return static_cast<uint16_t>((std::max<int32_t>(dr - sr, 0) << 11) +
                                (std::max<int32_t>(dg - sg, 0) << 5) +
                                std::max<int32_t>(db - sb, 0));
@@ -141,6 +155,10 @@ inline C32 blend32(Blend mode, C32 d, C32 s) {
     res.r = static_cast<uint8_t>(std::min(d.r + s.r, 255));
     res.g = static_cast<uint8_t>(std::min(d.g + s.g, 255));
     res.b = static_cast<uint8_t>(std::min(d.b + s.b, 255));
+  } else if (mode != Blend::kSubtract) {
+    res.r = blend_channel(mode, d.r, s.r);
+    res.g = blend_channel(mode, d.g, s.g);
+    res.b = blend_channel(mode, d.b, s.b);
   } else {
     res.r = static_cast<uint8_t>(std::max(d.r - s.r, 0));
     res.g = static_cast<uint8_t>(std::max(d.g - s.g, 0));

@@ -90,7 +90,7 @@ REWRITES = {
         expect_lines: 11, digest: '16eb94c7cf38c6f0' },
       { first: '    def update_pan',
         last: '    end', # def update_pan's own `end`
-        expect_lines: 4, digest: '0c595eb653ed0d7d' },
+        expect_lines: 4, digest: 'cf754f7c739d3a9c' },
       { first: '    def finish_move',
         last: '    end', # def finish_move's own `end`
         expect_lines: 4, digest: '0c563b19a2c5db0b' },
@@ -141,7 +141,7 @@ REWRITES = {
 ' }, # zoom_rect
       { old: '      update_pan
 ',
-        new: '      (@pan_x = approach(@pan_x, @pan_tx, @pan_step); @pan_y = approach(@pan_y, @pan_ty, @pan_step))
+        new: '      (@pan_x = approach(@pan_x, @pan_tx, @pan_step); @pan_y = approach(@pan_y, @pan_ty, @pan_step_y))
 ' }, # update_pan
       { old: '      finish_move if @frames == 0
 ',
@@ -234,7 +234,7 @@ REWRITES = {
         expect_lines: 15, digest: '9c963eb49c92e9e7' },
       { first: '      def drive_wait',
         last: '      end', # def drive_wait's own `end`
-        expect_lines: 9, digest: 'bafc122e97611cf2' },
+        expect_lines: 9, digest: 'eb52ae46cab930f6' },
       { first: '      def party_leader',
         last: '      end', # def party_leader's own `end`
         expect_lines: 4, digest: 'bbbd0119410c2397' },
@@ -449,7 +449,7 @@ REWRITES = {
 ' }, # drive_shop_list
       { old: '            drive_wait
 ',
-        new: '            (@wait_timer = frames_from_tenths(@interpreter.wait_frames) if @wait_timer.nil?; if @wait_timer <= 0
+        new: '            (@wait_timer = @interpreter.wait_exact || frames_from_tenths(@interpreter.wait_frames) if @wait_timer.nil?; if @wait_timer <= 0
           @wait_timer = nil
           @interpreter.resume
         else

@@ -397,6 +397,7 @@ require_relative 'native_stand_ins'
 load File.join(lib, 'game', 'battle.rb') # Game::Battle now lives in its own file
 load File.join(lib, 'game', 'battle_support.rb') # battle-only helpers dropped from game.rb/interpreter.rb
 load File.join(lib, 'game', 'dynrpg.rb')
+load File.join(lib, 'game', 'maniac.rb')
 load File.join(lib, 'game', 'legacy_lsd.rb')
 load File.join(lib, 'game', 'lsd_io.rb') # Game::State#to_lsd/.from_lsd, split out for wio
 load File.join(lib, 'interpreter.rb')
@@ -30903,6 +30904,11 @@ check 'Enemy Encounter scene: moving through the command and item lists redraws 
   last = window_snapshot([ui.item_win, ui.desc_win])
   press_key(scene, RGSS::Input::B)
   assert_contents_disposed(last, 'closing the item list')
+end
+
+check 'what the Maniac Patch asks of the map is public, or its commands do nothing' do
+  hidden = RPG2k::Scene::Map.private_instance_methods(false).select { |m| m.to_s.start_with?('maniac_') }
+  eq [], hidden
 end
 
 if $failures.zero?

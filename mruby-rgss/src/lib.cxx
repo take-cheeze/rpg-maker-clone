@@ -3275,6 +3275,29 @@ mrb_value rgss_sleep(mrb_state* M, V) {
   return mrb_nil_value();
 }
 
+#ifdef RPGMAKER_MRBBC
+// RGSS.builtin_pack(array, format) and RGSS.builtin_unpack(string, format): the
+// runtime's own, for the script methods that add pointers to them (user32.rb).
+// An alias of a built-in cannot be called there.
+// The runtime's header declares them without C linkage; these take MVs too.
+extern "C" void mrbbc_pack(void* out, const void* items, const void* format);
+extern "C" void mrbbc_unpack(void* out, const void* bytes, const void* format);
+
+mrb_value rgss_pack(mrb_state* M, V) {
+  V items, format, out;
+  mrb_get_args(M, "oo", &items, &format);
+  mrbbc_pack(static_cast<void*>(&out), &items, &format);
+  return out;
+}
+
+mrb_value rgss_unpack(mrb_state* M, V) {
+  V bytes, format, out;
+  mrb_get_args(M, "oo", &bytes, &format);
+  mrbbc_unpack(static_cast<void*>(&out), &bytes, &format);
+  return out;
+}
+#endif
+
 #ifdef RGSS_PLUGIN_HOST
 // RGSS.bitmap_rgba(bitmap) -> the pixels as R, G, B, A bytes, top row first,
 // for a DLL in the plugin host that draws on the bitmap (Win32API::Bitmaps).
@@ -8792,8 +8815,9 @@ mrb_value spr_update(mrb_state* M, mrb_value self) {
   return self;
 }
 
-// RGSS Sprite#blend_type= (0 normal, 1 add, 2 subtract) maps onto the sprite
-// node's blend mode, which the backend uses when drawing it over the scene.
+// RGSS Sprite#blend_type= (0 normal, 1 add, 2 subtract, and this engine's own 8
+// multiply and 9 overlay) maps onto the sprite node's blend mode, which the
+// backend uses when drawing it over the scene.
 mrb_value spr_set_blend_type_native_body(mrb_state* M,
                                          mrb_value self,
                                          mrb_int t) {
@@ -8802,6 +8826,10 @@ mrb_value spr_set_blend_type_native_body(mrb_state* M,
     mode = gfx::Blend::kAdd;
   else if (t == 2)
     mode = gfx::Blend::kSubtract;
+  else if (t == 8)
+    mode = gfx::Blend::kMultiply;
+  else if (t == 9)
+    mode = gfx::Blend::kOverlay;
   gfx::Node* obj = obj_require(M, self);
   gfx::sprite_set_blend(obj, mode);
   mrb_iv_set(M, self, MRB_IVSYM(blend_type), mrb_fixnum_value(t));
@@ -13850,6 +13878,11 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
                              MRB_ARGS_REQ(6));
   mrb_define_module_function(M, m, "bitmap_bmp", bmp_file_bytes,
                              MRB_ARGS_REQ(1));
+#endif
+#ifdef RPGMAKER_MRBBC
+  mrb_define_module_function(M, m, "builtin_pack", rgss_pack, MRB_ARGS_REQ(2));
+  mrb_define_module_function(M, m, "builtin_unpack", rgss_unpack,
+                             MRB_ARGS_REQ(2));
 #endif
 #ifdef RGSS_PLUGIN_HOST
   mrb_define_module_function(M, m, "bitmap_rgba", bmp_rgba, MRB_ARGS_REQ(1));

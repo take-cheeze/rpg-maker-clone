@@ -56,18 +56,25 @@ __attribute__((noinline)) uint32_t invoke(uint32_t address,
 
 struct Host {
   std::map<std::string, HMODULE> modules;
+  const HANDLE heap = HeapCreate(HEAP_CREATE_ENABLE_EXECUTE, 0, 0);
 
   uint32_t find(const std::string& dll, const std::string& function) {
     auto it = modules.find(dll);
-    if (it == modules.end())
-      return 0;
-    return reinterpret_cast<uint32_t>(
-        GetProcAddress(it->second, function.c_str()));
+    if (it != modules.end())
+      return reinterpret_cast<uint32_t>(
+          GetProcAddress(it->second, function.c_str()));
+    const char* name = windows_function(dll, function);
+    return name ? reinterpret_cast<uint32_t>(
+                      GetProcAddress(LoadLibraryA(dll.c_str()), name))
+                : 0;
   }
   // Ruby extensions run only in rgss-dll-emu.
   bool other(const std::string&) { return false; }
   uint32_t put(const std::string& bytes) {
-    char* copy = static_cast<char*>(malloc(bytes.size()));
+    // Scripts put machine code in strings and have it called.
+    char* copy = static_cast<char*>(HeapAlloc(heap, 0, bytes.size()));
+    if (!copy)
+      return 0;
     memcpy(copy, bytes.data(), bytes.size());
     return reinterpret_cast<uint32_t>(copy);
   }
@@ -75,10 +82,14 @@ struct Host {
     memcpy(reinterpret_cast<void*>(at), bytes.data(), bytes.size());
   }
   bool get(uint32_t at, size_t size, std::string& out) {
+    if (__builtin_setjmp(recovery))
+      return false;
+    recovering = true;
     out.assign(reinterpret_cast<const char*>(at), size);
+    recovering = false;
     return true;
   }
-  void drop(uint32_t at) { free(reinterpret_cast<void*>(at)); }
+  void drop(uint32_t at) { HeapFree(heap, 0, reinterpret_cast<void*>(at)); }
   bool cstr(uint32_t at, std::string& out) {
     if (__builtin_setjmp(recovery))
       return false;

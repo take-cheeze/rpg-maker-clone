@@ -255,11 +255,11 @@ add_subdirectory(3rd/uni-algo EXCLUDE_FROM_ALL)
 include(cmake/uni-algo-trim.cmake)
 rpg2k_trim_uni_algo()
 
-# quickjs-ng: the embedded JavaScript engine for RPG Maker MV support. Only the
-# `qjs` static library is needed — linking it also carries quickjs's own include
-# directory and its libm/pthreads dependencies transitively. Its CLI, examples,
-# install rules and tests are turned off so add_subdirectory only builds the
-# library.
+# quickjs-ng: the JavaScript engine of the MV / MZ host with
+# -DRPGMAKER_MVJS_ENGINE=quickjs. Only the `qjs` static library is needed —
+# linking it also carries quickjs's own include directory and its libm/pthreads
+# dependencies transitively. Its CLI, examples, install rules and tests are
+# turned off so add_subdirectory only builds the library.
 set(QJS_ENABLE_INSTALL
     OFF
     CACHE BOOL "" FORCE)
@@ -271,14 +271,14 @@ set(BUILD_TESTING OFF)
 add_subdirectory(3rd/quickjs EXCLUDE_FROM_ALL)
 set(BUILD_TESTING ${old_build_testing})
 
-# The engine mruby-mvjs runs MV / MZ's JavaScript on. `nfcast` is nfcxx's
-# nfcast-js behind QuickJS's API (mruby-mvjs/src/nfcast/quickjs.h): its sources
-# are compiled into the mrbbc archive (scripts/mrbbc/desktop.rb), so no library
-# is linked for it. docs/mvjs-engine.md.
+# The engine mruby-mvjs runs MV / MZ's JavaScript on. The default, `nfcast`, is
+# nfcxx's nfcast-js behind QuickJS's API (mruby-mvjs/src/nfcast/quickjs.h): its
+# sources are compiled into the mrbbc archive (scripts/mrbbc/desktop.rb), so no
+# library is linked for it. docs/mvjs-engine.md.
 set(RPGMAKER_MVJS_ENGINE
-    "quickjs"
-    CACHE STRING "JavaScript engine of the MV / MZ host: quickjs or nfcast")
-set_property(CACHE RPGMAKER_MVJS_ENGINE PROPERTY STRINGS quickjs nfcast)
+    "nfcast"
+    CACHE STRING "JavaScript engine of the MV / MZ host: nfcast or quickjs")
+set_property(CACHE RPGMAKER_MVJS_ENGINE PROPERTY STRINGS nfcast quickjs)
 set(RPGMAKER_NFCAST_JS_DIR
     "${CMAKE_CURRENT_SOURCE_DIR}/3rd/nfcxx/lib/ast/js"
     CACHE PATH "nfcast-js's sources, for RPGMAKER_MVJS_ENGINE=nfcast")
@@ -293,7 +293,7 @@ elseif(RPGMAKER_MVJS_ENGINE STREQUAL "nfcast")
     )
   endif()
 else()
-  message(FATAL_ERROR "RPGMAKER_MVJS_ENGINE: quickjs or nfcast")
+  message(FATAL_ERROR "RPGMAKER_MVJS_ENGINE: nfcast or quickjs")
 endif()
 
 # EGL (surfaceless) + GLES2 back the RPG Maker MZ WebGL renderer A surfaceless
