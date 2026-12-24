@@ -1410,6 +1410,23 @@ assert "RGSS::Bitmap#text_size measures ASCII text" do
   assert_equal 0, b.text_size("").width
 end
 
+# As on Windows, where the games are made. A file system that ignores case
+# itself (macOS) passes too.
+assert "RGSS::Bitmap finds a file whatever the case of its name" do
+  bytes = "\x58\x59\x5a\x31\x03\x00\x02\x00\x78\x9c\xe3\x12\x91\xfb\xcf\xc0" \
+          "\xc0\x00\xc2\xa3\x60\x14\x8c\x3c\xc0\xc8\xc4\xc4\xc8\x00\x00\xb4" \
+          "\x8b\x02\x41"
+  path = "test-File-Case.XYZ"
+  File.open(path, "wb") { |io| io.write(bytes) }
+  begin
+    assert_equal 3, RGSS::Bitmap.new("test-file-case.xyz").width
+    assert_equal 3, RGSS::Bitmap.new("./Test-File-case.xyz").width
+    assert_raise(RGSS::Bitmap::LoadError) { RGSS::Bitmap.new("test-file-cases.xyz") }
+  ensure
+    File.delete(path) if File.exist?(path)
+  end
+end
+
 assert "RGSS::Bitmap loads RPG Maker XYZ images" do
   # A 3x2 XYZ picture: "XYZ1" + uint16 LE width/height + a zlib stream holding
   # a 768-byte RGB palette then one index per pixel. Palette 0 = (10,20,30),

@@ -19,6 +19,8 @@ class RenpyVN
   LINE_H = 28
 
   def initialize(_args)
+    # Sprites here are placed by their top left corner and scaled about their centre.
+    RGSS._ignore_sprite_origin
     @dir = GAME_DIR
     @project = Renpy::Project.new(@dir)
     @title = @project.title

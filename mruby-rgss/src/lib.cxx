@@ -39,6 +39,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -63,6 +64,10 @@ static inline dirent* readdir(DIR*) {
 }
 #else
 #include <dirent.h>
+#endif
+#if defined(__linux__) || defined(__ANDROID__) || defined(__EMSCRIPTEN__)
+#define RGSS_FOLD_FILE_CASE 1
+#include <sys/stat.h>
 #endif
 
 #include <iostream>
@@ -1797,6 +1802,57 @@ static bool slurp_file(const char* f, std::vector<uint8_t>& out) {
   return got == (size_t)sz;
 }
 
+#ifdef RGSS_FOLD_FILE_CASE
+static std::string fold_case(std::string s) {
+  for (char& c : s)
+    if (c >= 'A' && c <= 'Z')
+      c = static_cast<char>(c - 'A' + 'a');
+  return s;
+}
+
+// The spelling on disk of a path whose case differs from it, or "" when there
+// is none: games are made on Windows, where "Graphics/ACB/ai.png" opens
+// "Graphics/ACB/AI.PNG". A folder is listed again only when it has changed.
+static std::string path_ignoring_case(const std::string& path) {
+  struct Folder {
+    timespec changed;
+    std::unordered_map<std::string, std::string> names;
+  };
+  static std::unordered_map<std::string, Folder> folders;
+  const size_t slash = path.find_last_of('/');
+  if (slash == path.size() - 1)
+    return "";
+  std::string folder = slash == std::string::npos ? "." : path.substr(0, slash);
+  if (folder.empty())
+    folder = "/";
+  struct stat st;
+  if (stat(folder.c_str(), &st) != 0) {
+    if (folder == "." || folder == "/")
+      return "";
+    folder = path_ignoring_case(folder);
+    if (folder.empty() || stat(folder.c_str(), &st) != 0)
+      return "";
+  }
+  auto known = folders.find(folder);
+  if (known == folders.end() ||
+      known->second.changed.tv_sec != st.st_mtim.tv_sec ||
+      known->second.changed.tv_nsec != st.st_mtim.tv_nsec) {
+    Folder listed;
+    listed.changed = st.st_mtim;
+    if (DIR* d = opendir(folder.c_str())) {
+      while (const dirent* e = readdir(d))
+        listed.names.emplace(fold_case(e->d_name), e->d_name);
+      closedir(d);
+    }
+    known = folders.insert_or_assign(folder, std::move(listed)).first;
+  }
+  const auto& names = known->second.names;
+  const auto name = names.find(
+      fold_case(slash == std::string::npos ? path : path.substr(slash + 1)));
+  return name == names.end() ? "" : folder + "/" + name->second;
+}
+#endif
+
 // MAPPED_FILE (include/rgss_rom_bitmaps.h): the platform's in-place files.
 static rgss_file_map_fn g_file_map = nullptr;
 
@@ -2271,6 +2327,13 @@ mrb_value bmp_init_file(mrb_state* M, mrb_value self) {
   if (file_bytes(f, data, bytes, size) &&
       bmp_decode_into(M, self, bytes, size, f, trans))
     return self;
+#ifdef RGSS_FOLD_FILE_CASE
+  const std::string spelled = path_ignoring_case(f);
+  if (!spelled.empty() && spelled != f && slurp_file(spelled.c_str(), data) &&
+      bmp_decode_into(M, self, data.data(), data.size(), spelled.c_str(),
+                      trans))
+    return self;
+#endif
 #ifndef WIO_TERMINAL
   // Some archives store filenames in NFD form while the game data refers to
   // them in NFC (or vice versa); retry with the decomposed form before giving
@@ -2949,6 +3012,97 @@ mrb_value bmp_set_pixel(mrb_state* M, V self) {
   bmp_put(b, x, y, c.red, c.green, c.blue, c.alpha);
   b.dirty = true;
   return self;
+}
+#endif  // !defined(WIO_TERMINAL)
+
+#if !defined(WIO_TERMINAL)
+// One channel of tktk_bitmap.dll's blend types 3 to 7, over both colours
+// multiplied by their alpha.
+static int tktk_channel(int type, int d, int s) {
+  switch (type) {
+    case 3:  // multiply
+      return d * s / 255;
+    case 4:  // dodge
+      return s == 255 ? 255 : std::min(d * 255 / (255 - s), 255);
+    case 5:  // burn
+      return s == 0 ? 0 : std::max(255 - (255 - d) * 255 / s, 0);
+    case 6:  // screen
+      return d + s - d * s / 255;
+    default:  // overlay
+      return d < 128 ? 2 * d * s / 255 : 2 * (d + s - d * s / 255) - 255;
+  }
+}
+
+// RGSS.bitmap_blend(dest, x, y, src, sx, sy, w, h, type, opacity): what
+// tktk_bitmap.dll's BlendBlt computes, for its stand-in
+// (mruby-rpgxp/mrblib/tktk_bitmap.rb). Types 0 to 2 are normal, add and
+// subtract; the others leave the target opaque and ignore the opacity. Fitted
+// to the DLL's own results, for semi-transparent pixels too.
+mrb_value bmp_tktk_blend(mrb_state* M, V) {
+  V dest, source;
+  mrb_int x, y, sx, sy, w, h, type, opacity;
+  mrb_get_args(M, "oiioiiiiii", &dest, &x, &y, &source, &sx, &sy, &w, &h, &type,
+               &opacity);
+  Bitmap& b = DataType<Bitmap>::get(M, dest);
+  const Bitmap& from = DataType<Bitmap>::get(M, source);
+  if (type < 0 || type > 7)
+    return mrb_nil_value();
+  // The DLL moves a source corner left of or above the bitmap to its edge.
+  sx = std::max(sx, mrb_int(0));
+  sy = std::max(sy, mrb_int(0));
+  const mrb_int left = std::max(mrb_int(0), -x);
+  const mrb_int top = std::max(mrb_int(0), -y);
+  w = std::min({w, b.width - x, from.width - sx});
+  h = std::min({h, b.height - y, from.height - sy});
+  opacity = std::clamp(opacity, mrb_int(0), mrb_int(255));
+  for (mrb_int row = top; row < h; ++row) {
+    for (mrb_int col = left; col < w; ++col) {
+      int s[4], d[4], out[4];
+      bmp_read(from, sx + col, sy + row, s[0], s[1], s[2], s[3]);
+      bmp_read(b, x + col, y + row, d[0], d[1], d[2], d[3]);
+      if (type >= 3) {
+        for (int i = 0; i < 3; ++i)
+          out[i] = tktk_channel(type, d[i] * d[3] / 255, s[i] * s[3] / 255);
+        out[3] = 255;
+      } else {
+        const int alpha = s[3] * static_cast<int>(opacity) / 255;
+        if (alpha == 0)
+          continue;
+        if (type == 0 && d[3] == 0) {
+          std::copy(s, s + 4, out);
+        } else {
+          out[3] = type == 0 ? alpha + d[3] - alpha * d[3] / 255
+                             : std::max(alpha, d[3]);
+          for (int i = 0; i < 3; ++i) {
+            const int above = s[i] * alpha, below = d[i] * d[3];
+            out[i] = type == 0   ? (above * 255 + below * (255 - alpha)) /
+                                       (out[3] * 255)
+                     : type == 1 ? std::min((below + above) / out[3], 255)
+                                 : std::max((below - above) / out[3], 0);
+          }
+        }
+      }
+      bmp_put(b, x + col, y + row, out[0], out[1], out[2], out[3]);
+    }
+  }
+  b.dirty = true;
+  return mrb_nil_value();
+}
+
+// RGSS.bitmap_invert(bitmap): tktk_bitmap.dll's InvertColor. Alpha stays.
+mrb_value bmp_tktk_invert(mrb_state* M, V) {
+  V bitmap;
+  mrb_get_args(M, "o", &bitmap);
+  Bitmap& b = DataType<Bitmap>::get(M, bitmap);
+  for (int32_t y = 0; y < b.height; ++y) {
+    for (int32_t x = 0; x < b.width; ++x) {
+      int r, g, bl, a;
+      bmp_read(b, x, y, r, g, bl, a);
+      bmp_put(b, x, y, 255 - r, 255 - g, 255 - bl, a);
+    }
+  }
+  b.dirty = true;
+  return mrb_nil_value();
 }
 #endif  // !defined(WIO_TERMINAL)
 
@@ -6177,8 +6331,19 @@ mrb_value obj_disposed(mrb_state* M, mrb_value self) {
 
 void update_z(mrb_state* M);
 
+// Rebinds a sprite whose src_rect, tone or colour changed in place.
+static void sprite_sync_shown(mrb_state* M, mrb_value self, gfx::Node* obj);
+extern const mrb_data_type sprite_type;
+
+// The upper layer of an RPG Maker XP window (window_init), or nil.
+static mrb_value window_front(mrb_state* M, mrb_value self);
+static const int WINDOW_FRONT_Z = 2;
+
 mrb_value obj_dispose(mrb_state* M, mrb_value self) {
   if (display_p(self)) {
+    const mrb_value front = window_front(M, self);
+    if (!mrb_nil_p(front))
+      obj_dispose(M, front);
     if (gfx::Node* n = display_node(self)) {
       gfx::node_delete(n);
       static_cast<DisplayHead*>(DATA_PTR(self))->node = nullptr;
@@ -6417,6 +6582,10 @@ mrb_value gfx_update(mrb_state* M, mrb_value self) {
         const mrb_value bmpv = mrb_iv_get(M, v, bitmap_sym);
         if (mrb_nil_p(bmpv) || !DATA_PTR(bmpv))
           continue;
+        // `src_rect.set`, `tone.set` and `color.set` change the sprite with no
+        // call to it, and not every script calls Sprite#update after.
+        if (DATA_TYPE(v) == &sprite_type)
+          sprite_sync_shown(M, v, obj);
         // DATA_PTR(bmpv) is the shared_ptr<Bitmap> *box* DataType<Bitmap>
         // now stores (see DataType<T>'s own comment), not a Bitmap* --
         // already null-checked just above, so dereferencing through it
@@ -6704,9 +6873,27 @@ const mrb_data_ivar window_ivars[] = {
     DISPLAY_IVAR(_win_canvas, 18),
     DISPLAY_IVAR(_win_structural, 19),
     DISPLAY_IVAR(_win_struct_key, 20),
+    DISPLAY_IVAR(_win_front, 21),
 };
 const mrb_data_type window_type = DISPLAY_TYPE("RGSS::Window", window_ivars);
+
+const mrb_data_ivar window_front_ivars[] = {
+    DISPLAY_IVAR(x, 0),       DISPLAY_IVAR(y, 1),       DISPLAY_IVAR(z, 2),
+    DISPLAY_IVAR(visible, 3), DISPLAY_IVAR(_bitmap, 4),
+};
+const mrb_data_type window_front_type =
+    DISPLAY_TYPE("RGSS::Window", window_front_ivars);
 #endif  // !defined(WIO_TERMINAL)
+
+static mrb_value window_front(mrb_state* M, mrb_value self) {
+#if !defined(WIO_TERMINAL)
+  if (DATA_TYPE(self) == &window_type)
+    return mrb_iv_get(M, self, MRB_IVSYM(_win_front));
+#endif
+  (void)M;
+  (void)self;
+  return mrb_nil_value();
+}
 
 // Give `self` its payload, before it has a node: a raise until wrap_node leaves
 // it disposed, with nothing to leak. A second #initialize keeps the payload.
@@ -6775,17 +6962,79 @@ void register_zobj(mrb_state* M, mrb_value v) {
   update_z(M);
 }
 
+// Whether Sprite#ox/#oy are RGSS's: the bitmap's point that lies at (x, y) and
+// that zoom and angle turn about. RGSS._ignore_sprite_origin turns it off for
+// the makers whose own code places a sprite by its top left corner and scales
+// it about its centre.
+static bool g_sprite_origin = true;
+
+mrb_value rgss_ignore_sprite_origin(mrb_state*, V) {
+  g_sprite_origin = false;
+  return mrb_nil_value();
+}
+
 mrb_value spr_init(mrb_state* M, mrb_value self) {
   mrb_value vp = mrb_nil_value();
   mrb_get_args(M, "|o", &vp);
 
   display_init(M, self, &sprite_type);
   gfx::Node* p = gfx::sprite_new(parent_object(M, vp));
+  if (g_sprite_origin)
+    gfx::sprite_set_pivot(p, 0, 0);
   wrap_node(M, self, p);
   register_zobj(M, self);
   // Keep the viewport alive as long as the sprite refers to it.
   mrb_iv_set(M, self, MRB_IVSYM(viewport), vp);
   return self;
+}
+
+// What a sprite was last bound with that a script can change in place.
+struct SpriteShown {
+  int32_t rect[4];
+  rgss::Real tone[4], color[4];
+};
+
+// The sprite's src_rect, tone and colour now; all 0 where it has none.
+static SpriteShown sprite_shown_now(mrb_state* M, mrb_value self) {
+  SpriteShown s;
+  std::memset(&s, 0, sizeof(s));
+  const mrb_value rect = mrb_iv_get(M, self, MRB_IVSYM(src_rect));
+  if (mrb_test(rect) && DATA_PTR(rect)) {
+    const Rect& r = DataType<Rect>::get(M, rect);
+    s.rect[0] = static_cast<int32_t>(r.x);
+    s.rect[1] = static_cast<int32_t>(r.y);
+    s.rect[2] = static_cast<int32_t>(r.width);
+    s.rect[3] = static_cast<int32_t>(r.height);
+  }
+  const mrb_value tone = mrb_iv_get(M, self, MRB_IVSYM(tone));
+  if (mrb_test(tone) && DATA_PTR(tone)) {
+    const Tone& t = DataType<Tone>::get(M, tone);
+    s.tone[0] = t.red;
+    s.tone[1] = t.green;
+    s.tone[2] = t.blue;
+    s.tone[3] = t.gray;
+  }
+  const mrb_value color = mrb_iv_get(M, self, MRB_IVSYM(color));
+  if (mrb_test(color) && DATA_PTR(color)) {
+    const Color& c = DataType<Color>::get(M, color);
+    s.color[0] = c.red;
+    s.color[1] = c.green;
+    s.color[2] = c.blue;
+    s.color[3] = c.alpha;
+  }
+  return s;
+}
+
+// Whether `now` differs from what the sprite was last bound with, which is kept
+// in the bytes of @_shown (none while all of it is 0).
+static bool sprite_shown_changed(mrb_state* M,
+                                 mrb_value self,
+                                 const SpriteShown& now) {
+  static const SpriteShown none = {};
+  const mrb_value was = mrb_iv_get(M, self, MRB_IVSYM(_shown));
+  const void* old =
+      mrb_string_p(was) ? RSTRING_PTR(was) : static_cast<const void*>(&none);
+  return std::memcmp(old, &now, sizeof(now)) != 0;
 }
 
 // Point the sprite's canvas at the bitmap it should display: the assigned
@@ -7843,13 +8092,24 @@ namespace {
 // Point the sprite's canvas at the bitmap it should display: the assigned
 // bitmap directly, a SpriteView of it (see DRAW_TIME_SPRITE), or -- for a
 // transformed sprite that needs effects -- a scratch copy with them baked in,
-// kept in @_fx_bitmap. Effects are a snapshot taken here; a sprite that
-// mutates its tone/color in place must re-assign tone= / color= to refresh
-// (tracked in the gap doc).
+// kept in @_fx_bitmap. Effects are a snapshot taken here; SpriteShown is what
+// notices a rect, tone or colour changed in place afterwards.
 void spr_bind_display(mrb_state* M, mrb_value self, gfx::Node* obj) {
+  const SpriteShown shown = sprite_shown_now(M, self);
+  if (sprite_shown_changed(M, self, shown)) {
+    const mrb_value was = mrb_iv_get(M, self, MRB_IVSYM(_shown));
+    if (mrb_string_p(was))
+      std::memcpy(RSTRING_PTR(was), &shown, sizeof(shown));
+    else
+      mrb_iv_set(
+          M, self, MRB_IVSYM(_shown),
+          mrb_str_new(M, reinterpret_cast<const char*>(&shown), sizeof(shown)));
+  }
   const mrb_value bmp_v = mrb_iv_get(M, self, MRB_IVSYM(bitmap));
-  if (mrb_nil_p(bmp_v))
+  if (mrb_nil_p(bmp_v)) {
+    gfx::sprite_clear(obj);
     return;
+  }
   Bitmap& src = DataType<Bitmap>::raw(M, bmp_v);
   // The draw-time path below reads the pixels without settling them.
   ensure_pixels(src);
@@ -7902,6 +8162,11 @@ void spr_bind_display(mrb_state* M, mrb_value self, gfx::Node* obj) {
   const mrb_value sr_v = mrb_iv_get(M, self, MRB_IVSYM(src_rect));
   if (mrb_test(sr_v) && DATA_PTR(sr_v)) {
     Rect& sr = DataType<Rect>::get(M, sr_v);
+    if (g_sprite_origin && (sr.width <= 0 || sr.height <= 0)) {
+      // An empty rect shows nothing: a gauge at 0.
+      gfx::sprite_clear(obj);
+      return;
+    }
     if (sr.width > 0 && sr.height > 0 &&
         (sr.x != 0 || sr.y != 0 || sr.width != src.width ||
          sr.height != src.height)) {
@@ -7972,6 +8237,11 @@ void spr_bind_display(mrb_state* M, mrb_value self, gfx::Node* obj) {
   // Repaint on the next Graphics.update, even if the contents were drawn before
   // the bitmap was attached to this sprite.
   src.dirty = true;
+}
+
+static void sprite_sync_shown(mrb_state* M, mrb_value self, gfx::Node* obj) {
+  if (sprite_shown_changed(M, self, sprite_shown_now(M, self)))
+    spr_bind_display(M, self, obj);
 }
 
 mrb_value spr_set_bmp(mrb_state* M, mrb_value self) {
@@ -8080,10 +8350,9 @@ mrb_value spr_set_zoom_y(mrb_state* M, mrb_value self) {
 // RGSS Sprite#angle= (degrees, counter-clockwise, float). A node's rotation
 // is in 0.1-degree units, clockwise, normalised to [0, 3600), so negate and
 // scale. RGSS rotates about the sprite's (ox, oy) origin, which is the
-// sprite's pivot (default 0,0). The @ox/@oy ivars are read here so a script
-// that sets the origin before rotating gets the right pivot; a later ox=/oy=
-// that must re-pivot simply re-assigns angle. The float is mirrored into @angle
-// for the Ruby reader.
+// sprite's pivot (default 0,0). ox=/oy= set it too; it is set here from the
+// @ox/@oy ivars for the makers that ignore the origin (g_sprite_origin). The
+// float is mirrored into @angle for the Ruby reader.
 mrb_value spr_set_angle_native_body(mrb_state* M,
                                     mrb_value self,
                                     rgss::Real deg) {
@@ -8108,6 +8377,43 @@ mrb_value spr_set_angle(mrb_state* M, mrb_value self) {
   mrb_get_args(M, "o", &degv);
   const rgss::Real deg = rgss::num_arg(M, degv);
   return spr_set_angle_native_body(M, self, deg);
+}
+
+static int32_t iv_int(mrb_state* M, mrb_value self, mrb_sym name) {
+  const mrb_value v = mrb_iv_get(M, self, name);
+  return mrb_fixnum_p(v) ? static_cast<int32_t>(mrb_fixnum(v)) : 0;
+}
+
+// RGSS Sprite#ox= / #oy=: moves the picture so that its (ox, oy) lies at the
+// sprite's position, and zoom and angle act about that point. The shift is kept
+// in @_origin_x/@_origin_y for object_x_set_direct, which Window shares and
+// whose @ox is a scroll position.
+mrb_value spr_set_ox(mrb_state* M, mrb_value self) {
+  mrb_int ox;
+  mrb_get_args(M, "i", &ox);
+  gfx::Node* obj = obj_require(M, self);
+  mrb_iv_set(M, self, MRB_IVSYM(ox), mrb_fixnum_value(ox));
+  if (g_sprite_origin && iv_int(M, self, MRB_IVSYM(_origin_x)) != ox) {
+    mrb_iv_set(M, self, MRB_IVSYM(_origin_x), mrb_fixnum_value(ox));
+    gfx::sprite_set_pivot(obj, static_cast<int32_t>(ox),
+                          iv_int(M, self, MRB_IVSYM(_origin_y)));
+    gfx::node_set_x(obj, iv_int(M, self, MRB_IVSYM(x)) - ox);
+  }
+  return self;
+}
+
+mrb_value spr_set_oy(mrb_state* M, mrb_value self) {
+  mrb_int oy;
+  mrb_get_args(M, "i", &oy);
+  gfx::Node* obj = obj_require(M, self);
+  mrb_iv_set(M, self, MRB_IVSYM(oy), mrb_fixnum_value(oy));
+  if (g_sprite_origin && iv_int(M, self, MRB_IVSYM(_origin_y)) != oy) {
+    mrb_iv_set(M, self, MRB_IVSYM(_origin_y), mrb_fixnum_value(oy));
+    gfx::sprite_set_pivot(obj, iv_int(M, self, MRB_IVSYM(_origin_x)),
+                          static_cast<int32_t>(oy));
+    gfx::node_set_y(obj, iv_int(M, self, MRB_IVSYM(y)) - oy);
+  }
+  return self;
 }
 
 // RGSS Sprite#mirror= (horizontal flip). The compositor has no flip, so this
@@ -9796,6 +10102,42 @@ Bitmap& window_ensure_canvas(mrb_state* M,
   return c;
 }
 
+// Whether a window is two layers, as in RPG Maker XP (RGSS1): the background
+// and frame at its z, and the cursor, contents and pause arrow at z + 2.
+// Scripts put a sprite between them, such as a gauge under a status window's
+// numbers. RPG Maker VX and VX Ace draw a window as one.
+static bool g_window_layers = false;
+
+mrb_value rgss_split_window_layers(mrb_state* M, V) {
+  mrb_bool on;
+  mrb_get_args(M, "b", &on);
+  g_window_layers = on;
+  return mrb_nil_value();
+}
+
+// The upper layer's canvas, w x h, as window_ensure_canvas keeps the lower's.
+mrb_value window_ensure_front(mrb_state* M,
+                              mrb_value front,
+                              mrb_int w,
+                              mrb_int h) {
+  const mrb_value cur = mrb_iv_get(M, front, MRB_IVSYM(_bitmap));
+  if (!mrb_nil_p(cur)) {
+    const Bitmap& c = DataType<Bitmap>::get(M, cur);
+    if (c.width == w && c.height == h)
+      return cur;
+  }
+  RClass* bmp_class = mrb_class_get_under_id(
+      M, mrb_module_get_id(M, MRB_SYM(RGSS)), MRB_SYM(Bitmap));
+  const mrb_value cv =
+      DataType<Bitmap>::make(M, bmp_class, w, h, kPixelARGB8888);
+  gfx::Node* obj = display_node(front);
+  gfx::sprite_set_pixels(obj, DataType<Bitmap>::get(M, cv).buffer.data(), w, h,
+                         kPixelARGB8888);
+  gfx::node_set_size(obj, w, h);
+  mrb_iv_set(M, front, MRB_IVSYM(_bitmap), cv);
+  return cv;
+}
+
 // (Re)allocate the window's *structural* composite -- background and frame,
 // i.e. what window_refresh draws below the blinking cursor, the contents and
 // the pause arrow -- to w x h when the size changes. Held in
@@ -9963,10 +10305,20 @@ void window_refresh(mrb_state* M, mrb_value self) {
     // buffer, so size the node away instead.
     gfx::node_set_size(obj, (int32_t)w, 0);
     gfx::node_invalidate(obj);
+    const mrb_value front = window_front(M, self);
+    if (!mrb_nil_p(front) && display_node(front)) {
+      // Forget the canvas too, so that opening again sizes the node back.
+      gfx::node_set_size(display_node(front), (int32_t)w, 0);
+      mrb_iv_set(M, front, MRB_IVSYM(_bitmap), mrb_nil_value());
+    }
     return;
   }
   window_ensure_canvas(M, self, w, h);
-  const mrb_value canvas = mrb_iv_get(M, self, MRB_IVSYM(_win_canvas));
+  mrb_value canvas = mrb_iv_get(M, self, MRB_IVSYM(_win_canvas));
+  // With two layers the window's own canvas is the structural composite, and
+  // the rest goes to the upper layer's.
+  const mrb_value front = window_front(M, self);
+  gfx::Node* top_layer = mrb_nil_p(front) ? obj : display_node(front);
   const mrb_sym blt = MRB_SYM(blt);
   const mrb_sym sblt = MRB_SYM(stretch_blt);
   // The compositing allocates transient Rect values; drop them off the GC arena
@@ -9974,7 +10326,8 @@ void window_refresh(mrb_state* M, mrb_value self) {
   const int arena = mrb_gc_arena_save(M);
 
   const bool structural_dirty = window_structural_dirty(M, self, w, h);
-  const mrb_value structural = window_ensure_structural(M, self, w, h);
+  const mrb_value structural =
+      mrb_nil_p(front) ? window_ensure_structural(M, self, w, h) : canvas;
   const mrb_value skin = mrb_iv_get(M, self, MRB_IVSYM(windowskin));
   const mrb_int b = WINDOW_PADDING;
 
@@ -10060,17 +10413,24 @@ void window_refresh(mrb_state* M, mrb_value self) {
   // Copy the (possibly cached) structural composite onto the visible canvas
   // -- one full-size blit standing in for the whole background+frame
   // recomposite above whenever it was skipped this frame.
-  mrb_funcall_argv(M, canvas, MRB_SYM(clear), 0, nullptr);
-  const mrb_value full[] = {mrb_fixnum_value(0), mrb_fixnum_value(0),
-                            structural, make_rect(M, 0, 0, w, h),
-                            mrb_fixnum_value(255)};
-  mrb_funcall_argv(M, canvas, blt, 5, full);
+  if (mrb_nil_p(front)) {
+    mrb_funcall_argv(M, canvas, MRB_SYM(clear), 0, nullptr);
+    const mrb_value full[] = {mrb_fixnum_value(0), mrb_fixnum_value(0),
+                              structural, make_rect(M, 0, 0, w, h),
+                              mrb_fixnum_value(255)};
+    mrb_funcall_argv(M, canvas, blt, 5, full);
+  } else {
+    if (structural_dirty)
+      gfx::node_invalidate(obj);
+    canvas = window_ensure_front(M, front, w, h);
+    mrb_funcall_argv(M, canvas, MRB_SYM(clear), 0, nullptr);
+  }
 
   // Everything below -- cursor, contents, pause arrow -- RGSS hides entirely
   // while a window is opening or closing.
   if (openness < 255) {
     mrb_gc_arena_restore(M, arena);
-    gfx::node_invalidate(obj);
+    gfx::node_invalidate(top_layer);
     return;
   }
 
@@ -10159,7 +10519,7 @@ void window_refresh(mrb_state* M, mrb_value self) {
     mrb_funcall_argv(M, canvas, blt, 5, pa);
   }
   mrb_gc_arena_restore(M, arena);
-  gfx::node_invalidate(obj);
+  gfx::node_invalidate(top_layer);
 }
 
 mrb_value window_init(mrb_state* M, mrb_value self) {
@@ -10187,6 +10547,18 @@ mrb_value window_init(mrb_state* M, mrb_value self) {
   mrb_iv_set(M, self, MRB_IVSYM(oy), mrb_fixnum_value(0));
   mrb_iv_set(M, self, MRB_IVSYM(contents_opacity), mrb_fixnum_value(255));
   mrb_iv_set(M, self, MRB_IVSYM(_anim), mrb_fixnum_value(0));
+  if (g_window_layers) {
+    const mrb_value front = mrb_obj_value(
+        mrb_data_object_alloc(M, mrb_obj_class(M, self), nullptr, nullptr));
+    display_init(M, front, &window_front_type);
+    gfx::Node* f = gfx::sprite_new(parent_object(M, vp));
+    gfx::node_set_pos(f, 0, 0);
+    wrap_node(M, front, f);
+    mrb_iv_set(M, self, MRB_IVSYM(_win_front), front);
+    register_zobj(M, front);
+    mrb_iv_set(M, front, MRB_IVSYM(z), mrb_fixnum_value(WINDOW_FRONT_Z));
+    window_ensure_front(M, front, 1, 1);
+  }
   window_ensure_canvas(M, self, 1, 1);
   return self;
 }
@@ -10337,6 +10709,9 @@ mrb_value window_set_viewport_native_body(mrb_state* M,
                                           mrb_value vp) {
   gfx::Node* obj = obj_require(M, self);
   gfx::node_reparent(obj, parent_object(M, vp));
+  const mrb_value front = window_front(M, self);
+  if (!mrb_nil_p(front))
+    gfx::node_reparent(display_node(front), parent_object(M, vp));
   mrb_iv_set(M, self, MRB_IVSYM(viewport), vp);
   update_z(M);
   return vp;
@@ -11272,6 +11647,16 @@ mrb_value bitmap_new_direct(mrb_state* M, RClass* klass, mrb_int w, mrb_int h) {
 mrb_value sprite_bitmap_set_direct(mrb_state* M,
                                    mrb_value self,
                                    mrb_value bitmap) {
+  // Another bitmap is shown whole: RGSS sets src_rect to its size. A sprite
+  // whose src_rect nobody asked for has none, which means the same.
+  if (g_sprite_origin && !mrb_nil_p(bitmap) &&
+      !mrb_obj_equal(M, mrb_iv_get(M, self, MRB_IVSYM(bitmap)), bitmap)) {
+    const mrb_value rect = mrb_iv_get(M, self, MRB_IVSYM(src_rect));
+    if (mrb_test(rect) && DATA_PTR(rect)) {
+      const Bitmap& b = DataType<Bitmap>::raw(M, bitmap);
+      DataType<Rect>::get(M, rect) = Rect{0, 0, b.width, b.height};
+    }
+  }
   mrb_iv_set(M, self, MRB_IVSYM(bitmap), bitmap);
   gfx::Node* obj = obj_require(M, self);
   spr_bind_display(M, self, obj);
@@ -11516,8 +11901,11 @@ mrb_value object_x_set_direct(mrb_state* M, mrb_value self, mrb_int x) {
   // write passes through here.
   mrb_value cur = mrb_iv_get(M, self, MRB_IVSYM(x));
   if (!mrb_fixnum_p(cur) || mrb_fixnum(cur) != x) {
-    gfx::node_set_x(obj, x);
+    gfx::node_set_x(obj, x - iv_int(M, self, MRB_IVSYM(_origin_x)));
     mrb_iv_set(M, self, MRB_IVSYM(x), mrb_fixnum_value(x));
+    const mrb_value front = window_front(M, self);
+    if (!mrb_nil_p(front))
+      object_x_set_direct(M, front, x);
   }
   return self;
 }
@@ -11527,14 +11915,20 @@ mrb_value object_y_set_direct(mrb_state* M, mrb_value self, mrb_int y) {
   // Same-value skip, see object_x_set_direct.
   mrb_value cur = mrb_iv_get(M, self, MRB_IVSYM(y));
   if (!mrb_fixnum_p(cur) || mrb_fixnum(cur) != y) {
-    gfx::node_set_y(obj, y);
+    gfx::node_set_y(obj, y - iv_int(M, self, MRB_IVSYM(_origin_y)));
     mrb_iv_set(M, self, MRB_IVSYM(y), mrb_fixnum_value(y));
+    const mrb_value front = window_front(M, self);
+    if (!mrb_nil_p(front))
+      object_y_set_direct(M, front, y);
   }
   return self;
 }
 
 mrb_value object_z_set_direct(mrb_state* M, mrb_value self, mrb_int z) {
   mrb_iv_set(M, self, MRB_IVSYM(z), mrb_fixnum_value(z));
+  const mrb_value front = window_front(M, self);
+  if (!mrb_nil_p(front))
+    mrb_iv_set(M, front, MRB_IVSYM(z), mrb_fixnum_value(z + WINDOW_FRONT_Z));
   update_z(M);
   return self;
 }
@@ -11552,6 +11946,9 @@ mrb_value object_visible_set_direct(mrb_state* M, mrb_value self, mrb_bool v) {
     else
       gfx::node_set_hidden(obj, true);
     mrb_iv_set(M, self, MRB_IVSYM(visible), mrb_bool_value(v));
+    const mrb_value front = window_front(M, self);
+    if (!mrb_nil_p(front))
+      object_visible_set_direct(M, front, v);
   }
   return self;
 }
@@ -12662,6 +13059,8 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
       MRB_MT_ENTRY(obj_disposed, MRB_SYM_Q(disposed), MRB_ARGS_NONE())      //
       MRB_MT_ENTRY(obj_set_x, MRB_SYM_E(x), MRB_ARGS_REQ(1))                //
       MRB_MT_ENTRY(obj_set_y, MRB_SYM_E(y), MRB_ARGS_REQ(1))                //
+      MRB_MT_ENTRY(spr_set_ox, MRB_SYM_E(ox), MRB_ARGS_REQ(1))              //
+      MRB_MT_ENTRY(spr_set_oy, MRB_SYM_E(oy), MRB_ARGS_REQ(1))              //
       MRB_MT_ENTRY(obj_set_z, MRB_SYM_E(z), MRB_ARGS_REQ(1))                //
       MRB_MT_ENTRY(obj_visible, MRB_SYM(visible), MRB_ARGS_NONE())          //
       MRB_MT_ENTRY(obj_set_visible, MRB_SYM_E(visible), MRB_ARGS_REQ(1))    //
@@ -13122,6 +13521,18 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
   rgss_tts_define(M, m);
   rgss_plugin_host::define(M, m);
   mrb_define_module_function(M, m, "_sleep", rgss_sleep, MRB_ARGS_REQ(1));
+  mrb_define_module_function(M, m, "_ignore_sprite_origin",
+                             rgss_ignore_sprite_origin, MRB_ARGS_NONE());
+#if !defined(WIO_TERMINAL)
+  mrb_define_module_function(M, m, "_split_window_layers",
+                             rgss_split_window_layers, MRB_ARGS_REQ(1));
+#endif
+#if !defined(WIO_TERMINAL)
+  mrb_define_module_function(M, m, "bitmap_blend", bmp_tktk_blend,
+                             MRB_ARGS_REQ(10));
+  mrb_define_module_function(M, m, "bitmap_invert", bmp_tktk_invert,
+                             MRB_ARGS_REQ(1));
+#endif
 #ifdef RGSS_PLUGIN_HOST
   mrb_define_module_function(M, m, "bitmap_rgba", bmp_rgba, MRB_ARGS_REQ(1));
   mrb_define_module_function(M, m, "bitmap_set_rgba", bmp_set_rgba,

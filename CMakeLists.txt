@@ -938,6 +938,9 @@ if(NOT EMSCRIPTEN AND NOT ANDROID)
   target_include_directories(
     gfx_diff_own PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include
                          ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rgss/src)
+  # LVGL's one-pixel miscount at the far edge of a zoomed picture, which the
+  # engine does not keep (refresh_ext); render_probe checks the engine's edge.
+  target_compile_definitions(gfx_diff_own PRIVATE RGSS_GFX_LVGL_EDGE)
   add_test(
     NAME gfx_diff
     COMMAND

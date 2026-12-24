@@ -31,6 +31,7 @@ RGSS_DLL_HOST="wine /path/to/rgss-dll-host.exe" RGSS_DLLS=/path/a.dll:/path/b.dl
   `wine reg add 'HKLM\Software\Microsoft\Windows NT\CurrentVersion\FontLink\SystemLink' /v Arial /t REG_MULTI_SZ /d 'file.ttc,Font Name'`.
 - Without a host the engine draws the text of `TRGSSX.dll` itself (`mruby-rpgxp/mrblib/trgssx.rb`: `DrawTextFastA`,
   `DrawTextNAA`, `GetTextSizeA` and `StretchBltR`), so a game that draws all its text through it is readable.
+  The same goes for `InvertColor` and `BlendBlt` of `tktk_bitmap.dll` (`tktk_bitmap.rb`), which light dark maps.
 - A pointer packed inside a string (`[buffer].pack('p')`) and a callback do not reach the DLL.
 - The DLL is in another process: it has no game window, and `RGSS10xE.dll`'s exports are not there.
 - A call that takes over 30 seconds stops the host; calls then return 0.

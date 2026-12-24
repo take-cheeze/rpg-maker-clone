@@ -471,6 +471,9 @@ native handle is a canvas node in the compositor's display list
 `Sprite#zoom_x=`/`zoom_y=` set the node's scale (256 = 1.0), so the sprite
 scales; `Sprite#angle=` sets its rotation (RGSS's counter-clockwise degrees
 converted to clockwise 0.1° units, pivoting on the sprite's `ox`/`oy` origin);
+`Sprite#ox=`/`oy=` place the picture so that its (ox, oy) lies at (x, y), and
+zoom acts about that point too (Ren'Py and Wolf RPG, whose code here places
+sprites by the top left corner, turn this off with `RGSS._ignore_sprite_origin`);
 `Sprite#mirror=` re-binds the canvas to a horizontally-flipped scratch copy of
 the bitmap (the compositor has no flip, so mirroring is a software pass); `Sprite#tone=`/`color=` bake an RGSS tone (grey
 desaturation + RGB offset) and a colour overlay into that same scratch copy per
@@ -487,10 +490,13 @@ pre-composite, so a character wading through bushes dims below the waist; and
 overlays that colour at a fading alpha, a nil-colour "empty" flash blinks the
 sprite out, and `update` decays it one frame at a time until it clears. So all of
 `Sprite_Character`, `Sprite_Battler`, `Arrow_Base`, the weather sprites and the
-battle animation player now get their full visual treatment. **Snapshot caveat:**
-a sprite that redraws its bitmap, or mutates tone/colour in place, still needs a
-re-assign (`bitmap=`/`tone=`/`color=`) to re-composite unless it also has a
-`src_rect` or an active flash (which re-composite via `update`).
+battle animation player now get their full visual treatment. The effects
+are a snapshot, and `Graphics.update` takes it again when a sprite's `src_rect`,
+`tone` or `color` was changed in place (`src_rect.set`, as the stock target arrow
+does), so `Sprite#update` is not needed for it. `bitmap=` sets `src_rect` to the
+whole bitmap, and an empty one shows nothing. A zoomed or rotated sprite that
+also has a tone, colour, crop or mirror shows a redrawn bitmap only from the next
+such change or `Sprite#update`.
 
 ### 2. `Window` ⚠️ (background + frame + contents + cursor + pause rendered)
 
@@ -525,6 +531,11 @@ every source rect could be wrong while it still passed. Confirmed to catch a
 wrong rect, not merely to pass: pointing the top-right corner at the top-left
 one, and the background at the frame, each fail the probe with the region
 named.
+
+As in RGSS1, an XP window is two display objects: the background and frame at
+its `z`, and the cursor, contents and pause arrow at `z + 2`
+(`RGSS._split_window_layers`), so a sprite can lie between them. VX and VX Ace
+windows are one.
 
 ### 3. `Tilemap` ✅ (tiles + animated autotiles + per-row priority interleaving)
 

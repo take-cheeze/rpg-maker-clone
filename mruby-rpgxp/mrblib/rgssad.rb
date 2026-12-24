@@ -276,7 +276,7 @@ class RPGXP
     end
 
     def include?(name)
-      @entries.key?(normalize(name))
+      !entry(name).nil?
     end
 
     # An entry's decoded byte size without reading or decrypting it -- the
@@ -285,7 +285,7 @@ class RPGXP
     # Lets a caller report on a packed entry (e.g. a database-table census)
     # without paying for a full read+decrypt+Marshal.load just to size it.
     def entry_size(name)
-      e = @entries[normalize(name)]
+      e = entry(name)
       e && e[:size]
     end
 
@@ -294,7 +294,7 @@ class RPGXP
     # and reads only its own bytes -- the archive is never loaded whole (see
     # #initialize).
     def read(name)
-      e = @entries[normalize(name)]
+      e = entry(name)
       return nil unless e
       @io.seek(e[:offset])
       bytes = @io.read(e[:size])
@@ -303,6 +303,32 @@ class RPGXP
     end
 
     private
+
+    # Case does not matter in a name, as on Windows: a game asks for "acb_ai01.png" and packs "acb_ai01.PNG".
+    def entry(name)
+      key = normalize(name)
+      found = @entries[key]
+      return found if found
+
+      if @folded.nil?
+        @folded = {}
+        @entries.each { |n, e| @folded[fold_case(n)] ||= e }
+      end
+      @folded[fold_case(key)]
+    end
+
+    # ASCII letters only, byte by byte: a name's bytes need not be valid UTF-8.
+    def fold_case(name)
+      bytes = []
+      i = 0
+      n = name.bytesize
+      while i < n
+        b = name.getbyte(i)
+        bytes << (b >= 65 && b <= 90 ? b + 32 : b)
+        i += 1
+      end
+      bytes.pack("C*")
+    end
 
     def header_ok?(header)
       return false if header.nil? || header.bytesize < 8
