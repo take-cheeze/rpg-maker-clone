@@ -80,6 +80,10 @@ rm -f "$out"/Save??.dyn
 translated=$(cd "$out" && DYNRPG_AOT_CHECK=1 translated/dynrpg-emu --serve fixture.dll <<<"$requests")
 [ "$translated" = "$log" ] || { echo 'FAIL: translated code answers differently' >&2; exit 1; }
 
+source "$src/../dynrpg-host/hooks_test.bash"
+check_hooks "$out" ./dynrpg-emu --serve fixture.dll
+check_hooks "$out" env DYNRPG_AOT_CHECK=1 translated/dynrpg-emu --serve fixture.dll
+
 # The runtime's functions must answer what Wine's do (tools/dynrpg-host/test.bash).
 for emu in ./dynrpg-emu translated/dynrpg-emu; do
   rm -f "$out"/runtime.{txt,ini}

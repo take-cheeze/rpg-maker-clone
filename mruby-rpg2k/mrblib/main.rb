@@ -820,6 +820,7 @@ class RPG2k
 
   def push_title_screen
     push Scene::Title.new self
+    Game::DynRPG::Bridge.title(@db[:system])
   end
 
   # See the TEST_PLAY comment on #initialize above.
@@ -934,6 +935,7 @@ class RPG2k
   def return_to_title
     @scenes.each { |s| s.dispose if s.respond_to?(:dispose) }
     @scenes = [Scene::Title.new(self)]
+    Game::DynRPG::Bridge.title(@db[:system])
   end
 
   # Tear down all scenes and show the Game Over screen; dismissing it returns to
@@ -1563,7 +1565,7 @@ class RPG2k
     "%04d%02d%02d_%02d%02d%02d" % [t.year, t.month, t.day, t.hour, t.min, t.sec]
   end
 
-  # RPG_RT's number for a scene of a running game (the DynRPG SDK's RPG::Scene), or nil. Its shop and hero naming
+  # RPG_RT's number for a scene (the DynRPG SDK's RPG::Scene), or nil. Its shop and hero naming
   # screens are part of the map here.
   def dynrpg_scene(scene)
     case scene
@@ -1571,6 +1573,8 @@ class RPG2k
     when Scene::Menu, Scene::ItemMenu, Scene::SkillMenu, Scene::EquipMenu, Scene::StatusMenu, Scene::Order then 1
     when Scene::Battle then 2
     when Scene::SaveLoad then 5
+    when Scene::Title then Game::DynRPG::Bridge::TITLE
+    when Scene::GameOver then 7
     else scene.dynrpg_scene_id
     end
   end

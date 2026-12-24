@@ -806,7 +806,16 @@ module Game
         @index += 1
         # A hard error naming the bad entry, not a NoMethodError deep inside a `do_*` handler.
         raise TypeError, "event command #{@index - 1} is #{cmd.class}, not LCF::EventCommand" unless cmd.is_a?(LCF::EventCommand)
+        if Game::DynRPG::Bridge.commands?
+          at = @index - 1
+          cmd, following = Game::DynRPG::Bridge.command(cmd, at, self)
+          @index = following if following
+          # A plugin's own loop over skipped lines still ends the frame.
+          @frame_steps += 1 unless cmd
+          next unless cmd
+        end
         execute cmd
+        Game::DynRPG::Bridge.changed(self) if Game::DynRPG::Bridge.changes?
         @frame_steps += step_cost(cmd.code)
       end
       if finished?

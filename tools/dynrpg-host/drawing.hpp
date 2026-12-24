@@ -187,6 +187,38 @@ struct Rect {
   int left, top, right, bottom;
 };
 
+// text.hpp
+inline void draw_text(const std::vector<uint8_t>& system,
+                      std::vector<uint8_t>& image,
+                      int width,
+                      int height,
+                      int x,
+                      int y,
+                      const std::string& text,
+                      int color);
+
+// One of RPG::ColorControl's effects: 100 in each field leaves a color be.
+struct Tone {
+  int red, green, blue, chroma;
+};
+
+inline int toned(int value, int tone) {
+  return tone <= 100
+             ? value * (tone < 0 ? 0 : tone) / 100
+             : 255 - (255 - value) * (200 - (tone > 200 ? 200 : tone)) / 100;
+}
+
+inline uint32_t toned(uint32_t color, const Tone& tone) {
+  int c[] = {int(color & 255), int(color >> 8 & 255), int(color >> 16 & 255)};
+  const int gray = (c[0] + c[1] + c[2]) / 3;
+  const int by[] = {tone.red, tone.green, tone.blue};
+  for (int i = 0; i < 3; ++i) {
+    c[i] = gray + (c[i] - gray) * tone.chroma / 100;
+    c[i] = toned(c[i] < 0 ? 0 : c[i] > 255 ? 255 : c[i], by[i]);
+  }
+  return c[0] | c[1] << 8 | c[2] << 16;
+}
+
 template <class Memory>
 class Drawing {
  public:
@@ -203,6 +235,25 @@ class Drawing {
     const double wait = 1000.0 / 60;
     m.write(screen + 0xC0, &wait, sizeof(wait));
     put<int>(screen + 0xC8, 60);
+  }
+
+  // RPG::System::systemGraphic, whose images system_graphic() fills.
+  uint32_t build_system() {
+    graphic_ = m.alloc(0x40);
+    for (uint32_t at : SYSTEM_IMAGES)
+      put<uint32_t>(graphic_ + at, create());
+    put<uint32_t>(graphic_ + 0x8, create());  // the glyphs of ExFont
+    return graphic_;
+  }
+
+  // The game's System (0) or System2 (1) graphic from now on.
+  void system_graphic(int which, const std::string& name) {
+    const uint32_t image =
+        get<uint32_t>(graphic_ + SYSTEM_IMAGES[which ? 1 : 0]);
+    for (const char* type : {".png", ".bmp", ".xyz"})
+      if (load(image, (which ? "System2/" : "System/") + name + type))
+        return;
+    release(image);
   }
 
   // Whether a plugin has drawn on the canvas or asked for its pixels.
@@ -300,6 +351,11 @@ class Drawing {
       case 0x4688B0:
         draw(ecx, get<Rect>(stack[0]), get<Rect>(edx));
         return true;
+      case 0x4892AC:
+        if (eax != graphic_ || !edx || !stack[1])
+          return false;
+        text(edx, int(ecx), int(stack[2]), stack[1], int(stack[0]));
+        return true;
       default:
         return false;
     }
@@ -307,7 +363,10 @@ class Drawing {
 
   // How many stack arguments call() reads for `address`.
   static int stack_arguments(uint32_t address) {
-    return address == 0x4684C0 ? 2 : address == 0x4688B0 ? 1 : 0;
+    return address == 0x4892AC   ? 3
+           : address == 0x4684C0 ? 2
+           : address == 0x4688B0 ? 1
+                                 : 0;
   }
 
  private:
@@ -317,6 +376,8 @@ class Drawing {
                         ALPHA_AT = 0x614, RESIZE_AT = 0x618,
                         CONTROLS_AT = 0x61C, BRIGHTNESS_AT = 0x624,
                         IMAGE_SIZE = 0x628, CONTROL_SIZE = 24;
+  // systemImage and system2Image of RPG::SystemGraphic.
+  static constexpr uint32_t SYSTEM_IMAGES[] = {0x4, 0x18};
   static const uint32_t BYTES = 2 * SCREEN_WIDTH * SCREEN_HEIGHT;
 
   template <class T>
@@ -373,6 +434,16 @@ class Drawing {
     uint32_t palette[256];
     uint16_t applied[256];
     m.read(image + PALETTE_AT, palette, sizeof(palette));
+    for (int effect = 0; effect < 2; ++effect) {
+      const uint32_t control = get<uint32_t>(image + CONTROLS_AT + 4 * effect);
+      if (!control)
+        continue;
+      const Tone tone = get<Tone>(control + 8);
+      if (tone.red != 100 || tone.green != 100 || tone.blue != 100 ||
+          tone.chroma != 100)
+        for (uint32_t& color : palette)
+          color = toned(color, tone);
+    }
     for (int i = 0; i < 256; ++i)
       applied[i] = to_565(palette[i]);
     m.write(image + APPLIED_AT, applied, sizeof(applied));
@@ -384,12 +455,14 @@ class Drawing {
     if (name)
       for (uint32_t at = name; const char c = get<char>(at); ++at)
         path.push_back(c == '\\' ? '/' : c);
+    if (!load(image, path) && complain)
+      printf("image: cannot load %s\n", path.c_str());
+  }
+
+  bool load(uint32_t image, const std::string& path) {
     Picture p;
-    if (!read_picture(path, p)) {
-      if (complain)
-        printf("image: cannot load %s\n", path.c_str());
-      return;
-    }
+    if (!read_picture(path, p))
+      return false;
     if (get<uint8_t>(image + RESIZE_AT))
       init(image, p.width, p.height);
     const uint32_t pixels = get<uint32_t>(image + PIXELS_AT);
@@ -400,6 +473,33 @@ class Drawing {
               width < p.width ? width : p.width);
     m.write(image + PALETTE_AT, p.palette, sizeof(p.palette));
     apply_palette(image);
+    return true;
+  }
+
+  // The pixels of an image, top row first; none of one without.
+  std::vector<uint8_t> pixels_of(uint32_t image) {
+    const int width = get<int>(image + WIDTH_AT),
+              height = get<int>(image + HEIGHT_AT);
+    const uint32_t at = get<uint32_t>(image + PIXELS_AT);
+    std::vector<uint8_t> pixels(
+        at && width > 0 && height > 0 ? size_t(width) * height : 0);
+    if (!pixels.empty())
+      m.read(at, pixels.data(), pixels.size());
+    return pixels;
+  }
+
+  void text(uint32_t image, int x, int y, uint32_t string, int color) {
+    std::vector<uint8_t> pixels = pixels_of(image);
+    const uint32_t system = get<uint32_t>(graphic_ + SYSTEM_IMAGES[0]);
+    const int length = get<int>(string - 4);
+    if (pixels.empty() || length < 1 || length > 10000 ||
+        get<int>(system + WIDTH_AT) != 160)
+      return;
+    std::string chars(length, 0);
+    m.read(string, &chars[0], chars.size());
+    draw_text(pixels_of(system), pixels, get<int>(image + WIDTH_AT),
+              get<int>(image + HEIGHT_AT), x, y, chars, color);
+    m.write(get<uint32_t>(image + PIXELS_AT), pixels.data(), pixels.size());
   }
 
   // `from` in the image stretched over `to` on the canvas, nearest pixel.
@@ -418,11 +518,8 @@ class Drawing {
                   sh = int64_t(from.bottom) - from.top;
     if (!pixels || width < 1 || w < 1 || h < 1 || sw < 1 || sh < 1 || alpha < 1)
       return;
-    uint32_t palette[256];
-    m.read(image + PALETTE_AT, palette, sizeof(palette));
     uint16_t colors[256], line[SCREEN_WIDTH];
-    for (int i = 0; i < 256; ++i)
-      colors[i] = to_565(palette[i]);
+    m.read(image + APPLIED_AT, colors, sizeof(colors));
     std::vector<uint8_t> source(width);
     const int x0 = to.left < 0 ? 0 : to.left,
               x1 = to.right > SCREEN_WIDTH ? SCREEN_WIDTH : to.right,
@@ -446,7 +543,7 @@ class Drawing {
   }
 
   Memory& m;
-  uint32_t canvas_ = 0, pixels_ = 0;
+  uint32_t canvas_ = 0, pixels_ = 0, graphic_ = 0;
   bool used_ = false;
   std::vector<uint16_t> shown_;
 };

@@ -1,0 +1,84 @@
+fixture: title
+
+F
+
+U bcs
+
+.
+call: onNewGame
+
+F
+
+U bcs
+
+.
+call: onComment
+fixture: ....................
+fixture: ...........#........
+fixture: ...#.......#s.......
+fixture: ...#s....######.....
+fixture: ..#.#.....s#ssss....
+fixture: ..#s#s.....####.....
+fixture: ..#s#s....#.s#s#....
+fixture: .#####...##s.#s.#...
+fixture: .#sss#s.#.#s#.s.#s..
+fixture: .#s..#s.#s.##s..#s..
+fixture: .#s..#s.#s.#ss.#.s..
+fixture: ..s...s..##.s##.s...
+fixture: ..........ss..ss....
+fixture: ....................
+fixture: color F861
+
+H 1
+
+.
+
+V 40 3
+
+S 42 1
+
+.
+
+.
+fixture: monster 1 acts first=1 kind 0 skill 0 target 1 0 attack 30
+
+B 1 0 7 0 0 1 1
+
+M 1 45 9 2 4
+
+.
+fixture: 1 done=1
+
+.
+fixture: hero 2 acts first=1 kind 3 skill 0 target 1 1 attack 0
+
+.
+fixture: hero 1 acts first=1 kind 0 skill 0 target 3 0 attack 23
+fixture: 1 done=1
+
+.
+fixture: monster 1 acts first=1 kind 0 skill 0 target 1 0 attack 30
+
+B 1 0 7 0 0 1 1
+
+.
+fixture: event 4 page 1 line 2/2 depth 0 command 10110 [hi 100%
+]
+
+.
+fixture: event 4 page 1 line 3/3 depth 1 command 11410 []
+
+Z 1 -1 2 8 0 
+
+.
+fixture: event -2 page 0 line 4/4 depth 0 command 10310 []
+
+Z 0 -1 3 0 0 5 
+
+.
+fixture: event 0 page 0 line 5/5 depth 0 command 10210 [x]
+
+Z 1 9 1 0 a%25b
+
+.
+fixture: exit

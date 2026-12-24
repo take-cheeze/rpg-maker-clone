@@ -1,11 +1,6 @@
 // `--serve`: keeps the plugins loaded and answers the engine's requests
 // (protocol.hpp) on stdin/stdout. Included by host.cpp, inside its namespace.
 
-struct Loaded {
-  HMODULE module;
-  std::string name;
-};
-
 void clear_state() {
   for (int i = 0; i < field<int>(VARIABLES_AT); ++i)
     set_variable(i + 1, 0);
@@ -107,27 +102,11 @@ std::vector<int> actor_numbers(int id) {
   return numbers;
 }
 
-// Plugins whose onFrame faulted; it would again on every frame.
-std::vector<HMODULE> frameless;
-
-typedef void (*OnFrame)(int);
-
-OnFrame frame_callback(const Loaded& p) {
-  for (HMODULE module : frameless)
-    if (module == p.module)
-      return nullptr;
-  return reinterpret_cast<OnFrame>(GetProcAddress(p.module, "onFrame"));
-}
-
-void run_frame(const std::vector<Loaded>& plugins, int scene) {
+void run_frame(int scene) {
   field<BYTE>(SYSTEM_SCENE_AT) = scene;
   ++field<int>(SYSTEM_FRAMES_AT);
-  in_frame = true;
-  for (const Loaded& p : plugins)
-    if (OnFrame call = frame_callback(p))
-      if (!guarded("onFrame", [&] { call(scene); }, true))
-        frameless.push_back(p.module);
-  in_frame = false;
+  callbacks.tell("onFrame", {uint32_t(scene)});
+  callbacks.tell("onDrawScreen", {});
 }
 
 void set_party(const char* list) {
@@ -145,7 +124,8 @@ bool run_comment(const std::vector<Loaded>& plugins,
                  const std::string& text,
                  int event_id) {
   static Comment parsed;
-  static BYTE script_line[24], script_data[BLOCK];
+  static BYTE script_line[LINE_SIZE];
+  void* script_data = reinterpret_cast<void*>(battlers.script_data(event_id));
   parse_comment(text.c_str(), parsed, variable, actor_name);
   bool handled = false;
   for (const Loaded& p : plugins) {
@@ -193,15 +173,39 @@ struct Requests {
     return actor_conditions(id);
   }
   void on_party(const char* list) { set_party(list); }
-  void on_frame(int scene) { run_frame(plugins, scene); }
+  void on_frame(int scene) { run_frame(scene); }
+  void on_title() { callbacks.tell("onInitTitleScreen", {}); }
+  void on_exit() { callbacks.tell("onExit", {}); }
+  void on_system_graphic(int which, const char* name) {
+    drawing.system_graphic(which, name);
+  }
+  // The plugins ask Windows for the keys themselves.
+  void on_keys(const std::vector<int>&) {}
+  bool ask(const char* name, const std::vector<uint32_t>& arguments) {
+    return callbacks.ask(name, arguments);
+  }
+  Hooks<Local, Callbacks>& hooks() const { return battlers; }
+  uint32_t battler(char side, int id) const {
+    return side == 'm'
+               ? battlers.monster(id)
+               : reinterpret_cast<DWORD>(actor_record(ACTORS_GLOBAL, id));
+  }
   void on_screen(const char* hex) { drawing.show(hex); }
   bool wants_screen() const { return drawing.used(); }
   std::vector<std::string> drawn() { return drawing.drawn(); }
   bool wants_frames() const {
-    for (const Loaded& p : plugins)
-      if (frame_callback(p))
-        return true;
-    return false;
+    return callbacks.has("onFrame") || callbacks.has("onDrawScreen");
+  }
+  std::string wants_requests() const {
+    std::string letters;
+    if (callbacks.has("onDoBattlerAction") ||
+        callbacks.has("onBattlerActionDone"))
+      letters += 'b';
+    if (callbacks.has("onEventCommand"))
+      letters += 'c';
+    if (callbacks.has("onSetVariable") || callbacks.has("onSetSwitch"))
+      letters += 's';
+    return letters;
   }
   void on_new_game() { new_game(plugins); }
   void on_save(int slot) { save_game(plugins, slot); }
@@ -212,7 +216,7 @@ struct Requests {
 };
 
 int serve(int count, char** files) {
-  std::vector<Loaded> plugins;
+  std::vector<Loaded>& plugins = callbacks.plugins;
   for (int i = 0; i < count; ++i) {
     Loaded p;
     if (!load_plugin(files[i], p.module, p.name))

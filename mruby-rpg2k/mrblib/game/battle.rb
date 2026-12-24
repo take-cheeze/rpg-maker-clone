@@ -223,7 +223,9 @@ module Game
                      # #refill_queue first) falls back to the old live
                      # roll, matching #queued_no_act's own documented
                      # default.
-                     :queued_target)
+                     :queued_target,
+                     # Where a monster stands on the screen, for DynRPG plugins.
+                     :x, :y)
 
       attr_writer :atk_states, :row, :gauge
 
@@ -286,6 +288,8 @@ module Game
         @turn_state_message = nil
         @last_skill_id = nil
         @queued_target = nil
+        @x = nil
+        @y = nil
       end
 
       def dead?; hp <= 0; end
@@ -456,6 +460,10 @@ module Game
       c.battler_name = e.respond_to?(:battler_name) ? e.battler_name : nil
       c.battler_hue = e.respond_to?(:battler_hue) ? (e.battler_hue || 0) : 0
       c.attr_base_ranks = c.attr_ranks.dup
+      if e.respond_to?(:x)
+        c.x = e.x
+        c.y = e.y
+      end
       c
     end
 
@@ -589,6 +597,7 @@ module Game
       # whatever a state has done to someone's agility by that point in the
       # fight rather than what the roster carried when the fight began.
       @escape_chance = compute_escape_chance
+      @plan = nil
       @force_flee = false  # a battle page granted the party a guaranteed escape
       # RPG2003 row safety net: if the fight would start with nobody in the
       # front row able to act or eventually recover (every front-row ally is
@@ -2249,6 +2258,16 @@ module Game
     # has no living target). A defending target takes half damage (min 1). An
     # ally with a queued Skill / Item command resolves that instead.
     def strike(b)
+      return carry_out(b) unless Game::DynRPG::Bridge.turns?
+
+      entry = hooked_strike(b)
+      Game::DynRPG::Bridge.turn_done(b)
+      entry
+    end
+
+    # The turn itself. DynRPG plugins hear of it first (#hooked_strike), which leaves the action and the target it
+    # chose in @plan; without plugins they are drawn on the way, in the order RPG_RT draws them.
+    def carry_out(b)
       # A battler that forfeited its turn (a failed escape) does nothing.
       return nil if b.skip
       # A "forced action" restriction (berserk / confused) overrides the chosen
@@ -2327,7 +2346,8 @@ module Game
         # A guard raised last turn expires as this one begins (the allies' is
         # cleared by #end_round; an enemy acts on its own schedule).
         b.defending = false
-        act = choose_enemy_action(b)
+        plan = @plan
+        act = plan ? plan.action : choose_enemy_action(b)
         attack_type_pick = act && act.basic? &&
                            [EnemyAction::BASIC_ATTACK, EnemyAction::BASIC_DUAL_ATTACK]
                              .include?(act.basic)
@@ -2348,6 +2368,163 @@ module Game
       # other enemy -- and swapping which enemy occupied the first slot
       # moved which one got hit, ruling out a fixed name/identity coincidence.
       swing(b, target, hits)
+    end
+
+    # What #hooked_strike settled before the turn: an enemy's EnemyAction (nil: a plain attack) and the targets.
+    class Plan
+      attr_reader :action, :targets
+
+      def initialize(action, targets)
+        @action = action
+        @targets = targets
+      end
+    end
+
+    # DynRPG's RPG::ActionKind, basic actions past EnemyAction's, and RPG::Target.
+    HOOK_ITEM = 3
+    HOOK_NO_ACTION = 4
+    HOOK_NO_TARGET = 0
+    HOOK_ACTOR = 1
+    HOOK_ALL_ACTORS = 2
+    HOOK_MONSTER = 3
+    HOOK_ALL_MONSTERS = 4
+
+    # Settles what `b` does, lets the plugins change it, then does it.
+    def hooked_strike(b)
+      @plan = plan_turn(b)
+      asked = describe_turn(b, @plan)
+      wanted = Game::DynRPG::Bridge.turn(b, asked)
+      return nil if b.out_of_play? # a plugin's own doing
+
+      wanted == asked ? carry_out(b) : replaced_turn(b, asked, wanted)
+    ensure
+      @plan = nil
+    end
+
+    def plan_turn(b)
+      return Plan.new(nil, []) if b.skip
+
+      r = battler_restriction(b)
+      if r == RESTRICTION_ATTACK_ENEMY || r == RESTRICTION_ATTACK_ALLY
+        return Plan.new(nil, [restricted_target(b, r)].compact)
+      end
+      cmd = b.command
+      if cmd
+        return Plan.new(nil, cmd[:all] ? (cmd[:targets] || []).map { |t| t[:target] }.compact : [cmd[:target]].compact)
+      end
+      return Plan.new(nil, b.defending ? [] : [attack_target(b)].compact) if side_of(b) == :ally
+
+      act = choose_enemy_action(b)
+      sk = act && act.skill? && @ai ? @ai.skill(act.skill_id) : nil
+      return Plan.new(act, enemy_skill_targets(b, sk)) if sk
+
+      swings = act.nil? || (act.basic? && act.basic <= EnemyAction::BASIC_DUAL_ATTACK)
+      Plan.new(act, swings ? [attack_target(b)].compact : [])
+    end
+
+    # `b`'s turn as the seven numbers of Game::DynRPG::Bridge's ACTION_*.
+    def describe_turn(b, plan)
+      act = plan.action
+      cmd = b.command
+      r = battler_restriction(b)
+      forced = r == RESTRICTION_ATTACK_ENEMY || r == RESTRICTION_ATTACK_ALLY
+      numbers = if b.skip
+                  [HOOK_NO_ACTION, 0, 0, 0, 0]
+                elsif cmd && !forced && cmd[:kind] == :item
+                  [HOOK_ITEM, 0, 0, 0, cmd[:item_id] || 0]
+                elsif cmd && !forced
+                  [EnemyAction::KIND_SKILL, 0, cmd[:skill_id] || 0, 0, 0]
+                elsif act
+                  [act.kind, act.basic, act.skill_id, act.enemy_id, 0]
+                elsif !forced && b.defending && side_of(b) == :ally
+                  [EnemyAction::KIND_BASIC, EnemyAction::BASIC_DEFEND, 0, 0, 0]
+                else
+                  [EnemyAction::KIND_BASIC, EnemyAction::BASIC_ATTACK, 0, 0, 0]
+                end
+      numbers + describe_targets(plan.targets, cmd && !forced && cmd[:all])
+    end
+
+    def describe_targets(targets, all)
+      first = targets.first
+      return [HOOK_NO_TARGET, 0] unless first
+
+      monsters = side_of(first) == :enemy
+      return [monsters ? HOOK_ALL_MONSTERS : HOOK_ALL_ACTORS, 0] if all || targets.size > 1
+
+      side = monsters ? @enemies : party_fighters
+      [monsters ? HOOK_MONSTER : HOOK_ACTOR, side.index { |t| t.equal?(first) } || 0]
+    end
+
+    # The heroes in the party now; @allies keeps those who left.
+    def party_fighters
+      @allies.select { |a| a.member? }
+    end
+
+    def hooked_targets(numbers)
+      id = numbers[Game::DynRPG::Bridge::ACTION_TARGET_ID]
+      case numbers[Game::DynRPG::Bridge::ACTION_TARGET]
+      when HOOK_ACTOR then id < 0 ? [] : [party_fighters[id]].compact
+      when HOOK_ALL_ACTORS then party_fighters
+      when HOOK_MONSTER then id < 0 ? [] : [@enemies[id]].compact
+      when HOOK_ALL_MONSTERS then @enemies.reject { |foe| foe.out_of_play? }
+      else []
+      end
+    end
+
+    # The turn a plugin put in place of `asked`, or the same one with another target.
+    def replaced_turn(b, asked, wanted)
+      charged = b.charged ? true : false
+      b.charged = false
+      kind = wanted[Game::DynRPG::Bridge::ACTION_KIND]
+      item = kind == HOOK_ITEM
+      # An item is spent when it is chosen, so its use stays what it was but for the target.
+      if item && wanted[0, 5] != asked[0, 5]
+        $stderr.puts '[RPG2k] DynRPG: a plugin has a battler use another item; ignored'
+        wanted = asked
+      end
+      targets = hooked_targets(wanted)
+      return aimed_item(b, targets) if item
+      return nil if kind == HOOK_NO_ACTION
+
+      b.command = nil
+      b.defending = false
+      act = EnemyAction.of(kind, wanted[Game::DynRPG::Bridge::ACTION_BASIC],
+                           wanted[Game::DynRPG::Bridge::ACTION_SKILL], wanted[Game::DynRPG::Bridge::ACTION_MONSTER])
+      targets = targets.reject { |t| t.out_of_play? } unless act.skill?
+      # An enemy's skill with no target named goes where the skill does.
+      @plan = targets.empty? && act.skill? && side_of(b) == :enemy ? nil : Plan.new(act, targets)
+      return enemy_skill_action(b, act, charged) if act.skill?
+
+      if act.transform?
+        return side_of(b) == :enemy ? enemy_transform_action(b, act, charged) : nil
+      end
+      return enemy_basic_action(b, act, charged) if side_of(b) == :enemy
+
+      hero_basic_action(b, act)
+    end
+
+    # A hero has no charge, escape or self-destruction of its own; those leave the turn unused.
+    def hero_basic_action(b, act)
+      case act.basic
+      when EnemyAction::BASIC_ATTACK, EnemyAction::BASIC_DUAL_ATTACK
+        target = attack_target(b)
+        return nil unless target
+
+        pay_weapon_sp_cost(b)
+        swing(b, target, act.basic == EnemyAction::BASIC_DUAL_ATTACK ? 2 : 1)
+      when EnemyAction::BASIC_DEFEND
+        b.defending = true
+        nil
+      end
+    end
+
+    def aimed_item(b, targets)
+      cmd = b.command
+      target = targets.first
+      return nil unless cmd && target
+
+      cmd[:target] = target unless cmd[:all]
+      apply_command(b)
     end
 
     # Spend `b`'s own weapon SP cost for the basic Attack it is about to make
@@ -2843,6 +3020,8 @@ module Game
     # scope aimed at "enemies" (0 single / 1 all) means the party, and one aimed
     # at "allies" (2 the caster / 3 single / 4 all) means the troop.
     def enemy_skill_targets(b, sk)
+      plan = @plan
+      return plan.targets if plan
       scope = LCF.field?(sk, :scope) ? sk[:scope].to_i : 0
       case scope
       when 1 then @allies.reject(&:out_of_play?)
@@ -3751,6 +3930,8 @@ module Game
     # A random living target for a forced attack: an enemy (attack-enemy) or a
     # member of the battler's own side including itself (attack-ally / confusion).
     def restricted_target(b, r)
+      plan = @plan
+      return plan.targets.first if plan
       own = side_of(b) == :ally ? @allies : @enemies
       pool = r == RESTRICTION_ATTACK_ALLY ? own : (side_of(b) == :ally ? @enemies : @allies)
       random_living(pool)
@@ -3766,6 +3947,8 @@ module Game
     # `queued_target`'s own field comment for the reference-implementation
     # citation and the "never went through #refill_queue" fallback.
     def attack_target(b)
+      plan = @plan
+      return plan.targets.first if plan
       if side_of(b) == :ally
         return b.action if b.action && !b.action.dead?
         return random_living(@enemies)

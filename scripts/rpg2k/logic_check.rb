@@ -24863,6 +24863,140 @@ check 'DynRPG bridge sends changed state with a comment and applies the plugin h
   Game::DynRPG::Bridge.reset
 end
 
+# A plugin host that answers each request with what the block makes of it; the requests are returned.
+def dynrpg_host(&answer)
+  sent = []
+  fake = Object.new
+  fake.define_singleton_method(:plugin_host_request) do |req|
+    next '' if req == ".\n"
+    sent << req
+    answer.call(req) || ''
+  end
+  Game::DynRPG::Bridge.transport = fake
+  Game::DynRPG::Bridge.reset
+  sent
+end
+
+def dynrpg_state(names = { 1 => 'Alex', 2 => 'Brian' }, members = [1, 2])
+  rows = names.map { |id, name| [id, FakePlayerRow.new(name, '', 0, 5, max_hp: 100, max_mp: 30, atk: 40, def: 8)] }
+  Game::State.new(Game::Party.new(FakeActorDB.new(rows.to_h, members)), 1, 0, 0)
+end
+
+def without_dynrpg_host
+  Game::DynRPG::Bridge.battle = nil
+  Game::DynRPG::Bridge.transport = nil
+  Game::DynRPG::Bridge.reset
+end
+
+check 'DynRPG bridge shows plugins the title screen, before any game runs' do
+  sent = dynrpg_host { |req| req.include?("Q\n") ? "F\nU k\nV 1 5\n" : '' }
+  system = Struct.new(:system_graphic, :system2_name).new('Skin', 'Gauges')
+  Game::DynRPG::Bridge.title(system)
+  Game::DynRPG::Bridge.frame(6)
+  Game::DynRPG::Bridge.frame(0)
+  eq ["Y 0 Skin\nY 1 Gauges\nQ\n.\n", "T 6\n.\n"], sent, 'the map scene waits for a game'
+  st = dynrpg_state
+  st.set_system_graphic('Other', 0)
+  Game::DynRPG::Bridge.new_game(st)
+  ok sent[2].start_with?("R\nY 0 Other\nY 1 Gauges\nD 1 Alex\n"), sent[2]
+  without_dynrpg_host
+end
+
+check 'DynRPG onEventCommand skips, changes and jumps; onSetVariable refuses at once' do
+  st = dynrpg_state
+  sent = dynrpg_host do |req|
+    case req
+    when /^N$/ then "U cs\n"
+    when /^Z 7 1 0 / then "Z 0 -1 0 \n"                          # skipped
+    when /^Z 7 1 1 / then "Z 1 -1 4 0 6 6 1 x%0A%25\n"           # another switch
+    when /^Z 7 1 2 / then "Z 0 4 0 \n"                           # on with line 4
+    when /^V 3 9$/ then "V 3 2\n"                                # refused
+    end
+  end
+  Game::DynRPG::Bridge.new_game(st)
+  it = Game::Interpreter.new(st)
+  it.start([FakeCmd.new(IC::CONTROL_SWITCHES, [0, 1, 1, 0]),
+            FakeCmd.new(IC::CONTROL_SWITCHES, [0, 2, 2, 0]),
+            FakeCmd.new(IC::CONTROL_SWITCHES, [0, 3, 3, 0]),
+            FakeCmd.new(IC::CONTROL_SWITCHES, [0, 4, 4, 0]),
+            FakeCmd.new(IC::CONTROL_VARS, [0, 3, 3, 0, 0, 9])])
+  it.event_id = 7
+  it.update
+  eq [nil, nil, nil, nil], [1, 2, 3, 4].map { |i| st.switches[i] || nil }
+  eq false, st.switches[6] ? true : false, 'operation 1 turns the switch off'
+  eq 2, st.variables[3]
+  ok sent.any? { |r| r.include?("Z 7 1 4 0 10220 6 0 3 3 0 0 9 \n") }, sent.inspect
+  without_dynrpg_host
+end
+
+check 'DynRPG plugins see and change a turn, a monster and a hero in a fight' do
+  st = dynrpg_state
+  turns = {}
+  sent = dynrpg_host do |req|
+    next "U b\n" if req.include?("N\n")
+    line = req[/^B (.*)$/, 1]
+    line && turns.delete(line[/\A\S+ \d+/])
+  end
+  Game::DynRPG::Bridge.new_game(st)
+  heroes = st.party.actors.map { |a| Game::Battle.from_actor(a) }
+  foes = [combatant_mp('Slime', 20, 0, 1, 50, 9), combatant_mp('Bat', 20, 0, 1, 50, 9)]
+  foes.each_with_index { |f, i| f.enemy_id = i + 1; f.x = 100 * i; f.y = 80; f.actions = [] }
+  bat = Game::Battle.new(heroes, foes, Game::Rng.new(1), nil)
+  Game::DynRPG::Bridge.battle = bat
+
+  bat.command_attack(heroes[0], foes[1])
+  bat.send(:strike, heroes[0])
+  ok sent[-2].include?("M 1 1 50 9 1 0 0 80 50 9 20 0 0 1\nM 2 2 50 9 1 0 100 80 50 9 20 0 0 1\n"), sent[-2]
+  ok sent[-2].end_with?("B h 1 0 0 0 0 0 3 1\n.\n"), sent[-2]
+  ok foes[1].hp < 50 && foes[0].hp == 50, 'left alone, it hits whom it chose'
+  ok sent[-1].include?("M 2 2 #{foes[1].hp} ") && sent[-1].end_with?("E h 1\n.\n"), sent[-1]
+
+  # Another target, and the plugin's own numbers for a monster and a hero.
+  turns['h 1'] = "B 0 0 0 0 0 3 0\nM 2 44 3\nL 1 2 61\n"
+  bat.send(:strike, heroes[0])
+  ok foes[0].hp < 50, 'the changed target is hit'
+  eq [44, 3], [foes[1].hp, foes[1].mp]
+  eq 61, heroes[0].hp
+  eq 100, st.party.actors[0].hp, 'the hero of the map learns of it when the fight ends'
+
+  turns['h 1'] = "B 0 2 0 0 0 0 0\n"
+  before = foes.map(&:hp)
+  bat.send(:strike, heroes[0])
+  ok heroes[0].defending && foes.map(&:hp) == before, 'defends instead'
+
+  turns['m 1'] = "B 0 0 0 0 0 1 1\n"
+  hp = heroes[1].hp
+  heroes[0].hp = 77
+  bat.send(:strike, foes[0])
+  ok heroes[1].hp < hp && heroes[0].hp == 77, 'a monster aims at the second hero'
+  turns['m 2'] = "B 4 0 0 0 0 0 0\n"
+  held = heroes.map(&:hp)
+  bat.send(:strike, foes[1])
+  eq held, heroes.map(&:hp), 'no action at all'
+
+  Game::DynRPG::Bridge.battle = nil
+  Game::DynRPG::Bridge.save(st, 1)
+  ok sent[-1].include?("M 1\nM 2\n"), sent[-1]
+  without_dynrpg_host
+end
+
+check 'DynRPG turn hooks draw the same random numbers as a fight without them' do
+  fight = lambda do
+    heroes = [combatant('A', 30, 5, 10, 200), combatant('B', 30, 5, 9, 200)]
+    foes = [combatant('X', 25, 5, 8, 150), combatant('Y', 25, 5, 7, 150)]
+    bat = Game::Battle.new(heroes, foes, Game::Rng.new(5), nil, true, true, true)
+    3.times { bat.run_round }
+    (heroes + foes).map(&:hp)
+  end
+  plain = fight.call
+  st = dynrpg_state
+  dynrpg_host { |req| req.include?("N\n") ? "U b\n" : '' }
+  Game::DynRPG::Bridge.new_game(st)
+  Game::DynRPG::Bridge.battle = Game::Battle.new([], [], Game::Rng.new(1))
+  eq plain, fight.call
+  without_dynrpg_host
+end
+
 # The battle Item list keeps the bag's stored order exactly like the
 # field list (cycle #252's wine measurement), and lists every held id:
 # a field-only medicine and a weapon are disabled rows, not omissions.

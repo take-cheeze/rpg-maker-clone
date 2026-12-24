@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the host and the fixture plugin, runs one against the other and checks the report.
-# Needs g++-mingw-w64-i686 and, off Windows, wine with 32-bit support.
+# Needs g++-mingw-w64-i686, ruby and, off Windows, wine with 32-bit support.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 out=${1:-$(mktemp -d)}
@@ -8,7 +8,8 @@ mkdir -p "$out"
 cxx=${CXX_I686:-i686-w64-mingw32-g++}
 flags=(-std=c++17 -O1 -Wall -Wextra -Wno-cast-function-type -static)
 # .rpgrt must cover 0x401000..0x4D0000, so the code starts above it (see host.cpp).
-"$cxx" "${flags[@]}" -Wl,--image-base,0x400000 -Wl,--section-start,.rpgrt=0x401000 -Wl,--section-start,.text=0x4D0000 \
+ruby "$here/font.rb" "$out/font.hpp"
+"$cxx" "${flags[@]}" -I"$out" -Wl,--image-base,0x400000 -Wl,--section-start,.rpgrt=0x401000 -Wl,--section-start,.text=0x4D0000 \
   "$here/host.cpp" -o "$out/dynrpg-host.exe"
 "$cxx" "${flags[@]}" -shared "$here/fixture.cpp" -o "$out/fixture.dll"
 status=0
@@ -96,3 +97,6 @@ rm -f "$out"/runtime.{txt,ini}
   --serve runtime_fixture.dll </dev/null) | tr -d '\r' | diff "$here/../dynrpg-emu/runtime_fixture.txt" - ||
   { echo 'FAIL: the runtime answers differently' >&2; exit 1; }
 echo 'dynrpg-host test: PASS'
+
+source "$here/hooks_test.bash"
+check_hooks "$out" env -i HOME="$HOME" PATH="$PATH" WINEDEBUG=-all ${WINE-wine} "$out/dynrpg-host.exe" --serve fixture.dll
