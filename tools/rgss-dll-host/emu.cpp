@@ -21,6 +21,20 @@ struct Host : Peer {
   Ruby ruby{m, runtime, *this};
   std::map<std::string, Module> modules;
   std::map<std::string, std::string> found;  // files to load once called
+  uint32_t call_window_proc = 0;
+
+  Host() {
+    runtime.module_handle = [this](const char* name) {
+      const auto it = name ? module(dll_key(name)) : modules.end();
+      return it == modules.end() ? 0u : it->second.base;
+    };
+    runtime.proc_address = [this](uint32_t handle, const std::string& name) {
+      for (const auto& m : modules)
+        if (m.second.base == handle)
+          return m.second.find(name);
+      return 0u;
+    };
+  }
 
   bool load(const char* file) {
     try {
@@ -135,7 +149,16 @@ struct Host : Peer {
 
   uint32_t find(const std::string& dll, const std::string& function) {
     auto it = module(dll);
-    return it == modules.end() ? 0 : it->second.find(function);
+    if (it != modules.end())
+      return it->second.find(function);
+    const char* name = windows_function(dll, function);
+    if (!name || dll == "kernel32")
+      return name ? runtime.resolve(dll, name) : 0;
+    // CallWindowProcA(function, a, b, c, d) is function(a, b, c, d): pop ecx;
+    // pop eax; push ecx; jmp eax.
+    if (!call_window_proc)
+      call_window_proc = put("\x59\x58\x51\xFF\xE0");
+    return call_window_proc;
   }
   uint32_t put(const std::string& bytes) {
     const uint32_t at = m.alloc(bytes.size());

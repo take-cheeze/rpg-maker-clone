@@ -53,6 +53,10 @@ module RGSS
     def text_size(*) = nil
   end
 
+  PACK = Array.instance_method(:pack)
+  UNPACK = String.instance_method(:unpack)
+  def self.builtin_pack(items, format) = PACK.bind_call(items, format)
+  def self.builtin_unpack(bytes, format) = UNPACK.bind_call(bytes, format)
   def self.bitmap_rgba(bitmap) = bitmap.rgba
 
   def self.bitmap_set_rgba(bitmap, rgba)
@@ -61,6 +65,7 @@ module RGSS
 end
 load File.join(mrblib, 'win32api_host.rb')
 load File.join(mrblib, 'trgssx.rb') # Bitmap#object_id
+load File.join(mrblib, 'user32.rb') # Array#pack('p')
 
 $failed = 0
 def check(what, got, want)
@@ -73,6 +78,25 @@ end
 # A plain DLL function.
 buffer = +"hello\0"
 check 'a buffer call', [Win32API.new('System/Fixture.dll', 'Upcase', 'pl', 'l').call(buffer, 5), buffer], [5, "HELLO\0"]
+
+# A string's address inside another string, and what the DLL writes behind it.
+name = +"\0" * 12
+record = [name.bytesize, name].pack('Lp')
+check 'a buffer by a packed address', [Win32API.new('fixture', 'FillName', 'p', 'l').call(record), name], [7, "name 12\0\0\0\0\0"]
+name[0, 4] = 'NAME'
+check 'a string read by address', record[4, 4].unpack('p'), ['NAME 12']
+copy = +"\0" * 4
+Win32API.new('kernel32', 'RtlMoveMemory', 'pll', 'v').call(copy, record[4, 4].unpack('V')[0] + 1, 3)
+check 'RtlMoveMemory sees what the script wrote', copy, "AME\0"
+counted = Win32API.new('fixture', 'Count', '', 'l').call
+check "a DLL's own string by address", [counted].pack('V').unpack('p'), ['count 1']
+
+# Callbacks: another DLL function by its address, and machine code in a string (mov eax,[esp+4]; add eax,[esp+8]; ret 16).
+handle = Win32API.new('kernel32', 'LoadLibrary', 'p', 'l').call("fixture.dll\0")
+twice = Win32API.new('kernel32', 'GetProcAddress', 'lp', 'l').call(handle, "Twice\0")
+check 'a callback', Win32API.new('fixture', 'Apply', 'll', 'l').call(twice, 20), 41
+code = [0x8B, 0x44, 0x24, 0x04, 0x03, 0x44, 0x24, 0x08, 0xC2, 0x10, 0x00].pack('C*')
+check 'machine code in a string', Win32API.new('user32', 'CallWindowProc', 'pllll', 'l').call(code, 30, 12, 0, 0), 42
 
 # A DLL that draws on a Bitmap it finds through object_id: 2x2, the top-left pixel is red.
 bitmap = RGSS::Bitmap.new(2, 2, [255, 0, 0, 255, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].pack('C*'))

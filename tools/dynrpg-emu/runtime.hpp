@@ -21,6 +21,11 @@ class Runtime {
   // printf's `format` with its arguments at guest address `args`.
   std::string format(uint32_t format_at, uint32_t args);
 
+  // What LoadLibrary and GetModuleHandle give for a DLL's name (null: for the
+  // program itself), and GetProcAddress for such a handle; 0 by default.
+  std::function<uint32_t(const char*)> module_handle;
+  std::function<uint32_t(uint32_t, const std::string&)> proc_address;
+
   // What the working directory is called in absolute paths.
   static constexpr const char* GAME_FOLDER = "C:\\Game";
   // `path` relative to the working directory if a plugin may open it, else "".
