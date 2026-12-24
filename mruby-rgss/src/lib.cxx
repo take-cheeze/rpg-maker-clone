@@ -3313,6 +3313,8 @@ mrb_value bmp_set_rgba(mrb_state* M, V) {
   return mrb_true_value();
 }
 
+gfx::Display* get_display(mrb_state* M);
+
 // RGSS.screen_hex565(whole) -> the rendered screen for a DynRPG plugin to draw
 // over (tools/dynrpg-host/drawing.hpp), as RPG_RT's 16-bit screen holds it (5
 // bits red, 6 green, 5 blue), 4 hex digits a pixel: "I <pixels>", top row
