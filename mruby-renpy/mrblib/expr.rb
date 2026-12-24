@@ -68,7 +68,7 @@ module Renpy
                         chr ord hex oct bin repr type issubclass iter next hash pow callable].freeze
     CALL_BUILTINS = (BUILTIN_VALUES + %w[super object.__init__ renpy.random.randint random.randint renpy.random.choice
                                          random.choice renpy.random.random random.random renpy.input
-                                         itertools.islice itertools.count print dict.fromkeys
+                                         itertools.islice itertools.count print eval dict.fromkeys
                                          renpy.random.shuffle random.shuffle renpy.random.sample random.sample
                                          renpy.random.uniform random.uniform renpy.random.randrange random.randrange
                                          math.floor math.ceil math.sqrt math.cos]).freeze
@@ -1363,6 +1363,12 @@ module Renpy
         want_args(name, args, 2, 3)
         r = binop("**", args[0], args[1])
         args.size == 3 ? binop("%", r, args[2]) : r
+      when "eval"
+        # Against the calling function's names; the globals and locals
+        # arguments are not modelled.
+        want_args(name, args, 1, 1)
+        raise ExprError, "TypeError: eval() arg 1 must be a string" unless args[0].is_a?(String)
+        evaluate(new(args[0].strip).parse, store)
       when "callable"
         want_args(name, args, 1, 1)
         Python.callable?(args[0])
@@ -3960,9 +3966,9 @@ module Renpy
     end
 
     # A skipped lexer operation would pass a partial result to execute.
-    def self.parse_statement(parse, src, store)
+    def self.parse_statement(parse, lexer, store)
       @parsing_statement = true
-      call_value(parse, [PyNative.new(:lexer, { rest: src })], [], store)
+      call_value(parse, [lexer], [], store)
     ensure
       @parsing_statement = false
     end
@@ -5415,6 +5421,15 @@ module Renpy
       cm = nil
       begin
         cm = Expr.evaluate(Expr.new(src).parse, store)
+        # A lexer's: what fails in the body is reported, and the parse goes on.
+        if cm.is_a?(PyNative) && cm.kind == :catch_error
+          begin
+            return run_with(items, k + 1, lines, i, j, code, store, assigned)
+          rescue ExprError => e
+            $stderr.puts "[RENPY] #{e.message}"
+            return nil
+          end
+        end
         unless cm.is_a?(PyInstance) && cm.cls.find("__enter__")[0] && cm.cls.find("__exit__")[0]
           raise UnsupportedCall, "#{Expr.type_name(cm)} is not a context manager the subset runs"
         end
