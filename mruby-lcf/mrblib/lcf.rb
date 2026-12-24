@@ -591,6 +591,7 @@ module LCF
     when :event_packed ; return EventList.new(d)
     when :move_commands ; return parse_move_commands(d)
     when :string ; return LCF.pool_str(LCF.cp932_to_utf8(d))
+    when :sparse_strings ; return parse_sparse_strings(d)
     when :Tree
       pos = 0
       map_count = ber_at d, pos
@@ -749,6 +750,46 @@ module LCF
   def self.double_to_fixed v; v.is_a?(Float) ? (v * 1024).round : v * 1024 end
   # FLOAT-CODEC-END
 
+  # The Maniac Patch's list of texts, as a Hash of its 1-based numbers. Each is its length and its bytes; a run of
+  # empty ones is one number, 2**35 less how many: a negative one once cut to 32 bits, as ber_at reads it.
+  def self.parse_sparse_strings(d)
+    out = {}
+    id = 1
+    at = 0
+    while at < d.bytesize
+      n = ber_at(d, at)
+      at = ber_next(d, at)
+      if n < 0
+        id -= n
+        next
+      end
+      out[id] = cp932_to_utf8(d.byteslice(at, n)) if n > 0
+      at += n
+      id += 1
+    end
+    out
+  end
+
+  def self.pack_sparse_strings(texts)
+    out = +''
+    out = binstr(out)
+    at = 1
+    texts.keys.sort.each do |id|
+      gap = id - at
+      if gap > 0
+        # append_ber writes the low 32 bits; the 35 of this number fill the first byte.
+        bytes = append_ber(binstr(+''), -gap)
+        bytes.setbyte(0, bytes.getbyte(0) | 0x70)
+        out << bytes
+      end
+      text = utf8_to_cp932(texts[id])
+      append_ber(out, text.bytesize)
+      out << binstr(text)
+      at = id + 1
+    end
+    out
+  end
+
   # Encode a Ruby value back to the raw chunk bytes for a schema field -- the
   # inverse of to_rb. A nested :Array1D / :Array2D value is serialised through
   # its own #to_lcf. Strings go back out as cp932 via LCF.utf8_to_cp932 (the
@@ -768,6 +809,7 @@ module LCF
     when :int16_packed ; value.is_a?(ShortArray) ? value.to_lcf : pack_int16(value)
     when :int32_array ; pack_int32 value
     when :string ; utf8_to_cp932 value
+    when :sparse_strings ; pack_sparse_strings value
     when :event, :event_packed ; encode_event_commands value
     when :move_commands ; encode_move_commands value
     when :Array1D, :Array2D

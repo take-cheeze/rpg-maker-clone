@@ -2980,7 +2980,7 @@ class RPG2k
         when :message, :choice then drive_battle_event_message(it)
         when :animation then @map_scene.drive_map_animation(it)
         when :wait
-          @ui.event_timer ||= @map_scene.frames_from_tenths(it.wait_frames)
+          @ui.event_timer ||= it.wait_exact || @map_scene.frames_from_tenths(it.wait_frames)
           if @ui.event_timer <= 0
             @ui.event_timer = nil
             it.resume

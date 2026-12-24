@@ -57,6 +57,7 @@ require_relative 'native_stand_ins'
 EngineLoader.load('mruby-rpg2k', 'game/battle.rb')
 EngineLoader.load('mruby-rpg2k', 'game/battle_support.rb')
 EngineLoader.load('mruby-rpg2k', 'game/dynrpg.rb')
+EngineLoader.load('mruby-rpg2k', 'game/maniac.rb')
 EngineLoader.load('mruby-rpg2k', 'game/legacy_lsd.rb')
 EngineLoader.load('mruby-rpg2k', 'game/lsd_io.rb')
 EngineLoader.load('mruby-rpg2k', 'interpreter.rb')

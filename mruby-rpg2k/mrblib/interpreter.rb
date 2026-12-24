@@ -1355,6 +1355,7 @@ module Game
       # is being chosen (see #choice_cancellable?).
       @choice_cancel_type = 0
       @wait_frames = 0
+      @wait_exact = nil # frames, where the Maniac Patch gives them
       @teleport = nil
       @key_input_request = nil
       @inn_request = nil
@@ -1377,6 +1378,12 @@ module Game
 
     def execute(cmd)
       code = cmd.code
+      if Game::Maniac.active? || (Game::Maniac.code?(code) && @state.start_maniac)
+        cmd = maniac_command(cmd)
+        return unless cmd
+
+        code = cmd.code
+      end
       past = SKIP_PAST[code]
       if past
         skip_to(past, cmd.indent)
@@ -3771,6 +3778,7 @@ module Game
       else false
       end
     end
+    public :compare # Game::Maniac::Expression compares with it
 
     # -- UI / map requests ----------------------------------------------------
 
