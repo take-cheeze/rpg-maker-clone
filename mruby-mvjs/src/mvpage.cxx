@@ -580,6 +580,11 @@ const char* kEventsJs = R"MVJS(
   g.location.pathname = g.location.pathname || '/game/index.html';
   g.location.host = g.location.hostname = g.location.port = '';
   g.location.origin = 'app://';
+  // A plugin gives the game its options (?test&showfps) by loading the page
+  // again with them. The game reads them after the plugins, so they just change.
+  g.location.replace = g.location.assign = function (url) {
+    if (/^\?/.test(url)) g.location.search = String(url);
+  };
   g.history = g.history || { length: 1, pushState: function () {}, replaceState: function () {}, back: function () {} };
   g.navigator.onLine = false;
   g.navigator.languages = [g.navigator.language];

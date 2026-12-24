@@ -219,3 +219,17 @@ end
 assert "a class of a plugin may have a static fileName" do
   assert_equal "a.js", MV::JS.eval("(function () { 'use strict'; class A {} A.fileName = 'a.js'; return A.fileName; })()")
 end
+
+assert "a plugin that loads the page again with options changes the game's" do
+  assert_equal "?test", MV::JS.eval("var before = location.search; location.replace('?test'); location.replace('other.html'); " \
+                                    "var now = location.search; location.search = before; now")
+end
+
+assert "an error in a request's load handler is not a failed request" do
+  with_page_game("js/plugins/a.json" => "{}") do
+    MV::JS.eval("globalThis.calls = []; var x = new XMLHttpRequest(); x.open('GET', 'js/plugins/a.json'); " \
+                "x.onload = function () { calls.push('load' + x.status); throw new Error('plugin'); }; " \
+                "x.onerror = function () { calls.push('error'); }; x.send(); undefined")
+    assert_equal "load200", MV::JS.eval("calls.join()")
+  end
+end

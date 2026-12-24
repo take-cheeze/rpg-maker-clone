@@ -263,13 +263,20 @@ const char* kHostPreamble = R"MVJS(
         this.responseText = g.__mv_readFileSync(this._path);
         this.response = this.responseText;
       }
-      this.status = 200;
-      this.readyState = 4;
-      this._dispatch('onload');
     } catch (e) {
       this.status = 404;
       this.readyState = 4;
       this._dispatch('onerror', e);
+      return;
+    }
+    this.status = 200;
+    this.readyState = 4;
+    // An error in the handler is not one of the request's: a browser names it
+    // on the console and the page goes on.
+    try {
+      this._dispatch('onload');
+    } catch (e) {
+      g.console.error('[page] ' + this._path + ' onload: ' + e + '\n' + ((e && e.stack) || ''));
     }
   };
   // Callback dispatch, which has to satisfy two opposite habits in the same
