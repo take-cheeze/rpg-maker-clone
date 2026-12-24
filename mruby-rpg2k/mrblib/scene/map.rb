@@ -114,9 +114,6 @@ class RPG2k
         attr_reader :char
         attr_writer :page
         attr_accessor :page_number, :route
-        # Scene::Map#recorded_mark as last recorded, or nil.
-        attr_accessor :recorded
-
         # EVENT_PACK: a map full of events keeps one of these each, and every ivar is a word, so the small numbers share
         # Integers. The id is the Character's event id. @tick: move_count (6 bits), anim_count (8), base_dir (4), then
         # move_timer, on top as it dips to -1. @disp: the slide's origin tile, 15 bits each, biased to stay positive.
@@ -217,6 +214,25 @@ class RPG2k
         def page
           p = @page
           p.is_a?(LCF::Array2D) ? p.peek(id)[:pages].peek(@page_number) : p
+        end
+
+        # Whether what Scene::Map#record_map_event_positions stores for the event is what it was at the last call: its
+        # tile and facing (22 bits of @recorded) and its route's cursor + 1 (8 bits, 0 for no route). False every time
+        # when one of them does not fit.
+        def as_recorded?
+          ch = @char
+          x = ch.x
+          y = ch.y
+          route = @route
+          cursor = route ? route.cursor + 1 : 0
+          if x < 0 || x > 511 || y < 0 || y > 511 || cursor > 255
+            @recorded = nil
+            return false
+          end
+          now = x | (y << 9) | (ch.direction << 18) | (cursor << 22)
+          return true if now == @recorded
+          @recorded = now
+          false
         end
 
         # The first tests of Scene::Map#step_events, for an event that is not +busy+-held: at rest, and its wait (counted
@@ -2178,6 +2194,7 @@ class RPG2k
         @condition_readers = nil
         @flip_pages = nil
         @flip_facts = nil
+        @flip_bytes = nil
       end
 
       # Event +id+'s @condition_lists index (EVENT_TABLE), or nil.
@@ -2303,7 +2320,14 @@ class RPG2k
       def keep_flip_page(id, page_number, page)
         return page if page.is_a?(PageFacts) || page_number > 255
         kept = (@flip_pages ||= {})
-        return page if kept.size >= FLIP_PAGES || page.equal?(page_record_to_keep(page))
+        return page if kept.size >= FLIP_PAGES
+        # Pages whose bytes differ in the conditions and the commands alone read the same: most are known by that.
+        raw = page.is_a?(LCF::Array1D) && @map.unit[:events].is_a?(LCF::Array2D) ? page.lazy_bytes : nil
+        raw &&= LCF.record_without(raw, PAGE_CONDITION, PAGE_COMMAND_SIZE, PAGE_COMMANDS)
+        by_bytes = (@flip_bytes ||= {})
+        known = raw && by_bytes[raw]
+        return kept[(id << 8) | page_number] = known if known
+        return page if page.equal?(page_record_to_keep(page))
 
         f = PageFacts.new
         f.trigger = page_trigger(page)
@@ -2322,8 +2346,14 @@ class RPG2k
         f.move_route = f.move_type == Game::MoveType::CUSTOM ? pooled_route(page_move_route(page)) : nil
         shared = (@flip_facts ||= {})
         key = f.key(f.move_route ? @route_pool.index { |r| r.equal?(f.move_route) } : nil)
-        kept[(id << 8) | page_number] = (shared[key] ||= f)
+        f = (shared[key] ||= f)
+        by_bytes[raw] = f if raw
+        kept[(id << 8) | page_number] = f
       end
+      # Chunks of LCF::Schema::MAP_EVENT_PAGE.
+      PAGE_CONDITION = 2
+      PAGE_COMMAND_SIZE = 51
+      PAGE_COMMANDS = 52
 
       # What a MapEventState keeps of +page+ (PAGE_TABLE): the table it came from, or the record itself when it is a
       # parallel page (#build_parallels tests the identity of its command list) or one something wrote, which the table
@@ -2444,9 +2474,7 @@ class RPG2k
           ch = e.char
           # RECORDED: nothing else writes a live event's entries (#set_char_location's own write is for a target that
           # has none), so they still hold what this event last put there.
-          now = recorded_mark(ch, e.route)
-          next if now && now == e.recorded
-          e.recorded = now
+          next if e.as_recorded?
           id = e.id
           # A stationary event's entry reads the same every frame -- keep the
           # one already in @state.map_event_positions (PACKED_POSITION: an
@@ -2477,18 +2505,6 @@ class RPG2k
           @event_last_position[id] = pos unless @event_last_position[id] == pos
         end
         record_compact_positions unless @compact_recorded
-      end
-
-      # What #record_map_event_positions stores for a live event in one small Integer: its tile and facing (22 bits)
-      # and its route's cursor + 1 (8 bits), 0 for no route. nil when one of them does not fit.
-      def recorded_mark(ch, route)
-        x = ch.x
-        y = ch.y
-        return nil if x < 0 || x > 511 || y < 0 || y > 511
-        pos = x | (y << 9) | (ch.direction << 18)
-        return pos unless route
-        cursor = route.cursor
-        cursor.is_a?(Integer) && cursor >= 0 && cursor < 255 ? pos | ((cursor + 1) << 22) : nil
       end
 
       # #record_map_event_positions for the compact records, which never move: once per build.
@@ -2938,21 +2954,28 @@ class RPG2k
         recs = @compact
         n = @compact_n
         return if n == 0
-        order = Array.new(n) { |i| i }
-        order.sort! do |a, b|
-          ac = recs[a >> CCHUNK_SHIFT]
-          ab = (a & CCHUNK_MASK) * CREC
-          bc = recs[b >> CCHUNK_SHIFT]
-          bb = (b & CCHUNK_MASK) * CREC
-          ay = cu16(ac, ab + C_Y)
-          by = cu16(bc, bb + C_Y)
-          if ay != by
-            ay <=> by
-          else
-            ax = cu16(ac, ab + C_X)
-            bx = cu16(bc, bb + C_X)
-            ax != bx ? ax <=> bx : a <=> b # appended in id order
-          end
+        # One number per record sorts as (y, x, id), the records being appended in id order: its tile as an index into
+        # rows of +width+, then its slot.
+        width = 1
+        i = 0
+        while i < n
+          x = cu16(recs[i >> CCHUNK_SHIFT], (i & CCHUNK_MASK) * CREC + C_X)
+          width = x + 1 if x >= width
+          i += 1
+        end
+        order = []
+        i = 0
+        while i < n
+          c = recs[i >> CCHUNK_SHIFT]
+          b = (i & CCHUNK_MASK) * CREC
+          order.push((cu16(c, b + C_Y) * width + cu16(c, b + C_X)) * n + i)
+          i += 1
+        end
+        order.sort!
+        i = 0
+        while i < n
+          order[i] %= n
+          i += 1
         end
         # In place, a cycle of the permutation at a time through a one-record scratch: no second copy of the records.
         tmp = "\0" * CREC
@@ -12824,6 +12847,7 @@ class RPG2k
       # RAW_SIG: the fields after the signature's own hold the event's state they were worked out from
       # (MapEventState#store_drawn).
       RAW_SIG = 3
+      OFF_SCREEN = -1
 
       # Writes event `e`'s current draw signature into the flat `buf` at
       # `base..base + EVENT_DRAW_SIG_FIELDS - 1`, covering exactly what
@@ -12838,16 +12862,33 @@ class RPG2k
       # with nothing to redraw costs no per-event allocation to find that out.
       # DRAW_SIG_PACK: the small fields share one Integer and the pixel position another; a field out of its range makes it nil, which always reads as changed, so a pack can never hide
       # a change.
+      # OFF_SCREEN: an event #draw_event would draw nothing of has one signature wherever it goes, so a crowd walking out
+      # of view does not recompose the layers. The view is the one last drawn, which is the current one whenever a
+      # signature is asked for.
       def store_event_draw_sig(e, buf, base)
         ch = e.char
+        x = event_pixel_x(e)
+        y = event_pixel_y(e)
+        jump = event_jump_offset(e)
+        if @drawn_cam_x
+          px = x - @drawn_cam_x
+          py = y - @drawn_cam_y
+          # (the reach of a CharSet frame, which holds a tile graphic's)
+          if px - DRAW_SIDE >= COLS * TILE || px + TILE + DRAW_SIDE <= 0 ||
+             py - TILE - jump >= ROWS * TILE || py + TILE - jump <= 0
+            changed = buf[base + 1] != OFF_SCREEN || buf[base + 2] != OFF_SCREEN
+            buf[base] = ch.graphic_name
+            buf[base + 1] = OFF_SCREEN
+            buf[base + 2] = OFF_SCREEN
+            e.store_drawn(buf, base + RAW_SIG)
+            return changed
+          end
+        end
         dir = Game::EventGraphic.frame_dir(e.anim_type, ch.direction, e.anim_phase)
         col = Game::EventGraphic.frame_col(e.anim_type, e.base_pattern,
                                            e.anim_phase, e.moving)
         index = ch.graphic_index
-        jump = event_jump_offset(e)
         bush = event_bush_depth(e)
-        x = event_pixel_x(e)
-        y = event_pixel_y(e)
         # CharSet index (8 bits), direction and column (4 each), blend, buffer, jump arc (5) and bush depth (6); a
         # value past its bits, or negative, shifts to something other than 0.
         state = nil

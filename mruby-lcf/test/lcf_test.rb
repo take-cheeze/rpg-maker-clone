@@ -1002,6 +1002,18 @@ assert 'LCF.chunk_at finds the last chunk of an id before the terminator' do
   assert_raise(RuntimeError) { LCF.chunk_at(lcf_ber(1) + lcf_ber(5) + 'ab', 1) }
 end
 
+assert 'LCF.record_without leaves out the chunks named, and what follows the terminator' do
+  one = lcf_int_field(1, 5)
+  two = lcf_field(2, 'ab')
+  three = lcf_field(3, '')
+  far = lcf_field(200, 'x' * 200)
+  assert_equal two + far, LCF.record_without(one + two + three + far, 1, 3, 9)
+  assert_equal one + two, LCF.record_without(one + two + lcf_ber(0) + far, 7, 8, 9)
+  assert_equal '', LCF.record_without(one + one, 1, 1, 1)
+  assert_equal '', LCF.record_without('', 1, 2, 3)
+  assert_nil LCF.record_without(one + lcf_ber(2) + lcf_ber(5) + 'ab', 1, 2, 3)
+end
+
 assert 'An Array1D read from a String reads, writes and deletes as one read from a stream' do
   schema = { elements: { 1 => { name: :a, type: :int, default: 0 }, 2 => { name: :s, type: :string, default: '' },
                          3 => { name: :b, type: :bool, default: false }, 4 => { name: :big, type: :int, default: 0 },
