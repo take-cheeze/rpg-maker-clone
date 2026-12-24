@@ -8785,6 +8785,23 @@ check 'a medicine flagged reverse_state_effect still cures on use, exactly like 
   eq 1, st.party.item_count(5), 'a no-op use does not consume another'
 end
 
+check 'a medicine on a downed non-revive target is blocked outright' do
+  # use_medicine checks dead? before anything else: an antidote curing a
+  # state the KO'd actor carries, or restoring its SP, must do neither and
+  # consume nothing -- only a Death-curing (revive) medicine reaches it.
+  items = { 5 => fake_item(type: 6, rsp: 15, state_set: [0, 0, 1]) }
+  st = item_party(items)
+  st.party.gain_item(5, 2)
+  hero = st.party.leader
+  hero.add_state(3)
+  hero.change_hp(-9999)                        # KO
+  hero.mp = 0
+  eq [], st.party.use_item(5, hero), 'dead and no Death cure: fully blocked'
+  eq true, hero.state?(3), 'the state is not cured'
+  eq 0, hero.mp, 'and no SP is restored'
+  eq 2, st.party.item_count(5), 'and nothing is consumed'
+end
+
 check 'field_items includes skill books alongside medicines, and the ' \
       'unusable weapon too, just disabled' do
   items = { 5 => fake_item(type: 6, rhp: 10),       # medicine
@@ -9393,6 +9410,23 @@ check 'a use_skill equipment item invoking a Teleport skill is menu-usable purel
   eq before, hero.mp, 'free -- no SP spent for an item cast'
   eq 1, st.party.item_count(4), 'equipment is not consumed -- a reusable tool'
 end
+
+check 'a use_skill equipment item invoking an enemy-scope skill is not field-usable' do
+  # use_skill_item_usable?'s field gate is scope >= 2 (self/ally/party) --
+  # an enemy-scope (0) or single-enemy (1) invoked skill greys out, even
+  # though the same item is battle-usable through the in-battle branch.
+  skills = { 10 => fake_skill(name: 'Slash', scope: 0, hp: true, power: 20),
+             11 => fake_skill(name: 'Hex', scope: 1, hp: true, power: 20) }
+  items = { 13 => fake_item(type: 1, skill_id: 10, use_skill: true, name: 'Kama'),
+            14 => fake_item(type: 1, skill_id: 11, use_skill: true, name: 'Hex Charm') }
+  st = skill_party(skills, items)
+  st.party.gain_item(13, 1)
+  st.party.gain_item(14, 1)
+  ok !st.party.field_usable?(13), 'scope 0 (all-enemy) is not field-usable'
+  ok !st.party.field_usable?(14), 'scope 1 (one enemy) is not field-usable either'
+  ok st.party.battle_usable?(13), 'but the in-battle branch takes it'
+end
+
 
 check 'a use_skill equipment item invoking a pure stat-buff skill (no HP/SP/state ' \
       'effect at all) is still menu-usable, not silently hidden' do
@@ -21028,6 +21062,36 @@ check 'the fatigue page condition tests the window' do
   eq false, BP.active?(cond, st.switches, st.variables, b)
   hero.hp = 0
   eq true, BP.active?(cond, st.switches, st.variables, b)
+end
+
+check 'advance_gauges charges faster battlers sooner, and only in gauge battles' do
+  # sum_agi = (20 + 5) * 100 = 2500, so the hero gains 300000 / (2500 / 21)
+  # = 2521 per frame and the foe 300000 / (2500 / 6) = 721 -- the shared
+  # sum decides each share, so the faster battler fills first.
+  hero = combatant('Hero', 40, 0, 20, 500)
+  foe = combatant('Slime', 40, 0, 5, 500)
+  turn_based = Game::Battle.new([hero], [foe], Game::Rng.new(1))
+  turn_based.advance_gauges(10)
+  eq 0, hero.gauge, 'a turn-based battle never charges'
+  bat = Game::Battle.new([hero], [foe], Game::Rng.new(1), battle_type: 2)
+  200.times { bat.advance_gauges }
+  eq Game::Battle::GAUGE_MAX, hero.gauge, 'the faster hero fills and clamps'
+  ok foe.gauge < Game::Battle::GAUGE_MAX, 'the slower foe is still charging'
+  eq hero, bat.pop_ready, 'the ready hero is popped first'
+  eq 0, hero.gauge, 'popping resets its gauge'
+  eq nil, bat.pop_ready, 'nobody else is ready yet'
+end
+
+check 'begin_gauge_turn primes a single-battler queue and bumps its turn counter' do
+  hero = combatant('Hero', 40, 0, 20, 500)
+  bat = Game::Battle.new([hero], [combatant('Slime', 40, 0, 5, 500)],
+                         Game::Rng.new(1), battle_type: 2)
+  hero.gauge = Game::Battle::GAUGE_MAX
+  bat.begin_gauge_turn(hero)
+  eq 0, hero.gauge, 'the gauge is spent by the turn'
+  eq 1, hero.turns_taken, 'and its per-battler turn counter ticked once'
+  eq [hero], bat.instance_variable_get(:@queue), 'the queue holds only the acting battler'
+  eq 0, bat.turn, 'a gauge battle has no rounds -- the global turn stays 0'
 end
 
 check 'BattlePage.select_all returns every matching page in order' do
