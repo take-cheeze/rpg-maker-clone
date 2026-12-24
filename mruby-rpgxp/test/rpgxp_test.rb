@@ -566,6 +566,65 @@ assert "Win32API calls a game's DLL through the host, or a registered block" do
   assert_equal 5, Win32API.new("System\\MY", "Add", "ll", "l").call(2, 3)
 end
 
+# A DLL's memory, of which the script shares strings: it writes "OK" at the first address of a call.
+class Win32APIFakeMemory
+  attr_reader :sent
+
+  def initialize
+    @sent = []
+  end
+
+  def dll_host_request(text)
+    @sent << text
+    case text
+    when /\AP 0 / then "R i4096\n"
+    when /\AX / then "P 4096 4f4b0000\nR 7\n"
+    when /\AG 9000\n/ then "R s6869\n"
+    when /\AG / then "R n\n"
+    else "R i0\n"
+    end
+  end
+end
+
+assert "a string's packed address leads a DLL to it, and a script to the DLL's strings" do
+  fake = Win32APIFakeMemory.new
+  Win32API::Host.transport = fake
+  name = +"\0\0\0\0"
+  record = [4, name, 2].pack("Lps")
+  assert_equal [4, 4096, 2], record.unpack("LLs")
+  name[0, 2] = "ab"
+  assert_equal 7, Win32API.new("My.dll", "Fill", "p", "l").call(record)
+  assert_equal ["P 0 00000000\n", "P 4096 61620000\n"], fake.sent[1, 2]
+  assert_equal "OK\0\0", name
+  assert_equal ["OK"], [4096].pack("L").unpack("p")
+  assert_equal ["OK\0"], [4096].pack("L").unpack("P3")
+  assert_equal ["hi", nil, nil], [9000, 9001, 0].pack("L3").unpack("p*")
+ensure
+  Win32API::Host.transport = nil
+end
+
+class Win32APINoHost
+  def dll_host_request(_text) = nil
+end
+
+assert "packed addresses and RtlMoveMemory work without a host" do
+  Win32API::Host.transport = Win32APINoHost.new
+  one = +"first\0"
+  two = +"second\0"
+  both = [one, two, nil].pack("p2p")
+  assert_equal ["first", "second", nil], both.unpack("p3")
+  assert_equal both, [one, two, nil].pack("p*")
+  move = Win32API.new("kernel32", "RtlMoveMemory", "pll", "v")
+  part = +"...."
+  move.call(part, both.unpack("L")[0] + 1, 3)
+  assert_equal "irs.", part
+  move.call(both.unpack("L")[0], "F", 1)
+  assert_equal "First\0", one
+  assert_equal [1, 2, "ab"], [1, 2, "ab"].pack("CS>a2").unpack("CS>a2")
+ensure
+  Win32API::Host.transport = nil
+end
+
 # The host's side of loading a Ruby extension, replayed: it asks for a module and a method, then runs the method.
 class Win32APIFakeExtHost
   attr_reader :sent

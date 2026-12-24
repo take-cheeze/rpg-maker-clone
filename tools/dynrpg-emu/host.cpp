@@ -1,6 +1,7 @@
 // dynrpg-host's `--serve` mode without Windows: the plugin DLLs run in an x86
 // emulator, against the same stand-in for the parts of RPG_RT 1.08 they touch.
 #include <algorithm>
+#include <csignal>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -10,14 +11,14 @@
 #include "../dynrpg-host/drawing.hpp"
 #include "../dynrpg-host/layout.hpp"
 #include "../dynrpg-host/protocol.hpp"
+#include "../dynrpg-host/text.hpp"
 #include "machine.hpp"
 #include "runtime.hpp"
 
 namespace {
 
 const uint32_t BLOCK = 0x10000;
-const uint32_t SOUND_SIZE = 20, MUSIC_SIZE = 24, LIST_SIZE = 12,
-               SCRIPT_DATA_SIZE = BLOCK;
+const uint32_t SOUND_SIZE = 20, MUSIC_SIZE = 24, LIST_SIZE = 12;
 const uint32_t MAX_ID = 1000000;
 
 struct Plugin {
@@ -49,13 +50,39 @@ class Game {
   void on_save(int slot);
   void on_load(int slot);
   void on_frame(int scene);
-  bool wants_frames();
+  void on_title() { tell("onInitTitleScreen", {}); }
+  void on_exit() { tell("onExit", {}); }
+  void on_system_graphic(int which, const char* name) {
+    drawing_.system_graphic(which, name);
+  }
+  void on_keys(const std::vector<int>& held) { runtime.hold_keys(held); }
+  bool wants_frames() { return has("onFrame") || has("onDrawScreen"); }
+  std::string wants_requests();
   void on_screen(const char* hex) { drawing_.show(hex); }
+  void on_screen_rows(const char* rows) { drawing_.show_rows(rows); }
   bool wants_screen() const { return drawing_.used(); }
   std::vector<std::string> drawn() { return drawing_.drawn(); }
   bool on_comment(const std::string& text, int event_id);
 
+  // Calls a callback in every plugin that has it, `ask` until one returns
+  // false, which it then returns. One that faults is not called again: some
+  // would every frame.
+  bool has(const char* name);
+  bool ask(const char* name, const std::vector<uint32_t>& arguments) {
+    return call_all(name, arguments, true);
+  }
+  void tell(const char* name, const std::vector<uint32_t>& arguments) {
+    call_all(name, arguments, false);
+  }
+  Hooks<Machine, Game>& hooks() { return hooks_; }
+  uint32_t battler(char side, int id) {
+    return side == 'm' ? hooks_.monster(id) : item(object(ACTORS_GLOBAL), id);
+  }
+
  private:
+  bool call_all(const char* name,
+                const std::vector<uint32_t>& arguments,
+                bool asking);
   template <class T>
   std::vector<T> values(uint32_t array_at, uint32_t width);
   uint32_t system() { return object(SYSTEM_GLOBAL); }
@@ -91,16 +118,17 @@ class Game {
   Machine m;
   Runtime runtime{m};
   Drawing<Machine> drawing_{m};
+  Hooks<Machine, Game> hooks_{m, *this};
   std::vector<Plugin> plugins_;
   std::vector<std::pair<uint32_t, Trap>> stubs_;
   std::set<uint32_t> named_catalogs_;
   uint32_t party_[MAX_PARTY] = {};
   HeroTotals totals_;
   uint32_t hero_methods_ = 0;
-  std::set<std::string> frameless_;  // plugins whose onFrame faulted
+  std::set<std::pair<std::string, std::string>> faulted_;  // plugin, callback
   bool in_frame_ = false;
   std::set<uint32_t> told_;  // stubs reported from onFrame
-  uint32_t parsed_ = 0, script_line_ = 0, script_data_ = 0, next_line_ = 0;
+  uint32_t parsed_ = 0, script_line_ = 0, next_line_ = 0;
   uint32_t keep_ = 0;
   // The code range as it was, to tell what a callback patched.
   std::string code_;
@@ -112,7 +140,6 @@ Game::Game() {
   build_rpg_rt();
   parsed_ = m.alloc(sizeof(Comment));
   script_line_ = m.alloc(LINE_SIZE);
-  script_data_ = m.alloc(SCRIPT_DATA_SIZE);
   next_line_ = m.alloc(4);
   Trap keep;
   keep.name = "keep save data";
@@ -174,6 +201,10 @@ void Game::build_rpg_rt() {
   }
   // Indexed from 0 without GetFromList; an empty slot reads as no monster.
   m.w32(build_list(MONSTERS_GLOBAL) + 8, MAX_MONSTERS);
+  for (int i = 0; i < HERO_METHOD_COUNT; ++i)
+    m.w32(MONSTER_METHODS + 4 * i, hero_method(i));
+  code_ = m.bytes(CODE_BEGIN, code_.size());
+  m.w32(system() + SYSTEM_GRAPHIC_AT, drawing_.build_system());
 }
 
 // system-> and dbSystem->...SE and music. The system's own are empty, so the
@@ -224,6 +255,9 @@ uint32_t Game::implemented(uint32_t address, Frame& f, bool& done) {
   const uint32_t eax = f.reg(EAX), edx = f.reg(EDX);
   done = true;
   const int total = hero_total(address);
+  uint32_t of_monster;
+  if (total >= 0 && hooks_.monster_total(eax, total, of_monster))
+    return of_monster;
   if (total >= 0 || address == HERO_GET_NAME) {
     const int id = int(m.r32(eax + ACTOR_ID_AT));
     if (item(object(ACTORS_GLOBAL), id) == eax) {
@@ -276,7 +310,7 @@ uint32_t Game::implemented(uint32_t address, Frame& f, bool& done) {
     case 0x4A6014:
       return edx < MAX_PARTY ? party_[edx] : 0;
     default: {
-      uint32_t stack[2] = {}, result = 0;
+      uint32_t stack[3] = {}, result = 0;
       for (int i = 0; i < drawing_.stack_arguments(address); ++i)
         stack[i] = f.arg(i);
       done = drawing_.call(address, eax, edx, f.reg(ECX), stack, result);
@@ -403,6 +437,7 @@ void Game::on_hero(int id, const char* name) {
   new_string(entry + DB_ACTOR_NAME_AT, name);
   new_string(actor + ACTOR_NAME_AT, "\x01");
   new_string(actor + ACTOR_DEGREE_AT, "\x01");
+  hooks_.give_action(actor);
   for (const auto& added : {std::make_pair(DB_ACTORS_GLOBAL, entry),
                             std::make_pair(ACTORS_GLOBAL, actor)}) {
     const uint32_t list = m.r32(object(added.first) + 8);
@@ -633,25 +668,50 @@ void Game::on_load(int slot) {
   }
 }
 
-bool Game::wants_frames() {
+bool Game::has(const char* name) {
   for (const Plugin& p : plugins_)
-    if (callback(p, "onFrame") && !frameless_.count(p.name))
+    if (callback(p, name) && !faulted_.count({p.name, name}))
       return true;
   return false;
 }
 
-// One that faults is not called again: it would every frame.
+bool Game::call_all(const char* name,
+                    const std::vector<uint32_t>& arguments,
+                    bool asking) {
+  in_frame_ = true;
+  bool go_on = true;
+  for (const Plugin& p : plugins_) {
+    const uint32_t at = callback(p, name);
+    if (!at || !go_on || faulted_.count({p.name, name}))
+      continue;
+    uint32_t result = 1;
+    if (!guarded(name, [&] { result = m.call(at, arguments); }, true))
+      faulted_.insert({p.name, name});
+    else if (asking && !(result & 0xFF))
+      go_on = false;
+  }
+  in_frame_ = false;
+  return go_on;
+}
+
+std::string Game::wants_requests() {
+  std::string letters;
+  if (has("onDoBattlerAction") || has("onBattlerActionDone"))
+    letters += 'b';
+  if (has("onEventCommand"))
+    letters += 'c';
+  if (has("onSetVariable") || has("onSetSwitch"))
+    letters += 's';
+  if (runtime.reads_keys())
+    letters += 'k';
+  return letters;
+}
+
 void Game::on_frame(int scene) {
   m.w8(system() + SYSTEM_SCENE_AT, scene);
   m.w32(system() + SYSTEM_FRAMES_AT, m.r32(system() + SYSTEM_FRAMES_AT) + 1);
-  in_frame_ = true;
-  for (const Plugin& p : plugins_) {
-    const uint32_t at = callback(p, "onFrame");
-    if (at && !frameless_.count(p.name) &&
-        !guarded("onFrame", [&] { m.call(at, {uint32_t(scene)}); }, true))
-      frameless_.insert(p.name);
-  }
-  in_frame_ = false;
+  tell("onFrame", {uint32_t(scene)});
+  tell("onDrawScreen", {});
 }
 
 // A callback returning false claims the command; later plugins do not see it.
@@ -669,9 +729,10 @@ bool Game::on_comment(const std::string& text, int event_id) {
       m.write(parsed_, &parsed, sizeof(parsed));
       m.w32(next_line_, uint32_t(-1));
       const uint32_t raw = m.dup(text);
-      handled = !(m.call(at, {raw, parsed_, script_line_, script_data_,
-                              uint32_t(event_id), 1, 0, next_line_}) &
-                  0xFF);
+      handled = !(
+          m.call(at, {raw, parsed_, script_line_, hooks_.script_data(event_id),
+                      uint32_t(event_id), 1, 0, next_line_}) &
+          0xFF);
       m.free(raw);
     });
   }
@@ -689,6 +750,10 @@ int main(int argc, char** argv) {
     fputs("usage: dynrpg-emu --serve <plugin.dll>...\n", stderr);
     return 1;
   }
+#ifdef SIGPIPE
+  // The engine may be gone when onExit is called.
+  signal(SIGPIPE, SIG_IGN);
+#endif
   try {
     Game game;
     for (int i = 2; i < argc; ++i)

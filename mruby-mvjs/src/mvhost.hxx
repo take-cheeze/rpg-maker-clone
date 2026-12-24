@@ -14,6 +14,12 @@
 // draws into. Defined in mvcanvas.cxx.
 void mv_install_canvas(JSContext* ctx);
 
+// Install the page around the game: elements and events, <script> loading (the
+// way both engines load plugins), key and pointer events, and the NW.js modules
+// behind require(). Called last, since it extends the document the canvas
+// bridge defines. Defined in mvpage.cxx.
+void mv_install_page(JSContext* ctx);
+
 // Install the WebGL bridge: the __mv_gl* natives and the WebGLRenderingContext
 // prototype that getContext('webgl') returns, backed by the surfaceless-EGL
 // GLES2 backend (mvgl.cxx). Called right after mv_install_canvas. A no-op where
@@ -62,8 +68,11 @@ void mv_install_effekseer(JSContext* ctx);
 // from Ruby via `MV::JS.base_dir=`). MV's own JavaScript requests data/assets
 // with paths relative to the game root (e.g. `data/System.json`, `img/...`),
 // but the process is not chdir'd into the game dir, so these must be rooted
-// here. Absolute paths and paths already under the base dir are returned
-// unchanged. Defined in mvjs.cxx and shared with the Canvas2D image loader.
+// here. "/game/..." is the game root too, the name plugins see it by. Other
+// absolute paths and paths already under the base dir are returned unchanged.
+// Where nothing has the exact name, one that differs only in case is taken, as
+// on the Windows the games were made on. Defined in mvjs.cxx and shared with
+// the Canvas2D image loader.
 std::string mv_resolve_path(const std::string& p);
 
 // Unpack `in` to the bare sfnt it wraps if it is a WOFF 1.0 font, or pass it

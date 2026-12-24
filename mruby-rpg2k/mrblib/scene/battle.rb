@@ -317,6 +317,7 @@ class RPG2k
         play_system_se(SFX_BATTLE)
         @map_scene.play_battle_bgm
         @ui.events.battle = @ui.battle
+        Game::DynRPG::Bridge.battle = @ui.battle
         # Lets a Change Party Member command run from a battle event page
         # (Interpreter#do_change_party) reach back into this screen the
         # moment it fires -- see #on_battle_party_changed. `@ui.events`
@@ -2980,7 +2981,7 @@ class RPG2k
         when :message, :choice then drive_battle_event_message(it)
         when :animation then @map_scene.drive_map_animation(it)
         when :wait
-          @ui.event_timer ||= @map_scene.frames_from_tenths(it.wait_frames)
+          @ui.event_timer ||= it.wait_exact || @map_scene.frames_from_tenths(it.wait_frames)
           if @ui.event_timer <= 0
             @ui.event_timer = nil
             it.resume
@@ -4945,6 +4946,7 @@ class RPG2k
         dispose_battle_sprite(@ui.back_sprite)
         (@ui.enemy_sprites || []).each { |s| dispose_battle_sprite(s) }
         (@ui.actor_sprites || []).each { |s| dispose_battle_sprite(s) }
+        Game::DynRPG::Bridge.battle = nil
         @disposed = true
       end
 

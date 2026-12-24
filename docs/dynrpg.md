@@ -10,7 +10,7 @@ ported plugin, a Comment of the form
 - `Game::DynRPG.on_new_game { |state| }` and `on_frame { |state| }` register blocks for DynRPG's `onNewGame` and
   `onFrame`.
 - An `@command` that nothing claims is logged once and skipped.
-- Not supported: the C++ callbacks (`onDrawScreen`, `onEventCommand`, ...) and the `RPG::*` game objects.
+- The C++ callbacks and the `RPG::*` game objects are for DLL plugins only (next section).
 
 ## Running a DLL plugin (experimental, Linux and macOS)
 
@@ -22,11 +22,26 @@ unless you set both variables yourself (for the emulator, `DYNRPG_HOST=/path/to/
 DYNRPG_HOST="wine /path/to/dynrpg-host.exe" DYNRPG_PLUGINS=/path/a.dll:/path/b.dll <the game command>
 ```
 
-`DYNRPG_DIR` is the host's working directory, where plugins look for `DynRPG.ini`. Exchanged are variables, switches,
-new game, save, load, `@commands`, `onFrame`, what a plugin draws on the screen in it, and the heroes: name, conditions, level, experience,
-HP, MP, stats and equipment. Text is CP932 (Japanese). What a plugin changes of these takes effect, except a hero's
-name and the two weapons, equipment lock, AI and guard flags. Plugin data is saved as `SaveNN.dyn` in `DYNRPG_DIR`. A DLL is native code with your
-permissions, so only name ones you trust.
+`DYNRPG_DIR` is the host's working directory, where plugins look for `DynRPG.ini`. Text is CP932 (Japanese). A DLL
+is native code with your permissions, so only name ones you trust.
+
+What a plugin gets, and what it may change:
+
+| Callback | Notes |
+| --- | --- |
+| `onStartup`, `onInitFinished`, `onInitTitleScreen`, `onExit` | The host starts with the title screen. |
+| `onNewGame`, `onSaveGame`, `onLoadGame` | Plugin data is saved as `SaveNN.dyn` in `DYNRPG_DIR`. |
+| `onFrame`, `onDrawScreen` | It can draw images, and text in RPG_RT's font with the System graphic's colours. |
+| `onComment` | `@commands`. |
+| `onEventCommand` | Before each command: a plugin can skip it, change its numbers or text, or go on with another line. |
+| `onSetVariable`, `onSetSwitch` | After each command that changed one; a refused change is taken back. |
+| `onDoBattlerAction`, `onBattlerActionDone` | A plugin can change a turn's action and target, but not which item is used. |
+
+- **Shared:** variables, switches, the heroes (name, conditions, level, experience, HP, MP, stats, equipment), the
+  monsters of a fight (HP, MP, conditions, place, stats) and the keyboard. Changes to these take effect, except to a
+  hero's name and to the two weapons, equipment lock, AI and guard flags, and to a monster's place and stats.
+- **Not called:** the other callbacks, among them `onDrawEvent`, `onDrawBattler` and `onCheckEquippable`.
+- **Without effect:** what a plugin writes to the battle settings, the battle speed or the active-time mode.
 
 ## In the browser
 

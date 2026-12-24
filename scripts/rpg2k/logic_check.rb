@@ -66,6 +66,7 @@ require_relative 'native_stand_ins'
 load File.join(lib, 'game', 'battle.rb') # Game::Battle now lives in its own file
 load File.join(lib, 'game', 'battle_support.rb') # battle-only helpers dropped from game.rb/interpreter.rb
 load File.join(lib, 'game', 'dynrpg.rb')
+load File.join(lib, 'game', 'maniac.rb')
 load File.join(lib, 'game', 'legacy_lsd.rb')
 load File.join(lib, 'game', 'lsd_io.rb') # Game::State#to_lsd/.from_lsd, split out for wio
 # The game's WeakRef shim: the interpreter holds its map and battle screen as WeakRefs.
@@ -23176,6 +23177,18 @@ check 'battle: a Forced-AI actor\'s all-ally revive volley includes a downed all
   ok (b.command[:cured] || []).include?(Game::States::DEATH_ID), 'and it cures Death'
 end
 
+check 'battle: auto-battle with no living enemy queues a skip, not an attack' do
+  st = force_ai_state({})
+  hero = st.party.actor_by_id(1)
+  bat = Game::Battle.new([Game::Battle.from_actor(hero)],
+                         [combatant('Foe', 0, 0, 5, 100)], Game::Rng.new(1),
+                         nil, false, false, false, false, nil, FakeAiEnv.new({}, st))
+  foe = bat.enemies.first
+  foe.hp = 0 # every enemy down: no target ranks above zero
+  bat.choose_auto_battle_command(bat.allies.first)
+  ok bat.allies.first.skip, 'a forfeited turn (skip flag), not a swing at a corpse'
+end
+
 check 'battle: a non-Forced-AI actor is completely unaffected by #choose_auto_battle_command wiring' do
   # force_ai defaults false when the row (or a fixture) never sets it at all
   # -- #skip_restricted_actors over in Scene::Map never even calls
@@ -24867,7 +24880,7 @@ check 'DynRPG bridge sends changed state with a comment and applies the plugin h
 
   overlay = Game::DynRPG::Overlay
   shown = []
-  overlay.define_singleton_method(:capture) { 'ffff' }
+  overlay.define_singleton_method(:capture) { |whole| whole ? 'I ffff' : 'U 3 ffff' }
   overlay.define_singleton_method(:show) { |runs| shown << runs }
   replies.push("G\n", "I 3 10 f800f800\nI 4 1 0000\n")
   2.times { Game::DynRPG::Bridge.frame(2) }
@@ -24875,8 +24888,144 @@ check 'DynRPG bridge sends changed state with a comment and applies the plugin h
   eq [[], ['3 10 f800f800', '4 1 0000']], shown
   Game::DynRPG::Bridge.frame(nil)
   eq 10, sent.size, 'no frames outside a running game'
+  Game::DynRPG::Bridge.frame(2)
+  eq "U 3 ffff\nT 2\n.\n", sent[10], 'then only the rows that changed'
   Game::DynRPG::Bridge.transport = nil
   Game::DynRPG::Bridge.reset
+end
+
+# A plugin host that answers each request with what the block makes of it; the requests are returned.
+def dynrpg_host(&answer)
+  sent = []
+  fake = Object.new
+  fake.define_singleton_method(:plugin_host_request) do |req|
+    next '' if req == ".\n"
+    sent << req
+    answer.call(req) || ''
+  end
+  Game::DynRPG::Bridge.transport = fake
+  Game::DynRPG::Bridge.reset
+  sent
+end
+
+def dynrpg_state(names = { 1 => 'Alex', 2 => 'Brian' }, members = [1, 2])
+  rows = names.map { |id, name| [id, FakePlayerRow.new(name, '', 0, 5, max_hp: 100, max_mp: 30, atk: 40, def: 8)] }
+  Game::State.new(Game::Party.new(FakeActorDB.new(rows.to_h, members)), 1, 0, 0)
+end
+
+def without_dynrpg_host
+  Game::DynRPG::Bridge.battle = nil
+  Game::DynRPG::Bridge.transport = nil
+  Game::DynRPG::Bridge.reset
+end
+
+check 'DynRPG bridge shows plugins the title screen, before any game runs' do
+  sent = dynrpg_host { |req| req.include?("Q\n") ? "F\nU k\nV 1 5\n" : '' }
+  system = Struct.new(:system_graphic, :system2_name).new('Skin', 'Gauges')
+  Game::DynRPG::Bridge.title(system)
+  Game::DynRPG::Bridge.frame(6)
+  Game::DynRPG::Bridge.frame(0)
+  eq ["Y 0 Skin\nY 1 Gauges\nQ\n.\n", "T 6\n.\n"], sent, 'the map scene waits for a game'
+  st = dynrpg_state
+  st.set_system_graphic('Other', 0)
+  Game::DynRPG::Bridge.new_game(st)
+  ok sent[2].start_with?("R\nY 0 Other\nY 1 Gauges\nD 1 Alex\n"), sent[2]
+  without_dynrpg_host
+end
+
+check 'DynRPG onEventCommand skips, changes and jumps; onSetVariable refuses at once' do
+  st = dynrpg_state
+  sent = dynrpg_host do |req|
+    case req
+    when /^N$/ then "U cs\n"
+    when /^Z 7 1 0 / then "Z 0 -1 0 \n"                          # skipped
+    when /^Z 7 1 1 / then "Z 1 -1 4 0 6 6 1 x%0A%25\n"           # another switch
+    when /^Z 7 1 2 / then "Z 0 4 0 \n"                           # on with line 4
+    when /^V 3 9$/ then "V 3 2\n"                                # refused
+    end
+  end
+  Game::DynRPG::Bridge.new_game(st)
+  it = Game::Interpreter.new(st)
+  it.start([FakeCmd.new(IC::CONTROL_SWITCHES, [0, 1, 1, 0]),
+            FakeCmd.new(IC::CONTROL_SWITCHES, [0, 2, 2, 0]),
+            FakeCmd.new(IC::CONTROL_SWITCHES, [0, 3, 3, 0]),
+            FakeCmd.new(IC::CONTROL_SWITCHES, [0, 4, 4, 0]),
+            FakeCmd.new(IC::CONTROL_VARS, [0, 3, 3, 0, 0, 9])])
+  it.event_id = 7
+  it.update
+  eq [nil, nil, nil, nil], [1, 2, 3, 4].map { |i| st.switches[i] || nil }
+  eq false, st.switches[6] ? true : false, 'operation 1 turns the switch off'
+  eq 2, st.variables[3]
+  ok sent.any? { |r| r.include?("Z 7 1 4 0 10220 6 0 3 3 0 0 9 \n") }, sent.inspect
+  without_dynrpg_host
+end
+
+check 'DynRPG plugins see and change a turn, a monster and a hero in a fight' do
+  st = dynrpg_state
+  turns = {}
+  sent = dynrpg_host do |req|
+    next "U b\n" if req.include?("N\n")
+    line = req[/^B (.*)$/, 1]
+    line && turns.delete(line[/\A\S+ \d+/])
+  end
+  Game::DynRPG::Bridge.new_game(st)
+  heroes = st.party.actors.map { |a| Game::Battle.from_actor(a) }
+  foes = [combatant_mp('Slime', 20, 0, 1, 50, 9), combatant_mp('Bat', 20, 0, 1, 50, 9)]
+  foes.each_with_index { |f, i| f.enemy_id = i + 1; f.x = 100 * i; f.y = 80; f.actions = [] }
+  bat = Game::Battle.new(heroes, foes, Game::Rng.new(1), nil)
+  Game::DynRPG::Bridge.battle = bat
+
+  bat.command_attack(heroes[0], foes[1])
+  bat.send(:strike, heroes[0])
+  ok sent[-2].include?("M 1 1 50 9 1 0 0 80 50 9 20 0 0 1\nM 2 2 50 9 1 0 100 80 50 9 20 0 0 1\n"), sent[-2]
+  ok sent[-2].end_with?("B h 1 0 0 0 0 0 3 1\n.\n"), sent[-2]
+  ok foes[1].hp < 50 && foes[0].hp == 50, 'left alone, it hits whom it chose'
+  ok sent[-1].include?("M 2 2 #{foes[1].hp} ") && sent[-1].end_with?("E h 1\n.\n"), sent[-1]
+
+  # Another target, and the plugin's own numbers for a monster and a hero.
+  turns['h 1'] = "B 0 0 0 0 0 3 0\nM 2 44 3\nL 1 2 61\n"
+  bat.send(:strike, heroes[0])
+  ok foes[0].hp < 50, 'the changed target is hit'
+  eq [44, 3], [foes[1].hp, foes[1].mp]
+  eq 61, heroes[0].hp
+  eq 100, st.party.actors[0].hp, 'the hero of the map learns of it when the fight ends'
+
+  turns['h 1'] = "B 0 2 0 0 0 0 0\n"
+  before = foes.map(&:hp)
+  bat.send(:strike, heroes[0])
+  ok heroes[0].defending && foes.map(&:hp) == before, 'defends instead'
+
+  turns['m 1'] = "B 0 0 0 0 0 1 1\n"
+  hp = heroes[1].hp
+  heroes[0].hp = 77
+  bat.send(:strike, foes[0])
+  ok heroes[1].hp < hp && heroes[0].hp == 77, 'a monster aims at the second hero'
+  turns['m 2'] = "B 4 0 0 0 0 0 0\n"
+  held = heroes.map(&:hp)
+  bat.send(:strike, foes[1])
+  eq held, heroes.map(&:hp), 'no action at all'
+
+  Game::DynRPG::Bridge.battle = nil
+  Game::DynRPG::Bridge.save(st, 1)
+  ok sent[-1].include?("M 1\nM 2\n"), sent[-1]
+  without_dynrpg_host
+end
+
+check 'DynRPG turn hooks draw the same random numbers as a fight without them' do
+  fight = lambda do
+    heroes = [combatant('A', 30, 5, 10, 200), combatant('B', 30, 5, 9, 200)]
+    foes = [combatant('X', 25, 5, 8, 150), combatant('Y', 25, 5, 7, 150)]
+    bat = Game::Battle.new(heroes, foes, Game::Rng.new(5), nil, true, true, true)
+    3.times { bat.run_round }
+    (heroes + foes).map(&:hp)
+  end
+  plain = fight.call
+  st = dynrpg_state
+  dynrpg_host { |req| req.include?("N\n") ? "U b\n" : '' }
+  Game::DynRPG::Bridge.new_game(st)
+  Game::DynRPG::Bridge.battle = Game::Battle.new([], [], Game::Rng.new(1))
+  eq plain, fight.call
+  without_dynrpg_host
 end
 
 # The battle Item list keeps the bag's stored order exactly like the
@@ -24918,6 +25067,345 @@ check 'battle_usable? by item type: only medicines and occasion-gated kinds' do
 end
 
 # -- summary ------------------------------------------------------------------
+
+# ---- The Maniac Patch (Game::Maniac, docs/maniac-patch.md) ----
+
+# Runs [code, params, indent, string] commands as a game made for the patch.
+def maniac_run(st, *cmds, map: nil)
+  Game::Maniac.active = true
+  st.variables.widen
+  it = Game::Interpreter.new(st)
+  it.map_info = map if map
+  it.start(cmds.map { |code, params, indent, text| LCF::EventCommand.build(code, indent || 0, text || '', params) })
+  it.update
+  it
+ensure
+  Game::Maniac.active = false
+end
+
+# Expression bytes as the parameters that hold them.
+def maniac_words(*bytes)
+  bytes << 0 while bytes.size % 4 != 0
+  bytes.pack('C*').unpack('l<*')
+end
+
+check 'Maniac Patch: variables hold 32 bits and the new operators and operands work' do
+  st = party_state(rpg2003: true)
+  run = ->(op, *rest) { maniac_run(st, [10220, [0, 1, 0, op, *rest]]); st.variables[1] }
+  eq 2_000_000_000, run.(0, 0, 2_000_000_000)
+  eq 2_147_483_647, run.(1, 0, 2_000_000_000)
+  st.variables[1] = 12
+  eq 14, run.(6, 0, 6)
+  eq 6, run.(7, 0, 7)
+  eq 5, run.(8, 0, 3)
+  eq 20, run.(9, 0, 2)
+  eq 5, run.(10, 0, 2)
+  eq 81, run.(0, 11, 3, 4)
+  eq 300, run.(0, 12, 9, 100)
+  eq 50, run.(0, 13, 30, 100), 'sin 30 degrees * 100'
+  eq 50, run.(0, 14, 600, 100, 0, 10), 'cos 600/10 degrees * 100'
+  eq 45, run.(0, 15, 1, 1, 1)
+  st.variables[5] = -7
+  eq(-7, run.(0, 16, 5, 3, 1))
+  eq 7, run.(0, 18, 5, 1)
+  eq 21, run.(0, 19, 3, 5, -3, 1).abs
+  eq 8, run.(0, 20, 4, 5, 0, 8, 9, 1), 'v[5] < 0 ? 8 : 9'
+  eq 25, run.(0, 22, 0, 0, 100, 1, 4)
+  st.variables[6] = 10
+  eq 3, run.(0, 23, 0, 5, 2)
+  eq 10, run.(0, 25, 0, 5, 2)
+  st.switches[9] = true
+  eq 1, run.(0, 10, 9)
+  # short parameter lists: what the editor drops is 0
+  maniac_run(st, [10220, [0, 1]])
+  eq 0, st.variables[1]
+end
+
+check 'Maniac Patch: targets by variables and by expression' do
+  st = party_state(rpg2003: true)
+  st.variables[1] = 12
+  st.variables[2] = 10
+  maniac_run(st, [10220, [3, 1, 2, 0, 0, 4]])
+  eq [4, 4, 4], (10..12).map { |i| st.variables[i] }
+  # v[ <count at 6> 20 + 1 ] = 9
+  maniac_run(st, [10220, [4, 6, 0, 0, 0, 9, 2, *maniac_words(48, 1, 20, 1, 1)]])
+  eq 9, st.variables[21]
+end
+
+check 'Maniac Patch: expressions' do
+  st = party_state(rpg2003: true)
+  st.variables[300] = 40
+  st.variables[40] = 1
+  value = lambda do |*bytes|
+    words = maniac_words(*bytes)
+    maniac_run(st, [10220, [0, 1, 0, 0, 21, words.size, *words]])
+    st.variables[1]
+  end
+  # v[v[201 + 99]] == 1 || <not evaluated: v[2] = 5>, as the patched editor writes it
+  eq 1, value.(0x40, 0x3A, 0x0D, 0x30, 1, 201, 1, 99, 1, 1, 34, 8, 1, 2, 1, 5)
+  eq 0, st.variables[2]
+  eq 10, value.(0x4E, 3, 2, 1, 1, 1, 6), 'actor[1].atk'
+  eq 5, value.(67, 19, 3, 1, 4, 1, 5, 1, 6, 1, 1), '[4, 5, 6][1]'
+  eq 7, value.(72, 1, 0, 34, 8, 1, 2, 1, 5, 1, 7), 'only the chosen branch runs'
+  eq 0, st.variables[2]
+  eq(-300, value.(3, 0xD4, 0xFE, 0xFF, 0xFF))
+  eq 33, value.(78, 16, 3, 1, 10, 1, 10, 1, 3)
+  eq 6, value.(35, 13, 2, 0x2C, 1, 1, 5), 'v[v[300]] += 5'
+  eq 6, st.variables[40]
+end
+
+check 'Maniac Patch: conditions' do
+  st = party_state(rpg2003: true)
+  st.variables[1] = 7
+  st.variables[2] = 1
+  st.switches[7] = true
+  st.strings[1] = 'Apple pie'
+  met = lambda do |params, text = ''|
+    maniac_run(st, [12010, params, 0, text], [10220, [0, 9, 0, 0, 0, 1], 1], [22010, [], 0],
+               [10220, [0, 9, 0, 0, 0, 2], 1], [22011, [], 0])
+    st.variables[9] == 1
+  end
+  ok met.([13, 1, 0])
+  ok !met.([13, 1, 1])
+  ok met.([14, 2, 0, 7, 0])
+  ok met.([1, 1, 2, 2, 0]), 'v[1] == v[v[2]]'
+  ok met.([15, 0, 1, 0, 2], 'pie')
+  ok !met.([15, 0, 1, 0, 0], 'apple PIE')
+  ok met.([15, 0, 1, 0, 256], 'apple PIE')
+  ok met.([16, 0, 0, 0, 0, 0, *maniac_words(58, 8, 1, 1, 1, 7)])
+end
+
+check 'Maniac Patch: counted loops, break and continue by level' do
+  st = party_state(rpg2003: true)
+  count = [10220, [0, 1, 0, 1, 0, 1], 1]
+  maniac_run(st, [12210, [1, 0, 3, 0, 5]], count, [22210, []])
+  eq [3, 2], [st.variables[1], st.variables[5]]
+  maniac_run(st, [12210, [1, 0, 0]], count, [22210, []])
+  eq 3, st.variables[1], 'no pass at all'
+  maniac_run(st, [12210, [3, 0, 9, 6, 5]], count, [22210, []])
+  eq [7, 6], [st.variables[1], st.variables[5]]
+  st.variables[1] = 0
+  maniac_run(st, [12210, [4, 0x401, 1, 4]], count, [22210, []])
+  eq 4, st.variables[1], 'while v[1] < 4'
+  maniac_run(st, [12210, [5, 0x401, 1, 4]], count, [22210, []])
+  eq 5, st.variables[1], 'once before the test'
+  # two loops: leaving both from the inner one, past a third
+  st.variables[1] = 0
+  inner = [10220, [0, 1, 0, 1, 0, 1], 2]
+  maniac_run(st, [12210, [1, 0, 5]], [12210, [1, 0, 5], 1], inner, [12220, [0, 1], 2], [12210, [], 2], [22210, [], 2],
+             [22210, [], 1], [22210, []])
+  eq 1, st.variables[1]
+  st.variables[1] = 0
+  maniac_run(st, [12210, [1, 0, 3]], [12210, [1, 0, 5], 1], inner, [12220, [1, 1], 2], [22210, [], 1], [22210, []])
+  eq 3, st.variables[1], 'continue the outer loop'
+end
+
+check 'Maniac Patch: text variables' do
+  st = party_state(rpg2003: true)
+  st.variables[3] = 7
+  set = lambda do |modes, function, *args, text: '', op: 0, flags: 0, id: 1|
+    maniac_run(st, [3020, [modes, id, 0, op | (function << 8) | (flags << 16), *args], 0, text])
+    st.strings[id]
+  end
+  eq 'あいう', set.(0, 0, 3, text: 'あいう')
+  eq 'あいう007', set.(0x10, 1, 3, 3, op: 1)
+  eq '   ab', set.(0, 0, 2, 5, text: 'ab')
+  eq 'Hero', set.(0, 3, 0, 1, 1)
+  eq 'FF', set.(0, 1, 255, 0, flags: 1)
+  st.strings[2] = 'one,two,three'
+  eq 'one-two-three', set.(0x10, 8, 2, 1, 1, text: ',-')
+  eq 'two', set.(0x10, 9, 2, 4, 3)
+  eq 'one,2wo,three', set.(0x10, 8, 2, 2, 2, text: 'tw2w')
+  eq 'onetwo,three', set.(0x10, 13, 2, 3, 1)
+  maniac_run(st, [3020, [0, 2, 0, 5, 1, 10, 4], 0, ','])
+  eq [%w[one two three], 3], [(10..12).map { |i| st.strings[i] }, st.variables[4]]
+  eq 'one/two/three', set.(0, 10, 1, 10, 3, text: '/')
+  maniac_run(st, [3020, [0, 2, 0, 4, 3, 4], 0, 'two'])
+  eq 4, st.variables[4]
+  maniac_run(st, [3020, [0, 2, 0, 3, 4]])
+  eq 13, st.variables[4]
+  st.strings[5] = "first\r\nsecond"
+  maniac_run(st, [3020, [0, 5, 0, 8, 6]])
+  eq %W[first second], [st.strings[6], st.strings[5]]
+  Game::Maniac.active = true
+  st.strings[7] = 'v\\V[3]'
+  eq 'a v7!', Game::Message.expand(Game::Maniac.expand_strings("a \\T[7]!", st), st.variables, ->(_) { '' })
+  eq "\\\\t[7]", Game::Maniac.expand_strings("\\\\t[7]", st)
+  Game::Maniac.active = false
+end
+
+check 'Maniac Patch: a name cannot leave the Text folder' do
+  it = Game::Interpreter.new(party_state(rpg2003: true))
+  ['', '../RPG_RT', 'a/../../b', '/etc/passwd', 'C:x', "\\\\host\\x"].each do |name|
+    eq nil, it.send(:maniac_text_path, name), name
+  end
+end
+
+check 'Maniac Patch: arrays of variables' do
+  st = party_state(rpg2003: true)
+  set = ->(at, *v) { v.each_with_index { |x, i| st.variables[at + i] = x } }
+  get = ->(at, n) { (at...at + n).map { |i| st.variables[i] } }
+  set.(10, 3, 1, 2)
+  set.(20, 30, 10, 20)
+  maniac_run(st, [3013, [17, 0, 10, 3, 20]])
+  eq [[1, 2, 3], [10, 20, 30]], [get.(10, 3), get.(20, 3)]
+  maniac_run(st, [3013, [6, 0, 10, 3, 20]])
+  eq [11, 22, 33], get.(10, 3)
+  maniac_run(st, [3013, [0, 0, 10, 3, 11]])
+  eq [11, 11, 22, 33], get.(10, 4), 'overlapping'
+  maniac_run(st, [3013, [1, 0, 10, 2, 20]])
+  eq [[10, 20], [11, 11]], [get.(10, 2), get.(20, 2)]
+  maniac_run(st, [3013, [5, 0, 10, 3, 5]])
+  eq [5, 6, 7], get.(10, 3)
+  maniac_run(st, [3013, [21, 0, 10, 3]])
+  eq [7, 6, 5], get.(10, 3)
+  maniac_run(st, [3013, [4, 0, 10, 3]])
+  eq [5, 6, 7], get.(10, 3).sort
+end
+
+check 'Maniac Patch: modes on stock commands, a wait in frames, pictures and computed commands' do
+  st = party_state(rpg2003: true)
+  st.variables[1] = 8
+  st.strings[1] = 'sky'
+  maniac_run(st, [11110, [0 + 1, 0, 50, 60, 0, 100, 0, 1, 100, 100, 100, 100, 0, 0, 0, 0, 0, 0x101, 0, 0, 0, 0, 0, 0, 0,
+                          0, 0, 0, 0, 0, 1]])
+  pic = st.pictures[8]
+  eq ['sky', 50, 60], [pic.name, pic.x, pic.y]
+  maniac_run(st, [11120, [8, 0, 5, -5, 0, 0, 0, 0, 100, 100, 100, 100, 0, 0, 0, 2]])
+  eq [55, 55, 100], [pic.x, pic.y, pic.zoom], 'moved from where it was'
+  maniac_run(st, [11130, [5, 2, 9]])
+  ok !st.pictures[8].shown?
+  it = maniac_run(st, [11410, [3, 256]])
+  eq [:wait, 3], [it.wait_kind, it.wait_exact]
+  # Control Variables made of variables 20..25
+  [0, 30, 0, 0, 0, 77].each_with_index { |v, i| st.variables[20 + i] = v }
+  maniac_run(st, [3019, [0, 10220, 20, 6]])
+  eq 77, st.variables[30]
+end
+
+# A map whose pictures are all 40 by 20.
+class ManiacMap
+  Image = Struct.new(:width, :height)
+  def maniac_picture_source(_pic, _toned); Image.new(40, 20) end
+  def maniac_skin(_name); nil end
+  def maniac_new_image_key; 'own' end
+  def camera_position(*); [100, 50] end
+end
+
+check 'Maniac Patch: pictures by a corner, blended, flipped, at an angle, with a height and from a sheet' do
+  st = party_state(rpg2003: true)
+  map = ManiacMap.new
+  show = [3, 0x100, 50, 60, 0, 200, 0, 1, 100, 100, 100, 100, 3, 90, 0x3200, 2, 0, 0, 0, 0, 16, 0, 0, 0, 0, 0, 0, 0, 0,
+          1, 0, 50]
+  maniac_run(st, [11110, show, 0, 'a'], map: map)
+  pic = st.pictures[3]
+  eq [70, 70, 200, 50], [pic.x, pic.y, pic.zoom, pic.zoom_y], 'its top left, by the size unzoomed'
+  eq [2, true, true, 45, false], [pic.blend, pic.flip_x, pic.flip_y, pic.angle, pic.stays]
+  show[4] = 256
+  maniac_run(st, [11110, show, 0, 'a'], map: map)
+  eq [90, 65], [st.pictures[3].x, st.pictures[3].y], 'by the size drawn'
+
+  # Moved over 2 frames, keeping the blend but neither the angle nor the flips.
+  maniac_run(st, [11120, [3, 0, 10, 20, 0, 100, 0, 0, 100, 100, 100, 100, 0, 0, -2, 16, 0, 0, 100, 0, 16]], map: map)
+  pic = st.pictures[3]
+  eq [2, false, 0], [pic.blend, pic.flip_x, pic.angle]
+  st.update_pictures
+  eq [50, 150, 75], [pic.x, pic.zoom, pic.zoom_y]
+  st.update_pictures
+  eq [10, 100, 100], [pic.x, pic.zoom, pic.zoom_y]
+
+  # Two cells of a 4 by 2 sheet, 3 frames each, once.
+  sheet = [900, 0, 0, 0, 0, 100, 0, 0, 100, 100, 100, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 2, 3, 3, 1, 0, 0, 0, 0, 0, 5, 6]
+  maniac_run(st, [11110, sheet, 0, 'b'], map: map)
+  pic = st.pictures[900]
+  eq [[0, 10, 10, 10], true], [Game::Maniac.cell_rect(pic, 40, 20), pic.stays]
+  3.times { st.update_pictures }
+  eq [10, 10, 10, 10], Game::Maniac.cell_rect(pic, 40, 20)
+  3.times { st.update_pictures }
+  ok !pic.shown?, 'gone after the last cell'
+end
+
+check 'Maniac Patch: string pictures, facts about pictures, and their numbers' do
+  st = party_state(rpg2003: true)
+  map = ManiacMap.new
+  st.strings[39] = 'skin'
+  st.variables[7] = 12
+  text = "\x01Hi\\v[7]\nyou\x02aG\x01"
+  drawn = []
+  real = Game::Maniac.method(:draw_string_picture)
+  Game::Maniac.define_singleton_method(:draw_string_picture) do |_map, spec, _skin|
+    drawn << spec
+    ManiacMap::Image.new(16, 12)
+  end
+  begin
+    maniac_run(st, [3007, [1 << 24, 4, 10, 20, 100, 0, 100, 100, 100, 100, 0, 0, 1, 0x4100, 4 << 16, 0, 0, 1, 0, 0, 12, 1]
+                         .tap { |p| p[0] = 1 << 24 }, 0, text], map: map)
+  ensure
+    Game::Maniac.define_singleton_method(:draw_string_picture, real)
+  end
+  spec = drawn.first
+  eq ["Hi\\v[7]\nyou", 'skin', 1, true, false, 4],
+     [spec.text, spec.skin, spec.back, spec.frame, spec.shadow, spec.leading]
+  pic = st.pictures[4]
+  eq [30, 30, 1], [pic.x, pic.y, pic.blend], 'by its top left'
+  maniac_run(st, [3008, [0, 1, 1, 4, 31, 32, 33, 34]], map: map)
+  eq [10, 20, 40, 20], (31..34).map { |i| st.variables[i] }
+  maniac_run(st, [3017, [0, 0, 4, 1, 9]], map: map)
+  eq [nil, 9], [st.pictures[4], st.pictures[9].id]
+  maniac_run(st, [11110, [8, 0, 1, 1, 0, 100, 0, 0, 100, 100, 100, 100, 0, 0, 0, 0], 0, 'c'], map: map)
+  maniac_run(st, [3017, [1, 0, 8, 1, 9]], map: map)
+  eq ['', 'c'], [st.pictures[8].name, st.pictures[9].name], 'swapped'
+end
+
+check 'Maniac Patch: the camera by pixels' do
+  st = party_state(rpg2003: true)
+  map = ManiacMap.new
+  it = maniac_run(st, [11060, [5, 0, 30, -6, 1, 1]], map: map)
+  eq :screen, it.wait_kind
+  6.times { st.screen.update }
+  eq [[30, -6], false], [st.screen.pan_offset, st.screen.panning?]
+  maniac_run(st, [11060, [7, 0, 110, 40, 0, 1]], map: map)
+  6.times { st.screen.update }
+  eq [40, -16], st.screen.pan_offset, 'to a place, from the view at 100, 50'
+end
+
+check 'Maniac Patch: its first command switches the patch on in a game not known for it' do
+  st = party_state(rpg2003: true)
+  it = Game::Interpreter.new(st)
+  it.start([FakeCmd.new(3013, [20, 0, 1, 2, 123_456_789])])
+  begin
+    it.update
+    ok Game::Maniac.active?
+    eq [123_456_789] * 2, [st.variables[1], st.variables[2]]
+  ensure
+    Game::Maniac.active = false
+  end
+end
+
+check 'Maniac Patch: a stock game reads the same commands as before' do
+  st = party_state(rpg2003: true)
+  it = Game::Interpreter.new(st)
+  it.start([FakeCmd.new(10220, [0, 1, 1, 0, 0, 99_999_999])])
+  it.update
+  eq 9_999_999, st.variables[1]
+end
+
+check 'Maniac Patch: text variables in a save, with the gaps between them' do
+  texts = { 1 => 'a', 5 => 'あ', 6 => 'b' * 200, 300 => 'end' }
+  bytes = LCF.encode(texts, :sparse_strings)
+  eq [1, 97, 0xFF, 0xFF, 0xFF, 0xFF, 0x7D], bytes.bytes[0, 7], 'three empty ones are 2**35 - 3'
+  eq texts, LCF.parse_sparse_strings(bytes)
+
+  db = FakeActorDB.new({ 1 => FakePlayerRow.new('Hero', '', 0, 1, max_hp: 10) }, [1])
+  st = Game::State.new(Game::Party.new(db), 1, 0, 0)
+  st.strings.replace(texts)
+  Game::Maniac.active = true
+  begin
+    eq texts, Game::State.from_lsd(db, st.to_lsd).strings.to_h
+  ensure
+    Game::Maniac.active = false
+  end
+end
 
 if $failures.zero?
   puts "rpg2k logic check: #{$checks} checks passed"

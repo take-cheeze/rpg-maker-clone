@@ -581,7 +581,7 @@ class Tyrano
     return d === 'none';
   }
   function matchesCompound(el, comp, root) {
-    if (!el || el.nodeType !== 1) return false;
+    if (!el || el.nodeType !== 1 || !el._attrs) return false; // without: made before this shim
     var pseudo = null;
     var pm = comp.match(/:([a-z-]+)(?:\(([^)]*)\))?$/i);
     if (pm) { pseudo = [pm[1], pm[2]]; comp = comp.slice(0, pm.index); }

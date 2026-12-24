@@ -76,7 +76,7 @@ closed_srcs += %w[json data runtime].map { |f| "#{ROOT}/mruby-rpgu2u/mrblib/#{f}
 closed_srcs += %w[wolf data_wolf data vars save_data interpreter runtime].map { |f| "#{ROOT}/mruby-wolf/mrblib/#{f}.rb" }
 # Ren'Py's .rpy and Python are data to this world (expr.rb interprets them); its files in mrbgem.rake's load order,
 # without the nfcast-py engine (native_py.rb)
-closed_srcs += %w[script atl expr archive rpyc runtime transition screen style controls audio image pylib]
+closed_srcs += %w[script atl expr archive rpyc runtime transition screen style controls audio image statement pylib]
                .map { |name| "#{ROOT}/mruby-renpy/mrblib/#{name}.rb" } + ["#{ROOT}/mruby-renpy/mrblib_mrbbc/native_py_off.rb"]
 # RPG Tsukuru Dante98 / Dante98 II: OpenDT's engines are native; this is their frame loop
 closed_srcs << "#{ROOT}/mruby-dante98/mrblib/dante98.rb"
@@ -239,6 +239,9 @@ closed_flags << '--no-core-natives' unless WASM
 # A whole-program optimization the lowering turned off, with the call that did it: one new call in any engine's Ruby slows
 # them all, and nothing else shows it. (The XP world is a module, which has none of them.)
 LOWER_NOTES = /: off \(|direct_static_sends: 0 sends/
+# As one C file of 270 MB the closed world takes the compiler over 20 minutes and 10 GB: it is written and compiled in
+# pieces. (The browser's stays whole: it is lowered for size, and half as large.)
+split_world = !WASM
 worlds_to_lower = [[work, closed_srcs, closed_natives, closed_flags]]
 worlds_to_lower << [xp_work, xp_srcs, xp_natives, ['--module=0,0']]
 worlds_to_lower.map do |dir, srcs, natives, mode|
@@ -250,6 +253,8 @@ worlds_to_lower.map do |dir, srcs, natives, mode|
     ir = run!(lower, *word, '--source-positions', '--sym-names', *mode, *natives.map { |n| "--native-method=#{n}" },
               File.join(dir, 'world.mrb'), notes: (LOWER_NOTES if dir == work))
     File.write(File.join(dir, 'world.ir'), ir)
+    next if split_world && dir == work
+
     File.write(File.join(dir, 'world.c'),
                run!(RbConfig.ruby, File.join(NFCXX, 'scripts/pathb-c-emit.rb'), File.join(dir, 'world.ir')))
   end
@@ -292,9 +297,9 @@ end
 includes = [gen, COMPAT, RT, File.join(ROOT, 'mruby-rgss/src'), File.join(ROOT, 'mruby-lcf/src'),
             File.join(ROOT, 'mruby-rpg2k/src'), File.join(ROOT, '3rd/mruby-marshal/include'), File.join(ROOT, '3rd/uni-algo/include'),
             File.join(ROOT, '3rd/stb'), File.join(ROOT, 'include')].map { |d| "-I#{d}" }
-# MV / MZ's JavaScript engine (mruby-mvjs): QuickJS, or with RPGMAKER_MVJS_ENGINE=nfcast nfcxx's nfcast-js, which
-# mruby-mvjs/src/nfcast/quickjs.h gives QuickJS's API so that the host sources are the same. Its sources join the archive.
-mvjs_engine = ENV.fetch('RPGMAKER_MVJS_ENGINE', 'quickjs')
+# MV / MZ's JavaScript engine (mruby-mvjs): nfcxx's nfcast-js, or with RPGMAKER_MVJS_ENGINE=quickjs QuickJS.
+# mruby-mvjs/src/nfcast/quickjs.h gives nfcast-js QuickJS's API so that the host sources are the same. Its sources join the archive.
+mvjs_engine = ENV.fetch('RPGMAKER_MVJS_ENGINE', 'nfcast')
 abort "RPGMAKER_MVJS_ENGINE=#{mvjs_engine}: quickjs or nfcast" unless %w[quickjs nfcast].include?(mvjs_engine)
 nfcast_js = ENV.fetch('RPGMAKER_NFCAST_JS_DIR', File.join(NFCXX, 'lib/ast/js'))
 if mvjs_engine == 'nfcast'
@@ -449,11 +454,18 @@ end
 # worlds' numbered functions do not meet at the link.
 ENTRIES = %w[mrbbc_user_call mrbbc_user_call_kw mrbbc_user_yield mrb_irep_0].freeze
 worlds = { 'closed' => work, 'xp' => xp_work }
+pieces = File.join(work, 'world-c')
 world_objects = worlds.map do |prefix, dir|
   obj = File.join(dir, 'world.c.o')
   renames = ENTRIES.map { |n| "-D#{n}=#{prefix}_#{n.delete_prefix('mrbbc_').delete_prefix('mrb_')}" }
-  jobs << [*CC, '-std=gnu99', world_opt, '-w', *defines, "-I#{RT}", "-I#{gen}", *renames, '-c', File.join(dir, 'world.c'),
-           '-o', obj]
+  compile = [*CC, '-std=gnu99', world_opt, '-w', *defines, "-I#{RT}", "-I#{gen}", *renames]
+  jobs << if split_world && dir == work
+            FileUtils.rm_rf(pieces)
+            [RbConfig.ruby, File.join(NFCXX, 'scripts/pathb-c-split.rb'), "--cc=#{Shellwords.join(compile)}",
+             File.join(dir, 'world.ir'), pieces]
+          else
+            [*compile, '-c', File.join(dir, 'world.c'), '-o', obj]
+          end
   [prefix, obj]
 end
 # nfcast-rb's World, its runtime entries renamed for xp_world.cxx to call
@@ -481,6 +493,10 @@ workers = Array.new([Etc.nprocessors, 8].min) do
 end
 workers.each(&:join)
 abort "compile failures (#{failures.size}):\n#{failures.join("\n")}" unless failures.empty?
+if split_world
+  run!(*CC, '-r', '-nostdlib', '-o', File.join(work, 'world.c.o'), "@#{File.join(pieces, 'objects.txt')}")
+  FileUtils.rm_rf(pieces)
+end
 world_objects.each do |prefix, obj|
   # the browser's XP world is local by its C (above)
   next objects << obj if WASM

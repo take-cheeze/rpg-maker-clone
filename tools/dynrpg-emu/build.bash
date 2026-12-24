@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds dynrpg-emu. Given plugin DLLs, their code is translated ahead of time
-# and built in; this needs ruby and objdump. Needs gcc, g++ and 3rd/tiny386.
+# Builds dynrpg-emu. Needs gcc, g++, ruby and 3rd/tiny386. Given plugin DLLs,
+# their code is translated ahead of time and built in; this needs objdump.
 # EMU_MAIN and EMU_NAME build another front end of the machine (tools/rgss-dll-host).
 # Usage: tools/dynrpg-emu/build.bash <out-dir> [plugin.dll...]
 set -euo pipefail
@@ -27,9 +27,11 @@ if [ $# -gt 0 ]; then
 fi
 printf '%s\n' "${tables[@]}" |
   xargs -P "$(nproc)" -I{} sh -c '"${CC:-gcc}" -O2 -ffp-contract=off -I"$2" -c -o "${1%.c}.o" "$1"' sh {} "$src"
+ruby "$src/../dynrpg-host/font.rb" "$out/font.hpp"
+
 objects=()
 for table in "${tables[@]}"; do objects+=("${table%.c}.o"); done
 
-"${CXX:-g++}" -std=c++17 -O2 -Wall -Wextra -I"$core" -o "$out/${EMU_NAME:-dynrpg-emu}" \
+"${CXX:-g++}" -std=c++17 -O2 -Wall -Wextra -I"$core" -I"$out" -o "$out/${EMU_NAME:-dynrpg-emu}" \
   "${EMU_MAIN:-$src/host.cpp}" "$src/machine.cpp" "$src/runtime.cpp" "$src/runtime_more.cpp" \
   "$out/core.o" "$out/fpu.o" "${objects[@]}" -lm

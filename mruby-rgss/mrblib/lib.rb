@@ -343,6 +343,7 @@ module RGSS
     ok = false unless window_layers_probe
     ok = false unless windowskin_rect_probe
     ok = false unless tktk_blend_probe
+    ok = false unless sprite_blend_probe(w, h)
     ok = false unless tilemap_above_layer_probe
     $stderr.puts "[RGSS-PROBE] #{ok ? "ok" : "failed"}"
     ok
@@ -597,6 +598,33 @@ module RGSS
     end
     win.dispose
     skin.dispose
+    ok
+  end
+
+  # The blends no RGSS has (Sprite#blend_type= 8 multiply, 9 overlay), over a
+  # dark and a light half of the screen.
+  def self.sprite_blend_probe(w, h)
+    below = Bitmap.new(w, h)
+    below.fill_rect(0, 0, w / 2, h, Color.new(64, 64, 64, 255))
+    below.fill_rect(w / 2, 0, w - w / 2, h, Color.new(200, 200, 200, 255))
+    above = Bitmap.new(w, h)
+    above.fill_rect(0, 0, w, h, Color.new(255, 128, 64, 255))
+    back = Sprite.new
+    back.bitmap = below
+    front = Sprite.new
+    front.bitmap = above
+    front.z = 1
+    ok = true
+    [[8, [64, 32, 16], [200, 100, 50]], [9, [128, 64, 32], [255, 200, 173]]].each do |type, dark, light|
+      front.blend_type = type
+      Graphics.update
+      got = [frame_mean(0, 0, w / 2, h), frame_mean(w / 2, 0, w - w / 2, h)]
+      next if got.flatten.zip(dark + light).all? { |a, b| (a - b).abs <= 9 }
+      $stderr.puts "[RGSS-PROBE] FAIL sprite blend #{type} gave #{got.inspect}, expected #{[dark, light].inspect}"
+      ok = false
+    end
+    [front, back].each { |s| s.dispose }
+    [above, below].each { |b| b.dispose }
     ok
   end
 

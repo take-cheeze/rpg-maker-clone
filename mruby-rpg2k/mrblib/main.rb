@@ -752,6 +752,8 @@ class RPG2k
     # #db_path, the graphics setup below): nothing can then read it unassigned.
     # None of the calls below reads @db, so the order changes nothing.
     @db = LCF::Database.new LCF.source(RPG2k.db_path)
+    Game::Maniac.active = Game.rpg2003_database?(@db) && Game::Maniac.patched_game?(GAME_DIR)
+    $stderr.puts '[RPG2k] a game for the Maniac Patch' if Game::Maniac.active?
     # Before any call on self too, so #current_scene_name and every other reader sees an Array, never nil.
     @scenes = []
 
@@ -820,6 +822,7 @@ class RPG2k
 
   def push_title_screen
     push Scene::Title.new self
+    Game::DynRPG::Bridge.title(@db[:system])
   end
 
   # See the TEST_PLAY comment on #initialize above.
@@ -934,6 +937,7 @@ class RPG2k
   def return_to_title
     @scenes.each { |s| s.dispose if s.respond_to?(:dispose) }
     @scenes = [Scene::Title.new(self)]
+    Game::DynRPG::Bridge.title(@db[:system])
   end
 
   # Tear down all scenes and show the Game Over screen; dismissing it returns to
@@ -1402,6 +1406,14 @@ class RPG2k
   # row's Continue/overwrite target actually holds). Errors are logged and swallowed
   # rather than raised: a slot a caller merely wants to *preview* should degrade to
   # "empty" rather than crash the file-select screen over one unreadable file.
+  # Continue save +slot+ once the scene has finished its frame; false when there is no such save.
+  def load_after_frame(slot)
+    return false unless File.exist?(lsd_path(slot))
+
+    @load_after_frame = slot
+    true
+  end
+
   def load_save_state slot = 1
     return nil unless File.exist?(lsd_path(slot))
     save = File.open(lsd_path(slot), "rb") { |f| LCF::SaveData.new(f) }
@@ -1563,7 +1575,7 @@ class RPG2k
     "%04d%02d%02d_%02d%02d%02d" % [t.year, t.month, t.day, t.hour, t.min, t.sec]
   end
 
-  # RPG_RT's number for a scene of a running game (the DynRPG SDK's RPG::Scene), or nil. Its shop and hero naming
+  # RPG_RT's number for a scene (the DynRPG SDK's RPG::Scene), or nil. Its shop and hero naming
   # screens are part of the map here.
   def dynrpg_scene(scene)
     case scene
@@ -1571,6 +1583,8 @@ class RPG2k
     when Scene::Menu, Scene::ItemMenu, Scene::SkillMenu, Scene::EquipMenu, Scene::StatusMenu, Scene::Order then 1
     when Scene::Battle then 2
     when Scene::SaveLoad then 5
+    when Scene::Title then Game::DynRPG::Bridge::TITLE
+    when Scene::GameOver then 7
     else scene.dynrpg_scene_id
     end
   end
@@ -1603,6 +1617,11 @@ class RPG2k
         maybe_battle_play_test
         maybe_walk_test
         @scenes.last.update
+        if @load_after_frame
+          slot = @load_after_frame
+          @load_after_frame = nil
+          continue_game(slot)
+        end
         Game::DynRPG::Bridge.frame(dynrpg_scene(@scenes.last))
       end
       RGSS::Profiler.section(:"input.update") { Input.update }

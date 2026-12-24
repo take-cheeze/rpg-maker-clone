@@ -218,6 +218,8 @@ def validate_value(value, field, path, errors)
     end
   when :event, :event_packed
     validate_event_commands(value, path, errors)
+  when :sparse_strings
+    errors << "#{path}: expected a mapping of id => string, got #{value.class}" unless value.is_a?(Hash)
   when :move_commands
     validate_move_commands(value, path, errors)
   when :Tree

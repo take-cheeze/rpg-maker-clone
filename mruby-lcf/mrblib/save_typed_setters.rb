@@ -51,6 +51,7 @@ module LCF
       def save_switches=(v); save_put 32, v end
       def save_variable_size=(v); save_put 33, v end
       def save_variables=(v); save_put 34, v end
+      def save_maniac_strings=(v); save_put 36, v end
       def save_message_transparent=(v); save_put 41, v end
       def save_message_position=(v); save_put 42, v end
       def save_message_prevent_overlap=(v); save_put 43, v end

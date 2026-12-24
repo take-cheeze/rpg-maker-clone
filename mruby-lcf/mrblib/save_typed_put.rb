@@ -44,7 +44,7 @@ module LCF
         end
         stored = v
         stored = v.rec if v.is_a?(Record)
-        if stored.is_a?(Hash)
+        if type == :int16_array && stored.is_a?(Hash)
           order = LCF.sget(elem, :order)
           stored = order.map { |n| stored[n] || 0 }
         end

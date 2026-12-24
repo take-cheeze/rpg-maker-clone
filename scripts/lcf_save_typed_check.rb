@@ -233,6 +233,7 @@ def sample_value(field, depth = 0)
   when :bool then true
   when :double then 41_000.5
   when :string then 'Sample'
+  when :sparse_strings then { 1 => 'Sample', 40 => 'x' }
   when :int8_array then [1, 2, 3, 250]
   when :bool_array then [true, false, true]
   when :int16_array then field[:order] ? field[:order].map.with_index { |_, i| i - 1 } : [1, -2, 300]
@@ -279,7 +280,8 @@ check 'every field of every table: the typed writer writes the same bytes as the
     end
   end
   ok count >= 250, "covers every field (#{count})"
-  eq %i[Array1D Array2D bool bool_array double event int int16_array int32_array int8_array move_commands string uint8],
+  eq %i[Array1D Array2D bool bool_array double event int int16_array int32_array int8_array move_commands sparse_strings
+        string uint8],
      kinds.keys.sort_by(&:to_s), 'every field kind in the save schema'
 end
 

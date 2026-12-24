@@ -395,8 +395,8 @@
 
 - An **MV** (`js/rpg_core.js`) or **MZ** (`js/rmmz_core.js`) project runs its
   *own* JavaScript: rather than reimplement the engine, the binary embeds
-  [quickjs-ng](https://github.com/quickjs-ng/quickjs) and provides the browser
-  host the game expects — `window`/`document`/`XMLHttpRequest`/`Image`,
+  nfcxx's nfcast-js interpreter ([`docs/mvjs-engine.md`](docs/mvjs-engine.md))
+  and provides the browser host the game expects — `window`/`document`/`XMLHttpRequest`/`Image`,
   `requestAnimationFrame` and timers, `localStorage` and NW.js `require('fs')`
   saves — so the corescript, PIXI and any plugins execute unmodified. See
   [`docs/adr/0004-javascript-maker-mv-quickjs.md`](docs/adr/0004-javascript-maker-mv-quickjs.md)
@@ -423,7 +423,7 @@
   shape: an animation carrying a `frames` array draws as sprite cells
   (`Sprite_AnimationMV`) and works end to end here, including the per-cell blend
   modes; anything else goes to Effekseer, whose real WASM runtime this host
-  cannot run (quickjs-ng has no WebAssembly support). Rather than staying
+  cannot run (its JavaScript engine has no WebAssembly). Rather than staying
   silent about it, `window.effekseer` is a diagnostic stub: it reads the real
   `.efkefc` file off disk, confirms it looks like a real effect container, and
   logs exactly what was skipped and why. The animation still runs its sound and
