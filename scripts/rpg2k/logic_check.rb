@@ -21035,6 +21035,16 @@ check 'Battle#fatigue rounds an exact tie to even, not always up' do
   eq 88, b.fatigue, '100 - round(12.5) = 100 - 12 (even), not 100 - 13'
 end
 
+check 'BattlePage.hp_within? and check_turns guard missing data' do
+  eq false, BP.hp_within?(nil, 0, 100), 'no battler, no window'
+  bare = Object.new
+  def bare.hp; 5; end
+  def bare.max_hp; 0; end
+  eq false, BP.hp_within?(bare, 0, 100), 'a 0-max battler cannot be in a percent window'
+  eq true, BP.check_turns(3, 3, nil), 'a nil multiple reads like 0: exact turn only'
+  eq false, BP.check_turns(4, 3, nil)
+end
+
 check 'Game.round_half_even rounds a tie to the nearest even integer' do
   eq 12, Game.round_half_even(25, 2), '12.5 -> 12 (already even)'
   eq 14, Game.round_half_even(27, 2), '13.5 -> 14, not 13 (odd ties round up)'
