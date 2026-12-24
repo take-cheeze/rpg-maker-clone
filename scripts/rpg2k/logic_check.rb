@@ -10088,6 +10088,31 @@ check 'equip_candidates / equip_from_bag respect an actor_set restriction' do
   eq false, st.party.equip_from_bag(ally, 7), 'and cannot force-equip it either'
 end
 
+check 'equip_slot_for maps equipment types 1-5 to slots 0-4, everything else to nil' do
+  items = { 1 => fake_item(type: 1), 2 => fake_item(type: 2), 3 => fake_item(type: 3),
+            4 => fake_item(type: 4), 5 => fake_item(type: 5), 6 => fake_item(type: 6),
+            9 => fake_item(type: 9) }
+  st = equip_party(items)
+  eq [0, 1, 2, 3, 4], [1, 2, 3, 4, 5].map { |id| st.party.equip_slot_for(id) }
+  eq nil, st.party.equip_slot_for(6), 'a medicine is not equipment'
+  eq nil, st.party.equip_slot_for(9), 'a special item is not equipment'
+  eq nil, st.party.equip_slot_for(99), 'an unknown id is not equipment'
+end
+
+check 'a two-handed weapon displaces a shield and vice versa' do
+  items = { 20 => fake_item(type: 2), 21 => fake_item(type: 1, two_handed: 1) }
+  db = FakeActorDB.new({ 1 => FakePlayerRow.new('Hero', '', 0, 5, max_hp: 100) },
+                       [1], items, rpg2003: true)
+  a = Game::Party.new(db).leader
+  a.equip_item(20)                            # shield
+  eq 20, a.equipment[1]
+  eq 20, a.equip_item(21), 'equipping the two-handed weapon returns the displaced shield'
+  eq 21, a.equipment[0]
+  eq 0, a.equipment[1], 'and empties the shield slot'
+  eq 21, a.equip_item(20), 'equipping a shield over the two-handed weapon displaces it'
+  eq 0, a.equipment[0], 'and empties the weapon slot'
+end
+
 # RPG_RT's item-possession test counts an equipped copy even though equipping
 # removes it from the bag (yado.tk 011_siyou/): #has_item? -> true although
 # #item_count reads 0. The numeric possession-count operand stays bag-only.
