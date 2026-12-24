@@ -270,9 +270,9 @@ end
 includes = [gen, COMPAT, RT, File.join(ROOT, 'mruby-rgss/src'), File.join(ROOT, 'mruby-lcf/src'),
             File.join(ROOT, 'mruby-rpg2k/src'), File.join(ROOT, '3rd/mruby-marshal/include'), File.join(ROOT, '3rd/uni-algo/include'),
             File.join(ROOT, '3rd/stb'), File.join(ROOT, 'include')].map { |d| "-I#{d}" }
-# MV / MZ's JavaScript engine (mruby-mvjs): QuickJS, or with RPGMAKER_MVJS_ENGINE=nfcast nfcxx's nfcast-js, which
-# mruby-mvjs/src/nfcast/quickjs.h gives QuickJS's API so that the host sources are the same. Its sources join the archive.
-mvjs_engine = ENV.fetch('RPGMAKER_MVJS_ENGINE', 'quickjs')
+# MV / MZ's JavaScript engine (mruby-mvjs): nfcxx's nfcast-js, or with RPGMAKER_MVJS_ENGINE=quickjs QuickJS.
+# mruby-mvjs/src/nfcast/quickjs.h gives nfcast-js QuickJS's API so that the host sources are the same. Its sources join the archive.
+mvjs_engine = ENV.fetch('RPGMAKER_MVJS_ENGINE', 'nfcast')
 abort "RPGMAKER_MVJS_ENGINE=#{mvjs_engine}: quickjs or nfcast" unless %w[quickjs nfcast].include?(mvjs_engine)
 nfcast_js = ENV.fetch('RPGMAKER_NFCAST_JS_DIR', File.join(NFCXX, 'lib/ast/js'))
 if mvjs_engine == 'nfcast'
