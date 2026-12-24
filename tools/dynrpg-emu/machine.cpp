@@ -34,7 +34,8 @@ const uint32_t PHYSICAL_SIZE = 0x10000000;
 #endif
 const uint32_t PAGE = 0x1000, DIRECTORY = PAGE;  // physical address of the PD
 const int PENTIUM = 6;
-const uint32_t CR0_PE = 1, CR0_MP = 2, CR0_NE = 0x20, CR0_PG = 0x80000000;
+const uint32_t CR0_PE = 1, CR0_MP = 2, CR0_NE = 0x20, CR0_WP = 0x10000,
+               CR0_PG = 0x80000000;
 const int EX_UD = 6, EX_PF = 14;
 const uint16_t FS_SELECTOR = 8, FLAT_SELECTOR = 16;
 
@@ -119,7 +120,7 @@ Machine::Machine() : used_pages_(DIRECTORY / PAGE + 1), next_(HEAP) {
   state.flags = 2;
   state.gdt_base = TEB + 0x800;
   state.gdt_limit = sizeof(table) - 1;
-  state.cr0 = CR0_PE | CR0_MP | CR0_NE | CR0_PG;
+  state.cr0 = CR0_PE | CR0_MP | CR0_NE | CR0_WP | CR0_PG;
   state.cr3 = DIRECTORY;
   cpui386_set_state(cpu_, &state);
   if (!cpui386_load_seg(cpu_, 4, FS_SELECTOR))
@@ -166,6 +167,8 @@ void Machine::map(uint32_t at, uint32_t size) {
     if (!directory)
       directory = page() | 7;  // present, writable, user
     physical = page() / PAGE;
+    if (!loads_.empty())
+      loads_[address / PAGE] = stores_[address / PAGE] = offset(address / PAGE);
     entry(directory & ~0xFFFu)[address >> 12 & 0x3FF] = physical * PAGE | 7;
   }
 }
@@ -192,14 +195,68 @@ void Machine::read(uint32_t at, void* out, size_t size) {
   }
 }
 
+uint32_t& Machine::page_entry(uint32_t at) {
+  const uint32_t* directory =
+      reinterpret_cast<uint32_t*>(physical_ + DIRECTORY);
+  return reinterpret_cast<uint32_t*>(
+      physical_ + (directory[at >> 22] & ~0xFFFu))[at >> 12 & 0x3FF];
+}
+
+uintptr_t Machine::offset(uint32_t page) const {
+  return reinterpret_cast<uintptr_t>(physical_) +
+         (uintptr_t(pages_[page]) - page) * PAGE;
+}
+
+void Machine::protect(uint32_t begin, uint32_t end) {
+  for (uint32_t page = begin / PAGE; page <= (end - 1) / PAGE; ++page) {
+    page_entry(page * PAGE) &= ~2u;
+    stores_[page] = AOT_NONE;
+  }
+}
+
+void Machine::unprotect(uint32_t at) {
+  const uint32_t page = at / PAGE;
+  page_entry(at) |= 2;
+  stores_[page] = loads_[page];
+  for (auto i = compiled_.begin(); i != compiled_.end();)
+    if (i->second.begin / PAGE <= page && (i->second.end - 1) / PAGE >= page)
+      i = compiled_.erase(i);
+    else
+      ++i;
+}
+
+void Machine::use_translated(const AotModule& module,
+                             uint32_t base,
+                             uint32_t preferred) {
+  if (loads_.empty()) {
+    loads_.assign(pages_.size(), AOT_NONE);
+    for (uint32_t page = 0; page < pages_.size(); ++page)
+      if (pages_[page])
+        loads_[page] = offset(page);
+    stores_ = loads_;
+  }
+  // A function's blocks go together: it jumps between them by itself.
+  std::map<uint32_t (*)(Aot*, uint32_t), std::pair<uint32_t, uint32_t>> code;
+  for (uint32_t i = 0; i < module.count; ++i) {
+    const AotBlock& block = module.blocks[i];
+    const uint32_t begin = base + block.rva, end = begin + block.size;
+    auto& range = code.insert({block.run, {begin, end}}).first->second;
+    range = {std::min(range.first, begin), std::max(range.second, end)};
+    protect(begin, end);
+  }
+  for (uint32_t i = 0; i < module.count; ++i) {
+    const AotBlock& block = module.blocks[i];
+    const auto& range = code[block.run];
+    compiled_[base + block.rva] = {block.run, block.entry, base - preferred,
+                                   range.first, range.second};
+  }
+}
+
 bool Machine::take_written(uint32_t at) {
   const uint32_t page = pages_[at / PAGE];
   if (!page)
     return false;
-  const uint32_t* directory =
-      reinterpret_cast<uint32_t*>(physical_ + DIRECTORY);
-  uint32_t& entry = reinterpret_cast<uint32_t*>(
-      physical_ + (directory[at >> 22] & ~0xFFFu))[at >> 12 & 0x3FF];
+  uint32_t& entry = page_entry(at);
   const bool written = written_[page] || (entry & 0x40);
   written_[page] = 0;
   entry &= ~0x40u;
@@ -230,6 +287,8 @@ void Machine::write(uint32_t at, const void* data, size_t size) {
       throw GuestError(text);
     }
     const size_t n = std::min<size_t>(size, PAGE - at % PAGE);
+    if (!loads_.empty() && stores_[at / PAGE] == AOT_NONE)
+      unprotect(at);
     memcpy(to, from, n);
     written_[pages_[at / PAGE]] = 1;
     from += n;
@@ -403,7 +462,8 @@ bool Machine::step() {
   Aot aot = {};
   aot.r = aot_registers(cpu_);
   aot.physical = physical_;
-  aot.pages = pages_.data();
+  aot.loads = loads_.data();
+  aot.stores = stores_.data();
   aot.written = written_.data();
   // Kept here from block to block; the core has them only between runs.
   aot.eflags = aot_flags(cpu_);
@@ -516,6 +576,15 @@ void Machine::run(uint32_t address) {
     if (went_on) {
       if (late())
         stop("did not return in time");
+      continue;
+    }
+    // A write to a protected page: go on without what was translated from it.
+    if (cpui386_get_excno(cpu_) == EX_PF &&
+        (cpui386_get_excerr(cpu_) & 3) == 3 && !loads_.empty()) {
+      CPUI386_State state;
+      cpui386_get_state(cpu_, &state);
+      unprotect(state.cr2);
+      aot_set_ip(cpu_, aot_fault_ip(cpu_));
       continue;
     }
     // An exception: either a trap, the return, or the plugin's own fault.
@@ -633,12 +702,6 @@ Module Machine::load(
   uint64_t hash = 0xcbf29ce484222325;
   for (unsigned char byte : data)
     hash = (hash ^ byte) * 0x100000001b3;
-  for (uint32_t i = 0; i < aot_module_count; ++i)
-    if (aot_modules[i].hash == hash)
-      for (uint32_t j = 0; j < aot_modules[i].count; ++j)
-        compiled_[base + aot_modules[i].blocks[j].rva] = {
-            aot_modules[i].blocks[j].run, aot_modules[i].blocks[j].entry,
-            base - preferred};
   Module module;
   module.base = base;
   module.entry = base + u32(optional + 16);
@@ -719,5 +782,10 @@ Module Machine::load(
           base + r32(inside(functions + 4 * ordinal, 4));
     }
   }
+
+  // Last, as nothing writes to the code from here on but the guest.
+  for (uint32_t i = 0; i < aot_module_count; ++i)
+    if (aot_modules[i].hash == hash)
+      use_translated(aot_modules[i], base, preferred);
   return module;
 }

@@ -114,9 +114,102 @@ COMPARISONS = {
 }.freeze
 # What leaves the flags as they are.
 KEEPS_FLAGS = %w[nop endbr32 mov movzx movsx lea push pop leave not xchg cdq cwde fwait].freeze
+# The flags each condition reads.
+CONDITION_FLAGS = { 'o' => 0x800, 'b' => 1, 'ae' => 1, 'e' => 0x40, 'be' => 0x41, 'a' => 0x41, 's' => 0x80, 'p' => 4,
+                    'l' => 0x880, 'ge' => 0x880, 'le' => 0x8c0, 'g' => 0x8c0 }.freeze
+ALL_FLAGS = 0x8d5
 CF = 0x1
 AF = 0x10
 OF = 0x800
+
+# Which flags may still be read from an address on, whoever goes on there: the
+# interpreter takes over anywhere, but never misses what is written before it is
+# read. Wherever this cannot tell, all are.
+class Liveness
+  def initialize(code)
+    @code = code
+    @known = {}
+  end
+
+  def at(address, depth = 0)
+    return @known[address] if @known.key?(address)
+
+    # Not remembered: another way here may look further.
+    return ALL_FLAGS if depth > MAX_DEPTH
+
+    flags = after(address, depth)
+    @known[address] = flags if depth.zero?
+    flags
+  end
+
+  private
+
+  MAX_DEPTH = 24
+
+  # [read, overwritten], or nil for what it does not know.
+  def effect(insn)
+    m = insn.mnemonic
+    return x87_effect(insn) if (0xd8..0xdf).cover?(insn.bytes[0])
+
+    case m
+    when *KEEPS_FLAGS then [0, 0]
+    when 'add', 'sub', 'cmp', 'and', 'or', 'xor', 'test', 'neg', 'mul', 'imul' then [0, ALL_FLAGS]
+    when 'adc', 'sbb' then [CF, ALL_FLAGS]
+    when 'inc', 'dec' then [0, ALL_FLAGS & ~CF]
+    when 'div', 'idiv' then [0, 0]
+    when 'sahf' then [0, 0xd5]
+    when 'shl', 'sal', 'shr', 'sar'
+      # A shift by nothing leaves them.
+      count = insn.operands[1]
+      [0, count != 'cl' && (count.nil? || Integer(count) & 31 != 0) ? ALL_FLAGS : 0]
+    else
+      name = m[/\A(?:set|cmov|j)(\w+)\z/, 1]
+      flags = CONDITION_FLAGS[name] || CONDITION_FLAGS[name&.delete_prefix('n')]
+      flags && [flags, 0]
+    end
+  end
+
+  def x87_effect(insn)
+    op = insn.bytes[0]
+    modrm = insn.bytes[1]
+    return [0, 0] if modrm < 0xc0
+
+    group = modrm >> 3 & 7
+    return [0, 0x45] if [0xdb, 0xdf].include?(op) && [5, 6].include?(group)
+
+    [[0xda, 0xdb].include?(op) && group < 4 ? 0x45 : 0, 0]
+  end
+
+  def after(address, depth)
+    read = 0
+    open = ALL_FLAGS # neither read nor overwritten yet
+    until open.zero?
+      insn = @code[address] or return read | open
+      following = address + insn.length
+      if insn.mnemonic == 'jmp' && insn.operands[0].match?(/\A0x\h+\z/)
+        depth += 1
+        return read | open if depth > MAX_DEPTH
+
+        address = insn.operands[0].to_i(16)
+        next
+      end
+      reads, writes = effect(insn)
+      return read | open unless reads
+
+      read |= reads & open
+      open &= ~(reads | writes)
+      if insn.mnemonic.start_with?('j')
+        return read | open unless insn.operands[0].match?(/\A0x\h+\z/)
+
+        # Costs more depth than a jump, as every branch doubles the ways.
+        deeper = depth + 6
+        return read | (open & (at(insn.operands[0].to_i(16), deeper) | at(following, deeper)))
+      end
+      address = following
+    end
+    read
+  end
+end
 
 # Raised for what stays with the interpreter.
 Unsupported = Class.new(StandardError)
@@ -132,8 +225,9 @@ Edge = Struct.new(:condition, :count, :undefined, :target, :depth)
 # x87 registers are written @X<n>@, counted from the top at the block's start,
 # until Region knows which variable that is.
 class Block
-  def initialize(pe, start)
+  def initialize(pe, start, liveness)
     @pe = pe
+    @liveness = liveness
     @start = start
     @depth = 0
     @compared = nil
@@ -146,14 +240,24 @@ class Block
 
   attr_reader :start, :done, :lines, :x87
 
+  attr_accessor :size
+
   def edges = @lines.grep(Edge)
 
-  # Adds the instruction; true if it ends the block.
-  def add(insn)
+  # Adds the instruction; true if it ends the block. `following` is the one
+  # after it if that will be in the block as well.
+  def add(insn, following)
     @insn = insn
+    @live = @liveness.at(insn.address + insn.length)
+    # The branch compares by itself.
+    if %w[cmp sub].include?(insn.mnemonic) && COMPARISONS[following&.mnemonic&.delete_prefix('j')] &&
+       following.operands[0].match?(/\A0x\h+\z/)
+      @live = @liveness.at(following.address + following.length) | @liveness.at(following.operands[0].to_i(16))
+    end
     mark = @lines.size
     undefined = @undefined
     ended = (0xd8..0xdf).cover?(insn.bytes[0]) ? x87_instruction(insn) : translate(insn)
+    @undefined |= ALL_FLAGS & ~@live
     @compared = nil unless KEEPS_FLAGS.include?(insn.mnemonic) || @compared_by.equal?(insn)
     @done += 1
     ended
@@ -171,18 +275,23 @@ class Block
 
   def emit(line) = @lines << line
 
+  def live = format('0x%xu', @live)
+
   def at(address) = format('(0x%xu + delta)', address)
 
   def leave(count, target)
     "{ n += #{count}; u = #{@undefined}; ip = #{target}; @D#{@depth}@ goto out; }"
   end
 
+  # The same for a fixed address, as an entry of the function's exits.
+  def exit_to(count, address) = "@E#{count},#{@undefined},#{address},#{@depth}@"
+
   def go_on(count, target, condition = nil)
     @lines << Edge.new(condition, count, @undefined, target, @depth)
   end
 
   # Where the interpreter takes over for this instruction.
-  def give_up = leave(@done, at(@insn.address))
+  def give_up = exit_to(@done, @insn.address)
 
   def temporary(value)
     name = "t#{@temporaries += 1}"
@@ -235,22 +344,23 @@ class Block
   end
 
   # The pointer for a memory operand, leaving the block if it has none.
-  def pointer(address, bits)
+  def pointer(address, bits, store: false)
     name = "p#{@temporaries += 1}"
-    emit "uint8_t* const #{name} = AT(#{address}, #{bits / 8});"
-    emit "if (!#{name}) #{give_up}"
+    emit "uint8_t* #{name};"
+    emit "if (!#{store ? 'STORE' : 'LOAD'}_AT(#{name}, #{address}, #{bits / 8})) #{give_up}"
     name
   end
 
-  # A readable and writable view of the operand: [C to read it, ->(v) writing].
-  def access(o)
+  # A readable view of the operand, writable too with `store`: [C to read it, ->(v) writing].
+  def access(o, store: false)
     case o.kind
     when :imm then [o.value, nil]
     when :mem
       raise Unsupported, 'size' unless o.bits
 
-      p = pointer(o.value, o.bits)
-      ["aot_load(#{p}, #{o.bits / 8})", ->(v) { emit "STORE(#{p}, #{v}, #{o.bits / 8});" }]
+      p = pointer(o.value, o.bits, store: store)
+      write = ->(v) { emit "STORE(#{p}, #{v}, #{o.bits / 8});" }
+      ["aot_load(#{p}, #{o.bits / 8})", store ? write : ->(_) { raise 'the operand was not opened for writing' }]
     when :high
       ["(r#{o.value} >> 8 & 0xffu)",
        ->(v) { emit "r#{o.value} = (r#{o.value} & ~0xff00u) | ((#{v}) & 0xffu) << 8;" }]
@@ -272,7 +382,7 @@ class Block
   end
 
   def push(value)
-    p = pointer('r4 - 4u', 32)
+    p = pointer('r4 - 4u', 32, store: true)
     emit "STORE(#{p}, #{value}, 4);"
     emit 'r4 -= 4u;'
   end
@@ -293,7 +403,7 @@ class Block
 
   def arithmetic(mnemonic, operands)
     d, s = pair(operands)
-    read, write = access(d)
+    read, write = access(d, store: !%w[cmp test].include?(mnemonic))
     source, = access(s)
     bits = d.bits
     if %w[sub cmp].include?(mnemonic)
@@ -304,13 +414,13 @@ class Block
       @compared_by = @insn
     end
     result = case mnemonic
-             when 'add' then "aot_add(&f, #{read}, #{source}, 0, #{bits})"
-             when 'adc' then "aot_add(&f, #{read}, #{source}, f.cf, #{bits})"
-             when 'sub', 'cmp' then "aot_sub(&f, #{read}, #{source}, 0, #{bits})"
-             when 'sbb' then "aot_sub(&f, #{read}, #{source}, f.cf, #{bits})"
-             when 'and', 'test' then "aot_logic(&f, (#{read}) & (#{source}), #{bits})"
-             when 'or' then "aot_logic(&f, (#{read}) | (#{source}), #{bits})"
-             when 'xor' then "aot_logic(&f, (#{read}) ^ (#{source}), #{bits})"
+             when 'add' then "aot_add(&f, #{read}, #{source}, 0, #{bits}, #{live})"
+             when 'adc' then "aot_add(&f, #{read}, #{source}, f.cf, #{bits}, #{live})"
+             when 'sub', 'cmp' then "aot_sub(&f, #{read}, #{source}, 0, #{bits}, #{live})"
+             when 'sbb' then "aot_sub(&f, #{read}, #{source}, f.cf, #{bits}, #{live})"
+             when 'and', 'test' then "aot_logic(&f, (#{read}) & (#{source}), #{bits}, #{live})"
+             when 'or' then "aot_logic(&f, (#{read}) | (#{source}), #{bits}, #{live})"
+             when 'xor' then "aot_logic(&f, (#{read}) ^ (#{source}), #{bits}, #{live})"
              end
     @undefined = %w[and test or xor].include?(mnemonic) ? AF : 0
     value = temporary(result)
@@ -319,7 +429,7 @@ class Block
 
   def shift(mnemonic, operands)
     d = operand(operands[0])
-    read, write = access(d)
+    read, write = access(d, store: true)
     count = operands[1]
     n = case count
         when nil then '1u'
@@ -327,8 +437,9 @@ class Block
         else format('%du', Integer(count))
         end
     function = { 'shl' => 'aot_shl', 'sal' => 'aot_shl', 'shr' => 'aot_shr', 'sar' => 'aot_sar' }[mnemonic]
-    @undefined = [nil, '1', '0x1'].include?(count) ? AF : AF | OF
-    write.call(temporary("#{function}(&f, #{read}, #{n}, #{d.bits})"))
+    before = count == 'cl' ? @undefined : 0 # it may shift by nothing
+    @undefined = before | ([nil, '1', '0x1'].include?(count) ? AF : AF | OF)
+    write.call(temporary("#{function}(&f, #{read}, #{n}, #{d.bits}, #{live})"))
   end
 
   def condition(name)
@@ -349,7 +460,7 @@ class Block
     set = ->(o, v) { access(o)[1].call(v) }
     if %w[mul imul].include?(mnemonic)
       product = "t#{@temporaries += 1}"
-      emit "const uint64_t #{product} = aot_#{mnemonic == 'mul' ? 'mul' : 'imul_wide'}(&f, #{low}, #{y}, #{d.bits});"
+      emit "const uint64_t #{product} = aot_#{mnemonic == 'mul' ? 'mul' : 'imul_wide'}(&f, #{low}, #{y}, #{d.bits}, #{live});"
       @undefined = 0xd4 # sf, zf, af, pf
       rest = "(uint32_t)(#{product} >> #{d.bits})"
       quotient = "(uint32_t)#{product}"
@@ -375,7 +486,7 @@ class Block
       d, s = pair(o)
       source, = access(s)
       value = temporary(source)
-      _, write = access(d)
+      _, write = access(d, store: true)
       write.call(value)
     when 'movzx', 'movsx'
       d = operand(o[0])
@@ -404,19 +515,19 @@ class Block
     when 'add', 'adc', 'sub', 'sbb', 'cmp', 'and', 'or', 'xor', 'test' then arithmetic(m, o)
     when 'inc', 'dec'
       d = operand(o[0])
-      read, write = access(d)
+      read, write = access(d, store: true)
       emit "const uint32_t carry#{@done} = f.cf;"
-      value = temporary("aot_#{m == 'inc' ? 'add' : 'sub'}(&f, #{read}, 1u, 0, #{d.bits})")
+      value = temporary("aot_#{m == 'inc' ? 'add' : 'sub'}(&f, #{read}, 1u, 0, #{d.bits}, #{live})")
       emit "f.cf = carry#{@done};"
       @undefined &= CF
       write.call(value)
     when 'neg'
       d = operand(o[0])
-      read, write = access(d)
+      read, write = access(d, store: true)
       @undefined = 0
-      write.call(temporary("aot_sub(&f, 0u, #{read}, 0, #{d.bits})"))
+      write.call(temporary("aot_sub(&f, 0u, #{read}, 0, #{d.bits}, #{live})"))
     when 'not'
-      read, write = access(operand(o[0]))
+      read, write = access(operand(o[0]), store: true)
       write.call(temporary("~(#{read})"))
     when 'shl', 'sal', 'shr', 'sar' then shift(m, o)
     when 'mul', 'div', 'idiv' then wide(m, o.last)
@@ -430,7 +541,7 @@ class Block
       x, = access(operand(o.size == 2 ? o[0] : o[1], d.bits))
       y, = access(operand(o.last, d.bits))
       @undefined = 0xd4 # sf, zf, af, pf
-      access(d)[1].call(temporary("aot_imul(&f, #{x}, #{y}, #{d.bits})"))
+      access(d)[1].call(temporary("aot_imul(&f, #{x}, #{y}, #{d.bits}, #{live})"))
     when 'xchg'
       d, s = pair(o)
       raise Unsupported, m unless d.kind == :reg && s.kind == :reg
@@ -466,7 +577,7 @@ class Block
       go_on(@done + 1, following)
       return true
     elsif m.start_with?('set') && (condition = condition(m.delete_prefix('set')))
-      access(operand(o[0], 8))[1].call(temporary(condition))
+      access(operand(o[0], 8), store: true)[1].call(temporary(condition))
     elsif m.start_with?('cmov') && (condition = condition(m.delete_prefix('cmov')))
       d, s = pair(o)
       source, = access(s)
@@ -509,9 +620,9 @@ class Block
     false
   end
 
-  def x87_pointer(text, bits)
+  def x87_pointer(text, bits, store: false)
     m = text.match(/\A(?:\w+ PTR )?(?:(?:ds|ss):)?(\[.*\]|0x\h+)\z/) or raise Unsupported, text
-    pointer(address_of(m[1].delete('[]')), bits)
+    pointer(address_of(m[1].delete('[]')), bits, store: store)
   end
 
   # `to` is where the result goes, 0 or a register both operands name.
@@ -540,25 +651,25 @@ class Block
     case [op, group]
     in [_, 0] then push_x(format(X87_READ[[op, bits]], x87_pointer(text, bits)))
     in [1, 5] then emit "cw = aot_load(#{x87_pointer(text, 16)}, 2);"
-    in [1, 7] then emit "STORE(#{x87_pointer(text, 16)}, cw, 2);"
-    in [5, 7] then emit "STORE(#{x87_pointer(text, 16)}, #{status}, 2);"
+    in [1, 7] then emit "STORE(#{x87_pointer(text, 16, store: true)}, cw, 2);"
+    in [5, 7] then emit "STORE(#{x87_pointer(text, 16, store: true)}, #{status}, 2);"
     in [7, 5]
       value = "(double)aot_i64(#{x87_pointer(text, 64)})"
       value = double(value)
       emit "if (!(fabs(#{value}) < AOT_EXACT)) #{give_up}"
       push_x(value)
     in [7, 7]
-      p = x87_pointer(text, 64)
+      p = x87_pointer(text, 64, store: true)
       emit "if (!(fabs(#{x(0)}) < AOT_EXACT)) #{give_up}"
       emit "{ const int64_t v = (int64_t)aot_round(#{x(0)}, cw); STORING(#{p}, 4); STORING(#{p} + 4, 4); " \
            "memcpy(#{p}, &v, 8); }"
       pop_x
     in [3 | 7, 1 | 2 | 3]
-      p = x87_pointer(text, bits)
+      p = x87_pointer(text, bits, store: true)
       emit "STORE(#{p}, aot_int(#{group == 1 ? x(0) : "aot_round(#{x(0)}, cw)"}, #{bits}), #{bits / 8});"
       pop_x unless group == 2
     in [1 | 5, 2 | 3]
-      p = x87_pointer(text, bits)
+      p = x87_pointer(text, bits, store: true)
       if bits == 32
         emit "{ const float v = (float)#{x(0)}; STORING(#{p}, 4); memcpy(#{p}, &v, 4); }"
       else
@@ -661,6 +772,7 @@ class Region
     @index = @blocks.each_with_index.to_h { |b, i| [b.start, i] }
     @x87 = @blocks.any?(&:x87)
     @depths = {}
+    @exits = {}
     place_depths if @x87
   end
 
@@ -668,15 +780,18 @@ class Region
 
   def source
     cases = @blocks.each_index.map { |i| "    case #{i}: goto b#{i};\n" }.join
+    code = @blocks.each_with_index.map { |b, i| block_source(b, i) }.join
+    exits = @exits.keys.map { |target, *rest| format('{0x%xu, %s}', target, rest.join(', ')) }
     depths = @blocks.map { |b| (@depths[b.start] || 0) & 7 }
     <<~C
       uint32_t #{@name}(Aot* a, uint32_t entry) {
+      #{"  static const AotExit exits[] = {#{exits.join(', ')}};" unless exits.empty?}
         AOT_ENTER
       #{"  static const uint8_t depths[] = {#{depths.join(', ')}};\n  AOT_X87_ENTER(depths[entry])" if @x87}
         switch (entry) {
       #{cases}    default: __builtin_unreachable();
         }
-      #{@blocks.each_with_index.map { |b, i| block_source(b, i) }.join}out:
+      #{code}#{away unless exits.empty?}out:
       #{'  AOT_X87_LEAVE' if @x87}
         AOT_LEAVE
       }
@@ -713,6 +828,16 @@ class Region
     end
   end
 
+  def away
+    "away:\n  n += exits[at].count, u = exits[at].undefined, ip = exits[at].target + delta;\n" \
+      "#{"  depth = exits[at].depth;\n" if @x87}"
+  end
+
+  def exit_source(count, undefined, target, depth)
+    key = [target, undefined, count, @x87 ? depth & 7 : 0]
+    "EXIT(#{@exits[key] ||= @exits.size})"
+  end
+
   def block_source(block, index)
     lines = block.lines.map { |l| l.is_a?(Edge) ? edge_source(block, l) : l }
     depth = @depths[block.start] || 0
@@ -720,16 +845,20 @@ class Region
       k = (depth + Regexp.last_match(2).to_i) & 7
       { 'X' => "x#{k}", 'B' => "#{1 << k}u", 'N' => k.to_s, 'D' => @x87 ? "depth = #{k};" : '' }[Regexp.last_match(1)]
     end
+    text.gsub!(/@E(\d+),(\d+),(\d+),(-?\d+)@/) do
+      count, undefined, target, change = Regexp.last_match.captures.map(&:to_i)
+      exit_source(count, undefined, target, depth + change)
+    end
     "b#{index}: {\n#{text}  }\n"
   end
 
   def edge_source(block, edge)
-    leave = "ip = #{format('0x%xu + delta', edge.target)}; @D#{edge.depth}@ goto out;"
+    leave = "@E#{edge.count},#{edge.undefined},#{edge.target},#{edge.depth}@"
     to = @index[edge.target]
     if to && (!@x87 || ((@depths[block.start] + edge.depth - @depths[edge.target]) & 7).zero?)
-      leave = "if (--budget > 0) goto b#{to}; #{leave}"
+      leave = "if (--budget > 0) { n += #{edge.count}; goto b#{to}; } #{leave}"
     end
-    "#{"if (#{edge.condition}) " if edge.condition}{ n += #{edge.count}; u = #{edge.undefined}; #{leave} }"
+    "#{"if (#{edge.condition}) " if edge.condition}{ #{leave} }"
   end
 end
 
@@ -760,6 +889,7 @@ MAX_BLOCK = 64
 def translate_module(path)
   pe = PE.new(path)
   code = disassemble(path).to_h { |i| [i.address, i] }
+  liveness = Liveness.new(code)
   queue = pe.entry_points.map { |rva| rva + pe.base }
   # Branch targets and whatever follows a transfer, wherever it was found.
   code.each_value do |i|
@@ -774,7 +904,7 @@ def translate_module(path)
     start = queue.pop
     next if blocks.key?(start) || !code[start]
 
-    block = Block.new(pe, start)
+    block = Block.new(pe, start, liveness)
     address = start
     loop do
       insn = code[address]
@@ -784,7 +914,9 @@ def translate_module(path)
         break
       end
       begin
-        break if block.add(insn)
+        following = address + insn.length
+        last = block.done + 1 >= MAX_BLOCK || leaders.include?(following)
+        break if block.add(insn, last ? nil : code[following])
       rescue Unsupported
         block.stop_before(address) if block.done.positive?
         # The interpreter runs this one; go on translating after it.
@@ -794,6 +926,7 @@ def translate_module(path)
       end
       address += insn.length
     end
+    block.size = address - start
     blocks[start] = block.done.positive? ? block : nil
   end
   [pe, blocks.compact.sort.map(&:last)]
@@ -820,7 +953,7 @@ def write_module(directory, path, index)
   table = functions.map { |f| "uint32_t #{f.name}(Aot*, uint32_t);\n" }.join
   table << "static const AotBlock blocks#{index}[] = {\n"
   functions.each do |f|
-    f.blocks.each_with_index { |b, i| table << format("  {0x%x, %s, %d},\n", b.start - pe.base, f.name, i) }
+    f.blocks.each_with_index { |b, i| table << format("  {0x%x, %d, %s, %d},\n", b.start - pe.base, b.size, f.name, i) }
   end
   table << "};\n"
   warn "translate.rb: #{File.basename(path)}: #{blocks.size} blocks in #{functions.size} functions"

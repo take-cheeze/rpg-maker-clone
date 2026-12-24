@@ -20,10 +20,14 @@ tools/dynrpg-emu/build.bash build/dynrpg-emu path/to/plugin.dll
 `DYNRPG_AOT_STATS=1` prints how much ran translated; `DYNRPG_AOT_CHECK=1` runs every translated block on the
 interpreter too and stops where they differ.
 
-Loops over pixels and x87 arithmetic ran 29 to 50 times as fast translated as interpreted in WebAssembly (Node, a DLL
+Loops over pixels and x87 arithmetic ran 30 to 100 times as fast translated as interpreted in WebAssembly (Node, a DLL
 made for measuring). Blocks that jump to each other become one C function (`Region` in `translate.rb`), so a loop
 keeps the CPU's registers in local variables. The time a plugin spends in imports, or the engine in moving its
 picture, stays.
+
+Translated code is used only for the very file it was made from. Its pages are write-protected in the machine: a DLL
+that changes its own code goes on interpreted there. It is large, about 1 MB of WebAssembly (280 KB compressed) for the
+60 KB `TCap.dll`, as every memory access is checked and can hand over to the interpreter.
 
 For the browser page, `page.bash` (needs Emscripten) builds it and `rgss-dll-emu` as one WebAssembly module, `dll-host.js`.
 It too takes DLLs to translate; the page's build gives it none and runs it when `3rd/tiny386` is there. To check that it answers like the native

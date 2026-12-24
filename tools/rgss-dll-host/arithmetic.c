@@ -308,3 +308,24 @@ __declspec(dllexport) uint32_t __stdcall Arithmetic(int which) {
 __declspec(dllexport) int __stdcall Divide(int x, int y) {
   return x / y;
 }
+
+/* Code that changes itself, in a loop and in a function called again. Only the
+ * emulator lets it: Windows maps code read-only. */
+__declspec(dllexport) int __stdcall Patch(void) {
+  extern uint8_t patched[] __asm__("patched");
+  int sum = 0, count = 3;
+  __asm__ volatile(
+      "1:\taddl $1, %0\n\tmovb $5, 1b+2\n\tdecl %1\n\tjnz 1b\n\t"
+      "movb $1, 1b+2"
+      : "+a"(sum), "+c"(count)
+      :
+      : "cc", "memory");
+  for (int i = 1; i <= 3; ++i) {
+    int value;
+    patched[1] = (uint8_t)i;
+    __asm__ volatile("call patched" : "=a"(value) : : "memory");
+    sum = sum * 10 + value;
+  }
+  return sum;
+}
+__asm__(".text\npatched:\tmovl $9, %eax\n\tret\n");
