@@ -75,6 +75,61 @@ void set_actor_conditions(int id, const char* list) {
   }
 }
 
+std::vector<int> actor_conditions(int id) {
+  std::vector<int> held;
+  if (BYTE* actor = actor_record(ACTORS_GLOBAL, id)) {
+    const Conditions& conditions = conditions_of(actor);
+    for (int i = 0; i < conditions.size; ++i)
+      if (conditions.items[i])
+        held.push_back(i + 1);
+  }
+  return held;
+}
+
+void set_actor_numbers(int id, const std::vector<int>& numbers) {
+  BYTE* actor = actor_record(ACTORS_GLOBAL, id);
+  if (!actor)
+    return;
+  for (int i = 0; i < HERO_FIELD_COUNT; ++i)
+    memcpy(actor + HERO_FIELDS[i].at, &numbers[i], HERO_FIELDS[i].width);
+  totals.set(id, numbers);
+}
+
+std::vector<int> actor_numbers(int id) {
+  std::vector<int> numbers;
+  if (const BYTE* actor = actor_record(ACTORS_GLOBAL, id))
+    for (const HeroField& f : HERO_FIELDS) {
+      const BYTE* at = actor + f.at;
+      numbers.push_back(f.width == 4   ? *reinterpret_cast<const int*>(at)
+                        : f.width == 2 ? *reinterpret_cast<const short*>(at)
+                                       : *at);
+    }
+  return numbers;
+}
+
+// Plugins whose onFrame faulted; it would again on every frame.
+std::vector<HMODULE> frameless;
+
+typedef void (*OnFrame)(int);
+
+OnFrame frame_callback(const Loaded& p) {
+  for (HMODULE module : frameless)
+    if (module == p.module)
+      return nullptr;
+  return reinterpret_cast<OnFrame>(GetProcAddress(p.module, "onFrame"));
+}
+
+void run_frame(const std::vector<Loaded>& plugins, int scene) {
+  field<BYTE>(SYSTEM_SCENE_AT) = scene;
+  ++field<int>(SYSTEM_FRAMES_AT);
+  in_frame = true;
+  for (const Loaded& p : plugins)
+    if (OnFrame call = frame_callback(p))
+      if (!guarded("onFrame", [&] { call(scene); }, true))
+        frameless.push_back(p.module);
+  in_frame = false;
+}
+
 void set_party(const char* list) {
   for (void*& member : party)
     member = nullptr;
@@ -130,7 +185,24 @@ struct Requests {
   void on_conditions(int id, const char* list) {
     set_actor_conditions(id, list);
   }
+  void on_hero_numbers(int id, const std::vector<int>& numbers) {
+    set_actor_numbers(id, numbers);
+  }
+  std::vector<int> hero_numbers(int id) const { return actor_numbers(id); }
+  std::vector<int> hero_conditions(int id) const {
+    return actor_conditions(id);
+  }
   void on_party(const char* list) { set_party(list); }
+  void on_frame(int scene) { run_frame(plugins, scene); }
+  void on_screen(const char* hex) { drawing.show(hex); }
+  bool wants_screen() const { return drawing.used(); }
+  std::vector<std::string> drawn() { return drawing.drawn(); }
+  bool wants_frames() const {
+    for (const Loaded& p : plugins)
+      if (frame_callback(p))
+        return true;
+    return false;
+  }
   void on_new_game() { new_game(plugins); }
   void on_save(int slot) { save_game(plugins, slot); }
   void on_load(int slot) { load_game(plugins, slot); }

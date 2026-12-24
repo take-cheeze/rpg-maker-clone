@@ -1563,6 +1563,18 @@ class RPG2k
     "%04d%02d%02d_%02d%02d%02d" % [t.year, t.month, t.day, t.hour, t.min, t.sec]
   end
 
+  # RPG_RT's number for a scene of a running game (the DynRPG SDK's RPG::Scene), or nil. Its shop and hero naming
+  # screens are part of the map here.
+  def dynrpg_scene(scene)
+    case scene
+    when Scene::Map then 0
+    when Scene::Menu, Scene::ItemMenu, Scene::SkillMenu, Scene::EquipMenu, Scene::StatusMenu, Scene::Order then 1
+    when Scene::Battle then 2
+    when Scene::SaveLoad then 5
+    when Scene::DebugMenu then 8
+    end
+  end
+
   def main_loop
     RGSS::Profiler.frame do
       RGSS::Profiler.section(:"scene.update") do
@@ -1591,6 +1603,7 @@ class RPG2k
         maybe_battle_play_test
         maybe_walk_test
         @scenes.last.update
+        Game::DynRPG::Bridge.frame(dynrpg_scene(@scenes.last))
       end
       RGSS::Profiler.section(:"input.update") { Input.update }
       Graphics.update
