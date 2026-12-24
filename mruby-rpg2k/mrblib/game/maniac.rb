@@ -1005,7 +1005,7 @@ module Game
       when 0 then maniac_store(out, [@state.map ? @state.map.width : 0, @state.map ? @state.map.height : 0])
       when 2 then maniac_store(out, [Game::SCREEN_W, Game::SCREEN_H])
       when 5 then maniac_store(out, [info.respond_to?(:maniac_tileset) ? info.maniac_tileset : 0])
-      when 8 then maniac_store(out, info.respond_to?(:maniac_camera) ? info.maniac_camera : [0, 0])
+      when 8 then maniac_store(out, info.respond_to?(:camera_position) ? info.camera_position : [0, 0])
       when 9 then maniac_store(out, [@state.screen.shake_offset, 0])
       else Game::Maniac.warn_once("game information of kind #{cmd.param(1)}")
       end
