@@ -1183,6 +1183,21 @@ static bool pending_exit(mrb_state* M, int* status) {
   } while (0)
 
 #ifdef __EMSCRIPTEN__
+// Makes the canvas the size a project's own files gave RGSS::Graphics while its
+// boot class was constructed (nothing after an exception).
+static void em_size_to_project(mrb_state* M, const char* name) {
+  if (M->exc || !em_set_resolution)
+    return;
+  const mrb_value graphics = mrb_obj_value(
+      mrb_module_get_under(M, mrb_module_get(M, "RGSS"), "Graphics"));
+  const mrb_int w = mrb_fixnum(mrb_funcall(M, graphics, "width", 0));
+  const mrb_int h = mrb_fixnum(mrb_funcall(M, graphics, "height", 0));
+  if (w <= 0 || h <= 0)
+    return;
+  em_set_resolution(static_cast<int32_t>(w), static_cast<int32_t>(h));
+  LOG(INFO) << name << ": display sized to " << w << "x" << h;
+}
+
 // Construct the game object from whatever now lives under /game and hand a
 // per-frame callback to the browser. Exported so the shell page's loader can
 // call it (via Module.ccall) after unzipping an RPG2k/XP project into the
@@ -1258,6 +1273,7 @@ static int rpg_start_game_impl(void) {
       error_dump_set_context("project", "TyranoScript (tyrano/tyrano.js)");
       const mrb_value dir = mrb_str_new_cstr(M, game_dir_path.string().c_str());
       game_obj = mrb_obj_new(M, mrb_class_get(M, "Tyrano"), 1, &dir);
+      em_size_to_project(M, "Tyrano");
       break;
     }
     case GameKind::kWolf:
@@ -1268,36 +1284,14 @@ static int rpg_start_game_impl(void) {
       error_dump_set_context("project",
                              "WOLF RPG Editor (Data/BasicData/Game.dat)");
       game_obj = mrb_obj_new(M, mrb_class_get(M, "WolfRPG"), 1, &em_args);
-      if (!M->exc && em_set_resolution) {
-        RClass* graphics =
-            mrb_module_get_under(M, mrb_module_get(M, "RGSS"), "Graphics");
-        const mrb_int w =
-            mrb_fixnum(mrb_funcall(M, mrb_obj_value(graphics), "width", 0));
-        const mrb_int h =
-            mrb_fixnum(mrb_funcall(M, mrb_obj_value(graphics), "height", 0));
-        if (w > 0 && h > 0) {
-          em_set_resolution(static_cast<int32_t>(w), static_cast<int32_t>(h));
-          LOG(INFO) << "WolfRPG: display sized to " << w << "x" << h;
-        }
-      }
+      em_size_to_project(M, "WolfRPG");
       break;
     case GameKind::kRpgU2u:
       // RPG Maker U2U: like Wolf above, the screen size comes from the
       // project's own System.json, so resize after construction.
       error_dump_set_context("project", "RPG Maker U2U (game.rmu2uproject)");
       game_obj = mrb_obj_new(M, mrb_class_get(M, "RPGU2U"), 1, &em_args);
-      if (!M->exc && em_set_resolution) {
-        RClass* graphics =
-            mrb_module_get_under(M, mrb_module_get(M, "RGSS"), "Graphics");
-        const mrb_int w =
-            mrb_fixnum(mrb_funcall(M, mrb_obj_value(graphics), "width", 0));
-        const mrb_int h =
-            mrb_fixnum(mrb_funcall(M, mrb_obj_value(graphics), "height", 0));
-        if (w > 0 && h > 0) {
-          em_set_resolution(static_cast<int32_t>(w), static_cast<int32_t>(h));
-          LOG(INFO) << "RPGU2U: display sized to " << w << "x" << h;
-        }
-      }
+      em_size_to_project(M, "RPGU2U");
       break;
     case GameKind::kRenpy:
       // Ren'Py: the screen size comes from the project's own options.rpy
@@ -1305,18 +1299,7 @@ static int rpg_start_game_impl(void) {
       // the Wolf/U2U branches do.
       error_dump_set_context("project", "Ren'Py (game/*.rpy)");
       game_obj = mrb_obj_new(M, mrb_class_get(M, "RenpyVN"), 1, &em_args);
-      if (!M->exc && em_set_resolution) {
-        RClass* graphics =
-            mrb_module_get_under(M, mrb_module_get(M, "RGSS"), "Graphics");
-        const mrb_int w =
-            mrb_fixnum(mrb_funcall(M, mrb_obj_value(graphics), "width", 0));
-        const mrb_int h =
-            mrb_fixnum(mrb_funcall(M, mrb_obj_value(graphics), "height", 0));
-        if (w > 0 && h > 0) {
-          em_set_resolution(static_cast<int32_t>(w), static_cast<int32_t>(h));
-          LOG(INFO) << "RenpyVN: display sized to " << w << "x" << h;
-        }
-      }
+      em_size_to_project(M, "RenpyVN");
       break;
     case GameKind::kDante98:
       error_dump_set_context("project", "RPG Tsukuru Dante98 / Dante98 II");
@@ -2335,9 +2318,10 @@ int main(int argc, char** argv) {
   // now that RGSS::Graphics carries the true value, unless --width/--height
   // were given explicitly on the command line. RPGU2U is the same shape,
   // with the size coming from data/System.json instead, and RenpyVN with the
-  // size coming from game/options.rpy instead.
+  // size coming from game/options.rpy instead, and Tyrano with
+  // data/system/Config.tjs.
   if ((kind == GameKind::kWolf || kind == GameKind::kRpgU2u ||
-       kind == GameKind::kRenpy) &&
+       kind == GameKind::kRenpy || kind == GameKind::kTyrano) &&
       size_flags_default && display) {
     RClass* graphics =
         mrb_module_get_under(M, mrb_module_get(M, "RGSS"), "Graphics");
@@ -2349,6 +2333,7 @@ int main(int argc, char** argv) {
       set_resolution(static_cast<int32_t>(w), static_cast<int32_t>(h));
       LOG(INFO) << (kind == GameKind::kWolf     ? "WolfRPG"
                     : kind == GameKind::kRpgU2u ? "RPGU2U"
+                    : kind == GameKind::kTyrano ? "Tyrano"
                                                 : "RenpyVN")
                 << ": display sized to " << w << "x" << h;
     }

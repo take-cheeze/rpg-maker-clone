@@ -283,8 +283,9 @@ class Tyrano
     @screen_bitmap = nil
     @screen_sprite = nil
     @screen_handle = 0
-    @screen_w = WIDTH
-    @screen_h = HEIGHT
+    # Before the boot: src/main.cxx sizes the window by it.
+    @screen_w, @screen_h = screen_size
+    RGSS::Graphics.resize_screen(@screen_w, @screen_h)
   end
 
   # Native entry point (mirrors MV#start / MZ#start): boot the engine, then
@@ -306,8 +307,6 @@ class Tyrano
     return unless self.class.js_available?
 
     MV::JS.base_dir = @game_dir
-    @screen_w, @screen_h = screen_size
-    RGSS::Graphics.resize_screen(@screen_w, @screen_h)
     MV::JS.eval("window.innerWidth = #{@screen_w}; window.innerHeight = #{@screen_h};")
     MV::JS.eval(LAYOUT_JS)
     MV::JS.eval(DOM_JS)
