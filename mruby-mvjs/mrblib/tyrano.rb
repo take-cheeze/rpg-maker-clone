@@ -2549,7 +2549,12 @@ class Tyrano
     if down != @mouse_down
       @mouse_down = down
       if down
-        js << self.class.mouse_event_js("mousedown", x, y)
+        js << "(function(){var x=#{x.to_i},y=#{y.to_i};" \
+              "var targets=(document.elementsFromPoint?document.elementsFromPoint(x,y):[]);" \
+              "var t=null; for(var i=0;i<targets.length;i++){var el=targets[i]; if(!el) continue;" \
+              "if(el.className && String(el.className).indexOf('event-setting-element')>=0){t=el; break;} }" \
+              "var ev={type:'mousedown',button:0,pageX:x,pageY:y,clientX:x,clientY:y};" \
+              "if(t){ $(t).trigger(ev); } else { $(document).trigger(ev); } })();"
         js << click_js(x, y)
       else
         js << self.class.mouse_event_js("mouseup", x, y)
