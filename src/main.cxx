@@ -909,6 +909,7 @@ void init_default_font(const std::string& launch_dir) {
 // Installs the SDL keyboard watch that feeds RGSS::Input (src/sdl_input.cxx).
 // Only meaningful for the SDL window backend.
 extern "C" void rgss_sdl_input_init(void);
+extern "C" void rgss_sdl_input_zoom(int zoom);
 
 #ifdef __ANDROID__
 // Draws the visible virtual gamepad (src/android_vpad_ui.cxx) over the game
@@ -1845,8 +1846,7 @@ int main(int argc, char** argv) {
     // nearest-neighbour look), so the canvas keeps the game's own resolution.
     // A zoomed window leaves the software renderer to stretch every frame on
     // the CPU and to hand the canvas four times the pixels at 2x -- work the
-    // browser does for free. It also keeps SDL's window pixels equal to game
-    // pixels, which is what the pointer bridge in src/sdl_input.cxx assumes.
+    // browser does for free.
 #ifdef __EMSCRIPTEN__
     const int zoom = 1;
 #else
@@ -1862,6 +1862,7 @@ int main(int argc, char** argv) {
     // SDL is initialised by sdl_display_create above; install the keyboard
     // watch now so key events reach RGSS::Input.
     rgss_sdl_input_init();
+    rgss_sdl_input_zoom(zoom);
 #if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
     // A phone and a browser tab have no other way to see the frame rate (the
     // engine's own --profile output goes to stderr). The browser measures its

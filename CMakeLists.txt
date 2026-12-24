@@ -736,6 +736,29 @@ if(EMSCRIPTEN)
   add_dependencies(${PROJECT_NAME} timidity_data)
   list(APPEND ADDITIONAL_CLEAN_FILES ${TIMIDITY_LOADER})
 
+  # The x86 emulator that runs a game's Windows DLLs, a module of its own that
+  # the page loads for such a game (src/dll_host_page.js). Optional: without
+  # 3rd/tiny386 the page has none. The Asyncify build shares the page's.
+  if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/3rd/tiny386/i386.c
+     AND NOT RPGMAKER_MRBBC_FIBERS STREQUAL "asyncify")
+    file(
+      GLOB
+      dll_host_sources
+      CONFIGURE_DEPENDS
+      ${CMAKE_CURRENT_SOURCE_DIR}/tools/dynrpg-emu/*
+      ${CMAKE_CURRENT_SOURCE_DIR}/tools/dynrpg-host/*.hpp
+      ${CMAKE_CURRENT_SOURCE_DIR}/tools/rgss-dll-host/*.?pp)
+    add_custom_command(
+      OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/dll-host.js
+      COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tools/dynrpg-emu/page.bash
+              ${CMAKE_CURRENT_BINARY_DIR}
+      DEPENDS ${dll_host_sources}
+      COMMENT "Building the browser's DLL host"
+      VERBATIM)
+    add_custom_target(dll_host ALL
+                      DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/dll-host.js)
+  endif()
+
   # Mount the default UI font at /fonts, where the text renderer looks for it
   # (mruby-rgss/src/default_font.cxx). Without it, an XP/VX/MV project that
   # ships no font of its own draws its windows with the 12px bitmap font in the
@@ -917,6 +940,15 @@ if(NOT EMSCRIPTEN AND NOT ANDROID)
   target_include_directories(stretch_blt_test
                              PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rgss/src)
   add_test(NAME stretch_blt COMMAND stretch_blt_test)
+
+  # The stand-in for TRGSSX.dll's drawing (mruby-rgss/src/trgssx_draw.hxx)
+  # against pixels recorded from the DLL.
+  add_executable(
+    trgssx_draw_test
+    ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rgss/host_test/trgssx_draw_test.cxx)
+  target_include_directories(trgssx_draw_test
+                             PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rgss/src)
+  add_test(NAME trgssx_draw COMMAND trgssx_draw_test)
 
   # The Dante98 engines' frame written as RGB565 (mruby-dante98/src/compose.hxx)
   # against OpenDT's own RGB24 one.

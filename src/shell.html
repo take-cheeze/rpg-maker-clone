@@ -568,6 +568,7 @@
         /^save\d+\.lsd$/i,
         /^save\d+\.rxdata$/i,
         /^save\d+\.rvdata2?$/i,
+        /^save\d+\.dyn$/i, // DynRPG plugins' data
         /^savedata\.\d+$/i, // Dante98
         /^save\d+\.dat$/i, // Dante98 II
       ];
@@ -919,10 +920,24 @@
         return null;
       }
 
+      // TyranoScript: a tyrano/tyrano.js engine beside an index.html at the
+      // project root (the same markers main.cxx uses).
+      function findTyranoPrefix(files) {
+        var names = files.map(function (f) { return f.name.toLowerCase(); });
+        for (var k = 0; k < names.length; k++) {
+          var hit = names[k].match(/(^|\/)tyrano\/tyrano\.js$/);
+          if (!hit) continue;
+          var root = names[k].slice(0, hit.index + hit[1].length);
+          if (names.indexOf(root + 'index.html') >= 0) return files[k].name.slice(0, root.length);
+        }
+        return null;
+      }
+
       async function mountAndStart(files) {
         var prefix = findRootPrefix(files);
+        if (prefix === null) prefix = findTyranoPrefix(files);
         if (prefix === null) {
-          throw new Error('No RPG_RT.ldb, Game.ini, game.rmu2uproject, js/rpg_core.js, js/rmmz_core.js, Data/BasicData/Game.dat, game/*.rpy or PLAYER.DAT in the archive — is this an RPG Maker 2000/2003, XP/VX, U2U, MV/MZ, WOLF RPG Editor, Ren\'Py or RPG Tsukuru Dante98 project?');
+          throw new Error('No RPG_RT.ldb, Game.ini, game.rmu2uproject, js/rpg_core.js, js/rmmz_core.js, Data/BasicData/Game.dat, game/*.rpy, tyrano/tyrano.js or PLAYER.DAT in the archive — is this an RPG Maker 2000/2003, XP/VX, U2U, MV/MZ, WOLF RPG Editor, Ren\'Py, TyranoScript or RPG Tsukuru Dante98 project?');
         }
         var FS = Module.FS;
         restoring = true;
@@ -1273,6 +1288,14 @@
           if (probe && probe.ok) {
             src = 'asyncify/' + src;
             Module.locateFile = function (path) { return /^index\./.test(path) ? 'asyncify/' + path : path; };
+            // Published in two halves: whole, it is over Cloudflare Pages' 25 MiB per-file limit.
+            var halves = await Promise.all([0, 1].map(function (i) { return fetch('asyncify/index.' + i + '.wasm'); }));
+            if (halves.every(function (half) { return half.ok; })) {
+              var parts = await Promise.all(halves.map(function (half) { return half.arrayBuffer(); }));
+              Module.wasmBinary = new Uint8Array(parts[0].byteLength + parts[1].byteLength);
+              Module.wasmBinary.set(new Uint8Array(parts[0]));
+              Module.wasmBinary.set(new Uint8Array(parts[1]), parts[0].byteLength);
+            }
           }
         }
         var script = document.createElement('script');

@@ -15995,6 +15995,26 @@ check 'Battle#apply_to_party revives a previously-downed actor that survives' do
   eq false, ally.state?(Game::Actor::DEATH_STATE)  # revived, death state cleared
 end
 
+check 'Battle#apply_to_party clamps a combatant MP above the actor max on write-back' do
+  st = party_state
+  hero = st.party.actor_by_id(1)   # max_mp 30
+  hc = Game::Battle.from_actor(hero)
+  hc.mp = 999                       # a snapshot over the live cap
+  bat = Game::Battle.new([hc], [combatant('Foe', 0, 0, 1, 1)], Game::Rng.new(1))
+  bat.apply_to_party
+  eq 30, hero.mp, 'clamped to max_mp, not written raw'
+end
+
+check 'Battle#apply_to_party leaves a nil combatant MP alone' do
+  st = party_state
+  hero = st.party.actor_by_id(1)
+  hc = Game::Battle.from_actor(hero)
+  hc.instance_variable_set(:@mp, nil)
+  bat = Game::Battle.new([hc], [combatant('Foe', 0, 0, 1, 1)], Game::Rng.new(1))
+  bat.apply_to_party
+  eq 30, hero.mp, 'a snapshot with no MP figure does not clobber the actor'
+end
+
 check 'Battle#apply_to_party ignores combatants with no source actor' do
   # A bare snapshot (from_enemy / test combatant) must not raise on write-back.
   bat = Game::Battle.new([combatant('Ghost', 10, 0, 5, 0)],
@@ -23181,6 +23201,21 @@ check 'a transformation re-points the monster at another database enemy' do
   eq 90, foe.atk, 'with its stats'
   eq 900, foe.max_hp
 end
+check 'a transformation adopts the new form action pattern' do
+  new_row = FakeAction.new(kind: 0, basic: 2) # Defend only
+  row = Struct.new(:name, :max_hp, :max_sp, :attack, :defense, :spirit,
+                   :agility, :exp, :gold, :actions).new('Dragon', 900, 50, 90,
+                                                         40, 30, 25, 0, 0,
+                                                         [[1, new_row]])
+  db = Struct.new(:enemy).new({ 1 => row })
+  ai = Game::EnemyAi.new(db, new_state)
+  foe = combatant('Slime', 40, 0, 5, 500)
+  e = enemy_entry([enemy_action(kind: 2, enemy_id: 1)], ai, foe: foe)
+  eq true, e[:transform]
+  eq [2], foe.actions.map(&:basic), 'the new form acts on its own pattern, not the old one'
+  eq 1, foe.enemy_id
+end
+
 
 check 'a transformation into an unknown enemy degrades to an attack' do
   ai = Game::EnemyAi.new(nil, new_state)
@@ -23644,6 +23679,22 @@ end
 # 「リトのＨＰが 30 回復した！」 — name, の, the pool's own 用語 name, が, the
 # amount, the term. Both pool names come from the table too, which is why
 # Nepheshel's read ＨＰ / ＭＰ full-width and mtf's read HP / MP.
+check 'a parameter change names the stat and speaks by the sign of the delta' do
+  t = Struct.new(:parameter_increase, :parameter_decrease, :attack).new('上がった！', '下がった！', '攻撃力')
+  eq 'リトの攻撃力が 10 上がった！', BT.parameter_change(t, 'リト', 10, :attack)
+  eq 'リトの攻撃力が 10 下がった！', BT.parameter_change(t, 'リト', -10, :attack)
+  eq nil, BT.parameter_change(t, 'リト', 0, :attack), 'a zero delta speaks nothing'
+  eq nil, BT.parameter_change(t, 'リト', nil, :attack)
+end
+
+check 'an attribute shift names the attribute and speaks by direction only' do
+  t = Struct.new(:resistance_increase, :resistance_decrease).new('上がった！', '下がった！')
+  eq 'リトは炎 上がった！', BT.attribute_shift(t, 'リト', true, '炎')
+  eq 'リトは炎 下がった！', BT.attribute_shift(t, 'リト', false, '炎')
+  eq nil, BT.attribute_shift(t, 'リト', true, ''), 'no attribute, no line'
+  eq nil, BT.attribute_shift(t, 'リト', true, nil)
+end
+
 check 'a recovery names the pool from the table, not from a literal' do
   t = Struct.new(:hp_recovery, :hp, :mp).new('回復した！', 'ＨＰ', 'ＭＰ')
   eq 'リトのＨＰが 30 回復した！', BT.recovered(t, 'リト', 30, :hp)
@@ -24763,18 +24814,29 @@ check 'DynRPG bridge sends changed state with a comment and applies the plugin h
   sent = []
   replies = ["V 2 7\nS 3 1\nH 1\n", "H 0\n"]
   fake = Object.new
-  fake.define_singleton_method(:plugin_host_request) { |req| sent << req; replies.shift }
+  fake.define_singleton_method(:plugin_host_request) do |req|
+    next '' if req == ".\n"
+    sent << req
+    replies.shift
+  end
   Game::DynRPG::Bridge.transport = fake
   Game::DynRPG::Bridge.reset
-  st = new_state
+  players = { 1 => FakePlayerRow.new('Alex', '', 0, 5, max_hp: 100, max_mp: 30, atk: 10, def: 8),
+              2 => FakePlayerRow.new('Brian', '', 0, 3, max_hp: 50, max_mp: 20, atk: 6, def: 5) }
+  st = Game::State.new(Game::Party.new(FakeActorDB.new(players, [1])), 1, 0, 0)
   st.variables[1] = 5
-  hero = Struct.new(:id, :name, :states).new(1, 'Renamed', [3])
-  st.party.define_singleton_method(:actors) { [hero] }
-  roster = Struct.new(:database_names, :all).new([[1, 'Alex'], [2, 'Brian']], [hero])
-  st.party.define_singleton_method(:roster) { roster }
+  hero = st.party.actors[0]
+  hero.name = 'Renamed'
+  hero.add_state(3)
+  hero.change_param(2, 4)
+  hero.hp = 60
   it = Game::Interpreter.new(st)
   ok Game::DynRPG.dispatch("@x \"a%b\"\nc", it), 'handled by the host'
-  ok sent[0].start_with?("V 1 5\nD 1 Alex\nD 2 Brian\nA 1 Renamed\nK 1 3\nP 1\n"), sent[0]
+  ok sent[0].start_with?("V 1 5\nD 1 Alex\nD 2 Brian\n" \
+                         "K 2 \nL 2 3 #{st.party.roster.unmet[0].exp} 50 20 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 50 20 6 5 1 1\n" \
+                         "A 1 Renamed\nK 1 3\n" \
+                         "L 1 5 #{hero.exp} 60 30 0 0 4 0 0 0 0 0 0 0 0 0 0 0 0 100 30 14 8 1 1\nP 1\n"), sent[0]
+  ok !st.party.roster.existing(2), 'a hero the game has not met is described, not enrolled'
   ok sent[0].include?("C 0 @x \"a%25b\"%0Ac\n.\n"), sent[0]
   eq 7, st.variables[2]
   eq true, st.switches[3]
@@ -24787,7 +24849,34 @@ check 'DynRPG bridge sends changed state with a comment and applies the plugin h
   eq 9, st.variables[4]
   Game::DynRPG.save(st, 2)
   eq "W 2\n.\n", sent[3]
+
+  Game::DynRPG::Bridge.frame(0)
+  eq 4, sent.size, 'no plugin asked for frames'
+  replies.push("F\n", "K 1 4 5\nL 1 2 130\nL 1 4 50\nL 1 6 1\nL 1 11 7\nL 2 0 6\nV 4 1\n", '', '')
+  Game::DynRPG.load(st, 2)
+  Game::DynRPG::Bridge.frame(0)
+  eq "T 0\n.\n", sent[5]
+  eq [4, 5], hero.states
+  eq [130, 150, 11], [hero.hp, hero.max_hp, hero.atk], 'HP is set after its limit'
+  eq [0, 7, 0, 0, 0], hero.equipment
+  eq 6, st.party.roster[2].level
+  Game::DynRPG::Bridge.frame(0)
+  ok sent[6].include?("L 1 5 #{hero.exp} 130 30 50 0 1 0 0 0 0 7 0"), sent[6]
+  Game::DynRPG::Bridge.frame(0)
+  eq "T 0\n.\n", sent[7], 'and nothing more once told'
+
+  overlay = Game::DynRPG::Overlay
+  shown = []
+  overlay.define_singleton_method(:capture) { 'ffff' }
+  overlay.define_singleton_method(:show) { |runs| shown << runs }
+  replies.push("G\n", "I 3 10 f800f800\nI 4 1 0000\n")
+  2.times { Game::DynRPG::Bridge.frame(2) }
+  eq ["T 2\n.\n", "I ffff\nT 2\n.\n"], sent[8, 2], 'the screen goes along once a plugin wants it'
+  eq [[], ['3 10 f800f800', '4 1 0000']], shown
+  Game::DynRPG::Bridge.frame(nil)
+  eq 10, sent.size, 'no frames outside a running game'
   Game::DynRPG::Bridge.transport = nil
+  Game::DynRPG::Bridge.reset
 end
 
 # The battle Item list keeps the bag's stored order exactly like the

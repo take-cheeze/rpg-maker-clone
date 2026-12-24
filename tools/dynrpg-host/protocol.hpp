@@ -3,18 +3,32 @@
 #pragma once
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "layout.hpp"
+
+#ifdef PLUGIN_HOST_PAGE
+bool read_line(std::string& line);  // tools/dynrpg-emu/page.cpp
+#else
+// In blocks: a screen makes a line of 300 KB, 60 times a second.
 inline bool read_line(std::string& line) {
+  static char buffer[65536];
   line.clear();
-  int c;
-  while ((c = getchar()) != EOF && c != '\n')
-    if (c != '\r')
-      line.push_back(c);
-  return c != EOF;
+  while (fgets(buffer, sizeof(buffer), stdin)) {
+    line += buffer;
+    if (line.back() != '\n')
+      continue;
+    line.pop_back();
+    while (!line.empty() && line.back() == '\r')
+      line.pop_back();
+    return true;
+  }
+  return false;
 }
+#endif
 
 // Undoes the engine's `%XX`. The text is in the game's code page, so no byte
 // but '%' is special.
@@ -81,22 +95,63 @@ inline SavedData read_save(int slot) {
   return saved;
 }
 
+// The six stats as the engine worked them out, less the actor's differences, so
+// that a difference a plugin changes shows at once.
+class HeroTotals {
+ public:
+  // `values` is an `L` line's: the fields, then the totals.
+  void set(int id, const std::vector<int>& values) {
+    std::vector<int>& rest = rest_[id];
+    rest.resize(HERO_TOTAL_COUNT);
+    for (int i = 0; i < HERO_TOTAL_COUNT; ++i)
+      rest[i] = values[HERO_FIELD_COUNT + i] - values[HERO_DIFF_FIELD + i];
+  }
+  int get(int id, int which, int difference) const {
+    const auto hero = rest_.find(id);
+    if (hero == rest_.end())
+      return 0;
+    const int least = which == 1 ? 0 : 1, most = which < 2 ? 9999 : 999,
+              total = hero->second[which] + difference;
+    return total < least ? least : total > most ? most : total;
+  }
+
+ private:
+  std::map<int, std::vector<int>> rest_;
+};
+
+inline std::vector<int> read_numbers(const char* p) {
+  std::vector<int> numbers;
+  int number, used;
+  while (sscanf(p, "%d%n", &number, &used) == 1) {
+    numbers.push_back(number);
+    p += used;
+  }
+  return numbers;
+}
+
 // Answers the engine's requests (Game::DynRPG::Bridge) until stdin ends.
 //
 // Request lines, ended by ".": `R` (zero all variables and switches), `V id
 // value`, `S id 0|1`, `D id name` (a database hero), `A id name` (its current
-// name), `K id condition...` (its conditions), `P id...` (the party in order),
-// `N` (new game), `W slot` (the game was saved), `O slot` (a save was loaded),
-// `C eventId text` (a comment, with `%`, CR and LF as `%XX`). Names and text
-// are in the game's code page. Reply lines start with '\x01' so plugin output
-// cannot be mistaken for them: `V`, `S` for what the plugins changed, `H 1` if
-// one handled the comment, then a lone ".".
+// name), `K id condition...` (its conditions), `L id number...` (its numbers:
+// HERO_FIELDS, then max HP, max MP, attack, defense, intelligence and agility
+// in all), `P id...` (the party in order), `N` (new game), `W slot` (the game
+// was saved), `O slot` (a save was loaded), `I hex` (the screen for the next
+// frame, see Drawing::show), `T scene` (a frame), `C eventId
+// text` (a comment, with `%`, CR and LF as `%XX`). Names and text are in the
+// game's code page. Reply lines start with '\x01' so plugin output cannot be
+// mistaken for them: `V`, `S`, `K` and `L id field value` for what the plugins
+// changed, `H 1` if one handled the comment, `F` after `N` or `O` if one wants
+// `T`, `G` if one uses the screen and wants `I`, `I y x hex` for the pixels
+// drawn on it, then a lone ".".
 template <class Game>
 void answer_requests(Game& game) {
   std::string line;
   std::vector<int> variables = game.variables();
   std::vector<bool> switches = game.switches();
+  std::map<int, std::vector<int>> heroes, conditions;  // as the engine has them
   int handled = -1;
+  bool started = false, told_screen = false;
   bool dirty = false;  // whether `variables`/`switches` must be retaken
   while (read_line(line)) {
     int id, value, at = 0;
@@ -109,6 +164,39 @@ void answer_requests(Game& game) {
       for (size_t i = 0; i < on.size(); ++i)
         if (on[i] != (i < switches.size() && switches[i]))
           printf("\n\x01S %u %d\n", unsigned(i + 1), int(on[i]));
+      for (auto& hero : heroes) {
+        const std::vector<int> has = game.hero_numbers(hero.first);
+        for (size_t i = 0; i < has.size(); ++i)
+          if (has[i] != hero.second[i])
+            printf("\n\x01L %d %d %d\n", hero.first, int(i), has[i]);
+        hero.second = has;
+      }
+      for (auto& hero : conditions) {
+        const std::vector<int> has = game.hero_conditions(hero.first);
+        if (has != hero.second) {
+          printf("\n\x01K %d", hero.first);
+          for (int condition : has)
+            printf(" %d", condition);
+          printf("\n");
+        }
+        hero.second = has;
+      }
+      if (started && game.wants_frames())
+        printf(
+            "\n\x01"
+            "F\n");  // apart, or it is \x1F
+      if (started)
+        told_screen = false;
+      started = false;
+      if (!told_screen && game.wants_screen()) {
+        told_screen = true;
+        printf("\n\x01G\n");
+      }
+      // In one write: stdout is unbuffered, which is slow a piece at a time.
+      std::string pixels;
+      for (const std::string& run : game.drawn())
+        pixels += "\n\x01I " + run + "\n";
+      fwrite(pixels.data(), 1, pixels.size(), stdout);
       if (handled >= 0)
         printf("\n\x01H %d\n", handled);
       printf("\n\x01.\n");
@@ -123,6 +211,8 @@ void answer_requests(Game& game) {
     } else if (sscanf(line.c_str(), "S %d %d", &id, &value) == 2) {
       game.on_switch(id, value != 0);
       dirty = true;
+    } else if (line[0] == 'I' && line[1] == ' ') {
+      game.on_screen(line.c_str() + 2);
     } else if (line == "R") {
       game.on_clear();
       dirty = true;
@@ -132,10 +222,18 @@ void answer_requests(Game& game) {
       game.on_hero_name(id, line.c_str() + at);
     } else if (sscanf(line.c_str(), "K %d%n", &id, &at) == 1) {
       game.on_conditions(id, line.c_str() + at);
+      conditions[id] = game.hero_conditions(id);
+    } else if (sscanf(line.c_str(), "L %d%n", &id, &at) == 1) {
+      const std::vector<int> numbers = read_numbers(line.c_str() + at);
+      if (numbers.size() == size_t(HERO_FIELD_COUNT + HERO_TOTAL_COUNT)) {
+        game.on_hero_numbers(id, numbers);
+        heroes[id] = game.hero_numbers(id);
+      }
     } else if (line[0] == 'P') {
       game.on_party(line.c_str() + 1);
     } else if (line == "N" || sscanf(line.c_str(), "W %d", &id) == 1 ||
                sscanf(line.c_str(), "O %d", &id) == 1 ||
+               sscanf(line.c_str(), "T %d", &id) == 1 ||
                (sscanf(line.c_str(), "C %d %n", &id, &at) == 1 && at)) {
       // What the engine sent is its own state, not a change to report back.
       if (dirty) {
@@ -143,12 +241,15 @@ void answer_requests(Game& game) {
         switches = game.switches();
         dirty = false;
       }
+      started = started || line == "N" || line[0] == 'O';
       if (line == "N")
         game.on_new_game();
       else if (line[0] == 'W')
         game.on_save(id);
       else if (line[0] == 'O')
         game.on_load(id);
+      else if (line[0] == 'T')
+        game.on_frame(id);
       else
         handled = game.on_comment(crlf(unescape(line.c_str() + at)), id);
     }

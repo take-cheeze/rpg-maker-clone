@@ -118,7 +118,12 @@ class Machine {
   // any, then one instruction on the interpreter; false if that one raised.
   bool step();
   // Runs one block on both and complains where they differ.
-  void check(uint32_t at, uint32_t (*block)(Aot*), Aot& aot);
+  struct Compiled {
+    uint32_t (*run)(Aot*, uint32_t);
+    uint32_t entry, delta;
+    uint32_t begin, end;  // all the code of `run`
+  };
+  void check(uint32_t at, const Compiled& block, Aot& aot);
 
   CPUI386* cpu_ = nullptr;
   uint8_t* physical_ = nullptr;
@@ -127,12 +132,19 @@ class Machine {
   // Stores by the host and translated code, by physical page; the core's are
   // in the page tables' dirty bits.
   std::vector<uint8_t> written_;  // guest page -> physical page, 0 if unmapped
-  struct Compiled {
-    uint32_t (*run)(Aot*);
-    uint32_t delta;
-  };
   std::unordered_map<uint32_t, Compiled> compiled_;  // by guest address
-  uint64_t translated_ = 0, interpreted_ = 0;        // instructions
+  // For translated code, once there is any (aot.h).
+  std::vector<uintptr_t> loads_, stores_;
+  uintptr_t offset(uint32_t page) const;
+  void use_translated(const AotModule& module,
+                      uint32_t base,
+                      uint32_t preferred);
+  // Write-protects the pages translated code came from.
+  void protect(uint32_t begin, uint32_t end);
+  // Lets the page be written, by dropping what was translated from it.
+  void unprotect(uint32_t at);
+  uint32_t& page_entry(uint32_t at);
+  uint64_t translated_ = 0, interpreted_ = 0;  // instructions
   bool checking_ = false;
   std::vector<Trap> traps_;
   std::vector<Range*> ranges_;

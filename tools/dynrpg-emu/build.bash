@@ -13,7 +13,7 @@ mkdir -p "$out"
 
 # Without ENABLE_FPU the core skips floating point without a word.
 defines=(-DI386_ENABLE_FPU -DI386_ENABLE_MMX -DI386_ENABLE_SSE -DI386_ENABLE_SSE2)
-"${CC:-gcc}" -O2 -w "${defines[@]}" -c -o "$out/fpu.o" "$core/fpu.c"
+"${CC:-gcc}" -O2 -w "${defines[@]}" -I"$core" -c -o "$out/fpu.o" "$src/x87.c"
 "${CC:-gcc}" -O2 -w "${defines[@]}" -I"$core" -c -o "$out/core.o" "$src/core.c"
 
 # The translated code goes into its own directory, so that no file of an earlier
@@ -26,10 +26,10 @@ if [ $# -gt 0 ]; then
   tables=("$generated"/*.c)
 fi
 printf '%s\n' "${tables[@]}" |
-  xargs -P "$(nproc)" -I{} sh -c '"${CC:-gcc}" -O1 -finline-small-functions -I"$2" -c -o "${1%.c}.o" "$1"' sh {} "$src"
+  xargs -P "$(nproc)" -I{} sh -c '"${CC:-gcc}" -O2 -ffp-contract=off -I"$2" -c -o "${1%.c}.o" "$1"' sh {} "$src"
 objects=()
 for table in "${tables[@]}"; do objects+=("${table%.c}.o"); done
 
 "${CXX:-g++}" -std=c++17 -O2 -Wall -Wextra -I"$core" -o "$out/${EMU_NAME:-dynrpg-emu}" \
-  "${EMU_MAIN:-$src/host.cpp}" "$src/machine.cpp" "$src/runtime.cpp" \
+  "${EMU_MAIN:-$src/host.cpp}" "$src/machine.cpp" "$src/runtime.cpp" "$src/runtime_more.cpp" \
   "$out/core.o" "$out/fpu.o" "${objects[@]}" -lm

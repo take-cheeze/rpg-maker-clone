@@ -61,6 +61,8 @@ jobs:
       cardputer: ${{ steps.filter.outputs.cardputer }}
       # On a pull request flake runs only when what its Nix build reads beyond `build`'s changed.
       flake: ${{ steps.filter.outputs.flake }}
+      # On a pull request dll-hosts runs only when the hosts, or the engine's end of them, changed.
+      dll_hosts: ${{ steps.filter.outputs.dll_hosts }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -147,6 +149,13 @@ jobs:
               - 'scripts/checkout-submodules.bash'
               - 'scripts/skip-quickjs-test262.bash'
               - 'scripts/skip-nfcxx-submodules.bash'
+              - '.github/workflows/build.yml'
+            dll_hosts:
+              - 'tools/dynrpg-emu/**'
+              - 'tools/dynrpg-host/**'
+              - 'tools/rgss-dll-host/**'
+              - 'mruby-rpgxp/mrblib/**'
+              - '3rd/tiny386'
               - '.github/workflows/build.yml'
 
   # Native desktop build, its test suite, and the in-game smokes.
@@ -1095,7 +1104,10 @@ jobs:
             -DRPGMAKER_MRBBC_FIBERS=asyncify
           env EM_CACHE="$HOME/.emscripten_cache" RPGMAKER_MRBBC_WORLD_OPT=-Oz bundle exec cmake --build wasm-build-asyncify
           mkdir -p wasm-build/asyncify
-          cp wasm-build-asyncify/index.js wasm-build-asyncify/index.wasm wasm-build/asyncify/
+          cp wasm-build-asyncify/index.js wasm-build/asyncify/
+          # index.wasm is over the 25 MiB limit below; the page puts its two halves together (src/shell.html).
+          split --number=2 --numeric-suffixes --suffix-length=1 --additional-suffix=.wasm \
+            wasm-build-asyncify/index.wasm wasm-build/asyncify/index.
           if [ -f wasm-build-asyncify/index.data ]; then cp wasm-build-asyncify/index.data wasm-build/asyncify/; fi
 
       # Without the patch set the page does not fail, it goes silent: nearly all
@@ -1123,8 +1135,8 @@ jobs:
           status=0
           for f in wasm-build/index.html wasm-build/index.js wasm-build/index.wasm wasm-build/index.wasm.map \
                    wasm-build/index.data wasm-build/timidity.js wasm-build/timidity*.data \
-                   wasm-build/asyncify/index.js wasm-build/asyncify/index.wasm wasm-build/asyncify/index.data \
-                   wasm-build/xp-tools.js wasm-build/xp-tools.wasm; do
+                   wasm-build/asyncify/index.js wasm-build/asyncify/index.?.wasm wasm-build/asyncify/index.data \
+                   wasm-build/xp-tools.js wasm-build/xp-tools.wasm wasm-build/dll-host.js wasm-build/dll-host.wasm; do
             [ -f "$f" ] || continue
             size="$(stat -c%s "$f")"
             printf '%-34s %6.1f MiB\n' "${f#wasm-build/}" "$(echo "$size" | awk '{print $1/1048576}')"
@@ -1207,7 +1219,7 @@ jobs:
       # index.wasm.map enables source-mapped wasm stack traces. The timidity
       # files carry the MIDI patch set, and dropping them would publish a page
       # whose BGM is silent. asyncify/ is the page's fallback for a browser without JSPI, and xp-tools.* compiles an
-      # XP / VX game's scripts in the page.
+      # XP / VX game's scripts in the page. dll-host.* runs a game's Windows DLLs.
       - uses: actions/upload-artifact@v7
         with:
           name: wasm
@@ -1222,6 +1234,8 @@ jobs:
             wasm-build/asyncify/
             wasm-build/xp-tools.js
             wasm-build/xp-tools.wasm
+            wasm-build/dll-host.js
+            wasm-build/dll-host.wasm
           if-no-files-found: error
   # SL6806 (P20 Player) firmware: the Wio's world on nfcxx's mrbbc with app/sl6806's display and input, linked by
   # app/sl6806's Makefile, with the walk game's image. See app/sl6806/README.md.
@@ -1716,6 +1730,32 @@ jobs:
           # one world's lowering takes a few GB
           MRBBC_TEST_JOBS: 2
         run: bundle exec ctest --test-dir build -R '^mruby_test$' --output-on-failure
+
+  # The x86 emulator that runs games' DLLs, and translate.rb, which turns their code into C ahead of time: against test
+  # DLLs, interpreted, translated, and with every translated block compared with the interpreter. Wine is not used.
+  dll-hosts:
+    if: >-
+      ${{ github.event_name != 'issue_comment' &&
+          (github.event_name != 'pull_request' || needs.changes.outputs.dll_hosts == 'true') }}
+    needs: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: false
+          show-progress: false
+          persist-credentials: false
+      - name: Init submodules
+        run: git submodule update --init --depth 1 3rd/tiny386 3rd/stb
+      - name: Install the compiler for the test DLLs
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q g++-mingw-w64-i686
+      - name: DynRPG plugins
+        run: tools/dynrpg-emu/test.bash build/dynrpg-emu
+      - name: Win32API DLLs and Ruby extensions
+        run: tools/rgss-dll-host/test.bash build/rgss-dll-emu
 
   # Maix Amigo (Kendryte K210). Like the PSP job, this builds the P0 and
   # game firmwares plus the `maix` mruby cross-build, so a patch or gem that

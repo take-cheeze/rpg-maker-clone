@@ -26,6 +26,9 @@ class RPG2k
       def update ; end
       def dispose ; end
 
+      # RPG2k#dynrpg_scene's number for a scene it does not name: the debug menu, which not every build has.
+      def dynrpg_scene_id = nil
+
       def parent
         @parent_ref.__getobj__
       end

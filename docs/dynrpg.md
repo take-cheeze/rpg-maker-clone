@@ -1,7 +1,7 @@
 # DynRPG plugins (RPG Maker 2003)
 
 [DynRPG](https://github.com/CherryDT/DynRPG) patches `RPG_RT.exe` to load native x86 DLL plugins. The runtime
-cannot load those itself. A plugin is either ported to Ruby or, on desktop, run in a separate host (below). For a
+cannot load those itself. A plugin is either ported to Ruby or run in a separate host (below). For a
 ported plugin, a Comment of the form
 `@command p1, p2, ...` calls a Ruby handler registered with `Game::DynRPG.register('command') { |params, interp| }`.
 
@@ -22,7 +22,14 @@ unless you set both variables yourself (for the emulator, `DYNRPG_HOST=/path/to/
 DYNRPG_HOST="wine /path/to/dynrpg-host.exe" DYNRPG_PLUGINS=/path/a.dll:/path/b.dll <the game command>
 ```
 
-`DYNRPG_DIR` is the host's working directory, where plugins look for `DynRPG.ini`. Variables, switches, the party's
-heroes' names and conditions, new game, save, load and `@commands` are exchanged, text as CP932 (Japanese); nothing a
-plugin draws appears. Plugin data is saved as `SaveNN.dyn` in `DYNRPG_DIR`. A DLL is native code with your
+`DYNRPG_DIR` is the host's working directory, where plugins look for `DynRPG.ini`. Exchanged are variables, switches,
+new game, save, load, `@commands`, `onFrame`, what a plugin draws on the screen in it, and the heroes: name, conditions, level, experience,
+HP, MP, stats and equipment. Text is CP932 (Japanese). What a plugin changes of these takes effect, except a hero's
+name and the two weapons, equipment lock, AI and guard flags. Plugin data is saved as `SaveNN.dyn` in `DYNRPG_DIR`. A DLL is native code with your
 permissions, so only name ones you trust.
+
+## In the browser
+
+The web page runs the DLLs of a game's `DynPlugins` folder by itself, in the emulator (`dll-host.js`, 1.2 MB, fetched
+only for such a game). They see the game's files and nothing else, and their `SaveNN.dyn` data is kept with the saves. One
+that does not load is named in the page's log and left out. A page built without `3rd/tiny386` runs none.

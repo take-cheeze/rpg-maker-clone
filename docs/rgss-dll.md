@@ -1,12 +1,32 @@
 # DLL plugins (RPG Maker XP, VX and VX Ace)
 
 A game calls its Windows DLLs through `Win32API.new(dll, function, import, export).call(...)`. The runtime cannot
-load those itself, so by default every call logs once and returns 0. A function is answered either by Ruby or, on
-desktop, by the DLL in a separate host (below).
+load those itself, so by default every call logs once and returns 0. A function is answered either by Ruby or
+by the DLL in a separate host (below).
 
 `Win32API.register('Input.dll', 'GetState') { |key| ... }` makes the block the function: it gets the call's
 arguments and returns its result. The DLL name is matched without its directory, case and `.dll`. This works on
 every platform.
+
+Some Windows functions and DLLs that many games ship are built in (`mruby-rpgxp/mrblib/user32.rb`, `trgssx.rb`,
+`tktk_bitmap.rb`, `gdi32_region.rb`). A registered block replaces them, as does a host that has the function.
+
+- Keyboard and mouse: `GetAsyncKeyState`, `GetKeyState`, `GetKeyboardState`, `GetCursorPos`, `ScreenToClient`,
+  `ClientToScreen`, `ShowCursor`. Keys are those of a US keyboard. Without a keyboard, an RGSS button stands for its
+  key (C for Enter, B for Escape). The pointer is in game pixels: the window's top left is the screen's.
+- Windows: `FindWindow`, `FindWindowEx`, `GetActiveWindow`, `GetForegroundWindow` and `GetFocus` give one made-up
+  window, always in front; `GetClientRect` and `GetWindowRect` give the game's size.
+- INI files: `GetPrivateProfileString`, `GetPrivateProfileInt`, `WritePrivateProfileString`, in the file's own bytes.
+- `MultiByteToWideChar` and `WideCharToMultiByte` for Shift_JIS and UTF-8, `GetTickCount` and `timeGetTime`.
+- `TRGSSX.dll` (KGC's bitmap extension): all of its functions except the wide-character ones (`...W`). Text uses the
+  bitmap's own font, without the colour gradation. Blending, raster operations, polygons and slanted copies give the
+  DLL's pixels, as recorded under Wine; thick lines, polygons drawn with a smoothing mode and curved clipping regions
+  are close but not the same at the edges. A copy that reaches past the source stops there, where the DLL reads other
+  memory.
+- `gdi32.dll`'s regions for `ClipBlt`: `CreateRectRgn`, `CreateRoundRectRgn`, `CreateEllipticRgn`, `CreatePolygonRgn`,
+  `CombineRgn`, `DeleteObject`.
+- `CaptureA` of `TCap.dll`: a screenshot as a BMP file.
+- `InvertColor` and `BlendBlt` of `tktk_bitmap.dll`, which light dark maps.
 
 ## Running a DLL (experimental, Linux and macOS)
 
@@ -19,7 +39,7 @@ RGSS_DLL_HOST="wine /path/to/rgss-dll-host.exe" RGSS_DLLS=/path/a.dll:/path/b.dl
 ```
 
 `RGSS_DLL_DIR` is the host's working directory, where a DLL looks for its files. Only the DLLs named are called;
-`user32`, `kernel32` and the rest stay stubs. A DLL is native code with your permissions, so only name ones you trust.
+`user32`, `kernel32` and the rest stay as above. A DLL is native code with your permissions, so only name ones you trust.
 
 - Integers and strings are passed. A string is a buffer the function may fill, as bytes, with no conversion.
 - A DLL that draws on a bitmap is handed `bitmap.object_id` and reads RGSS's own memory behind it
@@ -29,12 +49,17 @@ RGSS_DLL_HOST="wine /path/to/rgss-dll-host.exe" RGSS_DLLS=/path/a.dll:/path/b.dl
 - Text such a DLL draws comes from Wine's fonts. A game that asks for a font without its script's characters (Arial
   for Japanese text) shows boxes unless the prefix links one that has them:
   `wine reg add 'HKLM\Software\Microsoft\Windows NT\CurrentVersion\FontLink\SystemLink' /v Arial /t REG_MULTI_SZ /d 'file.ttc,Font Name'`.
-- Without a host the engine draws the text of `TRGSSX.dll` itself (`mruby-rpgxp/mrblib/trgssx.rb`: `DrawTextFastA`,
-  `DrawTextNAA`, `GetTextSizeA` and `StretchBltR`), so a game that draws all its text through it is readable.
-  The same goes for `InvertColor` and `BlendBlt` of `tktk_bitmap.dll` (`tktk_bitmap.rb`), which light dark maps.
+- The regions a script makes with `gdi32` for `ClipBlt` are the engine's own and mean nothing to a hosted `TRGSSX.dll`.
 - A pointer packed inside a string (`[buffer].pack('p')`) and a callback do not reach the DLL.
 - The DLL is in another process: it has no game window, and `RGSS10xE.dll`'s exports are not there.
 - A call that takes over 30 seconds stops the host; calls then return 0.
+
+### In the browser
+
+The web page runs the `.dll` and `.so` files a game ships by itself, in the emulator (`dll-host.js`, 1.2 MB, fetched
+only for such a game). Each loads when the game first calls it, sees the game's files and nothing else, and has the
+emulator's limits. `TRGSSX.dll`, `TCap.dll` and `tktk_bitmap.dll` stay the engine's own versions, and `RGSS*.dll` is
+never loaded. A page built without `3rd/tiny386` runs none.
 
 ## Ruby extensions (emulator only)
 
