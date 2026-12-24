@@ -74,7 +74,7 @@ class Tyrano
       m.backgroundPosition = '0% 0%'; m.backgroundSize = 'auto';
       var layers = splitOut(v, ','), rest = [];
       words(layers[0].replace('/', ' / ')).forEach(function (w) {
-        if (/^(url|(repeating-)?(linear|radial|conic)-gradient)\(/.test(w.replace(/^-webkit-/, ''))) m.backgroundImage = w;
+        if (/^(url|gradient|(repeating-)?(linear|radial|conic)-gradient)\(/.test(w.replace(/^-webkit-/, ''))) m.backgroundImage = w;
         else if (/repeat/.test(w)) m.backgroundRepeat = w;
         else if (/^(scroll|fixed|local|border-box|padding-box|content-box)$/.test(w)) return;
         else rest.push(w);
@@ -137,7 +137,8 @@ class Tyrano
       var name = d.slice(0, at).trim(), value = d.slice(at + 1).trim();
       var strong = /!\s*important\s*$/i.test(value);
       if (strong) value = value.replace(/\s*!\s*important\s*$/i, '');
-      if (!name || !value) return;
+      // As in Chromium, which TyranoScript games are made for: what only other browsers know does not count.
+      if (!name || !value || /^-(moz|ms|o|khtml)-|^filter$/i.test(name) || /(^|[\s,(])-(moz|ms|o)-|^progid:/i.test(value)) return;
       any = true;
       put(strong ? important : normal, camel(name), value);
     });
@@ -405,8 +406,25 @@ class Tyrano
     h3: { fontSize: '1.17em', fontWeight: 'bold', marginTop: '1em', marginBottom: '1em' },
     ul: { marginTop: '1em', marginBottom: '1em', paddingLeft: '40px' }, ol: { marginTop: '1em', marginBottom: '1em', paddingLeft: '40px' },
     body: { marginTop: '8px', marginRight: '8px', marginBottom: '8px', marginLeft: '8px' },
-    pre: { whiteSpace: 'pre' }, small: { fontSize: '0.83em' }, td: { display: 'table-cell' }, tr: { display: 'table-row' }, table: { display: 'table' }
+    pre: { whiteSpace: 'pre' }, small: { fontSize: '0.83em' }, table: { display: 'table', borderSpacing: '2px' }, tr: { display: 'table-row' },
+    thead: { display: 'table-row-group' }, tbody: { display: 'table-row-group' }, tfoot: { display: 'table-row-group' },
+    td: { display: 'table-cell', verticalAlign: 'middle' }, th: { display: 'table-cell', verticalAlign: 'middle', fontWeight: 'bold', textAlign: 'center' },
+    hr: { marginTop: '8px', marginBottom: '8px', borderTopWidth: '1px', borderTopStyle: 'solid', borderTopColor: 'gray' },
+    select: { fontSize: '13.333px', color: 'black', backgroundColor: 'white' }
   };
+  var FIELD = { fontSize: '13.333px', color: 'black', backgroundColor: 'white', textAlign: 'left', whiteSpace: 'pre' };
+  var BUTTON = { fontSize: '13.333px', color: 'black', backgroundColor: '#efefef', textAlign: 'center', paddingLeft: '6px', paddingRight: '6px', paddingTop: '1px', paddingBottom: '1px', boxSizing: 'border-box' };
+  SIDES.forEach(function (d) {
+    FIELD['border' + d + 'Width'] = BUTTON['border' + d + 'Width'] = '2px'; FIELD['border' + d + 'Style'] = BUTTON['border' + d + 'Style'] = 'solid';
+    FIELD['border' + d + 'Color'] = BUTTON['border' + d + 'Color'] = '#767676'; FIELD['padding' + d] = '2px';
+  });
+  function agentStyle(el, tag) {
+    if (tag === 'button') return BUTTON;
+    if (tag === 'textarea') return FIELD;
+    if (tag !== 'input') return UA[tag];
+    var type = el.type;
+    return type === 'hidden' ? { display: 'none' } : /^(button|submit|reset)$/.test(type) ? BUTTON : /^(checkbox|radio|range|image|color)$/.test(type) ? null : FIELD;
+  }
   var ROOT = { color: 'black', fontSize: '16px', px: 16, fontFamily: 'sans-serif', fontWeight: 'normal', fontStyle: 'normal',
                lineHeight: 'normal', textAlign: 'left', visibility: 'visible', whiteSpace: 'normal', letterSpacing: 'normal' };
 
@@ -450,7 +468,7 @@ class Tyrano
     var c = cascade(el), kept = el.__cs;
     if (kept && kept.up === up && kept.c === c) return kept.s;
     var tag = tagOf(el), s = {}, k, i;
-    var ua = UA[tag];
+    var ua = agentStyle(el, tag);
     if (ua) for (k in ua) s[k] = ua[k];
     for (k in c.normal) s[k] = c.normal[k];
     var inline = el.__st || el.style;
@@ -471,6 +489,8 @@ class Tyrano
     s.vars = up.vars;
     for (k in s) if (k.charCodeAt(0) === 45) { if (s.vars === up.vars) s.vars = Object.create(up.vars || null); s.vars[k] = s[k]; }
     s.px = fontPx(s.fontSize, up.px);
+    s.fontSize = s.px + 'px'; // what the elements inside get is the size, not the 1.3em that made it
+    if (el._attrs && el._attrs.align && s.textAlign === up.textAlign) s.textAlign = /^(center|middle)$/i.test(el._attrs.align) ? '-webkit-center' : el._attrs.align;
     if (typeof s.lineHeight === 'string' && /(em|%)$/.test(s.lineHeight) && s.lineHeight !== up.lineHeight) s.lineHeight = px(s.lineHeight, s.px, s.px, 0) + 'px';
     if (s.display === undefined) s.display = HIDDEN[tag] ? 'none' : INLINE[tag] ? 'inline' : ATOMIC[tag] ? 'inline-block' : 'block';
     else if (s.display === 'inline' && ATOMIC[tag]) s.display = 'inline-block';
@@ -577,10 +597,14 @@ class Tyrano
     var heavy = s.fontWeight === 'bold' || s.fontWeight === 'bolder' || parseInt(s.fontWeight, 10) >= 600;
     return (s.font_ = (s.fontStyle === 'italic' ? 'italic ' : '') + (heavy ? 'bold ' : '') + Math.round(s.px * 100) / 100 + 'px ' + (s.fontFamily || 'sans-serif'));
   }
+  function textWidth(text, s) { var w = 0, font = fontOf(s); for (var i = 0; i < text.length; i++) w += measure(font, text.charAt(i)); return w; }
+  // How far text reaches above and below its baseline.
+  function above(s) { return Math.round(s.px * 0.905); }
+  function below(s) { return Math.round(s.px * 0.212); }
   function lineHeight(s) {
-    if (s.lineHeight === 'normal' || s.lineHeight === undefined || s.lineHeight === '') return s.px * 1.45;
+    if (s.lineHeight === 'normal' || s.lineHeight === undefined || s.lineHeight === '') return above(s) + below(s) + Math.round(s.px * 0.033);
     if (/^[\d.]+$/.test(s.lineHeight)) return parseFloat(s.lineHeight) * s.px;
-    return px(s.lineHeight, s.px, s.px, s.px * 1.45);
+    return px(s.lineHeight, s.px, s.px, s.px * 1.15);
   }
   function breaksAround(ch) { return ch.charCodeAt(0) >= 0x2E80; }
 
@@ -595,6 +619,7 @@ class Tyrano
     if (!dx && !dy) return;
     b.x += dx; b.y += dy;
     if (b.in) { b.in.x += dx; b.in.y += dy; }
+    if (b.baseline !== undefined) b.baseline += dy;
     b.items.forEach(function (i) { if (i.text !== undefined) { i.x += dx; i.y += dy; } else shift(i, dx, dy); });
     b.out.forEach(function (i) { shift(i, dx, dy); });
   }
@@ -634,8 +659,11 @@ class Tyrano
       if (w === null) w = h !== null && size[1] ? h * size[0] / size[1] : size[0];
       if (h === null) h = size[0] ? w * size[1] / size[0] : size[1];
     } else if (tag === 'input' || tag === 'textarea') {
-      if (w === null) w = 160; if (h === null) h = lineHeight(s);
+      var small = /^(checkbox|radio)$/.test(el.type), press = /^(button|submit|reset)$/.test(el.type);
+      if (w === null) w = small ? 13 : press ? textWidth(String(el.value), s) : el.type === 'range' ? 129 : 160;
+      if (h === null) h = small ? 13 : el.type === 'range' ? 16 : lineHeight(s) * (parseInt(el._attrs.rows, 10) || (tag === 'textarea' ? 2 : 1));
     }
+    if (given && given.force) { w = Math.max(0, given.w - across); if (given.h !== null) h = Math.max(0, given.h - down); }
     var most = px(s.maxWidth, cw, em, null), least = px(s.minWidth, cw, em, null);
     var known = w !== null;
     if (w === null) w = Math.max(0, cw - b.ml - b.mr - across);
@@ -673,7 +701,11 @@ class Tyrano
     return b;
   }
   function scrolled(b) {
-    var dx = -(b.el.__left || 0), dy = -(b.el.__top || 0);
+    // No further than what there is, as a script that asks for the end of a long log expects.
+    var right = 0, down = 0;
+    b.items.concat(b.out).forEach(function (i) { right = Math.max(right, i.x + i.w - b.in.x + b.pr); down = Math.max(down, i.y + i.h - b.in.y + b.pb); });
+    b.el.__left = Math.max(0, Math.min(b.el.__left || 0, right - b.in.w)); b.el.__top = Math.max(0, Math.min(b.el.__top || 0, down - b.in.h));
+    var dx = -b.el.__left, dy = -b.el.__top;
     b.items.concat(b.out).forEach(function (i) { if (i.text !== undefined) { i.x += dx; i.y += dy; } else shift(i, dx, dy); });
   }
   // The positioned boxes that wait for +b+'s size. +around+ is the box a positioned one measures from.
@@ -695,7 +727,7 @@ class Tyrano
       if (wide !== null && c.w < wide && s.marginLeft === 'auto') x += s.marginRight === 'auto' ? (wide - c.w) / 2 : wide - c.w;
       shift(c, x, y);
       o.owner.out.push(c);
-      c.from = o.owner;
+      c.base = b;
     });
   }
 
@@ -707,20 +739,46 @@ class Tyrano
     b.around = around;
     if (tag === 'img' || tag === 'canvas' || tag === 'video') return { w: w, h: h || 0 };
     if (tag === 'input' || tag === 'textarea') {
-      var shown = String(el.value === undefined ? '' : el.value);
-      if (shown && (el._attrs || {}).type !== 'checkbox' && (el._attrs || {}).type !== 'radio')
-        b.items.push({ text: shown, s: s, el: el, x: x, y: y + ((h || s.px) - s.px) / 2, w: w, h: s.px });
+      if (/^(checkbox|radio|range|color|image)$/.test(el.type)) return { w: w, h: h || 0 };
+      var value = String(el.value === undefined ? '' : el.value), faint = !value && el.placeholder && !/^(button|submit|reset)$/.test(el.type), shown = faint ? el.placeholder : value;
+      if (el.type === 'password' && !faint) shown = shown.replace(/[\s\S]/g, '\u2022');
+      if (doc.activeElement === el && !faint) shown += '|';
+      if (shown) {
+        var room = /^(button|submit|reset)$/.test(el.type) ? Math.max(0, (w - textWidth(shown, s)) / 2) : 0;
+        shown.split('\n').forEach(function (t, n) {
+          b.items.push({ text: t, s: faint ? Object.assign({}, s, { color: 'gray' }) : s, el: el, x: x + room, y: y + (tag === 'textarea' ? n * lineHeight(s) + (lineHeight(s) - above(s) - below(s)) / 2 : ((h || s.px) - above(s) - below(s)) / 2), w: textWidth(t, s), h: above(s) + below(s) });
+        });
+      }
+      b.baseline = y + ((h || s.px) - above(s) - below(s)) / 2 + above(s);
       return { w: w, h: h || 0 };
     }
     if (tag === 'svg' || tag === 'iframe' || tag === 'audio' || tag === 'select') return { w: w === null ? 0 : w, h: h || 0 };
     if (s.display === 'flex' || s.display === 'inline-flex') return flex(b, x, y, w, h, around, loose);
-    var lines = new Lines(b, x, y, w), top = y, before = 0, widest = 0, ruby = [];
+    if (s.display === 'table' || s.display === 'inline-table') return table(b, x, y, w, h, around, loose);
+    var lines = new Lines(b, x, y, w), top = y, before = 0, widest = 0, ruby = [], floats = lines.floats;
+    function past(side) {
+      return floats.reduce(function (low, f) { return side === 'both' || side === f.side ? Math.max(low, f.y + f.h) : low; }, lines.y + before);
+    }
+    function float(kid, ks) {
+      var c = place(kid, ks, 0, 0, w, h, around, true), cw = c.w + c.ml + c.mr, ch = c.h + c.mt + c.mb, at = lines.y + before;
+      if (ks.clear && ks.clear !== 'none') at = past(ks.clear);
+      if (lines.line.length && lines.w + cw > lines.room(at)[1]) at += lineHeight(s);
+      for (var r = lines.room(at); cw > r[1] && floats.some(function (f) { return f.y <= at && f.y + f.h > at; }); r = lines.room(at))
+        at = Math.min.apply(null, floats.filter(function (f) { return f.y + f.h > at; }).map(function (f) { return f.y + f.h; }));
+      shift(c, ks.float === 'right' ? r[0] + r[1] - cw : r[0], at);
+      b.items.push(c);
+      floats.push({ side: ks.float, x: c.x - c.ml, y: at, w: cw, h: ch });
+      widest = Math.max(widest, floats.reduce(function (sum, f) { return f.y <= at && f.y + f.h > at ? sum + f.w : sum; }, 0));
+    }
     function block(kid, ks) {
       lines.end();
       widest = Math.max(widest, lines.widest);
+      if (ks.clear && ks.clear !== 'none' && past(ks.clear) > lines.y + before) { lines.y = past(ks.clear); before = 0; }
       var c = place(kid, ks, x, 0, w, h, around, loose && ks.width === undefined);
       var gap = before > 0 && c.mt > 0 ? Math.max(before, c.mt) : before + c.mt;
-      shift(c, 0, lines.y + gap - c.mt);
+      var spare = s.textAlign === '-webkit-center' && ks.marginLeft !== 'auto' ? (w - c.w - c.ml - c.mr) / 2 : 0;
+      shift(c, loose ? 0 : Math.max(0, spare), lines.y + gap - c.mt);
+      if (c.baseline !== undefined) b.baseline = c.baseline;
       b.items.push(c);
       lines.y = c.y + c.h; before = c.mb;
       widest = Math.max(widest, c.w + c.ml + c.mr);
@@ -742,6 +800,7 @@ class Tyrano
         }
         if (tagOf(kid) === 'br') { if (before) { lines.y += before; before = 0; } lines.br(up); continue; }
         if (tagOf(kid) === 'rt') { ruby.push([kid, ks]); continue; }
+        if (ks.float && ks.float !== 'none') { float(kid, ks); continue; }
         if (ks.display === 'inline') {
           kid.__n = { inline: true, s: ks, el: kid, x: 0, y: 0, w: 0, h: 0, seen: false };
           var pad = px(ks.paddingLeft, w, ks.px, 0) + px(ks.marginLeft, w, ks.px, 0);
@@ -749,7 +808,7 @@ class Tyrano
           inline(kid, ks);
           pad = px(ks.paddingRight, w, ks.px, 0) + px(ks.marginRight, w, ks.px, 0);
           if (pad) lines.gap(pad);
-        } else if (/^inline-/.test(ks.display) || ks.display === 'table-cell' || (ks.float && ks.float !== 'none')) {
+        } else if (/^inline-/.test(ks.display) || ks.display === 'table-cell') {
           if (before) { lines.y += before; before = 0; }
           lines.atom(place(kid, ks, 0, 0, w, h, around, true));
         } else block(kid, ks);
@@ -762,10 +821,84 @@ class Tyrano
       ruby.forEach(function (r) {
         var word = String(r[0].textContent || ''), font = fontOf(r[1]), rw = 0;
         for (var i = 0; i < word.length; i++) rw += measure(font, word.charAt(i));
-        b.items.push({ text: word, s: r[1], el: r[0], x: x + (widest - rw) / 2, y: top - r[1].px * 0.9, w: rw, h: r[1].px });
+        b.items.push({ text: word, s: r[1], el: r[0], x: x + (widest - rw) / 2, y: top + (lineHeight(s) - above(s) - below(s)) / 2 - r[1].px, w: rw, h: above(r[1]) + below(r[1]) });
       });
     }
-    return { w: widest, h: Math.max(0, lines.y + (b.pb || b.bb ? before : 0) - top) };
+    var end = lines.y + (b.pb || b.bb ? before : 0);
+    // A box that keeps its floats to itself is as tall as they are.
+    if (floats.length && (loose || isOut(s) || s.display !== 'block' || (s.overflow && s.overflow !== 'visible') || (s.float && s.float !== 'none'))) end = Math.max(end, past('both'));
+    return { w: widest, h: Math.max(0, end - top) };
+  }
+
+  function table(b, x, y, w, h, around, loose) {
+    var s = b.s, rows = [], loner = null, cols = [], fixed = [];
+    var gaps = s.borderCollapse === 'collapse' ? [0, 0] : words(s.borderSpacing || '0').map(function (v) { return px(v, null, s.px, 0); });
+    var gx = gaps[0], gy = gaps.length > 1 ? gaps[1] : gx;
+    (function collect(node, up) {
+      node.childNodes.forEach(function (kid) {
+        if (kid.nodeType !== 1) return;
+        var ks = compute(kid, up);
+        kid.__n = null;
+        if (ks.display === 'none') return;
+        if (isOut(ks)) { around.late.push({ el: kid, s: ks, x: x, y: y, owner: b }); return; }
+        if (/^table-(row|header|footer)-group$/.test(ks.display)) { loner = null; collect(kid, ks); return; }
+        if (ks.display === 'table-row') { loner = null; rows.push({ el: kid, s: ks, cells: cells(kid, ks) }); return; }
+        if (!loner) rows.push(loner = { el: null, s: s, cells: [] });
+        loner.cells.push({ el: kid, s: ks, span: 1 });
+      });
+    })(b.el, s);
+    function cells(row, up) {
+      var out = [];
+      row.childNodes.forEach(function (kid) {
+        if (kid.nodeType !== 1) return;
+        var ks = compute(kid, up);
+        kid.__n = null;
+        if (ks.display === 'none') return;
+        if (isOut(ks)) { around.late.push({ el: kid, s: ks, x: x, y: y, owner: b }); return; }
+        out.push({ el: kid, s: ks, span: Math.max(1, parseInt(kid._attrs.colspan, 10) || 1) });
+      });
+      return out;
+    }
+    rows.forEach(function (r) {
+      var at = 0;
+      r.cells.forEach(function (c) {
+        c.at = at; at += c.span;
+        while (cols.length < at) { cols.push(0); fixed.push(false); }
+        if (c.span > 1) return;
+        cols[c.at] = Math.max(cols[c.at], place(c.el, c.s, 0, 0, w, h, around, true).w);
+        if (c.s.width && c.s.width !== 'auto') fixed[c.at] = true;
+      });
+    });
+    var spare = w - gx * (cols.length + 1) - cols.reduce(function (a, c) { return a + c; }, 0);
+    if ((!loose && s.width && s.width !== 'auto') || spare < 0) {
+      var open = cols.filter(function (c, i) { return !fixed[i]; }).length, take = spare > 0 && open ? open : 0;
+      var sum = cols.reduce(function (a, c) { return a + c; }, 0) || 1;
+      cols = cols.map(function (c, i) { return take ? (fixed[i] ? c : c + spare / take) : c + spare * c / sum; });
+    }
+    var top = y + gy, wide = cols.reduce(function (a, c) { return a + c + gx; }, gx);
+    rows.forEach(function (r) {
+      var tall = r.el ? px(r.s.height, h, r.s.px, 0) || 0 : 0, left;
+      r.cells.forEach(function (c) {
+        c.w = gx * (c.span - 1);
+        for (var i = c.at; i < c.at + c.span; i++) c.w += cols[i];
+        tall = Math.max(tall, place(c.el, c.s, 0, 0, c.w, null, around, true, { w: c.w, h: null, force: true }).h);
+      });
+      var into = b;
+      if (r.el) {
+        into = new Box(r.el, r.s); r.el.__n = into; into.x = x + gx; into.y = top; into.w = wide - gx * 2; into.h = tall;
+        into.bt = into.br = into.bb = into.bl = into.pt = into.pr = into.pb = into.pl = 0; into.in = { x: into.x, y: into.y, w: into.w, h: into.h };
+        b.items.push(into);
+      }
+      r.cells.forEach(function (c) {
+        left = x + gx;
+        for (var i = 0; i < c.at; i++) left += cols[i] + gx;
+        var box = place(c.el, c.s, 0, 0, c.w, tall, around, true, { w: c.w, h: tall, force: true });
+        shift(box, left - box.x, top - box.y);
+        into.items.push(box);
+      });
+      top += tall + gy;
+    });
+    return { w: wide, h: top - y };
   }
 
   function flex(b, x, y, w, h, around, loose) {
@@ -816,8 +949,14 @@ class Tyrano
   // Lines of text and of boxes that stand in them.
   function Lines(b, x, y, width) {
     this.b = b; this.x = x; this.y = y; this.width = width; this.w = 0; this.widest = 0;
-    this.line = []; this.word = []; this.wordW = 0; this.space = false; this.lastH = 0;
+    this.line = []; this.word = []; this.wordW = 0; this.space = false; this.floats = [];
   }
+  // [left, width] that the floats leave a line at +y+.
+  Lines.prototype.room = function (y) {
+    var l = this.x, r = this.x + this.width;
+    this.floats.forEach(function (f) { if (f.y <= y && f.y + f.h > y) { if (f.side === 'right') r = Math.min(r, f.x); else l = Math.max(l, f.x + f.w); } });
+    return [l, Math.max(0, r - l)];
+  };
   Lines.prototype.text = function (text, s, el) {
     var font = fontOf(s), keep = /^(pre|pre-wrap|break-spaces)$/.test(s.whiteSpace || ''), nowrap = s.whiteSpace === 'nowrap' || s.whiteSpace === 'pre';
     var extra = px(s.letterSpacing, 0, s.px, 0) || 0;
@@ -829,7 +968,7 @@ class Tyrano
         if (!keep && (this.space || (!this.line.length && !this.word.length))) continue;
         if (!nowrap) this.commit();
         var sp = measure(font, ' ') + extra;
-        if (nowrap) this.push(' ', sp, s, el, font); else if (this.line.length || keep) { this.line.push({ text: ' ', s: s, el: el, w: sp, h: s.px, blank: true }); this.w += sp; }
+        if (nowrap) this.push(' ', sp, s, el, font); else if (this.line.length || keep) { this.line.push({ text: ' ', s: s, el: el, w: sp, h: above(s) + below(s), blank: true }); this.w += sp; }
         this.space = !keep;
         continue;
       }
@@ -845,7 +984,7 @@ class Tyrano
   Lines.prototype.push = function (ch, w, s, el, font) {
     var last = this.word[this.word.length - 1];
     if (last && last.text !== undefined && last.s === s && last.el === el) { last.text += ch; last.w += w; }
-    else this.word.push({ text: ch, s: s, el: el, w: w, h: s.px });
+    else this.word.push({ text: ch, s: s, el: el, w: w, h: above(s) + below(s) });
     this.wordW += w;
   };
   Lines.prototype.atom = function (box) {
@@ -856,7 +995,7 @@ class Tyrano
   Lines.prototype.gap = function (w) { this.word.push({ text: '', s: this.b.s, el: this.b.el, w: w, h: 0 }); this.wordW += w; };
   Lines.prototype.commit = function () {
     if (!this.word.length) return;
-    if (this.line.length && this.w + this.wordW > this.width + 0.01) this.flush();
+    if (this.line.length && this.w + this.wordW > this.room(this.y)[1] + 0.01) this.flush();
     Array.prototype.push.apply(this.line, this.word);
     this.w += this.wordW;
     this.word = []; this.wordW = 0;
@@ -868,19 +1007,41 @@ class Tyrano
   };
   Lines.prototype.flush = function () {
     while (this.line.length && this.line[this.line.length - 1].blank) this.w -= this.line.pop().w;
-    var tall = 0, self = this;
-    this.line.forEach(function (i) { tall = Math.max(tall, i.text !== undefined ? (i.h ? lineHeight(i.s) : 0) : i.h + i.mt + i.mb); });
-    if (this.line.length) tall = Math.max(tall, this.line.some(function (i) { return i.text; }) ? 0 : 0);
-    var align = this.b.s.textAlign, x = this.x;
-    if (align === 'center') x += Math.max(0, (this.width - this.w) / 2);
-    else if (align === 'right' || align === 'end') x += Math.max(0, this.width - this.w);
+    var self = this, room = this.room(this.y), own = this.b.s, up = 0, down = 0, tall = 0;
+    // Each piece stands on the line's baseline: up and down are the furthest any of them, and the box's own font, reach.
+    function reach(s) { var lead = (lineHeight(s) - above(s) - below(s)) / 2; up = Math.max(up, lead + above(s) + raised(s)); down = Math.max(down, lead + below(s) - raised(s)); }
+    function raised(s) {
+      var v = s.verticalAlign;
+      return !v || s === own || v === 'baseline' ? 0 : v === 'super' ? own.px / 3 : v === 'sub' ? -own.px / 5 : /^[-+.\d]/.test(v) ? px(v, lineHeight(s), s.px, 0) : 0;
+    }
+    // How much of a box is above the baseline: down to its own last line, or all of it.
+    function rise(i) {
+      var v = i.s.verticalAlign, whole = i.h + i.mt + i.mb;
+      if (v === 'middle') return whole / 2 + own.px * 0.26;
+      if (v === 'text-top') return above(own);
+      if (v === 'text-bottom') return whole - below(own);
+      return (i.baseline !== undefined && !/^(hidden|auto|scroll)$/.test(i.s.overflow || '') ? i.baseline - i.y + i.mt : whole) + raised(i.s);
+    }
+    reach(own);
+    this.line.forEach(function (i) {
+      if (i.text !== undefined) { if (i.h) reach(i.s); return; }
+      var v = i.s.verticalAlign, whole = i.h + i.mt + i.mb;
+      if (v === 'top' || v === 'bottom') { tall = Math.max(tall, whole); return; }
+      up = Math.max(up, rise(i)); down = Math.max(down, whole - rise(i));
+    });
+    tall = Math.max(tall, up + down);
+    var base = this.y + up;
+    this.b.baseline = base;
+    var align = this.b.s.textAlign, x = room[0];
+    if (align === 'center' || align === '-webkit-center') x += Math.max(0, (room[1] - this.w) / 2);
+    else if (align === 'right' || align === 'end') x += Math.max(0, room[1] - this.w);
     this.line.forEach(function (i) {
       if (i.text !== undefined) {
-        i.x = x; i.y = self.y + tall - lineHeight(i.s) + (lineHeight(i.s) - i.s.px) / 2;
+        i.x = x; i.y = base - above(i.s) - raised(i.s);
         if (i.text) self.b.items.push(i);
         x += i.w;
       } else {
-        var va = i.s.verticalAlign, dy = va === 'top' ? 0 : va === 'middle' ? (tall - i.h - i.mt - i.mb) / 2 : tall - i.h - i.mt - i.mb;
+        var va = i.s.verticalAlign, dy = va === 'top' ? 0 : va === 'bottom' ? tall - i.h - i.mt - i.mb : up - rise(i);
         shift(i, x - (i.x - i.ml), self.y + dy - (i.y - i.mt));
         self.b.items.push(i);
         x += i.w + i.ml + i.mr;
@@ -1017,15 +1178,27 @@ class Tyrano
     var u = px_ - m[4], v = py_ - m[5], lx = (m[3] * u - m[2] * v) / d, ly = (m[0] * v - m[1] * u) / d;
     return lx >= x && lx < x + w && ly >= y && ly < y + h;
   }
+  // What a style reads as when nothing sets it, and in the browser's spelling: colours as rgb(), lengths in px.
+  var UNSET = { backgroundColor: 'rgba(0, 0, 0, 0)', backgroundImage: 'none', opacity: '1', position: 'static', transform: 'none', float: 'none', clear: 'none', zIndex: 'auto', overflow: 'visible',
+    left: 'auto', top: 'auto', right: 'auto', bottom: 'auto', letterSpacing: 'normal', borderRadius: '0px', boxSizing: 'content-box', verticalAlign: 'baseline', maxWidth: 'none', maxHeight: 'none', filter: 'none' };
+  SIDES.forEach(function (d) { UNSET['margin' + d] = UNSET['padding' + d] = UNSET['border' + d + 'Width'] = '0px'; UNSET['border' + d + 'Style'] = 'none'; });
+  function spelled(name, v, s) {
+    if (/olor$/.test(name)) {
+      var c = g.__mv_parseColor(colorOf(v, s));
+      return c[3] === 255 ? 'rgb(' + c.slice(0, 3).join(', ') + ')' : 'rgba(' + c.slice(0, 3).join(', ') + ', ' + Math.round(c[3] / 2.55) / 100 + ')';
+    }
+    return UNSET[name] !== undefined && name !== 'opacity' && name !== 'zIndex' && /^[-+]?[\d.]+(em|rem|pt|vw|vh)?$/.test(v) ? px(v, null, s.px, 0) + 'px' : String(v);
+  }
   g.getComputedStyle = function (el) {
-    var s = {}, from = el && el.nodeType === 1 ? styleOf(el) : {};
-    for (var k in from) s[k] = from[k];
-    s.getPropertyValue = function (name) {
-      name = camel(name);
-      if ((name === 'width' || name === 'height') && boxOf(el)) return L.size(el, name === 'height', 'content') + 'px';
-      if (name === 'fontSize') return s.px + 'px';
-      return s[name] === undefined ? '' : String(s[name]);
-    };
+    var s = {}, from = el && el.nodeType === 1 ? styleOf(el) : null, k;
+    if (from) {
+      for (k in UNSET) s[k] = UNSET[k];
+      for (k in from) if (from[k] !== undefined && k !== 'width' && k !== 'height') s[k] = typeof from[k] === 'string' ? spelled(k, from[k], from) : from[k];
+      ['width', 'height'].forEach(function (side) {
+        Object.defineProperty(s, side, { enumerable: true, get: function () { return boxOf(el) ? L.size(el, side === 'height', 'content') + 'px' : from[side] || 'auto'; } });
+      });
+    }
+    s.getPropertyValue = function (name) { name = camel(name); return s[name] === undefined ? '' : String(s[name]); };
     return s;
   };
 
@@ -1070,8 +1243,9 @@ class Tyrano
   function spot(v, room, em) {
     return v === 'left' || v === 'top' ? 0 : v === 'right' || v === 'bottom' ? room : v === 'center' ? room / 2 : px(v, room, em, 0);
   }
+  function radius(b) { var s = b.s, side = Math.min(b.w, b.h); return Math.min(side / 2, px(words(s.borderRadius || '0')[0], side, s.px, 0) || px(s.borderTopLeftRadius, side, s.px, 0) || 0); }
   function paintBackground(ctx, b, m, clip) {
-    var s = b.s, x = b.x, y = b.y, w = b.w, h = b.h, r = px(words(s.borderRadius || '0')[0], Math.min(w, h), s.px, 0) || px(s.borderTopLeftRadius, Math.min(w, h), s.px, 0) || 0;
+    var s = b.s, x = b.x, y = b.y, w = b.w, h = b.h, r = radius(b);
     if (!clear(s.backgroundColor)) { ctx.fillStyle = s.backgroundColor === 'currentColor' ? s.color : s.backgroundColor; paintRound(ctx, m, x, y, w, h, r, clip); }
     var image = s.backgroundImage;
     if (image && image !== 'none') {
@@ -1107,7 +1281,30 @@ class Tyrano
       if (!down) break;
     }
   }
+  // The older spellings: -webkit-gradient(linear, left top, left bottom, from(a), to(b)) and -webkit-linear-gradient(top, a, b).
+  function gradient(text) {
+    var old = /^-webkit-gradient\((.*)\)\s*$/.exec(text);
+    if (old) {
+      var p = splitOut(old[1], ',').map(function (x) { return x.trim(); });
+      if (p[0] !== 'linear') p.splice(1, 4, '', ''); // the circles
+      var a = words(p[1]), z = words(p[2]), to = '';
+      function n(v) { return v === 'left' || v === 'top' ? 0 : v === 'right' || v === 'bottom' ? 100 : v === 'center' ? 50 : parseFloat(v) || 0; }
+      if (n(z[1]) !== n(a[1])) to += n(z[1]) > n(a[1]) ? ' bottom' : ' top';
+      if (n(z[0]) !== n(a[0])) to += n(z[0]) > n(a[0]) ? ' right' : ' left';
+      var stops = p.slice(3).map(function (x) {
+        var c = /^(from|to|color-stop)\((.*)\)$/.exec(x), at = c ? splitOut(c[2], ',').map(function (y) { return y.trim(); }) : null;
+        if (!at) return null;
+        return at.length > 1 && c[1] === 'color-stop' ? [/%$/.test(at[0]) ? parseFloat(at[0]) : parseFloat(at[0]) * 100, at.slice(1).join(',')] : [c[1] === 'to' ? 100 : 0, at.join(',')];
+      }).filter(Boolean).sort(function (x, y) { return x[0] - y[0]; });
+      return (p[0] === 'linear' ? 'linear-gradient(to' + (to || ' bottom') : 'radial-gradient(circle') + stops.map(function (x) { return ', ' + x[1] + ' ' + x[0] + '%'; }).join('') + ')';
+    }
+    old = /^-webkit-((?:repeating-)?linear-gradient\()\s*((?:(?:left|right|top|bottom)\s*)+)(,.*)$/.exec(text);
+    if (!old) return text.replace(/^-webkit-/, '');
+    var back = { left: 'right', right: 'left', top: 'bottom', bottom: 'top' };
+    return old[1] + 'to ' + words(old[2]).map(function (x) { return back[x]; }).join(' ') + old[3];
+  }
   function paintGradient(ctx, b, m, text, clip) {
+    text = gradient(text);
     var found = /(linear|radial)-gradient\((.*)\)\s*$/.exec(text);
     if (!found) return;
     var parts = splitOut(found[2], ',').map(function (p) { return p.trim(); }), turn = Math.PI;
@@ -1118,7 +1315,7 @@ class Tyrano
         'to top left': -Math.PI / 4, 'to left top': -Math.PI / 4 }[to] : angle(to);
       if (turn === undefined) turn = Math.PI;
     } else if (/^(circle|ellipse|top|left|right|bottom|center|closest|farthest)\b/.test(parts[0])) parts.shift();
-    if (found[1] === 'radial' || parts.length < 2) { var c = words(parts[0] || '')[0]; if (!clear(c)) { ctx.fillStyle = c; paintRect(ctx, m, b.x, b.y, b.w, b.h, clip); } return; }
+    if (found[1] === 'radial' || parts.length < 2) { var c = words(parts[0] || '')[0]; if (!clear(c)) { ctx.fillStyle = c; paintRound(ctx, m, b.x, b.y, b.w, b.h, radius(b), clip); } return; }
     var dx = Math.sin(turn), dy = -Math.cos(turn), len = Math.abs(b.w * dx) + Math.abs(b.h * dy), cx = b.x + b.w / 2, cy = b.y + b.h / 2;
     var grad = ctx.createLinearGradient(cx - dx * len / 2, cy - dy * len / 2, cx + dx * len / 2, cy + dy * len / 2);
     parts.forEach(function (p, i) {
@@ -1126,7 +1323,7 @@ class Tyrano
       grad.addColorStop(at !== null ? Math.max(0, Math.min(1, at / len)) : i / (parts.length - 1), w[0]);
     });
     ctx.fillStyle = grad;
-    paintRect(ctx, m, b.x, b.y, b.w, b.h, clip);
+    paintRound(ctx, m, b.x, b.y, b.w, b.h, radius(b), clip);
   }
   function clipTo(m, x, y, w, h, clip) {
     if (!straight(m)) return clip;
@@ -1146,8 +1343,11 @@ class Tyrano
   function paintText(ctx, i) {
     var s = i.s;
     var letters = s.letterSpacing && s.letterSpacing !== 'normal' ? px(s.letterSpacing, 0, s.px, 0) : 0;
-    ctx.font = fontOf(s); ctx.textBaseline = 'top'; ctx.textAlign = 'left';
-    function write(draw, dx, dy) {
+    ctx.font = fontOf(s); ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
+    // The host has no bold faces: a letter drawn twice, a little apart, is one.
+    var heavy = /bold /.test(ctx.font) ? Math.max(1, s.px / 24) : 0, base = above(s);
+    function write(draw, dx, dy) { dy += base; strike(draw, dx, dy); if (heavy) strike(draw, dx + heavy, dy); }
+    function strike(draw, dx, dy) {
       if (!letters) { ctx[draw](i.text, i.x + dx, i.y + dy); return; }
       for (var c = 0, at = i.x; c < i.text.length; c++) { ctx[draw](i.text.charAt(c), at + dx, i.y + dy); at += measure(ctx.font, i.text.charAt(c)) + letters; }
     }
@@ -1167,6 +1367,7 @@ class Tyrano
       var r = bounds({ m: m }, x, y, w, h), at = [Math.floor(r.left), Math.floor(r.top), Math.ceil(r.right), Math.ceil(r.bottom)];
       if (clip) at = [Math.max(at[0], Math.floor(clip[0])), Math.max(at[1], Math.floor(clip[1])), Math.min(at[2], Math.ceil(clip[2])), Math.min(at[3], Math.ceil(clip[3]))];
       if (at[0] >= at[2] || at[1] >= at[3] || at[0] >= screen.width || at[1] >= screen.height || at[2] <= 0 || at[3] <= 0) return;
+      if (clip && clip[0] >= clip[2]) return;
       ops.push({ key: key + '|' + alpha + '|' + m.join() + '|' + x + ',' + y + ',' + w + ',' + h + '|' + (clip || ''), at: at, cuts: cuts && straight(m), m: m, alpha: alpha, clip: clip, draw: draw });
     }
     function enter(b, m, up) {
@@ -1174,12 +1375,15 @@ class Tyrano
       if (!isFinite(alpha)) alpha = 1;
       alpha *= up.alpha;
       if (alpha <= 0) return false;
-      var clip = up.clip;
+      // A positioned box is cut by the box it measures from, not by what lies between.
+      var clip = b.base ? b.base.cut : up.clip;
       if (s.visibility !== 'hidden') {
         if (!clear(s.backgroundColor) || (s.backgroundImage && s.backgroundImage !== 'none') || b.bt || b.br || b.bb || b.bl)
           op(m, alpha, clip, b.x, b.y, b.w, b.h, true, [s.color, s.backgroundColor, s.backgroundImage, s.backgroundSize, s.backgroundPosition, s.backgroundPositionX, s.backgroundPositionY,
             s.backgroundRepeat, s.borderRadius, s.borderTopLeftRadius, b.bt, b.br, b.bb, b.bl, s.borderTopColor, s.borderRightColor, s.borderBottomColor, s.borderLeftColor].join('|'),
             function (ctx, cut_) { paintBackground(ctx, b, m, cut_); });
+        if (tag === 'input' && /^(checkbox|radio|range)$/.test(b.el.type) && s.appearance !== 'none')
+          op(m, alpha, clip, b.x, b.y, b.w, b.h, true, [b.el.type, b.el.checked, b.el.value, b.el.min, b.el.max].join('|'), function (ctx, cut_) { paintControl(ctx, b, m, cut_); });
         if (b.el.__h && (tag === 'img' || tag === 'canvas')) {
           var x = b.x + b.bl + b.pl, y = b.y + b.bt + b.pt, w = b.w - b.bl - b.br - b.pl - b.pr, h = b.h - b.bt - b.bb - b.pt - b.pb;
           // What a script draws on a canvas is not reported, so one that shows is drawn every time.
@@ -1187,9 +1391,12 @@ class Tyrano
           op(m, alpha, clip, x, y, w, h, true, b.el.__h + '|' + (tag === 'canvas' ? ++drawn : '') + '|' + s.objectFit, function (ctx, cut_) { paintPicture(ctx, b, m, x, y, w, h, cut_); });
         }
       }
-      if (/^(hidden|clip|auto|scroll)$/.test(s.overflow || '') || /^(hidden|auto|scroll)$/.test(s.overflowY || '')) {
+      b.cut = clip;
+      // On the page itself, overflow is the window's.
+      if (tag !== 'body' && tag !== 'html' && (/^(hidden|clip|auto|scroll)$/.test(s.overflow || '') || /^(hidden|auto|scroll)$/.test(s.overflowY || ''))) {
         clip = clipTo(m, b.in.x, b.in.y, b.in.w, b.in.h, clip);
-        if (!clip) return false;
+        if (!clip) clip = [0, 0, 0, 0];
+        b.cut = clip;
       }
       return { alpha: alpha, clip: clip };
     }
@@ -1215,6 +1422,22 @@ class Tyrano
     };
     visit(root, [1, 0, 0, 1, 0, 0], enter, { alpha: 1, clip: null });
     return ops;
+  }
+  function paintControl(ctx, b, m, clip) {
+    var el = b.el, x = b.x, y = b.y, w = b.w, h = b.h, on = '#0075ff', off = '#767676';
+    if (el.type === 'range') {
+      var a = el._attrs, low = parseFloat(a.min) || 0, high = a.max === undefined ? 100 : parseFloat(a.max), v = el.value === '' ? (low + high) / 2 : parseFloat(el.value);
+      var at = high > low ? Math.max(0, Math.min(1, (v - low) / (high - low))) * (w - 16) : 0;
+      ctx.fillStyle = '#efefef'; paintRound(ctx, m, x, y + h / 2 - 4, w, 8, 4, clip);
+      ctx.fillStyle = on; paintRound(ctx, m, x, y + h / 2 - 4, at + 8, 8, 4, clip); paintRound(ctx, m, x + at, y + h / 2 - 8, 16, 16, 8, clip);
+      return;
+    }
+    var round = el.type === 'radio' ? Math.min(w, h) / 2 : 2;
+    ctx.fillStyle = el.checked ? on : off; paintRound(ctx, m, x, y, w, h, round, clip);
+    ctx.fillStyle = 'white';
+    if (!el.checked || el.type === 'radio') paintRound(ctx, m, x + 1, y + 1, w - 2, h - 2, round - 1, clip);
+    if (el.checked && el.type === 'radio') { ctx.fillStyle = on; paintRound(ctx, m, x + w / 4, y + h / 4, w / 2, h / 2, w / 4, clip); }
+    else if (el.checked) for (var i = 0; i < 7; i++) paintRect(ctx, m, x + w * (i + 3) / 13, y + h * (i < 3 ? i + 6 : 11 - i) / 13, w * 1.5 / 13, h * 2 / 13, clip);
   }
   function paintPicture(ctx, b, m, x, y, w, h, clip) {
     var size = natural(b.el), fit = b.s.objectFit;

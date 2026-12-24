@@ -72,9 +72,11 @@ class Tyrano
     if (out[out.length - 1] === doc) out.push(g);
     return out;
   }
+  var OLDER = { animationstart: 'webkitAnimationStart', animationend: 'webkitAnimationEnd', transitionend: 'webkitTransitionEnd' };
   function deliver(node, ev, capture) {
     ev.currentTarget = node;
-    var all = node.__listeners, list = all && has(all, ev.type) ? all[ev.type].slice() : [];
+    var all = node.__listeners, list = all && has(all, ev.type) ? all[ev.type].slice() : [], old = OLDER[ev.type];
+    if (old && !list.length && all && has(all, old)) list = all[old].slice();
     var own = capture ? null : node['on' + ev.type];
     if (typeof own === 'function') list.push({ fn: function (e) { if (own.call(node, e) === false) e.preventDefault(); }, capture: false });
     for (var i = 0; i < list.length && ev.__stop !== 2; i++) {
@@ -364,7 +366,7 @@ class Tyrano
     }],
     options: function () { return this.getElementsByTagName('option'); },
     selectedIndex: function () { var v = this.value; return this.options.findIndex(function (o) { return o.value === v; }); },
-    attributes: function () { var a = this._attrs; return list(Object.keys(a).map(function (k) { return { name: k, value: a[k], specified: true }; })); },
+    attributes: function () { var a = this._attrs; return list(Object.keys(a).map(function (k) { return { name: k, value: a[k], nodeName: k, nodeValue: a[k], nodeType: 2, specified: true }; })); },
     nextElementSibling: function () { return elementSibling(this, 1); },
     previousElementSibling: function () { return elementSibling(this, -1); },
     style: [function () { return this.__style || hide(this, '__style', new Proxy(this.__st, styleTraps)); }, function (v) { setCss(this, v); }],
@@ -376,7 +378,8 @@ class Tyrano
     scrollWidth: function () { return L.scrollSize(this, false); }, scrollHeight: function () { return L.scrollSize(this, true); },
     offsetLeft: function () { return L.offset(this, false); }, offsetTop: function () { return L.offset(this, true); },
     offsetParent: function () { for (var p = this.parentNode; p && p.nodeType === 1; p = p.parentNode) if (p === doc.body || L.styleOf(p).position) return p; return null; },
-    scrollTop: [function () { return this.__top || 0; }, function (v) { hide(this, '__top', Math.max(0, parseFloat(v) || 0)); touch(); fire(this, 'scroll'); }],
+    min: reflect('min'), max: reflect('max'), step: reflect('step'),
+    scrollTop: [function () { L.rect(this); return this.__top || 0; }, function (v) { hide(this, '__top', Math.max(0, parseFloat(v) || 0)); touch(); fire(this, 'scroll'); }],
     scrollLeft: [function () { return this.__left || 0; }, function (v) { hide(this, '__left', Math.max(0, parseFloat(v) || 0)); touch(); }],
     width: [function () { return this.localName === 'img' ? (this.isConnected && L.size(this, false, 'content')) || parseInt(this._attrs.width, 10) || this.naturalWidth || 0 : undefined; }, function (v) { setAttr(this, 'width', v); }],
     height: [function () { return this.localName === 'img' ? (this.isConnected && L.size(this, true, 'content')) || parseInt(this._attrs.height, 10) || this.naturalHeight || 0 : undefined; }, function (v) { setAttr(this, 'height', v); }],
@@ -594,6 +597,11 @@ class Tyrano
   var html = makeElement('html'), head = makeElement('head'), body = makeElement('body');
   html.childNodes.push(head, body); head.parentNode = body.parentNode = html; doc.childNodes.push(html); html.parentNode = doc;
   doc.head = head; doc.body = doc.activeElement = body;
+
+  // What the engine and its libraries know the browser by.
+  var agent = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+  g.navigator.userAgent = agent; g.navigator.appVersion = agent.slice(8); g.navigator.vendor = 'Google Inc.'; g.navigator.platform = 'Linux x86_64'; g.navigator.appName = 'Netscape';
+  g.navigator.language = 'ja'; g.navigator.languages = ['ja'];
 
   // ---- the window ---------------------------------------------------------
   ['addEventListener', 'removeEventListener', 'dispatchEvent'].forEach(function (k) { g[k] = EventTarget.prototype[k]; });
