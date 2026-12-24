@@ -920,10 +920,24 @@
         return null;
       }
 
+      // TyranoScript: a tyrano/tyrano.js engine beside an index.html at the
+      // project root (the same markers main.cxx uses).
+      function findTyranoPrefix(files) {
+        var names = files.map(function (f) { return f.name.toLowerCase(); });
+        for (var k = 0; k < names.length; k++) {
+          var hit = names[k].match(/(^|\/)tyrano\/tyrano\.js$/);
+          if (!hit) continue;
+          var root = names[k].slice(0, hit.index + hit[1].length);
+          if (names.indexOf(root + 'index.html') >= 0) return files[k].name.slice(0, root.length);
+        }
+        return null;
+      }
+
       async function mountAndStart(files) {
         var prefix = findRootPrefix(files);
+        if (prefix === null) prefix = findTyranoPrefix(files);
         if (prefix === null) {
-          throw new Error('No RPG_RT.ldb, Game.ini, game.rmu2uproject, js/rpg_core.js, js/rmmz_core.js, Data/BasicData/Game.dat, game/*.rpy or PLAYER.DAT in the archive — is this an RPG Maker 2000/2003, XP/VX, U2U, MV/MZ, WOLF RPG Editor, Ren\'Py or RPG Tsukuru Dante98 project?');
+          throw new Error('No RPG_RT.ldb, Game.ini, game.rmu2uproject, js/rpg_core.js, js/rmmz_core.js, Data/BasicData/Game.dat, game/*.rpy, tyrano/tyrano.js or PLAYER.DAT in the archive — is this an RPG Maker 2000/2003, XP/VX, U2U, MV/MZ, WOLF RPG Editor, Ren\'Py, TyranoScript or RPG Tsukuru Dante98 project?');
         }
         var FS = Module.FS;
         restoring = true;

@@ -63,8 +63,15 @@ fetch() {
     # A stalled connection never fails on its own, so --retry alone would hang
     # until the CI step's timeout. Abort when the transfer drops below 1 KiB/s
     # for 30s, so the retry actually runs.
+    # --retry-all-errors + an explicit --retry-connrefused: curl's default
+    # retry set covers transient connection errors but not HTTP 429, which
+    # raw.githubusercontent.com hands out under load; a rate-limited fetch
+    # failed the whole wasm job before this (2026-12-24). The checksum
+    # below still gates what lands in $dest, so retrying a bad download
+    # can only ever waste time, never install it.
     curl -fsSL --connect-timeout 15 --speed-limit 1024 --speed-time 30 \
-        --retry 3 --retry-delay 2 -o "$out.part" "$(proxied_url "$base/$name")"
+        --retry 5 --retry-delay 5 --retry-max-time 120 --retry-all-errors \
+        -o "$out.part" "$(proxied_url "$base/$name")"
 
     if ! echo "$want  $out.part" | sha256sum -c --status; then
         echo "default font: checksum mismatch for $name" >&2

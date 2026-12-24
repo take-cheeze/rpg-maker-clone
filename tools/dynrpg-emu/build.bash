@@ -31,5 +31,5 @@ objects=()
 for table in "${tables[@]}"; do objects+=("${table%.c}.o"); done
 
 "${CXX:-g++}" -std=c++17 -O2 -Wall -Wextra -I"$core" -o "$out/${EMU_NAME:-dynrpg-emu}" \
-  "${EMU_MAIN:-$src/host.cpp}" "$src/machine.cpp" "$src/runtime.cpp" \
+  "${EMU_MAIN:-$src/host.cpp}" "$src/machine.cpp" "$src/runtime.cpp" "$src/runtime_more.cpp" \
   "$out/core.o" "$out/fpu.o" "${objects[@]}" -lm
