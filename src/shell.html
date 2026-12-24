@@ -1273,6 +1273,14 @@
           if (probe && probe.ok) {
             src = 'asyncify/' + src;
             Module.locateFile = function (path) { return /^index\./.test(path) ? 'asyncify/' + path : path; };
+            // Published in two halves: whole, it is over Cloudflare Pages' 25 MiB per-file limit.
+            var halves = await Promise.all([0, 1].map(function (i) { return fetch('asyncify/index.' + i + '.wasm'); }));
+            if (halves.every(function (half) { return half.ok; })) {
+              var parts = await Promise.all(halves.map(function (half) { return half.arrayBuffer(); }));
+              Module.wasmBinary = new Uint8Array(parts[0].byteLength + parts[1].byteLength);
+              Module.wasmBinary.set(new Uint8Array(parts[0]));
+              Module.wasmBinary.set(new Uint8Array(parts[1]), parts[0].byteLength);
+            }
           }
         }
         var script = document.createElement('script');
