@@ -181,6 +181,29 @@ class MV
       input_map.select { |key, _| RGSS::Input.press?(key) }.values
     end
 
+    # Hand this frame's input to the page (__mv_input, mvpage.cxx). Keys reach
+    # the game as the browser's events, so it applies its own Input.keyMapper and
+    # its plugins hear every key. What the engine alone knows (a pad, touch, a
+    # terminal, the test probes) is held in Input._currentState instead. The
+    # pointer arrives as mouse events too, once the game listens for them; until
+    # then .touch_bridge_js feeds TouchInput directly. Shared with MZ.
+    def sync_input
+      x = RGSS::Input.mouse_x
+      y = RGSS::Input.mouse_y
+      left = RGSS::Input.mouse_pressed? ? true : false
+      names = pressed_buttons.map { |b| "'#{b}'" }.join(",")
+      heard = MV::JS.eval(
+        "__mv_input([#{names}], #{x.to_i}, #{y.to_i}, #{left}, " \
+        "#{RGSS::Input.scroll_y.to_i})"
+      )
+      MV::JS.eval(touch_bridge_js(x, y, left)) unless heard
+    end
+
+    # Whether the game has closed its window ("Exit" plugins do).
+    def closed?
+      MV::JS.eval("__mv_closed") == true
+    end
+
     # The RGSS::Input direction key the movement probe holds on a given frame.
     # Split out so the cycling is unit-testable without a booted game.
     def move_probe_dir(frame)
@@ -445,7 +468,7 @@ class MV
     end
 
     boot # M2/M3: create the JS host, install host globals, eval CORE_SCRIPTS
-    loop { main_loop }
+    main_loop until self.class.closed?
   rescue RGSS::Timeout
     # The engine raises this to unwind the run loop cleanly (e.g. --timeout_ms).
   end
@@ -463,9 +486,9 @@ class MV
     # #start, so boot the game lazily on the first frame. Native runs boot via
     # #start, which sets @booted, so this is a no-op there.
     boot unless @booted
+    return if self.class.closed? # the browser goes on calling
 
     sync_input # M5: push RGSS input into MV's Input before the scene updates
-    sync_touch # M5: push RGSS mouse into MV's TouchInput before the scene update
     pump_frame # M3: run the rAF/timer queue for one frame
     pump_audio # M5: drain MV's queued audio ops into RGSS::Audio
     log_scene_transition # trace boot progress (Scene_Boot -> Scene_Title -> ...)
@@ -484,40 +507,11 @@ class MV
 
   private
 
-  # Bridge the engine's input to MV. MV reads keyboard state from
-  # `Input._currentState`, which its browser build fills from DOM key events we
-  # don't deliver; instead, each frame we set it directly from RGSS::Input (fed
-  # by the SDL/terminal backends). MV's own `Input.update` — which it calls
-  # during the scene update in `pump_frame` — turns this into the
-  # triggered/pressed/repeat state the scenes query, so navigation, confirm and
-  # cancel work. Runs before `pump_frame` so the state is in place when MV
-  # reads it. No-op until the engine (and thus `Input`) has loaded.
+  # Hand this frame's input to the game before its scene updates; see .sync_input.
   def sync_input
-    buttons = self.class.pressed_buttons
-    assigns = buttons.map { |b| "c['#{b}']=true;" }.join
-    MV::JS.eval(
-      "(function(){ if (typeof Input === 'undefined' || !Input._currentState) " \
-      "return; var c = Input._currentState; for (var k in c) c[k] = false; " \
-      "#{assigns} })();"
-    )
+    self.class.sync_input
   rescue StandardError => e
     $stderr.puts "[MV] input sync error: #{e.message}"
-  end
-
-  # Bridge the pointer to MV's TouchInput (menu/title clicking). RGSS::Input,
-  # fed by the SDL backend, exposes the current pointer position and button;
-  # push a sample into TouchInput each frame before the scene updates (see
-  # MV.touch_bridge_js). No-op until the engine (and thus TouchInput) has loaded,
-  # and inert under backends with no mouse (the state stays at the origin,
-  # unpressed).
-  def sync_touch
-    MV::JS.eval(
-      self.class.touch_bridge_js(
-        RGSS::Input.mouse_x, RGSS::Input.mouse_y, RGSS::Input.mouse_pressed?
-      )
-    )
-  rescue StandardError => e
-    $stderr.puts "[MV] touch sync error: #{e.message}"
   end
 
   # Drain the audio ops MV queued this frame (see AUDIO_BRIDGE_JS) and play them
@@ -979,6 +973,7 @@ class MV
     # since the process is not chdir'd into it.
     MV::JS.base_dir = @game_dir
     create_screen
+    @patched = false
     boot_scripts.each do |script|
       path = "#{@game_dir}/#{script}"
       next unless File.exist?(path)
@@ -992,7 +987,27 @@ class MV
         # throws under our host) can't take down the whole boot.
         $stderr.puts "[MV] error loading #{script}: #{e.message}"
       end
+      run_plugins if MV::JS.eval("__mv_scriptsPending()")
     end
+    patch_engine
+    # In a browser the page-load event calls the entry point, which the game's
+    # main.js puts on window.onload: SceneManager.run(Scene_Boot) starts it.
+    MV::JS.eval("__mv_pageLoaded()")
+  end
+
+  # Run the scripts the last one put into the page: main.js does that with the
+  # game's plugins, through PluginManager. What the host replaces in the engine
+  # is replaced before them, so that a plugin wraps that and is not undone.
+  def run_plugins
+    patch_engine
+    MV::JS.eval("__mv_nodeGlobals(); __mv_runScripts()")
+  end
+
+  # Fit the engine's own scripts, once they are all loaded, to this host.
+  def patch_engine
+    return if @patched
+
+    @patched = true
     # iphone-inline-video exposes makeVideoPlayableInline, which MV calls from
     # Graphics._createVideo. If that library was absent or threw before defining
     # it, install a no-op so video creation doesn't later crash — we have no
@@ -1027,16 +1042,6 @@ class MV
     MV::JS.eval(AUDIO_BRIDGE_JS)
     self.class.maybe_enable_audio_decryption(@game_dir)
 
-    # MV registers its entry point on window.onload (see the game's main.js);
-    # in a browser the page-load event calls it. Fire it now that every script
-    # is loaded, which runs SceneManager.run(Scene_Boot) and starts the game.
-    # Guard it like the browser does — a throw here is logged, not fatal — so
-    # the run loop still starts and later frames can surface the real problem.
-    begin
-      MV::JS.eval("if (typeof window.onload === 'function') { window.onload(); }")
-    rescue StandardError => e
-      $stderr.puts "[MV] error in window.onload: #{e.message}"
-    end
   end
 
   # The scripts to evaluate, in order. Prefer the game's own index.html — the

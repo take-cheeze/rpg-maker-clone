@@ -1164,7 +1164,7 @@ class MZ
       warn_runtime_pending
       return
     end
-    loop { main_loop }
+    main_loop until MV.closed?
   rescue RGSS::Timeout
     # The engine raises this to unwind the run loop cleanly (e.g. --timeout_ms).
   rescue StandardError => e
@@ -1183,9 +1183,9 @@ class MZ
     # Under Emscripten main_loop is called without #start; boot lazily once.
     boot unless @booted
     return if @boot_scene.nil? || @boot_scene.empty?
+    return if MV.closed? # the browser goes on calling
 
     sync_input # push RGSS input into MZ's Input before the scene updates
-    sync_touch # push RGSS mouse into MZ's TouchInput before the scene update
     pump_frame # advance MZ one frame: its own rAF loop updates and renders
     pump_audio # drain the ops rmmz's AudioManager queued into RGSS::Audio
     @scene = scene_name # read once a frame; the probes below all consult it
@@ -1333,34 +1333,12 @@ class MZ
     $stderr.puts "[MZ-SCENE] #{name}"
   end
 
-  # Push the engine's held keys (RGSS::Input) into MZ's `Input._currentState`
-  # before the scene updates, so SceneManager.update sees them. rmmz's Input has
-  # the same virtual-button names and `_currentState` shape as rmmv, so the key
-  # map and injection are shared with MV (MV.pressed_buttons reads only
-  # RGSS::Input). Mirrors MV#sync_input.
+  # Hand this frame's input to the game before its scene updates; shared with MV
+  # (MV.sync_input), since rmmz's Input and TouchInput listen for the same events.
   def sync_input
-    assigns = MV.pressed_buttons.map { |b| "c['#{b}']=true;" }.join
-    MV::JS.eval(
-      "(function(){ if (typeof Input === 'undefined' || !Input._currentState) " \
-      "return; var c = Input._currentState; for (var k in c) c[k] = false; " \
-      "#{assigns} })();"
-    )
+    MV.sync_input
   rescue StandardError => e
     $stderr.puts "[MZ] input sync error: #{e.message}"
-  end
-
-  # Push a pointer sample (mouse x/y + left button) into MZ's TouchInput before
-  # the scene updates, so menu/map clicks work. rmmz's TouchInput takes the same
-  # `_newState` edges as rmmv, so the bridge JS is shared with MV. Mirrors
-  # MV#sync_touch.
-  def sync_touch
-    MV::JS.eval(
-      MV.touch_bridge_js(
-        RGSS::Input.mouse_x, RGSS::Input.mouse_y, RGSS::Input.mouse_pressed?
-      )
-    )
-  rescue StandardError => e
-    $stderr.puts "[MZ] touch sync error: #{e.message}"
   end
 
   # Whether --mz_new_game was requested (a launcher constant set by main.cxx).
@@ -2764,6 +2742,14 @@ class MZ
     # EFFEKSEER_SHIM_JS) before Graphics.initialize runs -- SceneManager.run
     # below is what calls it, via Graphics._createEffekseerContext.
     MV::JS.eval(self.class.effekseer_shim_js)
+
+    # main.js, which does this in a browser, is not run (see CORE_SCRIPTS). After
+    # what the host replaces, so that a plugin wraps that and is not undone.
+    MV::JS.eval(
+      "if (typeof PluginManager !== 'undefined' && " \
+      "typeof $plugins !== 'undefined') PluginManager.setup($plugins); " \
+      "__mv_nodeGlobals(); __mv_runScripts(); __mv_pageLoaded();"
+    )
 
     # Replace catchException so a boot error is captured (not swallowed) and run
     # the boot. `SceneManager.run` starts PIXI's ticker and returns; the scene is
