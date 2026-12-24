@@ -267,6 +267,11 @@ void sdl_display_set_resolution(int32_t width, int32_t height) {
   rgss_own_set_size(g_display, width, height, g_strip.data(), g_strip.size());
 #ifndef __ANDROID__
   SDL_SetWindowSize(g_window, width * g_zoom, height * g_zoom);
+#ifndef __EMSCRIPTEN__
+  // It grows from its corner, which can put the far side off the screen.
+  SDL_SetWindowPosition(g_window, SDL_WINDOWPOS_CENTERED,
+                        SDL_WINDOWPOS_CENTERED);
+#endif
 #endif
 }
 
