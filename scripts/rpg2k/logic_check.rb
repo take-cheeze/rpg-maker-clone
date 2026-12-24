@@ -24935,10 +24935,11 @@ end
 # ---- The Maniac Patch (Game::Maniac, docs/maniac-patch.md) ----
 
 # Runs [code, params, indent, string] commands as a game made for the patch.
-def maniac_run(st, *cmds)
+def maniac_run(st, *cmds, map: nil)
   Game::Maniac.active = true
   st.variables.widen
   it = Game::Interpreter.new(st)
+  it.map_info = map if map
   it.start(cmds.map { |code, params, indent, text| LCF::EventCommand.build(code, indent || 0, text || '', params) })
   it.update
   it
@@ -25144,6 +25145,92 @@ check 'Maniac Patch: modes on stock commands, a wait in frames, pictures and com
   [0, 30, 0, 0, 0, 77].each_with_index { |v, i| st.variables[20 + i] = v }
   maniac_run(st, [3019, [0, 10220, 20, 6]])
   eq 77, st.variables[30]
+end
+
+# A map whose pictures are all 40 by 20.
+class ManiacMap
+  Image = Struct.new(:width, :height)
+  def maniac_picture_source(_pic, _toned); Image.new(40, 20) end
+  def maniac_skin(_name); nil end
+  def maniac_new_image_key; 'own' end
+  def camera_position(*); [100, 50] end
+end
+
+check 'Maniac Patch: pictures by a corner, blended, flipped, at an angle, with a height and from a sheet' do
+  st = party_state(rpg2003: true)
+  map = ManiacMap.new
+  show = [3, 0x100, 50, 60, 0, 200, 0, 1, 100, 100, 100, 100, 3, 90, 0x3200, 2, 0, 0, 0, 0, 16, 0, 0, 0, 0, 0, 0, 0, 0,
+          1, 0, 50]
+  maniac_run(st, [11110, show, 0, 'a'], map: map)
+  pic = st.pictures[3]
+  eq [70, 70, 200, 50], [pic.x, pic.y, pic.zoom, pic.zoom_y], 'its top left, by the size unzoomed'
+  eq [2, true, true, 45, false], [pic.blend, pic.flip_x, pic.flip_y, pic.angle, pic.stays]
+  show[4] = 256
+  maniac_run(st, [11110, show, 0, 'a'], map: map)
+  eq [90, 65], [st.pictures[3].x, st.pictures[3].y], 'by the size drawn'
+
+  # Moved over 2 frames, keeping the blend but neither the angle nor the flips.
+  maniac_run(st, [11120, [3, 0, 10, 20, 0, 100, 0, 0, 100, 100, 100, 100, 0, 0, -2, 16, 0, 0, 100, 0, 16]], map: map)
+  pic = st.pictures[3]
+  eq [2, false, 0], [pic.blend, pic.flip_x, pic.angle]
+  st.update_pictures
+  eq [50, 150, 75], [pic.x, pic.zoom, pic.zoom_y]
+  st.update_pictures
+  eq [10, 100, 100], [pic.x, pic.zoom, pic.zoom_y]
+
+  # Two cells of a 4 by 2 sheet, 3 frames each, once.
+  sheet = [900, 0, 0, 0, 0, 100, 0, 0, 100, 100, 100, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 2, 3, 3, 1, 0, 0, 0, 0, 0, 5, 6]
+  maniac_run(st, [11110, sheet, 0, 'b'], map: map)
+  pic = st.pictures[900]
+  eq [[0, 10, 10, 10], true], [Game::Maniac.cell_rect(pic, 40, 20), pic.stays]
+  3.times { st.update_pictures }
+  eq [10, 10, 10, 10], Game::Maniac.cell_rect(pic, 40, 20)
+  3.times { st.update_pictures }
+  ok !pic.shown?, 'gone after the last cell'
+end
+
+check 'Maniac Patch: string pictures, facts about pictures, and their numbers' do
+  st = party_state(rpg2003: true)
+  map = ManiacMap.new
+  st.strings[39] = 'skin'
+  st.variables[7] = 12
+  text = "\x01Hi\\v[7]\nyou\x02aG\x01"
+  drawn = []
+  real = Game::Maniac.method(:draw_string_picture)
+  Game::Maniac.define_singleton_method(:draw_string_picture) do |_map, spec, _skin|
+    drawn << spec
+    ManiacMap::Image.new(16, 12)
+  end
+  begin
+    maniac_run(st, [3007, [1 << 24, 4, 10, 20, 100, 0, 100, 100, 100, 100, 0, 0, 1, 0x4100, 4 << 16, 0, 0, 1, 0, 0, 12, 1]
+                         .tap { |p| p[0] = 1 << 24 }, 0, text], map: map)
+  ensure
+    Game::Maniac.define_singleton_method(:draw_string_picture, real)
+  end
+  spec = drawn.first
+  eq ["Hi\\v[7]\nyou", 'skin', 1, true, false, 4],
+     [spec.text, spec.skin, spec.back, spec.frame, spec.shadow, spec.leading]
+  pic = st.pictures[4]
+  eq [30, 30, 1], [pic.x, pic.y, pic.blend], 'by its top left'
+  maniac_run(st, [3008, [0, 1, 1, 4, 31, 32, 33, 34]], map: map)
+  eq [10, 20, 40, 20], (31..34).map { |i| st.variables[i] }
+  maniac_run(st, [3017, [0, 0, 4, 1, 9]], map: map)
+  eq [nil, 9], [st.pictures[4], st.pictures[9].id]
+  maniac_run(st, [11110, [8, 0, 1, 1, 0, 100, 0, 0, 100, 100, 100, 100, 0, 0, 0, 0], 0, 'c'], map: map)
+  maniac_run(st, [3017, [1, 0, 8, 1, 9]], map: map)
+  eq ['', 'c'], [st.pictures[8].name, st.pictures[9].name], 'swapped'
+end
+
+check 'Maniac Patch: the camera by pixels' do
+  st = party_state(rpg2003: true)
+  map = ManiacMap.new
+  it = maniac_run(st, [11060, [5, 0, 30, -6, 1, 1]], map: map)
+  eq :screen, it.wait_kind
+  6.times { st.screen.update }
+  eq [[30, -6], false], [st.screen.pan_offset, st.screen.panning?]
+  maniac_run(st, [11060, [7, 0, 110, 40, 0, 1]], map: map)
+  6.times { st.screen.update }
+  eq [40, -16], st.screen.pan_offset, 'to a place, from the view at 100, 50'
 end
 
 check 'Maniac Patch: its first command switches the patch on in a game not known for it' do

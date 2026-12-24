@@ -90,7 +90,7 @@ REWRITES = {
         expect_lines: 11, digest: '16eb94c7cf38c6f0' },
       { first: '    def update_pan',
         last: '    end', # def update_pan's own `end`
-        expect_lines: 4, digest: '0c595eb653ed0d7d' },
+        expect_lines: 4, digest: 'cf754f7c739d3a9c' },
       { first: '    def finish_move',
         last: '    end', # def finish_move's own `end`
         expect_lines: 4, digest: '0c563b19a2c5db0b' },
@@ -141,7 +141,7 @@ REWRITES = {
 ' }, # zoom_rect
       { old: '      update_pan
 ',
-        new: '      (@pan_x = approach(@pan_x, @pan_tx, @pan_step); @pan_y = approach(@pan_y, @pan_ty, @pan_step))
+        new: '      (@pan_x = approach(@pan_x, @pan_tx, @pan_step); @pan_y = approach(@pan_y, @pan_ty, @pan_step_y))
 ' }, # update_pan
       { old: '      finish_move if @frames == 0
 ',

@@ -325,6 +325,7 @@ module Game
       when 11130 then maniac_erase_picture(cmd)
       when 11910 then maniac_system_function(cmd)
       when 11930 then maniac_restrict(cmd)
+      when 11060 then maniac_pan(cmd)
       when 10710
         cmd.param(0) == 2 ? maniac_rewrite(cmd, 0 => 0, 1 => variables[variables[cmd.param(1)]]) : cmd
       else
@@ -747,8 +748,6 @@ module Game
       modes = cmd.param(17)
       changes = { 0 => maniac_param(cmd, 0, 17), 5 => maniac_param(cmd, 5, 20), 6 => maniac_param(cmd, 6, 21) }
       maniac_picture_tone(cmd, changes)
-      Game::Maniac.warn_once('a picture sheet') if cmd.param(22) != 0
-      maniac_picture_look(cmd, cmd.param(14))
       name = maniac_string(maniac_nibble(modes, 2), cmd.param(30), cmd.string)
       digits = cmd.param(18)
       if digits > 0 && cmd.param(19) > 0
@@ -759,6 +758,8 @@ module Game
       end
       changes[1] = maniac_picture_position(cmd, changes)
       changes[4] = cmd.param(4) & 1
+      return maniac_show_look(cmd, changes, name) if maniac_looks?(cmd, changes)
+
       maniac_rewrite(cmd, changes, name)
     end
 
@@ -767,7 +768,6 @@ module Game
       id = maniac_param(cmd, 0, 17)
       changes = { 0 => id, 5 => maniac_param(cmd, 5, 20), 6 => maniac_param(cmd, 6, 21) }
       maniac_picture_tone(cmd, changes)
-      maniac_picture_look(cmd, cmd.param(16))
       changes[1] = maniac_picture_position(cmd, changes)
       pic = @state.pictures[id]
       if pic && flags & 2 != 0
@@ -784,12 +784,21 @@ module Game
       end
       changes[15] = flags & 1
       time = maniac_param(cmd, 14, 17, 2)
+      frames = time >= 0 ? time * FRAMES_PER_TENTH : -time
+      frames = pic.frames_left if pic && flags & 64 != 0
+      maniac_move_look(cmd, id, frames)
+      pic = @state.pictures[id]
+      if pic && cmd.param(1) >> 8 != 0 && flags & 2 == 0
+        high = maniac_zoom_y(cmd, 20, 18) || changes[5]
+        dx, dy = maniac_origin(pic, cmd.param(1) >> 8, flags & 256 != 0, changes[5], high)
+        changes[2] += dx
+        changes[3] += dy
+      end
       return maniac_rewrite(cmd, changes.merge(14 => time)) if time >= 0 && flags & 64 == 0
 
       # A time in frames: the stock command counts tenths of a second.
       return nil if block_pending_picture_command || pic.nil?
 
-      frames = flags & 64 == 0 ? -time : pic.frames_left
       @state.move_picture(id, changes[2], changes[3], changes[5], trans_to_opacity(changes[6]), changes[8] || cmd.param(8),
                           changes[9] || cmd.param(9), changes[10] || cmd.param(10), changes[11] || cmd.param(11), frames)
       return nil if changes[15] == 0
@@ -811,14 +820,7 @@ module Game
       mode = cmd.param(1) & 255
       changes[2] = maniac_value(mode, cmd.param(2))
       changes[3] = maniac_value(mode, cmd.param(3))
-      Game::Maniac.warn_once('a picture placed by a corner or side') if cmd.param(1) >> 8 != 0
       0
-    end
-
-    def maniac_picture_look(cmd, bits)
-      Game::Maniac.warn_once('a blended picture') if bits & 0x300 != 0
-      Game::Maniac.warn_once('a flipped picture') if bits & 0x3000 != 0
-      Game::Maniac.warn_once('a picture at an angle') if cmd.param(12) == 3
     end
 
     def maniac_erase_picture(cmd)
@@ -834,7 +836,7 @@ module Game
       when 4 then a = b = variables[variables[a]]
       else
         a = 1
-        b = Game::State::MAX_PICTURE_ID
+        b = Game::Maniac::MAX_PICTURE_ID
       end
       return nil if block_pending_picture_command
 
@@ -880,11 +882,15 @@ module Game
       when 3005
         variables[cmd.param(0)] = RGSS::Input.mouse_x if cmd.param(0) > 0
         variables[cmd.param(1)] = RGSS::Input.mouse_y if cmd.param(1) > 0
+      when 3007 then maniac_string_picture(cmd)
+      when 3008 then maniac_picture_info(cmd)
       when 3013 then maniac_array(cmd)
       when 3014 then maniac_keys(cmd)
+      when 3017 then maniac_renumber_pictures(cmd)
       when 3019 then return maniac_call_command(cmd)
       when 3020 then maniac_control_strings(cmd)
       when 3021 then maniac_game_info(cmd)
+      when 3025 then maniac_edit_picture(cmd)
       else Game::Maniac.warn_once("event command #{cmd.code}")
       end
       nil
@@ -970,32 +976,24 @@ module Game
       order
     end
 
-    # Letters, digits, arrows, Enter, Shift, Ctrl, Alt, Space and the mouse, as far as the engine's own keys tell.
-    MANIAC_KEYS = { 36 => :LEFT, 37 => :UP, 38 => :RIGHT, 39 => :DOWN, 40 => :C, 41 => :SHIFT, 42 => :CTRL,
-                    43 => :ALT }.freeze
-    # The same by Windows' key numbers.
-    MANIAC_KEY_CODES = { 13 => :C, 16 => :SHIFT, 17 => :CTRL, 18 => :ALT, 27 => :B, 32 => :C, 37 => :LEFT, 38 => :UP,
-                         39 => :RIGHT, 40 => :DOWN, 116 => :F5, 117 => :F6, 118 => :F7, 119 => :F8,
-                         120 => :F9 }.freeze
+    # Windows' key numbers in the order function 0 gives them: letters, digits, arrows, Enter, Shift, Ctrl, Alt, Space
+    # and the mouse's buttons. The wheel's two places after them are never set.
+    MANIAC_KEYS = ((65..90).to_a + (48..57).to_a + [37, 38, 39, 40, 13, 16, 17, 18, 32, 1, 2, 4]).freeze
+
+    def maniac_key(code)
+      # nil until the window has seen a key, as in a terminal: the mouse is known all the same.
+      return RGSS::Input.mouse_pressed? ? 1 : 0 if code == 1
+
+      ((RGSS._vkey(code, false) || 0) & 1)
+    end
 
     def maniac_keys(cmd)
       first = cmd.param(1)
       return if first < 1
 
       case cmd.param(0)
-      when 0, 1
-        values = Array.new(50, 0)
-        (0..9).each { |i| values[26 + i] = RGSS::Input.press?(:"N#{i}") ? 1 : 0 }
-        MANIAC_KEYS.each { |i, key| values[i] = RGSS::Input.press?(key) ? 1 : 0 }
-        values[45] = 1 if RGSS::Input.mouse_pressed?
-        maniac_store(first, values)
-        Game::Maniac.warn_once('reading letter keys')
-      when 2
-        code = maniac_param(cmd, 3, 2)
-        key = MANIAC_KEY_CODES[code]
-        key = :"N#{code - 48}" if code >= 48 && code <= 57
-        Game::Maniac.warn_once("reading key #{code}") unless key || code == 1
-        variables[first] = (key ? RGSS::Input.press?(key) : code == 1 && RGSS::Input.mouse_pressed?) ? 1 : 0
+      when 0, 1 then maniac_store(first, MANIAC_KEYS.map { |code| maniac_key(code) } + [0, 0])
+      when 2 then variables[first] = maniac_key(maniac_param(cmd, 3, 2))
       when 3 then maniac_store(first, Array.new(16, 0)) # no joypad of its own: it acts as the keys
       else Game::Maniac.warn_once('reading or setting joypad buttons')
       end
@@ -1262,6 +1260,606 @@ module Game
         @state.strings[cmd.param(4)] = line.join
       else Game::Maniac.warn_once("text operation #{op}")
       end
+    end
+  end
+end
+
+# ---- Pictures as the patch draws them -------------------------------------------------------------------------------
+module Game
+  module Maniac
+    MAX_PICTURE_ID = 1000
+
+    # A picture with what only the patch gives one: a height of its own, blending, flips, an angle, cells of a sheet,
+    # and an image that is not a file's (a string picture, or one whose pixels were edited).
+    class LookPicture < Game::Picture
+      # blend: 0 normal, 1 multiply, 2 add, 3 overlay. angle: degrees, clockwise. image: a Bitmap in place of the file's.
+      attr_accessor :blend, :flip_x, :flip_y, :angle, :image, :image_key
+      # sheet: [columns, rows, 0 one cell / 2 all / 3 some, cell or frames per cell, once, first, last], or nil.
+      attr_accessor :sheet, :stays
+
+      # +pic+ as a picture of this kind (itself, if it is one).
+      def self.of(pic)
+        return pic if pic.is_a?(LookPicture)
+
+        new(pic.id, name: pic.name, x: pic.x, y: pic.y, zoom: pic.zoom, opacity: pic.opacity, red: pic.red,
+                    green: pic.green, blue: pic.blue, saturation: pic.saturation, fixed_to_map: pic.fixed_to_map,
+                    use_transparent_color: pic.use_transparent_color)
+      end
+
+      def initialize(id, opts = {})
+        super
+        @blend = 0
+        @angle = 0
+        @flip_x = false
+        @flip_y = false
+        @image = nil
+        @image_key = nil
+        @sheet = nil
+        @stays = false
+        @age = 0
+        @high = nil
+        @high_to = nil
+      end
+
+      # The height's percentage: the width's, until it gets its own.
+      def zoom_y; @high.nil? ? zoom : Game::Picture.unfix(@high) end
+
+      # Sets the height's percentage (nil: as the width), over the move that starts next.
+      def zoom_y=(percent)
+        @high = percent.nil? ? nil : Game::Picture.fix(percent)
+        @high_to = nil
+      end
+
+      def move_zoom_y(percent, frames)
+        from = @high.nil? ? Game::Picture.fix(zoom) : @high
+        to = Game::Picture.fix(percent)
+        @high = frames > 0 ? from : to
+        @high_to = frames > 0 ? to : nil
+      end
+
+      def update
+        unless @high_to.nil?
+          @high = step(@high, @high_to) if moving?
+          @high_to = nil if @frames <= 1
+        end
+        super
+        @age += 1
+        s = @sheet
+        # A sheet that plays once is gone after its last cell.
+        erase! if s && s[2] >= 2 && s[4] && @age >= cells * frames_per_cell
+      end
+
+      # The cell a sheet shows, from 0.
+      def cell
+        s = @sheet
+        return 0 if s.nil?
+        return s[3] - 1 if s[2] < 2
+
+        first_cell + @age / frames_per_cell % cells
+      end
+
+      private
+
+      def first_cell; @sheet[2] == 3 ? @sheet[5] - 1 : 0 end
+
+      def cells
+        n = @sheet[2] == 3 ? @sheet[6] - @sheet[5] + 1 : @sheet[0] * @sheet[1]
+        n < 1 ? 1 : n
+      end
+
+      def frames_per_cell; @sheet[3] < 1 ? 1 : @sheet[3] end
+    end
+
+    # One sprite for each picture. It takes the place of the map's single picture bitmap while a LookPicture shows,
+    # so that blending reaches the map below and pictures still lie over each other by number.
+    class PictureLayer
+      BLENDS = [0, 8, 1, 9].freeze # the sprites' numbers for LookPicture#blend
+
+      def initialize
+        @viewport = nil
+        @sprites = {}
+        @drawn = {}
+      end
+
+      # Draws +pics+; false when the map can draw them all itself.
+      def draw(scene, pics, cam_x, cam_y, shake)
+        any = false
+        pics.each_value { |p| any = true if p.is_a?(LookPicture) && p.shown? }
+        unless any
+          dispose unless @viewport.nil?
+          return false
+        end
+        if @viewport.nil?
+          @viewport = RGSS::Viewport.new(0, 0, RGSS::Graphics.width, RGSS::Graphics.height)
+          @viewport.z = 250
+        end
+        @viewport.visible = true
+        @sprites.keys.each { |id| drop(id) unless pics[id]&.shown? }
+        pics.each do |id, pic|
+          next unless pic.shown?
+
+          pic.fixed_to_map ? place(scene, id, pic, -cam_x, -cam_y) : place(scene, id, pic, -shake, 0)
+        end
+        true
+      end
+
+      def hide; @viewport.visible = false unless @viewport.nil? end
+
+      def dispose
+        @sprites.keys.each { |id| drop(id) }
+        @viewport.dispose unless @viewport.nil?
+        @viewport = nil
+      end
+
+      private
+
+      def drop(id)
+        @sprites.delete(id).dispose
+        @drawn.delete(id)
+      end
+
+      def place(scene, id, pic, dx, dy)
+        src = scene.maniac_picture_source(pic, true)
+        look = pic.is_a?(LookPicture) ? pic : nil
+        high = look.nil? ? pic.zoom : look.zoom_y
+        if src.nil? || pic.zoom <= 0 || high <= 0
+          drop(id) if @sprites.key?(id)
+          return
+        end
+        x, y, w, h = Maniac.cell_rect(pic, src.width, src.height)
+        turn = look.nil? ? 0 : look.angle
+        mirror = look.nil? ? false : look.flip_x
+        # The sprites mirror sideways only: upside down is that and half a turn.
+        if look && look.flip_y
+          turn += 180
+          mirror = !mirror
+        end
+        blend = look.nil? ? 0 : look.blend
+        now = [src, x, y, w, h, pic.x + dx, pic.y + dy, pic.zoom, high, pic.opacity, turn % 360, mirror, blend]
+        return if @drawn[id] == now
+
+        @drawn[id] = now
+        sprite = @sprites[id]
+        if sprite.nil?
+          sprite = @sprites[id] = RGSS::Sprite.new(@viewport)
+          sprite.z = id
+        end
+        sprite.bitmap = src unless sprite.bitmap.equal?(src)
+        sprite.src_rect = RGSS::Rect.new(x, y, w, h)
+        sprite.ox = w / 2
+        sprite.oy = h / 2
+        sprite.x = pic.x + dx
+        sprite.y = pic.y + dy
+        sprite.zoom_x = RGSS.unit * pic.zoom / 100
+        sprite.zoom_y = RGSS.unit * high / 100
+        sprite.angle = -(turn % 360)
+        sprite.mirror = mirror
+        sprite.blend_type = BLENDS[blend] || 0
+        sprite.opacity = pic.opacity
+      end
+    end
+
+    # A string picture's text and box, as command 3007 gives them.
+    class StringPicture
+      attr_reader :text, :skin, :width, :height, :leading, :back, :frame, :shadow, :padding
+
+      def initialize(text, skin, width, height, leading, back, frame, shadow, padding)
+        @text = text
+        @skin = skin
+        @width = width
+        @height = height
+        @leading = leading
+        @back = back
+        @frame = frame
+        @shadow = shadow
+        @padding = padding
+      end
+    end
+
+    class << self
+      # Whether the patch's own sprites show the pictures, so the map must not.
+      def draw_pictures(scene, pics, cam_x, cam_y, shake)
+        return false if !active? || pics.empty? && @layer.nil?
+
+        (@layer ||= PictureLayer.new).draw(scene, pics, cam_x, cam_y, shake)
+      end
+
+      def hide_pictures; @layer&.hide end
+
+      def dispose_pictures
+        @layer&.dispose
+        @layer = nil
+      end
+
+      # Pictures that a change of map leaves.
+      def lasting_pictures(pics)
+        active? ? pics.select { |_, p| p.is_a?(LookPicture) && p.stays } : {}
+      end
+
+      # The part of a +w+ by +h+ image that a picture shows: x, y, width, height.
+      def cell_rect(pic, w, h)
+        sheet = pic.is_a?(LookPicture) ? pic.sheet : nil
+        return [0, 0, w, h] if sheet.nil?
+
+        columns, rows = sheet
+        cw = w / columns
+        ch = h / rows
+        n = pic.cell % (columns * rows)
+        [n % columns * cw, n / columns * ch, cw, ch]
+      end
+
+      # Draws a StringPicture: its box from the System image +skin+, then its lines.
+      def draw_string_picture(scene, spec, skin)
+        font = RGSS::Bitmap.new(1, 1)
+        lines = spec.text.split("\n", -1).map { |line| scene.maniac_message_runs(line) }
+        widths = lines.map { |runs| runs.reduce(0) { |sum, run| sum + font.text_size(run[0]).width } }
+        pad = spec.padding ? 8 : 0
+        leading = 12 + spec.leading
+        w = spec.width > 0 ? spec.width : (widths.max || 0) + pad * 2
+        h = spec.height > 0 ? spec.height : lines.size * leading + pad * 2
+        bmp = RGSS::Bitmap.new(w < 1 ? 1 : w, h < 1 ? 1 : h)
+        draw_box(bmp, spec, skin) unless skin.nil?
+        lines.each_with_index do |runs, i|
+          x = pad
+          runs.each do |text, color|
+            y = pad + i * leading
+            if spec.shadow || skin.nil? || !Game::MessagePalette.valid?(color)
+              scene.maniac_draw_text(bmp, x, y, w - x, leading, text, skin, color)
+            else
+              cell = Game::MessagePalette::CELL
+              sx, sy = Game::MessagePalette.cell_origin(color)
+              bmp.blend_text(x, y, w - x, leading, text, skin, sx, sy, cell, cell, 0)
+            end
+            x += font.text_size(text).width
+          end
+        end
+        font.dispose
+        bmp
+      end
+
+      private
+
+      def draw_box(bmp, spec, skin)
+        w = bmp.width
+        h = bmp.height
+        if spec.back == 1
+          bmp.stretch_blt(bmp.rect, skin, RGSS::Rect.new(0, 0, 32, 32))
+        elsif spec.back == 2
+          (0..(h - 1) / 32).each { |r| (0..(w - 1) / 32).each { |c| bmp.blt(c * 32, r * 32, skin, RGSS::Rect.new(0, 0, 32, 32)) } }
+        end
+        return unless spec.frame && w >= 16 && h >= 16
+
+        part = ->(x, y, dw, dh, sx, sy, sw, sh) do
+          bmp.stretch_blt(RGSS::Rect.new(x, y, dw, dh), skin, RGSS::Rect.new(sx, sy, sw, sh)) if dw > 0 && dh > 0
+        end
+        part.call(8, 0, w - 16, 8, 40, 0, 16, 8)
+        part.call(8, h - 8, w - 16, 8, 40, 24, 16, 8)
+        part.call(0, 8, 8, h - 16, 32, 8, 8, 16)
+        part.call(w - 8, 8, 8, h - 16, 56, 8, 8, 16)
+        part.call(0, 0, 8, 8, 32, 0, 8, 8)
+        part.call(w - 8, 0, 8, 8, 56, 0, 8, 8)
+        part.call(0, h - 8, 8, 8, 32, 24, 8, 8)
+        part.call(w - 8, h - 8, 8, 8, 56, 24, 8, 8)
+      end
+    end
+  end
+
+  class Interpreter
+    # Where the middle of a picture lies from its origin, in halves of its size: centre, top left, bottom left, top
+    # right, bottom right, top, bottom, left, right.
+    MANIAC_ORIGINS = [[0, 0], [1, 1], [1, -1], [-1, 1], [-1, -1], [0, 1], [0, -1], [1, 0], [-1, 0]].freeze
+
+    # Show Picture with the patch's extras; +changes+ holds the plain parameters and +name+ the file.
+    def maniac_show_look(cmd, changes, name)
+      sheet = maniac_sheet(cmd)
+      bits = cmd.param(14)
+      id = changes[0]
+      high = maniac_zoom_y(cmd, 20, 31)
+      value = ->(i) { changes.key?(i) ? changes[i] : cmd.param(i) }
+      pic = Game::Maniac::LookPicture.new(id, name: name, x: changes[2], y: changes[3], zoom: changes[5],
+                                              opacity: trans_to_opacity(changes[6]),
+                                              use_transparent_color: param_on?(cmd, 7), fixed_to_map: changes[4] > 0,
+                                              red: value.call(8), green: value.call(9), blue: value.call(10),
+                                              saturation: value.call(11))
+      pic.sheet = sheet
+      pic.zoom_y = high
+      maniac_look(pic, bits)
+      pic.angle = maniac_angle(cmd, 13, 15, 16) if cmd.param(12) == 3
+      pic.stays = cmd.param_count >= 30 && cmd.param(29) & 1 == 0
+      maniac_put_picture(cmd, pic, changes[5])
+    end
+
+    # Moves +pic+ from the origin the command names to its middle, and shows it.
+    def maniac_put_picture(cmd, pic, zoom, origin = cmd.param(1) >> 8, zoomed = cmd.param(4) & 256 != 0)
+      return if pic.id < 1 || pic.id > Game::Maniac::MAX_PICTURE_ID || block_pending_picture_command
+
+      dx, dy = maniac_origin(pic, origin, zoomed, zoom, pic.zoom_y)
+      pic.move_to(pic.x + dx, pic.y + dy, pic.zoom, pic.opacity, pic.red, pic.green, pic.blue, pic.saturation, 0)
+      @state.pictures[pic.id] = pic
+      nil
+    end
+
+    # From an origin (0 centre .. 8 right) to the middle of the picture. Unless +zoomed+, by its size unzoomed.
+    def maniac_origin(pic, origin, zoomed, zoom, high)
+      side = MANIAC_ORIGINS[origin]
+      return [0, 0] if side.nil? || origin == 0
+
+      w, h = maniac_picture_size(pic)
+      if zoomed
+        w = w * zoom / 100
+        h = h * high / 100
+      end
+      [side[0] * w / 2, side[1] * h / 2]
+    end
+
+    # Width and height of what a picture shows, unzoomed.
+    def maniac_picture_size(pic)
+      info = map_info
+      src = info.respond_to?(:maniac_picture_source) ? info.maniac_picture_source(pic, false) : nil
+      src.nil? ? [0, 0] : Game::Maniac.cell_rect(pic, src.width, src.height)[2, 2]
+    end
+
+    def maniac_look(pic, bits)
+      pic.blend = (bits >> 8) & 3
+      pic.flip_x = bits & 0x1000 != 0
+      pic.flip_y = bits & 0x2000 != 0
+    end
+
+    def maniac_angle(cmd, power, divisor, modes)
+      by = maniac_param(cmd, divisor, modes, 1)
+      maniac_param(cmd, power, modes) / (by == 0 ? 1 : by)
+    end
+
+    # A separate height's percentage, or nil.
+    def maniac_zoom_y(cmd, modes, i)
+      m = cmd.param(modes)
+      m & 16 == 0 ? nil : maniac_value((m >> 5) & 15, cmd.param(i))
+    end
+
+    def maniac_sheet(cmd)
+      columns = cmd.param(22)
+      return nil if columns < 1
+
+      rows = cmd.param(23)
+      kind = cmd.param(24)
+      n = cmd.param(25)
+      n = variables[n] if kind == 1
+      [columns, rows < 1 ? 1 : rows, kind, n < 1 ? 1 : n, cmd.param(26) == 1,
+       maniac_param(cmd, 32, 17, 6), maniac_param(cmd, 33, 17, 7)]
+    end
+
+    # Whether Show Picture asks for more than the engine's own pictures have.
+    def maniac_looks?(cmd, changes)
+      cmd.param(22) > 0 || cmd.param(14) & 0x3300 != 0 || cmd.param(12) == 3 || cmd.param(20) & 16 != 0 ||
+        cmd.param(1) >> 8 != 0 || changes[0] > Game::State::MAX_PICTURE_ID ||
+        cmd.param_count >= 30 && cmd.param(29) & 1 == 0
+    end
+
+    # Move Picture's extras, on picture +id+ about to move for +frames+ frames.
+    def maniac_move_look(cmd, id, frames)
+      pic = @state.pictures[id]
+      return unless pic&.shown?
+
+      flags = cmd.param(15)
+      bits = cmd.param(16)
+      high = maniac_zoom_y(cmd, 20, 18)
+      unless pic.is_a?(Game::Maniac::LookPicture)
+        return if bits & 0x3300 == 0 && cmd.param(12) != 3 && high.nil?
+
+        pic = @state.pictures[id] = Game::Maniac::LookPicture.of(pic)
+      end
+      maniac_look(pic, (flags & 16 == 0 ? bits & 0x300 : pic.blend << 8) |
+                       (flags & 32 == 0 ? bits & 0x3000 : (pic.flip_x ? 0x1000 : 0) | (pic.flip_y ? 0x2000 : 0)))
+      if flags & 8 == 0
+        turn = cmd.param(12) == 3 ? maniac_angle(cmd, 13, 7, 4) : 0
+        pic.angle = flags & 2 == 0 ? turn : pic.angle + turn
+      end
+      pic.move_zoom_y(flags & 2 == 0 ? high : pic.zoom_y + high, frames) unless high.nil?
+    end
+
+    # ---- The patch's own picture commands ---------------------------------------------------------------------------
+
+    def maniac_string_picture(cmd)
+      modes = cmd.param(0)
+      box = cmd.param(13)
+      parts = maniac_text_parts(cmd)
+      Game::Maniac.warn_once('the font of a string picture') if parts[2] != '' || cmd.param(20) != 12 && cmd.param(20) != 0
+      size = maniac_nibble(modes, 4)
+      leading = (cmd.param(14) >> 16) & 255
+      spec = Game::Maniac::StringPicture.new(parts[0], parts[1], maniac_value(size, cmd.param(18)),
+                                             maniac_value(size, cmd.param(19)), leading, (box >> 8) & 15,
+                                             box & 0x1000 == 0, box & 0x4000 == 0, box & 0x10000 == 0)
+      info = map_info
+      return unless info.respond_to?(:maniac_skin)
+
+      place = maniac_nibble(modes, 1)
+      zoom = maniac_value(maniac_nibble(modes, 2), cmd.param(4))
+      pic = Game::Maniac::LookPicture.new(maniac_param(cmd, 1, 0), x: maniac_value(place, cmd.param(2)),
+                                                                   y: maniac_value(place, cmd.param(3)), zoom: zoom,
+                                                                   opacity: trans_to_opacity(maniac_param(cmd, 5, 0, 3)),
+                                                                   red: cmd.param(6), green: cmd.param(7),
+                                                                   blue: cmd.param(8), saturation: cmd.param(9),
+                                                                   fixed_to_map: box & 255 != 0)
+      skin = info.maniac_skin(spec.skin)
+      pic.image = Game::Maniac.draw_string_picture(info, spec, skin)
+      skin&.dispose unless spec.skin.empty?
+      pic.image_key = info.maniac_new_image_key
+      pic.zoom_y = maniac_value((modes >> 29) & 7, cmd.param(23)) if modes & (1 << 28) != 0
+      look = cmd.param(12)
+      maniac_look(pic, (look & 3) << 8 | (look & 16) << 8 | (look & 32) << 8)
+      pic.angle = cmd.param(11) / (cmd.param(21) == 0 ? 1 : cmd.param(21)) if cmd.param(10) == 3
+      pic.stays = cmd.param(17) & 1 == 0
+      maniac_put_picture(cmd, pic, zoom, maniac_nibble(modes, 6), false)
+    end
+
+    # The command string's three fields: text, window skin, font. Each starts with 1 (as written), 2 (a text variable)
+    # or 3 (one that a variable names).
+    def maniac_text_parts(cmd)
+      parts = []
+      Game::Maniac.chars(cmd.string).each do |c|
+        if c == "\x01" || c == "\x02" || c == "\x03" then parts << [c, '']
+        elsif !parts.empty? then parts.last[1] += c
+        end
+      end
+      Array.new(3) do |i|
+        kind, text = parts[i]
+        next text || '' if kind.nil? || kind == "\x01"
+
+        id = i == 0 ? cmd.param(22) : maniac_base32(text)
+        @state.strings[kind == "\x02" ? id : variables[id]].to_s
+      end
+    end
+
+    def maniac_base32(text)
+      n = 0
+      text.each_byte { |b| n = n * 32 + (b & 31) }
+      n
+    end
+
+    def maniac_picture_info(cmd)
+      modes = cmd.param(0)
+      pic = @state.pictures[maniac_param(cmd, 3, 0)]
+      pic = nil unless pic&.shown?
+      return maniac_read_pixels(cmd, pic) if cmd.param(1) == 3
+
+      values = [0, 0, 0, 0]
+      unless pic.nil?
+        w, h = maniac_picture_size(pic)
+        x = pic.x
+        y = pic.y
+        case cmd.param(1)
+        when 1 then w, h = w * pic.zoom / 100, h * maniac_height(pic) / 100
+        when 2
+          if pic.moving?
+            x = pic.finish_x.to_i
+            y = pic.finish_y.to_i
+            w = w * pic.finish_zoom.to_i / 100
+            h = h * pic.finish_zoom.to_i / 100
+          else
+            w, h = w * pic.zoom / 100, h * maniac_height(pic) / 100
+          end
+        end
+        values = case cmd.param(2)
+                 when 0 then [x, y, w, h]
+                 when 1 then [x - w / 2, y - h / 2, w, h]
+                 else [x - w / 2, y - h / 2, x - w / 2 + w, y - h / 2 + h]
+                 end
+      end
+      values.each_with_index { |v, i| variables[cmd.param(4 + i)] = v if cmd.param(4 + i) > 0 }
+      Game::Maniac.warn_once("picture information modes #{modes}") if modes > 15
+    end
+
+    def maniac_height(pic); pic.is_a?(Game::Maniac::LookPicture) ? pic.zoom_y : pic.zoom end
+
+    # Pixels as 0xAARRGGBB into variables, row by row.
+    def maniac_read_pixels(cmd, pic)
+      x = maniac_param(cmd, 4, 0, 1)
+      y = maniac_param(cmd, 5, 0, 2)
+      w = maniac_param(cmd, 6, 0, 3)
+      h = maniac_param(cmd, 7, 0, 4)
+      first = maniac_param(cmd, 8, 0, 5)
+      info = map_info
+      return if first < 1 || w < 1 || h < 1 || w * h > 1_000_000 || !info.respond_to?(:maniac_picture_source)
+
+      src = pic.nil? ? nil : info.maniac_picture_source(pic, cmd.param(2) & 1 != 0)
+      left, top, cw, ch = src.nil? ? [0, 0, 0, 0] : Game::Maniac.cell_rect(pic, src.width, src.height)
+      h.times do |r|
+        w.times do |c|
+          v = 0
+          if x + c >= 0 && x + c < cw && y + r >= 0 && y + r < ch
+            p = src.get_pixel(left + x + c, top + y + r)
+            a = cmd.param(2) & 2 != 0 ? 255 : p.alpha.to_i
+            v = (a >= 128 ? a - 256 : a) * 0x1000000 + p.red.to_i * 0x10000 + p.green.to_i * 256 + p.blue.to_i
+          end
+          variables[first + r * w + c] = v
+        end
+      end
+    end
+
+    # Edit Picture: variables' pixels into a picture, whose image is its own from then on.
+    def maniac_edit_picture(cmd)
+      id = maniac_param(cmd, 1, 0)
+      pic = @state.pictures[id]
+      info = map_info
+      return unless pic&.shown? && info.respond_to?(:maniac_picture_source)
+
+      src = info.maniac_picture_source(pic, false)
+      return if src.nil?
+
+      pic = @state.pictures[id] = Game::Maniac::LookPicture.of(pic)
+      copy = RGSS::Bitmap.new(src.width, src.height)
+      copy.blt(0, 0, src, src.rect)
+      x, y, w, h = Array.new(4) { |i| maniac_param(cmd, 2 + i, 0, 1 + i) }
+      first = maniac_param(cmd, 6, 0, 5)
+      left, top, cw, ch = Game::Maniac.cell_rect(pic, src.width, src.height)
+      h.times do |r|
+        next if y + r < 0 || y + r >= ch
+
+        w.times do |c|
+          next if x + c < 0 || x + c >= cw
+
+          v = variables[first + r * w + c]
+          a = cmd.param(7) & 1 != 0 ? 255 : (v >> 24) & 255
+          next if a == 0 && cmd.param(7) & 2 != 0
+
+          copy.set_pixel(left + x + c, top + y + r, RGSS::Color.new((v >> 16) & 255, (v >> 8) & 255, v & 255, a))
+        end
+      end
+      pic.image = copy
+      pic.image_key = info.maniac_new_image_key
+    end
+
+    # Change Picture Id: moves, swaps or slides a run of pictures.
+    def maniac_renumber_pictures(cmd)
+      from = maniac_param(cmd, 2, 1)
+      n = maniac_param(cmd, 3, 1, 1)
+      to = maniac_param(cmd, 4, 1, 2)
+      to += from if cmd.param(0) == 2
+      pics = @state.pictures
+      moved = Array.new(n < 0 ? 0 : n) { |i| pics.delete(from + i) }
+      if cmd.param(0) == 1
+        back = moved.each_index.map { |i| pics.delete(to + i) }
+        back.each_with_index { |pic, i| maniac_renumber(pics, pic, from + i) }
+      end
+      moved.each_with_index { |pic, i| maniac_renumber(pics, pic, to + i) }
+    end
+
+    def maniac_renumber(pics, pic, id)
+      pics.delete(id)
+      return if pic.nil? || !pic.shown? || id < 1 || id > Game::Maniac::MAX_PICTURE_ID
+
+      pic.id = id
+      pics[id] = pic
+    end
+
+    # ---- The camera by pixels ---------------------------------------------------------------------------------------
+
+    def maniac_pan(cmd)
+      kind = cmd.param(0)
+      return cmd if kind < 4 || kind > 7
+
+      info = map_info
+      x = maniac_param(cmd, 2, 1)
+      y = maniac_param(cmd, 3, 1, 1)
+      time = maniac_param(cmd, 5, 1, 2)
+      screen = @state.screen
+      if kind >= 6 && cmd.param(4) & 4 == 0 && info.respond_to?(:camera_position)
+        # A place on the map: what is left to go from where the view is now.
+        cam_x, cam_y = info.camera_position
+        cam_x += screen.shake_offset
+        if cmd.param(4) & 2 != 0
+          x -= RGSS::Graphics.width / 2
+          y -= RGSS::Graphics.height / 2
+        end
+        x -= cam_x
+        y -= cam_y
+      end
+      screen.pan_pixels(x, y, time, kind.odd?)
+      return nil unless cmd.param(4) & 1 != 0 && screen.panning?
+
+      @wait_kind = :screen
+      @waiting = true
+      nil
     end
   end
 end

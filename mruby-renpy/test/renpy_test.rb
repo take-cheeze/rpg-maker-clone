@@ -2100,7 +2100,7 @@ assert "Renpy creator-defined statements: a script block runs in line, others ar
 end
 
 assert "Renpy statement lexer consumes tokens and leaves unmatched input intact" do
-  store = { "l" => Renpy::PyNative.new(:lexer, { rest: "at 42: some text" }) }
+  store = { "l" => Renpy::Lexer.for_statement(1, "at 42: some text", nil, nil) }
   assert_nil Renpy::Expr.value("l.keyword('after')", store)
   assert_equal "at", Renpy::Expr.value("l.require(l.word)", store)
   assert_equal "42", Renpy::Expr.value("l.integer()", store)
@@ -2108,6 +2108,57 @@ assert "Renpy statement lexer consumes tokens and leaves unmatched input intact"
   assert_false Renpy::Expr.value("l.eol()", store)
   assert_equal "some text", Renpy::Expr.value("l.rest()", store)
   assert_true Renpy::Expr.value("l.eol()", store)
+end
+
+assert "Renpy::Script reads a say's arguments and comments inside brackets" do
+  sc = Renpy::Script.parse(<<RPY)
+label a:
+    e "one (1)" (bounce=True, kind=("x", 2))
+    e happy "two" (interact=False) with dissolve
+    "three" (a=1)
+$ v = f(1, # it's one, a=
+    # b=2,
+    c=3)
+RPY
+  says = sc.stmts.select { |s| s.kind == :say }
+  assert_equal ["one (1)", "two", "three"], says.map(&:text)
+  assert_equal [[], [], nil, 'bounce=True, kind=("x", 2)'], says[0].attrs
+  assert_equal [["happy"], [], "dissolve", "interact=False"], says[1].attrs
+  assert_nil says[2].who
+  assert_equal "f(1,\n    c=3)", sc.stmts.last.who.to_s
+end
+
+assert "Renpy statement lexer reads blocks, expressions and arguments" do
+  block = [[2, 4, "one:"], [3, 8, "'in one'"], [4, 4, "two"]]
+  l = Renpy::Lexer.for_statement(1, "a.b[1] + f('x:y') 7.5 (3, k=4): end", block, nil)
+  store = { "l" => l, "x" => 5 }
+  assert_equal "a.b[1] + f('x:y')", Renpy::Expr.value("l.simple_expression()", store)
+  assert_equal "7.5", Renpy::Expr.value("l.float()", store)
+  assert_equal [[3], { "k" => 4 }], Renpy::Expr.value("l.arguments().evaluate()", store)
+  assert_equal ":", Renpy::Expr.value("l.match(':')", store)
+  assert_true Renpy::Expr.value("l.has_block()", store)
+  store["b"] = Renpy::Expr.value("l.subblock_lexer()", store)
+  assert_equal "", Renpy::Expr.value("b.rest()", store)
+  assert_true Renpy::Expr.value("b.advance()", store)
+  assert_equal "one:", Renpy::Expr.value("b.rest()", store)
+  assert_equal "'in one'\n", Renpy::Expr.value("b.python_block()", store)
+  assert_true Renpy::Expr.value("b.advance()", store)
+  assert_equal "two", Renpy::Expr.value("b.name()", store)
+  assert_false Renpy::Expr.value("b.advance()", store)
+end
+
+assert "Renpy::Compiled keeps creator-defined statements with their lines" do
+  code = rpyc_node("PyCode", "source" => "renpy.register_statement('raw', parse=p, block=True)\nrenpy.register_statement('run', block='script')")
+  nodes = [rpyc_node("EarlyPython", "code" => code, "hide" => false),
+           rpyc_node("UserStatement", "line" => "raw big:", "block" => [["t.rpy", 2, "one:", [["t.rpy", 3, "two", []]]]], "linenumber" => 1),
+           rpyc_node("UserStatement", "line" => "run", "code_block" => [rpyc_node("Say", "who" => nil, "what" => "in")], "linenumber" => 4)]
+  sc = Renpy::Compiled.new(nodes)
+  raw, run, say = sc.stmts.last(3)
+  assert_equal [:custom, "raw", "big:"], [raw.kind, raw.who, raw.text]
+  assert_equal ["one:", "two"], raw.block.map { |l| l[2] }
+  assert_true raw.block[0][1] < raw.block[1][1]
+  assert_equal [:custom, "run", nil], [run.kind, run.who, run.block]
+  assert_equal [:say, "in"], [say.kind, say.text]
 end
 
 assert "Renpy::ATL plays parallel bodies side by side and ends with the last" do

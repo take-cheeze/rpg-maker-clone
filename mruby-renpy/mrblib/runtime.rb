@@ -1098,31 +1098,14 @@ class RenpyVN
           Renpy::Python.run(python_body(i), @store).each { |n| @constants[n] = true }
         end
       end
-      prepare_statements(@store.delete("__renpy_statements"))
+      prepare_statements(@store.delete("__renpy_statements"), @project.cds)
+      run_statements_at("execute_init")
       @project.defaults.each do |name, expr|
         # `default persistent.x` only fills a field the persistent file lacks.
         next if name.start_with?("persistent.") && !@store[name].nil?
         @store[name] = Renpy::Expr.value(expr, @store)
       end
-    end
-
-    # Parse once per script location, even when a loop revisits the statement.
-    def prepare_statements(registry)
-      @custom = {}
-      @stmts.each_with_index do |s, i|
-        next unless s.kind == :custom
-        parse, execute, block = registry[s.who]
-        if execute.nil? || (block && block != "script")
-          $stderr.puts "[RENPY] line #{s.line_no}: creator-defined statement #{s.who} unsupported"
-          next
-        end
-        begin
-          value = parse.nil? ? nil : Renpy::Python.parse_statement(parse, s.text, @store)
-          @custom[i] = [execute, value]
-        rescue Renpy::ExprError => e
-          $stderr.puts "[RENPY] line #{s.line_no}: #{s.who} parse failed: #{e.message}"
-        end
-      end
+      run_statements_at("execute_default")
     end
 
     # owner[i]: the nearest statement before i indented less than i -- the
@@ -1154,6 +1137,7 @@ class RenpyVN
       o = @owner[from]
       while !o.nil? && nind <= @stmts[o].indent
         return o if @stmts[o].kind == :while
+        return @post[o] if @post.key?(o)
         o = @owner[o]
       end
       n
@@ -1654,13 +1638,14 @@ class RenpyVN
         case s.kind
         when :say
           text = Renpy.interpolate(s.text, @store)
+          waits = true
           if s.who == "extend"
             extend_say(text)
           else
-            say_with(s, text)
+            waits = say_with(s, text)
           end
           @pc = next_pc(@pc)
-          return
+          return if waits
         when :menu
           rows, after = collect_choices(@pc)
           if rows.empty?
@@ -1697,11 +1682,13 @@ class RenpyVN
             run_assign(s.text, s.who)
           end
         when :custom
-          callback = @custom[@pc]
-          @pc = next_pc(@pc)
-          unless callback.nil?
-            return if run_block_lines([]) { Renpy::Python.call_value(callback[0], [callback[1]], [], @store) }
-          end
+          return if run_custom
+        when :cds_end
+          @pc = past_statement(s.who)
+        when :cds_post
+          return if run_post(s.who)
+        when :cds_stop
+          @pc = nil
         when :python_line
           if !s.text.end_with?(":")
             lines = [[0, s.text]]
