@@ -1,0 +1,1 @@
+- **Tyrano (mvjs)**: dispatch mouse-release `mouseup` to the hit `.event-setting-element` (falling back to `document`) so element-bound handlers receive it.
