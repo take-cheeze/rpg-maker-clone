@@ -25236,6 +25236,16 @@ check 'Maniac Patch: text variables in a save, with the gaps between them' do
   bytes = LCF.encode(texts, :sparse_strings)
   eq [1, 97, 0xFF, 0xFF, 0xFF, 0xFF, 0x7D], bytes.bytes[0, 7], 'three empty ones are 2**35 - 3'
   eq texts, LCF.parse_sparse_strings(bytes)
+
+  db = FakeActorDB.new({ 1 => FakePlayerRow.new('Hero', '', 0, 1, max_hp: 10) }, [1])
+  st = Game::State.new(Game::Party.new(db), 1, 0, 0)
+  st.strings.replace(texts)
+  Game::Maniac.active = true
+  begin
+    eq texts, Game::State.from_lsd(db, st.to_lsd).strings.to_h
+  ensure
+    Game::Maniac.active = false
+  end
 end
 
 if $failures.zero?

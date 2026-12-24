@@ -51,6 +51,7 @@ module LCF
       def save_switches; read 32, :bool_array, :switches end
       def save_variable_size; read 33, :int, :variable_size end
       def save_variables; read 34, :int32_array, :variables end
+      def save_maniac_strings; read 36, :sparse_strings, :maniac_strings end
       def save_message_transparent; read 41, :int, :message_transparent end
       def save_message_position; read 42, :int, :message_position end
       def save_message_prevent_overlap; read 43, :bool, :message_prevent_overlap end
