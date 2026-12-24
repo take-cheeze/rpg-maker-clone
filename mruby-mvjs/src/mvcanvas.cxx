@@ -74,6 +74,9 @@ std::string lower_ext(const std::string& name) {
 // unaffected.
 std::string g_preferred_font_filename;
 
+// A font file named by the page itself (__mv_fontUse), ahead of all of these.
+std::string g_font_file;
+
 // Scan `dir` for a usable font file, `preferred` (a bare filename, or "")
 // winning outright over the extension-based fallback below it. A bare sfnt
 // (.ttf/.otf) beats .woff among the fallback candidates because it needs no
@@ -256,10 +259,14 @@ bool woff_to_sfnt(const std::vector<uint8_t>& in, std::vector<uint8_t>& out) {
 
 GameFont& game_font() {
   static GameFont f;
-  if (f.tried)
+  static std::string loaded;
+  if (f.tried && loaded == g_font_file)
     return f;
+  f = GameFont();
   f.tried = true;
-  const std::string path = font_dir_first_font();
+  loaded = g_font_file;
+  const std::string path =
+      g_font_file.empty() ? font_dir_first_font() : g_font_file;
   if (path.empty())
     return f;
   std::FILE* fp = std::fopen(path.c_str(), "rb");
@@ -672,6 +679,24 @@ JSValue js_measure_text(JSContext* ctx,
   if (text)
     JS_FreeCString(ctx, text);
   return JS_NewFloat64(ctx, w);
+}
+
+// __mv_fontUse(path) -> true when all text is drawn with that font file from
+// now on; false, with nothing changed, when it is not one this can read.
+JSValue js_font_use(JSContext* ctx,
+                    JSValueConst,
+                    int argc,
+                    JSValueConst* argv) {
+  const char* path = argc > 0 ? JS_ToCString(ctx, argv[0]) : nullptr;
+  if (!path)
+    return JS_NewBool(ctx, 0);
+  const std::string before = g_font_file;
+  g_font_file = mv_resolve_path(path);
+  JS_FreeCString(ctx, path);
+  const bool ok = game_font().ok;
+  if (!ok)
+    g_font_file = before;
+  return JS_NewBool(ctx, ok);
 }
 
 // Blit a glyph coverage bitmap (8-bit alpha, `gw`x`gh`) at device (dx,dy) in
@@ -1932,6 +1957,7 @@ void mv_install_canvas(JSContext* ctx) {
   install(ctx, global, "__mv_canvasFillPattern", js_fill_pattern, 13);
   install(ctx, global, "__mv_canvasFillPolygon", js_fill_polygon, 8);
   install(ctx, global, "__mv_fontMeasure", js_measure_text, 2);
+  install(ctx, global, "__mv_fontUse", js_font_use, 1);
   install(ctx, global, "__mv_setWindowTitle", js_set_window_title, 1);
   install(ctx, global, "__mv_imageLoad", js_image_load, 1);
   install(ctx, global, "__mv_imageLoadBytes", js_image_load_bytes, 1);

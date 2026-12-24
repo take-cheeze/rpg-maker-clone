@@ -84,15 +84,18 @@ using rgss::PixelFormat;
 
 // The asset search this engine actually performs only ever tries .png,
 // .jpg/.jpeg, .bmp (via stb, all three formats an RPG Maker XP/VX RTP mixes)
-// and .xyz (the custom decoder below, not stb's). None of stb's other format
-// decoders — GIF, PSD, TGA, HDR, PIC, PNM — are reachable from any loader in
+// and .xyz (the custom decoder below, not stb's). A TyranoScript page also has
+// .gif images, which only the builds that run one decode. None of stb's other
+// format decoders — PSD, TGA, HDR, PIC, PNM — are reachable from any loader in
 // this codebase (confirmed by grep: no stbi__gif/psd/tga/hdr/pic/pnm-specific
 // symbol is referenced anywhere). Compiling them in cost real bytes for
 // nothing: on the PSP every PT_LOAD segment of the EBOOT is mapped into RAM at
 // launch (same reasoning as the uni-algo trim), so this is live RAM there, not
 // just file/flash size, and it shrinks the desktop/wasm/wio/android binaries
 // for free the same way that trim did.
+#if defined(PSP_BUILD) || defined(WIO_TERMINAL) || defined(MAIX_BUILD)
 #define STBI_NO_GIF
+#endif
 #define STBI_NO_PSD
 #define STBI_NO_TGA
 #define STBI_NO_HDR
