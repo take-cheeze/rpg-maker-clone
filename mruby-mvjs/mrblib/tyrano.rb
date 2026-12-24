@@ -2554,7 +2554,7 @@ class Tyrano
               "var t=null; for(var i=0;i<targets.length;i++){var el=targets[i]; if(!el) continue;" \
               "if(el.className && String(el.className).indexOf('event-setting-element')>=0){t=el; break;} }" \
               "var ev={type:'mousedown',button:0,pageX:x,pageY:y,clientX:x,clientY:y};" \
-              "if(t){ $(t).trigger(ev); } else { $(document).trigger(ev); } })();"
+              "if(t){ $(t).trigger(ev); } $(document).trigger(ev); })();"
         js << click_js(x, y)
       else
         js << "(function(){var x=#{x.to_i},y=#{y.to_i};" \
@@ -2562,7 +2562,7 @@ class Tyrano
               "var t=null; for(var i=0;i<targets.length;i++){var el=targets[i]; if(!el) continue;" \
               "if(el.className && String(el.className).indexOf('event-setting-element')>=0){t=el; break;} }" \
               "var ev={type:'mouseup',button:0,pageX:x,pageY:y,clientX:x,clientY:y};" \
-              "if(t){ $(t).trigger(ev); } else { $(document).trigger(ev); } })();"
+              "if(t){ $(t).trigger(ev); } $(document).trigger(ev); })();"
       end
     end
     return if js.empty?
