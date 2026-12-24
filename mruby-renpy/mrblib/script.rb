@@ -15,7 +15,7 @@ module Renpy
 
   # One parsed statement: kind, indent level, payload, source line.
   # attrs: a say's [attributes, temporary attributes, with] (image.rb), else nil.
-  Stmt = Struct.new(:kind, :indent, :text, :who, :line_no, :attrs)
+  Stmt = Struct.new(:kind, :indent, :text, :who, :line_no, :attrs, :block)
 
   # Statement kinds M1 executes or skips deliberately:
   #   :label :say :menu :choice :scene :show :hide :with :jump :call :return
@@ -29,7 +29,8 @@ module Renpy
   #   :choice (who = its `if` condition, or nil)
   #   :call_screen :show_screen :hide_screen (text = screen name); `screen`
   #   blocks are not statements, they land in #screens (screen.rb)
-  #   :custom who = registered statement name, text = its arguments
+  #   :custom who = registered statement name, text = its arguments, block =
+  #   its block's [line, indent, text] lines unless they are statements
   #   :python_line (other `$` lines, `python:`/`init python:` openers and
   #   their bodies -- run by Renpy::Python) :unknown (logged, skipped)
   #   :transform (text = name; its ATL body is in #transforms, not stmts)
@@ -83,11 +84,21 @@ module Renpy
       sty = nil
       # Opener indent of a `translate` block being skipped.
       trn = nil
+      # The creator-defined statement whose block is being read: [indent, lines].
+      cbl = nil
       # The `layeredimage` being read: [name, line, indent, body lines].
       lim = nil
       logical.each_with_index do |(ln, raw), i|
         next if raw.strip.empty? || raw.strip.start_with?("#")
         indent = raw[/\A */].size
+        unless cbl.nil?
+          if indent > cbl[0]
+            body = strip_comment(raw.strip)
+            cbl[1].push([ln, indent, body]) unless body.empty?
+            next
+          end
+          cbl = nil
+        end
         unless trn.nil?
           next if indent > trn
           trn = nil
@@ -166,9 +177,9 @@ module Renpy
           next
         end
         if (cd = Renpy.cds_match(@cds, strip_comment(raw.strip)))
-          trn = indent if cd[1] != "script"
           args = strip_comment(raw.strip)[cd[0].size..].strip
           @stmts.push(Stmt.new(:custom, indent, args, cd[0], ln))
+          cbl = [indent, @stmts.last.block = []] unless cd[1].to_s.start_with?("script")
           next
         end
         @label_around = nil
@@ -1363,8 +1374,9 @@ module Renpy
   class Project
     # rpyc_only: loose .rpyc files with no .rpy. compiled: the .rpyc scripts
     # that loaded; compiled_failed: [name, message] for those that did not.
+    # cds: the creator-defined statements, name => block argument.
     attr_reader :dir, :stmts, :labels, :defines, :defaults, :images, :unknowns, :transforms, :screens,
-                :styles, :layered, :rpyc_only, :rpa_files, :archives, :compiled, :compiled_failed
+                :cds, :styles, :layered, :rpyc_only, :rpa_files, :archives, :compiled, :compiled_failed
 
     def self.each_script(game, prefix = "", &block)
       Dir.foreach("#{game}/#{prefix}") do |e|
@@ -1497,7 +1509,7 @@ module Renpy
       end
       # Statements registered anywhere parse in every file.
       texts = {}
-      cds = {}
+      cds = @cds = {}
       units.each do |base, u|
         next unless u[0].end_with?(".rpy")
         texts[base] = read("game/#{u[0]}")
@@ -1505,16 +1517,16 @@ module Renpy
       end
       units.keys.sort.each do |base|
         e, file, a = units[base]
-        sc = e.end_with?(".rpy") ? Script.parse(texts[base], e, cds) : load_compiled(e, file, a)
+        sc = e.end_with?(".rpy") ? Script.parse(texts[base], e, cds) : load_compiled(e, file, a, cds)
         merge(sc) unless sc.nil?
       end
     end
 
     # A .rpyc that cannot be read is recorded and logged, never half-run.
-    def load_compiled(member, file, archive)
+    def load_compiled(member, file, archive, cds)
       name = archive.nil? ? "game/#{member}" : "game/#{file}:#{member}"
       bytes = archive.nil? ? read("game/#{member}") : archive.read(member)
-      sc = Compiled.load(bytes, name)
+      sc = Compiled.load(bytes, name, cds)
       @compiled.push(name)
       sc
     rescue Error => err

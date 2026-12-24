@@ -23,8 +23,10 @@ module Renpy
 
     attr_reader :stmts, :labels, :defines, :defaults, :images, :unknowns, :transforms, :screens, :styles, :layered
 
-    def self.load(bytes, name)
-      new(read_ast(bytes, name), name)
+    # cds: creator-defined statements, as Renpy.cds_scan finds them; the ones
+    # this file registers join them.
+    def self.load(bytes, name, cds = {})
+      new(read_ast(bytes, name), name, cds)
     end
 
     # The top-level node list of a .rpyc file's slot 1. Every Error raised
@@ -63,8 +65,9 @@ module Renpy
       b.getbyte(at) | (b.getbyte(at + 1) << 8) | (b.getbyte(at + 2) << 16) | (b.getbyte(at + 3) << 24)
     end
 
-    def initialize(nodes, name = "<rpyc>")
+    def initialize(nodes, name = "<rpyc>", cds = {})
       @name = name
+      @cds = cds
       @stmts = []
       @labels = {}
       @defines = {}
@@ -375,7 +378,9 @@ module Renpy
     # A one-line bare Python node is a `$` line; anything else is an opener
     # plus its body lines, the shape Script.parse gives a python: block.
     def emit_python(n, indent, opener, dollar)
-      lines = source_of(n["code"]).to_s.split("\n").reject do |l|
+      source = source_of(n["code"]).to_s
+      Renpy.cds_scan(source, @cds)
+      lines = source.split("\n").reject do |l|
         l.strip.empty? || l.strip.start_with?("#")
       end
       if dollar && lines.size == 1 && !n["hide"] && store_suffix(n).empty?
@@ -430,6 +435,13 @@ module Renpy
       line = str(n["line"]).to_s.strip
       # A creator-defined statement with block="script" keeps its body as
       # compiled nodes, run in line as Script does for the .rpy.
+      if (cd = Renpy.cds_match(@cds, line))
+        add(:custom, indent, line[cd[0].size..].strip, cd[0], n)
+        if n["code_block"].is_a?(Array) then emit_block(n["code_block"], indent + STEP)
+        else @stmts.last.block = block_source(n["block"], STEP).map { |l| [line_of(n), l[/\A */].size, l.strip] }
+        end
+        return
+      end
       if n["code_block"].is_a?(Array)
         add(:unknown, indent, "#{line} (creator-defined statement)", nil, n)
         emit_block(n["code_block"], indent + STEP)
