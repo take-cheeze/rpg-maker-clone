@@ -1571,7 +1571,7 @@ class RPG2k
     when Scene::Menu, Scene::ItemMenu, Scene::SkillMenu, Scene::EquipMenu, Scene::StatusMenu, Scene::Order then 1
     when Scene::Battle then 2
     when Scene::SaveLoad then 5
-    else scene.dynrpg_scene_id if scene.respond_to?(:dynrpg_scene_id) # the debug menu, which not every build has
+    else scene.dynrpg_scene_id
     end
   end
 
