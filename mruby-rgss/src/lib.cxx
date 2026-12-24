@@ -201,6 +201,12 @@ extern "C" void rgss_psp_poll(mrb_state* M);
 extern "C" void rgss_maix_poll(mrb_state* M);
 #endif
 
+namespace rgss {
+namespace gfx {
+struct Frame565;
+}  // namespace gfx
+}  // namespace rgss
+
 namespace {
 // RGSS.default_font_path -> the bundled default UI font, or nil when none is
 // installed (it is downloaded, not committed -- see assets/fonts/README.md).
@@ -3691,6 +3697,10 @@ struct DeferredList {
   // DIRECT_565: per band, (frame << 1) | whether its draws can go straight to
   // 565. Draws change only between frames, so a verdict holds for its frame.
   mutable std::vector<uint32_t> direct_565;
+  // FRAME_565: per draw, the picture blt_frame found for it, under the frame
+  // and the state of that cache they were looked up in.
+  mutable std::vector<const rgss::gfx::Frame565*> frames;
+  mutable uint32_t frames_epoch = 0, frames_drops = 0;
 
   // PACK_LIST: gives back the capacity the vectors grew past their sizes.
   void shrink() {
@@ -3704,6 +3714,7 @@ struct DeferredList {
     text_rows.shrink_to_fit();
     grids.shrink_to_fit();
     direct_565.shrink_to_fit();
+    frames.shrink_to_fit();
   }
 };
 
@@ -7072,9 +7083,19 @@ struct Pal565 {
   uint32_t opaque[8];
   uint16_t c[256];
 };
-// Two palettes (560 bytes each of .bss): a map scene draws its chipset and the
-// charsets it shows, and a miss re-derives 256 colours.
-constexpr unsigned kPal565Slots = 2;
+// The systems with memory to spare for CHIP_565 and FRAME_565; a board keeps
+// CHIP_MEMO.
+#ifdef RGSS_CHIP_565
+#elif defined(__unix__) || defined(__APPLE__) || defined(_WIN32) || \
+    defined(__EMSCRIPTEN__) || defined(PSP_BUILD)
+#define RGSS_CHIP_565 1
+#else
+#define RGSS_CHIP_565 0
+#endif
+
+// 560 bytes of .bss each: a map scene draws its chipset and the charsets it
+// shows, and a miss re-derives 256 colours.
+constexpr unsigned kPal565Slots = RGSS_CHIP_565 ? 16 : 2;
 static Pal565 g_pal565[kPal565Slots];
 static unsigned g_pal565_next = 0;
 
@@ -7152,15 +7173,6 @@ static void put565_run(uint16_t* d,
                  src.px() + static_cast<size_t>(sy) * src.width + sx + (a - x),
                  b - a + 1, pc);
 }
-
-// The systems with memory to spare for CHIP_565; a board keeps CHIP_MEMO.
-#ifdef RGSS_CHIP_565
-#elif defined(__unix__) || defined(__APPLE__) || defined(_WIN32) || \
-    defined(__EMSCRIPTEN__) || defined(PSP_BUILD)
-#define RGSS_CHIP_565 1
-#else
-#define RGSS_CHIP_565 0
-#endif
 
 #if !RGSS_CHIP_565
 // CHIP_MEMO: chip_quads for the ids a map shows, which every row drawn asks
@@ -7409,6 +7421,143 @@ static const ChipRow& chip_row(const DeferredGrid& g,
 }
 #endif
 
+#if RGSS_CHIP_565
+// FRAME_565: small pictures (a charset frame) that draws copy again and again,
+// kept as RGB565 rows: `c` the colours, 0 where nothing is drawn, and `m` all
+// ones there. Keyed by the source's stamp and palette and the rectangle, and
+// like Chip565Cache only added to until all are dropped at once.
+struct Frame565 {
+  static constexpr int kMaxPixels = 1024;
+  uint64_t of = 0;
+  uint16_t sx = 0, sy = 0, w = 0, h = 0;
+  uint16_t c[kMaxPixels], m[kMaxPixels];
+};
+struct Frame565Cache {
+  static constexpr unsigned kMax = 64;
+  static constexpr uint8_t kNone = 0xFF;
+  uint32_t drops = 1, last_drop = 0;
+  unsigned used = 0;
+  uint8_t index[kMax * 2];  // open addressing
+  std::unique_ptr<Frame565> frames[kMax];
+  // A picture is kept from its second look: one drawn from a bitmap that
+  // changes every frame never gets one.
+  uint32_t seen[256] = {};
+  Frame565Cache() { std::memset(index, kNone, sizeof index); }
+};
+static Frame565Cache g_frame565;
+
+static __attribute__((noinline)) const Frame565* frame565(const Bitmap& src,
+                                                          const DeferredOp& o,
+                                                          const Pal565& pc) {
+  Frame565Cache& k = g_frame565;
+  const uint64_t of = static_cast<uint64_t>(src.dirty.gen) << 32 | pc.hash;
+  SigHash sig;
+  sig.add(of);
+  sig.add(static_cast<uint64_t>(o.sx) | static_cast<uint64_t>(o.sy) << 16 |
+          static_cast<uint64_t>(o.w) << 32 | static_cast<uint64_t>(o.h) << 48);
+  constexpr unsigned kMask = Frame565Cache::kMax * 2 - 1;
+  const uint32_t hash = static_cast<uint32_t>(sig.h);
+  unsigned at = hash & kMask;
+  for (; k.index[at] != Frame565Cache::kNone; at = (at + 1) & kMask) {
+    const Frame565& f = *k.frames[k.index[at]];
+    if (f.of == of && f.sx == o.sx && f.sy == o.sy && f.w == o.w && f.h == o.h)
+      return &f;
+  }
+  uint32_t& seen = k.seen[(hash >> 8) & 255];
+  if (seen != hash) {
+    seen = hash;
+    return nullptr;
+  }
+  if (k.used == Frame565Cache::kMax) {
+    // more pictures than fit in one frame: the rest are drawn without
+    if (k.last_drop == g_pal565_epoch)
+      return nullptr;
+    k.last_drop = g_pal565_epoch;
+    ++k.drops;
+    k.used = 0;
+    std::memset(k.index, Frame565Cache::kNone, sizeof k.index);
+    at = hash & kMask;
+  }
+  std::unique_ptr<Frame565>& slot = k.frames[k.used];
+  if (!slot)
+    slot = std::make_unique<Frame565>();
+  k.index[at] = static_cast<uint8_t>(k.used++);
+  Frame565& f = *slot;
+  f.of = of;
+  f.sx = o.sx;
+  f.sy = o.sy;
+  f.w = o.w;
+  f.h = o.h;
+  const size_t n = static_cast<size_t>(f.w) * f.h;
+  std::fill_n(f.c, n, uint16_t{0});
+  std::fill_n(f.m, n, uint16_t{0});
+  for (int y = 0; y < f.h && f.sy + y < src.height; ++y) {
+    const uint8_t* s = src.px() + static_cast<size_t>(f.sy + y) * src.width;
+    for (int x = 0; x < f.w && f.sx + x < src.width; ++x) {
+      const uint8_t i = s[f.sx + x];
+      if (!(pc.opaque[i >> 5] & (1u << (i & 31))))
+        continue;
+      f.c[y * f.w + x] = pc.c[i];
+      f.m[y * f.w + x] = 0xFFFF;
+    }
+  }
+  return &f;
+}
+
+// The kept picture of L's draw `i` (a full-opacity blt), or null.
+static inline const Frame565* blt_frame(const DeferredList& L,
+                                        size_t i,
+                                        const DeferredOp& o) {
+  static const Frame565 none{};
+  if (static_cast<uint32_t>(o.w) * o.h > Frame565::kMaxPixels)
+    return nullptr;
+  if (L.frames_epoch != g_pal565_epoch || L.frames_drops != g_frame565.drops ||
+      L.frames.size() != L.ops.size()) {
+    L.frames_epoch = g_pal565_epoch;
+    L.frames_drops = g_frame565.drops;
+    L.frames.assign(L.ops.size(), nullptr);
+  }
+  const Frame565* f = L.frames[i];
+  if (!f) {
+    const DeferredSrc& s = L.srcs[o.src];
+    f = s.view ? nullptr : frame565(*s.bmp, o, *pal565_of(s.bmp->pal()));
+    // (a drop leaves the list's other pictures to be looked up again)
+    if (L.frames_drops != g_frame565.drops)
+      return f;
+    L.frames[i] = f ? f : &none;
+  }
+  return f == &none ? nullptr : f;
+}
+
+// Row `by` of draw `o`, whose picture is `f`, onto the 565 row as put565_run.
+static inline void put565_frame(uint16_t* d,
+                                int bx0,
+                                int bx1,
+                                int by,
+                                const DeferredOp& o,
+                                const Frame565& f) {
+  const int a = std::max<int>(o.dx, bx0);
+  const int e = std::min<int>(o.dx + o.w - 1, bx1);
+  int n = e - a + 1;
+  if (n <= 0)
+    return;
+  d += a - bx0;
+  const size_t at = static_cast<size_t>(by - o.dy) * f.w + (a - o.dx);
+  const uint16_t *c = f.c + at, *m = f.m + at;
+  // four pixels a word: each 16-bit lane is on its own
+  for (; n >= 4; n -= 4, d += 4, c += 4, m += 4) {
+    uint64_t dw, cw, mw;
+    std::memcpy(&mw, m, 8);
+    std::memcpy(&cw, c, 8);
+    std::memcpy(&dw, d, 8);
+    dw = (dw & ~mw) | cw;
+    std::memcpy(d, &dw, 8);
+  }
+  for (; n > 0; --n, ++d, ++c, ++m)
+    *d = static_cast<uint16_t>((*d & ~*m) | *c);
+}
+#endif
+
 // Row `by` of a full-opacity stretch (rects `r`: destination, source; all
 // sizes positive) of an indexed bitmap, onto the 565 row as put565_run: the
 // pixels stretch_pixels' loop gives.
@@ -7607,6 +7756,14 @@ bool view_put_565(const View& view,
                     });
       continue;
     }
+#if RGSS_CHIP_565
+    if (o.kind == kDeferredBlt) {
+      if (const Frame565* f = blt_frame(L, i, o)) {
+        put565_frame(d, bx0, bx1, by, o, *f);
+        continue;
+      }
+    }
+#endif
     Bitmap tmp{0, 0, kPixelI8, LazyPixels{}};
     const Bitmap& src = deferred_src_pixels(L.srcs[o.src], tmp);
     if (o.kind == kDeferredStretch) {
