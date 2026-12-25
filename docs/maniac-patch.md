@@ -45,7 +45,7 @@ Each is logged once when a game uses it, except where a line below says otherwis
 - **Pictures:** writing one to a file, tiles drawn on one, layers among the map's or the battle's parts, and the screen's
   tint on one. Layers and tint are not logged.
 - **Text:** the message codes other than `\t`. They are not logged. Regular expressions are Onigmo's, whose rarer syntax
-  differs from the patch's.
+  differs from the patch's. A build without that library (the small devices') logs them and leaves the text as it is.
 - **Loops:** "for each".
 - **Battles:** when Control Battle's event waits, the battle stops until it ends and goes on with its own values: those
   the event sets afterwards are not read back. A battle's start event may not wait. "Win" and "Lose" keep their English

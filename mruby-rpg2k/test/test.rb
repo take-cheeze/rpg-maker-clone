@@ -581,3 +581,54 @@ assert 'Maniac Patch: loops, expressions, text and arrays' do
   texts = { 1 => 'a', 5 => 'あ', 300 => 'end' }
   assert_equal texts, LCF.to_rb(LCF.encode(texts, :sparse_strings), type: :sparse_strings)
 end
+
+assert 'Maniac Patch: regular expressions, a rewritten map and the count of a loop' do
+  state = Game::State.new(Struct.new(:actors, :roster).new([], {}), 1, 0, 0)
+  map = Game::Map.new(1, Struct.new(:width, :height, :chipset_id, :lower_layer, :upper_layer)
+                           .new(5, 5, 1, Array.new(25, 5000), Array.new(25, 10_000)))
+  scene = Object.new
+  scene.define_singleton_method(:maniac_map) { map }
+  Game::Maniac.active = true
+  begin
+    state.variables.widen
+    run = lambda do |*cmds|
+      it = Game::Interpreter.new(state)
+      it.map_info = scene
+      it.start(cmds.map { |code, params, indent, text| LCF::EventCommand.build(code, indent || 0, text || '', params) })
+      it.update
+      it
+    end
+    run.call([3015, [0, 0, 0, 6, 1, 1, 3, 3, 0]])
+    assert_equal [4034, 4020, 4036], (1..3).map { |x| map.lower(x, 1) }
+
+    it = run.call([12210, [1, 0, 3], 0], [11410, [1], 1], [22210, [], 0])
+    it.resume
+    it.update
+    frames = Game::State.read_event_exec_frames(Game::State.build_event_exec_state(it.call_stack_snapshot))
+    assert_equal [1, 2], frames.last.loops
+
+    if Object.const_defined?(:Regexp)
+      state.strings[1] = 'あいう ab12 cd345'
+      run.call([3020, [0, 1, 0, 10, 3, 10, 0, 20], 0, '\\d+'])
+      assert_equal [6, '12'], [state.variables[10], state.strings[20]]
+      run.call([3020, [0, 2, 0, 14 << 8, 5, 9, 5], 0, 'あ-b c(.)-(\\w)$2-$1'])
+      assert_equal 'b-あ c', state.strings[2]
+    end
+  ensure
+    Game::Maniac.active = false
+  end
+end
+
+assert 'Maniac Patch: the save that all games share is read back' do
+  save = Game::Maniac::SharedSave.new
+  path = "/tmp/maniac_shared_#{Process.pid}.lgs"
+  save.define_singleton_method(:path) { path }
+  save.switches[3] = true
+  save.variables[2] = -70_000
+  save.write
+  save.switches.clear
+  save.variables.clear
+  save.send(:read)
+  File.delete(path)
+  assert_equal [{ 3 => true }, { 2 => -70_000 }], [save.switches, save.variables]
+end

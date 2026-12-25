@@ -2677,13 +2677,13 @@ module Game
       def path; "#{GAME_DIR}/Save.lgs" end
 
       def write
-        on = "\0".b * (@switches.keys.max || 0)
+        on = "\0" * (@switches.keys.max || 0)
         @switches.each { |id, v| on.setbyte(id - 1, 1) if v }
         words = Array.new(@variables.keys.max || 0, 0)
         @variables.each { |id, v| words[id - 1] = v }
         values = LCF.encode(words, :int32_array)
         File.open(path, 'wb') do |f|
-          f.write(LCF.write_ber(HEADER.size) + HEADER.b)
+          f.write(LCF.write_ber(HEADER.size) + HEADER)
           f.write(LCF.write_ber(1) + LCF.write_ber(on.bytesize) + on)
           f.write(LCF.write_ber(2) + LCF.write_ber(values.bytesize) + values)
         end
@@ -2697,7 +2697,7 @@ module Game
         return unless File.exist?(path)
 
         io = StringIO.new(File.open(path, 'rb') { |f| f.read })
-        return unless io.read(LCF.read_ber(io)) == HEADER.b
+        return unless io.read(LCF.read_ber(io)) == HEADER
 
         until io.eof?
           chunk = LCF.read_ber(io)
