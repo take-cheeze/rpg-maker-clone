@@ -5,6 +5,9 @@
 # RenpyVN / PlayScene a frame at a time.
 
 module RGSS
+  # Whether a sprite's ox/oy move its x/y (RenpyVN turns it off).
+  def self._ignore_sprite_origin(*_args); end
+
   class Stub
     def initialize(*_args); end
 

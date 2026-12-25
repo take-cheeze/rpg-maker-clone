@@ -2057,6 +2057,7 @@ class RenpyVN
       end
       child, delay = pair
       r = Renpy::PyLib.render(child, RGSS::Graphics.width, RGSS::Graphics.height, t, @store)
+      Renpy::PyLib.take_redraws
       d[:render] = r
       d[:next] = @elapsed + Renpy::Expr.num(delay) unless delay.nil?
     rescue Renpy::ExprError => e
@@ -2074,8 +2075,7 @@ class RenpyVN
         end
         r = @dynamic[name][:render]
         return nil if r.nil?
-        return [r.data[:w].round, r.data[:h].round] if r.data[:image].nil?
-        name = r.data[:image]
+        return [r.data[:w].round, r.data[:h].round]
       end
       b = image(name)
       b.nil? ? nil : [b.width, b.height]
@@ -2733,6 +2733,8 @@ class RenpyVN
     @down = false
     @moved = false
     @click = false
+    @up = false
+    @rel = [0, 0]
     @active = false
 
     def self.poll
@@ -2741,6 +2743,8 @@ class RenpyVN
       down = RGSS::Input.mouse_pressed?
       @moved = x != @x || y != @y
       @click = down && !@down
+      @up = !down && @down
+      @rel = [x - @x, y - @y]
       @active = true if @moved || down
       @x = x
       @y = y
@@ -2769,6 +2773,21 @@ class RenpyVN
 
     def self.down?
       @down
+    end
+
+    # A press kept back until the button came up (PlayScene#widget_events).
+    def self.click_now
+      @click = true
+    end
+
+    # The button came up this frame.
+    def self.up?
+      @up
+    end
+
+    # How far it moved this frame, [x, y].
+    def self.rel
+      @rel
     end
 
     def self.over?(r)

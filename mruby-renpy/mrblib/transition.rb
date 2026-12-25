@@ -1,12 +1,16 @@
 # Transitions beyond Dissolve/Fade (renpy.org/doc/html/transitions.html):
-# MoveTransition and its move/ease/movein/moveout family, the CropMove and
-# PushMove wipes, slides and irises, screen punches, Pixellate,
-# ImageDissolve, ComposeTransition and MultipleTransition. runtime.rb's
+# MoveTransition and its move/ease/movein/moveout family, the zooms, the
+# CropMove and PushMove wipes, slides and irises, Move (the screen punches),
+# Pixellate, ImageDissolve, AlphaDissolve, Swing, ComposeTransition,
+# MultipleTransition and transitions written in Python. runtime.rb's
 # run_transition hands every kind but dissolve and fade to start_motion.
 module Renpy
-  # Ren'Py's offscreen* enter/leave transforms, by direction.
-  OFFSCREEN = { "offscreenleft" => "left", "offscreenright" => "right",
+  # The enter/leave transforms that only push an image over one screen edge
+  # (Ren'Py's movein*/moveout* use the _move* ones), by direction. Any other
+  # transform is kept by its text and read by PlayScene#edge_point.
+  OFFSCREEN = { "_moveleft" => "left", "_moveright" => "right", "_movetop" => "top", "_movebottom" => "bottom",
                 "offscreentop" => "top", "offscreenbottom" => "bottom" }.freeze
+  EDGES = %w[left right top bottom].freeze
   CROP_MODES = %w[wipeleft wiperight wipeup wipedown slideleft slideright slideup slidedown
                   slideawayleft slideawayright slideawayup slideawaydown irisin irisout].freeze
   PUSH_MODES = %w[pushleft pushright pushup pushdown].freeze
@@ -17,13 +21,19 @@ module Renpy
     "ease" => "MoveTransition(0.5, time_warp=_warper.ease)",
     "pixellate" => "Pixellate(1.0, 5)",
     "vpunch" => "Punch(0.275, y)",
-    "hpunch" => "Punch(0.275, x)"
+    "hpunch" => "Punch(0.275, x)",
+    "zoomin" => "OldMoveTransition(0.5, enter_factory=ZoomInOut(0.01, 1.0))",
+    "zoomout" => "OldMoveTransition(0.5, leave_factory=ZoomInOut(1.0, 0.01))",
+    "zoominout" => "OldMoveTransition(0.5, enter_factory=ZoomInOut(0.01, 1.0), leave_factory=ZoomInOut(1.0, 0.01))",
+    "blinds" => 'ImageDissolve(Tile("_blindstile"), 1.0, 8)',
+    "squares" => 'ImageDissolve(Tile("_squarestile"), 1.0, 256)',
+    "swing" => "Swing()"
   }
   %w[left right top bottom].each do |d|
-    MORE_TRANSITIONS["movein#{d}"] = "MoveTransition(0.5, enter=offscreen#{d})"
-    MORE_TRANSITIONS["moveout#{d}"] = "MoveTransition(0.5, leave=offscreen#{d})"
-    MORE_TRANSITIONS["easein#{d}"] = "MoveTransition(0.5, enter=offscreen#{d}, time_warp=_warper.ease)"
-    MORE_TRANSITIONS["easeout#{d}"] = "MoveTransition(0.5, leave=offscreen#{d}, time_warp=_warper.ease)"
+    MORE_TRANSITIONS["movein#{d}"] = "MoveTransition(0.5, enter=_move#{d})"
+    MORE_TRANSITIONS["moveout#{d}"] = "MoveTransition(0.5, leave=_move#{d})"
+    MORE_TRANSITIONS["easein#{d}"] = "MoveTransition(0.5, enter=_move#{d}, time_warp=_warper.ease, enter_time_warp=_warper.easein)"
+    MORE_TRANSITIONS["easeout#{d}"] = "MoveTransition(0.5, leave=_move#{d}, time_warp=_warper.ease, leave_time_warp=_warper.easeout)"
   end
   (CROP_MODES - %w[irisin irisout]).each { |m| MORE_TRANSITIONS[m] = "CropMove(1.0, \"#{m}\")" }
   MORE_TRANSITIONS["irisin"] = 'CropMove(1.0, "irisin")'
@@ -31,12 +41,9 @@ module Renpy
   PUSH_MODES.each { |m| MORE_TRANSITIONS[m] = "PushMove(1.0, \"#{m}\")" }
   MORE_TRANSITIONS.freeze
 
-  # AlphaDissolve's soft edge, as an ImageDissolve ramp.
-  ALPHA_RAMP = 128
-
-  # Widest an ImageDissolve mask is inverted at: the inversion is a Ruby
-  # pixel loop, and _transition_alpha samples the mask stretched anyway.
-  MASK_INVERT_WIDTH = 256
+  # hpunch and vpunch: Move((15, 0), (-15, 0), .10, bounce=True,
+  # repeat=True, delay=.275) and the same with (0, 10).
+  PUNCH_AMPLITUDE = { "x" => 15, "y" => 10 }.freeze
 
   # Positional and keyword arguments of a call's argument text.
   def self.transition_args(src)
@@ -64,30 +71,60 @@ module Renpy
     src
   end
 
-  # transition_spec for everything but Dissolve/Fade: { kind: "move",
-  # frames:, warp:, enter:, leave: }, { kind: "crop", frames:, mode: },
-  # { kind: "punch", frames:, axis: }, { kind: "pixellate", frames:,
-  # steps: }, { kind: "imagedissolve", frames:, mask:, ramp:, reverse: },
-  # { kind: "compose", frames:, trans:, before:, after: } and
-  # { kind: "multiple", frames:, phases: [[spec, screen, source], ...] };
-  # :approx carries the log line of a transition only approximated. nil for
-  # anything else.
+  MOTION_CALLS = %w[MoveTransition OldMoveTransition CropMove PushMove Pixellate Punch Move Swing NoTransition
+                    ComposeTransition MultipleTransition ImageDissolve AlphaDissolve].freeze
+
+  # A time_warp argument as ATL.warp's name for it: "linear", "ease", ...
+  # for `_warper.ease`; "=text" for a function of the game's own.
+  def self.warp_name(src)
+    s = src.to_s.strip
+    return "linear" if s.empty? || s == "None"
+    s = { "_ease_time_warp" => "ease", "_ease_in_time_warp" => "easein", "_ease_out_time_warp" => "easeout" }[s] ||
+        s.sub(/\A_warper\./, "")
+    ATL::WARPERS.include?(s) ? s : "=#{src.to_s.strip}"
+  end
+
+  # An enter= or leave= argument: an edge name, a transform's text, or nil.
+  def self.move_end(src)
+    s = src.to_s.strip
+    s.empty? || s == "None" || s == "False" ? nil : (OFFSCREEN[s] || s)
+  end
+
+  # A number or a pair or 4-tuple of them, evaluated; nil when it is not.
+  def self.move_numbers(src)
+    return nil if src.nil?
+    v = Expr.value(src, PyRef.store || {})
+    v.is_a?(Array) && v.all? { |n| n.nil? || n.is_a?(Numeric) } ? v : nil
+  end
+
+  # transition_spec for everything but Dissolve/Fade:
+  #   { kind: "move", frames:, warp:, enter:, leave: } with, when given,
+  #     enter_warp:, leave_warp:, old: (move the old image), stays: (an
+  #     entering image without an enter shows at once, as the old
+  #     MoveTransition does), zoom_in:, zoom_out: ([from, to] factors)
+  #   { kind: "crop", frames:, mode: } (mode "custom": rects:, topnew:)
+  #   { kind: "punch", frames:, axis: } (Move: axis nil, motion:)
+  #   { kind: "pixellate", frames:, steps: }
+  #   { kind: "imagedissolve", frames:, mask:, ramp:, reverse: }
+  #   { kind: "alphadissolve", frames:, control:, reverse: }
+  #   { kind: "swing", frames:, vertical:, reverse:, background: }
+  #   { kind: "hold", frames: } (NoTransition: the new screen at once)
+  #   { kind: "compose", frames:, trans:, before:, after: }
+  #   { kind: "multiple", frames:, phases: [[spec, screen, source], ...] }
+  # :approx carries the log line of a transition only approximated, :warp a
+  # time warp. nil for anything else.
   def self.motion_spec(src, defs = nil)
-    m = src.match(/\A(MoveTransition|CropMove|PushMove|Pixellate|Punch|ComposeTransition|MultipleTransition|ImageDissolve|AlphaDissolve)\s*\((.*)\)\z/m)
-    return nil if m.nil?
+    m = src.match(/\A(\w+)\s*\((.*)\)\z/m)
+    return nil if m.nil? || !MOTION_CALLS.include?(m[1])
     pos, kw = transition_args(m[2])
     case m[1]
-    when "MoveTransition"
-      f = transition_frames(pos[0] || kw["time"])
-      return nil if f.nil?
-      warp = kw["time_warp"].to_s.sub(/\A_warper\./, "")
-      warp = "linear" unless ATL::WARPERS.include?(warp)
-      { kind: "move", frames: f, warp: warp, enter: OFFSCREEN[kw["enter"].to_s],
-        leave: OFFSCREEN[kw["leave"].to_s] }
+    when "MoveTransition", "OldMoveTransition" then move_spec(m[1], pos, kw)
     when "CropMove", "PushMove"
       f = transition_frames(pos[0] || kw["time"])
       mode = literal_of(pos[1] || kw["mode"]) || (m[1] == "CropMove" ? "slideright" : "pushright")
-      return nil if f.nil? || !(CROP_MODES.include?(mode) || PUSH_MODES.include?(mode))
+      return nil if f.nil?
+      return custom_crop(f, pos, kw) if mode == "custom" && m[1] == "CropMove"
+      return nil unless CROP_MODES.include?(mode) || PUSH_MODES.include?(mode)
       { kind: "crop", frames: f, mode: mode }
     when "Pixellate"
       f = transition_frames(pos[0] || kw["time"])
@@ -96,19 +133,26 @@ module Renpy
       { kind: "pixellate", frames: f, steps: n.to_i }
     when "Punch"
       { kind: "punch", frames: transition_frames(pos[0]), axis: pos[1] }
+    when "Move" then shake_spec(pos, kw)
+    when "NoTransition"
+      f = transition_frames(pos[0] || kw["delay"])
+      f.nil? ? nil : { kind: "hold", frames: f }
+    when "Swing"
+      f = transition_frames(pos[0] || kw["delay"] || "1.0")
+      return nil if f.nil?
+      { kind: "swing", frames: f, vertical: (pos[1] || kw["vertical"]) == "True",
+        reverse: (pos[2] || kw["reverse"]) == "True", background: pos[3] || kw["background"] || '"#000"' }
     when "ImageDissolve"
       f = transition_frames(pos[1] || kw["time"])
-      ramp = (pos[2] || kw["ramp"] || "5").to_s.strip
+      ramp = (pos[2] || kw["ramplen"] || kw["ramp"] || "8").to_s.strip
       return nil if f.nil? || !ramp.match?(/\A\d+\z/)
-      { kind: "imagedissolve", frames: f, mask: (pos[0] || kw["image"]).to_s, ramp: ramp.to_i,
-        reverse: (pos[3] || kw["reverse"]) == "True" }
+      out = { kind: "imagedissolve", frames: f, mask: (pos[0] || kw["image"]).to_s, ramp: ramp.to_i,
+              reverse: kw["reverse"] == "True" }
+      warped(out, kw["time_warp"])
     when "AlphaDissolve"
-      # The control's animation is not played: its first frame's brightness
-      # shapes an ImageDissolve, a plain dissolve when it does not draw.
       f = transition_frames(pos[1] || kw["delay"] || "0.0")
       return nil if f.nil?
-      { kind: "imagedissolve", frames: f, mask: (pos[0] || kw["control"]).to_s, ramp: ALPHA_RAMP,
-        reverse: (pos[3] || kw["reverse"]) == "True", approx: "AlphaDissolve: control drawn as a still mask" }
+      { kind: "alphadissolve", frames: f, control: (pos[0] || kw["control"]).to_s, reverse: kw["reverse"] == "True" }
     when "ComposeTransition"
       compose_spec(pos[0] || kw["trans"], pos[1] || kw["before"], pos[2] || kw["after"], defs)
     else
@@ -116,19 +160,118 @@ module Renpy
     end
   end
 
-  # ComposeTransition(trans, before, after) with before/after a move or a
-  # dissolve under a dissolving trans; a move or wipe/slide trans takes
-  # the sides' moves (compose_inner); any other mix runs trans alone.
+  # spec with a :warp when src names one that is not linear.
+  def self.warped(spec, src, key = :warp)
+    w = warp_name(src)
+    w == "linear" ? spec : spec.merge(key => w)
+  end
+
+  # MoveTransition(delay, enter, leave, old, layers, time_warp,
+  # enter_time_warp, leave_time_warp), and the one before Ren'Py 6.14 with
+  # its factory, enter_factory and leave_factory (OldMoveTransition now).
+  def self.move_spec(fn, pos, kw)
+    f = transition_frames(pos[0] || kw["delay"] || kw["time"])
+    return nil if f.nil?
+    out = { kind: "move", frames: f, warp: warp_name(kw["time_warp"]),
+            enter: move_end(kw["enter"]), leave: move_end(kw["leave"]) }
+    out = warped(warped(out, kw["enter_time_warp"], :enter_warp), kw["leave_time_warp"], :leave_warp)
+    out[:old] = true if kw["old"] == "True"
+    old_way = fn == "OldMoveTransition" || kw.key?("factory") || kw.key?("enter_factory") || kw.key?("leave_factory")
+    return out unless old_way
+    out[:stays] = true
+    warp = factory_args(kw["factory"])
+    out[:warp] = warp_name(warp[1]["time_warp"]) unless warp.nil?
+    side_factory(out, kw["enter_factory"], :enter, :zoom_in, :enter_warp)
+    side_factory(out, kw["leave_factory"], :leave, :zoom_out, :leave_warp)
+    out
+  end
+
+  # [name, keyword args, positional args] of a factory's text.
+  def self.factory_args(src)
+    m = src.to_s.strip.match(/\A(\w+)\s*\((.*)\)\z/m)
+    return nil if m.nil?
+    pos, kw = transition_args(m[2])
+    [m[1], kw, pos]
+  end
+
+  # An enter_factory/leave_factory into the spec: MoveIn/MoveOut(position)
+  # and ZoomInOut(from, to); any other shows its image in place.
+  def self.side_factory(out, src, side, zoom, warp)
+    fa = factory_args(src)
+    return if fa.nil?
+    case fa[0]
+    when "MoveIn", "MoveOut"
+      out[side] = fa[2][0] || fa[1]["pos"]
+    when "ZoomInOut"
+      from = Expr.value(fa[2][0] || fa[1]["start"] || "0.0", {})
+      to = Expr.value(fa[2][1] || fa[1]["end"] || "1.0", {})
+      out[zoom] = [from.to_f, to.to_f] if from.is_a?(Numeric) && to.is_a?(Numeric)
+    else
+      out[:approx] = "#{fa[0]}: the image stays in place"
+    end
+    w = warp_name(fa[1]["time_warp"])
+    out[warp] = w unless w == "linear"
+  end
+
+  # CropMove(time, "custom", startcrop, startpos, endcrop, endpos, topnew):
+  # the image on top (the new one with topnew) cropped and placed between
+  # two rectangles, all fractions of the screen.
+  def self.custom_crop(frames, pos, kw)
+    rects = [[pos[2] || kw["startcrop"], [0.0, 0.0, 0.0, 1.0]], [pos[3] || kw["startpos"], [0.0, 0.0]],
+             [pos[4] || kw["endcrop"], [0.0, 0.0, 1.0, 1.0]], [pos[5] || kw["endpos"], [0.0, 0.0]]].map do |src, d|
+      v = src.nil? ? d : move_numbers(src)
+      return nil if v.nil? || v.size != d.size || v.any? { |n| n.nil? }
+      v.map(&:to_f)
+    end
+    { kind: "crop", frames: frames, mode: "custom", rects: rects, topnew: (pos[6] || kw["topnew"]) != "False" }
+  end
+
+  # Move(startpos, endpos, time, bounce=, repeat=, delay=, time_warp=) on
+  # the new screen, over black. With repeat and no delay Ren'Py's never ends
+  # by itself; the caller sees None there and cuts.
+  def self.shake_spec(pos, kw)
+    a = move_numbers(pos[0] || kw["startpos"])
+    b = move_numbers(pos[1] || kw["endpos"])
+    leg = (pos[2] || kw["time"]).to_s
+    rep = kw["repeat"] == "True"
+    f = transition_frames(kw["delay"] && kw["delay"] != "None" ? kw["delay"] : (rep ? nil : leg))
+    leg = transition_seconds(leg)
+    return nil if a.nil? || b.nil? || leg.nil? || f.nil? || a.size < 2 || b.size < 2 || (a[0, 2] + b[0, 2]).any?(&:nil?)
+    { kind: "punch", frames: f, axis: nil,
+      motion: { from: a[0, 2], to: b[0, 2], time: leg, bounce: kw["bounce"] == "True", repeat: rep,
+                warp: warp_name(kw["time_warp"]) } }
+  end
+
+  # Seconds as a literal; nil otherwise.
+  def self.transition_seconds(src)
+    s = src.to_s.strip
+    s.match?(/\A(\d+\.?\d*|\.\d+)\z/) ? s.to_f : nil
+  end
+
+  # ComposeTransition(trans, before, after): trans from what before shows
+  # to what after shows. Without a move in it every part is a picture of
+  # the whole screen, and RenpyVN::Painter#draw_node draws it as Ren'Py does. A
+  # move works on the sprites (Ren'Py takes it for whole layers only): a
+  # dissolving trans crosses over them, a move or wipe trans takes the
+  # sides' moves (compose_inner).
   def self.compose_spec(trans, before, after, defs)
     inner = transition_spec(trans, defs)
     return nil if inner.nil?
+    before = nil if before == "None"
+    after = nil if after == "None"
     return inner if before.nil? && after.nil?
-    sides = [before, after].map do |x|
-      sp = x.nil? ? nil : transition_spec(x, defs)
-      !sp.nil? && %w[move dissolve].include?(sp[:kind]) ? sp : nil
+    sides = [before, after].map { |x| x.nil? ? nil : transition_spec(x, defs) }
+    sides = sides.map { |sp| sp.nil? || sp[:kind] == "none" ? nil : sp }
+    return nil if inner[:kind] == "none"
+    unread = (!before.nil? && sides[0].nil?) || (!after.nil? && sides[1].nil?)
+    moves = ([inner] + sides).compact.any? { |sp| sp[:kind] == "move" }
+    unless moves || (sides[0].nil? && sides[1].nil?)
+      out = { kind: "compose", frames: transition_total(inner), trans: inner, before: sides[0], after: sides[1] }
+      out[:approx] = "ComposeTransition: #{sides[0].nil? && !before.nil? ? 'before' : 'after'} not applied" if unread
+      return out
     end
+    sides = sides.map { |sp| !sp.nil? && %w[move dissolve].include?(sp[:kind]) ? sp : nil }
     unless inner[:kind] == "dissolve" && !(sides[0].nil? && sides[1].nil?)
-      return nil if inner[:kind] == "none"
       mixed = compose_inner(inner, sides)
       return mixed unless mixed.nil?
       return inner.merge(approx: "ComposeTransition: before/after not applied")
@@ -137,29 +280,32 @@ module Renpy
     { kind: "compose", frames: f, trans: inner, before: sides[0], after: sides[1] }
   end
 
-  # MultipleTransition([False, t1, scene1, t2, True]): screens at the even
-  # places, the transition into each at the odd place before it. An
-  # unknown transition is an instant phase; a nested MultipleTransition
-  # runs only its last phase, so sequences never nest.
+  # MultipleTransition([s0, t1, s1, t2, s2]): screens at the even places
+  # (False the old one, True the new one), the transition into each at the
+  # odd place before it. An unknown transition is an instant phase; a
+  # nested MultipleTransition's phases run in its place.
   def self.multiple_spec(arg, defs)
     list = arg.to_s.strip.match(/\A[\[(](.*)[\])]\z/m)
     return nil if list.nil?
     items = split_args(list[1])
     return nil if items.size < 3 || items.size % 2 == 0
     phases = []
-    nested = false
     i = 1
     while i < items.size
       sp = transition_spec(items[i], defs) || { kind: "none" }
       if sp[:kind] == "multiple"
-        nested = true
-        sp = sp[:phases].last[0]
+        inner = sp[:phases]
+        inner.each_with_index do |ph, k|
+          last = k == inner.size - 1 && ph[1].to_s.strip == "True"
+          phases.push(last ? [ph[0], items[i + 1], ph[2]] : ph)
+        end
+      else
+        phases.push([sp, items[i + 1], items[i]])
       end
-      phases.push([sp, items[i + 1], items[i]])
       i += 2
     end
     out = { kind: "multiple", frames: phases.inject(0) { |a, ph| a + transition_total(ph[0]) }, phases: phases }
-    out[:approx] = "MultipleTransition: a nested MultipleTransition runs its last phase only" if nested
+    out[:first] = items[0] unless items[0].to_s.strip == "False"
     out
   end
 
@@ -172,7 +318,8 @@ module Renpy
     return nil if mv.nil?
     note = sides.compact.any? { |sp| sp[:kind] == "dissolve" } ? "; dissolve side not applied" : ""
     out = if inner[:kind] == "move"
-            inner.merge(enter: inner[:enter] || mv[:enter], leave: inner[:leave] || mv[:leave])
+            sides_warp = { enter_warp: mv[:enter_warp], leave_warp: mv[:leave_warp] }.reject { |_k, v| v.nil? }
+            sides_warp.merge(inner).merge(enter: inner[:enter] || mv[:enter], leave: inner[:leave] || mv[:leave])
           else
             inner.merge(move: mv)
           end
@@ -225,8 +372,10 @@ module Renpy
     a = nil unless !a.nil? && a[:kind] == "move"
     return nil if a.nil? && b.nil?
     one = a || b
-    { kind: "move", frames: [a, b].compact.map { |sp| sp[:frames] }.max, warp: one[:warp],
-      enter: (a && a[:enter]) || (b && b[:enter]), leave: (b && b[:leave]) || (a && a[:leave]) }
+    out = { kind: "move", frames: [a, b].compact.map { |sp| sp[:frames] }.max, warp: one[:warp],
+            enter: (a && a[:enter]) || (b && b[:enter]), leave: (b && b[:leave]) || (a && a[:leave]) }
+    [b, a].compact.each { |sp| %i[enter_warp leave_warp zoom_in zoom_out stays].each { |k| out[k] = sp[k] if sp.key?(k) } }
+    out
   end
 
   # A `renpy.with_statement(t)` / `renpy.transition(t)` python line as
@@ -286,6 +435,21 @@ module Renpy
     end
   end
 
+  # crop_frame for any crop spec, a custom one included.
+  def self.crop_at(spec, p, w, h)
+    return crop_frame(spec[:mode], p, w, h) unless spec[:mode] == "custom"
+    bottom, top = custom_frame(spec, p, w, h)
+    # The bottom still covers everything, so a topmost old one needs the
+    # new screen under it: nil shows the live one.
+    spec[:topnew] ? [bottom, top] : [top, nil]
+  end
+
+  # Whether a compose is a dissolve between dissolves, whose old-screen
+  # weight alone draws it (compose_old_weight).
+  def self.fading_compose?(spec)
+    [spec[:trans], spec[:before], spec[:after]].compact.all? { |sp| sp[:kind] == "dissolve" && !sp.key?(:warp) }
+  end
+
   # A slide/push's old still minus the part the new screen (full-size at
   # nx, ny, sliding along one axis) covers, for the live-layer slide; nil
   # when nothing of it shows.
@@ -310,24 +474,70 @@ module Renpy
   end
 
   # vpunch/hpunch's Move((0, 10), (0, -10), .10, bounce=True, repeat=True):
-  # the offset bouncing between +10 and -10 pixels every 0.1s.
-  def self.punch_offset(frame)
-    leg = TRANSITION_FPS / 10
+  # from +10 to -10 pixels and back again every 0.1s.
+  def self.punch_offset(frame, amplitude = 10)
+    leg = TRANSITION_FPS / 20
     ph = frame % (2 * leg)
-    ph < leg ? 10 - 20 * ph / leg : -10 + 20 * (ph - leg) / leg
+    ph < leg ? amplitude - 2 * amplitude * ph / leg : -amplitude + 2 * amplitude * (ph - leg) / leg
+  end
+
+  # Move's [x, y] of the screen at frame f. The period covers the way there
+  # and, with bounce, back; a Float position is a fraction of w or h.
+  def self.shake_offset(mv, frames, f, w, h)
+    t = f / TRANSITION_FPS.to_f
+    total = frames / TRANSITION_FPS.to_f
+    t = total if t > total
+    t = mv[:repeat] ? t % mv[:time] : (t > mv[:time] ? mv[:time] : t)
+    k = mv[:time] > 0 ? t / mv[:time] : 1.0
+    k = ATL.warp(mv[:warp], k)
+    if mv[:bounce]
+      k *= 2
+      k = 2.0 - k if k > 1.0
+    end
+    a = mv[:from]
+    b = mv[:to]
+    [[0, w], [1, h]].map do |i, size|
+      p0 = a[i].is_a?(Float) ? a[i] * size : a[i]
+      p1 = b[i].is_a?(Float) ? b[i] * size : b[i]
+      (p0 + (p1 - p0) * k).round
+    end
+  end
+
+  # A custom CropMove's stills at progress p, as crop_frame's.
+  def self.custom_frame(spec, p, w, h)
+    c0, p0, c1, p1 = spec[:rects]
+    at = ->(a, b, i) { a[i] + (b[i] - a[i]) * p }
+    cx = (at.call(c0, c1, 0) * w).to_i
+    cy = (at.call(c0, c1, 1) * h).to_i
+    cw = (at.call(c0, c1, 2) * w).to_i
+    ch = (at.call(c0, c1, 3) * h).to_i
+    [[0, 0, 0, 0, w, h], [(at.call(p0, p1, 0) * w).to_i, (at.call(p0, p1, 1) * h).to_i, cx, cy, cw, ch]]
   end
 end
 
 class RenpyVN
   class PlayScene
     # Where each tagged sprite is before a change, for a move transition:
-    # tag => [x, y, bitmap, z, zoom_x, zoom_y, opacity].
+    # tag => [x, y, bitmap, z, zoom_x, zoom_y, opacity, [x, y] anchor].
     def sprite_snapshot
       out = {}
       @shown.each do |tag, spr|
-        out[tag] = [spr.x.to_i, spr.y.to_i, spr.bitmap, spr.z, spr.zoom_x, spr.zoom_y, spr.opacity]
+        out[tag] = [spr.x.to_i, spr.y.to_i, spr.bitmap, spr.z, spr.zoom_x, spr.zoom_y, spr.opacity, anchor_of(tag, spr)]
       end
       out
+    end
+
+    # The fraction of its size tag's sprite is placed by, which a zoom
+    # keeps still.
+    def anchor_of(tag, spr)
+      b = Renpy::TRANSFORMS[@shown_at[tag]]
+      return [b[1] / 2.0, b[3] / 2.0] unless b.nil?
+      pl = @atl[tag]
+      return [0.5, 1.0] if pl.nil? || spr.bitmap.nil?
+      pd = pl.placed(spr.bitmap.width, spr.bitmap.height)
+      [["xanchor", spr.bitmap.width, 0.5], ["yanchor", spr.bitmap.height, 1.0]].map do |k, size, d|
+        pd[k].nil? || size <= 0 ? d : Renpy::ATL.in_box(pd[k], size) / size.to_f
+      end
     end
 
     # Sets up every kind but dissolve and fade; true when it is running.
@@ -335,11 +545,11 @@ class RenpyVN
       return start_sequence(name, spec, old) if spec[:kind] == "multiple"
       before = @trans_pos || {}
       @trans_pos = nil
-      t = { spec: spec, frame: 0, total: total, motion: true, temps: [], moves: [], bmps: [] }
+      t = { spec: spec, frame: 0, total: total, motion: true, temps: [], moves: [], late: [], bmps: [] }
       if spec[:kind] == "move"
         old.dispose unless old.nil?
         plan_moves(t, spec, before)
-        if t[:moves].empty?
+        if t[:moves].empty? && t[:late].empty?
           $stderr.puts "[RENPY-WITH] #{name}: nothing moved (instant)"
           return false
         end
@@ -374,16 +584,25 @@ class RenpyVN
         t[:bmps].push(black)
         t[:old] = still(black, z)
         t[:new] = still(cur, z + 1)
+      when "swing", "widget"
+        start_painted(t, spec, old, cur)
       when "pixellate"
         work = RGSS::Bitmap.new(RGSS::Graphics.width, RGSS::Graphics.height)
         t[:bmps].push(work)
         t[:src] = [old, cur]
         t[:old] = still(work, z)
       when "imagedissolve"
-        t[:map] = transition_mask(spec)
+        t[:map] = painter.mask_map(spec, true)
         t[:bmps].push(t[:map]) unless t[:map].nil?
         t[:old] = still(old, z)
+      when "alphadissolve"
+        # The control plays: its map is drawn again every frame.
+        t[:control] = painter.control_of(spec)
+        t[:old] = still(old, z)
+      when "hold"
+        t[:old] = still(cur, z)
       when "compose"
+        return start_painted(t, spec, old, cur) if Renpy.compose_move(spec).nil? && !Renpy.fading_compose?(spec)
         t[:move] = Renpy.compose_move(spec)
         plan_moves(t, t[:move], before) unless t[:move].nil?
         t[:old] = still(old, z)
@@ -403,26 +622,41 @@ class RenpyVN
       end
     end
 
+    # A transition drawn as a whole picture a frame, from bitmaps of the
+    # old and the new screen (Painter#draw_node, displayable.rb).
+    def start_painted(t, spec, old, cur)
+      work = RGSS::Bitmap.new(RGSS::Graphics.width, RGSS::Graphics.height)
+      t[:bmps].push(work)
+      t[:src] = [old, cur]
+      t[:node] = painter.node(spec)
+      t[:old] = still(work, TRANSITION_Z)
+    end
+
     def motion_what(t)
       sp = t[:spec]
       case sp[:kind]
       when "move" then "#{sp[:warp]}#{move_ends(sp)}"
-      when "punch" then "#{sp[:axis]} punch"
+      when "punch" then sp[:axis].nil? ? "Move" : "#{sp[:axis]} punch"
+      when "swing" then "#{sp[:vertical] ? 'vertical' : 'horizontal'}#{sp[:reverse] ? ' reverse' : ''}"
+      when "alphadissolve" then "#{sp[:control]}#{sp[:reverse] ? ' reverse' : ''}"
+      when "hold" then "new screen"
+      when "widget" then sp[:name].to_s
       when "pixellate" then "#{sp[:steps]} steps"
       when "imagedissolve" then "#{sp[:mask]} ramp #{sp[:ramp]}#{sp[:reverse] ? ' reverse' : ''}"
       when "compose"
-        "dissolve before #{side_name(sp[:before])} after #{side_name(sp[:after])}"
+        "#{sp[:trans][:kind]} before #{side_name(sp[:before])} after #{side_name(sp[:after])}"
       else "#{sp[:mode]}#{t[:live] ? ' live layer' : ''}#{t[:move].nil? ? '' : ' + ' + side_name(t[:move])}"
       end
     end
 
     def side_name(side)
       return "None" if side.nil?
-      side[:kind] == "move" ? "move#{move_ends(side)}" : "dissolve"
+      side[:kind] == "move" ? "move#{move_ends(side)}" : side[:kind]
     end
 
     def move_ends(spec)
-      (spec[:enter].nil? ? "" : " enter #{spec[:enter]}") + (spec[:leave].nil? ? "" : " leave #{spec[:leave]}")
+      (spec[:enter].nil? ? "" : " enter #{spec[:enter]}") + (spec[:leave].nil? ? "" : " leave #{spec[:leave]}") +
+        (spec[:zoom_in].nil? ? "" : " zoom in") + (spec[:zoom_out].nil? ? "" : " zoom out")
     end
 
     def still(bitmap, z)
@@ -440,80 +674,108 @@ class RenpyVN
       false
     end
 
-    # ImageDissolve's control image as a _transition_alpha map. That map
-    # gives way dark-first, Ren'Py's ImageDissolve white-first unless
-    # reverse, so the default inverts it. nil (a plain dissolve) when it
-    # does not load.
-    def transition_mask(spec)
-      ds = Renpy.displayable_spec(@project, spec[:mask], 0)
-      bad = Renpy.image_unsupported(ds)
-      unless bad.nil?
-        $stderr.puts "[RENPY-WITH] ImageDissolve #{spec[:mask]}: #{bad}; dissolving instead"
-        return nil
-      end
-      map = build_image(ds, RGSS::Graphics.width, RGSS::Graphics.height)
-      spec[:reverse] ? map : inverted_mask(map)
-    rescue StandardError => e
-      $stderr.puts "[RENPY-WITH] ImageDissolve #{spec[:mask]} failed to load: #{e.message}; dissolving instead"
-      nil
-    end
-
-    def inverted_mask(map)
-      return map if map.width < 1 || map.height < 1
-      w = map.width > Renpy::MASK_INVERT_WIDTH ? Renpy::MASK_INVERT_WIDTH : map.width
-      h = map.height * w / map.width
-      h = 1 if h < 1
-      out = RGSS::Bitmap.new(w, h)
-      out.stretch_blt(RGSS::Rect.new(0, 0, w, h), map, RGSS::Rect.new(0, 0, map.width, map.height))
-      map.dispose
-      h.times do |y|
-        w.times do |x|
-          v = 255 - out.get_pixel(x, y).red.to_i
-          out.set_pixel(x, y, RGSS::Color.new(v, v, v, 255))
-        end
-      end
-      out
-    end
-
-    # Sprites whose position changed slide; with enter/leave, ones that
-    # appeared come in from, and ones that went away leave through, that
-    # screen edge (others cut, as in Ren'Py). ATL-driven sprites keep
-    # their own motion.
+    # Sprites whose position changed slide; ones that appeared come in from
+    # enter, and ones that went away leave through leave: an edge of the
+    # screen, or where a transform puts them. A zoom_in/zoom_out grows or
+    # shrinks them about their anchor. Without either, as in Ren'Py, an
+    # appearing one waits for the end (spec[:stays]: shows at once) and a
+    # leaving one goes. Sprites whose ATL still plays keep its motion.
     def plan_moves(t, spec, before)
       w = RGSS::Graphics.width
       h = RGSS::Graphics.height
       @shown.each do |tag, spr|
-        next if @atl.key?(tag)
+        next if @atl.key?(tag) && !@atl[tag].done?
         to = [spr.x.to_i, spr.y.to_i]
         o = before[tag]
+        b = spr.bitmap
         if o.nil?
-          next if spec[:enter].nil?
-          b = spr.bitmap
-          from = Renpy.offscreen(spec[:enter], to, b.width, b.height, w, h)
-        else
-          from = [o[0], o[1]]
-          next if from == to
+          if !spec[:zoom_in].nil?
+            add_zoom(t, tag, spr, spec[:zoom_in], spec[:enter_warp], anchor_of(tag, spr))
+          elsif !spec[:enter].nil?
+            from = edge_point(spec[:enter], to, b.width, b.height, w, h)
+            add_move(t, tag, spr, from, to, spec[:enter_warp] || "linear")
+          elsif !spec[:stays]
+            spr.visible = false
+            t[:late].push(spr)
+          end
+          next
         end
-        add_move(t, tag, spr, from, to)
+        from = [o[0], o[1]]
+        # The new image moves from where its own size puts it at the old
+        # place: Ren'Py interpolates positions and anchors, not corners.
+        unless spec[:old] || o[2].nil? || b.nil? || (o[2].width == b.width && o[2].height == b.height)
+          a0 = o[7]
+          from = [(o[0] + a0[0] * (o[2].width - b.width)).round, (o[1] + a0[1] * (o[2].height - b.height)).round]
+        end
+        next if from == to
+        t[:swap] = (t[:swap] || []).push([spr, b]) if spec[:old] && !o[2].nil?
+        spr.bitmap = o[2] if spec[:old] && !o[2].nil?
+        add_move(t, tag, spr, from, to, spec[:warp])
       end
-      return if spec[:leave].nil?
+      return if spec[:leave].nil? && spec[:zoom_out].nil?
       before.each do |tag, o|
         next if @shown.key?(tag) || o[2].nil?
         ghost = RGSS::Sprite.new(@viewport)
         ghost.bitmap = o[2]
+        ghost.x = o[0]
+        ghost.y = o[1]
         ghost.z = o[3]
         ghost.zoom_x = o[4]
         ghost.zoom_y = o[5]
         ghost.opacity = o[6]
         t[:temps].push(ghost)
-        from = [o[0], o[1]]
-        add_move(t, tag, ghost, from, Renpy.offscreen(spec[:leave], from, o[2].width, o[2].height, w, h))
+        if !spec[:zoom_out].nil?
+          add_zoom(t, tag, ghost, spec[:zoom_out], spec[:leave_warp], o[7])
+        else
+          from = [o[0], o[1]]
+          add_move(t, tag, ghost, from, edge_point(spec[:leave], from, o[2].width, o[2].height, w, h),
+                   spec[:leave_warp] || "linear")
+        end
       end
     end
 
-    def add_move(t, tag, spr, from, to)
-      t[:moves].push([spr, from, to])
+    # Where an enter/leave puts an image of w x h now at `at`: past an edge
+    # of the screen, or as a transform or a MoveIn position (x, y, xanchor,
+    # yanchor) says; what that leaves out stays.
+    def edge_point(where, at, w, h, scr_w, scr_h)
+      return Renpy.offscreen(where, at, w, h, scr_w, scr_h) if Renpy::EDGES.include?(where)
+      b = Renpy::TRANSFORMS[where]
+      return Renpy.place(where, w, h, scr_w, scr_h) unless b.nil?
+      if transform_known?(where)
+        pl = Renpy::ATL.new(transform_instrs(where), "transition #{where}", scr_w, scr_h, w, h).advance(0.0)
+        pd = pl.placed(w, h)
+        return [["xpos", "xanchor", "xoffset", w, 0], ["ypos", "yanchor", "yoffset", h, 1]].map do |p, a, off, size, i|
+          pd[p].nil? ? at[i] : (pd[p] - Renpy::ATL.in_box(pd[a] || [:px, 0.0], size) + pd[off]).round
+        end
+      end
+      pos = where.start_with?("(") ? Renpy.move_numbers(where) : nil
+      if pos.nil? || pos.size != 4
+        $stderr.puts "[RENPY-WITH] #{where}: not a transform known here; the image stays in place"
+        return at
+      end
+      [[pos[0], pos[2], w, scr_w, 0], [pos[1], pos[3], h, scr_h, 1]].map do |p, a, size, scr, i|
+        next at[i] if p.nil?
+        p *= scr if p.is_a?(Float)
+        a = (a || 0)
+        a *= size if a.is_a?(Float)
+        (p - a).round
+      end
+    end
+
+    def add_move(t, tag, spr, from, to, warp = "linear")
+      t[:moves].push([spr, from, to, warp])
       $stderr.puts "[RENPY-MOVE] #{tag} #{from[0]},#{from[1]} -> #{to[0]},#{to[1]}"
+    end
+
+    # A sprite scaled between two factors of its own zoom about its anchor.
+    def add_zoom(t, tag, spr, factors, warp, anchor)
+      b = spr.bitmap
+      at = [spr.x.to_i, spr.y.to_i]
+      zoom = { from: factors[0], to: factors[1], zx: spr.zoom_x, zy: spr.zoom_y,
+               # A sprite scales about its middle; the anchor is what stays put.
+               px: (anchor[0] - 0.5) * b.width * spr.zoom_x, py: (anchor[1] - 0.5) * b.height * spr.zoom_y }
+      t[:moves].push([spr, at, at, warp || "linear", zoom])
+      $stderr.puts "[RENPY-MOVE] #{tag} zoom #{factors[0]} -> #{factors[1]}"
     end
 
     def draw_motion
@@ -524,9 +786,15 @@ class RenpyVN
       when "move"
         draw_moves(t, sp, f)
       when "punch"
-        d = Renpy.punch_offset(f)
-        t[:new].x = sp[:axis] == "x" ? d : 0
-        t[:new].y = sp[:axis] == "x" ? 0 : d
+        if sp[:axis].nil?
+          x, y = Renpy.shake_offset(sp[:motion], t[:total], f, RGSS::Graphics.width, RGSS::Graphics.height)
+        else
+          d = Renpy.punch_offset(f, Renpy::PUNCH_AMPLITUDE[sp[:axis]])
+          x = sp[:axis] == "x" ? d : 0
+          y = sp[:axis] == "x" ? 0 : d
+        end
+        t[:new].x = x
+        t[:new].y = y
       when "pixellate"
         # mosaic_blt is a full-screen pass, so only when the block changes.
         blk = Renpy.pixellate_block(f, t[:total], sp[:steps])
@@ -534,20 +802,27 @@ class RenpyVN
         t[:block] = blk
         t[:old].bitmap.mosaic_blt(t[:src][blk[0] ? 1 : 0], blk[1])
       when "imagedissolve"
-        p = Renpy.progress(f, t[:total])
-        if !t[:map].nil? && !t[:old].bitmap._transition_alpha(t[:map], p, sp[:ramp] / 256.0)
-          $stderr.puts "[RENPY-WITH] ImageDissolve: the snapshot has no alpha to shape; dissolving instead"
-          t[:map] = nil
-        end
-        t[:old].opacity = 255 - (255 * p).to_i if t[:map].nil?
+        c = warp_progress(sp, f, t[:total])
+        # What stays of the old screen: the map is one less the mask.
+        r = (sp[:ramp] < 1 ? 1 : sp[:ramp]) / 256.0
+        shape_old(t, t[:map], (1.0 + r) * c - r, r, c)
+      when "alphadissolve"
+        map = painter.control_map(t[:control], f / Renpy::TRANSITION_FPS.to_f, !sp[:reverse])
+        shape_old(t, map, 0.0, 1.0, Renpy.progress(f, t[:total]))
+        map.dispose unless map.nil?
+      when "hold"
+        nil
+      when "swing", "widget"
+        painter.draw_node(t[:old].bitmap, t[:node], f, t[:src][0], t[:src][1])
       when "compose"
+        return painter.draw_node(t[:old].bitmap, t[:node], f, t[:src][0], t[:src][1]) unless t[:node].nil?
         draw_moves(t, t[:move], f) unless t[:move].nil?
         t[:old].opacity = (255 * Renpy.compose_old_weight(sp, f)).round
       else
         draw_moves(t, t[:move], f) unless t[:move].nil?
         w = RGSS::Graphics.width
         h = RGSS::Graphics.height
-        at = Renpy.crop_frame(sp[:mode], f.to_f / t[:total], w, h)
+        at = Renpy.crop_at(sp, f.to_f / t[:total], w, h)
         if t[:live]
           @viewport.ox = -at[1][0]
           @viewport.oy = -at[1][1]
@@ -559,12 +834,40 @@ class RenpyVN
       end
     end
 
-    def draw_moves(t, spec, f)
-      k = Renpy::ATL.warp(spec[:warp], Renpy.progress(f, spec[:frames]))
-      t[:moves].each do |m|
-        m[0].x = m[1][0] + ((m[2][0] - m[1][0]) * k).round
-        m[0].y = m[1][1] + ((m[2][1] - m[1][1]) * k).round
+    # Shapes the old still's alpha by map (from..from + span of it fades),
+    # or fades it as a whole when there is no map.
+    def shape_old(t, map, from, span, done)
+      if !map.nil? && !t[:old].bitmap._transition_alpha(map, from, span)
+        $stderr.puts "[RENPY-WITH] ImageDissolve: the snapshot has no alpha to shape; dissolving instead"
+        t[:map] = nil
+        map = nil
       end
+      t[:old].opacity = 255 - (255 * done).to_i if map.nil?
+    end
+
+    def draw_moves(t, spec, f)
+      done = Renpy.progress(f, spec[:frames])
+      t[:moves].each do |spr, from, to, warp, zoom|
+        k = warp_value(warp, done)
+        unless zoom.nil?
+          z = zoom[:from] + (zoom[:to] - zoom[:from]) * k
+          spr.zoom_x = zoom[:zx] * z
+          spr.zoom_y = zoom[:zy] * z
+          spr.x = (from[0] + zoom[:px] * (1.0 - z)).round
+          spr.y = (from[1] + zoom[:py] * (1.0 - z)).round
+          next
+        end
+        spr.x = from[0] + ((to[0] - from[0]) * k).round
+        spr.y = from[1] + ((to[1] - from[1]) * k).round
+      end
+    end
+
+    def warp_value(name, k)
+      painter.warp_value(name, k)
+    end
+
+    def warp_progress(spec, f, total)
+      warp_value(spec[:warp] || "linear", Renpy.progress(f, total))
     end
 
     def place_still(spr, at)
@@ -581,10 +884,16 @@ class RenpyVN
     # The end of a motion: moved sprites land where the change put them;
     # leaving ghosts, the stills and their bitmaps go away.
     def finish_motion(t)
-      t[:moves].each do |m|
-        m[0].x = m[2][0]
-        m[0].y = m[2][1]
+      t[:moves].each do |spr, _from, to, _warp, zoom|
+        spr.x = to[0]
+        spr.y = to[1]
+        next if zoom.nil?
+        spr.zoom_x = zoom[:zx]
+        spr.zoom_y = zoom[:zy]
       end
+      t[:late].each { |spr| spr.visible = true }
+      (t[:swap] || []).each { |spr, b| spr.bitmap = b }
+      painter.free_node(t[:node]) unless t[:node].nil?
       if t[:live]
         @viewport.ox = 0
         @viewport.oy = 0
@@ -603,7 +912,13 @@ class RenpyVN
       $stderr.puts "[RENPY-WITH] multiple #{spec[:phases].size} phases #{spec[:frames]} frames#{name == 'multiple' ? '' : " (#{name})"}"
       # Taken before the first cover goes up, or the first phase would start
       # from its own scene.
-      run_phase(old || RGSS::Graphics.snap_to_bitmap)
+      old ||= RGSS::Graphics.snap_to_bitmap
+      @trans_seq[:start] = old.dup if spec[:phases].any? { |ph| ph[1].to_s.strip == "False" }
+      unless spec[:first].nil? || old.nil?
+        old.dispose
+        old = cover_bitmap(spec[:first].to_s.strip)
+      end
+      run_phase(old)
     end
 
     # Runs the current phase from `old`, passing over instant ones; true
@@ -640,6 +955,7 @@ class RenpyVN
 
     def end_sequence
       set_cover("True")
+      @trans_seq[:start].dispose unless @trans_seq[:start].nil?
       @trans_seq = nil
       @trans_pos = nil
     end
@@ -661,12 +977,14 @@ class RenpyVN
 
     # A scene displayable (an image name, a file, Solid(...)) stretched over
     # a black screen-size bitmap; one that cannot be drawn stays black.
+    # False is the screen the sequence started from.
     def cover_bitmap(src)
+      return @trans_seq[:start].dup if src == "False" && !@trans_seq[:start].nil?
       w = RGSS::Graphics.width
       h = RGSS::Graphics.height
       b = RGSS::Bitmap.new(w, h)
       b.fill_rect(0, 0, w, h, RGSS::Color.new(0, 0, 0))
-      ds = src == "False" ? [:unsupported, "the old screen mid-sequence"] : Renpy.displayable_spec(@project, src, 0)
+      ds = Renpy.displayable_spec(@project, src, 0)
       bad = Renpy.image_unsupported(ds)
       unless bad.nil?
         $stderr.puts "[RENPY-WITH] multiple: scene #{src}: #{bad}; black"

@@ -3304,7 +3304,8 @@ module Renpy
   # unknown.
   class PyRef
     TRANSITION_CALLS = %w[Dissolve Fade MoveTransition CropMove PushMove Pixellate ComposeTransition
-                          MultipleTransition ImageDissolve AlphaDissolve].freeze
+                          MultipleTransition ImageDissolve AlphaDissolve Swing Move NoTransition OldMoveTransition
+                          MoveIn MoveOut ZoomInOut RevolveInOut MoveFactory].freeze
     CHARACTER_CALLS = %w[Character NVLCharacter ADVCharacter].freeze
     # Constructor arguments the speaker Hash carries, by its key.
     CHARACTER_KEYS = { "color" => :color, "who_color" => :color, "what_color" => :what_color,
@@ -3447,10 +3448,14 @@ module Renpy
     end
 
     # Dissolve(0.5) and the like as the text a `with` reads back.
+    # Given its screens (old_widget=, new_widget=), as Python code calls it
+    # inside a transition of its own, it is the displayable of that instead.
     def self.transition_call(name, args, kwargs)
-      parts = args.map { |a| Expr.repr(a) }
-      kwargs.each { |k, v| parts.push("#{k}=#{Expr.repr(v)}") }
-      PyRef.new(:transition, "#{name}(#{parts.join(', ')})")
+      sides, own = kwargs.partition { |k, _v| k == "old_widget" || k == "new_widget" }
+      parts = args.map { |a| PyLib.arg_text(a) }
+      own.each { |k, v| parts.push("#{k}=#{PyLib.arg_text(v)}") }
+      ref = PyRef.new(:transition, "#{name}(#{parts.join(', ')})")
+      sides.all? { |_k, v| v.nil? } ? ref : PyLib.transition_object(ref, [], sides)
     end
   end
 
@@ -3989,7 +3994,7 @@ module Renpy
     def self.callable?(v)
       return v.cls.find("__call__")[0] if v.is_a?(PyInstance)
       v.is_a?(PyFunc) || v.is_a?(PyMethod) || v.is_a?(PyClass) || v.is_a?(PyModule) ||
-        v.is_a?(PyPartial) || v.is_a?(PyCurry) || (v.is_a?(PyRef) && v.character?)
+        v.is_a?(PyPartial) || v.is_a?(PyCurry) || v.is_a?(PyRef)
     end
 
     # [found, result] of obj's dunder method name called with args; found is
@@ -4122,6 +4127,7 @@ module Renpy
     # A class attribute read through an instance: functions become bound
     # methods unless a decorator says otherwise.
     def self.bind(x, obj, cls)
+      return PyMethod.new(obj, x) if x.is_a?(PyFunc) && x.builtin.to_s.start_with?("<renpy.Displayable>")
       return x unless x.is_a?(PyFunc) && x.builtin.nil?
       return x if x.kind == :static
       return PyMethod.new(cls, x) if x.kind == :classmethod
@@ -4166,6 +4172,7 @@ module Renpy
       return instantiate(f, args, kwargs, store) if f.is_a?(PyClass)
       return Expr.builtin(f.name, args, store, kwargs) if f.is_a?(PyModule)
       return say_call(f, args, kwargs, store) if f.is_a?(PyRef) && f.character?
+      return PyLib.transition_object(f, args, kwargs) if f.is_a?(PyRef)
       return call_value(getattr(f, "__call__"), args, kwargs, store) if callable?(f)
       raise ExprError, "'#{Expr.type_name(f)}' object is not callable"
     end

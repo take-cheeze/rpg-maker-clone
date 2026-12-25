@@ -1050,14 +1050,14 @@ assert "Renpy.transition_spec reads Dissolve and Fade" do
   assert_equal({ kind: "fade", out: 30, hold: 60, in: 15, color: "#fff" },
                Renpy.transition_spec('Fade(0.5, 1, 0.25, color="#fff")'))
   assert_equal({ kind: "none" }, Renpy.transition_spec("None"))
-  assert_nil Renpy.transition_spec("zoomin")
+  assert_nil Renpy.transition_spec("swirl")
   assert_nil Renpy.transition_spec("Dissolve(t)")
   assert_equal "dissolve", Renpy.with_clause("bg room with dissolve")
   assert_nil Renpy.with_clause("eileen happy at left")
 end
 
 assert "Renpy.transition_spec reads moves, wipes, slides and punches" do
-  assert_equal({ kind: "move", frames: 30, warp: "ease", enter: "right", leave: nil },
+  assert_equal({ kind: "move", frames: 30, warp: "ease", enter: "right", leave: nil, enter_warp: "easein" },
                Renpy.transition_spec("easeinright"))
   assert_equal({ kind: "move", frames: 15, warp: "linear", enter: nil, leave: "top" },
                Renpy.transition_spec("MoveTransition(0.25, leave=offscreentop)"))
@@ -1068,7 +1068,8 @@ assert "Renpy.transition_spec reads moves, wipes, slides and punches" do
   assert_nil Renpy.transition_spec('CropMove(1.0, "spin")')
   assert_equal [[0, 0, 0, 0, 100, 30], nil], Renpy.crop_frame("wipeup", 0.25, 100, 40)
   assert_equal [-20, 5], Renpy.offscreen("left", [7, 5], 20, 10, 100, 40)
-  assert_equal(-10, Renpy.punch_offset(6))
+  # There and back within the 0.1s period (bounce halves each way).
+  assert_equal [10, -10, 10], [0, 3, 6].map { |f| Renpy.punch_offset(f) }
 end
 
 assert "Renpy pixellate, compose and multiple transitions" do
@@ -1085,7 +1086,7 @@ assert "Renpy pixellate, compose and multiple transitions" do
   assert_equal "compose", cmp[:kind]
   assert_equal({ kind: "move", frames: 30, warp: "linear", enter: "right", leave: "left" }, Renpy.compose_move(cmp))
   assert_equal 0.0, Renpy.compose_old_weight(cmp, 10)
-  assert_equal({ kind: "imagedissolve", frames: 30, mask: '"m.png"', ramp: 5, reverse: false },
+  assert_equal({ kind: "imagedissolve", frames: 30, mask: '"m.png"', ramp: 8, reverse: false },
                Renpy.transition_spec('ImageDissolve("m.png", 0.5)'))
   assert_equal ["with_statement", "None"], Renpy.transition_call("renpy.with_statement(None)")
   assert_equal [50, 0, 50, 0, 50, 40], Renpy.clip_old([0, 0, 0, 0, 100, 40], -50, 0, 100, 40)
@@ -1800,10 +1801,11 @@ assert "Renpy compose with wipes and moves, nested multiple, AlphaDissolve" do
   mv = Renpy.transition_spec("ComposeTransition(ease, before=moveoutleft)")
   assert_equal ["move", "ease", "left"], [mv[:kind], mv[:warp], mv[:leave]]
   multi = Renpy.transition_spec('MultipleTransition([False, dissolve, "a", MultipleTransition([False, fade, "x", pixellate, True]), True])')
-  assert_equal "pixellate", multi[:phases][1][0][:kind]
-  assert_true multi.key?(:approx)
+  assert_equal %w[dissolve fade pixellate], multi[:phases].map { |ph| ph[0][:kind] }
+  assert_equal ['"a"', '"x"', "True"], multi[:phases].map { |ph| ph[1] }
+  assert_false multi.key?(:approx)
   ad = Renpy.transition_spec('AlphaDissolve("ctl.png", delay=1.0, reverse=True)')
-  assert_equal ["imagedissolve", 60, '"ctl.png"', true], [ad[:kind], ad[:frames], ad[:mask], ad[:reverse]]
+  assert_equal ["alphadissolve", 60, '"ctl.png"', true], [ad[:kind], ad[:frames], ad[:control], ad[:reverse]]
 end
 
 assert "Renpy styles for labels, bars, sliders, scrollbars and size groups" do
@@ -2345,8 +2347,10 @@ assert("Renpy dynamic callback returns a layered image and redraw delay") do
                      [4, "return Composite((64, 32), (2, 3), Transform('icon.png', alpha=a)), 0.0"]], st)
   ok, pair = Renpy::PyLib.screen_call(st["layers"], [1.0, 1.0], st, "layers")
   assert_true ok
-  render, delay = pair
+  shown, delay = pair
   assert_equal 0.0, delay
+  # The callback returns the displayable; what it draws is its Render.
+  render = Renpy::PyLib.render(shown, 640, 480, 1.0, st)
   assert_equal 64, render.data[:w]
   child, x, y = render.data[:blits][0]
   assert_equal [2, 3, "icon.png", 255], [x, y, child.data[:image], child.data[:alpha]]
@@ -2702,4 +2706,213 @@ assert("Ren'Py config collection/path seeds are real list/dict/string values") d
   assert_equal 1, e.value("len(config.searchpath)", st)
   assert_equal "saves", e.value("config.savedir", st)
   assert_equal({}, e.value("config.keymap", st))
+end
+
+# ---- Transitions beyond dissolve, fade and the plain wipes ------------------
+
+assert "Renpy.transition_spec reads Ren'Py's remaining built-in transitions" do
+  names = %w[zoomin zoomout zoominout blinds squares swing vpunch hpunch pixellate irisin irisout]
+  names.each { |n| assert_false Renpy.transition_spec(n).nil?, n }
+  assert_nil Renpy.transition_spec("WipeMove(1.0)")
+  sw = Renpy.transition_spec('Swing(1.0, vertical=True, reverse=True, background="#fff")')
+  assert_equal ["swing", 60, true, true, '"#fff"'], [sw[:kind], sw[:frames], sw[:vertical], sw[:reverse], sw[:background]]
+  c = Renpy.transition_spec('CropMove(1.0, "custom", startcrop=(0.25, 0.0, 0.5, 1.0), startpos=(0.0, 0.5), ' \
+                            'endcrop=(0.0, 0.0, 1.0, 1.0), endpos=(0.0, 0.0), topnew=False)')
+  assert_equal ["crop", "custom", false], [c[:kind], c[:mode], c[:topnew]]
+  # topnew=False: the old screen is the cropped one on top.
+  assert_equal [[0, 25, 25, 0, 50, 100], nil], Renpy.crop_at(c, 0.0, 100, 50).each_with_index.map { |q, i|
+    i == 0 ? [q[0], q[1], q[2], q[3], q[4], q[5] * 2] : q
+  }
+  cmp = Renpy.transition_spec("ComposeTransition(wiperight, before=pixellate, after=dissolve)")
+  assert_equal ["compose", 60, "crop", "pixellate", "dissolve"],
+               [cmp[:kind], cmp[:frames], cmp[:trans][:kind], cmp[:before][:kind], cmp[:after][:kind]]
+  assert_equal "easein", Renpy.transition_spec("Dissolve(1.0, time_warp=_warper.easein)")[:warp]
+end
+
+assert "Renpy::ATL warpers match Ren'Py's curves" do
+  %w[linear ease easein easeout ease_quad easein_bounce ease_back].each do |n|
+    assert_true Renpy::ATL::WARPERS.include?(n), n
+    assert_float 0.0, Renpy::ATL.warp(n, 0.0).round(6)
+    assert_float 1.0, Renpy::ATL.warp(n, 1.0).round(6)
+  end
+  # atl.rpy: easein(x) = cos((1 - x) * pi / 2), easeout(x) = 1 - cos(x * pi / 2).
+  assert_float Math.cos(0.75 * Math::PI / 2), Renpy::ATL.warp("easein", 0.25)
+  assert_float 1.0 - Math.cos(0.25 * Math::PI / 2), Renpy::ATL.warp("easeout", 0.25)
+end
+
+# ---- Displayables made in Python -------------------------------------------
+
+def widget_store(src)
+  st = {}
+  lines = src.split("\n").map { |l| [l.size - l.lstrip.size, l.strip] }.reject { |l| l[1].empty? }
+  Renpy::Python.run(lines, st)
+  st
+end
+
+def blits_of(render)
+  render.data[:blits].map { |child, x, y| [child.data[:w], child.data[:h], x, y] }
+end
+
+assert "renpy.Displayable: super().__init__, render, blit, place and visit" do
+  st = widget_store(<<~PY)
+    class Pair(renpy.Displayable):
+        def __init__(self, child, **kwargs):
+            super(Pair, self).__init__(**kwargs)
+            self.child = renpy.displayable(child)
+        def render(self, width, height, st, at):
+            c = renpy.render(self.child, width, height, st, at)
+            cw, ch = c.get_size()
+            r = renpy.Render(cw * 2, ch)
+            r.blit(c, (0, 0))
+            r.subpixel_blit(c, (cw + 0.5, 0))
+            r.place(Solid("#f00", xsize=10, ysize=4), x=3, y=2)
+            return r
+        def visit(self):
+            return [self.child]
+    p = Pair(Solid("#0f0", xsize=30, ysize=20), xpos=0.5, yanchor=1.0)
+  PY
+  r = Renpy::PyLib.render(st["p"], 640, 480, 0.0, st)
+  assert_equal [60, 20], [r.data[:w], r.data[:h]]
+  assert_equal [[30, 20, 0, 0], [30, 20, 30.5, 0], [10, 4, 3, 2]], blits_of(r)
+  assert_equal [0.5, nil, nil, 1.0, nil, nil], Renpy::PyLib.placement(st["p"])
+  assert_equal [320, 460.0], [Renpy::PyLib.place_at([0.5, 480, 0, 1.0, nil, nil], 60, 20, 640, 480)[0].to_i,
+                              Renpy::PyLib.place_at([0.5, 480, 0, 1.0, nil, nil], 60, 20, 640, 480)[1]]
+end
+
+assert "renpy.Render: fill, canvas, zoom, subsurface and clipping" do
+  st = widget_store(<<~PY)
+    class Dots(renpy.Displayable):
+        def render(self, width, height, st, at):
+            r = renpy.Render(100, 50)
+            r.fill("#00f")
+            c = r.canvas()
+            c.circle((255, 0, 0), (10, 10), 5)
+            c.line("#fff", (0, 0), (99, 49), 2)
+            half = r.subsurface((50, 0, 50, 50))
+            r.zoom(2.0, 1.0)
+            out = renpy.Render(width, height)
+            out.xclipping = True
+            out.blit(half, (4, 6))
+            return out
+    d = Dots()
+  PY
+  r = Renpy::PyLib.render(st["d"], 320, 240, 0.0, st)
+  assert_equal true, r.data[:clip]
+  half = r.data[:blits][0][0]
+  assert_equal [50, 50, true, -50], [half.data[:w], half.data[:h], half.data[:clip], half.data[:blits][0][1]]
+  whole = half.data[:blits][0][0]
+  assert_equal ["#00f", [2.0, 1.0]], [whole.data[:fill], whole.data[:zoom]]
+  ops = whole.data[:blits][0][0].data[:canvas]
+  assert_equal [["circle", "#ff0000"], ["line", "#fff"]], ops.map { |op, a, _w| [op, a[0]] }
+end
+
+assert "renpy.redraw and renpy.timeout ask for their own time" do
+  st = widget_store(<<~PY)
+    class Clock(renpy.Displayable):
+        def render(self, width, height, st, at):
+            renpy.redraw(self, 0.25)
+            renpy.timeout(2.0)
+            return renpy.Render(1, 1)
+    c = Clock()
+  PY
+  Renpy::PyLib.take_redraws
+  Renpy::PyLib.take_timeout
+  Renpy::PyLib.safe_render(st["c"], 10, 10, 0.0, st)
+  assert_equal [0.25, 2.0], [Renpy::PyLib.take_redraw, Renpy::PyLib.take_timeout]
+  assert_nil Renpy::PyLib.take_redraw
+end
+
+assert "A displayable's event: a value ends the interaction, IgnoreEvent stops it, an error is logged" do
+  st = widget_store(<<~PY)
+    import pygame
+    class Pad(renpy.Displayable):
+        def render(self, width, height, st, at):
+            return renpy.Render(10, 10)
+        def event(self, ev, x, y, st):
+            if ev.type == pygame.KEYDOWN and ev.key == pygame.K_LEFT:
+                return "left"
+            if ev.type == pygame.KEYDOWN and ev.key == pygame.K_a:
+                raise renpy.IgnoreEvent()
+            if renpy.map_event(ev, "dismiss"):
+                return self.missing
+            return None
+    p = Pad()
+  PY
+  lib = Renpy::PyLib
+  down = lambda { |k| { "type" => lib::PYGAME["KEYDOWN"], "key" => lib.key_number(k), "mod" => 0 } }
+  assert_equal [:end, "left"], lib.send_event(st["p"], down.call("K_LEFT"), 0, 0, 0.0, st)
+  assert_equal [:ignore], lib.send_event(st["p"], down.call("K_a"), 0, 0, 0.0, st)
+  assert_equal [:none], lib.send_event(st["p"], down.call("K_RIGHT"), 0, 0, 0.0, st)
+  assert_equal [:none], lib.send_event(st["p"], down.call("K_RETURN"), 0, 0, 0.0, st)
+end
+
+assert "Displayables made by Ren'Py's constructors lay out as Renders" do
+  st = widget_store(<<~PY)
+    a = Solid("#f00", xsize=20, ysize=10)
+    b = Solid("#0f0", xsize=30, ysize=40)
+    h = HBox(a, b, spacing=5)
+    v = VBox(a, b)
+    f = Fixed(a, Transform(b, xalign=1.0, yalign=1.0))
+    t = Transform(a, zoom=2.0, alpha=0.5)
+    q = Transform(a, rotate=90, rotate_pad=False)
+    k = Tile(a)
+    c = Crop((5, 5, 10, 5), a)
+    def frames(st, at):
+        return a if st < 1 else b, 0.5
+    d = DynamicDisplayable(frames)
+  PY
+  size = lambda { |n, t| r = Renpy::PyLib.render(st[n], 100, 80, t, st); [r.data[:w].round, r.data[:h].round] }
+  assert_equal [[55, 40], [30, 50], [100, 80], [40, 20], [100, 80], [10, 5]], %w[h v f t k c].map { |n| size.call(n, 0.0) }
+  assert_equal [10, 20], size.call("q", 0.0)
+  assert_equal [[20, 10], [30, 40]], [size.call("d", 0.0), size.call("d", 1.5)]
+  assert_equal [[20, 10, 0, 0], [30, 40, 70, 40]], blits_of(Renpy::PyLib.render(st["f"], 100, 80, 0.0, st))
+  assert_equal 128, Renpy::PyLib.render(st["t"], 100, 80, 0.0, st).data[:alpha]
+end
+
+assert "image x = MyWidget() and show expression name a displayable" do
+  assert_equal ["Gauge(1, 'a b')", "g"], Renpy.show_expression("expression Gauge(1, 'a b') as g at left")
+  assert_equal ["pic", nil], Renpy.show_expression("expression pic")
+  assert_nil Renpy.show_expression("eileen happy")
+  assert_true Renpy::PyLib.displayable?(widget_store("s = Solid('#fff')")["s"])
+  assert_equal [253, 3], [Renpy.pattern_level("blinds", 0, 0), Renpy.pattern_level("blinds", 49, 0)]
+  assert_equal [0, 255], [Renpy.pattern_level("squares", 0, 0), Renpy.pattern_level("squares", 49, 49)]
+end
+
+assert "define.move_transitions, and a time_warp from Python" do
+  st = widget_store(<<~PY)
+    define.move_transitions("glide", 0.25, _warper.ease, _warper.easein, _warper.easeout)
+    def half(t):
+        return t / 2.0
+    odd = Dissolve(1.0, time_warp=half)
+  PY
+  got = Renpy.transition_spec(st["glideinleft"].src)
+  assert_equal({ kind: "move", frames: 15, warp: "ease", enter: "left", leave: nil, enter_warp: "easein" }, got)
+  assert_equal "easeout", Renpy.transition_spec(st["glideouttop"].src)[:leave_warp]
+  spec = Renpy::PyLib.transition_value(st["odd"], "odd", {}, st)
+  assert_equal ["dissolve", 60], [spec[:kind], spec[:frames]]
+  assert_true spec[:warp].start_with?("=_widget(")
+end
+
+assert "A transition written in Python is a widget transition with its delay" do
+  st = widget_store(<<~PY)
+    class Slide(renpy.display.transition.Transition):
+        def __init__(self, delay, old_widget=None, new_widget=None, **kwargs):
+            super(Slide, self).__init__(delay, **kwargs)
+            self.old = old_widget
+            self.new = new_widget
+        def render(self, width, height, st, at):
+            r = renpy.Render(width, height)
+            r.blit(renpy.render(self.old, width, height, st, at), (0, 0))
+            r.blit(renpy.render(self.new, width, height, st, at), (int(width * (1.0 - st / self.delay)), 0))
+            renpy.redraw(self, 0)
+            return r
+    slide = renpy.curry(Slide)(0.5)
+    both = {"master": Dissolve(0.5)}
+  PY
+  Renpy::PyRef.store = st
+  spec = Renpy::PyLib.transition_value(st["slide"], "slide", {}, st)
+  assert_equal ["widget", 30], [spec[:kind], spec[:frames]]
+  r = Renpy::PyLib.render(spec[:obj], 640, 480, 0.25, st)
+  assert_equal [[0, 0], [320, 0]], r.data[:blits].map { |b| b[1, 2] }
+  assert_equal "dissolve", Renpy::PyLib.transition_value(st["both"], "both", {}, st)[:kind]
 end

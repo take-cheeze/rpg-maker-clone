@@ -68,7 +68,7 @@ WORLDS = {
   'mruby-rpgu2u' => rgss + gem_rb('mruby-rpgu2u', *%w[json data runtime]),
   'mruby-wolf' => rgss + gem_rb('mruby-wolf', *%w[wolf data_wolf data vars save_data interpreter runtime]),
   'mruby-renpy' => rgss + gem_rb('mruby-renpy', *%w[script atl expr archive rpyc runtime transition screen style
-                                                  controls audio image statement pylib]) +
+                                                  controls audio image statement pylib displayable]) +
     [File.join(ROOT, 'mruby-renpy/mrblib_mrbbc/native_py_off.rb')]
 }.freeze
 XP_GEMS = %w[mruby-rpgxp mruby-rpgvx].freeze

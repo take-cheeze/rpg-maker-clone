@@ -564,7 +564,7 @@ class RenpyVN
     # (Renpy.resolve_attributes). nil skips an ambiguous show.
     def show_name(name, tag)
       # `show expression "x.png"` names a file, not attributes.
-      return name if @show_exact || name.include?('"') || name.include?("'")
+      return name if @show_exact || name.start_with?("expression ") || name.include?('"') || name.include?("'")
       shown = shown_name(tag)
       mem = shown.nil? ? (@say_attrs || {})[tag] : nil
       cur = mem.nil? ? shown : ([tag] + mem).join(" ")
@@ -592,6 +592,7 @@ class RenpyVN
       @shown_names[tag] = [name, rel]
       start_anim(tag, spec, spr)
       note_turned(tag, spec, spr)
+      note_widget(tag, spec, spr)
     end
 
     # A rotated image Transform turns its sprite; @turned[tag] keeps
@@ -607,7 +608,9 @@ class RenpyVN
     def restore_turned(tag, rel, spr)
       return unless rel.start_with?("image:")
       spec = Renpy.image_spec(@project, rel[6..])
-      note_turned(tag, spec, spr) unless spec.nil?
+      return if spec.nil?
+      note_turned(tag, spec, spr)
+      note_widget(tag, spec, spr)
     end
 
     # Top-left of tag's sprite placed by a built-in transform. A rotated
