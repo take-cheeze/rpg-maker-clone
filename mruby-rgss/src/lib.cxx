@@ -3409,12 +3409,6 @@ mrb_value rgss_sleep(mrb_state* M, V) {
 // The runtime's header declares them without C linkage; these take MVs too.
 extern "C" void mrbbc_pack(void* out, const void* items, const void* format);
 extern "C" void mrbbc_unpack(void* out, const void* bytes, const void* format);
-extern "C" void mrbbc_str_encode2(void* out,
-                                  const void* text,
-                                  const void* to,
-                                  const void* from,
-                                  const void* options,
-                                  int bang);
 
 mrb_value rgss_pack(mrb_state* M, V) {
   V items, format, out;
@@ -3434,7 +3428,7 @@ mrb_value rgss_unpack(mrb_state* M, V) {
 mrb_value rgss_encode(mrb_state* M, V) {
   V text, to, from, options, out;
   mrb_get_args(M, "oooo", &text, &to, &from, &options);
-  mrbbc_str_encode2(static_cast<void*>(&out), &text, &to, &from, &options, 0);
+  mrbbc_str_encode2(&out, &text, &to, &from, &options, 0);
   return out;
 }
 #endif
