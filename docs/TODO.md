@@ -34999,11 +34999,11 @@ screen (544×416). Full rationale:
 ## RPG Maker with JavaScript
 
 Support the JavaScript makers (RPG Maker **MV**, then **MZ**) by embedding a real
-JavaScript engine (**quickjs-ng**) and running each game's own scripts
+JavaScript engine (nfcxx's **nfcast-js**) and running each game's own scripts
 unmodified, rather than reimplementing the engine in mruby. MV is targeted first
 because it can render through PIXI.js's Canvas2D path, which maps onto the
 existing `mruby-rgss::Bitmap` blit primitives; MZ is WebGL-only and follows.
-Full design and rationale: `docs/adr/0004-javascript-maker-mv-quickjs.md`.
+The engine: [`docs/mvjs-engine.md`](mvjs-engine.md).
 
 - ✅ **M1 — Foundation.** New `mruby-mvjs` gem (thin Ruby orchestration layer:
   MV project detection, canonical script load order, boot/pump handshake with a
@@ -35011,8 +35011,7 @@ Full design and rationale: `docs/adr/0004-javascript-maker-mv-quickjs.md`.
   `src/main.cxx` (`js/rpg_core.js` + `data/System.json`). Host-runnable specs
   for the pure logic. No JS engine yet, so an MV game is detected but reports the
   runtime as pending instead of misbehaving.
-- ✅ **M2 — Engine host.** quickjs-ng added as the `3rd/quickjs` git submodule and static-linked
-  (`qjs` target) into the executable and the mruby test binary. `MV::JS.eval`
+- ✅ **M2 — Engine host.** The engine is compiled into the executable and the gem tests. `MV::JS.eval`
   opens a runtime/context, evaluates JavaScript and marshals scalar results
   (Integer/Float/String/true/false/nil), raising `RuntimeError` on a JS
   exception. `MV.js_available?` reports the engine's presence; `runtime_available?`
@@ -35203,7 +35202,7 @@ Full design and rationale: `docs/adr/0004-javascript-maker-mv-quickjs.md`.
     game reports the pending WebGL backend cleanly instead of "no project
     found". Covered by `mruby-mvjs/test/mz_test.rb`.
   - ✅ M6.2 host reuse (to the WebGL wall): `MZ#boot_probe`
-    (`mruby-mvjs/mrblib/mz.rb`) runs the `rmmz_*` scripts on the shared quickjs
+    (`mruby-mvjs/mrblib/mz.rb`) runs the `rmmz_*` scripts on the shared JavaScript
     host and calls `SceneManager.run(Scene_Boot)`, which reaches the renderer
     boundary and stops — everything up to pixels works. There is **no fetchable
     MZ test bed** (MZ's engine ships only with the paid editor, no open-source
@@ -35211,7 +35210,7 @@ Full design and rationale: `docs/adr/0004-javascript-maker-mv-quickjs.md`.
     user-supplied project, not CI; the pure logic it leans on
     (`MZ.runnable_scripts`, `MZ.host_globals_js`) is covered by
     `mruby-mvjs/test/mz_test.rb`. The measured boot map (correcting the earlier
-    source-read guesses): PIXI v5.2.4 loads under quickjs; `rmmz_managers.js`
+    source-read guesses): PIXI v5.2.4 loads; `rmmz_managers.js`
     needs `HTMLVideoElement`/`HTMLImageElement` host globals (empty-constructor
     stubs suffice); the Effekseer WASM init is **not** on the boot path (it
     lives in the bypassed `main.js`, and `effekseer.min.js` loads without WASM),
@@ -35665,9 +35664,8 @@ Full design and rationale: `docs/adr/0004-javascript-maker-mv-quickjs.md`.
         with temporary instrumentation found its particles live entirely on
         a `NoneType` (no assigned renderer) node, which Effekseer's own
         `InstanceContainer::Draw` never renders by design — not a bug in
-        this project's integration. See docs/adr/0004's "M6.2 addendum 2"
-        for the full diagnostic trail, including two other real integration
-        bugs found and fixed along the way (`DrawParameter` population,
+        this project's integration. Two other real integration
+        bugs were found and fixed along the way (`DrawParameter` population,
         `GetCameraProjectionMatrix` read-ordering) and a third real fix (an
         explicit `Manager::Flip()` before drawing, needed for a one-shot
         simulate-then-draw call).
@@ -35683,9 +35681,7 @@ Full design and rationale: `docs/adr/0004-javascript-maker-mv-quickjs.md`.
         rendering half: no `EffekseerRendererGL::Renderer`, no GL context —
         drawing needs Effekseer's renderer to share the exact GL context/FBO
         PIXI's own WebGL renderer (`mvwebgl.cxx`) is using mid-frame, a
-        separate, higher-risk integration staged as its own follow-up. See
-        docs/adr/0004's "M6.2 addendum 3" for the full design and why the
-        fallback path had to stay exact.
+        separate, higher-risk integration staged as its own follow-up.
       - ✅ **Effekseer JS bridge: rendering landed — real, visible particles
         through PIXI's own WebGL context (2026-09-05).** The gap the previous
         bullet left open: `EFFEKSEER_SHIM_JS`'s `init`/`beginDraw`/
@@ -35747,12 +35743,7 @@ Full design and rationale: `docs/adr/0004-javascript-maker-mv-quickjs.md`.
         (survives the real call sequence / loads and reports honestly /
         retires handles / routes a real effect through native simulation)
         pass unchanged — the fallback path for synthetic/malformed content
-        is untouched. See docs/adr/0004's "M6.2 addendum 4" for the full
-        investigation, including the exact debugging trail that found the
-        `end_draw`-flush timing (`EffekseerRendererGL`'s `StandardRenderer`
-        only issues its queued GL draw calls from `ResetAndRenderingIfRequired`,
-        called by `BeginRendering`/`EndRendering`, not by `DrawHandle` itself)
-        and the missing-depth-clear pitfall in this test's own first draft.
+        is untouched.
       - ✅ **`EgoicAnswers` played past the intro with `battle_play`: real
         Effekseer, in a real fight, playing correctly (2026-09-05).** With
         `MZ_MOVE_SETTLE_MAX_FRAMES` in place (the entry above this one),

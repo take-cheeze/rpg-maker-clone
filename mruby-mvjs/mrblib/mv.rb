@@ -1135,6 +1135,6 @@ class MV
     @warned_runtime_pending = true
     $stderr.puts "[MV] RPG Maker MV support is under construction: the embedded " \
                  "JavaScript runtime (nfcast-js) is not built into this binary " \
-                 "yet. See docs/adr/0004-javascript-maker-mv-quickjs.md."
+                 "yet. See docs/mvjs-engine.md."
   end
 end
