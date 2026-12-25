@@ -13,7 +13,12 @@ and EasyRPG Player's behaviour.
 - Variables of 32 bits, with the operators `| & ^ << >>`.
 - Control Variables: every operand, and targets given by variables or an expression.
 - Conditional Branch: indirect switches and variables, text, expressions, "event exists".
-- Loops that count, loops with a condition, and Break and Continue across several levels.
+- Loops that count, loops with a condition, and Break and Continue across several levels. A save keeps the count of a
+  loop in progress, in the fields EasyRPG Player uses.
+- Erasing another event and bringing one back, where it was.
+- Rewrite Map, with one tile or numbers from variables. The edges of terrain follow unless the command says not to. As
+  with Tile Substitution's, the tiles last until the map is left and are not saved.
+- The save that all of a game's saves share (`Save.lgs`), for switches and variables.
 - Values by variable in the commands for pictures, sounds, music, faces, names and graphics.
 - Pictures by a corner or side, blended (multiply, add, overlay), flipped, at an angle, with a height of their own, or
   as cells of a sheet, still or moving. Up to 1000 pictures, and ones that a change of map leaves.
@@ -26,7 +31,7 @@ and EasyRPG Player's behaviour.
 - The keyboard's keys, the mouse's buttons and its wheel, and a gamepad's buttons with the keys bound to them.
 - Moving the camera by pixels or to a pixel. Its duration is taken as tenths of a second.
 - Moving a picture relative to where it is, erasing a range of pictures, and waits and moves counted in frames.
-- Text variables: `\t[n]` in messages, Control Strings, `Text/*.txt` files, and saving them.
+- Text variables: `\t[n]` in messages, Control Strings with regular expressions, `Text/*.txt` files, and saving them.
 - Battles: Control Battle (a common event for a rising gauge, a shown number, a chosen target, a new state and a changed
   value), Control ATB Gauge, Change Battle Commands EX, Get Battle Info, and the common events that run at a battle's
   start or beside it.
@@ -39,11 +44,12 @@ Each is logged once when a game uses it, except where a line below says otherwis
 
 - **Pictures:** writing one to a file, tiles drawn on one, layers among the map's or the battle's parts, and the screen's
   tint on one. Layers and tint are not logged.
-- **Text:** regular expressions, and the message codes other than `\t`. The unknown message codes are not logged.
-- **Loops:** "for each". The count of a loop in progress is not saved: after loading, it starts anew.
+- **Text:** the message codes other than `\t`. They are not logged. Regular expressions are Onigmo's, whose rarer syntax
+  differs from the patch's.
+- **Loops:** "for each".
 - **Battles:** when Control Battle's event waits, the battle stops until it ends and goes on with its own values: those
   the event sets afterwards are not read back. A battle's start event may not wait. "Win" and "Lose" keep their English
   names.
-- Rewrite Map, the shared save, erasing or restoring another event, scripts, the console.
+- Scripts and the console.
 - **Game options** (frame rate, picture limit, mouse in messages) are ignored without a word.
 - The Wio Terminal's build leaves the patch out.

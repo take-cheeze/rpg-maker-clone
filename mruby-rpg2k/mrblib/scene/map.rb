@@ -6974,8 +6974,25 @@ class RPG2k
          leader ? leader.level : 0, leader ? leader.hp : 0]
       end
 
+      # Rewrite Map writes on it.
+      def maniac_map; @map end
+
+      # Erase Event with another event's number, or bringing one back.
+      def maniac_set_event(id, on)
+        if on
+          return unless @erased_events.delete(id)
+
+          x, y = @erased_event_positions.delete(id)
+          rebuild_events_preserving_positions
+          set_char_location(id, nil, x, y) # it comes back where it went
+        else
+          ev = live_event(id)
+          erase_event(ev) if ev
+        end
+      end
+
       def maniac_tileset; @map ? @map.chipset_id : 0 end
-      public :maniac_save, :maniac_load, :maniac_save_info, :maniac_tileset
+      public :maniac_save, :maniac_load, :maniac_save_info, :maniac_tileset, :maniac_map, :maniac_set_event
 
       # A picture's image, or nil: the whole sheet, without its tone unless +toned+.
       def maniac_picture_source(pic, toned)

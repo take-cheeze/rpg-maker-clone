@@ -25491,6 +25491,115 @@ check 'Maniac Patch: text variables in a save, with the gaps between them' do
   end
 end
 
+check 'Maniac Patch: regular expressions' do
+  st = party_state(rpg2003: true)
+  run = lambda do |op, function, flags, modes, args, text|
+    maniac_run(st, [3020, [modes, 1, 0, op | (function << 8) | (flags << 16), *args], 0, text])
+  end
+  st.strings[1] = 'あいう ab12 cd345'
+  run.(9, 0, 0, 0, [3, 10, 0, 0], '\\d+')
+  eq 6, st.variables[10], 'the place counts characters'
+  run.(10, 0, 0, 0, [3, 10, 8, 20], '\\d+')
+  eq [11, '345'], [st.variables[10], st.strings[20]], 'from a place on'
+  run.(10, 0, 0, 0, [1, 10, 0, 20], 'z')
+  eq [-1, ''], [st.variables[10], st.strings[20]]
+  run.(9, 0, 0, 0, [1, 10, 0, 0], '(')
+  eq(-1, st.variables[10], 'not an expression')
+
+  replace = lambda do |base, search, with, flags = 0|
+    st.strings[2] = ''
+    maniac_run(st, [3020, [0, 2, 0, (14 << 8) | (flags << 16), base.size, search.size, with.size], 0, base + search + with])
+    st.strings[2]
+  end
+  eq 'b-a d-c', replace.('a-b c-d', '(\\w)-(\\w)', '$2-$1')
+  eq 'b-a c-d', replace.('a-b c-d', '(\\w)-(\\w)', '$2-$1', 8), 'the first only'
+  eq '[い]$1', replace.('い', '.', '[$&]$$1')
+  eq '-a-b-', replace.('ab', 'x*', '-'), 'empty matches'
+  eq '-aa', replace.('aaa', '^a', '-'), 'the start of the text is one place'
+end
+
+check 'Maniac Patch: a text command over a range fills a row of variables' do
+  st = party_state(rpg2003: true)
+  st.strings[1] = 'a'
+  st.strings[2] = 'bcd'
+  maniac_run(st, [3020, [1, 1, 2, 3, 10]])
+  eq [1, 3], [st.variables[10], st.variables[11]]
+end
+
+check 'Maniac Patch: a save keeps the count of the loops it is taken in' do
+  body = [[12210, [1, 0, 3], 0], [12210, [2, 0, 5, 7, 6], 1], [10220, [0, 1, 0, 1, 0, 1], 2], [11410, [1], 2],
+          [22210, [], 1], [22210, [], 0], [10220, [0, 2, 0, 0, 0, 1], 0]]
+  st = party_state(rpg2003: true)
+  it = maniac_run(st, *body)
+  Game::Maniac.active = true
+  begin
+    step = ->(i) { i.resume if i.waiting?; i.update }
+    4.times { step.(it) }
+    done = st.variables[1]
+    index = st.variables[6]
+    frames = it.call_stack_snapshot
+    eq [done, index], [5, 6], 'in the second pass of the outer loop'
+    ok !frames.equal?(it.call_stack_snapshot(frames)), 'a running count is not taken from the last snapshot'
+    state = Game::State.build_event_exec_state(frames)
+    back = Game::State.read_event_exec_frames(state)
+    eq [1, 2, 6, 7], back.last.loops, 'a count and an end for each level'
+    again = Game::Interpreter.new(st)
+    again.restore_call_stack(back)
+    20.times { step.(again) if again.running? }
+    eq [9, 1], [st.variables[1], st.variables[2]], 'nine passes in all'
+  ensure
+    Game::Maniac.active = false
+  end
+end
+
+check 'Maniac Patch: Rewrite Map' do
+  map = Game::Map.new(1, FakeMapUnit.new(5, 5, 1, Array.new(25, 5000), Array.new(25, 10_000)))
+  scene = Object.new
+  scene.define_singleton_method(:maniac_map) { map }
+  st = party_state(rpg2003: true)
+  maniac_run(st, [3015, [0, 0, 0, 6, 1, 1, 3, 3, 0]], map: scene)
+  eq [4034, 4020, 4036], (1..3).map { |x| map.lower(x, 1) }, 'the upper edge of a terrain'
+  eq [4016, 4000, 4024], (1..3).map { |x| map.lower(x, 2) }
+  eq [4040, 4028, 4038], (1..3).map { |x| map.lower(x, 3) }
+  eq 5000, map.lower(0, 0)
+  maniac_run(st, [3015, [0, 0, 0, 18 + 7, 2, 2, 1, 1, 1]], map: scene)
+  eq [5007, 4020], [map.lower(2, 2), map.lower(2, 1)], 'without changing the tiles around'
+  st.variables[50] = 3
+  st.variables[51] = 4
+  before = map.revision
+  maniac_run(st, [3015, [0, 1, 1, 50, 4, 0, 2, 1, 0]], map: scene)
+  eq [10_000, 10_003], [map.upper(3, 0), map.upper(4, 0)], 'numbers from variables; outside the map nothing'
+  ok map.revision > before, 'the screen is drawn anew'
+  sea = Game::Map.new(1, FakeMapUnit.new(3, 3, 1, Array.new(9, 0), []))
+  sea.maniac_put_tile(0, 1, 1, 2, false)
+  eq [2750, 0], [sea.lower(1, 1), sea.lower(0, 0)], 'deep water alone in shallow water'
+end
+
+check 'Maniac Patch: the save that all games share' do
+  require 'tmpdir'
+  Dir.mktmpdir do |dir|
+    old = Object.const_defined?(:GAME_DIR) ? GAME_DIR : nil
+    Object.send(:remove_const, :GAME_DIR) if old
+    Object.const_set(:GAME_DIR, dir)
+    begin
+      st = party_state(rpg2003: true)
+      st.variables[1] = -5
+      st.variables[2] = 70_000
+      st.switches[3] = true
+      maniac_run(st, [3016, [5, 0, 1, 1, 10, 2]], [3016, [5, 0, 0, 3, 4, 1]], [3016, [3, 0, 0, 0, 0, 0]])
+      bytes = File.binread("#{dir}/Save.lgs")
+      eq "\x0DLcfGlobalSave\x01\x04\0\0\0\x01\x02\x2C".b, bytes[0, 22]
+      st = party_state(rpg2003: true)
+      maniac_run(st, [3016, [4, 0, 1, 20, 10, 3]], [3016, [4, 0, 0, 7, 4, 1]], [3016, [1, 0, 0, 0, 0, 0]])
+      eq [-5, 70_000, 0, true], [st.variables[20], st.variables[21], st.variables[22], st.switches[7]]
+    ensure
+      Game::Maniac.close_shared_save
+      Object.send(:remove_const, :GAME_DIR)
+      Object.const_set(:GAME_DIR, old) if old
+    end
+  end
+end
+
 if $failures.zero?
   puts "rpg2k logic check: #{$checks} checks passed"
   exit 0

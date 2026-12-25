@@ -12,13 +12,15 @@ module Game
     # One frame of #call_stack_snapshot (outermost first), the unit #restore_call_stack and save chunks
     # 113/114 (Game::State.build_event_exec_state / .read_event_exec_frames) carry.
     class Frame
-      attr_reader :commands, :current_command, :event_id, :triggered_by_decision_key
+      attr_reader :commands, :current_command, :event_id, :triggered_by_decision_key, :loops
 
-      def initialize(commands, current_command, event_id, triggered_by_decision_key)
+      # +loops+: the Maniac Patch's loop counts (#maniac_saved_loops), or nil.
+      def initialize(commands, current_command, event_id, triggered_by_decision_key, loops = nil)
         @commands = commands
         @current_command = current_command
         @event_id = event_id
         @triggered_by_decision_key = triggered_by_decision_key
+        @loops = loops
       end
     end
 
@@ -1013,12 +1015,12 @@ module Game
       while i < n
         list, index, event_id = @call_stack[i]
         out[i] = Frame.new(list, index, (i.zero? ? @event_id : event_id) || 0,
-                           i.zero? && !!@triggered_by_decision_key)
+                           i.zero? && !!@triggered_by_decision_key, maniac_saved_loops(i, list, index))
         i += 1
       end
       out[n] = Frame.new(@list, live_index,
                          n.zero? ? (@event_id || 0) : (@call_frame_event_id || @event_id || 0),
-                         n.zero? && !!@triggered_by_decision_key)
+                         n.zero? && !!@triggered_by_decision_key, maniac_saved_loops(n, @list, live_index))
       out
     end
 
@@ -1026,6 +1028,7 @@ module Game
     # @call_stack size +n+ and the innermost frame's +live_index+.
     def snapshot_matches?(prev, n, live_index)
       return false unless prev.is_a?(Array) && prev.size == n + 1
+      return false if maniac_loops? # a count changes while the place does not
       i = 0
       while i < n
         list, index, event_id = @call_stack[i]
@@ -1098,6 +1101,10 @@ module Game
       @call_stack = []
       frames[0...-1].each do |f|
         @call_stack << [LCF::EventList.of(f.commands), f.current_command || 0, f.event_id || 0]
+      end
+      frames.each_with_index do |f, i|
+        list = i == frames.size - 1 ? @list : @call_stack[i][0]
+        maniac_restore_loops(i, list, f.current_command || 0, f.loops) if f.loops
       end
       outer = frames.first
       @event_id = outer.event_id if outer.event_id && outer.event_id != 0

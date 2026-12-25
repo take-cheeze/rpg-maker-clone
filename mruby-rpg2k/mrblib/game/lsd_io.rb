@@ -795,6 +795,10 @@ module Game
         frame[11] = f.current_command || 0
         frame[12] = f.event_id || 0
         frame[13] = !!f.triggered_by_decision_key
+        if f.loops
+          frame[17] = f.loops.size / 2
+          frame[18] = f.loops
+        end
         stack[i + 1] = frame
       end
       state[1] = stack
@@ -840,7 +844,7 @@ module Game
       frames = []
       stack.each do |_, frame|
         frames << Interpreter::Frame.new(frame[:commands] || [], frame[:current_command] || 0,
-                                         frame[:event_id] || 0, !!frame[:triggered_by_decision_key])
+                                         frame[:event_id] || 0, !!frame[:triggered_by_decision_key], frame[:maniac_loops])
       end
       frames.empty? ? nil : frames
     rescue StandardError => e

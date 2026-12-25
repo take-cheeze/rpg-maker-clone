@@ -69,6 +69,12 @@ module Game
 
   class Interpreter
     def maniac_command(cmd); cmd end
+
+    def maniac_loops?; false end
+
+    def maniac_saved_loops(_depth, _list, _index); end
+
+    def maniac_restore_loops(_depth, _list, _index, _saved); end
   end
 end
 

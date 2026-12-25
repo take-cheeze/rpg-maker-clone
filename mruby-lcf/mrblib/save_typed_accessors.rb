@@ -361,6 +361,8 @@ module LCF
       def save_current_command; read 11, :int, :current_command end
       def save_event_id; read 12, :int, :event_id end
       def save_triggered_by_decision_key; read 13, :bool, :triggered_by_decision_key end
+      def save_maniac_loop_count; read 17, :int, :maniac_loop_count end
+      def save_maniac_loops; read 18, :int32_array, :maniac_loops end
       def save_subcommand_path_size; read 21, :int, :subcommand_path_size end
       def save_subcommand_path; read 22, :int8_array, :subcommand_path end
     end
