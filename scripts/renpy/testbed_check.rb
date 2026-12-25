@@ -2626,7 +2626,7 @@ ATL_SRC = <<~RPY
       0.25
       ease 0.5 pos (100, 0.5)
       repeat 2
-      contains:
+      sideways:
           xpos 0
       bogus 1
   label start:
@@ -2646,7 +2646,7 @@ want = [[:inherit, "left"], [:set, [["alpha", 0.0], ["zoom", 2]]],
         [:pause, 0.5], [:pause, 0.25],
         [:interp, "ease", 0.5, [["xpos", 100], ["ypos", 0.5]], "ease 0.5 pos (100, 0.5)"], [:repeat, 2, 0]]
 atl_errors.push "slide #{sc.transforms['slide'].inspect}" unless sc.transforms["slide"] == want
-atl_errors.push "unknowns #{sc.unknowns.inspect}" unless sc.unknowns.map { |u| u[2] } == ["atl: contains:", "atl: xpos 0", "atl: bogus 1"]
+atl_errors.push "unknowns #{sc.unknowns.inspect}" unless sc.unknowns.map { |u| u[2] } == ["atl: sideways:", "atl: xpos 0", "atl: bogus 1"]
 blk = sc.stmts[4]
 atl_errors.push "show block #{blk.text.inspect} #{blk.who.inspect}" unless blk.text == "eileen" && blk.who == "atl.rpy:15"
 atl_errors.push "block instrs" unless sc.transforms["atl.rpy:15"] == [[:set, [["xpos", 0.5], ["xanchor", 0.5], ["ypos", 0.0], ["yanchor", 0.0]]]]
@@ -5042,6 +5042,30 @@ ATL_WITH_SRC = <<~RPY
       events True
   image bg a = Solid("#f00")
   image bg b = Solid("#00f")
+  image ring = Solid("#ff0")
+  image twin = Solid("#0ff")
+  image clip = Movie(play="x.webm", start_image="bg a")
+  init python:
+      def drift(trans, st, at):
+          trans.xoffset = 7
+          return None
+      class Counter(renpy.Displayable):
+          def __init__(self):
+              super(Counter, self).__init__()
+              self.n = 0
+          def render(self, width, height, st, at):
+              self.n += 1
+              return renpy.Render(10, 10)
+  transform orbit:
+      around (640, 360) angle 0 radius 100
+      function drift
+      linear 1.0 angle 90
+  transform pair:
+      contains:
+          "bg a"
+          linear 1.0 xpos 100
+      contains:
+          Solid("#0f0")
   screen pick(items, tone=1):
       vbox:
           text "tone [tone]"
@@ -5051,6 +5075,10 @@ ATL_WITH_SRC = <<~RPY
       scene bg a
       "one"
       scene bg b with spin(0.5)
+      show ring at orbit
+      show twin at pair
+      show expression Counter() as count
+      show clip
       "two"
       menu (screen="pick", tone=3):
           "A":
@@ -5072,9 +5100,20 @@ Dir.mktmpdir do |tmp|
     end
     confirm.call
     40.times { scene.update }
-    5.times { confirm.call }
+    confirm.call
+    kept = scene.instance_variable_get(:@store)["_shown_widgets"].values[0]
+    drawn = kept.attrs["n"]
+    loaded = RenpyVN::PlayScene.new(proj, proj.stmts, 0, -> {}, Renpy.parse_save(tmp, Renpy::AUTO_SLOT))
+    again = loaded.instance_variable_get(:@store)["_shown_widgets"].values[0].attrs["n"]
+    $stderr.puts "[CHECK] counter #{drawn > 0 && again > drawn ? 'kept' : "lost (#{drawn} -> #{again})"}"
+    4.times { confirm.call }
   end
   errs = []
+  ["[RENPY-ATL] ring orbit: linear 1.0 angle 90 (647,260 -> 647,260)", "[RENPY-ATL] contains: 2 of 2 children",
+   "[RENPY-ATL] contains 1: linear 1.0 xpos 100 (0,0 -> 100,0)", "[RENPY-SHOW] clip -> image:clip",
+   "[RENPY-RESTORE] count: the Counter it showed, as saved", "[CHECK] counter kept"].each do |l|
+    errs.push "log lacks #{l}" unless log.include?(l)
+  end
   ["[RENPY-WITH] atl ATL 30 frames (spin(0.5))", "[RENPY-WITH] done at 30/30", "[RENPY-DIALOGUE] two",
    "[RENPY-SCREEN] pick: 1 options through the game's screen", "[RENPY-DIALOGUE] picked",
    "[RENPY-DIALOGUE] got 7"].each { |l| errs.push "log lacks #{l}" unless log.include?(l) }
@@ -5082,6 +5121,7 @@ Dir.mktmpdir do |tmp|
   if errs.empty?
     puts "== ATL transitions and menu arguments"
     puts "  ok: a transform with old_widget/new_widget as a transition, menu and display_menu screen arguments"
+    puts "  ok: ATL angle/radius, function and contains; a Movie's still; a shown displayable object kept by a save"
   else
     errs.each { |m| warn "  FAIL #{m}" }
     warn log
@@ -5136,6 +5176,8 @@ Dir.mktmpdir do |tmp|
         new "Eliane"
     translate french python:
         word = "Yes"
+    translate french style say_dialogue:
+        size 30
   RPY
   proj = Renpy::Project.new(tmp)
   rows = nil
@@ -5158,6 +5200,14 @@ Dir.mktmpdir do |tmp|
   tl_errors.push "voice of the translation not played" unless log.include?("voice -> b.ogg")
   tl_errors.push "languages #{proj.languages.inspect}" unless proj.languages == ["french"]
   tl_errors.push "choice not kept" unless File.read(Renpy.persistent_path(tmp)).include?("language_chosen")
+  tl_errors.push "style left on" unless proj.styles["say_dialogue"].nil? && proj.tl_styles["french"].key?("say_dialogue")
+  resaid = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    scene.send(:set_language, "french")
+    tl_errors.push "style not applied" unless proj.styles["say_dialogue"].props["size"] == "30"
+    scene.send(:set_language, nil)
+  end
+  tl_errors.push "line not said again #{resaid}" unless resaid.scan("the line on screen said again").size == 2
   Renpy.set_language(nil, nil)
   if tl_errors.empty?
     puts "== translations"

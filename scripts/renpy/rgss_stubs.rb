@@ -15,6 +15,10 @@ module RGSS
       %i[width height size].include?(name) ? 0 : self
     end
 
+    def disposed?
+      false
+    end
+
     def respond_to_missing?(*_args)
       true
     end

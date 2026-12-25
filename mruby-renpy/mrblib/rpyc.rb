@@ -22,7 +22,7 @@ module Renpy
     SILENT = %w[Pass PostUserStatement EndTranslate].freeze
 
     attr_reader :stmts, :labels, :defines, :defaults, :images, :unknowns, :transforms, :screens, :styles, :layered,
-                :translations, :tl_strings, :tl_python
+                :translations, :tl_strings, :tl_python, :tl_styles
 
     # cds: creator-defined statements, as Renpy.cds_scan finds them; the ones
     # this file registers join them.
@@ -82,6 +82,7 @@ module Renpy
       @translations = {}
       @tl_strings = {}
       @tl_python = {}
+      @tl_styles = {}
       emit_block(file_body(nodes), 0)
     end
 
@@ -271,7 +272,17 @@ module Renpy
         lines = source_of(n["code"]).to_s.split("\n").reject { |l| l.strip.empty? || l.strip.start_with?("#") }
         (@tl_python[str(n["language"]).to_s] ||= []).push(lines.map { |l| [l[/\A */].size, l.strip] })
       when "TranslateBlock", "TranslateEarlyBlock"
-        add(:unknown, indent, Renpy.translate_skip(str(n["language"]).to_s, "block"), nil, n)
+        # `translate x style y:` -- its styles, kept for the language.
+        main = @styles
+        @styles = (@tl_styles[str(n["language"]).to_s] ||= {})
+        list(n["block"]).each do |c|
+          if node?(c, "Style")
+            emit_style(c)
+          else
+            @unknowns.push([@name, line_of(n), Renpy.translate_skip(str(n["language"]).to_s, "block")])
+          end
+        end
+        @styles = main
       else
         add(:unknown, indent, describe(n), nil, n) unless SILENT.include?(n.short)
       end

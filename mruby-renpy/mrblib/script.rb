@@ -46,8 +46,9 @@ module Renpy
   class Script
     attr_reader :stmts, :labels, :defines, :defaults, :images, :unknowns, :transforms, :screens, :styles, :layered
     # `translate` blocks by language: translations {identifier => [Stmt]},
-    # tl_strings {old => new}, tl_python [[[indent, line], ...], ...].
-    attr_reader :translations, :tl_strings, :tl_python
+    # tl_strings {old => new}, tl_python [[[indent, line], ...], ...],
+    # tl_styles {name => Style}.
+    attr_reader :translations, :tl_strings, :tl_python, :tl_styles
 
     # cds: creator-defined statements, as Renpy.cds_scan finds them.
     def self.parse(text, name = "<script>", cds = {})
@@ -70,6 +71,7 @@ module Renpy
       @translations = {}
       @tl_strings = {}
       @tl_python = {}
+      @tl_styles = {}
       # The global label `label .x` / `jump .x` resolve against.
       @global_label = nil
       # A UTF-8 byte order mark (the SDK's own games start with one) is not
@@ -176,17 +178,10 @@ module Renpy
           sty = [m[1], ln, indent, m[2], []]
           next
         end
-        # A language's strings, dialogue and python are kept for when it is
-        # chosen; its styles are one logged unknown.
+        # A language's strings, dialogue, python and styles are kept for
+        # when it is chosen.
         if (m = strip_comment(raw.strip).match(/\Atranslate\s+(\w+)\s+(.+?)\s*:\z/m))
-          if m[2].start_with?("style ")
-            trn = indent
-            text = Renpy.translate_skip(m[1], m[2])
-            @stmts.push(Stmt.new(:unknown, indent, text, nil, ln))
-            @unknowns.push([name, ln, text])
-          else
-            tlb = [indent, m[1], m[2], [], ln]
-          end
+          tlb = [indent, m[1], m[2], [], ln]
           next
         end
         # Ren'Py's automated-test scripts (testcases.rpy) never run in a
@@ -275,6 +270,9 @@ module Renpy
             old = nil
           end
         end
+      elsif (sm = what.match(/\Astyle\s+([A-Za-z_]\w*)\s*(.*)\z/m))
+        body = lines.map { |_, raw| strip_comment(raw.strip) }.reject(&:empty?)
+        Renpy.style_statement((@tl_styles[lang] ||= {}), sm[1], sm[2], body).each { |u| @unknowns.push([name, tlb[4], u]) }
       elsif what == "python"
         base = lines.empty? ? 0 : lines[0][1][/\A */].size
         (@tl_python[lang] ||= []).push(lines.map { |_, raw| [raw[/\A */].size - base, raw.strip] })
@@ -1394,6 +1392,12 @@ module Renpy
     return [:unsupported, "image reference loop"] if depth > 8
     s = src.to_s.strip
     m = s.match(/\A([A-Za-z_][\w.]*)\s*\((.*)\)\z/m)
+    if !m.nil? && m[1] == "Movie"
+      # No video plays here: the still Ren'Py shows while one cannot.
+      _, kw = transition_args(m[2])
+      still = [kw["image"], kw["start_image"]].find { |v| !v.nil? && v != "None" }
+      return still.nil? ? [:unsupported, "Movie"] : displayable_spec(project, still, depth + 1)
+    end
     unless m.nil?
       spec = IMAGE_CALLS.include?(m[1]) ? call_spec(project, m[1], split_args(m[2]), depth) : nil
       # A displayable of the game's own, or one only Python makes, alone or
@@ -1648,7 +1652,7 @@ module Renpy
     # cds: the creator-defined statements, name => block argument.
     attr_reader :dir, :stmts, :labels, :defines, :defaults, :images, :unknowns, :transforms, :screens,
                 :cds, :styles, :layered, :rpyc_only, :rpa_files, :archives, :compiled, :compiled_failed,
-                :translations, :tl_strings, :tl_python, :tl_index
+                :translations, :tl_strings, :tl_python, :tl_index, :tl_styles, :tl_regions
 
     def self.each_script(game, prefix = "", &block)
       Dir.foreach("#{game}/#{prefix}") do |e|
@@ -1689,6 +1693,7 @@ module Renpy
       @translations = {}
       @tl_strings = {}
       @tl_python = {}
+      @tl_styles = {}
       @rpyc_only = []
       @rpa_files = []
       @archives = {}
@@ -1715,7 +1720,18 @@ module Renpy
 
     # The languages with a translate block, besides the game's own.
     def languages
-      (@translations.keys + @tl_strings.keys + @tl_python.keys).uniq.reject { |l| l == "None" }.sort
+      (@translations.keys + @tl_strings.keys + @tl_python.keys + @tl_styles.keys).uniq.reject { |l| l == "None" }.sort
+    end
+
+    # The game's styles with those of `translate key style` over them;
+    # true when that changed any.
+    def language_styles(key)
+      return false if @tl_styles[key].nil? && @base_styles.nil?
+      @base_styles ||= Renpy.style_merge({}, @styles)
+      @styles.keys.each { |k| @styles.delete(k) }
+      Renpy.style_merge(@styles, @base_styles)
+      Renpy.style_merge(@styles, @tl_styles[key]) unless @tl_styles[key].nil?
+      true
     end
 
     def title
@@ -1809,6 +1825,8 @@ module Renpy
     # the scripts that the line calls, a return before and at the end of it.
     def index_translations
       @tl_index = {}
+      # Where the called blocks start: nothing before it is one.
+      @tl_regions = @stmts.size
       @translations.each do |lang, blocks|
         idx = (@tl_index[lang] = {})
         blocks.each do |id, body|
@@ -1856,6 +1874,7 @@ module Renpy
       sc.translations.each { |lang, h| h.each { |id, body| (@translations[lang] ||= {})[id] = body } }
       sc.tl_strings.each { |lang, h| h.each { |old, new| (@tl_strings[lang] ||= {})[old] = new } }
       sc.tl_python.each { |lang, blocks| (@tl_python[lang] ||= []).concat(blocks) }
+      sc.tl_styles.each { |lang, st| Renpy.style_merge((@tl_styles[lang] ||= {}), st) }
     end
   end
 end

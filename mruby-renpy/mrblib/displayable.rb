@@ -1802,6 +1802,8 @@ class RenpyVN
       timeout = Renpy::PyLib.take_timeout
       return unless spec[0] == :python
       $stderr.puts "[RENPY-PY] #{tag} shows a #{widget_name(spec[1])} #{spr.bitmap.width}x#{spr.bitmap.height}"
+      # In the store, so saves and rollback keep the object (restored_image).
+      (@store["_shown_widgets"] ||= {})[tag.inspect] = spec[1] if spec[1].is_a?(Renpy::PyInstance)
       return unless Renpy::PyLib.live?(spec[1])
       @widgets[tag] = { obj: spec[1], spr: spr, st: 0.0, due: wait, timeout: timeout, screen: tag == :bg,
                         events: Renpy::PyLib.takes_events?(spec[1]) }

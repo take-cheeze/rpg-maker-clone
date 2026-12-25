@@ -867,7 +867,9 @@ class RenpyVN
         elsif !src.nil?
           swap_child(t[:new], src, "transition", pl.children)
         end
+        @atl_pick = t[:src]
         apply_atl(t[:new], pl)
+        @atl_pick = nil
       when "compose"
         return painter.draw_node(t[:old].bitmap, t[:node], f, t[:src][0], t[:src][1]) unless t[:node].nil?
         draw_moves(t, t[:move], f) unless t[:move].nil?

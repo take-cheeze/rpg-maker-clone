@@ -878,6 +878,83 @@ class RenpyVN
       spr.src_rect = RGSS::Rect.new(crop[0], crop[1], crop[2], crop[3]) unless crop.nil?
       src = player.take_child
       swap_child(spr, src, "transform", player.children) unless src.nil?
+      take_contains(spr, player)
+    end
+
+    # `contains` blocks: each is a transform of its own on a sprite of its
+    # own, laid out in the screen-sized box of its parent, whose sprite
+    # stays hidden. A record is [parent sprite, parent player, [[sprite,
+    # player], ...], the stills an ATL transition's children pick from].
+    def take_contains(spr, player)
+      bodies = player.take_contains
+      return if bodies.nil?
+      @atl_kids ||= []
+      drop_kids(spr)
+      w = RGSS::Graphics.width
+      h = RGSS::Graphics.height
+      kids = []
+      bodies.each_with_index do |body, i|
+        first = Renpy::ATL.first_child(body)
+        k = @atl_pick.nil? ? RGSS::Sprite.new(@viewport) : RGSS::Sprite.new
+        k.z = spr.z
+        kid_child(k, first.nil? ? nil : first[1], @atl_pick)
+        if k.bitmap.nil?
+          $stderr.puts "[RENPY-ATL] contains block #{i + 1}: no displayable to draw"
+          k.dispose
+          next
+        end
+        kids.push([k, Renpy::ATL.new(body, "contains #{i + 1}", w, h, k.bitmap.width, k.bitmap.height, "topleft")])
+      end
+      $stderr.puts "[RENPY-ATL] contains: #{kids.size} of #{bodies.size} children"
+      rec = [spr, player, kids, @atl_pick]
+      @atl_kids.push(rec)
+      spr.visible = false
+      place_kids(rec, 0.0)
+    end
+
+    def kid_child(k, src, pick)
+      if src == :old || src == :new
+        k.bitmap = pick[src == :old ? 0 : 1] unless pick.nil?
+      elsif !src.nil?
+        swap_child(k, src, "contains", 1)
+      end
+    end
+
+    def place_kids(rec, dt)
+      ox, oy = rec[1].box_origin(RGSS::Graphics.width, RGSS::Graphics.height)
+      rec[2].each do |k, pl|
+        pl.advance(dt) unless pl.done? && dt > 0
+        src = pl.take_child
+        kid_child(k, src, rec[3]) unless src.nil?
+        @atl_pick = rec[3]
+        apply_atl(k, pl)
+        @atl_pick = nil
+        k.x += ox.round
+        k.y += oy.round
+        k.opacity = (k.opacity * rec[1].alpha).round
+      end
+    end
+
+    # Every frame: the children play on; those of a sprite that is gone go.
+    def tick_kids
+      @atl_kids.dup.each do |rec|
+        if rec[0].disposed?
+          rec[2].each { |k, _| k.dispose }
+          @atl_kids.delete(rec)
+        else
+          place_kids(rec, Renpy::ATL::FRAME)
+        end
+      end
+    end
+
+    def drop_kids(spr)
+      return if @atl_kids.nil?
+      @atl_kids.dup.each do |rec|
+        next unless rec[0].equal?(spr)
+        rec[2].each { |k, _| k.dispose }
+        @atl_kids.delete(rec)
+        spr.visible = true
+      end
     end
 
     # Frames are drawn once and kept, so a repeating animation only swaps

@@ -1167,6 +1167,37 @@ assert "Renpy::ATL scales each axis and flips on a negative xzoom / yzoom" do
   assert_equal [180.0, true], [up.sprite[4], up.mirror?]
 end
 
+assert "Renpy::ATL places by angle and radius around a point" do
+  assert_equal [:set, [["xaround", 640], ["yaround", 360], ["angle", 0], ["radius", 100]]],
+               Renpy::ATL.parse_line("around (640, 360) angle 0 radius 100")
+  ins = [[:set, [["xanchor", 0], ["yanchor", 0], ["xaround", 640], ["yaround", 360], ["angle", 0], ["radius", 100]]],
+         [:interp, "linear", 1.0, [["angle", 90]], "linear 1.0 angle 90"]]
+  pl = Renpy::ATL.new(ins, "e", 1280, 720, 0, 0).advance(0.0)
+  assert_equal [640, 260], pl.sprite[0, 2]
+  pl.advance(0.5)
+  assert_equal [711, 289], pl.sprite[0, 2]
+  pl.advance(0.5)
+  assert_equal [740, 360], pl.sprite[0, 2]
+  # A position set outright ends the polar hold; the next angle reads it back.
+  back = Renpy::ATL.new([[:set, [["xanchor", 0], ["yanchor", 0], ["xpos", 100], ["ypos", 0]]], [:set, [["radius", 50]]]],
+                        "e", 1280, 720, 0, 0).advance(0.0)
+  assert_equal [50, 0], back.sprite[0, 2]
+end
+
+assert "Renpy::ATL reads function, contains and in-line displayables" do
+  assert_equal [:function, "mod.slide"], Renpy::ATL.parse_line("function mod.slide")
+  assert_equal [:child, "a.png"], Renpy::ATL.parse_line('contains "a.png"')
+  assert_equal [:child, 'Solid("#f00")'], Renpy::ATL.parse_line('Solid("#f00")')
+  lines = [[1, 4, "contains:"], [2, 8, '"a.png"'], [3, 8, "xpos 10"], [4, 4, "contains:"], [5, 8, '"b.png"'], [6, 4, "alpha 0.5"]]
+  ins, bad = Renpy::ATL.parse(lines)
+  assert_equal [], bad
+  assert_equal [[:contains, [[[:child, "a.png"], [:set, [["xpos", 10]]]], [[:child, "b.png"]]]], [:set, [["alpha", 0.5]]]], ins
+  pl = Renpy::ATL.new(ins, "e", 1280, 720, 0, 0).advance(0.0)
+  assert_equal 2, pl.take_contains.size
+  assert_nil pl.take_contains
+  assert_equal [[:xpos, 3]].map { |k, v| [k.to_s, v] }, Renpy::ATL.function_pairs({ "xpos" => 3, "alpha" => 1.0, "bogus" => 2 }, { "xpos" => 0, "alpha" => 1.0 })
+end
+
 assert "Renpy::ATL time cuts the step before it short and restarts with repeat" do
   lines = [[1, 4, "xpos 0"], [2, 4, "linear 4.0 xpos 400"], [3, 4, "time 1.0"], [4, 4, "xpos 800"], [5, 4, "time 1.5"], [6, 4, "repeat"]]
   ins, bad = Renpy::ATL.parse(lines)
@@ -1349,8 +1380,9 @@ assert "Renpy::Script keeps translate blocks by language" do
         "    new \"Salut\"\ntranslate french python:\n    a = 1\ntranslate french style x:\n    size 3\n" \
         "label start:\n    \"hi\"\n"
   sc = Renpy::Script.parse(src, "t.rpy")
-  assert_equal [:unknown, :label, :say], sc.stmts.map(&:kind)
-  assert_equal [["t.rpy", 8, "translate french style x (not applied)"]], sc.unknowns
+  assert_equal [:label, :say], sc.stmts.map(&:kind)
+  assert_equal [], sc.unknowns
+  assert_equal ["x"], sc.tl_styles["french"].keys
   assert_equal [[:say, "e", "Bonjour"]], sc.translations["french"]["start_abc"].map { |s| [s.kind, s.who, s.text] }
   assert_equal({ "french" => { "Hi" => "Salut" } }, sc.tl_strings)
   assert_equal({ "french" => [[[0, "a = 1"]]] }, sc.tl_python)

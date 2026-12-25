@@ -968,7 +968,7 @@
   `renpy.with_statement`, `nvl show/hide <t>` and
   `config.adv_nvl_transition`/`nvl_adv_transition`. A transform taking
   `old_widget` and `new_widget` runs as a transition for its `delay`, over
-  black (`contains` blocks are not read). Confirm skips; other
+  black. Confirm skips; other
   transitions cut instantly.
 - `pause` / `renpy.pause()` wait for confirm, `pause N` for N seconds (confirm
   skips unless `hard`), also inside `python:` blocks; `window show/hide/auto`
@@ -1074,9 +1074,9 @@
   (`Language()`, `renpy.change_language()`, `config.language`,
   `config.default_language`; kept in `save/persistent`): `translate x
   strings`, dialogue blocks (matched by Ren'Py's identifiers; a line whose
-  identifier differs stays untranslated), `translate x python`, `__()` and
-  `[v!t]`. The line already on screen is not redrawn, and `translate x
-  style` is logged, not applied. `image` takes colours /
+  identifier differs stays untranslated), `translate x python`, `translate x
+  style`, `__()` and `[v!t]`. The line on screen is said again in the new
+  language. `image` takes colours /
   `Solid`, `Composite`, `Transform` (zoom, alpha, align, crop, rotate),
   `im.Scale` and `im.Flip`, `image x:` frame animations and `layeredimage`
   (`always`, groups, `default`, `auto`, `if_*`/`when`, `if` layers; a layer's
@@ -1089,12 +1089,19 @@
   `transform t(x=0.5):` takes arguments (`at t(0.2)`); ATL also sets `rotate`
   (adding to a rotated image's own; `rotate_pad`, `transform_anchor`),
   `xoffset`/`yoffset`/`offset`, `crop` and `xzoom`/`yzoom` (a negative one
-  flips the image); `time` waits on the block's clock.
+  flips the image); `time` waits on the block's clock. `around`, `angle`,
+  `radius` and `alignaround` place by polar coordinates, `function` calls a
+  Python function with the transform, and `contains` blocks draw as children
+  of their own (the parent's position and alpha apply to them, its zoom and
+  rotation do not).
   `show layer master at t` and `camera at t` (or an ATL block) move, zoom,
   turn and fade the background and sprites, `show layer screens` the drawn
   screens (pointer hits stay put); they are kept in saves and rollback.
   Other layers are logged.
-  `Movie` is logged, not drawn.
+  No video plays: a `Movie` shows its `image` or `start_image` when it has
+  one, else it is logged and not drawn. A shown displayable object (`show
+  expression Widget()`) comes back from a save or rollback with its
+  attributes.
 
 ### RPG Tsukuru Dante98 / Dante98 II (PC-9801)
 

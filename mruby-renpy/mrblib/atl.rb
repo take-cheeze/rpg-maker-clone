@@ -15,10 +15,17 @@
 # [:parallel, [body, ...]], [:choice, [[weight, body], ...]], [:on, {event
 # => body}]; consecutive ones of a kind merge, as in Ren'Py. [:event, name]
 # raises an event for an enclosing `on`. [:time, seconds] waits until its
-# block has run that long, cutting short the step before it.
+# block has run that long, cutting short the step before it. [:function,
+# source] calls a Python function each frame until it returns None;
+# [:contains, [body, ...]] replaces the child by transforms of their own,
+# which the runtime draws (PlayScene#take_contains).
 module Renpy
   class ATL
-    PROPS = %w[xpos ypos xanchor yanchor xoffset yoffset alpha zoom xzoom yzoom rotate].freeze
+    PROPS = %w[xpos ypos xanchor yanchor xoffset yoffset alpha zoom xzoom yzoom rotate angle radius].freeze
+    CHILD_CALLS = %w[Solid Image Composite LiveComposite Transform im\.Scale im\.Flip].freeze
+    # Polar placement: the position is radius from the around point, angle
+    # degrees clockwise from straight up.
+    POLAR = %w[angle radius xaround yaround].freeze
     # True/False properties: set by a step, never interpolated.
     FLAGS = %w[rotate_pad transform_anchor].freeze
     # The shapes the ease*_x warpers share; easeout_x is the function
@@ -106,6 +113,7 @@ module Renpy
     def self.opener(text)
       return [:block, nil] if text == "block"
       return [:parallel, nil] if text == "parallel"
+      return [:contains, nil] if text == "contains"
       m = text.match(/\Achoice(?:\s+(\S+))?\z/)
       unless m.nil?
         return [:choice, 1.0] if m[1].nil?
@@ -124,6 +132,8 @@ module Renpy
       # ATL player has no blend handle, so swap instantly (drop the clause).
       lit = text.match(/\A("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')(?:\s+with\s+.+)?\z/)
       return [:child, Renpy.unquote(lit[1])] unless lit.nil?
+      # A displayable made in line is the child too.
+      return [:child, text] if text.match?(/\A(#{CHILD_CALLS.join('|')})\(.*\)\z/m)
       words = tokens(text)
       return nil if words.empty?
       head = words[0]
@@ -134,6 +144,8 @@ module Renpy
         v = value(words[1], vars)
         return [:pause, v.is_a?(Array) ? v : v.to_f]
       end
+      return [:function, text[8..].strip] if head == "function" && words.size >= 2
+      return [:child, Renpy.literal_of(text[8..]) || text[8..].strip] if head == "contains" && words.size >= 2
       if (head == "time" || head == "delay") && words.size == 2
         # delay: how long a transition written in ATL lasts (PlayScene#atl_transition).
         v = value(words[1], vars)
@@ -244,7 +256,7 @@ module Renpy
         elsif FLAGS.include?(name)
           return nil unless arg == "True" || arg == "False"
           pairs.push([name, arg == "True"])
-        elsif %w[pos anchor align offset].include?(name)
+        elsif %w[pos anchor align offset around alignaround].include?(name)
           m = arg.match(/\A\(\s*([^,\s]+)\s*,\s*([^,\s]+)\s*\)\z/)
           return nil if m.nil?
           x = value(m[1], vars)
@@ -252,6 +264,8 @@ module Renpy
           return nil if x.nil? || y.nil?
           if name == "align"
             pairs.push(["xpos", x], ["xanchor", x], ["ypos", y], ["yanchor", y])
+          elsif name == "alignaround"
+            pairs.push(["xaround", x], ["xanchor", x], ["yaround", y], ["yanchor", y])
           else
             pairs.push(["x#{name}", x], ["y#{name}", y])
           end
@@ -339,7 +353,7 @@ module Renpy
     # instruction as it is.
     def self.map_bodies(ins, &fn)
       case ins[0]
-      when :parallel then [:parallel, ins[1].map { |b| fn.call(b) }]
+      when :parallel, :contains then [ins[0], ins[1].map { |b| fn.call(b) }]
       when :choice then [:choice, ins[1].map { |w, b| [w, fn.call(b)] }]
       when :on
         h = {}
@@ -414,10 +428,29 @@ module Renpy
         when :interp then i[2].is_a?(Numeric) && i[2] > 0
         when :parallel then i[1].any? { |b| timed?(b) }
         when :choice then !i[1].empty? && i[1].all? { |_, b| timed?(b) }
-        when :on then true
+        when :on, :function then true
         else false
         end
       end
+    end
+
+    # What a function left on its Transform as property pairs: the numbers
+    # it changed, with pos / anchor / align / offset / around spelled out.
+    def self.function_pairs(props, given)
+      out = []
+      props.each do |k, v|
+        next if given[k] == v
+        if %w[pos anchor offset around].include?(k) && v.is_a?(Array) && v.size == 2
+          out.push(["x#{k}", v[0]], ["y#{k}", v[1]])
+        elsif k == "align" && v.is_a?(Array) && v.size == 2
+          out.push(["xpos", v[0]], ["xanchor", v[0]], ["ypos", v[1]], ["yanchor", v[1]])
+        elsif (k == "xalign" || k == "yalign") && v.is_a?(Numeric)
+          out.push(["#{k[0]}pos", v], ["#{k[0]}anchor", v])
+        elsif (PROPS.include?(k) || POLAR.include?(k)) && v.is_a?(Numeric)
+          out.push([k, v])
+        end
+      end
+      out.select { |_, v| v.is_a?(Numeric) }
     end
 
     # A fresh run through one instruction list: its step, time into that
@@ -489,12 +522,19 @@ module Renpy
     def initialize(instrs, label, scr_w, scr_h, img_w, img_h, from = "default", event = "show")
       @instrs = instrs
       @label = label
-      @dims = { "xpos" => scr_w, "ypos" => scr_h, "xanchor" => img_w, "yanchor" => img_h }
+      @dims = { "xpos" => scr_w, "ypos" => scr_h, "xanchor" => img_w, "yanchor" => img_h,
+                "xaround" => scr_w, "yaround" => scr_h, "radius" => scr_w < scr_h ? scr_w : scr_h }
       b = TRANSFORMS[from] || TRANSFORMS["default"]
       @state = { "xpos" => scr_w * b[0] / 2.0, "xanchor" => img_w * b[1] / 2.0,
                  "ypos" => scr_h * b[2] / 2.0, "yanchor" => img_h * b[3] / 2.0,
                  "xoffset" => 0.0, "yoffset" => 0.0, "alpha" => 1.0, "zoom" => 1.0,
-                 "xzoom" => 1.0, "yzoom" => 1.0, "rotate" => 0.0 }
+                 "xzoom" => 1.0, "yzoom" => 1.0, "rotate" => 0.0,
+                 "xaround" => 0.0, "yaround" => 0.0, "angle" => 0.0, "radius" => 0.0 }
+      # angle and radius hold the position (a step that sets xpos or ypos
+      # ends that), and the `contains` blocks a step put in the child's place.
+      @polar = false
+      @contains = nil
+      @contained = 0
       @img = [img_w, img_h]
       # Rotation and crop reach the sprite only once a step names them, so
       # a plain transform leaves the sprite's own angle and src_rect alone.
@@ -538,6 +578,19 @@ module Renpy
     end
 
     attr_reader :child, :children, :elapsed
+
+    # The bodies of the `contains` blocks a step ran since the last call.
+    def take_contains
+      return nil if @contained == @children || @contains.nil?
+      @contained = @children
+      @contains
+    end
+
+    # Where a screen-sized child of this transform has its top-left corner.
+    def box_origin(scr_w, scr_h)
+      [@state["xpos"] - anchor_of("xanchor", 0)[1] * (@anchor_px["xanchor"] ? 1 : scr_w) + @state["xoffset"],
+       @state["ypos"] - anchor_of("yanchor", 1)[1] * (@anchor_px["yanchor"] ? 1 : scr_h) + @state["yoffset"]]
+    end
 
     # The displayable a step showed since the last call, else nil.
     def take_child
@@ -613,6 +666,8 @@ module Renpy
         return left if ins.nil?
         case ins[0]
         when :set
+          polar = ins[1].any? { |p, _| POLAR.include?(p) }
+          sync_polar if polar && !@polar
           ins[1].each do |p, v|
             if p == "crop"
               @crop = crop_px(v)
@@ -623,11 +678,32 @@ module Renpy
               @state[p] = resolve(p, v)
             end
           end
+          polar_pos if polar
           th[:pc] += 1
         when :child
           @child = ins[1]
+          @contains = nil
           @children += 1
           th[:pc] += 1
+        when :contains
+          @contains = ins[1]
+          @children += 1
+          th[:pc] += 1
+        when :function
+          th[:fn] ||= [0.0, 0.0]
+          wait = th[:fn][1]
+          if left < wait
+            th[:fn] = [th[:fn][0] + left, wait - left]
+            return nil
+          end
+          left -= wait
+          again = call_function(ins[1], th[:fn][0] + wait)
+          if again.nil?
+            th[:fn] = nil
+            th[:pc] += 1
+          else
+            th[:fn] = [th[:fn][0] + wait, again < FRAME ? FRAME : again]
+          end
         when :pause
           need = ins[1] - th[:t]
           if left < need
@@ -644,11 +720,13 @@ module Renpy
             th[:t] += left
             k = ATL.warp(ins[1], th[:t] / ins[2])
             to.each { |p, v| @state[p] = from[p] + (v - from[p]) * k }
+            polar_pos if th[:polar]
             lerp_crop(th[:crop], k)
             return nil
           end
           left -= need
           to.each { |p, v| @state[p] = v }
+          polar_pos if th[:polar]
           lerp_crop(th[:crop], 1.0)
           next_step(th)
         when :repeat
@@ -802,7 +880,58 @@ module Renpy
 
     private
 
+    # angle and radius from where the image is now.
+    def sync_polar
+      dx = @state["xpos"] - @state["xaround"]
+      dy = @state["ypos"] - @state["yaround"]
+      @state["radius"] = Math.sqrt(dx * dx + dy * dy)
+      @state["angle"] = Math.atan2(dx, -dy) * 180.0 / Math::PI
+      @polar = true
+    end
+
+    def polar_pos
+      a = @state["angle"] * Math::PI / 180.0
+      @state["xpos"] = @state["xaround"] + @state["radius"] * Math.sin(a)
+      @state["ypos"] = @state["yaround"] - @state["radius"] * Math.cos(a)
+      @set["xpos"] = true
+      @set["ypos"] = true
+      @polar = true
+    end
+
+    # The properties a `function` statement's Transform starts with:
+    # positions in pixels, anchors as fractions of the image.
+    def function_props
+      h = {}
+      (PROPS - POLAR).each { |p| h[p] = @state[p] }
+      %w[xpos ypos].each { |p| h[p] = @state[p].round }
+      2.times { |i| h[%w[xanchor yanchor][i]] = anchor_of(%w[xanchor yanchor][i], i)[1] }
+      h
+    end
+
+    # fn(trans, st, at) of a `function` statement: what it set on trans
+    # becomes the state, and the seconds until it wants calling again are
+    # returned (nil: the statement is over).
+    def call_function(src, st)
+      store = PyRef.store || {}
+      given = function_props
+      t = PyLib.disp("Transform", { child: nil, props: given.dup })
+      r = Python.call_value(Expr.value(src, store), [t, st, @elapsed], [], store)
+      pairs = ATL.function_pairs(t.data[:props], given)
+      polar = pairs.any? { |p, _| POLAR.include?(p) }
+      sync_polar if polar && !@polar
+      pairs.each do |p, v|
+        note_set(p, v)
+        @state[p] = resolve(p, v)
+      end
+      polar_pos if polar
+      r.is_a?(Numeric) ? r.to_f : nil
+    rescue ExprError => e
+      $stderr.puts "[RENPY-ATL] #{@label}: function #{src}: #{e.message}"
+      nil
+    end
+
     def note_set(p, v)
+      @polar = false if p == "xpos" || p == "ypos"
       @rotates = true if p == "rotate"
       @set[p] = true
       @anchor_px[p] = v.is_a?(Integer) if p == "xanchor" || p == "yanchor"
@@ -825,6 +954,8 @@ module Renpy
     # interpolate their own.
     def start_interp(ins, th)
       keys = ins[3].map { |p, _| p }.uniq - ["crop"]
+      th[:polar] = keys.any? { |p| POLAR.include?(p) }
+      sync_polar if th[:polar] && !@polar
       before = @state.dup
       th[:crop] = nil
       ins[3].each do |p, v|

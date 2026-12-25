@@ -1104,9 +1104,11 @@ module Renpy
     $stderr.puts "[RENPY-LANG] #{key}#{known ? '' : ' (no translate block names it)'}" unless lang.nil? && language.nil?
     set_language(lang, project.tl_strings[key], project.languages)
     (project.tl_python[key] || []).each { |lines| Python.run(lines, store) }
+    project.language_styles(key)
   end
 
   # The player's pick, kept in save/persistent.
+  # True when the language's styles changed the game's.
   def self.choose_language(project, store, lang)
     store[PREF_KEY + "language_chosen"] = true
     set_pref(store, project.dir, "language", lang)
@@ -1519,9 +1521,39 @@ class RenpyVN
     # Language() / renpy.change_language(): later lines and the screens
     # shown read in lang; the line on screen stays as it was said.
     def set_language(lang)
-      Renpy.choose_language(@project, @store, lang)
+      restyled = Renpy.choose_language(@project, @store, lang)
       @tl_map = @project.tl_index[lang || "None"]
+      apply_say_screen if restyled
       ([@screen_call] + @screens_shown.values + (@overlays || [])).each { |v| v.refresh(@store) unless v.nil? }
+      resay
+    end
+
+    # The line on screen again, in the language just chosen. @said: its
+    # [statement index, translation identifier]. A line inside a called
+    # translation block, or replaced by one, stays as it was said.
+    def resay
+      at, id = @said
+      return if at.nil? || at >= @project.tl_regions || !@py_task.nil? || @choices_win || @pc != next_pc(at)
+      return unless @say.visible && !@say_ch.nil?
+      s = @stmts[at]
+      t = id.nil? || @tl_map.nil? ? nil : @tl_map[id]
+      return if t.is_a?(Integer) || s.kind != :say || s.who == "extend"
+      s = t unless t.nil?
+      @rollback.pop
+      after = @pc
+      @pc = at
+      show_say(speaker_of(s.who), Renpy.interpolate(s.text, @store), true)
+      @pc = after
+      $stderr.puts "[RENPY-LANG] the line on screen said again"
+    end
+
+    # The identifier of the group the say at i ends: its voice lines hold it.
+    def group_tl(i)
+      j = i - 1
+      j -= 1 while j >= 0 && @stmts[j].kind == :voice && @stmts[j].tl.nil?
+      return nil if j < 0 || j == i - 1 && @stmts[j].kind != :voice
+      tl = @stmts[j].tl
+      !tl.nil? && j + tl[1] > i ? tl[0] : nil
     end
 
     # The say a translation puts in s's place; s without one.

@@ -397,6 +397,7 @@ class RenpyVN
       @atl.each do |tag, player|
         apply_atl(@shown[tag], player.advance(Renpy::ATL::FRAME)) unless player.done?
       end
+      tick_kids unless @atl_kids.nil? || @atl_kids.empty?
       tick_hiding unless @hiding.nil? || @hiding.empty?
       tick_widgets unless @widgets.nil? || @widgets.empty?
       tick_anims
@@ -1027,10 +1028,18 @@ class RenpyVN
       @call_stack = state["call"]
       loaded = {}
       restore_scopes(state["scope"] || [], loaded)
+      # Before the images: one drawn from the store (a displayable object, a
+      # layer's condition) reads the saved values.
+      memo = {}
+      state["vars"].each do |name, repr|
+        @store[name] = state["live"] ? Renpy::Python.snapshot(repr, memo, @store) : Renpy::Expr.load(repr, @store, loaded)
+        @constants.delete(name)
+      end
       unless state["bg"].nil?
         begin
-          @bg.bitmap = load_rel(state["bg"])
+          @bg.bitmap, spec = restored_image(:bg, state["bg"])
           @bg_rel = state["bg"]
+          note_widget(:bg, spec, @bg) unless spec.nil?
         rescue StandardError => e
           $stderr.puts "[RENPY] restore bg failed: #{e.class}"
         end
@@ -1041,10 +1050,10 @@ class RenpyVN
         begin
           spr = RGSS::Sprite.new(@viewport)
           spr.z = 10 + @shown.size
-          spr.bitmap = load_rel(rel)
+          spr.bitmap, spec = restored_image(tag, rel)
           @shown[tag] = spr
           @shown_rel[tag] = rel
-          restore_turned(tag, rel, spr)
+          spec.nil? ? restore_turned(tag, rel, spr) : note_widget(tag, spec, spr)
           t = at[tag] || "default"
           # An ATL transform restarts from its first step.
           unless transform_known?(t)
@@ -1056,12 +1065,6 @@ class RenpyVN
         rescue StandardError => e
           $stderr.puts "[RENPY] restore sprite #{tag} failed: #{e.class}"
         end
-      end
-      # A rollback snapshot ("live") holds copied values, a slot dump text.
-      memo = {}
-      state["vars"].each do |name, repr|
-        @store[name] = state["live"] ? Renpy::Python.snapshot(repr, memo, @store) : Renpy::Expr.load(repr, @store, loaded)
-        @constants.delete(name)
       end
       restore_audio(state)
       restore_layers(state["layers"] || [])
@@ -1673,6 +1676,7 @@ class RenpyVN
           break
         end
         s = @stmts[@pc]
+        tl_id = s.tl.nil? ? nil : s.tl[0]
         unless s.tl.nil? || @tl_map.nil?
           # A translation of the group starting here: one say stands in for
           # it; a longer block is called and returns past the group.
@@ -1689,6 +1693,7 @@ class RenpyVN
         end
         case s.kind
         when :say
+          @said = [@pc, tl_id || group_tl(@pc)]
           text = Renpy.interpolate(s.text, @store)
           waits = true
           if s.who == "extend"
@@ -2194,6 +2199,20 @@ class RenpyVN
       nil
     end
 
+    # A saved image's [bitmap, spec]; spec only for a displayable object,
+    # which is the one the save kept under its tag (note_widget), with its
+    # attributes, when the image still makes one of that class.
+    def restored_image(tag, rel)
+      spec = rel.start_with?("image:") ? Renpy.image_spec(@project, rel[6..]) : nil
+      return [load_rel(rel), nil] if spec.nil? || spec[0] != :python
+      kept = (@store["_shown_widgets"] || {})[tag.inspect]
+      if kept.is_a?(Renpy::PyInstance) && spec[1].is_a?(Renpy::PyInstance) && kept.cls.name == spec[1].cls.name
+        spec = [:python, kept]
+        $stderr.puts "[RENPY-RESTORE] #{tag}: the #{kept.cls.name} it showed, as saved"
+      end
+      [build_image(spec, RGSS::Graphics.width, RGSS::Graphics.height), spec]
+    end
+
     def load_rel(rel)
       return RGSS::Bitmap.new(File.join(@project.dir, rel)) unless rel.start_with?("image:")
       got = image_bitmap(rel[6..], "restore")
@@ -2420,6 +2439,7 @@ class RenpyVN
       w = RGSS::Graphics.width
       h = RGSS::Graphics.height
       @atl.delete(tag)
+      drop_kids(spr)
       unless Renpy::TRANSFORMS.key?(t)
         instrs = transform_instrs(t)
         label = t.include?(":") ? "#{tag} (show block)" : "#{tag} #{t}"
