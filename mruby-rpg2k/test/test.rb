@@ -657,7 +657,8 @@ assert 'Maniac Patch: a picture is written to a PNG file' do
   it.maniac_write_picture(LCF::EventCommand.build(3026, 0, name, [0, 1, 1, 0, 2]))
   assert_equal [[false, true], 1], [asked, forgot]
   path = "/#{name}.png"
-  back = RGSS::Bitmap.new("/#{name}")
+  back = RGSS::Bitmap.new(1, 1)
+  assert_true back.send(:_init_file, path, nil) ? true : false
   color = ->(x, y) { c = back.get_pixel(x, y); [c.red.to_i, c.green.to_i, c.blue.to_i, c.alpha.to_i] }
   assert_equal [4, 2], [back.width, back.height]
   assert_equal [[255, 0, 0, 255], [0, 0, 255, 255], 0], [color.(0, 0), color.(1, 1), color.(3, 0)[3]]
