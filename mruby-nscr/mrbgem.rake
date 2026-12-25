@@ -14,5 +14,5 @@ MRuby::Gem::Specification.new('mruby-nscr') do |spec|
 
   # nscr.rb defines the NScr module the others reopen; runtime.rb's NScripter
   # boot class uses all of them.
-  spec.rbfiles = %w[nscr archive bmp interpreter runtime].map { |name| "#{dir}/mrblib/#{name}.rb" }
+  spec.rbfiles = %w[nscr archive interpreter runtime].map { |name| "#{dir}/mrblib/#{name}.rb" }
 end
