@@ -14310,6 +14310,36 @@ check 'Enemy Encounter scene: an all-party ko_only revive queues its Death ' \
      'the downed ally carries the Death cure -- not the living first target\'s empty list'
 end
 
+# An all-party item is one action for the whole roster: #apply_command_all
+# keeps item_id on the first entry only, so the ItemUse SE and the bag
+# deduction each fire once for the volley, not once per member.
+check 'Enemy Encounter scene: an all-party item plays ItemUse once for the volley' do
+  ic = Game::Interpreter::Cmd
+  auto = page(trigger: 3)
+  auto.event_commands = battle_event_commands(ic)
+  scene = new_scene({ 1 => event(2, 2, auto) })
+  st = scene.instance_variable_get(:@state)
+  st.instance_variable_set(:@party, BattleKoOnlyReviveParty.new)
+  ui = battle_to_command(scene)
+
+  press_key(scene, RGSS::Input::DOWN) # Attack -> Skill
+  press_key(scene, RGSS::Input::DOWN) # Skill -> Defend
+  press_key(scene, RGSS::Input::DOWN) # Defend -> Item
+  press_key(scene, RGSS::Input::C)    # open the item list
+  press_key(scene, RGSS::Input::RIGHT) # Potion (id 5) -> Revive All (id 9)
+  press_key(scene, RGSS::Input::C)    # scope 1: no target prompt
+  eq :animate, ui.phase
+
+  RGSS::Audio.reset_se
+  120.times do
+    scene.update
+    break if ui.battle.log.length >= 2
+  end
+  eq 2, ui.battle.log.length, 'both members of the volley landed'
+  eq 1, RGSS::Audio.se_calls.count { |c| c[0] == 'ItemUse' },
+     'ItemUse plays once for the whole volley, not once per member'
+end
+
 # A party with a KO'd second member, carrying two ally-scope special items:
 # a plain heal (no Death cure) and a Death-curing revive. #battle_ally_
 # targets' whole-roster rule for items exists for medicines (a 蘇生専用
@@ -29070,6 +29100,21 @@ def battle_status_blends(scene, fixture)
   battle = scene.instance_variable_get(:@battle)
   win = battle.send(:battle_status_window, [battle.send(:battle_status_row, fixture)], 0)
   status_blend(win)
+end
+
+check 'the battle command, option and message windows fill their text from the windowskin' do
+  scene, ui = battle_with_skin
+  battle = scene.instance_variable_get(:@battle)
+  battle.send(:draw_battle_command)
+  wins = { 'command' => ui.cmd_win.contents }
+  battle.send(:draw_battle_options)
+  wins['options'] = ui.cmd_win.contents
+  wins['panel'] = battle.send(:battle_panel_window, ['x'], 0).contents
+  wins['message'] = battle.send(:battle_text_window, ['x'], 0).contents
+  wins.each do |name, c|
+    ok !(c.blend_calls || []).empty?, "#{name}: blended"
+    ok (c.draw_calls || []).empty?, "#{name}: no flat text, which is black"
+  end
 end
 
 check 'the battle status panel draws name / condition / HP / SP at the ' \
