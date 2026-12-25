@@ -111,6 +111,8 @@ CHECKS = [
   { name: 'tyrano-testbed', command: %w[scripts/tyrano/testbed_check.rb] },
   # The committed TyranoScript sample bed: layout + .ks parse with the null host.
   { name: 'tyrano-sample', command: %w[scripts/tyrano/testbed_check.rb data/tyrano-sample] },
+  { name: 'tyrano-web-host', command: %w[scripts/tyrano/web_host_check.rb] },
+  { name: 'tyrano-save-bridge', command: %w[scripts/tyrano/save_bridge_check.rb] },
   { name: 'xp3-testbed', command: %w[scripts/xp3/testbed_check.rb] },
 ].freeze
 

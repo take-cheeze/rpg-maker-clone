@@ -853,6 +853,13 @@ jobs:
           - name: Ren'Py test-bed check
             run: ruby scripts/renpy/testbed_check.rb data/renpy-sample
 
+          # TyranoScript web-host adapter and save/storage bridge probes.
+          - name: TyranoScript web-host check
+            run: ruby scripts/tyrano/web_host_check.rb
+
+          - name: TyranoScript save bridge check
+            run: ruby scripts/tyrano/save_bridge_check.rb
+
           # Drives every Common Event and every map event page, asserting that
           # nothing raises or hangs. Caught three infinite loops that the
           # hand-built unit fixtures missed.
