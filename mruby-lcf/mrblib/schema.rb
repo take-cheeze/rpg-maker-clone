@@ -1234,6 +1234,9 @@ module LCF
       11 => { name: :current_command, type: :int, default: 0 },
       12 => { name: :event_id, type: :int, default: 0 },
       13 => { name: :triggered_by_decision_key, type: :bool, default: false },
+      # The Maniac Patch: a count and an end for each level of the commands.
+      17 => { name: :maniac_loop_count, type: :int, default: 0 },
+      18 => { name: :maniac_loops, type: :int32_array },
       21 => { name: :subcommand_path_size, type: :int, default: 0 },
       22 => { name: :subcommand_path, type: :int8_array, default: [] },
     }

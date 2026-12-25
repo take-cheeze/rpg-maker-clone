@@ -31124,6 +31124,38 @@ check 'what the Maniac Patch asks of the map is public, or its commands do nothi
   eq [], hidden
 end
 
+check 'Maniac Patch: another event is erased, stays so, and comes back where it was' do
+  other = page(trigger: 4)
+  other.event_commands = [add_var_cmd(1)]
+  scene = new_scene({ 1 => event(1, 1, page), 2 => event(3, 1, other) }, player: [5, 5])
+  Game::Maniac.active = true
+  begin
+    erase = lambda do |on, id|
+      it = Game::Interpreter.new(scene.instance_variable_get(:@state))
+      it.map_info = scene
+      it.start([ECmd.new(Game::Interpreter::Cmd::ERASE_EVENT, [0, on, id])])
+      it.update
+    end
+    scene.send(:set_char_location, 2, nil, 4, 2)
+    3.times { scene.update }
+    erase.(0, 2)
+    3.times { scene.update }
+    eq [1], event_hashes(scene).keys
+    before = scene.instance_variable_get(:@state).variables[1]
+    3.times { scene.update }
+    eq before, scene.instance_variable_get(:@state).variables[1], 'its parallel process ended'
+    erase.(1, 2)
+    3.times { scene.update }
+    back = scene.event_position(2)
+    eq [4, 2], [back[:x], back[:y]]
+    ok scene.instance_variable_get(:@state).variables[1] > before, 'and runs again'
+    erase.(1, 2) # one that is there
+    erase.(0, 99)
+  ensure
+    Game::Maniac.active = false
+  end
+end
+
 # ---- The Maniac Patch in a battle (Game::Maniac::BattleEvents) ----
 
 # A battle of a game made for the patch, at its first command. +common+ is { id => [trigger, commands] }.
