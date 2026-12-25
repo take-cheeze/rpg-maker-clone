@@ -962,10 +962,11 @@ class RenpyVN
       rec[:bitmap]
     end
 
-    # Opens game/file: { handle:, bitmap: (its first frame, at size or the
-    # video's own), rate: frames a tick, acc:, path: }; nil, logged, when
-    # there is no decoder or it cannot read the file.
-    def open_movie(file, size = nil)
+    # Opens game/file: { handle:, bitmap: (its first frame, at size, or the
+    # largest of its shape inside fit, or the video's own), rate: frames a
+    # tick, acc:, path: }; nil, logged, when there is no decoder or it cannot
+    # read the file. The decoder scales, so no sprite zoom is needed.
+    def open_movie(file, size = nil, fit = nil)
       path = File.join(@project.dir, "game", file)
       info = File.exist?(path) ? RGSS.video_open(path) : nil
       if info.nil?
@@ -974,6 +975,11 @@ class RenpyVN
       end
       handle, vw, vh, fps = info
       vw, vh = size unless size.nil?
+      if !fit.nil? && vw > 0 && vh > 0
+        zoom = [fit[0].to_f / vw, fit[1].to_f / vh].min
+        vw = (vw * zoom).round
+        vh = (vh * zoom).round
+      end
       bitmap = RGSS::Bitmap.new(vw < 1 ? 1 : vw, vh < 1 ? 1 : vh)
       RGSS.video_frame(handle, bitmap)
       $stderr.puts "[RENPY-MOVIE] #{file}: #{vw}x#{vh}, #{fps / 1000.0} frames a second"
@@ -1024,13 +1030,13 @@ class RenpyVN
       pos, kw = Renpy.transition_args(args.join(", "))
       file = Renpy::Expr.value(kw["filename"] || pos[0] || "None", scope)
       loops = Renpy::Expr.value(kw["loops"] || pos[2] || "0", scope)
-      rec = file.is_a?(String) ? open_movie(file) : nil
+      w = RGSS::Graphics.width
+      h = RGSS::Graphics.height
+      rec = file.is_a?(String) ? open_movie(file, nil, [w, h]) : nil
       if rec.nil?
         $stderr.puts "[RENPY-MOVIE] renpy.movie_cutscene(#{args.join(', ')}): skipped"
         return false
       end
-      w = RGSS::Graphics.width
-      h = RGSS::Graphics.height
       plate = RGSS::Sprite.new
       plate.bitmap = RGSS::Bitmap.new(w, h)
       plate.bitmap.fill_rect(0, 0, w, h, RGSS::Color.new(0, 0, 0))
@@ -1038,13 +1044,8 @@ class RenpyVN
       spr = RGSS::Sprite.new
       spr.bitmap = rec[:bitmap]
       spr.z = TRANSITION_Z - 2
-      # Fitted to the screen, its shape kept.
-      b = rec[:bitmap]
-      zoom = [w.to_f / b.width, h.to_f / b.height].min
-      spr.zoom_x = zoom
-      spr.zoom_y = zoom
-      spr.x = ((w - b.width * zoom) / 2).round
-      spr.y = ((h - b.height * zoom) / 2).round
+      spr.x = (w - rec[:bitmap].width) / 2
+      spr.y = (h - rec[:bitmap].height) / 2
       rec[:plate] = plate
       rec[:spr] = spr
       rec[:loops] = loops.is_a?(Integer) ? loops : 0
