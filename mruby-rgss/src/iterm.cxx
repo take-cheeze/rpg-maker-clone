@@ -72,6 +72,24 @@ void png_sink(void* ctx, void* data, int size) {
   s->append(static_cast<const char*>(data), static_cast<size_t>(size));
 }
 
+}  // namespace
+
+// Declared in lib.cxx: RGSS.bitmap_image's files.
+std::string rgss_encode_image(int w,
+                              int h,
+                              int channels,
+                              const uint8_t* px,
+                              bool jpeg) {
+  std::string out;
+  if (jpeg)
+    stbi_write_jpg_to_func(png_sink, &out, w, h, channels, px, 75);
+  else
+    stbi_write_png_to_func(png_sink, &out, w, h, channels, px, w * channels);
+  return out;
+}
+
+namespace {
+
 void iterm_encode_frame(int w, int h, int scale, const uint16_t* pix) {
   const int out_w = w * scale;
   const int out_h = h * scale;

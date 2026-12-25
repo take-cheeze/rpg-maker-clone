@@ -9,14 +9,21 @@ arguments and returns its result. The DLL name is matched without its directory,
 every platform.
 
 Some Windows functions and DLLs that many games ship are built in (`mruby-rpgxp/mrblib/user32.rb`, `trgssx.rb`,
-`tktk_bitmap.rb`, `gdi32_region.rb`). A registered block replaces them, as does a host that has the function.
+`tktk_bitmap.rb`, `gdi32_region.rb`, `gdi32.rb`, `win32_system.rb`). A registered block replaces them, as does a host that has the function.
 
 - Keyboard and mouse: `GetAsyncKeyState`, `GetKeyState`, `GetKeyboardState`, `GetCursorPos`, `ScreenToClient`,
   `ClientToScreen`, `ShowCursor`. Keys are those of a US keyboard. Without a keyboard, an RGSS button stands for its
   key (C for Enter, B for Escape). The pointer is in game pixels: the window's top left is the screen's.
 - Windows: `FindWindow`, `FindWindowEx`, `GetActiveWindow`, `GetForegroundWindow` and `GetFocus` give one made-up
   window, always in front; `GetClientRect` and `GetWindowRect` give the game's size.
-- INI files: `GetPrivateProfileString`, `GetPrivateProfileInt`, `WritePrivateProfileString`, in the file's own bytes.
+- The window: `SetWindowPos` and `MoveWindow` size it (its place is always the middle of the screen), and Alt+Enter sent
+  with `keybd_event` turns full screen on and off, both in the SDL desktop program only. `GetWindowText`,
+  `GetWindowTextLength` and `SetWindowText` are its title. It has no frame: of `GetSystemMetrics` only the screen's size
+  is not 0. `SystemParametersInfo` knows the work area, which is the whole screen.
+- Typed text: `ToUnicode`, `ToAscii`, `MapVirtualKey` and `GetKeyboardLayout`, for a US keyboard.
+- INI files: `GetPrivateProfileString`, `GetPrivateProfileInt`, `WritePrivateProfileString`, in the file's own bytes,
+  and whole sections with `GetPrivateProfileSectionNames`, `GetPrivateProfileSection` and `WritePrivateProfileSection`.
+- File searches: `FindFirstFile`, `FindNextFile`, `FindClose`, with the error of the last one from `GetLastError`.
 - `MultiByteToWideChar` and `WideCharToMultiByte` for Shift_JIS and UTF-8, `GetTickCount` and `timeGetTime`.
 - `TRGSSX.dll` (KGC's bitmap extension): all of its functions except the wide-character ones (`...W`). Text uses the
   bitmap's own font, without the colour gradation. Blending, raster operations, polygons and slanted copies give the
@@ -25,8 +32,25 @@ Some Windows functions and DLLs that many games ship are built in (`mruby-rpgxp/
   memory.
 - `gdi32.dll`'s regions for `ClipBlt`: `CreateRectRgn`, `CreateRoundRectRgn`, `CreateEllipticRgn`, `CreatePolygonRgn`,
   `CombineRgn`, `DeleteObject`.
-- `CaptureA` of `TCap.dll`: a screenshot as a BMP file.
+- A `Bitmap`'s memory: a script that starts at `object_id * 2` or `__id__ * 2` and follows the pointers to the pixels
+  with `RtlMoveMemory` can read and write them. The last 16 bitmaps it asked keep their address.
+- Drawing with `gdi32.dll`: `GetDC` of the window gives the game's picture; `CreateCompatibleDC`,
+  `CreateCompatibleBitmap`, `SelectObject`, `BitBlt`, `StretchBlt`, `GetDIBits`, `SetDIBits` and `StretchDIBits` work on
+  bitmaps of 24 and 32 bits. Mirrored copies are not done. What a script draws on the window itself is left out: the next
+  frame would cover it. GDI leaves the fourth byte of a pixel undefined; here it is 255.
+- Image files: what scripts call of `gdiplus.dll` to save a bitmap or the screen as PNG, JPEG or BMP (not GIF or TIFF),
+  `Screenshot` of `screenshot.dll`, `TakeScreenshot` of `rubyscreen.dll`, and `CaptureA` of `TCap.dll` (BMP). The PSP
+  and Maix builds write BMP only.
 - `InvertColor` and `BlendBlt` of `tktk_bitmap.dll`, which light dark maps.
+
+The answers for keys, INI sections, file searches and GDI are compared with Wine's
+(`tools/rgss-dll-host/win32_reference.c`, `scripts/rpgxp/win32_check.rb`).
+
+Of what 3,800 released scripts call, these still log once and return 0, because the game runs without them or there is
+nothing here to act on: consoles (`AllocConsole`, `SetConsoleTitle`), window styles and new windows (`SetWindowLong`,
+`ShowWindow`, `CreateWindowEx`), hot keys, `SendMessage`, message boxes, video by `mciSendString`, downloads, the registry,
+processes, the clipboard, fonts (`AddFontResource`; the engine finds a game's `Fonts` folder by itself) and OpenGL
+(`kgl2.klib`).
 
 ## Running a DLL (experimental, Linux and macOS)
 
@@ -64,9 +88,10 @@ RGSS_DLL_HOST="wine /path/to/rgss-dll-host.exe" RGSS_DLLS=/path/a.dll:/path/b.dl
 
 ### In the browser
 
-The web page runs the `.dll` and `.so` files a game ships by itself, in the emulator (`dll-host.js`, 1.2 MB, fetched
+The web page runs the `.dll` and `.so` files a game ships by itself, in the emulator (`dll-host.js`, 1.7 MB, fetched
 only for such a game). Each loads when the game first calls it, sees the game's files and nothing else, and has the
-emulator's limits. `TRGSSX.dll`, `TCap.dll` and `tktk_bitmap.dll` stay the engine's own versions, and `RGSS*.dll` is
+emulator's limits. `TRGSSX.dll`, `TCap.dll`, `tktk_bitmap.dll`,
+`rubyscreen.dll` and `screenshot.dll` stay the engine's own versions, and `RGSS*.dll` is
 never loaded. A page built without `3rd/tiny386` runs none.
 
 ## Ruby extensions (emulator only)

@@ -5,6 +5,7 @@
 class Win32API
   module Windows
     HWND = 0x10001
+    DESKTOP = 0x10010
     HELD = 1
     HIT = 2
     TOGGLED = 4
@@ -46,8 +47,9 @@ class Win32API
         1
       end
 
-      def rectangle(buffer)
-        put(buffer, [0, 0, RGSS::Graphics.width, RGSS::Graphics.height].pack('l4'))
+      def rectangle(window, buffer)
+        size = window == DESKTOP ? Shell.screen : [RGSS::Graphics.width, RGSS::Graphics.height]
+        put(buffer, [0, 0, *size].pack('l4'))
         1
       end
 
@@ -206,13 +208,21 @@ class Win32API
           bytes = bytes.byteslice(address - entry.address, bytes.bytesize)
           return size ? bytes.byteslice(0, size) : bytes.split("\0", 2)[0].to_s
         end
+        pixels = size && Memory.read(address, size)
+        return pixels if pixels
+
         reply = hosted? ? Host.exchange("G #{address}#{" #{size}" if size}") : nil
         reply && reply.start_with?('R s') ? [reply[3..-1].chomp].pack('H*') : nil
       end
 
       def write(address, bytes)
         entry = holder(address)
-        return unless entry && !entry.string.frozen?
+        unless entry
+          # The host's own memory, where a bitmap it was handed is.
+          Memory.write(address, bytes) || (hosted? && Host.call('kernel32', 'RtlMoveMemory', 'l', [address, bytes, bytes.bytesize]))
+          return
+        end
+        return if entry.string.frozen?
 
         at = address - entry.address
         old = entry.string.b
@@ -322,13 +332,17 @@ class Win32API
         to = from + 1
         to += 1 while to < lines.size && name(lines[to]).nil?
         lines = lines[0...from] + changed(lines[from...to], key, value) + lines[to..-1]
+        save(lines, file)
+      end
+
+      private
+
+      def save(lines, file)
         File.open(path(file), 'wb') { |io| io.write(lines.map { |line| "#{line}\r\n" }.join) }
         1
       rescue SystemCallError, IOError
         0
       end
-
-      private
 
       # One section's lines with its key set, or taken out when the value is null; none when the key is.
       def changed(lines, key, value)
@@ -406,7 +420,7 @@ class Win32API
     1
   end
   %w[ScreenToClient ClientToScreen].each { |name| fallback('user32', name) { |_window, _point| 1 } }
-  %w[GetClientRect GetWindowRect].each { |name| fallback('user32', name) { |_window, rect| Windows.rectangle(rect) } }
+  %w[GetClientRect GetWindowRect].each { |name| fallback('user32', name) { |window, rect| Windows.rectangle(window, rect) } }
   %w[FindWindow FindWindowA FindWindowEx FindWindowExA GetActiveWindow GetForegroundWindow GetFocus].each do |name|
     fallback('user32', name) { |*| Windows::HWND }
   end
@@ -447,5 +461,11 @@ class String
     else
       RGSS.builtin_unpack(self, format)
     end
+  end
+
+  # What scripts take the NULs out of a filled buffer with; the runtime has only `delete`.
+  def delete!(characters)
+    kept = self.delete(characters)
+    kept.bytesize == bytesize ? nil : replace(kept)
   end
 end
