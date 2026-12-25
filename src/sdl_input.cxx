@@ -11,11 +11,13 @@
 // the SDL specifics here means the gem never needs SDL on its include path.
 
 #include <SDL2/SDL.h>
+#include <ng-log/logging.h>
 
 // Buffer sinks implemented in mruby-rgss/src/input_bridge.cxx.
 extern "C" void rgss_sdl_input_push(int key, bool press);
 extern "C" void rgss_sdl_mouse_push(int x, int y, bool pressed);
 extern "C" void rgss_sdl_vkey_push(int vk, bool down);
+extern "C" void rgss_sdl_pad_push(int input, bool down);
 extern "C" bool rgss_cursor_shown(void);
 extern "C" void rgss_sdl_text_host(void);
 extern "C" void rgss_sdl_text_push(const char* utf8);
@@ -390,6 +392,47 @@ void vpad_up(const SDL_TouchFingerEvent& e) {
   }
 }
 
+// --- gamepads ---------------------------------------------------------------
+// Every connected pad acts as one, by its raw joystick: left, right, up and
+// down from the first stick or the hat, then twelve buttons. The first three
+// buttons are RPG_RT's: decide, cancel and Shift.
+constexpr int kPadDirections = 4;
+constexpr int kPadInputs = 16;
+constexpr int kStickHalf = 16384;
+constexpr int kPadKeys[] = {KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN,
+                            KEY_C,    KEY_B,     KEY_A};
+// The sources (stick, hat, button) that hold each input down.
+unsigned char pad_held[kPadInputs] = {};
+
+void pad_set(int input, int source, bool down) {
+  const unsigned char before = pad_held[input];
+  unsigned char& now = pad_held[input];
+  now = down ? now | source : now & ~source;
+  if ((before != 0) == (now != 0))
+    return;
+  rgss_sdl_pad_push(input, now != 0);
+  if (input < static_cast<int>(sizeof(kPadKeys) / sizeof(kPadKeys[0])))
+    rgss_sdl_input_push(kPadKeys[input], now != 0);
+}
+
+void pad_button(int button, bool down) {
+#ifdef __EMSCRIPTEN__
+  // The browser's standard pad has its cross as buttons 12 to 15.
+  constexpr int kCross[] = {2, 3, 0, 1};
+  if (button >= 12 && button < 16) {
+    pad_set(kCross[button - 12], 4, down);
+    return;
+  }
+#endif
+  if (button >= 0 && button < kPadInputs - kPadDirections)
+    pad_set(kPadDirections + button, 4, down);
+}
+
+void pad_release_all() {
+  for (int i = 0; i < kPadInputs; ++i)
+    pad_set(i, 7, false);
+}
+
 int SDLCALL event_watch(void* /*user*/, SDL_Event* event) {
   int key = -1;
   bool press = false;
@@ -446,6 +489,31 @@ int SDLCALL event_watch(void* /*user*/, SDL_Event* event) {
                             event->button.y / mouse_zoom,
                             event->type == SDL_MOUSEBUTTONDOWN);
       return 0;
+    case SDL_JOYDEVICEADDED:
+      SDL_JoystickOpen(event->jdevice.which);
+      return 0;
+    case SDL_JOYDEVICEREMOVED:
+      if (SDL_Joystick* pad = SDL_JoystickFromInstanceID(event->jdevice.which))
+        SDL_JoystickClose(pad);
+      pad_release_all();
+      return 0;
+    case SDL_JOYAXISMOTION:
+      if (event->jaxis.axis < 2) {
+        const int first = event->jaxis.axis * 2;
+        pad_set(first, 1, event->jaxis.value < -kStickHalf);
+        pad_set(first + 1, 1, event->jaxis.value > kStickHalf);
+      }
+      return 0;
+    case SDL_JOYHATMOTION:
+      pad_set(0, 2, (event->jhat.value & SDL_HAT_LEFT) != 0);
+      pad_set(1, 2, (event->jhat.value & SDL_HAT_RIGHT) != 0);
+      pad_set(2, 2, (event->jhat.value & SDL_HAT_UP) != 0);
+      pad_set(3, 2, (event->jhat.value & SDL_HAT_DOWN) != 0);
+      return 0;
+    case SDL_JOYBUTTONDOWN:
+    case SDL_JOYBUTTONUP:
+      pad_button(event->jbutton.button, event->type == SDL_JOYBUTTONDOWN);
+      return 0;
     case SDL_TEXTINPUT:
       rgss_sdl_text_push(event->text.text);
       return 0;
@@ -472,5 +540,8 @@ extern "C" void rgss_sdl_input_zoom(int zoom) {
 // SDL) has been initialised.
 extern "C" void rgss_sdl_input_init(void) {
   SDL_AddEventWatch(event_watch, nullptr);
+  // Without one the keyboard is still there; the pads present are announced.
+  if (SDL_InitSubSystem(SDL_INIT_JOYSTICK) != 0)
+    LOG(WARNING) << "SDL: no gamepads: " << SDL_GetError();
   rgss_sdl_text_host();
 }

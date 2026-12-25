@@ -30997,6 +30997,148 @@ check 'what the Maniac Patch asks of the map is public, or its commands do nothi
   eq [], hidden
 end
 
+# ---- The Maniac Patch in a battle (Game::Maniac::BattleEvents) ----
+
+# A battle of a game made for the patch, at its first command. +common+ is { id => [trigger, commands] }.
+def maniac_battle(common = {}, party: BattleStubParty.new(BattleStubActor.new(agi: 20), rpg2003: true))
+  ic = Game::Interpreter::Cmd
+  auto = page(trigger: 3)
+  auto.event_commands = battle_event_commands(ic)
+  rows = common.to_h do |id, (trigger, commands)|
+    [id, OpenStruct.new(start_term: trigger, need_flag: false, switch_id: 1, event: commands)]
+  end
+  Game::Maniac.active = true
+  scene = new_scene({ 1 => event(2, 2, auto) }, rpg2003: true, common: rows)
+  st = scene.instance_variable_get(:@state)
+  st.variables.widen
+  st.instance_variable_set(:@party, party)
+  yield scene, st
+ensure
+  Game::Maniac.active = false
+end
+
+# Runs one of the patch's commands as a battle page would.
+def maniac_in_battle(scene, code, params)
+  it = battle_ui(scene).events
+  it.start([ECmd.new(code, params, indent: 0)])
+  it.update
+end
+
+def finish_turns(scene, ui, frames = 600)
+  frames.times do
+    break if yield || ui.phase == :result
+    RGSS::Input.triggered = ui.phase == :command || ui.phase == :target ? [RGSS::Input::C] : []
+    scene.update
+  end
+ensure
+  RGSS::Input.triggered = []
+end
+
+check 'Maniac Patch: common events of a battle: at its start, beside it, and for numbers' do
+  ic = Game::Interpreter::Cmd
+  add = ->(var) { ECmd.new(ic::CONTROL_VARS, [0, var, var, 1, 0, 1], indent: 0) }
+  common = { 1 => [6, [add.(1)]], 2 => [7, [add.(2)]],
+             3 => [5, [add.(3), ECmd.new(ic::CONTROL_VARS, [0, 20, 20, 0, 1, 15], indent: 0)]] }
+  maniac_battle(common) do |scene, st|
+    ui = battle_to_command(scene)
+    eq 1, st.variables[1], 'the first once'
+    ran = st.variables[2]
+    3.times { scene.update }
+    eq ran + 3, st.variables[2], 'the other each frame'
+    maniac_in_battle(scene, 3009, [1, 0, 3, 10])
+    finish_turns(scene, ui) { st.variables[3] > 0 }
+    ok st.variables[3] > 0
+    ok [0, 1].include?(st.variables[10]) && [0, 1, 2].include?(st.variables[14])
+    eq st.variables[15], st.variables[20], 'the number, as the event saw it'
+  end
+end
+
+check "Maniac Patch: a battle's action gets another target from a common event" do
+  ic = Game::Interpreter::Cmd
+  # The monster with the number 1, whatever was chosen.
+  aim = [ECmd.new(ic::CONTROL_VARS, [0, 15, 15, 0, 0, 1], indent: 0)]
+  maniac_battle({ 3 => [5, aim] }) do |scene, st|
+    ui = battle_to_command(scene)
+    before = ui.foes.map(&:hp)
+    maniac_in_battle(scene, 3009, [2, 0, 3, 10])
+    finish_turns(scene, ui) { ui.foes[1].hp < before[1] }
+    eq before[0], ui.foes[0].hp
+    ok ui.foes[1].hp < before[1]
+    eq [0, 0, 1, 0, 3], (10..14).map { |i| st.variables[i] }, 'the hero, attacking one enemy'
+  end
+end
+
+check 'Maniac Patch: states and changed values call their common events' do
+  ic = Game::Interpreter::Cmd
+  copy = ->(to) { [ECmd.new(ic::CONTROL_VARS, [0, to, to, 1, 0, 1], indent: 0)] }
+  maniac_battle({ 3 => [5, copy.(1)], 4 => [5, copy.(2)] }) do |scene, st|
+    ui = battle_to_command(scene)
+    maniac_in_battle(scene, 3009, [3, 0, 3, 10])
+    maniac_in_battle(scene, 3009, [4, 0, 4, 20])
+    foe = ui.foes[1]
+    ui.battle.inflict_state(foe, 4)
+    eq [1, 1, 1, 4], [st.variables[1], st.variables[10], st.variables[11], st.variables[12]]
+    ui.battle.send(:apply_stat_mods, foe, [:def], 3)
+    eq [1, 1, 1, 5, 3], [st.variables[2], st.variables[20], st.variables[21], st.variables[24], st.variables[25]]
+    maniac_in_battle(scene, 3009, [3, 0, 0, 0])
+    ui.battle.inflict_state(ui.foes[0], 4)
+    eq 1, st.variables[1], 'removed'
+  end
+end
+
+check 'Maniac Patch: the active time gauge, read and changed by commands and a common event' do
+  ic = Game::Interpreter::Cmd
+  twice = [ECmd.new(ic::CONTROL_VARS, [0, 13, 13, 0, 0, 500], indent: 0)]
+  maniac_battle({ 3 => [5, twice] }) do |scene, st|
+    ui = battle_to_command(scene)
+    hero = ui.allies[0]
+    full = Game::Battle::GAUGE_MAX
+    maniac_in_battle(scene, 3010, [2, 0, 0, 0, 1, 0, 50])
+    eq full / 2, hero.gauge
+    maniac_in_battle(scene, 3010, [0, 0, 1, 2, 0, 0, 1000])
+    eq full / 2 - 1000, hero.gauge
+    maniac_in_battle(scene, 3010, [3, 0, 1, 1, 1, 0, 300])
+    eq full, ui.foes[1].gauge, 'no more than full'
+    maniac_in_battle(scene, ic::CONTROL_VARS, [0, 1, 1, 0, 5, 1, 16])
+    eq hero.gauge, st.variables[1]
+    maniac_in_battle(scene, ic::CONTROL_VARS, [0, 1, 1, 0, 8, 1, 9])
+    eq full, st.variables[1]
+    maniac_in_battle(scene, 3009, [0, 0, 3, 10])
+    was = hero.gauge
+    ui.battle.instance_variable_set(:@battle_type, 2)
+    ui.battle.advance_gauges(1)
+    eq was + 500, hero.gauge, "the event's own rise"
+  end
+end
+
+check 'Maniac Patch: the menus of a battle, and facts about its battlers' do
+  maniac_battle do |scene, st|
+    ui = battle_to_command(scene)
+    eq true, ui.foes.size == 2
+    maniac_in_battle(scene, 3012, [4, 0, 0, 0, 30])
+    eq [2, 0, 1], (30..32).map { |i| st.variables[i] }
+    ui.foes[0].hp = 0
+    maniac_in_battle(scene, 3012, [4, 1, 0, 0, 30])
+    eq [1, 1], (30..31).map { |i| st.variables[i] }, 'the living'
+    ui.foes[1].atk_mod = -7
+    maniac_in_battle(scene, 3012, [3, 0, 0, 1, 40])
+    eq [-7, 0, 0, 0], (40..43).map { |i| st.variables[i] }
+    maniac_in_battle(scene, 3012, [3, 3, 0, 1, 40])
+    eq [ui.foes[1].x, ui.foes[1].y, 1, 0, 0, 1], (40..45).map { |i| st.variables[i] }
+
+    battle = scene.instance_variable_get(:@battle)
+    ok battle.send(:row_command_available?)
+    maniac_in_battle(scene, 3011, [1, 1 | 4 | 8 | 16])
+    ok !battle.send(:row_command_available?)
+    eq %i[auto_battle win lose], battle.send(:battle_option_rows).map { |r| r[:action] }
+    battle.send(:open_battle_options)
+    eq :battle_options, ui.phase
+    ui.opt = 1
+    press_key(scene, RGSS::Input::C)
+    eq :result, ui.phase
+  end
+end
+
 if $failures.zero?
   puts "rpg2k scene check: #{$checks} checks passed"
   exit 0

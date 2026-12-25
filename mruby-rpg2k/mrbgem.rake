@@ -48,7 +48,7 @@ MRuby::Gem::Specification.new('mruby-rpg2k') do |spec|
 
   # The Maniac Patch, for which wio has no flash to spare.
   if build.name == 'wio'
-    spec.rbfiles -= ["#{dir}/mrblib/game/maniac.rb"]
+    spec.rbfiles -= %W[#{dir}/mrblib/game/maniac.rb #{dir}/mrblib/scene/battle_maniac.rb]
     spec.rbfiles << "#{dir}/mrblib_limited/maniac_off.rb"
   end
 

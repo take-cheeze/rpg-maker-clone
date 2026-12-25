@@ -64,6 +64,7 @@ module RPG2k3
       def update
         battle = @ui && @ui.battle
         if battle && battle.battle_type == 2
+          return if drive_maniac_events
           battle.advance_gauges if atb_accumulating?
           update_enemy_flashes
           update_enemy_positions
