@@ -1118,10 +1118,11 @@
   Other layers are logged.
   The desktop program built with FFmpeg plays video (RPG Maker 2000/2003's
   Play Movie too, over the map with its sound): a `Movie(play=...)`
-  image (looping unless `loop=False`, at `size=` or its own size, silent) and
+  image (looping unless `loop=False`, at `size=` or its own size, its sound
+  on the SE channel, its alpha from `mask=` or `side_mask=True`) and
   `renpy.movie_cutscene(file, delay, loops)`, full screen with its sound,
   ended by confirm. A file inside an archive is copied under `save/` first;
-  `mask=` and `channel=` are not read. Every other build, and a file that does not
+  `channel=` is not read. Every other build, and a file that does not
   decode, shows the Movie's `image` or `start_image`, or logs it. A shown
   displayable object (`show
   expression Widget()`) comes back from a save or rollback with its

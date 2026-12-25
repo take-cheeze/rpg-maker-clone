@@ -5153,9 +5153,13 @@ end
 VIDEO_SRC = <<~RPY
   image clip = Movie(play="clip.webm")
   image once = Movie(play="clip.webm", loop=False, size=(160, 120))
+  image cut = Movie(play="clip.webm", mask="clip.webm")
+  image side = Movie(play="clip.webm", side_mask=True)
   label start:
       show clip
       show once
+      show cut
+      show side
       "playing"
       hide clip
       $ renpy.movie_cutscene("clip.webm", loops=1)
@@ -5169,7 +5173,7 @@ Dir.mktmpdir do |tmp|
   left = {}
   closed = []
   fake = { video_open: ->(_path) { left[left.size + 1] = 12; [left.size, 320, 240, 24_000] },
-           video_frame: ->(h, _bitmap) { left[h] > 0 && (left[h] -= 1) && true },
+           video_frame: ->(h, _bitmap, _mask = nil) { left[h] > 0 && (left[h] -= 1) && true },
            video_rewind: ->(h) { left[h] = 12; true },
            video_audio: ->(_path, _wav) { false },
            video_close: ->(h) { closed.push(h); nil } }
@@ -5189,8 +5193,10 @@ Dir.mktmpdir do |tmp|
    "[RENPY-MOVIE] clip.webm: ended on its last frame", "[RENPY-MOVIE] clip.webm: 960x720, 24.0 frames a second",
    "[RENPY-PAUSE] movie clip.webm until confirm", "[RENPY-MOVIE] clip.webm: cutscene over",
    "[RENPY-DIALOGUE] after"].each { |l| errs.push "log lacks #{l}" unless log.include?(l) }
-  # The looping sprite's handle and the cutscene's are closed; the play-once one still shows its last frame.
-  errs.push "closed #{closed.inspect}" unless closed.sort == [1, 3]
+  ["[RENPY-MOVIE] clip.webm: 320x240, 24.0 frames a second, masked",
+   "[RENPY-MOVIE] clip.webm: 160x240, 24.0 frames a second, masked"].each { |l| errs.push "log lacks #{l}" unless log.include?(l) }
+  # The looping sprite's handle and the cutscene's are closed; the others still show.
+  errs.push "closed #{closed.inspect}" unless closed.sort == [1, 6]
   if errs.empty?
     puts "== video"
     puts "  ok: Movie images loop or end on their last frame, a cutscene plays its loops and ends by itself"

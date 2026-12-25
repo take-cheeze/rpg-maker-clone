@@ -1412,14 +1412,16 @@ module Renpy
     m = s.match(/\A([A-Za-z_][\w.]*)\s*\((.*)\)\z/m)
     if !m.nil? && m[1] == "Movie"
       # [:movie, file, the still shown where it cannot play (or nil),
-      # {"loop", "size"}]; PlayScene#movie_bitmap opens it.
+      # {"loop", "size", "mask" (a second file, or true for side_mask)}];
+      # PlayScene#movie_bitmap opens it.
       _, kw = transition_args(m[2])
       still = [kw["image"], kw["start_image"]].find { |v| !v.nil? && v != "None" }
       still = displayable_spec(project, still, depth + 1) unless still.nil?
       play = literal_of(kw["play"].to_s)
       return still || [:unsupported, "Movie"] if play.nil?
       size = Expr.value(kw["size"] || "None", {})
-      return [:movie, play, still, { "loop" => kw["loop"] != "False", "size" => int_pair?(size) ? size : nil }]
+      return [:movie, play, still, { "loop" => kw["loop"] != "False", "size" => int_pair?(size) ? size : nil,
+                                     "mask" => kw["side_mask"] == "True" ? true : literal_of(kw["mask"].to_s) }]
     end
     unless m.nil?
       spec = IMAGE_CALLS.include?(m[1]) ? call_spec(project, m[1], split_args(m[2]), depth) : nil
