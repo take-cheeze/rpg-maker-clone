@@ -536,9 +536,11 @@ jobs:
             run: ./scripts/wolf/boot_check.bash 126
 
           # NScripter on the committed fixture game: the script plays to its end,
-          # with a choice and pictures out of an arc.nsa.
+          # with a choice and pictures out of an arc.nsa. This parallel group runs
+          # concurrently: Dante98 play below already owns Xvfb display 128, so the
+          # NScripter boot uses the free display 131 to avoid an X server collision.
           - name: NScripter boot smoke test
-            run: ./scripts/nscr/boot_check.bash 128
+            run: ./scripts/nscr/boot_check.bash 131
 
           # Synthetic Dante98 and Dante98 II games: New Game reaches the map.
           - name: Dante98 boot smoke test
