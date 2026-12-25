@@ -68,7 +68,7 @@ checked out here as the `3rd/nfcxx` submodule. There is no mruby VM in this repo
 - A commit here that edits files under `3rd/nfcxx` changes nothing in this repository. It only dirties the
   submodule.
 - `scripts/checkout-submodules.bash` leaves nfcxx's own submodules (its EDG front end) out, but keeps the ones the
-  mrbbc build needs (QBE, Onigmo).
+  mrbbc build needs (Prism, RBS, Naraku).
 
 ## Code Style & Patterns
 

@@ -17,12 +17,12 @@ nonblocking IO, fiber identity across resumes and GC, and hosted file mapping:
 
 ```sh
 bash 3rd/nfcxx/scripts/setup-mrbbc.sh
-bash 3rd/nfcxx/scripts/setup-qbe.sh
+ruby 3rd/nfcxx/scripts/pathb-cg.rb --quiet
 bundle exec ruby scripts/mrbbc/engine_check.rb
 ```
 
-Initialize `3rd/nfcxx`, `3rd/uni-algo`, `3rd/mruby-stringio`, and nfcxx's `3rd/qbe` and
-`3rd/naraku` submodules first. The check needs a native C11/C++17 compiler
+Initialize `3rd/nfcxx`, `3rd/uni-algo`, `3rd/mruby-stringio`, and nfcxx's `3rd/naraku`
+submodule first. The check needs a native C11/C++17 compiler
 and make, plus libuv development files and pkg-config. It tests 8-, 4- and 16-byte values under GC stress; `MRBBC_VALUES=8`
 selects one layout. Four-byte values on a 64-bit host do not validate a 32-bit target.
 
