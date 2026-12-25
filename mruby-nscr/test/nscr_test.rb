@@ -22,6 +22,9 @@ def nscr_play(src, picks = [])
     when :select
       texts << wait[1].map { |row| row[2] }.join("|")
       interp.choose(picks.shift || 0)
+    when :button
+      texts << "buttons #{wait[1].map { |pair| pair[1] }.join(',')}"
+      interp.press(picks.shift || 0)
     when :yield
       nil
     else
@@ -250,6 +253,48 @@ assert "the audio commands queue their ops" do
 end
 
 # ---- archives ---------------------------------------------------------------
+
+assert "sprites queue their ops and btnwait stores the button pressed" do
+  src = NSCR_GAME + "lsp 2,\":c/2,0,3;b.bmp\",10,20\nlsph 3,\"t.bmp\",1,2,128\n" \
+                    "spbtn 2,7\nbtnwait %0\nbtnwait %1\nmsp 2,1,1:amsp 2,5,6,9:vsp 3,1:cell 2,1\n" \
+                    "csp 2:btndef clear\nbtnwait %2\nend\n"
+  interp, texts, ops = nscr_play(src, [7, -1, 0])
+  assert_equal ["buttons 7", "buttons 7", "buttons "], texts
+  assert_equal [7, -1, 0], [interp.num(0), interp.num(1), interp.num(2)]
+  assert_equal [:lsp, 2, ":c/2,0,3;b.bmp", 10, 20, 255, true], ops.find { |op| op[0] == :lsp }
+  assert_equal [:lsp, 3, "t.bmp", 1, 2, 128, false], ops.select { |op| op[0] == :lsp }[1]
+  assert_equal [[:msp, 2, 1, 1, nil, true], [:msp, 2, 5, 6, 9, false]], ops.select { |op| op[0] == :msp }
+  assert_true ops.include?([:vsp, 3, true])
+  assert_true ops.include?([:cell, 2, 1])
+  assert_true ops.include?([:csp, 2])
+end
+
+assert "trap jumps away from a delay until trap off" do
+  script = NScr::Script.new(NSCR_GAME + "trap *out\ndelay 100\nmov %0,1\n*out\ntrap off\ndelay 5\nmov %1,1\nend\n")
+  interp = NScr::Interpreter.new(script)
+  assert_equal :delay, interp.run[0]
+  assert_true interp.trap?
+  interp.spring_trap
+  assert_equal :delay, interp.run[0]
+  assert_equal false, interp.trap?
+  interp.resume
+  assert_equal :end, interp.run[0]
+  assert_equal [0, 1], [interp.num(0), interp.num(1)]
+end
+
+assert "NScr::Archive reads an ns2's quoted names and sequential files" do
+  path = "nscr_test_00.ns2"
+  index = "\"a.txt\"" + [2].pack("V") + "\"dir\\b.txt\"" + [3].pack("V") + "e"
+  File.open(path, "wb") { |f| f.write([4 + index.bytesize].pack("V") + index + "hiyou") }
+  begin
+    a = NScr::Archive.new(path)
+    assert_equal 2, a.entries.size
+    assert_equal "hi", a.read("A.TXT")
+    assert_equal "you", a.read("dir/b.txt")
+  ensure
+    File.delete(path)
+  end
+end
 
 assert "NScr::Archive.decode_lzss copies literals and window matches" do
   # literal 'a', literal 'b', then a match of 4 bytes from window offset 239
