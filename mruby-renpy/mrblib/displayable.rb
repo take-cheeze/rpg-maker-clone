@@ -1798,6 +1798,7 @@ class RenpyVN
     # its clock starts, and what it asked for while build_image rendered it
     # counts from now.
     def note_widget(tag, spec, spr)
+      note_movie(spr)
       @widgets ||= {}
       @widgets.delete(tag)
       wait = Renpy::PyLib.take_redraw

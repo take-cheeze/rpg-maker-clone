@@ -916,7 +916,7 @@ Dir.mktmpdir do |tmp|
    "[RENPY-IMAGE] bg black: solid #000", "[RENPY-BG] bg black -> image:bg black",
    "[RENPY-IMAGE] pair: composite 48x32 of game/a.png, solid #000", "[RENPY-SHOW] pair -> image:pair",
    "[RENPY-IMAGE] small: transform xalign=0.0 zoom=0.5 of game/a.png", "[RENPY-AT] small image align 0,y",
-   "[RENPY] show: \"mov\": Movie not supported; not drawn", "[RENPY-SIDE] e -> side e"].each do |line|
+   "[RENPY-MOVIE] x.webm: no such loose file", "[RENPY-MOVIE] x.webm: not drawn", "[RENPY-SIDE] e -> side e"].each do |line|
     call_errors.push "log lacks #{line}" unless log.include?(line)
   end
   call_errors.push "script did not end" unless quit
@@ -1314,7 +1314,7 @@ Dir.mktmpdir do |tmp|
   Dir.mkdir("#{tmp}/game")
   File.write("#{tmp}/game/script.rpy", <<~RPY)
     define e = Character("E", image="e")
-    image side e = Movie(play="x.webm")
+    image side e = Movie()
     default name = "outer"
     screen hud():
         text "HUD"

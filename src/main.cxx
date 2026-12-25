@@ -32,6 +32,7 @@
 #include "sdl_display.hxx"
 #include "sixel.hxx"
 #include "terminal.hxx"
+#include "ffmpeg_video.hxx"
 #include "window_title.hxx"
 
 #ifdef __EMSCRIPTEN__
@@ -1866,6 +1867,9 @@ int main(int argc, char** argv) {
   // Bring up audio for every backend (SDL_mixer initialises the SDL audio
   // subsystem itself, so this works under the terminal backends too).
   rgss_audio_init();
+
+  // The video decoder behind RGSS.video_* (a no-op without FFmpeg).
+  ffmpeg_video_install();
 
   // Zundamon message-window narration, opt-in: loading the VOICEVOX CORE
   // stack costs real disk IO and an ONNX Runtime session, so it only happens

@@ -1409,10 +1409,15 @@ module Renpy
     s = src.to_s.strip
     m = s.match(/\A([A-Za-z_][\w.]*)\s*\((.*)\)\z/m)
     if !m.nil? && m[1] == "Movie"
-      # No video plays here: the still Ren'Py shows while one cannot.
+      # [:movie, file, the still shown where it cannot play (or nil),
+      # {"loop", "size"}]; PlayScene#movie_bitmap opens it.
       _, kw = transition_args(m[2])
       still = [kw["image"], kw["start_image"]].find { |v| !v.nil? && v != "None" }
-      return still.nil? ? [:unsupported, "Movie"] : displayable_spec(project, still, depth + 1)
+      still = displayable_spec(project, still, depth + 1) unless still.nil?
+      play = literal_of(kw["play"].to_s)
+      return still || [:unsupported, "Movie"] if play.nil?
+      size = Expr.value(kw["size"] || "None", {})
+      return [:movie, play, still, { "loop" => kw["loop"] != "False", "size" => int_pair?(size) ? size : nil }]
     end
     unless m.nil?
       spec = IMAGE_CALLS.include?(m[1]) ? call_spec(project, m[1], split_args(m[2]), depth) : nil
@@ -1507,6 +1512,7 @@ module Renpy
       end
       nil
     when :transform, :scale, :flip, :place then image_unsupported(spec[1])
+    when :movie then spec[2].nil? ? nil : image_unsupported(spec[2])
     when :layers, :choose, :atl then image_block_unsupported(spec)
     end
   end
@@ -1525,6 +1531,7 @@ module Renpy
     when :pattern then "tile #{spec[1]}"
     when :flip then "flip#{spec[2] ? ' h' : ''}#{spec[3] ? ' v' : ''} of #{describe_image(spec[1])}"
     when :layers, :choose, :atl then describe_image_block(spec)
+    when :movie then "movie #{spec[1]}"
     when :place then "#{describe_image(spec[1])} at #{spec[2].keys.sort.map { |k| "#{k}=#{spec[2][k]}" }.join(' ')}"
     else "unsupported #{spec[1]}"
     end
