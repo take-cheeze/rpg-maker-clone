@@ -1079,8 +1079,9 @@
   style` is logged, not applied. `image` takes colours /
   `Solid`, `Composite`, `Transform` (zoom, alpha, align, crop, rotate),
   `im.Scale` and `im.Flip`, `image x:` frame animations and `layeredimage`
-  (`always`, groups, `default`, `auto`, `if_*`/`when`, `if` layers; layer
-  properties are logged, not applied); `Character(image=)` shows its `side`
+  (`always`, groups, `default`, `auto`, `if_*`/`when`, `if` layers; a layer's
+  `pos`/`xpos`/`ypos`, offsets, `zoom`/`xzoom`/`yzoom` and `alpha` apply, its
+  other properties are logged); `Character(image=)` shows its `side`
   image. Say attributes (`e happy "..."`, `e @ sad "..."`, `-attr`) and `show`
   swap a shown image's attributes as Ren'Py does, and a say takes `with`.
   A say's attributes on a hidden tag pick its side image and the next `show`;

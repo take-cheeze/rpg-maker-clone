@@ -2225,8 +2225,8 @@ class RenpyVN
         flip_image(build_image(spec[1], w, h), spec[2], spec[3])
       when :layers
         build_layers(spec, w, h)
-      when :atl
-        build_image(spec[3], w, h)
+      when :atl, :place
+        build_image(spec[0] == :atl ? spec[3] : spec[1], w, h)
       when :python
         widget_bitmap(spec[1], w, h)
       when :pattern

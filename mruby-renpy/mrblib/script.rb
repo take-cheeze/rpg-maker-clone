@@ -1486,7 +1486,7 @@ module Renpy
         return u unless u.nil?
       end
       nil
-    when :transform, :scale, :flip then image_unsupported(spec[1])
+    when :transform, :scale, :flip, :place then image_unsupported(spec[1])
     when :layers, :choose, :atl then image_block_unsupported(spec)
     end
   end
@@ -1505,6 +1505,7 @@ module Renpy
     when :pattern then "tile #{spec[1]}"
     when :flip then "flip#{spec[2] ? ' h' : ''}#{spec[3] ? ' v' : ''} of #{describe_image(spec[1])}"
     when :layers, :choose, :atl then describe_image_block(spec)
+    when :place then "#{describe_image(spec[1])} at #{spec[2].keys.sort.map { |k| "#{k}=#{spec[2][k]}" }.join(' ')}"
     else "unsupported #{spec[1]}"
     end
   end

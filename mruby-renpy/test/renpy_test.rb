@@ -2092,6 +2092,19 @@ assert "Renpy::Script reads show layer and camera statements" do
   assert_equal [], sc.unknowns
 end
 
+assert "Renpy layeredimage places and scales layers by their properties" do
+  sc = Renpy::Script.parse("layeredimage hero:\n    always \"base.png\" pos (10, 0.5) zoom 0.5\n" \
+                           "    group face yoffset 4:\n        attribute calm default xoffset -2\n" \
+                           "        attribute angry \"angry.png\" blur 2\n", "li.rpy")
+  assert_equal [["li.rpy", 5, "layeredimage hero: blur 2 not applied"]], sc.unknowns
+  pr = ImageProject.new({ "hero_face_calm" => "calm.png" }, "/nonexistent", {}, sc.layered)
+  base, calm = Renpy.image_spec(pr, "hero")[1]
+  assert_equal [:place, [:transform, [:file, "game/base.png"], { "zoom" => 0.5 }, []], { "xpos" => 10, "ypos" => 0.5, "zoom" => 0.5 }], base
+  assert_equal [:place, [:file, "game/calm.png"], { "yoffset" => 4, "xoffset" => -2 }], calm
+  assert_nil Renpy.image_unsupported(Renpy.image_spec(pr, "hero"))
+  assert_equal [:file, "game/angry.png"], Renpy.image_spec(pr, "hero angry")[1][1][1]
+end
+
 assert "Renpy layeredimage: groups, defaults, conditions and the drawn layers" do
   sc = Renpy::Script.parse("layeredimage hero:\n    always:\n        \"base.png\"\n    group face:\n" \
                            "        attribute calm default:\n            \"calm.png\"\n        attribute angry \"angry.png\"\n" \

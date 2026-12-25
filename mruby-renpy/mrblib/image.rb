@@ -338,16 +338,53 @@ module Renpy
     gname = g["multiple"] ? nil : name
     gprops = {}
     LI_CONDS.each { |k| gprops[k] = g[k] if g.key?(k) }
+    gprops["place"] = g["place"] if g.key?("place")
     attrs.each { |tt, k2, l2| layers.push(li_attribute(tt, k2, gname, gprops, l2, bad)) }
     layers.push({ "kind" => "auto", "group" => gname, "variant" => g["variant"] }) if g["auto"]
   end
 
-  # One line's words into layer l: flags, conditions, the displayable;
-  # a transform property (or anything else) is logged as not applied.
+  # The transform properties a layer is drawn by; pos and offset are pairs.
+  LI_PLACE = %w[xpos ypos xoffset yoffset alpha zoom xzoom yzoom].freeze
+
+  # l["place"] with property t = the number(s) src reads as; false when
+  # src is anything else.
+  def self.li_place(l, t, src)
+    v = Expr.value(src, {})
+    pair = t == "pos" || t == "offset"
+    return false unless pair ? v.is_a?(Array) && v.size == 2 && v.all? { |n| n.is_a?(Numeric) } : v.is_a?(Numeric)
+    place = (l["place"] || {}).dup
+    if pair
+      place["x#{t}"] = v[0]
+      place["y#{t}"] = v[1]
+    else
+      place[t] = v
+    end
+    l["place"] = place
+    true
+  rescue ExprError
+    false
+  end
+
+  # sp drawn by a layer's properties: scaled and faded as a Transform,
+  # then [:place, spec, properties] for build_layers to position.
+  def self.li_placed(sp, place)
+    return sp if sp.nil? || place.nil?
+    look = {}
+    %w[alpha zoom xzoom yzoom].each { |k| look[k] = place[k].to_f if place.key?(k) }
+    sp = [:transform, sp, look, []] unless look.empty?
+    %w[xpos ypos xoffset yoffset].any? { |k| place.key?(k) } ? [:place, sp, place] : sp
+  end
+
+  # One line's words into layer l: flags, conditions, the displayable and
+  # the LI_PLACE properties; any other property is logged as not applied.
   def self.li_props(l, toks, ln, bad)
     i = 0
     while i < toks.size
       t = toks[i]
+      if (LI_PLACE.include?(t) || t == "pos" || t == "offset") && i + 1 < toks.size && li_place(l, t, toks[i + 1])
+        i += 2
+        next
+      end
       if %w[default auto multiple].include?(t)
         l[t] = true
         i += 1
@@ -496,15 +533,15 @@ module Renpy
       next unless layer_holds?(l, full)
       case l["kind"]
       when "always"
-        sp = li_image(project, l["image"], depth)
+        sp = li_placed(li_image(project, l["image"], depth), l["place"])
         parts.push(sp) unless sp.nil?
       when "attribute"
         next unless full.include?(l["attr"])
         src = l["image"] || [name.gsub(" ", "_"), l["group"], l["variant"], l["attr"]].compact.join("_")
-        sp = li_image(project, src, depth)
+        sp = li_placed(li_image(project, src, depth), l["place"])
         parts.push(sp) unless sp.nil?
       when "if"
-        parts.push([:choose, l["branches"].map { |c, s| [c, li_image(project, s, depth) || [:layers, []]] }])
+        parts.push([:choose, l["branches"].map { |c, s| [c, li_placed(li_image(project, s, depth), l["place"]) || [:layers, []]] }])
       end
     end
     [:layers, parts]
@@ -893,17 +930,31 @@ class RenpyVN
       parts = []
       spec[1].each do |p|
         sub = p[0] == :choose ? layer_choice(p) : p
-        parts.push(build_image(sub, w, h)) unless sub.nil?
+        next if sub.nil?
+        at = sub[0] == :place ? sub[2] : {}
+        parts.push([build_image(sub, w, h), at])
       end
       bw = 1
       bh = 1
-      parts.each do |b|
+      parts.each do |b, _|
         bw = b.width if b.width > bw
         bh = b.height if b.height > bh
       end
+      # A Float position is a fraction of the largest layer; the image
+      # grows to hold a layer placed past that.
+      placed = parts.map do |b, at|
+        x = at["xpos"] || 0
+        y = at["ypos"] || 0
+        [b, (x.is_a?(Float) ? x * bw : x).round + (at["xoffset"] || 0).round,
+         (y.is_a?(Float) ? y * bh : y).round + (at["yoffset"] || 0).round]
+      end
+      placed.each do |b, x, y|
+        bw = x + b.width if x + b.width > bw
+        bh = y + b.height if y + b.height > bh
+      end
       out = RGSS::Bitmap.new(bw, bh)
-      parts.each do |b|
-        out.blt(0, 0, b, RGSS::Rect.new(0, 0, b.width, b.height))
+      placed.each do |b, x, y|
+        out.blt(x, y, b, RGSS::Rect.new(0, 0, b.width, b.height))
         b.dispose
       end
       out
