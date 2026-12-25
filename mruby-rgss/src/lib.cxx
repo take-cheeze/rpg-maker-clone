@@ -13003,18 +13003,49 @@ static mrb_value video_open_m(mrb_state* M, mrb_value) {
   return out;
 }
 
-// RGSS.video_frame(handle, bitmap) -> true when the next frame was drawn over
-// the whole bitmap, false once the video has ended.
+// RGSS.video_frame(handle, bitmap, mask = nil) -> true when the next frame was
+// drawn over the whole bitmap, false once the video has ended. mask gives the
+// frame its alpha from a second picture's red: another video's handle, or true
+// when the mask is the right half of this video's own frames.
 static mrb_value video_frame_m(mrb_state* M, mrb_value) {
   mrb_int handle;
   mrb_value bitmap;
-  mrb_get_args(M, "io", &handle, &bitmap);
+  mrb_value mask = mrb_nil_value();
+  mrb_get_args(M, "io|o", &handle, &bitmap, &mask);
   int w = 0, h = 0;
   uint8_t* px = rgss::bitmap_pixels(M, bitmap, &w, &h);
   if (g_video.frame == nullptr || px == nullptr || w <= 0 || h <= 0)
     return mrb_false_value();
-  if (g_video.frame(static_cast<int>(handle), px, w, h) == 0)
-    return mrb_false_value();
+  static std::vector<uint8_t> scratch;
+  const size_t count = static_cast<size_t>(w) * static_cast<size_t>(h);
+  if (mrb_true_p(mask)) {
+    // Both halves in one decode, at twice the width.
+    scratch.resize(count * 8);
+    if (g_video.frame(static_cast<int>(handle), scratch.data(), w * 2, h) == 0)
+      return mrb_false_value();
+    for (int y = 0; y < h; ++y) {
+      const uint8_t* row = scratch.data() + static_cast<size_t>(y) * w * 8;
+      uint8_t* out = px + static_cast<size_t>(y) * w * 4;
+      for (int x = 0; x < w; ++x) {
+        out[x * 4 + 0] = row[x * 4 + 0];
+        out[x * 4 + 1] = row[x * 4 + 1];
+        out[x * 4 + 2] = row[x * 4 + 2];
+        out[x * 4 + 3] = row[(w + x) * 4 + 2];
+      }
+    }
+  } else {
+    if (g_video.frame(static_cast<int>(handle), px, w, h) == 0)
+      return mrb_false_value();
+    if (mrb_integer_p(mask)) {
+      scratch.resize(count * 4);
+      // A mask that ended before the picture leaves its last alpha in place.
+      if (g_video.frame(static_cast<int>(mrb_integer(mask)), scratch.data(), w,
+                        h) != 0) {
+        for (size_t i = 0; i < count; ++i)
+          px[i * 4 + 3] = scratch[i * 4 + 2];
+      }
+    }
+  }
   rgss::bitmap_mark_dirty(M, bitmap);
   return mrb_true_value();
 }
@@ -13665,9 +13696,9 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
       MRB_MT_ENTRY(window_title_set_m, MRB_SYM_E(window_title),
                    MRB_ARGS_REQ(1))  //
       MRB_MT_ENTRY(window_title_get_m, MRB_SYM(window_title),
-                   MRB_ARGS_NONE())                                       //
-      MRB_MT_ENTRY(video_open_m, MRB_SYM(video_open), MRB_ARGS_REQ(1))    //
-      MRB_MT_ENTRY(video_frame_m, MRB_SYM(video_frame), MRB_ARGS_REQ(2))  //
+                   MRB_ARGS_NONE())                                          //
+      MRB_MT_ENTRY(video_open_m, MRB_SYM(video_open), MRB_ARGS_REQ(1))       //
+      MRB_MT_ENTRY(video_frame_m, MRB_SYM(video_frame), MRB_ARGS_ARG(2, 1))  //
       MRB_MT_ENTRY(video_rewind_m, MRB_SYM(video_rewind),
                    MRB_ARGS_REQ(1))                                       //
       MRB_MT_ENTRY(video_audio_m, MRB_SYM(video_audio), MRB_ARGS_REQ(2))  //
@@ -13701,7 +13732,7 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
       MRB_MT_ENTRY(video_open_m, MRB_SYM(video_open),
                    MRB_ARGS_REQ(1) | MRB_MT_PRIVATE)  //
       MRB_MT_ENTRY(video_frame_m, MRB_SYM(video_frame),
-                   MRB_ARGS_REQ(2) | MRB_MT_PRIVATE)  //
+                   MRB_ARGS_ARG(2, 1) | MRB_MT_PRIVATE)  //
       MRB_MT_ENTRY(video_rewind_m, MRB_SYM(video_rewind),
                    MRB_ARGS_REQ(1) | MRB_MT_PRIVATE)  //
       MRB_MT_ENTRY(video_audio_m, MRB_SYM(video_audio),

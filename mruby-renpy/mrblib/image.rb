@@ -952,12 +952,13 @@ class RenpyVN
     # A Movie's bitmap, playing: [:movie] as Renpy.displayable_spec gives
     # it. A file that cannot be played shows its still, or nothing.
     def movie_bitmap(spec, w, h)
-      rec = open_movie(spec[1], spec[3]["size"])
+      rec = open_movie(spec[1], spec[3]["size"], nil, spec[3]["mask"])
       if rec.nil?
         $stderr.puts "[RENPY-MOVIE] #{spec[1]}: #{spec[2].nil? ? 'not drawn' : 'its still is shown'}"
         return spec[2].nil? ? RGSS::Bitmap.new(1, 1) : build_image(spec[2], w, h)
       end
       rec[:loop] = spec[3]["loop"]
+      rec[:sound] = movie_sprite_sound(rec)
       (@movies ||= []).push(rec)
       rec[:bitmap]
     end
@@ -966,7 +967,7 @@ class RenpyVN
     # largest of its shape inside fit, or the video's own), rate: frames a
     # tick, acc:, path: }; nil, logged, when there is no decoder or it cannot
     # read the file. The decoder scales, so no sprite zoom is needed.
-    def open_movie(file, size = nil, fit = nil)
+    def open_movie(file, size = nil, fit = nil, mask = nil)
       path = movie_file(file)
       info = path.nil? ? nil : RGSS.video_open(path)
       if info.nil?
@@ -974,6 +975,14 @@ class RenpyVN
         return nil
       end
       handle, vw, vh, fps = info
+      # A side mask is the right half of each frame; a mask file plays beside.
+      vw /= 2 if mask == true
+      if mask.is_a?(String)
+        mpath = movie_file(mask)
+        minfo = mpath.nil? ? nil : RGSS.video_open(mpath)
+        $stderr.puts "[RENPY-MOVIE] #{file}: mask #{mask} not opened; drawn opaque" if minfo.nil?
+        mask = minfo.nil? ? nil : minfo[0]
+      end
       vw, vh = size unless size.nil?
       if !fit.nil? && vw > 0 && vh > 0
         zoom = [fit[0].to_f / vw, fit[1].to_f / vh].min
@@ -981,9 +990,10 @@ class RenpyVN
         vh = (vh * zoom).round
       end
       bitmap = RGSS::Bitmap.new(vw < 1 ? 1 : vw, vh < 1 ? 1 : vh)
-      RGSS.video_frame(handle, bitmap)
-      $stderr.puts "[RENPY-MOVIE] #{file}: #{vw}x#{vh}, #{fps / 1000.0} frames a second"
-      { handle: handle, bitmap: bitmap, rate: fps / 1000.0 / Renpy::TRANSITION_FPS, acc: 0.0, path: path, file: file }
+      RGSS.video_frame(handle, bitmap, mask)
+      $stderr.puts "[RENPY-MOVIE] #{file}: #{vw}x#{vh}, #{fps / 1000.0} frames a second#{mask.nil? ? '' : ', masked'}"
+      { handle: handle, bitmap: bitmap, rate: fps / 1000.0 / Renpy::TRANSITION_FPS, acc: 0.0, path: path, file: file,
+        mask: mask }
     end
 
     # Where game/file is on disk: itself, or a copy under save/ of the one
@@ -1012,10 +1022,46 @@ class RenpyVN
       rec[:acc] = 4.0 if rec[:acc] > 4.0
       while rec[:acc] >= 1.0
         rec[:acc] -= 1.0
-        next if RGSS.video_frame(rec[:handle], rec[:bitmap])
-        return false unless loops && RGSS.video_rewind(rec[:handle]) && RGSS.video_frame(rec[:handle], rec[:bitmap])
+        next if RGSS.video_frame(rec[:handle], rec[:bitmap], rec[:mask])
+        return false unless loops && rewind_movie(rec) && RGSS.video_frame(rec[:handle], rec[:bitmap], rec[:mask])
       end
       true
+    end
+
+    # Back to the first frame, its mask and its sound with it.
+    def rewind_movie(rec)
+      return false unless RGSS.video_rewind(rec[:handle])
+      RGSS.video_rewind(rec[:mask]) if rec[:mask].is_a?(Integer)
+      RGSS::Audio.se_play(rec[:sound], movie_volume) if rec[:sound].is_a?(String)
+      true
+    end
+
+    def close_movie(rec)
+      RGSS.video_close(rec[:handle])
+      RGSS.video_close(rec[:mask]) if rec[:mask].is_a?(Integer)
+    end
+
+    def movie_volume
+      (Renpy.mixer_gain(@store, "sfx") * 100).round
+    end
+
+    # A Movie image's sound, on the SE channel at each pass: the WAV's path,
+    # or nil for a silent video. Decoded once a file.
+    def movie_sprite_sound(rec)
+      @movie_wavs ||= {}
+      unless @movie_wavs.key?(rec[:path])
+        dir = File.join(@project.dir, SAVE_DIR)
+        Dir.mkdir(dir) unless File.directory?(dir)
+        wav = File.join(dir, "movie-#{File.basename(rec[:file])}.wav")
+        @movie_wavs[rec[:path]] = RGSS.video_audio(rec[:path], wav) ? wav : nil
+      end
+      wav = @movie_wavs[rec[:path]]
+      RGSS::Audio.se_play(wav, movie_volume) unless wav.nil?
+      wav
+    # StandardError: this mruby build defines no SystemCallError (CI).
+    rescue StandardError => e
+      $stderr.puts "[RENPY-MOVIE] #{rec[:file]}: sound not played: #{e.message}"
+      nil
     end
 
     # The sprite now showing a movie's bitmap owns it (note_widget).
@@ -1031,7 +1077,7 @@ class RenpyVN
         spr = rec[:spr]
         rec[:idle] = spr.nil? ? rec[:idle].to_i + 1 : 0
         if rec[:idle] > 1 || (!spr.nil? && (spr.disposed? || !spr.bitmap.equal?(rec[:bitmap])))
-          RGSS.video_close(rec[:handle])
+          close_movie(rec)
           rec[:bitmap].dispose
           @movies.delete(rec)
           $stderr.puts "[RENPY-MOVIE] #{rec[:file]}: closed"
@@ -1095,7 +1141,7 @@ class RenpyVN
       if @pausing
         # loops: more passes after the first; below 0, for ever.
         return if advance_movie(rec, rec[:loops] < 0)
-        if rec[:loops] > 0 && RGSS.video_rewind(rec[:handle])
+        if rec[:loops] > 0 && rewind_movie(rec)
           rec[:loops] -= 1
           return
         end
@@ -1103,7 +1149,7 @@ class RenpyVN
         @pause_hard = false
         return
       end
-      RGSS.video_close(rec[:handle])
+      close_movie(rec)
       RGSS::Audio.me_stop if rec[:sound]
       [rec[:spr], rec[:plate]].each do |s|
         s.bitmap.dispose
