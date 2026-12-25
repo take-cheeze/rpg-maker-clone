@@ -545,8 +545,10 @@ jobs:
             run: ./scripts/dante98/boot_check.bash 127
 
           # The same games played through: shop, inn, battle, vehicles, save, load.
+          # Own display (121): 128 is NScripter's, and the two run concurrently
+          # in this group, so sharing it let the second Xvfb fail to start.
           - name: Dante98 play smoke test
-            run: ./scripts/dante98/play_check.bash 128
+            run: ./scripts/dante98/play_check.bash 121
 
           # Games written to use every event command, item, spell and menu.
           - name: Dante98 tour smoke test
