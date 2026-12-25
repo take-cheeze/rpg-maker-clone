@@ -398,7 +398,7 @@ class Win32API
     return value unless value == UNSERVED
 
     built_in = Win32API.built_in(@dllname, @funcname)
-    return built_in.call(*args) if built_in
+    return built_in.call(*Pointers.arguments(args)) if built_in
 
     RGSS.warn_stub("Win32API #{@dllname}.#{@funcname}")
     0

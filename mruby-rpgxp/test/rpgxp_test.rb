@@ -559,6 +559,117 @@ assert "Win32API types on a US keyboard, finds files and knows the title" do
   assert_equal RGSS::Graphics.width, call.call("user32", "GetSystemMetrics", 0)
 end
 
+assert "Zlib packs and unpacks, and knows the sums of a PNG file" do
+  text = "PNG \0\1" * 300
+  packed = Zlib::Deflate.deflate(text, 9)
+  assert_true packed.bytesize < 100
+  assert_equal text, Zlib::Inflate.inflate(packed)
+  assert_equal [0xA8A1AE0A, 0x02DA0128], [Zlib.crc32("IHDR"), Zlib.adler32("IHDR")]
+  assert_equal 0xA8A1AE0A, Zlib.crc32("DR", Zlib.crc32("IH"))
+  stream = Zlib::Deflate.new(Zlib::BEST_COMPRESSION)
+  stream << "one "
+  packed = stream.deflate("two", Zlib::FINISH) + stream.finish
+  stream.close
+  assert_equal "one two", Zlib::Inflate.inflate(packed)
+  assert_raise(Zlib::BufError) { Zlib::Inflate.inflate(packed.byteslice(0, 6)) }
+  assert_raise(Zlib::DataError) { Zlib::Inflate.inflate("Hello") }
+end
+
+assert "DL leads to strings, and calls functions by their address" do
+  area = DL::CPtr.malloc(8)
+  area[0, 8] = [70_000, -2].pack("l2")
+  assert_equal [70_000, -2], [area[0, 4].unpack("l")[0], (area + 4)[0]]
+  pointer = DL::CPtr["Game"]
+  assert_equal ["Game", "Ga"], [pointer.to_s, pointer.to_s(2)]
+  assert_equal pointer.to_i, DL::CPtr[[pointer.to_i].pack("L")].ptr.to_i
+  size = DL::CFunc.new(DL.dlopen("user32")["GetWindowTextLengthA"], DL::TYPE_INT, "Length", :stdcall)
+  title = RGSS.window_title
+  RGSS.window_title = "Game"
+  assert_equal 4, size.call([1])
+  RGSS.window_title = title
+  assert_raise(DL::DLError) { DL::CPtr.new(5).to_s }
+end
+
+assert "String#encode makes UTF-16 and Shift_JIS, and reads them back" do
+  wide = "A\u82B1".encode("UTF-16LE")
+  assert_equal [0x41, 0, 0xB1, 0x82], wide.bytes
+  assert_equal "A\u82B1", wide.encode("UTF-8")
+  assert_equal [0x41, 0x89, 0xD4], "A\u82B1".encode("Shift_JIS").bytes
+  assert_equal "A\u82B1", [0x41, 0x89, 0xD4].pack("C*").encode("UTF-8", "Shift_JIS")
+  assert_equal [0, 0x41], Encoding::Converter.new("UTF-8", "UTF-16BE").convert("A").bytes
+  assert_equal "UTF-8", Encoding.list[1].to_s
+  text = "A".dup
+  text.encode!("UTF-16LE")
+  assert_equal [0x41, 0], text.bytes
+  assert_equal "A", "A".encode("UTF-8", invalid: :replace)
+end
+
+assert "Scripts can name encodings, reopen Encoding, and collect!" do
+  db = FakeScriptDB.new([["Encodings", <<~'SCRIPT']])
+    class Encoding
+      UTF_8 ||= find('UTF-8')
+      UTF_16LE ||= find('UTF-16LE')
+    end
+    $rgss_host_probe = [Encoding::Converter.new(Encoding.list[1], Encoding::UTF_16LE).convert("A").bytes,
+                        "B".encode(Encoding::UTF_16LE).encode(Encoding::UTF_8), [1, 2].collect! { |i| i * 2 }]
+  SCRIPT
+  assert_true RPGXP::ScriptHost.run(db)
+  assert_equal [[0x41, 0], "B", [2, 4]], $rgss_host_probe
+end
+
+# biud436's RS_Input replaces both, and its mouse_x reads what GetCursorPos said.
+assert "Win32API sees the keys and the pointer below a script's own Input" do
+  db = FakeScriptDB.new([["Input", <<~'SCRIPT']])
+    module Input
+      class << self
+        alias rgss_probe_press? press?
+        alias rgss_probe_mouse_x mouse_x
+        def press?(*) = raise("asked of the script")
+        def mouse_x = raise("asked of the script")
+      end
+    end
+    point = "\0" * 8
+    Input.press(:C)
+    $rgss_host_probe = [Win32API.new("user32", "GetAsyncKeyState", "i", "i").call(13) != 0,
+                        Win32API.new("user32", "GetCursorPos", "p", "i").call(point)]
+    Input.release(:C)
+    module Input
+      class << self
+        alias press? rgss_probe_press?
+        alias mouse_x rgss_probe_mouse_x
+      end
+    end
+  SCRIPT
+  assert_true RPGXP::ScriptHost.run(db)
+  assert_equal [true, 1], $rgss_host_probe
+end
+
+assert "Win32API answers for the player's computer without reading its registry" do
+  call = ->(dll, name, *args) { Win32API.new(dll, name, args.map { |arg| arg.is_a?(String) ? "p" : "l" }, "l").call(*args) }
+  key = "\0" * 4
+  assert_equal 2, call.call("advapi32", "RegOpenKeyExA", 0x8000_0002, "SOFTWARE\\Microsoft", 0, 0x20019, key)
+  assert_equal 0, call.call("advapi32", "RegOpenKeyExA", 0x8000_0001, "SOFTWARE\\Enterbrain\\RGSS", 0, 0x20019, key)
+  key = key.unpack("l")[0]
+  type, data, size = "\0" * 4, "\0" * 4, [4].pack("L")
+  assert_equal 0, call.call("advapi32", "RegQueryValueExA", key, "PlayMusic", 0, type, data, size)
+  assert_equal [4, 1], [type.unpack("L")[0], data.unpack("L")[0]]
+  assert_equal [0, 6], Array.new(2) { call.call("advapi32", "RegCloseKey", key) }
+  name = "\0" * 170
+  assert_equal 6, call.call("kernel32", "GetUserDefaultLocaleName", name, 85)
+  assert_equal [0, 1], [4, 0x10].map { |type| call.call("user32", "MessageBoxA", 0, "text", "title", type) }
+end
+
+assert "Win32API answers for RS-InputCore.dll" do
+  call = ->(name, *args) { Win32API.new("RS-InputCore.dll", name, args.map { "l" }, "l").call(*args) }
+  assert_equal [0, 0, 0], [call.call("RSGetWheelDelta"), call.call("is_key_down", 65), call.call("get_mouse_lbutton")]
+  RGSS::Input._text_push("a\u82B1")
+  RGSS::Input.update
+  call.call("RSGetWheelDelta")
+  assert_equal "a\u82B1", $input_char
+  call.call("clear_text", 1)
+  assert_equal "", $input_char
+end
+
 assert "Win32API draws TRGSSX's shapes and saves bitmaps itself" do
   canvas = RGSS::Bitmap.new(20, 16)
   info = -> { [canvas.object_id, 20, 16].pack("l!3") }

@@ -13,6 +13,7 @@
 #if !defined(PSP_BUILD) && !defined(WIO_TERMINAL) && !defined(MAIX_BUILD)
 
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -85,6 +86,19 @@ std::string rgss_encode_image(int w,
     stbi_write_jpg_to_func(png_sink, &out, w, h, channels, px, 75);
   else
     stbi_write_png_to_func(png_sink, &out, w, h, channels, px, w * channels);
+  return out;
+}
+
+// Declared in lib.cxx: RGSS._deflate's stream. The encoder's levels are how far
+// it looks for repeats: at least 5, and 8 as in its PNG files by default.
+std::string rgss_deflate(const char* bytes, size_t size, int level) {
+  int length = 0;
+  unsigned char* packed = stbi_zlib_compress(
+      reinterpret_cast<unsigned char*>(const_cast<char*>(bytes)),
+      static_cast<int>(size), &length, level < 0 ? 8 : level);
+  const std::string out(reinterpret_cast<const char*>(packed),
+                        static_cast<size_t>(length));
+  std::free(packed);
   return out;
 }
 

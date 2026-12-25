@@ -94,6 +94,7 @@ xp_files << "#{ROOT}/mruby-rpgxp/mrblib/user32.rb"
 xp_files << "#{ROOT}/mruby-rpgxp/mrblib/gdi32_region.rb"
 xp_files << "#{ROOT}/mruby-rpgxp/mrblib/gdi32.rb"
 xp_files << "#{ROOT}/mruby-rpgxp/mrblib/win32_system.rb"
+xp_files += %w[win32_user rs_input zlib encoding dl].map { |f| "#{ROOT}/mruby-rpgxp/mrblib/#{f}.rb" }
 # VX / VX Ace (mruby-rpgvx) run on the same engine: its sources in its gem's load order
 vx_files = %w[lib rgss2_data rgss2_runtime rgss_data].map { |f| "#{ROOT}/mruby-rpgvx/mrblib/#{f}.rb" }
 xp_srcs = [enum_rb] + external + Dir["#{ROOT}/mruby-rgss/mrblib/*.rb"].sort +
