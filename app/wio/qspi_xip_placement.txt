@@ -41,6 +41,14 @@ rodata cp932_*
 rodata lcf_rom_*
 rodata g_mrbbc_*
 rodata _ZN9shinonome*
+# The core methods' names and parameter lists. A frame's sends by name and respond_to? calls mostly read only the tables of
+# classes over them (core_shapes, respond_core, respond_class), which stay internal.
+rodata core_shape_*
+rodata respond_core_*
+rodata respond_class_*
+rodata respond_ary
+rodata respond_hash
+rodata respond_str
 # The link-time-optimised code's string literals: the shared section and each function's own.
 rodata str1.*
 rodata *.str1.*
