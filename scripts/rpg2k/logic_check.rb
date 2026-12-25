@@ -25109,6 +25109,38 @@ end
 # what actually lands, not this formula, and the picker offers the whole
 # roster for medicines. Only ko_only (pinned above) and actor_set
 # restrictions zero the result.
+# occasion_battle (58) is a switch item's battle flag only -- a medicine's
+# battle gate is occasion_field1 alone, so a medicine carrying
+# occasion_battle: false is still battle-usable. And losing the last copy
+# erases the bag entry, so the id drops out of battle_items outright
+# rather than lingering as a zero-count row.
+check 'a medicine ignores occasion_battle, and an emptied bag drops the item' do
+  st = item_party({ 5 => fake_item(type: 6, rhp: 50, occ_battle: false) })
+  st.party.gain_item(5, 1)
+  ok st.party.battle_usable?(5), 'occasion_battle gates switch items, not medicines'
+  st.party.lose_item(5, 1)
+  eq [], st.party.battle_items, 'no phantom zero-count row once the last copy is gone'
+  ok !st.party.battle_usable?(5), 'and nothing to use'
+end
+
+# An Item command routed through #strike with a Skill combo armed for the
+# Skill command (and the actor having chosen Item, command 4): the combo
+# reads 1 for the item path, so the medicine lands once, not combo times.
+check 'an armed Skill combo does not multiply an Item command end to end' do
+  st = combo_party
+  hero = st.party.actor_by_id(1)
+  hero.set_battle_combo(2, 3) # Skill (command 2) hits 3 times
+  user = Game::Battle.from_actor(hero)
+  user.last_battle_action = 4 # but the actor chose Item this turn
+  ally = combatant('Ally', 0, 0, 5, 100)
+  ally.hp = 10
+  bat = Game::Battle.new([user, ally], [combatant('Foe', 0, 0, 1, 100)], Game::Rng.new(1))
+  bat.command_item(user, ally, item_id: 5, name: 'Potion', hp: 30)
+  entries = strike_entries(bat, user)
+  eq 1, entries.size, 'one heal, not a combo-multiplied three'
+  eq 40, ally.hp, 'restored once'
+end
+
 # A special / use_skill item invoking a Switch-type skill defers to
 # #battle_skill? exactly like any other invoked skill: the skill's own
 # battle occasion gates it, and the free cast carries only the switch to
