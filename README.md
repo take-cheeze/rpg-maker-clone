@@ -1119,7 +1119,7 @@
   The desktop program built with FFmpeg plays video (RPG Maker 2000/2003's
   Play Movie too, over the map with its sound): a `Movie(play=...)`
   image (looping unless `loop=False`, at `size=` or its own size, its sound
-  on the SE channel, its alpha from `mask=` or `side_mask=True`) and
+  on the SE channel, its alpha from `mask=`, `side_mask=True` or the WebM's own alpha plane) and
   `renpy.movie_cutscene(file, delay, loops)`, full screen with its sound,
   ended by confirm. A file inside an archive is copied under `save/` first;
   `channel=` is not read. Every other build, and a file that does not
