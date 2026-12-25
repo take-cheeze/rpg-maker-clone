@@ -5207,6 +5207,53 @@ Dir.mktmpdir do |tmp|
   end
 end
 
+# Colour matrices: matrixcolor in a transform and a show block, on a
+# Transform image, and im.Sepia.
+MATRIX_SRC = <<~'RPY'
+  image bg a = Solid("#888")
+  image bars = Composite((300, 300), (0, 0), Transform(Solid("#f00"), crop=(0, 0, 100, 300)), (100, 0), Transform(Solid("#0f0"), crop=(0, 0, 100, 300)), (200, 0), Transform(Solid("#00f"), crop=(0, 0, 100, 300)))
+  image grey bars = Transform("bars", matrixcolor=SaturationMatrix(0.0))
+  image old bars = im.Sepia("bars")
+  transform inverted:
+      matrixcolor InvertMatrix(1.0)
+  label start:
+      scene bg a
+      show bars at topleft
+      show grey bars at top as g
+      show bars at topright, inverted as inv
+      show old bars at left as o
+      show bars at right as fade:
+          matrixcolor IdentityMatrix()
+          linear 1.0 matrixcolor TintMatrix("#f00") * BrightnessMatrix(-0.2)
+      "tinted"
+      return
+RPY
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", MATRIX_SRC)
+  proj = Renpy::Project.new(tmp)
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    3.times { scene.update }
+  end
+  errs = []
+  ["[RENPY-IMAGE] grey bars: transform matrixcolor of composite", "[RENPY-IMAGE] old bars: transform matrixcolor of composite",
+   "[RENPY-ATL] matrixcolor: a picture drawn through its matrix",
+   '[RENPY-ATL] fade (show block): linear 1.0 matrixcolor TintMatrix("#f00") * BrightnessMatrix(-0.2)',
+   # An ATL transform starts from the built-in position named with it.
+   "[RENPY-AT] inv inverted 1280,0", "BrightnessMatrix(-0.2) (1280,720 -> 1280,720)",
+   "[RENPY-DIALOGUE] tinted"].each { |l| errs.push "log lacks #{l}" unless log.include?(l) }
+  errs.push "something was left out: #{log[/^.*(ignored|not read|not applied).*$/]}" if log.match?(/ignored|not read|not applied/)
+  if errs.empty?
+    puts "== Colour matrices"
+    puts "  ok: matrixcolor in a transform, a show block and a Transform image; im.Sepia"
+  else
+    errs.each { |m| warn "  FAIL #{m}" }
+    warn log
+    exit 1
+  end
+end
+
 # Video: Movie images and renpy.movie_cutscene over a stand-in for the
 # decoder (RGSS.video_*), which gives 12 frames a pass.
 VIDEO_SRC = <<~RPY

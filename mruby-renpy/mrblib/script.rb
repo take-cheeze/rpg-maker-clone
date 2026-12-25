@@ -1401,7 +1401,7 @@ module Renpy
 
   # Displayable classes drawn here; LayeredImage, Movie and the rest are
   # reported as unsupported.
-  IMAGE_CALLS = %w[Solid Composite LiveComposite Transform Image im.Scale im.Flip].freeze
+  IMAGE_CALLS = %w[Solid Composite LiveComposite Transform Image im.Scale im.Flip im.Grayscale im.Sepia].freeze
   # Transform properties applied to the image; others are logged as ignored.
   # rotate turns the sprite showing it (image.rb); crop cuts the drawn child.
   IMAGE_PROPS = %w[zoom xzoom yzoom alpha xalign yalign rotate].freeze
@@ -1482,6 +1482,11 @@ module Renpy
       ignored = []
       kw.each do |k, v|
         next if k == "child"
+        if k == "matrixcolor"
+          m = ColorMatrix.parse(v)
+          m.nil? ? ignored.push(k) : props[k] = m
+          next
+        end
         n = Expr.value(v, {})
         if IMAGE_PROPS.include?(k) && n.is_a?(Numeric)
           props[k] = n.to_f
@@ -1494,6 +1499,9 @@ module Renpy
         end
       end
       [:transform, child.call(pos[0] || kw["child"]), props, ignored]
+    when "im.Grayscale", "im.Sepia"
+      m = ColorMatrix.parse(fn == "im.Sepia" ? "SepiaMatrix()" : "SaturationMatrix(0.0)")
+      [:transform, child.call(pos[0] || kw["im"]), { "matrixcolor" => m }, []]
     when "im.Scale"
       w = Expr.value(pos[1] || kw["width"] || "None", {})
       h = Expr.value(pos[2] || kw["height"] || "None", {})
@@ -1533,7 +1541,7 @@ module Renpy
     when :solid then "solid #{spec[1]}"
     when :composite then "composite #{spec[1]}x#{spec[2]} of #{spec[3].map { |p| describe_image(p[2]) }.join(', ')}"
     when :transform
-      props = spec[2].keys.sort.map { |k| "#{k}=#{spec[2][k]}" }.join(" ")
+      props = spec[2].keys.sort.map { |k| k == "matrixcolor" ? k : "#{k}=#{spec[2][k]}" }.join(" ")
       "transform #{props} of #{describe_image(spec[1])}"
     when :scale then "scale #{spec[2]}x#{spec[3]} of #{describe_image(spec[1])}"
     when :python then "displayable #{PyLib.native_name(spec[1])}"
@@ -1620,6 +1628,10 @@ module Renpy
         when "at"
           tag, name = v.split(":", 2)
           state["at"].push([tag, name])
+        when "from"
+          # The built-in position a tag's ATL transform started from.
+          tag, name = v.split(":", 2)
+          (state["from"] ||= []).push([tag, name])
         when "layer"
           # kind|frames|block key|statement text (see layer_rows).
           row = v.split("|", 4)

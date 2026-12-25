@@ -1208,6 +1208,52 @@ assert "Renpy::ATL reads function, contains and in-line displayables" do
   assert_equal [[:xpos, 3]].map { |k, v| [k.to_s, v] }, Renpy::ATL.function_pairs({ "xpos" => 3, "alpha" => 1.0, "bogus" => 2 }, { "xpos" => 0, "alpha" => 1.0 })
 end
 
+assert "Renpy::ColorMatrix builds Ren'Py's colour matrices" do
+  cm = Renpy::ColorMatrix
+  near = lambda { |x, y| x.size == y.size && x.each_with_index.all? { |v, i| (v - y[i]).abs < 0.0001 } }
+  assert_true near.call([1.0, 0.0, 0.0, 1.0], cm.parse('TintMatrix("#f00")').values_at(0, 5, 10, 15))
+  grey = cm.parse("SaturationMatrix(0.0)")
+  assert_true near.call([0.2126, 0.7152, 0.0722, 0.0], grey[4, 4])
+  assert_true near.call(cm::IDENTITY, cm.parse("SaturationMatrix(1.0)"))
+  assert_true near.call([1.0, 0.0, 0.0, 0.25], cm.parse("BrightnessMatrix(0.25)")[0, 4])
+  assert_true near.call([-1.0, 0.0, 0.0, 1.0], cm.parse("InvertMatrix()")[0, 4])
+  assert_true near.call([2.0, 0.0, 0.0, -0.5], cm.parse("ContrastMatrix(2.0)")[0, 4])
+  assert_true near.call(cm::IDENTITY, cm.parse("HueMatrix(0)"))
+  assert_true near.call(cm.mul(cm.parse('TintMatrix("#ffeec2")'), grey), cm.parse("SepiaMatrix()"))
+  # A * B applies B first: grey, then the red tint.
+  both = cm.parse('TintMatrix("#f00") * SaturationMatrix(0.0)')
+  assert_true near.call([0.2126, 0.7152, 0.0722, 0.0, 0.0, 0.0, 0.0, 0.0], both[0, 8])
+  assert_nil cm.parse("TintMatrix(colour)")
+  assert_nil cm.parse("Whatever(1)")
+  v = Renpy::Expr.value('TintMatrix("#f00") * SaturationMatrix(0.0)', {})
+  assert_equal :matrix, v.kind
+  assert_true near.call(both, v.data[:m])
+end
+
+assert "Renpy image specs take matrixcolor, im.Grayscale and im.Sepia" do
+  cm = Renpy::ColorMatrix
+  spec = Renpy.call_spec(nil, "Transform", ['"a.png"', "matrixcolor=InvertMatrix(1.0)", "blur=4"], 0)
+  assert_equal cm.parse("InvertMatrix(1.0)"), spec[2]["matrixcolor"]
+  assert_equal ["blur"], spec[3]
+  assert_equal cm.parse("SepiaMatrix()"), Renpy.call_spec(nil, "im.Sepia", ['"a.png"'], 0)[2]["matrixcolor"]
+  assert_equal cm.parse("SaturationMatrix(0.0)"), Renpy.call_spec(nil, "im.Grayscale", ['"a.png"'], 0)[2]["matrixcolor"]
+end
+
+assert "Renpy::ATL sets and interpolates matrixcolor" do
+  assert_equal [:set, [["matrixcolor", Renpy::ColorMatrix.parse("BrightnessMatrix(0.5)")], ["alpha", 0.5]]],
+               Renpy::ATL.parse_line("matrixcolor BrightnessMatrix(0.5) alpha 0.5")
+  two = Renpy::ATL.parse_line('matrixcolor TintMatrix("#f00") * SaturationMatrix(0.0) xpos 10')
+  assert_equal %w[matrixcolor xpos], two[1].map(&:first)
+  ins, bad = Renpy::ATL.parse([[1, 4, "linear 2.0 matrixcolor BrightnessMatrix(0.5)"]])
+  assert_equal [], bad
+  pl = Renpy::ATL.new(ins, "e", 1280, 720, 0, 0)
+  assert_nil pl.matrix
+  pl.advance(1.0)
+  assert_true (pl.matrix[3] - 0.25).abs < 0.0001
+  pl.advance(1.5)
+  assert_true (pl.matrix[3] - 0.5).abs < 0.0001
+end
+
 assert "Renpy::ATL time cuts the step before it short and restarts with repeat" do
   lines = [[1, 4, "xpos 0"], [2, 4, "linear 4.0 xpos 400"], [3, 4, "time 1.0"], [4, 4, "xpos 800"], [5, 4, "time 1.5"], [6, 4, "repeat"]]
   ins, bad = Renpy::ATL.parse(lines)

@@ -102,8 +102,9 @@ module Renpy
     # Displayable constructors besides Solid, Null and MouseDisplayable.
     DISP_CALLS = %w[Image Text Transform Composite LiveComposite Fixed HBox VBox Crop LiveCrop Flatten Tile LiveTile
                     Frame DynamicDisplayable renpy.displayable im.Scale im.FactorScale im.Flip im.Crop].freeze
-    WIDGET_CALLS = (DISP_CALLS + %w[_widget renpy.map_event renpy.get_mouse_pos renpy.get_physical_size
-                                  define.move_transitions]).freeze
+    WIDGET_CALLS = (DISP_CALLS + ColorMatrix::NAMES +
+                    %w[_widget renpy.map_event renpy.get_mouse_pos renpy.get_physical_size define.move_transitions
+                       im.Grayscale im.Sepia]).freeze
     # Where a displayable goes in the space it is given.
     PLACE_PROPS = %w[xpos ypos xanchor yanchor xalign yalign xcenter ycenter xoffset yoffset pos anchor align offset].freeze
     # pygame's key numbers by Ren'Py's K_ names, for the keys read here.
@@ -347,10 +348,22 @@ module Renpy
       disp("Transform", { child: to_displayable(args[0]), props: p })
     end
 
+    # A colour matrix constructor's value (matrixcolor takes it; * joins two).
+    def self.color_matrix(name, args, kw)
+      m = ColorMatrix.build(name, args, kw)
+      raise ExprError, "TypeError: #{name}() cannot take these arguments" if m.nil?
+      PyNative.new(:matrix, { m: m })
+    end
+
     # A widget call besides the constructors.
     def self.widget_call(name, args, kw, store)
       return disp_call(name, args, kw, store) if DISP_CALLS.include?(name)
+      return color_matrix(name, args, kw) if ColorMatrix::NAMES.include?(name)
       case name
+      when "im.Grayscale", "im.Sepia"
+        Expr.want_args(name, args, 1, 1)
+        m = ColorMatrix.build(name == "im.Sepia" ? "SepiaMatrix" : "SaturationMatrix", [name == "im.Sepia" ? nil : 0.0], {})
+        disp("Transform", { child: to_displayable(args[0]), props: { "matrixcolor" => PyNative.new(:matrix, { m: m }) } })
       when "_widget" then object_at(args[0])
       when "define.move_transitions" then move_transitions(args, kw, store)
       when "renpy.map_event"
@@ -564,7 +577,7 @@ module Renpy
 
     # Transform properties read here; others are logged once.
     TRANSFORM_PROPS = %w[zoom xzoom yzoom rotate rotate_pad alpha crop xsize ysize xysize size subpixel function
-                         transform_anchor nearest additive].freeze
+                         transform_anchor nearest additive matrixcolor].freeze
 
     # A Transform: its child cropped, sized, zoomed, turned and faded, in
     # that order. function(transform, st, at) sets its properties first and
@@ -600,6 +613,12 @@ module Renpy
       if deg.is_a?(Numeric)
         bw, bh = Renpy.rotate_extent(r.data[:w], r.data[:h], deg, p["rotate_pad"] != false)
         r = new_render(bw, bh, rotate: deg, blits: [[r, (bw - r.data[:w]) / 2.0, (bh - r.data[:h]) / 2.0]]) if deg % 360 != 0
+      end
+      mc = p["matrixcolor"]
+      if mc.is_a?(PyNative) && mc.kind == :matrix
+        r = new_render(r.data[:w], r.data[:h], matrix: mc.data[:m], blits: [[r, 0, 0]])
+      elsif !mc.nil?
+        note_once("Transform matrixcolor=: not a colour matrix; not applied")
       end
       alpha = p["alpha"]
       return r if !alpha.is_a?(Numeric) && r.data[:alpha].nil?
@@ -1015,6 +1034,7 @@ class RenpyVN
         return if clip[2] <= clip[0] || clip[3] <= clip[1]
       end
       return put_turned(dst, d, x, y, zx, zy, alpha, clip) unless d[:rotate].nil?
+      return put_matrixed(dst, d, x, y, zx, zy, alpha, clip) unless d[:matrix].nil?
       z = d[:zoom]
       return put_mirrored(dst, d, x, y, zx, zy, alpha, clip) if !z.nil? && (z[0] < 0 || z[1] < 0)
       put_box(dst, x, y, d[:w] * zx, d[:h] * zy, d[:fill], alpha, clip) unless d[:fill].nil?
@@ -1142,6 +1162,18 @@ class RenpyVN
         b = out
       end
       b
+    end
+
+    # A Render under a colour matrix: its child drawn flat, then put through it.
+    def put_matrixed(dst, d, x, y, zx, zy, alpha, clip)
+      w = (d[:w] * zx).round
+      h = (d[:h] * zy).round
+      return if w < 1 || h < 1
+      flat = temp(w, h)
+      put(flat, d[:blits][0][0], 0, 0, zx, zy, 255, nil)
+      out = temp(w, h)
+      out._matrix_blt(flat, *d[:matrix])
+      put_bitmap(dst, out, x, y, 1.0, 1.0, alpha, clip)
     end
 
     # A turned Render: its one child drawn flat, turned about its middle and

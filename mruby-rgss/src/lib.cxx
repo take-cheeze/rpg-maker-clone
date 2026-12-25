@@ -2752,6 +2752,49 @@ mrb_value bmp_tone_blt(mrb_state* M, V self) {
   return self;
 }
 
+#if !defined(WIO_TERMINAL)  // only the Ren'Py engine reaches it
+// Bitmap#_matrix_blt(src, m0..m15): copy `src` into this bitmap, same size,
+// through a 4x4 colour matrix in row order (Ren'Py's matrixcolor). The
+// matrix works on premultiplied colour, so its fourth column adds to a
+// channel in proportion to the pixel's alpha.
+mrb_value bmp_matrix_blt(mrb_state* M, V self) {
+  Bitmap& dst = bmp_raw(M, self);
+  V src_v;
+  mrb_float m[16];
+  mrb_get_args(M, "offffffffffffffff", &src_v, &m[0], &m[1], &m[2], &m[3],
+               &m[4], &m[5], &m[6], &m[7], &m[8], &m[9], &m[10], &m[11], &m[12],
+               &m[13], &m[14], &m[15]);
+  Bitmap& src = DataType<Bitmap>::get(M, src_v);
+  if (src.width != dst.width || src.height != dst.height) {
+    RClass* mod = mrb_module_get_id(M, MRB_SYM(RGSS));
+    RClass* err = mrb_class_get_under_id(M, mod, MRB_SYM(RGSSError));
+    mrb_raisef(M, err, "_matrix_blt: size mismatch (self %dx%d, src %dx%d)",
+               dst.width, dst.height, src.width, src.height);
+  }
+  dst.dirty = true;
+  settle_for_access(dst);
+  for (int32_t y = 0; y < src.height; ++y) {
+    for (int32_t x = 0; x < src.width; ++x) {
+      int r, g, b, a;
+      bmp_read(src, x, y, r, g, b, a);
+      const double fa = a / 255.0;
+      const double in[4] = {r * fa, g * fa, b * fa, static_cast<double>(a)};
+      double out[4];
+      for (int i = 0; i < 4; ++i)
+        out[i] = m[i * 4] * in[0] + m[i * 4 + 1] * in[1] +
+                 m[i * 4 + 2] * in[2] + m[i * 4 + 3] * in[3];
+      const int oa = clamp_channel(static_cast<int>(out[3] + 0.5));
+      // Back to straight colour; a pixel left with no alpha keeps none.
+      const double k = out[3] > 0.0 ? 255.0 / out[3] : 0.0;
+      bmp_put(dst, x, y, clamp_channel(static_cast<int>(out[0] * k + 0.5)),
+              clamp_channel(static_cast<int>(out[1] * k + 0.5)),
+              clamp_channel(static_cast<int>(out[2] * k + 0.5)), oa);
+    }
+  }
+  return self;
+}
+#endif  // !defined(WIO_TERMINAL)
+
 // RGSS Bitmap#gradient_fill_rect(rect, color1, color2, vertical=false) or
 // (x, y, width, height, color1, color2, vertical=false): fill the rect with a
 // linear gradient from color1 to color2, left-to-right (or top-to-bottom when
@@ -14007,6 +14050,9 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
                    MRB_ARGS_NONE())                                   //
       MRB_MT_ENTRY(bmp_pack, MRB_SYM(_pack), MRB_ARGS_NONE())         //
       MRB_MT_ENTRY(bmp_tone_blt, MRB_SYM(tone_blt), MRB_ARGS_REQ(2))  //
+#if !defined(WIO_TERMINAL)
+      MRB_MT_ENTRY(bmp_matrix_blt, MRB_SYM(_matrix_blt), MRB_ARGS_REQ(17))  //
+#endif
       MRB_MT_ENTRY(bmp_stretch_blt, MRB_SYM(stretch_blt),
                    MRB_ARGS_REQ(3) | MRB_ARGS_OPT(1))                     //
       MRB_MT_ENTRY(bmp_mosaic_blt, MRB_SYM(mosaic_blt), MRB_ARGS_REQ(2))  //
