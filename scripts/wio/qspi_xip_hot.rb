@@ -17,12 +17,14 @@
 # (scripts/wio/mrbbc_names.rb) into app/wio/mrbbc_hot.txt instead. Other per-build numbered functions (mrb_kN,
 # mrb_irep_N, outlined sequences) are left out: scripts/wio/mrbbc_names.rb pins the outlined ones a pinned function calls.
 #
-# Usage: ruby scripts/wio/qspi_xip_hot.rb [--world WORLD.ir --mrbbc-out FILE] [--map MAP --cold FILE] FIRMWARE.elf \
+# Usage: ruby scripts/wio/qspi_xip_hot.rb [--world WORLD.ir --sym-map MAP --mrbbc-out FILE] [--map MAP --cold FILE] FIRMWARE.elf \
 #          BUDGET_BYTES TRACE... > app/wio/qspi_xip_hot.txt          (FILE: app/wio/mrbbc_hot.txt)
+#   --sym-map (mrbbc_lower --sym-map's output) names the methods of a --no-sym-names world, whose IR has only their indexes.
 #   --world WORLD.ir --trim HOT_LIST MRBBC_LIST (FIRMWARE.elf of a build that has the lists, BUDGET_BYTES 0) rewrites the two
 #   lists without the pins whose functions no trace executes; a line with a `# keep` comment stays (it runs before the
 #   window opens, which the traces do not see).
-#   --map and --cold (the link's map, app/wio/qspi_xip_cold.txt) also list the libmruby functions no trace fetched.
+#   --map and --cold (the link's map, app/wio/qspi_xip_cold.txt) also list the libmruby functions no trace fetched and the
+#   tables none of the code it ran reads.
 #        ruby scripts/wio/qspi_xip_hot.rb --stats FIRMWARE.elf TRACE...
 #   --stats prints each trace's instructions, the line misses of its QSPI and internal fetches, and the cycles the
 #   misses cost (QSPI_MISS_CYCLES, INTERNAL_MISS_CYCLES) on top of one cycle an instruction.
@@ -32,6 +34,7 @@
 #   NM (default PlatformIO's arm-none-eabi-nm) lists the ELF's symbols.
 require 'open3'
 require 'set'
+require_relative 'wio_elf'
 
 QSPI = (0x0400_0000...0x0440_0000)
 SETS = 64
@@ -88,6 +91,83 @@ def stable_glob(name)
   base == name ? name : "#{base}.*"
 end
 
+CLONE = /\.(?:isra|constprop|part|lto_priv|\d+)(?:\.\d+)?(?=\.|\z)/
+
+# The name of the function or table +name+ is a clone or a function's static of: `f.isra.0.part.1` -> `f`.
+def clone_base(name) = name.sub(/(?:#{CLONE})+\z/, '')
+
+# [functions, tables] in internal flash, from the ELF's symbols.
+def internal_objects(elf)
+  objects = WioElf.new(elf).objects.filter_map do |type, name, addr, size|
+    addr &= ~1 if type == :func
+    [type, { name: name, addr: addr, size: size }] if size.positive? && addr >= 0x4000 && addr < QSPI.begin
+  end
+  %i[func object].map { |t| objects.select { |type, _| type == t }.map(&:last).uniq }
+end
+
+# The names of libmruby's .text.NAME and .rodata.NAME input sections in the link's map, by prefix. A section's name is on
+# its own line when it is long, and its file on the next.
+def placeable_sections(map)
+  placed = { '.text.' => Set.new, '.rodata.' => Set.new }
+  pending = nil
+  File.foreach(map) do |l|
+    if (m = l.match(/\A (\.(?:text|rodata)\.)(\S+)(?:\s+0x\h+\s+0x\h+\s+(\S+))?\s*\z/))
+      placed[m[1]] << m[2] if m[3]&.match?(/ltrans|libmruby\.a/)
+      pending = m[3] ? nil : [m[1], m[2]]
+    elsif pending && (m = l.match(/\A\s+0x\h+\s+0x\h+\s+(\S+)/))
+      placed[pending[0]] << pending[1] if m[1].match?(/ltrans|libmruby\.a/)
+      pending = nil
+    else
+      pending = nil
+    end
+  end
+  placed
+end
+
+# Whether code a trace fetched, or other data, holds an address in +d+: a word of a literal pool counts for its
+# function, a movw/movt pair for its own line.
+def named_by_run_code?(d, elf, fetched)
+  @namers ||= address_uses(elf)
+  from = @namers.bsearch_index { |a, _, _| a >= d[:addr] } or return false
+  @namers[from..].take_while { |a, _, _| a < d[:addr] + d[:size] }.any? do |_, lo, hi|
+    lo.nil? || (lo >> 4..(hi - 1) >> 4).any? { |l| fetched[l] }
+  end
+end
+
+# [address, from, to] sorted: a flash address that the code from..to (its function) names; nil bounds for one in data.
+def address_uses(elf)
+  image = WioElf.new(elf)
+  funcs = image.objects.select { |type, *, size| type == :func && size.positive? }.map { |_, _, a, s| [a & ~1, (a & ~1) + s] }.uniq.sort
+  uses = image.sections.values.select { |s| s.flags.anybits?(2) && s.type == 1 }.flat_map do |s|
+    body = image.body(s)
+    (0..body.size - 4).step(4).filter_map do |off|
+      w = body.unpack1('V', offset: off)
+      at = s.addr + off
+      f = funcs[(funcs.bsearch_index { |a, _| a > at } || funcs.size) - 1]
+      # GCC's pool follows the code inside the symbol's size; the outlined tail of clang's sits just past it.
+      [w, *(f && at < f[1] + 4 && at >= f[0] ? f : [nil, nil])] if w >= 0x4000 && w < 0x80000
+    end
+  end
+  uses.concat(movt_uses(elf, funcs)).sort_by(&:first)
+end
+
+# The movw/movt pairs clang's code loads addresses with.
+def movt_uses(elf, funcs)
+  objdump = ENV.fetch('NM', File.join(Dir.home, '.platformio/packages/toolchain-gccarmnoneeabi/bin/arm-none-eabi-nm')).sub(/nm\z/, 'objdump')
+  low = {}
+  IO.popen([objdump, '-d', '--no-show-raw-insn', elf], &:readlines).filter_map do |l|
+    m = l.match(/\A\s*(\h+):\s+(movw|movt)\s+(\w+), #(\d+)/) or next
+    at = m[1].to_i(16)
+    low[m[3]] = m[4].to_i if m[2] == 'movw'
+    # The high half of an internal-flash address is 0 to 7, and a movw alone holds one below 64 KB.
+    addr = m[2] == 'movt' ? (m[4].to_i << 16) | low[m[3]].to_i : m[4].to_i
+    next unless addr >= 0x4000 && addr < 0x80000
+
+    f = funcs[(funcs.bsearch_index { |a, _| a > at } || funcs.size) - 1]
+    [addr, *f]
+  end
+end
+
 def check(elf, list)
   names = symbols(elf).map { |f| f[:name] }
   globs = File.foreach(list).filter_map do |l|
@@ -103,16 +183,17 @@ end
 # scripts/wio/qspi_xip_hot_check.rb loads the definitions above.
 return unless __FILE__ == $PROGRAM_NAME
 
-world = mrbbc_out = map = cold_out = trim = nil
+world = sym_map = mrbbc_out = map = cold_out = trim = nil
 args = ARGV.dup
 while args[0]&.start_with?('--') && args[0] != '--check' && args[0] != '--stats'
   case args.shift
   when '--world' then world = args.shift
+  when '--sym-map' then sym_map = args.shift
   when '--mrbbc-out' then mrbbc_out = args.shift
   when '--map' then map = args.shift
   when '--cold' then cold_out = args.shift
   when '--trim' then trim = [args.shift, args.shift]
-  else abort "usage: #{$PROGRAM_NAME} [--world WORLD.ir --mrbbc-out FILE] [--map MAP --cold FILE] [--trim HOT_LIST MRBBC_LIST] FIRMWARE.elf BUDGET_BYTES TRACE..."
+  else abort "usage: #{$PROGRAM_NAME} [--world WORLD.ir --sym-map MAP --mrbbc-out FILE] [--map MAP --cold FILE] [--trim HOT_LIST MRBBC_LIST] FIRMWARE.elf BUDGET_BYTES TRACE..."
   end
 end
 abort '--world and --mrbbc-out go together' if world.nil? != mrbbc_out.nil? && !trim
@@ -188,35 +269,34 @@ end
 
 counted = trace_misses(traces)
 
-# COLD: libmruby's functions that stay internal and that no trace fetched, from the map's input sections. The traces are
-# only the scenes' frames, so qspi_xip_check.rb still has the last word on what runs before the window opens.
+# COLD: libmruby's functions that stay internal and that no trace fetched, and its tables that no function a trace ran
+# names, from the map's input sections. The traces are only the scenes' frames, so qspi_xip_check.rb still has the last
+# word on what runs before the window opens.
 if cold_out
   fetched = {}
   counted.each { |_, _, lines| lines.each { |l| fetched[l] = true } }
-  internal = symbols(elf).select { |f| f[:size].positive? && f[:addr] < QSPI.begin && f[:addr] >= 0x4000 }
-  untouched = internal.reject { |f| (f[:addr] >> 4..(f[:addr] + f[:size] - 1) >> 4).any? { |l| fetched[l] } }
-  names = untouched.map { |f| f[:name] }.to_set
-  # A section's name is on its own line when it is long, and its file on the next.
-  placeable = Set.new
-  pending = nil
-  File.foreach(map) do |l|
-    if (m = l.match(/\A (\.text\.\S+)(?:\s+0x\h+\s+0x\h+\s+(\S+))?\s*\z/))
-      pending = m[2] ? nil : m[1]
-      placeable << m[1].delete_prefix('.text.') if m[2]&.match?(/ltrans|libmruby\.a/)
-    elsif pending && (m = l.match(/\A\s+0x\h+\s+0x\h+\s+(\S+)/))
-      placeable << pending.delete_prefix('.text.') if m[1].match?(/ltrans|libmruby\.a/)
-      pending = nil
-    else
-      pending = nil
-    end
+  touched = ->(f) { (f[:addr] >> 4..(f[:addr] + f[:size] - 1) >> 4).any? { |l| fetched[l] } }
+  code, data = internal_objects(elf)
+  placed = placeable_sections(map)
+  # A clone (.isra.0, .constprop.0, ...) is named by its function when every internal clone of it is cold.
+  pick = lambda do |all, cold, section|
+    cold.select { |f| placed[section].include?(f[:name]) && !f[:name].match?(PER_BUILD) && !f[:name].match?(/\Amrb_[mbk]\d+/) }.map do |f|
+      base = clone_base(f[:name])
+      all.all? { |g| clone_base(g[:name]) != base || cold.include?(g) } ? base : f[:name]
+    end.uniq.sort
   end
-  cold = (names & placeable).reject { |n| n.match?(PER_BUILD) || n.match?(/\Amrb_[mbk]\d+/) }.sort
-  File.write(cold_out, <<~HEAD + cold.map { |n| "text #{n}\n" }.join)
-    # libmruby functions that stay in internal flash by default (qspi_xip_placement.txt) and that no Renode trace of the
-    # game fetched: QSPI_XIP runs them from the QSPI flash. Chosen by scripts/wio/qspi_xip_hot.rb --cold; `internal`
-    # lines of the placement files win, and qspi_xip_check.rb fails a build where one of these runs before the window opens.
+  cold = code.reject(&touched).to_set
+  unread = (data - data.select { |d| named_by_run_code?(d, elf, fetched) }).to_set
+  text = pick.call(code, cold, '.text.')
+  tables = pick.call(data, unread, '.rodata.')
+  File.write(cold_out, <<~HEAD + text.map { |n| "text #{n}\n" }.join + tables.map { |n| "rodata #{n}\n" }.join)
+    # libmruby functions and tables that stay in internal flash by default (qspi_xip_placement.txt) and that no Renode
+    # trace of the game fetched or read: QSPI_XIP keeps them in the QSPI flash. Chosen by scripts/wio/qspi_xip_hot.rb
+    # --cold; `internal` lines of the placement files win, and qspi_xip_check.rb fails a build where one of these runs
+    # before the window opens. A name stands for its clones (.isra.N, ...) too.
   HEAD
-  warn format('qspi_xip_hot: %d cold functions, %d bytes', cold.size, internal.select { |f| cold.include?(f[:name]) }.sum { |f| f[:size] })
+  warn format('qspi_xip_hot: %d cold functions of %d bytes, %d tables of %d bytes', text.size, cold.sum { |f| f[:size] },
+              tables.size, unread.sum { |f| f[:size] })
 end
 
 if trim
@@ -226,7 +306,7 @@ if trim
   executed = lambda do |fs|
     fs.any? { |f| (i = ran.bsearch_index { |pc| pc >= f[:addr] }) && ran[i] < f[:addr] + f[:size] }
   end
-  names = MrbbcNames.names(File.foreach(world))
+  names = MrbbcNames.names(File.foreach(world), sym_map)
   dropped = Hash.new(0)
   trim.zip([:glob, :ruby]).each do |path, kind|
     kept = File.readlines(path).reject do |l|
@@ -262,7 +342,7 @@ end
 ruby_names = {}
 if world
   require_relative 'mrbbc_names'
-  ruby_names = MrbbcNames.names(File.foreach(world))
+  ruby_names = MrbbcNames.names(File.foreach(world), sym_map)
 end
 numbered = ->(f) { f[:name].match?(PER_BUILD) || (f[:name].match?(/\Amrb_[mb]\d+\z/) && !ruby_names.key?(f[:name])) }
 

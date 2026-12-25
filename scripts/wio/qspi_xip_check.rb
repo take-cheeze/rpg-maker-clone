@@ -135,6 +135,7 @@ calls = Hash.new { |h, k| h[k] = [] }
 indirect = Hash.new(0)
 words = Hash.new { |h, k| h[k] = [] }
 current = nil
+low = {}
 run("#{prefix}objdump", '-d', '--no-show-raw-insn', elf).each_line do |line|
   if (m = line.match(/\A([0-9a-f]+) <([^>]+)>:/))
     current = m[2]
@@ -146,6 +147,8 @@ run("#{prefix}objdump", '-d', '--no-show-raw-insn', elf).each_line do |line|
     indirect[current] += 1
   elsif current && (m = line.match(/\A\s*[0-9a-f]+:\s+\.word\s+0x([0-9a-f]+)/))
     words[current] << m[1].to_i(16)
+  elsif current && (m = line.match(/\A\s*[0-9a-f]+:\s+(movw|movt)\s+(\w+), #(\d+)/)) # clang's literals
+    m[1] == 'movw' ? low[m[2]] = m[3].to_i : words[current] << ((m[3].to_i << 16) | low[m[2]].to_i)
   end
 end
 name_at = ->(addr) { funcs[addr & ~1] }

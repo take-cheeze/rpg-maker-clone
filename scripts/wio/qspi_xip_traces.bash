@@ -3,8 +3,8 @@
 # for ELF (a wio_renode_game firmware), then traces each scene below into OUT_DIR/NAME.txt, six at a time.
 #
 # Usage: scripts/wio/qspi_xip_traces.bash ELF GAME_DIR OUT_DIR
-#        ruby scripts/wio/qspi_xip_hot.rb --world WORLD.ir --mrbbc-out app/wio/mrbbc_hot.txt ELF BUDGET OUT_DIR/*.txt \
-#          > app/wio/qspi_xip_hot.txt
+#        ruby scripts/wio/qspi_xip_hot.rb --world WORLD.ir --sym-map sym_map.txt --mrbbc-out app/wio/mrbbc_hot.txt \
+#          --map ELF.map --cold app/wio/qspi_xip_cold.txt ELF BUDGET OUT_DIR/*.txt > app/wio/qspi_xip_hot.txt
 # ELF is a wio_renode_game firmware linked against a WIO_QSPI_HOT=0 libmruby (scripts/wio/build.bash), so no hot
 # function hides its misses. Needs what renode_game.bash needs (RENODE_BIN, ARM_NM). A run stops at its trace point, so "did not finish" is
 # expected; a scene whose trace file is missing finished before it.
