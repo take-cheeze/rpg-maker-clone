@@ -28,6 +28,13 @@ assert 'MV canvas clearRect resets pixels to transparent' do
   assert_equal "0,0,0,0", MV::JS.eval("__mv_canvasGetPixel(C.__h,2,2).join(',')")
 end
 
+assert 'MV canvas fillStyle accepts every way CSS writes a colour' do
+  { "orange" => "255,165,0,255", "White" => "255,255,255,255", "#0f08" => "0,255,0,136", "#11223344" => "17,34,51,68",
+    "hsl(240, 100%, 50%)" => "0,0,255,255", "rgb(10 20 30 / 50%)" => "10,20,30,128", "transparent" => "0,0,0,0" }.each do |css, rgba|
+    assert_equal rgba, MV::JS.eval("__mv_parseColor('#{css}').join(',')")
+  end
+end
+
 assert 'MV canvas fillStyle accepts rgba() with alpha' do
   MV::JS.eval("var x=C.getContext('2d'); x.globalAlpha=1; x.fillStyle='rgba(0,0,255,1)'; x.fillRect(0,0,4,4);")
   assert_equal "0,0,255,255", MV::JS.eval("__mv_canvasGetPixel(C.__h,0,0).join(',')")

@@ -111,7 +111,7 @@
   description: "mruby VM, mrbgems, mruby/CRuby divergence"
 - name: "component:runtime-js"
   color: "1d76db"
-  description: "QuickJS host for MV/MZ: JS bindings, canvas, WebGL"
+  description: "JavaScript host for MV/MZ: JS bindings, canvas, WebGL"
 - name: "component:data"
   color: "1d76db"
   description: "Game data and file formats: LCF, RGSS marshal, RGSSAD, MV/MZ JSON"

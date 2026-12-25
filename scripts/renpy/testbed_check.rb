@@ -25,6 +25,7 @@ load File.join(mrblib, 'image.rb')
 # again by runtime.rb below.
 load File.join(mrblib, 'screen.rb')
 load File.join(mrblib, 'style.rb')
+load File.join(mrblib, 'statement.rb')
 load File.join(mrblib, 'pylib.rb')
 
 # The game build gets zlib from mruby-rgss's native RGSS.zlib_inflate; under
@@ -2732,6 +2733,115 @@ Dir.mktmpdir do |tmp|
     exit 1
   end
   puts "  ok: creator-defined statements parse, reject malformed arguments and resume after dialogue"
+end
+
+# The rest of the statement API: script read out of a block, the statement
+# next picks, what runs behind a statement, labels, errors caught per line.
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/01defs.rpy", <<~RPY)
+    python early:
+        def parse_pick(l):
+            which = l.require(l.integer)
+            l.require(":")
+            l.expect_eol()
+            l.expect_block("pick")
+            ll = l.subblock_lexer()
+            found = []
+            while ll.advance():
+                with ll.catch_error():
+                    ll.require("on")
+                    ll.require(":")
+                    found.append(ll.subblock_lexer().renpy_block())
+            return (int(which), found)
+        def next_pick(p):
+            return p[1][p[0]]
+        renpy.register_statement("pick", parse=parse_pick, next=next_pick, block=True)
+
+        def parse_lines(l):
+            l.require(":")
+            ll = l.subblock_lexer()
+            rv = []
+            while ll.advance():
+                rv.append(ll.renpy_statement())
+            return rv
+        renpy.register_statement("last of", parse=parse_lines, next=lambda p: p[-1], block=True)
+
+        def parse_times(l):
+            n = l.simple_expression()
+            l.require(":")
+            return {"n": n, "left": None}
+        def next_times(p, block):
+            if p["left"] is None:
+                p["left"] = eval(p["n"])
+            p["left"] -= 1
+            return block if p["left"] >= 0 else None
+        def after_times(p):
+            if p["left"] > 0:
+                renpy.jump("times_" + p["n"])
+            renpy.say(None, "times over")
+        renpy.register_statement("times", parse=parse_times, next=next_times, post_execute=after_times,
+                                 label=lambda p: "times_" + p["n"], block="script")
+
+        def parse_tell(l):
+            who = l.image_name_component()
+            state = l.checkpoint()
+            l.keyword("nothing")
+            l.revert(state)
+            args = l.arguments()
+            pos, kw = args.evaluate()
+            return "%s %s %s %s %s" % (who, pos[0], kw["b"], l.delimited_python(":"), l.match(":.*"))
+        renpy.register_statement("tell", parse=parse_tell, execute=lambda p: renpy.say(None, p))
+        renpy.register_statement("setup", parse=lambda l: l.rest(), execute_init=lambda p: setup.append(p))
+    define setup = []
+  RPY
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    label start:
+        pick 1:
+            on:
+                "zero"
+            off:
+                "bad line"
+            on:
+                $ n = 2
+                while n > 0:
+                    "one [n]"
+                    $ n -= 1
+                if n == 0:
+                    pick 0:
+                        on:
+                            "nested"
+                else:
+                    "wrong"
+        "after pick"
+        last of:
+            "first"
+            "last"
+        times 3:
+            "again"
+            if True:
+                "and again"
+        tell 2d (1 + 1, b="x:y") f("a:b").c: rest
+        setup done
+        "shown" (interact=False)
+        "end [setup]"
+        return
+  RPY
+  log = quietly do
+    proj = Renpy::Project.new(tmp)
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    RGSS::Input.key = RGSS::Input::C
+    16.times { scene.update }
+    RGSS::Input.key = nil
+  end
+  said = log.lines.grep(/\[RENPY-DIALOGUE\]/).map { |l| l.chomp.sub("[RENPY-DIALOGUE] ", "") }
+  want = ["one 2", "one 1", "nested", "after pick", "last", "again", "and again", "again", "and again", "again", "and again", "times over",
+          '2d 2 x:y f("a:b").c : rest', "shown", "end ['done']"]
+  unless said == want && log.include?("expected 'on' (line 5)")
+    warn "FAIL creator-defined statement blocks #{said.inspect}\n#{log}"
+    exit 1
+  end
+  puts "  ok: creator-defined statements read blocks, choose the next statement and run behind it"
 end
 
 # ATL events through the interpreter: a re-show plays `on replace`, a hide

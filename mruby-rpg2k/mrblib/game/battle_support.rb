@@ -727,9 +727,10 @@ module Game
       it && (it[:type] == ITEM_SPECIAL || (it[:use_skill] && (1..5).cover?(it[:type])))
     end
 
-    # Whether item `id` can be used in battle: a medicine flagged occasion_battle
-    # the party actually holds, or a **special** item whose skill is battle-usable
-    # (the same deferral #field_usable? makes). Nepheshel's whole thrown-bomb line
+    # Whether item `id` can be used in battle: a medicine not flagged
+    # field-only (`occasion_field1`) that the party actually holds, a switch
+    # item flagged `occasion_battle`, or a **special** item whose skill is
+    # battle-usable (the same deferral #field_usable? makes). Nepheshel's whole thrown-bomb line
     # — 火炎玉, 爆裂玉, 氷結玉, 雷撃玉 and the rest — is special items, so this is
     # what puts them in the battle item list at all.
     #
@@ -1076,6 +1077,19 @@ module Game
       @switch_off       = bool_of(row, :switch_off)
       # The editor's default priority is 50; a row without one still competes.
       @rating           = int_of(row, :rating, 50)
+    end
+
+    # One no pattern lists, for a turn a DynRPG plugin changed.
+    def self.of(kind, basic, skill_id, enemy_id)
+      new(nil).become(kind, basic, skill_id, enemy_id)
+    end
+
+    def become(kind, basic, skill_id, enemy_id)
+      @kind = kind
+      @basic = basic
+      @skill_id = skill_id
+      @enemy_id = enemy_id
+      self
     end
 
     def skill?;     @kind == KIND_SKILL; end

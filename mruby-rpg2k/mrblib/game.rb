@@ -1586,6 +1586,12 @@ module Game
       v
     end
 
+    # The Maniac Patch's range, all of 32 bits.
+    def widen
+      @max = 2_147_483_647
+      @min = -2_147_483_647 - 1
+    end
+
     def to_h; @data; end
     def replace(h)
       @data = h || {}
@@ -8567,6 +8573,7 @@ module Game
       @pan_tx = 0       # target pan offset the current pan/reset scrolls toward
       @pan_ty = 0
       @pan_step = 16    # 1/16 px moved toward the target per frame
+      @pan_step_y = 16  # the same, downward
       @pan_locked = false # when true the scene stops the camera following the hero
       @fade = 0            # screen erasure: 0 fully visible .. 255 fully black
       @fade_target = 0     # the level the current transition eases toward
@@ -8639,7 +8646,7 @@ module Game
       @pan_y = h[:pan_y] || 0
       @pan_tx = h[:pan_tx] || 0
       @pan_ty = h[:pan_ty] || 0
-      @pan_step = h[:pan_step] || 16
+      @pan_step = @pan_step_y = h[:pan_step] || 16
       @pan_locked = h[:pan_locked] ? true : false
     end
 
@@ -8815,14 +8822,27 @@ module Game
       d = distance * Game::TILE * 16
       @pan_tx += dx * d
       @pan_ty += dy * d
-      @pan_step = pan_step_for(speed)
+      @pan_step = @pan_step_y = pan_step_for(speed)
+    end
+
+    # Scroll by pixels from where the view is, `time` being a speed or, when
+    # `lasting`, tenths of a second (the Maniac Patch's Pan Screen).
+    def pan_pixels(x, y, time, lasting)
+      @pan_tx = @pan_x + x * 16
+      @pan_ty = @pan_y + y * 16
+      @pan_step = @pan_step_y = pan_step_for(time)
+      return unless lasting
+
+      frames = time < 1 ? 1 : time * 6
+      @pan_step = (x.abs * 16 + frames - 1) / frames
+      @pan_step_y = (y.abs * 16 + frames - 1) / frames
     end
 
     # Scroll the pan back to the hero-centred origin at `speed` (Reset operation).
     def pan_reset(speed)
       @pan_tx = 0
       @pan_ty = 0
-      @pan_step = pan_step_for(speed)
+      @pan_step = @pan_step_y = pan_step_for(speed)
     end
 
     # Freeze / resume the camera following the hero (Lock / Unlock operations).
@@ -8971,7 +8991,7 @@ module Game
     # Step the pan offset toward its target, landing exactly on the last frame.
     def update_pan
       @pan_x = approach(@pan_x, @pan_tx, @pan_step)
-      @pan_y = approach(@pan_y, @pan_ty, @pan_step)
+      @pan_y = approach(@pan_y, @pan_ty, @pan_step_y)
     end
 
     # Move `cur` toward `target` by at most `step` (never overshooting).
@@ -9001,7 +9021,13 @@ module Game
   # applying them is deferred (needs native tone support), so they are carried
   # but not yet drawn.
   class Picture
-    attr_reader :id, :name, :fixed_to_map, :use_transparent_color
+    attr_reader :name, :fixed_to_map, :use_transparent_color
+    attr_accessor :id # the Maniac Patch renumbers pictures
+
+    # A bitmap in place of the file's, and its name among the toned copies: the Maniac Patch's pictures may have one.
+    def image; nil end
+
+    def image_key; nil end
 
     # The position given to the most recent Show Picture call for this id --
     # `.lsd` chunk 103's own field 2/3, identified behaviorally by cycle #155
@@ -10612,6 +10638,8 @@ module Game
       # database, since #replace (the Game::State.from_lsd restore path) never
       # touches a Variables object's bound, only its stored values.
       @variables = Variables.new(party.respond_to?(:rpg2003?) && party.rpg2003?)
+      @strings = Game::Maniac::Strings.new
+      @variables.widen if Game::Maniac.active?
       @timers = [Timer.new, Timer.new]
       @message_config = MessageConfig.new
       @menu_access = true
@@ -10732,6 +10760,16 @@ module Game
     # player took, or one a forced move route made it take. A teleport is not a
     # step: the party arrives without walking, so RPG_RT does not count it and
     # neither does this.
+    # The Maniac Patch's text variables.
+    attr_reader :strings
+
+    # A patch command turned up in a game whose RPG_RT.exe did not tell.
+    def start_maniac
+      Game::Maniac.active = true
+      @variables.widen
+      true
+    end
+
     def walk_step; @steps += 1; end
 
     # Show (or replace) picture `id` with the given Picture options hash. An id
@@ -10772,7 +10810,7 @@ module Game
 
     # Drop every shown picture. RPG2000 does this on every map change, so a
     # cutscene's pictures never survive into the map it teleports to.
-    def erase_all_pictures; @pictures = {}; end
+    def erase_all_pictures; @pictures = Game::Maniac.lasting_pictures(@pictures); end
 
     # Advance every shown picture's in-flight move one frame.
     def update_pictures

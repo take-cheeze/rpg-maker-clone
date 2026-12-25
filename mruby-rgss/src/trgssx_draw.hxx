@@ -5,6 +5,10 @@
 // put(x, y, const int rgba[4]).
 #pragma once
 
+// The C functions: the Maix toolchain's <cmath> has no std::trunc, std::lround
+// or std::hypot of two.
+#include <math.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -152,7 +156,7 @@ void skew(C& c,
   if (w <= 0 || h <= 0 || slope <= -90 || slope >= 90)
     return;
   const double lean =
-      std::trunc(h * std::tan(std::abs(slope) * 3.14159265358979323846 / 180));
+      ::trunc(h * std::tan(std::abs(slope) * 3.14159265358979323846 / 180));
   opacity = std::clamp(opacity, 0, 255);
   for (int y = std::max(0, -dy); y < std::min(h, c.height - dy); ++y) {
     if (sy + y < 0 || sy + y >= from.height)
@@ -166,7 +170,7 @@ void skew(C& c,
         break;
       const int whole = static_cast<int>(at + 1e-9);
       const int share =
-          nearest ? 0 : static_cast<int>(std::lround((at - whole) * 256));
+          nearest ? 0 : static_cast<int>(::lround((at - whole) * 256));
       int a[4] = {0, 0, 0, 0}, b[4] = {0, 0, 0, 0};
       if (sx + whole >= 0 && sx + whole < from.width)
         from.get(sx + whole, sy + y, a);
@@ -395,7 +399,7 @@ void stroke(C& c,
   } else {
     const double half = width / 2.0;
     const auto side = [&](Point a, Point b) {
-      const double length = std::hypot(b.x - a.x, b.y - a.y);
+      const double length = ::hypot(b.x - a.x, b.y - a.y);
       return length == 0 ? Point{0, 0}
                          : Point{(a.y - b.y) / length * half,
                                  (b.x - a.x) / length * half};
@@ -418,7 +422,7 @@ void stroke(C& c,
                    scale = 2 * half * half / (sx * sx + sy * sy);
       std::vector<Point> corner = {b, {b.x + k.x, b.y + k.y}};
       // A corner sharper than GDI+'s miter limit of 10 is cut off.
-      if (std::hypot(sx, sy) * scale <= half * 10)
+      if (::hypot(sx, sy) * scale <= half * 10)
         corner.push_back({b.x + sx * scale, b.y + sy * scale});
       corner.push_back({b.x + m.x, b.y + m.y});
       parts.push_back(std::move(corner));

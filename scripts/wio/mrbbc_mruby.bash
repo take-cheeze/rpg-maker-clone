@@ -132,13 +132,15 @@ ruby -e '
 ' "$root/scripts/mrbbc/mrblib/enum.rb" "$enum_rb"
 
 # A guarded direct call costs flash at every site: the Wio takes them only in the functions its traces find hot.
-guard_list= acc_hints=
+guard_list= size_flags=
 [ "$target" = arm ] && [ -z "${MRBBC_BOARD_DEFS:-}" ] && guard_list="$root/app/wio/mrbbc_hot.txt"
 # Nor the accessors' slot hints, which keep equal accessors from merging.
-[ -n "$guard_list" ] && acc_hints=--no-accessor-slot-hints
+# Integer arithmetic is inlined in those same functions only. --no-private-names: a NoMethodError for a private or protected
+# method shows `<sym>` for its name.
+[ -n "$guard_list" ] && size_flags="--no-accessor-slot-hints --int-inline-in=$guard_list --literal-respond-to --no-private-names"
 
 NFCXX="$nfcxx" ruby -e '
-  root, enum_rb, mrbc, lower, work, err_bytes, max_depth, guard_list, acc_hints = ARGV
+  root, enum_rb, mrbc, lower, work, err_bytes, max_depth, guard_list, size_flags = ARGV
   require "#{root}/tools/rpg2k_debug_tools_config"
   rpg2k_excl = Rpg2kDebugToolsConfig::DROPPED_RBS.map { |f| "#{root}/#{f}" }
   # The VM shim masks the builtin WeakRef#__getobj__ during lowering.
@@ -146,6 +148,7 @@ NFCXX="$nfcxx" ruby -e '
   rpg2k_files = Dir.glob("#{root}/mruby-rpg2k/mrblib/**/*.rb").sort - rpg2k_excl
   rpg2k_files << "#{root}/#{Rpg2kDebugToolsConfig::OFF_RB}"
   rpg2k_files.map! { |f| File.basename(f) == "map_tts.rb" ? "#{root}/mruby-rpg2k/mrblib_limited/map_tts_off.rb" : f }
+  rpg2k_files.map! { |f| f.end_with?("/game/maniac.rb") ? "#{root}/mruby-rpg2k/mrblib_limited/maniac_off.rb" : f }
   Rpg2kDebugToolsConfig.verify_world!(rpg2k_files)
   files = [enum_rb] + (Dir.glob("#{root}/mruby-lcf/mrblib/*.rb") +
     Dir.glob("#{root}/mruby-rgss/mrblib/*.rb") +
@@ -198,11 +201,11 @@ NFCXX="$nfcxx" ruby -e '
                  .map { |symbol, method, params| "LCF #{method} #{symbol} #{params.split(",").size}" }
   raise "nfcx_modfn_shims.h has a declaration not of the form read here" unless modfn.size == modfn_h.scan(/^int /).size
   File.write("#{work}/module_natives.txt", modfn.join("\n") + "\n")
-  args = entries + ["--value=4", "--pointer=4", "--no-ic", "--call-error-bytes=#{err_bytes}", "--max-depth=#{max_depth}", "--no-ver-loops", "--no-ver-regions", "--no-enter-inline", "--no-rt-direct", "--shared-dispatch", "--flat-dispatch", "--no-flt-inline", "--no-mul-inline", "--no-live-roots", "--no-sym-names", "--def-rows3", "--sym-map=#{work}/sym_map.txt", "--ivar-slot-hints", "--without-gem=mruby-time", "--without-gem=mruby-proc-ext", "--static-mixins", "--module-natives=#{work}/module_natives.txt", "--untyped-natives=#{root}/scripts/wio/untyped_natives.txt"] + static_const + rc_flags + acc_hints.to_s.split + ENV.fetch("MRBBC_LOWER_EXTRA", "").split + prune + native_owners_flag + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]
+  args = entries + ["--value=4", "--pointer=4", "--no-ic", "--call-error-bytes=#{err_bytes}", "--max-depth=#{max_depth}", "--no-ver-loops", "--no-ver-regions", "--no-enter-inline", "--no-rt-direct", "--shared-dispatch", "--flat-dispatch", "--no-flt-inline", "--no-mul-inline", "--no-live-roots", "--no-sym-names", "--def-rows3", "--sym-map=#{work}/sym_map.txt", "--ivar-slot-hints", "--without-gem=mruby-time", "--without-gem=mruby-proc-ext", "--static-mixins", "--module-natives=#{work}/module_natives.txt", "--untyped-natives=#{root}/scripts/wio/untyped_natives.txt"] + static_const + rc_flags + size_flags.to_s.split + ENV.fetch("MRBBC_LOWER_EXTRA", "").split + prune + native_owners_flag + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]
   ir = IO.popen([lower, *args], &:read)
   abort("mrbbc_lower failed") unless $?.success?
   File.write("#{work}/world.ir", ir)
-' "$root" "$enum_rb" "$mrbc" "$lower" "$work" "$((ERR_KIND + ERR_MSG))" "$MAX_DEPTH" "$guard_list" "$acc_hints"
+' "$root" "$enum_rb" "$mrbc" "$lower" "$work" "$((ERR_KIND + ERR_MSG))" "$MAX_DEPTH" "$guard_list" "$size_flags"
 
 # --presym: the world defines the presym table over its own symbol names (NFCX_PRESYM_EXTERN).
 ruby "$nfcxx/scripts/pathb-c-emit.rb" --presym="$presym/nfcx_presym.h" --pack-call-names "$work/world.ir" > "$work/world.c"
@@ -305,7 +308,7 @@ newlib_inc="$(dirname "$($CC -print-libgcc-file-name)")/../../../../arm-none-eab
 [ -d "$newlib_inc" ] || newlib_inc=/usr/include/newlib
 "$WORLD_CC" --target=thumbv7em-none-eabihf $CPU -Oz -ffunction-sections -fdata-sections -nostdinc \
   -isystem "$("$WORLD_CC" -print-resource-dir)/include" -isystem "$newlib_inc" \
-  -Xclang -fmerge-functions -mllvm -ir-outliner \
+  -Xclang -fmerge-functions -mllvm -ir-outliner -mllvm -machine-outliner-reruns=2 \
   -DMRBBC_VALUE=4 -I"$rt" -I"$root/scripts/mrbbc/include" -c "$work/world.c" -o "$work/world.o"
 # WIO_QSPI_HOT=0: no hot list (scripts/wio/qspi_xip_hot.rb chooses one from a build without).
 hot_list="$root/app/wio/mrbbc_hot.txt"

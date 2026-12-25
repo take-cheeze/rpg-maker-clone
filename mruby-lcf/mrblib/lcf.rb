@@ -591,6 +591,7 @@ module LCF
     when :event_packed ; return EventList.new(d)
     when :move_commands ; return parse_move_commands(d)
     when :string ; return LCF.pool_str(LCF.cp932_to_utf8(d))
+    when :sparse_strings ; return parse_sparse_strings(d)
     when :Tree
       pos = 0
       map_count = ber_at d, pos
@@ -749,6 +750,46 @@ module LCF
   def self.double_to_fixed v; v.is_a?(Float) ? (v * 1024).round : v * 1024 end
   # FLOAT-CODEC-END
 
+  # The Maniac Patch's list of texts, as a Hash of its 1-based numbers. Each is its length and its bytes; a run of
+  # empty ones is one number, 2**35 less how many: a negative one once cut to 32 bits, as ber_at reads it.
+  def self.parse_sparse_strings(d)
+    out = {}
+    id = 1
+    at = 0
+    while at < d.bytesize
+      n = ber_at(d, at)
+      at = ber_next(d, at)
+      if n < 0
+        id -= n
+        next
+      end
+      out[id] = cp932_to_utf8(d.byteslice(at, n)) if n > 0
+      at += n
+      id += 1
+    end
+    out
+  end
+
+  def self.pack_sparse_strings(texts)
+    out = +''
+    out = binstr(out)
+    at = 1
+    texts.keys.sort.each do |id|
+      gap = id - at
+      if gap > 0
+        # append_ber writes the low 32 bits; the 35 of this number fill the first byte.
+        bytes = append_ber(binstr(+''), -gap)
+        bytes.setbyte(0, bytes.getbyte(0) | 0x70)
+        out << bytes
+      end
+      text = utf8_to_cp932(texts[id])
+      append_ber(out, text.bytesize)
+      out << binstr(text)
+      at = id + 1
+    end
+    out
+  end
+
   # Encode a Ruby value back to the raw chunk bytes for a schema field -- the
   # inverse of to_rb. A nested :Array1D / :Array2D value is serialised through
   # its own #to_lcf. Strings go back out as cp932 via LCF.utf8_to_cp932 (the
@@ -768,6 +809,7 @@ module LCF
     when :int16_packed ; value.is_a?(ShortArray) ? value.to_lcf : pack_int16(value)
     when :int32_array ; pack_int32 value
     when :string ; utf8_to_cp932 value
+    when :sparse_strings ; pack_sparse_strings value
     when :event, :event_packed ; encode_event_commands value
     when :move_commands ; encode_move_commands value
     when :Array1D, :Array2D
@@ -1705,16 +1747,40 @@ module LCF
       @data = [] unless sized
       return if @buf.is_a?(RowIndex)
 
+      store_offsets s, pos, count, 0
+      trim_presized count if sized
+    end
+
+    # Stores the offsets of the +count+ rows from +pos+ in +s+, which starts at +base+ of what they are offsets in; the
+    # position after them.
+    def store_offsets s, pos, count, base
       k = 0
       while k < count
         idx = LCF.ber_at s, pos
         pos = LCF.ber_next s, pos
         raise "row id #{idx} out of range" if idx < 0 || idx > MAX_CHUNK_ID
 
-        @data[idx] = pos
+        @data[idx] = base + pos
         pos = LCF.row_end s, pos
         k += 1
       end
+      pos
+    end
+
+    # HELD_ROWS: #index_rows_to over a File, whose bytes are in memory already: the table is read as one String for the
+    # native row walk, and dropped.
+    def index_held_rows io, stop
+      base = io.pos
+      s = io.read(stop - base) || ''
+      count = LCF.ber_at s, 0
+      pos = LCF.ber_next s, 0
+      index = sparse_index(s, pos, count, io, base)
+      if index
+        @buf = index
+        return
+      end
+      sized = presize count, s.bytesize - pos
+      io.seek(base + store_offsets(s, pos, count, base))
       trim_presized count if sized
     end
 
@@ -1732,6 +1798,8 @@ module LCF
 
     # The rows of a table that starts at +io+'s position and ends by +stop+.
     def index_rows_to io, stop
+      return index_held_rows(io, stop) if io.is_a?(::File)
+
       start = io.pos
       scratch = String.new
       count = LCF.read_ber(io)
@@ -1765,8 +1833,9 @@ module LCF
     end
 
     # SPARSE_ROWS: the RowIndex of the +count+ rows from +pos+ in +s+, or nil when their ids do not ascend or there are
-    # too few to gain from one (the full table then reads them again, with its checks).
-    def sparse_index s, pos, count
+    # too few to gain from one (the full table then reads them again, with its checks). With +io+, s is its bytes from
+    # +base+: the index is over io, which is left after the table.
+    def sparse_index s, pos, count, io = nil, base = 0
       step = RowIndex::STEP
       return nil if count <= 2 * step || count > (s.size - pos) / 2
 
@@ -1779,13 +1848,14 @@ module LCF
 
         if i % step == 0
           marks[2 * (i / step)] = id
-          marks[2 * (i / step) + 1] = pos
+          marks[2 * (i / step) + 1] = base + pos
         end
         last = id
         pos = LCF.row_end(s, LCF.ber_next(s, pos))
         i += 1
       end
-      RowIndex.new(s, marks, count, last)
+      io.seek(base + pos) if io
+      RowIndex.new(io || s, marks, count, last)
     end
 
     # SPARSE_ROWS: #sparse_index over the file +io+, read as #index_rows_to reads it; +io+ is left after the table
@@ -2028,6 +2098,8 @@ module LCF
     private :read_rows
     private :index_rows
     private :index_rows_to
+    private :index_held_rows
+    private :store_offsets
     private :sparse_index
     private :sparse_file_index
     private :peek_step

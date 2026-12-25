@@ -1,11 +1,10 @@
 # Pre-seeded results of the configure-time compiler probes, for Emscripten.
 #
-# Configuring the wasm build costs ~110s, and ~104s of that is 62 nested
-# try_compile projects: every check_include_file_cxx / check_cxx_symbol_exists /
-# check_c_compiler_flag in ng-log, gflags and quickjs runs a full emcc
-# invocation (python driver, clang, wasm-ld) rather than the sub-100ms cc the
-# native build pays, at ~1.7s each. The answers are fixed properties of the
-# Emscripten sysroot, so probing for them on every build is pure repetition.
+# Unseeded, the wasm configure is mostly nested try_compile projects: every
+# check_include_file_cxx / check_cxx_symbol_exists in ng-log and gflags runs a
+# full emcc invocation (python driver, clang, wasm-ld) rather than the sub-100ms
+# cc the native build pays, at ~1.7s each. The answers are fixed properties of
+# the Emscripten sysroot, so probing for them on every build is pure repetition.
 #
 # Every check_* macro is a no-op when its result variable is already in the
 # cache, so seeding them here skips the try_compile projects outright and the
@@ -59,42 +58,6 @@ set("COMPILER_HAS_HIDDEN_INLINE_VISIBILITY"
     "1"
     CACHE INTERNAL "")
 set("COMPILER_HAS_HIDDEN_VISIBILITY"
-    "1"
-    CACHE INTERNAL "")
-set("COMPILER_SUPPORTS_Wall"
-    "1"
-    CACHE INTERNAL "")
-set("COMPILER_SUPPORTS_Wextra"
-    "1"
-    CACHE INTERNAL "")
-set("COMPILER_SUPPORTS_Wformat=2"
-    "1"
-    CACHE INTERNAL "")
-set("COMPILER_SUPPORTS_Wnoarraybounds"
-    "1"
-    CACHE INTERNAL "")
-set("COMPILER_SUPPORTS_Wnoimplicitfallthrough"
-    "1"
-    CACHE INTERNAL "")
-set("COMPILER_SUPPORTS_Wnomissingfieldinitializers"
-    "1"
-    CACHE INTERNAL "")
-set("COMPILER_SUPPORTS_Wnosigncompare"
-    "1"
-    CACHE INTERNAL "")
-set("COMPILER_SUPPORTS_Wnostringoptruncation"
-    ""
-    CACHE INTERNAL "")
-set("COMPILER_SUPPORTS_Wnounusedbutsetvariable"
-    "1"
-    CACHE INTERNAL "")
-set("COMPILER_SUPPORTS_Wnounusedparameter"
-    "1"
-    CACHE INTERNAL "")
-set("COMPILER_SUPPORTS_Wnounusedresult"
-    "1"
-    CACHE INTERNAL "")
-set("COMPILER_SUPPORTS_funsignedchar"
     "1"
     CACHE INTERNAL "")
 set("HAVE_DBGHELP"

@@ -50,7 +50,15 @@ RGSS_DLL_HOST="wine /path/to/rgss-dll-host.exe" RGSS_DLLS=/path/a.dll:/path/b.dl
   for Japanese text) shows boxes unless the prefix links one that has them:
   `wine reg add 'HKLM\Software\Microsoft\Windows NT\CurrentVersion\FontLink\SystemLink' /v Arial /t REG_MULTI_SZ /d 'file.ttc,Font Name'`.
 - The regions a script makes with `gdi32` for `ClipBlt` are the engine's own and mean nothing to a hosted `TRGSSX.dll`.
-- A pointer packed inside a string (`[buffer].pack('p')`) and a callback do not reach the DLL.
+- `[buffer].pack('p')` is an address where the DLL finds the string: what either side writes there reaches the other at
+  the next call. `unpack('p')` reads the text at any address, also one the DLL returned. The latest 256 strings keep
+  their address. `unpack` takes a `p` only by itself, not among other directives.
+- A callback is an address too: `GetProcAddress` of a hosted DLL, or machine code in a string for `CallWindowProc`.
+  Ruby 1.8 and 1.9 have no way to give a block an address, so a DLL cannot call one.
+- With a host, `RtlMoveMemory`, `RtlZeroMemory`, `RtlFillMemory`, `LoadLibrary`, `GetModuleHandle`, `GetProcAddress`,
+  `FreeLibrary` and `CallWindowProc` act on its memory. Under Wine, `LoadLibrary` loads any DLL a script names. In the
+  emulator, `GetProcAddress` finds only the hosted DLLs' functions. Without a host, `RtlMoveMemory` copies between
+  strings and addresses from `pack`.
 - The DLL is in another process: it has no game window, and `RGSS10xE.dll`'s exports are not there.
 - A call that takes over 30 seconds stops the host; calls then return 0.
 

@@ -93,9 +93,7 @@ else
 fi
 
 say "2/5 submodules"
-# --depth 1: the history of thirteen vendored dependencies is not wanted, and
-# quickjs's test262 submodule alone is enormous (the .gitmodules entry marks it
-# to be skipped, which only holds if it is never asked for).
+# --depth 1: the history of thirteen vendored dependencies is not wanted.
 git -C "$root" submodule update --init --recursive --depth 1
 
 say "3/5 Ruby with the bundle's prism"

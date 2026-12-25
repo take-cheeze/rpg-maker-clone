@@ -1,7 +1,7 @@
 // The QuickJS API mruby-mvjs uses, as mruby-mvjs/src/nfcast/quickjs.h gives it
 // over nfcast-js: each check is a call pattern of the host sources (mvjs.cxx,
-// mvcanvas.cxx, mvwebgl.cxx, mvefk.cxx). Built and run by ctest when the nfcxx
-// checkout has nfcast-js (CMakeLists.txt, nfcast_quickjs).
+// mvcanvas.cxx, mvwebgl.cxx, mvefk.cxx). Built and run by ctest
+// (CMakeLists.txt, nfcast_quickjs).
 #include <cstdio>
 #include <cstring>
 #include <map>

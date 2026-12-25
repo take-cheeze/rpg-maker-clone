@@ -33,7 +33,7 @@ abort "could not read the Emscripten version out of #{compiler.inspect}" if vers
 
 # The cache variables the check_* macros write. Every one of these is a result
 # CMake will skip re-probing when it is already set.
-KEEP = /\A(HAVE_[A-Za-z0-9_]*|COMPILER_SUPPORTS_[A-Za-z0-9_=]*|COMPILER_HAS_[A-Za-z0-9_]*|PC_FROM_UCONTEXT)\z/
+KEEP = /\A(HAVE_[A-Za-z0-9_]*|COMPILER_HAS_[A-Za-z0-9_]*|PC_FROM_UCONTEXT)\z/
 entries = File.readlines(cache_path).filter_map do |line|
   name, rest = line.chomp.split(':', 2)
   next if rest.nil?
@@ -52,12 +52,11 @@ abort 'no probe results found - was this configured with emcmake?' if entries.em
 puts <<~HEADER
   # Pre-seeded results of the configure-time compiler probes, for Emscripten.
   #
-  # Configuring the wasm build costs ~110s, and ~104s of that is 62 nested
-  # try_compile projects: every check_include_file_cxx / check_cxx_symbol_exists /
-  # check_c_compiler_flag in ng-log, gflags and quickjs runs a full emcc
-  # invocation (python driver, clang, wasm-ld) rather than the sub-100ms cc the
-  # native build pays, at ~1.7s each. The answers are fixed properties of the
-  # Emscripten sysroot, so probing for them on every build is pure repetition.
+  # Unseeded, the wasm configure is mostly nested try_compile projects: every
+  # check_include_file_cxx / check_cxx_symbol_exists in ng-log and gflags runs a
+  # full emcc invocation (python driver, clang, wasm-ld) rather than the sub-100ms
+  # cc the native build pays, at ~1.7s each. The answers are fixed properties of
+  # the Emscripten sysroot, so probing for them on every build is pure repetition.
   #
   # Every check_* macro is a no-op when its result variable is already in the
   # cache, so seeding them here skips the try_compile projects outright and the

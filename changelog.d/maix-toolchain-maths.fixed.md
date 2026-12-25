@@ -1,0 +1,1 @@
+- Maix Amigo: the firmware builds again. The TRGSSX drawing and Maniac Patch code used C++ maths functions that its toolchain lacks.

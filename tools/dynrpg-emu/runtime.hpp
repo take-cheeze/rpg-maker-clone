@@ -4,6 +4,7 @@
 #pragma once
 #include <cstdio>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -21,7 +22,28 @@ class Runtime {
   // printf's `format` with its arguments at guest address `args`.
   std::string format(uint32_t format_at, uint32_t args);
 
-  // `path` if a plugin may open it, else "".
+  // The keys held down from now on, as Windows numbers them, and whether a
+  // plugin imports a function that tells of them.
+  void hold_keys(const std::vector<int>& keys) {
+    keys_.clear();
+    keys_.insert(keys.begin(), keys.end());
+  }
+  bool reads_keys() const {
+    for (const char* name :
+         {"GetKeyState", "GetAsyncKeyState", "GetKeyboardState"})
+      if (resolved_.count(name))
+        return true;
+    return false;
+  }
+
+  // What LoadLibrary and GetModuleHandle give for a DLL's name (null: for the
+  // program itself), and GetProcAddress for such a handle; 0 by default.
+  std::function<uint32_t(const char*)> module_handle;
+  std::function<uint32_t(uint32_t, const std::string&)> proc_address;
+
+  // What the working directory is called in absolute paths.
+  static constexpr const char* GAME_FOLDER = "C:\\Game";
+  // `path` relative to the working directory if a plugin may open it, else "".
   static std::string sandbox(std::string path);
 
  private:
@@ -44,6 +66,15 @@ class Runtime {
   void add_stdio();
   void add_kernel();
   void add_user();
+  // runtime_more.cpp
+  void add_text();
+  void add_time();
+  void add_files();
+  void add_answers();
+  uint32_t data(const std::string& name);  // of a variable; 0 for a function
+  FILE* descriptor(uint32_t fd);
+  void opened(uint32_t handle);    // gives a new FILE its descriptor
+  void note_end(uint32_t handle);  // after reading, for the guest's feof()
 
   FILE* file(uint32_t handle);  // null for one that is not open
   uint32_t emit(uint32_t handle, const std::string& text);
@@ -59,5 +90,7 @@ class Runtime {
   std::map<std::string, uint32_t> atoms_;
   std::map<uint32_t, std::vector<Found>> finds_;
   std::vector<uint32_t> tls_;
+  std::set<int> keys_;
+  uint32_t token_ = 0, random_ = 1, tm_ = 0, unwind_ = 0, next_descriptor_ = 3;
   uint32_t iob_ = 0, errno_ = 0, last_error_ = 0, handle_ = 0x100;
 };

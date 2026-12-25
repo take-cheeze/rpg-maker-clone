@@ -115,7 +115,6 @@ add_custom_command(
     ${CMAKE_COMMAND} -E env ${MRBBC_CROSS_ENV}
     "RPGMAKER_XP_TOOLS=${MRBBC_XP_TOOLS}"
     "RPGMAKER_MVJS_EFFEKSEER=${MRBBC_MVJS_EFFEKSEER}"
-    "RPGMAKER_MVJS_ENGINE=${RPGMAKER_MVJS_ENGINE}"
     "RPGMAKER_NFCAST_JS_DIR=${RPGMAKER_NFCAST_JS_DIR}" ${RUBY_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/scripts/mrbbc/desktop.rb "${MRBBC_DESKTOP_DIR}"
     ${MRBBC_PACKAGE_TOOLS}
@@ -176,9 +175,6 @@ else()
   # help). The -Wl, spelling keeps CMake from dropping them as duplicates.
   set(MRBBC_RESCAN_LIBS "-Wl,$<TARGET_FILE:uni-algo::uni-algo>"
                         "-Wl,$<TARGET_FILE:opendt>")
-  foreach(lib IN LISTS MVJS_ENGINE_LIBS)
-    list(APPEND MRBBC_RESCAN_LIBS "-Wl,$<TARGET_FILE:${lib}>")
-  endforeach()
   foreach(lib IN LISTS EFFEKSEER_LIBS)
     list(APPEND MRBBC_RESCAN_LIBS "-Wl,$<TARGET_FILE:${lib}>")
   endforeach()

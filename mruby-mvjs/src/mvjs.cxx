@@ -1,7 +1,7 @@
 // The embedded JavaScript engine and host environment for RPG Maker MV support.
 //
 // This is the seam through which the rest of approach #2 plugs in: it embeds
-// quickjs-ng and builds up the browser/host environment MV's own JavaScript
+// nfcast-js and builds up the browser/host environment MV's own JavaScript
 // expects.
 //
 //   M2: `MV::JS.eval` proves the engine runs.
@@ -18,6 +18,8 @@
 // name. The JS host itself is independent of mruby (console/file IO go through
 // C stdio), so it can live for the whole process.
 
+#include <dirent.h>
+#include <strings.h>
 #include <sys/stat.h>
 
 #include <algorithm>
@@ -226,14 +228,7 @@ const char* kHostPreamble = R"MVJS(
   g.global = g;
   if (typeof g.globalThis === 'undefined') g.globalThis = g;
 
-  // Window-level event/lifecycle methods MV wires up at boot (Graphics
-  // ._setupEventHandlers adds resize/keydown/touchend listeners on `window`,
-  // SceneManager can call window.close). We have no real event source, so these
-  // are inert; input is fed in natively through RGSS::Input.
-  g.addEventListener = function () {};
-  g.removeEventListener = function () {};
-  g.dispatchEvent = function () { return true; };
-  g.close = function () {};
+  // Events, close() and require() come from mvpage.cxx.
   g.focus = function () {};
   g.blur = function () {};
   g.scrollTo = function () {};
@@ -268,13 +263,20 @@ const char* kHostPreamble = R"MVJS(
         this.responseText = g.__mv_readFileSync(this._path);
         this.response = this.responseText;
       }
-      this.status = 200;
-      this.readyState = 4;
-      this._dispatch('onload');
     } catch (e) {
       this.status = 404;
       this.readyState = 4;
       this._dispatch('onerror', e);
+      return;
+    }
+    this.status = 200;
+    this.readyState = 4;
+    // An error in the handler is not one of the request's: a browser names it
+    // on the console and the page goes on.
+    try {
+      this._dispatch('onload');
+    } catch (e) {
+      g.console.error('[page] ' + this._path + ' onload: ' + e + '\n' + ((e && e.stack) || ''));
     }
   };
   // Callback dispatch, which has to satisfy two opposite habits in the same
@@ -504,42 +506,6 @@ const char* kHostPreamble = R"MVJS(
     g.webkitAudioContext = AudioContextStub;
   })();
 
-  // --- NW.js style require('fs'|'path') for saves --------------------------
-  // MV treats the presence of `require` as "running under NW.js" and switches
-  // to local-file saves, which is exactly what we want.
-  var modules = {
-    fs: {
-      readFileSync: function (path) { return g.__mv_readFileSync(path); },
-      writeFileSync: function (path, data) {
-        return g.__mv_writeFileSync(path, String(data));
-      },
-      existsSync: function (path) { return g.__mv_existsSync(path); },
-      mkdirSync: function () {},
-      unlinkSync: function () {},
-    },
-    path: {
-      dirname: function (p) {
-        var i = p.lastIndexOf('/');
-        return i >= 0 ? p.slice(0, i) : '.';
-      },
-      basename: function (p) {
-        var i = p.lastIndexOf('/');
-        return i >= 0 ? p.slice(i + 1) : p;
-      },
-      extname: function (p) {
-        var i = p.lastIndexOf('.');
-        return i >= 0 ? p.slice(i) : '';
-      },
-      join: function () {
-        return Array.prototype.slice.call(arguments).join('/');
-      },
-    },
-  };
-  g.require = function (name) {
-    if (Object.prototype.hasOwnProperty.call(modules, name)) return modules[name];
-    throw new Error('require: module not found: ' + name);
-  };
-
   // --- timers, requestAnimationFrame and the per-frame pump ----------------
   // The MV game drives itself with requestAnimationFrame; the host owns the
   // loop and advances this queue once per frame from MV::JS.pump(nowMs), so the
@@ -553,18 +519,21 @@ const char* kHostPreamble = R"MVJS(
       return typeof Date !== 'undefined' && Date.now ? Date.now() : clock;
     },
   };
-  g.setTimeout = function (cb, ms) {
-    var id = nextId++;
-    timers.push({ id: id, cb: cb, due: clock + (ms || 0), interval: 0 });
-    return id;
-  };
-  g.setInterval = function (cb, ms) {
-    var id = nextId++;
-    timers.push({ id: id, cb: cb, due: clock + (ms || 0), interval: ms || 0 });
-    return id;
-  };
+  // A delay may be text ("500"), as in a browser; an interval is at least 1 ms.
+  function start(cb, ms, args, repeats) {
+    var t = { id: nextId++, cb: cb, args: Array.prototype.slice.call(args, 2),
+              interval: repeats ? Math.max(1, +ms || 0) : 0, live: true };
+    t.due = clock + (repeats ? t.interval : +ms || 0);
+    timers.push(t);
+    return t.id;
+  }
+  g.setTimeout = function (cb, ms) { return start(cb, ms, arguments, false); };
+  g.setInterval = function (cb, ms) { return start(cb, ms, arguments, true); };
+  var running = [];
   g.clearTimeout = function (id) {
     timers = timers.filter(function (t) { return t.id !== id; });
+    // One that is due in this very frame, perhaps the caller itself.
+    running.forEach(function (t) { if (t.id === id) t.live = false; });
   };
   g.clearInterval = g.clearTimeout;
   g.requestAnimationFrame = function (cb) {
@@ -586,11 +555,18 @@ const char* kHostPreamble = R"MVJS(
       else keep.push(timers[i]);
     }
     timers = keep;
+    due.sort(function (a, b) { return a.due - b.due || a.id - b.id; });
+    running = due;
     for (var i = 0; i < due.length; i++) {
       var t = due[i];
-      try { t.cb(); } catch (e) { if (g.console) console.error(e); }
-      if (t.interval > 0) { t.due = clock + t.interval; timers.push(t); }
+      if (!t.live) continue;
+      try {
+        if (typeof t.cb === 'function') t.cb.apply(g, t.args);
+        else (0, eval)(String(t.cb));
+      } catch (e) { if (g.console) console.error(e); }
+      if (t.interval > 0 && t.live) { t.due = clock + t.interval; timers.push(t); }
     }
+    running = [];
     var frame = raf;
     raf = [];
     for (var i = 0; i < frame.length; i++) {
@@ -643,6 +619,8 @@ void install_host_globals(JSContext* ctx) {
   // mvefk.cxx. MZ::EFFEKSEER_SHIM_JS (mz.rb) is evaluated later, per-game,
   // and calls into these; independent of the canvas/WebGL bridges above.
   mv_install_effekseer(ctx);
+  // Elements, events, scripts and require() (mvpage.cxx), over all of these.
+  mv_install_page(ctx);
 }
 
 // -- the persistent host -----------------------------------------------------
@@ -1146,6 +1124,43 @@ std::string url_decode(const std::string& s) {
   return out;
 }
 
+// `dir`/`rest`, or when there is no such file the one that differs from it only
+// in ASCII case, if there is one.
+std::string existing_name(const std::string& dir, const std::string& rest) {
+  const std::string exact = dir + "/" + rest;
+  struct stat st;
+  if (::stat(exact.c_str(), &st) == 0)
+    return exact;
+  std::string at = dir;
+  size_t begin = 0;
+  while (begin <= rest.size()) {
+    const size_t end = std::min(rest.find('/', begin), rest.size());
+    const std::string part = rest.substr(begin, end - begin);
+    begin = end + 1;
+    if (part.empty() || part == ".")
+      continue;
+    std::string next = at + "/" + part;
+    if (::stat(next.c_str(), &st) != 0) {
+      DIR* listing = ::opendir(at.c_str());
+      if (!listing)
+        return exact;
+      bool found = false;
+      while (const dirent* entry = ::readdir(listing)) {
+        if (::strcasecmp(entry->d_name, part.c_str()) == 0) {
+          next = at + "/" + entry->d_name;
+          found = true;
+          break;
+        }
+      }
+      ::closedir(listing);
+      if (!found)
+        return exact;
+    }
+    at = next;
+  }
+  return at;
+}
+
 }  // namespace
 
 // Root a game-relative path at the configured base dir. Declared in mvhost.hxx
@@ -1153,7 +1168,9 @@ std::string url_decode(const std::string& s) {
 // (external linkage) so it can reach the anonymous-namespace `g_base_dir`.
 std::string mv_resolve_path(const std::string& raw) {
   // MV percent-encodes asset filenames; decode before touching the filesystem.
-  const std::string p = url_decode(raw);
+  std::string p = url_decode(raw);
+  if (!g_base_dir.empty() && p.compare(0, 6, "/game/") == 0)
+    p.erase(0, 6);
   if (p.empty() || p[0] == '/' || g_base_dir.empty())
     return p;
   // Already rooted at the base dir (e.g. a path the Ruby side pre-joined)?
@@ -1161,7 +1178,7 @@ std::string mv_resolve_path(const std::string& raw) {
       p.compare(0, g_base_dir.size(), g_base_dir) == 0 &&
       p[g_base_dir.size()] == '/')
     return p;
-  return g_base_dir + "/" + p;
+  return existing_name(g_base_dir, p);
 }
 
 // MV::GL.smoke_test -> [r, g, b, a] (the rendered centre pixel) on success, or

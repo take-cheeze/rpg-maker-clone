@@ -167,6 +167,54 @@ static void root(double value) {
   printf("fixture: root %d\n", static_cast<int>(result * 1000));
 }
 
+// `@text`: writes "A" and a kana in color 13 with the System graphic's palette
+// onto an image with the first color effect on red, and prints its pixels.
+static void text() {
+  char* system_graphic =
+      *reinterpret_cast<char**>(static_cast<char*>(fake_system) + 0x18);
+  char* image;
+  int a, d, c;
+  asm volatile("call *%%esi"
+               : "=a"(image), "=d"(d)
+               : "S"(0x466D3C), "a"(0), "d"(1)
+               : "ecx", "cc", "memory");
+  asm volatile("call *%%esi"
+               : "=a"(a), "=d"(d), "=c"(c)
+               : "S"(0x466DEC), "a"(image), "d"(20), "c"(14)
+               : "cc", "memory");
+  const char* skin = *reinterpret_cast<char**>(system_graphic + 4);
+  memcpy(image + 8, skin + 8, 256 * 4);
+  int* effect = *reinterpret_cast<int**>(image + 0x61C);
+  effect[2] = 200;
+  effect[5] = 0;
+  asm volatile("call *%%esi"
+               : "=a"(a), "=d"(d)
+               : "S"(0x467384), "a"(image)
+               : "ecx", "cc", "memory");
+  char* string = nullptr;
+  asm volatile("call *%%esi"
+               : "=a"(a), "=d"(d), "=c"(c)
+               : "S"(0x4045DC), "a"(&string), "d"("A\x82\xA0"), "c"(3)
+               : "cc", "memory");
+  asm volatile("pushl $1; pushl %7; pushl $13; call *%%esi"
+               : "=a"(a), "=d"(d), "=c"(c)
+               : "S"(0x4892AC), "a"(system_graphic), "d"(image), "c"(1),
+                 "D"(string)
+               : "cc", "memory");
+  const unsigned char* pixels = *reinterpret_cast<unsigned char**>(image + 4);
+  for (int y = 0; y < 14; ++y) {
+    char row[21] = "";
+    for (int x = 0; x < 20; ++x) {
+      const int pixel = pixels[20 * y + x];
+      row[x] = !pixel ? '.' : pixel == 22 ? 's' : pixel == 44 ? '#' : '?';
+    }
+    printf("fixture: %s\n", row);
+  }
+  const unsigned short* colors =
+      reinterpret_cast<unsigned short*>(image + 0x408);
+  printf("fixture: color %04X\n", colors[44]);
+}
+
 // `@len ID, "text"`: stores the length of a Delphi string made from the text.
 __declspec(dllexport) bool onComment(const char* raw,
                                      const Comment* parsed,
@@ -176,6 +224,10 @@ __declspec(dllexport) bool onComment(const char* raw,
                                      int,
                                      int,
                                      int*) {
+  if (!strcmp(parsed->command, "text")) {
+    text();
+    return false;
+  }
   if (!strcmp(parsed->command, "root")) {
     root(parsed->parameters[0].number);
     return false;
@@ -293,5 +345,90 @@ __declspec(dllexport) void onLoadGame(int id, char* data, int length) {
 __declspec(dllexport) void onInitFinished() {
   int* volatile missing = nullptr;
   printf("fixture: read %d\n", *missing);
+}
+
+// One battle's callbacks: a monster's action is made skill 7 on the second
+// party member, and it loses 5 HP and gets condition 2 for it.
+__declspec(dllexport) bool onDoBattlerAction(char* battler, bool first) {
+  const bool monster = *reinterpret_cast<unsigned*>(battler) == 0x4BD35C;
+  char* action = *reinterpret_cast<char**>(battler + 0x10);
+  int attack, d;
+  asm volatile("call *%%esi"
+               : "=a"(attack), "=d"(d)
+               : "S"(0x4BFB28), "a"(battler)
+               : "ecx", "cc", "memory");
+  printf(
+      "fixture: %s %d acts first=%d kind %d skill %d target %d %d attack %d\n",
+      monster ? "monster" : "hero", *reinterpret_cast<int*>(battler + 4), first,
+      action[4], *reinterpret_cast<int*>(action + 8),
+      *reinterpret_cast<int*>(action + 0x20),
+      *reinterpret_cast<int*>(action + 0x24), attack);
+  if (monster) {
+    action[4] = 1;
+    *reinterpret_cast<int*>(action + 8) = 7;
+    *reinterpret_cast<int*>(action + 0x20) = 1;
+    *reinterpret_cast<int*>(action + 0x24) = 1;
+    *reinterpret_cast<int*>(battler + 0x14) -= 5;
+    (*reinterpret_cast<short**>(battler + 0x38))[1] = 1;
+  }
+  return true;
+}
+
+__declspec(dllexport) bool onBattlerActionDone(char* battler, bool success) {
+  printf("fixture: %d done=%d\n", *reinterpret_cast<int*>(battler + 4),
+         success);
+  return true;
+}
+
+// Command 11410 waits one more, 10310 is skipped, 10210 goes on at line 9 with
+// another text.
+__declspec(dllexport) bool onEventCommand(char* line,
+                                          char* script,
+                                          int event,
+                                          int page,
+                                          int number,
+                                          int* next) {
+  const int command = *reinterpret_cast<int*>(line + 4);
+  int* parameters = *reinterpret_cast<int**>(line + 0x14);
+  const char* text = *reinterpret_cast<char**>(line + 0xC);
+  printf("fixture: event %d page %d line %d/%d depth %d command %d [%s]\n",
+         event, page, number, *reinterpret_cast<int*>(script + 0x18),
+         *reinterpret_cast<int*>(line + 8), command, text ? text : "");
+  if (command == 11410)
+    ++parameters[0];
+  if (command == 10210) {
+    int a, d, c;
+    asm volatile("call *%%esi"
+                 : "=a"(a), "=d"(d), "=c"(c)
+                 : "S"(0x4045DC), "a"(line + 0xC), "d"("a%b"), "c"(3)
+                 : "cc", "memory");
+    *next = 9;
+  }
+  return command != 10310;
+}
+
+// Variable 40 may not become negative, and switch 41 turns 42 on.
+__declspec(dllexport) bool onSetVariable(int id, int value) {
+  return id != 40 || value >= 0;
+}
+__declspec(dllexport) bool onSetSwitch(int id, bool value) {
+  Array& switches =
+      *reinterpret_cast<Array*>(static_cast<char*>(fake_system) + 0x1C);
+  if (id == 41 && switches.size >= 42)
+    reinterpret_cast<bool*>(switches.items)[41] = value;
+  return true;
+}
+
+__declspec(dllexport) void onInitTitleScreen() {
+  printf("fixture: title\n");
+}
+__declspec(dllexport) void onDrawScreen() {
+  static bool told = false;
+  if (!told)
+    printf("fixture: drawn\n");
+  told = true;
+}
+__declspec(dllexport) void onExit() {
+  printf("fixture: exit\n");
 }
 }

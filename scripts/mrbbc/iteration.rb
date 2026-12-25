@@ -222,7 +222,7 @@ begin
   bridge_indexed_source.with_index('1').next
   raise 'with_index accepted a string offset'
 rescue TypeError => error
-  raise 'with_index invalid offset message' unless error.message == 'String cannot be converted to Integer'
+  raise 'with_index invalid offset message' unless error.message == 'no implicit conversion of String into Integer'
 end
 
 each_index_stream = StringIO.new("first\nsecond\n")

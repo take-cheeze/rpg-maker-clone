@@ -441,6 +441,7 @@ module Game
       !@running && !@waiting && @rng.nil?
     end
     def waiting?; @waiting; end
+    attr_reader :wait_exact # frames, or nil: @wait_frames then counts as usual
     attr_reader :wait_kind, :message_lines, :choice_labels, :wait_frames,
                 :teleport, :input_digits, :key_input_request, :inn_request,
                 :shop_request, :battle_request, :name_input_request,
@@ -806,7 +807,16 @@ module Game
         @index += 1
         # A hard error naming the bad entry, not a NoMethodError deep inside a `do_*` handler.
         raise TypeError, "event command #{@index - 1} is #{cmd.class}, not LCF::EventCommand" unless cmd.is_a?(LCF::EventCommand)
+        if Game::DynRPG::Bridge.commands?
+          at = @index - 1
+          cmd, following = Game::DynRPG::Bridge.command(cmd, at, self)
+          @index = following if following
+          # A plugin's own loop over skipped lines still ends the frame.
+          @frame_steps += 1 unless cmd
+          next unless cmd
+        end
         execute cmd
+        Game::DynRPG::Bridge.changed(self) if Game::DynRPG::Bridge.changes?
         @frame_steps += step_cost(cmd.code)
       end
       if finished?
@@ -1355,6 +1365,7 @@ module Game
       # is being chosen (see #choice_cancellable?).
       @choice_cancel_type = 0
       @wait_frames = 0
+      @wait_exact = nil # frames, where the Maniac Patch gives them
       @teleport = nil
       @key_input_request = nil
       @inn_request = nil
@@ -1377,6 +1388,12 @@ module Game
 
     def execute(cmd)
       code = cmd.code
+      if Game::Maniac.active? || (Game::Maniac.code?(code) && @state.start_maniac)
+        cmd = maniac_command(cmd)
+        return unless cmd
+
+        code = cmd.code
+      end
       past = SKIP_PAST[code]
       if past
         skip_to(past, cmd.indent)
@@ -3771,6 +3788,7 @@ module Game
       else false
       end
     end
+    public :compare # Game::Maniac::Expression compares with it
 
     # -- UI / map requests ----------------------------------------------------
 

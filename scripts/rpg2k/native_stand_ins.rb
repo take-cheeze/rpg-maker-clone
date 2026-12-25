@@ -17,10 +17,40 @@ module Game
         when 3 then a * b
         when 4 then b.zero? ? a : trunc.(a, b)
         when 5 then b.zero? ? 0 : a - b * trunc.(a, b)
+        when 6 then a | b
+        when 7 then a & b
+        when 8 then a ^ b
+        when 9 then int32((a & 0xffff_ffff) << (b & 31))
+        when 10 then int32((a & 0xffff_ffff) >> (b & 31))
         else a
         end
     r.clamp(INT32_RANGE)
   end
+
+  def self.int32(v)
+    v &= 0xffff_ffff
+    v >= 0x8000_0000 ? v - 0x1_0000_0000 : v
+  end
+
+  def self.maniac_math(function, a, b, c, d)
+    rad = Math::PI / 180
+    one = ->(n) { (n.zero? ? 1 : n).to_f }
+    v = case function
+        when 7 then a.to_f**b
+        when 8 then Math.sqrt(a.abs) * (a.negative? ? -b : b)
+        when 9 then Math.sin(a / one.(b) * rad) * c
+        when 10 then Math.cos(a / one.(b) * rad) * c
+        when 11 then Math.atan2(a, b) / rad * c
+        when 16 then Rational(a * b, c.zero? ? 1 : c).truncate
+        when 17 then a / one.(b) * c
+        when 19 then d.zero? ? a : a + (b - a) * c / d.to_f
+        else 0
+        end
+    v = v.round if (v - v.round).abs < 1e-6
+    v.to_i.clamp(INT32_RANGE)
+  end
+
+  def self.maniac_hex(n) = (n & 0xffff_ffff).to_s(16).upcase
 
   def self.mul_div(a, b, c)
     raise ZeroDivisionError, 'divided by 0' if c.zero?

@@ -1,7 +1,7 @@
 # MZ test-bed (`data/mz-sample`)
 
 A tiny, fully-controlled RPG Maker **MZ** project used to exercise the MZ path
-(`mruby-mvjs`, class `MZ`) — the embedded quickjs host running the real
+(`mruby-mvjs`, class `MZ`) — the embedded JavaScript host running the real
 `rmmz_*` engine and PIXI v5 on the native surfaceless-EGL WebGL backend
 .
 

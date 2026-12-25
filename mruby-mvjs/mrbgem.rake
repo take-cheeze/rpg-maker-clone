@@ -1,7 +1,7 @@
 MRuby::Gem::Specification.new('mruby-mvjs') do |spec|
   spec.license = 'MIT'
   spec.author = 'take-cheeze'
-  spec.summary = 'RPG Maker MV support via an embedded JavaScript (quickjs-ng) runtime'
+  spec.summary = 'RPG Maker MV support via an embedded JavaScript runtime'
 
   # The game's own JavaScript draws and takes input through the shared engine
   # layer, and reads its data/asset files through mruby-io.
@@ -18,20 +18,10 @@ MRuby::Gem::Specification.new('mruby-mvjs') do |spec|
   # those: it lives in mruby-numeric-ext, not mruby's base Integer.
   add_dependency 'mruby-numeric-ext'
 
-  # The embedded JavaScript engine (quickjs-ng, vendored at 3rd/quickjs). The
-  # header is needed to compile src/mvjs.cxx in every build (native and wasm);
-  # the static `qjs` library — built by the top-level CMake, which also links it
-  # into the main executable — is linked into the mruby test binary here, along
-  # with the C libraries quickjs depends on (libm and pthreads).
-  # RPGMAKER_MVJS_ENGINE=nfcast (docs/mvjs-engine.md): nfcast-js behind the same API, compiled into the mrbbc archive
-  # by scripts/mrbbc/desktop.rb, so there is no library to link.
-  mvjs_nfcast = ENV["RPGMAKER_MVJS_ENGINE"] == "nfcast"
-  if mvjs_nfcast
-    cxx.include_paths << "#{dir}/src/nfcast"
-    cxx.include_paths << ENV.fetch("RPGMAKER_NFCAST_JS_DIR", "#{dir}/../3rd/nfcxx/lib/ast/js")
-  else
-    cxx.include_paths << "#{dir}/../3rd/quickjs"
-  end
+  # The embedded JavaScript engine (docs/mvjs-engine.md): nfcast-js behind QuickJS's API, compiled into the mrbbc
+  # archive by scripts/mrbbc/desktop.rb, so there is no library to link.
+  cxx.include_paths << "#{dir}/src/nfcast"
+  cxx.include_paths << ENV.fetch("RPGMAKER_NFCAST_JS_DIR", "#{dir}/../3rd/nfcxx/lib/ast/js")
   # stb_image.h for PNG decoding in the Image loader (mvcanvas.cxx). The
   # implementation (STB_IMAGE_IMPLEMENTATION) is compiled by mruby-rgss, so only
   # the header is needed here; the decode symbols resolve at link.
@@ -39,8 +29,6 @@ MRuby::Gem::Specification.new('mruby-mvjs') do |spec|
   # rgss_bitmap.hxx (repo include/) for the on-screen present path, which copies
   # the MV canvas into an RGSS::Bitmap. The accessor is defined in mruby-rgss.
   cxx.include_paths << "#{dir}/../include"
-  linker.library_paths << "#{ENV["PROJECT_BUILD_DIR"]}/3rd/quickjs" unless mvjs_nfcast
-  linker.libraries << "qjs" unless mvjs_nfcast
   linker.libraries << "m" << "pthread"
 
   # EGL (surfaceless) + GLES2 back the MZ WebGL renderer (src/mvgl.cxx,

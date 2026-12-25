@@ -54,6 +54,22 @@ __declspec(dllexport) int __stdcall InvertCorner(unsigned id) {
   return header->biWidth;
 }
 
+// A struct with a string's address in it, as [length, buffer].pack('Lp') makes.
+__declspec(dllexport) int __stdcall FillName(unsigned* record) {
+  return snprintf(reinterpret_cast<char*>(record[1]), record[0], "name %u",
+                  record[0]);
+}
+
+__declspec(dllexport) int __stdcall Twice(int a) {
+  return 2 * a;
+}
+
+// Calls the function it is given.
+__declspec(dllexport) int __stdcall Apply(int(__stdcall* function)(int),
+                                          int a) {
+  return function(a) + 1;
+}
+
 __declspec(dllexport) int __stdcall Crash() {
   return *reinterpret_cast<volatile int*>(0);
 }

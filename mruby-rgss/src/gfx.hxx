@@ -39,7 +39,7 @@ struct Display;
 // The scale a sprite is drawn at when not zoomed (1.0).
 constexpr uint32_t kScaleOne = 256;
 
-enum class Blend : uint8_t { kNormal, kAdd, kSubtract };
+enum class Blend : uint8_t { kNormal, kAdd, kSubtract, kMultiply, kOverlay };
 
 // A sprite picture whose rows the engine expands while the backend draws it
 // (DRAW_TIME_SPRITE in lib.cxx) instead of a pixel buffer. The engine derives

@@ -39,6 +39,8 @@ std::string Runtime::sandbox(std::string path) {
   for (char& c : path)
     if (c == '\\')
       c = '/';
+  if (lower(path.substr(0, 8)) == "c:/game/")
+    path.erase(0, 8);
   while (path.compare(0, 2, "./") == 0)
     path.erase(0, 2);
   if (path.empty())
@@ -90,6 +92,10 @@ Runtime::Runtime(Machine& machine) : machine_(machine) {
   add_stdio();
   add_kernel();
   add_user();
+  add_text();
+  add_time();
+  add_files();
+  add_answers();
 }
 
 Runtime::~Runtime() {
@@ -135,6 +141,8 @@ uint32_t Runtime::resolve(const std::string& dll, const std::string& name) {
     at = machine_.alloc(sizeof(code));
     machine_.write(at, code, sizeof(code));
   }
+  if (!at)
+    at = data(name);
   if (at)
     return at;
   Trap trap;
@@ -435,8 +443,8 @@ void Runtime::add_stdio() {
   });
   add_c("_write", [this, &m](Frame& f) {
     const std::string text = m.bytes(f.arg(1), f.arg(2));
-    if (f.arg(0) == 1 || f.arg(0) == 2)
-      emit(iob_ + FILE_SIZE, text);
+    if (FILE* out = descriptor(f.arg(0)))
+      return uint32_t(fwrite(text.data(), 1, text.size(), out));
     return uint32_t(text.size());
   });
   add_c("fopen", [this, &m](Frame& f) {
@@ -447,6 +455,7 @@ void Runtime::add_stdio() {
       return 0u;
     const uint32_t handle = m.alloc(FILE_SIZE);
     files_[handle] = opened;
+    this->opened(handle);
     return handle;
   });
   // A plugin's debug console would take stdout, and the report with it.
@@ -468,12 +477,17 @@ void Runtime::add_stdio() {
     std::string data(size * count, 0);
     const size_t n = fread(&data[0], 1, data.size(), in);
     m.write(f.arg(0), data.data(), n);
+    note_end(f.arg(3));
     return uint32_t(n / size);
   });
-  add_c("getc", [this](Frame& f) {
+  auto get = [this](Frame& f) {
     FILE* in = file(f.arg(0));
-    return uint32_t(in ? fgetc(in) : EOF);
-  });
+    const int c = in ? fgetc(in) : EOF;
+    note_end(f.arg(0));
+    return uint32_t(c);
+  };
+  add_c("getc", get);
+  add_c("fgetc", get);
   add_c("ungetc", [this](Frame& f) {
     FILE* in = file(f.arg(1));
     return uint32_t(in ? ungetc(int(f.arg(0)), in) : EOF);
@@ -590,14 +604,40 @@ void Runtime::add_kernel() {
     return uint32_t(out.size());
   });
 
-  add("GetModuleHandleA", 1, [](Frame&) { return 0u; });  // no helper DLLs
+  const auto handle = [this, &m](Frame& f) {
+    const std::string name = f.arg(0) ? m.cstr(f.arg(0)) : "";
+    return module_handle ? module_handle(f.arg(0) ? name.c_str() : nullptr)
+                         : 0u;
+  };
+  add("GetModuleHandleA", 1, handle);
   add("GetSystemDirectoryA", 2, [reply](Frame& f) {
     return reply(f.arg(0), f.arg(1), "C:\\windows\\system32");
   });
   add("GetModuleHandleW", 1, [](Frame&) { return 0u; });
   add("FreeLibrary", 1, [](Frame&) { return 1u; });
-  add("LoadLibraryA", 1, [](Frame&) { return 0u; });
-  add("GetProcAddress", 2, [](Frame&) { return 0u; });
+  add("LoadLibraryA", 1, handle);
+  add("GetProcAddress", 2, [this, &m](Frame& f) {
+    // An ordinal takes the place of the name's address.
+    return proc_address && f.arg(1) > 0xFFFF
+               ? proc_address(f.arg(0), m.cstr(f.arg(1)))
+               : 0u;
+  });
+  const auto move = [&m](Frame& f) {
+    const std::string bytes = m.bytes(f.arg(1), f.arg(2));
+    m.write(f.arg(0), bytes.data(), bytes.size());
+    return f.arg(0);
+  };
+  add("RtlMoveMemory", 3, move);
+  add("RtlCopyMemory", 3, move);
+  const auto fill = [&m](uint32_t at, uint32_t size, char byte) {
+    const std::string bytes(m.bytes(at, size).size(), byte);
+    m.write(at, bytes.data(), bytes.size());
+    return at;
+  };
+  add("RtlZeroMemory", 2,
+      [fill](Frame& f) { return fill(f.arg(0), f.arg(1), 0); });
+  add("RtlFillMemory", 3,
+      [fill](Frame& f) { return fill(f.arg(0), f.arg(1), char(f.arg(2))); });
   add("VirtualProtect", 4, [&m](Frame& f) {
     if (f.arg(3))
       m.w32(f.arg(3), 0x20);  // PAGE_EXECUTE_READ; all memory is writable
@@ -792,8 +832,12 @@ void Runtime::add_user() {
     return 6u;  // IDYES
   });
   auto zero = [](Frame&) { return 0u; };
-  add("GetKeyState", 1, zero);
-  add("GetAsyncKeyState", 1, zero);
+  // The state's high bit is set for a key held down; the low one, for one
+  // pressed since the last call, is not kept.
+  for (const char* name : {"GetKeyState", "GetAsyncKeyState"})
+    add(name, 1, [this](Frame& f) {
+      return keys_.count(int(f.arg(0))) ? 0xFFFF8000u : 0u;
+    });
   add("GetAncestor", 2, zero);
   add("GetDesktopWindow", 0, zero);
   add("GetWindowLongA", 2, zero);
@@ -813,9 +857,12 @@ void Runtime::add_user() {
   add("xinput1_3.dll#3", 2, unplugged);
   add("xinput1_3.dll#4", 3, unplugged);
   add("xinput1_3.dll#5", 1, zero);
-  add("GetKeyboardState", 1, [&m](Frame& f) {
-    const std::string none(256, 0);
-    m.write(f.arg(0), none.data(), none.size());
+  add("GetKeyboardState", 1, [this, &m](Frame& f) {
+    std::string all(256, 0);
+    for (int key : keys_)
+      if (key >= 0 && key < 256)
+        all[key] = char(0x80);
+    m.write(f.arg(0), all.data(), all.size());
     return 1u;
   });
 }

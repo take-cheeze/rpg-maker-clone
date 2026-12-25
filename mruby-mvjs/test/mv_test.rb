@@ -46,7 +46,7 @@ assert 'MV.core_scripts keeps the MV engine module order' do
   assert_equal order, order.sort
 end
 
-assert 'MV.js_available? is true once the quickjs-ng engine is compiled in' do
+assert 'MV.js_available? is true once the nfcast-js engine is compiled in' do
   # The full test binary compiles the gem's C++ (src/mvjs.cxx), so the embedded
   # engine — and thus MV::JS — is present.
   assert_true MV.js_available?

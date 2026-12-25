@@ -84,15 +84,18 @@ using rgss::PixelFormat;
 
 // The asset search this engine actually performs only ever tries .png,
 // .jpg/.jpeg, .bmp (via stb, all three formats an RPG Maker XP/VX RTP mixes)
-// and .xyz (the custom decoder below, not stb's). None of stb's other format
-// decoders — GIF, PSD, TGA, HDR, PIC, PNM — are reachable from any loader in
+// and .xyz (the custom decoder below, not stb's). A TyranoScript page also has
+// .gif images, which only the builds that run one decode. None of stb's other
+// format decoders — PSD, TGA, HDR, PIC, PNM — are reachable from any loader in
 // this codebase (confirmed by grep: no stbi__gif/psd/tga/hdr/pic/pnm-specific
 // symbol is referenced anywhere). Compiling them in cost real bytes for
 // nothing: on the PSP every PT_LOAD segment of the EBOOT is mapped into RAM at
 // launch (same reasoning as the uni-algo trim), so this is live RAM there, not
 // just file/flash size, and it shrinks the desktop/wasm/wio/android binaries
 // for free the same way that trim did.
+#if defined(PSP_BUILD) || defined(WIO_TERMINAL) || defined(MAIX_BUILD)
 #define STBI_NO_GIF
+#endif
 #define STBI_NO_PSD
 #define STBI_NO_TGA
 #define STBI_NO_HDR
@@ -3275,6 +3278,29 @@ mrb_value rgss_sleep(mrb_state* M, V) {
   return mrb_nil_value();
 }
 
+#ifdef RPGMAKER_MRBBC
+// RGSS.builtin_pack(array, format) and RGSS.builtin_unpack(string, format): the
+// runtime's own, for the script methods that add pointers to them (user32.rb).
+// An alias of a built-in cannot be called there.
+// The runtime's header declares them without C linkage; these take MVs too.
+extern "C" void mrbbc_pack(void* out, const void* items, const void* format);
+extern "C" void mrbbc_unpack(void* out, const void* bytes, const void* format);
+
+mrb_value rgss_pack(mrb_state* M, V) {
+  V items, format, out;
+  mrb_get_args(M, "oo", &items, &format);
+  mrbbc_pack(static_cast<void*>(&out), &items, &format);
+  return out;
+}
+
+mrb_value rgss_unpack(mrb_state* M, V) {
+  V bytes, format, out;
+  mrb_get_args(M, "oo", &bytes, &format);
+  mrbbc_unpack(static_cast<void*>(&out), &bytes, &format);
+  return out;
+}
+#endif
+
 #ifdef RGSS_PLUGIN_HOST
 // RGSS.bitmap_rgba(bitmap) -> the pixels as R, G, B, A bytes, top row first,
 // for a DLL in the plugin host that draws on the bitmap (Win32API::Bitmaps).
@@ -3313,23 +3339,54 @@ mrb_value bmp_set_rgba(mrb_state* M, V) {
   return mrb_true_value();
 }
 
-// RGSS.bitmap_hex565(bitmap) -> its pixels, top row first, as RPG_RT's 16-bit
-// screen holds them (5 bits red, 6 green, 5 blue), 4 hex digits each: what a
-// DynRPG plugin draws over (tools/dynrpg-host/drawing.hpp).
-mrb_value bmp_hex565(mrb_state* M, V) {
-  V bitmap;
-  mrb_get_args(M, "o", &bitmap);
-  Bitmap& b = bmp_self(M, bitmap);
-  std::string out(static_cast<size_t>(b.width) * b.height * 4, '\0');
-  char* p = &out[0];
-  for (mrb_int y = 0; y < b.height; ++y)
-    for (mrb_int x = 0; x < b.width; ++x) {
-      int r = 0, g = 0, bl = 0, a = 0;
-      bmp_read(b, x, y, r, g, bl, a);
-      const unsigned v = (r & 0xF8) << 8 | (g & 0xFC) << 3 | bl >> 3;
+gfx::Display* get_display(mrb_state* M);
+
+// RGSS.screen_hex565(whole) -> the rendered screen for a DynRPG plugin to draw
+// over (tools/dynrpg-host/drawing.hpp), as RPG_RT's 16-bit screen holds it (5
+// bits red, 6 green, 5 blue), 4 hex digits a pixel: "I <pixels>", top row
+// first, or without `whole` "U <row> <pixels> ..." with the rows that changed
+// since the last one. nil where the screen cannot be captured.
+mrb_value rgss_screen_hex565(mrb_state* M, V) {
+  static std::vector<uint16_t> sent;
+  bool whole;
+  mrb_get_args(M, "b", &whole);
+  gfx::Snapshot snap;
+  if (!gfx::can_snapshot())
+    return mrb_nil_value();
+  {
+    PixelGcHold hold;
+    if (gfx::snapshot_take(get_display(M), snap) != gfx::SnapResult::kOk)
+      return mrb_nil_value();
+  }
+  const size_t w = snap.w, h = snap.h;
+  if (sent.size() != w * h) {
+    sent.assign(w * h, 0);
+    whole = true;
+  }
+  std::string out = whole ? "I " : "U";
+  out.reserve(whole ? w * h * 4 + 2 : 4096);
+  std::vector<uint16_t> row(w);
+  for (size_t y = 0; y < h; ++y) {
+    const uint8_t* from = snap.data + y * snap.stride;
+    for (size_t x = 0; x < w; ++x, from += 4)
+      row[x] = (from[2] & 0xF8) << 8 | (from[1] & 0xFC) << 3 | from[0] >> 3;
+    uint16_t* const was = &sent[y * w];
+    if (!whole) {
+      if (!std::memcmp(was, row.data(), w * 2))
+        continue;
+      out += ' ';
+      out += std::to_string(y);
+      out += ' ';
+    }
+    std::memcpy(was, row.data(), w * 2);
+    const size_t at = out.size();
+    out.resize(at + w * 4);
+    char* p = &out[at];
+    for (const uint16_t v : row)
       for (int shift = 12; shift >= 0; shift -= 4)
         *p++ = "0123456789abcdef"[v >> shift & 15];
-    }
+  }
+  gfx::snapshot_release(snap);
   return mrb_str_new(M, out.data(), out.size());
 }
 
@@ -8792,8 +8849,9 @@ mrb_value spr_update(mrb_state* M, mrb_value self) {
   return self;
 }
 
-// RGSS Sprite#blend_type= (0 normal, 1 add, 2 subtract) maps onto the sprite
-// node's blend mode, which the backend uses when drawing it over the scene.
+// RGSS Sprite#blend_type= (0 normal, 1 add, 2 subtract, and this engine's own 8
+// multiply and 9 overlay) maps onto the sprite node's blend mode, which the
+// backend uses when drawing it over the scene.
 mrb_value spr_set_blend_type_native_body(mrb_state* M,
                                          mrb_value self,
                                          mrb_int t) {
@@ -8802,6 +8860,10 @@ mrb_value spr_set_blend_type_native_body(mrb_state* M,
     mode = gfx::Blend::kAdd;
   else if (t == 2)
     mode = gfx::Blend::kSubtract;
+  else if (t == 8)
+    mode = gfx::Blend::kMultiply;
+  else if (t == 9)
+    mode = gfx::Blend::kOverlay;
   gfx::Node* obj = obj_require(M, self);
   gfx::sprite_set_blend(obj, mode);
   mrb_iv_set(M, self, MRB_IVSYM(blend_type), mrb_fixnum_value(t));
@@ -13851,9 +13913,14 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
   mrb_define_module_function(M, m, "bitmap_bmp", bmp_file_bytes,
                              MRB_ARGS_REQ(1));
 #endif
+#ifdef RPGMAKER_MRBBC
+  mrb_define_module_function(M, m, "builtin_pack", rgss_pack, MRB_ARGS_REQ(2));
+  mrb_define_module_function(M, m, "builtin_unpack", rgss_unpack,
+                             MRB_ARGS_REQ(2));
+#endif
 #ifdef RGSS_PLUGIN_HOST
   mrb_define_module_function(M, m, "bitmap_rgba", bmp_rgba, MRB_ARGS_REQ(1));
-  mrb_define_module_function(M, m, "bitmap_hex565", bmp_hex565,
+  mrb_define_module_function(M, m, "screen_hex565", rgss_screen_hex565,
                              MRB_ARGS_REQ(1));
   mrb_define_module_function(M, m, "bitmap_put_hex565", bmp_put_hex565,
                              MRB_ARGS_REQ(4));

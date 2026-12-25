@@ -12,7 +12,7 @@ module Renpy
   # A say with image attributes, a `with` clause or an expression speaker
   # -- `e happy "Hi"`, `e @ sad "Hi"`, `e "Hi" with dissolve`,
   # `store.e "Hi"`, `cast[0] "Hi"` -- as [who, text, attrs] (see
-  # say_attrs_of); nil for any other line.
+  # say_attrs_of, with a say's argument list fourth); nil for any other line.
   def self.say_attributes(line)
     one = line.match(/\A\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')(?:\s+with\s+(.+?))?\s*\z/m)
     return one[2].nil? ? nil : [nil, unquote(one[1]), say_attrs_of([], [], one[2])] unless one.nil?
@@ -663,11 +663,27 @@ class RenpyVN
     def say_with(s, text)
       ch = speaker_of(s.who)
       @side_words = nil
-      attrs, temp, trans = s.attrs
+      attrs, temp, trans, args = s.attrs
       snap_old if !trans.nil? && @trans_old.nil? && blend?(trans)
       say_image(ch, s.who, attrs, temp) unless s.attrs.nil? || (attrs.empty? && temp.empty?)
       show_say(ch, text)
       start_transition(trans) unless trans.nil?
+      args.nil? || args.empty? ? true : say_waits?(args)
+    end
+
+    # A say's arguments go to the speaker: interact=False shows the line and
+    # goes on; the others are the game's or the text style's.
+    def say_waits?(args)
+      opts = Renpy::Lexer.evaluate(Renpy::PyNative.new(:arguments, { src: args }), @store)[1]
+      waits = !opts.key?("interact") || Renpy::Expr.truthy?(opts.delete("interact"))
+      opts.each_key { |k| $stderr.puts "[RENPY-PY] say: #{k}= not applied" }
+      return true if waits
+      # Not waiting first: a {nw} line's reveal_done would run the script on.
+      @waiting = false
+      finish_reveal
+      @say_stages = nil
+      @say_wait = nil
+      false
     end
 
     # The speaker's image tag takes the attributes when it is showing; the

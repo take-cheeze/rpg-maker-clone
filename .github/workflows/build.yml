@@ -147,7 +147,6 @@ jobs:
               - 'scripts/nix/**'
               - 'scripts/mrbbc/**'
               - 'scripts/checkout-submodules.bash'
-              - 'scripts/skip-quickjs-test262.bash'
               - 'scripts/skip-nfcxx-submodules.bash'
               - '.github/workflows/build.yml'
             dll_hosts:
@@ -2243,7 +2242,7 @@ jobs:
       - name: Init submodules
         env:
           SKIP_SUBMODULES: >-
-            3rd/gflags 3rd/ng-log 3rd/quickjs
+            3rd/gflags 3rd/ng-log
             3rd/effekseer 3rd/inicpp
         run: ./scripts/checkout-submodules.bash
 
@@ -2693,21 +2692,9 @@ jobs:
           RECURSIVE: 1
         run: ./scripts/checkout-submodules.bash
 
-      # The walk covers every nested .gitmodules entry, so drop quickjs-ng's
-      # test262 entry rather than clone tc39/test262.
-      - name: Skip the quickjs test262 submodule
-        run: ./scripts/skip-quickjs-test262.bash
-        env:
-          CLONE_TEST262: ${{ vars.CLONE_TEST262 }}
-
       # 3rd/nfcxx is here for the mrbbc runtime and its lowering tools; its own submodules (EDG, QBE, cproc) were left out by the checkout.
       - name: Skip 3rd/nfcxx's own submodules
         run: ./scripts/skip-nfcxx-submodules.bash
-
-      # With CLONE_TEST262=1 the submodule stays registered, so the walk needs it checked out.
-      - name: Materialize quickjs test262 submodule for the flake build
-        if: ${{ vars.CLONE_TEST262 == '1' }}
-        run: git -C 3rd/quickjs -c submodule.test262.update=checkout submodule update --init --depth 1 test262
 
       - uses: nixbuild/nix-quick-install-action@v36
       - name: Restore and cache Nix store

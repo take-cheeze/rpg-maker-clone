@@ -1,8 +1,5 @@
 // The part of QuickJS's C API that mruby-mvjs uses, over nfcast-js
-// (3rd/nfcxx/lib/ast/js): the build picks this directory in place of
-// 3rd/quickjs when the MV/MZ host is built with nfcast-js
-// (RPGMAKER_MVJS_ENGINE=nfcast), so the host sources are the same for both
-// engines.
+// (3rd/nfcxx/lib/ast/js), so the host sources stay written to that API.
 //
 // A JSValue is not reference counted underneath: nfcast-js collects at the
 // start of a run, so a heap value the host holds is pinned while it has

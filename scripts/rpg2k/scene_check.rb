@@ -397,6 +397,7 @@ require_relative 'native_stand_ins'
 load File.join(lib, 'game', 'battle.rb') # Game::Battle now lives in its own file
 load File.join(lib, 'game', 'battle_support.rb') # battle-only helpers dropped from game.rb/interpreter.rb
 load File.join(lib, 'game', 'dynrpg.rb')
+load File.join(lib, 'game', 'maniac.rb')
 load File.join(lib, 'game', 'legacy_lsd.rb')
 load File.join(lib, 'game', 'lsd_io.rb') # Game::State#to_lsd/.from_lsd, split out for wio
 load File.join(lib, 'interpreter.rb')
@@ -14122,6 +14123,136 @@ check 'Enemy Encounter scene: an all-ally skill item queues a volley on the rost
   eq BattleSkillItemScopesParty::ALL_ALLY_ID, cmd[:item_id]
 end
 
+# A use_skill-flagged weapon (type 1) invoking an enemy-scope attack
+# skill -- the equipment half of #skill_invoking_item?, where the bomb
+# checks above cover only type-9 special items. Same wiring as the bomb:
+# enemy target selection, real skill damage, free of SP. Consumption is
+# not asserted here: this stub's consume_item_use spends a copy, while a
+# real use_skill weapon is never consumed (see the logic check on it).
+class BattleUseSkillItemParty < BattleSkillItemParty
+  RUNE_ID = 6
+
+  def initialize(hurt: false)
+    super
+    @items[RUNE_ID] = 1
+  end
+
+  def db_item(id)
+    return OpenStruct.new(name: 'Rune Sword', type: Game::Actor::ITEM_WEAPON, use_skill: true, skill_id: 2) if id == RUNE_ID
+
+    super
+  end
+
+  def skill_invoking_item?(it)
+    return true if it.respond_to?(:type) && (1..5).cover?(it.type) && it.use_skill
+
+    super
+  end
+end
+
+check 'Enemy Encounter scene: a use_skill weapon routes to enemy target ' \
+      'selection and deals real damage, free of SP' do
+  ic = Game::Interpreter::Cmd
+  auto = page(trigger: 3)
+  auto.event_commands = battle_event_commands(ic)
+  scene = new_scene({ 1 => event(2, 2, auto) })
+  st = scene.instance_variable_get(:@state)
+  st.instance_variable_set(:@party, BattleUseSkillItemParty.new)
+  ui = battle_to_command(scene)
+
+  press_key(scene, RGSS::Input::DOWN) # Attack -> Skill
+  press_key(scene, RGSS::Input::DOWN) # Skill -> Defend
+  press_key(scene, RGSS::Input::DOWN) # Defend -> Item
+  press_key(scene, RGSS::Input::C)    # open the item list
+  eq :item, ui.phase
+  # Potion (id 5, row 0 col 0) -> Rune Sword (id 6, row 0 col 1)
+  press_key(scene, RGSS::Input::RIGHT)
+  press_key(scene, RGSS::Input::C)    # choose the Rune Sword
+  eq :target, ui.phase, 'a use_skill weapon prompts for an enemy, not an ally'
+
+  foe_hp = ui.foes.first.hp
+  press_key(scene, RGSS::Input::C)    # confirm the first foe -> round animates
+  eq :animate, ui.phase
+  scene.update                        # the Hero's action lands
+  eq 25, foe_hp - ui.foes.first.hp, 'the skill\'s real damage landed'
+  eq 10, ui.allies.first.mp, 'the caster\'s own MP is untouched -- the item paid, not the caster'
+  ok ui.battle.log.first[:item_id] == BattleUseSkillItemParty::RUNE_ID,
+     "the log entry carries the weapon's id"
+end
+
+# A special item invoking a Switch-type, self-scope skill: the item pays
+# (free of SP), the cast queues straight through with no target prompt,
+# and landing flips the skill's switch and consumes the item -- the same
+# deferred flip #apply_pending_switch_item gives a type-10 switch item,
+# reached here through the skill-invoking branch instead.
+class BattleSwitchSkillItemParty < BattleMagicParty
+  ALARM_ID = 8
+  ALARM_SWITCH = 42
+
+  def initialize(hurt: false)
+    super
+    @items[ALARM_ID] = 1
+  end
+
+  def db_item(id)
+    return OpenStruct.new(name: 'Alarm Scroll', type: Game::Party::ITEM_SPECIAL, skill_id: 3) if id == ALARM_ID
+
+    super
+  end
+
+  def skill_invoking_item?(it)
+    it.respond_to?(:type) && it.type == Game::Party::ITEM_SPECIAL
+  end
+
+  def db_skill(id)
+    return OpenStruct.new(name: 'Alarm', scope: 2, type: Game::Party::SKILL_SWITCH, switch_id: ALARM_SWITCH) if id == 3
+
+    super
+  end
+
+  # The base stub only splits scope 0 from everything else; this skill's
+  # scope 2 (self) needs the real Party's self arm.
+  def battle_skill_target(sk)
+    sk.scope == 2 ? :self : super
+  end
+
+  def battle_skill_command(sk, _caster, _target, free: false)
+    return { cost: free ? 0 : 5, switch_id: ALARM_SWITCH } if sk.respond_to?(:name) && sk.name == 'Alarm'
+
+    super(sk, _caster, _target, free: free)
+  end
+end
+
+check 'Enemy Encounter scene: a special item invoking a switch skill queues ' \
+      'self-scope, flips its switch and consumes the item when it lands' do
+  ic = Game::Interpreter::Cmd
+  auto = page(trigger: 3)
+  auto.event_commands = battle_event_commands(ic)
+  scene = new_scene({ 1 => event(2, 2, auto) })
+  st = scene.instance_variable_get(:@state)
+  st.instance_variable_set(:@party, BattleSwitchSkillItemParty.new)
+  ui = battle_to_command(scene)
+
+  press_key(scene, RGSS::Input::DOWN) # Attack -> Skill
+  press_key(scene, RGSS::Input::DOWN) # Skill -> Defend
+  press_key(scene, RGSS::Input::DOWN) # Defend -> Item
+  press_key(scene, RGSS::Input::C)    # open the item list
+  eq :item, ui.phase
+  press_key(scene, RGSS::Input::RIGHT) # Potion (id 5) -> Alarm Scroll (id 8)
+  press_key(scene, RGSS::Input::C)    # choose it: self-scope, no target prompt
+  eq :animate, ui.phase
+  cmd = ui.battle.allies.first.command
+  eq BattleSwitchSkillItemParty::ALARM_ID, cmd[:item_id], 'the item pays, not SP'
+  eq 0, cmd[:cost], 'free: the item took the place of the SP cost'
+  eq 1, st.party.item_count(BattleSwitchSkillItemParty::ALARM_ID), 'not spent until the action lands'
+  ok !st.switches[BattleSwitchSkillItemParty::ALARM_SWITCH], 'not flipped yet either'
+
+  scene.update                        # the Hero's action lands
+  eq 0, st.party.item_count(BattleSwitchSkillItemParty::ALARM_ID), 'one consumed when it landed'
+  ok st.switches[BattleSwitchSkillItemParty::ALARM_SWITCH], 'the skill switch is flipped'
+  eq 10, ui.allies.first.mp, 'the caster\'s own MP is untouched'
+end
+
 # A party whose second member is already KO'd, carrying a scope-1
 # 蘇生専用 (ko_only) revive item -- Game::Party#battle_item_command's
 # per-target math is covered by rpg2k_logic_check; this stub only has to
@@ -14267,6 +14398,35 @@ check 'Enemy Encounter scene: opening Skill with nothing to cast plays Buzzer, '
   RGSS::Audio.reset_se
   press_key(scene, RGSS::Input::C)
   eq :command, ui.phase, 'no skill list opens'
+  eq 'Buzzer1', RGSS::Audio.se_calls.last[0], 'Buzzer plays instead of Decision'
+end
+
+# A party holding nothing at all: Item's own empty-list Buzzer, the
+# parallel of the empty Skill list pinned just above (#open_battle_item
+# buzzes instead of opening a list with no rows).
+class BattleNoItemParty < BattleMagicParty
+  def initialize(hurt: false)
+    super
+    @items = {}
+  end
+end
+
+check 'Enemy Encounter scene: opening Item with an empty bag plays Buzzer, ' \
+      'not Decision, and never opens the list' do
+  ic = Game::Interpreter::Cmd
+  auto = page(trigger: 3)
+  auto.event_commands = battle_event_commands(ic)
+  scene = new_scene({ 1 => event(2, 2, auto) })
+  st = scene.instance_variable_get(:@state)
+  st.instance_variable_set(:@party, BattleNoItemParty.new)
+  ui = battle_to_command(scene)
+
+  press_key(scene, RGSS::Input::DOWN)   # Attack -> Skill
+  press_key(scene, RGSS::Input::DOWN)   # Skill -> Defend
+  press_key(scene, RGSS::Input::DOWN)   # Defend -> Item
+  RGSS::Audio.reset_se
+  press_key(scene, RGSS::Input::C)
+  eq :command, ui.phase, 'no item list opens'
   eq 'Buzzer1', RGSS::Audio.se_calls.last[0], 'Buzzer plays instead of Decision'
 end
 
@@ -20845,6 +21005,15 @@ check 'an item names itself with the caster, the item and the term' do
      scene.instance_variable_get(:@battle).send(:battle_action_lines,
                 { recover: true, actor: 'Hero', source: 'Potion', item_id: 3,
                   target: 'Hero', recover_hp: 30, recover_mp: 0,
+                  cured: [], target_ally: true })
+end
+
+check 'a switch item reads as just the used-it line -- it restores and cures nothing' do
+  scene, = battle_at_command
+  eq ['HeroはWhistleを使った！'],
+     scene.instance_variable_get(:@battle).send(:battle_action_lines,
+                { recover: true, actor: 'Hero', source: 'Whistle', item_id: 6,
+                  switch_id: 42, target: 'Hero', recover_hp: 0, recover_mp: 0,
                   cured: [], target_ally: true })
 end
 
@@ -30903,6 +31072,11 @@ check 'Enemy Encounter scene: moving through the command and item lists redraws 
   last = window_snapshot([ui.item_win, ui.desc_win])
   press_key(scene, RGSS::Input::B)
   assert_contents_disposed(last, 'closing the item list')
+end
+
+check 'what the Maniac Patch asks of the map is public, or its commands do nothing' do
+  hidden = RPG2k::Scene::Map.private_instance_methods(false).select { |m| m.to_s.start_with?('maniac_') }
+  eq [], hidden
 end
 
 if $failures.zero?

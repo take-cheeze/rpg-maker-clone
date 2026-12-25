@@ -27142,6 +27142,24 @@ not yet verified:
   (`expected 1, got 0`) before the fix.
 
 **Battle system (default)**
+- ✅ **Default-battle Item menu re-swept again (third pass).** A special /
+  `use_skill` item invoking a Switch-type skill was the last item shape
+  with no pin: `#battle_usable?` defers to the skill's battle occasion and
+  the free cast carries only the switch id, and the scene queues it
+  self-scope, flips the switch and consumes the item on land. Also pinned
+  a switch item's used-it-only battle message. No behaviour change.
+- ✅ **Default-battle Item menu re-swept (2026-12-25).** The follow-up
+  closes the gaps the first sweep left: `#battle_usable?`'s held-copy
+  gate, the battle-occasion switch item's positive case, and special /
+  `use_skill` items whose `skill_id` names no skill row; model pins for
+  `#skill_invoking_item?` by type (only type 9, or types 1-5 flagged
+  `use_skill`); the raw recovery `#battle_item_command` reports for a
+  non-`ko_only` item on a downed target (pinned as deliberately
+  unchanged, the was-dead guards deciding what lands); and scene pins
+  for the empty-bag Buzzer and a `use_skill` weapon routing through
+  enemy target selection. No behaviour change; the stale comment
+  claiming medicines are gated on `occasion_battle` (they are gated on
+  `occasion_field1`) is corrected.
 - ✅ **Default-battle Item menu swept end to end (2026-12-23).** The
   cycle-#246 follow-up's open item (d) — `Game::Party#battle_items` /
   `#battle_skills` sorting by id and `#battle_items` dropping equipment —
@@ -27171,6 +27189,7 @@ not yet verified:
 - ✅ **Enemy basic actions swept (2026-12-24)** — dual attack, defend, observe, charge, self-destruct, escape, nothing, and transformation (including HP/SP carry-over, attribute-rank reseeding, and unknown-enemy degradation) were all already coherent and pinned; the sweep only adds a pin for a transformation adopting the new form's action pattern. No behaviour change.
 - ✅ **Battle messages swept (2026-12-24)** — `Game::States::BattleText` (action/damage/dodge/critical/skill-start/failure/item-start/recovery/absorbed lines, side-keyed predicates and particles, attacker-keyed critical) was already coherent and pinned; the sweep only adds pins for `parameter_change` (sign-keyed predicate, zero-delta silence) and `attribute_shift` (direction-only, no magnitude). No behaviour change.
 - ✅ **Battle writeback swept (2026-12-24)** — `Game::Battle#apply_to_party` (HP/MP write-back, state survival, ATB carry-over, combo clearing) and `Troop` reward totals/drops were already coherent and pinned; the sweep only adds pins for MP clamping to the actor max on write-back and a nil snapshot MP leaving the actor untouched. No behaviour change.
+- ✅ **Auto-battle / forced-AI swept (2026-12-24)** — `choose_auto_battle_command`, skill/attack ranking, and scope queueing (including revive volleys and `last_skill_id` memory) were already coherent and pinned; the sweep only adds a pin for auto-battle queueing a skip when no living enemy ranks above zero. No behaviour change.
 - ✅ **Damage & state application swept (2026-12-23)** — skill effect/defence terms, attack/skill hit formulas, stat-mod and attribute-shift caps, infliction/cure rolls and revival handling were all already coherent and pinned; the sweep only adds two pins for the nil-target probe (`#enemy_skill_ready?`'s flat hit rate, no defence term) and `skill_variance`'s default of 4 when a row carries no variance field. No behaviour change.
 - ✅ **Turn order, charge and ATB gauge swept (2026-12-23)** — agility-roll ordering, preemptive boosts, and enemy charge were already coherent and pinned; the sweep only adds model-level pins for the gauge machinery itself (`#advance_gauges` shares by agility sum and only in battle_type 2, `#pop_ready` resets the popped gauge, `#begin_gauge_turn` primes a single-battler queue without touching the global round counter), which previously had scene-level flow checks only. No behaviour change.
 - ✅ **Battle pages swept (2026-12-23)** — page conditions (`check_turns`, HP windows, the RPG2003-only turn/command/fatigue gates), `select_all` running every matching page, and the scene's run-once / empty-page handling were all already coherent and pinned; the sweep only adds a pin for the `hp_within?` and nil-multiple `check_turns` guards. No behaviour change.

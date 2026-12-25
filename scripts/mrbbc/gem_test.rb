@@ -11,7 +11,7 @@
 #
 #   ruby scripts/mrbbc/gem_test.rb DESKTOP_DIR OUT_DIR [--lib LIB]... [--xp-tools DIR] [GEM...]
 #
-# DESKTOP_DIR is desktop.rb's BUILD_DIR. LIB: a library the natives call (QuickJS, uni-algo, GLES), linked after the
+# DESKTOP_DIR is desktop.rb's BUILD_DIR. LIB: a library the natives call (uni-algo, GLES), linked after the
 # archive. DIR: desktop.rb's RPGMAKER_XP_TOOLS (DESKTOP_DIR/xp-tools by default). GEM defaults to every gem below. A
 # test the runtime cannot pass yet is listed in scripts/mrbbc/test/known_failures.txt: the run fails on any other
 # failure, and on a listed test that passes.
@@ -68,7 +68,7 @@ WORLDS = {
   'mruby-rpgu2u' => rgss + gem_rb('mruby-rpgu2u', *%w[json data runtime]),
   'mruby-wolf' => rgss + gem_rb('mruby-wolf', *%w[wolf data_wolf data vars save_data interpreter runtime]),
   'mruby-renpy' => rgss + gem_rb('mruby-renpy', *%w[script atl expr archive rpyc runtime transition screen style
-                                                  controls audio image pylib]) +
+                                                  controls audio image statement pylib]) +
     [File.join(ROOT, 'mruby-renpy/mrblib_mrbbc/native_py_off.rb')]
 }.freeze
 XP_GEMS = %w[mruby-rpgxp mruby-rpgvx].freeze
