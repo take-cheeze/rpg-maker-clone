@@ -2235,8 +2235,7 @@ class Tyrano
 
   # True once a Tyrano game can boot on the shared JS host: the quickjs-ng
   # runtime plus the limited jQuery/DOM shim above is enough for the engine to
-  # parse its config and first scenario. On-screen presentation and audio are
-  # still being brought up (M3/M4), so a booted game may not yet draw.
+  # parse its config and first scenario, present frames and bridge input/audio.
   def self.runtime_available?
     js_available?
   end
@@ -2586,13 +2585,12 @@ class Tyrano
     nil
   end
 
-  # Report the pending runtime once. Emscripten drives main_loop every frame, so
-  # without the guard this would print on each one.
+  # Report once when the embedded JS runtime is absent. Emscripten drives
+  # main_loop every frame, so without the guard this would print on each one.
   def warn_runtime_pending
     return if @warned_runtime_pending
     @warned_runtime_pending = true
-    $stderr.puts "[Tyrano] TyranoScript support is under construction: the " \
-                 "embedded JavaScript runtime (quickjs-ng) is not built into " \
-                 "this binary yet."
+    $stderr.puts "[Tyrano] TyranoScript cannot run: the embedded JavaScript " \
+                 "runtime (quickjs-ng) is not built into this binary."
   end
 end

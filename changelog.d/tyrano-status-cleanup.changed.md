@@ -1,0 +1,1 @@
+- **Tyrano (mvjs)**: refresh stale "under construction / frame pump pending" status messages and comments to match the current boot, presentation, input and audio bridge behavior.

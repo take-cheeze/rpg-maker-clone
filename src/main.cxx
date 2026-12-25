@@ -1253,8 +1253,9 @@ static int rpg_start_game_impl(void) {
       break;
     case GameKind::kTyrano: {
       // TyranoScript: a JavaScript visual novel (tyrano/tyrano.js +
-      // index.html). Shares MV's embedded QuickJS host; the host shims and
-      // frame pump are still pending (M3/M4), see mruby-mvjs/mrblib/tyrano.rb.
+      // index.html). Shares MV's embedded QuickJS host (jQuery/DOM shim,
+      // frame pump, presentation and input/audio bridge); game/plugin
+      // compatibility is still being brought up.
       error_dump_set_context("project", "TyranoScript (tyrano/tyrano.js)");
       const mrb_value dir = mrb_str_new_cstr(M, game_dir_path.string().c_str());
       game_obj = mrb_obj_new(M, mrb_class_get(M, "Tyrano"), 1, &dir);
@@ -2277,8 +2278,9 @@ int main(int argc, char** argv) {
       break;
     case GameKind::kTyrano: {
       // TyranoScript: a JavaScript visual novel (tyrano/tyrano.js +
-      // index.html). Shares MV's embedded QuickJS host; the host shims and
-      // frame pump are still pending (M3/M4), see mruby-mvjs/mrblib/tyrano.rb.
+      // index.html). Shares MV's embedded QuickJS host (jQuery/DOM shim,
+      // frame pump, presentation and input/audio bridge); game/plugin
+      // compatibility is still being brought up.
       error_dump_set_context("project", "TyranoScript (tyrano/tyrano.js)");
       const mrb_value dir = mrb_str_new_cstr(M, game_dir_path.string().c_str());
       game_obj = mrb_obj_new(M, mrb_class_get(M, "Tyrano"), 1, &dir);
