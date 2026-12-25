@@ -295,7 +295,10 @@ module Renpy
       group = []
       @stmts.each_with_index do |s, i|
         label = close_tl_group(group, label, taken) if !group.empty? && s.indent != @stmts[group[0]].indent
-        if s.kind == :say
+        if s.kind == :say && s.who.nil? && menu_caption?(i)
+          # A menu's bare caption is no say: its translation is a string.
+          close_tl_group(group, label, taken)
+        elsif s.kind == :say
           group.push(i)
           close_tl_group(group, label, taken)
         elsif s.kind == :voice
@@ -1412,7 +1415,8 @@ module Renpy
     m = s.match(/\A([A-Za-z_][\w.]*)\s*\((.*)\)\z/m)
     if !m.nil? && m[1] == "Movie"
       # [:movie, file, the still shown where it cannot play (or nil),
-      # {"loop", "size", "mask" (a second file, or true for side_mask)}];
+      # {"loop", "size", "mask" (a second file, or true for side_mask),
+      # "channel"}];
       # PlayScene#movie_bitmap opens it.
       _, kw = transition_args(m[2])
       still = [kw["image"], kw["start_image"]].find { |v| !v.nil? && v != "None" }
@@ -1421,7 +1425,8 @@ module Renpy
       return still || [:unsupported, "Movie"] if play.nil?
       size = Expr.value(kw["size"] || "None", {})
       return [:movie, play, still, { "loop" => kw["loop"] != "False", "size" => int_pair?(size) ? size : nil,
-                                     "mask" => kw["side_mask"] == "True" ? true : literal_of(kw["mask"].to_s) }]
+                                     "mask" => kw["side_mask"] == "True" ? true : literal_of(kw["mask"].to_s),
+                                     "channel" => literal_of(kw["channel"].to_s) }]
     end
     unless m.nil?
       spec = IMAGE_CALLS.include?(m[1]) ? call_spec(project, m[1], split_args(m[2]), depth) : nil

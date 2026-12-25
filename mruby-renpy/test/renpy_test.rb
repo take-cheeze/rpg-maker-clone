@@ -1402,12 +1402,17 @@ assert "Renpy::Script names each say as Ren'Py's translation files do" do
   assert_equal "d41d8cd98f00b204e9800998ecf8427e", Renpy.md5_hex("")
   assert_equal "9e107d9d372bb6826bd81d3542a419d6", Renpy.md5_hex("The quick brown fox jumps over the lazy dog")
   src = "\"before\"\nlabel start:\n    e \"Hello, world.\"\n    e \"Hello, world.\"\n    voice \"a.ogg\"\n" \
-        "    e happy \"Second\" id mine\n    menu:\n        \"Pick\"\n        \"A\":\n            pass\n" \
+        "    e happy \"Second\" id mine\n    menu:\n        e \"Pick\"\n        \"A\":\n            pass\n" \
+        "    menu:\n        \"Bare caption\"\n        \"B\":\n            pass\n" \
         "label _hidden:\n    e \"Hello, world.\"\n"
   sc = Renpy::Script.parse(src)
   ids = sc.stmts.map { |s| s.tl }.compact
-  assert_equal [["bcb26d04", 1], ["start_558d6c23", 1], ["start_558d6c23_1", 1], ["mine", 2], ["start_33289a02", 1],
+  assert_equal [["bcb26d04", 1], ["start_558d6c23", 1], ["start_558d6c23_1", 1], ["mine", 2], ["start_86d9626c", 1],
                 ["start_558d6c23_2", 1]], ids
+  # Two lines of Ren'Py's own the_question, as its translation files name them.
+  real = Renpy::Script.parse("label start:\n    \"It's a question that I've been meaning to ask a certain someone.\"\n" \
+                             "    \"I've had a lot of other thoughts on my mind...thoughts that culminate in a question.\"\n")
+  assert_equal %w[start_5aee3489 start_622654e3], real.stmts.map { |s| s.tl }.compact.map(&:first)
   say = Renpy::Stmt.new(:say, 0, "a  \"b\"\nc", "e")
   say.attrs = [["happy"], ["sad"], "dissolve", "x = 1"]
   assert_equal 'e happy @ sad "a \\ \\"b\\"\\nc" nointeract (x=1) with dissolve', Renpy.tl_code(say, true)
@@ -1571,7 +1576,7 @@ assert "Renpy.image_spec reads Solid, Composite, Transform and im images" do
   assert_equal [:transform, file, { "zoom" => 0.5, "rotate" => 45.0 }, ["blur"]], Renpy.image_spec(pr, "small")
   assert_equal [:scale, file, 10, 20], Renpy.image_spec(pr, "sc")
   assert_equal [:flip, file, true, false], Renpy.image_spec(pr, "fl")
-  assert_equal [:movie, "x.webm", nil, { "loop" => true, "size" => nil, "mask" => nil }], Renpy.image_spec(pr, "mov")
+  assert_equal [:movie, "x.webm", nil, { "loop" => true, "size" => nil, "mask" => nil, "channel" => nil }], Renpy.image_spec(pr, "mov")
   assert_nil Renpy.image_unsupported(Renpy.image_spec(pr, "mov"))
   assert_equal "image reference loop", Renpy.image_unsupported(Renpy.image_spec(pr, "loop"))
   assert_equal "Movie", Renpy.image_unsupported(Renpy.image_spec(pr, "bad"))

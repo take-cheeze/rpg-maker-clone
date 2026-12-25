@@ -5304,11 +5304,11 @@ Dir.mktmpdir do |tmp|
         voice "b.ogg"
         e "Deuxieme."
         e "Et encore."
-    translate french #{id.call(['"Pick one" nointeract'])}:
-        "Choisissez"
     translate french strings:
         old "Yes"
         new "Oui"
+        old "Pick one"
+        new "Choisissez"
         old "Eileen"
         new "Eliane"
     translate french python:
