@@ -583,7 +583,9 @@ assert 'Maniac Patch: loops, expressions, text and arrays' do
 end
 
 assert 'Maniac Patch: regular expressions, a rewritten map and the count of a loop' do
-  state = Game::State.new(Struct.new(:actors, :roster).new([], {}), 1, 0, 0)
+  party = Struct.new(:actors, :roster).new([], {})
+  def party.rpg2003?; true end
+  state = Game::State.new(party, 1, 0, 0)
   map = Game::Map.new(1, Struct.new(:width, :height, :chipset_id, :lower_layer, :upper_layer)
                            .new(5, 5, 1, Array.new(25, 5000), Array.new(25, 10_000)))
   scene = Object.new
