@@ -2810,7 +2810,6 @@ class MZ
                  "walks the map, presents frames on-screen and takes input " \
                  "(M6.3), but this build/run has no usable WebGL context (or " \
                  "the boot did not reach a scene), so there is nothing to " \
-                 "present. The engine/host/IO/input layers are shared with MV. " \
-                 "See docs/adr/0004-javascript-maker-mv-quickjs.md (M6)."
+                 "present. The engine/host/IO/input layers are shared with MV."
   end
 end
