@@ -1122,8 +1122,10 @@
   on the SE channel, its alpha from `mask=`, `side_mask=True` or the WebM's own alpha plane) and
   `renpy.movie_cutscene(file, delay, loops)`, full screen with its sound,
   ended by confirm. A file inside an archive is copied under `save/` first;
-  `channel=` is not read. Every other build, and a file that does not
-  decode, shows the Movie's `image` or `start_image`, or logs it. A shown
+  `channel=` is not read. The browser page plays WebM, MP4 and Ogg Theora
+  through the browser's own `<video>`, with its sound. Every other build,
+  and a file that does not decode, shows the Movie's `image` or
+  `start_image`, or logs it. A shown
   displayable object (`show
   expression Widget()`) comes back from a save or rollback with its
   attributes.
