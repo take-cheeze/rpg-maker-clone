@@ -20,9 +20,8 @@ class NScripter
     $stderr.puts "[NSCR-SCRIPT] lines=#{@script.lines.size} labels=#{@script.labels.size} " \
                  "screen=#{@script.width}x#{@script.height}"
     @interp = NScr::Interpreter.new(@script, @dir)
-    assets = archives.empty? ? nil : NScr::Assets.new(archives)
-    RGSS.asset_archive = assets
-    @screen = Screen.new(@dir, assets, @script.width, @script.height, @interp.font_height)
+    RGSS.asset_archive = NScr::Assets.new(archives) unless archives.empty?
+    @screen = Screen.new(@dir, @script.width, @script.height, @interp.font_height)
     @auto = defined?(NSCR_AUTO_TEST) && NSCR_AUTO_TEST
     @frames = 0
     @wait = nil
@@ -144,9 +143,8 @@ class NScripter
     SELECT_ON = "#ffffff"
     SELECT_OFF = "#a0a0a0"
 
-    def initialize(dir, assets, width, height, font_height)
+    def initialize(dir, width, height, font_height)
       @dir = dir
-      @assets = assets
       @w = width
       @h = height
       @viewport = RGSS::Viewport.new(0, 0, width, height)
@@ -401,28 +399,14 @@ class NScripter
       end
       cells = 1 if cells < 1
       mode = Screen.trans_mode(tag, @transmode, file) if mode.nil?
-      pixels = bmp_pixels(file)
-      if pixels.nil?
-        image = RGSS::Bitmap.new(asset_path(file))
-        return image if mode == "copy" && cells == 1
-        pixels = [image.width, image.height, RGSS.bitmap_rgba(image)]
-        image.dispose
-      end
-      Screen.cut_out(pixels[0], pixels[1], pixels[2], mode, cells)
+      image = RGSS::Bitmap.new(asset_path(file))
+      return image if mode == "copy" && cells == 1
+      out = Screen.cut_out(image.width, image.height, RGSS.bitmap_rgba(image), mode, cells)
+      image.dispose
+      out
     rescue RGSS::Bitmap::LoadError, NScr::Error => e
       $stderr.puts "[NSCR] #{what}: #{spec.inspect} failed to load: #{e.message}"
       nil
-    end
-
-    # [width, height, RGBA bytes] when the file, loose or archived, is a BMP.
-    def bmp_pixels(file)
-      path = NScr.find_file(@dir, file)
-      bytes = if !path.nil?
-                File.open(path, "rb") { |f| f.read }
-              elsif !@assets.nil?
-                @assets.read(file)
-              end
-      bytes.nil? || !NScr::Bmp.bmp?(bytes) ? nil : NScr::Bmp.decode(bytes)
     end
 
     def self.trans_mode(tag, default, file)

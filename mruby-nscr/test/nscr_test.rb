@@ -277,13 +277,3 @@ end
 assert "NScr.cell_width counts half-width katakana as one cell" do
   assert_equal [1, 2, 1], [NScr.cell_width("a"), NScr.cell_width("あ"), NScr.cell_width("ｱ")]
 end
-
-assert "NScr::Bmp.decode reads a bottom-up 24-bit bitmap as RGBA, top row first" do
-  header = [0x42, 0x4d, 70, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0, 40, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 1, 0, 24, 0] + [0] * 24
-  # bottom row first, B G R, each row padded to 8 bytes
-  rows = [3, 2, 1, 6, 5, 4, 0, 0, 30, 20, 10, 60, 50, 40, 0, 0]
-  w, h, px = NScr::Bmp.decode((header + rows).pack("C*"))
-  assert_equal [2, 2], [w, h]
-  assert_equal [10, 20, 30, 255, 40, 50, 60, 255, 1, 2, 3, 255, 4, 5, 6, 255], px.bytes
-  assert_raise(NScr::Error) { NScr::Bmp.decode("BM" + "\0" * 60) }
-end
