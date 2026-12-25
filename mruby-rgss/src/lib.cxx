@@ -5749,7 +5749,11 @@ FontAttr read_font(mrb_state* M, V self) {
 #if !defined(WIO_TERMINAL)
   std::string name;
 #endif
-  const V fv = mrb_iv_get(M, self, MRB_IVSYM(font));
+  V fv = mrb_iv_get(M, self, MRB_IVSYM(font));
+  // Nothing asked for the bitmap's font yet: Bitmap#font makes it, from
+  // Font.default_*.
+  if (mrb_nil_p(fv) && mrb_respond_to(M, self, MRB_SYM(font)))
+    fv = mrb_funcall_id(M, self, MRB_SYM(font), 0);
   if (!mrb_nil_p(fv)) {
     // Font's attributes are read from their ivars (attr_accessor-backed): an
     // override of a reader is not consulted.
