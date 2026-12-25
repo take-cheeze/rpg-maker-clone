@@ -398,6 +398,7 @@ load File.join(lib, 'game', 'battle.rb') # Game::Battle now lives in its own fil
 load File.join(lib, 'game', 'battle_support.rb') # battle-only helpers dropped from game.rb/interpreter.rb
 load File.join(lib, 'game', 'dynrpg.rb')
 load File.join(lib, 'game', 'maniac.rb')
+load File.join(lib, 'game', 'maniac_regexp.rb')
 load File.join(lib, 'game', 'legacy_lsd.rb')
 load File.join(lib, 'game', 'lsd_io.rb') # Game::State#to_lsd/.from_lsd, split out for wio
 load File.join(lib, 'interpreter.rb')

@@ -19,7 +19,8 @@ ROOT = WioWorldStrip::ROOT
 GEMS = WioWorldStrip::PASSES.values.flat_map { |_, gems, _| gems }.uniq
 
 # The wio world has maniac_off.rb in place of these files (scripts/wio/mrbbc_mruby.bash).
-MANIAC_RBS = %w[game/maniac.rb scene/battle_maniac.rb scene/map_maniac.rb].map { |f| "#{ROOT}/mruby-rpg2k/mrblib/#{f}" }
+MANIAC_RBS = %w[game/maniac.rb game/maniac_regexp.rb scene/battle_maniac.rb scene/map_maniac.rb]
+             .map { |f| "#{ROOT}/mruby-rpg2k/mrblib/#{f}" }
 MANIAC_OFF_RB = "#{ROOT}/mruby-rpg2k/mrblib_limited/maniac_off.rb"
 
 failures = []
