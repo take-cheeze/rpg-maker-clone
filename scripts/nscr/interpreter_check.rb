@@ -17,7 +17,7 @@ module LCF
   end
 end
 
-%w[nscr archive bmp interpreter].each { |f| load File.join(root, 'mruby-nscr/mrblib', "#{f}.rb") }
+%w[nscr archive interpreter].each { |f| load File.join(root, 'mruby-nscr/mrblib', "#{f}.rb") }
 
 $failures = []
 $asserts = 0

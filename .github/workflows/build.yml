@@ -2828,7 +2828,7 @@ jobs:
       # An explicit /preview should get a reply, not just a 👀.
       - name: Report the missing setup on the PR
         if: steps.creds.outputs.configured != 'true'
-        uses: marocchino/sticky-pull-request-comment@v3
+        uses: marocchino/sticky-pull-request-comment@v4
         with:
           header: cloudflare-preview
           number: ${{ github.event.issue.number }}
@@ -2881,7 +2881,7 @@ jobs:
             --commit-dirty=true
       - name: Comment preview URL on the PR
         if: ${{ steps.cf.outputs.deployment-url != '' }}
-        uses: marocchino/sticky-pull-request-comment@v3
+        uses: marocchino/sticky-pull-request-comment@v4
         with:
           header: cloudflare-preview
           number: ${{ github.event.issue.number }}
