@@ -39,7 +39,7 @@ Some choices worth knowing:
 - **`component:runtime-mruby` is the gem layout of the mruby-style runtime** (`mrbgem.rake`,
   mruby/CRuby divergence). Ruby code that implements a *game*
   belongs to whatever it implements — `component:events`, `component:scenes`, …
-- **`component:runtime-js` is the QuickJS host** for MV/MZ: the bindings,
+- **`component:runtime-js` is the JavaScript host** for MV/MZ: the bindings,
   canvas and WebGL under `mruby-mvjs/src`. The corescript-facing Ruby
   (`mv.rb`, `mz.rb`) is `engine:mv` / `engine:mz` work.
 

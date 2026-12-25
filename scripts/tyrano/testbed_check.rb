@@ -8,7 +8,7 @@
 #
 # This is a PROBE / ADAPTER / NULL HOST only. It does not vendor, load or execute
 # tyrano.js, it runs no JavaScript and it never shells out to node (node is not
-# a CI dependency; the real JS hosts are the mruby-mvjs quickjs-ng native/wasm
+# a CI dependency; the real JS hosts are the mruby-mvjs nfcast-js native/wasm
 # extension and the scripts/wasm + serve.rb + cors-proxy browser host -- see
 # tyrano_probe.rb's reuse map). It is the same probe-driven, error-collecting
 # philosophy as scripts/kag/testbed_check.rb and scripts/mv/testbed_check.rb.

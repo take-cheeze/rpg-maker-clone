@@ -287,7 +287,6 @@
           - "mruby-mvjs/test/host_test.rb"
           - "mruby-mvjs/test/gl_test.rb"
           - "mruby-mvjs/test/canvas_test.rb"
-          - "scripts/skip-quickjs-test262.bash"
 
 "component:data":
   - changed-files:

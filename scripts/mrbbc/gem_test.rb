@@ -11,7 +11,7 @@
 #
 #   ruby scripts/mrbbc/gem_test.rb DESKTOP_DIR OUT_DIR [--lib LIB]... [--xp-tools DIR] [GEM...]
 #
-# DESKTOP_DIR is desktop.rb's BUILD_DIR. LIB: a library the natives call (QuickJS, uni-algo, GLES), linked after the
+# DESKTOP_DIR is desktop.rb's BUILD_DIR. LIB: a library the natives call (uni-algo, GLES), linked after the
 # archive. DIR: desktop.rb's RPGMAKER_XP_TOOLS (DESKTOP_DIR/xp-tools by default). GEM defaults to every gem below. A
 # test the runtime cannot pass yet is listed in scripts/mrbbc/test/known_failures.txt: the run fails on any other
 # failure, and on a listed test that passes.

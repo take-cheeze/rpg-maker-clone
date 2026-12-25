@@ -1,6 +1,6 @@
 # TyranoScript
 
-`mruby-mvjs` runs TyranoScript games: the game's own `index.html`, engine, jQuery and plugins, on QuickJS. TyranoScript
+`mruby-mvjs` runs TyranoScript games: the game's own `index.html`, engine, jQuery and plugins, on nfcast-js. TyranoScript
 draws with HTML and CSS, so what the engine needs is a small browser page:
 
 - `mrblib/tyrano_dom.rb`: elements, events, the HTML parser, style and script elements, images, requests for the game's files.

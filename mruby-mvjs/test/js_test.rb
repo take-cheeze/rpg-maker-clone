@@ -1,5 +1,5 @@
 # Tests for the embedded JavaScript engine (MV::JS, milestone M2). These run in
-# the full test binary, where the gem's C++ (quickjs-ng) is compiled in, and
+# the full test binary, where the gem's C++ (nfcast-js) is compiled in, and
 # prove JavaScript can be evaluated and its scalar results marshalled to mruby.
 
 assert 'MV::JS.eval evaluates arithmetic to an Integer' do

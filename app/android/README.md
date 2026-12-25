@@ -15,7 +15,7 @@ so there is one build description, not a fork of it.
 This produces a real, installable debug APK (verified with `aapt dump
 badging` and `unzip -l`) that packages `libSDL2.so`, `libSDL2_mixer.so` and
 `librpg_maker_clone.so` (mruby, gflags, ng-log, uni-algo and
-quickjs-ng all linked statically into the latter). It has been built,
+nfcast-js all linked statically into the latter). It has been built,
 installed and run on a real device (`C330`, `arm64-v8a`): Nepheshel (the
 RPG2000 test bed) boots to its title screen, renders through mruby-rgss's
 software compositor into an SDL texture, and plays — title menu, opening
@@ -213,7 +213,7 @@ Two CI jobs cover this port (`.github/workflows/build.yml`):
 
 ## Not yet wired (later slices)
 
-- **RPG Maker MV/MZ (the WebGL/quickjs-ng maker).** `mruby-mvjs/src/mvgl.cxx`
+- **RPG Maker MV/MZ (the WebGL/nfcast-js maker).** `mruby-mvjs/src/mvgl.cxx`
   compiles to its inert-stub fallback on Android — its desktop/Mesa-oriented
   EGL surfaceless path calls a symbol (`eglGetPlatformDisplay`) Android's
   `libEGL.so` does not export. RPG2000/2003, XP and VX/VX Ace are unaffected.

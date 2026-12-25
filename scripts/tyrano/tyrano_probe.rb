@@ -24,7 +24,7 @@
 #     localStorage. This CRuby probe never shells out to node.
 #
 #   * Headless QuickJS / mruby-mvjs (native or wasm, deeper follow-up): the
-#     mruby-mvjs gem embeds quickjs-ng (vendored at 3rd/quickjs; see
+#     mruby-mvjs gem embeds nfcast-js (3rd/nfcxx/lib/ast/js; see
 #     mruby-mvjs/mrbgem.rake and the JSContext/install_* bridge in
 #     mruby-mvjs/src/mvhost.hxx), with mv_resolve_path asset rooting and
 #     mruby-io-backed storage. A Tyrano QuickJS host would mirror that bridge.

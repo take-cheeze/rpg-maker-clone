@@ -2,7 +2,7 @@
 #
 # MZ is the JavaScript maker family's newer member: like MV it is a *JavaScript*
 # application with a `data/*.json` database, and it runs on the same embedded
-# quickjs-ng host, host-global shims and IO/input bridges that MV already uses
+# nfcast-js host, host-global shims and IO/input bridges that MV already uses
 # Two things
 # set it apart:
 #
@@ -557,7 +557,7 @@ class MZ
     #     `<script>`-injection loader; the host drives the load order directly
     #     (see #boot_probe) rather than eval the loader, just as the MV side
     #     bypasses the `<script>` tags `window.onload` would inject.
-    #   * `js/libs/vorbisdecoder.js` — gated on `WebAssembly`, which the quickjs
+    #   * `js/libs/vorbisdecoder.js` — gated on `WebAssembly`, which the JavaScript
     #     host does not provide, and used only to decode Ogg audio; evaluating
     #     it throws `ReferenceError: WebAssembly is not defined`, and audio
     #     rides the shared RGSS::Audio bridge instead, so skipping it does not
@@ -2691,7 +2691,7 @@ class MZ
     JS
   end
 
-  # Drive the shared quickjs host through the real MZ engine and boot it. With
+  # Drive the shared JavaScript host through the real MZ engine and boot it. With
   # the WebGL backend built (M6.3), `SceneManager.run(Scene_Boot)` gets past the
   # `Utils.canUseWebGL()` guard that used to be the wall (M6.2): `Graphics`
   # creates the PIXI renderer on the native surfaceless-EGL GLES2 context and
