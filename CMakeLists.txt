@@ -564,7 +564,7 @@ if(EMSCRIPTEN)
                                                                   "index")
   # Browser-only shim exporting Module._rgss_wasm_key, used by the on-screen
   # keypad in the shell page below to feed RGSS::Input.
-  target_sources(${PROJECT_NAME} PRIVATE src/wasm_keypad.cxx)
+  target_sources(${PROJECT_NAME} PRIVATE src/wasm_keypad.cxx src/wasm_video.cxx)
   target_link_options(
     ${PROJECT_NAME}
     PRIVATE
