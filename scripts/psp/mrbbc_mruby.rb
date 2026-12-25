@@ -2,8 +2,9 @@
 # frozen_string_literal: true
 
 # The PSP's libmruby on nfcxx's mrbbc runtime instead of the mruby VM (app/psp's RPG2K_PSP_MRBBC): the RPG2000/2003
-# closed world lowered for ILP32 (--value=4 --pointer=4) and emitted as C, the runtime, its mruby C API layer
-# (mruby_compat) and the native gems, all cross-compiled with psp-gcc. XP / VX need nfcast-rb's run-time loader, which
+# closed world lowered for ILP32 (--value=4 --pointer=4) and compiled by nfcxx's own code generator for the PSP
+# (tools/pathb-cg's mips_psp, 3rd/nfcxx/docs/notes/pathb-psp.md; PSP_WORLD_BACKEND=c emits C for psp-gcc instead, as
+# before), the runtime, its mruby C API layer (mruby_compat) and the native gems, cross-compiled with psp-gcc. XP / VX need nfcast-rb's run-time loader, which
 # the PSP cannot host, so only RPG2k is in the world (app/psp/main.cxx reports the others as unsupported).
 #
 #   ruby scripts/psp/mrbbc_mruby.rb BUILD_DIR
@@ -60,8 +61,12 @@ name_re = /"((?:[^"\\]|\\.)*)"/
 define_method = /mrb_define_(?:method|class_method|module_function|private_method|singleton_method)/
 symbol_arg = /(MRB_(?:OPSYM|SYM(?:_[QBE])?))\(\s*(\w+)\s*\)/
 natives = Set.new
-gem_srcs.each do |path|
-  src = File.read(path)
+# a header may define natives too (mruby-rgss/src/plugin_host.hxx), as scripts/mrbbc/desktop.rb reads them: a name the
+# lowering is not told of is refused
+native_headers = %w[3rd/mruby-stringio 3rd/mruby-marshal mruby-lcf mruby-rpg2k mruby-rgss]
+                 .flat_map { |dir| Dir["#{ROOT}/#{dir}/src/*.{h,hpp,hxx}"] }.sort
+(gem_srcs + native_headers).each do |path|
+  src = File.binread(path) # (bytes: a source's encoding is not the locale's)
   src.scan(/(?:MRB_MT_ENTRY|#{define_method}_(?:id|raw))\s*\([^;]*?,\s*#{symbol_arg}/) do |macro, id|
     natives << symbols.fetch("#{macro}__#{id}")
   end
@@ -91,8 +96,21 @@ size = %w[--no-ic --no-ver-loops --no-ver-regions --no-enter-inline --no-rt-dire
 # --sym-names: see scripts/mrbbc/desktop.rb
 ir = run!(lower, '--value=4', '--pointer=4', '--sym-names', *size, "--native-methods=#{natives_txt}", File.join(work, 'world.mrb'))
 File.write(File.join(work, 'world.ir'), ir)
-File.write(File.join(work, 'world.c'), run!(RbConfig.ruby, File.join(NFCXX, 'scripts/pathb-c-emit.rb'),
-                                            File.join(work, 'world.ir')))
+backend = ENV.fetch('PSP_WORLD_BACKEND', 'pathb')
+abort "PSP_WORLD_BACKEND is pathb or c, not #{backend}" unless %w[pathb c].include?(backend)
+if backend == 'c'
+  world = File.join(work, 'world.c')
+  File.write(world, run!(RbConfig.ruby, File.join(NFCXX, 'scripts/pathb-c-emit.rb'), File.join(work, 'world.ir')))
+else
+  # nfcxx's code generator, built by the host's C++ compiler at its first use. As large as psp-gcc -Os's code
+  # (3,738,457 bytes loaded against 3,745,309). The converter walks the world's largest functions by recursion: it needs
+  # all the stack it may have.
+  world = File.join(work, 'world.s')
+  run!({ 'CXX' => ENV.fetch('HOST_CXX', 'c++') }, RbConfig.ruby, File.join(NFCXX, 'scripts/pathb-cg.rb'), '--quiet')
+  stack = Process.getrlimit(Process::RLIMIT_STACK)[1]
+  run!({ 'RUBY_THREAD_VM_STACK_SIZE' => (1 << 30).to_s }, RbConfig.ruby, File.join(NFCXX, 'scripts/pathb-ssa-build'),
+       '--no-unwind', '--target=mips_psp', '-o', world, File.join(work, 'world.ir'), rlimit_stack: [stack, stack])
+end
 
 # 3. Cross-compile.
 run!({ 'cp932_table' => ENV.fetch('cp932_table', File.join(ROOT, 'data/unicode-mappings/bestfit932.txt')) },
@@ -167,7 +185,8 @@ end
 add.call(cc, '-std=gnu99', File.join(RT, 'mrbrt.c'),
          ['-w', '-O2', '-DMRBBC_LOOKUP_CACHE=4096', '-DMRBBC_CONST_CACHE=4096', '-DMRBBC_SEND_CACHE=1024', *rt_flags])
 add.call(cc, '-std=gnu99', File.join(RT, 'mrbrt_posix.c'), ['-w', "-I#{RT}"])
-add.call(cc, '-std=gnu99', File.join(work, 'world.c'), ['-w', "-I#{RT}"])
+# (-O2 is for the assembler here: it fills the delay slots)
+add.call(cc, '-std=gnu99', world, backend == 'c' ? ['-w', "-I#{RT}"] : ['-O2'])
 failures = []
 queue = Queue.new
 jobs.each { |j| queue << j }
