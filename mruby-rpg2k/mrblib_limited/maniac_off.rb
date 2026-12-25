@@ -69,6 +69,12 @@ module Game
 
   class Interpreter
     def maniac_command(cmd); cmd end
+
+    def maniac_loops?; false end
+
+    def maniac_saved_loops(_depth, _list, _index); end
+
+    def maniac_restore_loops(_depth, _list, _index, _saved); end
   end
 end
 
@@ -83,3 +89,8 @@ class RPG2k
     end
   end
 end
+
+# Launch options that only the desktop program takes, fixed here so that this build compiles nothing for them.
+RPG2K_MAP_EDITOR = false
+RPG2K_CHIPSET_EDITOR = false
+RPG2K_PREVIEW_ANIMATION = 0

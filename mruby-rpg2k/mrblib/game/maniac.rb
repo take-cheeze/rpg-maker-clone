@@ -644,6 +644,8 @@ module Game
       nil
     end
 
+    def maniac_loops?; !(@maniac_loops.nil? || @maniac_loops.empty?) end
+
     def maniac_loop_key(at); @call_stack.size * 0x100000 + at end
 
     # Whether the pass that is about to start runs; sets the loop's index variable.
@@ -679,12 +681,72 @@ module Game
       start = @list.command(at)
       return nil if start.param(0) == 0
 
-      # A jump into the loop, or a loaded game, has no count: it starts anew.
+      # A jump into the loop has no count: it starts anew.
       state = ((@maniac_loops ||= {})[maniac_loop_key(at)] ||=
         ManiacLoop.new(maniac_param(start, 2, 1), maniac_param(start, 3, 1, 1)))
       state.pass += 1
       maniac_leave_loop(cmd.indent) unless maniac_loop_on?(start, state, false)
       nil
+    end
+
+    # The loops around +index+ of call +depth+'s commands, for a save: a count and an end for each level, as EasyRPG
+    # Player keeps them. nil without any.
+    def maniac_saved_loops(depth, list, index)
+      return nil if @maniac_loops.nil? || @maniac_loops.empty?
+
+      out = nil
+      maniac_loops_around(list, index) do |at, cmd|
+        state = @maniac_loops[depth * 0x100000 + at]
+        next if state.nil?
+
+        pair = case cmd.param(0)
+               when 1 then [state.pass, state.from - 1]
+               when 2 then [state.from + state.pass, state.to]
+               when 3 then [state.from - state.pass, state.to]
+               else [state.pass, 0]
+               end
+        out ||= Array.new((cmd.indent + 1) * 2, 0) # the innermost comes first
+        out[cmd.indent * 2] = pair[0]
+        out[cmd.indent * 2 + 1] = pair[1]
+      end
+      out
+    end
+
+    def maniac_restore_loops(depth, list, index, saved)
+      return if saved.nil? || saved.empty?
+
+      maniac_loops_around(list, index) do |at, cmd|
+        now, last = saved[cmd.indent * 2], saved[cmd.indent * 2 + 1]
+        next if now.nil? || last.nil?
+
+        state = case cmd.param(0)
+                when 1 then ManiacLoop.new(last + 1, 0)
+                when 2, 3 then ManiacLoop.new(now, last)
+                else ManiacLoop.new(0, 0)
+                end
+        state.pass = now unless cmd.param(0) == 2 || cmd.param(0) == 3
+        (@maniac_loops ||= {})[depth * 0x100000 + at] = state
+      end
+    end
+
+    # Yields the place and command of each loop of the patch's that holds +index+, the innermost first.
+    def maniac_loops_around(list, index)
+      return if index <= 0 || index >= list.size
+
+      # On an End Loop that ran, the next command is one level further out than the loop's own.
+      indent = list.indent_at(index)
+      indent += 1 if list.code_at(index) == Cmd::END_LOOP
+      at = index - 1
+      while at >= 0 && indent > 0
+        if list.indent_at(at) < indent
+          indent = list.indent_at(at)
+          if list.code_at(at) == Cmd::LOOP
+            cmd = list.command(at)
+            yield at, cmd if cmd.param(0) > 0
+          end
+        end
+        at -= 1
+      end
     end
 
     # Past the End Loop of the loop whose Loop is at +indent+.
@@ -738,7 +800,9 @@ module Game
       id = maniac_param(cmd, 2, 0, 1)
       return cmd if cmd.param(1) == 0 && (id == 0 || id == CHAR_THIS_EVENT || id == @event_id)
 
-      Game::Maniac.warn_once(cmd.param(1) == 0 ? 'erasing another event' : 'restoring an erased event')
+      id = @event_id if id == 0 || id == CHAR_THIS_EVENT
+      info = map_info
+      info.maniac_set_event(id, cmd.param(1) != 0) if info.respond_to?(:maniac_set_event)
       nil
     end
 
@@ -887,6 +951,9 @@ module Game
       when 3008 then maniac_picture_info(cmd)
       when 3013 then maniac_array(cmd)
       when 3014 then maniac_keys(cmd)
+      when 3015 then maniac_rewrite_map(cmd)
+      when 3016 then maniac_shared_save(cmd)
+      when 3026 then maniac_write_picture(cmd)
       when 3017 then maniac_renumber_pictures(cmd)
       when 3019 then return maniac_call_command(cmd)
       when 3020 then maniac_control_strings(cmd)
@@ -1096,7 +1163,8 @@ module Game
       first = 1 if first < 1
       op = cmd.param(3) & 255
       if op > 1
-        (first..last).each { |id| maniac_text_operation(cmd, op, id, texts) }
+        # A range fills a row of variables, but takes its texts anew for each.
+        (first..last).each { |id| maniac_text_operation(cmd, op, id, ManiacTexts.new(cmd.string), id - first) }
         return
       end
       text = maniac_make_text(cmd, (cmd.param(3) >> 8) & 255, texts)
@@ -1155,10 +1223,58 @@ module Game
         at = maniac_index(maniac_arg(cmd, 1), base.size)
         length = maniac_arg(cmd, 2)
         length > 0 ? base[0, at].join + (base[at + length, base.size] || []).join : base.join
+      when 14
+        base = maniac_text_arg(cmd, 0, texts)
+        search = maniac_regexp(maniac_text_arg(cmd, 1, texts))
+        with = maniac_text_arg(cmd, 2, texts)
+        search ? maniac_regexp_replace(base, search, with, maniac_flag?(cmd, 8)) : base
       else
         Game::Maniac.warn_once("text function #{function}")
         nil
       end
+    end
+
+    # nil for an expression that is not one.
+    def maniac_regexp(source)
+      Regexp.new(source)
+    rescue StandardError => e
+      $stderr.puts "[RPG2k] Maniac Patch: regular expression #{source}: #{e.message}"
+      nil
+    end
+
+    def maniac_regexp_replace(text, search, with, first)
+      if first
+        m = search.match(text)
+        return m ? m.pre_match + maniac_regexp_expand(with, m) + m.post_match : text
+      end
+      text.gsub(search) { maniac_regexp_expand(with, Regexp.last_match) }
+    end
+
+    # `$1` to `$99`, `$&`, `` $` ``, `$'` and `$$` of a replacement.
+    def maniac_regexp_expand(with, match)
+      return with unless with.include?('$')
+
+      parts = with.split('$', -1)
+      out = +parts[0]
+      i = 1
+      while i < parts.size
+        part = parts[i]
+        digits = 0
+        digits += 1 while digits < 2 && digits < part.size && part.getbyte(digits).between?(48, 57)
+        digits = 1 if digits == 2 && part[0, 2].to_i >= match.size
+        if digits > 0 && part[0, digits].to_i > 0
+          out << match[part[0, digits].to_i].to_s << part[digits, part.size]
+        elsif part.start_with?('&') then out << match[0] << part[1, part.size]
+        elsif part.start_with?('`') then out << match.pre_match << part[1, part.size]
+        elsif part.start_with?("'") then out << match.post_match << part[1, part.size]
+        elsif part.empty? && i + 1 < parts.size
+          i += 1
+          out << '$' << parts[i]
+        else out << '$' << part
+        end
+        i += 1
+      end
+      out
     end
 
     # Spaces before the text up to +width+, after it for a negative one.
@@ -1260,13 +1376,13 @@ module Game
       $stderr.puts "[RPG2k] Maniac Patch: cannot write #{name}: #{e.message}"
     end
 
-    def maniac_text_operation(cmd, op, id, texts)
+    def maniac_text_operation(cmd, op, id, texts, nth)
       text = @state.strings[id]
       case op
       when 2
         v = maniac_flag?(cmd, 1) ? text.to_i(16) : text.to_i
-        variables[cmd.param(4)] = Game.var_op(0, 0, v) if cmd.param(4) > 0
-      when 3 then variables[cmd.param(4)] = Game::Maniac.chars(text).size if cmd.param(4) > 0
+        variables[cmd.param(4) + nth] = Game.var_op(0, 0, v) if cmd.param(4) > 0
+      when 3 then variables[cmd.param(4) + nth] = Game::Maniac.chars(text).size if cmd.param(4) > 0
       when 4
         text = Game::Maniac.chars(text)
         at = Game::Maniac.find(text, Game::Maniac.chars(maniac_text_arg(cmd, 0, texts)),
@@ -1277,6 +1393,15 @@ module Game
         parts = by.empty? ? Game::Maniac.chars(text) : maniac_split(text, by)
         parts.each_with_index { |part, i| @state.strings[cmd.param(5) + i] = part } if cmd.param(5) > 0
         variables[cmd.param(6)] = parts.size if cmd.param(6) > 0
+      when 9, 10
+        expr = maniac_text_arg(cmd, 0, texts)
+        expr = Game::Message.expand(Game::Maniac.expand_strings(expr, @state), variables, maniac_names) if maniac_flag?(cmd, 2)
+        text = Game::Maniac.chars(text)
+        from = maniac_index(maniac_arg(cmd, 2), text.size)
+        search = maniac_regexp(expr)
+        m = search && search.match(text[from, text.size].join)
+        variables[cmd.param(5) + nth] = m ? from + Game::Maniac.chars(m.pre_match).size : -1 if cmd.param(5) > 0
+        @state.strings[cmd.param(7)] = m ? m[0] : '' if op == 10 && cmd.param(7) > 0
       when 7 then maniac_write_file(maniac_text_arg(cmd, 0, texts), maniac_arg(cmd, 1), text)
       when 8
         text = Game::Maniac.chars(text)
@@ -2298,6 +2423,49 @@ module Game
       pic.image_key = info.maniac_new_image_key
     end
 
+    # Write Picture: a picture's cell, or the screen, into a PNG file of the game's folder.
+    def maniac_write_picture(cmd)
+      mode = maniac_nibble(cmd.param(0), 1)
+      name = mode == 0 ? cmd.string : maniac_string(mode, cmd.param(3), '')
+      name = name.tr("\\", '/')
+      return if name.empty? || name.include?('..') || name.include?(':') || name.start_with?('/')
+
+      image = cmd.param(1) == 0 ? RGSS._snap : maniac_picture_copy(cmd)
+      return if image.nil?
+
+      bytes = RGSS.bitmap_image(image, false)
+      image.dispose
+      return Game::Maniac.warn_once('writing a picture in this build') if bytes.nil?
+
+      name = "#{name}.png" unless name.downcase.end_with?('.png')
+      parts = name.split('/')
+      (1...parts.size).each do |n|
+        folder = "#{GAME_DIR}/#{parts[0, n].join('/')}"
+        Dir.mkdir(folder) unless File.exist?(folder)
+      end
+      File.open("#{GAME_DIR}/#{name}", 'wb') { |f| f.write(bytes) }
+      info = map_info
+      info.maniac_forget_images if info.respond_to?(:maniac_forget_images)
+    rescue StandardError => e
+      $stderr.puts "[RPG2k] Maniac Patch: cannot write #{name}: #{e.message}"
+    end
+
+    # What Write Picture takes of a picture: with its tone or not, and with its background colour or without. nil without
+    # a picture.
+    def maniac_picture_copy(cmd)
+      pic = @state.pictures[maniac_param(cmd, 2, 0)]
+      info = map_info
+      return unless pic&.shown? && info.respond_to?(:maniac_picture_source)
+
+      src = info.maniac_picture_source(pic, cmd.param(4) & 1 != 0, cmd.param(4) & 2 != 0)
+      return if src.nil?
+
+      x, y, w, h = Game::Maniac.cell_rect(pic, src.width, src.height)
+      copy = RGSS::Bitmap.new(w, h)
+      copy.blt(0, 0, src, RGSS::Rect.new(x, y, w, h))
+      copy
+    end
+
     # Change Picture Id: moves, swaps or slides a run of pictures.
     def maniac_renumber_pictures(cmd)
       from = maniac_param(cmd, 2, 1)
@@ -2425,6 +2593,220 @@ module Game
       @wait_kind = :screen
       @waiting = true
       nil
+    end
+  end
+end
+
+# ---- The map's tiles and the save that all games share ----------------------------------------------------------------
+module Game
+  class Map
+    # The Maniac Patch's Rewrite Map: tile +index+ of the editor's palette, until the map is left. Unless +fixed+, the
+    # edges of a terrain tile and of those around it are chosen anew.
+    def maniac_put_tile(layer, x, y, index, fixed)
+      return unless in_bounds?(x, y)
+
+      if layer != 0
+        index = 0 if index < 0 || index >= 144
+        set_upper(x, y, 10_000 + index)
+        return
+      end
+      index = Game.clamp(index, 0, 161)
+      set_lower(x, y, Maniac.lower_tile(index))
+      return if fixed || (index >= 3 && index < 6) || index >= 18
+
+      (y - 1..y + 1).each { |ty| (x - 1..x + 1).each { |tx| maniac_join_tile(tx, ty) if in_bounds?(tx, ty) } }
+    end
+
+    private
+
+    def maniac_raw(x, y); @lower[y * @width + x] end
+
+    def maniac_join_tile(x, y)
+      id = maniac_raw(x, y)
+      if id < 3000
+        edges = maniac_edges(x, y) { |other| other.nil? || other < 4000 }
+        set_lower(x, y, id / 1000 * 1000 + maniac_depth_corners(x, y, id / 1000 == 2) * 50 + edges)
+      elsif id >= 4000 && id < 5000
+        block = (id - 4000) / 50
+        edges = maniac_edges(x, y) { |other| other.nil? || (other >= 4000 && other < 5000 && (other - 4000) / 50 == block) }
+        set_lower(x, y, 4000 + block * 50 + edges)
+      end
+    end
+
+    # Which of a terrain's 47 shapes fits: the block says whether a neighbour (nil outside the map) belongs to it.
+    def maniac_edges(x, y)
+      same = ->(dx, dy) { yield(in_bounds?(x + dx, y + dy) ? maniac_raw(x + dx, y + dy) : nil) }
+      n, e, s, w = same.(0, -1), same.(1, 0), same.(0, 1), same.(-1, 0)
+      Maniac.terrain_shape(n, e, s, w, n && w && !same.(-1, -1), n && e && !same.(1, -1),
+                           s && e && !same.(1, 1), s && w && !same.(-1, 1))
+    end
+
+    # The corners, as bits (top left, top right, bottom left, bottom right), where deep water meets shallow.
+    def maniac_depth_corners(x, y, deep)
+      at = ->(dx, dy) { in_bounds?(x + dx, y + dy) ? maniac_raw(x + dx, y + dy) : nil }
+      other = lambda do |id|
+        next deep if id.nil?
+
+        is_deep = id >= 2000 && id < 3000
+        deep ? !is_deep && id < 4000 : is_deep
+      end
+      n, e, s, w = other.(at.(0, -1)), other.(at.(1, 0)), other.(at.(0, 1)), other.(at.(-1, 0))
+      cut = lambda do |dx, dy|
+        id = at.(dx, dy)
+        !(deep && id && id >= 2000 && id < 3000)
+      end
+      (n && w && cut.(-1, -1) ? 1 : 0) | (n && e && cut.(1, -1) ? 2 : 0) |
+        (s && w && cut.(-1, 1) ? 4 : 0) | (s && e && cut.(1, 1) ? 8 : 0)
+    end
+  end
+
+  module Maniac
+    class << self
+      # A tile of the editor's lower palette (0 to 161) as the map stores it.
+      def lower_tile(index)
+        return index * 1000 if index < 3
+        return 3000 + (index - 3) * 50 if index < 6
+
+        index < 18 ? 4000 + (index - 6) * 50 : 5000 + index - 18
+      end
+
+      # The number of a terrain's shape: which sides go on, then which inner corners (north-west, north-east, south-east,
+      # south-west) are open.
+      def terrain_shape(n, e, s, w, nw, ne, se, sw)
+        bit = ->(on, value) { on ? value : 0 }
+        case [n, e, s, w].count(true)
+        when 4 then bit.(nw, 1) + bit.(ne, 2) + bit.(se, 4) + bit.(sw, 8)
+        when 3
+          if !w then 16 + bit.(ne, 1) + bit.(se, 2)
+          elsif !n then 20 + bit.(se, 1) + bit.(sw, 2)
+          elsif !e then 24 + bit.(sw, 1) + bit.(nw, 2)
+          else 28 + bit.(nw, 1) + bit.(ne, 2)
+          end
+        when 2
+          if n && s then 32
+          elsif e && w then 33
+          elsif s && e then 34 + bit.(se, 1)
+          elsif s && w then 36 + bit.(sw, 1)
+          elsif n && w then 38 + bit.(nw, 1)
+          else 40 + bit.(ne, 1)
+          end
+        when 1
+          if s then 42
+          elsif e then 43
+          elsif n then 44
+          else 45
+          end
+        else 46
+        end
+      end
+
+      # The switches and variables of Save.lgs, which every save of the game shares.
+      def shared_save; @shared_save ||= SharedSave.new end
+
+      def close_shared_save; @shared_save = nil end
+    end
+
+    class SharedSave
+      HEADER = 'LcfGlobalSave'
+      LIMIT = 1_000_000 # a number beyond it is not written, so that a wrong one makes no file of gigabytes
+
+      attr_reader :switches, :variables
+
+      def initialize
+        @switches = {}
+        @variables = {}
+        read
+      end
+
+      def path; "#{GAME_DIR}/Save.lgs" end
+
+      def write
+        on = "\0" * (@switches.keys.max || 0)
+        @switches.each { |id, v| on.setbyte(id - 1, 1) if v }
+        words = Array.new(@variables.keys.max || 0, 0)
+        @variables.each { |id, v| words[id - 1] = v }
+        values = LCF.encode(words, :int32_array)
+        File.open(path, 'wb') do |f|
+          f.write(LCF.write_ber(HEADER.size) + HEADER)
+          f.write(LCF.write_ber(1) + LCF.write_ber(on.bytesize) + on)
+          f.write(LCF.write_ber(2) + LCF.write_ber(values.bytesize) + values)
+        end
+      rescue StandardError => e
+        $stderr.puts "[RPG2k] Maniac Patch: cannot write Save.lgs: #{e.message}"
+      end
+
+      private
+
+      def read
+        return unless File.exist?(path)
+
+        io = StringIO.new(File.open(path, 'rb') { |f| f.read })
+        return unless io.read(LCF.read_ber(io)) == HEADER
+
+        until io.eof?
+          chunk = LCF.read_ber(io)
+          data = io.read(LCF.read_ber(io)) || ''
+          if chunk == 1 then data.each_byte.with_index { |b, i| @switches[i + 1] = true if b != 0 }
+          elsif chunk == 2
+            LCF.unpack_int32(data).each_with_index { |v, i| @variables[i + 1] = v if v != 0 }
+          end
+        end
+      rescue StandardError => e
+        $stderr.puts "[RPG2k] Maniac Patch: cannot read Save.lgs: #{e.message}"
+      end
+    end
+  end
+
+  class Interpreter
+    def maniac_rewrite_map(cmd)
+      info = map_info
+      map = info.respond_to?(:maniac_map) ? info.maniac_map : nil
+      return if map.nil?
+
+      modes = cmd.param(0)
+      tile, x, y, width, height = Array.new(5) { |i| maniac_value(maniac_nibble(modes, i), cmd.param(3 + i)) }
+      layer = cmd.param(2) == 0 ? 0 : 1
+      (0...height).each do |dy|
+        next if y + dy < 0 || y + dy >= map.height
+
+        (0...width).each do |dx|
+          next if x + dx < 0 || x + dx >= map.width
+
+          index = cmd.param(1) == 0 ? tile : variables[tile + dy * width + dx]
+          map.maniac_put_tile(layer, x + dx, y + dy, index, cmd.param(8) != 0)
+        end
+      end
+    end
+
+    def maniac_shared_save(cmd)
+      operation = cmd.param(0)
+      case operation
+      when 0 then Game::Maniac.shared_save
+      when 1 then Game::Maniac.close_shared_save
+      when 2, 3
+        Game::Maniac.shared_save.write
+        Game::Maniac.close_shared_save if operation == 3
+      when 4, 5
+        saved = Game::Maniac.shared_save
+        ours, theirs, count = Array.new(3) { |i| maniac_value(maniac_nibble(cmd.param(1), i), cmd.param(3 + i)) }
+        variable = cmd.param(2) == 1
+        return unless variable || cmd.param(2) == 0
+
+        count.times do |i|
+          next if theirs + i < 1 || theirs + i > Game::Maniac::SharedSave::LIMIT || ours + i < 1
+
+          maniac_copy_shared(saved, variable, operation == 4, ours + i, theirs + i)
+        end
+      else Game::Maniac.warn_once("shared save operation #{operation}")
+      end
+    end
+
+        def maniac_copy_shared(saved, variable, load, ours, theirs)
+      if variable
+        load ? variables[ours] = saved.variables[theirs] || 0 : saved.variables[theirs] = variables[ours]
+      else
+        load ? switches[ours] = saved.switches[theirs] || false : saved.switches[theirs] = switches[ours]
+      end
     end
   end
 end

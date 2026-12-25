@@ -284,6 +284,12 @@ class Win32API
         out.byteslice(0, size - 1).force_encoding('UTF-8')
       end
 
+      # All of the text, NULs too.
+      def units_to_utf8(bytes)
+        out = "\0" * (bytes.bytesize * 2 + 1)
+        out.byteslice(0, from_wide(UTF8, bytes, bytes.bytesize / 2, out, out.bytesize)).force_encoding('UTF-8')
+      end
+
       def to_utf16(text)
         out = "\0" * (text.bytesize * 2)
         out.byteslice(0, to_wide(UTF8, text, text.bytesize, out, text.bytesize) * 2)

@@ -1311,6 +1311,7 @@ module Renpy
       next if name.start_with?("persistent.") && !store[name].nil?
       store[name] = Expr.value(expr, store)
     end
+    use_language(project, store, stored_language(store))
     store
   end
 end
@@ -2057,6 +2058,7 @@ class RenpyVN
       end
       child, delay = pair
       r = Renpy::PyLib.render(child, RGSS::Graphics.width, RGSS::Graphics.height, t, @store)
+      Renpy::PyLib.take_redraws
       d[:render] = r
       d[:next] = @elapsed + Renpy::Expr.num(delay) unless delay.nil?
     rescue Renpy::ExprError => e
@@ -2074,8 +2076,7 @@ class RenpyVN
         end
         r = @dynamic[name][:render]
         return nil if r.nil?
-        return [r.data[:w].round, r.data[:h].round] if r.data[:image].nil?
-        name = r.data[:image]
+        return [r.data[:w].round, r.data[:h].round]
       end
       b = image(name)
       b.nil? ? nil : [b.width, b.height]
@@ -2222,7 +2223,7 @@ class RenpyVN
   # ShowMenu("load") opens the Load slot picker, Quit() ends the run.
   class ScreenMenuScene
     ACTIONS = (%w[Start ShowMenu Quit SetVariable ToggleVariable SetScreenVariable ToggleScreenVariable
-                  NullAction Continue FileLoad Preference] + Renpy::VOICE_ACTIONS).freeze
+                  NullAction Continue FileLoad Preference Language] + Renpy::VOICE_ACTIONS).freeze
 
     # on_start takes the Start("label") argument (nil: start).
     def initialize(project, screen, store, on_start, on_load)
@@ -2255,6 +2256,7 @@ class RenpyVN
       Renpy.screen_actions(src).any? do |name, args|
         next false if args.nil?
         next Renpy.voice_action_selected?(store, name, args) if name == "SetVoiceMute" || name == "ToggleVoiceMute"
+        next Renpy.language == Renpy.language_arg(args, store) if name == "Language"
         next false if name != "Preference"
         Renpy.preference_selected?(store, Renpy.literal_of(args[0].to_s),
                                    args.size > 1 ? Renpy::Expr.value(args[1], store) : nil)
@@ -2306,7 +2308,7 @@ class RenpyVN
         when "ShowMenu"
           if Renpy.literal_of(args[0].to_s) == "preferences"
             @prefs = PrefsMenu.new(@project, @store, lambda { |src| ScreenMenuScene.checked?(@store, src) },
-                                   lambda { |n, v| Renpy.title_preference(@store, @project.dir, n, v) })
+                                   lambda { |n, v| Renpy.title_change(@project, @store, n, v) })
           else
             @picker = SlotPicker.new(@project, (1..Renpy::SAVE_SLOTS).to_a, "Load")
           end
@@ -2314,6 +2316,8 @@ class RenpyVN
         when "Preference"
           Renpy.title_preference(@store, @project.dir, Renpy.literal_of(args[0].to_s),
                                  args.size > 1 ? Renpy::Expr.value(args[1], it.scope) : nil)
+        when "Language"
+          Renpy.choose_language(@project, @store, Renpy.language_arg(args, it.scope))
         when "SetVoiceMute", "ToggleVoiceMute", "VoiceReplay", "PlayCharacterVoice"
           Renpy.title_voice_action(@project, @store, name, args, it.scope)
         when "Quit"
@@ -2369,6 +2373,12 @@ class RenpyVN
 
   # A preference changed at the title: no game runs yet, so the title
   # music's volume is the only one to follow it.
+  # A preferences screen's change at the title: a language, or a preference.
+  def self.title_change(project, store, name, value)
+    return choose_language(project, store, value) if name == "language"
+    title_preference(store, project.dir, name, value)
+  end
+
   def self.title_preference(store, dir, name, value)
     r = Renpy.apply_preference(store, dir, name, value)
     RGSS::Audio.bgm_volume((Renpy.mixer_gain(store, "music") * 100).round) if r == "music" || r == "main"
@@ -2413,7 +2423,7 @@ class RenpyVN
 
   class PlayScene
     GAME_ACTIONS = (%w[Return Jump SetVariable ToggleVariable SetScreenVariable ToggleScreenVariable
-                       NullAction Show Hide ShowMenu Quit MainMenu Preference] + Renpy::VOICE_ACTIONS).freeze
+                       NullAction Show Hide ShowMenu Quit MainMenu Preference Language] + Renpy::VOICE_ACTIONS).freeze
 
     # Whether a called or shown screen can run every action in src.
     def self.runs?(src)
@@ -2638,6 +2648,9 @@ class RenpyVN
       when "Quit"
         quit_action(args, scope)
         nil
+      when "Language"
+        set_language(Renpy.language_arg(args, scope))
+        nil
       when "NullAction"
         nil
       else
@@ -2651,23 +2664,25 @@ class RenpyVN
     # The game's `screen choice(items)` for a menu's rows, or nil to use
     # the built-in window: its problems are logged once, and a screen that
     # does not draw one button per row is not used.
-    def choice_screen_view(rows)
-      sc = @project.screens["choice"]
-      return nil if sc.nil? || @choice_screen_off
+    def choice_screen_view(rows, name = "choice", extra = {})
+      sc = @project.screens[name]
+      @choice_screen_off ||= {}
+      $stderr.puts "[RENPY-SCREEN] menu: no screen #{name}; built-in choice window" if sc.nil? && name != "choice"
+      return nil if sc.nil? || @choice_screen_off[name]
       probs = Renpy.screen_problems(sc, @project.screens)
       unless probs.empty?
-        $stderr.puts "[RENPY-SCREEN] choice: not drawable (#{probs.join(', ')}); built-in choice window"
-        @choice_screen_off = true
+        $stderr.puts "[RENPY-SCREEN] #{name}: not drawable (#{probs.join(', ')}); built-in choice window"
+        @choice_screen_off[name] = true
         return nil
       end
-      view = ScreenView.new(@project, sc, @store, false, [[Renpy.choice_items(rows.map { |r| r[0] })], {}])
+      view = ScreenView.new(@project, sc, @store, false, [[Renpy.choice_items(rows.map { |r| r[0] })], extra])
       n = view.items.select { |it| it.action.to_s.start_with?("_choice(") }.size
       if n != rows.size
-        $stderr.puts "[RENPY-SCREEN] choice: drew #{n} of #{rows.size} options; built-in choice window"
+        $stderr.puts "[RENPY-SCREEN] #{name}: drew #{n} of #{rows.size} options; built-in choice window"
         view.dispose
         return nil
       end
-      $stderr.puts "[RENPY-SCREEN] choice: #{rows.size} options through the game's screen"
+      $stderr.puts "[RENPY-SCREEN] #{name}: #{rows.size} options through the game's screen"
       view
     end
 
@@ -2733,6 +2748,8 @@ class RenpyVN
     @down = false
     @moved = false
     @click = false
+    @up = false
+    @rel = [0, 0]
     @active = false
 
     def self.poll
@@ -2741,6 +2758,8 @@ class RenpyVN
       down = RGSS::Input.mouse_pressed?
       @moved = x != @x || y != @y
       @click = down && !@down
+      @up = !down && @down
+      @rel = [x - @x, y - @y]
       @active = true if @moved || down
       @x = x
       @y = y
@@ -2769,6 +2788,21 @@ class RenpyVN
 
     def self.down?
       @down
+    end
+
+    # A press kept back until the button came up (PlayScene#widget_events).
+    def self.click_now
+      @click = true
+    end
+
+    # The button came up this frame.
+    def self.up?
+      @up
+    end
+
+    # How far it moved this frame, [x, y].
+    def self.rel
+      @rel
     end
 
     def self.over?(r)

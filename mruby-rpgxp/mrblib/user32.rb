@@ -1,5 +1,16 @@
 # frozen_string_literal: true
 
+# What the player does, under names of their own: scripts replace `Input.press?` and define `Input.mouse_x` with methods
+# that ask Windows.
+module RGSS::Input
+  class << self
+    def _held?(key) = @pressed[SYMBOL_KEYS[key]]
+    def _hit?(key) = @triggered[SYMBOL_KEYS[key]]
+    def _typed = @text
+    def _turned = @scroll_y
+  end
+end
+
 # The Windows functions that many games' scripts call for the keyboard, the mouse, INI files, text conversion and time,
 # answered by the engine (docs/rgss-dll.md). The window's top left is the screen's: ScreenToClient changes nothing.
 class Win32API
@@ -28,7 +39,7 @@ class Win32API
         button = BUTTONS[vkey]
         return 0 unless button
 
-        (RGSS::Input.press?(button) ? HELD : 0) | (RGSS::Input.trigger?(button) ? HIT : 0)
+        (RGSS::Input._held?(button) ? HELD : 0) | (RGSS::Input._hit?(button) ? HIT : 0)
       end
 
       # Windows' own values: a SHORT whose top bit is "held".
@@ -132,7 +143,7 @@ class Win32API
   module Pointers
     class Entry
       attr_reader :address, :string, :hosted
-      attr_accessor :sent
+      attr_accessor :sent, :kept
 
       def initialize(address, string, sent, hosted)
         @address = address
@@ -162,7 +173,7 @@ class Win32API
 
           forget(entry)
         end
-        forget(@entries.first) if @entries.size >= KEPT
+        forget(@entries.find { |e| !e.kept }) if @entries.count { |e| !e.kept } >= KEPT
         sent = string.b
         address = shared("P 0 #{sent.unpack('H*')[0]}")
         entry = Entry.new(address || @next, string, sent, !address.nil?)
@@ -171,6 +182,30 @@ class Win32API
         end
         @entries << entry
         entry.address
+      end
+
+      # The address of a string that stays until it is released.
+      def keep(string)
+        at = address(string)
+        @entries.find { |e| e.address == at }.kept = true
+        at
+      end
+
+      def release(address)
+        entry = @entries.find { |e| e.kept && e.address == address }
+        forget(entry) if entry
+      end
+
+      # A built-in function's arguments, with the strings themselves for the addresses of strings.
+      def arguments(values)
+        return values if values.none? { |value| pointer?(value) }
+
+        values.map do |value|
+          next value unless pointer?(value)
+
+          entry = @entries.find { |e| e.address == value.to_i }
+          entry ? entry.string : value.to_i
+        end
       end
 
       # Before a call: what the script wrote into its strings since. One it made longer or shorter keeps the room it had.
@@ -273,6 +308,9 @@ class Win32API
       end
 
       private
+
+      # A number large enough for an address, or a pointer of Ruby's own DL.
+      def pointer?(value) = value.is_a?(Integer) ? value >= MADE_UP : value.is_a?(DL::CPtr)
 
       def hosted?
         Win32API.const_defined?(:Host) && Host.available?
@@ -400,7 +438,7 @@ class Win32API
 
       # A bare name is looked for in Windows' own directory there; here everything is the game's.
       def path(file)
-        at = Windows.text(file).dup.force_encoding('UTF-8').tr('\\', '/')
+        at = Windows.from_script(file).tr('\\', '/')
         return at if File.file?(at)
 
         parts = at.split('/')
@@ -416,7 +454,7 @@ class Win32API
   fallback('user32', 'GetKeyState') { |vkey| Windows.key_state(vkey) }
   fallback('user32', 'GetKeyboardState') { |buffer| Windows.keyboard_state(buffer) }
   fallback('user32', 'GetCursorPos') do |point|
-    Windows.put(point, [RGSS::Input.mouse_x, RGSS::Input.mouse_y].pack('l2'))
+    Windows.put(point, [RGSS.mouse_x, RGSS.mouse_y].pack('l2'))
     1
   end
   %w[ScreenToClient ClientToScreen].each { |name| fallback('user32', name) { |_window, _point| 1 } }

@@ -185,6 +185,7 @@ load File.join(mrblib, "user32.rb")
 load File.join(mrblib, "gdi32_region.rb")
 load File.join(mrblib, "gdi32.rb")
 load File.join(mrblib, "win32_system.rb")
+%w[win32_user rs_input zlib dl].each { |name| load File.join(mrblib, "#{name}.rb") }
 load File.join(mrblib, "script_host.rb")
 
 # The remaining native classes the stock scripts subclass or instantiate at load
@@ -446,13 +447,10 @@ def check_user32(check)
                        "ShowCursor counts, and hides the pointer below zero")
   # No keyboard: the RGSS buttons stand for their keys.
   RGSS.define_singleton_method(:_vkey) { |*| nil }
-  buttons = Module.new do
-    def self.press?(key) = key == :C
-    def self.trigger?(key) = key == :C
-  end
-  RGSS.const_set(:Input, buttons)
+  RGSS::Input.const_set(:SYMBOL_KEYS, { C: 0, B: 1 })
+  %i[@pressed @triggered].each { |name| RGSS::Input.instance_variable_set(name, [true, false]) }
   answers = [async.call(0x0D), async.call(0x1B), async.call(0x47)]
-  RGSS.send(:remove_const, :Input)
+  RGSS::Input.send(:remove_const, :SYMBOL_KEYS)
   errors + check.call(answers == [-32_767, 0, 0], "a touch pad's C is the Enter key (#{answers})")
 end
 

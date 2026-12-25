@@ -98,8 +98,7 @@
   description: "A target with no label of its own yet"
 
 # --- component -------------------------------------------------------------
-# Which part of the engine the work lands in. Mostly assigned automatically
-# from the changed paths on pull requests (see .github/labeler.yml).
+# Which part of the engine the work lands in.
 - name: "component:graphics"
   color: "1d76db"
   description: "Rendering: bitmaps, tilemaps, sprites, windows, fonts"

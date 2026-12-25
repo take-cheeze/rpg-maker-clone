@@ -581,3 +581,89 @@ assert 'Maniac Patch: loops, expressions, text and arrays' do
   texts = { 1 => 'a', 5 => 'あ', 300 => 'end' }
   assert_equal texts, LCF.to_rb(LCF.encode(texts, :sparse_strings), type: :sparse_strings)
 end
+
+assert 'Maniac Patch: regular expressions, a rewritten map and the count of a loop' do
+  party = Struct.new(:actors, :roster).new([], {})
+  def party.rpg2003?; true end
+  state = Game::State.new(party, 1, 0, 0)
+  map = Game::Map.new(1, Struct.new(:width, :height, :chipset_id, :lower_layer, :upper_layer)
+                           .new(5, 5, 1, Array.new(25, 5000), Array.new(25, 10_000)))
+  scene = Object.new
+  scene.define_singleton_method(:maniac_map) { map }
+  Game::Maniac.active = true
+  begin
+    state.variables.widen
+    run = lambda do |*cmds|
+      it = Game::Interpreter.new(state)
+      it.map_info = scene
+      it.start(cmds.map { |code, params, indent, text| LCF::EventCommand.build(code, indent || 0, text || '', params) })
+      it.update
+      it
+    end
+    run.call([3015, [0, 0, 0, 6, 1, 1, 3, 3, 0]])
+    assert_equal [4034, 4020, 4036], (1..3).map { |x| map.lower(x, 1) }
+
+    it = run.call([12210, [1, 0, 3], 0], [11410, [1], 1], [22210, [], 0])
+    it.resume
+    it.update
+    frames = Game::State.read_event_exec_frames(Game::State.build_event_exec_state(it.call_stack_snapshot))
+    assert_equal [1, 2], frames.last.loops
+
+    if Object.const_defined?(:Regexp)
+      state.strings[1] = 'あいう ab12 cd345'
+      run.call([3020, [0, 1, 0, 10, 3, 10, 0, 20], 0, '\\d+'])
+      assert_equal [6, '12'], [state.variables[10], state.strings[20]]
+      run.call([3020, [0, 2, 0, 14 << 8, 5, 8, 5], 0, 'あ-b c(.)-(\\w)$2-$1'])
+      assert_equal 'b-あ c', state.strings[2]
+    end
+  ensure
+    Game::Maniac.active = false
+  end
+end
+
+assert 'Maniac Patch: the save that all games share is read back' do
+  save = Game::Maniac::SharedSave.new
+  path = "/tmp/maniac_shared_#{Process.pid}.lgs"
+  save.define_singleton_method(:path) { path }
+  save.switches[3] = true
+  save.variables[2] = -70_000
+  save.write
+  save.switches.clear
+  save.variables.clear
+  save.send(:read)
+  File.delete(path)
+  assert_equal [{ 3 => true }, { 2 => -70_000 }], [save.switches, save.variables]
+end
+
+assert 'Maniac Patch: a picture is written to a PNG file' do
+  image = RGSS::Bitmap.new(4, 2)
+  image.fill_rect(0, 0, 4, 2, RGSS::Color.new(255, 0, 0, 255))
+  image.set_pixel(1, 1, RGSS::Color.new(0, 0, 255, 255))
+  image.set_pixel(3, 0, RGSS::Color.new(0, 0, 0, 0))
+  asked = nil
+  forgot = 0
+  scene = Object.new
+  scene.define_singleton_method(:maniac_picture_source) { |_pic, toned, opaque| asked = [toned, opaque]; image }
+  scene.define_singleton_method(:maniac_forget_images) { forgot += 1 }
+  state = Object.new
+  def state.pictures; @pictures ||= {} end
+  def state.variables; @variables ||= Game::Variables.new end
+  pic = state.pictures[1] = Game::Maniac::LookPicture.new(1)
+  pic.image = image
+  it = Game::Interpreter.new(state)
+  it.map_info = scene
+  # GAME_DIR is empty here, so the name is one from the root folder.
+  name = "tmp/maniac_#{Process.pid}/shot"
+  it.maniac_write_picture(LCF::EventCommand.build(3026, 0, name, [0, 1, 1, 0, 2]))
+  assert_equal [[false, true], 1], [asked, forgot]
+  path = "/#{name}.png"
+  back = RGSS::Bitmap.new(1, 1)
+  assert_true back.send(:_init_file, path, nil) ? true : false
+  color = ->(x, y) { c = back.get_pixel(x, y); [c.red.to_i, c.green.to_i, c.blue.to_i, c.alpha.to_i] }
+  assert_equal [4, 2], [back.width, back.height]
+  assert_equal [[255, 0, 0, 255], [0, 0, 255, 255], 0], [color.(0, 0), color.(1, 1), color.(3, 0)[3]]
+  File.delete(path)
+  Dir.rmdir("/tmp/maniac_#{Process.pid}")
+  it.maniac_write_picture(LCF::EventCommand.build(3026, 0, 'tmp/../maniac_out', [0, 1, 1, 0, 0]))
+  assert_equal 1, forgot, 'a name that leaves the folder is refused'
+end

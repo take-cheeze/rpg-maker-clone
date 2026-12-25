@@ -27142,6 +27142,11 @@ not yet verified:
   (`expected 1, got 0`) before the fix.
 
 **Battle system (default)**
+- ✅ **Default-battle Item menu re-swept again (fifth pass).** The
+  `:all_ally` Death-cure gate for skill-invoking items: an all-ally item
+  volleys only the living unless its skill cures Death, when it reaches
+  the whole roster (the `:ally` half was already pinned). No behaviour
+  change.
 - ✅ **Default-battle Item menu re-swept again (fourth pass).** A medicine
   ignores `occasion_battle` (a switch item's flag only; its gate is
   `occasion_field1`), losing the last copy drops an item from

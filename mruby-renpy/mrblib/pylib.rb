@@ -11,13 +11,14 @@
 #   isfile/isdir against the game directory and its archives; os.environ
 #   reads as empty. `time.time()`; pygame's event constants.
 # - The Ren'Py classes user Python subclasses: Action, BarValue, InputValue
-#   and renpy.Displayable, with renpy.Render/render/redraw/timeout, Solid
-#   and ui.adjustment, and what a screen does with their instances (an
-#   action is called, a displayable rendered and sent pointer events).
+#   and renpy.Displayable (displayable.rb draws them), with ui.adjustment,
+#   and what a screen does with their instances (an action is called, a
+#   displayable rendered and sent events).
 # Anything else these modules have raises UnsupportedCall, which is logged.
 module Renpy
   # A value of one of those modules: kind names it (:re_pattern, :re_match,
-  # :date, :datetime, :timedelta, :render, :solid, :event, :adjustment), data
+  # :date, :datetime, :timedelta, :render, :disp, :solid, :canvas, :event,
+  # :adjustment), data
   # holds its fields.
   class PyNative
     attr_reader :kind, :data
@@ -66,22 +67,23 @@ module Renpy
     BASES = { "Action" => %w[__init__ __call__ get_sensitive get_selected get_tooltip periodic predict unhovered],
               "BarValue" => %w[__init__ get_adjustment get_style get_tooltip periodic replaces],
               "InputValue" => %w[__init__ get_text set_text enter],
-              "renpy.Displayable" => %w[__init__ render event visit per_interact focusable] }.freeze
+              "renpy.Displayable" => %w[__init__ render event visit visit_all per_interact focusable is_focused get_placement
+                                        place predict predict_one set_transform_event find_focusable],
+              # Its own methods are renpy.Displayable's; the class only adds the delay.
+              "renpy.display.transition.Transition" => [] }.freeze
     CALLS = %w[re.compile re.match re.search re.fullmatch re.sub re.subn re.findall re.finditer re.split re.escape
                datetime.date datetime.datetime datetime.timedelta datetime.date.today datetime.datetime.now
                datetime.datetime.today os.path.join os.path.basename os.path.dirname os.path.split
                os.path.splitext os.path.exists os.path.isfile os.path.isdir os.path.normpath os.getenv
-               Composite Transform renpy.error renpy.python.py_eval renpy.seen_label
+               renpy.error renpy.python.py_eval renpy.seen_label
                time.time time.monotonic renpy.Render renpy.render renpy.version renpy.list_files renpy.list_saved_games renpy.redraw renpy.timeout
-               renpy.restart_interaction renpy.register_statement renpy.music.register_channel renpy.curry renpy.IgnoreEvent ui.adjustment Solid MouseDisplayable Null Tile achievement.has achievement.sync].freeze
+               renpy.restart_interaction renpy.register_statement renpy.music.register_channel renpy.curry renpy.IgnoreEvent ui.adjustment Solid MouseDisplayable Null achievement.has achievement.sync].freeze
 
     # Version tuple games gate features on; the headless SDK bed is the 8.3 series.
     RENPY_VERSION = [8, 3, 7].freeze
 
     @project = nil
     @hook = nil
-    @redraw = false
-    @timeout = false
     @restart = false
 
     # The running game's project (os.path against its files) and the scene's
@@ -90,6 +92,8 @@ module Renpy
       @seen_labels = nil
       @project = project
       @hook = hook
+      # The play scene binds one that draws every kind of image.
+      self.painter = RenpyVN::Painter.new(project, lambda { |src| RenpyVN.file_image(project, src) })
     end
 
     def self.mark_label_seen(pc)
@@ -97,7 +101,14 @@ module Renpy
     end
 
     def self.call?(name)
-      CALLS.include?(name) || name.start_with?("<") || !base_method(name).nil?
+      CALLS.include?(name) || name.start_with?("<") || WIDGET_CALLS.include?(name) || ALIASES.key?(name) ||
+        !base_method(name).nil? || !warper(name).nil?
+    end
+
+    # The ATL warper `_warper.ease` names, or nil.
+    def self.warper(name)
+      return nil unless name.start_with?("_warper.")
+      ATL::WARPERS.include?(name[8..]) ? name[8..] : nil
     end
 
     # "Action.__init__" and the like: [class, method], else nil.
@@ -132,6 +143,7 @@ module Renpy
 
     # [found, value] of a name nothing else defines.
     def self.lookup(name, store)
+      name = ALIASES[name] || name
       return [true, base_class(name)] if BASES.key?(name)
       return [true, ignore_event] if name == "renpy.IgnoreEvent"
       dot = name.index(".")
@@ -141,7 +153,11 @@ module Renpy
       case mod
       when "math" then return [true, Math::PI] if rest == "pi"
       when "re" then return [true, RE_FLAGS[rest]] if RE_FLAGS.key?(rest)
-      when "pygame" then return [true, PYGAME[rest]] if PYGAME.key?(rest)
+      when "_warper" then return [true, PyFunc.new(rest, [], {}, [], name)] unless warper(name).nil?
+      when "pygame"
+        return [true, PYGAME[rest]] if PYGAME.key?(rest)
+        key = key_number(rest)
+        return [true, key] unless key.nil?
       when "os"
         return [true, {}] if rest == "environ"
         return [true, "/"] if rest == "sep" || rest == "path.sep"
@@ -167,7 +183,8 @@ module Renpy
       return @bases[name] if @bases.key?(name)
       ns = {}
       BASES[name].each { |m| ns[m] = PyFunc.new(m, [], {}, [], "<#{name}>.#{m}") }
-      @bases[name] = PyClass.new(name, nil, ns, nil)
+      parent = name == TRANSITION_BASE ? base_class("renpy.Displayable") : nil
+      @bases[name] = PyClass.new(name, parent, ns, nil)
     end
 
     def self.ignore_event
@@ -188,7 +205,13 @@ module Renpy
     def self.call(name, args, kwargs, store)
       kw = {}
       kwargs.each { |k, v| kw[k] = v }
+      name = ALIASES[name] || name
       return native_call(name, args, kw, store) if name.start_with?("<")
+      return widget_call(name, args, kw, store) if WIDGET_CALLS.include?(name)
+      unless warper(name).nil?
+        Expr.want_args(name, args, 1, 1)
+        return ATL.warp(warper(name), Expr.num(args[0]))
+      end
       bm = base_method(name)
       return native_call("<#{bm[0]}>.#{bm[1]}", args, kw, store) unless bm.nil?
       mod = name[0, name.index(".") || name.size]
@@ -202,17 +225,12 @@ module Renpy
       when "ui" then adjustment(kw)
       when "Solid" then solid(args, kw)
       when "MouseDisplayable"
-        # Custom cursor overlay; headless has no pointer render, so no child.
+        # A cursor of the game's own: the system's is used, so it draws nothing.
         Expr.want_args(name, args, 1, 3)
-        PyNative.new(:render, { w: 0, h: 0, blits: [], fill: nil, image: nil })
+        new_render(0, 0)
       when "Null"
-        # Empty displayable placeholder; headless render is a zero-size child.
         Expr.want_args(name, args, 0, 2)
-        PyNative.new(:render, { w: 0, h: 0, blits: [], fill: nil, image: nil })
-      when "Tile"
-        # ImageDissolve mask image manipulator; headless renders no tile surface.
-        Expr.want_args(name, args, 1, 4)
-        PyNative.new(:render, { w: 0, h: 0, blits: [], fill: nil, image: nil })
+        new_render(args[0] || kw["width"] || 0, args[1] || kw["height"] || 0)
       else renpy_call(name, args, kw, store)
       end
     end
@@ -222,6 +240,7 @@ module Renpy
     def self.native_call(name, args, kw, store)
       cls, meth = name[1..].split(">.")
       if BASES.key?(cls)
+        return base_displayable(meth, args, kw, store) if cls == "renpy.Displayable"
         case meth
         when "get_sensitive", "focusable", "editable" then return true
         when "get_selected" then return false
@@ -241,7 +260,9 @@ module Renpy
       when :re_pattern then pattern_method(obj, meth, rest, kw, store)
       when :re_match then match_method(obj, meth, rest)
       when :date, :datetime, :timedelta then time_method(obj, meth, rest, kw)
-      when :render then render_method(obj, meth, rest)
+      when :render then render_method(obj, meth, rest, kw, store)
+      when :canvas then canvas_method(obj, meth, rest, kw)
+      when :disp then disp_method(obj, meth, rest, kw, store)
       when :adjustment
         Expr.want_args(meth, rest, 1, 1)
         obj.data["value"] = rest[0]
@@ -252,7 +273,7 @@ module Renpy
 
     def self.type_name(v)
       { re_pattern: "re.Pattern", re_match: "re.Match", date: "datetime.date", datetime: "datetime.datetime",
-        timedelta: "datetime.timedelta", render: "renpy.Render", solid: "Solid", event: "pygame.event.Event",
+        timedelta: "datetime.timedelta", render: "renpy.Render", solid: "Solid", canvas: "Canvas", disp: "Displayable", event: "pygame.event.Event",
         lexer: "renpy.lexer.Lexer", lexer_state: "LexerState", catch_error: "CatchError", arguments: "ArgumentInfo", adjustment: "ui.adjustment" }[v.kind]
     end
 
@@ -260,11 +281,20 @@ module Renpy
                 re_match: %w[group groups groupdict start end span],
                 date: %w[strftime isoformat weekday isoweekday toordinal replace],
                 datetime: %w[strftime isoformat weekday isoweekday toordinal replace date timestamp],
-                timedelta: %w[total_seconds], render: %w[blit subpixel_blit fill get_size canvas place],
+                timedelta: %w[total_seconds],
                 lexer: Lexer::METHODS, arguments: %w[evaluate], adjustment: %w[change] }.freeze
 
+    def self.methods_of(kind)
+      case kind
+      when :render then RENDER_METHODS
+      when :canvas then CANVAS_METHODS
+      when :disp then DISP_METHODS
+      else METHODS[kind] || []
+      end
+    end
+
     def self.getattr(v, attr)
-      return PyMethod.new(v, PyFunc.new(attr, [], {}, [], "<#{v.kind}>.#{attr}")) if (METHODS[v.kind] || []).include?(attr)
+      return PyMethod.new(v, PyFunc.new(attr, [], {}, [], "<#{v.kind}>.#{attr}")) if methods_of(v.kind).include?(attr)
       d = v.data
       case v.kind
       when :re_pattern
@@ -289,6 +319,14 @@ module Renpy
       when :render
         return d[:w] if attr == "width"
         return d[:h] if attr == "height"
+        return d[:clip] == true if attr == "xclipping" || attr == "yclipping"
+        return d[:alpha].nil? ? 1.0 : d[:alpha] / 255.0 if attr == "alpha"
+      when :disp
+        return d[:child] if attr == "child"
+        return d[:delay] if attr == "delay" && d.key?(:delay)
+        return d[:props][attr] if d[:props].key?(attr)
+        return d[:text] if attr == "text" && d[:type] == "Text"
+        return { "zoom" => 1.0, "xzoom" => 1.0, "yzoom" => 1.0, "alpha" => 1.0 }[attr] if TRANSFORM_PROPS.include?(attr) || PLACE_PROPS.include?(attr)
       when :event, :adjustment
         return d[attr] if d.key?(attr)
       when :solid
@@ -301,8 +339,32 @@ module Renpy
     end
 
     def self.setattr(v, attr, x)
+      d = v.data
+      if v.kind == :disp
+        if attr == "child"
+          d[:child] = x.nil? ? nil : to_displayable(x)
+        else
+          d[:props][attr] = x
+        end
+        return
+      elsif v.kind == :render
+        case attr
+        when "width" then d[:w] = Expr.num(x)
+        when "height" then d[:h] = Expr.num(x)
+        when "alpha" then d[:alpha] = (alpha_of(x) * 255).round
+        when "xclipping", "yclipping" then d[:clip] = Expr.truthy?(x)
+        else note_once("Render.#{attr}: not applied")
+        end
+        return
+      end
       raise ExprError, "AttributeError: '#{type_name(v)}' object attribute '#{attr}' is read-only" unless v.kind == :adjustment
       v.data[attr] = x
+    end
+
+    # A displayable's class for the log.
+    def self.native_name(v)
+      return v.cls.name if v.is_a?(PyInstance)
+      v.kind == :disp ? v.data[:type] : type_name(v)
     end
 
     def self.native_repr(v)
@@ -320,6 +382,7 @@ module Renpy
       when :timedelta then "datetime.timedelta(days=#{d[:days]}, seconds=#{d[:secs]}, microseconds=#{d[:us]})"
       when :solid then "Solid(#{Expr.repr(d[:color])})"
       when :render then "<renpy.Render #{d[:w]}x#{d[:h]}>"
+      when :disp then d[:src].nil? ? "<#{d[:type]} object>" : d[:src]
       else "<#{type_name(v)} object>"
       end
     end
@@ -988,7 +1051,7 @@ module Renpy
         PyNative.new(:render, { w: Expr.num(args[0]), h: Expr.num(args[1]), blits: [], fill: nil, image: nil })
       when "renpy.render"
         Expr.want_args(name, args, 3, 5)
-        render(args[0], args[1], args[2], args.size > 3 ? args[3] : 0.0, store)
+        render(args[0], args[1], args[2], args.size > 3 ? args[3] : 0.0, store, args[4])
       when "renpy.error"
         raise ExprError, args[0].to_s
       when "renpy.python.py_eval"
@@ -1020,33 +1083,12 @@ module Renpy
         # and invokes fn on the second, matching SDK Partial(Partial, fn).
         Expr.want_args(name, args, 1, 1)
         PyCurry.new(args[0])
-      when "Transform"
-        Expr.want_args(name, args, 1, 1)
-        raise UnsupportedCall, "Transform supports image alpha only" unless args[0].is_a?(String) &&
-          kw.keys.all? { |k| k == "alpha" || k == "subpixel" }
-        r = render(args[0], 0, 0, 0, store)
-        r.data[:alpha] = (Expr.num(kw.fetch("alpha", 1.0)) * 255).round
-        r
-      when "Composite"
-        raise ExprError, "Composite needs a size and position/image pairs" unless args.size.odd?
-        size = args[0]
-        raise ExprError, "invalid Composite size" unless size.is_a?(Array) && size.size == 2
-        w, h = Expr.num(size[0]), Expr.num(size[1])
-        blits = []
-        i = 1
-        while i < args.size
-          pos = args[i]
-          raise ExprError, "invalid Composite position" unless pos.is_a?(Array) && pos.size == 2
-          blits.push([render(args[i + 1], w, h, 0, store), Expr.num(pos[0]).round, Expr.num(pos[1]).round])
-          i += 2
-        end
-        PyNative.new(:render, { w: w, h: h, blits: blits })
       when "renpy.redraw"
-        @redraw = true
-        nil
+        Expr.want_args(name, args, 1, 2)
+        note_redraw(args[0], Expr.num(args[1] || kw["when"] || 0))
       when "renpy.timeout"
-        @timeout = true
-        nil
+        Expr.want_args(name, args, 1, 1)
+        note_timeout(Expr.num(args[0]))
       else
         @restart = true
         nil
@@ -1071,53 +1113,16 @@ module Renpy
       PyNative.new(:adjustment, d)
     end
 
-    # renpy.render(d, w, h, st, at): a Render of a Solid, an image name or a
-    # displayable object (its own render()).
-    def self.render(d, w, h, st, store)
-      if d.is_a?(PyNative) && d.kind == :solid
-        dd = d.data
-        return PyNative.new(:render, { w: dd[:w] || w, h: dd[:h] || h, blits: [], fill: dd[:color], image: nil })
-      end
-      return PyNative.new(:render, { w: 0, h: 0, blits: [], fill: nil, image: d }) if d.is_a?(String)
-      return d if d.is_a?(PyNative) && d.kind == :render
-      unless subclass?(d, "renpy.Displayable")
-        raise UnsupportedCall, "renpy.render of #{Expr.type_name(d)} not supported"
-      end
-      r = Python.call_value(Python.getattr(d, "render"), [w, h, st, st], [], store)
-      raise ExprError, "#{d.cls.name}.render returned #{Expr.type_name(r)}, not a Render" unless r.is_a?(PyNative) && r.kind == :render
-      r
-    end
-
-    def self.render_method(r, meth, args)
-      d = r.data
-      case meth
-      when "blit", "subpixel_blit"
-        Expr.want_args(meth, args, 2, 4)
-        src = args[0]
-        pos = args[1]
-        raise ExprError, "TypeError: blit needs a Render" unless src.is_a?(PyNative) && src.kind == :render
-        raise ExprError, "TypeError: blit position must be (x, y)" unless pos.is_a?(Array) && pos.size == 2
-        d[:blits].push([src, Expr.num(pos[0]).round, Expr.num(pos[1]).round])
-        nil
-      when "fill"
-        Expr.want_args(meth, args, 1, 1)
-        d[:fill] = Expr.to_str(args[0])
-        nil
-      when "get_size" then [d[:w], d[:h]]
-      else raise UnsupportedCall, "call to Render.#{meth}() not supported"
-      end
-    end
-
     # A Python call from a screen (an action, a displayable's render or
     # event): no block waits there, so it runs under a task whose hook only
     # serves calls that return at once. [ok, value]; renpy.IgnoreEvent is ok
     # with :ignore; a failure is logged.
-    def self.screen_call(fn, args, store, what)
+    def self.screen_call(fn, args, store, what, kwargs = [])
       task = PyTask.new([], store, lambda { |text, scope| @hook.nil? ? nil : @hook.call(text, scope) })
       outer = Python.state
       Python.restore_state([nil, nil, nil, nil, task])
       begin
-        [true, Python.call_value(fn, args, [], store)]
+        [true, Python.call_value(fn, args, kwargs, store)]
       rescue PyException => e
         return [true, :ignore] if e.names.include?("renpy.IgnoreEvent")
         $stderr.puts "[RENPY-PY] #{what}: #{e.message}"
@@ -1179,28 +1184,51 @@ module Renpy
       ok && !v.nil? ? [:return, v] : [:done]
     end
 
-    # What `add src` shows when it is a displayable object or a Solid; nil
-    # for an image name.
+    # What `add src` shows when it is a displayable object, an image name
+    # standing for one, or a Solid; nil for a plain image name.
     def self.displayable_of(src, scope)
       s = src.to_s.strip
+      lit = Renpy.literal_of(s)
+      return image_widget(lit) if lit.is_a?(String)
       name = s[/\A[A-Za-z_][\w.]*/]
       return nil if name.nil?
       found, f = Expr.resolve(name, scope)
-      return nil unless found || name == "Solid"
-      return nil if found && !(f.is_a?(PyClass) || f.is_a?(PyInstance))
+      return nil unless found || name == "Solid" || (DISP_CALLS.include?(name) && !IMAGE_CALLS.include?(name))
+      return nil if found && !(f.is_a?(PyClass) || f.is_a?(PyInstance) || f.is_a?(PyFunc) || (f.is_a?(PyNative) && displayable?(f)))
       v = Expr.value(s, scope)
-      return v if subclass?(v, "renpy.Displayable") || (v.is_a?(PyNative) && v.kind == :solid)
-      nil
+      v = image_widget(v) if v.is_a?(String)
+      displayable?(v) ? v : nil
+    end
+
+    # Position properties of d as the `add` line's, where that has none.
+    def self.added_props(d, props)
+      p = d.is_a?(PyInstance) ? d.attrs["_place"] : (d.kind == :disp ? d.data[:props] : nil)
+      out = props
+      (p || {}).each do |k, v|
+        next if !PLACE_PROPS.include?(k) || v.nil? || props.key?(k)
+        out = out.dup if out.equal?(props)
+        out[k] = Expr.repr(v)
+      end
+      out
     end
 
     def self.displayable_box(d, scope, props, aw, ah)
       w = aw
       h = ah
-      if d.is_a?(PyNative)
-        w = d.data[:w] || aw
-        h = d.data[:h] || ah
+      if d.is_a?(PyNative) && d.kind == :solid
+        w = length(d.data[:w], aw) || aw
+        h = length(d.data[:h], ah) || ah
+      else
+        # Laid out by the size it renders to; what it asks for meanwhile it
+        # asks for again when it is drawn.
+        r = safe_render(d, aw, ah, 0.0, scope)
+        unless r.nil?
+          w = r.data[:w].round
+          h = r.data[:h].round
+        end
       end
-      ScreenBox.new(w, h, [ScreenItem.new(:cdd, 0, 0, w, h, nil, nil, scope, props, nil, nil, { cdd: d }, nil)])
+      props = added_props(d, props)
+      ScreenBox.new(w, h, [ScreenItem.new(:cdd, 0, 0, w, h, nil, nil, scope, props, nil, nil, { cdd: d, aw: aw, ah: ah }, nil)])
     end
 
     # A bar value object's ui.adjustment (get_adjustment()) into spec; false
@@ -1250,18 +1278,6 @@ module Renpy
       default
     end
 
-    def self.take_redraw
-      r = @redraw
-      @redraw = false
-      r
-    end
-
-    def self.take_timeout
-      r = @timeout
-      @timeout = false
-      r
-    end
-
     def self.take_restart
       r = @restart
       @restart = false
@@ -1271,87 +1287,6 @@ module Renpy
 end
 
 class RenpyVN
-  class ScreenView
-    def cdd?
-      !@items.nil? && @items.any? { |it| it.kind == :cdd && !it.extra[:cdd].is_a?(Renpy::PyNative) }
-    end
-
-    private
-
-    # A frame of the displayable objects shown: pointer moves and clicks
-    # (and a renpy.timeout) go to event(); a non-None result comes back as
-    # a Return item. renpy.redraw draws again, restart_interaction re-lays.
-    def step_cdds
-      return nil if @items.nil?
-      items = @items.select { |it| it.kind == :cdd && !it.extra[:cdd].is_a?(Renpy::PyNative) }
-      return nil if items.empty?
-      @cdd_frames = (@cdd_frames || 0) + 1
-      st = @cdd_frames * Renpy::ATL::FRAME
-      evs = []
-      evs.push({ "type" => Renpy::PyLib::PYGAME["MOUSEMOTION"] }) if Pointer.moved?
-      evs.push({ "type" => Renpy::PyLib::PYGAME["MOUSEBUTTONDOWN"], "button" => 1 }) if Pointer.click?
-      evs.push({ "type" => Renpy::PyLib::TIMEEVENT }) if Renpy::PyLib.take_timeout
-      ended = nil
-      items.each do |it|
-        obj = it.extra[:cdd]
-        evs.each do |e|
-          next unless ended.nil?
-          x = Pointer.x - it.x
-          y = Pointer.y - it.y
-          e["pos"] = [x, y]
-          ev = Renpy::PyNative.new(:event, e)
-          ok, r = Renpy::PyLib.screen_call(Renpy::Python.getattr(obj, "event"), [ev, x, y, st], it.scope,
-                                           "#{obj.cls.name}.event")
-          ended = r if ok && !r.nil? && r != :ignore
-        end
-      end
-      unless ended.nil?
-        $stderr.puts "[RENPY-SCREEN] #{@name}: displayable returned #{Renpy::Expr.repr(ended)}"
-        return Renpy::ScreenItem.new(:cdd, 0, 0, 0, 0, nil, "Return(_renpy_cdd_value)",
-                                     { "_renpy_cdd_value" => ended }, {}, nil)
-      end
-      if Renpy::PyLib.take_restart
-        refresh(@store)
-      elsif Renpy::PyLib.take_redraw || !evs.empty?
-        draw
-      end
-      nil
-    end
-
-    def draw_cdd(c, it, x, y)
-      d = it.extra[:cdd]
-      st = (@cdd_frames || 0) * Renpy::ATL::FRAME
-      @cdd_off = {} if @cdd_off.nil?
-      return if @cdd_off[d.object_id]
-      r = nil
-      if d.is_a?(Renpy::PyNative)
-        r = Renpy::PyLib.render(d, it.w, it.h, st, it.scope)
-      else
-        ok, r = Renpy::PyLib.screen_call(Renpy::Python.getattr(d, "render"), [it.w, it.h, st, st], it.scope,
-                                         "#{d.cls.name}.render")
-        unless ok && r.is_a?(Renpy::PyNative) && r.kind == :render
-          note("#{d.cls.name}: render failed; not drawn") if ok
-          @cdd_off[d.object_id] = true
-          return
-        end
-      end
-      paint_render(c, r, x, y)
-    end
-
-    def paint_render(c, r, x, y)
-      d = r.data
-      unless d[:fill].nil?
-        rgba = Renpy.style_rgba(d[:fill])
-        c.fill_rect(x, y, d[:w].round, d[:h].round, RGSS::Color.new(rgba[0], rgba[1], rgba[2], rgba[3])) unless rgba.nil?
-      end
-      unless d[:image].nil?
-        b = image(d[:image])
-        c.blt(x, y, b, RGSS::Rect.new(0, 0, b.width, b.height), d[:alpha] || 255) unless b.nil?
-      end
-      d[:blits].each { |src, bx, by| paint_render(c, src, x + bx, y + by) }
-    end
-  end
-
   class PlayScene
     private
 

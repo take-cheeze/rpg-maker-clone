@@ -14253,6 +14253,48 @@ check 'Enemy Encounter scene: a special item invoking a switch skill queues ' \
   eq 10, ui.allies.first.mp, 'the caster\'s own MP is untouched'
 end
 
+# An all-ally (scope 4) skill invoked by an item, with a KO'd second
+# member: the same Death-cure gate the :ally picker uses applies to the
+# volley -- a plain heal scroll reaches only the living, a Death-curing
+# one the whole roster. The :ally half is pinned above; the volley half
+# had no check.
+class BattleSkillItemAllAllyParty < BattleSkillItemScopesParty
+  def initialize(cures_death: false)
+    super()
+    @actors = [@hero, BattleStubActor.new(id: 2, name: 'Fallen', hp: 0, states: [1])]
+    @cures_death = cures_death
+  end
+
+  def db_skill(id)
+    return OpenStruct.new(name: 'Heal All', scope: 4, state_effects: @cures_death ? [1] : []) if id == 5
+
+    super
+  end
+end
+
+check 'Enemy Encounter scene: an all-ally skill item volleys only the living ' \
+      'unless its skill cures Death' do
+  ic = Game::Interpreter::Cmd
+  auto = page(trigger: 3)
+  auto.event_commands = battle_event_commands(ic)
+
+  [[false, 1, 'a heal scroll volleys the living only'],
+   [true, 2, 'a Death-curing scroll volleys the whole roster']].each do |cures_death, count, msg|
+    scene = new_scene({ 1 => event(2, 2, auto) })
+    st = scene.instance_variable_get(:@state)
+    st.instance_variable_set(:@party, BattleSkillItemAllAllyParty.new(cures_death: cures_death))
+    ui = battle_to_command(scene)
+    press_key(scene, RGSS::Input::DOWN) # Attack -> Skill
+    press_key(scene, RGSS::Input::DOWN) # Skill -> Defend
+    press_key(scene, RGSS::Input::DOWN) # Defend -> Item
+    press_key(scene, RGSS::Input::C)    # open the item list
+    3.times { press_key(scene, RGSS::Input::RIGHT) } # Potion -> Focus -> Fire -> Heal All
+    press_key(scene, RGSS::Input::C)    # choose the all-ally item
+    eq :animate, ui.phase
+    eq count, ui.battle.allies.first.command[:targets].length, msg
+  end
+end
+
 # A party whose second member is already KO'd, carrying a scope-1
 # 蘇生専用 (ko_only) revive item -- Game::Party#battle_item_command's
 # per-target math is covered by rpg2k_logic_check; this stub only has to
@@ -16157,11 +16199,11 @@ end
 check 'RPG2k#map_editor?/#chipset_editor? read their constants, false meaning unset' do
   read = lambda do |const, method, v|
     Object.send(:remove_const, const) if Object.const_defined?(const)
-    Object.const_set(const, v.nil? ? false : v)
+    Object.const_set(const, v) unless v.nil?
     RPG2k.allocate.send(method)
   end
   eq false, read.call(:RPG2K_MAP_EDITOR, :map_editor?, nil),
-     'closed-world default (false) -> false'
+     'not set, as main.rb leaves it: a value there would be compiled in'
   eq false, read.call(:RPG2K_MAP_EDITOR, :map_editor?, false), 'false, the flag default'
   eq true, read.call(:RPG2K_MAP_EDITOR, :map_editor?, true)
   Object.send(:remove_const, :RPG2K_MAP_EDITOR) if Object.const_defined?(:RPG2K_MAP_EDITOR)
@@ -16176,10 +16218,10 @@ check 'RPG2k#preview_animation_id reads RPG2K_PREVIEW_ANIMATION, 0 meaning unset
     if Object.const_defined?(:RPG2K_PREVIEW_ANIMATION)
       Object.send(:remove_const, :RPG2K_PREVIEW_ANIMATION)
     end
-    Object.const_set(:RPG2K_PREVIEW_ANIMATION, v.nil? ? 0 : v)
+    Object.const_set(:RPG2K_PREVIEW_ANIMATION, v) unless v.nil?
     RPG2k.allocate.send(:preview_animation_id)
   end
-  eq nil, read.call(nil), 'closed-world default (0) -> nil'
+  eq nil, read.call(nil), 'not set -> nil'
   eq nil, read.call(0), '0, the flag default -> nil'
   eq 5, read.call(5)
   if Object.const_defined?(:RPG2K_PREVIEW_ANIMATION)
@@ -31122,6 +31164,38 @@ end
 check 'what the Maniac Patch asks of the map is public, or its commands do nothing' do
   hidden = RPG2k::Scene::Map.private_instance_methods(false).select { |m| m.to_s.start_with?('maniac_') }
   eq [], hidden
+end
+
+check 'Maniac Patch: another event is erased, stays so, and comes back where it was' do
+  other = page(trigger: 4)
+  other.event_commands = [add_var_cmd(1)]
+  scene = new_scene({ 1 => event(1, 1, page), 2 => event(3, 1, other) }, player: [5, 5])
+  Game::Maniac.active = true
+  begin
+    erase = lambda do |on, id|
+      it = Game::Interpreter.new(scene.instance_variable_get(:@state))
+      it.map_info = scene
+      it.start([ECmd.new(Game::Interpreter::Cmd::ERASE_EVENT, [0, on, id])])
+      it.update
+    end
+    scene.send(:set_char_location, 2, nil, 4, 2)
+    3.times { scene.update }
+    erase.(0, 2)
+    3.times { scene.update }
+    eq [1], event_hashes(scene).keys
+    before = scene.instance_variable_get(:@state).variables[1]
+    3.times { scene.update }
+    eq before, scene.instance_variable_get(:@state).variables[1], 'its parallel process ended'
+    erase.(1, 2)
+    3.times { scene.update }
+    back = scene.event_position(2)
+    eq [4, 2], [back[:x], back[:y]]
+    ok scene.instance_variable_get(:@state).variables[1] > before, 'and runs again'
+    erase.(1, 2) # one that is there
+    erase.(0, 99)
+  ensure
+    Game::Maniac.active = false
+  end
 end
 
 # ---- The Maniac Patch in a battle (Game::Maniac::BattleEvents) ----

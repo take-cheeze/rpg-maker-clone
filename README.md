@@ -920,7 +920,8 @@
   generator or a `sorted`/`min`/`max`/`map`/`filter` key too, and work
   as values (`clicked = renpy.pause(2)` is True when the player ended it);
   `renpy.display_menu(items)` waits for a choice and returns its value
-  (`None` marks a caption; optional menu arguments are unsupported).
+  (`None` marks a caption; `screen=` names the screen that draws it and
+  other keywords are passed to that screen, as for `menu (screen="x"):`).
   Characters and transitions are values too, so a speaker or `with_=` held
   in a local works and `who(what, interact=False)` can be called;
   `Character(...)` works in Python, a say's speaker may be a variable
@@ -939,8 +940,14 @@
   game folder and archives; `os.environ` reads empty) are provided. Classes
   may subclass `Action`, `BarValue`, `InputValue` and `renpy.Displayable`:
   a screen runs such an action, draws the bar's `ui.adjustment`, edits the
-  input value, and renders the displayable (`renpy.Render`, `Solid`), sending
-  it mouse and `renpy.timeout` events. Sets support `add`, `discard`,
+  input value, and renders the displayable, sending it mouse, key and
+  `renpy.timeout` events. Such a displayable also shows as an image (`image x =
+  MyWidget()`, `show`, `show expression`, `scene`) or a transition;
+  `renpy.Render` has `blit`, `place`, `fill`, `zoom`, `subsurface` and
+  `canvas()` (rectangles, polygons, circles, ellipses, lines), and Python can
+  make `Text`, `Transform`, `Composite`, `Fixed`, `HBox`/`VBox`, `Crop`,
+  `Tile`, `Frame` and `DynamicDisplayable`; shaders and pygame surfaces are
+  not supported. Sets support `add`, `discard`,
   `remove`, `update`, `clear`, `copy` and `pop`. Class instances are saved by class name and
   attributes, shared references and cycles kept (a class gone at load gives
   None, logged). `with` runs only over a class with
@@ -966,12 +973,19 @@
   The mouse wheel rolls back (up) and advances (down) in the SDL builds (desktop and browser).
 - `with dissolve` / `fade` / `flash`, `Dissolve(t)` and `Fade(out, hold, in)`
   blend the screen change; `move`/`ease`/`movein*`/`moveout*`, wipes, slides,
-  pushes, irises, `vpunch`/`hpunch`, `pixellate`, `ImageDissolve`,
-  `ComposeTransition` (move/dissolve sides; moves under a wipe or move),
-  `MultipleTransition` (a nested one runs its last phase) and `AlphaDissolve`
-  (its control as a still mask) animate it, also from `renpy.transition` /
+  pushes, irises, zooms, `blinds`, `squares`, `swing`, `vpunch`/`hpunch`,
+  `pixellate`, custom `CropMove`s, `ImageDissolve`, `AlphaDissolve`,
+  `ComposeTransition` (moves only under a wipe, dissolve or move),
+  `MultipleTransition`, time warps and transitions written as Python
+  displayables (not ATL ones) animate it, also from `renpy.transition` /
   `renpy.with_statement`, `nvl show/hide <t>` and
-  `config.adv_nvl_transition`/`nvl_adv_transition`. Confirm skips; other
+  `config.adv_nvl_transition`/`nvl_adv_transition`. A transform taking
+  `old_widget` and `new_widget` runs as a transition for its `delay`, over
+  black. A `Dissolve` or `Fade` of the master layer alone (`with {"master":
+  dissolve}`, `renpy.transition(t, layer="master")`) leaves the say window
+  and the screens out, and `SubTransition(rect, t)` cuts one to its
+  rectangle; other layer and sub-transitions run on the whole screen.
+  Confirm skips; other
   transitions cut instantly.
 - `pause` / `renpy.pause()` wait for confirm, `pause N` for N seconds (confirm
   skips unless `hard`), also inside `python:` blocks; `window show/hide/auto`
@@ -1073,23 +1087,38 @@
 - Labels take parameters (`label greet(name, polite=True):`, bound for the
   call and restored at its return, also after a rollback or a load); `call`/`jump expression`, `call ... from`,
   menu captions, `menu name:` and local labels (`label .x:`, `jump .x`) work.
-  `translate` blocks for other languages are skipped. `image` takes colours /
+  Translations in `game/tl/<language>` apply once a language is chosen
+  (`Language()`, `renpy.change_language()`, `config.language`,
+  `config.default_language`; kept in `save/persistent`): `translate x
+  strings`, dialogue blocks (matched by Ren'Py's identifiers; a line whose
+  identifier differs stays untranslated), `translate x python`, `translate x
+  style`, `__()` and `[v!t]`. The line on screen is said again in the new
+  language. `image` takes colours /
   `Solid`, `Composite`, `Transform` (zoom, alpha, align, crop, rotate),
   `im.Scale` and `im.Flip`, `image x:` frame animations and `layeredimage`
-  (`always`, groups, `default`, `auto`, `if_*`/`when`, `if` layers; layer
-  properties are logged, not applied); `Character(image=)` shows its `side`
+  (`always`, groups, `default`, `auto`, `if_*`/`when`, `if` layers; a layer's
+  `pos`/`xpos`/`ypos`, offsets, `zoom`/`xzoom`/`yzoom` and `alpha` apply, its
+  other properties are logged); `Character(image=)` shows its `side`
   image. Say attributes (`e happy "..."`, `e @ sad "..."`, `-attr`) and `show`
   swap a shown image's attributes as Ren'Py does, and a say takes `with`.
   A say's attributes on a hidden tag pick its side image and the next `show`;
   an ambiguous `show` is logged and skipped.
   `transform t(x=0.5):` takes arguments (`at t(0.2)`); ATL also sets `rotate`
   (adding to a rotated image's own; `rotate_pad`, `transform_anchor`),
-  `xoffset`/`yoffset` and `crop`.
+  `xoffset`/`yoffset`/`offset`, `crop` and `xzoom`/`yzoom` (a negative one
+  flips the image); `time` waits on the block's clock. `around`, `angle`,
+  `radius` and `alignaround` place by polar coordinates, `function` calls a
+  Python function with the transform, and `contains` blocks draw as children
+  of their own (the parent's position and alpha apply to them, its zoom and
+  rotation do not).
   `show layer master at t` and `camera at t` (or an ATL block) move, zoom,
   turn and fade the background and sprites, `show layer screens` the drawn
   screens (pointer hits stay put); they are kept in saves and rollback.
   Other layers are logged.
-  `Movie` is logged, not drawn.
+  No video plays: a `Movie` shows its `image` or `start_image` when it has
+  one, else it is logged and not drawn. A shown displayable object (`show
+  expression Widget()`) comes back from a save or rollback with its
+  attributes.
 
 ### RPG Tsukuru Dante98 / Dante98 II (PC-9801)
 

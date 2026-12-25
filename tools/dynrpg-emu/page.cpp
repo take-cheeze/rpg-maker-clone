@@ -4,6 +4,7 @@
 // Asyncify and goes on from there when that request comes.
 #include <emscripten.h>
 
+#include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <vector>
@@ -13,6 +14,7 @@
 int dynrpg_emu_main(int argc, char** argv);
 int rgss_emu_main(int argc, char** argv);
 
+// Null after the last request.
 // clang-format would split an arrow.
 EM_JS(char*, next_request, (), {
   return Asyncify.handleSleep(function(wakeUp) { Module['resume'] = wakeUp; });
@@ -26,6 +28,8 @@ bool read_line(std::string& line) {
     received.erase(0, begin);
     begin = 0;
     char* text = next_request();
+    if (!text)
+      return false;
     received += text;
     free(text);
   }
@@ -48,6 +52,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE int serve(int dynrpg, const char* files) {
   for (std::string& arg : args)
     argv.push_back(&arg[0]);
   argv.push_back(nullptr);
-  return (dynrpg ? dynrpg_emu_main : rgss_emu_main)(int(args.size()),
-                                                    argv.data());
+  const int status =
+      (dynrpg ? dynrpg_emu_main : rgss_emu_main)(int(args.size()), argv.data());
+  fflush(stdout);
+  return status;
 }
