@@ -14253,6 +14253,48 @@ check 'Enemy Encounter scene: a special item invoking a switch skill queues ' \
   eq 10, ui.allies.first.mp, 'the caster\'s own MP is untouched'
 end
 
+# An all-ally (scope 4) skill invoked by an item, with a KO'd second
+# member: the same Death-cure gate the :ally picker uses applies to the
+# volley -- a plain heal scroll reaches only the living, a Death-curing
+# one the whole roster. The :ally half is pinned above; the volley half
+# had no check.
+class BattleSkillItemAllAllyParty < BattleSkillItemScopesParty
+  def initialize(cures_death: false)
+    super()
+    @actors = [@hero, BattleStubActor.new(id: 2, name: 'Fallen', hp: 0, states: [1])]
+    @cures_death = cures_death
+  end
+
+  def db_skill(id)
+    return OpenStruct.new(name: 'Heal All', scope: 4, state_effects: @cures_death ? [1] : []) if id == 5
+
+    super
+  end
+end
+
+check 'Enemy Encounter scene: an all-ally skill item volleys only the living ' \
+      'unless its skill cures Death' do
+  ic = Game::Interpreter::Cmd
+  auto = page(trigger: 3)
+  auto.event_commands = battle_event_commands(ic)
+
+  [[false, 1, 'a heal scroll volleys the living only'],
+   [true, 2, 'a Death-curing scroll volleys the whole roster']].each do |cures_death, count, msg|
+    scene = new_scene({ 1 => event(2, 2, auto) })
+    st = scene.instance_variable_get(:@state)
+    st.instance_variable_set(:@party, BattleSkillItemAllAllyParty.new(cures_death: cures_death))
+    ui = battle_to_command(scene)
+    press_key(scene, RGSS::Input::DOWN) # Attack -> Skill
+    press_key(scene, RGSS::Input::DOWN) # Skill -> Defend
+    press_key(scene, RGSS::Input::DOWN) # Defend -> Item
+    press_key(scene, RGSS::Input::C)    # open the item list
+    3.times { press_key(scene, RGSS::Input::RIGHT) } # Potion -> Focus -> Fire -> Heal All
+    press_key(scene, RGSS::Input::C)    # choose the all-ally item
+    eq :animate, ui.phase
+    eq count, ui.battle.allies.first.command[:targets].length, msg
+  end
+end
+
 # A party whose second member is already KO'd, carrying a scope-1
 # 蘇生専用 (ko_only) revive item -- Game::Party#battle_item_command's
 # per-target math is covered by rpg2k_logic_check; this stub only has to

@@ -466,10 +466,15 @@ class Tyrano
     s.to_s.gsub(/['\\]/) { |c| "\\#{c}" }.gsub("\n", "\\n")
   end
 
-  # Pass the pointer to the page, which works out what is under it.
+  # Pass the pointer to the page, which works out what is under it. Scale
+  # from RGSS/Graphics canvas pixels to the Tyrano config (DOM) resolution.
   def sync_mouse
-    x = RGSS::Input.mouse_x.to_i
-    y = RGSS::Input.mouse_y.to_i
+    gx = RGSS::Input.mouse_x.to_i
+    gy = RGSS::Input.mouse_y.to_i
+    gw = RGSS::Graphics.width.to_i
+    gh = RGSS::Graphics.height.to_i
+    x = (gw > 0 && @screen_w.to_i > 0) ? (gx * @screen_w / gw) : gx
+    y = (gh > 0 && @screen_h.to_i > 0) ? (gy * @screen_h / gh) : gy
     down = RGSS::Input.mouse_pressed? ? true : false
     js = ""
     js << self.class.mouse_js("move", x, y) if @mouse_pos != [x, y]
