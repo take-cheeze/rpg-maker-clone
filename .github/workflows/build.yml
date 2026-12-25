@@ -1561,8 +1561,6 @@ jobs:
           done
 
       - name: Play the game firmware under Renode
-        # The first Renode runs of the mrbbc firmware: promote to blocking once green on master.
-        continue-on-error: true
         # The real firmware, not wio_renode_game: it runs its cold code from the QSPI window after checking the
         # image's CRC, plays scripts/gen/wio-sd-game.rb's game from a simulated card and must reach the title, take a
         # press of the 5-way switch there and keep running for 600 frames, its serial log collected by a hook
@@ -1610,8 +1608,6 @@ jobs:
           mdir -i /tmp/wio_renode_sdcard_check/sdcard.img ::/RPG2kWalk | grep -q test
 
       - name: Play a game from the SD card under Renode
-        # The first Renode runs of the mrbbc firmware: promote to blocking once green on master.
-        continue-on-error: true
         # A synthetic game (scripts/gen/wio-sd-game.rb) on the simulated card, with its image pack, on the 192 KB
         # board: the first boot copies its images into the QSPI cache, a reboot from that flash
         # finds them there, and a card without the pack decodes System's PNG. That card has no title picture: decoded
@@ -1654,7 +1650,7 @@ jobs:
         run: ./scripts/download/nepheshel.bash
 
       - name: Play the device scenarios on Nepheshel under Renode
-        # The first Renode runs of the mrbbc firmware: promote to blocking once green on master.
+        # Not blocking yet: event_battle3 runs out of the board's RAM.
         continue-on-error: true
         # scripts/wio/renode_scenarios.rb plays the scenarios the board runs (maps 371, 372 and 526, and battle troop 1)
         # on the real board's layout, from the Nepheshel card, and each must reach its log marker.

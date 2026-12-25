@@ -149,6 +149,7 @@ NFCXX="$nfcxx" ruby -e '
   rpg2k_files << "#{root}/#{Rpg2kDebugToolsConfig::OFF_RB}"
   rpg2k_files.map! { |f| File.basename(f) == "map_tts.rb" ? "#{root}/mruby-rpg2k/mrblib_limited/map_tts_off.rb" : f }
   rpg2k_files.map! { |f| f.end_with?("/game/maniac.rb") ? "#{root}/mruby-rpg2k/mrblib_limited/maniac_off.rb" : f }
+  rpg2k_files.reject! { |f| f.end_with?("/scene/map_maniac.rb") }
   Rpg2kDebugToolsConfig.verify_world!(rpg2k_files)
   files = [enum_rb] + (Dir.glob("#{root}/mruby-lcf/mrblib/*.rb") +
     Dir.glob("#{root}/mruby-rgss/mrblib/*.rb") +
@@ -303,12 +304,13 @@ elif [ "$target" = nano7 ]; then
   $CC $COMMON_FLAGS -std=c99 -I"$rt" -I"$root/scripts/mrbbc/include" -c "$work/world.c" -o "$work/world.o"
 else
 # Clang's IR and machine outliners share the repeated call sequences in the Ruby world.
+# No -machine-outliner-reruns: clang 21 then outlines calls out of helpers that leave by a tail call, and those lose lr.
 # -nostdinc keeps the host's headers out; clang's own and newlib's are the target's.
 newlib_inc="$(dirname "$($CC -print-libgcc-file-name)")/../../../../arm-none-eabi/include"
 [ -d "$newlib_inc" ] || newlib_inc=/usr/include/newlib
 "$WORLD_CC" --target=thumbv7em-none-eabihf $CPU -Oz -ffunction-sections -fdata-sections -nostdinc \
   -isystem "$("$WORLD_CC" -print-resource-dir)/include" -isystem "$newlib_inc" \
-  -Xclang -fmerge-functions -mllvm -ir-outliner -mllvm -machine-outliner-reruns=2 \
+  -Xclang -fmerge-functions -mllvm -ir-outliner \
   -DMRBBC_VALUE=4 -I"$rt" -I"$root/scripts/mrbbc/include" -c "$work/world.c" -o "$work/world.o"
 # WIO_QSPI_HOT=0: no hot list (scripts/wio/qspi_xip_hot.rb chooses one from a build without).
 hot_list="$root/app/wio/mrbbc_hot.txt"
