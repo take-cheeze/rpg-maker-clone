@@ -1650,8 +1650,6 @@ jobs:
         run: ./scripts/download/nepheshel.bash
 
       - name: Play the device scenarios on Nepheshel under Renode
-        # Not blocking yet: event_battle3 runs out of the board's RAM.
-        continue-on-error: true
         # scripts/wio/renode_scenarios.rb plays the scenarios the board runs (maps 371, 372 and 526, and battle troop 1)
         # on the real board's layout, from the Nepheshel card, and each must reach its log marker.
         env:
