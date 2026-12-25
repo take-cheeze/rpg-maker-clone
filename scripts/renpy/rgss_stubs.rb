@@ -25,7 +25,7 @@ module RGSS
   end
   class Viewport < Stub; end
   class Sprite < Stub
-    attr_accessor :x, :y
+    attr_accessor :x, :y, :bitmap
   end
   class Window < Stub; end
   class Bitmap < Stub; end

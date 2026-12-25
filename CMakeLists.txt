@@ -475,8 +475,14 @@ if(RPGMAKER_VIDEO
    AND NOT ANDROID)
   find_package(PkgConfig QUIET)
   if(PkgConfig_FOUND)
-    pkg_check_modules(FFMPEG IMPORTED_TARGET libavformat libavcodec libavutil
-                      libswscale libswresample>=4.5)
+    pkg_check_modules(
+      FFMPEG
+      IMPORTED_TARGET
+      libavformat
+      libavcodec
+      libavutil
+      libswscale
+      libswresample>=4.5)
   endif()
   if(TARGET PkgConfig::FFMPEG)
     target_compile_definitions(${PROJECT_NAME} PRIVATE RGSS_FFMPEG_VIDEO)

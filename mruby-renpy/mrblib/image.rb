@@ -1074,7 +1074,8 @@ class RenpyVN
     def tick_cutscene
       rec = @cutscene
       if @pausing
-        return if advance_movie(rec, rec[:loops] != 0)
+        # loops: more passes after the first; below 0, for ever.
+        return if advance_movie(rec, rec[:loops] < 0)
         if rec[:loops] > 0 && RGSS.video_rewind(rec[:handle])
           rec[:loops] -= 1
           return

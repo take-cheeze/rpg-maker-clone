@@ -512,10 +512,24 @@ module RGSS
     def respond_to_missing?(*_args)
       true
     end
+
+    def dispose
+      @disposed = true
+    end
+
+    def disposed?
+      @disposed == true
+    end
   end
+
+  # No video decoder, as in a build without one.
+  def self.video_open(_path)
+    nil
+  end
+
   class Viewport < Stub; end
   class Sprite < Stub
-    attr_accessor :x, :y
+    attr_accessor :x, :y, :bitmap
   end
   class Window < Stub; end
   class Bitmap < Stub; end
@@ -5124,6 +5138,59 @@ Dir.mktmpdir do |tmp|
     puts "== ATL transitions and menu arguments"
     puts "  ok: a transform with old_widget/new_widget as a transition, menu and display_menu screen arguments"
     puts "  ok: ATL angle/radius, function and contains; a Movie's still; a shown displayable object kept by a save"
+  else
+    errs.each { |m| warn "  FAIL #{m}" }
+    warn log
+    exit 1
+  end
+end
+
+# Video: Movie images and renpy.movie_cutscene over a stand-in for the
+# decoder (RGSS.video_*), which gives 12 frames a pass.
+VIDEO_SRC = <<~RPY
+  image clip = Movie(play="clip.webm")
+  image once = Movie(play="clip.webm", loop=False, size=(160, 120))
+  label start:
+      show clip
+      show once
+      "playing"
+      hide clip
+      $ renpy.movie_cutscene("clip.webm", loops=1)
+      "after"
+      return
+RPY
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", VIDEO_SRC)
+  File.write("#{tmp}/game/clip.webm", "x")
+  left = {}
+  closed = []
+  fake = { video_open: ->(_path) { left[left.size + 1] = 12; [left.size, 320, 240, 24_000] },
+           video_frame: ->(h, _bitmap) { left[h] > 0 && (left[h] -= 1) && true },
+           video_rewind: ->(h) { left[h] = 12; true },
+           video_audio: ->(_path, _wav) { false },
+           video_close: ->(h) { closed.push(h); nil } }
+  fake.each { |name, fn| RGSS.define_singleton_method(name, &fn) }
+  proj = Renpy::Project.new(tmp)
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    40.times { scene.update }
+    RGSS::Input.key = RGSS::Input::C
+    scene.update
+    RGSS::Input.key = nil
+    90.times { scene.update }
+  end
+  RGSS.define_singleton_method(:video_open) { |_path| nil }
+  errs = []
+  ["[RENPY-MOVIE] clip.webm: 320x240, 24.0 frames a second", "[RENPY-MOVIE] clip.webm: 160x120, 24.0 frames a second",
+   "[RENPY-MOVIE] clip.webm: ended on its last frame", "[RENPY-MOVIE] clip.webm: 960x720, 24.0 frames a second",
+   "[RENPY-PAUSE] movie clip.webm until confirm", "[RENPY-MOVIE] clip.webm: cutscene over",
+   "[RENPY-DIALOGUE] after"].each { |l| errs.push "log lacks #{l}" unless log.include?(l) }
+  # The looping sprite's handle and the cutscene's are closed; the play-once one still shows its last frame.
+  errs.push "closed #{closed.inspect}" unless closed.sort == [1, 3]
+  if errs.empty?
+    puts "== video"
+    puts "  ok: Movie images loop or end on their last frame, a cutscene plays its loops and ends by itself"
   else
     errs.each { |m| warn "  FAIL #{m}" }
     warn log

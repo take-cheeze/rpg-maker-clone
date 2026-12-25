@@ -24,6 +24,7 @@
 #include "app/games.h"
 #include "default_font.hxx"
 #include "error_dump.hxx"
+#include "ffmpeg_video.hxx"
 #include "iterm.hxx"
 #include "log_bridge.hxx"
 #include "log_console.hxx"
@@ -32,7 +33,6 @@
 #include "sdl_display.hxx"
 #include "sixel.hxx"
 #include "terminal.hxx"
-#include "ffmpeg_video.hxx"
 #include "window_title.hxx"
 
 #ifdef __EMSCRIPTEN__
