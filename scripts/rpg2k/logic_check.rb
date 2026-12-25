@@ -25568,6 +25568,7 @@ check 'Maniac Patch: regular expressions' do
   end
   eq 'b-a d-c', replace.('a-b c-d', '(\\w)-(\\w)', '$2-$1')
   eq 'b-a c-d', replace.('a-b c-d', '(\\w)-(\\w)', '$2-$1', 8), 'the first only'
+  eq 'b-あ c', replace.('あ-b c', '(.)-(\\w)', '$2-$1')
   eq '[い]$1', replace.('い', '.', '[$&]$$1')
   eq '-a-b-', replace.('ab', 'x*', '-'), 'empty matches'
   eq '-aa', replace.('aaa', '^a', '-'), 'the start of the text is one place'

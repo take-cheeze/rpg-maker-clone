@@ -613,7 +613,7 @@ assert 'Maniac Patch: regular expressions, a rewritten map and the count of a lo
       state.strings[1] = 'あいう ab12 cd345'
       run.call([3020, [0, 1, 0, 10, 3, 10, 0, 20], 0, '\\d+'])
       assert_equal [6, '12'], [state.variables[10], state.strings[20]]
-      run.call([3020, [0, 2, 0, 14 << 8, 5, 9, 5], 0, 'あ-b c(.)-(\\w)$2-$1'])
+      run.call([3020, [0, 2, 0, 14 << 8, 5, 8, 5], 0, 'あ-b c(.)-(\\w)$2-$1'])
       assert_equal 'b-あ c', state.strings[2]
     end
   ensure
