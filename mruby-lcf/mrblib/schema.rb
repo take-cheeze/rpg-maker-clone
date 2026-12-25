@@ -1831,6 +1831,27 @@ module LCF
       # covering both a still picture and an old save missing this field
       # entirely) means #restore_pictures does not start a fresh move on load.
       51 => { name: :time_left, type: :int, default: 0 },
+      # What RPG2003 1.12, the Maniac Patch and EasyRPG Player add (liblcf's names in fields.csv and
+      # fields_easyrpg.csv); Game::Maniac reads and writes them. 224 and 225 are this engine's own.
+      10 => { name: :height_zoom, type: :double, default: 100.0 },
+      15 => { name: :effect, type: :int, default: 0 },
+      16 => { name: :effect_power, type: :double, default: 0.0 },
+      19 => { name: :sheet_columns, type: :int, default: 1 },
+      20 => { name: :sheet_rows, type: :int, default: 1 },
+      21 => { name: :sheet_cell, type: :int, default: 0 },
+      22 => { name: :sheet_speed, type: :int, default: 0 },
+      23 => { name: :sheet_age, type: :int, default: 0 },
+      24 => { name: :sheet_once, type: :bool, default: false },
+      26 => { name: :battle_layer, type: :int, default: 0 },
+      27 => { name: :flags, type: :uint8, default: 97 },
+      36 => { name: :finish_height_zoom, type: :int, default: 100 },
+      46 => { name: :finish_effect_power, type: :int, default: 0 },
+      52 => { name: :rotation, type: :double, default: 0.0 },
+      200 => { name: :flip, type: :int, default: 0 },
+      201 => { name: :blend, type: :int, default: 0 },
+      202 => { name: :picture_kind, type: :int, default: 0 },
+      224 => { name: :sheet_first, type: :int, default: 0 },
+      225 => { name: :sheet_last, type: :int, default: 0 },
     }
 
     # https://w.atwiki.jp/rpg2kpsp/pages/40.html
@@ -2182,6 +2203,8 @@ module LCF
       34 => { name: :variables, type: :int32_array },
       # The Maniac Patch's text variables.
       36 => { name: :maniac_strings, type: :sparse_strings },
+      # The gamepad's 16 inputs as Windows key numbers, 255 for none.
+      139 => { name: :maniac_pad_keys, type: :int8_array },
       # 0 = normal, 1 = transparent. Confirmed against a genuine RPG_RT.exe
       # save under wine (cycle #153): fields 41-44, all set together by
       # Change Message Options (10120), are each written only when they

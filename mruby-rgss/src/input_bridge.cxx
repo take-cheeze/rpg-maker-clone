@@ -83,6 +83,11 @@ constexpr int kVkRightAlt = 0xA5;
 constexpr int kVkLastButton = 6;
 unsigned char g_vkeys[256] = {};
 bool g_vkeys_seen = false;
+// A gamepad's 16 inputs (left, right, up, down, buttons 1 to 12), numbered on
+// from the virtual keys.
+constexpr int kPadFirst = 256;
+constexpr int kPadInputs = 16;
+unsigned g_pad = 0;
 bool g_cursor_shown = true;
 
 void vkey_set(int vk, bool down) {
@@ -109,9 +114,18 @@ extern "C" void rgss_sdl_vkey_push(int vk, bool down) {
   }
 }
 
+// Called from the executable's SDL event watch.
+extern "C" void rgss_sdl_pad_push(int input, bool down) {
+  if (input < 0 || input >= kPadInputs)
+    return;
+  g_pad = down ? g_pad | (1u << input) : g_pad & ~(1u << input);
+}
+
 // The key's bits above; `take` forgets that it was hit. -1 for a key while no
 // keyboard has sent any: the caller then has RGSS::Input alone to go by.
 extern "C" int rgss_vkey(int vk, bool take) {
+  if (vk >= kPadFirst && vk < kPadFirst + kPadInputs)
+    return (g_pad >> (vk - kPadFirst)) & 1;
   if (vk <= 0 || vk > 255)
     return 0;
   if (vk > kVkLastButton && !g_vkeys_seen)

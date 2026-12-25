@@ -10639,6 +10639,7 @@ module Game
       # touches a Variables object's bound, only its stored values.
       @variables = Variables.new(party.respond_to?(:rpg2003?) && party.rpg2003?)
       @strings = Game::Maniac::Strings.new
+      @maniac_pad_keys = nil
       @variables.widen if Game::Maniac.active?
       @timers = [Timer.new, Timer.new]
       @message_config = MessageConfig.new
@@ -10764,6 +10765,9 @@ module Game
     attr_reader :strings
 
     # A patch command turned up in a game whose RPG_RT.exe did not tell.
+    # The key each input of the gamepad is bound to, 255 for none; nil until a game binds one.
+    attr_accessor :maniac_pad_keys
+
     def start_maniac
       Game::Maniac.active = true
       @variables.widen

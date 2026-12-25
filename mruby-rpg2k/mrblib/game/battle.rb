@@ -1241,7 +1241,9 @@ module Game
         next if c.out_of_play?
         next if do_nothing_restricted?(c) && side_of(c) != :enemy
         add = GAUGE_MAX / (sum_agi / (effective_agi(c) + 1)) * ticks
-        c.gauge = [c.gauge + add, GAUGE_MAX].min
+        own = Game::Maniac.battle
+        add = own.gauge_rise(c, add) if own
+        c.gauge = Game.clamp(c.gauge + add, 0, GAUGE_MAX)
       end
     end
 
@@ -1535,6 +1537,8 @@ module Game
 
     # The ability-value keys #apply_stat_mods accepts. A `case`, not a `%i[]` list: its pooled "atk"/"agi"
     # strings make STATIC_DISPATCH_UNREGISTERED names that start or end with them look dynamic.
+    STAT_ORDER = [:atk, :def, :spi, :agi].freeze
+
     def stat_mod_key?(key)
       case key
       when :atk, :def, :spi, :agi then true
@@ -1576,6 +1580,8 @@ module Game
         next if d == 0
         Game.set_stat_mod(target, key, new_mod)
         applied[key] = d
+        own = Game::Maniac.battle
+        own.stat_changed(target, 4 + STAT_ORDER.index(key), d) if own
       end
       applied
     end
@@ -2258,10 +2264,12 @@ module Game
     # has no living target). A defending target takes half damage (min 1). An
     # ally with a queued Skill / Item command resolves that instead.
     def strike(b)
-      return carry_out(b) unless Game::DynRPG::Bridge.turns?
+      plugins = Game::DynRPG::Bridge.turns?
+      own = Game::Maniac.battle
+      return carry_out(b) unless plugins || own&.hook?(Game::Maniac::BattleEvents::TARGET)
 
-      entry = hooked_strike(b)
-      Game::DynRPG::Bridge.turn_done(b)
+      entry = hooked_strike(b, plugins, own)
+      Game::DynRPG::Bridge.turn_done(b) if plugins
       entry
     end
 
@@ -2390,10 +2398,11 @@ module Game
     HOOK_ALL_MONSTERS = 4
 
     # Settles what `b` does, lets the plugins change it, then does it.
-    def hooked_strike(b)
+    def hooked_strike(b, plugins, own)
       @plan = plan_turn(b)
       asked = describe_turn(b, @plan)
-      wanted = Game::DynRPG::Bridge.turn(b, asked)
+      wanted = plugins ? Game::DynRPG::Bridge.turn(b, asked) : asked
+      wanted = own.target(b, wanted) if own
       return nil if b.out_of_play? # a plugin's own doing
 
       wanted == asked ? carry_out(b) : replaced_turn(b, asked, wanted)
@@ -2459,6 +2468,17 @@ module Game
     def party_fighters
       @allies.select { |a| a.member? }
     end
+
+    # [1 for a monster, else 0; its number on its side], as Game::Maniac tells its common events.
+    def side_and_index(b)
+      foe = @enemies.index { |e| e.equal?(b) }
+      foe ? [1, foe] : [0, party_fighters.index { |a| a.equal?(b) } || 0]
+    end
+
+    # How many states and attributes the database has.
+    def state_count; @states.respond_to?(:size) ? @states.size : 0 end
+    def attribute_count; @attributes.respond_to?(:size) ? @attributes.size : 0 end
+    public :party_fighters, :side_and_index, :state_count, :attribute_count
 
     def hooked_targets(numbers)
       id = numbers[Game::DynRPG::Bridge::ACTION_TARGET_ID]
@@ -4219,6 +4239,8 @@ module Game
         if mp != 0 && !target.dead? && target.mp && target.max_mp && skill_effect_hits?(cmd)
           sp_dmg = dmg
           target.mp = [target.mp - sp_dmg, 0].max
+          own = Game::Maniac.battle
+          own.stat_changed(target, 3, target.mp - mp_before) if own
         end
         # A hit that landed (accuracy roll succeeded) but changed neither pool
         # it was aimed at -- an MP-only skill against a target already at 0
@@ -4358,7 +4380,11 @@ module Game
         # downed ally and reach this branch without reviving it.
         cures_death = (cmd[:cured] || []).include?(Game::States::DEATH_ID)
         target.hp = [target.hp + hp, target.max_hp].min if hp > 0 && !was_dead && skill_effect_hits?(cmd)
-        target.mp = [before_mp + mp, target.max_mp].min if mp > 0 && target.max_mp && skill_effect_hits?(cmd) && (!was_dead || cures_death)
+        if mp > 0 && target.max_mp && skill_effect_hits?(cmd) && (!was_dead || cures_death)
+          target.mp = [before_mp + mp, target.max_mp].min
+          own = Game::Maniac.battle
+          own.stat_changed(target, 3, target.mp - before_mp) if own
+        end
         # Cure the target's status conditions, routed through #cure_state
         # (like the attack branch's own `cured.each` above) so curing Death
         # also sets HP to 1 the same way every other cure site in this class
@@ -4691,6 +4717,8 @@ module Game
         target.defending = false if target.respond_to?(:defending=)
         target.charged = false if target.respond_to?(:charged=)
       end
+      own = Game::Maniac.battle
+      own.state_begun(target, sid) if own
     end
 
     # Cure a state from `target`, reviving it to 1 HP when curing state 1 is

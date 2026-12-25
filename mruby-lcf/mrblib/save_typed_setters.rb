@@ -98,6 +98,7 @@ module LCF
       def save_battle_background=(v); save_put 125, v end
       def save_save_count=(v); save_put 131, v end
       def save_save_slot=(v); save_put 132, v end
+      def save_maniac_pad_keys=(v); save_put 139, v end
       def save_atb_mode=(v); save_put 140, v end
     end
 
@@ -127,21 +128,40 @@ module LCF
       def save_current_zoom=(v); save_put 7, v end
       def save_current_transparency=(v); save_put 8, v end
       def save_use_transparent_color=(v); save_put 9, v end
+      def save_height_zoom=(v); save_put 10, v end
       def save_current_tone_red=(v); save_put 11, v end
       def save_current_tone_green=(v); save_put 12, v end
       def save_current_tone_blue=(v); save_put 13, v end
       def save_current_tone_saturation=(v); save_put 14, v end
+      def save_effect=(v); save_put 15, v end
+      def save_effect_power=(v); save_put 16, v end
       def save_current_bot_transparency=(v); save_put 18, v end
+      def save_sheet_columns=(v); save_put 19, v end
+      def save_sheet_rows=(v); save_put 20, v end
+      def save_sheet_cell=(v); save_put 21, v end
+      def save_sheet_speed=(v); save_put 22, v end
+      def save_sheet_age=(v); save_put 23, v end
+      def save_sheet_once=(v); save_put 24, v end
+      def save_battle_layer=(v); save_put 26, v end
+      def save_flags=(v); save_put 27, v end
       def save_finish_x=(v); save_put 31, v end
       def save_finish_y=(v); save_put 32, v end
       def save_zoom=(v); save_put 33, v end
       def save_transparency=(v); save_put 34, v end
       def save_bot_transparency=(v); save_put 35, v end
+      def save_finish_height_zoom=(v); save_put 36, v end
       def save_tone_red=(v); save_put 41, v end
       def save_tone_green=(v); save_put 42, v end
       def save_tone_blue=(v); save_put 43, v end
       def save_tone_saturation=(v); save_put 44, v end
+      def save_finish_effect_power=(v); save_put 46, v end
       def save_time_left=(v); save_put 51, v end
+      def save_rotation=(v); save_put 52, v end
+      def save_flip=(v); save_put 200, v end
+      def save_blend=(v); save_put 201, v end
+      def save_picture_kind=(v); save_put 202, v end
+      def save_sheet_first=(v); save_put 224, v end
+      def save_sheet_last=(v); save_put 225, v end
     end
 
     class PartyLocation < Record

@@ -506,6 +506,7 @@ module Game
     def maniac_stock_operand(kind, id, attribute)
       return id == 0 ? @event_id || 0 : id if kind == 6 && attribute == 6 && id != CHAR_THIS_EVENT
       return @event_id || 0 if kind == 6 && attribute == 6
+      return maniac_gauge(@battle&.enemy(id)) if kind == 8 && attribute == 9
 
       operand_value(LCF::EventCommand.build(10220, 0, '', [0, 0, 0, 0, kind, id, attribute]))
     end
@@ -521,8 +522,7 @@ module Game
       case attribute
       when 15 then id
       when 16
-        Game::Maniac.warn_once('the battle gauge as a value')
-        0
+        maniac_gauge(@battle&.ally_by_actor_id(id))
       when 17 then actor.next_level_exp || 0
       else actor_operand(LCF::EventCommand.build(10220, 0, '', [0, 0, 0, 0, 5, id, attribute]))
       end
@@ -883,6 +883,7 @@ module Game
         variables[cmd.param(0)] = RGSS::Input.mouse_x if cmd.param(0) > 0
         variables[cmd.param(1)] = RGSS::Input.mouse_y if cmd.param(1) > 0
       when 3007 then maniac_string_picture(cmd)
+      when 3009..3012 then maniac_battle_command(cmd)
       when 3008 then maniac_picture_info(cmd)
       when 3013 then maniac_array(cmd)
       when 3014 then maniac_keys(cmd)
@@ -977,7 +978,7 @@ module Game
     end
 
     # Windows' key numbers in the order function 0 gives them: letters, digits, arrows, Enter, Shift, Ctrl, Alt, Space
-    # and the mouse's buttons. The wheel's two places after them are never set.
+    # and the mouse's buttons. The wheel's two places follow.
     MANIAC_KEYS = ((65..90).to_a + (48..57).to_a + [37, 38, 39, 40, 13, 16, 17, 18, 32, 1, 2, 4]).freeze
 
     def maniac_key(code)
@@ -987,16 +988,42 @@ module Game
       ((RGSS._vkey(code, false) || 0) & 1)
     end
 
+    # The wheel turned up, and down.
+    def maniac_wheel
+      turned = RGSS::Input.scroll_y
+      [turned > 0 ? 1 : 0, turned < 0 ? 1 : 0]
+    end
+
     def maniac_keys(cmd)
       first = cmd.param(1)
       return if first < 1
 
       case cmd.param(0)
-      when 0, 1 then maniac_store(first, MANIAC_KEYS.map { |code| maniac_key(code) } + [0, 0])
+      when 0
+        bound = maniac_bound_keys
+        maniac_store(first, MANIAC_KEYS.map { |code| bound.include?(code) ? 1 : maniac_key(code) } + maniac_wheel)
+      when 1 then maniac_store(first, MANIAC_KEYS.map { |code| maniac_key(code) } + maniac_wheel)
       when 2 then variables[first] = maniac_key(maniac_param(cmd, 3, 2))
-      when 3 then maniac_store(first, Array.new(16, 0)) # no joypad of its own: it acts as the keys
-      else Game::Maniac.warn_once('reading or setting joypad buttons')
+      when 3 then maniac_store(first, Array.new(MANIAC_PAD_INPUTS) { |i| maniac_pad(i) })
+      when 4
+        keys = @state.maniac_pad_keys || []
+        maniac_store(first, Array.new(MANIAC_PAD_INPUTS) { |i| (keys[i] || 255) == 255 ? -1 : keys[i] })
+      when 5 then @state.maniac_pad_keys = Array.new(MANIAC_PAD_INPUTS) { |i| variables[first + i] & 255 }
+      else Game::Maniac.warn_once("key input #{cmd.param(0)}")
       end
+    end
+
+    # A gamepad's left, right, up, down and buttons 1 to 12, which RGSS._vkey numbers from 256.
+    MANIAC_PAD_INPUTS = 16
+
+    def maniac_pad(input); RGSS._vkey(256 + input, false) || 0 end
+
+    # The keys that the gamepad's held inputs stand for.
+    def maniac_bound_keys
+      keys = @state.maniac_pad_keys
+      return [] if keys.nil?
+
+      keys.each_with_index.select { |_, i| maniac_pad(i) != 0 }.map { |key, _| key }
     end
 
     # A command whose code and parameters are computed.
@@ -1275,7 +1302,12 @@ module Game
       # blend: 0 normal, 1 multiply, 2 add, 3 overlay. angle: degrees, clockwise. image: a Bitmap in place of the file's.
       attr_accessor :blend, :flip_x, :flip_y, :angle, :image, :image_key
       # sheet: [columns, rows, 0 one cell / 2 all / 3 some, cell or frames per cell, once, first, last], or nil.
-      attr_accessor :sheet, :stays
+      attr_accessor :sheet, :age
+      # Show Picture's flags: 1 erase with the map, 2 erase after a battle, 16, 32 and 64 the screen's tint, flash and
+      # shake. battle_layer: 0 not in battles. spec: the StringPicture this shows, drawn when it is first needed.
+      attr_accessor :flags, :battle_layer, :spec
+
+      FLAGS = 97
 
       # +pic+ as a picture of this kind (itself, if it is one).
       def self.of(pic)
@@ -1295,11 +1327,15 @@ module Game
         @image = nil
         @image_key = nil
         @sheet = nil
-        @stays = false
+        @flags = FLAGS
+        @battle_layer = 0
+        @spec = nil
         @age = 0
         @high = nil
         @high_to = nil
       end
+
+      def stays; @flags & 1 == 0 end
 
       # The height's percentage: the width's, until it gets its own.
       def zoom_y; @high.nil? ? zoom : Game::Picture.unfix(@high) end
@@ -1329,6 +1365,54 @@ module Game
         erase! if s && s[2] >= 2 && s[4] && @age >= cells * frames_per_cell
       end
 
+      # The save's entry, with the fields EasyRPG Player gives these pictures and two of our own for a sheet's range.
+      def lsd_picture
+        e = super
+        high = @high.nil? ? @zoom : @high
+        to = @high_to || (@high.nil? && moving? ? @tzoom : high)
+        e[10] = LCF.double_from_fixed(high) if high != 102_400
+        e[36] = Game::Picture.unfix(to) if to != 102_400
+        if @angle != 0
+          e[15] = 3
+          e[16] = LCF.double_from_fixed(@angle * 1024)
+          e[46] = @angle
+          e[52] = LCF.double_from_fixed(@angle * 1024)
+        end
+        save_sheet(e) unless @sheet.nil?
+        e[26] = @battle_layer if @battle_layer != 0
+        e[27] = @flags if @flags != FLAGS
+        flip = (@flip_x ? 1 : 0) | (@flip_y ? 2 : 0)
+        e[200] = flip if flip != 0
+        e[201] = @blend if @blend != 0
+        e[202] = 1 unless @spec.nil?
+        e
+      end
+
+      # Takes back what #lsd_picture added.
+      def restore(rec, spec)
+        @spec = spec
+        high = Game::Picture.fixed_of(rec[:height_zoom])
+        to = Game::Picture.fix(rec[:finish_height_zoom])
+        moves = (rec[:time_left] || 0) > 0
+        unless high == @zoom && (!moves || to == Game::Picture.fix(rec[:zoom]))
+          @high = high
+          @high_to = to if moves
+        end
+        @angle = rec[:finish_effect_power] if rec[:effect] == 3
+        @battle_layer = rec[:battle_layer]
+        @flags = rec[:flags]
+        @flip_x = rec[:flip] & 1 != 0
+        @flip_y = rec[:flip] & 2 != 0
+        @blend = rec[:blend]
+        return if rec[:sheet_columns] * rec[:sheet_rows] <= 1
+
+        speed = rec[:sheet_speed]
+        ranged = rec[:sheet_last] > 0
+        @sheet = [rec[:sheet_columns], rec[:sheet_rows], speed == 0 ? 0 : (ranged ? 3 : 2),
+                  speed == 0 ? rec[:sheet_cell] + 1 : speed, rec[:sheet_once], rec[:sheet_first], rec[:sheet_last]]
+        @age = rec[:sheet_age]
+      end
+
       # The cell a sheet shows, from 0.
       def cell
         s = @sheet
@@ -1339,6 +1423,21 @@ module Game
       end
 
       private
+
+      def save_sheet(e)
+        s = @sheet
+        moving = s[2] >= 2
+        e[19] = s[0]
+        e[20] = s[1]
+        e[21] = cell
+        e[22] = frames_per_cell if moving
+        e[23] = @age
+        e[24] = true if s[4]
+        return unless s[2] == 3
+
+        e[224] = s[5]
+        e[225] = s[6]
+      end
 
       def first_cell; @sheet[2] == 3 ? @sheet[5] - 1 : 0 end
 
@@ -1359,6 +1458,7 @@ module Game
         @viewport = nil
         @sprites = {}
         @drawn = {}
+        @flipped = {}
       end
 
       # Draws +pics+; false when the map can draw them all itself.
@@ -1396,6 +1496,21 @@ module Game
       def drop(id)
         @sprites.delete(id).dispose
         @drawn.delete(id)
+        old = @flipped.delete(id)
+        old[1].dispose if old
+      end
+
+      # +src+ upside down, kept until the picture shows another image. The sprites mirror sideways only, and half a
+      # turn puts an image with an odd side one pixel off.
+      def flipped(id, src)
+        old = @flipped[id]
+        return old[1] if old && old[0].equal?(src)
+
+        bmp = RGSS::Bitmap.new(src.width, src.height)
+        src.height.times { |y| bmp.blt(0, src.height - 1 - y, src, RGSS::Rect.new(0, y, src.width, 1)) }
+        @flipped[id] = [src, bmp]
+        old[1].dispose if old
+        bmp
       end
 
       def place(scene, id, pic, dx, dy)
@@ -1409,10 +1524,9 @@ module Game
         x, y, w, h = Maniac.cell_rect(pic, src.width, src.height)
         turn = look.nil? ? 0 : look.angle
         mirror = look.nil? ? false : look.flip_x
-        # The sprites mirror sideways only: upside down is that and half a turn.
         if look && look.flip_y
-          turn += 180
-          mirror = !mirror
+          y = src.height - y - h
+          src = flipped(id, src)
         end
         blend = look.nil? ? 0 : look.blend
         now = [src, x, y, w, h, pic.x + dx, pic.y + dy, pic.zoom, high, pic.opacity, turn % 360, mirror, blend]
@@ -1442,6 +1556,8 @@ module Game
     # A string picture's text and box, as command 3007 gives them.
     class StringPicture
       attr_reader :text, :skin, :width, :height, :leading, :back, :frame, :shadow, :padding
+      # The font's name ('' the game's own), its size in pixels, and the space between letters.
+      attr_accessor :font, :size, :spacing, :bold, :gradient
 
       def initialize(text, skin, width, height, leading, back, frame, shadow, padding)
         @text = text
@@ -1453,8 +1569,268 @@ module Game
         @frame = frame
         @shadow = shadow
         @padding = padding
+        @font = ''
+        @size = 12
+        @spacing = 0
+        @bold = false
+        @gradient = true
+      end
+
+      # RPG_RT's own two faces, which the engine draws with its built-in one.
+      BUILT_IN = ['', 'MS Gothic', 'MS PGothic', 'MS Mincho', 'MS PMincho', "\uFF2D\uFF33 \u30B4\u30B7\u30C3\u30AF",
+                  "\uFF2D\uFF33 \uFF30\u30B4\u30B7\u30C3\u30AF", "\uFF2D\uFF33 \u660E\u671D",
+                  "\uFF2D\uFF33 \uFF30\u660E\u671D", 'RM2000', 'RMG2000'].freeze
+
+      def built_in?; @size == 12 && !@bold && BUILT_IN.include?(@font) end
+
+      # The font file of the game's Font folder, else the engine's outline font, or nil without one.
+      def font_path
+        unless @font.empty? || @font.include?('..') || @font.include?(':') || @font.start_with?('/', "\\")
+          ['', '.ttf', '.otf', '.ttc'].each do |ext|
+            path = "#{GAME_DIR}/Font/#{@font}#{ext}"
+            return path if File.file?(path)
+          end
+        end
+        RGSS.default_font_path
+      end
+
+      # The RGSS::Font to draw with, or nil for the built-in one.
+      def face
+        return nil if built_in?
+
+        font = RGSS::Font.new(@font, @size)
+        font.bold = @bold
+        font.outline = false
+        font
+      end
+
+      # EasyRPG Player's SaveEasyRpgWindow, by its field numbers. Not frozen: LCF resolves a schema in place.
+      TEXT = {
+        1 => { name: :text, type: :string }, 4 => { name: :font, type: :string },
+        5 => { name: :size, type: :int, default: 12 }, 6 => { name: :spacing, type: :int, default: 0 },
+        7 => { name: :leading, type: :int, default: 4 }, 8 => { name: :flags, type: :uint8, default: 3 }
+      }
+      WINDOW = {
+        1 => { name: :texts, type: :Array2D, elements: TEXT }, 2 => { name: :width, type: :int, default: 0 },
+        3 => { name: :height, type: :int, default: 0 }, 4 => { name: :skin, type: :string },
+        5 => { name: :back, type: :int, default: 0 }, 6 => { name: :flags, type: :uint8, default: 3 }
+      }
+      DATA = { type: :Array1D, elements: { 100 => { name: :windows, type: :Array2D, elements: WINDOW } } }
+      # #back's numbers (0 none, 1 stretched, 2 tiled) in a save: 0 stretched, 1 tiled, 2 none.
+      SAVED_BACKS = [2, 0, 1].freeze
+
+      def to_save
+        line = LCF::Array1D.blank_record(TEXT)
+        line[1] = @text
+        line[4] = @font unless @font.empty?
+        line[5] = @size
+        line[6] = @spacing
+        line[7] = @leading
+        line[8] = (@gradient ? 1 : 0) | (@shadow ? 2 : 0) | (@bold ? 4 : 0)
+        texts = LCF::Array2D.blank_table(TEXT)
+        texts[1] = line
+        rec = LCF::Array1D.blank_record(WINDOW)
+        rec[1] = texts
+        rec[2] = @width
+        rec[3] = @height
+        rec[4] = @skin unless @skin.empty?
+        rec[5] = SAVED_BACKS[@back] || 2
+        rec[6] = (@frame ? 1 : 0) | (@padding ? 2 : 0)
+        rec
+      end
+
+      def self.from_save(rec)
+        line = rec[:texts] ? rec[:texts][1] : nil
+        return nil if line.nil?
+
+        spec = new(line[:text] || '', rec[:skin] || '', rec[:width], rec[:height], line[:leading],
+                   SAVED_BACKS.index(rec[:back]) || 0, rec[:flags] & 1 != 0, line[:flags] & 2 != 0, rec[:flags] & 2 != 0)
+        spec.font = line[:font] || ''
+        spec.size = line[:size]
+        spec.spacing = line[:spacing]
+        spec.gradient = line[:flags] & 1 != 0
+        spec.bold = line[:flags] & 4 != 0
+        spec
       end
     end
+
+    # What the patch adds to one battle: common events that a battle's own steps call (Control Battle), those that run
+    # at its start or beside it, and the changes to its menus.
+    class BattleEvents
+      GAUGE = 0  # a gauge about to rise: the gauge, by how much
+      NUMBER = 1 # a number to show: x, y, kind (0 damage, 1 healing, 2 a miss), number
+      TARGET = 2 # an action and its target chosen: the action's type and number, the target's kind and place
+      STATE = 3  # a state begun: its number
+      STAT = 4   # another value changed: x, y, which (3 MP, 4 attack, 5 defence, 6 spirit, 7 agility), by how much
+
+      # The triggers of common events that only the patch has.
+      AT_START = 6
+      BESIDE = 7
+
+      # One event list and what it waits for.
+      class Runner
+        attr_reader :it, :id, :switch
+        attr_accessor :timer, :window
+
+        def initialize(it, id = 0, switch = nil)
+          @it = it
+          @id = id
+          @switch = switch
+          @timer = nil
+          @window = nil
+        end
+      end
+
+      attr_reader :party_mask, :runners
+
+      def initialize(scene, fight, state, resolver, map)
+        @scene = scene
+        @fight = fight
+        @state = state
+        @resolver = resolver
+        @map = map
+        @hooks = {}
+        @firing = false
+        @no_rows = false
+        @party_mask = nil
+        @hook = new_runner
+        @runners = [@hook]
+      end
+
+      def dispose
+        @runners.each { |r| r.window&.dispose }
+      end
+
+      # Runs the events of the battle's start and lists those that run beside it.
+      def start(db)
+        found = []
+        table = db[:common_event]
+        return if table.nil?
+
+        table.each_int(Game::CommonEvent::START_TERM_CHUNK) do |id, trigger|
+          found << [id, trigger] if trigger == AT_START || trigger == BESIDE
+        end
+        found.each do |id, trigger|
+          row = table.peek(id)
+          runner = new_runner(id, row[:need_flag] ? row[:switch_id] : nil)
+          @runners << runner if trigger == BESIDE
+          next unless trigger == AT_START && on?(runner)
+
+          # These may not wait: a wait ends them.
+          run(runner)
+          @scene.maniac_requests(runner.it)
+        end
+      end
+
+      # Starts again each finished event beside the battle.
+      def restart
+        @runners.each { |r| run(r) if r.id > 0 && !r.it.running? && on?(r) }
+      end
+
+      # Whether an event the battle itself called still runs, which holds everything else.
+      def hold?; @hook.it.running? end
+
+      def rows?; !@no_rows end
+
+      # Change Battle Commands EX.
+      def commands(no_rows, mask)
+        @no_rows = no_rows
+        @party_mask = mask
+      end
+
+      # Control Battle: common event +id+ (0 none) for +kind+, its facts in the variables from +first+.
+      def hook(kind, id, first)
+        id > 0 && first > 0 ? @hooks[kind] = [id, first] : @hooks.delete(kind)
+      end
+
+      def hook?(kind); @hooks.key?(kind) end
+
+      # The frame's rise of +b+'s gauge, which the event may change.
+      def gauge_rise(b, by)
+        first = fire(GAUGE, b, [b.gauge, by])
+        first.nil? ? by : @state.variables[first + 3]
+      end
+
+      # The turn +asked+ of Game::Battle#describe_turn, with the target the event left.
+      def target(b, asked)
+        type, id = action_of(asked)
+        first = fire(TARGET, b, [type, id, asked[5], asked[6]])
+        return asked if first.nil?
+
+        asked[0, 5] + [@state.variables[first + 4], @state.variables[first + 5]]
+      end
+
+      def state_begun(b, id); fire(STATE, b, [id]) end
+
+      def stat_changed(b, which, by)
+        return if by == 0 || !hook?(STAT)
+
+        fire(STAT, b, place(b) + [which, by])
+      end
+
+      def number(b, kind, n)
+        fire(NUMBER, b, place(b) + [kind, n]) if hook?(NUMBER)
+      end
+
+      def place(b); @scene.maniac_place(b) end
+
+      private
+
+      def new_runner(id = 0, switch = nil)
+        it = Game::Interpreter.new(@state)
+        it.resolver = @resolver
+        it.map_info = @map
+        it.battle = @fight
+        it.battle_screen = @scene
+        Runner.new(it, id, switch)
+      end
+
+      def on?(runner); runner.switch.nil? || @state.switches[runner.switch] end
+
+      def run(runner, commands = @resolver.common_event_commands(runner.id))
+        return if commands.nil?
+
+        runner.it.reset_frame_steps
+        runner.it.start(commands)
+        runner.it.update
+      end
+
+      # Runs +kind+'s event at once. Its first variable, or nil when none ran to its end: the battle then goes on with
+      # its own values. An event's own doing calls no other.
+      def fire(kind, b, facts)
+        id, first = @hooks[kind]
+        return nil if id.nil? || @firing || hold?
+
+        commands = @resolver.common_event_commands(id)
+        if commands.nil?
+          Game::Maniac.warn_once("a battle's common event #{id}, which is missing,")
+          return nil
+        end
+        side, index = @fight.side_and_index(b)
+        [side, index, *facts].each_with_index { |v, i| @state.variables[first + i] = v }
+        @firing = true
+        run(@hook, commands)
+        @firing = false
+        hold? ? nil : first
+      end
+
+      # [type, number]: 1 attack, 2 skill, 3 item, 4 defend, 5 observe, 6 charge, 7 self-destruct, 8 escape,
+      # 9 transform, 10 nothing.
+      BASIC_TYPES = [1, 1, 4, 5, 6, 7, 8, 10].freeze
+
+      def action_of(asked)
+        case asked[0]
+        when Game::EnemyAction::KIND_BASIC then [BASIC_TYPES[asked[1]] || 0, 0]
+        when Game::EnemyAction::KIND_SKILL then [2, asked[2]]
+        when Game::Battle::HOOK_ITEM then [3, asked[4]]
+        when Game::Battle::HOOK_NO_ACTION then [10, 0]
+        else [9, asked[3]]
+        end
+      end
+    end
+
+    # The fields of a saved picture beyond a stock one's, if the patch wrote them.
+    LOOK_FIELDS = [10, 15, 19, 26, 27, 36].freeze
 
     class << self
       # Whether the patch's own sprites show the pictures, so the map must not.
@@ -1462,6 +1838,75 @@ module Game
         return false if !active? || pics.empty? && @layer.nil?
 
         (@layer ||= PictureLayer.new).draw(scene, pics, cam_x, cam_y, shake)
+      end
+
+      # During a battle only the pictures with a layer there show.
+      def draw_battle_pictures(scene, pics, cam_x, cam_y, shake)
+        return unless active? && !(pics.empty? && @layer.nil?)
+
+        shown = pics.select { |_, p| p.is_a?(LookPicture) && p.battle_layer > 0 }
+        (@layer ||= PictureLayer.new).draw(scene, shown, cam_x, cam_y, shake)
+      end
+
+      # The save's chunk 200: the text pictures, or nil without any.
+      def save_data(pics)
+        windows = nil
+        pics.each do |id, pic|
+          next unless pic.is_a?(LookPicture) && pic.shown? && pic.spec
+
+          windows ||= LCF::Array2D.blank_table(StringPicture::WINDOW)
+          windows[id] = pic.spec.to_save
+        end
+        return nil if windows.nil?
+
+        data = LCF::Array1D.blank_record(StringPicture::DATA[:elements])
+        data[100] = windows
+        data.to_lcf.bytes
+      end
+
+      # The text pictures of a save's chunk 200 by number, or {}.
+      def saved_specs(bytes)
+        specs = {}
+        return specs if bytes.nil? || bytes.empty?
+
+        windows = LCF::Array1D.new(LCF.pack_int8(bytes), StringPicture::DATA)[:windows]
+        windows&.each do |id, rec|
+          spec = rec && StringPicture.from_save(rec)
+          specs[id] = spec if spec
+        end
+        specs
+      rescue StandardError => e
+        $stderr.puts "[RPG2k] Maniac Patch: the save's text pictures are unreadable: #{e.message}"
+        {}
+      end
+
+      # Shows a saved picture that only the patch has; false for any other. +opts+ is Picture's.
+      def restore_picture(state, id, opts, rec, specs)
+        own = rec.key?(200) || rec.key?(201) || rec.key?(202)
+        return false unless own || id > Game::State::MAX_PICTURE_ID || active? && LOOK_FIELDS.any? { |f| rec.key?(f) }
+
+        state.start_maniac unless active?
+        pic = LookPicture.new(id, opts)
+        pic.restore(rec, specs[id])
+        state.pictures[id] = pic
+        true
+      end
+
+      # What the patch adds to the battle that runs, or nil.
+      attr_reader :battle
+
+      def open_battle(scene, fight, state, resolver, map)
+        return nil unless active?
+
+        @battle = BattleEvents.new(scene, fight, state, resolver, map)
+      end
+
+      def close_battle(state)
+        return if @battle.nil?
+
+        @battle.dispose
+        @battle = nil
+        state.pictures.each { |id, p| state.erase_picture(id) if p.is_a?(LookPicture) && p.flags & 2 != 0 }
       end
 
       def hide_pictures; @layer&.hide end
@@ -1488,36 +1933,75 @@ module Game
         [n % columns * cw, n / columns * ch, cw, ch]
       end
 
+      # A text picture's image, drawn at its first use: when it is shown, or after a save is loaded. nil for others.
+      def text_image(scene, pic)
+        return nil unless pic.is_a?(LookPicture) && pic.spec
+        return pic.image if pic.image
+
+        spec = pic.spec
+        skin = scene.maniac_skin(spec.skin)
+        pic.image = draw_string_picture(scene, spec, skin)
+        pic.image_key = scene.maniac_new_image_key
+        skin&.dispose unless spec.skin.empty?
+        pic.image
+      end
+
       # Draws a StringPicture: its box from the System image +skin+, then its lines.
       def draw_string_picture(scene, spec, skin)
+        old = RGSS::Font.default_path
+        face = spec.face
+        RGSS::Font.default_path = spec.font_path unless face.nil?
         font = RGSS::Bitmap.new(1, 1)
+        font.font = face unless face.nil?
         lines = spec.text.split("\n", -1).map { |line| scene.maniac_message_runs(line) }
-        widths = lines.map { |runs| runs.reduce(0) { |sum, run| sum + font.text_size(run[0]).width } }
+        lines = lines.map { |runs| spaced(runs) } if spec.spacing > 0
+        widths = lines.map { |runs| runs.reduce(0) { |sum, run| sum + font.text_size(run[0]).width + spec.spacing } }
         pad = spec.padding ? 8 : 0
-        leading = 12 + spec.leading
+        leading = spec.size + spec.leading
         w = spec.width > 0 ? spec.width : (widths.max || 0) + pad * 2
         h = spec.height > 0 ? spec.height : lines.size * leading + pad * 2
         bmp = RGSS::Bitmap.new(w < 1 ? 1 : w, h < 1 ? 1 : h)
         draw_box(bmp, spec, skin) unless skin.nil?
+        bmp.font = face unless face.nil?
         lines.each_with_index do |runs, i|
           x = pad
           runs.each do |text, color|
-            y = pad + i * leading
-            if spec.shadow || skin.nil? || !Game::MessagePalette.valid?(color)
-              scene.maniac_draw_text(bmp, x, y, w - x, leading, text, skin, color)
-            else
-              cell = Game::MessagePalette::CELL
-              sx, sy = Game::MessagePalette.cell_origin(color)
-              bmp.blend_text(x, y, w - x, leading, text, skin, sx, sy, cell, cell, 0)
-            end
-            x += font.text_size(text).width
+            draw_run(scene, bmp, [x, pad + i * leading, w - x, leading], text, color, spec, skin)
+            x += font.text_size(text).width + spec.spacing
           end
         end
         font.dispose
         bmp
+      ensure
+        RGSS::Font.default_path = old
       end
 
       private
+
+      # One run for each letter.
+      def spaced(runs)
+        out = []
+        runs.each { |text, color| chars(text).each { |c| out << [c, color] } }
+        out
+      end
+
+      def draw_run(scene, bmp, at, text, color, spec, skin)
+        x, y, w, h = at
+        if skin.nil? || !Game::MessagePalette.valid?(color)
+          scene.maniac_draw_text(bmp, x, y, w, h, text, skin, color)
+          return
+        end
+        cell = Game::MessagePalette::CELL
+        if spec.shadow
+          off = Game::MessagePalette::SHADOW_OFFSET
+          sx, sy = Game::MessagePalette.shadow_origin
+          bmp.blend_text(x + off, y + off, w, h, text, skin, sx, sy, cell, cell, 0)
+        end
+        sx, sy = Game::MessagePalette.cell_origin(color)
+        # Without the gradient, the colour in the middle of the swatch.
+        spec.gradient ? bmp.blend_text(x, y, w, h, text, skin, sx, sy, cell, cell, 0) :
+                        bmp.blend_text(x, y, w, h, text, skin, sx, sy + cell / 2, cell, 1, 0)
+      end
 
       def draw_box(bmp, spec, skin)
         w = bmp.width
@@ -1565,7 +2049,8 @@ module Game
       pic.zoom_y = high
       maniac_look(pic, bits)
       pic.angle = maniac_angle(cmd, 13, 15, 16) if cmd.param(12) == 3
-      pic.stays = cmd.param_count >= 30 && cmd.param(29) & 1 == 0
+      pic.flags = cmd.param(29) if cmd.param_count >= 30
+      pic.battle_layer = cmd.param(28)
       maniac_put_picture(cmd, pic, changes[5])
     end
 
@@ -1632,7 +2117,7 @@ module Game
     def maniac_looks?(cmd, changes)
       cmd.param(22) > 0 || cmd.param(14) & 0x3300 != 0 || cmd.param(12) == 3 || cmd.param(20) & 16 != 0 ||
         cmd.param(1) >> 8 != 0 || changes[0] > Game::State::MAX_PICTURE_ID ||
-        cmd.param_count >= 30 && cmd.param(29) & 1 == 0
+        cmd.param(28) != 0 || cmd.param_count >= 30 && cmd.param(29) & 3 != 1
     end
 
     # Move Picture's extras, on picture +id+ about to move for +frames+ frames.
@@ -1663,14 +2148,19 @@ module Game
       modes = cmd.param(0)
       box = cmd.param(13)
       parts = maniac_text_parts(cmd)
-      Game::Maniac.warn_once('the font of a string picture') if parts[2] != '' || cmd.param(20) != 12 && cmd.param(20) != 0
       size = maniac_nibble(modes, 4)
       leading = (cmd.param(14) >> 16) & 255
       spec = Game::Maniac::StringPicture.new(parts[0], parts[1], maniac_value(size, cmd.param(18)),
                                              maniac_value(size, cmd.param(19)), leading, (box >> 8) & 15,
                                              box & 0x1000 == 0, box & 0x4000 == 0, box & 0x10000 == 0)
+      spec.font = parts[2]
+      points = cmd.param_count > 20 ? maniac_value(maniac_nibble(modes, 5), cmd.param(20)) : 12
+      spec.size = points < 1 ? 12 : Game.clamp(points, 1, 255)
+      spec.spacing = (cmd.param(14) >> 8) & 255
+      spec.gradient = box & 0x2000 == 0
+      spec.bold = box & 0x8000 != 0
       info = map_info
-      return unless info.respond_to?(:maniac_skin)
+      return unless info.respond_to?(:maniac_picture_source)
 
       place = maniac_nibble(modes, 1)
       zoom = maniac_value(maniac_nibble(modes, 2), cmd.param(4))
@@ -1680,15 +2170,14 @@ module Game
                                                                    red: cmd.param(6), green: cmd.param(7),
                                                                    blue: cmd.param(8), saturation: cmd.param(9),
                                                                    fixed_to_map: box & 255 != 0)
-      skin = info.maniac_skin(spec.skin)
-      pic.image = Game::Maniac.draw_string_picture(info, spec, skin)
-      skin&.dispose unless spec.skin.empty?
-      pic.image_key = info.maniac_new_image_key
+      pic.spec = spec
+      info.maniac_picture_source(pic, false) # draws it, with the variables as they are now
       pic.zoom_y = maniac_value((modes >> 29) & 7, cmd.param(23)) if modes & (1 << 28) != 0
       look = cmd.param(12)
       maniac_look(pic, (look & 3) << 8 | (look & 16) << 8 | (look & 32) << 8)
       pic.angle = cmd.param(11) / (cmd.param(21) == 0 ? 1 : cmd.param(21)) if cmd.param(10) == 3
-      pic.stays = cmd.param(17) & 1 == 0
+      pic.flags = cmd.param(17)
+      pic.battle_layer = cmd.param(16)
       maniac_put_picture(cmd, pic, zoom, maniac_nibble(modes, 6), false)
     end
 
@@ -1830,6 +2319,82 @@ module Game
 
       pic.id = id
       pics[id] = pic
+    end
+
+    # ---- Battles ----------------------------------------------------------------------------------------------------
+
+    def maniac_gauge(battler); battler.nil? ? 0 : battler.gauge end
+
+    def maniac_battle_command(cmd)
+      return if @battle.nil?
+
+      own = Game::Maniac.battle
+      case cmd.code
+      when 3009 then own&.hook(cmd.param(0), maniac_value(cmd.param(1), cmd.param(2)), cmd.param(3))
+      when 3010 then maniac_change_gauge(cmd)
+      when 3011 then own&.commands(cmd.param(0) == 1, cmd.param(1))
+      else maniac_battle_info(cmd)
+      end
+    end
+
+    # The battlers that a battle command names: an actor, a member, the party, a monster or the troop.
+    def maniac_battlers(kind, id)
+      case kind
+      when 0 then [@battle.ally_by_actor_id(id)].compact
+      when 1 then id < 0 ? [] : [@battle.party_fighters[id]].compact
+      when 2 then @battle.party_fighters
+      when 3 then [@battle.enemy(id)].compact
+      else @battle.enemies
+      end
+    end
+
+    def maniac_change_gauge(cmd)
+      full = Game::Battle::GAUGE_MAX
+      by = maniac_value(cmd.param(5), cmd.param(6))
+      by = by * (full / 100) if cmd.param(4) == 1
+      maniac_battlers(cmd.param(0), maniac_value(cmd.param(1), cmd.param(2))).each do |b|
+        now = case cmd.param(3)
+              when 0 then by
+              when 1 then b.gauge + by
+              else b.gauge - by
+              end
+        b.gauge = Game.clamp(now, 0, full)
+      end
+    end
+
+    def maniac_battle_info(cmd)
+      kind = cmd.param(0)
+      first = cmd.param(4)
+      return if first < 1
+
+      battlers = maniac_battlers(kind, maniac_value(cmd.param(2), cmd.param(3)))
+      if kind == 2 || kind == 4
+        side = battlers
+        battlers = battlers.reject { |b| cmd.param(1) == 0 ? false : b.dead? || cmd.param(1) == 2 && !maniac_can_act?(b) }
+        maniac_store(first, [battlers.size] + battlers.map { |b| side.index { |other| other.equal?(b) } })
+      elsif !battlers.empty?
+        maniac_store(first, maniac_battler_info(battlers.first, cmd.param(1)))
+      end
+    end
+
+    def maniac_can_act?(b); !b.out_of_play? && !@battle.do_nothing_restricted?(b) end
+
+    def maniac_battler_info(b, what)
+      case what
+      when 0 then [b.atk_mod || 0, b.def_mod || 0, b.spi_mod || 0, b.agi_mod || 0]
+      when 1
+        # For each state the turns it has been held, from 1; 0 without it.
+        n = @battle.state_count
+        [n] + Array.new(n) { |i| b.state?(i + 1) ? ((b.state_turns || {})[i + 1] || 0) + 1 : 0 }
+      when 2
+        n = @battle.attribute_count
+        now = b.attr_ranks || []
+        base = b.attr_base_ranks || []
+        [n] + Array.new(n) { |i| now[i + 1] && base[i + 1] ? now[i + 1] - base[i + 1] + 1 : 1 }
+      else
+        x, y = Game::Maniac.battle.nil? ? [0, 0] : Game::Maniac.battle.place(b)
+        [x, y, maniac_can_act?(b) ? 1 : 0, b.defending ? 1 : 0, b.charged ? 1 : 0, b.hidden ? 0 : 1]
+      end
     end
 
     # ---- The camera by pixels ---------------------------------------------------------------------------------------
