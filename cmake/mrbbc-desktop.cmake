@@ -31,6 +31,7 @@ file(
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-mvjs/src/*
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rpgu2u/mrblib/*.rb
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-wolf/mrblib/*.rb
+  ${CMAKE_CURRENT_SOURCE_DIR}/mruby-nscr/mrblib/*.rb
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-wolf/src/*
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-dante98/mrblib/*.rb
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-dante98/src/*

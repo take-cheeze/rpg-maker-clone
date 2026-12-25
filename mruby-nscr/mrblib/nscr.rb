@@ -1,0 +1,150 @@
+# NScripter script loading: the script files of a game directory, decoded to
+# UTF-8 lines with their labels. Byte-level parsing throughout, no Regexp.
+module NScr
+  class Error < StandardError; end
+
+  # mruby has no String#encode; mruby-lcf's native transcoder does it.
+  def self.sjis_to_utf8(s)
+    LCF.cp932_to_utf8(s)
+  end
+
+  # The real path of `rel` under `dir`, matching each component without regard
+  # to case and taking `\` as a separator (scripts are written on Windows), or
+  # nil.
+  def self.find_file(dir, rel)
+    path = dir
+    rel.tr("\\", "/").split("/").each do |part|
+      next if part.empty? || part == "."
+      return nil if part == ".."
+      name = entry_named(path, part)
+      return nil if name.nil?
+      path = "#{path}/#{name}"
+    end
+    path == dir ? nil : path
+  end
+
+  # Listings by directory: assets do not change while a game runs.
+  @listings = {}
+
+  def self.entry_named(dir, name)
+    return name if File.exist?("#{dir}/#{name}")
+    listing = @listings[dir]
+    if listing.nil?
+      listing = {}
+      if File.directory?(dir)
+        Dir.foreach(dir) do |e|
+          listing[e.downcase] = e
+        end
+      end
+      @listings[dir] = listing
+    end
+    listing[name.downcase]
+  end
+
+  class Script
+    # nscript.dat is the script with every byte XORed with this.
+    DAT_KEY = 0x84
+    DEFAULT_GLOBAL_BORDER = 200
+
+    attr_reader :lines, :labels, :width, :height, :global_border, :sources
+
+    # True when `dir` holds a script this loader reads.
+    def self.project?(dir)
+      !source_paths(dir).empty?
+    end
+
+    # 0.txt .. 99.txt (or their two-digit spellings) in order, else nscript.dat.
+    def self.source_paths(dir)
+      paths = []
+      100.times do |i|
+        path = NScr.find_file(dir, "#{i}.txt")
+        path = NScr.find_file(dir, "0#{i}.txt") if path.nil? && i < 10
+        paths << path unless path.nil?
+      end
+      return paths unless paths.empty?
+      dat = NScr.find_file(dir, "nscript.dat")
+      dat.nil? ? [] : [dat]
+    end
+
+    def self.load(dir)
+      paths = source_paths(dir)
+      raise Error, "#{dir}: no 0.txt .. 99.txt or nscript.dat" if paths.empty?
+      text = ""
+      paths.each do |path|
+        bytes = File.open(path, "rb") { |f| f.read }
+        bytes = decode_dat(bytes) if path.downcase.end_with?(".dat")
+        text << NScr.sjis_to_utf8(bytes)
+        text << "\n"
+      end
+      new(text, paths)
+    end
+
+    def self.decode_dat(bytes)
+      out = bytes.dup
+      i = 0
+      n = out.bytesize
+      while i < n
+        out.setbyte(i, out.getbyte(i) ^ DAT_KEY)
+        i += 1
+      end
+      out
+    end
+
+    # text: the whole script, UTF-8.
+    def initialize(text, sources = [])
+      @sources = sources
+      @lines = text.split("\n")
+      @labels = {}
+      @width = 640
+      @height = 480
+      @global_border = DEFAULT_GLOBAL_BORDER
+      @lines.each_with_index do |line, i|
+        line = line.byteslice(0, line.bytesize - 1) if line.end_with?("\r")
+        @lines[i] = line
+        name = Script.label_of(line)
+        @labels[name] = i if !name.nil? && !@labels.key?(name)
+      end
+      read_header(@lines[0]) unless @lines.empty?
+    end
+
+    # The label a line defines (lower case, without its `*`), or nil.
+    def self.label_of(line)
+      i = 0
+      n = line.bytesize
+      i += 1 while i < n && (line.getbyte(i) == 0x20 || line.getbyte(i) == 0x09)
+      return nil unless i < n && line.getbyte(i) == 0x2a
+      j = i + 1
+      j += 1 while j < n && Script.ident_byte?(line.getbyte(j))
+      j == i + 1 ? nil : line.byteslice(i + 1, j - i - 1).downcase
+    end
+
+    def self.ident_byte?(b)
+      (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x5a) || (b >= 0x61 && b <= 0x7a) || b == 0x5f
+    end
+
+    private
+
+    # The first line may be `;mode800`, `;value1000` or both, comma separated.
+    def read_header(line)
+      return unless line.start_with?(";")
+      line[1, line.size - 1].split(",").each do |part|
+        word = part.strip.downcase
+        if word.start_with?("mode")
+          case word[4, word.size - 4].to_i
+          when 800
+            @width = 800
+            @height = 600
+          when 400
+            @width = 400
+            @height = 300
+          when 320
+            @width = 320
+            @height = 240
+          end
+        elsif word.start_with?("value")
+          @global_border = word[5, word.size - 5].to_i
+        end
+      end
+    end
+  end
+end

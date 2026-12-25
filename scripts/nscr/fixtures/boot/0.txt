@@ -1,0 +1,29 @@
+;mode320
+*define
+caption "NScripter 起動テスト"
+numalias count,10
+effect 2,10,100
+defsub greet
+game
+*start
+bg "bg.bmp",1
+ld c,":a;image\stand.bmp",2
+こんにちは。@NScripterの起動テストです。\
+mov %count,2+3
+greet "太郎"
+select "はい",*yes,
+       "いいえ",*no
+*yes
+ld l,":l;image\key.bmp",1
+「はい」を選びました。カウントは%countです。\
+goto *fin
+*no
+「いいえ」を選びました。\
+*fin
+cl a,2
+おわり。\
+end
+*greet
+getparam $0
+$0さん、ようこそ。\
+return

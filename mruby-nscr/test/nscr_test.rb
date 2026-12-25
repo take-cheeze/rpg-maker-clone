@@ -1,0 +1,289 @@
+# Unit tests for mruby-nscr: the script loader, the interpreter (run headless,
+# its waits answered here) and the archive decoders, on small synthetic input.
+# scripts/nscr/boot_check.bash plays a whole fixture game on the real binary.
+
+# Plays `src` to its end: every click, delay and effect is answered at once and
+# choices take `picks` in turn. Returns [interpreter, texts shown, ops queued].
+def nscr_play(src, picks = [])
+  interp = NScr::Interpreter.new(NScr::Script.new(src))
+  texts = []
+  ops = []
+  picks = picks.dup
+  200.times do
+    wait = interp.run
+    ops.concat(interp.ops)
+    interp.ops.clear
+    case wait[0]
+    when :end
+      return [interp, texts, ops]
+    when :click
+      texts << wait[1]
+      interp.resume
+    when :select
+      texts << wait[1].map { |row| row[2] }.join("|")
+      interp.choose(picks.shift || 0)
+    when :yield
+      nil
+    else
+      interp.resume
+    end
+  end
+  raise "the script did not end"
+end
+
+NSCR_GAME = "*define\ngame\n*start\n".freeze
+
+# A string of "0"/"1" as bytes, zero padded.
+def nscr_bits(bits)
+  out = []
+  i = 0
+  while i < bits.size
+    out << (bits[i, 8] + "0000000")[0, 8].to_i(2)
+    i += 8
+  end
+  out.pack("C*")
+end
+
+def nscr_byte(v)
+  s = v.to_s(2)
+  "0" * (8 - s.size) + s
+end
+
+# ---- Script -----------------------------------------------------------------
+
+assert "NScr::Script reads the header, the labels and CRLF lines" do
+  s = NScr::Script.new(";mode800,value1000\r\n*define\r\ngame\r\n  *Start\r\nend\r\n")
+  assert_equal 800, s.width
+  assert_equal 600, s.height
+  assert_equal 1000, s.global_border
+  assert_equal 1, s.labels["define"]
+  assert_equal 3, s.labels["start"]
+  assert_equal "game", s.lines[2]
+end
+
+assert "NScr::Script defaults to 640x480 and keeps the first of two labels" do
+  s = NScr::Script.new("*a\n*a\n")
+  assert_equal [640, 480, 200], [s.width, s.height, s.global_border]
+  assert_equal 0, s.labels["a"]
+end
+
+assert "NScr::Script.decode_dat undoes nscript.dat's XOR" do
+  plain = "*define\ngame\n"
+  coded = plain.bytes.map { |b| b ^ 0x84 }.pack("C*")
+  assert_equal plain, NScr::Script.decode_dat(coded)
+end
+
+# ---- variables and expressions ----------------------------------------------
+
+assert "mov, add and the arithmetic commands" do
+  interp, = nscr_play(NSCR_GAME + "mov %0,2+3*4:add %0,1:sub %0,5:mul %0,3:div %0,4:mov %1,%0 mod 4\n" \
+                                  "mov %2,-7/2:mov %3,(1+2)*-3:inc %4:inc %4:dec %5\nend\n")
+  assert_equal 7, interp.num(0)
+  assert_equal 3, interp.num(1)
+  assert_equal(-3, interp.num(2))
+  assert_equal(-9, interp.num(3))
+  assert_equal 2, interp.num(4)
+  assert_equal(-1, interp.num(5))
+end
+
+assert "string variables, aliases and indirection" do
+  interp, = nscr_play("*define\nnumalias score,10\nstralias hero,\"Aya\"\ngame\n*start\n" \
+                      "mov %score,5:mov $score,hero+\"!\":mov %1,score:mov %%1,9\n" \
+                      "itoa $2,%score:atoi %3,\"42\":len %4,\"aあ\":mid $5,\"abcdef\",2,3:cmp %6,\"a\",\"b\"\nend\n")
+  assert_equal 9, interp.num(10)
+  assert_equal "Aya!", interp.str(10)
+  assert_equal "9", interp.str(2)
+  assert_equal 42, interp.num(3)
+  assert_equal 3, interp.num(4)
+  assert_equal "cde", interp.str(5)
+  assert_equal(-1, interp.num(6))
+end
+
+assert "arrays: dim, element access and movl" do
+  interp, = nscr_play(NSCR_GAME + "dim ?0[2][3]:mov ?0[1][2],7:mov %0,?0[1][2]+1\n" \
+                                  "dim ?1[2]:movl ?1,4,5,6:mov %1,?1[2]:mov3 %10,1,2,3\nend\n")
+  assert_equal 8, interp.num(0)
+  assert_equal 6, interp.num(1)
+  assert_equal [1, 2, 3], [interp.num(10), interp.num(11), interp.num(12)]
+end
+
+# ---- control flow -----------------------------------------------------------
+
+assert "if / notif run the rest of the line or skip it" do
+  interp, = nscr_play(NSCR_GAME + "mov %0,3:mov $0,\"x\"\n" \
+                                  "if %0>2 && $0=\"x\" mov %1,1:mov %2,1\n" \
+                                  "if %0<>3 mov %3,1:mov %4,1\n" \
+                                  "notif %0==4 mov %5,1\n" \
+                                  "if %0>=3 & %0<=3 & %0!=0 mov %6,1\nend\n")
+  assert_equal [1, 1, 0, 0, 1, 1], (1..6).map { |i| interp.num(i) }
+end
+
+assert "goto, gosub / return and labels in any case" do
+  interp, = nscr_play(NSCR_GAME + "gosub *Sub:mov %1,%0+1\ngoto *done\nmov %1,99\n" \
+                                  "*sub\nmov %0,4\nreturn\n*DONE\nend\n")
+  assert_equal 5, interp.num(1)
+end
+
+assert "for / next, break and a loop that never runs" do
+  interp, = nscr_play(NSCR_GAME + "for %0=1 to 5\nadd %1,%0\nnext\n" \
+                                  "for %2=10 to 1 step -3:inc %3:next\n" \
+                                  "for %4=1 to 9\nif %4=3 break\nnext\n" \
+                                  "for %5=5 to 1\nmov %6,99\nfor %7=1 to 2:next\nnext\nend\n")
+  assert_equal 15, interp.num(1)
+  assert_equal 4, interp.num(3)
+  assert_equal 3, interp.num(4)
+  assert_equal 0, interp.num(6)
+end
+
+assert "jumpf / jumpb, skip and tablegoto" do
+  interp, = nscr_play(NSCR_GAME + "jumpf:mov %0,99\n~\ninc %1\nif %1<3 jumpb\n" \
+                                  "skip 2\nmov %2,99\nmov %3,1:tablegoto %3,*a,*b\n*a\nmov %4,1\n*b\nend\n")
+  assert_equal [0, 3, 0, 1, 0], (0..4).map { |i| interp.num(i) }
+end
+
+assert "defsub commands read their arguments with getparam" do
+  interp, = nscr_play("*define\ndefsub say2\ngame\n*start\nmov %5,3\nsay2 \"hi\",%5*2:mov %9,1\nend\n" \
+                      "*say2\ngetparam $0,%0\nreturn\n")
+  assert_equal "hi", interp.str(0)
+  assert_equal 6, interp.num(0)
+  assert_equal 1, interp.num(9)
+end
+
+assert "an unsupported command and a bad statement are reported, not fatal" do
+  interp, = nscr_play(NSCR_GAME + "nosuchcommand 1,2:mov %0,1\nmov %1\nrmenu \"save\",save:mov %2,1\nend\n")
+  assert_equal 1, interp.unsupported["nosuchcommand"]
+  assert_equal 2, interp.errors.size
+  assert_equal [1, 0, 1], [interp.num(0), interp.num(1), interp.num(2)]
+end
+
+# ---- text -------------------------------------------------------------------
+
+assert "text waits at @ and \\, and a trailing / joins lines" do
+  _, texts, ops = nscr_play(NSCR_GAME + "こんにちは@世界\\\nかき/\nくけ\\\nend\n")
+  assert_equal %w[こんにちは 世界 かきくけ], texts
+  chars = ops.select { |op| op[0] == :char }
+  assert_equal [8, 16, "こ", "#ffffff"], chars[0][1, 4]
+  assert_equal 8 + 26, chars[1][1]
+  # the page is cleared after \, so the next line starts at the top again
+  assert_equal [8, 16, "か"], chars[7][1, 3]
+  assert_equal [8 + 52, 16, "く"], chars[9][1, 3]
+end
+
+assert "text shows variables, colours and wraps at the window's width" do
+  _, texts, ops = nscr_play(NSCR_GAME + "setwindow 10,20,3,2,20,20,0,4,20,0,1,#999999,0,0,639,479\n" \
+                                        "mov %0,12:mov $0,\"名\"\n#ff0000$0は%0あ\\\nend\n")
+  assert_equal ["名は１２あ"], texts
+  chars = ops.select { |op| op[0] == :char }
+  assert_equal "#ff0000", chars[0][4]
+  assert_equal [[10, 20], [30, 20], [50, 20], [10, 44], [30, 44]], chars.map { |op| [op[1], op[2]] }
+  assert_equal [:window, 20, false, true, "#999999", [0, 0, 639, 479]], ops.find { |op| op[0] == :window }
+end
+
+assert "a full page waits for a click before the text carries on" do
+  _, texts, = nscr_play(NSCR_GAME + "setwindow 0,0,2,1,20,20,0,0,20,0,1,#999999,0,0,639,479\nあいうえお\\\nend\n")
+  assert_equal %w[あい うえ お], texts
+end
+
+assert "clickstr waits after its characters, and _ cancels one" do
+  _, texts, = nscr_play("*define\nclickstr \"。」\",0\ngame\n*start\nはい。」いいえ_。おわり\nend\n")
+  assert_equal ["はい。」"], texts
+end
+
+assert "!w and !d delay, !s is taken out of the text" do
+  interp = NScr::Interpreter.new(NScr::Script.new(NSCR_GAME + "あ!w250い!d40!s10う!sd\\\nwait 100:delay 5\nend\n"))
+  waits = []
+  6.times do
+    w = interp.run
+    waits << w
+    interp.resume
+  end
+  assert_equal [:delay, 250, false], waits[0]
+  assert_equal [:delay, 40, true], waits[1]
+  assert_equal [:click, "あいう"], waits[2]
+  assert_equal [:delay, 100, false], waits[3]
+  assert_equal [:delay, 5, true], waits[4]
+  assert_equal [:end], waits[5]
+end
+
+# ---- choices ----------------------------------------------------------------
+
+assert "select jumps, selgosub returns and selnum stores the index" do
+  src = NSCR_GAME + "select \"左\",*l,\n \"右\",*r\n*l\nmov %0,1:goto *next\n*r\nmov %0,2\n*next\n" \
+                    "selgosub \"a\",*sa,\"b\",*sb:mov %2,7\nselnum %3,\"x\",\"y\",\"z\"\nend\n" \
+                    "*sa\nmov %1,1:return\n*sb\nmov %1,2:return\n"
+  interp, texts, = nscr_play(src, [1, 0, 2])
+  assert_equal ["左|右", "a|b", "x|y|z"], texts
+  assert_equal [2, 1, 7, 2], (0..3).map { |i| interp.num(i) }
+end
+
+assert "choices are laid out on the rows after the text" do
+  interp = NScr::Interpreter.new(NScr::Script.new(NSCR_GAME + "あ\nselect \"x\",*a,\"y\",*a\n*a\nend\n"))
+  wait = interp.run
+  assert_equal [:select, [[8, 16 + 28, "x"], [8, 16 + 56, "y"]]], wait
+  assert_raise(NScr::Error) { interp.choose(2) }
+end
+
+# ---- screen and sound ops ---------------------------------------------------
+
+assert "bg, ld, cl and print queue ops and wait only for timed effects" do
+  interp = NScr::Interpreter.new(NScr::Script.new("*define\neffect 20,10,300\ngame\n*start\n" \
+    "bg black,1\nbg \"bg\\a.jpg\",10,500\nld c,\":a;c.bmp\",20\nld l,\"l.bmp\",0\ncl a,1\nprint 10,200,\"m.bmp\"\nend\n"))
+  waits = []
+  ops = []
+  5.times do
+    waits << interp.run[0]
+    ops.concat(interp.ops)
+    interp.ops.clear
+    interp.resume
+  end
+  assert_equal [:effect, :effect, :effect, :end, :end], waits
+  assert_equal [[:bg, "#000000"], [:effect, 1, 0, nil], [:bg, "bg\\a.jpg"], [:effect, 10, 500, nil],
+                [:ld, "c", ":a;c.bmp"], [:effect, 10, 300, nil], [:ld, "l", "l.bmp"], [:cl, "a"],
+                [:effect, 1, 0, nil], [:effect, 10, 200, "m.bmp"]], ops
+end
+
+assert "the audio commands queue their ops" do
+  _, _, ops = nscr_play(NSCR_GAME + "bgm \"a.ogg\":mp3 \"b.mp3\":wave \"c.wav\":dwaveloop 2,\"d.wav\"\n" \
+                                    "dwavestop 2:dwavestop:bgmstop:stop\ncaption \"題\"\nend\n")
+  assert_equal [[:bgm, "a.ogg", true], [:bgm, "b.mp3", false], [:se, 0, "c.wav", false], [:se, 2, "d.wav", true],
+                [:se_stop, 2], [:se_stop, -1], [:bgm_stop], [:bgm_stop], [:se_stop, -1], [:caption, "題"]], ops
+end
+
+# ---- archives ---------------------------------------------------------------
+
+assert "NScr::Archive.decode_lzss copies literals and window matches" do
+  # literal 'a', literal 'b', then a match of 4 bytes from window offset 239
+  bits = "1" + "01100001" + "1" + "01100010" + "0" + "11101111" + "0010"
+  assert_equal "ababab", NScr::Archive.decode_lzss(nscr_bits(bits), 6)
+end
+
+assert "NScr::Archive.decode_spb rebuilds a bottom-up BMP in serpentine order" do
+  # 2x2, each plane: first value raw, then one group of four raw bytes (n=6)
+  bits = ""
+  [[1, 2, 3, 4], [10, 20, 30, 40], [100, 110, 120, 130]].each do |plane|
+    bits += nscr_byte(plane[0]) + "110" + (plane[1, 3] + [0]).map { |v| nscr_byte(v) }.join
+  end
+  data = "\x00\x02\x00\x02" + nscr_bits(bits)
+  bmp = NScr::Archive.decode_spb(data)
+  assert_equal 54 + 16, bmp.bytesize
+  assert_equal "BM", bmp[0, 2]
+  # rows are padded to 8 bytes; the image's top row is the file's last
+  top = bmp.bytes[62, 6]
+  bottom = bmp.bytes[54, 6]
+  assert_equal [1, 10, 100, 2, 20, 110], top
+  assert_equal [4, 40, 130, 3, 30, 120], bottom
+end
+
+assert "NScr.cell_width counts half-width katakana as one cell" do
+  assert_equal [1, 2, 1], [NScr.cell_width("a"), NScr.cell_width("あ"), NScr.cell_width("ｱ")]
+end
+
+assert "NScr::Bmp.decode reads a bottom-up 24-bit bitmap as RGBA, top row first" do
+  header = [0x42, 0x4d, 70, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0, 40, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 1, 0, 24, 0] + [0] * 24
+  # bottom row first, B G R, each row padded to 8 bytes
+  rows = [3, 2, 1, 6, 5, 4, 0, 0, 30, 20, 10, 60, 50, 40, 0, 0]
+  w, h, px = NScr::Bmp.decode((header + rows).pack("C*"))
+  assert_equal [2, 2], [w, h]
+  assert_equal [10, 20, 30, 255, 40, 50, 60, 255, 1, 2, 3, 255, 4, 5, 6, 255], px.bytes
+  assert_raise(NScr::Error) { NScr::Bmp.decode("BM" + "\0" * 60) }
+end

@@ -3,7 +3,7 @@
 Every engine and every target runs on nfcxx's `mrbbc`: Ruby is compiled to RITE by nfcxx's `mrbc_rb`, lowered to C by
 `mrbbc_lower`, and compiled with the runtime (`3rd/nfcxx/tests/mrbbc/runtime`) and its `mruby_compat` C API, which the
 gems' natives (`mruby-*/src`) are written against. There is no bytecode interpreter in any build. The desktop and the
-browser lower the RPG2000/2003, MV/MZ, U2U, WOLF RPG Editor and Ren'Py world ahead of time (`scripts/mrbbc/desktop.rb`,
+browser lower the RPG2000/2003, MV/MZ, U2U, WOLF RPG Editor, Ren'Py and NScripter world ahead of time (`scripts/mrbbc/desktop.rb`,
 `scripts/mrbbc/world.rb` lists its sources); RPG Maker XP and VX compile a game's own scripts when it starts.
 `scripts/wio/mrbbc_mruby.bash`, `scripts/maix/mruby_build.bash` and `scripts/psp/mrbbc_mruby.rb` build the device
 worlds (RPG2000/2003 only).

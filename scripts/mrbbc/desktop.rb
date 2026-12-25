@@ -78,6 +78,8 @@ closed_srcs += %w[wolf data_wolf data vars save_data interpreter runtime].map { 
 # without the nfcast-py engine (native_py.rb)
 closed_srcs += %w[script atl expr archive rpyc runtime transition screen style controls audio image statement pylib displayable]
                .map { |name| "#{ROOT}/mruby-renpy/mrblib/#{name}.rb" } + ["#{ROOT}/mruby-renpy/mrblib_mrbbc/native_py_off.rb"]
+# NScripter: Ruby only, in mrbgem.rake's load order
+closed_srcs += %w[nscr archive bmp interpreter runtime].map { |f| "#{ROOT}/mruby-nscr/mrblib/#{f}.rb" }
 # RPG Tsukuru Dante98 / Dante98 II: OpenDT's engines are native; this is their frame loop
 closed_srcs << "#{ROOT}/mruby-dante98/mrblib/dante98.rb"
 # the XP module: rgss_library.rb without the fill-ins for mruby (Errno, Module, Time, String, Dir): the runtime has its
@@ -188,7 +190,7 @@ File.write(File.join(work, 'native_names.txt'), native_names_of.call(closed_owne
 # The engine whose objects only its own Ruby makes and changes (no native, no Marshal.load, not the XP world), and the closed
 # world's other engines, which never hold one. A new engine that does hold one must not be in the second list.
 TYPE_FLOW_IN = %w[RPG2k RPG2k3 Game LCF].freeze
-TYPE_FLOW_APART = %w[Dante98 MV MZ Tyrano Renpy RenpyVN RPGU2U U2u Wolf WolfRPG].freeze
+TYPE_FLOW_APART = %w[Dante98 MV MZ NScr NScripter Tyrano Renpy RenpyVN RPGU2U U2u Wolf WolfRPG].freeze
 type_flow_flags = ["--native-names=#{File.join(work, 'native_names.txt')}"] +
                   TYPE_FLOW_IN.map { |m| "--type-flow-in=#{m}" } + TYPE_FLOW_APART.map { |m| "--type-flow-apart=#{m}" }
 # scripts/mrbbc/gem_test.rb lowers the gems' tests against the same natives
@@ -376,6 +378,9 @@ File.write(init, <<~C)
     run_world(M);
   }
   void rpg_maker_init_renpy_gem(mrb_state *M) {
+    run_world(M);
+  }
+  void rpg_maker_init_nscr_gem(mrb_state *M) {
     run_world(M);
   }
   void rpg_maker_init_rpgxp_gem(mrb_state *M) {
