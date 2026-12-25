@@ -34,7 +34,7 @@ module QspiXip
   # A pinned function stays internal whatever GCC's guess about it, and so do its string literals, which
   # -fdata-sections names after it. `data` pins read-only data to internal flash the way `internal` pins functions.
   FORMS = { 'internal' => ['.text.%s', '.text.hot.%s', '.text.unlikely.%s', '.rodata.%s.str1.*'],
-            'data' => ['.rodata.%s'], 'text' => ['.text.%s'], 'rodata' => ['.rodata.%s'] }.freeze
+            'data' => ['.rodata.%s'], 'text' => ['.text.%s', '.text.%s.*'], 'rodata' => ['.rodata.%s', '.rodata.%s.[0-9]*'] }.freeze
   # Only libmruby's code moves (its LTO unit, or its members with WIO_LTO=0): the Arduino core, the USB stack, the
   # LCD driver and newlib stay internal whatever their names.
   FILES = { 'internal' => ['*'], 'data' => ['*'], 'text' => LIBMRUBY, 'rodata' => LIBMRUBY }.freeze

@@ -67,6 +67,8 @@ if [[ ! -f $card ]]; then
   "$repo_root/scripts/wio/renode_card.bash" "$game" "$card" "$pack" >/dev/null
 fi
 
+# The run ends with its last step, so wait for the stop screen the last keys lead to.
+[[ -n $stops ]] && steps+=("[Wio] STOPPED>none")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 addr() { printf '0x%x' $((0x$("$nm" -C "$elf" | awk -v s="$1" '{n=$3; for (i = 4; i <= NF; i++) n = n " " $i} n == s {print $1; exit}') & ~1)); }

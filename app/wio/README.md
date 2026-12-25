@@ -51,7 +51,7 @@ If the QSPI image is missing, damaged or from another build, the firmware shows 
 and blinks the user LED instead of starting. `WIO_QSPI_XIP=0 pio run -e wio` links everything into internal flash
 (it does not fit). `app/wio/qspi_xip_placement.txt` chooses what goes to QSPI. `app/wio/qspi_xip_hot.txt` (C functions, by
 glob) and `app/wio/mrbbc_hot.txt` (compiled Ruby, by Ruby name) keep the code a map or battle frame spends its QSPI
-cache misses in internal flash, the most misses per byte first; `app/wio/qspi_xip_cold.txt` sends the libmruby functions
+cache misses in internal flash, the most misses per byte first; `app/wio/qspi_xip_cold.txt` sends the libmruby functions and tables
 no traced frame runs to QSPI to make the room, and `qspi_xip_check.rb` demands 8 KB of internal flash free after all of
 them (CI links bigger than a local build, so the lists leave well over that). To redo them, build with `WIO_QSPI_HOT=0`
 (no lists), trace the scenes with `scripts/wio/qspi_xip_traces.bash` and run `scripts/wio/qspi_xip_hot.rb` on the traces

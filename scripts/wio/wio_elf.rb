@@ -33,6 +33,17 @@ class WioElf
     end
   end
 
+  # [:func or :object, name, value, size] of each FUNC and OBJECT symbol of a section.
+  def objects
+    symtab = @sections.fetch('.symtab')
+    strtab = @sections.fetch('.strtab').offset
+    (symtab.size / 16).times.filter_map do |i|
+      name_off, value, size, info, _, shndx = @bytes.unpack('VVVCCv', offset: symtab.offset + (i * 16))
+      type = { 1 => :object, 2 => :func }[info & 0xf]
+      [type, cstr(strtab + name_off), value, size] if type && shndx != 0
+    end
+  end
+
   private
 
   def cstr(off) = @bytes.byteslice(off, @bytes.index("\0", off) - off)
