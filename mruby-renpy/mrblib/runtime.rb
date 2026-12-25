@@ -1284,6 +1284,12 @@ class RenpyVN
       end
       return lambda { python_jump(text[11, text.size - 12], scope) } if text.match?(/\Arenpy\.jump\(.*\)\z/m)
       return lambda { python_call(Renpy.split_args(text[11, text.size - 12]), scope) } if text.match?(/\Arenpy\.call\(.*\)\z/m)
+      if (m = text.match(/\Arenpy\.(show|hide|scene)\((.*)\)\z/m))
+        return lambda do
+          python_image(m[1], m[2], scope)
+          false
+        end
+      end
       if (m = text.match(/\Arenpy\.movie_cutscene\((.*)\)\z/m))
         return lambda { start_cutscene(Renpy.split_args(m[1]), scope) }
       end
@@ -1319,6 +1325,61 @@ class RenpyVN
         end
       end
       nil
+    end
+
+    # renpy.show(name, at_list=[], what=None, zorder=None, tag=None,
+    # behind=[], atl=None), renpy.hide(name) and renpy.scene(): the show,
+    # hide and scene statements they stand for. layer= is not read.
+    def python_image(fn, src, scope)
+      pos, kw = Renpy.transition_args(src)
+      snap_old if @trans_old.nil? && !@pc.nil? && @pc > 0 && transition_ahead?(@pc - 1)
+      if fn == "scene"
+        clear_shown
+        scene_clears_layer
+        return set_background("")
+      end
+      name = Renpy::Expr.value(kw["name"] || pos[0] || "None", scope)
+      name = name.join(" ") if name.is_a?(Array)
+      unless name.is_a?(String) && !name.empty?
+        $stderr.puts "[RENPY-PY] skipped: renpy.#{fn}(#{src}) (needs an image name)"
+        return
+      end
+      return hide_sprite(name) if fn == "hide"
+      tag = kw.key?("tag") ? Renpy::Expr.value(kw["tag"], scope) : nil
+      what = kw["what"]
+      desc = what.nil? || what == "None" ? name : "expression #{what} as #{tag || name.split.first}"
+      desc += " as #{tag}" if tag.is_a?(String) && (what.nil? || what == "None")
+      names, key = python_at_list([kw["at_list"] || pos[1], kw["atl"]], scope)
+      desc += " at #{names.join(', ')}" unless names.empty?
+      zorder = kw.key?("zorder") ? Renpy::Expr.value(kw["zorder"], scope) : nil
+      desc += " zorder #{zorder}" if zorder.is_a?(Integer)
+      behind = kw.key?("behind") ? Renpy::Expr.value(kw["behind"], scope) : nil
+      desc += " behind #{behind.join(', ')}" if behind.is_a?(Array) && !behind.empty?
+      show_sprite(desc, key)
+    end
+
+    # An at_list's transforms: [names for an `at` clause, the key of a
+    # transform value (a creator-defined statement's ATL block) or nil]. A
+    # built-in or `transform` name is no Python value, so it goes by its text.
+    def python_at_list(sources, scope)
+      names = []
+      key = nil
+      sources.compact.each do |src|
+        s = src.strip
+        items = s.start_with?("[") || s.start_with?("(") ? Renpy.split_args(s[1...-1]) : [s]
+        items.each do |it|
+          next if it == "None"
+          v = Renpy::PyLib.quiet_scoped(it, scope)
+          if v.is_a?(Renpy::PyNative) && v.kind == :atl
+            key = v.data[:name]
+          elsif v.is_a?(Array)
+            v.each { |x| key = x.data[:name] if x.is_a?(Renpy::PyNative) && x.kind == :atl }
+          else
+            names.push(it)
+          end
+        end
+      end
+      [names, key]
     end
 
     def python_display_menu(args, scope)

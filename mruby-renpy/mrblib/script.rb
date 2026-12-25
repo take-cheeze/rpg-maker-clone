@@ -1651,7 +1651,7 @@ module Renpy
       args = text[at...j - 1]
       m = args.match(/\A\s*(?:name\s*=\s*)?["']([^"']+)["']/)
       next if m.nil?
-      b = args.match(/\bblock\s*=\s*(["']?)(\w+)\1/)
+      b = args.match(/\bblock\s*=\s*(["']?)([\w-]+)\1/)
       cds[m[1].strip.split.join(" ")] = b.nil? || b[2] == "False" ? nil : b[2]
     end
     cds
