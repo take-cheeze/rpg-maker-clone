@@ -18,8 +18,8 @@ require_relative '../../tools/rpg2k_debug_tools_config'
 ROOT = WioWorldStrip::ROOT
 GEMS = WioWorldStrip::PASSES.values.flat_map { |_, gems, _| gems }.uniq
 
-# The wio world has maniac_off.rb in place of this file (scripts/wio/mrbbc_mruby.bash).
-MANIAC_RB = "#{ROOT}/mruby-rpg2k/mrblib/game/maniac.rb"
+# The wio world has maniac_off.rb in place of these files (scripts/wio/mrbbc_mruby.bash).
+MANIAC_RBS = %w[game/maniac.rb scene/battle_maniac.rb scene/map_maniac.rb].map { |f| "#{ROOT}/mruby-rpg2k/mrblib/#{f}" }
 MANIAC_OFF_RB = "#{ROOT}/mruby-rpg2k/mrblib_limited/maniac_off.rb"
 
 failures = []
@@ -28,7 +28,7 @@ deleting = Set.new
 Dir.mktmpdir do |tmp|
   GEMS.each do |gem|
     Dir[File.join(ROOT, gem, 'mrblib', '**', '*.rb')].sort.each do |src|
-      next if src == MANIAC_RB
+      next if MANIAC_RBS.include?(src)
 
       files += 1
       rel = src.delete_prefix("#{ROOT}/")
@@ -56,7 +56,7 @@ Dir.mktmpdir do |tmp|
   # Each deleting pass alone: the other passes only remove code, so a pass's own output holds the most references to
   # what it deletes. The world is wio's, with every core gem the world compiles.
   rpg2k = Dir["#{ROOT}/mruby-rpg2k/mrblib/**/*.rb"]
-          .reject { |p| p == MANIAC_RB || p.end_with?('/map_tts.rb') || Rpg2kDebugToolsConfig::DROPPED_RBS.any? { |r| p.end_with?("/#{r}") } } +
+          .reject { |p| MANIAC_RBS.include?(p) || p.end_with?('/map_tts.rb') || Rpg2kDebugToolsConfig::DROPPED_RBS.any? { |r| p.end_with?("/#{r}") } } +
           ["#{ROOT}/mruby-rpg2k/mrblib_limited/map_tts_off.rb", MANIAC_OFF_RB, "#{ROOT}/#{Rpg2kDebugToolsConfig::OFF_RB}"]
   world = (rpg2k + Dir["#{ROOT}/mruby-lcf/mrblib/*.rb"] + Dir["#{ROOT}/mruby-rgss/mrblib/*.rb"]).sort
   waived = Set.new

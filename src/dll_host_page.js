@@ -16,7 +16,7 @@ const dllHostFiles = (dir, wanted) => {
 };
 // RGSS itself, Ruby, and the DLLs the engine has its own version of (docs/rgss-dll.md): theirs need parts of Windows
 // that the emulator lacks.
-const builtInDll = /(^|\/)(rgss\d.*|msvcrt-ruby.*|trgssx|tcap|tktk_bitmap)\.dll$/i;
+const builtInDll = /(^|\/)(rgss\d.*|msvcrt-ruby.*|trgssx|tcap|tktk_bitmap|rubyscreen|screenshot)\.dll$/i;
 Module['loadDllHost'] = async () => {
   if (Module['dllHosts']) return;
   const dynrpg = FS.analyzePath('/game/RPG_RT.ldb').exists;

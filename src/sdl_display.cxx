@@ -19,6 +19,9 @@
 #include <vector>
 
 extern "C" void rgss_sdl_input_zoom(int zoom);  // src/sdl_input.cxx
+extern "C" void rgss_sdl_input_map(void (*to_game)(int& x, int& y));
+// mruby-rgss/src/input_bridge.cxx
+extern "C" void rgss_window_set_hook(bool (*hook)(int, int*, int*));
 
 namespace {
 
@@ -179,6 +182,45 @@ void pump() {
   }
 }
 
+#if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
+// A point of the window in the game's pixels.
+void mouse_to_game(int& x, int& y) {
+  int left, top, w, h;
+  sdl_display_game_rect(left, top, w, h);
+  if (w <= 0 || h <= 0)
+    return;
+  x = (x - left) * g_w / w;
+  y = (y - top) * g_h / h;
+}
+
+// What a game's scripts ask of the window (rgss_window_request). SDL's stand-in
+// driver without a screen refuses full screen by itself.
+bool window_request(int request, int* w, int* h) {
+  if (request == 0) {
+    if (*w <= 0 || *h <= 0)
+      return false;
+    SDL_SetWindowSize(g_window, *w, *h);
+    SDL_SetWindowPosition(g_window, SDL_WINDOWPOS_CENTERED,
+                          SDL_WINDOWPOS_CENTERED);
+  } else if (request == 1) {
+    const bool on = SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN;
+    if (SDL_SetWindowFullscreen(g_window,
+                                on ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP) != 0)
+      return false;
+  } else {
+    SDL_DisplayMode mode;
+    if (SDL_GetDesktopDisplayMode(0, &mode) != 0)
+      return false;
+    *w = mode.w;
+    *h = mode.h;
+    return true;
+  }
+  g_present_requested = true;
+  SDL_GetWindowSize(g_window, w, h);
+  return true;
+}
+#endif
+
 bool make_texture() {
   if (g_texture)
     SDL_DestroyTexture(g_texture);
@@ -233,6 +275,10 @@ RgssOwnDisplay* sdl_display_create(int32_t width, int32_t height, int zoom) {
     return nullptr;
   // Some platforms (Emscripten) want the size again once the renderer exists.
   SDL_SetWindowSize(g_window, width * zoom, height * zoom);
+#if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
+  rgss_sdl_input_map(mouse_to_game);
+  rgss_window_set_hook(window_request);
+#endif
 
   RgssOwnConfig cfg{};
   cfg.width = width;
@@ -307,7 +353,7 @@ bool sdl_display_perf_shown() {
 
 // The whole window, except on Android, whose window is the phone's screen: the
 // picture is scaled to its height and centred, leaving the sides to the pad
-// (android_vpad_ui.cxx).
+// (android_vpad_ui.cxx), and in full screen, where it keeps its shape.
 void sdl_display_game_rect(int& x, int& y, int& w, int& h) {
   x = 0;
   y = 0;
@@ -317,6 +363,16 @@ void sdl_display_game_rect(int& x, int& y, int& w, int& h) {
     const int gw = static_cast<int>(static_cast<int64_t>(g_w) * h / g_h);
     x = (w - gw) / 2;
     w = gw;
+  }
+#elif !defined(__EMSCRIPTEN__)
+  if (SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN && g_h > 0) {
+    const int full_w = w, full_h = h;
+    if (static_cast<int64_t>(w) * g_h > static_cast<int64_t>(h) * g_w)
+      w = static_cast<int>(static_cast<int64_t>(h) * g_w / g_h);
+    else
+      h = static_cast<int>(static_cast<int64_t>(w) * g_h / g_w);
+    x = (full_w - w) / 2;
+    y = (full_h - h) / 2;
   }
 #endif
 }

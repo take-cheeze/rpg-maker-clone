@@ -69,6 +69,8 @@ module Game
       @revisions = nil
       @drawn = []
       @wants = ''
+      @commands = false
+      @changes = false
       @battle = nil
       @monsters = {}
       @system = nil
@@ -115,6 +117,8 @@ module Game
           @screen_sent = false
           @revisions = nil
           @wants = ''
+          @commands = false
+          @changes = false
           @monsters = {}
           @graphics = []
           @keys = []
@@ -141,8 +145,9 @@ module Game
         # Whether a plugin follows the turns of a fight (onDoBattlerAction, onBattlerActionDone), the event commands
         # (onEventCommand), or each change of a variable or switch (onSetVariable, onSetSwitch).
         def turns?; @battle && @wants.include?('b') ? true : false; end
-        def commands?; @wants.include?('c'); end
-        def changes?; @wants.include?('s'); end
+        # The interpreter asks the last two around every command.
+        def commands?; @commands; end
+        def changes?; @changes; end
 
         # Tells the plugins what +fighter+ is about to do; the answer is what it does instead, +action+ if they left
         # it alone.
@@ -499,6 +504,8 @@ module Game
               @frames = true
             when 'U'
               @wants = a.to_s
+              @commands = @wants.include?('c')
+              @changes = @wants.include?('s')
             when 'M'
               apply_monster(line)
             when 'B'

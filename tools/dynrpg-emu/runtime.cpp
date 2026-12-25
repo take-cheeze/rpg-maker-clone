@@ -96,10 +96,16 @@ Runtime::Runtime(Machine& machine) : machine_(machine) {
   add_time();
   add_files();
   add_answers();
+  add_heap();
+  add_startup();
+  add_handles();
+  add_visual_c();
 }
 
 Runtime::~Runtime() {
   for (auto& entry : files_)
+    fclose(entry.second);
+  for (auto& entry : handles_)
     fclose(entry.second);
 }
 
@@ -124,23 +130,8 @@ uint32_t Runtime::resolve(const std::string& dll, const std::string& name) {
   }
   // Ordinals name different functions in each DLL.
   uint32_t& at = resolved_[name[0] == '#' ? dll + name : name];
-  // Calls each of a table's functions, so it has to run as guest code.
-  if (name == "_initterm" && !at) {
-    const uint8_t code[] = {0x56,                    // push esi
-                            0x8B, 0x74, 0x24, 0x08,  // mov esi, [esp+8]
-                            0x3B, 0x74, 0x24, 0x0C,  // next: cmp esi, [esp+12]
-                            0x73, 0x0D,              // jae done
-                            0x8B, 0x06,              // mov eax, [esi]
-                            0x85, 0xC0,              // test eax, eax
-                            0x74, 0x02,              // je skip
-                            0xFF, 0xD0,              // call eax
-                            0x83, 0xC6, 0x04,        // skip: add esi, 4
-                            0xEB, 0xED,              // jmp next
-                            0x5E,                    // done: pop esi
-                            0xC3};                   // ret
-    at = machine_.alloc(sizeof(code));
-    machine_.write(at, code, sizeof(code));
-  }
+  if ((name == "_initterm" || name == "_initterm_e") && !at)
+    at = table_runner(name == "_initterm_e");
   if (!at)
     at = data(name);
   if (at)
@@ -606,21 +597,23 @@ void Runtime::add_kernel() {
 
   const auto handle = [this, &m](Frame& f) {
     const std::string name = f.arg(0) ? m.cstr(f.arg(0)) : "";
-    return module_handle ? module_handle(f.arg(0) ? name.c_str() : nullptr)
-                         : 0u;
+    const uint32_t found =
+        module_handle ? module_handle(f.arg(0) ? name.c_str() : nullptr) : 0u;
+    return found || !f.arg(0) ? found : system_module(name);
   };
   add("GetModuleHandleA", 1, handle);
   add("GetSystemDirectoryA", 2, [reply](Frame& f) {
     return reply(f.arg(0), f.arg(1), "C:\\windows\\system32");
   });
-  add("GetModuleHandleW", 1, [](Frame&) { return 0u; });
   add("FreeLibrary", 1, [](Frame&) { return 1u; });
   add("LoadLibraryA", 1, handle);
   add("GetProcAddress", 2, [this, &m](Frame& f) {
     // An ordinal takes the place of the name's address.
-    return proc_address && f.arg(1) > 0xFFFF
-               ? proc_address(f.arg(0), m.cstr(f.arg(1)))
-               : 0u;
+    if (f.arg(1) <= 0xFFFF)
+      return 0u;
+    const std::string name = m.cstr(f.arg(1));
+    const uint32_t found = proc_address ? proc_address(f.arg(0), name) : 0u;
+    return found ? found : system_function(f.arg(0), name);
   });
   const auto move = [&m](Frame& f) {
     const std::string bytes = m.bytes(f.arg(1), f.arg(2));
@@ -672,10 +665,6 @@ void Runtime::add_kernel() {
   add("CreateEventA", 4, object);
   auto yes = [](Frame&) { return 1u; };
   auto zero = [](Frame&) { return 0u; };
-  add("CloseHandle", 1, [this](Frame& f) {
-    finds_.erase(f.arg(0));
-    return 1u;
-  });
   add("DuplicateHandle", 7, [this, &m](Frame& f) {
     if (f.arg(3))
       m.w32(f.arg(3), handle_ += 4);
@@ -755,6 +744,14 @@ void Runtime::add_kernel() {
     const std::string from = int32_t(f.arg(3)) < 0
                                  ? m.cstr(f.arg(2)) + '\0'
                                  : m.bytes(f.arg(2), f.arg(3));
+    if (f.arg(0) == 65001) {
+      const std::vector<uint16_t> units = to_units(from);
+      if (f.arg(5) && units.size() > f.arg(5))
+        return 0u;
+      if (f.arg(5) && !units.empty())
+        m.write(f.arg(4), units.data(), 2 * units.size());
+      return uint32_t(units.size());
+    }
     if (f.arg(5)) {
       if (from.size() > f.arg(5))
         return 0u;
@@ -764,11 +761,22 @@ void Runtime::add_kernel() {
     return uint32_t(from.size());
   });
   add("WideCharToMultiByte", 8, [&m](Frame& f) {
-    const bool terminated = int32_t(f.arg(3)) < 0;
+    const bool terminated = int32_t(f.arg(3)) < 0, utf8 = f.arg(0) == 65001;
     std::string out;
     for (uint32_t i = 0; terminated || i < f.arg(3); ++i) {
-      const uint16_t c = m.r16(f.arg(2) + 2 * i);
-      out.push_back(c < 256 ? char(c) : '?');
+      uint32_t c = m.r16(f.arg(2) + 2 * i);
+      if (utf8) {
+        if (c >= 0xD800 && c < 0xDC00 && (terminated || i + 1 < f.arg(3))) {
+          const uint32_t low = m.r16(f.arg(2) + 2 * i + 2);
+          if (low >= 0xDC00 && low < 0xE000) {
+            c = 0x10000 + ((c - 0xD800) << 10) + (low - 0xDC00);
+            ++i;
+          }
+        }
+        append_utf8(out, c >= 0xD800 && c < 0xE000 ? 0xFFFD : c);
+      } else {
+        out.push_back(c < 256 ? char(c) : '?');
+      }
       if ((terminated && !c) || out.size() > (1u << 20))
         break;
     }

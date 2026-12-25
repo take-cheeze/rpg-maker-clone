@@ -467,8 +467,96 @@ end
 # tries to use the feature, and even then it degrades to a warning + 0 rather
 # than ending the whole script host over an optional Windows integration.
 assert "Win32API binds without raising and #call degrades to a warning" do
-  api = Win32API.new("gdi32", "BitBlt", "iiiiiiiii", "l")
-  assert_equal 0, api.call(0, 0, 0, 1, 1, 0, 0, 0, 0)
+  api = Win32API.new("user32", "RegisterHotKey", "liii", "l")
+  assert_equal 0, api.call(0, 1, 1, 0x20)
+end
+
+# What scripts that save pictures do: Zeus81's Bitmap Export, CACAO's SaveBitmap and the XP screenshot functions.
+assert "Win32API leads to a bitmap's pixels, and moves them through GDI" do
+  call = ->(dll, name, *args) { Win32API.new(dll, name, args.map { |arg| arg.is_a?(String) ? "p" : "l" }, "l").call(*args) }
+  last_row = lambda do |bitmap, id|
+    word = "\0" * 4
+    [id * 2 + 16, 8, 16].each_with_index do |at, i|
+      call.call("kernel32", "RtlMoveMemory", word, (i == 0 ? 0 : word.unpack("L")[0]) + at, 4)
+    end
+    word.unpack("L")[0]
+  end
+  bitmap = RGSS::Bitmap.new(3, 2)
+  bitmap.fill_rect(0, 0, 3, 2, RGSS::Color.new(255, 0, 0, 255))
+  bitmap.set_pixel(0, 1, RGSS::Color.new(0, 255, 0, 255))
+  address = last_row.call(bitmap, bitmap.object_id)
+  assert_equal address, last_row.call(bitmap, bitmap.__id__)
+  bytes = "\0" * 24
+  call.call("kernel32", "RtlMoveMemory", bytes, address, 24)
+  assert_equal [0, 255, 0, 255, 0, 0, 255, 255], bytes.unpack("C8")
+  call.call("kernel32", "RtlMoveMemory", address + 20, [255, 0, 0, 255].pack("C4"), 4)
+  color = bitmap.get_pixel(2, 0)
+  assert_equal [0, 0, 255, 255], [color.red, color.green, color.blue, color.alpha].map { |part| part.to_i }
+
+  dc = call.call("gdi32", "CreateCompatibleDC", 0)
+  copy = call.call("gdi32", "CreateCompatibleBitmap", 0, 3, 2)
+  other = call.call("gdi32", "CreateCompatibleBitmap", 0, 6, 4)
+  target = call.call("gdi32", "CreateCompatibleDC", 0)
+  info = [40, 3, 2, 1, 32].pack("Vl2v2") + "\0" * 24
+  assert_equal 2, call.call("gdi32", "SetDIBits", 0, copy, 0, 2, address, info, 0)
+  assert_true call.call("gdi32", "SelectObject", dc, copy) != 0
+  call.call("gdi32", "SelectObject", target, other)
+  assert_equal 1, call.call("gdi32", "BitBlt", target, 1, 1, 3, 2, dc, 0, 0, 0xCC0020)
+  info = [40, 6, -4, 1, 24].pack("Vl2v2") + "\0" * 24
+  out = "\0" * 80
+  assert_equal 4, call.call("gdi32", "GetDIBits", 0, other, 0, 4, out, info, 0)
+  assert_equal [0, 0, 0, 0, 0, 255, 0, 0, 255, 255, 0, 0, 0, 0, 0], out.unpack("x20C15")
+  assert_equal [0, 0, 0, 0, 255, 0, 0, 0, 255], out.unpack("x40C9")
+  assert_equal 1, call.call("gdi32", "StretchBlt", target, 0, 0, 6, 4, dc, 0, 0, 3, 2, 0xCC0020)
+  call.call("gdi32", "GetDIBits", 0, other, 0, 4, out, info, 0)
+  assert_equal [0, 0, 255, 0, 0, 255, 0, 0, 255, 0, 0, 255, 255, 0, 0, 255, 0, 0], out.unpack("C18")
+  assert_equal [1, 1, 0], [["DeleteDC", dc], ["DeleteObject", copy], ["DeleteObject", copy]].map { |name, handle| call.call("gdi32", name, handle) }
+end
+
+assert "Win32API writes PNG and JPEG files as GDI+ does" do
+  call = ->(dll, name, *args) { Win32API.new(dll, name, args.map { |arg| arg.is_a?(String) ? "p" : "l" }, "l").call(*args) }
+  image = "\0" * 4
+  scan = [1, 2, 3, 255, 4, 5, 6, 128].pack("C8")
+  assert_equal 0, call.call("gdiplus", "GdipCreateBitmapFromScan0", 2, 1, 8, 0x26200A, scan, image)
+  [["6", "\x89PNG", "png"], ["1", "\xFF\xD8\xFF\xE0", "jpg"]].each do |digit, magic, extension|
+    encoder = "\0" * 16
+    call.call("rpcrt4", "UuidFromString", "557cf40#{digit}-1a04-11d3-9a73-0000f81ef32e", encoder)
+    file = "win32-gdiplus-test.#{extension}"
+    name = "#{file}\0".unpack("C*").pack("v*")
+    assert_equal 0, call.call("gdiplus", "GdipSaveImageToFile", image.unpack("V")[0], name, encoder, 0)
+    bytes = File.open(file, "rb") { |io| io.read }
+    if extension == "png"
+      saved = RGSS::Bitmap.new(file)
+      assert_equal [[3, 2, 1, 255], [6, 5, 4, 128]],
+                   [0, 1].map { |x| saved.get_pixel(x, 0) }.map { |c| [c.red, c.green, c.blue, c.alpha].map { |part| part.to_i } }
+    end
+    File.delete(file)
+    assert_equal magic.b, bytes.byteslice(0, 4).b
+  end
+  assert_equal 0, call.call("gdiplus", "GdipDisposeImage", image.unpack("V")[0])
+end
+
+assert "Win32API types on a US keyboard, finds files and knows the title" do
+  call = ->(dll, name, *args) { Win32API.new(dll, name, args.map { |arg| arg.is_a?(String) ? "p" : "l" }, "l").call(*args) }
+  state = "\0" * 256
+  typed = "\0" * 4
+  assert_equal [1, 0x71], [call.call("user32", "ToUnicode", 0x51, 0x10, state, typed, 2, 0), typed.unpack("v")[0]]
+  state.setbyte(0x10, 0x80)
+  assert_equal [1, 0x40], [call.call("user32", "ToUnicode", 0x32, 3, state, typed, 2, 0), typed.unpack("v")[0]]
+  File.open("win32-find-test.tmp", "wb") { |io| io.write("12345") }
+  data = "\0" * 320
+  search = call.call("kernel32", "FindFirstFile", ".\\WIN32-find-*.tmp", data)
+  File.delete("win32-find-test.tmp")
+  assert_true search > 0
+  assert_equal [0x20, 5, "win32-find-test.tmp"], [data.unpack("V")[0], data.unpack("x32V")[0], data.unpack("x44Z*")[0]]
+  assert_equal 0, call.call("kernel32", "FindNextFile", search, data)
+  assert_equal 1, call.call("kernel32", "FindClose", search)
+  assert_equal(-1, call.call("kernel32", "FindFirstFile", "win32-nothing-*", data))
+  call.call("user32", "SetWindowText", 0x10001, "Quest")
+  title = "\xFF" * 8
+  assert_equal [5, "Quest"], [call.call("user32", "GetWindowText", 0x10001, title, 8), title.unpack("Z*")[0]]
+  RGSS.window_title = ""
+  assert_equal RGSS::Graphics.width, call.call("user32", "GetSystemMetrics", 0)
 end
 
 assert "Win32API draws TRGSSX's shapes and saves bitmaps itself" do
@@ -529,6 +617,8 @@ assert "Win32API reads and writes INI files and converts text" do
     title = "\0" * 16
     read = Win32API.new("kernel32", "GetPrivateProfileStringA", "ppppip", "l")
     assert_equal 2, read.call("game", "title", "", title, 16, ".\\WIN32-INI-TEST.INI")
+    name = title.dup
+    assert_equal [2, nil], [name.delete!("\0").bytesize, name.delete!("\0")]
     assert_equal 7, Win32API.new("kernel32", "GetPrivateProfileInt", "ppip", "l").call("Game", "Count", 0, file)
     wide = "\0" * 8
     # The Shift_JIS title as UTF-8, by the two calls that scripts make for it.

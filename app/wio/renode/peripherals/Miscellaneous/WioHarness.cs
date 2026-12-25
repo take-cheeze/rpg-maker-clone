@@ -159,7 +159,9 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             else if(s.Key < 2 * keys.Length)
             {
                 Gpio(machine, keys[s.Key / 2], s.Key % 2 == 1);
-                s.Wait = s.Key % 2 == 0 ? 2 : 3;
+                // Held for one slice: the firmware's clock runs about twice as fast as the slices, and a key held for
+                // 24 frames repeats.
+                s.Wait = s.Key % 2 == 0 ? 0 : 3;
                 s.Key++;
             }
             if(s.Key >= 0 && s.Key >= 2 * keys.Length && s.Wait == 0)

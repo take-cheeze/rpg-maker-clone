@@ -28,7 +28,7 @@ if [ $# -gt 0 ]; then
 fi
 compile em++ "${flags[@]}" -Dmain=dynrpg_emu_main -c -o "$work/dynrpg.o" "$src/host.cpp"
 compile em++ "${flags[@]}" -Dmain=rgss_emu_main -c -o "$work/rgss.o" "$src/../rgss-dll-host/emu.cpp"
-for part in machine runtime runtime_more page; do
+for part in machine runtime runtime_more runtime_win32 page; do
   compile em++ "${flags[@]}" -c -o "$work/$part.o" "$src/$part.cpp"
 done
 for job in "${jobs[@]}"; do wait "$job"; done
@@ -38,7 +38,7 @@ objects=()
 for table in "${tables[@]}"; do objects+=("$work/$(basename "$table" .c).o"); done
 
 # The CPU core never runs a trap itself, so nothing waits under it: leaving it out of Asyncify keeps it fast.
-em++ -O2 -fexceptions -o "$out/dll-host.js" "$work"/{fpu,core,dynrpg,rgss,machine,runtime,runtime_more,page}.o "${objects[@]}" \
+em++ -O2 -fexceptions -o "$out/dll-host.js" "$work"/{fpu,core,dynrpg,rgss,machine,runtime,runtime_more,runtime_win32,page}.o "${objects[@]}" \
   "--post-js=$src/page_post.js" -lproxyfs.js -sMODULARIZE=1 -sEXPORT_NAME=createDllHost -sENVIRONMENT=web,node \
   -sASYNCIFY=1 -sASYNCIFY_IMPORTS=next_request '-sASYNCIFY_REMOVE=cpui386_*,fpu_*' \
   -sASYNCIFY_STACK_SIZE=262144 -sSTACK_SIZE=1MB -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=160MB \

@@ -98,6 +98,7 @@ module LCF
       def save_battle_background; read 125, :string, :battle_background end
       def save_save_count; read 131, :int, :save_count end
       def save_save_slot; read 132, :int, :save_slot end
+      def save_maniac_pad_keys; read 139, :int8_array, :maniac_pad_keys end
       def save_atb_mode; read 140, :int, :atb_mode end
     end
 
@@ -127,21 +128,40 @@ module LCF
       def save_current_zoom; read 7, :double, :current_zoom end
       def save_current_transparency; read 8, :double, :current_transparency end
       def save_use_transparent_color; read 9, :bool, :use_transparent_color end
+      def save_height_zoom; read 10, :double, :height_zoom end
       def save_current_tone_red; read 11, :double, :current_tone_red end
       def save_current_tone_green; read 12, :double, :current_tone_green end
       def save_current_tone_blue; read 13, :double, :current_tone_blue end
       def save_current_tone_saturation; read 14, :double, :current_tone_saturation end
+      def save_effect; read 15, :int, :effect end
+      def save_effect_power; read 16, :double, :effect_power end
       def save_current_bot_transparency; read 18, :double, :current_bot_transparency end
+      def save_sheet_columns; read 19, :int, :sheet_columns end
+      def save_sheet_rows; read 20, :int, :sheet_rows end
+      def save_sheet_cell; read 21, :int, :sheet_cell end
+      def save_sheet_speed; read 22, :int, :sheet_speed end
+      def save_sheet_age; read 23, :int, :sheet_age end
+      def save_sheet_once; read 24, :bool, :sheet_once end
+      def save_battle_layer; read 26, :int, :battle_layer end
+      def save_flags; read 27, :uint8, :flags end
       def save_finish_x; read 31, :double, :finish_x end
       def save_finish_y; read 32, :double, :finish_y end
       def save_zoom; read 33, :int, :zoom end
       def save_transparency; read 34, :int, :transparency end
       def save_bot_transparency; read 35, :int, :bot_transparency end
+      def save_finish_height_zoom; read 36, :int, :finish_height_zoom end
       def save_tone_red; read 41, :int, :tone_red end
       def save_tone_green; read 42, :int, :tone_green end
       def save_tone_blue; read 43, :int, :tone_blue end
       def save_tone_saturation; read 44, :int, :tone_saturation end
+      def save_finish_effect_power; read 46, :int, :finish_effect_power end
       def save_time_left; read 51, :int, :time_left end
+      def save_rotation; read 52, :double, :rotation end
+      def save_flip; read 200, :int, :flip end
+      def save_blend; read 201, :int, :blend end
+      def save_picture_kind; read 202, :int, :picture_kind end
+      def save_sheet_first; read 224, :int, :sheet_first end
+      def save_sheet_last; read 225, :int, :sheet_last end
     end
 
     class PartyLocation < Record

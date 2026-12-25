@@ -222,12 +222,15 @@ class Tyrano
     self.class.core_scripts
   end
 
-  # True once the nfcast-js engine is compiled into this build. Tyrano reuses
-  # the same embedded runtime as MV/MZ.
+  # True once the embedded JavaScript engine is compiled into this build.
+  # Tyrano reuses the same embedded runtime as MV/MZ.
   def self.js_available?
     MV.js_available?
   end
 
+  # True once a Tyrano game can boot on the shared JS host: the runtime plus
+  # the jQuery/DOM shim is enough for the engine to parse its config and first
+  # scenario, present frames and bridge input/audio.
   def self.runtime_available?
     js_available?
   end
@@ -463,10 +466,15 @@ class Tyrano
     s.to_s.gsub(/['\\]/) { |c| "\\#{c}" }.gsub("\n", "\\n")
   end
 
-  # Pass the pointer to the page, which works out what is under it.
+  # Pass the pointer to the page, which works out what is under it. Scale
+  # from RGSS/Graphics canvas pixels to the Tyrano config (DOM) resolution.
   def sync_mouse
-    x = RGSS::Input.mouse_x.to_i
-    y = RGSS::Input.mouse_y.to_i
+    gx = RGSS::Input.mouse_x.to_i
+    gy = RGSS::Input.mouse_y.to_i
+    gw = RGSS::Graphics.width.to_i
+    gh = RGSS::Graphics.height.to_i
+    x = (gw > 0 && @screen_w.to_i > 0) ? (gx * @screen_w / gw) : gx
+    y = (gh > 0 && @screen_h.to_i > 0) ? (gy * @screen_h / gh) : gy
     down = RGSS::Input.mouse_pressed? ? true : false
     js = ""
     js << self.class.mouse_js("move", x, y) if @mouse_pos != [x, y]
@@ -494,13 +502,12 @@ class Tyrano
     nil
   end
 
-  # Report the pending runtime once. Emscripten drives main_loop every frame, so
-  # without the guard this would print on each one.
+  # Report once when the embedded JS runtime is absent. Emscripten drives
+  # main_loop every frame, so without the guard this would print on each one.
   def warn_runtime_pending
     return if @warned_runtime_pending
     @warned_runtime_pending = true
-    $stderr.puts "[Tyrano] TyranoScript support is under construction: the " \
-                 "embedded JavaScript runtime (nfcast-js) is not built into " \
-                 "this binary yet."
+    $stderr.puts "[Tyrano] TyranoScript cannot run: the embedded JavaScript " \
+                 "runtime is not built into this binary."
   end
 end

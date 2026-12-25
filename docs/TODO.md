@@ -27142,6 +27142,23 @@ not yet verified:
   (`expected 1, got 0`) before the fix.
 
 **Battle system (default)**
+- ✅ **Default-battle Item menu re-swept again (fifth pass).** The
+  `:all_ally` Death-cure gate for skill-invoking items: an all-ally item
+  volleys only the living unless its skill cures Death, when it reaches
+  the whole roster (the `:ally` half was already pinned). No behaviour
+  change.
+- ✅ **Default-battle Item menu re-swept again (fourth pass).** A medicine
+  ignores `occasion_battle` (a switch item's flag only; its gate is
+  `occasion_field1`), losing the last copy drops an item from
+  `#battle_items` outright, an armed Skill combo does not multiply an
+  Item command end to end, and an all-party item plays ItemUse once for
+  the whole volley. No behaviour change.
+- ✅ **Default-battle Item menu re-swept again (third pass).** A special /
+  `use_skill` item invoking a Switch-type skill was the last item shape
+  with no pin: `#battle_usable?` defers to the skill's battle occasion and
+  the free cast carries only the switch id, and the scene queues it
+  self-scope, flips the switch and consumes the item on land. Also pinned
+  a switch item's used-it-only battle message. No behaviour change.
 - ✅ **Default-battle Item menu re-swept (2026-12-25).** The follow-up
   closes the gaps the first sweep left: `#battle_usable?`'s held-copy
   gate, the battle-occasion switch item's positive case, and special /

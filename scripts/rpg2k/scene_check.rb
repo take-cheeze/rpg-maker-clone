@@ -14180,6 +14180,121 @@ check 'Enemy Encounter scene: a use_skill weapon routes to enemy target ' \
      "the log entry carries the weapon's id"
 end
 
+# A special item invoking a Switch-type, self-scope skill: the item pays
+# (free of SP), the cast queues straight through with no target prompt,
+# and landing flips the skill's switch and consumes the item -- the same
+# deferred flip #apply_pending_switch_item gives a type-10 switch item,
+# reached here through the skill-invoking branch instead.
+class BattleSwitchSkillItemParty < BattleMagicParty
+  ALARM_ID = 8
+  ALARM_SWITCH = 42
+
+  def initialize(hurt: false)
+    super
+    @items[ALARM_ID] = 1
+  end
+
+  def db_item(id)
+    return OpenStruct.new(name: 'Alarm Scroll', type: Game::Party::ITEM_SPECIAL, skill_id: 3) if id == ALARM_ID
+
+    super
+  end
+
+  def skill_invoking_item?(it)
+    it.respond_to?(:type) && it.type == Game::Party::ITEM_SPECIAL
+  end
+
+  def db_skill(id)
+    return OpenStruct.new(name: 'Alarm', scope: 2, type: Game::Party::SKILL_SWITCH, switch_id: ALARM_SWITCH) if id == 3
+
+    super
+  end
+
+  # The base stub only splits scope 0 from everything else; this skill's
+  # scope 2 (self) needs the real Party's self arm.
+  def battle_skill_target(sk)
+    sk.scope == 2 ? :self : super
+  end
+
+  def battle_skill_command(sk, _caster, _target, free: false)
+    return { cost: free ? 0 : 5, switch_id: ALARM_SWITCH } if sk.respond_to?(:name) && sk.name == 'Alarm'
+
+    super(sk, _caster, _target, free: free)
+  end
+end
+
+check 'Enemy Encounter scene: a special item invoking a switch skill queues ' \
+      'self-scope, flips its switch and consumes the item when it lands' do
+  ic = Game::Interpreter::Cmd
+  auto = page(trigger: 3)
+  auto.event_commands = battle_event_commands(ic)
+  scene = new_scene({ 1 => event(2, 2, auto) })
+  st = scene.instance_variable_get(:@state)
+  st.instance_variable_set(:@party, BattleSwitchSkillItemParty.new)
+  ui = battle_to_command(scene)
+
+  press_key(scene, RGSS::Input::DOWN) # Attack -> Skill
+  press_key(scene, RGSS::Input::DOWN) # Skill -> Defend
+  press_key(scene, RGSS::Input::DOWN) # Defend -> Item
+  press_key(scene, RGSS::Input::C)    # open the item list
+  eq :item, ui.phase
+  press_key(scene, RGSS::Input::RIGHT) # Potion (id 5) -> Alarm Scroll (id 8)
+  press_key(scene, RGSS::Input::C)    # choose it: self-scope, no target prompt
+  eq :animate, ui.phase
+  cmd = ui.battle.allies.first.command
+  eq BattleSwitchSkillItemParty::ALARM_ID, cmd[:item_id], 'the item pays, not SP'
+  eq 0, cmd[:cost], 'free: the item took the place of the SP cost'
+  eq 1, st.party.item_count(BattleSwitchSkillItemParty::ALARM_ID), 'not spent until the action lands'
+  ok !st.switches[BattleSwitchSkillItemParty::ALARM_SWITCH], 'not flipped yet either'
+
+  scene.update                        # the Hero's action lands
+  eq 0, st.party.item_count(BattleSwitchSkillItemParty::ALARM_ID), 'one consumed when it landed'
+  ok st.switches[BattleSwitchSkillItemParty::ALARM_SWITCH], 'the skill switch is flipped'
+  eq 10, ui.allies.first.mp, 'the caster\'s own MP is untouched'
+end
+
+# An all-ally (scope 4) skill invoked by an item, with a KO'd second
+# member: the same Death-cure gate the :ally picker uses applies to the
+# volley -- a plain heal scroll reaches only the living, a Death-curing
+# one the whole roster. The :ally half is pinned above; the volley half
+# had no check.
+class BattleSkillItemAllAllyParty < BattleSkillItemScopesParty
+  def initialize(cures_death: false)
+    super()
+    @actors = [@hero, BattleStubActor.new(id: 2, name: 'Fallen', hp: 0, states: [1])]
+    @cures_death = cures_death
+  end
+
+  def db_skill(id)
+    return OpenStruct.new(name: 'Heal All', scope: 4, state_effects: @cures_death ? [1] : []) if id == 5
+
+    super
+  end
+end
+
+check 'Enemy Encounter scene: an all-ally skill item volleys only the living ' \
+      'unless its skill cures Death' do
+  ic = Game::Interpreter::Cmd
+  auto = page(trigger: 3)
+  auto.event_commands = battle_event_commands(ic)
+
+  [[false, 1, 'a heal scroll volleys the living only'],
+   [true, 2, 'a Death-curing scroll volleys the whole roster']].each do |cures_death, count, msg|
+    scene = new_scene({ 1 => event(2, 2, auto) })
+    st = scene.instance_variable_get(:@state)
+    st.instance_variable_set(:@party, BattleSkillItemAllAllyParty.new(cures_death: cures_death))
+    ui = battle_to_command(scene)
+    press_key(scene, RGSS::Input::DOWN) # Attack -> Skill
+    press_key(scene, RGSS::Input::DOWN) # Skill -> Defend
+    press_key(scene, RGSS::Input::DOWN) # Defend -> Item
+    press_key(scene, RGSS::Input::C)    # open the item list
+    3.times { press_key(scene, RGSS::Input::RIGHT) } # Potion -> Focus -> Fire -> Heal All
+    press_key(scene, RGSS::Input::C)    # choose the all-ally item
+    eq :animate, ui.phase
+    eq count, ui.battle.allies.first.command[:targets].length, msg
+  end
+end
+
 # A party whose second member is already KO'd, carrying a scope-1
 # 蘇生専用 (ko_only) revive item -- Game::Party#battle_item_command's
 # per-target math is covered by rpg2k_logic_check; this stub only has to
@@ -14235,6 +14350,36 @@ check 'Enemy Encounter scene: an all-party ko_only revive queues its Death ' \
   eq [], cmd[:targets].first[:cured], 'the standing Hero gets no cure from a ko_only item'
   eq [Game::States::DEATH_ID], cmd[:targets].last[:cured],
      'the downed ally carries the Death cure -- not the living first target\'s empty list'
+end
+
+# An all-party item is one action for the whole roster: #apply_command_all
+# keeps item_id on the first entry only, so the ItemUse SE and the bag
+# deduction each fire once for the volley, not once per member.
+check 'Enemy Encounter scene: an all-party item plays ItemUse once for the volley' do
+  ic = Game::Interpreter::Cmd
+  auto = page(trigger: 3)
+  auto.event_commands = battle_event_commands(ic)
+  scene = new_scene({ 1 => event(2, 2, auto) })
+  st = scene.instance_variable_get(:@state)
+  st.instance_variable_set(:@party, BattleKoOnlyReviveParty.new)
+  ui = battle_to_command(scene)
+
+  press_key(scene, RGSS::Input::DOWN) # Attack -> Skill
+  press_key(scene, RGSS::Input::DOWN) # Skill -> Defend
+  press_key(scene, RGSS::Input::DOWN) # Defend -> Item
+  press_key(scene, RGSS::Input::C)    # open the item list
+  press_key(scene, RGSS::Input::RIGHT) # Potion (id 5) -> Revive All (id 9)
+  press_key(scene, RGSS::Input::C)    # scope 1: no target prompt
+  eq :animate, ui.phase
+
+  RGSS::Audio.reset_se
+  120.times do
+    scene.update
+    break if ui.battle.log.length >= 2
+  end
+  eq 2, ui.battle.log.length, 'both members of the volley landed'
+  eq 1, RGSS::Audio.se_calls.count { |c| c[0] == 'ItemUse' },
+     'ItemUse plays once for the whole volley, not once per member'
 end
 
 # A party with a KO'd second member, carrying two ally-scope special items:
@@ -20932,6 +21077,15 @@ check 'an item names itself with the caster, the item and the term' do
      scene.instance_variable_get(:@battle).send(:battle_action_lines,
                 { recover: true, actor: 'Hero', source: 'Potion', item_id: 3,
                   target: 'Hero', recover_hp: 30, recover_mp: 0,
+                  cured: [], target_ally: true })
+end
+
+check 'a switch item reads as just the used-it line -- it restores and cures nothing' do
+  scene, = battle_at_command
+  eq ['HeroはWhistleを使った！'],
+     scene.instance_variable_get(:@battle).send(:battle_action_lines,
+                { recover: true, actor: 'Hero', source: 'Whistle', item_id: 6,
+                  switch_id: 42, target: 'Hero', recover_hp: 0, recover_mp: 0,
                   cured: [], target_ally: true })
 end
 
@@ -28990,6 +29144,21 @@ def battle_status_blends(scene, fixture)
   status_blend(win)
 end
 
+check 'the battle command, option and message windows fill their text from the windowskin' do
+  scene, ui = battle_with_skin
+  battle = scene.instance_variable_get(:@battle)
+  battle.send(:draw_battle_command)
+  wins = { 'command' => ui.cmd_win.contents }
+  battle.send(:draw_battle_options)
+  wins['options'] = ui.cmd_win.contents
+  wins['panel'] = battle.send(:battle_panel_window, ['x'], 0).contents
+  wins['message'] = battle.send(:battle_text_window, ['x'], 0).contents
+  wins.each do |name, c|
+    ok !(c.blend_calls || []).empty?, "#{name}: blended"
+    ok (c.draw_calls || []).empty?, "#{name}: no flat text, which is black"
+  end
+end
+
 check 'the battle status panel draws name / condition / HP / SP at the ' \
       'contents columns measured under wine (0 / 82 / 138 / 198)' do
   battle_mod = RPG2k::Scene::Battle
@@ -30995,6 +31164,148 @@ end
 check 'what the Maniac Patch asks of the map is public, or its commands do nothing' do
   hidden = RPG2k::Scene::Map.private_instance_methods(false).select { |m| m.to_s.start_with?('maniac_') }
   eq [], hidden
+end
+
+# ---- The Maniac Patch in a battle (Game::Maniac::BattleEvents) ----
+
+# A battle of a game made for the patch, at its first command. +common+ is { id => [trigger, commands] }.
+def maniac_battle(common = {}, party: BattleStubParty.new(BattleStubActor.new(agi: 20), rpg2003: true))
+  ic = Game::Interpreter::Cmd
+  auto = page(trigger: 3)
+  auto.event_commands = battle_event_commands(ic)
+  rows = common.to_h do |id, (trigger, commands)|
+    [id, OpenStruct.new(start_term: trigger, need_flag: false, switch_id: 1, event: commands)]
+  end
+  Game::Maniac.active = true
+  scene = new_scene({ 1 => event(2, 2, auto) }, rpg2003: true, common: rows)
+  st = scene.instance_variable_get(:@state)
+  st.variables.widen
+  st.instance_variable_set(:@party, party)
+  yield scene, st
+ensure
+  Game::Maniac.active = false
+end
+
+# Runs one of the patch's commands as a battle page would.
+def maniac_in_battle(scene, code, params)
+  it = battle_ui(scene).events
+  it.start([ECmd.new(code, params, indent: 0)])
+  it.update
+end
+
+def finish_turns(scene, ui, frames = 600)
+  frames.times do
+    break if yield || ui.phase == :result
+    RGSS::Input.triggered = ui.phase == :command || ui.phase == :target ? [RGSS::Input::C] : []
+    scene.update
+  end
+ensure
+  RGSS::Input.triggered = []
+end
+
+check 'Maniac Patch: common events of a battle: at its start, beside it, and for numbers' do
+  ic = Game::Interpreter::Cmd
+  add = ->(var) { ECmd.new(ic::CONTROL_VARS, [0, var, var, 1, 0, 1], indent: 0) }
+  common = { 1 => [6, [add.(1)]], 2 => [7, [add.(2)]],
+             3 => [5, [add.(3), ECmd.new(ic::CONTROL_VARS, [0, 20, 20, 0, 1, 15], indent: 0)]] }
+  maniac_battle(common) do |scene, st|
+    ui = battle_to_command(scene)
+    eq 1, st.variables[1], 'the first once'
+    ran = st.variables[2]
+    3.times { scene.update }
+    eq ran + 3, st.variables[2], 'the other each frame'
+    maniac_in_battle(scene, 3009, [1, 0, 3, 10])
+    finish_turns(scene, ui) { st.variables[3] > 0 }
+    ok st.variables[3] > 0
+    ok [0, 1].include?(st.variables[10]) && [0, 1, 2].include?(st.variables[14])
+    eq st.variables[15], st.variables[20], 'the number, as the event saw it'
+  end
+end
+
+check "Maniac Patch: a battle's action gets another target from a common event" do
+  ic = Game::Interpreter::Cmd
+  # The monster with the number 1, whatever was chosen.
+  aim = [ECmd.new(ic::CONTROL_VARS, [0, 15, 15, 0, 0, 1], indent: 0)]
+  maniac_battle({ 3 => [5, aim] }) do |scene, st|
+    ui = battle_to_command(scene)
+    before = ui.foes.map(&:hp)
+    maniac_in_battle(scene, 3009, [2, 0, 3, 10])
+    finish_turns(scene, ui) { ui.foes[1].hp < before[1] }
+    eq before[0], ui.foes[0].hp
+    ok ui.foes[1].hp < before[1]
+    eq [0, 0, 1, 0, 3], (10..14).map { |i| st.variables[i] }, 'the hero, attacking one enemy'
+  end
+end
+
+check 'Maniac Patch: states and changed values call their common events' do
+  ic = Game::Interpreter::Cmd
+  copy = ->(to) { [ECmd.new(ic::CONTROL_VARS, [0, to, to, 1, 0, 1], indent: 0)] }
+  maniac_battle({ 3 => [5, copy.(1)], 4 => [5, copy.(2)] }) do |scene, st|
+    ui = battle_to_command(scene)
+    maniac_in_battle(scene, 3009, [3, 0, 3, 10])
+    maniac_in_battle(scene, 3009, [4, 0, 4, 20])
+    foe = ui.foes[1]
+    ui.battle.inflict_state(foe, 4)
+    eq [1, 1, 1, 4], [st.variables[1], st.variables[10], st.variables[11], st.variables[12]]
+    ui.battle.send(:apply_stat_mods, foe, [:def], 3)
+    eq [1, 1, 1, 5, 3], [st.variables[2], st.variables[20], st.variables[21], st.variables[24], st.variables[25]]
+    maniac_in_battle(scene, 3009, [3, 0, 0, 0])
+    ui.battle.inflict_state(ui.foes[0], 4)
+    eq 1, st.variables[1], 'removed'
+  end
+end
+
+check 'Maniac Patch: the active time gauge, read and changed by commands and a common event' do
+  ic = Game::Interpreter::Cmd
+  twice = [ECmd.new(ic::CONTROL_VARS, [0, 13, 13, 0, 0, 500], indent: 0)]
+  maniac_battle({ 3 => [5, twice] }) do |scene, st|
+    ui = battle_to_command(scene)
+    hero = ui.allies[0]
+    full = Game::Battle::GAUGE_MAX
+    maniac_in_battle(scene, 3010, [2, 0, 0, 0, 1, 0, 50])
+    eq full / 2, hero.gauge
+    maniac_in_battle(scene, 3010, [0, 0, 1, 2, 0, 0, 1000])
+    eq full / 2 - 1000, hero.gauge
+    maniac_in_battle(scene, 3010, [3, 0, 1, 1, 1, 0, 300])
+    eq full, ui.foes[1].gauge, 'no more than full'
+    maniac_in_battle(scene, ic::CONTROL_VARS, [0, 1, 1, 0, 5, 1, 16])
+    eq hero.gauge, st.variables[1]
+    maniac_in_battle(scene, ic::CONTROL_VARS, [0, 1, 1, 0, 8, 1, 9])
+    eq full, st.variables[1]
+    maniac_in_battle(scene, 3009, [0, 0, 3, 10])
+    was = hero.gauge
+    ui.battle.instance_variable_set(:@battle_type, 2)
+    ui.battle.advance_gauges(1)
+    eq was + 500, hero.gauge, "the event's own rise"
+  end
+end
+
+check 'Maniac Patch: the menus of a battle, and facts about its battlers' do
+  maniac_battle do |scene, st|
+    ui = battle_to_command(scene)
+    eq true, ui.foes.size == 2
+    maniac_in_battle(scene, 3012, [4, 0, 0, 0, 30])
+    eq [2, 0, 1], (30..32).map { |i| st.variables[i] }
+    ui.foes[0].hp = 0
+    maniac_in_battle(scene, 3012, [4, 1, 0, 0, 30])
+    eq [1, 1], (30..31).map { |i| st.variables[i] }, 'the living'
+    ui.foes[1].atk_mod = -7
+    maniac_in_battle(scene, 3012, [3, 0, 0, 1, 40])
+    eq [-7, 0, 0, 0], (40..43).map { |i| st.variables[i] }
+    maniac_in_battle(scene, 3012, [3, 3, 0, 1, 40])
+    eq [ui.foes[1].x, ui.foes[1].y, 1, 0, 0, 1], (40..45).map { |i| st.variables[i] }
+
+    battle = scene.instance_variable_get(:@battle)
+    ok battle.send(:row_command_available?)
+    maniac_in_battle(scene, 3011, [1, 1 | 4 | 8 | 16])
+    ok !battle.send(:row_command_available?)
+    eq %i[auto_battle win lose], battle.send(:battle_option_rows).map { |r| r[:action] }
+    battle.send(:open_battle_options)
+    eq :battle_options, ui.phase
+    ui.opt = 1
+    press_key(scene, RGSS::Input::C)
+    eq :result, ui.phase
+  end
 end
 
 if $failures.zero?

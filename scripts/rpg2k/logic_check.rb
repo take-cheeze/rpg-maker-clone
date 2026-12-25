@@ -25109,6 +25109,61 @@ end
 # what actually lands, not this formula, and the picker offers the whole
 # roster for medicines. Only ko_only (pinned above) and actor_set
 # restrictions zero the result.
+# occasion_battle (58) is a switch item's battle flag only -- a medicine's
+# battle gate is occasion_field1 alone, so a medicine carrying
+# occasion_battle: false is still battle-usable. And losing the last copy
+# erases the bag entry, so the id drops out of battle_items outright
+# rather than lingering as a zero-count row.
+check 'a medicine ignores occasion_battle, and an emptied bag drops the item' do
+  st = item_party({ 5 => fake_item(type: 6, rhp: 50, occ_battle: false) })
+  st.party.gain_item(5, 1)
+  ok st.party.battle_usable?(5), 'occasion_battle gates switch items, not medicines'
+  st.party.lose_item(5, 1)
+  eq [], st.party.battle_items, 'no phantom zero-count row once the last copy is gone'
+  ok !st.party.battle_usable?(5), 'and nothing to use'
+end
+
+# An Item command routed through #strike with a Skill combo armed for the
+# Skill command (and the actor having chosen Item, command 4): the combo
+# reads 1 for the item path, so the medicine lands once, not combo times.
+check 'an armed Skill combo does not multiply an Item command end to end' do
+  st = combo_party
+  hero = st.party.actor_by_id(1)
+  hero.set_battle_combo(2, 3) # Skill (command 2) hits 3 times
+  user = Game::Battle.from_actor(hero)
+  user.last_battle_action = 4 # but the actor chose Item this turn
+  ally = combatant('Ally', 0, 0, 5, 100)
+  ally.hp = 10
+  bat = Game::Battle.new([user, ally], [combatant('Foe', 0, 0, 1, 100)], Game::Rng.new(1))
+  bat.command_item(user, ally, item_id: 5, name: 'Potion', hp: 30)
+  entries = strike_entries(bat, user)
+  eq 1, entries.size, 'one heal, not a combo-multiplied three'
+  eq 40, ally.hp, 'restored once'
+end
+
+# A special / use_skill item invoking a Switch-type skill defers to
+# #battle_skill? exactly like any other invoked skill: the skill's own
+# battle occasion gates it, and the free cast carries only the switch to
+# flip (no HP/SP effect, no SP cost -- the item pays).
+check 'battle_usable? defers a switch-skill item to the skill occasion, free cast' do
+  skills = { 9 => fake_skill(name: 'Alarm', type: Game::Party::SKILL_SWITCH, scope: 2,
+                             sp_cost: 5, switch_id: 22, occ_battle: true),
+             10 => fake_skill(name: 'Field Alarm', type: Game::Party::SKILL_SWITCH, scope: 2,
+                              sp_cost: 5, switch_id: 23, occ_battle: false) }
+  items = { 6 => fake_item(type: 9, skill_id: 9),                          # special -> battle switch skill
+            7 => fake_item(type: 9, skill_id: 10),                         # special -> field-only switch skill
+            8 => fake_item(type: 1, skill_id: 9, use_skill: true) }        # use_skill gear -> battle switch skill
+  st = skill_party(skills, items)
+  [6, 7, 8].each { |id| st.party.gain_item(id, 1) }
+  ok st.party.battle_usable?(6), 'a special item invoking a battle-occasion switch skill is usable'
+  ok !st.party.battle_usable?(7), 'a field-occasion-only switch skill is not battle-usable'
+  ok st.party.battle_usable?(8), 'a use_skill item invoking the same skill is usable too'
+  caster = Game::Battle.from_actor(st.party.actor_by_id(1))
+  eq({ cost: 0, switch_id: 22 },
+     st.party.battle_skill_command(st.party.db_skill(9), caster, caster, free: true),
+     'the free cast spends no SP and carries only the switch id')
+end
+
 check 'battle_item_command returns the raw recovery for a non-ko_only item on a downed target' do
   items = { 5 => fake_item(type: 6, rhp: 20, rsp: 10, state_set: [1]) }
   st = item_party(items)
@@ -25383,19 +25438,10 @@ check 'Maniac Patch: string pictures, facts about pictures, and their numbers' d
   st.strings[39] = 'skin'
   st.variables[7] = 12
   text = "\x01Hi\\v[7]\nyou\x02aG\x01"
-  drawn = []
-  real = Game::Maniac.method(:draw_string_picture)
-  Game::Maniac.define_singleton_method(:draw_string_picture) do |_map, spec, _skin|
-    drawn << spec
-    ManiacMap::Image.new(16, 12)
-  end
-  begin
-    maniac_run(st, [3007, [1 << 24, 4, 10, 20, 100, 0, 100, 100, 100, 100, 0, 0, 1, 0x4100, 4 << 16, 0, 0, 1, 0, 0, 12, 1]
-                         .tap { |p| p[0] = 1 << 24 }, 0, text], map: map)
-  ensure
-    Game::Maniac.define_singleton_method(:draw_string_picture, real)
-  end
-  spec = drawn.first
+  maniac_run(st, [3007, [1 << 24, 4, 10, 20, 100, 0, 100, 100, 100, 100, 0, 0, 1, 0x4100, 4 << 16, 0, 0, 1, 0, 0, 12, 1],
+                  0, text], map: map)
+  spec = st.pictures[4].spec
+  ok spec.built_in? && spec.face.nil?
   eq ["Hi\\v[7]\nyou", 'skin', 1, true, false, 4],
      [spec.text, spec.skin, spec.back, spec.frame, spec.shadow, spec.leading]
   pic = st.pictures[4]
@@ -25407,6 +25453,47 @@ check 'Maniac Patch: string pictures, facts about pictures, and their numbers' d
   maniac_run(st, [11110, [8, 0, 1, 1, 0, 100, 0, 0, 100, 100, 100, 100, 0, 0, 0, 0], 0, 'c'], map: map)
   maniac_run(st, [3017, [1, 0, 8, 1, 9]], map: map)
   eq ['', 'c'], [st.pictures[8].name, st.pictures[9].name], 'swapped'
+end
+
+check 'Maniac Patch: its pictures come back from a save as they were' do
+  db = FakeActorDB.new({ 1 => FakePlayerRow.new('Hero', '', 0, 1, max_hp: 10) }, [1])
+  st = Game::State.new(Game::Party.new(db), 1, 0, 0)
+  map = ManiacMap.new
+  # A text picture with a font, 20 pixels high, 2 between letters, bold, no gradient; moving, upside down, additive.
+  text = "\x01Hi\\v[7]\nyou\x01skin\x01Fancy"
+  maniac_run(st, [3007, [0, 70, 50, 60, 100, 25, 100, 90, 80, 70, 0, 0, 33, 0x1A200, 0x050200, 0, 3, 98, 90, 40, 20, 1],
+                  0, text], map: map)
+  # A sheet of 4 by 2 cells, of which 2 to 6 show, and a plain picture at an angle.
+  sheet = [900, 0, 5, 6, 0, 100, 0, 0, 100, 100, 100, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 2, 3, 3, 0, 0, 0, 0, 0, 0, 2, 6]
+  maniac_run(st, [11110, sheet, 0, 'sheet'], map: map)
+  maniac_run(st, [11110, [3, 0, 50, 60, 0, 200, 0, 1, 100, 100, 100, 100, 3, 90, 0x200, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                          0, 0, 0, 1, 0, 50], 0, 'turned'], map: map)
+  maniac_run(st, [11120, [3, 0, 10, 20, 0, 100, 0, 0, 100, 100, 100, 100, 3, 90, 2, 16, 0, 0, 100, 2, 0]], map: map)
+  4.times { st.update_pictures }
+  st.show_picture(5, name: 'plain', x: 1, y: 2)
+
+  facts = lambda do |state|
+    [3, 70, 900].map do |id|
+      p = state.pictures[id]
+      [p.x, p.y, p.zoom, p.zoom_y, p.opacity, p.blend, p.flip_x, p.flip_y, p.angle, p.flags, p.battle_layer,
+       Game::Maniac.cell_rect(p, 40, 20), p.shown?,
+       p.spec && [p.spec.text, p.spec.skin, p.spec.font, p.spec.size, p.spec.spacing, p.spec.leading, p.spec.bold,
+                  p.spec.gradient, p.spec.shadow, p.spec.frame, p.spec.padding, p.spec.back, p.spec.width, p.spec.height]]
+    end
+  end
+  before = facts.(st)
+  eq ["Hi\\v[7]\nyou", 'skin', 'Fancy', 20, 2, 5, true, false, true, true, false, 2, 90, 40], before[1].last
+  bytes = st.to_lsd.to_lcf
+  Game::Maniac.active = true
+  begin
+    back = Game::State.from_lsd(db, LCF::SaveData.new(StringIO.new(bytes)))
+    eq before, facts.(back)
+    eq Game::Picture, back.pictures[5].class, 'a stock picture stays one'
+    [st, back].each { |state| 9.times { state.update_pictures } }
+    eq facts.(st), facts.(back), 'and they go on alike'
+  ensure
+    Game::Maniac.active = false
+  end
 end
 
 check 'Maniac Patch: the camera by pixels' do

@@ -64,6 +64,7 @@ CHECKS = [
     needs: :rpg2k_game },
   { name: 'rpgxp-testbed',      command: %w[scripts/rpgxp/testbed_check.rb] },
   { name: 'rpgxp-script-host',  command: %w[scripts/rpgxp/script_host_check.rb] },
+  { name: 'rpgxp-win32',        command: %w[scripts/rpgxp/win32_check.rb] },
   { name: 'rpgvx-testbed',      command: %w[scripts/rpgvx/testbed_check.rb] },
   { name: 'mv-testbed',         command: %w[scripts/mv/testbed_check.rb data/mv-sample] },
   { name: 'mz-testbed',         command: %w[scripts/mz/testbed_check.rb data/mz-sample] },
