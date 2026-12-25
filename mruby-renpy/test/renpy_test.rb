@@ -1156,6 +1156,8 @@ end
 assert "Renpy::ATL scales each axis and flips on a negative xzoom / yzoom" do
   assert_equal [:set, [["xzoom", -1], ["yzoom", 0.5]]], Renpy::ATL.parse_line("xzoom -1 yzoom 0.5")
   assert_equal [:set, [["xoffset", 4], ["yoffset", -2]]], Renpy::ATL.parse_line("offset (4, -2)")
+  assert_equal [:delay, [:var, "d"]], Renpy::ATL.parse_line("delay d", ["d"])
+  assert_equal [:pass], Renpy::ATL.parse_line("events False")
   pl = Renpy::ATL.new([[:set, [["xpos", 100], ["ypos", 200], ["xanchor", 0.0], ["yanchor", 0.0], ["xzoom", -2], ["yzoom", 0.5]]]],
                       "e", 1280, 720, 40, 60).advance(0.0)
   assert_equal [2.0, 0.5, true], [pl.zoom_x, pl.zoom_y, pl.mirror?]

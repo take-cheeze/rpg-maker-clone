@@ -978,7 +978,13 @@ module Renpy
     parts.push(s.who) unless s.who.nil?
     parts.concat(a[0]) unless a[0].nil?
     parts.push("@").concat(a[1]) unless a[1].nil? || a[1].empty?
-    what = s.text.to_s.gsub("\\", "\\\\").gsub("\n", "\\n").gsub('"', '\\"').gsub(/(?<= ) /, "\\ ")
+    what = ""
+    prev = nil
+    # A space after a space is escaped, so the lexer does not fold them.
+    s.text.to_s.gsub("\\", "\\\\").gsub("\n", "\\n").gsub('"', '\\"').each_char do |c|
+      what += c == " " && prev == " " ? "\\ " : c
+      prev = c
+    end
     parts.push("\"#{what}\"")
     parts.push("nointeract") if caption
     parts.push("(#{norm_args(a[3])})") unless a[3].nil?

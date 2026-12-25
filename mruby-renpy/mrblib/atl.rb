@@ -134,9 +134,10 @@ module Renpy
         v = value(words[1], vars)
         return [:pause, v.is_a?(Array) ? v : v.to_f]
       end
-      if head == "time" && words.size == 2
+      if (head == "time" || head == "delay") && words.size == 2
+        # delay: how long a transition written in ATL lasts (PlayScene#atl_transition).
         v = value(words[1], vars)
-        return v.nil? ? nil : [:time, v.is_a?(Array) ? v : v.to_f]
+        return v.nil? ? nil : [head.to_sym, v.is_a?(Array) ? v : v.to_f]
       end
       if head == "repeat" && words.size <= 2
         return [:repeat, nil] if words.size == 1
@@ -236,8 +237,9 @@ module Renpy
           q = [m[1], m[2], m[3], m[4]].map { |c| number(c) }
           return nil if q.any? { |c| c.nil? }
           pairs.push(["crop", q])
-        elsif name == "subpixel"
-          # Sub-pixel placement only refines drawing; sprites sit on whole pixels.
+        elsif name == "subpixel" || name == "events"
+          # Sub-pixel placement only refines drawing; sprites sit on whole
+          # pixels. events: a still takes none either way.
           return nil unless arg == "True" || arg == "False"
         elsif FLAGS.include?(name)
           return nil unless arg == "True" || arg == "False"
@@ -581,7 +583,8 @@ module Renpy
         j = th[:pc]
         j += 1 while j < instrs.size && instrs[j][0] != :time
         timed = j < instrs.size
-        spend = timed ? [[instrs[j][1] - th[:clock], 0.0].max, left].min : left
+        budget = timed ? [instrs[j][1] - th[:clock], 0.0].max : left
+        spend = budget < left ? budget : left
         r = run_steps(instrs, th, spend, timed ? j : instrs.size)
         if r.is_a?(Array)
           th[:clock] = r[0] == :again ? 0.0 : th[:clock] + spend - r[2]
@@ -596,7 +599,7 @@ module Renpy
         end
         th[:clock] += spend
         left -= spend
-        return nil if instrs[j][1] > th[:clock]
+        return nil if spend < budget
         next_step(th)
         th[:pc] = j + 1
       end

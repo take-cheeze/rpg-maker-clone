@@ -907,7 +907,8 @@
   generator or a `sorted`/`min`/`max`/`map`/`filter` key too, and work
   as values (`clicked = renpy.pause(2)` is True when the player ended it);
   `renpy.display_menu(items)` waits for a choice and returns its value
-  (`None` marks a caption; optional menu arguments are unsupported).
+  (`None` marks a caption; `screen=` names the screen that draws it and
+  other keywords are passed to that screen, as for `menu (screen="x"):`).
   Characters and transitions are values too, so a speaker or `with_=` held
   in a local works and `who(what, interact=False)` can be called;
   `Character(...)` works in Python, a say's speaker may be a variable
@@ -965,7 +966,9 @@
   `MultipleTransition`, time warps and transitions written as Python
   displayables (not ATL ones) animate it, also from `renpy.transition` /
   `renpy.with_statement`, `nvl show/hide <t>` and
-  `config.adv_nvl_transition`/`nvl_adv_transition`. Confirm skips; other
+  `config.adv_nvl_transition`/`nvl_adv_transition`. A transform taking
+  `old_widget` and `new_widget` runs as a transition for its `delay`, over
+  black (`contains` blocks are not read). Confirm skips; other
   transitions cut instantly.
 - `pause` / `renpy.pause()` wait for confirm, `pause N` for N seconds (confirm
   skips unless `hard`), also inside `python:` blocks; `window show/hide/auto`
@@ -1067,7 +1070,13 @@
 - Labels take parameters (`label greet(name, polite=True):`, bound for the
   call and restored at its return, also after a rollback or a load); `call`/`jump expression`, `call ... from`,
   menu captions, `menu name:` and local labels (`label .x:`, `jump .x`) work.
-  `translate` blocks for other languages are skipped. `image` takes colours /
+  Translations in `game/tl/<language>` apply once a language is chosen
+  (`Language()`, `renpy.change_language()`, `config.language`,
+  `config.default_language`; kept in `save/persistent`): `translate x
+  strings`, dialogue blocks (matched by Ren'Py's identifiers; a line whose
+  identifier differs stays untranslated), `translate x python`, `__()` and
+  `[v!t]`. The line already on screen is not redrawn, and `translate x
+  style` is logged, not applied. `image` takes colours /
   `Solid`, `Composite`, `Transform` (zoom, alpha, align, crop, rotate),
   `im.Scale` and `im.Flip`, `image x:` frame animations and `layeredimage`
   (`always`, groups, `default`, `auto`, `if_*`/`when`, `if` layers; layer
@@ -1078,7 +1087,8 @@
   an ambiguous `show` is logged and skipped.
   `transform t(x=0.5):` takes arguments (`at t(0.2)`); ATL also sets `rotate`
   (adding to a rotated image's own; `rotate_pad`, `transform_anchor`),
-  `xoffset`/`yoffset` and `crop`.
+  `xoffset`/`yoffset`/`offset`, `crop` and `xzoom`/`yzoom` (a negative one
+  flips the image); `time` waits on the block's clock.
   `show layer master at t` and `camera at t` (or an ATL block) move, zoom,
   turn and fade the background and sprites, `show layer screens` the drawn
   screens (pointer hits stay put); they are kept in saves and rollback.

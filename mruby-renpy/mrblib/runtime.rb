@@ -1296,8 +1296,11 @@ class RenpyVN
     end
 
     def python_display_menu(args, scope)
-      raise Renpy::ExprError, "renpy.display_menu expects items only" unless args.size == 1
-      items = Renpy::Expr.value(args[0].sub(/\Aitems\s*=(?!=)\s*/, ""), scope)
+      pos, kw = Renpy.transition_args(args.join(", "))
+      src = kw.delete("items") || pos.shift
+      raise Renpy::ExprError, "renpy.display_menu needs items" if src.nil? || !pos.empty?
+      items = Renpy::Expr.value(src, scope)
+      opts = menu_options(kw, scope)
       unless items.is_a?(Array) && items.all? { |it| it.is_a?(Array) && it.size == 2 && it[0].is_a?(String) }
         raise Renpy::ExprError, "renpy.display_menu needs (text, value) pairs"
       end
@@ -1312,8 +1315,27 @@ class RenpyVN
         show_say(speaker_of(nil), captions.join("\n"))
         @waiting = false
       end
-      show_choices(rows)
+      show_choices(rows, opts)
       true
+    end
+
+    # A menu's keyword arguments, {name => source}: [nvl?, screen, {name =>
+    # value}], the last handed to the screen as Ren'Py does.
+    def menu_options(kw, scope)
+      nvl = @project.defines["menu"].to_s.strip == "nvl_menu"
+      screen = "choice"
+      extra = {}
+      kw.each do |k, src|
+        v = Renpy::Expr.value(src, scope)
+        case k
+        when "nvl" then nvl = Renpy::Expr.truthy?(v)
+        when "screen" then screen = v.to_s
+        when "type" then nil
+        when "interact" then $stderr.puts "[RENPY-MENU] interact=False: not applied; the menu waits" unless Renpy::Expr.truthy?(v)
+        else extra[k] = v
+        end
+      end
+      [nvl, screen, extra]
     end
 
     # renpy.say(who, what, interact=, with_=): who and with_ read against
@@ -1555,25 +1577,27 @@ class RenpyVN
     end
 
     # nvl: an NVL menu, its rows on the NVL page (nvl_choices_window).
-    def show_choices(rows, nvl = false)
+    # opts: see menu_options.
+    def show_choices(rows, opts)
+      nvl = opts[0]
       @choice_rows = rows
       @choice_nvl = nvl
       @choice_index = 0
       w = RGSS::Graphics.width
       # The game's choice screen draws the rows when it can (screen.rb);
       # the index and picks stay this window's either way.
-      @choice_view = nvl ? nil : choice_screen_view(rows)
+      @choice_view = nvl ? nil : choice_screen_view(rows, opts[1], opts[2])
       @choices_win = @choice_view || (nvl ? nvl_choices_window(rows.size) : RenpyVN.text_window(w / 2 - 200, 120, 400, rows.size * row_h + 40))
       refresh_choices
       $stderr.puts "[RENPY-CHOICE] #{rows.size} options"
       $stderr.puts "[RENPY-MENU] choices wait for the caption to type out" if revealing?
     end
 
-    # `menu (nvl=True):`, or every menu under `define menu = nvl_menu`.
-    def nvl_menu?(s)
-      args = s.who.to_s
-      $stderr.puts "[RENPY-MENU] arguments (#{args}): only nvl= is read" unless args.empty? || args.match?(/\Anvl=True\z/)
-      args.match?(/\bnvl=True\b/) || @project.defines["menu"].to_s.strip == "nvl_menu"
+    # `menu (nvl=True, screen="pick", tone=1):` as menu_options reads it.
+    def statement_menu_options(s)
+      pos, kw = Renpy.transition_args(s.who.to_s)
+      $stderr.puts "[RENPY-MENU] positional arguments (#{pos.join(', ')}): not passed to the screen" unless pos.empty?
+      menu_options(kw, @store)
     end
 
     # The rows sit under the page's last line, the window frame hidden so
@@ -1683,9 +1707,9 @@ class RenpyVN
           else
             @menu_end = after
             record_interaction(nil, nil)
-            nvl = nvl_menu?(s)
-            show_caption(@pc, nvl)
-            show_choices(rows, nvl)
+            opts = statement_menu_options(s)
+            show_caption(@pc, opts[0])
+            show_choices(rows, opts)
             return
           end
         when :choice
@@ -1834,7 +1858,7 @@ class RenpyVN
     # Dissolve(1.0)) resolves through its right-hand side.
     def transition_for(text)
       src = text.to_s.strip
-      Renpy.transition_spec(src, @project.defines) || python_transition(src)
+      Renpy.transition_spec(src, @project.defines) || atl_transition(src) || python_transition(src)
     end
 
     def blend?(text)

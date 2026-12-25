@@ -5029,6 +5029,66 @@ Dir.mktmpdir do |tmp|
   end
 end
 
+# A transform taking old_widget and new_widget runs as a transition for its
+# delay; a menu's screen= and other arguments reach the screen it names.
+ATL_WITH_SRC = <<~RPY
+  transform spin(duration=1.0, new_widget=None, old_widget=None):
+      delay duration
+      old_widget
+      events False
+      easeout (duration / 2) rotate 360.0 xzoom 0.5
+      new_widget
+      time duration
+      events True
+  image bg a = Solid("#f00")
+  image bg b = Solid("#00f")
+  screen pick(items, tone=1):
+      vbox:
+          text "tone [tone]"
+          for i in items:
+              textbutton i.caption action i.action
+  label start:
+      scene bg a
+      "one"
+      scene bg b with spin(0.5)
+      "two"
+      menu (screen="pick", tone=3):
+          "A":
+              "picked"
+      $ got = renpy.display_menu([("X", 7)], screen="pick", tone=5)
+      "got [got]"
+      return
+RPY
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", ATL_WITH_SRC)
+  proj = Renpy::Project.new(tmp)
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    confirm = lambda do
+      RGSS::Input.key = RGSS::Input::C
+      scene.update
+      RGSS::Input.key = nil
+    end
+    confirm.call
+    40.times { scene.update }
+    5.times { confirm.call }
+  end
+  errs = []
+  ["[RENPY-WITH] atl ATL 30 frames (spin(0.5))", "[RENPY-WITH] done at 30/30", "[RENPY-DIALOGUE] two",
+   "[RENPY-SCREEN] pick: 1 options through the game's screen", "[RENPY-DIALOGUE] picked",
+   "[RENPY-DIALOGUE] got 7"].each { |l| errs.push "log lacks #{l}" unless log.include?(l) }
+  errs.push "unread ATL #{proj.unknowns.inspect}" unless proj.unknowns.empty?
+  if errs.empty?
+    puts "== ATL transitions and menu arguments"
+    puts "  ok: a transform with old_widget/new_widget as a transition, menu and display_menu screen arguments"
+  else
+    errs.each { |m| warn "  FAIL #{m}" }
+    warn log
+    exit 1
+  end
+end
+
 # Translations: tl/french replaces lines by Ren'Py's identifiers (digests
 # from CRuby's own MD5 here), a voiced line by a longer block, strings and
 # names by the table; Language() and renpy.change_language() switch.

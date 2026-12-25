@@ -2664,23 +2664,25 @@ class RenpyVN
     # The game's `screen choice(items)` for a menu's rows, or nil to use
     # the built-in window: its problems are logged once, and a screen that
     # does not draw one button per row is not used.
-    def choice_screen_view(rows)
-      sc = @project.screens["choice"]
-      return nil if sc.nil? || @choice_screen_off
+    def choice_screen_view(rows, name = "choice", extra = {})
+      sc = @project.screens[name]
+      @choice_screen_off ||= {}
+      $stderr.puts "[RENPY-SCREEN] menu: no screen #{name}; built-in choice window" if sc.nil? && name != "choice"
+      return nil if sc.nil? || @choice_screen_off[name]
       probs = Renpy.screen_problems(sc, @project.screens)
       unless probs.empty?
-        $stderr.puts "[RENPY-SCREEN] choice: not drawable (#{probs.join(', ')}); built-in choice window"
-        @choice_screen_off = true
+        $stderr.puts "[RENPY-SCREEN] #{name}: not drawable (#{probs.join(', ')}); built-in choice window"
+        @choice_screen_off[name] = true
         return nil
       end
-      view = ScreenView.new(@project, sc, @store, false, [[Renpy.choice_items(rows.map { |r| r[0] })], {}])
+      view = ScreenView.new(@project, sc, @store, false, [[Renpy.choice_items(rows.map { |r| r[0] })], extra])
       n = view.items.select { |it| it.action.to_s.start_with?("_choice(") }.size
       if n != rows.size
-        $stderr.puts "[RENPY-SCREEN] choice: drew #{n} of #{rows.size} options; built-in choice window"
+        $stderr.puts "[RENPY-SCREEN] #{name}: drew #{n} of #{rows.size} options; built-in choice window"
         view.dispose
         return nil
       end
-      $stderr.puts "[RENPY-SCREEN] choice: #{rows.size} options through the game's screen"
+      $stderr.puts "[RENPY-SCREEN] #{name}: #{rows.size} options through the game's screen"
       view
     end
 
