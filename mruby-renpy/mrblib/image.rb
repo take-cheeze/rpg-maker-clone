@@ -967,10 +967,10 @@ class RenpyVN
     # tick, acc:, path: }; nil, logged, when there is no decoder or it cannot
     # read the file. The decoder scales, so no sprite zoom is needed.
     def open_movie(file, size = nil, fit = nil)
-      path = File.join(@project.dir, "game", file)
-      info = File.exist?(path) ? RGSS.video_open(path) : nil
+      path = movie_file(file)
+      info = path.nil? ? nil : RGSS.video_open(path)
       if info.nil?
-        $stderr.puts "[RENPY-MOVIE] #{file}: #{File.exist?(path) ? 'no video decoder in this build, or not a video' : 'no such loose file'}"
+        $stderr.puts "[RENPY-MOVIE] #{file}: #{path.nil? ? 'no such file' : 'no video decoder in this build, or not a video'}"
         return nil
       end
       handle, vw, vh, fps = info
@@ -984,6 +984,25 @@ class RenpyVN
       RGSS.video_frame(handle, bitmap)
       $stderr.puts "[RENPY-MOVIE] #{file}: #{vw}x#{vh}, #{fps / 1000.0} frames a second"
       { handle: handle, bitmap: bitmap, rate: fps / 1000.0 / Renpy::TRANSITION_FPS, acc: 0.0, path: path, file: file }
+    end
+
+    # Where game/file is on disk: itself, or a copy under save/ of the one
+    # an archive holds, as the decoder reads files. nil when there is none.
+    def movie_file(file)
+      path = File.join(@project.dir, "game", file)
+      return path if File.exist?(path)
+      bytes = @project.read("game/#{file}")
+      dir = File.join(@project.dir, SAVE_DIR)
+      Dir.mkdir(dir) unless File.directory?(dir)
+      out = File.join(dir, "movie-#{File.basename(file)}")
+      File.open(out, "wb") { |f| f.write(bytes) } unless File.exist?(out) && File.size(out) == bytes.bytesize
+      $stderr.puts "[RENPY-MOVIE] #{file}: from an archive, copied to #{SAVE_DIR}/#{File.basename(out)}"
+      out
+    # Renpy::Error: in no archive either. StandardError: the copy failed
+    # (this mruby build defines no SystemCallError).
+    rescue StandardError => e
+      $stderr.puts "[RENPY-MOVIE] #{file}: #{e.message}"
+      nil
     end
 
     # The frames one tick is due; false once the video has ended.

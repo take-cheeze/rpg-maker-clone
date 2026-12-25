@@ -77,6 +77,12 @@ assert "Renpy::Script parses if/elif/else/while and conditional choices" do
   assert_equal 0, sc.unknowns.size
 end
 
+assert "Renpy.show_parts takes the tag of an as clause" do
+  assert_equal ["eileen happy", "twin"], Renpy.show_parts("eileen happy as twin at left")
+  assert_equal ["eileen happy", "twin"], Renpy.show_parts("eileen happy at left as twin")
+  assert_equal ["eileen happy", "eileen"], Renpy.show_parts("eileen happy behind bob")
+end
+
 assert "Renpy.show_parts splits names, tags and properties" do
   assert_equal ["eileen happy", "eileen"], Renpy.show_parts("eileen happy")
   assert_equal ["eileen happy", "eileen"], Renpy.show_parts("eileen happy at right")

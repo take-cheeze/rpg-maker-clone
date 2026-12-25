@@ -1102,7 +1102,8 @@
   image. Say attributes (`e happy "..."`, `e @ sad "..."`, `-attr`) and `show`
   swap a shown image's attributes as Ren'Py does, and a say takes `with`.
   A say's attributes on a hidden tag pick its side image and the next `show`;
-  an ambiguous `show` is logged and skipped.
+  an ambiguous `show` is logged and skipped. `show x as tag`, `zorder N`
+  and `behind tag` set the image's tag and stacking.
   `transform t(x=0.5):` takes arguments (`at t(0.2)`); ATL also sets `rotate`
   (adding to a rotated image's own; `rotate_pad`, `transform_anchor`),
   `xoffset`/`yoffset`/`offset`, `crop` and `xzoom`/`yzoom` (a negative one
@@ -1115,11 +1116,12 @@
   turn and fade the background and sprites, `show layer screens` the drawn
   screens (pointer hits stay put); they are kept in saves and rollback.
   Other layers are logged.
-  The desktop program built with FFmpeg plays video: a `Movie(play=...)`
+  The desktop program built with FFmpeg plays video (RPG Maker 2000/2003's
+  Play Movie too, over the map with its sound): a `Movie(play=...)`
   image (looping unless `loop=False`, at `size=` or its own size, silent) and
   `renpy.movie_cutscene(file, delay, loops)`, full screen with its sound,
-  ended by confirm. The file must be loose under `game/`; `mask=` and
-  `channel=` are not read. Every other build, and a file that does not
+  ended by confirm. A file inside an archive is copied under `save/` first;
+  `mask=` and `channel=` are not read. Every other build, and a file that does not
   decode, shows the Movie's `image` or `start_image`, or logs it. A shown
   displayable object (`show
   expression Widget()`) comes back from a save or rollback with its

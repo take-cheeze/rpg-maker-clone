@@ -529,7 +529,7 @@ module RGSS
 
   class Viewport < Stub; end
   class Sprite < Stub
-    attr_accessor :x, :y, :bitmap
+    attr_accessor :x, :y, :z, :bitmap
   end
   class Window < Stub; end
   class Bitmap < Stub; end
@@ -930,7 +930,7 @@ Dir.mktmpdir do |tmp|
    "[RENPY-IMAGE] bg black: solid #000", "[RENPY-BG] bg black -> image:bg black",
    "[RENPY-IMAGE] pair: composite 48x32 of game/a.png, solid #000", "[RENPY-SHOW] pair -> image:pair",
    "[RENPY-IMAGE] small: transform xalign=0.0 zoom=0.5 of game/a.png", "[RENPY-AT] small image align 0,y",
-   "[RENPY-MOVIE] x.webm: no such loose file", "[RENPY-MOVIE] x.webm: not drawn", "[RENPY-SIDE] e -> side e"].each do |line|
+   "[RENPY-MOVIE] x.webm: no such file", "[RENPY-MOVIE] x.webm: not drawn", "[RENPY-SIDE] e -> side e"].each do |line|
     call_errors.push "log lacks #{line}" unless log.include?(line)
   end
   call_errors.push "script did not end" unless quit
@@ -5092,6 +5092,8 @@ ATL_WITH_SRC = <<~RPY
       scene bg b with {"master": Dissolve(0.1)}
       show ring at orbit
       show twin at pair
+      show ring as low zorder -1
+      show twin as under behind ring, low
       show expression Counter() as count
       show clip
       "two"
@@ -5126,6 +5128,7 @@ Dir.mktmpdir do |tmp|
   errs = []
   ["[RENPY-ATL] ring orbit: linear 1.0 angle 90 (647,260 -> 647,260)", "[RENPY-ATL] contains: 2 of 2 children",
    "[RENPY-ATL] contains 1: linear 1.0 xpos 100 (0,0 -> 100,0)", "[RENPY-SHOW] clip -> image:clip",
+   "[RENPY-SHOW] zorder -1", "[RENPY-SHOW] behind ring, low",
    "[RENPY-RESTORE] count: the Counter it showed, as saved", "[CHECK] counter kept"].each do |l|
     errs.push "log lacks #{l}" unless log.include?(l)
   end

@@ -1131,6 +1131,7 @@ class RPG2k
 
       def dispose
         @disposed = true
+        close_movie
         close_message(animate: false)
         (@closing_windows || []).each(&:dispose)
         @closing_windows = nil
@@ -1174,6 +1175,7 @@ class RPG2k
 
       def update
         Game::DynRPG.frame(@state)
+        update_movie unless @movie.nil?
         # RPG2003's Order screen (party reorder) is driven entirely by
         # Scene::Order, with no interpreter command of its own to carry the
         # leader-graphic-refresh flag #apply_graphic_change already polls for
@@ -5910,14 +5912,64 @@ class RPG2k
 
       # -- Play Movie ----------------------------------------------------------
 
-      # Report a Play Movie request (11560). No video decoder is linked in, so
-      # the movie cannot be shown; the request is logged rather than dropped in
-      # silence, so a game that plays a cut-scene here is visible in the trace.
+      # The spellings a movie's name is tried with: the data usually omits the
+      # extension, and games made on Windows mix its case.
+      MOVIE_EXTS = ["", ".avi", ".AVI", ".mpg", ".MPG", ".mpeg", ".MPEG"].freeze
+
+      # Play Movie (11560): the video over the map at the command's place and
+      # size, with its sound on the ME channel, where the build has a video
+      # decoder (RGSS.video_open: the desktop program with FFmpeg). The event
+      # goes on while it plays; whether RPG_RT waits for it was not checked
+      # against the original. Elsewhere, and for a file that does not decode,
+      # the request is logged rather than dropped in silence.
       def apply_movie_request(interp)
         req = interp.take_movie_request
         return if req.nil?
+        close_movie
+        ext = MOVIE_EXTS.find { |e| File.exist?("#{GAME_DIR}/Movie/#{req[:name]}#{e}") }
+        path = ext.nil? ? nil : "#{GAME_DIR}/Movie/#{req[:name]}#{ext}"
+        info = path.nil? ? nil : RGSS.video_open(path)
+        if info.nil?
+          why = path.nil? ? "no such file under Movie/" : "no video decoder in this build, or not a video"
+          $stderr.puts "[RPG2k] Play Movie '#{req[:name]}' at (#{req[:x]}, #{req[:y]}) " \
+                       "#{req[:width]}x#{req[:height]}: not played (#{why})"
+          return
+        end
+        spr = Sprite.new
+        spr.z = 900
+        spr.x = req[:x]
+        spr.y = req[:y]
+        spr.bitmap = Bitmap.new(req[:width] > 0 ? req[:width] : info[1], req[:height] > 0 ? req[:height] : info[2])
+        RGSS.video_frame(info[0], spr.bitmap)
+        wav = "#{GAME_DIR}/movie.wav"
+        sound = RGSS.video_audio(path, wav)
+        RGSS::Audio.me_play(wav) if sound
+        # [handle, sprite, frames per 1000 seconds, the rate carried over, sound?]
+        @movie = [info[0], spr, info[3], 0, sound]
         $stderr.puts "[RPG2k] Play Movie '#{req[:name]}' at (#{req[:x]}, #{req[:y]}) " \
-                     "#{req[:width]}x#{req[:height]}: video playback is not supported"
+                     "#{spr.bitmap.width}x#{spr.bitmap.height}"
+      end
+
+      # One tick of the playing movie: its frames at the video's own rate
+      # against this scene's 60 ticks a second; closed after the last one.
+      def update_movie
+        m = @movie
+        m[3] += m[2]
+        while m[3] >= 60_000
+          m[3] -= 60_000
+          next if RGSS.video_frame(m[0], m[1].bitmap)
+          return close_movie
+        end
+      end
+
+      def close_movie
+        m = @movie
+        return if m.nil?
+        @movie = nil
+        RGSS.video_close(m[0])
+        RGSS::Audio.me_stop if m[4]
+        m[1].bitmap.dispose
+        m[1].dispose
       end
 
       # -- Show Battle Animation (fire-and-forget) ------------------------------
