@@ -14,10 +14,11 @@
 # hold their own instruction lists (a repeat in one counts within it):
 # [:parallel, [body, ...]], [:choice, [[weight, body], ...]], [:on, {event
 # => body}]; consecutive ones of a kind merge, as in Ren'Py. [:event, name]
-# raises an event for an enclosing `on`.
+# raises an event for an enclosing `on`. [:time, seconds] waits until its
+# block has run that long, cutting short the step before it.
 module Renpy
   class ATL
-    PROPS = %w[xpos ypos xanchor yanchor xoffset yoffset alpha zoom rotate].freeze
+    PROPS = %w[xpos ypos xanchor yanchor xoffset yoffset alpha zoom xzoom yzoom rotate].freeze
     # True/False properties: set by a step, never interpolated.
     FLAGS = %w[rotate_pad transform_anchor].freeze
     # The shapes the ease*_x warpers share; easeout_x is the function
@@ -133,6 +134,10 @@ module Renpy
         v = value(words[1], vars)
         return [:pause, v.is_a?(Array) ? v : v.to_f]
       end
+      if head == "time" && words.size == 2
+        v = value(words[1], vars)
+        return v.nil? ? nil : [:time, v.is_a?(Array) ? v : v.to_f]
+      end
       if head == "repeat" && words.size <= 2
         return [:repeat, nil] if words.size == 1
         n = number(words[1])
@@ -237,7 +242,7 @@ module Renpy
         elsif FLAGS.include?(name)
           return nil unless arg == "True" || arg == "False"
           pairs.push([name, arg == "True"])
-        elsif %w[pos anchor align].include?(name)
+        elsif %w[pos anchor align offset].include?(name)
           m = arg.match(/\A\(\s*([^,\s]+)\s*,\s*([^,\s]+)\s*\)\z/)
           return nil if m.nil?
           x = value(m[1], vars)
@@ -403,7 +408,7 @@ module Renpy
     def self.timed?(instrs)
       instrs.any? do |i|
         case i[0]
-        when :pause then i[1].is_a?(Numeric) && i[1] > 0
+        when :pause, :time then i[1].is_a?(Numeric) && i[1] > 0
         when :interp then i[2].is_a?(Numeric) && i[2] > 0
         when :parallel then i[1].any? { |b| timed?(b) }
         when :choice then !i[1].empty? && i[1].all? { |_, b| timed?(b) }
@@ -416,7 +421,7 @@ module Renpy
     # A fresh run through one instruction list: its step, time into that
     # step, an interpolation's [from, to], repeat counts and nested runs.
     def self.thread
-      { pc: 0, t: 0.0, to: nil, counts: {} }
+      { pc: 0, t: 0.0, to: nil, counts: {}, clock: 0.0 }
     end
 
     def self.bind_value(v, env)
@@ -486,7 +491,8 @@ module Renpy
       b = TRANSFORMS[from] || TRANSFORMS["default"]
       @state = { "xpos" => scr_w * b[0] / 2.0, "xanchor" => img_w * b[1] / 2.0,
                  "ypos" => scr_h * b[2] / 2.0, "yanchor" => img_h * b[3] / 2.0,
-                 "xoffset" => 0.0, "yoffset" => 0.0, "alpha" => 1.0, "zoom" => 1.0, "rotate" => 0.0 }
+                 "xoffset" => 0.0, "yoffset" => 0.0, "alpha" => 1.0, "zoom" => 1.0,
+                 "xzoom" => 1.0, "yzoom" => 1.0, "rotate" => 0.0 }
       @img = [img_w, img_h]
       # Rotation and crop reach the sprite only once a step names them, so
       # a plain transform leaves the sprite's own angle and src_rect alone.
@@ -568,9 +574,39 @@ module Renpy
     # Runs th through instrs for left seconds: the time left over when the
     # list ends, nil when a step waits on with it all spent, or [:event,
     # name, time left] for an event statement no `on` below took.
+    # th[:clock] is the time the block has run; a `time` ahead bounds what
+    # the steps before it may spend, then control jumps past it.
     def run(instrs, th, left)
       while true
-        ins = instrs[th[:pc]]
+        j = th[:pc]
+        j += 1 while j < instrs.size && instrs[j][0] != :time
+        timed = j < instrs.size
+        spend = timed ? [[instrs[j][1] - th[:clock], 0.0].max, left].min : left
+        r = run_steps(instrs, th, spend, timed ? j : instrs.size)
+        if r.is_a?(Array)
+          th[:clock] = r[0] == :again ? 0.0 : th[:clock] + spend - r[2]
+          rest = r[r.size - 1] + left - spend
+          return [:event, r[1], rest] if r[0] == :event
+          left = rest
+          next
+        end
+        unless timed
+          th[:clock] += left - (r || 0.0)
+          return r
+        end
+        th[:clock] += spend
+        left -= spend
+        return nil if instrs[j][1] > th[:clock]
+        next_step(th)
+        th[:pc] = j + 1
+      end
+    end
+
+    # run's steps before index stop, without the `time` bookkeeping;
+    # [:again, time left] when a repeat went back to the block's start.
+    def run_steps(instrs, th, left, stop)
+      while true
+        ins = th[:pc] < stop ? instrs[th[:pc]] : nil
         return left if ins.nil?
         case ins[0]
         when :set
@@ -622,6 +658,7 @@ module Renpy
             # Inner repeats count afresh on each pass.
             (back...th[:pc]).each { |k| th[:counts].delete(k) }
             th[:pc] = back
+            return [:again, left]
           else
             th[:pc] += 1
           end
@@ -651,13 +688,34 @@ module Renpy
     # scales about its centre (PlayScene#turn).
     def sprite
       z = @state["zoom"]
-      turned = @rotates || !@base.nil?
+      flip = mirror_y
+      turned = @rotates || !@base.nil? || flip
       cx, cy, _, deg = placement
-      hw = turned ? @img[0] / 2.0 : @img[0] * z / 2.0
-      hh = turned ? @img[1] / 2.0 : @img[1] * z / 2.0
+      hw = turned ? @img[0] / 2.0 : @img[0] * zoom_x / 2.0
+      hh = turned ? @img[1] / 2.0 : @img[1] * zoom_y / 2.0
       [(cx - hw).round, (cy - hh).round,
        [[(@state["alpha"] * 255).round, 0].max, 255].min, z,
-       turned ? deg : nil, @crop]
+       turned ? deg + (flip ? 180.0 : 0.0) : nil, @crop]
+    end
+
+    # The scale per axis, zoom times xzoom / yzoom, without its sign.
+    def zoom_x
+      (@state["zoom"] * @state["xzoom"]).abs
+    end
+
+    def zoom_y
+      (@state["zoom"] * @state["yzoom"]).abs
+    end
+
+    # A negative yzoom flips the image upside down: sprite turns it half
+    # round, which also swaps left and right, so mirror? undoes that.
+    def mirror_y
+      @state["zoom"] * @state["yzoom"] < 0
+    end
+
+    # Whether the sprite is drawn mirrored left to right.
+    def mirror?
+      (@state["zoom"] * @state["xzoom"] < 0) != mirror_y
     end
 
     # [centre x, centre y, zoom, rotate degrees clockwise, alpha] of the
@@ -683,9 +741,8 @@ module Renpy
     # The box a cw x ch child is drawn in: zoomed, then the rotate_pad
     # square or, with rotate_pad False, the turned child's bounding box.
     def extent(cw, ch)
-      z = @state["zoom"]
-      return [cw * z, ch * z] unless @rotates
-      Renpy.rotate_extent(cw * z, ch * z, @state["rotate"], @flags["rotate_pad"])
+      return [cw * zoom_x, ch * zoom_y] unless @rotates
+      Renpy.rotate_extent(cw * zoom_x, ch * zoom_y, @state["rotate"], @flags["rotate_pad"])
     end
 
     # The anchor per axis as [:frac, f] of the box or [:px, v] in it. With
@@ -697,11 +754,12 @@ module Renpy
       bw, bh = extent(cw, ch)
       ax = ATL.in_box(raw[0], cw) - cw / 2.0
       ay = ATL.in_box(raw[1], ch) - ch / 2.0
-      z = @state["zoom"]
+      ax *= @state["zoom"] * @state["xzoom"]
+      ay *= @state["zoom"] * @state["yzoom"]
       r = angle * Math::PI / 180.0
       c = Math.cos(r)
       s = Math.sin(r)
-      [[:px, z * (ax * c - ay * s) + bw / 2.0], [:px, z * (ax * s + ay * c) + bh / 2.0]]
+      [[:px, ax * c - ay * s + bw / 2.0], [:px, ax * s + ay * c + bh / 2.0]]
     end
 
     # For a transform wrapped by another (layer transforms): the placement
@@ -858,8 +916,9 @@ module Renpy
     end
 
     def xy(st)
-      z = st["zoom"]
-      "#{(st['xpos'] - st['xanchor'] * z + st['xoffset']).round},#{(st['ypos'] - st['yanchor'] * z + st['yoffset']).round}"
+      zx = (st["zoom"] * st["xzoom"]).abs
+      zy = (st["zoom"] * st["yzoom"]).abs
+      "#{(st['xpos'] - st['xanchor'] * zx + st['xoffset']).round},#{(st['ypos'] - st['yanchor'] * zy + st['yoffset']).round}"
     end
   end
 end

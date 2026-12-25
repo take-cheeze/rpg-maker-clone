@@ -1087,6 +1087,38 @@ module Renpy
     $stderr.puts "[RENPY-PREFS] #{name} not saved: #{e.message}"
   end
 
+  # The language to run: config.language forces one, else the player's
+  # choice (None included), else config.default_language. nil: the game's own.
+  def self.stored_language(store)
+    forced = store["config.language"]
+    return forced if forced.is_a?(String)
+    return pref(store, "language") if pref(store, "language_chosen") == true
+    first = store["config.default_language"]
+    first.is_a?(String) ? first : nil
+  end
+
+  # Shows lang's strings from here on and runs its `translate x python`.
+  def self.use_language(project, store, lang)
+    key = lang || "None"
+    known = lang.nil? || project.languages.include?(lang)
+    $stderr.puts "[RENPY-LANG] #{key}#{known ? '' : ' (no translate block names it)'}" unless lang.nil? && language.nil?
+    set_language(lang, project.tl_strings[key], project.languages)
+    (project.tl_python[key] || []).each { |lines| Python.run(lines, store) }
+  end
+
+  # The player's pick, kept in save/persistent.
+  def self.choose_language(project, store, lang)
+    store[PREF_KEY + "language_chosen"] = true
+    set_pref(store, project.dir, "language", lang)
+    use_language(project, store, lang)
+  end
+
+  # Language("french") / renpy.change_language(None): the language named.
+  def self.language_arg(args, scope)
+    v = args.empty? ? nil : Expr.value(args[0], scope)
+    v.is_a?(String) ? v : nil
+  end
+
   def self.set_pref_volume(store, dir, mixer, v)
     vols = store[PREF_KEY + "volumes"]
     vols = vols.is_a?(Hash) ? vols.dup : {}
@@ -1328,7 +1360,7 @@ class RenpyVN
   # Return() or cancel closes it.
   class PrefsMenu
     ACTIONS = (%w[Preference Return Hide SetVariable ToggleVariable SetScreenVariable ToggleScreenVariable
-                  NullAction] + Renpy::VOICE_ACTIONS).freeze
+                  NullAction Language] + Renpy::VOICE_ACTIONS).freeze
     Z = 250
     # Return leads, so the cursor starts on it and a confirm leaves as
     # cancel does.
@@ -1402,6 +1434,8 @@ class RenpyVN
         when "Preference"
           v = args.size > 1 ? Renpy::Expr.value(args[1], it.scope) : nil
           @on_change.call(Renpy.literal_of(args[0].to_s), v)
+        when "Language"
+          @on_change.call("language", Renpy.language_arg(args, it.scope))
         when "Return", "Hide"
           done = true
         when "NullAction"
@@ -1459,7 +1493,7 @@ class RenpyVN
 
     def pref_item?(it)
       return !it.extra[:pref].nil? if it.kind == :bar
-      Renpy.screen_actions(it.action).any? { |name, _a| name == "Preference" }
+      Renpy.screen_actions(it.action).any? { |name, _a| name == "Preference" || name == "Language" }
     end
   end
 
@@ -1473,6 +1507,28 @@ class RenpyVN
       $stderr.puts "[RENPY-SKIP] stops at unseen text pc=#{@pc}" if @skip_stop != @pc
       @skip_stop = @pc
       true
+    end
+
+    # Starts with the stored language; a save or rollback does not hold it.
+    def init_language
+      lang = Renpy.stored_language(@store)
+      Renpy.use_language(@project, @store, lang)
+      @tl_map = @project.tl_index[lang || "None"]
+    end
+
+    # Language() / renpy.change_language(): later lines and the screens
+    # shown read in lang; the line on screen stays as it was said.
+    def set_language(lang)
+      Renpy.choose_language(@project, @store, lang)
+      @tl_map = @project.tl_index[lang || "None"]
+      ([@screen_call] + @screens_shown.values + (@overlays || [])).each { |v| v.refresh(@store) unless v.nil? }
+    end
+
+    # The say a translation puts in s's place; s without one.
+    def translated_say(s)
+      return s if s.tl.nil? || @tl_map.nil?
+      t = @tl_map[s.tl[0]]
+      t.is_a?(Renpy::Stmt) ? t : s
     end
 
     def open_preferences
@@ -1495,6 +1551,7 @@ class RenpyVN
         next false if args.nil?
         case name
         when "Skip" then @skip_on == true
+        when "Language" then Renpy.language == Renpy.language_arg(args, @store)
         when "SetVoiceMute", "ToggleVoiceMute" then Renpy.voice_action_selected?(@store, name, args)
         when "Preference"
           pname = Renpy.literal_of(args[0].to_s)
@@ -1512,6 +1569,10 @@ class RenpyVN
     # One Preference(name, value): auto-forward is this run's, the rest the
     # player's persistent settings, applied to text, skip and audio at once.
     def change_preference(name, value)
+      if name == "language"
+        set_language(value)
+        return true
+      end
       if name == "auto-forward"
         @auto = value == "toggle" ? !@auto : value == "enable"
         @auto_wait = nil
@@ -1689,7 +1750,7 @@ class RenpyVN
     def open_preferences
       store = Renpy.title_store(@project)
       @prefs = PrefsMenu.new(@project, store, lambda { |src| ScreenMenuScene.checked?(store, src) },
-                             lambda { |n, v| Renpy.title_preference(store, @project.dir, n, v) })
+                             lambda { |n, v| Renpy.title_change(@project, store, n, v) })
     end
   end
 end

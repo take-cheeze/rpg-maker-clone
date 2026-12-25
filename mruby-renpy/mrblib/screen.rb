@@ -1311,6 +1311,7 @@ module Renpy
       next if name.start_with?("persistent.") && !store[name].nil?
       store[name] = Expr.value(expr, store)
     end
+    use_language(project, store, stored_language(store))
     store
   end
 end
@@ -2222,7 +2223,7 @@ class RenpyVN
   # ShowMenu("load") opens the Load slot picker, Quit() ends the run.
   class ScreenMenuScene
     ACTIONS = (%w[Start ShowMenu Quit SetVariable ToggleVariable SetScreenVariable ToggleScreenVariable
-                  NullAction Continue FileLoad Preference] + Renpy::VOICE_ACTIONS).freeze
+                  NullAction Continue FileLoad Preference Language] + Renpy::VOICE_ACTIONS).freeze
 
     # on_start takes the Start("label") argument (nil: start).
     def initialize(project, screen, store, on_start, on_load)
@@ -2255,6 +2256,7 @@ class RenpyVN
       Renpy.screen_actions(src).any? do |name, args|
         next false if args.nil?
         next Renpy.voice_action_selected?(store, name, args) if name == "SetVoiceMute" || name == "ToggleVoiceMute"
+        next Renpy.language == Renpy.language_arg(args, store) if name == "Language"
         next false if name != "Preference"
         Renpy.preference_selected?(store, Renpy.literal_of(args[0].to_s),
                                    args.size > 1 ? Renpy::Expr.value(args[1], store) : nil)
@@ -2306,7 +2308,7 @@ class RenpyVN
         when "ShowMenu"
           if Renpy.literal_of(args[0].to_s) == "preferences"
             @prefs = PrefsMenu.new(@project, @store, lambda { |src| ScreenMenuScene.checked?(@store, src) },
-                                   lambda { |n, v| Renpy.title_preference(@store, @project.dir, n, v) })
+                                   lambda { |n, v| Renpy.title_change(@project, @store, n, v) })
           else
             @picker = SlotPicker.new(@project, (1..Renpy::SAVE_SLOTS).to_a, "Load")
           end
@@ -2314,6 +2316,8 @@ class RenpyVN
         when "Preference"
           Renpy.title_preference(@store, @project.dir, Renpy.literal_of(args[0].to_s),
                                  args.size > 1 ? Renpy::Expr.value(args[1], it.scope) : nil)
+        when "Language"
+          Renpy.choose_language(@project, @store, Renpy.language_arg(args, it.scope))
         when "SetVoiceMute", "ToggleVoiceMute", "VoiceReplay", "PlayCharacterVoice"
           Renpy.title_voice_action(@project, @store, name, args, it.scope)
         when "Quit"
@@ -2369,6 +2373,12 @@ class RenpyVN
 
   # A preference changed at the title: no game runs yet, so the title
   # music's volume is the only one to follow it.
+  # A preferences screen's change at the title: a language, or a preference.
+  def self.title_change(project, store, name, value)
+    return choose_language(project, store, value) if name == "language"
+    title_preference(store, project.dir, name, value)
+  end
+
   def self.title_preference(store, dir, name, value)
     r = Renpy.apply_preference(store, dir, name, value)
     RGSS::Audio.bgm_volume((Renpy.mixer_gain(store, "music") * 100).round) if r == "music" || r == "main"
@@ -2413,7 +2423,7 @@ class RenpyVN
 
   class PlayScene
     GAME_ACTIONS = (%w[Return Jump SetVariable ToggleVariable SetScreenVariable ToggleScreenVariable
-                       NullAction Show Hide ShowMenu Quit MainMenu Preference] + Renpy::VOICE_ACTIONS).freeze
+                       NullAction Show Hide ShowMenu Quit MainMenu Preference Language] + Renpy::VOICE_ACTIONS).freeze
 
     # Whether a called or shown screen can run every action in src.
     def self.runs?(src)
@@ -2637,6 +2647,9 @@ class RenpyVN
         nil
       when "Quit"
         quit_action(args, scope)
+        nil
+      when "Language"
+        set_language(Renpy.language_arg(args, scope))
         nil
       when "NullAction"
         nil

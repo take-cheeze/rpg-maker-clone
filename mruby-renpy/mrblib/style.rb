@@ -31,7 +31,7 @@ module Renpy
                     left_bar right_bar top_bar bottom_bar base_bar thumb outlines hover_underline
                     size_group] + PADDING_KEYS).freeze
   # gui.* and translation calls Expr reaches through Renpy.gui_call.
-  GUI_CALLS = %w[_ renpy.variant SideImage Borders gui.init].freeze
+  GUI_CALLS = %w[_ __ _p renpy.translate_string renpy.known_languages renpy.variant SideImage Borders gui.init].freeze
 
   # The screen an in-game ShowMenu(args) opens: a bare ShowMenu() opens
   # config.game_menu_screen, "save" by default.
@@ -408,8 +408,12 @@ module Renpy
   # The gui/translation calls a template's defines and screens make.
   def self.gui_call(name, args, store)
     case name
-    when "_"
+    when "_", "_p"
       args[0]
+    when "__", "renpy.translate_string"
+      args[0].is_a?(String) ? translate_string(args[0]) : args[0]
+    when "renpy.known_languages"
+      known_languages.dup
     when "renpy.variant"
       v = args[0]
       (v.is_a?(Array) ? v : [v]).any? { |x| STYLE_VARIANTS.include?(x) }

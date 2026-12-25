@@ -386,6 +386,7 @@ class RenpyVN
       @screens_shown = {}
       init_controls
       init_store
+      init_language
       apply_say_screen
       restore_state(state) unless state.nil?
       advance
@@ -686,8 +687,10 @@ class RenpyVN
     # The name a line shows: see Renpy::PyRef.live_name.
     def live_speaker(ch)
       name = ch[:name]
-      return ch unless name.is_a?(String) && (ch[:dynamic] || name.include?("["))
-      ch.merge(name: Renpy::PyRef.live_name(name, ch[:dynamic], @store))
+      return ch unless name.is_a?(String)
+      return ch.merge(name: Renpy::PyRef.live_name(name, ch[:dynamic], @store)) if ch[:dynamic] || name.include?("[")
+      shown = Renpy.translate_string(name)
+      shown == name ? ch : ch.merge(name: shown)
     end
 
     # `extend` re-shows the previous line with the new text appended, by
@@ -1258,6 +1261,12 @@ class RenpyVN
       end
       return lambda { python_jump(text[11, text.size - 12], scope) } if text.match?(/\Arenpy\.jump\(.*\)\z/m)
       return lambda { python_call(Renpy.split_args(text[11, text.size - 12]), scope) } if text.match?(/\Arenpy\.call\(.*\)\z/m)
+      if (m = text.match(/\Arenpy\.change_language\((.*)\)\z/m))
+        return lambda do
+          set_language(Renpy.language_arg(Renpy.split_args(m[1]), scope))
+          false
+        end
+      end
       screen = python_screen_hook(text, scope)
       return screen unless screen.nil?
       act = Renpy.menu_action_call(text)
@@ -1640,6 +1649,20 @@ class RenpyVN
           break
         end
         s = @stmts[@pc]
+        unless s.tl.nil? || @tl_map.nil?
+          # A translation of the group starting here: one say stands in for
+          # it; a longer block is called and returns past the group.
+          t = @tl_map[s.tl[0]]
+          if t.is_a?(Integer)
+            @call_stack.push(next_pc(@pc + s.tl[1] - 1))
+            @call_scopes.push({})
+            @pc = t
+            next
+          elsif !t.nil?
+            @pc += s.tl[1] - 1
+            s = t
+          end
+        end
         case s.kind
         when :say
           text = Renpy.interpolate(s.text, @store)
@@ -2073,6 +2096,7 @@ class RenpyVN
       while j < @stmts.size && @stmts[j].indent > @stmts[menu_idx].indent && @stmts[j].kind != :choice
         s = @stmts[j]
         if s.kind == :say && @owner[j] == menu_idx
+          s = translated_say(s)
           ch = speaker_of(s.who)
           ch = ch.merge(kind: "nvl") if nvl && ch[:kind] == "adv"
           show_say(ch, Renpy.interpolate(s.text, @store))
@@ -2394,12 +2418,13 @@ class RenpyVN
     end
 
     def apply_atl(spr, player)
-      x, y, opacity, zoom = player.sprite
+      x, y, opacity = player.sprite
       spr.x = x
       spr.y = y
       spr.opacity = opacity
-      spr.zoom_x = zoom
-      spr.zoom_y = zoom
+      spr.zoom_x = player.zoom_x
+      spr.zoom_y = player.zoom_y
+      spr.mirror = player.mirror?
       apply_atl_extra(spr, player)
     end
 

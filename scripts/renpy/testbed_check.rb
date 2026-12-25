@@ -348,10 +348,12 @@ require 'fileutils'
 
 Dir.mktmpdir do |dir|
   game = "#{dir}/game"
-  %w[cache saves .hidden tl/french].each do |sub|
+  %w[cache saves .hidden].each do |sub|
     FileUtils.mkdir_p("#{game}/#{sub}")
     File.write("#{game}/#{sub}/ignored.rpy", "label ignored:\n    return\n")
   end
+  FileUtils.mkdir_p("#{game}/tl/french")
+  File.write("#{game}/tl/french/common.rpy", "translate french strings:\n    old \"a\"\n    new \"b\"\n")
   abort "ignored folders detected as scripts" if Renpy::Project.project?(dir)
   FileUtils.mkdir_p("#{game}/scripts/labels")
   File.write("#{game}/scripts/labels/start.rpy", "label start:\n    call quiz\n")
@@ -361,6 +363,7 @@ Dir.mktmpdir do |dir|
   abort "nested project missed" unless Renpy::Project.project?(dir)
   nested = Renpy::Project.new(dir)
   abort "wrong nested labels" unless nested.labels.key?("start") && nested.labels.key?("quiz") && !nested.labels.key?("ignored")
+  abort "tl/french not read" unless nested.tl_strings == { "french" => { "a" => "b" } } && nested.languages == ["french"]
   abort "nested .rpyc precedence" unless nested.compiled == ["game/scripts/legacy.rpyc"] && nested.compiled_failed.empty?
   puts "  ok: nested source and compiled scripts, source precedence and ignored folders"
 end
@@ -853,7 +856,7 @@ Dir.mktmpdir do |tmp|
 end
 
 # Label parameters bound per call and put back at return, call/jump
-# expressions, a menu caption with a named menu, a skipped translate block,
+# expressions, a menu caption with a named menu, a kept translate block,
 # and image definitions drawn (or refused) through the stubs.
 CALLS_SRC = <<~RPY
   define e = Character("E", image="e")
@@ -920,9 +923,8 @@ Dir.mktmpdir do |tmp|
   store = scene.instance_variable_get(:@store)
   call_errors.push "parameters not restored #{store.inspect}" unless store["name"] == "outer" && !store.key?("polite")
   call_errors.push "_back label" unless proj.labels.key?("_back") && proj.labels.key?("where")
-  unless proj.unknowns.map(&:last) == ["translate french start_x (not the default language)"]
-    call_errors.push "unknowns #{proj.unknowns.inspect}"
-  end
+  call_errors.push "unknowns #{proj.unknowns.inspect}" unless proj.unknowns.empty?
+  call_errors.push "translation not kept" unless proj.translations["french"]["start_x"].map(&:text) == ["Bonjour"]
   # A non-file background saves by image name and is rebuilt at load.
   st = { "pc" => proj.labels["start"].to_s, "call" => [], "bg" => "image:bg black", "shown" => [["pair", "image:pair"]],
          "at" => [], "vars" => [] }
@@ -931,7 +933,7 @@ Dir.mktmpdir do |tmp|
                                                    !log.include?("restore sprite pair failed")
   if call_errors.empty?
     puts "== labels, calls and images"
-    puts "  ok: label parameters, call/jump expressions, menu caption, translate skip, image definitions"
+    puts "  ok: label parameters, call/jump expressions, menu caption, translate block, image definitions"
   else
     call_errors.each { |m| warn "  FAIL #{m}" }
     exit 1
@@ -5023,6 +5025,85 @@ Dir.mktmpdir do |tmp|
   want = ["images/a.png", "images/sub/b.jpg", "notes.txt"]
   unless files == want
     warn "  FAIL renpy.list_files: #{files.inspect} != #{want.inspect}"
+    exit 1
+  end
+end
+
+# Translations: tl/french replaces lines by Ren'Py's identifiers (digests
+# from CRuby's own MD5 here), a voiced line by a longer block, strings and
+# names by the table; Language() and renpy.change_language() switch.
+require 'digest'
+TL_SRC = <<~RPY
+  define e = Character("Eileen")
+  default word = "Yes"
+  screen langs():
+      textbutton _("Yes") action [Language("french"), Return()]
+  label start:
+      e "Hello, world."
+      call screen langs
+      e "Hello, world."
+      voice "a.ogg"
+      e "Second line."
+      "Value [word!t]."
+      menu:
+          "Pick one"
+          "Yes":
+              "Chosen."
+      $ renpy.change_language(None)
+      e "Hello, world."
+      return
+RPY
+Dir.mktmpdir do |tmp|
+  FileUtils.mkdir_p("#{tmp}/game/tl/french")
+  File.write("#{tmp}/game/script.rpy", TL_SRC)
+  id = lambda { |code| "start_" + Digest::MD5.hexdigest(code.map { |c| c + "\r\n" }.join)[0, 8] }
+  hello = id.call(['e "Hello, world."'])
+  File.write("#{tmp}/game/tl/french/script.rpy", <<~RPY)
+    translate french #{hello}:
+        e "Jamais dit."
+    translate french #{hello}_1:
+        e "Bonjour."
+    translate french #{id.call(['voice "a.ogg"', 'e "Second line."'])}:
+        voice "b.ogg"
+        e "Deuxieme."
+        e "Et encore."
+    translate french #{id.call(['"Pick one" nointeract'])}:
+        "Choisissez"
+    translate french strings:
+        old "Yes"
+        new "Oui"
+        old "Eileen"
+        new "Eliane"
+    translate french python:
+        word = "Yes"
+  RPY
+  proj = Renpy::Project.new(tmp)
+  rows = nil
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    12.times do
+      rows ||= scene.instance_variable_get(:@choice_rows).map(&:first) if scene.instance_variable_get(:@choices_win)
+      RGSS::Input.key = RGSS::Input::C
+      scene.update
+      RGSS::Input.key = nil
+      scene.update
+    end
+  end
+  said = log.lines.grep(/\[RENPY-DIALOGUE\]/).map { |l| l.chomp.sub("[RENPY-DIALOGUE] ", "") }
+  want = ["Eileen: Hello, world.", "Eliane: Bonjour.", "Eliane: Deuxieme.", "Eliane: Et encore.", "Value Oui.",
+          "Choisissez", "Chosen.", "Eileen: Hello, world."]
+  tl_errors = []
+  tl_errors.push "dialogue #{said.inspect}, want #{want.inspect}" unless said == want
+  tl_errors.push "choices #{rows.inspect}" unless rows == ["Oui"]
+  tl_errors.push "voice of the translation not played" unless log.include?("voice -> b.ogg")
+  tl_errors.push "languages #{proj.languages.inspect}" unless proj.languages == ["french"]
+  tl_errors.push "choice not kept" unless File.read(Renpy.persistent_path(tmp)).include?("language_chosen")
+  Renpy.set_language(nil, nil)
+  if tl_errors.empty?
+    puts "== translations"
+    puts "  ok: dialogue blocks by identifier, strings, names, Language() and renpy.change_language()"
+  else
+    tl_errors.each { |m| warn "  FAIL #{m}" }
     exit 1
   end
 end

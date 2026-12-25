@@ -15,7 +15,9 @@ module Renpy
 
   # One parsed statement: kind, indent level, payload, source line.
   # attrs: a say's [attributes, temporary attributes, with] (image.rb), else nil.
-  Stmt = Struct.new(:kind, :indent, :text, :who, :line_no, :attrs, :block)
+  # tl: on the first statement of a translatable group (a say, with the
+  # voice lines before it), [translation identifier, statements in it].
+  Stmt = Struct.new(:kind, :indent, :text, :who, :line_no, :attrs, :block, :tl)
 
   # Statement kinds M1 executes or skips deliberately:
   #   :label :say :menu :choice :scene :show :hide :with :jump :call :return
@@ -43,6 +45,9 @@ module Renpy
   #   or a `layeredimage` (#layered)
   class Script
     attr_reader :stmts, :labels, :defines, :defaults, :images, :unknowns, :transforms, :screens, :styles, :layered
+    # `translate` blocks by language: translations {identifier => [Stmt]},
+    # tl_strings {old => new}, tl_python [[[indent, line], ...], ...].
+    attr_reader :translations, :tl_strings, :tl_python
 
     # cds: creator-defined statements, as Renpy.cds_scan finds them.
     def self.parse(text, name = "<script>", cds = {})
@@ -62,6 +67,9 @@ module Renpy
       @screens = {}
       @styles = {}
       @layered = {}
+      @translations = {}
+      @tl_strings = {}
+      @tl_python = {}
       # The global label `label .x` / `jump .x` resolve against.
       @global_label = nil
       # A UTF-8 byte order mark (the SDK's own games start with one) is not
@@ -82,8 +90,10 @@ module Renpy
       # The `style` statement being read: [name, line, indent, header rest,
       # body lines]; style.rb folds it into #styles.
       sty = nil
-      # Opener indent of a `translate` block being skipped.
+      # Opener indent of a block being skipped (testcases, `translate x style`).
       trn = nil
+      # The `translate` block being read: [indent, language, what, raw lines, line].
+      tlb = nil
       # The creator-defined statement whose block is being read: [indent, lines].
       cbl = nil
       # The `layeredimage` being read: [name, line, indent, body lines].
@@ -102,6 +112,14 @@ module Renpy
         unless trn.nil?
           next if indent > trn
           trn = nil
+        end
+        unless tlb.nil?
+          if indent > tlb[0]
+            tlb[3].push([ln, raw])
+            next
+          end
+          end_translate(tlb, name)
+          tlb = nil
         end
         unless atl.nil?
           if indent > atl[0]
@@ -158,13 +176,17 @@ module Renpy
           sty = [m[1], ln, indent, m[2], []]
           next
         end
-        # Only the default language (None) runs; other languages' blocks are
-        # one logged unknown, their bodies never statements.
+        # A language's strings, dialogue and python are kept for when it is
+        # chosen; its styles are one logged unknown.
         if (m = strip_comment(raw.strip).match(/\Atranslate\s+(\w+)\s+(.+?)\s*:\z/m))
-          trn = indent
-          text = Renpy.translate_skip(m[1], m[2])
-          @stmts.push(Stmt.new(:unknown, indent, text, nil, ln))
-          @unknowns.push([name, ln, text])
+          if m[2].start_with?("style ")
+            trn = indent
+            text = Renpy.translate_skip(m[1], m[2])
+            @stmts.push(Stmt.new(:unknown, indent, text, nil, ln))
+            @unknowns.push([name, ln, text])
+          else
+            tlb = [indent, m[1], m[2], [], ln]
+          end
           next
         end
         # Ren'Py's automated-test scripts (testcases.rpy) never run in a
@@ -230,6 +252,94 @@ module Renpy
       @screens[scr[0]] = Renpy.parse_screen(scr[0], scr[1], scr[3], scr[4]) unless scr.nil?
       end_style(sty, name) unless sty.nil?
       end_layered(lim, name) unless lim.nil?
+      end_translate(tlb, name) unless tlb.nil?
+      assign_tl_ids
+    end
+
+    # tlb: see initialize. `strings` holds old/new pairs, `python` code, and
+    # anything else is the identifier of the dialogue its body replaces.
+    def end_translate(tlb, name)
+      _, lang, what, lines, = tlb
+      if what == "strings"
+        table = (@tl_strings[lang] ||= {})
+        old = nil
+        lines.each do |ln, raw|
+          m = strip_comment(raw.strip).match(/\A(old|new)\s+(.+)\z/m)
+          lit = m.nil? ? nil : Renpy.literal_of(m[2])
+          if lit.nil?
+            @unknowns.push([name, ln, "translate #{lang} strings: #{raw.strip}"])
+          elsif m[1] == "old"
+            old = lit
+          elsif !old.nil?
+            table[old] = lit
+            old = nil
+          end
+        end
+      elsif what == "python"
+        base = lines.empty? ? 0 : lines[0][1][/\A */].size
+        (@tl_python[lang] ||= []).push(lines.map { |_, raw| [raw[/\A */].size - base, raw.strip] })
+      else
+        sub = Script.new(lines.map { |_, raw| raw }.join("\n"), name, @cds)
+        first = lines.empty? ? 0 : lines[0][0] - 1
+        sub.stmts.each { |st| st.line_no = st.line_no.to_i + first }
+        sub.unknowns.each { |u| @unknowns.push([name, u[1].to_i + first, u[2]]) }
+        (@translations[lang] ||= {})[what] = sub.stmts
+      end
+    end
+
+    # Gives each say (with the voice lines just before it) the identifier
+    # Ren'Py's translation files name it by: the label it is under and the
+    # first 8 hex digits of the MD5 of its code, numbered when repeated; an
+    # `id` clause sets it outright.
+    def assign_tl_ids
+      label = nil
+      taken = {}
+      group = []
+      @stmts.each_with_index do |s, i|
+        label = close_tl_group(group, label, taken) if !group.empty? && s.indent != @stmts[group[0]].indent
+        if s.kind == :say
+          group.push(i)
+          close_tl_group(group, label, taken)
+        elsif s.kind == :voice
+          group.push(i)
+        else
+          close_tl_group(group, label, taken)
+          label = s.text if s.kind == :label && !s.text.start_with?("_")
+        end
+      end
+      close_tl_group(group, label, taken)
+    end
+
+    def close_tl_group(group, label, taken)
+      return label if group.empty?
+      id = nil
+      code = ""
+      group.each do |k|
+        s = @stmts[k]
+        id = s.tl[0] if s.kind == :say && !s.tl.nil?
+        s.tl = nil
+        code += Renpy.tl_code(s, s.kind == :say && menu_caption?(k)) + "\r\n"
+      end
+      if id.nil?
+        base = (label.nil? ? "" : label.gsub(".", "_") + "_") + Renpy.md5_hex(code)[0, 8]
+        id = base
+        n = 0
+        while taken.key?(id)
+          n += 1
+          id = "#{base}_#{n}"
+        end
+      end
+      taken[id] = true
+      @stmts[group[0]].tl = [id, group.size]
+      group.clear
+      label
+    end
+
+    # Whether the say at idx is a menu's caption: directly inside `menu:`.
+    def menu_caption?(idx)
+      j = idx - 1
+      j -= 1 while j >= 0 && @stmts[j].indent >= @stmts[idx].indent
+      j >= 0 && @stmts[j].kind == :menu
     end
 
     def end_layered(lim, name)
@@ -368,9 +478,12 @@ module Renpy
     # `"Name" "text"`. A string speaker keeps its quotes, so Renpy.speaker
     # can tell a literal name from a variable.
     def split_say(line)
-      # `id name` fixes the line's translation id; nothing to show.
-      idm = line.match(/\A(.*["'])\s+id\s+[A-Za-z_]\w*\s*\z/m)
-      line = idm[1] unless idm.nil?
+      # `id name` fixes the line's translation id (assign_tl_ids).
+      idm = line.match(/\A(.*["'])\s+id\s+([A-Za-z_]\w*)\s*\z/m)
+      unless idm.nil?
+        line = idm[1]
+        @say_id = idm[2]
+      end
       m = line.match(/\A(?:([A-Za-z_]\w*|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s+)?("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*\z/m)
       return [m[1], unquote(m[2]), nil] unless m.nil?
       Renpy.say_attributes(line) || say_arguments(line)
@@ -433,9 +546,11 @@ module Renpy
       if (m = line.match(/\Avoice\s+(.+?)\s*\z/))
         return mk.call(:voice, m[1])
       end
+      @say_id = nil
       if (say = split_say(line))
         st = mk.call(:say, say[1], say[0])
         st.attrs = say[2]
+        st.tl = [@say_id] unless @say_id.nil?
         return st
       end
       if (m = line.match(/\A(call|show|hide)\s+screen\s+([A-Za-z_]\w*)(?:\s*\((.*)\))?/m))
@@ -849,9 +964,116 @@ module Renpy
     end.join(", ")
   end
 
-  # The unknown-statement text of a skipped non-default-language block.
+  # The unknown-statement text of a translate block that is not read.
   def self.translate_skip(lang, what)
-    "translate #{lang} #{what} (not the default language)"
+    "translate #{lang} #{what} (not applied)"
+  end
+
+  # A statement as Ren'Py's get_code writes it, which a translation
+  # identifier is the digest of. caption: a menu's, said without waiting.
+  def self.tl_code(s, caption = false)
+    return "voice #{s.text}" if s.kind == :voice
+    a = s.attrs || []
+    parts = []
+    parts.push(s.who) unless s.who.nil?
+    parts.concat(a[0]) unless a[0].nil?
+    parts.push("@").concat(a[1]) unless a[1].nil? || a[1].empty?
+    what = s.text.to_s.gsub("\\", "\\\\").gsub("\n", "\\n").gsub('"', '\\"').gsub(/(?<= ) /, "\\ ")
+    parts.push("\"#{what}\"")
+    parts.push("nointeract") if caption
+    parts.push("(#{norm_args(a[3])})") unless a[3].nil?
+    parts.push("with", a[2]) unless a[2].nil?
+    parts.join(" ")
+  end
+
+  MD5_SHIFTS = [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21].freeze
+
+  # MD5 of a string as hex. Words are [high, low] 16-bit halves: mrb_int is
+  # 32-bit on the cross targets, where a whole word would be a bignum.
+  def self.md5_hex(str)
+    bytes = str.bytes
+    bits = bytes.size * 8
+    bytes.push(0x80)
+    bytes.push(0) while bytes.size % 64 != 56
+    4.times { |i| bytes.push((bits >> (8 * i)) & 0xff) }
+    4.times { bytes.push(0) }
+    st = [[0x6745, 0x2301], [0xefcd, 0xab89], [0x98ba, 0xdcfe], [0x1032, 0x5476]]
+    at = 0
+    while at < bytes.size
+      m = (0...16).map do |k|
+        o = at + k * 4
+        [bytes[o + 2] | (bytes[o + 3] << 8), bytes[o] | (bytes[o + 1] << 8)]
+      end
+      a, b, c, d = st
+      64.times do |i|
+        f = [0, 0]
+        g = i
+        2.times do |h|
+          f[h] = case i / 16
+                 when 0 then (b[h] & c[h]) | ((b[h] ^ 0xffff) & d[h])
+                 when 1 then (d[h] & b[h]) | ((d[h] ^ 0xffff) & c[h])
+                 when 2 then b[h] ^ c[h] ^ d[h]
+                 else c[h] ^ (b[h] | (d[h] ^ 0xffff))
+                 end
+        end
+        g = (5 * i + 1) % 16 if i / 16 == 1
+        g = (3 * i + 5) % 16 if i / 16 == 2
+        g = (7 * i) % 16 if i / 16 == 3
+        k = Math.sin(i + 1).abs * 65536.0
+        kh = k.floor
+        f = md5_add(md5_add(md5_add(f, a), [kh, ((k - kh) * 65536.0).floor]), m[g])
+        a = d
+        d = c
+        c = b
+        b = md5_add(b, md5_rotl(f, MD5_SHIFTS[(i / 16) * 4 + i % 4]))
+      end
+      st = [md5_add(st[0], a), md5_add(st[1], b), md5_add(st[2], c), md5_add(st[3], d)]
+      at += 64
+    end
+    hex = "0123456789abcdef"
+    out = ""
+    st.each do |hi, lo|
+      [lo & 0xff, lo >> 8, hi & 0xff, hi >> 8].each { |v| out += hex[v >> 4] + hex[v & 15] }
+    end
+    out
+  end
+
+  def self.md5_add(x, y)
+    lo = x[1] + y[1]
+    [(x[0] + y[0] + (lo >> 16)) & 0xffff, lo & 0xffff]
+  end
+
+  def self.md5_rotl(x, n)
+    hi, lo = x
+    if n >= 16
+      hi, lo = lo, hi
+      n -= 16
+    end
+    return [hi, lo] if n == 0
+    [((hi << n) | (lo >> (16 - n))) & 0xffff, ((lo << n) | (hi >> (16 - n))) & 0xffff]
+  end
+
+  # The language whose translate blocks apply (nil: the game's own) and
+  # its string table, set by the runtime (PlayScene#set_language).
+  def self.language
+    @language
+  end
+
+  def self.set_language(lang, strings, known = [])
+    @language = lang
+    @tl_table = strings
+    @known_languages = known
+  end
+
+  def self.known_languages
+    @known_languages || []
+  end
+
+  # Ren'Py translates a whole displayed string before it substitutes.
+  def self.translate_string(s)
+    t = @tl_table
+    return s if t.nil?
+    t[s] || s
   end
 
   # A `define` right-hand side `Character(...)` / `NVLCharacter(...)` as a
@@ -1418,7 +1640,8 @@ module Renpy
     # that loaded; compiled_failed: [name, message] for those that did not.
     # cds: the creator-defined statements, name => block argument.
     attr_reader :dir, :stmts, :labels, :defines, :defaults, :images, :unknowns, :transforms, :screens,
-                :cds, :styles, :layered, :rpyc_only, :rpa_files, :archives, :compiled, :compiled_failed
+                :cds, :styles, :layered, :rpyc_only, :rpa_files, :archives, :compiled, :compiled_failed,
+                :translations, :tl_strings, :tl_python, :tl_index
 
     def self.each_script(game, prefix = "", &block)
       Dir.foreach("#{game}/#{prefix}") do |e|
@@ -1426,7 +1649,7 @@ module Renpy
         rel = prefix + e
         path = "#{game}/#{rel}"
         if File.directory?(path)
-          next if rel == "saves" || rel == "cache" || (prefix == "tl/" && e != "None")
+          next if rel == "saves" || rel == "cache"
           # mruby-io raises NotImplementedError for symlink? on Windows.
           next if File::ALT_SEPARATOR.nil? && File.symlink?(path)
           each_script(game, rel + "/", &block)
@@ -1439,7 +1662,8 @@ module Renpy
     def self.project?(dir)
       game = "#{dir}/game"
       return false unless File.directory?(game)
-      each_script(game) { |e| return true unless e.end_with?(".rpa") }
+      # A translation alone is not a game.
+      each_script(game) { |e| return true unless e.end_with?(".rpa") || (e.start_with?("tl/") && !e.start_with?("tl/None/")) }
       false
     end
 
@@ -1455,6 +1679,9 @@ module Renpy
       @screens = {}
       @styles = {}
       @layered = {}
+      @translations = {}
+      @tl_strings = {}
+      @tl_python = {}
       @rpyc_only = []
       @rpa_files = []
       @archives = {}
@@ -1477,6 +1704,11 @@ module Renpy
         return a.read(rel) if a.exist?(rel)
       end
       raise Error, "#{rel}: not found on disk or in any archive"
+    end
+
+    # The languages with a translate block, besides the game's own.
+    def languages
+      (@translations.keys + @tl_strings.keys + @tl_python.keys).uniq.reject { |l| l == "None" }.sort
     end
 
     def title
@@ -1562,6 +1794,28 @@ module Renpy
         sc = e.end_with?(".rpy") ? Script.parse(texts[base], e, cds) : load_compiled(e, file, a, cds)
         merge(sc) unless sc.nil?
       end
+      index_translations
+    end
+
+    # tl_index[language][identifier]: the say that replaces a line, or, for
+    # a block of anything else, where it starts in #stmts: a region after
+    # the scripts that the line calls, a return before and at the end of it.
+    def index_translations
+      @tl_index = {}
+      @translations.each do |lang, blocks|
+        idx = (@tl_index[lang] = {})
+        blocks.each do |id, body|
+          next if body.empty?
+          if body.size == 1 && body[0].kind == :say
+            idx[id] = body[0]
+            next
+          end
+          @stmts.push(Stmt.new(:return, 0, nil, nil, 0))
+          idx[id] = @stmts.size
+          body.each { |s| @stmts.push(s) }
+          @stmts.push(Stmt.new(:return, body[0].indent, nil, nil, body.last.line_no))
+        end
+      end
     end
 
     # A .rpyc that cannot be read is recorded and logged, never half-run.
@@ -1592,6 +1846,9 @@ module Renpy
       sc.screens.each { |k, v| @screens[k] = v }
       sc.layered.each { |k, v| @layered[k] = v }
       Renpy.style_merge(@styles, sc.styles)
+      sc.translations.each { |lang, h| h.each { |id, body| (@translations[lang] ||= {})[id] = body } }
+      sc.tl_strings.each { |lang, h| h.each { |old, new| (@tl_strings[lang] ||= {})[old] = new } }
+      sc.tl_python.each { |lang, blocks| (@tl_python[lang] ||= []).concat(blocks) }
     end
   end
 end
