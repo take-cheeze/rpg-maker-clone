@@ -107,6 +107,12 @@
           - "scripts/wolf/interpreter_check.rb"
           - "scripts/wolf/testbed_check.rb"
 
+"engine:nscr":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "mruby-nscr/**"
+          - "scripts/nscr/**"
+
 "engine:rpgu2u":
   - changed-files:
       - any-glob-to-any-file:
