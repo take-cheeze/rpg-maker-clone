@@ -25109,6 +25109,29 @@ end
 # what actually lands, not this formula, and the picker offers the whole
 # roster for medicines. Only ko_only (pinned above) and actor_set
 # restrictions zero the result.
+# A special / use_skill item invoking a Switch-type skill defers to
+# #battle_skill? exactly like any other invoked skill: the skill's own
+# battle occasion gates it, and the free cast carries only the switch to
+# flip (no HP/SP effect, no SP cost -- the item pays).
+check 'battle_usable? defers a switch-skill item to the skill occasion, free cast' do
+  skills = { 9 => fake_skill(name: 'Alarm', type: Game::Party::SKILL_SWITCH, scope: 2,
+                             sp_cost: 5, switch_id: 22, occ_battle: true),
+             10 => fake_skill(name: 'Field Alarm', type: Game::Party::SKILL_SWITCH, scope: 2,
+                              sp_cost: 5, switch_id: 23, occ_battle: false) }
+  items = { 6 => fake_item(type: 9, skill_id: 9),                          # special -> battle switch skill
+            7 => fake_item(type: 9, skill_id: 10),                         # special -> field-only switch skill
+            8 => fake_item(type: 1, skill_id: 9, use_skill: true) }        # use_skill gear -> battle switch skill
+  st = skill_party(skills, items)
+  [6, 7, 8].each { |id| st.party.gain_item(id, 1) }
+  ok st.party.battle_usable?(6), 'a special item invoking a battle-occasion switch skill is usable'
+  ok !st.party.battle_usable?(7), 'a field-occasion-only switch skill is not battle-usable'
+  ok st.party.battle_usable?(8), 'a use_skill item invoking the same skill is usable too'
+  caster = Game::Battle.from_actor(st.party.actor_by_id(1))
+  eq({ cost: 0, switch_id: 22 },
+     st.party.battle_skill_command(st.party.db_skill(9), caster, caster, free: true),
+     'the free cast spends no SP and carries only the switch id')
+end
+
 check 'battle_item_command returns the raw recovery for a non-ko_only item on a downed target' do
   items = { 5 => fake_item(type: 6, rhp: 20, rsp: 10, state_set: [1]) }
   st = item_party(items)
