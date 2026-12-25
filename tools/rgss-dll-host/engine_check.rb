@@ -66,6 +66,7 @@ end
 load File.join(mrblib, 'win32api_host.rb')
 load File.join(mrblib, 'trgssx.rb') # Bitmap#object_id
 load File.join(mrblib, 'user32.rb') # Array#pack('p')
+%w[gdi32_region gdi32 win32_system].each { |name| load File.join(mrblib, "#{name}.rb") }
 
 $failed = 0
 def check(what, got, want)

@@ -47,5 +47,20 @@ absolute: 1
 WritePrivateProfileString: 1 1 1 1
 ini: 22 new gone 1 4
 runtime.txt:first 0asecond end 1
+heap: 0 10 kept 0 5000 1 1
+global: 12 1
+virtual: 0 1 0 1
+LCMapString: 5 AZ[1 3 qzx 3
+GetStringType: 182 101 84 48 68 10 20 10
+UTF-8: 4 3042 d83d de00 0 8 8 0
+lstrlen: 5 4
+pointer: 1 1
+none: 1 1
+_initterm_e: fine fine 0 fine fine wrong 9
+CreateFile: 1 2 1 1 10 6 1 4 6789 1 0 10
+SetEndOfFile: 1 1 3 1 1
+exists: 1 80 183 3 183 0
+DeleteFile: 1 1
+CreateDirectory: 0 183
 exchange: 5 6 6
 startup done
