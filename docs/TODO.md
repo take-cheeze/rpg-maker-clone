@@ -27142,6 +27142,12 @@ not yet verified:
   (`expected 1, got 0`) before the fix.
 
 **Battle system (default)**
+- ✅ **Default-battle Item menu re-swept again (third pass).** A special /
+  `use_skill` item invoking a Switch-type skill was the last item shape
+  with no pin: `#battle_usable?` defers to the skill's battle occasion and
+  the free cast carries only the switch id, and the scene queues it
+  self-scope, flips the switch and consumes the item on land. Also pinned
+  a switch item's used-it-only battle message. No behaviour change.
 - ✅ **Default-battle Item menu re-swept (2026-12-25).** The follow-up
   closes the gaps the first sweep left: `#battle_usable?`'s held-copy
   gate, the battle-occasion switch item's positive case, and special /
