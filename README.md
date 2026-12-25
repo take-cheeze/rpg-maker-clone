@@ -398,8 +398,7 @@
   nfcxx's nfcast-js interpreter ([`docs/mvjs-engine.md`](docs/mvjs-engine.md))
   and provides the browser host the game expects — `window`/`document`/`XMLHttpRequest`/`Image`,
   `requestAnimationFrame` and timers, `localStorage` and NW.js `require('fs')`
-  saves — so the corescript, PIXI and any plugins execute unmodified. See
-  [`docs/adr/0004-javascript-maker-mv-quickjs.md`](docs/adr/0004-javascript-maker-mv-quickjs.md)
+  saves — so the corescript, PIXI and any plugins execute unmodified
 - **MV** draws through PIXI's Canvas2D renderer, mapped onto native RGBA
   surfaces (`fillRect`/`drawImage`/`getImageData`, the full 2D transform, PNG
   decoding and stb_truetype text), presented on-screen each frame. It boots to

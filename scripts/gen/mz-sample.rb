@@ -3,7 +3,7 @@
 # Generate the committed RPG Maker MZ sample project's data files and art.
 #
 # Our MZ support runs the game's own JavaScript (the fetched `rmmz_*` corescript on PIXI v5, see
-# docs/adr/0004-javascript-maker-mv-quickjs.md M6), so the test bed needs a valid MZ `data/*.json` database plus the
+# docs/mvjs-engine.md), so the test bed needs a valid MZ `data/*.json` database plus the
 # system art the engine hard-requires. MZ has no redistributable project, so this authors a tiny one we own: two
 # walkable maps (the start map and a Transfer Player destination), each with a parallel test event, a one-actor
 # party, one usable item, and enough database and art for the engine to boot through `Scene_Title` and, on New Game,
