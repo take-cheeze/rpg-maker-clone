@@ -334,6 +334,7 @@ class RenpyVN
       # Tag -> TRANSFORMS name or Project#transforms key; kept across
       # re-shows without `at`, dropped by hide/scene, as Ren'Py does.
       @shown_at = {}
+      @shown_from = {}
       # Tag -> the Renpy::ATL playing on its sprite, stepped every frame.
       @atl = {}
       @bg_rel = nil
@@ -1032,6 +1033,7 @@ class RenpyVN
         f.puts "bg=#{@bg_rel}" unless @bg_rel.nil?
         @shown_rel.each { |tag, rel| f.puts "shown=#{tag}:#{rel}" }
         @shown_at.each { |tag, t| f.puts "at=#{tag}:#{t}" }
+        @shown_from.each { |tag, t| f.puts "from=#{tag}:#{t}" }
         layer_rows.each { |row| f.puts "layer=#{row.join('|')}" }
         vars.each { |name, v| f.puts "var=#{name}:#{Renpy::Expr.dump(v, refs)}" }
         Renpy.save_music_lines(music_state).each { |l| f.puts l }
@@ -1066,6 +1068,8 @@ class RenpyVN
       end
       at = {}
       state["at"].each { |tag, t| at[tag] = t }
+      @shown_from = {}
+      (state["from"] || []).each { |tag, t| @shown_from[tag] = t }
       state["shown"].each do |tag, rel|
         begin
           spr = RGSS::Sprite.new(@viewport)
@@ -1081,7 +1085,7 @@ class RenpyVN
             t = "default"
           end
           @shown_at[tag] = t
-          position_sprite(tag, spr)
+          position_sprite(tag, spr, @shown_from[tag])
         rescue StandardError => e
           $stderr.puts "[RENPY] restore sprite #{tag} failed: #{e.class}"
         end
@@ -2353,6 +2357,12 @@ class RenpyVN
         c = build_image(spec[1], w, h)
         pr = spec[2]
         c = crop_bitmap(c, pr["crop"]) unless pr["crop"].nil?
+        unless pr["matrixcolor"].nil?
+          out = RGSS::Bitmap.new(c.width, c.height)
+          out._matrix_blt(c, *pr["matrixcolor"])
+          c.dispose
+          c = out
+        end
         zx = (pr["zoom"] || 1.0) * (pr["xzoom"] || 1.0)
         zy = (pr["zoom"] || 1.0) * (pr["yzoom"] || 1.0)
         alpha = pr["alpha"] || 1.0
@@ -2503,7 +2513,15 @@ class RenpyVN
         note_shown(tag, name, rel, spec, spr)
         @shown_rel[tag] = rel
         prev = @shown_at[tag]
+        # A built-in position named beside an ATL transform, or over a show
+        # block, is where that ATL starts.
+        at = Renpy.show_at(desc.to_s)
+        base = at.select { |n| Renpy::TRANSFORMS.key?(n) }.last
         @shown_at[tag] = pick_transform(desc.to_s, prev, atl_key)
+        base ||= prev if Renpy::TRANSFORMS.key?(prev)
+        base ||= @shown_from[tag] if at.empty?
+        base.nil? ? @shown_from.delete(tag) : @shown_from[tag] = base
+        prev = base unless base.nil?
         $stderr.puts "[RENPY-SHOW] #{name} -> #{rel}"
         position_sprite(tag, spr, prev, shown ? "replace" : "show") unless keep
         place_by_image(tag, spr, spec)
@@ -2536,8 +2554,8 @@ class RenpyVN
     end
 
     # The transform a show leaves its tag under: its ATL block, else the
-    # last built-in or ATL name in its `at` clause; with no `at`, the tag's
-    # previous one, else default.
+    # last ATL name in its `at` clause, else the last built-in one; with no
+    # `at`, the tag's previous one, else default.
     def pick_transform(desc, prev, atl_key = nil)
       return atl_key if @project.transforms.key?(atl_key)
       names = Renpy.show_at(desc)
@@ -2545,7 +2563,7 @@ class RenpyVN
       known = nil
       names.each do |n|
         if transform_known?(n)
-          known = n
+          known = n unless Renpy::TRANSFORMS.key?(n) && !known.nil? && !Renpy::TRANSFORMS.key?(known)
         else
           $stderr.puts "[RENPY] at: unknown transform #{n.inspect}; not applied"
         end
@@ -2605,6 +2623,7 @@ class RenpyVN
       spr = @shown.delete(tag)
       @shown_rel.delete(tag)
       @shown_at.delete(tag)
+      @shown_from.delete(tag)
       player = @atl.delete(tag)
       forget_tag(tag)
       if spr.nil?
@@ -2622,6 +2641,7 @@ class RenpyVN
       @shown = {}
       @shown_rel = {}
       @shown_at = {}
+      @shown_from = {}
       @atl = {}
       forget_scene
     end

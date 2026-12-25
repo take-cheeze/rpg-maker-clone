@@ -945,8 +945,8 @@
   `renpy.Render` has `blit`, `place`, `fill`, `zoom`, `subsurface` and
   `canvas()` (rectangles, polygons, circles, ellipses, lines), and Python can
   make `Text`, `Transform`, `Composite`, `Fixed`, `HBox`/`VBox`, `Crop`,
-  `Tile`, `Frame` and `DynamicDisplayable`; shaders and pygame surfaces are
-  not supported. Sets support `add`, `discard`,
+  `Tile`, `Frame` and `DynamicDisplayable`; shaders other than `matrixcolor`
+  and pygame surfaces are not supported. Sets support `add`, `discard`,
   `remove`, `update`, `clear`, `copy` and `pop`. Class instances are saved by class name and
   attributes, shared references and cycles kept (a class gone at load gives
   None, logged). `with` runs only over a class with
@@ -1113,7 +1113,13 @@
   `radius` and `alignaround` place by polar coordinates, `function` calls a
   Python function with the transform, and `contains` blocks draw as children
   of their own (the parent's position and alpha apply to them, its zoom and
-  rotation do not).
+  rotation do not). `matrixcolor` recolours the image through `TintMatrix`,
+  `SaturationMatrix`, `BrightnessMatrix`, `ContrastMatrix`, `HueMatrix`,
+  `InvertMatrix`, `OpacityMatrix`, `ColorizeMatrix`, `SepiaMatrix` or
+  `Matrix([...])`, joined by `*` and interpolated by ATL; it is also read on
+  `Transform(...)`, and `im.Grayscale` / `im.Sepia` work. In ATL its
+  arguments must be written out (no variables), and it is not applied to a
+  `Movie`. Other shader effects (`blur`, `shader`, `mesh`) are not supported.
   `show layer master at t` and `camera at t` (or an ATL block) move, zoom,
   turn and fade the background and sprites, `show layer screens` the drawn
   screens (pointer hits stay put); they are kept in saves and rollback.

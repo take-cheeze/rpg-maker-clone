@@ -371,6 +371,7 @@ module Renpy
       d = v.data
       case v.kind
       when :atl then "<ATLTransform #{d[:name]}>"
+      when :matrix then "Matrix(#{Expr.repr(d[:m])})"
       when :re_pattern then "re.compile(#{Expr.repr(d[:src])})"
       when :re_match then "<re.Match object; span=(#{d[:md].begin(0)}, #{d[:md].end(0)}), match=#{Expr.repr(d[:md][0])}>"
       when :date then "datetime.date(#{civil(d[:days]).join(', ')})"
@@ -873,6 +874,9 @@ module Renpy
     end
 
     def self.binop(op, a, b)
+      if op == "*" && a.is_a?(PyNative) && b.is_a?(PyNative) && a.kind == :matrix && b.kind == :matrix
+        return PyNative.new(:matrix, { m: ColorMatrix.mul(a.data[:m], b.data[:m]) })
+      end
       if a.is_a?(PyNative) && b.is_a?(PyNative) && b.kind == :timedelta && (op == "+" || op == "-")
         bd = b.data
         sign = op == "+" ? 1 : -1
