@@ -1,0 +1,1 @@
+- **nfcxx**: a loop in an inlined method keeps its label, so the `mruby-rpg2k` gem tests and the Maix build compile again.
