@@ -25393,7 +25393,7 @@ end
 # A map whose pictures are all 40 by 20.
 class ManiacMap
   Image = Struct.new(:width, :height)
-  def maniac_picture_source(_pic, _toned); Image.new(40, 20) end
+  def maniac_picture_source(_pic, _toned, _opaque = false); Image.new(40, 20) end
   def maniac_skin(_name); nil end
   def maniac_new_image_key; 'own' end
   def camera_position(*); [100, 50] end

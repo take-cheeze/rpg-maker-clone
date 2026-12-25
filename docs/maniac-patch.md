@@ -27,7 +27,8 @@ and EasyRPG Player's behaviour.
   are the engine's built-in font.
 - Pictures in battles, for those with a battle layer, and erasing pictures when a battle ends.
 - A save keeps all of the above, in the fields EasyRPG Player uses. Only pixels a game edited itself are lost.
-- Facts about a picture, its pixels, editing them, and changing pictures' numbers.
+- Facts about a picture, its pixels, editing them, writing one or the screen to a PNG file, and changing pictures'
+  numbers.
 - The keyboard's keys, the mouse's buttons and its wheel, and a gamepad's buttons with the keys bound to them.
 - Moving the camera by pixels or to a pixel. Its duration is taken as tenths of a second.
 - Moving a picture relative to where it is, erasing a range of pictures, and waits and moves counted in frames.
@@ -42,7 +43,7 @@ and EasyRPG Player's behaviour.
 
 Each is logged once when a game uses it, except where a line below says otherwise.
 
-- **Pictures:** writing one to a file, tiles drawn on one, layers among the map's or the battle's parts, and the screen's
+- **Pictures:** tiles drawn on one, layers among the map's or the battle's parts, and the screen's
   tint on one. Layers and tint are not logged.
 - **Text:** the message codes other than `\t`. They are not logged. Regular expressions are Onigmo's, whose rarer syntax
   differs from the patch's. A build without that library (the small devices') logs them and leaves the text as it is.

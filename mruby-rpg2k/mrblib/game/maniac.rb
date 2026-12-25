@@ -953,6 +953,7 @@ module Game
       when 3014 then maniac_keys(cmd)
       when 3015 then maniac_rewrite_map(cmd)
       when 3016 then maniac_shared_save(cmd)
+      when 3026 then maniac_write_picture(cmd)
       when 3017 then maniac_renumber_pictures(cmd)
       when 3019 then return maniac_call_command(cmd)
       when 3020 then maniac_control_strings(cmd)
@@ -2420,6 +2421,49 @@ module Game
       end
       pic.image = copy
       pic.image_key = info.maniac_new_image_key
+    end
+
+    # Write Picture: a picture's cell, or the screen, into a PNG file of the game's folder.
+    def maniac_write_picture(cmd)
+      mode = maniac_nibble(cmd.param(0), 1)
+      name = mode == 0 ? cmd.string : maniac_string(mode, cmd.param(3), '')
+      name = name.tr("\\", '/')
+      return if name.empty? || name.include?('..') || name.include?(':') || name.start_with?('/')
+
+      image = cmd.param(1) == 0 ? RGSS._snap : maniac_picture_copy(cmd)
+      return if image.nil?
+
+      bytes = RGSS.bitmap_image(image, false)
+      image.dispose
+      return Game::Maniac.warn_once('writing a picture in this build') if bytes.nil?
+
+      name = "#{name}.png" unless name.downcase.end_with?('.png')
+      parts = name.split('/')
+      (1...parts.size).each do |n|
+        folder = "#{GAME_DIR}/#{parts[0, n].join('/')}"
+        Dir.mkdir(folder) unless File.exist?(folder)
+      end
+      File.open("#{GAME_DIR}/#{name}", 'wb') { |f| f.write(bytes) }
+      info = map_info
+      info.maniac_forget_images if info.respond_to?(:maniac_forget_images)
+    rescue StandardError => e
+      $stderr.puts "[RPG2k] Maniac Patch: cannot write #{name}: #{e.message}"
+    end
+
+    # What Write Picture takes of a picture: with its tone or not, and with its background colour or without. nil without
+    # a picture.
+    def maniac_picture_copy(cmd)
+      pic = @state.pictures[maniac_param(cmd, 2, 0)]
+      info = map_info
+      return unless pic&.shown? && info.respond_to?(:maniac_picture_source)
+
+      src = info.maniac_picture_source(pic, cmd.param(4) & 1 != 0, cmd.param(4) & 2 != 0)
+      return if src.nil?
+
+      x, y, w, h = Game::Maniac.cell_rect(pic, src.width, src.height)
+      copy = RGSS::Bitmap.new(w, h)
+      copy.blt(0, 0, src, RGSS::Rect.new(x, y, w, h))
+      copy
     end
 
     # Change Picture Id: moves, swaps or slides a run of pictures.

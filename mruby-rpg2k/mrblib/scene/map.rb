@@ -6994,9 +6994,18 @@ class RPG2k
       def maniac_tileset; @map ? @map.chipset_id : 0 end
       public :maniac_save, :maniac_load, :maniac_save_info, :maniac_tileset, :maniac_map, :maniac_set_event
 
-      # A picture's image, or nil: the whole sheet, without its tone unless +toned+.
-      def maniac_picture_source(pic, toned)
-        src = Game::Maniac.text_image(self, pic) || pic.image || picture_src(pic.name, pic.use_transparent_color)
+      # A file was written: a picture shown from now on is loaded anew.
+      def maniac_forget_images
+        @picture_cache.clear
+        @picture_tone_cache = {}
+      end
+      public :maniac_forget_images
+
+      # A picture's image, or nil: the whole sheet, without its tone unless +toned+. +opaque+: a file's background colour
+      # stays.
+      def maniac_picture_source(pic, toned, opaque = false)
+        src = Game::Maniac.text_image(self, pic) || pic.image ||
+              picture_src(pic.name, pic.use_transparent_color && !opaque)
         return src if src.nil? || !toned || !toned?(pic)
 
         toned_picture_src(pic, src, pic.image_key || pic.name) || src

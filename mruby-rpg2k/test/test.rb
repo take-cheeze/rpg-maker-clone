@@ -634,3 +634,35 @@ assert 'Maniac Patch: the save that all games share is read back' do
   File.delete(path)
   assert_equal [{ 3 => true }, { 2 => -70_000 }], [save.switches, save.variables]
 end
+
+assert 'Maniac Patch: a picture is written to a PNG file' do
+  image = RGSS::Bitmap.new(4, 2)
+  image.fill_rect(0, 0, 4, 2, RGSS::Color.new(255, 0, 0, 255))
+  image.set_pixel(1, 1, RGSS::Color.new(0, 0, 255, 255))
+  image.set_pixel(3, 0, RGSS::Color.new(0, 0, 0, 0))
+  asked = nil
+  forgot = 0
+  scene = Object.new
+  scene.define_singleton_method(:maniac_picture_source) { |_pic, toned, opaque| asked = [toned, opaque]; image }
+  scene.define_singleton_method(:maniac_forget_images) { forgot += 1 }
+  state = Object.new
+  def state.pictures; @pictures ||= {} end
+  def state.variables; @variables ||= Game::Variables.new end
+  pic = state.pictures[1] = Game::Maniac::LookPicture.new(1)
+  pic.image = image
+  it = Game::Interpreter.new(state)
+  it.map_info = scene
+  # GAME_DIR is empty here, so the name is one from the root folder.
+  name = "tmp/maniac_#{Process.pid}/shot"
+  it.maniac_write_picture(LCF::EventCommand.build(3026, 0, name, [0, 1, 1, 0, 2]))
+  assert_equal [[false, true], 1], [asked, forgot]
+  path = "/#{name}.png"
+  back = RGSS::Bitmap.new("/#{name}")
+  color = ->(x, y) { c = back.get_pixel(x, y); [c.red.to_i, c.green.to_i, c.blue.to_i, c.alpha.to_i] }
+  assert_equal [4, 2], [back.width, back.height]
+  assert_equal [[255, 0, 0, 255], [0, 0, 255, 255], 0], [color.(0, 0), color.(1, 1), color.(3, 0)[3]]
+  File.delete(path)
+  Dir.rmdir("/tmp/maniac_#{Process.pid}")
+  it.maniac_write_picture(LCF::EventCommand.build(3026, 0, 'tmp/../maniac_out', [0, 1, 1, 0, 0]))
+  assert_equal 1, forgot, 'a name that leaves the folder is refused'
+end
