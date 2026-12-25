@@ -348,10 +348,12 @@ require 'fileutils'
 
 Dir.mktmpdir do |dir|
   game = "#{dir}/game"
-  %w[cache saves .hidden tl/french].each do |sub|
+  %w[cache saves .hidden].each do |sub|
     FileUtils.mkdir_p("#{game}/#{sub}")
     File.write("#{game}/#{sub}/ignored.rpy", "label ignored:\n    return\n")
   end
+  FileUtils.mkdir_p("#{game}/tl/french")
+  File.write("#{game}/tl/french/common.rpy", "translate french strings:\n    old \"a\"\n    new \"b\"\n")
   abort "ignored folders detected as scripts" if Renpy::Project.project?(dir)
   FileUtils.mkdir_p("#{game}/scripts/labels")
   File.write("#{game}/scripts/labels/start.rpy", "label start:\n    call quiz\n")
@@ -361,6 +363,7 @@ Dir.mktmpdir do |dir|
   abort "nested project missed" unless Renpy::Project.project?(dir)
   nested = Renpy::Project.new(dir)
   abort "wrong nested labels" unless nested.labels.key?("start") && nested.labels.key?("quiz") && !nested.labels.key?("ignored")
+  abort "tl/french not read" unless nested.tl_strings == { "french" => { "a" => "b" } } && nested.languages == ["french"]
   abort "nested .rpyc precedence" unless nested.compiled == ["game/scripts/legacy.rpyc"] && nested.compiled_failed.empty?
   puts "  ok: nested source and compiled scripts, source precedence and ignored folders"
 end
@@ -853,7 +856,7 @@ Dir.mktmpdir do |tmp|
 end
 
 # Label parameters bound per call and put back at return, call/jump
-# expressions, a menu caption with a named menu, a skipped translate block,
+# expressions, a menu caption with a named menu, a kept translate block,
 # and image definitions drawn (or refused) through the stubs.
 CALLS_SRC = <<~RPY
   define e = Character("E", image="e")
@@ -920,9 +923,8 @@ Dir.mktmpdir do |tmp|
   store = scene.instance_variable_get(:@store)
   call_errors.push "parameters not restored #{store.inspect}" unless store["name"] == "outer" && !store.key?("polite")
   call_errors.push "_back label" unless proj.labels.key?("_back") && proj.labels.key?("where")
-  unless proj.unknowns.map(&:last) == ["translate french start_x (not the default language)"]
-    call_errors.push "unknowns #{proj.unknowns.inspect}"
-  end
+  call_errors.push "unknowns #{proj.unknowns.inspect}" unless proj.unknowns.empty?
+  call_errors.push "translation not kept" unless proj.translations["french"]["start_x"].map(&:text) == ["Bonjour"]
   # A non-file background saves by image name and is rebuilt at load.
   st = { "pc" => proj.labels["start"].to_s, "call" => [], "bg" => "image:bg black", "shown" => [["pair", "image:pair"]],
          "at" => [], "vars" => [] }
@@ -931,7 +933,7 @@ Dir.mktmpdir do |tmp|
                                                    !log.include?("restore sprite pair failed")
   if call_errors.empty?
     puts "== labels, calls and images"
-    puts "  ok: label parameters, call/jump expressions, menu caption, translate skip, image definitions"
+    puts "  ok: label parameters, call/jump expressions, menu caption, translate block, image definitions"
   else
     call_errors.each { |m| warn "  FAIL #{m}" }
     exit 1
@@ -2537,7 +2539,7 @@ more_errors.push "compose_old_weight #{w.inspect}" unless w == [1.0, 0.75, 0.0]
   more_errors.push "clip_old #{at.inspect} #{nx},#{ny}: #{got.inspect}" unless got == want
 end
 more_errors.push "transition_call" unless Renpy.transition_call("renpy.transition(dissolve, layer='master')") ==
-                                          ["transition", "dissolve"] && Renpy.transition_call("renpy.pause(1)").nil?
+                                          ["transition", "dissolve", "master"] && Renpy.transition_call("renpy.pause(1)").nil?
 Dir.mktmpdir do |tmp|
   Dir.mkdir("#{tmp}/game")
   File.write("#{tmp}/game/script.rpy", <<~RPY)
@@ -2624,7 +2626,7 @@ ATL_SRC = <<~RPY
       0.25
       ease 0.5 pos (100, 0.5)
       repeat 2
-      contains:
+      sideways:
           xpos 0
       bogus 1
   label start:
@@ -2644,7 +2646,7 @@ want = [[:inherit, "left"], [:set, [["alpha", 0.0], ["zoom", 2]]],
         [:pause, 0.5], [:pause, 0.25],
         [:interp, "ease", 0.5, [["xpos", 100], ["ypos", 0.5]], "ease 0.5 pos (100, 0.5)"], [:repeat, 2, 0]]
 atl_errors.push "slide #{sc.transforms['slide'].inspect}" unless sc.transforms["slide"] == want
-atl_errors.push "unknowns #{sc.unknowns.inspect}" unless sc.unknowns.map { |u| u[2] } == ["atl: contains:", "atl: xpos 0", "atl: bogus 1"]
+atl_errors.push "unknowns #{sc.unknowns.inspect}" unless sc.unknowns.map { |u| u[2] } == ["atl: sideways:", "atl: xpos 0", "atl: bogus 1"]
 blk = sc.stmts[4]
 atl_errors.push "show block #{blk.text.inspect} #{blk.who.inspect}" unless blk.text == "eileen" && blk.who == "atl.rpy:15"
 atl_errors.push "block instrs" unless sc.transforms["atl.rpy:15"] == [[:set, [["xpos", 0.5], ["xanchor", 0.5], ["ypos", 0.0], ["yanchor", 0.0]]]]
@@ -5023,6 +5025,197 @@ Dir.mktmpdir do |tmp|
   want = ["images/a.png", "images/sub/b.jpg", "notes.txt"]
   unless files == want
     warn "  FAIL renpy.list_files: #{files.inspect} != #{want.inspect}"
+    exit 1
+  end
+end
+
+# A transform taking old_widget and new_widget runs as a transition for its
+# delay; a menu's screen= and other arguments reach the screen it names.
+ATL_WITH_SRC = <<~RPY
+  transform spin(duration=1.0, new_widget=None, old_widget=None):
+      delay duration
+      old_widget
+      events False
+      easeout (duration / 2) rotate 360.0 xzoom 0.5
+      new_widget
+      time duration
+      events True
+  image bg a = Solid("#f00")
+  image bg b = Solid("#00f")
+  image ring = Solid("#ff0")
+  image twin = Solid("#0ff")
+  image clip = Movie(play="x.webm", start_image="bg a")
+  init python:
+      def drift(trans, st, at):
+          trans.xoffset = 7
+          return None
+      class Counter(renpy.Displayable):
+          def __init__(self):
+              super(Counter, self).__init__()
+              self.n = 0
+          def render(self, width, height, st, at):
+              self.n += 1
+              return renpy.Render(10, 10)
+  transform orbit:
+      around (640, 360) angle 0 radius 100
+      function drift
+      linear 1.0 angle 90
+  transform pair:
+      contains:
+          "bg a"
+          linear 1.0 xpos 100
+      contains:
+          Solid("#0f0")
+  screen pick(items, tone=1):
+      vbox:
+          text "tone [tone]"
+          for i in items:
+              textbutton i.caption action i.action
+  label start:
+      scene bg a
+      "one"
+      scene bg b with spin(0.5)
+      scene bg b with {"master": Dissolve(0.1)}
+      show ring at orbit
+      show twin at pair
+      show expression Counter() as count
+      show clip
+      "two"
+      menu (screen="pick", tone=3):
+          "A":
+              "picked"
+      $ got = renpy.display_menu([("X", 7)], screen="pick", tone=5)
+      "got [got]"
+      return
+RPY
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", ATL_WITH_SRC)
+  proj = Renpy::Project.new(tmp)
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    confirm = lambda do
+      RGSS::Input.key = RGSS::Input::C
+      scene.update
+      RGSS::Input.key = nil
+    end
+    confirm.call
+    40.times { scene.update }
+    confirm.call
+    kept = scene.instance_variable_get(:@store)["_shown_widgets"].values[0]
+    drawn = kept.attrs["n"]
+    loaded = RenpyVN::PlayScene.new(proj, proj.stmts, 0, -> {}, Renpy.parse_save(tmp, Renpy::AUTO_SLOT))
+    again = loaded.instance_variable_get(:@store)["_shown_widgets"].values[0].attrs["n"]
+    $stderr.puts "[CHECK] counter #{drawn > 0 && again > drawn ? 'kept' : "lost (#{drawn} -> #{again})"}"
+    4.times { confirm.call }
+  end
+  errs = []
+  ["[RENPY-ATL] ring orbit: linear 1.0 angle 90 (647,260 -> 647,260)", "[RENPY-ATL] contains: 2 of 2 children",
+   "[RENPY-ATL] contains 1: linear 1.0 xpos 100 (0,0 -> 100,0)", "[RENPY-SHOW] clip -> image:clip",
+   "[RENPY-RESTORE] count: the Counter it showed, as saved", "[CHECK] counter kept"].each do |l|
+    errs.push "log lacks #{l}" unless log.include?(l)
+  end
+  ["[RENPY-WITH] atl ATL 30 frames (spin(0.5))", "[RENPY-WITH] done at 30/30", "[RENPY-DIALOGUE] two",
+   "[RENPY-WITH] dissolve 6 frames ({\"master\": Dissolve(0.1)}) on the master layer",
+   "[RENPY-SCREEN] pick: 1 options through the game's screen", "[RENPY-DIALOGUE] picked",
+   "[RENPY-DIALOGUE] got 7"].each { |l| errs.push "log lacks #{l}" unless log.include?(l) }
+  errs.push "unread ATL #{proj.unknowns.inspect}" unless proj.unknowns.empty?
+  if errs.empty?
+    puts "== ATL transitions and menu arguments"
+    puts "  ok: a transform with old_widget/new_widget as a transition, menu and display_menu screen arguments"
+    puts "  ok: ATL angle/radius, function and contains; a Movie's still; a shown displayable object kept by a save"
+  else
+    errs.each { |m| warn "  FAIL #{m}" }
+    warn log
+    exit 1
+  end
+end
+
+# Translations: tl/french replaces lines by Ren'Py's identifiers (digests
+# from CRuby's own MD5 here), a voiced line by a longer block, strings and
+# names by the table; Language() and renpy.change_language() switch.
+require 'digest'
+TL_SRC = <<~RPY
+  define e = Character("Eileen")
+  default word = "Yes"
+  screen langs():
+      textbutton _("Yes") action [Language("french"), Return()]
+  label start:
+      e "Hello, world."
+      call screen langs
+      e "Hello, world."
+      voice "a.ogg"
+      e "Second line."
+      "Value [word!t]."
+      menu:
+          "Pick one"
+          "Yes":
+              "Chosen."
+      $ renpy.change_language(None)
+      e "Hello, world."
+      return
+RPY
+Dir.mktmpdir do |tmp|
+  FileUtils.mkdir_p("#{tmp}/game/tl/french")
+  File.write("#{tmp}/game/script.rpy", TL_SRC)
+  id = lambda { |code| "start_" + Digest::MD5.hexdigest(code.map { |c| c + "\r\n" }.join)[0, 8] }
+  hello = id.call(['e "Hello, world."'])
+  File.write("#{tmp}/game/tl/french/script.rpy", <<~RPY)
+    translate french #{hello}:
+        e "Jamais dit."
+    translate french #{hello}_1:
+        e "Bonjour."
+    translate french #{id.call(['voice "a.ogg"', 'e "Second line."'])}:
+        voice "b.ogg"
+        e "Deuxieme."
+        e "Et encore."
+    translate french #{id.call(['"Pick one" nointeract'])}:
+        "Choisissez"
+    translate french strings:
+        old "Yes"
+        new "Oui"
+        old "Eileen"
+        new "Eliane"
+    translate french python:
+        word = "Yes"
+    translate french style say_dialogue:
+        size 30
+  RPY
+  proj = Renpy::Project.new(tmp)
+  rows = nil
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    12.times do
+      rows ||= scene.instance_variable_get(:@choice_rows).map(&:first) if scene.instance_variable_get(:@choices_win)
+      RGSS::Input.key = RGSS::Input::C
+      scene.update
+      RGSS::Input.key = nil
+      scene.update
+    end
+  end
+  said = log.lines.grep(/\[RENPY-DIALOGUE\]/).map { |l| l.chomp.sub("[RENPY-DIALOGUE] ", "") }
+  want = ["Eileen: Hello, world.", "Eliane: Bonjour.", "Eliane: Deuxieme.", "Eliane: Et encore.", "Value Oui.",
+          "Choisissez", "Chosen.", "Eileen: Hello, world."]
+  tl_errors = []
+  tl_errors.push "dialogue #{said.inspect}, want #{want.inspect}" unless said == want
+  tl_errors.push "choices #{rows.inspect}" unless rows == ["Oui"]
+  tl_errors.push "voice of the translation not played" unless log.include?("voice -> b.ogg")
+  tl_errors.push "languages #{proj.languages.inspect}" unless proj.languages == ["french"]
+  tl_errors.push "choice not kept" unless File.read(Renpy.persistent_path(tmp)).include?("language_chosen")
+  tl_errors.push "style left on" unless proj.styles["say_dialogue"].nil? && proj.tl_styles["french"].key?("say_dialogue")
+  resaid = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    scene.send(:set_language, "french")
+    tl_errors.push "style not applied" unless proj.styles["say_dialogue"].props["size"] == "30"
+    scene.send(:set_language, nil)
+  end
+  tl_errors.push "line not said again #{resaid}" unless resaid.scan("the line on screen said again").size == 2
+  Renpy.set_language(nil, nil)
+  if tl_errors.empty?
+    puts "== translations"
+    puts "  ok: dialogue blocks by identifier, strings, names, Language() and renpy.change_language()"
+  else
+    tl_errors.each { |m| warn "  FAIL #{m}" }
     exit 1
   end
 end

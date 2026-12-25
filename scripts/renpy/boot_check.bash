@@ -301,15 +301,15 @@ elif [ "$MODE" = "choice" ]; then
   # Both place their window and box through `style` statements and gui.* defines.
   echo "$OUT" | grep -qF "[RENPY-STYLE] choice: styles choice_button_text, choice_vbox" || { echo "boot_check: choice styles not applied; full output:"; echo "$OUT"; exit 1; }
   # Script features: a Solid background, a parameterised call whose binding
-  # is undone at return, the menu's say caption, a side image and a skipped
-  # translate block.
+  # is undone at return, the menu's say caption, a side image and a
+  # translate block kept for its language, so not logged.
   echo "$OUT" | grep -qF '[RENPY-BG] bg black -> image:bg black' || { echo "boot_check: Solid background not drawn; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF "[RENPY-LABEL] greet(name='Eileen', polite=True)" || { echo "boot_check: label parameters not bound; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-DIALOGUE] Eileen: Nice to meet you, Eileen.' || { echo "boot_check: parameter not interpolated; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-LABEL] return restores name, polite' || { echo "boot_check: parameters not restored at return; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-MENU] caption: Where to?' || { echo "boot_check: menu caption not shown; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-SIDE] eileen -> side eileen' || { echo "boot_check: side image not drawn; full output:"; echo "$OUT"; exit 1; }
-  echo "$OUT" | grep -qF 'skipped: translate french strings (not the default language)' || { echo "boot_check: translate block not skipped; full output:"; echo "$OUT"; exit 1; }
+  if echo "$OUT" | grep -qF 'translate french'; then echo "boot_check: translate block not kept for its language; full output:"; echo "$OUT"; exit 1; fi
   # Say attributes swap the shown sprite and its side image; `@` ones last
   # one line. A layeredimage, a parameterised transform and an ATL image.
   echo "$OUT" | grep -qF '[RENPY-ATTR] eileen happy -> eileen sad' || { echo "boot_check: say attributes not applied; full output:"; echo "$OUT"; exit 1; }
