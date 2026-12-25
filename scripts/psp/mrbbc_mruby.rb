@@ -44,7 +44,8 @@ File.write(enum_rb, File.read(File.join(ROOT, 'scripts/mrbbc/mrblib/enum.rb')).s
 srcs = [enum_rb] + Dir["#{ROOT}/3rd/mruby-stringio/mrblib/**/*.rb"].sort +
        closed_world_mrblib_srcs(ROOT).reject { |path| path.end_with?('/mruby-rpg2k/mrblib/weakref.rb') }
 # the PSP's HAL stays (PSP_BUILD), the other boards' and the TTS backend go (tts_off.cxx is the no-op RGSS::Tts)
-gem_srcs = (%w[3rd/mruby-stringio 3rd/mruby-marshal mruby-lcf mruby-rpg2k mruby-rgss]
+gem_dirs = %w[3rd/mruby-stringio 3rd/mruby-marshal mruby-lcf mruby-rpg2k mruby-rgss]
+gem_srcs = (gem_dirs
   .flat_map { |dir| Dir["#{ROOT}/#{dir}/src/**/*.{c,cc,cpp,cxx}"] })
            .reject { |p| p.match?(%r{/(m5stack|wio|wio_audio|wio_input_bridge|tts|psp_io_stubs)\.cxx?\z}) }.sort
 
@@ -53,18 +54,16 @@ lcf = File.join(ROOT, 'mruby-lcf')
 schema_rom = File.join(gen, 'schema_rom.cxx')
 run!(RbConfig.ruby, File.join(lcf, 'gen_schema_rom.rb'), File.join(lcf, 'mrblib/schema.rb'), File.join(lcf, 'mrblib/lcf.rb'),
      '--cc', schema_rom)
-presym_dirs = %w[3rd/mruby-stringio 3rd/mruby-marshal mruby-lcf mruby-rpg2k mruby-rgss].map { |d| File.join(ROOT, d, 'src') } +
+presym_dirs = gem_dirs.map { |d| File.join(ROOT, d, 'src') } +
               [File.join(ROOT, 'app/psp'), gen]
 run!(RbConfig.ruby, File.join(COMPAT, 'gen_presym.rb'), File.join(gen, 'nfcx_presym.h'), *presym_dirs)
 symbols = File.read(File.join(gen, 'nfcx_presym.h')).scan(%r{"([^"]+)", /\* (MRB_\w+) \*/}).to_h { |name, id| [id, name] }
 name_re = /"((?:[^"\\]|\\.)*)"/
 define_method = /mrb_define_(?:method|class_method|module_function|private_method|singleton_method)/
 symbol_arg = /(MRB_(?:OPSYM|SYM(?:_[QBE])?))\(\s*(\w+)\s*\)/
+# a header may define natives too (mruby-rgss/src/plugin_host.hxx); the lowering refuses a call of a name it is not told of
+native_headers = gem_dirs.flat_map { |dir| Dir["#{ROOT}/#{dir}/src/**/*.{h,hpp,hxx}"] }.sort
 natives = Set.new
-# a header may define natives too (mruby-rgss/src/plugin_host.hxx), as scripts/mrbbc/desktop.rb reads them: a name the
-# lowering is not told of is refused
-native_headers = %w[3rd/mruby-stringio 3rd/mruby-marshal mruby-lcf mruby-rpg2k mruby-rgss]
-                 .flat_map { |dir| Dir["#{ROOT}/#{dir}/src/*.{h,hpp,hxx}"] }.sort
 (gem_srcs + native_headers).each do |path|
   src = File.binread(path) # (bytes: a source's encoding is not the locale's)
   src.scan(/(?:MRB_MT_ENTRY|#{define_method}_(?:id|raw))\s*\([^;]*?,\s*#{symbol_arg}/) do |macro, id|

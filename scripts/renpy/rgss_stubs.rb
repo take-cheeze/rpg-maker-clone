@@ -15,13 +15,17 @@ module RGSS
       %i[width height size].include?(name) ? 0 : self
     end
 
+    def disposed?
+      false
+    end
+
     def respond_to_missing?(*_args)
       true
     end
   end
   class Viewport < Stub; end
   class Sprite < Stub
-    attr_accessor :x, :y
+    attr_accessor :x, :y, :bitmap
   end
   class Window < Stub; end
   class Bitmap < Stub; end
@@ -59,6 +63,11 @@ module RGSS
     end
   end
   # Positions (bgm_pos, ...) read as 0; every play/stop/fade is a no-op.
+  # No video decoder: RGSS.video_open answers nil, as in a build without one.
+  def self.video_open(_path)
+    nil
+  end
+
   module Audio
     def self.method_missing(name, *_args)
       name.to_s.end_with?("_pos") ? 0 : nil

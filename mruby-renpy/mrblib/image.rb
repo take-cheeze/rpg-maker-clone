@@ -338,16 +338,53 @@ module Renpy
     gname = g["multiple"] ? nil : name
     gprops = {}
     LI_CONDS.each { |k| gprops[k] = g[k] if g.key?(k) }
+    gprops["place"] = g["place"] if g.key?("place")
     attrs.each { |tt, k2, l2| layers.push(li_attribute(tt, k2, gname, gprops, l2, bad)) }
     layers.push({ "kind" => "auto", "group" => gname, "variant" => g["variant"] }) if g["auto"]
   end
 
-  # One line's words into layer l: flags, conditions, the displayable;
-  # a transform property (or anything else) is logged as not applied.
+  # The transform properties a layer is drawn by; pos and offset are pairs.
+  LI_PLACE = %w[xpos ypos xoffset yoffset alpha zoom xzoom yzoom].freeze
+
+  # l["place"] with property t = the number(s) src reads as; false when
+  # src is anything else.
+  def self.li_place(l, t, src)
+    v = Expr.value(src, {})
+    pair = t == "pos" || t == "offset"
+    return false unless pair ? v.is_a?(Array) && v.size == 2 && v.all? { |n| n.is_a?(Numeric) } : v.is_a?(Numeric)
+    place = (l["place"] || {}).dup
+    if pair
+      place["x#{t}"] = v[0]
+      place["y#{t}"] = v[1]
+    else
+      place[t] = v
+    end
+    l["place"] = place
+    true
+  rescue ExprError
+    false
+  end
+
+  # sp drawn by a layer's properties: scaled and faded as a Transform,
+  # then [:place, spec, properties] for build_layers to position.
+  def self.li_placed(sp, place)
+    return sp if sp.nil? || place.nil?
+    look = {}
+    %w[alpha zoom xzoom yzoom].each { |k| look[k] = place[k].to_f if place.key?(k) }
+    sp = [:transform, sp, look, []] unless look.empty?
+    %w[xpos ypos xoffset yoffset].any? { |k| place.key?(k) } ? [:place, sp, place] : sp
+  end
+
+  # One line's words into layer l: flags, conditions, the displayable and
+  # the LI_PLACE properties; any other property is logged as not applied.
   def self.li_props(l, toks, ln, bad)
     i = 0
     while i < toks.size
       t = toks[i]
+      if (LI_PLACE.include?(t) || t == "pos" || t == "offset") && i + 1 < toks.size && li_place(l, t, toks[i + 1])
+        i += 2
+        next
+      end
       if %w[default auto multiple].include?(t)
         l[t] = true
         i += 1
@@ -496,15 +533,15 @@ module Renpy
       next unless layer_holds?(l, full)
       case l["kind"]
       when "always"
-        sp = li_image(project, l["image"], depth)
+        sp = li_placed(li_image(project, l["image"], depth), l["place"])
         parts.push(sp) unless sp.nil?
       when "attribute"
         next unless full.include?(l["attr"])
         src = l["image"] || [name.gsub(" ", "_"), l["group"], l["variant"], l["attr"]].compact.join("_")
-        sp = li_image(project, src, depth)
+        sp = li_placed(li_image(project, src, depth), l["place"])
         parts.push(sp) unless sp.nil?
       when "if"
-        parts.push([:choose, l["branches"].map { |c, s| [c, li_image(project, s, depth) || [:layers, []]] }])
+        parts.push([:choose, l["branches"].map { |c, s| [c, li_placed(li_image(project, s, depth), l["place"]) || [:layers, []]] }])
       end
     end
     [:layers, parts]
@@ -841,6 +878,230 @@ class RenpyVN
       spr.src_rect = RGSS::Rect.new(crop[0], crop[1], crop[2], crop[3]) unless crop.nil?
       src = player.take_child
       swap_child(spr, src, "transform", player.children) unless src.nil?
+      take_contains(spr, player)
+    end
+
+    # `contains` blocks: each is a transform of its own on a sprite of its
+    # own, laid out in the screen-sized box of its parent, whose sprite
+    # stays hidden. A record is [parent sprite, parent player, [[sprite,
+    # player], ...], the stills an ATL transition's children pick from].
+    def take_contains(spr, player)
+      bodies = player.take_contains
+      return if bodies.nil?
+      @atl_kids ||= []
+      drop_kids(spr)
+      w = RGSS::Graphics.width
+      h = RGSS::Graphics.height
+      kids = []
+      bodies.each_with_index do |body, i|
+        first = Renpy::ATL.first_child(body)
+        k = @atl_pick.nil? ? RGSS::Sprite.new(@viewport) : RGSS::Sprite.new
+        k.z = spr.z
+        kid_child(k, first.nil? ? nil : first[1], @atl_pick)
+        if k.bitmap.nil?
+          $stderr.puts "[RENPY-ATL] contains block #{i + 1}: no displayable to draw"
+          k.dispose
+          next
+        end
+        kids.push([k, Renpy::ATL.new(body, "contains #{i + 1}", w, h, k.bitmap.width, k.bitmap.height, "topleft")])
+      end
+      $stderr.puts "[RENPY-ATL] contains: #{kids.size} of #{bodies.size} children"
+      rec = [spr, player, kids, @atl_pick]
+      @atl_kids.push(rec)
+      spr.visible = false
+      place_kids(rec, 0.0)
+    end
+
+    def kid_child(k, src, pick)
+      if src == :old || src == :new
+        k.bitmap = pick[src == :old ? 0 : 1] unless pick.nil?
+      elsif !src.nil?
+        swap_child(k, src, "contains", 1)
+      end
+    end
+
+    def place_kids(rec, dt)
+      ox, oy = rec[1].box_origin(RGSS::Graphics.width, RGSS::Graphics.height)
+      rec[2].each do |k, pl|
+        pl.advance(dt) unless pl.done? && dt > 0
+        src = pl.take_child
+        kid_child(k, src, rec[3]) unless src.nil?
+        @atl_pick = rec[3]
+        apply_atl(k, pl)
+        @atl_pick = nil
+        k.x += ox.round
+        k.y += oy.round
+        k.opacity = (k.opacity * rec[1].alpha).round
+      end
+    end
+
+    # Every frame: the children play on; those of a sprite that is gone go.
+    def tick_kids
+      @atl_kids.dup.each do |rec|
+        if rec[0].disposed?
+          rec[2].each { |k, _| k.dispose }
+          @atl_kids.delete(rec)
+        else
+          place_kids(rec, Renpy::ATL::FRAME)
+        end
+      end
+    end
+
+    # ---- video (RGSS.video_*: FFmpeg in the desktop program, nil elsewhere)
+
+    # A Movie's bitmap, playing: [:movie] as Renpy.displayable_spec gives
+    # it. A file that cannot be played shows its still, or nothing.
+    def movie_bitmap(spec, w, h)
+      rec = open_movie(spec[1], spec[3]["size"])
+      if rec.nil?
+        $stderr.puts "[RENPY-MOVIE] #{spec[1]}: #{spec[2].nil? ? 'not drawn' : 'its still is shown'}"
+        return spec[2].nil? ? RGSS::Bitmap.new(1, 1) : build_image(spec[2], w, h)
+      end
+      rec[:loop] = spec[3]["loop"]
+      (@movies ||= []).push(rec)
+      rec[:bitmap]
+    end
+
+    # Opens game/file: { handle:, bitmap: (its first frame, at size, or the
+    # largest of its shape inside fit, or the video's own), rate: frames a
+    # tick, acc:, path: }; nil, logged, when there is no decoder or it cannot
+    # read the file. The decoder scales, so no sprite zoom is needed.
+    def open_movie(file, size = nil, fit = nil)
+      path = File.join(@project.dir, "game", file)
+      info = File.exist?(path) ? RGSS.video_open(path) : nil
+      if info.nil?
+        $stderr.puts "[RENPY-MOVIE] #{file}: #{File.exist?(path) ? 'no video decoder in this build, or not a video' : 'no such loose file'}"
+        return nil
+      end
+      handle, vw, vh, fps = info
+      vw, vh = size unless size.nil?
+      if !fit.nil? && vw > 0 && vh > 0
+        zoom = [fit[0].to_f / vw, fit[1].to_f / vh].min
+        vw = (vw * zoom).round
+        vh = (vh * zoom).round
+      end
+      bitmap = RGSS::Bitmap.new(vw < 1 ? 1 : vw, vh < 1 ? 1 : vh)
+      RGSS.video_frame(handle, bitmap)
+      $stderr.puts "[RENPY-MOVIE] #{file}: #{vw}x#{vh}, #{fps / 1000.0} frames a second"
+      { handle: handle, bitmap: bitmap, rate: fps / 1000.0 / Renpy::TRANSITION_FPS, acc: 0.0, path: path, file: file }
+    end
+
+    # The frames one tick is due; false once the video has ended.
+    def advance_movie(rec, loops)
+      rec[:acc] += rec[:rate]
+      # A stalled frame must not queue up a burst of decodes.
+      rec[:acc] = 4.0 if rec[:acc] > 4.0
+      while rec[:acc] >= 1.0
+        rec[:acc] -= 1.0
+        next if RGSS.video_frame(rec[:handle], rec[:bitmap])
+        return false unless loops && RGSS.video_rewind(rec[:handle]) && RGSS.video_frame(rec[:handle], rec[:bitmap])
+      end
+      true
+    end
+
+    # The sprite now showing a movie's bitmap owns it (note_widget).
+    def note_movie(spr)
+      return if @movies.nil?
+      @movies.each { |rec| rec[:spr] = spr if rec[:spr].nil? && spr.bitmap.equal?(rec[:bitmap]) }
+    end
+
+    # Every frame: each movie plays on, and one whose sprite is gone, shows
+    # another image or never got a sprite is closed.
+    def tick_movies
+      @movies.dup.each do |rec|
+        spr = rec[:spr]
+        rec[:idle] = spr.nil? ? rec[:idle].to_i + 1 : 0
+        if rec[:idle] > 1 || (!spr.nil? && (spr.disposed? || !spr.bitmap.equal?(rec[:bitmap])))
+          RGSS.video_close(rec[:handle])
+          rec[:bitmap].dispose
+          @movies.delete(rec)
+          $stderr.puts "[RENPY-MOVIE] #{rec[:file]}: closed"
+        elsif !rec[:done] && !advance_movie(rec, rec[:loop])
+          rec[:done] = true
+          $stderr.puts "[RENPY-MOVIE] #{rec[:file]}: ended on its last frame"
+        end
+      end
+    end
+
+    # renpy.movie_cutscene(filename, delay=None, loops=0): the video over
+    # the whole screen, its sound on the ME channel, until it ends, the
+    # delay passes or the player confirms. True while it waits.
+    def start_cutscene(args, scope)
+      pos, kw = Renpy.transition_args(args.join(", "))
+      file = Renpy::Expr.value(kw["filename"] || pos[0] || "None", scope)
+      loops = Renpy::Expr.value(kw["loops"] || pos[2] || "0", scope)
+      w = RGSS::Graphics.width
+      h = RGSS::Graphics.height
+      rec = file.is_a?(String) ? open_movie(file, nil, [w, h]) : nil
+      if rec.nil?
+        $stderr.puts "[RENPY-MOVIE] renpy.movie_cutscene(#{args.join(', ')}): skipped"
+        return false
+      end
+      plate = RGSS::Sprite.new
+      plate.bitmap = RGSS::Bitmap.new(w, h)
+      plate.bitmap.fill_rect(0, 0, w, h, RGSS::Color.new(0, 0, 0))
+      plate.z = TRANSITION_Z - 3
+      spr = RGSS::Sprite.new
+      spr.bitmap = rec[:bitmap]
+      spr.z = TRANSITION_Z - 2
+      spr.x = (w - rec[:bitmap].width) / 2
+      spr.y = (h - rec[:bitmap].height) / 2
+      rec[:plate] = plate
+      rec[:spr] = spr
+      rec[:loops] = loops.is_a?(Integer) ? loops : 0
+      rec[:sound] = movie_sound(rec[:path])
+      @cutscene = rec
+      run_pause((kw["delay"] || pos[1] || "None"), "movie #{file}", false, scope)
+      true
+    end
+
+    # The video's sound, playing on the ME channel; false without any.
+    def movie_sound(path)
+      dir = File.join(@project.dir, SAVE_DIR)
+      Dir.mkdir(dir) unless File.directory?(dir)
+      wav = File.join(dir, "movie.wav")
+      return false unless RGSS.video_audio(path, wav)
+      RGSS::Audio.me_play(wav, (Renpy.mixer_gain(@store, "music") * 100).round)
+      true
+    # StandardError: this mruby build defines no SystemCallError (CI).
+    rescue StandardError => e
+      $stderr.puts "[RENPY-MOVIE] sound not played: #{e.message}"
+      false
+    end
+
+    # The cutscene plays while its pause lasts; at its last frame the pause
+    # is given one more tick to end by itself (update_pause).
+    def tick_cutscene
+      rec = @cutscene
+      if @pausing
+        # loops: more passes after the first; below 0, for ever.
+        return if advance_movie(rec, rec[:loops] < 0)
+        if rec[:loops] > 0 && RGSS.video_rewind(rec[:handle])
+          rec[:loops] -= 1
+          return
+        end
+        @pause_left = 1
+        @pause_hard = false
+        return
+      end
+      RGSS.video_close(rec[:handle])
+      RGSS::Audio.me_stop if rec[:sound]
+      [rec[:spr], rec[:plate]].each do |s|
+        s.bitmap.dispose
+        s.dispose
+      end
+      @cutscene = nil
+      $stderr.puts "[RENPY-MOVIE] #{rec[:file]}: cutscene over"
+    end
+
+    def drop_kids(spr)
+      return if @atl_kids.nil?
+      @atl_kids.dup.each do |rec|
+        next unless rec[0].equal?(spr)
+        rec[2].each { |k, _| k.dispose }
+        @atl_kids.delete(rec)
+        spr.visible = true
+      end
     end
 
     # Frames are drawn once and kept, so a repeating animation only swaps
@@ -893,17 +1154,31 @@ class RenpyVN
       parts = []
       spec[1].each do |p|
         sub = p[0] == :choose ? layer_choice(p) : p
-        parts.push(build_image(sub, w, h)) unless sub.nil?
+        next if sub.nil?
+        at = sub[0] == :place ? sub[2] : {}
+        parts.push([build_image(sub, w, h), at])
       end
       bw = 1
       bh = 1
-      parts.each do |b|
+      parts.each do |b, _|
         bw = b.width if b.width > bw
         bh = b.height if b.height > bh
       end
+      # A Float position is a fraction of the largest layer; the image
+      # grows to hold a layer placed past that.
+      placed = parts.map do |b, at|
+        x = at["xpos"] || 0
+        y = at["ypos"] || 0
+        [b, (x.is_a?(Float) ? x * bw : x).round + (at["xoffset"] || 0).round,
+         (y.is_a?(Float) ? y * bh : y).round + (at["yoffset"] || 0).round]
+      end
+      placed.each do |b, x, y|
+        bw = x + b.width if x + b.width > bw
+        bh = y + b.height if y + b.height > bh
+      end
       out = RGSS::Bitmap.new(bw, bh)
-      parts.each do |b|
-        out.blt(0, 0, b, RGSS::Rect.new(0, 0, b.width, b.height))
+      placed.each do |b, x, y|
+        out.blt(x, y, b, RGSS::Rect.new(0, 0, b.width, b.height))
         b.dispose
       end
       out

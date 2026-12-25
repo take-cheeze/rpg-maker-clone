@@ -425,6 +425,7 @@ set(RPG_SOURCES
     src/log_console.cxx
     src/log_bridge.cxx
     src/window_title.cxx
+    src/ffmpeg_video.cxx
     src/error_dump.cxx)
 if(ANDROID)
   # SDLActivity (app/android) loads a JNI shared library, not a process it can
@@ -463,6 +464,34 @@ if(ANDROID)
 endif()
 target_include_directories(${PROJECT_NAME}
                            PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/3rd/inicpp)
+
+# Video playback (RGSS.video_*, src/ffmpeg_video.cxx) decodes through FFmpeg
+# where its libraries are installed: the desktop program only. Without them, as
+# in the browser and Android builds, a game's movies fall back to a still or a
+# log line. swr_alloc_set_opts2 needs libswresample 4.5 (FFmpeg 5.1).
+option(RPGMAKER_VIDEO "Decode video files with FFmpeg when it is installed" ON)
+if(RPGMAKER_VIDEO
+   AND NOT EMSCRIPTEN
+   AND NOT ANDROID)
+  find_package(PkgConfig QUIET)
+  if(PkgConfig_FOUND)
+    pkg_check_modules(
+      FFMPEG
+      IMPORTED_TARGET
+      libavformat
+      libavcodec
+      libavutil
+      libswscale
+      libswresample>=4.5)
+  endif()
+  if(TARGET PkgConfig::FFMPEG)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE RGSS_FFMPEG_VIDEO)
+    target_link_libraries(${PROJECT_NAME} PkgConfig::FFMPEG)
+    message(STATUS "Video playback: FFmpeg")
+  else()
+    message(STATUS "Video playback: off (FFmpeg not found)")
+  endif()
+endif()
 
 # Stamp the build into the binary so a crash report says which build produced it
 # (src/error_dump.cxx). Read at configure time, not build time: a report that

@@ -905,9 +905,14 @@
             }
           }
         }
+        var names = files.map(function (f) { return f.name.toLowerCase(); });
+        // NScripter: the script (0.txt, 00.txt or nscript.dat) at the root.
+        for (var s = 0; s < names.length; s++) {
+          var script = names[s].match(/(^|\/)(nscript\.dat|0?0\.txt)$/);
+          if (script) return files[s].name.slice(0, script.index + script[1].length);
+        }
         // RPG Tsukuru Dante98 II (dat_rpg/player.dat) and Dante98 (player.dat
         // beside mapchip.dat and palet.dat).
-        var names = files.map(function (f) { return f.name.toLowerCase(); });
         for (var k = 0; k < names.length; k++) {
           var player = names[k].match(/(^|\/)(dat_rpg\/)?player\.dat$/);
           if (!player) continue;
@@ -937,7 +942,7 @@
         var prefix = findRootPrefix(files);
         if (prefix === null) prefix = findTyranoPrefix(files);
         if (prefix === null) {
-          throw new Error('No RPG_RT.ldb, Game.ini, game.rmu2uproject, js/rpg_core.js, js/rmmz_core.js, Data/BasicData/Game.dat, game/*.rpy, tyrano/tyrano.js or PLAYER.DAT in the archive — is this an RPG Maker 2000/2003, XP/VX, U2U, MV/MZ, WOLF RPG Editor, Ren\'Py, TyranoScript or RPG Tsukuru Dante98 project?');
+          throw new Error('No RPG_RT.ldb, Game.ini, game.rmu2uproject, js/rpg_core.js, js/rmmz_core.js, Data/BasicData/Game.dat, game/*.rpy, 0.txt, nscript.dat, tyrano/tyrano.js or PLAYER.DAT in the archive — is this an RPG Maker 2000/2003, XP/VX, U2U, MV/MZ, WOLF RPG Editor, Ren\'Py, NScripter, TyranoScript or RPG Tsukuru Dante98 project?');
         }
         var FS = Module.FS;
         restoring = true;

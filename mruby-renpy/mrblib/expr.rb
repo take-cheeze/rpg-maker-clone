@@ -2982,6 +2982,7 @@ module Renpy
   # expression (nested brackets, strings), then !flags and :format.
   def self.interpolate(text, store, depth = 0)
     s = text.to_s
+    s = translate_string(s) if depth == 0
     return s unless s.include?("[")
     out = ""
     i = 0
@@ -3088,9 +3089,8 @@ module Renpy
     lead + interp_format(v, fmt)
   end
 
-  # The string flags; !t is the string itself, as only the default
-  # language runs.
   def self.interp_convert(str, flags, store, depth)
+    str = translate_string(str) if flags.include?("t")
     str = interpolate(str, store, depth + 1) if flags.include?("i") && depth < 8
     str = str.gsub("{", "{{") if flags.include?("q")
     str = str.upcase if flags.include?("u")

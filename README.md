@@ -869,6 +869,19 @@
    not. `ruby scripts/rpgu2u/testbed_check.rb path/to/Project` validates
    a project against the real format.
 
+### NScripter
+
+- An **NScripter** visual novel (a folder with `0.txt` .. `99.txt` or
+  `nscript.dat`) plays its script (`mruby-nscr`): text with click waits and
+  page breaks, `bg` / `ld` / `cl` / `print`, `select` / `selgosub` / `selnum`,
+  variables, arrays and aliases, `if` / `for` / `goto` / `gosub` / `defsub`,
+  music and sound, and pictures from `arc.sar` / `arc.nsa` (stored, LZSS and
+  SPB). Confirm or a click advances; holding Ctrl skips.
+- Not yet: sprites (`lsp`) and buttons, saves and the right-click menu, text
+  shown at a speed, `nscript.___` / `nscr_sec.dat` scripts, NBZ sound and
+  plugin DLLs. Every effect but the instant one is a cross-fade. A command
+  the engine does not know is logged once as `[NSCR] line N: ...` and skipped.
+
 ### Ren'Py
 
 - A **Ren'Py** visual-novel project (a folder with `game/**/*.rpy`) is
@@ -907,7 +920,8 @@
   generator or a `sorted`/`min`/`max`/`map`/`filter` key too, and work
   as values (`clicked = renpy.pause(2)` is True when the player ended it);
   `renpy.display_menu(items)` waits for a choice and returns its value
-  (`None` marks a caption; optional menu arguments are unsupported).
+  (`None` marks a caption; `screen=` names the screen that draws it and
+  other keywords are passed to that screen, as for `menu (screen="x"):`).
   Characters and transitions are values too, so a speaker or `with_=` held
   in a local works and `who(what, interact=False)` can be called;
   `Character(...)` works in Python, a say's speaker may be a variable
@@ -965,7 +979,13 @@
   `MultipleTransition`, time warps and transitions written as Python
   displayables (not ATL ones) animate it, also from `renpy.transition` /
   `renpy.with_statement`, `nvl show/hide <t>` and
-  `config.adv_nvl_transition`/`nvl_adv_transition`. Confirm skips; other
+  `config.adv_nvl_transition`/`nvl_adv_transition`. A transform taking
+  `old_widget` and `new_widget` runs as a transition for its `delay`, over
+  black. A `Dissolve` or `Fade` of the master layer alone (`with {"master":
+  dissolve}`, `renpy.transition(t, layer="master")`) leaves the say window
+  and the screens out, and `SubTransition(rect, t)` cuts one to its
+  rectangle; other layer and sub-transitions run on the whole screen.
+  Confirm skips; other
   transitions cut instantly.
 - `pause` / `renpy.pause()` wait for confirm, `pause N` for N seconds (confirm
   skips unless `hard`), also inside `python:` blocks; `window show/hide/auto`
@@ -1067,23 +1087,43 @@
 - Labels take parameters (`label greet(name, polite=True):`, bound for the
   call and restored at its return, also after a rollback or a load); `call`/`jump expression`, `call ... from`,
   menu captions, `menu name:` and local labels (`label .x:`, `jump .x`) work.
-  `translate` blocks for other languages are skipped. `image` takes colours /
+  Translations in `game/tl/<language>` apply once a language is chosen
+  (`Language()`, `renpy.change_language()`, `config.language`,
+  `config.default_language`; kept in `save/persistent`): `translate x
+  strings`, dialogue blocks (matched by Ren'Py's identifiers; a line whose
+  identifier differs stays untranslated), `translate x python`, `translate x
+  style`, `__()` and `[v!t]`. The line on screen is said again in the new
+  language. `image` takes colours /
   `Solid`, `Composite`, `Transform` (zoom, alpha, align, crop, rotate),
   `im.Scale` and `im.Flip`, `image x:` frame animations and `layeredimage`
-  (`always`, groups, `default`, `auto`, `if_*`/`when`, `if` layers; layer
-  properties are logged, not applied); `Character(image=)` shows its `side`
+  (`always`, groups, `default`, `auto`, `if_*`/`when`, `if` layers; a layer's
+  `pos`/`xpos`/`ypos`, offsets, `zoom`/`xzoom`/`yzoom` and `alpha` apply, its
+  other properties are logged); `Character(image=)` shows its `side`
   image. Say attributes (`e happy "..."`, `e @ sad "..."`, `-attr`) and `show`
   swap a shown image's attributes as Ren'Py does, and a say takes `with`.
   A say's attributes on a hidden tag pick its side image and the next `show`;
   an ambiguous `show` is logged and skipped.
   `transform t(x=0.5):` takes arguments (`at t(0.2)`); ATL also sets `rotate`
   (adding to a rotated image's own; `rotate_pad`, `transform_anchor`),
-  `xoffset`/`yoffset` and `crop`.
+  `xoffset`/`yoffset`/`offset`, `crop` and `xzoom`/`yzoom` (a negative one
+  flips the image); `time` waits on the block's clock. `around`, `angle`,
+  `radius` and `alignaround` place by polar coordinates, `function` calls a
+  Python function with the transform, and `contains` blocks draw as children
+  of their own (the parent's position and alpha apply to them, its zoom and
+  rotation do not).
   `show layer master at t` and `camera at t` (or an ATL block) move, zoom,
   turn and fade the background and sprites, `show layer screens` the drawn
   screens (pointer hits stay put); they are kept in saves and rollback.
   Other layers are logged.
-  `Movie` is logged, not drawn.
+  The desktop program built with FFmpeg plays video: a `Movie(play=...)`
+  image (looping unless `loop=False`, at `size=` or its own size, silent) and
+  `renpy.movie_cutscene(file, delay, loops)`, full screen with its sound,
+  ended by confirm. The file must be loose under `game/`; `mask=` and
+  `channel=` are not read. Every other build, and a file that does not
+  decode, shows the Movie's `image` or `start_image`, or logs it. A shown
+  displayable object (`show
+  expression Widget()`) comes back from a save or rollback with its
+  attributes.
 
 ### RPG Tsukuru Dante98 / Dante98 II (PC-9801)
 

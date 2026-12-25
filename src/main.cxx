@@ -24,6 +24,7 @@
 #include "app/games.h"
 #include "default_font.hxx"
 #include "error_dump.hxx"
+#include "ffmpeg_video.hxx"
 #include "iterm.hxx"
 #include "log_bridge.hxx"
 #include "log_console.hxx"
@@ -304,6 +305,13 @@ DEFINE_bool(
     "pick the second menu entry, and log the branch it runs as "
     "[RENPY-CHOICE-PLAY] (implies --renpy_start to reach the script). Used "
     "to exercise menu dispatch headlessly in CI");
+DEFINE_bool(
+    nscr_auto_test,
+    false,
+    "For NScripter: answer every click wait at once and pick the first entry "
+    "of every choice, so a headless run plays the script through "
+    "([NSCR-TEXT]/[NSCR-PICK]/[NSCR-END]). Used to exercise the interpreter "
+    "in CI");
 DEFINE_bool(
     renpy_continue_test,
     false,
@@ -959,6 +967,7 @@ extern "C" void rpg_maker_init_wolf_gem(mrb_state* M);
 extern "C" void rpg_maker_init_rpgu2u_gem(mrb_state* M);
 extern "C" void rpg_maker_init_mvjs_gem(mrb_state* M);
 extern "C" void rpg_maker_init_renpy_gem(mrb_state* M);
+extern "C" void rpg_maker_init_nscr_gem(mrb_state* M);
 extern "C" void rpg_maker_init_dante98_gem(mrb_state* M);
 
 // Which RPG Maker generation a game directory holds, decided by the same
@@ -977,6 +986,7 @@ enum class GameKind {
   kWolf,
   kRpgU2u,
   kRenpy,
+  kNscr,
   kTyrano,
   kDante98
 };
@@ -1014,6 +1024,23 @@ bool is_tyrano_game(const fs::path& game_dir) {
          fs::exists(game_dir / "index.html");
 }
 
+// An NScripter game: its script at the root, as text or as nscript.dat, under
+// any letter case. Mirrors NScr::Script.source_paths (mruby-nscr).
+bool is_nscr_game(const fs::path& game_dir) {
+  std::error_code ec;
+  for (fs::directory_iterator it(game_dir, ec), end; !ec && it != end;
+       it.increment(ec)) {
+    std::string name = it->path().filename().string();
+    std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) {
+      return static_cast<char>(std::tolower(c));
+    });
+    if ((name == "nscript.dat" || name == "0.txt" || name == "00.txt") &&
+        it->is_regular_file(ec))
+      return true;
+  }
+  return false;
+}
+
 GameKind detect_game_kind(const fs::path& game_dir) {
   if (fs::exists(game_dir / "RPG_RT.ldb"))
     return GameKind::kRpg2k;
@@ -1035,6 +1062,8 @@ GameKind detect_game_kind(const fs::path& game_dir) {
     return GameKind::kRpgU2u;
   if (is_renpy_game(game_dir))
     return GameKind::kRenpy;
+  if (is_nscr_game(game_dir))
+    return GameKind::kNscr;
   if (app::detectGame(game_dir.string()) != core::EngineKind::None)
     return GameKind::kDante98;
   return GameKind::kUnknown;
@@ -1072,6 +1101,11 @@ mrb_value protect_body_mvjs(mrb_state* M, void*) {
 }
 mrb_value protect_body_renpy(mrb_state* M, void*) {
   rpg_maker_init_renpy_gem(M);
+  return mrb_nil_value();
+}
+
+mrb_value protect_body_nscr(mrb_state* M, void*) {
+  rpg_maker_init_nscr_gem(M);
   return mrb_nil_value();
 }
 
@@ -1121,6 +1155,9 @@ void init_maker_gem(mrb_state* M, GameKind kind) {
       break;
     case GameKind::kRenpy:
       protect_gem_init(M, protect_body_renpy);
+      break;
+    case GameKind::kNscr:
+      protect_gem_init(M, protect_body_nscr);
       break;
     case GameKind::kDante98:
       protect_gem_init(M, protect_body_dante98);
@@ -1302,6 +1339,12 @@ static int rpg_start_game_impl(void) {
       game_obj = mrb_obj_new(M, mrb_class_get(M, "RenpyVN"), 1, &em_args);
       em_size_to_project(M, "RenpyVN");
       break;
+    case GameKind::kNscr:
+      // NScripter: the screen size comes from the script's first line.
+      error_dump_set_context("project", "NScripter (0.txt / nscript.dat)");
+      game_obj = mrb_obj_new(M, mrb_class_get(M, "NScripter"), 1, &em_args);
+      em_size_to_project(M, "NScripter");
+      break;
     case GameKind::kDante98:
       error_dump_set_context("project", "RPG Tsukuru Dante98 / Dante98 II");
       if (em_set_resolution)
@@ -1315,7 +1358,8 @@ static int rpg_start_game_impl(void) {
              "(js/rpg_core.js + data/System.json), RPG Maker MZ "
              "(js/rmmz_core.js + data/System.json), WOLF RPG Editor "
              "(Data/BasicData/Game.dat), RPG Maker U2U "
-             "(game.rmu2uproject), Ren'Py (game/*.rpy), TyranoScript "
+             "(game.rmu2uproject), Ren'Py (game/*.rpy), NScripter (0.txt / "
+             "nscript.dat), TyranoScript "
              "(tyrano/tyrano.js + index.html) or RPG Tsukuru Dante98 "
              "(PLAYER.DAT) project found under /game";
       return 1;
@@ -1469,6 +1513,7 @@ static void disable_non_test_play_flags() {
   reset_bool(FLAGS_renpy_start, "renpy_start");
   reset_bool(FLAGS_renpy_choice_test, "renpy_choice_test");
   reset_bool(FLAGS_renpy_continue_test, "renpy_continue_test");
+  reset_bool(FLAGS_nscr_auto_test, "nscr_auto_test");
   reset_bool(FLAGS_mv_new_game, "mv_new_game");
   reset_int(FLAGS_mv_battle_test, "mv_battle_test");
   reset_bool(FLAGS_mv_move_test, "mv_move_test");
@@ -1867,6 +1912,9 @@ int main(int argc, char** argv) {
   // subsystem itself, so this works under the terminal backends too).
   rgss_audio_init();
 
+  // The video decoder behind RGSS.video_* (a no-op without FFmpeg).
+  ffmpeg_video_install();
+
   // Zundamon message-window narration, opt-in: loading the VOICEVOX CORE
   // stack costs real disk IO and an ONNX Runtime session, so it only happens
   // when actually asked for. Needs rgss_audio_init above to have opened the
@@ -2088,6 +2136,9 @@ int main(int argc, char** argv) {
                 mrb_intern_lit(M, "RENPY_CONTINUE_TEST"),
                 mrb_bool_value(FLAGS_renpy_continue_test));
   mrb_const_set(M, mrb_obj_value(M->object_class),
+                mrb_intern_lit(M, "NSCR_AUTO_TEST"),
+                mrb_bool_value(FLAGS_nscr_auto_test));
+  mrb_const_set(M, mrb_obj_value(M->object_class),
                 mrb_intern_lit(M, "MV_NEW_GAME"),
                 mrb_bool_value(FLAGS_mv_new_game));
   mrb_const_set(M, mrb_obj_value(M->object_class),
@@ -2303,6 +2354,10 @@ int main(int argc, char** argv) {
       error_dump_set_context("project", "Ren'Py (game/*.rpy)");
       game_obj = mrb_obj_new(M, mrb_class_get(M, "RenpyVN"), 1, &args);
       break;
+    case GameKind::kNscr:
+      error_dump_set_context("project", "NScripter (0.txt / nscript.dat)");
+      game_obj = mrb_obj_new(M, mrb_class_get(M, "NScripter"), 1, &args);
+      break;
     case GameKind::kDante98:
       error_dump_set_context("project", "RPG Tsukuru Dante98 / Dante98 II");
       game_obj = mrb_obj_new(M, mrb_class_get(M, "Dante98"), 1, &args);
@@ -2323,7 +2378,8 @@ int main(int argc, char** argv) {
   // size coming from game/options.rpy instead, and Tyrano with
   // data/system/Config.tjs.
   if ((kind == GameKind::kWolf || kind == GameKind::kRpgU2u ||
-       kind == GameKind::kRenpy || kind == GameKind::kTyrano) &&
+       kind == GameKind::kRenpy || kind == GameKind::kNscr ||
+       kind == GameKind::kTyrano) &&
       size_flags_default && display) {
     RClass* graphics =
         mrb_module_get_under(M, mrb_module_get(M, "RGSS"), "Graphics");
@@ -2336,6 +2392,7 @@ int main(int argc, char** argv) {
       LOG(INFO) << (kind == GameKind::kWolf     ? "WolfRPG"
                     : kind == GameKind::kRpgU2u ? "RPGU2U"
                     : kind == GameKind::kTyrano ? "Tyrano"
+                    : kind == GameKind::kNscr   ? "NScripter"
                                                 : "RenpyVN")
                 << ": display sized to " << w << "x" << h;
     }

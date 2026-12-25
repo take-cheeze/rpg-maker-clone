@@ -898,6 +898,8 @@ module Renpy
         return nil if layer.nil?
         spec = v[layer].nil? ? { kind: "none" } : transition_value(v[layer], src, defs, store)
         return spec if spec.nil?
+        # Dissolve and Fade of the master layer run under the screens (run_transition).
+        return spec.merge(layer: "master") if layer == "master" && %w[dissolve fade none].include?(spec[:kind])
         return spec.merge(approx: "layer transitions: the #{layer} layer's runs on the whole screen")
       end
       return nil unless Python.callable?(v)
@@ -1796,12 +1798,15 @@ class RenpyVN
     # its clock starts, and what it asked for while build_image rendered it
     # counts from now.
     def note_widget(tag, spec, spr)
+      note_movie(spr)
       @widgets ||= {}
       @widgets.delete(tag)
       wait = Renpy::PyLib.take_redraw
       timeout = Renpy::PyLib.take_timeout
       return unless spec[0] == :python
       $stderr.puts "[RENPY-PY] #{tag} shows a #{widget_name(spec[1])} #{spr.bitmap.width}x#{spr.bitmap.height}"
+      # In the store, so saves and rollback keep the object (restored_image).
+      (@store["_shown_widgets"] ||= {})[tag.inspect] = spec[1] if spec[1].is_a?(Renpy::PyInstance)
       return unless Renpy::PyLib.live?(spec[1])
       @widgets[tag] = { obj: spec[1], spr: spr, st: 0.0, due: wait, timeout: timeout, screen: tag == :bg,
                         events: Renpy::PyLib.takes_events?(spec[1]) }

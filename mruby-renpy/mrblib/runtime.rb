@@ -386,6 +386,7 @@ class RenpyVN
       @screens_shown = {}
       init_controls
       init_store
+      init_language
       apply_say_screen
       restore_state(state) unless state.nil?
       advance
@@ -396,6 +397,9 @@ class RenpyVN
       @atl.each do |tag, player|
         apply_atl(@shown[tag], player.advance(Renpy::ATL::FRAME)) unless player.done?
       end
+      tick_kids unless @atl_kids.nil? || @atl_kids.empty?
+      tick_movies unless @movies.nil? || @movies.empty?
+      tick_cutscene unless @cutscene.nil?
       tick_hiding unless @hiding.nil? || @hiding.empty?
       tick_widgets unless @widgets.nil? || @widgets.empty?
       tick_anims
@@ -686,8 +690,10 @@ class RenpyVN
     # The name a line shows: see Renpy::PyRef.live_name.
     def live_speaker(ch)
       name = ch[:name]
-      return ch unless name.is_a?(String) && (ch[:dynamic] || name.include?("["))
-      ch.merge(name: Renpy::PyRef.live_name(name, ch[:dynamic], @store))
+      return ch unless name.is_a?(String)
+      return ch.merge(name: Renpy::PyRef.live_name(name, ch[:dynamic], @store)) if ch[:dynamic] || name.include?("[")
+      shown = Renpy.translate_string(name)
+      shown == name ? ch : ch.merge(name: shown)
     end
 
     # `extend` re-shows the previous line with the new text appended, by
@@ -1024,10 +1030,18 @@ class RenpyVN
       @call_stack = state["call"]
       loaded = {}
       restore_scopes(state["scope"] || [], loaded)
+      # Before the images: one drawn from the store (a displayable object, a
+      # layer's condition) reads the saved values.
+      memo = {}
+      state["vars"].each do |name, repr|
+        @store[name] = state["live"] ? Renpy::Python.snapshot(repr, memo, @store) : Renpy::Expr.load(repr, @store, loaded)
+        @constants.delete(name)
+      end
       unless state["bg"].nil?
         begin
-          @bg.bitmap = load_rel(state["bg"])
+          @bg.bitmap, spec = restored_image(:bg, state["bg"])
           @bg_rel = state["bg"]
+          note_widget(:bg, spec, @bg) unless spec.nil?
         rescue StandardError => e
           $stderr.puts "[RENPY] restore bg failed: #{e.class}"
         end
@@ -1038,10 +1052,10 @@ class RenpyVN
         begin
           spr = RGSS::Sprite.new(@viewport)
           spr.z = 10 + @shown.size
-          spr.bitmap = load_rel(rel)
+          spr.bitmap, spec = restored_image(tag, rel)
           @shown[tag] = spr
           @shown_rel[tag] = rel
-          restore_turned(tag, rel, spr)
+          spec.nil? ? restore_turned(tag, rel, spr) : note_widget(tag, spec, spr)
           t = at[tag] || "default"
           # An ATL transform restarts from its first step.
           unless transform_known?(t)
@@ -1053,12 +1067,6 @@ class RenpyVN
         rescue StandardError => e
           $stderr.puts "[RENPY] restore sprite #{tag} failed: #{e.class}"
         end
-      end
-      # A rollback snapshot ("live") holds copied values, a slot dump text.
-      memo = {}
-      state["vars"].each do |name, repr|
-        @store[name] = state["live"] ? Renpy::Python.snapshot(repr, memo, @store) : Renpy::Expr.load(repr, @store, loaded)
-        @constants.delete(name)
       end
       restore_audio(state)
       restore_layers(state["layers"] || [])
@@ -1258,6 +1266,15 @@ class RenpyVN
       end
       return lambda { python_jump(text[11, text.size - 12], scope) } if text.match?(/\Arenpy\.jump\(.*\)\z/m)
       return lambda { python_call(Renpy.split_args(text[11, text.size - 12]), scope) } if text.match?(/\Arenpy\.call\(.*\)\z/m)
+      if (m = text.match(/\Arenpy\.movie_cutscene\((.*)\)\z/m))
+        return lambda { start_cutscene(Renpy.split_args(m[1]), scope) }
+      end
+      if (m = text.match(/\Arenpy\.change_language\((.*)\)\z/m))
+        return lambda do
+          set_language(Renpy.language_arg(Renpy.split_args(m[1]), scope))
+          false
+        end
+      end
       screen = python_screen_hook(text, scope)
       return screen unless screen.nil?
       act = Renpy.menu_action_call(text)
@@ -1269,7 +1286,7 @@ class RenpyVN
         end
       end
       call = Renpy.transition_call(text)
-      return lambda { run_transition_call([call[0], scoped_transition(call[1], scope)]) } unless call.nil?
+      return lambda { run_transition_call([call[0], scoped_transition(call[1], scope), call[2]]) } unless call.nil?
       if (m = text.match(/\A_?preferences\.set_(?:volume|mixer)\((.*)\)\z/m))
         return lambda do
           run_pref_volume_call(m[1], scope)
@@ -1287,8 +1304,11 @@ class RenpyVN
     end
 
     def python_display_menu(args, scope)
-      raise Renpy::ExprError, "renpy.display_menu expects items only" unless args.size == 1
-      items = Renpy::Expr.value(args[0].sub(/\Aitems\s*=(?!=)\s*/, ""), scope)
+      pos, kw = Renpy.transition_args(args.join(", "))
+      src = kw.delete("items") || pos.shift
+      raise Renpy::ExprError, "renpy.display_menu needs items" if src.nil? || !pos.empty?
+      items = Renpy::Expr.value(src, scope)
+      opts = menu_options(kw, scope)
       unless items.is_a?(Array) && items.all? { |it| it.is_a?(Array) && it.size == 2 && it[0].is_a?(String) }
         raise Renpy::ExprError, "renpy.display_menu needs (text, value) pairs"
       end
@@ -1303,8 +1323,27 @@ class RenpyVN
         show_say(speaker_of(nil), captions.join("\n"))
         @waiting = false
       end
-      show_choices(rows)
+      show_choices(rows, opts)
       true
+    end
+
+    # A menu's keyword arguments, {name => source}: [nvl?, screen, {name =>
+    # value}], the last handed to the screen as Ren'Py does.
+    def menu_options(kw, scope)
+      nvl = @project.defines["menu"].to_s.strip == "nvl_menu"
+      screen = "choice"
+      extra = {}
+      kw.each do |k, src|
+        v = Renpy::Expr.value(src, scope)
+        case k
+        when "nvl" then nvl = Renpy::Expr.truthy?(v)
+        when "screen" then screen = v.to_s
+        when "type" then nil
+        when "interact" then $stderr.puts "[RENPY-MENU] interact=False: not applied; the menu waits" unless Renpy::Expr.truthy?(v)
+        else extra[k] = v
+        end
+      end
+      [nvl, screen, extra]
     end
 
     # renpy.say(who, what, interact=, with_=): who and with_ read against
@@ -1546,25 +1585,27 @@ class RenpyVN
     end
 
     # nvl: an NVL menu, its rows on the NVL page (nvl_choices_window).
-    def show_choices(rows, nvl = false)
+    # opts: see menu_options.
+    def show_choices(rows, opts)
+      nvl = opts[0]
       @choice_rows = rows
       @choice_nvl = nvl
       @choice_index = 0
       w = RGSS::Graphics.width
       # The game's choice screen draws the rows when it can (screen.rb);
       # the index and picks stay this window's either way.
-      @choice_view = nvl ? nil : choice_screen_view(rows)
+      @choice_view = nvl ? nil : choice_screen_view(rows, opts[1], opts[2])
       @choices_win = @choice_view || (nvl ? nvl_choices_window(rows.size) : RenpyVN.text_window(w / 2 - 200, 120, 400, rows.size * row_h + 40))
       refresh_choices
       $stderr.puts "[RENPY-CHOICE] #{rows.size} options"
       $stderr.puts "[RENPY-MENU] choices wait for the caption to type out" if revealing?
     end
 
-    # `menu (nvl=True):`, or every menu under `define menu = nvl_menu`.
-    def nvl_menu?(s)
-      args = s.who.to_s
-      $stderr.puts "[RENPY-MENU] arguments (#{args}): only nvl= is read" unless args.empty? || args.match?(/\Anvl=True\z/)
-      args.match?(/\bnvl=True\b/) || @project.defines["menu"].to_s.strip == "nvl_menu"
+    # `menu (nvl=True, screen="pick", tone=1):` as menu_options reads it.
+    def statement_menu_options(s)
+      pos, kw = Renpy.transition_args(s.who.to_s)
+      $stderr.puts "[RENPY-MENU] positional arguments (#{pos.join(', ')}): not passed to the screen" unless pos.empty?
+      menu_options(kw, @store)
     end
 
     # The rows sit under the page's last line, the window frame hidden so
@@ -1640,8 +1681,24 @@ class RenpyVN
           break
         end
         s = @stmts[@pc]
+        tl_id = s.tl.nil? ? nil : s.tl[0]
+        unless s.tl.nil? || @tl_map.nil?
+          # A translation of the group starting here: one say stands in for
+          # it; a longer block is called and returns past the group.
+          t = @tl_map[s.tl[0]]
+          if t.is_a?(Integer)
+            @call_stack.push(next_pc(@pc + s.tl[1] - 1))
+            @call_scopes.push({})
+            @pc = t
+            next
+          elsif !t.nil?
+            @pc += s.tl[1] - 1
+            s = t
+          end
+        end
         case s.kind
         when :say
+          @said = [@pc, tl_id || group_tl(@pc)]
           text = Renpy.interpolate(s.text, @store)
           waits = true
           if s.who == "extend"
@@ -1660,9 +1717,9 @@ class RenpyVN
           else
             @menu_end = after
             record_interaction(nil, nil)
-            nvl = nvl_menu?(s)
-            show_caption(@pc, nvl)
-            show_choices(rows, nvl)
+            opts = statement_menu_options(s)
+            show_caption(@pc, opts[0])
+            show_choices(rows, opts)
             return
           end
         when :choice
@@ -1811,7 +1868,7 @@ class RenpyVN
     # Dissolve(1.0)) resolves through its right-hand side.
     def transition_for(text)
       src = text.to_s.strip
-      Renpy.transition_spec(src, @project.defines) || python_transition(src)
+      Renpy.transition_spec(src, @project.defines) || atl_transition(src) || python_transition(src)
     end
 
     def blend?(text)
@@ -1860,6 +1917,11 @@ class RenpyVN
       @trans_old = nil
       @trans_made = nil
       dissolve = !spec.nil? && spec[:kind] == "dissolve"
+      # A Dissolve or Fade of the master layer alone ({"master": t},
+      # renpy.transition(t, layer="master")): its stills sit in the image
+      # viewport, under the say window and the screens, which cut at once.
+      master = !spec.nil? && (spec[:layer] || @trans_layer) == "master"
+      @trans_layer = nil
       total = spec.nil? ? 0 : Renpy.transition_total(spec)
       $stderr.puts "[RENPY-WITH] #{name}: #{spec[:approx]}" if !spec.nil? && spec.key?(:approx)
       if total <= 0
@@ -1879,7 +1941,7 @@ class RenpyVN
         $stderr.puts "[RENPY-WITH] #{name}: no screen snapshot on this backend; instant cut"
         return false
       end
-      top = RGSS::Sprite.new
+      top = master ? RGSS::Sprite.new(@viewport) : RGSS::Sprite.new
       top.bitmap = old
       top.z = TRANSITION_Z
       plate = nil
@@ -1889,14 +1951,22 @@ class RenpyVN
         b = RGSS::Bitmap.new(w, h)
         b.fill_rect(0, 0, w, h, parse_color(spec[:color]))
         cover_with(b, spec[:widget]) unless spec[:widget].nil?
-        plate = RGSS::Sprite.new
+        plate = master ? RGSS::Sprite.new(@viewport) : RGSS::Sprite.new
         plate.bitmap = b
         plate.z = TRANSITION_Z + 1
+      end
+      unless spec[:rect].nil?
+        x, y, rw, rh = spec[:rect]
+        [top, plate].compact.each do |spr|
+          spr.x = x
+          spr.y = y
+          spr.src_rect = RGSS::Rect.new(x, y, rw, rh)
+        end
       end
       @trans = { spec: spec, frame: 0, total: total, top: top, plate: plate }
       draw_transition
       how = dissolve ? total.to_s : "#{spec[:out]}+#{spec[:hold]}+#{spec[:in]}"
-      $stderr.puts "[RENPY-WITH] #{spec[:kind]} #{how} frames#{name == spec[:kind] ? '' : " (#{name})"}"
+      $stderr.puts "[RENPY-WITH] #{spec[:kind]} #{how} frames#{name == spec[:kind] ? '' : " (#{name})"}#{master ? ' on the master layer' : ''}"
       true
     end
 
@@ -2073,6 +2143,7 @@ class RenpyVN
       while j < @stmts.size && @stmts[j].indent > @stmts[menu_idx].indent && @stmts[j].kind != :choice
         s = @stmts[j]
         if s.kind == :say && @owner[j] == menu_idx
+          s = translated_say(s)
           ch = speaker_of(s.who)
           ch = ch.merge(kind: "nvl") if nvl && ch[:kind] == "adv"
           show_say(ch, Renpy.interpolate(s.text, @store))
@@ -2146,6 +2217,20 @@ class RenpyVN
       nil
     end
 
+    # A saved image's [bitmap, spec]; spec only for a displayable object,
+    # which is the one the save kept under its tag (note_widget), with its
+    # attributes, when the image still makes one of that class.
+    def restored_image(tag, rel)
+      spec = rel.start_with?("image:") ? Renpy.image_spec(@project, rel[6..]) : nil
+      return [load_rel(rel), nil] if spec.nil? || spec[0] != :python
+      kept = (@store["_shown_widgets"] || {})[tag.inspect]
+      if kept.is_a?(Renpy::PyInstance) && spec[1].is_a?(Renpy::PyInstance) && kept.cls.name == spec[1].cls.name
+        spec = [:python, kept]
+        $stderr.puts "[RENPY-RESTORE] #{tag}: the #{kept.cls.name} it showed, as saved"
+      end
+      [build_image(spec, RGSS::Graphics.width, RGSS::Graphics.height), spec]
+    end
+
     def load_rel(rel)
       return RGSS::Bitmap.new(File.join(@project.dir, rel)) unless rel.start_with?("image:")
       got = image_bitmap(rel[6..], "restore")
@@ -2177,8 +2262,10 @@ class RenpyVN
         flip_image(build_image(spec[1], w, h), spec[2], spec[3])
       when :layers
         build_layers(spec, w, h)
-      when :atl
-        build_image(spec[3], w, h)
+      when :atl, :place
+        build_image(spec[0] == :atl ? spec[3] : spec[1], w, h)
+      when :movie
+        movie_bitmap(spec, w, h)
       when :python
         widget_bitmap(spec[1], w, h)
       when :pattern
@@ -2372,6 +2459,7 @@ class RenpyVN
       w = RGSS::Graphics.width
       h = RGSS::Graphics.height
       @atl.delete(tag)
+      drop_kids(spr)
       unless Renpy::TRANSFORMS.key?(t)
         instrs = transform_instrs(t)
         label = t.include?(":") ? "#{tag} (show block)" : "#{tag} #{t}"
@@ -2394,12 +2482,13 @@ class RenpyVN
     end
 
     def apply_atl(spr, player)
-      x, y, opacity, zoom = player.sprite
+      x, y, opacity = player.sprite
       spr.x = x
       spr.y = y
       spr.opacity = opacity
-      spr.zoom_x = zoom
-      spr.zoom_y = zoom
+      spr.zoom_x = player.zoom_x
+      spr.zoom_y = player.zoom_y
+      spr.mirror = player.mirror?
       apply_atl_extra(spr, player)
     end
 

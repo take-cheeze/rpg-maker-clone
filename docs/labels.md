@@ -12,7 +12,7 @@ to GitHub (see [Syncing](#syncing) below).
 
 | Group | Meaning | Values |
 | --- | --- | --- |
-| `engine:` | The RPG Maker edition whose games or runtime behaviour is at stake | `rpg2k`, `rpg2k3`, `xp`, `vx`, `vxace`, `mv`, `mz`, `wolf`, `rpgu2u`, `renpy`, `dante98` |
+| `engine:` | The RPG Maker edition whose games or runtime behaviour is at stake | `rpg2k`, `rpg2k3`, `xp`, `vx`, `vxace`, `mv`, `mz`, `wolf`, `rpgu2u`, `renpy`, `nscr`, `dante98` |
 | `platform:` | The build target it is specific to | `wasm`, `terminal`, `linux`, `windows`, `psp`, `wio`, `maix`, `m5stack`, `cardputer`, `other` |
 | `component:` | The part of the engine it lives in | `graphics`, `audio`, `input`, `runtime-mruby`, `runtime-js`, `data`, `save`, `events`, `scenes`, `battle`, `build`, `ci`, `docs`, `tooling` |
 | `type:` | The kind of work | `bug`, `feature`, `parity`, `refactor`, `chore`, `question` |
@@ -45,37 +45,18 @@ Some choices worth knowing:
 
 ## How labels get applied
 
-**Pull requests** are labelled from their changed paths by
-[`actions/labeler`](../.github/workflows/labeler.yml), using the rules in
-[`.github/labeler.yml`](../.github/labeler.yml). The rules only cover paths
-whose engine / platform / component is unambiguous; the big mixed files
-(`mruby-rpg2k/mrblib/game.rb` holds the chipset, the message window, the battle
-*and* the weather) get none, so add those by hand. Labelling never removes
-anything (`sync-labels: false`), so a hand-added label survives the next push.
+By hand. Issue forms ([`.github/ISSUE_TEMPLATE`](../.github/ISSUE_TEMPLATE))
+set their `type:` label themselves; the Engine / Platform / Component pickers
+are text in the issue body for whoever triages it. The one automatic label is
+`auto-merge`, kept on pull requests that have auto-merge enabled by
+[`.github/workflows/auto-merge-label.yml`](../.github/workflows/auto-merge-label.yml).
 
-The workflow runs on `pull_request`, so a pull request is labelled by the
-rules on its own branch. Pull requests from forks get a read-only token and
-are not labelled automatically; label them by hand.
-
-**Issues** opened through a form
-([`.github/ISSUE_TEMPLATE`](../.github/ISSUE_TEMPLATE)) carry their `type:`
-label from the form itself, and their Engine / Platform / Component pickers are
-mapped to labels by
-[`scripts/issue_form_labels.rb`](../scripts/issue_form_labels.rb), run by
-[`.github/workflows/issue-labels.yml`](../.github/workflows/issue-labels.yml)
-on open and on edit. Blank issues stay enabled; they just arrive unlabelled.
-
-Everything the two automations can apply is checked against the definitions by
-`scripts/label_config_check.rb`, which runs from pre-commit (and so in CI):
+`scripts/label_config_check.rb` runs from pre-commit (and so in CI) and fails
+on a malformed definition or an issue form whose default label does not exist:
 
 ```bash
 ruby scripts/label_config_check.rb
 ```
-
-It fails on a label that no longer exists, an issue-form option nobody mapped,
-a dropdown option containing a comma (the answer line is comma separated and
-could not be split), a bad colour, and a labeler rule with no globs. It also
-runs a handful of cases through the issue-body parser.
 
 ## Syncing
 
@@ -100,9 +81,6 @@ label added by hand in the issue tracker is not swept away by the next edit.
 
 1. Add it to `.github/labels.yml` — group prefix, six-digit colour matching the
    rest of its group, and a description that says when to use it.
-2. If it can be inferred from changed paths, add a rule to
-   `.github/labeler.yml`.
-3. If a reporter should be able to pick it, add the option to the issue forms
-   and map it in `scripts/issue_form_labels.rb`.
-4. `ruby scripts/label_config_check.rb`, then open the pull request. The label
+2. If a reporter should be able to pick it, add the option to the issue forms.
+3. `ruby scripts/label_config_check.rb`, then open the pull request. The label
    appears on GitHub when it merges.

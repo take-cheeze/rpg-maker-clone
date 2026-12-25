@@ -384,7 +384,7 @@ module Renpy
     m = text.to_s.strip.match(/\Arenpy\.(with_statement|transition)\((.*)\)\z/m)
     return nil if m.nil?
     pos, kw = transition_args(m[2])
-    [m[1], pos[0] || kw["trans"] || "None"]
+    [m[1], pos[0] || kw["trans"] || "None", literal_of(pos[1] || kw["layer"] || "None")]
   end
 
   # Where an image of size w x h sits off the screen edge `dir`, keeping
@@ -586,6 +586,17 @@ class RenpyVN
         t[:new] = still(cur, z + 1)
       when "swing", "widget"
         start_painted(t, spec, old, cur)
+      when "atl"
+        # One of the two screens, as the transform's child, over black.
+        w = RGSS::Graphics.width
+        h = RGSS::Graphics.height
+        black = RGSS::Bitmap.new(w, h)
+        black.fill_rect(0, 0, w, h, RGSS::Color.new(0, 0, 0))
+        t[:bmps].push(black)
+        t[:old] = still(black, z)
+        t[:new] = still(cur, z + 1)
+        t[:src] = [old, cur]
+        t[:atl] = Renpy::ATL.new(spec[:instrs], "transition #{spec[:name]}", w, h, w, h)
       when "pixellate"
         work = RGSS::Bitmap.new(RGSS::Graphics.width, RGSS::Graphics.height)
         t[:bmps].push(work)
@@ -632,9 +643,43 @@ class RenpyVN
       t[:old] = still(work, TRANSITION_Z)
     end
 
+    # A transform that takes old_widget and new_widget is a transition
+    # (`with spin`, `with spin(2.0)`): its `delay` is how long it runs, and
+    # the two names as statements pick the screen it transforms.
+    def atl_transition(src)
+      m = src.match(/\A([A-Za-z_]\w*)\s*(?:\((.*)\))?\z/m)
+      instrs = m.nil? ? nil : @project.transforms[m[1]]
+      return nil if instrs.nil? || instrs.empty? || instrs[0][0] != :params
+      names = Renpy.split_args(instrs[0][1]).map { |a| a.sub(/=.*\z/m, "").strip }
+      return nil unless names.include?("old_widget") && names.include?("new_widget")
+      pos, kw = Renpy.transition_args(m[2].to_s)
+      vals = { "old_widget" => 0, "new_widget" => 0 }
+      kw.each { |k, v| vals[k] = Renpy::Expr.value(v, @store) }
+      bound = Renpy::ATL.bind(instrs, pos.map { |a| Renpy::Expr.value(a, @store) }, vals, m[1])
+      delay = bound.find { |ins| ins[0] == :delay }
+      if delay.nil?
+        $stderr.puts "[RENPY-WITH] #{src}: ATL transition without a delay"
+        return { kind: "atl", frames: 0 }
+      end
+      { kind: "atl", name: m[1], frames: (delay[1] * Renpy::TRANSITION_FPS).round,
+        instrs: Renpy::ATL.expand(atl_screens(bound), @project.transforms) }
+    end
+
+    # old_widget / new_widget lines as the child steps they are.
+    def atl_screens(instrs)
+      instrs.map do |ins|
+        if ins[0] == :inherit && (ins[1] == "old_widget" || ins[1] == "new_widget")
+          [:child, ins[1] == "old_widget" ? :old : :new]
+        else
+          Renpy::ATL.map_bodies(ins) { |b| atl_screens(b) }
+        end
+      end
+    end
+
     def motion_what(t)
       sp = t[:spec]
       case sp[:kind]
+      when "atl" then "ATL"
       when "move" then "#{sp[:warp]}#{move_ends(sp)}"
       when "punch" then sp[:axis].nil? ? "Move" : "#{sp[:axis]} punch"
       when "swing" then "#{sp[:vertical] ? 'vertical' : 'horizontal'}#{sp[:reverse] ? ' reverse' : ''}"
@@ -814,6 +859,17 @@ class RenpyVN
         nil
       when "swing", "widget"
         painter.draw_node(t[:old].bitmap, t[:node], f, t[:src][0], t[:src][1])
+      when "atl"
+        pl = t[:atl].advance(f.zero? ? 0.0 : Renpy::ATL::FRAME)
+        src = pl.take_child
+        if src == :old || src == :new
+          t[:new].bitmap = t[:src][src == :old ? 0 : 1]
+        elsif !src.nil?
+          swap_child(t[:new], src, "transition", pl.children)
+        end
+        @atl_pick = t[:src]
+        apply_atl(t[:new], pl)
+        @atl_pick = nil
       when "compose"
         return painter.draw_node(t[:old].bitmap, t[:node], f, t[:src][0], t[:src][1]) unless t[:node].nil?
         draw_moves(t, t[:move], f) unless t[:move].nil?
@@ -1005,9 +1061,10 @@ class RenpyVN
     # `$ renpy.transition(t)` holds the screen now and runs t when the next
     # interaction (say, menu, pause) shows. True when the step must wait.
     def run_transition_call(call)
-      fn, arg = call
+      fn, arg, layer = call
       return start_transition(arg) if fn == "with_statement"
       @trans_next = arg
+      @trans_layer = layer
       snap_old if @trans_old.nil? && blend?(arg)
       $stderr.puts "[RENPY-WITH] renpy.transition(#{arg}) queued for the next interaction"
       false

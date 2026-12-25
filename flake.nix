@@ -110,6 +110,8 @@
               [
                 SDL2
                 SDL2_mixer
+                # video playback (RGSS.video_*, src/ffmpeg_video.cxx)
+                ffmpeg-headless
                 # the mrbbc runtime's host I/O (cmake/mrbbc-desktop.cmake)
                 libuv
               ]

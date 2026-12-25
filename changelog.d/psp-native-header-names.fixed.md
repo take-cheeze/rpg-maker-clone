@@ -1,0 +1,1 @@
+- **PSP builds again**: its mrbbc lowering is told of the natives that headers define (`RGSS.plugin_host_request`).

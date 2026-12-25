@@ -1088,7 +1088,11 @@ assert "Renpy pixellate, compose and multiple transitions" do
   assert_equal 0.0, Renpy.compose_old_weight(cmp, 10)
   assert_equal({ kind: "imagedissolve", frames: 30, mask: '"m.png"', ramp: 8, reverse: false },
                Renpy.transition_spec('ImageDissolve("m.png", 0.5)'))
-  assert_equal ["with_statement", "None"], Renpy.transition_call("renpy.with_statement(None)")
+  assert_equal ["with_statement", "None", nil], Renpy.transition_call("renpy.with_statement(None)")
+  assert_equal({ kind: "dissolve", frames: 30, rect: [10, 20, 300, 200] },
+               Renpy.transition_spec("SubTransition((10, 20, 300, 200), Dissolve(0.5))"))
+  assert_equal "SubTransition: runs on the whole screen", Renpy.transition_spec("SubTransition((0, 0, 9, 9), wipeleft)")[:approx]
+  assert_equal ["transition", "fade", "master"], Renpy.transition_call("renpy.transition(fade, layer='master')")
   assert_equal [50, 0, 50, 0, 50, 40], Renpy.clip_old([0, 0, 0, 0, 100, 40], -50, 0, 100, 40)
 end
 
@@ -1151,6 +1155,65 @@ assert "Renpy::ATL steps linear and eased moves by frame time" do
   pl.advance(1.0)
   assert_true pl.done?
   assert_equal [1256, 688, 0, 1.0], pl.sprite[0, 4]
+end
+
+assert "Renpy::ATL scales each axis and flips on a negative xzoom / yzoom" do
+  assert_equal [:set, [["xzoom", -1], ["yzoom", 0.5]]], Renpy::ATL.parse_line("xzoom -1 yzoom 0.5")
+  assert_equal [:set, [["xoffset", 4], ["yoffset", -2]]], Renpy::ATL.parse_line("offset (4, -2)")
+  assert_equal [:delay, [:var, "d"]], Renpy::ATL.parse_line("delay d", ["d"])
+  assert_equal [:pass], Renpy::ATL.parse_line("events False")
+  pl = Renpy::ATL.new([[:set, [["xpos", 100], ["ypos", 200], ["xanchor", 0.0], ["yanchor", 0.0], ["xzoom", -2], ["yzoom", 0.5]]]],
+                      "e", 1280, 720, 40, 60).advance(0.0)
+  assert_equal [2.0, 0.5, true], [pl.zoom_x, pl.zoom_y, pl.mirror?]
+  assert_equal [100, 200], pl.sprite[0, 2]
+  assert_nil pl.sprite[4]
+  up = Renpy::ATL.new([[:set, [["yzoom", -1]]]], "e", 1280, 720, 40, 60).advance(0.0)
+  assert_equal [180.0, true], [up.sprite[4], up.mirror?]
+end
+
+assert "Renpy::ATL places by angle and radius around a point" do
+  assert_equal [:set, [["xaround", 640], ["yaround", 360], ["angle", 0], ["radius", 100]]],
+               Renpy::ATL.parse_line("around (640, 360) angle 0 radius 100")
+  ins = [[:set, [["xanchor", 0], ["yanchor", 0], ["xaround", 640], ["yaround", 360], ["angle", 0], ["radius", 100]]],
+         [:interp, "linear", 1.0, [["angle", 90]], "linear 1.0 angle 90"]]
+  pl = Renpy::ATL.new(ins, "e", 1280, 720, 0, 0).advance(0.0)
+  assert_equal [640, 260], pl.sprite[0, 2]
+  pl.advance(0.5)
+  assert_equal [711, 289], pl.sprite[0, 2]
+  pl.advance(0.5)
+  assert_equal [740, 360], pl.sprite[0, 2]
+  # A position set outright ends the polar hold; the next angle reads it back.
+  back = Renpy::ATL.new([[:set, [["xanchor", 0], ["yanchor", 0], ["xpos", 100], ["ypos", 0]]], [:set, [["radius", 50]]]],
+                        "e", 1280, 720, 0, 0).advance(0.0)
+  assert_equal [50, 0], back.sprite[0, 2]
+end
+
+assert "Renpy::ATL reads function, contains and in-line displayables" do
+  assert_equal [:function, "mod.slide"], Renpy::ATL.parse_line("function mod.slide")
+  assert_equal [:child, "a.png"], Renpy::ATL.parse_line('contains "a.png"')
+  assert_equal [:child, 'Solid("#f00")'], Renpy::ATL.parse_line('Solid("#f00")')
+  lines = [[1, 4, "contains:"], [2, 8, '"a.png"'], [3, 8, "xpos 10"], [4, 4, "contains:"], [5, 8, '"b.png"'], [6, 4, "alpha 0.5"]]
+  ins, bad = Renpy::ATL.parse(lines)
+  assert_equal [], bad
+  assert_equal [[:contains, [[[:child, "a.png"], [:set, [["xpos", 10]]]], [[:child, "b.png"]]]], [:set, [["alpha", 0.5]]]], ins
+  pl = Renpy::ATL.new(ins, "e", 1280, 720, 0, 0).advance(0.0)
+  assert_equal 2, pl.take_contains.size
+  assert_nil pl.take_contains
+  assert_equal [[:xpos, 3]].map { |k, v| [k.to_s, v] }, Renpy::ATL.function_pairs({ "xpos" => 3, "alpha" => 1.0, "bogus" => 2 }, { "xpos" => 0, "alpha" => 1.0 })
+end
+
+assert "Renpy::ATL time cuts the step before it short and restarts with repeat" do
+  lines = [[1, 4, "xpos 0"], [2, 4, "linear 4.0 xpos 400"], [3, 4, "time 1.0"], [4, 4, "xpos 800"], [5, 4, "time 1.5"], [6, 4, "repeat"]]
+  ins, bad = Renpy::ATL.parse(lines)
+  assert_equal [], bad
+  assert_equal [:time, 1.0], ins[2]
+  pl = Renpy::ATL.new(ins, "e", 1280, 720, 0, 0).advance(0.5)
+  assert_equal 50, pl.sprite[0]
+  pl.advance(0.75)
+  assert_equal 800, pl.sprite[0]
+  pl.advance(0.5)
+  assert_equal 25, pl.sprite[0]
+  assert_false pl.done?
 end
 
 WRAP_MEASURE = lambda { |s, _st| s.size * 10 }
@@ -1316,13 +1379,44 @@ assert "Renpy::Script parses label parameters, call arguments and expressions" d
   assert_equal 0, sc.unknowns.size
 end
 
-assert "Renpy::Script skips translate blocks of other languages" do
+assert "Renpy::Script keeps translate blocks by language" do
   src = "translate french start_abc:\n    e \"Bonjour\"\ntranslate french strings:\n    old \"Hi\"\n" \
-        "    new \"Salut\"\nlabel start:\n    \"hi\"\n"
+        "    new \"Salut\"\ntranslate french python:\n    a = 1\ntranslate french style x:\n    size 3\n" \
+        "label start:\n    \"hi\"\n"
   sc = Renpy::Script.parse(src, "t.rpy")
-  assert_equal [:unknown, :unknown, :label, :say], sc.stmts.map(&:kind)
-  assert_equal [["t.rpy", 1, "translate french start_abc (not the default language)"],
-                ["t.rpy", 3, "translate french strings (not the default language)"]], sc.unknowns
+  assert_equal [:label, :say], sc.stmts.map(&:kind)
+  assert_equal [], sc.unknowns
+  assert_equal ["x"], sc.tl_styles["french"].keys
+  assert_equal [[:say, "e", "Bonjour"]], sc.translations["french"]["start_abc"].map { |s| [s.kind, s.who, s.text] }
+  assert_equal({ "french" => { "Hi" => "Salut" } }, sc.tl_strings)
+  assert_equal({ "french" => [[[0, "a = 1"]]] }, sc.tl_python)
+end
+
+assert "Renpy::Script names each say as Ren'Py's translation files do" do
+  assert_equal "d41d8cd98f00b204e9800998ecf8427e", Renpy.md5_hex("")
+  assert_equal "9e107d9d372bb6826bd81d3542a419d6", Renpy.md5_hex("The quick brown fox jumps over the lazy dog")
+  src = "\"before\"\nlabel start:\n    e \"Hello, world.\"\n    e \"Hello, world.\"\n    voice \"a.ogg\"\n" \
+        "    e happy \"Second\" id mine\n    menu:\n        \"Pick\"\n        \"A\":\n            pass\n" \
+        "label _hidden:\n    e \"Hello, world.\"\n"
+  sc = Renpy::Script.parse(src)
+  ids = sc.stmts.map { |s| s.tl }.compact
+  assert_equal [["bcb26d04", 1], ["start_558d6c23", 1], ["start_558d6c23_1", 1], ["mine", 2], ["start_33289a02", 1],
+                ["start_558d6c23_2", 1]], ids
+  say = Renpy::Stmt.new(:say, 0, "a  \"b\"\nc", "e")
+  say.attrs = [["happy"], ["sad"], "dissolve", "x = 1"]
+  assert_equal 'e happy @ sad "a \\ \\"b\\"\\nc" nointeract (x=1) with dissolve', Renpy.tl_code(say, true)
+end
+
+assert "Renpy.interpolate shows the chosen language's strings" do
+  Renpy.set_language("french", { "Yes" => "Oui", "[n] left" => "reste [n]" }, ["french"])
+  assert_equal "Oui", Renpy.interpolate("Yes", {})
+  assert_equal "reste 3", Renpy.interpolate("[n] left", { "n" => 3 })
+  assert_equal "Yes / Oui", Renpy.interpolate("[w] / [w!t]", { "w" => "Yes" })
+  assert_equal ["french"], Renpy::Expr.value("renpy.known_languages()", {})
+  assert_equal "Oui", Renpy::Expr.value("__('Yes')", {})
+  assert_equal "Yes", Renpy::Expr.value("_('Yes')", {})
+  Renpy.set_language(nil, nil)
+  assert_equal "Yes", Renpy.interpolate("Yes", {})
 end
 
 assert "Renpy::Compiled translates parameters, arguments, captions and translations like the source" do
@@ -1471,7 +1565,8 @@ assert "Renpy.image_spec reads Solid, Composite, Transform and im images" do
   assert_equal [:transform, file, { "zoom" => 0.5, "rotate" => 45.0 }, ["blur"]], Renpy.image_spec(pr, "small")
   assert_equal [:scale, file, 10, 20], Renpy.image_spec(pr, "sc")
   assert_equal [:flip, file, true, false], Renpy.image_spec(pr, "fl")
-  assert_equal [:unsupported, "Movie"], Renpy.image_spec(pr, "mov")
+  assert_equal [:movie, "x.webm", nil, { "loop" => true, "size" => nil }], Renpy.image_spec(pr, "mov")
+  assert_nil Renpy.image_unsupported(Renpy.image_spec(pr, "mov"))
   assert_equal "image reference loop", Renpy.image_unsupported(Renpy.image_spec(pr, "loop"))
   assert_equal "Movie", Renpy.image_unsupported(Renpy.image_spec(pr, "bad"))
   assert_nil Renpy.image_unsupported(Renpy.image_spec(pr, "pair"))
@@ -2032,6 +2127,19 @@ assert "Renpy::Script reads show layer and camera statements" do
   assert_equal "c.rpy:3", sc.stmts[2].who
   assert_equal [[:set, [["xoffset", 5]]]], sc.transforms["c.rpy:3"]
   assert_equal [], sc.unknowns
+end
+
+assert "Renpy layeredimage places and scales layers by their properties" do
+  sc = Renpy::Script.parse("layeredimage hero:\n    always \"base.png\" pos (10, 0.5) zoom 0.5\n" \
+                           "    group face yoffset 4:\n        attribute calm default xoffset -2\n" \
+                           "        attribute angry \"angry.png\" blur 2\n", "li.rpy")
+  assert_equal [["li.rpy", 5, "layeredimage hero: blur 2 not applied"]], sc.unknowns
+  pr = ImageProject.new({ "hero_face_calm" => "calm.png" }, "/nonexistent", {}, sc.layered)
+  base, calm = Renpy.image_spec(pr, "hero")[1]
+  assert_equal [:place, [:transform, [:file, "game/base.png"], { "zoom" => 0.5 }, []], { "xpos" => 10, "ypos" => 0.5, "zoom" => 0.5 }], base
+  assert_equal [:place, [:file, "game/calm.png"], { "yoffset" => 4, "xoffset" => -2 }], calm
+  assert_nil Renpy.image_unsupported(Renpy.image_spec(pr, "hero"))
+  assert_equal [:file, "game/angry.png"], Renpy.image_spec(pr, "hero angry")[1][1][1]
 end
 
 assert "Renpy layeredimage: groups, defaults, conditions and the drawn layers" do
