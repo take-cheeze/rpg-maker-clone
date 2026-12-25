@@ -947,6 +947,153 @@ class RenpyVN
       end
     end
 
+    # ---- video (RGSS.video_*: FFmpeg in the desktop program, nil elsewhere)
+
+    # A Movie's bitmap, playing: [:movie] as Renpy.displayable_spec gives
+    # it. A file that cannot be played shows its still, or nothing.
+    def movie_bitmap(spec, w, h)
+      rec = open_movie(spec[1], spec[3]["size"])
+      if rec.nil?
+        $stderr.puts "[RENPY-MOVIE] #{spec[1]}: #{spec[2].nil? ? 'not drawn' : 'its still is shown'}"
+        return spec[2].nil? ? RGSS::Bitmap.new(1, 1) : build_image(spec[2], w, h)
+      end
+      rec[:loop] = spec[3]["loop"]
+      (@movies ||= []).push(rec)
+      rec[:bitmap]
+    end
+
+    # Opens game/file: { handle:, bitmap: (its first frame, at size, or the
+    # largest of its shape inside fit, or the video's own), rate: frames a
+    # tick, acc:, path: }; nil, logged, when there is no decoder or it cannot
+    # read the file. The decoder scales, so no sprite zoom is needed.
+    def open_movie(file, size = nil, fit = nil)
+      path = File.join(@project.dir, "game", file)
+      info = File.exist?(path) ? RGSS.video_open(path) : nil
+      if info.nil?
+        $stderr.puts "[RENPY-MOVIE] #{file}: #{File.exist?(path) ? 'no video decoder in this build, or not a video' : 'no such loose file'}"
+        return nil
+      end
+      handle, vw, vh, fps = info
+      vw, vh = size unless size.nil?
+      if !fit.nil? && vw > 0 && vh > 0
+        zoom = [fit[0].to_f / vw, fit[1].to_f / vh].min
+        vw = (vw * zoom).round
+        vh = (vh * zoom).round
+      end
+      bitmap = RGSS::Bitmap.new(vw < 1 ? 1 : vw, vh < 1 ? 1 : vh)
+      RGSS.video_frame(handle, bitmap)
+      $stderr.puts "[RENPY-MOVIE] #{file}: #{vw}x#{vh}, #{fps / 1000.0} frames a second"
+      { handle: handle, bitmap: bitmap, rate: fps / 1000.0 / Renpy::TRANSITION_FPS, acc: 0.0, path: path, file: file }
+    end
+
+    # The frames one tick is due; false once the video has ended.
+    def advance_movie(rec, loops)
+      rec[:acc] += rec[:rate]
+      # A stalled frame must not queue up a burst of decodes.
+      rec[:acc] = 4.0 if rec[:acc] > 4.0
+      while rec[:acc] >= 1.0
+        rec[:acc] -= 1.0
+        next if RGSS.video_frame(rec[:handle], rec[:bitmap])
+        return false unless loops && RGSS.video_rewind(rec[:handle]) && RGSS.video_frame(rec[:handle], rec[:bitmap])
+      end
+      true
+    end
+
+    # The sprite now showing a movie's bitmap owns it (note_widget).
+    def note_movie(spr)
+      return if @movies.nil?
+      @movies.each { |rec| rec[:spr] = spr if rec[:spr].nil? && spr.bitmap.equal?(rec[:bitmap]) }
+    end
+
+    # Every frame: each movie plays on, and one whose sprite is gone, shows
+    # another image or never got a sprite is closed.
+    def tick_movies
+      @movies.dup.each do |rec|
+        spr = rec[:spr]
+        rec[:idle] = spr.nil? ? rec[:idle].to_i + 1 : 0
+        if rec[:idle] > 1 || (!spr.nil? && (spr.disposed? || !spr.bitmap.equal?(rec[:bitmap])))
+          RGSS.video_close(rec[:handle])
+          rec[:bitmap].dispose
+          @movies.delete(rec)
+          $stderr.puts "[RENPY-MOVIE] #{rec[:file]}: closed"
+        elsif !rec[:done] && !advance_movie(rec, rec[:loop])
+          rec[:done] = true
+          $stderr.puts "[RENPY-MOVIE] #{rec[:file]}: ended on its last frame"
+        end
+      end
+    end
+
+    # renpy.movie_cutscene(filename, delay=None, loops=0): the video over
+    # the whole screen, its sound on the ME channel, until it ends, the
+    # delay passes or the player confirms. True while it waits.
+    def start_cutscene(args, scope)
+      pos, kw = Renpy.transition_args(args.join(", "))
+      file = Renpy::Expr.value(kw["filename"] || pos[0] || "None", scope)
+      loops = Renpy::Expr.value(kw["loops"] || pos[2] || "0", scope)
+      w = RGSS::Graphics.width
+      h = RGSS::Graphics.height
+      rec = file.is_a?(String) ? open_movie(file, nil, [w, h]) : nil
+      if rec.nil?
+        $stderr.puts "[RENPY-MOVIE] renpy.movie_cutscene(#{args.join(', ')}): skipped"
+        return false
+      end
+      plate = RGSS::Sprite.new
+      plate.bitmap = RGSS::Bitmap.new(w, h)
+      plate.bitmap.fill_rect(0, 0, w, h, RGSS::Color.new(0, 0, 0))
+      plate.z = TRANSITION_Z - 3
+      spr = RGSS::Sprite.new
+      spr.bitmap = rec[:bitmap]
+      spr.z = TRANSITION_Z - 2
+      spr.x = (w - rec[:bitmap].width) / 2
+      spr.y = (h - rec[:bitmap].height) / 2
+      rec[:plate] = plate
+      rec[:spr] = spr
+      rec[:loops] = loops.is_a?(Integer) ? loops : 0
+      rec[:sound] = movie_sound(rec[:path])
+      @cutscene = rec
+      run_pause((kw["delay"] || pos[1] || "None"), "movie #{file}", false, scope)
+      true
+    end
+
+    # The video's sound, playing on the ME channel; false without any.
+    def movie_sound(path)
+      dir = File.join(@project.dir, SAVE_DIR)
+      Dir.mkdir(dir) unless File.directory?(dir)
+      wav = File.join(dir, "movie.wav")
+      return false unless RGSS.video_audio(path, wav)
+      RGSS::Audio.me_play(wav, (Renpy.mixer_gain(@store, "music") * 100).round)
+      true
+    # StandardError: this mruby build defines no SystemCallError (CI).
+    rescue StandardError => e
+      $stderr.puts "[RENPY-MOVIE] sound not played: #{e.message}"
+      false
+    end
+
+    # The cutscene plays while its pause lasts; at its last frame the pause
+    # is given one more tick to end by itself (update_pause).
+    def tick_cutscene
+      rec = @cutscene
+      if @pausing
+        # loops: more passes after the first; below 0, for ever.
+        return if advance_movie(rec, rec[:loops] < 0)
+        if rec[:loops] > 0 && RGSS.video_rewind(rec[:handle])
+          rec[:loops] -= 1
+          return
+        end
+        @pause_left = 1
+        @pause_hard = false
+        return
+      end
+      RGSS.video_close(rec[:handle])
+      RGSS::Audio.me_stop if rec[:sound]
+      [rec[:spr], rec[:plate]].each do |s|
+        s.bitmap.dispose
+        s.dispose
+      end
+      @cutscene = nil
+      $stderr.puts "[RENPY-MOVIE] #{rec[:file]}: cutscene over"
+    end
+
     def drop_kids(spr)
       return if @atl_kids.nil?
       @atl_kids.dup.each do |rec|

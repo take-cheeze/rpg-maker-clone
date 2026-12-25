@@ -205,6 +205,8 @@ void log_bridge_write_stderr(const char* msg);
 void window_title_set(const char* title);
 const std::string& window_title_get();
 
+#include "rgss_video.hxx"
+
 #if defined(WIO_TERMINAL)
 // Defined in wio_input_bridge.cxx; scans the board's buttons/5-way switch and
 // forwards press/release edges to RGSS::Input.  Guarded so the desktop/wasm
@@ -12959,6 +12961,77 @@ static mrb_value window_title_get_m(mrb_state* M, mrb_value) {
                        : mrb_str_new(M, title.data(), title.size());
 }
 
+// RGSS.video_*: a video file's frames into a Bitmap, through the decoder the
+// executable installed (include/rgss_video.hxx). Without one -- every build but
+// the desktop program with FFmpeg -- video_open answers nil.
+static RgssVideoBackend g_video = {};
+
+extern "C" void rgss_video_install_backend(const RgssVideoBackend* backend) {
+  g_video = backend ? *backend : RgssVideoBackend{};
+}
+
+// RGSS.video_open(path) -> [handle, width, height, frames per 1000 seconds],
+// or nil.
+static mrb_value video_open_m(mrb_state* M, mrb_value) {
+  const char* path;
+  mrb_get_args(M, "z", &path);
+  if (g_video.open == nullptr)
+    return mrb_nil_value();
+  int w = 0, h = 0, fps = 0;
+  const int handle = g_video.open(path, &w, &h, &fps);
+  if (handle <= 0)
+    return mrb_nil_value();
+  mrb_value out = mrb_ary_new_capa(M, 4);
+  mrb_ary_push(M, out, mrb_fixnum_value(handle));
+  mrb_ary_push(M, out, mrb_fixnum_value(w));
+  mrb_ary_push(M, out, mrb_fixnum_value(h));
+  mrb_ary_push(M, out, mrb_fixnum_value(fps));
+  return out;
+}
+
+// RGSS.video_frame(handle, bitmap) -> true when the next frame was drawn over
+// the whole bitmap, false once the video has ended.
+static mrb_value video_frame_m(mrb_state* M, mrb_value) {
+  mrb_int handle;
+  mrb_value bitmap;
+  mrb_get_args(M, "io", &handle, &bitmap);
+  int w = 0, h = 0;
+  uint8_t* px = rgss::bitmap_pixels(M, bitmap, &w, &h);
+  if (g_video.frame == nullptr || px == nullptr || w <= 0 || h <= 0)
+    return mrb_false_value();
+  if (g_video.frame(static_cast<int>(handle), px, w, h) == 0)
+    return mrb_false_value();
+  rgss::bitmap_mark_dirty(M, bitmap);
+  return mrb_true_value();
+}
+
+// RGSS.video_rewind(handle) -> whether the video is back at its first frame.
+static mrb_value video_rewind_m(mrb_state* M, mrb_value) {
+  mrb_int handle;
+  mrb_get_args(M, "i", &handle);
+  return mrb_bool_value(g_video.rewind != nullptr &&
+                        g_video.rewind(static_cast<int>(handle)) != 0);
+}
+
+// RGSS.video_audio(path, wav_path) -> whether the video's sound was written
+// to wav_path.
+static mrb_value video_audio_m(mrb_state* M, mrb_value) {
+  const char* path;
+  const char* wav;
+  mrb_get_args(M, "zz", &path, &wav);
+  return mrb_bool_value(g_video.audio != nullptr &&
+                        g_video.audio(path, wav) != 0);
+}
+
+// RGSS.video_close(handle)
+static mrb_value video_close_m(mrb_state* M, mrb_value) {
+  mrb_int handle;
+  mrb_get_args(M, "i", &handle);
+  if (g_video.close != nullptr)
+    g_video.close(static_cast<int>(handle));
+  return mrb_nil_value();
+}
+
 #if defined(WIO_TERMINAL)
 // RGSS::Tilemap / RGSS::Window on wio: fail loudly rather than
 // hand back an object that never draws.
@@ -13578,7 +13651,13 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
       MRB_MT_ENTRY(window_title_set_m, MRB_SYM_E(window_title),
                    MRB_ARGS_REQ(1))  //
       MRB_MT_ENTRY(window_title_get_m, MRB_SYM(window_title),
-                   MRB_ARGS_NONE())  //
+                   MRB_ARGS_NONE())                                       //
+      MRB_MT_ENTRY(video_open_m, MRB_SYM(video_open), MRB_ARGS_REQ(1))    //
+      MRB_MT_ENTRY(video_frame_m, MRB_SYM(video_frame), MRB_ARGS_REQ(2))  //
+      MRB_MT_ENTRY(video_rewind_m, MRB_SYM(video_rewind),
+                   MRB_ARGS_REQ(1))                                       //
+      MRB_MT_ENTRY(video_audio_m, MRB_SYM(video_audio), MRB_ARGS_REQ(2))  //
+      MRB_MT_ENTRY(video_close_m, MRB_SYM(video_close), MRB_ARGS_REQ(1))  //
   };
 #undef MRB_MT_CLASS
   MRB_MT_INIT_ROM(M, mrb_singleton_class_ptr(M, mrb_obj_value(m)),
@@ -13605,6 +13684,16 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
                    MRB_ARGS_REQ(1) | MRB_MT_PRIVATE)  //
       MRB_MT_ENTRY(window_title_get_m, MRB_SYM(window_title),
                    MRB_ARGS_NONE() | MRB_MT_PRIVATE)  //
+      MRB_MT_ENTRY(video_open_m, MRB_SYM(video_open),
+                   MRB_ARGS_REQ(1) | MRB_MT_PRIVATE)  //
+      MRB_MT_ENTRY(video_frame_m, MRB_SYM(video_frame),
+                   MRB_ARGS_REQ(2) | MRB_MT_PRIVATE)  //
+      MRB_MT_ENTRY(video_rewind_m, MRB_SYM(video_rewind),
+                   MRB_ARGS_REQ(1) | MRB_MT_PRIVATE)  //
+      MRB_MT_ENTRY(video_audio_m, MRB_SYM(video_audio),
+                   MRB_ARGS_REQ(2) | MRB_MT_PRIVATE)  //
+      MRB_MT_ENTRY(video_close_m, MRB_SYM(video_close),
+                   MRB_ARGS_REQ(1) | MRB_MT_PRIVATE)  //
   };
 #undef MRB_MT_CLASS
   MRB_MT_INIT_ROM(M, m, m_module_functions_private);

@@ -1170,38 +1170,43 @@ enum {
   MRB_SYM__vehicle = 1165,
   MRB_SYM__victories = 1166,
   MRB_SYM__victory = 1167,
-  MRB_SYM__visible = 1168,
-  MRB_SYM__volume = 1169,
-  MRB_SYM__vx_table_leg_quads = 1170,
-  MRB_SYM__vx_tile_quads = 1171,
-  MRB_SYM__wait_key_enter = 1172,
-  MRB_SYM__wait_movement = 1173,
-  MRB_SYM__wait_off = 1174,
-  MRB_SYM__wait_on = 1175,
-  MRB_SYM__wait_time = 1176,
-  MRB_SYM__wallpaper_type = 1177,
-  MRB_SYM__warn_stub = 1178,
-  MRB_SYM__wave_blt = 1179,
-  MRB_SYM__weapon = 1180,
-  MRB_SYM__weapon_cba = 1181,
-  MRB_SYM__weapon_data = 1182,
-  MRB_SYM__weapon_id = 1183,
-  MRB_SYM__weather = 1184,
-  MRB_SYM__weather_strength = 1185,
-  MRB_SYM__width = 1186,
-  MRB_SYM__window_title = 1187,
-  MRB_SYM__write = 1188,
-  MRB_SYM__x = 1189,
-  MRB_SYM__xsize = 1190,
-  MRB_SYM__y = 1191,
-  MRB_SYM__yes = 1192,
-  MRB_SYM__ysize = 1193,
-  MRB_SYM__zlib_inflate = 1194,
-  MRB_SYM__zoom = 1195,
-  MRB_SYM__zsize = 1196,
+  MRB_SYM__video_audio = 1168,
+  MRB_SYM__video_close = 1169,
+  MRB_SYM__video_frame = 1170,
+  MRB_SYM__video_open = 1171,
+  MRB_SYM__video_rewind = 1172,
+  MRB_SYM__visible = 1173,
+  MRB_SYM__volume = 1174,
+  MRB_SYM__vx_table_leg_quads = 1175,
+  MRB_SYM__vx_tile_quads = 1176,
+  MRB_SYM__wait_key_enter = 1177,
+  MRB_SYM__wait_movement = 1178,
+  MRB_SYM__wait_off = 1179,
+  MRB_SYM__wait_on = 1180,
+  MRB_SYM__wait_time = 1181,
+  MRB_SYM__wallpaper_type = 1182,
+  MRB_SYM__warn_stub = 1183,
+  MRB_SYM__wave_blt = 1184,
+  MRB_SYM__weapon = 1185,
+  MRB_SYM__weapon_cba = 1186,
+  MRB_SYM__weapon_data = 1187,
+  MRB_SYM__weapon_id = 1188,
+  MRB_SYM__weather = 1189,
+  MRB_SYM__weather_strength = 1190,
+  MRB_SYM__width = 1191,
+  MRB_SYM__window_title = 1192,
+  MRB_SYM__write = 1193,
+  MRB_SYM__x = 1194,
+  MRB_SYM__xsize = 1195,
+  MRB_SYM__y = 1196,
+  MRB_SYM__yes = 1197,
+  MRB_SYM__ysize = 1198,
+  MRB_SYM__zlib_inflate = 1199,
+  MRB_SYM__zoom = 1200,
+  MRB_SYM__zsize = 1201,
 };
 
-#define NFCX_PRESYM_COUNT 1196
+#define NFCX_PRESYM_COUNT 1201
 /* mruby's bound of the presym ids (a table packing an id in a few bits checks against it) */
 #define MRB_PRESYM_MAX NFCX_PRESYM_COUNT
 
@@ -2388,6 +2393,11 @@ static const char *const nfcx_presym_names[NFCX_PRESYM_COUNT + 1] = {
   "vehicle", /* MRB_SYM__vehicle */
   "victories", /* MRB_SYM__victories */
   "victory", /* MRB_SYM__victory */
+  "video_audio", /* MRB_SYM__video_audio */
+  "video_close", /* MRB_SYM__video_close */
+  "video_frame", /* MRB_SYM__video_frame */
+  "video_open", /* MRB_SYM__video_open */
+  "video_rewind", /* MRB_SYM__video_rewind */
   "visible", /* MRB_SYM__visible */
   "volume", /* MRB_SYM__volume */
   "vx_table_leg_quads", /* MRB_SYM__vx_table_leg_quads */

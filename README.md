@@ -1115,8 +1115,13 @@
   turn and fade the background and sprites, `show layer screens` the drawn
   screens (pointer hits stay put); they are kept in saves and rollback.
   Other layers are logged.
-  No video plays: a `Movie` shows its `image` or `start_image` when it has
-  one, else it is logged and not drawn. A shown displayable object (`show
+  The desktop program built with FFmpeg plays video: a `Movie(play=...)`
+  image (looping unless `loop=False`, at `size=` or its own size, silent) and
+  `renpy.movie_cutscene(file, delay, loops)`, full screen with its sound,
+  ended by confirm. The file must be loose under `game/`; `mask=` and
+  `channel=` are not read. Every other build, and a file that does not
+  decode, shows the Movie's `image` or `start_image`, or logs it. A shown
+  displayable object (`show
   expression Widget()`) comes back from a save or rollback with its
   attributes.
 

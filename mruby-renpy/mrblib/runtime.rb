@@ -398,6 +398,8 @@ class RenpyVN
         apply_atl(@shown[tag], player.advance(Renpy::ATL::FRAME)) unless player.done?
       end
       tick_kids unless @atl_kids.nil? || @atl_kids.empty?
+      tick_movies unless @movies.nil? || @movies.empty?
+      tick_cutscene unless @cutscene.nil?
       tick_hiding unless @hiding.nil? || @hiding.empty?
       tick_widgets unless @widgets.nil? || @widgets.empty?
       tick_anims
@@ -1264,6 +1266,9 @@ class RenpyVN
       end
       return lambda { python_jump(text[11, text.size - 12], scope) } if text.match?(/\Arenpy\.jump\(.*\)\z/m)
       return lambda { python_call(Renpy.split_args(text[11, text.size - 12]), scope) } if text.match?(/\Arenpy\.call\(.*\)\z/m)
+      if (m = text.match(/\Arenpy\.movie_cutscene\((.*)\)\z/m))
+        return lambda { start_cutscene(Renpy.split_args(m[1]), scope) }
+      end
       if (m = text.match(/\Arenpy\.change_language\((.*)\)\z/m))
         return lambda do
           set_language(Renpy.language_arg(Renpy.split_args(m[1]), scope))
@@ -2259,6 +2264,8 @@ class RenpyVN
         build_layers(spec, w, h)
       when :atl, :place
         build_image(spec[0] == :atl ? spec[3] : spec[1], w, h)
+      when :movie
+        movie_bitmap(spec, w, h)
       when :python
         widget_bitmap(spec[1], w, h)
       when :pattern

@@ -24,6 +24,7 @@
 #include "app/games.h"
 #include "default_font.hxx"
 #include "error_dump.hxx"
+#include "ffmpeg_video.hxx"
 #include "iterm.hxx"
 #include "log_bridge.hxx"
 #include "log_console.hxx"
@@ -1910,6 +1911,9 @@ int main(int argc, char** argv) {
   // Bring up audio for every backend (SDL_mixer initialises the SDL audio
   // subsystem itself, so this works under the terminal backends too).
   rgss_audio_init();
+
+  // The video decoder behind RGSS.video_* (a no-op without FFmpeg).
+  ffmpeg_video_install();
 
   // Zundamon message-window narration, opt-in: loading the VOICEVOX CORE
   // stack costs real disk IO and an ONNX Runtime session, so it only happens
