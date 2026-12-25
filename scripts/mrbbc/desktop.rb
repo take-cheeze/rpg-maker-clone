@@ -76,8 +76,10 @@ closed_srcs += %w[json data runtime].map { |f| "#{ROOT}/mruby-rpgu2u/mrblib/#{f}
 closed_srcs += %w[wolf data_wolf data vars save_data interpreter runtime].map { |f| "#{ROOT}/mruby-wolf/mrblib/#{f}.rb" }
 # Ren'Py's .rpy and Python are data to this world (expr.rb interprets them); its files in mrbgem.rake's load order,
 # without the nfcast-py engine (native_py.rb)
-closed_srcs += %w[script atl expr archive rpyc runtime transition screen style controls audio image statement pylib]
+closed_srcs += %w[script atl expr archive rpyc runtime transition screen style controls audio image statement pylib displayable]
                .map { |name| "#{ROOT}/mruby-renpy/mrblib/#{name}.rb" } + ["#{ROOT}/mruby-renpy/mrblib_mrbbc/native_py_off.rb"]
+# NScripter: Ruby only, in mrbgem.rake's load order
+closed_srcs += %w[nscr archive bmp interpreter runtime].map { |f| "#{ROOT}/mruby-nscr/mrblib/#{f}.rb" }
 # RPG Tsukuru Dante98 / Dante98 II: OpenDT's engines are native; this is their frame loop
 closed_srcs << "#{ROOT}/mruby-dante98/mrblib/dante98.rb"
 # the XP module: rgss_library.rb without the fill-ins for mruby (Errno, Module, Time, String, Dir): the runtime has its
@@ -94,6 +96,7 @@ xp_files << "#{ROOT}/mruby-rpgxp/mrblib/user32.rb"
 xp_files << "#{ROOT}/mruby-rpgxp/mrblib/gdi32_region.rb"
 xp_files << "#{ROOT}/mruby-rpgxp/mrblib/gdi32.rb"
 xp_files << "#{ROOT}/mruby-rpgxp/mrblib/win32_system.rb"
+xp_files += %w[win32_user rs_input zlib encoding dl].map { |f| "#{ROOT}/mruby-rpgxp/mrblib/#{f}.rb" }
 # VX / VX Ace (mruby-rpgvx) run on the same engine: its sources in its gem's load order
 vx_files = %w[lib rgss2_data rgss2_runtime rgss_data].map { |f| "#{ROOT}/mruby-rpgvx/mrblib/#{f}.rb" }
 xp_srcs = [enum_rb] + external + Dir["#{ROOT}/mruby-rgss/mrblib/*.rb"].sort +
@@ -187,7 +190,7 @@ File.write(File.join(work, 'native_names.txt'), native_names_of.call(closed_owne
 # The engine whose objects only its own Ruby makes and changes (no native, no Marshal.load, not the XP world), and the closed
 # world's other engines, which never hold one. A new engine that does hold one must not be in the second list.
 TYPE_FLOW_IN = %w[RPG2k RPG2k3 Game LCF].freeze
-TYPE_FLOW_APART = %w[Dante98 MV MZ Tyrano Renpy RenpyVN RPGU2U U2u Wolf WolfRPG].freeze
+TYPE_FLOW_APART = %w[Dante98 MV MZ NScr NScripter Tyrano Renpy RenpyVN RPGU2U U2u Wolf WolfRPG].freeze
 type_flow_flags = ["--native-names=#{File.join(work, 'native_names.txt')}"] +
                   TYPE_FLOW_IN.map { |m| "--type-flow-in=#{m}" } + TYPE_FLOW_APART.map { |m| "--type-flow-apart=#{m}" }
 # scripts/mrbbc/gem_test.rb lowers the gems' tests against the same natives
@@ -375,6 +378,9 @@ File.write(init, <<~C)
     run_world(M);
   }
   void rpg_maker_init_renpy_gem(mrb_state *M) {
+    run_world(M);
+  }
+  void rpg_maker_init_nscr_gem(mrb_state *M) {
     run_world(M);
   }
   void rpg_maker_init_rpgxp_gem(mrb_state *M) {

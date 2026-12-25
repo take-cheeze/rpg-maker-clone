@@ -1,6 +1,7 @@
 // The browser DLL host's JavaScript side (page.cpp): start() runs a host on the
 // game's files and returns the function that gives it a request's bytes and
-// returns its reply's, or null once the host has stopped.
+// returns its reply's, or null once the host has stopped. A null request ends
+// the host, whose last words are the reply.
 Module['start'] = (dynrpg, files, gameFS) => {
   FS.mkdir('/game');
   FS.mount(PROXYFS, { root: '/game', fs: gameFS }, '/game');
@@ -28,9 +29,12 @@ Module['start'] = (dynrpg, files, gameFS) => {
   return (request) => {
     const resume = Module['resume'];
     if (!resume) return null;
-    const text = _malloc(request.length + 1);
-    HEAPU8.set(request, text);
-    HEAPU8[text + request.length] = 0;
+    let text = 0;
+    if (request) {
+      text = _malloc(request.length + 1);
+      HEAPU8.set(request, text);
+      HEAPU8[text + request.length] = 0;
+    }
     run(() => resume(text));
     const size = output.reduce((sum, part) => sum + part.length, 0);
     const reply = new Uint8Array(size);

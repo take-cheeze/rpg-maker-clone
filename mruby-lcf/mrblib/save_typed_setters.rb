@@ -361,6 +361,8 @@ module LCF
       def save_current_command=(v); save_put 11, v end
       def save_event_id=(v); save_put 12, v end
       def save_triggered_by_decision_key=(v); save_put 13, v end
+      def save_maniac_loop_count=(v); save_put 17, v end
+      def save_maniac_loops=(v); save_put 18, v end
       def save_subcommand_path_size=(v); save_put 21, v end
       def save_subcommand_path=(v); save_put 22, v end
     end

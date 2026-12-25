@@ -47,7 +47,7 @@ MRuby::Gem::Specification.new('mruby-renpy') do |spec|
   # modules (re, datetime, os) and Ren'Py base classes Expr and screens use.
   # native_py.rb routes python blocks to Renpy::NativePy when it is built
   # and switched on (below).
-  spec.rbfiles = %w[script atl expr archive rpyc runtime transition screen style controls audio image statement pylib native_py].map { |name| "#{dir}/mrblib/#{name}.rb" }
+  spec.rbfiles = %w[script atl expr archive rpyc runtime transition screen style controls audio image statement pylib displayable native_py].map { |name| "#{dir}/mrblib/#{name}.rb" }
 
   # RENPY_NATIVE_PY=1 (CMake -DRENPY_NATIVE_PY=ON) builds Renpy::NativePy:
   # nfcxx's nfcast-py engine and native/nfcast_py_binding.cxx. Without it the

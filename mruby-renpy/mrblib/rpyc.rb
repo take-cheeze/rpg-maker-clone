@@ -21,7 +21,8 @@ module Renpy
     # Structure only: no statement of their own in the source.
     SILENT = %w[Pass PostUserStatement EndTranslate].freeze
 
-    attr_reader :stmts, :labels, :defines, :defaults, :images, :unknowns, :transforms, :screens, :styles, :layered
+    attr_reader :stmts, :labels, :defines, :defaults, :images, :unknowns, :transforms, :screens, :styles, :layered,
+                :translations, :tl_strings, :tl_python, :tl_styles
 
     # cds: creator-defined statements, as Renpy.cds_scan finds them; the ones
     # this file registers join them.
@@ -78,6 +79,10 @@ module Renpy
       @screens = {}
       @styles = {}
       @layered = {}
+      @translations = {}
+      @tl_strings = {}
+      @tl_python = {}
+      @tl_styles = {}
       emit_block(file_body(nodes), 0)
     end
 
@@ -111,9 +116,9 @@ module Renpy
           next
         end
         if node?(n, "TranslateString")
-          lang = str(n["language"])
-          i += 1 while i + 1 < nodes.size && node?(nodes[i + 1], "TranslateString") && str(nodes[i + 1]["language"]) == lang
-          add(:unknown, indent, Renpy.translate_skip(lang, "strings"), nil, n)
+          old = str(n["old"])
+          new = str(n["new"])
+          (@tl_strings[str(n["language"]) || "None"] ||= {})[old] = new unless old.nil? || new.nil?
         else
           emit_node(n, indent)
         end
@@ -139,6 +144,24 @@ module Renpy
 
     def node?(n, short)
       n.is_a?(PyObject) && n.short == short
+    end
+
+    def emit_say(n, indent)
+      add(:say, indent, str(n["what"]), str(n["who"]), n)
+      @stmts.last.attrs = Renpy.say_attrs_of(list(n["attributes"]).map { |a| str(a) },
+                                             list(n["temporary_attributes"]).map { |a| str(a) }, str(n["with_"]))
+      return if n["arguments"].nil?
+      @stmts.last.attrs = (@stmts.last.attrs || [[], [], nil]) + [args_text(n["arguments"]).to_s]
+    end
+
+    # The statements the block emits, kept out of the script's own list.
+    def aside
+      main = @stmts
+      @stmts = []
+      yield
+      out = @stmts
+      @stmts = main
+      out
     end
 
     def say_caption?(n)
@@ -174,11 +197,11 @@ module Renpy
         end
         emit_block(n["block"], indent + STEP)
       when "Say", "TranslateSay"
-        add(:say, indent, str(n["what"]), str(n["who"]), n)
-        @stmts.last.attrs = Renpy.say_attrs_of(list(n["attributes"]).map { |a| str(a) },
-                                               list(n["temporary_attributes"]).map { |a| str(a) }, str(n["with_"]))
-        unless n["arguments"].nil?
-          @stmts.last.attrs = (@stmts.last.attrs || [[], [], nil]) + [args_text(n["arguments"]).to_s]
+        if n.short == "TranslateSay" && !n["language"].nil?
+          (@translations[str(n["language"])] ||= {})[str(n["identifier"]).to_s] = aside { emit_say(n, 0) }
+        else
+          emit_say(n, indent)
+          @stmts.last.tl = [str(n["identifier"]), 1] if n.short == "TranslateSay" && !n["identifier"].nil?
         end
       when "Menu"
         emit_menu(n, indent)
@@ -237,13 +260,29 @@ module Renpy
       when "Translate"
         # Dialogue of the default language is wrapped in Translate(None).
         lang = str(n["language"])
+        id = str(n["identifier"]).to_s
         if lang.nil?
+          first = @stmts.size
           emit_block(n["block"], indent)
+          @stmts[first].tl = [id, @stmts.size - first] if @stmts.size > first && !id.empty?
         else
-          add(:unknown, indent, Renpy.translate_skip(lang, str(n["identifier"]).to_s), nil, n)
+          (@translations[lang] ||= {})[id] = aside { emit_block(n["block"], 0) }
         end
-      when "TranslateBlock", "TranslateEarlyBlock", "TranslatePython"
-        add(:unknown, indent, Renpy.translate_skip(str(n["language"]).to_s, "block"), nil, n)
+      when "TranslatePython"
+        lines = source_of(n["code"]).to_s.split("\n").reject { |l| l.strip.empty? || l.strip.start_with?("#") }
+        (@tl_python[str(n["language"]).to_s] ||= []).push(lines.map { |l| [l[/\A */].size, l.strip] })
+      when "TranslateBlock", "TranslateEarlyBlock"
+        # `translate x style y:` -- its styles, kept for the language.
+        main = @styles
+        @styles = (@tl_styles[str(n["language"]).to_s] ||= {})
+        list(n["block"]).each do |c|
+          if node?(c, "Style")
+            emit_style(c)
+          else
+            @unknowns.push([@name, line_of(n), Renpy.translate_skip(str(n["language"]).to_s, "block")])
+          end
+        end
+        @styles = main
       else
         add(:unknown, indent, describe(n), nil, n) unless SILENT.include?(n.short)
       end

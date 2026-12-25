@@ -535,6 +535,11 @@ jobs:
           - name: WOLF RPG Editor boot smoke test
             run: ./scripts/wolf/boot_check.bash 126
 
+          # NScripter on the committed fixture game: the script plays to its end,
+          # with a choice and pictures out of an arc.nsa.
+          - name: NScripter boot smoke test
+            run: ./scripts/nscr/boot_check.bash 128
+
           # Synthetic Dante98 and Dante98 II games: New Game reaches the map.
           - name: Dante98 boot smoke test
             run: ./scripts/dante98/boot_check.bash 127
@@ -839,6 +844,10 @@ jobs:
           # Over the WOLF RPG Editor's official sample game.
           - name: WOLF RPG Editor test-bed check
             run: ruby scripts/wolf/testbed_check.rb
+
+          # The NScripter interpreter and archive decoders, under CRuby.
+          - name: NScripter interpreter check
+            run: ruby scripts/nscr/interpreter_check.rb
 
           # Over the committed Ren'Py sample bed.
           - name: Ren'Py test-bed check

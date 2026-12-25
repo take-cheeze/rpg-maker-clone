@@ -1,0 +1,1511 @@
+# The NScripter command interpreter: runs a NScr::Script until it has to wait
+# (a click, a choice, a delay, an effect) and queues what the screen and the
+# audio should do in #ops, which the runtime shell drains. It draws nothing
+# itself, so it runs headless.
+module NScr
+  class Interpreter
+    # Statements one #run may execute before it yields the frame.
+    STEP_BUDGET = 100_000
+
+    SPACE = 0x20
+    TAB = 0x09
+    BANG = 0x21
+    QUOTE = 0x22
+    HASH = 0x23
+    DOLLAR = 0x24
+    PERCENT = 0x25
+    AMP = 0x26
+    LPAREN = 0x28
+    RPAREN = 0x29
+    STAR = 0x2a
+    PLUS = 0x2b
+    COMMA = 0x2c
+    MINUS = 0x2d
+    SLASH = 0x2f
+    COLON = 0x3a
+    SEMI = 0x3b
+    LT = 0x3c
+    EQ = 0x3d
+    GT = 0x3e
+    QUESTION = 0x3f
+    AT = 0x40
+    LBRACKET = 0x5b
+    BACKSLASH = 0x5c
+    RBRACKET = 0x5d
+    UNDERSCORE = 0x5f
+    BACKQUOTE = 0x60
+    TILDE = 0x7e
+
+    ZENKAKU_DIGITS = %w[０ １ ２ ３ ４ ５ ６ ７ ８ ９].freeze
+
+    # Settings and features that change nothing this interpreter models; their
+    # arguments are skipped.
+    NOOPS = %w[
+      arc automode automode_time autoclick clickvoice defaultfont defaultspeed
+      defbgmvol defmp3vol defsevol defvoicevol deletemenu erasetextwindow
+      filelog globalon insertmenu intlimit kidokumode kidokuskip killmenu
+      labellog linepage lookbackbutton lookbackcolor lookbackflush
+      lookbackvoice maxkaisoupage menuselectcolor menuselectvoice
+      menusetwindow mode_ext mode_saya mousecursor nsa nsadir resetmenu rmenu
+      rmode roff savename savenumber saveoff saveon selectcolor selectvoice
+      shadedistance skipoff useescspc usewheel versionstr windowback
+      windoweffect
+    ].freeze
+
+    attr_reader :ops, :script, :unsupported, :errors
+    attr_accessor :clock_ms
+
+    # dir: the game directory `fchk` looks files up in, or nil.
+    def initialize(script, dir = nil)
+      @script = script
+      @lines = script.lines
+      @dir = dir
+      @ops = []
+      @nums = {}
+      @strs = {}
+      @arrays = {}
+      @numalias = {}
+      @stralias = {}
+      @subs = {}
+      @effects = {}
+      @noops = {}
+      NOOPS.each { |name| @noops[name] = true }
+      @unsupported = {}
+      @errors = []
+      @stack = []
+      @label_log = {}
+      @clickstr = {}
+      @clickstr_lines = 0
+      @clock_ms = 0
+      @timer_base = 0
+      @ended = false
+      @in_text = false
+      @pending = []
+      @text_log = ""
+      @after_click = nil
+      @fresh_page = false
+      @select = nil
+      @color = "#ffffff"
+      @tx = 0
+      @ty = 0
+      default_window
+      start = script.labels["define"]
+      load_line(start.nil? ? 0 : start)
+    end
+
+    def num(no)
+      @nums[no] || 0
+    end
+
+    def str(no)
+      @strs[no] || ""
+    end
+
+    # Height of the text font, for the screen that draws the characters.
+    def font_height
+      @fh
+    end
+
+    def ended?
+      @ended
+    end
+
+    # 1-based line of the statement being run, for messages.
+    def line_no
+      @line + 1
+    end
+
+    # Runs until something has to wait. Returns the wait:
+    #   [:click, text]     a click; `text` is what was shown since the last wait
+    #   [:select, rows]    a choice; rows are [x, y, text]; answer with #choose
+    #   [:delay, ms, skippable]
+    #   [:effect]          the [:effect, ...] op just queued has to finish
+    #   [:yield]           the step budget ran out; call again next frame
+    #   [:end]
+    # Every wait but :select, :yield and :end is answered with #resume.
+    def run
+      budget = STEP_BUDGET
+      while budget > 0
+        return [:end] if @ended
+        budget -= 1
+        wait = @in_text ? run_text : step
+        return wait unless wait.nil?
+      end
+      [:yield]
+    end
+
+    def resume
+      if @after_click == :newpage
+        new_page
+        @fresh_page = true
+      end
+      @after_click = nil
+    end
+
+    # Answers a [:select] wait with the index of the row picked.
+    def choose(index)
+      sel = @select
+      raise Error, "no choice is waiting" if sel.nil?
+      raise Error, "choice #{index} of #{sel[1].size}" if index < 0 || index >= sel[1].size
+      @select = nil
+      new_page
+      case sel[0]
+      when "selnum"
+        assign(sel[2], index)
+      when "selgosub"
+        @stack << [:gosub, @line, @pos, nil, nil]
+        jump_label(sel[1][index][1])
+      else
+        jump_label(sel[1][index][1])
+      end
+    end
+
+    private
+
+    # NScripter's own window for 640x480, scaled to the script's screen.
+    def default_window
+      w = @script.width
+      @win_x = 8 * w / 640
+      @win_y = 16 * w / 640
+      @cols = 23
+      @rows = 16
+      @fw = 26 * w / 640
+      @fh = @fw
+      @sx = 0
+      @sy = 2 * w / 640
+    end
+
+
+    # ---- cursor ----------------------------------------------------------
+
+    def load_line(i)
+      @line = i
+      @src = i < @lines.size ? @lines[i] : ""
+      @len = @src.bytesize
+      @pos = 0
+    end
+
+    def next_line
+      load_line(@line + 1)
+    end
+
+    def peek
+      @pos < @len ? @src.getbyte(@pos) : nil
+    end
+
+    def skip_ws
+      while @pos < @len
+        b = @src.getbyte(@pos)
+        break unless b == SPACE || b == TAB
+        @pos += 1
+      end
+    end
+
+    def digit?(b)
+      !b.nil? && b >= 0x30 && b <= 0x39
+    end
+
+    def alpha?(b)
+      !b.nil? && ((b >= 0x41 && b <= 0x5a) || (b >= 0x61 && b <= 0x7a))
+    end
+
+    def ident_start?(b)
+      alpha?(b) || b == UNDERSCORE
+    end
+
+    def hex?(b)
+      digit?(b) || (!b.nil? && ((b >= 0x41 && b <= 0x46) || (b >= 0x61 && b <= 0x66)))
+    end
+
+    def read_ident
+      from = @pos
+      @pos += 1 while @pos < @len && Script.ident_byte?(@src.getbyte(@pos))
+      @src.byteslice(from, @pos - from).downcase
+    end
+
+    def read_int
+      v = 0
+      while digit?(peek)
+        v = v * 10 + (peek - 0x30)
+        @pos += 1
+      end
+      v
+    end
+
+    # True when the word (lower case) is next and is not the start of a longer
+    # identifier.
+    def word_at?(word)
+      n = word.bytesize
+      return false if @pos + n > @len
+      return false unless @src.byteslice(@pos, n).downcase == word
+      after = @pos + n < @len ? @src.getbyte(@pos + n) : nil
+      after.nil? || !Script.ident_byte?(after)
+    end
+
+    def expect(byte, what)
+      skip_ws
+      raise Error, "#{what} expected" unless peek == byte
+      @pos += 1
+    end
+
+    def comma?
+      skip_ws
+      return false unless peek == COMMA
+      @pos += 1
+      true
+    end
+
+    def comma!
+      raise Error, "`,` expected" unless comma?
+    end
+
+    # To the `:` that ends the statement, or the end of the line.
+    def skip_statement
+      quoted = false
+      while @pos < @len
+        b = @src.getbyte(@pos)
+        if b == QUOTE
+          quoted = !quoted
+        elsif !quoted && (b == COLON || b == SEMI)
+          @pos = @len if b == SEMI
+          return
+        end
+        @pos += 1
+      end
+    end
+
+    def jump_to(line, pos)
+      load_line(line)
+      @pos = pos
+      @jumped = true
+    end
+
+    def jump_label(name)
+      line = @script.labels[name]
+      raise Error, "no label *#{name}" if line.nil?
+      @label_log[name] = true
+      jump_to(line, 0)
+    end
+
+    def label_arg
+      skip_ws
+      raise Error, "label expected" unless peek == STAR
+      @pos += 1
+      name = read_ident
+      raise Error, "label name expected" if name.empty?
+      name
+    end
+
+    # ---- expressions -----------------------------------------------------
+
+    def num_expr
+      v = num_term
+      loop do
+        skip_ws
+        b = peek
+        if b == PLUS
+          @pos += 1
+          v += num_term
+        elsif b == MINUS
+          @pos += 1
+          v -= num_term
+        else
+          break
+        end
+      end
+      v
+    end
+
+    def num_term
+      v = num_factor
+      loop do
+        skip_ws
+        if peek == STAR
+          @pos += 1
+          v *= num_factor
+        elsif peek == SLASH
+          @pos += 1
+          v = Interpreter.div(v, num_factor)
+        elsif word_at?("mod")
+          @pos += 3
+          v = Interpreter.rem(v, num_factor)
+        else
+          break
+        end
+      end
+      v
+    end
+
+    # NScripter divides like C: toward zero.
+    def self.div(a, b)
+      raise Error, "division by zero" if b == 0
+      q = a.abs / b.abs
+      (a < 0) == (b < 0) ? q : -q
+    end
+
+    def self.rem(a, b)
+      a - div(a, b) * b
+    end
+
+    def num_factor
+      skip_ws
+      b = peek
+      if b == MINUS
+        @pos += 1
+        return -num_factor
+      end
+      if b == LPAREN
+        @pos += 1
+        v = num_expr
+        expect(RPAREN, "`)`")
+        return v
+      end
+      return read_int if digit?(b)
+      if b == PERCENT
+        @pos += 1
+        return num(var_no)
+      end
+      if b == QUESTION
+        @pos += 1
+        ref = array_ref
+        return array_get(ref[0], ref[1])
+      end
+      if ident_start?(b)
+        name = read_ident
+        raise Error, "#{name}: not a numalias" unless @numalias.key?(name)
+        return @numalias[name]
+      end
+      raise Error, "number expected"
+    end
+
+    # The variable number after a `%`, `$` or `?`.
+    def var_no
+      b = peek
+      return read_int if digit?(b)
+      if b == PERCENT
+        @pos += 1
+        return num(var_no)
+      end
+      if b == LPAREN
+        @pos += 1
+        v = num_expr
+        expect(RPAREN, "`)`")
+        return v
+      end
+      if ident_start?(b)
+        name = read_ident
+        raise Error, "#{name}: not a numalias" unless @numalias.key?(name)
+        return @numalias[name]
+      end
+      raise Error, "variable number expected"
+    end
+
+    # [number, indexes] of the array element after a `?`.
+    def array_ref
+      no = var_no
+      idx = []
+      while peek == LBRACKET
+        @pos += 1
+        idx << num_expr
+        expect(RBRACKET, "`]`")
+      end
+      [no, idx]
+    end
+
+    def array_slot(no, idx)
+      arr = @arrays[no]
+      raise Error, "?#{no}: not dimensioned" if arr.nil?
+      dims = arr[0]
+      raise Error, "?#{no}: #{idx.size} of #{dims.size} indexes" unless idx.size == dims.size
+      slot = 0
+      idx.each_with_index do |v, i|
+        raise Error, "?#{no}: index #{v} out of 0..#{dims[i] - 1}" if v < 0 || v >= dims[i]
+        slot = slot * dims[i] + v
+      end
+      slot
+    end
+
+    def array_get(no, idx)
+      @arrays[no][1][array_slot(no, idx)]
+    end
+
+    def str_expr
+      s = str_term
+      loop do
+        skip_ws
+        break unless peek == PLUS
+        @pos += 1
+        s += str_term
+      end
+      s
+    end
+
+    def str_term
+      skip_ws
+      b = peek
+      if b == QUOTE || b == BACKQUOTE
+        @pos += 1
+        from = @pos
+        @pos += 1 while @pos < @len && @src.getbyte(@pos) != b
+        s = @src.byteslice(from, @pos - from)
+        @pos += 1 if @pos < @len
+        return s
+      end
+      if b == DOLLAR
+        @pos += 1
+        return str(var_no)
+      end
+      if b == HASH
+        raise Error, "colour expected" unless hex6_at?(@pos + 1)
+        s = @src.byteslice(@pos, 7)
+        @pos += 7
+        return s
+      end
+      if ident_start?(b)
+        name = read_ident
+        raise Error, "#{name}: not a stralias" unless @stralias.key?(name)
+        return @stralias[name]
+      end
+      raise Error, "string expected"
+    end
+
+    def hex6_at?(pos)
+      return false if pos + 6 > @len
+      6.times do |i|
+        return false unless hex?(@src.getbyte(pos + i))
+      end
+      true
+    end
+
+    # True when a string, not a number, starts here.
+    def str_next?
+      skip_ws
+      b = peek
+      return true if b == QUOTE || b == DOLLAR || b == BACKQUOTE
+      return false unless ident_start?(b)
+      from = @pos
+      name = read_ident
+      @pos = from
+      @stralias.key?(name) && !@numalias.key?(name)
+    end
+
+    # A variable to assign: [:num, no], [:str, no] or [:arr, no, indexes].
+    def var_target
+      skip_ws
+      b = peek
+      @pos += 1
+      return [:num, var_no] if b == PERCENT
+      return [:str, var_no] if b == DOLLAR
+      if b == QUESTION
+        ref = array_ref
+        return [:arr, ref[0], ref[1]]
+      end
+      @pos -= 1
+      raise Error, "variable expected"
+    end
+
+    def assign(target, value)
+      case target[0]
+      when :num
+        @nums[target[1]] = value
+      when :str
+        @strs[target[1]] = value
+      else
+        @arrays[target[1]][1][array_slot(target[1], target[2])] = value
+      end
+    end
+
+    def value_of(target)
+      case target[0]
+      when :num
+        num(target[1])
+      when :str
+        str(target[1])
+      else
+        array_get(target[1], target[2])
+      end
+    end
+
+    def condition
+      result = true
+      loop do
+        result = false unless cond_term
+        skip_ws
+        break unless peek == AMP
+        @pos += 1
+        @pos += 1 if peek == AMP
+      end
+      result
+    end
+
+    def cond_term
+      skip_ws
+      if word_at?("fchk")
+        @pos += 4
+        name = str_expr
+        return !@dir.nil? && !NScr.find_file(@dir, name).nil?
+      end
+      if word_at?("lchk")
+        @pos += 4
+        return @label_log.key?(label_arg)
+      end
+      if str_next?
+        a = str_expr
+        op = cmp_op
+        return Interpreter.compare(op, a <=> str_expr)
+      end
+      a = num_expr
+      op = cmp_op
+      Interpreter.compare(op, a <=> num_expr)
+    end
+
+    def cmp_op
+      skip_ws
+      b = peek
+      c = @pos + 1 < @len ? @src.getbyte(@pos + 1) : nil
+      if (b == GT || b == LT || b == EQ || b == BANG) && c == EQ
+        @pos += 2
+        return b == EQ ? "==" : (b == GT ? ">=" : (b == LT ? "<=" : "!="))
+      end
+      if b == LT && c == GT
+        @pos += 2
+        return "!="
+      end
+      if b == GT || b == LT || b == EQ
+        @pos += 1
+        return b == EQ ? "==" : (b == GT ? ">" : "<")
+      end
+      raise Error, "comparison expected"
+    end
+
+    def self.compare(op, order)
+      case op
+      when "=="
+        order == 0
+      when "!="
+        order != 0
+      when ">"
+        order > 0
+      when "<"
+        order < 0
+      when ">="
+        order >= 0
+      else
+        order <= 0
+      end
+    end
+
+    # ---- statements ------------------------------------------------------
+
+    def step
+      if @line >= @lines.size
+        @ended = true
+        return nil
+      end
+      skip_ws
+      b = peek
+      if b.nil? || b == SEMI || b == STAR
+        next_line
+        return nil
+      end
+      if b == COLON || b == TILDE
+        @pos += 1
+        return nil
+      end
+      return command(read_ident) if ident_start?(b)
+      @in_text = true
+      @suppress_newline = false
+      nil
+    end
+
+    def command(name)
+      @jumped = false
+      wait = @subs.key?(name) ? call_sub(name) : dispatch(name)
+      skip_statement unless @jumped
+      wait
+    rescue Error => e
+      report("#{name}: #{e.message}")
+      skip_statement
+      nil
+    end
+
+    def report(message)
+      text = "line #{line_no}: #{message}"
+      @errors << text
+      $stderr.puts "[NSCR] #{text}"
+    end
+
+    def dispatch(name)
+      case name
+      when "mov"
+        target = var_target
+        comma!
+        assign(target, target[0] == :str ? str_expr : num_expr)
+      when "add"
+        target = var_target
+        comma!
+        assign(target, value_of(target) + (target[0] == :str ? str_expr : num_expr))
+      when "sub"
+        arith(name)
+      when "mul"
+        arith(name)
+      when "div"
+        arith(name)
+      when "mod"
+        arith(name)
+      when "inc"
+        target = var_target
+        assign(target, value_of(target) + 1)
+      when "dec"
+        target = var_target
+        assign(target, value_of(target) - 1)
+      when "rnd"
+        target = var_target
+        comma!
+        n = num_expr
+        assign(target, n > 0 ? rand(n) : 0)
+      when "rnd2"
+        target = var_target
+        comma!
+        lo = num_expr
+        comma!
+        hi = num_expr
+        assign(target, hi >= lo ? lo + rand(hi - lo + 1) : lo)
+      when "itoa"
+        target = var_target
+        comma!
+        assign(target, num_expr.to_s)
+      when "atoi"
+        target = var_target
+        comma!
+        assign(target, str_expr.to_i)
+      when "len"
+        target = var_target
+        comma!
+        assign(target, NScr.sjis_width(str_expr))
+      when "mid"
+        target = var_target
+        comma!
+        s = str_expr
+        comma!
+        from = num_expr
+        comma!
+        assign(target, NScr.sjis_slice(s, from, num_expr))
+      when "cmp"
+        target = var_target
+        comma!
+        a = str_expr
+        comma!
+        assign(target, a <=> str_expr)
+      when "dim"
+        cmd_dim
+      when "movl"
+        cmd_movl
+      when "numalias"
+        skip_ws
+        alias_name = read_ident
+        comma!
+        @numalias[alias_name] = num_expr
+      when "stralias"
+        skip_ws
+        alias_name = read_ident
+        comma!
+        @stralias[alias_name] = str_expr
+      when "defsub"
+        skip_ws
+        @subs[read_ident] = true
+      when "getparam"
+        cmd_getparam
+      when "effect"
+        no = num_expr
+        comma!
+        builtin = num_expr
+        ms = comma? ? num_expr : 0
+        mask = comma? ? str_expr : nil
+        @effects[no] = [builtin, ms, mask]
+      when "game"
+        jump_label("start")
+      when "goto"
+        jump_label(label_arg)
+      when "gosub"
+        name = label_arg
+        skip_statement
+        @stack << [:gosub, @line, @pos, nil, nil]
+        jump_label(name)
+      when "return"
+        cmd_return
+      when "jumpf"
+        cmd_jumpf
+      when "jumpb"
+        cmd_jumpb
+      when "skip"
+        n = num_expr
+        jump_to(@line + n, 0)
+      when "tablegoto"
+        cmd_tablegoto
+      when "if"
+        cmd_if(false)
+      when "notif"
+        cmd_if(true)
+      when "for"
+        cmd_for
+      when "next"
+        cmd_next
+      when "break"
+        cmd_break
+      when "end"
+        @ended = true
+      when "reset"
+        cmd_reset
+      when "br"
+        newline_text
+      when "textclear"
+        new_page
+      when "click"
+        skip_statement
+        @jumped = true
+        return click_wait(nil)
+      when "wait"
+        return delay_wait(false)
+      when "delay"
+        return delay_wait(true)
+      when "resettimer"
+        @timer_base = @clock_ms
+      when "gettimer"
+        assign(var_target, @clock_ms - @timer_base)
+      when "setwindow"
+        cmd_setwindow
+      when "locate"
+        x = num_expr
+        comma!
+        @ty = num_expr
+        @tx = x * 2
+      when "texton"
+        @ops << [:texton]
+      when "textoff"
+        @ops << [:textoff]
+      when "clickstr"
+        cmd_clickstr
+      when "caption"
+        @ops << [:caption, str_expr]
+      when "transmode"
+        skip_ws
+        @ops << [:transmode, read_ident]
+      when "humanz"
+        num_expr
+      when "underline"
+        @ops << [:underline, num_expr]
+      when "bg"
+        return cmd_bg
+      when "ld"
+        return cmd_ld
+      when "cl"
+        return cmd_cl
+      when "print"
+        return effect_wait(effect_arg)
+      when "select"
+        return cmd_select(name)
+      when "selgosub"
+        return cmd_select(name)
+      when "selnum"
+        return cmd_select(name)
+      when "bgm"
+        @ops << [:bgm, str_expr, true]
+      when "mp3loop"
+        @ops << [:bgm, str_expr, true]
+      when "mp3"
+        @ops << [:bgm, str_expr, false]
+      when "bgmonce"
+        @ops << [:bgm, str_expr, false]
+      when "bgmstop"
+        @ops << [:bgm_stop]
+      when "mp3stop"
+        @ops << [:bgm_stop]
+      when "playstop"
+        @ops << [:bgm_stop]
+      when "wave"
+        @ops << [:se, 0, str_expr, false]
+      when "waveloop"
+        @ops << [:se, 0, str_expr, true]
+      when "wavestop"
+        @ops << [:se_stop, 0]
+      when "dwave"
+        cmd_dwave(false)
+      when "dwaveloop"
+        cmd_dwave(true)
+      when "dwavestop"
+        skip_ws
+        b = peek
+        @ops << [:se_stop, b.nil? || b == COLON || b == SEMI ? -1 : num_expr]
+      when "stop"
+        @ops << [:bgm_stop]
+        @ops << [:se_stop, -1]
+      else
+        return cmd_other(name)
+      end
+      nil
+    end
+
+    def cmd_other(name)
+      if name.start_with?("mov") && name.size > 3 && digit?(name.getbyte(3))
+        cmd_movn
+        return nil
+      end
+      return nil if @noops.key?(name)
+      seen = @unsupported[name] || 0
+      @unsupported[name] = seen + 1
+      report("#{name}: unsupported command") if seen == 0
+      nil
+    end
+
+    def arith(name)
+      target = var_target
+      comma!
+      a = value_of(target)
+      b = num_expr
+      v = case name
+          when "sub"
+            a - b
+          when "mul"
+            a * b
+          when "div"
+            Interpreter.div(a, b)
+          else
+            Interpreter.rem(a, b)
+          end
+      assign(target, v)
+    end
+
+    # movN %v,a,b,...: consecutive variables from %v.
+    def cmd_movn
+      target = var_target
+      raise Error, "numeric variable expected" unless target[0] == :num
+      no = target[1]
+      while comma?
+        @nums[no] = num_expr
+        no += 1
+      end
+    end
+
+    def cmd_dim
+      skip_ws
+      raise Error, "`?` expected" unless peek == QUESTION
+      @pos += 1
+      ref = array_ref
+      dims = ref[1].map { |n| n + 1 }
+      total = 1
+      dims.each do |n|
+        raise Error, "dimension #{n - 1}" if n < 1
+        total *= n
+      end
+      @arrays[ref[0]] = [dims, Array.new(total, 0)]
+    end
+
+    # movl ?a,v0,v1,...: the array's elements in order.
+    def cmd_movl
+      skip_ws
+      raise Error, "`?` expected" unless peek == QUESTION
+      @pos += 1
+      no = var_no
+      arr = @arrays[no]
+      raise Error, "?#{no}: not dimensioned" if arr.nil?
+      i = 0
+      while comma?
+        v = num_expr
+        raise Error, "?#{no}: more values than elements" if i >= arr[1].size
+        arr[1][i] = v
+        i += 1
+      end
+    end
+
+    def call_sub(name)
+      param_line = @line
+      param_pos = @pos
+      skip_statement
+      @stack << [:gosub, @line, @pos, param_line, param_pos]
+      jump_label(name)
+      nil
+    end
+
+    # Reads the caller's arguments, in order, into the variables listed.
+    def cmd_getparam
+      frame = nil
+      @stack.reverse_each do |f|
+        if f[0] == :gosub
+          frame = f
+          break
+        end
+      end
+      raise Error, "not in a defsub command" if frame.nil? || frame[3].nil?
+      targets = [var_target]
+      targets << var_target while comma?
+      here_line = @line
+      here_pos = @pos
+      load_line(frame[3])
+      @pos = frame[4]
+      values = []
+      targets.each_with_index do |target, i|
+        comma! if i > 0 || frame[5]
+        values << (target[0] == :str ? str_expr : num_expr)
+      end
+      frame[4] = @pos
+      frame[5] = true
+      load_line(here_line)
+      @pos = here_pos
+      targets.each_with_index { |target, i| assign(target, values[i]) }
+    end
+
+    def cmd_return
+      frame = @stack.pop
+      frame = @stack.pop while !frame.nil? && frame[0] != :gosub
+      raise Error, "return without gosub" if frame.nil?
+      skip_ws
+      if peek == STAR
+        jump_label(label_arg)
+      else
+        jump_to(frame[1], frame[2])
+      end
+    end
+
+    def cmd_tablegoto
+      n = num_expr
+      names = []
+      names << label_arg while comma?
+      jump_label(names[n]) if n >= 0 && n < names.size
+    end
+
+    def cmd_if(negate)
+      ok = condition
+      ok = !ok if negate
+      next_line unless ok
+      @jumped = true
+    end
+
+    def cmd_for
+      target = var_target
+      expect(EQ, "`=`")
+      from = num_expr
+      skip_ws
+      raise Error, "`to` expected" unless word_at?("to")
+      @pos += 2
+      to = num_expr
+      step = 1
+      skip_ws
+      if word_at?("step")
+        @pos += 4
+        step = num_expr
+      end
+      raise Error, "step 0" if step == 0
+      assign(target, from)
+      skip_statement
+      @jumped = true
+      if (step > 0 && from > to) || (step < 0 && from < to)
+        leave_loop
+      else
+        @stack << [:for, @line, @pos, target, to, step]
+      end
+    end
+
+    def cmd_next
+      frame = @stack.last
+      raise Error, "next without for" if frame.nil? || frame[0] != :for
+      v = value_of(frame[3]) + frame[5]
+      assign(frame[3], v)
+      if (frame[5] > 0 && v > frame[4]) || (frame[5] < 0 && v < frame[4])
+        @stack.pop
+      else
+        jump_to(frame[1], frame[2])
+      end
+    end
+
+    def cmd_break
+      frame = @stack.last
+      raise Error, "break without for" if frame.nil? || frame[0] != :for
+      @stack.pop
+      skip_ws
+      if peek == STAR
+        jump_label(label_arg)
+      else
+        skip_statement
+        @jumped = true
+        leave_loop
+      end
+    end
+
+    # Moves past the `next` that closes the loop whose body starts here.
+    def leave_loop
+      depth = 0
+      while @line < @lines.size
+        skip_ws
+        b = peek
+        if b.nil? || b == SEMI || b == STAR || !(ident_start?(b) || b == COLON || b == TILDE)
+          next_line
+          next
+        end
+        if b == COLON || b == TILDE
+          @pos += 1
+          next
+        end
+        name = read_ident
+        if name == "for"
+          depth += 1
+        elsif name == "next"
+          if depth == 0
+            skip_statement
+            return
+          end
+          depth -= 1
+        end
+        # an `if` carries on with the statements after its condition
+        skip_statement unless name == "if" || name == "notif"
+        skip_condition if name == "if" || name == "notif"
+      end
+      raise Error, "for without next"
+    end
+
+    # Past an `if` condition without evaluating it: to the first identifier
+    # that is not part of an operand.
+    def skip_condition
+      quoted = false
+      prev_operand = false
+      while @pos < @len
+        b = @src.getbyte(@pos)
+        if b == QUOTE
+          quoted = !quoted
+          prev_operand = true
+          @pos += 1
+        elsif quoted
+          @pos += 1
+        elsif b == SEMI
+          @pos = @len
+        elsif b == SPACE || b == TAB
+          @pos += 1
+        elsif ident_start?(b)
+          from = @pos
+          name = read_ident
+          if prev_operand && name != "mod"
+            @pos = from
+            return
+          end
+          prev_operand = name != "fchk" && name != "lchk" && name != "mod"
+        elsif digit?(b) || b == RPAREN || b == RBRACKET
+          prev_operand = true
+          @pos += 1
+        else
+          prev_operand = false
+          @pos += 1
+        end
+      end
+    end
+
+    def cmd_jumpf
+      skip_statement
+      line = @line
+      pos = @pos
+      while line < @lines.size
+        at = Interpreter.tilde_from(@lines[line], pos)
+        unless at.nil?
+          jump_to(line, at + 1)
+          return
+        end
+        line += 1
+        pos = 0
+      end
+      raise Error, "jumpf without `~`"
+    end
+
+    def cmd_jumpb
+      line = @line
+      limit = @pos
+      while line >= 0
+        at = Interpreter.tilde_before(@lines[line], limit)
+        unless at.nil?
+          jump_to(line, at + 1)
+          return
+        end
+        line -= 1
+        limit = nil
+      end
+      raise Error, "jumpb without `~`"
+    end
+
+    # Offset of the first `~` of `src` at or after `from`, outside strings and
+    # comments, or nil.
+    def self.tilde_from(src, from)
+      found = nil
+      each_tilde(src) do |at|
+        found = at if found.nil? && at >= from
+      end
+      found
+    end
+
+    # Offset of the last `~` of `src` before `limit` (nil: anywhere), or nil.
+    def self.tilde_before(src, limit)
+      found = nil
+      each_tilde(src) do |at|
+        found = at if limit.nil? || at < limit
+      end
+      found
+    end
+
+    def self.each_tilde(src)
+      quoted = false
+      i = 0
+      n = src.bytesize
+      while i < n
+        b = src.getbyte(i)
+        if b == QUOTE
+          quoted = !quoted
+        elsif !quoted
+          break if b == SEMI
+          yield i if b == TILDE
+        end
+        i += 1
+      end
+    end
+
+    def cmd_reset
+      border = @script.global_border
+      @nums.delete_if { |no, _| no < border }
+      @strs.delete_if { |no, _| no < border }
+      @stack.clear
+      @ops << [:reset]
+      new_page
+      jump_label("start")
+    end
+
+    # ---- text ------------------------------------------------------------
+
+    def cmd_setwindow
+      v = []
+      11.times do |i|
+        comma! if i > 0
+        v << num_expr
+      end
+      comma!
+      back = str_expr
+      rect = []
+      while comma?
+        rect << num_expr
+      end
+      @win_x = v[0]
+      @win_y = v[1]
+      @cols = v[2]
+      @rows = v[3]
+      @fw = v[4]
+      @fh = v[5]
+      @sx = v[6]
+      @sy = v[7]
+      @ops << [:window, v[5], v[9] != 0, v[10] != 0, back, rect]
+      new_page
+    end
+
+    def cmd_clickstr
+      @clickstr = {}
+      NScr.utf8_chars(str_expr).each { |ch| @clickstr[ch] = true }
+      comma!
+      @clickstr_lines = num_expr
+    end
+
+    def new_page
+      @tx = 0
+      @ty = 0
+      @ops << [:clear]
+    end
+
+    def newline_text
+      @tx = 0
+      @ty += 1
+      @text_log << "\n"
+    end
+
+    def click_wait(after)
+      @after_click = after
+      text = @text_log
+      @text_log = ""
+      [:click, text]
+    end
+
+    def delay_wait(skippable)
+      ms = num_expr
+      skip_statement
+      @jumped = true
+      [:delay, ms, skippable]
+    end
+
+    # One text line, from @pos: stops at each wait and carries on from there.
+    def run_text
+      loop do
+        wait = place_pending
+        return wait unless wait.nil?
+        break if @pos >= @len
+        b = @src.getbyte(@pos)
+        if b == AT
+          @pos += 1
+          return click_wait(nil)
+        elsif b == BACKSLASH
+          @pos += 1
+          return click_wait(:newpage)
+        elsif b == SLASH && @pos == @len - 1
+          @pos += 1
+          @suppress_newline = true
+        elsif b == BANG && text_control?
+          wait = text_control
+          return wait unless wait.nil?
+        elsif b == HASH && hex6_at?(@pos + 1)
+          @color = @src.byteslice(@pos, 7).downcase
+          @pos += 7
+        elsif b == PERCENT || b == QUESTION
+          text_number
+        elsif b == DOLLAR
+          @pos += 1
+          @pending.concat(NScr.utf8_chars(str(var_no)))
+        elsif b == BACKQUOTE
+          @pos += 1
+        elsif b == UNDERSCORE && clickstr_at?(@pos + 1)
+          @pos += 1
+          @pending << next_char
+        else
+          ch = next_char
+          @pending << ch
+          if @clickstr.key?(ch) && !clickstr_at?(@pos) && !click_mark_at?(@pos)
+            wait = place_pending
+            return wait unless wait.nil?
+            return click_wait(@ty >= @rows - @clickstr_lines ? :newpage : nil)
+          end
+        end
+      end
+      # a line that ends on its page break leaves no empty row on the next page
+      newline_text unless @suppress_newline || @fresh_page
+      @fresh_page = false
+      @in_text = false
+      next_line
+      nil
+    end
+
+    def next_char
+      n = NScr.utf8_len(@src.getbyte(@pos))
+      ch = @src.byteslice(@pos, n)
+      @pos += n
+      ch
+    end
+
+    def clickstr_at?(pos)
+      return false if pos >= @len || @clickstr.empty?
+      @clickstr.key?(@src.byteslice(pos, NScr.utf8_len(@src.getbyte(pos))))
+    end
+
+    def click_mark_at?(pos)
+      return false if pos >= @len
+      b = @src.getbyte(pos)
+      b == AT || b == BACKSLASH
+    end
+
+    # `!sd`, `!s<n>`, `!w<n>` or `!d<n>` at @pos.
+    def text_control?
+      c = @pos + 1 < @len ? @src.getbyte(@pos + 1) : nil
+      d = @pos + 2 < @len ? @src.getbyte(@pos + 2) : nil
+      return true if c == 0x73 && (d == 0x64 || digit?(d))
+      (c == 0x77 || c == 0x64) && digit?(d)
+    end
+
+    def text_control
+      kind = @src.getbyte(@pos + 1)
+      @pos += 2
+      if kind == 0x73
+        if peek == 0x64
+          @pos += 1
+        else
+          read_int
+        end
+        return nil
+      end
+      [:delay, read_int, kind == 0x64]
+    end
+
+    # A variable's value in the text, in full-width digits as NScripter shows it.
+    def text_number
+      v = num_factor
+      @pending << "－" if v < 0
+      v.abs.to_s.each_byte { |d| @pending << ZENKAKU_DIGITS[d - 0x30] }
+    end
+
+    # Puts the queued characters on the page; a full page waits for a click
+    # with the rest still queued.
+    def place_pending
+      until @pending.empty?
+        ch = @pending[0]
+        w = NScr.cell_width(ch)
+        if @tx + w > @cols * 2
+          @tx = 0
+          @ty += 1
+        end
+        return click_wait(:newpage) if @ty >= @rows
+        @ops << [:char, char_x, char_y, ch, @color]
+        @fresh_page = false
+        @text_log << ch
+        @tx += w
+        @pending.shift
+      end
+      nil
+    end
+
+    def char_x
+      @win_x + @tx * (@fw + @sx) / 2
+    end
+
+    def char_y
+      @win_y + @ty * (@fh + @sy)
+    end
+
+    # ---- screen ----------------------------------------------------------
+
+    # [effect, ms, mask] of an effect argument: a number `effect` defined, or
+    # a built-in one with its own duration and mask.
+    def effect_arg
+      no = num_expr
+      ms = comma? ? num_expr : 0
+      mask = comma? ? str_expr : nil
+      defined = @effects[no]
+      defined.nil? ? [no, ms, mask] : defined
+    end
+
+    # Effect 0 leaves the screen as it is until the next effect; 1 is instant.
+    def effect_wait(effect)
+      skip_statement
+      @jumped = true
+      return nil if effect[0] == 0
+      @ops << [:effect, effect[0], effect[1], effect[2]]
+      effect[0] == 1 || effect[1] <= 0 ? nil : [:effect]
+    end
+
+    def cmd_bg
+      skip_ws
+      if word_at?("black")
+        @pos += 5
+        @ops << [:bg, "#000000"]
+      elsif word_at?("white")
+        @pos += 5
+        @ops << [:bg, "#ffffff"]
+      else
+        @ops << [:bg, str_expr]
+      end
+      effect_wait(comma? ? effect_arg : [1, 0, nil])
+    end
+
+    def position_arg
+      skip_ws
+      b = peek
+      raise Error, "l, c, r or a expected" if b.nil?
+      @pos += 1
+      [b].pack("C").downcase
+    end
+
+    def cmd_ld
+      pos = position_arg
+      raise Error, "ld #{pos}: l, c or r" unless pos == "l" || pos == "c" || pos == "r"
+      comma!
+      @ops << [:ld, pos, str_expr]
+      effect_wait(comma? ? effect_arg : [1, 0, nil])
+    end
+
+    def cmd_cl
+      pos = position_arg
+      raise Error, "cl #{pos}: l, c, r or a" unless pos == "l" || pos == "c" || pos == "r" || pos == "a"
+      @ops << [:cl, pos]
+      effect_wait(comma? ? effect_arg : [1, 0, nil])
+    end
+
+    def cmd_dwave(looped)
+      channel = num_expr
+      comma!
+      @ops << [:se, channel, str_expr, looped]
+    end
+
+    # select "text",*label,...  selgosub likewise  selnum %v,"text",...
+    # A list may run on to the next line after a comma.
+    def cmd_select(kind)
+      target = nil
+      if kind == "selnum"
+        target = var_target
+        comma!
+      end
+      choices = []
+      loop do
+        skip_ws
+        next_line if peek.nil? || peek == SEMI
+        text = str_expr
+        label = nil
+        if kind != "selnum"
+          comma!
+          label = label_arg
+        end
+        choices << [text, label]
+        break unless comma?
+      end
+      skip_statement
+      @jumped = true
+      @select = [kind, choices, target]
+      if @tx > 0
+        @tx = 0
+        @ty += 1
+      end
+      new_page if @ty + choices.size > @rows
+      rows = []
+      choices.each do |choice|
+        rows << [char_x, char_y, choice[0]]
+        @ty += 1
+      end
+      [:select, rows]
+    end
+  end
+
+  # ---- UTF-8 helpers (the script is UTF-8 in memory, Shift_JIS on disk) ----
+
+  def self.utf8_len(b)
+    return 1 if b < 0x80
+    return 2 if b < 0xe0
+    b < 0xf0 ? 3 : 4
+  end
+
+  def self.utf8_chars(s)
+    out = []
+    i = 0
+    n = s.bytesize
+    while i < n
+      len = utf8_len(s.getbyte(i))
+      out << s.byteslice(i, len)
+      i += len
+    end
+    out
+  end
+
+  # Half-width cells a character takes: 1 for ASCII and half-width katakana
+  # (U+FF61..U+FF9F), 2 for the rest. Also its byte count in Shift_JIS.
+  def self.cell_width(ch)
+    return 1 if ch.bytesize == 1
+    if ch.bytesize == 3 && ch.getbyte(0) == 0xef
+      b1 = ch.getbyte(1)
+      b2 = ch.getbyte(2)
+      return 1 if (b1 == 0xbd && b2 >= 0xa1) || (b1 == 0xbe && b2 <= 0x9f)
+    end
+    2
+  end
+
+  # `len` and `mid` count Shift_JIS bytes.
+  def self.sjis_width(s)
+    w = 0
+    utf8_chars(s).each { |ch| w += cell_width(ch) }
+    w
+  end
+
+  def self.sjis_slice(s, from, len)
+    out = ""
+    at = 0
+    utf8_chars(s).each do |ch|
+      out << ch if at >= from && at < from + len
+      at += cell_width(ch)
+    end
+    out
+  end
+end

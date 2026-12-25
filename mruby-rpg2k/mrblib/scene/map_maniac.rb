@@ -21,11 +21,36 @@ class RPG2k
          leader ? leader.level : 0, leader ? leader.hp : 0]
       end
 
+      # Rewrite Map writes on it.
+      def maniac_map; @map end
+
+      # Erase Event with another event's number, or bringing one back.
+      def maniac_set_event(id, on)
+        if on
+          return unless @erased_events.delete(id)
+
+          x, y = @erased_event_positions.delete(id)
+          rebuild_events_preserving_positions
+          set_char_location(id, nil, x, y) # it comes back where it went
+        else
+          ev = live_event(id)
+          erase_event(ev) if ev
+        end
+      end
+
+      # A file was written: a picture shown from now on is loaded anew.
+      def maniac_forget_images
+        @picture_cache.clear
+        @picture_tone_cache = {}
+      end
+
       def maniac_tileset; @map ? @map.chipset_id : 0 end
 
-      # A picture's image, or nil: the whole sheet, without its tone unless +toned+.
-      def maniac_picture_source(pic, toned)
-        src = Game::Maniac.text_image(self, pic) || pic.image || picture_src(pic.name, pic.use_transparent_color)
+      # A picture's image, or nil: the whole sheet, without its tone unless +toned+. +opaque+: a file's background colour
+      # stays.
+      def maniac_picture_source(pic, toned, opaque = false)
+        src = Game::Maniac.text_image(self, pic) || pic.image ||
+              picture_src(pic.name, pic.use_transparent_color && !opaque)
         return src if src.nil? || !toned || !toned?(pic)
 
         toned_picture_src(pic, src, pic.image_key || pic.name) || src
