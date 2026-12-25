@@ -5,9 +5,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        The Engine / Platform / Component pickers below are turned into
-        `engine:*`, `platform:*` and `component:*` labels automatically
-        (`.github/workflows/issue-labels.yml`).
+        A maintainer labels the issue (`engine:*`, `platform:*`,
+        `component:*`) from the Engine / Platform / Component pickers below.
 
   - type: textarea
     id: what
