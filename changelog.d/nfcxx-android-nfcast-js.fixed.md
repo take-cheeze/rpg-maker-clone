@@ -1,1 +1,0 @@
-- **Android builds again**: nfcxx's nfcast-js no longer uses a name that Android's headers define as a macro.
