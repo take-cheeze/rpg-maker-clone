@@ -6979,7 +6979,7 @@ class RPG2k
 
       # A picture's image, or nil: the whole sheet, without its tone unless +toned+.
       def maniac_picture_source(pic, toned)
-        src = pic.image || picture_src(pic.name, pic.use_transparent_color)
+        src = Game::Maniac.text_image(self, pic) || pic.image || picture_src(pic.name, pic.use_transparent_color)
         return src if src.nil? || !toned || !toned?(pic)
 
         toned_picture_src(pic, src, pic.image_key || pic.name) || src
@@ -12320,7 +12320,7 @@ class RPG2k
         # -- and immediately redraws -- the instant the battle UI is gone.
         if @battle
           @picture_sprite.visible = false
-          Game::Maniac.hide_pictures
+          Game::Maniac.draw_battle_pictures(self, @state.pictures, cam_x, cam_y, @state.screen.shake_offset)
         else
           own = !Game::Maniac.draw_pictures(self, @state.pictures, cam_x, cam_y, @state.screen.shake_offset)
           @picture_sprite.visible = own
