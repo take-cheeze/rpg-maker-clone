@@ -627,8 +627,7 @@ class RenpyVN
     # device, so the name/mixer/loop/tight configuration is parsed and
     # logged but not honoured; a later play or stop on the name reaches the
     # same degraded path as any unbacked channel (audio_play/audio_stop log
-    # "channel not backed", and Renpy.mixer_of falls back to sfx). The
-    # bridge keeps no channel/mixer registry, so this answers nil.
+    # "channel not backed", and Renpy.mixer_of falls back to sfx).
     def register_audio_channel(pos, kw, val)
       name = val.call(kw["name"] || pos[0])
       mixer = val.call(kw["mixer"] || pos[1])
@@ -647,6 +646,8 @@ class RenpyVN
       bits.push("loop=#{Renpy::Expr.truthy?(loop_flag)}") unless loop_flag.nil?
       bits.push("tight=#{tight}") unless tight.nil?
       $stderr.puts "[RENPY-AUDIO] channel #{name} on mixer #{Renpy::Expr.repr(mixer)} registered (#{bits.join(', ')}); headless: no mixer device opened"
+      # Kept for a Movie's channel=, whose sound follows that mixer's volume.
+      (@channel_mixers ||= {})[name] = mixer if mixer.is_a?(String)
       nil
     end
 
