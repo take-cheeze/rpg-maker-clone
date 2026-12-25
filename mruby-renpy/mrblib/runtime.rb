@@ -398,6 +398,10 @@ class RenpyVN
         apply_atl(@shown[tag], player.advance(Renpy::ATL::FRAME)) unless player.done?
       end
       tick_kids unless @atl_kids.nil? || @atl_kids.empty?
+      # A window copies its contents when it is updated, not when they are drawn on.
+      [@say, @nvl, @history_win, @text_input.nil? ? nil : @text_input[2], @choices_win].each do |win|
+        win.update if win.is_a?(RGSS::Window)
+      end
       tick_movies unless @movies.nil? || @movies.empty?
       tick_cutscene unless @cutscene.nil?
       tick_hiding unless @hiding.nil? || @hiding.empty?

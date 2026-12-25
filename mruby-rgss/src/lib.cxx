@@ -10757,6 +10757,15 @@ static mrb_int clamp_opacity(mrb_state* M, mrb_value self, const char* iv) {
 // mrb_funcall; only the RMXP windowskin source rects are new here (the 128x128
 // background at (0,0) and the 64x64 frame at (128,0) with 16px corners).
 //
+// The contents bitmap's draw generation, 0 without one. window_refresh records
+// the one it copied; window_update redraws when a later draw moved it, since a
+// script draws on the contents and then only calls update.
+static uint64_t window_contents_gen(mrb_state* M, mrb_value cont) {
+  return (mrb_test(cont) && DATA_PTR(cont))
+             ? DataType<Bitmap>::get(M, cont).dirty.gen
+             : 0;
+}
+
 // window_update calls this every frame a window has an active cursor or is
 // paused, so the blink alone used to force a full skin+contents recomposite
 // (background tile, 9-slice frame, contents blit -- up to a dozen Bitmap#blt
@@ -10980,6 +10989,8 @@ void window_refresh(mrb_state* M, mrb_value self) {
   // The scrolled contents, inset by WINDOW_PADDING. They go over the cursor, as
   // in RGSS: under it, an opaque cursor skin hides the selected entry's text.
   const mrb_value cont = mrb_iv_get(M, self, MRB_IVSYM(contents));
+  mrb_iv_set(M, self, MRB_IVSYM(_contents_gen),
+             rgss::key_value(M, window_contents_gen(M, cont)));
   if (mrb_test(cont) && DATA_PTR(cont)) {
     const mrb_int cop = clamp_opacity(M, self, "@contents_opacity");
     const mrb_int ox = mrb_as_int(M, mrb_iv_get(M, self, MRB_IVSYM(ox)));
@@ -11289,7 +11300,7 @@ bool window_sync_tone(mrb_state* M, mrb_value self) {
 // Per-frame tick: advance the blink/pause animation and, when the window has a
 // visible cursor or is paused, redraw so the animation and any in-place
 // cursor_rect mutation show. Windows without a cursor or pause need no
-// per-frame work beyond the tone check, which is one comparison.
+// per-frame work beyond the tone and contents checks, one comparison each.
 mrb_value window_update(mrb_state* M, mrb_value self) {
   const mrb_int anim = mrb_as_int(M, mrb_iv_get(M, self, MRB_IVSYM(_anim)));
   mrb_iv_set(M, self, MRB_IVSYM(_anim), mrb_fixnum_value(anim + 1));
@@ -11300,7 +11311,11 @@ mrb_value window_update(mrb_state* M, mrb_value self) {
                           DataType<Rect>::get(M, cr).width > 0;
   const bool paused = mrb_test(mrb_iv_get(M, self, MRB_IVSYM(pause)));
   const bool tone_moved = window_sync_tone(M, self);
-  if (has_cursor || paused || tone_moved)
+  const bool drawn =
+      !rgss::key_is(M, mrb_iv_get(M, self, MRB_IVSYM(_contents_gen)),
+                    window_contents_gen(
+                        M, mrb_iv_get(M, self, MRB_IVSYM(contents))));
+  if (has_cursor || paused || tone_moved || drawn)
     window_refresh(M, self);
   return self;
 }
