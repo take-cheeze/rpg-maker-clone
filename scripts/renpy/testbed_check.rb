@@ -529,7 +529,7 @@ module RGSS
 
   class Viewport < Stub; end
   class Sprite < Stub
-    attr_accessor :x, :y, :bitmap
+    attr_accessor :x, :y, :z, :bitmap
   end
   class Window < Stub; end
   class Bitmap < Stub; end
@@ -5092,6 +5092,8 @@ ATL_WITH_SRC = <<~RPY
       scene bg b with {"master": Dissolve(0.1)}
       show ring at orbit
       show twin at pair
+      show ring as low zorder -1
+      show twin as under behind ring, low
       show expression Counter() as count
       show clip
       "two"
@@ -5126,6 +5128,7 @@ Dir.mktmpdir do |tmp|
   errs = []
   ["[RENPY-ATL] ring orbit: linear 1.0 angle 90 (647,260 -> 647,260)", "[RENPY-ATL] contains: 2 of 2 children",
    "[RENPY-ATL] contains 1: linear 1.0 xpos 100 (0,0 -> 100,0)", "[RENPY-SHOW] clip -> image:clip",
+   "[RENPY-SHOW] zorder -1", "[RENPY-SHOW] behind ring, low",
    "[RENPY-RESTORE] count: the Counter it showed, as saved", "[CHECK] counter kept"].each do |l|
     errs.push "log lacks #{l}" unless log.include?(l)
   end

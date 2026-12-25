@@ -2423,6 +2423,7 @@ class RenpyVN
           spr.z = z
           @shown[tag] = spr
         end
+        layer_order(desc.to_s, spr)
         spr.bitmap = art
         note_shown(tag, name, rel, spec, spr)
         @shown_rel[tag] = rel
@@ -2435,6 +2436,28 @@ class RenpyVN
       rescue StandardError => e
         $stderr.puts "[RENPY] show: #{rel.inspect} failed to load: #{e.class}"
       end
+    end
+
+    # `zorder N` stacks the image by N (later shows above earlier ones of the
+    # same N); `behind a, b` puts it just under the lowest of those tags.
+    def layer_order(desc, spr)
+      words = desc.split
+      cut = words.index { |w| Renpy::SHOW_PROPS.include?(w) }
+      return if cut.nil?
+      zi = words[cut..].index("zorder")
+      zo = zi.nil? ? nil : words[cut + zi + 1].to_s
+      if !zo.nil? && zo.match?(/\A-?\d+\z/)
+        spr.z = [10 + zo.to_i * 100 + @shown.size, 1].max
+        $stderr.puts "[RENPY-SHOW] zorder #{zo}"
+      end
+      bi = words[cut..].index("behind")
+      return if bi.nil?
+      rest = words[(cut + bi + 1)..]
+      stop = rest.index { |w| Renpy::SHOW_PROPS.include?(w) } || rest.size
+      under = rest[0...stop].join(" ").split(",").map { |t| @shown[t.strip] }.compact.map { |o| o.z }.min
+      return if under.nil?
+      spr.z = under - 1
+      $stderr.puts "[RENPY-SHOW] behind #{rest[0...stop].join(' ')}"
     end
 
     # The transform a show leaves its tag under: its ATL block, else the
@@ -2486,7 +2509,13 @@ class RenpyVN
     end
 
     def apply_atl(spr, player)
-      x, y, opacity = player.sprite
+      x, y, opacity, _, turned = player.sprite
+      # The backend scales a sprite about its centre (RGSS._ignore_sprite_origin),
+      # and player.sprite gives an unturned image's zoomed box.
+      if turned.nil? && !spr.bitmap.nil?
+        x += ((player.zoom_x - 1.0) * spr.bitmap.width / 2).round
+        y += ((player.zoom_y - 1.0) * spr.bitmap.height / 2).round
+      end
       spr.x = x
       spr.y = y
       spr.opacity = opacity

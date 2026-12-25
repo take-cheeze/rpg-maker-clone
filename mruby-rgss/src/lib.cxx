@@ -11311,10 +11311,9 @@ mrb_value window_update(mrb_state* M, mrb_value self) {
                           DataType<Rect>::get(M, cr).width > 0;
   const bool paused = mrb_test(mrb_iv_get(M, self, MRB_IVSYM(pause)));
   const bool tone_moved = window_sync_tone(M, self);
-  const bool drawn =
-      !rgss::key_is(M, mrb_iv_get(M, self, MRB_IVSYM(_contents_gen)),
-                    window_contents_gen(
-                        M, mrb_iv_get(M, self, MRB_IVSYM(contents))));
+  const bool drawn = !rgss::key_is(
+      M, mrb_iv_get(M, self, MRB_IVSYM(_contents_gen)),
+      window_contents_gen(M, mrb_iv_get(M, self, MRB_IVSYM(contents))));
   if (has_cursor || paused || tone_moved || drawn)
     window_refresh(M, self);
   return self;
