@@ -4095,7 +4095,7 @@ class RPG2k
         inner_w = BATTLE_CMD_W - Window::BORDER * 2
         c = win.redraw_contents(inner_w, BATTLE_PANEL_H - Window::BORDER * 2)
         labels.each_with_index do |label, i|
-          c.draw_text 0, i * BATTLE_LINE_H, inner_w, BATTLE_LINE_H, label
+          draw_system_text c, 0, i * BATTLE_LINE_H, inner_w, BATTLE_LINE_H, label, windowskin
         end
         win.contents = c
         win.cursor_rect =
@@ -4123,7 +4123,7 @@ class RPG2k
         inner_w = BATTLE_CMD_W - Window::BORDER * 2
         c = win.redraw_contents(inner_w, BATTLE_PANEL_H - Window::BORDER * 2)
         labels.each_with_index do |label, i|
-          c.draw_text 0, i * BATTLE_LINE_H, inner_w, BATTLE_LINE_H, label
+          draw_system_text c, 0, i * BATTLE_LINE_H, inner_w, BATTLE_LINE_H, label, windowskin
         end
         win.contents = c
         win.cursor_rect =
@@ -4794,7 +4794,7 @@ class RPG2k
         win = window_at(old, 0, BATTLE_PANEL_Y, SCREEN_W, BATTLE_PANEL_H, z, windowskin)
         c = win.redraw_contents(inner_w, BATTLE_PANEL_H - Window::BORDER * 2)
         lines.each_with_index do |line, i|
-          c.draw_text 0, i * BATTLE_LINE_H, inner_w, BATTLE_LINE_H, line
+          draw_system_text c, 0, i * BATTLE_LINE_H, inner_w, BATTLE_LINE_H, line, windowskin
         end
         win.contents = c
         win
@@ -4831,7 +4831,7 @@ class RPG2k
         win.windowskin = windowskin
         c = contents_bitmap(inner_w, BATTLE_PANEL_H - Window::BORDER * 2)
         lines.each_with_index do |line, i|
-          c.draw_text 0, i * BATTLE_LINE_H, inner_w, BATTLE_LINE_H, line
+          draw_system_text c, 0, i * BATTLE_LINE_H, inner_w, BATTLE_LINE_H, line, windowskin
         end
         win.contents = c
         win

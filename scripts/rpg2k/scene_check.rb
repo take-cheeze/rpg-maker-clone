@@ -29102,6 +29102,21 @@ def battle_status_blends(scene, fixture)
   status_blend(win)
 end
 
+check 'the battle command, option and message windows fill their text from the windowskin' do
+  scene, ui = battle_with_skin
+  battle = scene.instance_variable_get(:@battle)
+  battle.send(:draw_battle_command)
+  wins = { 'command' => ui.cmd_win.contents }
+  battle.send(:draw_battle_options)
+  wins['options'] = ui.cmd_win.contents
+  wins['panel'] = battle.send(:battle_panel_window, ['x'], 0).contents
+  wins['message'] = battle.send(:battle_text_window, ['x'], 0).contents
+  wins.each do |name, c|
+    ok !(c.blend_calls || []).empty?, "#{name}: blended"
+    ok (c.draw_calls || []).empty?, "#{name}: no flat text, which is black"
+  end
+end
+
 check 'the battle status panel draws name / condition / HP / SP at the ' \
       'contents columns measured under wine (0 / 82 / 138 / 198)' do
   battle_mod = RPG2k::Scene::Battle
