@@ -27,10 +27,12 @@ mkdir -p "$out/lib" "$out/include" "$work/gen"
 
 # The compiler the firmware links with.
 pio_bin="${PLATFORMIO_CORE_DIR:-$HOME/.platformio}/packages/toolchain-kendryte210/bin"
-[ -x "$pio_bin/riscv64-unknown-elf-gcc" ] && export PATH="$pio_bin:$PATH"
-CC=riscv64-unknown-elf-gcc
-CXX=riscv64-unknown-elf-g++
-AR=riscv64-unknown-elf-ar
+# Named by path, not put on PATH: the toolchain also ships a GNU Make 4.2, which crashes on Naraku's makefile.
+cross="$pio_bin/riscv64-unknown-elf-"
+[ -x "${cross}gcc" ] || cross=riscv64-unknown-elf-
+CC="${cross}gcc"
+CXX="${cross}g++"
+AR="${cross}ar"
 # The K210 ABI of platform-kendryte210's _bare.py. -fno-exceptions: the Kendryte link drops .eh_frame, and the runtime
 # raises with longjmp (mruby_compat without NFCX_MRUBY_CXX_EXCEPTION).
 CPU="-mcmodel=medany -mabi=lp64f -march=rv64imafc"
@@ -67,6 +69,8 @@ ruby -e '
   enum_rb = "#{work}/enum.rb"
   File.write(enum_rb, File.read("#{root}/scripts/mrbbc/mrblib/enum.rb").sub(/\n  def hash\n.*?\n  end\n/m, "\n"))
   files = [enum_rb] + closed_world_mrblib_srcs(root).reject { |p| p.end_with?("/mruby-rpg2k/mrblib/weakref.rb") }
+  # Code shares the SRAM with the heap, which has no room for a regular expression engine (1.6 MB).
+  files.map! { |p| p.end_with?("/game/maniac_regexp.rb") ? "#{root}/mruby-rpg2k/mrblib_limited/maniac_regexp_off.rb" : p }
   src = Dir.glob("#{root}/{mruby-lcf,mruby-rgss,mruby-rpg2k}/src/**/*.{c,cpp,cxx,h,hxx}").map { |f| File.read(f) }.join("\n")
   natives = src.scan(/mrb_define_(?:method|class_method|module_function|singleton_method)\s*\([^,]+,\s*[^,]+,\s*"([^"]+)"/).flatten
   natives += src.scan(/mrb_define_alias\s*\([^,]+,\s*[^,]+,\s*"([^"]+)"/).flatten
