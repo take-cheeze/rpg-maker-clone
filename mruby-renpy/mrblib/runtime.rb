@@ -118,6 +118,7 @@ class RenpyVN
       pc = @pc
     end
     $stderr.puts "[RENPY-SCENE] start#{label.nil? ? '' : " #{label}"}"
+    leave_title
     @scene = PlayScene.new(@project, @stmts, pc, lambda { back_to_menu })
   end
 
@@ -135,8 +136,15 @@ class RenpyVN
       return
     end
     $stderr.puts "[RENPY-#{tag}] slot=#{slot} pc=#{state['pc']}"
+    leave_title
     @scene = PlayScene.new(@project, @stmts, state["pc"].to_i,
                            lambda { back_to_menu }, state)
+  end
+
+  # The built-in title's window goes with it; a game's own main_menu screen
+  # disposes its view itself.
+  def leave_title
+    @scene.dispose if @scene.is_a?(MenuScene)
   end
 
   def back_to_menu
@@ -244,7 +252,13 @@ class RenpyVN
           exit
         end
       end
-      @viewport.update
+      @viewport.update unless @gone
+    end
+
+    def dispose
+      @gone = true
+      @window.dispose
+      @viewport.dispose
     end
 
     private
