@@ -158,5 +158,4 @@ class Win32API
     Region.add(Region.polygon(points.unpack('l*').each_slice(2).first(count), mode))
   end
   fallback('gdi32', 'CombineRgn') { |*args| Region.combine(*args) }
-  fallback('gdi32', 'DeleteObject') { |handle| Region.delete(handle) }
 end

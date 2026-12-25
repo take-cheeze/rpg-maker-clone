@@ -41,8 +41,9 @@ tools/dynrpg-emu/page_test.bash build/page/dll-host.js build/dynrpg-emu build/rg
 The module needs the engine's next request in the middle of its own code, and the engine needs the reply at once.
 Asyncify saves the module's stack when it waits and goes on from there when the request comes (`page.cpp`).
 
-The plugin's code runs only inside the emulator. It reaches the host through the imports in `runtime.cpp` and `runtime_more.cpp`: files
-under the working directory, no processes, no network. A callback running over 10 seconds is abandoned. This
+The plugin's code runs only inside the emulator. It reaches the host through the imports in `runtime.cpp`, `runtime_more.cpp` and
+`runtime_win32.cpp` (what DLLs made with Visual C++ need to start, memory, files by handle): files under the working
+directory, no processes, no network. A callback running over 10 seconds is abandoned. This
 narrows what a DLL can do but is not an audited sandbox; still load only DLLs you trust.
 
 Of 41 plugin DLLs released on GitHub, 40 load and 37 run through a new game, frames, a save and a load without a fault.
@@ -57,4 +58,4 @@ Limits, beyond those of `dynrpg-host`:
 - An import the emulator lacks abandons the callback that calls it, and is named in the output. A plugin that needs
   another DLL's code does not get it; `libcurl.dll` answers as if there were no connection.
 - No window or keyboard: keys read as up.
-- Text conversion passes bytes through, which is exact for ASCII only.
+- Text conversion is exact for UTF-8; for other code pages it passes bytes through, which is exact for ASCII only.

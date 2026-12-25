@@ -279,6 +279,19 @@ int windows_mouse_vkey(Uint8 button) {
 
 // Window pixels in a game pixel (src/sdl_display.cxx's zoom).
 int mouse_zoom = 1;
+// What turns a window's point into the game's where the window can be sized
+// (src/sdl_display.cxx); null while the zoom above says it all.
+void (*mouse_to_game)(int& x, int& y) = nullptr;
+
+void push_mouse(int x, int y, bool pressed) {
+  if (mouse_to_game) {
+    mouse_to_game(x, y);
+  } else {
+    x /= mouse_zoom;
+    y /= mouse_zoom;
+  }
+  rgss_sdl_mouse_push(x, y, pressed);
+}
 
 // Virtual gamepad: SDL touch events mapped to RGSS keys by window zone, so a
 // phone or tablet plays without attached hardware. The left 40% of the window
@@ -433,18 +446,16 @@ int SDLCALL event_watch(void* /*user*/, SDL_Event* event) {
     // Pointer -> RGSS mouse state, in game pixels.
     case SDL_MOUSEMOTION:
       SDL_ShowCursor(rgss_cursor_shown() ? SDL_ENABLE : SDL_DISABLE);
-      rgss_sdl_mouse_push(event->motion.x / mouse_zoom,
-                          event->motion.y / mouse_zoom,
-                          (event->motion.state & SDL_BUTTON_LMASK) != 0);
+      push_mouse(event->motion.x, event->motion.y,
+                 (event->motion.state & SDL_BUTTON_LMASK) != 0);
       return 0;
     case SDL_MOUSEBUTTONDOWN:
     case SDL_MOUSEBUTTONUP:
       rgss_sdl_vkey_push(windows_mouse_vkey(event->button.button),
                          event->type == SDL_MOUSEBUTTONDOWN);
       if (event->button.button == SDL_BUTTON_LEFT)
-        rgss_sdl_mouse_push(event->button.x / mouse_zoom,
-                            event->button.y / mouse_zoom,
-                            event->type == SDL_MOUSEBUTTONDOWN);
+        push_mouse(event->button.x, event->button.y,
+                   event->type == SDL_MOUSEBUTTONDOWN);
       return 0;
     case SDL_TEXTINPUT:
       rgss_sdl_text_push(event->text.text);
@@ -466,6 +477,10 @@ int SDLCALL event_watch(void* /*user*/, SDL_Event* event) {
 
 extern "C" void rgss_sdl_input_zoom(int zoom) {
   mouse_zoom = zoom > 0 ? zoom : 1;
+}
+
+extern "C" void rgss_sdl_input_map(void (*to_game)(int& x, int& y)) {
+  mouse_to_game = to_game;
 }
 
 // Install the SDL keyboard watch. Call once, after the SDL window (and thus

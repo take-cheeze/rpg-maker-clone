@@ -131,6 +131,20 @@ extern "C" bool rgss_cursor_shown(void) {
   return g_cursor_shown;
 }
 
+// The program's window, for the games that size it themselves; null where the
+// program has none to size (a terminal, a browser tab, a phone, a console).
+static bool (*g_window_hook)(int request, int* w, int* h) = nullptr;
+
+extern "C" void rgss_window_set_hook(bool (*hook)(int, int*, int*)) {
+  g_window_hook = hook;
+}
+
+// 0 sizes the window to w x h, 1 turns full screen on or off, 2 answers the
+// screen's size. False where it cannot.
+extern "C" bool rgss_window_request(int request, int* w, int* h) {
+  return g_window_hook != nullptr && g_window_hook(request, w, h);
+}
+
 // --- typed text and wheel ---------------------------------------------------
 // Typed UTF-8 (SDL_TEXTINPUT, plus "\b" for Backspace and "\n" for Enter) and
 // the wheel's summed vertical clicks since the last drain.

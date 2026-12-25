@@ -161,6 +161,16 @@ extern "C" int rgss_mouse_pressed(void);
 // pointer, for the games that call user32.dll.
 extern "C" int rgss_vkey(int vk, bool take);
 extern "C" void rgss_cursor_show(bool shown);
+extern "C" bool rgss_window_request(int request, int* w, int* h);
+
+#if !defined(PSP_BUILD) && !defined(WIO_TERMINAL) && !defined(MAIX_BUILD)
+// Defined in iterm.cxx (same gem), which has the PNG and JPEG encoders.
+std::string rgss_encode_image(int w,
+                              int h,
+                              int channels,
+                              const uint8_t* px,
+                              bool jpeg);
+#endif
 
 // Defined in audio.cxx (same gem).  Registers the native RGSS::Audio methods
 // and drives the audio backend's per-frame work (a no-op when no backend is
@@ -3264,6 +3274,118 @@ mrb_value bmp_file_bytes(mrb_state* M, V) {
     }
   }
   return mrb_str_new(M, out.data(), out.size());
+}
+
+// One byte of a bitmap as Windows lays its pixels out: rows of `depth` bytes a
+// pixel (blue, green, red, and alpha with 4), each filled up to four bytes, the
+// bottom row first unless `down`.
+struct BitmapBits {
+  Bitmap& b;
+  int depth;
+  bool down;
+  size_t stride, size;
+  BitmapBits(mrb_state* M, V bitmap, mrb_int bits, bool down)
+      : b(DataType<Bitmap>::get(M, bitmap)),
+        depth(bits == 24 ? 3 : 4),
+        down(down),
+        stride((static_cast<size_t>(b.width) * depth + 3) / 4 * 4),
+        size(stride * b.height) {}
+  // Calls fn(x, y, first, count, at) for every pixel with bytes among the
+  // `length` from `offset`: `count` of its bytes from `first` on, `at` bytes
+  // in.
+  template <class F>
+  void each(size_t offset, size_t length, F fn) const {
+    const size_t end = std::min(size, offset + length);
+    for (size_t i = offset; i < end;) {
+      const size_t in_row = i % stride;
+      const size_t x = in_row / depth;
+      const size_t first = in_row % depth;
+      size_t count = std::min(depth - first, end - i);
+      const size_t row = i / stride;
+      if (x < static_cast<size_t>(b.width))
+        fn(static_cast<int>(x),
+           static_cast<int>(down ? row : b.height - 1 - row), first, count,
+           i - offset);
+      else
+        count = std::min(stride - in_row, end - i);
+      i += count;
+    }
+  }
+};
+
+// The place of B, G, R, A in bmp_read's r, g, b, a.
+constexpr int kBitsChannel[4] = {2, 1, 0, 3};
+
+// RGSS.bitmap_bits(bitmap, bits, down, offset, size) -> those bytes of it.
+mrb_value bmp_bits(mrb_state* M, V) {
+  V bitmap;
+  mrb_int bits, offset, length;
+  mrb_bool down;
+  mrb_get_args(M, "oibii", &bitmap, &bits, &down, &offset, &length);
+  const BitmapBits from(M, bitmap, bits, down);
+  if (offset < 0 || length <= 0 || static_cast<size_t>(offset) >= from.size)
+    return mrb_str_new(M, "", 0);
+  std::string out(std::min<size_t>(length, from.size - offset), '\0');
+  from.each(offset, length,
+            [&](int x, int y, size_t first, size_t count, size_t at) {
+              int c[4];
+              bmp_read(from.b, x, y, c[0], c[1], c[2], c[3]);
+              for (size_t i = 0; i < count; ++i)
+                out[at + i] = static_cast<char>(c[kBitsChannel[first + i]]);
+            });
+  return mrb_str_new(M, out.data(), out.size());
+}
+
+// RGSS.bitmap_set_bits(bitmap, bits, down, offset, bytes, opaque): the reverse.
+// `opaque` is for GDI's own bitmaps, whose fourth byte means nothing.
+mrb_value bmp_set_bits(mrb_state* M, V) {
+  V bitmap;
+  mrb_int bits, offset, length;
+  const char* bytes;
+  mrb_bool down, opaque;
+  mrb_get_args(M, "oibisb", &bitmap, &bits, &down, &offset, &bytes, &length,
+               &opaque);
+  if (offset < 0)
+    return mrb_nil_value();
+  const BitmapBits to(M, bitmap, bits, down);
+  to.each(offset, length,
+          [&](int x, int y, size_t first, size_t count, size_t at) {
+            int c[4] = {0, 0, 0, 255};
+            if (count < static_cast<size_t>(to.depth))
+              bmp_read(to.b, x, y, c[0], c[1], c[2], c[3]);
+            for (size_t i = 0; i < count; ++i)
+              c[kBitsChannel[first + i]] = static_cast<uint8_t>(bytes[at + i]);
+            bmp_put(to.b, x, y, c[0], c[1], c[2],
+                    opaque || to.depth == 3 ? 255 : c[3]);
+          });
+  to.b.dirty = true;
+  return mrb_nil_value();
+}
+
+// RGSS.bitmap_image(bitmap, jpeg) -> it as a PNG or JPEG file; nil in the
+// builds without an encoder.
+mrb_value bmp_image_bytes(mrb_state* M, V) {
+  V bitmap;
+  mrb_bool jpeg;
+  mrb_get_args(M, "ob", &bitmap, &jpeg);
+#if !defined(PSP_BUILD) && !defined(MAIX_BUILD)
+  const TrgssxCanvas from(M, bitmap);
+  const int channels = jpeg ? 3 : 4;
+  std::vector<uint8_t> px;
+  px.reserve(static_cast<size_t>(from.width) * from.height * channels);
+  for (int y = 0; y < from.height; ++y)
+    for (int x = 0; x < from.width; ++x) {
+      int c[4];
+      from.get(x, y, c);
+      for (int i = 0; i < channels; ++i)
+        px.push_back(static_cast<uint8_t>(c[i]));
+    }
+  const std::string out =
+      rgss_encode_image(from.width, from.height, channels, px.data(), jpeg);
+  return mrb_str_new(M, out.data(), out.size());
+#else
+  return mrb_nil_value();
+#endif
 }
 #endif  // !defined(WIO_TERMINAL)
 
@@ -12579,6 +12701,21 @@ static mrb_value show_cursor_m(mrb_state* M, mrb_value) {
   rgss_cursor_show(shown);
   return mrb_nil_value();
 }
+
+// RGSS._window(request, w, h): 0 sizes the program's window, 1 turns full
+// screen on or off, 2 asks for the screen's size. [w, h], or nil where there
+// is no window to ask.
+static mrb_value window_m(mrb_state* M, mrb_value) {
+  mrb_int request, w, h;
+  mrb_get_args(M, "iii", &request, &w, &h);
+  int size[2] = {static_cast<int>(w), static_cast<int>(h)};
+  if (!rgss_window_request(static_cast<int>(request), &size[0], &size[1]))
+    return mrb_nil_value();
+  mrb_value out = mrb_ary_new_capa(M, 2);
+  mrb_ary_push(M, out, mrb_fixnum_value(size[0]));
+  mrb_ary_push(M, out, mrb_fixnum_value(size[1]));
+  return out;
+}
 #endif
 
 // Where a bridged log line was written: the Ruby file and line, or file =
@@ -13912,6 +14049,16 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
                              MRB_ARGS_REQ(6));
   mrb_define_module_function(M, m, "bitmap_bmp", bmp_file_bytes,
                              MRB_ARGS_REQ(1));
+  mrb_define_module_function(M, m, "bitmap_bits", bmp_bits, MRB_ARGS_REQ(5));
+  mrb_define_module_function(M, m, "bitmap_set_bits", bmp_set_bits,
+                             MRB_ARGS_REQ(6));
+  mrb_define_module_function(M, m, "bitmap_image", bmp_image_bytes,
+                             MRB_ARGS_REQ(2));
+  mrb_define_module_function(M, m, "_window", window_m, MRB_ARGS_REQ(3));
+  // Graphics.snap_to_bitmap, which a game's scripts may have replaced with one
+  // that asks Windows for the screen (mruby-rpgxp/mrblib/gdi32.rb).
+  mrb_define_module_function(M, m, "_snap", gfx_snap_to_bitmap,
+                             MRB_ARGS_NONE());
 #endif
 #ifdef RPGMAKER_MRBBC
   mrb_define_module_function(M, m, "builtin_pack", rgss_pack, MRB_ARGS_REQ(2));

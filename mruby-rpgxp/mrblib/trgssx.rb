@@ -134,17 +134,12 @@ class Win32API
 
       def save(name, info)
         target = bitmap(info)
-        target ? write_bmp(name, target) : -1
+        target && Images.save(Windows.text(name), target, :bmp) ? 0 : -1
       end
 
       # TCap.dll's CaptureA: the screen as it was last drawn.
       def capture(name)
-        shot = RGSS::Graphics.send(:snap_to_bitmap)
-        return -1 unless shot
-
-        result = write_bmp(name, shot)
-        shot.dispose
-        result
+        Images.capture(Windows.text(name), :bmp) ? 0 : -1
       end
 
       # Point structures of two longs, which are 32 bits wide to Windows, as the engine's natives read them.
@@ -153,14 +148,6 @@ class Win32API
       end
 
       private
-
-      def write_bmp(name, bitmap)
-        at = Windows.text(name).dup.force_encoding('UTF-8').tr('\\', '/')
-        File.open(at, 'wb') { |io| io.write(RGSS.bitmap_bmp(bitmap)) }
-        0
-      rescue SystemCallError, IOError
-        -1
-      end
 
       def single(value) = [value].pack('e').unpack('e')[0]
 

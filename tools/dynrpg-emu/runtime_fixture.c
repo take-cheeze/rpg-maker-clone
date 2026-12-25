@@ -166,6 +166,109 @@ static void files(void) {
   show_file("runtime.txt");
 }
 
+typedef int(__cdecl* Step)(void);
+static int __cdecl fine(void) {
+  printf(" fine");
+  return 0;
+}
+static int __cdecl wrong(void) {
+  printf(" wrong");
+  return 9;
+}
+
+// What Visual C++'s runtime needs of Windows, and files by handle.
+static void windows(void) {
+  char buffer[64];
+  WCHAR wide[64];
+  WORD types[8];
+  DWORD count = 0;
+  HANDLE heap = HeapCreate(0, 0, 0);
+  char* block = HeapAlloc(heap, HEAP_ZERO_MEMORY, 10);
+  printf("heap: %d %d", block[9], (int)HeapSize(heap, 0, block));
+  strcpy(block, "kept");
+  block = HeapReAlloc(heap, HEAP_ZERO_MEMORY, block, 5000);
+  printf(" %s %d %d", block, block[4999], (int)HeapSize(heap, 0, block));
+  printf(" %d", HeapFree(heap, 0, block));
+  printf(" %d\n", HeapDestroy(heap));
+  HGLOBAL global = GlobalAlloc(GPTR, 12);
+  printf("global: %d", (int)GlobalSize(global));
+  printf(" %d\n", GlobalFree(global) == 0);
+  char* pages = VirtualAlloc(0, 5000, MEM_RESERVE, PAGE_READWRITE);
+  printf("virtual: %d %d", (int)((ULONG_PTR)pages & 0xFFFF),
+         VirtualAlloc(pages + 4096, 10, MEM_COMMIT, PAGE_READWRITE) ==
+             pages + 4096);
+  pages[4100] = 7;
+  printf(" %d", pages[4097]);
+  printf(" %d\n", VirtualFree(pages, 0, MEM_RELEASE));
+
+  printf("LCMapString: %d",
+         LCMapStringA(0x409, LCMAP_UPPERCASE, "aZ[1", -1, buffer, 64));
+  printf(" %s", buffer);
+  printf(" %d", LCMapStringW(0x409, LCMAP_LOWERCASE, L"QzX", 3, wide, 64));
+  printf(" %c%c%c", wide[0], wide[1], wide[2]);
+  printf(" %d\n", LCMapStringW(0x409, LCMAP_LOWERCASE, L"QzX", 3, 0, 0));
+  GetStringTypeW(CT_CTYPE1, L"aG7 \t!\x7f_", 8, types);
+  printf("GetStringType:");
+  for (int i = 0; i < 8; ++i)
+    printf(" %x", types[i] & 0x1FF);
+  printf("\nUTF-8: %d",
+         MultiByteToWideChar(CP_UTF8, 0, "\xe3\x81\x82\xf0\x9f\x98\x80", -1,
+                             wide, 64));
+  printf(" %x %x %x %x", wide[0], wide[1], wide[2], wide[3]);
+  printf(" %d", WideCharToMultiByte(CP_UTF8, 0, wide, -1, 0, 0, 0, 0));
+  printf(" %d", WideCharToMultiByte(CP_UTF8, 0, wide, -1, buffer, 64, 0, 0));
+  printf(" %d\n", strcmp(buffer, "\xe3\x81\x82\xf0\x9f\x98\x80"));
+  lstrcpyW(wide, L"ab");
+  lstrcatW(wide, L"cde");
+  printf("lstrlen: %d %d\n", lstrlenW(wide), lstrlenA("four"));
+  printf("pointer: %d %d\n", DecodePointer(EncodePointer(buffer)) == buffer,
+         GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "HeapAlloc") != 0);
+  printf("none: %d %d\n", GetModuleHandleW(L"nosuch.dll") == 0,
+         LoadLibraryExW(L"nosuch.dll", 0, 0) == 0);
+
+  Step steps[] = {fine, 0, fine, wrong, fine};
+  int(__cdecl * run)(Step*, Step*) =
+      (int(__cdecl*)(Step*, Step*))GetProcAddress(
+          GetModuleHandleA("msvcrt.dll"), "_initterm_e");
+  printf("_initterm_e:");
+  printf(" %d", run(steps, steps + 3));
+  printf(" %d\n", run(steps, steps + 5));
+
+  const char* name = "runtime.bin";
+  HANDLE file = CreateFileA(name, GENERIC_READ, 0, 0, OPEN_EXISTING, 0, 0);
+  printf("CreateFile: %d %lu", file == INVALID_HANDLE_VALUE, GetLastError());
+  file = CreateFileW(L"runtime.bin", GENERIC_READ | GENERIC_WRITE, 0, 0,
+                     CREATE_NEW, 0, 0);
+  printf(" %d", file != INVALID_HANDLE_VALUE);
+  printf(" %d", WriteFile(file, "0123456789", 10, &count, 0));
+  printf(" %lu %lu", count, SetFilePointer(file, -4, 0, FILE_CURRENT));
+  printf(" %d", ReadFile(file, buffer, 64, &count, 0));
+  printf(" %lu %.4s", count, buffer);
+  printf(" %d", ReadFile(file, buffer, 64, &count, 0));
+  printf(" %lu %lu\n", count, GetFileSize(file, 0));
+  SetFilePointer(file, 3, 0, FILE_BEGIN);
+  printf("SetEndOfFile: %d", SetEndOfFile(file));
+  LARGE_INTEGER by = {{0, 0}}, at;
+  printf(" %d", SetFilePointerEx(file, by, &at, FILE_END));
+  printf(" %d %lu", (int)at.QuadPart, GetFileType(file));
+  printf(" %d\n", CloseHandle(file));
+  file = CreateFileA(name, GENERIC_WRITE, 0, 0, CREATE_NEW, 0, 0);
+  printf("exists: %d %lu", file == INVALID_HANDLE_VALUE, GetLastError());
+  file = CreateFileA(name, GENERIC_WRITE, 0, 0, OPEN_ALWAYS, 0, 0);
+  printf(" %lu", GetLastError());
+  printf(" %lu", GetFileSize(file, 0));
+  CloseHandle(file);
+  file = CreateFileA(name, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
+  printf(" %lu", GetLastError());
+  printf(" %lu\n", GetFileSize(file, 0));
+  CloseHandle(file);
+  printf("DeleteFile: %d", DeleteFileW(L"runtime.bin"));
+  printf(" %d\n",
+         GetFileAttributesW(L"runtime.bin") == INVALID_FILE_ATTRIBUTES);
+  printf("CreateDirectory: %d", CreateDirectoryW(L"runtime.dir", 0));
+  printf(" %lu\n", GetLastError());
+}
+
 __declspec(dllexport) unsigned char onStartup(char* name) {
   (void)name;
   setvbuf(stdout, 0, _IONBF, 0);
@@ -173,6 +276,7 @@ __declspec(dllexport) unsigned char onStartup(char* name) {
   numbers();
   times();
   files();
+  windows();
   LONG value = 5;
   printf("exchange: %ld", InterlockedCompareExchange(&value, 6, 5));
   printf(" %ld %ld\n", InterlockedCompareExchange(&value, 7, 5), value);

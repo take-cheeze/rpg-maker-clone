@@ -183,6 +183,8 @@ load File.join(mrblib, "trgssx.rb")
 load File.join(mrblib, "tktk_bitmap.rb")
 load File.join(mrblib, "user32.rb")
 load File.join(mrblib, "gdi32_region.rb")
+load File.join(mrblib, "gdi32.rb")
+load File.join(mrblib, "win32_system.rb")
 load File.join(mrblib, "script_host.rb")
 
 # The remaining native classes the stock scripts subclass or instantiate at load

@@ -561,14 +561,12 @@ void Runtime::add_answers() {
   answer("RemoveVectoredExceptionHandler", 1, 1);
   answer("SetUnhandledExceptionFilter", 1, 0);
   answer("UnhandledExceptionFilter", 1, 1);
-  answer("LocalFree", 1, 0);
   answer("DeleteAtom", 1, 0);
   answer("FormatMessageA", 7, 0);
   answer("AllocConsole", 0, 1);
   answer("AttachConsole", 1, 0);
   answer("FreeConsole", 0, 1);
   answer("SetConsoleTitleA", 1, 1);
-  answer("GetStdHandle", 1, 1);
   answer("GetConsoleMode", 2, 0);
   answer("GetConsoleCP", 0, 1252);
   answer("Beep", 2, 1);
