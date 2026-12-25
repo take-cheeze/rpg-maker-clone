@@ -76,7 +76,7 @@ closed_srcs += %w[json data runtime].map { |f| "#{ROOT}/mruby-rpgu2u/mrblib/#{f}
 closed_srcs += %w[wolf data_wolf data vars save_data interpreter runtime].map { |f| "#{ROOT}/mruby-wolf/mrblib/#{f}.rb" }
 # Ren'Py's .rpy and Python are data to this world (expr.rb interprets them); its files in mrbgem.rake's load order,
 # without the nfcast-py engine (native_py.rb)
-closed_srcs += %w[script atl expr archive rpyc runtime transition screen style controls audio image statement pylib]
+closed_srcs += %w[script atl expr archive rpyc runtime transition screen style controls audio image statement pylib displayable]
                .map { |name| "#{ROOT}/mruby-renpy/mrblib/#{name}.rb" } + ["#{ROOT}/mruby-renpy/mrblib_mrbbc/native_py_off.rb"]
 # RPG Tsukuru Dante98 / Dante98 II: OpenDT's engines are native; this is their frame loop
 closed_srcs << "#{ROOT}/mruby-dante98/mrblib/dante98.rb"

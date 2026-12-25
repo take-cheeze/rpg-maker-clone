@@ -300,6 +300,7 @@ class RenpyVN
     def initialize(project, stmts, pc, on_quit, state = nil)
       @project = project
       Renpy::PyLib.bind_scene(project, lambda { |text, scope| python_hook(text, scope) })
+      bind_painter
       @stmts = stmts
       @pc = pc
       @owner = owners(stmts)
@@ -396,6 +397,7 @@ class RenpyVN
         apply_atl(@shown[tag], player.advance(Renpy::ATL::FRAME)) unless player.done?
       end
       tick_hiding unless @hiding.nil? || @hiding.empty?
+      tick_widgets unless @widgets.nil? || @widgets.empty?
       tick_anims
       tick_reveal if revealing?
       sync_ctc
@@ -412,6 +414,8 @@ class RenpyVN
         update_text_input
       elsif @screen_call
         update_screen_call
+      elsif widget_events
+        # A shown displayable object took the input (displayable.rb).
       elsif type_into_screens
         # Typing went to a shown screen's input (screen.rb).
       elsif scroll_or_adjust_screens
@@ -473,6 +477,7 @@ class RenpyVN
 
     def advance
       step until @waiting || @pausing || @choices_win || @trans || @text_input || @confirm || done?
+      widgets_interact
       start_queued_transition
     end
 
@@ -1805,7 +1810,8 @@ class RenpyVN
     # A `with` name as its blend; a `define`d name (define slow =
     # Dissolve(1.0)) resolves through its right-hand side.
     def transition_for(text)
-      Renpy.transition_spec(text.to_s.strip, @project.defines)
+      src = text.to_s.strip
+      Renpy.transition_spec(src, @project.defines) || python_transition(src)
     end
 
     def blend?(text)
@@ -1852,6 +1858,7 @@ class RenpyVN
       spec = transition_pref(name, spec)
       old = @trans_old
       @trans_old = nil
+      @trans_made = nil
       dissolve = !spec.nil? && spec[:kind] == "dissolve"
       total = spec.nil? ? 0 : Renpy.transition_total(spec)
       $stderr.puts "[RENPY-WITH] #{name}: #{spec[:approx]}" if !spec.nil? && spec.key?(:approx)
@@ -1881,6 +1888,7 @@ class RenpyVN
         h = RGSS::Graphics.height
         b = RGSS::Bitmap.new(w, h)
         b.fill_rect(0, 0, w, h, parse_color(spec[:color]))
+        cover_with(b, spec[:widget]) unless spec[:widget].nil?
         plate = RGSS::Sprite.new
         plate.bitmap = b
         plate.z = TRANSITION_Z + 1
@@ -1923,7 +1931,7 @@ class RenpyVN
       f = t[:frame]
       sp = t[:spec]
       if sp[:kind] == "dissolve"
-        t[:top].opacity = 255 - 255 * f / t[:total]
+        t[:top].opacity = sp[:warp].nil? ? 255 - 255 * f / t[:total] : 255 - (255 * warp_progress(sp, f, t[:total])).round
         return
       end
       o = sp[:out]
@@ -2171,6 +2179,10 @@ class RenpyVN
         build_layers(spec, w, h)
       when :atl
         build_image(spec[3], w, h)
+      when :python
+        widget_bitmap(spec[1], w, h)
+      when :pattern
+        pattern_bitmap(spec[1])
       else # :transform
         c = build_image(spec[1], w, h)
         pr = spec[2]
@@ -2214,6 +2226,43 @@ class RenpyVN
       src
     end
 
+    # [image name, tag] of a show or scene line. `expression SRC [as tag]`
+    # shows what SRC gives: an image's name or file, or a displayable, whose
+    # tag without `as` is the source itself.
+    def shown_parts(desc)
+      expr = Renpy.show_expression(desc)
+      return Renpy.show_parts(desc) if expr.nil?
+      src, tag = expr
+      v = Renpy::Expr.value(src, @store)
+      return ["", nil] if v.nil?
+      name = v.is_a?(String) ? v : "expression #{src}"
+      [name, tag || (v.is_a?(String) ? v.split[0] : src)]
+    end
+
+    # One of Ren'Py's own dissolve tiles (Renpy.pattern_level).
+    def pattern_bitmap(kind)
+      n = Renpy::TILE_SIZE
+      b = RGSS::Bitmap.new(n, n)
+      n.times do |x|
+        (kind == "blinds" ? 1 : n).times do |y|
+          v = Renpy.pattern_level(kind, x, y)
+          b.fill_rect(x, y, 1, kind == "blinds" ? n : 1, RGSS::Color.new(v, v, v, 255))
+        end
+      end
+      b
+    end
+
+    # A Fade's widget over its plate.
+    def cover_with(b, src)
+      spec = Renpy.displayable_spec(@project, src, 0)
+      return $stderr.puts("[RENPY-WITH] Fade widget #{src}: not drawable") unless Renpy.image_unsupported(spec).nil?
+      art = build_image(spec, b.width, b.height)
+      b.blt(0, 0, art, RGSS::Rect.new(0, 0, art.width, art.height))
+      art.dispose
+    rescue StandardError => e
+      $stderr.puts "[RENPY-WITH] Fade widget #{src} failed to load: #{e.message}"
+    end
+
     # A shown Transform's own xalign/yalign place it when no `at` does.
     def place_by_image(tag, spr, spec)
       return unless spec[0] == :transform && @shown_at[tag] == "default"
@@ -2230,19 +2279,25 @@ class RenpyVN
     end
 
     def set_background(desc)
-      name, _tag = Renpy.show_parts(desc.to_s)
+      name, _tag = shown_parts(desc.to_s)
       $stderr.puts "[RENPY] scene: #{desc}"
+      @widgets.delete(:bg) unless @widgets.nil?
       if name.empty?
         $stderr.puts "[RENPY] scene: cleared layer, no image"
         return
       end
-      art, rel = image_bitmap(name, "scene")
+      art, rel, spec = image_bitmap(name, "scene")
       return if art.nil?
       begin
         full = RGSS::Bitmap.new(RGSS::Graphics.width, RGSS::Graphics.height)
-        full.stretch_blt(RGSS::Rect.new(0, 0, full.width, full.height),
-                         art, RGSS::Rect.new(0, 0, art.width, art.height))
+        if spec[0] == :python
+          put_on_screen(full, spec[1], Renpy::PyLib.new_render(art.width, art.height, bitmap: art))
+        else
+          full.stretch_blt(RGSS::Rect.new(0, 0, full.width, full.height),
+                           art, RGSS::Rect.new(0, 0, art.width, art.height))
+        end
         @bg.bitmap = full
+        note_widget(:bg, spec, @bg)
         @bg_rel = rel
         $stderr.puts "[RENPY-BG] #{name} -> #{rel}"
       rescue StandardError => e
@@ -2255,7 +2310,7 @@ class RenpyVN
     # background in show order. A name that resolves to nothing (or whose art
     # fails to load) logs and leaves the layer alone.
     def show_sprite(desc, atl_key = nil)
-      name, tag = Renpy.show_parts(desc.to_s)
+      name, tag = shown_parts(desc.to_s)
       if name.empty?
         $stderr.puts "[RENPY] show: empty image name"
         return
@@ -2285,6 +2340,7 @@ class RenpyVN
         $stderr.puts "[RENPY-SHOW] #{name} -> #{rel}"
         position_sprite(tag, spr, prev, shown ? "replace" : "show") unless keep
         place_by_image(tag, spr, spec)
+        place_widget(tag, spr, spec) unless keep
       rescue StandardError => e
         $stderr.puts "[RENPY] show: #{rel.inspect} failed to load: #{e.class}"
       end

@@ -926,8 +926,14 @@
   game folder and archives; `os.environ` reads empty) are provided. Classes
   may subclass `Action`, `BarValue`, `InputValue` and `renpy.Displayable`:
   a screen runs such an action, draws the bar's `ui.adjustment`, edits the
-  input value, and renders the displayable (`renpy.Render`, `Solid`), sending
-  it mouse and `renpy.timeout` events. Sets support `add`, `discard`,
+  input value, and renders the displayable, sending it mouse, key and
+  `renpy.timeout` events. Such a displayable also shows as an image (`image x =
+  MyWidget()`, `show`, `show expression`, `scene`) or a transition;
+  `renpy.Render` has `blit`, `place`, `fill`, `zoom`, `subsurface` and
+  `canvas()` (rectangles, polygons, circles, ellipses, lines), and Python can
+  make `Text`, `Transform`, `Composite`, `Fixed`, `HBox`/`VBox`, `Crop`,
+  `Tile`, `Frame` and `DynamicDisplayable`; shaders and pygame surfaces are
+  not supported. Sets support `add`, `discard`,
   `remove`, `update`, `clear`, `copy` and `pop`. Class instances are saved by class name and
   attributes, shared references and cycles kept (a class gone at load gives
   None, logged). `with` runs only over a class with
@@ -953,10 +959,11 @@
   The mouse wheel rolls back (up) and advances (down) in the SDL builds (desktop and browser).
 - `with dissolve` / `fade` / `flash`, `Dissolve(t)` and `Fade(out, hold, in)`
   blend the screen change; `move`/`ease`/`movein*`/`moveout*`, wipes, slides,
-  pushes, irises, `vpunch`/`hpunch`, `pixellate`, `ImageDissolve`,
-  `ComposeTransition` (move/dissolve sides; moves under a wipe or move),
-  `MultipleTransition` (a nested one runs its last phase) and `AlphaDissolve`
-  (its control as a still mask) animate it, also from `renpy.transition` /
+  pushes, irises, zooms, `blinds`, `squares`, `swing`, `vpunch`/`hpunch`,
+  `pixellate`, custom `CropMove`s, `ImageDissolve`, `AlphaDissolve`,
+  `ComposeTransition` (moves only under a wipe, dissolve or move),
+  `MultipleTransition`, time warps and transitions written as Python
+  displayables (not ATL ones) animate it, also from `renpy.transition` /
   `renpy.with_statement`, `nvl show/hide <t>` and
   `config.adv_nvl_transition`/`nvl_adv_transition`. Confirm skips; other
   transitions cut instantly.
