@@ -1,8 +1,8 @@
 // What Windows answers to the calls that the engine's Ruby stand-ins take over
-// (mruby-rpgxp/mrblib/gdi32.rb, win32_system.rb). test.bash runs it under Wine
-// against win32_reference.txt, and scripts/rpgxp/win32_check.rb makes the same
-// calls of the stand-ins and compares with the same file. GDI leaves a pixel's
-// fourth byte undefined, so it is left out.
+// (mruby-rpgxp/mrblib/gdi32.rb, win32_system.rb, win32_user.rb). test.bash runs
+// it under Wine against win32_reference.txt, and scripts/rpgxp/win32_check.rb
+// makes the same calls of the stand-ins and compares with the same file. GDI
+// leaves a pixel's fourth byte undefined, so it is left out.
 #include <windows.h>
 
 #include <stdio.h>
@@ -193,6 +193,27 @@ static void uuids(void) {
     printf("uuid: %ld ", UuidFromStringA((RPC_CSTR)texts[i], &id));
     hex(&id, 16);
   }
+  const WCHAR* classes[] = {L"{557cf406-1a04-11d3-9a73-0000f81ef32e}",
+                            L"{557cf406}"};
+  for (int i = 0; i < 2; ++i) {
+    memset(&id, 0, sizeof(id));
+    printf("class: %ld ", CLSIDFromString(classes[i], &id));
+    // What a refused text leaves there is not looked at.
+    if (i == 1)
+      memset(&id, 0, sizeof(id));
+    hex(&id, 16);
+  }
+}
+
+static void registry(void) {
+  HKEY key;
+  DWORD size = 0;
+  printf("registry: %ld ",
+         RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SOFTWARE\\No such key", 0, KEY_READ,
+                       &key));
+  printf("%ld ",
+         RegQueryValueExA(NULL, "No such value", NULL, NULL, NULL, &size));
+  printf("%ld\n", RegCloseKey(NULL));
 }
 
 int main(void) {
@@ -201,5 +222,6 @@ int main(void) {
   searches();
   drawing();
   uuids();
+  registry();
   return 0;
 }

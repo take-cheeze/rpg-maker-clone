@@ -9,7 +9,8 @@ arguments and returns its result. The DLL name is matched without its directory,
 every platform.
 
 Some Windows functions and DLLs that many games ship are built in (`mruby-rpgxp/mrblib/user32.rb`, `trgssx.rb`,
-`tktk_bitmap.rb`, `gdi32_region.rb`, `gdi32.rb`, `win32_system.rb`). A registered block replaces them, as does a host that has the function.
+`tktk_bitmap.rb`, `gdi32_region.rb`, `gdi32.rb`, `win32_system.rb`, `win32_user.rb`,
+`rs_input.rb`). A registered block replaces them, as does a host that has the function.
 
 - Keyboard and mouse: `GetAsyncKeyState`, `GetKeyState`, `GetKeyboardState`, `GetCursorPos`, `ScreenToClient`,
   `ClientToScreen`, `ShowCursor`. Keys are those of a US keyboard. Without a keyboard, an RGSS button stands for its
@@ -42,15 +43,36 @@ Some Windows functions and DLLs that many games ship are built in (`mruby-rpgxp/
   `Screenshot` of `screenshot.dll`, `TakeScreenshot` of `rubyscreen.dll`, and `CaptureA` of `TCap.dll` (BMP). The PSP
   and Maix builds write BMP only.
 - `InvertColor` and `BlendBlt` of `tktk_bitmap.dll`, which light dark maps.
+- `MessageBox` shows a box in the SDL desktop program and gives the player's answer. Elsewhere the text goes to the log,
+  and the answer is OK for a box with only that button, else 0: Windows' own for a box it could not show.
+- The user's language: `GetUserDefaultLangID`, `GetUserDefaultLCID`, `GetUserDefaultUILanguage`,
+  `GetUserDefaultLocaleName` and the system's ones, from `LC_ALL`, `LC_MESSAGES` or `LANG`; English without them.
+- The registry, read only: `RegOpenKeyEx`, `RegQueryValueEx` and `RegCloseKey` know where the RTP is, the language, and
+  that music and sounds are on. Every other key is missing. The computer's own registry is never looked at.
+- `RS-InputCore.dll` (biud436's RS_Input): wheel, mouse, keys and typed text, which arrives in `$input_char`. The DLL
+  listens to the messages of the game's window, so a host could not run it. An input method's unfinished letters are not
+  shown.
 
-The answers for keys, INI sections, file searches and GDI are compared with Wine's
+The answers for keys, INI sections, file searches, GDI and missing registry keys are compared with Wine's
 (`tools/rgss-dll-host/win32_reference.c`, `scripts/rpgxp/win32_check.rb`).
 
 Of what 3,800 released scripts call, these still log once and return 0, because the game runs without them or there is
 nothing here to act on: consoles (`AllocConsole`, `SetConsoleTitle`), window styles and new windows (`SetWindowLong`,
-`ShowWindow`, `CreateWindowEx`), hot keys, `SendMessage`, message boxes, video by `mciSendString`, downloads, the registry,
-processes, the clipboard, fonts (`AddFontResource`; the engine finds a game's `Fonts` folder by itself) and OpenGL
-(`kgl2.klib`).
+`ShowWindow`, `CreateWindowEx`), hot keys, `SendMessage`, video by `mciSendString`, downloads, processes, the clipboard
+(only used to hand events to the RPG Maker editor), fonts (`AddFontResource`; the engine finds a game's `Fonts` folder
+by itself) and OpenGL (`kgl2.klib`).
+
+## Ruby's libraries
+
+VX Ace scripts can use these without a `require`, as in the original player; so can XP and VX scripts here.
+
+- `Zlib`: `Deflate`, `Inflate`, `crc32` and `adler32`, for scripts that write PNG files (`zlib.rb`). Compressed bytes
+  are not those of the real zlib, but any zlib reads them. A stream gives everything at its end. The gzip classes are
+  missing. The PSP and Maix builds store data without compressing it.
+- `DL`: `CPtr`, `CFunc`, `dlopen` and `malloc`, on the functions above (`dl.rb`). A pointer leads to strings and
+  bitmaps that a script asked the address of, and to nothing else. `DL::Importer` and `Fiddle` are missing.
+- `String#encode` to and from UTF-16 and Shift_JIS, and `Encoding::Converter` for whole texts (`encoding.rb`). A string
+  does not know that it is in one of these; the last 16 made are remembered, others need the encoding named.
 
 ## Running a DLL (experimental, Linux and macOS)
 

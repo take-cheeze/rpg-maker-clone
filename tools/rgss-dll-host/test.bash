@@ -64,7 +64,7 @@ if [ -n "${RGSS_DLL_TEST_WINE-}" ]; then
   check "$(cd "$out" && env -i HOME="$HOME" PATH="$PATH" WINEDEBUG=-all ${WINE-wine} ./rgss-dll-host.exe --serve fixture.dll \
     <<<"$requests" | tr -d '\r')"
   # What the engine's own stand-ins are compared with (scripts/rpgxp/win32_check.rb).
-  "$cc" -std=gnu99 -O1 -Wall -s -o "$out/win32_reference.exe" "$src/win32_reference.c" -lgdi32 -lrpcrt4
+  "$cc" -std=gnu99 -O1 -Wall -s -o "$out/win32_reference.exe" "$src/win32_reference.c" -lgdi32 -lrpcrt4 -lole32
   rm -rf "$out/reference" && mkdir "$out/reference"
   (cd "$out/reference" && env -i HOME="$HOME" PATH="$PATH" WINEDEBUG=-all ${WINE-wine} ../win32_reference.exe) | tr -d '\r' |
     diff "$src/win32_reference.txt" - || { echo 'FAIL: Windows answers differently' >&2; exit 1; }

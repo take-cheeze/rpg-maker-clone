@@ -162,6 +162,7 @@ extern "C" int rgss_mouse_pressed(void);
 extern "C" int rgss_vkey(int vk, bool take);
 extern "C" void rgss_cursor_show(bool shown);
 extern "C" bool rgss_window_request(int request, int* w, int* h);
+extern "C" int rgss_message_box(const char* text, const char* title, int type);
 
 #if !defined(PSP_BUILD) && !defined(WIO_TERMINAL) && !defined(MAIX_BUILD)
 // Defined in iterm.cxx (same gem), which has the PNG and JPEG encoders.
@@ -170,6 +171,7 @@ std::string rgss_encode_image(int w,
                               int channels,
                               const uint8_t* px,
                               bool jpeg);
+std::string rgss_deflate(const char* bytes, size_t size, int level);
 #endif
 
 // Defined in audio.cxx (same gem).  Registers the native RGSS::Audio methods
@@ -3407,6 +3409,12 @@ mrb_value rgss_sleep(mrb_state* M, V) {
 // The runtime's header declares them without C linkage; these take MVs too.
 extern "C" void mrbbc_pack(void* out, const void* items, const void* format);
 extern "C" void mrbbc_unpack(void* out, const void* bytes, const void* format);
+extern "C" void mrbbc_str_encode2(void* out,
+                                  const void* text,
+                                  const void* to,
+                                  const void* from,
+                                  const void* options,
+                                  int bang);
 
 mrb_value rgss_pack(mrb_state* M, V) {
   V items, format, out;
@@ -3419,6 +3427,14 @@ mrb_value rgss_unpack(mrb_state* M, V) {
   V bytes, format, out;
   mrb_get_args(M, "oo", &bytes, &format);
   mrbbc_unpack(static_cast<void*>(&out), &bytes, &format);
+  return out;
+}
+
+// RGSS.builtin_encode(string, to, from, options), likewise (encoding.rb).
+mrb_value rgss_encode(mrb_state* M, V) {
+  V text, to, from, options, out;
+  mrb_get_args(M, "oooo", &text, &to, &from, &options);
+  mrbbc_str_encode2(static_cast<void*>(&out), &text, &to, &from, &options, 0);
   return out;
 }
 #endif
@@ -12707,6 +12723,86 @@ static mrb_value show_cursor_m(mrb_state* M, mrb_value) {
   return mrb_nil_value();
 }
 
+// The sums of zlib: `crc` its CRC-32, otherwise Adler-32.
+uint32_t zlib_checksum(const char* bytes, size_t size, uint32_t sum, bool crc) {
+  const auto* p = reinterpret_cast<const uint8_t*>(bytes);
+  if (!crc) {
+    uint32_t a = sum & 0xFFFF, b = sum >> 16;
+    for (size_t i = 0; i < size; ++i) {
+      a = (a + p[i]) % 65521;
+      b = (b + a) % 65521;
+    }
+    return b << 16 | a;
+  }
+  sum = ~sum;
+  uint32_t table[256];
+  for (uint32_t i = 0; i < 256; ++i) {
+    table[i] = i;
+    for (int bit = 0; bit < 8; ++bit)
+      table[i] = table[i] >> 1 ^ (table[i] & 1 ? 0xEDB88320u : 0);
+  }
+  for (size_t i = 0; i < size; ++i)
+    sum = sum >> 8 ^ table[(sum ^ p[i]) & 0xFF];
+  return ~sum;
+}
+
+void put_be32(std::string& out, uint32_t value) {
+  for (int shift = 24; shift >= 0; shift -= 8)
+    out.push_back(static_cast<char>(value >> shift));
+}
+
+// RGSS._checksum(bytes, sum, crc) -> the sum of the bytes after those `sum` is
+// of; both as four bytes, the highest first (mruby-rpgxp/mrblib/zlib.rb).
+mrb_value checksum_m(mrb_state* M, V) {
+  const char *bytes, *start;
+  mrb_int size, start_size;
+  mrb_bool crc;
+  mrb_get_args(M, "ssb", &bytes, &size, &start, &start_size, &crc);
+  uint32_t sum = 0;
+  for (mrb_int i = 0; i < start_size && i < 4; ++i)
+    sum = sum << 8 | static_cast<uint8_t>(start[i]);
+  std::string out;
+  put_be32(out, zlib_checksum(bytes, static_cast<size_t>(size), sum, crc));
+  return mrb_str_new(M, out.data(), out.size());
+}
+
+// RGSS._deflate(bytes, level) -> a zlib stream of them. The builds without an
+// encoder only wrap them, which any zlib reads as well.
+mrb_value deflate_m(mrb_state* M, V) {
+  const char* bytes;
+  mrb_int size, level;
+  mrb_get_args(M, "si", &bytes, &size, &level);
+#if !defined(PSP_BUILD) && !defined(MAIX_BUILD)
+  const std::string out =
+      rgss_deflate(bytes, static_cast<size_t>(size), static_cast<int>(level));
+#else
+  std::string out = "\x78\x01";
+  mrb_int at = 0;
+  do {
+    const mrb_int part = std::min<mrb_int>(size - at, 0xFFFF);
+    out.push_back(at + part == size ? 1 : 0);
+    for (const mrb_int n : {part, part ^ 0xFFFF}) {
+      out.push_back(static_cast<char>(n));
+      out.push_back(static_cast<char>(n >> 8));
+    }
+    out.append(bytes + at, static_cast<size_t>(part));
+    at += part;
+  } while (at < size);
+  put_be32(out, zlib_checksum(bytes, static_cast<size_t>(size), 1, false));
+#endif
+  return mrb_str_new(M, out.data(), out.size());
+}
+
+// RGSS._message_box(text, title, type) -> the number of the button the player
+// chose, as MessageBox gives it, or nil where no box can be shown.
+mrb_value message_box_m(mrb_state* M, mrb_value) {
+  const char *text, *title;
+  mrb_int type;
+  mrb_get_args(M, "zzi", &text, &title, &type);
+  const int answer = rgss_message_box(text, title, static_cast<int>(type));
+  return answer > 0 ? mrb_fixnum_value(answer) : mrb_nil_value();
+}
+
 // RGSS._window(request, w, h): 0 sizes the program's window, 1 turns full
 // screen on or off, 2 asks for the screen's size. [w, h], or nil where there
 // is no window to ask.
@@ -14060,6 +14156,10 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
   mrb_define_module_function(M, m, "bitmap_image", bmp_image_bytes,
                              MRB_ARGS_REQ(2));
   mrb_define_module_function(M, m, "_window", window_m, MRB_ARGS_REQ(3));
+  mrb_define_module_function(M, m, "_message_box", message_box_m,
+                             MRB_ARGS_REQ(3));
+  mrb_define_module_function(M, m, "_checksum", checksum_m, MRB_ARGS_REQ(3));
+  mrb_define_module_function(M, m, "_deflate", deflate_m, MRB_ARGS_REQ(2));
   // Graphics.snap_to_bitmap, which a game's scripts may have replaced with one
   // that asks Windows for the screen (mruby-rpgxp/mrblib/gdi32.rb).
   mrb_define_module_function(M, m, "_snap", gfx_snap_to_bitmap,
@@ -14067,6 +14167,8 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
 #endif
 #ifdef RPGMAKER_MRBBC
   mrb_define_module_function(M, m, "builtin_pack", rgss_pack, MRB_ARGS_REQ(2));
+  mrb_define_module_function(M, m, "builtin_encode", rgss_encode,
+                             MRB_ARGS_REQ(4));
   mrb_define_module_function(M, m, "builtin_unpack", rgss_unpack,
                              MRB_ARGS_REQ(2));
 #endif
