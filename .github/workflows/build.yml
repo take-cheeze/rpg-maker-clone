@@ -853,6 +853,14 @@ jobs:
           - name: Ren'Py test-bed check
             run: ruby scripts/renpy/testbed_check.rb data/renpy-sample
 
+          # KAG/TyranoScript .ks parse-only probe (no TJS2/tag execution).
+          - name: KAG scenario parser check
+            run: ruby scripts/kag/testbed_check.rb
+
+          # XP3 archive reader/decoder probe (synthetic fixtures only).
+          - name: XP3 archive probe check
+            run: ruby scripts/xp3/testbed_check.rb
+
           # Drives every Common Event and every map event page, asserting that
           # nothing raises or hangs. Caught three infinite loops that the
           # hand-built unit fixtures missed.
