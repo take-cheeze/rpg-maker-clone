@@ -101,15 +101,14 @@ if backend == 'c'
   world = File.join(work, 'world.c')
   File.write(world, run!(RbConfig.ruby, File.join(NFCXX, 'scripts/pathb-c-emit.rb'), File.join(work, 'world.ir')))
 else
-  # nfcxx's code generator, built by the host's C++ compiler at its first use. Smaller than psp-gcc -Os's code
-  # (3,455,389 bytes loaded against 3,658,721). --gc-data: without the strings of symbol names that nothing names, which
-  # a C compiler drops (78 KB). The converter walks the world's largest functions by recursion: it needs all the stack
-  # it may have.
+  # nfcxx's code generator, built by the host's C++ compiler at its first use. As large as psp-gcc -Os's code
+  # (3,738,457 bytes loaded against 3,745,309). The converter walks the world's largest functions by recursion: it needs
+  # all the stack it may have.
   world = File.join(work, 'world.s')
   run!({ 'CXX' => ENV.fetch('HOST_CXX', 'c++') }, RbConfig.ruby, File.join(NFCXX, 'scripts/pathb-cg.rb'), '--quiet')
   stack = Process.getrlimit(Process::RLIMIT_STACK)[1]
   run!({ 'RUBY_THREAD_VM_STACK_SIZE' => (1 << 30).to_s }, RbConfig.ruby, File.join(NFCXX, 'scripts/pathb-ssa-build'),
-       '--no-unwind', '--gc-data', '--target=mips_psp', '-o', world, File.join(work, 'world.ir'), rlimit_stack: [stack, stack])
+       '--no-unwind', '--target=mips_psp', '-o', world, File.join(work, 'world.ir'), rlimit_stack: [stack, stack])
 end
 
 # 3. Cross-compile.
