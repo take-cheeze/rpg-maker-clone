@@ -52,6 +52,7 @@ window/input and VOICEVOX TTS backends for real; it needs SDL2, SDL2_mixer, Xvfb
 
 `app/wio/mrbbc/build.sh [--arduino] [--elf] PROGRAM.rb OUTDIR` lowers a Ruby program with nfcxx's mrbbc for the Wio
 Terminal's Cortex-M4F (value 4 by default, `MRBBC_VALUE`) and leaves `NAME.o`, `mrbrt.o` and `libnaraku.a` in OUTDIR.
+`mrbrt.o` is the runtime trimmed to the builtins that this program reaches, so it is for this `NAME.o` only.
 `--arduino` adds the Arduino binding, `mrbbc_arduino.o`: `pinMode`, `digitalWrite`, `digitalRead`, `analogRead`,
 `analogWrite`, `delay`, `millis`, `micros`, the pin constants and `Serial` (the Ruby API is described at the top of
 `app/wio/mrbbc/mrbbc_arduino.c`). The Regexp engine (Naraku) is linked only when the program names `Regexp`, `URI` or
