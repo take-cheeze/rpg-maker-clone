@@ -13696,8 +13696,8 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
       MRB_MT_ENTRY(window_title_set_m, MRB_SYM_E(window_title),
                    MRB_ARGS_REQ(1))  //
       MRB_MT_ENTRY(window_title_get_m, MRB_SYM(window_title),
-                   MRB_ARGS_NONE())                                       //
-      MRB_MT_ENTRY(video_open_m, MRB_SYM(video_open), MRB_ARGS_REQ(1))    //
+                   MRB_ARGS_NONE())                                          //
+      MRB_MT_ENTRY(video_open_m, MRB_SYM(video_open), MRB_ARGS_REQ(1))       //
       MRB_MT_ENTRY(video_frame_m, MRB_SYM(video_frame), MRB_ARGS_ARG(2, 1))  //
       MRB_MT_ENTRY(video_rewind_m, MRB_SYM(video_rewind),
                    MRB_ARGS_REQ(1))                                       //
