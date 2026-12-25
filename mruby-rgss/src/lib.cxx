@@ -12566,13 +12566,14 @@ static mrb_value mouse_pressed_m(mrb_state* M, mrb_value) {
 
 #if !defined(WIO_TERMINAL)
 // RGSS._vkey(vk, take): a Windows virtual key's bits, 1 held, 2 hit since last
-// taken, 4 toggled; nil while no keyboard has sent any key.
+// taken, 4 toggled; nil while no keyboard has sent any key. From 256 on, the
+// gamepad's left, right, up, down and buttons 1 to 12: 1 held.
 static mrb_value vkey_m(mrb_state* M, mrb_value) {
   mrb_int vk;
   mrb_bool take;
   mrb_get_args(M, "ib", &vk, &take);
   const int bits =
-      vk < 0 || vk > 255 ? 0 : rgss_vkey(static_cast<int>(vk), take);
+      vk < 0 || vk > 271 ? 0 : rgss_vkey(static_cast<int>(vk), take);
   return bits < 0 ? mrb_nil_value() : mrb_fixnum_value(bits);
 }
 

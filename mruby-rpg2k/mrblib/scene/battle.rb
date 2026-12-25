@@ -272,6 +272,7 @@ class RPG2k
       # fight has the single battle slot, the same block-and-retry shape
       # Scene::Map already gives :message/:choice/:number.
       def update
+        return if drive_maniac_events
         update_enemy_flashes
         update_enemy_positions
         update_enemy_shakes
@@ -334,6 +335,7 @@ class RPG2k
         build_battle_sprites
         build_actor_sprites
         refresh_battle_status
+        start_maniac_events
         # --rpg2k_battle boot-drive marker (Scene::Map#headless_battle): fired
         # once, here, when the headless fight's whole UI -- backdrop, troop
         # sprites, actor sprites, the status panel -- is actually up, so
@@ -1494,7 +1496,8 @@ class RPG2k
       # editor-only extension with no real LCF field, so there is
       # nothing for a vanilla database to gate this on beyond the edition).
       def row_command_available?
-        @ui.battle && @ui.battle.respond_to?(:rpg2003?) && @ui.battle.rpg2003?
+        own = Game::Maniac.battle
+        @ui.battle && @ui.battle.respond_to?(:rpg2003?) && @ui.battle.rpg2003? && (own.nil? || own.rows?)
       end
 
       # `actor`'s own RPG2003 battle-command list resolved to menu rows, or nil
@@ -1634,11 +1637,20 @@ class RPG2k
       # `battle_auto`/`battle_escape` are the database's Term fields
       # 101/102/103 -- decoded by the schema but never read before this.
       def battle_option_rows
-        [
+        rows = [
           { label: term(:battle_fight), action: :battle },
           { label: term(:battle_auto), action: :auto_battle },
           { label: term(:battle_escape), action: :escape }
         ]
+        own = Game::Maniac.battle
+        mask = own ? own.party_mask : nil
+        return rows if mask.nil?
+
+        # The Maniac Patch: bits 0 to 2 take a row away, 3 and 4 add one.
+        rows = rows.each_with_index.select { |_, i| mask & (1 << i) == 0 }.map { |row, _| row }
+        rows << { label: 'Win', action: :win } if mask & 8 != 0
+        rows << { label: 'Lose', action: :lose } if mask & 16 != 0
+        rows[0, 4]
       end
 
       # Whether any living ally could actually be handed a manual command
@@ -1676,6 +1688,7 @@ class RPG2k
       end
 
       def open_battle_options
+        return open_next_command if battle_option_rows.empty?
         @ui.phase = :battle_options
         @ui.opt = 0
         draw_battle_options
@@ -1736,6 +1749,10 @@ class RPG2k
           else
             play_system_se(SFX_BUZZER)
           end
+        when :win, :lose
+          won = battle_option_rows[@ui.opt][:action] == :win
+          play_system_se(SFX_DECISION)
+          enter_battle_result(won ? :victory : :defeat)
         end
       end
 
@@ -2725,6 +2742,7 @@ class RPG2k
           show_battle_action(entry)
           play_battle_action_se(entry)
           react_to_landed_hit(entry)
+          tell_maniac_number(entry)
           # When an animation plays, it is the wait; otherwise the banner timer
           # is, exactly as before.
           @ui.anim_timer =
@@ -4947,6 +4965,7 @@ class RPG2k
         (@ui.enemy_sprites || []).each { |s| dispose_battle_sprite(s) }
         (@ui.actor_sprites || []).each { |s| dispose_battle_sprite(s) }
         Game::DynRPG::Bridge.battle = nil
+        Game::Maniac.close_battle(@state)
         @disposed = true
       end
 

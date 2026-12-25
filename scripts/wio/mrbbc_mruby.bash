@@ -145,6 +145,8 @@ NFCXX="$nfcxx" ruby -e '
   rpg2k_excl = Rpg2kDebugToolsConfig::DROPPED_RBS.map { |f| "#{root}/#{f}" }
   # The VM shim masks the builtin WeakRef#__getobj__ during lowering.
   rpg2k_excl << "#{root}/mruby-rpg2k/mrblib/weakref.rb"
+  # maniac_off.rb, below, has its stand-ins.
+  rpg2k_excl << "#{root}/mruby-rpg2k/mrblib/scene/battle_maniac.rb"
   rpg2k_files = Dir.glob("#{root}/mruby-rpg2k/mrblib/**/*.rb").sort - rpg2k_excl
   rpg2k_files << "#{root}/#{Rpg2kDebugToolsConfig::OFF_RB}"
   rpg2k_files.map! { |f| File.basename(f) == "map_tts.rb" ? "#{root}/mruby-rpg2k/mrblib_limited/map_tts_off.rb" : f }

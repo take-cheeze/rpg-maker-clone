@@ -25406,19 +25406,10 @@ check 'Maniac Patch: string pictures, facts about pictures, and their numbers' d
   st.strings[39] = 'skin'
   st.variables[7] = 12
   text = "\x01Hi\\v[7]\nyou\x02aG\x01"
-  drawn = []
-  real = Game::Maniac.method(:draw_string_picture)
-  Game::Maniac.define_singleton_method(:draw_string_picture) do |_map, spec, _skin|
-    drawn << spec
-    ManiacMap::Image.new(16, 12)
-  end
-  begin
-    maniac_run(st, [3007, [1 << 24, 4, 10, 20, 100, 0, 100, 100, 100, 100, 0, 0, 1, 0x4100, 4 << 16, 0, 0, 1, 0, 0, 12, 1]
-                         .tap { |p| p[0] = 1 << 24 }, 0, text], map: map)
-  ensure
-    Game::Maniac.define_singleton_method(:draw_string_picture, real)
-  end
-  spec = drawn.first
+  maniac_run(st, [3007, [1 << 24, 4, 10, 20, 100, 0, 100, 100, 100, 100, 0, 0, 1, 0x4100, 4 << 16, 0, 0, 1, 0, 0, 12, 1],
+                  0, text], map: map)
+  spec = st.pictures[4].spec
+  ok spec.built_in? && spec.face.nil?
   eq ["Hi\\v[7]\nyou", 'skin', 1, true, false, 4],
      [spec.text, spec.skin, spec.back, spec.frame, spec.shadow, spec.leading]
   pic = st.pictures[4]
@@ -25430,6 +25421,47 @@ check 'Maniac Patch: string pictures, facts about pictures, and their numbers' d
   maniac_run(st, [11110, [8, 0, 1, 1, 0, 100, 0, 0, 100, 100, 100, 100, 0, 0, 0, 0], 0, 'c'], map: map)
   maniac_run(st, [3017, [1, 0, 8, 1, 9]], map: map)
   eq ['', 'c'], [st.pictures[8].name, st.pictures[9].name], 'swapped'
+end
+
+check 'Maniac Patch: its pictures come back from a save as they were' do
+  db = FakeActorDB.new({ 1 => FakePlayerRow.new('Hero', '', 0, 1, max_hp: 10) }, [1])
+  st = Game::State.new(Game::Party.new(db), 1, 0, 0)
+  map = ManiacMap.new
+  # A text picture with a font, 20 pixels high, 2 between letters, bold, no gradient; moving, upside down, additive.
+  text = "\x01Hi\\v[7]\nyou\x01skin\x01Fancy"
+  maniac_run(st, [3007, [0, 70, 50, 60, 100, 25, 100, 90, 80, 70, 0, 0, 33, 0x1A200, 0x050200, 0, 3, 98, 90, 40, 20, 1],
+                  0, text], map: map)
+  # A sheet of 4 by 2 cells, of which 2 to 6 show, and a plain picture at an angle.
+  sheet = [900, 0, 5, 6, 0, 100, 0, 0, 100, 100, 100, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 2, 3, 3, 0, 0, 0, 0, 0, 0, 2, 6]
+  maniac_run(st, [11110, sheet, 0, 'sheet'], map: map)
+  maniac_run(st, [11110, [3, 0, 50, 60, 0, 200, 0, 1, 100, 100, 100, 100, 3, 90, 0x200, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                          0, 0, 0, 1, 0, 50], 0, 'turned'], map: map)
+  maniac_run(st, [11120, [3, 0, 10, 20, 0, 100, 0, 0, 100, 100, 100, 100, 3, 90, 2, 16, 0, 0, 100, 2, 0]], map: map)
+  4.times { st.update_pictures }
+  st.show_picture(5, name: 'plain', x: 1, y: 2)
+
+  facts = lambda do |state|
+    [3, 70, 900].map do |id|
+      p = state.pictures[id]
+      [p.x, p.y, p.zoom, p.zoom_y, p.opacity, p.blend, p.flip_x, p.flip_y, p.angle, p.flags, p.battle_layer,
+       Game::Maniac.cell_rect(p, 40, 20), p.shown?,
+       p.spec && [p.spec.text, p.spec.skin, p.spec.font, p.spec.size, p.spec.spacing, p.spec.leading, p.spec.bold,
+                  p.spec.gradient, p.spec.shadow, p.spec.frame, p.spec.padding, p.spec.back, p.spec.width, p.spec.height]]
+    end
+  end
+  before = facts.(st)
+  eq ["Hi\\v[7]\nyou", 'skin', 'Fancy', 20, 2, 5, true, false, true, true, false, 2, 90, 40], before[1].last
+  bytes = st.to_lsd.to_lcf
+  Game::Maniac.active = true
+  begin
+    back = Game::State.from_lsd(db, LCF::SaveData.new(StringIO.new(bytes)))
+    eq before, facts.(back)
+    eq Game::Picture, back.pictures[5].class, 'a stock picture stays one'
+    [st, back].each { |state| 9.times { state.update_pictures } }
+    eq facts.(st), facts.(back), 'and they go on alike'
+  ensure
+    Game::Maniac.active = false
+  end
 end
 
 check 'Maniac Patch: the camera by pixels' do

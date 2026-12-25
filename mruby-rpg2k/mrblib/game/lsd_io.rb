@@ -275,6 +275,7 @@ module Game
       sys[33] = vr_max
       sys[34] = variables
       sys[36] = @strings.to_h unless @strings.to_h.empty?
+      sys[139] = @maniac_pad_keys unless @maniac_pad_keys.nil?
       # Message-window configuration (field 41 transparency is 0/1, 43 is the
       # inverse of our "pinned" flag: prevent-overlap true == not position_fixed,
       # 53 face side is 0 left / 1 right). Fields 41-44 are each written only
@@ -539,12 +540,15 @@ module Game
       # "probe just happened to pick default values" alternative reading.
       pics = LCF::Array2D.blank_table(LCF::Schema::SAVE_PICTURE)
       id = 1
-      while id <= MAX_PICTURE_ID
+      last = [MAX_PICTURE_ID, @pictures.keys.max || 0].max # the Maniac Patch has more
+      while id <= last
         p = @pictures[id]
         pics[id] = p ? p.lsd_picture : LCF::Array1D.blank_record(LCF::Schema::SAVE_PICTURE)
         id += 1
       end
       save[103] = pics
+      texts = Game::Maniac.save_data(@pictures)
+      save[200] = texts unless texts.nil?
 
       inv = LCF::Array1D.blank_record(LCF::Schema::SAVE_INVENTORY)
       # party_count (1) / party (2): the same count-then-data split as
@@ -1101,6 +1105,7 @@ module Game
       (sys[:variables] || []).each_with_index { |v, i| variables[i + 1] = v unless v == 0 }
       state.variables.replace(variables)
       state.strings.replace(sys[:maniac_strings])
+      state.maniac_pad_keys = sys[:maniac_pad_keys]
       # Message-window configuration (inverse of the mapping #to_lsd writes).
       mc = state.message_config
       mc.transparent = (sys[:message_transparent] || 0) != 0
@@ -1265,7 +1270,7 @@ module Game
       if hero[:aboard]
         Vehicle::TYPE_ID.each { |type, id| state.boarded = type if hero[:vehicle] == id }
       end
-      restore_pictures(state, save[103])
+      restore_pictures(state, save[103], save[200])
       # Both Timer Operation countdowns (inventory chunk 109 fields 23-30); a
       # save written before this landed simply omits them, leaving the fresh
       # `Timer.new` defaults #initialize already seeded in place.
@@ -1441,8 +1446,9 @@ module Game
     # of 0.0 would otherwise look like a real, present value of (0,0) for a
     # save written before this field was modelled, wrongly overriding the
     # fallback for exactly the legacy saves it exists to cover.
-    def self.restore_pictures(state, pictures)
+    def self.restore_pictures(state, pictures, texts = nil)
       return unless pictures
+      specs = Game::Maniac.saved_specs(texts)
       pictures.each do |id, pic|
         next unless pic
         name = pic[:name]
@@ -1463,6 +1469,7 @@ module Game
         # own eventual next save too, the same way genuine RPG_RT keeps
         # rewriting the identical stale bytes indefinitely -- not silently
         # revert to a blank placeholder after a single load/save cycle.
+        text = specs.key?(id) # a text picture has no file name either
         if name.nil? || name.empty?
           next unless pic.key?(4)
           name = ''
@@ -1475,7 +1482,7 @@ module Game
                        else
                          Picture.fixed_of_int(pic[:transparency])
                        end
-        state.show_picture(id, name: name, raw: true,
+        opts = { name: name, raw: true,
                                x: Picture.fixed_of(moving ? pic[:current_x] : pic[:finish_x]),
                                y: Picture.fixed_of(moving ? pic[:current_y] : pic[:finish_y]),
                                show_x: Picture.fixed_of(pic.key?(2) ? pic[:show_x] : nil),
@@ -1487,8 +1494,9 @@ module Game
                                blue: moving ? Picture.fixed_of(pic[:current_tone_blue]) : Picture.fixed_of_int(pic[:tone_blue]),
                                saturation: moving ? Picture.fixed_of(pic[:current_tone_saturation]) : Picture.fixed_of_int(pic[:tone_saturation]),
                                fixed_to_map: pic[:fixed_to_map],
-                               use_transparent_color: pic[:use_transparent_color])
-        state.erase_picture(id) if pic[:name].nil? || pic[:name].empty?
+                               use_transparent_color: pic[:use_transparent_color] }
+        state.show_picture(id, opts) unless Game::Maniac.restore_picture(state, id, opts, pic, specs)
+        state.erase_picture(id) if (pic[:name].nil? || pic[:name].empty?) && !text
         next unless moving
         finish_trans = pic[:transparency]
         state.move_picture_fixed(id, Picture.arg(Picture.fixed_of(pic[:finish_x]), true, 0),
