@@ -874,10 +874,12 @@
   `nscript.dat`) plays its script (`mruby-nscr`): text with click waits and
   page breaks, `bg` / `ld` / `cl` / `print`, `select` / `selgosub` / `selnum`,
   variables, arrays and aliases, `if` / `for` / `goto` / `gosub` / `defsub`,
-  music and sound, and pictures from `arc.sar` / `arc.nsa` (stored, LZSS and
-  SPB). Confirm or a click advances; holding Ctrl skips.
-- Not yet: sprites (`lsp`) and buttons, saves and the right-click menu, text
-  shown at a speed, `nscript.___` / `nscr_sec.dat` scripts, NBZ sound and
+  sprites (`lsp` / `csp` / `msp` / `vsp` / `cell`) and sprite buttons
+  (`spbtn` / `btnwait`), `trap`, music and sound, and files from `arc.sar` /
+  `arc.nsa` (stored, LZSS and SPB) and `00.ns2` .. . Confirm or a click
+  advances; holding Ctrl skips.
+- Not yet: text sprites and `btn` picture buttons, saves and the right-click
+  menu, text shown at a speed, `nscript.___` / `nscr_sec.dat` scripts, NBZ sound and
   plugin DLLs. Every effect but the instant one is a cross-fade. A command
   the engine does not know is logged once as `[NSCR] line N: ...` and skipped.
 

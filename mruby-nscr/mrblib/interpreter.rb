@@ -41,15 +41,15 @@ module NScr
     # Settings and features that change nothing this interpreter models; their
     # arguments are skipped.
     NOOPS = %w[
-      arc automode automode_time autoclick clickvoice defaultfont defaultspeed
-      defbgmvol defmp3vol defsevol defvoicevol deletemenu erasetextwindow
-      filelog globalon insertmenu intlimit kidokumode kidokuskip killmenu
-      labellog linepage lookbackbutton lookbackcolor lookbackflush
-      lookbackvoice maxkaisoupage menuselectcolor menuselectvoice
-      menusetwindow mode_ext mode_saya mousecursor nsa nsadir resetmenu rmenu
-      rmode roff savename savenumber saveoff saveon selectcolor selectvoice
-      shadedistance skipoff useescspc usewheel versionstr windowback
-      windoweffect
+      abssetcursor arc automode automode_time autoclick bgmfadeout clickvoice
+      defaultfont defaultspeed defbgmvol defmp3vol defsevol defvoicevol
+      deletemenu effectcut erasetextwindow filelog globalon insertmenu intlimit
+      kidokumode kidokuskip killmenu labellog linepage lookbackbutton
+      lookbackcolor lookbackflush lookbackvoice maxkaisoupage menuselectcolor
+      menuselectvoice menusetwindow mode_ext mode_saya mousecursor mp3fadeout
+      nsa nsadir resetmenu rmenu rmode roff savename savenumber saveoff saveon
+      selectcolor selectvoice setcursor shadedistance skipoff textspeed
+      textspeeddefault useescspc usewheel versionstr windowback windoweffect
     ].freeze
 
     attr_reader :ops, :script, :unsupported, :errors
@@ -85,6 +85,9 @@ module NScr
       @after_click = nil
       @fresh_page = false
       @select = nil
+      @spbtns = {}
+      @button_target = nil
+      @trap = nil
       @color = "#ffffff"
       @tx = 0
       @ty = 0
@@ -118,11 +121,12 @@ module NScr
     # Runs until something has to wait. Returns the wait:
     #   [:click, text]     a click; `text` is what was shown since the last wait
     #   [:select, rows]    a choice; rows are [x, y, text]; answer with #choose
+    #   [:button, pairs]   a button; pairs are [sprite, button]; answer with #press
     #   [:delay, ms, skippable]
     #   [:effect]          the [:effect, ...] op just queued has to finish
     #   [:yield]           the step budget ran out; call again next frame
     #   [:end]
-    # Every wait but :select, :yield and :end is answered with #resume.
+    # Every wait but :select, :button, :yield and :end is answered with #resume.
     def run
       budget = STEP_BUDGET
       while budget > 0
@@ -158,6 +162,28 @@ module NScr
       else
         jump_label(sel[1][index][1])
       end
+    end
+
+    # Answers a [:button] wait: a button's number, 0 for a click on none of
+    # them, -1 for a right click.
+    def press(value)
+      raise Error, "no button wait" if @button_target.nil?
+      assign(@button_target, value)
+      @button_target = nil
+    end
+
+    # Whether a click during a delay or an effect jumps away (`trap`).
+    def trap?
+      !@trap.nil?
+    end
+
+    def spring_trap
+      label = @trap
+      @trap = nil
+      @after_click = nil
+      @in_text = false
+      @pending.clear
+      jump_label(label)
     end
 
     private
@@ -840,6 +866,37 @@ module NScr
       when "stop"
         @ops << [:bgm_stop]
         @ops << [:se_stop, -1]
+      when "lsp"
+        cmd_lsp(true)
+      when "lsph"
+        cmd_lsp(false)
+      when "csp"
+        @ops << [:csp, num_expr]
+      when "vsp"
+        no = num_expr
+        comma!
+        @ops << [:vsp, no, num_expr != 0]
+      when "msp"
+        cmd_msp(true)
+      when "amsp"
+        cmd_msp(false)
+      when "cell"
+        no = num_expr
+        comma!
+        @ops << [:cell, no, num_expr]
+      when "spbtn"
+        no = num_expr
+        comma!
+        @spbtns[no] = num_expr
+      when "btndef"
+        # only sprite buttons are modelled; an image for `btn` is not loaded
+        @spbtns.clear
+      when "btnwait"
+        return cmd_btnwait
+      when "btnwait2"
+        return cmd_btnwait
+      when "trap"
+        cmd_trap
       else
         return cmd_other(name)
       end
@@ -1169,6 +1226,8 @@ module NScr
       @nums.delete_if { |no, _| no < border }
       @strs.delete_if { |no, _| no < border }
       @stack.clear
+      @spbtns.clear
+      @trap = nil
       @ops << [:reset]
       new_page
       jump_label("start")
@@ -1414,6 +1473,45 @@ module NScr
       raise Error, "cl #{pos}: l, c, r or a" unless pos == "l" || pos == "c" || pos == "r" || pos == "a"
       @ops << [:cl, pos]
       effect_wait(comma? ? effect_arg : [1, 0, nil])
+    end
+
+    # lsp no,"spec",x,y[,alpha]: shown by the next effect, like bg and ld.
+    def cmd_lsp(visible)
+      no = num_expr
+      comma!
+      spec = str_expr
+      comma!
+      x = num_expr
+      comma!
+      y = num_expr
+      @ops << [:lsp, no, spec, x, y, comma? ? num_expr : 255, visible]
+    end
+
+    # msp moves by its arguments, amsp to them.
+    def cmd_msp(relative)
+      no = num_expr
+      comma!
+      x = num_expr
+      comma!
+      y = num_expr
+      @ops << [:msp, no, x, y, comma? ? num_expr : nil, relative]
+    end
+
+    def cmd_btnwait
+      @button_target = var_target
+      skip_statement
+      @jumped = true
+      [:button, @spbtns.to_a]
+    end
+
+    def cmd_trap
+      skip_ws
+      if word_at?("off")
+        @pos += 3
+        @trap = nil
+      else
+        @trap = label_arg
+      end
     end
 
     def cmd_dwave(looped)

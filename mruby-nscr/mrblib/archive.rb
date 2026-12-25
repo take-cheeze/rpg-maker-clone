@@ -1,5 +1,6 @@
-# NScripter's archives: arc.sar (stored files) and arc.nsa / arc1.nsa ..
-# (stored, LZSS, or SPB bitmaps). All integers are big-endian.
+# NScripter's archives: arc.sar (stored files), arc.nsa / arc1.nsa ..
+# (stored, LZSS, or SPB bitmaps; integers big-endian) and 00.ns2 / 01.ns2 ..
+# (stored files, sizes little-endian).
 module NScr
   class Archive
     STORED = 0
@@ -15,6 +16,12 @@ module NScr
     def self.open_all(dir)
       names = ["arc.sar", "arc.nsa"]
       (1..9).each { |i| names << "arc#{i}.nsa" }
+      # numbered without a gap
+      (0..99).each do |i|
+        name = i < 10 ? "0#{i}.ns2" : "#{i}.ns2"
+        break if NScr.find_file(dir, name).nil?
+        names << name
+      end
       found = []
       names.each do |name|
         path = NScr.find_file(dir, name)
@@ -33,6 +40,10 @@ module NScr
       @sar = path.downcase.end_with?(".sar")
       @entries = {}
       File.open(path, "rb") do |f|
+        if path.downcase.end_with?(".ns2")
+          read_ns2(f)
+          next
+        end
         head = f.read(6)
         raise Error, "truncated header" if head.nil? || head.bytesize < 6
         count = Archive.u16(head, 0)
@@ -52,6 +63,10 @@ module NScr
     # is 32-bit, which arithmetic takes but a shift into the sign bit does not.
     def self.u32(s, i)
       s.getbyte(i) * 0x100_0000 + (s.getbyte(i + 1) << 16) + (s.getbyte(i + 2) << 8) + s.getbyte(i + 3)
+    end
+
+    def self.u32le(s, i)
+      s.getbyte(i + 3) * 0x100_0000 + (s.getbyte(i + 2) << 16) + (s.getbyte(i + 1) << 8) + s.getbyte(i)
     end
 
     # Archive names are compared upper-cased with `\` separators.
@@ -106,14 +121,42 @@ module NScr
         size = Archive.u32(index, pos + 4)
         original = @sar ? size : Archive.u32(index, pos + 8)
         pos += @sar ? 8 : 12
-        # a stored .spb / .nbz is still that format
-        if type == STORED
-          lower = name.downcase
-          type = SPB if lower.end_with?(".spb")
-          type = NBZ if lower.end_with?(".nbz")
-        end
-        @entries[Archive.key(name)] = Entry.new(name, type, offset, size, original)
+        add(name, type, offset, size, original)
       end
+    end
+
+    # The header's size, then `"name"` and a size per file; the files follow
+    # the header in that order.
+    def read_ns2(f)
+      head = f.read(4)
+      raise Error, "truncated header" if head.nil? || head.bytesize < 4
+      base = Archive.u32le(head, 0)
+      raise Error, "header of #{base} bytes" if base < 4
+      index = f.read(base - 4)
+      raise Error, "truncated index" if index.nil? || index.bytesize < base - 4
+      n = index.bytesize
+      pos = 0
+      offset = base
+      while pos < n && index.getbyte(pos) == 0x22
+        stop = pos + 1
+        stop += 1 while stop < n && index.getbyte(stop) != 0x22
+        raise Error, "truncated index" if stop + 5 > n
+        name = NScr.sjis_to_utf8(index.byteslice(pos + 1, stop - pos - 1))
+        size = Archive.u32le(index, stop + 1)
+        pos = stop + 5
+        add(name, STORED, offset, size, size)
+        offset += size
+      end
+    end
+
+    def add(name, type, offset, size, original)
+      # a stored .spb / .nbz is still that format
+      if type == STORED
+        lower = name.downcase
+        type = SPB if lower.end_with?(".spb")
+        type = NBZ if lower.end_with?(".nbz")
+      end
+      @entries[Archive.key(name)] = Entry.new(name, type, offset, size, original)
     end
 
     # MSB-first bit reader over a String.

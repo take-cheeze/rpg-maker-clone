@@ -5,6 +5,8 @@ class NScripter
   FRAME_RATE = 60
   OVERLAY_Z = 10_000
   TEXT_Z = 20_000
+  # sprites stand above the standing pictures, a lower number in front
+  SPRITE_Z = 2_000
 
   def initialize(_args)
     @dir = GAME_DIR
@@ -65,11 +67,21 @@ class NScripter
     when :click
       answer if @auto || clicked || confirm? || skipping?
     when :delay
-      answer if now_ms >= @wait_until || (@wait[2] && (@auto || clicked || confirm? || skipping?))
+      if trapped?(clicked)
+        spring_trap
+      elsif now_ms >= @wait_until || (@wait[2] && (@auto || clicked || confirm? || skipping?))
+        answer
+      end
     when :effect
-      answer unless @screen.fading?
+      if trapped?(clicked)
+        spring_trap
+      elsif !@screen.fading?
+        answer
+      end
     when :select
       update_select(clicked)
+    when :button
+      update_button(clicked)
     when :end
       $stderr.puts "[NSCR-END]"
       @done = true
@@ -92,6 +104,17 @@ class NScripter
     @wait = nil
   end
 
+  def trapped?(clicked)
+    @interp.trap? && (@auto || clicked || confirm?)
+  end
+
+  def spring_trap
+    $stderr.puts "[NSCR-TRAP]"
+    @interp.spring_trap
+    @screen.show_now
+    @wait = nil
+  end
+
   def begin_wait
     @wait = @interp.run
     @interp.ops.each { |op| @screen.apply(op) }
@@ -107,7 +130,28 @@ class NScripter
       $stderr.puts "[NSCR-SELECT] #{rows.map { |r| r[2] }.join(' | ')}"
       @choice = 0
       @screen.draw_choices(rows, @choice)
+    when :button
+      $stderr.puts "[NSCR-BUTTONS] #{@wait[1].map { |pair| pair[1] }.sort.join(' ')}"
+      @screen.show_now
     end
+  end
+
+  # The auto test presses the lowest-numbered button.
+  def update_button(clicked)
+    pairs = @wait[1]
+    hover = @screen.button_at(pairs, RGSS::Input.mouse_x, RGSS::Input.mouse_y)
+    value = nil
+    if @auto
+      value = pairs.empty? ? 0 : pairs.map { |pair| pair[1] }.min
+    elsif clicked
+      value = hover || 0
+    elsif RGSS::Input.trigger?(RGSS::Input::B)
+      value = -1
+    end
+    return if value.nil?
+    $stderr.puts "[NSCR-BUTTON] #{value}"
+    @interp.press(value)
+    @wait = nil
   end
 
   def update_select(clicked)
@@ -152,6 +196,7 @@ class NScripter
       @bg.bitmap = RGSS::Bitmap.new(width, height)
       @bg.bitmap.fill_rect(0, 0, width, height, RGSS::Color.new(0, 0, 0, 255))
       @standing = {}
+      @sprites = {}
       @overlay = RGSS::Sprite.new(@viewport)
       @overlay.z = OVERLAY_Z
       @overlay.visible = false
@@ -209,6 +254,22 @@ class NScripter
       when :cl
         hold_screen
         clear_standing(op[1])
+      when :lsp
+        hold_screen
+        set_sprite(op[1], op[2], op[3], op[4], op[5], op[6])
+      when :csp
+        hold_screen
+        clear_sprite(op[1])
+      when :vsp
+        hold_screen
+        entry = @sprites[op[1]]
+        entry[0].visible = op[2] unless entry.nil?
+      when :msp
+        hold_screen
+        move_sprite(op[1], op[2], op[3], op[4], op[5])
+      when :cell
+        hold_screen
+        show_cell(op[1], op[2])
       when :effect
         run_effect(op[1], op[2])
       when :bgm
@@ -233,6 +294,7 @@ class NScripter
       when :reset
         hold_screen
         set_background("#000000")
+        clear_sprite(-1)
         drop_overlay
       end
     end
@@ -252,6 +314,29 @@ class NScripter
         return i if x >= row[0] && y >= row[1] && y < row[1] + @font_h + 4
       end
       nil
+    end
+
+    # Shows what is pending without an effect.
+    def show_now
+      drop_overlay
+    end
+
+    # The button of the sprite under a point, or nil; a sprite with a second
+    # cell shows it while the pointer is over it.
+    def button_at(pairs, x, y)
+      found = nil
+      pairs.each do |pair|
+        entry = @sprites[pair[0]]
+        next if entry.nil?
+        sprite = entry[0]
+        rect = sprite.src_rect
+        over = sprite.visible && !x.nil? && !y.nil? &&
+               x >= sprite.x && x < sprite.x + rect.width &&
+               y >= sprite.y && y < sprite.y + rect.height
+        show_cell(pair[0], over ? 1 : 0) if entry[1] > 1
+        found = pair[1] if over && found.nil?
+      end
+      found
     end
 
     private
@@ -351,12 +436,65 @@ class NScripter
       return if image.nil?
       sprite = RGSS::Sprite.new(@viewport)
       sprite.bitmap = image
+      width = image.width / Screen.split_spec(spec)[1]
+      sprite.src_rect = RGSS::Rect.new(0, 0, width, image.height)
       centre = pos == "l" ? @w / 4 : (pos == "c" ? @w / 2 : @w * 3 / 4)
-      sprite.x = centre - image.width / 2
+      sprite.x = centre - width / 2
       sprite.y = @underline + 1 - image.height
       sprite.z = pos == "c" ? 12 : (pos == "l" ? 11 : 10)
       @standing[pos] = sprite
-      $stderr.puts "[NSCR-LD] #{pos} #{spec} #{image.width}x#{image.height} at #{sprite.x},#{sprite.y}"
+      $stderr.puts "[NSCR-LD] #{pos} #{spec} #{width}x#{image.height} at #{sprite.x},#{sprite.y}"
+    end
+
+    def set_sprite(no, spec, x, y, alpha, visible)
+      clear_sprite(no)
+      image = load_image(spec, nil, "lsp #{no}")
+      return if image.nil?
+      cells = Screen.split_spec(spec)[1]
+      sprite = RGSS::Sprite.new(@viewport)
+      sprite.bitmap = image
+      sprite.src_rect = RGSS::Rect.new(0, 0, image.width / cells, image.height)
+      sprite.x = x
+      sprite.y = y
+      sprite.z = SPRITE_Z - no
+      sprite.opacity = alpha
+      sprite.visible = visible
+      @sprites[no] = [sprite, cells]
+      $stderr.puts "[NSCR-LSP] #{no} #{spec} #{image.width / cells}x#{image.height} at #{x},#{y}"
+    end
+
+    # -1 clears every sprite.
+    def clear_sprite(no)
+      numbers = no < 0 ? @sprites.keys : [no]
+      numbers.each do |n|
+        entry = @sprites.delete(n)
+        next if entry.nil?
+        image = entry[0].bitmap
+        entry[0].dispose
+        image.dispose unless image.nil?
+      end
+    end
+
+    def move_sprite(no, x, y, alpha, relative)
+      entry = @sprites[no]
+      return if entry.nil?
+      sprite = entry[0]
+      if relative
+        sprite.x += x
+        sprite.y += y
+        sprite.opacity += alpha unless alpha.nil?
+      else
+        sprite.x = x
+        sprite.y = y
+        sprite.opacity = alpha unless alpha.nil?
+      end
+    end
+
+    def show_cell(no, cell)
+      entry = @sprites[no]
+      return if entry.nil? || cell < 0 || cell >= entry[1]
+      rect = entry[0].src_rect
+      entry[0].src_rect = RGSS::Rect.new(cell * rect.width, 0, rect.width, rect.height)
     end
 
     def clear_standing(pos)
@@ -379,7 +517,22 @@ class NScripter
     # transparency comes from (`a` a mask in the right half, `l`/`r` the top
     # left/right pixel's colour, `c` none, `#rrggbb` that colour). mode
     # overrides it. nil, with a log line, when the file does not load.
+    # The picture keeps every cell of a `/n` tag, side by side.
     def load_image(spec, mode, what)
+      tag, _cells, file = Screen.split_spec(spec)
+      mode = Screen.trans_mode(tag, @transmode, file) if mode.nil?
+      image = RGSS::Bitmap.new(asset_path(file))
+      return image if mode == "copy"
+      out = Screen.cut_out(image.width, image.height, RGSS.bitmap_rgba(image), mode)
+      image.dispose
+      out
+    rescue RGSS::Bitmap::LoadError, NScr::Error => e
+      $stderr.puts "[NSCR] #{what}: #{spec.inspect} failed to load: #{e.message}"
+      nil
+    end
+
+    # [tag or nil, cells, file] of `[:tag[/cells,...];]file`.
+    def self.split_spec(spec)
       file = spec
       tag = nil
       if spec.start_with?(":")
@@ -397,16 +550,7 @@ class NScripter
           tag = tag[0, slash]
         end
       end
-      cells = 1 if cells < 1
-      mode = Screen.trans_mode(tag, @transmode, file) if mode.nil?
-      image = RGSS::Bitmap.new(asset_path(file))
-      return image if mode == "copy" && cells == 1
-      out = Screen.cut_out(image.width, image.height, RGSS.bitmap_rgba(image), mode, cells)
-      image.dispose
-      out
-    rescue RGSS::Bitmap::LoadError, NScr::Error => e
-      $stderr.puts "[NSCR] #{what}: #{spec.inspect} failed to load: #{e.message}"
-      nil
+      [tag, cells < 1 ? 1 : cells, file]
     end
 
     def self.trans_mode(tag, default, file)
@@ -420,18 +564,18 @@ class NScripter
       tag.start_with?("#") ? tag : "copy"
     end
 
-    # A bitmap of the first of `cells` side-by-side cells of a picture `sw`
-    # wide (R, G, B, A bytes in `src`), made transparent the way `mode` says.
-    def self.cut_out(sw, h, src, mode, cells)
-      cw = sw / cells
-      w = mode == "alpha" ? cw / 2 : cw
+    # A bitmap of a picture `sw` wide (R, G, B, A bytes in `src`), made
+    # transparent the way `mode` says. An alpha picture's right half is the
+    # mask of its left half, cells and all.
+    def self.cut_out(sw, h, src, mode)
+      w = mode == "alpha" ? sw / 2 : sw
       w = 1 if w < 1
       dst = "\0" * (w * h * 4)
       key = nil
       if mode == "leftup"
         key = [src.getbyte(0), src.getbyte(1), src.getbyte(2)]
       elsif mode == "rightup"
-        at = (cw - 1) * 4
+        at = (sw - 1) * 4
         key = [src.getbyte(at), src.getbyte(at + 1), src.getbyte(at + 2)]
       elsif mode.start_with?("#")
         c = color(mode)
