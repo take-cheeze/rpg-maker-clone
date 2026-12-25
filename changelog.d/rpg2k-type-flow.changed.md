@@ -1,0 +1,1 @@
+- The RPG Maker 2000/2003 engine runs with fewer method lookups on the desktop build: the compiler now infers the classes of its objects across the whole engine. DynRPG's per-command "does a plugin want this" test no longer builds a String for each event command.
