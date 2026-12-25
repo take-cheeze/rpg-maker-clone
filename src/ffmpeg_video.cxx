@@ -56,8 +56,21 @@ int g_next = 1;
 // A decoder for stream `index` of `format`, opened; nullptr when FFmpeg has
 // none for its codec.
 AVCodecContext* open_codec(AVFormatContext* format, int index) {
-  const AVCodecParameters* par = format->streams[index]->codecpar;
-  const AVCodec* dec = avcodec_find_decoder(par->codec_id);
+  const AVStream* stream = format->streams[index];
+  const AVCodecParameters* par = stream->codecpar;
+  const AVCodec* dec = nullptr;
+  // A WebM with an alpha plane says so in a tag, and only libvpx's decoders
+  // read the plane; FFmpeg's own VP8 / VP9 ones give an opaque picture.
+  const AVDictionaryEntry* alpha =
+      av_dict_get(stream->metadata, "alpha_mode", nullptr, 0);
+  if (alpha != nullptr && alpha->value != nullptr && alpha->value[0] == '1') {
+    if (par->codec_id == AV_CODEC_ID_VP8)
+      dec = avcodec_find_decoder_by_name("libvpx");
+    else if (par->codec_id == AV_CODEC_ID_VP9)
+      dec = avcodec_find_decoder_by_name("libvpx-vp9");
+  }
+  if (dec == nullptr)
+    dec = avcodec_find_decoder(par->codec_id);
   if (dec == nullptr)
     return nullptr;
   AVCodecContext* ctx = avcodec_alloc_context3(dec);
