@@ -197,6 +197,13 @@ module Renpy
       nil
     end
 
+    # quiet_value against a scope (a function's locals over the store).
+    def self.quiet_scoped(src, scope)
+      Expr.evaluate(Expr.new(src).parse, scope || PyRef.store || {})
+    rescue ExprError, TypeError, ArgumentError, NoMethodError, RangeError
+      nil
+    end
+
     # The one object an image statement's source makes, kept for the scene.
     def self.image_object(name, src)
       @widgets[name] = quiet_value(src) unless @widgets.key?(name)

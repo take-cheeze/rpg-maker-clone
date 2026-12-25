@@ -370,6 +370,7 @@ module Renpy
     def self.native_repr(v)
       d = v.data
       case v.kind
+      when :atl then "<ATLTransform #{d[:name]}>"
       when :re_pattern then "re.compile(#{Expr.repr(d[:src])})"
       when :re_match then "<re.Match object; span=(#{d[:md].begin(0)}, #{d[:md].end(0)}), match=#{Expr.repr(d[:md][0])}>"
       when :date then "datetime.date(#{civil(d[:days]).join(', ')})"

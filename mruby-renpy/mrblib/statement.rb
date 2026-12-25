@@ -335,16 +335,19 @@ class RenpyVN
     def prepare_statement(i, registry, cds)
       s = @stmts[i]
       spec = registry[s.who]
-      if spec.nil? || spec["block"].to_s.start_with?("atl")
+      if spec.nil?
         $stderr.puts "[RENPY] line #{s.line_no}: creator-defined statement #{s.who} unsupported"
         return
       end
+      # block="atl": the block is a transform, handed to execute as atl=.
+      atl = spec["block"].to_s.start_with?("atl") ? statement_atl(i, s) : nil
       parsed = nil
       unless spec["parse"].nil?
-        lexer = Renpy::Lexer.for_statement(s.line_no, s.text, s.block, lambda { |nodes| add_script(i, nodes, cds) })
+        block = spec["block"].to_s.start_with?("atl") ? nil : s.block
+        lexer = Renpy::Lexer.for_statement(s.line_no, s.text, block, lambda { |nodes| add_script(i, nodes, cds) })
         parsed = Renpy::Python.parse_statement(spec["parse"], lexer, @store)
       end
-      @custom[i] = [spec, parsed]
+      @custom[i] = [spec, parsed, atl]
       name_statement(i, spec["label"], parsed)
       return if spec["post_execute"].nil? && spec["post_label"].nil?
       @post[i] = @stmts.size
@@ -352,6 +355,17 @@ class RenpyVN
       name_statement(@post[i], spec["post_label"], parsed)
     rescue Renpy::ExprError => e
       $stderr.puts "[RENPY] line #{s.line_no}: #{s.who} parse failed: #{e.message}"
+    end
+
+    # Statement i's ATL block as a transform value (renpy.show takes it in
+    # at_list); nil without a block.
+    def statement_atl(i, s)
+      return nil if s.block.nil? || s.block.empty?
+      instrs, bad = Renpy::ATL.parse(s.block)
+      bad.each { |ln, text| $stderr.puts "[RENPY] line #{ln}: atl: #{text} not read" }
+      key = "statement #{s.line_no}:#{i}"
+      @project.transforms[key] = instrs
+      Renpy::PyNative.new(:atl, { name: key })
     end
 
     # The statement's own label, where a label function gives one.
@@ -397,6 +411,14 @@ class RenpyVN
       end
     end
 
+    def execute_statement(fn, parsed, atl)
+      return run_statement(fn, parsed) if atl.nil?
+      Renpy::Python.call_value(fn, [parsed], [["atl", atl]], @store)
+    rescue Renpy::ExprError => e
+      $stderr.puts "[RENPY-PY] uncaught #{e.message}"
+      nil
+    end
+
     def run_statement(fn, *args)
       Renpy::Python.call_value(fn, args, [], @store)
     rescue Renpy::ExprError => e
@@ -413,14 +435,14 @@ class RenpyVN
     # waits, the rest following once it goes on.
     def run_custom
       i = @pc
-      spec, parsed = @custom[i]
+      spec, parsed, atl = @custom[i]
       body = block_end(i) > i + 1
       @pc = body && !spec.nil? ? i + 1 : past_statement(i)
       return false if spec.nil?
       execute = Renpy::Expr.truthy?(spec["init"]) ? nil : spec["execute"]
       return false if execute.nil? && spec["next"].nil?
       run_block_lines([]) do
-        run_statement(execute, parsed) unless execute.nil?
+        execute_statement(execute, parsed, atl) unless execute.nil?
         choose_next(i, spec["next"], parsed, body) unless spec["next"].nil?
       end
     end

@@ -5148,6 +5148,65 @@ Dir.mktmpdir do |tmp|
   end
 end
 
+# renpy.show / hide / scene from Python, and a creator-defined statement
+# whose block is ATL (block="atl"), handed to its execute as atl=.
+PY_SHOW_SRC = <<~'RPY'
+  image bg a = Solid("#400")
+  image dot = Solid("#0f0")
+  image star = Solid("#ff0")
+  transform slide:
+      xpos 100
+      linear 1.0 xpos 300
+  python early:
+      def parse_fly(l):
+          name = l.word()
+          l.require(":")
+          l.expect_eol()
+          return name
+      def exec_fly(name, atl=None):
+          renpy.show(name, at_list=[atl], tag="flyer")
+      renpy.register_statement("fly", parse=parse_fly, execute=exec_fly, block="atl")
+  label start:
+      $ renpy.scene()
+      $ renpy.show("bg a")
+      $ renpy.show("dot", at_list=[slide], zorder=5)
+      $ renpy.show("star", at_list=[left], tag="s2", behind=["dot"])
+      "shown"
+      $ renpy.hide("dot")
+      fly star:
+          ypos 50
+          linear 0.5 ypos 200
+      "flown"
+      return
+RPY
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", PY_SHOW_SRC)
+  proj = Renpy::Project.new(tmp)
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    3.times do
+      RGSS::Input.key = RGSS::Input::C
+      scene.update
+      RGSS::Input.key = nil
+      scene.update
+    end
+  end
+  errs = []
+  ["[RENPY] scene: cleared layer, no image", "[RENPY-SHOW] bg a -> image:bg a", "[RENPY-SHOW] zorder 5",
+   "[RENPY-AT] dot slide 100,720", "[RENPY-SHOW] behind dot", "[RENPY-AT] s2 left 0,720", "[RENPY-HIDE] dot",
+   "[RENPY-ATL] flyer (show block): linear 0.5 ypos 200 (640,50 -> 640,200)",
+   "[RENPY-DIALOGUE] flown"].each { |l| errs.push "log lacks #{l}" unless log.include?(l) }
+  if errs.empty?
+    puts "== Python image calls"
+    puts "  ok: renpy.show with at_list, tag, zorder and behind; renpy.hide and renpy.scene; a statement's ATL block"
+  else
+    errs.each { |m| warn "  FAIL #{m}" }
+    warn log
+    exit 1
+  end
+end
+
 # Video: Movie images and renpy.movie_cutscene over a stand-in for the
 # decoder (RGSS.video_*), which gives 12 frames a pass.
 VIDEO_SRC = <<~RPY
