@@ -384,7 +384,7 @@ module Renpy
     m = text.to_s.strip.match(/\Arenpy\.(with_statement|transition)\((.*)\)\z/m)
     return nil if m.nil?
     pos, kw = transition_args(m[2])
-    [m[1], pos[0] || kw["trans"] || "None"]
+    [m[1], pos[0] || kw["trans"] || "None", literal_of(pos[1] || kw["layer"] || "None")]
   end
 
   # Where an image of size w x h sits off the screen edge `dir`, keeping
@@ -1061,9 +1061,10 @@ class RenpyVN
     # `$ renpy.transition(t)` holds the screen now and runs t when the next
     # interaction (say, menu, pause) shows. True when the step must wait.
     def run_transition_call(call)
-      fn, arg = call
+      fn, arg, layer = call
       return start_transition(arg) if fn == "with_statement"
       @trans_next = arg
+      @trans_layer = layer
       snap_old if @trans_old.nil? && blend?(arg)
       $stderr.puts "[RENPY-WITH] renpy.transition(#{arg}) queued for the next interaction"
       false

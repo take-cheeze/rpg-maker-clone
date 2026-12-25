@@ -898,6 +898,8 @@ module Renpy
         return nil if layer.nil?
         spec = v[layer].nil? ? { kind: "none" } : transition_value(v[layer], src, defs, store)
         return spec if spec.nil?
+        # Dissolve and Fade of the master layer run under the screens (run_transition).
+        return spec.merge(layer: "master") if layer == "master" && %w[dissolve fade none].include?(spec[:kind])
         return spec.merge(approx: "layer transitions: the #{layer} layer's runs on the whole screen")
       end
       return nil unless Python.callable?(v)

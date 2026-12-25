@@ -2539,7 +2539,7 @@ more_errors.push "compose_old_weight #{w.inspect}" unless w == [1.0, 0.75, 0.0]
   more_errors.push "clip_old #{at.inspect} #{nx},#{ny}: #{got.inspect}" unless got == want
 end
 more_errors.push "transition_call" unless Renpy.transition_call("renpy.transition(dissolve, layer='master')") ==
-                                          ["transition", "dissolve"] && Renpy.transition_call("renpy.pause(1)").nil?
+                                          ["transition", "dissolve", "master"] && Renpy.transition_call("renpy.pause(1)").nil?
 Dir.mktmpdir do |tmp|
   Dir.mkdir("#{tmp}/game")
   File.write("#{tmp}/game/script.rpy", <<~RPY)
@@ -5075,6 +5075,7 @@ ATL_WITH_SRC = <<~RPY
       scene bg a
       "one"
       scene bg b with spin(0.5)
+      scene bg b with {"master": Dissolve(0.1)}
       show ring at orbit
       show twin at pair
       show expression Counter() as count
@@ -5115,6 +5116,7 @@ Dir.mktmpdir do |tmp|
     errs.push "log lacks #{l}" unless log.include?(l)
   end
   ["[RENPY-WITH] atl ATL 30 frames (spin(0.5))", "[RENPY-WITH] done at 30/30", "[RENPY-DIALOGUE] two",
+   "[RENPY-WITH] dissolve 6 frames ({\"master\": Dissolve(0.1)}) on the master layer",
    "[RENPY-SCREEN] pick: 1 options through the game's screen", "[RENPY-DIALOGUE] picked",
    "[RENPY-DIALOGUE] got 7"].each { |l| errs.push "log lacks #{l}" unless log.include?(l) }
   errs.push "unread ATL #{proj.unknowns.inspect}" unless proj.unknowns.empty?

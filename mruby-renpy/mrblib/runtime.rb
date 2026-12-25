@@ -1281,7 +1281,7 @@ class RenpyVN
         end
       end
       call = Renpy.transition_call(text)
-      return lambda { run_transition_call([call[0], scoped_transition(call[1], scope)]) } unless call.nil?
+      return lambda { run_transition_call([call[0], scoped_transition(call[1], scope), call[2]]) } unless call.nil?
       if (m = text.match(/\A_?preferences\.set_(?:volume|mixer)\((.*)\)\z/m))
         return lambda do
           run_pref_volume_call(m[1], scope)
@@ -1912,6 +1912,11 @@ class RenpyVN
       @trans_old = nil
       @trans_made = nil
       dissolve = !spec.nil? && spec[:kind] == "dissolve"
+      # A Dissolve or Fade of the master layer alone ({"master": t},
+      # renpy.transition(t, layer="master")): its stills sit in the image
+      # viewport, under the say window and the screens, which cut at once.
+      master = !spec.nil? && (spec[:layer] || @trans_layer) == "master"
+      @trans_layer = nil
       total = spec.nil? ? 0 : Renpy.transition_total(spec)
       $stderr.puts "[RENPY-WITH] #{name}: #{spec[:approx]}" if !spec.nil? && spec.key?(:approx)
       if total <= 0
@@ -1931,7 +1936,7 @@ class RenpyVN
         $stderr.puts "[RENPY-WITH] #{name}: no screen snapshot on this backend; instant cut"
         return false
       end
-      top = RGSS::Sprite.new
+      top = master ? RGSS::Sprite.new(@viewport) : RGSS::Sprite.new
       top.bitmap = old
       top.z = TRANSITION_Z
       plate = nil
@@ -1941,14 +1946,22 @@ class RenpyVN
         b = RGSS::Bitmap.new(w, h)
         b.fill_rect(0, 0, w, h, parse_color(spec[:color]))
         cover_with(b, spec[:widget]) unless spec[:widget].nil?
-        plate = RGSS::Sprite.new
+        plate = master ? RGSS::Sprite.new(@viewport) : RGSS::Sprite.new
         plate.bitmap = b
         plate.z = TRANSITION_Z + 1
+      end
+      unless spec[:rect].nil?
+        x, y, rw, rh = spec[:rect]
+        [top, plate].compact.each do |spr|
+          spr.x = x
+          spr.y = y
+          spr.src_rect = RGSS::Rect.new(x, y, rw, rh)
+        end
       end
       @trans = { spec: spec, frame: 0, total: total, top: top, plate: plate }
       draw_transition
       how = dissolve ? total.to_s : "#{spec[:out]}+#{spec[:hold]}+#{spec[:in]}"
-      $stderr.puts "[RENPY-WITH] #{spec[:kind]} #{how} frames#{name == spec[:kind] ? '' : " (#{name})"}"
+      $stderr.puts "[RENPY-WITH] #{spec[:kind]} #{how} frames#{name == spec[:kind] ? '' : " (#{name})"}#{master ? ' on the master layer' : ''}"
       true
     end
 

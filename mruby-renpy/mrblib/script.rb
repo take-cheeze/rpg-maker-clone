@@ -727,6 +727,8 @@ module Renpy
   def self.transition_spec(src, defs = nil)
     src = defined_transition(src.to_s.strip, defs)
     return { kind: "none" } if src.empty? || src == "None"
+    sub = src.match(/\ASubTransition\s*\((.*)\)\z/m)
+    return sub_transition(sub[1], defs) unless sub.nil?
     m = src.match(/\A(Dissolve|Fade)\s*\((.*)\)\z/m)
     # Moves, wipes, slides and the approximated ones (transition.rb).
     return motion_spec(src, defs) if m.nil?
@@ -751,6 +753,20 @@ module Renpy
     out = { kind: "fade", out: o, hold: h, in: i, color: literal_of(kw["color"]) || "#000" }
     out[:widget] = kw["widget"] unless kw["widget"].nil? || kw["widget"] == "None"
     out
+  end
+
+  # SubTransition((x, y, w, h), trans): trans inside the rectangle, a cut
+  # around it. Only a Dissolve or Fade is cut to it (:rect).
+  def self.sub_transition(args, defs)
+    pos, kw = transition_args(args)
+    inner = transition_spec(pos[1] || kw["trans"] || "None", defs)
+    rect = Expr.value(pos[0] || kw["rect"] || "None", {})
+    return inner if inner.nil? || inner[:kind] == "none"
+    return nil unless rect.is_a?(Array) && rect.size == 4 && rect.all? { |n| n.is_a?(Integer) }
+    return inner.merge(rect: rect) if inner[:kind] == "dissolve" || inner[:kind] == "fade"
+    inner.merge(approx: "SubTransition: runs on the whole screen")
+  rescue ExprError
+    nil
   end
 
   # Seconds as a literal ("0.5", "1", ".25") to whole frames; nil otherwise.

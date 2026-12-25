@@ -968,7 +968,11 @@
   `renpy.with_statement`, `nvl show/hide <t>` and
   `config.adv_nvl_transition`/`nvl_adv_transition`. A transform taking
   `old_widget` and `new_widget` runs as a transition for its `delay`, over
-  black. Confirm skips; other
+  black. A `Dissolve` or `Fade` of the master layer alone (`with {"master":
+  dissolve}`, `renpy.transition(t, layer="master")`) leaves the say window
+  and the screens out, and `SubTransition(rect, t)` cuts one to its
+  rectangle; other layer and sub-transitions run on the whole screen.
+  Confirm skips; other
   transitions cut instantly.
 - `pause` / `renpy.pause()` wait for confirm, `pause N` for N seconds (confirm
   skips unless `hard`), also inside `python:` blocks; `window show/hide/auto`

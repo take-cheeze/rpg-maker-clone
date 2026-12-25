@@ -1088,7 +1088,11 @@ assert "Renpy pixellate, compose and multiple transitions" do
   assert_equal 0.0, Renpy.compose_old_weight(cmp, 10)
   assert_equal({ kind: "imagedissolve", frames: 30, mask: '"m.png"', ramp: 8, reverse: false },
                Renpy.transition_spec('ImageDissolve("m.png", 0.5)'))
-  assert_equal ["with_statement", "None"], Renpy.transition_call("renpy.with_statement(None)")
+  assert_equal ["with_statement", "None", nil], Renpy.transition_call("renpy.with_statement(None)")
+  assert_equal({ kind: "dissolve", frames: 30, rect: [10, 20, 300, 200] },
+               Renpy.transition_spec("SubTransition((10, 20, 300, 200), Dissolve(0.5))"))
+  assert_equal "SubTransition: runs on the whole screen", Renpy.transition_spec("SubTransition((0, 0, 9, 9), wipeleft)")[:approx]
+  assert_equal ["transition", "fade", "master"], Renpy.transition_call("renpy.transition(fade, layer='master')")
   assert_equal [50, 0, 50, 0, 50, 40], Renpy.clip_old([0, 0, 0, 0, 100, 40], -50, 0, 100, 40)
 end
 
