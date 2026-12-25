@@ -629,13 +629,15 @@ module Renpy
     end
     if m[1] == "Dissolve"
       f = transition_frames(pos[0] || kw["time"])
-      return f.nil? ? nil : { kind: "dissolve", frames: f }
+      return f.nil? ? nil : warped({ kind: "dissolve", frames: f }, kw["time_warp"])
     end
     o = transition_frames(pos[0] || kw["out_time"])
     h = transition_frames(pos[1] || kw["hold_time"])
     i = transition_frames(pos[2] || kw["in_time"])
     return nil if o.nil? || h.nil? || i.nil?
-    { kind: "fade", out: o, hold: h, in: i, color: literal_of(kw["color"]) || "#000" }
+    out = { kind: "fade", out: o, hold: h, in: i, color: literal_of(kw["color"]) || "#000" }
+    out[:widget] = kw["widget"] unless kw["widget"].nil? || kw["widget"] == "None"
+    out
   end
 
   # Seconds as a literal ("0.5", "1", ".25") to whole frames; nil otherwise.
@@ -1124,6 +1126,7 @@ module Renpy
   #   [:file, rel] [:solid, "#rgb"] [:composite, w, h, [[x, y, spec], ...]]
   #   [:transform, spec, {prop => Float, crop Array, rotate_pad bool}, [ignored prop names]]
   #   [:scale, spec, w, h] [:flip, spec, horizontal, vertical]
+  #   [:python, displayable] [:pattern, "blinds" or "squares"] (displayable.rb)
   #   [:unsupported, what] -- logged by the runtime, never drawn
   # nil when the name resolves to nothing.
   def self.image_spec(project, name, depth = 0)
@@ -1131,11 +1134,18 @@ module Renpy
     if src.nil? || src.empty?
       own = image_block_spec(project, name, depth)
       return own unless own.nil?
+      return [:pattern, PATTERNS[name]] if PATTERNS.key?(name)
+      expr = show_expression(name)
+      return python_spec(project, expr[0], depth) unless expr.nil?
       rel = find_image("#{project.dir}/game/images", "game/images", name.downcase)
       return [:file, rel] unless rel.nil?
       return BUILTIN_IMAGES.key?(name) ? [:solid, BUILTIN_IMAGES[name]] : nil
     end
-    displayable_spec(project, src, depth)
+    spec = displayable_spec(project, src, depth)
+    return spec unless spec[0] == :python
+    # One object an image, however often it is shown.
+    obj = PyLib.image_object(name, src)
+    obj.is_a?(String) || obj.nil? ? spec : [:python, obj]
   end
 
   # Images Ren'Py's own common code defines, used when the game has none
@@ -1156,16 +1166,25 @@ module Renpy
     return [:unsupported, "image reference loop"] if depth > 8
     s = src.to_s.strip
     m = s.match(/\A([A-Za-z_][\w.]*)\s*\((.*)\)\z/m)
-    return call_spec(project, m[1], split_args(m[2]), depth) unless m.nil?
+    unless m.nil?
+      spec = IMAGE_CALLS.include?(m[1]) ? call_spec(project, m[1], split_args(m[2]), depth) : nil
+      # A displayable of the game's own, or one only Python makes, alone or
+      # inside a Transform or Composite: Python's value of the whole.
+      made = spec.nil? || python_part?(spec) ? python_spec(project, s, depth) : nil
+      return made || spec || [:unsupported, m[1]]
+    end
     lit = literal_of(s) || s
     return [:solid, lit] if lit.start_with?("#")
     return [:file, File.join("game", lit)] if lit.include?(".")
+    named = s.match?(/\A[A-Za-z_]\w*\z/) ? PyLib.quiet_value(s) : nil
+    # `image x = my_widget`: a name holding a displayable.
+    return [:python, named] if PyLib.displayable?(named)
     spec = image_spec(project, lit, depth + 1)
+    spec = python_spec(project, s, depth) if spec.nil? && !named.nil?
     spec.nil? ? [:unsupported, "no image #{lit.inspect}"] : spec
   end
 
   def self.call_spec(project, fn, args, depth)
-    return [:unsupported, fn] unless IMAGE_CALLS.include?(fn)
     pos = []
     kw = {}
     args.each do |a|
@@ -1254,6 +1273,8 @@ module Renpy
       props = spec[2].keys.sort.map { |k| "#{k}=#{spec[2][k]}" }.join(" ")
       "transform #{props} of #{describe_image(spec[1])}"
     when :scale then "scale #{spec[2]}x#{spec[3]} of #{describe_image(spec[1])}"
+    when :python then "displayable #{PyLib.native_name(spec[1])}"
+    when :pattern then "tile #{spec[1]}"
     when :flip then "flip#{spec[2] ? ' h' : ''}#{spec[3] ? ' v' : ''} of #{describe_image(spec[1])}"
     when :layers, :choose, :atl then describe_image_block(spec)
     else "unsupported #{spec[1]}"

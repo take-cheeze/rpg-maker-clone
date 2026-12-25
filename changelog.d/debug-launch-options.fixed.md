@@ -1,0 +1,1 @@
+- `--rpg2k_map_editor`, `--rpg2k_chipset_editor` and `--rpg2k_preview_animation` work again in the desktop build.

@@ -76,7 +76,7 @@ closed_srcs += %w[json data runtime].map { |f| "#{ROOT}/mruby-rpgu2u/mrblib/#{f}
 closed_srcs += %w[wolf data_wolf data vars save_data interpreter runtime].map { |f| "#{ROOT}/mruby-wolf/mrblib/#{f}.rb" }
 # Ren'Py's .rpy and Python are data to this world (expr.rb interprets them); its files in mrbgem.rake's load order,
 # without the nfcast-py engine (native_py.rb)
-closed_srcs += %w[script atl expr archive rpyc runtime transition screen style controls audio image statement pylib]
+closed_srcs += %w[script atl expr archive rpyc runtime transition screen style controls audio image statement pylib displayable]
                .map { |name| "#{ROOT}/mruby-renpy/mrblib/#{name}.rb" } + ["#{ROOT}/mruby-renpy/mrblib_mrbbc/native_py_off.rb"]
 # RPG Tsukuru Dante98 / Dante98 II: OpenDT's engines are native; this is their frame loop
 closed_srcs << "#{ROOT}/mruby-dante98/mrblib/dante98.rb"
@@ -94,6 +94,7 @@ xp_files << "#{ROOT}/mruby-rpgxp/mrblib/user32.rb"
 xp_files << "#{ROOT}/mruby-rpgxp/mrblib/gdi32_region.rb"
 xp_files << "#{ROOT}/mruby-rpgxp/mrblib/gdi32.rb"
 xp_files << "#{ROOT}/mruby-rpgxp/mrblib/win32_system.rb"
+xp_files += %w[win32_user rs_input zlib encoding dl].map { |f| "#{ROOT}/mruby-rpgxp/mrblib/#{f}.rb" }
 # VX / VX Ace (mruby-rpgvx) run on the same engine: its sources in its gem's load order
 vx_files = %w[lib rgss2_data rgss2_runtime rgss_data].map { |f| "#{ROOT}/mruby-rpgvx/mrblib/#{f}.rb" }
 xp_srcs = [enum_rb] + external + Dir["#{ROOT}/mruby-rgss/mrblib/*.rb"].sort +

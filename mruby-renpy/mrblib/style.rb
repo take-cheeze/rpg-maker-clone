@@ -600,6 +600,12 @@ class RenpyVN
     end
   end
 
+  # A Painter's image before a play scene is there to build one: a file or
+  # an image that is one.
+  def self.file_image(project, src)
+    screen_image(project, Renpy.literal_of(src) || src, lambda { |m| $stderr.puts "[RENPY-PY] #{m}" })
+  end
+
   # Runs the block with RGSS's fallback face (draw_text reads it per draw)
   # set to path; nil keeps the current one.
   def self.with_font(path)

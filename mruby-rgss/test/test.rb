@@ -1202,6 +1202,27 @@ assert "RGSS::Bitmap#draw_text renders in the font colour" do
   assert_equal 0.0, drawn.blue
 end
 
+# A bitmap whose #font was never called draws with Font.default_*, as one whose font was only looked at.
+assert "RGSS::Bitmap#draw_text without a font of its own uses the defaults" do
+  pixels = ->(b) { Array.new(24) { |y| Array.new(64) { |x| b.get_pixel(x, y).then { |c| [c.red, c.green, c.blue, c.alpha] } } } }
+  draw = lambda do |touch|
+    b = RGSS::Bitmap.new(64, 24)
+    b.font if touch
+    b.draw_text(0, 0, 64, 24, "Hi")
+    pixels.call(b)
+  end
+  assert_true draw.call(false).flatten(1).include?([255.0, 255.0, 255.0, 255.0]), "white by default"
+  assert_equal draw.call(true), draw.call(false)
+
+  old = RGSS::Font.default_color
+  begin
+    RGSS::Font.default_color = RGSS::Color.new(0, 0, 255, 255)
+    assert_true draw.call(false).flatten(1).include?([0.0, 0.0, 255.0, 255.0])
+  ensure
+    RGSS::Font.default_color = old
+  end
+end
+
 # RGSS overloads #draw_text: a Rect stands in for x/y/width/height, the way
 # #fill_rect takes either. It is not a nicety — `Window_Command#draw_item`, the
 # menu every RPG Maker XP title screen is built from, calls

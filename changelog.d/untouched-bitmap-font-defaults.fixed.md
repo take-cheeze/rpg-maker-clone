@@ -1,0 +1,1 @@
+- Text drawn before a bitmap's font was set is white with an outline, as RPG Maker draws it, and no longer black.

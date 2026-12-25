@@ -159,6 +159,20 @@ extern "C" bool rgss_window_request(int request, int* w, int* h) {
   return g_window_hook != nullptr && g_window_hook(request, w, h);
 }
 
+// Shows a message box and waits for its answer: the button's number as
+// Windows' MessageBox gives it, or 0 if none could be shown.
+static int (*g_message_box_hook)(const char*, const char*, int) = nullptr;
+
+extern "C" void rgss_message_box_set_hook(int (*hook)(const char* text,
+                                                      const char* title,
+                                                      int type)) {
+  g_message_box_hook = hook;
+}
+
+extern "C" int rgss_message_box(const char* text, const char* title, int type) {
+  return g_message_box_hook ? g_message_box_hook(text, title, type) : 0;
+}
+
 // --- typed text and wheel ---------------------------------------------------
 // Typed UTF-8 (SDL_TEXTINPUT, plus "\b" for Backspace and "\n" for Enter) and
 // the wheel's summed vertical clicks since the last drain.

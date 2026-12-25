@@ -16199,11 +16199,11 @@ end
 check 'RPG2k#map_editor?/#chipset_editor? read their constants, false meaning unset' do
   read = lambda do |const, method, v|
     Object.send(:remove_const, const) if Object.const_defined?(const)
-    Object.const_set(const, v.nil? ? false : v)
+    Object.const_set(const, v) unless v.nil?
     RPG2k.allocate.send(method)
   end
   eq false, read.call(:RPG2K_MAP_EDITOR, :map_editor?, nil),
-     'closed-world default (false) -> false'
+     'not set, as main.rb leaves it: a value there would be compiled in'
   eq false, read.call(:RPG2K_MAP_EDITOR, :map_editor?, false), 'false, the flag default'
   eq true, read.call(:RPG2K_MAP_EDITOR, :map_editor?, true)
   Object.send(:remove_const, :RPG2K_MAP_EDITOR) if Object.const_defined?(:RPG2K_MAP_EDITOR)
@@ -16218,10 +16218,10 @@ check 'RPG2k#preview_animation_id reads RPG2K_PREVIEW_ANIMATION, 0 meaning unset
     if Object.const_defined?(:RPG2K_PREVIEW_ANIMATION)
       Object.send(:remove_const, :RPG2K_PREVIEW_ANIMATION)
     end
-    Object.const_set(:RPG2K_PREVIEW_ANIMATION, v.nil? ? 0 : v)
+    Object.const_set(:RPG2K_PREVIEW_ANIMATION, v) unless v.nil?
     RPG2k.allocate.send(:preview_animation_id)
   end
-  eq nil, read.call(nil), 'closed-world default (0) -> nil'
+  eq nil, read.call(nil), 'not set -> nil'
   eq nil, read.call(0), '0, the flag default -> nil'
   eq 5, read.call(5)
   if Object.const_defined?(:RPG2K_PREVIEW_ANIMATION)
@@ -31164,6 +31164,38 @@ end
 check 'what the Maniac Patch asks of the map is public, or its commands do nothing' do
   hidden = RPG2k::Scene::Map.private_instance_methods(false).select { |m| m.to_s.start_with?('maniac_') }
   eq [], hidden
+end
+
+check 'Maniac Patch: another event is erased, stays so, and comes back where it was' do
+  other = page(trigger: 4)
+  other.event_commands = [add_var_cmd(1)]
+  scene = new_scene({ 1 => event(1, 1, page), 2 => event(3, 1, other) }, player: [5, 5])
+  Game::Maniac.active = true
+  begin
+    erase = lambda do |on, id|
+      it = Game::Interpreter.new(scene.instance_variable_get(:@state))
+      it.map_info = scene
+      it.start([ECmd.new(Game::Interpreter::Cmd::ERASE_EVENT, [0, on, id])])
+      it.update
+    end
+    scene.send(:set_char_location, 2, nil, 4, 2)
+    3.times { scene.update }
+    erase.(0, 2)
+    3.times { scene.update }
+    eq [1], event_hashes(scene).keys
+    before = scene.instance_variable_get(:@state).variables[1]
+    3.times { scene.update }
+    eq before, scene.instance_variable_get(:@state).variables[1], 'its parallel process ended'
+    erase.(1, 2)
+    3.times { scene.update }
+    back = scene.event_position(2)
+    eq [4, 2], [back[:x], back[:y]]
+    ok scene.instance_variable_get(:@state).variables[1] > before, 'and runs again'
+    erase.(1, 2) # one that is there
+    erase.(0, 99)
+  ensure
+    Game::Maniac.active = false
+  end
 end
 
 # ---- The Maniac Patch in a battle (Game::Maniac::BattleEvents) ----

@@ -20,7 +20,11 @@ module Renpy
     PROPS = %w[xpos ypos xanchor yanchor xoffset yoffset alpha zoom rotate].freeze
     # True/False properties: set by a step, never interpolated.
     FLAGS = %w[rotate_pad transform_anchor].freeze
-    WARPERS = %w[linear ease easein easeout].freeze
+    # The shapes the ease*_x warpers share; easeout_x is the function
+    # itself, easein_x its mirror and ease_x one half of each.
+    WARP_SHAPES = %w[quad cubic quart quint expo circ back elastic bounce].freeze
+    WARPERS = (%w[linear ease easein easeout] +
+               %w[ease easein easeout].map { |e| WARP_SHAPES.map { |s| "#{e}_#{s}" } }.flatten).freeze
     # Frames run at 60 fps (RenpyVN#main_loop).
     FRAME = 1.0 / 60
 
@@ -436,8 +440,39 @@ module Renpy
       when "ease" then 0.5 - Math.cos(Math::PI * t) / 2.0
       when "easein" then Math.cos((1.0 - t) * Math::PI / 2.0)
       when "easeout" then 1.0 - Math.cos(t * Math::PI / 2.0)
-      else t
+      else
+        kind, shape = name.to_s.split("_", 2)
+        return t if shape.nil? || !WARP_SHAPES.include?(shape)
+        case kind
+        when "easeout" then ease_shape(shape, t)
+        when "easein" then 1.0 - ease_shape(shape, 1.0 - t)
+        else t < 0.5 ? ease_shape(shape, t * 2.0) / 2.0 : 1.0 - ease_shape(shape, (1.0 - t) * 2.0) / 2.0
+        end
       end
+    end
+
+    # The easeout_* warpers of Ren'Py's common/000atl.rpy.
+    def self.ease_shape(shape, t)
+      case shape
+      when "quad" then t * t
+      when "cubic" then t * t * t
+      when "quart" then t * t * t * t
+      when "quint" then t * t * t * t * t
+      when "expo" then 2.0**(10.0 * (t - 1.0))
+      when "circ" then 1.0 - Math.sqrt(t * t > 1.0 ? 0.0 : 1.0 - t * t)
+      when "back" then t * t * (2.7015 * t - 1.7015)
+      when "elastic" then -(2.0**(-10.0 * (1.0 - t))) * Math.sin((1.0 - t - 0.075) * 2.0 * Math::PI / 0.3)
+      else 1.0 - bounce_in(1.0 - t)
+      end
+    end
+
+    # easein_bounce: four ever lower hops onto 1.
+    def self.bounce_in(t)
+      s = 7.5625
+      return s * t * t if t < 1.0 / 2.75
+      mid, half = t < 2.0 / 2.75 ? [1.5, 0.5] : (t < 2.5 / 2.75 ? [2.25, 0.25] : [2.625, 0.125])
+      d = t - mid / 2.75
+      1.0 + s * (d * d - (half / 2.75) * (half / 2.75))
     end
 
     # label names the log lines ("eileen slide"). The state starts where

@@ -16,12 +16,16 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <vector>
 
 extern "C" void rgss_sdl_input_zoom(int zoom);  // src/sdl_input.cxx
 extern "C" void rgss_sdl_input_map(void (*to_game)(int& x, int& y));
 // mruby-rgss/src/input_bridge.cxx
 extern "C" void rgss_window_set_hook(bool (*hook)(int, int*, int*));
+extern "C" void rgss_message_box_set_hook(int (*hook)(const char*,
+                                                      const char*,
+                                                      int));
 
 namespace {
 
@@ -219,6 +223,57 @@ bool window_request(int request, int* w, int* h) {
   SDL_GetWindowSize(g_window, w, h);
   return true;
 }
+
+// MessageBox for a game's scripts: `type` and the answer are Windows' own.
+int message_box(const char* text, const char* title, int type) {
+  struct Button {
+    int id;
+    const char* label;
+  };
+  constexpr Button kOk = {1, "OK"}, kCancel = {2, "Cancel"},
+                   kRetry = {4, "Retry"}, kYes = {6, "Yes"}, kNo = {7, "No"};
+  static const std::vector<Button> kSets[] = {
+      {kOk},
+      {kOk, kCancel},
+      {{3, "Abort"}, kRetry, {5, "Ignore"}},
+      {kYes, kNo, kCancel},
+      {kYes, kNo},
+      {kRetry, kCancel},
+      {kCancel, {10, "Try Again"}, {11, "Continue"}},
+  };
+  const size_t set = type & 15;
+  if (set >= std::size(kSets))
+    return 0;
+  const std::vector<Button>& choices = kSets[set];
+  const size_t chosen = std::min<size_t>(type >> 8 & 15, choices.size() - 1);
+  std::vector<SDL_MessageBoxButtonData> buttons;
+  for (size_t i = 0; i < choices.size(); ++i) {
+    Uint32 keys = 0;
+    if (i == chosen)
+      keys |= SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT;
+    if (choices[i].id == kCancel.id)
+      keys |= SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT;
+    buttons.push_back({keys, choices[i].id, choices[i].label});
+  }
+  const int icon = type >> 4 & 15;
+  const Uint32 flags = icon == 1   ? SDL_MESSAGEBOX_ERROR
+                       : icon == 3 ? SDL_MESSAGEBOX_WARNING
+                                   : SDL_MESSAGEBOX_INFORMATION;
+  const SDL_MessageBoxData box = {
+      flags,          g_window, title, text, static_cast<int>(buttons.size()),
+      buttons.data(), nullptr};
+  int answer = -1;
+  if (SDL_ShowMessageBox(&box, &answer) != 0)
+    return 0;
+  if (answer > 0)
+    return answer;
+  // Closed without a button: Cancel where there is one. Windows has no way to
+  // close a box of Yes and No, which then counts as No.
+  for (const Button& button : choices)
+    if (button.id == kCancel.id)
+      return kCancel.id;
+  return choices.back().id;
+}
 #endif
 
 bool make_texture() {
@@ -278,6 +333,7 @@ RgssOwnDisplay* sdl_display_create(int32_t width, int32_t height, int zoom) {
 #if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
   rgss_sdl_input_map(mouse_to_game);
   rgss_window_set_hook(window_request);
+  rgss_message_box_set_hook(message_box);
 #endif
 
   RgssOwnConfig cfg{};

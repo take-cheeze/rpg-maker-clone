@@ -14,7 +14,7 @@ const dir = dirname(files[0]);
 for (const name of readdirSync(dir))
   if (/\.(dll|so|ini|bmp|png)$/i.test(name) && statSync(`${dir}/${name}`).isFile()) FS.writeFile(`/game/${name}`, readFileSync(`${dir}/${name}`));
 const ask = (await createDllHost()).start(process.env.DLL_HOST_KIND === 'dynrpg', files.map((f) => basename(f)), FS);
-for await (const request of process.stdin) {
+const answer = (request) => {
   let reply = ask(request);
   if (!reply) process.exit(1);
   while (reply.length) {
@@ -24,4 +24,6 @@ for await (const request of process.stdin) {
       if (e.code !== 'EAGAIN') throw e;
     }
   }
-}
+};
+for await (const request of process.stdin) answer(request);
+answer(null);

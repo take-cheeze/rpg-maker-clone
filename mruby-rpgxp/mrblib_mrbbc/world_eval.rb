@@ -2,7 +2,21 @@
 # (scripts/mrbbc/xp_world.cxx), since a compiled engine has no Kernel#eval. Loaded after script_host.rb, whose
 # definition it replaces.
 def rgss_eval_section(source, name)
+  RPGXP::ScriptHost.define_missing
   RPGXP.__world_eval(source, name)
+end
+
+module RPGXP::ScriptHost
+  # The runtime counts it as its own, so compiled Ruby cannot define it, but only compiled code can call that one.
+  MISSING = "class Array\n  def collect!(&block) = map!(&block)\nend\n"
+  @missing_defined = false
+
+  def self.define_missing
+    return if @missing_defined
+
+    @missing_defined = true
+    RPGXP.__world_eval(MISSING, 'array.rb')
+  end
 end
 
 # ScriptHost.install_graphics_yield's wrapper, installed at load (the build has no singleton_class.class_eval); that
