@@ -225,6 +225,8 @@ const char* kHostPreamble = R"MVJS(
 (function (g) {
   g.window = g;
   g.self = g;
+  g.top = g;  // not in a frame: MZ asks window.top.document.hasFocus() each frame
+  g.parent = g;
   g.global = g;
   if (typeof g.globalThis === 'undefined') g.globalThis = g;
 
