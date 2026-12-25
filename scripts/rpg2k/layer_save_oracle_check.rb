@@ -33,6 +33,7 @@ load File.join(lib, 'game', 'battle.rb')
 load File.join(lib, 'game', 'battle_support.rb') # Game::Map#sync_layers_to_unit lives here
 load File.join(lib, 'game', 'dynrpg.rb')
 load File.join(lib, 'game', 'maniac.rb')
+load File.join(lib, 'game', 'maniac_regexp.rb')
 
 # -- tiny test framework (same shape as scene_check.rb) -----------------------
 
