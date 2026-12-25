@@ -89,3 +89,8 @@ class RPG2k
     end
   end
 end
+
+# Launch options that only the desktop program takes, fixed here so that this build compiles nothing for them.
+RPG2K_MAP_EDITOR = false
+RPG2K_CHIPSET_EDITOR = false
+RPG2K_PREVIEW_ANIMATION = 0
