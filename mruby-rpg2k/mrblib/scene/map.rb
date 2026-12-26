@@ -1175,7 +1175,8 @@ class RPG2k
 
       def update
         Game::DynRPG.frame(@state)
-        update_movie unless @movie.nil?
+        # RPG_RT pauses the game for a movie: nothing else runs, no key ends it.
+        return update_movie unless @movie.nil?
         # RPG2003's Order screen (party reorder) is driven entirely by
         # Scene::Order, with no interpreter command of its own to carry the
         # leader-graphic-refresh flag #apply_graphic_change already polls for
@@ -5943,6 +5944,8 @@ class RPG2k
         RGSS.video_frame(info[0], spr.bitmap)
         wav = "#{GAME_DIR}/movie.wav"
         sound = RGSS.video_audio(path, wav)
+        # RPG_RT cuts the sound effects still playing when a movie starts.
+        RGSS::Audio.se_stop
         RGSS::Audio.me_play(wav) if sound
         # [handle, sprite, frames per 1000 seconds, the rate carried over, sound?]
         @movie = [info[0], spr, info[3], 0, sound]
