@@ -875,16 +875,18 @@ class RenpyVN
     def apply_atl_extra(spr, player)
       _, _, _, _, rot, crop = player.sprite
       turn(spr, rot) unless rot.nil?
-      tint_sprite(spr, player.matrix)
+      tint_sprite(spr, player.matrix, player.blur)
       spr.src_rect = RGSS::Rect.new(crop[0], crop[1], crop[2], crop[3]) unless crop.nil?
       src = player.take_child
       swap_child(spr, src, "transform", player.children) unless src.nil?
       take_contains(spr, player)
     end
 
-    # matrixcolor: the sprite shows a copy of its picture put through the
-    # matrix. A record is [sprite, picture, matrix, copy].
-    def tint_sprite(spr, m)
+    # matrixcolor and blur: the sprite shows a copy of its picture, blurred
+    # and then put through the matrix. A record is [sprite, picture,
+    # [matrix, blur], copy].
+    def tint_sprite(spr, matrix, blur)
+      m = matrix.nil? && blur <= 0 ? nil : [matrix, blur]
       @tinted ||= []
       return if m.nil? && @tinted.empty?
       @tinted.reject! do |r|
@@ -893,15 +895,13 @@ class RenpyVN
       end
       rec = @tinted.find { |r| r[0].equal?(spr) }
       src = !rec.nil? && spr.bitmap.equal?(rec[3]) ? rec[1] : spr.bitmap
-      if m.nil? || src.nil? || movie_bitmap?(src)
-        if !m.nil? && !src.nil? && !@tint_noted
-          @tint_noted = true
-          $stderr.puts "[RENPY-ATL] matrixcolor on a Movie: not applied"
-        end
+      movie = src.nil? || @movies.nil? ? nil : @movies.find { |r| src.equal?(r[:bitmap]) }
+      if m.nil? || src.nil?
         return if rec.nil?
         spr.bitmap = src if spr.bitmap.equal?(rec[3])
         rec[3].dispose
         @tinted.delete(rec)
+        movie[:tint] = nil unless movie.nil?
         return
       end
       return if !rec.nil? && rec[1].equal?(src) && rec[2] == m
@@ -910,8 +910,10 @@ class RenpyVN
         copy.dispose unless copy.nil?
         copy = RGSS::Bitmap.new(src.width, src.height)
       end
-      copy._matrix_blt(src, *m)
-      $stderr.puts "[RENPY-ATL] matrixcolor: a picture drawn through its matrix" if rec.nil?
+      recolour(copy, src, m)
+      # A movie's frames change under the copy: tick_movies redoes it.
+      movie[:tint] = [copy, m] unless movie.nil?
+      $stderr.puts "[RENPY-ATL] #{matrix.nil? ? 'blur: a picture drawn blurred' : 'matrixcolor: a picture drawn through its matrix'}" if rec.nil?
       @tinted.delete(rec) unless rec.nil?
       @tinted.push([spr, src, m, copy])
       # Assigning a bitmap resets the sprite's source rectangle.
@@ -921,8 +923,10 @@ class RenpyVN
       spr.src_rect = RGSS::Rect.new(keep[0], keep[1], keep[2], keep[3])
     end
 
-    def movie_bitmap?(b)
-      !@movies.nil? && @movies.any? { |rec| b.equal?(rec[:bitmap]) }
+    # src into copy, blurred by m[1] and then through the matrix m[0].
+    def recolour(copy, src, m)
+      copy._blur_blt(src, m[1]) if m[1] > 0
+      copy._matrix_blt(m[1] > 0 ? copy : src, *m[0]) unless m[0].nil?
     end
 
     # `contains` blocks: each is a transform of its own on a sprite of its
@@ -1124,15 +1128,19 @@ class RenpyVN
       @movies.dup.each do |rec|
         spr = rec[:spr]
         rec[:idle] = spr.nil? ? rec[:idle].to_i + 1 : 0
-        if rec[:idle] > 1 || (!spr.nil? && (spr.disposed? || !spr.bitmap.equal?(rec[:bitmap])))
+        tint = rec[:tint]
+        shows = spr.nil? || spr.disposed? ? false : (spr.bitmap.equal?(rec[:bitmap]) || (!tint.nil? && spr.bitmap.equal?(tint[0])))
+        if rec[:idle] > 1 || (!spr.nil? && !shows)
           close_movie(rec)
           rec[:bitmap].dispose
           @movies.delete(rec)
           $stderr.puts "[RENPY-MOVIE] #{rec[:file]}: closed"
+          next
         elsif !rec[:done] && !advance_movie(rec, rec[:loop])
           rec[:done] = true
           $stderr.puts "[RENPY-MOVIE] #{rec[:file]}: ended on its last frame"
         end
+        recolour(tint[0], rec[:bitmap], tint[1]) unless tint.nil? || tint[0].disposed?
       end
     end
 

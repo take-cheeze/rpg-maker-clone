@@ -177,7 +177,7 @@ module Renpy
   end
 
   class ATL
-    PROPS = %w[xpos ypos xanchor yanchor xoffset yoffset alpha zoom xzoom yzoom rotate angle radius].freeze
+    PROPS = %w[xpos ypos xanchor yanchor xoffset yoffset alpha zoom xzoom yzoom rotate angle radius blur].freeze
     CHILD_CALLS = %w[Solid Image Composite LiveComposite Transform im\.Scale im\.Flip].freeze
     # Polar placement: the position is radius from the around point, angle
     # degrees clockwise from straight up.
@@ -405,9 +405,9 @@ module Renpy
             arg = "#{arg} * #{words[i + 3]}"
             i += 2
           end
-          m = ColorMatrix.parse(arg)
-          return nil if m.nil?
-          pairs.push(["matrixcolor", m])
+          # Arguments that are not written out wait for the store and the
+          # transform's own arguments (Player#matrix_of).
+          pairs.push(["matrixcolor", ColorMatrix.parse(arg) || [:mexpr, arg]])
         elsif name == "crop"
           m = arg.match(/\A\(\s*([^,\s]+)\s*,\s*([^,\s]+)\s*,\s*([^,\s]+)\s*,\s*([^,\s]+)\s*\)\z/)
           return nil if m.nil?
@@ -505,13 +505,26 @@ module Renpy
           env[m[1]] = 0
         end
       end
-      # Only numbers reach the player's properties and timings.
+      # Only numbers reach the player's properties and timings; a matrix
+      # expression keeps the arguments as they were given.
+      raw = env.dup
       env.keys.each do |k|
         next if env[k].is_a?(Numeric)
+        if matrix_words(instrs).include?(k)
+          env[k] = 0
+          next
+        end
         $stderr.puts "[RENPY-ATL] #{label}: parameter #{k} = #{env[k].inspect} is not a number; 0"
         env[k] = 0
       end
-      instrs[1..].map { |ins| bind_value(ins, env) }
+      instrs[1..].map { |ins| bind_value(ins, env, raw) }
+    end
+
+    # The names the instructions' unevaluated matrix expressions mention.
+    def self.matrix_words(v)
+      return [] unless v.is_a?(Array)
+      return v[1].scan(/[A-Za-z_]\w*/) if v.size >= 2 && v[0] == :mexpr && v[1].is_a?(String)
+      v.flat_map { |x| matrix_words(x) }
     end
 
     # A block statement with fn applied to each of its bodies; any other
@@ -624,19 +637,20 @@ module Renpy
       { pc: 0, t: 0.0, to: nil, counts: {}, clock: 0.0 }
     end
 
-    def self.bind_value(v, env)
+    def self.bind_value(v, env, raw = nil)
       if v.is_a?(Hash)
         h = {}
-        v.each { |k, x| h[k] = bind_value(x, env) }
+        v.each { |k, x| h[k] = bind_value(x, env, raw) }
         return h
       end
       return v unless v.is_a?(Array)
+      return [:mexpr, v[1], raw || env] if v.size == 2 && v[0] == :mexpr
       return env[v[1]] if v.size == 2 && v[0] == :var
       if v.size == 2 && v[0] == :expr
         r = Expr.value(v[1], env)
         return r.is_a?(Numeric) ? r : 0
       end
-      v.map { |x| bind_value(x, env) }
+      v.map { |x| bind_value(x, env, raw) }
     end
 
     # Warped progress for t in 0..1 (Ren'Py's warpers.py).
@@ -694,7 +708,7 @@ module Renpy
                  "ypos" => scr_h * b[2] / 2.0, "yanchor" => img_h * b[3] / 2.0,
                  "xoffset" => 0.0, "yoffset" => 0.0, "alpha" => 1.0, "zoom" => 1.0,
                  "xzoom" => 1.0, "yzoom" => 1.0, "rotate" => 0.0,
-                 "xaround" => 0.0, "yaround" => 0.0, "angle" => 0.0, "radius" => 0.0 }
+                 "xaround" => 0.0, "yaround" => 0.0, "angle" => 0.0, "radius" => 0.0, "blur" => 0.0 }
       # angle and radius hold the position (a step that sets xpos or ypos
       # ends that), and the `contains` blocks a step put in the child's place.
       @polar = false
@@ -839,7 +853,7 @@ module Renpy
             if p == "crop"
               @crop = crop_px(v)
             elsif p == "matrixcolor"
-              @matrix = v
+              @matrix = matrix_of(v)
             elsif FLAGS.include?(p)
               @flags[p] = v
             else
@@ -948,6 +962,10 @@ module Renpy
       [(cx - hw).round, (cy - hh).round,
        [[(@state["alpha"] * 255).round, 0].max, 255].min, z,
        turned ? deg + (flip ? 180.0 : 0.0) : nil, @crop]
+    end
+
+    def blur
+      @state["blur"]
     end
 
     # The scale per axis, zoom times xzoom / yzoom, without its sign.
@@ -1101,6 +1119,21 @@ module Renpy
       nil
     end
 
+    # A matrixcolor value: the matrix itself, or an expression over the
+    # store and the transform's arguments, read when the step runs.
+    def matrix_of(v)
+      return v unless v[0] == :mexpr
+      scope = (PyRef.store || {}).dup
+      (v[2] || {}).each { |k, x| scope[k] = x }
+      r = Expr.value(v[1], scope)
+      return r.data[:m] if r.is_a?(PyNative) && r.kind == :matrix
+      $stderr.puts "[RENPY-ATL] #{@label}: matrixcolor #{v[1]} is no colour matrix; not applied"
+      ColorMatrix::IDENTITY
+    rescue ExprError => e
+      $stderr.puts "[RENPY-ATL] #{@label}: matrixcolor #{v[1]}: #{e.message}"
+      ColorMatrix::IDENTITY
+    end
+
     def note_set(p, v)
       @polar = false if p == "xpos" || p == "ypos"
       @rotates = true if p == "rotate"
@@ -1132,7 +1165,7 @@ module Renpy
       th[:matrix] = nil
       ins[3].each do |p, v|
         if p == "matrixcolor"
-          th[:matrix] = [@matrix || ColorMatrix::IDENTITY, v]
+          th[:matrix] = [@matrix || ColorMatrix::IDENTITY, matrix_of(v)]
           next
         end
         if p == "crop"

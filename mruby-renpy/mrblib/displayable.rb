@@ -577,7 +577,7 @@ module Renpy
 
     # Transform properties read here; others are logged once.
     TRANSFORM_PROPS = %w[zoom xzoom yzoom rotate rotate_pad alpha crop xsize ysize xysize size subpixel function
-                         transform_anchor nearest additive matrixcolor].freeze
+                         transform_anchor nearest additive matrixcolor blur].freeze
 
     # A Transform: its child cropped, sized, zoomed, turned and faded, in
     # that order. function(transform, st, at) sets its properties first and
@@ -615,11 +615,10 @@ module Renpy
         r = new_render(bw, bh, rotate: deg, blits: [[r, (bw - r.data[:w]) / 2.0, (bh - r.data[:h]) / 2.0]]) if deg % 360 != 0
       end
       mc = p["matrixcolor"]
-      if mc.is_a?(PyNative) && mc.kind == :matrix
-        r = new_render(r.data[:w], r.data[:h], matrix: mc.data[:m], blits: [[r, 0, 0]])
-      elsif !mc.nil?
-        note_once("Transform matrixcolor=: not a colour matrix; not applied")
-      end
+      note_once("Transform matrixcolor=: not a colour matrix; not applied") unless mc.nil? || (mc.is_a?(PyNative) && mc.kind == :matrix)
+      mc = mc.is_a?(PyNative) && mc.kind == :matrix ? mc.data[:m] : nil
+      blur = p["blur"].is_a?(Numeric) ? p["blur"].to_f : 0.0
+      r = new_render(r.data[:w], r.data[:h], matrix: [mc, blur], blits: [[r, 0, 0]]) unless mc.nil? && blur <= 0
       alpha = p["alpha"]
       return r if !alpha.is_a?(Numeric) && r.data[:alpha].nil?
       faded = r.data.dup
@@ -1164,7 +1163,8 @@ class RenpyVN
       b
     end
 
-    # A Render under a colour matrix: its child drawn flat, then put through it.
+    # A Render under [colour matrix, blur]: its child drawn flat, blurred and
+    # then put through the matrix.
     def put_matrixed(dst, d, x, y, zx, zy, alpha, clip)
       w = (d[:w] * zx).round
       h = (d[:h] * zy).round
@@ -1172,7 +1172,9 @@ class RenpyVN
       flat = temp(w, h)
       put(flat, d[:blits][0][0], 0, 0, zx, zy, 255, nil)
       out = temp(w, h)
-      out._matrix_blt(flat, *d[:matrix])
+      m = d[:matrix]
+      out._blur_blt(flat, m[1]) if m[1] > 0
+      out._matrix_blt(m[1] > 0 ? out : flat, *m[0]) unless m[0].nil?
       put_bitmap(dst, out, x, y, 1.0, 1.0, alpha, clip)
     end
 
