@@ -1124,7 +1124,7 @@ assert "Renpy::ATL.parse_line reads the statement subset" do
   assert_equal [:set, [["xpos", 0.0], ["xanchor", 0.0], ["ypos", 1.0], ["yanchor", 1.0]]],
                Renpy::ATL.parse_line("align (0.0, 1.0)")
   assert_equal [:set, [["rotate", 45]]], Renpy::ATL.parse_line("rotate 45")
-  assert_nil Renpy::ATL.parse_line("mesh True")
+  assert_nil Renpy::ATL.parse_line("perspective True")
   assert_equal [:set, [["blur", 4]]], Renpy::ATL.parse_line("blur 4")
   assert_nil Renpy::ATL.parse_line("linear xpos 1")
   assert_equal [:child, "vfx/fx-rain-bg1.png"],
@@ -1233,10 +1233,10 @@ end
 
 assert "Renpy image specs take matrixcolor, im.Grayscale and im.Sepia" do
   cm = Renpy::ColorMatrix
-  spec = Renpy.call_spec(nil, "Transform", ['"a.png"', "matrixcolor=InvertMatrix(1.0)", "blur=4", "mesh=True"], 0)
+  spec = Renpy.call_spec(nil, "Transform", ['"a.png"', "matrixcolor=InvertMatrix(1.0)", "blur=4", "perspective=True"], 0)
   assert_equal cm.parse("InvertMatrix(1.0)"), spec[2]["matrixcolor"]
   assert_equal 4.0, spec[2]["blur"]
-  assert_equal ["mesh"], spec[3]
+  assert_equal ["perspective"], spec[3]
   assert_equal cm.parse("SepiaMatrix()"), Renpy.call_spec(nil, "im.Sepia", ['"a.png"'], 0)[2]["matrixcolor"]
   assert_equal cm.parse("SaturationMatrix(0.0)"), Renpy.call_spec(nil, "im.Grayscale", ['"a.png"'], 0)[2]["matrixcolor"]
 end
@@ -1262,6 +1262,65 @@ assert "Renpy::ATL sets and interpolates matrixcolor" do
   assert_equal Renpy::ColorMatrix.parse('TintMatrix("#f00")'), got
   soft = Renpy::ATL.new(Renpy::ATL.parse([[1, 4, "linear 1.0 blur 8"]])[0], "e", 1280, 720, 0, 0).advance(0.5)
   assert_equal 4.0, soft.blur
+end
+
+assert "Renpy::Shader builds a program from registered parts" do
+  sh = Renpy::Shader
+  sh.register("test.wave", { "variables" => "uniform float u_amount;\n uniform float u_time;\nuniform vec2 u_model_size;",
+                             "vertex_250" => "v_tex_coord.x += u_amount;",
+                             "fragment_300" => "gl_FragColor.rgb *= sin(u_time);",
+                             "fragment_functions" => "float twice(float x) { return x * 2.0; }" })
+  v, f, clocked = sh.program(["test.wave"])
+  assert_true clocked
+  assert_true v.start_with?("#version 100\n")
+  assert_true v.include?("attribute vec4 a_position;")
+  assert_true v.include?("uniform float u_amount;")
+  assert_false v.include?("u_time")
+  # Its parts run in priority order, the texture fetch before the custom one.
+  assert_true v.index("v_tex_coord = a_tex_coord;") < v.index("v_tex_coord.x += u_amount;")
+  assert_true f.index("texture2D(tex0") < f.index("gl_FragColor.rgb *= sin(u_time);")
+  assert_true f.include?("precision mediump float;")
+  assert_true f.include?("varying vec2 v_tex_coord;")
+  assert_false f.include?("attribute")
+  assert_false f.include?("u_model_size")
+  assert_true f.index("float twice") < f.index("void main()")
+  assert_nil sh.program(["test.missing"])
+  # "-name" takes a base part out.
+  assert_false sh.program(["test.wave", "-renpy.texture"])[1].include?("texture2D")
+  assert_equal [0.5], sh.floats(0.5)
+  assert_equal [1.0, 2.0], sh.floats([1, 2])
+  assert_equal [0.5, 0.0, 0.0, 0.5], sh.floats("#ff000080").map { |x| x.round(2) }
+  assert_nil sh.floats("no colour")
+  e = sh.effect(["test.wave"], { "u_amount" => [0.25] })
+  assert_equal "u_amount 0.25\n", e[2]
+  assert_nil sh.effect(nil, {})
+end
+
+assert "Renpy::ATL sets and interpolates a shader's uniforms" do
+  assert_equal [:set, [["shader", ["test.wave"]], ["u_amount", [0.5]]]],
+               Renpy::ATL.parse_line('shader "test.wave" u_amount 0.5')
+  assert_equal [:set, [["shader", ["a", "b"]], ["u_tint", [1.0, 0.0, 0.0, 1.0]], ["u_at", [0.5, 2.0]]]],
+               Renpy::ATL.parse_line('shader ["a", "b"] u_tint "#f00" u_at (0.5, 2)')
+  assert_equal [:pass], Renpy::ATL.parse_line("mesh True")
+  ins, bad = Renpy::ATL.parse([[1, 4, 'shader "test.wave" u_amount 0.0'], [2, 4, "linear 2.0 u_amount 1.0 alpha 0.0"]])
+  assert_equal [], bad
+  pl = Renpy::ATL.new(ins, "e", 1280, 720, 0, 0).advance(0.0)
+  assert_equal ["test.wave"], pl.shader
+  assert_equal [0.0], pl.uniforms["u_amount"]
+  pl.advance(1.0)
+  assert_equal [0.5], pl.uniforms["u_amount"]
+  pl.advance(1.5)
+  assert_equal [1.0], pl.uniforms["u_amount"]
+  held = Renpy::ATL.parse_line("u_amount amt", ["amt"])
+  assert_equal [:set, [["u_amount", [:mexpr, "amt"]]]], held
+  bound = Renpy::ATL.bind([[:params, "amt"], held], [0.75], {}, "t")
+  assert_equal [0.75], Renpy::ATL.new(bound, "e", 1280, 720, 0, 0).advance(0.0).uniforms["u_amount"]
+end
+
+assert "Renpy image specs take a Transform's shader and uniforms" do
+  spec = Renpy.call_spec(nil, "Transform", ['"a.png"', 'shader="test.wave"', "u_amount=0.5", "mesh=True"], 0)
+  assert_equal [["test.wave"], { "u_amount" => [0.5] }], spec[2]["shader"]
+  assert_equal [], spec[3]
 end
 
 assert "Renpy::ATL time cuts the step before it short and restarts with repeat" do
@@ -1620,7 +1679,7 @@ ImageProject = Struct.new(:images, :dir, :transforms, :layered)
 assert "Renpy.image_spec reads Solid, Composite, Transform and im images" do
   pr = ImageProject.new({ "bg black" => 'Solid("#000")', "bg white" => "#fff", "f" => "a.png",
                           "pair" => 'Composite((48, 32), (0, 0), "a.png", (24, 0), "bg black")',
-                          "small" => 'Transform("a.png", zoom=0.5, rotate=45, mesh=True)',
+                          "small" => 'Transform("a.png", zoom=0.5, rotate=45, perspective=True)',
                           "sc" => 'im.Scale("a.png", 10, 20)', "fl" => 'im.Flip("a.png", horizontal=True)',
                           "mov" => 'Movie(play="x.webm")', "ref" => "bg black", "loop" => "loop",
                           "bad" => 'Composite((1, 1), (0, 0), Movie())' }, "/nonexistent")
@@ -1629,7 +1688,7 @@ assert "Renpy.image_spec reads Solid, Composite, Transform and im images" do
   assert_equal [:solid, "#fff"], Renpy.image_spec(pr, "bg white")
   assert_equal [:solid, "#000"], Renpy.image_spec(pr, "ref")
   assert_equal [:composite, 48, 32, [[0, 0, file], [24, 0, [:solid, "#000"]]]], Renpy.image_spec(pr, "pair")
-  assert_equal [:transform, file, { "zoom" => 0.5, "rotate" => 45.0 }, ["mesh"]], Renpy.image_spec(pr, "small")
+  assert_equal [:transform, file, { "zoom" => 0.5, "rotate" => 45.0 }, ["perspective"]], Renpy.image_spec(pr, "small")
   assert_equal [:scale, file, 10, 20], Renpy.image_spec(pr, "sc")
   assert_equal [:flip, file, true, false], Renpy.image_spec(pr, "fl")
   assert_equal [:movie, "x.webm", nil, { "loop" => true, "size" => nil, "mask" => nil, "channel" => nil }], Renpy.image_spec(pr, "mov")

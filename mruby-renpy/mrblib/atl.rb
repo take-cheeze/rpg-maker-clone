@@ -176,6 +176,142 @@ module Renpy
     end
   end
 
+  # Ren'Py's shader parts (renpy.register_shader) and the GLSL ES 1.00
+  # program a transform's `shader` property names. Bitmap#_shader_blt runs one.
+  module Shader
+    # name => { vars: declarations, vertex/fragment: [[priority, text], ...],
+    #           vfun/ffun: functions }
+    PARTS = {
+      "renpy.geometry" => { vars: ["uniform mat4 u_transform", "attribute vec4 a_position"],
+                            vertex: [[100, "gl_Position = u_transform * a_position;\n"]], fragment: [],
+                            vfun: "", ffun: "" },
+      "renpy.texture" => { vars: ["uniform float u_lod_bias", "uniform sampler2D tex0", "attribute vec2 a_tex_coord",
+                                  "varying vec2 v_tex_coord"],
+                           vertex: [[200, "v_tex_coord = a_tex_coord;\n"]],
+                           fragment: [[200, "gl_FragColor = texture2D(tex0, v_tex_coord.xy, u_lod_bias);\n"]],
+                           vfun: "", ffun: "" },
+    }
+    BASE = %w[renpy.geometry renpy.texture].freeze
+    PRECISION = "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\nprecision highp int;\n#else\n" \
+                "precision mediump float;\nprecision mediump int;\n#endif\n"
+    # Uniforms that change every frame, so a picture using one is redrawn.
+    CLOCKED = %w[u_time u_random].freeze
+    # name list => [vertex, fragment, clocked?], or :bad once reported.
+    PROGRAMS = {}
+
+    # renpy.register_shader(name, variables=..., vertex_300=..., ...).
+    def self.register(name, kw)
+      part = { vars: [], vertex: [], fragment: [], vfun: "", ffun: "" }
+      kw.each do |k, v|
+        next unless v.is_a?(String)
+        m = k.match(/\A(vertex|fragment)_(\d+)\z/)
+        if !m.nil?
+          part[m[1] == "vertex" ? :vertex : :fragment].push([m[2].to_i, v + "\n"])
+        elsif k == "variables"
+          part[:vars] = v.split(";").map { |d| d.split.join(" ") }.reject { |d| d.empty? }
+        elsif k == "vertex_functions"
+          part[:vfun] = v + "\n"
+        elsif k == "fragment_functions"
+          part[:ffun] = v + "\n"
+        else
+          $stderr.puts "[RENPY-SHADER] #{name}: #{k} is not supported; left out"
+        end
+      end
+      PARTS[name] = part
+      PROGRAMS.clear
+      $stderr.puts "[RENPY-SHADER] registered #{name}"
+    end
+
+    # The program for a `shader` property's names over the base parts, a
+    # leading "-" taking one out; nil (logged once) if a part is unknown.
+    def self.program(names)
+      got = PROGRAMS[names]
+      return got == :bad ? nil : got unless got.nil?
+      list = BASE.dup
+      names.each do |n|
+        if n.start_with?("-")
+          list.delete(n[1..])
+        elsif !list.include?(n)
+          list.push(n)
+        end
+      end
+      missing = list.reject { |n| PARTS.key?(n) }
+      unless missing.empty?
+        $stderr.puts "[RENPY-SHADER] #{missing.join(', ')}: no such shader registered; drawn without"
+        PROGRAMS[names] = :bad
+        return nil
+      end
+      vertex = stage(list, :vertex, :vfun)
+      fragment = stage(list, :fragment, :ffun)
+      vars = list.flat_map { |n| PARTS[n][:vars] }.uniq
+      v = "#version 100\n" + declarations(vars, vertex, fragment, false) + vertex
+      f = "#version 100\n" + PRECISION + declarations(vars, fragment, vertex, true) + fragment
+      words = (vertex + fragment).scan(/[A-Za-z_]\w*/)
+      PROGRAMS[names] = [v, f, CLOCKED.any? { |u| words.include?(u) }]
+    end
+
+    # One stage's functions and main(), its parts in priority order.
+    def self.stage(list, key, fun)
+      parts = []
+      list.each_with_index { |n, i| PARTS[n][key].each { |prio, text| parts.push([prio, i, text]) } }
+      parts.sort! { |a, b| a[0] == b[0] ? a[1] <=> b[1] : a[0] <=> b[0] }
+      list.map { |n| PARTS[n][fun] }.join + "void main() {\n" + parts.map { |q| q[2] }.join + "}\n"
+    end
+
+    # The variables a stage's text names. A varying is declared on both
+    # sides once either names it; an attribute only in the vertex stage.
+    def self.declarations(vars, body, other, fragment)
+      words = body.scan(/[A-Za-z_]\w*/)
+      others = other.scan(/[A-Za-z_]\w*/)
+      out = ""
+      vars.each do |d|
+        q = d.split
+        name = q[-1].sub(/\[.*\z/, "")
+        next if q[0] == "attribute" && fragment
+        next unless words.include?(name) || (q[0] == "varying" && others.include?(name))
+        out += d + ";\n"
+      end
+      out
+    end
+
+    # A uniform's value as floats: a number, a tuple of them, or a colour
+    # (premultiplied, as Ren'Py hands a vec4 one). nil if it is none.
+    def self.floats(v)
+      return [v.to_f] if v.is_a?(Numeric)
+      return [v ? 1.0 : 0.0] if v == true || v == false
+      return v.map { |x| x.to_f } if v.is_a?(Array) && !v.empty? && v.all? { |x| x.is_a?(Numeric) }
+      return nil unless v.is_a?(String)
+      c = ColorMatrix.rgba(v)
+      c.nil? ? nil : [c[0] * c[3], c[1] * c[3], c[2] * c[3], c[3]]
+    end
+
+    # [vertex, fragment, uniform lines, clocked?] for Bitmap#_shader_blt, or
+    # nil: no shader named, or one that is unknown.
+    def self.effect(names, uniforms)
+      return nil if names.nil? || names.empty?
+      pr = program(names)
+      return nil if pr.nil?
+      text = ""
+      uniforms.each { |k, v| text += "#{k} #{v.join(' ')}\n" }
+      [pr[0], pr[1], text, pr[2]]
+    end
+
+    # The names a `shader` value gives: one string or a list of them.
+    def self.names(v)
+      return [v] if v.is_a?(String)
+      return v if v.is_a?(Array) && v.all? { |x| x.is_a?(String) }
+      nil
+    end
+
+    # The uniforms the engine supplies for a w x h picture at time t.
+    def self.standard(w, h, t)
+      "u_lod_bias 0\nu_model_size #{w} #{h}\nres0 #{w} #{h}\nu_viewport 0 0 #{w} #{h}\n" \
+        "u_virtual_size #{RGSS::Graphics.width} #{RGSS::Graphics.height}\n" \
+        "u_drawable_size #{RGSS::Graphics.width} #{RGSS::Graphics.height}\n" \
+        "u_time #{t}\nu_random #{rand} #{rand} #{rand} #{rand}\n"
+    end
+  end
+
   class ATL
     PROPS = %w[xpos ypos xanchor yanchor xoffset yoffset alpha zoom xzoom yzoom rotate angle radius blur].freeze
     CHILD_CALLS = %w[Solid Image Composite LiveComposite Transform im\.Scale im\.Flip].freeze
@@ -353,7 +489,7 @@ module Renpy
       [:expr, m[1]]
     end
 
-    # Words split at spaces outside parentheses: "pos (0.5, 1.0)" stays two.
+    # Words split at spaces outside brackets: "pos (0.5, 1.0)" stays two.
     def self.tokens(text)
       out = []
       buf = ""
@@ -361,8 +497,8 @@ module Renpy
       i = 0
       while i < text.size
         c = text[i]
-        depth += 1 if c == "("
-        depth -= 1 if c == ")" && depth > 0
+        depth += 1 if c == "(" || c == "["
+        depth -= 1 if (c == ")" || c == "]") && depth > 0
         if (c == " " || c == "\t") && depth == 0
           out.push(buf) unless buf.empty?
           buf = ""
@@ -408,6 +544,18 @@ module Renpy
           # Arguments that are not written out wait for the store and the
           # transform's own arguments (Player#matrix_of).
           pairs.push(["matrixcolor", ColorMatrix.parse(arg) || [:mexpr, arg]])
+        elsif name == "shader"
+          v = ColorMatrix.literal(arg)
+          names = v == :bad ? nil : Shader.names(v)
+          return nil if names.nil?
+          pairs.push(["shader", names])
+        elsif name.start_with?("u_")
+          # As matrixcolor: what is not written out waits for the store.
+          v = ColorMatrix.literal(arg)
+          f = v == :bad ? nil : Shader.floats(v)
+          pairs.push([name, f.nil? ? [:mexpr, arg] : f])
+        elsif name == "mesh" || name == "mesh_pad"
+          # A sprite's picture is already one flat texture.
         elsif name == "crop"
           m = arg.match(/\A\(\s*([^,\s]+)\s*,\s*([^,\s]+)\s*,\s*([^,\s]+)\s*,\s*([^,\s]+)\s*\)\z/)
           return nil if m.nil?
@@ -721,6 +869,9 @@ module Renpy
       @crop = nil
       # matrixcolor: nil until a step sets one.
       @matrix = nil
+      # shader: its part names, nil until a step names some; and its uniforms.
+      @shader = nil
+      @uniforms = {}
       @flags = { "rotate_pad" => true, "transform_anchor" => false }
       # The rotated image's own [degrees, rotate_pad] (base_rotate), nil: none.
       @base = nil
@@ -759,6 +910,7 @@ module Renpy
     end
 
     attr_reader :child, :children, :elapsed, :matrix
+    attr_reader :shader, :uniforms
 
     # The bodies of the `contains` blocks a step ran since the last call.
     def take_contains
@@ -854,6 +1006,10 @@ module Renpy
               @crop = crop_px(v)
             elsif p == "matrixcolor"
               @matrix = matrix_of(v)
+            elsif p == "shader"
+              @shader = v
+            elsif p.start_with?("u_")
+              @uniforms[p] = uniform_of(p, v)
             elsif FLAGS.include?(p)
               @flags[p] = v
             else
@@ -906,6 +1062,7 @@ module Renpy
             polar_pos if th[:polar]
             lerp_crop(th[:crop], k)
             @matrix = ColorMatrix.lerp(th[:matrix][0], th[:matrix][1], k) unless th[:matrix].nil?
+            lerp_uniforms(th[:uniforms], k)
             return nil
           end
           left -= need
@@ -913,6 +1070,7 @@ module Renpy
           polar_pos if th[:polar]
           lerp_crop(th[:crop], 1.0)
           @matrix = th[:matrix][1] unless th[:matrix].nil?
+          lerp_uniforms(th[:uniforms], 1.0)
           next_step(th)
         when :repeat
           n = (th[:counts][th[:pc]] || 0) + 1
@@ -1134,6 +1292,28 @@ module Renpy
       ColorMatrix::IDENTITY
     end
 
+    # A uniform's floats: written out, or an expression read as matrix_of's.
+    def uniform_of(name, v)
+      return v unless v[0] == :mexpr
+      scope = (PyRef.store || {}).dup
+      (v[2] || {}).each { |k, x| scope[k] = x }
+      f = Shader.floats(Expr.value(v[1], scope))
+      return f unless f.nil?
+      $stderr.puts "[RENPY-ATL] #{@label}: #{name} #{v[1]} is no number, tuple or colour; 0"
+      [0.0]
+    rescue ExprError => e
+      $stderr.puts "[RENPY-ATL] #{@label}: #{name} #{v[1]}: #{e.message}"
+      [0.0]
+    end
+
+    # pairs: uniform name => [from, to]; a missing component counts as 0.
+    def lerp_uniforms(pairs, k)
+      return if pairs.nil?
+      pairs.each do |name, q|
+        @uniforms[name] = (0...q[1].size).map { |i| (q[0][i] || 0.0) + (q[1][i] - (q[0][i] || 0.0)) * k }
+      end
+    end
+
     def note_set(p, v)
       @polar = false if p == "xpos" || p == "ypos"
       @rotates = true if p == "rotate"
@@ -1157,13 +1337,23 @@ module Renpy
     # Only the properties the step names move, so parallel bodies each
     # interpolate their own.
     def start_interp(ins, th)
-      keys = ins[3].map { |p, _| p }.uniq - %w[crop matrixcolor]
+      keys = ins[3].map { |p, _| p }.uniq.reject { |p| p == "crop" || p == "matrixcolor" || p == "shader" || p.start_with?("u_") }
       th[:polar] = keys.any? { |p| POLAR.include?(p) }
       sync_polar if th[:polar] && !@polar
       before = @state.dup
       th[:crop] = nil
       th[:matrix] = nil
+      th[:uniforms] = nil
       ins[3].each do |p, v|
+        if p == "shader"
+          @shader = v
+          next
+        end
+        if p.start_with?("u_")
+          th[:uniforms] ||= {}
+          th[:uniforms][p] = [@uniforms[p] || [], uniform_of(p, v)]
+          next
+        end
         if p == "matrixcolor"
           th[:matrix] = [@matrix || ColorMatrix::IDENTITY, matrix_of(v)]
           next

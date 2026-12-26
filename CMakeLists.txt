@@ -426,6 +426,7 @@ set(RPG_SOURCES
     src/log_bridge.cxx
     src/window_title.cxx
     src/ffmpeg_video.cxx
+    src/gl_shader.cxx
     src/error_dump.cxx)
 if(ANDROID)
   # SDLActivity (app/android) loads a JNI shared library, not a process it can
@@ -464,6 +465,12 @@ if(ANDROID)
 endif()
 target_include_directories(${PROJECT_NAME}
                            PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/3rd/inicpp)
+
+# The shader pass (Bitmap#_shader_blt, src/gl_shader.cxx) draws in an mvgl.cxx
+# context, so it is on where that one is: with the GL libraries, off Android.
+if(GL_LIBS AND NOT ANDROID)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE RGSS_GL_SHADER)
+endif()
 
 # Video playback (RGSS.video_*, src/ffmpeg_video.cxx) decodes through FFmpeg
 # where its libraries are installed: the desktop program only. Without them, as
@@ -564,7 +571,8 @@ if(EMSCRIPTEN)
                                                                   "index")
   # Browser-only shim exporting Module._rgss_wasm_key, used by the on-screen
   # keypad in the shell page below to feed RGSS::Input.
-  target_sources(${PROJECT_NAME} PRIVATE src/wasm_keypad.cxx src/wasm_video.cxx)
+  target_sources(${PROJECT_NAME} PRIVATE src/wasm_keypad.cxx src/wasm_video.cxx
+                                         src/wasm_shader.cxx)
   target_link_options(
     ${PROJECT_NAME}
     PRIVATE

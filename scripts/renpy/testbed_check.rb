@@ -5298,6 +5298,60 @@ Dir.mktmpdir do |tmp|
   end
 end
 
+# Shaders: registered parts, the shader and u_ properties in ATL and on a
+# Transform image, and a name nobody registered.
+SHADER_SRC = <<~'RPY'
+  init python:
+      renpy.register_shader("demo.swap", variables="""
+          uniform float u_amount;
+      """, fragment_300="""
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, gl_FragColor.gbr, u_amount);
+      """)
+  image bg a = Solid("#888")
+  image bars = Solid("#f00")
+  image still bars = Transform("bars", shader="demo.swap", u_amount=1.0)
+  transform swapped(a):
+      mesh True
+      shader "demo.swap"
+      u_amount a
+  label start:
+      scene bg a
+      show still bars at topleft
+      show bars at top, swapped(0.5) as t
+      show bars at left as f:
+          shader "demo.swap"
+          u_amount 0.0
+          linear 0.5 u_amount 1.0
+      show bars at right as lost:
+          shader "demo.nowhere"
+      "shaders"
+      return
+RPY
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", SHADER_SRC)
+  proj = Renpy::Project.new(tmp)
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    3.times { scene.update }
+  end
+  errs = []
+  ["[RENPY-SHADER] registered demo.swap", '[RENPY-IMAGE] still bars: transform shader=[["demo.swap"], {"u_amount"',
+   "[RENPY-AT] t swapped(0.5)", "[RENPY-ATL] f (show block): linear 0.5 u_amount 1.0",
+   "[RENPY-SHADER] demo.nowhere: no such shader registered; drawn without",
+   "[RENPY-DIALOGUE] shaders"].each { |l| errs.push "log lacks #{l}" unless log.include?(l) }
+  errs.push "two shaded sprites expected: #{log.scan('shader: a picture drawn').size}" unless log.scan("shader: a picture drawn").size == 2
+  errs.push "something was left out: #{log[/^.*(ignored|not read|not applied|not a number|unsupported).*$/]}" if log.match?(/ignored|not read|not applied|not a number|unsupported/)
+  if errs.empty?
+    puts "== Shaders"
+    puts "  ok: register_shader; shader and uniforms in ATL, from a transform argument and on a Transform image"
+  else
+    errs.each { |m| warn "  FAIL #{m}" }
+    warn log
+    exit 1
+  end
+end
+
 # Video: Movie images and renpy.movie_cutscene over a stand-in for the
 # decoder (RGSS.video_*), which gives 12 frames a pass.
 VIDEO_SRC = <<~RPY

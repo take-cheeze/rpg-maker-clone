@@ -577,7 +577,7 @@ module Renpy
 
     # Transform properties read here; others are logged once.
     TRANSFORM_PROPS = %w[zoom xzoom yzoom rotate rotate_pad alpha crop xsize ysize xysize size subpixel function
-                         transform_anchor nearest additive matrixcolor blur].freeze
+                         transform_anchor nearest additive matrixcolor blur shader mesh mesh_pad].freeze
 
     # A Transform: its child cropped, sized, zoomed, turned and faded, in
     # that order. function(transform, st, at) sets its properties first and
@@ -589,7 +589,7 @@ module Renpy
         wait = Python.call_value(p["function"], [v, st, at], [], store)
         note_redraw(v, Expr.num(wait)) unless wait.nil?
       end
-      p.each_key { |k| note_once("Transform #{k}=: not applied") unless TRANSFORM_PROPS.include?(k) || PLACE_PROPS.include?(k) }
+      p.each_key { |k| note_once("Transform #{k}=: not applied") unless TRANSFORM_PROPS.include?(k) || PLACE_PROPS.include?(k) || k.start_with?("u_") }
       return new_render(0, 0) if d[:child].nil?
       r = render(d[:child], w, h, st, store, at)
       crop = p["crop"]
@@ -618,7 +618,8 @@ module Renpy
       note_once("Transform matrixcolor=: not a colour matrix; not applied") unless mc.nil? || (mc.is_a?(PyNative) && mc.kind == :matrix)
       mc = mc.is_a?(PyNative) && mc.kind == :matrix ? mc.data[:m] : nil
       blur = p["blur"].is_a?(Numeric) ? p["blur"].to_f : 0.0
-      r = new_render(r.data[:w], r.data[:h], matrix: [mc, blur], blits: [[r, 0, 0]]) unless mc.nil? && blur <= 0
+      sh = shader_effect(p)
+      r = new_render(r.data[:w], r.data[:h], matrix: [mc, blur, sh], blits: [[r, 0, 0]]) unless mc.nil? && blur <= 0 && sh.nil?
       alpha = p["alpha"]
       return r if !alpha.is_a?(Numeric) && r.data[:alpha].nil?
       faded = r.data.dup
@@ -633,6 +634,23 @@ module Renpy
     def self.alpha_of(v)
       return 1.0 unless v.is_a?(Numeric)
       v < 0 ? 0.0 : (v > 1 ? 1.0 : v)
+    end
+
+    # A Transform's shader= and u_...= as Shader.effect; nil without one.
+    def self.shader_effect(p)
+      return nil if p["shader"].nil?
+      names = Renpy::Shader.names(p["shader"])
+      if names.nil?
+        note_once("Transform shader=: not a name or a list of names; not applied")
+        return nil
+      end
+      uniforms = {}
+      p.each do |k, v|
+        next unless k.start_with?("u_")
+        f = Renpy::Shader.floats(v)
+        f.nil? ? note_once("Transform #{k}=: not a number, tuple or colour; not applied") : uniforms[k] = f
+      end
+      Renpy::Shader.effect(names, uniforms)
     end
 
     def self.note_once(msg)
@@ -1173,9 +1191,22 @@ class RenpyVN
       put(flat, d[:blits][0][0], 0, 0, zx, zy, 255, nil)
       out = temp(w, h)
       m = d[:matrix]
-      out._blur_blt(flat, m[1]) if m[1] > 0
-      out._matrix_blt(m[1] > 0 ? out : flat, *m[0]) unless m[0].nil?
-      put_bitmap(dst, out, x, y, 1.0, 1.0, alpha, clip)
+      from = flat
+      if m[1] > 0
+        out._blur_blt(flat, m[1])
+        from = out
+      end
+      sh = m[2]
+      unless sh.nil?
+        # A screen is drawn when something changes, so u_time stands still.
+        if out._shader_blt(from, sh[0], sh[1], Renpy::Shader.standard(w, h, 0.0) + sh[2])
+          from = out
+        else
+          Renpy::PyLib.note_once("Transform shader=: did not run (no GL here, or it does not build); drawn without")
+        end
+      end
+      out._matrix_blt(from, *m[0]) unless m[0].nil?
+      put_bitmap(dst, m[0].nil? ? from : out, x, y, 1.0, 1.0, alpha, clip)
     end
 
     # A turned Render: its one child drawn flat, turned about its middle and

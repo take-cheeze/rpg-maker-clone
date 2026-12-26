@@ -418,6 +418,7 @@ class RenpyVN
         win.update if win.is_a?(RGSS::Window)
       end
       tick_movies unless @movies.nil? || @movies.empty?
+      tick_shaders
       tick_cutscene unless @cutscene.nil?
       tick_hiding unless @hiding.nil? || @hiding.empty?
       tick_widgets unless @widgets.nil? || @widgets.empty?
@@ -2357,9 +2358,10 @@ class RenpyVN
         c = build_image(spec[1], w, h)
         pr = spec[2]
         c = crop_bitmap(c, pr["crop"]) unless pr["crop"].nil?
-        unless pr["matrixcolor"].nil? && pr["blur"].to_f <= 0
+        sh = pr["shader"].nil? ? nil : Renpy::Shader.effect(pr["shader"][0], pr["shader"][1])
+        unless pr["matrixcolor"].nil? && pr["blur"].to_f <= 0 && sh.nil?
           out = RGSS::Bitmap.new(c.width, c.height)
-          recolour(out, c, [pr["matrixcolor"], pr["blur"].to_f])
+          recolour(out, c, [pr["matrixcolor"], pr["blur"].to_f, sh])
           c.dispose
           c = out
         end
