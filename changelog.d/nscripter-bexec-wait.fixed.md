@@ -1,0 +1,1 @@
+- NScripter: a `bexec` button wait no longer ends the game when the player does not answer at once.

@@ -942,6 +942,15 @@ if(NOT EMSCRIPTEN AND NOT ANDROID)
                              PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rgss/src)
   add_test(NAME stretch_blt COMMAND stretch_blt_test)
 
+  # PIXEL_ROWS (include/rgss_pixel_rows.hxx): a presented frame's format changes
+  # against the plain per-pixel sums.
+  add_executable(
+    pixel_rows_test
+    ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rgss/host_test/pixel_rows_test.cxx)
+  target_include_directories(pixel_rows_test
+                             PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  add_test(NAME pixel_rows COMMAND pixel_rows_test)
+
   # The compositor's additive share, min and max blends and nearest sampling
   # (mruby-rgss/src/gfx_own_px.hxx) against the plain formulas.
   add_executable(
@@ -951,7 +960,6 @@ if(NOT EMSCRIPTEN AND NOT ANDROID)
     blend_px_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rgss/src
                           ${CMAKE_CURRENT_SOURCE_DIR}/include)
   add_test(NAME blend_px COMMAND blend_px_test)
-
   # The stand-in for TRGSSX.dll's drawing (mruby-rgss/src/trgssx_draw.hxx)
   # against pixels recorded from the DLL.
   add_executable(
