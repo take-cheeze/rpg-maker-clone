@@ -1,0 +1,1 @@
+- **TyranoScript probes**: run the null-host test-bed over the bundled fixtures and the committed `data/tyrano-sample` scenario in CI, alongside the existing web-host and save/storage bridge checks.

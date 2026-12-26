@@ -875,6 +875,10 @@ jobs:
           - name: TyranoScript save bridge check
             run: ruby scripts/tyrano/save_bridge_check.rb
 
+          # TyranoScript layout/scenario/null-host probe (no tyrano.js or JS executed).
+          - name: TyranoScript test-bed check
+            run: ruby scripts/tyrano/testbed_check.rb data/tyrano-sample
+
           # Drives every Common Event and every map event page, asserting that
           # nothing raises or hangs. Caught three infinite loops that the
           # hand-built unit fixtures missed.
