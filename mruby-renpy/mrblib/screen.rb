@@ -2426,7 +2426,9 @@ class RenpyVN
         # An unstyled button shows it by a mark on its left edge.
         c.fill_rect(x, y + 2, 3, it.h - 4, RGSS::Color.new(255, 255, 160, 255)) if on && color.nil? && item_color(it, false).nil?
         color = item_color(it, selected) if color.nil?
-        c.font.color = if it.kind == :button && !live?(it)
+        off = it.kind == :button && !live?(it)
+        color = item_color_of(it, ["insensitive_color"]) if off
+        c.font.color = if off && color.nil?
                          RGSS::Color.new(128, 128, 128, 255)
                        elsif color.nil?
                          RGSS::Color.new(255, 255, 255, 255)
