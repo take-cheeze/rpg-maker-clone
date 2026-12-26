@@ -582,7 +582,7 @@ module Renpy
   class Nest
     # The inner transforms' uniforms count over the outer ones'.
     def shading
-      @players.reverse.map { |pl| pl.shading }.inject { |a, b| [a[0] + b[0], a[1].merge(b[1])] }
+      @all.reverse.map { |pl| pl.shading }.inject { |a, b| [a[0] + b[0], a[1].merge(b[1])] }
     end
   end
 end
