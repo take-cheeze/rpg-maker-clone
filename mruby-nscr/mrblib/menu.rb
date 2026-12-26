@@ -21,6 +21,7 @@ class NScripter
       @rows = []
       @index = 0
       @page = 0
+      @heading = []
     end
 
     def open?
@@ -34,8 +35,21 @@ class NScripter
       enter(mode)
     end
 
+    # A yes / no box: ends with [:answer, true] or [:answer, false].
+    def ask(text, title, labels)
+      @standalone = true
+      @mode = "ask"
+      @index = 0
+      @heading = title.empty? ? [] : [title]
+      @heading += text.split("\n")
+      @rows = [[labels[0], true], [labels[1], false]]
+      @sprite.visible = true
+      draw
+    end
+
     # One frame of input. Returns nil while the menu goes on, or what it ended
-    # with: [:close], [:save, slot], [:load, slot], [:reset], [:skip], [:end].
+    # with: [:close], [:save, slot], [:load, slot], [:reset], [:skip],
+    # [:end], [:answer, yes].
     def update(clicked, confirm, cancel, up, down, x, y)
       case @mode
       when "lookback"
@@ -108,8 +122,9 @@ class NScripter
     def back
       @screen.show_current
       return enter("rmenu") if @mode != "rmenu" && !@standalone
+      asked = @mode == "ask"
       close
-      [:close]
+      asked ? [:answer, false] : [:close]
     end
 
     def close
@@ -120,6 +135,9 @@ class NScripter
     def pick
       row = @rows[@index]
       case @mode
+      when "ask"
+        close
+        [:answer, row[1]]
       when "save"
         close
         [:save, @index + 1]
@@ -177,7 +195,12 @@ class NScripter
       b.fill_rect(0, 0, @w, @h, RGSS::Color.new(0, 0, 0, 200))
       font = b.font
       font.size = @interp.font_height
-      if @mode != "rmenu"
+      if @mode == "ask"
+        font.color = Screen.color(ROW_ON)
+        @heading.each_with_index do |line, i|
+          b.draw_text(0, top - row_height * (@heading.size + 1 - i), @w, row_height, line, 1)
+        end
+      elsif @mode != "rmenu"
         font.color = Screen.color(ROW_ON)
         b.draw_text(0, top - row_height * 2, @w, row_height, @interp.save_names[@mode == "save" ? 0 : 1], 1)
       end

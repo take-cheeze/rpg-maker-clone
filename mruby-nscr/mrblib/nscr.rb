@@ -8,6 +8,17 @@ module NScr
     LCF.cp932_to_utf8(s)
   end
 
+  def self.map_bytes(bytes, table)
+    out = bytes.dup
+    i = 0
+    n = out.bytesize
+    while i < n
+      out.setbyte(i, table[out.getbyte(i)])
+      i += 1
+    end
+    out
+  end
+
   # The real path of `rel` under `dir`, matching each component without regard
   # to case and taking `\` as a separator (scripts are written on Windows), or
   # nil.
@@ -49,6 +60,8 @@ module NScr
     DEFAULT_GLOBAL_BORDER = 200
 
     attr_reader :lines, :labels, :width, :height, :global_border, :sources
+    # The byte table of a game keyed by its EXE (nscript.___, arc.___), or nil.
+    attr_accessor :key_table
 
     # True when `dir` holds a script this loader reads.
     def self.project?(dir)
@@ -56,7 +69,7 @@ module NScr
     end
 
     # 0.txt .. 99.txt (or their two-digit spellings) in order, else
-    # nscr_sec.dat, else nscript.dat.
+    # nscr_sec.dat, nscript.___ or nscript.dat.
     def self.source_paths(dir)
       paths = []
       100.times do |i|
@@ -65,29 +78,67 @@ module NScr
         paths << path unless path.nil?
       end
       return paths unless paths.empty?
-      dat = NScr.find_file(dir, "nscr_sec.dat") || NScr.find_file(dir, "nscript.dat")
+      dat = NScr.find_file(dir, "nscr_sec.dat") || NScr.find_file(dir, "nscript.___") ||
+            NScr.find_file(dir, "nscript.dat")
       dat.nil? ? [] : [dat]
     end
 
     def self.load(dir)
       paths = source_paths(dir)
-      if paths.empty?
-        hint = NScr.find_file(dir, "nscript.___").nil? ? "" : " (nscript.___ needs the game's EXE as its key and is not read)"
-        raise Error, "#{dir}: no 0.txt .. 99.txt, nscr_sec.dat or nscript.dat#{hint}"
-      end
+      raise Error, "#{dir}: no 0.txt .. 99.txt, nscr_sec.dat, nscript.___ or nscript.dat" if paths.empty?
+      key = nil
       text = ""
       paths.each do |path|
         bytes = File.open(path, "rb") { |f| f.read }
         lower = path.downcase
         if lower.end_with?("nscr_sec.dat")
           bytes = decode_sec(bytes)
+        elsif lower.end_with?(".___")
+          key = exe_key(dir, bytes)
+          bytes = decode_dat(NScr.map_bytes(bytes, key))
         elsif lower.end_with?(".dat")
           bytes = decode_dat(bytes)
         end
         text << NScr.sjis_to_utf8(bytes)
         text << "\n"
       end
-      new(text, paths)
+      script = new(text, paths)
+      script.key_table = key
+      script
+    end
+
+    # The table of the game's EXE under which `bytes` reads as a script.
+    def self.exe_key(dir, bytes)
+      names = []
+      Dir.foreach(dir) { |e| names << e if e.downcase.end_with?(".exe") }
+      names.sort.each do |name|
+        table = key_table(File.open("#{dir}/#{name}", "rb") { |f| f.read })
+        next if table.nil?
+        text = decode_dat(NScr.map_bytes(bytes, table))
+        return table if text.downcase.include?("*define")
+      end
+      raise Error, "#{dir}: nscript.___ needs the game's own EXE beside it as its key"
+    end
+
+    # An EXE's key: its first run of 256 different bytes, inverted. nil when
+    # it has none.
+    def self.key_table(exe)
+      last = Array.new(256, -1)
+      from = 0
+      i = 0
+      n = exe.bytesize
+      while i < n
+        b = exe.getbyte(i)
+        from = last[b] + 1 if last[b] >= from
+        last[b] = i
+        if i - from == 255
+          table = Array.new(256, 0)
+          256.times { |k| table[exe.getbyte(from + k)] = k }
+          return table
+        end
+        i += 1
+      end
+      nil
     end
 
     def self.decode_dat(bytes)

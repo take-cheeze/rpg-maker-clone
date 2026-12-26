@@ -529,6 +529,97 @@ assert "NScr::Bzip2 decodes what an NBZ packs" do
   assert_raise(NScr::Error) { NScr::Bzip2.decode(packed, 0, 10) }
 end
 
+assert "nscript.___ and its archives are read through the EXE's first 256 different bytes" do
+  run = (0...256).map { |i| (i * 7 + 3) % 256 }
+  exe = ([1, 2, 1, 9, 9] + run + [0, 0]).pack("C*")
+  table = NScr::Script.key_table(exe)
+  # the window may open before the run, on bytes it does not repeat
+  assert_equal (0...256).to_a, table.sort
+  assert_equal nil, NScr::Script.key_table("\0" * 300)
+  back = Array.new(256, 0)
+  table.each_with_index { |v, i| back[v] = i }
+  packed = "*define".bytes.map { |b| back[b ^ 0x84] }.pack("C*")
+  assert_equal "*define".bytes, NScr::Script.decode_dat(NScr.map_bytes(packed, table)).bytes
+
+  path = "nscr_test_key.___"
+  arc = [1].pack("n") + [6 + 8 + 13 - 2].pack("N") + "a.txt\0" + [0].pack("C") + [0, 2, 2].pack("N*") + "hi"
+  File.open(path, "wb") { |f| f.write(NScr.map_bytes(arc, back)) }
+  begin
+    assert_equal "hi", NScr::Archive.new(path, table).read("a.txt")
+  ensure
+    File.delete(path)
+  end
+end
+
+assert "a button wait has a time limit, keys to ask for and a timer" do
+  src = NSCR_GAME + "usewheel\nbtndef clear\nbtntime 500\ngetenter\nbtnwait %1\ngetbtntimer %2\n" \
+                    "checkkey %3,\"RETURN\"\ncheckkey %4,\"SPACE\"\ntextbtnwait %5\ncheckkey %6,\"RETURN\"\nend\n"
+  interp = NScr::Interpreter.new(NScr::Script.new(src))
+  interp.clock_ms = 100
+  assert_equal :button, interp.run[0]
+  assert_equal 500, interp.button_ms
+  assert_true interp.button_keys["getenter"]
+  assert_true interp.wheel
+  assert_equal false, interp.text_buttons
+  interp.clock_ms = 350
+  interp.press(-19, "RETURN")
+  assert_equal :button, interp.run[0]
+  assert_equal [-19, 250, 1, 0], [interp.num(1), interp.num(2), interp.num(3), interp.num(4)]
+  assert_equal nil, interp.button_ms
+  interp.press(0, "RETURN")
+  interp.release_key
+  assert_equal [:end], interp.run
+  assert_equal 0, interp.num(6)
+  assert_true interp.button_keys.empty?
+  assert_true interp.text_buttons
+end
+
+assert "yesnobox asks, and quake shakes for its time" do
+  src = NSCR_GAME + "yesnobox %1,\"text\",\"title\"\nokcancelbox %2,\"a\",\"b\"\nquakex 3,200\nquake 0,0\nend\n"
+  interp = NScr::Interpreter.new(NScr::Script.new(src))
+  assert_equal [:dialog, "text", "title", false], interp.run
+  interp.answer_dialog(true)
+  assert_equal [:dialog, "a", "b", true], interp.run
+  interp.answer_dialog(false)
+  assert_equal [:delay, 200, true], interp.run
+  assert_equal [:quake, "quakex", 3, 200], interp.ops.last
+  assert_equal [1, 0], [interp.num(1), interp.num(2)]
+  interp.resume
+  assert_equal [:end], interp.run
+end
+
+assert "the log commands read the pages before this one" do
+  src = NSCR_GAME + "あ\nい\\\nう@\ncheckpage %1,1\ncheckpage %2,2\ngetlog $1,1\ngetlogtext $2,1\ngetlog $3,0\ngetlog $4,5\nend\n"
+  interp, = nscr_play(src)
+  assert_equal [1, 0], [interp.num(1), interp.num(2)]
+  assert_equal ["あ\nい", "あい", "う", ""], [1, 2, 3, 4].map { |i| interp.str(i) }
+end
+
+assert "savegame2 keeps a note, and savetime tells when" do
+  src = NSCR_GAME + "mov %2,9\nsavetime 1,%1,%2,%3,%4\nmov %5,%2\nsavegame2 1,\"note\"\nsavetime 1,%1,%2,%3,%4\n" \
+                    "getsavestr $1,1\ngetsavestr $2,2\nend\n"
+  interp = NScr::Interpreter.new(NScr::Script.new(src))
+  interp.store = NscrTestStore.new
+  assert_equal [:end], interp.run
+  assert_equal 9, interp.num(5)
+  assert_true interp.num(1) >= 1 && interp.num(1) <= 12
+  assert_true interp.num(2) >= 1 && interp.num(2) <= 31
+  assert_equal ["note", ""], [interp.str(1), interp.str(2)]
+end
+
+assert "strsp, logsp, bar and prnum are sprites of their own" do
+  src = NSCR_GAME + "strsp 5,\"ab\",10,20,4,2,16,18,1,2,1,0,#ff0000,#00ff00\nbar 1,50,0,0,200,10,100,#0000ff\n" \
+                    "prnum 2,-7,3,4,16,16,#ffffff\nbar 1,0,0,0,200,10,100,#0000ff\nprnumclear\nitoa2 $1,-12\nend\n"
+  interp, _texts, ops = nscr_play(src)
+  specs = ops.select { |op| op[0] == :lsp }.map { |op| op[2] }
+  assert_equal ":t/4,2,16,18,1,2,1;#ff0000#00ff00ab", specs[0]
+  assert_equal ":b/100,10;#0000ff", specs[1]
+  assert_equal ":t/3,1,16,16,0,0,0;#ffffff　－７", specs[2]
+  assert_equal 2, ops.select { |op| op[0] == :csp }.size
+  assert_equal "－１２", interp.str(1)
+  assert_equal 0, interp.unsupported.size
+end
+
 assert "NScr::Archive.decode_lzss copies literals and window matches" do
   # literal 'a', literal 'b', then a match of 4 bytes from window offset 239
   bits = "1" + "01100001" + "1" + "01100010" + "0" + "11101111" + "0010"

@@ -871,7 +871,7 @@
 ### NScripter
 
 - An **NScripter** visual novel (a folder with `0.txt` .. `99.txt`,
-  `nscr_sec.dat` or `nscript.dat`) plays its script (`mruby-nscr`): text with click waits and
+  `nscr_sec.dat`, `nscript.dat`, or `nscript.___` beside its EXE) plays its script (`mruby-nscr`): text with click waits and
   page breaks, `bg` / `ld` / `cl` / `print`, `select` / `selgosub` / `selnum`,
   the script's own choices (`csel`),
   variables, arrays and aliases, `if` / `for` / `goto` / `gosub` / `defsub`,
@@ -886,9 +886,11 @@
   to the game folder as `nscr_save<N>.sav`, with the global variables in
   `nscr_global.sav`. NScripter's own `save*.dat` are neither read nor
   overwritten.
-- Not yet: `nscript.___` scripts (their key is the game's EXE) and plugin
-  DLLs. A command the engine does not know is logged once as
-  `[NSCR] line N: ...` and skipped.
+- In a button wait the wheel, the keys a script asks for (`getenter`,
+  `getcursor`, ..) and its time limit (`btntime`) answer too; at a click wait
+  the wheel turned up opens the pages already read.
+- Not yet: plugin DLLs, `monocro` / `nega`, `blt` and auto mode. A command
+  the engine does not know is logged once as `[NSCR] line N: ...` and skipped.
 
 ### Ren'Py
 

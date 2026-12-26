@@ -13,9 +13,11 @@ module NScr
     attr_reader :entries, :path
 
     # Every archive of a game directory, in lookup order.
-    def self.open_all(dir)
-      names = ["arc.sar", "arc.nsa"]
-      (1..9).each { |i| names << "arc#{i}.nsa" }
+    # key: the script's key table, which its arc.___ files need too.
+    def self.open_all(dir, key = nil)
+      ext = key.nil? ? "nsa" : "___"
+      names = ["arc.sar", "arc.#{ext}"]
+      (1..9).each { |i| names << "arc#{i}.#{ext}" }
       # numbered without a gap
       (0..99).each do |i|
         name = i < 10 ? "0#{i}.ns2" : "#{i}.ns2"
@@ -27,7 +29,7 @@ module NScr
         path = NScr.find_file(dir, name)
         next if path.nil?
         begin
-          found << new(path)
+          found << new(path, path.end_with?(".___") ? key : nil)
         rescue Error => e
           $stderr.puts "[NSCR] #{name}: #{e.message}"
         end
@@ -35,8 +37,9 @@ module NScr
       found
     end
 
-    def initialize(path)
+    def initialize(path, key = nil)
       @path = path
+      @key = key
       @sar = path.downcase.end_with?(".sar")
       size = File.size(path)
       # The script's `ns2` / `ns3` put one or two bytes before the header;
@@ -63,15 +66,20 @@ module NScr
           read_ns2(f, skip)
           next
         end
-        head = f.read(6)
+        head = read_keyed(f, 6)
         raise Error, "truncated header" if head.nil? || head.bytesize < 6
         count = Archive.u16(head, 0)
         base = Archive.u32(head, 2)
         raise Error, "header of #{base} bytes" if base < 6
-        index = f.read(base - 6)
+        index = read_keyed(f, base - 6)
         raise Error, "truncated index" if index.nil? || index.bytesize < base - 6
         read_index(index, count, base + skip)
       end
+    end
+
+    def read_keyed(f, count)
+      data = f.read(count)
+      data.nil? || @key.nil? ? data : NScr.map_bytes(data, @key)
     end
 
     def self.u16(s, i)
@@ -107,6 +115,8 @@ module NScr
         f.read(e.size)
       end
       raise Error, "#{e.name}: truncated" if data.nil? || data.bytesize < e.size
+      # an NBZ is packed as it is, key or not
+      data = NScr.map_bytes(data, @key) unless @key.nil? || e.type == NBZ
       case e.type
       when STORED
         data
