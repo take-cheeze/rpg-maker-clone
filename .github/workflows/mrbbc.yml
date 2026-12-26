@@ -42,17 +42,17 @@ jobs:
       - name: Check out compiler and native dependencies
         run: |
           git submodule update --init --depth 1 3rd/nfcxx 3rd/uni-algo 3rd/mruby-stringio
-          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/qbe 3rd/naraku
+          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/naraku
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: '3.4'
           bundler-cache: true
       - name: Install hosted I/O dependencies
         run: sudo apt-get update && sudo apt-get install -y libuv1-dev pkg-config
-      - name: Build mrbbc and QBE
+      - name: Build mrbbc and its code generator
         run: |
           bash 3rd/nfcxx/scripts/setup-mrbbc.sh
-          bash 3rd/nfcxx/scripts/setup-qbe.sh
+          ruby 3rd/nfcxx/scripts/pathb-cg.rb --quiet
       - name: Run compiled Ruby against native engine gems
         env:
           MRBBC_VALUES: ${{ matrix.value }}

@@ -1733,7 +1733,7 @@ jobs:
       - name: Init submodules
         run: |
           ./scripts/checkout-submodules.bash
-          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/naraku 3rd/qbe
+          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/naraku
 
       - run: ./scripts/nix/develop-export-env.bash
 
@@ -2511,12 +2511,10 @@ jobs:
           show-progress: false
           persist-credentials: false
 
-      # The engines run on nfcxx's mrbbc (cmake/mrbbc-desktop.cmake). Of nfcxx's own
-      # submodules only QBE is built: the XP tools' mrbc_rb is compiled through it for arm64.
+      # The engines run on nfcxx's mrbbc (cmake/mrbbc-desktop.cmake). The XP tools' mrbc_rb is
+      # compiled for arm64 by nfcxx's own code generator, which the build makes from its sources.
       - name: Init submodules
-        run: |
-          ./scripts/checkout-submodules.bash
-          git -C 3rd/nfcxx submodule update --init --depth 1 3rd/qbe
+        run: ./scripts/checkout-submodules.bash
 
       # The lowering runs nfcxx's mrbc_rb, which needs the bundle's prism (Gemfile.lock)
       - uses: ruby/setup-ruby@v1
@@ -2712,7 +2710,7 @@ jobs:
           RECURSIVE: 1
         run: ./scripts/checkout-submodules.bash
 
-      # 3rd/nfcxx is here for the mrbbc runtime and its lowering tools; its own submodules (EDG, QBE, cproc) were left out by the checkout.
+      # 3rd/nfcxx is here for the mrbbc runtime and its lowering tools; its own submodules (EDG, cproc) were left out by the checkout.
       - name: Skip 3rd/nfcxx's own submodules
         run: ./scripts/skip-nfcxx-submodules.bash
 

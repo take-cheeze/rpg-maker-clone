@@ -135,8 +135,8 @@ cd app/android
 
 `-PrpgmakerMrbbc=true` (what CI builds) runs the engines on nfcxx's mrbbc
 instead of the mruby VM (root `CMakeLists.txt`'s `RPGMAKER_MRBBC`). It needs
-Ruby with the bundle's prism (`bundle exec ./gradlew ...`) and nfcxx's
-`3rd/qbe` checked out; the build lowers the engines on the build machine and
+Ruby with the bundle's prism (`bundle exec ./gradlew ...`) and a host C++
+compiler; the build lowers the engines on the build machine and
 packs arm64 `mrbc_rb` and `mrbbc_lower` into the APK, which the XP / VX engine
 runs to compile a game's scripts.
 

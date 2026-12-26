@@ -2,7 +2,7 @@
 
 set -eu -o pipefail
 
-# Deregister 3rd/nfcxx's own submodules (the EDG front end, QBE, cproc and its mruby gems) from the local checkout.
+# Deregister 3rd/nfcxx's own submodules (the EDG front end, cproc and its mruby gems) from the local checkout.
 # This repository uses nfcxx for the mrbbc runtime and its lowering tools; those submodules belong to nfcxx's C++ compiler.
 #
 # A recursive checkout already leaves them out (scripts/checkout-submodules.bash marks them `update = none`). Nix does
@@ -24,7 +24,7 @@ for name in $(git -C "${nfcxx}" config --file .gitmodules --get-regexp '\.path$'
   path=$(git -C "${nfcxx}" config --file .gitmodules "submodule.${name}.path")
   # bc2cpp/3rd/prism and bc2cpp/3rd/rbs are the RBS and Prism forks nfcxx's tools build from, so they stay, and
   # 3rd/naraku is the Regexp engine the mrbbc runtime links.
-  case "${path}" in bc2cpp/3rd/* | 3rd/naraku | 3rd/qbe) continue ;; esac
+  case "${path}" in bc2cpp/3rd/* | 3rd/naraku) continue ;; esac
   git -C "${nfcxx}" config --file .gitmodules --remove-section "submodule.${name}"
   if git -C "${nfcxx}" ls-files --error-unmatch "${path}" >/dev/null 2>&1; then
     git -C "${nfcxx}" update-index --force-remove "${path}"

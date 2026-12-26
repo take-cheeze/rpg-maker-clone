@@ -44,7 +44,7 @@ echo "initializing: ${init[*]}"
 recursive=()
 if [ "${RECURSIVE:-}" = 1 ]; then
   recursive=(--recursive)
-  # 3rd/nfcxx is here for the mrbbc runtime and its lowering tools; its own submodules (the EDG front end, ~200 MB, QBE, cproc)
+  # 3rd/nfcxx is here for the mrbbc runtime and its lowering tools; its own submodules (the EDG front end, ~200 MB, cproc)
   # are its compiler's. They are marked `update = none` in that checkout before the recursive pass, so it leaves them
   # out (scripts/skip-nfcxx-submodules.bash drops the entries for Nix).
   for path in "${init[@]}"; do
@@ -55,7 +55,7 @@ if [ "${RECURSIVE:-}" = 1 ]; then
         # bc2cpp/3rd/* (the RBS and Prism forks of nfcxx's tools) are kept; see the non-recursive pass below.
         # 3rd/naraku is the Regexp engine the mrbbc runtime links (cmake/mrbbc-desktop.cmake).
         case "$(git -C 3rd/nfcxx config --file .gitmodules "submodule.${name}.path")" in
-          bc2cpp/3rd/* | 3rd/naraku | 3rd/qbe) continue ;;
+          bc2cpp/3rd/* | 3rd/naraku) continue ;;
         esac
         git -C 3rd/nfcxx config "submodule.${name}.update" none
       done
@@ -67,5 +67,5 @@ git submodule update --init --depth 1 "${recursive[@]}" -- "${init[@]}"
 
 # nfcxx's tools build their RBS and Prism gems from bc2cpp/3rd in nfcxx, so a non-recursive checkout still needs them.
 if [ -e 3rd/nfcxx/.git ]; then
-  git -C 3rd/nfcxx submodule update --init --depth 1 -- bc2cpp/3rd/prism bc2cpp/3rd/rbs 3rd/qbe 3rd/naraku
+  git -C 3rd/nfcxx submodule update --init --depth 1 -- bc2cpp/3rd/prism bc2cpp/3rd/rbs 3rd/naraku
 fi
