@@ -20540,6 +20540,20 @@ check 'Play Movie records the request instead of dropping it' do
   eq nil, it.take_movie_request, 'the request is one-shot'
 end
 
+check 'Play Movie stops the event for the scene to hold while the movie plays' do
+  st = new_state
+  it = Game::Interpreter.new(st)
+  it.start([FakeCmd.new(IC::PLAY_MOVIE, [0, 0, 0, 160, 120], string: 'Opening'),
+            FakeCmd.new(IC::CONTROL_SWITCHES, [0, 2, 2, 0])])
+  it.update
+  eq false, st.switches[2], 'the command after the movie waits for the next frame'
+  ok it.waiting?, 'the event waits'
+  eq :wait, it.wait_kind
+  it.resume
+  it.update
+  eq true, st.switches[2], 'and runs once the scene releases the wait'
+end
+
 check 'Tile Substitution rewrites a tile on the map and flags a redraw' do
   st = new_state
   st.map = fake_map_2x2([5, 5, 7, 5], [0, 0, 0, 0])

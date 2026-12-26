@@ -4795,9 +4795,9 @@ module Game
     # Play Movie (11560): show a video file over the map. The command string
     # names the Movie/<name> file, param0 selects literal (0) or variable (1)
     # placement, param1/param2 the top-left position and param3/param4 the size.
-    # No backend here decodes video, so the request is recorded for the scene
-    # (which logs it) rather than silently dropped; playback itself is the one
-    # part of the command that is not modelled.
+    # The request is recorded for the scene, which plays it (or logs why not).
+    # RPG_RT pauses the game for the movie, so the event stops here for the
+    # frame and the scene holds it until the movie ends (Scene::Map#update).
     def do_play_movie(cmd)
       x = cmd.param(1)
       y = cmd.param(2)
@@ -4807,6 +4807,9 @@ module Game
       end
       @movie_request = { name: (cmd.string || '').to_s, x: x, y: y,
                          width: cmd.param(3), height: cmd.param(4) }
+      @wait_frames = 0
+      @wait_kind = :wait
+      @waiting = true
     end
 
     # Memorize BGM: stash a copy of the currently-playing BGM so a later Play
