@@ -75,6 +75,9 @@ jobs:
           filters: |
             psp:
               - 'app/psp/**'
+              # the world's build and the compiler and runtime it is built with
+              - 'scripts/psp/**'
+              - '3rd/nfcxx'
               - '.github/workflows/build.yml'
             code:
               - '**'

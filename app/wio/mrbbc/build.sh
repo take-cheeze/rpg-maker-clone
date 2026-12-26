@@ -9,7 +9,7 @@
 #   app/wio/mrbbc/build.sh [--arduino] [--elf] PROGRAM.rb OUTDIR
 #
 # OUTDIR gets NAME.c (the program as C), NAME.o (its object: the entry is `void mrb_irep_0(MV *ret)`, run by mrbbc_run),
-# mrbrt.o (the runtime) and libnaraku.a (empty unless the program names Regexp, URI or grapheme_clusters): the files an Arduino sketch or a PlatformIO project links (with -lm). With --elf
+# mrbrt.o (the runtime, trimmed to the builtins this program reaches) and libnaraku.a (empty unless the program names Regexp, URI or grapheme_clusters): the files an Arduino sketch or a PlatformIO project links (with -lm). With --elf
 # it also links NAME.elf, a test image for qemu-system-arm -M mps2-an386 with semihosting (startup.c and wio.ld hold it
 # to the Wio's flash and SRAM; app/wio/mrbbc/qemu.sh runs it), and prints its size.
 # --arduino gives the program the Arduino API (mrbbc_arduino.c: pinMode, digitalWrite, ..., HIGH, LED_BUILTIN, Serial):
@@ -88,8 +88,12 @@ fi
 # The firmware's size-only runtime defines (scripts/wio/mrbbc_mruby.bash): newlib's libm, and no per-site caches. Without
 # them the full runtime this build links is past the 512 KiB flash.
 RT_FLAGS="-DMRBBC_CRMATH=0 -DMRBBC_LOOKUP_CACHE=8 -DMRBBC_NO_SYM_CACHE=1 -DMRBBC_NO_GVAR_CACHE=1 -DMRBBC_NO_IVAR_CACHE=1"
+# The runtime is trimmed to the builtin codes this program reaches (nfcxx's scripts/mrbbc-used-builtins.rb, as its own
+# Cortex-M4 tests link it): the whole of it no longer fits the flash with 8-byte values. The files of OUTDIR are this
+# program's, so its mrbrt.o is too.
+ruby "$nfcxx/scripts/mrbbc-used-builtins.rb" "$out/$name.ir" "$rt" > "$out/$name.used.h"
 # shellcheck disable=SC2086
-$CC $CFLAGS $RT_FLAGS -DMRBBC_VALUE="$VALUE" -I"$rt" $rx_flags -c -o "$out/mrbrt.o" "$rt/mrbrt.c"
+$CC $CFLAGS $RT_FLAGS -DMRBBC_VALUE="$VALUE" -I"$rt" $rx_flags -include "$out/$name.used.h" -c -o "$out/mrbrt.o" "$rt/mrbrt.c"
 objs=
 if [ "$arduino" -eq 1 ]; then
   # shellcheck disable=SC2086

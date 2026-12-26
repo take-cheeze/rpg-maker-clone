@@ -93,9 +93,12 @@ cmake -S app/psp -B build-psp \
 cmake --build build-psp          # -> build-psp/EBOOT.PBP
 ```
 
-The EBOOT links nfcxx's mrbbc runtime with the RPG2000/2003 world compiled
-to C (`scripts/psp/mrbbc_mruby.rb`; it needs Ruby >= 3.4 and a host C++
-compiler). The PSP runs RPG2000/2003 projects only: an XP or VX project
+The EBOOT links nfcxx's mrbbc runtime with the RPG2000/2003 world
+(`scripts/psp/mrbbc_mruby.rb`; it needs Ruby >= 3.4 and a host C++
+compiler). The world is compiled by nfcxx's own code generator for the PSP
+(`3rd/nfcxx/docs/notes/pathb-psp.md`), whose code is as large as
+`psp-gcc -Os`'s; `PSP_WORLD_BACKEND=c` compiles it through C and `psp-gcc`
+instead, as before. The runtime and the gems are `psp-gcc`'s either way. The PSP runs RPG2000/2003 projects only: an XP or VX project
 reports `RPG2K_PSP_GAME_START RPGXP unsupported`.
 
 Run `EBOOT.PBP` under an emulator such as
