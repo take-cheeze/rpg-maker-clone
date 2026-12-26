@@ -3312,7 +3312,8 @@ Dir.mktmpdir do |tmp|
   got = atl["card"].sprite
   at_errors.push "inline #{got.inspect}" unless got[0, 2] == [100, 200] && got[5] == [0, 0, 40, 30]
   b = atl["b"]
-  state = [b.alpha, b.zoom_x.round(3), b.zoom_y.round(3), b.placed(100, 100)["xoffset"].round(3), b.matrix.nil?]
+  m = b.passes(100, 100).last
+  state = [b.alpha, m[:m][0].round(3), m[:m][5].round(3), b.placed(100, 100)["xoffset"].round(3), m[:fx][0].nil?]
   at_errors.push "several #{state.inspect}" unless state == [0.5, 2.0, 4.0, 30.0, false]
   c = atl["c"].placed(100, 100)
   at_errors.push "function #{c.inspect} #{atl['c'].alpha}" unless c["yoffset"] > 20 && c["xoffset"].round(3) == 30.0 && atl["c"].alpha == 0.25
@@ -3323,6 +3324,71 @@ Dir.mktmpdir do |tmp|
     puts "  ok: Transform objects inline, named and returned; several at once, over a block"
   else
     at_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
+# An image under nested transforms comes back from a save slot and a rollback
+# under both of them.
+NEST_STATE_SRC = <<~RPY
+  image card = "a.png"
+  transform half:
+      zoom 0.5
+  transform grow:
+      zoom 3.0 alpha 0.5
+  label start:
+      show card at left, half, grow
+      "One."
+      "Two."
+      hide card
+      "Three."
+      return
+RPY
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", NEST_STATE_SRC)
+  File.write("#{tmp}/game/a.png", "")
+  ns_errors = []
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  look = lambda do |sc|
+    nest = sc.instance_variable_get(:@atl)["card"]
+    next nil if nest.nil?
+    # The stand-in image has no size, so its foot is where it stands.
+    m = nest.passes(100, 80).last[:m]
+    [nest.class, nest.alpha, [m[0], m[5], m[3], m[7]].map { |v| v.round(3) }]
+  end
+  press = lambda do |k|
+    quietly do
+      RGSS::Input.key = k
+      scene.update
+      RGSS::Input.key = nil
+      3.times { scene.update }
+    end
+  end
+  quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    20.times { scene.update }
+  end
+  want = look.call(scene)
+  ns_errors.push "shown #{want.inspect}" unless want == [Renpy::Nest, 0.5, [1.5, 1.5, 0.0, 720.0]]
+  press.call(RGSS::Input::C)
+  saved = Renpy.parse_save(tmp, Renpy::AUTO_SLOT)
+  loaded = nil
+  quietly do
+    loaded = RenpyVN::PlayScene.new(proj, proj.stmts, saved["pc"].to_i, -> {}, saved)
+    3.times { loaded.update }
+  end
+  ns_errors.push "loaded #{look.call(loaded).inspect}, want #{want.inspect}" unless look.call(loaded) == want
+  press.call(RGSS::Input::C)
+  ns_errors.push "not hidden" unless look.call(scene).nil?
+  press.call(RGSS::Input::L)
+  ns_errors.push "rolled back #{look.call(scene).inspect}, want #{want.inspect}" unless look.call(scene) == want
+  if ns_errors.empty?
+    puts "== nested transforms"
+    puts "  ok: shown, from a save slot and across rollback"
+  else
+    ns_errors.each { |m| warn "  FAIL #{m}" }
     exit 1
   end
 end

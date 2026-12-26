@@ -146,26 +146,9 @@ module Renpy
       end
     end
 
-    # How far along a SplineMatrix is at k (renpy.atl.interpolate_spline).
+    # How far along a SplineMatrix is at k; its knots hold both ends.
     def self.spline(k, knots)
-      k = k < 0.0 ? 0.0 : (k > 1.0 ? 1.0 : k)
-      a, b, c, d = knots
-      j = 1.0 - k
-      case knots.size
-      when 2 then j * a + k * b
-      when 3 then j * j * a + 2 * k * j * b + k * k * c
-      when 4 then j * j * j * a + 3 * k * j * j * b + 3 * k * k * j * c + k * k * k * d
-      else
-        return knots[0].to_f if k <= 0.0
-        return knots[-1].to_f if k >= 1.0
-        # Catmull-Rom; the second and the second-last only steer.
-        q = [b, a] + knots[2..-3] + [knots[-1], knots[-2]]
-        n = knots.size - 3
-        i = (k * n).to_i
-        t = k * n - i
-        a, b, c, d = q[i, 4]
-        (t * ((2 - t) * t - 1) * a + (t * t * (3 * t - 5) + 2) * b + t * ((4 - 3 * t) * t + 1) * c + (t - 1) * t * t * d) / 2.0
-      end
+      ATL.spline(knots, k < 0.0 ? 0.0 : (k > 1.0 ? 1.0 : k))
     end
 
     def self.blend(a, b, k)

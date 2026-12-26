@@ -872,11 +872,142 @@ class RenpyVN
       end
     end
 
+    # The player of an image under several transforms (pick_transform's list).
+    def nest_player(tag, names, w, h, b, from, event)
+      $stderr.puts "[RENPY-ATL] #{tag}: #{names.size} transforms, one in another"
+      Renpy::Nest.new(names.each_with_index.map do |n, i|
+        label = n.include?(":") ? "#{tag} (show block)" : "#{tag} #{n}"
+        Renpy::ATL.new(layer_instrs(n), label, w, h, b.width, b.height, i == 0 ? from : "default", event)
+      end)
+    end
+
+    # The sprite as a Nest has it: its last pass as the sprite's own zoom,
+    # angle, cut and colours, or left plain for the stage to draw where they
+    # cannot do it; the passes before drawn to pictures.
+    def apply_nest(spr, nest)
+      src = nest.take_child
+      swap_child(spr, src, "transform", nest.children) unless src.nil?
+      base = nest_base(spr)
+      return if base.nil?
+      passes = nest.passes(base.width, base.height)
+      last = passes.last
+      pic = nest_picture(spr, base, passes[0...-1])
+      tint = (@tinted || []).find { |r| r[0].equal?(spr) }
+      spr.bitmap = pic unless spr.bitmap.equal?(pic) || (!tint.nil? && spr.bitmap.equal?(tint[3]) && tint[1].equal?(pic))
+      w = last[:w]
+      h = last[:h]
+      map = Renpy::Stage.plane(last[:m], [1.0, 0.0, 0.0, 0.0, 1.0, 0.0])
+      flat = (map[0] * map[4] - map[1] * map[3]).abs < 1e-9
+      up = nest.deep? || flat ? nil : Renpy::Stage.upright(map, w, h)
+      nest.skewed = up.nil? && !flat
+      cx, cy = up.nil? ? [w / 2.0, h / 2.0] : Renpy::Stage.point(map, w / 2.0, h / 2.0)
+      spr.x = (cx - w / 2.0).round
+      spr.y = (cy - h / 2.0).round
+      spr.opacity = w < 1 || h < 1 || (flat && !nest.deep?) ? 0 : (nest.alpha * 255).round
+      spr.zoom_x = up.nil? ? 1.0 : up[0]
+      spr.zoom_y = up.nil? ? 1.0 : up[1]
+      spr.mirror = up.nil? ? false : up[3]
+      blend_sprite(spr, nest)
+      deg = up.nil? ? 0.0 : up[2]
+      turn(spr, deg, [w, h]) unless deg == 0 && (spr.angle || 0) == 0
+      tint_sprite(spr, *last[:fx])
+      crop_sprite(spr, last[:cut])
+      take_contains(spr, nest)
+    end
+
+    # The image itself under the pictures a Nest and tint_sprite made of it.
+    def nest_base(spr)
+      b = spr.bitmap
+      t = (@tinted || []).find { |r| r[0].equal?(spr) }
+      b = t[1] if !t.nil? && b.equal?(t[3])
+      r = (@nested || []).find { |q| q[0].equal?(spr) }
+      !r.nil? && r[2].any? { |p| p[1].equal?(b) } ? r[1] : b
+    end
+
+    # The image through the passes, each on a picture kept until something
+    # changes. A record is [sprite, image, [[key, picture, spare], ...]];
+    # drawing goes to the spare, so what shows the picture sees a new one.
+    def nest_picture(spr, base, passes)
+      return base if passes.empty?
+      @nested ||= []
+      @nested.reject! { |r| r[0].disposed? }
+      rec = @nested.find { |r| r[0].equal?(spr) }
+      if rec.nil?
+        rec = [spr, base, []]
+        @nested.push(rec)
+      end
+      fresh = !rec[1].equal?(base) || moving_picture?(base)
+      rec[1] = base
+      src = base
+      passes.each_with_index do |ps, i|
+        pic = rec[2][i] ||= [nil, nil, nil]
+        key = [ps[:fx], ps[:cut], ps[:w], ps[:h], ps[:m], ps[:bw], ps[:bh]]
+        sh = ps[:fx][2]
+        if fresh || pic[0] != key || (!sh.nil? && sh[3])
+          fresh = true
+          out = pic[2]
+          out = RGSS::Bitmap.new(ps[:bw], ps[:bh]) if out.nil? || out.width != ps[:bw] || out.height != ps[:bh]
+          rec[2][i] = [key, out, pic[1]]
+          draw_pass(out, src, ps)
+        end
+        src = rec[2][i][1]
+      end
+      src
+    end
+
+    def draw_pass(out, src, ps)
+      from = src
+      unless ps[:fx].all? { |v| v.nil? || v == 0 }
+        from = ps[:fx][3].nil? ? RGSS::Bitmap.new(src.width, src.height) : RGSS::Bitmap.new(ps[:fx][3][0], ps[:fx][3][1])
+        recolour(from, src, ps[:fx])
+      end
+      x, y = ps[:cut] || [0, 0]
+      inv = Renpy::Stage.inverse(Renpy::Stage.plane(ps[:m], [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]))
+      if inv.nil? || ps[:w] < 1 || ps[:h] < 1
+        out.clear
+      else
+        out._warp_blt(from, x, y, ps[:w].to_i, ps[:h].to_i, *inv, 0.5, 2.0)
+      end
+      from.dispose unless from.equal?(src)
+    end
+
+    def moving_picture?(b)
+      !@movies.nil? && @movies.any? { |r| b.equal?(r[:bitmap]) }
+    end
+
+    # Every frame: a Nest at rest whose pictures are not (a movie, a shader
+    # that reads the clock) is drawn again; update plays the others.
+    def tick_nests
+      return if @nested.nil? || @nested.empty?
+      @atl.each do |tag, pl|
+        next unless pl.is_a?(Renpy::Nest) && pl.done?
+        r = @nested.find { |q| q[0].equal?(@shown[tag]) }
+        next if r.nil? || r[2].empty?
+        apply_nest(r[0], pl) if moving_picture?(r[1]) || r[2].any? { |p| !p[0][0][2].nil? && p[0][0][2][3] }
+      end
+    end
+
+    def blend_sprite(spr, player)
+      blend = player.blend_type
+      spr.blend_type = blend unless (spr.blend_type || 0) == blend
+      near = player.nearest
+      near = Renpy::Expr.truthy?(@store["config.nearest_neighbor"]) if near.nil?
+      spr._nearest = near
+    end
+
     # rotate, crop and displayable steps of a transform's ATL player.
     def apply_atl_extra(spr, player)
       _, _, _, _, rot, crop = player.sprite
       turn(spr, rot, player.picture) unless rot.nil?
       tint_sprite(spr, player.matrix, player.blur, Renpy::Shader.effect(player.shader, player.uniforms), player.layout)
+      crop_sprite(spr, crop)
+      src = player.take_child
+      swap_child(spr, src, "transform", player.children) unless src.nil?
+      take_contains(spr, player)
+    end
+
+    # crop [x, y, w, h] of the sprite's picture, or all of it once more.
+    def crop_sprite(spr, crop)
       @cropped ||= []
       if !crop.nil?
         spr.src_rect = RGSS::Rect.new(crop[0], crop[1], crop[2], crop[3])
@@ -888,9 +1019,6 @@ class RenpyVN
         spr.src_rect = RGSS::Rect.new(0, 0, spr.bitmap.width, spr.bitmap.height)
         @cropped.reject! { |c| c.equal?(spr) }
       end
-      src = player.take_child
-      swap_child(spr, src, "transform", player.children) unless src.nil?
-      take_contains(spr, player)
     end
 
     # matrixcolor, blur, shader and layout (ATL#layout): the sprite shows a
@@ -1337,8 +1465,6 @@ class RenpyVN
     def transform_instrs(t)
       name, args = Renpy.transform_call(t)
       unless @project.transforms.key?(name)
-        names = Renpy.transform_names(t)
-        return Renpy::ATL.chain(names.map { |n| transform_instrs(n) }) if names.size > 1
         return Renpy::ATL.object_instrs(transform_object(t) || {}, t)
       end
       pos = []

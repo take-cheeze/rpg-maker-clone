@@ -1957,6 +1957,10 @@ module RGSS
       v
     end
 
+    def _nearest=(v)
+      @nearest = v ? true : false
+    end
+
     def blend_type=(v)
       @blend_type = v
     end
