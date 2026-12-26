@@ -350,6 +350,7 @@ class NScripter
       @reveal = []
       @reveal_ms = 0
       @char_ms = TEXT_SPEED
+      @default_ms = TEXT_SPEED
       @bgm_volume = 100
       @se_volume = 100
       @btn_hover = RGSS::Sprite.new(@viewport)
@@ -408,6 +409,9 @@ class NScripter
           draw_string(op[1], op[2], op[3], op[4])
         end
       when :textspeed
+        @char_ms = op[1] || @default_ms
+      when :defaultspeed
+        @default_ms = op[1]
         @char_ms = op[1]
       when :clear
         @reveal = []

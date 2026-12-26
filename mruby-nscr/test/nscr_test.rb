@@ -85,6 +85,14 @@ end
 
 # ---- variables and expressions ----------------------------------------------
 
+assert "NScr::Script.decode_sec undoes nscr_sec.dat's five-byte XOR" do
+  key = [0x79, 0x57, 0x0d, 0x80, 0x04]
+  plain = "*define\ngame\n"
+  packed = ""
+  plain.bytes.each_with_index { |b, i| packed << (b ^ key[i % 5]).chr }
+  assert_equal plain.bytes, NScr::Script.decode_sec(packed).bytes
+end
+
 assert "mov, add and the arithmetic commands" do
   interp, = nscr_play(NSCR_GAME + "mov %0,2+3*4:add %0,1:sub %0,5:mul %0,3:div %0,4:mov %1,%0 mod 4\n" \
                                   "mov %2,-7/2:mov %3,(1+2)*-3:inc %4:inc %4:dec %5\nend\n")
@@ -199,7 +207,7 @@ assert "clickstr waits after its characters, and _ cancels one" do
   assert_equal ["はい。」"], texts
 end
 
-assert "!w and !d delay, !s is taken out of the text" do
+assert "!w and !d delay, !s sets the speed and !sd puts it back" do
   interp = NScr::Interpreter.new(NScr::Script.new(NSCR_GAME + "あ!w250い!d40!s10う!sd\\\nwait 100:delay 5\nend\n"))
   waits = []
   6.times do
@@ -213,6 +221,8 @@ assert "!w and !d delay, !s is taken out of the text" do
   assert_equal [:delay, 100, false], waits[3]
   assert_equal [:delay, 5, true], waits[4]
   assert_equal [:end], waits[5]
+  speeds = interp.ops.select { |op| op[0] == :textspeed }
+  assert_equal [[:textspeed, 10], [:textspeed, nil]], speeds
 end
 
 # ---- choices ----------------------------------------------------------------
@@ -301,6 +311,39 @@ assert "bexec buttons run their commands and answer with the sprite" do
   assert_equal [[:vsp, 1, false], [:vsp, 2, true], [:vsp, 2, false]], shown[3, 3]
   assert_true ops.include?([:cell, 2, 1])
   assert_true ops.include?([:cell, 3, 0])
+end
+
+assert "csel hands its choices to *customsel, and cselgoto takes one" do
+  src = "*define\ngame\n*start\ncsel \"左\",*l,\"右\",*r\n*l\nmov %9,1\nend\n*r\nmov %9,2\nend\n" \
+        "*customsel\ngetcselnum %1\ngetcselstr $1,1\nbclear\nbsp 94\nbsp 96\nbexec $50,%50\n" \
+        "sub %50,94:div %50,2\ncselgoto %50\n"
+  interp = NScr::Interpreter.new(NScr::Script.new(src))
+  assert_equal [:bexec, [94, 96]], interp.run
+  assert_equal 2, interp.num(1)
+  assert_equal "右", interp.str(1)
+  interp.bexec_answer("S96", 96)
+  assert_equal [:end], interp.run
+  assert_equal 2, interp.num(9)
+end
+
+assert "nextcsel tells a textgosub whether a csel follows the text" do
+  src = "*define\ntextgosub *t\ngame\n*start\nあ\\\nい\\\n  csel \"x\",*x\n*x\nend\n" \
+        "*t\nnextcsel %1\nadd %2,%1\ntexec\nreturn\n*customsel\ncselgoto 0\n"
+  interp = NScr::Interpreter.new(NScr::Script.new(src))
+  assert_equal [:end], interp.run
+  assert_equal 1, interp.num(1)
+  assert_equal 1, interp.num(2)
+end
+
+assert "cselbtn makes a choice a text button for btnwait" do
+  src = "*define\ngame\n*start\ncsel \"左\",*l\n*l\nend\n*customsel\nbtndef clear\ncselbtn 0,7,10,20\nbtnwait %1\ncselgoto 0\n"
+  interp = NScr::Interpreter.new(NScr::Script.new(src))
+  wait = interp.run
+  assert_equal :button, wait[0]
+  assert_equal [[NScr::Interpreter::OWN_SPRITES, 7]], wait[1]
+  interp.press(7)
+  assert_equal [:end], interp.run
+  assert_equal [:csp, NScr::Interpreter::OWN_SPRITES], interp.ops.find { |op| op[0] == :csp }
 end
 
 assert "textgosub takes the click waits, and texec turns the page" do
@@ -413,7 +456,7 @@ assert "loadgosub runs after a load, before the saved wait comes back" do
   interp = NScr::Interpreter.new(NScr::Script.new(src))
   interp.store = NscrTestStore.new
   assert_equal [:click, "あ"], interp.run
-  assert_true interp.ops.include?([:textspeed, 15])
+  assert_true interp.ops.include?([:defaultspeed, 15])
   interp.save_slot(1)
   interp.ops.clear
   interp.load_slot(1)
@@ -464,6 +507,24 @@ assert "NScr::Archive reads an ns2's quoted names and sequential files" do
   ensure
     File.delete(path)
   end
+end
+
+assert "NScr::Archive finds an ns2 behind the one or two bytes ns2 / ns3 put first" do
+  path = "nscr_test_01.ns2"
+  index = "\"a.txt\"" + [2].pack("V") + "e"
+  File.open(path, "wb") { |f| f.write("\0\0" + [4 + index.bytesize].pack("V") + index + "hi") }
+  begin
+    assert_equal "hi", NScr::Archive.new(path).read("a.txt")
+  ensure
+    File.delete(path)
+  end
+end
+
+assert "NScr::Bzip2 decodes what an NBZ packs" do
+  packed = [66, 90, 104, 57, 49, 65, 89, 38, 83, 89, 24, 178, 100, 90, 0, 0, 34, 127, 128, 127, 255, 255, 255, 255, 255, 255, 255, 129, 32, 16, 0, 48, 0, 0, 16, 32, 0, 84, 66, 154, 70, 140, 134, 9, 166, 128, 98, 96, 141, 52, 209, 163, 67, 65, 129, 160, 48, 76, 77, 48, 19, 38, 0, 19, 19, 19, 0, 76, 76, 154, 100, 209, 147, 8, 16, 124, 63, 138, 40, 220, 71, 228, 65, 37, 22, 97, 167, 115, 61, 14, 136, 164, 154, 138, 172, 187, 12, 180, 219, 157, 93, 121, 254, 208, 67, 23, 120, 228, 150, 105, 232, 167, 191, 137, 60, 250, 247, 47, 207, 191, 191, 205, 61, 20, 148, 182, 88, 75, 132, 68, 2, 224, 0, 16, 40, 146, 241, 119, 36, 83, 133, 9, 1, 139, 38, 69, 160].pack("C*")
+  got = NScr::Bzip2.decode(packed, 0, 156)
+  assert_equal "RIFFababababababababababababababababababababababababababababababababababababababababzzzzzzzz".bytes + (0...64).to_a, got.bytes
+  assert_raise(NScr::Error) { NScr::Bzip2.decode(packed, 0, 10) }
 end
 
 assert "NScr::Archive.decode_lzss copies literals and window matches" do

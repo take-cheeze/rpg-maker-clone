@@ -44,6 +44,8 @@ module NScr
   class Script
     # nscript.dat is the script with every byte XORed with this.
     DAT_KEY = 0x84
+    # nscr_sec.dat is XORed with these in turn.
+    SEC_KEY = [0x79, 0x57, 0x0d, 0x80, 0x04].freeze
     DEFAULT_GLOBAL_BORDER = 200
 
     attr_reader :lines, :labels, :width, :height, :global_border, :sources
@@ -53,7 +55,8 @@ module NScr
       !source_paths(dir).empty?
     end
 
-    # 0.txt .. 99.txt (or their two-digit spellings) in order, else nscript.dat.
+    # 0.txt .. 99.txt (or their two-digit spellings) in order, else
+    # nscr_sec.dat, else nscript.dat.
     def self.source_paths(dir)
       paths = []
       100.times do |i|
@@ -62,17 +65,25 @@ module NScr
         paths << path unless path.nil?
       end
       return paths unless paths.empty?
-      dat = NScr.find_file(dir, "nscript.dat")
+      dat = NScr.find_file(dir, "nscr_sec.dat") || NScr.find_file(dir, "nscript.dat")
       dat.nil? ? [] : [dat]
     end
 
     def self.load(dir)
       paths = source_paths(dir)
-      raise Error, "#{dir}: no 0.txt .. 99.txt or nscript.dat" if paths.empty?
+      if paths.empty?
+        hint = NScr.find_file(dir, "nscript.___").nil? ? "" : " (nscript.___ needs the game's EXE as its key and is not read)"
+        raise Error, "#{dir}: no 0.txt .. 99.txt, nscr_sec.dat or nscript.dat#{hint}"
+      end
       text = ""
       paths.each do |path|
         bytes = File.open(path, "rb") { |f| f.read }
-        bytes = decode_dat(bytes) if path.downcase.end_with?(".dat")
+        lower = path.downcase
+        if lower.end_with?("nscr_sec.dat")
+          bytes = decode_sec(bytes)
+        elsif lower.end_with?(".dat")
+          bytes = decode_dat(bytes)
+        end
         text << NScr.sjis_to_utf8(bytes)
         text << "\n"
       end
@@ -85,6 +96,17 @@ module NScr
       n = out.bytesize
       while i < n
         out.setbyte(i, out.getbyte(i) ^ DAT_KEY)
+        i += 1
+      end
+      out
+    end
+
+    def self.decode_sec(bytes)
+      out = bytes.dup
+      i = 0
+      n = out.bytesize
+      while i < n
+        out.setbyte(i, out.getbyte(i) ^ SEC_KEY[i % 5])
         i += 1
       end
       out

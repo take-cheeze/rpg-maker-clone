@@ -43,7 +43,8 @@ module NScr
     # arguments are skipped.
     NOOPS = %w[
       abssetcursor arc automode automode_time autoclick autosaveoff autosaveon
-      bgmdownmode bgmfadeout btime chvol clickvoice getenter linkcolor
+      bcursor bgmdownmode bgmfadeout btime chvol clickvoice getenter getmclick
+      linkcolor
       menu_window mode_wave_demo play playonce r_trap rubyoff rubyon savedir
       spfont voicevol
       defaultfont defbgmvol defmp3vol defsevol defvoicevol
@@ -106,6 +107,7 @@ module NScr
       @bexec_hover = nil
       @bexec_applied = false
       @textgosub = nil
+      @csel = []
       @loadgosub = nil
       @pretextgosub = nil
       @text_wait = nil
@@ -250,7 +252,7 @@ module NScr
       cmds = sprite.nil? ? nil : @bsp[sprite]
       bexec_run(cmds[2]) unless cmds.nil?
       assign(@bexec_target[0], result)
-      assign(@bexec_target[1], 0) unless @bexec_target[1].nil?
+      assign(@bexec_target[1], sprite.nil? ? -1 : sprite) unless @bexec_target[1].nil?
       @bexec_target = nil
       @held = nil
     end
@@ -1099,14 +1101,33 @@ module NScr
         # slow, normal, fast: milliseconds a character; normal is the one used
         num_expr
         comma!
-        @ops << [:textspeed, num_expr]
+        @ops << [:defaultspeed, num_expr]
       when "textspeed"
         @ops << [:textspeed, num_expr]
       when "pretextgosub"
         @pretextgosub = label_arg
       when "nextcsel"
-        # choices made of sprites (csel) are not modelled
-        assign(var_target, 0)
+        assign(var_target, next_csel? ? 1 : 0)
+      when "csel"
+        return cmd_select("csel")
+      when "getcselnum"
+        assign(var_target, @csel.size)
+      when "getcselstr"
+        target = var_target
+        comma!
+        assign(target, csel_choice(num_expr)[0])
+      when "cselbtn"
+        cmd_cselbtn
+      when "cselgoto"
+        choice = csel_choice(num_expr)
+        @csel.size.times do |i|
+          next if @scene_sprites.delete(OWN_SPRITES + i).nil?
+          @spbtns.delete(OWN_SPRITES + i)
+          @ops << [:csp, OWN_SPRITES + i]
+        end
+        @csel = []
+        new_page
+        jump_label(choice[1])
       when "texec", "texec2"
         if @text_wait == :newpage
           new_page
@@ -1690,10 +1711,12 @@ module NScr
       kind = @src.getbyte(@pos + 1)
       @pos += 2
       if kind == 0x73
+        # !sd: back to the script's speed
         if peek == 0x64
           @pos += 1
+          @ops << [:textspeed, nil]
         else
-          read_int
+          @ops << [:textspeed, read_int]
         end
         return nil
       end
@@ -1984,7 +2007,7 @@ module NScr
         window: [@win_x, @win_y, @cols, @rows, @fw, @fh, @sx, @sy], color: @color, tx: @tx, ty: @ty,
         clickstr: @clickstr.keys, clickstr_lines: @clickstr_lines, spbtns: @spbtns, trap: @trap,
         btn_image: @btn_image, btns: @btns, bsp: @bsp, bdef: @bdef, bexec_target: @bexec_target,
-        text_wait: @text_wait,
+        text_wait: @text_wait, csel: @csel,
         in_text: @in_text, pending: @pending, after_click: @after_click, fresh_page: @fresh_page,
         suppress_newline: @suppress_newline, select: @select, button_target: @button_target,
         held: @held, page: @page, bg: @scene_bg, ld: @scene_ld, sprites: @scene_sprites,
@@ -2024,6 +2047,7 @@ module NScr
       @bexec_target = d[:bexec_target]
       @bexec_applied = false
       @text_wait = d[:text_wait]
+      @csel = d[:csel] || []
       @trap = d[:trap]
       @in_text = d[:in_text]
       @pending = d[:pending]
@@ -2121,7 +2145,61 @@ module NScr
       @ops << [:se, channel, str_expr, looped]
     end
 
+    # Sprites the engine makes for itself start here.
+    OWN_SPRITES = 100_000
+
+    # cselbtn n,button,x,y: the choice as a text button for btnwait.
+    def cmd_cselbtn
+      index = num_expr
+      comma!
+      button = num_expr
+      comma!
+      x = num_expr
+      comma!
+      y = num_expr
+      return if index < 0 || index >= @csel.size || @csel[index][0].empty?
+      no = OWN_SPRITES + index
+      spec = ":s/#{@fw},#{@fh},0;#ffffff#808080#{@csel[index][0]}"
+      @scene_sprites[no] = [spec, x, y, 255, true, 0]
+      @ops << [:lsp, no, spec, x, y, 255, true]
+      @spbtns[no] = button
+    end
+
+    def csel_choice(index)
+      raise Error, "csel choice #{index} of #{@csel.size}" if index < 0 || index >= @csel.size
+      @csel[index]
+    end
+
+    # Whether the command after the text being waited on (or after this one)
+    # is a csel.
+    def next_csel?
+      line = @line
+      pos = @pos
+      frame = @stack.reverse.find { |f| f[0] == :gosub && f[6] }
+      unless frame.nil?
+        line = frame[1]
+        pos = frame[2]
+      end
+      while line < @lines.size
+        src = @lines[line]
+        n = src.bytesize
+        while pos < n
+          b = src.getbyte(pos)
+          break unless b == SPACE || b == TAB || b == COLON
+          pos += 1
+        end
+        if pos < n && src.getbyte(pos) != SEMI
+          return false unless pos + 4 <= n && src.byteslice(pos, 4).downcase == "csel"
+          return pos + 4 == n || !Script.ident_byte?(src.getbyte(pos + 4))
+        end
+        line += 1
+        pos = 0
+      end
+      false
+    end
+
     # select "text",*label,...  selgosub likewise  selnum %v,"text",...
+    # csel likewise, but the script shows them.
     # A list may run on to the next line after a comma.
     def cmd_select(kind)
       target = nil
@@ -2144,6 +2222,12 @@ module NScr
       end
       skip_statement
       @jumped = true
+      if kind == "csel"
+        # the script draws these itself, from *customsel
+        @csel = choices
+        jump_label("customsel")
+        return nil
+      end
       @select = [kind, choices, target]
       if @tx > 0
         @tx = 0
