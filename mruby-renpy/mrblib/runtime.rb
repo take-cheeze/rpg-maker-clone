@@ -2621,8 +2621,9 @@ class RenpyVN
       # The backend scales a sprite about its centre (RGSS._ignore_sprite_origin),
       # and player.sprite gives an unturned image's zoomed box.
       if turned.nil? && !spr.bitmap.nil?
-        x += ((player.zoom_x - 1.0) * spr.bitmap.width / 2).round
-        y += ((player.zoom_y - 1.0) * spr.bitmap.height / 2).round
+        w, h = player.picture
+        x += ((player.zoom_x - 1.0) * w / 2).round
+        y += ((player.zoom_y - 1.0) * h / 2).round
       end
       spr.x = x
       spr.y = y
@@ -2630,6 +2631,8 @@ class RenpyVN
       spr.zoom_x = player.zoom_x
       spr.zoom_y = player.zoom_y
       spr.mirror = player.mirror?
+      blend = player.additive? ? 1 : 0
+      spr.blend_type = blend unless (spr.blend_type || 0) == blend
       apply_atl_extra(spr, player)
     end
 

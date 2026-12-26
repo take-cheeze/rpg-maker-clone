@@ -671,10 +671,10 @@ class RenpyVN
     # Ren'Py turns clockwise about the image centre; RGSS's angle is
     # counter-clockwise about (ox, oy), which this backend uses as the pivot
     # only, not as a position offset.
-    def turn(spr, deg)
-      b = spr.bitmap
-      spr.ox = b.width / 2
-      spr.oy = b.height / 2
+    def turn(spr, deg, size = nil)
+      size ||= [spr.bitmap.width, spr.bitmap.height]
+      spr.ox = (size[0] / 2).to_i
+      spr.oy = (size[1] / 2).to_i
       spr.angle = -deg
     end
 
@@ -814,11 +814,12 @@ class RenpyVN
     # ---- ATL images and transform extras ------------------------------------
 
     # A replacement can still be leaving when its successor is hidden.
-    # Only a normal hide is cancelled by showing the same tag again.
+    # Only a normal hide is cancelled by showing the same tag again, unless
+    # show_cancels_hide is off.
     def hold_outgoing(tag, spr, player, event)
       return false if player.nil? || !player.event(event)
       @hiding ||= {}
-      key = event == "hide" ? tag : player
+      key = event == "hide" && player.cancels_hide? ? tag : player
       @hiding[key] = [spr, player, tag, event]
       apply_atl(spr, player)
       true
@@ -874,19 +875,30 @@ class RenpyVN
     # rotate, crop and displayable steps of a transform's ATL player.
     def apply_atl_extra(spr, player)
       _, _, _, _, rot, crop = player.sprite
-      turn(spr, rot) unless rot.nil?
-      tint_sprite(spr, player.matrix, player.blur, Renpy::Shader.effect(player.shader, player.uniforms))
-      spr.src_rect = RGSS::Rect.new(crop[0], crop[1], crop[2], crop[3]) unless crop.nil?
+      turn(spr, rot, player.picture) unless rot.nil?
+      tint_sprite(spr, player.matrix, player.blur, Renpy::Shader.effect(player.shader, player.uniforms), player.layout)
+      @cropped ||= []
+      if !crop.nil?
+        spr.src_rect = RGSS::Rect.new(crop[0], crop[1], crop[2], crop[3])
+        unless @cropped.any? { |c| c.equal?(spr) }
+          @cropped.reject! { |c| c.disposed? }
+          @cropped.push(spr)
+        end
+      elsif !@cropped.empty? && @cropped.any? { |c| c.equal?(spr) }
+        spr.src_rect = RGSS::Rect.new(0, 0, spr.bitmap.width, spr.bitmap.height)
+        @cropped.reject! { |c| c.equal?(spr) }
+      end
       src = player.take_child
       swap_child(spr, src, "transform", player.children) unless src.nil?
       take_contains(spr, player)
     end
 
-    # matrixcolor, blur and shader: the sprite shows a copy of its picture,
-    # blurred, drawn through the shader and then put through the matrix. A
-    # record is [sprite, picture, [matrix, blur, shader], copy].
-    def tint_sprite(spr, matrix, blur, shader = nil)
-      m = matrix.nil? && blur <= 0 && shader.nil? ? nil : [matrix, blur, shader]
+    # matrixcolor, blur, shader and layout (ATL#layout): the sprite shows a
+    # copy of its picture, laid out, blurred, drawn through the shader and
+    # then put through the matrix. A record is [sprite, picture, [matrix,
+    # blur, shader, layout], copy].
+    def tint_sprite(spr, matrix, blur, shader = nil, layout = nil)
+      m = matrix.nil? && blur <= 0 && shader.nil? && layout.nil? ? nil : [matrix, blur, shader, layout]
       @tinted ||= []
       return if m.nil? && @tinted.empty?
       @tinted.reject! do |r|
@@ -906,29 +918,47 @@ class RenpyVN
       end
       return if !rec.nil? && rec[1].equal?(src) && rec[2] == m
       copy = rec.nil? ? nil : rec[3]
-      if copy.nil? || copy.width != src.width || copy.height != src.height
+      cw, ch = layout.nil? ? [src.width, src.height] : layout
+      if copy.nil? || copy.width != cw || copy.height != ch
         copy.dispose unless copy.nil?
-        copy = RGSS::Bitmap.new(src.width, src.height)
+        copy = RGSS::Bitmap.new(cw, ch)
       end
       recolour(copy, src, m)
       # A movie's frames change under the copy: tick_movies redoes it.
       movie[:tint] = [copy, m] unless movie.nil?
       if rec.nil?
-        what = !shader.nil? ? "shader: a picture drawn through its shader" : (matrix.nil? ? "blur: a picture drawn blurred" : "matrixcolor: a picture drawn through its matrix")
+        what = !layout.nil? ? "tile and pan: a picture drawn #{cw}x#{ch}" : !shader.nil? ? "shader: a picture drawn through its shader" : (matrix.nil? ? "blur: a picture drawn blurred" : "matrixcolor: a picture drawn through its matrix")
         $stderr.puts "[RENPY-ATL] #{what}"
       end
       @tinted.delete(rec) unless rec.nil?
       @tinted.push([spr, src, m, copy])
-      # Assigning a bitmap resets the sprite's source rectangle.
+      # Assigning a bitmap resets the sprite's source rectangle, which a
+      # laid out picture does not share.
+      unless layout.nil?
+        spr.bitmap = copy
+        return
+      end
       box = spr.src_rect
       keep = [box.x, box.y, box.width, box.height]
       spr.bitmap = copy
       spr.src_rect = RGSS::Rect.new(keep[0], keep[1], keep[2], keep[3])
     end
 
-    # src into copy: blurred by m[1], through the shader m[2] (Shader.effect)
+    # src into copy: laid out by m[3], blurred by m[1], through the shader m[2] (Shader.effect)
     # and then through the matrix m[0]. A shader that cannot run is left out.
     def recolour(copy, src, m)
+      unless m[3].nil?
+        plain = m[0].nil? && m[1] <= 0 && m[2].nil?
+        laid = plain ? copy : RGSS::Bitmap.new(copy.width, copy.height)
+        laid.clear
+        all = RGSS::Rect.new(0, 0, src.width, src.height)
+        m[3][2].each { |x, y| laid.blt(x, y, src, all) }
+        unless plain
+          recolour(copy, laid, m[0, 3])
+          laid.dispose
+        end
+        return
+      end
       from = src
       if m[1] > 0
         copy._blur_blt(src, m[1])

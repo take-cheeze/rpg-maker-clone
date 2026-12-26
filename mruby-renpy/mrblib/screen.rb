@@ -1247,9 +1247,10 @@ module Renpy
           moves = true if ins[0] == :interp || ins[0] == :repeat
           pairs = ins[0] == :set ? ins[1] : (ins[0] == :interp ? ins[3] : [])
           pairs.each do |p, v|
-            if p == "zoom" || p == "zzoom" || Stage::NUMBERS.include?(p) || Stage::VALUES.include?(p)
+            if p == "zoom" || p == "zzoom" || Stage::NUMBERS.include?(p) || Stage::VALUES.include?(p) ||
+               (ATL::LAYOUT.key?(p) && p != "xsize" && p != "ysize") || %w[fit crop_relative show_cancels_hide].include?(p)
               screen_note(ctx, "at #{name}: #{p} not drawn")
-            else
+            elsif !v.nil?
               props[p] = v.to_s
             end
           end
