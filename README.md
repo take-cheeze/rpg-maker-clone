@@ -870,12 +870,12 @@
 
 ### NScripter
 
-- An **NScripter** visual novel (a folder with `0.txt` .. `99.txt`,
+- An **NScripter** visual novel (a folder with `0.txt` .. `9999.txt`,
   `nscr_sec.dat`, `nscript.dat`, or `nscript.___` beside its EXE) plays its script (`mruby-nscr`): text with click waits and
   page breaks, `bg` / `ld` / `cl` / `print`, `select` / `selgosub` / `selnum`,
   the script's own choices (`csel`),
   variables, arrays and aliases, `if` / `for` / `goto` / `gosub` / `defsub`,
-  picture and text sprites (`lsp` / `csp` / `msp` / `vsp` / `cell`), buttons
+  picture and text sprites (`lsp` / `csp` / `msp` / `vsp` / `cell`), scaled and turned ones (`lsp2` ..), buttons
   (`spbtn` / `btn` / `btnwait`, `bsp` / `bexec`), the script's own click
   waits (`textgosub`), `trap`, music and sound, and files from `arc.sar` /
   `arc.nsa` (stored, LZSS, SPB and NBZ) and `00.ns2` .. . Confirm or a click
@@ -889,10 +889,11 @@
 - In a button wait the wheel, the keys a script asks for (`getenter`,
   `getcursor`, ..) and its time limit (`btntime`) answer too; at a click wait
   the wheel turned up opens the pages already read.
+- `textfield` and `input` take typed text; Enter ends them.
 - Auto mode (`automode`) starts from the game's menu; any input ends it.
-- Plugin DLLs are not run. `exec_dll` / `getret` answer from a `dll.txt` in the
-  game folder, in ONScripter's format (`[name.dll]`, `ret = 1`,
-  `str = "text"`), else 0; a DLL effect cross-fades. A command the engine does
+- Plugin DLLs (`exec_dll`, `setlayer`, DLL effects) run in an external host that
+  you turn on, or are answered from a `dll.txt` ([docs/nscr-dll.md](docs/nscr-dll.md)).
+  Without either, `getret` gives 0 and a DLL effect cross-fades. A command the engine does
   not know is logged once as `[NSCR] line N: ...` and skipped.
 
 ### Ren'Py
@@ -1161,8 +1162,9 @@
   ATL also takes `xysize`, `maxsize`, `fit`, `corner1`/`corner2`,
   `xtile`/`ytile`, `xpan`/`ypan`, `fps`, `additive`, `blend` ("normal", "add",
   "multiply", "min", "max") and `nearest`.
-  Splines (`knot`) work; `clockwise` and `circles` do not. Several transforms
-  in one `at` clause wrap each other.
+  Splines (`knot`) and circular motion (`clockwise`, `counterclockwise`,
+  `circles`, `anchorangle`/`anchorradius` around `anchoraround`) work. Several
+  transforms in one `at` clause wrap each other.
   In a screen, `at` takes any of this on a displayable or the whole screen,
   also as an `at transform:` block, with `on show`/`hide`/`hover`/`idle`; the
   mouse hits a button where it is drawn. The 3D stage, `contains` and
