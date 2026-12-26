@@ -282,6 +282,92 @@ assert "trap jumps away from a delay until trap off" do
   assert_equal [0, 1], [interp.num(0), interp.num(1)]
 end
 
+# Save files kept in memory.
+class NscrTestStore
+  attr_reader :files
+
+  def initialize
+    @files = {}
+  end
+
+  def read(name)
+    @files[name]
+  end
+
+  def write(name, data)
+    @files[name] = data
+  end
+end
+
+assert "NScr::Save round-trips nested values" do
+  value = { a: [1, -2, nil, true, false], "か" => { 3 => "x:y;z", k: :sym }, e: [] }
+  assert_equal value, NScr::Save.load(NScr::Save.dump(value))
+  assert_raise(NScr::Error) { NScr::Save.load("junk") }
+  assert_raise(NScr::Error) { NScr::Save.load(NScr::Save.dump("abc")[0, 14]) }
+end
+
+assert "a save made in a click wait comes back with its screen, page and variables" do
+  src = NSCR_GAME + "mov %0,1:bg \"a.bmp\",1:ld l,\"l.bmp\",1:lsp 4,\"s.bmp\",2,3:bgm \"m.ogg\"\n" \
+                    "gosub *sub\nend\n*sub\nあい@う\\\nmov %0,2:bg black,1:csp 4:stop\nえ\\\nreturn\n"
+  interp = NScr::Interpreter.new(NScr::Script.new(src))
+  interp.store = NscrTestStore.new
+  assert_equal [:click, "あい"], interp.run
+  interp.save_slot(3)
+  assert_equal "あい", interp.slot_title(3)
+  assert_equal nil, interp.slot_title(1)
+  interp.resume
+  interp.run
+  interp.resume
+  assert_equal [:click, "え"], interp.run
+  assert_equal 2, interp.num(0)
+  interp.ops.clear
+  interp.load_slot(3)
+  assert_equal [:click, "あい"], interp.run
+  assert_equal 1, interp.num(0)
+  ops = interp.ops
+  assert_equal :reset, ops[0][0]
+  assert_true ops.include?([:bg, "a.bmp"])
+  assert_true ops.include?([:ld, "l", "l.bmp"])
+  assert_true ops.include?([:lsp, 4, "s.bmp", 2, 3, 255, true])
+  assert_true ops.include?([:bgm, "m.ogg", true])
+  assert_equal %w[あ い], ops.select { |op| op[0] == :char }.map { |op| op[3] }
+  interp.resume
+  assert_equal [:click, "う"], interp.run
+  interp.resume
+  assert_equal [:click, "え"], interp.run
+  interp.resume
+  assert_equal [:end], interp.run
+  assert_raise(NScr::Error) { interp.load_slot(1) }
+end
+
+assert "savegame / loadgame run from the script, and globals outlive both" do
+  store = NscrTestStore.new
+  src = NSCR_GAME + "savefileexist %1,1\nmov %0,5:savegame 1:savefileexist %2,1\n" \
+                    "inc %0:inc %200\nif %200<3 loadgame 1\nend\n"
+  interp = NScr::Interpreter.new(NScr::Script.new(src))
+  interp.store = store
+  assert_equal [:end], interp.run
+  assert_equal [6, 0, 1, 3], [interp.num(0), interp.num(1), interp.num(2), interp.num(200)]
+  again = NScr::Interpreter.new(NScr::Script.new(src))
+  again.store = store
+  assert_equal 3, again.num(200)
+  assert_equal 0, again.num(0)
+end
+
+assert "rmenu, savename and systemcall set the menu up and ask for its screens" do
+  src = NSCR_GAME + "rmenu \"セーブ\",save,\"もどる\",reset\nsavename \"S\",\"L\",\"slot\"\nsavenumber 5\n" \
+                    "rmode 0\nsystemcall load\nsystemcall end\nmov %0,1\n"
+  interp = NScr::Interpreter.new(NScr::Script.new(src))
+  assert_equal [:system, "load"], interp.run
+  assert_equal [["セーブ", "save"], ["もどる", "reset"]], interp.rmenu
+  assert_equal %w[S L slot], interp.save_names
+  assert_equal 5, interp.save_slots
+  assert_equal false, interp.menu?
+  interp.resume
+  assert_equal [:end], interp.run
+  assert_equal 0, interp.num(0)
+end
+
 assert "NScr::Archive reads an ns2's quoted names and sequential files" do
   path = "nscr_test_00.ns2"
   index = "\"a.txt\"" + [2].pack("V") + "\"dir\\b.txt\"" + [3].pack("V") + "e"

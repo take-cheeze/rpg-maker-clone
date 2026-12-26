@@ -22,9 +22,12 @@ class NScripter
     $stderr.puts "[NSCR-SCRIPT] lines=#{@script.lines.size} labels=#{@script.labels.size} " \
                  "screen=#{@script.width}x#{@script.height}"
     @interp = NScr::Interpreter.new(@script, @dir)
+    @interp.store = NScr::Save::Files.new(@dir)
     RGSS.asset_archive = NScr::Assets.new(archives) unless archives.empty?
     @screen = Screen.new(@dir, @script.width, @script.height, @interp.font_height)
+    @menu = Menu.new(@screen, @interp, @script.width, @script.height)
     @auto = defined?(NSCR_AUTO_TEST) && NSCR_AUTO_TEST
+    @skip = false
     @frames = 0
     @wait = nil
     @wait_until = 0
@@ -62,7 +65,14 @@ class NScripter
     down = RGSS::Input.mouse_pressed?
     clicked = down && !@mouse_was_down
     @mouse_was_down = down
+    cancel = cancel?
+    return update_menu(clicked, cancel) if @menu.open?
     begin_wait if @wait.nil?
+    return if @wait.nil? || @menu.open?
+    if cancel && (@wait[0] == :click || @wait[0] == :select) && @interp.menu?
+      @menu.open("rmenu", false)
+      return
+    end
     case @wait[0]
     when :click
       answer if @auto || clicked || confirm? || skipping?
@@ -94,9 +104,82 @@ class NScripter
     RGSS::Input.trigger?(RGSS::Input::C)
   end
 
-  # Holding Ctrl runs through every click wait, as in NScripter.
+  # Cancel or a right click (where the backend tells mouse buttons apart).
+  def cancel?
+    return true if RGSS::Input.trigger?(RGSS::Input::B)
+    return false unless RGSS.respond_to?(:_vkey)
+    bits = RGSS._vkey(2, true)
+    !bits.nil? && (bits & 2) != 0
+  end
+
+  # Holding Ctrl runs through every click wait, as in NScripter; the menu's
+  # skip does until the next choice.
   def skipping?
-    RGSS::Input.press?(RGSS::Input::CTRL)
+    @skip || RGSS::Input.press?(RGSS::Input::CTRL)
+  end
+
+  def pressed?(key)
+    RGSS::Input.trigger?(key) || RGSS::Input.repeat?(key)
+  end
+
+  def update_menu(clicked, cancel)
+    action = @menu.update(clicked, confirm?, cancel, pressed?(RGSS::Input::UP), pressed?(RGSS::Input::DOWN),
+                          RGSS::Input.mouse_x, RGSS::Input.mouse_y)
+    return if action.nil?
+    system = @wait[0] == :system
+    case action[0]
+    when :save
+      save_game(action[1])
+    when :load
+      return if load_game(action[1])
+    when :reset
+      $stderr.puts "[NSCR-RESET]"
+      @interp.reset!
+      @wait = nil
+      return
+    when :skip
+      @skip = true
+    when :end
+      $stderr.puts "[NSCR-END]"
+      @done = true
+    end
+    answer if system
+  end
+
+  def save_game(slot)
+    @interp.save_slot(slot)
+    $stderr.puts "[NSCR-SAVE] #{slot}"
+  rescue NScr::Error, SystemCallError => e
+    $stderr.puts "[NSCR] save #{slot}: #{e.message}"
+  end
+
+  # true when the game is now the saved one.
+  def load_game(slot)
+    @interp.load_slot(slot)
+    $stderr.puts "[NSCR-LOAD] #{slot}"
+    @skip = false
+    @wait = nil
+    true
+  rescue NScr::Error => e
+    $stderr.puts "[NSCR] load #{slot}: #{e.message}"
+    false
+  end
+
+  # A `systemcall` screen; the auto test passes them by.
+  def begin_system(kind)
+    $stderr.puts "[NSCR-SYSTEM] #{kind}"
+    case kind
+    when "skip"
+      @skip = true
+      answer
+    when "automode"
+      answer
+    when "rmenu", "save", "load", "lookback", "windowerase"
+      @auto ? answer : @menu.open(kind, true)
+    else
+      $stderr.puts "[NSCR] systemcall #{kind}: unsupported"
+      answer
+    end
   end
 
   def answer
@@ -125,12 +208,16 @@ class NScripter
       $stderr.puts "[NSCR-TEXT] #{text.split("\n").join(' / ')}" unless text.empty?
     when :delay
       @wait_until = now_ms + @wait[1]
+    when :system
+      begin_system(@wait[1])
     when :select
+      @skip = false
       rows = @wait[1]
       $stderr.puts "[NSCR-SELECT] #{rows.map { |r| r[2] }.join(' | ')}"
       @choice = 0
       @screen.draw_choices(rows, @choice)
     when :button
+      @skip = false
       $stderr.puts "[NSCR-BUTTONS] #{@wait[1].map { |pair| pair[1] }.sort.join(' ')}"
       @screen.show_now
     end
@@ -186,6 +273,9 @@ class NScripter
   class Screen
     SELECT_ON = "#ffffff"
     SELECT_OFF = "#a0a0a0"
+    HISTORY = 50
+
+    attr_reader :viewport
 
     def initialize(dir, width, height, font_height)
       @dir = dir
@@ -197,6 +287,9 @@ class NScripter
       @bg.bitmap.fill_rect(0, 0, width, height, RGSS::Color.new(0, 0, 0, 255))
       @standing = {}
       @sprites = {}
+      # the [:char] ops of the page on show, and of the pages before it
+      @page = []
+      @history = []
       @overlay = RGSS::Sprite.new(@viewport)
       @overlay.z = OVERLAY_Z
       @overlay.visible = false
@@ -234,8 +327,14 @@ class NScripter
       case op[0]
       when :char
         show_text(true)
+        @page << op
         draw_string(op[1], op[2], op[3], op[4])
       when :clear
+        unless @page.empty?
+          @history << @page
+          @history.shift if @history.size > HISTORY
+          @page = []
+        end
         @text.bitmap.clear
       when :window
         @font_h = op[1]
@@ -292,6 +391,8 @@ class NScripter
       when :underline
         @underline = op[1]
       when :reset
+        @page = []
+        @history = []
         hold_screen
         set_background("#000000")
         clear_sprite(-1)
@@ -339,11 +440,30 @@ class NScripter
       found
     end
 
-    private
+    def history_size
+      @history.size
+    end
+
+    # Shows a page already read in place of the current one.
+    def show_page(index)
+      draw_page(@history[index])
+    end
+
+    def show_current
+      draw_page(@page)
+    end
 
     def show_text(on)
       @back.visible = on
       @text.visible = on
+    end
+
+    private
+
+    def draw_page(page)
+      @text.bitmap.clear
+      page.each { |op| draw_string(op[1], op[2], op[3], op[4]) }
+      show_text(true)
     end
 
     def draw_string(x, y, text, color)
