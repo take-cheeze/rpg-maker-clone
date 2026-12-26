@@ -474,13 +474,13 @@ class RenpyVN
   class PlayScene
     private
 
-    # A layer drawn on the 3D stage: { m: layer space to the screen, alpha:,
-    # lens:, eye: }, nil when nothing on it leaves the plane. Transforms wrap
+    # A layer drawn on the 3D stage: { m: layer space to the screen, view:
+    # the same without perspective, alpha:, lens:, eye: }, nil when nothing on it leaves the plane. Transforms wrap
     # as in layer_map; a camera with `perspective` sees all before it.
     def layer_space(layer)
       tf = (@layer_tf || {})[layer] || {}
       players = %w[show_layer camera].flat_map { |k| tf[k].nil? ? [] : tf[k][0] }
-      return nil unless players.any?(&:staged?) || (layer == "master" && staged_players.any?(&:staged?))
+      return nil unless players.any?(&:staged?) || (layer == "master" && (staged_players.any?(&:staged?) || model_shown?))
       stage = Renpy::Stage
       w = RGSS::Graphics.width.to_f
       h = RGSS::Graphics.height.to_f
@@ -516,10 +516,12 @@ class RenpyVN
           cw = w * pl.zoom_x
           ch = h * pl.zoom_y
           m = stage.mul(stage.scale(pl.zoom_x, pl.zoom_y, 1), m)
-          m = stage.mul(stage.projection(cw, ch, lens), stage.mul(pl.view(cw, ch, lens), m))
+          sp[:view] = stage.mul(pl.view(cw, ch, lens), m)
+          m = stage.mul(stage.projection(cw, ch, lens), sp[:view])
         end
       end
       sp[:m] = stage.mul(settled(at, off, cw, ch), m)
+      sp[:view] ||= sp[:m]
       sp
     end
 
@@ -580,6 +582,8 @@ class RenpyVN
     # perspective (warp_sprite).
     def stage_sprite(spr, sp, live)
       return if spr.bitmap.nil? || spr.visible == false
+      model = live ? nil : model_of(spr)
+      return stage_model(spr, model, sp) unless model.nil?
       box = spr.src_rect
       w = box.width
       h = box.height
@@ -592,7 +596,7 @@ class RenpyVN
       save_sprite(spr, ox, oy)
       fade_sprite(spr, sp[:alpha])
       ws = [[0, 0], [w, 0], [w, h], [0, h]].map { |u, v| Renpy::Stage.point(map, u, v)[2] }
-      near, far = sp[:lens].nil? ? [0.001, 1000.0] : [sp[:lens][0] / sp[:lens][1].to_f, sp[:lens][2] / sp[:lens][1].to_f]
+      near, far = near_far(sp)
       if ws.max < near || ws.min > far || Renpy::Stage.culled?(live ? sp[:cull] : sprite_cull(spr, sp), map)
         spr.visible = false
         return
@@ -610,6 +614,16 @@ class RenpyVN
       spr.zoom_y = up[1]
       spr.mirror = up[3] unless (spr.mirror ? true : false) == up[3]
       pin_sprite(spr, ox, oy, -up[2])
+    end
+
+    # The lens's reach in distances of its plane.
+    def near_far(sp)
+      sp[:lens].nil? ? [0.001, 1000.0] : [sp[:lens][0] / sp[:lens][1].to_f, sp[:lens][2] / sp[:lens][1].to_f]
+    end
+
+    # Whether a model is on the master layer: only the stage draws those.
+    def model_shown?
+      !@models.nil? && !@models.empty? && layer_sprites("master").any? { |s| !model_of(s).nil? }
     end
 
     # gl_depth: the sprites drawn change places in the order they are drawn
@@ -641,22 +655,54 @@ class RenpyVN
        s * zx, c * zy, spr.y + oy - s * zx * px - c * zy * oy]
     end
 
-    # The sprite shows its picture as the map draws it on a bitmap of the
-    # part of the screen it covers. Kept while nothing about it changes; a
-    # record is [sprite, key, bitmap, picture].
-    def warp_sprite(spr, map, box, near, far, live)
+    # The part of the screen [left, top, right, bottom] that points [x * w,
+    # y * w, w] may cover: all of it when one is nearer than near.
+    def covered(pts, near)
       sw = RGSS::Graphics.width
       sh = RGSS::Graphics.height
-      l, t, r, b = [0, 0, sw, sh]
-      pts = [[0, 0], [box.width, 0], [box.width, box.height], [0, box.height]].map { |u, v| Renpy::Stage.point(map, u, v) }
-      if pts.all? { |p| p[2] >= near }
-        xs = pts.map { |p| p[0] / p[2] }
-        ys = pts.map { |p| p[1] / p[2] }
-        l = [xs.min.floor - 1, 0].max
-        t = [ys.min.floor - 1, 0].max
-        r = [xs.max.ceil + 1, sw].min
-        b = [ys.max.ceil + 1, sh].min
+      return [0, 0, sw, sh] unless pts.all? { |p| p[2] >= near } && !pts.empty?
+      xs = pts.map { |p| p[0] / p[2] }
+      ys = pts.map { |p| p[1] / p[2] }
+      [[xs.min.floor - 1, 0].max, [ys.min.floor - 1, 0].max, [xs.max.ceil + 1, sw].min, [ys.max.ceil + 1, sh].min]
+    end
+
+    # The sprite's record of what stage_sprite drew for it: [sprite, key,
+    # bitmap, picture].
+    def warped(spr)
+      @warped ||= []
+      rec = @warped.find { |q| q[0].equal?(spr) }
+      return rec unless rec.nil?
+      @warped.push([spr, nil, nil, nil])
+      $stderr.puts "[RENPY-STAGE] #{model_of(spr).nil? ? 'a picture drawn in perspective' : 'a model drawn'}"
+      @warped[-1]
+    end
+
+    def warped_bitmap(rec, w, h)
+      out = rec[2]
+      if out.nil? || out.width != w || out.height != h
+        out.dispose unless out.nil?
+        out = RGSS::Bitmap.new(w, h)
       end
+      rec[2] = out
+    end
+
+    # The sprite shows its record's bitmap at (x, y) of the screen.
+    def show_warped(spr, rec, x, y)
+      spr.bitmap = rec[2]
+      spr.src_rect = RGSS::Rect.new(0, 0, rec[2].width, rec[2].height)
+      spr.mirror = false if spr.mirror
+      spr.zoom_x = 1.0
+      spr.zoom_y = 1.0
+      spr.x = x
+      spr.y = y
+      pin_sprite(spr, 0, 0, 0)
+    end
+
+    # The sprite shows its picture as the map draws it on a bitmap of the
+    # part of the screen it covers. Kept while nothing about it changes.
+    def warp_sprite(spr, map, box, near, far, live)
+      pts = [[0, 0], [box.width, 0], [box.width, box.height], [0, box.height]].map { |u, v| Renpy::Stage.point(map, u, v) }
+      l, t, r, b = covered(pts, near)
       inv = r <= l || b <= t ? nil : Renpy::Stage.inverse(map)
       if inv.nil?
         spr.visible = false
@@ -665,35 +711,17 @@ class RenpyVN
       src = spr.bitmap
       tint = (@tinted || []).find { |q| q[0].equal?(spr) }
       key = [map, tint.nil? ? nil : tint[2], [box.x, box.y, box.width, box.height], [l, t, r, b]]
-      @warped ||= []
-      rec = @warped.find { |q| q[0].equal?(spr) }
-      if rec.nil?
-        rec = [spr, nil, nil, nil]
-        @warped.push(rec)
-        $stderr.puts "[RENPY-STAGE] a picture drawn in perspective"
-      end
+      rec = warped(spr)
       if rec[1] != key || !src.equal?(rec[3]) || live || redrawn_in_place?(spr, src, tint)
-        out = rec[2]
-        if out.nil? || out.width != r - l || out.height != b - t
-          out.dispose unless out.nil?
-          out = RGSS::Bitmap.new(r - l, b - t)
-        end
+        out = warped_bitmap(rec, r - l, b - t)
         out._warp_blt(src, box.x, box.y, box.width, box.height,
                       inv[0], inv[1], inv[0] * l + inv[1] * t + inv[2],
                       inv[3], inv[4], inv[3] * l + inv[4] * t + inv[5],
                       inv[6], inv[7], inv[6] * l + inv[7] * t + inv[8], near, far)
         rec[1] = key
-        rec[2] = out
         rec[3] = src
       end
-      spr.bitmap = rec[2]
-      spr.src_rect = RGSS::Rect.new(0, 0, r - l, b - t)
-      spr.mirror = false if spr.mirror
-      spr.zoom_x = 1.0
-      spr.zoom_y = 1.0
-      spr.x = l
-      spr.y = t
-      pin_sprite(spr, 0, 0, 0)
+      show_warped(spr, rec, l, t)
     end
 
     # Pictures drawn on again without a new bitmap: movies, live widgets and

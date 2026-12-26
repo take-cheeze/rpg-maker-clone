@@ -102,7 +102,7 @@ module Renpy
     # Displayable constructors besides Solid, Null and MouseDisplayable.
     DISP_CALLS = %w[Image Text Transform Composite LiveComposite Fixed HBox VBox Crop LiveCrop Flatten Tile LiveTile
                     Frame DynamicDisplayable Model renpy.displayable im.Scale im.FactorScale im.Flip im.Crop].freeze
-    WIDGET_CALLS = (DISP_CALLS + ColorMatrix::NAMES + Stage::CALLS +
+    WIDGET_CALLS = (DISP_CALLS + ColorMatrix::NAMES + Stage::CALLS + Model::CALLS +
                     %w[_widget renpy.map_event renpy.get_mouse_pos renpy.get_physical_size define.move_transitions
                        im.Grayscale im.Sepia]).freeze
     # Where a displayable goes in the space it is given.
@@ -365,6 +365,7 @@ module Renpy
       return disp_call(name, args, kw, store) if DISP_CALLS.include?(name)
       return color_matrix(name, args, kw) if ColorMatrix::NAMES.include?(name)
       return Stage.call(name, args, kw) if Stage::CALLS.include?(name)
+      return Model.call(name, args, kw) if Model::CALLS.include?(name)
       case name
       when "im.Grayscale", "im.Sepia"
         Expr.want_args(name, args, 1, 1)
@@ -560,6 +561,7 @@ module Renpy
         new_render(w, h, transition: [d, st, olds[0], olds[1]])
       when "Bitmap" then new_render(d[:w], d[:h], bitmap: d[:bitmap])
       when "Model" then render_model(v, w, h, st, at, store)
+      when "GLTFModel" then new_render(0, 0, model: d)
       else render_transform(v, w, h, st, at, store)
       end
     end
@@ -1157,6 +1159,7 @@ class RenpyVN
 
     # A Render without the shader Render.add_shader gave it.
     def put_body(dst, d, x, y, zx, zy, alpha, clip)
+      return put_mesh(dst, d, x, y, zx, zy, alpha, clip) unless d[:mesh].nil? && d[:model].nil?
       return put_turned(dst, d, x, y, zx, zy, alpha, clip) unless d[:rotate].nil?
       return put_matrixed(dst, d, x, y, zx, zy, alpha, clip) unless d[:matrix].nil?
       z = d[:zoom]
@@ -1997,7 +2000,7 @@ class RenpyVN
     # A displayable object's picture now, at the size it renders to.
     def widget_bitmap(obj, w, h, st = 0.0)
       r = Renpy::PyLib.safe_render(obj, w, h, st, @store)
-      return RGSS::Bitmap.new(1, 1) if r.nil?
+      return RGSS::Bitmap.new(1, 1) if r.nil? || !r.data[:model].nil?
       bw = r.data[:w].round
       bh = r.data[:h].round
       # An empty size still shows what is put into it, up to the screen.
@@ -2011,6 +2014,7 @@ class RenpyVN
     # counts from now.
     def note_widget(tag, spec, spr)
       note_movie(spr)
+      note_model(spr, spec) unless tag == :bg
       @widgets ||= {}
       @widgets.delete(tag)
       wait = Renpy::PyLib.take_redraw

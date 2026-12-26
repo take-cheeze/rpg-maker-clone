@@ -28,6 +28,7 @@ load File.join(mrblib, 'screen.rb')
 load File.join(mrblib, 'style.rb')
 load File.join(mrblib, 'statement.rb')
 load File.join(mrblib, 'pylib.rb')
+load File.join(mrblib, 'model.rb')
 load File.join(mrblib, 'displayable.rb')
 
 # The game build gets zlib from mruby-rgss's native RGSS.zlib_inflate; under

@@ -1289,6 +1289,7 @@ class RenpyVN
     # bitmaps; the first pass through it is logged.
     def swap_child(spr, src, label, n)
       @child_bmps ||= {}
+      @child_specs ||= {}
       bmp = @child_bmps[src]
       if bmp.nil?
         spec = Renpy.displayable_spec(@project, src, 0)
@@ -1299,9 +1300,11 @@ class RenpyVN
         end
         bmp = build_image(spec, RGSS::Graphics.width, RGSS::Graphics.height)
         @child_bmps[src] = bmp
+        @child_specs[src] = spec
         $stderr.puts "[RENPY-ANIM] #{label} frame #{n}: #{src}"
       end
       spr.bitmap = bmp
+      note_model(spr, @child_specs[src])
     rescue StandardError => e
       $stderr.puts "[RENPY] ATL #{label}: #{src.inspect} failed to load: #{e.message}"
     end

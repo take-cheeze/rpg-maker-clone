@@ -2447,6 +2447,59 @@ assert "Renpy SplineMatrix eases a matrix along its knots" do
   assert_true near.call(pl.advance(0.0).matrix[3], 0.5)
 end
 
+assert "Renpy::JsonText reads what a glTF file holds" do
+  v = Renpy::JsonText.parse(" { \"a\" : [1, -2.5, 1e3, true, null], \"b\\n\\u0041\": {}, \"c\": [] } ")
+  assert_equal [1, -2.5, 1000.0, true, nil], v["a"]
+  assert_equal [{}, []], [v["b\nA"], v["c"]]
+  ["{", "[1 2]", "[tru]", "{} x", "[01e]", "\"a", ("[" * 200)].each { |t| assert_raise(Renpy::ExprError) { Renpy::JsonText.parse(t) } }
+end
+
+assert "Renpy::Gltf places a scene's meshes" do
+  doc = lambda do |more|
+    "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}]," \
+      "\"nodes\":[{\"translation\":[10,0,0],\"rotation\":[0,0,0.70710678,0.70710678],\"children\":[1]},{\"mesh\":0,\"scale\":[2,2,2]}]," \
+      "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"indices\":1,\"material\":0}]}]," \
+      "\"materials\":[{\"doubleSided\":true,\"pbrMetallicRoughness\":{\"baseColorFactor\":[1,0,0,1]}}]," \
+      "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\",\"min\":[0,0,0],\"max\":[1,1,0]}," \
+      "{\"bufferView\":0,\"byteOffset\":36,\"componentType\":5121,\"count\":3,\"type\":\"SCALAR\"}]," \
+      "\"bufferViews\":[{\"buffer\":0,\"byteLength\":40}],\"buffers\":[{\"byteLength\":40#{more}}]}"
+  end
+  bin = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0].pack("e*") + [0, 1, 2, 0].pack("C*")
+  json = doc.call("")
+  json += " " * (-json.size % 4)
+  glb = "glTF" + [2, 12 + 8 + json.size + 8 + 40].pack("V*") + [json.size].pack("V") + "JSON" + json + [40].pack("V") + "BIN\0" + bin
+  g = Renpy::Gltf.new(glb) { |_uri| raise "nothing beside it" }
+  assert_equal 1, g.meshes.size
+  q = g.meshes[0]
+  assert_equal [true, [1.0, 0.0, 0.0, 1.0], nil, nil, 0], [q[:both], q[:color], q[:image], q[:uv], q[:form]]
+  assert_equal [[0, 0, 5126, 3, 3], [36, 0, 5121, 1, 3]], [q[:position][1..], q[:index][1..]]
+  # Twice the size, turned a quarter and moved.
+  assert_equal [10.0, 2.0, 0.0, 1.0], Renpy::Model.moved(q[:matrix], [1, 0, 0]).map { |v| v.round(3) }
+  assert_equal [[8.0, 0.0, 0.0], [10.0, 2.0, 0.0]], g.box.map { |p| p.map { |v| v.round(3) } }
+  asked = nil
+  assert_equal 1, Renpy::Gltf.new(doc.call(",\"uri\":\"a%20b.bin\"")) { |uri| asked = uri; bin }.meshes.size
+  assert_equal "a b.bin", asked
+  assert_equal 1, Renpy::Gltf.new(doc.call(",\"uri\":\"data:application/octet-stream;base64,#{[bin].pack('m0')}\"")).meshes.size
+  assert_raise(Renpy::ExprError) { Renpy::Gltf.new(json) }
+  assert_raise(Renpy::ExprError) { Renpy::Gltf.new(json.sub("\"scene\":0", "\"extensionsRequired\":[\"KHR_draco_mesh_compression\"]")) }
+end
+
+assert "GLTFModel and Mesh2 as Python makes them" do
+  v = Renpy::Expr.value("GLTFModel(\"m.glb\", shader=\"renpy.texture\", zoom=2)", {})
+  assert_equal ["GLTFModel", "m.glb", 2.0], [v.data[:type], v.data[:file], v.data[:zoom]]
+  assert_true Renpy::Model.plain?(v.data)
+  assert_raise(Renpy::ExprError) { Renpy::Model.call("GLTFModel", ["m.glb"], {}) }
+  assert_raise(Renpy::ExprError) { Renpy::Model.call("GLTFModel", ["m.glb", "a"], { "color" => 1 }) }
+  m = Renpy::Expr.value("renpy.gl2.gl2mesh2.Mesh2.texture_grid_mesh(3, 4, 0, 0, 100, 50, 0.0, 0.0, 1.0, 0.5)", {})
+  assert_equal [[3, 4], [0, 0, 100, 50], [0.0, 0.0, 1.0, 0.5]], [m.data[:grid], m.data[:at], m.data[:tex]]
+  r = Renpy::PyLib.new_render(100, 50)
+  Renpy::PyLib.setattr(r, "mesh", m)
+  assert_equal m.data, r.data[:mesh]
+  # A surface's normal turns with it, whatever its scale.
+  c = Renpy::Model.cofactors(Renpy::Stage.mul(Renpy::Stage.rotate(0, 90, 0), Renpy::Stage.scale(1, 5, 1)))
+  assert_equal [5.0, 0.0, 0.0], [c[2], c[5], c[8]].map { |x| x.round(3) }
+end
+
 assert "Renpy::Script reads show layer and camera statements" do
   sc = Renpy::Script.parse("label s:\n    show layer master at t\n    camera:\n        xoffset 5\n" \
                            "    camera at t\n    show layer master\n", "c.rpy")
