@@ -40,6 +40,46 @@ std::string g_preferred_font_filename;
 // A font file named by the page itself (__mv_fontUse), ahead of all of these.
 std::string g_font_file;
 
+// Per-family faces registered by JS `new FontFace(family, url)` via
+// `__mv_fontRegister` (e.g. MZ's `rmmz-mainfont` and `rmmz-numberfont`),
+// keyed by lowercased, unquoted family name.
+std::map<std::string, std::shared_ptr<rgss::FontFace>> g_named_fonts;
+
+std::string normalize_family(std::string_view s) {
+  while (!s.empty() && (s.front() == ' ' || s.front() == '\t' ||
+                        s.front() == '"' || s.front() == '\''))
+    s.remove_prefix(1);
+  while (!s.empty() && (s.back() == ' ' || s.back() == '\t' ||
+                        s.back() == '"' || s.back() == '\''))
+    s.remove_suffix(1);
+  std::string out;
+  out.reserve(s.size());
+  for (unsigned char c : s)
+    out.push_back(static_cast<char>(std::tolower(c)));
+  return out;
+}
+
+// Strip an optional CSS `url(...)` wrapper and quotes from a FontFace source.
+std::string extract_font_url(std::string_view s) {
+  while (!s.empty() && (s.front() == ' ' || s.front() == '\t'))
+    s.remove_prefix(1);
+  while (!s.empty() && (s.back() == ' ' || s.back() == '\t'))
+    s.remove_suffix(1);
+  if (s.size() >= 5 && (s[0] == 'u' || s[0] == 'U') &&
+      (s[1] == 'r' || s[1] == 'R') && (s[2] == 'l' || s[2] == 'L') &&
+      s[3] == '(' && s.back() == ')') {
+    s.remove_prefix(4);
+    s.remove_suffix(1);
+  }
+  while (!s.empty() && (s.front() == ' ' || s.front() == '\t' ||
+                        s.front() == '"' || s.front() == '\''))
+    s.remove_prefix(1);
+  while (!s.empty() && (s.back() == ' ' || s.back() == '\t' ||
+                        s.back() == '"' || s.back() == '\''))
+    s.remove_suffix(1);
+  return std::string(s);
+}
+
 std::string font_dir_first_font() {
   const std::string picked = rgss::pick_font_in_dir(mv_resolve_path("fonts"),
                                                     g_preferred_font_filename);
@@ -60,15 +100,59 @@ std::shared_ptr<rgss::FontFace> game_font() {
   return f;
 }
 
-// Total advance width of `text` at `pixel` em size, in pixels. `use_game_font`
-// is false for a CSS font shorthand that doesn't name "GameFont", returning a
-// rough per-character estimate so Graphics.isFontLoaded's width-divergence
-// check detects font load.
+// Resolve a CSS font shorthand (e.g. "28px rmmz-numberfont, sans-serif") to a
+// loaded FontFace. Checks registered families in order, then falls back to
+// game_font() when "GameFont" is named (or whenever `for_draw` is true).
+// Returning nullptr on measureText for generic families like "40px sans-serif"
+// keeps Graphics.isFontLoaded's width-divergence check working.
+std::shared_ptr<rgss::FontFace> resolve_font_for_shorthand(
+    const char* shorthand,
+    bool for_draw) {
+  if (!shorthand || !*shorthand)
+    return for_draw ? game_font() : nullptr;
+  std::string_view sv(shorthand);
+  size_t pos = 0;
+  for (size_t i = 0; i < sv.size(); ++i) {
+    if ((sv[i] == 'p' || sv[i] == 'P') && i + 1 < sv.size() &&
+        (sv[i + 1] == 'x' || sv[i + 1] == 'X' || sv[i + 1] == 't' ||
+         sv[i + 1] == 'T')) {
+      if (i > 0 && std::isdigit(static_cast<unsigned char>(sv[i - 1]))) {
+        pos = i + 2;
+        break;
+      }
+    }
+  }
+  if (pos < sv.size() && sv[pos] == '/') {
+    while (pos < sv.size() && sv[pos] != ' ' && sv[pos] != '\t')
+      ++pos;
+  }
+  std::string_view families = sv.substr(pos);
+  bool has_game_font = false;
+  while (!families.empty()) {
+    const size_t comma = families.find(',');
+    const std::string_view part =
+        comma == std::string_view::npos ? families : families.substr(0, comma);
+    const std::string fam = normalize_family(part);
+    if (!fam.empty()) {
+      const auto it = g_named_fonts.find(fam);
+      if (it != g_named_fonts.end() && it->second && it->second->ok)
+        return it->second;
+      if (fam == "gamefont")
+        has_game_font = true;
+    }
+    if (comma == std::string_view::npos)
+      break;
+    families.remove_prefix(comma + 1);
+  }
+  return (for_draw || has_game_font) ? game_font() : nullptr;
+}
+
+// Total advance width of `text` at `pixel` em size using `f`, or a rough
+// per-character estimate when `f` is absent/unloaded.
 double font_text_width(const std::string& text,
                        double pixel,
-                       bool use_game_font = true) {
-  auto f = game_font();
-  if (!use_game_font || !f || !f->ok)
+                       const std::shared_ptr<rgss::FontFace>& f) {
+  if (!f || !f->ok)
     return static_cast<double>(text.size()) * pixel * 0.5;
   return rgss::measure_font_width(*f, text, pixel);
 }
@@ -385,23 +469,59 @@ JSValue js_draw_image(JSContext* ctx,
   return JS_UNDEFINED;
 }
 
-// __mv_fontMeasure(pixelSize, text, hasGameFont) -> advance width in pixels.
-// Backs CanvasRenderingContext2D.measureText, which MV's
-// Bitmap.measureTextWidth uses to align (centre/right) and lay out text, so it
-// must reflect the real font -- except when the caller's own font shorthand
-// doesn't name "GameFont" at all (see font_text_width's own comment), where a
-// different, rougher estimate is deliberate.
+// __mv_fontMeasure(pixelSize, text, fontOrFlag) -> advance width in pixels.
+// Backs CanvasRenderingContext2D.measureText. The 3rd arg is either the CSS
+// font shorthand string (resolved against registered FontFace families, then
+// "GameFont") or a legacy 0/1 hasGameFont flag.
 JSValue js_measure_text(JSContext* ctx,
                         JSValueConst,
                         int argc,
                         JSValueConst* argv) {
   const double pixel = ad(ctx, argc, argv, 0, 10);
   const char* text = argc > 1 ? JS_ToCString(ctx, argv[1]) : nullptr;
-  const bool has_game_font = argc > 2 ? ai(ctx, argc, argv, 2) != 0 : true;
-  const double w = text ? font_text_width(text, pixel, has_game_font) : 0.0;
+  std::shared_ptr<rgss::FontFace> f;
+  if (argc > 2 && !JS_IsNumber(argv[2]) && !JS_IsBool(argv[2]) &&
+      !JS_IsNull(argv[2]) && !JS_IsUndefined(argv[2])) {
+    const char* font_str = JS_ToCString(ctx, argv[2]);
+    f = resolve_font_for_shorthand(font_str, false);
+    if (font_str)
+      JS_FreeCString(ctx, font_str);
+  } else {
+    const bool has_game_font = argc > 2 ? ai(ctx, argc, argv, 2) != 0 : true;
+    f = has_game_font ? game_font() : nullptr;
+  }
+  const double w = text ? font_text_width(text, pixel, f) : 0.0;
   if (text)
     JS_FreeCString(ctx, text);
   return JS_NewFloat64(ctx, w);
+}
+
+// __mv_fontRegister(family, source) -> true when `source` (a path or CSS
+// `url(...)`) loaded and was bound to `family` for measureText/fillText/
+// strokeText.
+JSValue js_font_register(JSContext* ctx,
+                         JSValueConst,
+                         int argc,
+                         JSValueConst* argv) {
+  const char* family = argc > 0 ? JS_ToCString(ctx, argv[0]) : nullptr;
+  const char* source = argc > 1 ? JS_ToCString(ctx, argv[1]) : nullptr;
+  bool ok = false;
+  if (family && source) {
+    const std::string key = normalize_family(family);
+    const std::string url = extract_font_url(source);
+    if (!key.empty() && !url.empty()) {
+      auto f = rgss::load_font_file(mv_resolve_path(url), "[MV]");
+      if (f && f->ok) {
+        g_named_fonts[key] = f;
+        ok = true;
+      }
+    }
+  }
+  if (family)
+    JS_FreeCString(ctx, family);
+  if (source)
+    JS_FreeCString(ctx, source);
+  return JS_NewBool(ctx, ok);
 }
 
 // __mv_fontUse(path) -> true when all text is drawn with that font file from
@@ -423,7 +543,7 @@ JSValue js_font_use(JSContext* ctx,
   return JS_NewBool(ctx, ok);
 }
 // __mv_canvasDrawText(handle, x, y, text, r, g, b, a, size, dilate, baseline,
-//                     m0, m1, m2, m3, m4, m5)
+//                     m0, m1, m2, m3, m4, m5[, fontShorthand])
 JSValue js_draw_text(JSContext* ctx,
                      JSValueConst,
                      int argc,
@@ -435,7 +555,13 @@ JSValue js_draw_text(JSContext* ctx,
       JS_FreeCString(ctx, text);
     return JS_UNDEFINED;
   }
-  auto f = game_font();
+  const char* font_str =
+      (argc > 17 && !JS_IsNull(argv[17]) && !JS_IsUndefined(argv[17]))
+          ? JS_ToCString(ctx, argv[17])
+          : nullptr;
+  auto f = resolve_font_for_shorthand(font_str, true);
+  if (font_str)
+    JS_FreeCString(ctx, font_str);
   if (!f || !f->ok) {
     JS_FreeCString(ctx, text);
     return JS_UNDEFINED;
@@ -1215,7 +1341,7 @@ const char* kCanvasPreamble = R"MVJS(
   }
   Ctx.prototype.measureText = function (t) {
     return { width: g.__mv_fontMeasure(fontPx(this.font), t == null ? '' : String(t),
-                                       fontHasGameFont(this.font) ? 1 : 0) };
+                                       this.font || '') };
   };
   // Shared layout for fill/strokeText: resolve colour, size and the horizontal
   // alignment offset, then hand off to the native rasteriser with the current
@@ -1227,17 +1353,17 @@ const char* kCanvasPreamble = R"MVJS(
     var a = Math.round(col[3] * self.globalAlpha);
     if (a <= 0) return;
     var size = fontPx(self.font);
-    var hasGameFont = fontHasGameFont(self.font) ? 1 : 0;
+    var fontStr = self.font || '';
     var ax = x;
     if (self.textAlign === 'center') {
-      ax -= g.__mv_fontMeasure(size, text, hasGameFont) / 2;
+      ax -= g.__mv_fontMeasure(size, text, fontStr) / 2;
     } else if (self.textAlign === 'right' || self.textAlign === 'end') {
-      ax -= g.__mv_fontMeasure(size, text, hasGameFont);
+      ax -= g.__mv_fontMeasure(size, text, fontStr);
     }
     var m = self._m;
     g.__mv_canvasDrawText(self.__h, ax, y, text, col[0], col[1], col[2], a,
                           size, dilate, baselineCode(self.textBaseline),
-                          m[0], m[1], m[2], m[3], m[4], m[5]);
+                          m[0], m[1], m[2], m[3], m[4], m[5], fontStr);
   }
   Ctx.prototype.fillText = function (text, x, y) {
     drawText(this, this.fillStyle, 0, text, x, y);
@@ -1680,11 +1806,12 @@ void mv_install_canvas(JSContext* ctx) {
   install(ctx, global, "__mv_canvasGetPixel", js_get_pixel, 3);
   install(ctx, global, "__mv_canvasGetData", js_get_data, 6);
   install(ctx, global, "__mv_canvasPutData", js_put_data, 6);
-  install(ctx, global, "__mv_canvasDrawText", js_draw_text, 17);
+  install(ctx, global, "__mv_canvasDrawText", js_draw_text, 18);
   install(ctx, global, "__mv_canvasFillGradient", js_fill_gradient, 15);
   install(ctx, global, "__mv_canvasFillPattern", js_fill_pattern, 13);
   install(ctx, global, "__mv_canvasFillPolygon", js_fill_polygon, 8);
-  install(ctx, global, "__mv_fontMeasure", js_measure_text, 2);
+  install(ctx, global, "__mv_fontMeasure", js_measure_text, 3);
+  install(ctx, global, "__mv_fontRegister", js_font_register, 2);
   install(ctx, global, "__mv_fontUse", js_font_use, 1);
   install(ctx, global, "__mv_setWindowTitle", js_set_window_title, 1);
   install(ctx, global, "__mv_imageLoad", js_image_load, 1);

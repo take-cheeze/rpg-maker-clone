@@ -1217,20 +1217,28 @@ module Renpy
     def self.displayable_of(src, scope)
       s = src.to_s.strip
       lit = Renpy.literal_of(s)
-      return colour_or_widget(lit) if lit.is_a?(String)
+      return screen_widget(lit) if lit.is_a?(String)
       name = s[/\A[A-Za-z_][\w.]*/]
       return nil if name.nil?
       found, f = Expr.resolve(name, scope)
       return nil unless found || DISP_CALLS.include?(name) || IMAGE_CALLS.include?(name)
       return nil if found && !(f.is_a?(PyClass) || f.is_a?(PyInstance) || f.is_a?(PyFunc) || (f.is_a?(PyNative) && displayable?(f)))
       v = Expr.value(s, scope)
-      v = colour_or_widget(v) if v.is_a?(String)
+      v = screen_widget(v) if v.is_a?(String)
       displayable?(v) ? v : nil
     end
 
-    # A string that shows something: "#..." is a colour, as in Ren'Py.
-    def self.colour_or_widget(s)
-      s.start_with?("#") && !Renpy.style_rgba(s).nil? ? PyNative.new(:solid, { color: s, w: nil, h: nil }) : image_widget(s)
+    # As image_widget, and a colour or an image of one, which fills the room
+    # it gets.
+    def self.screen_widget(name)
+      return to_displayable(name) if name.start_with?("#")
+      obj = image_widget(name)
+      return obj if !obj.nil? || @project.nil? || name.include?(".")
+      src = @project.images[name]
+      spec = Renpy.image_spec(@project, name)
+      return nil if spec.nil? || spec[0] != :solid
+      obj = src.nil? ? nil : image_object(name, src)
+      displayable?(obj) ? obj : to_displayable(spec[1])
     end
 
     # The plain position fields each position property sets, and which part
