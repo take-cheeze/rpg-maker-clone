@@ -2031,6 +2031,13 @@ const uint8_t* mv_webgl_pixels(int handle, int* w, int* h) {
   return mvgl::pixels(c, w, h);
 }
 
+const uint8_t* mv_webgl_pixels_bottom_up(int handle, int* w, int* h) {
+  mvgl::Context* c = bind(handle);
+  if (!c)
+    return nullptr;
+  return mvgl::pixels_bottom_up(c, w, h);
+}
+
 // See mvhost.hxx's own comment on why mvefk.cxx (a different translation
 // unit) needs this rather than assuming its own EGL context is already
 // current: `bind` here is the exact same handle->context resolution and
@@ -2161,6 +2168,10 @@ void mv_install_webgl(JSContext*) {}
 
 // No GL backend: there is no WebGL frame to present.
 const uint8_t* mv_webgl_pixels(int, int*, int*) {
+  return nullptr;
+}
+
+const uint8_t* mv_webgl_pixels_bottom_up(int, int*, int*) {
   return nullptr;
 }
 

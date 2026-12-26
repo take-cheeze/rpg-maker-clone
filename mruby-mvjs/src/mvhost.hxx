@@ -41,6 +41,10 @@ const uint8_t* mv_canvas_pixels(int handle, int* w, int* h);
 // on-screen. Defined in mvwebgl.cxx.
 const uint8_t* mv_webgl_pixels(int handle, int* w, int* h);
 
+// The same with the last row first, as GL reads it: for a caller that copies
+// the rows anyway.
+const uint8_t* mv_webgl_pixels_bottom_up(int handle, int* w, int* h);
+
 // Make the WebGL context registered under `handle` (a WebGLRenderingContext's
 // `.__gl` id, as returned by getContext('webgl') -> __mv_glCreate) current on
 // this thread and rebind its FBO, exactly as any other `__mv_gl*` call does.

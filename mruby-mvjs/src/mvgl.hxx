@@ -60,6 +60,10 @@ bool resize(Context* ctx, int width, int height);
 // the context and valid until the next draw or `destroy`.
 const std::uint8_t* pixels(Context* ctx, int* out_w, int* out_h);
 
+// The same in GL's own row order, last row first, which saves the copy that
+// turns it over.
+const std::uint8_t* pixels_bottom_up(Context* ctx, int* out_w, int* out_h);
+
 // The GL name of the context's own framebuffer object (the off-screen render
 // target). WebGL's "default framebuffer" — what `bindFramebuffer(target, null)`
 // selects — is this FBO, not GL framebuffer 0 (a surfaceless EGL context has no
