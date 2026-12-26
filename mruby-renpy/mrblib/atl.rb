@@ -4,7 +4,8 @@
 # frame time into sprite x/y/opacity/zoom. Pure logic, no RGSS: the runtime
 # copies #sprite onto its RGSS::Sprite.
 #
-# Instructions: [:set, pairs], [:interp, warper, seconds, pairs, source],
+# Instructions: [:set, pairs], [:interp, warper, seconds, pairs, source,
+# knots, [clockwise or counterclockwise, circles]] (the last two when given),
 # [:pause, seconds], [:repeat, count or nil], [:inherit, name], [:child,
 # displayable source], [:params, parameter list] (first, in a
 # `transform t(x=0.5):`); pairs are [[prop, value], ...] over PROPS, value
@@ -530,12 +531,17 @@ module Renpy
   end
 
   class ATL
-    PROPS = %w[xpos ypos xanchor yanchor xoffset yoffset alpha zoom xzoom yzoom rotate angle radius blur
+    PROPS = %w[xpos ypos xanchor yanchor xoffset yoffset alpha zoom xzoom yzoom rotate angle radius anchorangle anchorradius blur
                zpos xrotate yrotate zrotate].freeze
     CHILD_CALLS = %w[Solid Image Composite LiveComposite Transform im\.Scale im\.Flip].freeze
-    # Polar placement: the position is radius from the around point, angle
-    # degrees clockwise from straight up.
-    POLAR = %w[angle radius xaround yaround].freeze
+    # The position seen from the around point and the anchor from the
+    # anchoraround point: angle in degrees clockwise from straight up.
+    SPIN = %w[angle radius anchorangle anchorradius].freeze
+    ANCHORS = %w[xanchor yanchor xanchoraround yanchoraround].freeze
+    AROUND = %w[xaround yaround xanchoraround yanchoraround].freeze
+    POLAR = (SPIN + AROUND).freeze
+    # What a circular motion takes over from a step's own properties.
+    PLACES = (%w[xpos ypos xanchor yanchor] + AROUND).freeze
     # True/False properties: set by a step, never interpolated.
     FLAGS = %w[rotate_pad transform_anchor zzoom crop_relative show_cancels_hide fit nearest blend].freeze
     # The size, tiling and drawing properties, whose None or absence leaves
@@ -685,29 +691,61 @@ module Renpy
         warper = words[1]
         wt = value(words[2], vars)
         return nil if wt.nil?
+        words, spin = spin_of(words, vars)
+        return nil if words.nil?
         plain, knots = knots_of(words[3..], vars)
         wpairs = plain.nil? ? nil : props(plain, vars)
         return nil if wpairs.nil? || wpairs.any? { |p, _| FLAGS.include?(p) }
-        return [:interp, warper, wt.is_a?(Array) ? wt : wt.to_f, wpairs, text] + (knots.empty? ? [] : [knots])
+        return [:interp, warper, wt.is_a?(Array) ? wt : wt.to_f, wpairs, text] + turns(knots, spin)
       end
       if WARPERS.include?(head)
         t = words.size >= 2 ? value(words[1], vars) : nil
         return nil if t.nil?
+        words, spin = spin_of(words, vars)
+        return nil if words.nil?
         plain, knots = knots_of(words[2..], vars)
         pairs = plain.nil? ? nil : props(plain, vars)
         # The flags are set, never interpolated.
         return nil if pairs.nil? || pairs.any? { |p, _| FLAGS.include?(p) }
-        return [:interp, head, t.is_a?(Array) ? t : t.to_f, pairs, text] + (knots.empty? ? [] : [knots])
+        return [:interp, head, t.is_a?(Array) ? t : t.to_f, pairs, text] + turns(knots, spin)
       end
       return [:pass] if text == "pass"
       return [:event, words[1]] if head == "event" && words.size == 2 && words[1].match(/\A[A-Za-z_]\w*\z/)
       if words.size == 1 && head.match(/\A[A-Za-z_]\w*\z/)
         return [:inherit, head]
       end
-      pairs = props(words, vars)
+      words, = spin_of(words, vars)
+      pairs = words.nil? ? nil : props(words, vars)
       return nil if pairs.nil?
       # Only no-op properties (subpixel): a step that sets nothing.
       pairs.empty? ? [:pass] : [:set, pairs]
+    end
+
+    # The words without `clockwise`, `counterclockwise` and `circles n`, and
+    # [direction, n] when they give one; nil for a count that is not read.
+    def self.spin_of(words, vars)
+      out = []
+      dir = nil
+      circles = 0
+      i = 0
+      while i < words.size
+        case words[i]
+        when "clockwise", "counterclockwise" then dir = words[i]
+        when "circles"
+          circles = words[i + 1].nil? ? nil : value(words[i + 1], vars)
+          return nil if circles.nil?
+          i += 1
+        else out.push(words[i])
+        end
+        i += 1
+      end
+      [out, dir.nil? ? nil : [dir, circles]]
+    end
+
+    # What an :interp ends in: its knots and its direction, when it has any.
+    def self.turns(knots, spin)
+      return knots.empty? ? [] : [knots] if spin.nil?
+      [knots, spin]
     end
 
     # The words without `knot v`, and the knots as [[property, value], ...]
@@ -880,7 +918,7 @@ module Renpy
         elsif FLAGS.include?(name)
           return nil unless arg == "True" || arg == "False"
           pairs.push([name, arg == "True"])
-        elsif %w[pos anchor align offset around alignaround xycenter].include?(name)
+        elsif %w[pos anchor align offset around anchoraround alignaround xycenter].include?(name)
           m = arg.match(/\A\(\s*([^,\s]+)\s*,\s*([^,\s]+)\s*\)\z/)
           return nil if m.nil?
           x = value(m[1], vars)
@@ -889,7 +927,8 @@ module Renpy
           if name == "align"
             pairs.push(["xpos", x], ["xanchor", x], ["ypos", y], ["yanchor", y])
           elsif name == "alignaround"
-            pairs.push(["xaround", x], ["xanchor", x], ["yaround", y], ["yanchor", y])
+            pairs.push(["xanchor", x], ["yanchor", y], ["xaround", x], ["yaround", y],
+                       ["xanchoraround", x], ["yanchoraround", y])
           elsif name == "xycenter"
             pairs.push(["xpos", x], ["xanchor", 0.5], ["ypos", y], ["yanchor", 0.5])
           else
@@ -902,7 +941,7 @@ module Renpy
             pairs.push(["#{name[0]}pos", v], ["#{name[0]}anchor", v])
           elsif name == "xcenter" || name == "ycenter"
             pairs.push(["#{name[0]}pos", v], ["#{name[0]}anchor", 0.5])
-          elsif PROPS.include?(name) || LAYOUT.key?(name)
+          elsif PROPS.include?(name) || AROUND.include?(name) || LAYOUT.key?(name)
             pairs.push([name, v])
           else
             return nil
@@ -1095,7 +1134,7 @@ module Renpy
       out = []
       props.each do |k, v|
         next if given[k] == v
-        if %w[pos anchor offset around].include?(k) && v.is_a?(Array) && v.size == 2
+        if %w[pos anchor offset around anchoraround].include?(k) && v.is_a?(Array) && v.size == 2
           out.push(["x#{k}", v[0]], ["y#{k}", v[1]])
         elsif k == "align" && v.is_a?(Array) && v.size == 2
           out.push(["xpos", v[0]], ["xanchor", v[0]], ["ypos", v[1]], ["yanchor", v[1]])
@@ -1231,17 +1270,21 @@ module Renpy
       @instrs = instrs
       @label = label
       @dims = { "xpos" => scr_w, "ypos" => scr_h, "xanchor" => img_w, "yanchor" => img_h,
-                "xsize" => scr_w, "ysize" => scr_h, "xaround" => scr_w, "yaround" => scr_h, "radius" => scr_w < scr_h ? scr_w : scr_h }
+                "xsize" => scr_w, "ysize" => scr_h, "xaround" => scr_w, "yaround" => scr_h, "radius" => scr_w < scr_h ? scr_w : scr_h,
+                "xanchoraround" => img_w, "yanchoraround" => img_h }
       b = TRANSFORMS[from] || TRANSFORMS["default"]
       @state = { "xpos" => scr_w * b[0] / 2.0, "xanchor" => img_w * b[1] / 2.0,
                  "ypos" => scr_h * b[2] / 2.0, "yanchor" => img_h * b[3] / 2.0,
                  "xoffset" => 0.0, "yoffset" => 0.0, "alpha" => 1.0, "zoom" => 1.0,
                  "xzoom" => 1.0, "yzoom" => 1.0, "rotate" => 0.0,
-                 "xaround" => 0.0, "yaround" => 0.0, "angle" => 0.0, "radius" => 0.0, "blur" => 0.0,
+                 "xaround" => 0.0, "yaround" => 0.0, "blur" => 0.0,
+                 "xanchoraround" => img_w * 0.5, "yanchoraround" => img_h * 0.5,
                  "zpos" => 0.0, "xrotate" => 0.0, "yrotate" => 0.0, "zrotate" => 0.0 }.merge(LAYOUT)
-      # angle and radius hold the position (a step that sets xpos or ypos
-      # ends that), and the `contains` blocks a step put in the child's place.
-      @polar = false
+      # Per part (vector): the angle set last, for a radius of 0, and the sign
+      # of the radius (transform.py's last_angle and radius_sign).
+      @last_angle = { px: 0.0, frac: 0.0 }
+      @radius_sign = {}
+      # The `contains` blocks a step put in the child's place.
       @contains = nil
       @contained = 0
       @img = [img_w, img_h]
@@ -1265,7 +1308,7 @@ module Renpy
       # The rotated image's own [degrees, rotate_pad] (base_rotate), nil: none.
       @base = nil
       # Properties a step wrote (a wrapping transform inherits the rest),
-      # and anchors given as Integer pixels rather than fractions.
+      # and the pixels of an anchor that are no fraction of the image.
       @set = {}
       @anchor_px = {}
       @elapsed = 0.0
@@ -1310,10 +1353,14 @@ module Renpy
       @contains
     end
 
-    # Where a screen-sized child of this transform has its top-left corner.
-    def box_origin(scr_w, scr_h)
-      [@state["xpos"] - anchor_of("xanchor", 0)[1] * (@anchor_px["xanchor"] ? 1 : scr_w) + @state["xoffset"],
-       @state["ypos"] - anchor_of("yanchor", 1)[1] * (@anchor_px["yanchor"] ? 1 : scr_h) + @state["yoffset"]]
+    # Whether `contains` blocks stand in the child's place now.
+    def contains?
+      !@contains.nil?
+    end
+
+    # The size a child that fills what it is given has in w x h.
+    def room(w = @scr[0], h = @scr[1])
+      [@state["xsize"] || w, @state["ysize"] || h].map { |v| [v.round, 1].max }
     end
 
     # The displayable a step showed since the last call, else nil.
@@ -1410,9 +1457,17 @@ module Renpy
         return left if ins.nil?
         case ins[0]
         when :set
-          polar = ins[1].any? { |p, _| POLAR.include?(p) }
-          sync_polar if polar && !@polar
-          ins[1].each do |p, v|
+          # Circular placement reads what the whole step set, as a motion
+          # that takes no time.
+          pairs = ins[1]
+          if pairs.any? { |p, _| SPIN.include?(p) }
+            flags, pairs = pairs.partition { |p, _| FLAGS.include?(p) }
+            start_interp([:interp, nil, 0.0, pairs, nil], th)
+            step_interp(th, 1.0)
+            th[:to] = nil
+            pairs = flags
+          end
+          pairs.each do |p, v|
             if p == "crop"
               @crop = crop_px(v)
             elsif p == "matrixcolor"
@@ -1426,11 +1481,9 @@ module Renpy
             elsif FLAGS.include?(p)
               @flags[p] = v
             else
-              note_set(p, v)
-              @state[p] = resolve(p, v)
+              set_prop(p, v)
             end
           end
-          polar_pos if polar
           th[:pc] += 1
         when :child
           @child = ins[1]
@@ -1439,6 +1492,8 @@ module Renpy
           th[:pc] += 1
         when :contains
           @contains = ins[1]
+          @child_box = room
+          @base = nil
           @children += 1
           th[:pc] += 1
         when :function
@@ -1466,30 +1521,14 @@ module Renpy
           next_step(th)
         when :interp
           start_interp(ins, th) if th[:to].nil?
-          from, to = th[:to]
           need = ins[2] - th[:t]
           if left < need
             th[:t] += left
-            k = ATL.warp(ins[1], th[:t] / ins[2])
-            to.each do |p, v|
-              a = from[p] || 0.0
-              pts = th[:knots].nil? ? nil : th[:knots][p]
-              @state[p] = v.nil? ? from[p] : (pts.nil? ? a + (v - a) * k : ATL.spline([a, *pts, v], k))
-            end
-            polar_pos if th[:polar]
-            lerp_crop(th[:crop], k)
-            lerp_matrix(th[:matrix], k)
-            lerp_uniforms(th[:uniforms], k)
-            lerp_space(th[:space], k)
+            step_interp(th, ATL.warp(ins[1], th[:t] / ins[2]))
             return nil
           end
           left -= need
-          to.each { |p, v| @state[p] = v }
-          polar_pos if th[:polar]
-          lerp_crop(th[:crop], 1.0)
-          lerp_matrix(th[:matrix], 1.0)
-          lerp_uniforms(th[:uniforms], 1.0)
-          lerp_space(th[:space], 1.0)
+          step_interp(th, 1.0)
           next_step(th)
         when :repeat
           n = (th[:counts][th[:pc]] || 0) + 1
@@ -1690,7 +1729,7 @@ module Renpy
       Renpy.rotate_extent(cw * zoom_x, ch * zoom_y, @state["rotate"], @flags["rotate_pad"])
     end
 
-    # The anchor per axis as [:frac, f] of the box or [:px, v] in it. With
+    # The anchor per axis as in_box reads it. With
     # transform_anchor it is a point of the child, zoomed and turned about
     # the child's centre into the box (accelerator.pyx's reverse matrix).
     def anchor_raw(cw, ch)
@@ -1724,8 +1763,8 @@ module Renpy
       %w[xpos ypos].each { |p| @state[p] = at[p] unless @set[p] }
       %w[xanchor yanchor].each_with_index do |p, i|
         next if @set[p]
-        @anchor_px[p] = at[p][0] == :px
-        @state[p] = @anchor_px[p] ? at[p][1] : at[p][1] * @img[i]
+        @anchor_px[p] = at[p][0] == :frac ? nil : at[p][1]
+        @state[p] = ATL.in_box(at[p], @img[i])
       end
     end
 
@@ -1745,6 +1784,11 @@ module Renpy
       @state["zoom"]
     end
 
+    # As Nest#groups.
+    def groups
+      [[self]]
+    end
+
     def alpha
       @state["alpha"]
     end
@@ -1760,9 +1804,14 @@ module Renpy
       @base = [deg.to_f, pad]
     end
 
-    # A raw anchor ([:frac, f] or [:px, v]) in pixels of a box size wide.
+    # A raw anchor ([:frac, f], [:px, v] or [:both, v, f]) in pixels of a box
+    # size wide.
     def self.in_box(raw, size)
-      raw[0] == :px ? raw[1] : raw[1] * size
+      case raw[0]
+      when :px then raw[1]
+      when :both then raw[1] + raw[2] * size
+      else raw[1] * size
+      end
     end
 
     private
@@ -1787,22 +1836,85 @@ module Renpy
       v.is_a?(Float) && @flags["crop_relative"] ? v * tiled[prop.start_with?("x") ? 0 : 1] : v.to_f
     end
 
-    # angle and radius from where the image is now.
-    def sync_polar
-      dx = @state["xpos"] - @state["xaround"]
-      dy = @state["ypos"] - @state["yaround"]
-      @state["radius"] = Math.sqrt(dx * dx + dy * dy)
-      @state["angle"] = Math.atan2(dx, -dy) * 180.0 / Math::PI
-      @polar = true
+    # The vector polar placement turns: of the position (:pos), or of the
+    # anchor's pixels (:px) or fraction (:frac).
+    def vector(part)
+      return [@state["xpos"] - @state["xaround"], @state["ypos"] - @state["yaround"]] if part == :pos
+      [0, 1].map { |i| anchor_part(ANCHORS[i], i, part) - anchor_part(ANCHORS[i + 2], i, part) }
     end
 
-    def polar_pos
-      a = @state["angle"] * Math::PI / 180.0
-      @state["xpos"] = @state["xaround"] + @state["radius"] * Math.sin(a)
-      @state["ypos"] = @state["yaround"] - @state["radius"] * Math.cos(a)
-      @set["xpos"] = true
-      @set["ypos"] = true
-      @polar = true
+    def anchor_part(p, i, part)
+      px = @anchor_px[p] || 0.0
+      return px if part == :px
+      @img[i] == 0 ? 0.0 : (@state[p] - px) / @img[i]
+    end
+
+    def polar_radius(part)
+      x, y = vector(part)
+      Math.sqrt(x * x + y * y) * (@radius_sign[part] || 1)
+    end
+
+    def polar_angle(part)
+      x, y = vector(part)
+      return @last_angle[part] if Math.sqrt(x * x + y * y) < 0.001 && !@last_angle[part].nil?
+      a = Math.atan2(x, -y) * 180.0 / Math::PI
+      a += 180 if (@radius_sign[part] || 1) < 0
+      a % 360.0
+    end
+
+    def turn_to(part, angle)
+      r = polar_radius(part)
+      @last_angle[part] = angle % 360.0
+      put_polar(part, angle, r)
+    end
+
+    def reach_to(part, radius)
+      a = polar_angle(part)
+      put_polar(part, a, radius)
+      @radius_sign[part] = radius < 0 ? -1 : 1 unless radius == 0
+    end
+
+    # A radius below 0 lies the other way.
+    def put_polar(part, angle, radius)
+      a = angle * Math::PI / 180.0
+      d = [radius * Math.sin(a), -radius * Math.cos(a)]
+      2.times do |i|
+        if part == :pos
+          p = %w[xpos ypos][i]
+          @state[p] = @state[%w[xaround yaround][i]] + d[i]
+        else
+          p = ANCHORS[i]
+          px = part == :px ? anchor_part(ANCHORS[i + 2], i, :px) + d[i] : @anchor_px[p] || 0.0
+          frac = part == :px ? anchor_part(p, i, :frac) : anchor_part(ANCHORS[i + 2], i, :frac) + d[i]
+          @state[p] = px + frac * @img[i]
+          @anchor_px[p] = px
+        end
+        @set[p] = true
+      end
+    end
+
+    # One property as a step sets it. An anchor's radius is pixels or a
+    # fraction, and its angle turns both.
+    def set_prop(p, v)
+      case p
+      when "angle" then turn_to(:pos, v.to_f)
+      when "radius" then reach_to(:pos, resolve(p, v))
+      when "anchorangle" then %i[px frac].each { |part| turn_to(part, v.to_f) }
+      when "anchorradius" then radii(p, v).each { |part, r| reach_to(part, r) }
+      else
+        note_set(p, v)
+        @state[p] = resolve(p, v)
+      end
+    end
+
+    # An angle or radius property's value for each part it sets.
+    def radii(p, v)
+      case p
+      when "angle" then { pos: v.to_f }
+      when "radius" then { pos: resolve(p, v) }
+      when "anchorangle" then { px: v.to_f, frac: v.to_f }
+      else { px: v.is_a?(Integer) ? v.to_f : 0.0, frac: v.is_a?(Integer) ? 0.0 : v.to_f }
+      end
     end
 
     # The properties a `function` statement's Transform starts with:
@@ -1810,6 +1922,8 @@ module Renpy
     def function_props
       h = {}
       (PROPS - POLAR + LAYOUT.keys).each { |p| h[p] = @state[p] }
+      h["angle"] = polar_angle(:pos)
+      h["radius"] = polar_radius(:pos)
       %w[xpos ypos].each { |p| h[p] = @state[p].round }
       2.times { |i| h[%w[xanchor yanchor][i]] = anchor_of(%w[xanchor yanchor][i], i)[1] }
       h
@@ -1826,19 +1940,13 @@ module Renpy
       src = "of a Transform" unless src.is_a?(String)
       r = Python.call_value(fn, [t, st, @elapsed], [], store)
       pairs = ATL.function_pairs(t.data[:props], given)
-      polar = pairs.any? { |p, _| POLAR.include?(p) }
-      sync_polar if polar && !@polar
-      pairs.each do |p, v|
-        note_set(p, v)
-        @state[p] = resolve(p, v)
-      end
+      pairs.each { |p, v| set_prop(p, v) }
       Stage::VALUES.each do |p|
         v = t.data[:props][p]
         next if v == given[p]
         got = Stage.value(p, v)
         got == :bad ? $stderr.puts("[RENPY-ATL] #{@label}: function #{src}: #{p} is no value for it; not applied") : set_space(p, got)
       end
-      polar_pos if polar
       r.is_a?(Numeric) ? r.to_f : nil
     rescue ExprError => e
       $stderr.puts "[RENPY-ATL] #{@label}: function #{src}: #{e.message}"
@@ -1899,16 +2007,18 @@ module Renpy
     end
 
     def note_set(p, v)
-      @polar = false if p == "xpos" || p == "ypos"
       @rotates = true if p == "rotate"
       @set[p] = true
-      @anchor_px[p] = v.is_a?(Integer) if p == "xanchor" || p == "yanchor"
+      @anchor_px[p] = v.is_a?(Integer) ? v.to_f : nil if ANCHORS.include?(p)
     end
 
-    # Ren'Py reads an Integer anchor as pixels, a Float as a fraction.
+    # Ren'Py reads an Integer anchor as pixels, a Float as a fraction; a
+    # motion between the two, or a turned one, has both.
     def anchor_of(p, i)
-      return [:px, @state[p]] if @anchor_px[p]
-      [:frac, @img[i] == 0 ? 0.0 : @state[p] / @img[i]]
+      px = @anchor_px[p]
+      f = anchor_part(p, i, :frac)
+      return [:frac, f] if px.nil? || px == 0
+      f.abs < 0.000001 ? [:px, px] : [:both, px, f]
     end
 
     # A Float is a fraction of the image (crop_relative False: pixels), an
@@ -1918,13 +2028,26 @@ module Renpy
       (0...4).map { |i| q[i].is_a?(Float) ? (q[i] * size[i % 2]).round : q[i] }
     end
 
+    # A new child size: a fraction an anchor is stays the same.
+    def scale_anchors(w, h)
+      ANCHORS.each_with_index do |p, i|
+        size = [w, h][i % 2]
+        @state[p] = (@anchor_px[p] || 0.0) + anchor_part(p, i % 2, :frac) * size
+        @dims[p] = size
+      end
+    end
+
     # Only the properties the step names move, so parallel bodies each
     # interpolate their own.
     def start_interp(ins, th)
       keys = ins[3].map { |p, _| p }.uniq.reject { |p| p == "crop" || p == "matrixcolor" || p == "shader" || Stage::VALUES.include?(p) || Shader.input?(p) }
-      th[:polar] = keys.any? { |p| POLAR.include?(p) }
-      sync_polar if th[:polar] && !@polar
-      before = @state.dup
+      # As atl.py: a circular motion moves by angles and radii alone. A
+      # property with knots follows its curve instead.
+      spin = ins[6]
+      curved = (ins[5] || []).map { |p, _| p }
+      turns = SPIN & (keys - curved)
+      th[:polar] = !spin.nil? || turns.any? { |p| p.start_with?("anchor") } || (!turns.empty? && polar_motion?)
+      before = [@state.dup, @anchor_px.dup, @last_angle.dup, @radius_sign.dup]
       th[:crop] = nil
       th[:matrix] = nil
       th[:uniforms] = nil
@@ -1955,23 +2078,116 @@ module Renpy
           th[:crop] = [@crop || [0, 0, *tiled], crop_px(v)]
           next
         end
-        note_set(p, v)
-        @state[p] = resolve(p, v)
+        set_prop(p, v)
       end
+      $stderr.puts "[RENPY-ATL] #{@label}: #{ins[4]} (#{xy(before[0])} -> #{xy(@state)})" unless ins[4].nil?
+      after = [@state, @anchor_px, @last_angle, @radius_sign]
+      ends = SPIN.map { |p| [p, spin_ends(p, spin, turns)] }.to_h
+      restore(before)
+      keys |= %w[xpos ypos] unless th[:polar] || (turns & %w[angle radius]).empty?
       from = {}
       to = {}
-      keys.each do |p|
-        from[p] = before[p]
-        to[p] = @state[p]
+      px = {}
+      (keys - SPIN - (th[:polar] ? PLACES : [])).each do |p|
+        from[p] = before[0][p]
+        to[p] = after[0][p]
+        px[p] = [before[1][p] || 0.0, after[1][p] || 0.0] if ANCHORS.include?(p)
       end
-      $stderr.puts "[RENPY-ATL] #{@label}: #{ins[4]} (#{xy(before)} -> #{xy(@state)})"
-      from.each { |p, v| @state[p] = v }
-      th[:knots] = nil
-      unless ins[5].nil?
-        th[:knots] = {}
-        ins[5].each { |p, v| (th[:knots][p] ||= []).push(resolve(p, v)) }
-      end
+      th[:turns] = th[:polar] ? start_turn(ins, spin, turns, after[0], ends) : []
+      start_curves(ins, th, curved)
+      th[:anchor_px] = px
       th[:to] = [from, to]
+    end
+
+    def restore(kept)
+      @state, @anchor_px, @last_angle, @radius_sign = kept.map(&:dup)
+    end
+
+    def polar_motion?
+      v = (PyRef.store || {})["config.automatic_polar_motion"]
+      v.nil? || Expr.truthy?(v)
+    end
+
+    # What property p of SPIN ends at, per part: an angle not turned a given
+    # way ends as it was set, not as the position shows it.
+    def spin_ends(p, spin, turns)
+      parts = p.start_with?("anchor") ? %i[px frac] : [:pos]
+      parts.map do |part|
+        v = if p.end_with?("radius") then polar_radius(part)
+            elsif spin.nil? && turns.include?(p) then @last_angle[part]
+            else polar_angle(part)
+            end
+        [part, v]
+      end.to_h
+    end
+
+    # The angles and radii a circular motion goes through, as [property,
+    # part, points]; what else its step places is set at once.
+    def start_turn(ins, spin, turns, target, ends)
+      AROUND.each { |p| @state[p] = target[p] } unless spin.nil?
+      kinds = spin.nil? ? turns : SPIN
+      out = SPIN.select { |p| kinds.include?(p) }.flat_map do |p|
+        ends[p].map do |part, b|
+          a = p.end_with?("radius") ? polar_radius(part) : polar_angle(part)
+          a, b = ATL.arc(a, b, spin, part) if p.end_with?("angle")
+          [p, part, [a, b]]
+        end
+      end
+      ins[3].each { |p, v| set_prop(p, v) if PLACES.include?(p) || turns.include?(p) }
+      out
+    end
+
+    # Start and end angle: the short way round, or the way and the circles
+    # spin gives. An anchor's end moves where a position's start does.
+    def self.arc(a, b, spin, part)
+      if spin.nil?
+        a += 360 if b - a > 180
+        a -= 360 if b - a < -180
+        return [a, b]
+      end
+      way = spin[0] == "clockwise" ? 1 : -1
+      if (b - a) * way < 0
+        part == :pos ? a -= 360 * way : b -= 360 * way
+      end
+      [a - 360 * way * spin[1], b]
+    end
+
+    # The knots of the properties that have some: with the curve's ends in
+    # start_interp's lists, or as points of a turn.
+    def start_curves(ins, th, curved)
+      th[:knots] = nil
+      return if ins[5].nil? || ins[5].empty?
+      th[:knots] = {}
+      ins[5].each { |p, v| (th[:knots][p] ||= []).push(SPIN.include?(p) ? radii(p, v) : resolve(p, v)) }
+      (SPIN & curved).each do |p|
+        ends = radii(p, ins[3].select { |q, _| q == p }.last[1])
+        ends.each do |part, b|
+          a = p.end_with?("radius") ? polar_radius(part) : polar_angle(part)
+          th[:turns].push([p, part, [a] + th[:knots][p].map { |k| k[part] } + [b]])
+        end
+      end
+    end
+
+    # The state k of the way through th's interpolation.
+    def step_interp(th, k)
+      from, to = th[:to]
+      to.each do |p, v|
+        a = from[p] || 0.0
+        pts = th[:knots].nil? ? nil : th[:knots][p]
+        @state[p] = if k == 1.0 then v
+                    elsif v.nil? then from[p]
+                    else pts.nil? ? a + (v - a) * k : ATL.spline([a, *pts, v], k)
+                    end
+      end
+      th[:anchor_px].each { |p, q| @anchor_px[p] = q[0] + (q[1] - q[0]) * k }
+      th[:turns].each do |p, part, pts|
+        v = ATL.spline(pts, k)
+        p.end_with?("radius") ? reach_to(part, v) : turn_to(part, v)
+      end
+      lerp_crop(th[:crop], k)
+      lerp_matrix(th[:matrix], k)
+      lerp_uniforms(th[:uniforms], k)
+      lerp_space(th[:space], k)
     end
 
     # A parallel's bodies (or a choice's pick) side by side: the least time
@@ -2055,16 +2271,23 @@ module Renpy
 
   # Several transforms on one image, the innermost first, each around what the
   # one before drew, as Ren'Py nests them. Stands in for the image's ATL
-  # player; PlayScene#apply_nest draws it.
+  # player; PlayScene#apply_nest draws it. A child of a `contains` is drawn
+  # through its own ones and then, from the box it is laid out in, those
+  # around it: the parent's player, which plays on its own.
   class Nest
-    def initialize(players)
+    def initialize(players, around = nil)
       @players = players
+      @groups = [players] + (around.nil? ? [] : around.groups)
+      @all = @groups.flatten
       @base = nil
       @skewed = false
       @boxes = nil
     end
 
     attr_accessor :skewed
+
+    # The transforms it is drawn through: a list for each box it is in.
+    attr_reader :groups
 
     def base_rotate(deg, pad = true)
       @base = [deg.to_f, pad]
@@ -2073,13 +2296,22 @@ module Renpy
     # An outer transform moves from where the ones inside put the image.
     def advance(dt)
       at = nil
+      box = nil
       @players.each_with_index do |pl, i|
         pl.inherit(at) unless at.nil?
+        pl.child_box(*box) unless box.nil?
         pl.advance(dt)
+        box = room if pl.contains?
+        box = pl.extent(*pl.picture) unless box.nil?
         w, h = @boxes.nil? ? [0, 0] : @boxes[i]
         at = Nest.around(at, pl, w, h)
       end
       self
+    end
+
+    # As ATL#room: the innermost size set.
+    def room
+      @players.reverse.inject(@players[0].screen) { |q, pl| pl.room(*q) }
     end
 
     # Placement at with pl's around it: per property the outer one's when it
@@ -2116,19 +2348,19 @@ module Renpy
     end
 
     def blend_mode
-      @players.map { |pl| pl.blend_mode }.compact.first
+      @all.map { |pl| pl.blend_mode }.compact.first
     end
 
     def additive
-      1.0 - @players.inject(1.0) { |c, pl| c * (1.0 - pl.additive) }
+      1.0 - @all.inject(1.0) { |c, pl| c * (1.0 - pl.additive) }
     end
 
     def nearest
-      @players.map { |pl| pl.nearest }.compact.first
+      @all.map { |pl| pl.nearest }.compact.first
     end
 
     def alpha
-      @players.inject(1.0) { |a, pl| a * [[pl.alpha, 0.0].max, 1.0].min }
+      @all.inject(1.0) { |a, pl| a * [[pl.alpha, 0.0].max, 1.0].min }
     end
 
     def children
@@ -2153,10 +2385,6 @@ module Renpy
       at
     end
 
-    def box_origin(w, h)
-      Nest.corner(@players.inject(nil) { |at, pl| Nest.around(at, pl, w, h) }, w, h)
-    end
-
     def self.corner(at, w, h)
       [at["xpos"] - ATL.in_box(at["xanchor"], w) + at["xoffset"], at["ypos"] - ATL.in_box(at["yanchor"], h) + at["yoffset"]]
     end
@@ -2168,17 +2396,17 @@ module Renpy
     end
 
     def deep?
-      @players.any? { |pl| pl.staged? }
+      @all.any? { |pl| pl.staged? }
     end
 
     # A model's own depth grows as it does.
     def zoom
-      @players.inject(1.0) { |z, pl| z * pl.zoom }
+      @all.inject(1.0) { |z, pl| z * pl.zoom }
     end
 
     # A drawing property further in wins (blend_type).
     def space(name)
-      @players.map { |pl| pl.space(name) }.compact.first
+      @all.map { |pl| pl.space(name) }.compact.first
     end
 
     # For the stage (PlayScene#sprite_stand), which finds the sprite as the
@@ -2207,20 +2435,30 @@ module Renpy
         m = Nest.about_middle(Stage.rotate(0, 0, @base[0]), w, h, bw, bh)
       end
       cur = { fx: [nil, 0.0, nil, nil], cut: nil, w: w, h: h, m: m, bw: bw, bh: bh, new: @base.nil? }
+      @groups.each_with_index do |players, i|
+        cur[:bw], cur[:bh] = @groups[i - 1][0].screen if i > 0
+        cur = through(out, cur, players, i == 0, lens, eye)
+      end
+      out.push(cur)
+    end
+
+    # Pass cur through one box's transforms, placed in the box around it.
+    def through(out, cur, players, own, lens, eye)
       at = nil
-      @players.each do |pl|
-        @boxes.push([cur[:bw], cur[:bh]])
+      players.each do |pl|
+        @boxes.push([cur[:bw], cur[:bh]]) if own
         cur = wrap(out, cur, pl)
         at = Nest.around(at, pl, cur[:pw], cur[:ph])
         x, y = Nest.corner(at, cur[:bw], cur[:bh])
         next unless pl.staged?
-        eye ||= [pl.screen[0] / 2.0, pl.screen[1] / 2.0, Stage.lens(true, pl.screen[0], {})[1]]
+        w, h = @all.last.screen
+        eye ||= [w / 2.0, h / 2.0, Stage.lens(true, w, {})[1]]
         up = pl.stand(x, y, cur[:bw], cur[:bh], lens, eye)
         cur[:m] = Stage.mul(Stage.mul(Stage.offset(-x, -y, 0), Stage.mul(up, Stage.offset(x, y, 0))), cur[:m])
       end
       x, y = Nest.corner(at, cur[:bw], cur[:bh])
       cur[:m] = Stage.mul(Stage.offset(x, y, 0), cur[:m])
-      out.push(cur)
+      cur
     end
 
     def self.about_middle(m, w, h, bw, bh)
