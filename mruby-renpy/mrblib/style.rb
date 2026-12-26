@@ -621,19 +621,6 @@ class RenpyVN
     screen_image(project, Renpy.literal_of(src) || src, lambda { |m| $stderr.puts "[RENPY-PY] #{m}" })
   end
 
-  # Runs the block with RGSS's fallback face (draw_text reads it per draw)
-  # set to path; nil keeps the current one.
-  def self.with_font(path)
-    return yield if path.nil?
-    old = RGSS::Font.default_path
-    RGSS::Font.default_path = path
-    begin
-      yield
-    ensure
-      RGSS::Font.default_path = old
-    end
-  end
-
   class ScreenView
     private
 
@@ -772,27 +759,36 @@ class RenpyVN
       osrc = it.props["#{pre}outlines"]
       ol = osrc.nil? ? nil : Renpy.style_outline(Renpy::Expr.value(osrc, it.scope))
       f = c.font
-      old = [f.outline, f.out_color]
+      old_outline = f.outline
+      old_out_color = f.out_color
       unless ol.nil?
         f.outline = ol != false
         f.out_color = RGSS::Color.new(ol[0], ol[1], ol[2], ol[3]) if ol.is_a?(Array)
       end
-      with_face(f, path, *Renpy.screen_weight(it.props, pre, it.scope)) { yield }
-      return if ol.nil?
-      f.outline = old[0]
-      f.out_color = old[1]
+      begin
+        with_face(f, path, *Renpy.screen_weight(it.props, pre, it.scope)) { yield }
+      ensure
+        unless ol.nil?
+          f.outline = old_outline
+          f.out_color = old_out_color
+        end
+      end
     end
 
     # Runs the block with f in a font file (nil: the current one), bold and
     # italic as told, and gives what it returns.
     def with_face(f, path, bold, italic)
-      old = [f.bold, f.italic]
+      old = [f.path, f.bold, f.italic]
+      f.path = path unless path.nil?
       f.bold = bold
       f.italic = italic
-      r = RenpyVN.with_font(path) { yield }
-      f.bold = old[0]
-      f.italic = old[1]
-      r
+      begin
+        yield
+      ensure
+        f.path = old[0]
+        f.bold = old[1]
+        f.italic = old[2]
+      end
     end
 
     # The block's result with the text of a node measured in its own face.
@@ -1006,7 +1002,8 @@ class RenpyVN
       outline_font(f, say_outline(it) || false)
       fsrc = it.props["font"]
       path = fsrc.nil? ? nil : Renpy.font_path(@project, Renpy::Expr.value(fsrc, it.scope))
-      RenpyVN.with_font(path) { c.draw_text(e[0], e[1], it.w, it.h, name, say_text_align(it)) }
+      f.path = path || @base_font
+      c.draw_text(e[0], e[1], it.w, it.h, name, say_text_align(it))
     end
 
     def outline_font(f, ol)
@@ -1018,7 +1015,7 @@ class RenpyVN
     # game font; the say screen's outline once it sets the look.
     def text_face(font, st)
       path = st[:font].nil? ? nil : Renpy.font_path(@project, st[:font])
-      RGSS::Font.default_path = path || @base_font
+      font.path = path || @base_font
       outline_font(font, @text_outline) unless @text_outline.nil?
     end
 

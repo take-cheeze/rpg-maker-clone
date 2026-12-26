@@ -7,6 +7,7 @@
 #include "sdl_display.hxx"
 
 #include "rgss_gfx_own.hxx"
+#include "rgss_pixel_rows.hxx"
 #include "tiny_font.hxx"
 
 #include <SDL2/SDL.h>
@@ -125,11 +126,7 @@ void widen_frame() {
     const uint16_t* s = &g_frame[static_cast<size_t>(y) * g_w];
     auto* d = reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(pixels) +
                                           static_cast<size_t>(y) * pitch);
-    for (int32_t x = 0; x < g_w; ++x) {
-      const uint32_t p = s[x];
-      d[x] = ((p >> 11) * 255 / 31) << 16 | ((p >> 5 & 63) * 255 / 63) << 8 |
-             (p & 31) * 255 / 31;
-    }
+    rgss::widen_565(d, s, g_w);
   }
   SDL_UnlockTexture(g_texture);
 }
