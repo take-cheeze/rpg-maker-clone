@@ -1124,7 +1124,7 @@ assert "Renpy::ATL.parse_line reads the statement subset" do
   assert_equal [:set, [["xpos", 0.0], ["xanchor", 0.0], ["ypos", 1.0], ["yanchor", 1.0]]],
                Renpy::ATL.parse_line("align (0.0, 1.0)")
   assert_equal [:set, [["rotate", 45]]], Renpy::ATL.parse_line("rotate 45")
-  assert_nil Renpy::ATL.parse_line("fit \"contain\"")
+  assert_nil Renpy::ATL.parse_line("mystery 3")
   assert_equal [:set, [["blur", 4]]], Renpy::ATL.parse_line("blur 4")
   assert_nil Renpy::ATL.parse_line("linear xpos 1")
   assert_equal [:child, "vfx/fx-rain-bg1.png"],
@@ -2561,6 +2561,45 @@ assert "Renpy::ATL plays parallel bodies side by side and ends with the last" do
   pl.advance(0.5)
   assert_true pl.done?
   assert_equal [100, 50, 0], pl.sprite[0, 3]
+end
+
+assert "Renpy::ATL sizes, tiles, pans and cuts as Ren'Py does" do
+  play = lambda do |text, t = 0.0|
+    ins, bad = Renpy::ATL.parse(text.split("\n").each_with_index.map { |l, i| [i + 1, 4, l] })
+    assert_equal [], bad
+    pl = Renpy::ATL.new(ins, "e", 1280, 720, 200, 100, "topleft").advance(0.0)
+    t > 0 ? pl.advance(t) : pl
+  end
+  scale = lambda do |text|
+    pl = play.call(text)
+    [pl.zoom_x, pl.zoom_y]
+  end
+  assert_equal [2.0, 0.5], scale.call("xysize (400, 50)")
+  assert_equal [3.2, 1.0], scale.call("xsize 0.5")
+  assert_equal [2.0, 2.0], scale.call('xysize (400, 300) fit "contain"')
+  assert_equal [3.0, 3.0], scale.call('xysize (400, 300) fit "cover"')
+  assert_equal [1.0, 1.0], scale.call('xysize (400, 300) fit "scale-down"')
+  assert_equal [1.0, 1.0], scale.call('xysize (100, 50) fit "scale-up"')
+  assert_equal [6.4, 6.4], scale.call('fit "contain"')
+  assert_equal [2.0, 2.0], scale.call("size (None, 200) xsize 400")
+  assert_equal [0.5, 0.5], scale.call("maxsize (100, 100)")
+  assert_equal [1.0, 1.0], scale.call("xysize (400, 50)\nxysize None")
+  # The anchor is a point of the resized picture.
+  assert_equal [440, 335], play.call("align (0.5, 0.5) xysize (400, 50)").sprite[0, 2]
+  # A cut picture is placed by the size of the cut.
+  pl = play.call("align (1.0, 1.0) corner1 (0.25, 10) corner2 (150, 0.5)")
+  assert_equal [[50, 10, 100, 40], [1180, 680]], [pl.sprite[5], pl.sprite[0, 2]]
+  assert_equal [2, 10, 51, 50], play.call("crop (1.6, 10, 50.7, 50) crop_relative False").sprite[5]
+  assert_equal 0, play.call("crop (0, 0, 0, 100)").sprite[2]
+  assert_equal [400, 200, [[0, 0], [200, 0], [0, 100], [200, 100]]], play.call("xtile 2 ytile 2").layout
+  assert_equal [200, 100, [[-50, 0], [150, 0]]], play.call("linear 2.0 xpan 180", 1.0).layout
+  assert_nil play.call("xpan 90\nxpan None").layout
+  assert_equal [false, true], [play.call("additive 0.2").additive?, play.call("additive 1.0").additive?]
+  assert_equal [false, true], [play.call("show_cancels_hide False").cancels_hide?, play.call("zoom 1.0").cancels_hide?]
+  # Four frames a second: 0.3 s in is the frame of 0.25, 0.4 s that of 0.5.
+  assert_equal 25.0, play.call("fps 4\nlinear 1.0 xoffset 100", 0.3).placement[0] - 100
+  assert_equal 50.0, play.call("fps 4\nlinear 1.0 xoffset 100", 0.4).placement[0] - 100
+  assert_equal [640, 320], play.call("xycenter (740, 370)").sprite[0, 2]
 end
 
 assert "Renpy::ATL interpolates crop from the whole image" do
