@@ -933,6 +933,59 @@ assert "RGSS::Bitmap _warp_blt draws a part of a picture in perspective" do
   assert_equal [0, 0, 0, 0], at.call(half, 1, 0)
 end
 
+assert "RGSS::Bitmap _mesh_blt draws triangles by their depth" do
+  floats = lambda { |parts, *n| [n.pack("e*"), 0, 0, 5126, parts, n.size / parts] }
+  flat = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+  at = lambda do |b, x, y|
+    c = b.get_pixel(x, y)
+    [c.red.to_i, c.green.to_i, c.blue.to_i, c.alpha.to_i]
+  end
+  square = lambda { |x, y, w, h, z| floats.call(3, x, y, z, x + w, y, z, x + w, y + h, z, x, y + h, z) }
+  mesh = lambda { |pos, color, front| [nil, color, nil, false, front, flat, 2, pos, nil, nil, nil] }
+  red = [1.0, 0.0, 0.0, 1.0]
+  green = [0.0, 1.0, 0.0, 0.5]
+  dst = RGSS::Bitmap.new(8, 6)
+  dst.fill_rect(0, 0, 8, 6, RGSS::Color.new(0, 0, 200, 255))
+  # The nearer red is drawn first and stays over the green.
+  assert_equal true, dst._mesh_blt([mesh.call(square.call(1, 1, 4, 4, 5), red, 0), mesh.call(square.call(3, 1, 4, 4, 1), green, 1)], 0.1, 10.0)
+  assert_equal [0, 0, 200, 255], at.call(dst, 0, 0)
+  assert_equal [255, 0, 0, 255], at.call(dst, 1, 1)
+  assert_equal [255, 0, 0, 255], at.call(dst, 4, 4)
+  c = at.call(dst, 5, 1)
+  assert_equal [0, 255], [c[0], c[3]]
+  assert_true (c[1] - 128).abs < 2 && (c[2] - 100).abs < 2
+  assert_equal [0, 0, 200, 255], at.call(dst, 7, 1)
+  # A square runs clockwise on the screen: -1 culls it.
+  dst.clear
+  assert_equal true, dst._mesh_blt([mesh.call(square.call(0, 0, 8, 6, 0), red, -1)], 0.1, 10.0)
+  assert_equal [0, 0, 0, 0], at.call(dst, 3, 3)
+  # A texture over two indexed triangles, twice across, at half the size of
+  # its numbers as the distance is 2.
+  tex = RGSS::Bitmap.new(2, 1)
+  tex.fill_rect(0, 0, 1, 1, RGSS::Color.new(255, 0, 0, 255))
+  tex.fill_rect(1, 0, 1, 1, RGSS::Color.new(0, 0, 255, 255))
+  far = flat[0, 15] + [2.0]
+  list = [tex, [1.0, 1.0, 1.0, 1.0], nil, true, 0, far, 0, square.call(0, 0, 16, 12, 0), floats.call(2, 0, 0, 2, 0, 2, 1, 0, 1), nil,
+          ["\0\1\2\0\2\3", 0, 0, 5121, 1, 6]]
+  assert_equal true, dst._mesh_blt([list], 0.1, 10.0)
+  row = (0...8).map { |x| at.call(dst, x, 5)[0] > 127 }
+  assert_equal [true, true, false, false, true, true, false, false], row
+  # Out of reach, and an index or a list past its end.
+  dst.clear
+  assert_equal true, dst._mesh_blt([list], 0.1, 1.5)
+  assert_equal false, dst._mesh_blt([list[0, 10] + [["\0\1\7", 0, 0, 5121, 1, 3]]], 0.1, 10.0)
+  assert_equal false, dst._mesh_blt([list[0, 7] + [["short", 0, 0, 5126, 3, 4], nil, nil, nil]], 0.1, 10.0)
+  assert_equal [0, 0, 0, 0], at.call(dst, 3, 3)
+  # A normal towards the viewer is lit in full, one across a little.
+  up = floats.call(3, *([0, 0, 1] * 4))
+  side = floats.call(3, *([1, 0, 0] * 4))
+  turn = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+  dst._mesh_blt([[nil, red, turn, false, 0, flat, 2, square.call(0, 0, 4, 6, 0), nil, up, nil],
+                 [nil, red, turn, false, 0, flat, 2, square.call(4, 0, 4, 6, 0), nil, side, nil]], 0.1, 10.0)
+  assert_equal 255, at.call(dst, 1, 1)[0]
+  assert_true (at.call(dst, 6, 1)[0] - 77).abs < 2
+end
+
 assert "RGSS::Bitmap wave_blt" do
   src = RGSS::Bitmap.new(4, 4)
   src.fill_rect(0, 0, 4, 4, RGSS::Color.new(0, 128, 0, 255))
