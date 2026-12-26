@@ -206,9 +206,18 @@ if(NOT PSP_LD_VERBOSE MATCHES "=====+\n(.*)\n=====+")
   message(FATAL_ERROR "psp-ld --verbose printed no linker script")
 endif()
 set(PSP_LD_SCRIPT "${CMAKE_MATCH_1}")
-foreach(section sceStub.text lib.ent.top lib.ent lib.ent.btm lib.stub.top
-                lib.stub lib.stub.btm rodata.sceModuleInfo rodata.sceResident
-                rodata.sceNid)
+foreach(
+  section
+  sceStub.text
+  lib.ent.top
+  lib.ent
+  lib.ent.btm
+  lib.stub.top
+  lib.stub
+  lib.stub.btm
+  rodata.sceModuleInfo
+  rodata.sceResident
+  rodata.sceNid)
   string(REPLACE "{ *(.${section}) " "{ KEEP (*(.${section})) " PSP_LD_SCRIPT
                  "${PSP_LD_SCRIPT}")
   if(NOT PSP_LD_SCRIPT MATCHES "KEEP \\(\\*\\(\\.${section}\\)\\)")
