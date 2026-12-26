@@ -1276,8 +1276,12 @@ module Renpy
       w = aw
       h = ah
       if d.is_a?(PyNative) && d.kind == :solid
-        w = length(d.data[:w], aw) || aw
-        h = length(d.data[:h], ah) || ah
+        w, h = [["x", 0, aw, :w], ["y", 1, ah, :h]].map do |ax, i, room, own|
+          v = props["#{ax}size"] || props["xysize"]
+          v = v.nil? ? d.data[own] : Expr.value(v, scope)
+          length(v.is_a?(Array) ? v[i] : v, room) || room
+        end
+        d = PyNative.new(:solid, { color: d.data[:color], w: w, h: h })
       else
         # Laid out by the size it renders to; what it asks for meanwhile it
         # asks for again when it is drawn.
