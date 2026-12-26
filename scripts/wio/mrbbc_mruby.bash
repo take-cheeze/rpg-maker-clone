@@ -161,7 +161,11 @@ NFCXX="$nfcxx" ruby -e '
   # the wio-only mrblib rewrites (scripts/wio/world_strip.rb; WIO_WORLD_STRIP picks the passes)
   require "#{root}/scripts/wio/world_strip"
   files = WioWorldStrip.world(files, "#{work}/world_strip", WioWorldStrip.passes)
-  src = Dir.glob("#{root}/{mruby-lcf,mruby-rgss,mruby-rpg2k}/src/**/*.{c,cpp,cxx,h,hxx}").map { |f| File.read(f) }.join("\n")
+  # Exclude non-Wio gem backends (iterm, m5stack, psp, sixel, tts) so their methods/owners do not block static dispatch.
+  non_wio = /\A(?:iterm|m5stack|psp|sixel|tts\.cxx)/
+  src_files = Dir.glob("#{root}/{mruby-lcf,mruby-rgss,mruby-rpg2k}/src/**/*.{c,cpp,cxx,h,hxx}")
+    .reject { |f| non_wio.match?(File.basename(f)) }
+  src = src_files.map { |f| File.read(f) }.join("\n")
   natives = src.scan(/mrb_define_(?:method|class_method|module_function|singleton_method)\s*\([^,]+,\s*[^,]+,\s*"([^"]+)"/).flatten
   natives += src.scan(/mrb_define_alias\s*\([^,]+,\s*[^,]+,\s*"([^"]+)"/).flatten
   natives += src.scan(/MRB_MT_ENTRY\([^,]+,\s*MRB_SYM\(([^)]+)\)/).flatten
@@ -178,16 +182,20 @@ NFCXX="$nfcxx" ruby -e '
   owners += %w[File IO StringIO]
   File.write("#{work}/native_owners.txt", owners.uniq.sort.join("\n") + "\n")
   native_owners_flag = ENV["WIO_NATIVE_OWNERS"] == "0" ? [] : ["--native-owners=#{work}/native_owners.txt"]
-  # --prune-uncalled: the names C code may call by name (string literals and MRB_SYM of the gems, the app and the runtime)
+  # --prune-uncalled: only C-to-Ruby symbol/method/const/ivar references from Wio sources and mruby_compat;
+  # mrbbc_lower already preserves runtime hooks (implicit_call_names), so scanning mrbrt.c/non-Wio apps is unnecessary.
   rt = File.join(ENV.fetch("NFCXX"), "tests/mrbbc/runtime")
-  csrc = src + Dir.glob("#{root}/app/wio/**/*.{c,cpp,cxx,h,hxx}").map { |f| File.read(f) }.join("\n") +
-    Dir.glob(["#{rt}/{*.c,*.h,mruby_compat/*}", "#{root}/scripts/mrbbc/include/*.h"]).select { |f| File.file?(f) }.map { |f| File.read(f) }.join("\n")
-  keep = csrc.scan(/"([A-Za-z_][A-Za-z0-9_]*[?!=]?)"/).flatten
-  keep += csrc.scan(/MRB_[IOS]?SYM\((\w+)\)/).flatten
+  wio_app_files = Dir.glob("#{root}/app/wio/src/*.{c,cpp,cxx,h,hxx}")
+    .reject { |f| File.basename(f).match?(/\A(?:maix_|sd_upload|audio_test|qspi_flash)/) }
+  csrc = src + wio_app_files.map { |f| File.read(f) }.join("\n") +
+    Dir.glob(["#{rt}/mruby_compat/**/*", "#{root}/scripts/mrbbc/include/*.h"]).select { |f| File.file?(f) }.map { |f| File.read(f) }.join("\n")
+  keep = csrc.scan(/MRB_[IOS]?SYM\((\w+)\)/).flatten
   keep += csrc.scan(/MRB_IVSYM\((\w+)\)/).flatten.map { |s| "@#{s}" }
   keep += csrc.scan(/MRB_[IOS]?SYM_Q\((\w+)\)/).flatten.map { |s| "#{s}?" }
   keep += csrc.scan(/MRB_[IOS]?SYM_B\((\w+)\)/).flatten.map { |s| "#{s}!" }
   keep += csrc.scan(/MRB_[IOS]?SYM_E\((\w+)\)/).flatten.map { |s| "#{s}=" }
+  keep += csrc.scan(/HARNESS_SYM\((\w+)\)/).flatten
+  keep += csrc.scan(/mrb_(?:funcall\w*|intern\w*|const_\w+|class_get\w*|module_get\w*|iv_\w+|attr_get|respond_to|define_method|define_class_method|define_module_function|define_singleton_method|define_alias)\s*\([^;]*?"([A-Za-z_@][A-Za-z0-9_]*[?!=]?)"/).flatten
   File.write("#{work}/keep_names.txt", keep.uniq.sort.join("\n") + "\n")
   system(mrbc, "-o", "#{work}/world.mrb", *files) || abort("mrbc failed")
   # EventCommand#parameters is the only parameters reader. Proc reflection would retain every method signature.

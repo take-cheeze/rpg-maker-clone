@@ -52,3 +52,12 @@ text mrb_b*
 text mrb_k*
 text mrb_irep_*
 rodata d_mrbbc_*
+# Cold mrbbc runtime helpers and the presym name table: only reached once setup() opens QSPI.
+rodata nfcx_presym_names
+text inspect_value
+text reflect_full
+text mrbbc_super_builtin
+text mrbbc_blk_misc
+text regex_send_full*
+text find_init_rest
+text str_one_rest
