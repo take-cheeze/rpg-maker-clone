@@ -1885,7 +1885,13 @@ class RenpyVN
           if s.kind == :scene
             clear_shown
             scene_clears_layer
-            set_background(s.text)
+            if s.who.nil? && Renpy.show_at(s.text.to_s).empty?
+              set_background(s.text)
+            else
+              # Placed by a transform: the first image of the emptied layer.
+              blank_background
+              show_sprite(s.text, s.who)
+            end
           elsif s.kind == :show
             show_sprite(s.text, s.who)
           else
@@ -2460,6 +2466,7 @@ class RenpyVN
       $stderr.puts "[RENPY] scene: #{desc}"
       @widgets.delete(:bg) unless @widgets.nil?
       if name.empty?
+        blank_background
         $stderr.puts "[RENPY] scene: cleared layer, no image"
         return
       end
@@ -2480,6 +2487,13 @@ class RenpyVN
       rescue StandardError => e
         $stderr.puts "[RENPY] scene: #{rel.inspect} failed to load: #{e.class}"
       end
+    end
+
+    def blank_background
+      return if @bg_rel.nil?
+      @widgets.delete(:bg) unless @widgets.nil?
+      @bg.bitmap = RGSS::Bitmap.new(RGSS::Graphics.width, RGSS::Graphics.height)
+      @bg_rel = nil
     end
 
     # Layer displayables, one sprite per image tag: showing the same tag again

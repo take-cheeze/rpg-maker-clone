@@ -2338,6 +2338,13 @@ assert "Renpy::ATL: rotate_pad False, transform_anchor and a rotate over a rotat
                Renpy.displayable_spec(nil, 'Transform("a.png", rotate=90, rotate_pad=False)', 0)
 end
 
+assert "Renpy::Script reads a scene statement's ATL block" do
+  sc = Renpy::Script.parse("label s:\n    scene bg a at t:\n        zoom 2.0\n    scene\n    scene bg b\n", "c.rpy")
+  assert_equal [[:label, nil], [:scene, "c.rpy:2"], [:scene, nil], [:scene, nil]], sc.stmts.map { |s| [s.kind, s.who] }
+  assert_equal ["bg a at t", nil, "bg b"], sc.stmts[1..].map(&:text)
+  assert_equal [[:set, [["zoom", 2.0]]]], sc.transforms["c.rpy:2"]
+end
+
 assert "Renpy::Script reads show layer and camera statements" do
   sc = Renpy::Script.parse("label s:\n    show layer master at t\n    camera:\n        xoffset 5\n" \
                            "    camera at t\n    show layer master\n", "c.rpy")

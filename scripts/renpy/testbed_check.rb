@@ -3099,6 +3099,57 @@ Dir.mktmpdir do |tmp|
   end
 end
 
+# A scene placed by a transform or an ATL block is an image of the master
+# layer, and an empty scene takes the plain background away.
+SCENE_AT_SRC = <<~RPY
+  image bg room = "a.png"
+  transform far:
+      zoom 0.5 xpos 100
+  label start:
+      scene bg room
+      "Plain."
+      scene bg room at far
+      "Placed."
+      scene bg room:
+          xpos 30 ypos 40
+      "Block."
+      scene bg room
+      "Plain again."
+      scene
+      "Empty."
+      return
+RPY
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", SCENE_AT_SRC)
+  File.write("#{tmp}/game/a.png", "")
+  proj = Renpy::Project.new(tmp)
+  at_errors = []
+  at_errors.push "unknowns #{proj.unknowns.inspect}" unless proj.unknowns.empty?
+  got = []
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    5.times do
+      spr = scene.instance_variable_get(:@shown)["bg"]
+      got.push([!scene.instance_variable_get(:@bg_rel).nil?, spr.nil? ? nil : [spr.x, spr.y]])
+      RGSS::Input.key = RGSS::Input::C
+      scene.update
+      RGSS::Input.key = nil
+      3.times { scene.update }
+    end
+  end
+  want = [[true, nil], [false, [100, 720]], [false, [30, 40]], [true, nil], [false, nil]]
+  at_errors.push "backgrounds #{got.inspect}" unless got == want
+  at_errors.push "unread lines" if log.include?("not understood")
+  if at_errors.empty?
+    puts "== scene transforms"
+    puts "  ok: scene at a transform, a scene ATL block, an empty scene"
+  else
+    at_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
 # Layer transforms in a save slot and across rollback: `show layer` and
 # `camera` (master and screens) come back with their ATL run on to the
 # saved frame, a rotated image turns again, scene still drops `show layer`.

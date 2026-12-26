@@ -212,10 +212,7 @@ module Renpy
       when "Return"
         add(:return, indent, nil, nil, n)
       when "Scene"
-        spec = n["imspec"]
-        text = spec.nil? ? nil : imspec_text(spec)
-        add(:scene, indent, with_text(text, suffix), nil, n)
-        add(:unknown, indent, "scene #{text}: (ATL)", nil, n) unless n["atl"].nil?
+        emit_show(n, indent, suffix, :scene)
       when "Show"
         emit_show(n, indent, suffix)
       when "ShowLayer", "Camera"
@@ -534,14 +531,15 @@ module Renpy
     end
 
     # A `show ...:` block is keyed "file:line" in #transforms, as Script does.
-    def emit_show(n, indent, suffix = "")
-      text = with_text(imspec_text(n["imspec"]), suffix)
+    # A `scene` may name no image.
+    def emit_show(n, indent, suffix = "", kind = :show)
+      text = with_text(n["imspec"].nil? ? nil : imspec_text(n["imspec"]), suffix)
       unless node?(n["atl"], "RawBlock")
-        add(:show, indent, text, nil, n)
+        add(kind, indent, text, nil, n)
         return
       end
       key = "#{@name}:#{line_of(n)}"
-      add(:show, indent, text, key, n)
+      add(kind, indent, text, key, n)
       store_atl(key, n["atl"], line_of(n))
     end
 
