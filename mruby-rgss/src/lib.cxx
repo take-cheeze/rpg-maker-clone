@@ -5705,7 +5705,7 @@ struct Cache {
   // A code point the face does not have, remembered: every half-width
   // character is looked up here before the built-in tables, so without this
   // each one drawn is a whole binary search on the card.
-  static constexpr unsigned MISSES = 64;
+  static constexpr unsigned MISSES = 16;
   std::array<char32_t, MISSES> misses{};
   unsigned next_miss = 0;
 
