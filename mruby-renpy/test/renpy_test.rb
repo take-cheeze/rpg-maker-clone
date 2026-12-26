@@ -1264,20 +1264,6 @@ assert "Renpy::ATL sets and interpolates matrixcolor" do
   assert_equal 4.0, soft.blur
 end
 
-assert "Renpy::PyLib.displayable_of builds the displayable calls written in add" do
-  st = {}
-  ['Transform("a.png", zoom=0.5)', 'Composite((9, 9), (0, 0), "a.png")', 'Image("a.png")', 'im.Flip("a.png", horizontal=True)',
-   'im.Grayscale("a.png")'].each do |src|
-    assert_true Renpy::PyLib.displayable?(Renpy::PyLib.displayable_of(src, st)), src
-  end
-  assert_nil Renpy::PyLib.displayable_of('"a.png"', st)
-  # Its own position fills in only what the add line leaves unset.
-  d = Renpy::PyLib.displayable_of('Transform("a.png", xpos=7, yalign=0.5, xoffset=3)', st)
-  got = Renpy::PyLib.added_props(d, { "pos" => "(1, 2)" })
-  assert_equal({ "pos" => "(1, 2)", "yanchor" => "0.5", "xoffset" => "3" }, got)
-  assert_equal({ "xpos" => "7", "ypos" => "0.5", "yanchor" => "0.5", "xoffset" => "3" }, Renpy::PyLib.added_props(d, {}))
-end
-
 assert "Renpy::ATL time cuts the step before it short and restarts with repeat" do
   lines = [[1, 4, "xpos 0"], [2, 4, "linear 4.0 xpos 400"], [3, 4, "time 1.0"], [4, 4, "xpos 800"], [5, 4, "time 1.5"], [6, 4, "repeat"]]
   ins, bad = Renpy::ATL.parse(lines)
@@ -1297,6 +1283,20 @@ WRAP_MEASURE = lambda { |s, _st| s.size * 10 }
 assert "Renpy.wrap_segments breaks at spaces" do
   rows = Renpy.wrap_segments([["aaa bbb ccc", {}]], 70, WRAP_MEASURE)
   assert_equal [[["aaa bbb ", {}]], [["ccc", {}]]], rows
+end
+
+assert "Renpy::PyLib.displayable_of builds the displayable calls written in add" do
+  st = {}
+  ['Transform("a.png", zoom=0.5)', 'Composite((9, 9), (0, 0), "a.png")', 'Image("a.png")', 'im.Flip("a.png", horizontal=True)',
+   'im.Grayscale("a.png")'].each do |src|
+    assert_true Renpy::PyLib.displayable?(Renpy::PyLib.displayable_of(src, st)), src
+  end
+  assert_nil Renpy::PyLib.displayable_of('"a.png"', st)
+  # Its own position fills in only what the add line leaves unset.
+  d = Renpy::PyLib.displayable_of('Transform("a.png", xpos=7, yalign=0.5, xoffset=3)', st)
+  got = Renpy::PyLib.added_props(d, { "pos" => "(1, 2)" })
+  assert_equal({ "pos" => "(1, 2)", "yanchor" => "0.5", "xoffset" => "3" }, got)
+  assert_equal({ "xpos" => "7", "ypos" => "0.5", "yanchor" => "0.5", "xoffset" => "3" }, Renpy::PyLib.added_props(d, {}))
 end
 
 assert "Renpy.wrap_segments honours newlines and splits overlong words" do
