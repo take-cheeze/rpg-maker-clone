@@ -42,7 +42,7 @@ module NScr
     # Settings and features that change nothing this interpreter models; their
     # arguments are skipped.
     NOOPS = %w[
-      abssetcursor arc autoclick automode autosaveoff autosaveon bcursor bdown
+      abssetcursor arc autoclick automode autosaveoff autosaveon bdown
       bgmdownmode bgmfadein bgmfadeout btndown chvol clickvoice defaultfont
       defbgmvol defmp3vol defsevol defvoicevol deletemenu effectcut
       erasetextbtn erasetextwindow filelog globalon insertmenu intlimit
@@ -70,6 +70,9 @@ module NScr
     # besides the usual ones (getenter, getcursor, ..), whether it is a
     # textbtnwait, and whether the wheel, Esc and Space count.
     attr_reader :button_ms, :button_keys, :text_buttons, :wheel, :esc_space
+    # For a bexec: whether it answers to the cursor keys, and whether a
+    # sprite's transparent part is no button.
+    attr_reader :bcursor, :btrans
     # The input the last button wait ended on, for checkkey, until the player
     # lets go of it (#release_key): scripts loop on it to wait for that.
     attr_reader :last_key
@@ -79,6 +82,8 @@ module NScr
     # click wait.
     attr_accessor :auto
     attr_reader :auto_ms, :said_chars
+    # The game's plugin DLLs (Plugins); the runtime gives it a host.
+    attr_accessor :plugins
     # What getret answers next.
     attr_writer :ret_int
 
@@ -123,6 +128,9 @@ module NScr
       @button_target = nil
       @bsp = {}
       @bdef = []
+      @bcursor = false
+      @btrans = false
+      @bexec_ms = nil
       @bexec_target = nil
       @bexec_hover = nil
       @bexec_applied = false
@@ -140,6 +148,7 @@ module NScr
       @ret_str = ""
       @dlls = nil
       @unknown_dlls = {}
+      @plugins = Plugins.new
       @scene_monocro = nil
       @scene_nega = 0
       @mouse_down = false
@@ -168,6 +177,7 @@ module NScr
       @scene_bg = nil
       @scene_ld = {}
       @scene_sprites = {}
+      @scene_sprites2 = {}
       @scene_bgm = nil
       @scene_window = nil
       @scene_transmode = nil
@@ -304,6 +314,11 @@ module NScr
       assign(@bexec_target[1], sprite.nil? ? -1 : sprite) unless @bexec_target[1].nil?
       @bexec_target = nil
       @held = nil
+    end
+
+    # Whether the script's own click wait (`textgosub`) is running.
+    def text_waiting?
+      @stack.any? { |f| f[0] == :gosub && f[6] }
     end
 
     def release_key
@@ -1053,8 +1068,11 @@ module NScr
         comma!
         assign(target, @mouse_x)
         assign(var_target, @mouse_y)
-      when "btntime", "btntime2", "btime"
+      when "btntime", "btntime2"
         @button_ms = num_expr
+        num_expr if comma?
+      when "btime"
+        @bexec_ms = num_expr
         num_expr if comma?
       when "getbtntimer"
         assign(var_target, @button_took)
@@ -1078,6 +1096,10 @@ module NScr
         declare_plugin(str_expr)
       when "exec_dll"
         exec_dll(str_expr)
+      when "setlayer"
+        cmd_setlayer
+      when "layermessage"
+        cmd_layermessage
       when "getret"
         target = var_target
         assign(target, target[0] == :str ? @ret_str : @ret_int)
@@ -1229,6 +1251,39 @@ module NScr
         no = num_expr
         comma!
         show_sprite(no, num_expr != 0)
+      when "lsp2", "lsph2"
+        cmd_lsp2(0, name == "lsp2")
+      when "lsp2add"
+        cmd_lsp2(1, true)
+      when "lsp2sub"
+        cmd_lsp2(2, true)
+      when "csp2"
+        no = num_expr
+        if no < 0
+          @scene_sprites2.clear
+        else
+          @scene_sprites2.delete(no)
+        end
+        @ops << [:csp2, no]
+      when "vsp2"
+        no = num_expr
+        comma!
+        shown = num_expr != 0
+        sprite = @scene_sprites2[no]
+        sprite[8] = shown unless sprite.nil?
+        @ops << [:vsp2, no, shown]
+      when "msp2"
+        cmd_msp2(true)
+      when "amsp2"
+        cmd_msp2(false)
+      when "mosaicout", "mosaicin"
+        return cmd_mosaic(name == "mosaicin")
+      when "mousemode"
+        @ops << [:pointer, num_expr != 0]
+      when "labelexist"
+        target = var_target
+        comma!
+        assign(target, @script.labels.key?(label_arg) ? 1 : 0)
       when "msp"
         cmd_msp(true)
       when "amsp"
@@ -1254,6 +1309,13 @@ module NScr
       when "bclear"
         @bsp = {}
         @bdef = []
+        @bcursor = false
+        @btrans = false
+        @bexec_ms = nil
+      when "bcursor"
+        @bcursor = true
+      when "btrans"
+        @btrans = true
       when "bdef"
         @bdef << str_expr
       when "bsp"
@@ -1722,6 +1784,7 @@ module NScr
       @scene_bg = nil
       @scene_ld = {}
       @scene_sprites = {}
+      @scene_sprites2 = {}
       @scene_bgm = nil
       @scene_monocro = nil
       @scene_nega = 0
@@ -2079,6 +2142,44 @@ module NScr
       @ops << [:msp, no, x, y, alpha, relative]
     end
 
+    # lsp2 no,"spec",x,y,scale x,scale y,angle[,alpha]: a sprite of a second
+    # set, placed by its centre, scaled in percent and turned in degrees.
+    # blend: 0 normal, 1 added, 2 subtracted.
+    def cmd_lsp2(blend, shown)
+      no = num_expr
+      comma!
+      spec = str_expr
+      comma!
+      v = numbers(5)
+      alpha = comma? ? num_expr : 255
+      spec = text_spec(spec) if spec.start_with?(":s")
+      @scene_sprites2[no] = [spec, v[0], v[1], v[2], v[3], v[4], alpha, blend, shown]
+      @ops << [:lsp2, no] + @scene_sprites2[no]
+    end
+
+    # msp2 changes a sprite's placement by its arguments, amsp2 sets it to them.
+    def cmd_msp2(relative)
+      no = num_expr
+      comma!
+      v = numbers(5)
+      v << num_expr if comma?
+      sprite = @scene_sprites2[no]
+      return if sprite.nil?
+      v.each_with_index { |n, i| sprite[i + 1] = relative ? sprite[i + 1] + n : n }
+      @ops << [:msp2, no] + sprite[1, 6]
+    end
+
+    # mosaicout / mosaicin size,steps,ms: the screen turns into blocks of up to
+    # `size` pixels, or what is drawn since comes out of them.
+    def cmd_mosaic(open)
+      size, steps, ms = numbers(3)
+      skip_statement
+      @jumped = true
+      raise Error, "bad size or steps" if size < 1 || steps < 1
+      @ops << [:mosaic, open, size, steps, ms]
+      ms <= 0 ? nil : [:effect]
+    end
+
     def show_sprite(no, shown)
       sprite = @scene_sprites[no]
       sprite[4] = shown unless sprite.nil?
@@ -2113,6 +2214,7 @@ module NScr
       @bexec_target = [target, count]
       @bexec_applied = false
       @button_since = @clock_ms
+      @button_ms = @bexec_ms
       bexec_hover(nil)
       [:bexec, @bsp.keys]
     end
@@ -2152,11 +2254,6 @@ module NScr
       [:delay, ms, true]
     end
 
-    # Whether the script's own click wait (`textgosub`) is running.
-    def text_waiting?
-      @stack.any? { |f| f[0] == :gosub && f[6] }
-    end
-
     # spi "name.spi|EXT", soundpressplgin "name.dll|EXT"
     def declare_plugin(spec)
       bar = spec.index("|")
@@ -2165,17 +2262,41 @@ module NScr
       report("plugin #{spec}: its files are not read")
     end
 
-    # A DLL is never run: getret answers what dll.txt says for it, else 0 and
-    # an empty string.
+    # getret answers what the player's dll.txt says for the DLL, else what the
+    # DLL does where a host runs it, else 0 and an empty string.
     def exec_dll(call)
       @dlls = DllResults.load(@dir) if @dlls.nil?
       name = DllResults.name_of(call)
-      found = @dlls[name]
+      found = @dlls[name] || @plugins.run_main(call, @ret_int, @ret_str)
       @ret_int = found.nil? ? 0 : found[0]
       @ret_str = found.nil? ? "" : found[1]
-      return unless found.nil? && !@unknown_dlls.key?(name)
+      not_run("exec_dll #{call}", name) if found.nil?
+    end
+
+    def not_run(what, name)
+      return if @unknown_dlls.key?(name)
       @unknown_dlls[name] = true
-      report("exec_dll #{call}: not run; #{DllResults::FILE} can say what #{name} answers")
+      report("#{what}: #{name} is not run (docs/nscr-dll.md)")
+    end
+
+    # setlayer no,interval,"name.dll/args"; `lsp n,"*no",0,0` shows it.
+    def cmd_setlayer
+      no = num_expr
+      comma!
+      interval = num_expr
+      comma!
+      call = str_expr
+      not_run("setlayer #{no}", DllResults.name_of(call)) unless @plugins.set_layer(no, interval, call)
+    end
+
+    # layermessage no,"text", answered through getret
+    def cmd_layermessage
+      no = num_expr
+      comma!
+      found = @plugins.message(no, str_expr, @ret_int, @ret_str)
+      @ret_int = found.nil? ? 0 : found[0]
+      @ret_str = found.nil? ? "" : found[1]
+      @ops << [:layer_changed, no] if !found.nil? && found[2]
     end
 
     # monocro #rrggbb, or off
@@ -2370,10 +2491,11 @@ module NScr
         window: [@win_x, @win_y, @cols, @rows, @fw, @fh, @sx, @sy], color: @color, tx: @tx, ty: @ty,
         clickstr: @clickstr.keys, clickstr_lines: @clickstr_lines, spbtns: @spbtns, trap: @trap,
         btn_image: @btn_image, btns: @btns, bsp: @bsp, bdef: @bdef, bexec_target: @bexec_target,
+        bcursor: @bcursor, btrans: @btrans, bexec_ms: @bexec_ms,
         text_wait: @text_wait, csel: @csel,
         in_text: @in_text, pending: @pending, after_click: @after_click, fresh_page: @fresh_page,
         suppress_newline: @suppress_newline, select: @select, button_target: @button_target,
-        held: @held, page: @page, bg: @scene_bg, ld: @scene_ld, sprites: @scene_sprites,
+        held: @held, page: @page, bg: @scene_bg, ld: @scene_ld, sprites: @scene_sprites, sprites2: @scene_sprites2,
         bgm: @scene_bgm, scene_window: @scene_window, transmode: @scene_transmode,
         underline: @scene_underline, monocro: @scene_monocro, nega: @scene_nega
       }
@@ -2407,6 +2529,9 @@ module NScr
       @btns = d[:btns] || {}
       @bsp = d[:bsp] || {}
       @bdef = d[:bdef] || []
+      @bcursor = d[:bcursor] || false
+      @btrans = d[:btrans] || false
+      @bexec_ms = d[:bexec_ms]
       @bexec_target = d[:bexec_target]
       @bexec_applied = false
       @text_wait = d[:text_wait]
@@ -2428,6 +2553,7 @@ module NScr
       @scene_bg = d[:bg]
       @scene_ld = d[:ld]
       @scene_sprites = d[:sprites]
+      @scene_sprites2 = d[:sprites2] || {}
       @scene_bgm = d[:bgm]
       @scene_window = d[:scene_window]
       @scene_transmode = d[:transmode]
@@ -2458,6 +2584,7 @@ module NScr
         @ops << [:lsp, no, s[0], s[1], s[2], s[3], s[4]]
         @ops << [:cell, no, s[5]] if s[5] != 0
       end
+      @scene_sprites2.each { |no, s| @ops << [:lsp2, no] + s }
       @ops << [:bgm, @scene_bgm[0], @scene_bgm[1]] unless @scene_bgm.nil?
       @page.each { |ch| @ops << [:char, ch[0], ch[1], ch[2], ch[3]] }
       @ops << [:effect, 1, 0, nil]

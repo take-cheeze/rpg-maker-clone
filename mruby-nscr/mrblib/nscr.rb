@@ -121,24 +121,36 @@ module NScr
       !source_paths(dir).empty?
     end
 
-    # 0.txt .. 99.txt (or their two-digit spellings) in order, else
+    # 0.txt .. 9999.txt in order, else
     # nscr_sec.dat, nscript.___ or nscript.dat.
     def self.source_paths(dir)
-      paths = []
-      100.times do |i|
-        path = NScr.find_file(dir, "#{i}.txt")
-        path = NScr.find_file(dir, "0#{i}.txt") if path.nil? && i < 10
-        paths << path unless path.nil?
-      end
+      paths = numbered_paths(dir)
       return paths unless paths.empty?
       dat = NScr.find_file(dir, "nscr_sec.dat") || NScr.find_file(dir, "nscript.___") ||
             NScr.find_file(dir, "nscript.dat")
       dat.nil? ? [] : [dat]
     end
 
+    # Numbers may start with zeros; of two spellings the shorter one counts.
+    # A lone number past 99 (a `2024.txt`) does not make a folder a game.
+    def self.numbered_paths(dir)
+      found = {}
+      return [] unless File.directory?(dir)
+      Dir.foreach(dir) do |e|
+        next unless e.bytesize > 4 && e.bytesize <= 8 && e.downcase.end_with?(".txt")
+        stem = e.byteslice(0, e.bytesize - 4)
+        next unless stem.bytes.all? { |b| b >= 0x30 && b <= 0x39 }
+        no = stem.to_i
+        found[no] = e if !found.key?(no) || found[no].size > e.size
+      end
+      numbers = found.keys.sort
+      return [] if numbers.empty? || numbers[0] > 99
+      numbers.map { |no| "#{dir}/#{found[no]}" }
+    end
+
     def self.load(dir)
       paths = source_paths(dir)
-      raise Error, "#{dir}: no 0.txt .. 99.txt, nscr_sec.dat, nscript.___ or nscript.dat" if paths.empty?
+      raise Error, "#{dir}: no 0.txt .. 9999.txt, nscr_sec.dat, nscript.___ or nscript.dat" if paths.empty?
       key = nil
       text = ""
       paths.each do |path|

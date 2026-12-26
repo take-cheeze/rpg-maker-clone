@@ -628,12 +628,139 @@ assert "exec_dll answers from dll.txt, and lrclick for a right click" do
   assert_equal 1, interp.errors.size
 end
 
+# Answers each request with the next reply given, and keeps the requests.
+class NscrTestHost
+  attr_reader :lines
+
+  def initialize(replies)
+    @replies = replies
+    @lines = []
+  end
+
+  def request(line)
+    @lines << line
+    @replies.shift
+  end
+end
+
+assert "a plugin host answers exec_dll, unless dll.txt does" do
+  src = NSCR_GAME + "exec_dll \"dll\\Some.dll/a b\"\ngetret %1\ngetret $1\nexec_dll \"other.dll\"\ngetret %2\nend\n"
+  host = NscrTestHost.new(["B 3 feffffff\nB 4 #{"8abf"}00414141\nR 1\n", "U\n"])
+  interp = NScr::Interpreter.new(NScr::Script.new(src))
+  interp.plugins = NScr::Plugins.new(host)
+  assert_equal [:end], interp.run
+  assert_equal [-2, 0], [interp.num(1), interp.num(2)]
+  # up to the NUL, from Shift_JIS
+  assert_equal "漢", interp.str(1)
+  assert_true host.lines[0].start_with?("X dll\\Some.dll NScrPlugInMain l i0 i0 p612062 p00000000 p0000")
+  assert_equal 1, interp.errors.size
+end
+
+assert "a plugin layer is set up, drawn, timed and sent messages" do
+  src = "*define\nsetlayer 2,50,\"snow.dll/x\"\nsetlayer 3,50,\"none.dll/x\"\ngame\n*start\nlsp 9,\"*2\",0,0\n" \
+        "layermessage 2,\"go\"\ngetret %1\nend\n"
+  host = NscrTestHost.new(["R i77\n", "R 0\n", "R i78\n", "U\n", "B 1 05000000\nR 1\n",
+                           "R s0102\n", "R 1\n", "R 0\n", "E fault\n"])
+  plugins = NScr::Plugins.new(host)
+  interp = NScr::Interpreter.new(NScr::Script.new(src))
+  interp.plugins = plugins
+  assert_equal [:end], interp.run
+  assert_equal ["P 0 78", "X snow.dll Initialize l i77"], host.lines[0, 2]
+  assert_equal [true, false], [plugins.layer?(2), plugins.layer?(3)]
+  assert_equal 5, interp.num(1)
+  assert_true interp.ops.include?([:layer_changed, 2])
+  assert_equal [1, 2], plugins.draw(2, 4, 3, "\x01\x02").bytes
+  assert_equal "D 2 snow.dll 4 3 0102", host.lines.last
+  assert_equal false, plugins.tick(2, 49)
+  assert_equal true, plugins.tick(2, 50)
+  assert_equal false, plugins.tick(2, 60)
+  assert_equal false, plugins.tick(2, 100)
+  # a layer that faults is not asked again
+  assert_equal nil, plugins.draw(2, 4, 3, nil)
+  assert_equal false, plugins.layer?(2)
+end
+
 assert "plugins for types the engine reads are passed over" do
   src = "*define\nspi \"ifpng.spi|PNG\"\nsoundpressplgin \"nbzplgin.dll|WAV\"\nspi \"x.spi|XYZW\"\ngame\n*start\nend\n"
   interp, = nscr_play(src)
   assert_equal 1, interp.errors.size
   assert_true interp.errors[0].include?("XYZW")
   assert_equal 0, interp.unsupported.size
+end
+
+assert "lsp2 sprites are scaled, turned, moved and saved" do
+  interp, _texts, ops = nscr_play(<<~'NS')
+    *define
+    game
+    *start
+    lsp2 1,":c;a.bmp",10,20,100,50,30
+    lsp2add 2,"b.bmp",1,2,100,100,0,128
+    lsp2sub 3,"c.bmp",1,2,100,100,0
+    lsph2 4,"d.bmp",1,2,100,100,0
+    msp2 1,5,-5,10,0,15,-55
+    amsp2 2,7,8,-100,100,90
+    vsp2 4,1
+    csp2 3
+    msp2 9,1,1,1,1,1
+    end
+  NS
+  assert_equal [:lsp2, 1, ":c;a.bmp", 10, 20, 100, 50, 30, 255, 0, true], ops.find { |op| op[0] == :lsp2 }
+  assert_equal [1, 2, 0], ops.select { |op| op[0] == :lsp2 }.map { |op| op[9] }[1, 3]
+  assert_equal [[:msp2, 1, 15, 15, 110, 50, 45, 200], [:msp2, 2, 7, 8, -100, 100, 90, 128]],
+               ops.select { |op| op[0] == :msp2 }
+  assert_true ops.include?([:csp2, 3])
+  assert_equal [], interp.errors
+  interp.store = NscrTestStore.new
+  interp.save_slot(1)
+  interp.ops.clear
+  interp.load_slot(1)
+  assert_equal [[1, 15], [2, 7], [4, 1]], interp.ops.select { |op| op[0] == :lsp2 }.map { |op| [op[1], op[3]] }
+  assert_true interp.ops.include?([:lsp2, 4, "d.bmp", 1, 2, 100, 100, 0, 255, 0, true])
+end
+
+assert "labelexist, mousemode and the mosaics" do
+  interp, _texts, ops = nscr_play(<<~'NS')
+    *define
+    game
+    *start
+    labelexist %1,*START
+    labelexist %2,*append
+    mousemode 0
+    mosaicout 32,4,200
+    mosaicin 32,4,0
+    mosaicin 0,4,10
+    end
+  NS
+  assert_equal [1, 0], [interp.num(1), interp.num(2)]
+  assert_true ops.include?([:pointer, false])
+  assert_equal [[:mosaic, false, 32, 4, 200], [:mosaic, true, 32, 4, 0]], ops.select { |op| op[0] == :mosaic }
+  assert_equal 1, interp.errors.size
+end
+
+assert "btime, btrans and bcursor last until bclear" do
+  interp = NScr::Interpreter.new(NScr::Script.new(<<~'NS'))
+    *define
+    game
+    *start
+    bclear
+    bcursor
+    btrans
+    btime 500
+    bsp 1
+    bexec $1
+    bexec $1
+    bclear
+    bexec $1
+    end
+  NS
+  seen = []
+  3.times do
+    assert_equal :bexec, interp.run[0]
+    assert_true !interp.text_waiting?
+    seen << [interp.button_ms, interp.bcursor, interp.btrans]
+    interp.bexec_answer("TIMEOUT")
+  end
+  assert_equal [[500, true, true], [500, true, true], [nil, false, false]], seen
 end
 
 assert "monocro, nega and blt queue their ops, and auto mode shows in isskip" do

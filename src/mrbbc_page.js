@@ -6,6 +6,8 @@ const rpgCall = (name) => Module['mrbbcJspiPromising'] ? Module['mrbbcJspiPromis
 // scripts/mrbbc/xp_tools.rb) is loaded first, from the page's directory (one for both builds).
 const xpGame = () => ['/game/Game.ini', '/game/Data/System.rvdata', '/game/Data/System.rvdata2'].some(
   (p) => FS.analyzePath(p).exists);
+const nscrGame = () => FS.readdir('/game').some(
+  (name) => /^(0?0\.txt|nscript\.(dat|___)|nscr_sec\.dat)$/i.test(name));
 const loadXpTools = async () => {
   if (Module['xpTools']) return;
   if (typeof createXpTools != 'function') {
@@ -21,7 +23,7 @@ const loadXpTools = async () => {
 };
 Module['rpgStartGame'] = async () => {
   if (xpGame()) await loadXpTools();
-  if (xpGame() || FS.analyzePath('/game/RPG_RT.ldb').exists) await Module['loadDllHost']();
+  if (xpGame() || nscrGame() || FS.analyzePath('/game/RPG_RT.ldb').exists) await Module['loadDllHost']();
   await rpgCall('rpg_start_game')();
   return wasmExports['rpg_start_status']();
 };
