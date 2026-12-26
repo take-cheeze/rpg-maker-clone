@@ -3663,6 +3663,7 @@ class RenpyVN
     # screens still playing their way out.
     def tick_screen_transforms
       @choice_view.step_transforms if !@choice_view.nil? && @choice_view.equal?(@choices_win)
+      @ctc_view.step_transforms unless @ctc_view.nil?
       (@overlays || []).each { |v| v.step_transforms }
       return if @screens_leaving.nil? || @screens_leaving.empty?
       @screens_leaving.reject! do |v|

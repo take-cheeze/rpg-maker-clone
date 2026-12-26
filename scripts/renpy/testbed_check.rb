@@ -3919,6 +3919,8 @@ Dir.mktmpdir do |tmp|
         vbox:
             for i in items:
                 textbutton i.caption action i.action at bob
+    screen ctc(arg=None):
+        text "v" at pulse
     label start:
         show screen hud
         call screen pick
@@ -3973,6 +3975,8 @@ Dir.mktmpdir do |tmp|
     leaving = scene.instance_variable_get(:@screens_leaving)
     at_errors.push "a hide to play #{leaving.inspect[0, 80]}" unless leaving.size == 1 && leaving[0].equal?(hud) && !hud.sprites.empty?
     frame.call(3)
+    ctc = scene.instance_variable_get(:@ctc_view)
+    at_errors.push "a ctc screen's ATL" unless !ctc.nil? && group.call(ctc, "v").player.zoom_x > 1.0
     at_errors.push "fading" unless (100..200).cover?(group.call(hud, "note").player.sprite[2])
     frame.call(6)
     at_errors.push "a played hide" unless leaving.empty? && hud.sprites.empty?
