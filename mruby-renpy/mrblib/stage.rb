@@ -562,6 +562,13 @@ class RenpyVN
       own || sp[:cull]
     end
 
+    def sprite_nearest?(spr)
+      rec = (@atl_kids || []).find { |r| r[2].any? { |k, _| k.equal?(spr) } }
+      return nearest?(sprite_player(spr)) if rec.nil?
+      kid = rec[2].find { |k, _| k.equal?(spr) }[1]
+      nearest?(kid.nearest.nil? ? rec[1] : kid)
+    end
+
     # Where a sprite of the master layer stands in its space; the children
     # of a `contains` stand in their parent's screen-sized box.
     def sprite_stand(spr, sp)
@@ -700,12 +707,13 @@ class RenpyVN
       end
       src = spr.bitmap
       tint = (@tinted || []).find { |q| q[0].equal?(spr) }
-      key = [map, tint.nil? ? nil : tint[2], [box.x, box.y, box.width, box.height], [l, t, r, b]]
+      crisp = sprite_nearest?(spr)
+      key = [map, tint.nil? ? nil : tint[2], [box.x, box.y, box.width, box.height], [l, t, r, b], crisp]
       rec = warped(spr)
       if rec[1] != key || !src.equal?(rec[3]) || live || redrawn_in_place?(spr, src, tint)
         out = warped_bitmap(rec, r - l, b - t)
         out._warp_blt(src, box.x, box.y, box.width, box.height,
-                      *Renpy::Stage.from(inv, l, t), near, far)
+                      *Renpy::Stage.from(inv, l, t), near, far, crisp)
         rec[1] = key
         rec[3] = src
       end

@@ -1367,7 +1367,9 @@ module RGSS
 
     # src/lib.cxx's bmp_warp_blt: the w x h part of src at (sx, sy) in
     # perspective, m the map from a pixel here to one of the part.
-    def _warp_blt(src, sx, sy, w, h, *m, near, far)
+    def _warp_blt(src, sx, sy, w, h, *m)
+      crisp = m.size > 11 ? m.pop : false
+      near, far = m.pop(2)
       tap = lambda do |x, y|
         inside = x >= [sx, 0].max && y >= [sy, 0].max && x < [sx + w, src.width].min && y < [sy + h, src.height].min
         next [0.0] * 4 unless inside
@@ -1393,6 +1395,12 @@ module RGSS
         @width.times do |x|
           d, u, v = at.call(x + 0.5, y + 0.5)
           next unless d > 0
+          if crisp
+            next unless d >= 1.0 / far && d <= 1.0 / near
+            r, g, b, a = tap.call(u.floor, v.floor)
+            bmp_put(x, y, *[r, g, b].map { |c| (c * 255 / a).round }, a.round) if a > 0
+            next
+          end
           step = [m[0] - (u - sx) * m[6], m[1] - (u - sx) * m[7],
                   m[3] - (v - sy) * m[6], m[4] - (v - sy) * m[7]].map(&:abs).max / d
           n = step < 1.5 ? 1 : [(step + 0.5).to_i, 4].min

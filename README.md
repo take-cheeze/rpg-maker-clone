@@ -1159,7 +1159,7 @@
   leaves its box is cut, and `additive` and `blend` count only on the outermost one.
   ATL also takes `xysize`, `maxsize`, `fit`, `corner1`/`corner2`,
   `xtile`/`ytile`, `xpan`/`ypan`, `fps`, `additive`, `blend` ("normal", "add",
-  "multiply", "min", "max") and `nearest`, which a tilted image ignores.
+  "multiply", "min", "max") and `nearest`.
   Splines (`knot`) work; `clockwise` and `circles` do not. Several transforms
   in one `at` clause wrap each other.
   In a screen, `at` takes any of this on a displayable or the whole screen,
