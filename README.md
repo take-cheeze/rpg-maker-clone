@@ -1134,7 +1134,8 @@
   `fragment_N`, `*_functions`), with `u_...` uniforms set and interpolated by
   ATL and `u_time`, `u_model_size`, `u_random`, `tex0`, `u_transform`
   supplied; it needs GL, so the desktop program and the browser run it and
-  the other builds draw the image unshaded. One texture (`tex0`) only; a
+  the other builds draw the image unshaded. A Python `Render` takes
+  `add_shader` and `add_uniform` too. One texture (`tex0`) only; a
   shader on a `Transform(...)` image or in a screen is drawn once, so
   `u_time` stands still there.
   `show layer master at t` and `camera at t` (or an ATL block) move, zoom,

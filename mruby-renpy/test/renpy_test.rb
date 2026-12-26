@@ -1317,6 +1317,18 @@ assert "Renpy::ATL sets and interpolates a shader's uniforms" do
   assert_equal [0.75], Renpy::ATL.new(bound, "e", 1280, 720, 0, 0).advance(0.0).uniforms["u_amount"]
 end
 
+assert "Renpy::PyLib Renders take a shader and its uniforms" do
+  py = Renpy::PyLib
+  r = py.new_render(10, 10)
+  py.render_method(r, "add_shader", ["a"])
+  py.render_method(r, "add_shader", ["b"])
+  py.render_method(r, "add_uniform", ["u_amount", 0.5])
+  py.render_method(r, "add_uniform", ["u_at", [1, 2]])
+  py.setattr(r, "mesh", true)
+  assert_equal %w[a b], r.data[:shaders]
+  assert_equal({ "u_amount" => [0.5], "u_at" => [1.0, 2.0] }, r.data[:uniforms])
+end
+
 assert "Renpy image specs take a Transform's shader and uniforms" do
   spec = Renpy.call_spec(nil, "Transform", ['"a.png"', 'shader="test.wave"', "u_amount=0.5", "mesh=True"], 0)
   assert_equal [["test.wave"], { "u_amount" => [0.5] }], spec[2]["shader"]

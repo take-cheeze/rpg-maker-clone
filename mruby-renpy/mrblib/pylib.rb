@@ -353,6 +353,9 @@ module Renpy
         when "height" then d[:h] = Expr.num(x)
         when "alpha" then d[:alpha] = (alpha_of(x) * 255).round
         when "xclipping", "yclipping" then d[:clip] = Expr.truthy?(x)
+        when "mesh"
+          # A shader always gets the Render as one flat picture.
+          note_once("Render.mesh: a mesh of its own is not applied") unless x == true || x == false
         else note_once("Render.#{attr}: not applied")
         end
         return
