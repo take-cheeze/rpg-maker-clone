@@ -817,3 +817,17 @@ end
 assert "NScr.cell_width counts half-width katakana as one cell" do
   assert_equal [1, 2, 1], [NScr.cell_width("a"), NScr.cell_width("あ"), NScr.cell_width("ｱ")]
 end
+
+assert "textfield and input wait for typed text" do
+  src = NSCR_GAME + "mov $10,\"1\"\ntextfield $10,340,500,460,522,11,22,0\nif $10==\"137\" mov %1,1\n" \
+                    "input $2,\"name\",\"abc\",10,0\ninput $3,\"t\",5,1\ntextfield %1,1,2,3,4,5,6,0\nend\n"
+  interp = NScr::Interpreter.new(NScr::Script.new(src))
+  assert_equal [:textfield, "1", nil, [340, 500, 460, 522], [11, 22], 0], interp.run
+  interp.answer_text("137")
+  assert_equal [:textfield, "abc", "name", nil, nil, 10], interp.run
+  interp.answer_text("x")
+  assert_equal [:textfield, "", "t", nil, nil, 5], interp.run
+  interp.answer_text("")
+  assert_equal [:end], interp.run
+  assert_equal [1, "137", "x", ""], [interp.num(1), interp.str(10), interp.str(2), interp.str(3)]
+end
