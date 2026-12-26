@@ -2913,6 +2913,11 @@ assert "Renpy::Nest draws a contains child through the transforms around it" do
   assert_equal [100.0, 0.0, 150.0, 25.0], at.call(Renpy::Nest.new([pl.call("pass")], twice.advance(0.0)).advance(0.0))
 end
 
+assert "Renpy::Stage.slice tells what is left without a lens" do
+  got = [[0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, 100.0], [0.0, 0.5, -10.0], [0.01, 0.0, 1.5]].map { |z| Renpy::Stage.slice(z, 200, 100) }
+  assert_equal [:whole, :whole, :none, :part, :none], got
+end
+
 assert "Renpy::ATL hands its state to the transform after it" do
   mk = ->(pairs) { Renpy::ATL.new([[:set, pairs]], "e", 1280, 720, 200, 100) }
   first = mk.call([["zoom", 0.5], ["xpos", 100], ["yanchor", 10]]).advance(0.0)

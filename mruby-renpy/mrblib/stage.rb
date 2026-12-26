@@ -354,6 +354,14 @@ module Renpy
       [0, 1, 2].map { |i| heights[0] * inv[i] + heights[1] * inv[i + 3] + heights[2] * inv[i + 6] }
     end
 
+    # How much of a w x h picture depth_row leaves with no lens: :whole,
+    # :part or :none.
+    def self.slice(heights, w, h)
+      zs = [[0, 0], [w, 0], [w, h], [0, h]].map { |u, v| heights[0] * u + heights[1] * v + heights[2] }
+      return :none if zs.min > 1 || zs.max < -1
+      zs.min < -1 || zs.max > 1 ? :part : :whole
+    end
+
     # The nearest and farthest distance drawn, over the unscaled plane's.
     def self.range(lens)
       lens.nil? ? [0.001, 1000.0] : [lens[0] / lens[1].to_f, lens[2] / lens[1].to_f]
@@ -601,12 +609,18 @@ class RenpyVN
         spr.visible = false
         return
       end
+      heights = Renpy::Stage.heights(m, flat)
+      cut = sp[:lens].nil? ? Renpy::Stage.slice(heights, w, h) : :whole
+      if cut == :none
+        spr.visible = false
+        return
+      end
       unless sp[:solids].nil?
-        solid = Renpy::Stage.solid(map, Renpy::Stage.heights(m, flat), w, h, near)
+        solid = Renpy::Stage.solid(map, heights, w, h, near)
         sp[:solids].push([spr, solid]) unless solid.nil?
       end
       up = ws.min < near || ws.max > far ? nil : Renpy::Stage.upright(map, w, h)
-      return warp_sprite(spr, map, box, near, far, live) if up.nil?
+      return warp_sprite(spr, map, box, near, far, live, cut == :part ? heights : nil) if up.nil? || cut == :part
       x, y, k = Renpy::Stage.point(map, ox, oy)
       spr.x = (x / k - ox).round
       spr.y = (y / k - oy).round
@@ -733,7 +747,7 @@ class RenpyVN
 
     # The sprite shows its picture as the map draws it on a bitmap of the
     # part of the screen it covers. Kept while nothing about it changes.
-    def warp_sprite(spr, map, box, near, far, live)
+    def warp_sprite(spr, map, box, near, far, live, heights)
       l, t, r, b = Renpy::Stage.reach(map, box.width, box.height, near, RGSS::Graphics.width, RGSS::Graphics.height)
       inv = r <= l || b <= t ? nil : Renpy::Stage.inverse(map)
       if inv.nil?
@@ -743,12 +757,13 @@ class RenpyVN
       src = spr.bitmap
       tint = (@tinted || []).find { |q| q[0].equal?(spr) }
       crisp = nearest?(sprite_player(spr))
-      key = [map, tint.nil? ? nil : tint[2], [box.x, box.y, box.width, box.height], [l, t, r, b], crisp]
+      key = [map, tint.nil? ? nil : tint[2], [box.x, box.y, box.width, box.height], [l, t, r, b], crisp, heights]
       rec = warped(spr)
       if rec[1] != key || !src.equal?(rec[3]) || live || redrawn_in_place?(spr, src, tint)
         out = warped_bitmap(rec, r - l, b - t)
-        out._warp_blt(src, box.x, box.y, box.width, box.height,
-                      *Renpy::Stage.from(inv, l, t), near, far, crisp)
+        from = Renpy::Stage.from(inv, l, t)
+        out._warp_blt(src, box.x, box.y, box.width, box.height, *from, near, far, crisp,
+                      *(heights.nil? ? [] : Renpy::Stage.depth_row(heights, from)))
         rec[1] = key
         rec[3] = src
       end
