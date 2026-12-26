@@ -470,16 +470,15 @@ module Renpy
     end
 
     # The uniforms the engine supplies, for an effect on a picture and its
-    # textures' sizes, name => [w, h] with the picture's as tex0.
-    def self.standard(sh, sizes)
-      w, h = sizes["tex0"]
+    # textures' sizes, name => [w, h] with the picture's as tex0. A model
+    # gives its own matrices (by columns) and the size of what it draws on.
+    def self.standard(sh, sizes, mats = nil, size = nil)
+      w, h = size || sizes["tex0"]
       sw = RGSS::Graphics.width
       sg = RGSS::Graphics.height
-      # Pixels to clip space, the top row at y = 1.
-      view = [2.0 / w, 0.0, 0.0, 0.0, 0.0, -2.0 / h, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 1.0, 0.0, 1.0]
-      mats = { "u_transform" => view, "u_projectionview" => view, "u_projection" => view,
-               "u_view" => IDENTITY, "u_model" => IDENTITY }
-      out = "u_lod_bias 0\nu_pixels_per_unit 1\nu_model_size #{w} #{h}\nu_viewport 0 0 #{w} #{h}\n" \
+      out = mats.nil? ? "u_lod_bias 0\n" : "u_lod_bias -0.6\n" # config.gl_lod_bias, where halved copies are read
+      mats ||= flat_matrices(w, h)
+      out += "u_pixels_per_unit 1\nu_model_size #{w} #{h}\nu_viewport 0 0 #{w} #{h}\n" \
             "u_virtual_size #{sw} #{sg}\nu_drawable_size #{sw} #{sg}\n" \
             "u_time #{time}\nu_random #{rand} #{rand} #{rand} #{rand}\n"
       mats.each { |k, m| out += line(k, m) }
@@ -493,6 +492,12 @@ module Renpy
         end
       end
       out + sh[2]
+    end
+
+    # Pixels to clip space, the top row at y = 1.
+    def self.flat_matrices(w, h)
+      view = [2.0 / w, 0.0, 0.0, 0.0, 0.0, -2.0 / h, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 1.0, 0.0, 1.0]
+      { "u_transform" => view, "u_projectionview" => view, "u_projection" => view, "u_view" => IDENTITY, "u_model" => IDENTITY }
     end
 
     # v put through one of SUFFIXES' operations.

@@ -986,6 +986,13 @@ assert "RGSS::Bitmap _mesh_blt draws triangles by their depth" do
   assert_true (at.call(dst, 6, 1)[0] - 77).abs < 2
 end
 
+assert "RGSS::Bitmap _shade_meshes answers false with no GL to run on" do
+  dst = RGSS::Bitmap.new(4, 4)
+  dst.fill_rect(0, 0, 4, 4, RGSS::Color.new(9, 8, 7, 255))
+  assert_equal false, dst._shade_meshes([], 1.0, 0.0, true)
+  assert_equal 9.0, dst.get_pixel(1, 1).red
+end
+
 assert "RGSS::Bitmap _depth_cut clears what lies behind what was drawn before" do
   flat = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
   full = lambda do

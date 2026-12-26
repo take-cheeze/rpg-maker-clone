@@ -1267,6 +1267,11 @@ module RGSS
       Array.new(n) { |i| bytes.byteslice(offset + stride * i, size * parts).unpack(form) }
     end
 
+    # No GL here either: what a build without it answers.
+    def _shade_meshes(_meshes, _scale, _add, _keep)
+      false
+    end
+
     # src/lib.cxx's bmp_mesh_blt, but for the halves a texture drawn smaller
     # is read from there.
     def _mesh_blt(meshes, near, far, keep = false)

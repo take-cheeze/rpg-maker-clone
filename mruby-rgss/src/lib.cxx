@@ -40,6 +40,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <list>
 #include <map>
 #include <memory>
 #include <sstream>
@@ -3052,13 +3053,102 @@ mrb_value bmp_warp_blt(mrb_state* M, V self) {
   return self;
 }
 
+// One RgssShaderPass and what it points at.
+struct ShaderInput {
+  std::string vertex, fragment;
+  std::vector<std::string> samplers, names;
+  std::vector<std::vector<float>> values;
+  std::vector<RgssShaderTexture> textures;
+  std::vector<RgssShaderUniform> uniforms;
+  std::vector<float> points;
+  RgssShaderPass pass = {};
+
+  static constexpr int kRepeat = 0x2901, kClamp = 0x812F, kMirror = 0x8370;
+
+  ShaderInput(const std::string& v, const std::string& f)
+      : vertex(v), fragment(f) {
+    pass.mesh_x = pass.mesh_y = 2;
+    std::fill_n(pass.color_mask, 4, 1);
+  }
+
+  void add_texture(const std::string& name,
+                   const Bitmap& b,
+                   const std::vector<uint8_t>& pixels,
+                   int wrap) {
+    samplers.push_back(name);
+    textures.push_back({nullptr, static_cast<int>(b.width),
+                        static_cast<int>(b.height), pixels.data(), wrap, wrap,
+                        0});
+  }
+
+  // After the textures: `text` is one "name v v ..." line each, with "mesh",
+  // "gl_color_mask", "gl_texture_wrap[_sampler]" and
+  // "gl_texture_scaling[_sampler]" among the names.
+  void read(const std::string& text) {
+    std::istringstream lines(text);
+    for (std::string line; std::getline(lines, line);) {
+      std::istringstream words(line);
+      std::string name;
+      if (!(words >> name))
+        continue;
+      std::vector<float> v;
+      for (float f; words >> f;)
+        v.push_back(f);
+      // Calls set(texture) on the one the name ends in, or on all.
+      const auto each_texture = [&](const std::string& prop, auto set) {
+        for (size_t i = 0; i < textures.size(); ++i) {
+          if (name == prop || name == prop + "_" + samplers[i])
+            set(textures[i]);
+        }
+      };
+      if (name == "mesh" && v.size() == 2) {
+        pass.mesh_x = static_cast<int>(std::clamp(v[0], 2.0f, 256.0f));
+        pass.mesh_y = static_cast<int>(std::clamp(v[1], 2.0f, 256.0f));
+      } else if (name == "gl_color_mask" && v.size() == 4) {
+        for (int i = 0; i < 4; ++i)
+          pass.color_mask[i] = v[i] != 0;
+      } else if (name.rfind("gl_texture_wrap", 0) == 0 && v.size() == 2) {
+        const auto wrap = [&](float f) {
+          const int n = static_cast<int>(f);
+          return n == kRepeat || n == kMirror ? n : kClamp;
+        };
+        each_texture("gl_texture_wrap", [&](RgssShaderTexture& t) {
+          t.wrap_s = wrap(v[0]);
+          t.wrap_t = wrap(v[1]);
+        });
+      } else if (name.rfind("gl_texture_scaling", 0) == 0 && v.size() == 1) {
+        each_texture("gl_texture_scaling",
+                     [&](RgssShaderTexture& t) { t.nearest = v[0] == 0; });
+      } else {
+        names.push_back(name);
+        values.push_back(std::move(v));
+      }
+    }
+  }
+
+  // The pass, once nothing above changes or moves any more.
+  const RgssShaderPass& ready() {
+    for (size_t i = 0; i < textures.size(); ++i)
+      textures[i].name = samplers[i].c_str();
+    uniforms.clear();
+    for (size_t i = 0; i < names.size(); ++i)
+      uniforms.push_back({names[i].c_str(), static_cast<int>(values[i].size()),
+                          values[i].data()});
+    pass.vertex = vertex.c_str();
+    pass.fragment = fragment.c_str();
+    pass.textures = textures.data();
+    pass.texture_count = static_cast<int>(textures.size());
+    pass.uniforms = uniforms.data();
+    pass.uniform_count = static_cast<int>(uniforms.size());
+    return pass;
+  }
+};
+
 // Bitmap#_shader_blt(src, vertex, fragment, uniforms, textures): draw `src`
 // into this bitmap, same size, through a GLSL program (include/
-// rgss_shader.hxx). `uniforms` is text, one "name v v ..." line each, with
-// "mesh", "gl_color_mask", "gl_texture_wrap[_sampler]" and
-// "gl_texture_scaling[_sampler]" among the names; `textures` is [sampler
-// name, bitmap, ...] besides src, which is tex0. False -- and nothing drawn --
-// when the build has no GL or the program does not build.
+// rgss_shader.hxx). `uniforms` is ShaderInput::read's text; `textures` is
+// [sampler name, bitmap, ...] besides src, which is tex0. False -- and nothing
+// drawn -- when the build has no GL or the program does not build.
 mrb_value bmp_shader_blt(mrb_state* M, V self) {
   Bitmap& dst = bmp_raw(M, self);
   V src_v, textures_v;
@@ -3076,83 +3166,21 @@ mrb_value bmp_shader_blt(mrb_state* M, V self) {
   if (g_shader.run == nullptr)
     return mrb_false_value();
 
-  constexpr int kRepeat = 0x2901, kClamp = 0x812F, kMirror = 0x8370;
-  std::vector<std::string> samplers = {"tex0"};
-  std::vector<std::vector<uint8_t>> pixels;
+  ShaderInput input(std::string(vs, vs_len), std::string(fs, fs_len));
+  std::list<std::vector<uint8_t>> pixels;
   pixels.push_back(premultiplied(src));
-  std::vector<RgssShaderTexture> textures = {
-      {nullptr, src.width, src.height, nullptr, kClamp, kClamp, 0}};
+  input.add_texture("tex0", src, pixels.back(), ShaderInput::kClamp);
   for (mrb_int i = 0; i + 1 < RARRAY_LEN(textures_v); i += 2) {
     Bitmap& b = DataType<Bitmap>::get(M, mrb_ary_ref(M, textures_v, i + 1));
     const V name = mrb_obj_as_string(M, mrb_ary_ref(M, textures_v, i));
-    samplers.emplace_back(RSTRING_PTR(name), RSTRING_LEN(name));
     pixels.push_back(premultiplied(b));
-    textures.push_back(
-        {nullptr, b.width, b.height, nullptr, kClamp, kClamp, 0});
+    input.add_texture(std::string(RSTRING_PTR(name), RSTRING_LEN(name)), b,
+                      pixels.back(), ShaderInput::kClamp);
   }
-
-  const std::string vertex(vs, vs_len), fragment(fs, fs_len);
-  RgssShaderPass pass = {};
-  pass.vertex = vertex.c_str();
-  pass.fragment = fragment.c_str();
-  pass.mesh_x = pass.mesh_y = 2;
-  std::fill_n(pass.color_mask, 4, 1);
-  std::vector<std::string> names;
-  std::vector<std::vector<float>> values;
-  std::istringstream lines(std::string(us, us_len));
-  for (std::string line; std::getline(lines, line);) {
-    std::istringstream words(line);
-    std::string name;
-    if (!(words >> name))
-      continue;
-    std::vector<float> v;
-    for (float f; words >> f;)
-      v.push_back(f);
-    // Calls set(texture) on the one the name ends in, or on all.
-    const auto each_texture = [&](const std::string& prop, auto set) {
-      for (size_t i = 0; i < textures.size(); ++i) {
-        if (name == prop || name == prop + "_" + samplers[i])
-          set(textures[i]);
-      }
-    };
-    if (name == "mesh" && v.size() == 2) {
-      pass.mesh_x = static_cast<int>(std::clamp(v[0], 2.0f, 256.0f));
-      pass.mesh_y = static_cast<int>(std::clamp(v[1], 2.0f, 256.0f));
-    } else if (name == "gl_color_mask" && v.size() == 4) {
-      for (int i = 0; i < 4; ++i)
-        pass.color_mask[i] = v[i] != 0;
-    } else if (name.rfind("gl_texture_wrap", 0) == 0 && v.size() == 2) {
-      const auto wrap = [&](float f) {
-        const int n = static_cast<int>(f);
-        return n == kRepeat || n == kMirror ? n : kClamp;
-      };
-      each_texture("gl_texture_wrap", [&](RgssShaderTexture& t) {
-        t.wrap_s = wrap(v[0]);
-        t.wrap_t = wrap(v[1]);
-      });
-    } else if (name.rfind("gl_texture_scaling", 0) == 0 && v.size() == 1) {
-      each_texture("gl_texture_scaling",
-                   [&](RgssShaderTexture& t) { t.nearest = v[0] == 0; });
-    } else {
-      names.push_back(name);
-      values.push_back(std::move(v));
-    }
-  }
-  for (size_t i = 0; i < textures.size(); ++i) {
-    textures[i].name = samplers[i].c_str();
-    textures[i].pixels = pixels[i].data();
-  }
-  std::vector<RgssShaderUniform> uniforms;
-  for (size_t i = 0; i < names.size(); ++i)
-    uniforms.push_back({names[i].c_str(), static_cast<int>(values[i].size()),
-                        values[i].data()});
-  pass.textures = textures.data();
-  pass.texture_count = static_cast<int>(textures.size());
-  pass.uniforms = uniforms.data();
-  pass.uniform_count = static_cast<int>(uniforms.size());
+  input.read(std::string(us, us_len));
   const int32_t w = src.width, h = src.height;
   std::vector<uint8_t> out(static_cast<size_t>(w) * h * 4);
-  if (!g_shader.run(&pass, out.data()))
+  if (!g_shader.run(&input.ready(), 1, w, h, out.data()))
     return mrb_false_value();
   dst.dirty = true;
   settle_for_access(dst);
@@ -3309,6 +3337,41 @@ struct MeshTexture {
                (p[2][k] * (1 - fu) + p[3][k] * fu) * fv;
   }
 };
+
+// Premultiplied RGBA of dst's size, top row first, drawn over it.
+void lay_over(Bitmap& dst, const std::vector<uint8_t>& px) {
+  dst.dirty = true;
+  for (int y = 0; y < dst.height; ++y) {
+    for (int x = 0; x < dst.width; ++x) {
+      const uint8_t* p = &px[(static_cast<size_t>(y) * dst.width + x) * 4];
+      if (p[3] == 0)
+        continue;
+      int c[4];
+      bmp_read(dst, x, y, c[0], c[1], c[2], c[3]);
+      const float under = c[3] * (255 - p[3]) / 255.0f, a = p[3] + under;
+      for (int k = 0; k < 3; ++k)
+        c[k] = std::clamp(
+            static_cast<int>((p[k] * 255.0f + c[k] * under) / a + 0.5f), 0,
+            255);
+      bmp_put(dst, x, y, c[0], c[1], c[2],
+              std::min(255, static_cast<int>(a + 0.5f)));
+    }
+  }
+}
+
+// The points of face f of a list (0), a strip (1) or a fan (2).
+void mesh_face(int form, size_t f, size_t* at) {
+  for (size_t i = 0; i < 3; ++i)
+    at[i] = form == 0 ? f * 3 + i : f + i;
+  if (form == 1 && f % 2 == 1)
+    std::swap(at[1], at[2]);
+  if (form == 2)
+    at[0] = 0;
+}
+
+size_t mesh_faces(int form, size_t count) {
+  return form == 0 ? count / 3 : (count < 3 ? 0 : count - 2);
+}
 
 // Bitmap#_mesh_blt(meshes, near, far): triangles drawn over this bitmap, with
 // one depth buffer for the call. A mesh is [texture or nil, [r, g, b, a] to
@@ -3506,18 +3569,10 @@ mrb_value bmp_mesh_blt(mrb_state* M, V self) {
       }
     };
 
-    const size_t faces = form == 0 ? count / 3 : (count < 3 ? 0 : count - 2);
+    const size_t faces = mesh_faces(form, count);
     for (size_t f = 0; f < faces; ++f) {
-      size_t at[3] = {f * 3, f * 3 + 1, f * 3 + 2};
-      if (form == 1) {
-        at[0] = f;
-        at[1] = f + 1 + f % 2;
-        at[2] = f + 2 - f % 2;
-      } else if (form == 2) {
-        at[0] = 0;
-        at[1] = f + 1;
-        at[2] = f + 2;
-      }
+      size_t at[3];
+      mesh_face(form, f, at);
       Vertex t[4];
       int kept = 0;
       Vertex c[3];
@@ -3551,28 +3606,285 @@ mrb_value bmp_mesh_blt(mrb_state* M, V self) {
     }
   }
 
-  dst.dirty = true;
-  for (int y = 0; y < height; ++y) {
-    for (int x = 0; x < width; ++x) {
-      const uint8_t* p = &out[(static_cast<size_t>(y) * width + x) * 4];
-      if (p[3] == 0)
-        continue;
-      int c[4];
-      bmp_read(dst, x, y, c[0], c[1], c[2], c[3]);
-      const float under = c[3] * (255 - p[3]) / 255.0f, a = p[3] + under;
-      for (int k = 0; k < 3; ++k)
-        c[k] = std::clamp(
-            static_cast<int>((p[k] * 255.0f + c[k] * under) / a + 0.5f), 0,
-            255);
-      bmp_put(dst, x, y, c[0], c[1], c[2],
-              std::min(255, static_cast<int>(a + 0.5f)));
-    }
-  }
+  lay_over(dst, out);
   if (keep)
     dst.depth = std::make_unique<std::vector<float>>(std::move(depth));
   else
     dst.depth.reset();
   return mrb_bool_value(whole);
+}
+
+// The arrays of one of _shade_meshes' meshes as the triangles
+// RgssShaderPass::points wants. False when a list or an index does not fit.
+// What a model lacks is made up as Ren'Py's importer does: a point's normal
+// and tangents are its last face's, then the mean over the points in one place
+// (for tangents, those less than 45 degrees apart).
+bool shaded_points(mrb_state* M,
+                   V mesh,
+                   bool tangents,
+                   std::vector<float>& to) {
+  const auto ref = [&](int i) { return mrb_ary_ref(M, mesh, i); };
+  const int form = static_cast<int>(mrb_as_int(M, ref(5)));
+  MeshArray pos, uv, normal, tangent, index;
+  size_t points = 0, uvs = 0, normals = 0, turns = 0, count = 0;
+  if (!mesh_array(M, ref(6), pos, points) || pos.type != 5126 || pos.parts != 3)
+    return false;
+  const bool has_uv = mesh_array(M, ref(7), uv, uvs);
+  const bool has_normal = mesh_array(M, ref(8), normal, normals);
+  const bool has_tangent = mesh_array(M, ref(9), tangent, turns);
+  const bool indexed = !mrb_nil_p(ref(10));
+  if ((has_uv && (uv.parts != 2 || uvs < points || uv.type == 5125)) ||
+      (has_normal &&
+       (normal.parts != 3 || normals < points || normal.type != 5126)) ||
+      (has_tangent &&
+       (tangent.parts != 4 || turns < points || tangent.type != 5126)) ||
+      (indexed && (!mesh_array(M, ref(10), index, count) || index.parts != 1 ||
+                   index.type == 5126)))
+    return false;
+  if (!indexed)
+    count = points;
+  using Vec = std::array<float, 3>;
+  const auto cross = [](const Vec& a, const Vec& b) -> Vec {
+    return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0]};
+  };
+  const auto unit = [](Vec a) {
+    const float n = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+    for (float& c : a)
+      c = n > 0 ? c / n : 0;
+    return a;
+  };
+  // a without its part along n.
+  const auto beside = [](Vec a, const Vec& n) {
+    const float k = a[0] * n[0] + a[1] * n[1] + a[2] * n[2];
+    for (int i = 0; i < 3; ++i)
+      a[i] -= n[i] * k;
+    return a;
+  };
+  const auto add = [](Vec& a, const Vec& b) {
+    for (int i = 0; i < 3; ++i)
+      a[i] += b[i];
+  };
+
+  const size_t faces = mesh_faces(form, count);
+  std::vector<size_t> corners(faces * 3);
+  for (size_t f = 0; f < faces; ++f) {
+    size_t at[3];
+    mesh_face(form, f, at);
+    for (int i = 0; i < 3; ++i) {
+      corners[f * 3 + i] = indexed ? index.index(at[i]) : at[i];
+      if (corners[f * 3 + i] >= points)
+        return false;
+    }
+  }
+  std::vector<Vec> place(points), up(points), along(points), across(points);
+  for (size_t i = 0; i < points; ++i) {
+    place[i] = {pos.at(i, 0), pos.at(i, 1), pos.at(i, 2)};
+    if (has_normal)
+      up[i] = {normal.at(i, 0), normal.at(i, 1), normal.at(i, 2)};
+  }
+  const auto side = [&](size_t a, size_t b) -> Vec {
+    return {place[b][0] - place[a][0], place[b][1] - place[a][1],
+            place[b][2] - place[a][2]};
+  };
+  std::map<Vec, std::vector<size_t>> places;
+  if (!has_normal || (tangents && !has_tangent))
+    for (size_t i = 0; i < points; ++i)
+      places[place[i]].push_back(i);
+  if (!has_normal) {
+    for (size_t f = 0; f < faces; ++f) {
+      const size_t* c = &corners[f * 3];
+      up[c[0]] = up[c[1]] = up[c[2]] =
+          unit(cross(side(c[0], c[1]), side(c[0], c[2])));
+    }
+    for (const auto& [_, here] : places) {
+      Vec sum = {};
+      for (const size_t i : here)
+        add(sum, up[i]);
+      for (const size_t i : here)
+        up[i] = unit(sum);
+    }
+  }
+  if (tangents && has_tangent) {
+    for (size_t i = 0; i < points; ++i) {
+      along[i] = {tangent.at(i, 0), tangent.at(i, 1), tangent.at(i, 2)};
+      across[i] = cross(up[i], along[i]);
+      for (float& c : across[i])
+        c *= tangent.at(i, 3);
+    }
+  } else if (tangents && has_uv) {
+    for (size_t f = 0; f < faces; ++f) {
+      const size_t* c = &corners[f * 3];
+      const Vec v = side(c[0], c[1]), w = side(c[0], c[2]);
+      float sx = uv.at(c[1], 0) - uv.at(c[0], 0);
+      float sy = uv.at(c[1], 1) - uv.at(c[0], 1);
+      float tx = uv.at(c[2], 0) - uv.at(c[0], 0);
+      float ty = uv.at(c[2], 1) - uv.at(c[0], 1);
+      const float turn = tx * sy - ty * sx < 0 ? -1.0f : 1.0f;
+      if (sx * ty == sy * tx) {
+        sx = ty = 0;
+        sy = tx = 1;
+      }
+      Vec t, b;
+      for (int i = 0; i < 3; ++i) {
+        t[i] = (w[i] * sy - v[i] * ty) * turn;
+        b[i] = (w[i] * sx - v[i] * tx) * turn;
+      }
+      for (int i = 0; i < 3; ++i) {
+        const Vec& n = up[c[i]];
+        along[c[i]] = unit(beside(t, n));
+        across[c[i]] = unit(beside(beside(b, n), along[c[i]]));
+      }
+    }
+    const auto alike = [](const Vec& a, const Vec& b) {
+      return a[0] * b[0] + a[1] * b[1] + a[2] * b[2] > 0.7071f;
+    };
+    const std::vector<Vec> t = along, b = across;
+    for (const auto& [_, here] : places) {
+      for (const size_t i : here) {
+        Vec st = {}, sb = {};
+        for (const size_t j : here) {
+          if (alike(up[i], up[j]) && alike(t[i], t[j]) && alike(b[i], b[j])) {
+            add(st, t[j]);
+            add(sb, b[j]);
+          }
+        }
+        along[i] = unit(st);
+        across[i] = unit(sb);
+      }
+    }
+  }
+  to.reserve(corners.size() * 14);
+  for (const size_t i : corners) {
+    to.insert(to.end(), place[i].begin(), place[i].end());
+    to.push_back(has_uv ? uv.at(i, 0) : 0);
+    to.push_back(has_uv ? uv.at(i, 1) : 0);
+    for (const Vec* v : {&up[i], &along[i], &across[i]})
+      to.insert(to.end(), v->begin(), v->end());
+  }
+  return true;
+}
+
+// The fragment shader that writes how far its fragment is, in four bytes, in
+// place of its colour: what it discards stays out. It is kept off 0, which is
+// nothing drawn.
+std::string depth_fragment(std::string text) {
+  const std::string head = "void main() {";
+  const size_t at = text.rfind(head);
+  if (at == std::string::npos)
+    return "";
+  const bool modern = text.rfind("#version 300", 0) == 0;
+  text.replace(at, head.size(), "void shaded_main() {");
+  return text +
+         "void main() {\n"
+         "shaded_main();\n"
+         "vec4 depth = fract((gl_FragCoord.z * 0.998 + 0.001) * "
+         "vec4(1.0, 255.0, 65025.0, 16581375.0));\n" +
+         (modern ? "fragment_color" : "gl_FragColor") +
+         " = depth - depth.yzww * vec4(vec3(1.0 / 255.0), 0.0);\n}\n";
+}
+
+// Bitmap#_shade_meshes(meshes, scale, add, keep): meshes drawn over this
+// bitmap through GLSL programs, with one depth buffer for the call. A mesh is
+// [vertex, fragment, uniforms (as _shader_blt has them), [sampler name,
+// bitmap, ...], the winding shown as _mesh_blt has it, triangles 0 / strip 1 /
+// fan 2, positions, texture coordinates, normals, tangents, indices], the last
+// five as mesh_array reads them; the lists after the positions may be nil.
+// Textures repeat. With keep the bitmap keeps the depths for _depth_cut: scale
+// times GL's (0 near to 1 far) plus add. False, and nothing drawn, without GL
+// or when a program does not build.
+mrb_value bmp_shade_meshes(mrb_state* M, V self) {
+  Bitmap& dst = bmp_raw(M, self);
+  V meshes;
+  mrb_float scale, more;
+  mrb_bool keep;
+  mrb_get_args(M, "Affb", &meshes, &scale, &more, &keep);
+  if (g_shader.run == nullptr)
+    return mrb_false_value();
+  settle_for_access(dst);
+  const auto text = [&](V list, mrb_int i) {
+    const V v = mrb_obj_as_string(M, mrb_ary_ref(M, list, i));
+    return std::string(RSTRING_PTR(v), RSTRING_LEN(v));
+  };
+  std::map<Bitmap*, std::vector<uint8_t>> pixels;
+  std::list<ShaderInput> inputs;
+  for (mrb_int n = 0; n < ary_size(meshes); ++n) {
+    const V mesh = mrb_ary_ref(M, meshes, n);
+    if (!mrb_array_p(mesh) || ary_size(mesh) != 11 ||
+        !mrb_array_p(mrb_ary_ref(M, mesh, 3)))
+      mrb_raise(M, E_ARGUMENT_ERROR, "_shade_meshes: not a mesh");
+    ShaderInput input(text(mesh, 0), text(mesh, 1));
+    const bool tangents = input.vertex.find("tangent") != std::string::npos;
+    if (!shaded_points(M, mesh, tangents, input.points)) {
+      std::fprintf(stderr, "[RGSS] mesh %d reaches past its data; left out\n",
+                   static_cast<int>(n));
+      continue;
+    }
+    if (input.points.empty())
+      continue;
+    const V textures = mrb_ary_ref(M, mesh, 3);
+    for (mrb_int i = 0; i + 1 < ary_size(textures); i += 2) {
+      Bitmap& b = DataType<Bitmap>::get(M, mrb_ary_ref(M, textures, i + 1));
+      auto it = pixels.find(&b);
+      if (it == pixels.end()) {
+        settle_for_access(b);
+        it = pixels.emplace(&b, premultiplied(b)).first;
+      }
+      input.add_texture(text(textures, i), b, it->second, ShaderInput::kRepeat);
+    }
+    input.read(text(mesh, 2));
+    input.pass.front = static_cast<int>(mrb_as_int(M, mrb_ary_ref(M, mesh, 4)));
+    input.pass.blend = 1;
+    inputs.push_back(std::move(input));
+  }
+  if (inputs.empty())
+    return mrb_true_value();
+
+  const int w = dst.width, h = dst.height;
+  const size_t row = static_cast<size_t>(w) * 4;
+  std::vector<uint8_t> read(row * h), out(row * h);
+  const auto run = [&] {
+    std::vector<RgssShaderPass> passes;
+    for (ShaderInput& i : inputs) {
+      i.pass.points = i.points.data();
+      i.pass.point_count = static_cast<int>(i.points.size() / 14);
+      passes.push_back(i.ready());
+    }
+    if (!g_shader.run(passes.data(), static_cast<int>(passes.size()), w, h,
+                      read.data()))
+      return false;
+    for (int y = 0; y < h; ++y)
+      std::copy_n(&read[row * (h - 1 - y)], row, &out[row * y]);
+    return true;
+  };
+  if (!run())
+    return mrb_false_value();
+  lay_over(dst, out);
+  dst.depth.reset();
+  if (!keep)
+    return mrb_true_value();
+  for (ShaderInput& i : inputs) {
+    i.fragment = depth_fragment(i.fragment);
+    i.pass.blend = 0;
+    std::fill_n(i.pass.color_mask, 4, 1);
+  }
+  if (!run()) {
+    std::fprintf(stderr,
+                 "[RGSS] a shader's depth is not read; nothing it "
+                 "drew hides what is behind\n");
+    return mrb_true_value();
+  }
+  dst.depth = std::make_unique<std::vector<float>>(
+      static_cast<size_t>(w) * h, -std::numeric_limits<float>::infinity());
+  for (size_t i = 0; i < dst.depth->size(); ++i) {
+    const uint8_t* p = &out[i * 4];
+    if ((p[0] | p[1] | p[2] | p[3]) == 0)
+      continue;
+    const double z =
+        (p[0] + p[1] / 255.0 + p[2] / 65025.0 + p[3] / 16581375.0) / 255.0;
+    (*dst.depth)[i] = static_cast<float>((z - 0.001) / 0.998 * scale + more);
+  }
+  return mrb_true_value();
 }
 
 // What _depth_cut compares: a flat picture on the screen or a bitmap
@@ -14987,7 +15299,9 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
       MRB_MT_ENTRY(bmp_shader_blt, MRB_SYM(_shader_blt), MRB_ARGS_REQ(5))   //
       MRB_MT_ENTRY(bmp_warp_blt, MRB_SYM(_warp_blt), MRB_ARGS_REQ(16))      //
       MRB_MT_ENTRY(bmp_mesh_blt, MRB_SYM(_mesh_blt), MRB_ARGS_ARG(3, 1))    //
-      MRB_MT_ENTRY(bmp_depth_cut, MRB_SYM(_depth_cut), MRB_ARGS_REQ(3))     //
+      MRB_MT_ENTRY(bmp_shade_meshes, MRB_SYM(_shade_meshes),
+                   MRB_ARGS_REQ(4))                                      //
+      MRB_MT_ENTRY(bmp_depth_cut, MRB_SYM(_depth_cut), MRB_ARGS_REQ(3))  //
 #endif
       MRB_MT_ENTRY(bmp_stretch_blt, MRB_SYM(stretch_blt),
                    MRB_ARGS_REQ(3) | MRB_ARGS_OPT(1))                     //

@@ -230,6 +230,7 @@ module Renpy
       d = v.data
       return true if d[:type] == "DynamicDisplayable" || !d[:props]["function"].nil?
       return true if d[:type] == "Transition"
+      return Renpy::Model.moving?(d[:shaders], d[:uniforms]) if d[:type] == "GLTFModel"
       return true if Renpy::Shader.clocked?(d[:type] == "Model" ? d[:shaders] : d[:props]["shader"])
       return true if d[:type] == "Transform" && d[:props].any? { |k, x| k.start_with?("u_") && live?(x) }
       children(v).any? { |c| live?(c) }
@@ -563,7 +564,9 @@ module Renpy
         new_render(w, h, transition: [d, st, olds[0], olds[1]])
       when "Bitmap" then new_render(d[:w], d[:h], bitmap: d[:bitmap])
       when "Model" then render_model(v, w, h, st, at, store)
-      when "GLTFModel" then new_render(0, 0, model: d)
+      when "GLTFModel"
+        note_redraw(v, 0) if Renpy::Model.moving?(d[:shaders], d[:uniforms])
+        new_render(0, 0, model: d)
       else render_transform(v, w, h, st, at, store)
       end
     end

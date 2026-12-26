@@ -459,9 +459,10 @@ class RenpyVN
   class PlayScene
     private
 
-    # A layer drawn on the 3D stage: { m: layer space to the screen, view:
-    # the same without perspective, alpha:, lens:, eye: }, nil when nothing on it leaves the plane. Transforms wrap
-    # as in layer_map; a camera with `perspective` sees all before it.
+    # A layer drawn on the 3D stage: { m: layer space to the screen, and its
+    # factors proj: * eyes: (the camera) * world:, alpha:, lens:, eye: }, nil
+    # when nothing on it leaves the plane. Transforms wrap as in layer_map; a
+    # camera with `perspective` sees all before it.
     def layer_space(layer)
       tf = (@layer_tf || {})[layer] || {}
       players = %w[show_layer camera].flat_map { |k| tf[k].nil? ? [] : tf[k][0] }
@@ -500,13 +501,23 @@ class RenpyVN
           off = [0.0, 0.0]
           cw = w * pl.zoom_x
           ch = h * pl.zoom_y
-          m = stage.mul(stage.scale(pl.zoom_x, pl.zoom_y, 1), m)
-          sp[:view] = stage.mul(pl.view(cw, ch, lens), m)
-          m = stage.mul(stage.projection(cw, ch, lens), sp[:view])
+          seen = stage.mul(pl.view(cw, ch, lens), stage.scale(pl.zoom_x, pl.zoom_y, 1))
+          if sp[:world].nil?
+            sp[:world] = m
+            sp[:eyes] = seen
+            m = stage.projection(cw, ch, lens)
+          else
+            m = stage.mul(stage.projection(cw, ch, lens), stage.mul(seen, m))
+          end
         end
       end
-      sp[:m] = stage.mul(settled(at, off, cw, ch), m)
-      sp[:view] ||= sp[:m]
+      m = stage.mul(settled(at, off, cw, ch), m)
+      if sp[:world].nil?
+        sp[:world] = m
+        sp[:eyes] = m = stage::IDENTITY
+      end
+      sp[:proj] = m
+      sp[:m] = stage.mul(m, stage.mul(sp[:eyes], sp[:world]))
       sp
     end
 
