@@ -941,6 +941,9 @@ assert "RGSS::Bitmap _warp_blt draws a part of a picture in perspective" do
   assert_equal [[255, 0, 0, 255], [0, 255, 0, 128]], [at.call(big, 3, 3), at.call(big, 4, 0)]
   big._warp_blt(src, 1, 1, 4, 2, 4.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.5, 2.0, true)
   assert_equal [[0, 255, 0, 128], [0, 0, 0, 0]], [at.call(big, 0, 0), at.call(big, 1, 0)]
+  # A depth row of x - 3: the pixels whose middle is 2 to 4 across.
+  big._warp_blt(src, 0, 0, 1, 1, 0.1, 0.0, 0.0, 0.0, 0.1, 0.0, 0.0, 0.0, 1.0, 0.5, 2.0, true, 1.0, 0.0, -3.0)
+  assert_equal [0, 0, 255, 255, 0, 0], (0...6).map { |x| at.call(big, x, 1)[3] }
 end
 
 assert "RGSS::Bitmap _mesh_blt draws triangles by their depth" do

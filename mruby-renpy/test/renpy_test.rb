@@ -3579,18 +3579,51 @@ assert "A Transform object shapes its child as ATL does, and stands it in 3D" do
   assert_equal [[-5, 0], [15, 0]], r.call("pan")[:blits].map { |b| b[1..] }
   assert_equal [-2.0, 1.0], r.call("flip")[:zoom]
   # Leaning back halves the height about the middle, with no camera.
-  m, = r.call("lie")[:warp]
+  map = lambda { |n| Renpy::Stage.plane(r.call(n)[:stand][0], [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]) }
+  m = map.call("lie")
   assert_equal [[20.0, 2.5, 1.0], [20.0, 7.5, 1.0]], [0, 10].map { |y| Renpy::Stage.point(m, 20, y).map { |v| v.round(3) } }
   assert_equal [true, [nil, 0.5], [10, 0.0], nil], [r.call("lie")[:add], *%w[lie dark off].map { |n| lib.blending(st[n]) }]
-  assert_equal [true, false], [r.call("away")[:warp].nil?, r.call("seen")[:warp].nil?]
-  assert_equal [5.0, 0.0, 1.0], Renpy::Stage.point(r.call("off")[:warp][0], 0, 0)
+  assert_equal [true, false], %w[away seen].map { |n| Renpy::Stage.culled?(r.call(n)[:cull], map.call(n)) }
+  assert_equal [5.0, 0.0, 1.0], Renpy::Stage.point(map.call("off"), 0, 0)
   # A camera half the distance nearer sees twice the size; its place is its view's.
-  x, y, w = Renpy::Stage.point(r.call("cam")[:warp][0], 13, 5)
+  x, y, w = Renpy::Stage.point(map.call("cam"), 13, 5)
   assert_equal [10.0, 5.0, 0.5], [(x / w).round(3), (y / w).round(3), w.round(3)]
   assert_equal [0, 0, 0, 0, 0, 0], lib.placement(st["cam"])
   r.call("slow", 0.3)
   assert_equal 25, st["slow"].data[:props]["xoffset"]
   assert_equal :python, Renpy.displayable_spec(nil, 'Transform("a.png", fit="contain")', 0)[0]
+end
+
+assert "A Transform object inside others is drawn through all their matrices" do
+  st = widget_store(<<~PY)
+    a = Solid("#f00", xsize=20, ysize=10)
+    lean = Transform(a, zpos=5, xoffset=0)
+    box = Fixed(Transform(a, matrixtransform=OffsetMatrix(-30, 0, 7)), xysize=(40, 40))
+    big = Transform(box, zoom=2.0)
+    left = Transform(box, xzoom=-1.0)
+    turn = Transform(box, rotate=90)
+    near = Transform(a, nearest=True)
+    far = Transform(near, nearest=False)
+    flat = Transform(a, zoom=2.0)
+  PY
+  painter = RenpyVN::Painter
+  r = lambda { |n| Renpy::PyLib.render(st[n], 100, 80, 0.0, st) }
+  assert_equal [true, true, false, false], %w[big lean near flat].map { |n| painter.stands?(r.call(n)) }
+  assert_equal [true, true, true, false], %w[big near far flat].map { |n| painter.space?(r.call(n)) }
+  assert_equal [true, false], %w[near far].map { |n| r.call(n).data[:nearest] }
+  span = lambda do |n|
+    pts = painter.spread(r.call(n), Renpy::Stage::IDENTITY)
+    [0, 1].flat_map { |i| pts.map { |q| (q[i] / q[2]).round }.minmax }
+  end
+  # Nothing is cut at a box: the moved picture is left of its Fixed.
+  assert_equal [-30, -10, 0, 10], span.call("box")
+  assert_equal [-60, -20, 0, 20], span.call("big")
+  assert_equal [110, 130, 0, 10], span.call("left")
+  m = Renpy::Stage.mul(Renpy::Stage.rotate(0, 45, 0), Renpy::Stage.offset(-10, 0, 0))
+  q = Renpy::Stage.heights(m, [1.0, 0.0, 0.0, 0.0, 1.0, 0.0])
+  inv = Renpy::Stage.inverse(Renpy::Stage.plane(m, [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]))
+  # Turned by 45 degrees a picture is as far off the plane as from the middle.
+  assert_equal [-3.0, 0.0, 0.0], Renpy::Stage.depth_row(q, inv).map { |v| (v * 3).round(6) + 0.0 }
 end
 
 assert "image x = MyWidget() and show expression name a displayable" do
