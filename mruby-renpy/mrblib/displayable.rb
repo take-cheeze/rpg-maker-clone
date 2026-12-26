@@ -1478,26 +1478,24 @@ class RenpyVN
       size = 22 unless size.is_a?(Numeric)
       rgba = Renpy.style_rgba(look["color"].is_a?(Array) ? Renpy::PyLib.color_text(look["color"]) : look["color"] || "#fff")
       font = Renpy.font_path(@project, look["font"] || store["gui.text_font"])
-      out = nil
-      RenpyVN.with_font(font) do
-        probe = RGSS::Bitmap.new(1, 1)
-        set_font(probe.font, look, size, rgba)
-        lines = []
-        s.split("\n", -1).each { |l| wrap(probe, l, limit, lines) }
-        row = (size * 1.25).ceil + (look["line_spacing"].is_a?(Numeric) ? look["line_spacing"].round : 0)
-        widths = lines.map { |l| probe.text_size(l).width + 2 }
-        w = widths.max || 1
-        probe.dispose
-        out = RGSS::Bitmap.new(w < 1 ? 1 : w, row * lines.size < 1 ? 1 : row * lines.size)
-        set_font(out.font, look, size, rgba)
-        align = look["text_align"] || look["textalign"] || 0.0
-        align = 0.0 unless align.is_a?(Numeric)
-        lines.each_with_index { |l, i| out.draw_text(((w - widths[i]) * align).round, i * row, widths[i] + 2, row, l) }
-      end
+      probe = RGSS::Bitmap.new(1, 1)
+      set_font(probe.font, look, size, rgba, font)
+      lines = []
+      s.split("\n", -1).each { |l| wrap(probe, l, limit, lines) }
+      row = (size * 1.25).ceil + (look["line_spacing"].is_a?(Numeric) ? look["line_spacing"].round : 0)
+      widths = lines.map { |l| probe.text_size(l).width + 2 }
+      w = widths.max || 1
+      probe.dispose
+      out = RGSS::Bitmap.new(w < 1 ? 1 : w, row * lines.size < 1 ? 1 : row * lines.size)
+      set_font(out.font, look, size, rgba, font)
+      align = look["text_align"] || look["textalign"] || 0.0
+      align = 0.0 unless align.is_a?(Numeric)
+      lines.each_with_index { |l, i| out.draw_text(((w - widths[i]) * align).round, i * row, widths[i] + 2, row, l) }
       out
     end
 
-    def set_font(f, look, size, rgba)
+    def set_font(f, look, size, rgba, font_path = nil)
+      f.path = font_path unless font_path.nil?
       f.size = size.round
       f.bold = Renpy::Expr.truthy?(look["bold"])
       f.italic = Renpy::Expr.truthy?(look["italic"])

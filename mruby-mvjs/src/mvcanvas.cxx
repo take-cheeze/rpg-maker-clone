@@ -26,360 +26,51 @@
 // we include only the declarations here and the decode symbols resolve at link.
 #include <stb_image.h>
 
-// stb_truetype backs text drawing (fillText/strokeText/measureText). Its
-// implementation is compiled once in mruby-rgss (src/lib.cxx), which this gem
-// depends on, so here we only need the header — the glyph symbols resolve at
-// link. Defining STB_TRUETYPE_IMPLEMENTATION here too would duplicate them.
-#include <cstdio>
-
-#include <dirent.h>
-#include <stb_truetype.h>
-
-// The engine's fallback font, for projects that ship none (also mruby-rgss).
+// Shared TrueType/WOFF font loader and rasteriser (compiled in mruby-rgss).
 #include "default_font.hxx"
-// log_bridge_write_stderr (mruby-rgss/src/log_bridge.cxx), so the font-load
-// warnings below also reach ng-log; see include/terminal.hxx.
-#include "terminal.hxx"
+#include "rgss_font.hxx"
+#include "window_title.hxx"
 
 namespace {
 
-// The game font, loaded once on first text draw. MV renders all window/menu
-// text through the Canvas2D context's fillText using the project's bundled
-// TrueType font (the CSS `GameFont`, typically fonts/mplus-1m-regular.ttf). We
-// find the first .ttf/.otf under the game's fonts/ dir and rasterise glyphs
-// with stb_truetype. Loading is lazy and cached; if no font is found, text
-// draws no-op and measureText falls back to a rough advance estimate.
-struct GameFont {
-  bool tried = false;
-  bool ok = false;
-  std::vector<uint8_t> data;
-  stbtt_fontinfo info{};
-};
-
-// Lowercased extension of `name`, including the dot ("" if it has none).
-std::string lower_ext(const std::string& name) {
-  const size_t dot = name.rfind('.');
-  if (dot == std::string::npos)
-    return std::string();
-  std::string ext = name.substr(dot);
-  for (char& ch : ext)
-    ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-  return ext;
-}
-
 // Set by mv_font_set_preferred_filename (mvhost.hxx) from MZ's own
-// `advanced.mainFontFilename`, before the first text draw primes game_font()'s
-// cache. Empty (the default) reproduces the pre-existing heuristic below
-// exactly, so every bed that ships one font -- every test bed so far -- is
-// unaffected.
+// `advanced.mainFontFilename`, before the first text draw primes game_font().
 std::string g_preferred_font_filename;
 
 // A font file named by the page itself (__mv_fontUse), ahead of all of these.
 std::string g_font_file;
 
-// Scan `dir` for a usable font file, `preferred` (a bare filename, or "")
-// winning outright over the extension-based fallback below it. A bare sfnt
-// (.ttf/.otf) beats .woff among the fallback candidates because it needs no
-// unpacking, but .woff is accepted too and is what actually matters in
-// practice:
-// **RPG Maker MZ projects ship `fonts/*.woff`** (mplus-1m-regular.woff and
-// friends), so a loader that only looked for .ttf/.otf found nothing and every
-// MZ game drew blank windows.
-//
-// `preferred`, when it names a file actually present, wins outright over
-// either: it is the exact file the project itself calls its main font
-// (`$dataSystem.advanced.mainFontFilename`, the same one real MZ's own
-// `FontManager.load("rmmz-mainfont", ...)` loads, threaded through from
-// `g_preferred_font_filename` by font_dir_first_font below), so it is
-// authoritative in a way "whichever extension we saw first" never was.
-// Without it, a project that ships more than one font file had only luck
-// deciding which one `readdir()` -- unordered -- happened to return first:
-// found against the real downloaded `EgoicAnswers` release, which ships both
-// its actual dialogue font (`mplus-1m-regular.woff`,
-// `advanced.mainFontFilename`) and a second, heavily subsetted one
-// (`mplus-2p-bold-sub.woff`, `advanced.numberFontFilename`, 95 glyphs meant
-// only for `Sprite_Damage`'s battle numbers) -- this picked the digits-only
-// subset for every window's ordinary text, silently: its charmap has no entry
-// for U+0020 at all, so `stbtt_FindGlyphIndex` fell through to glyph 0
-// (.notdef, a visible box in this particular font) at every single word
-// boundary, and its glyph metrics for ordinary Latin letters are also just
-// wrong for `mplus-1m`'s -- both confirmed directly against the real font bytes
-// via `MV::Font.smoke_test` (mrblib exposes it for exactly this kind of check):
-// codepoint 32 rasterises as an 8x16, 72-ink bitmap in `mplus-2p-bold-sub.woff`
-// and a correct, empty 0x0 in `mplus-1m-regular.woff`. See docs/TODO.md's M6.3c
-// EgoicAnswers font entry.
-//
-// This does not give the *number* font its own identity -- `game_font()` is
-// still one process-lifetime singleton backing every "GameFont" draw, so
-// `Sprite_Damage` numbers now render in the *main* font instead of their own
-// (a cosmetic-only gap, and strictly better than every window's dialogue
-// silently losing its spaces).
-//
-// A free function of `dir`/`preferred` (rather than folded into
-// font_dir_first_font, which resolves the game's actual fonts/ path) so
-// MV::Font.pick (mvjs.cxx) can give it deterministic CI coverage against a
-// scratch directory of real files, independent of game_font()'s
-// process-lifetime cache -- the same reason mv_font_smoke_test bypasses it.
-std::string pick_font_from_dir(const std::string& dir,
-                               const std::string& preferred) {
-  DIR* d = opendir(dir.c_str());
-  if (!d)
-    return "";
-  std::string sfnt, woff, picked;
-  while (dirent* e = readdir(d)) {
-    const std::string name = e->d_name;
-    if (picked.empty() && !preferred.empty() && name == preferred)
-      picked = dir + "/" + name;
-    const std::string ext = lower_ext(name);
-    if (sfnt.empty() && (ext == ".ttf" || ext == ".otf"))
-      sfnt = dir + "/" + name;
-    else if (woff.empty() && ext == ".woff")
-      woff = dir + "/" + name;
-  }
-  closedir(d);
-  if (!picked.empty())
-    return picked;
-  if (!sfnt.empty())
-    return sfnt;
-  return woff;
-}
-
-// Find the game's font, falling back to the engine's default (assets/fonts)
-// when the project's own fonts/ has nothing usable -- every glyph MV draws
-// goes through here, so without one its whole UI is blank rather than merely
-// wrong-looking.
 std::string font_dir_first_font() {
-  const std::string picked =
-      pick_font_from_dir(mv_resolve_path("fonts"), g_preferred_font_filename);
+  const std::string picked = rgss::pick_font_in_dir(mv_resolve_path("fonts"),
+                                                    g_preferred_font_filename);
   return picked.empty() ? rgss::default_font_path() : picked;
 }
 
-// Big-endian readers over a byte buffer, bounds-checked by the caller.
-uint32_t be32(const uint8_t* p) {
-  return (static_cast<uint32_t>(p[0]) << 24) |
-         (static_cast<uint32_t>(p[1]) << 16) |
-         (static_cast<uint32_t>(p[2]) << 8) | static_cast<uint32_t>(p[3]);
-}
-uint16_t be16(const uint8_t* p) {
-  return static_cast<uint16_t>((p[0] << 8) | p[1]);
-}
-void put32(std::vector<uint8_t>& v, size_t at, uint32_t x) {
-  v[at] = static_cast<uint8_t>(x >> 24);
-  v[at + 1] = static_cast<uint8_t>(x >> 16);
-  v[at + 2] = static_cast<uint8_t>(x >> 8);
-  v[at + 3] = static_cast<uint8_t>(x);
-}
-void put16(std::vector<uint8_t>& v, size_t at, uint16_t x) {
-  v[at] = static_cast<uint8_t>(x >> 8);
-  v[at + 1] = static_cast<uint8_t>(x);
-}
-
-// Unpack a WOFF 1.0 file into the bare sfnt (TrueType/OpenType) font it wraps,
-// which is what stb_truetype can parse. WOFF is just a table-by-table
-// container: a 44-byte header, a directory of (tag, offset, compLength,
-// origLength, checksum) entries, and each table stored either raw or
-// zlib-compressed — exactly the zlib stb_image already implements, so no new
-// dependency.
-//
-// The rebuilt sfnt needs its own 12-byte header and 16-byte-per-table
-// directory, with tables 4-byte aligned. Table *checksums* are copied from the
-// WOFF directory rather than recomputed; stb_truetype does not verify them.
-//
-// WOFF2 (signature "wOF2") is a different format — Brotli, plus a transformed
-// glyf table — and is deliberately not handled; it is reported instead of being
-// half-parsed into garbage.
-bool woff_to_sfnt(const std::vector<uint8_t>& in, std::vector<uint8_t>& out) {
-  if (in.size() < 44)
-    return false;
-  if (std::memcmp(in.data(), "wOFF", 4) != 0)
-    return false;
-
-  const uint32_t flavor = be32(in.data() + 4);
-  const uint16_t num_tables = be16(in.data() + 12);
-  if (num_tables == 0 || in.size() < 44 + static_cast<size_t>(num_tables) * 20)
-    return false;
-
-  struct Entry {
-    uint32_t tag, offset, comp_len, orig_len, checksum;
-  };
-  std::vector<Entry> tables(num_tables);
-  size_t total = 12 + static_cast<size_t>(num_tables) * 16;
-  for (uint16_t i = 0; i < num_tables; ++i) {
-    const uint8_t* p = in.data() + 44 + static_cast<size_t>(i) * 20;
-    tables[i] = {be32(p), be32(p + 4), be32(p + 8), be32(p + 12), be32(p + 16)};
-    const Entry& t = tables[i];
-    // Every table must lie inside the file, and a stored table's lengths match.
-    if (t.comp_len > in.size() || t.offset > in.size() - t.comp_len)
-      return false;
-    if (t.comp_len > t.orig_len)
-      return false;
-    total += (t.orig_len + 3) & ~3u;  // 4-byte aligned
-  }
-
-  out.assign(total, 0);
-  // sfnt header: version, numTables, and the binary-search fields (derived, and
-  // unused by stb_truetype, but written correctly so the result is a valid
-  // font).
-  uint16_t entry_selector = 0;
-  while ((1u << (entry_selector + 1)) <= num_tables)
-    ++entry_selector;
-  const uint16_t search_range =
-      static_cast<uint16_t>((1u << entry_selector) * 16);
-  put32(out, 0, flavor);
-  put16(out, 4, num_tables);
-  put16(out, 6, search_range);
-  put16(out, 8, entry_selector);
-  put16(out, 10, static_cast<uint16_t>(num_tables * 16 - search_range));
-
-  size_t dst = 12 + static_cast<size_t>(num_tables) * 16;
-  for (uint16_t i = 0; i < num_tables; ++i) {
-    const Entry& t = tables[i];
-    const size_t dir = 12 + static_cast<size_t>(i) * 16;
-    put32(out, dir, t.tag);
-    put32(out, dir + 4, t.checksum);
-    put32(out, dir + 8, static_cast<uint32_t>(dst));
-    put32(out, dir + 12, t.orig_len);
-
-    if (dst + t.orig_len > out.size())
-      return false;
-    const char* src = reinterpret_cast<const char*>(in.data() + t.offset);
-    if (t.comp_len == t.orig_len) {
-      std::memcpy(out.data() + dst, src, t.orig_len);  // stored, not deflated
-    } else {
-      const int n = stbi_zlib_decode_buffer(
-          reinterpret_cast<char*>(out.data() + dst),
-          static_cast<int>(t.orig_len), src, static_cast<int>(t.comp_len));
-      if (n != static_cast<int>(t.orig_len))
-        return false;
-    }
-    dst += (t.orig_len + 3) & ~3u;
-  }
-  return true;
-}
-
-GameFont& game_font() {
-  static GameFont f;
+std::shared_ptr<rgss::FontFace> game_font() {
+  static bool tried = false;
   static std::string loaded;
-  if (f.tried && loaded == g_font_file)
-    return f;
-  f = GameFont();
-  f.tried = true;
-  loaded = g_font_file;
-  const std::string path =
-      g_font_file.empty() ? font_dir_first_font() : g_font_file;
-  if (path.empty())
-    return f;
-  std::FILE* fp = std::fopen(path.c_str(), "rb");
-  if (!fp)
-    return f;
-  std::fseek(fp, 0, SEEK_END);
-  long sz = std::ftell(fp);
-  std::fseek(fp, 0, SEEK_SET);
-  if (sz > 0) {
-    f.data.resize(static_cast<size_t>(sz));
-    if (std::fread(f.data.data(), 1, static_cast<size_t>(sz), fp) ==
-        static_cast<size_t>(sz)) {
-      // A WOFF wrapper is unpacked to the sfnt inside it first; anything else
-      // is handed to stb_truetype as-is. Report a failure rather than silently
-      // drawing no text — blank windows with no explanation is exactly how the
-      // missing .woff support hid for so long.
-      if (f.data.size() >= 4 && std::memcmp(f.data.data(), "wOF2", 4) == 0) {
-        log_bridge_write_stderr(
-            ("[MV] font " + path +
-             " is WOFF2, which is not supported (it needs Brotli and a "
-             "transformed glyf table); text will not draw. Ship a .ttf/.otf "
-             "or WOFF 1.0 instead.")
-                .c_str());
-        f.data.clear();
-      } else if (f.data.size() >= 4 &&
-                 std::memcmp(f.data.data(), "wOFF", 4) == 0) {
-        std::vector<uint8_t> sfnt;
-        if (woff_to_sfnt(f.data, sfnt)) {
-          f.data.swap(sfnt);
-        } else {
-          log_bridge_write_stderr(
-              ("[MV] font " + path + ": could not unpack the WOFF").c_str());
-          f.data.clear();
-        }
-      }
-      if (!f.data.empty()) {
-        const int off = stbtt_GetFontOffsetForIndex(f.data.data(), 0);
-        if (off >= 0 && stbtt_InitFont(&f.info, f.data.data(), off))
-          f.ok = true;
-        else
-          log_bridge_write_stderr(
-              ("[MV] font " + path + ": stb_truetype rejected it").c_str());
-      }
-    }
+  static std::shared_ptr<rgss::FontFace> f;
+  if (!tried || loaded != g_font_file) {
+    tried = true;
+    loaded = g_font_file;
+    const std::string path =
+        g_font_file.empty() ? font_dir_first_font() : g_font_file;
+    f = rgss::load_font_file(path, "[MV]");
   }
-  std::fclose(fp);
   return f;
 }
 
-// Decode the next UTF-8 code point from s[i..n), advancing i. Malformed bytes
-// are passed through as Latin-1 so ASCII text (the common case) is exact.
-uint32_t utf8_next(const unsigned char* s, size_t n, size_t& i) {
-  uint32_t c = s[i++];
-  if (c < 0x80)
-    return c;
-  int extra;
-  uint32_t cp;
-  if ((c & 0xE0) == 0xC0) {
-    cp = c & 0x1F;
-    extra = 1;
-  } else if ((c & 0xF0) == 0xE0) {
-    cp = c & 0x0F;
-    extra = 2;
-  } else if ((c & 0xF8) == 0xF0) {
-    cp = c & 0x07;
-    extra = 3;
-  } else {
-    return c;
-  }
-  for (int k = 0; k < extra && i < n; ++k) {
-    const uint32_t cc = s[i];
-    if ((cc & 0xC0) != 0x80)
-      break;
-    cp = (cp << 6) | (cc & 0x3F);
-    ++i;
-  }
-  return cp;
-}
-
 // Total advance width of `text` at `pixel` em size, in pixels. `use_game_font`
-// is false for a CSS font shorthand that doesn't name "GameFont" (MV's own
-// custom-font family, always loaded via Graphics.loadFont as literally
-// "GameFont") -- stb_truetype only ever backs that one font, so a generic
-// family like plain "sans-serif" gets the same rough per-character estimate
-// as an unloaded font, deliberately different from the real metrics below.
-// This is what makes Graphics.isFontLoaded's classic detection trick work:
-// it measures '40px GameFont, sans-serif' against '40px sans-serif' and
-// waits for the two widths to diverge -- with a single font-agnostic
-// measurement (the pre-existing behavior) they never would, hanging
-// Scene_Boot until its own 20s timeout on any project whose corescript
-// doesn't take the newer FontFaceSet-based path (see the document.fonts
-// stand-in's own comment, above).
+// is false for a CSS font shorthand that doesn't name "GameFont", returning a
+// rough per-character estimate so Graphics.isFontLoaded's width-divergence
+// check detects font load.
 double font_text_width(const std::string& text,
                        double pixel,
                        bool use_game_font = true) {
-  GameFont& f = game_font();
-  if (!use_game_font || !f.ok)
+  auto f = game_font();
+  if (!use_game_font || !f || !f->ok)
     return static_cast<double>(text.size()) * pixel * 0.5;
-  const float scale =
-      stbtt_ScaleForMappingEmToPixels(&f.info, static_cast<float>(pixel));
-  const unsigned char* s = reinterpret_cast<const unsigned char*>(text.data());
-  double w = 0;
-  int prev = 0;
-  for (size_t i = 0; i < text.size();) {
-    const int cp = static_cast<int>(utf8_next(s, text.size(), i));
-    int adv = 0, lsb = 0;
-    stbtt_GetCodepointHMetrics(&f.info, cp, &adv, &lsb);
-    if (prev)
-      w += scale * stbtt_GetCodepointKernAdvance(&f.info, prev, cp);
-    w += scale * adv;
-    prev = cp;
-  }
-  return w;
+  return rgss::measure_font_width(*f, text, pixel);
 }
 
 // An RGBA8 canvas, row-major, straight (non-premultiplied) alpha.
@@ -725,67 +416,14 @@ JSValue js_font_use(JSContext* ctx,
   const std::string before = g_font_file;
   g_font_file = mv_resolve_path(path);
   JS_FreeCString(ctx, path);
-  const bool ok = game_font().ok;
+  const auto f = game_font();
+  const bool ok = f && f->ok;
   if (!ok)
     g_font_file = before;
   return JS_NewBool(ctx, ok);
 }
-
-// Blit a glyph coverage bitmap (8-bit alpha, `gw`x`gh`) at device (dx,dy) in
-// solid colour (r,g,b), coverage scaled by `alpha`. When `dilate` > 0 the
-// coverage is spread by that radius (a max filter) to draw a text outline.
-void blit_coverage(Canvas* c,
-                   const uint8_t* cov,
-                   int gw,
-                   int gh,
-                   int dx,
-                   int dy,
-                   int r,
-                   int g,
-                   int b,
-                   int alpha,
-                   int dilate) {
-  for (int j = -dilate; j < gh + dilate; ++j) {
-    const int ty = dy + j;
-    if (ty < 0 || ty >= c->h)
-      continue;
-    for (int i = -dilate; i < gw + dilate; ++i) {
-      const int tx = dx + i;
-      if (tx < 0 || tx >= c->w)
-        continue;
-      int m = 0;
-      if (dilate == 0) {
-        m = cov[j * gw + i];
-      } else {
-        for (int oy = -dilate; oy <= dilate && m < 255; ++oy) {
-          const int sy = j + oy;
-          if (sy < 0 || sy >= gh)
-            continue;
-          for (int ox = -dilate; ox <= dilate; ++ox) {
-            const int sx = i + ox;
-            if (sx < 0 || sx >= gw)
-              continue;
-            if (cov[sy * gw + sx] > m)
-              m = cov[sy * gw + sx];
-          }
-        }
-      }
-      if (m <= 0)
-        continue;
-      blend(&c->px[(static_cast<size_t>(ty) * c->w + tx) * 4], r, g, b,
-            m * alpha / 255);
-    }
-  }
-}
-
 // __mv_canvasDrawText(handle, x, y, text, r, g, b, a, size, dilate, baseline,
 //                     m0, m1, m2, m3, m4, m5)
-// Rasterise `text` at em size `size` with the game font and blend it in colour
-// (r,g,b,a). `baseline` selects where y sits (0 alphabetic, 1 top, 2 middle,
-// 3 bottom). `dilate` > 0 draws an outline (strokeText). The 2D matrix is
-// honoured for translation and uniform scale (MV draws text axis-aligned, so
-// rotation/skew are ignored). Text is pre-aligned by the caller, so this always
-// lays out left-to-right from x.
 JSValue js_draw_text(JSContext* ctx,
                      JSValueConst,
                      int argc,
@@ -797,8 +435,8 @@ JSValue js_draw_text(JSContext* ctx,
       JS_FreeCString(ctx, text);
     return JS_UNDEFINED;
   }
-  GameFont& f = game_font();
-  if (!f.ok) {
+  auto f = game_font();
+  if (!f || !f->ok) {
     JS_FreeCString(ctx, text);
     return JS_UNDEFINED;
   }
@@ -812,44 +450,30 @@ JSValue js_draw_text(JSContext* ctx,
   const double m2 = ad(ctx, argc, argv, 13, 0), m3 = ad(ctx, argc, argv, 14, 1);
   const double m4 = ad(ctx, argc, argv, 15, 0), m5 = ad(ctx, argc, argv, 16, 0);
 
-  // Uniform text scale from the matrix (rotation ignored). Device origin of the
-  // baseline point is the matrix applied to (x, y).
   const double sy = std::sqrt(m2 * m2 + m3 * m3);
-  const double scaleMul = sy > 0 ? sy : 1.0;
-  const float scale = stbtt_ScaleForMappingEmToPixels(
-      &f.info, static_cast<float>(size * scaleMul));
-  int ascent = 0, descent = 0, lineGap = 0;
-  stbtt_GetFontVMetrics(&f.info, &ascent, &descent, &lineGap);
+  const double px = size * (sy > 0 ? sy : 1.0);
+  float scale = 0;
+  double ascent = 0, descent = 0;
+  rgss::font_vmetrics(*f, px, scale, ascent, descent);
   double baseY = m1 * x + m3 * y + m5;
   if (baseline == 1)  // top
-    baseY += scale * ascent;
+    baseY += ascent;
   else if (baseline == 2)  // middle
-    baseY += scale * (ascent + descent) / 2.0;
+    baseY += (ascent + descent) / 2.0;
   else if (baseline == 3)  // bottom
-    baseY += scale * descent;
-  double penX = m0 * x + m2 * y + m4;
+    baseY += descent;
+  const double penX = m0 * x + m2 * y + m4;
 
-  const unsigned char* s = reinterpret_cast<const unsigned char*>(text);
-  const size_t n = std::strlen(text);
-  int prev = 0;
-  for (size_t i = 0; i < n;) {
-    const int cp = static_cast<int>(utf8_next(s, n, i));
-    if (prev)
-      penX += scale * stbtt_GetCodepointKernAdvance(&f.info, prev, cp);
-    int gw = 0, gh = 0, gxoff = 0, gyoff = 0;
-    uint8_t* bmp = stbtt_GetCodepointBitmap(&f.info, scale, scale, cp, &gw, &gh,
-                                            &gxoff, &gyoff);
-    if (bmp) {
-      const int dx = static_cast<int>(std::lround(penX)) + gxoff;
-      const int dy = static_cast<int>(std::lround(baseY)) + gyoff;
-      blit_coverage(c, bmp, gw, gh, dx, dy, r, g, b, a, dilate);
-      stbtt_FreeBitmap(bmp, nullptr);
-    }
-    int adv = 0, lsb = 0;
-    stbtt_GetCodepointHMetrics(&f.info, cp, &adv, &lsb);
-    penX += scale * adv;
-    prev = cp;
-  }
+  rgss::layout_font_glyphs(
+      *f, std::string_view(text), px, penX, baseY,
+      [&](const uint8_t* cov, int gw, int gh, int dx, int dy) {
+        rgss::blit_glyph_coverage(
+            cov, gw, gh, dx, dy, 0, dilate, 0.0, c->w, c->h,
+            [&](int tx, int ty, int m) {
+              blend(&c->px[(static_cast<size_t>(ty) * c->w + tx) * 4], r, g, b,
+                    m * a / 255);
+            });
+      });
   JS_FreeCString(ctx, text);
   return JS_UNDEFINED;
 }
@@ -2013,19 +1637,11 @@ const uint8_t* mv_canvas_pixels(int handle, int* w, int* h) {
   return c->px.data();
 }
 
-// Unpack `in` if it is a WOFF 1.0 font (magic "wOFF"), or pass it through
-// unchanged otherwise (a bare sfnt, or anything else -- the caller finds out
-// via stbtt_InitFont). At file scope so mvjs.cxx can reach the
-// anonymous-namespace woff_to_sfnt for MV::Font.unpack_woff, which exists so
-// the WOFF unpacker itself has CI coverage: it is exercised at load time by
-// game_font() below, but that result is a process-lifetime cache (first text
-// draw wins), so a test-authored font dropped in after another test has
-// already drawn text is invisible to it.
 bool mv_font_unpack(const std::string& in, std::string& out) {
   const std::vector<uint8_t> bytes(in.begin(), in.end());
   if (bytes.size() >= 4 && std::memcmp(bytes.data(), "wOFF", 4) == 0) {
     std::vector<uint8_t> sfnt;
-    if (!woff_to_sfnt(bytes, sfnt))
+    if (!rgss::woff_to_sfnt(bytes, sfnt))
       return false;
     out.assign(sfnt.begin(), sfnt.end());
     return true;
@@ -2034,61 +1650,22 @@ bool mv_font_unpack(const std::string& in, std::string& out) {
   return true;
 }
 
-// Rasterise `codepoint` at `pixel` em size from font bytes given directly
-// (WOFF or a bare sfnt), through a *fresh* stbtt_fontinfo -- independent of
-// game_font()'s cached singleton, for the same reason mv_font_unpack exists.
-// Sets *gw/*gh to the glyph bitmap size and *ink to its count of non-zero
-// coverage pixels; false if the bytes do not parse as a font stb_truetype
-// accepts.
 bool mv_font_smoke_test(const std::string& in,
                         int codepoint,
                         double pixel,
                         int* gw,
                         int* gh,
                         int* ink) {
-  std::string sfnt;
-  if (!mv_font_unpack(in, sfnt))
-    return false;
-  stbtt_fontinfo info{};
-  const uint8_t* data = reinterpret_cast<const uint8_t*>(sfnt.data());
-  const int off = stbtt_GetFontOffsetForIndex(data, 0);
-  if (off < 0 || !stbtt_InitFont(&info, data, off))
-    return false;
-  const float scale =
-      stbtt_ScaleForMappingEmToPixels(&info, static_cast<float>(pixel));
-  int gxoff = 0, gyoff = 0;
-  uint8_t* bmp = stbtt_GetCodepointBitmap(&info, scale, scale, codepoint, gw,
-                                          gh, &gxoff, &gyoff);
-  *ink = 0;
-  if (bmp) {
-    const size_t n = static_cast<size_t>(*gw) * static_cast<size_t>(*gh);
-    for (size_t i = 0; i < n; ++i)
-      if (bmp[i])
-        ++*ink;
-    stbtt_FreeBitmap(bmp, nullptr);
-  }
-  return true;
+  return rgss::smoke_test_font(in, codepoint, pixel, gw, gh, ink);
 }
 
-// Backs MV::Font.preferred_filename= (mvjs.cxx). Must land before
-// game_font()'s first call (mz.rb's boot_probe calls MV.maybe_set_main_font
-// right after the corescript loads, well before the first frame pump can draw
-// anything) -- game_font() is a process-lifetime cache, so a call after the
-// first draw is silently too late, same as loading a test font after another
-// test already drew text (see game_font()'s own comment).
 void mv_font_set_preferred_filename(const std::string& name) {
   g_preferred_font_filename = name;
 }
 
-// Backs MV::Font.pick (mvjs.cxx): pick_font_from_dir's own selection logic,
-// exercised against real files under a scratch directory a test builds,
-// independent of both g_preferred_font_filename and game_font()'s
-// process-lifetime cache. See pick_font_from_dir's comment for why this
-// needed its own coverage rather than only being reachable via a real game's
-// fonts/ dir and the first text draw.
 std::string mv_font_pick_from_dir(const std::string& dir,
                                   const std::string& preferred) {
-  return pick_font_from_dir(dir, preferred);
+  return rgss::pick_font_in_dir(dir, preferred);
 }
 
 void mv_install_canvas(JSContext* ctx) {

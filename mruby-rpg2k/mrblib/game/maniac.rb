@@ -1681,6 +1681,7 @@ module Game
         return nil if built_in?
 
         font = RGSS::Font.new(@font, @size)
+        font.path = font_path
         font.bold = @bold
         font.outline = false
         font
@@ -2030,9 +2031,7 @@ module Game
 
       # Draws a StringPicture: its box from the System image +skin+, then its lines.
       def draw_string_picture(scene, spec, skin)
-        old = RGSS::Font.default_path
         face = spec.face
-        RGSS::Font.default_path = spec.font_path unless face.nil?
         font = RGSS::Bitmap.new(1, 1)
         font.font = face unless face.nil?
         lines = spec.text.split("\n", -1).map { |line| scene.maniac_message_runs(line) }
@@ -2054,8 +2053,6 @@ module Game
         end
         font.dispose
         bmp
-      ensure
-        RGSS::Font.default_path = old
       end
 
       private

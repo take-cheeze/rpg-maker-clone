@@ -23,6 +23,7 @@
 #include "plugin_host.hxx"
 #include "profiler.hxx"
 #include "rgss_construct.hxx"
+#include "rgss_font.hxx"
 #include "rgss_number.hxx"
 #include "rgss_rom_bitmaps.h"
 #include "shinonome.hxx"
@@ -125,16 +126,6 @@ using rgss::PixelFormat;
 
 #define STB_IMAGE_IMPLEMENTATION
 #include <stb_image.h>
-
-// This is the single translation unit that compiles the stb_truetype
-// implementation for the whole build. mruby-mvjs depends on this gem and only
-// includes the header, so its glyph rasteriser (mvcanvas.cxx) resolves against
-// the symbols emitted here — keep exactly one STB_TRUETYPE_IMPLEMENTATION.
-// Not on wio: nothing there can load a TrueType face.
-#if !defined(WIO_TERMINAL)
-#define STB_TRUETYPE_IMPLEMENTATION
-#include <stb_truetype.h>
-#endif
 
 // Defined in terminal.cxx (same gem).  A no-op unless the game was started with
 // a terminal backend (--sixel / --iterm); forwards terminal keyboard input to
@@ -5927,26 +5918,11 @@ void report_missing_glyph(char32_t c) {
 
 // --- TrueType text rendering -------------------------------------------------
 //
-// RPG Maker XP/VX projects ship their UI font as a TrueType/OpenType file under
-// the game's `Fonts/` folder and select it by family name through RGSS::Font.
-// We rasterise those glyphs with stb_truetype so window/menu/title text honours
-// the font's pixel size (plus bold/italic/outline/shadow), instead of the
-// fixed-size shinonome bitmap font. When no usable font file is found we fall
-// back to the shinonome path below, so text always draws.
-//
-// Compiled out on wio: it has no Fonts/ directory to scan (no
-// dirent) and no maker that sets RGSS::Font.default_path, so every face
-// lookup there fails and text is always shinonome.
+// Backed by the shared rgss::FontFace loader and glyph rasteriser
+// (rgss_font.hxx / font.cxx). When no usable font file is found — or when the
+// font path is rgss::kShinonomeFontPath — we fall back to shinonome below.
 
 #if !defined(WIO_TERMINAL)
-struct TtfFont {
-  std::vector<uint8_t> data;
-  stbtt_fontinfo info{};
-  bool ok = false;
-  // Stands in for MS PGothic: narrow kana and signs (pgothic_sixteenths).
-  bool pgothic = false;
-};
-
 // RGSS._pgothic_widths(on): the fallback font stands in for MS PGothic, which
 // RPG Maker XP games draw with and measured their messages in.
 static bool g_pgothic_widths = false;
@@ -5966,26 +5942,6 @@ static bool fixed_width_family(const std::string& name) {
       return true;
   return false;
 }
-
-// Lowercased, alphanumeric-only copy of a font name, so a family such as
-// "VL Gothic" leniently matches a file like "VL-Gothic-Regular.ttf".
-std::string font_key(std::string_view s) {
-  std::string r;
-  for (const unsigned char c : s)
-    if (std::isalnum(c))
-      r.push_back(static_cast<char>(std::tolower(c)));
-  return r;
-}
-
-bool has_font_ext(const std::string& name) {
-  if (name.size() < 4)
-    return false;
-  std::string ext = name.substr(name.size() - 4);
-  for (char& c : ext)
-    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-  return ext == ".ttf" || ext == ".otf" || ext == ".ttc";
-}
-
 // Value of a String constant on Object (GAME_DIR / RTP_DIR), or "" when it is
 // unset or not a String.
 std::string object_const_str(mrb_state* M, const char* name) {
@@ -5999,125 +5955,62 @@ std::string object_const_str(mrb_state* M, const char* name) {
   return std::string(RSTRING_PTR(v), RSTRING_LEN(v));
 }
 
-std::shared_ptr<TtfFont> load_ttf(const std::string& path) {
-  auto f = std::make_shared<TtfFont>();
-  std::FILE* fp = std::fopen(path.c_str(), "rb");
-  if (!fp)
-    return f;
-  std::fseek(fp, 0, SEEK_END);
-  const long sz = std::ftell(fp);
-  std::fseek(fp, 0, SEEK_SET);
-  if (sz > 0) {
-    f->data.resize(static_cast<size_t>(sz));
-    if (std::fread(f->data.data(), 1, static_cast<size_t>(sz), fp) ==
-        static_cast<size_t>(sz)) {
-      const int off = stbtt_GetFontOffsetForIndex(f->data.data(), 0);
-      if (off >= 0 && stbtt_InitFont(&f->info, f->data.data(), off))
-        f->ok = true;
-    }
-  }
-  std::fclose(fp);
-  if (!f->ok) {
-    const std::string msg = "[RGSS] failed to load font file: " + path;
-    log_bridge_write_stderr(msg.c_str());
-  }
-  return f;
-}
-
-// First font file under the GAME_DIR/RTP_DIR `Fonts/` folders. With a `name`
-// given, prefer an exact (lenient) family match, then a partial one, else the
-// first font file found. Returns "" when no font file exists.
+// First font file under the GAME_DIR/RTP_DIR `Fonts/` folders.
 std::string find_font_path(mrb_state* M, const std::string& name) {
-  const std::string roots[] = {object_const_str(M, "GAME_DIR"),
-                               object_const_str(M, "RTP_DIR")};
-  const std::string want = font_key(name);
-  std::string first_any, partial;
+  const std::string roots[2] = {object_const_str(M, "GAME_DIR"),
+                                object_const_str(M, "RTP_DIR")};
+  std::string dirs[2];
+  size_t n = 0;
   for (const std::string& root : roots) {
-    if (root.empty())
-      continue;
-    const std::string dir = root + "/Fonts";
-    DIR* d = opendir(dir.c_str());
-    if (!d)
-      continue;
-    while (dirent* e = readdir(d)) {
-      const std::string fn = e->d_name;
-      if (!has_font_ext(fn))
-        continue;
-      const std::string full = dir + "/" + fn;
-      if (first_any.empty())
-        first_any = full;
-      if (want.empty())
-        continue;
-      const std::string stem = font_key(fn.substr(0, fn.size() - 4));
-      if (stem == want) {
-        closedir(d);
-        return full;
-      }
-      if (partial.empty() && stem.find(want) != std::string::npos)
-        partial = full;
-    }
-    closedir(d);
+    if (!root.empty())
+      dirs[n++] = root + "/Fonts";
   }
-  return partial.empty() ? first_any : partial;
+  return rgss::find_font_in_dirs(dirs, n, name);
 }
 #endif  // !defined(WIO_TERMINAL)
 
-// RGSS::Font.default_path, or "" when unset: the font to use for a project that
-// ships none of its own. Opt-in per maker rather than automatic, because
-// "wrong" differs by maker — RPG Maker XP/VX projects want a real TrueType face
-// at the size they asked for (their boot points this at the bundled default
-// font, see assets/fonts/README.md), while RPG2000 wants the shinonome bitmap
-// font, whose metrics match RPG_RT's MS Gothic and which the render-parity
-// comparisons are checked against. RPG2000 therefore leaves this nil.
+// RGSS::Font.default_path, or "" when unset.
 std::string font_default_path(mrb_state* M) {
   const V rgss_mod = mrb_obj_value(mrb_module_get_id(M, MRB_SYM(RGSS)));
   const mrb_sym font_sym = MRB_SYM(Font);
-  // Font is defined in this gem's mrblib, which is always loaded alongside the
-  // native half -- but text must draw, not raise, for an embedder that loaded
-  // only the C side.
   if (!mrb_const_defined(M, rgss_mod, font_sym))
     return std::string();
   const V font = mrb_const_get(M, rgss_mod, font_sym);
-  // Font.default_path is a class-level attr_accessor (mrblib/lib.rb).
   V v = mrb_iv_get(M, font, MRB_IVSYM(default_path));
   if (!mrb_string_p(v))
     return std::string();
   return std::string(RSTRING_PTR(v), RSTRING_LEN(v));
 }
 
-// Loaded fonts cached by requested family name (the search roots are fixed for
-// a run). A cached entry may hold an unloaded font (ok == false), i.e. "no
-// usable font for this name"; that negative result is cached too, so the
-// Fonts/ directory is scanned only once per name.
-//
-// The fallback path is part of the key, not just the name: a game's scripts may
-// set Font.default_path (or the boot may set it after the first text has been
-// drawn), and the entry cached before that must not outlive it.
 #if !defined(WIO_TERMINAL)
-std::shared_ptr<TtfFont> ttf_for_name(mrb_state* M, const std::string& name) {
-  static std::map<std::string, std::shared_ptr<TtfFont>> cache;
-  const std::string fallback = font_default_path(M);
-  const bool pgothic = g_pgothic_widths && !fixed_width_family(name);
-  const std::string key = name + '\n' + fallback + (pgothic ? "\nP" : "");
+struct ResolvedFont {
+  std::shared_ptr<rgss::FontFace> face;
+  bool used_fallback = false;
+};
+
+ResolvedFont ttf_for_name(mrb_state* M,
+                          const std::string& name,
+                          const std::string& fallback) {
+  static std::map<std::string, ResolvedFont> cache;
+  const std::string key = name + '\n' + fallback;
   const auto it = cache.find(key);
   if (it != cache.end())
     return it->second;
   std::string path = find_font_path(M, name);
-  // Nothing under the project's own Fonts/ — fall back to the shared default.
-  if (path.empty())
+  const bool used_fallback = path.empty();
+  if (used_fallback)
     path = fallback;
-  std::shared_ptr<TtfFont> f =
-      path.empty() ? std::make_shared<TtfFont>() : load_ttf(path);
-  f->pgothic = pgothic && path == fallback;
-  cache[key] = f;
-  return f;
+  ResolvedFont rf{rgss::load_font_file(path, "[RGSS]"), used_fallback};
+  cache[key] = rf;
+  return rf;
 }
 #endif  // !defined(WIO_TERMINAL)
 
-// The subset of RGSS::Font a draw needs, read once from the bitmap's @font.
+// The subset of RGSS::Font a draw needs, read once from a Font object.
 struct FontAttr {
 #if !defined(WIO_TERMINAL)
-  std::shared_ptr<TtfFont> ttf;
+  std::shared_ptr<rgss::FontFace> ttf;
+  bool pgothic = false;
 #endif
   rgss::Real size = 22;
   bool bold = false, italic = false, outline = true, shadow = false;
@@ -6135,12 +6028,14 @@ void color_rgba(mrb_state* M, V cv, uint8_t out[4]) {
   out[3] = static_cast<uint8_t>(c.alpha);
 }
 
-FontAttr read_font(mrb_state* M, V self) {
+FontAttr read_font(mrb_state* M, V self, V explicit_font = mrb_nil_value()) {
   FontAttr fa;
+  std::string explicit_path;
 #if !defined(WIO_TERMINAL)
   std::string name;
 #endif
-  V fv = mrb_iv_get(M, self, MRB_IVSYM(font));
+  V fv = mrb_nil_p(explicit_font) ? mrb_iv_get(M, self, MRB_IVSYM(font))
+                                  : explicit_font;
   // Nothing asked for the bitmap's font yet: Bitmap#font makes it, from
   // Font.default_*.
   if (mrb_nil_p(fv) && mrb_respond_to(M, self, MRB_SYM(font)))
@@ -6159,6 +6054,9 @@ FontAttr read_font(mrb_state* M, V self) {
       name.assign(RSTRING_PTR(n0), RSTRING_LEN(n0));
     }
 #endif
+    V pv = mrb_iv_get(M, fv, MRB_IVSYM(path));
+    if (mrb_string_p(pv))
+      explicit_path.assign(RSTRING_PTR(pv), RSTRING_LEN(pv));
     V sv = mrb_iv_get(M, fv, MRB_IVSYM(size));
     if (mrb_fixnum_p(sv))
       fa.size = static_cast<rgss::Real>(mrb_fixnum(sv));
@@ -6177,109 +6075,34 @@ FontAttr read_font(mrb_state* M, V self) {
     V ocv = mrb_iv_get(M, fv, MRB_IVSYM(out_color));
     color_rgba(M, ocv, fa.out_color);
   }
+  const std::string fallback = font_default_path(M);
 #if defined(WIO_TERMINAL)
-  // A default face asks for the renderer this build left out; drawing it in
-  // shinonome instead would hide that.
-  if (!font_default_path(M).empty())
+  // A non-shinonome face asks for the renderer this build left out; drawing it
+  // in shinonome instead would hide that.
+  const std::string& requested =
+      explicit_path.empty() ? fallback : explicit_path;
+  if (!requested.empty() && !rgss::is_shinonome_font_path(requested))
     mrb_raise(M, mrb_exc_get_id(M, MRB_ERROR_SYM(NotImplementedError)),
               "RGSS::Font.default_path: TrueType text is not compiled into "
               "the Wio Terminal build (ADR 0220)");
 #else
-  fa.ttf = ttf_for_name(M, name);
+  if (rgss::is_shinonome_font_path(explicit_path)) {
+    // Explicit shinonome placeholder: leave fa.ttf empty.
+  } else if (!explicit_path.empty()) {
+    fa.ttf = rgss::load_font_file(explicit_path, "[RGSS]");
+  } else if (rgss::is_shinonome_font_path(fallback)) {
+    // Default is explicit shinonome: skip Fonts/ scan.
+  } else {
+    const ResolvedFont rf = ttf_for_name(M, name, fallback);
+    fa.ttf = rf.face;
+    fa.pgothic =
+        rf.used_fallback && g_pgothic_widths && !fixed_width_family(name);
+  }
 #endif
   return fa;
 }
 
 #if !defined(WIO_TERMINAL)
-// The advance of `c` in MS PGothic in sixteenths of an em, or 0 where the
-// stand-in font keeps its own (Latin, and kanji, which are one em in both). The
-// widths are those of the Mona font, which was made to match MS PGothic's.
-static int pgothic_sixteenths(char32_t c) {
-  static const char kana[] =  // U+3000..U+30FF
-      "bbbggggg8888888888gg88gggggggggggggggggggggggggg"
-      "gggggggggggggggggcfdfabcedfggee9dfgdececcfgggfff"
-      "feedffeeceefggggggfffgggggggggegggdegegcedcegeeg"
-      "ggefggggggg88cbggceadcfcedfdfffdfffdeggeeeffgdec"
-      "fffcefefabffdfbgggceedeeffffffebgcedgdfacdcgeecf"
-      "ggdefccgggg8fccg";
-  static const char forms[] =  // U+FF00..U+FF9F
-      "gggggggg88ggbgbgbbbbbbbbbb88gggggbdccbacc4acbfcd"
-      "bdccacbgaaa8g88g89a9a959a44a4faaaa695a8c8888g8gg"
-      "g7777798888888888a9aaa9a9a9b9aa99a9a7aa9a8a89aaa"
-      "7b8aba898b999944";
-  const char digit = c >= 0x3000 && c <= 0x30ff   ? kana[c - 0x3000]
-                     : c >= 0xff00 && c <= 0xff9f ? forms[c - 0xff00]
-                     : c >= 0x2018 && c <= 0x201d ? '8'
-                                                  : '0';
-  return digit <= '9' ? digit - '0' : digit - 'a' + 10;
-}
-
-// How one character is drawn at `px` em size.
-struct GlyphPlace {
-  double advance;
-  float scale_x;  // the outline's horizontal scale
-  double shift;   // from the pen to the outline's origin
-};
-
-static GlyphPlace glyph_place(const TtfFont& f,
-                              char32_t c,
-                              float scale,
-                              double px) {
-  int adv = 0, lsb = 0;
-  stbtt_GetCodepointHMetrics(&f.info, static_cast<int>(c), &adv, &lsb);
-  GlyphPlace p{scale * adv, scale, 0};
-  const int sixteenths = f.pgothic ? pgothic_sixteenths(c) : 0;
-  if (sixteenths == 0)
-    return p;
-  const double full = p.advance;
-  p.advance = px * sixteenths / 16;
-  int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-  if (!stbtt_GetCodepointBox(&f.info, static_cast<int>(c), &x0, &y0, &x1,
-                             &y1) ||
-      x1 <= x0)
-    return p;
-  // A shape that fits keeps its width, others are squeezed; the space beside it
-  // is shared out as before, so an opening bracket stays at the right.
-  double ink = scale * (x1 - x0);
-  const double left =
-      full > ink ? std::clamp(scale * x0 / (full - ink), 0.0, 1.0) : 0.5;
-  const double room = p.advance * 15 / 16;
-  if (ink > room) {
-    p.scale_x = static_cast<float>(scale * room / ink);
-    ink = room;
-  }
-  p.shift = left * (p.advance - ink) - p.scale_x * x0;
-  return p;
-}
-
-// Advance width and line height of `s` at `px` em size, in whole pixels.
-void measure_text_ttf(TtfFont& f,
-                      std::string_view s,
-                      double px,
-                      int& width,
-                      int& height) {
-  const float scale =
-      stbtt_ScaleForMappingEmToPixels(&f.info, static_cast<float>(px));
-  int asc = 0, desc = 0, gap = 0;
-  stbtt_GetFontVMetrics(&f.info, &asc, &desc, &gap);
-  double w = 0;
-  int prev = 0;
-  for (const char32_t c : s | una::views::utf8) {
-    if (prev)
-      w += scale *
-           stbtt_GetCodepointKernAdvance(&f.info, prev, static_cast<int>(c));
-    w += glyph_place(f, c, scale, px).advance;
-    prev = static_cast<int>(c);
-  }
-  width = static_cast<int>(::lround(w));
-  height = static_cast<int>(::lround(scale * (asc - desc)));
-}
-
-// Blend a glyph coverage bitmap (`cov`, gw x gh, 8-bit alpha) into `bmp` in
-// colour (r,g,b) scaled by `a`. `ox,oy` is the coverage's top-left device
-// position. `dilate` > 0 spreads the coverage by that radius (a max filter) to
-// paint an outline. `slant` shears each row horizontally about `baseline_y` for
-// a synthetic italic.
 void blit_glyph_cov(Bitmap& bmp,
                     const uint8_t* cov,
                     int gw,
@@ -6293,56 +6116,23 @@ void blit_glyph_cov(Bitmap& bmp,
                     int a,
                     int dilate,
                     double slant) {
-  for (int j = -dilate; j < gh + dilate; ++j) {
-    const int ty = oy + j;
-    if (ty < 0 || ty >= bmp.height)
-      continue;
-    const int shear =
-        slant != 0.0 ? static_cast<int>(::lround(slant * (baseline_y - ty)))
-                     : 0;
-    for (int i = -dilate; i < gw + dilate; ++i) {
-      int m = 0;
-      if (dilate <= 0) {
-        m = cov[j * gw + i];
-      } else {
-        for (int dy = -dilate; dy <= dilate && m < 255; ++dy) {
-          const int sy = j + dy;
-          if (sy < 0 || sy >= gh)
-            continue;
-          for (int dx = -dilate; dx <= dilate; ++dx) {
-            const int sx = i + dx;
-            if (sx < 0 || sx >= gw)
-              continue;
-            if (cov[sy * gw + sx] > m)
-              m = cov[sy * gw + sx];
-          }
-        }
-      }
-      if (m <= 0)
-        continue;
-      const int tx = ox + i + shear;
-      if (tx < 0 || tx >= bmp.width)
-        continue;
-      const int alpha = a * m / 255;
-      if (alpha <= 0)
-        continue;
-      int dr, dg, db, da;
-      bmp_read(bmp, tx, ty, dr, dg, db, da);
-      const int inv = 255 - alpha;
-      bmp_put(bmp, tx, ty, (r * alpha + dr * inv) / 255,
-              (g * alpha + dg * inv) / 255, (b * alpha + db * inv) / 255,
-              std::max(da, alpha));
-    }
-  }
+  rgss::blit_glyph_coverage(cov, gw, gh, ox, oy, baseline_y, dilate, slant,
+                            bmp.width, bmp.height, [&](int tx, int ty, int m) {
+                              const int alpha = a * m / 255;
+                              if (alpha <= 0)
+                                return;
+                              int dr, dg, db, da;
+                              bmp_read(bmp, tx, ty, dr, dg, db, da);
+                              const int inv = 255 - alpha;
+                              bmp_put(bmp, tx, ty, (r * alpha + dr * inv) / 255,
+                                      (g * alpha + dg * inv) / 255,
+                                      (b * alpha + db * inv) / 255,
+                                      std::max(da, alpha));
+                            });
 }
 
-// Like blit_glyph_cov, but instead of a flat colour the glyph is filled from a
-// source region (`src` rect sx,sy,sw,sh) — the System windowskin's text-colour
-// swatch — so the swatch's own shading blends into the text (RPG2000 draws its
-// message text this way). The fill colour for a device row `ty` is sampled from
-// the swatch column centre at the row mapped by the glyph's vertical position
-// within the text line [tline_top, tline_top+tline_h], so a vertically-shaded
-// swatch reads as a top-to-bottom gradient on the glyphs.
+// Like blit_glyph_cov, but fills from a source swatch region (`src` rect
+// sx,sy,sw,sh) mapped vertically across [tline_top, tline_top+tline_h].
 void blit_glyph_tex(Bitmap& bmp,
                     const uint8_t* cov,
                     int gw,
@@ -6359,115 +6149,84 @@ void blit_glyph_tex(Bitmap& bmp,
                     double tline_top,
                     double tline_h) {
   const int scol = sx + sw / 2;
-  for (int j = 0; j < gh; ++j) {
-    const int ty = oy + j;
-    if (ty < 0 || ty >= bmp.height)
-      continue;
-    const int shear =
-        slant != 0.0 ? static_cast<int>(::lround(slant * (baseline_y - ty)))
-                     : 0;
-    int srow = sy;
-    if (sh > 1 && tline_h > 0.0) {
-      int r = static_cast<int>(
-          ::lround((static_cast<double>(ty) - tline_top) * (sh - 1) / tline_h));
-      srow = sy + std::clamp(r, 0, sh - 1);
-    }
-    int sr = 255, sg = 255, sb = 255, sa = 255;
-    if (scol >= 0 && srow >= 0 && scol < src.width && srow < src.height)
-      bmp_read(src, scol, srow, sr, sg, sb, sa);
-    for (int i = 0; i < gw; ++i) {
-      const int m = cov[j * gw + i];
-      if (m <= 0)
-        continue;
-      const int tx = ox + i + shear;
-      if (tx < 0 || tx >= bmp.width)
-        continue;
-      const int alpha = m * sa / 255;
-      if (alpha <= 0)
-        continue;
-      int dr, dg, db, da;
-      bmp_read(bmp, tx, ty, dr, dg, db, da);
-      const int inv = 255 - alpha;
-      bmp_put(bmp, tx, ty, (sr * alpha + dr * inv) / 255,
-              (sg * alpha + dg * inv) / 255, (sb * alpha + db * inv) / 255,
-              std::max(da, alpha));
-    }
-  }
+  rgss::blit_glyph_coverage(
+      cov, gw, gh, ox, oy, baseline_y, 0, slant, bmp.width, bmp.height,
+      [&](int tx, int ty, int m) {
+        int srow = sy;
+        if (sh > 1 && tline_h > 0.0) {
+          int r = static_cast<int>(::lround(
+              (static_cast<double>(ty) - tline_top) * (sh - 1) / tline_h));
+          srow = sy + std::clamp(r, 0, sh - 1);
+        }
+        int sr = 255, sg = 255, sb = 255, sa = 255;
+        if (scol >= 0 && srow >= 0 && scol < src.width && srow < src.height)
+          bmp_read(src, scol, srow, sr, sg, sb, sa);
+        const int alpha = m * sa / 255;
+        if (alpha <= 0)
+          return;
+        int dr, dg, db, da;
+        bmp_read(bmp, tx, ty, dr, dg, db, da);
+        const int inv = 255 - alpha;
+        bmp_put(bmp, tx, ty, (sr * alpha + dr * inv) / 255,
+                (sg * alpha + dg * inv) / 255, (sb * alpha + db * inv) / 255,
+                std::max(da, alpha));
+      });
 }
 
 // Draw `s` into `bmp` with a TrueType font, laid out in the rect (x,y,w,h) with
-// horizontal `align` (0 left, 1 centre, 2 right) and vertically centred. Shadow
-// and outline (from the font's out_color) are painted under the fill; bold is a
-// second fill offset one pixel; italic shears the glyphs.
+// horizontal `align` (0 left, 1 centre, 2 right) and vertically centred.
 void draw_text_ttf(Bitmap& bmp,
                    const FontAttr& fa,
-                   TtfFont& f,
+                   rgss::FontFace& f,
                    std::string_view s,
                    mrb_int x,
                    mrb_int y,
                    mrb_int w,
                    mrb_int h,
                    int align) {
-  const float scale =
-      stbtt_ScaleForMappingEmToPixels(&f.info, static_cast<float>(fa.size));
-  int asc = 0, desc = 0, gap = 0;
-  stbtt_GetFontVMetrics(&f.info, &asc, &desc, &gap);
+  float scale = 0;
+  double asc = 0, desc = 0;
+  rgss::font_vmetrics(f, fa.size, scale, asc, desc);
 
   int tw = 0, th = 0;
-  measure_text_ttf(f, s, fa.size, tw, th);
+  rgss::measure_font_box(f, s, fa.size, tw, th, fa.pgothic);
   if (align == 1)
     x += (w - tw) / 2;
   else if (align == 2)
     x += w - tw;
 
-  // Baseline of a block vertically centred within the rect.
-  const double top = y + (h - scale * (asc - desc)) / 2.0;
-  const double baseY = top + scale * asc;
-
+  const double top = y + (h - (asc - desc)) / 2.0;
+  const double baseY = top + asc;
+  const int by = static_cast<int>(::lround(baseY));
   const double slant = fa.italic ? 0.25 : 0.0;
   const bool do_outline = fa.outline && fa.out_color[3] > 0;
 
-  double penX = static_cast<double>(x);
-  int prev = 0;
-  for (const char32_t c : s | una::views::utf8) {
-    if (prev)
-      penX += scale *
-              stbtt_GetCodepointKernAdvance(&f.info, prev, static_cast<int>(c));
-    const GlyphPlace place = glyph_place(f, c, scale, fa.size);
-    int gw = 0, gh = 0, gx = 0, gy = 0;
-    uint8_t* g = stbtt_GetCodepointBitmap(
-        &f.info, place.scale_x, scale, static_cast<int>(c), &gw, &gh, &gx, &gy);
-    if (g) {
-      const int by = static_cast<int>(::lround(baseY));
-      const int ox = static_cast<int>(::lround(penX + place.shift)) + gx;
-      const int oy = by + gy;
-      if (fa.shadow)
-        blit_glyph_cov(bmp, g, gw, gh, ox + 1, oy + 1, by, fa.out_color[0],
-                       fa.out_color[1], fa.out_color[2], fa.out_color[3], 0,
-                       slant);
-      if (do_outline)
-        blit_glyph_cov(bmp, g, gw, gh, ox, oy, by, fa.out_color[0],
-                       fa.out_color[1], fa.out_color[2], fa.out_color[3], 1,
-                       slant);
-      blit_glyph_cov(bmp, g, gw, gh, ox, oy, by, fa.color[0], fa.color[1],
-                     fa.color[2], fa.color[3], 0, slant);
-      if (fa.bold)
-        blit_glyph_cov(bmp, g, gw, gh, ox + 1, oy, by, fa.color[0], fa.color[1],
+  rgss::layout_font_glyphs(
+      f, s, fa.size, static_cast<double>(x), baseY,
+      [&](const uint8_t* g, int gw, int gh, int ox, int oy) {
+        if (fa.shadow)
+          blit_glyph_cov(bmp, g, gw, gh, ox + 1, oy + 1, by, fa.out_color[0],
+                         fa.out_color[1], fa.out_color[2], fa.out_color[3], 0,
+                         slant);
+        if (do_outline)
+          blit_glyph_cov(bmp, g, gw, gh, ox, oy, by, fa.out_color[0],
+                         fa.out_color[1], fa.out_color[2], fa.out_color[3], 1,
+                         slant);
+        blit_glyph_cov(bmp, g, gw, gh, ox, oy, by, fa.color[0], fa.color[1],
                        fa.color[2], fa.color[3], 0, slant);
-      stbtt_FreeBitmap(g, nullptr);
-    }
-    penX += place.advance;
-    prev = static_cast<int>(c);
-  }
+        if (fa.bold)
+          blit_glyph_cov(bmp, g, gw, gh, ox + 1, oy, by, fa.color[0],
+                         fa.color[1], fa.color[2], fa.color[3], 0, slant);
+      },
+      fa.pgothic);
   bmp.dirty = true;
 }
 
 // Like draw_text_ttf, but the glyph fill is textured from a source swatch
-// region (see blit_glyph_tex) rather than a flat colour. Shadow and outline
-// stay the font's flat out_colour; only the main (and bold) fill is textured.
+// region (see blit_glyph_tex) rather than a flat colour.
 void draw_text_tex_ttf(Bitmap& bmp,
                        const FontAttr& fa,
-                       TtfFont& f,
+                       rgss::FontFace& f,
                        std::string_view s,
                        mrb_int x,
                        mrb_int y,
@@ -6479,56 +6238,42 @@ void draw_text_tex_ttf(Bitmap& bmp,
                        int sy,
                        int sw,
                        int sh) {
-  const float scale =
-      stbtt_ScaleForMappingEmToPixels(&f.info, static_cast<float>(fa.size));
-  int asc = 0, desc = 0, gap = 0;
-  stbtt_GetFontVMetrics(&f.info, &asc, &desc, &gap);
+  float scale = 0;
+  double asc = 0, desc = 0;
+  rgss::font_vmetrics(f, fa.size, scale, asc, desc);
 
   int tw = 0, th = 0;
-  measure_text_ttf(f, s, fa.size, tw, th);
+  rgss::measure_font_box(f, s, fa.size, tw, th, fa.pgothic);
   if (align == 1)
     x += (w - tw) / 2;
   else if (align == 2)
     x += w - tw;
 
-  const double top = y + (h - scale * (asc - desc)) / 2.0;
-  const double baseY = top + scale * asc;
-  const double tline_h = scale * (asc - desc);
+  const double top = y + (h - (asc - desc)) / 2.0;
+  const double baseY = top + asc;
+  const double tline_h = asc - desc;
+  const int by = static_cast<int>(::lround(baseY));
   const double slant = fa.italic ? 0.25 : 0.0;
   const bool do_outline = fa.outline && fa.out_color[3] > 0;
 
-  double penX = static_cast<double>(x);
-  int prev = 0;
-  for (const char32_t c : s | una::views::utf8) {
-    if (prev)
-      penX += scale *
-              stbtt_GetCodepointKernAdvance(&f.info, prev, static_cast<int>(c));
-    const GlyphPlace place = glyph_place(f, c, scale, fa.size);
-    int gw = 0, gh = 0, gx = 0, gy = 0;
-    uint8_t* g = stbtt_GetCodepointBitmap(
-        &f.info, place.scale_x, scale, static_cast<int>(c), &gw, &gh, &gx, &gy);
-    if (g) {
-      const int by = static_cast<int>(::lround(baseY));
-      const int ox = static_cast<int>(::lround(penX + place.shift)) + gx;
-      const int oy = by + gy;
-      if (fa.shadow)
-        blit_glyph_cov(bmp, g, gw, gh, ox + 1, oy + 1, by, fa.out_color[0],
-                       fa.out_color[1], fa.out_color[2], fa.out_color[3], 0,
-                       slant);
-      if (do_outline)
-        blit_glyph_cov(bmp, g, gw, gh, ox, oy, by, fa.out_color[0],
-                       fa.out_color[1], fa.out_color[2], fa.out_color[3], 1,
-                       slant);
-      blit_glyph_tex(bmp, g, gw, gh, ox, oy, by, slant, src, sx, sy, sw, sh,
-                     top, tline_h);
-      if (fa.bold)
-        blit_glyph_tex(bmp, g, gw, gh, ox + 1, oy, by, slant, src, sx, sy, sw,
-                       sh, top, tline_h);
-      stbtt_FreeBitmap(g, nullptr);
-    }
-    penX += place.advance;
-    prev = static_cast<int>(c);
-  }
+  rgss::layout_font_glyphs(
+      f, s, fa.size, static_cast<double>(x), baseY,
+      [&](const uint8_t* g, int gw, int gh, int ox, int oy) {
+        if (fa.shadow)
+          blit_glyph_cov(bmp, g, gw, gh, ox + 1, oy + 1, by, fa.out_color[0],
+                         fa.out_color[1], fa.out_color[2], fa.out_color[3], 0,
+                         slant);
+        if (do_outline)
+          blit_glyph_cov(bmp, g, gw, gh, ox, oy, by, fa.out_color[0],
+                         fa.out_color[1], fa.out_color[2], fa.out_color[3], 1,
+                         slant);
+        blit_glyph_tex(bmp, g, gw, gh, ox, oy, by, slant, src, sx, sy, sw, sh,
+                       top, tline_h);
+        if (fa.bold)
+          blit_glyph_tex(bmp, g, gw, gh, ox + 1, oy, by, slant, src, sx, sy, sw,
+                         sh, top, tline_h);
+      },
+      fa.pgothic);
   bmp.dirty = true;
 }
 
@@ -6812,44 +6557,31 @@ mrb_value bmp_draw_text_body(mrb_state* M,
                              mrb_int w,
                              mrb_int h,
                              mrb_value text_obj,
-                             mrb_int align);
+                             mrb_int align,
+                             mrb_value font_obj = mrb_nil_value());
 
-// RGSS Bitmap#draw_text, in both the forms RGSS documents:
+// RGSS Bitmap#draw_text, in both the forms RGSS documents, plus an optional
+// trailing Font object override:
 //
-//   draw_text(x, y, width, height, str[, align])
-//   draw_text(rect, str[, align])
-//
-// The Rect form is not a nicety -- `Window_Command#draw_item`, the menu every
-// game's title screen is built from, calls it -- so a bitmap that only took the
-// four-number form stopped a game's own engine at its first window with
-// "wrong number of arguments (given 2, expected 5..6)". Same argc branch as
-// #fill_rect, which RGSS overloads the same way.
+//   draw_text(x, y, width, height, str[, align[, font]])
+//   draw_text(rect, str[, align[, font]])
 mrb_value bmp_draw_text(mrb_state* M, mrb_value self) {
-  // Real RGSS3 accepts any object as the text argument, not just a String --
-  // games routinely draw_text an Integer directly (HP/MP/gold: this game's
-  // own stock Window_Gold#refresh -> #draw_currency_value among them),
-  // relying on the same implicit #to_s Ruby's own String() gives it. Parsed
-  // as a generic object ("o") rather than mrb_get_args' own "s" (which
-  // demands an actual String) and coerced after: mrb_obj_as_string can run
-  // arbitrary Ruby (#to_s) and possibly grow the VM's value stack, which
-  // would leave a raw argv pointer obtained before it dangling -- calling
-  // mrb_get_args a second time to re-parse against such a pointer read
-  // freed memory. One parse, then a local mrb_value, sidesteps that.
   mrb_int x, y, w, h;
   mrb_int align = 0;
   mrb_value text_obj;
-  if (mrb_get_argc(M) <= 3) {
+  mrb_value font_obj = mrb_nil_value();
+  if (mrb_get_argc(M) <= 4) {
     V r;
-    mrb_get_args(M, "oo|i", &r, &text_obj, &align);
+    mrb_get_args(M, "oo|io", &r, &text_obj, &align, &font_obj);
     Rect& rc = DataType<Rect>::get(M, r);
     x = rc.x;
     y = rc.y;
     w = rc.width;
     h = rc.height;
   } else {
-    mrb_get_args(M, "iiiio|i", &x, &y, &w, &h, &text_obj, &align);
+    mrb_get_args(M, "iiiio|io", &x, &y, &w, &h, &text_obj, &align, &font_obj);
   }
-  return bmp_draw_text_body(M, self, x, y, w, h, text_obj, align);
+  return bmp_draw_text_body(M, self, x, y, w, h, text_obj, align, font_obj);
 }
 
 mrb_value bmp_draw_text_body(mrb_state* M,
@@ -6859,7 +6591,8 @@ mrb_value bmp_draw_text_body(mrb_state* M,
                              mrb_int w,
                              mrb_int h,
                              mrb_value text_obj,
-                             mrb_int align) {
+                             mrb_int align,
+                             mrb_value font_obj) {
   // Not materialized: a deferred bitmap records the run (see text_draw).
   Bitmap& bmp = bmp_raw(M, self);
   if (!mrb_string_p(text_obj)) {
@@ -6867,10 +6600,9 @@ mrb_value bmp_draw_text_body(mrb_state* M,
   }
   const std::string_view sv(RSTRING_PTR(text_obj), RSTRING_LEN(text_obj));
 
-  // Prefer the game's TrueType font (RPG Maker XP/VX ship one under Fonts/),
-  // rasterising at the font's pixel size. Fall back to the fixed-size shinonome
-  // bitmap font when no usable font file is found.
-  const FontAttr fa = read_font(M, self);
+  // Prefer the game's TrueType font (or explicit Font#path), falling back to
+  // the fixed-size shinonome bitmap font when none is set or SHINONOME is used.
+  const FontAttr fa = read_font(M, self, font_obj);
 #if !defined(WIO_TERMINAL)
   if (fa.ttf && fa.ttf->ok) {
     settle_for_access(bmp);
@@ -6974,15 +6706,16 @@ mrb_value bmp_blend_text(mrb_state* M, mrb_value self) {
 mrb_value bmp_text_size_body(mrb_state* M,
                              mrb_value self,
                              const char* s,
-                             mrb_int len) {
+                             mrb_int len,
+                             mrb_value font_obj = mrb_nil_value()) {
   const std::string_view sv(s, len);
 
   int w = 0;
   int height = 0;
-  [[maybe_unused]] const FontAttr fa = read_font(M, self);
+  [[maybe_unused]] const FontAttr fa = read_font(M, self, font_obj);
 #if !defined(WIO_TERMINAL)
   if (fa.ttf && fa.ttf->ok) {
-    measure_text_ttf(*fa.ttf, sv, fa.size, w, height);
+    rgss::measure_font_box(*fa.ttf, sv, fa.size, w, height, fa.pgothic);
   } else
 #endif
   {
@@ -7014,8 +6747,9 @@ mrb_value bmp_text_size_native_body(mrb_state* M,
 mrb_value bmp_text_size(mrb_state* M, mrb_value self) {
   mrb_int len;
   const char* s;
-  mrb_get_args(M, "s", &s, &len);
-  return bmp_text_size_native_body(M, self, s, len);
+  mrb_value font_obj = mrb_nil_value();
+  mrb_get_args(M, "s|o", &s, &len, &font_obj);
+  return bmp_text_size_body(M, self, s, len, font_obj);
 }
 
 // DISPLAY_IVARS: the RData payload of a display object (Sprite, Viewport,
@@ -12584,25 +12318,30 @@ mrb_value bitmap_draw_text_direct(mrb_state* M,
                                   const mrb_value* argv) {
   mrb_int x, y, w, h, align = 0;
   mrb_value text;
-  if (argc <= 3) {
+  mrb_value font_obj = mrb_nil_value();
+  if (argc <= 4) {
     Rect& rect = DataType<Rect>::get(M, argv[0]);
     x = rect.x;
     y = rect.y;
     w = rect.width;
     h = rect.height;
     text = argv[1];
-    if (argc == 3)
+    if (argc >= 3)
       align = mrb_as_int(M, argv[2]);
+    if (argc >= 4)
+      font_obj = argv[3];
   } else {
     x = mrb_as_int(M, argv[0]);
     y = mrb_as_int(M, argv[1]);
     w = mrb_as_int(M, argv[2]);
     h = mrb_as_int(M, argv[3]);
     text = argv[4];
-    if (argc == 6)
+    if (argc >= 6)
       align = mrb_as_int(M, argv[5]);
+    if (argc >= 7)
+      font_obj = argv[6];
   }
-  return bmp_draw_text_body(M, self, x, y, w, h, text, align);
+  return bmp_draw_text_body(M, self, x, y, w, h, text, align, font_obj);
 }
 
 mrb_value bitmap_copy_blt_direct(mrb_state* M,
@@ -14273,13 +14012,15 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
                    MRB_ARGS_REQ(3) | MRB_ARGS_OPT(1))                     //
       MRB_MT_ENTRY(bmp_mosaic_blt, MRB_SYM(mosaic_blt), MRB_ARGS_REQ(2))  //
       MRB_MT_ENTRY(bmp_wave_blt, MRB_SYM(wave_blt), MRB_ARGS_REQ(3))      //
-      // Both RGSS forms: (x, y, width, height, str[, align]) and (rect, str[,
-      // align]).
+      // Both RGSS forms plus optional trailing Font override:
+      // (x, y, width, height, str[, align[, font]]) and
+      // (rect, str[, align[, font]]).
       MRB_MT_ENTRY(bmp_draw_text, MRB_SYM(draw_text),
-                   MRB_ARGS_REQ(2) | MRB_ARGS_OPT(4))  //
+                   MRB_ARGS_REQ(2) | MRB_ARGS_OPT(5))  //
       MRB_MT_ENTRY(bmp_blend_text, MRB_SYM(blend_text),
-                   MRB_ARGS_REQ(10) | MRB_ARGS_OPT(1))                  //
-      MRB_MT_ENTRY(bmp_text_size, MRB_SYM(text_size), MRB_ARGS_REQ(1))  //
+                   MRB_ARGS_REQ(10) | MRB_ARGS_OPT(1))  //
+      MRB_MT_ENTRY(bmp_text_size, MRB_SYM(text_size),
+                   MRB_ARGS_REQ(1) | MRB_ARGS_OPT(1))                   //
       MRB_MT_ENTRY(obj_dispose, MRB_SYM(dispose), MRB_ARGS_NONE())      //
       MRB_MT_ENTRY(obj_disposed, MRB_SYM_Q(disposed), MRB_ARGS_NONE())  //
   };
